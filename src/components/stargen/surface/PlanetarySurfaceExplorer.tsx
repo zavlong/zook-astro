@@ -36,6 +36,12 @@ import {
   GoldbergPlanetaryTile,
   PlanetaryGoldbergGrid,
 } from './goldbergTileGrid';
+import {
+  extractPixelBiomePlanetContext,
+  buildPixelEncodedSurfaceBuffer,
+  samplePixelBiomeAtLatLon,
+  PixelBiomePlanetContext,
+} from './pixelBiomeBackup';
 import { LocalTileTerrainView } from './LocalTileTerrainView';
 import { FirstPersonSurfaceView } from './FirstPersonSurfaceView';
 import { PlanetaryChemistrySection } from './PlanetaryChemistrySection';
@@ -69,7 +75,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
   const [hoverCoords, setHoverCoords] = useState<{ lat: number; lon: number } | null>(null);
   const [timeOfDayDeg, setTimeOfDayDeg] = useState<number>(45); // 0 = Sunrise, 90 = Noon, 180 = Sunset, 270 = Midnight
   const [showGrid, setShowGrid] = useState<boolean>(false);
-  const [showTileGrid, setShowTileGrid] = useState<boolean>(true);
+  const [showTileGrid, setShowTileGrid] = useState<boolean>(false);
   const [showEcosystemPanel, setShowEcosystemPanel] = useState<boolean>(false);
   const [aiGenTarget, setAiGenTarget] = useState<AiImageTarget | null>(null);
 
@@ -131,48 +137,42 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
     };
   }, [isFullscreen]);
 
-  // Surface model & Goldberg grid generation (lazy deferred to eliminate tab-switch freeze)
+  // Surface model generation (lazy deferred to eliminate tab-switch freeze)
+  // Pixel-encoded biome buffer is the primary/default biome path; Goldberg hex grid is built lazily only if requested.
   const [surfaceModel, setSurfaceModel] = useState<PlanetarySurfaceModel | null>(() => {
     return getCachedPlanetarySurfaceModel(planet, moon, zone, stars);
   });
-  const [goldbergGrid, setGoldbergGrid] = useState<PlanetaryGoldbergGrid | null>(() => {
-    const cachedModel = getCachedPlanetarySurfaceModel(planet, moon, zone, stars);
-    if (cachedModel) {
-      return getPlanetaryGoldbergGrid(cachedModel, planet, moon);
-    }
-    return null;
-  });
+  const [goldbergGrid, setGoldbergGrid] = useState<PlanetaryGoldbergGrid | null>(null);
   const [isSynthesizing, setIsSynthesizing] = useState<boolean>(() => {
     const cachedModel = getCachedPlanetarySurfaceModel(planet, moon, zone, stars);
     return !cachedModel;
   });
-  const [synthesisStage, setSynthesisStage] = useState<string>('Synthesizing spherical topography...');
+  const [synthesisStage, setSynthesisStage] = useState<string>('Synthesizing spherical topography & pixel biomes...');
 
   useEffect(() => {
     const currentCached = getCachedPlanetarySurfaceModel(planet, moon, zone, stars);
-    if (currentCached && surfaceModel === currentCached && goldbergGrid) {
+    if (currentCached && surfaceModel === currentCached) {
       setIsSynthesizing(false);
       return;
     }
 
     let isCancelled = false;
     setIsSynthesizing(true);
-    setSynthesisStage('Synthesizing spherical topography...');
+    setGoldbergGrid(null);
+    setSynthesisStage('Synthesizing spherical topography & pixel biomes...');
 
     // Defer heavy calculation by 25ms + rAF so the UI shell & synthesis HUD render immediately
     const timer = setTimeout(() => {
       requestAnimationFrame(() => {
         if (isCancelled) return;
-        setSynthesisStage('Computing plate tectonics & Goldberg tile grid...');
+        setSynthesisStage('Encoding planetary biomes into surface pixels...');
 
         requestAnimationFrame(() => {
           if (isCancelled) return;
           try {
             const model = currentCached || generatePlanetarySurfaceModel(planet, moon, zone, stars);
-            const grid = getPlanetaryGoldbergGrid(model, planet, moon);
             if (!isCancelled) {
               setSurfaceModel(model);
-              setGoldbergGrid(grid);
               setIsSynthesizing(false);
             }
           } catch (e) {
@@ -187,7 +187,32 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
       isCancelled = true;
       clearTimeout(timer);
     };
-  }, [planet, moon, zone, stars, surfaceModel, goldbergGrid]);
+  }, [planet, moon, zone, stars, surfaceModel]);
+
+  // Lazily build Goldberg hex grid ONLY when Hex Tiles overlay or 3D Tile Terrain/Horizon view is active
+  const needsGoldbergGrid = showTileGrid || displayMode === 'terrain' || displayMode === 'horizon';
+  useEffect(() => {
+    if (!needsGoldbergGrid || !surfaceModel || goldbergGrid) return;
+    const rafId = requestAnimationFrame(() => {
+      try {
+        const grid = getPlanetaryGoldbergGrid(surfaceModel, planet, moon);
+        setGoldbergGrid(grid);
+      } catch (e) {
+        console.error('Failed to build optional Goldberg tile grid:', e);
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [needsGoldbergGrid, surfaceModel, goldbergGrid, planet, moon]);
+
+  const pixelBiomeContext = useMemo<PixelBiomePlanetContext | null>(() => {
+    if (!surfaceModel) return null;
+    return extractPixelBiomePlanetContext(planet, surfaceModel, moon, zone, stars);
+  }, [planet, surfaceModel, moon, zone, stars]);
+
+  const pixelBiomeBuffer = useMemo(() => {
+    if (!surfaceModel) return null;
+    return buildPixelEncodedSurfaceBuffer(surfaceModel, { embedLsbTag: true });
+  }, [surfaceModel]);
 
   const hostStarTeff = useMemo(() => {
     return surfaceModel?.starTeff || resolveHostStarForBody(planet, zone, stars).starTeff;
@@ -314,8 +339,24 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
       };
     }
     const coords = hoverCoords || selectedCoords;
-    return sampleSurfacePoint(surfaceModel, planet, moon, coords.lat, coords.lon);
-  }, [surfaceModel, planet, moon, hoverCoords, selectedCoords, showTileGrid, displayMode, activeInspectedTile]);
+    const basePoint = sampleSurfacePoint(surfaceModel, planet, moon, coords.lat, coords.lon);
+    if (pixelBiomeBuffer && pixelBiomeContext) {
+      const pixelDecoded = samplePixelBiomeAtLatLon(
+        coords.lat,
+        coords.lon,
+        pixelBiomeBuffer,
+        pixelBiomeContext,
+        true
+      );
+      return {
+        ...basePoint,
+        biome: pixelDecoded.biomeName,
+        biomeColor: pixelDecoded.anchorHex,
+        isOcean: pixelDecoded.isOcean,
+      };
+    }
+    return basePoint;
+  }, [surfaceModel, planet, moon, hoverCoords, selectedCoords, showTileGrid, displayMode, activeInspectedTile, pixelBiomeBuffer, pixelBiomeContext]);
 
   const handleOpenSurfaceAiGen = () => {
     const isTidallyLocked = moon
@@ -333,7 +374,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
       type: 'surface',
       planetName,
       planetClass: moon ? moon.moonClass : planet.planetClass,
-      biomeName: selectedTile ? selectedTile.biomeName : 'Planetary Terrain',
+      biomeName: showTileGrid && selectedTile ? selectedTile.biomeName : currentTelemetry.biome || 'Planetary Terrain',
       secondaryBiomeName: selectedTile?.secondaryBiomeName || undefined,
       elevationMeters: currentTelemetry.elevationMeters,
       temperatureK: currentTelemetry.temperatureK,
@@ -380,13 +421,13 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
     return () => cancelAnimationFrame(rafId);
   }, [displayMode, autoSpinGlobe, isDraggingGlobe]);
 
-  // Pre-compute and cache the 720x360 base map + static Goldberg borders so mouse hover / tile selection is < 1ms
+  // Pre-compute and cache the 720x360 base map (+ optional Goldberg borders if toggled on) so mouse hover is < 1ms
   const baseMapPixels = useMemo<Uint8ClampedArray | null>(() => {
-    if (!surfaceModel || !goldbergGrid) return null;
+    if (!surfaceModel) return null;
     const width = 720;
     const height = 360;
     const buf = new Uint8ClampedArray(width * height * 4);
-    const topo = goldbergGrid.topology;
+    const topo = showTileGrid && goldbergGrid ? goldbergGrid.topology : null;
 
     for (let y = 0; y < height; y++) {
       const mapY = (y / height) * 180;
@@ -398,7 +439,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
         let g = texel.g;
         let b = texel.b;
 
-        if (showTileGrid && !isBlankSurfaceLayer) {
+        if (topo && !isBlankSurfaceLayer) {
           const hIdx = y * width + x;
           if (topo.hiResIsBorder[hIdx] === 1) {
             const tId = topo.hiResTileId[hIdx];
@@ -419,9 +460,9 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
     return buf;
   }, [surfaceModel, activeLayer, showCloudsOverlay, showTileGrid, isBlankSurfaceLayer, goldbergGrid]);
 
-  // Render 2D Cartographic Surface Map (fast memcpy from cached baseMapPixels + interactive tile highlight)
+  // Render 2D Cartographic Surface Map (fast memcpy from cached baseMapPixels + optional tile highlight)
   useEffect(() => {
-    if (displayMode !== 'map' || !baseMapPixels || !goldbergGrid) return;
+    if (displayMode !== 'map' || !baseMapPixels) return;
     const canvas = mapCanvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -436,7 +477,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
     const data = imgData.data;
     data.set(baseMapPixels);
 
-    if (showTileGrid && !isBlankSurfaceLayer && selectedTile) {
+    if (showTileGrid && goldbergGrid && !isBlankSurfaceLayer && selectedTile) {
       const topo = goldbergGrid.topology;
       const selTileId = selectedTile.tileId;
       const hovTileId = hoveredTile?.tileId ?? -1;
@@ -546,9 +587,9 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
     isBlankSurfaceLayer,
   ]);
 
-  // Render 3D Projected Globe View (projecting the exact 360x180 surface map onto a 3D sphere + Goldberg hex overlay)
+  // Render 3D Projected Globe View (projecting the exact 360x180 surface map onto a 3D sphere + optional Goldberg hex overlay)
   useEffect(() => {
-    if (displayMode !== 'globe' || !surfaceModel || !goldbergGrid) return;
+    if (displayMode !== 'globe' || !surfaceModel) return;
     const canvas = globeCanvasRef.current;
     if (!canvas) return;
 
@@ -567,7 +608,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
       selectedCoords: (showTileGrid && selectedTile)
         ? { lat: selectedTile.centerLat, lon: selectedTile.centerLon }
         : selectedCoords,
-      goldbergOverlay: showTileGrid
+      goldbergOverlay: showTileGrid && goldbergGrid
         ? {
             texelTileId: goldbergGrid.topology.texelTileId,
             cells: goldbergGrid.topology.cells,
@@ -875,7 +916,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
       <div className={`w-full flex flex-col items-center justify-center ${
         isFullscreen ? 'flex-1 h-full min-h-0 p-0 m-0 border-0 rounded-none bg-slate-950 overflow-hidden' : 'relative bg-[#0c121d] rounded-xl border border-slate-800 overflow-hidden p-2'
       }`}>
-        {isSynthesizing || !surfaceModel || !goldbergGrid ? (
+        {isSynthesizing || !surfaceModel ? (
           <div className="w-full min-h-[360px] flex flex-col items-center justify-center p-8 text-center relative overflow-hidden">
             {/* Ambient scanning background effect */}
             <div className="absolute inset-0 bg-gradient-to-b from-sky-950/20 via-transparent to-slate-950/40 pointer-events-none" />
@@ -941,9 +982,11 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
               <div className="w-full flex justify-between items-center text-[10px] text-slate-500 px-2 mt-1 flex-wrap gap-2">
                 <span>
                   Equirectangular Projection (360° × 180°) •{' '}
-                  {showTileGrid ? `Goldberg Grid (${goldbergGrid.tileCount} Tiles: 480 Hex, 12 Pent) • Double-click tile for 3D Terrain` : surfaceModel.isNoSurface
+                  {showTileGrid && goldbergGrid
+                    ? `Goldberg Grid (${goldbergGrid.tileCount} Tiles: 480 Hex, 12 Pent) • Double-click tile for 3D Terrain`
+                    : surfaceModel.isNoSurface
                     ? `${surfaceModel.atmospherePalette.classLabel} (100% Cloud Envelope)`
-                    : `Crust: ${surfaceModel.compositionPalette.compositionLabel}`}
+                    : `Pixel-Encoded Biomes • Crust: ${surfaceModel.compositionPalette.compositionLabel}`}
                 </span>
                 <span>
                   Weather: {surfaceModel.weatherRegime}
@@ -1090,11 +1133,11 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
               <div className="w-full flex justify-between items-center text-[10px] text-slate-500 px-2 mt-1 flex-wrap gap-2">
                 <span>
                   3D Spherical Projection •{' '}
-                  {showTileGrid
+                  {showTileGrid && goldbergGrid
                     ? `Goldberg Grid (${goldbergGrid.tileCount} Tiles) • Double-click tile to open 3D Terrain`
                     : surfaceModel.isNoSurface
                     ? 'Fluid/Gas Envelope'
-                    : `Crust: ${surfaceModel.compositionPalette.compositionLabel}`}{' '}
+                    : `Pixel-Encoded Biomes • Crust: ${surfaceModel.compositionPalette.compositionLabel}`}{' '}
                   • Drag to rotate
                 </span>
                 <span>
@@ -1103,7 +1146,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
               </div>
             )}
           </div>
-        ) : displayMode === 'terrain' && selectedTile ? (
+        ) : displayMode === 'terrain' && selectedTile && goldbergGrid ? (
           <LocalTileTerrainView
             surfaceModel={surfaceModel}
             goldbergGrid={goldbergGrid}
@@ -1127,7 +1170,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
             isFullscreen={isFullscreen}
             onToggleFullscreen={toggleFullscreen}
           />
-        ) : displayMode === 'horizon' && selectedTile ? (
+        ) : displayMode === 'horizon' && selectedTile && goldbergGrid ? (
           <FirstPersonSurfaceView
             surfaceModel={surfaceModel}
             goldbergGrid={goldbergGrid}
@@ -1159,7 +1202,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
 
       {/* Interactive Surface Site Telemetry Inspector (hidden in fullscreen) */}
       {!isFullscreen && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5 bg-[#151d2c] p-3 rounded-xl border border-slate-800">
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5 bg-[#151d2c] p-3 rounded-xl border border-slate-800">
           <div>
             <span className="text-sky-400 font-bold block text-[10px]">
               LAT / LONG
@@ -1168,6 +1211,21 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
               {currentTelemetry.lat >= 0 ? `${currentTelemetry.lat}°N` : `${Math.abs(currentTelemetry.lat)}°S`},{' '}
               {currentTelemetry.lon >= 0 ? `${currentTelemetry.lon}°E` : `${Math.abs(currentTelemetry.lon)}°W`}
             </b>
+          </div>
+
+          <div>
+            <span className="text-emerald-400 font-bold block text-[10px]">
+              {showTileGrid ? 'BIOME (HEX TILE)' : 'BIOME (PIXEL)'}
+            </span>
+            <div className="flex items-center gap-1.5 mt-0.5">
+              <span
+                className="w-2.5 h-2.5 rounded-sm shrink-0 border border-white/20"
+                style={{ backgroundColor: currentTelemetry.biomeColor }}
+              />
+              <b className="text-emerald-200 text-xs leading-tight truncate" title={currentTelemetry.biome}>
+                {currentTelemetry.biome}
+              </b>
+            </div>
           </div>
 
           <div>
