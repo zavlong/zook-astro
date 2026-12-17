@@ -248,9 +248,15 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
     : formatCentideg(degToCentideg(selectedCoords.lon));
 
   return (
-    <div className="w-full flex flex-col gap-2">
-      {/* Voxel Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0c121e] border border-slate-800 rounded-lg px-2.5 py-1.5 text-[11px] font-mono">
+    <div className={isFullscreen ? 'w-screen h-screen relative overflow-hidden bg-[#050811]' : 'w-full flex flex-col gap-2'}>
+      {/* Voxel Toolbar (floating bottom dock in fullscreen) */}
+      <div
+        className={
+          isFullscreen
+            ? 'fixed bottom-3 left-1/2 -translate-x-1/2 z-[100000] flex flex-wrap items-center justify-center gap-2 bg-[#0c121e]/85 backdrop-blur-md border border-slate-700/80 rounded-xl px-3 py-1.5 text-[11px] font-mono shadow-2xl'
+            : 'flex flex-wrap items-center justify-between gap-2 bg-[#0c121e] border border-slate-800 rounded-lg px-2.5 py-1.5 text-[11px] font-mono'
+        }
+      >
         <div className="flex items-center gap-1.5 flex-wrap">
           <button
             type="button"
@@ -357,8 +363,8 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
 
       {/* 3D Canvas */}
       <div
-        className={`relative w-full rounded-lg border border-slate-800 bg-[#050811] overflow-hidden ${
-          isFullscreen ? 'h-[82vh]' : 'h-[450px]'
+        className={`relative w-full bg-[#050811] overflow-hidden ${
+          isFullscreen ? 'w-screen h-screen border-0 rounded-none' : 'h-[450px] rounded-lg border border-slate-800'
         }`}
       >
         <Canvas

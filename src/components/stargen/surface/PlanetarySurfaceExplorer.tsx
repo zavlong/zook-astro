@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Map as MapIcon,
   Globe,
@@ -102,32 +103,29 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
   const toggleFullscreen = () => {
-    if (!document.fullscreenElement) {
-      if (surfaceContainerRef.current?.requestFullscreen) {
-        surfaceContainerRef.current.requestFullscreen().catch(() => {
-          setIsFullscreen(true);
-        });
-      } else {
-        setIsFullscreen(true);
+    if (!isFullscreen) {
+      setIsFullscreen(true);
+      if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+        document.documentElement.requestFullscreen().catch(() => {});
       }
     } else {
-      if (document.exitFullscreen) {
+      setIsFullscreen(false);
+      if (document.fullscreenElement && document.exitFullscreen) {
         document.exitFullscreen().catch(() => {});
       }
-      setIsFullscreen(false);
     }
   };
 
   useEffect(() => {
     const onFullscreenChange = () => {
-      if (!document.fullscreenElement && isFullscreen) {
+      if (!document.fullscreenElement) {
         setIsFullscreen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && isFullscreen) {
         setIsFullscreen(false);
-        if (document.fullscreenElement) {
+        if (document.fullscreenElement && document.exitFullscreen) {
           document.exitFullscreen().catch(() => {});
         }
       }
@@ -705,34 +703,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
     link.click();
   };
 
-  return (
-    <div
-      ref={surfaceContainerRef}
-      className={`font-mono text-xs select-none ${
-        isFullscreen
-          ? 'fixed inset-0 z-50 bg-[#070b12] w-screen h-screen overflow-hidden p-0 m-0'
-          : 'flex flex-col gap-4'
-      }`}
-      style={{
-        contentVisibility: isFullscreen ? 'visible' : 'auto',
-        containIntrinsicSize: isFullscreen ? 'none' : 'auto 720px',
-      }}
-    >
-      {/* Floating Exit Fullscreen Button */}
-      {isFullscreen && (
-        <button
-          type="button"
-          onClick={toggleFullscreen}
-          className="fixed top-3 right-3 z-50 px-3 py-1.5 rounded-lg bg-slate-950/80 hover:bg-slate-900 border border-slate-700/80 text-white text-xs font-mono flex items-center gap-1.5 shadow-2xl backdrop-blur-md cursor-pointer transition opacity-70 hover:opacity-100"
-          title="Exit Fullscreen (Esc)"
-        >
-          <Minimize2 className="w-3.5 h-3.5 text-purple-300" />
-          <span>Exit Fullscreen</span>
-        </button>
-      )}
-
-      {/* Surface Navigation Toolbar */}
-      {!isFullscreen && (
+  const surfaceNavigationToolbar = (
         <div className="flex flex-wrap items-center justify-between gap-3 bg-[#151d2c] p-2.5 rounded-xl border border-slate-800 shrink-0">
           <div className="flex items-center gap-2 flex-wrap">
           <button
@@ -927,12 +898,12 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
           </div>
         ) : null}
       </div>
-      )}
+  );
 
-      {/* Main Visual Display Area */}
-      <div className={`w-full flex flex-col items-center justify-center ${
-        isFullscreen ? 'flex-1 h-full min-h-0 p-0 m-0 border-0 rounded-none bg-slate-950 overflow-hidden' : 'relative bg-[#0c121d] rounded-xl border border-slate-800 overflow-hidden p-2'
-      }`}>
+  const mainDisplayArea = (
+    <div className={`w-full flex flex-col items-center justify-center ${
+      isFullscreen ? 'w-screen h-screen p-0 m-0 border-0 rounded-none bg-[#050811] overflow-hidden' : 'relative bg-[#0c121d] rounded-xl border border-slate-800 overflow-hidden p-2'
+    }`}>
         {isSynthesizing || !surfaceModel ? (
           <div className="w-full min-h-[360px] flex flex-col items-center justify-center p-8 text-center relative overflow-hidden">
             {/* Ambient scanning background effect */}
@@ -1227,6 +1198,37 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
           </div>
         )}
       </div>
+  );
+
+  return (
+    <div
+      ref={surfaceContainerRef}
+      className="font-mono text-xs select-none flex flex-col gap-4"
+      style={{
+        contentVisibility: isFullscreen ? 'visible' : 'auto',
+        containIntrinsicSize: isFullscreen ? 'none' : 'auto 720px',
+      }}
+    >
+      {isFullscreen && typeof document !== 'undefined'
+        ? createPortal(
+            <div className="fixed inset-0 z-[99999] w-screen h-screen bg-[#050811] overflow-hidden font-mono text-xs select-none">
+              <button
+                type="button"
+                onClick={toggleFullscreen}
+                className="fixed top-3 right-3 z-[100000] px-3 py-1.5 rounded-lg bg-slate-950/85 hover:bg-slate-900 border border-slate-700/80 text-white text-xs font-mono flex items-center gap-1.5 shadow-2xl backdrop-blur-md cursor-pointer transition opacity-80 hover:opacity-100"
+                title="Exit Fullscreen (Esc)"
+              >
+                <Minimize2 className="w-3.5 h-3.5 text-purple-300" />
+                <span>Exit Fullscreen (Esc)</span>
+              </button>
+              {mainDisplayArea}
+            </div>,
+            document.body
+          )
+        : null}
+
+      {!isFullscreen && surfaceNavigationToolbar}
+      {!isFullscreen && mainDisplayArea}
 
       {/* Interactive Surface Site Telemetry Inspector (hidden in fullscreen) */}
       {!isFullscreen && (
