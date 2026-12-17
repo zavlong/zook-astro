@@ -9,6 +9,7 @@ import {
   CustomMolecule,
   CustomMoleculeRole,
   ElementSymbol,
+  persistSavedMolecules,
 } from '../../core/celldesigner/customMolecule';
 import { BuilderToolMode, CustomMoleculePanel } from './CustomMoleculePanel';
 import { MoleculeDesignerPanel } from './MoleculeDesignerPanel';
@@ -167,15 +168,37 @@ export const BiochemistryPanel: React.FC<BiochemistryPanelProps> = React.memo(
               const nextLib = exists
                 ? config.moleculeLibrary.map((m) => (m.id === nextMol.id ? nextMol : m))
                 : [...config.moleculeLibrary, nextMol];
+              persistSavedMolecules(nextLib);
               onChangeConfig({ ...config, customMolecule: nextMol, moleculeLibrary: nextLib });
+            }}
+            onAddMoleculeToList={(molToAdd: CustomMolecule) => {
+              const savedCopy: CustomMolecule = {
+                ...molToAdd,
+                id: `custom-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+                atoms: molToAdd.atoms.map((a) => ({ ...a })),
+                bonds: molToAdd.bonds.map((b) => ({ ...b })),
+              };
+              const nextLib = [savedCopy, ...config.moleculeLibrary];
+              persistSavedMolecules(nextLib);
+              onChangeConfig({ ...config, customMolecule: savedCopy, moleculeLibrary: nextLib });
+            }}
+            onRemoveFromLibrary={(id: string) => {
+              const nextLib = config.moleculeLibrary.filter((m) => m.id !== id);
+              if (nextLib.length === 0) return;
+              persistSavedMolecules(nextLib);
+              const nextCurrent =
+                config.customMolecule.id === id ? nextLib[0] : config.customMolecule;
+              onChangeConfig({ ...config, customMolecule: nextCurrent, moleculeLibrary: nextLib });
             }}
             onSelectFromLibrary={(mol) => onChangeConfig({ ...config, customMolecule: mol })}
             onCreateNewMolecule={(role: CustomMoleculeRole) => {
               const fresh = createStarterMolecule('blank', role);
+              const nextLib = [fresh, ...config.moleculeLibrary];
+              persistSavedMolecules(nextLib);
               onChangeConfig({
                 ...config,
                 customMolecule: fresh,
-                moleculeLibrary: [...config.moleculeLibrary, fresh],
+                moleculeLibrary: nextLib,
               });
             }}
             onSelectElement={onSelectElement}

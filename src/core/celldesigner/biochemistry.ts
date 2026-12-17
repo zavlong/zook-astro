@@ -5,8 +5,8 @@ import {
 } from './codonEngine';
 import {
   computeCustomMoleculeStats,
-  createStarterLibrary,
   createStarterMolecule,
+  loadSavedMolecules,
 } from './customMolecule';
 import {
   AMMONIA_GENETIC_CONFIG,
@@ -53,7 +53,7 @@ export const BIOCHEMISTRY_PRESETS: BiochemistryPreset[] = [
       genetics: { ...DEFAULT_GENETIC_CONFIG },
       protein: { ...DEFAULT_PROTEIN_CONFIG },
       customMolecule: createStarterMolecule('ring', 'nucleobase', 'starter-base'),
-      moleculeLibrary: createStarterLibrary(),
+      moleculeLibrary: loadSavedMolecules(),
       geneBackboneId: 'starter-backbone',
       geneSequenceIds: ['starter-base', 'starter-base'],
       proteinSequenceIds: ['starter-aa', 'starter-aa'],
@@ -77,7 +77,7 @@ export const BIOCHEMISTRY_PRESETS: BiochemistryPreset[] = [
       genetics: { ...AMMONIA_GENETIC_CONFIG },
       protein: { ...AMMONIA_PROTEIN_CONFIG },
       customMolecule: createStarterMolecule('cryo_amide', 'amino_acid', 'starter-aa'),
-      moleculeLibrary: createStarterLibrary(),
+      moleculeLibrary: loadSavedMolecules(),
       geneBackboneId: 'starter-backbone',
       geneSequenceIds: ['starter-base'],
       proteinSequenceIds: ['starter-aa', 'starter-aa'],
@@ -115,7 +115,7 @@ export const BIOCHEMISTRY_PRESETS: BiochemistryPreset[] = [
         hydrophobicCore: 0.8,
       },
       customMolecule: createStarterMolecule('ring', 'nucleobase', 'starter-base'),
-      moleculeLibrary: createStarterLibrary(),
+      moleculeLibrary: loadSavedMolecules(),
       geneBackboneId: 'starter-backbone',
       geneSequenceIds: ['starter-base'],
       proteinSequenceIds: ['starter-aa'],

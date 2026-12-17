@@ -1,5 +1,5 @@
 import React from 'react';
-import { Atom, Link2, Plus, RefreshCw, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
+import { Atom, BookmarkPlus, Link2, Plus, RefreshCw, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
 import {
   computeCustomMoleculeStats,
   createFromTemplate,
@@ -25,6 +25,8 @@ interface CustomMoleculePanelProps {
   bondOrder: 1 | 2 | 3;
   toolMode: BuilderToolMode;
   onChangeMolecule: (next: CustomMolecule) => void;
+  onAddMoleculeToList: (mol: CustomMolecule) => void;
+  onRemoveFromLibrary: (id: string) => void;
   onSelectFromLibrary: (mol: CustomMolecule) => void;
   onCreateNewMolecule: (role: CustomMoleculeRole) => void;
   onSelectElement: (el: ElementSymbol) => void;
@@ -43,6 +45,8 @@ export const CustomMoleculePanel: React.FC<CustomMoleculePanelProps> = React.mem
     bondOrder,
     toolMode,
     onChangeMolecule,
+    onAddMoleculeToList,
+    onRemoveFromLibrary,
     onSelectFromLibrary,
     onCreateNewMolecule,
     onSelectElement,
@@ -53,38 +57,68 @@ export const CustomMoleculePanel: React.FC<CustomMoleculePanelProps> = React.mem
 
     return (
       <div className="flex flex-col gap-3 text-slate-200 select-none">
-        {/* Saved Library & + New */}
-        <div>
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
-              Molecule Library ({library.length})
+        {/* Saved Molecules List & Add Molecule to List Button */}
+        <div className="bg-slate-900/60 p-2.5 rounded-xl border border-slate-800 space-y-2">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[10px] font-mono uppercase tracking-wider text-slate-300 font-bold">
+              Saved Molecules ({library.length})
             </span>
-            <button
-              type="button"
-              onClick={() => onCreateNewMolecule(molecule.role)}
-              className="px-2 py-0.5 rounded bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-500/40 text-emerald-300 font-mono text-[9px] font-bold cursor-pointer"
-            >
-              + New {ROLE_LABELS[molecule.role].label}
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => onAddMoleculeToList(molecule)}
+                className="px-2 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white font-mono text-[9px] font-bold flex items-center gap-1 cursor-pointer shadow-sm"
+                title="Save current molecule as a new entry in the Saved Molecules list"
+              >
+                <BookmarkPlus className="w-3 h-3" />
+                <span>Add Molecule to List</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onCreateNewMolecule(molecule.role)}
+                className="px-1.5 py-1 rounded-lg bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-500/40 text-emerald-300 font-mono text-[9px] font-bold cursor-pointer"
+                title="Start a blank molecule"
+              >
+                + New
+              </button>
+            </div>
           </div>
-          <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto custom-scrollbar">
+
+          <div className="flex flex-col gap-1 max-h-28 overflow-y-auto custom-scrollbar">
             {library.map((item) => {
               const active = item.id === molecule.id;
               const rInfo = ROLE_LABELS[item.role];
+              const itemStats = computeCustomMoleculeStats(item, solvent);
               return (
-                <button
+                <div
                   key={item.id}
-                  type="button"
-                  onClick={() => onSelectFromLibrary(item)}
-                  className={`px-2 py-0.5 rounded-md border text-[10px] font-mono flex items-center gap-1 cursor-pointer transition ${
+                  className={`px-2 py-1 rounded-md border text-[10px] font-mono flex items-center justify-between gap-1 transition ${
                     active
                       ? 'bg-slate-800 border-cyan-400 text-white font-bold'
-                      : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-white'
+                      : 'bg-slate-950/70 border-slate-800 text-slate-300 hover:bg-slate-800/70'
                   }`}
                 >
-                  <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: rInfo.color }} />
-                  <span className="truncate max-w-[96px]">{item.name}</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectFromLibrary(item)}
+                    className="flex items-center gap-1.5 flex-1 text-left cursor-pointer min-w-0"
+                  >
+                    <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ backgroundColor: rInfo.color }} />
+                    <span className="truncate">{item.name}</span>
+                    <span className="text-[9px] text-slate-500 flex-shrink-0">{itemStats.formula}</span>
+                  </button>
+                  {library.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => onRemoveFromLibrary(item.id)}
+                      className="text-slate-500 hover:text-rose-400 cursor-pointer flex-shrink-0"
+                      title="Remove from saved list"
+                      aria-label={`Remove ${item.name}`}
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
               );
             })}
           </div>
