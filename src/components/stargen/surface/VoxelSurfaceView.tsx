@@ -83,8 +83,7 @@ function sampleChunkFloorWorldY(chunk: VoxelChunkData, wx: number, wz: number): 
   const h11 = chunk.solidHeights[z1 * chunk.dimX + x1] ?? 4;
   const hTop = h00 + (h10 - h00) * tx;
   const hBot = h01 + (h11 - h01) * tx;
-  const solidWorldY = hTop + (hBot - hTop) * tz - chunk.halfY;
-  return chunk.hasLiquid ? Math.max(solidWorldY, chunk.seaLevelWorldY) : solidWorldY;
+  return hTop + (hBot - hTop) * tz - chunk.halfY;
 }
 
 const VoxelCameraRig: React.FC<{
@@ -160,8 +159,9 @@ const VoxelCameraRig: React.FC<{
       }
 
       const centerFloorY = sampleChunkFloorWorldY(voxelChunk, 0, 0);
-      camera.position.set(0, centerFloorY + 4.5, 0);
-      ctrl.target.set(0, centerFloorY + 3.8, -4.0);
+      const spawnY = Math.max(centerFloorY, voxelChunk.hasLiquid ? voxelChunk.seaLevelWorldY : centerFloorY);
+      camera.position.set(0, spawnY + 4.5, 0);
+      ctrl.target.set(0, spawnY + 3.8, -4.0);
       ctrl.update();
     } else {
       appliedChunkKeyRef.current = '';
@@ -786,7 +786,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
                         bumpMap={biomeTextures.waterBumpMap}
                         bumpScale={0.08}
                         transparent
-                        opacity={0.76}
+                        opacity={0.62}
                         roughness={0.14}
                         metalness={0.22}
                         side={THREE.DoubleSide}

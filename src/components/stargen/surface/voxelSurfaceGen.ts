@@ -235,7 +235,8 @@ function evalBiomeHeightContribution(
   ridge: number,
   fine: number,
   lon: number,
-  seaLevelNormalized: number
+  seaLevelNormalized: number,
+  oceanDepthScale = 1.0
 ): number {
   let h = macroH * 0.62 + baseFbm * 0.24 + fine * 0.08;
   if (bId === 12 || bId === 13) {
@@ -246,7 +247,10 @@ function evalBiomeHeightContribution(
   } else if (bId === 10) {
     h += Math.sin(lon * 2.6 + baseFbm * 5.0) * 0.045;
   } else if (isOcean) {
-    h = Math.min(h, seaLevelNormalized - 0.04 - (1 - macroH) * 0.12);
+    // Differentiate Abyssal Trench (0), Deep Ocean (1), and Continental Shelf (2)
+    const trenchDepth = bId === 0 ? 0.52 : bId === 1 ? 0.34 : 0.12;
+    const abyssalFloor = seaLevelNormalized - (trenchDepth * oceanDepthScale + (1 - macroH) * 0.18 * oceanDepthScale);
+    h = Math.min(h, Math.max(0.02, abyssalFloor));
   }
   return h;
 }
@@ -262,7 +266,8 @@ function evaluateWorldColumn(
   pixelBuffer: { width: number; height: number; pixels: Uint8ClampedArray },
   planetCtx: PixelBiomePlanetContext,
   landforms: WorldLandforms,
-  lodLevel = 0
+  lodLevel = 0,
+  oceanDepthScale = 1.0
 ) {
   const seed = surfaceModel.seed;
   const macroH = sampleGridBilinear(surfaceModel.hypsometry, lat, lon);
@@ -305,10 +310,10 @@ function evaluateWorldColumn(
   const s01 = samplePixelBiomeAtLatLon(lat1, lon0, pixelBuffer, planetCtx, true);
   const s11 = samplePixelBiomeAtLatLon(lat1, lon1, pixelBuffer, planetCtx, true);
 
-  const h00 = evalBiomeHeightContribution(s00.biomeId, s00.isOcean, macroH, baseFbm, ridge, fine, lon, surfaceModel.seaLevelNormalized);
-  const h10 = evalBiomeHeightContribution(s10.biomeId, s10.isOcean, macroH, baseFbm, ridge, fine, lon, surfaceModel.seaLevelNormalized);
-  const h01 = evalBiomeHeightContribution(s01.biomeId, s01.isOcean, macroH, baseFbm, ridge, fine, lon, surfaceModel.seaLevelNormalized);
-  const h11 = evalBiomeHeightContribution(s11.biomeId, s11.isOcean, macroH, baseFbm, ridge, fine, lon, surfaceModel.seaLevelNormalized);
+  const h00 = evalBiomeHeightContribution(s00.biomeId, s00.isOcean, macroH, baseFbm, ridge, fine, lon, surfaceModel.seaLevelNormalized, oceanDepthScale);
+  const h10 = evalBiomeHeightContribution(s10.biomeId, s10.isOcean, macroH, baseFbm, ridge, fine, lon, surfaceModel.seaLevelNormalized, oceanDepthScale);
+  const h01 = evalBiomeHeightContribution(s01.biomeId, s01.isOcean, macroH, baseFbm, ridge, fine, lon, surfaceModel.seaLevelNormalized, oceanDepthScale);
+  const h11 = evalBiomeHeightContribution(s11.biomeId, s11.isOcean, macroH, baseFbm, ridge, fine, lon, surfaceModel.seaLevelNormalized, oceanDepthScale);
 
   const hTop = h00 + (h10 - h00) * fx;
   const hBot = h01 + (h11 - h01) * fx;
@@ -556,8 +561,18 @@ export function generateVoxelTerrainChunkGrid(
     hasFissures
   );
 
+  const body = moon || planet;
+  const isGlobalOceanWorld =
+    surfaceModel.hasLiquid &&
+    (planetCtx.planetClass.toLowerCase().includes('ocean') ||
+      (body.hydrosphere?.coveragePct ?? 0) >= 85 ||
+      (body.hydrosphere?.liqKm ?? 0) >= 12);
+  const oceanDepthScale = isGlobalOceanWorld ? 1.45 : 1.0;
+
   const seaLevelY = surfaceModel.hasLiquid
-    ? Math.max(6, Math.round(7 + surfaceModel.seaLevelNormalized * 34))
+    ? isGlobalOceanWorld
+      ? Math.max(36, Math.round(28 + surfaceModel.seaLevelNormalized * 28))
+      : Math.max(8, Math.round(9 + surfaceModel.seaLevelNormalized * 34))
     : 0;
 
   const colFlags = new Uint8Array(N * N);
@@ -574,7 +589,7 @@ export function generateVoxelTerrainChunkGrid(
       const lonGridIdx = Math.round(lon / stepDeg);
       const cIdx = iz * N + ix;
 
-      const ev = evaluateWorldColumn(lat, lon, surfaceModel, pixelBuffer, planetCtx, landforms, lodLevel);
+      const ev = evaluateWorldColumn(lat, lon, surfaceModel, pixelBuffer, planetCtx, landforms, lodLevel, oceanDepthScale);
       const hY = Math.max(3, Math.min(H - 14, Math.round(4 + ev.hClamped * 64)));
       solidHeights[cIdx] = hY;
 
