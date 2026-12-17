@@ -4,6 +4,7 @@ import { ORGANELLE_CATALOG } from '../../core/celldesigner/organelles';
 import { CellWorldState, MicrobeNPC, OrganelleInstance } from '../../core/celldesigner/types';
 import { MAX_DEPTH, PlayerInputState } from '../../core/celldesigner/simulation';
 import { clamp, hash2 } from '../../core/math/mathUtils';
+import { drawRealisticVent, getOceanFloorTile } from './cellTextures';
 
 interface CellCanvasProps {
   worldRef: React.MutableRefObject<CellWorldState>;
@@ -180,17 +181,35 @@ function drawMicrobeNPC(ctx: CanvasRenderingContext2D, m: MicrobeNPC, time: numb
   }
 
   drawSmoothClosedBlob(ctx, m.x, m.y, m.radius, m.heading, m.phase, m.isPredator ? 0.14 : 0.08, 14);
-  ctx.fillStyle = `${m.color}44`;
+  const bodyGrad = ctx.createRadialGradient(
+    m.x - m.radius * 0.25,
+    m.y - m.radius * 0.25,
+    m.radius * 0.1,
+    m.x,
+    m.y,
+    m.radius * 1.05
+  );
+  bodyGrad.addColorStop(0, `${m.accentColor}88`);
+  bodyGrad.addColorStop(0.65, `${m.color}44`);
+  bodyGrad.addColorStop(1, `${m.color}88`);
+  ctx.fillStyle = bodyGrad;
   ctx.fill();
   ctx.strokeStyle = m.color;
   ctx.lineWidth = m.isPredator ? 2.2 : 1.5;
   ctx.stroke();
 
-  // Inner core
-  ctx.fillStyle = m.accentColor;
+  // Internal nucleus & cytoplasmic granules for realistic dark-field microscope look
+  ctx.fillStyle = `${m.accentColor}cc`;
   ctx.beginPath();
-  ctx.arc(m.x + Math.cos(m.heading) * m.radius * 0.2, m.y + Math.sin(m.heading) * m.radius * 0.2, m.radius * 0.28, 0, Math.PI * 2);
+  ctx.arc(m.x + Math.cos(m.heading) * m.radius * 0.2, m.y + Math.sin(m.heading) * m.radius * 0.2, m.radius * 0.26, 0, Math.PI * 2);
   ctx.fill();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+  for (let g = 0; g < 3; g++) {
+    const ga = m.heading + 1.8 + g * 1.9;
+    ctx.beginPath();
+    ctx.arc(m.x + Math.cos(ga) * m.radius * 0.48, m.y + Math.sin(ga) * m.radius * 0.48, m.radius * 0.09, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   // HP bar if damaged
   if (m.hp < m.maxHp * 0.98) {
@@ -267,10 +286,10 @@ export const CellCanvas: React.FC<CellCanvasProps> = ({ worldRef, inputRef, onHu
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, viewW, viewH);
 
-      // 2. Semi-3D Ocean Floor (visible through dense water, becoming clearer as you dive down)
+      // 2. Semi-3D Textured Ocean Floor (visible through dense water, becoming clearer as you dive down)
       const floorDz = Math.max(0, MAX_DEPTH - cam.z);
       const floorScale = clamp(1 / (1 + floorDz * 0.00055), 0.62, 1.0);
-      const floorClarity = clamp(1 - floorDz / MAX_DEPTH, 0.16, 0.96);
+      const floorClarity = clamp(1 - floorDz / MAX_DEPTH, 0.18, 0.98);
 
       ctx.save();
       ctx.translate(viewW * 0.5, viewH * 0.5);
@@ -279,59 +298,21 @@ export const CellCanvas: React.FC<CellCanvasProps> = ({ worldRef, inputRef, onHu
 
       const floorHalfW = (viewW * 0.5) / (cam.zoom * floorScale) + 260;
       const floorHalfH = (viewH * 0.5) / (cam.zoom * floorScale) + 260;
-      const tileSize = 260;
-      const fStartX = Math.floor((cam.x - floorHalfW) / tileSize) * tileSize;
-      const fEndX = Math.ceil((cam.x + floorHalfW) / tileSize) * tileSize;
-      const fStartY = Math.floor((cam.y - floorHalfH) / tileSize) * tileSize;
-      const fEndY = Math.ceil((cam.y + floorHalfH) / tileSize) * tileSize;
 
-      ctx.globalAlpha = floorClarity;
-      for (let fx = fStartX; fx <= fEndX; fx += tileSize) {
-        for (let fy = fStartY; fy <= fEndY; fy += tileSize) {
-          const tx = Math.round(fx / tileSize);
-          const ty = Math.round(fy / tileSize);
-          const h = hash2(tx, ty, 4242);
-          // Seafloor sediment/basalt or cryo-ice patches
-          ctx.fillStyle = isAmmonia
-            ? h > 0.55
-              ? 'rgba(59, 28, 102, 0.55)'
-              : 'rgba(30, 14, 58, 0.45)'
-            : h > 0.55
-            ? 'rgba(15, 45, 72, 0.55)'
-            : 'rgba(8, 28, 48, 0.45)';
-          ctx.beginPath();
-          ctx.arc(fx + h * 90, fy + hash2(ty, tx, 99) * 90, 95 + h * 85, 0, Math.PI * 2);
-          ctx.fill();
-
-          if (h > 0.72) {
-            ctx.strokeStyle = isAmmonia ? 'rgba(192, 132, 252, 0.22)' : 'rgba(56, 189, 248, 0.2)';
-            ctx.lineWidth = 2;
-            ctx.beginPath();
-            ctx.arc(fx + 60, fy + 60, 42 + h * 35, 0, Math.PI * 1.4);
-            ctx.stroke();
-          }
-        }
+      // Seamless multi-octave relief-shaded seafloor texture
+      const floorTile = getOceanFloorTile(p.biochemistry.solvent);
+      const floorPattern = ctx.createPattern(floorTile, 'repeat');
+      if (floorPattern) {
+        ctx.globalAlpha = floorClarity;
+        ctx.fillStyle = floorPattern;
+        ctx.fillRect(cam.x - floorHalfW, cam.y - floorHalfH, floorHalfW * 2, floorHalfH * 2);
       }
 
-      // Seafloor Vent Craters & Glows
+      // Realistic Rocky Hydrothermal / Cryovolcanic Vent Chimneys
+      ctx.globalAlpha = clamp(floorClarity * 1.1, 0.22, 1);
       for (const v of world.vents) {
         if (Math.abs(v.x - cam.x) > floorHalfW + v.radius || Math.abs(v.y - cam.y) > floorHalfH + v.radius) continue;
-        const vGrad = ctx.createRadialGradient(v.x, v.y, 10, v.x, v.y, v.radius);
-        vGrad.addColorStop(0, v.kind === 'cryovolcanic' ? 'rgba(34, 211, 238, 0.48)' : 'rgba(251, 146, 60, 0.5)');
-        vGrad.addColorStop(0.55, v.kind === 'cryovolcanic' ? 'rgba(56, 189, 248, 0.14)' : 'rgba(234, 88, 12, 0.14)');
-        vGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-        ctx.fillStyle = vGrad;
-        ctx.beginPath();
-        ctx.arc(v.x, v.y, v.radius, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = v.kind === 'cryovolcanic' ? '#1e293b' : '#292524';
-        ctx.beginPath();
-        ctx.arc(v.x, v.y, 24, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = v.kind === 'cryovolcanic' ? '#22d3ee' : '#fb923c';
-        ctx.lineWidth = 2;
-        ctx.stroke();
+        drawRealisticVent(ctx, v, world.time);
       }
       ctx.globalAlpha = 1;
       ctx.restore();
@@ -343,6 +324,17 @@ export const CellCanvas: React.FC<CellCanvasProps> = ({ worldRef, inputRef, onHu
           ? `rgba(24, 10, 54, ${waterFogAlpha.toFixed(3)})`
           : `rgba(7, 27, 48, ${waterFogAlpha.toFixed(3)})`;
         ctx.fillRect(0, 0, viewW, viewH);
+      }
+
+      // Subtle suspended marine snow / micro-particulates in the water column
+      ctx.fillStyle = isAmmonia ? 'rgba(216, 180, 254, 0.22)' : 'rgba(186, 230, 253, 0.22)';
+      for (let s = 0; s < 28; s++) {
+        const sx = ((hash2(s, 11, 303) * 2000 - cam.x * 0.45 + world.time * (6 + (s % 5) * 2)) % viewW + viewW) % viewW;
+        const sy = ((hash2(s, 29, 303) * 2000 - cam.y * 0.45 + Math.sin(world.time * 0.6 + s) * 18) % viewH + viewH) % viewH;
+        const sr = 0.8 + (s % 3) * 0.55;
+        ctx.beginPath();
+        ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+        ctx.fill();
       }
 
       // Helper for semi-3D perspective projection of water-column entities
@@ -372,13 +364,24 @@ export const CellCanvas: React.FC<CellCanvasProps> = ({ worldRef, inputRef, onHu
 
         ctx.save();
         ctx.globalAlpha = alpha;
-        ctx.fillStyle = n.color;
+        const nGrad = ctx.createRadialGradient(sx - r * 0.3, sy - r * 0.3, r * 0.1, sx, sy, r);
+        nGrad.addColorStop(0, '#ffffff');
+        nGrad.addColorStop(0.4, n.color);
+        nGrad.addColorStop(1, `${n.color}88`);
+        ctx.fillStyle = nGrad;
         ctx.beginPath();
-        ctx.arc(sx, sy, r, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = `${n.color}33`;
-        ctx.beginPath();
-        ctx.arc(sx, sy, r * 2.1, 0, Math.PI * 2);
+        if (n.kind === 'mineral') {
+          // Crystalline mineral shard
+          for (let k = 0; k < 5; k++) {
+            const a = n.phase * 0.2 + (k / 5) * Math.PI * 2;
+            const kr = k % 2 === 0 ? r * 1.15 : r * 0.72;
+            if (k === 0) ctx.moveTo(sx + Math.cos(a) * kr, sy + Math.sin(a) * kr);
+            else ctx.lineTo(sx + Math.cos(a) * kr, sy + Math.sin(a) * kr);
+          }
+          ctx.closePath();
+        } else {
+          ctx.arc(sx, sy, r, 0, Math.PI * 2);
+        }
         ctx.fill();
         ctx.restore();
       }
