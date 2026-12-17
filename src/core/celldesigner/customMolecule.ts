@@ -134,38 +134,88 @@ export function attachAtomToTarget(
   const target = mol.atoms.find((a) => a.id === targetAtomId);
   if (!target) return mol;
 
-  // Pick a direction away from existing neighbors
-  const avgDir = { x: 0, y: 0, z: 0 };
-  let neighborCount = 0;
+  // Gather unit vectors from target -> existing neighbors and check bond orders
+  const neighborDirs: { x: number; y: number; z: number }[] = [];
+  let hasMultipleBond = order > 1;
   for (const b of mol.bonds) {
     const otherId = b.a === targetAtomId ? b.b : b.b === targetAtomId ? b.a : null;
     if (otherId !== null) {
+      if (b.order > 1) hasMultipleBond = true;
       const other = mol.atoms.find((a) => a.id === otherId);
       if (other) {
-        avgDir.x += target.x - other.x;
-        avgDir.y += target.y - other.y;
-        avgDir.z += target.z - other.z;
-        neighborCount++;
+        const vx = other.x - target.x;
+        const vy = other.y - target.y;
+        const vz = other.z - target.z;
+        const l = Math.hypot(vx, vy, vz) || 1;
+        neighborDirs.push({ x: vx / l, y: vy / l, z: vz / l });
       }
     }
   }
 
-  let dx = 1;
-  let dy = 0.4;
-  let dz = 0.25;
-  if (neighborCount > 0) {
-    const jitter = ((mol.nextId * 1.618) % 1) - 0.5;
-    dx = avgDir.x + jitter * 0.7;
-    dy = avgDir.y + (((mol.nextId * 2.718) % 1) - 0.5) * 0.7;
-    dz = avgDir.z + (((mol.nextId * 3.141) % 1) - 0.5) * 0.7;
-  }
-  const len = Math.hypot(dx, dy, dz) || 1;
-  const bondLen = element === 'H' ? 0.85 : 1.15;
+  const normalize = (x: number, y: number, z: number) => {
+    const l = Math.hypot(x, y, z) || 1;
+    return { x: x / l, y: y / l, z: z / l };
+  };
+  const cross = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => ({
+    x: a.y * b.z - a.z * b.y,
+    y: a.z * b.x - a.x * b.z,
+    z: a.x * b.y - a.y * b.x,
+  });
 
+  let dir = { x: 0.85, y: 0.35, z: 0.38 };
+
+  if (neighborDirs.length === 1) {
+    const d = neighborDirs[0]; // points toward existing neighbor
+    const away = { x: -d.x, y: -d.y, z: -d.z };
+    if (order === 3) {
+      dir = away; // Linear 180 deg
+    } else {
+      const ref = Math.abs(d.y) < 0.85 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
+      const perp = normalize(cross(d, ref).x, cross(d, ref).y, cross(d, ref).z);
+      const tilt = hasMultipleBond ? Math.PI / 3 : (70.53 * Math.PI) / 180; // 120 deg vs 109.5 deg
+      dir = normalize(
+        away.x * Math.cos(tilt) + perp.x * Math.sin(tilt),
+        away.y * Math.cos(tilt) + perp.y * Math.sin(tilt),
+        away.z * Math.cos(tilt) + perp.z * Math.sin(tilt)
+      );
+    }
+  } else if (neighborDirs.length === 2) {
+    const d1 = neighborDirs[0];
+    const d2 = neighborDirs[1];
+    const bis = normalize(-(d1.x + d2.x), -(d1.y + d2.y), -(d1.z + d2.z));
+    const nRaw = cross(d1, d2);
+    const nLen = Math.hypot(nRaw.x, nRaw.y, nRaw.z);
+    const norm = nLen > 0.05 ? { x: nRaw.x / nLen, y: nRaw.y / nLen, z: nRaw.z / nLen } : { x: 0, y: 0, z: 1 };
+
+    if (hasMultipleBond || target.element === 'B') {
+      dir = bis; // Trigonal planar 120 deg
+    } else {
+      // Tetrahedral sp3: 54.75 deg above/below the plane
+      const phi = (54.75 * Math.PI) / 180;
+      const sign = mol.nextId % 2 === 0 ? 1 : -1;
+      dir = normalize(
+        bis.x * Math.cos(phi) + norm.x * Math.sin(phi) * sign,
+        bis.y * Math.cos(phi) + norm.y * Math.sin(phi) * sign,
+        bis.z * Math.cos(phi) + norm.z * Math.sin(phi) * sign
+      );
+    }
+  } else if (neighborDirs.length >= 3) {
+    let sx = 0;
+    let sy = 0;
+    let sz = 0;
+    for (const d of neighborDirs) {
+      sx += d.x;
+      sy += d.y;
+      sz += d.z;
+    }
+    dir = normalize(-sx, -sy, -sz);
+  }
+
+  const bondLen = element === 'H' ? 0.85 : order === 2 ? 1.05 : 1.15;
   const newAtomId = mol.nextId;
   const newBondId = mol.nextId + 1;
 
-  return {
+  const updated: CustomMolecule = {
     ...mol,
     nextId: mol.nextId + 2,
     atoms: [
@@ -173,13 +223,117 @@ export function attachAtomToTarget(
       {
         id: newAtomId,
         element,
-        x: target.x + (dx / len) * bondLen,
-        y: target.y + (dy / len) * bondLen,
-        z: target.z + (dz / len) * bondLen,
+        x: target.x + dir.x * bondLen,
+        y: target.y + dir.y * bondLen,
+        z: target.z + dir.z * bondLen,
       },
     ],
     bonds: [...mol.bonds, { id: newBondId, a: targetAtomId, b: newAtomId, order }],
   };
+
+  return relaxMolecule3D(updated, 24);
+}
+
+/**
+ * Runs a fast 3D VSEPR / force-directed relaxation so bonded lengths,
+ * tetrahedral/planar angles, and non-bonded steric repulsion settle into true 3D.
+ */
+export function relaxMolecule3D(mol: CustomMolecule, iterations = 36): CustomMolecule {
+  if (mol.atoms.length <= 1) return mol;
+  const atoms = mol.atoms.map((a) => ({ ...a }));
+  const idToIdx = new Map<number, number>();
+  atoms.forEach((a, i) => idToIdx.set(a.id, i));
+
+  // Build adjacency for 1-3 angle repulsion
+  const adj: number[][] = atoms.map(() => []);
+  const bondedPairs = new Set<string>();
+  for (const b of mol.bonds) {
+    const ia = idToIdx.get(b.a);
+    const ib = idToIdx.get(b.b);
+    if (ia !== undefined && ib !== undefined) {
+      adj[ia].push(ib);
+      adj[ib].push(ia);
+      bondedPairs.add(`${Math.min(ia, ib)}_${Math.max(ia, ib)}`);
+    }
+  }
+
+  for (let iter = 0; iter < iterations; iter++) {
+    const fx = new Float64Array(atoms.length);
+    const fy = new Float64Array(atoms.length);
+    const fz = new Float64Array(atoms.length);
+
+    // 1. Bond-length springs
+    for (const b of mol.bonds) {
+      const ia = idToIdx.get(b.a);
+      const ib = idToIdx.get(b.b);
+      if (ia === undefined || ib === undefined) continue;
+      const a = atoms[ia];
+      const bAtom = atoms[ib];
+      const ideal = a.element === 'H' || bAtom.element === 'H' ? 0.85 : b.order > 1 ? 1.04 : 1.15;
+      const dx = bAtom.x - a.x;
+      const dy = bAtom.y - a.y;
+      const dz = bAtom.z - a.z;
+      const dist = Math.hypot(dx, dy, dz) || 0.001;
+      const force = (dist - ideal) * 0.35;
+      const ux = (dx / dist) * force;
+      const uy = (dy / dist) * force;
+      const uz = (dz / dist) * force;
+      fx[ia] += ux;
+      fy[ia] += uy;
+      fz[ia] += uz;
+      fx[ib] -= ux;
+      fy[ib] -= uy;
+      fz[ib] -= uz;
+    }
+
+    // 2. Non-bonded VSEPR / steric repulsion (pushes substituents into 3D)
+    for (let i = 0; i < atoms.length; i++) {
+      for (let j = i + 1; j < atoms.length; j++) {
+        if (bondedPairs.has(`${i}_${j}`)) continue;
+        const dx = atoms[j].x - atoms[i].x;
+        const dy = atoms[j].y - atoms[i].y;
+        const dz = atoms[j].z - atoms[i].z;
+        const d2 = dx * dx + dy * dy + dz * dz + 0.04;
+        const dist = Math.sqrt(d2);
+        const rep = 0.22 / d2;
+        const ux = (dx / dist) * rep;
+        const uy = (dy / dist) * rep;
+        const uz = (dz / dist) * rep;
+        fx[i] -= ux;
+        fy[i] -= uy;
+        fz[i] -= uz;
+        fx[j] += ux;
+        fy[j] += uy;
+        fz[j] += uz;
+      }
+    }
+
+    for (let i = 0; i < atoms.length; i++) {
+      atoms[i].x += clamp(fx[i], -0.18, 0.18);
+      atoms[i].y += clamp(fy[i], -0.18, 0.18);
+      atoms[i].z += clamp(fz[i], -0.18, 0.18);
+    }
+  }
+
+  // Re-center molecule around origin
+  let cx = 0;
+  let cy = 0;
+  let cz = 0;
+  for (const a of atoms) {
+    cx += a.x;
+    cy += a.y;
+    cz += a.z;
+  }
+  cx /= atoms.length;
+  cy /= atoms.length;
+  cz /= atoms.length;
+  for (const a of atoms) {
+    a.x -= cx;
+    a.y -= cy;
+    a.z -= cz;
+  }
+
+  return { ...mol, atoms };
 }
 
 export function saturateWithHydrogens(mol: CustomMolecule): CustomMolecule {

@@ -6,6 +6,7 @@ import {
   CustomMolecule,
   ELEMENT_LIST,
   ElementSymbol,
+  relaxMolecule3D,
   saturateWithHydrogens,
 } from '../../core/celldesigner/customMolecule';
 import { SolventType } from '../../core/celldesigner/types';
@@ -150,10 +151,18 @@ export const CustomMoleculePanel: React.FC<CustomMoleculePanelProps> = React.mem
           <button
             type="button"
             onClick={() => onChangeMolecule(saturateWithHydrogens(molecule))}
-            className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 font-mono text-[10px] font-bold cursor-pointer transition"
+            className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 font-mono text-[10px] font-bold cursor-pointer transition"
             title="Saturate open valences with Hydrogen atoms"
           >
             + Auto H
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeMolecule(relaxMolecule3D(molecule, 45))}
+            className="px-2 py-1 rounded-lg bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/50 text-cyan-200 font-mono text-[10px] font-bold cursor-pointer transition"
+            title="Relax bond lengths & 3D VSEPR angles"
+          >
+            3D Relax
           </button>
         </div>
 
