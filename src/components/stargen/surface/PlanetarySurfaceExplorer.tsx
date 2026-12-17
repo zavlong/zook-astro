@@ -13,6 +13,7 @@ import {
   Sparkles,
   Maximize2,
   Minimize2,
+  Box,
 } from 'lucide-react';
 import {
   RealisticPlanetBody,
@@ -44,6 +45,7 @@ import {
 } from './pixelBiomeBackup';
 import { LocalTileTerrainView } from './LocalTileTerrainView';
 import { FirstPersonSurfaceView } from './FirstPersonSurfaceView';
+import { VoxelSurfaceView } from './VoxelSurfaceView';
 import { PlanetaryChemistrySection } from './PlanetaryChemistrySection';
 import { SurfaceEcosystemPanel } from './SurfaceEcosystemPanel';
 import { AiImageGenModal, AiImageTarget } from '../modals/AiImageGenModal';
@@ -60,7 +62,7 @@ interface PlanetarySurfaceExplorerProps {
 }
 
 type MapLayer = SurfaceMapLayerType;
-type DisplayMode = 'map' | 'globe' | 'terrain' | 'horizon';
+type DisplayMode = 'map' | 'globe' | 'voxel' | 'terrain' | 'horizon';
 
 export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> = ({
   planet,
@@ -760,6 +762,20 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
 
           <button
             type="button"
+            onClick={() => setDisplayMode('voxel')}
+            className={`px-3 py-1.5 rounded-lg border font-bold flex items-center gap-1.5 transition cursor-pointer ${
+              displayMode === 'voxel'
+                ? 'bg-violet-950/80 border-violet-500 text-violet-200'
+                : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+            }`}
+            title="Explore 3D Voxel Planet Sphere & Local Voxel Terrain Strata"
+          >
+            <Box className="w-3.5 h-3.5" />
+            Voxel Surface
+          </button>
+
+          <button
+            type="button"
             onClick={() => setDisplayMode('terrain')}
             className={`px-3 py-1.5 rounded-lg border font-bold flex items-center gap-1.5 transition cursor-pointer ${
               displayMode === 'terrain'
@@ -1146,6 +1162,17 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
               </div>
             )}
           </div>
+        ) : displayMode === 'voxel' && pixelBiomeBuffer && pixelBiomeContext ? (
+          <VoxelSurfaceView
+            surfaceModel={surfaceModel}
+            pixelBuffer={pixelBiomeBuffer}
+            planetCtx={pixelBiomeContext}
+            planet={planet}
+            moon={moon}
+            selectedCoords={selectedCoords}
+            onSelectCoords={setSelectedCoords}
+            isFullscreen={isFullscreen}
+          />
         ) : displayMode === 'terrain' && selectedTile && goldbergGrid ? (
           <LocalTileTerrainView
             surfaceModel={surfaceModel}
