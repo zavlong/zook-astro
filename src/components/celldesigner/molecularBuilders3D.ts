@@ -26,7 +26,11 @@ export function addBond(
  * (deoxyribose, ribose + 2'-OH, threose 4-ring, acyclic GNA), and purine/pyrimidine
  * base-pair rings & substituents visibly update with `genetics`.
  */
-export function buildDnaHelixGroup(genetics: GeneticConfig): THREE.Group {
+export function buildDnaHelixGroup(
+  genetics: GeneticConfig,
+  customBackbone?: CustomMolecule,
+  customBases: CustomMolecule[] = []
+): THREE.Group {
   const group = new THREE.Group();
 
   const matC = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.35, metalness: 0.1 });
@@ -152,6 +156,40 @@ export function buildDnaHelixGroup(genetics: GeneticConfig): THREE.Group {
   const radius = 2.45;
   const rise = 0.85;
 
+  const renderCustomMolAt = (
+    mol: CustomMolecule,
+    origin: THREE.Vector3,
+    inwardDir: THREE.Vector3,
+    scale: number
+  ) => {
+    const up = new THREE.Vector3(0, 1, 0);
+    const side = new THREE.Vector3().crossVectors(inwardDir, up).normalize();
+    const posMap = new Map<number, THREE.Vector3>();
+    for (const a of mol.atoms) {
+      const info = ELEMENT_CATALOG[a.element];
+      const p = origin
+        .clone()
+        .addScaledVector(inwardDir, a.x * scale)
+        .addScaledVector(up, a.y * scale)
+        .addScaledVector(side, a.z * scale);
+      posMap.set(a.id, p);
+      const geom = new THREE.SphereGeometry(info.radius * 0.68, 10, 10);
+      const mat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(info.color),
+        roughness: 0.3,
+        metalness: a.element === 'Fe' || a.element === 'Cu' ? 0.45 : 0.1,
+      });
+      const mesh = new THREE.Mesh(geom, mat);
+      mesh.position.copy(p);
+      group.add(mesh);
+    }
+    for (const b of mol.bonds) {
+      const p1 = posMap.get(b.a);
+      const p2 = posMap.get(b.b);
+      if (p1 && p2) addBond(group, p1, p2, 0.036, matBond);
+    }
+  };
+
   let prevS1: THREE.Vector3 | null = null;
   let prevS2: THREE.Vector3 | null = null;
 
@@ -167,8 +205,15 @@ export function buildDnaHelixGroup(genetics: GeneticConfig): THREE.Group {
     const bb1Pos = out1.clone().multiplyScalar(radius).add(new THREE.Vector3(0, y, 0));
     const bb2Pos = out2.clone().multiplyScalar(radius).add(new THREE.Vector3(0, y, 0));
 
-    const bb1Anchor = buildBackboneUnit(bb1Pos, out1, up);
-    const bb2Anchor = buildBackboneUnit(bb2Pos, out2, up.clone().negate());
+    let bb1Anchor = bb1Pos;
+    let bb2Anchor = bb2Pos;
+    if (customBackbone && customBackbone.atoms.length > 0) {
+      renderCustomMolAt(customBackbone, bb1Pos, out1.clone().negate(), 0.24);
+      renderCustomMolAt(customBackbone, bb2Pos, out2.clone().negate(), 0.24);
+    } else {
+      bb1Anchor = buildBackboneUnit(bb1Pos, out1, up);
+      bb2Anchor = buildBackboneUnit(bb2Pos, out2, up.clone().negate());
+    }
 
     const s1Anchor = bb1Pos.clone().addScaledVector(out1, -0.45);
     const s2Anchor = bb2Pos.clone().addScaledVector(out2, -0.45);
@@ -182,6 +227,29 @@ export function buildDnaHelixGroup(genetics: GeneticConfig): THREE.Group {
 
     const baseStart1 = buildSugarUnit(s1Anchor, out1.clone().negate(), up);
     const baseStart2 = buildSugarUnit(s2Anchor, out2.clone().negate(), up.clone().negate());
+
+    // If custom nucleobases are slotted in the Gene Strand Sequence, render them!
+    if (customBases.length > 0) {
+      const baseMol = customBases[i % customBases.length];
+      const rungDir = new THREE.Vector3().subVectors(baseStart2, baseStart1).normalize();
+      renderCustomMolAt(
+        baseMol,
+        baseStart1.clone().addScaledVector(rungDir, 0.55),
+        rungDir,
+        0.34
+      );
+      renderCustomMolAt(
+        baseMol,
+        baseStart2.clone().addScaledVector(rungDir, -0.55),
+        rungDir.clone().negate(),
+        0.34
+      );
+      // Central H-bonds bridging the two custom bases
+      const mid1 = baseStart1.clone().lerp(baseStart2, 0.44);
+      const mid2 = baseStart1.clone().lerp(baseStart2, 0.56);
+      addBond(group, mid1, mid2, 0.025, matHBond);
+      continue;
+    }
 
     // Base-pair rung connecting baseStart1 -> baseStart2
     const dir = new THREE.Vector3().subVectors(baseStart2, baseStart1);

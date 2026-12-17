@@ -20,6 +20,9 @@ interface MolecularViewer3DProps {
   genetics: GeneticConfig;
   protein: ProteinConfig;
   customMolecule: CustomMolecule;
+  moleculeLibrary?: CustomMolecule[];
+  geneBackboneId?: string | null;
+  geneSequenceIds?: string[];
   selectedAtomId: number | null;
   onClickAtom?: (atomId: number) => void;
 }
@@ -29,6 +32,9 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
   genetics,
   protein,
   customMolecule,
+  moleculeLibrary = [],
+  geneBackboneId = null,
+  geneSequenceIds = [],
   selectedAtomId,
   onClickAtom,
 }) => {
@@ -183,9 +189,15 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
       });
     }
 
+    const libMap = new Map(moleculeLibrary.map((m) => [m.id, m]));
+    const customBackbone = geneBackboneId ? libMap.get(geneBackboneId) : undefined;
+    const customBases = geneSequenceIds
+      .map((id) => libMap.get(id))
+      .filter((m): m is CustomMolecule => Boolean(m));
+
     const nextGroup =
       mode === 'dna'
-        ? buildDnaHelixGroup(genetics)
+        ? buildDnaHelixGroup(genetics, customBackbone, customBases)
         : mode === 'protein'
         ? buildProteinRibbonGroup(protein)
         : buildCustomMoleculeGroup(customMolecule, selectedAtomId);
@@ -193,7 +205,7 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
     nextGroup.rotation.y = rotRef.current.y;
     modelGroupRef.current = nextGroup;
     scene.add(nextGroup);
-  }, [mode, genetics, protein, customMolecule, selectedAtomId]);
+  }, [mode, genetics, protein, customMolecule, moleculeLibrary, geneBackboneId, geneSequenceIds, selectedAtomId]);
 
   const bbInfo = BACKBONE_INFO[genetics.backbone];
   const sgInfo = SUGAR_INFO[genetics.sugar];

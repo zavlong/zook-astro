@@ -428,6 +428,9 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
                 genetics={p.biochemistry.genetics}
                 protein={p.biochemistry.protein}
                 customMolecule={p.biochemistry.customMolecule}
+                moleculeLibrary={p.biochemistry.moleculeLibrary}
+                geneBackboneId={p.biochemistry.geneBackboneId}
+                geneSequenceIds={p.biochemistry.geneSequenceIds}
                 selectedAtomId={selectedAtomId}
                 onClickAtom={handleClickAtom}
               />
