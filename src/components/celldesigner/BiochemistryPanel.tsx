@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
-import { Atom, Droplets, Thermometer, FlaskConical, Shield, Zap } from 'lucide-react';
+import React from 'react';
+import { Atom, Dna, Droplets, Thermometer, FlaskConical, Shield, Zap } from 'lucide-react';
 import { MoleculeDesignerPanel } from './MoleculeDesignerPanel';
+import { ProteinDesignerPanel } from './ProteinDesignerPanel';
 import {
   BIOCHEMISTRY_PRESETS,
   MEMBRANE_INFO,
@@ -17,7 +18,11 @@ import {
   SolventType,
 } from '../../core/celldesigner/types';
 
+export type LeftLabTab = 'biochem' | 'dna' | 'protein';
+
 interface BiochemistryPanelProps {
+  activeTab: LeftLabTab;
+  onChangeTab: (tab: LeftLabTab) => void;
   config: BiochemistryConfig;
   telemetry: BiochemistryTelemetry;
   localTempK: number;
@@ -28,45 +33,63 @@ interface BiochemistryPanelProps {
 const PIGMENT_SWATCHES = ['#38bdf8', '#22c55e', '#c084fc', '#fb923c', '#f43f5e', '#eab308', '#2dd4bf'];
 
 export const BiochemistryPanel: React.FC<BiochemistryPanelProps> = React.memo(
-  ({ config, telemetry, localTempK, onChangeConfig, onSelectSolvent }) => {
-    const [activeTab, setActiveTab] = useState<'biochem' | 'molecule'>('biochem');
+  ({ activeTab, onChangeTab, config, telemetry, localTempK, onChangeConfig, onSelectSolvent }) => {
     const solv = SOLVENT_PROPERTIES[config.solvent];
 
     return (
       <aside className="w-80 max-w-full h-full flex flex-col bg-slate-950/88 backdrop-blur-xl border-r border-slate-800/80 text-slate-200 overflow-y-auto custom-scrollbar p-4 gap-4 select-none">
-        {/* Tab Switcher: Biochemistry vs Molecule Designer */}
-        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-900/90 border border-slate-800">
+        {/* Tab Switcher: Biochemistry | DNA/XNA | Protein */}
+        <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-slate-900/90 border border-slate-800">
           <button
             type="button"
-            onClick={() => setActiveTab('biochem')}
-            className={`px-2 py-1.5 rounded-lg font-mono text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition cursor-pointer ${
+            onClick={() => onChangeTab('biochem')}
+            className={`px-1.5 py-1.5 rounded-lg font-mono text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-1 transition cursor-pointer ${
               activeTab === 'biochem'
                 ? 'bg-cyan-600 text-white shadow-sm'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <FlaskConical className="w-3.5 h-3.5" />
+            <FlaskConical className="w-3 h-3" />
             <span>Biochem</span>
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('molecule')}
-            className={`px-2 py-1.5 rounded-lg font-mono text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition cursor-pointer ${
-              activeTab === 'molecule'
+            onClick={() => onChangeTab('dna')}
+            className={`px-1.5 py-1.5 rounded-lg font-mono text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-1 transition cursor-pointer ${
+              activeTab === 'dna'
                 ? 'bg-purple-600 text-white shadow-sm'
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            <Atom className="w-3.5 h-3.5" />
-            <span>Molecule Lab</span>
+            <Dna className="w-3 h-3" />
+            <span>DNA/XNA</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeTab('protein')}
+            className={`px-1.5 py-1.5 rounded-lg font-mono text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-1 transition cursor-pointer ${
+              activeTab === 'protein'
+                ? 'bg-sky-600 text-white shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Atom className="w-3 h-3" />
+            <span>Protein</span>
           </button>
         </div>
 
-        {activeTab === 'molecule' ? (
+        {activeTab === 'dna' ? (
           <MoleculeDesignerPanel
             solvent={config.solvent}
             genetics={config.genetics}
             onChangeGenetics={(nextGen) => onChangeConfig({ ...config, genetics: nextGen })}
+          />
+        ) : activeTab === 'protein' ? (
+          <ProteinDesignerPanel
+            solvent={config.solvent}
+            temperatureK={localTempK}
+            protein={config.protein}
+            onChangeProtein={(nextProt) => onChangeConfig({ ...config, protein: nextProt })}
           />
         ) : (
           <>

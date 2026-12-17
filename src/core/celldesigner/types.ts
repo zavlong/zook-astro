@@ -1,4 +1,5 @@
 import type { GeneticConfig } from './genetics';
+import type { ProteinConfig } from './proteins';
 
 export type SolventType = 'water' | 'ammonia';
 
@@ -42,6 +43,7 @@ export interface BiochemistryConfig {
   polymer: PolymerType;
   pigmentHex: string;
   genetics: GeneticConfig;
+  protein: ProteinConfig;
 }
 
 export interface OrganelleDefinition {

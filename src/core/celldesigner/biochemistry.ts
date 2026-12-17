@@ -5,6 +5,11 @@ import {
   DEFAULT_GENETIC_CONFIG,
 } from './genetics';
 import {
+  AMMONIA_PROTEIN_CONFIG,
+  computeProteinTelemetry,
+  DEFAULT_PROTEIN_CONFIG,
+} from './proteins';
+import {
   BiochemistryConfig,
   BiochemistryTelemetry,
   MembraneType,
@@ -37,6 +42,7 @@ export const BIOCHEMISTRY_PRESETS: BiochemistryPreset[] = [
       polymer: 'actin_cytoskeleton',
       pigmentHex: '#38bdf8',
       genetics: { ...DEFAULT_GENETIC_CONFIG },
+      protein: { ...DEFAULT_PROTEIN_CONFIG },
     },
   },
   {
@@ -52,6 +58,7 @@ export const BIOCHEMISTRY_PRESETS: BiochemistryPreset[] = [
       polymer: 'trehalose_hydrogel',
       pigmentHex: '#c084fc',
       genetics: { ...AMMONIA_GENETIC_CONFIG },
+      protein: { ...AMMONIA_PROTEIN_CONFIG },
     },
   },
   {
@@ -72,6 +79,15 @@ export const BIOCHEMISTRY_PRESETS: BiochemistryPreset[] = [
         baseAlphabet: 'metal_pair_4',
         gcRatio: 0.72,
         supercoilDensity: 0.85,
+      },
+      protein: {
+        name: 'Vent Ferredoxin Core',
+        fold: 'tim_barrel',
+        cofactor: 'fe_s_cluster',
+        ribbonColor: '#f97316',
+        helixRatio: 0.62,
+        disulfideBridges: 5,
+        hydrophobicCore: 0.8,
       },
     },
   },
@@ -249,16 +265,17 @@ export function computeBiochemistryTelemetry(
   const rawFluidity = Math.exp(-(dT * dT) / (2 * mem.sigmaK * mem.sigmaK)) * 100;
   const membraneFluidity = clamp(Math.round(rawFluidity), 8, 100);
 
-  // 2. Osmotic Stability (salinity stress vs polymer & contractile vacuole)
+  // 2. Osmotic Stability (salinity stress vs polymer, contractile vacuole & protein porin)
+  const protTel = computeProteinTelemetry(config.protein, config.solvent, localTempK);
   const idealSalinity = config.solvent === 'water' ? 0.35 : 0.28;
   const salinityStress = Math.abs(config.salinity - idealSalinity) * 75;
   const osmoticStability = clamp(
-    Math.round(78 - salinityStress + poly.osmoticBonus + vacLvl * 15),
+    Math.round(78 - salinityStress + poly.osmoticBonus + vacLvl * 15 + protTel.osmoticShield * 0.5),
     10,
     100
   );
 
-  // 3. Enzyme Catalytic Efficiency (incorporates genetic polymer compatibility & ribozyme/hachimoji bonuses)
+  // 3. Enzyme Catalytic Efficiency (incorporates genetic polymer & folded protein catalytic rate)
   const genTel = computeGeneticTelemetry(config.genetics, config.solvent);
   const fluidityFactor = 0.45 + 0.55 * (membraneFluidity / 100);
   const solventMatchBonus =
@@ -269,7 +286,11 @@ export function computeBiochemistryTelemetry(
   const enzymeEfficiency = Math.max(
     25,
     Math.round(
-      100 * fluidityFactor * solventMatchBonus * (1 + nucleusLvl * 0.1) * (1 + genTel.enzymeBonusPct / 100)
+      100 *
+        fluidityFactor *
+        solventMatchBonus *
+        (1 + nucleusLvl * 0.1) *
+        (1 + (genTel.enzymeBonusPct + protTel.catalyticRate) / 100)
     )
   );
 

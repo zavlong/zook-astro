@@ -16,6 +16,10 @@ import {
   AMMONIA_GENETIC_CONFIG,
   DEFAULT_GENETIC_CONFIG,
 } from '../../core/celldesigner/genetics';
+import {
+  AMMONIA_PROTEIN_CONFIG,
+  DEFAULT_PROTEIN_CONFIG,
+} from '../../core/celldesigner/proteins';
 import { getOrganelleUpgradeCost } from '../../core/celldesigner/organelles';
 import {
   createInitialWorld,
@@ -30,9 +34,10 @@ import {
   OrganelleId,
   SolventType,
 } from '../../core/celldesigner/types';
-import { BiochemistryPanel } from './BiochemistryPanel';
+import { BiochemistryPanel, LeftLabTab } from './BiochemistryPanel';
 import { CellCanvas } from './CellCanvas';
 import { CellGuideModal } from './CellGuideModal';
+import { MolecularViewer3D } from './MolecularViewer3D';
 import { OrganelleEvolutionPanel } from './OrganelleEvolutionPanel';
 
 interface CellDesignerAppProps {
@@ -54,6 +59,8 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
   const [, setHudTick] = useState(0);
   const [showBiochem, setShowBiochem] = useState(true);
   const [showEvo, setShowEvo] = useState(true);
+  const [leftTab, setLeftTab] = useState<LeftLabTab>('biochem');
+  const [centerView, setCenterView] = useState<'ocean' | '3d-mol'>('ocean');
   const [guideOpen, setGuideOpen] = useState(false);
 
   const forceHudUpdate = useCallback(() => {
@@ -166,6 +173,7 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
         polymer: solvent === 'ammonia' ? 'trehalose_hydrogel' : 'actin_cytoskeleton',
         pigmentHex: solvent === 'ammonia' ? '#c084fc' : '#38bdf8',
         genetics: solvent === 'ammonia' ? { ...AMMONIA_GENETIC_CONFIG } : { ...DEFAULT_GENETIC_CONFIG },
+        protein: solvent === 'ammonia' ? { ...AMMONIA_PROTEIN_CONFIG } : { ...DEFAULT_PROTEIN_CONFIG },
       });
     },
     [handleChangeConfig]
@@ -324,6 +332,11 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
         {showBiochem && (
           <div className="h-full z-10 flex-shrink-0">
             <BiochemistryPanel
+              activeTab={leftTab}
+              onChangeTab={(tab) => {
+                setLeftTab(tab);
+                setCenterView(tab === 'biochem' ? 'ocean' : '3d-mol');
+              }}
               config={p.biochemistry}
               telemetry={telemetry}
               localTempK={p.localTempK}
@@ -334,26 +347,48 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
         )}
 
         <div className="flex-1 h-full relative min-w-0">
-          <CellCanvas worldRef={worldRef} inputRef={inputRef} onHudTick={forceHudUpdate} />
-
-          {/* Vertical Depth Gauge */}
-          <div className="pointer-events-none absolute top-4 right-4 flex flex-col items-center gap-1 bg-slate-950/75 backdrop-blur-md border border-slate-800/80 rounded-xl px-2 py-2.5 text-[9px] font-mono text-slate-400">
-            <span className="text-cyan-300 font-bold">0m</span>
-            <div className="w-2 h-28 bg-slate-900 rounded-full relative overflow-hidden border border-slate-800">
-              <div
-                className="absolute left-0 right-0 h-2.5 bg-cyan-400 rounded-full shadow shadow-cyan-400/50 transition-all duration-100"
-                style={{ top: `calc(${Math.min(100, Math.max(0, (p.z / 1000) * 100))}% - 5px)` }}
+          {centerView === '3d-mol' ? (
+            <>
+              <MolecularViewer3D
+                mode={leftTab === 'protein' ? 'protein' : 'dna'}
+                genetics={p.biochemistry.genetics}
+                protein={p.biochemistry.protein}
               />
-            </div>
-            <span className="text-amber-400 font-bold">1000m</span>
-          </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setCenterView('ocean');
+                  setLeftTab('biochem');
+                }}
+                className="absolute top-4 right-4 px-3 py-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-cyan-500/50 text-cyan-200 font-mono text-xs font-bold shadow-lg cursor-pointer transition"
+              >
+                Return to Ocean
+              </button>
+            </>
+          ) : (
+            <>
+              <CellCanvas worldRef={worldRef} inputRef={inputRef} onHudTick={forceHudUpdate} />
 
-          {/* Bottom-left micro controls hint */}
-          <div className="pointer-events-none absolute bottom-3 left-3 px-3 py-1.5 rounded-lg bg-slate-950/75 backdrop-blur-md border border-slate-800/80 text-[10px] font-mono text-slate-400">
-            <span className="text-cyan-300">Click &amp; Hold</span> / <span className="text-cyan-300">WASD</span> Swim &bull;{' '}
-            <span className="text-cyan-300">R/F</span>, <span className="text-cyan-300">Space/Shift</span>, <span className="text-cyan-300">PgUp/PgDn</span> Depth &bull;{' '}
-            <span className="text-cyan-300">E</span> Dash &bull; <span className="text-cyan-300">Scroll</span> Zoom
-          </div>
+              {/* Vertical Depth Gauge */}
+              <div className="pointer-events-none absolute top-4 right-4 flex flex-col items-center gap-1 bg-slate-950/75 backdrop-blur-md border border-slate-800/80 rounded-xl px-2 py-2.5 text-[9px] font-mono text-slate-400">
+                <span className="text-cyan-300 font-bold">0m</span>
+                <div className="w-2 h-28 bg-slate-900 rounded-full relative overflow-hidden border border-slate-800">
+                  <div
+                    className="absolute left-0 right-0 h-2.5 bg-cyan-400 rounded-full shadow shadow-cyan-400/50 transition-all duration-100"
+                    style={{ top: `calc(${Math.min(100, Math.max(0, (p.z / 1000) * 100))}% - 5px)` }}
+                  />
+                </div>
+                <span className="text-amber-400 font-bold">1000m</span>
+              </div>
+
+              {/* Bottom-left micro controls hint */}
+              <div className="pointer-events-none absolute bottom-3 left-3 px-3 py-1.5 rounded-lg bg-slate-950/75 backdrop-blur-md border border-slate-800/80 text-[10px] font-mono text-slate-400">
+                <span className="text-cyan-300">Click &amp; Hold</span> / <span className="text-cyan-300">WASD</span> Swim &bull;{' '}
+                <span className="text-cyan-300">R/F</span>, <span className="text-cyan-300">Space/Shift</span>, <span className="text-cyan-300">PgUp/PgDn</span> Depth &bull;{' '}
+                <span className="text-cyan-300">E</span> Dash &bull; <span className="text-cyan-300">Scroll</span> Zoom
+              </div>
+            </>
+          )}
         </div>
 
         {showEvo && (
