@@ -310,7 +310,7 @@ export function triggerMitosis(
   }
 
   p.hp = p.maxHp;
-  p.atp = p.maxAtp;
+  p.atp = 0;
   p.score += 150 * p.generation;
 
   const splitAngle = p.heading + Math.PI * 0.5 + (Math.random() - 0.5) * 0.6;
