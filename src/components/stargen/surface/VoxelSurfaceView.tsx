@@ -18,6 +18,7 @@ import {
   generateVoxelTerrainChunkGrid,
 } from './voxelSurfaceGen';
 import {
+  BuiltVoxelGeometry,
   build2DGlobeTextures,
   buildBiomeThreeTextures,
   buildSmoothedChunkMesh,
@@ -53,6 +54,73 @@ interface HoverInfo {
   biomeName: string;
   hex: string;
 }
+
+interface CachedSectorEntry {
+  chunk: VoxelChunkData;
+  solid: BuiltVoxelGeometry | null;
+  emissive: BuiltVoxelGeometry | null;
+  clouds: BuiltVoxelGeometry | null;
+  outerSkirt: THREE.BufferGeometry;
+}
+
+const MAX_SECTOR_CACHE = 24;
+
+function disposeCachedSector(entry: CachedSectorEntry) {
+  entry.solid?.geometry.dispose();
+  entry.emissive?.geometry.dispose();
+  entry.clouds?.geometry.dispose();
+  entry.outerSkirt.dispose();
+}
+
+const UP_VEC = new THREE.Vector3(0, 1, 0);
+
+const GlobeSelectionPointer: React.FC<{ lat: number; lon: number; radius: number }> = ({ lat, lon, radius }) => {
+  const { pos, quat } = useMemo(() => {
+    const latRad = (lat * Math.PI) / 180;
+    const lonRad = (lon * Math.PI) / 180;
+    const normal = new THREE.Vector3(
+      Math.cos(latRad) * Math.cos(lonRad),
+      Math.sin(latRad),
+      -Math.cos(latRad) * Math.sin(lonRad)
+    ).normalize();
+    const q = new THREE.Quaternion().setFromUnitVectors(UP_VEC, normal);
+    return { pos: normal.multiplyScalar(radius + 0.15), quat: q };
+  }, [lat, lon, radius]);
+
+  return (
+    <group position={pos} quaternion={quat}>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.08, 0]}>
+        <ringGeometry args={[0.65, 1.05, 32]} />
+        <meshBasicMaterial color="#38bdf8" side={THREE.DoubleSide} transparent opacity={0.95} />
+      </mesh>
+      <mesh position={[0, 1.2, 0]}>
+        <cylinderGeometry args={[0.08, 0.12, 2.2, 12]} />
+        <meshBasicMaterial color="#38bdf8" />
+      </mesh>
+      <mesh position={[0, 2.55, 0]}>
+        <octahedronGeometry args={[0.45, 0]} />
+        <meshStandardMaterial color="#38bdf8" emissive="#0ea5e9" emissiveIntensity={1.6} roughness={0.2} />
+      </mesh>
+    </group>
+  );
+};
+
+const ChunkSelectionPointer: React.FC<{ position: [number, number, number] }> = ({ position }) => (
+  <group position={position}>
+    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.18, 0]}>
+      <ringGeometry args={[0.9, 1.45, 32]} />
+      <meshBasicMaterial color="#38bdf8" side={THREE.DoubleSide} transparent opacity={0.92} />
+    </mesh>
+    <mesh position={[0, 1.6, 0]}>
+      <cylinderGeometry args={[0.1, 0.14, 3.0, 12]} />
+      <meshBasicMaterial color="#38bdf8" />
+    </mesh>
+    <mesh position={[0, 3.35, 0]}>
+      <octahedronGeometry args={[0.55, 0]} />
+      <meshStandardMaterial color="#38bdf8" emissive="#0ea5e9" emissiveIntensity={1.6} roughness={0.2} />
+    </mesh>
+  </group>
+);
 
 const RotatingGroup: React.FC<{
   autoSpin: boolean;
@@ -96,6 +164,7 @@ const VoxelCameraRig: React.FC<{
   verticalBoxIdx: number;
   onChangeLod: (lod: number) => void;
   onChangeVerticalBox: (box: number) => void;
+  onAutoExitToPlanet: () => void;
   onEdgeCrossSwap: (newCoords: { lat: number; lon: number }) => void;
   onAltitudeUpdate: (info: { aglM: number; aslM: number }) => void;
 }> = ({
@@ -108,6 +177,7 @@ const VoxelCameraRig: React.FC<{
   verticalBoxIdx,
   onChangeLod,
   onChangeVerticalBox,
+  onAutoExitToPlanet,
   onEdgeCrossSwap,
   onAltitudeUpdate,
 }) => {
@@ -230,15 +300,21 @@ const VoxelCameraRig: React.FC<{
 
       // Vertical box auto-swapping as camera flies up or down through altitude layers
       if (swapCooldownRef.current === 0) {
-        if (camera.position.y > voxelChunk.worldBaseY + voxelChunk.dimY - 10 && verticalBoxIdx < 5) {
-          swapCooldownRef.current = 0.35;
-          pendingCameraPlaceRef.current = {
-            camX: camera.position.x,
-            camZ: camera.position.z,
-            lookOffset: ctrl.target.clone().sub(camera.position),
-          };
-          onChangeVerticalBox(verticalBoxIdx + 1);
-          return;
+        if (camera.position.y > voxelChunk.worldBaseY + voxelChunk.dimY - 10) {
+          if (verticalBoxIdx < 5) {
+            swapCooldownRef.current = 0.35;
+            pendingCameraPlaceRef.current = {
+              camX: camera.position.x,
+              camZ: camera.position.z,
+              lookOffset: ctrl.target.clone().sub(camera.position),
+            };
+            onChangeVerticalBox(verticalBoxIdx + 1);
+            return;
+          } else {
+            swapCooldownRef.current = 0.5;
+            onAutoExitToPlanet();
+            return;
+          }
         } else if (camera.position.y < voxelChunk.worldBaseY + 10 && verticalBoxIdx > -1) {
           swapCooldownRef.current = 0.35;
           pendingCameraPlaceRef.current = {
@@ -361,8 +437,18 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
   const [useBiomeTint, setUseBiomeTint] = useState<boolean>(true);
   const [showTexturesModal, setShowTexturesModal] = useState<boolean>(false);
   const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
+  const [chunkPinPos, setChunkPinPos] = useState<[number, number, number] | null>(null);
   const [altitudeInfo, setAltitudeInfo] = useState<{ aglM: number; aslM: number }>({ aglM: 800, aslM: 1200 });
   const groupRef = useRef<THREE.Group | null>(null);
+  const sectorCacheRef = useRef<Map<string, CachedSectorEntry>>(new Map());
+
+  useEffect(() => {
+    const cache = sectorCacheRef.current;
+    return () => {
+      cache.forEach(disposeCachedSector);
+      cache.clear();
+    };
+  }, []);
 
   useEffect(() => {
     const unsub1 = onBiomeTexturesLoaded(() => setTexVersion((v) => v + 1));
@@ -380,11 +466,26 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
 
   useEffect(() => {
     setVerticalBoxIdx(0);
+    setChunkPinPos(null);
+    sectorCacheRef.current.forEach(disposeCachedSector);
+    sectorCacheRef.current.clear();
   }, [surfaceModel.seed]);
 
-  const voxelChunk = useMemo<VoxelChunkData | null>(() => {
+  const activeSector = useMemo<CachedSectorEntry | null>(() => {
     if (subMode !== 'chunk') return null;
-    return generateVoxelTerrainChunkGrid(
+    const snappedLatCd = Math.max(-8900, Math.min(8900, degToCentideg(selectedCoords.lat)));
+    const snappedLonCd = degToCentideg(selectedCoords.lon);
+    const cacheKey = `${surfaceModel.seed}_${snappedLatCd}_${snappedLonCd}_${lodLevel}_${verticalBoxIdx}_${includeClouds ? 1 : 0}_${smoothPasses}`;
+    const cache = sectorCacheRef.current;
+    const hit = cache.get(cacheKey);
+    if (hit) {
+      // Refresh LRU recency
+      cache.delete(cacheKey);
+      cache.set(cacheKey, hit);
+      return hit;
+    }
+
+    const chunk = generateVoxelTerrainChunkGrid(
       surfaceModel,
       pixelBuffer,
       planetCtx,
@@ -394,6 +495,37 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
       selectedCoords.lon,
       { lodLevel, verticalBoxIdx, includeClouds }
     );
+    const solid = buildSmoothedChunkMesh(chunk, 'solid', {
+      smoothPasses,
+      uvScale: 0.055,
+    });
+    const emissive = buildSmoothedChunkMesh(chunk, 'emissive', {
+      smoothPasses: Math.min(2, smoothPasses),
+      uvScale: 0.08,
+    });
+    const clouds = buildSmoothedChunkMesh(chunk, 'clouds', {
+      smoothPasses: Math.min(2, smoothPasses),
+      uvScale: 0.05,
+    });
+    const outerSkirt = generateOuterLowResTerrainGeometry(
+      chunk,
+      surfaceModel,
+      pixelBuffer,
+      planetCtx,
+      planet,
+      moon
+    );
+    const entry: CachedSectorEntry = { chunk, solid, emissive, clouds, outerSkirt };
+    cache.set(cacheKey, entry);
+    if (cache.size > MAX_SECTOR_CACHE) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey !== undefined) {
+        const oldest = cache.get(oldestKey);
+        if (oldest) disposeCachedSector(oldest);
+        cache.delete(oldestKey);
+      }
+    }
+    return entry;
   }, [
     subMode,
     surfaceModel,
@@ -404,43 +536,13 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
     lodLevel,
     verticalBoxIdx,
     includeClouds,
+    smoothPasses,
     selectedCoords.lat,
     selectedCoords.lon,
   ]);
 
-  const chunkMeshes = useMemo(() => {
-    if (!voxelChunk) return null;
-    const solid = buildSmoothedChunkMesh(voxelChunk, 'solid', {
-      smoothPasses,
-      uvScale: 0.055,
-    });
-    const emissive = buildSmoothedChunkMesh(voxelChunk, 'emissive', {
-      smoothPasses: Math.min(2, smoothPasses),
-      uvScale: 0.08,
-    });
-    const clouds = buildSmoothedChunkMesh(voxelChunk, 'clouds', {
-      smoothPasses: Math.min(2, smoothPasses),
-      uvScale: 0.05,
-    });
-    const outerSkirt = generateOuterLowResTerrainGeometry(
-      voxelChunk,
-      surfaceModel,
-      pixelBuffer,
-      planetCtx,
-      planet,
-      moon
-    );
-    return { solid, emissive, clouds, outerSkirt };
-  }, [voxelChunk, smoothPasses, surfaceModel, pixelBuffer, planetCtx, planet, moon]);
-
-  useEffect(() => {
-    return () => {
-      chunkMeshes?.solid?.geometry.dispose();
-      chunkMeshes?.emissive?.geometry.dispose();
-      chunkMeshes?.clouds?.geometry.dispose();
-      chunkMeshes?.outerSkirt.dispose();
-    };
-  }, [chunkMeshes]);
+  const voxelChunk = activeSector?.chunk ?? null;
+  const chunkMeshes = activeSector;
 
   const globeTextures = useMemo(() => {
     return build2DGlobeTextures(surfaceModel, pixelBuffer);
@@ -525,10 +627,16 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
     e.stopPropagation();
     const hit = resolveHitCoordsCentideg(e);
     if (hit) {
-      onSelectCoords({
-        lat: centidegToDeg(hit.latCd),
-        lon: centidegToDeg(hit.lonCd),
-      });
+      if (subMode === 'chunk') {
+        const pt = e.point.clone();
+        if (groupRef.current) groupRef.current.worldToLocal(pt);
+        setChunkPinPos([pt.x, pt.y, pt.z]);
+      } else {
+        onSelectCoords({
+          lat: centidegToDeg(hit.latCd),
+          lon: centidegToDeg(hit.lonCd),
+        });
+      }
     }
   };
 
@@ -564,7 +672,10 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
         <div className="flex items-center gap-1.5 flex-wrap">
           <button
             type="button"
-            onClick={() => setSubMode('chunk')}
+            onClick={() => {
+              if (verticalBoxIdx >= 5) setVerticalBoxIdx(0);
+              setSubMode('chunk');
+            }}
             className={`px-2.5 py-1 rounded border font-bold flex items-center gap-1.5 cursor-pointer transition ${
               subMode === 'chunk'
                 ? 'bg-emerald-950/90 border-emerald-400 text-emerald-200'
@@ -758,6 +869,12 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
                     />
                   </mesh>
                 )}
+
+                <GlobeSelectionPointer
+                  lat={selectedCoords.lat}
+                  lon={selectedCoords.lon}
+                  radius={globeRadius}
+                />
               </>
             ) : (
               voxelChunk && (
@@ -767,6 +884,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
                       geometry={chunkMeshes.solid.geometry}
                       onPointerMove={handlePointerMove}
                       onPointerOut={() => setHoverInfo(null)}
+                      onClick={handleGlobeClick}
                     >
                       <meshStandardMaterial
                         key={`solid-mat-${texVersion}-${useBiomeTint ? 'tint' : 'raw'}`}
@@ -780,7 +898,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
 
                   {/* Low-Res Outer Horizon Terrain Skirt */}
                   {chunkMeshes?.outerSkirt && (
-                    <mesh geometry={chunkMeshes.outerSkirt}>
+                    <mesh geometry={chunkMeshes.outerSkirt} onClick={handleGlobeClick}>
                       <meshStandardMaterial
                         vertexColors
                         map={voxelChunk.isNoSurface ? undefined : biomeTextures.detailMap}
@@ -840,6 +958,8 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
                       />
                     </mesh>
                   )}
+
+                  {chunkPinPos && <ChunkSelectionPointer position={chunkPinPos} />}
                 </>
               )
             )}
@@ -855,6 +975,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
             verticalBoxIdx={verticalBoxIdx}
             onChangeLod={setLodLevel}
             onChangeVerticalBox={setVerticalBoxIdx}
+            onAutoExitToPlanet={() => setSubMode('planet')}
             onEdgeCrossSwap={onSelectCoords}
             onAltitudeUpdate={setAltitudeInfo}
           />
