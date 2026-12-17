@@ -52,6 +52,12 @@ export const PlanetarySkyDome: React.FC<PlanetarySkyDomeProps> = ({
 
   const sunDir = useMemo(() => new THREE.Vector3(0.55, 0.42, 0.45).normalize(), []);
 
+  const sunDist = 720;
+  const sunAngularDeg = Math.max(0.03, Math.min(75, surfaceModel.starAngularDiameterDeg || 0.53));
+  const sunHalfAngleRad = (sunAngularDeg * Math.PI) / 360;
+  const sunCosHalf = Math.cos(sunHalfAngleRad);
+  const sunRadius = Math.max(0.45, sunDist * Math.tan(sunHalfAngleRad));
+
   const skyShaderArgs = useMemo(() => {
     const isAirless = pressureBar < 0.02 && !surfaceModel.isNoSurface;
     const zenithCol = new THREE.Color(isAirless ? '#04070f' : surfaceModel.skyColorHex || '#1e40af');
@@ -68,6 +74,7 @@ export const PlanetarySkyDome: React.FC<PlanetarySkyDomeProps> = ({
         uSunCol: { value: sunCol },
         uSunDir: { value: sunDir },
         uAtmo: { value: atmoDensity },
+        uSunCosHalf: { value: sunCosHalf },
       },
       vertexShader: `
         varying vec3 vWorldDir;
@@ -83,6 +90,7 @@ export const PlanetarySkyDome: React.FC<PlanetarySkyDomeProps> = ({
         uniform vec3 uSunCol;
         uniform vec3 uSunDir;
         uniform float uAtmo;
+        uniform float uSunCosHalf;
         varying vec3 vWorldDir;
         void main() {
           vec3 dir = normalize(vWorldDir);
@@ -90,9 +98,10 @@ export const PlanetarySkyDome: React.FC<PlanetarySkyDomeProps> = ({
           float horizonMix = pow(1.0 - clamp(h, 0.0, 1.0), mix(1.2, 2.6, uAtmo));
           vec3 sky = mix(uZenith, uHorizon, horizonMix);
           float sunDot = max(0.0, dot(dir, normalize(uSunDir)));
-          float mieHalo = pow(sunDot, 12.0) * (0.25 + 0.35 * uAtmo);
-          float sunCore = smoothstep(0.996, 0.9994, sunDot);
-          sky += uSunCol * (mieHalo + sunCore * 1.4);
+          float mieHalo = pow(sunDot, 16.0) * (0.18 + 0.32 * uAtmo);
+          float aureoleEdge = max(0.0, uSunCosHalf - 0.0008);
+          float sunCore = smoothstep(aureoleEdge, uSunCosHalf, sunDot) * (0.35 + 0.45 * uAtmo);
+          sky += uSunCol * (mieHalo + sunCore);
           if (h < 0.0) {
             sky = mix(uHorizon, uHorizon * 0.45, clamp(-h * 4.0, 0.0, 1.0));
           }
@@ -100,7 +109,7 @@ export const PlanetarySkyDome: React.FC<PlanetarySkyDomeProps> = ({
         }
       `,
     };
-  }, [surfaceModel.skyColorHex, surfaceModel.skyHorizonHex, surfaceModel.starColorHex, surfaceModel.isNoSurface, pressureBar, sunDir]);
+  }, [surfaceModel.skyColorHex, surfaceModel.skyHorizonHex, surfaceModel.starColorHex, surfaceModel.isNoSurface, pressureBar, sunDir, sunCosHalf]);
 
   const limbShaderArgs = useMemo(() => {
     const rimColor = new THREE.Color(surfaceModel.skyHorizonHex || '#38bdf8');
@@ -155,8 +164,6 @@ export const PlanetarySkyDome: React.FC<PlanetarySkyDomeProps> = ({
   }
 
   const starVis = pressureBar < 0.35 && !surfaceModel.isNoSurface ? Math.max(0.2, 1 - pressureBar * 2.5) : 0;
-  const sunDist = 720;
-  const sunRadius = Math.max(12, Math.min(48, (surfaceModel.starAngularDiameterDeg || 0.53) * 14));
   const fogNear = pressureBar > 0.02 || surfaceModel.isNoSurface ? 280 : 520;
   const fogFar = pressureBar > 0.02 || surfaceModel.isNoSurface ? 860 : 1200;
 
@@ -192,7 +199,7 @@ export const PlanetarySkyDome: React.FC<PlanetarySkyDomeProps> = ({
         const mx = dist * Math.cos(alt) * Math.sin(az);
         const my = dist * Math.sin(alt);
         const mz = dist * Math.cos(alt) * Math.cos(az);
-        const mRad = Math.max(5, Math.min(26, m.angularDiameterDeg * 8));
+        const mRad = Math.max(0.4, dist * Math.tan((Math.max(0.05, m.angularDiameterDeg || 0.5) * Math.PI) / 360));
         return (
           <mesh key={`${m.name}-${idx}`} position={[mx, my, mz]}>
             <sphereGeometry args={[mRad, 18, 14]} />
