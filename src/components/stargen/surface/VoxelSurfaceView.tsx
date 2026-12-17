@@ -10,6 +10,10 @@ import {
 } from './pixelBiomeBackup';
 import {
   VoxelChunkData,
+  arcsecToDeg,
+  degToArcsec,
+  formatArcsecDeg,
+  generateOuterLowResTerrainGeometry,
   generateVoxelTerrainChunkGrid,
 } from './voxelSurfaceGen';
 import {
@@ -17,6 +21,7 @@ import {
   buildBiomeThreeTextures,
   buildSmoothedChunkMesh,
 } from './voxelMeshBuilder';
+import { PlanetarySkyDome } from './PlanetarySkyDome';
 import { onBiomeTexturesLoaded } from '../../../core/textures/biomeTextureAtlas';
 import { RealisticPlanetBody } from '../../../core/generation/realisticStarGen';
 import { RealisticMoon } from '../../../types/astrophysics';
@@ -35,8 +40,8 @@ interface VoxelSurfaceViewProps {
 type VoxelSubMode = 'planet' | 'chunk';
 
 interface HoverInfo {
-  lat: number;
-  lon: number;
+  latLabel: string;
+  lonLabel: string;
   biomeName: string;
   hex: string;
 }
@@ -79,7 +84,6 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
     });
   }, []);
 
-  // Build 360x360x60 (or 180x180x60) voxel chunk only when in 'chunk' mode
   const voxelChunk = useMemo<VoxelChunkData | null>(() => {
     if (subMode !== 'chunk') return null;
     return generateVoxelTerrainChunkGrid(
@@ -119,14 +123,23 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
       smoothPasses: Math.min(2, smoothPasses),
       uvScale: 0.05,
     });
-    return { solid, emissive, clouds };
-  }, [voxelChunk, smoothPasses]);
+    const outerSkirt = generateOuterLowResTerrainGeometry(
+      voxelChunk,
+      surfaceModel,
+      pixelBuffer,
+      planetCtx,
+      planet,
+      moon
+    );
+    return { solid, emissive, clouds, outerSkirt };
+  }, [voxelChunk, smoothPasses, surfaceModel, pixelBuffer, planetCtx, planet, moon]);
 
   useEffect(() => {
     return () => {
       chunkMeshes?.solid?.geometry.dispose();
       chunkMeshes?.emissive?.geometry.dispose();
       chunkMeshes?.clouds?.geometry.dispose();
+      chunkMeshes?.outerSkirt.dispose();
     };
   }, [chunkMeshes]);
 
@@ -165,12 +178,14 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
     };
   }, [biomeTextures]);
 
-  const resolveHitCoords = (e: ThreeEvent<PointerEvent | MouseEvent>): { lat: number; lon: number } | null => {
+  const resolveHitCoordsArcsec = (
+    e: ThreeEvent<PointerEvent | MouseEvent>
+  ): { latArcsec: number; lonArcsec: number } | null => {
     if (subMode === 'planet') {
       if (e.uv) {
-        const lon = e.uv.x * 360 - 180;
-        const lat = e.uv.y * 180 - 90;
-        return { lat: +lat.toFixed(1), lon: +lon.toFixed(1) };
+        const lonArcsec = degToArcsec(e.uv.x * 360 - 180);
+        const latArcsec = degToArcsec(e.uv.y * 180 - 90);
+        return { latArcsec, lonArcsec };
       }
       return null;
     }
@@ -179,22 +194,28 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
     if (groupRef.current) {
       groupRef.current.worldToLocal(pt);
     }
-    const lat = voxelChunk.centerLat - pt.z * voxelChunk.stepDeg;
-    const lon = voxelChunk.centerLon + pt.x * voxelChunk.stepDeg;
-    return {
-      lat: +Math.max(-89.9, Math.min(89.9, lat)).toFixed(2),
-      lon: +lon.toFixed(2),
-    };
+    const latArcsec = Math.max(
+      -89 * 3600,
+      Math.min(89 * 3600, Math.round(voxelChunk.centerLatArcsec - pt.z * voxelChunk.stepArcsec))
+    );
+    const lonArcsec = Math.round(voxelChunk.centerLonArcsec + pt.x * voxelChunk.stepArcsec);
+    return { latArcsec, lonArcsec };
   };
 
   const handlePointerMove = (e: ThreeEvent<PointerEvent>) => {
     e.stopPropagation();
-    const coords = resolveHitCoords(e);
-    if (!coords) return;
-    const decoded = samplePixelBiomeAtLatLon(coords.lat, coords.lon, pixelBuffer, planetCtx, true);
+    const hit = resolveHitCoordsArcsec(e);
+    if (!hit) return;
+    const decoded = samplePixelBiomeAtLatLon(
+      arcsecToDeg(hit.latArcsec),
+      arcsecToDeg(hit.lonArcsec),
+      pixelBuffer,
+      planetCtx,
+      true
+    );
     setHoverInfo({
-      lat: coords.lat,
-      lon: coords.lon,
+      latLabel: formatArcsecDeg(hit.latArcsec),
+      lonLabel: formatArcsecDeg(hit.lonArcsec),
       biomeName: decoded.biomeName,
       hex: decoded.pixelHex,
     });
@@ -202,11 +223,11 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
 
   const handleClick = (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();
-    const coords = resolveHitCoords(e);
-    if (coords) {
+    const hit = resolveHitCoordsArcsec(e);
+    if (hit) {
       onSelectCoords({
-        lat: Math.round(coords.lat * 20) / 20,
-        lon: Math.round(coords.lon * 20) / 20,
+        lat: arcsecToDeg(hit.latArcsec),
+        lon: arcsecToDeg(hit.lonArcsec),
       });
     }
   };
@@ -216,8 +237,15 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
     (chunkMeshes?.emissive?.triangleCount ?? 0) +
     (chunkMeshes?.clouds?.triangleCount ?? 0);
 
+  const pressureBar = (moon ? moon.pressureBar : planet.pressureBar) ?? 0;
   const globeRadius = 28;
-  const camDist = subMode === 'planet' ? globeRadius * 2.45 : chunkRes * 0.78;
+  const camDist = subMode === 'planet' ? globeRadius * 2.45 : chunkRes * 0.72;
+  const displayLatLabel = voxelChunk
+    ? formatArcsecDeg(voxelChunk.centerLatArcsec)
+    : formatArcsecDeg(degToArcsec(selectedCoords.lat));
+  const displayLonLabel = voxelChunk
+    ? formatArcsecDeg(voxelChunk.centerLonArcsec)
+    : formatArcsecDeg(degToArcsec(selectedCoords.lon));
 
   return (
     <div className="w-full flex flex-col gap-2">
@@ -234,7 +262,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            Voxel Chunk ({chunkRes}×{chunkRes}×60 • {selectedCoords.lat}°, {selectedCoords.lon}°)
+            Voxel Chunk ({chunkRes}×{chunkRes}×60 • {displayLatLabel}, {displayLonLabel})
           </button>
           <button
             type="button"
@@ -335,18 +363,30 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
       >
         <Canvas
           key={`${subMode}-${chunkRes}`}
-          camera={{ position: [camDist * 0.72, camDist * 0.48, camDist * 0.72], fov: 45, near: 0.5, far: 1400 }}
+          camera={{ position: [camDist * 0.72, camDist * 0.44, camDist * 0.72], fov: 45, near: 0.5, far: 1600 }}
           dpr={[1, 2]}
         >
-          <color attach="background" args={['#050811']} />
-          <hemisphereLight args={['#cbd5e1', '#1e293b', 0.58]} />
-          <ambientLight intensity={0.26} color="#94a3b8" />
+          <PlanetarySkyDome
+            surfaceModel={surfaceModel}
+            pressureBar={pressureBar}
+            mode={subMode}
+            globeRadius={globeRadius}
+          />
+
+          <hemisphereLight
+            args={[
+              surfaceModel.skyColorHex || '#cbd5e1',
+              surfaceModel.skyHorizonHex || '#1e293b',
+              0.62,
+            ]}
+          />
+          <ambientLight intensity={0.24} color="#94a3b8" />
           <directionalLight
-            position={[95, 72, 65]}
+            position={[110, 84, 90]}
             intensity={1.9}
             color={surfaceModel.starColorHex || '#fff4e6'}
           />
-          <directionalLight position={[-65, -35, -55]} intensity={0.32} color="#38bdf8" />
+          <directionalLight position={[-65, -35, -55]} intensity={0.28} color="#38bdf8" />
 
           <RotatingGroup autoSpin={autoSpin} groupRef={groupRef}>
             {subMode === 'planet' ? (
@@ -400,6 +440,18 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
                     </mesh>
                   )}
 
+                  {/* Low-Res Outer Horizon Terrain Skirt */}
+                  {chunkMeshes?.outerSkirt && (
+                    <mesh geometry={chunkMeshes.outerSkirt}>
+                      <meshStandardMaterial
+                        vertexColors
+                        map={voxelChunk.isNoSurface ? undefined : biomeTextures.detailMap}
+                        roughness={voxelChunk.isNoSurface ? 0.95 : 0.9}
+                        metalness={0.02}
+                      />
+                    </mesh>
+                  )}
+
                   {chunkMeshes?.emissive && (
                     <mesh
                       geometry={chunkMeshes.emissive.geometry}
@@ -425,7 +477,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
                       onPointerOut={() => setHoverInfo(null)}
                       onClick={handleClick}
                     >
-                      <planeGeometry args={[voxelChunk.dimX, voxelChunk.dimZ]} />
+                      <planeGeometry args={[voxelChunk.dimX * 3.4, voxelChunk.dimZ * 3.4]} />
                       <meshStandardMaterial
                         color={voxelChunk.seaColorHex}
                         bumpMap={biomeTextures.waterBumpMap}
@@ -444,7 +496,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
                       <meshStandardMaterial
                         vertexColors
                         transparent
-                        opacity={0.42}
+                        opacity={voxelChunk.isNoSurface ? 0.62 : 0.42}
                         roughness={0.96}
                         depthWrite={false}
                       />
@@ -459,7 +511,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
             enableDamping
             dampingFactor={0.08}
             minDistance={subMode === 'planet' ? globeRadius * 1.25 : 40}
-            maxDistance={subMode === 'planet' ? globeRadius * 5.0 : chunkRes * 2.1}
+            maxDistance={subMode === 'planet' ? globeRadius * 5.0 : chunkRes * 2.2}
           />
         </Canvas>
 
@@ -474,7 +526,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
               <div>
                 <div className="text-emerald-300 font-bold">{hoverInfo.biomeName}</div>
                 <div className="text-[10px] text-slate-400">
-                  {hoverInfo.lat}°, {hoverInfo.lon}° • Texture: {biomeTextures.archetype}
+                  {hoverInfo.latLabel}, {hoverInfo.lonLabel} • Texture: {biomeTextures.archetype}
                 </div>
               </div>
             </div>
@@ -484,7 +536,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
               <span>
                 {subMode === 'planet'
                   ? '2D-mapped 3D Globe • Click surface to inspect 360×360×60 Voxel Chunk'
-                  : '360×360×60 World-Seeded Voxel Chunk • Drag to orbit, scroll to zoom'}
+                  : '360×360×60 World-Seeded Voxel Chunk + Outer LOD Horizon'}
               </span>
             </div>
           )}
@@ -494,7 +546,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
         <div className="absolute bottom-2.5 right-2.5 pointer-events-none bg-slate-950/85 border border-slate-800 rounded px-2 py-1 text-[10px] font-mono text-slate-400">
           {subMode === 'planet'
             ? `2D Equirectangular Sphere (${pixelBuffer.width}×${pixelBuffer.height}) • Seed #${surfaceModel.seed}`
-            : `${chunkRes}×${chunkRes}×60 (${totalTris.toLocaleString()} tris) • Seed #${surfaceModel.seed}`}
+            : `${chunkRes}×${chunkRes}×60 (${totalTris.toLocaleString()} tris) • Fixed-Point Arcsec`}
         </div>
       </div>
     </div>
