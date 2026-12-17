@@ -15,6 +15,7 @@ import {
   Radio,
   Disc,
   Hexagon,
+  Dna,
 } from 'lucide-react';
 
 interface Props {
@@ -1042,6 +1043,37 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
               className="w-full sm:w-auto px-4 py-3 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-mono text-xs font-bold tracking-wider uppercase transition-all shadow-lg shadow-emerald-600/30 flex items-center justify-center gap-2 cursor-pointer"
             >
               <span>StarGen Lab (Steps 1–6)</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* SPINOFF 01: CELL DESIGNER */}
+        <div className="w-full max-w-5xl mb-8 rounded-2xl bg-gradient-to-r from-purple-950/60 via-slate-900/90 to-emerald-950/60 border border-purple-500/40 hover:border-purple-400 transition-all duration-300 p-5 flex flex-col md:flex-row items-center justify-between gap-5 text-left backdrop-blur-xl shadow-xl">
+          <div className="flex-1">
+            <div className="flex items-center gap-2 mb-1.5">
+              <span className="text-[10px] font-mono uppercase tracking-widest text-purple-300 font-bold px-2 py-0.5 rounded bg-purple-950/80 border border-purple-600/60">
+                ZOOK-ASTRO SPINOFF 01 // XENOBIOLOGY SANDBOX
+              </span>
+              <span className="text-[10px] font-mono text-emerald-300">
+                H₂O &amp; NH₃ Oceans &bull; Membrane Chemistry &bull; Organelle Evolution
+              </span>
+            </div>
+            <h2 className="text-lg sm:text-xl font-extrabold text-white mb-1 flex items-center gap-2">
+              <Dna className="w-5 h-5 text-purple-400" />
+              <span>Cell Designer: Amoeba Biochemistry &amp; Evolution</span>
+            </h2>
+            <p className="text-slate-300 text-xs leading-relaxed">
+              Play as a single-celled amoeba in a temperate Water (H₂O) or cryogenic Ammonia (NH₃) ocean. Tune membrane lipids, cytoskeletal polymers, and metabolic pathways in real time, forage hydrothermal &amp; cryovolcanic plumes, engulf rival microbes, and evolve visible internal organelles!
+            </p>
+          </div>
+          <div className="flex-shrink-0">
+            <button
+              onClick={() => onSelectApp('cell-designer')}
+              className="w-full sm:w-auto px-5 py-3 rounded-xl bg-gradient-to-r from-purple-600 via-fuchsia-600 to-emerald-600 hover:from-purple-500 hover:to-emerald-500 text-white font-mono text-xs font-bold tracking-wider uppercase transition-all shadow-lg shadow-purple-600/30 flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <Dna className="w-4 h-4" />
+              <span>Launch Cell Designer</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>

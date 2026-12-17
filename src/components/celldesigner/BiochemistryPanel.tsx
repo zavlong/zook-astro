@@ -1,0 +1,284 @@
+import React from 'react';
+import { Droplets, Thermometer, FlaskConical, Shield, Zap } from 'lucide-react';
+import {
+  BIOCHEMISTRY_PRESETS,
+  MEMBRANE_INFO,
+  METABOLISM_INFO,
+  POLYMER_INFO,
+  SOLVENT_PROPERTIES,
+} from '../../core/celldesigner/biochemistry';
+import {
+  BiochemistryConfig,
+  BiochemistryTelemetry,
+  MembraneType,
+  MetabolismType,
+  PolymerType,
+  SolventType,
+} from '../../core/celldesigner/types';
+
+interface BiochemistryPanelProps {
+  config: BiochemistryConfig;
+  telemetry: BiochemistryTelemetry;
+  localTempK: number;
+  onChangeConfig: (next: BiochemistryConfig) => void;
+  onSelectSolvent: (solvent: SolventType) => void;
+}
+
+const PIGMENT_SWATCHES = ['#38bdf8', '#22c55e', '#c084fc', '#fb923c', '#f43f5e', '#eab308', '#2dd4bf'];
+
+export const BiochemistryPanel: React.FC<BiochemistryPanelProps> = React.memo(
+  ({ config, telemetry, localTempK, onChangeConfig, onSelectSolvent }) => {
+    const solv = SOLVENT_PROPERTIES[config.solvent];
+
+    return (
+      <aside className="w-80 max-w-full h-full flex flex-col bg-slate-950/88 backdrop-blur-xl border-r border-slate-800/80 text-slate-200 overflow-y-auto custom-scrollbar p-4 gap-4 select-none">
+        <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+          <div className="flex items-center gap-2">
+            <FlaskConical className="w-4 h-4 text-cyan-400" />
+            <h2 className="font-mono text-xs font-bold uppercase tracking-wider text-white">
+              Biochemistry Lab
+            </h2>
+          </div>
+          <span
+            className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border"
+            style={{
+              color: telemetry.statusColor,
+              borderColor: `${telemetry.statusColor}55`,
+              backgroundColor: `${telemetry.statusColor}18`,
+            }}
+          >
+            {telemetry.status}
+          </span>
+        </div>
+
+        {/* Presets */}
+        <div>
+          <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block mb-1.5">
+            Oceanic Archetype Presets
+          </span>
+          <div className="grid grid-cols-1 gap-1.5">
+            {BIOCHEMISTRY_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => onChangeConfig({ ...preset.config })}
+                className="text-left px-2.5 py-1.5 rounded-lg bg-slate-900/75 hover:bg-slate-800/90 border border-slate-800 hover:border-cyan-500/40 transition cursor-pointer"
+              >
+                <div className="text-[11px] font-bold text-slate-100">{preset.label}</div>
+                <div className="text-[10px] font-mono text-slate-400">{preset.subtitle}</div>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Solvent Selector */}
+        <div>
+          <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 flex items-center gap-1.5 mb-1.5">
+            <Droplets className="w-3 h-3 text-cyan-400" /> Ocean Solvent Medium
+          </span>
+          <div className="grid grid-cols-2 gap-2">
+            {(['water', 'ammonia'] as SolventType[]).map((s) => {
+              const active = config.solvent === s;
+              return (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => onSelectSolvent(s)}
+                  className={`px-2.5 py-2 rounded-xl border text-left transition cursor-pointer ${
+                    active
+                      ? s === 'water'
+                        ? 'bg-sky-950/70 border-sky-400 text-white shadow-sm shadow-sky-500/20'
+                        : 'bg-purple-950/70 border-purple-400 text-white shadow-sm shadow-purple-500/20'
+                      : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <div className="font-mono text-xs font-bold">
+                    {s === 'water' ? 'Water (H₂O)' : 'Ammonia (NH₃)'}
+                  </div>
+                  <div className="text-[10px] opacity-80">
+                    {s === 'water' ? '273–373 K • ε=80' : '195–245 K • ε=22'}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Temperature & Salinity */}
+        <div className="space-y-3 bg-slate-900/50 p-3 rounded-xl border border-slate-800/80">
+          <div>
+            <div className="flex justify-between text-[11px] font-mono mb-1">
+              <span className="text-slate-300 flex items-center gap-1">
+                <Thermometer className="w-3 h-3 text-amber-400" /> Ambient Temp
+              </span>
+              <span className="text-cyan-300 font-bold">
+                {config.temperatureK} K (Local: {localTempK} K)
+              </span>
+            </div>
+            <input
+              type="range"
+              min={solv.minTempK}
+              max={solv.maxTempK}
+              value={config.temperatureK}
+              onChange={(e) =>
+                onChangeConfig({ ...config, temperatureK: Number(e.target.value) })
+              }
+              className="w-full accent-cyan-400 cursor-pointer"
+            />
+          </div>
+
+          <div>
+            <div className="flex justify-between text-[11px] font-mono mb-1">
+              <span className="text-slate-300">Dissolved Salinity</span>
+              <span className="text-cyan-300 font-bold">{Math.round(config.salinity * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              min={5}
+              max={95}
+              value={Math.round(config.salinity * 100)}
+              onChange={(e) =>
+                onChangeConfig({ ...config, salinity: Number(e.target.value) / 100 })
+              }
+              className="w-full accent-cyan-400 cursor-pointer"
+            />
+          </div>
+        </div>
+
+        {/* Membrane Chemistry */}
+        <div>
+          <label className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block mb-1">
+            Cell Membrane Chemistry
+          </label>
+          <select
+            value={config.membrane}
+            onChange={(e) =>
+              onChangeConfig({ ...config, membrane: e.target.value as MembraneType })
+            }
+            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-cyan-400"
+          >
+            {(Object.keys(MEMBRANE_INFO) as MembraneType[]).map((m) => (
+              <option key={m} value={m}>
+                {MEMBRANE_INFO[m].label}
+              </option>
+            ))}
+          </select>
+          <p className="text-[10px] text-slate-400 mt-1 leading-relaxed">
+            {MEMBRANE_INFO[config.membrane].desc}
+          </p>
+        </div>
+
+        {/* Metabolism */}
+        <div>
+          <label className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block mb-1">
+            Primary Metabolic Pathway
+          </label>
+          <select
+            value={config.metabolism}
+            onChange={(e) =>
+              onChangeConfig({ ...config, metabolism: e.target.value as MetabolismType })
+            }
+            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-cyan-400"
+          >
+            {(Object.keys(METABOLISM_INFO) as MetabolismType[]).map((m) => (
+              <option key={m} value={m}>
+                {METABOLISM_INFO[m].label}
+              </option>
+            ))}
+          </select>
+          <p className="text-[10px] text-slate-400 mt-1 leading-relaxed">
+            {METABOLISM_INFO[config.metabolism].desc}
+          </p>
+        </div>
+
+        {/* Structural Polymer */}
+        <div>
+          <label className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block mb-1">
+            Cytoskeletal Polymer
+          </label>
+          <select
+            value={config.polymer}
+            onChange={(e) =>
+              onChangeConfig({ ...config, polymer: e.target.value as PolymerType })
+            }
+            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-cyan-400"
+          >
+            {(Object.keys(POLYMER_INFO) as PolymerType[]).map((p) => (
+              <option key={p} value={p}>
+                {POLYMER_INFO[p].label}
+              </option>
+            ))}
+          </select>
+          <p className="text-[10px] text-slate-400 mt-1 leading-relaxed">
+            {POLYMER_INFO[config.polymer].desc}
+          </p>
+        </div>
+
+        {/* Cytoplasm Pigment */}
+        <div>
+          <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block mb-1.5">
+            Membrane Pigment
+          </span>
+          <div className="flex items-center gap-2">
+            {PIGMENT_SWATCHES.map((hex) => (
+              <button
+                key={hex}
+                type="button"
+                onClick={() => onChangeConfig({ ...config, pigmentHex: hex })}
+                className={`w-5 h-5 rounded-full border-2 transition cursor-pointer ${
+                  config.pigmentHex === hex ? 'border-white scale-110' : 'border-transparent opacity-70 hover:opacity-100'
+                }`}
+                style={{ backgroundColor: hex }}
+                aria-label={`Select pigment ${hex}`}
+              />
+            ))}
+          </div>
+        </div>
+
+        {/* Live Telemetry */}
+        <div className="bg-slate-900/70 p-3 rounded-xl border border-slate-800 space-y-2">
+          <div className="text-[10px] font-mono uppercase tracking-wider text-cyan-400 font-bold flex items-center gap-1">
+            <Zap className="w-3 h-3" /> Biochemical Telemetry
+          </div>
+
+          <TelemetryBar label="Membrane Fluidity" value={telemetry.membraneFluidity} color="bg-cyan-400" />
+          <TelemetryBar label="Osmotic Stability" value={telemetry.osmoticStability} color="bg-emerald-400" />
+          <TelemetryBar label="Enzyme Efficiency" value={Math.min(100, telemetry.enzymeEfficiency)} suffix={`${telemetry.enzymeEfficiency}%`} color="bg-purple-400" />
+
+          <div className="grid grid-cols-2 gap-2 pt-1 text-[10px] font-mono text-slate-300">
+            <div className="bg-slate-950/60 px-2 py-1 rounded border border-slate-800/80">
+              Speed: <span className="text-white font-bold">{telemetry.maxSpeed}</span>
+            </div>
+            <div className="bg-slate-950/60 px-2 py-1 rounded border border-slate-800/80 flex items-center gap-1">
+              <Shield className="w-3 h-3 text-slate-400" />
+              Armor: <span className="text-white font-bold">{Math.round(telemetry.armorRating * 100)}%</span>
+            </div>
+            <div className="bg-slate-950/60 px-2 py-1 rounded border border-slate-800/80">
+              Passive ATP: <span className="text-emerald-400 font-bold">+{telemetry.passiveAtpGain}/s</span>
+            </div>
+            <div className="bg-slate-950/60 px-2 py-1 rounded border border-slate-800/80">
+              Basal Drain: <span className="text-amber-400 font-bold">-{telemetry.basalAtpDrain}/s</span>
+            </div>
+          </div>
+        </div>
+      </aside>
+    );
+  }
+);
+
+const TelemetryBar: React.FC<{ label: string; value: number; color: string; suffix?: string }> = ({
+  label,
+  value,
+  color,
+  suffix,
+}) => (
+  <div>
+    <div className="flex justify-between text-[10px] font-mono text-slate-300 mb-0.5">
+      <span>{label}</span>
+      <span>{suffix ?? `${value}%`}</span>
+    </div>
+    <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
+      <div className={`h-full ${color} transition-all duration-200`} style={{ width: `${Math.max(0, Math.min(100, value))}%` }} />
+    </div>
+  </div>
+);

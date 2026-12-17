@@ -241,5 +241,6 @@ export type ActiveAppMode =
   | 'stargen-lab'
   | 'astro-architect'
   | 'sector-3d'
-  | 'surface-gen';
+  | 'surface-gen'
+  | 'cell-designer';
 

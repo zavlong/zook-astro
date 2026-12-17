@@ -1,0 +1,349 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Dna,
+  FlaskConical,
+  HelpCircle,
+  Pause,
+  Play,
+  RotateCcw,
+} from 'lucide-react';
+import {
+  computeBiochemistryTelemetry,
+  SOLVENT_PROPERTIES,
+} from '../../core/celldesigner/biochemistry';
+import { getOrganelleUpgradeCost } from '../../core/celldesigner/organelles';
+import {
+  createInitialWorld,
+  evolveOrganelleInWorld,
+  PlayerInputState,
+  stepSimulation,
+  triggerMitosis,
+} from '../../core/celldesigner/simulation';
+import {
+  BiochemistryConfig,
+  CellWorldState,
+  OrganelleId,
+  SolventType,
+} from '../../core/celldesigner/types';
+import { BiochemistryPanel } from './BiochemistryPanel';
+import { CellCanvas } from './CellCanvas';
+import { CellGuideModal } from './CellGuideModal';
+import { OrganelleEvolutionPanel } from './OrganelleEvolutionPanel';
+
+interface CellDesignerAppProps {
+  onGoHome: () => void;
+}
+
+export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) => {
+  const worldRef = useRef<CellWorldState>(createInitialWorld());
+  const inputRef = useRef<PlayerInputState>({
+    moveX: 0,
+    moveY: 0,
+    pointerActive: false,
+    pointerWorldX: 1500,
+    pointerWorldY: 800,
+    dashPressed: false,
+  });
+
+  const [, setHudTick] = useState(0);
+  const [showBiochem, setShowBiochem] = useState(true);
+  const [showEvo, setShowEvo] = useState(true);
+  const [guideOpen, setGuideOpen] = useState(false);
+
+  const forceHudUpdate = useCallback(() => {
+    setHudTick((t) => (t + 1) % 100000);
+  }, []);
+
+  // Main physics/simulation loop
+  useEffect(() => {
+    let rafId = 0;
+    let last = performance.now();
+
+    const tick = (now: number) => {
+      const dt = (now - last) / 1000;
+      last = now;
+      stepSimulation(worldRef.current, dt, inputRef.current);
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, []);
+
+  // Keyboard steering (WASD / Arrows + Spacebar Dash)
+  useEffect(() => {
+    const keys = new Set<string>();
+    const updateAxes = () => {
+      let mx = 0;
+      let my = 0;
+      if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1;
+      if (keys.has('KeyD') || keys.has('ArrowRight')) mx += 1;
+      if (keys.has('KeyW') || keys.has('ArrowUp')) my -= 1;
+      if (keys.has('KeyS') || keys.has('ArrowDown')) my += 1;
+      inputRef.current.moveX = mx;
+      inputRef.current.moveY = my;
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')) {
+        return;
+      }
+      if (e.code === 'Space') {
+        e.preventDefault();
+        inputRef.current.dashPressed = true;
+      }
+      keys.add(e.code);
+      updateAxes();
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        inputRef.current.dashPressed = false;
+      }
+      keys.delete(e.code);
+      updateAxes();
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, []);
+
+  const world = worldRef.current;
+  const p = world.player;
+  const telemetry = computeBiochemistryTelemetry(
+    p.biochemistry,
+    p.organelles,
+    p.localTempK,
+    p.localLight,
+    p.localVentIntensity
+  );
+
+  const handleChangeConfig = useCallback(
+    (next: BiochemistryConfig) => {
+      const prevSolvent = worldRef.current.player.biochemistry.solvent;
+      if (next.solvent !== prevSolvent) {
+        const fresh = createInitialWorld(next);
+        fresh.player.evoPoints = worldRef.current.player.evoPoints;
+        fresh.player.generation = worldRef.current.player.generation;
+        fresh.player.organelles = [...worldRef.current.player.organelles];
+        worldRef.current = fresh;
+      } else {
+        worldRef.current.player.biochemistry = next;
+      }
+      forceHudUpdate();
+    },
+    [forceHudUpdate]
+  );
+
+  const handleSelectSolvent = useCallback(
+    (solvent: SolventType) => {
+      const solv = SOLVENT_PROPERTIES[solvent];
+      const current = worldRef.current.player.biochemistry;
+      handleChangeConfig({
+        ...current,
+        solvent,
+        temperatureK: solv.defaultTempK,
+        membrane: solvent === 'ammonia' ? 'cryo_lipopeptide' : 'phospholipid',
+        polymer: solvent === 'ammonia' ? 'trehalose_hydrogel' : 'actin_cytoskeleton',
+        pigmentHex: solvent === 'ammonia' ? '#c084fc' : '#38bdf8',
+      });
+    },
+    [handleChangeConfig]
+  );
+
+  const handleEvolveOrganelle = useCallback(
+    (id: OrganelleId) => {
+      const existing = worldRef.current.player.organelles.find((o) => o.id === id);
+      const lvl = existing ? existing.level : 0;
+      const cost = getOrganelleUpgradeCost(id, lvl);
+      if (evolveOrganelleInWorld(worldRef.current, id, cost)) {
+        forceHudUpdate();
+      }
+    },
+    [forceHudUpdate]
+  );
+
+  const handleTriggerMitosis = useCallback(() => {
+    if (triggerMitosis(worldRef.current)) {
+      forceHudUpdate();
+    }
+  }, [forceHudUpdate]);
+
+  const handleTogglePause = () => {
+    worldRef.current.paused = !worldRef.current.paused;
+    forceHudUpdate();
+  };
+
+  const handleReset = () => {
+    worldRef.current = createInitialWorld(worldRef.current.player.biochemistry);
+    forceHudUpdate();
+  };
+
+  const hpPct = Math.round((p.hp / Math.max(1, p.maxHp)) * 100);
+  const atpPct = Math.round((p.atp / Math.max(1, p.maxAtp)) * 100);
+  const depthMeters = Math.round((p.y / world.height) * 4000);
+
+  return (
+    <div className="w-full h-full flex flex-col bg-[#03050c] text-slate-100 overflow-hidden relative">
+      {/* Top HUD Bar */}
+      <header className="h-12 px-3 bg-slate-950/90 backdrop-blur-md border-b border-slate-800/80 flex items-center justify-between gap-3 z-20 flex-shrink-0">
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={onGoHome}
+            className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-slate-300 hover:text-white font-mono text-[11px] flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">Zook-Astro</span>
+          </button>
+
+          <div className="flex items-center gap-2">
+            <span className="px-2 py-0.5 rounded bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 font-mono text-[10px] font-bold uppercase tracking-wider">
+              Spinoff 01
+            </span>
+            <h1 className="font-mono text-xs sm:text-sm font-extrabold tracking-wide text-white">
+              CELL DESIGNER
+            </h1>
+          </div>
+        </div>
+
+        {/* Vital Bars */}
+        <div className="hidden md:flex items-center gap-4 flex-1 max-w-xl justify-center">
+          <div className="w-36">
+            <div className="flex justify-between text-[10px] font-mono text-slate-300 mb-0.5">
+              <span>Integrity (HP)</span>
+              <span className="text-rose-300">{Math.round(p.hp)}/{p.maxHp}</span>
+            </div>
+            <div className="h-1.5 bg-slate-800 rounded-full overflow-hidden">
+              <div className="h-full bg-rose-500 transition-all duration-150" style={{ width: `${hpPct}%` }} />
+            </div>
+          </div>
+
+          <div className="w-36">
+            <div className="flex justify-between text-[10px] font-mono text-slate-300 mb-0.5">
+              <span>Energy (ATP)</span>
+              <span className="text-amber-300">{Math.round(p.atp)}/{p.maxAtp}</span>
+            </div>
+            <div className="h-1.5 bg-slate-800 rounded-full overflow-hidden">
+              <div className="h-full bg-amber-400 transition-all duration-150" style={{ width: `${atpPct}%` }} />
+            </div>
+          </div>
+
+          <div className="text-[10px] font-mono text-slate-400 flex items-center gap-3">
+            <span>Depth: <strong className="text-cyan-300">{depthMeters}m</strong></span>
+            <span>Temp: <strong className="text-purple-300">{p.localTempK} K</strong></span>
+          </div>
+        </div>
+
+        {/* Controls */}
+        <div className="flex items-center gap-1.5 mr-16 sm:mr-20">
+          <button
+            type="button"
+            onClick={() => setShowBiochem((v) => !v)}
+            className={`px-2.5 py-1 rounded-lg font-mono text-[11px] flex items-center gap-1.5 border transition cursor-pointer ${
+              showBiochem
+                ? 'bg-cyan-950/70 border-cyan-500/50 text-cyan-200'
+                : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+            }`}
+            title="Toggle Biochemistry Lab"
+          >
+            <FlaskConical className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">Biochem</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowEvo((v) => !v)}
+            className={`px-2.5 py-1 rounded-lg font-mono text-[11px] flex items-center gap-1.5 border transition cursor-pointer ${
+              showEvo
+                ? 'bg-purple-950/70 border-purple-500/50 text-purple-200'
+                : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+            }`}
+            title="Toggle Internal Structure Evolution"
+          >
+            <Dna className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">Structure</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleTogglePause}
+            className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white transition cursor-pointer"
+            title={world.paused ? 'Resume Simulation' : 'Pause Simulation'}
+            aria-label={world.paused ? 'Resume Simulation' : 'Pause Simulation'}
+          >
+            {world.paused ? <Play className="w-3.5 h-3.5 text-emerald-400" /> : <Pause className="w-3.5 h-3.5" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleReset}
+            className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white transition cursor-pointer"
+            title="Reset Cell & Ocean"
+            aria-label="Reset Cell & Ocean"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setGuideOpen(true)}
+            className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-cyan-400 hover:text-cyan-300 transition cursor-pointer"
+            title="Field Manual & Controls"
+            aria-label="Open Field Manual"
+          >
+            <HelpCircle className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </header>
+
+      {/* Main Split Workspace */}
+      <div className="flex-1 min-h-0 flex relative overflow-hidden">
+        {showBiochem && (
+          <div className="h-full z-10 flex-shrink-0">
+            <BiochemistryPanel
+              config={p.biochemistry}
+              telemetry={telemetry}
+              localTempK={p.localTempK}
+              onChangeConfig={handleChangeConfig}
+              onSelectSolvent={handleSelectSolvent}
+            />
+          </div>
+        )}
+
+        <div className="flex-1 h-full relative min-w-0">
+          <CellCanvas worldRef={worldRef} inputRef={inputRef} onHudTick={forceHudUpdate} />
+
+          {/* Bottom-left micro controls hint */}
+          <div className="pointer-events-none absolute bottom-3 left-3 px-3 py-1.5 rounded-lg bg-slate-950/75 backdrop-blur-md border border-slate-800/80 text-[10px] font-mono text-slate-400">
+            <span className="text-cyan-300">Click &amp; Hold</span> or <span className="text-cyan-300">WASD</span> to swim &bull;{' '}
+            <span className="text-cyan-300">Space</span> Dash &bull; <span className="text-cyan-300">Scroll</span> Zoom
+          </div>
+        </div>
+
+        {showEvo && (
+          <div className="h-full z-10 flex-shrink-0">
+            <OrganelleEvolutionPanel
+              solvent={p.biochemistry.solvent}
+              evoPoints={p.evoPoints}
+              biomass={p.biomass}
+              nextMitosisBiomass={p.nextMitosisBiomass}
+              generation={p.generation}
+              organelles={p.organelles}
+              onEvolveOrganelle={handleEvolveOrganelle}
+              onTriggerMitosis={handleTriggerMitosis}
+            />
+          </div>
+        )}
+      </div>
+
+      <CellGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
+    </div>
+  );
+};

@@ -39,6 +39,9 @@ const GalaxyGenApp = lazy(() =>
 const PlanetarySurfaceApp = lazy(() =>
   import('./components/surface/PlanetarySurfaceApp').then((m) => ({ default: m.PlanetarySurfaceApp }))
 );
+const CellDesignerApp = lazy(() =>
+  import('./components/celldesigner/CellDesignerApp').then((m) => ({ default: m.CellDesignerApp }))
+);
 
 export const App: React.FC = () => {
   // Global HUD UI toggle state (Off by default for full-screen edge-to-edge immersion)
@@ -560,6 +563,10 @@ export const App: React.FC = () => {
                 />
               </div>
             )}
+          </main>
+        ) : activeApp === 'cell-designer' ? (
+          <main className={`w-full flex-1 min-h-0 relative ${showUI ? 'rounded-xl glass-hud border border-slate-800/80' : 'rounded-none border-0'}`}>
+            <CellDesignerApp onGoHome={() => setActiveApp('home')} />
           </main>
         ) : (
           <main className={`w-full flex-1 min-h-0 relative ${showUI ? 'rounded-xl glass-hud border border-slate-800/80' : 'rounded-none border-0'}`}>

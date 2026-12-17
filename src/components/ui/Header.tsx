@@ -1,5 +1,5 @@
 import React from 'react';
-import { Sparkles, Compass, Rocket, Wrench, Home, Atom, Hexagon, Disc, Globe } from 'lucide-react';
+import { Sparkles, Compass, Rocket, Wrench, Home, Atom, Hexagon, Disc, Globe, Dna } from 'lucide-react';
 import { FilterCategory, StarSystem, ActiveAppMode } from '../../types/astrophysics';
 
 interface HeaderProps {
@@ -165,6 +165,19 @@ export const Header: React.FC<HeaderProps> = ({
         >
           <Wrench className="w-3.5 h-3.5" />
           <span>3D Astro-Architect</span>
+        </button>
+
+        <button
+          onClick={() => onSelectApp('cell-designer')}
+          className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition text-[11px] cursor-pointer ${
+            activeApp === 'cell-designer'
+              ? 'bg-gradient-to-r from-purple-600 to-emerald-600 text-white font-bold shadow-md shadow-purple-500/20'
+              : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
+          }`}
+          title="Zook-Astro Spinoff 01: Cell Designer (Water & Ammonia Amoeba Sandbox)"
+        >
+          <Dna className="w-3.5 h-3.5" />
+          <span>Cell Designer</span>
         </button>
       </nav>
 
