@@ -214,7 +214,7 @@ const VoxelCameraRig: React.FC<{
     if (subMode === 'chunk' && voxelChunk) {
       const floorY = sampleChunkFloorWorldY(voxelChunk, camera.position.x, camera.position.z);
       const minCamY = floorY + 2.0;
-      const maxCamY = 140;
+      const maxCamY = 220;
       if (camera.position.y < minCamY) {
         const lift = minCamY - camera.position.y;
         camera.position.y = minCamY;
@@ -228,7 +228,7 @@ const VoxelCameraRig: React.FC<{
       if (altEmitTimerRef.current >= 0.12) {
         altEmitTimerRef.current = 0;
         const spanKm = Math.max(2, (surfaceModel.maxElevationKm ?? 10) - (surfaceModel.minElevationKm ?? -5));
-        const metersPerVoxelY = (spanKm * 1000) / 52;
+        const metersPerVoxelY = (spanKm * 1000) / 64;
         const aglM = Math.max(0, Math.round((camera.position.y - floorY) * metersPerVoxelY));
         const seaRefY = voxelChunk.hasLiquid ? voxelChunk.seaLevelWorldY : 4 - voxelChunk.halfY + 12;
         const aslM = Math.round((camera.position.y - seaRefY) * metersPerVoxelY);
@@ -538,7 +538,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            Voxel 100²×72 (LOD {lodLevel} • {displayLatLabel}, {displayLonLabel})
+            Voxel 100²×120 (LOD {lodLevel} • {displayLatLabel}, {displayLonLabel})
           </button>
           <button
             type="button"
@@ -855,7 +855,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
         <div className="absolute bottom-2.5 right-2.5 pointer-events-none bg-slate-950/85 border border-slate-800 rounded px-2 py-1 text-[10px] font-mono text-slate-400">
           {subMode === 'planet'
             ? `2D Equirectangular Sphere (${pixelBuffer.width}×${pixelBuffer.height}) • Seed #${surfaceModel.seed}`
-            : `100×100×72 • LOD ${lodLevel} (${totalTris.toLocaleString()} tris)`}
+            : `100×100×120 • LOD ${lodLevel} (${totalTris.toLocaleString()} tris)`}
         </div>
 
         {/* Custom Block Texture Uploader Popover */}

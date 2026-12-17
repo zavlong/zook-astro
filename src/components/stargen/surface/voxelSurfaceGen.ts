@@ -390,8 +390,10 @@ function evaluateWorldColumn(
     }
   }
 
+  // Soft-compress only extreme peaks > 1.25 instead of hard-clamping at 1.0 (prevents flat-topped mountain plateaus)
+  const hUnclipped = hNorm > 1.25 ? 1.25 + (hNorm - 1.25) * 0.45 : hNorm;
   return {
-    hClamped: Math.max(0.02, Math.min(1.0, hNorm)),
+    hClamped: Math.max(0.02, Math.min(1.65, hUnclipped)),
     decoded: {
       ...decoded,
       pixelRgb: blendedRgb,
@@ -421,8 +423,8 @@ export function generateVoxelTerrainChunkGrid(
   const lodLevel = Math.max(0, Math.min(2, options.lodLevel ?? 0));
   const includeClouds = options.includeClouds ?? true;
   const half = 50;
-  const H = 72;
-  const halfY = 18;
+  const H = 120;
+  const halfY = 24;
   // LOD 0: 0.01°/voxel (1.00° span) | LOD 1: 0.005°/voxel (0.50° span) | LOD 2: 0.002°/voxel (0.20° span)
   const stepDeg = lodLevel === 2 ? 0.002 : lodLevel === 1 ? 0.005 : 0.01;
   const stepCentideg = stepDeg * CENTIDEG_PER_DEG; // 1.0, 0.5, or 0.2
@@ -573,7 +575,7 @@ export function generateVoxelTerrainChunkGrid(
       const cIdx = iz * N + ix;
 
       const ev = evaluateWorldColumn(lat, lon, surfaceModel, pixelBuffer, planetCtx, landforms, lodLevel);
-      const hY = Math.max(3, Math.min(H - 12, Math.round(4 + ev.hClamped * 52)));
+      const hY = Math.max(3, Math.min(H - 14, Math.round(4 + ev.hClamped * 64)));
       solidHeights[cIdx] = hY;
 
       const [pr, pg, pb] = ev.decoded.pixelRgb;
@@ -687,8 +689,8 @@ export function generateVoxelTerrainChunkGrid(
       if (surfaceModel.hasLiquid && Math.abs(hY - seaLevelY) <= 1 && !isIce) {
         col = mixRgb(col, alluvialRgb, 0.55);
       } else {
-        if (hY > 38) {
-          const snowMix = Math.min(0.78, ((hY - 38) / 14) * 0.78);
+        if (hY > 48) {
+          const snowMix = Math.min(0.82, ((hY - 48) / 22) * 0.82);
           col = mixRgb(col, peakRgb, snowMix);
         }
         if (maxSlope >= 2) {
@@ -817,7 +819,7 @@ export function generateOuterLowResTerrainGeometry(
         ], 0.55);
       } else {
         const ev = evaluateWorldColumn(lat, lon, surfaceModel, pixelBuffer, planetCtx, landforms, 0);
-        const floatY = 4 + ev.hClamped * 52 - chunk.halfY;
+        const floatY = 4 + ev.hClamped * 64 - chunk.halfY;
 
         // Stitch inner boundary smoothly to the exact quantized chunk border height (eliminates seam cliffs)
         const distFromEdge = Math.max(Math.abs(wx) - chunk.halfX, Math.abs(wz) - chunk.halfZ);

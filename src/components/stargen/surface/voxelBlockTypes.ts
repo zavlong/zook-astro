@@ -71,7 +71,7 @@ export function classifySurfaceBlockType(params: {
 
   if (isLava) return VOXEL_BLOCK.LAVA;
   if (isOcean || (hasLiquid && seaLevelY > hY)) return VOXEL_BLOCK.MUD;
-  if (hY > 38) return VOXEL_BLOCK.SNOW;
+  if (hY > 52) return VOXEL_BLOCK.SNOW;
   if (isIce || biomeId === 8 || biomeId === 13 || biomeId === 18 || biomeId === 21) return VOXEL_BLOCK.ICE;
   if (maxSlope >= 3) return VOXEL_BLOCK.STONE;
   if (hasLiquid && Math.abs(hY - seaLevelY) <= 1) return VOXEL_BLOCK.SAND;
