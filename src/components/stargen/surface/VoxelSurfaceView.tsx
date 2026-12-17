@@ -94,7 +94,12 @@ const VoxelCameraRig: React.FC<{
   const keysRef = useRef<Set<string>>(new Set());
   const forwardVec = useMemo(() => new THREE.Vector3(), []);
   const rightVec = useMemo(() => new THREE.Vector3(), []);
-  const seamlessShiftRef = useRef<{ dx: number; dz: number } | null>(null);
+  const pendingCameraPlaceRef = useRef<{
+    camX: number;
+    camZ: number;
+    lookOffset: THREE.Vector3;
+  } | null>(null);
+  const appliedChunkKeyRef = useRef<string>('');
   const swapCooldownRef = useRef<number>(0);
   const lodCooldownRef = useRef<number>(0);
 
@@ -113,32 +118,46 @@ const VoxelCameraRig: React.FC<{
     };
   }, []);
 
-  // Place camera on initial entry or apply seamless offset on edge-crossing tile swap
+  // Place camera on initial entry or apply seamless physical position on tile/LOD swap
   useEffect(() => {
     const ctrl = controlsRef.current;
     if (!ctrl) return;
     if (subMode === 'chunk' && voxelChunk) {
-      if (seamlessShiftRef.current) {
-        const { dx, dz } = seamlessShiftRef.current;
-        seamlessShiftRef.current = null;
-        camera.position.x -= dx;
-        camera.position.z -= dz;
-        ctrl.target.x -= dx;
-        ctrl.target.z -= dz;
+      const chunkKey = `${voxelChunk.centerLatCentideg}_${voxelChunk.centerLonCentideg}_${voxelChunk.lodLevel}`;
+      if (appliedChunkKeyRef.current === chunkKey) return;
+      appliedChunkKeyRef.current = chunkKey;
+
+      if (pendingCameraPlaceRef.current) {
+        const { camX, camZ, lookOffset } = pendingCameraPlaceRef.current;
+        pendingCameraPlaceRef.current = null;
+        camera.position.x = camX;
+        camera.position.z = camZ;
+        const floorY = sampleChunkFloorWorldY(voxelChunk, camX, camZ);
+        if (camera.position.y < floorY + 2.0) camera.position.y = floorY + 2.0;
+        ctrl.target.copy(camera.position).add(lookOffset);
         ctrl.update();
         return;
       }
+
       const centerFloorY = sampleChunkFloorWorldY(voxelChunk, 0, 0);
-      camera.position.set(0, centerFloorY + 4.5, 5.5);
-      ctrl.target.set(0, centerFloorY + 3.8, 1.5);
+      camera.position.set(0, centerFloorY + 4.5, 0);
+      ctrl.target.set(0, centerFloorY + 3.8, -4.0);
       ctrl.update();
     } else {
-      seamlessShiftRef.current = null;
+      appliedChunkKeyRef.current = '';
+      pendingCameraPlaceRef.current = null;
       camera.position.set(globeRadius * 1.75, globeRadius * 0.9, globeRadius * 1.75);
       ctrl.target.set(0, 0, 0);
       ctrl.update();
     }
-  }, [subMode, voxelChunk?.centerLatCentideg, voxelChunk?.centerLonCentideg, globeRadius, camera]);
+  }, [
+    subMode,
+    voxelChunk?.centerLatCentideg,
+    voxelChunk?.centerLonCentideg,
+    voxelChunk?.lodLevel,
+    globeRadius,
+    camera,
+  ]);
 
   useFrame((_, delta) => {
     const ctrl = controlsRef.current;
@@ -170,42 +189,7 @@ const VoxelCameraRig: React.FC<{
       }
     }
 
-    // Seamless edge-crossing tile swap + ground collision
     if (subMode === 'chunk' && voxelChunk) {
-      const edgeX = voxelChunk.halfX - 1;
-      const edgeZ = voxelChunk.halfZ - 1;
-      if (
-        swapCooldownRef.current === 0 &&
-        (Math.abs(camera.position.x) > edgeX || Math.abs(camera.position.z) > edgeZ)
-      ) {
-        const stepJumpX = Math.round(voxelChunk.halfX * 0.9);
-        const stepJumpZ = Math.round(voxelChunk.halfZ * 0.9);
-        const dx = camera.position.x > edgeX ? stepJumpX : camera.position.x < -edgeX ? -stepJumpX : 0;
-        const dz = camera.position.z > edgeZ ? stepJumpZ : camera.position.z < -edgeZ ? -stepJumpZ : 0;
-
-        if (dx !== 0 || dz !== 0) {
-          const nextLatCd = Math.max(
-            -8900,
-            Math.min(8900, voxelChunk.centerLatCentideg - dz * voxelChunk.stepCentideg)
-          );
-          let nextLonCd = voxelChunk.centerLonCentideg + dx * voxelChunk.stepCentideg;
-          if (nextLonCd > 18000) nextLonCd -= 36000;
-          if (nextLonCd < -18000) nextLonCd += 36000;
-
-          const actualDx = Math.round((nextLonCd - voxelChunk.centerLonCentideg) / voxelChunk.stepCentideg);
-          const actualDz = Math.round((voxelChunk.centerLatCentideg - nextLatCd) / voxelChunk.stepCentideg);
-          if (actualDx !== 0 || actualDz !== 0) {
-            seamlessShiftRef.current = { dx: actualDx, dz: actualDz };
-            swapCooldownRef.current = 0.25;
-            onEdgeCrossSwap({
-              lat: centidegToDeg(nextLatCd),
-              lon: centidegToDeg(nextLonCd),
-            });
-            return;
-          }
-        }
-      }
-
       const floorY = sampleChunkFloorWorldY(voxelChunk, camera.position.x, camera.position.z);
       const minCamY = floorY + 2.0;
       if (camera.position.y < minCamY) {
@@ -214,26 +198,63 @@ const VoxelCameraRig: React.FC<{
         ctrl.target.y += lift * 0.65;
       }
 
-      // Auto-LOD refinement when zooming in close to the ground
-      if (autoLod && lodCooldownRef.current === 0) {
-        const camAlt = camera.position.y - floorY;
-        const focusDist = camera.position.distanceTo(ctrl.target);
-        const metric = Math.min(camAlt, focusDist);
-        let desiredLod = currentLod;
-        if (metric < 6.5) desiredLod = 2;
-        else if (metric < 15.0) desiredLod = currentLod === 2 && metric < 9.5 ? 2 : 1;
-        else if (metric > 20.0) desiredLod = 0;
-
-        if (desiredLod !== currentLod) {
-          lodCooldownRef.current = 0.45;
-          seamlessShiftRef.current = { dx: 0, dz: 0 };
-          onChangeLod(desiredLod);
-        }
-      }
-
       const targetFloorY = sampleChunkFloorWorldY(voxelChunk, ctrl.target.x, ctrl.target.z);
       if (ctrl.target.y < targetFloorY - 2.0) {
         ctrl.target.y = targetFloorY - 2.0;
+      }
+
+      const recenterAtCamera = (targetLod: number) => {
+        // Compute the camera's exact physical (lat, lon) in the world
+        const physLat = voxelChunk.centerLatCentideg / 100 - camera.position.z * voxelChunk.stepDeg;
+        let physLon = voxelChunk.centerLonCentideg / 100 + camera.position.x * voxelChunk.stepDeg;
+        if (physLon > 180) physLon -= 360;
+        if (physLon < -180) physLon += 360;
+
+        const nextLatCd = Math.max(-8900, Math.min(8900, degToCentideg(physLat)));
+        const nextLonCd = degToCentideg(physLon);
+        const nextStepDeg = targetLod === 2 ? 0.002 : targetLod === 1 ? 0.005 : 0.01;
+
+        // Place camera at its exact residual offset relative to the new center under the camera
+        const newCamX = (physLon - nextLonCd / 100) / nextStepDeg;
+        const newCamZ = (nextLatCd / 100 - physLat) / nextStepDeg;
+        const lookOffset = ctrl.target.clone().sub(camera.position);
+
+        pendingCameraPlaceRef.current = { camX: newCamX, camZ: newCamZ, lookOffset };
+        if (targetLod !== currentLod) {
+          onChangeLod(targetLod);
+        }
+        if (nextLatCd !== voxelChunk.centerLatCentideg || nextLonCd !== voxelChunk.centerLonCentideg) {
+          onEdgeCrossSwap({
+            lat: centidegToDeg(nextLatCd),
+            lon: centidegToDeg(nextLonCd),
+          });
+        }
+      };
+
+      // Keep the loaded chunk centered on the camera's physical 1st-person location
+      const recenterDist = voxelChunk.halfX * 0.42;
+      if (
+        swapCooldownRef.current === 0 &&
+        (Math.abs(camera.position.x) > recenterDist || Math.abs(camera.position.z) > recenterDist)
+      ) {
+        swapCooldownRef.current = 0.35;
+        recenterAtCamera(currentLod);
+        return;
+      }
+
+      // Auto-LOD refinement with hysteresis bands based on camera altitude above ground
+      if (autoLod && lodCooldownRef.current === 0) {
+        const camAlt = camera.position.y - floorY;
+        let desiredLod = currentLod;
+        if (currentLod === 0 && camAlt < 10.5) desiredLod = 1;
+        else if (currentLod === 1 && camAlt < 5.0) desiredLod = 2;
+        else if (currentLod === 2 && camAlt > 8.5) desiredLod = 1;
+        else if (currentLod === 1 && camAlt > 17.0) desiredLod = 0;
+
+        if (desiredLod !== currentLod) {
+          lodCooldownRef.current = 0.85;
+          recenterAtCamera(desiredLod);
+        }
       }
     } else if (subMode === 'planet') {
       const minDist = globeRadius + 2.5;
@@ -249,7 +270,7 @@ const VoxelCameraRig: React.FC<{
       enableDamping
       dampingFactor={0.08}
       minDistance={subMode === 'planet' ? globeRadius * 1.15 : 1.5}
-      maxDistance={subMode === 'planet' ? globeRadius * 5.0 : 180}
+      maxDistance={subMode === 'planet' ? globeRadius * 5.0 : 120}
     />
   );
 };
