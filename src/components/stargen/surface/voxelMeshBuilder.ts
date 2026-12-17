@@ -1,13 +1,12 @@
 /**
- * Zook Astro — Smoothed Voxel Mesher & Biome Texture Builder
+ * Zook Astro — High-Speed Smoothed Voxel Mesher & 2D Globe Texture Builder
  *
- * Converts a 3D `VoxelGridData` occupancy grid into a shared-vertex, Taubin-smoothed
- * `THREE.BufferGeometry` with smooth vertex normals, baked vertex colors, and triplanar UVs,
- * paired with Three.js DataTextures derived from `biomeTextureAtlas`.
+ * Uses flat typed arrays (zero per-vertex Set/Map GC allocations) so 360x360x60 chunks
+ * build and Taubin-smooth in tens of milliseconds.
  */
 
 import * as THREE from 'three';
-import { VoxelGridData } from './voxelSurfaceGen';
+import { VoxelChunkData } from './voxelSurfaceGen';
 import { PlanetarySurfaceModel } from './surfaceGenMath';
 import { getBiomeTextureArchetype } from './detailedBiomeTextures';
 import {
@@ -27,105 +26,92 @@ const FACE_DEFS: Array<{
   corners: Array<[number, number, number]>;
   uvAxis: 'xy' | 'xz' | 'yz';
 }> = [
-  {
-    // +X
-    dir: [1, 0, 0],
-    corners: [
-      [1, 0, 0],
-      [1, 1, 0],
-      [1, 1, 1],
-      [1, 0, 1],
-    ],
-    uvAxis: 'yz',
-  },
-  {
-    // -X
-    dir: [-1, 0, 0],
-    corners: [
-      [0, 0, 1],
-      [0, 1, 1],
-      [0, 1, 0],
-      [0, 0, 0],
-    ],
-    uvAxis: 'yz',
-  },
-  {
-    // +Y (Top)
-    dir: [0, 1, 0],
-    corners: [
-      [0, 1, 1],
-      [1, 1, 1],
-      [1, 1, 0],
-      [0, 1, 0],
-    ],
-    uvAxis: 'xz',
-  },
-  {
-    // -Y (Bottom)
-    dir: [0, -1, 0],
-    corners: [
-      [0, 0, 0],
-      [1, 0, 0],
-      [1, 0, 1],
-      [0, 0, 1],
-    ],
-    uvAxis: 'xz',
-  },
-  {
-    // +Z
-    dir: [0, 0, 1],
-    corners: [
-      [1, 0, 1],
-      [1, 1, 1],
-      [0, 1, 1],
-      [0, 0, 1],
-    ],
-    uvAxis: 'xy',
-  },
-  {
-    // -Z
-    dir: [0, 0, -1],
-    corners: [
-      [0, 0, 0],
-      [0, 1, 0],
-      [1, 1, 0],
-      [1, 0, 0],
-    ],
-    uvAxis: 'xy',
-  },
+  { dir: [1, 0, 0], corners: [[1, 0, 0], [1, 1, 0], [1, 1, 1], [1, 0, 1]], uvAxis: 'yz' },
+  { dir: [-1, 0, 0], corners: [[0, 0, 1], [0, 1, 1], [0, 1, 0], [0, 0, 0]], uvAxis: 'yz' },
+  { dir: [0, 1, 0], corners: [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]], uvAxis: 'xz' },
+  { dir: [0, -1, 0], corners: [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]], uvAxis: 'xz' },
+  { dir: [0, 0, 1], corners: [[1, 0, 1], [1, 1, 1], [0, 1, 1], [0, 0, 1]], uvAxis: 'xy' },
+  { dir: [0, 0, -1], corners: [[0, 0, 0], [0, 1, 0], [1, 1, 0], [1, 0, 0]], uvAxis: 'xy' },
 ];
 
 /**
- * Builds a shared-vertex, Taubin-smoothed `THREE.BufferGeometry` for all exposed faces
- * of voxels matching `targetType`.
+ * Builds a shared-vertex, Taubin-smoothed `THREE.BufferGeometry` for `360x360x60` chunks.
+ * `targetGroup`: 'solid' (occ 1, 5, 6), 'emissive' (occ 4), or 'clouds' (occ 3).
  */
-export function buildSmoothedVoxelMesh(
-  grid: VoxelGridData,
-  targetType: number,
+export function buildSmoothedChunkMesh(
+  chunk: VoxelChunkData,
+  targetGroup: 'solid' | 'emissive' | 'clouds',
   options: { smoothPasses?: number; uvScale?: number } = {}
 ): BuiltVoxelGeometry | null {
-  const { dimX, dimY, dimZ, halfX, halfY, halfZ, occ, rgb, mode } = grid;
+  const { dimX, dimY, dimZ, halfX, halfY, halfZ, occ, solidHeights, colRgb } = chunk;
   const smoothPasses = options.smoothPasses ?? 3;
-  const uvScale = options.uvScale ?? 0.14;
+  const uvScale = options.uvScale ?? 0.06;
 
-  const isOpaqueToTarget = (nType: number): boolean => {
-    if (nType === targetType) return true;
-    if (targetType === 1 && nType === 4) return true;
-    if (targetType === 4 && nType === 1) return true;
-    return false;
+  const matchesTarget = (t: number): boolean => {
+    if (targetGroup === 'solid') return t === 1 || t === 5 || t === 6;
+    if (targetGroup === 'emissive') return t === 4;
+    return t === 3;
   };
 
-  // Map corner grid key -> shared vertex index
+  const isOpaqueNeighbor = (t: number): boolean => {
+    if (targetGroup === 'clouds') return t === 3;
+    return t === 1 || t === 4 || t === 5 || t === 6;
+  };
+
+  const getVoxelRgb = (x: number, y: number, z: number, t: number): [number, number, number] => {
+    if (t === 4) return [1.0, 0.48, 0.08];
+    if (t === 5) return chunk.trunkRgb;
+    if (t === 6) return chunk.floraRgb;
+    if (t === 3) return chunk.cloudRgb;
+    const cIdx = z * dimX + x;
+    const hY = solidHeights[cIdx];
+    if (y === hY) {
+      if (chunk.hasLiquid && chunk.seaLevelY > hY) return chunk.sedimentRgb;
+      return [colRgb[cIdx * 3], colRgb[cIdx * 3 + 1], colRgb[cIdx * 3 + 2]];
+    }
+    if (y <= 3) return chunk.basaltRgb;
+    return chunk.crustRgb;
+  };
+
   const vxStride = dimX + 1;
   const vyStride = dimY + 1;
-  const cornerToVert = new Map<number, number>();
+  const cornerToVert = new Int32Array(vxStride * vyStride * (dimZ + 1));
+  cornerToVert.fill(-1);
+
   const posList: number[] = [];
   const uvList: number[] = [];
   const colorSumList: number[] = [];
   const colorCountList: number[] = [];
-  const pinnedList: boolean[] = [];
+  const pinnedList: number[] = [];
   const indices: number[] = [];
-  const adjSets: Set<number>[] = [];
+
+  // Flat adjacency list (up to 6 neighbors per vertex)
+  let adjCap = 65536;
+  let adjList = new Int32Array(adjCap * 6);
+  let adjCount = new Uint8Array(adjCap);
+
+  const ensureAdjCap = (vCount: number) => {
+    if (vCount <= adjCap) return;
+    const nextCap = adjCap * 2;
+    const nextList = new Int32Array(nextCap * 6);
+    nextList.set(adjList);
+    const nextCount = new Uint8Array(nextCap);
+    nextCount.set(adjCount);
+    adjList = nextList;
+    adjCount = nextCount;
+    adjCap = nextCap;
+  };
+
+  const addAdjEdge = (a: number, b: number) => {
+    const cnt = adjCount[a];
+    if (cnt >= 6) return;
+    const base = a * 6;
+    for (let k = 0; k < cnt; k++) {
+      if (adjList[base + k] === b) return;
+    }
+    adjList[base + cnt] = b;
+    adjCount[a] = cnt + 1;
+  };
 
   const getOrCreateVert = (
     cx: number,
@@ -137,31 +123,23 @@ export function buildSmoothedVoxelMesh(
     uvAxis: 'xy' | 'xz' | 'yz'
   ): number => {
     const key = (cz * vyStride + cy) * vxStride + cx;
-    let vIdx = cornerToVert.get(key);
-    if (vIdx === undefined) {
+    let vIdx = cornerToVert[key];
+    if (vIdx === -1) {
       vIdx = posList.length / 3;
-      cornerToVert.set(key, vIdx);
+      cornerToVert[key] = vIdx;
+      ensureAdjCap(vIdx + 1);
       posList.push(cx - halfX - 0.5, cy - halfY - 0.5, cz - halfZ - 0.5);
 
       const wx = cx - halfX;
       const wy = cy - halfY;
       const wz = cz - halfZ;
-      if (uvAxis === 'xz') {
-        uvList.push(wx * uvScale, wz * uvScale);
-      } else if (uvAxis === 'xy') {
-        uvList.push(wx * uvScale, wy * uvScale);
-      } else {
-        uvList.push(wz * uvScale, wy * uvScale);
-      }
+      if (uvAxis === 'xz') uvList.push(wx * uvScale, wz * uvScale);
+      else if (uvAxis === 'xy') uvList.push(wx * uvScale, wy * uvScale);
+      else uvList.push(wz * uvScale, wy * uvScale);
 
       colorSumList.push(r, g, b);
       colorCountList.push(1);
-      adjSets.push(new Set<number>());
-
-      const isChunkBorder =
-        mode === 'chunk' &&
-        (cx === 0 || cx === dimX || cz === 0 || cz === dimZ || cy === 0);
-      pinnedList.push(isChunkBorder);
+      pinnedList.push(cx === 0 || cx === dimX || cz === 0 || cz === dimZ || cy === 0 ? 1 : 0);
     } else {
       colorSumList[vIdx * 3] += r;
       colorSumList[vIdx * 3 + 1] += g;
@@ -172,14 +150,31 @@ export function buildSmoothedVoxelMesh(
   };
 
   for (let z = 0; z < dimZ; z++) {
-    for (let y = 0; y < dimY; y++) {
-      for (let x = 0; x < dimX; x++) {
-        const idx = (z * dimY + y) * dimX + x;
-        if (occ[idx] !== targetType) continue;
+    for (let x = 0; x < dimX; x++) {
+      const cIdx = z * dimX + x;
+      const hY = solidHeights[cIdx];
+      const isBorderCol = x === 0 || x === dimX - 1 || z === 0 || z === dimZ - 1;
 
-        const r = rgb[idx * 3];
-        const g = rgb[idx * 3 + 1];
-        const b = rgb[idx * 3 + 2];
+      let yStart = 0;
+      let yEnd = dimY - 1;
+      if (targetGroup === 'clouds') {
+        yStart = dimY - 4;
+        yEnd = dimY - 2;
+      } else if (!isBorderCol) {
+        const hL = solidHeights[z * dimX + (x - 1)];
+        const hR = solidHeights[z * dimX + (x + 1)];
+        const hU = solidHeights[(z - 1) * dimX + x];
+        const hD = solidHeights[(z + 1) * dimX + x];
+        const minN = Math.min(hL, hR, hU, hD);
+        yStart = Math.max(0, minN - 1);
+        yEnd = Math.min(dimY - 1, hY + 9); // includes trees above hY
+      }
+
+      const emitY = (y: number) => {
+        const idx = (z * dimY + y) * dimX + x;
+        const t = occ[idx];
+        if (!matchesTarget(t)) return;
+        const [r, g, b] = getVoxelRgb(x, y, z, t);
 
         for (let f = 0; f < 6; f++) {
           const face = FACE_DEFS[f];
@@ -191,51 +186,26 @@ export function buildSmoothedVoxelMesh(
           if (nx >= 0 && nx < dimX && ny >= 0 && ny < dimY && nz >= 0 && nz < dimZ) {
             neighborOcc = occ[(nz * dimY + ny) * dimX + nx];
           }
-          if (isOpaqueToTarget(neighborOcc)) continue;
+          if (isOpaqueNeighbor(neighborOcc)) continue;
 
-          const v0 = getOrCreateVert(
-            x + face.corners[0][0],
-            y + face.corners[0][1],
-            z + face.corners[0][2],
-            r,
-            g,
-            b,
-            face.uvAxis
-          );
-          const v1 = getOrCreateVert(
-            x + face.corners[1][0],
-            y + face.corners[1][1],
-            z + face.corners[1][2],
-            r,
-            g,
-            b,
-            face.uvAxis
-          );
-          const v2 = getOrCreateVert(
-            x + face.corners[2][0],
-            y + face.corners[2][1],
-            z + face.corners[2][2],
-            r,
-            g,
-            b,
-            face.uvAxis
-          );
-          const v3 = getOrCreateVert(
-            x + face.corners[3][0],
-            y + face.corners[3][1],
-            z + face.corners[3][2],
-            r,
-            g,
-            b,
-            face.uvAxis
-          );
+          const v0 = getOrCreateVert(x + face.corners[0][0], y + face.corners[0][1], z + face.corners[0][2], r, g, b, face.uvAxis);
+          const v1 = getOrCreateVert(x + face.corners[1][0], y + face.corners[1][1], z + face.corners[1][2], r, g, b, face.uvAxis);
+          const v2 = getOrCreateVert(x + face.corners[2][0], y + face.corners[2][1], z + face.corners[2][2], r, g, b, face.uvAxis);
+          const v3 = getOrCreateVert(x + face.corners[3][0], y + face.corners[3][1], z + face.corners[3][2], r, g, b, face.uvAxis);
 
           indices.push(v0, v1, v2, v0, v2, v3);
-          adjSets[v0].add(v1).add(v3);
-          adjSets[v1].add(v0).add(v2);
-          adjSets[v2].add(v1).add(v3);
-          adjSets[v3].add(v2).add(v0);
+          addAdjEdge(v0, v1); addAdjEdge(v0, v3);
+          addAdjEdge(v1, v0); addAdjEdge(v1, v2);
+          addAdjEdge(v2, v1); addAdjEdge(v2, v3);
+          addAdjEdge(v3, v2); addAdjEdge(v3, v0);
         }
+      };
+
+      if (!isBorderCol && targetGroup !== 'clouds' && yStart > 0) {
+        emitY(0); // bottom cap
+      }
+      for (let y = yStart; y <= yEnd; y++) {
+        emitY(y);
       }
     }
   }
@@ -243,7 +213,6 @@ export function buildSmoothedVoxelMesh(
   const vCount = posList.length / 3;
   if (vCount === 0 || indices.length === 0) return null;
 
-  // Taubin surface smoothing (alternating positive lambda and negative mu passes to prevent shrinkage)
   const positions = new Float32Array(posList);
   const scratch = new Float32Array(posList.length);
 
@@ -251,17 +220,19 @@ export function buildSmoothedVoxelMesh(
     scratch.set(positions);
     for (let i = 0; i < vCount; i++) {
       if (pinnedList[i]) continue;
-      const neighbors = adjSets[i];
-      if (neighbors.size === 0) continue;
+      const cnt = adjCount[i];
+      if (cnt === 0) continue;
       let sx = 0;
       let sy = 0;
       let sz = 0;
-      for (const nIdx of neighbors) {
+      const base = i * 6;
+      for (let k = 0; k < cnt; k++) {
+        const nIdx = adjList[base + k];
         sx += positions[nIdx * 3];
         sy += positions[nIdx * 3 + 1];
         sz += positions[nIdx * 3 + 2];
       }
-      const inv = 1 / neighbors.size;
+      const inv = 1 / cnt;
       const px = positions[i * 3];
       const py = positions[i * 3 + 1];
       const pz = positions[i * 3 + 2];
@@ -301,8 +272,7 @@ export function buildSmoothedVoxelMesh(
 }
 
 /**
- * Generates tiled Three.js `detailMap` and `bumpMap` DataTextures from `biomeTextureAtlas`
- * so smoothed voxel surfaces have real rock, dune, ice, basalt, or foliage surface texture.
+ * Generates tiled Three.js `detailMap`, `bumpMap`, and `waterBumpMap` DataTextures.
  */
 export function buildBiomeThreeTextures(
   surfaceModel: PlanetarySurfaceModel,
@@ -327,9 +297,8 @@ export function buildBiomeThreeTextures(
       const sample = sampleTiledBiomeTexel(archetype, u, v);
       const idx = (y * size + x) * 4;
 
-      // Center detail brightness around ~225..255 so multiplying with vertexColors adds crisp grain without darkening
-      const lumNorm = (sample.lum - 128) * 0.35 + (sample.ao - 200) * 0.18;
-      const detailByte = Math.max(150, Math.min(255, Math.round(230 + lumNorm)));
+      const lumNorm = (sample.lum - 128) * 0.4 + (sample.ao - 200) * 0.2;
+      const detailByte = Math.max(145, Math.min(255, Math.round(228 + lumNorm)));
       detailData[idx] = detailByte;
       detailData[idx + 1] = detailByte;
       detailData[idx + 2] = detailByte;
@@ -367,5 +336,78 @@ export function buildBiomeThreeTextures(
     bumpMap: configureTex(new THREE.DataTexture(bumpData, size, size, THREE.RGBAFormat)),
     waterBumpMap: configureTex(new THREE.DataTexture(waterData, size, size, THREE.RGBAFormat)),
     archetype,
+  };
+}
+
+/**
+ * Builds a 2D equirectangular Three.js `surfaceMap`, `bumpMap`, and `cloudMap` for the 3D Globe
+ * directly from `pixelBuffer` and `PlanetarySurfaceModel`.
+ */
+export function build2DGlobeTextures(
+  surfaceModel: PlanetarySurfaceModel,
+  pixelBuffer: { width: number; height: number; pixels: Uint8ClampedArray }
+): {
+  surfaceMap: THREE.DataTexture;
+  bumpMap: THREE.DataTexture;
+  cloudMap: THREE.DataTexture;
+} {
+  const w = pixelBuffer.width;
+  const h = pixelBuffer.height;
+  const flippedSurface = new Uint8Array(w * h * 4);
+  const bumpData = new Uint8Array(360 * 180 * 4);
+  const cloudData = new Uint8Array(360 * 180 * 4);
+
+  // Flip Y for Three.js SphereGeometry UV orientation
+  for (let y = 0; y < h; y++) {
+    const srcY = h - 1 - y;
+    for (let x = 0; x < w; x++) {
+      const srcIdx = (srcY * w + x) * 4;
+      const dstIdx = (y * w + x) * 4;
+      flippedSurface[dstIdx] = pixelBuffer.pixels[srcIdx];
+      flippedSurface[dstIdx + 1] = pixelBuffer.pixels[srcIdx + 1];
+      flippedSurface[dstIdx + 2] = pixelBuffer.pixels[srcIdx + 2];
+      flippedSurface[dstIdx + 3] = 255;
+    }
+  }
+
+  const [cr, cg, cb] = surfaceModel.atmospherePalette.cloudRgb;
+  for (let y = 0; y < 180; y++) {
+    const srcY = 179 - y;
+    for (let x = 0; x < 360; x++) {
+      const sIdx = srcY * 360 + x;
+      const dIdx = (y * 360 + x) * 4;
+      const hByte = Math.max(0, Math.min(255, Math.round(surfaceModel.hypsometry[sIdx] * 255)));
+      bumpData[dIdx] = hByte;
+      bumpData[dIdx + 1] = hByte;
+      bumpData[dIdx + 2] = hByte;
+      bumpData[dIdx + 3] = 255;
+
+      const cAlpha = Math.max(
+        0,
+        Math.min(255, Math.round(surfaceModel.cloudGrid[sIdx] * surfaceModel.cloudOpacity * 255))
+      );
+      cloudData[dIdx] = cr;
+      cloudData[dIdx + 1] = cg;
+      cloudData[dIdx + 2] = cb;
+      cloudData[dIdx + 3] = cAlpha;
+    }
+  }
+
+  const makeTex = (data: Uint8Array, tw: number, th: number, srgb = false) => {
+    const tex = new THREE.DataTexture(data, tw, th, THREE.RGBAFormat);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = true;
+    if (srgb) tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  };
+
+  return {
+    surfaceMap: makeTex(flippedSurface, w, h, true),
+    bumpMap: makeTex(bumpData, 360, 180),
+    cloudMap: makeTex(cloudData, 360, 180, true),
   };
 }

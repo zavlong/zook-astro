@@ -1,9 +1,9 @@
 /**
- * Zook Astro — Deterministic World-Space Voxel Planetary Surface Generator
+ * Zook Astro — High-Resolution Deterministic World-Space Voxel Terrain Generator (360x360x60)
  *
  * Uses strictly `surfaceModel.seed` and global `(lon, lat)` coordinates (zero chunk-local seeds)
- * so every coordinate on a planet always generates the exact same craters, volcanoes, ridges,
- * fissures, and flora.
+ * on a fixed 0.05-deg global lattice so every coordinate on a planet always generates the exact
+ * same craters, volcanoes, ridges, fissures, strata, and flora.
  */
 
 import { PlanetarySurfaceModel, sampleSurfacePoint } from './surfaceGenMath';
@@ -15,8 +15,7 @@ import { RealisticPlanetBody } from '../../../core/generation/realisticStarGen';
 import { RealisticMoon } from '../../../types/astrophysics';
 import { fbm2D, ridgedFbm2D, hash2 } from './terrainNoise';
 
-export interface VoxelGridData {
-  mode: 'planet' | 'chunk';
+export interface VoxelChunkData {
   dimX: number;
   dimY: number;
   dimZ: number;
@@ -25,16 +24,23 @@ export interface VoxelGridData {
   halfZ: number;
   /** Occupancy: 0 = empty, 1 = solid, 2 = liquid, 3 = cloud, 4 = emissive (lava) */
   occ: Uint8Array;
-  /** Float32 RGB (0..1) per voxel cell: length = dimX * dimY * dimZ * 3 */
-  rgb: Float32Array;
-  /** Metadata per surface column or planet shell */
+  /** Top solid height per (x, z) column */
+  solidHeights: Int32Array;
+  /** Surface biome RGB (0..1) per (x, z) column: length = dimX * dimZ * 3 */
+  colRgb: Float32Array;
+  /** Strata palette colors */
+  basaltRgb: [number, number, number];
+  crustRgb: [number, number, number];
+  sedimentRgb: [number, number, number];
+  floraRgb: [number, number, number];
+  trunkRgb: [number, number, number];
+  cloudRgb: [number, number, number];
   centerLat: number;
   centerLon: number;
   stepDeg: number;
-  planetRadius: number;
   hasLiquid: boolean;
+  seaLevelY: number;
   seaLevelWorldY: number;
-  seaSphereRadius: number;
   seaColorHex: string;
 }
 
@@ -86,120 +92,7 @@ function mixRgb(
 }
 
 /**
- * Generates a deterministic 3D voxel planet grid using strictly `surfaceModel.seed`.
- */
-export function generateVoxelPlanetGrid(
-  surfaceModel: PlanetarySurfaceModel,
-  pixelBuffer: { width: number; height: number; pixels: Uint8ClampedArray },
-  planetCtx: PixelBiomePlanetContext,
-  options: { radius?: number; includeClouds?: boolean } = {}
-): VoxelGridData {
-  const R = Math.max(16, Math.min(42, options.radius ?? 32));
-  const includeClouds = options.includeClouds ?? true;
-  const pad = 4;
-  const dim = (R + pad) * 2 + 1;
-  const half = R + pad;
-
-  const occ = new Uint8Array(dim * dim * dim);
-  const rgb = new Float32Array(dim * dim * dim * 3);
-
-  const reliefAmp = surfaceModel.isNoSurface ? 0.6 : Math.max(3.4, R * 0.22);
-  const baseRadius = R - reliefAmp * 0.45;
-  const seaRadius = baseRadius + surfaceModel.seaLevelNormalized * reliefAmp;
-  const cloudShellRadius = R + 2.2;
-
-  for (let vz = -half; vz <= half; vz++) {
-    for (let vy = -half; vy <= half; vy++) {
-      for (let vx = -half; vx <= half; vx++) {
-        const dist = Math.hypot(vx, vy, vz);
-        if (dist > R + pad - 0.3 || dist < baseRadius - 2.5) continue;
-
-        const lat = (Math.asin(Math.max(-1, Math.min(1, vy / (dist || 1)))) * 180) / Math.PI;
-        const lon = (Math.atan2(vx, vz) * 180) / Math.PI;
-
-        const hNorm = sampleGridBilinear(surfaceModel.hypsometry, lat, lon);
-        const craterVal = surfaceModel.isNoSurface ? 0 : sampleGridBilinear(surfaceModel.craterGrid, lat, lon);
-        const volcVal = surfaceModel.isNoSurface ? 0 : sampleGridBilinear(surfaceModel.volcanoGrid, lat, lon);
-        const fracVal = surfaceModel.isNoSurface ? 0 : sampleGridBilinear(surfaceModel.fractureGrid, lat, lon);
-
-        const landformMod =
-          (volcVal > 0.25 ? volcVal * 0.14 : 0) -
-          (craterVal > 0.2 ? craterVal * 0.08 : 0) -
-          (fracVal > 0.25 ? fracVal * 0.09 : 0);
-
-        const solidRadius = surfaceModel.isNoSurface
-          ? R - 0.5 + (hNorm - 0.5) * 0.8
-          : baseRadius + Math.max(0.02, Math.min(1.15, hNorm + landformMod)) * reliefAmp;
-
-        const gx = vx + half;
-        const gy = vy + half;
-        const gz = vz + half;
-        const idx = (gz * dim + gy) * dim + gx;
-
-        if (dist <= solidRadius) {
-          const isActiveLava = volcVal > 0.95 || (surfaceModel.isMoltenWorld && fracVal > 0.65);
-          occ[idx] = isActiveLava ? 4 : 1;
-          if (dist >= solidRadius - 2.0) {
-            const decoded = samplePixelBiomeAtLatLon(lat, lon, pixelBuffer, planetCtx, true);
-            const [pr, pg, pb] = decoded.pixelRgb;
-            rgb[idx * 3] = isActiveLava ? 1.0 : pr / 255;
-            rgb[idx * 3 + 1] = isActiveLava ? 0.42 : pg / 255;
-            rgb[idx * 3 + 2] = isActiveLava ? 0.06 : pb / 255;
-          }
-        } else if (surfaceModel.hasLiquid && !surfaceModel.isNoSurface && dist <= seaRadius) {
-          occ[idx] = 2;
-          const [sr, sg, sb] = surfaceModel.seaPalette.shallowRgb;
-          rgb[idx * 3] = sr / 255;
-          rgb[idx * 3 + 1] = sg / 255;
-          rgb[idx * 3 + 2] = sb / 255;
-        } else if (
-          includeClouds &&
-          !surfaceModel.isNoSurface &&
-          surfaceModel.cloudOpacity > 0.04 &&
-          Math.abs(dist - cloudShellRadius) <= 0.55
-        ) {
-          const cVal = sampleGridBilinear(surfaceModel.cloudGrid, lat, lon);
-          if (cVal * surfaceModel.cloudOpacity > 0.28) {
-            occ[idx] = 3;
-            const [cr, cg, cb] = surfaceModel.atmospherePalette.cloudRgb;
-            rgb[idx * 3] = cr / 255;
-            rgb[idx * 3 + 1] = cg / 255;
-            rgb[idx * 3 + 2] = cb / 255;
-          }
-        }
-      }
-    }
-  }
-
-  const [sr, sg, sb] = surfaceModel.seaPalette.shallowRgb;
-  const seaColorHex = `#${sr.toString(16).padStart(2, '0')}${sg.toString(16).padStart(2, '0')}${sb
-    .toString(16)
-    .padStart(2, '0')}`;
-
-  return {
-    mode: 'planet',
-    dimX: dim,
-    dimY: dim,
-    dimZ: dim,
-    halfX: half,
-    halfY: half,
-    halfZ: half,
-    occ,
-    rgb,
-    centerLat: 0,
-    centerLon: 0,
-    stepDeg: 1,
-    planetRadius: R,
-    hasLiquid: surfaceModel.hasLiquid && !surfaceModel.isNoSurface,
-    seaLevelWorldY: 0,
-    seaSphereRadius: seaRadius,
-    seaColorHex,
-  };
-}
-
-/**
  * World-space deterministic spatial cell lookup for craters, volcanoes, and fissures.
- * Guarantees that any `(lon, lat)` coordinate on the planet ALWAYS has the exact same landforms.
  */
 function gatherWorldSpaceLandforms(
   surfaceModel: PlanetarySurfaceModel,
@@ -216,7 +109,6 @@ function gatherWorldSpaceLandforms(
   const volcanoes: Array<{ lon: number; lat: number; radDeg: number; height: number }> = [];
   const fissures: Array<{ lon: number; lat: number; cosA: number; sinA: number; halfLenDeg: number }> = [];
 
-  // 1. Hero & Secondary Craters in 8-deg and 4-deg world-space grid cells
   if (effCraterIntensity > 0.04) {
     const heroCell = 8;
     const lat0 = Math.floor((minLat - 6) / heroCell);
@@ -229,8 +121,7 @@ function gatherWorldSpaceLandforms(
         const wLon = cx * heroCell + hash2(cx, cy, seed + 11) * heroCell;
         const wLat = cy * heroCell + hash2(cx, cy, seed + 23) * heroCell;
         if (wLat < -86 || wLat > 86) continue;
-        const spawnRoll = hash2(cx, cy, seed + 37);
-        if (spawnRoll < effCraterIntensity * 0.85) {
+        if (hash2(cx, cy, seed + 37) < effCraterIntensity * 0.85) {
           const radDeg = 1.6 + hash2(cx, cy, seed + 41) * 2.4;
           craters.push({
             lon: wLon,
@@ -249,17 +140,15 @@ function gatherWorldSpaceLandforms(
     const sLon0 = Math.floor((minLon - 3) / secCell);
     const sLon1 = Math.ceil((maxLon + 3) / secCell);
     for (let cy = sLat0; cy <= sLat1; cy++) {
-      for (let cx = lon0 === sLon0 ? sLon0 : sLon0; cx <= sLon1; cx++) {
-        const spawnRoll = hash2(cx, cy, seed + 101);
-        if (spawnRoll < effCraterIntensity * 0.55) {
+      for (let cx = sLon0; cx <= sLon1; cx++) {
+        if (hash2(cx, cy, seed + 101) < effCraterIntensity * 0.55) {
           const wLon = cx * secCell + hash2(cx, cy, seed + 107) * secCell;
           const wLat = cy * secCell + hash2(cx, cy, seed + 113) * secCell;
           if (wLat < -88 || wLat > 88) continue;
-          const radDeg = 0.55 + hash2(cx, cy, seed + 127) * 0.95;
           craters.push({
             lon: wLon,
             lat: wLat,
-            radDeg,
+            radDeg: 0.55 + hash2(cx, cy, seed + 127) * 0.95,
             depth: 0.07 + hash2(cx, cy, seed + 131) * 0.07,
             hasCentralPeak: false,
           });
@@ -268,7 +157,6 @@ function gatherWorldSpaceLandforms(
     }
   }
 
-  // 2. Volcanic Cones in 10-deg world-space cells
   if (hasVolcanoes) {
     const vCell = 10;
     const lat0 = Math.floor((minLat - 6) / vCell);
@@ -278,11 +166,9 @@ function gatherWorldSpaceLandforms(
     for (let cy = lat0; cy <= lat1; cy++) {
       for (let cx = lon0; cx <= lon1; cx++) {
         if (hash2(cx, cy, seed + 211) < 0.72) {
-          const wLon = cx * vCell + hash2(cx, cy, seed + 223) * vCell;
-          const wLat = cy * vCell + hash2(cx, cy, seed + 227) * vCell;
           volcanoes.push({
-            lon: wLon,
-            lat: wLat,
+            lon: cx * vCell + hash2(cx, cy, seed + 223) * vCell,
+            lat: cy * vCell + hash2(cx, cy, seed + 227) * vCell,
             radDeg: 2.0 + hash2(cx, cy, seed + 233) * 2.2,
             height: 0.28 + hash2(cx, cy, seed + 241) * 0.18,
           });
@@ -291,7 +177,6 @@ function gatherWorldSpaceLandforms(
     }
   }
 
-  // 3. Tectonic / Cryotectonic Fissures in 12-deg world-space cells
   if (hasFissures) {
     const fCell = 12;
     const lat0 = Math.floor((minLat - 8) / fCell);
@@ -301,12 +186,10 @@ function gatherWorldSpaceLandforms(
     for (let cy = lat0; cy <= lat1; cy++) {
       for (let cx = lon0; cx <= lon1; cx++) {
         if (hash2(cx, cy, seed + 307) < 0.65) {
-          const wLon = cx * fCell + hash2(cx, cy, seed + 311) * fCell;
-          const wLat = cy * fCell + hash2(cx, cy, seed + 313) * fCell;
           const ang = hash2(cx, cy, seed + 317) * Math.PI;
           fissures.push({
-            lon: wLon,
-            lat: wLat,
+            lon: cx * fCell + hash2(cx, cy, seed + 311) * fCell,
+            lat: cy * fCell + hash2(cx, cy, seed + 313) * fCell,
             cosA: Math.cos(ang),
             sinA: Math.sin(ang),
             halfLenDeg: 5.5 + hash2(cx, cy, seed + 331) * 4.5,
@@ -320,8 +203,8 @@ function gatherWorldSpaceLandforms(
 }
 
 /**
- * Generates a deterministic 68x68 local 3D voxel terrain chunk quantized to the planet's
- * global `(lon, lat)` grid so every voxel position is 100% consistent across selections.
+ * Generates a high-resolution 360x360x60 (or 180x180x60) local 3D voxel terrain chunk
+ * quantized to the planet's global 0.05-deg `(lon, lat)` lattice.
  */
 export function generateVoxelTerrainChunkGrid(
   surfaceModel: PlanetarySurfaceModel,
@@ -332,16 +215,15 @@ export function generateVoxelTerrainChunkGrid(
   centerLat: number,
   centerLon: number,
   options: { chunkSize?: number; includeClouds?: boolean } = {}
-): VoxelGridData {
-  const N = Math.max(48, Math.min(128, options.chunkSize ?? 104));
+): VoxelChunkData {
+  const N = Math.max(96, Math.min(360, options.chunkSize ?? 360));
   const includeClouds = options.includeClouds ?? true;
   const half = Math.floor(N / 2);
-  const H = 48;
-  const halfY = 14;
-  const stepDeg = 0.16; // High-res global 0.16-deg voxel lattice
+  const H = 60;
+  const halfY = 16;
+  const stepDeg = 18 / N; // 0.05 deg per voxel at 360x360
   const seed = surfaceModel.seed;
 
-  // Snap center to global 0.25-deg lattice so voxel columns never jitter
   const snappedLat = Math.round(centerLat / stepDeg) * stepDeg;
   const snappedLon = Math.round(centerLon / stepDeg) * stepDeg;
   const minLat = snappedLat - half * stepDeg;
@@ -379,20 +261,12 @@ export function generateVoxelTerrainChunkGrid(
   );
 
   const occ = new Uint8Array(N * H * N);
-  const rgb = new Float32Array(N * H * N * 3);
-  const setVoxel = (ix: number, iy: number, iz: number, type: number, col: [number, number, number]) => {
-    if (ix < 0 || ix >= N || iy < 0 || iy >= H || iz < 0 || iz >= N) return;
-    const idx = (iz * H + iy) * N + ix;
-    occ[idx] = type;
-    rgb[idx * 3] = col[0];
-    rgb[idx * 3 + 1] = col[1];
-    rgb[idx * 3 + 2] = col[2];
-  };
-
   const solidHeights = new Int32Array(N * N);
+  const colRgb = new Float32Array(N * N * 3);
+
   const seaLevelY =
     surfaceModel.hasLiquid && !surfaceModel.isNoSurface
-      ? Math.max(5, Math.round(6 + surfaceModel.seaLevelNormalized * 22))
+      ? Math.max(6, Math.round(7 + surfaceModel.seaLevelNormalized * 28))
       : 0;
 
   const basaltRgb = hexToRgb01(surfaceModel.compositionPalette.basaltHex);
@@ -400,22 +274,16 @@ export function generateVoxelTerrainChunkGrid(
   const peakRgb = hexToRgb01(surfaceModel.compositionPalette.peakHex);
   const alluvialRgb = hexToRgb01(surfaceModel.compositionPalette.alluvialHex);
   const lowRgb = surfaceModel.compositionPalette.lowlandRgb.map((v) => v / 255) as [number, number, number];
-  const seaRgb = surfaceModel.seaPalette.deepRgb.map((v) => v / 255) as [number, number, number];
-  const shalRgb = surfaceModel.seaPalette.shallowRgb.map((v) => v / 255) as [number, number, number];
+  const crustRgb = mixRgb(basaltRgb, lowRgb, 0.8);
+  const sedimentRgb = mixRgb(alluvialRgb, lowRgb, 0.5);
+  const floraRgb = surfaceModel.floraPalette.highRgb.map((v) => v / 255) as [number, number, number];
+  const trunkRgb: [number, number, number] = [0.34, 0.25, 0.18];
+  const cloudRgb = surfaceModel.atmospherePalette.cloudRgb.map((v) => v / 255) as [number, number, number];
 
-  const colMeta: Array<{
-    lat: number;
-    lon: number;
-    hY: number;
-    isIce: boolean;
-    isLava: boolean;
-    isOcean: boolean;
-    col: [number, number, number];
-    fissureWeight: number;
-    craterRimTint: number;
-    craterBowlTint: number;
-    lavaWeight: number;
-  }> = new Array(N * N);
+  const colFlags = new Uint8Array(N * N); // bit0=isIce, bit1=isLava, bit2=isOcean
+  const craterRimArr = new Float32Array(N * N);
+  const craterBowlArr = new Float32Array(N * N);
+  const fissureArr = new Float32Array(N * N);
 
   for (let iz = 0; iz < N; iz++) {
     const lat = Math.max(-89.9, Math.min(89.9, snappedLat + (half - iz) * stepDeg));
@@ -429,10 +297,9 @@ export function generateVoxelTerrainChunkGrid(
       const decoded = samplePixelBiomeAtLatLon(lat, lon, pixelBuffer, planetCtx, true);
       const bId = decoded.biomeId;
 
-      // Global world-space noise coordinates
       const baseFbm = fbm2D(lon * 0.34, lat * 0.34, seed, 5);
       const ridge = ridgedFbm2D(lon * 0.42, lat * 0.42, seed + 79, 4);
-      const fine = fbm2D(lon * 1.35, lat * 1.35, seed + 151, 3) - 0.5;
+      const fine = fbm2D(lon * 1.65, lat * 1.65, seed + 151, 3) - 0.5;
 
       let hNorm = macroH * 0.62 + baseFbm * 0.24 + fine * 0.08;
       if (bId === 12 || bId === 13) {
@@ -441,12 +308,11 @@ export function generateVoxelTerrainChunkGrid(
         const stepped = Math.round((baseFbm * 0.7 + macroH * 0.3) * 5) / 5;
         hNorm = hNorm * 0.4 + stepped * 0.6 + 0.08;
       } else if (bId === 10) {
-        hNorm += Math.sin(lon * 2.2 + baseFbm * 5.0) * 0.045;
+        hNorm += Math.sin(lon * 2.6 + baseFbm * 5.0) * 0.045;
       } else if (decoded.isOcean) {
         hNorm = Math.min(hNorm, surfaceModel.seaLevelNormalized - 0.04 - (1 - macroH) * 0.12);
       }
 
-      // World-space craters
       let craterRimTint = 0;
       let craterBowlTint = 0;
       if (!decoded.isOcean) {
@@ -473,7 +339,6 @@ export function generateVoxelTerrainChunkGrid(
         }
       }
 
-      // World-space volcanoes
       let lavaWeight = 0;
       for (let v = 0; v < volcanoes.length; v++) {
         const vc = volcanoes[v];
@@ -496,7 +361,6 @@ export function generateVoxelTerrainChunkGrid(
         }
       }
 
-      // World-space tectonic / cryotectonic fissures
       let fissureWeight = 0;
       for (let f = 0; f < fissures.length; f++) {
         const fs = fissures[f];
@@ -516,129 +380,114 @@ export function generateVoxelTerrainChunkGrid(
       }
 
       const hClamped = Math.max(0.02, Math.min(1.0, hNorm));
-      const hY = Math.max(3, Math.min(H - 8, Math.round(4 + hClamped * 30)));
+      const hY = Math.max(3, Math.min(H - 10, Math.round(4 + hClamped * 38)));
       solidHeights[cIdx] = hY;
 
       const [pr, pg, pb] = decoded.pixelRgb;
+      colRgb[cIdx * 3] = pr / 255;
+      colRgb[cIdx * 3 + 1] = pg / 255;
+      colRgb[cIdx * 3 + 2] = pb / 255;
+
       const isLava = decoded.isLava || lavaWeight > 0.45 || (surfaceModel.isMoltenWorld && fissureWeight > 0.4);
-      colMeta[cIdx] = {
-        lat,
-        lon,
-        hY,
-        isIce: decoded.isIce,
-        isLava,
-        isOcean: decoded.isOcean,
-        col: [pr / 255, pg / 255, pb / 255],
-        fissureWeight,
-        craterRimTint,
-        craterBowlTint,
-        lavaWeight,
-      };
+      colFlags[cIdx] =
+        (decoded.isIce ? 1 : 0) | (isLava ? 2 : 0) | (decoded.isOcean ? 4 : 0);
+      craterRimArr[cIdx] = craterRimTint;
+      craterBowlArr[cIdx] = craterBowlTint;
+      fissureArr[cIdx] = fissureWeight;
 
-      // Populate strata + surface + water
+      const colBase = (iz * H) * N + ix;
       for (let iy = 0; iy <= hY; iy++) {
-        if (iy === hY && isLava && hY >= seaLevelY) {
-          setVoxel(ix, iy, iz, 4, [1.0, 0.44 + lavaWeight * 0.25, 0.08]);
-        } else if (iy <= 2) {
-          setVoxel(ix, iy, iz, 1, basaltRgb);
-        } else if (iy < hY - 1) {
-          setVoxel(ix, iy, iz, 1, mixRgb(basaltRgb, lowRgb, iy % 3 === 0 ? 0.72 : 0.88));
-        } else if (iy === hY && seaLevelY > hY) {
-          setVoxel(ix, iy, iz, 1, mixRgb(alluvialRgb, lowRgb, 0.5));
-        } else {
-          setVoxel(ix, iy, iz, 1, colMeta[cIdx].col);
-        }
+        occ[colBase + iy * N] = iy === hY && isLava && hY >= seaLevelY ? 4 : 1;
       }
 
-      if (surfaceModel.hasLiquid && !surfaceModel.isNoSurface && seaLevelY > hY) {
-        const depthRatio = Math.min(1, (seaLevelY - hY) / 8);
-        const wCol = mixRgb(shalRgb, seaRgb, depthRatio);
-        for (let iy = hY + 1; iy <= seaLevelY; iy++) {
-          setVoxel(ix, iy, iz, 2, wCol);
-        }
-      }
-
-      // Deterministic world-space xenoflora trees
+      // Deterministic world-space xenoflora trees (multi-voxel trunks + canopies)
       if (
         surfaceModel.hasBiosphere &&
         surfaceModel.isMulticellularLife &&
         !surfaceModel.isNoSurface &&
-        hY > seaLevelY + 1 &&
+        hY > seaLevelY + 2 &&
         !decoded.isIce &&
         !isLava &&
         !decoded.isOcean &&
-        ix > 2 &&
-        ix < N - 3 &&
-        iz > 2 &&
-        iz < N - 3
+        ix > 4 &&
+        ix < N - 5 &&
+        iz > 4 &&
+        iz < N - 5
       ) {
         const treeRoll = hash3i(lonGridIdx, 99, latGridIdx, seed + 777);
-        if (treeRoll > 0.964) {
-          const [fr, fg, fb] = surfaceModel.floraPalette.highRgb.map((v) => v / 255);
-          const trunkH = treeRoll > 0.985 ? 3 : 2;
+        if (treeRoll > 0.986) {
+          const trunkH = treeRoll > 0.994 ? 5 : 3;
           for (let ty = 1; ty <= trunkH; ty++) {
-            setVoxel(ix, hY + ty, iz, 1, [0.34, 0.25, 0.18]);
+            const yT = hY + ty;
+            if (yT < H - 4) occ[(iz * H + yT) * N + ix] = 5; // trunk
           }
           const topCrown = hY + trunkH + 1;
-          const canopyOffsets = [
-            [0, 0, 0],
-            [1, 0, 0],
-            [-1, 0, 0],
-            [0, 0, 1],
-            [0, 0, -1],
-            [1, 0, 1],
-            [-1, 0, -1],
-            [0, 1, 0],
-          ];
-          for (const [dx, dy, dz] of canopyOffsets) {
-            setVoxel(ix + dx, topCrown + dy, iz + dz, 1, [fr, fg, fb]);
+          for (let dy = 0; dy <= 2; dy++) {
+            const rad = dy === 2 ? 1 : 2;
+            for (let dz = -rad; dz <= rad; dz++) {
+              for (let dx = -rad; dx <= rad; dx++) {
+                if (Math.abs(dx) + Math.abs(dz) > rad + 1) continue;
+                const yy = topCrown + dy;
+                if (yy < H - 3) occ[((iz + dz) * H + yy) * N + (ix + dx)] = 6; // canopy
+              }
+            }
           }
         }
       }
 
-      // Deterministic world-space cloud voxels
-      if (includeClouds && surfaceModel.cloudOpacity > 0.08 && Math.abs(lonGridIdx) % 2 === 0 && Math.abs(latGridIdx) % 2 === 0) {
+      // Cloud voxels
+      if (
+        includeClouds &&
+        surfaceModel.cloudOpacity > 0.08 &&
+        Math.abs(lonGridIdx) % 4 === 0 &&
+        Math.abs(latGridIdx) % 4 === 0
+      ) {
         const cVal = fbm2D(lon * 0.25 + 11, lat * 0.25 + 23, seed + 901, 3);
         if (cVal * surfaceModel.cloudOpacity > 0.35) {
-          const [cr, cg, cb] = surfaceModel.atmospherePalette.cloudRgb;
-          setVoxel(ix, H - 3, iz, 3, [cr / 255, cg / 255, cb / 255]);
+          occ[(iz * H + (H - 3)) * N + ix] = 3;
         }
       }
     }
   }
 
-  // Slope-based cliff strata, shorelines, snowcaps, crater rims & fissures on top voxels
+  // Slope-based cliff strata, shorelines, snowcaps, crater rims & fissures on surface RGB
   for (let iz = 0; iz < N; iz++) {
     for (let ix = 0; ix < N; ix++) {
       const cIdx = iz * N + ix;
-      const m = colMeta[cIdx];
-      const hY = m.hY;
+      const hY = solidHeights[cIdx];
+      const flags = colFlags[cIdx];
+      const isIce = (flags & 1) !== 0;
+      const isLava = (flags & 2) !== 0;
+      if (isLava) continue;
+
       const hL = ix > 0 ? solidHeights[iz * N + (ix - 1)] : hY;
       const hR = ix < N - 1 ? solidHeights[iz * N + (ix + 1)] : hY;
       const hU = iz > 0 ? solidHeights[(iz - 1) * N + ix] : hY;
       const hD = iz < N - 1 ? solidHeights[(iz + 1) * N + ix] : hY;
       const maxSlope = Math.max(Math.abs(hY - hL), Math.abs(hY - hR), Math.abs(hY - hU), Math.abs(hY - hD));
 
-      let col = m.col;
-      if (surfaceModel.hasLiquid && Math.abs(hY - seaLevelY) <= 1 && !m.isIce) {
+      let col: [number, number, number] = [
+        colRgb[cIdx * 3],
+        colRgb[cIdx * 3 + 1],
+        colRgb[cIdx * 3 + 2],
+      ];
+
+      if (surfaceModel.hasLiquid && Math.abs(hY - seaLevelY) <= 1 && !isIce) {
         col = mixRgb(col, alluvialRgb, 0.55);
-      } else if (hY >= 20 && !m.isLava) {
+      } else if (hY >= 34) {
         col = mixRgb(col, peakRgb, 0.65);
       } else if (maxSlope >= 2) {
         col = mixRgb(col, mountainRgb, 0.55);
       }
-      if (m.craterRimTint > 0.15) col = mixRgb(col, peakRgb, m.craterRimTint * 0.42);
-      else if (m.craterBowlTint > 0.25) col = mixRgb(col, basaltRgb, m.craterBowlTint * 0.32);
-      if (m.fissureWeight > 0.25 && surfaceModel.isIcyWorld) {
-        col = mixRgb(col, [0.23, 0.52, 0.68], m.fissureWeight * 0.75);
+      if (craterRimArr[cIdx] > 0.15) col = mixRgb(col, peakRgb, craterRimArr[cIdx] * 0.42);
+      else if (craterBowlArr[cIdx] > 0.25) col = mixRgb(col, basaltRgb, craterBowlArr[cIdx] * 0.32);
+      if (fissureArr[cIdx] > 0.25 && surfaceModel.isIcyWorld) {
+        col = mixRgb(col, [0.23, 0.52, 0.68], fissureArr[cIdx] * 0.75);
       }
 
-      if (!m.isLava && hY >= seaLevelY) {
-        const idx = (iz * H + hY) * N + ix;
-        rgb[idx * 3] = col[0];
-        rgb[idx * 3 + 1] = col[1];
-        rgb[idx * 3 + 2] = col[2];
-      }
+      colRgb[cIdx * 3] = col[0];
+      colRgb[cIdx * 3 + 1] = col[1];
+      colRgb[cIdx * 3 + 2] = col[2];
     }
   }
 
@@ -650,7 +499,6 @@ export function generateVoxelTerrainChunkGrid(
     .padStart(2, '0')}`;
 
   return {
-    mode: 'chunk',
     dimX: N,
     dimY: H,
     dimZ: N,
@@ -658,14 +506,20 @@ export function generateVoxelTerrainChunkGrid(
     halfY,
     halfZ: half,
     occ,
-    rgb,
+    solidHeights,
+    colRgb,
+    basaltRgb,
+    crustRgb,
+    sedimentRgb,
+    floraRgb,
+    trunkRgb,
+    cloudRgb,
     centerLat: snappedLat,
     centerLon: snappedLon,
     stepDeg,
-    planetRadius: 0,
     hasLiquid: surfaceModel.hasLiquid && !surfaceModel.isNoSurface,
+    seaLevelY,
     seaLevelWorldY: seaLevelY - halfY + 0.35,
-    seaSphereRadius: 0,
     seaColorHex,
   };
 }
