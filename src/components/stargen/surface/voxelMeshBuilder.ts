@@ -158,8 +158,13 @@ export function buildSmoothedChunkMesh(
       let yStart = 0;
       let yEnd = dimY - 1;
       if (targetGroup === 'clouds') {
-        yStart = dimY - 4;
-        yEnd = dimY - 2;
+        if (chunk.isNoSurface) {
+          yStart = Math.max(4, hY + 1);
+          yEnd = dimY - 2;
+        } else {
+          yStart = dimY - 4;
+          yEnd = dimY - 2;
+        }
       } else if (!isBorderCol) {
         const hL = solidHeights[z * dimX + (x - 1)];
         const hR = solidHeights[z * dimX + (x + 1)];

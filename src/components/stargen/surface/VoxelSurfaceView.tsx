@@ -360,8 +360,8 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
                   <meshStandardMaterial
                     map={globeTextures.surfaceMap}
                     bumpMap={globeTextures.bumpMap}
-                    bumpScale={0.45}
-                    roughness={surfaceModel.hasLiquid ? 0.65 : 0.88}
+                    bumpScale={surfaceModel.isNoSurface ? 0.05 : 0.45}
+                    roughness={surfaceModel.isNoSurface ? 0.92 : surfaceModel.hasLiquid ? 0.65 : 0.88}
                     metalness={0.05}
                   />
                 </mesh>
@@ -391,10 +391,10 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
                     >
                       <meshStandardMaterial
                         vertexColors
-                        map={biomeTextures.detailMap}
-                        bumpMap={biomeTextures.bumpMap}
-                        bumpScale={0.65}
-                        roughness={0.86}
+                        map={voxelChunk.isNoSurface ? undefined : biomeTextures.detailMap}
+                        bumpMap={voxelChunk.isNoSurface ? undefined : biomeTextures.bumpMap}
+                        bumpScale={voxelChunk.isNoSurface ? 0.06 : 0.65}
+                        roughness={voxelChunk.isNoSurface ? 0.95 : 0.86}
                         metalness={0.04}
                       />
                     </mesh>

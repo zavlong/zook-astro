@@ -38,6 +38,7 @@ export interface VoxelChunkData {
   centerLat: number;
   centerLon: number;
   stepDeg: number;
+  isNoSurface: boolean;
   hasLiquid: boolean;
   seaLevelY: number;
   seaLevelWorldY: number;
@@ -264,11 +265,6 @@ export function generateVoxelTerrainChunkGrid(
   const solidHeights = new Int32Array(N * N);
   const colRgb = new Float32Array(N * N * 3);
 
-  const seaLevelY =
-    surfaceModel.hasLiquid && !surfaceModel.isNoSurface
-      ? Math.max(6, Math.round(7 + surfaceModel.seaLevelNormalized * 28))
-      : 0;
-
   const basaltRgb = hexToRgb01(surfaceModel.compositionPalette.basaltHex);
   const mountainRgb = hexToRgb01(surfaceModel.compositionPalette.mountainHex);
   const peakRgb = hexToRgb01(surfaceModel.compositionPalette.peakHex);
@@ -279,6 +275,89 @@ export function generateVoxelTerrainChunkGrid(
   const floraRgb = surfaceModel.floraPalette.highRgb.map((v) => v / 255) as [number, number, number];
   const trunkRgb: [number, number, number] = [0.34, 0.25, 0.18];
   const cloudRgb = surfaceModel.atmospherePalette.cloudRgb.map((v) => v / 255) as [number, number, number];
+
+  // Gas Giant / Ice Giant / Supercritical Envelope: Volumetric Zonal Cloud Deck & Storm Billows (no solid rock!)
+  if (surfaceModel.isNoSurface) {
+    const bandLight = surfaceModel.atmospherePalette.bandLightRgb.map((v) => v / 255) as [number, number, number];
+    const bandDark = surfaceModel.atmospherePalette.bandDarkRgb.map((v) => v / 255) as [number, number, number];
+
+    for (let iz = 0; iz < N; iz++) {
+      const lat = Math.max(-89.9, Math.min(89.9, snappedLat + (half - iz) * stepDeg));
+      for (let ix = 0; ix < N; ix++) {
+        const lon = snappedLon + (ix - half) * stepDeg;
+        const cIdx = iz * N + ix;
+
+        // Zonal jet-stream bands + turbulent eddies
+        const eddy = fbm2D(lon * 0.28, lat * 0.55, seed + 401, 4) - 0.5;
+        const stormSwirl = ridgedFbm2D(lon * 0.35 + eddy * 1.4, lat * 0.35, seed + 509, 3);
+        const jetWave = Math.sin(lat * 0.42 + eddy * 3.8) * 0.5 + 0.5;
+
+        const baseDeckY = Math.max(8, Math.min(28, Math.round(14 + jetWave * 8 + stormSwirl * 6)));
+        solidHeights[cIdx] = baseDeckY;
+
+        const decoded = samplePixelBiomeAtLatLon(lat, lon, pixelBuffer, planetCtx, true);
+        const pixCol: [number, number, number] = [
+          decoded.pixelRgb[0] / 255,
+          decoded.pixelRgb[1] / 255,
+          decoded.pixelRgb[2] / 255,
+        ];
+        const bandCol = mixRgb(bandDark, bandLight, jetWave);
+        const finalDeckCol = mixRgb(bandCol, pixCol, 0.55);
+
+        colRgb[cIdx * 3] = finalDeckCol[0];
+        colRgb[cIdx * 3 + 1] = finalDeckCol[1];
+        colRgb[cIdx * 3 + 2] = finalDeckCol[2];
+
+        const colBase = iz * H * N + ix;
+        // Fill lower tropospheric cloud deck (type 1 so it forms a continuous lower cloud floor)
+        for (let iy = Math.max(4, baseDeckY - 4); iy <= baseDeckY; iy++) {
+          occ[colBase + iy * N] = 1;
+        }
+
+        // Volumetric upper storm anvil & cumulus billows (type 3 translucent cloud voxels)
+        if (includeClouds) {
+          const upperAnvil = fbm2D(lon * 0.45 + 19, lat * 0.45 + 31, seed + 809, 3);
+          if (upperAnvil + stormSwirl * 0.35 > 0.68) {
+            const billowTop = Math.min(H - 4, baseDeckY + 3 + Math.round((upperAnvil - 0.5) * 14));
+            for (let iy = baseDeckY + 2; iy <= billowTop; iy++) {
+              occ[colBase + iy * N] = 3;
+            }
+          }
+        }
+      }
+    }
+
+    return {
+      dimX: N,
+      dimY: H,
+      dimZ: N,
+      halfX: half,
+      halfY,
+      halfZ: half,
+      occ,
+      solidHeights,
+      colRgb,
+      basaltRgb: bandDark,
+      crustRgb: bandDark,
+      sedimentRgb: bandLight,
+      floraRgb,
+      trunkRgb,
+      cloudRgb,
+      centerLat: snappedLat,
+      centerLon: snappedLon,
+      stepDeg,
+      isNoSurface: true,
+      hasLiquid: false,
+      seaLevelY: 0,
+      seaLevelWorldY: 0,
+      seaColorHex: '#38bdf8',
+    };
+  }
+
+  const seaLevelY =
+    surfaceModel.hasLiquid && !surfaceModel.isNoSurface
+      ? Math.max(6, Math.round(7 + surfaceModel.seaLevelNormalized * 28))
+      : 0;
 
   const colFlags = new Uint8Array(N * N); // bit0=isIce, bit1=isLava, bit2=isOcean
   const craterRimArr = new Float32Array(N * N);
@@ -517,6 +596,7 @@ export function generateVoxelTerrainChunkGrid(
     centerLat: snappedLat,
     centerLon: snappedLon,
     stepDeg,
+    isNoSurface: false,
     hasLiquid: surfaceModel.hasLiquid && !surfaceModel.isNoSurface,
     seaLevelY,
     seaLevelWorldY: seaLevelY - halfY + 0.35,
