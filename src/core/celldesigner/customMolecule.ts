@@ -3,6 +3,31 @@ import { SolventType } from './types';
 
 export type ElementSymbol = 'C' | 'N' | 'O' | 'H' | 'P' | 'S' | 'B' | 'Fe' | 'Cu';
 
+export type CustomMoleculeRole = 'backbone' | 'nucleobase' | 'amino_acid' | 'signaling';
+
+export const ROLE_LABELS: Record<CustomMoleculeRole, { label: string; color: string; desc: string }> = {
+  backbone: {
+    label: 'Backbone',
+    color: '#eab308',
+    desc: 'Structural polymer linkers for your genetic strand',
+  },
+  nucleobase: {
+    label: 'Nucleobase',
+    color: '#a855f7',
+    desc: 'Information-coding rings for the Gene Builder',
+  },
+  amino_acid: {
+    label: 'Amino Acid',
+    color: '#38bdf8',
+    desc: 'Residue building blocks for the Protein Builder',
+  },
+  signaling: {
+    label: 'Signaling',
+    color: '#22c55e',
+    desc: 'Allosteric ligands & chemosensory messengers',
+  },
+};
+
 export interface ElementInfo {
   symbol: ElementSymbol;
   name: string;
@@ -42,6 +67,8 @@ export interface CustomBond {
 }
 
 export interface CustomMolecule {
+  id: string;
+  role: CustomMoleculeRole;
   name: string;
   nextId: number;
   atoms: CustomAtom[];
@@ -56,10 +83,16 @@ export interface CustomMoleculeStats {
   enzymeBonusPct: number;
 }
 
-export function createStarterMolecule(kind: 'blank' | 'ring' | 'cryo_amide' = 'ring'): CustomMolecule {
+export function createStarterMolecule(
+  kind: 'blank' | 'ring' | 'cryo_amide' = 'ring',
+  role: CustomMoleculeRole = 'nucleobase',
+  id = `mol-${Date.now()}-${Math.floor(Math.random() * 1000)}`
+): CustomMolecule {
   if (kind === 'blank') {
     return {
-      name: 'Custom Molecule',
+      id,
+      role,
+      name: `Custom ${ROLE_LABELS[role].label}`,
       nextId: 2,
       atoms: [{ id: 1, element: 'C', x: 0, y: 0, z: 0 }],
       bonds: [],
@@ -68,7 +101,9 @@ export function createStarterMolecule(kind: 'blank' | 'ring' | 'cryo_amide' = 'r
 
   if (kind === 'cryo_amide') {
     return {
-      name: 'Cryo-Amide Cofactor',
+      id,
+      role,
+      name: role === 'amino_acid' ? 'Cryo-Glycine Analog' : role === 'signaling' ? 'Cryo-Messenger' : 'Cryo-Amide Linker',
       nextId: 9,
       atoms: [
         { id: 1, element: 'C', x: -0.9, y: 0, z: 0 },
@@ -101,7 +136,9 @@ export function createStarterMolecule(kind: 'blank' | 'ring' | 'cryo_amide' = 'r
   atoms.push({ id: 8, element: 'N', x: Math.cos((4 * Math.PI) / 3) * (r + 1.05), y: Math.sin((4 * Math.PI) / 3) * (r + 1.05), z: -0.15 });
 
   return {
-    name: 'Custom Heterocycle',
+    id,
+    role,
+    name: role === 'signaling' ? 'Aromatic Signal' : 'Custom Heterocycle',
     nextId: 10,
     atoms,
     bonds: [
@@ -115,6 +152,15 @@ export function createStarterMolecule(kind: 'blank' | 'ring' | 'cryo_amide' = 'r
       { id: 8, a: 5, b: 8, order: 1 },
     ],
   };
+}
+
+export function createStarterLibrary(): CustomMolecule[] {
+  return [
+    createStarterMolecule('cryo_amide', 'backbone', 'starter-backbone'),
+    createStarterMolecule('ring', 'nucleobase', 'starter-base'),
+    createStarterMolecule('cryo_amide', 'amino_acid', 'starter-aa'),
+    createStarterMolecule('ring', 'signaling', 'starter-signal'),
+  ];
 }
 
 export function getAtomBondOrderSum(mol: CustomMolecule, atomId: number): number {

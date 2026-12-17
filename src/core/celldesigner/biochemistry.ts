@@ -1,6 +1,7 @@
 import { clamp } from '../math/mathUtils';
 import {
   computeCustomMoleculeStats,
+  createStarterLibrary,
   createStarterMolecule,
 } from './customMolecule';
 import {
@@ -47,7 +48,12 @@ export const BIOCHEMISTRY_PRESETS: BiochemistryPreset[] = [
       pigmentHex: '#38bdf8',
       genetics: { ...DEFAULT_GENETIC_CONFIG },
       protein: { ...DEFAULT_PROTEIN_CONFIG },
-      customMolecule: createStarterMolecule('ring'),
+      customMolecule: createStarterMolecule('ring', 'nucleobase', 'starter-base'),
+      moleculeLibrary: createStarterLibrary(),
+      geneBackboneId: 'starter-backbone',
+      geneSequenceIds: ['starter-base', 'starter-base'],
+      proteinSequenceIds: ['starter-aa', 'starter-aa'],
+      signalingLigandId: 'starter-signal',
     },
   },
   {
@@ -64,7 +70,12 @@ export const BIOCHEMISTRY_PRESETS: BiochemistryPreset[] = [
       pigmentHex: '#c084fc',
       genetics: { ...AMMONIA_GENETIC_CONFIG },
       protein: { ...AMMONIA_PROTEIN_CONFIG },
-      customMolecule: createStarterMolecule('cryo_amide'),
+      customMolecule: createStarterMolecule('cryo_amide', 'amino_acid', 'starter-aa'),
+      moleculeLibrary: createStarterLibrary(),
+      geneBackboneId: 'starter-backbone',
+      geneSequenceIds: ['starter-base'],
+      proteinSequenceIds: ['starter-aa', 'starter-aa'],
+      signalingLigandId: 'starter-signal',
     },
   },
   {
@@ -95,7 +106,12 @@ export const BIOCHEMISTRY_PRESETS: BiochemistryPreset[] = [
         disulfideBridges: 5,
         hydrophobicCore: 0.8,
       },
-      customMolecule: createStarterMolecule('ring'),
+      customMolecule: createStarterMolecule('ring', 'nucleobase', 'starter-base'),
+      moleculeLibrary: createStarterLibrary(),
+      geneBackboneId: 'starter-backbone',
+      geneSequenceIds: ['starter-base'],
+      proteinSequenceIds: ['starter-aa'],
+      signalingLigandId: 'starter-signal',
     },
   },
 ];
@@ -282,9 +298,13 @@ export function computeBiochemistryTelemetry(
     100
   );
 
-  // 3. Enzyme Catalytic Efficiency (incorporates genetic polymer, folded protein & custom molecule)
+  // 3. Enzyme Catalytic Efficiency (incorporates genetic polymer, folded protein, & assembled custom sequences)
   const genTel = computeGeneticTelemetry(config.genetics, config.solvent);
   const customStats = computeCustomMoleculeStats(config.customMolecule, config.solvent);
+  const sequenceBonus =
+    Math.min(18, config.geneSequenceIds.length * 2.5 + config.proteinSequenceIds.length * 3) +
+    (config.geneBackboneId ? 4 : 0) +
+    (config.signalingLigandId ? 5 : 0);
   const fluidityFactor = 0.45 + 0.55 * (membraneFluidity / 100);
   const solventMatchBonus =
     (config.solvent === 'ammonia' && config.membrane === 'cryo_lipopeptide') ||
@@ -298,7 +318,7 @@ export function computeBiochemistryTelemetry(
         fluidityFactor *
         solventMatchBonus *
         (1 + nucleusLvl * 0.1) *
-        (1 + (genTel.enzymeBonusPct + protTel.catalyticRate + customStats.enzymeBonusPct) / 100)
+        (1 + (genTel.enzymeBonusPct + protTel.catalyticRate + customStats.enzymeBonusPct + sequenceBonus) / 100)
     )
   );
 
@@ -337,7 +357,7 @@ export function computeBiochemistryTelemetry(
   const armorRating = clamp(mem.armorBonus + poly.armorBonus + armorLvl * 0.14, 0, 0.75);
   const maxHpBonus = armorLvl * 25 + vacLvl * 10;
   const maxAtpBonus = mitoLvl * 35;
-  const sensorRange = 220 + sensorLvl * 240 + ciliaLvl * 35;
+  const sensorRange = 220 + sensorLvl * 240 + ciliaLvl * 35 + (config.signalingLigandId ? 90 : 0);
   const toxinDps = toxinLvl * 8;
 
   // 7. Viability Status

@@ -4,9 +4,11 @@ import {
   computeCustomMoleculeStats,
   createStarterMolecule,
   CustomMolecule,
+  CustomMoleculeRole,
   ELEMENT_LIST,
   ElementSymbol,
   relaxMolecule3D,
+  ROLE_LABELS,
   saturateWithHydrogens,
 } from '../../core/celldesigner/customMolecule';
 import { SolventType } from '../../core/celldesigner/types';
@@ -16,23 +18,31 @@ export type BuilderToolMode = 'add' | 'replace' | 'bond' | 'delete';
 interface CustomMoleculePanelProps {
   solvent: SolventType;
   molecule: CustomMolecule;
+  library: CustomMolecule[];
   selectedElement: ElementSymbol;
   bondOrder: 1 | 2 | 3;
   toolMode: BuilderToolMode;
   onChangeMolecule: (next: CustomMolecule) => void;
+  onSelectFromLibrary: (mol: CustomMolecule) => void;
+  onCreateNewMolecule: (role: CustomMoleculeRole) => void;
   onSelectElement: (el: ElementSymbol) => void;
   onSelectBondOrder: (order: 1 | 2 | 3) => void;
   onSelectToolMode: (tool: BuilderToolMode) => void;
 }
 
+const ROLES: CustomMoleculeRole[] = ['backbone', 'nucleobase', 'amino_acid', 'signaling'];
+
 export const CustomMoleculePanel: React.FC<CustomMoleculePanelProps> = React.memo(
   ({
     solvent,
     molecule,
+    library,
     selectedElement,
     bondOrder,
     toolMode,
     onChangeMolecule,
+    onSelectFromLibrary,
+    onCreateNewMolecule,
     onSelectElement,
     onSelectBondOrder,
     onSelectToolMode,
@@ -41,6 +51,73 @@ export const CustomMoleculePanel: React.FC<CustomMoleculePanelProps> = React.mem
 
     return (
       <div className="flex flex-col gap-3 text-slate-200 select-none">
+        {/* Saved Library & + New */}
+        <div>
+          <div className="flex items-center justify-between mb-1">
+            <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+              Molecule Library ({library.length})
+            </span>
+            <button
+              type="button"
+              onClick={() => onCreateNewMolecule(molecule.role)}
+              className="px-2 py-0.5 rounded bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-500/40 text-emerald-300 font-mono text-[9px] font-bold cursor-pointer"
+            >
+              + New {ROLE_LABELS[molecule.role].label}
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto custom-scrollbar">
+            {library.map((item) => {
+              const active = item.id === molecule.id;
+              const rInfo = ROLE_LABELS[item.role];
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectFromLibrary(item)}
+                  className={`px-2 py-0.5 rounded-md border text-[10px] font-mono flex items-center gap-1 cursor-pointer transition ${
+                    active
+                      ? 'bg-slate-800 border-cyan-400 text-white font-bold'
+                      : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: rInfo.color }} />
+                  <span className="truncate max-w-[96px]">{item.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Molecule Role Picker */}
+        <div>
+          <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block mb-1">
+            Design Category (Role)
+          </span>
+          <div className="grid grid-cols-2 gap-1">
+            {ROLES.map((r) => {
+              const info = ROLE_LABELS[r];
+              const active = molecule.role === r;
+              return (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => onChangeMolecule({ ...molecule, role: r })}
+                  className={`px-2 py-1 rounded-lg border text-[10px] font-mono font-bold flex items-center gap-1.5 cursor-pointer transition ${
+                    active
+                      ? 'bg-slate-800 text-white'
+                      : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:text-white'
+                  }`}
+                  style={active ? { borderColor: info.color } : undefined}
+                  title={info.desc}
+                >
+                  <span className="w-2 h-2 rounded-full" style={{ backgroundColor: info.color }} />
+                  <span>{info.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         <div>
           <label className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block mb-1">
             Custom Molecule Name
@@ -185,21 +262,21 @@ export const CustomMoleculePanel: React.FC<CustomMoleculePanelProps> = React.mem
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            onClick={() => onChangeMolecule(createStarterMolecule('ring'))}
+            onClick={() => onChangeMolecule(createStarterMolecule('ring', molecule.role, molecule.id))}
             className="flex-1 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[10px] font-mono text-slate-300 cursor-pointer"
           >
             Ring
           </button>
           <button
             type="button"
-            onClick={() => onChangeMolecule(createStarterMolecule('cryo_amide'))}
+            onClick={() => onChangeMolecule(createStarterMolecule('cryo_amide', molecule.role, molecule.id))}
             className="flex-1 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[10px] font-mono text-slate-300 cursor-pointer"
           >
             Cryo-Amide
           </button>
           <button
             type="button"
-            onClick={() => onChangeMolecule(createStarterMolecule('blank'))}
+            onClick={() => onChangeMolecule(createStarterMolecule('blank', molecule.role, molecule.id))}
             className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[10px] font-mono text-rose-300 flex items-center gap-1 cursor-pointer"
           >
             <RotateCcw className="w-3 h-3" /> Clear

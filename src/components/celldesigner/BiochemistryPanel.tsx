@@ -1,6 +1,11 @@
 import React from 'react';
 import { Atom, Dna, Droplets, Thermometer, FlaskConical, Shield, Wrench, Zap } from 'lucide-react';
-import { ElementSymbol } from '../../core/celldesigner/customMolecule';
+import {
+  createStarterMolecule,
+  CustomMolecule,
+  CustomMoleculeRole,
+  ElementSymbol,
+} from '../../core/celldesigner/customMolecule';
 import { BuilderToolMode, CustomMoleculePanel } from './CustomMoleculePanel';
 import { MoleculeDesignerPanel } from './MoleculeDesignerPanel';
 import { ProteinDesignerPanel } from './ProteinDesignerPanel';
@@ -116,23 +121,49 @@ export const BiochemistryPanel: React.FC<BiochemistryPanelProps> = React.memo(
           <MoleculeDesignerPanel
             solvent={config.solvent}
             genetics={config.genetics}
+            library={config.moleculeLibrary}
+            geneBackboneId={config.geneBackboneId}
+            geneSequenceIds={config.geneSequenceIds}
             onChangeGenetics={(nextGen) => onChangeConfig({ ...config, genetics: nextGen })}
+            onChangeGeneBackbone={(id) => onChangeConfig({ ...config, geneBackboneId: id })}
+            onChangeGeneSequence={(ids) => onChangeConfig({ ...config, geneSequenceIds: ids })}
           />
         ) : activeTab === 'protein' ? (
           <ProteinDesignerPanel
             solvent={config.solvent}
             temperatureK={localTempK}
             protein={config.protein}
+            library={config.moleculeLibrary}
+            signalingLigandId={config.signalingLigandId}
+            proteinSequenceIds={config.proteinSequenceIds}
             onChangeProtein={(nextProt) => onChangeConfig({ ...config, protein: nextProt })}
+            onChangeSignalingLigand={(id) => onChangeConfig({ ...config, signalingLigandId: id })}
+            onChangeProteinSequence={(ids) => onChangeConfig({ ...config, proteinSequenceIds: ids })}
           />
         ) : activeTab === 'custom' ? (
           <CustomMoleculePanel
             solvent={config.solvent}
             molecule={config.customMolecule}
+            library={config.moleculeLibrary}
             selectedElement={selectedElement}
             bondOrder={bondOrder}
             toolMode={toolMode}
-            onChangeMolecule={(nextMol) => onChangeConfig({ ...config, customMolecule: nextMol })}
+            onChangeMolecule={(nextMol: CustomMolecule) => {
+              const exists = config.moleculeLibrary.some((m) => m.id === nextMol.id);
+              const nextLib = exists
+                ? config.moleculeLibrary.map((m) => (m.id === nextMol.id ? nextMol : m))
+                : [...config.moleculeLibrary, nextMol];
+              onChangeConfig({ ...config, customMolecule: nextMol, moleculeLibrary: nextLib });
+            }}
+            onSelectFromLibrary={(mol) => onChangeConfig({ ...config, customMolecule: mol })}
+            onCreateNewMolecule={(role: CustomMoleculeRole) => {
+              const fresh = createStarterMolecule('blank', role);
+              onChangeConfig({
+                ...config,
+                customMolecule: fresh,
+                moleculeLibrary: [...config.moleculeLibrary, fresh],
+              });
+            }}
             onSelectElement={onSelectElement}
             onSelectBondOrder={onSelectBondOrder}
             onSelectToolMode={onSelectToolMode}

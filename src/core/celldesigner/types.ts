@@ -46,6 +46,11 @@ export interface BiochemistryConfig {
   genetics: GeneticConfig;
   protein: ProteinConfig;
   customMolecule: CustomMolecule;
+  moleculeLibrary: CustomMolecule[];
+  geneBackboneId: string | null;
+  geneSequenceIds: string[];
+  proteinSequenceIds: string[];
+  signalingLigandId: string | null;
 }
 
 export interface OrganelleDefinition {

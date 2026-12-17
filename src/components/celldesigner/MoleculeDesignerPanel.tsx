@@ -1,5 +1,6 @@
 import React from 'react';
 import { Atom, Sparkles } from 'lucide-react';
+import { CustomMolecule } from '../../core/celldesigner/customMolecule';
 import {
   ALPHABET_INFO,
   BACKBONE_INFO,
@@ -11,11 +12,17 @@ import {
   SUGAR_INFO,
 } from '../../core/celldesigner/genetics';
 import { SolventType } from '../../core/celldesigner/types';
+import { SequenceBuilderPanel } from './SequenceBuilderPanel';
 
 interface MoleculeDesignerPanelProps {
   solvent: SolventType;
   genetics: GeneticConfig;
+  library: CustomMolecule[];
+  geneBackboneId: string | null;
+  geneSequenceIds: string[];
   onChangeGenetics: (next: GeneticConfig) => void;
+  onChangeGeneBackbone: (id: string | null) => void;
+  onChangeGeneSequence: (ids: string[]) => void;
 }
 
 const BACKBONES = Object.keys(BACKBONE_INFO) as GeneticBackbone[];
@@ -28,7 +35,16 @@ function cycleValue<T>(list: T[], current: T): T {
 }
 
 export const MoleculeDesignerPanel: React.FC<MoleculeDesignerPanelProps> = React.memo(
-  ({ solvent, genetics, onChangeGenetics }) => {
+  ({
+    solvent,
+    genetics,
+    library,
+    geneBackboneId,
+    geneSequenceIds,
+    onChangeGenetics,
+    onChangeGeneBackbone,
+    onChangeGeneSequence,
+  }) => {
     const tel = computeGeneticTelemetry(genetics, solvent);
     const bb = BACKBONE_INFO[genetics.backbone];
     const sg = SUGAR_INFO[genetics.sugar];
@@ -362,6 +378,17 @@ export const MoleculeDesignerPanel: React.FC<MoleculeDesignerPanelProps> = React
             />
           </div>
         </div>
+
+        {/* Drag & Drop Custom Gene Builder */}
+        <SequenceBuilderPanel
+          mode="gene"
+          solvent={solvent}
+          library={library}
+          primarySlotId={geneBackboneId}
+          sequenceIds={geneSequenceIds}
+          onChangePrimarySlot={onChangeGeneBackbone}
+          onChangeSequence={onChangeGeneSequence}
+        />
 
         {/* Genetic Telemetry */}
         <div className="bg-slate-900/70 p-3 rounded-xl border border-slate-800 space-y-2">

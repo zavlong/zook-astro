@@ -220,9 +220,17 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
     (atomId: number) => {
       const cfg = worldRef.current.player.biochemistry;
       const mol = cfg.customMolecule;
+      const updateMolAndLib = (nextMol: typeof mol) => {
+        const exists = cfg.moleculeLibrary.some((m) => m.id === nextMol.id);
+        const nextLib = exists
+          ? cfg.moleculeLibrary.map((m) => (m.id === nextMol.id ? nextMol : m))
+          : [...cfg.moleculeLibrary, nextMol];
+        handleChangeConfig({ ...cfg, customMolecule: nextMol, moleculeLibrary: nextLib });
+      };
+
       if (toolMode === 'add') {
         const nextMol = attachAtomToTarget(mol, atomId, selectedElement, bondOrder);
-        handleChangeConfig({ ...cfg, customMolecule: nextMol });
+        updateMolAndLib(nextMol);
         setSelectedAtomId(nextMol.atoms[nextMol.atoms.length - 1]?.id ?? null);
       } else if (toolMode === 'replace') {
         const nextMol = {
@@ -231,7 +239,7 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
             a.id === atomId ? { ...a, element: selectedElement } : a
           ),
         };
-        handleChangeConfig({ ...cfg, customMolecule: nextMol });
+        updateMolAndLib(nextMol);
         setSelectedAtomId(atomId);
       } else if (toolMode === 'delete') {
         if (mol.atoms.length <= 1) return;
@@ -240,7 +248,7 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
           atoms: mol.atoms.filter((a) => a.id !== atomId),
           bonds: mol.bonds.filter((b) => b.a !== atomId && b.b !== atomId),
         };
-        handleChangeConfig({ ...cfg, customMolecule: nextMol });
+        updateMolAndLib(nextMol);
         if (selectedAtomId === atomId) setSelectedAtomId(null);
       } else if (toolMode === 'bond') {
         if (selectedAtomId === null || selectedAtomId === atomId) {
@@ -257,10 +265,7 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
         } else {
           nextBonds = [...mol.bonds, { id: mol.nextId, a: selectedAtomId, b: atomId, order: bondOrder }];
         }
-        handleChangeConfig({
-          ...cfg,
-          customMolecule: { ...mol, nextId: mol.nextId + 1, bonds: nextBonds },
-        });
+        updateMolAndLib({ ...mol, nextId: mol.nextId + 1, bonds: nextBonds });
         setSelectedAtomId(null);
       }
     },

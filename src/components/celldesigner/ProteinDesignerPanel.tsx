@@ -1,5 +1,6 @@
 import React from 'react';
 import { Sparkles } from 'lucide-react';
+import { CustomMolecule } from '../../core/celldesigner/customMolecule';
 import {
   COFACTOR_INFO,
   CofactorType,
@@ -9,18 +10,34 @@ import {
   ProteinFoldType,
 } from '../../core/celldesigner/proteins';
 import { SolventType } from '../../core/celldesigner/types';
+import { SequenceBuilderPanel } from './SequenceBuilderPanel';
 
 interface ProteinDesignerPanelProps {
   solvent: SolventType;
   temperatureK: number;
   protein: ProteinConfig;
+  library: CustomMolecule[];
+  signalingLigandId: string | null;
+  proteinSequenceIds: string[];
   onChangeProtein: (next: ProteinConfig) => void;
+  onChangeSignalingLigand: (id: string | null) => void;
+  onChangeProteinSequence: (ids: string[]) => void;
 }
 
 const RIBBON_SWATCHES = ['#0ea5e9', '#a855f7', '#22c55e', '#f97316', '#f43f5e', '#eab308'];
 
 export const ProteinDesignerPanel: React.FC<ProteinDesignerPanelProps> = React.memo(
-  ({ solvent, temperatureK, protein, onChangeProtein }) => {
+  ({
+    solvent,
+    temperatureK,
+    protein,
+    library,
+    signalingLigandId,
+    proteinSequenceIds,
+    onChangeProtein,
+    onChangeSignalingLigand,
+    onChangeProteinSequence,
+  }) => {
     const tel = computeProteinTelemetry(protein, solvent, temperatureK);
     const fold = PROTEIN_FOLD_INFO[protein.fold];
     const cof = COFACTOR_INFO[protein.cofactor];
@@ -153,6 +170,17 @@ export const ProteinDesignerPanel: React.FC<ProteinDesignerPanelProps> = React.m
             ))}
           </div>
         </div>
+
+        {/* Drag & Drop Custom Protein + Signaling Builder */}
+        <SequenceBuilderPanel
+          mode="protein"
+          solvent={solvent}
+          library={library}
+          primarySlotId={signalingLigandId}
+          sequenceIds={proteinSequenceIds}
+          onChangePrimarySlot={onChangeSignalingLigand}
+          onChangeSequence={onChangeProteinSequence}
+        />
 
         <div className="bg-slate-900/70 p-3 rounded-xl border border-slate-800 space-y-2">
           <div className="text-[10px] font-mono uppercase tracking-wider text-cyan-300 font-bold flex items-center gap-1">
