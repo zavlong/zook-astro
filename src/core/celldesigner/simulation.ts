@@ -289,7 +289,11 @@ function addCallout(world: CellWorldState, x: number, y: number, text: string, c
   if (world.callouts.length > 24) world.callouts.shift();
 }
 
-export function triggerMitosis(world: CellWorldState): boolean {
+export function triggerMitosis(
+  world: CellWorldState,
+  nextBiochemistry?: BiochemistryConfig,
+  nextOrganelles?: import('./types').OrganelleInstance[]
+): boolean {
   const p = world.player;
   if (p.biomass < p.nextMitosisBiomass) return false;
   p.biomass -= p.nextMitosisBiomass;
@@ -297,6 +301,14 @@ export function triggerMitosis(world: CellWorldState): boolean {
   p.nextMitosisBiomass = Math.round(p.nextMitosisBiomass * 1.45);
   p.evoPoints += 4 + Math.min(4, p.generation);
   p.radius = clamp(p.radius + 2.2, 22, 46);
+
+  if (nextBiochemistry) {
+    p.biochemistry = { ...nextBiochemistry };
+  }
+  if (nextOrganelles) {
+    p.organelles = nextOrganelles.map((o) => ({ ...o }));
+  }
+
   p.hp = p.maxHp;
   p.atp = p.maxAtp;
   p.score += 150 * p.generation;

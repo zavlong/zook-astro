@@ -28,6 +28,7 @@ interface OrganelleEvolutionPanelProps {
   nextMitosisBiomass: number;
   generation: number;
   organelles: OrganelleInstance[];
+  hasPendingEvolution?: boolean;
   onPlaceOrganelle: (id: OrganelleId, angle: number, distRatio: number, bilateral: boolean) => void;
   onMoveOrganelle: (index: number, angle: number, distRatio: number) => void;
   onUpgradeOrganelleAt: (index: number) => void;
@@ -48,6 +49,7 @@ export const OrganelleEvolutionPanel: React.FC<OrganelleEvolutionPanelProps> = R
     nextMitosisBiomass,
     generation,
     organelles,
+    hasPendingEvolution,
     onPlaceOrganelle,
     onMoveOrganelle,
     onUpgradeOrganelleAt,
@@ -137,7 +139,14 @@ export const OrganelleEvolutionPanel: React.FC<OrganelleEvolutionPanelProps> = R
         {/* Mitosis / Cell Division Card */}
         <div className="bg-slate-900/75 p-2.5 rounded-xl border border-slate-800 space-y-1.5">
           <div className="flex items-center justify-between text-[10px] font-mono">
-            <span className="text-slate-300">Gen {generation}</span>
+            <span className="text-slate-300 flex items-center gap-1.5">
+              <span>Gen {generation}</span>
+              {hasPendingEvolution && (
+                <span className="px-1.5 py-0.2 rounded bg-amber-950/80 border border-amber-500/40 text-amber-300 text-[9px]">
+                  Staged
+                </span>
+              )}
+            </span>
             <span className="text-emerald-400 font-bold">
               {Math.floor(biomass)} / {nextMitosisBiomass} Bio
             </span>

@@ -28,18 +28,15 @@ import { getOrganelleUpgradeCost, ORGANELLE_CATALOG } from '../../core/celldesig
 import { BuilderToolMode } from './CustomMoleculePanel';
 import {
   createInitialWorld,
-  moveOrganelleInWorld,
-  placeOrganelleInWorld,
   PlayerInputState,
-  removeOrganelleAtIndex,
   stepSimulation,
   triggerMitosis,
-  upgradeOrganelleAtIndex,
 } from '../../core/celldesigner/simulation';
 import {
   BiochemistryConfig,
   CellWorldState,
   OrganelleId,
+  OrganelleInstance,
   SolventType,
 } from '../../core/celldesigner/types';
 import { BiochemistryPanel, LeftLabTab } from './BiochemistryPanel';
@@ -74,6 +71,15 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
   const [toolMode, setToolMode] = useState<BuilderToolMode>('add');
   const [selectedAtomId, setSelectedAtomId] = useState<number | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
+
+  // Staged Next-Generation Blueprint (applies to living cell only upon Mitosis / Division)
+  const [draftConfig, setDraftConfig] = useState<BiochemistryConfig>(
+    () => ({ ...worldRef.current.player.biochemistry })
+  );
+  const [draftOrganelles, setDraftOrganelles] = useState<OrganelleInstance[]>(
+    () => worldRef.current.player.organelles.map((o) => ({ ...o }))
+  );
+  const [hasPendingEvolution, setHasPendingEvolution] = useState(false);
 
   const forceHudUpdate = useCallback(() => {
     setHudTick((t) => (t + 1) % 100000);
@@ -149,8 +155,8 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
   const world = worldRef.current;
   const p = world.player;
   const telemetry = computeBiochemistryTelemetry(
-    p.biochemistry,
-    p.organelles,
+    draftConfig,
+    draftOrganelles,
     p.localTempK,
     p.localLight,
     p.localVentIntensity
@@ -158,16 +164,8 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
 
   const handleChangeConfig = useCallback(
     (next: BiochemistryConfig) => {
-      const prevSolvent = worldRef.current.player.biochemistry.solvent;
-      if (next.solvent !== prevSolvent) {
-        const fresh = createInitialWorld(next);
-        fresh.player.evoPoints = worldRef.current.player.evoPoints;
-        fresh.player.generation = worldRef.current.player.generation;
-        fresh.player.organelles = [...worldRef.current.player.organelles];
-        worldRef.current = fresh;
-      } else {
-        worldRef.current.player.biochemistry = next;
-      }
+      setDraftConfig(next);
+      setHasPendingEvolution(true);
       forceHudUpdate();
     },
     [forceHudUpdate]
@@ -176,9 +174,8 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
   const handleSelectSolvent = useCallback(
     (solvent: SolventType) => {
       const solv = SOLVENT_PROPERTIES[solvent];
-      const current = worldRef.current.player.biochemistry;
-      handleChangeConfig({
-        ...current,
+      const nextCfg: BiochemistryConfig = {
+        ...draftConfig,
         solvent,
         temperatureK: solv.defaultTempK,
         membrane: solvent === 'ammonia' ? 'cryo_lipopeptide' : 'phospholipid',
@@ -186,58 +183,80 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
         pigmentHex: solvent === 'ammonia' ? '#c084fc' : '#38bdf8',
         genetics: solvent === 'ammonia' ? { ...AMMONIA_GENETIC_CONFIG } : { ...DEFAULT_GENETIC_CONFIG },
         protein: solvent === 'ammonia' ? { ...AMMONIA_PROTEIN_CONFIG } : { ...DEFAULT_PROTEIN_CONFIG },
-      });
+      };
+      // Switch ocean medium immediately while keeping organelle draft staged
+      const fresh = createInitialWorld(nextCfg);
+      fresh.player.evoPoints = worldRef.current.player.evoPoints;
+      fresh.player.generation = worldRef.current.player.generation;
+      fresh.player.organelles = [...worldRef.current.player.organelles];
+      worldRef.current = fresh;
+      setDraftConfig(nextCfg);
+      forceHudUpdate();
     },
-    [handleChangeConfig]
+    [draftConfig, forceHudUpdate]
   );
 
   const handlePlaceOrganelle = useCallback(
     (id: OrganelleId, angle: number, distRatio: number, bilateral: boolean) => {
-      const cost = ORGANELLE_CATALOG[id].baseEpCost;
-      if (placeOrganelleInWorld(worldRef.current, id, angle, distRatio, cost, bilateral)) {
-        forceHudUpdate();
-      }
-    },
-    [forceHudUpdate]
-  );
-
-  const handleMoveOrganelle = useCallback(
-    (index: number, angle: number, distRatio: number) => {
-      moveOrganelleInWorld(worldRef.current, index, angle, distRatio);
+      const cost = ORGANELLE_CATALOG[id].baseEpCost * (bilateral ? 2 : 1);
+      if (worldRef.current.player.evoPoints < cost) return;
+      worldRef.current.player.evoPoints -= cost;
+      const clampedR = Math.max(0.05, Math.min(0.88, distRatio));
+      setDraftOrganelles((prev) => {
+        const next = [...prev, { id, level: 1, angle, distRatio: clampedR }];
+        if (bilateral) next.push({ id, level: 1, angle: -angle, distRatio: clampedR });
+        return next;
+      });
+      setHasPendingEvolution(true);
       forceHudUpdate();
     },
     [forceHudUpdate]
   );
 
+  const handleMoveOrganelle = useCallback((index: number, angle: number, distRatio: number) => {
+    const clampedR = Math.max(0.04, Math.min(0.88, distRatio));
+    setDraftOrganelles((prev) =>
+      prev.map((o, i) => (i === index ? { ...o, angle, distRatio: clampedR } : o))
+    );
+    setHasPendingEvolution(true);
+  }, []);
+
   const handleUpgradeOrganelleAt = useCallback(
     (index: number) => {
-      const org = worldRef.current.player.organelles[index];
+      const org = draftOrganelles[index];
       if (!org) return;
       const def = ORGANELLE_CATALOG[org.id];
       const cost = getOrganelleUpgradeCost(org.id, org.level);
-      if (upgradeOrganelleAtIndex(worldRef.current, index, cost, def.maxLevel)) {
-        forceHudUpdate();
-      }
+      if (org.level >= def.maxLevel || worldRef.current.player.evoPoints < cost) return;
+      worldRef.current.player.evoPoints -= cost;
+      setDraftOrganelles((prev) =>
+        prev.map((o, i) => (i === index ? { ...o, level: o.level + 1 } : o))
+      );
+      setHasPendingEvolution(true);
+      forceHudUpdate();
     },
-    [forceHudUpdate]
+    [draftOrganelles, forceHudUpdate]
   );
 
   const handleRemoveOrganelleAt = useCallback(
     (index: number) => {
-      const org = worldRef.current.player.organelles[index];
+      const org = draftOrganelles[index];
       if (!org) return;
       const refund = ORGANELLE_CATALOG[org.id].baseEpCost + (org.level - 1) * 2;
-      removeOrganelleAtIndex(worldRef.current, index, refund);
+      worldRef.current.player.evoPoints += Math.max(1, refund);
+      setDraftOrganelles((prev) => prev.filter((_, i) => i !== index));
+      setHasPendingEvolution(true);
       forceHudUpdate();
     },
-    [forceHudUpdate]
+    [draftOrganelles, forceHudUpdate]
   );
 
   const handleTriggerMitosis = useCallback(() => {
-    if (triggerMitosis(worldRef.current)) {
+    if (triggerMitosis(worldRef.current, draftConfig, draftOrganelles)) {
+      setHasPendingEvolution(false);
       forceHudUpdate();
     }
-  }, [forceHudUpdate]);
+  }, [draftConfig, draftOrganelles, forceHudUpdate]);
 
   const handleTogglePause = () => {
     worldRef.current.paused = !worldRef.current.paused;
@@ -245,20 +264,22 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
   };
 
   const handleReset = () => {
-    worldRef.current = createInitialWorld(worldRef.current.player.biochemistry);
+    const fresh = createInitialWorld(draftConfig);
+    worldRef.current = fresh;
+    setDraftOrganelles(fresh.player.organelles.map((o) => ({ ...o })));
+    setHasPendingEvolution(false);
     forceHudUpdate();
   };
 
   const handleClickAtom = useCallback(
     (atomId: number) => {
-      const cfg = worldRef.current.player.biochemistry;
-      const mol = cfg.customMolecule;
+      const mol = draftConfig.customMolecule;
       const updateMolAndLib = (nextMol: typeof mol) => {
-        const exists = cfg.moleculeLibrary.some((m) => m.id === nextMol.id);
+        const exists = draftConfig.moleculeLibrary.some((m) => m.id === nextMol.id);
         const nextLib = exists
-          ? cfg.moleculeLibrary.map((m) => (m.id === nextMol.id ? nextMol : m))
-          : [...cfg.moleculeLibrary, nextMol];
-        handleChangeConfig({ ...cfg, customMolecule: nextMol, moleculeLibrary: nextLib });
+          ? draftConfig.moleculeLibrary.map((m) => (m.id === nextMol.id ? nextMol : m))
+          : [...draftConfig.moleculeLibrary, nextMol];
+        handleChangeConfig({ ...draftConfig, customMolecule: nextMol, moleculeLibrary: nextLib });
       };
 
       if (toolMode === 'add') {
@@ -302,7 +323,7 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
         setSelectedAtomId(null);
       }
     },
-    [toolMode, selectedElement, bondOrder, selectedAtomId, handleChangeConfig]
+    [draftConfig, toolMode, selectedElement, bondOrder, selectedAtomId, handleChangeConfig]
   );
 
   const hpPct = Math.round((p.hp / Math.max(1, p.maxHp)) * 100);
@@ -435,7 +456,7 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
                 setLeftTab(tab);
                 setCenterView(tab === 'biochem' ? 'ocean' : '3d-mol');
               }}
-              config={p.biochemistry}
+              config={draftConfig}
               telemetry={telemetry}
               localTempK={p.localTempK}
               onChangeConfig={handleChangeConfig}
@@ -458,12 +479,12 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
             <>
               <MolecularViewer3D
                 mode={leftTab === 'protein' ? 'protein' : leftTab === 'custom' ? 'custom' : 'dna'}
-                genetics={p.biochemistry.genetics}
-                protein={p.biochemistry.protein}
-                customMolecule={p.biochemistry.customMolecule}
-                moleculeLibrary={p.biochemistry.moleculeLibrary}
-                geneBackboneId={p.biochemistry.geneBackboneId}
-                geneSequenceIds={p.biochemistry.geneSequenceIds}
+                genetics={draftConfig.genetics}
+                protein={draftConfig.protein}
+                customMolecule={draftConfig.customMolecule}
+                moleculeLibrary={draftConfig.moleculeLibrary}
+                geneBackboneId={draftConfig.geneBackboneId}
+                geneSequenceIds={draftConfig.geneSequenceIds}
                 selectedAtomId={selectedAtomId}
                 onClickAtom={handleClickAtom}
               />
@@ -507,13 +528,14 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
         {showEvo && (
           <div className="h-full z-10 flex-shrink-0">
             <OrganelleEvolutionPanel
-              solvent={p.biochemistry.solvent}
-              pigmentHex={p.biochemistry.pigmentHex}
+              solvent={draftConfig.solvent}
+              pigmentHex={draftConfig.pigmentHex}
               evoPoints={p.evoPoints}
               biomass={p.biomass}
               nextMitosisBiomass={p.nextMitosisBiomass}
               generation={p.generation}
-              organelles={p.organelles}
+              organelles={draftOrganelles}
+              hasPendingEvolution={hasPendingEvolution}
               onPlaceOrganelle={handlePlaceOrganelle}
               onMoveOrganelle={handleMoveOrganelle}
               onUpgradeOrganelleAt={handleUpgradeOrganelleAt}
