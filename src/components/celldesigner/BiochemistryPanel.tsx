@@ -1,5 +1,6 @@
-import React from 'react';
-import { Droplets, Thermometer, FlaskConical, Shield, Zap } from 'lucide-react';
+import React, { useState } from 'react';
+import { Atom, Droplets, Thermometer, FlaskConical, Shield, Zap } from 'lucide-react';
+import { MoleculeDesignerPanel } from './MoleculeDesignerPanel';
 import {
   BIOCHEMISTRY_PRESETS,
   MEMBRANE_INFO,
@@ -28,28 +29,65 @@ const PIGMENT_SWATCHES = ['#38bdf8', '#22c55e', '#c084fc', '#fb923c', '#f43f5e',
 
 export const BiochemistryPanel: React.FC<BiochemistryPanelProps> = React.memo(
   ({ config, telemetry, localTempK, onChangeConfig, onSelectSolvent }) => {
+    const [activeTab, setActiveTab] = useState<'biochem' | 'molecule'>('biochem');
     const solv = SOLVENT_PROPERTIES[config.solvent];
 
     return (
       <aside className="w-80 max-w-full h-full flex flex-col bg-slate-950/88 backdrop-blur-xl border-r border-slate-800/80 text-slate-200 overflow-y-auto custom-scrollbar p-4 gap-4 select-none">
-        <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-          <div className="flex items-center gap-2">
-            <FlaskConical className="w-4 h-4 text-cyan-400" />
-            <h2 className="font-mono text-xs font-bold uppercase tracking-wider text-white">
-              Biochemistry Lab
-            </h2>
-          </div>
-          <span
-            className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border"
-            style={{
-              color: telemetry.statusColor,
-              borderColor: `${telemetry.statusColor}55`,
-              backgroundColor: `${telemetry.statusColor}18`,
-            }}
+        {/* Tab Switcher: Biochemistry vs Molecule Designer */}
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-900/90 border border-slate-800">
+          <button
+            type="button"
+            onClick={() => setActiveTab('biochem')}
+            className={`px-2 py-1.5 rounded-lg font-mono text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition cursor-pointer ${
+              activeTab === 'biochem'
+                ? 'bg-cyan-600 text-white shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
           >
-            {telemetry.status}
-          </span>
+            <FlaskConical className="w-3.5 h-3.5" />
+            <span>Biochem</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('molecule')}
+            className={`px-2 py-1.5 rounded-lg font-mono text-[10px] font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition cursor-pointer ${
+              activeTab === 'molecule'
+                ? 'bg-purple-600 text-white shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Atom className="w-3.5 h-3.5" />
+            <span>Molecule Lab</span>
+          </button>
         </div>
+
+        {activeTab === 'molecule' ? (
+          <MoleculeDesignerPanel
+            solvent={config.solvent}
+            genetics={config.genetics}
+            onChangeGenetics={(nextGen) => onChangeConfig({ ...config, genetics: nextGen })}
+          />
+        ) : (
+          <>
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
+              <div className="flex items-center gap-2">
+                <FlaskConical className="w-4 h-4 text-cyan-400" />
+                <h2 className="font-mono text-xs font-bold uppercase tracking-wider text-white">
+                  Biochemistry Lab
+                </h2>
+              </div>
+              <span
+                className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold border"
+                style={{
+                  color: telemetry.statusColor,
+                  borderColor: `${telemetry.statusColor}55`,
+                  backgroundColor: `${telemetry.statusColor}18`,
+                }}
+              >
+                {telemetry.status}
+              </span>
+            </div>
 
         {/* Presets */}
         <div>
@@ -261,6 +299,8 @@ export const BiochemistryPanel: React.FC<BiochemistryPanelProps> = React.memo(
             </div>
           </div>
         </div>
+          </>
+        )}
       </aside>
     );
   }

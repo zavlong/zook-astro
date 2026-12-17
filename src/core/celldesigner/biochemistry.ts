@@ -1,5 +1,10 @@
 import { clamp } from '../math/mathUtils';
 import {
+  AMMONIA_GENETIC_CONFIG,
+  computeGeneticTelemetry,
+  DEFAULT_GENETIC_CONFIG,
+} from './genetics';
+import {
   BiochemistryConfig,
   BiochemistryTelemetry,
   MembraneType,
@@ -31,6 +36,7 @@ export const BIOCHEMISTRY_PRESETS: BiochemistryPreset[] = [
       metabolism: 'oxidative_respiration',
       polymer: 'actin_cytoskeleton',
       pigmentHex: '#38bdf8',
+      genetics: { ...DEFAULT_GENETIC_CONFIG },
     },
   },
   {
@@ -45,6 +51,7 @@ export const BIOCHEMISTRY_PRESETS: BiochemistryPreset[] = [
       metabolism: 'chemosynthesis',
       polymer: 'trehalose_hydrogel',
       pigmentHex: '#c084fc',
+      genetics: { ...AMMONIA_GENETIC_CONFIG },
     },
   },
   {
@@ -59,6 +66,13 @@ export const BIOCHEMISTRY_PRESETS: BiochemistryPreset[] = [
       metabolism: 'chemosynthesis',
       polymer: 'chitin_pellicle',
       pigmentHex: '#fb923c',
+      genetics: {
+        backbone: 'borate_ester',
+        sugar: 'deoxyribose',
+        baseAlphabet: 'metal_pair_4',
+        gcRatio: 0.72,
+        supercoilDensity: 0.85,
+      },
     },
   },
 ];
@@ -244,15 +258,19 @@ export function computeBiochemistryTelemetry(
     100
   );
 
-  // 3. Enzyme Catalytic Efficiency
+  // 3. Enzyme Catalytic Efficiency (incorporates genetic polymer compatibility & ribozyme/hachimoji bonuses)
+  const genTel = computeGeneticTelemetry(config.genetics, config.solvent);
   const fluidityFactor = 0.45 + 0.55 * (membraneFluidity / 100);
   const solventMatchBonus =
     (config.solvent === 'ammonia' && config.membrane === 'cryo_lipopeptide') ||
     (config.solvent === 'water' && config.membrane !== 'cryo_lipopeptide')
       ? 1.06
       : 0.92;
-  const enzymeEfficiency = Math.round(
-    100 * fluidityFactor * solventMatchBonus * (1 + nucleusLvl * 0.1)
+  const enzymeEfficiency = Math.max(
+    25,
+    Math.round(
+      100 * fluidityFactor * solventMatchBonus * (1 + nucleusLvl * 0.1) * (1 + genTel.enzymeBonusPct / 100)
+    )
   );
 
   // 4. Locomotion
@@ -268,7 +286,7 @@ export function computeBiochemistryTelemetry(
 
   // 5. Bioenergetics (ATP/s)
   const basalAtpDrain = Number(
-    (met.basalDrain + organelles.length * 0.14 + (config.salinity > 0.7 ? 0.3 : 0)).toFixed(2)
+    (met.basalDrain + genTel.atpCostDelta + organelles.length * 0.14 + (config.salinity > 0.7 ? 0.3 : 0)).toFixed(2)
   );
 
   let passiveAtpGain = 0;

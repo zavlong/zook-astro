@@ -1,3 +1,5 @@
+import type { GeneticConfig } from './genetics';
+
 export type SolventType = 'water' | 'ammonia';
 
 export type MembraneType =
@@ -39,6 +41,7 @@ export interface BiochemistryConfig {
   metabolism: MetabolismType;
   polymer: PolymerType;
   pigmentHex: string;
+  genetics: GeneticConfig;
 }
 
 export interface OrganelleDefinition {

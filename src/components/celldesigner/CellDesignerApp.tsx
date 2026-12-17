@@ -12,6 +12,10 @@ import {
   computeBiochemistryTelemetry,
   SOLVENT_PROPERTIES,
 } from '../../core/celldesigner/biochemistry';
+import {
+  AMMONIA_GENETIC_CONFIG,
+  DEFAULT_GENETIC_CONFIG,
+} from '../../core/celldesigner/genetics';
 import { getOrganelleUpgradeCost } from '../../core/celldesigner/organelles';
 import {
   createInitialWorld,
@@ -161,6 +165,7 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
         membrane: solvent === 'ammonia' ? 'cryo_lipopeptide' : 'phospholipid',
         polymer: solvent === 'ammonia' ? 'trehalose_hydrogel' : 'actin_cytoskeleton',
         pigmentHex: solvent === 'ammonia' ? '#c084fc' : '#38bdf8',
+        genetics: solvent === 'ammonia' ? { ...AMMONIA_GENETIC_CONFIG } : { ...DEFAULT_GENETIC_CONFIG },
       });
     },
     [handleChangeConfig]
