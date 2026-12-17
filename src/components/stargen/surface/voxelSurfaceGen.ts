@@ -577,11 +577,9 @@ export function generateVoxelTerrainChunkGrid(
       (body.hydrosphere?.liqKm ?? 0) >= 12);
   const oceanDepthScale = isGlobalOceanWorld ? 1.45 : 1.0;
 
-  const seaLevelY = surfaceModel.hasLiquid
-    ? isGlobalOceanWorld
-      ? Math.max(36, Math.round(28 + surfaceModel.seaLevelNormalized * 28))
-      : Math.max(8, Math.round(9 + surfaceModel.seaLevelNormalized * 34))
-    : 0;
+  // Global sea-level voxel Y on the exact same world-space scale (-20 + h * 64) as worldTopY
+  const globalSeaVoxY = Math.round(-20 + surfaceModel.seaLevelNormalized * 64);
+  const seaLevelY = surfaceModel.hasLiquid ? globalSeaVoxY : globalSeaVoxY;
 
   const colFlags = new Uint8Array(N * N);
   const colBiomeIds = new Uint8Array(N * N);
@@ -620,7 +618,7 @@ export function generateVoxelTerrainChunkGrid(
       const colBase = iz * H * N + ix;
       for (let iy = 0; iy <= localMaxFill; iy++) {
         const wy = worldBaseY + iy;
-        if (wy === worldTopY && isLava && worldTopY >= seaLevelY - halfY) {
+        if (wy === worldTopY && isLava && (!surfaceModel.hasLiquid || worldTopY >= globalSeaVoxY)) {
           occ[colBase + iy * N] = VOXEL_BLOCK.LAVA;
         } else if (wy <= -18) {
           occ[colBase + iy * N] = VOXEL_BLOCK.BASALT;
@@ -629,11 +627,10 @@ export function generateVoxelTerrainChunkGrid(
         }
       }
 
-      const seaWorldVoxY = seaLevelY - halfY;
       if (
         surfaceModel.hasBiosphere &&
         surfaceModel.isMulticellularLife &&
-        worldTopY > seaWorldVoxY + 2 &&
+        (!surfaceModel.hasLiquid || worldTopY > globalSeaVoxY + 2) &&
         !ev.decoded.isIce &&
         !isLava &&
         !ev.decoded.isOcean &&
@@ -688,7 +685,6 @@ export function generateVoxelTerrainChunkGrid(
     }
   }
 
-  const seaWorldVoxY = seaLevelY - halfY;
   for (let iz = 0; iz < N; iz++) {
     for (let ix = 0; ix < N; ix++) {
       const cIdx = iz * N + ix;
@@ -713,8 +709,8 @@ export function generateVoxelTerrainChunkGrid(
         isOcean,
         hasBiosphere: surfaceModel.hasBiosphere,
         hasLiquid: surfaceModel.hasLiquid,
-        hY: worldTopY + halfY,
-        seaLevelY,
+        hY: worldTopY,
+        seaLevelY: globalSeaVoxY,
         maxSlope,
       });
 
@@ -726,7 +722,7 @@ export function generateVoxelTerrainChunkGrid(
         colRgb[cIdx * 3 + 2],
       ];
 
-      if (surfaceModel.hasLiquid && Math.abs(worldTopY - seaWorldVoxY) <= 1 && !isIce) {
+      if (surfaceModel.hasLiquid && Math.abs(worldTopY - globalSeaVoxY) <= 1 && !isIce) {
         col = mixRgb(col, alluvialRgb, 0.55);
       } else {
         if (worldTopY > 24) {
@@ -783,7 +779,7 @@ export function generateVoxelTerrainChunkGrid(
     isNoSurface: false,
     hasLiquid: surfaceModel.hasLiquid,
     seaLevelY,
-    seaLevelWorldY: seaLevelY - halfY + 0.35,
+    seaLevelWorldY: globalSeaVoxY + 0.35,
     seaColorHex,
   };
 }

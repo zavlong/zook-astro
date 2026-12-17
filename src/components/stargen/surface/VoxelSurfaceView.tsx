@@ -258,7 +258,7 @@ const VoxelCameraRig: React.FC<{
         const spanKm = Math.max(2, (surfaceModel.maxElevationKm ?? 10) - (surfaceModel.minElevationKm ?? -5));
         const metersPerVoxelY = (spanKm * 1000) / 64;
         const aglM = Math.max(0, Math.round((camera.position.y - floorY) * metersPerVoxelY));
-        const seaRefY = voxelChunk.hasLiquid ? voxelChunk.seaLevelWorldY : 4 - voxelChunk.halfY + 12;
+        const seaRefY = voxelChunk.seaLevelWorldY;
         const aslM = Math.round((camera.position.y - seaRefY) * metersPerVoxelY);
         onAltitudeUpdate({ aglM, aslM });
       }
