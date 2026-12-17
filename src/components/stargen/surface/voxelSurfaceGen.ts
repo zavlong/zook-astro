@@ -405,13 +405,13 @@ export function generateVoxelTerrainChunkGrid(
   centerLon: number,
   options: { chunkSize?: number; includeClouds?: boolean } = {}
 ): VoxelChunkData {
-  const N = Math.max(96, Math.min(360, options.chunkSize ?? 360));
+  const N = Math.max(80, Math.min(240, options.chunkSize ?? 200));
   const includeClouds = options.includeClouds ?? true;
   const half = Math.floor(N / 2);
-  const H = 60;
-  const halfY = 16;
+  const H = 48;
+  const halfY = 14;
   const totalSpanArcsec = 18 * ARCSEC_PER_DEG; // 64800 arcsec = 18 deg
-  const stepArcsec = Math.round(totalSpanArcsec / N); // 180 arcsec at 360, 360 arcsec at 180
+  const stepArcsec = Math.round(totalSpanArcsec / N); // 324 arcsec at 200, 648 arcsec at 100
   const stepDeg = stepArcsec / ARCSEC_PER_DEG;
   const seed = surfaceModel.seed;
 
@@ -539,7 +539,7 @@ export function generateVoxelTerrainChunkGrid(
   );
 
   const seaLevelY = surfaceModel.hasLiquid
-    ? Math.max(6, Math.round(7 + surfaceModel.seaLevelNormalized * 28))
+    ? Math.max(5, Math.round(6 + surfaceModel.seaLevelNormalized * 20))
     : 0;
 
   const colFlags = new Uint8Array(N * N);
@@ -558,7 +558,7 @@ export function generateVoxelTerrainChunkGrid(
       const cIdx = iz * N + ix;
 
       const ev = evaluateWorldColumn(lat, lon, surfaceModel, pixelBuffer, planetCtx, landforms);
-      const hY = Math.max(3, Math.min(H - 10, Math.round(4 + ev.hClamped * 38)));
+      const hY = Math.max(3, Math.min(H - 9, Math.round(4 + ev.hClamped * 30)));
       solidHeights[cIdx] = hY;
 
       const [pr, pg, pb] = ev.decoded.pixelRgb;
@@ -649,8 +649,8 @@ export function generateVoxelTerrainChunkGrid(
       if (surfaceModel.hasLiquid && Math.abs(hY - seaLevelY) <= 1 && !isIce) {
         col = mixRgb(col, alluvialRgb, 0.55);
       } else {
-        if (hY > 30) {
-          const snowMix = Math.min(0.75, ((hY - 30) / 8) * 0.75);
+        if (hY > 24) {
+          const snowMix = Math.min(0.75, ((hY - 24) / 7) * 0.75);
           col = mixRgb(col, peakRgb, snowMix);
         }
         if (maxSlope >= 2) {

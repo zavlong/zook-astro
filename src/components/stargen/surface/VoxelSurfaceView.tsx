@@ -70,7 +70,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
   isFullscreen = false,
 }) => {
   const [subMode, setSubMode] = useState<VoxelSubMode>('chunk');
-  const [chunkRes, setChunkRes] = useState<number>(360);
+  const [chunkRes, setChunkRes] = useState<number>(200);
   const [includeClouds, setIncludeClouds] = useState<boolean>(true);
   const [smoothPasses, setSmoothPasses] = useState<number>(3);
   const [autoSpin, setAutoSpin] = useState<boolean>(false);
@@ -262,7 +262,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            Voxel Chunk ({chunkRes}×{chunkRes}×60 • {displayLatLabel}, {displayLonLabel})
+            Voxel Chunk ({chunkRes}×{chunkRes}×48 • {displayLatLabel}, {displayLonLabel})
           </button>
           <button
             type="button"
@@ -307,8 +307,8 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
                 <Box className="w-3 h-3 text-emerald-400" />
                 <span className="text-[10px] text-slate-400">GRID:</span>
                 {[
-                  { label: '180²', c: 180 },
-                  { label: '360²', c: 360 },
+                  { label: '100²', c: 100 },
+                  { label: '200²', c: 200 },
                 ].map((opt) => (
                   <button
                     key={opt.c}
@@ -535,8 +535,8 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
               <Sparkles className="w-3.5 h-3.5 text-violet-400" />
               <span>
                 {subMode === 'planet'
-                  ? '2D-mapped 3D Globe • Click surface to inspect 360×360×60 Voxel Chunk'
-                  : '360×360×60 World-Seeded Voxel Chunk + Outer LOD Horizon'}
+                  ? '2D-mapped 3D Globe • Click surface to inspect 200×200×48 Voxel Chunk'
+                  : `${chunkRes}×${chunkRes}×48 World-Seeded Voxel Chunk + Outer LOD Horizon`}
               </span>
             </div>
           )}
@@ -546,7 +546,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
         <div className="absolute bottom-2.5 right-2.5 pointer-events-none bg-slate-950/85 border border-slate-800 rounded px-2 py-1 text-[10px] font-mono text-slate-400">
           {subMode === 'planet'
             ? `2D Equirectangular Sphere (${pixelBuffer.width}×${pixelBuffer.height}) • Seed #${surfaceModel.seed}`
-            : `${chunkRes}×${chunkRes}×60 (${totalTris.toLocaleString()} tris) • Fixed-Point Arcsec`}
+            : `${chunkRes}×${chunkRes}×48 (${totalTris.toLocaleString()} tris) • Fixed-Point Arcsec`}
         </div>
       </div>
     </div>
