@@ -41,11 +41,12 @@ interface InstancedVoxelLayerProps {
 
 const InstancedVoxelLayer: React.FC<InstancedVoxelLayerProps> = ({
   voxels,
-  scale = 0.98,
+  scale = 1.0,
   transparent = false,
   opacity = 1,
   roughness = 0.85,
   metalness = 0.05,
+  emissiveIntensity = 0,
   onHoverVoxel,
   onClickVoxel,
 }) => {
@@ -102,6 +103,8 @@ const InstancedVoxelLayer: React.FC<InstancedVoxelLayerProps> = ({
         transparent={transparent}
         opacity={opacity}
         depthWrite={!transparent}
+        emissive={emissiveIntensity > 0 ? '#ff4d00' : '#000000'}
+        emissiveIntensity={emissiveIntensity}
       />
     </instancedMesh>
   );
@@ -131,7 +134,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
   isFullscreen = false,
 }) => {
   const [subMode, setSubMode] = useState<VoxelSubMode>('planet');
-  const [planetRadius, setPlanetRadius] = useState<number>(22);
+  const [planetRadius, setPlanetRadius] = useState<number>(26);
   const [includeClouds, setIncludeClouds] = useState<boolean>(true);
   const [autoSpin, setAutoSpin] = useState<boolean>(false);
   const [hoveredVoxel, setHoveredVoxel] = useState<VoxelInstance | null>(null);
@@ -151,7 +154,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
       moon,
       selectedCoords.lat,
       selectedCoords.lon,
-      { chunkSize: 42, includeClouds }
+      { chunkSize: 72, includeClouds }
     );
   }, [
     subMode,
@@ -169,9 +172,10 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
   const totalVoxels =
     voxelData.solidVoxels.length +
     voxelData.liquidVoxels.length +
+    voxelData.emissiveVoxels.length +
     voxelData.cloudVoxels.length;
 
-  const camDist = subMode === 'planet' ? planetRadius * 2.55 : 44;
+  const camDist = subMode === 'planet' ? planetRadius * 2.45 : 64;
 
   return (
     <div className="w-full flex flex-col gap-2">
@@ -210,9 +214,9 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
               <Box className="w-3 h-3 text-violet-400" />
               <span className="text-[10px] text-slate-400">RES:</span>
               {[
-                { label: 'Low', r: 16 },
-                { label: 'Med', r: 22 },
-                { label: 'High', r: 28 },
+                { label: 'Low', r: 20 },
+                { label: 'Med', r: 26 },
+                { label: 'High', r: 32 },
               ].map((opt) => (
                 <button
                   key={opt.r}
@@ -270,18 +274,19 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
           dpr={[1, 2]}
         >
           <color attach="background" args={['#050811']} />
-          <ambientLight intensity={0.48} color="#94a3b8" />
+          <hemisphereLight args={['#cbd5e1', '#1e293b', 0.55]} />
+          <ambientLight intensity={0.28} color="#94a3b8" />
           <directionalLight
-            position={[45, 32, 35]}
-            intensity={1.9}
+            position={[55, 42, 38]}
+            intensity={1.95}
             color={surfaceModel.starColorHex || '#fff4e6'}
           />
-          <directionalLight position={[-30, -20, -25]} intensity={0.35} color="#38bdf8" />
+          <directionalLight position={[-35, -20, -25]} intensity={0.32} color="#38bdf8" />
 
           <RotatingVoxelGroup autoSpin={autoSpin}>
             <InstancedVoxelLayer
               voxels={voxelData.solidVoxels}
-              scale={0.99}
+              scale={1.0}
               roughness={0.86}
               onHoverVoxel={setHoveredVoxel}
               onClickVoxel={(v) => {
@@ -289,11 +294,21 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
               }}
             />
             <InstancedVoxelLayer
+              voxels={voxelData.emissiveVoxels}
+              scale={1.0}
+              roughness={0.4}
+              emissiveIntensity={1.15}
+              onHoverVoxel={setHoveredVoxel}
+              onClickVoxel={(v) => {
+                onSelectCoords({ lat: Math.round(v.lat), lon: Math.round(v.lon) });
+              }}
+            />
+            <InstancedVoxelLayer
               voxels={voxelData.liquidVoxels}
-              scale={0.98}
+              scale={1.0}
               transparent
-              opacity={0.74}
-              roughness={0.22}
+              opacity={0.76}
+              roughness={0.2}
               metalness={0.18}
               onHoverVoxel={setHoveredVoxel}
               onClickVoxel={(v) => {
@@ -302,7 +317,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
             />
             <InstancedVoxelLayer
               voxels={voxelData.cloudVoxels}
-              scale={0.92}
+              scale={0.96}
               transparent
               opacity={0.42}
               roughness={0.95}
@@ -312,8 +327,8 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
           <OrbitControls
             enableDamping
             dampingFactor={0.08}
-            minDistance={subMode === 'planet' ? planetRadius * 1.35 : 14}
-            maxDistance={subMode === 'planet' ? planetRadius * 5.2 : 95}
+            minDistance={subMode === 'planet' ? planetRadius * 1.35 : 20}
+            maxDistance={subMode === 'planet' ? planetRadius * 5.2 : 135}
           />
         </Canvas>
 
