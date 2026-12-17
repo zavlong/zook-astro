@@ -219,8 +219,35 @@ function gatherWorldSpaceLandforms(
 }
 
 /**
- * Shared world-space elevation & surface RGB evaluator used by both the 360x360x60 voxel chunk
- * and the surrounding low-res outer horizon terrain skirt.
+ * Computes the continuous landform height contribution for a single biome ID.
+ */
+function evalBiomeHeightContribution(
+  bId: number,
+  isOcean: boolean,
+  macroH: number,
+  baseFbm: number,
+  ridge: number,
+  fine: number,
+  lon: number,
+  seaLevelNormalized: number
+): number {
+  let h = macroH * 0.62 + baseFbm * 0.24 + fine * 0.08;
+  if (bId === 12 || bId === 13) {
+    h += ridge * 0.34 + 0.12;
+  } else if (bId === 11) {
+    const stepped = Math.round((baseFbm * 0.7 + macroH * 0.3) * 5) / 5;
+    h = h * 0.45 + stepped * 0.55 + 0.07;
+  } else if (bId === 10) {
+    h += Math.sin(lon * 2.6 + baseFbm * 5.0) * 0.045;
+  } else if (isOcean) {
+    h = Math.min(h, seaLevelNormalized - 0.04 - (1 - macroH) * 0.12);
+  }
+  return h;
+}
+
+/**
+ * Shared world-space elevation & surface RGB evaluator with domain-warped smoothstep
+ * bilinear biome blending (eliminates 1-deg square "chunk error" cliffs).
  */
 function evaluateWorldColumn(
   lat: number,
@@ -232,24 +259,58 @@ function evaluateWorldColumn(
 ) {
   const seed = surfaceModel.seed;
   const macroH = sampleGridBilinear(surfaceModel.hypsometry, lat, lon);
-  const decoded = samplePixelBiomeAtLatLon(lat, lon, pixelBuffer, planetCtx, true);
-  const bId = decoded.biomeId;
+
+  // Domain-warp the biome lookup coordinates so 1-deg pixel grid lines never appear straight
+  const warpLon = (fbm2D(lon * 0.75 + 17, lat * 0.75 + 31, seed + 601, 3) - 0.5) * 0.85;
+  const warpLat = (fbm2D(lon * 0.75 + 53, lat * 0.75 + 71, seed + 619, 3) - 0.5) * 0.85;
+  const wLon = lon + warpLon;
+  const wLat = Math.max(-89.9, Math.min(89.9, lat + warpLat));
+
+  // Sample the center biome for classification metadata
+  const decoded = samplePixelBiomeAtLatLon(wLat, wLon, pixelBuffer, planetCtx, true);
 
   const baseFbm = fbm2D(lon * 0.34, lat * 0.34, seed, 5);
   const ridge = ridgedFbm2D(lon * 0.42, lat * 0.42, seed + 79, 4);
   const fine = fbm2D(lon * 1.65, lat * 1.65, seed + 151, 3) - 0.5;
 
-  let hNorm = macroH * 0.62 + baseFbm * 0.24 + fine * 0.08;
-  if (bId === 12 || bId === 13) {
-    hNorm += ridge * 0.34 + 0.12;
-  } else if (bId === 11) {
-    const stepped = Math.round((baseFbm * 0.7 + macroH * 0.3) * 5) / 5;
-    hNorm = hNorm * 0.4 + stepped * 0.6 + 0.08;
-  } else if (bId === 10) {
-    hNorm += Math.sin(lon * 2.6 + baseFbm * 5.0) * 0.045;
-  } else if (decoded.isOcean) {
-    hNorm = Math.min(hNorm, surfaceModel.seaLevelNormalized - 0.04 - (1 - macroH) * 0.12);
-  }
+  // Smoothstep bilinearly interpolate height & RGB across the 4 surrounding 1-deg biome texels
+  const normLon = ((((wLon + 180) % 360) + 360) % 360);
+  const normLat = Math.max(0, Math.min(179.99, 90 - wLat));
+  const ix0 = Math.floor(normLon) % 360;
+  const iy0 = Math.floor(normLat);
+  const fxRaw = normLon - Math.floor(normLon);
+  const fyRaw = normLat - iy0;
+  const fx = fxRaw * fxRaw * (3 - 2 * fxRaw);
+  const fy = fyRaw * fyRaw * (3 - 2 * fyRaw);
+
+  const lon0 = ix0 - 180 + 0.5;
+  const lon1 = ((ix0 + 1) % 360) - 180 + 0.5;
+  const lat0 = 90 - (iy0 + 0.5);
+  const lat1 = 90 - (Math.min(179, iy0 + 1) + 0.5);
+
+  const s00 = samplePixelBiomeAtLatLon(lat0, lon0, pixelBuffer, planetCtx, true);
+  const s10 = samplePixelBiomeAtLatLon(lat0, lon1, pixelBuffer, planetCtx, true);
+  const s01 = samplePixelBiomeAtLatLon(lat1, lon0, pixelBuffer, planetCtx, true);
+  const s11 = samplePixelBiomeAtLatLon(lat1, lon1, pixelBuffer, planetCtx, true);
+
+  const h00 = evalBiomeHeightContribution(s00.biomeId, s00.isOcean, macroH, baseFbm, ridge, fine, lon, surfaceModel.seaLevelNormalized);
+  const h10 = evalBiomeHeightContribution(s10.biomeId, s10.isOcean, macroH, baseFbm, ridge, fine, lon, surfaceModel.seaLevelNormalized);
+  const h01 = evalBiomeHeightContribution(s01.biomeId, s01.isOcean, macroH, baseFbm, ridge, fine, lon, surfaceModel.seaLevelNormalized);
+  const h11 = evalBiomeHeightContribution(s11.biomeId, s11.isOcean, macroH, baseFbm, ridge, fine, lon, surfaceModel.seaLevelNormalized);
+
+  const hTop = h00 + (h10 - h00) * fx;
+  const hBot = h01 + (h11 - h01) * fx;
+  let hNorm = hTop + (hBot - hTop) * fy;
+
+  const w00 = (1 - fx) * (1 - fy);
+  const w10 = fx * (1 - fy);
+  const w01 = (1 - fx) * fy;
+  const w11 = fx * fy;
+  const blendedRgb: [number, number, number] = [
+    Math.round(s00.pixelRgb[0] * w00 + s10.pixelRgb[0] * w10 + s01.pixelRgb[0] * w01 + s11.pixelRgb[0] * w11),
+    Math.round(s00.pixelRgb[1] * w00 + s10.pixelRgb[1] * w10 + s01.pixelRgb[1] * w01 + s11.pixelRgb[1] * w11),
+    Math.round(s00.pixelRgb[2] * w00 + s10.pixelRgb[2] * w10 + s01.pixelRgb[2] * w01 + s11.pixelRgb[2] * w11),
+  ];
 
   let craterRimTint = 0;
   let craterBowlTint = 0;
@@ -319,7 +380,10 @@ function evaluateWorldColumn(
 
   return {
     hClamped: Math.max(0.02, Math.min(1.0, hNorm)),
-    decoded,
+    decoded: {
+      ...decoded,
+      pixelRgb: blendedRgb,
+    },
     craterRimTint,
     craterBowlTint,
     lavaWeight,
@@ -584,10 +648,15 @@ export function generateVoxelTerrainChunkGrid(
 
       if (surfaceModel.hasLiquid && Math.abs(hY - seaLevelY) <= 1 && !isIce) {
         col = mixRgb(col, alluvialRgb, 0.55);
-      } else if (hY >= 34) {
-        col = mixRgb(col, peakRgb, 0.65);
-      } else if (maxSlope >= 2) {
-        col = mixRgb(col, mountainRgb, 0.55);
+      } else {
+        if (hY > 30) {
+          const snowMix = Math.min(0.75, ((hY - 30) / 8) * 0.75);
+          col = mixRgb(col, peakRgb, snowMix);
+        }
+        if (maxSlope >= 2) {
+          const slopeMix = Math.min(0.65, (maxSlope - 1) * 0.25);
+          col = mixRgb(col, mountainRgb, slopeMix);
+        }
       }
       if (craterRimArr[cIdx] > 0.15) col = mixRgb(col, peakRgb, craterRimArr[cIdx] * 0.42);
       else if (craterBowlArr[cIdx] > 0.25) col = mixRgb(col, basaltRgb, craterBowlArr[cIdx] * 0.32);
