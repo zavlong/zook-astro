@@ -24,14 +24,17 @@ import {
   attachAtomToTarget,
   ElementSymbol,
 } from '../../core/celldesigner/customMolecule';
-import { getOrganelleUpgradeCost } from '../../core/celldesigner/organelles';
+import { getOrganelleUpgradeCost, ORGANELLE_CATALOG } from '../../core/celldesigner/organelles';
 import { BuilderToolMode } from './CustomMoleculePanel';
 import {
   createInitialWorld,
-  evolveOrganelleInWorld,
+  moveOrganelleInWorld,
+  placeOrganelleInWorld,
   PlayerInputState,
+  removeOrganelleAtIndex,
   stepSimulation,
   triggerMitosis,
+  upgradeOrganelleAtIndex,
 } from '../../core/celldesigner/simulation';
 import {
   BiochemistryConfig,
@@ -188,14 +191,44 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
     [handleChangeConfig]
   );
 
-  const handleEvolveOrganelle = useCallback(
-    (id: OrganelleId) => {
-      const existing = worldRef.current.player.organelles.find((o) => o.id === id);
-      const lvl = existing ? existing.level : 0;
-      const cost = getOrganelleUpgradeCost(id, lvl);
-      if (evolveOrganelleInWorld(worldRef.current, id, cost)) {
+  const handlePlaceOrganelle = useCallback(
+    (id: OrganelleId, angle: number, distRatio: number, bilateral: boolean) => {
+      const cost = ORGANELLE_CATALOG[id].baseEpCost;
+      if (placeOrganelleInWorld(worldRef.current, id, angle, distRatio, cost, bilateral)) {
         forceHudUpdate();
       }
+    },
+    [forceHudUpdate]
+  );
+
+  const handleMoveOrganelle = useCallback(
+    (index: number, angle: number, distRatio: number) => {
+      moveOrganelleInWorld(worldRef.current, index, angle, distRatio);
+      forceHudUpdate();
+    },
+    [forceHudUpdate]
+  );
+
+  const handleUpgradeOrganelleAt = useCallback(
+    (index: number) => {
+      const org = worldRef.current.player.organelles[index];
+      if (!org) return;
+      const def = ORGANELLE_CATALOG[org.id];
+      const cost = getOrganelleUpgradeCost(org.id, org.level);
+      if (upgradeOrganelleAtIndex(worldRef.current, index, cost, def.maxLevel)) {
+        forceHudUpdate();
+      }
+    },
+    [forceHudUpdate]
+  );
+
+  const handleRemoveOrganelleAt = useCallback(
+    (index: number) => {
+      const org = worldRef.current.player.organelles[index];
+      if (!org) return;
+      const refund = ORGANELLE_CATALOG[org.id].baseEpCost + (org.level - 1) * 2;
+      removeOrganelleAtIndex(worldRef.current, index, refund);
+      forceHudUpdate();
     },
     [forceHudUpdate]
   );
@@ -475,12 +508,16 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
           <div className="h-full z-10 flex-shrink-0">
             <OrganelleEvolutionPanel
               solvent={p.biochemistry.solvent}
+              pigmentHex={p.biochemistry.pigmentHex}
               evoPoints={p.evoPoints}
               biomass={p.biomass}
               nextMitosisBiomass={p.nextMitosisBiomass}
               generation={p.generation}
               organelles={p.organelles}
-              onEvolveOrganelle={handleEvolveOrganelle}
+              onPlaceOrganelle={handlePlaceOrganelle}
+              onMoveOrganelle={handleMoveOrganelle}
+              onUpgradeOrganelleAt={handleUpgradeOrganelleAt}
+              onRemoveOrganelleAt={handleRemoveOrganelleAt}
               onTriggerMitosis={handleTriggerMitosis}
             />
           </div>

@@ -353,6 +353,76 @@ export function evolveOrganelleInWorld(world: CellWorldState, id: OrganelleId, c
   return true;
 }
 
+export function placeOrganelleInWorld(
+  world: CellWorldState,
+  id: OrganelleId,
+  angle: number,
+  distRatio: number,
+  cost: number,
+  bilateral = false
+): boolean {
+  const p = world.player;
+  const totalCost = bilateral ? cost * 2 : cost;
+  if (p.evoPoints < totalCost) return false;
+
+  p.evoPoints -= totalCost;
+  p.organelles.push({
+    id,
+    level: 1,
+    angle,
+    distRatio: clamp(distRatio, 0.05, 0.88),
+  });
+  if (bilateral) {
+    p.organelles.push({
+      id,
+      level: 1,
+      angle: -angle,
+      distRatio: clamp(distRatio, 0.05, 0.88),
+    });
+  }
+  p.score += 50;
+  addCallout(world, p.x, p.y - p.radius - 10, `Placed ${id.replace('_', ' ')}!`, '#a855f7');
+  return true;
+}
+
+export function moveOrganelleInWorld(
+  world: CellWorldState,
+  index: number,
+  angle: number,
+  distRatio: number
+): void {
+  const org = world.player.organelles[index];
+  if (!org) return;
+  org.angle = angle;
+  org.distRatio = clamp(distRatio, 0.04, 0.88);
+}
+
+export function upgradeOrganelleAtIndex(
+  world: CellWorldState,
+  index: number,
+  cost: number,
+  maxLevel: number
+): boolean {
+  const p = world.player;
+  const org = p.organelles[index];
+  if (!org || org.level >= maxLevel || p.evoPoints < cost) return false;
+  p.evoPoints -= cost;
+  org.level += 1;
+  p.score += 40;
+  return true;
+}
+
+export function removeOrganelleAtIndex(
+  world: CellWorldState,
+  index: number,
+  refundEp: number
+): void {
+  const p = world.player;
+  if (index < 0 || index >= p.organelles.length) return;
+  p.organelles.splice(index, 1);
+  p.evoPoints += Math.max(1, refundEp);
+}
+
 export function stepSimulation(world: CellWorldState, dtRaw: number, input: PlayerInputState): void {
   if (world.paused) return;
   const dt = Math.min(dtRaw, 0.05);

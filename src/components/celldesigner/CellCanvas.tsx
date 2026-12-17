@@ -433,7 +433,6 @@ export const CellCanvas: React.FC<CellCanvasProps> = ({ worldRef, inputRef, onHu
       ctx.translate(-cam.x, -cam.y);
 
       // 7. Player Amoeba
-      const flagLvl = getOrganelleLevel(p.organelles, 'flagellum');
       const ciliaLvl = getOrganelleLevel(p.organelles, 'cilia_fringe');
       const armorLvl = getOrganelleLevel(p.organelles, 'pellicle_armor');
       const toxinLvl = getOrganelleLevel(p.organelles, 'toxin_vesicle');
@@ -451,24 +450,28 @@ export const CellCanvas: React.FC<CellCanvasProps> = ({ worldRef, inputRef, onHu
         ctx.setLineDash([]);
       }
 
-      // Flagellum tail
-      if (flagLvl > 0) {
-        ctx.strokeStyle = isAmmonia ? '#67e8f9' : '#06b6d4';
-        ctx.lineWidth = 2.5 + flagLvl * 0.7;
-        ctx.beginPath();
-        const bx = p.x - Math.cos(p.heading) * p.radius * 0.92;
-        const by = p.y - Math.sin(p.heading) * p.radius * 0.92;
-        ctx.moveTo(bx, by);
+      // Flagellum tails (rendered at each placed flagellum's angle relative to cell heading)
+      const flagella = p.organelles.filter((o) => o.id === 'flagellum');
+      if (flagella.length > 0) {
         const speed = Math.hypot(p.vx, p.vy);
-        for (let s = 1; s <= 7 + flagLvl * 2; s++) {
-          const dist = s * 5.5;
-          const sway = Math.sin(world.time * (10 + speed * 0.06) - s * 0.85) * (4 + flagLvl * 1.5);
-          ctx.lineTo(
-            bx - Math.cos(p.heading) * dist - Math.sin(p.heading) * sway,
-            by - Math.sin(p.heading) * dist + Math.cos(p.heading) * sway
-          );
+        ctx.strokeStyle = isAmmonia ? '#67e8f9' : '#06b6d4';
+        for (const fOrg of flagella) {
+          const outAngle = p.heading + fOrg.angle;
+          ctx.lineWidth = 2.4 + fOrg.level * 0.7;
+          ctx.beginPath();
+          const bx = p.x + Math.cos(outAngle) * p.radius * 0.92;
+          const by = p.y + Math.sin(outAngle) * p.radius * 0.92;
+          ctx.moveTo(bx, by);
+          for (let s = 1; s <= 7 + fOrg.level * 2; s++) {
+            const dist = s * 5.5;
+            const sway = Math.sin(world.time * (10 + speed * 0.06) - s * 0.85 + fOrg.angle) * (4 + fOrg.level * 1.5);
+            ctx.lineTo(
+              bx + Math.cos(outAngle) * dist - Math.sin(outAngle) * sway,
+              by + Math.sin(outAngle) * dist + Math.cos(outAngle) * sway
+            );
+          }
+          ctx.stroke();
         }
-        ctx.stroke();
       }
 
       // Ciliary fringe
@@ -520,9 +523,9 @@ export const CellCanvas: React.FC<CellCanvasProps> = ({ worldRef, inputRef, onHu
         }
       }
 
-      // Render internal organelles
+      // Render internal organelles (rotated with cell heading)
       for (const org of p.organelles) {
-        drawOrganelle(ctx, org, p.x, p.y, p.radius, world.time, isAmmonia);
+        drawOrganelle(ctx, { ...org, angle: org.angle + p.heading }, p.x, p.y, p.radius, world.time, isAmmonia);
       }
 
       // Chemosensor directional arcs toward nearest vent
