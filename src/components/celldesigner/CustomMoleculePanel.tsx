@@ -1,5 +1,5 @@
 import React from 'react';
-import { Atom, Link2, Plus, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
+import { Atom, Link2, Plus, RefreshCw, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
 import {
   computeCustomMoleculeStats,
   createStarterMolecule,
@@ -11,7 +11,7 @@ import {
 } from '../../core/celldesigner/customMolecule';
 import { SolventType } from '../../core/celldesigner/types';
 
-export type BuilderToolMode = 'add' | 'bond' | 'delete';
+export type BuilderToolMode = 'add' | 'replace' | 'bond' | 'delete';
 
 interface CustomMoleculePanelProps {
   solvent: SolventType;
@@ -58,39 +58,54 @@ export const CustomMoleculePanel: React.FC<CustomMoleculePanelProps> = React.mem
           <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block mb-1.5">
             3D Builder Tool (Click Atoms in 3D)
           </span>
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-4 gap-1">
             <button
               type="button"
               onClick={() => onSelectToolMode('add')}
-              className={`px-2 py-1.5 rounded-lg border font-mono text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer transition ${
+              className={`px-1.5 py-1.5 rounded-lg border font-mono text-[9px] font-bold flex items-center justify-center gap-1 cursor-pointer transition ${
                 toolMode === 'add'
                   ? 'bg-emerald-600 border-emerald-400 text-white'
                   : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
               }`}
+              title="Attach new atom to clicked atom"
             >
-              <Plus className="w-3 h-3" /> Add Atom
+              <Plus className="w-3 h-3" /> Add
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectToolMode('replace')}
+              className={`px-1.5 py-1.5 rounded-lg border font-mono text-[9px] font-bold flex items-center justify-center gap-1 cursor-pointer transition ${
+                toolMode === 'replace'
+                  ? 'bg-amber-600 border-amber-400 text-white'
+                  : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+              }`}
+              title="Replace clicked atom with selected element"
+            >
+              <RefreshCw className="w-3 h-3" /> Swap
             </button>
             <button
               type="button"
               onClick={() => onSelectToolMode('bond')}
-              className={`px-2 py-1.5 rounded-lg border font-mono text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer transition ${
+              className={`px-1.5 py-1.5 rounded-lg border font-mono text-[9px] font-bold flex items-center justify-center gap-1 cursor-pointer transition ${
                 toolMode === 'bond'
                   ? 'bg-cyan-600 border-cyan-400 text-white'
                   : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
               }`}
+              title="Connect two clicked atoms with a bond"
             >
-              <Link2 className="w-3 h-3" /> Connect
+              <Link2 className="w-3 h-3" /> Bond
             </button>
             <button
               type="button"
               onClick={() => onSelectToolMode('delete')}
-              className={`px-2 py-1.5 rounded-lg border font-mono text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer transition ${
+              className={`px-1.5 py-1.5 rounded-lg border font-mono text-[9px] font-bold flex items-center justify-center gap-1 cursor-pointer transition ${
                 toolMode === 'delete'
                   ? 'bg-rose-600 border-rose-400 text-white'
                   : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
               }`}
+              title="Delete clicked atom"
             >
-              <Trash2 className="w-3 h-3" /> Delete
+              <Trash2 className="w-3 h-3" /> Del
             </button>
           </div>
         </div>

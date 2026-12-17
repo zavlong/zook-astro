@@ -224,6 +224,15 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
         const nextMol = attachAtomToTarget(mol, atomId, selectedElement, bondOrder);
         handleChangeConfig({ ...cfg, customMolecule: nextMol });
         setSelectedAtomId(nextMol.atoms[nextMol.atoms.length - 1]?.id ?? null);
+      } else if (toolMode === 'replace') {
+        const nextMol = {
+          ...mol,
+          atoms: mol.atoms.map((a) =>
+            a.id === atomId ? { ...a, element: selectedElement } : a
+          ),
+        };
+        handleChangeConfig({ ...cfg, customMolecule: nextMol });
+        setSelectedAtomId(atomId);
       } else if (toolMode === 'delete') {
         if (mol.atoms.length <= 1) return;
         const nextMol = {
