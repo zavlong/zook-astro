@@ -1,3 +1,4 @@
+import type { CodonEntry } from './codonEngine';
 import type { CustomMolecule } from './customMolecule';
 import type { GeneticConfig } from './genetics';
 import type { ProteinConfig } from './proteins';
@@ -51,6 +52,8 @@ export interface BiochemistryConfig {
   geneSequenceIds: string[];
   proteinSequenceIds: string[];
   signalingLigandId: string | null;
+  geneBases: string[];
+  codonTable: CodonEntry[];
 }
 
 export interface OrganelleDefinition {

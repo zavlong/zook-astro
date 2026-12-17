@@ -1,5 +1,9 @@
 import { clamp } from '../math/mathUtils';
 import {
+  DEFAULT_CODON_TABLE,
+  DEFAULT_GENE_BASES,
+} from './codonEngine';
+import {
   computeCustomMoleculeStats,
   createStarterLibrary,
   createStarterMolecule,
@@ -54,6 +58,8 @@ export const BIOCHEMISTRY_PRESETS: BiochemistryPreset[] = [
       geneSequenceIds: ['starter-base', 'starter-base'],
       proteinSequenceIds: ['starter-aa', 'starter-aa'],
       signalingLigandId: 'starter-signal',
+      geneBases: [...DEFAULT_GENE_BASES],
+      codonTable: DEFAULT_CODON_TABLE.map((c) => ({ ...c })),
     },
   },
   {
@@ -76,6 +82,8 @@ export const BIOCHEMISTRY_PRESETS: BiochemistryPreset[] = [
       geneSequenceIds: ['starter-base'],
       proteinSequenceIds: ['starter-aa', 'starter-aa'],
       signalingLigandId: 'starter-signal',
+      geneBases: [...DEFAULT_GENE_BASES],
+      codonTable: DEFAULT_CODON_TABLE.map((c) => ({ ...c })),
     },
   },
   {
@@ -112,6 +120,8 @@ export const BIOCHEMISTRY_PRESETS: BiochemistryPreset[] = [
       geneSequenceIds: ['starter-base'],
       proteinSequenceIds: ['starter-aa'],
       signalingLigandId: 'starter-signal',
+      geneBases: [...DEFAULT_GENE_BASES],
+      codonTable: DEFAULT_CODON_TABLE.map((c) => ({ ...c })),
     },
   },
 ];

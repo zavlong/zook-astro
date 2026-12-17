@@ -1,6 +1,10 @@
 import React from 'react';
 import { Atom, Dna, Droplets, Thermometer, FlaskConical, Shield, Wrench, Zap } from 'lucide-react';
 import {
+  applyTranslationToProtein,
+  translateGeneToProtein,
+} from '../../core/celldesigner/codonEngine';
+import {
   createStarterMolecule,
   CustomMolecule,
   CustomMoleculeRole,
@@ -124,9 +128,19 @@ export const BiochemistryPanel: React.FC<BiochemistryPanelProps> = React.memo(
             library={config.moleculeLibrary}
             geneBackboneId={config.geneBackboneId}
             geneSequenceIds={config.geneSequenceIds}
+            geneBases={config.geneBases}
+            codonTable={config.codonTable}
             onChangeGenetics={(nextGen) => onChangeConfig({ ...config, genetics: nextGen })}
             onChangeGeneBackbone={(id) => onChangeConfig({ ...config, geneBackboneId: id })}
             onChangeGeneSequence={(ids) => onChangeConfig({ ...config, geneSequenceIds: ids })}
+            onChangeGeneBases={(bases) => onChangeConfig({ ...config, geneBases: bases })}
+            onChangeCodonTable={(table) => onChangeConfig({ ...config, codonTable: table })}
+            onExpressGene={() => {
+              const res = translateGeneToProtein(config.geneBases, config.codonTable, config.moleculeLibrary);
+              const folded = applyTranslationToProtein(config.protein, res);
+              onChangeConfig({ ...config, protein: folded });
+              onChangeTab('protein');
+            }}
           />
         ) : activeTab === 'protein' ? (
           <ProteinDesignerPanel

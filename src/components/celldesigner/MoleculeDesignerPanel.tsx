@@ -1,5 +1,6 @@
 import React from 'react';
 import { Atom, Sparkles } from 'lucide-react';
+import { CodonEntry } from '../../core/celldesigner/codonEngine';
 import { CustomMolecule } from '../../core/celldesigner/customMolecule';
 import {
   ALPHABET_INFO,
@@ -12,6 +13,7 @@ import {
   SUGAR_INFO,
 } from '../../core/celldesigner/genetics';
 import { SolventType } from '../../core/celldesigner/types';
+import { GeneticCodingPanel } from './GeneticCodingPanel';
 import { SequenceBuilderPanel } from './SequenceBuilderPanel';
 
 interface MoleculeDesignerPanelProps {
@@ -20,9 +22,14 @@ interface MoleculeDesignerPanelProps {
   library: CustomMolecule[];
   geneBackboneId: string | null;
   geneSequenceIds: string[];
+  geneBases: string[];
+  codonTable: CodonEntry[];
   onChangeGenetics: (next: GeneticConfig) => void;
   onChangeGeneBackbone: (id: string | null) => void;
   onChangeGeneSequence: (ids: string[]) => void;
+  onChangeGeneBases: (bases: string[]) => void;
+  onChangeCodonTable: (table: CodonEntry[]) => void;
+  onExpressGene: () => void;
 }
 
 const BACKBONES = Object.keys(BACKBONE_INFO) as GeneticBackbone[];
@@ -41,9 +48,14 @@ export const MoleculeDesignerPanel: React.FC<MoleculeDesignerPanelProps> = React
     library,
     geneBackboneId,
     geneSequenceIds,
+    geneBases,
+    codonTable,
     onChangeGenetics,
     onChangeGeneBackbone,
     onChangeGeneSequence,
+    onChangeGeneBases,
+    onChangeCodonTable,
+    onExpressGene,
   }) => {
     const tel = computeGeneticTelemetry(genetics, solvent);
     const bb = BACKBONE_INFO[genetics.backbone];
@@ -378,6 +390,16 @@ export const MoleculeDesignerPanel: React.FC<MoleculeDesignerPanelProps> = React
             />
           </div>
         </div>
+
+        {/* Genetic Coding Tool (Codon -> Protein Translator) */}
+        <GeneticCodingPanel
+          bases={geneBases}
+          codonTable={codonTable}
+          library={library}
+          onChangeBases={onChangeGeneBases}
+          onChangeCodonTable={onChangeCodonTable}
+          onExpressGene={onExpressGene}
+        />
 
         {/* Drag & Drop Custom Gene Builder */}
         <SequenceBuilderPanel
