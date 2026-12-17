@@ -33,7 +33,9 @@ export const SequenceBuilderPanel: React.FC<SequenceBuilderPanelProps> = React.m
     const primaryRole: CustomMoleculeRole = mode === 'gene' ? 'backbone' : 'signaling';
     const seqRole: CustomMoleculeRole = mode === 'gene' ? 'nucleobase' : 'amino_acid';
 
-    const primaryChoices = library.filter((m) => m.role === primaryRole);
+    const primaryChoices = library.filter(
+      (m) => m.role === primaryRole || (mode === 'gene' && m.role === 'sugar')
+    );
     const seqChoices = library.filter((m) => m.role === seqRole);
     const byId = new Map(library.map((m) => [m.id, m]));
 
@@ -46,7 +48,7 @@ export const SequenceBuilderPanel: React.FC<SequenceBuilderPanelProps> = React.m
       e.preventDefault();
       try {
         const data = JSON.parse(e.dataTransfer.getData('text/plain'));
-        if (data.role === primaryRole && typeof data.id === 'string') {
+        if ((data.role === primaryRole || (mode === 'gene' && data.role === 'sugar')) && typeof data.id === 'string') {
           onChangePrimarySlot(data.id);
         }
       } catch {}
@@ -104,7 +106,7 @@ export const SequenceBuilderPanel: React.FC<SequenceBuilderPanelProps> = React.m
                   draggable
                   onDragStart={(e) => handleDragStart(e, mol)}
                   onClick={() =>
-                    mol.role === primaryRole
+                    mol.role === primaryRole || (mode === 'gene' && mol.role === 'sugar')
                       ? onChangePrimarySlot(mol.id)
                       : handleAppendSeq(mol.id)
                   }

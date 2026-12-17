@@ -2,11 +2,13 @@ import React from 'react';
 import { Atom, Link2, Plus, RefreshCw, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
 import {
   computeCustomMoleculeStats,
+  createFromTemplate,
   createStarterMolecule,
   CustomMolecule,
   CustomMoleculeRole,
   ELEMENT_LIST,
   ElementSymbol,
+  PREEXISTING_TEMPLATES,
   relaxMolecule3D,
   ROLE_LABELS,
   saturateWithHydrogens,
@@ -30,7 +32,7 @@ interface CustomMoleculePanelProps {
   onSelectToolMode: (tool: BuilderToolMode) => void;
 }
 
-const ROLES: CustomMoleculeRole[] = ['backbone', 'nucleobase', 'amino_acid', 'signaling'];
+const ROLES: CustomMoleculeRole[] = ['backbone', 'sugar', 'nucleobase', 'amino_acid', 'signaling'];
 
 export const CustomMoleculePanel: React.FC<CustomMoleculePanelProps> = React.memo(
   ({
@@ -93,7 +95,7 @@ export const CustomMoleculePanel: React.FC<CustomMoleculePanelProps> = React.mem
           <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block mb-1">
             Design Category (Role)
           </span>
-          <div className="grid grid-cols-2 gap-1">
+          <div className="flex flex-wrap gap-1">
             {ROLES.map((r) => {
               const info = ROLE_LABELS[r];
               const active = molecule.role === r;
@@ -102,7 +104,7 @@ export const CustomMoleculePanel: React.FC<CustomMoleculePanelProps> = React.mem
                   key={r}
                   type="button"
                   onClick={() => onChangeMolecule({ ...molecule, role: r })}
-                  className={`px-2 py-1 rounded-lg border text-[10px] font-mono font-bold flex items-center gap-1.5 cursor-pointer transition ${
+                  className={`px-2 py-1 rounded-lg border text-[9px] font-mono font-bold flex items-center gap-1 cursor-pointer transition ${
                     active
                       ? 'bg-slate-800 text-white'
                       : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:text-white'
@@ -258,22 +260,23 @@ export const CustomMoleculePanel: React.FC<CustomMoleculePanelProps> = React.mem
           </button>
         </div>
 
-        {/* Starter Templates & Clear */}
+        {/* Preexisting Templates & Clear */}
         <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => onChangeMolecule(createStarterMolecule('ring', molecule.role, molecule.id))}
-            className="flex-1 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[10px] font-mono text-slate-300 cursor-pointer"
+          <select
+            value=""
+            onChange={(e) => {
+              if (!e.target.value) return;
+              onChangeMolecule(createFromTemplate(e.target.value, molecule.id));
+            }}
+            className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[10px] font-mono text-slate-200 focus:outline-none focus:border-cyan-400"
           >
-            Ring
-          </button>
-          <button
-            type="button"
-            onClick={() => onChangeMolecule(createStarterMolecule('cryo_amide', molecule.role, molecule.id))}
-            className="flex-1 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[10px] font-mono text-slate-300 cursor-pointer"
-          >
-            Cryo-Amide
-          </button>
+            <option value="">Load Preexisting Template...</option>
+            {PREEXISTING_TEMPLATES.map((tpl) => (
+              <option key={tpl.key} value={tpl.key}>
+                [{ROLE_LABELS[tpl.role].label}] {tpl.name}
+              </option>
+            ))}
+          </select>
           <button
             type="button"
             onClick={() => onChangeMolecule(createStarterMolecule('blank', molecule.role, molecule.id))}

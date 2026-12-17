@@ -3,13 +3,18 @@ import { SolventType } from './types';
 
 export type ElementSymbol = 'C' | 'N' | 'O' | 'H' | 'P' | 'S' | 'B' | 'Fe' | 'Cu';
 
-export type CustomMoleculeRole = 'backbone' | 'nucleobase' | 'amino_acid' | 'signaling';
+export type CustomMoleculeRole = 'backbone' | 'sugar' | 'nucleobase' | 'amino_acid' | 'signaling';
 
 export const ROLE_LABELS: Record<CustomMoleculeRole, { label: string; color: string; desc: string }> = {
   backbone: {
     label: 'Backbone',
     color: '#eab308',
     desc: 'Structural polymer linkers for your genetic strand',
+  },
+  sugar: {
+    label: 'Sugar',
+    color: '#f97316',
+    desc: 'Furanose, tetrose, or glycol linkers in the helix',
   },
   nucleobase: {
     label: 'Nucleobase',
@@ -83,16 +88,160 @@ export interface CustomMoleculeStats {
   enzymeBonusPct: number;
 }
 
+export interface MoleculeTemplateDef {
+  key: string;
+  name: string;
+  role: CustomMoleculeRole;
+}
+
+export const PREEXISTING_TEMPLATES: MoleculeTemplateDef[] = [
+  { key: 'adenine', name: 'Adenine (A)', role: 'nucleobase' },
+  { key: 'guanine', name: 'Guanine (G)', role: 'nucleobase' },
+  { key: 'cytosine', name: 'Cytosine (C)', role: 'nucleobase' },
+  { key: 'thymine', name: 'Thymine (T)', role: 'nucleobase' },
+  { key: 'deoxyribose', name: 'Deoxyribose (DNA)', role: 'sugar' },
+  { key: 'ribose', name: 'Ribose (RNA)', role: 'sugar' },
+  { key: 'glycol', name: 'Glycol (GNA)', role: 'sugar' },
+  { key: 'phosphate', name: 'Phosphate (PO₄)', role: 'backbone' },
+  { key: 'pna', name: 'Peptide Amide (PNA)', role: 'backbone' },
+  { key: 'glycine', name: 'Glycine (Gly)', role: 'amino_acid' },
+  { key: 'alanine', name: 'Alanine (Ala)', role: 'amino_acid' },
+  { key: 'cysteine', name: 'Cysteine (Cys)', role: 'amino_acid' },
+  { key: 'phenylalanine', name: 'Phenylalanine (Phe)', role: 'amino_acid' },
+  { key: 'signal', name: 'Cryo-Messenger', role: 'signaling' },
+];
+
+export function createFromTemplate(
+  key: string,
+  id = `mol-${key}-${Math.floor(Math.random() * 10000)}`
+): CustomMolecule {
+  if (key === 'phosphate') {
+    return relaxMolecule3D({
+      id,
+      role: 'backbone',
+      name: 'Phosphate (PO₄)',
+      nextId: 6,
+      atoms: [
+        { id: 1, element: 'P', x: 0, y: 0, z: 0 },
+        { id: 2, element: 'O', x: 1.0, y: 0.5, z: 0.5 },
+        { id: 3, element: 'O', x: -1.0, y: 0.5, z: -0.5 },
+        { id: 4, element: 'O', x: 0.5, y: -1.0, z: -0.5 },
+        { id: 5, element: 'O', x: -0.5, y: -0.5, z: 1.0 },
+      ],
+      bonds: [
+        { id: 1, a: 1, b: 2, order: 2 },
+        { id: 2, a: 1, b: 3, order: 1 },
+        { id: 3, a: 1, b: 4, order: 1 },
+        { id: 4, a: 1, b: 5, order: 1 },
+      ],
+    }, 24);
+  }
+  if (key === 'pna') {
+    return createStarterMolecule('cryo_amide', 'backbone', id, 'Peptide Amide (PNA)');
+  }
+  if (key === 'deoxyribose' || key === 'ribose') {
+    const isRibose = key === 'ribose';
+    const mol: CustomMolecule = {
+      id,
+      role: 'sugar',
+      name: isRibose ? 'Ribose (RNA)' : 'Deoxyribose (DNA)',
+      nextId: 8,
+      atoms: [
+        { id: 1, element: 'O', x: 0, y: 0.95, z: 0.15 },
+        { id: 2, element: 'C', x: 0.95, y: 0.25, z: -0.1 },
+        { id: 3, element: 'C', x: 0.6, y: -0.9, z: 0.15 },
+        { id: 4, element: 'C', x: -0.6, y: -0.9, z: -0.15 },
+        { id: 5, element: 'C', x: -0.95, y: 0.25, z: 0.1 },
+      ],
+      bonds: [
+        { id: 1, a: 1, b: 2, order: 1 },
+        { id: 2, a: 2, b: 3, order: 1 },
+        { id: 3, a: 3, b: 4, order: 1 },
+        { id: 4, a: 4, b: 5, order: 1 },
+        { id: 5, a: 5, b: 1, order: 1 },
+      ],
+    };
+    return isRibose ? attachAtomToTarget(mol, 3, 'O', 1) : relaxMolecule3D(mol, 20);
+  }
+  if (key === 'glycol') {
+    return relaxMolecule3D({
+      id,
+      role: 'sugar',
+      name: 'Glycol (GNA)',
+      nextId: 6,
+      atoms: [
+        { id: 1, element: 'O', x: -1.4, y: 0.2, z: 0.1 },
+        { id: 2, element: 'C', x: -0.5, y: -0.4, z: -0.2 },
+        { id: 3, element: 'C', x: 0.5, y: 0.4, z: 0.2 },
+        { id: 4, element: 'O', x: 1.4, y: -0.2, z: -0.1 },
+      ],
+      bonds: [
+        { id: 1, a: 1, b: 2, order: 1 },
+        { id: 2, a: 2, b: 3, order: 1 },
+        { id: 3, a: 3, b: 4, order: 1 },
+      ],
+    }, 20);
+  }
+  if (key === 'glycine' || key === 'alanine' || key === 'cysteine' || key === 'phenylalanine') {
+    let mol: CustomMolecule = {
+      id,
+      role: 'amino_acid',
+      name:
+        key === 'glycine'
+          ? 'Glycine (Gly)'
+          : key === 'alanine'
+          ? 'Alanine (Ala)'
+          : key === 'cysteine'
+          ? 'Cysteine (Cys)'
+          : 'Phenylalanine (Phe)',
+      nextId: 7,
+      atoms: [
+        { id: 1, element: 'N', x: -1.1, y: 0.4, z: 0.2 },
+        { id: 2, element: 'C', x: 0, y: 0, z: 0 },
+        { id: 3, element: 'C', x: 1.1, y: 0.4, z: -0.15 },
+        { id: 4, element: 'O', x: 1.3, y: 1.45, z: -0.35 },
+        { id: 5, element: 'O', x: 1.9, y: -0.4, z: 0.05 },
+      ],
+      bonds: [
+        { id: 1, a: 1, b: 2, order: 1 },
+        { id: 2, a: 2, b: 3, order: 1 },
+        { id: 3, a: 3, b: 4, order: 2 },
+        { id: 4, a: 3, b: 5, order: 1 },
+      ],
+    };
+    if (key === 'alanine') mol = attachAtomToTarget(mol, 2, 'C', 1);
+    if (key === 'cysteine') {
+      mol = attachAtomToTarget(mol, 2, 'C', 1);
+      const cBetaId = mol.atoms[mol.atoms.length - 1].id;
+      mol = attachAtomToTarget(mol, cBetaId, 'S', 1);
+    }
+    if (key === 'phenylalanine') {
+      mol = attachAtomToTarget(mol, 2, 'C', 1);
+      const cBetaId = mol.atoms[mol.atoms.length - 1].id;
+      mol = attachAtomToTarget(mol, cBetaId, 'C', 1);
+    }
+    return saturateWithHydrogens(mol);
+  }
+  if (key === 'adenine' || key === 'guanine') {
+    return createStarterMolecule('ring', 'nucleobase', id, key === 'adenine' ? 'Adenine (A)' : 'Guanine (G)');
+  }
+  if (key === 'cytosine' || key === 'thymine') {
+    return createStarterMolecule('ring', 'nucleobase', id, key === 'cytosine' ? 'Cytosine (C)' : 'Thymine (T)');
+  }
+  return createStarterMolecule('ring', 'signaling', id, 'Cryo-Messenger');
+}
+
 export function createStarterMolecule(
   kind: 'blank' | 'ring' | 'cryo_amide' = 'ring',
   role: CustomMoleculeRole = 'nucleobase',
-  id = `mol-${Date.now()}-${Math.floor(Math.random() * 1000)}`
+  id = `mol-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+  customName?: string
 ): CustomMolecule {
   if (kind === 'blank') {
     return {
       id,
       role,
-      name: `Custom ${ROLE_LABELS[role].label}`,
+      name: customName ?? `Custom ${ROLE_LABELS[role].label}`,
       nextId: 2,
       atoms: [{ id: 1, element: 'C', x: 0, y: 0, z: 0 }],
       bonds: [],
@@ -103,7 +252,7 @@ export function createStarterMolecule(
     return {
       id,
       role,
-      name: role === 'amino_acid' ? 'Cryo-Glycine Analog' : role === 'signaling' ? 'Cryo-Messenger' : 'Cryo-Amide Linker',
+      name: customName ?? (role === 'amino_acid' ? 'Cryo-Glycine Analog' : role === 'signaling' ? 'Cryo-Messenger' : 'Cryo-Amide Linker'),
       nextId: 9,
       atoms: [
         { id: 1, element: 'C', x: -0.9, y: 0, z: 0 },
@@ -138,7 +287,7 @@ export function createStarterMolecule(
   return {
     id,
     role,
-    name: role === 'signaling' ? 'Aromatic Signal' : 'Custom Heterocycle',
+    name: customName ?? (role === 'signaling' ? 'Aromatic Signal' : 'Custom Heterocycle'),
     nextId: 10,
     atoms,
     bonds: [
@@ -156,10 +305,19 @@ export function createStarterMolecule(
 
 export function createStarterLibrary(): CustomMolecule[] {
   return [
-    createStarterMolecule('cryo_amide', 'backbone', 'starter-backbone'),
-    createStarterMolecule('ring', 'nucleobase', 'starter-base'),
-    createStarterMolecule('cryo_amide', 'amino_acid', 'starter-aa'),
-    createStarterMolecule('ring', 'signaling', 'starter-signal'),
+    createFromTemplate('phosphate', 'starter-backbone'),
+    createFromTemplate('pna', 'starter-pna'),
+    createFromTemplate('deoxyribose', 'starter-sugar'),
+    createFromTemplate('ribose', 'starter-ribose'),
+    createFromTemplate('adenine', 'starter-base'),
+    createFromTemplate('guanine', 'starter-guanine'),
+    createFromTemplate('cytosine', 'starter-cytosine'),
+    createFromTemplate('thymine', 'starter-thymine'),
+    createFromTemplate('glycine', 'starter-aa'),
+    createFromTemplate('alanine', 'starter-ala'),
+    createFromTemplate('cysteine', 'starter-cys'),
+    createFromTemplate('phenylalanine', 'starter-phe'),
+    createFromTemplate('signal', 'starter-signal'),
   ];
 }
 
