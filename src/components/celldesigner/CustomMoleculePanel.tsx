@@ -1,0 +1,214 @@
+import React from 'react';
+import { Atom, Link2, Plus, RotateCcw, Sparkles, Trash2 } from 'lucide-react';
+import {
+  computeCustomMoleculeStats,
+  createStarterMolecule,
+  CustomMolecule,
+  ELEMENT_LIST,
+  ElementSymbol,
+  saturateWithHydrogens,
+} from '../../core/celldesigner/customMolecule';
+import { SolventType } from '../../core/celldesigner/types';
+
+export type BuilderToolMode = 'add' | 'bond' | 'delete';
+
+interface CustomMoleculePanelProps {
+  solvent: SolventType;
+  molecule: CustomMolecule;
+  selectedElement: ElementSymbol;
+  bondOrder: 1 | 2 | 3;
+  toolMode: BuilderToolMode;
+  onChangeMolecule: (next: CustomMolecule) => void;
+  onSelectElement: (el: ElementSymbol) => void;
+  onSelectBondOrder: (order: 1 | 2 | 3) => void;
+  onSelectToolMode: (tool: BuilderToolMode) => void;
+}
+
+export const CustomMoleculePanel: React.FC<CustomMoleculePanelProps> = React.memo(
+  ({
+    solvent,
+    molecule,
+    selectedElement,
+    bondOrder,
+    toolMode,
+    onChangeMolecule,
+    onSelectElement,
+    onSelectBondOrder,
+    onSelectToolMode,
+  }) => {
+    const stats = computeCustomMoleculeStats(molecule, solvent);
+
+    return (
+      <div className="flex flex-col gap-3 text-slate-200 select-none">
+        <div>
+          <label className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block mb-1">
+            Custom Molecule Name
+          </label>
+          <input
+            type="text"
+            value={molecule.name}
+            onChange={(e) => onChangeMolecule({ ...molecule, name: e.target.value })}
+            className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-cyan-400"
+          />
+        </div>
+
+        {/* Tool Mode */}
+        <div>
+          <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block mb-1.5">
+            3D Builder Tool (Click Atoms in 3D)
+          </span>
+          <div className="grid grid-cols-3 gap-1.5">
+            <button
+              type="button"
+              onClick={() => onSelectToolMode('add')}
+              className={`px-2 py-1.5 rounded-lg border font-mono text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer transition ${
+                toolMode === 'add'
+                  ? 'bg-emerald-600 border-emerald-400 text-white'
+                  : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+              }`}
+            >
+              <Plus className="w-3 h-3" /> Add Atom
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectToolMode('bond')}
+              className={`px-2 py-1.5 rounded-lg border font-mono text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer transition ${
+                toolMode === 'bond'
+                  ? 'bg-cyan-600 border-cyan-400 text-white'
+                  : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+              }`}
+            >
+              <Link2 className="w-3 h-3" /> Connect
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectToolMode('delete')}
+              className={`px-2 py-1.5 rounded-lg border font-mono text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer transition ${
+                toolMode === 'delete'
+                  ? 'bg-rose-600 border-rose-400 text-white'
+                  : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+              }`}
+            >
+              <Trash2 className="w-3 h-3" /> Delete
+            </button>
+          </div>
+        </div>
+
+        {/* Element Palette */}
+        <div>
+          <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 block mb-1.5">
+            Element Palette (CPK)
+          </span>
+          <div className="grid grid-cols-5 gap-1.5">
+            {ELEMENT_LIST.map((el) => {
+              const active = selectedElement === el.symbol;
+              return (
+                <button
+                  key={el.symbol}
+                  type="button"
+                  onClick={() => {
+                    onSelectElement(el.symbol);
+                    if (toolMode === 'delete') onSelectToolMode('add');
+                  }}
+                  className={`py-1.5 rounded-lg border font-mono text-xs font-bold flex flex-col items-center gap-0.5 cursor-pointer transition ${
+                    active
+                      ? 'bg-slate-800 border-cyan-400 text-white shadow-sm shadow-cyan-500/20'
+                      : 'bg-slate-900/70 border-slate-800 text-slate-400 hover:text-white'
+                  }`}
+                  title={`${el.name} (Valence ${el.valence})`}
+                >
+                  <span
+                    className="w-3 h-3 rounded-full border border-white/20"
+                    style={{ backgroundColor: el.color }}
+                  />
+                  <span>{el.symbol}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Bond Order & Auto-H */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1">
+            {([1, 2, 3] as const).map((ord) => (
+              <button
+                key={ord}
+                type="button"
+                onClick={() => onSelectBondOrder(ord)}
+                className={`px-2.5 py-1 rounded-lg border font-mono text-[10px] font-bold cursor-pointer transition ${
+                  bondOrder === ord
+                    ? 'bg-purple-600 border-purple-400 text-white'
+                    : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+                }`}
+              >
+                {ord === 1 ? 'Single' : ord === 2 ? 'Double' : 'Triple'}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onChangeMolecule(saturateWithHydrogens(molecule))}
+            className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 font-mono text-[10px] font-bold cursor-pointer transition"
+            title="Saturate open valences with Hydrogen atoms"
+          >
+            + Auto H
+          </button>
+        </div>
+
+        {/* Starter Templates & Clear */}
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => onChangeMolecule(createStarterMolecule('ring'))}
+            className="flex-1 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[10px] font-mono text-slate-300 cursor-pointer"
+          >
+            Ring
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeMolecule(createStarterMolecule('cryo_amide'))}
+            className="flex-1 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[10px] font-mono text-slate-300 cursor-pointer"
+          >
+            Cryo-Amide
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeMolecule(createStarterMolecule('blank'))}
+            className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[10px] font-mono text-rose-300 flex items-center gap-1 cursor-pointer"
+          >
+            <RotateCcw className="w-3 h-3" /> Clear
+          </button>
+        </div>
+
+        {/* Telemetry */}
+        <div className="bg-slate-900/70 p-3 rounded-xl border border-slate-800 space-y-2">
+          <div className="text-[10px] font-mono uppercase tracking-wider text-emerald-300 font-bold flex items-center gap-1">
+            <Sparkles className="w-3 h-3" /> Custom Molecule Telemetry
+          </div>
+          <div className="flex items-center justify-between text-xs font-mono bg-slate-950/70 px-2.5 py-1.5 rounded border border-slate-800">
+            <span className="text-slate-400 flex items-center gap-1">
+              <Atom className="w-3.5 h-3.5 text-cyan-400" /> Formula
+            </span>
+            <span className="text-white font-bold">{stats.formula}</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-[10px] font-mono text-slate-300">
+            <div className="bg-slate-950/60 px-2 py-1 rounded border border-slate-800/80">
+              Mass: <span className="text-amber-300 font-bold">{stats.molecularWeight} Da</span>
+            </div>
+            <div className="bg-slate-950/60 px-2 py-1 rounded border border-slate-800/80">
+              Valence: <span className="text-emerald-300 font-bold">{stats.stabilityPct}%</span>
+            </div>
+            <div className="bg-slate-950/60 px-2 py-1 rounded border border-slate-800/80">
+              Solvent Fit: <span className="text-cyan-300 font-bold">{stats.solventMatchPct}%</span>
+            </div>
+            <div className="bg-slate-950/60 px-2 py-1 rounded border border-slate-800/80">
+              Enzyme: <span className="text-purple-300 font-bold">+{stats.enzymeBonusPct}%</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+);

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { CustomMolecule, ELEMENT_CATALOG } from '../../core/celldesigner/customMolecule';
 import { GeneticConfig } from '../../core/celldesigner/genetics';
 import { COFACTOR_INFO, ProteinConfig } from '../../core/celldesigner/proteins';
 
@@ -400,3 +401,70 @@ export function buildProteinRibbonGroup(protein: ProteinConfig): THREE.Group {
   group.add(cofGroup);
   return group;
 }
+
+/**
+ * Builds a 3D ball-and-stick group for a user-designed CustomMolecule,
+ * tagging each atom mesh with `userData.atomId` for raycast editing.
+ */
+export function buildCustomMoleculeGroup(
+  mol: CustomMolecule,
+  selectedAtomId: number | null
+): THREE.Group {
+  const group = new THREE.Group();
+  const matBond = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.42 });
+  const matSelect = new THREE.MeshStandardMaterial({
+    color: 0x22d3ee,
+    emissive: 0x0891b2,
+    emissiveIntensity: 0.5,
+    transparent: true,
+    opacity: 0.45,
+  });
+
+  const atomMap = new Map<number, THREE.Vector3>();
+  for (const atom of mol.atoms) {
+    const info = ELEMENT_CATALOG[atom.element];
+    const pos = new THREE.Vector3(atom.x, atom.y, atom.z);
+    atomMap.set(atom.id, pos);
+
+    const geom = new THREE.SphereGeometry(info.radius * 1.15, 16, 16);
+    const mat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(info.color),
+      roughness: 0.3,
+      metalness: atom.element === 'Fe' || atom.element === 'Cu' ? 0.45 : 0.1,
+    });
+    const mesh = new THREE.Mesh(geom, mat);
+    mesh.position.copy(pos);
+    mesh.userData.atomId = atom.id;
+    group.add(mesh);
+
+    if (selectedAtomId === atom.id) {
+      const halo = new THREE.Mesh(new THREE.SphereGeometry(info.radius * 1.55, 16, 16), matSelect);
+      halo.position.copy(pos);
+      group.add(halo);
+    }
+  }
+
+  for (const bond of mol.bonds) {
+    const p1 = atomMap.get(bond.a);
+    const p2 = atomMap.get(bond.b);
+    if (!p1 || !p2) continue;
+
+    const dir = new THREE.Vector3().subVectors(p2, p1).normalize();
+    const ref = Math.abs(dir.y) < 0.9 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
+    const perp = new THREE.Vector3().crossVectors(dir, ref).normalize();
+
+    if (bond.order === 1) {
+      addBond(group, p1, p2, 0.055, matBond);
+    } else if (bond.order === 2) {
+      addBond(group, p1.clone().addScaledVector(perp, 0.065), p2.clone().addScaledVector(perp, 0.065), 0.042, matBond);
+      addBond(group, p1.clone().addScaledVector(perp, -0.065), p2.clone().addScaledVector(perp, -0.065), 0.042, matBond);
+    } else {
+      addBond(group, p1, p2, 0.038, matBond);
+      addBond(group, p1.clone().addScaledVector(perp, 0.09), p2.clone().addScaledVector(perp, 0.09), 0.038, matBond);
+      addBond(group, p1.clone().addScaledVector(perp, -0.09), p2.clone().addScaledVector(perp, -0.09), 0.038, matBond);
+    }
+  }
+
+  return group;
+}
+

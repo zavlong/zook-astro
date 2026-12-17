@@ -1,5 +1,9 @@
 import { clamp } from '../math/mathUtils';
 import {
+  computeCustomMoleculeStats,
+  createStarterMolecule,
+} from './customMolecule';
+import {
   AMMONIA_GENETIC_CONFIG,
   computeGeneticTelemetry,
   DEFAULT_GENETIC_CONFIG,
@@ -43,6 +47,7 @@ export const BIOCHEMISTRY_PRESETS: BiochemistryPreset[] = [
       pigmentHex: '#38bdf8',
       genetics: { ...DEFAULT_GENETIC_CONFIG },
       protein: { ...DEFAULT_PROTEIN_CONFIG },
+      customMolecule: createStarterMolecule('ring'),
     },
   },
   {
@@ -59,6 +64,7 @@ export const BIOCHEMISTRY_PRESETS: BiochemistryPreset[] = [
       pigmentHex: '#c084fc',
       genetics: { ...AMMONIA_GENETIC_CONFIG },
       protein: { ...AMMONIA_PROTEIN_CONFIG },
+      customMolecule: createStarterMolecule('cryo_amide'),
     },
   },
   {
@@ -89,6 +95,7 @@ export const BIOCHEMISTRY_PRESETS: BiochemistryPreset[] = [
         disulfideBridges: 5,
         hydrophobicCore: 0.8,
       },
+      customMolecule: createStarterMolecule('ring'),
     },
   },
 ];
@@ -275,8 +282,9 @@ export function computeBiochemistryTelemetry(
     100
   );
 
-  // 3. Enzyme Catalytic Efficiency (incorporates genetic polymer & folded protein catalytic rate)
+  // 3. Enzyme Catalytic Efficiency (incorporates genetic polymer, folded protein & custom molecule)
   const genTel = computeGeneticTelemetry(config.genetics, config.solvent);
+  const customStats = computeCustomMoleculeStats(config.customMolecule, config.solvent);
   const fluidityFactor = 0.45 + 0.55 * (membraneFluidity / 100);
   const solventMatchBonus =
     (config.solvent === 'ammonia' && config.membrane === 'cryo_lipopeptide') ||
@@ -290,7 +298,7 @@ export function computeBiochemistryTelemetry(
         fluidityFactor *
         solventMatchBonus *
         (1 + nucleusLvl * 0.1) *
-        (1 + (genTel.enzymeBonusPct + protTel.catalyticRate) / 100)
+        (1 + (genTel.enzymeBonusPct + protTel.catalyticRate + customStats.enzymeBonusPct) / 100)
     )
   );
 

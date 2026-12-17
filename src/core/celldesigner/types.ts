@@ -1,3 +1,4 @@
+import type { CustomMolecule } from './customMolecule';
 import type { GeneticConfig } from './genetics';
 import type { ProteinConfig } from './proteins';
 
@@ -44,6 +45,7 @@ export interface BiochemistryConfig {
   pigmentHex: string;
   genetics: GeneticConfig;
   protein: ProteinConfig;
+  customMolecule: CustomMolecule;
 }
 
 export interface OrganelleDefinition {

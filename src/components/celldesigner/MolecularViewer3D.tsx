@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
+import { CustomMolecule } from '../../core/celldesigner/customMolecule';
 import {
   ALPHABET_INFO,
   BACKBONE_INFO,
@@ -8,23 +9,47 @@ import {
 } from '../../core/celldesigner/genetics';
 import { COFACTOR_INFO, ProteinConfig } from '../../core/celldesigner/proteins';
 import { clamp } from '../../core/math/mathUtils';
-import { buildDnaHelixGroup, buildProteinRibbonGroup } from './molecularBuilders3D';
+import {
+  buildCustomMoleculeGroup,
+  buildDnaHelixGroup,
+  buildProteinRibbonGroup,
+} from './molecularBuilders3D';
 
 interface MolecularViewer3DProps {
-  mode: 'dna' | 'protein';
+  mode: 'dna' | 'protein' | 'custom';
   genetics: GeneticConfig;
   protein: ProteinConfig;
+  customMolecule: CustomMolecule;
+  selectedAtomId: number | null;
+  onClickAtom?: (atomId: number) => void;
 }
 
 export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
   mode,
   genetics,
   protein,
+  customMolecule,
+  selectedAtomId,
+  onClickAtom,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const modelGroupRef = useRef<THREE.Group | null>(null);
-  const rotRef = useRef({ x: 0.15, y: 0, zoom: 1, dragging: false, lastX: 0, lastY: 0 });
+  const onClickAtomRef = useRef(onClickAtom);
+  onClickAtomRef.current = onClickAtom;
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+  const rotRef = useRef({
+    x: 0.15,
+    y: 0,
+    zoom: 1,
+    dragging: false,
+    downX: 0,
+    downY: 0,
+    lastX: 0,
+    lastY: 0,
+  });
 
   // 1. Initialize persistent WebGLRenderer, Scene, Camera, Lights & Orbit Controls once
   useEffect(() => {
@@ -39,6 +64,7 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
 
     const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 100);
     camera.position.set(0, 0, 11.2);
+    cameraRef.current = camera;
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setSize(width, height);
@@ -55,7 +81,7 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
     let rafId = 0;
     const animate = () => {
       const r = rotRef.current;
-      if (!r.dragging) {
+      if (!r.dragging && modeRef.current !== 'custom') {
         r.y += 0.0055;
       }
       if (modelGroupRef.current) {
@@ -78,8 +104,11 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
     window.addEventListener('resize', onResize);
 
     const dom = renderer.domElement;
+    const raycaster = new THREE.Raycaster();
     const onDown = (e: PointerEvent) => {
       rotRef.current.dragging = true;
+      rotRef.current.downX = e.clientX;
+      rotRef.current.downY = e.clientY;
       rotRef.current.lastX = e.clientX;
       rotRef.current.lastY = e.clientY;
     };
@@ -92,8 +121,27 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
       rotRef.current.y += dx * 0.01;
       rotRef.current.x = clamp(rotRef.current.x + dy * 0.01, -1.4, 1.4);
     };
-    const onUp = () => {
+    const onUp = (e: PointerEvent) => {
+      const wasDragging = rotRef.current.dragging;
       rotRef.current.dragging = false;
+      if (!wasDragging) return;
+      const moved = Math.hypot(e.clientX - rotRef.current.downX, e.clientY - rotRef.current.downY);
+      if (moved < 6 && modeRef.current === 'custom' && modelGroupRef.current && cameraRef.current) {
+        const rect = dom.getBoundingClientRect();
+        const ndc = new THREE.Vector2(
+          ((e.clientX - rect.left) / rect.width) * 2 - 1,
+          -((e.clientY - rect.top) / rect.height) * 2 + 1
+        );
+        raycaster.setFromCamera(ndc, cameraRef.current);
+        const hits = raycaster.intersectObjects(modelGroupRef.current.children, false);
+        for (const hit of hits) {
+          const atomId = hit.object.userData?.atomId;
+          if (typeof atomId === 'number' && onClickAtomRef.current) {
+            onClickAtomRef.current(atomId);
+            break;
+          }
+        }
+      }
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
@@ -136,12 +184,16 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
     }
 
     const nextGroup =
-      mode === 'dna' ? buildDnaHelixGroup(genetics) : buildProteinRibbonGroup(protein);
+      mode === 'dna'
+        ? buildDnaHelixGroup(genetics)
+        : mode === 'protein'
+        ? buildProteinRibbonGroup(protein)
+        : buildCustomMoleculeGroup(customMolecule, selectedAtomId);
     nextGroup.rotation.x = rotRef.current.x;
     nextGroup.rotation.y = rotRef.current.y;
     modelGroupRef.current = nextGroup;
     scene.add(nextGroup);
-  }, [mode, genetics, protein]);
+  }, [mode, genetics, protein, customMolecule, selectedAtomId]);
 
   const bbInfo = BACKBONE_INFO[genetics.backbone];
   const sgInfo = SUGAR_INFO[genetics.sugar];
@@ -181,14 +233,22 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
         ) : (
           <>
             <div className="text-white font-bold uppercase tracking-wider text-[10px] mb-1">
-              {protein.name}
+              {mode === 'protein' ? protein.name : customMolecule.name}
             </div>
-            <div className="text-cyan-300 text-[10px]">
-              Cofactor: {COFACTOR_INFO[protein.cofactor].label}
-            </div>
-            <div className="text-slate-400 text-[10px]">
-              Disulfide Bridges: {protein.disulfideBridges} &bull; α-Helix: {Math.round(protein.helixRatio * 100)}%
-            </div>
+            {mode === 'protein' ? (
+              <>
+                <div className="text-cyan-300 text-[10px]">
+                  Cofactor: {COFACTOR_INFO[protein.cofactor].label}
+                </div>
+                <div className="text-slate-400 text-[10px]">
+                  Disulfide Bridges: {protein.disulfideBridges} &bull; α-Helix: {Math.round(protein.helixRatio * 100)}%
+                </div>
+              </>
+            ) : (
+              <div className="text-emerald-300 text-[10px]">
+                Click any atom to apply tool &bull; Atoms: {customMolecule.atoms.length} &bull; Bonds: {customMolecule.bonds.length}
+              </div>
+            )}
           </>
         )}
       </div>

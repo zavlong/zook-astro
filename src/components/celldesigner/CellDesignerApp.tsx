@@ -20,7 +20,12 @@ import {
   AMMONIA_PROTEIN_CONFIG,
   DEFAULT_PROTEIN_CONFIG,
 } from '../../core/celldesigner/proteins';
+import {
+  attachAtomToTarget,
+  ElementSymbol,
+} from '../../core/celldesigner/customMolecule';
 import { getOrganelleUpgradeCost } from '../../core/celldesigner/organelles';
+import { BuilderToolMode } from './CustomMoleculePanel';
 import {
   createInitialWorld,
   evolveOrganelleInWorld,
@@ -61,6 +66,10 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
   const [showEvo, setShowEvo] = useState(true);
   const [leftTab, setLeftTab] = useState<LeftLabTab>('biochem');
   const [centerView, setCenterView] = useState<'ocean' | '3d-mol'>('ocean');
+  const [selectedElement, setSelectedElement] = useState<ElementSymbol>('C');
+  const [bondOrder, setBondOrder] = useState<1 | 2 | 3>(1);
+  const [toolMode, setToolMode] = useState<BuilderToolMode>('add');
+  const [selectedAtomId, setSelectedAtomId] = useState<number | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
 
   const forceHudUpdate = useCallback(() => {
@@ -207,6 +216,48 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
     forceHudUpdate();
   };
 
+  const handleClickAtom = useCallback(
+    (atomId: number) => {
+      const cfg = worldRef.current.player.biochemistry;
+      const mol = cfg.customMolecule;
+      if (toolMode === 'add') {
+        const nextMol = attachAtomToTarget(mol, atomId, selectedElement, bondOrder);
+        handleChangeConfig({ ...cfg, customMolecule: nextMol });
+        setSelectedAtomId(nextMol.atoms[nextMol.atoms.length - 1]?.id ?? null);
+      } else if (toolMode === 'delete') {
+        if (mol.atoms.length <= 1) return;
+        const nextMol = {
+          ...mol,
+          atoms: mol.atoms.filter((a) => a.id !== atomId),
+          bonds: mol.bonds.filter((b) => b.a !== atomId && b.b !== atomId),
+        };
+        handleChangeConfig({ ...cfg, customMolecule: nextMol });
+        if (selectedAtomId === atomId) setSelectedAtomId(null);
+      } else if (toolMode === 'bond') {
+        if (selectedAtomId === null || selectedAtomId === atomId) {
+          setSelectedAtomId(atomId);
+          return;
+        }
+        const existing = mol.bonds.find(
+          (b) => (b.a === selectedAtomId && b.b === atomId) || (b.a === atomId && b.b === selectedAtomId)
+        );
+        let nextBonds = mol.bonds;
+        if (existing) {
+          const nextOrd = ((existing.order % 3) + 1) as 1 | 2 | 3;
+          nextBonds = mol.bonds.map((b) => (b.id === existing.id ? { ...b, order: nextOrd } : b));
+        } else {
+          nextBonds = [...mol.bonds, { id: mol.nextId, a: selectedAtomId, b: atomId, order: bondOrder }];
+        }
+        handleChangeConfig({
+          ...cfg,
+          customMolecule: { ...mol, nextId: mol.nextId + 1, bonds: nextBonds },
+        });
+        setSelectedAtomId(null);
+      }
+    },
+    [toolMode, selectedElement, bondOrder, selectedAtomId, handleChangeConfig]
+  );
+
   const hpPct = Math.round((p.hp / Math.max(1, p.maxHp)) * 100);
   const atpPct = Math.round((p.atp / Math.max(1, p.maxAtp)) * 100);
   const lightPct = Math.round(p.localLight * 100);
@@ -342,6 +393,15 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
               localTempK={p.localTempK}
               onChangeConfig={handleChangeConfig}
               onSelectSolvent={handleSelectSolvent}
+              selectedElement={selectedElement}
+              bondOrder={bondOrder}
+              toolMode={toolMode}
+              onSelectElement={setSelectedElement}
+              onSelectBondOrder={setBondOrder}
+              onSelectToolMode={(t) => {
+                setToolMode(t);
+                setSelectedAtomId(null);
+              }}
             />
           </div>
         )}
@@ -350,9 +410,12 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
           {centerView === '3d-mol' ? (
             <>
               <MolecularViewer3D
-                mode={leftTab === 'protein' ? 'protein' : 'dna'}
+                mode={leftTab === 'protein' ? 'protein' : leftTab === 'custom' ? 'custom' : 'dna'}
                 genetics={p.biochemistry.genetics}
                 protein={p.biochemistry.protein}
+                customMolecule={p.biochemistry.customMolecule}
+                selectedAtomId={selectedAtomId}
+                onClickAtom={handleClickAtom}
               />
               <button
                 type="button"
