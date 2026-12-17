@@ -142,6 +142,7 @@ export const BiochemistryPanel: React.FC<BiochemistryPanelProps> = React.memo(
               onChangeConfig({ ...config, protein: folded });
               onChangeTab('protein');
             }}
+            onOpenBuilder={() => onChangeTab('custom')}
           />
         ) : activeTab === 'protein' ? (
           <ProteinDesignerPanel
@@ -154,6 +155,7 @@ export const BiochemistryPanel: React.FC<BiochemistryPanelProps> = React.memo(
             onChangeProtein={(nextProt) => onChangeConfig({ ...config, protein: nextProt })}
             onChangeSignalingLigand={(id) => onChangeConfig({ ...config, signalingLigandId: id })}
             onChangeProteinSequence={(ids) => onChangeConfig({ ...config, proteinSequenceIds: ids })}
+            onOpenBuilder={() => onChangeTab('custom')}
           />
         ) : activeTab === 'custom' ? (
           <CustomMoleculePanel

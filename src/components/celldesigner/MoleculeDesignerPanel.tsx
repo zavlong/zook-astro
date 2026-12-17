@@ -24,6 +24,7 @@ interface MoleculeDesignerPanelProps {
   onChangeGeneBases: (bases: string[]) => void;
   onChangeCodonTable: (table: CodonEntry[]) => void;
   onExpressGene: () => void;
+  onOpenBuilder?: () => void;
 }
 
 export const MoleculeDesignerPanel: React.FC<MoleculeDesignerPanelProps> = React.memo(
@@ -40,6 +41,7 @@ export const MoleculeDesignerPanel: React.FC<MoleculeDesignerPanelProps> = React
     onChangeGeneBases,
     onChangeCodonTable,
     onExpressGene,
+    onOpenBuilder,
   }) => {
     const tel = computeGeneticTelemetry(genetics, solvent);
 
@@ -85,6 +87,7 @@ export const MoleculeDesignerPanel: React.FC<MoleculeDesignerPanelProps> = React
           sequenceIds={geneSequenceIds}
           onChangePrimarySlot={onChangeGeneBackbone}
           onChangeSequence={onChangeGeneSequence}
+          onOpenBuilder={onOpenBuilder}
         />
 
         {/* Genetic Telemetry */}

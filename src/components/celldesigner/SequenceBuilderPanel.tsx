@@ -1,5 +1,5 @@
 import React from 'react';
-import { GripVertical, X, Dna, Atom } from 'lucide-react';
+import { GripVertical, Plus, X, Dna, Atom } from 'lucide-react';
 import {
   computeCustomMoleculeStats,
   CustomMolecule,
@@ -16,6 +16,7 @@ interface SequenceBuilderPanelProps {
   sequenceIds: string[]; // geneSequenceIds or proteinSequenceIds
   onChangePrimarySlot: (id: string | null) => void;
   onChangeSequence: (ids: string[]) => void;
+  onOpenBuilder?: () => void;
 }
 
 const MAX_SLOTS = 6;
@@ -29,6 +30,7 @@ export const SequenceBuilderPanel: React.FC<SequenceBuilderPanelProps> = React.m
     sequenceIds,
     onChangePrimarySlot,
     onChangeSequence,
+    onOpenBuilder,
   }) => {
     const primaryRole: CustomMoleculeRole = mode === 'gene' ? 'backbone' : 'signaling';
     const seqRole: CustomMoleculeRole = mode === 'gene' ? 'nucleobase' : 'amino_acid';
@@ -79,16 +81,26 @@ export const SequenceBuilderPanel: React.FC<SequenceBuilderPanelProps> = React.m
 
     return (
       <div className="bg-slate-900/70 rounded-xl border border-slate-800 p-3 space-y-3 select-none">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <div className="text-[10px] font-mono uppercase tracking-wider font-bold text-white flex items-center gap-1.5">
             {mode === 'gene' ? (
               <Dna className="w-3.5 h-3.5 text-purple-400" />
             ) : (
               <Atom className="w-3.5 h-3.5 text-sky-400" />
             )}
-            <span>{mode === 'gene' ? 'Drag & Drop Gene Builder' : 'Drag & Drop Protein Builder'}</span>
+            <span>{mode === 'gene' ? 'Gene Builder' : 'Protein Builder'}</span>
           </div>
-          <span className="text-[9px] font-mono text-slate-400">Drag or click chips</span>
+          {onOpenBuilder && (
+            <button
+              type="button"
+              onClick={onOpenBuilder}
+              className="px-2 py-0.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-mono text-[9px] font-bold flex items-center gap-1 cursor-pointer shadow-sm transition"
+              title="Open 3D Molecule Builder to create or load a custom molecule"
+            >
+              <Plus className="w-3 h-3" />
+              <span>Custom Molecule</span>
+            </button>
+          )}
         </div>
 
         {/* Draggable Palette */}

@@ -22,6 +22,7 @@ interface ProteinDesignerPanelProps {
   onChangeProtein: (next: ProteinConfig) => void;
   onChangeSignalingLigand: (id: string | null) => void;
   onChangeProteinSequence: (ids: string[]) => void;
+  onOpenBuilder?: () => void;
 }
 
 const RIBBON_SWATCHES = ['#0ea5e9', '#a855f7', '#22c55e', '#f97316', '#f43f5e', '#eab308'];
@@ -37,6 +38,7 @@ export const ProteinDesignerPanel: React.FC<ProteinDesignerPanelProps> = React.m
     onChangeProtein,
     onChangeSignalingLigand,
     onChangeProteinSequence,
+    onOpenBuilder,
   }) => {
     const tel = computeProteinTelemetry(protein, solvent, temperatureK);
     const fold = PROTEIN_FOLD_INFO[protein.fold];
@@ -180,6 +182,7 @@ export const ProteinDesignerPanel: React.FC<ProteinDesignerPanelProps> = React.m
           sequenceIds={proteinSequenceIds}
           onChangePrimarySlot={onChangeSignalingLigand}
           onChangeSequence={onChangeProteinSequence}
+          onOpenBuilder={onOpenBuilder}
         />
 
         <div className="bg-slate-900/70 p-3 rounded-xl border border-slate-800 space-y-2">
