@@ -83,12 +83,24 @@ function sampleChunkFloorWorldY(chunk: VoxelChunkData, wx: number, wz: number): 
 const VoxelCameraRig: React.FC<{
   subMode: VoxelSubMode;
   voxelChunk: VoxelChunkData | null;
+  surfaceModel: PlanetarySurfaceModel;
   globeRadius: number;
   autoLod: boolean;
   currentLod: number;
   onChangeLod: (lod: number) => void;
   onEdgeCrossSwap: (newCoords: { lat: number; lon: number }) => void;
-}> = ({ subMode, voxelChunk, globeRadius, autoLod, currentLod, onChangeLod, onEdgeCrossSwap }) => {
+  onAltitudeUpdate: (info: { aglM: number; aslM: number }) => void;
+}> = ({
+  subMode,
+  voxelChunk,
+  surfaceModel,
+  globeRadius,
+  autoLod,
+  currentLod,
+  onChangeLod,
+  onEdgeCrossSwap,
+  onAltitudeUpdate,
+}) => {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const { camera } = useThree();
   const keysRef = useRef<Set<string>>(new Set());
@@ -102,6 +114,7 @@ const VoxelCameraRig: React.FC<{
   const appliedChunkKeyRef = useRef<string>('');
   const swapCooldownRef = useRef<number>(0);
   const lodCooldownRef = useRef<number>(0);
+  const altEmitTimerRef = useRef<number>(0);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -169,9 +182,9 @@ const VoxelCameraRig: React.FC<{
       lodCooldownRef.current = Math.max(0, lodCooldownRef.current - delta);
     }
 
-    // WASD / Arrow movement in chunk mode
+    // WASD + R/F (Up/Down altitude) movement in chunk mode
     if (subMode === 'chunk' && voxelChunk && keysRef.current.size > 0) {
-      const speed = (keysRef.current.has('ShiftLeft') || keysRef.current.has('ShiftRight') ? 28 : 14) * Math.min(0.05, delta);
+      const speed = (keysRef.current.has('ShiftLeft') || keysRef.current.has('ShiftRight') ? 30 : 15) * Math.min(0.05, delta);
       camera.getWorldDirection(forwardVec);
       forwardVec.y = 0;
       if (forwardVec.lengthSq() > 1e-5) forwardVec.normalize();
@@ -182,6 +195,8 @@ const VoxelCameraRig: React.FC<{
       if (keysRef.current.has('KeyS') || keysRef.current.has('ArrowDown')) move.addScaledVector(forwardVec, -speed);
       if (keysRef.current.has('KeyD') || keysRef.current.has('ArrowRight')) move.addScaledVector(rightVec, speed);
       if (keysRef.current.has('KeyA') || keysRef.current.has('ArrowLeft')) move.addScaledVector(rightVec, -speed);
+      if (keysRef.current.has('KeyR')) move.y += speed * 0.85;
+      if (keysRef.current.has('KeyF')) move.y -= speed * 0.85;
 
       if (move.lengthSq() > 0) {
         camera.position.add(move);
@@ -192,10 +207,25 @@ const VoxelCameraRig: React.FC<{
     if (subMode === 'chunk' && voxelChunk) {
       const floorY = sampleChunkFloorWorldY(voxelChunk, camera.position.x, camera.position.z);
       const minCamY = floorY + 2.0;
+      const maxCamY = 140;
       if (camera.position.y < minCamY) {
         const lift = minCamY - camera.position.y;
         camera.position.y = minCamY;
         ctrl.target.y += lift * 0.65;
+      } else if (camera.position.y > maxCamY) {
+        camera.position.y = maxCamY;
+      }
+
+      // Compute & report physical altitude (AGL & ASL in meters)
+      altEmitTimerRef.current += delta;
+      if (altEmitTimerRef.current >= 0.12) {
+        altEmitTimerRef.current = 0;
+        const spanKm = Math.max(2, (surfaceModel.maxElevationKm ?? 10) - (surfaceModel.minElevationKm ?? -5));
+        const metersPerVoxelY = (spanKm * 1000) / 52;
+        const aglM = Math.max(0, Math.round((camera.position.y - floorY) * metersPerVoxelY));
+        const seaRefY = voxelChunk.hasLiquid ? voxelChunk.seaLevelWorldY : 4 - voxelChunk.halfY + 12;
+        const aslM = Math.round((camera.position.y - seaRefY) * metersPerVoxelY);
+        onAltitudeUpdate({ aglM, aslM });
       }
 
       const targetFloorY = sampleChunkFloorWorldY(voxelChunk, ctrl.target.x, ctrl.target.z);
@@ -293,6 +323,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
   const [autoSpin, setAutoSpin] = useState<boolean>(false);
   const [texVersion, setTexVersion] = useState<number>(0);
   const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
+  const [altitudeInfo, setAltitudeInfo] = useState<{ aglM: number; aslM: number }>({ aglM: 800, aslM: 1200 });
   const groupRef = useRef<THREE.Group | null>(null);
 
   useEffect(() => {
@@ -438,7 +469,8 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
     });
   };
 
-  const handleClick = (e: ThreeEvent<MouseEvent>) => {
+  const handleGlobeClick = (e: ThreeEvent<MouseEvent>) => {
+    if (e.delta > 4) return; // Ignore drag-releases when rotating the globe
     e.stopPropagation();
     const hit = resolveHitCoordsCentideg(e);
     if (hit) {
@@ -489,7 +521,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            Voxel 100²×48 (LOD {lodLevel} • {displayLatLabel}, {displayLonLabel})
+            Voxel 100²×72 (LOD {lodLevel} • {displayLatLabel}, {displayLonLabel})
           </button>
           <button
             type="button"
@@ -635,7 +667,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
                 <mesh
                   onPointerMove={handlePointerMove}
                   onPointerOut={() => setHoverInfo(null)}
-                  onClick={handleClick}
+                  onClick={handleGlobeClick}
                 >
                   <sphereGeometry args={[globeRadius, 128, 96]} />
                   <meshStandardMaterial
@@ -668,7 +700,6 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
                       geometry={chunkMeshes.solid.geometry}
                       onPointerMove={handlePointerMove}
                       onPointerOut={() => setHoverInfo(null)}
-                      onClick={handleClick}
                     >
                       <meshStandardMaterial
                         vertexColors
@@ -699,7 +730,6 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
                       geometry={chunkMeshes.emissive.geometry}
                       onPointerMove={handlePointerMove}
                       onPointerOut={() => setHoverInfo(null)}
-                      onClick={handleClick}
                     >
                       <meshStandardMaterial
                         vertexColors
@@ -717,7 +747,6 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
                       rotation={[-Math.PI / 2, 0, 0]}
                       onPointerMove={handlePointerMove}
                       onPointerOut={() => setHoverInfo(null)}
-                      onClick={handleClick}
                     >
                       <planeGeometry args={[voxelChunk.dimX * 3.4, voxelChunk.dimZ * 3.4]} />
                       <meshStandardMaterial
@@ -752,11 +781,13 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
           <VoxelCameraRig
             subMode={subMode}
             voxelChunk={voxelChunk}
+            surfaceModel={surfaceModel}
             globeRadius={globeRadius}
             autoLod={autoLod}
             currentLod={lodLevel}
             onChangeLod={setLodLevel}
             onEdgeCrossSwap={onSelectCoords}
+            onAltitudeUpdate={setAltitudeInfo}
           />
         </Canvas>
 
@@ -781,7 +812,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
               <span>
                 {subMode === 'planet'
                   ? '2D-mapped 3D Globe • Click surface to inspect 1°×1° Voxel Chunk'
-                  : `100×100×48 • LOD ${lodLevel} (${(voxelChunk?.stepDeg ? voxelChunk.stepDeg * 100 : 1).toFixed(2)}° span)`}
+                  : `WASD Move • R/F Up/Down • ALT ${altitudeInfo.aglM.toLocaleString()}m AGL (${altitudeInfo.aslM >= 0 ? '+' : ''}${altitudeInfo.aslM.toLocaleString()}m ASL)`}
               </span>
             </div>
           )}
@@ -791,7 +822,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
         <div className="absolute bottom-2.5 right-2.5 pointer-events-none bg-slate-950/85 border border-slate-800 rounded px-2 py-1 text-[10px] font-mono text-slate-400">
           {subMode === 'planet'
             ? `2D Equirectangular Sphere (${pixelBuffer.width}×${pixelBuffer.height}) • Seed #${surfaceModel.seed}`
-            : `100×100×48 • LOD ${lodLevel} (${totalTris.toLocaleString()} tris)`}
+            : `100×100×72 • LOD ${lodLevel} (${totalTris.toLocaleString()} tris)`}
         </div>
       </div>
     </div>
