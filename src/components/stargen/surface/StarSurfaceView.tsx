@@ -14,8 +14,28 @@ interface StarSurfaceViewProps {
 }
 
 type StarViewMode = 'globe' | 'photosphere';
+type StellarSurfaceRegime = 'black_hole' | 'neutron_star' | 'white_dwarf' | 'brown_dwarf' | 'radiative_star' | 'convective_star';
 
-function buildStarPhotosphereTextures(star: RealisticStarNode, seed: number) {
+function classifyStellarRegime(star: RealisticStarNode, isBlackHole: boolean): StellarSurfaceRegime {
+  if (isBlackHole) return 'black_hole';
+  const cat = (star.category || '').toLowerCase();
+  const sp = (star.spectralType || '').toLowerCase();
+  if (cat.includes('neutron') || cat.includes('pulsar') || cat.includes('magnetar') || sp.includes('psr') || sp === 'ns') {
+    return 'neutron_star';
+  }
+  if (cat.includes('white dwarf') || sp.startsWith('da') || sp.startsWith('db') || sp.startsWith('dc') || sp.startsWith('dq') || sp.startsWith('dz') || sp.includes('wd')) {
+    return 'white_dwarf';
+  }
+  if (cat.includes('brown dwarf') || /^[lty]\d/i.test(sp)) {
+    return 'brown_dwarf';
+  }
+  if ((star.Teff || 5778) > 7400) {
+    return 'radiative_star';
+  }
+  return 'convective_star';
+}
+
+function buildStarPhotosphereTextures(star: RealisticStarNode, seed: number, regime: StellarSurfaceRegime) {
   const palette = getStarSpectralPalette(star);
   const baseCol = new THREE.Color(palette.baseHex || star.colorHex || '#fff2a1');
   const limbCol = new THREE.Color(palette.limbHex || '#ff9933');
@@ -34,21 +54,44 @@ function buildStarPhotosphereTextures(star: RealisticStarNode, seed: number) {
       const lon = x - 180;
       const idx = (y * w + x) * 4;
 
-      const gran = fbm2D(lon * 0.22, lat * 0.22, seed + 17, 4);
-      const superGran = fbm2D(lon * 0.06, lat * 0.06, seed + 73, 3);
-      // Sunspot belts between 8° and 34° latitude
-      const beltMask = Math.exp(-Math.pow((absLat - 20) / 11, 2));
-      const spotNoise = ridgedFbm2D(lon * 0.09, lat * 0.11, seed + 193, 3);
-      const isSunspot = beltMask * spotNoise > 0.62;
-
       let c: THREE.Color;
-      let elev = gran * 0.6 + superGran * 0.4;
-      if (isSunspot) {
-        const umbra = Math.min(1, (beltMask * spotNoise - 0.62) / 0.18);
-        c = limbCol.clone().lerp(spotCol, umbra);
-        elev = Math.max(0.05, 0.35 - umbra * 0.3);
+      let elev = 0.5;
+
+      if (regime === 'white_dwarf') {
+        // Gravity-flattened radiative photosphere (log g ~ 8, subtle magnetic polar faculae)
+        const ripple = fbm2D(lon * 0.14, lat * 0.14, seed + 17, 3);
+        const polarGlow = Math.pow(absLat / 90, 3.0) * 0.35;
+        c = limbCol.clone().lerp(baseCol, 0.72 + ripple * 0.25).lerp(hotCol, polarGlow);
+        elev = 0.48 + ripple * 0.06;
+      } else if (regime === 'neutron_star') {
+        // Degenerate iron-nickel crust with glowing magnetic starquake fissures & polar pulsar caps
+        const crack = ridgedFbm2D(lon * 0.16, lat * 0.16, seed + 41, 3);
+        const polarCap = absLat > 72 ? (absLat - 72) / 18 : 0;
+        const fissure = crack > 0.74 ? (crack - 0.74) / 0.26 : 0;
+        c = new THREE.Color('#1e293b').lerp(baseCol, 0.35 + fissure * 0.65).lerp(new THREE.Color('#e0f2fe'), polarCap * 0.85);
+        elev = 0.5 - fissure * 0.35;
+      } else if (regime === 'brown_dwarf') {
+        // Banded silicate/methane cloud belts
+        const eddy = fbm2D(lon * 0.12, lat * 0.28, seed + 33, 4) - 0.5;
+        const band = Math.sin(lat * 0.25 + eddy * 3.5) * 0.5 + 0.5;
+        c = spotCol.clone().lerp(limbCol, band * 0.85).lerp(baseCol, Math.max(0, band - 0.6) * 1.2);
+        elev = 0.4 + band * 0.2;
       } else {
-        c = limbCol.clone().lerp(baseCol, Math.min(1, gran * 1.1)).lerp(hotCol, Math.max(0, gran - 0.62) * 1.4);
+        const granScale = regime === 'radiative_star' ? 0.12 : 0.22;
+        const gran = fbm2D(lon * granScale, lat * granScale, seed + 17, 4);
+        const superGran = fbm2D(lon * 0.06, lat * 0.06, seed + 73, 3);
+        const beltMask = regime === 'radiative_star' ? 0 : Math.exp(-Math.pow((absLat - 20) / 11, 2));
+        const spotNoise = ridgedFbm2D(lon * 0.09, lat * 0.11, seed + 193, 3);
+        const isSunspot = beltMask * spotNoise > 0.62;
+
+        elev = regime === 'radiative_star' ? 0.45 + gran * 0.15 : gran * 0.6 + superGran * 0.4;
+        if (isSunspot) {
+          const umbra = Math.min(1, (beltMask * spotNoise - 0.62) / 0.18);
+          c = limbCol.clone().lerp(spotCol, umbra);
+          elev = Math.max(0.05, 0.35 - umbra * 0.3);
+        } else {
+          c = limbCol.clone().lerp(baseCol, Math.min(1, gran * 1.1)).lerp(hotCol, Math.max(0, gran - 0.62) * 1.4);
+        }
       }
 
       data[idx] = Math.round(c.r * 255);
@@ -83,7 +126,7 @@ function buildStarPhotosphereTextures(star: RealisticStarNode, seed: number) {
   };
 }
 
-function buildPhotosphereChunkGeometry(star: RealisticStarNode, seed: number) {
+function buildPhotosphereChunkGeometry(star: RealisticStarNode, seed: number, regime: StellarSurfaceRegime) {
   const palette = getStarSpectralPalette(star);
   const baseCol = new THREE.Color(palette.baseHex || star.colorHex || '#fff2a1');
   const limbCol = new THREE.Color(palette.limbHex || '#ff8822');
@@ -102,21 +145,44 @@ function buildPhotosphereChunkGeometry(star: RealisticStarNode, seed: number) {
       const wz = iz - half;
       const vIdx = iz * N + ix;
 
-      const gran = fbm2D(wx * 0.18, wz * 0.18, seed + 17, 4);
-      const flareRidge = ridgedFbm2D(wx * 0.08, wz * 0.08, seed + 109, 3);
-      const sunspotMask = fbm2D(wx * 0.055 + 11, wz * 0.055 + 23, seed + 223, 3);
-
-      let wy = gran * 8.5 + flareRidge * 6.0;
+      let wy = 0;
       let c: THREE.Color;
-      if (sunspotMask < 0.34) {
-        const u = Math.min(1, (0.34 - sunspotMask) / 0.14);
-        wy -= u * 6.5;
-        c = limbCol.clone().lerp(spotCol, u);
+
+      if (regime === 'white_dwarf') {
+        // Ultra-flat gravity-compressed degenerate atmosphere (millimeter-scale ripples under log g ~ 8)
+        const ripple = fbm2D(wx * 0.14, wz * 0.14, seed + 17, 3);
+        const crystal = (star.Teff || 12000) < 6000 ? ridgedFbm2D(wx * 0.25, wz * 0.25, seed + 91, 2) * 0.6 : 0;
+        wy = ripple * 0.45 + crystal;
+        c = limbCol.clone().lerp(baseCol, 0.75 + ripple * 0.25);
+      } else if (regime === 'neutron_star') {
+        // Solid crystalline iron-nickel crust with sharp starquake fissures
+        const plate = fbm2D(wx * 0.12, wz * 0.12, seed + 17, 3);
+        const crack = ridgedFbm2D(wx * 0.18, wz * 0.18, seed + 41, 3);
+        const fissure = crack > 0.72 ? (crack - 0.72) / 0.28 : 0;
+        wy = plate * 1.4 - fissure * 3.8;
+        c = new THREE.Color('#1e293b').lerp(baseCol, 0.35 + fissure * 0.65).lerp(hotCol, fissure * 0.7);
+      } else if (regime === 'brown_dwarf') {
+        const eddy = fbm2D(wx * 0.1, wz * 0.1, seed + 33, 3) - 0.5;
+        const band = Math.sin(wz * 0.18 + eddy * 3.5) * 0.5 + 0.5;
+        wy = band * 3.2 + eddy * 2.0;
+        c = spotCol.clone().lerp(limbCol, band * 0.85).lerp(baseCol, Math.max(0, band - 0.6) * 1.2);
       } else {
-        c = limbCol
-          .clone()
-          .lerp(baseCol, Math.min(1, gran * 1.15))
-          .lerp(hotCol, Math.max(0, flareRidge - 0.55) * 1.6);
+        const gran = fbm2D(wx * 0.18, wz * 0.18, seed + 17, 4);
+        const flareRidge = ridgedFbm2D(wx * 0.08, wz * 0.08, seed + 109, 3);
+        const sunspotMask = regime === 'radiative_star' ? 1.0 : fbm2D(wx * 0.055 + 11, wz * 0.055 + 23, seed + 223, 3);
+        const amp = regime === 'radiative_star' ? 0.25 : 1.0;
+
+        wy = (gran * 8.5 + flareRidge * 6.0) * amp;
+        if (sunspotMask < 0.34) {
+          const u = Math.min(1, (0.34 - sunspotMask) / 0.14);
+          wy -= u * 6.5;
+          c = limbCol.clone().lerp(spotCol, u);
+        } else {
+          c = limbCol
+            .clone()
+            .lerp(baseCol, Math.min(1, gran * 1.15))
+            .lerp(hotCol, Math.max(0, flareRidge - 0.55) * 1.6);
+        }
       }
 
       positions[vIdx * 3] = wx;
@@ -199,6 +265,8 @@ export const StarSurfaceView: React.FC<StarSurfaceViewProps> = ({ star, isBlackH
   const [autoSpin, setAutoSpin] = useState<boolean>(true);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
+  const regime = useMemo(() => classifyStellarRegime(star, isBlackHole), [star, isBlackHole]);
+
   const seed = useMemo(() => {
     let h = Math.round((star.Teff || 5778) * 13 + (star.mass || 1) * 997);
     for (let i = 0; i < (star.label || 'A').length; i++) {
@@ -207,8 +275,21 @@ export const StarSurfaceView: React.FC<StarSurfaceViewProps> = ({ star, isBlackH
     return h >>> 0;
   }, [star.Teff, star.mass, star.label]);
 
-  const textures = useMemo(() => buildStarPhotosphereTextures(star, seed), [star, seed]);
-  const chunkGeo = useMemo(() => buildPhotosphereChunkGeometry(star, seed), [star, seed]);
+  const textures = useMemo(() => buildStarPhotosphereTextures(star, seed, regime), [star, seed, regime]);
+  const chunkGeo = useMemo(() => buildPhotosphereChunkGeometry(star, seed, regime), [star, seed, regime]);
+
+  const patchButtonLabel =
+    regime === 'white_dwarf'
+      ? (star.Teff || 12000) < 6000
+        ? 'Crystallized C/O Lattice (100²)'
+        : 'Degenerate Radiative Envelope (100²)'
+      : regime === 'neutron_star'
+      ? 'Degenerate Iron Crust (100²)'
+      : regime === 'brown_dwarf'
+      ? 'Sub-Stellar Cloud Deck (100²)'
+      : regime === 'radiative_star'
+      ? 'Radiative Photosphere (100²)'
+      : 'Convective Plasma Patch (100²)';
 
   useEffect(() => {
     return () => {
@@ -253,7 +334,7 @@ export const StarSurfaceView: React.FC<StarSurfaceViewProps> = ({ star, isBlackH
               }`}
             >
               <Layers className="w-3.5 h-3.5" />
-              Convective Plasma Patch (100²)
+              {patchButtonLabel}
             </button>
           )}
         </div>
@@ -353,7 +434,7 @@ export const StarSurfaceView: React.FC<StarSurfaceViewProps> = ({ star, isBlackH
           <span>
             {isBlackHole
               ? `Event Horizon • ${star.mass.toLocaleString()} M☉`
-              : `Teff ${star.Teff.toLocaleString()} K • ${star.spectralType} • ${mode === 'photosphere' ? 'WASD + R/F to fly over convective granules & sunspots' : 'Drag to orbit'}`}
+              : `Teff ${star.Teff.toLocaleString()} K • ${star.spectralType} • ${mode === 'photosphere' ? `WASD + R/F • ${patchButtonLabel}` : 'Drag to orbit'}`}
           </span>
         </div>
       </div>
