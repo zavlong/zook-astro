@@ -215,6 +215,7 @@ export function buildPlanetBiomeAnchors(ctx: PixelBiomePlanetContext): BiomeColo
   // Solvent oceans / seas when planet has liquid
   if (ctx.hasLiquid) {
     const seaLabel = ctx.seaPalette.displayName;
+    const isMagmaOcean = ctx.seaPalette.solventKey === 'Silicate Magma';
     anchors.push(
       {
         biomeId: 0,
@@ -223,7 +224,7 @@ export function buildPlanetBiomeAnchors(ctx: PixelBiomePlanetContext): BiomeColo
         hex: rgbToHex(...ctx.seaPalette.trenchRgb),
         isOcean: true,
         isIce: false,
-        isLava: ctx.solventKey === 'Magma',
+        isLava: isMagmaOcean,
         isCloudDeck: false,
         elevationHint: 0.08,
         moistureHint: 1.0,
@@ -235,7 +236,7 @@ export function buildPlanetBiomeAnchors(ctx: PixelBiomePlanetContext): BiomeColo
         hex: rgbToHex(...ctx.seaPalette.deepRgb),
         isOcean: true,
         isIce: false,
-        isLava: ctx.solventKey === 'Magma',
+        isLava: isMagmaOcean,
         isCloudDeck: false,
         elevationHint: 0.22,
         moistureHint: 1.0,
@@ -247,7 +248,7 @@ export function buildPlanetBiomeAnchors(ctx: PixelBiomePlanetContext): BiomeColo
         hex: rgbToHex(...ctx.seaPalette.shallowRgb),
         isOcean: true,
         isIce: false,
-        isLava: ctx.solventKey === 'Magma',
+        isLava: isMagmaOcean,
         isCloudDeck: false,
         elevationHint: 0.38,
         moistureHint: 1.0,
@@ -385,13 +386,30 @@ export function decodeBiomeFromPixelColor(
     const taggedId = decodeBiomeTagFromPixelRgb(r, g, b);
     const known = BIOMES.find((bm) => bm.id === taggedId);
     if (known) {
-      const hex = resolveSolidBiomeColorHex(taggedId, ctx.floraPalette, ctx.compositionPalette);
+      const isOcean = known.isWater && ctx.hasLiquid;
+      const seaLabel = ctx.seaPalette.displayName;
+      const seaRgb =
+        taggedId === 0
+          ? ctx.seaPalette.trenchRgb
+          : taggedId === 1
+          ? ctx.seaPalette.deepRgb
+          : ctx.seaPalette.shallowRgb;
+      const biomeName = isOcean
+        ? taggedId === 0
+          ? `Abyssal ${seaLabel} Trench`
+          : taggedId === 1
+          ? `Deep ${seaLabel} Ocean`
+          : `Shallow ${seaLabel} Shelf`
+        : known.name;
+      const hex = isOcean
+        ? rgbToHex(...seaRgb)
+        : resolveSolidBiomeColorHex(taggedId, ctx.floraPalette, ctx.compositionPalette);
       return {
         biomeId: taggedId,
-        biomeName: known.name,
-        isOcean: known.isWater && ctx.hasLiquid,
+        biomeName,
+        isOcean,
         isIce: taggedId === 8 || taggedId === 13 || taggedId === 18 || taggedId === 21,
-        isLava: taggedId === 15 || taggedId === 22,
+        isLava: taggedId === 15 || taggedId === 22 || (isOcean && ctx.seaPalette.solventKey === 'Silicate Magma'),
         isCloudDeck: taggedId === 19 || taggedId === 20,
         confidence: 1.0,
         elevationHint: known.isWater ? 0.25 : 0.55,
