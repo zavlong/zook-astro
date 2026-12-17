@@ -84,8 +84,11 @@ const VoxelCameraRig: React.FC<{
   subMode: VoxelSubMode;
   voxelChunk: VoxelChunkData | null;
   globeRadius: number;
+  autoLod: boolean;
+  currentLod: number;
+  onChangeLod: (lod: number) => void;
   onEdgeCrossSwap: (newCoords: { lat: number; lon: number }) => void;
-}> = ({ subMode, voxelChunk, globeRadius, onEdgeCrossSwap }) => {
+}> = ({ subMode, voxelChunk, globeRadius, autoLod, currentLod, onChangeLod, onEdgeCrossSwap }) => {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const { camera } = useThree();
   const keysRef = useRef<Set<string>>(new Set());
@@ -93,6 +96,7 @@ const VoxelCameraRig: React.FC<{
   const rightVec = useMemo(() => new THREE.Vector3(), []);
   const seamlessShiftRef = useRef<{ dx: number; dz: number } | null>(null);
   const swapCooldownRef = useRef<number>(0);
+  const lodCooldownRef = useRef<number>(0);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -141,6 +145,9 @@ const VoxelCameraRig: React.FC<{
     if (!ctrl) return;
     if (swapCooldownRef.current > 0) {
       swapCooldownRef.current = Math.max(0, swapCooldownRef.current - delta);
+    }
+    if (lodCooldownRef.current > 0) {
+      lodCooldownRef.current = Math.max(0, lodCooldownRef.current - delta);
     }
 
     // WASD / Arrow movement in chunk mode
@@ -207,6 +214,23 @@ const VoxelCameraRig: React.FC<{
         ctrl.target.y += lift * 0.65;
       }
 
+      // Auto-LOD refinement when zooming in close to the ground
+      if (autoLod && lodCooldownRef.current === 0) {
+        const camAlt = camera.position.y - floorY;
+        const focusDist = camera.position.distanceTo(ctrl.target);
+        const metric = Math.min(camAlt, focusDist);
+        let desiredLod = currentLod;
+        if (metric < 6.5) desiredLod = 2;
+        else if (metric < 15.0) desiredLod = currentLod === 2 && metric < 9.5 ? 2 : 1;
+        else if (metric > 20.0) desiredLod = 0;
+
+        if (desiredLod !== currentLod) {
+          lodCooldownRef.current = 0.45;
+          seamlessShiftRef.current = { dx: 0, dz: 0 };
+          onChangeLod(desiredLod);
+        }
+      }
+
       const targetFloorY = sampleChunkFloorWorldY(voxelChunk, ctrl.target.x, ctrl.target.z);
       if (ctrl.target.y < targetFloorY - 2.0) {
         ctrl.target.y = targetFloorY - 2.0;
@@ -241,7 +265,8 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
   isFullscreen = false,
 }) => {
   const [subMode, setSubMode] = useState<VoxelSubMode>('chunk');
-  const [chunkRes, setChunkRes] = useState<number>(100);
+  const [lodLevel, setLodLevel] = useState<number>(0);
+  const [autoLod, setAutoLod] = useState<boolean>(true);
   const [includeClouds, setIncludeClouds] = useState<boolean>(true);
   const [smoothPasses, setSmoothPasses] = useState<number>(3);
   const [autoSpin, setAutoSpin] = useState<boolean>(false);
@@ -265,7 +290,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
       moon,
       selectedCoords.lat,
       selectedCoords.lon,
-      { chunkSize: chunkRes, includeClouds }
+      { lodLevel, includeClouds }
     );
   }, [
     subMode,
@@ -274,7 +299,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
     planetCtx,
     planet,
     moon,
-    chunkRes,
+    lodLevel,
     includeClouds,
     selectedCoords.lat,
     selectedCoords.lon,
@@ -410,7 +435,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
 
   const pressureBar = (moon ? moon.pressureBar : planet.pressureBar) ?? 0;
   const globeRadius = 28;
-  const camDist = subMode === 'planet' ? globeRadius * 2.45 : chunkRes * 0.72;
+  const camDist = subMode === 'planet' ? globeRadius * 2.45 : 72;
   const displayLatLabel = voxelChunk
     ? formatCentideg(voxelChunk.centerLatCentideg)
     : formatCentideg(degToCentideg(selectedCoords.lat));
@@ -439,7 +464,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            Voxel Chunk ({chunkRes}×{chunkRes}×48 • {displayLatLabel}, {displayLonLabel})
+            Voxel 100²×48 (LOD {lodLevel} • {displayLatLabel}, {displayLonLabel})
           </button>
           <button
             type="button"
@@ -482,17 +507,30 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
 
               <div className="flex items-center gap-1 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5">
                 <Box className="w-3 h-3 text-emerald-400" />
-                <span className="text-[10px] text-slate-400">GRID:</span>
+                <span className="text-[10px] text-slate-400">LOD:</span>
+                <button
+                  type="button"
+                  onClick={() => setAutoLod((a) => !a)}
+                  className={`px-1.5 py-0.5 rounded text-[10px] cursor-pointer ${
+                    autoLod ? 'bg-sky-600 text-white font-bold' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Auto
+                </button>
                 {[
-                  { label: '60² (0.6°)', c: 60 },
-                  { label: '100² (1.0°)', c: 100 },
+                  { label: '1.0°', l: 0 },
+                  { label: '0.5°', l: 1 },
+                  { label: '0.2°', l: 2 },
                 ].map((opt) => (
                   <button
-                    key={opt.c}
+                    key={opt.l}
                     type="button"
-                    onClick={() => setChunkRes(opt.c)}
+                    onClick={() => {
+                      setAutoLod(false);
+                      setLodLevel(opt.l);
+                    }}
                     className={`px-1.5 py-0.5 rounded text-[10px] cursor-pointer ${
-                      chunkRes === opt.c
+                      lodLevel === opt.l
                         ? 'bg-emerald-600 text-white font-bold'
                         : 'text-slate-400 hover:text-white'
                     }`}
@@ -539,7 +577,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
         }`}
       >
         <Canvas
-          key={`${subMode}-${chunkRes}`}
+          key={`${subMode}`}
           camera={{ position: [camDist * 0.72, camDist * 0.44, camDist * 0.72], fov: 45, near: 0.5, far: 1600 }}
           dpr={[1, 2]}
         >
@@ -625,6 +663,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
                         map={voxelChunk.isNoSurface ? undefined : biomeTextures.detailMap}
                         roughness={voxelChunk.isNoSurface ? 0.95 : 0.9}
                         metalness={0.02}
+                        side={THREE.DoubleSide}
                       />
                     </mesh>
                   )}
@@ -688,6 +727,9 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
             subMode={subMode}
             voxelChunk={voxelChunk}
             globeRadius={globeRadius}
+            autoLod={autoLod}
+            currentLod={lodLevel}
+            onChangeLod={setLodLevel}
             onEdgeCrossSwap={onSelectCoords}
           />
         </Canvas>
@@ -713,7 +755,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
               <span>
                 {subMode === 'planet'
                   ? '2D-mapped 3D Globe • Click surface to inspect 1°×1° Voxel Chunk'
-                  : `${(chunkRes / 100).toFixed(2)}°×${(chunkRes / 100).toFixed(2)}° Chunk (1 voxel = 0.01°) + Outer LOD`}
+                  : `100×100×48 • LOD ${lodLevel} (${(voxelChunk?.stepDeg ? voxelChunk.stepDeg * 100 : 1).toFixed(2)}° span)`}
               </span>
             </div>
           )}
@@ -723,7 +765,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
         <div className="absolute bottom-2.5 right-2.5 pointer-events-none bg-slate-950/85 border border-slate-800 rounded px-2 py-1 text-[10px] font-mono text-slate-400">
           {subMode === 'planet'
             ? `2D Equirectangular Sphere (${pixelBuffer.width}×${pixelBuffer.height}) • Seed #${surfaceModel.seed}`
-            : `${chunkRes}×${chunkRes}×48 = ${(chunkRes / 100).toFixed(2)}°² (${totalTris.toLocaleString()} tris)`}
+            : `100×100×48 • LOD ${lodLevel} (${totalTris.toLocaleString()} tris)`}
         </div>
       </div>
     </div>

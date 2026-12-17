@@ -54,6 +54,7 @@ export interface VoxelChunkData {
   centerLonCentideg: number;
   stepCentideg: number;
   stepDeg: number;
+  lodLevel: number;
   isNoSurface: boolean;
   hasLiquid: boolean;
   seaLevelY: number;
@@ -259,7 +260,8 @@ function evaluateWorldColumn(
   surfaceModel: PlanetarySurfaceModel,
   pixelBuffer: { width: number; height: number; pixels: Uint8ClampedArray },
   planetCtx: PixelBiomePlanetContext,
-  landforms: WorldLandforms
+  landforms: WorldLandforms,
+  lodLevel = 0
 ) {
   const seed = surfaceModel.seed;
   const macroH = sampleGridBilinear(surfaceModel.hypsometry, lat, lon);
@@ -276,6 +278,11 @@ function evaluateWorldColumn(
   const baseFbm = fbm2D(lon * 3.8, lat * 3.8, seed, 5);
   const ridge = ridgedFbm2D(lon * 4.5, lat * 4.5, seed + 79, 4);
   const fine = fbm2D(lon * 16.0, lat * 16.0, seed + 151, 3) - 0.5;
+  const lodMicro =
+    lodLevel >= 1
+      ? (fbm2D(lon * 44.0, lat * 44.0, seed + 353, 3) - 0.5) * (lodLevel === 2 ? 0.09 : 0.05) +
+        (lodLevel === 2 ? (ridgedFbm2D(lon * 62.0, lat * 62.0, seed + 419, 2) - 0.5) * 0.06 : 0)
+      : 0;
 
   // Smoothstep bilinearly interpolate height & RGB across the 4 surrounding 1-deg biome texels
   const normLon = ((((wLon + 180) % 360) + 360) % 360);
@@ -304,7 +311,7 @@ function evaluateWorldColumn(
 
   const hTop = h00 + (h10 - h00) * fx;
   const hBot = h01 + (h11 - h01) * fx;
-  let hNorm = hTop + (hBot - hTop) * fy;
+  let hNorm = hTop + (hBot - hTop) * fy + lodMicro;
 
   const w00 = (1 - fx) * (1 - fy);
   const w10 = fx * (1 - fy);
@@ -407,23 +414,27 @@ export function generateVoxelTerrainChunkGrid(
   moon: RealisticMoon | null | undefined,
   centerLat: number,
   centerLon: number,
-  options: { chunkSize?: number; includeClouds?: boolean } = {}
+  options: { lodLevel?: number; includeClouds?: boolean } = {}
 ): VoxelChunkData {
-  const N = Math.max(40, Math.min(100, options.chunkSize ?? 100));
+  const N = 100; // Always keep a 100x100 grid
+  const lodLevel = Math.max(0, Math.min(2, options.lodLevel ?? 0));
   const includeClouds = options.includeClouds ?? true;
-  const half = Math.floor(N / 2);
+  const half = 50;
   const H = 48;
   const halfY = 14;
-  const stepCentideg = 1; // 1 voxel = 1/100 degree (0.01 deg) -> 100x100 covers 1.00° x 1.00°
-  const stepDeg = stepCentideg / CENTIDEG_PER_DEG;
+  // LOD 0: 0.01°/voxel (1.00° span) | LOD 1: 0.005°/voxel (0.50° span) | LOD 2: 0.002°/voxel (0.20° span)
+  const stepDeg = lodLevel === 2 ? 0.002 : lodLevel === 1 ? 0.005 : 0.01;
+  const stepCentideg = stepDeg * CENTIDEG_PER_DEG; // 1.0, 0.5, or 0.2
   const seed = surfaceModel.seed;
 
   const snappedLatCentideg = degToCentideg(centerLat);
   const snappedLonCentideg = degToCentideg(centerLon);
-  const minLat = (snappedLatCentideg - half * stepCentideg) / CENTIDEG_PER_DEG;
-  const maxLat = (snappedLatCentideg + half * stepCentideg) / CENTIDEG_PER_DEG;
-  const minLon = (snappedLonCentideg - half * stepCentideg) / CENTIDEG_PER_DEG;
-  const maxLon = (snappedLonCentideg + half * stepCentideg) / CENTIDEG_PER_DEG;
+  const centerLatDeg = snappedLatCentideg / CENTIDEG_PER_DEG;
+  const centerLonDeg = snappedLonCentideg / CENTIDEG_PER_DEG;
+  const minLat = centerLatDeg - half * stepDeg;
+  const maxLat = centerLatDeg + half * stepDeg;
+  const minLon = centerLonDeg - half * stepDeg;
+  const maxLon = centerLonDeg + half * stepDeg;
 
   const occ = new Uint8Array(N * H * N);
   const solidHeights = new Int32Array(N * N);
@@ -507,6 +518,7 @@ export function generateVoxelTerrainChunkGrid(
       centerLonCentideg: snappedLonCentideg,
       stepCentideg,
       stepDeg,
+      lodLevel,
       isNoSurface: true,
       hasLiquid: false,
       seaLevelY: 0,
@@ -551,16 +563,14 @@ export function generateVoxelTerrainChunkGrid(
   const fissureArr = new Float32Array(N * N);
 
   for (let iz = 0; iz < N; iz++) {
-    const latCd = Math.max(-89 * CENTIDEG_PER_DEG, Math.min(89 * CENTIDEG_PER_DEG, snappedLatCentideg + (half - iz) * stepCentideg));
-    const lat = latCd / CENTIDEG_PER_DEG;
-    const latGridIdx = Math.round(latCd / stepCentideg);
+    const lat = Math.max(-89.9, Math.min(89.9, centerLatDeg + (half - iz) * stepDeg));
+    const latGridIdx = Math.round(lat / stepDeg);
     for (let ix = 0; ix < N; ix++) {
-      const lonCd = snappedLonCentideg + (ix - half) * stepCentideg;
-      const lon = lonCd / CENTIDEG_PER_DEG;
-      const lonGridIdx = Math.round(lonCd / stepCentideg);
+      const lon = centerLonDeg + (ix - half) * stepDeg;
+      const lonGridIdx = Math.round(lon / stepDeg);
       const cIdx = iz * N + ix;
 
-      const ev = evaluateWorldColumn(lat, lon, surfaceModel, pixelBuffer, planetCtx, landforms);
+      const ev = evaluateWorldColumn(lat, lon, surfaceModel, pixelBuffer, planetCtx, landforms, lodLevel);
       const hY = Math.max(3, Math.min(H - 9, Math.round(4 + ev.hClamped * 30)));
       solidHeights[cIdx] = hY;
 
@@ -700,6 +710,7 @@ export function generateVoxelTerrainChunkGrid(
     centerLonCentideg: snappedLonCentideg,
     stepCentideg,
     stepDeg,
+    lodLevel,
     isNoSurface: false,
     hasLiquid: surfaceModel.hasLiquid,
     seaLevelY,
@@ -720,15 +731,17 @@ export function generateOuterLowResTerrainGeometry(
   planet: RealisticPlanetBody,
   moon: RealisticMoon | null | undefined
 ): THREE.BufferGeometry {
-  const gridN = 96;
-  const outerHalf = (chunk.dimX * 3.4) / 2;
+  const gridN = 101;
+  const outerHalf = 150;
   const cellWorld = (outerHalf * 2) / (gridN - 1);
-  const innerHalf = chunk.dimX / 2 - 2;
+  const innerHalf = chunk.halfX - 3; // 3-unit overlap collar tucked cleanly under chunk border
 
-  const minLat = (chunk.centerLatCentideg - outerHalf * chunk.stepCentideg) / CENTIDEG_PER_DEG;
-  const maxLat = (chunk.centerLatCentideg + outerHalf * chunk.stepCentideg) / CENTIDEG_PER_DEG;
-  const minLon = (chunk.centerLonCentideg - outerHalf * chunk.stepCentideg) / CENTIDEG_PER_DEG;
-  const maxLon = (chunk.centerLonCentideg + outerHalf * chunk.stepCentideg) / CENTIDEG_PER_DEG;
+  const centerLatDeg = chunk.centerLatCentideg / CENTIDEG_PER_DEG;
+  const centerLonDeg = chunk.centerLonCentideg / CENTIDEG_PER_DEG;
+  const minLat = centerLatDeg - outerHalf * chunk.stepDeg;
+  const maxLat = centerLatDeg + outerHalf * chunk.stepDeg;
+  const minLon = centerLonDeg - outerHalf * chunk.stepDeg;
+  const maxLon = centerLonDeg + outerHalf * chunk.stepDeg;
 
   const pBarAtmo = (moon ? moon.pressureBar : planet.pressureBar) ?? 0;
   const atmoCraterFloor = pBarAtmo < 0.02 ? 0.72 : pBarAtmo < 0.25 ? 0.48 : pBarAtmo < 0.85 ? 0.26 : 0;
@@ -756,10 +769,10 @@ export function generateOuterLowResTerrainGeometry(
 
   for (let iz = 0; iz < gridN; iz++) {
     const wz = -outerHalf + iz * cellWorld;
-    const lat = Math.max(-89.9, Math.min(89.9, (chunk.centerLatCentideg - wz * chunk.stepCentideg) / CENTIDEG_PER_DEG));
+    const lat = Math.max(-89.9, Math.min(89.9, centerLatDeg - wz * chunk.stepDeg));
     for (let ix = 0; ix < gridN; ix++) {
       const wx = -outerHalf + ix * cellWorld;
-      const lon = (chunk.centerLonCentideg + wx * chunk.stepCentideg) / CENTIDEG_PER_DEG;
+      const lon = centerLonDeg + wx * chunk.stepDeg;
       const vIdx = iz * gridN + ix;
 
       let wy = 0;
@@ -770,7 +783,7 @@ export function generateOuterLowResTerrainGeometry(
         const stormSwirl = ridgedFbm2D(lon * 0.35 + eddy * 1.4, lat * 0.35, seed + 509, 3);
         const jetWave = Math.sin(lat * 0.42 + eddy * 3.8) * 0.5 + 0.5;
         const baseDeckY = 14 + jetWave * 8 + stormSwirl * 6;
-        wy = baseDeckY - chunk.halfY - 0.2;
+        wy = baseDeckY - chunk.halfY - 0.08;
         const decoded = samplePixelBiomeAtLatLon(lat, lon, pixelBuffer, planetCtx, true);
         col = mixRgb(mixRgb(bandDark, bandLight, jetWave), [
           decoded.pixelRgb[0] / 255,
@@ -778,8 +791,21 @@ export function generateOuterLowResTerrainGeometry(
           decoded.pixelRgb[2] / 255,
         ], 0.55);
       } else {
-        const ev = evaluateWorldColumn(lat, lon, surfaceModel, pixelBuffer, planetCtx, landforms);
-        wy = 4 + ev.hClamped * 38 - chunk.halfY - 0.3;
+        const ev = evaluateWorldColumn(lat, lon, surfaceModel, pixelBuffer, planetCtx, landforms, 0);
+        const floatY = 4 + ev.hClamped * 30 - chunk.halfY;
+
+        // Stitch inner boundary smoothly to the exact quantized chunk border height (eliminates seam cliffs)
+        const distFromEdge = Math.max(Math.abs(wx) - chunk.halfX, Math.abs(wz) - chunk.halfZ);
+        if (distFromEdge < 10) {
+          const cx = Math.max(0, Math.min(chunk.dimX - 1, Math.round(wx + chunk.halfX)));
+          const cz = Math.max(0, Math.min(chunk.dimZ - 1, Math.round(wz + chunk.halfZ)));
+          const borderY = (chunk.solidHeights[cz * chunk.dimX + cx] ?? 4) - chunk.halfY - 0.08;
+          const blendT = Math.max(0, Math.min(1, distFromEdge / 10));
+          const smoothT = blendT * blendT * (3 - 2 * blendT);
+          wy = borderY + (floatY - borderY) * smoothT;
+        } else {
+          wy = floatY;
+        }
         col = [ev.decoded.pixelRgb[0] / 255, ev.decoded.pixelRgb[1] / 255, ev.decoded.pixelRgb[2] / 255];
       }
 
