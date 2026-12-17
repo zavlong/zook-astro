@@ -44,7 +44,7 @@ export function buildSmoothedChunkMesh(
   targetGroup: 'solid' | 'emissive' | 'clouds',
   options: { smoothPasses?: number; uvScale?: number } = {}
 ): BuiltVoxelGeometry | null {
-  const { dimX, dimY, dimZ, halfX, halfY, halfZ, occ, solidHeights, colRgb } = chunk;
+  const { dimX, dimY, dimZ, halfX, halfZ, worldBaseY, occ, solidHeights, colRgb } = chunk;
   const smoothPasses = options.smoothPasses ?? 3;
 
   const matchesTarget = (t: number): boolean => {
@@ -72,11 +72,12 @@ export function buildSmoothedChunkMesh(
       ];
     }
     const hY = solidHeights[cIdx];
-    if (y === hY) {
+    const wy = y + worldBaseY;
+    if (wy === hY) {
       if (chunk.hasLiquid && chunk.seaLevelY > hY) return chunk.sedimentRgb;
       return [colRgb[cIdx * 3], colRgb[cIdx * 3 + 1], colRgb[cIdx * 3 + 2]];
     }
-    if (t === VOXEL_BLOCK.BASALT || y <= 3) return chunk.basaltRgb;
+    if (t === VOXEL_BLOCK.BASALT || wy <= -18) return chunk.basaltRgb;
     return chunk.crustRgb;
   };
 
@@ -134,11 +135,11 @@ export function buildSmoothedChunkMesh(
       vIdx = posList.length / 3;
       cornerToVert[key] = vIdx;
       ensureAdjCap(vIdx + 1);
-      posList.push(cx - halfX - 0.5, cy - halfY - 0.5, cz - halfZ - 0.5);
+      posList.push(cx - halfX - 0.5, cy + worldBaseY - 0.5, cz - halfZ - 0.5);
 
       colorSumList.push(r, g, b);
       colorCountList.push(1);
-      pinnedList.push(cx === 0 || cx === dimX || cz === 0 || cz === dimZ || cy === 0 ? 1 : 0);
+      pinnedList.push(cx === 0 || cx === dimX || cz === 0 || cz === dimZ || (cy === 0 && chunk.verticalBoxIdx <= 0) ? 1 : 0);
     } else {
       colorSumList[vIdx * 3] += r;
       colorSumList[vIdx * 3 + 1] += g;
@@ -158,11 +159,11 @@ export function buildSmoothedChunkMesh(
       let yEnd = dimY - 1;
       if (targetGroup === 'clouds') {
         if (chunk.isNoSurface) {
-          yStart = Math.max(4, hY + 1);
-          yEnd = dimY - 2;
+          yStart = Math.max(0, (hY - worldBaseY) + 1);
+          yEnd = dimY - 1;
         } else {
-          yStart = dimY - 4;
-          yEnd = dimY - 2;
+          yStart = 0;
+          yEnd = dimY - 1;
         }
       } else if (!isBorderCol) {
         const hL = solidHeights[z * dimX + (x - 1)];
@@ -170,8 +171,8 @@ export function buildSmoothedChunkMesh(
         const hU = solidHeights[(z - 1) * dimX + x];
         const hD = solidHeights[(z + 1) * dimX + x];
         const minN = Math.min(hL, hR, hU, hD);
-        yStart = Math.max(0, minN - 1);
-        yEnd = Math.min(dimY - 1, hY + 9); // includes trees above hY
+        yStart = Math.max(0, minN - worldBaseY - 1);
+        yEnd = Math.min(dimY - 1, (hY - worldBaseY) + 9); // includes trees above hY
       }
 
       const emitY = (y: number) => {

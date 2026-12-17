@@ -83,7 +83,7 @@ function sampleChunkFloorWorldY(chunk: VoxelChunkData, wx: number, wz: number): 
   const h11 = chunk.solidHeights[z1 * chunk.dimX + x1] ?? 4;
   const hTop = h00 + (h10 - h00) * tx;
   const hBot = h01 + (h11 - h01) * tx;
-  return hTop + (hBot - hTop) * tz - chunk.halfY;
+  return hTop + (hBot - hTop) * tz;
 }
 
 const VoxelCameraRig: React.FC<{
@@ -93,7 +93,9 @@ const VoxelCameraRig: React.FC<{
   globeRadius: number;
   autoLod: boolean;
   currentLod: number;
+  verticalBoxIdx: number;
   onChangeLod: (lod: number) => void;
+  onChangeVerticalBox: (box: number) => void;
   onEdgeCrossSwap: (newCoords: { lat: number; lon: number }) => void;
   onAltitudeUpdate: (info: { aglM: number; aslM: number }) => void;
 }> = ({
@@ -103,7 +105,9 @@ const VoxelCameraRig: React.FC<{
   globeRadius,
   autoLod,
   currentLod,
+  verticalBoxIdx,
   onChangeLod,
+  onChangeVerticalBox,
   onEdgeCrossSwap,
   onAltitudeUpdate,
 }) => {
@@ -142,7 +146,7 @@ const VoxelCameraRig: React.FC<{
     const ctrl = controlsRef.current;
     if (!ctrl) return;
     if (subMode === 'chunk' && voxelChunk) {
-      const chunkKey = `${voxelChunk.centerLatCentideg}_${voxelChunk.centerLonCentideg}_${voxelChunk.lodLevel}`;
+      const chunkKey = `${voxelChunk.centerLatCentideg}_${voxelChunk.centerLonCentideg}_${voxelChunk.lodLevel}_${voxelChunk.verticalBoxIdx}`;
       if (appliedChunkKeyRef.current === chunkKey) return;
       appliedChunkKeyRef.current = chunkKey;
 
@@ -175,6 +179,7 @@ const VoxelCameraRig: React.FC<{
     voxelChunk?.centerLatCentideg,
     voxelChunk?.centerLonCentideg,
     voxelChunk?.lodLevel,
+    voxelChunk?.verticalBoxIdx,
     globeRadius,
     camera,
   ]);
@@ -214,13 +219,36 @@ const VoxelCameraRig: React.FC<{
     if (subMode === 'chunk' && voxelChunk) {
       const floorY = sampleChunkFloorWorldY(voxelChunk, camera.position.x, camera.position.z);
       const minCamY = floorY + 2.0;
-      const maxCamY = 220;
+      const maxCamY = 275;
       if (camera.position.y < minCamY) {
         const lift = minCamY - camera.position.y;
         camera.position.y = minCamY;
         ctrl.target.y += lift * 0.65;
       } else if (camera.position.y > maxCamY) {
         camera.position.y = maxCamY;
+      }
+
+      // Vertical box auto-swapping as camera flies up or down through altitude layers
+      if (swapCooldownRef.current === 0) {
+        if (camera.position.y > voxelChunk.worldBaseY + voxelChunk.dimY - 10 && verticalBoxIdx < 5) {
+          swapCooldownRef.current = 0.35;
+          pendingCameraPlaceRef.current = {
+            camX: camera.position.x,
+            camZ: camera.position.z,
+            lookOffset: ctrl.target.clone().sub(camera.position),
+          };
+          onChangeVerticalBox(verticalBoxIdx + 1);
+          return;
+        } else if (camera.position.y < voxelChunk.worldBaseY + 10 && verticalBoxIdx > -1) {
+          swapCooldownRef.current = 0.35;
+          pendingCameraPlaceRef.current = {
+            camX: camera.position.x,
+            camZ: camera.position.z,
+            lookOffset: ctrl.target.clone().sub(camera.position),
+          };
+          onChangeVerticalBox(verticalBoxIdx - 1);
+          return;
+        }
       }
 
       // Compute & report physical altitude (AGL & ASL in meters)
@@ -324,6 +352,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
 }) => {
   const [subMode, setSubMode] = useState<VoxelSubMode>('chunk');
   const [lodLevel, setLodLevel] = useState<number>(0);
+  const [verticalBoxIdx, setVerticalBoxIdx] = useState<number>(0);
   const [autoLod, setAutoLod] = useState<boolean>(true);
   const [includeClouds, setIncludeClouds] = useState<boolean>(true);
   const [smoothPasses, setSmoothPasses] = useState<number>(3);
@@ -349,6 +378,10 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
     return getVoxelBlockAtlasTexture();
   }, [texVersion]);
 
+  useEffect(() => {
+    setVerticalBoxIdx(0);
+  }, [surfaceModel.seed]);
+
   const voxelChunk = useMemo<VoxelChunkData | null>(() => {
     if (subMode !== 'chunk') return null;
     return generateVoxelTerrainChunkGrid(
@@ -359,7 +392,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
       moon,
       selectedCoords.lat,
       selectedCoords.lon,
-      { lodLevel, includeClouds }
+      { lodLevel, verticalBoxIdx, includeClouds }
     );
   }, [
     subMode,
@@ -369,6 +402,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
     planet,
     moon,
     lodLevel,
+    verticalBoxIdx,
     includeClouds,
     selectedCoords.lat,
     selectedCoords.lon,
@@ -538,7 +572,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            Voxel 100²×120 (LOD {lodLevel} • {displayLatLabel}, {displayLonLabel})
+            Voxel 100²×64 (Box {verticalBoxIdx} • LOD {lodLevel} • {displayLatLabel}, {displayLonLabel})
           </button>
           <button
             type="button"
@@ -818,7 +852,9 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
             globeRadius={globeRadius}
             autoLod={autoLod}
             currentLod={lodLevel}
+            verticalBoxIdx={verticalBoxIdx}
             onChangeLod={setLodLevel}
+            onChangeVerticalBox={setVerticalBoxIdx}
             onEdgeCrossSwap={onSelectCoords}
             onAltitudeUpdate={setAltitudeInfo}
           />
@@ -855,7 +891,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
         <div className="absolute bottom-2.5 right-2.5 pointer-events-none bg-slate-950/85 border border-slate-800 rounded px-2 py-1 text-[10px] font-mono text-slate-400">
           {subMode === 'planet'
             ? `2D Equirectangular Sphere (${pixelBuffer.width}×${pixelBuffer.height}) • Seed #${surfaceModel.seed}`
-            : `100×100×120 • LOD ${lodLevel} (${totalTris.toLocaleString()} tris)`}
+            : `100×64×100 • Box ${verticalBoxIdx} • LOD ${lodLevel} (${totalTris.toLocaleString()} tris)`}
         </div>
 
         {/* Custom Block Texture Uploader Popover */}
