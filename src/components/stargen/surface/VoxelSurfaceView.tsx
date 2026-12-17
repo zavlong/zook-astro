@@ -22,7 +22,7 @@ import {
   buildBiomeThreeTextures,
   buildSmoothedChunkMesh,
 } from './voxelMeshBuilder';
-import { PlanetarySkyDome } from './PlanetarySkyDome';
+import { PlanetarySkyDome, computeAtmoSkyAndLighting } from './PlanetarySkyDome';
 import { onBiomeTexturesLoaded } from '../../../core/textures/biomeTextureAtlas';
 import { RealisticPlanetBody } from '../../../core/generation/realisticStarGen';
 import { RealisticMoon } from '../../../types/astrophysics';
@@ -454,6 +454,10 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
     (chunkMeshes?.emissive?.triangleCount ?? 0) +
     (chunkMeshes?.clouds?.triangleCount ?? 0);
 
+  const skyLighting = useMemo(() => {
+    return computeAtmoSkyAndLighting(planet, moon, surfaceModel);
+  }, [planet, moon, surfaceModel]);
+
   const pressureBar = (moon ? moon.pressureBar : planet.pressureBar) ?? 0;
   const globeRadius = 28;
   const camDist = subMode === 'planet' ? globeRadius * 2.45 : 72;
@@ -604,6 +608,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
         >
           <PlanetarySkyDome
             surfaceModel={surfaceModel}
+            skyLighting={skyLighting}
             pressureBar={pressureBar}
             mode={subMode}
             globeRadius={globeRadius}
@@ -611,18 +616,18 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
 
           <hemisphereLight
             args={[
-              surfaceModel.skyColorHex || '#cbd5e1',
-              surfaceModel.skyHorizonHex || '#1e293b',
-              0.62,
+              skyLighting.hemiSkyHex,
+              skyLighting.hemiGroundHex,
+              0.55 + skyLighting.atmoDensity * 0.25,
             ]}
           />
-          <ambientLight intensity={0.24} color="#94a3b8" />
+          <ambientLight intensity={0.18 + skyLighting.atmoDensity * 0.14} color={skyLighting.hemiSkyHex} />
           <directionalLight
             position={[110, 84, 90]}
-            intensity={1.9}
-            color={surfaceModel.starColorHex || '#fff4e6'}
+            intensity={1.95}
+            color={skyLighting.sunLightHex}
           />
-          <directionalLight position={[-65, -35, -55]} intensity={0.28} color="#38bdf8" />
+          <directionalLight position={[-65, -35, -55]} intensity={0.22 + skyLighting.atmoDensity * 0.18} color={skyLighting.horizonHex} />
 
           <RotatingGroup autoSpin={autoSpin} groupRef={groupRef}>
             {subMode === 'planet' ? (

@@ -61,9 +61,16 @@ export function buildSmoothedChunkMesh(
   const getVoxelRgb = (x: number, y: number, z: number, t: number): [number, number, number] => {
     if (t === 4) return [1.0, 0.48, 0.08];
     if (t === 5) return chunk.trunkRgb;
-    if (t === 6) return chunk.floraRgb;
     if (t === 3) return chunk.cloudRgb;
     const cIdx = z * dimX + x;
+    if (t === 6) {
+      // Match tree canopy color to the local biome grass/ground color
+      return [
+        Math.min(1, colRgb[cIdx * 3] * 1.03),
+        Math.min(1, colRgb[cIdx * 3 + 1] * 1.03),
+        Math.min(1, colRgb[cIdx * 3 + 2] * 1.03),
+      ];
+    }
     const hY = solidHeights[cIdx];
     if (y === hY) {
       if (chunk.hasLiquid && chunk.seaLevelY > hY) return chunk.sedimentRgb;
