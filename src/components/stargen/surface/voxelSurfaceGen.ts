@@ -130,11 +130,11 @@ function gatherWorldSpaceLandforms(
   const fissures: WorldLandforms['fissures'] = [];
 
   if (effCraterIntensity > 0.04) {
-    const heroCell = 8;
-    const lat0 = Math.floor((minLat - 6) / heroCell);
-    const lat1 = Math.ceil((maxLat + 6) / heroCell);
-    const lon0 = Math.floor((minLon - 6) / heroCell);
-    const lon1 = Math.ceil((maxLon + 6) / heroCell);
+    const heroCell = 0.9;
+    const lat0 = Math.floor((minLat - 0.6) / heroCell);
+    const lat1 = Math.ceil((maxLat + 0.6) / heroCell);
+    const lon0 = Math.floor((minLon - 0.6) / heroCell);
+    const lon1 = Math.ceil((maxLon + 0.6) / heroCell);
 
     for (let cy = lat0; cy <= lat1; cy++) {
       for (let cx = lon0; cx <= lon1; cx++) {
@@ -142,23 +142,23 @@ function gatherWorldSpaceLandforms(
         const wLat = cy * heroCell + hash2(cx, cy, seed + 23) * heroCell;
         if (wLat < -86 || wLat > 86) continue;
         if (hash2(cx, cy, seed + 37) < effCraterIntensity * 0.85) {
-          const radDeg = 1.6 + hash2(cx, cy, seed + 41) * 2.4;
+          const radDeg = 0.14 + hash2(cx, cy, seed + 41) * 0.22;
           craters.push({
             lon: wLon,
             lat: wLat,
             radDeg,
-            depth: 0.14 + hash2(cx, cy, seed + 53) * 0.12,
-            hasCentralPeak: radDeg > 2.6,
+            depth: 0.16 + hash2(cx, cy, seed + 53) * 0.14,
+            hasCentralPeak: radDeg > 0.24,
           });
         }
       }
     }
 
-    const secCell = 3.5;
-    const sLat0 = Math.floor((minLat - 3) / secCell);
-    const sLat1 = Math.ceil((maxLat + 3) / secCell);
-    const sLon0 = Math.floor((minLon - 3) / secCell);
-    const sLon1 = Math.ceil((maxLon + 3) / secCell);
+    const secCell = 0.35;
+    const sLat0 = Math.floor((minLat - 0.3) / secCell);
+    const sLat1 = Math.ceil((maxLat + 0.3) / secCell);
+    const sLon0 = Math.floor((minLon - 0.3) / secCell);
+    const sLon1 = Math.ceil((maxLon + 0.3) / secCell);
     for (let cy = sLat0; cy <= sLat1; cy++) {
       for (let cx = sLon0; cx <= sLon1; cx++) {
         if (hash2(cx, cy, seed + 101) < effCraterIntensity * 0.55) {
@@ -168,8 +168,8 @@ function gatherWorldSpaceLandforms(
           craters.push({
             lon: wLon,
             lat: wLat,
-            radDeg: 0.55 + hash2(cx, cy, seed + 127) * 0.95,
-            depth: 0.07 + hash2(cx, cy, seed + 131) * 0.07,
+            radDeg: 0.045 + hash2(cx, cy, seed + 127) * 0.075,
+            depth: 0.08 + hash2(cx, cy, seed + 131) * 0.08,
             hasCentralPeak: false,
           });
         }
@@ -178,18 +178,18 @@ function gatherWorldSpaceLandforms(
   }
 
   if (hasVolcanoes) {
-    const vCell = 10;
-    const lat0 = Math.floor((minLat - 6) / vCell);
-    const lat1 = Math.ceil((maxLat + 6) / vCell);
-    const lon0 = Math.floor((minLon - 6) / vCell);
-    const lon1 = Math.ceil((maxLon + 6) / vCell);
+    const vCell = 1.1;
+    const lat0 = Math.floor((minLat - 0.6) / vCell);
+    const lat1 = Math.ceil((maxLat + 0.6) / vCell);
+    const lon0 = Math.floor((minLon - 0.6) / vCell);
+    const lon1 = Math.ceil((maxLon + 0.6) / vCell);
     for (let cy = lat0; cy <= lat1; cy++) {
       for (let cx = lon0; cx <= lon1; cx++) {
         if (hash2(cx, cy, seed + 211) < 0.72) {
           volcanoes.push({
             lon: cx * vCell + hash2(cx, cy, seed + 223) * vCell,
             lat: cy * vCell + hash2(cx, cy, seed + 227) * vCell,
-            radDeg: 2.0 + hash2(cx, cy, seed + 233) * 2.2,
+            radDeg: 0.18 + hash2(cx, cy, seed + 233) * 0.2,
             height: 0.28 + hash2(cx, cy, seed + 241) * 0.18,
           });
         }
@@ -198,11 +198,11 @@ function gatherWorldSpaceLandforms(
   }
 
   if (hasFissures) {
-    const fCell = 12;
-    const lat0 = Math.floor((minLat - 8) / fCell);
-    const lat1 = Math.ceil((maxLat + 8) / fCell);
-    const lon0 = Math.floor((minLon - 8) / fCell);
-    const lon1 = Math.ceil((maxLon + 8) / fCell);
+    const fCell = 1.2;
+    const lat0 = Math.floor((minLat - 0.8) / fCell);
+    const lat1 = Math.ceil((maxLat + 0.8) / fCell);
+    const lon0 = Math.floor((minLon - 0.8) / fCell);
+    const lon1 = Math.ceil((maxLon + 0.8) / fCell);
     for (let cy = lat0; cy <= lat1; cy++) {
       for (let cx = lon0; cx <= lon1; cx++) {
         if (hash2(cx, cy, seed + 307) < 0.65) {
@@ -212,7 +212,7 @@ function gatherWorldSpaceLandforms(
             lat: cy * fCell + hash2(cx, cy, seed + 313) * fCell,
             cosA: Math.cos(ang),
             sinA: Math.sin(ang),
-            halfLenDeg: 5.5 + hash2(cx, cy, seed + 331) * 4.5,
+            halfLenDeg: 0.45 + hash2(cx, cy, seed + 331) * 0.45,
           });
         }
       }
@@ -265,17 +265,17 @@ function evaluateWorldColumn(
   const macroH = sampleGridBilinear(surfaceModel.hypsometry, lat, lon);
 
   // Domain-warp the biome lookup coordinates so 1-deg pixel grid lines never appear straight
-  const warpLon = (fbm2D(lon * 0.75 + 17, lat * 0.75 + 31, seed + 601, 3) - 0.5) * 0.85;
-  const warpLat = (fbm2D(lon * 0.75 + 53, lat * 0.75 + 71, seed + 619, 3) - 0.5) * 0.85;
+  const warpLon = (fbm2D(lon * 2.2 + 17, lat * 2.2 + 31, seed + 601, 3) - 0.5) * 0.45;
+  const warpLat = (fbm2D(lon * 2.2 + 53, lat * 2.2 + 71, seed + 619, 3) - 0.5) * 0.45;
   const wLon = lon + warpLon;
   const wLat = Math.max(-89.9, Math.min(89.9, lat + warpLat));
 
   // Sample the center biome for classification metadata
   const decoded = samplePixelBiomeAtLatLon(wLat, wLon, pixelBuffer, planetCtx, true);
 
-  const baseFbm = fbm2D(lon * 0.34, lat * 0.34, seed, 5);
-  const ridge = ridgedFbm2D(lon * 0.42, lat * 0.42, seed + 79, 4);
-  const fine = fbm2D(lon * 1.65, lat * 1.65, seed + 151, 3) - 0.5;
+  const baseFbm = fbm2D(lon * 3.8, lat * 3.8, seed, 5);
+  const ridge = ridgedFbm2D(lon * 4.5, lat * 4.5, seed + 79, 4);
+  const fine = fbm2D(lon * 16.0, lat * 16.0, seed + 151, 3) - 0.5;
 
   // Smoothstep bilinearly interpolate height & RGB across the 4 surrounding 1-deg biome texels
   const normLon = ((((wLon + 180) % 360) + 360) % 360);
@@ -371,13 +371,13 @@ function evaluateWorldColumn(
     const dz = lat - fs.lat;
     const along = Math.abs(dx * fs.sinA - dz * fs.cosA);
     if (along > fs.halfLenDeg) continue;
-    const perp = Math.abs(dx * fs.cosA + dz * fs.sinA + (fbm2D(lon * 0.55, lat * 0.55, seed + 211, 3) - 0.5) * 2.2);
-    if (perp < 0.85) {
+    const perp = Math.abs(dx * fs.cosA + dz * fs.sinA + (fbm2D(lon * 5.5, lat * 5.5, seed + 211, 3) - 0.5) * 0.22);
+    if (perp < 0.085) {
       const endTaper = 1 - along / fs.halfLenDeg;
-      const cleft = (1.0 - perp / 0.85) * endTaper;
+      const cleft = (1.0 - perp / 0.085) * endTaper;
       hNorm -= cleft * 0.22;
-      if (perp < 0.42) {
-        fissureWeight = Math.max(fissureWeight, Math.min(1, (0.42 - perp) / 0.18) * endTaper);
+      if (perp < 0.042) {
+        fissureWeight = Math.max(fissureWeight, Math.min(1, (0.042 - perp) / 0.018) * endTaper);
       }
     }
   }
@@ -409,18 +409,17 @@ export function generateVoxelTerrainChunkGrid(
   centerLon: number,
   options: { chunkSize?: number; includeClouds?: boolean } = {}
 ): VoxelChunkData {
-  const N = Math.max(80, Math.min(240, options.chunkSize ?? 200));
+  const N = Math.max(40, Math.min(100, options.chunkSize ?? 100));
   const includeClouds = options.includeClouds ?? true;
   const half = Math.floor(N / 2);
   const H = 48;
   const halfY = 14;
-  const totalSpanCentideg = 20 * CENTIDEG_PER_DEG; // 2000 centideg = 20.00 deg
-  const stepCentideg = Math.max(1, Math.round(totalSpanCentideg / N)); // 10 at 200, 20 at 100
+  const stepCentideg = 1; // 1 voxel = 1/100 degree (0.01 deg) -> 100x100 covers 1.00° x 1.00°
   const stepDeg = stepCentideg / CENTIDEG_PER_DEG;
   const seed = surfaceModel.seed;
 
-  const snappedLatCentideg = Math.round(degToCentideg(centerLat) / stepCentideg) * stepCentideg;
-  const snappedLonCentideg = Math.round(degToCentideg(centerLon) / stepCentideg) * stepCentideg;
+  const snappedLatCentideg = degToCentideg(centerLat);
+  const snappedLonCentideg = degToCentideg(centerLon);
   const minLat = (snappedLatCentideg - half * stepCentideg) / CENTIDEG_PER_DEG;
   const maxLat = (snappedLatCentideg + half * stepCentideg) / CENTIDEG_PER_DEG;
   const minLon = (snappedLonCentideg - half * stepCentideg) / CENTIDEG_PER_DEG;
