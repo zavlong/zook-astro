@@ -65,7 +65,8 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
   isFullscreen = false,
 }) => {
   const [subMode, setSubMode] = useState<VoxelSubMode>('planet');
-  const [planetRadius, setPlanetRadius] = useState<number>(26);
+  const [planetRadius, setPlanetRadius] = useState<number>(32);
+  const [chunkRes, setChunkRes] = useState<number>(104);
   const [includeClouds, setIncludeClouds] = useState<boolean>(true);
   const [smoothPasses, setSmoothPasses] = useState<number>(3);
   const [autoSpin, setAutoSpin] = useState<boolean>(false);
@@ -94,7 +95,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
       moon,
       selectedCoords.lat,
       selectedCoords.lon,
-      { chunkSize: 68, includeClouds }
+      { chunkSize: chunkRes, includeClouds }
     );
   }, [
     subMode,
@@ -104,6 +105,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
     planet,
     moon,
     planetRadius,
+    chunkRes,
     includeClouds,
     selectedCoords.lat,
     selectedCoords.lon,
@@ -112,27 +114,22 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
   const meshes = useMemo(() => {
     const solid = buildSmoothedVoxelMesh(voxelGrid, 1, {
       smoothPasses,
-      uvScale: subMode === 'planet' ? 0.16 : 0.11,
-    });
-    const liquid = buildSmoothedVoxelMesh(voxelGrid, 2, {
-      smoothPasses: Math.min(2, smoothPasses),
-      uvScale: 0.12,
+      uvScale: subMode === 'planet' ? 0.14 : 0.09,
     });
     const emissive = buildSmoothedVoxelMesh(voxelGrid, 4, {
       smoothPasses: Math.min(2, smoothPasses),
-      uvScale: 0.14,
+      uvScale: 0.12,
     });
     const clouds = buildSmoothedVoxelMesh(voxelGrid, 3, {
       smoothPasses: Math.min(2, smoothPasses),
       uvScale: 0.08,
     });
-    return { solid, liquid, emissive, clouds };
+    return { solid, emissive, clouds };
   }, [voxelGrid, smoothPasses, subMode]);
 
   useEffect(() => {
     return () => {
       meshes.solid?.geometry.dispose();
-      meshes.liquid?.geometry.dispose();
       meshes.emissive?.geometry.dispose();
       meshes.clouds?.geometry.dispose();
     };
@@ -206,11 +203,10 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
 
   const totalTris =
     (meshes.solid?.triangleCount ?? 0) +
-    (meshes.liquid?.triangleCount ?? 0) +
     (meshes.emissive?.triangleCount ?? 0) +
     (meshes.clouds?.triangleCount ?? 0);
 
-  const camDist = subMode === 'planet' ? planetRadius * 2.45 : 64;
+  const camDist = subMode === 'planet' ? planetRadius * 2.45 : chunkRes * 0.92;
 
   return (
     <div className="w-full flex flex-col gap-2">
@@ -266,14 +262,14 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
             </button>
           </div>
 
-          {subMode === 'planet' && (
+          {subMode === 'planet' ? (
             <div className="flex items-center gap-1 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5">
               <Box className="w-3 h-3 text-violet-400" />
               <span className="text-[10px] text-slate-400">RES:</span>
               {[
-                { label: 'Low', r: 20 },
-                { label: 'Med', r: 26 },
-                { label: 'High', r: 32 },
+                { label: '24', r: 24 },
+                { label: '32', r: 32 },
+                { label: '40', r: 40 },
               ].map((opt) => (
                 <button
                   key={opt.r}
@@ -282,6 +278,29 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
                   className={`px-1.5 py-0.5 rounded text-[10px] cursor-pointer ${
                     planetRadius === opt.r
                       ? 'bg-violet-600 text-white font-bold'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="flex items-center gap-1 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5">
+              <Box className="w-3 h-3 text-emerald-400" />
+              <span className="text-[10px] text-slate-400">GRID:</span>
+              {[
+                { label: '68²', c: 68 },
+                { label: '104²', c: 104 },
+                { label: '128²', c: 128 },
+              ].map((opt) => (
+                <button
+                  key={opt.c}
+                  type="button"
+                  onClick={() => setChunkRes(opt.c)}
+                  className={`px-1.5 py-0.5 rounded text-[10px] cursor-pointer ${
+                    chunkRes === opt.c
+                      ? 'bg-emerald-600 text-white font-bold'
                       : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -326,8 +345,8 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
         }`}
       >
         <Canvas
-          key={`${subMode}-${planetRadius}`}
-          camera={{ position: [camDist * 0.72, camDist * 0.52, camDist * 0.72], fov: 45, near: 0.5, far: 400 }}
+          key={`${subMode}-${planetRadius}-${chunkRes}`}
+          camera={{ position: [camDist * 0.72, camDist * 0.52, camDist * 0.72], fov: 45, near: 0.5, far: 600 }}
           dpr={[1, 2]}
         >
           <color attach="background" args={['#050811']} />
@@ -352,7 +371,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
                   vertexColors
                   map={textures.detailMap}
                   bumpMap={textures.bumpMap}
-                  bumpScale={0.32}
+                  bumpScale={0.55}
                   roughness={0.86}
                   metalness={0.04}
                 />
@@ -376,22 +395,43 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
               </mesh>
             )}
 
-            {meshes.liquid && (
+            {voxelGrid.hasLiquid && subMode === 'chunk' && (
               <mesh
-                geometry={meshes.liquid.geometry}
+                position={[-0.5, voxelGrid.seaLevelWorldY, -0.5]}
+                rotation={[-Math.PI / 2, 0, 0]}
                 onPointerMove={handlePointerMove}
                 onPointerOut={() => setHoverInfo(null)}
                 onClick={handleClick}
               >
+                <planeGeometry args={[voxelGrid.dimX, voxelGrid.dimZ]} />
                 <meshStandardMaterial
-                  vertexColors
+                  color={voxelGrid.seaColorHex}
                   bumpMap={textures.waterBumpMap}
-                  bumpScale={0.14}
+                  bumpScale={0.08}
                   transparent
-                  opacity={0.78}
-                  roughness={0.16}
-                  metalness={0.24}
-                  depthWrite={false}
+                  opacity={0.76}
+                  roughness={0.14}
+                  metalness={0.22}
+                  side={THREE.DoubleSide}
+                />
+              </mesh>
+            )}
+
+            {voxelGrid.hasLiquid && subMode === 'planet' && (
+              <mesh
+                onPointerMove={handlePointerMove}
+                onPointerOut={() => setHoverInfo(null)}
+                onClick={handleClick}
+              >
+                <sphereGeometry args={[voxelGrid.seaSphereRadius, 64, 48]} />
+                <meshStandardMaterial
+                  color={voxelGrid.seaColorHex}
+                  bumpMap={textures.waterBumpMap}
+                  bumpScale={0.08}
+                  transparent
+                  opacity={0.76}
+                  roughness={0.14}
+                  metalness={0.22}
                 />
               </mesh>
             )}
@@ -412,8 +452,8 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
           <OrbitControls
             enableDamping
             dampingFactor={0.08}
-            minDistance={subMode === 'planet' ? planetRadius * 1.35 : 20}
-            maxDistance={subMode === 'planet' ? planetRadius * 5.2 : 135}
+            minDistance={subMode === 'planet' ? planetRadius * 1.35 : 22}
+            maxDistance={subMode === 'planet' ? planetRadius * 5.2 : chunkRes * 2.2}
           />
         </Canvas>
 

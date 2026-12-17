@@ -32,6 +32,10 @@ export interface VoxelGridData {
   centerLon: number;
   stepDeg: number;
   planetRadius: number;
+  hasLiquid: boolean;
+  seaLevelWorldY: number;
+  seaSphereRadius: number;
+  seaColorHex: string;
 }
 
 function hash3i(x: number, y: number, z: number, seed: number): number {
@@ -90,7 +94,7 @@ export function generateVoxelPlanetGrid(
   planetCtx: PixelBiomePlanetContext,
   options: { radius?: number; includeClouds?: boolean } = {}
 ): VoxelGridData {
-  const R = Math.max(16, Math.min(34, options.radius ?? 26));
+  const R = Math.max(16, Math.min(42, options.radius ?? 32));
   const includeClouds = options.includeClouds ?? true;
   const pad = 4;
   const dim = (R + pad) * 2 + 1;
@@ -167,6 +171,11 @@ export function generateVoxelPlanetGrid(
     }
   }
 
+  const [sr, sg, sb] = surfaceModel.seaPalette.shallowRgb;
+  const seaColorHex = `#${sr.toString(16).padStart(2, '0')}${sg.toString(16).padStart(2, '0')}${sb
+    .toString(16)
+    .padStart(2, '0')}`;
+
   return {
     mode: 'planet',
     dimX: dim,
@@ -181,6 +190,10 @@ export function generateVoxelPlanetGrid(
     centerLon: 0,
     stepDeg: 1,
     planetRadius: R,
+    hasLiquid: surfaceModel.hasLiquid && !surfaceModel.isNoSurface,
+    seaLevelWorldY: 0,
+    seaSphereRadius: seaRadius,
+    seaColorHex,
   };
 }
 
@@ -320,11 +333,12 @@ export function generateVoxelTerrainChunkGrid(
   centerLon: number,
   options: { chunkSize?: number; includeClouds?: boolean } = {}
 ): VoxelGridData {
-  const N = Math.max(48, Math.min(80, options.chunkSize ?? 68));
+  const N = Math.max(48, Math.min(128, options.chunkSize ?? 104));
   const includeClouds = options.includeClouds ?? true;
   const half = Math.floor(N / 2);
-  const H = 36;
-  const stepDeg = 0.25; // Fixed global 0.25-deg voxel lattice
+  const H = 48;
+  const halfY = 14;
+  const stepDeg = 0.16; // High-res global 0.16-deg voxel lattice
   const seed = surfaceModel.seed;
 
   // Snap center to global 0.25-deg lattice so voxel columns never jitter
@@ -378,7 +392,7 @@ export function generateVoxelTerrainChunkGrid(
   const solidHeights = new Int32Array(N * N);
   const seaLevelY =
     surfaceModel.hasLiquid && !surfaceModel.isNoSurface
-      ? Math.max(4, Math.round(5 + surfaceModel.seaLevelNormalized * 16))
+      ? Math.max(5, Math.round(6 + surfaceModel.seaLevelNormalized * 22))
       : 0;
 
   const basaltRgb = hexToRgb01(surfaceModel.compositionPalette.basaltHex);
@@ -502,7 +516,7 @@ export function generateVoxelTerrainChunkGrid(
       }
 
       const hClamped = Math.max(0.02, Math.min(1.0, hNorm));
-      const hY = Math.max(2, Math.min(H - 6, Math.round(3 + hClamped * 22)));
+      const hY = Math.max(3, Math.min(H - 8, Math.round(4 + hClamped * 30)));
       solidHeights[cIdx] = hY;
 
       const [pr, pg, pb] = decoded.pixelRgb;
@@ -630,13 +644,18 @@ export function generateVoxelTerrainChunkGrid(
 
   void sampleSurfacePoint(surfaceModel, planet, moon, snappedLat, snappedLon);
 
+  const [sr, sg, sb] = surfaceModel.seaPalette.shallowRgb;
+  const seaColorHex = `#${sr.toString(16).padStart(2, '0')}${sg.toString(16).padStart(2, '0')}${sb
+    .toString(16)
+    .padStart(2, '0')}`;
+
   return {
     mode: 'chunk',
     dimX: N,
     dimY: H,
     dimZ: N,
     halfX: half,
-    halfY: 10,
+    halfY,
     halfZ: half,
     occ,
     rgb,
@@ -644,5 +663,9 @@ export function generateVoxelTerrainChunkGrid(
     centerLon: snappedLon,
     stepDeg,
     planetRadius: 0,
+    hasLiquid: surfaceModel.hasLiquid && !surfaceModel.isNoSurface,
+    seaLevelWorldY: seaLevelY - halfY + 0.35,
+    seaSphereRadius: 0,
+    seaColorHex,
   };
 }
