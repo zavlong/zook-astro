@@ -216,9 +216,43 @@ export function createFromTemplate(
       mol = attachAtomToTarget(mol, cBetaId, 'S', 1);
     }
     if (key === 'phenylalanine') {
+      // Attach C_beta, then a real 6-carbon alternating-double-bond phenyl ring (C9H11NO2)
       mol = attachAtomToTarget(mol, 2, 'C', 1);
-      const cBetaId = mol.atoms[mol.atoms.length - 1].id;
-      mol = attachAtomToTarget(mol, cBetaId, 'C', 1);
+      const cBeta = mol.atoms[mol.atoms.length - 1];
+      const baseId = mol.nextId;
+      const ringRadius = 1.15;
+      // Place benzene ring extending downward from cBeta
+      const ringCenters = [
+        { x: 0, y: -1.15, z: 0 },
+        { x: 1.0, y: -1.72, z: 0.15 },
+        { x: 1.0, y: -2.87, z: 0.15 },
+        { x: 0, y: -3.45, z: 0 },
+        { x: -1.0, y: -2.87, z: -0.15 },
+        { x: -1.0, y: -1.72, z: -0.15 },
+      ];
+      const ringAtoms: CustomAtom[] = ringCenters.map((p, idx) => ({
+        id: baseId + idx,
+        element: 'C',
+        x: cBeta.x + p.x,
+        y: cBeta.y + p.y,
+        z: cBeta.z + p.z,
+      }));
+      const ringBonds: CustomBond[] = [
+        { id: baseId + 10, a: cBeta.id, b: ringAtoms[0].id, order: 1 },
+        { id: baseId + 11, a: ringAtoms[0].id, b: ringAtoms[1].id, order: 2 },
+        { id: baseId + 12, a: ringAtoms[1].id, b: ringAtoms[2].id, order: 1 },
+        { id: baseId + 13, a: ringAtoms[2].id, b: ringAtoms[3].id, order: 2 },
+        { id: baseId + 14, a: ringAtoms[3].id, b: ringAtoms[4].id, order: 1 },
+        { id: baseId + 15, a: ringAtoms[4].id, b: ringAtoms[5].id, order: 2 },
+        { id: baseId + 16, a: ringAtoms[5].id, b: ringAtoms[0].id, order: 1 },
+      ];
+      mol = {
+        ...mol,
+        nextId: baseId + 20,
+        atoms: [...mol.atoms, ...ringAtoms],
+        bonds: [...mol.bonds, ...ringBonds],
+      };
+      void ringRadius;
     }
     return saturateWithHydrogens(mol);
   }
