@@ -889,7 +889,15 @@ export function generateOuterLowResTerrainGeometry(
     for (let ix = 0; ix < gridN - 1; ix++) {
       const cx = -outerHalf + (ix + 0.5) * cellWorld;
       const cz = -outerHalf + (iz + 0.5) * cellWorld;
-      if (Math.abs(cx) < innerHalf && Math.abs(cz) < innerHalf) continue;
+      if (Math.abs(cx) < innerHalf && Math.abs(cz) < innerHalf) {
+        const gx = Math.max(0, Math.min(chunk.dimX - 1, Math.round(cx + chunk.halfX)));
+        const gz = Math.max(0, Math.min(chunk.dimZ - 1, Math.round(cz + chunk.halfZ)));
+        const groundWorldY = chunk.solidHeights[gz * chunk.dimX + gx] ?? 0;
+        // Only cut out the inner square when the active vertical box actually contains that ground surface
+        if (groundWorldY >= chunk.worldBaseY && groundWorldY < chunk.worldBaseY + chunk.dimY) {
+          continue;
+        }
+      }
       const a = iz * gridN + ix;
       const b = a + 1;
       const c = (iz + 1) * gridN + ix;
