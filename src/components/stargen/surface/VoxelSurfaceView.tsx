@@ -84,12 +84,15 @@ const VoxelCameraRig: React.FC<{
   subMode: VoxelSubMode;
   voxelChunk: VoxelChunkData | null;
   globeRadius: number;
-}> = ({ subMode, voxelChunk, globeRadius }) => {
+  onEdgeCrossSwap: (newCoords: { lat: number; lon: number }) => void;
+}> = ({ subMode, voxelChunk, globeRadius, onEdgeCrossSwap }) => {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const { camera } = useThree();
   const keysRef = useRef<Set<string>>(new Set());
   const forwardVec = useMemo(() => new THREE.Vector3(), []);
   const rightVec = useMemo(() => new THREE.Vector3(), []);
+  const seamlessShiftRef = useRef<{ dx: number; dz: number } | null>(null);
+  const swapCooldownRef = useRef<number>(0);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -106,16 +109,27 @@ const VoxelCameraRig: React.FC<{
     };
   }, []);
 
-  // Place camera & nearby focus point right in front of the user on chunk entry
+  // Place camera on initial entry or apply seamless offset on edge-crossing tile swap
   useEffect(() => {
     const ctrl = controlsRef.current;
     if (!ctrl) return;
     if (subMode === 'chunk' && voxelChunk) {
+      if (seamlessShiftRef.current) {
+        const { dx, dz } = seamlessShiftRef.current;
+        seamlessShiftRef.current = null;
+        camera.position.x -= dx;
+        camera.position.z -= dz;
+        ctrl.target.x -= dx;
+        ctrl.target.z -= dz;
+        ctrl.update();
+        return;
+      }
       const centerFloorY = sampleChunkFloorWorldY(voxelChunk, 0, 0);
       camera.position.set(0, centerFloorY + 4.5, 5.5);
       ctrl.target.set(0, centerFloorY + 3.8, 1.5);
       ctrl.update();
     } else {
+      seamlessShiftRef.current = null;
       camera.position.set(globeRadius * 1.75, globeRadius * 0.9, globeRadius * 1.75);
       ctrl.target.set(0, 0, 0);
       ctrl.update();
@@ -125,8 +139,11 @@ const VoxelCameraRig: React.FC<{
   useFrame((_, delta) => {
     const ctrl = controlsRef.current;
     if (!ctrl) return;
+    if (swapCooldownRef.current > 0) {
+      swapCooldownRef.current = Math.max(0, swapCooldownRef.current - delta);
+    }
 
-    // Optional WASD / Arrow movement in chunk mode
+    // WASD / Arrow movement in chunk mode
     if (subMode === 'chunk' && voxelChunk && keysRef.current.size > 0) {
       const speed = (keysRef.current.has('ShiftLeft') || keysRef.current.has('ShiftRight') ? 28 : 14) * Math.min(0.05, delta);
       camera.getWorldDirection(forwardVec);
@@ -146,11 +163,41 @@ const VoxelCameraRig: React.FC<{
       }
     }
 
-    // Ground & world-boundary collision clamping
+    // Seamless edge-crossing tile swap + ground collision
     if (subMode === 'chunk' && voxelChunk) {
-      const maxExtent = voxelChunk.dimX * 1.5;
-      camera.position.x = Math.max(-maxExtent, Math.min(maxExtent, camera.position.x));
-      camera.position.z = Math.max(-maxExtent, Math.min(maxExtent, camera.position.z));
+      const edgeX = voxelChunk.halfX - 1;
+      const edgeZ = voxelChunk.halfZ - 1;
+      if (
+        swapCooldownRef.current === 0 &&
+        (Math.abs(camera.position.x) > edgeX || Math.abs(camera.position.z) > edgeZ)
+      ) {
+        const stepJumpX = Math.round(voxelChunk.halfX * 0.9);
+        const stepJumpZ = Math.round(voxelChunk.halfZ * 0.9);
+        const dx = camera.position.x > edgeX ? stepJumpX : camera.position.x < -edgeX ? -stepJumpX : 0;
+        const dz = camera.position.z > edgeZ ? stepJumpZ : camera.position.z < -edgeZ ? -stepJumpZ : 0;
+
+        if (dx !== 0 || dz !== 0) {
+          const nextLatCd = Math.max(
+            -8900,
+            Math.min(8900, voxelChunk.centerLatCentideg - dz * voxelChunk.stepCentideg)
+          );
+          let nextLonCd = voxelChunk.centerLonCentideg + dx * voxelChunk.stepCentideg;
+          if (nextLonCd > 18000) nextLonCd -= 36000;
+          if (nextLonCd < -18000) nextLonCd += 36000;
+
+          const actualDx = Math.round((nextLonCd - voxelChunk.centerLonCentideg) / voxelChunk.stepCentideg);
+          const actualDz = Math.round((voxelChunk.centerLatCentideg - nextLatCd) / voxelChunk.stepCentideg);
+          if (actualDx !== 0 || actualDz !== 0) {
+            seamlessShiftRef.current = { dx: actualDx, dz: actualDz };
+            swapCooldownRef.current = 0.25;
+            onEdgeCrossSwap({
+              lat: centidegToDeg(nextLatCd),
+              lon: centidegToDeg(nextLonCd),
+            });
+            return;
+          }
+        }
+      }
 
       const floorY = sampleChunkFloorWorldY(voxelChunk, camera.position.x, camera.position.z);
       const minCamY = floorY + 2.0;
@@ -641,6 +688,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
             subMode={subMode}
             voxelChunk={voxelChunk}
             globeRadius={globeRadius}
+            onEdgeCrossSwap={onSelectCoords}
           />
         </Canvas>
 
