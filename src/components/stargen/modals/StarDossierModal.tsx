@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Crosshair, Sliders, X } from 'lucide-react';
+import { Crosshair, Flame, Sliders, X } from 'lucide-react';
 import { RealisticStarNode, RealisticStarSystemResult } from '../types';
 import { BlackHoleIcon } from '../../ui/BlackHoleIcon';
+import { StarSurfaceView } from '../surface/StarSurfaceView';
 import {
   getProceduralStarSpriteDataUrl,
   getStarSpectralPalette,
@@ -40,6 +41,7 @@ export const StarDossierModal: React.FC<StarDossierModalProps> = ({
 
   const palette = getStarSpectralPalette(star);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [activeTab, setActiveTab] = useState<'overview' | 'surface'>('overview');
   const [rotYaw, setRotYaw] = useState(0);
   const [rotPitch, setRotPitch] = useState(0.14);
   const [isDragging, setIsDragging] = useState(false);
@@ -56,7 +58,9 @@ export const StarDossierModal: React.FC<StarDossierModalProps> = ({
       onClick={onClose}
     >
       <div
-        className="bg-[#0e131d] border border-sky-500/60 rounded-2xl max-w-xl w-full p-5 flex flex-col gap-4 shadow-2xl"
+        className={`bg-[#0e131d] border border-sky-500/60 rounded-2xl w-full p-5 flex flex-col gap-4 shadow-2xl transition-all ${
+          activeTab === 'surface' ? 'max-w-4xl' : 'max-w-xl'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex justify-between items-center border-b border-slate-800 pb-3">
@@ -115,6 +119,36 @@ export const StarDossierModal: React.FC<StarDossierModalProps> = ({
           </div>
         </div>
 
+        <div className="flex items-center gap-2 border-b border-slate-800/80 pb-2 text-xs font-mono">
+          <button
+            type="button"
+            onClick={() => setActiveTab('overview')}
+            className={`px-3 py-1 rounded-lg border font-bold cursor-pointer transition ${
+              activeTab === 'overview'
+                ? 'bg-sky-950/80 border-sky-500 text-sky-200'
+                : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+            }`}
+          >
+            Overview &amp; Telemetry
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('surface')}
+            className={`px-3 py-1 rounded-lg border font-bold flex items-center gap-1.5 cursor-pointer transition ${
+              activeTab === 'surface'
+                ? 'bg-orange-950/80 border-orange-500 text-orange-200'
+                : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-white'
+            }`}
+          >
+            <Flame className="w-3.5 h-3.5 text-orange-400" />
+            {isBlackHole ? 'Event Horizon Surface' : 'Photosphere Surface'}
+          </button>
+        </div>
+
+        {activeTab === 'surface' ? (
+          <StarSurfaceView star={star} isBlackHole={isBlackHole} />
+        ) : (
+          <>
         {/* Interactive 3D Colored & Sunspotted Photosphere Portrait */}
         {!isBlackHole && (
           <div className="flex items-center gap-4 bg-[#080d18] p-3.5 rounded-xl border border-slate-800/90">
@@ -225,6 +259,8 @@ export const StarDossierModal: React.FC<StarDossierModalProps> = ({
             <b className="text-emerald-300 text-sm">τ = {star.tau}</b>
           </div>
         </div>
+          </>
+        )}
 
         <div className="flex justify-between items-center text-xs font-mono text-slate-400">
           <span>
