@@ -46,6 +46,7 @@ import {
 import { LocalTileTerrainView } from './LocalTileTerrainView';
 import { FirstPersonSurfaceView } from './FirstPersonSurfaceView';
 import { VoxelSurfaceView } from './VoxelSurfaceView';
+import { formatCentideg, degToCentideg } from './voxelSurfaceGen';
 import { PlanetaryChemistrySection } from './PlanetaryChemistrySection';
 import { SurfaceEcosystemPanel } from './SurfaceEcosystemPanel';
 import { AiImageGenModal, AiImageTarget } from '../modals/AiImageGenModal';
@@ -1235,8 +1236,13 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
               LAT / LONG
             </span>
             <b className="text-sky-200 font-mono text-sm">
-              {currentTelemetry.lat >= 0 ? `${currentTelemetry.lat}°N` : `${Math.abs(currentTelemetry.lat)}°S`},{' '}
-              {currentTelemetry.lon >= 0 ? `${currentTelemetry.lon}°E` : `${Math.abs(currentTelemetry.lon)}°W`}
+              {currentTelemetry.lat >= 0
+                ? `${formatCentideg(degToCentideg(currentTelemetry.lat))}N`
+                : `${formatCentideg(degToCentideg(Math.abs(currentTelemetry.lat)))}S`}
+              ,{' '}
+              {currentTelemetry.lon >= 0
+                ? `${formatCentideg(degToCentideg(currentTelemetry.lon))}E`
+                : `${formatCentideg(degToCentideg(Math.abs(currentTelemetry.lon)))}W`}
             </b>
           </div>
 

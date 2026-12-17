@@ -10,9 +10,9 @@ import {
 } from './pixelBiomeBackup';
 import {
   VoxelChunkData,
-  arcsecToDeg,
-  degToArcsec,
-  formatArcsecDeg,
+  centidegToDeg,
+  degToCentideg,
+  formatCentideg,
   generateOuterLowResTerrainGeometry,
   generateVoxelTerrainChunkGrid,
 } from './voxelSurfaceGen';
@@ -178,14 +178,14 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
     };
   }, [biomeTextures]);
 
-  const resolveHitCoordsArcsec = (
+  const resolveHitCoordsCentideg = (
     e: ThreeEvent<PointerEvent | MouseEvent>
-  ): { latArcsec: number; lonArcsec: number } | null => {
+  ): { latCd: number; lonCd: number } | null => {
     if (subMode === 'planet') {
       if (e.uv) {
-        const lonArcsec = degToArcsec(e.uv.x * 360 - 180);
-        const latArcsec = degToArcsec(e.uv.y * 180 - 90);
-        return { latArcsec, lonArcsec };
+        const lonCd = degToCentideg(e.uv.x * 360 - 180);
+        const latCd = degToCentideg(e.uv.y * 180 - 90);
+        return { latCd, lonCd };
       }
       return null;
     }
@@ -194,28 +194,28 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
     if (groupRef.current) {
       groupRef.current.worldToLocal(pt);
     }
-    const latArcsec = Math.max(
-      -89 * 3600,
-      Math.min(89 * 3600, Math.round(voxelChunk.centerLatArcsec - pt.z * voxelChunk.stepArcsec))
+    const latCd = Math.max(
+      -8900,
+      Math.min(8900, Math.round(voxelChunk.centerLatCentideg - pt.z * voxelChunk.stepCentideg))
     );
-    const lonArcsec = Math.round(voxelChunk.centerLonArcsec + pt.x * voxelChunk.stepArcsec);
-    return { latArcsec, lonArcsec };
+    const lonCd = Math.round(voxelChunk.centerLonCentideg + pt.x * voxelChunk.stepCentideg);
+    return { latCd, lonCd };
   };
 
   const handlePointerMove = (e: ThreeEvent<PointerEvent>) => {
     e.stopPropagation();
-    const hit = resolveHitCoordsArcsec(e);
+    const hit = resolveHitCoordsCentideg(e);
     if (!hit) return;
     const decoded = samplePixelBiomeAtLatLon(
-      arcsecToDeg(hit.latArcsec),
-      arcsecToDeg(hit.lonArcsec),
+      centidegToDeg(hit.latCd),
+      centidegToDeg(hit.lonCd),
       pixelBuffer,
       planetCtx,
       true
     );
     setHoverInfo({
-      latLabel: formatArcsecDeg(hit.latArcsec),
-      lonLabel: formatArcsecDeg(hit.lonArcsec),
+      latLabel: formatCentideg(hit.latCd),
+      lonLabel: formatCentideg(hit.lonCd),
       biomeName: decoded.biomeName,
       hex: decoded.pixelHex,
     });
@@ -223,11 +223,11 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
 
   const handleClick = (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation();
-    const hit = resolveHitCoordsArcsec(e);
+    const hit = resolveHitCoordsCentideg(e);
     if (hit) {
       onSelectCoords({
-        lat: arcsecToDeg(hit.latArcsec),
-        lon: arcsecToDeg(hit.lonArcsec),
+        lat: centidegToDeg(hit.latCd),
+        lon: centidegToDeg(hit.lonCd),
       });
     }
   };
@@ -241,11 +241,11 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
   const globeRadius = 28;
   const camDist = subMode === 'planet' ? globeRadius * 2.45 : chunkRes * 0.72;
   const displayLatLabel = voxelChunk
-    ? formatArcsecDeg(voxelChunk.centerLatArcsec)
-    : formatArcsecDeg(degToArcsec(selectedCoords.lat));
+    ? formatCentideg(voxelChunk.centerLatCentideg)
+    : formatCentideg(degToCentideg(selectedCoords.lat));
   const displayLonLabel = voxelChunk
-    ? formatArcsecDeg(voxelChunk.centerLonArcsec)
-    : formatArcsecDeg(degToArcsec(selectedCoords.lon));
+    ? formatCentideg(voxelChunk.centerLonCentideg)
+    : formatCentideg(degToCentideg(selectedCoords.lon));
 
   return (
     <div className="w-full flex flex-col gap-2">
@@ -546,7 +546,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
         <div className="absolute bottom-2.5 right-2.5 pointer-events-none bg-slate-950/85 border border-slate-800 rounded px-2 py-1 text-[10px] font-mono text-slate-400">
           {subMode === 'planet'
             ? `2D Equirectangular Sphere (${pixelBuffer.width}×${pixelBuffer.height}) • Seed #${surfaceModel.seed}`
-            : `${chunkRes}×${chunkRes}×48 (${totalTris.toLocaleString()} tris) • Fixed-Point Arcsec`}
+            : `${chunkRes}×${chunkRes}×48 (${totalTris.toLocaleString()} tris) • Integer Centideg`}
         </div>
       </div>
     </div>

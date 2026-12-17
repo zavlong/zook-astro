@@ -15,19 +15,23 @@ import { RealisticPlanetBody } from '../../../core/generation/realisticStarGen';
 import { RealisticMoon } from '../../../types/astrophysics';
 import { fbm2D, ridgedFbm2D, hash2 } from './terrainNoise';
 
-export const ARCSEC_PER_DEG = 3600;
+export const CENTIDEG_PER_DEG = 100;
 
-export function degToArcsec(deg: number): number {
-  return Math.round(deg * ARCSEC_PER_DEG);
+export function degToCentideg(deg: number): number {
+  return Math.round(deg * CENTIDEG_PER_DEG);
 }
 
-export function arcsecToDeg(arcsec: number): number {
-  return +(arcsec / ARCSEC_PER_DEG).toFixed(4);
+export function centidegToDeg(cd: number): number {
+  return Math.round(cd) / CENTIDEG_PER_DEG;
 }
 
-export function formatArcsecDeg(arcsec: number): string {
-  const deg = arcsec / ARCSEC_PER_DEG;
-  return `${Number(deg.toFixed(2))}°`;
+export function formatCentideg(cd: number): string {
+  const rounded = Math.round(cd);
+  const sign = rounded < 0 ? '-' : '';
+  const abs = Math.abs(rounded);
+  const whole = Math.floor(abs / 100);
+  const frac = abs % 100;
+  return `${sign}${whole}.${String(frac).padStart(2, '0')}°`;
 }
 
 export interface VoxelChunkData {
@@ -46,9 +50,9 @@ export interface VoxelChunkData {
   floraRgb: [number, number, number];
   trunkRgb: [number, number, number];
   cloudRgb: [number, number, number];
-  centerLatArcsec: number;
-  centerLonArcsec: number;
-  stepArcsec: number;
+  centerLatCentideg: number;
+  centerLonCentideg: number;
+  stepCentideg: number;
   stepDeg: number;
   isNoSurface: boolean;
   hasLiquid: boolean;
@@ -410,17 +414,17 @@ export function generateVoxelTerrainChunkGrid(
   const half = Math.floor(N / 2);
   const H = 48;
   const halfY = 14;
-  const totalSpanArcsec = 18 * ARCSEC_PER_DEG; // 64800 arcsec = 18 deg
-  const stepArcsec = Math.round(totalSpanArcsec / N); // 324 arcsec at 200, 648 arcsec at 100
-  const stepDeg = stepArcsec / ARCSEC_PER_DEG;
+  const totalSpanCentideg = 20 * CENTIDEG_PER_DEG; // 2000 centideg = 20.00 deg
+  const stepCentideg = Math.max(1, Math.round(totalSpanCentideg / N)); // 10 at 200, 20 at 100
+  const stepDeg = stepCentideg / CENTIDEG_PER_DEG;
   const seed = surfaceModel.seed;
 
-  const snappedLatArcsec = Math.round(degToArcsec(centerLat) / stepArcsec) * stepArcsec;
-  const snappedLonArcsec = Math.round(degToArcsec(centerLon) / stepArcsec) * stepArcsec;
-  const minLat = (snappedLatArcsec - half * stepArcsec) / ARCSEC_PER_DEG;
-  const maxLat = (snappedLatArcsec + half * stepArcsec) / ARCSEC_PER_DEG;
-  const minLon = (snappedLonArcsec - half * stepArcsec) / ARCSEC_PER_DEG;
-  const maxLon = (snappedLonArcsec + half * stepArcsec) / ARCSEC_PER_DEG;
+  const snappedLatCentideg = Math.round(degToCentideg(centerLat) / stepCentideg) * stepCentideg;
+  const snappedLonCentideg = Math.round(degToCentideg(centerLon) / stepCentideg) * stepCentideg;
+  const minLat = (snappedLatCentideg - half * stepCentideg) / CENTIDEG_PER_DEG;
+  const maxLat = (snappedLatCentideg + half * stepCentideg) / CENTIDEG_PER_DEG;
+  const minLon = (snappedLonCentideg - half * stepCentideg) / CENTIDEG_PER_DEG;
+  const maxLon = (snappedLonCentideg + half * stepCentideg) / CENTIDEG_PER_DEG;
 
   const occ = new Uint8Array(N * H * N);
   const solidHeights = new Int32Array(N * N);
@@ -442,10 +446,10 @@ export function generateVoxelTerrainChunkGrid(
     const bandDark = surfaceModel.atmospherePalette.bandDarkRgb.map((v) => v / 255) as [number, number, number];
 
     for (let iz = 0; iz < N; iz++) {
-      const latArcsec = Math.max(-89 * ARCSEC_PER_DEG, Math.min(89 * ARCSEC_PER_DEG, snappedLatArcsec + (half - iz) * stepArcsec));
-      const lat = latArcsec / ARCSEC_PER_DEG;
+      const latCd = Math.max(-89 * CENTIDEG_PER_DEG, Math.min(89 * CENTIDEG_PER_DEG, snappedLatCentideg + (half - iz) * stepCentideg));
+      const lat = latCd / CENTIDEG_PER_DEG;
       for (let ix = 0; ix < N; ix++) {
-        const lon = (snappedLonArcsec + (ix - half) * stepArcsec) / ARCSEC_PER_DEG;
+        const lon = (snappedLonCentideg + (ix - half) * stepCentideg) / CENTIDEG_PER_DEG;
         const cIdx = iz * N + ix;
 
         const eddy = fbm2D(lon * 0.28, lat * 0.55, seed + 401, 4) - 0.5;
@@ -500,9 +504,9 @@ export function generateVoxelTerrainChunkGrid(
       floraRgb,
       trunkRgb,
       cloudRgb,
-      centerLatArcsec: snappedLatArcsec,
-      centerLonArcsec: snappedLonArcsec,
-      stepArcsec,
+      centerLatCentideg: snappedLatCentideg,
+      centerLonCentideg: snappedLonCentideg,
+      stepCentideg,
       stepDeg,
       isNoSurface: true,
       hasLiquid: false,
@@ -516,8 +520,8 @@ export function generateVoxelTerrainChunkGrid(
   const atmoCraterFloor =
     pBarAtmo < 0.02 ? 0.72 : pBarAtmo < 0.25 ? 0.48 : pBarAtmo < 0.85 ? 0.26 : 0;
 
-  const snappedLatDeg = snappedLatArcsec / ARCSEC_PER_DEG;
-  const snappedLonDeg = snappedLonArcsec / ARCSEC_PER_DEG;
+  const snappedLatDeg = snappedLatCentideg / CENTIDEG_PER_DEG;
+  const snappedLonDeg = snappedLonCentideg / CENTIDEG_PER_DEG;
   const centerCrater = sampleGridBilinear(surfaceModel.craterGrid, snappedLatDeg, snappedLonDeg);
   const centerVolc = sampleGridBilinear(surfaceModel.volcanoGrid, snappedLatDeg, snappedLonDeg);
   const centerFrac = sampleGridBilinear(surfaceModel.fractureGrid, snappedLatDeg, snappedLonDeg);
@@ -548,13 +552,13 @@ export function generateVoxelTerrainChunkGrid(
   const fissureArr = new Float32Array(N * N);
 
   for (let iz = 0; iz < N; iz++) {
-    const latArcsec = Math.max(-89 * ARCSEC_PER_DEG, Math.min(89 * ARCSEC_PER_DEG, snappedLatArcsec + (half - iz) * stepArcsec));
-    const lat = latArcsec / ARCSEC_PER_DEG;
-    const latGridIdx = Math.round(latArcsec / stepArcsec);
+    const latCd = Math.max(-89 * CENTIDEG_PER_DEG, Math.min(89 * CENTIDEG_PER_DEG, snappedLatCentideg + (half - iz) * stepCentideg));
+    const lat = latCd / CENTIDEG_PER_DEG;
+    const latGridIdx = Math.round(latCd / stepCentideg);
     for (let ix = 0; ix < N; ix++) {
-      const lonArcsec = snappedLonArcsec + (ix - half) * stepArcsec;
-      const lon = lonArcsec / ARCSEC_PER_DEG;
-      const lonGridIdx = Math.round(lonArcsec / stepArcsec);
+      const lonCd = snappedLonCentideg + (ix - half) * stepCentideg;
+      const lon = lonCd / CENTIDEG_PER_DEG;
+      const lonGridIdx = Math.round(lonCd / stepCentideg);
       const cIdx = iz * N + ix;
 
       const ev = evaluateWorldColumn(lat, lon, surfaceModel, pixelBuffer, planetCtx, landforms);
@@ -693,9 +697,9 @@ export function generateVoxelTerrainChunkGrid(
     floraRgb,
     trunkRgb,
     cloudRgb,
-    centerLatArcsec: snappedLatArcsec,
-    centerLonArcsec: snappedLonArcsec,
-    stepArcsec,
+    centerLatCentideg: snappedLatCentideg,
+    centerLonCentideg: snappedLonCentideg,
+    stepCentideg,
     stepDeg,
     isNoSurface: false,
     hasLiquid: surfaceModel.hasLiquid,
@@ -722,10 +726,10 @@ export function generateOuterLowResTerrainGeometry(
   const cellWorld = (outerHalf * 2) / (gridN - 1);
   const innerHalf = chunk.dimX / 2 - 2;
 
-  const minLat = (chunk.centerLatArcsec - outerHalf * chunk.stepArcsec) / ARCSEC_PER_DEG;
-  const maxLat = (chunk.centerLatArcsec + outerHalf * chunk.stepArcsec) / ARCSEC_PER_DEG;
-  const minLon = (chunk.centerLonArcsec - outerHalf * chunk.stepArcsec) / ARCSEC_PER_DEG;
-  const maxLon = (chunk.centerLonArcsec + outerHalf * chunk.stepArcsec) / ARCSEC_PER_DEG;
+  const minLat = (chunk.centerLatCentideg - outerHalf * chunk.stepCentideg) / CENTIDEG_PER_DEG;
+  const maxLat = (chunk.centerLatCentideg + outerHalf * chunk.stepCentideg) / CENTIDEG_PER_DEG;
+  const minLon = (chunk.centerLonCentideg - outerHalf * chunk.stepCentideg) / CENTIDEG_PER_DEG;
+  const maxLon = (chunk.centerLonCentideg + outerHalf * chunk.stepCentideg) / CENTIDEG_PER_DEG;
 
   const pBarAtmo = (moon ? moon.pressureBar : planet.pressureBar) ?? 0;
   const atmoCraterFloor = pBarAtmo < 0.02 ? 0.72 : pBarAtmo < 0.25 ? 0.48 : pBarAtmo < 0.85 ? 0.26 : 0;
@@ -753,10 +757,10 @@ export function generateOuterLowResTerrainGeometry(
 
   for (let iz = 0; iz < gridN; iz++) {
     const wz = -outerHalf + iz * cellWorld;
-    const lat = Math.max(-89.9, Math.min(89.9, (chunk.centerLatArcsec - wz * chunk.stepArcsec) / ARCSEC_PER_DEG));
+    const lat = Math.max(-89.9, Math.min(89.9, (chunk.centerLatCentideg - wz * chunk.stepCentideg) / CENTIDEG_PER_DEG));
     for (let ix = 0; ix < gridN; ix++) {
       const wx = -outerHalf + ix * cellWorld;
-      const lon = (chunk.centerLonArcsec + wx * chunk.stepArcsec) / ARCSEC_PER_DEG;
+      const lon = (chunk.centerLonCentideg + wx * chunk.stepCentideg) / CENTIDEG_PER_DEG;
       const vIdx = iz * gridN + ix;
 
       let wy = 0;
