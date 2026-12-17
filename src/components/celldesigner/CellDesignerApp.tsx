@@ -41,8 +41,8 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
     moveX: 0,
     moveY: 0,
     pointerActive: false,
-    pointerWorldX: 1500,
-    pointerWorldY: 800,
+    pointerWorldX: 0,
+    pointerWorldY: 0,
     dashPressed: false,
   });
 
@@ -187,7 +187,7 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
 
   const hpPct = Math.round((p.hp / Math.max(1, p.maxHp)) * 100);
   const atpPct = Math.round((p.atp / Math.max(1, p.maxAtp)) * 100);
-  const depthMeters = Math.round((p.y / world.height) * 4000);
+  const lightPct = Math.round(p.localLight * 100);
 
   return (
     <div className="w-full h-full flex flex-col bg-[#03050c] text-slate-100 overflow-hidden relative">
@@ -236,8 +236,9 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
           </div>
 
           <div className="text-[10px] font-mono text-slate-400 flex items-center gap-3">
-            <span>Depth: <strong className="text-cyan-300">{depthMeters}m</strong></span>
+            <span>Light: <strong className="text-cyan-300">{lightPct}%</strong></span>
             <span>Temp: <strong className="text-purple-300">{p.localTempK} K</strong></span>
+            <span>Clones: <strong className="text-emerald-300">{world.clones.length}</strong></span>
           </div>
         </div>
 

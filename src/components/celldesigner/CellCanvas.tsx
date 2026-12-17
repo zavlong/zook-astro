@@ -205,7 +205,7 @@ function drawMicrobeNPC(ctx: CanvasRenderingContext2D, m: MicrobeNPC, time: numb
 
 export const CellCanvas: React.FC<CellCanvasProps> = ({ worldRef, inputRef, onHudTick }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const cameraRef = useRef({ x: 1500, y: 800, zoom: 1.05 });
+  const cameraRef = useRef({ x: 0, y: 0, zoom: 1.05 });
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -248,14 +248,20 @@ export const CellCanvas: React.FC<CellCanvasProps> = ({ worldRef, inputRef, onHu
       ctx.save();
       ctx.scale(dpr, dpr);
 
-      // 1. Ocean Depth Background
+      // 1. Infinite Ocean Background (reacts to local light intensity)
       const solv = SOLVENT_PROPERTIES[p.biochemistry.solvent];
-      const bgGrad = ctx.createLinearGradient(0, -cam.y * cam.zoom + viewH * 0.5, 0, (world.height - cam.y) * cam.zoom + viewH * 0.5);
-      bgGrad.addColorStop(0, solv.oceanBgTop);
-      bgGrad.addColorStop(0.45, solv.oceanBgMid);
+      const bgGrad = ctx.createRadialGradient(viewW * 0.5, viewH * 0.35, 40, viewW * 0.5, viewH * 0.5, Math.max(viewW, viewH) * 0.85);
+      bgGrad.addColorStop(0, p.localLight > 0.55 ? solv.oceanBgTop : solv.oceanBgMid);
+      bgGrad.addColorStop(0.6, solv.oceanBgMid);
       bgGrad.addColorStop(1, solv.oceanBgBottom);
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, viewW, viewH);
+
+      // Visible world-space bounds for strict on-screen culling
+      const halfW = (viewW * 0.5) / cam.zoom + 180;
+      const halfH = (viewH * 0.5) / cam.zoom + 180;
+      const isOnScreen = (wx: number, wy: number, pad = 0) =>
+        Math.abs(wx - cam.x) <= halfW + pad && Math.abs(wy - cam.y) <= halfH + pad;
 
       // World transform
       ctx.save();
@@ -263,30 +269,29 @@ export const CellCanvas: React.FC<CellCanvasProps> = ({ worldRef, inputRef, onHu
       ctx.scale(cam.zoom, cam.zoom);
       ctx.translate(-cam.x, -cam.y);
 
-      // 2. Subtle Photic Light Rays at top
+      // 2. Subtle Infinite Grid / Current Reference Lines
       const isAmmonia = p.biochemistry.solvent === 'ammonia';
-      for (let r = 0; r < 6; r++) {
-        const rx = 250 + r * 500 + Math.sin(world.time * 0.25 + r) * 40;
-        const rayGrad = ctx.createLinearGradient(rx, 0, rx + 80, 700);
-        rayGrad.addColorStop(0, isAmmonia ? 'rgba(192, 132, 252, 0.08)' : 'rgba(56, 189, 248, 0.09)');
-        rayGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
-        ctx.fillStyle = rayGrad;
-        ctx.beginPath();
-        ctx.moveTo(rx - 40, 0);
-        ctx.lineTo(rx + 60, 0);
-        ctx.lineTo(rx + 220, 700);
-        ctx.lineTo(rx - 140, 700);
-        ctx.closePath();
-        ctx.fill();
+      const gridStep = 320;
+      const startGX = Math.floor((cam.x - halfW) / gridStep) * gridStep;
+      const endGX = Math.ceil((cam.x + halfW) / gridStep) * gridStep;
+      const startGY = Math.floor((cam.y - halfH) / gridStep) * gridStep;
+      const endGY = Math.ceil((cam.y + halfH) / gridStep) * gridStep;
+      ctx.strokeStyle = isAmmonia ? 'rgba(168, 85, 247, 0.06)' : 'rgba(56, 189, 248, 0.06)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let gx = startGX; gx <= endGX; gx += gridStep) {
+        ctx.moveTo(gx, startGY);
+        ctx.lineTo(gx, endGY);
       }
+      for (let gy = startGY; gy <= endGY; gy += gridStep) {
+        ctx.moveTo(startGX, gy);
+        ctx.lineTo(endGX, gy);
+      }
+      ctx.stroke();
 
-      // 3. World Boundary Grid
-      ctx.strokeStyle = isAmmonia ? 'rgba(168, 85, 247, 0.15)' : 'rgba(56, 189, 248, 0.15)';
-      ctx.lineWidth = 3;
-      ctx.strokeRect(20, 20, world.width - 40, world.height - 40);
-
-      // 4. Thermal / Cryovolcanic Vents
+      // 3. Thermal / Cryovolcanic Vents (only on-screen)
       for (const v of world.vents) {
+        if (!isOnScreen(v.x, v.y, v.radius)) continue;
         const vGrad = ctx.createRadialGradient(v.x, v.y, 8, v.x, v.y, v.radius);
         vGrad.addColorStop(0, v.kind === 'cryovolcanic' ? 'rgba(34, 211, 238, 0.36)' : 'rgba(251, 146, 60, 0.38)');
         vGrad.addColorStop(0.5, v.kind === 'cryovolcanic' ? 'rgba(56, 189, 248, 0.1)' : 'rgba(234, 88, 12, 0.1)');
@@ -296,7 +301,6 @@ export const CellCanvas: React.FC<CellCanvasProps> = ({ worldRef, inputRef, onHu
         ctx.arc(v.x, v.y, v.radius, 0, Math.PI * 2);
         ctx.fill();
 
-        // Vent chimney
         ctx.fillStyle = v.kind === 'cryovolcanic' ? '#1e293b' : '#292524';
         ctx.beginPath();
         ctx.moveTo(v.x - 24, v.y + 22);
@@ -307,8 +311,9 @@ export const CellCanvas: React.FC<CellCanvasProps> = ({ worldRef, inputRef, onHu
         ctx.fill();
       }
 
-      // 5. Nutrients
+      // 4. Nutrients (only on-screen)
       for (const n of world.nutrients) {
+        if (!isOnScreen(n.x, n.y, n.radius * 3)) continue;
         const pulse = 1 + Math.sin(n.phase) * 0.15;
         ctx.fillStyle = n.color;
         ctx.beginPath();
@@ -320,9 +325,27 @@ export const CellCanvas: React.FC<CellCanvasProps> = ({ worldRef, inputRef, onHu
         ctx.fill();
       }
 
-      // 6. NPC Microbes
+      // 5. NPC Microbes (only on-screen)
       for (const m of world.microbes) {
+        if (!isOnScreen(m.x, m.y, m.radius * 2)) continue;
         drawMicrobeNPC(ctx, m, world.time);
+      }
+
+      // 6. Daughter Clones (spawned by Mitosis)
+      for (const clone of world.clones) {
+        if (!isOnScreen(clone.x, clone.y, clone.radius * 2)) continue;
+        drawSmoothClosedBlob(ctx, clone.x, clone.y, clone.radius, clone.heading, clone.phase, 0.14, 16);
+        const cGrad = ctx.createRadialGradient(clone.x, clone.y, clone.radius * 0.15, clone.x, clone.y, clone.radius * 1.15);
+        cGrad.addColorStop(0, `${clone.color}48`);
+        cGrad.addColorStop(1, `${clone.color}20`);
+        ctx.fillStyle = cGrad;
+        ctx.fill();
+        ctx.strokeStyle = clone.color;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        for (const org of clone.organelles) {
+          drawOrganelle(ctx, org, clone.x, clone.y, clone.radius, world.time, isAmmonia);
+        }
       }
 
       // 7. Player Amoeba

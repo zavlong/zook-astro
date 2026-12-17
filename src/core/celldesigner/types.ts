@@ -173,12 +173,27 @@ export interface FloatingCallout {
   maxLife: number;
 }
 
+export interface CloneCell {
+  id: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  heading: number;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  color: string;
+  phase: number;
+  generation: number;
+  organelles: OrganelleInstance[];
+}
+
 export interface CellWorldState {
-  width: number;
-  height: number;
   time: number;
   nextEntityId: number;
   player: PlayerCellState;
+  clones: CloneCell[];
   nutrients: NutrientParticle[];
   microbes: MicrobeNPC[];
   vents: ThermalVent[];
