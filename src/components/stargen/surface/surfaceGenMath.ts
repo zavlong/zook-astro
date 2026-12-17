@@ -126,6 +126,9 @@ export interface PlanetarySurfaceModel {
     altitudeDeg: number;
     azimuthDeg: number;
     phase: number; // 0 (new) to 1 (full)
+    isParentPlanet?: boolean;
+    hasRings?: boolean;
+    ringColorHex?: string;
   }>;
 }
 
@@ -3532,23 +3535,68 @@ export function generatePlanetarySurfaceModel(
     starTeff
   );
 
-  // Moons in the sky (if viewing host planet)
-  const moonsInSky = !isMoon && planet.moons
-    ? planet.moons.map((m, mIdx) => {
-        const mAngle = (mIdx * (Math.PI * 0.65) + 0.3) % (Math.PI * 2);
-        const alt = 15 + ((mIdx * 25) % 55);
-        const az = ((mAngle * 180) / Math.PI) % 360;
-        const angDiam = Math.max(0.12, +(0.52 * (m.radiusKm / 1737) / (m.a_km / 384400)).toFixed(2));
-        return {
-          name: m.name,
-          angularDiameterDeg: Math.min(3.5, angDiam),
-          visualColor: m.iceFrac > 0.5 ? '#d0e5f5' : '#888f99',
-          altitudeDeg: alt,
-          azimuthDeg: az,
-          phase: 0.25 + ((mIdx * 0.3) % 0.7),
-        };
-      })
-    : [];
+  // Moons & Parent Planet in the sky
+  const planetRadiusKm = (planet.radiusEarth || 1.0) * 6371;
+  const resolvePlanetSkyColor = (): string => {
+    const cls = (planet.planetClass || '').toLowerCase();
+    if (cls.includes('gas giant')) return '#d8b484';
+    if (cls.includes('ice giant')) return '#6fc3e8';
+    if (cls.includes('lava') || cls.includes('molten')) return '#e86128';
+    if ((planet.hydrosphere?.coveragePct ?? 0) > 45) return '#4b86c9';
+    if (planet.iceFrac > 0.5) return '#d8ecfa';
+    return '#b59c82';
+  };
+
+  const moonsInSky: PlanetarySurfaceModel['moonsInSky'] = [];
+  if (!isMoon && planet.moons) {
+    for (let mIdx = 0; mIdx < planet.moons.length; mIdx++) {
+      const m = planet.moons[mIdx];
+      const orbitKm = Math.max(m.radiusKm * 1.25, m.a_km || 384400);
+      const angDiam = (2 * Math.atan(m.radiusKm / orbitKm) * 180) / Math.PI;
+      const mAngle = (mIdx * (Math.PI * 0.65) + 0.3) % (Math.PI * 2);
+      const alt = 16 + ((mIdx * 23) % 52);
+      const az = ((mAngle * 180) / Math.PI) % 360;
+      moonsInSky.push({
+        name: m.name,
+        angularDiameterDeg: Math.max(0.22, Math.min(32, +angDiam.toFixed(2))),
+        visualColor: m.iceFrac > 0.5 ? '#d0e5f5' : '#9aa3b0',
+        altitudeDeg: alt,
+        azimuthDeg: az,
+        phase: 0.25 + ((mIdx * 0.3) % 0.7),
+      });
+    }
+  } else if (isMoon && moon) {
+    // Parent planet hanging prominently in the moon's sky
+    const orbitKm = Math.max(planetRadiusKm * 1.5, moon.a_km || 384400);
+    const parentAngDiam = (2 * Math.atan(planetRadiusKm / orbitKm) * 180) / Math.PI;
+    moonsInSky.push({
+      name: planet.planetClass || 'Parent Planet',
+      angularDiameterDeg: Math.max(0.65, Math.min(52, +parentAngDiam.toFixed(2))),
+      visualColor: resolvePlanetSkyColor(),
+      altitudeDeg: 34,
+      azimuthDeg: 215,
+      phase: 0.65,
+      isParentPlanet: true,
+      hasRings: Boolean(planet.ringSystem),
+      ringColorHex: '#d6c7b2',
+    });
+
+    // Sibling moons in the sky
+    const siblings = (planet.moons || []).filter((m) => m.name !== moon.name);
+    for (let sIdx = 0; sIdx < siblings.length; sIdx++) {
+      const sib = siblings[sIdx];
+      const sepKm = Math.max(sib.radiusKm * 2, Math.abs((sib.a_km || 500000) - orbitKm) + planetRadiusKm * 2);
+      const sibAngDiam = (2 * Math.atan(sib.radiusKm / sepKm) * 180) / Math.PI;
+      moonsInSky.push({
+        name: sib.name,
+        angularDiameterDeg: Math.max(0.18, Math.min(18, +sibAngDiam.toFixed(2))),
+        visualColor: sib.iceFrac > 0.5 ? '#d0e5f5' : '#9aa3b0',
+        altitudeDeg: 18 + ((sIdx * 19) % 48),
+        azimuthDeg: (48 + sIdx * 95) % 360,
+        phase: 0.4 + ((sIdx * 0.25) % 0.5),
+      });
+    }
+  }
 
   const ringSys = planet.ringSystem;
   const hasRings = Boolean(!isMoon && ringSys);

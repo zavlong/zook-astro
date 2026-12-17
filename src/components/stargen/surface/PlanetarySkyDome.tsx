@@ -307,20 +307,43 @@ export const PlanetarySkyDome: React.FC<PlanetarySkyDomeProps> = ({
           <meshBasicMaterial color={surfaceModel.starColorHex || '#fff4e6'} fog={false} />
         </mesh>
 
-        {/* Moons in Sky */}
-        {(surfaceModel.moonsInSky || []).slice(0, 4).map((m, idx) => {
+        {/* Moons & Parent Planet in Sky */}
+        {(surfaceModel.moonsInSky || []).slice(0, 8).map((m, idx) => {
           const alt = (Math.max(10, m.altitudeDeg) * Math.PI) / 180;
           const az = (m.azimuthDeg * Math.PI) / 180;
-          const dist = 680;
+          const dist = m.isParentPlanet ? 640 : 680;
           const mx = dist * Math.cos(alt) * Math.sin(az);
           const my = dist * Math.sin(alt);
           const mz = dist * Math.cos(alt) * Math.cos(az);
-          const mRad = Math.max(0.4, dist * Math.tan((Math.max(0.05, m.angularDiameterDeg || 0.5) * Math.PI) / 360));
+          const mRad = Math.max(0.55, dist * Math.tan((Math.max(0.08, m.angularDiameterDeg || 0.5) * Math.PI) / 360));
           return (
-            <mesh key={`${m.name}-${idx}`} position={[mx, my, mz]}>
-              <sphereGeometry args={[mRad, 18, 14]} />
-              <meshStandardMaterial color={m.visualColor || '#cbd5e1'} roughness={0.85} fog={false} />
-            </mesh>
+            <group key={`${m.name}-${idx}`} position={[mx, my, mz]}>
+              <mesh>
+                <sphereGeometry args={[mRad, m.isParentPlanet ? 32 : 18, m.isParentPlanet ? 24 : 14]} />
+                <meshStandardMaterial
+                  color={m.visualColor || '#cbd5e1'}
+                  emissive={skyLighting.zenithHex}
+                  emissiveIntensity={skyLighting.atmoDensity * 0.55}
+                  roughness={0.85}
+                  fog={false}
+                />
+              </mesh>
+              {m.hasRings && (
+                <mesh rotation={[Math.PI * 0.38, 0.22, 0.15]}>
+                  <ringGeometry args={[mRad * 1.32, mRad * 2.25, 48]} />
+                  <meshStandardMaterial
+                    color={m.ringColorHex || '#d6c7b2'}
+                    emissive={skyLighting.zenithHex}
+                    emissiveIntensity={skyLighting.atmoDensity * 0.4}
+                    side={THREE.DoubleSide}
+                    transparent
+                    opacity={0.78}
+                    roughness={0.8}
+                    fog={false}
+                  />
+                </mesh>
+              )}
+            </group>
           );
         })}
       </group>
