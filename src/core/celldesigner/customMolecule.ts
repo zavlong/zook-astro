@@ -182,10 +182,19 @@ export function attachAtomToTarget(
   } else if (neighborDirs.length === 2) {
     const d1 = neighborDirs[0];
     const d2 = neighborDirs[1];
-    const bis = normalize(-(d1.x + d2.x), -(d1.y + d2.y), -(d1.z + d2.z));
+    const sumX = -(d1.x + d2.x);
+    const sumY = -(d1.y + d2.y);
+    const sumZ = -(d1.z + d2.z);
+    const sumLen = Math.hypot(sumX, sumY, sumZ);
+
+    // Handle collinear 180-deg neighbors where d1 + d2 ≈ 0
+    const ref = Math.abs(d1.y) < 0.85 ? { x: 0, y: 1, z: 0 } : { x: 1, y: 0, z: 0 };
+    const perpFallback = normalize(cross(d1, ref).x, cross(d1, ref).y, cross(d1, ref).z);
+    const bis = sumLen > 0.05 ? { x: sumX / sumLen, y: sumY / sumLen, z: sumZ / sumLen } : perpFallback;
+
     const nRaw = cross(d1, d2);
     const nLen = Math.hypot(nRaw.x, nRaw.y, nRaw.z);
-    const norm = nLen > 0.05 ? { x: nRaw.x / nLen, y: nRaw.y / nLen, z: nRaw.z / nLen } : { x: 0, y: 0, z: 1 };
+    const norm = nLen > 0.05 ? { x: nRaw.x / nLen, y: nRaw.y / nLen, z: nRaw.z / nLen } : normalize(cross(d1, bis).x, cross(d1, bis).y, cross(d1, bis).z);
 
     if (hasMultipleBond || target.element === 'B') {
       dir = bis; // Trigonal planar 120 deg
@@ -244,8 +253,9 @@ export function relaxMolecule3D(mol: CustomMolecule, iterations = 36): CustomMol
   const idToIdx = new Map<number, number>();
   atoms.forEach((a, i) => idToIdx.set(a.id, i));
 
-  // Build adjacency for 1-3 angle repulsion
+  // Build adjacency & max bond order for 1-3 VSEPR angular forces
   const adj: number[][] = atoms.map(() => []);
+  const maxOrder: number[] = atoms.map(() => 1);
   const bondedPairs = new Set<string>();
   for (const b of mol.bonds) {
     const ia = idToIdx.get(b.a);
@@ -253,6 +263,8 @@ export function relaxMolecule3D(mol: CustomMolecule, iterations = 36): CustomMol
     if (ia !== undefined && ib !== undefined) {
       adj[ia].push(ib);
       adj[ib].push(ia);
+      maxOrder[ia] = Math.max(maxOrder[ia], b.order);
+      maxOrder[ib] = Math.max(maxOrder[ib], b.order);
       bondedPairs.add(`${Math.min(ia, ib)}_${Math.max(ia, ib)}`);
     }
   }
@@ -286,16 +298,62 @@ export function relaxMolecule3D(mol: CustomMolecule, iterations = 36): CustomMol
       fz[ib] -= uz;
     }
 
-    // 2. Non-bonded VSEPR / steric repulsion (pushes substituents into 3D)
+    // 2. 1-3 VSEPR Angular Restoring Forces (enforces 109.5° tetrahedral vs 120° planar vs 180° linear)
+    for (let c = 0; c < atoms.length; c++) {
+      const nbrs = adj[c];
+      if (nbrs.length < 2) continue;
+      const el = atoms[c].element;
+      const mOrd = maxOrder[c];
+      const idealCos =
+        mOrd === 3 && nbrs.length === 2
+          ? -1.0 // 180° linear
+          : mOrd === 2 || el === 'B'
+          ? -0.5 // 120° trigonal planar
+          : -1 / 3; // 109.47° tetrahedral (sp3)
+
+      for (let p = 0; p < nbrs.length; p++) {
+        for (let q = p + 1; q < nbrs.length; q++) {
+          const i1 = nbrs[p];
+          const i2 = nbrs[q];
+          const v1x = atoms[i1].x - atoms[c].x;
+          const v1y = atoms[i1].y - atoms[c].y;
+          const v1z = atoms[i1].z - atoms[c].z;
+          const l1 = Math.hypot(v1x, v1y, v1z) || 0.001;
+
+          const v2x = atoms[i2].x - atoms[c].x;
+          const v2y = atoms[i2].y - atoms[c].y;
+          const v2z = atoms[i2].z - atoms[c].z;
+          const l2 = Math.hypot(v2x, v2y, v2z) || 0.001;
+
+          const dot = (v1x * v2x + v1y * v2y + v1z * v2z) / (l1 * l2);
+          // If dot > idealCos, angle is too narrow -> push i1 and i2 apart; if dot < idealCos, pull together
+          const diff = dot - idealCos;
+          const sepX = atoms[i2].x - atoms[i1].x;
+          const sepY = atoms[i2].y - atoms[i1].y;
+          const sepZ = atoms[i2].z - atoms[i1].z;
+          const sepL = Math.hypot(sepX, sepY, sepZ) || 0.001;
+          const kAng = 0.24 * diff;
+          fx[i1] -= (sepX / sepL) * kAng;
+          fy[i1] -= (sepY / sepL) * kAng;
+          fz[i1] -= (sepZ / sepL) * kAng;
+          fx[i2] += (sepX / sepL) * kAng;
+          fy[i2] += (sepY / sepL) * kAng;
+          fz[i2] += (sepZ / sepL) * kAng;
+        }
+      }
+    }
+
+    // 3. Long-range non-bonded steric repulsion (skip 1-2 bonded)
     for (let i = 0; i < atoms.length; i++) {
       for (let j = i + 1; j < atoms.length; j++) {
         if (bondedPairs.has(`${i}_${j}`)) continue;
         const dx = atoms[j].x - atoms[i].x;
         const dy = atoms[j].y - atoms[i].y;
         const dz = atoms[j].z - atoms[i].z;
-        const d2 = dx * dx + dy * dy + dz * dz + 0.04;
+        const d2 = dx * dx + dy * dy + dz * dz + 0.08;
         const dist = Math.sqrt(d2);
-        const rep = 0.22 / d2;
+        if (dist > 2.8) continue;
+        const rep = 0.08 / d2;
         const ux = (dx / dist) * rep;
         const uy = (dy / dist) * rep;
         const uz = (dz / dist) * rep;
