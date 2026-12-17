@@ -7,6 +7,7 @@
 
 import * as THREE from 'three';
 import { VoxelChunkData } from './voxelSurfaceGen';
+import { BLOCK_META_BY_ID, VOXEL_BLOCK } from './voxelBlockTypes';
 import { PlanetarySurfaceModel } from './surfaceGenMath';
 import { getBiomeTextureArchetype } from './detailedBiomeTextures';
 import {
@@ -45,26 +46,25 @@ export function buildSmoothedChunkMesh(
 ): BuiltVoxelGeometry | null {
   const { dimX, dimY, dimZ, halfX, halfY, halfZ, occ, solidHeights, colRgb } = chunk;
   const smoothPasses = options.smoothPasses ?? 3;
-  const uvScale = options.uvScale ?? 0.06;
 
   const matchesTarget = (t: number): boolean => {
-    if (targetGroup === 'solid') return t === 1 || t === 5 || t === 6;
-    if (targetGroup === 'emissive') return t === 4;
-    return t === 3;
+    if (t === VOXEL_BLOCK.AIR) return false;
+    if (targetGroup === 'emissive') return t === VOXEL_BLOCK.LAVA;
+    if (targetGroup === 'clouds') return t === VOXEL_BLOCK.CLOUDS;
+    return t !== VOXEL_BLOCK.LAVA && t !== VOXEL_BLOCK.CLOUDS;
   };
 
   const isOpaqueNeighbor = (t: number): boolean => {
-    if (targetGroup === 'clouds') return t === 3;
-    return t === 1 || t === 4 || t === 5 || t === 6;
+    if (targetGroup === 'clouds') return t === VOXEL_BLOCK.CLOUDS;
+    return t !== VOXEL_BLOCK.AIR && t !== VOXEL_BLOCK.CLOUDS;
   };
 
   const getVoxelRgb = (x: number, y: number, z: number, t: number): [number, number, number] => {
-    if (t === 4) return [1.0, 0.48, 0.08];
-    if (t === 5) return chunk.trunkRgb;
-    if (t === 3) return chunk.cloudRgb;
+    if (t === VOXEL_BLOCK.LAVA) return [1.0, 0.48, 0.08];
+    if (t === VOXEL_BLOCK.WOOD) return chunk.trunkRgb;
+    if (t === VOXEL_BLOCK.CLOUDS) return chunk.cloudRgb;
     const cIdx = z * dimX + x;
-    if (t === 6) {
-      // Match tree canopy color to the local biome grass/ground color
+    if (t === VOXEL_BLOCK.FOLIAGE) {
       return [
         Math.min(1, colRgb[cIdx * 3] * 1.03),
         Math.min(1, colRgb[cIdx * 3 + 1] * 1.03),
@@ -76,7 +76,7 @@ export function buildSmoothedChunkMesh(
       if (chunk.hasLiquid && chunk.seaLevelY > hY) return chunk.sedimentRgb;
       return [colRgb[cIdx * 3], colRgb[cIdx * 3 + 1], colRgb[cIdx * 3 + 2]];
     }
-    if (y <= 3) return chunk.basaltRgb;
+    if (t === VOXEL_BLOCK.BASALT || y <= 3) return chunk.basaltRgb;
     return chunk.crustRgb;
   };
 
@@ -86,11 +86,11 @@ export function buildSmoothedChunkMesh(
   cornerToVert.fill(-1);
 
   const posList: number[] = [];
-  const uvList: number[] = [];
   const colorSumList: number[] = [];
   const colorCountList: number[] = [];
   const pinnedList: number[] = [];
   const indices: number[] = [];
+  const faceBlockIds: number[] = [];
 
   // Flat adjacency list (up to 6 neighbors per vertex)
   let adjCap = 65536;
@@ -126,8 +126,7 @@ export function buildSmoothedChunkMesh(
     cz: number,
     r: number,
     g: number,
-    b: number,
-    uvAxis: 'xy' | 'xz' | 'yz'
+    b: number
   ): number => {
     const key = (cz * vyStride + cy) * vxStride + cx;
     let vIdx = cornerToVert[key];
@@ -136,13 +135,6 @@ export function buildSmoothedChunkMesh(
       cornerToVert[key] = vIdx;
       ensureAdjCap(vIdx + 1);
       posList.push(cx - halfX - 0.5, cy - halfY - 0.5, cz - halfZ - 0.5);
-
-      const wx = cx - halfX;
-      const wy = cy - halfY;
-      const wz = cz - halfZ;
-      if (uvAxis === 'xz') uvList.push(wx * uvScale, wz * uvScale);
-      else if (uvAxis === 'xy') uvList.push(wx * uvScale, wy * uvScale);
-      else uvList.push(wz * uvScale, wy * uvScale);
 
       colorSumList.push(r, g, b);
       colorCountList.push(1);
@@ -200,12 +192,13 @@ export function buildSmoothedChunkMesh(
           }
           if (isOpaqueNeighbor(neighborOcc)) continue;
 
-          const v0 = getOrCreateVert(x + face.corners[0][0], y + face.corners[0][1], z + face.corners[0][2], r, g, b, face.uvAxis);
-          const v1 = getOrCreateVert(x + face.corners[1][0], y + face.corners[1][1], z + face.corners[1][2], r, g, b, face.uvAxis);
-          const v2 = getOrCreateVert(x + face.corners[2][0], y + face.corners[2][1], z + face.corners[2][2], r, g, b, face.uvAxis);
-          const v3 = getOrCreateVert(x + face.corners[3][0], y + face.corners[3][1], z + face.corners[3][2], r, g, b, face.uvAxis);
+          const v0 = getOrCreateVert(x + face.corners[0][0], y + face.corners[0][1], z + face.corners[0][2], r, g, b);
+          const v1 = getOrCreateVert(x + face.corners[1][0], y + face.corners[1][1], z + face.corners[1][2], r, g, b);
+          const v2 = getOrCreateVert(x + face.corners[2][0], y + face.corners[2][1], z + face.corners[2][2], r, g, b);
+          const v3 = getOrCreateVert(x + face.corners[3][0], y + face.corners[3][1], z + face.corners[3][2], r, g, b);
 
           indices.push(v0, v1, v2, v0, v2, v3);
+          faceBlockIds.push(t);
           addAdjEdge(v0, v1); addAdjEdge(v0, v3);
           addAdjEdge(v1, v0); addAdjEdge(v1, v2);
           addAdjEdge(v2, v1); addAdjEdge(v2, v3);
@@ -268,18 +261,78 @@ export function buildSmoothedChunkMesh(
     colors[i * 3 + 2] = colorSumList[i * 3 + 2] * inv;
   }
 
+  // Compute smooth normals on the shared-vertex topology before expanding per-face atlas UVs
+  const sharedGeo = new THREE.BufferGeometry();
+  sharedGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  sharedGeo.setIndex(indices);
+  sharedGeo.computeVertexNormals();
+  const sharedNormals = sharedGeo.getAttribute('normal').array as Float32Array;
+
+  const faceCount = faceBlockIds.length;
+  const outPositions = new Float32Array(faceCount * 6 * 3);
+  const outNormals = new Float32Array(faceCount * 6 * 3);
+  const outColors = new Float32Array(faceCount * 6 * 3);
+  const outUvs = new Float32Array(faceCount * 6 * 2);
+
+  // 4x4 atlas grid (flipped V for Three.js CanvasTexture)
+  const tileSize = 0.25;
+  const pad = 0.008;
+
+  for (let f = 0; f < faceCount; f++) {
+    const blockId = faceBlockIds[f];
+    const slot = BLOCK_META_BY_ID[blockId]?.atlasSlot ?? 1;
+    const col = slot % 4;
+    const row = Math.floor(slot / 4);
+    const u0 = col * tileSize + pad;
+    const u1 = (col + 1) * tileSize - pad;
+    const vTop = 1 - row * tileSize - pad;
+    const vBot = 1 - (row + 1) * tileSize + pad;
+
+    const quadUvs: [number, number][] = [
+      [u0, vBot],
+      [u0, vTop],
+      [u1, vTop],
+      [u1, vBot],
+    ];
+    // Triangle 1: (0, 1, 2), Triangle 2: (0, 2, 3)
+    const triCornerOrder = [0, 1, 2, 0, 2, 3];
+    const idxBase = f * 6;
+    for (let k = 0; k < 6; k++) {
+      const vIdx = indices[idxBase + k];
+      const dst3 = (idxBase + k) * 3;
+      const dst2 = (idxBase + k) * 2;
+      const src3 = vIdx * 3;
+
+      outPositions[dst3] = positions[src3];
+      outPositions[dst3 + 1] = positions[src3 + 1];
+      outPositions[dst3 + 2] = positions[src3 + 2];
+
+      outNormals[dst3] = sharedNormals[src3];
+      outNormals[dst3 + 1] = sharedNormals[src3 + 1];
+      outNormals[dst3 + 2] = sharedNormals[src3 + 2];
+
+      outColors[dst3] = colors[src3];
+      outColors[dst3 + 1] = colors[src3 + 1];
+      outColors[dst3 + 2] = colors[src3 + 2];
+
+      const uvPair = quadUvs[triCornerOrder[k]];
+      outUvs[dst2] = uvPair[0];
+      outUvs[dst2 + 1] = uvPair[1];
+    }
+  }
+  sharedGeo.dispose();
+
   const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geometry.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(uvList), 2));
-  geometry.setIndex(indices);
-  geometry.computeVertexNormals();
+  geometry.setAttribute('position', new THREE.BufferAttribute(outPositions, 3));
+  geometry.setAttribute('normal', new THREE.BufferAttribute(outNormals, 3));
+  geometry.setAttribute('color', new THREE.BufferAttribute(outColors, 3));
+  geometry.setAttribute('uv', new THREE.BufferAttribute(outUvs, 2));
   geometry.computeBoundingSphere();
 
   return {
     geometry,
-    triangleCount: indices.length / 3,
-    vertexCount: vCount,
+    triangleCount: faceCount * 2,
+    vertexCount: faceCount * 6,
   };
 }
 

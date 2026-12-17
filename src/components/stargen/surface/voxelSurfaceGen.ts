@@ -14,6 +14,7 @@ import {
 import { RealisticPlanetBody } from '../../../core/generation/realisticStarGen';
 import { RealisticMoon } from '../../../types/astrophysics';
 import { fbm2D, ridgedFbm2D, hash2 } from './terrainNoise';
+import { VOXEL_BLOCK, classifySurfaceBlockType } from './voxelBlockTypes';
 
 export const CENTIDEG_PER_DEG = 100;
 
@@ -483,7 +484,7 @@ export function generateVoxelTerrainChunkGrid(
 
         const colBase = iz * H * N + ix;
         for (let iy = Math.max(4, baseDeckY - 4); iy <= baseDeckY; iy++) {
-          occ[colBase + iy * N] = 1;
+          occ[colBase + iy * N] = VOXEL_BLOCK.CLOUDS;
         }
 
         if (includeClouds) {
@@ -491,7 +492,7 @@ export function generateVoxelTerrainChunkGrid(
           if (upperAnvil + stormSwirl * 0.35 > 0.68) {
             const billowTop = Math.min(H - 4, baseDeckY + 3 + Math.round((upperAnvil - 0.5) * 14));
             for (let iy = baseDeckY + 2; iy <= billowTop; iy++) {
-              occ[colBase + iy * N] = 3;
+              occ[colBase + iy * N] = VOXEL_BLOCK.CLOUDS;
             }
           }
         }
@@ -558,6 +559,7 @@ export function generateVoxelTerrainChunkGrid(
     : 0;
 
   const colFlags = new Uint8Array(N * N);
+  const colBiomeIds = new Uint8Array(N * N);
   const craterRimArr = new Float32Array(N * N);
   const craterBowlArr = new Float32Array(N * N);
   const fissureArr = new Float32Array(N * N);
@@ -582,13 +584,22 @@ export function generateVoxelTerrainChunkGrid(
       const isLava = ev.decoded.isLava || ev.lavaWeight > 0.45 || (surfaceModel.isMoltenWorld && ev.fissureWeight > 0.4);
       colFlags[cIdx] =
         (ev.decoded.isIce ? 1 : 0) | (isLava ? 2 : 0) | (ev.decoded.isOcean ? 4 : 0);
+      colBiomeIds[cIdx] = ev.decoded.biomeId;
       craterRimArr[cIdx] = ev.craterRimTint;
       craterBowlArr[cIdx] = ev.craterBowlTint;
       fissureArr[cIdx] = ev.fissureWeight;
 
       const colBase = iz * H * N + ix;
       for (let iy = 0; iy <= hY; iy++) {
-        occ[colBase + iy * N] = iy === hY && isLava && hY >= seaLevelY ? 4 : 1;
+        if (iy === hY && isLava && hY >= seaLevelY) {
+          occ[colBase + iy * N] = VOXEL_BLOCK.LAVA;
+        } else if (iy <= 3) {
+          occ[colBase + iy * N] = VOXEL_BLOCK.BASALT;
+        } else if (iy < hY) {
+          occ[colBase + iy * N] = VOXEL_BLOCK.STONE;
+        } else {
+          occ[colBase + iy * N] = VOXEL_BLOCK.STONE; // refined with slope below
+        }
       }
 
       if (
@@ -608,7 +619,7 @@ export function generateVoxelTerrainChunkGrid(
           const trunkH = treeRoll > 0.994 ? 5 : 3;
           for (let ty = 1; ty <= trunkH; ty++) {
             const yT = hY + ty;
-            if (yT < H - 4) occ[(iz * H + yT) * N + ix] = 5;
+            if (yT < H - 4) occ[(iz * H + yT) * N + ix] = VOXEL_BLOCK.WOOD;
           }
           const topCrown = hY + trunkH + 1;
           for (let dy = 0; dy <= 2; dy++) {
@@ -617,7 +628,7 @@ export function generateVoxelTerrainChunkGrid(
               for (let dx = -rad; dx <= rad; dx++) {
                 if (Math.abs(dx) + Math.abs(dz) > rad + 1) continue;
                 const yy = topCrown + dy;
-                if (yy < H - 3) occ[((iz + dz) * H + yy) * N + (ix + dx)] = 6;
+                if (yy < H - 3) occ[((iz + dz) * H + yy) * N + (ix + dx)] = VOXEL_BLOCK.FOLIAGE;
               }
             }
           }
@@ -632,7 +643,7 @@ export function generateVoxelTerrainChunkGrid(
       ) {
         const cVal = fbm2D(lon * 0.25 + 11, lat * 0.25 + 23, seed + 901, 3);
         if (cVal * surfaceModel.cloudOpacity > 0.35) {
-          occ[(iz * H + (H - 3)) * N + ix] = 3;
+          occ[(iz * H + (H - 3)) * N + ix] = VOXEL_BLOCK.CLOUDS;
         }
       }
     }
@@ -645,13 +656,27 @@ export function generateVoxelTerrainChunkGrid(
       const flags = colFlags[cIdx];
       const isIce = (flags & 1) !== 0;
       const isLava = (flags & 2) !== 0;
-      if (isLava) continue;
-
+      const isOcean = (flags & 4) !== 0;
       const hL = ix > 0 ? solidHeights[iz * N + (ix - 1)] : hY;
       const hR = ix < N - 1 ? solidHeights[iz * N + (ix + 1)] : hY;
       const hU = iz > 0 ? solidHeights[(iz - 1) * N + ix] : hY;
       const hD = iz < N - 1 ? solidHeights[(iz + 1) * N + ix] : hY;
       const maxSlope = Math.max(Math.abs(hY - hL), Math.abs(hY - hR), Math.abs(hY - hU), Math.abs(hY - hD));
+
+      // Encode explicit surface block type into occ
+      occ[(iz * H + hY) * N + ix] = classifySurfaceBlockType({
+        biomeId: colBiomeIds[cIdx],
+        isIce,
+        isLava,
+        isOcean,
+        hasBiosphere: surfaceModel.hasBiosphere,
+        hasLiquid: surfaceModel.hasLiquid,
+        hY,
+        seaLevelY,
+        maxSlope,
+      });
+
+      if (isLava) continue;
 
       let col: [number, number, number] = [
         colRgb[cIdx * 3],
