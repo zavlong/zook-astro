@@ -27,6 +27,7 @@ import { onBiomeTexturesLoaded } from '../../../core/textures/biomeTextureAtlas'
 import {
   getVoxelBlockAtlasTexture,
   onVoxelAtlasUpdated,
+  reloadVoxelFolderTextures,
   uploadCustomVoxelBlockTexture,
 } from './voxelBlockTextures';
 import { VOXEL_BLOCK_REGISTRY } from './voxelBlockTypes';
@@ -328,6 +329,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
   const [smoothPasses, setSmoothPasses] = useState<number>(3);
   const [autoSpin, setAutoSpin] = useState<boolean>(false);
   const [texVersion, setTexVersion] = useState<number>(0);
+  const [useBiomeTint, setUseBiomeTint] = useState<boolean>(true);
   const [showTexturesModal, setShowTexturesModal] = useState<boolean>(false);
   const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
   const [altitudeInfo, setAltitudeInfo] = useState<{ aglM: number; aslM: number }>({ aglM: 800, aslM: 1200 });
@@ -733,7 +735,8 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
                       onPointerOut={() => setHoverInfo(null)}
                     >
                       <meshStandardMaterial
-                        vertexColors
+                        key={`solid-mat-${texVersion}-${useBiomeTint ? 'tint' : 'raw'}`}
+                        vertexColors={useBiomeTint}
                         map={voxelChunk.isNoSurface ? undefined : voxelBlockAtlas || biomeTextures.detailMap}
                         roughness={voxelChunk.isNoSurface ? 0.95 : 0.86}
                         metalness={0.04}
@@ -871,9 +874,27 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
-            <p className="text-[10px] text-slate-400 mb-2">
-              Folder: <code className="text-teal-200">public/assets/textures/voxels/</code>
-            </p>
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <p className="text-[10px] text-slate-400">
+                Folder: <code className="text-teal-200">public/assets/textures/voxels/</code>
+              </p>
+              <button
+                type="button"
+                onClick={() => reloadVoxelFolderTextures(true)}
+                className="px-2 py-0.5 rounded bg-sky-900/70 hover:bg-sky-800 border border-sky-600/60 text-sky-200 text-[10px] cursor-pointer shrink-0"
+              >
+                Reload Folder
+              </button>
+            </div>
+            <label className="flex items-center gap-2 mb-2 text-[10px] text-slate-300 cursor-pointer bg-slate-900/70 border border-slate-800 rounded px-2 py-1">
+              <input
+                type="checkbox"
+                checked={useBiomeTint}
+                onChange={(e) => setUseBiomeTint(e.target.checked)}
+                className="accent-teal-400"
+              />
+              <span>Tint textures with planet biome colors</span>
+            </label>
             <div className="flex flex-col gap-1.5">
               {VOXEL_BLOCK_REGISTRY.map((b) => (
                 <div

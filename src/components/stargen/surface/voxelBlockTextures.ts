@@ -17,10 +17,22 @@ let sharedAtlasTexture: THREE.CanvasTexture | null = null;
 let hasLoadedFolderAssets = false;
 const listeners = new Set<() => void>();
 
-function notifyListeners() {
+function rebuildTextureHandle() {
+  if (!sharedAtlasCanvas) return;
   if (sharedAtlasTexture) {
-    sharedAtlasTexture.needsUpdate = true;
+    sharedAtlasTexture.dispose();
   }
+  const tex = new THREE.CanvasTexture(sharedAtlasCanvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  sharedAtlasTexture = tex;
+}
+
+function notifyListeners() {
+  rebuildTextureHandle();
   listeners.forEach((fn) => fn());
 }
 
@@ -52,25 +64,26 @@ function ensureAtlasInitialized() {
       ctx.fillStyle = '#e5e5e5';
       ctx.fillRect(0, 0, ATLAS_PX, ATLAS_PX);
     }
-    sharedAtlasTexture = new THREE.CanvasTexture(sharedAtlasCanvas);
-    sharedAtlasTexture.colorSpace = THREE.SRGBColorSpace;
-    sharedAtlasTexture.magFilter = THREE.LinearFilter;
-    sharedAtlasTexture.minFilter = THREE.LinearMipmapLinearFilter;
-    sharedAtlasTexture.generateMipmaps = true;
-    sharedAtlasTexture.needsUpdate = true;
+    rebuildTextureHandle();
   }
 
   if (!hasLoadedFolderAssets) {
     hasLoadedFolderAssets = true;
-    for (const meta of VOXEL_BLOCK_REGISTRY) {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.src = `/assets/textures/voxels/${meta.filename}`;
-      img.onload = () => {
-        drawSlotImage(meta.atlasSlot, img);
-        notifyListeners();
-      };
-    }
+    reloadVoxelFolderTextures(false);
+  }
+}
+
+export function reloadVoxelFolderTextures(bustCache = true): void {
+  ensureAtlasInitialized();
+  const suffix = bustCache ? `?t=${Date.now()}` : '';
+  for (const meta of VOXEL_BLOCK_REGISTRY) {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.src = `/assets/textures/voxels/${meta.filename}${suffix}`;
+    img.onload = () => {
+      drawSlotImage(meta.atlasSlot, img);
+      notifyListeners();
+    };
   }
 }
 
