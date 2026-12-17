@@ -40,6 +40,7 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
   const inputRef = useRef<PlayerInputState>({
     moveX: 0,
     moveY: 0,
+    depthAxis: 0,
     pointerActive: false,
     pointerWorldX: 0,
     pointerWorldY: 0,
@@ -71,18 +72,24 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
     return () => cancelAnimationFrame(rafId);
   }, []);
 
-  // Keyboard steering (WASD / Arrows + Spacebar Dash)
+  // Keyboard steering (WASD / Arrows + R/F, Space/Shift, PgUp/PgDn for Depth + E for Dash)
   useEffect(() => {
     const keys = new Set<string>();
     const updateAxes = () => {
       let mx = 0;
       let my = 0;
+      let dz = 0;
       if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1;
       if (keys.has('KeyD') || keys.has('ArrowRight')) mx += 1;
       if (keys.has('KeyW') || keys.has('ArrowUp')) my -= 1;
       if (keys.has('KeyS') || keys.has('ArrowDown')) my += 1;
+
+      if (keys.has('KeyR') || keys.has('Space') || keys.has('PageUp')) dz -= 1;
+      if (keys.has('KeyF') || keys.has('ShiftLeft') || keys.has('ShiftRight') || keys.has('PageDown')) dz += 1;
+
       inputRef.current.moveX = mx;
       inputRef.current.moveY = my;
+      inputRef.current.depthAxis = Math.max(-1, Math.min(1, dz));
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -90,8 +97,10 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
       if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')) {
         return;
       }
-      if (e.code === 'Space') {
+      if (e.code === 'Space' || e.code === 'PageUp' || e.code === 'PageDown') {
         e.preventDefault();
+      }
+      if (e.code === 'KeyE') {
         inputRef.current.dashPressed = true;
       }
       keys.add(e.code);
@@ -99,7 +108,7 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.code === 'Space') {
+      if (e.code === 'KeyE') {
         inputRef.current.dashPressed = false;
       }
       keys.delete(e.code);
@@ -236,7 +245,8 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
           </div>
 
           <div className="text-[10px] font-mono text-slate-400 flex items-center gap-3">
-            <span>Light: <strong className="text-cyan-300">{lightPct}%</strong></span>
+            <span>Depth: <strong className="text-cyan-300">{Math.round(p.z)}m</strong></span>
+            <span>Light: <strong className="text-amber-300">{lightPct}%</strong></span>
             <span>Temp: <strong className="text-purple-300">{p.localTempK} K</strong></span>
             <span>Clones: <strong className="text-emerald-300">{world.clones.length}</strong></span>
           </div>
@@ -321,10 +331,23 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
         <div className="flex-1 h-full relative min-w-0">
           <CellCanvas worldRef={worldRef} inputRef={inputRef} onHudTick={forceHudUpdate} />
 
+          {/* Vertical Depth Gauge */}
+          <div className="pointer-events-none absolute top-4 right-4 flex flex-col items-center gap-1 bg-slate-950/75 backdrop-blur-md border border-slate-800/80 rounded-xl px-2 py-2.5 text-[9px] font-mono text-slate-400">
+            <span className="text-cyan-300 font-bold">0m</span>
+            <div className="w-2 h-28 bg-slate-900 rounded-full relative overflow-hidden border border-slate-800">
+              <div
+                className="absolute left-0 right-0 h-2.5 bg-cyan-400 rounded-full shadow shadow-cyan-400/50 transition-all duration-100"
+                style={{ top: `calc(${Math.min(100, Math.max(0, (p.z / 1000) * 100))}% - 5px)` }}
+              />
+            </div>
+            <span className="text-amber-400 font-bold">1000m</span>
+          </div>
+
           {/* Bottom-left micro controls hint */}
           <div className="pointer-events-none absolute bottom-3 left-3 px-3 py-1.5 rounded-lg bg-slate-950/75 backdrop-blur-md border border-slate-800/80 text-[10px] font-mono text-slate-400">
-            <span className="text-cyan-300">Click &amp; Hold</span> or <span className="text-cyan-300">WASD</span> to swim &bull;{' '}
-            <span className="text-cyan-300">Space</span> Dash &bull; <span className="text-cyan-300">Scroll</span> Zoom
+            <span className="text-cyan-300">Click &amp; Hold</span> / <span className="text-cyan-300">WASD</span> Swim &bull;{' '}
+            <span className="text-cyan-300">R/F</span>, <span className="text-cyan-300">Space/Shift</span>, <span className="text-cyan-300">PgUp/PgDn</span> Depth &bull;{' '}
+            <span className="text-cyan-300">E</span> Dash &bull; <span className="text-cyan-300">Scroll</span> Zoom
           </div>
         </div>
 

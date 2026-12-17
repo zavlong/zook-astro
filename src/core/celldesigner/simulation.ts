@@ -18,9 +18,12 @@ import {
   ThermalVent,
 } from './types';
 
+export const MAX_DEPTH = 1000;
+
 export interface PlayerInputState {
   moveX: number;
   moveY: number;
+  depthAxis: number; // -1 = ascend (shallower), +1 = dive (deeper)
   pointerActive: boolean;
   pointerWorldX: number;
   pointerWorldY: number;
@@ -37,12 +40,13 @@ function randRange(min: number, max: number): number {
   return min + Math.random() * (max - min);
 }
 
-/** Deterministic procedural light intensity across infinite 2D space (0.12 .. 1.0). */
-export function sampleOceanLight(x: number, y: number): number {
+/** Deterministic procedural light intensity across infinite 2D space & depth (0.04 .. 1.0). */
+export function sampleOceanLight(x: number, y: number, z = 0): number {
+  const depthAtten = clamp(1 - (z / MAX_DEPTH) * 0.92, 0.05, 1.0);
   const wave =
     Math.sin(x * 0.0014) * Math.cos(y * 0.0014) * 0.5 +
     Math.sin((x + y) * 0.0007) * 0.5;
-  return clamp(0.55 + wave * 0.42, 0.12, 1.0);
+  return clamp(depthAtten * (0.85 + wave * 0.15), 0.04, 1.0);
 }
 
 /** Stream only thermal/cryovolcanic vents near the current viewport using a spatial hash grid. */
@@ -62,6 +66,7 @@ function getActiveVentsNear(px: number, py: number, config: BiochemistryConfig):
           id: ((gx * 73856093) ^ (gy * 19349663)) >>> 0,
           x: vx,
           y: vy,
+          z: MAX_DEPTH,
           radius: 150 + hash2(gx + 5, gy + 11, 1337) * 90,
           intensity: 0.72 + hash2(gx - 7, gy + 3, 1337) * 0.28,
           kind: config.solvent === 'ammonia' ? 'cryovolcanic' : 'hydrothermal',
@@ -90,21 +95,26 @@ function createNutrientNear(
   const isAmmonia = config.solvent === 'ammonia';
   let kind: NutrientKind = 'organic';
   let { x, y } = spawnPosAround(px, py, minR, maxR);
+  let z = randRange(40, MAX_DEPTH - 40);
+  let vz = randRange(-6, 6);
 
-  if (vents.length > 0 && Math.random() < 0.22) {
+  if (vents.length > 0 && Math.random() < 0.25) {
     const v = vents[Math.floor(Math.random() * vents.length)];
     kind = 'vent_plume';
     x = v.x + randRange(-v.radius * 0.75, v.radius * 0.75);
     y = v.y + randRange(-v.radius * 0.75, v.radius * 0.35);
+    z = randRange(MAX_DEPTH - 340, MAX_DEPTH - 15);
+    vz = randRange(-26, -10);
   } else {
-    const light = sampleOceanLight(x, y);
     const roll = Math.random();
-    if (light > 0.65 && roll < 0.3) {
+    if (roll < 0.28) {
       kind = 'photon';
+      z = randRange(30, 320);
     } else if (roll < 0.76) {
       kind = 'organic';
     } else {
       kind = 'mineral';
+      z = randRange(480, MAX_DEPTH - 25);
     }
   }
 
@@ -119,8 +129,10 @@ function createNutrientNear(
     id,
     x,
     y,
+    z,
     vx: randRange(-14, 14),
-    vy: kind === 'vent_plume' ? randRange(-30, -10) : randRange(-12, 12),
+    vy: kind === 'vent_plume' ? randRange(-18, 18) : randRange(-12, 12),
+    vz,
     radius: kind === 'organic' ? randRange(5, 8.5) : kind === 'vent_plume' ? randRange(6, 9) : randRange(4, 6.5),
     kind,
     energy: kind === 'organic' ? 14 : kind === 'vent_plume' ? 16 : 9,
@@ -154,6 +166,12 @@ function createMicrobeNear(
       : randRange(20, Math.max(30, playerRadius * 1.25));
 
   const { x, y } = spawnPosAround(px, py, minR, maxR);
+  const z =
+    archetype === 'chemotroph'
+      ? randRange(MAX_DEPTH - 320, MAX_DEPTH - 25)
+      : archetype === 'ciliate'
+      ? randRange(60, 460)
+      : randRange(120, MAX_DEPTH - 80);
 
   const names: Record<MicrobeArchetype, [string, string]> = {
     ciliate: ['Grazing Ciliate', 'Cryo-Ciliate'],
@@ -176,6 +194,7 @@ function createMicrobeNear(
     name: isAmmonia ? names[archetype][1] : names[archetype][0],
     x,
     y,
+    z,
     vx: 0,
     vy: 0,
     heading: Math.random() * Math.PI * 2,
@@ -217,8 +236,10 @@ export function createInitialWorld(initialConfig?: BiochemistryConfig): CellWorl
     player: {
       x: px,
       y: py,
+      z: 360,
       vx: 0,
       vy: 0,
+      vz: 0,
       heading: 0,
       radius: 24,
       hp: 100,
@@ -237,7 +258,7 @@ export function createInitialWorld(initialConfig?: BiochemistryConfig): CellWorl
       damageFlash: 0,
       eatFlash: 0,
       localTempK: config.temperatureK,
-      localLight: sampleOceanLight(px, py),
+      localLight: sampleOceanLight(px, py, 360),
       localVentIntensity: 0,
       biochemistry: config,
       organelles: [
@@ -286,8 +307,10 @@ export function triggerMitosis(world: CellWorldState): boolean {
     id: world.nextEntityId++,
     x: p.x + Math.cos(splitAngle) * (p.radius + cloneRadius + 4),
     y: p.y + Math.sin(splitAngle) * (p.radius + cloneRadius + 4),
+    z: p.z,
     vx: Math.cos(splitAngle) * 75,
     vy: Math.sin(splitAngle) * 75,
+    vz: 0,
     heading: splitAngle,
     radius: cloneRadius,
     hp: Math.round(p.maxHp * 0.75),
@@ -342,13 +365,14 @@ export function stepSimulation(world: CellWorldState, dtRaw: number, input: Play
   world.vents = getActiveVentsNear(p.x, p.y, config);
 
   // 2. Local environment
-  p.localLight = sampleOceanLight(p.x, p.y);
+  p.localLight = sampleOceanLight(p.x, p.y, p.z);
   let ventHeat = 0;
   let ventIntensity = 0;
   for (const vent of world.vents) {
-    const d = Math.hypot(p.x - vent.x, p.y - vent.y);
-    if (d < vent.radius * 1.6) {
-      const factor = clamp(1 - d / (vent.radius * 1.6), 0, 1);
+    const d2d = Math.hypot(p.x - vent.x, p.y - vent.y);
+    const dz = Math.abs(p.z - vent.z);
+    if (d2d < vent.radius * 1.6 && dz < 420) {
+      const factor = clamp(1 - d2d / (vent.radius * 1.6), 0, 1) * clamp(1 - dz / 420, 0, 1);
       ventIntensity = Math.max(ventIntensity, factor * vent.intensity);
       ventHeat = Math.max(ventHeat, factor * (config.solvent === 'ammonia' ? 28 : 65));
     }
@@ -419,6 +443,15 @@ export function stepSimulation(world: CellWorldState, dtRaw: number, input: Play
   p.x += p.vx * dt;
   p.y += p.vy * dt;
 
+  // Depth (Z) movement: R/Space/PgUp = up (-1), F/Shift/PgDn = down (+1)
+  if (Math.abs(input.depthAxis) > 0.05) {
+    const targetVz = input.depthAxis * telemetry.maxSpeed * 1.05 * dashMult * atpSpeedMult;
+    p.vz += (targetVz - p.vz) * clamp(dt * 6, 0, 1);
+  } else {
+    p.vz *= Math.pow(0.06, dt);
+  }
+  p.z = clamp(p.z + p.vz * dt, 20, MAX_DEPTH - 25);
+
   // 5. Bioenergetics & Environmental Stress
   const moveAtpCost = (Math.hypot(p.vx, p.vy) / 150) * 0.9;
   p.atp = clamp(p.atp + (telemetry.passiveAtpGain - telemetry.basalAtpDrain - moveAtpCost) * dt, 0, p.maxAtp);
@@ -454,9 +487,19 @@ export function stepSimulation(world: CellWorldState, dtRaw: number, input: Play
     n.phase += dt * 2;
     n.x += n.vx * dt;
     n.y += n.vy * dt;
+    n.z += n.vz * dt;
+    if (n.z < 20 || n.z > MAX_DEPTH - 15) {
+      if (n.kind === 'vent_plume') {
+        n.z = MAX_DEPTH - 20;
+      } else {
+        n.vz *= -1;
+        n.z = clamp(n.z, 20, MAX_DEPTH - 15);
+      }
+    }
 
     const dx = p.x - n.x;
     const dy = p.y - n.y;
+    const dz = p.z - n.z;
     const dist = Math.hypot(dx, dy);
 
     if (dist > DESPAWN_RADIUS) {
@@ -472,12 +515,13 @@ export function stepSimulation(world: CellWorldState, dtRaw: number, input: Play
       continue;
     }
 
-    if (dist < pullRadius && dist > 1) {
+    if (Math.abs(dz) < 120 && dist < pullRadius && dist > 1) {
       n.x += (dx / dist) * 140 * dt;
       n.y += (dy / dist) * 140 * dt;
+      n.z += clamp(dz, -80, 80) * dt * 2.2;
     }
 
-    if (dist < p.radius + n.radius) {
+    if (Math.abs(dz) < 105 && dist < p.radius + n.radius) {
       const gainedAtp = n.energy * metMult * (telemetry.enzymeEfficiency / 100);
       const gainedBio = n.biomass * biomassMult;
       p.atp = clamp(p.atp + gainedAtp, 0, p.maxAtp);
@@ -504,13 +548,15 @@ export function stepSimulation(world: CellWorldState, dtRaw: number, input: Play
 
     let tx = p.x + Math.cos(world.time * 0.4 + clone.id) * (p.radius + 75);
     let ty = p.y + Math.sin(world.time * 0.4 + clone.id) * (p.radius + 75);
+    let tz = p.z;
     let bestNDist = 220;
     for (const n of world.nutrients) {
       const nd = Math.hypot(n.x - clone.x, n.y - clone.y);
-      if (nd < bestNDist) {
+      if (nd < bestNDist && Math.abs(n.z - clone.z) < 160) {
         bestNDist = nd;
         tx = n.x;
         ty = n.y;
+        tz = n.z;
       }
     }
 
@@ -526,10 +572,11 @@ export function stepSimulation(world: CellWorldState, dtRaw: number, input: Play
     }
     clone.x += clone.vx * dt;
     clone.y += clone.vy * dt;
+    clone.z = clamp(clone.z + (tz - clone.z) * clamp(dt * 2.5, 0, 1), 20, MAX_DEPTH - 25);
 
     for (let i = 0; i < world.nutrients.length; i++) {
       const n = world.nutrients[i];
-      if (Math.hypot(clone.x - n.x, clone.y - n.y) < clone.radius + n.radius) {
+      if (Math.abs(clone.z - n.z) < 105 && Math.hypot(clone.x - n.x, clone.y - n.y) < clone.radius + n.radius) {
         p.biomass += n.biomass * 0.6 * biomassMult;
         p.atp = clamp(p.atp + n.energy * 0.5, 0, p.maxAtp);
         world.nutrients[i] = createNutrientNear(
@@ -559,6 +606,7 @@ export function stepSimulation(world: CellWorldState, dtRaw: number, input: Play
 
     const dxP = p.x - m.x;
     const dyP = p.y - m.y;
+    const dzP = Math.abs(p.z - m.z);
     const distP = Math.hypot(dxP, dyP);
 
     if (distP > DESPAWN_RADIUS) {
@@ -574,16 +622,17 @@ export function stepSimulation(world: CellWorldState, dtRaw: number, input: Play
       continue;
     }
 
-    if (telemetry.toxinDps > 0 && distP < toxinRange + m.radius) {
+    if (telemetry.toxinDps > 0 && dzP < 120 && distP < toxinRange + m.radius) {
       m.hp -= telemetry.toxinDps * dt;
     }
 
     let desiredAngle = m.heading + Math.sin(world.time * 0.7 + m.id) * 0.5 * dt;
     let speed = m.archetype === 'flagellate' ? 105 : 68;
 
-    if (distP < 260) {
+    if (distP < 260 && dzP < 160) {
       if (m.isPredator && m.radius > p.radius * 0.92) {
         desiredAngle = Math.atan2(dyP, dxP);
+        m.z += clamp(p.z - m.z, -65, 65) * dt;
         speed *= 1.15;
       } else if (!m.isPredator || p.radius > m.radius * 1.15) {
         desiredAngle = Math.atan2(-dyP, -dxP);
@@ -603,13 +652,13 @@ export function stepSimulation(world: CellWorldState, dtRaw: number, input: Play
 
     for (const clone of world.clones) {
       const dCM = Math.hypot(clone.x - m.x, clone.y - m.y);
-      if (dCM < clone.radius + m.radius) {
+      if (Math.abs(clone.z - m.z) < 105 && dCM < clone.radius + m.radius) {
         m.hp -= 24 * dt * 3;
         if (m.isPredator) clone.hp -= 8 * dt * 2;
       }
     }
 
-    if (distP < p.radius + m.radius - 2) {
+    if (dzP < 105 && distP < p.radius + m.radius - 2) {
       const canEngulf = p.radius >= m.radius * 0.95 || m.hp < m.maxHp * 0.45;
       if (canEngulf) {
         m.hp -= 38 * telemetry.phagocytosisPower * dt * 3;

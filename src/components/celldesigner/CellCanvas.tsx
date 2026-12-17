@@ -2,8 +2,8 @@ import React, { useEffect, useRef } from 'react';
 import { SOLVENT_PROPERTIES, getOrganelleLevel } from '../../core/celldesigner/biochemistry';
 import { ORGANELLE_CATALOG } from '../../core/celldesigner/organelles';
 import { CellWorldState, MicrobeNPC, OrganelleInstance } from '../../core/celldesigner/types';
-import { PlayerInputState } from '../../core/celldesigner/simulation';
-import { clamp } from '../../core/math/mathUtils';
+import { MAX_DEPTH, PlayerInputState } from '../../core/celldesigner/simulation';
+import { clamp, hash2 } from '../../core/math/mathUtils';
 
 interface CellCanvasProps {
   worldRef: React.MutableRefObject<CellWorldState>;
@@ -205,7 +205,7 @@ function drawMicrobeNPC(ctx: CanvasRenderingContext2D, m: MicrobeNPC, time: numb
 
 export const CellCanvas: React.FC<CellCanvasProps> = ({ worldRef, inputRef, onHudTick }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const cameraRef = useRef({ x: 0, y: 0, zoom: 1.05 });
+  const cameraRef = useRef({ x: 0, y: 0, z: 360, zoom: 1.05 });
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -237,9 +237,10 @@ export const CellCanvas: React.FC<CellCanvasProps> = ({ worldRef, inputRef, onHu
       const p = world.player;
       const cam = cameraRef.current;
 
-      // Smooth camera tracking
+      // Smooth 3D camera tracking
       cam.x += (p.x - cam.x) * clamp(dt * 6, 0, 1);
       cam.y += (p.y - cam.y) * clamp(dt * 6, 0, 1);
+      cam.z += (p.z - cam.z) * clamp(dt * 6, 0, 1);
 
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const viewW = canvas.width / dpr;
@@ -248,53 +249,76 @@ export const CellCanvas: React.FC<CellCanvasProps> = ({ worldRef, inputRef, onHu
       ctx.save();
       ctx.scale(dpr, dpr);
 
-      // 1. Infinite Ocean Background (reacts to local light intensity)
+      // 1. Infinite Ocean Depth Background (brighter near surface, deeper abyssal tone near floor)
       const solv = SOLVENT_PROPERTIES[p.biochemistry.solvent];
-      const bgGrad = ctx.createRadialGradient(viewW * 0.5, viewH * 0.35, 40, viewW * 0.5, viewH * 0.5, Math.max(viewW, viewH) * 0.85);
-      bgGrad.addColorStop(0, p.localLight > 0.55 ? solv.oceanBgTop : solv.oceanBgMid);
-      bgGrad.addColorStop(0.6, solv.oceanBgMid);
+      const isAmmonia = p.biochemistry.solvent === 'ammonia';
+      const depthRatio = clamp(cam.z / MAX_DEPTH, 0, 1);
+      const bgGrad = ctx.createRadialGradient(
+        viewW * 0.5,
+        viewH * 0.3,
+        40,
+        viewW * 0.5,
+        viewH * 0.5,
+        Math.max(viewW, viewH) * 0.9
+      );
+      bgGrad.addColorStop(0, depthRatio < 0.45 ? solv.oceanBgTop : solv.oceanBgMid);
+      bgGrad.addColorStop(0.55, solv.oceanBgMid);
       bgGrad.addColorStop(1, solv.oceanBgBottom);
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, viewW, viewH);
 
-      // Visible world-space bounds for strict on-screen culling
-      const halfW = (viewW * 0.5) / cam.zoom + 180;
-      const halfH = (viewH * 0.5) / cam.zoom + 180;
-      const isOnScreen = (wx: number, wy: number, pad = 0) =>
-        Math.abs(wx - cam.x) <= halfW + pad && Math.abs(wy - cam.y) <= halfH + pad;
+      // 2. Semi-3D Ocean Floor (visible through dense water, becoming clearer as you dive down)
+      const floorDz = Math.max(0, MAX_DEPTH - cam.z);
+      const floorScale = clamp(1 / (1 + floorDz * 0.00055), 0.62, 1.0);
+      const floorClarity = clamp(1 - floorDz / MAX_DEPTH, 0.16, 0.96);
 
-      // World transform
       ctx.save();
       ctx.translate(viewW * 0.5, viewH * 0.5);
-      ctx.scale(cam.zoom, cam.zoom);
+      ctx.scale(cam.zoom * floorScale, cam.zoom * floorScale);
       ctx.translate(-cam.x, -cam.y);
 
-      // 2. Subtle Infinite Grid / Current Reference Lines
-      const isAmmonia = p.biochemistry.solvent === 'ammonia';
-      const gridStep = 320;
-      const startGX = Math.floor((cam.x - halfW) / gridStep) * gridStep;
-      const endGX = Math.ceil((cam.x + halfW) / gridStep) * gridStep;
-      const startGY = Math.floor((cam.y - halfH) / gridStep) * gridStep;
-      const endGY = Math.ceil((cam.y + halfH) / gridStep) * gridStep;
-      ctx.strokeStyle = isAmmonia ? 'rgba(168, 85, 247, 0.06)' : 'rgba(56, 189, 248, 0.06)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      for (let gx = startGX; gx <= endGX; gx += gridStep) {
-        ctx.moveTo(gx, startGY);
-        ctx.lineTo(gx, endGY);
-      }
-      for (let gy = startGY; gy <= endGY; gy += gridStep) {
-        ctx.moveTo(startGX, gy);
-        ctx.lineTo(endGX, gy);
-      }
-      ctx.stroke();
+      const floorHalfW = (viewW * 0.5) / (cam.zoom * floorScale) + 260;
+      const floorHalfH = (viewH * 0.5) / (cam.zoom * floorScale) + 260;
+      const tileSize = 260;
+      const fStartX = Math.floor((cam.x - floorHalfW) / tileSize) * tileSize;
+      const fEndX = Math.ceil((cam.x + floorHalfW) / tileSize) * tileSize;
+      const fStartY = Math.floor((cam.y - floorHalfH) / tileSize) * tileSize;
+      const fEndY = Math.ceil((cam.y + floorHalfH) / tileSize) * tileSize;
 
-      // 3. Thermal / Cryovolcanic Vents (only on-screen)
+      ctx.globalAlpha = floorClarity;
+      for (let fx = fStartX; fx <= fEndX; fx += tileSize) {
+        for (let fy = fStartY; fy <= fEndY; fy += tileSize) {
+          const tx = Math.round(fx / tileSize);
+          const ty = Math.round(fy / tileSize);
+          const h = hash2(tx, ty, 4242);
+          // Seafloor sediment/basalt or cryo-ice patches
+          ctx.fillStyle = isAmmonia
+            ? h > 0.55
+              ? 'rgba(59, 28, 102, 0.55)'
+              : 'rgba(30, 14, 58, 0.45)'
+            : h > 0.55
+            ? 'rgba(15, 45, 72, 0.55)'
+            : 'rgba(8, 28, 48, 0.45)';
+          ctx.beginPath();
+          ctx.arc(fx + h * 90, fy + hash2(ty, tx, 99) * 90, 95 + h * 85, 0, Math.PI * 2);
+          ctx.fill();
+
+          if (h > 0.72) {
+            ctx.strokeStyle = isAmmonia ? 'rgba(192, 132, 252, 0.22)' : 'rgba(56, 189, 248, 0.2)';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(fx + 60, fy + 60, 42 + h * 35, 0, Math.PI * 1.4);
+            ctx.stroke();
+          }
+        }
+      }
+
+      // Seafloor Vent Craters & Glows
       for (const v of world.vents) {
-        if (!isOnScreen(v.x, v.y, v.radius)) continue;
-        const vGrad = ctx.createRadialGradient(v.x, v.y, 8, v.x, v.y, v.radius);
-        vGrad.addColorStop(0, v.kind === 'cryovolcanic' ? 'rgba(34, 211, 238, 0.36)' : 'rgba(251, 146, 60, 0.38)');
-        vGrad.addColorStop(0.5, v.kind === 'cryovolcanic' ? 'rgba(56, 189, 248, 0.1)' : 'rgba(234, 88, 12, 0.1)');
+        if (Math.abs(v.x - cam.x) > floorHalfW + v.radius || Math.abs(v.y - cam.y) > floorHalfH + v.radius) continue;
+        const vGrad = ctx.createRadialGradient(v.x, v.y, 10, v.x, v.y, v.radius);
+        vGrad.addColorStop(0, v.kind === 'cryovolcanic' ? 'rgba(34, 211, 238, 0.48)' : 'rgba(251, 146, 60, 0.5)');
+        vGrad.addColorStop(0.55, v.kind === 'cryovolcanic' ? 'rgba(56, 189, 248, 0.14)' : 'rgba(234, 88, 12, 0.14)');
         vGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
         ctx.fillStyle = vGrad;
         ctx.beginPath();
@@ -303,37 +327,87 @@ export const CellCanvas: React.FC<CellCanvasProps> = ({ worldRef, inputRef, onHu
 
         ctx.fillStyle = v.kind === 'cryovolcanic' ? '#1e293b' : '#292524';
         ctx.beginPath();
-        ctx.moveTo(v.x - 24, v.y + 22);
-        ctx.lineTo(v.x - 10, v.y - 10);
-        ctx.lineTo(v.x + 10, v.y - 10);
-        ctx.lineTo(v.x + 24, v.y + 22);
-        ctx.closePath();
+        ctx.arc(v.x, v.y, 24, 0, Math.PI * 2);
         ctx.fill();
+        ctx.strokeStyle = v.kind === 'cryovolcanic' ? '#22d3ee' : '#fb923c';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      ctx.restore();
+
+      // Dense water column haze over the seafloor (clears as you dive deeper)
+      const waterFogAlpha = (1 - floorClarity) * 0.62;
+      if (waterFogAlpha > 0.02) {
+        ctx.fillStyle = isAmmonia
+          ? `rgba(24, 10, 54, ${waterFogAlpha.toFixed(3)})`
+          : `rgba(7, 27, 48, ${waterFogAlpha.toFixed(3)})`;
+        ctx.fillRect(0, 0, viewW, viewH);
       }
 
-      // 4. Nutrients (only on-screen)
-      for (const n of world.nutrients) {
-        if (!isOnScreen(n.x, n.y, n.radius * 3)) continue;
-        const pulse = 1 + Math.sin(n.phase) * 0.15;
+      // Helper for semi-3D perspective projection of water-column entities
+      const getDepthProj = (wz: number) => {
+        const dz = wz - cam.z;
+        const persp = clamp(1 / (1 + dz * 0.00065), 0.48, 1.42);
+        const absDz = Math.abs(dz);
+        const alpha = absDz < 75 ? 1 : clamp(1 - (absDz - 75) / 520, 0.14, 0.96);
+        return { persp, alpha, dz };
+      };
+
+      const halfW = (viewW * 0.5) / cam.zoom + 240;
+      const halfH = (viewH * 0.5) / cam.zoom + 240;
+      const isOnScreen = (wx: number, wy: number, pad = 0) =>
+        Math.abs(wx - cam.x) <= halfW + pad && Math.abs(wy - cam.y) <= halfH + pad;
+
+      // 3. Nutrients (z-sorted & depth-scaled)
+      const sortedNutrients = world.nutrients
+        .filter((n) => isOnScreen(n.x, n.y, n.radius * 3))
+        .sort((a, b) => b.z - a.z);
+
+      for (const n of sortedNutrients) {
+        const { persp, alpha } = getDepthProj(n.z);
+        const sx = viewW * 0.5 + (n.x - cam.x) * cam.zoom * persp;
+        const sy = viewH * 0.5 + (n.y - cam.y) * cam.zoom * persp;
+        const r = n.radius * cam.zoom * persp * (1 + Math.sin(n.phase) * 0.15);
+
+        ctx.save();
+        ctx.globalAlpha = alpha;
         ctx.fillStyle = n.color;
         ctx.beginPath();
-        ctx.arc(n.x, n.y, n.radius * pulse, 0, Math.PI * 2);
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = `${n.color}33`;
         ctx.beginPath();
-        ctx.arc(n.x, n.y, n.radius * 2.1 * pulse, 0, Math.PI * 2);
+        ctx.arc(sx, sy, r * 2.1, 0, Math.PI * 2);
         ctx.fill();
+        ctx.restore();
       }
 
-      // 5. NPC Microbes (only on-screen)
-      for (const m of world.microbes) {
-        if (!isOnScreen(m.x, m.y, m.radius * 2)) continue;
+      // 4. NPC Microbes (z-sorted & depth-scaled)
+      const sortedMicrobes = world.microbes
+        .filter((m) => isOnScreen(m.x, m.y, m.radius * 2.5))
+        .sort((a, b) => b.z - a.z);
+
+      for (const m of sortedMicrobes) {
+        const { persp, alpha } = getDepthProj(m.z);
+        ctx.save();
+        ctx.translate(viewW * 0.5, viewH * 0.5);
+        ctx.scale(cam.zoom * persp, cam.zoom * persp);
+        ctx.translate(-cam.x, -cam.y);
+        ctx.globalAlpha = alpha;
         drawMicrobeNPC(ctx, m, world.time);
+        ctx.restore();
       }
 
-      // 6. Daughter Clones (spawned by Mitosis)
+      // 5. Daughter Clones (z-sorted & depth-scaled)
       for (const clone of world.clones) {
-        if (!isOnScreen(clone.x, clone.y, clone.radius * 2)) continue;
+        if (!isOnScreen(clone.x, clone.y, clone.radius * 2.5)) continue;
+        const { persp, alpha } = getDepthProj(clone.z);
+        ctx.save();
+        ctx.translate(viewW * 0.5, viewH * 0.5);
+        ctx.scale(cam.zoom * persp, cam.zoom * persp);
+        ctx.translate(-cam.x, -cam.y);
+        ctx.globalAlpha = alpha;
         drawSmoothClosedBlob(ctx, clone.x, clone.y, clone.radius, clone.heading, clone.phase, 0.14, 16);
         const cGrad = ctx.createRadialGradient(clone.x, clone.y, clone.radius * 0.15, clone.x, clone.y, clone.radius * 1.15);
         cGrad.addColorStop(0, `${clone.color}48`);
@@ -346,7 +420,14 @@ export const CellCanvas: React.FC<CellCanvasProps> = ({ worldRef, inputRef, onHu
         for (const org of clone.organelles) {
           drawOrganelle(ctx, org, clone.x, clone.y, clone.radius, world.time, isAmmonia);
         }
+        ctx.restore();
       }
+
+      // 6. Player Amoeba & Callouts (at camera depth)
+      ctx.save();
+      ctx.translate(viewW * 0.5, viewH * 0.5);
+      ctx.scale(cam.zoom, cam.zoom);
+      ctx.translate(-cam.x, -cam.y);
 
       // 7. Player Amoeba
       const flagLvl = getOrganelleLevel(p.organelles, 'flagellum');

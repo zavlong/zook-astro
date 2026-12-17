@@ -82,12 +82,15 @@ export const CellGuideModal: React.FC<CellGuideModalProps> = ({ open, onClose })
 
       <div className="space-y-3 text-xs leading-relaxed text-slate-300">
         <p>
-          <strong className="text-cyan-300 font-mono">Controls:</strong> Move with{' '}
+          <strong className="text-cyan-300 font-mono">Controls (Semi-3D):</strong> Move horizontally with{' '}
           <kbd className="px-1.5 py-0.5 bg-slate-800 rounded border border-slate-700">WASD</kbd> /{' '}
           <kbd className="px-1.5 py-0.5 bg-slate-800 rounded border border-slate-700">Arrows</kbd> or{' '}
-          <strong>click &amp; hold</strong> anywhere in the ocean. Press{' '}
-          <kbd className="px-1.5 py-0.5 bg-slate-800 rounded border border-slate-700">Space</kbd> for a
-          flagellar/pseudopod burst dash. Scroll to zoom.
+          <strong>click &amp; hold</strong>. Ascend &amp; dive in depth with{' '}
+          <kbd className="px-1.5 py-0.5 bg-slate-800 rounded border border-slate-700">R</kbd>/<kbd className="px-1.5 py-0.5 bg-slate-800 rounded border border-slate-700">F</kbd>,{' '}
+          <kbd className="px-1.5 py-0.5 bg-slate-800 rounded border border-slate-700">Space</kbd>/<kbd className="px-1.5 py-0.5 bg-slate-800 rounded border border-slate-700">Shift</kbd>, or{' '}
+          <kbd className="px-1.5 py-0.5 bg-slate-800 rounded border border-slate-700">PgUp</kbd>/<kbd className="px-1.5 py-0.5 bg-slate-800 rounded border border-slate-700">PgDn</kbd>. Press{' '}
+          <kbd className="px-1.5 py-0.5 bg-slate-800 rounded border border-slate-700">E</kbd> for a
+          flagellar burst dash. Scroll to zoom.
         </p>
 
         <p>

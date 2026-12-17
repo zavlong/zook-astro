@@ -90,8 +90,10 @@ export interface BiochemistryTelemetry {
 export interface PlayerCellState {
   x: number;
   y: number;
+  z: number; // Depth: 0 (surface) .. 1000 (ocean floor)
   vx: number;
   vy: number;
+  vz: number;
   heading: number;
   radius: number;
   hp: number;
@@ -122,8 +124,10 @@ export interface NutrientParticle {
   id: number;
   x: number;
   y: number;
+  z: number;
   vx: number;
   vy: number;
+  vz: number;
   radius: number;
   kind: NutrientKind;
   energy: number;
@@ -140,6 +144,7 @@ export interface MicrobeNPC {
   name: string;
   x: number;
   y: number;
+  z: number;
   vx: number;
   vy: number;
   heading: number;
@@ -158,6 +163,7 @@ export interface ThermalVent {
   id: number;
   x: number;
   y: number;
+  z: number;
   radius: number;
   intensity: number;
   kind: 'hydrothermal' | 'cryovolcanic';
@@ -177,8 +183,10 @@ export interface CloneCell {
   id: number;
   x: number;
   y: number;
+  z: number;
   vx: number;
   vy: number;
+  vz: number;
   heading: number;
   radius: number;
   hp: number;
