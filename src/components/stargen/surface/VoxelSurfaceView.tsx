@@ -195,6 +195,8 @@ const VoxelCameraRig: React.FC<{
   const swapCooldownRef = useRef<number>(0);
   const lodCooldownRef = useRef<number>(0);
   const altEmitTimerRef = useRef<number>(0);
+  const isOrbitDraggingRef = useRef<boolean>(false);
+  const lastOrbitDistRef = useRef<number>(4.0);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -372,9 +374,10 @@ const VoxelCameraRig: React.FC<{
         }
       };
 
-      // Keep the loaded chunk centered on the camera's physical 1st-person location
+      // Keep the loaded chunk centered on the camera's physical 1st-person location (skip mid-drag rotation)
       const recenterDist = voxelChunk.halfX * 0.42;
       if (
+        !isOrbitDraggingRef.current &&
         swapCooldownRef.current === 0 &&
         (Math.abs(camera.position.x) > recenterDist || Math.abs(camera.position.z) > recenterDist)
       ) {
@@ -383,8 +386,15 @@ const VoxelCameraRig: React.FC<{
         return;
       }
 
-      // Auto-LOD refinement with hysteresis bands based on camera altitude above ground
-      if (autoLod && lodCooldownRef.current === 0) {
+      // Auto-LOD refinement: only evaluate on movement/altitude/zoom changes, never from pure camera rotation
+      const orbitDist = camera.position.distanceTo(ctrl.target);
+      const zoomChanged = Math.abs(orbitDist - lastOrbitDistRef.current) > 0.35;
+      if (zoomChanged) {
+        lastOrbitDistRef.current = orbitDist;
+      }
+      const isTranslating = keysRef.current.size > 0;
+
+      if (autoLod && !isOrbitDraggingRef.current && (isTranslating || zoomChanged) && lodCooldownRef.current === 0) {
         const camAlt = camera.position.y - floorY;
         let desiredLod = currentLod;
         if (currentLod === 0 && camAlt < 10.5) desiredLod = 1;
@@ -412,6 +422,12 @@ const VoxelCameraRig: React.FC<{
       dampingFactor={0.08}
       minDistance={subMode === 'planet' ? globeRadius * 1.15 : 1.5}
       maxDistance={subMode === 'planet' ? globeRadius * 5.0 : 120}
+      onStart={() => {
+        isOrbitDraggingRef.current = true;
+      }}
+      onEnd={() => {
+        isOrbitDraggingRef.current = false;
+      }}
     />
   );
 };
