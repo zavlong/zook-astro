@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { VoxelChunkData } from './voxelSurfaceGen';
 import { BLOCK_META_BY_ID, VOXEL_BLOCK } from './voxelBlockTypes';
+import { buildSurfaceNetsGeometryData } from './voxelSurfaceNets';
 import { PlanetarySurfaceModel } from './surfaceGenMath';
 import { getBiomeTextureArchetype } from './detailedBiomeTextures';
 import {
@@ -81,151 +82,179 @@ export function buildSmoothedChunkMesh(
     return chunk.crustRgb;
   };
 
-  const vxStride = dimX + 1;
-  const vyStride = dimY + 1;
-  const cornerToVert = new Int32Array(vxStride * vyStride * (dimZ + 1));
-  cornerToVert.fill(-1);
+  let positions: Float32Array;
+  let pinnedArr: Uint8Array | number[];
+  let adjList: Int32Array;
+  let adjCount: Uint8Array;
+  let colorSumArr: Float32Array | number[];
+  let colorCountArr: Uint16Array | number[];
+  let indices: number[];
+  let faceBlockIds: number[];
+  let vCount: number;
 
-  const posList: number[] = [];
-  const colorSumList: number[] = [];
-  const colorCountList: number[] = [];
-  const pinnedList: number[] = [];
-  const indices: number[] = [];
-  const faceBlockIds: number[] = [];
+  if (smoothPasses > 0) {
+    // Interpolate vertices at edge crossings between voxel corners (3D Surface Nets)
+    const sn = buildSurfaceNetsGeometryData(chunk, targetGroup, matchesTarget, getVoxelRgb);
+    if (!sn) return null;
+    positions = sn.positions;
+    pinnedArr = sn.pinnedList;
+    adjList = sn.adjList;
+    adjCount = sn.adjCount;
+    colorSumArr = sn.colorSumList;
+    colorCountArr = sn.colorCountList;
+    indices = sn.indices;
+    faceBlockIds = sn.faceBlockIds;
+    vCount = sn.vCount;
+  } else {
+    const vxStride = dimX + 1;
+    const vyStride = dimY + 1;
+    const cornerToVert = new Int32Array(vxStride * vyStride * (dimZ + 1));
+    cornerToVert.fill(-1);
 
-  // Flat adjacency list (up to 6 neighbors per vertex)
-  let adjCap = 65536;
-  let adjList = new Int32Array(adjCap * 6);
-  let adjCount = new Uint8Array(adjCap);
+    const posList: number[] = [];
+    const colorSumList: number[] = [];
+    const colorCountList: number[] = [];
+    const pinnedList: number[] = [];
+    indices = [];
+    faceBlockIds = [];
 
-  const ensureAdjCap = (vCount: number) => {
-    if (vCount <= adjCap) return;
-    const nextCap = adjCap * 2;
-    const nextList = new Int32Array(nextCap * 6);
-    nextList.set(adjList);
-    const nextCount = new Uint8Array(nextCap);
-    nextCount.set(adjCount);
-    adjList = nextList;
-    adjCount = nextCount;
-    adjCap = nextCap;
-  };
+    // Flat adjacency list (up to 6 neighbors per vertex)
+    let adjCap = 65536;
+    adjList = new Int32Array(adjCap * 6);
+    adjCount = new Uint8Array(adjCap);
 
-  const addAdjEdge = (a: number, b: number) => {
-    const cnt = adjCount[a];
-    if (cnt >= 6) return;
-    const base = a * 6;
-    for (let k = 0; k < cnt; k++) {
-      if (adjList[base + k] === b) return;
-    }
-    adjList[base + cnt] = b;
-    adjCount[a] = cnt + 1;
-  };
+    const ensureAdjCap = (count: number) => {
+      if (count <= adjCap) return;
+      const nextCap = adjCap * 2;
+      const nextList = new Int32Array(nextCap * 6);
+      nextList.set(adjList);
+      const nextCount = new Uint8Array(nextCap);
+      nextCount.set(adjCount);
+      adjList = nextList;
+      adjCount = nextCount;
+      adjCap = nextCap;
+    };
 
-  const getOrCreateVert = (
-    cx: number,
-    cy: number,
-    cz: number,
-    r: number,
-    g: number,
-    b: number
-  ): number => {
-    const key = (cz * vyStride + cy) * vxStride + cx;
-    let vIdx = cornerToVert[key];
-    if (vIdx === -1) {
-      vIdx = posList.length / 3;
-      cornerToVert[key] = vIdx;
-      ensureAdjCap(vIdx + 1);
-      posList.push(cx - halfX - 0.5, cy + worldBaseY - 0.5, cz - halfZ - 0.5);
-
-      colorSumList.push(r, g, b);
-      colorCountList.push(1);
-      pinnedList.push(cx === 0 || cx === dimX || cz === 0 || cz === dimZ || (cy === 0 && chunk.verticalBoxIdx <= 0) ? 1 : 0);
-    } else {
-      colorSumList[vIdx * 3] += r;
-      colorSumList[vIdx * 3 + 1] += g;
-      colorSumList[vIdx * 3 + 2] += b;
-      colorCountList[vIdx] += 1;
-    }
-    return vIdx;
-  };
-
-  for (let z = 0; z < dimZ; z++) {
-    for (let x = 0; x < dimX; x++) {
-      const cIdx = z * dimX + x;
-      const hY = solidHeights[cIdx];
-      const isBorderCol = x === 0 || x === dimX - 1 || z === 0 || z === dimZ - 1;
-
-      let yStart = 0;
-      let yEnd = dimY - 1;
-      if (targetGroup === 'clouds') {
-        if (chunk.isNoSurface) {
-          yStart = Math.max(0, (hY - worldBaseY) + 1);
-          yEnd = dimY - 1;
-        } else {
-          yStart = 0;
-          yEnd = dimY - 1;
-        }
-      } else if (!isBorderCol) {
-        const hL = solidHeights[z * dimX + (x - 1)];
-        const hR = solidHeights[z * dimX + (x + 1)];
-        const hU = solidHeights[(z - 1) * dimX + x];
-        const hD = solidHeights[(z + 1) * dimX + x];
-        const minN = Math.min(hL, hR, hU, hD);
-        yStart = Math.max(0, minN - worldBaseY - 1);
-        yEnd = Math.min(dimY - 1, (hY - worldBaseY) + 9); // includes trees above hY
+    const addAdjEdge = (a: number, b: number) => {
+      const cnt = adjCount[a];
+      if (cnt >= 6) return;
+      const base = a * 6;
+      for (let k = 0; k < cnt; k++) {
+        if (adjList[base + k] === b) return;
       }
+      adjList[base + cnt] = b;
+      adjCount[a] = cnt + 1;
+    };
 
-      const emitY = (y: number) => {
-        const idx = (z * dimY + y) * dimX + x;
-        const t = occ[idx];
-        if (!matchesTarget(t)) return;
-        const [r, g, b] = getVoxelRgb(x, y, z, t);
+    const getOrCreateVert = (
+      cx: number,
+      cy: number,
+      cz: number,
+      r: number,
+      g: number,
+      b: number
+    ): number => {
+      const key = (cz * vyStride + cy) * vxStride + cx;
+      let vIdx = cornerToVert[key];
+      if (vIdx === -1) {
+        vIdx = posList.length / 3;
+        cornerToVert[key] = vIdx;
+        ensureAdjCap(vIdx + 1);
+        posList.push(cx - halfX - 0.5, cy + worldBaseY - 0.5, cz - halfZ - 0.5);
 
-        for (let f = 0; f < 6; f++) {
-          const face = FACE_DEFS[f];
-          const nx = x + face.dir[0];
-          const ny = y + face.dir[1];
-          const nz = z + face.dir[2];
+        colorSumList.push(r, g, b);
+        colorCountList.push(1);
+        pinnedList.push(cx === 0 || cx === dimX || cz === 0 || cz === dimZ || (cy === 0 && chunk.verticalBoxIdx <= 0) ? 1 : 0);
+      } else {
+        colorSumList[vIdx * 3] += r;
+        colorSumList[vIdx * 3 + 1] += g;
+        colorSumList[vIdx * 3 + 2] += b;
+        colorCountList[vIdx] += 1;
+      }
+      return vIdx;
+    };
 
-          let neighborOcc = 0;
-          if (nx >= 0 && nx < dimX && ny >= 0 && ny < dimY && nz >= 0 && nz < dimZ) {
-            neighborOcc = occ[(nz * dimY + ny) * dimX + nx];
+    for (let z = 0; z < dimZ; z++) {
+      for (let x = 0; x < dimX; x++) {
+        const cIdx = z * dimX + x;
+        const hY = solidHeights[cIdx];
+        const isBorderCol = x === 0 || x === dimX - 1 || z === 0 || z === dimZ - 1;
+
+        let yStart = 0;
+        let yEnd = dimY - 1;
+        if (targetGroup === 'clouds') {
+          if (chunk.isNoSurface) {
+            yStart = Math.max(0, (hY - worldBaseY) + 1);
+            yEnd = dimY - 1;
+          } else {
+            yStart = 0;
+            yEnd = dimY - 1;
           }
-          if (isOpaqueNeighbor(neighborOcc)) continue;
-
-          const v0 = getOrCreateVert(x + face.corners[0][0], y + face.corners[0][1], z + face.corners[0][2], r, g, b);
-          const v1 = getOrCreateVert(x + face.corners[1][0], y + face.corners[1][1], z + face.corners[1][2], r, g, b);
-          const v2 = getOrCreateVert(x + face.corners[2][0], y + face.corners[2][1], z + face.corners[2][2], r, g, b);
-          const v3 = getOrCreateVert(x + face.corners[3][0], y + face.corners[3][1], z + face.corners[3][2], r, g, b);
-
-          indices.push(v0, v1, v2, v0, v2, v3);
-          faceBlockIds.push(t);
-          addAdjEdge(v0, v1); addAdjEdge(v0, v3);
-          addAdjEdge(v1, v0); addAdjEdge(v1, v2);
-          addAdjEdge(v2, v1); addAdjEdge(v2, v3);
-          addAdjEdge(v3, v2); addAdjEdge(v3, v0);
+        } else if (!isBorderCol) {
+          const hL = solidHeights[z * dimX + (x - 1)];
+          const hR = solidHeights[z * dimX + (x + 1)];
+          const hU = solidHeights[(z - 1) * dimX + x];
+          const hD = solidHeights[(z + 1) * dimX + x];
+          const minN = Math.min(hL, hR, hU, hD);
+          yStart = Math.max(0, minN - worldBaseY - 1);
+          yEnd = Math.min(dimY - 1, (hY - worldBaseY) + 9); // includes trees above hY
         }
-      };
 
-      if (!isBorderCol && targetGroup !== 'clouds' && yStart > 0) {
-        emitY(0); // bottom cap
-      }
-      for (let y = yStart; y <= yEnd; y++) {
-        emitY(y);
+        const emitY = (y: number) => {
+          const idx = (z * dimY + y) * dimX + x;
+          const t = occ[idx];
+          if (!matchesTarget(t)) return;
+          const [r, g, b] = getVoxelRgb(x, y, z, t);
+
+          for (let f = 0; f < 6; f++) {
+            const face = FACE_DEFS[f];
+            const nx = x + face.dir[0];
+            const ny = y + face.dir[1];
+            const nz = z + face.dir[2];
+
+            let neighborOcc = 0;
+            if (nx >= 0 && nx < dimX && ny >= 0 && ny < dimY && nz >= 0 && nz < dimZ) {
+              neighborOcc = occ[(nz * dimY + ny) * dimX + nx];
+            }
+            if (isOpaqueNeighbor(neighborOcc)) continue;
+
+            const v0 = getOrCreateVert(x + face.corners[0][0], y + face.corners[0][1], z + face.corners[0][2], r, g, b);
+            const v1 = getOrCreateVert(x + face.corners[1][0], y + face.corners[1][1], z + face.corners[1][2], r, g, b);
+            const v2 = getOrCreateVert(x + face.corners[2][0], y + face.corners[2][1], z + face.corners[2][2], r, g, b);
+            const v3 = getOrCreateVert(x + face.corners[3][0], y + face.corners[3][1], z + face.corners[3][2], r, g, b);
+
+            indices.push(v0, v1, v2, v0, v2, v3);
+            faceBlockIds.push(t);
+            addAdjEdge(v0, v1); addAdjEdge(v0, v3);
+            addAdjEdge(v1, v0); addAdjEdge(v1, v2);
+            addAdjEdge(v2, v1); addAdjEdge(v2, v3);
+            addAdjEdge(v3, v2); addAdjEdge(v3, v0);
+          }
+        };
+
+        if (!isBorderCol && targetGroup !== 'clouds' && yStart > 0) {
+          emitY(0); // bottom cap
+        }
+        for (let y = yStart; y <= yEnd; y++) {
+          emitY(y);
+        }
       }
     }
+
+    vCount = posList.length / 3;
+    if (vCount === 0 || indices.length === 0) return null;
+    positions = new Float32Array(posList);
+    pinnedArr = pinnedList;
+    colorSumArr = colorSumList;
+    colorCountArr = colorCountList;
   }
 
-  const vCount = posList.length / 3;
-  if (vCount === 0 || indices.length === 0) return null;
-
-  const positions = new Float32Array(posList);
-  const scratch = new Float32Array(posList.length);
+  const scratch = new Float32Array(positions.length);
 
   const runSmoothPass = (factor: number) => {
     scratch.set(positions);
     for (let i = 0; i < vCount; i++) {
-      if (pinnedList[i]) continue;
+      if (pinnedArr[i]) continue;
       const cnt = adjCount[i];
       if (cnt === 0) continue;
       let sx = 0;
@@ -249,17 +278,19 @@ export function buildSmoothedChunkMesh(
     positions.set(scratch);
   };
 
-  for (let p = 0; p < smoothPasses; p++) {
-    runSmoothPass(0.48);
-    runSmoothPass(-0.45);
+  // Gentle Taubin pass on Surface Nets keeps slopes organic without shrinking peaks
+  const effectivePasses = smoothPasses > 0 ? Math.min(2, smoothPasses) : 0;
+  for (let p = 0; p < effectivePasses; p++) {
+    runSmoothPass(0.38);
+    runSmoothPass(-0.33);
   }
 
   const colors = new Float32Array(vCount * 3);
   for (let i = 0; i < vCount; i++) {
-    const inv = 1 / Math.max(1, colorCountList[i]);
-    colors[i * 3] = colorSumList[i * 3] * inv;
-    colors[i * 3 + 1] = colorSumList[i * 3 + 1] * inv;
-    colors[i * 3 + 2] = colorSumList[i * 3 + 2] * inv;
+    const inv = 1 / Math.max(1, colorCountArr[i]);
+    colors[i * 3] = colorSumArr[i * 3] * inv;
+    colors[i * 3 + 1] = colorSumArr[i * 3 + 1] * inv;
+    colors[i * 3 + 2] = colorSumArr[i * 3 + 2] * inv;
   }
 
   // Compute smooth normals on the shared-vertex topology before expanding per-face atlas UVs
