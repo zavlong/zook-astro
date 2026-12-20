@@ -9,6 +9,9 @@ export default defineConfig({
     react(),
     tailwindcss(),
   ],
+  worker: {
+    format: 'es',
+  },
   build: {
     target: 'esnext',
     chunkSizeWarningLimit: 800,

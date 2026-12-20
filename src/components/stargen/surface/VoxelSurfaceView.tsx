@@ -10,19 +10,20 @@ import {
   samplePixelBiomeAtLatLon,
 } from './pixelBiomeBackup';
 import {
-  VoxelChunkData,
+  VoxelChunkSummary,
   centidegToDeg,
   degToCentideg,
   formatCentideg,
-  generateOuterLowResTerrainGeometry,
-  generateVoxelTerrainChunkGrid,
 } from './voxelSurfaceGen';
 import {
-  BuiltVoxelGeometry,
   build2DGlobeTextures,
   buildBiomeThreeTextures,
-  buildSmoothedChunkMesh,
 } from './voxelMeshBuilder';
+import {
+  CachedSectorEntry,
+  VoxelSectorWorkerPool,
+  disposeCachedSector,
+} from './voxelWorkerPool';
 import { PlanetarySkyDome, computeAtmoSkyAndLighting } from './PlanetarySkyDome';
 import { onBiomeTexturesLoaded } from '../../../core/textures/biomeTextureAtlas';
 import {
@@ -55,21 +56,50 @@ interface HoverInfo {
   hex: string;
 }
 
-interface CachedSectorEntry {
-  chunk: VoxelChunkData;
-  solid: BuiltVoxelGeometry | null;
-  emissive: BuiltVoxelGeometry | null;
-  clouds: BuiltVoxelGeometry | null;
-  outerSkirt: THREE.BufferGeometry;
-}
-
 const MAX_SECTOR_CACHE = 24;
 
-function disposeCachedSector(entry: CachedSectorEntry) {
-  entry.solid?.geometry.dispose();
-  entry.emissive?.geometry.dispose();
-  entry.clouds?.geometry.dispose();
-  entry.outerSkirt.dispose();
+function makeSectorCacheKey(
+  seed: number,
+  latCd: number,
+  lonCd: number,
+  lodLevel: number,
+  verticalBoxIdx: number,
+  includeClouds: boolean,
+  smoothPasses: number
+): string {
+  return `${seed}_${latCd}_${lonCd}_${lodLevel}_${verticalBoxIdx}_${includeClouds ? 1 : 0}_${smoothPasses}`;
+}
+
+function storeSectorInLru(
+  cache: Map<string, CachedSectorEntry>,
+  key: string,
+  entry: CachedSectorEntry,
+  activeKey?: string
+): void {
+  const existing = cache.get(key);
+  if (existing && existing !== entry) {
+    disposeCachedSector(entry);
+    cache.delete(key);
+    cache.set(key, existing);
+    return;
+  }
+  cache.delete(key);
+  cache.set(key, entry);
+  while (cache.size > MAX_SECTOR_CACHE) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    if (oldestKey === activeKey) {
+      // Keep the currently visible sector pinned
+      const pinned = cache.get(oldestKey);
+      cache.delete(oldestKey);
+      if (pinned) cache.set(oldestKey, pinned);
+      if (cache.size <= MAX_SECTOR_CACHE) break;
+      continue;
+    }
+    const oldest = cache.get(oldestKey);
+    if (oldest) disposeCachedSector(oldest);
+    cache.delete(oldestKey);
+  }
 }
 
 const UP_VEC = new THREE.Vector3(0, 1, 0);
@@ -135,7 +165,7 @@ const RotatingGroup: React.FC<{
   return <group ref={groupRef}>{children}</group>;
 };
 
-function sampleChunkFloorWorldY(chunk: VoxelChunkData, wx: number, wz: number): number {
+function sampleChunkFloorWorldY(chunk: VoxelChunkSummary, wx: number, wz: number): number {
   const fx = wx + chunk.halfX + 0.5;
   const fz = wz + chunk.halfZ + 0.5;
   const x0 = Math.max(0, Math.min(chunk.dimX - 1, Math.floor(fx)));
@@ -156,7 +186,8 @@ function sampleChunkFloorWorldY(chunk: VoxelChunkData, wx: number, wz: number): 
 
 const VoxelCameraRig: React.FC<{
   subMode: VoxelSubMode;
-  voxelChunk: VoxelChunkData | null;
+  voxelChunk: VoxelChunkSummary | null;
+  isSectorLoading: boolean;
   surfaceModel: PlanetarySurfaceModel;
   globeRadius: number;
   autoLod: boolean;
@@ -170,6 +201,7 @@ const VoxelCameraRig: React.FC<{
 }> = ({
   subMode,
   voxelChunk,
+  isSectorLoading,
   surfaceModel,
   globeRadius,
   autoLod,
@@ -186,11 +218,8 @@ const VoxelCameraRig: React.FC<{
   const keysRef = useRef<Set<string>>(new Set());
   const forwardVec = useMemo(() => new THREE.Vector3(), []);
   const rightVec = useMemo(() => new THREE.Vector3(), []);
-  const pendingCameraPlaceRef = useRef<{
-    camX: number;
-    camZ: number;
-    lookOffset: THREE.Vector3;
-  } | null>(null);
+  const prevChunkRef = useRef<VoxelChunkSummary | null>(null);
+  const prevSeedRef = useRef<number>(surfaceModel.seed);
   const appliedChunkKeyRef = useRef<string>('');
   const swapCooldownRef = useRef<number>(0);
   const lodCooldownRef = useRef<number>(0);
@@ -213,25 +242,47 @@ const VoxelCameraRig: React.FC<{
     };
   }, []);
 
-  // Place camera on initial entry or apply seamless physical position on tile/LOD swap
+  // Place camera on initial entry or seamlessly map live physical position onto newly streamed chunk
   useEffect(() => {
     const ctrl = controlsRef.current;
     if (!ctrl) return;
+    if (prevSeedRef.current !== surfaceModel.seed) {
+      prevSeedRef.current = surfaceModel.seed;
+      prevChunkRef.current = null;
+      appliedChunkKeyRef.current = '';
+    }
     if (subMode === 'chunk' && voxelChunk) {
-      const chunkKey = `${voxelChunk.centerLatCentideg}_${voxelChunk.centerLonCentideg}_${voxelChunk.lodLevel}_${voxelChunk.verticalBoxIdx}`;
+      const chunkKey = `${surfaceModel.seed}_${voxelChunk.centerLatCentideg}_${voxelChunk.centerLonCentideg}_${voxelChunk.lodLevel}_${voxelChunk.verticalBoxIdx}`;
       if (appliedChunkKeyRef.current === chunkKey) return;
       appliedChunkKeyRef.current = chunkKey;
 
-      if (pendingCameraPlaceRef.current) {
-        const { camX, camZ, lookOffset } = pendingCameraPlaceRef.current;
-        pendingCameraPlaceRef.current = null;
-        camera.position.x = camX;
-        camera.position.z = camZ;
-        const floorY = sampleChunkFloorWorldY(voxelChunk, camX, camZ);
-        if (camera.position.y < floorY + 2.0) camera.position.y = floorY + 2.0;
-        ctrl.target.copy(camera.position).add(lookOffset);
-        ctrl.update();
-        return;
+      const prevChunk = prevChunkRef.current;
+      prevChunkRef.current = voxelChunk;
+
+      if (prevChunk) {
+        // Compute camera's exact live physical (lat, lon) in the previous chunk at swap arrival time
+        const physLat = prevChunk.centerLatCentideg / 100 - camera.position.z * prevChunk.stepDeg;
+        let physLon = prevChunk.centerLonCentideg / 100 + camera.position.x * prevChunk.stepDeg;
+        if (physLon > 180) physLon -= 360;
+        if (physLon < -180) physLon += 360;
+
+        let dLon = physLon - voxelChunk.centerLonCentideg / 100;
+        if (dLon > 180) dLon -= 360;
+        if (dLon < -180) dLon += 360;
+
+        const newCamX = dLon / voxelChunk.stepDeg;
+        const newCamZ = (voxelChunk.centerLatCentideg / 100 - physLat) / voxelChunk.stepDeg;
+
+        if (Math.abs(newCamX) <= voxelChunk.halfX && Math.abs(newCamZ) <= voxelChunk.halfZ) {
+          const lookOffset = ctrl.target.clone().sub(camera.position);
+          camera.position.x = newCamX;
+          camera.position.z = newCamZ;
+          const floorY = sampleChunkFloorWorldY(voxelChunk, newCamX, newCamZ);
+          if (camera.position.y < floorY + 2.0) camera.position.y = floorY + 2.0;
+          ctrl.target.copy(camera.position).add(lookOffset);
+          ctrl.update();
+          return;
+        }
       }
 
       const centerFloorY = sampleChunkFloorWorldY(voxelChunk, 0, 0);
@@ -239,15 +290,16 @@ const VoxelCameraRig: React.FC<{
       camera.position.set(0, spawnY + 4.5, 0);
       ctrl.target.set(0, spawnY + 3.8, -4.0);
       ctrl.update();
-    } else {
+    } else if (subMode === 'planet') {
       appliedChunkKeyRef.current = '';
-      pendingCameraPlaceRef.current = null;
+      prevChunkRef.current = null;
       camera.position.set(globeRadius * 1.75, globeRadius * 0.9, globeRadius * 1.75);
       ctrl.target.set(0, 0, 0);
       ctrl.update();
     }
   }, [
     subMode,
+    surfaceModel.seed,
     voxelChunk?.centerLatCentideg,
     voxelChunk?.centerLonCentideg,
     voxelChunk?.lodLevel,
@@ -301,15 +353,10 @@ const VoxelCameraRig: React.FC<{
       }
 
       // Vertical box auto-swapping as camera flies up or down through altitude layers
-      if (swapCooldownRef.current === 0) {
+      if (!isSectorLoading && swapCooldownRef.current === 0) {
         if (camera.position.y > voxelChunk.worldBaseY + voxelChunk.dimY - 10) {
           if (verticalBoxIdx < 5) {
             swapCooldownRef.current = 0.35;
-            pendingCameraPlaceRef.current = {
-              camX: camera.position.x,
-              camZ: camera.position.z,
-              lookOffset: ctrl.target.clone().sub(camera.position),
-            };
             onChangeVerticalBox(verticalBoxIdx + 1);
             return;
           } else {
@@ -319,11 +366,6 @@ const VoxelCameraRig: React.FC<{
           }
         } else if (camera.position.y < voxelChunk.worldBaseY + 10 && verticalBoxIdx > -1) {
           swapCooldownRef.current = 0.35;
-          pendingCameraPlaceRef.current = {
-            camX: camera.position.x,
-            camZ: camera.position.z,
-            lookOffset: ctrl.target.clone().sub(camera.position),
-          };
           onChangeVerticalBox(verticalBoxIdx - 1);
           return;
         }
@@ -355,14 +397,6 @@ const VoxelCameraRig: React.FC<{
 
         const nextLatCd = Math.max(-8900, Math.min(8900, degToCentideg(physLat)));
         const nextLonCd = degToCentideg(physLon);
-        const nextStepDeg = targetLod === 2 ? 0.002 : targetLod === 1 ? 0.005 : 0.01;
-
-        // Place camera at its exact residual offset relative to the new center under the camera
-        const newCamX = (physLon - nextLonCd / 100) / nextStepDeg;
-        const newCamZ = (nextLatCd / 100 - physLat) / nextStepDeg;
-        const lookOffset = ctrl.target.clone().sub(camera.position);
-
-        pendingCameraPlaceRef.current = { camX: newCamX, camZ: newCamZ, lookOffset };
         if (targetLod !== currentLod) {
           onChangeLod(targetLod);
         }
@@ -374,9 +408,10 @@ const VoxelCameraRig: React.FC<{
         }
       };
 
-      // Keep the loaded chunk centered on the camera's physical 1st-person location (skip mid-drag rotation)
+      // Keep the loaded chunk centered on the camera's physical 1st-person location (skip mid-drag or loading)
       const recenterDist = voxelChunk.halfX * 0.42;
       if (
+        !isSectorLoading &&
         !isOrbitDraggingRef.current &&
         swapCooldownRef.current === 0 &&
         (Math.abs(camera.position.x) > recenterDist || Math.abs(camera.position.z) > recenterDist)
@@ -394,7 +429,13 @@ const VoxelCameraRig: React.FC<{
       }
       const isTranslating = keysRef.current.size > 0;
 
-      if (autoLod && !isOrbitDraggingRef.current && (isTranslating || zoomChanged) && lodCooldownRef.current === 0) {
+      if (
+        autoLod &&
+        !isSectorLoading &&
+        !isOrbitDraggingRef.current &&
+        (isTranslating || zoomChanged) &&
+        lodCooldownRef.current === 0
+      ) {
         const camAlt = camera.position.y - floorY;
         let desiredLod = currentLod;
         if (currentLod === 0 && camAlt < 10.5) desiredLod = 1;
@@ -455,12 +496,23 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
   const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
   const [chunkPinPos, setChunkPinPos] = useState<[number, number, number] | null>(null);
   const [altitudeInfo, setAltitudeInfo] = useState<{ aglM: number; aslM: number }>({ aglM: 800, aslM: 1200 });
+  const [activeSector, setActiveSector] = useState<CachedSectorEntry | null>(null);
+  const [isStreamingSector, setIsStreamingSector] = useState<boolean>(false);
+  const [cachedSectorCount, setCachedSectorCount] = useState<number>(0);
+  const [workerCount, setWorkerCount] = useState<number>(0);
+  const [planetCtxVersion, setPlanetCtxVersion] = useState<number>(0);
   const groupRef = useRef<THREE.Group | null>(null);
   const sectorCacheRef = useRef<Map<string, CachedSectorEntry>>(new Map());
+  const workerPoolRef = useRef<VoxelSectorWorkerPool | null>(null);
 
   useEffect(() => {
+    const pool = new VoxelSectorWorkerPool();
+    workerPoolRef.current = pool;
+    setWorkerCount(pool.getWorkerCount());
     const cache = sectorCacheRef.current;
     return () => {
+      pool.dispose();
+      workerPoolRef.current = null;
       cache.forEach(disposeCachedSector);
       cache.clear();
     };
@@ -483,72 +535,147 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
   useEffect(() => {
     setVerticalBoxIdx(0);
     setChunkPinPos(null);
-    sectorCacheRef.current.forEach(disposeCachedSector);
-    sectorCacheRef.current.clear();
   }, [surfaceModel.seed]);
 
-  const activeSector = useMemo<CachedSectorEntry | null>(() => {
-    if (subMode !== 'chunk') return null;
+  // Sync active planet context to all Web Workers and invalidate stale cached sectors
+  useEffect(() => {
+    const pool = workerPoolRef.current;
+    if (!pool) return;
+    sectorCacheRef.current.forEach(disposeCachedSector);
+    sectorCacheRef.current.clear();
+    setActiveSector(null);
+    setCachedSectorCount(0);
+    pool.setPlanetContext(surfaceModel, pixelBuffer, planetCtx, planet, moon);
+    setPlanetCtxVersion((v) => v + 1);
+  }, [surfaceModel, pixelBuffer, planetCtx, planet, moon]);
+
+  // Async Web Worker sector streaming + background prefetch of adjacent vertical boxes & cardinal tiles
+  useEffect(() => {
+    if (subMode !== 'chunk' || planetCtxVersion === 0) {
+      setIsStreamingSector(false);
+      return;
+    }
+    const pool = workerPoolRef.current;
+    if (!pool) return;
+
     const snappedLatCd = Math.max(-8900, Math.min(8900, degToCentideg(selectedCoords.lat)));
     const snappedLonCd = degToCentideg(selectedCoords.lon);
-    const cacheKey = `${surfaceModel.seed}_${snappedLatCd}_${snappedLonCd}_${lodLevel}_${verticalBoxIdx}_${includeClouds ? 1 : 0}_${smoothPasses}`;
+    const cacheKey = makeSectorCacheKey(
+      surfaceModel.seed,
+      snappedLatCd,
+      snappedLonCd,
+      lodLevel,
+      verticalBoxIdx,
+      includeClouds,
+      smoothPasses
+    );
     const cache = sectorCacheRef.current;
+    let cancelled = false;
+
+    const scheduleNeighborPrefetches = () => {
+      const stepCd = lodLevel === 2 ? 0.2 : lodLevel === 1 ? 0.5 : 1.0;
+      const strideCd = Math.max(1, Math.round(21 * stepCd));
+      const targets: Array<{ latCd: number; lonCd: number; boxIdx: number }> = [];
+
+      if (verticalBoxIdx < 5) targets.push({ latCd: snappedLatCd, lonCd: snappedLonCd, boxIdx: verticalBoxIdx + 1 });
+      if (verticalBoxIdx > -1) targets.push({ latCd: snappedLatCd, lonCd: snappedLonCd, boxIdx: verticalBoxIdx - 1 });
+
+      const wrapLonCd = (cd: number) => {
+        if (cd > 18000) return cd - 36000;
+        if (cd < -18000) return cd + 36000;
+        return cd;
+      };
+      targets.push({ latCd: Math.max(-8900, Math.min(8900, snappedLatCd + strideCd)), lonCd: snappedLonCd, boxIdx: verticalBoxIdx });
+      targets.push({ latCd: Math.max(-8900, Math.min(8900, snappedLatCd - strideCd)), lonCd: snappedLonCd, boxIdx: verticalBoxIdx });
+      targets.push({ latCd: snappedLatCd, lonCd: wrapLonCd(snappedLonCd + strideCd), boxIdx: verticalBoxIdx });
+      targets.push({ latCd: snappedLatCd, lonCd: wrapLonCd(snappedLonCd - strideCd), boxIdx: verticalBoxIdx });
+
+      for (const t of targets) {
+        const nKey = makeSectorCacheKey(
+          surfaceModel.seed,
+          t.latCd,
+          t.lonCd,
+          lodLevel,
+          t.boxIdx,
+          includeClouds,
+          smoothPasses
+        );
+        if (cache.has(nKey)) continue;
+        pool
+          .requestSector(
+            {
+              cacheKey: nKey,
+              centerLat: centidegToDeg(t.latCd),
+              centerLon: centidegToDeg(t.lonCd),
+              lodLevel,
+              verticalBoxIdx: t.boxIdx,
+              includeClouds,
+              smoothPasses,
+            },
+            'low'
+          )
+          .then((entry) => {
+            if (!entry || cancelled) {
+              if (entry) disposeCachedSector(entry);
+              return;
+            }
+            storeSectorInLru(cache, nKey, entry, cacheKey);
+            setCachedSectorCount(cache.size);
+          });
+      }
+    };
+
     const hit = cache.get(cacheKey);
     if (hit) {
-      // Refresh LRU recency
       cache.delete(cacheKey);
       cache.set(cacheKey, hit);
-      return hit;
+      setActiveSector(hit);
+      setIsStreamingSector(false);
+      setCachedSectorCount(cache.size);
+      scheduleNeighborPrefetches();
+      return () => {
+        cancelled = true;
+      };
     }
 
-    const chunk = generateVoxelTerrainChunkGrid(
-      surfaceModel,
-      pixelBuffer,
-      planetCtx,
-      planet,
-      moon,
-      selectedCoords.lat,
-      selectedCoords.lon,
-      { lodLevel, verticalBoxIdx, includeClouds }
-    );
-    const solid = buildSmoothedChunkMesh(chunk, 'solid', {
-      smoothPasses,
-      uvScale: 0.055,
-    });
-    const emissive = buildSmoothedChunkMesh(chunk, 'emissive', {
-      smoothPasses: Math.min(2, smoothPasses),
-      uvScale: 0.08,
-    });
-    const clouds = buildSmoothedChunkMesh(chunk, 'clouds', {
-      smoothPasses: Math.min(2, smoothPasses),
-      uvScale: 0.05,
-    });
-    const outerSkirt = generateOuterLowResTerrainGeometry(
-      chunk,
-      surfaceModel,
-      pixelBuffer,
-      planetCtx,
-      planet,
-      moon
-    );
-    const entry: CachedSectorEntry = { chunk, solid, emissive, clouds, outerSkirt };
-    cache.set(cacheKey, entry);
-    if (cache.size > MAX_SECTOR_CACHE) {
-      const oldestKey = cache.keys().next().value;
-      if (oldestKey !== undefined) {
-        const oldest = cache.get(oldestKey);
-        if (oldest) disposeCachedSector(oldest);
-        cache.delete(oldestKey);
-      }
-    }
-    return entry;
+    setIsStreamingSector(true);
+    pool
+      .requestSector(
+        {
+          cacheKey,
+          centerLat: centidegToDeg(snappedLatCd),
+          centerLon: centidegToDeg(snappedLonCd),
+          lodLevel,
+          verticalBoxIdx,
+          includeClouds,
+          smoothPasses,
+        },
+        'high'
+      )
+      .then((entry) => {
+        if (!entry) {
+          if (!cancelled) setIsStreamingSector(false);
+          return;
+        }
+        if (cancelled) {
+          storeSectorInLru(cache, cacheKey, entry);
+          setCachedSectorCount(cache.size);
+          return;
+        }
+        storeSectorInLru(cache, cacheKey, entry, cacheKey);
+        setActiveSector(entry);
+        setIsStreamingSector(false);
+        setCachedSectorCount(cache.size);
+        scheduleNeighborPrefetches();
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [
     subMode,
-    surfaceModel,
-    pixelBuffer,
-    planetCtx,
-    planet,
-    moon,
+    planetCtxVersion,
+    surfaceModel.seed,
     lodLevel,
     verticalBoxIdx,
     includeClouds,
@@ -984,6 +1111,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
           <VoxelCameraRig
             subMode={subMode}
             voxelChunk={voxelChunk}
+            isSectorLoading={isStreamingSector}
             surfaceModel={surfaceModel}
             globeRadius={globeRadius}
             autoLod={autoLod}
@@ -1025,10 +1153,18 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
         </div>
 
         {/* Mesh Stats Badge */}
-        <div className="absolute bottom-2.5 right-2.5 pointer-events-none bg-slate-950/85 border border-slate-800 rounded px-2 py-1 text-[10px] font-mono text-slate-400">
-          {subMode === 'planet'
-            ? `2D Equirectangular Sphere (${pixelBuffer.width}×${pixelBuffer.height}) • Seed #${surfaceModel.seed}`
-            : `100×64×100 • Box ${verticalBoxIdx} • LOD ${lodLevel} (${totalTris.toLocaleString()} tris)`}
+        <div className="absolute bottom-2.5 right-2.5 pointer-events-none flex items-center gap-2 bg-slate-950/85 border border-slate-800 rounded px-2 py-1 text-[10px] font-mono text-slate-400">
+          {isStreamingSector && subMode === 'chunk' && (
+            <span className="inline-flex items-center gap-1 text-emerald-300 animate-pulse">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              Streaming...
+            </span>
+          )}
+          <span>
+            {subMode === 'planet'
+              ? `2D Equirectangular Sphere (${pixelBuffer.width}×${pixelBuffer.height}) • Seed #${surfaceModel.seed}`
+              : `100×64×100 • Box ${verticalBoxIdx} • LOD ${lodLevel} (${totalTris.toLocaleString()} tris) • ${cachedSectorCount} cached • ${workerCount > 0 ? `${workerCount}W` : 'sync'}`}
+          </span>
         </div>
 
         {/* Custom Block Texture Uploader Popover */}

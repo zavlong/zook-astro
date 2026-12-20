@@ -5,8 +5,7 @@
  * rounding artifacts, and strictly `surfaceModel.seed` for 100% deterministic world-space terrain.
  */
 
-import * as THREE from 'three';
-import { PlanetarySurfaceModel, sampleSurfacePoint } from './surfaceGenMath';
+import { PlanetarySurfaceModel } from './surfaceGenMath';
 import {
   PixelBiomePlanetContext,
   samplePixelBiomeAtLatLon,
@@ -35,22 +34,14 @@ export function formatCentideg(cd: number): string {
   return `${sign}${whole}.${String(frac).padStart(2, '0')}°`;
 }
 
-export interface VoxelChunkData {
+export interface VoxelChunkSummary {
   dimX: number;
   dimY: number;
   dimZ: number;
   halfX: number;
   halfY: number;
   halfZ: number;
-  occ: Uint8Array;
   solidHeights: Int32Array;
-  colRgb: Float32Array;
-  basaltRgb: [number, number, number];
-  crustRgb: [number, number, number];
-  sedimentRgb: [number, number, number];
-  floraRgb: [number, number, number];
-  trunkRgb: [number, number, number];
-  cloudRgb: [number, number, number];
   centerLatCentideg: number;
   centerLonCentideg: number;
   stepCentideg: number;
@@ -63,6 +54,85 @@ export interface VoxelChunkData {
   seaLevelY: number;
   seaLevelWorldY: number;
   seaColorHex: string;
+}
+
+export interface VoxelChunkData extends VoxelChunkSummary {
+  occ: Uint8Array;
+  colRgb: Float32Array;
+  basaltRgb: [number, number, number];
+  crustRgb: [number, number, number];
+  sedimentRgb: [number, number, number];
+  floraRgb: [number, number, number];
+  trunkRgb: [number, number, number];
+  cloudRgb: [number, number, number];
+}
+
+export interface RawOuterSkirtBuffers {
+  positions: Float32Array;
+  normals: Float32Array;
+  colors: Float32Array;
+  uvs: Float32Array;
+  indices: Uint32Array;
+}
+
+/**
+ * Pure typed-array smooth vertex normal calculation for indexed triangle meshes
+ * (zero Three.js dependency so it runs cleanly inside Web Workers).
+ */
+export function computeIndexedVertexNormals(
+  positions: Float32Array,
+  indices: ArrayLike<number>
+): Float32Array {
+  const normals = new Float32Array(positions.length);
+  const idxLen = indices.length;
+
+  for (let i = 0; i < idxLen; i += 3) {
+    const a = indices[i] * 3;
+    const b = indices[i + 1] * 3;
+    const c = indices[i + 2] * 3;
+
+    const abx = positions[b] - positions[a];
+    const aby = positions[b + 1] - positions[a + 1];
+    const abz = positions[b + 2] - positions[a + 2];
+
+    const acx = positions[c] - positions[a];
+    const acy = positions[c + 1] - positions[a + 1];
+    const acz = positions[c + 2] - positions[a + 2];
+
+    // Face normal (unnormalized so larger triangles weight proportionally, matching Three.js)
+    const nx = aby * acz - abz * acy;
+    const ny = abz * acx - abx * acz;
+    const nz = abx * acy - aby * acx;
+
+    normals[a] += nx;
+    normals[a + 1] += ny;
+    normals[a + 2] += nz;
+    normals[b] += nx;
+    normals[b + 1] += ny;
+    normals[b + 2] += nz;
+    normals[c] += nx;
+    normals[c + 1] += ny;
+    normals[c + 2] += nz;
+  }
+
+  for (let i = 0; i < normals.length; i += 3) {
+    const nx = normals[i];
+    const ny = normals[i + 1];
+    const nz = normals[i + 2];
+    const len = Math.sqrt(nx * nx + ny * ny + nz * nz);
+    if (len > 1e-8) {
+      const inv = 1 / len;
+      normals[i] = nx * inv;
+      normals[i + 1] = ny * inv;
+      normals[i + 2] = nz * inv;
+    } else {
+      normals[i] = 0;
+      normals[i + 1] = 1;
+      normals[i + 2] = 0;
+    }
+  }
+
+  return normals;
 }
 
 function hash3i(x: number, y: number, z: number, seed: number): number {
@@ -746,8 +816,6 @@ export function generateVoxelTerrainChunkGrid(
     }
   }
 
-  void sampleSurfacePoint(surfaceModel, planet, moon, snappedLatDeg, snappedLonDeg);
-
   const [sr, sg, sb] = surfaceModel.seaPalette.shallowRgb;
   const seaColorHex = `#${sr.toString(16).padStart(2, '0')}${sg.toString(16).padStart(2, '0')}${sb
     .toString(16)
@@ -788,14 +856,14 @@ export function generateVoxelTerrainChunkGrid(
  * Generates a surrounding low-res LOD terrain skirt (3.2x wider than the main chunk)
  * so the horizon is filled with continuous planetary terrain instead of a black void.
  */
-export function generateOuterLowResTerrainGeometry(
-  chunk: VoxelChunkData,
+export function generateOuterLowResTerrainBuffers(
+  chunk: VoxelChunkSummary,
   surfaceModel: PlanetarySurfaceModel,
   pixelBuffer: { width: number; height: number; pixels: Uint8ClampedArray },
   planetCtx: PixelBiomePlanetContext,
   planet: RealisticPlanetBody,
   moon: RealisticMoon | null | undefined
-): THREE.BufferGeometry {
+): RawOuterSkirtBuffers {
   const gridN = 101;
   const outerHalf = 150;
   const cellWorld = (outerHalf * 2) / (gridN - 1);
@@ -906,12 +974,13 @@ export function generateOuterLowResTerrainGeometry(
     }
   }
 
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  geo.computeBoundingSphere();
-  return geo;
+  const idxArr = new Uint32Array(indices);
+  const normals = computeIndexedVertexNormals(positions, idxArr);
+  return {
+    positions,
+    normals,
+    colors,
+    uvs,
+    indices: idxArr,
+  };
 }
