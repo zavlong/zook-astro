@@ -34,9 +34,11 @@ export interface System3DStarSpec {
   visualRadius: number;
   isBlackHole: boolean;
   isSMBH: boolean;
+  isAccretingBH: boolean;
   isNeutron: boolean;
   isWhiteDwarf: boolean;
   isBrownDwarf: boolean;
+  jetSeed: number;
   bdBeltHex?: string;
   bdDeepBeltHex?: string;
   bdCoreHex?: string;
@@ -931,7 +933,25 @@ export function buildSystem3DBlueprint(
     const { isBH, isSMBH } = isStarBlackHole(star);
     const sp = (star.spectralType || '').toLowerCase();
     const cat = (star.category || '').toLowerCase();
-    const isNeutron = cat.includes('neutron') || sp.includes('neutron') || sp.includes('pulsar');
+    const isNeutron =
+      cat.includes('neutron') ||
+      sp.includes('neutron') ||
+      sp.includes('pulsar') ||
+      sp.includes('psr');
+    const starLabelUpper = (star.label || String.fromCharCode(65 + idx)).toUpperCase();
+    const hasZoneDebris =
+      (systemResult.zones || []).some((z) => {
+        const titleUpper = (z.title || '').toUpperCase();
+        const matchesStar =
+          titleUpper.includes(`STAR ${starLabelUpper}`) ||
+          (hStars.length === 1);
+        return (
+          matchesStar &&
+          (z.bodies || []).some((b) => b.kind === 'belt' || b.kind === 'planet')
+        );
+      });
+    const isAccretingBH =
+      isSMBH || (isBH && (hStars.length > 1 || hasZoneDebris || (star.Teff || 0) >= 20000));
     const isWhiteDwarf =
       cat.includes('white dwarf') || sp.includes('white dwarf') || /^d[abcoqz]/i.test(sp);
     const starPal = getStarSpectralPalette(star);
@@ -951,9 +971,11 @@ export function buildSystem3DBlueprint(
       ),
       isBlackHole: isBH,
       isSMBH,
+      isAccretingBH,
       isNeutron,
       isWhiteDwarf,
       isBrownDwarf,
+      jetSeed: (((sysSeed ^ (idx * 6151 + 97)) >>> 0) % 1000) / 10,
       bdBeltHex: starPal.penumbraHex,
       bdDeepBeltHex: starPal.umbraHex,
       bdCoreHex: starPal.coreHex,

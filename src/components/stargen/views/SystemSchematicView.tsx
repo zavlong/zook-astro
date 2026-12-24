@@ -453,12 +453,25 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                       const spLower = (st.spectralType || '').toLowerCase();
                       const isSMBH = catLower.includes('supermassive') || spLower.includes('smbh') || st.mass > 999999;
                       const isBH = isSMBH || catLower.includes('black hole') || spLower.includes('black hole') || spLower === 'bh' || spLower.startsWith('bh ');
+                      const isNeutron =
+                        catLower.includes('neutron') ||
+                        spLower.includes('neutron') ||
+                        spLower.includes('pulsar') ||
+                        spLower.includes('psr');
                       if (isBH) {
                         const rH = isSMBH ? 8.0 : 4.2;
                         const rxD = isSMBH ? 15 : 9.5;
                         const ryD = isSMBH ? 5.5 : 3.5;
+                        const jetLen = isSMBH ? 26 : 18;
+                        const jetW = isSMBH ? 5.2 : 3.6;
                         return (
                           <g>
+                            <g transform={`translate(74, ${midY}) rotate(-18)`} className="pointer-events-none">
+                              <polygon points={`0,0 ${-jetW},${-jetLen} ${jetW},${-jetLen}`} fill="#c084fc" fillOpacity={0.3} />
+                              <polygon points={`0,0 ${-jetW * 0.4},${-jetLen * 0.9} ${jetW * 0.4},${-jetLen * 0.9}`} fill="#f5d0fe" fillOpacity={0.62} />
+                              <polygon points={`0,0 ${-jetW},${jetLen} ${jetW},${jetLen}`} fill="#c084fc" fillOpacity={0.3} />
+                              <polygon points={`0,0 ${-jetW * 0.4},${jetLen * 0.9} ${jetW * 0.4},${jetLen * 0.9}`} fill="#f5d0fe" fillOpacity={0.62} />
+                            </g>
                             <circle cx={74} cy={midY} r={rxD * 1.3} fill="#a855f7" opacity={0.25} />
                             <ellipse cx={74} cy={midY} rx={rxD} ry={ryD} stroke="#c084fc" strokeWidth={1.2} fill="none" transform={`rotate(-18, 74, ${midY})`} />
                             <ellipse cx={74} cy={midY} rx={rxD * 0.75} ry={ryD * 0.75} stroke="#f3e8ff" strokeWidth={0.8} fill="none" transform={`rotate(-18, 74, ${midY})`} />
@@ -470,6 +483,14 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                       const starSpriteUrl = getProceduralStarSpriteDataUrl(st, 96);
                       return (
                         <g>
+                          {isNeutron && (
+                            <g transform={`translate(74, ${midY}) rotate(24)`} className="pointer-events-none">
+                              <polygon points="0,0 -4,-20 4,-20" fill="#38bdf8" fillOpacity={0.32} />
+                              <polygon points="0,0 -1.6,-18 1.6,-18" fill="#f0f9ff" fillOpacity={0.65} />
+                              <polygon points="0,0 -4,20 4,20" fill="#38bdf8" fillOpacity={0.32} />
+                              <polygon points="0,0 -1.6,18 1.6,18" fill="#f0f9ff" fillOpacity={0.65} />
+                            </g>
+                          )}
                           <circle
                             cx={74}
                             cy={midY}

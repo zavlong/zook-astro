@@ -3225,12 +3225,26 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                         const spLower = (st.spectralType || '').toLowerCase();
                         const isSMBH = catLower.includes('supermassive') || spLower.includes('smbh') || st.mass > 999999;
                         const isBH = isSMBH || catLower.includes('black hole') || spLower.includes('black hole') || spLower === 'bh' || spLower.startsWith('bh ');
+                        const isNeutron =
+                          catLower.includes('neutron') ||
+                          spLower.includes('neutron') ||
+                          spLower.includes('pulsar') ||
+                          spLower.includes('psr');
                         if (isBH) {
                           const rH = isSMBH ? Math.max(12, sRad * 1.2) : Math.max(6, sRad * 0.9);
                           const rxD = isSMBH ? rH * 2.4 : rH * 2.1;
                           const ryD = isSMBH ? rH * 0.95 : rH * 0.8;
+                          const jetLen = rH * (isSMBH ? 4.4 : 3.8);
+                          const jetW = rH * (isSMBH ? 0.95 : 0.82);
                           return (
                             <g>
+                              {/* Relativistic bipolar jet cones perpendicular to the -18° accretion disk */}
+                              <g transform={`translate(${sProj.x}, ${sProj.y}) rotate(-18)`} className="pointer-events-none">
+                                <polygon points={`0,0 ${-jetW},${-jetLen} ${jetW},${-jetLen}`} fill="#c084fc" fillOpacity={0.28} />
+                                <polygon points={`0,0 ${-jetW * 0.42},${-jetLen * 0.92} ${jetW * 0.42},${-jetLen * 0.92}`} fill="#f5d0fe" fillOpacity={0.58} />
+                                <polygon points={`0,0 ${-jetW},${jetLen} ${jetW},${jetLen}`} fill="#c084fc" fillOpacity={0.28} />
+                                <polygon points={`0,0 ${-jetW * 0.42},${jetLen * 0.92} ${jetW * 0.42},${jetLen * 0.92}`} fill="#f5d0fe" fillOpacity={0.58} />
+                              </g>
                               {/* Accretion disk atmospheric glow */}
                               <circle cx={sProj.x} cy={sProj.y} r={rxD * 1.4} fill="#a855f7" fillOpacity={0.25} />
                               <circle cx={sProj.x} cy={sProj.y} r={rxD * 0.9} fill="#c084fc" fillOpacity={0.35} />
@@ -3244,8 +3258,19 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                         }
                         const starImgSize = (sRad / 0.42) * 2;
                         const starSpriteUrl = getProceduralStarSpriteDataUrl(st, 168);
+                        const jetLenNS = sRad * 4.2;
+                        const jetWNS = sRad * 0.78;
+                        const jetAngleDeg = 22 + Math.sin(orreryTimeYr * 6) * 18;
                         return (
                           <g>
+                            {isNeutron && (
+                              <g transform={`translate(${sProj.x}, ${sProj.y}) rotate(${jetAngleDeg.toFixed(1)})`} className="pointer-events-none">
+                                <polygon points={`0,0 ${-jetWNS},${-jetLenNS} ${jetWNS},${-jetLenNS}`} fill="#38bdf8" fillOpacity={0.30} />
+                                <polygon points={`0,0 ${-jetWNS * 0.4},${-jetLenNS * 0.92} ${jetWNS * 0.4},${-jetLenNS * 0.92}`} fill="#f0f9ff" fillOpacity={0.62} />
+                                <polygon points={`0,0 ${-jetWNS},${jetLenNS} ${jetWNS},${jetLenNS}`} fill="#38bdf8" fillOpacity={0.30} />
+                                <polygon points={`0,0 ${-jetWNS * 0.4},${jetLenNS * 0.92} ${jetWNS * 0.4},${jetLenNS * 0.92}`} fill="#f0f9ff" fillOpacity={0.62} />
+                              </g>
+                            )}
                             {/* Corona halo glow */}
                             <circle
                               cx={sProj.x}

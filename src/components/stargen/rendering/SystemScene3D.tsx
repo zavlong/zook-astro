@@ -39,6 +39,7 @@ import {
 import { DAYS_PER_YEAR } from '../math/kepler';
 import type { SelectedMapEntity } from '../types';
 import { OrbitalStation3D, type PlanetClaimInfo } from './OrbitalStation3D';
+import { RelativisticJetCones3D } from './RelativisticJetCones3D';
 
 export type System3DCameraPreset = 'oblique' | 'top' | 'edge';
 
@@ -702,10 +703,11 @@ const BeltCloud: React.FC<{
 
 const StarMesh: React.FC<{
   spec: System3DStarSpec;
+  isPlaying: boolean;
   onHoverBody: (body: HoveredSystemBody | null) => void;
   onSelectEntity: (entity: SelectedMapEntity) => void;
   onTrackEntity: (entity: SelectedMapEntity) => void;
-}> = ({ spec, onHoverBody, onSelectEntity, onTrackEntity }) => {
+}> = ({ spec, isPlaying, onHoverBody, onSelectEntity, onTrackEntity }) => {
   const starMat = useMemo(
     () =>
       new THREE.ShaderMaterial({
@@ -796,6 +798,11 @@ const StarMesh: React.FC<{
     bhDiskMat.uniforms.uTime.value += dt;
   });
 
+  const starBadges: string[] = [];
+  if (spec.isNeutron) starBadges.push('Pulsar Jets');
+  if (spec.isSMBH) starBadges.push('Active SMBH • Relativistic Jets');
+  else if (spec.isBlackHole && spec.isAccretingBH) starBadges.push('Accreting • Relativistic Jets');
+
   const ent: SelectedMapEntity = { kind: 'star', starIdx: spec.starIdx };
   const hoverPayload: HoveredSystemBody = {
     kind: 'star',
@@ -805,6 +812,7 @@ const StarMesh: React.FC<{
     massLabel: spec.isSMBH ? '10⁶ M☉ SMBH' : `${spec.star.mass.toFixed(2)} M☉`,
     radiusLabel: spec.isBlackHole || spec.isSMBH ? 'Event Horizon' : `${(spec.star.radius || 1).toFixed(2)} R☉`,
     tempK: spec.star.Teff,
+    badges: starBadges.length > 0 ? starBadges : undefined,
   };
 
   if (spec.isBlackHole || spec.isSMBH) {
@@ -828,9 +836,33 @@ const StarMesh: React.FC<{
         <mesh geometry={UNIT_SPHERE_MED} scale={spec.visualRadius}>
           <meshBasicMaterial color="#000000" />
         </mesh>
-        <mesh rotation={[Math.PI * 0.43, 0.14, 0]} material={bhDiskMat}>
-          <planeGeometry args={[spec.visualRadius * 6.0, spec.visualRadius * 6.0]} />
-        </mesh>
+        {spec.isAccretingBH ? (
+          <group rotation={[0.14, 0, 0.16]}>
+            <mesh rotation={[-Math.PI * 0.5, 0, 0]} material={bhDiskMat} renderOrder={4}>
+              <planeGeometry args={[spec.visualRadius * 6.0, spec.visualRadius * 6.0]} />
+            </mesh>
+            <RelativisticJetCones3D
+              mode={spec.isSMBH ? 'smbh' : 'blackhole'}
+              visualRadius={spec.visualRadius}
+              isPlaying={isPlaying}
+              seed={spec.jetSeed}
+            />
+          </group>
+        ) : (
+          <mesh
+            geometry={UNIT_SPHERE_MED}
+            scale={spec.visualRadius * 1.18}
+            raycast={() => null}
+          >
+            <meshBasicMaterial
+              color="#a855f7"
+              transparent
+              opacity={0.14}
+              depthWrite={false}
+              side={THREE.BackSide}
+            />
+          </mesh>
+        )}
       </group>
     );
   }
@@ -863,6 +895,14 @@ const StarMesh: React.FC<{
         material={coronaMat}
         raycast={() => null}
       />
+      {spec.isNeutron && (
+        <RelativisticJetCones3D
+          mode="pulsar"
+          visualRadius={spec.visualRadius}
+          isPlaying={isPlaying}
+          seed={spec.jetSeed}
+        />
+      )}
       {spec.hasLight && (
         <pointLight
           color={spec.colorHex}
@@ -1851,6 +1891,7 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
         >
           <StarMesh
             spec={star}
+            isPlaying={isPlaying}
             onHoverBody={onHoverBody}
             onSelectEntity={onSelectEntity}
             onTrackEntity={onTrackEntity}
