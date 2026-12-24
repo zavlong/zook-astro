@@ -370,8 +370,9 @@ const SystemReticle: React.FC<{
   node: Sector3DSystemNode;
   color: string;
   showBeacon?: boolean;
-}> = ({ node, color, showBeacon = false }) => {
-  const sphereRadius = Math.max(0.9, Math.min(2.6, node.pickRadius * 0.62));
+  radiusScale?: number;
+}> = ({ node, color, showBeacon = false, radiusScale = 1 }) => {
+  const sphereRadius = Math.max(0.68, Math.min(2.6, node.pickRadius * 0.62 * radiusScale));
   const mat = useMemo(
     () =>
       new THREE.ShaderMaterial({
@@ -731,10 +732,16 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       if (!empire) continue;
       const r = showOuterHexBorder
         ? Math.max(2.5, Math.min(4.6, n.pickRadius * 1.55))
-        : Math.max(3.2, Math.min(5.6, n.pickRadius * 2.1));
+        : Math.max(1.85, Math.min(3.3, n.pickRadius * 1.25));
       items.push({ x: n.x, y: n.y, z: n.z, r, color: empire.color });
       if (empire.homeworldSystemId === sys.id) {
-        items.push({ x: n.x, y: n.y, z: n.z, r: r * 1.26, color: empire.color });
+        items.push({
+          x: n.x,
+          y: n.y,
+          z: n.z,
+          r: r * (showOuterHexBorder ? 1.26 : 1.22),
+          color: empire.color,
+        });
       }
     }
     return items;
@@ -746,16 +753,20 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
     for (const n of sceneData.systems3D) {
       const sys = n.system;
       if (cachedSystemIds.has(sys.id)) {
-        const cachedR = Math.max(1.15, Math.min(2.5, n.pickRadius * 0.76));
+        const cachedR = showOuterHexBorder
+          ? Math.max(1.15, Math.min(2.5, n.pickRadius * 0.76))
+          : Math.max(0.9, Math.min(1.85, n.pickRadius * 0.62));
         items.push({ x: n.x, y: n.y, z: n.z, r: cachedR, color: '#10b981' });
       }
       if (sys.candidateHabitable) {
-        const habR = Math.max(0.95, Math.min(2.2, n.pickRadius * 0.62));
+        const habR = showOuterHexBorder
+          ? Math.max(0.95, Math.min(2.2, n.pickRadius * 0.62))
+          : Math.max(0.75, Math.min(1.6, n.pickRadius * 0.5));
         items.push({ x: n.x, y: n.y, z: n.z, r: habR, color: '#34d399' });
       }
     }
     return items;
-  }, [sceneData.systems3D, cachedSystemIds, showHabitableRings]);
+  }, [sceneData.systems3D, cachedSystemIds, showHabitableRings, showOuterHexBorder]);
 
   useEffect(() => {
     const mesh = empireBubbleMeshRef.current;
@@ -796,7 +807,7 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
   }, [boundarySphereItems]);
 
   const sphereGeos = useMemo(() => {
-    const unitBubbleGeo = new THREE.SphereGeometry(1, 20, 14);
+    const unitBubbleGeo = new THREE.SphereGeometry(1, 28, 20);
     const unitBoundaryGeo = new THREE.SphereGeometry(1, 16, 12);
     return { unitBubbleGeo, unitBoundaryGeo };
   }, []);
@@ -1238,9 +1249,20 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       )}
 
       {/* Selected & hovered system reticles */}
-      {selectedNode && <SystemReticle node={selectedNode} color="#22d3ee" showBeacon />}
+      {selectedNode && (
+        <SystemReticle
+          node={selectedNode}
+          color="#22d3ee"
+          showBeacon
+          radiusScale={showOuterHexBorder ? 1 : 0.78}
+        />
+      )}
       {hoveredNode && hoveredNode.system.id !== selectedNode?.system.id && (
-        <SystemReticle node={hoveredNode} color="#fbbf24" />
+        <SystemReticle
+          node={hoveredNode}
+          color="#fbbf24"
+          radiusScale={showOuterHexBorder ? 1 : 0.78}
+        />
       )}
 
       {/* O(1) GPU-friendly instanced system picking spheres */}
