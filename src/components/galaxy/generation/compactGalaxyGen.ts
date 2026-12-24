@@ -215,6 +215,8 @@ export function generateCompactGalaxy(galaxyData: GalaxyGridData): CompactGalaxy
       if (k > 0) {
         sys.coord = coord;
       }
+      // Store 3D vertical coordinate in the same units as SVG (x, y) for true 3D hyperlanes
+      sys.z = isCoreSMBH ? 0 : +(wy * (COMPACT_SVG_HEX_RADIUS / GALAXY_3D_HEX_RADIUS)).toFixed(1);
       if (isCoreSMBH) {
         sys.influenceRadius = 36;
         sys.glowColor = '#a855f7';

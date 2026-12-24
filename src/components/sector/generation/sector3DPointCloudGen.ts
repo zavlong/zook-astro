@@ -333,7 +333,14 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
     const { isSMBH, isBH } = isBlackHoleNode(sys);
     const x = (sys.x - hexCenterX) * scale;
     const z = (sys.y - hexCenterY) * scale;
-    const y = isSMBH ? 0 : Math.max(-10, Math.min(10, gaussian(rand) * 4.2));
+    const y =
+      typeof sys.z === 'number'
+        ? isSMBH
+          ? 0
+          : sys.z * scale
+        : isSMBH
+        ? 0
+        : Math.max(-10, Math.min(10, gaussian(rand) * 4.2));
     const lumFactor = Math.log10(Math.max(0.01, sys.lumLsun || 1) + 1);
     const pickRadius = Math.max(
       1.9,

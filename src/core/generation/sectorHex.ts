@@ -544,6 +544,10 @@ export function generateSectorHexGrid(config: SectorHexConfig = DEFAULT_SECTOR_C
       totalSectorLum += lum;
     }
 
+    // Deterministic 3D vertical coordinate (same units as x, y) for true 3D hyperlanes
+    const maxZ = hexRadius * 0.091;
+    system.z = +Math.max(-maxZ, Math.min(maxZ, sysRng.nextGaussian(0, hexRadius * 0.038))).toFixed(1);
+
     systems.push(system);
     cells.push({ col: c, row: r, coord, system });
   }
@@ -599,6 +603,7 @@ export function generateSectorHexGrid(config: SectorHexConfig = DEFAULT_SECTOR_C
       id: smbhId,
       x: smbhX,
       y: smbhY,
+      z: 0,
       influenceRadius: 54,
       parsecX: 0,
       parsecY: 0,

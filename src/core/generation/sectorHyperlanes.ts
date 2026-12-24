@@ -91,10 +91,39 @@ export function projectPointToSegment(
 }
 
 /**
+ * Squared perpendicular distance from 3D point (px, py, pz) to 3D line segment
+ */
+export function distToSegmentSq3D(
+  px: number,
+  py: number,
+  pz: number,
+  x1: number,
+  y1: number,
+  z1: number,
+  x2: number,
+  y2: number,
+  z2: number
+): number {
+  const vx = x2 - x1;
+  const vy = y2 - y1;
+  const vz = z2 - z1;
+  const l2 = vx * vx + vy * vy + vz * vz;
+  if (l2 === 0) return (px - x1) * (px - x1) + (py - y1) * (py - y1) + (pz - z1) * (pz - z1);
+  let t = ((px - x1) * vx + (py - y1) * vy + (pz - z1) * vz) / l2;
+  t = Math.max(0, Math.min(1, t));
+  const dx = px - (x1 + t * vx);
+  const dy = py - (y1 + t * vy);
+  const dz = pz - (z1 + t * vz);
+  return dx * dx + dy * dy + dz * dz;
+}
+
+/**
  * Procedural Hyperlanes Generator:
- * Connects each star to its 4 closest systems, then deletes any lanes that overlap (cross)
- * each other or pass directly through intermediate stars, creating a clean, planar interstellar network.
- * Also connects stars within range of the sector border to the hexagon edge with one edge jump lane.
+ * Uses true 3D Euclidean distances when any system carries a non-zero `z` coordinate:
+ * - Builds a Union-Find 3D Minimum Spanning Tree for guaranteed connectivity
+ * - Adds clean 3D tactical loops capped at degree <= 4 with soft Gabriel sphere
+ *   filtering and near-coplanar crossing rejection
+ * Falls back to the classic 2D planar non-crossing network when all `z === 0`.
  */
 export function generateProceduralHyperlanes(
   systems: SectorHexSystem[],
@@ -102,7 +131,12 @@ export function generateProceduralHyperlanes(
 ): SectorHyperlane[] {
   if (systems.length < 2) return [];
 
+  const has3D = systems.some((s) => typeof s.z === 'number' && Math.abs(s.z) > 1e-3);
+  const kNeighbors = has3D ? 6 : 4;
+
   interface CandidateEdge {
+    idxA: number;
+    idxB: number;
     source: SectorHexSystem;
     target: SectorHexSystem;
     distSq: number;
@@ -111,21 +145,23 @@ export function generateProceduralHyperlanes(
 
   const candidateEdgesMap = new Map<string, CandidateEdge>();
 
-  // 1. Connect each star to its 4 closest systems using a 4-element top-K maintenance pass (O(N) per star instead of O(N log N) sort)
+  // 1. Connect each star to its K closest neighbors using true 3D (or 2D) squared distance
   for (let i = 0; i < systems.length; i++) {
     const starA = systems[i];
-    const neighbors: { star: SectorHexSystem; distSq: number }[] = [];
+    const az = starA.z ?? 0;
+    const neighbors: { idx: number; star: SectorHexSystem; distSq: number }[] = [];
     for (let j = 0; j < systems.length; j++) {
       if (i === j) continue;
       const starB = systems[j];
       const dx = starA.x - starB.x;
       const dy = starA.y - starB.y;
-      const dSq = dx * dx + dy * dy;
-      if (neighbors.length < 4) {
-        neighbors.push({ star: starB, distSq: dSq });
+      const dz = az - (starB.z ?? 0);
+      const dSq = dx * dx + dy * dy + dz * dz;
+      if (neighbors.length < kNeighbors) {
+        neighbors.push({ idx: j, star: starB, distSq: dSq });
         neighbors.sort((a, b) => a.distSq - b.distSq);
-      } else if (dSq < neighbors[3].distSq) {
-        neighbors[3] = { star: starB, distSq: dSq };
+      } else if (dSq < neighbors[kNeighbors - 1].distSq) {
+        neighbors[kNeighbors - 1] = { idx: j, star: starB, distSq: dSq };
         neighbors.sort((a, b) => a.distSq - b.distSq);
       }
     }
@@ -133,77 +169,214 @@ export function generateProceduralHyperlanes(
     for (const nb of neighbors) {
       const idKey = starA.id < nb.star.id ? `${starA.id}__${nb.star.id}` : `${nb.star.id}__${starA.id}`;
       if (!candidateEdgesMap.has(idKey)) {
-        const dist = Math.sqrt(nb.distSq);
         candidateEdgesMap.set(idKey, {
+          idxA: i,
+          idxB: nb.idx,
           source: starA,
           target: nb.star,
           distSq: nb.distSq,
-          dist,
+          dist: Math.sqrt(nb.distSq),
         });
       }
     }
   }
 
-  // 2. Sort candidate edges by length ascending (shortest lanes first)
+  // 2. Sort candidate edges by 3D/2D length ascending (shortest lanes first)
   const candidateEdges = Array.from(candidateEdgesMap.values());
   candidateEdges.sort((a, b) => a.dist - b.dist);
 
-  // 3. Delete lanes that overlap each other or pass through intermediate stars
+  // 3. Build network: 3D Union-Find MST + tactical loops OR classic 2D planar graph
   const acceptedEdges: CandidateEdge[] = [];
 
-  for (const candidate of candidateEdges) {
-    const a = candidate.source;
-    const b = candidate.target;
-    const minX = Math.min(a.x, b.x) - 15;
-    const maxX = Math.max(a.x, b.x) + 15;
-    const minY = Math.min(a.y, b.y) - 15;
-    const maxY = Math.max(a.y, b.y) + 15;
+  if (has3D) {
+    const parent = new Int32Array(systems.length);
+    const rank = new Int32Array(systems.length);
+    const degree = new Int32Array(systems.length);
+    for (let i = 0; i < systems.length; i++) parent[i] = i;
 
-    // Check if candidate passes directly through another star C (with fast AABB pre-check)
-    let passesThroughStar = false;
-    for (let s = 0; s < systems.length; s++) {
-      const c = systems[s];
-      if (c.x < minX || c.x > maxX || c.y < minY || c.y > maxY) continue;
-      if (c.id === a.id || c.id === b.id) continue;
-      const dSq = distToSegmentSq(c.x, c.y, a.x, a.y, b.x, b.y);
-      if (dSq < 14 * 14) {
-        passesThroughStar = true;
-        break;
+    const find = (x: number): number => {
+      let root = x;
+      while (parent[root] !== root) root = parent[root];
+      let curr = x;
+      while (curr !== root) {
+        const next = parent[curr];
+        parent[curr] = root;
+        curr = next;
       }
-    }
-    if (passesThroughStar) continue;
+      return root;
+    };
 
-    // Check if candidate overlaps/crosses any already accepted edge
-    let crossesOtherLane = false;
-    for (const existing of acceptedEdges) {
-      if (
-        existing.source.id === a.id ||
-        existing.source.id === b.id ||
-        existing.target.id === a.id ||
-        existing.target.id === b.id
-      ) {
-        continue;
+    const union = (a: number, b: number): boolean => {
+      const ra = find(a);
+      const rb = find(b);
+      if (ra === rb) return false;
+      if (rank[ra] < rank[rb]) parent[ra] = rb;
+      else if (rank[ra] > rank[rb]) parent[rb] = ra;
+      else {
+        parent[rb] = ra;
+        rank[ra]++;
       }
+      return true;
+    };
 
-      if (
-        doSegmentsCross(
-          a.x,
-          a.y,
-          b.x,
-          b.y,
-          existing.source.x,
-          existing.source.y,
-          existing.target.x,
-          existing.target.y
-        )
-      ) {
-        crossesOtherLane = true;
-        break;
+    const acceptedKeys = new Set<string>();
+
+    // Pass A: Union-Find 3D MST for guaranteed connected navigable graph
+    for (const candidate of candidateEdges) {
+      if (union(candidate.idxA, candidate.idxB)) {
+        acceptedEdges.push(candidate);
+        degree[candidate.idxA]++;
+        degree[candidate.idxB]++;
+        const k =
+          candidate.idxA < candidate.idxB
+            ? `${candidate.idxA}_${candidate.idxB}`
+            : `${candidate.idxB}_${candidate.idxA}`;
+        acceptedKeys.add(k);
       }
     }
 
-    if (!crossesOtherLane) {
+    // Pass B: Clean 3D tactical loops (degree cap <= 4, segment clearance, soft Gabriel sphere, near-coplanar crossing)
+    for (const candidate of candidateEdges) {
+      const k =
+        candidate.idxA < candidate.idxB
+          ? `${candidate.idxA}_${candidate.idxB}`
+          : `${candidate.idxB}_${candidate.idxA}`;
+      if (acceptedKeys.has(k)) continue;
+      if (degree[candidate.idxA] >= 4 || degree[candidate.idxB] >= 4) continue;
+
+      const a = candidate.source;
+      const b = candidate.target;
+      const az = a.z ?? 0;
+      const bz = b.z ?? 0;
+
+      const midX = (a.x + b.x) * 0.5;
+      const midY = (a.y + b.y) * 0.5;
+      const midZ = (az + bz) * 0.5;
+      const gabrielR = candidate.dist * 0.5 * 0.8;
+      const gabrielRSq = gabrielR * gabrielR;
+
+      const minX = Math.min(a.x, b.x) - Math.max(15, gabrielR);
+      const maxX = Math.max(a.x, b.x) + Math.max(15, gabrielR);
+      const minY = Math.min(a.y, b.y) - Math.max(15, gabrielR);
+      const maxY = Math.max(a.y, b.y) + Math.max(15, gabrielR);
+      const minZ = Math.min(az, bz) - Math.max(15, gabrielR);
+      const maxZ = Math.max(az, bz) + Math.max(15, gabrielR);
+
+      let blocked = false;
+      for (let s = 0; s < systems.length; s++) {
+        if (s === candidate.idxA || s === candidate.idxB) continue;
+        const c = systems[s];
+        const cz = c.z ?? 0;
+        if (c.x < minX || c.x > maxX || c.y < minY || c.y > maxY || cz < minZ || cz > maxZ) {
+          continue;
+        }
+        // Reject if passing through an intermediate star in 3D
+        if (distToSegmentSq3D(c.x, c.y, cz, a.x, a.y, az, b.x, b.y, bz) < 14 * 14) {
+          blocked = true;
+          break;
+        }
+        // Soft 3D Gabriel sphere filter: route around interior bulge stars
+        const gdx = c.x - midX;
+        const gdy = c.y - midY;
+        const gdz = cz - midZ;
+        if (gdx * gdx + gdy * gdy + gdz * gdz < gabrielRSq) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+
+      // Reject near-coplanar 2D crossings
+      let crossesNearCoplanar = false;
+      for (const existing of acceptedEdges) {
+        if (
+          existing.source.id === a.id ||
+          existing.source.id === b.id ||
+          existing.target.id === a.id ||
+          existing.target.id === b.id
+        ) {
+          continue;
+        }
+        const eMidZ = ((existing.source.z ?? 0) + (existing.target.z ?? 0)) * 0.5;
+        if (Math.abs(midZ - eMidZ) >= 20) continue;
+        if (
+          doSegmentsCross(
+            a.x,
+            a.y,
+            b.x,
+            b.y,
+            existing.source.x,
+            existing.source.y,
+            existing.target.x,
+            existing.target.y
+          )
+        ) {
+          crossesNearCoplanar = true;
+          break;
+        }
+      }
+      if (crossesNearCoplanar) continue;
+
       acceptedEdges.push(candidate);
+      degree[candidate.idxA]++;
+      degree[candidate.idxB]++;
+      acceptedKeys.add(k);
+    }
+  } else {
+    for (const candidate of candidateEdges) {
+      const a = candidate.source;
+      const b = candidate.target;
+      const minX = Math.min(a.x, b.x) - 15;
+      const maxX = Math.max(a.x, b.x) + 15;
+      const minY = Math.min(a.y, b.y) - 15;
+      const maxY = Math.max(a.y, b.y) + 15;
+
+      // Check if candidate passes directly through another star C (with fast AABB pre-check)
+      let passesThroughStar = false;
+      for (let s = 0; s < systems.length; s++) {
+        const c = systems[s];
+        if (c.x < minX || c.x > maxX || c.y < minY || c.y > maxY) continue;
+        if (c.id === a.id || c.id === b.id) continue;
+        const dSq = distToSegmentSq(c.x, c.y, a.x, a.y, b.x, b.y);
+        if (dSq < 14 * 14) {
+          passesThroughStar = true;
+          break;
+        }
+      }
+      if (passesThroughStar) continue;
+
+      // Check if candidate overlaps/crosses any already accepted edge
+      let crossesOtherLane = false;
+      for (const existing of acceptedEdges) {
+        if (
+          existing.source.id === a.id ||
+          existing.source.id === b.id ||
+          existing.target.id === a.id ||
+          existing.target.id === b.id
+        ) {
+          continue;
+        }
+
+        if (
+          doSegmentsCross(
+            a.x,
+            a.y,
+            b.x,
+            b.y,
+            existing.source.x,
+            existing.source.y,
+            existing.target.x,
+            existing.target.y
+          )
+        ) {
+          crossesOtherLane = true;
+          break;
+        }
+      }
+
+      if (!crossesOtherLane) {
+        acceptedEdges.push(candidate);
+      }
     }
   }
 

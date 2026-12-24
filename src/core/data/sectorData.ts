@@ -14,6 +14,7 @@ export interface SectorHexSystem {
   id: string;
   x: number;
   y: number;
+  z?: number;
   influenceRadius: number;
   parsecX: number;
   parsecY: number;
