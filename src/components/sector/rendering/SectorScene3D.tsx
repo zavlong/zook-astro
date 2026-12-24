@@ -306,6 +306,9 @@ export interface SectorScene3DProps {
   showHexBoundaries: boolean;
   showNebulae: boolean;
   showHabitableRings?: boolean;
+  showOuterHexBorder?: boolean;
+  gasOpacity?: number;
+  dustOpacity?: number;
   autoRotate: boolean;
   cameraPreset: Sector3DCameraPreset;
   presetNonce: number;
@@ -363,6 +366,9 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
   showHexBoundaries,
   showNebulae,
   showHabitableRings = false,
+  showOuterHexBorder = true,
+  gasOpacity = 0.28,
+  dustOpacity = 0.65,
   autoRotate,
   cameraPreset,
   presetNonce,
@@ -618,6 +624,11 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
     };
   }, [materials]);
 
+  useEffect(() => {
+    materials.gasMat.uniforms.uOpacity.value = gasOpacity;
+    materials.dustMat.uniforms.uOpacity.value = dustOpacity;
+  }, [materials, gasOpacity, dustOpacity]);
+
   const selectedNode = selectedSystem ? nodeById.get(selectedSystem.id) ?? null : null;
   const hoveredNode = hoveredSystem ? nodeById.get(hoveredSystem.id) ?? null : null;
 
@@ -636,7 +647,7 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       </points>
 
       {/* Volumetric 3D nebula gas clouds & dark dust lanes */}
-      {showNebulae && gridData.hasNebula && sceneData.gasCount > 0 && (
+      {showNebulae && sceneData.gasCount > 0 && gasOpacity > 0.005 && (
         <mesh
           geometry={geometries.gasGeo}
           material={materials.gasMat}
@@ -644,7 +655,7 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
           frustumCulled={false}
         />
       )}
-      {showNebulae && gridData.hasNebula && sceneData.dustCount > 0 && (
+      {showNebulae && sceneData.dustCount > 0 && dustOpacity > 0.005 && (
         <mesh
           geometry={geometries.dustGeo}
           material={materials.dustMat}
@@ -654,13 +665,15 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       )}
 
       {/* 3D Sector hexagon boundary ring at y = 0 */}
-      <lineSegments geometry={geometries.hexGeo} renderOrder={2}>
-        <lineBasicMaterial
-          color="#38bdf8"
-          transparent
-          opacity={showHexBoundaries ? 0.52 : 0.24}
-        />
-      </lineSegments>
+      {showOuterHexBorder && sceneData.hexBorderPositions.length > 0 && (
+        <lineSegments geometry={geometries.hexGeo} renderOrder={2}>
+          <lineBasicMaterial
+            color="#38bdf8"
+            transparent
+            opacity={showHexBoundaries ? 0.52 : 0.24}
+          />
+        </lineSegments>
+      )}
 
       {/* Vertical 2.5D drop-stems from each star to the midplane */}
       <lineSegments geometry={geometries.stemGeo} renderOrder={2}>

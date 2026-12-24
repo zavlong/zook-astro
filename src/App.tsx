@@ -84,6 +84,8 @@ export const App: React.FC = () => {
 
   const [lastSectorSystemCoord, setLastSectorSystemCoord] = useState<string | null>(null);
   const [returnToSectorTransition, setReturnToSectorTransition] = useState<boolean>(false);
+  const [galaxyMode, setGalaxyMode] = useState<'sectors' | 'compact'>('sectors');
+  const [starGenReturnTarget, setStarGenReturnTarget] = useState<'sector-hex' | 'galaxy-gen'>('sector-hex');
 
   const [surfaceInitialTarget, setSurfaceInitialTarget] = useState<PlanetarySurfaceTarget | null>(null);
 
@@ -181,8 +183,22 @@ export const App: React.FC = () => {
   };
 
   const handleLaunchStarGenFromSector = (params: StarGenParams, coord?: string) => {
+    setStarGenReturnTarget('sector-hex');
     setLastSectorSystemCoord(coord || params.id || null);
     setReturnToSectorTransition(false);
+    setStarGenInitialParams(params);
+    if (typeof document !== 'undefined' && 'startViewTransition' in document) {
+      (document as unknown as { startViewTransition: (cb: () => void) => void }).startViewTransition(() => {
+        setActiveApp('stargen-lab');
+      });
+    } else {
+      setActiveApp('stargen-lab');
+    }
+  };
+
+  const handleLaunchStarGenFromGalaxy = (params: StarGenParams, coord?: string) => {
+    setStarGenReturnTarget('galaxy-gen');
+    if (coord) setLastSectorSystemCoord(coord);
     setStarGenInitialParams(params);
     if (typeof document !== 'undefined' && 'startViewTransition' in document) {
       (document as unknown as { startViewTransition: (cb: () => void) => void }).startViewTransition(() => {
@@ -201,6 +217,14 @@ export const App: React.FC = () => {
       });
     } else {
       setActiveApp('sector-hex');
+    }
+  };
+
+  const handleBackFromStarGen = () => {
+    if (starGenReturnTarget === 'galaxy-gen') {
+      handleBackToGalaxy();
+    } else {
+      handleBackToSectorHex();
     }
   };
 
@@ -239,7 +263,7 @@ export const App: React.FC = () => {
           handleBackToStarGen();
         } else if (activeApp === 'stargen-lab') {
           e.preventDefault();
-          handleBackToSectorHex();
+          handleBackFromStarGen();
         } else if (activeApp === 'sector-3d') {
           e.preventDefault();
           handleBackToGalaxy();
@@ -427,6 +451,9 @@ export const App: React.FC = () => {
           <main className={`w-full flex-1 min-h-0 relative ${showUI ? 'rounded-xl glass-hud border border-slate-800/80' : 'rounded-none border-0'}`}>
             <GalaxyGenApp
               onSelectSector={handleSelectGalaxySector}
+              onLaunchStarGen={handleLaunchStarGenFromGalaxy}
+              galaxyMode={galaxyMode}
+              onChangeGalaxyMode={setGalaxyMode}
               onGoHome={() => setActiveApp('home')}
               initialSelectedCoord={lastGalaxySector?.coord}
               returnTransition={returnToGalaxyTransition}
@@ -539,7 +566,7 @@ export const App: React.FC = () => {
             >
               <RealisticStarGenApp
                 initialParams={starGenInitialParams}
-                onBackToSectorHex={handleBackToSectorHex}
+                onBackToSectorHex={handleBackFromStarGen}
                 onOpenInArchitect={(archSys) => {
                   setArchitectInitialSystem(archSys);
                   setActiveApp('astro-architect');

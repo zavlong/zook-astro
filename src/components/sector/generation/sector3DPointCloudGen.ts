@@ -104,7 +104,7 @@ function saturateRgb(
   ];
 }
 
-type StarVisualClassification = {
+export type StarVisualClassification = {
   kind: number;
   color: [number, number, number];
   size: number;
@@ -112,7 +112,7 @@ type StarVisualClassification = {
   isSMBH: boolean;
 };
 
-function classifyStarVisual(
+export function classifyStarVisual(
   spectralType: string,
   category: string,
   colorHex: string,

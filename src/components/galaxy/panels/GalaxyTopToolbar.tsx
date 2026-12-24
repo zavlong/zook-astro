@@ -12,6 +12,8 @@ import {
   RefreshCw,
   Box,
   Map as MapIcon,
+  Gamepad2,
+  Grid,
 } from 'lucide-react';
 import {
   GalaxyConfig,
@@ -55,6 +57,13 @@ export interface GalaxyTopToolbarProps {
   handleRollGalaxy: () => void;
   viewMode: '2d' | '3d';
   setViewMode: (mode: '2d' | '3d') => void;
+  galaxyMode: 'sectors' | 'compact';
+  setGalaxyMode: (mode: 'sectors' | 'compact') => void;
+  compactStats?: {
+    systemCount: number;
+    hyperlaneCount: number;
+    habitableCount: number;
+  } | null;
 }
 
 export const GalaxyTopToolbar: React.FC<GalaxyTopToolbarProps> = React.memo(({
@@ -75,6 +84,9 @@ export const GalaxyTopToolbar: React.FC<GalaxyTopToolbarProps> = React.memo(({
   handleRollGalaxy,
   viewMode,
   setViewMode,
+  galaxyMode,
+  setGalaxyMode,
+  compactStats,
 }) => {
   if (!showUI) return null;
 
@@ -111,20 +123,38 @@ export const GalaxyTopToolbar: React.FC<GalaxyTopToolbarProps> = React.memo(({
             </h2>
           </div>
           <p className="text-[11px] text-slate-400 flex items-center gap-2">
-            <span className="text-cyan-300 font-semibold">{config.columns}&times;{config.rows} Sectors</span>
-            <span className="text-slate-600">&bull;</span>
-            <span>{galaxyData.stats.activeSectors.toLocaleString()} Active Sectors</span>
-            <span className="text-slate-600">&bull;</span>
-            <span>Radius: <strong className="text-slate-200">{config.radiusKpc} kpc</strong></span>
-            <span className="text-slate-600">&bull;</span>
-            <span>Est. <strong className="text-emerald-300">~{(galaxyData.stats.totalEstimatedStars / 1000).toFixed(0)}k</strong> Systems</span>
-            {galaxyData.stats.nebulaCount > 0 && (
+            {galaxyMode === 'compact' && compactStats ? (
               <>
-                <span className="text-slate-600">&bull;</span>
-                <span className="text-fuchsia-300 font-semibold flex items-center gap-1">
-                  <span>🌌</span>
-                  <span>{galaxyData.stats.nebulaCount} Nebulae</span>
+                <span className="text-amber-300 font-semibold">
+                  {compactStats.systemCount.toLocaleString()} Systems
                 </span>
+                <span className="text-slate-600">&bull;</span>
+                <span>{compactStats.hyperlaneCount.toLocaleString()} Hyperlanes</span>
+                <span className="text-slate-600">&bull;</span>
+                <span className="text-emerald-300 font-semibold">
+                  {compactStats.habitableCount.toLocaleString()} Habitable
+                </span>
+                <span className="text-slate-600">&bull;</span>
+                <span>Radius: <strong className="text-slate-200">{config.radiusKpc} kpc</strong></span>
+              </>
+            ) : (
+              <>
+                <span className="text-cyan-300 font-semibold">{config.columns}&times;{config.rows} Sectors</span>
+                <span className="text-slate-600">&bull;</span>
+                <span>{galaxyData.stats.activeSectors.toLocaleString()} Active Sectors</span>
+                <span className="text-slate-600">&bull;</span>
+                <span>Radius: <strong className="text-slate-200">{config.radiusKpc} kpc</strong></span>
+                <span className="text-slate-600">&bull;</span>
+                <span>Est. <strong className="text-emerald-300">~{(galaxyData.stats.totalEstimatedStars / 1000).toFixed(0)}k</strong> Systems</span>
+                {galaxyData.stats.nebulaCount > 0 && (
+                  <>
+                    <span className="text-slate-600">&bull;</span>
+                    <span className="text-fuchsia-300 font-semibold flex items-center gap-1">
+                      <span>🌌</span>
+                      <span>{galaxyData.stats.nebulaCount} Nebulae</span>
+                    </span>
+                  </>
+                )}
               </>
             )}
           </p>
@@ -159,6 +189,35 @@ export const GalaxyTopToolbar: React.FC<GalaxyTopToolbarProps> = React.memo(({
           >
             <MapIcon className="w-3.5 h-3.5" />
             <span>2D</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-slate-800 text-xs font-mono">
+          <button
+            type="button"
+            onClick={() => setGalaxyMode('sectors')}
+            className={`px-2.5 py-1 rounded-lg transition text-[11px] cursor-pointer flex items-center gap-1.5 ${
+              galaxyMode === 'sectors'
+                ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white font-bold shadow-md shadow-indigo-500/20'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+            }`}
+            title="Full 50×50 Sector Grid (click a sector to generate its star systems)"
+          >
+            <Grid className="w-3.5 h-3.5" />
+            <span>Sectors</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setGalaxyMode('compact')}
+            className={`px-2.5 py-1 rounded-lg transition text-[11px] cursor-pointer flex items-center gap-1.5 ${
+              galaxyMode === 'compact'
+                ? 'bg-gradient-to-r from-amber-500 to-orange-600 text-slate-950 font-bold shadow-md shadow-amber-500/25'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+            }`}
+            title="Compact 4X Game Mode: density = probability of spawning an individual star system directly on the galaxy map"
+          >
+            <Gamepad2 className="w-3.5 h-3.5" />
+            <span>Game</span>
           </button>
         </div>
 

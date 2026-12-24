@@ -145,7 +145,7 @@ export function buildHexRingPositions(
   return out;
 }
 
-function verticalScaleHeight(
+export function verticalScaleHeight(
   rNorm: number,
   morphology: GalaxyMorphology,
   coreRadiusFraction: number

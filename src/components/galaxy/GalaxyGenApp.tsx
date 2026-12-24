@@ -12,6 +12,8 @@ import {
   Layers,
   RotateCw,
   Cloud,
+  Route,
+  CircleDot,
 } from 'lucide-react';
 import {
   GalaxyConfig,
@@ -29,9 +31,12 @@ import { SavedGalaxiesModal } from './SavedGalaxiesModal';
 import { SectorExportImportModal } from '../sector/SectorExportImportModal';
 import {
   SectorHexGridData,
+  SectorHexSystem,
   DEFAULT_SECTOR_CONFIG,
+  computeSystemFilterTraits,
 } from '../../core/generation/sectorHex';
-import { loadEmpiresForSector, saveEmpiresForSector } from '../../core/generation/empireGen';
+import type { StarGenParams } from '../../core/generation/realisticStarGen';
+import { loadEmpiresForSector, saveEmpiresForSector, type SectorEmpire } from '../../core/generation/empireGen';
 import { ParsedSectorImportResult } from '../../core/export/sectorFormatExporters';
 import { universeCache, SavedGalaxy } from '../../core/storage/universeCache';
 import { GenerationLoadingOverlay, yieldToMainThread } from '../ui/GenerationLoadingOverlay';
@@ -41,9 +46,25 @@ import { GalaxyParametersModal } from './modals/GalaxyParametersModal';
 import { generateGalaxy3DPointCloud } from './generation/galaxy3DPointCloudGen';
 import { GalaxyScene3D, type Galaxy3DCameraPreset } from './rendering/GalaxyScene3D';
 import { GalaxySectorTooltip } from './ui/GalaxySectorTooltip';
+import {
+  generateCompactGalaxy,
+  type CompactGalaxyResult,
+} from './generation/compactGalaxyGen';
+import { SectorScene3D } from '../sector/rendering/SectorScene3D';
+import { SectorSystemTooltip } from '../sector/ui/SectorSystemTooltip';
+import {
+  SectorSystemInspector,
+  getBiosphereDisplay,
+} from '../sector/panels/SectorSystemInspector';
+
+const EMPTY_EMPIRE_MAP = new Map<string, SectorEmpire>();
+const EMPTY_EMPIRES: SectorEmpire[] = [];
 
 interface GalaxyGenAppProps {
   onSelectSector: (sector: GalaxySectorHex) => void;
+  onLaunchStarGen?: (params: StarGenParams, coord?: string) => void;
+  galaxyMode?: 'sectors' | 'compact';
+  onChangeGalaxyMode?: (mode: 'sectors' | 'compact') => void;
   onGoHome?: () => void;
   initialConfig?: Partial<GalaxyConfig>;
   initialSelectedCoord?: string | null;
@@ -53,6 +74,9 @@ interface GalaxyGenAppProps {
 
 export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
   onSelectSector,
+  onLaunchStarGen,
+  galaxyMode: galaxyModeProp,
+  onChangeGalaxyMode,
   onGoHome,
   initialConfig,
   initialSelectedCoord,
@@ -102,6 +126,24 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
   const [autoRotate3D, setAutoRotate3D] = useState<boolean>(false);
   const [showGasAndDust, setShowGasAndDust] = useState<boolean>(true);
 
+  // Compact / 4X Game Mode state (controlled by App.tsx or local fallback)
+  const [localGalaxyMode, setLocalGalaxyMode] = useState<'sectors' | 'compact'>('sectors');
+  const galaxyMode = galaxyModeProp ?? localGalaxyMode;
+  const setGalaxyMode = useCallback(
+    (mode: 'sectors' | 'compact') => {
+      if (onChangeGalaxyMode) onChangeGalaxyMode(mode);
+      else setLocalGalaxyMode(mode);
+    },
+    [onChangeGalaxyMode]
+  );
+
+  const [compactGalaxy, setCompactGalaxy] = useState<CompactGalaxyResult | null>(null);
+  const [isGeneratingCompact, setIsGeneratingCompact] = useState<boolean>(false);
+  const [selectedCompactSystem, setSelectedCompactSystem] = useState<SectorHexSystem | null>(null);
+  const [hoveredCompactSystem, setHoveredCompactSystem] = useState<SectorHexSystem | null>(null);
+  const [showCompactHyperlanes, setShowCompactHyperlanes] = useState<boolean>(true);
+  const [showCompactHabitableRings, setShowCompactHabitableRings] = useState<boolean>(false);
+
   // Sync draft and persist active galaxy config when config changes
   useEffect(() => {
     setDraftConfig(config);
@@ -146,6 +188,83 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
     }
     return set;
   }, [galaxyData.sectors, saveCatalogVersion]);
+
+  // Synthesize Compact / 4X Game Mode galaxy asynchronously when active
+  useEffect(() => {
+    if (galaxyMode !== 'compact') return;
+    let cancelled = false;
+    setIsGeneratingCompact(true);
+    setCompactGalaxy(null);
+    (async () => {
+      await yieldToMainThread();
+      if (cancelled) return;
+      const result = generateCompactGalaxy(galaxyData);
+      if (!cancelled) {
+        setCompactGalaxy(result);
+        setSelectedCompactSystem((prev) => {
+          if (prev) {
+            const match = result.gridData.systems.find((s) => s.coord === prev.coord);
+            if (match) return match;
+          }
+          const core = result.gridData.systems.find((s) => s.id === 'COMPACT-2525-SMBH');
+          return core || result.gridData.systems[0] || null;
+        });
+        setIsGeneratingCompact(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [galaxyMode, galaxyData]);
+
+  const compactCachedSystemIds = useMemo(() => {
+    const set = new Set<string>();
+    if (!compactGalaxy) return set;
+    for (const sys of compactGalaxy.gridData.systems) {
+      if (universeCache.hasCachedSystem(sys.id)) set.add(sys.id);
+    }
+    return set;
+  }, [compactGalaxy, saveCatalogVersion]);
+
+  const compactTraitsMap = useMemo(() => {
+    const map = new Map<
+      string,
+      {
+        hasWater: boolean;
+        hasAmmonia: boolean;
+        hasMulti: boolean;
+        hasTerrestrial: boolean;
+        isNonMs: boolean;
+        biosphereDisplay: string;
+      }
+    >();
+    if (!compactGalaxy) return map;
+    for (const sys of compactGalaxy.gridData.systems) {
+      const f = computeSystemFilterTraits(sys);
+      map.set(sys.id, {
+        ...f,
+        biosphereDisplay: getBiosphereDisplay(sys),
+      });
+    }
+    return map;
+  }, [compactGalaxy]);
+
+  const handleLaunchCompactStarGen = useCallback(
+    (system: SectorHexSystem) => {
+      if (!onLaunchStarGen) return;
+      const cached = universeCache.getCachedSystem(system.id);
+      const params: StarGenParams = cached?.params || {
+        sysMass: system.mass,
+        age: system.age,
+        feh: system.metallicity,
+        id: system.id,
+        name: system.name,
+        forcedMult: 'auto',
+      };
+      onLaunchStarGen(params, system.coord);
+    },
+    [onLaunchStarGen]
+  );
 
   // Transition and Interaction state
   const [hoveredSector, setHoveredSector] = useState<GalaxySectorHex | null>(null);
@@ -683,11 +802,32 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
     rowSpacing,
   ]);
 
-  // Jump to coordinate
+  // Jump to coordinate (or star name in Compact / Game Mode)
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!searchCoord.trim()) return;
-    const clean = searchCoord.trim().padStart(4, '0');
+    const raw = searchCoord.trim();
+    if (!raw) return;
+
+    if (galaxyMode === 'compact' && compactGalaxy) {
+      const lower = raw.toLowerCase();
+      const padded = /^\d+$/.test(raw) ? raw.padStart(4, '0') : '';
+      const sysMatch = compactGalaxy.gridData.systems.find(
+        (s) => (padded && s.coord === padded) || s.name.toLowerCase().includes(lower)
+      );
+      if (sysMatch) {
+        setSelectedCompactSystem(sysMatch);
+        if (containerRef.current) {
+          const { clientWidth, clientHeight } = containerRef.current;
+          setPan({
+            x: clientWidth / 2 - sysMatch.x * zoom,
+            y: clientHeight / 2 - sysMatch.y * zoom,
+          });
+        }
+      }
+      return;
+    }
+
+    const clean = raw.padStart(4, '0');
     const match = galaxyData.sectors.find((s) => s.coord === clean);
     if (match) {
       setSelectedSector(match);
@@ -879,6 +1019,14 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
           accentColor="#818cf8"
         />
       )}
+      {isGeneratingCompact && (
+        <GenerationLoadingOverlay
+          title={`Populating Compact Galaxy (${config.name || `Seed #${config.seed}`})`}
+          subtitle="Game Mode • Spawning individual star systems where density = spawn probability"
+          detail="Generating stellar hierarchies, planetary systems, and galactic hyperlane network..."
+          accentColor="#f59e0b"
+        />
+      )}
       {/* Toast Save Confirmation Notification */}
       {saveBanner && (
         <div className="absolute top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-slate-950/95 border border-emerald-500/80 text-emerald-200 text-xs font-mono font-bold shadow-2xl flex items-center gap-2 animate-in fade-in slide-in-from-top-3 duration-200 backdrop-blur-md">
@@ -908,6 +1056,17 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
         handleRollGalaxy={handleRollGalaxy}
         viewMode={viewMode}
         setViewMode={setViewMode}
+        galaxyMode={galaxyMode}
+        setGalaxyMode={setGalaxyMode}
+        compactStats={
+          compactGalaxy
+            ? {
+                systemCount: compactGalaxy.gridData.systems.length,
+                hyperlaneCount: compactGalaxy.gridData.hyperlanes.length,
+                habitableCount: compactGalaxy.gridData.stats.habitableCount,
+              }
+            : null
+        }
       />
 
       {/* ============================================================================ */}
@@ -926,7 +1085,30 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
             viewMode === '2d' ? (isDragging ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-default'
           } bg-[#02040b]`}
         >
-          {viewMode === '3d' && galaxy3DPointCloud ? (
+          {galaxyMode === 'compact' && viewMode === '3d' && compactGalaxy ? (
+            <SectorScene3D
+              gridData={compactGalaxy.gridData}
+              sceneData={compactGalaxy.sceneData}
+              selectedSystem={selectedCompactSystem}
+              hoveredSystem={hoveredCompactSystem}
+              empireMap={EMPTY_EMPIRE_MAP}
+              matchedSystemIds={null}
+              cachedSystemIds={compactCachedSystemIds}
+              showHyperlanes={showCompactHyperlanes}
+              showHexBoundaries={showHexBoundaries}
+              showNebulae={showGasAndDust}
+              showHabitableRings={showCompactHabitableRings}
+              showOuterHexBorder={false}
+              gasOpacity={Math.max(0, Math.min(0.45, bgImageOpacity * 0.22))}
+              dustOpacity={Math.max(0.1, Math.min(0.85, bgImageOpacity * 0.72))}
+              autoRotate={autoRotate3D}
+              cameraPreset={cameraPreset}
+              presetNonce={presetNonce}
+              onHoverSystem={setHoveredCompactSystem}
+              onSelectSystem={(sys) => setSelectedCompactSystem(sys)}
+              onEnterSystem={handleLaunchCompactStarGen}
+            />
+          ) : viewMode === '3d' && galaxy3DPointCloud ? (
             <GalaxyScene3D
               galaxyData={galaxyData}
               pointCloud={galaxy3DPointCloud}
@@ -1042,6 +1224,91 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
                 />
               )}
 
+              {/* Compact / 4X Game Mode 2D Star & Hyperlane Layer */}
+              {galaxyMode === 'compact' && compactGalaxy ? (
+                <>
+                  {showCompactHyperlanes &&
+                    compactGalaxy.gridData.hyperlanes.map((lane) => {
+                      const isSel =
+                        selectedCompactSystem &&
+                        (lane.sourceId === selectedCompactSystem.id ||
+                          lane.targetId === selectedCompactSystem.id);
+                      const isHov =
+                        hoveredCompactSystem &&
+                        (lane.sourceId === hoveredCompactSystem.id ||
+                          lane.targetId === hoveredCompactSystem.id);
+                      return (
+                        <line
+                          key={lane.id}
+                          x1={lane.x1}
+                          y1={lane.y1}
+                          x2={lane.x2}
+                          y2={lane.y2}
+                          stroke={isSel ? '#22d3ee' : isHov ? '#fbbf24' : '#38bdf8'}
+                          strokeWidth={isSel || isHov ? 2.6 : 1.1}
+                          strokeOpacity={isSel || isHov ? 0.92 : 0.32}
+                          className="pointer-events-none"
+                        />
+                      );
+                    })}
+                  {compactGalaxy.gridData.systems.map((sys) => {
+                    const isSMBH = sys.mass > 999999;
+                    const isSel = selectedCompactSystem?.id === sys.id;
+                    const isHov = hoveredCompactSystem?.id === sys.id;
+                    const r = isSMBH
+                      ? 12
+                      : Math.max(3.5, Math.min(9.5, 3.8 + Math.log10(Math.max(0.1, sys.lumLsun || 1) + 1) * 1.4));
+                    return (
+                      <g
+                        key={sys.id}
+                        transform={`translate(${sys.x}, ${sys.y})`}
+                        className="cursor-pointer"
+                        onMouseEnter={() => setHoveredCompactSystem(sys)}
+                        onMouseLeave={() => setHoveredCompactSystem(null)}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedCompactSystem(sys);
+                        }}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          handleLaunchCompactStarGen(sys);
+                        }}
+                      >
+                        <circle r={r + 8} fill="transparent" />
+                        {showCompactHabitableRings && sys.candidateHabitable && (
+                          <circle
+                            r={r + 5}
+                            fill="none"
+                            stroke="#34d399"
+                            strokeWidth={1.2}
+                            strokeOpacity={0.75}
+                          />
+                        )}
+                        {(isSel || isHov) && (
+                          <circle
+                            r={r + 7}
+                            fill="none"
+                            stroke={isSel ? '#22d3ee' : '#fbbf24'}
+                            strokeWidth={2.0}
+                          />
+                        )}
+                        <circle
+                          r={r * 1.65}
+                          fill={isSMBH ? '#a855f7' : sys.colorHex}
+                          fillOpacity={isSMBH ? 0.45 : 0.25}
+                        />
+                        <circle
+                          r={r}
+                          fill={isSMBH ? '#000000' : sys.colorHex}
+                          stroke={isSMBH ? '#f59e0b' : '#ffffff'}
+                          strokeWidth={isSMBH ? 2.0 : 0.6}
+                        />
+                      </g>
+                    );
+                  })}
+                </>
+              ) : (
+                <>
               {/* Render visible sector hexes */}
               {visibleSectors.map((sector) => {
                 const { cx, cy } = getHexCenter(sector.col, sector.row);
@@ -1304,18 +1571,28 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
                   />
                 </g>
               )}
+                </>
+              )}
             </g>
           </svg>
             </>
           )}
 
-          {/* Floating Cursor-Following Sector Tooltip (Both 3D & 2D) */}
-          <GalaxySectorTooltip
-            sector={hoveredSector}
-            containerRef={containerRef}
-            customName={hoveredSector ? customSectorNames[hoveredSector.coord] : undefined}
-            isCached={hoveredSector ? cachedSectorCoords.has(hoveredSector.coord) : false}
-          />
+          {/* Floating Cursor-Following Tooltip (Sector or Compact Star System, Both 3D & 2D) */}
+          {galaxyMode === 'compact' ? (
+            <SectorSystemTooltip
+              system={hoveredCompactSystem}
+              containerRef={containerRef}
+              isCached={hoveredCompactSystem ? compactCachedSystemIds.has(hoveredCompactSystem.id) : false}
+            />
+          ) : (
+            <GalaxySectorTooltip
+              sector={hoveredSector}
+              containerRef={containerRef}
+              customName={hoveredSector ? customSectorNames[hoveredSector.coord] : undefined}
+              isCached={hoveredSector ? cachedSectorCoords.has(hoveredSector.coord) : false}
+            />
+          )}
 
           {/* Viewport Floating Zoom & Fit / 3D Camera Controls */}
           {showUI && (
@@ -1370,9 +1647,41 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
                   <Cloud className="w-3 h-3" />
                   <span className="hidden sm:inline">Clouds/Dust</span>
                 </button>
+                {galaxyMode === 'compact' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowCompactHyperlanes((v) => !v)}
+                      className={`px-2 py-1 rounded-lg transition cursor-pointer flex items-center gap-1 text-[10px] ${
+                        showCompactHyperlanes
+                          ? 'text-cyan-200 bg-cyan-950/80 border border-cyan-600/80 font-bold'
+                          : 'text-slate-400 hover:text-white hover:bg-slate-800 border border-transparent'
+                      }`}
+                      title="Toggle galactic hyperlanes"
+                    >
+                      <Route className="w-3 h-3" />
+                      <span className="hidden sm:inline">Lanes</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowCompactHabitableRings((v) => !v)}
+                      className={`px-2 py-1 rounded-lg transition cursor-pointer flex items-center gap-1 text-[10px] ${
+                        showCompactHabitableRings
+                          ? 'text-emerald-200 bg-emerald-950/80 border border-emerald-600/80 font-bold'
+                          : 'text-slate-400 hover:text-white hover:bg-slate-800 border border-transparent'
+                      }`}
+                      title="Toggle green habitable & explored rings"
+                    >
+                      <CircleDot className="w-3 h-3" />
+                      <span className="hidden sm:inline">Habitable Rings</span>
+                    </button>
+                  </>
+                )}
                 <div className="h-4 w-px bg-slate-800 mx-1" />
                 <span className="px-1.5 text-[10px] text-slate-400 font-mono hidden md:inline">
-                  {(galaxy3DPointCloud?.starCount ?? 0).toLocaleString()} stars
+                  {galaxyMode === 'compact' && compactGalaxy
+                    ? `${compactGalaxy.gridData.systems.length.toLocaleString()} stars • ${compactGalaxy.gridData.hyperlanes.length.toLocaleString()} lanes`
+                    : `${(galaxy3DPointCloud?.starCount ?? 0).toLocaleString()} stars`}
                 </span>
               </>
             ) : (
@@ -1560,23 +1869,46 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
         </div>
 
         {/* ============================================================================ */}
-        {/* RIGHT SECTOR INSPECTOR PANEL                                                 */}
+        {/* RIGHT INSPECTOR PANEL (Sector Inspector or Compact Star System Inspector) */}
         {/* ============================================================================ */}
-        <GalaxySectorInspector
-          showUI={showUI}
-          selectedSector={selectedSector}
-          customSectorNames={customSectorNames}
-          isEditingSectorName={isEditingSectorName}
-          setIsEditingSectorName={setIsEditingSectorName}
-          sectorNameDraft={sectorNameDraft}
-          setSectorNameDraft={setSectorNameDraft}
-          handleSaveSectorName={handleSaveSectorName}
-          handleTriggerEnterSector={handleTriggerEnterSector}
-          setExportSectorGridData={setExportSectorGridData}
-          setShowSectorExportModal={setShowSectorExportModal}
-          onQuickGenerateSector={handleQuickGenerateSector}
-          onClearSector={handleClearSector}
-        />
+        {galaxyMode === 'compact' && compactGalaxy ? (
+          <SectorSystemInspector
+            showUI={showUI}
+            selectedSystem={selectedCompactSystem}
+            selectedCoord={selectedCompactSystem?.coord ?? null}
+            gridData={compactGalaxy.gridData}
+            empires={EMPTY_EMPIRES}
+            activeEmpire={null}
+            systemTraitsMap={compactTraitsMap}
+            onLaunchSystemGenerator={handleLaunchCompactStarGen}
+            onSelectSystem={setSelectedCompactSystem}
+            onOpenSystemEditor={() => {}}
+            onDeleteSystem={() => {}}
+            onOpenSpawnEmpireModal={() => {}}
+            onClaimToggle={() => {}}
+            onOpenSectorExportModal={() => {
+              setExportSectorGridData(compactGalaxy.gridData);
+              setShowSectorExportModal(true);
+            }}
+            onPlaceNewSystem={() => {}}
+          />
+        ) : (
+          <GalaxySectorInspector
+            showUI={showUI}
+            selectedSector={selectedSector}
+            customSectorNames={customSectorNames}
+            isEditingSectorName={isEditingSectorName}
+            setIsEditingSectorName={setIsEditingSectorName}
+            sectorNameDraft={sectorNameDraft}
+            setSectorNameDraft={setSectorNameDraft}
+            handleSaveSectorName={handleSaveSectorName}
+            handleTriggerEnterSector={handleTriggerEnterSector}
+            setExportSectorGridData={setExportSectorGridData}
+            setShowSectorExportModal={setShowSectorExportModal}
+            onQuickGenerateSector={handleQuickGenerateSector}
+            onClearSector={handleClearSector}
+          />
+        )}
       </div>
 
       {/* ============================================================================ */}
