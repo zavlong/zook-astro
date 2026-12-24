@@ -1,0 +1,326 @@
+/**
+ * Zook Astro — Pure 2.5D/3D Galaxy Point-Cloud & Hex-Plane Generator
+ *
+ * Pure generation layer: ZERO Three.js, ZERO React, ZERO DOM dependencies.
+ * Transforms renderer-agnostic `GalaxyGridData` into deterministic Float32Array
+ * star, glow/nebula, giant-star, and hex-boundary buffers ready for any 3D backend.
+ */
+
+import type { GalaxyGridData, GalaxyMorphology } from '../../../core/data/galaxyData';
+import { hexToRgb } from '../../../core/math/colorUtils';
+
+function hexToRgb01(hex: string): [number, number, number] {
+  const [r, g, b] = hexToRgb(hex);
+  return [r / 255, g / 255, b / 255];
+}
+
+export const GALAXY_3D_HEX_RADIUS = 2.6;
+const SQRT3 = Math.sqrt(3);
+const HEX_WIDTH = SQRT3 * GALAXY_3D_HEX_RADIUS;
+const COL_SPACING = HEX_WIDTH;
+const ROW_SPACING = 1.5 * GALAXY_3D_HEX_RADIUS;
+
+export interface Galaxy3DPointCloudData {
+  starPositions: Float32Array;
+  starColors: Float32Array;
+  starSizes: Float32Array;
+  glowPositions: Float32Array;
+  glowColors: Float32Array;
+  glowSizes: Float32Array;
+  giantPositions: Float32Array;
+  giantColors: Float32Array;
+  giantSizes: Float32Array;
+  hexLinePositions: Float32Array;
+  starCount: number;
+  glowCount: number;
+  giantCount: number;
+  worldRadius: number;
+}
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function gaussianPair(rand: () => number): [number, number] {
+  const u1 = Math.max(1e-6, rand());
+  const u2 = rand();
+  const mag = Math.sqrt(-2 * Math.log(u1));
+  return [mag * Math.cos(u2 * Math.PI * 2), mag * Math.sin(u2 * Math.PI * 2)];
+}
+
+/**
+ * Exact 1:1 mapping from 1-indexed odd-r hex `(col, row)` onto centered XZ world plane.
+ */
+export function sectorToWorldXZ(
+  col: number,
+  row: number,
+  columns: number,
+  rows: number
+): { x: number; z: number } {
+  const totalW = (columns - 1) * COL_SPACING + HEX_WIDTH * 1.5;
+  const totalH = (rows - 1) * ROW_SPACING + 2 * GALAXY_3D_HEX_RADIUS;
+  const xOffset = row % 2 === 1 ? HEX_WIDTH * 0.5 : 0;
+  const x = (col - 1) * COL_SPACING + GALAXY_3D_HEX_RADIUS + xOffset - totalW * 0.5;
+  const z = (row - 1) * ROW_SPACING + GALAXY_3D_HEX_RADIUS - totalH * 0.5;
+  return { x, z };
+}
+
+/**
+ * Inverse O(1) lookup from XZ plane intersection point to sector coord string (e.g. "2525").
+ */
+export function worldXZToSectorCoord(
+  x: number,
+  z: number,
+  columns: number,
+  rows: number
+): string | null {
+  const totalW = (columns - 1) * COL_SPACING + HEX_WIDTH * 1.5;
+  const totalH = (rows - 1) * ROW_SPACING + 2 * GALAXY_3D_HEX_RADIUS;
+  const lz = z + totalH * 0.5 - GALAXY_3D_HEX_RADIUS;
+  const rowApprox = Math.round(lz / ROW_SPACING) + 1;
+
+  let bestCoord: string | null = null;
+  let bestDistSq = GALAXY_3D_HEX_RADIUS * GALAXY_3D_HEX_RADIUS * 1.15;
+
+  for (let dr = -1; dr <= 1; dr++) {
+    const r = rowApprox + dr;
+    if (r < 1 || r > rows) continue;
+    const xOffset = r % 2 === 1 ? HEX_WIDTH * 0.5 : 0;
+    const lx = x + totalW * 0.5 - GALAXY_3D_HEX_RADIUS - xOffset;
+    const colApprox = Math.round(lx / COL_SPACING) + 1;
+    for (let dc = -1; dc <= 1; dc++) {
+      const c = colApprox + dc;
+      if (c < 1 || c > columns) continue;
+      const center = sectorToWorldXZ(c, r, columns, rows);
+      const dx = x - center.x;
+      const dz = z - center.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestCoord = `${String(c).padStart(2, '0')}${String(r).padStart(2, '0')}`;
+      }
+    }
+  }
+  return bestCoord;
+}
+
+/**
+ * Builds a closed pointy-topped hexagon outline (12 vertices = 6 line segments) at `y`.
+ */
+export function buildHexRingPositions(
+  cx: number,
+  cz: number,
+  radius: number,
+  y: number
+): Float32Array {
+  const out = new Float32Array(12 * 3);
+  let ptr = 0;
+  for (let i = 0; i < 6; i++) {
+    const a0 = ((60 * i - 30) * Math.PI) / 180;
+    const a1 = ((60 * (i + 1) - 30) * Math.PI) / 180;
+    out[ptr++] = cx + radius * Math.cos(a0);
+    out[ptr++] = y;
+    out[ptr++] = cz + radius * Math.sin(a0);
+    out[ptr++] = cx + radius * Math.cos(a1);
+    out[ptr++] = y;
+    out[ptr++] = cz + radius * Math.sin(a1);
+  }
+  return out;
+}
+
+function verticalScaleHeight(
+  rNorm: number,
+  morphology: GalaxyMorphology,
+  coreRadiusFraction: number
+): number {
+  if (morphology === 'empty') return 0;
+  const r = Math.max(0, Math.min(1.4, rNorm));
+  const coreFrac = Math.max(0.08, coreRadiusFraction || 0.16);
+
+  if (morphology === 'elliptical') {
+    return 24.0 * Math.sqrt(Math.max(0.06, 1 - Math.min(0.94, r * r)));
+  }
+  if (morphology === 'irregular') {
+    return 7.5 * (0.45 + 0.55 * Math.exp(-r * r * 1.4));
+  }
+  if (morphology === 'lenticular') {
+    return 2.4 + 12.5 * Math.exp(-Math.pow(r / (coreFrac * 1.25), 2));
+  }
+  if (morphology === 'ring') {
+    return 1.8 + 11.0 * Math.exp(-Math.pow(r / (coreFrac * 1.15), 2));
+  }
+  // Spiral & barred-spiral: razor-thin 2.5D disk with luminous central bulge
+  const hDisk = 2.0;
+  const hBulge = 13.5 * Math.exp(-Math.pow(r / (coreFrac * 1.2), 2));
+  return hDisk + hBulge;
+}
+
+/**
+ * Generates deterministic 2.5D/3D point-cloud and hex-grid line buffers from `GalaxyGridData`.
+ */
+export function generateGalaxy3DPointCloud(galaxyData: GalaxyGridData): Galaxy3DPointCloudData {
+  const { config, sectors } = galaxyData;
+  const { columns, rows, morphology, coreRadiusFraction } = config;
+  const worldRadius = Math.max(columns * COL_SPACING, rows * ROW_SPACING) * 0.52;
+
+  // Estimate buffers in two passes for tight TypedArray sizing
+  const starCounts = new Int32Array(sectors.length);
+  let totalStars = 0;
+  let totalGlows = 0;
+  let totalGiants = 0;
+
+  for (let i = 0; i < sectors.length; i++) {
+    const s = sectors[i];
+    if (s.density < 0.025) continue;
+    const count = Math.min(36, Math.max(4, Math.round(s.density * 14)));
+    starCounts[i] = count;
+    totalStars += count;
+    totalGlows += s.hasNebula ? 2 : 1;
+    totalGiants += s.giantStars.length;
+  }
+
+  // Add subtle core glow cluster for non-empty galaxies
+  const extraCoreGlows = morphology === 'empty' ? 0 : 12;
+  totalGlows += extraCoreGlows;
+
+  const starPositions = new Float32Array(totalStars * 3);
+  const starColors = new Float32Array(totalStars * 3);
+  const starSizes = new Float32Array(totalStars);
+
+  const glowPositions = new Float32Array(totalGlows * 3);
+  const glowColors = new Float32Array(totalGlows * 3);
+  const glowSizes = new Float32Array(totalGlows);
+
+  const giantPositions = new Float32Array(totalGiants * 3);
+  const giantColors = new Float32Array(totalGiants * 3);
+  const giantSizes = new Float32Array(totalGiants);
+
+  // Deduplicated-free crisp hex plane segments (2,500 * 6 segments * 2 verts = 30k verts; ultra fast on GPU)
+  const hexLinePositions = new Float32Array(sectors.length * 12 * 3);
+
+  let sPtr = 0;
+  let gPtr = 0;
+  let giPtr = 0;
+  let hPtr = 0;
+
+  const coreRand = mulberry32(config.seed ^ 0x9e3779b9);
+  for (let k = 0; k < extraCoreGlows; k++) {
+    const [gx, gz] = gaussianPair(coreRand);
+    const [gy] = gaussianPair(coreRand);
+    const spread = coreRadiusFraction * worldRadius * 0.28;
+    glowPositions[gPtr * 3] = gx * spread;
+    glowPositions[gPtr * 3 + 1] = gy * (morphology === 'elliptical' ? 8.5 : 4.2);
+    glowPositions[gPtr * 3 + 2] = gz * spread;
+    glowColors[gPtr * 3] = 1.0;
+    glowColors[gPtr * 3 + 1] = morphology === 'elliptical' ? 0.72 : 0.78;
+    glowColors[gPtr * 3 + 2] = morphology === 'elliptical' ? 0.42 : 0.48;
+    glowSizes[gPtr] = 24 + coreRand() * 22;
+    gPtr++;
+  }
+
+  for (let i = 0; i < sectors.length; i++) {
+    const s = sectors[i];
+    const center = sectorToWorldXZ(s.col, s.row, columns, rows);
+
+    // Emit hex outline on y = 0.05
+    for (let e = 0; e < 6; e++) {
+      const a0 = ((60 * e - 30) * Math.PI) / 180;
+      const a1 = ((60 * (e + 1) - 30) * Math.PI) / 180;
+      hexLinePositions[hPtr++] = center.x + GALAXY_3D_HEX_RADIUS * Math.cos(a0);
+      hexLinePositions[hPtr++] = 0.05;
+      hexLinePositions[hPtr++] = center.z + GALAXY_3D_HEX_RADIUS * Math.sin(a0);
+      hexLinePositions[hPtr++] = center.x + GALAXY_3D_HEX_RADIUS * Math.cos(a1);
+      hexLinePositions[hPtr++] = 0.05;
+      hexLinePositions[hPtr++] = center.z + GALAXY_3D_HEX_RADIUS * Math.sin(a1);
+    }
+
+    const starN = starCounts[i];
+    if (starN <= 0) continue;
+
+    const rand = mulberry32(s.seed ^ (i * 2654435761));
+    const [cr, cg, cb] = hexToRgb01(s.colorHex);
+    const sigY = verticalScaleHeight(s.rNorm, morphology, coreRadiusFraction);
+
+    // Volumetric sector glow cloud
+    glowPositions[gPtr * 3] = center.x + (rand() - 0.5) * 1.6;
+    glowPositions[gPtr * 3 + 1] = gaussianPair(rand)[0] * sigY * 0.45;
+    glowPositions[gPtr * 3 + 2] = center.z + (rand() - 0.5) * 1.6;
+    const glowBright = Math.min(1.0, 0.24 + s.opacity * 0.68);
+    glowColors[gPtr * 3] = cr * glowBright;
+    glowColors[gPtr * 3 + 1] = cg * glowBright;
+    glowColors[gPtr * 3 + 2] = cb * glowBright;
+    glowSizes[gPtr] = 10.5 + Math.min(16, s.density * 6.5);
+    gPtr++;
+
+    // Extra magenta H II emission nebula sprite for star-forming young sectors
+    if (s.hasNebula) {
+      glowPositions[gPtr * 3] = center.x + (rand() - 0.5) * 2.2;
+      glowPositions[gPtr * 3 + 1] = gaussianPair(rand)[0] * sigY * 0.35;
+      glowPositions[gPtr * 3 + 2] = center.z + (rand() - 0.5) * 2.2;
+      glowColors[gPtr * 3] = 0.92;
+      glowColors[gPtr * 3 + 1] = 0.24;
+      glowColors[gPtr * 3 + 2] = 0.66;
+      glowSizes[gPtr] = 14 + rand() * 8;
+      gPtr++;
+    }
+
+    // Scatter deterministic stars inside the hex footprint and 2.5D vertical scale height
+    for (let k = 0; k < starN; k++) {
+      const ang = rand() * Math.PI * 2;
+      const rad = Math.sqrt(rand()) * GALAXY_3D_HEX_RADIUS * 1.08;
+      const [gy] = gaussianPair(rand);
+      starPositions[sPtr * 3] = center.x + Math.cos(ang) * rad;
+      starPositions[sPtr * 3 + 1] = gy * sigY;
+      starPositions[sPtr * 3 + 2] = center.z + Math.sin(ang) * rad;
+
+      // Subtle per-star spectral variation around the sector's integrated color
+      const tempJitter = (rand() - 0.5) * 0.22;
+      const lum = 0.58 + rand() * 0.42;
+      starColors[sPtr * 3] = Math.max(0.1, Math.min(1.0, (cr + tempJitter) * lum));
+      starColors[sPtr * 3 + 1] = Math.max(0.1, Math.min(1.0, (cg + tempJitter * 0.35) * lum));
+      starColors[sPtr * 3 + 2] = Math.max(0.1, Math.min(1.0, (cb - tempJitter) * lum));
+
+      const sizeRoll = rand();
+      starSizes[sPtr] = sizeRoll > 0.94 ? 3.2 + rand() * 1.8 : 1.3 + rand() * 1.4;
+      sPtr++;
+    }
+
+    // Hero giant stars (O/B/supergiants)
+    for (let g = 0; g < s.giantStars.length; g++) {
+      const gs = s.giantStars[g];
+      const [gr, gg, gb] = hexToRgb01(gs.colorHex);
+      const scaleOff = GALAXY_3D_HEX_RADIUS / 28;
+      giantPositions[giPtr * 3] = center.x + gs.relX * scaleOff;
+      giantPositions[giPtr * 3 + 1] = gaussianPair(rand)[0] * sigY * 0.3;
+      giantPositions[giPtr * 3 + 2] = center.z + gs.relY * scaleOff;
+      giantColors[giPtr * 3] = Math.min(1, gr * 1.15);
+      giantColors[giPtr * 3 + 1] = Math.min(1, gg * 1.15);
+      giantColors[giPtr * 3 + 2] = Math.min(1, gb * 1.15);
+      giantSizes[giPtr] = 5.5 + Math.min(5.0, gs.size * 1.1);
+      giPtr++;
+    }
+  }
+
+  return {
+    starPositions,
+    starColors,
+    starSizes,
+    glowPositions,
+    glowColors,
+    glowSizes,
+    giantPositions,
+    giantColors,
+    giantSizes,
+    hexLinePositions,
+    starCount: totalStars,
+    glowCount: totalGlows,
+    giantCount: totalGiants,
+    worldRadius,
+  };
+}

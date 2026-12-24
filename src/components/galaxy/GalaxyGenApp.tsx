@@ -10,6 +10,7 @@ import {
   Hexagon,
   Tag,
   Layers,
+  RotateCw,
 } from 'lucide-react';
 import {
   GalaxyConfig,
@@ -36,6 +37,8 @@ import { GenerationLoadingOverlay, yieldToMainThread } from '../ui/GenerationLoa
 import { GalaxyTopToolbar } from './panels/GalaxyTopToolbar';
 import { GalaxySectorInspector } from './panels/GalaxySectorInspector';
 import { GalaxyParametersModal } from './modals/GalaxyParametersModal';
+import { generateGalaxy3DPointCloud } from './generation/galaxy3DPointCloudGen';
+import { GalaxyScene3D, type Galaxy3DCameraPreset } from './rendering/GalaxyScene3D';
 
 interface GalaxyGenAppProps {
   onSelectSector: (sector: GalaxySectorHex) => void;
@@ -90,6 +93,12 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
   const [showHexBoundaries, setShowHexBoundaries] = useState<boolean>(config.morphology === 'empty');
   const [showLabels, setShowLabels] = useState<boolean>(false);
 
+  // Swappable 2D / 2.5D-3D Galaxy Renderer state
+  const [viewMode, setViewMode] = useState<'2d' | '3d'>('3d');
+  const [cameraPreset, setCameraPreset] = useState<Galaxy3DCameraPreset>('oblique');
+  const [presetNonce, setPresetNonce] = useState<number>(0);
+  const [autoRotate3D, setAutoRotate3D] = useState<boolean>(false);
+
   // Sync draft and persist active galaxy config when config changes
   useEffect(() => {
     setDraftConfig(config);
@@ -107,6 +116,12 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
         universeCache.getCachedSectorByCoord(coord, seed)
       ),
     [baseGalaxyData, saveCatalogVersion]
+  );
+
+  // Pure 2.5D/3D point-cloud buffers computed lazily only when 3D view is active
+  const galaxy3DPointCloud = useMemo(
+    () => (viewMode === '3d' ? generateGalaxy3DPointCloud(galaxyData) : null),
+    [viewMode, galaxyData]
   );
 
   // Pre-index sectors by coordinate for O(1) lookup during hover, wheel zoom, and search
@@ -888,6 +903,8 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
         handleResetToProcedural={handleResetToProcedural}
         setShowConfigModal={setShowConfigModal}
         handleRollGalaxy={handleRollGalaxy}
+        viewMode={viewMode}
+        setViewMode={setViewMode}
       />
 
       {/* ============================================================================ */}
@@ -897,15 +914,34 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
         {/* Viewport Canvas Container */}
         <div
           ref={containerRef}
-          onMouseDown={handleMouseDown}
-          onMouseMove={handleMouseMove}
-          onMouseUp={handleMouseUp}
-          onMouseLeave={handleMouseUp}
-          onWheel={handleWheel}
+          onMouseDown={viewMode === '2d' ? handleMouseDown : undefined}
+          onMouseMove={viewMode === '2d' ? handleMouseMove : undefined}
+          onMouseUp={viewMode === '2d' ? handleMouseUp : undefined}
+          onMouseLeave={viewMode === '2d' ? handleMouseUp : undefined}
+          onWheel={viewMode === '2d' ? handleWheel : undefined}
           className={`flex-1 h-full relative overflow-hidden ${
-            isDragging ? 'cursor-grabbing' : 'cursor-grab'
+            viewMode === '2d' ? (isDragging ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-default'
           } bg-[#02040b]`}
         >
+          {viewMode === '3d' && galaxy3DPointCloud ? (
+            <GalaxyScene3D
+              galaxyData={galaxyData}
+              pointCloud={galaxy3DPointCloud}
+              sectorByCoordMap={sectorByCoordMap}
+              selectedSector={selectedSector}
+              hoveredSector={hoveredSector}
+              showHexBoundaries={showHexBoundaries}
+              sectorOpacity={sectorOpacity}
+              glowOpacity={bgImageOpacity}
+              autoRotate={autoRotate3D}
+              cameraPreset={cameraPreset}
+              presetNonce={presetNonce}
+              onHoverSector={setHoveredSector}
+              onSelectSector={(sector) => setSelectedSector(sector)}
+              onEnterSector={(sector) => handleTriggerEnterSector(sector)}
+            />
+          ) : (
+            <>
           {/* Subtle Deep Space Star Dust Background */}
           <div
             className="absolute inset-0 pointer-events-none opacity-40"
@@ -1266,52 +1302,100 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
               )}
             </g>
           </svg>
+            </>
+          )}
 
-          {/* Viewport Floating Zoom & Fit Controls */}
+          {/* Viewport Floating Zoom & Fit / 3D Camera Controls */}
           {showUI && (
             <div className="absolute bottom-5 left-5 flex items-center gap-1.5 bg-slate-950/85 backdrop-blur-md p-1.5 rounded-xl border border-slate-800 text-xs font-mono shadow-xl z-10">
-            <button
-              onClick={() => {
-                if (zoom >= 2.05 && selectedSector) {
-                  handleTriggerEnterSector(selectedSector);
-                } else if (containerRef.current) {
-                  const rect = containerRef.current.getBoundingClientRect();
-                  zoomAtScreenPoint(rect.width / 2, rect.height / 2, 1.25);
-                } else {
-                  setZoom((z) => Math.min(2.5, z * 1.25));
-                }
-              }}
-              className="p-1.5 hover:bg-slate-800 text-slate-300 hover:text-white rounded-lg transition cursor-pointer"
-              title={zoom >= 2.05 ? 'Zoom beyond threshold to enter sector' : 'Zoom In'}
-            >
-              <ZoomIn className="w-4 h-4" />
-            </button>
-            <button
-              onClick={() => {
-                if (containerRef.current) {
-                  const rect = containerRef.current.getBoundingClientRect();
-                  zoomAtScreenPoint(rect.width / 2, rect.height / 2, 0.8);
-                } else {
-                  setZoom((z) => Math.max(0.08, z * 0.8));
-                }
-              }}
-              className="p-1.5 hover:bg-slate-800 text-slate-300 hover:text-white rounded-lg transition cursor-pointer"
-              title="Zoom Out"
-            >
-              <ZoomOut className="w-4 h-4" />
-            </button>
-            <button
-              onClick={handleFitGalaxy}
-              className="p-1.5 hover:bg-slate-800 text-slate-300 hover:text-white rounded-lg transition cursor-pointer flex items-center gap-1"
-              title="Fit Entire Galaxy in Viewport"
-            >
-              <Maximize2 className="w-4 h-4" />
-              <span className="text-[10px] hidden sm:inline">Fit Galaxy</span>
-            </button>
-            <div className="h-4 w-px bg-slate-800 mx-1" />
-            <span className="px-2 text-[10px] text-slate-400 font-mono">
-              {Math.round(zoom * 100)}%
-            </span>
+            {viewMode === '3d' ? (
+              <>
+                {([
+                  { id: 'oblique', label: 'Oblique' },
+                  { id: 'top', label: 'Top-Down' },
+                  { id: 'edge', label: 'Edge-On' },
+                ] as const).map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      setCameraPreset(preset.id);
+                      setPresetNonce((n) => n + 1);
+                    }}
+                    className={`px-2 py-1 rounded-lg transition cursor-pointer text-[10px] ${
+                      cameraPreset === preset.id
+                        ? 'text-cyan-200 bg-cyan-950/80 border border-cyan-600/80 font-bold'
+                        : 'text-slate-400 hover:text-white hover:bg-slate-800 border border-transparent'
+                    }`}
+                    title={`Move 3D camera to ${preset.label} view`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setAutoRotate3D((v) => !v)}
+                  className={`px-2 py-1 rounded-lg transition cursor-pointer flex items-center gap-1 text-[10px] ${
+                    autoRotate3D
+                      ? 'text-amber-200 bg-amber-950/80 border border-amber-600/80 font-bold'
+                      : 'text-slate-400 hover:text-white hover:bg-slate-800 border border-transparent'
+                  }`}
+                  title="Toggle 3D Galaxy Auto-Rotation"
+                >
+                  <RotateCw className={`w-3 h-3 ${autoRotate3D ? 'animate-spin' : ''}`} />
+                  <span className="hidden sm:inline">Spin</span>
+                </button>
+                <div className="h-4 w-px bg-slate-800 mx-1" />
+                <span className="px-1.5 text-[10px] text-slate-400 font-mono hidden md:inline">
+                  {(galaxy3DPointCloud?.starCount ?? 0).toLocaleString()} stars
+                </span>
+              </>
+            ) : (
+              <>
+                <button
+                  onClick={() => {
+                    if (zoom >= 2.05 && selectedSector) {
+                      handleTriggerEnterSector(selectedSector);
+                    } else if (containerRef.current) {
+                      const rect = containerRef.current.getBoundingClientRect();
+                      zoomAtScreenPoint(rect.width / 2, rect.height / 2, 1.25);
+                    } else {
+                      setZoom((z) => Math.min(2.5, z * 1.25));
+                    }
+                  }}
+                  className="p-1.5 hover:bg-slate-800 text-slate-300 hover:text-white rounded-lg transition cursor-pointer"
+                  title={zoom >= 2.05 ? 'Zoom beyond threshold to enter sector' : 'Zoom In'}
+                >
+                  <ZoomIn className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => {
+                    if (containerRef.current) {
+                      const rect = containerRef.current.getBoundingClientRect();
+                      zoomAtScreenPoint(rect.width / 2, rect.height / 2, 0.8);
+                    } else {
+                      setZoom((z) => Math.max(0.08, z * 0.8));
+                    }
+                  }}
+                  className="p-1.5 hover:bg-slate-800 text-slate-300 hover:text-white rounded-lg transition cursor-pointer"
+                  title="Zoom Out"
+                >
+                  <ZoomOut className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={handleFitGalaxy}
+                  className="p-1.5 hover:bg-slate-800 text-slate-300 hover:text-white rounded-lg transition cursor-pointer flex items-center gap-1"
+                  title="Fit Entire Galaxy in Viewport"
+                >
+                  <Maximize2 className="w-4 h-4" />
+                  <span className="text-[10px] hidden sm:inline">Fit Galaxy</span>
+                </button>
+                <div className="h-4 w-px bg-slate-800 mx-1" />
+                <span className="px-2 text-[10px] text-slate-400 font-mono">
+                  {Math.round(zoom * 100)}%
+                </span>
+              </>
+            )}
 
             <div className="h-4 w-px bg-slate-800 mx-1" />
 
