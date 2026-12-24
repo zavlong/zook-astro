@@ -116,7 +116,7 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
   const [showImageModal, setShowImageModal] = useState<boolean>(false);
   const [customGalaxyData, setCustomGalaxyData] = useState<GalaxyGridData | null>(null);
   const [bgImageUrl, setBgImageUrl] = useState<string | null>(null);
-  const [bgImageOpacity, setBgImageOpacity] = useState<number>(0.75); // Opacity of imported photo or procedural blur
+  const [bgImageOpacity, setBgImageOpacity] = useState<number>(0.35); // Opacity of imported photo or procedural blur
   const [sectorOpacity, setSectorOpacity] = useState<number>(0.85); // 0.0 to 1.0 (hex fill opacity multiplier)
 
   // Search input
@@ -1422,8 +1422,8 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
               showNebulae={showGasAndDust}
               showHabitableRings={showCompactHabitableRings || isSpawnCompactEmpireMode}
               showOuterHexBorder={false}
-              gasOpacity={Math.max(0, Math.min(0.34, bgImageOpacity * 0.22))}
-              dustOpacity={Math.max(0.04, Math.min(0.30, bgImageOpacity * 0.26))}
+              gasOpacity={Math.max(0, Math.min(0.22, bgImageOpacity * 0.14))}
+              dustOpacity={Math.max(0.04, Math.min(0.28, bgImageOpacity * 0.24))}
               autoRotate={autoRotate3D}
               cameraPreset={cameraPreset}
               presetNonce={presetNonce}

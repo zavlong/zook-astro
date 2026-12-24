@@ -317,7 +317,7 @@ const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
       fragmentShader: GLOW_FRAG_SHADER,
       uniforms: {
         uPixelRatio: { value: pixelRatio },
-        uOpacity: { value: 0.75 },
+        uOpacity: { value: 0.25 },
       },
       transparent: true,
       depthWrite: false,
@@ -334,17 +334,17 @@ const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
-    const gasMat = createGasCloudMaterial(0.18);
-    const dustMat = createDustCloudMaterial(0.24);
+    const gasMat = createGasCloudMaterial(0.05);
+    const dustMat = createDustCloudMaterial(0.09);
     return { starMat, glowMat, gasMat, dustMat, giantMat };
   }, [pixelRatio]);
 
   useEffect(() => {
     materials.starMat.uniforms.uOpacity.value = Math.max(0.15, Math.min(1.0, sectorOpacity));
     materials.giantMat.uniforms.uOpacity.value = Math.max(0.25, Math.min(1.0, sectorOpacity));
-    materials.glowMat.uniforms.uOpacity.value = Math.max(0, Math.min(1.0, glowOpacity));
-    materials.gasMat.uniforms.uOpacity.value = Math.max(0, Math.min(0.34, glowOpacity * 0.22));
-    materials.dustMat.uniforms.uOpacity.value = Math.max(0.04, Math.min(0.32, glowOpacity * 0.28));
+    materials.glowMat.uniforms.uOpacity.value = Math.max(0, Math.min(0.85, glowOpacity * 0.72));
+    materials.gasMat.uniforms.uOpacity.value = Math.max(0, Math.min(0.22, glowOpacity * 0.14));
+    materials.dustMat.uniforms.uOpacity.value = Math.max(0.04, Math.min(0.28, glowOpacity * 0.24));
   }, [materials, sectorOpacity, glowOpacity]);
 
   useEffect(() => {
