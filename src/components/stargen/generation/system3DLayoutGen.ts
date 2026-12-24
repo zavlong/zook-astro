@@ -386,16 +386,45 @@ function isStarBlackHole(star: RealisticStarNode): { isBH: boolean; isSMBH: bool
   return { isBH, isSMBH };
 }
 
-function computeStarVisualRadius(star: RealisticStarNode, isBH: boolean, isSMBH: boolean): number {
-  if (isSMBH) return 2.2;
-  if (isBH) return 1.05;
-  const sp = (star.spectralType || '').toLowerCase();
-  const cat = (star.category || '').toLowerCase();
-  if (cat.includes('neutron') || sp.includes('neutron') || sp.includes('pulsar')) return 0.45;
-  if (cat.includes('white dwarf') || sp.includes('white dwarf') || /^d[abcoqz]/i.test(sp))
-    return 0.55;
-  const rSun = Math.max(0.08, star.radius || Math.pow(Math.max(0.08, star.mass || 1), 0.78));
-  return clamp(0.72 + Math.pow(rSun, 0.36) * 0.62, 0.85, 2.35);
+const SOLAR_TO_EARTH_RADII = 109.076;
+
+function getStarPhysicalEarthRadii(
+  star: RealisticStarNode,
+  isBH: boolean,
+  isSMBH: boolean
+): number {
+  if (isSMBH) {
+    return Math.max(4.244, star.radius || 4.244) * SOLAR_TO_EARTH_RADII;
+  }
+  if (star.radius && star.radius > 0) {
+    return star.radius * SOLAR_TO_EARTH_RADII;
+  }
+  if (isBH) {
+    return 0.0002 * SOLAR_TO_EARTH_RADII;
+  }
+  return Math.pow(Math.max(0.08, star.mass || 1), 0.78) * SOLAR_TO_EARTH_RADII;
+}
+
+/**
+ * Unified sphere-radius scaling for stars, planets, and moons.
+ * Preserves exact physical ratios in Linear mode (1 R☉ ≈ 109.08 R⊕),
+ * square-root ratios in Sqrt mode (r ∝ √R), and compressed ratios in Log mode.
+ */
+function bodyEarthRadiiToScene(
+  rEarth: number,
+  mode: System3DScaleMode,
+  linearBodyScale: number,
+  sqrtBodyScale: number,
+  isCompactRemnant = false
+): number {
+  const r = Math.max(0.01, rEarth);
+  if (mode === 'true') {
+    return Math.max(isCompactRemnant ? 0.018 : 0.005, r * linearBodyScale);
+  }
+  if (mode === 'sqrt') {
+    return Math.max(isCompactRemnant ? 0.16 : 0.05, Math.sqrt(r) * sqrtBodyScale);
+  }
+  return Math.max(isCompactRemnant ? 0.28 : 0.09, 0.32 * Math.log1p(r * 2.0));
 }
 
 /**
@@ -487,6 +516,8 @@ function buildZoneSpec(
   scaleMode: System3DScaleMode,
   linearUnitsPerAU: number,
   sqrtUnitsPerSqrtAU: number,
+  linearBodyScale: number,
+  sqrtBodyScale: number,
   sysSeed: number,
   hStars: RealisticStarNode[],
   systemName: string,
@@ -621,9 +652,12 @@ function buildZoneSpec(
       palette.isIceGiant ||
       palette.isSupercritical ||
       (body.gasFrac ?? 0) >= 0.15;
-    const visualRadius = isGiantVisual
-      ? clamp(0.42 + Math.pow(Math.max(1, rEarth), 0.36) * 0.24, 0.48, 1.20)
-      : clamp(0.16 + Math.pow(rEarth, 0.42) * 0.15, 0.18, 0.52);
+    const visualRadius = bodyEarthRadiiToScene(
+      rEarth,
+      scaleMode,
+      linearBodyScale,
+      sqrtBodyScale
+    );
 
     const hasRings = Boolean(body.ringSystem || body.rings);
     const ringInnerRp = body.ringSystem?.innerRadiusRp ?? 1.42;
@@ -636,14 +670,21 @@ function buildZoneSpec(
     const moons: System3DMoonSpec[] = (body.moons || []).slice(0, 6).map((moon, moonIdx) => {
       const mRand = mulberry32((sysSeed ^ (zoneIdx * 997 + bodyIdx * 131 + moonIdx * 8191)) >>> 0);
       const mPalette = derivePlanetarySurfaceVisualPalette(body, moon, zone, hStars);
-      const mRad = clamp(
-        0.065 + Math.sqrt(Math.max(0.01, moon.radiusEarth || 0.2)) * 0.08,
-        0.065,
-        0.15
+      const mRad = bodyEarthRadiiToScene(
+        Math.max(0.02, moon.radiusEarth || 0.25),
+        scaleMode,
+        linearBodyScale,
+        sqrtBodyScale
       );
-      const moonOrbitR =
-        (hasRings ? ringOuterRadius + 0.45 : visualRadius + 0.52) +
-        moonIdx * (0.35 + Math.min(0.24, visualRadius * 0.2));
+      const moonBaseR = hasRings
+        ? ringOuterRadius +
+          Math.max(isTrueScale ? 0.04 : 0.18, visualRadius * (isTrueScale ? 0.75 : 0.55))
+        : visualRadius * (isTrueScale ? 2.4 : 1.9) + mRad * 1.8 + (isTrueScale ? 0.02 : 0.12);
+      const moonStepR = Math.max(
+        mRad * 3.0,
+        visualRadius * (isTrueScale ? 1.45 : 0.75) + (isTrueScale ? 0.02 : 0.14)
+      );
+      const moonOrbitR = moonBaseR + moonIdx * moonStepR;
       const mPeriodYr = Math.max(0.01, (moon.periodDays || 10 + moonIdx * 12) / 365.25);
       return {
         zoneIdx,
@@ -686,25 +727,32 @@ function buildZoneSpec(
 
     const moonMaxReach =
       moons.length > 0
-        ? moons[moons.length - 1].orbitRadiusScene + 0.35
+        ? moons[moons.length - 1].orbitRadiusScene +
+          moons[moons.length - 1].visualRadius +
+          Math.max(0.04, visualRadius * 0.4)
         : hasRings
-        ? ringOuterRadius + 0.2
-        : visualRadius + 0.25;
+        ? ringOuterRadius + Math.max(0.04, visualRadius * 0.25)
+        : visualRadius * 1.25 + 0.04;
 
     const minClearance = Math.max(
       mapRadius(body.a),
       kind === 'circumbinary'
         ? minInnerR + visualRadius
-        : hostRadius + visualRadius + (isTrueScale ? 0.45 : isSqrtScale ? 1.2 : 2.4),
+        : hostRadius +
+            visualRadius +
+            (isTrueScale ? Math.max(0.15, visualRadius * 0.5) : isSqrtScale ? 1.2 : 2.4),
       prevReach +
         (isTrueScale
-          ? Math.max(visualRadius, 0.35) + 0.45
+          ? Math.max(visualRadius, 0.04) + Math.max(0.12, visualRadius * 0.6)
           : isSqrtScale
           ? Math.max(visualRadius, 0.4) + 0.9
           : Math.max(visualRadius, 0.5) + 1.5)
     );
     const orbitRadiusScene = minClearance;
-    prevReach = Math.max(prevReach, orbitRadiusScene + Math.min(moonMaxReach, 2.6));
+    prevReach = Math.max(
+      prevReach,
+      orbitRadiusScene + Math.min(moonMaxReach, isTrueScale ? Math.max(visualRadius * 3, 0.6) : 2.6)
+    );
     outerExtent = Math.max(outerExtent, orbitRadiusScene + moonMaxReach);
 
     const periodYr = Math.max(
@@ -849,6 +897,17 @@ export function buildSystem3DBlueprint(
     110.0
   );
 
+  // Unified system-wide body scales so stars, planets, and moons share the same physical curve
+  const maxStarREarth = Math.max(
+    10,
+    ...hStars.map((s) => {
+      const { isBH, isSMBH } = isStarBlackHole(s);
+      return getStarPhysicalEarthRadii(s, isBH, isSMBH);
+    })
+  );
+  const linearBodyScale = clamp(9.5 / maxStarREarth, 0.0025, 0.03);
+  const sqrtBodyScale = clamp(8.0 / Math.sqrt(maxStarREarth), 0.08, 0.22);
+
   const stars: System3DStarSpec[] = hStars.map((star, idx) => {
     const { isBH, isSMBH } = isStarBlackHole(star);
     const sp = (star.spectralType || '').toLowerCase();
@@ -861,7 +920,13 @@ export function buildSystem3DBlueprint(
       label: star.label || String.fromCharCode(65 + idx),
       star,
       colorHex: star.colorHex || '#fff4ea',
-      visualRadius: computeStarVisualRadius(star, isBH, isSMBH),
+      visualRadius: bodyEarthRadiiToScene(
+        getStarPhysicalEarthRadii(star, isBH, isSMBH),
+        scaleMode,
+        linearBodyScale,
+        sqrtBodyScale,
+        isBH || isNeutron
+      ),
       isBlackHole: isBH,
       isSMBH,
       isNeutron,
@@ -903,6 +968,8 @@ export function buildSystem3DBlueprint(
       scaleMode,
       linearUnitsPerAU,
       sqrtUnitsPerSqrtAU,
+      linearBodyScale,
+      sqrtBodyScale,
       sysSeed,
       hStars,
       systemName,
@@ -934,6 +1001,8 @@ export function buildSystem3DBlueprint(
         scaleMode,
         linearUnitsPerAU,
         sqrtUnitsPerSqrtAU,
+        linearBodyScale,
+        sqrtBodyScale,
         sysSeed,
         hStars,
         systemName,
@@ -1134,6 +1203,8 @@ export function buildSystem3DBlueprint(
       scaleMode,
       linearUnitsPerAU,
       sqrtUnitsPerSqrtAU,
+      linearBodyScale,
+      sqrtBodyScale,
       sysSeed,
       hStars,
       systemName,

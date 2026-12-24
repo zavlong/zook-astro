@@ -387,9 +387,21 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
 
           <div className="flex items-center gap-0.5 bg-slate-900/90 p-0.5 rounded-lg border border-slate-800">
             {([
-              { id: 'true', label: 'Linear', title: 'Linear scale (proportional AU distances)' },
-              { id: 'sqrt', label: 'Sqrt', title: 'Quadratic / square-root scale (r ∝ √a)' },
-              { id: 'compressed', label: 'Log', title: 'Logarithmic compressed orbital distances' },
+              {
+                id: 'true',
+                label: 'Linear',
+                title: 'Linear scale — proportional AU distances and sphere sizes (1 R☉ ≈ 109 R⊕)',
+              },
+              {
+                id: 'sqrt',
+                label: 'Sqrt',
+                title: 'Quadratic / square-root scale — distances ∝ √a and sphere sizes ∝ √R',
+              },
+              {
+                id: 'compressed',
+                label: 'Log',
+                title: 'Logarithmic scale — compressed distances and sphere sizes',
+              },
             ] as const).map((opt) => (
               <button
                 key={opt.id}

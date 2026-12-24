@@ -71,6 +71,12 @@ export interface SystemScene3DProps {
   onClearTrack?: () => void;
 }
 
+const UNIT_SPHERE_PLANET = new THREE.SphereGeometry(1, 64, 48);
+const UNIT_SPHERE_STAR = new THREE.SphereGeometry(1, 40, 32);
+const UNIT_SPHERE_MED = new THREE.SphereGeometry(1, 36, 28);
+const UNIT_SPHERE_SMALL = new THREE.SphereGeometry(1, 28, 22);
+const UNIT_SPHERE_PICK = new THREE.SphereGeometry(1, 12, 10);
+
 const GLSL_NOISE_3D = `
   float hash31(vec3 p) {
     p = fract(p * 0.1031);
@@ -549,8 +555,7 @@ const StarMesh: React.FC<{
           onTrackEntity(ent);
         }}
       >
-        <mesh>
-          <sphereGeometry args={[spec.visualRadius, 36, 28]} />
+        <mesh geometry={UNIT_SPHERE_MED} scale={spec.visualRadius}>
           <meshBasicMaterial color="#000000" />
         </mesh>
         <mesh rotation={[Math.PI * 0.43, 0.14, 0]} material={bhDiskMat}>
@@ -577,12 +582,13 @@ const StarMesh: React.FC<{
         onTrackEntity(ent);
       }}
     >
-      <mesh material={starMat}>
-        <sphereGeometry args={[spec.visualRadius, 40, 32]} />
-      </mesh>
-      <mesh material={coronaMat} raycast={() => null}>
-        <sphereGeometry args={[spec.visualRadius * 2.65, 36, 28]} />
-      </mesh>
+      <mesh geometry={UNIT_SPHERE_STAR} scale={spec.visualRadius} material={starMat} />
+      <mesh
+        geometry={UNIT_SPHERE_MED}
+        scale={spec.visualRadius * 2.65}
+        material={coronaMat}
+        raycast={() => null}
+      />
       {spec.hasLight && (
         <pointLight color={spec.colorHex} intensity={2.6} distance={480} decay={0.2} />
       )}
@@ -786,6 +792,8 @@ const MoonNode: React.FC<{
       <group ref={groupRef}>
         <mesh
           ref={spinRef}
+          geometry={UNIT_SPHERE_MED}
+          scale={m.visualRadius}
           material={moonMat}
           onPointerOver={(e) => {
             e.stopPropagation();
@@ -810,13 +818,45 @@ const MoonNode: React.FC<{
             e.stopPropagation();
             onTrackEntity(mEnt);
           }}
-        >
-          <sphereGeometry args={[m.visualRadius, 36, 28]} />
-        </mesh>
-        {moonAtmoMat && (
-          <mesh material={moonAtmoMat} raycast={() => null}>
-            <sphereGeometry args={[m.visualRadius * 1.1, 28, 22]} />
+        />
+        {m.visualRadius < 0.06 && (
+          <mesh
+            geometry={UNIT_SPHERE_PICK}
+            scale={Math.min(0.06, Math.max(m.visualRadius * 2.5, m.orbitRadiusScene * 0.18))}
+            onPointerOver={(e) => {
+              e.stopPropagation();
+              onHoverBody({
+                kind: 'moon',
+                name: m.moon.name || `Moon ${moonIndex + 1}`,
+                sublabel: m.moon.moonClass || 'Moon',
+                colorHex: m.baseColorHex,
+                periodDays: m.moon.periodDays,
+                tempK: m.moon.surfaceTempK,
+                massLabel: `${m.moon.massLunar.toFixed(2)} M☽`,
+                radiusLabel: `${Math.round(m.moon.radiusKm)} km`,
+              });
+            }}
+            onPointerOut={() => onHoverBody(null)}
+            onClick={(e) => {
+              if (e.delta > 4) return;
+              e.stopPropagation();
+              onSelectEntity(mEnt);
+            }}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              onTrackEntity(mEnt);
+            }}
+          >
+            <meshBasicMaterial transparent opacity={0} depthWrite={false} />
           </mesh>
+        )}
+        {moonAtmoMat && (
+          <mesh
+            geometry={UNIT_SPHERE_SMALL}
+            scale={m.visualRadius * 1.1}
+            material={moonAtmoMat}
+            raycast={() => null}
+          />
         )}
       </group>
     </>
@@ -1083,6 +1123,8 @@ const PlanetNode: React.FC<{
         <group rotation={[0, 0, spec.axialTiltRad]}>
           <mesh
             ref={spinRef}
+            geometry={UNIT_SPHERE_PLANET}
+            scale={spec.visualRadius}
             material={planetMat}
             onPointerOver={(e) => {
               e.stopPropagation();
@@ -1098,13 +1140,39 @@ const PlanetNode: React.FC<{
               e.stopPropagation();
               onTrackEntity(ent);
             }}
-          >
-            <sphereGeometry args={[spec.visualRadius, 64, 48]} />
-          </mesh>
-          {atmoMat && (
-            <mesh material={atmoMat} raycast={() => null}>
-              <sphereGeometry args={[spec.visualRadius * 1.1, 40, 32]} />
+          />
+          {spec.visualRadius < 0.22 && (
+            <mesh
+              geometry={UNIT_SPHERE_PICK}
+              scale={Math.min(
+                spec.moons.length > 0 ? Math.min(0.24, spec.moons[0].orbitRadiusScene * 0.45) : 0.24,
+                Math.max(spec.visualRadius * 1.15, spec.orbitRadiusScene * 0.028)
+              )}
+              onPointerOver={(e) => {
+                e.stopPropagation();
+                onHoverBody(hoverPayload);
+              }}
+              onPointerOut={() => onHoverBody(null)}
+              onClick={(e) => {
+                if (e.delta > 4) return;
+                e.stopPropagation();
+                onSelectEntity(ent);
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                onTrackEntity(ent);
+              }}
+            >
+              <meshBasicMaterial transparent opacity={0} depthWrite={false} />
             </mesh>
+          )}
+          {atmoMat && (
+            <mesh
+              geometry={UNIT_SPHERE_STAR}
+              scale={spec.visualRadius * 1.1}
+              material={atmoMat}
+              raycast={() => null}
+            />
           )}
           {ringMat && (
             <mesh rotation={[Math.PI * 0.5, 0, 0]} material={ringMat}>
@@ -1210,6 +1278,7 @@ const ZoneOverlayRings: React.FC<{
 };
 
 const CameraController: React.FC<{
+  blueprint: System3DBlueprint;
   defaultDistance: number;
   cameraPreset: System3DCameraPreset;
   presetNonce: number;
@@ -1217,6 +1286,7 @@ const CameraController: React.FC<{
   bodyRefsMap: React.MutableRefObject<Map<string, THREE.Object3D>>;
   onClearTrack?: () => void;
 }> = ({
+  blueprint,
   defaultDistance,
   cameraPreset,
   presetNonce,
@@ -1231,15 +1301,18 @@ const CameraController: React.FC<{
   const lastTrackPos = useRef<THREE.Vector3>(new THREE.Vector3());
   const tmpPos = useRef<THREE.Vector3>(new THREE.Vector3());
   const tmpDelta = useRef<THREE.Vector3>(new THREE.Vector3());
+  const tmpOffset = useRef<THREE.Vector3>(new THREE.Vector3());
   const trackInitialized = useRef<boolean>(false);
+  const trackZoomTargetDist = useRef<number | null>(null);
 
   useOrbitKeyboardNav(controlsRef, {
-    minSpeed: 12,
+    minSpeed: 0.12,
     maxSpeed: 240,
     yawSpeed: 1.35,
     onUserMove: () => {
       targetCamPos.current = null;
       targetLookAt.current = null;
+      trackZoomTargetDist.current = null;
       if (trackedTarget && onClearTrack) onClearTrack();
     },
   });
@@ -1259,7 +1332,26 @@ const CameraController: React.FC<{
 
   useEffect(() => {
     trackInitialized.current = false;
-  }, [trackedTarget]);
+    if (!trackedTarget) {
+      trackZoomTargetDist.current = null;
+      return;
+    }
+    let trackedRadius: number | null = null;
+    if (trackedTarget.kind === 'star') {
+      trackedRadius = blueprint.stars[trackedTarget.starIdx]?.visualRadius ?? null;
+    } else if (trackedTarget.kind === 'planet') {
+      const z = blueprint.zones.find((zn) => zn.zoneIdx === trackedTarget.zoneIdx);
+      trackedRadius =
+        z?.planets.find((pl) => pl.bodyIdx === trackedTarget.bodyIdx)?.visualRadius ?? null;
+    } else if (trackedTarget.kind === 'moon') {
+      const z = blueprint.zones.find((zn) => zn.zoneIdx === trackedTarget.zoneIdx);
+      const p = z?.planets.find((pl) => pl.bodyIdx === trackedTarget.bodyIdx);
+      trackedRadius =
+        p?.moons.find((mn) => mn.moonIdx === trackedTarget.moonIdx)?.visualRadius ?? null;
+    }
+    trackZoomTargetDist.current =
+      trackedRadius !== null ? Math.max(0.06, trackedRadius * 6.0) : null;
+  }, [trackedTarget, blueprint]);
 
   useFrame((_, delta) => {
     const ctrl = controlsRef.current;
@@ -1299,6 +1391,22 @@ const CameraController: React.FC<{
         }
         tmpDelta.current.subVectors(tmpPos.current, lastTrackPos.current);
         camera.position.add(tmpDelta.current);
+        if (trackZoomTargetDist.current !== null) {
+          const curDist = camera.position.distanceTo(tmpPos.current);
+          const goalDist = trackZoomTargetDist.current;
+          if (curDist > goalDist * 1.4) {
+            tmpOffset.current.subVectors(camera.position, tmpPos.current);
+            if (tmpOffset.current.lengthSq() < 1e-6) {
+              tmpOffset.current.set(0, 0.56, 0.85).normalize();
+            } else {
+              tmpOffset.current.normalize();
+            }
+            const nextDist = curDist + (goalDist - curDist) * (1 - Math.exp(-dt * 5.5));
+            camera.position.copy(tmpPos.current).addScaledVector(tmpOffset.current, nextDist);
+          } else {
+            trackZoomTargetDist.current = null;
+          }
+        }
         ctrl.target.lerp(tmpPos.current, 1 - Math.exp(-dt * 8));
         lastTrackPos.current.copy(tmpPos.current);
         ctrl.update();
@@ -1311,11 +1419,12 @@ const CameraController: React.FC<{
       ref={controlsRef}
       enableDamping
       dampingFactor={0.07}
-      minDistance={0.8}
+      minDistance={0.03}
       maxDistance={Math.max(1600, defaultDistance * 4.5)}
       onStart={() => {
         targetCamPos.current = null;
         targetLookAt.current = null;
+        trackZoomTargetDist.current = null;
       }}
     />
   );
@@ -1491,6 +1600,7 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
       })}
 
       <CameraController
+        blueprint={blueprint}
         defaultDistance={blueprint.defaultCameraDistance}
         cameraPreset={cameraPreset}
         presetNonce={presetNonce}
@@ -1510,7 +1620,7 @@ export const SystemScene3D: React.FC<SystemScene3DProps> = (props) => {
       camera={{
         position: [0, d * 0.56, d * 0.85],
         fov: 46,
-        near: 0.25,
+        near: 0.008,
         far: Math.max(5500, d * 12),
       }}
       dpr={[1, 2]}
