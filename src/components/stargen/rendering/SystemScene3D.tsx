@@ -1167,6 +1167,7 @@ const MoonNode: React.FC<{
             simTimeRef={simTimeRef}
             isPlaying={isPlaying}
             seed={m.seed}
+            hostStarPosRef={hostStarPosRef}
           />
         )}
       </group>
@@ -1482,6 +1483,7 @@ const PlanetNode: React.FC<{
             simTimeRef={simTimeRef}
             isPlaying={isPlaying}
             seed={spec.seed}
+            hostStarPosRef={hostStarPosRef}
           />
         )}
 
