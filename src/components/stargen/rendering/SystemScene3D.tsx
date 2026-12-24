@@ -179,28 +179,30 @@ const BH_DISK_FRAG = `
 `;
 
 const PLANET_VERT = `
+  uniform vec3 uLightDir;
   varying vec2 vUv;
   varying vec3 vLocalPos;
-  varying vec3 vWorldNormal;
-  varying vec3 vWorldTangent;
-  varying vec3 vWorldBitangent;
-  varying vec3 vWorldPos;
+  varying vec3 vViewNormal;
+  varying vec3 vViewTangent;
+  varying vec3 vViewBitangent;
+  varying vec3 vViewDir;
+  varying vec3 vViewLightDir;
   void main() {
     vUv = uv;
     vLocalPos = normalize(position);
-    vec4 wp = modelMatrix * vec4(position, 1.0);
-    vWorldPos = wp.xyz;
-    mat3 nm = mat3(modelMatrix);
-    vec3 N = normalize(nm * normal);
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    vViewDir = normalize(-mvPos.xyz);
+    vec3 N = normalize(normalMatrix * normal);
     vec3 localUp = vec3(0.0, 1.0, 0.0);
     vec3 localTan = cross(localUp, vLocalPos);
     if (dot(localTan, localTan) < 1e-4) localTan = vec3(1.0, 0.0, 0.0);
-    vec3 T = normalize(nm * normalize(localTan));
+    vec3 T = normalize(normalMatrix * normalize(localTan));
     vec3 B = normalize(cross(N, T));
-    vWorldNormal = N;
-    vWorldTangent = T;
-    vWorldBitangent = B;
-    gl_Position = projectionMatrix * viewMatrix * wp;
+    vViewNormal = N;
+    vViewTangent = T;
+    vViewBitangent = B;
+    vViewLightDir = normalize(mat3(viewMatrix) * uLightDir);
+    gl_Position = projectionMatrix * mvPos;
   }
 `;
 
@@ -222,7 +224,6 @@ const PLANET_FRAG = `
   uniform float uIsIcy;
   uniform float uIsIceGiant;
   uniform float uIsSupercritical;
-  uniform vec3 uLightDir;
   uniform float uGasFrac;
   uniform float uIceFrac;
   uniform float uHasOcean;
@@ -232,16 +233,17 @@ const PLANET_FRAG = `
   uniform float uTime;
   varying vec2 vUv;
   varying vec3 vLocalPos;
-  varying vec3 vWorldNormal;
-  varying vec3 vWorldTangent;
-  varying vec3 vWorldBitangent;
-  varying vec3 vWorldPos;
+  varying vec3 vViewNormal;
+  varying vec3 vViewTangent;
+  varying vec3 vViewBitangent;
+  varying vec3 vViewDir;
+  varying vec3 vViewLightDir;
   ${GLSL_NOISE_3D}
   void main() {
     vec3 p = vLocalPos;
-    vec3 N = normalize(vWorldNormal);
-    vec3 L = normalize(uLightDir);
-    vec3 V = normalize(cameraPosition - vWorldPos);
+    vec3 N = normalize(vViewNormal);
+    vec3 L = normalize(vViewLightDir);
+    vec3 V = normalize(vViewDir);
 
     vec3 albedo = uBaseColor;
     float spec = 0.0;
@@ -258,7 +260,7 @@ const PLANET_FRAG = `
         float hV = texture2D(uDataMap, vec2(vUv.x, clamp(vUv.y + uTexelStep.y, 0.0, 1.0))).r;
         float dHdu = hU - hC;
         float dHdv = hV - hC;
-        N = normalize(N - normalize(vWorldTangent) * dHdu * uBumpScale - normalize(vWorldBitangent) * dHdv * uBumpScale);
+        N = normalize(N - normalize(vViewTangent) * dHdu * uBumpScale - normalize(vViewBitangent) * dHdv * uBumpScale);
       }
 
       ndl = max(0.0, dot(N, L));
@@ -281,8 +283,8 @@ const PLANET_FRAG = `
 
       // Subtle atmospheric Fresnel limb scattering on the sunlit horizon
       if (uAtmoOpacity > 0.01) {
-        float rim = pow(1.0 - max(0.0, dot(normalize(vWorldNormal), V)), 3.6);
-        float dayLimb = smoothstep(-0.2, 0.45, dot(normalize(vWorldNormal), L));
+        float rim = pow(1.0 - max(0.0, dot(normalize(vViewNormal), V)), 3.6);
+        float dayLimb = smoothstep(-0.2, 0.45, dot(normalize(vViewNormal), L));
         albedo = mix(
           albedo,
           mix(uAtmoColor, vec3(0.95, 0.98, 1.0), 0.25),
@@ -1518,7 +1520,7 @@ const CameraController: React.FC<{
     const dt = Math.min(delta, 0.05);
 
     const camDist = camera.position.distanceTo(ctrl.target);
-    const desiredNear = Math.max(0.0004, Math.min(0.5, camDist * 0.015));
+    const desiredNear = Math.max(0.00015, Math.min(0.5, camDist * 0.05));
     const desiredFar = Math.max(8000, camDist * 20, defaultDistance * 18);
     if (
       Math.abs(camera.near - desiredNear) / Math.max(1e-6, camera.near) > 0.15 ||
@@ -1590,7 +1592,7 @@ const CameraController: React.FC<{
       ref={controlsRef}
       enableDamping
       dampingFactor={0.07}
-      minDistance={0.0015}
+      minDistance={0.0006}
       maxDistance={Math.max(4500, defaultDistance * 4.5)}
       onStart={() => {
         targetCamPos.current = null;
