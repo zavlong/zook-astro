@@ -6,6 +6,60 @@ import {
   clamp,
 } from '../types';
 
+export const DAYS_PER_YEAR = 365.25;
+export const MIN_ORRERY_SPEED_DPS = 1;
+export const MAX_ORRERY_SPEED_DPS = 1000;
+export const DEFAULT_ORRERY_SPEED_DPS = 30;
+
+/** Exact Kepler's 3rd Law angular velocity in rad/yr: ω = 2π * √(M_tot / a³). */
+export function keplerAngularVelRadPerYr(aAU: number, totalMassSolar: number): number {
+  const a = Math.max(1e-4, aAU);
+  const m = Math.max(0.01, totalMassSolar);
+  const periodYr = Math.sqrt((a * a * a) / m);
+  return (Math.PI * 2) / Math.max(1e-5, periodYr);
+}
+
+/** Exact orbital angular velocity (rad/yr) for a planet or belt in a zone. */
+export function getZoneBodyAngularVelRadPerYr(
+  body: { kind: string; a: number; orbitalPeriodDays?: number },
+  zoneMassSolar: number
+): number {
+  if (body.kind === 'planet' && body.orbitalPeriodDays && body.orbitalPeriodDays > 0) {
+    return (Math.PI * 2 * DAYS_PER_YEAR) / Math.max(0.01, body.orbitalPeriodDays);
+  }
+  return keplerAngularVelRadPerYr(body.a, zoneMassSolar || 1);
+}
+
+/** Exact orbital angular velocity (rad/yr) for a moon from its period in Earth days. */
+export function getMoonAngularVelRadPerYr(
+  moon: { periodDays?: number },
+  moonIdx = 0
+): number {
+  const periodDays = Math.max(0.05, moon.periodDays || 10 + moonIdx * 12);
+  return (Math.PI * 2 * DAYS_PER_YEAR) / periodDays;
+}
+
+/** Maps [1, 1000] Earth days/sec <-> [0, 1] logarithmic slider position. */
+export function speedToSlider(daysPerSec: number): number {
+  const clamped = clamp(daysPerSec, MIN_ORRERY_SPEED_DPS, MAX_ORRERY_SPEED_DPS);
+  return Math.log10(clamped) / 3;
+}
+
+export function sliderToSpeed(t: number): number {
+  const raw = Math.pow(10, clamp(t, 0, 1) * 3);
+  if (raw < 10) return Math.max(MIN_ORRERY_SPEED_DPS, Math.round(raw * 10) / 10);
+  if (raw < 100) return Math.round(raw);
+  return Math.min(MAX_ORRERY_SPEED_DPS, Math.round(raw / 5) * 5);
+}
+
+export function formatSpeedDaysPerSec(daysPerSec: number): string {
+  const clamped = clamp(daysPerSec, MIN_ORRERY_SPEED_DPS, MAX_ORRERY_SPEED_DPS);
+  if (clamped < 10 && Math.abs(clamped - Math.round(clamped)) > 0.05) {
+    return `${clamped.toFixed(1)} d/s`;
+  }
+  return `${Math.round(clamped)} d/s`;
+}
+
 export interface System2DLayout {
   starPos: Record<string, Vec2AU>;
   baryPos: Record<string, Vec2AU>;
@@ -40,16 +94,9 @@ export function computeSystem2DLayout(
   const getStarMass = (label: string) =>
     stars.find((s) => s.label === label)?.mass || 1.0;
 
-  // Keplerian angular velocity (rad/yr) with smooth visual damping so both close and wide binaries visibly orbit
+  // Exact Keplerian angular velocity (rad/yr)
   const getSplitAngularVel = (a_AU: number, mTot: number) =>
-    clamp(
-      (0.85 * Math.sqrt(Math.max(0.1, mTot))) /
-        Math.pow(Math.max(0.08, a_AU), 0.65),
-      0.14,
-      6.5
-    ) *
-    Math.PI *
-    2;
+    keplerAngularVelRadPerYr(a_AU, mTot);
 
   if (stars.length === 1) {
     starPos['A'] = { x: 0, y: 0 };
@@ -370,12 +417,11 @@ export function getBodyWorldPosAU(
   const b = z.bodies[entity.bodyIdx];
   if (!b) return null;
   const centerAU = layout.zoneCenters[entity.zoneIdx] || { x: 0, y: 0 };
-  const meanMotion = 1.0 / Math.max(0.02, Math.pow(b.a, 1.5));
   const theta =
     -Math.PI / 3 +
     entity.bodyIdx * 2.39996 +
     entity.zoneIdx * 0.85 +
-    timeYr * meanMotion * Math.PI * 2;
+    timeYr * getZoneBodyAngularVelRadPerYr(b, z.mass);
   const rawIncDeg = b.incDeg ?? (1.2 + (b.kind === 'planet' ? b.e : 0) * 8);
   const incRad = (clamp(rawIncDeg * incScale, 0, 75) * Math.PI) / 180;
   const omegaNode = ((b.omegaNodeDeg ?? (entity.bodyIdx * 15)) * Math.PI) / 180;
@@ -394,7 +440,7 @@ export function getBodyWorldPosAU(
 
   if (entity.kind === 'moon' && b.kind === 'planet' && b.moons && b.moons.length > 0) {
     const mIdx = clamp(entity.moonIdx, 0, b.moons.length - 1);
-    const mSpeed = 12 + mIdx * 5;
+    const mSpeed = getMoonAngularVelRadPerYr(b.moons[mIdx], mIdx);
     const mAngle =
       theta +
       (mIdx * Math.PI * 2) / Math.max(1, b.moons.length) +

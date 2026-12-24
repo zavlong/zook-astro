@@ -27,6 +27,8 @@ import {
   log10,
 } from './types';
 import {
+  DAYS_PER_YEAR,
+  DEFAULT_ORRERY_SPEED_DPS,
   computeSystem2DLayout,
   getBodyWorldPosAU,
 } from './math/kepler';
@@ -90,7 +92,7 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
   const [orreryDragMode, setOrreryDragMode] = useState<'rotate' | 'pan'>('rotate');
   const [orreryIncScale, setOrreryIncScale] = useState<number>(1);
   const [orreryPlaying, setOrreryPlaying] = useState<boolean>(false);
-  const [orrerySpeed, setOrrerySpeed] = useState<number>(1.0); // 0.1x (10x slower) to 2.0x
+  const [orrerySpeed, setOrrerySpeed] = useState<number>(DEFAULT_ORRERY_SPEED_DPS); // Earth days/second (1 to 1000)
   const [orreryTimeYr, setOrreryTimeYr] = useState<number>(0);
   const [trackedTarget, setTrackedTarget] = useState<SelectedMapEntity | null>(null);
   const [isDraggingOrrery, setIsDraggingOrrery] = useState<boolean>(false);
@@ -775,9 +777,12 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
   useEffect(() => {
     if (!isActive || !orreryPlaying || mapMode !== 'orrery2d') return;
     let rafId = 0;
-    const step = () => {
+    let lastNow = performance.now();
+    const step = (now: number) => {
+      const dtSec = Math.min((now - lastNow) / 1000, 0.05);
+      lastNow = now;
       setOrreryTimeYr((t) => {
-        const nextTime = t + 0.0045 * orrerySpeed;
+        const nextTime = t + (dtSec * orrerySpeed) / DAYS_PER_YEAR;
         if (trackedTarget && systemResult) {
           const targetPos = getBodyWorldPosAU(
             systemResult,

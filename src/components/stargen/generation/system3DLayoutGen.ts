@@ -16,7 +16,12 @@ import type {
 } from '../../../core/data/starSystemData';
 import type { RealisticMoon, RealisticStarNode } from '../../../types/astrophysics';
 import { derivePlanetarySurfaceVisualPalette } from '../surface/surfaceGenMath';
-import { computeSystem2DLayout } from '../math/kepler';
+import {
+  computeSystem2DLayout,
+  getMoonAngularVelRadPerYr,
+  getZoneBodyAngularVelRadPerYr,
+  keplerAngularVelRadPerYr,
+} from '../math/kepler';
 
 export type System3DScaleMode = 'true' | 'sqrt' | 'compressed';
 
@@ -216,15 +221,7 @@ function parseZoneAnchor(zone: { title: string; starLabel?: string }): {
 }
 
 function getSplitAngularVel(a_AU: number, mTot: number): number {
-  return (
-    clamp(
-      (0.85 * Math.sqrt(Math.max(0.1, mTot))) / Math.pow(Math.max(0.08, a_AU), 0.65),
-      0.14,
-      6.5
-    ) *
-    Math.PI *
-    2
-  );
+  return keplerAngularVelRadPerYr(a_AU, mTot);
 }
 
 /**
@@ -247,13 +244,17 @@ export function auToSceneRadius(
 }
 
 /**
- * Solves Kepler's Equation M = E - e sin(E) with 4 Newton-Raphson iterations.
+ * Solves Kepler's Equation M = E - e sin(E) with 5 Newton-Raphson iterations.
  */
 export function solveKeplerE(meanAnomaly: number, ecc: number): number {
   const e = Math.max(0, Math.min(0.92, ecc));
-  let E = meanAnomaly;
-  for (let i = 0; i < 4; i++) {
-    const f = E - e * Math.sin(E) - meanAnomaly;
+  const twoPi = Math.PI * 2;
+  let M = meanAnomaly % twoPi;
+  if (M > Math.PI) M -= twoPi;
+  else if (M < -Math.PI) M += twoPi;
+  let E = M;
+  for (let i = 0; i < 5; i++) {
+    const f = E - e * Math.sin(E) - M;
     const fp = 1 - e * Math.cos(E);
     E -= f / Math.max(1e-4, fp);
   }
@@ -630,15 +631,13 @@ function buildZoneSpec(
         (sysSeed ^ (zoneIdx * 7919 + bodyIdx * 104729)) >>> 0,
         isIcy
       );
-      const periodYr =
-        Math.pow(Math.max(0.05, body.a), 1.5) / Math.sqrt(Math.max(0.05, zone.mass || 1));
       belts.push({
         zoneIdx,
         bodyIdx,
         belt: body,
         label: body.role || (isIcy ? 'Kuiper Belt' : 'Asteroid Belt'),
         ...buf,
-        angularSpeedRadPerYr: (Math.PI * 2) / Math.max(0.5, periodYr * 6),
+        angularSpeedRadPerYr: keplerAngularVelRadPerYr(body.a, zone.mass || 1),
         isIcy,
       });
       prevReach = Math.max(prevReach, aScene + wScene * 0.5);
@@ -690,7 +689,6 @@ function buildZoneSpec(
         visualRadius * (isTrueScale ? 1.45 : 0.75) + (isTrueScale ? 0.02 : 0.14)
       );
       const moonOrbitR = moonBaseR + moonIdx * moonStepR;
-      const mPeriodYr = Math.max(0.01, (moon.periodDays || 10 + moonIdx * 12) / 365.25);
       return {
         zoneIdx,
         bodyIdx,
@@ -702,7 +700,7 @@ function buildZoneSpec(
         omegaNodeDeg: mRand() * 360,
         argPeriDeg: mRand() * 360,
         initialMeanAnomaly: mRand() * Math.PI * 2,
-        angularSpeedRadPerYr: Math.min(12, (Math.PI * 2) / Math.max(0.04, mPeriodYr * 8)),
+        angularSpeedRadPerYr: getMoonAngularVelRadPerYr(moon, moonIdx),
         visualRadius: mRad,
         baseColorHex: mPalette.baseColorHex,
         secondColorHex: mPalette.secondColorHex,
@@ -769,10 +767,6 @@ function buildZoneSpec(
     );
     outerExtent = Math.max(outerExtent, orbitRadiusScene + moonMaxReach);
 
-    const periodYr = Math.max(
-      0.05,
-      body.orbitalPeriodDays ? body.orbitalPeriodDays / 365.25 : Math.pow(Math.max(0.02, body.a), 1.5)
-    );
     const incDeg = Math.max(-25, Math.min(25, body.incDeg || 0));
     const omegaNodeDeg = body.omegaNodeDeg ?? pRand() * 360;
     const argPeriDeg = body.argPeriDeg ?? pRand() * 360;
@@ -818,7 +812,7 @@ function buildZoneSpec(
       omegaNodeDeg,
       argPeriDeg,
       initialMeanAnomaly: pRand() * Math.PI * 2,
-      angularSpeedRadPerYr: Math.min(8, (Math.PI * 2) / Math.max(0.25, periodYr)),
+      angularSpeedRadPerYr: getZoneBodyAngularVelRadPerYr(body, zone.mass || 1),
       axialTiltRad: ((body.axialTiltDeg || 0) * Math.PI) / 180,
       rotationSpeedRadPerSec: isTidallyLocked
         ? 0

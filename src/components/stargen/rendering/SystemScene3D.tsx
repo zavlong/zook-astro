@@ -36,6 +36,7 @@ import {
   getCachedOrreryBodyTexturePack,
   scheduleOrreryTexture,
 } from './orreryPlanetTextures';
+import { DAYS_PER_YEAR } from '../math/kepler';
 import type { SelectedMapEntity } from '../types';
 
 export type System3DCameraPreset = 'oblique' | 'top' | 'edge';
@@ -58,7 +59,7 @@ export interface SystemScene3DProps {
   blueprint: System3DBlueprint;
   scaleMode: System3DScaleMode;
   isPlaying: boolean;
-  speedMultiplier: number;
+  speedDaysPerSec: number;
   showOrbits: boolean;
   showBelts: boolean;
   showHZ: boolean;
@@ -611,11 +612,10 @@ function useLazyBodyTexture(params: {
   );
 }
 
-const BeltCloud: React.FC<{ belt: System3DBeltSpec; isPlaying: boolean; speedMultiplier: number }> = ({
-  belt,
-  isPlaying,
-  speedMultiplier,
-}) => {
+const BeltCloud: React.FC<{
+  belt: System3DBeltSpec;
+  simTimeRef: React.MutableRefObject<number>;
+}> = ({ belt, simTimeRef }) => {
   const ref = useRef<THREE.Points | null>(null);
   const geo = useMemo(() => {
     const g = new THREE.BufferGeometry();
@@ -625,9 +625,9 @@ const BeltCloud: React.FC<{ belt: System3DBeltSpec; isPlaying: boolean; speedMul
   }, [belt]);
   useEffect(() => () => geo.dispose(), [geo]);
 
-  useFrame((_, delta) => {
-    if (isPlaying && ref.current) {
-      ref.current.rotation.y += Math.min(delta, 0.05) * speedMultiplier * belt.angularSpeedRadPerYr * 0.06;
+  useFrame(() => {
+    if (ref.current) {
+      ref.current.rotation.y = -simTimeRef.current * belt.angularSpeedRadPerYr;
     }
   });
 
@@ -1606,7 +1606,7 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
   blueprint,
   scaleMode: _scaleMode,
   isPlaying,
-  speedMultiplier,
+  speedDaysPerSec,
   showOrbits,
   showBelts,
   showHZ,
@@ -1668,7 +1668,7 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
   // Animate star/barycenter positions directly on refs (zero React re-renders!)
   useFrame((_, delta) => {
     if (isPlaying) {
-      simTimeRef.current += Math.min(delta, 0.05) * speedMultiplier * 0.25;
+      simTimeRef.current += (Math.min(delta, 0.05) * speedDaysPerSec) / DAYS_PER_YEAR;
     }
     const { starPos3D, zoneCenters3D, baryPos3D } = evaluateBlueprintCenters3D(
       blueprint,
@@ -1760,8 +1760,7 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
                 <BeltCloud
                   key={`${zIdx}-belt-${belt.bodyIdx}`}
                   belt={belt}
-                  isPlaying={isPlaying}
-                  speedMultiplier={speedMultiplier}
+                  simTimeRef={simTimeRef}
                 />
               ))}
 

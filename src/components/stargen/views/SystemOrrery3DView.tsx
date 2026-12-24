@@ -10,6 +10,7 @@ import {
   CircleDot,
   Compass,
   Crosshair,
+  Gauge,
   Pause,
   Play,
   Sparkles,
@@ -17,6 +18,11 @@ import {
 } from 'lucide-react';
 import type { RealisticStarSystemResult } from '../../../core/data/starSystemData';
 import type { SelectedMapEntity } from '../types';
+import {
+  formatSpeedDaysPerSec,
+  sliderToSpeed,
+  speedToSlider,
+} from '../math/kepler';
 import {
   type System3DScaleMode,
   buildSystem3DBlueprint,
@@ -51,13 +57,6 @@ export interface SystemOrrery3DViewProps {
   resolvedActivePlanet?: ResolvedActivePlanet | null;
   onOpenSurfaceGen?: (target: PlanetarySurfaceTarget) => void;
 }
-
-const SPEED_OPTIONS = [
-  { label: '0.2×', value: 0.2 },
-  { label: '1×', value: 1 },
-  { label: '5×', value: 5 },
-  { label: '25×', value: 25 },
-];
 
 export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
   systemResult,
@@ -158,7 +157,7 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
         blueprint={blueprint}
         scaleMode={scaleMode}
         isPlaying={isPlaying}
-        speedMultiplier={speed}
+        speedDaysPerSec={speed}
         showOrbits={showOrbits}
         showBelts={showBelts}
         showHZ={showHZ}
@@ -234,21 +233,24 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
             <span>{isPlaying ? 'Pause' : 'Play'}</span>
           </button>
 
-          <div className="flex items-center gap-0.5 bg-slate-900/90 p-0.5 rounded-lg border border-slate-800">
-            {SPEED_OPTIONS.map((opt) => (
-              <button
-                key={opt.label}
-                type="button"
-                onClick={() => setSpeed(opt.value)}
-                className={`px-1.5 py-0.5 rounded cursor-pointer transition ${
-                  Math.abs(speed - opt.value) < 0.05
-                    ? 'bg-sky-600 text-white font-bold'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
+          <div
+            className="flex items-center gap-1.5 bg-slate-900/90 px-2 py-1 rounded-lg border border-slate-800"
+            title="Orbital speed (1–1000 Earth days per second)"
+          >
+            <Gauge className="w-3 h-3 text-sky-400 shrink-0" />
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.005}
+              value={speedToSlider(speed)}
+              onChange={(e) => setSpeed(sliderToSpeed(parseFloat(e.target.value)))}
+              aria-label="Orbital speed in Earth days per second"
+              className="w-20 sm:w-24 h-1 accent-sky-400 cursor-pointer"
+            />
+            <span className="text-sky-300 font-bold tabular-nums min-w-[54px] text-right">
+              {formatSpeedDaysPerSec(speed)}
+            </span>
           </div>
 
           <div className="h-4 w-px bg-slate-800 mx-0.5" />

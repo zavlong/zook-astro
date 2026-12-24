@@ -38,8 +38,15 @@ import {
   log10,
 } from '../types';
 import {
+  DEFAULT_ORRERY_SPEED_DPS,
   computeSystem2DLayout,
+  formatSpeedDaysPerSec,
   getBodyWorldPosAU,
+  getMoonAngularVelRadPerYr,
+  getZoneBodyAngularVelRadPerYr,
+  keplerAngularVelRadPerYr,
+  sliderToSpeed,
+  speedToSlider,
 } from '../math/kepler';
 import type {
   SectorEmpire,
@@ -303,7 +310,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
   const orreryIncScale = propsIncScale !== undefined ? propsIncScale : localIncScale;
   const setOrreryIncScale = propsSetIncScale || setLocalIncScale;
 
-  const [localSpeed, setLocalSpeed] = useState<number>(1.0);
+  const [localSpeed, setLocalSpeed] = useState<number>(DEFAULT_ORRERY_SPEED_DPS);
   const orrerySpeed = propsSpeed !== undefined ? propsSpeed : (orrerySpeedYrPerSec !== undefined ? orrerySpeedYrPerSec : localSpeed);
   const setOrrerySpeed = propsSetSpeed || (setOrrerySpeedYrPerSec as React.Dispatch<React.SetStateAction<number>> | undefined) || setLocalSpeed;
 
@@ -908,24 +915,24 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
               {orreryPlaying ? 'Pause' : 'Orbit'}
             </button>
 
-            {/* Keplerian Orbit Speed Slider (up to 10x slower) */}
+            {/* Keplerian Orbit Speed Slider (1–1000 Earth days/second) */}
             <div
               className="flex items-center gap-1.5 bg-slate-900 px-2 py-1 rounded border border-slate-700 text-[11px] font-mono"
-              title="Orbit Speed Slider: 0.1Ã— is 10Ã— slower than baseline"
+              title="Orbital speed (1–1000 Earth days per second)"
             >
-              <Gauge className="w-3 h-3 text-sky-400" />
-              <span className="text-slate-400 text-[10px]">Speed:</span>
+              <Gauge className="w-3 h-3 text-sky-400 shrink-0" />
               <input
                 type="range"
-                min={0.1}
-                max={2.0}
-                step={0.05}
-                value={orrerySpeed}
-                onChange={(e) => setOrrerySpeed(parseFloat(e.target.value))}
-                className="w-16 accent-sky-400 cursor-pointer"
+                min={0}
+                max={1}
+                step={0.005}
+                value={speedToSlider(orrerySpeed)}
+                onChange={(e) => setOrrerySpeed(sliderToSpeed(parseFloat(e.target.value)))}
+                aria-label="Orbital speed in Earth days per second"
+                className="w-20 h-1 accent-sky-400 cursor-pointer"
               />
-              <span className="text-sky-300 min-w-[34px] text-right font-bold text-[10px]">
-                {orrerySpeed <= 0.1 ? '0.1Ã— (10Ã— slow)' : `${orrerySpeed.toFixed(1)}Ã—`}
+              <span className="text-sky-300 min-w-[54px] text-right font-bold text-[10px] tabular-nums">
+                {formatSpeedDaysPerSec(orrerySpeed)}
               </span>
             </div>
 
@@ -1960,12 +1967,11 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                       const rOrbitPx = b.a * orreryPxPerAU;
                       if (rOrbitPx < 1.2) return null;
 
-                      const meanMotion = 1.0 / Math.max(0.02, Math.pow(b.a, 1.5));
                       const theta =
                         -Math.PI / 3 +
                         bIdx * 2.39996 +
                         zIdx * 0.85 +
-                        orreryTimeYr * meanMotion * Math.PI * 2;
+                        orreryTimeYr * getZoneBodyAngularVelRadPerYr(b, z.mass);
 
                       if (b.kind === 'belt') {
                         if (rOrbitPx > 90000) return null;
@@ -2032,12 +2038,10 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                             0.02,
                             b.a + radialFrac * beltHalfWidthAU
                           );
-                          const astMeanMotion =
-                            1.0 / Math.max(0.02, Math.pow(aAst, 1.5));
                           const astAngle =
                             (k / numAsteroids) * Math.PI * 2 +
                             (u3 - 0.5) * 0.08 +
-                            orreryTimeYr * astMeanMotion * Math.PI * 2;
+                            orreryTimeYr * keplerAngularVelRadPerYr(aAst, z.mass);
 
                           // 3D vertical scatter above/below orbital plane aligned with belt inclination
                           const astPos3 = evalKepler3D(
@@ -2517,7 +2521,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                               {/* Moons around planet in 3D: procedural textures from info view */}
                               {(pRad > 5 || trackedTarget?.kind === 'moon') &&
                                 b.moons.map((m, mIdx) => {
-                                  const mSpeed = 12 + mIdx * 5;
+                                  const mSpeed = getMoonAngularVelRadPerYr(m, mIdx);
                                   const mAngle =
                                     theta +
                                     (mIdx * Math.PI * 2) /
