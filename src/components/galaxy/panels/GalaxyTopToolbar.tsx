@@ -14,6 +14,7 @@ import {
   Map as MapIcon,
   Gamepad2,
   Grid,
+  Crown,
 } from 'lucide-react';
 import {
   GalaxyConfig,
@@ -59,6 +60,8 @@ export interface GalaxyTopToolbarProps {
   setViewMode: (mode: '2d' | '3d') => void;
   galaxyMode: 'sectors' | 'compact';
   setGalaxyMode: (mode: 'sectors' | 'compact') => void;
+  isSpawnEmpireMode?: boolean;
+  onStartSpawnEmpire?: () => void;
   compactStats?: {
     systemCount: number;
     hyperlaneCount: number;
@@ -86,6 +89,8 @@ export const GalaxyTopToolbar: React.FC<GalaxyTopToolbarProps> = React.memo(({
   setViewMode,
   galaxyMode,
   setGalaxyMode,
+  isSpawnEmpireMode = false,
+  onStartSpawnEmpire,
   compactStats,
 }) => {
   if (!showUI) return null;
@@ -323,6 +328,23 @@ export const GalaxyTopToolbar: React.FC<GalaxyTopToolbarProps> = React.memo(({
             Go
           </button>
         </form>
+
+        {/* Spawn Empire Button (Compact / Game Mode) */}
+        {galaxyMode === 'compact' && onStartSpawnEmpire && (
+          <button
+            type="button"
+            onClick={onStartSpawnEmpire}
+            className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 shadow-lg transition cursor-pointer ${
+              isSpawnEmpireMode
+                ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-amber-500/30 ring-2 ring-amber-300 animate-pulse'
+                : 'bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white shadow-emerald-500/25'
+            }`}
+            title="Establish an alien empire on a system with a habitable world"
+          >
+            <Crown className="w-3.5 h-3.5" />
+            <span>{isSpawnEmpireMode ? 'Select Habitable Star...' : 'Spawn Empire'}</span>
+          </button>
+        )}
 
         {/* Reroll Galaxy Button */}
         <button

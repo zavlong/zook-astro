@@ -268,9 +268,11 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
       if (cancelled) return;
       const fresh = generateSectorHexGrid(config);
       if (!cancelled) {
+        universeCache.cacheLoadedSector(sectorCacheKey, fresh);
         setIsFromCache(false);
         setGridData(fresh);
         setIsGeneratingSector(false);
+        setCachedSystemCount((c) => c + 1);
       }
     })();
 
@@ -436,8 +438,12 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
     gridData.hexCenterY,
   ]);
 
+  const [hoveredAdjacentSector, setHoveredAdjacentSector] =
+    useState<AdjacentSectorDescriptor | null>(null);
+
   const handleSelectAdjacentSector = useCallback(
     (neighbor: AdjacentSectorDescriptor) => {
+      setHoveredAdjacentSector(null);
       setConfig((prev) => ({
         ...prev,
         seed: neighbor.seed,
@@ -456,7 +462,7 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
         galaxyColorHex: neighbor.colorHex,
         galaxyOpacity: neighbor.opacity,
       }));
-      setBannerNotice(`⟶ Entered adjacent Sector ${neighbor.coord} (${neighbor.name})`);
+      setBannerNotice(`⟶ Spawned Sector ${neighbor.coord} (${neighbor.name}) from galaxy map`);
       setTimeout(() => setBannerNotice(null), 3500);
     },
     []
@@ -1873,6 +1879,7 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
               onEnterSystem={(system) => handleLaunchSystemGenerator(system)}
               adjacentBuffers={adjacent3DBuffers}
               onSelectAdjacentSector={handleSelectAdjacentSector}
+              onHoverAdjacentSector={setHoveredAdjacentSector}
             />
           ) : (
             <>
@@ -1965,6 +1972,15 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
                     key={`adj-2d-${nb.coord}`}
                     opacity={0.28}
                     className="cursor-pointer transition-opacity hover:opacity-55"
+                    onClick={(e) => {
+                      const moved = Math.hypot(
+                        e.clientX - dragStartRef.current.x,
+                        e.clientY - dragStartRef.current.y
+                      );
+                      if (moved > 6) return;
+                      e.stopPropagation();
+                      handleSelectAdjacentSector(nb);
+                    }}
                     onDoubleClick={(e) => {
                       e.stopPropagation();
                       handleSelectAdjacentSector(nb);
@@ -2794,6 +2810,20 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
               >
                 Cancel
               </button>
+            </div>
+          )}
+
+          {/* Adjacent Neighbor Hover Pill */}
+          {viewMode === '3d' && hoveredAdjacentSector && !isSpawnEmpireMode && !bannerNotice && (
+            <div className="absolute top-4 left-1/2 -translate-x-1/2 bg-slate-950/92 backdrop-blur-md border border-cyan-500/60 text-cyan-200 px-3.5 py-1.5 rounded-full shadow-xl z-20 font-mono text-[11px] flex items-center gap-2 pointer-events-none">
+              <span
+                className="w-2 h-2 rounded-full"
+                style={{ backgroundColor: hoveredAdjacentSector.colorHex }}
+              />
+              <span>
+                Click to spawn Sector <strong>{hoveredAdjacentSector.coord}</strong> &bull;{' '}
+                {hoveredAdjacentSector.name} ({Math.round(hoveredAdjacentSector.density * 100)}% density)
+              </span>
             </div>
           )}
 

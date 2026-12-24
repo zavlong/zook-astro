@@ -18,7 +18,6 @@ import {
   type Sector3DSceneData,
   type Sector3DSystemNode,
   WORMHOLE_ARCH_SEGMENTS,
-  buildCircleRingPositions,
   sampleWormholeArchSegments,
 } from '../generation/sector3DPointCloudGen';
 import {
@@ -251,6 +250,69 @@ const ADJ_STAR_FRAG_SHADER = `
   }
 `;
 
+const EMPIRE_BUBBLE_VERT = `
+  varying vec3 vNormal;
+  varying vec3 vViewDir;
+  varying vec3 vColor;
+  void main() {
+    #ifdef USE_INSTANCING_COLOR
+      vColor = instanceColor;
+    #else
+      vColor = vec3(0.22, 0.74, 0.97);
+    #endif
+    vec4 localPos = vec4(position, 1.0);
+    vec3 transformedNormal = normal;
+    #ifdef USE_INSTANCING
+      localPos = instanceMatrix * localPos;
+      transformedNormal = mat3(instanceMatrix) * transformedNormal;
+    #endif
+    vNormal = normalize(normalMatrix * transformedNormal);
+    vec4 mvPos = modelViewMatrix * localPos;
+    vViewDir = normalize(-mvPos.xyz);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const EMPIRE_BUBBLE_FRAG = `
+  varying vec3 vNormal;
+  varying vec3 vViewDir;
+  varying vec3 vColor;
+  uniform float uBaseFill;
+  uniform float uRimStrength;
+  uniform float uRimPower;
+  void main() {
+    float ndv = max(0.0, dot(normalize(vNormal), normalize(vViewDir)));
+    float rim = pow(1.0 - ndv, uRimPower) * uRimStrength;
+    float alpha = clamp(uBaseFill + rim, 0.0, 0.78);
+    if (alpha < 0.005) discard;
+    vec3 col = mix(vColor, mix(vColor, vec3(1.0), 0.35), rim);
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+const RETICLE_SPHERE_VERT = `
+  varying vec3 vNormal;
+  varying vec3 vViewDir;
+  void main() {
+    vNormal = normalize(normalMatrix * normal);
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    vViewDir = normalize(-mvPos.xyz);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const RETICLE_SPHERE_FRAG = `
+  uniform vec3 uColor;
+  varying vec3 vNormal;
+  varying vec3 vViewDir;
+  void main() {
+    float ndv = max(0.0, dot(normalize(vNormal), normalize(vViewDir)));
+    float rim = pow(1.0 - ndv, 2.1) * 0.65;
+    float alpha = clamp(0.05 + rim, 0.0, 0.85);
+    gl_FragColor = vec4(mix(uColor, vec3(1.0), rim * 0.4), alpha);
+  }
+`;
+
 const CameraPresetController: React.FC<{
   cameraPreset: Sector3DCameraPreset;
   presetNonce: number;
@@ -309,24 +371,39 @@ const SystemReticle: React.FC<{
   color: string;
   showBeacon?: boolean;
 }> = ({ node, color, showBeacon = false }) => {
-  const geo = useMemo(() => {
-    const ringRadius = Math.max(0.75, Math.min(2.2, node.pickRadius * 0.48));
-    const pos = buildCircleRingPositions(node.x, node.y, node.z, ringRadius, 36);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    return g;
-  }, [node.x, node.y, node.z, node.pickRadius]);
-
-  useEffect(() => () => geo.dispose(), [geo]);
+  const sphereRadius = Math.max(0.9, Math.min(2.6, node.pickRadius * 0.62));
+  const mat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: RETICLE_SPHERE_VERT,
+        fragmentShader: RETICLE_SPHERE_FRAG,
+        uniforms: { uColor: { value: new THREE.Color(color) } },
+        transparent: true,
+        depthWrite: false,
+        side: THREE.FrontSide,
+      }),
+    [color]
+  );
+  useEffect(() => () => mat.dispose(), [mat]);
 
   return (
-    <group>
-      <lineSegments geometry={geo} renderOrder={8}>
-        <lineBasicMaterial color={color} transparent opacity={0.96} />
-      </lineSegments>
+    <group position={[node.x, node.y, node.z]}>
+      <mesh material={mat} renderOrder={8} raycast={() => null}>
+        <sphereGeometry args={[sphereRadius, 22, 16]} />
+      </mesh>
+      <mesh renderOrder={8} raycast={() => null}>
+        <icosahedronGeometry args={[sphereRadius, 1]} />
+        <meshBasicMaterial
+          color={color}
+          wireframe
+          transparent
+          opacity={0.22}
+          depthWrite={false}
+        />
+      </mesh>
       {showBeacon && (
-        <mesh position={[node.x, node.y + 5, node.z]} renderOrder={8}>
-          <cylinderGeometry args={[0.06, 0.16, 10, 12, 1, true]} />
+        <mesh position={[0, sphereRadius + 4.5, 0]} renderOrder={8} raycast={() => null}>
+          <cylinderGeometry args={[0.06, 0.16, 9, 12, 1, true]} />
           <meshBasicMaterial
             color={color}
             transparent
@@ -365,43 +442,7 @@ export interface SectorScene3DProps {
   onEnterSystem: (system: SectorHexSystem) => void;
   adjacentBuffers?: AdjacentSectors3DBuffers | null;
   onSelectAdjacentSector?: (neighbor: AdjacentSectorDescriptor) => void;
-}
-
-function buildRingSegmentsGeo(
-  items: { x: number; y: number; z: number; r: number; color: string }[],
-  segments = 24
-): THREE.BufferGeometry | null {
-  if (items.length === 0) return null;
-  const pos = new Float32Array(items.length * segments * 2 * 3);
-  const col = new Float32Array(items.length * segments * 2 * 3);
-  const tmpColor = new THREE.Color();
-  let ptr = 0;
-  for (let k = 0; k < items.length; k++) {
-    const it = items[k];
-    tmpColor.set(it.color);
-    for (let s = 0; s < segments; s++) {
-      const a0 = (s / segments) * Math.PI * 2;
-      const a1 = ((s + 1) / segments) * Math.PI * 2;
-      pos[ptr] = it.x + Math.cos(a0) * it.r;
-      pos[ptr + 1] = it.y;
-      pos[ptr + 2] = it.z + Math.sin(a0) * it.r;
-      col[ptr] = tmpColor.r;
-      col[ptr + 1] = tmpColor.g;
-      col[ptr + 2] = tmpColor.b;
-      ptr += 3;
-      pos[ptr] = it.x + Math.cos(a1) * it.r;
-      pos[ptr + 1] = it.y;
-      pos[ptr + 2] = it.z + Math.sin(a1) * it.r;
-      col[ptr] = tmpColor.r;
-      col[ptr + 1] = tmpColor.g;
-      col[ptr + 2] = tmpColor.b;
-      ptr += 3;
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  return g;
+  onHoverAdjacentSector?: (neighbor: AdjacentSectorDescriptor | null) => void;
 }
 
 const SectorSceneContent: React.FC<SectorScene3DProps> = ({
@@ -428,11 +469,20 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
   onEnterSystem,
   adjacentBuffers = null,
   onSelectAdjacentSector,
+  onHoverAdjacentSector,
 }) => {
   const { gl } = useThree();
   const pixelRatio = Math.min(2, gl.getPixelRatio() || 1);
   const hitMeshRef = useRef<THREE.InstancedMesh | null>(null);
+  const empireBubbleMeshRef = useRef<THREE.InstancedMesh | null>(null);
+  const boundarySphereMeshRef = useRef<THREE.InstancedMesh | null>(null);
   const [hoveredAdjacentCoord, setHoveredAdjacentCoord] = useState<string | null>(null);
+
+  useEffect(() => {
+    return () => {
+      gl.domElement.style.cursor = '';
+    };
+  }, [gl]);
 
   const nodeById = useMemo(() => {
     const m = new Map<string, Sector3DSystemNode>();
@@ -607,33 +657,90 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
   }, []);
   useEffect(() => () => bgStarGeo.dispose(), [bgStarGeo]);
 
-  // Batched annotation rings (empires always; habitable/cached rings only when toggled ON)
-  const annotationGeo = useMemo(() => {
+  // Transparent colored 3D empire territory bubbles & optional habitable/cached boundary spheres
+  const empireBubbleItems = useMemo(() => {
     const items: { x: number; y: number; z: number; r: number; color: string }[] = [];
     for (const n of sceneData.systems3D) {
       const sys = n.system;
       const empire = empireMap.get(sys.id);
-      if (empire) {
-        const empR = Math.max(0.95, Math.min(2.4, n.pickRadius * 0.65));
-        items.push({ x: n.x, y: n.y, z: n.z, r: empR, color: empire.color });
-        if (empire.homeworldSystemId === sys.id) {
-          items.push({ x: n.x, y: n.y, z: n.z, r: empR * 1.32, color: empire.color });
-        }
-      }
-      if (showHabitableRings) {
-        if (cachedSystemIds.has(sys.id)) {
-          const cachedR = Math.max(0.78, Math.min(1.9, n.pickRadius * 0.52));
-          items.push({ x: n.x, y: n.y, z: n.z, r: cachedR, color: '#10b981' });
-        }
-        if (sys.candidateHabitable) {
-          const habR = Math.max(0.65, Math.min(1.6, n.pickRadius * 0.42));
-          items.push({ x: n.x, y: n.y + 0.08, z: n.z, r: habR, color: '#34d399' });
-        }
+      if (!empire) continue;
+      const r = showOuterHexBorder
+        ? Math.max(2.5, Math.min(4.6, n.pickRadius * 1.55))
+        : Math.max(3.2, Math.min(5.6, n.pickRadius * 2.1));
+      items.push({ x: n.x, y: n.y, z: n.z, r, color: empire.color });
+      if (empire.homeworldSystemId === sys.id) {
+        items.push({ x: n.x, y: n.y, z: n.z, r: r * 1.26, color: empire.color });
       }
     }
-    return buildRingSegmentsGeo(items, 24);
-  }, [sceneData.systems3D, empireMap, cachedSystemIds, showHabitableRings]);
-  useEffect(() => () => annotationGeo?.dispose(), [annotationGeo]);
+    return items;
+  }, [sceneData.systems3D, empireMap, showOuterHexBorder]);
+
+  const boundarySphereItems = useMemo(() => {
+    if (!showHabitableRings) return [];
+    const items: { x: number; y: number; z: number; r: number; color: string }[] = [];
+    for (const n of sceneData.systems3D) {
+      const sys = n.system;
+      if (cachedSystemIds.has(sys.id)) {
+        const cachedR = Math.max(1.15, Math.min(2.5, n.pickRadius * 0.76));
+        items.push({ x: n.x, y: n.y, z: n.z, r: cachedR, color: '#10b981' });
+      }
+      if (sys.candidateHabitable) {
+        const habR = Math.max(0.95, Math.min(2.2, n.pickRadius * 0.62));
+        items.push({ x: n.x, y: n.y, z: n.z, r: habR, color: '#34d399' });
+      }
+    }
+    return items;
+  }, [sceneData.systems3D, cachedSystemIds, showHabitableRings]);
+
+  useEffect(() => {
+    const mesh = empireBubbleMeshRef.current;
+    if (!mesh || empireBubbleItems.length === 0) return;
+    const dummy = new THREE.Object3D();
+    const tmpCol = new THREE.Color();
+    for (let i = 0; i < empireBubbleItems.length; i++) {
+      const it = empireBubbleItems[i];
+      dummy.position.set(it.x, it.y, it.z);
+      dummy.scale.setScalar(it.r);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      tmpCol.set(it.color);
+      mesh.setColorAt(i, tmpCol);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }, [empireBubbleItems]);
+
+  useEffect(() => {
+    const mesh = boundarySphereMeshRef.current;
+    if (!mesh || boundarySphereItems.length === 0) return;
+    const dummy = new THREE.Object3D();
+    const tmpCol = new THREE.Color();
+    for (let i = 0; i < boundarySphereItems.length; i++) {
+      const it = boundarySphereItems[i];
+      dummy.position.set(it.x, it.y, it.z);
+      dummy.scale.setScalar(it.r);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+      tmpCol.set(it.color);
+      mesh.setColorAt(i, tmpCol);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }, [boundarySphereItems]);
+
+  const sphereGeos = useMemo(() => {
+    const unitBubbleGeo = new THREE.SphereGeometry(1, 20, 14);
+    const unitBoundaryGeo = new THREE.SphereGeometry(1, 16, 12);
+    return { unitBubbleGeo, unitBoundaryGeo };
+  }, []);
+  useEffect(() => {
+    return () => {
+      sphereGeos.unitBubbleGeo.dispose();
+      sphereGeos.unitBoundaryGeo.dispose();
+    };
+  }, [sphereGeos]);
 
   // Highlighted hyperlanes connected to selected or hovered system
   const highlightLaneGeo = useMemo(() => {
@@ -741,7 +848,42 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       blending: THREE.AdditiveBlending,
     });
     const adjGasMat = createGasCloudMaterial(0.11);
-    return { starMat, giantMat, bhMat, gasMat, dustMat, hitMat, adjStarMat, adjGasMat };
+    const empireBubbleMat = new THREE.ShaderMaterial({
+      vertexShader: EMPIRE_BUBBLE_VERT,
+      fragmentShader: EMPIRE_BUBBLE_FRAG,
+      uniforms: {
+        uBaseFill: { value: 0.13 },
+        uRimStrength: { value: 0.58 },
+        uRimPower: { value: 2.2 },
+      },
+      transparent: true,
+      depthWrite: false,
+      side: THREE.FrontSide,
+    });
+    const boundarySphereMat = new THREE.ShaderMaterial({
+      vertexShader: EMPIRE_BUBBLE_VERT,
+      fragmentShader: EMPIRE_BUBBLE_FRAG,
+      uniforms: {
+        uBaseFill: { value: 0.04 },
+        uRimStrength: { value: 0.48 },
+        uRimPower: { value: 2.4 },
+      },
+      transparent: true,
+      depthWrite: false,
+      side: THREE.FrontSide,
+    });
+    return {
+      starMat,
+      giantMat,
+      bhMat,
+      gasMat,
+      dustMat,
+      hitMat,
+      adjStarMat,
+      adjGasMat,
+      empireBubbleMat,
+      boundarySphereMat,
+    };
   }, [pixelRatio]);
 
   // Adjacent sector geometries (faded hex borders, stars, gas clouds, and picking hex)
@@ -864,11 +1006,20 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
                 onPointerOver={(e) => {
                   e.stopPropagation();
                   setHoveredAdjacentCoord(nb.descriptor.coord);
+                  onHoverAdjacentSector?.(nb.descriptor);
+                  gl.domElement.style.cursor = 'pointer';
                 }}
                 onPointerOut={() => {
                   setHoveredAdjacentCoord((curr) =>
                     curr === nb.descriptor.coord ? null : curr
                   );
+                  onHoverAdjacentSector?.(null);
+                  gl.domElement.style.cursor = '';
+                }}
+                onClick={(e) => {
+                  if (e.delta > 4) return;
+                  e.stopPropagation();
+                  onSelectAdjacentSector(nb.descriptor);
                 }}
                 onDoubleClick={(e) => {
                   e.stopPropagation();
@@ -970,11 +1121,26 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
         <points geometry={geometries.bhGeo} material={materials.bhMat} renderOrder={7} />
       )}
 
-      {/* Batched empire & optional habitable/cached rings */}
-      {annotationGeo && (
-        <lineSegments geometry={annotationGeo} renderOrder={7}>
-          <lineBasicMaterial vertexColors transparent opacity={0.62} />
-        </lineSegments>
+      {/* Transparent colored 3D empire territory bubbles */}
+      {empireBubbleItems.length > 0 && (
+        <instancedMesh
+          key={`emp-bubbles-${empireBubbleItems.length}`}
+          ref={empireBubbleMeshRef}
+          args={[sphereGeos.unitBubbleGeo, materials.empireBubbleMat, empireBubbleItems.length]}
+          renderOrder={5}
+          raycast={() => null}
+        />
+      )}
+
+      {/* Optional habitable & explored 3D spherical boundaries */}
+      {boundarySphereItems.length > 0 && (
+        <instancedMesh
+          key={`bnd-spheres-${boundarySphereItems.length}`}
+          ref={boundarySphereMeshRef}
+          args={[sphereGeos.unitBoundaryGeo, materials.boundarySphereMat, boundarySphereItems.length]}
+          renderOrder={7}
+          raycast={() => null}
+        />
       )}
 
       {/* Selected & hovered system reticles */}

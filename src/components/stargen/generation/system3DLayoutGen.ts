@@ -3,18 +3,19 @@
  *
  * Pure generation layer: ZERO Three.js, ZERO React, ZERO DOM dependencies.
  * Transforms renderer-agnostic `RealisticStarSystemResult` into deterministic
- * 3D Keplerian orbital paths, star/planet/moon/belt specs, and multi-star
- * barycentric kinematics for any 3D backend.
+ * 3D Keplerian orbital paths, disciplined hierarchical multi-star separations,
+ * strictly exterior P-type circumbinary zones, and surface-view-matched
+ * planetary color palettes.
  */
 
 import type {
   RealisticBeltBody,
   RealisticPlanetBody,
+  RealisticPlanetaryZone,
   RealisticStarSystemResult,
 } from '../../../core/data/starSystemData';
-import { getPlanetVisualColor } from '../../../core/generation/realisticStarGen';
-import { hexToRgb } from '../../../core/math/colorUtils';
 import type { RealisticMoon, RealisticStarNode } from '../../../types/astrophysics';
+import { derivePlanetarySurfaceVisualPalette } from '../surface/surfaceGenMath';
 import { computeSystem2DLayout } from '../math/kepler';
 
 export type System3DScaleMode = 'compressed' | 'true';
@@ -48,6 +49,12 @@ export interface System3DMoonSpec {
   baseColorHex: string;
   secondColorHex: string;
   oceanColorHex: string;
+  iceCapColorHex: string;
+  cloudColorHex: string;
+  cloudOpacity: number;
+  oceanCoverage: number;
+  isIcyWorld: boolean;
+  isSupercritical: boolean;
   hasOcean: boolean;
   hasLava: boolean;
   hasClouds: boolean;
@@ -76,6 +83,12 @@ export interface System3DPlanetSpec {
   baseColorHex: string;
   secondColorHex: string;
   oceanColorHex: string;
+  iceCapColorHex: string;
+  cloudColorHex: string;
+  cloudOpacity: number;
+  oceanCoverage: number;
+  isIcyWorld: boolean;
+  isSupercritical: boolean;
   gasFrac: number;
   iceFrac: number;
   rockFrac: number;
@@ -112,6 +125,8 @@ export interface System3DZoneSpec {
   zoneIdx: number;
   title: string;
   hostStarLabel: string;
+  kind: 'star' | 'circumbinary';
+  anchorKey: string;
   hzInnerScene: number;
   hzOuterScene: number;
   snowLineScene: number;
@@ -119,12 +134,28 @@ export interface System3DZoneSpec {
   belts: System3DBeltSpec[];
 }
 
+export interface System3DSplitKinematic {
+  pair: string;
+  parentBaryKey: string | null;
+  child1Key: string;
+  child2Key: string;
+  r1Scene: number;
+  r2Scene: number;
+  angularVel: number;
+  initialAngle: number;
+}
+
 export interface System3DBlueprint {
   scaleMode: System3DScaleMode;
   stars: System3DStarSpec[];
   zones: System3DZoneSpec[];
+  splitKinematics: System3DSplitKinematic[];
   defaultCameraDistance: number;
   maxExtentScene: number;
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
 }
 
 function hashString(str: string): number {
@@ -146,23 +177,53 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-function shiftHex(hex: string, dr: number, dg: number, db: number, scale = 1.0): string {
-  const [r, g, b] = hexToRgb(hex || '#94a3b8');
-  const clampB = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
-  return `#${[clampB((r + dr) * scale), clampB((g + dg) * scale), clampB((b + db) * scale)]
-    .map((v) => v.toString(16).padStart(2, '0'))
-    .join('')}`;
+function normalizePairKey(raw: string): string {
+  return raw.replace(/[\s+()]/g, '').replace(/ptype/gi, '').toUpperCase();
+}
+
+function parseZoneAnchor(zone: { title: string; starLabel?: string }): {
+  kind: 'star' | 'circumbinary';
+  anchorKey: string;
+} {
+  const t = (zone.title || '').trim();
+  if (t.startsWith('Circumbinary ')) {
+    const pairName = t
+      .replace('Circumbinary ', '')
+      .replace(/\s*\(P-Type\)/i, '')
+      .trim();
+    return { kind: 'circumbinary', anchorKey: normalizePairKey(pairName) };
+  }
+  if (t.startsWith('Star ')) {
+    return { kind: 'star', anchorKey: t.charAt(5).toUpperCase() };
+  }
+  const lbl = (zone.starLabel || 'A').trim().toUpperCase();
+  if (lbl.length > 1 && /[A-D]/.test(lbl)) {
+    return { kind: 'circumbinary', anchorKey: normalizePairKey(lbl) };
+  }
+  return { kind: 'star', anchorKey: lbl || 'A' };
+}
+
+function getSplitAngularVel(a_AU: number, mTot: number): number {
+  return (
+    clamp(
+      (0.85 * Math.sqrt(Math.max(0.1, mTot))) / Math.pow(Math.max(0.08, a_AU), 0.65),
+      0.14,
+      6.5
+    ) *
+    Math.PI *
+    2
+  );
 }
 
 /**
- * Converts physical semi-major axis in AU into navigable 3D scene units.
+ * Converts local physical semi-major axis (AU) into disciplined 3D scene units.
  */
 export function auToSceneRadius(aAU: number, mode: System3DScaleMode): number {
   const a = Math.max(0, aAU);
   if (mode === 'true') {
-    return Math.min(680, a * 18);
+    return Math.min(520, a * 14);
   }
-  return 16 * Math.log1p(a * 4.5);
+  return 10.5 * Math.log1p(a * 4.5);
 }
 
 /**
@@ -196,7 +257,6 @@ export function sampleOrbitPoint3D(
   const sinE = Math.sin(E);
   const bScale = Math.sqrt(Math.max(0.05, 1 - ecc * ecc));
 
-  // Position in orbital plane (periapsis along +X)
   const xp = aScene * (cosE - ecc);
   const yp = aScene * bScale * sinE;
 
@@ -211,7 +271,6 @@ export function sampleOrbitPoint3D(
   const cI = Math.cos(inc);
   const sI = Math.sin(inc);
 
-  // Standard 3D rotation mapped to Y-up (X, Z = ecliptic plane, Y = inclination height)
   const x = (cO * cW - sO * sW * cI) * xp + (-cO * sW - sO * cW * cI) * yp;
   const z = (sO * cW + cO * sW * cI) * xp + (-sO * sW + cO * cW * cI) * yp;
   const y = sW * sI * xp + cW * sI * yp;
@@ -264,17 +323,16 @@ export function buildBeltCloudBuffers(
   const incRad = (incDeg * Math.PI) / 180;
   const cI = Math.cos(incRad);
   const sI = Math.sin(incRad);
-  const halfW = Math.max(1.2, widthScene * 0.5);
+  const halfW = Math.max(0.45, widthScene * 0.5);
 
   for (let i = 0; i < count; i++) {
     const theta = rand() * Math.PI * 2;
     const radialOffset = (rand() + rand() - 1) * halfW;
-    const r = Math.max(1.5, aScene + radialOffset);
+    const r = Math.max(1.2, aScene + radialOffset);
     const localX = Math.cos(theta) * r;
     const localZ = Math.sin(theta) * r;
-    const localY = (rand() - 0.5) * Math.max(0.6, halfW * 0.42);
+    const localY = (rand() - 0.5) * Math.max(0.32, halfW * 0.36);
 
-    // Tilt gently around X by belt inclination
     positions[i * 3] = localX;
     positions[i * 3 + 1] = localY * cI - localZ * sI;
     positions[i * 3 + 2] = localY * sI + localZ * cI;
@@ -289,42 +347,10 @@ export function buildBeltCloudBuffers(
       colors[i * 3 + 1] = 0.58 * shade;
       colors[i * 3 + 2] = 0.48 * shade;
     }
-    sizes[i] = rand() > 0.92 ? 2.4 + rand() * 1.4 : 1.0 + rand() * 1.2;
+    sizes[i] = rand() > 0.92 ? 2.2 + rand() * 1.2 : 0.9 + rand() * 1.1;
   }
 
   return { positions, colors, sizes, count };
-}
-
-function classifyOceanColor(solvent: string | undefined, tempK: number): string {
-  const s = (solvent || '').toLowerCase();
-  if (tempK >= 700 || s.includes('lava') || s.includes('magma')) return '#ff5a1f';
-  if (s.includes('methane') || s.includes('ethane') || s.includes('hydrocarbon')) return '#4a3f28';
-  if (s.includes('ammonia') || s.includes('nh3')) return '#2b6cb0';
-  if (s.includes('sulfuric') || s.includes('acid')) return '#84a92c';
-  if (s.includes('nitrogen') || s.includes('n2')) return '#486a8a';
-  return '#1558a8';
-}
-
-function pickAtmosphereColor(planet: RealisticPlanetBody): { color: string; opacity: number } {
-  const pBar = planet.pressureBar ?? 0;
-  if (pBar < 0.05 && planet.gasFrac < 0.15) return { color: '#38bdf8', opacity: 0 };
-  const gases = planet.gases || {};
-  const co2 = gases.CO2 ?? gases.co2 ?? 0;
-  const ch4 = gases.CH4 ?? gases.ch4 ?? 0;
-  const n2 = gases.N2 ?? gases.n2 ?? 0;
-  const so2 = gases.SO2 ?? gases.so2 ?? 0;
-  if (planet.surfaceTempK > 700) return { color: '#ff7a33', opacity: 0.45 };
-  if (so2 > 0.08) return { color: '#d4b84a', opacity: 0.48 };
-  if (ch4 > 0.05) return { color: '#f59e0b', opacity: 0.46 };
-  if (co2 > 0.45) return { color: '#d99566', opacity: 0.42 };
-  if (n2 > 0.4 || planet.hydrosphere?.solvent) return { color: '#4da6ff', opacity: 0.52 };
-  if (planet.gasFrac >= 0.15) {
-    return {
-      color: shiftHex(getPlanetVisualColor(planet), 20, 20, 30, 1.05),
-      opacity: 0.36,
-    };
-  }
-  return { color: '#7dd3fc', opacity: Math.min(0.45, 0.2 + pBar * 0.08) };
 }
 
 function isStarBlackHole(star: RealisticStarNode): { isBH: boolean; isSMBH: boolean } {
@@ -343,18 +369,70 @@ function isStarBlackHole(star: RealisticStarNode): { isBH: boolean; isSMBH: bool
 }
 
 function computeStarVisualRadius(star: RealisticStarNode, isBH: boolean, isSMBH: boolean): number {
-  if (isSMBH) return 6.2;
-  if (isBH) return 3.2;
+  if (isSMBH) return 3.2;
+  if (isBH) return 1.55;
   const sp = (star.spectralType || '').toLowerCase();
   const cat = (star.category || '').toLowerCase();
-  if (cat.includes('neutron') || sp.includes('neutron') || sp.includes('pulsar')) return 1.35;
-  if (cat.includes('white dwarf') || sp.includes('white dwarf') || /^d[abcoqz]/i.test(sp)) return 1.55;
-  const r = Math.max(0.08, star.radius || Math.pow(Math.max(0.08, star.mass || 1), 0.78));
-  return Math.max(2.1, Math.min(6.4, 2.3 + Math.sqrt(r) * 1.15));
+  if (cat.includes('neutron') || sp.includes('neutron') || sp.includes('pulsar')) return 0.7;
+  if (cat.includes('white dwarf') || sp.includes('white dwarf') || /^d[abcoqz]/i.test(sp))
+    return 0.85;
+  const rSun = Math.max(0.08, star.radius || Math.pow(Math.max(0.08, star.mass || 1), 0.78));
+  return clamp(1.05 + Math.pow(rSun, 0.36) * 0.9, 1.2, 3.4);
 }
 
 /**
- * Computes renderer-agnostic 3D positions of all stars and planetary zone centers at `timeYr`.
+ * Evaluates hierarchical 3D positions of all stars and planetary zones directly
+ * from `blueprint.splitKinematics` so stars orbit using the exact same scene-unit
+ * separations that bound exterior circumbinary P-type shells.
+ */
+export function evaluateBlueprintCenters3D(
+  blueprint: System3DBlueprint,
+  timeYr: number
+): {
+  starPos3D: Record<string, [number, number, number]>;
+  zoneCenters3D: [number, number, number][];
+} {
+  const posMap: Record<string, [number, number, number]> = {};
+
+  if (blueprint.stars.length <= 1 || blueprint.splitKinematics.length === 0) {
+    for (const s of blueprint.stars) {
+      posMap[s.label.toUpperCase()] = [0, 0, 0];
+    }
+  } else {
+    // splitKinematics is ordered parent-first so parent barycenters are always ready
+    for (const sp of blueprint.splitKinematics) {
+      const parentPos = sp.parentBaryKey ? posMap[sp.parentBaryKey] || [0, 0, 0] : [0, 0, 0];
+      const ang = sp.initialAngle + timeYr * sp.angularVel;
+      const ca = Math.cos(ang);
+      const sa = Math.sin(ang);
+      posMap[sp.child1Key] = [
+        parentPos[0] - sp.r1Scene * ca,
+        parentPos[1],
+        parentPos[2] - sp.r1Scene * sa,
+      ];
+      posMap[sp.child2Key] = [
+        parentPos[0] + sp.r2Scene * ca,
+        parentPos[1],
+        parentPos[2] + sp.r2Scene * sa,
+      ];
+    }
+    // Ensure any unmapped star has a defined position
+    blueprint.stars.forEach((s) => {
+      const key = s.label.toUpperCase();
+      if (!posMap[key]) posMap[key] = [0, 0, 0];
+    });
+  }
+
+  const starPos3D: Record<string, [number, number, number]> = {};
+  for (const s of blueprint.stars) {
+    starPos3D[s.label] = posMap[s.label.toUpperCase()] || [0, 0, 0];
+  }
+  const zoneCenters3D = blueprint.zones.map((z) => posMap[z.anchorKey] || [0, 0, 0]);
+  return { starPos3D, zoneCenters3D };
+}
+
+/**
+ * Backward-compatible helper delegating to the 2D AU layout when called outside a blueprint.
  */
 export function evaluateZoneAndStarCenters3D(
   systemResult: RealisticStarSystemResult,
@@ -369,8 +447,7 @@ export function evaluateZoneAndStarCenters3D(
     const rAU = Math.hypot(x, y);
     if (rAU < 1e-5) return [0, 0, 0];
     const rScene = auToSceneRadius(rAU, scaleMode);
-    // Keep wide multi-star separations generous so zones do not collapse into each other
-    const s = scaleMode === 'compressed' ? rScene * 2.1 / rAU : rScene / rAU;
+    const s = rScene / rAU;
     return [x * s, 0, y * s];
   };
 
@@ -382,8 +459,273 @@ export function evaluateZoneAndStarCenters3D(
   return { starPos3D, zoneCenters3D };
 }
 
+function buildZoneSpec(
+  zone: RealisticPlanetaryZone,
+  zoneIdx: number,
+  kind: 'star' | 'circumbinary',
+  anchorKey: string,
+  minInnerR: number,
+  hostRadius: number,
+  scaleMode: System3DScaleMode,
+  sysSeed: number,
+  hStars: RealisticStarNode[]
+): { spec: System3DZoneSpec; outerExtent: number } {
+  const hostStarLabel =
+    zone.starLabel || (zone.title.startsWith('Star ') ? zone.title.charAt(5) : 'A');
+  const rawBodies = zone.bodies || [];
+  const firstBodyA = rawBodies.reduce(
+    (mn, b) => (b.a > 0 && b.a < mn ? b.a : mn),
+    zone.a_in > 0 ? zone.a_in : Infinity
+  );
+  const aRefAU =
+    kind === 'circumbinary'
+      ? Math.max(0.01, Math.min(zone.a_in || firstBodyA || 0.5, Number.isFinite(firstBodyA) ? firstBodyA : 0.5))
+      : 0;
+  const aRefScene = kind === 'circumbinary' ? auToSceneRadius(aRefAU, scaleMode) : 0;
+
+  const mapRadius = (aAU: number): number => {
+    const base = auToSceneRadius(aAU, scaleMode);
+    if (kind === 'circumbinary') {
+      return Math.max(base, minInnerR + Math.max(0, base - aRefScene));
+    }
+    return Math.max(minInnerR, base);
+  };
+
+  const lum = Math.max(1e-4, zone.lum || 1);
+  const sqrtLum = Math.sqrt(lum);
+  const hzInAU = Math.max(0.01, 0.95 * sqrtLum);
+  const hzOutAU = Math.max(0.02, 1.37 * sqrtLum);
+  const snowAU = Math.max(0.02, zone.a_snow || 2.7 * sqrtLum);
+
+  let hzInnerScene = 0;
+  let hzOuterScene = 0;
+  if (!(kind === 'circumbinary' && hzOutAU < (zone.a_in || 0) * 0.85)) {
+    hzInnerScene = mapRadius(hzInAU);
+    hzOuterScene = mapRadius(hzOutAU);
+    if (kind === 'circumbinary') {
+      hzInnerScene = Math.max(minInnerR - 1.5, hzInnerScene);
+      hzOuterScene = Math.max(hzInnerScene + 1.2, hzOuterScene);
+    } else if (hzOuterScene <= hzInnerScene) {
+      hzOuterScene = hzInnerScene + 0.8;
+    }
+  }
+
+  let snowLineScene = 0;
+  if (!(kind === 'circumbinary' && snowAU < (zone.a_in || 0) * 0.85)) {
+    snowLineScene = mapRadius(snowAU);
+  }
+
+  // Sort bodies ascending by semi-major axis so monotonic collision spacing keeps orbital order
+  const indexedBodies = rawBodies
+    .map((body, bodyIdx) => ({ body, bodyIdx }))
+    .sort((a, b) => (a.body.a || 0) - (b.body.a || 0));
+
+  const planets: System3DPlanetSpec[] = [];
+  const belts: System3DBeltSpec[] = [];
+  let prevReach = kind === 'circumbinary' ? minInnerR - 1.5 : hostRadius + 1.4;
+  let outerExtent = Math.max(hostRadius + 2.2, kind === 'circumbinary' ? minInnerR : 0);
+  let pCounter = 0;
+
+  for (const { body, bodyIdx } of indexedBodies) {
+    if (body.kind === 'belt') {
+      const mappedA = mapRadius(body.a);
+      const wScene = clamp(mappedA * 0.085, 0.9, 3.2);
+      const aScene = Math.max(mappedA, prevReach + wScene * 0.5 + 1.2);
+      const isIcy =
+        body.role.toLowerCase().includes('kuiper') ||
+        body.role.toLowerCase().includes('icy') ||
+        body.a >= (zone.a_snow || 2.7);
+      const buf = buildBeltCloudBuffers(
+        aScene,
+        wScene,
+        body.incDeg || 0,
+        (sysSeed ^ (zoneIdx * 7919 + bodyIdx * 104729)) >>> 0,
+        isIcy
+      );
+      const periodYr =
+        Math.pow(Math.max(0.05, body.a), 1.5) / Math.sqrt(Math.max(0.05, zone.mass || 1));
+      belts.push({
+        zoneIdx,
+        bodyIdx,
+        belt: body,
+        label: body.role || (isIcy ? 'Kuiper Belt' : 'Asteroid Belt'),
+        ...buf,
+        angularSpeedRadPerYr: (Math.PI * 2) / Math.max(0.5, periodYr * 6),
+        isIcy,
+      });
+      prevReach = Math.max(prevReach, aScene + wScene * 0.5);
+      outerExtent = Math.max(outerExtent, aScene + wScene * 0.5 + 0.8);
+      continue;
+    }
+
+    pCounter++;
+    const pRand = mulberry32((sysSeed ^ (zoneIdx * 4099 + bodyIdx * 2654435761)) >>> 0);
+    const palette = derivePlanetarySurfaceVisualPalette(body, null, zone, hStars);
+    const rEarth = Math.max(0.15, body.radiusEarth || 1);
+    const isGiantVisual = palette.isGasGiant || palette.isSupercritical || (body.gasFrac ?? 0) >= 0.15;
+    const visualRadius = isGiantVisual
+      ? clamp(0.7 + Math.pow(Math.max(1, rEarth), 0.36) * 0.38, 0.8, 1.95)
+      : clamp(0.26 + Math.pow(rEarth, 0.42) * 0.25, 0.28, 0.85);
+
+    const hasRings = Boolean(body.ringSystem || body.rings);
+    const ringInnerRp = body.ringSystem?.innerRadiusRp ?? 1.42;
+    const ringOuterRp = body.ringSystem?.outerRadiusRp ?? 2.35;
+    const ringOuterRadius = visualRadius * clamp(ringOuterRp, 1.95, 2.95);
+    const ringIce = body.ringSystem?.iceFrac ?? 0.6;
+    const ringColorHex =
+      ringIce > 0.55 ? '#cbd5e1' : ringIce > 0.25 ? '#d6c3a5' : '#94a3b8';
+
+    const moons: System3DMoonSpec[] = (body.moons || []).slice(0, 6).map((moon, moonIdx) => {
+      const mRand = mulberry32((sysSeed ^ (zoneIdx * 997 + bodyIdx * 131 + moonIdx * 8191)) >>> 0);
+      const mPalette = derivePlanetarySurfaceVisualPalette(body, moon, zone, hStars);
+      const mRad = clamp(
+        0.1 + Math.sqrt(Math.max(0.01, moon.radiusEarth || 0.2)) * 0.13,
+        0.1,
+        0.24
+      );
+      const moonOrbitR =
+        (hasRings ? ringOuterRadius + 0.55 : visualRadius + 0.62) +
+        moonIdx * (0.42 + Math.min(0.32, visualRadius * 0.16));
+      const mPeriodYr = Math.max(0.01, (moon.periodDays || 10 + moonIdx * 12) / 365.25);
+      return {
+        zoneIdx,
+        bodyIdx,
+        moonIdx,
+        moon,
+        orbitRadiusScene: moonOrbitR,
+        ecc: Math.max(0, Math.min(0.3, moon.e || 0)),
+        incDeg: Math.max(-18, Math.min(18, moon.incDeg || (mRand() - 0.5) * 10)),
+        omegaNodeDeg: mRand() * 360,
+        argPeriDeg: mRand() * 360,
+        initialMeanAnomaly: mRand() * Math.PI * 2,
+        angularSpeedRadPerYr: Math.min(12, (Math.PI * 2) / Math.max(0.04, mPeriodYr * 8)),
+        visualRadius: mRad,
+        baseColorHex: mPalette.baseColorHex,
+        secondColorHex: mPalette.secondColorHex,
+        oceanColorHex: mPalette.oceanColorHex,
+        iceCapColorHex: mPalette.iceCapColorHex,
+        cloudColorHex: mPalette.cloudColorHex,
+        cloudOpacity: mPalette.cloudOpacity,
+        oceanCoverage: mPalette.oceanCoverage,
+        isIcyWorld: mPalette.isIcyWorld,
+        isSupercritical: mPalette.isSupercritical,
+        hasOcean: mPalette.hasOcean,
+        hasLava: mPalette.hasLava,
+        hasClouds: mPalette.hasClouds,
+        atmosphereColorHex: mPalette.atmosphereColorHex,
+        atmosphereOpacity: mPalette.atmosphereOpacity,
+        orbitPositions: buildOrbitLinePositions(
+          moonOrbitR,
+          Math.max(0, Math.min(0.3, moon.e || 0)),
+          Math.max(-18, Math.min(18, moon.incDeg || 0)),
+          0,
+          0,
+          64
+        ),
+        seed: mRand() * 100,
+      };
+    });
+
+    const moonMaxReach =
+      moons.length > 0
+        ? moons[moons.length - 1].orbitRadiusScene + 0.35
+        : hasRings
+        ? ringOuterRadius + 0.2
+        : visualRadius + 0.25;
+
+    const minClearance = Math.max(
+      mapRadius(body.a),
+      kind === 'circumbinary' ? minInnerR + visualRadius : hostRadius + visualRadius + 2.4,
+      prevReach + Math.max(visualRadius, 0.5) + 1.5
+    );
+    const orbitRadiusScene = minClearance;
+    prevReach = Math.max(prevReach, orbitRadiusScene + Math.min(moonMaxReach, 2.6));
+    outerExtent = Math.max(outerExtent, orbitRadiusScene + moonMaxReach);
+
+    const periodYr = Math.max(
+      0.05,
+      body.orbitalPeriodDays ? body.orbitalPeriodDays / 365.25 : Math.pow(Math.max(0.02, body.a), 1.5)
+    );
+    const ecc = Math.max(0, Math.min(0.65, body.e || 0));
+    const incDeg = Math.max(-25, Math.min(25, body.incDeg || 0));
+    const omegaNodeDeg = body.omegaNodeDeg ?? pRand() * 360;
+    const argPeriDeg = body.argPeriDeg ?? pRand() * 360;
+
+    const bio = (body.hydrosphere?.biosphere || '').toLowerCase();
+    const isHabitable =
+      palette.hasOcean &&
+      ((bio.length > 0 && bio !== 'none' && !bio.includes('barren') && !bio.includes('sterile')) ||
+        (body.surfaceTempK >= 220 && body.surfaceTempK <= 330));
+
+    planets.push({
+      zoneIdx,
+      bodyIdx,
+      planetIndexInZone: pCounter,
+      planet: body,
+      label: body.role ? `${body.role}` : `${zone.starLabel || 'A'} ${pCounter}`,
+      orbitRadiusScene,
+      ecc,
+      incDeg,
+      omegaNodeDeg,
+      argPeriDeg,
+      initialMeanAnomaly: pRand() * Math.PI * 2,
+      angularSpeedRadPerYr: Math.min(8, (Math.PI * 2) / Math.max(0.25, periodYr)),
+      axialTiltRad: ((body.axialTiltDeg || 0) * Math.PI) / 180,
+      rotationSpeedRadPerSec: body.spinState?.toLowerCase().includes('locked')
+        ? 0.05
+        : clamp(8 / Math.max(6, Math.abs(body.rotationHours || 24)), 0.12, 1.4),
+      visualRadius,
+      baseColorHex: palette.baseColorHex,
+      secondColorHex: palette.secondColorHex,
+      oceanColorHex: palette.oceanColorHex,
+      iceCapColorHex: palette.iceCapColorHex,
+      cloudColorHex: palette.cloudColorHex,
+      cloudOpacity: palette.cloudOpacity,
+      oceanCoverage: palette.oceanCoverage,
+      isIcyWorld: palette.isIcyWorld,
+      isSupercritical: palette.isSupercritical,
+      gasFrac: isGiantVisual ? Math.max(body.gasFrac || 0, 0.2) : body.gasFrac || 0,
+      iceFrac: body.iceFrac || 0,
+      rockFrac: body.rockFrac || 0,
+      hasOcean: palette.hasOcean,
+      hasLava: palette.hasLava,
+      hasClouds: palette.hasClouds,
+      atmosphereColorHex: palette.atmosphereColorHex,
+      atmosphereOpacity: palette.atmosphereOpacity,
+      hasRings,
+      ringInnerRadius: visualRadius * clamp(ringInnerRp, 1.32, 1.75),
+      ringOuterRadius,
+      ringColorHex,
+      ringOpacity: clamp((body.ringSystem?.opticalDepth ?? 0.55) * 0.9, 0.35, 0.85),
+      isHabitable,
+      orbitPositions: buildOrbitLinePositions(orbitRadiusScene, ecc, incDeg, omegaNodeDeg, argPeriDeg, 128),
+      moons,
+      seed: pRand() * 100,
+    });
+  }
+
+  return {
+    spec: {
+      zoneIdx,
+      title: zone.title,
+      hostStarLabel,
+      kind,
+      anchorKey,
+      hzInnerScene,
+      hzOuterScene,
+      snowLineScene,
+      planets,
+      belts,
+    },
+    outerExtent,
+  };
+}
+
 /**
- * Builds the complete static blueprint for the 3D Star System Orrery.
+ * Builds the complete hierarchical static blueprint for the 3D Star System Orrery.
+ * Pass 1: build S-type circumstellar zones around each star.
+ * Pass 2: compute bottom-up binary/trinary/quadruple separations with guaranteed clearance.
+ * Pass 3: build every P-type circumbinary zone strictly EXTERIOR to its inner pair.
  */
 export function buildSystem3DBlueprint(
   systemResult: RealisticStarSystemResult,
@@ -391,6 +733,8 @@ export function buildSystem3DBlueprint(
 ): System3DBlueprint {
   const sysSeed = hashString(systemResult.step1?.id || systemResult.step1?.name || 'system');
   const hStars = systemResult.hierarchy?.stars || [];
+  const splits = systemResult.hierarchy?.splits || [];
+  const rawZones = systemResult.zones || [];
 
   const stars: System3DStarSpec[] = hStars.map((star, idx) => {
     const { isBH, isSMBH } = isStarBlackHole(star);
@@ -413,213 +757,273 @@ export function buildSystem3DBlueprint(
     };
   });
 
-  let maxExtentScene = 42;
-  const zones: System3DZoneSpec[] = (systemResult.zones || []).map((zone, zoneIdx) => {
-    const hostStarLabel = zone.starLabel || (zone.title.startsWith('Star ') ? zone.title.charAt(5) : 'A');
-    const lum = Math.max(1e-4, zone.lum || 1);
-    const sqrtLum = Math.sqrt(lum);
-    const hzInnerScene = auToSceneRadius(Math.max(0.01, 0.95 * sqrtLum), scaleMode);
-    const hzOuterScene = auToSceneRadius(Math.max(0.02, 1.37 * sqrtLum), scaleMode);
-    const snowLineScene = auToSceneRadius(Math.max(0.02, zone.a_snow || 2.7 * sqrtLum), scaleMode);
+  const starMass = (lbl: string) =>
+    Math.max(0.05, stars.find((s) => s.label.toUpperCase() === lbl)?.star.mass || 1.0);
+  const starRadius = (lbl: string) =>
+    stars.find((s) => s.label.toUpperCase() === lbl)?.visualRadius || 1.8;
 
-    const planets: System3DPlanetSpec[] = [];
-    const belts: System3DBeltSpec[] = [];
-    let pCounter = 0;
+  const builtZones: (System3DZoneSpec | null)[] = new Array(rawZones.length).fill(null);
+  const starOuterExtent: Record<string, number> = {};
+  const circZonesByPair = new Map<string, { zone: RealisticPlanetaryZone; zoneIdx: number }[]>();
 
-    (zone.bodies || []).forEach((body, bodyIdx) => {
-      if (body.kind === 'belt') {
-        const aScene = auToSceneRadius(body.a, scaleMode);
-        const wScene = Math.max(
-          2.2,
-          auToSceneRadius(body.a + Math.max(0.15, body.beltWidth || body.a * 0.18), scaleMode) - aScene
-        );
-        const isIcy =
-          body.role.toLowerCase().includes('kuiper') ||
-          body.role.toLowerCase().includes('icy') ||
-          body.a >= (zone.a_snow || 2.7);
-        const buf = buildBeltCloudBuffers(
-          aScene,
-          wScene,
-          body.incDeg || 0,
-          (sysSeed ^ (zoneIdx * 7919 + bodyIdx * 104729)) >>> 0,
-          isIcy
-        );
-        const periodYr = Math.pow(Math.max(0.05, body.a), 1.5) / Math.sqrt(Math.max(0.05, zone.mass || 1));
-        belts.push({
-          zoneIdx,
-          bodyIdx,
-          belt: body,
-          label: body.role || (isIcy ? 'Kuiper Belt' : 'Asteroid Belt'),
-          ...buf,
-          angularSpeedRadPerYr: (Math.PI * 2) / Math.max(0.5, periodYr * 6),
-          isIcy,
-        });
-        maxExtentScene = Math.max(maxExtentScene, aScene + wScene);
-        return;
-      }
+  for (const s of stars) {
+    starOuterExtent[s.label.toUpperCase()] = s.visualRadius + 2.2;
+  }
 
-      pCounter++;
-      const pRand = mulberry32((sysSeed ^ (zoneIdx * 4099 + bodyIdx * 2654435761)) >>> 0);
-      const orbitRadiusScene = Math.max(
-        (stars[0]?.visualRadius || 3.0) + 5.0,
-        auToSceneRadius(body.a, scaleMode)
-      );
-      const periodYr = Math.max(
-        0.05,
-        (body.orbitalPeriodDays ? body.orbitalPeriodDays / 365.25 : Math.pow(Math.max(0.02, body.a), 1.5))
-      );
-      const ecc = Math.max(0, Math.min(0.65, body.e || 0));
-      const incDeg = Math.max(-25, Math.min(25, body.incDeg || 0));
-      const omegaNodeDeg = body.omegaNodeDeg ?? pRand() * 360;
-      const argPeriDeg = body.argPeriDeg ?? pRand() * 360;
-
-      const baseColorHex = getPlanetVisualColor(body);
-      const hasLava = body.surfaceTempK >= 700 || (body.planetClass || '').toLowerCase().includes('lava');
-      const hasOcean =
-        !hasLava &&
-        body.gasFrac < 0.15 &&
-        Boolean(body.hydrosphere && body.hydrosphere.solvent && !body.hydrosphere.solvent.toLowerCase().includes('none'));
-      const oceanColorHex = classifyOceanColor(body.hydrosphere?.solvent, body.surfaceTempK);
-      const secondColorHex =
-        body.gasFrac >= 0.15
-          ? shiftHex(baseColorHex, -28, -22, -16, 0.78)
-          : hasOcean
-          ? shiftHex(baseColorHex, 24, 18, -14, 0.96)
-          : shiftHex(baseColorHex, -22, -20, -18, 0.68);
-      const hasClouds =
-        body.gasFrac < 0.15 &&
-        ((body.pressureBar ?? 0) >= 0.2 || Boolean(body.hydrosphere?.solvent)) &&
-        body.surfaceTempK < 650;
-
-      const atm = pickAtmosphereColor(body);
-      const visualRadius =
-        body.gasFrac >= 0.15
-          ? Math.max(1.25, Math.min(3.4, 0.85 + Math.pow(Math.max(1, body.radiusEarth || 4), 0.42)))
-          : Math.max(0.58, Math.min(1.55, 0.52 + Math.pow(Math.max(0.2, body.radiusEarth || 1), 0.48) * 0.42));
-
-      const hasRings = Boolean(body.ringSystem || body.rings);
-      const ringInnerRp = body.ringSystem?.innerRadiusRp ?? 1.45;
-      const ringOuterRp = body.ringSystem?.outerRadiusRp ?? 2.45;
-      const ringIce = body.ringSystem?.iceFrac ?? 0.6;
-      const ringColorHex =
-        ringIce > 0.55 ? '#cbd5e1' : ringIce > 0.25 ? '#d6c3a5' : '#94a3b8';
-
-      const bio = (body.hydrosphere?.biosphere || '').toLowerCase();
-      const isHabitable =
-        hasOcean &&
-        ((bio.length > 0 && bio !== 'none' && !bio.includes('barren') && !bio.includes('sterile')) ||
-          (body.surfaceTempK >= 220 && body.surfaceTempK <= 330));
-
-      const moons: System3DMoonSpec[] = (body.moons || []).slice(0, 6).map((moon, moonIdx) => {
-        const mRand = mulberry32((sysSeed ^ (zoneIdx * 997 + bodyIdx * 131 + moonIdx * 8191)) >>> 0);
-        const moonOrbitR =
-          (hasRings ? visualRadius * Math.min(3.1, ringOuterRp) + 0.9 : visualRadius + 1.1) +
-          moonIdx * (0.72 + Math.min(0.6, visualRadius * 0.18));
-        const mBaseHex =
-          moon.iceFrac > 0.5
-            ? '#cbd5e1'
-            : moon.surfaceTempK >= 600
-            ? '#c2410c'
-            : '#9ca3af';
-        const mHasLava = moon.surfaceTempK >= 650;
-        const mHasOcean =
-          !mHasLava &&
-          Boolean(moon.hydrosphere?.solvent && !moon.hydrosphere.solvent.toLowerCase().includes('none'));
-        const mPeriodYr = Math.max(0.01, (moon.periodDays || 10 + moonIdx * 12) / 365.25);
-        return {
-          zoneIdx,
-          bodyIdx,
-          moonIdx,
-          moon,
-          orbitRadiusScene: moonOrbitR,
-          ecc: Math.max(0, Math.min(0.3, moon.e || 0)),
-          incDeg: Math.max(-18, Math.min(18, moon.incDeg || (mRand() - 0.5) * 10)),
-          omegaNodeDeg: mRand() * 360,
-          argPeriDeg: mRand() * 360,
-          initialMeanAnomaly: mRand() * Math.PI * 2,
-          angularSpeedRadPerYr: Math.min(12, (Math.PI * 2) / Math.max(0.04, mPeriodYr * 8)),
-          visualRadius: Math.max(0.18, Math.min(0.45, 0.18 + Math.sqrt(Math.max(0.01, moon.radiusEarth || 0.2)) * 0.24)),
-          baseColorHex: mBaseHex,
-          secondColorHex: shiftHex(mBaseHex, -18, -18, -18, 0.72),
-          oceanColorHex: classifyOceanColor(moon.hydrosphere?.solvent, moon.surfaceTempK),
-          hasOcean: mHasOcean,
-          hasLava: mHasLava,
-          hasClouds: (moon.pressureBar ?? 0) >= 0.2 && moon.surfaceTempK < 600,
-          atmosphereColorHex: '#7dd3fc',
-          atmosphereOpacity: (moon.pressureBar ?? 0) >= 0.08 ? 0.34 : 0,
-          orbitPositions: buildOrbitLinePositions(
-            moonOrbitR,
-            Math.max(0, Math.min(0.3, moon.e || 0)),
-            Math.max(-18, Math.min(18, moon.incDeg || 0)),
-            0,
-            0,
-            64
-          ),
-          seed: mRand() * 100,
-        };
-      });
-
-      const moonMaxReach = moons.length > 0 ? moons[moons.length - 1].orbitRadiusScene + 1 : visualRadius * 2;
-      maxExtentScene = Math.max(maxExtentScene, orbitRadiusScene + moonMaxReach);
-
-      planets.push({
-        zoneIdx,
-        bodyIdx,
-        planetIndexInZone: pCounter,
-        planet: body,
-        label: body.role ? `${body.role}` : `${zone.starLabel || 'A'} ${pCounter}`,
-        orbitRadiusScene,
-        ecc,
-        incDeg,
-        omegaNodeDeg,
-        argPeriDeg,
-        initialMeanAnomaly: pRand() * Math.PI * 2,
-        angularSpeedRadPerYr: Math.min(8, (Math.PI * 2) / Math.max(0.25, periodYr)),
-        axialTiltRad: ((body.axialTiltDeg || 0) * Math.PI) / 180,
-        rotationSpeedRadPerSec: body.spinState?.toLowerCase().includes('locked')
-          ? 0.05
-          : Math.max(0.12, Math.min(1.4, 8 / Math.max(6, Math.abs(body.rotationHours || 24)))),
-        visualRadius,
-        baseColorHex,
-        secondColorHex,
-        oceanColorHex,
-        gasFrac: body.gasFrac || 0,
-        iceFrac: body.iceFrac || 0,
-        rockFrac: body.rockFrac || 0,
-        hasOcean,
-        hasLava,
-        hasClouds,
-        atmosphereColorHex: atm.color,
-        atmosphereOpacity: atm.opacity,
-        hasRings,
-        ringInnerRadius: visualRadius * Math.max(1.32, Math.min(1.85, ringInnerRp)),
-        ringOuterRadius: visualRadius * Math.max(2.05, Math.min(3.15, ringOuterRp)),
-        ringColorHex,
-        ringOpacity: Math.max(0.35, Math.min(0.85, (body.ringSystem?.opticalDepth ?? 0.55) * 0.9)),
-        isHabitable,
-        orbitPositions: buildOrbitLinePositions(orbitRadiusScene, ecc, incDeg, omegaNodeDeg, argPeriDeg, 128),
-        moons,
-        seed: pRand() * 100,
-      });
-    });
-
-    return {
+  // Pass 1: Build all S-type circumstellar zones first
+  rawZones.forEach((zone, zoneIdx) => {
+    const { kind, anchorKey } = parseZoneAnchor(zone);
+    if (kind === 'circumbinary') {
+      const list = circZonesByPair.get(anchorKey) || [];
+      list.push({ zone, zoneIdx });
+      circZonesByPair.set(anchorKey, list);
+      return;
+    }
+    const sr = starRadius(anchorKey);
+    const { spec, outerExtent } = buildZoneSpec(
+      zone,
       zoneIdx,
-      title: zone.title,
-      hostStarLabel,
-      hzInnerScene,
-      hzOuterScene,
-      snowLineScene,
-      planets,
-      belts,
-    };
+      'star',
+      anchorKey,
+      sr + 2.8,
+      sr,
+      scaleMode,
+      sysSeed,
+      hStars
+    );
+    builtZones[zoneIdx] = spec;
+    starOuterExtent[anchorKey] = Math.max(starOuterExtent[anchorKey] || 0, outerExtent);
   });
+
+  // Pass 2 & 3: Compute bottom-up hierarchical separations & strictly exterior P-type zones
+  const pairEnclosedRadius: Record<string, number> = {};
+  const splitKinematics: System3DSplitKinematic[] = [];
+  let maxExtentScene = 28;
+
+  const buildCircZonesForPair = (pairKey: string) => {
+    const entries = circZonesByPair.get(pairKey);
+    if (!entries || entries.length === 0) return;
+    const normKey = normalizePairKey(pairKey);
+    let minInnerR = (pairEnclosedRadius[normKey] ?? 18) + 7.5;
+    for (const { zone, zoneIdx } of entries) {
+      if (builtZones[zoneIdx]) continue;
+      const { spec, outerExtent } = buildZoneSpec(
+        zone,
+        zoneIdx,
+        'circumbinary',
+        normKey,
+        minInnerR,
+        0,
+        scaleMode,
+        sysSeed,
+        hStars
+      );
+      builtZones[zoneIdx] = spec;
+      pairEnclosedRadius[normKey] = Math.max(pairEnclosedRadius[normKey] || 0, outerExtent);
+      minInnerR = outerExtent + 4.0;
+    }
+  };
+
+  const makeSplit = (
+    pairKey: string,
+    parentBaryKey: string | null,
+    c1Key: string,
+    c2Key: string,
+    m1: number,
+    m2: number,
+    R1: number,
+    R2: number,
+    aAU: number,
+    initialAngle: number
+  ): System3DSplitKinematic => {
+    const mTot = Math.max(0.05, m1 + m2);
+    const sepScene = Math.max(auToSceneRadius(aAU, scaleMode), R1 + R2 + 6.5);
+    const r1Scene = sepScene * (m2 / mTot);
+    const r2Scene = sepScene * (m1 / mTot);
+    pairEnclosedRadius[pairKey] = Math.max(r1Scene + R1, r2Scene + R2);
+    return {
+      pair: pairKey,
+      parentBaryKey,
+      child1Key: c1Key,
+      child2Key: c2Key,
+      r1Scene,
+      r2Scene,
+      angularVel: getSplitAngularVel(aAU, mTot),
+      initialAngle,
+    };
+  };
+
+  if (stars.length === 1) {
+    maxExtentScene = Math.max(maxExtentScene, starOuterExtent['A'] || 24);
+  } else if (stars.length === 2 && splits[0]) {
+    const sp = splits[0];
+    const mA = starMass('A');
+    const mB = starMass('B');
+    const kAB = makeSplit(
+      'AB',
+      null,
+      'A',
+      'B',
+      mA,
+      mB,
+      starOuterExtent['A'] || 4,
+      starOuterExtent['B'] || 4,
+      sp.a_AU,
+      -0.28
+    );
+    splitKinematics.push(kAB);
+    buildCircZonesForPair('AB');
+    maxExtentScene = Math.max(maxExtentScene, pairEnclosedRadius['AB'] || 30);
+  } else if (stars.length === 3 && splits.length >= 2) {
+    const outerSp = splits[0];
+    const innerSp = splits[1];
+    const mA = starMass('A');
+    const mB = starMass('B');
+    const mC = starMass('C');
+
+    if (outerSp.pair === 'AB + C') {
+      const kAB = makeSplit(
+        'AB',
+        'AB',
+        'A',
+        'B',
+        mA,
+        mB,
+        starOuterExtent['A'] || 4,
+        starOuterExtent['B'] || 4,
+        innerSp.a_AU,
+        1.15
+      );
+      buildCircZonesForPair('AB');
+      const kOuter = makeSplit(
+        'ABC',
+        null,
+        'AB',
+        'C',
+        mA + mB,
+        mC,
+        pairEnclosedRadius['AB'] || 14,
+        starOuterExtent['C'] || 4,
+        outerSp.a_AU,
+        -0.18
+      );
+      // Parent-first ordering for evaluation
+      splitKinematics.push(kOuter, kAB);
+      buildCircZonesForPair('ABC');
+      maxExtentScene = Math.max(maxExtentScene, pairEnclosedRadius['ABC'] || 40);
+    } else {
+      const kBC = makeSplit(
+        'BC',
+        'BC',
+        'B',
+        'C',
+        mB,
+        mC,
+        starOuterExtent['B'] || 4,
+        starOuterExtent['C'] || 4,
+        innerSp.a_AU,
+        1.15
+      );
+      buildCircZonesForPair('BC');
+      const kOuter = makeSplit(
+        'ABC',
+        null,
+        'A',
+        'BC',
+        mA,
+        mB + mC,
+        starOuterExtent['A'] || 4,
+        pairEnclosedRadius['BC'] || 14,
+        outerSp.a_AU,
+        -0.18
+      );
+      splitKinematics.push(kOuter, kBC);
+      buildCircZonesForPair('ABC');
+      maxExtentScene = Math.max(maxExtentScene, pairEnclosedRadius['ABC'] || 40);
+    }
+  } else if (stars.length >= 4 && splits.length >= 3) {
+    const outerSp = splits[0];
+    const spAB = splits[1];
+    const spCD = splits[2];
+    const mA = starMass('A');
+    const mB = starMass('B');
+    const mC = starMass('C');
+    const mD = starMass('D');
+
+    const kAB = makeSplit(
+      'AB',
+      'AB',
+      'A',
+      'B',
+      mA,
+      mB,
+      starOuterExtent['A'] || 4,
+      starOuterExtent['B'] || 4,
+      spAB.a_AU,
+      1.1
+    );
+    buildCircZonesForPair('AB');
+
+    const kCD = makeSplit(
+      'CD',
+      'CD',
+      'C',
+      'D',
+      mC,
+      mD,
+      starOuterExtent['C'] || 4,
+      starOuterExtent['D'] || 4,
+      spCD.a_AU,
+      -1.1
+    );
+    buildCircZonesForPair('CD');
+
+    const kOuter = makeSplit(
+      'ABCD',
+      null,
+      'AB',
+      'CD',
+      mA + mB,
+      mC + mD,
+      pairEnclosedRadius['AB'] || 14,
+      pairEnclosedRadius['CD'] || 14,
+      outerSp.a_AU,
+      -0.15
+    );
+    splitKinematics.push(kOuter, kAB, kCD);
+    buildCircZonesForPair('ABCD');
+    maxExtentScene = Math.max(maxExtentScene, pairEnclosedRadius['ABCD'] || 50);
+  }
+
+  // Fallback for any remaining unbuilt circumbinary zone (e.g. non-standard pair name)
+  rawZones.forEach((zone, zoneIdx) => {
+    if (builtZones[zoneIdx]) return;
+    const { anchorKey } = parseZoneAnchor(zone);
+    const minInnerR = (pairEnclosedRadius[anchorKey] ?? maxExtentScene) + 7.5;
+    const { spec, outerExtent } = buildZoneSpec(
+      zone,
+      zoneIdx,
+      'circumbinary',
+      anchorKey,
+      minInnerR,
+      0,
+      scaleMode,
+      sysSeed,
+      hStars
+    );
+    builtZones[zoneIdx] = spec;
+    maxExtentScene = Math.max(maxExtentScene, outerExtent);
+  });
+
+  const zones = builtZones.filter((z): z is System3DZoneSpec => z !== null);
+  const defaultCameraDistance = clamp(maxExtentScene * 1.45, 42, 480);
 
   return {
     scaleMode,
     stars,
     zones,
-    defaultCameraDistance: Math.max(55, Math.min(240, maxExtentScene * 1.15)),
+    splitKinematics,
+    defaultCameraDistance,
     maxExtentScene,
   };
 }

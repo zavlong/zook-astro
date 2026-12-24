@@ -37,7 +37,13 @@ import {
   computeSystemFilterTraits,
 } from '../../core/generation/sectorHex';
 import type { StarGenParams } from '../../core/generation/realisticStarGen';
-import { loadEmpiresForSector, saveEmpiresForSector, type SectorEmpire } from '../../core/generation/empireGen';
+import {
+  importEmpiresFromJSON,
+  loadEmpiresForSector,
+  saveEmpiresForSector,
+  type SectorEmpire,
+} from '../../core/generation/empireGen';
+import { downloadEmpiresJSON } from '../../core/export/empireExporter';
 import { ParsedSectorImportResult } from '../../core/export/sectorFormatExporters';
 import { universeCache, SavedGalaxy } from '../../core/storage/universeCache';
 import { GenerationLoadingOverlay, yieldToMainThread } from '../ui/GenerationLoadingOverlay';
@@ -54,13 +60,12 @@ import {
 import { SectorScene3D } from '../sector/rendering/SectorScene3D';
 import { getWormholeArchSign } from '../sector/generation/sector3DPointCloudGen';
 import { SectorSystemTooltip } from '../sector/ui/SectorSystemTooltip';
+import { SpawnEmpireModal } from '../sector/SpawnEmpireModal';
+import { ActiveEmpireBar } from '../sector/ui/ActiveEmpireBar';
 import {
   SectorSystemInspector,
   getBiosphereDisplay,
 } from '../sector/panels/SectorSystemInspector';
-
-const EMPTY_EMPIRE_MAP = new Map<string, SectorEmpire>();
-const EMPTY_EMPIRES: SectorEmpire[] = [];
 
 interface GalaxyGenAppProps {
   onSelectSector: (sector: GalaxySectorHex) => void;
@@ -146,6 +151,264 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
   const [showCompactHyperlanes, setShowCompactHyperlanes] = useState<boolean>(true);
   const [showCompactWormholes, setShowCompactWormholes] = useState<boolean>(true);
   const [showCompactHabitableRings, setShowCompactHabitableRings] = useState<boolean>(false);
+
+  // Compact / Game Mode Alien Empire & Territory State (collision-free seed namespace)
+  const compactEmpireSeed = useMemo(
+    () => ((config.seed ^ 0x47414d45) >>> 0) || 1,
+    [config.seed]
+  );
+  const compactEmpireKey = `${compactEmpireSeed}_${config.columns}x${config.rows}`;
+  const loadedCompactEmpireKeyRef = useRef<string>(compactEmpireKey);
+  const saveBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [compactEmpires, setCompactEmpires] = useState<SectorEmpire[]>(() => {
+    const loaded = loadEmpiresForSector(compactEmpireSeed, config.columns, config.rows);
+    return loaded.empires;
+  });
+  const [activeCompactEmpireId, setActiveCompactEmpireId] = useState<string | null>(() => {
+    const loaded = loadEmpiresForSector(compactEmpireSeed, config.columns, config.rows);
+    return loaded.activeEmpireId;
+  });
+  const [isSpawnCompactEmpireMode, setIsSpawnCompactEmpireMode] = useState<boolean>(false);
+  const [isCompactEmpireModalOpen, setIsCompactEmpireModalOpen] = useState<boolean>(false);
+  const [compactEmpireTargetSystem, setCompactEmpireTargetSystem] =
+    useState<SectorHexSystem | null>(null);
+
+  const showTransientNotice = useCallback((message: string, durationMs = 4500) => {
+    if (saveBannerTimerRef.current) {
+      clearTimeout(saveBannerTimerRef.current);
+    }
+    setSaveBanner(message);
+    saveBannerTimerRef.current = setTimeout(() => {
+      setSaveBanner(null);
+      saveBannerTimerRef.current = null;
+    }, durationMs);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (saveBannerTimerRef.current) {
+        clearTimeout(saveBannerTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Reload compact empires whenever galaxy seed, grid dimensions, or mode changes
+  useEffect(() => {
+    const loaded = loadEmpiresForSector(compactEmpireSeed, config.columns, config.rows);
+    setCompactEmpires(loaded.empires);
+    setActiveCompactEmpireId(loaded.activeEmpireId);
+    setIsSpawnCompactEmpireMode(false);
+    loadedCompactEmpireKeyRef.current = `${compactEmpireSeed}_${config.columns}x${config.rows}`;
+  }, [compactEmpireSeed, config.columns, config.rows, galaxyMode]);
+
+  // Persist compact empires only after the active key has finished loading (prevents seed-change clobber)
+  useEffect(() => {
+    if (loadedCompactEmpireKeyRef.current !== compactEmpireKey) return;
+    saveEmpiresForSector(
+      compactEmpireSeed,
+      compactEmpires,
+      activeCompactEmpireId,
+      config.columns,
+      config.rows
+    );
+  }, [
+    compactEmpireKey,
+    compactEmpireSeed,
+    compactEmpires,
+    activeCompactEmpireId,
+    config.columns,
+    config.rows,
+  ]);
+
+  // Exit Spawn Empire mode on Escape
+  useEffect(() => {
+    if (!isSpawnCompactEmpireMode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsSpawnCompactEmpireMode(false);
+        setSaveBanner(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isSpawnCompactEmpireMode]);
+
+  const activeCompactEmpire = useMemo(() => {
+    if (compactEmpires.length === 0) return null;
+    return compactEmpires.find((e) => e.id === activeCompactEmpireId) || compactEmpires[0];
+  }, [compactEmpires, activeCompactEmpireId]);
+
+  const compactEmpireMap = useMemo(() => {
+    const map = new Map<string, SectorEmpire>();
+    for (const emp of compactEmpires) {
+      for (const sysId of emp.claimedSystemIds) {
+        map.set(sysId, emp);
+      }
+    }
+    return map;
+  }, [compactEmpires]);
+
+  const handleStartSpawnCompactEmpire = useCallback(() => {
+    if (selectedCompactSystem && selectedCompactSystem.candidateHabitable) {
+      setCompactEmpireTargetSystem(selectedCompactSystem);
+      setIsCompactEmpireModalOpen(true);
+      setIsSpawnCompactEmpireMode(false);
+      setSaveBanner(null);
+    } else {
+      setIsSpawnCompactEmpireMode((prev) => {
+        const next = !prev;
+        if (next) {
+          showTransientNotice(
+            '👑 Click any habitable star system (marked with a green ring) to establish an alien empire.',
+            6000
+          );
+        } else {
+          setSaveBanner(null);
+        }
+        return next;
+      });
+    }
+  }, [selectedCompactSystem, showTransientNotice]);
+
+  const handleFoundCompactEmpire = useCallback(
+    (newEmpire: SectorEmpire) => {
+      setCompactEmpires((prev) => {
+        const filtered = prev.map((emp) => ({
+          ...emp,
+          claimedSystemIds: emp.claimedSystemIds.filter((id) => id !== newEmpire.homeworldSystemId),
+        }));
+        return [...filtered, newEmpire];
+      });
+      setActiveCompactEmpireId(newEmpire.id);
+      setIsSpawnCompactEmpireMode(false);
+      showTransientNotice(
+        `👑 Founded the ${newEmpire.name}! Hold Shift + Click other stars to expand territory.`
+      );
+    },
+    [showTransientNotice]
+  );
+
+  const handleCompactClaimToggle = useCallback(
+    (system: SectorHexSystem) => {
+      if (!activeCompactEmpire) {
+        showTransientNotice('⚠️ Spawn or select an active empire first to claim star systems.');
+        return;
+      }
+
+      const currentOwner = compactEmpireMap.get(system.id);
+      if (currentOwner && currentOwner.id === activeCompactEmpire.id) {
+        if (system.id === activeCompactEmpire.homeworldSystemId) {
+          showTransientNotice(
+            `👑 Cannot unclaim ${activeCompactEmpire.name}'s capital homeworld!`
+          );
+          return;
+        }
+        setCompactEmpires((prev) =>
+          prev.map((emp) =>
+            emp.id === activeCompactEmpire.id
+              ? {
+                  ...emp,
+                  claimedSystemIds: emp.claimedSystemIds.filter((id) => id !== system.id),
+                }
+              : emp
+          )
+        );
+        showTransientNotice(`Unclaimed ${system.name} from ${activeCompactEmpire.name}.`);
+      } else {
+        setCompactEmpires((prev) =>
+          prev.map((emp) => {
+            if (emp.id === activeCompactEmpire.id) {
+              return {
+                ...emp,
+                claimedSystemIds: Array.from(new Set([...emp.claimedSystemIds, system.id])),
+              };
+            }
+            return {
+              ...emp,
+              claimedSystemIds: emp.claimedSystemIds.filter((id) => id !== system.id),
+            };
+          })
+        );
+        showTransientNotice(`🪐 Claimed ${system.name} for ${activeCompactEmpire.name}!`);
+      }
+    },
+    [activeCompactEmpire, compactEmpireMap, showTransientNotice]
+  );
+
+  const handleSelectCompactSystem = useCallback(
+    (system: SectorHexSystem, shiftKey: boolean) => {
+      if (isSpawnCompactEmpireMode) {
+        setSelectedCompactSystem(system);
+        if (system.candidateHabitable) {
+          setCompactEmpireTargetSystem(system);
+          setIsCompactEmpireModalOpen(true);
+          setIsSpawnCompactEmpireMode(false);
+          setSaveBanner(null);
+        } else {
+          showTransientNotice(
+            '⚠️ Cannot spawn empire here: System has no habitable worlds. Please choose a star with a green habitable ring.'
+          );
+        }
+        return;
+      }
+      if (shiftKey) {
+        handleCompactClaimToggle(system);
+        setSelectedCompactSystem(system);
+        return;
+      }
+      setSelectedCompactSystem(system);
+    },
+    [isSpawnCompactEmpireMode, handleCompactClaimToggle, showTransientNotice]
+  );
+
+  const handleDeleteCompactEmpire = useCallback(
+    (empId: string) => {
+      setCompactEmpires((prev) => prev.filter((e) => e.id !== empId));
+      setActiveCompactEmpireId((prev) => (prev === empId ? null : prev));
+      showTransientNotice('Empire disbanded.');
+    },
+    [showTransientNotice]
+  );
+
+  const handleClearCompactEmpires = useCallback(() => {
+    if (window.confirm(`Disband and remove all ${compactEmpires.length} empires in this galaxy?`)) {
+      setCompactEmpires([]);
+      setActiveCompactEmpireId(null);
+      saveEmpiresForSector(compactEmpireSeed, [], null, config.columns, config.rows);
+      showTransientNotice('All empires in this galaxy disbanded.');
+    }
+  }, [compactEmpires.length, compactEmpireSeed, config.columns, config.rows, showTransientNotice]);
+
+  const handleExportCompactEmpires = useCallback(() => {
+    downloadEmpiresJSON(compactEmpireSeed);
+    showTransientNotice('💾 Downloaded alien empires backup JSON.');
+  }, [compactEmpireSeed, showTransientNotice]);
+
+  const handleImportCompactEmpiresFile = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        const content = event.target?.result as string;
+        if (content) {
+          const ok = importEmpiresFromJSON(content);
+          if (ok) {
+            const loaded = loadEmpiresForSector(compactEmpireSeed, config.columns, config.rows);
+            setCompactEmpires(loaded.empires);
+            setActiveCompactEmpireId(loaded.activeEmpireId);
+            showTransientNotice('✅ Successfully restored empires from backup file!');
+          } else {
+            showTransientNotice('❌ Invalid empires JSON backup file.');
+          }
+        }
+      };
+      reader.readAsText(file);
+      e.target.value = '';
+    },
+    [compactEmpireSeed, config.columns, config.rows, showTransientNotice]
+  );
 
   // Sync draft and persist active galaxy config when config changes
   useEffect(() => {
@@ -300,7 +563,8 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
     (system: SectorHexSystem) => {
       if (!onLaunchStarGen) return;
       const cached = universeCache.getCachedSystem(system.id);
-      const params: StarGenParams = cached?.params || {
+      const ownerEmpire = compactEmpireMap.get(system.id);
+      const baseParams: StarGenParams = cached?.params || {
         sysMass: system.mass,
         age: system.age,
         feh: system.metallicity,
@@ -308,9 +572,16 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
         name: system.name,
         forcedMult: 'auto',
       };
+      const params: StarGenParams = {
+        ...baseParams,
+        sectorSeed: compactEmpireSeed,
+        sectorColumns: config.columns,
+        sectorRows: config.rows,
+        empireId: ownerEmpire?.id,
+      };
       onLaunchStarGen(params, system.coord);
     },
-    [onLaunchStarGen]
+    [onLaunchStarGen, compactEmpireMap, compactEmpireSeed, config.columns, config.rows]
   );
 
   // Transition and Interaction state
@@ -1107,6 +1378,8 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
         setViewMode={setViewMode}
         galaxyMode={galaxyMode}
         setGalaxyMode={setGalaxyMode}
+        isSpawnEmpireMode={isSpawnCompactEmpireMode}
+        onStartSpawnEmpire={handleStartSpawnCompactEmpire}
         compactStats={
           compactGalaxy
             ? {
@@ -1140,14 +1413,14 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
               sceneData={compactGalaxy.sceneData}
               selectedSystem={selectedCompactSystem}
               hoveredSystem={hoveredCompactSystem}
-              empireMap={EMPTY_EMPIRE_MAP}
+              empireMap={compactEmpireMap}
               matchedSystemIds={null}
               cachedSystemIds={compactCachedSystemIds}
               showHyperlanes={showCompactHyperlanes}
               showWormholes={showCompactWormholes}
               showHexBoundaries={showHexBoundaries}
               showNebulae={showGasAndDust}
-              showHabitableRings={showCompactHabitableRings}
+              showHabitableRings={showCompactHabitableRings || isSpawnCompactEmpireMode}
               showOuterHexBorder={false}
               gasOpacity={Math.max(0, Math.min(0.34, bgImageOpacity * 0.22))}
               dustOpacity={Math.max(0.04, Math.min(0.30, bgImageOpacity * 0.26))}
@@ -1155,7 +1428,7 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
               cameraPreset={cameraPreset}
               presetNonce={presetNonce}
               onHoverSystem={setHoveredCompactSystem}
-              onSelectSystem={(sys) => setSelectedCompactSystem(sys)}
+              onSelectSystem={handleSelectCompactSystem}
               onEnterSystem={handleLaunchCompactStarGen}
             />
           ) : viewMode === '3d' && galaxy3DPointCloud ? (
@@ -1341,6 +1614,9 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
                     const isSMBH = sys.mass > 999999;
                     const isSel = selectedCompactSystem?.id === sys.id;
                     const isHov = hoveredCompactSystem?.id === sys.id;
+                    const sysEmpire = compactEmpireMap.get(sys.id);
+                    const isCapital =
+                      sysEmpire != null && sysEmpire.homeworldSystemId === sys.id;
                     const r = isSMBH
                       ? 12
                       : Math.max(3.5, Math.min(9.5, 3.8 + Math.log10(Math.max(0.1, sys.lumLsun || 1) + 1) * 1.4));
@@ -1353,7 +1629,7 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
                         onMouseLeave={() => setHoveredCompactSystem(null)}
                         onClick={(e) => {
                           e.stopPropagation();
-                          setSelectedCompactSystem(sys);
+                          handleSelectCompactSystem(sys, e.shiftKey);
                         }}
                         onDoubleClick={(e) => {
                           e.stopPropagation();
@@ -1361,15 +1637,42 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
                         }}
                       >
                         <circle r={r + 8} fill="transparent" />
-                        {showCompactHabitableRings && sys.candidateHabitable && (
-                          <circle
-                            r={r + 5}
-                            fill="none"
-                            stroke="#34d399"
-                            strokeWidth={1.2}
-                            strokeOpacity={0.75}
-                          />
+                        {sysEmpire && (
+                          <g className="pointer-events-none">
+                            <circle
+                              r={r + 12}
+                              fill={sysEmpire.color}
+                              fillOpacity={0.16}
+                            />
+                            <circle
+                              r={r + 9}
+                              fill="none"
+                              stroke={sysEmpire.color}
+                              strokeWidth={isCapital ? 2.4 : 1.5}
+                              strokeOpacity={0.92}
+                            />
+                            {isCapital && (
+                              <circle
+                                r={r + 13}
+                                fill="none"
+                                stroke={sysEmpire.color}
+                                strokeWidth={1.6}
+                                strokeDasharray="4,3"
+                                strokeOpacity={0.9}
+                              />
+                            )}
+                          </g>
                         )}
+                        {(showCompactHabitableRings || isSpawnCompactEmpireMode) &&
+                          sys.candidateHabitable && (
+                            <circle
+                              r={r + 5}
+                              fill="none"
+                              stroke="#34d399"
+                              strokeWidth={1.2}
+                              strokeOpacity={0.75}
+                            />
+                          )}
                         {(isSel || isHov) && (
                           <circle
                             r={r + 7}
@@ -1664,11 +1967,33 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
             </>
           )}
 
+          {/* Compact / Game Mode Active Empire Realm Bar & Spawn Mode Banner */}
+          {galaxyMode === 'compact' && (
+            <ActiveEmpireBar
+              showUI={showUI}
+              empires={compactEmpires}
+              activeEmpire={activeCompactEmpire}
+              isSpawnEmpireMode={isSpawnCompactEmpireMode}
+              onSelectActiveEmpire={setActiveCompactEmpireId}
+              onStartSpawnEmpire={handleStartSpawnCompactEmpire}
+              onCancelSpawnMode={() => {
+                setIsSpawnCompactEmpireMode(false);
+                setSaveBanner(null);
+              }}
+              onExportEmpires={handleExportCompactEmpires}
+              onImportEmpiresFile={handleImportCompactEmpiresFile}
+              onDeleteEmpire={handleDeleteCompactEmpire}
+              onClearAllEmpires={handleClearCompactEmpires}
+              scopeLabel="galaxy"
+            />
+          )}
+
           {/* Floating Cursor-Following Tooltip (Sector or Compact Star System, Both 3D & 2D) */}
           {galaxyMode === 'compact' ? (
             <SectorSystemTooltip
               system={hoveredCompactSystem}
               containerRef={containerRef}
+              empire={hoveredCompactSystem ? compactEmpireMap.get(hoveredCompactSystem.id) ?? null : null}
               isCached={hoveredCompactSystem ? compactCachedSystemIds.has(hoveredCompactSystem.id) : false}
               wormholeTargetLabel={
                 hoveredCompactSystem
@@ -1992,15 +2317,19 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
             selectedSystem={selectedCompactSystem}
             selectedCoord={selectedCompactSystem?.coord ?? null}
             gridData={compactGalaxy.gridData}
-            empires={EMPTY_EMPIRES}
-            activeEmpire={null}
+            empires={compactEmpires}
+            activeEmpire={activeCompactEmpire}
             systemTraitsMap={compactTraitsMap}
             onLaunchSystemGenerator={handleLaunchCompactStarGen}
             onSelectSystem={setSelectedCompactSystem}
             onOpenSystemEditor={() => {}}
             onDeleteSystem={() => {}}
-            onOpenSpawnEmpireModal={() => {}}
-            onClaimToggle={() => {}}
+            onOpenSpawnEmpireModal={(sys) => {
+              setCompactEmpireTargetSystem(sys);
+              setIsCompactEmpireModalOpen(true);
+              setIsSpawnCompactEmpireMode(false);
+            }}
+            onClaimToggle={handleCompactClaimToggle}
             onOpenSectorExportModal={() => {
               setExportSectorGridData(compactGalaxy.gridData);
               setShowSectorExportModal(true);
@@ -2065,13 +2394,29 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
         />
       )}
 
+      {/* Spawn Alien Empire Dialog Modal (Compact / Game Mode) */}
+      <SpawnEmpireModal
+        isOpen={isCompactEmpireModalOpen}
+        onClose={() => {
+          setIsCompactEmpireModalOpen(false);
+          setCompactEmpireTargetSystem(null);
+        }}
+        homeworldSystem={compactEmpireTargetSystem}
+        existingEmpires={compactEmpires}
+        onFoundEmpire={handleFoundCompactEmpire}
+      />
+
       {/* Individual Sector Export / Import Modal */}
       {showSectorExportModal && exportSectorGridData && (() => {
-        const loadedEmp = loadEmpiresForSector(
-          exportSectorGridData.config.seed,
-          exportSectorGridData.config.columns,
-          exportSectorGridData.config.rows
-        );
+        const isCompactExport =
+          galaxyMode === 'compact' && exportSectorGridData === compactGalaxy?.gridData;
+        const loadedEmp = isCompactExport
+          ? { empires: compactEmpires, activeEmpireId: activeCompactEmpireId }
+          : loadEmpiresForSector(
+              exportSectorGridData.config.seed,
+              exportSectorGridData.config.columns,
+              exportSectorGridData.config.rows
+            );
         return (
           <SectorExportImportModal
             isOpen={showSectorExportModal}
@@ -2080,6 +2425,18 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
             empires={loadedEmp.empires}
             activeEmpireId={loadedEmp.activeEmpireId}
             onImportSector={(imported: ParsedSectorImportResult) => {
+              if (isCompactExport && imported.empires) {
+                const nextActiveId = imported.activeEmpireId ?? (imported.empires[0]?.id || null);
+                setCompactEmpires(imported.empires);
+                setActiveCompactEmpireId(nextActiveId);
+                saveEmpiresForSector(
+                  compactEmpireSeed,
+                  imported.empires,
+                  nextActiveId,
+                  config.columns,
+                  config.rows
+                );
+              }
               const targetCoord = selectedSector?.coord || imported.config.coord;
               const targetSeed = selectedSector?.seed || imported.config.seed;
               const finalConfig = {
@@ -2096,7 +2453,7 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
               finalGrid.systems.forEach((s) => {
                 if (s.sysResult) universeCache.cacheLoadedSystem(s.id, s.sysResult);
               });
-              if (imported.empires) {
+              if (!isCompactExport && imported.empires) {
                 saveEmpiresForSector(
                   targetSeed,
                   imported.empires,

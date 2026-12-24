@@ -20,7 +20,7 @@ import {
   type System3DPlanetSpec,
   type System3DScaleMode,
   type System3DStarSpec,
-  evaluateZoneAndStarCenters3D,
+  evaluateBlueprintCenters3D,
   sampleOrbitPoint3D,
 } from '../generation/system3DLayoutGen';
 import type { SelectedMapEntity } from '../types';
@@ -175,6 +175,12 @@ const PLANET_FRAG = `
   uniform vec3 uBaseColor;
   uniform vec3 uSecondColor;
   uniform vec3 uOceanColor;
+  uniform vec3 uIceCapColor;
+  uniform vec3 uCloudColor;
+  uniform float uCloudOpacity;
+  uniform float uOceanCoverage;
+  uniform float uIsIcy;
+  uniform float uIsSupercritical;
   uniform vec3 uLightDir;
   uniform float uGasFrac;
   uniform float uIceFrac;
@@ -198,43 +204,48 @@ const PLANET_FRAG = `
     float spec = 0.0;
     vec3 emissive = vec3(0.0);
 
-    if (uGasFrac >= 0.15) {
+    if (uGasFrac >= 0.15 || uIsSupercritical > 0.5) {
       float bandWarp = fbm3(p * 3.2 + vec3(uSeed, uTime * 0.04, 0.0));
       float lat = p.y * 9.5 + bandWarp * 2.1 + uSeed;
       float band = 0.5 + 0.5 * sin(lat);
       float storm = smoothstep(0.68, 0.88, fbm3(vec3(p.x * 4.5 - uTime * 0.06, p.y * 9.0, p.z * 4.5 + uSeed)));
       albedo = mix(uBaseColor, uSecondColor, band * 0.72 + storm * 0.28);
+      if (uIsSupercritical > 0.5) {
+        float haze = fbm3(p * 4.2 + vec3(uTime * 0.05 + uSeed, 0.0, 0.0));
+        albedo = mix(albedo, uCloudColor, smoothstep(0.45, 0.78, haze) * 0.42);
+      }
     } else if (uHasLava > 0.5) {
       float crust = fbm3(p * 4.8 + vec3(uSeed));
-      float crack = smoothstep(0.56, 0.44, crust);
-      albedo = mix(vec3(0.11, 0.08, 0.07), uBaseColor, 0.35);
-      emissive = mix(vec3(1.0, 0.28, 0.04), vec3(1.0, 0.78, 0.22), crack) * crack * 1.45;
+      float crack = smoothstep(0.56, 0.44 - clamp(uOceanCoverage, 0.0, 0.35) * 0.35, crust);
+      albedo = mix(uBaseColor, uSecondColor, smoothstep(0.35, 0.82, crust) * 0.45);
+      emissive = mix(uOceanColor, vec3(1.0, 0.82, 0.34), crack) * crack * (0.95 + clamp(uOceanCoverage, 0.0, 1.0) * 0.85);
     } else {
       float n = fbm3(p * 3.6 + vec3(uSeed, uSeed * 0.37, 0.0));
       float detail = fbm3(p * 8.2 - vec3(uSeed * 0.5));
       float h = n * 0.72 + detail * 0.28;
       if (uHasOcean > 0.5) {
-        float land = smoothstep(0.47, 0.52, h);
-        vec3 landCol = mix(uBaseColor, uSecondColor, smoothstep(0.52, 0.78, h));
+        float landThresh = clamp(uOceanCoverage, 0.05, 0.96);
+        float land = smoothstep(landThresh - 0.04, landThresh + 0.04, h);
+        vec3 landCol = mix(uBaseColor, uSecondColor, smoothstep(landThresh, min(1.0, landThresh + 0.28), h));
         albedo = mix(uOceanColor, landCol, land);
         float iceMask = smoothstep(0.72, 0.90, abs(p.y) + (n - 0.5) * 0.2);
-        albedo = mix(albedo, vec3(0.90, 0.94, 0.98), iceMask * 0.88);
+        albedo = mix(albedo, uIceCapColor, iceMask * 0.86);
         vec3 H = normalize(L + V);
-        spec = (1.0 - land) * pow(max(0.0, dot(N, H)), 28.0) * 0.65 * ndl;
+        spec = (1.0 - land) * pow(max(0.0, dot(N, H)), 28.0) * 0.62 * ndl;
       } else {
         albedo = mix(uSecondColor, uBaseColor, smoothstep(0.28, 0.75, h));
-        if (uIceFrac > 0.35) {
-          albedo = mix(albedo, vec3(0.84, 0.91, 0.97), smoothstep(0.35, 0.75, uIceFrac * 0.8 + detail * 0.3));
+        if (uIsIcy > 0.5 || uIceFrac > 0.35) {
+          albedo = mix(albedo, uIceCapColor, smoothstep(0.30, 0.76, max(uIsIcy * 0.68, uIceFrac * 0.8) + detail * 0.24));
         }
       }
-      if (uHasClouds > 0.5) {
+      if (uHasClouds > 0.5 && uCloudOpacity > 0.05) {
         float cl = fbm3(p * 4.4 + vec3(uTime * 0.06 + uSeed, 0.0, -uTime * 0.04));
-        float cloudMask = smoothstep(0.52, 0.74, cl);
-        albedo = mix(albedo, vec3(0.96, 0.97, 1.0), cloudMask * 0.58);
+        float cloudMask = smoothstep(0.50, 0.76, cl);
+        albedo = mix(albedo, uCloudColor, cloudMask * clamp(uCloudOpacity * 0.65, 0.0, 0.72));
       }
     }
 
-    float ambient = 0.09;
+    float ambient = 0.11;
     vec3 lit = albedo * (ambient + ndl * 1.15) + vec3(spec) + emissive;
     gl_FragColor = vec4(lit, 1.0);
   }
@@ -485,6 +496,12 @@ const PlanetNode: React.FC<{
           uBaseColor: { value: new THREE.Color(spec.baseColorHex) },
           uSecondColor: { value: new THREE.Color(spec.secondColorHex) },
           uOceanColor: { value: new THREE.Color(spec.oceanColorHex) },
+          uIceCapColor: { value: new THREE.Color(spec.iceCapColorHex) },
+          uCloudColor: { value: new THREE.Color(spec.cloudColorHex) },
+          uCloudOpacity: { value: spec.cloudOpacity },
+          uOceanCoverage: { value: spec.oceanCoverage },
+          uIsIcy: { value: spec.isIcyWorld ? 1.0 : 0.0 },
+          uIsSupercritical: { value: spec.isSupercritical ? 1.0 : 0.0 },
           uLightDir: { value: new THREE.Vector3(1, 0.2, 0) },
           uGasFrac: { value: spec.gasFrac },
           uIceFrac: { value: spec.iceFrac },
@@ -708,7 +725,12 @@ const PlanetNode: React.FC<{
                   }}
                 >
                   <sphereGeometry args={[m.visualRadius, 18, 14]} />
-                  <meshStandardMaterial color={m.baseColorHex} roughness={0.85} />
+                  <meshStandardMaterial
+                    color={m.hasOcean && m.oceanCoverage > 0.5 ? m.oceanColorHex : m.baseColorHex}
+                    emissive={m.hasLava ? m.oceanColorHex : '#000000'}
+                    emissiveIntensity={m.hasLava ? 0.85 : 0}
+                    roughness={m.hasOcean ? 0.42 : m.isIcyWorld ? 0.58 : 0.85}
+                  />
                 </mesh>
               </group>
             </React.Fragment>
@@ -822,7 +844,7 @@ const CameraController: React.FC<{
       enableDamping
       dampingFactor={0.07}
       minDistance={3.5}
-      maxDistance={900}
+      maxDistance={Math.max(1200, defaultDistance * 4.5)}
       onStart={() => {
         targetCamPos.current = null;
         targetLookAt.current = null;
@@ -832,9 +854,9 @@ const CameraController: React.FC<{
 };
 
 const SystemSceneContent: React.FC<SystemScene3DProps> = ({
-  systemResult,
+  systemResult: _systemResult,
   blueprint,
-  scaleMode,
+  scaleMode: _scaleMode,
   isPlaying,
   speedMultiplier,
   showOrbits,
@@ -898,10 +920,9 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
     if (isPlaying) {
       simTimeRef.current += Math.min(delta, 0.05) * speedMultiplier * 0.25;
     }
-    const { starPos3D, zoneCenters3D } = evaluateZoneAndStarCenters3D(
-      systemResult,
-      simTimeRef.current,
-      scaleMode
+    const { starPos3D, zoneCenters3D } = evaluateBlueprintCenters3D(
+      blueprint,
+      simTimeRef.current
     );
     for (const [label, pos] of Object.entries(starPos3D)) {
       const sg = starGroupRefs.current[label];
@@ -1031,7 +1052,12 @@ export const SystemScene3D: React.FC<SystemScene3DProps> = (props) => {
   return (
     <Canvas
       className="w-full h-full absolute inset-0"
-      camera={{ position: [0, d * 0.56, d * 0.85], fov: 46, near: 0.25, far: 3000 }}
+      camera={{
+        position: [0, d * 0.56, d * 0.85],
+        fov: 46,
+        near: 0.25,
+        far: Math.max(4000, d * 12),
+      }}
       dpr={[1, 2]}
       gl={{ antialias: true, powerPreference: 'high-performance' }}
     >
