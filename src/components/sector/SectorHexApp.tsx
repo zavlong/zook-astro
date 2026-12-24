@@ -7,6 +7,7 @@ import {
   Trash2,
   Download,
   Upload,
+  RotateCw,
 } from 'lucide-react';
 import {
   SectorHexConfig,
@@ -61,6 +62,9 @@ import {
   SectorSystemInspector,
   getBiosphereDisplay,
 } from './panels/SectorSystemInspector';
+import { generateSector3DSceneData } from './generation/sector3DPointCloudGen';
+import { SectorScene3D, type Sector3DCameraPreset } from './rendering/SectorScene3D';
+import { SectorSystemTooltip } from './ui/SectorSystemTooltip';
 
 interface SectorHexAppProps {
   onLaunchStarGen: (params: StarGenParams, coord?: string) => void;
@@ -338,6 +342,46 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
       );
     }).length;
   }, [gridData.systems, systemTraitsMap, activeFilterCats, massBracket, customMinMass, customMaxMass]);
+
+  // Matched system IDs Set for GPU filter dimming (null when no active filters)
+  const matchedSystemIds = useMemo(() => {
+    if (!hasActiveFilters) return null;
+    const set = new Set<string>();
+    for (const system of gridData.systems) {
+      if (
+        checkSystemMatchesFilters(
+          system,
+          activeFilterCats,
+          massBracket,
+          customMinMass,
+          customMaxMass,
+          systemTraitsMap.get(system.id)
+        )
+      ) {
+        set.add(system.id);
+      }
+    }
+    return set;
+  }, [
+    hasActiveFilters,
+    gridData.systems,
+    systemTraitsMap,
+    activeFilterCats,
+    massBracket,
+    customMinMass,
+    customMaxMass,
+  ]);
+
+  // Pure 2.5D/3D GPU sector scene buffers (computed only while in 3D mode)
+  const [viewMode, setViewMode] = useState<'2d' | '3d'>('3d');
+  const [cameraPreset, setCameraPreset] = useState<Sector3DCameraPreset>('oblique');
+  const [presetNonce, setPresetNonce] = useState<number>(0);
+  const [autoRotate3D, setAutoRotate3D] = useState<boolean>(false);
+
+  const sector3DData = useMemo(
+    () => (viewMode === '3d' ? generateSector3DSceneData(gridData) : null),
+    [gridData, viewMode]
+  );
 
   const getMassFilterButtonLabel = () => {
     if (massBracket === 'low') return 'Mass: <0.8M☉';
@@ -1629,9 +1673,15 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
         onStartSpawnEmpire={handleStartSpawnEmpire}
         isSectorEditMode={isSectorEditMode}
         onToggleSectorEditMode={() => {
-          setIsSectorEditMode((prev) => !prev);
+          setIsSectorEditMode((prev) => {
+            const next = !prev;
+            if (next) setViewMode('2d');
+            return next;
+          });
           setIsMovingSystem(false);
         }}
+        viewMode={viewMode}
+        setViewMode={setViewMode}
         onRollNewSector={handleRollNewSector}
         onOpenSectorExportModal={() => setShowSectorExportModal(true)}
         onOpenPlaceInGalaxyModal={() => setShowPlaceInGalaxyModal(true)}
@@ -1684,21 +1734,67 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
         {/* ============================================================================ */}
         <div
           ref={containerRef}
-          onMouseDown={handleMouseDown}
-          onMouseMove={handleMouseMove}
-          onMouseUp={handleMouseUp}
-          onMouseLeave={handleMouseUp}
-          onWheel={handleWheel}
+          onMouseDown={viewMode === '2d' ? handleMouseDown : undefined}
+          onMouseMove={viewMode === '2d' ? handleMouseMove : undefined}
+          onMouseUp={viewMode === '2d' ? handleMouseUp : undefined}
+          onMouseLeave={viewMode === '2d' ? handleMouseUp : undefined}
+          onWheel={viewMode === '2d' ? handleWheel : undefined}
           className={`flex-1 h-full relative overflow-hidden select-none ${
-            isDragging ? 'cursor-grabbing' : 'cursor-grab'
+            viewMode === '2d' ? (isDragging ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-default'
           }`}
           style={{
             backgroundColor: gridData.hasNebula ? '#030611' : '#000000',
-            backgroundImage: gridData.hasNebula
-              ? `radial-gradient(circle at 50% 50%, #150928 0%, #080314 55%, #030611 100%)`
-              : 'none',
+            backgroundImage:
+              viewMode === '2d' && gridData.hasNebula
+                ? `radial-gradient(circle at 50% 50%, #150928 0%, #080314 55%, #030611 100%)`
+                : 'none',
           }}
         >
+          {viewMode === '3d' && sector3DData ? (
+            <SectorScene3D
+              gridData={gridData}
+              sceneData={sector3DData}
+              selectedSystem={selectedSystem}
+              hoveredSystem={hoveredSystem}
+              empireMap={empireMap}
+              matchedSystemIds={matchedSystemIds}
+              cachedSystemIds={cachedSystemIds}
+              showHyperlanes={showHyperlanes}
+              showHexBoundaries={showHexBoundaries}
+              showNebulae={showNebulae}
+              autoRotate={autoRotate3D}
+              cameraPreset={cameraPreset}
+              presetNonce={presetNonce}
+              onHoverSystem={setHoveredSystem}
+              onSelectSystem={(system, shiftKey) => {
+                if (isSpawnEmpireMode) {
+                  if (system.candidateHabitable) {
+                    setEmpireTargetSystem(system);
+                    setIsEmpireModalOpen(true);
+                    setIsSpawnEmpireMode(false);
+                    setBannerNotice(null);
+                  } else {
+                    setBannerNotice(
+                      '⚠️ Cannot spawn empire here: System has no habitable worlds. Please choose a star with a green dot 🟢.'
+                    );
+                  }
+                  setSelectedSystem(system);
+                  setSelectedCoord(system.coord);
+                  return;
+                }
+                if (shiftKey) {
+                  handleClaimToggle(system);
+                  setSelectedSystem(system);
+                  setSelectedCoord(system.coord);
+                  return;
+                }
+                setSelectedSystem(system);
+                setSelectedCoord(system.coord);
+              }}
+              onEnterSystem={(system) => handleLaunchSystemGenerator(system)}
+            />
+          ) : (
+            <>
           {/* Subtle Deep Space Star Dust Background (only when noise clouds / nebula enabled) */}
           {gridData.hasNebula && (
             <div
@@ -2263,6 +2359,62 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
               })}
             </g>
           </svg>
+            </>
+          )}
+
+          {/* Floating Cursor-Following Star System Tooltip (Both 3D & 2D) */}
+          <SectorSystemTooltip
+            system={hoveredSystem}
+            containerRef={containerRef}
+            empire={hoveredSystem ? empireMap.get(hoveredSystem.id) ?? null : null}
+            isCached={hoveredSystem ? cachedSystemIds.has(hoveredSystem.id) : false}
+          />
+
+          {/* Floating 3D Camera Controls (Bottom Right, clear of SectorFilterOverlayBar) */}
+          {showUI && viewMode === '3d' && sector3DData && (
+            <div className="absolute bottom-5 right-5 flex items-center gap-1.5 bg-slate-950/85 backdrop-blur-md p-1.5 rounded-xl border border-slate-800 text-xs font-mono shadow-xl z-10">
+              {([
+                { id: 'oblique', label: 'Oblique' },
+                { id: 'top', label: 'Top-Down' },
+                { id: 'edge', label: 'Edge-On' },
+              ] as const).map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => {
+                    setCameraPreset(preset.id);
+                    setPresetNonce((n) => n + 1);
+                  }}
+                  className={`px-2 py-1 rounded-lg transition cursor-pointer text-[10px] ${
+                    cameraPreset === preset.id
+                      ? 'text-cyan-200 bg-cyan-950/80 border border-cyan-600/80 font-bold'
+                      : 'text-slate-400 hover:text-white hover:bg-slate-800 border border-transparent'
+                  }`}
+                  title={`Move 3D camera to ${preset.label} view`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setAutoRotate3D((v) => !v)}
+                className={`px-2 py-1 rounded-lg transition cursor-pointer flex items-center gap-1 text-[10px] ${
+                  autoRotate3D
+                    ? 'text-amber-200 bg-amber-950/80 border border-amber-600/80 font-bold'
+                    : 'text-slate-400 hover:text-white hover:bg-slate-800 border border-transparent'
+                }`}
+                title="Toggle 3D Sector Auto-Rotation"
+              >
+                <RotateCw className={`w-3 h-3 ${autoRotate3D ? 'animate-spin' : ''}`} />
+                <span className="hidden sm:inline">Spin</span>
+              </button>
+              <div className="h-4 w-px bg-slate-800 mx-0.5" />
+              <span className="px-1.5 text-[10px] text-slate-400 font-mono hidden md:inline">
+                {sector3DData.systems3D.length.toLocaleString()} sys
+                {showHyperlanes ? ` • ${sector3DData.hyperlaneCount} lanes` : ''}
+              </span>
+            </div>
+          )}
 
           {/* Bottom Left Floating Navigation & View Controls */}
           <SectorFilterOverlayBar

@@ -3,7 +3,8 @@
  *
  * Pure generation layer: ZERO Three.js, ZERO React, ZERO DOM dependencies.
  * Transforms renderer-agnostic `GalaxyGridData` into deterministic Float32Array
- * star, glow/nebula, giant-star, and hex-boundary buffers ready for any 3D backend.
+ * star, glow/nebula, luminous 3D gas cloud, dark dust lane, giant-star, and
+ * hex-boundary buffers ready for any 3D backend.
  */
 
 import type { GalaxyGridData, GalaxyMorphology } from '../../../core/data/galaxyData';
@@ -27,12 +28,22 @@ export interface Galaxy3DPointCloudData {
   glowPositions: Float32Array;
   glowColors: Float32Array;
   glowSizes: Float32Array;
+  gasPositions: Float32Array;
+  gasColors: Float32Array;
+  gasSizes: Float32Array;
+  gasSeeds: Float32Array;
+  dustPositions: Float32Array;
+  dustColors: Float32Array;
+  dustSizes: Float32Array;
+  dustSeeds: Float32Array;
   giantPositions: Float32Array;
   giantColors: Float32Array;
   giantSizes: Float32Array;
   hexLinePositions: Float32Array;
   starCount: number;
   glowCount: number;
+  gasCount: number;
+  dustCount: number;
   giantCount: number;
   worldRadius: number;
 }
@@ -171,9 +182,19 @@ export function generateGalaxy3DPointCloud(galaxyData: GalaxyGridData): Galaxy3D
 
   // Estimate buffers in two passes for tight TypedArray sizing
   const starCounts = new Int32Array(sectors.length);
+  const gasCounts = new Int32Array(sectors.length);
+  const dustCounts = new Int32Array(sectors.length);
   let totalStars = 0;
   let totalGlows = 0;
+  let totalGas = 0;
+  let totalDust = 0;
   let totalGiants = 0;
+
+  const isDiskGalaxy =
+    morphology === 'spiral' ||
+    morphology === 'barred-spiral' ||
+    morphology === 'lenticular' ||
+    morphology === 'ring';
 
   for (let i = 0; i < sectors.length; i++) {
     const s = sectors[i];
@@ -183,11 +204,33 @@ export function generateGalaxy3DPointCloud(galaxyData: GalaxyGridData): Galaxy3D
     totalStars += count;
     totalGlows += s.hasNebula ? 2 : 1;
     totalGiants += s.giantStars.length;
+
+    if (morphology !== 'empty' && s.density >= 0.04) {
+      const gN = (s.density >= 0.35 ? 3 : 2) + (s.hasNebula ? 2 : 0);
+      gasCounts[i] = gN;
+      totalGas += gN;
+    }
+
+    if (isDiskGalaxy && s.density >= 0.14) {
+      const dN = s.density >= 0.55 ? 4 : s.density >= 0.32 ? 3 : 2;
+      dustCounts[i] = dN;
+      totalDust += dN;
+    } else if (morphology === 'irregular' && s.density >= 0.18) {
+      dustCounts[i] = 2;
+      totalDust += 2;
+    } else if (morphology === 'elliptical' && s.rNorm < 0.28 && s.density >= 0.25) {
+      dustCounts[i] = 1;
+      totalDust += 1;
+    }
   }
 
-  // Add subtle core glow cluster for non-empty galaxies
+  // Add subtle core glow & gas wisps for non-empty galaxies, plus midplane dust band for disk galaxies
   const extraCoreGlows = morphology === 'empty' ? 0 : 12;
+  const extraCoreGas = morphology === 'empty' ? 0 : 18;
+  const extraMidplaneDust = isDiskGalaxy ? 220 : 0;
   totalGlows += extraCoreGlows;
+  totalGas += extraCoreGas;
+  totalDust += extraMidplaneDust;
 
   const starPositions = new Float32Array(totalStars * 3);
   const starColors = new Float32Array(totalStars * 3);
@@ -196,6 +239,16 @@ export function generateGalaxy3DPointCloud(galaxyData: GalaxyGridData): Galaxy3D
   const glowPositions = new Float32Array(totalGlows * 3);
   const glowColors = new Float32Array(totalGlows * 3);
   const glowSizes = new Float32Array(totalGlows);
+
+  const gasPositions = new Float32Array(totalGas * 3);
+  const gasColors = new Float32Array(totalGas * 3);
+  const gasSizes = new Float32Array(totalGas);
+  const gasSeeds = new Float32Array(totalGas);
+
+  const dustPositions = new Float32Array(totalDust * 3);
+  const dustColors = new Float32Array(totalDust * 3);
+  const dustSizes = new Float32Array(totalDust);
+  const dustSeeds = new Float32Array(totalDust);
 
   const giantPositions = new Float32Array(totalGiants * 3);
   const giantColors = new Float32Array(totalGiants * 3);
@@ -206,6 +259,8 @@ export function generateGalaxy3DPointCloud(galaxyData: GalaxyGridData): Galaxy3D
 
   let sPtr = 0;
   let gPtr = 0;
+  let gasPtr = 0;
+  let dustPtr = 0;
   let giPtr = 0;
   let hPtr = 0;
 
@@ -222,6 +277,40 @@ export function generateGalaxy3DPointCloud(galaxyData: GalaxyGridData): Galaxy3D
     glowColors[gPtr * 3 + 2] = morphology === 'elliptical' ? 0.42 : 0.48;
     glowSizes[gPtr] = 24 + coreRand() * 22;
     gPtr++;
+  }
+
+  // Warm golden/amber volumetric core-bulge gas wisps
+  for (let k = 0; k < extraCoreGas; k++) {
+    const [gx, gz] = gaussianPair(coreRand);
+    const [gy] = gaussianPair(coreRand);
+    const spread = coreRadiusFraction * worldRadius * 0.34;
+    gasPositions[gasPtr * 3] = gx * spread;
+    gasPositions[gasPtr * 3 + 1] = gy * (morphology === 'elliptical' ? 9.5 : 3.6);
+    gasPositions[gasPtr * 3 + 2] = gz * spread;
+    gasColors[gasPtr * 3] = 0.96 + coreRand() * 0.04;
+    gasColors[gasPtr * 3 + 1] = 0.68 + coreRand() * 0.16;
+    gasColors[gasPtr * 3 + 2] = 0.36 + coreRand() * 0.2;
+    gasSizes[gasPtr] = 28 + coreRand() * 26;
+    gasSeeds[gasPtr] = coreRand() * 100.0;
+    gasPtr++;
+  }
+
+  // Equatorial midplane dark dust band so edge-on views clearly bisect the bulge & disk
+  const dustBandRand = mulberry32(config.seed ^ 0x517cc1b7);
+  for (let k = 0; k < extraMidplaneDust; k++) {
+    const rNorm = 0.06 + Math.pow(dustBandRand(), 0.85) * 0.79;
+    const theta = dustBandRand() * Math.PI * 2;
+    const rWorld = rNorm * worldRadius * 0.96;
+    const yClamped = Math.max(-1.28, Math.min(1.28, gaussianPair(dustBandRand)[0] * 0.58));
+    dustPositions[dustPtr * 3] = Math.cos(theta) * rWorld;
+    dustPositions[dustPtr * 3 + 1] = yClamped;
+    dustPositions[dustPtr * 3 + 2] = Math.sin(theta) * rWorld;
+    dustColors[dustPtr * 3] = 0.025 + dustBandRand() * 0.032;
+    dustColors[dustPtr * 3 + 1] = 0.014 + dustBandRand() * 0.022;
+    dustColors[dustPtr * 3 + 2] = 0.018 + dustBandRand() * 0.026;
+    dustSizes[dustPtr] = 13 + dustBandRand() * 11;
+    dustSeeds[dustPtr] = dustBandRand() * 100.0;
+    dustPtr++;
   }
 
   for (let i = 0; i < sectors.length; i++) {
@@ -270,6 +359,85 @@ export function generateGalaxy3DPointCloud(galaxyData: GalaxyGridData): Galaxy3D
       gPtr++;
     }
 
+    // Layered 3D luminous gas clouds with arm-appropriate tinting
+    const gasN = gasCounts[i];
+    if (gasN > 0) {
+      const baseGasCount = gasN - (s.hasNebula ? 2 : 0);
+      const isOuterYoung = s.rNorm > 0.45 && s.meanAge < 6.0;
+      const isInnerCore = s.rNorm < 0.25;
+      const tintR = isOuterYoung ? 0.38 : isInnerCore ? 1.0 : cr;
+      const tintG = isOuterYoung ? 0.78 : isInnerCore ? 0.74 : cg;
+      const tintB = isOuterYoung ? 1.0 : isInnerCore ? 0.36 : cb;
+      const mixAmt = isOuterYoung ? 0.48 : isInnerCore ? 0.42 : 0.0;
+      const baseR = cr * (1 - mixAmt) + tintR * mixAmt;
+      const baseG = cg * (1 - mixAmt) + tintG * mixAmt;
+      const baseB = cb * (1 - mixAmt) + tintB * mixAmt;
+      const gasBoost = Math.min(1.0, 0.38 + s.density * 0.62);
+
+      for (let g = 0; g < baseGasCount; g++) {
+        gasPositions[gasPtr * 3] = center.x + (rand() - 0.5) * GALAXY_3D_HEX_RADIUS * 1.9;
+        gasPositions[gasPtr * 3 + 1] = gaussianPair(rand)[0] * sigY * 0.42;
+        gasPositions[gasPtr * 3 + 2] = center.z + (rand() - 0.5) * GALAXY_3D_HEX_RADIUS * 1.9;
+        const j = (rand() - 0.5) * 0.14;
+        gasColors[gasPtr * 3] = Math.max(0.05, Math.min(1.0, (baseR + j) * gasBoost));
+        gasColors[gasPtr * 3 + 1] = Math.max(0.05, Math.min(1.0, (baseG + j * 0.5) * gasBoost));
+        gasColors[gasPtr * 3 + 2] = Math.max(0.05, Math.min(1.0, (baseB - j * 0.5) * gasBoost));
+        gasSizes[gasPtr] = 16 + rand() * 14 + Math.min(8, s.density * 7);
+        gasSeeds[gasPtr] = rand() * 100.0;
+        gasPtr++;
+      }
+
+      // Vivid rose/magenta/violet ionized H-II filaments for star-forming nebula sectors
+      if (s.hasNebula) {
+        for (let g = 0; g < 2; g++) {
+          gasPositions[gasPtr * 3] = center.x + (rand() - 0.5) * GALAXY_3D_HEX_RADIUS * 2.2;
+          gasPositions[gasPtr * 3 + 1] = gaussianPair(rand)[0] * sigY * 0.42;
+          gasPositions[gasPtr * 3 + 2] = center.z + (rand() - 0.5) * GALAXY_3D_HEX_RADIUS * 2.2;
+          if (g === 0) {
+            gasColors[gasPtr * 3] = 0.96;
+            gasColors[gasPtr * 3 + 1] = 0.28 + rand() * 0.12;
+            gasColors[gasPtr * 3 + 2] = 0.62 + rand() * 0.14;
+          } else {
+            gasColors[gasPtr * 3] = 0.68 + rand() * 0.18;
+            gasColors[gasPtr * 3 + 1] = 0.24 + rand() * 0.12;
+            gasColors[gasPtr * 3 + 2] = 0.98;
+          }
+          gasSizes[gasPtr] = 18 + rand() * 14;
+          gasSeeds[gasPtr] = rand() * 100.0;
+          gasPtr++;
+        }
+      }
+    }
+
+    // Dark interstellar dust lanes hugging inner/trailing spiral arm edges & equatorial plane
+    const dustN = dustCounts[i];
+    if (dustN > 0) {
+      const sigYDust =
+        morphology === 'irregular'
+          ? 2.6
+          : morphology === 'elliptical'
+          ? 1.6
+          : 0.75 + 0.55 * Math.exp(-s.rNorm * 2.2);
+      const baseX = center.x;
+      const baseZ = center.z;
+      const cosOff = isDiskGalaxy ? Math.cos(-0.08) : 1;
+      const sinOff = isDiskGalaxy ? Math.sin(-0.08) : 0;
+      const dustCx = baseX * cosOff - baseZ * sinOff;
+      const dustCz = baseX * sinOff + baseZ * cosOff;
+
+      for (let d = 0; d < dustN; d++) {
+        dustPositions[dustPtr * 3] = dustCx + (rand() - 0.5) * GALAXY_3D_HEX_RADIUS * 2.0;
+        dustPositions[dustPtr * 3 + 1] = gaussianPair(rand)[0] * sigYDust;
+        dustPositions[dustPtr * 3 + 2] = dustCz + (rand() - 0.5) * GALAXY_3D_HEX_RADIUS * 2.0;
+        dustColors[dustPtr * 3] = 0.025 + rand() * 0.04;
+        dustColors[dustPtr * 3 + 1] = 0.014 + rand() * 0.024;
+        dustColors[dustPtr * 3 + 2] = 0.018 + rand() * 0.03;
+        dustSizes[dustPtr] = 11 + rand() * 13;
+        dustSeeds[dustPtr] = rand() * 100.0;
+        dustPtr++;
+      }
+    }
+
     // Scatter deterministic stars inside the hex footprint and 2.5D vertical scale height
     for (let k = 0; k < starN; k++) {
       const ang = rand() * Math.PI * 2;
@@ -314,12 +482,22 @@ export function generateGalaxy3DPointCloud(galaxyData: GalaxyGridData): Galaxy3D
     glowPositions,
     glowColors,
     glowSizes,
+    gasPositions,
+    gasColors,
+    gasSizes,
+    gasSeeds,
+    dustPositions,
+    dustColors,
+    dustSizes,
+    dustSeeds,
     giantPositions,
     giantColors,
     giantSizes,
     hexLinePositions,
     starCount: totalStars,
     glowCount: totalGlows,
+    gasCount: gasPtr,
+    dustCount: dustPtr,
     giantCount: totalGiants,
     worldRadius,
   };

@@ -100,6 +100,98 @@ const GIANT_FRAG_SHADER = `
   }
 `;
 
+const CLOUD_VERT_SHADER = `
+  attribute float aSize;
+  attribute vec3 aColor;
+  attribute float aSeed;
+  varying vec3 vColor;
+  varying float vSeed;
+  uniform float uPixelRatio;
+  void main() {
+    vColor = aColor;
+    vSeed = aSeed;
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * mvPos;
+    float dist = max(18.0, -mvPos.z);
+    gl_PointSize = clamp(aSize * uPixelRatio * (380.0 / dist), 8.0, 280.0);
+  }
+`;
+
+const FBM_GLSL_HELPERS = `
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  float vnoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  }
+
+  float fbm4(vec2 p) {
+    float val = 0.0;
+    float amp = 0.5;
+    mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+    for (int i = 0; i < 4; i++) {
+      val += amp * vnoise(p);
+      p = rot * p * 2.05;
+      amp *= 0.5;
+    }
+    return val;
+  }
+`;
+
+const GAS_FRAG_SHADER = `
+  varying vec3 vColor;
+  varying float vSeed;
+  uniform float uOpacity;
+  ${FBM_GLSL_HELPERS}
+  void main() {
+    vec2 uv = gl_PointCoord - vec2(0.5);
+    float d = length(uv);
+    if (d > 0.5) discard;
+    float ang = vSeed * 0.6283185;
+    mat2 r = mat2(cos(ang), -sin(ang), sin(ang), cos(ang));
+    vec2 p = r * uv * 4.4 + vec2(vSeed * 1.7, vSeed * 0.9);
+    float n1 = fbm4(p);
+    float n2 = fbm4(p * 1.8 + vec2(n1 * 1.4, -n1 * 0.9));
+    float wisp = smoothstep(0.24, 0.82, n1 * 0.58 + n2 * 0.42);
+    float falloff = pow(max(0.0, 1.0 - d * 2.0), 1.85);
+    float alpha = wisp * falloff * uOpacity * 0.24;
+    if (alpha < 0.004) discard;
+    gl_FragColor = vec4(vColor * alpha, alpha);
+  }
+`;
+
+const DUST_FRAG_SHADER = `
+  varying vec3 vColor;
+  varying float vSeed;
+  uniform float uOpacity;
+  ${FBM_GLSL_HELPERS}
+  void main() {
+    vec2 uv = gl_PointCoord - vec2(0.5);
+    float d = length(uv);
+    if (d > 0.5) discard;
+    float ang = vSeed * 0.9137;
+    mat2 r = mat2(cos(ang), -sin(ang), sin(ang), cos(ang));
+    vec2 p = r * uv * vec2(5.2, 3.6) + vec2(vSeed * 2.3, -vSeed * 1.1);
+    float n1 = fbm4(p);
+    float n2 = fbm4(p * 2.1 + vec2(n1 * 1.6, n1 * 0.8));
+    float filament = smoothstep(0.32, 0.86, abs(n1 - 0.5) * 1.4 + n2 * 0.62);
+    float falloff = pow(max(0.0, 1.0 - d * 2.0), 1.55);
+    float alpha = clamp(filament * falloff * 0.42 * uOpacity, 0.0, 0.72);
+    if (alpha < 0.01) discard;
+    gl_FragColor = vec4(vColor, alpha);
+  }
+`;
+
 const CameraPresetController: React.FC<{
   cameraPreset: Galaxy3DCameraPreset;
   presetNonce: number;
@@ -196,6 +288,7 @@ const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
   selectedSector,
   hoveredSector,
   showHexBoundaries,
+  showGasAndDust = true,
   sectorOpacity,
   glowOpacity,
   autoRotate,
@@ -219,6 +312,18 @@ const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
     glowGeo.setAttribute('aColor', new THREE.BufferAttribute(pointCloud.glowColors, 3));
     glowGeo.setAttribute('aSize', new THREE.BufferAttribute(pointCloud.glowSizes, 1));
 
+    const gasGeo = new THREE.BufferGeometry();
+    gasGeo.setAttribute('position', new THREE.BufferAttribute(pointCloud.gasPositions, 3));
+    gasGeo.setAttribute('aColor', new THREE.BufferAttribute(pointCloud.gasColors, 3));
+    gasGeo.setAttribute('aSize', new THREE.BufferAttribute(pointCloud.gasSizes, 1));
+    gasGeo.setAttribute('aSeed', new THREE.BufferAttribute(pointCloud.gasSeeds, 1));
+
+    const dustGeo = new THREE.BufferGeometry();
+    dustGeo.setAttribute('position', new THREE.BufferAttribute(pointCloud.dustPositions, 3));
+    dustGeo.setAttribute('aColor', new THREE.BufferAttribute(pointCloud.dustColors, 3));
+    dustGeo.setAttribute('aSize', new THREE.BufferAttribute(pointCloud.dustSizes, 1));
+    dustGeo.setAttribute('aSeed', new THREE.BufferAttribute(pointCloud.dustSeeds, 1));
+
     const giantGeo = new THREE.BufferGeometry();
     giantGeo.setAttribute('position', new THREE.BufferAttribute(pointCloud.giantPositions, 3));
     giantGeo.setAttribute('aColor', new THREE.BufferAttribute(pointCloud.giantColors, 3));
@@ -227,13 +332,15 @@ const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
     const hexGeo = new THREE.BufferGeometry();
     hexGeo.setAttribute('position', new THREE.BufferAttribute(pointCloud.hexLinePositions, 3));
 
-    return { starGeo, glowGeo, giantGeo, hexGeo };
+    return { starGeo, glowGeo, gasGeo, dustGeo, giantGeo, hexGeo };
   }, [pointCloud]);
 
   useEffect(() => {
     return () => {
       geometries.starGeo.dispose();
       geometries.glowGeo.dispose();
+      geometries.gasGeo.dispose();
+      geometries.dustGeo.dispose();
       geometries.giantGeo.dispose();
       geometries.hexGeo.dispose();
     };
@@ -303,19 +410,46 @@ const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
-    return { starMat, glowMat, giantMat };
+    const gasMat = new THREE.ShaderMaterial({
+      vertexShader: CLOUD_VERT_SHADER,
+      fragmentShader: GAS_FRAG_SHADER,
+      uniforms: {
+        uPixelRatio: { value: pixelRatio },
+        uOpacity: { value: 0.75 },
+      },
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const dustMat = new THREE.ShaderMaterial({
+      vertexShader: CLOUD_VERT_SHADER,
+      fragmentShader: DUST_FRAG_SHADER,
+      uniforms: {
+        uPixelRatio: { value: pixelRatio },
+        uOpacity: { value: 0.85 },
+      },
+      transparent: true,
+      depthWrite: false,
+      depthTest: true,
+      blending: THREE.NormalBlending,
+    });
+    return { starMat, glowMat, gasMat, dustMat, giantMat };
   }, [pixelRatio]);
 
   useEffect(() => {
     materials.starMat.uniforms.uOpacity.value = Math.max(0.15, Math.min(1.0, sectorOpacity));
     materials.giantMat.uniforms.uOpacity.value = Math.max(0.25, Math.min(1.0, sectorOpacity));
     materials.glowMat.uniforms.uOpacity.value = Math.max(0, Math.min(1.0, glowOpacity));
+    materials.gasMat.uniforms.uOpacity.value = Math.max(0, Math.min(1.0, glowOpacity * 1.15));
+    materials.dustMat.uniforms.uOpacity.value = Math.max(0.15, Math.min(1.0, glowOpacity * 1.15));
   }, [materials, sectorOpacity, glowOpacity]);
 
   useEffect(() => {
     return () => {
       materials.starMat.dispose();
       materials.glowMat.dispose();
+      materials.gasMat.dispose();
+      materials.dustMat.dispose();
       materials.giantMat.dispose();
     };
   }, [materials]);
@@ -333,28 +467,38 @@ const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
       <color attach="background" args={['#02040b']} />
 
       {/* Distant background starfield */}
-      <points geometry={bgStarGeo}>
+      <points geometry={bgStarGeo} renderOrder={0}>
         <pointsMaterial size={1.3} vertexColors transparent opacity={0.7} sizeAttenuation={false} />
       </points>
 
       {/* Volumetric galactic disk & nebula glow layer */}
       {pointCloud.glowCount > 0 && glowOpacity > 0.01 && (
-        <points geometry={geometries.glowGeo} material={materials.glowMat} />
+        <points geometry={geometries.glowGeo} material={materials.glowMat} renderOrder={1} />
+      )}
+
+      {/* Wispy 3D luminous emission gas clouds along spiral arms & H-II regions */}
+      {showGasAndDust && pointCloud.gasCount > 0 && glowOpacity > 0.01 && (
+        <points geometry={geometries.gasGeo} material={materials.gasMat} renderOrder={2} />
       )}
 
       {/* Main 2.5D/3D procedural star disk & central bulge */}
       {pointCloud.starCount > 0 && (
-        <points geometry={geometries.starGeo} material={materials.starMat} />
+        <points geometry={geometries.starGeo} material={materials.starMat} renderOrder={3} />
+      )}
+
+      {/* Dark interstellar dust lanes bisecting the bulge & spiral arms */}
+      {showGasAndDust && pointCloud.dustCount > 0 && glowOpacity > 0.01 && (
+        <points geometry={geometries.dustGeo} material={materials.dustMat} renderOrder={4} />
       )}
 
       {/* Hero O/B supergiant stars with diffraction spikes */}
       {pointCloud.giantCount > 0 && (
-        <points geometry={geometries.giantGeo} material={materials.giantMat} />
+        <points geometry={geometries.giantGeo} material={materials.giantMat} renderOrder={5} />
       )}
 
       {/* Optional 3D hex boundary lattice on y = 0.05 */}
       {showHexBoundaries && (
-        <lineSegments geometry={geometries.hexGeo}>
+        <lineSegments geometry={geometries.hexGeo} renderOrder={6}>
           <lineBasicMaterial color="#38bdf8" transparent opacity={0.22} />
         </lineSegments>
       )}
@@ -420,6 +564,7 @@ export interface GalaxyScene3DProps {
   selectedSector: GalaxySectorHex | null;
   hoveredSector: GalaxySectorHex | null;
   showHexBoundaries: boolean;
+  showGasAndDust?: boolean;
   sectorOpacity: number;
   glowOpacity: number;
   autoRotate: boolean;

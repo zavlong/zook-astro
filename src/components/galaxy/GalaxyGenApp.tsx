@@ -11,6 +11,7 @@ import {
   Tag,
   Layers,
   RotateCw,
+  Cloud,
 } from 'lucide-react';
 import {
   GalaxyConfig,
@@ -39,6 +40,7 @@ import { GalaxySectorInspector } from './panels/GalaxySectorInspector';
 import { GalaxyParametersModal } from './modals/GalaxyParametersModal';
 import { generateGalaxy3DPointCloud } from './generation/galaxy3DPointCloudGen';
 import { GalaxyScene3D, type Galaxy3DCameraPreset } from './rendering/GalaxyScene3D';
+import { GalaxySectorTooltip } from './ui/GalaxySectorTooltip';
 
 interface GalaxyGenAppProps {
   onSelectSector: (sector: GalaxySectorHex) => void;
@@ -98,6 +100,7 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
   const [cameraPreset, setCameraPreset] = useState<Galaxy3DCameraPreset>('oblique');
   const [presetNonce, setPresetNonce] = useState<number>(0);
   const [autoRotate3D, setAutoRotate3D] = useState<boolean>(false);
+  const [showGasAndDust, setShowGasAndDust] = useState<boolean>(true);
 
   // Sync draft and persist active galaxy config when config changes
   useEffect(() => {
@@ -931,6 +934,7 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
               selectedSector={selectedSector}
               hoveredSector={hoveredSector}
               showHexBoundaries={showHexBoundaries}
+              showGasAndDust={showGasAndDust}
               sectorOpacity={sectorOpacity}
               glowOpacity={bgImageOpacity}
               autoRotate={autoRotate3D}
@@ -1305,6 +1309,14 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
             </>
           )}
 
+          {/* Floating Cursor-Following Sector Tooltip (Both 3D & 2D) */}
+          <GalaxySectorTooltip
+            sector={hoveredSector}
+            containerRef={containerRef}
+            customName={hoveredSector ? customSectorNames[hoveredSector.coord] : undefined}
+            isCached={hoveredSector ? cachedSectorCoords.has(hoveredSector.coord) : false}
+          />
+
           {/* Viewport Floating Zoom & Fit / 3D Camera Controls */}
           {showUI && (
             <div className="absolute bottom-5 left-5 flex items-center gap-1.5 bg-slate-950/85 backdrop-blur-md p-1.5 rounded-xl border border-slate-800 text-xs font-mono shadow-xl z-10">
@@ -1344,6 +1356,19 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
                 >
                   <RotateCw className={`w-3 h-3 ${autoRotate3D ? 'animate-spin' : ''}`} />
                   <span className="hidden sm:inline">Spin</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowGasAndDust((v) => !v)}
+                  className={`px-2 py-1 rounded-lg transition cursor-pointer flex items-center gap-1 text-[10px] ${
+                    showGasAndDust
+                      ? 'text-fuchsia-200 bg-fuchsia-950/80 border border-fuchsia-600/80 font-bold'
+                      : 'text-slate-400 hover:text-white hover:bg-slate-800 border border-transparent'
+                  }`}
+                  title="Toggle 3D Gas & Dark Interstellar Dust Clouds"
+                >
+                  <Cloud className="w-3 h-3" />
+                  <span className="hidden sm:inline">Clouds/Dust</span>
                 </button>
                 <div className="h-4 w-px bg-slate-800 mx-1" />
                 <span className="px-1.5 text-[10px] text-slate-400 font-mono hidden md:inline">

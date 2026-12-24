@@ -12,6 +12,8 @@ import {
   Move,
   Trash2,
   MapPin,
+  Box,
+  Map as MapIcon,
 } from 'lucide-react';
 import {
   SectorHexConfig,
@@ -136,6 +138,8 @@ export interface SectorTopToolbarProps {
   onPlaceNewSystem: (col: number, row: number) => void;
   onOpenSystemEditor: (system: SectorHexSystem) => void;
   onDeleteSystem: (system: SectorHexSystem) => void;
+  viewMode?: '2d' | '3d';
+  setViewMode?: (mode: '2d' | '3d') => void;
 }
 
 export const SectorTopToolbar: React.FC<SectorTopToolbarProps> = React.memo(
@@ -169,6 +173,8 @@ export const SectorTopToolbar: React.FC<SectorTopToolbarProps> = React.memo(
     onPlaceNewSystem,
     onOpenSystemEditor,
     onDeleteSystem,
+    viewMode = '3d',
+    setViewMode,
   }) => {
     const handleGalaxyReturn = onBackToGalaxyWithTransition || onBackToGalaxy;
 
@@ -349,6 +355,37 @@ export const SectorTopToolbar: React.FC<SectorTopToolbarProps> = React.memo(
 
             {/* Global Action Buttons */}
             <div className="flex items-center gap-2">
+              {setViewMode && (
+                <div className="flex items-center gap-0.5 bg-slate-900/90 p-0.5 rounded-xl border border-slate-800 text-xs font-mono">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('3d')}
+                    className={`px-2.5 py-1 rounded-lg transition text-[11px] cursor-pointer flex items-center gap-1.5 ${
+                      viewMode === '3d'
+                        ? 'bg-gradient-to-r from-cyan-600 to-blue-600 text-white font-bold shadow-md shadow-cyan-500/20'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                    }`}
+                    title="Switch to rotatable 2.5D/3D GPU Sector view"
+                  >
+                    <Box className="w-3.5 h-3.5" />
+                    <span>3D</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('2d')}
+                    className={`px-2.5 py-1 rounded-lg transition text-[11px] cursor-pointer flex items-center gap-1.5 ${
+                      viewMode === '2d'
+                        ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white font-bold shadow-md shadow-blue-500/20'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                    }`}
+                    title="Switch to classic 2D flat SVG sector hex map"
+                  >
+                    <MapIcon className="w-3.5 h-3.5" />
+                    <span>2D</span>
+                  </button>
+                </div>
+              )}
+
               {/* Spawn Empire Button */}
               <button
                 onClick={onStartSpawnEmpire}
