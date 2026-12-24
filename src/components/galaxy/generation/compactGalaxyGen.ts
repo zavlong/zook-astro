@@ -331,8 +331,8 @@ export function generateCompactGalaxy(galaxyData: GalaxyGridData): CompactGalaxy
     if (pCls.kind === 5 || (pCls.kind === 6 && sys.lumLsun > 40)) totalGiants++;
 
     const pickRadius = isSMBH
-      ? 5.5
-      : Math.max(1.9, Math.min(4.2, 1.9 + Math.log10(Math.max(0.1, sys.lumLsun || 1) + 1) * 0.45));
+      ? 3.8
+      : Math.max(1.2, Math.min(2.8, 1.25 + Math.log10(Math.max(0.1, sys.lumLsun || 1) + 1) * 0.32));
     const node: Sector3DSystemNode = {
       system: sys,
       x: pos.x,

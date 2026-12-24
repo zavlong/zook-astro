@@ -271,7 +271,8 @@ const SystemReticle: React.FC<{
   showBeacon?: boolean;
 }> = ({ node, color, showBeacon = false }) => {
   const geo = useMemo(() => {
-    const pos = buildCircleRingPositions(node.x, node.y, node.z, node.pickRadius * 1.38, 36);
+    const ringRadius = Math.max(0.75, Math.min(2.2, node.pickRadius * 0.48));
+    const pos = buildCircleRingPositions(node.x, node.y, node.z, ringRadius, 36);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     return g;
@@ -285,8 +286,8 @@ const SystemReticle: React.FC<{
         <lineBasicMaterial color={color} transparent opacity={0.96} />
       </lineSegments>
       {showBeacon && (
-        <mesh position={[node.x, node.y + 11, node.z]} renderOrder={7}>
-          <cylinderGeometry args={[0.14, 0.34, 22, 12, 1, true]} />
+        <mesh position={[node.x, node.y + 5, node.z]} renderOrder={7}>
+          <cylinderGeometry args={[0.06, 0.16, 10, 12, 1, true]} />
           <meshBasicMaterial
             color={color}
             transparent
@@ -544,17 +545,20 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       const sys = n.system;
       const empire = empireMap.get(sys.id);
       if (empire) {
-        items.push({ x: n.x, y: n.y, z: n.z, r: n.pickRadius * 1.15, color: empire.color });
+        const empR = Math.max(0.95, Math.min(2.4, n.pickRadius * 0.65));
+        items.push({ x: n.x, y: n.y, z: n.z, r: empR, color: empire.color });
         if (empire.homeworldSystemId === sys.id) {
-          items.push({ x: n.x, y: n.y, z: n.z, r: n.pickRadius * 1.55, color: empire.color });
+          items.push({ x: n.x, y: n.y, z: n.z, r: empR * 1.32, color: empire.color });
         }
       }
       if (showHabitableRings) {
         if (cachedSystemIds.has(sys.id)) {
-          items.push({ x: n.x, y: n.y, z: n.z, r: n.pickRadius * 0.85, color: '#10b981' });
+          const cachedR = Math.max(0.78, Math.min(1.9, n.pickRadius * 0.52));
+          items.push({ x: n.x, y: n.y, z: n.z, r: cachedR, color: '#10b981' });
         }
         if (sys.candidateHabitable) {
-          items.push({ x: n.x, y: n.y + 0.08, z: n.z, r: n.pickRadius * 0.68, color: '#34d399' });
+          const habR = Math.max(0.65, Math.min(1.6, n.pickRadius * 0.42));
+          items.push({ x: n.x, y: n.y + 0.08, z: n.z, r: habR, color: '#34d399' });
         }
       }
     }
