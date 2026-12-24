@@ -14,6 +14,7 @@ import {
   Cloud,
   Route,
   CircleDot,
+  Orbit,
 } from 'lucide-react';
 import {
   GalaxyConfig,
@@ -51,6 +52,7 @@ import {
   type CompactGalaxyResult,
 } from './generation/compactGalaxyGen';
 import { SectorScene3D } from '../sector/rendering/SectorScene3D';
+import { getWormholeArchSign } from '../sector/generation/sector3DPointCloudGen';
 import { SectorSystemTooltip } from '../sector/ui/SectorSystemTooltip';
 import {
   SectorSystemInspector,
@@ -142,6 +144,7 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
   const [selectedCompactSystem, setSelectedCompactSystem] = useState<SectorHexSystem | null>(null);
   const [hoveredCompactSystem, setHoveredCompactSystem] = useState<SectorHexSystem | null>(null);
   const [showCompactHyperlanes, setShowCompactHyperlanes] = useState<boolean>(true);
+  const [showCompactWormholes, setShowCompactWormholes] = useState<boolean>(true);
   const [showCompactHabitableRings, setShowCompactHabitableRings] = useState<boolean>(false);
 
   // Sync draft and persist active galaxy config when config changes
@@ -247,6 +250,50 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
       });
     }
     return map;
+  }, [compactGalaxy]);
+
+  const { wormholeTargetBySystemId, compactWormholeCount, compactStandardLaneCount } = useMemo(() => {
+    const map = new Map<string, string>();
+    if (!compactGalaxy) {
+      return {
+        wormholeTargetBySystemId: map,
+        compactWormholeCount: 0,
+        compactStandardLaneCount: 0,
+      };
+    }
+    const byId = new Map<string, SectorHexSystem>();
+    for (const s of compactGalaxy.gridData.systems) byId.set(s.id, s);
+    const lists = new Map<string, string[]>();
+    let whCount = 0;
+    let laneCount = 0;
+    const pushTarget = (fromId: string, toId: string) => {
+      const tgt = byId.get(toId);
+      if (!tgt) return;
+      const label = `${tgt.name} (${tgt.coord})`;
+      const arr = lists.get(fromId);
+      if (arr) {
+        if (!arr.includes(label)) arr.push(label);
+      } else {
+        lists.set(fromId, [label]);
+      }
+    };
+    for (const lane of compactGalaxy.gridData.hyperlanes) {
+      if (lane.isWormhole) {
+        whCount++;
+        pushTarget(lane.sourceId, lane.targetId);
+        pushTarget(lane.targetId, lane.sourceId);
+      } else {
+        laneCount++;
+      }
+    }
+    for (const [id, labels] of lists) {
+      map.set(id, labels.join(', '));
+    }
+    return {
+      wormholeTargetBySystemId: map,
+      compactWormholeCount: whCount,
+      compactStandardLaneCount: laneCount,
+    };
   }, [compactGalaxy]);
 
   const handleLaunchCompactStarGen = useCallback(
@@ -1097,6 +1144,7 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
               matchedSystemIds={null}
               cachedSystemIds={compactCachedSystemIds}
               showHyperlanes={showCompactHyperlanes}
+              showWormholes={showCompactWormholes}
               showHexBoundaries={showHexBoundaries}
               showNebulae={showGasAndDust}
               showHabitableRings={showCompactHabitableRings}
@@ -1230,29 +1278,65 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
               {galaxyMode === 'compact' && compactGalaxy ? (
                 <>
                   {showCompactHyperlanes &&
-                    compactGalaxy.gridData.hyperlanes.map((lane) => {
-                      const isSel =
-                        selectedCompactSystem &&
-                        (lane.sourceId === selectedCompactSystem.id ||
-                          lane.targetId === selectedCompactSystem.id);
-                      const isHov =
-                        hoveredCompactSystem &&
-                        (lane.sourceId === hoveredCompactSystem.id ||
-                          lane.targetId === hoveredCompactSystem.id);
-                      return (
-                        <line
-                          key={lane.id}
-                          x1={lane.x1}
-                          y1={lane.y1}
-                          x2={lane.x2}
-                          y2={lane.y2}
-                          stroke={isSel ? '#22d3ee' : isHov ? '#fbbf24' : '#38bdf8'}
-                          strokeWidth={isSel || isHov ? 2.6 : 1.1}
-                          strokeOpacity={isSel || isHov ? 0.92 : 0.32}
-                          className="pointer-events-none"
-                        />
-                      );
-                    })}
+                    compactGalaxy.gridData.hyperlanes
+                      .filter((lane) => !lane.isWormhole)
+                      .map((lane) => {
+                        const isSel =
+                          selectedCompactSystem &&
+                          (lane.sourceId === selectedCompactSystem.id ||
+                            lane.targetId === selectedCompactSystem.id);
+                        const isHov =
+                          hoveredCompactSystem &&
+                          (lane.sourceId === hoveredCompactSystem.id ||
+                            lane.targetId === hoveredCompactSystem.id);
+                        return (
+                          <line
+                            key={lane.id}
+                            x1={lane.x1}
+                            y1={lane.y1}
+                            x2={lane.x2}
+                            y2={lane.y2}
+                            stroke={isSel ? '#22d3ee' : isHov ? '#fbbf24' : '#38bdf8'}
+                            strokeWidth={isSel || isHov ? 2.6 : 1.1}
+                            strokeOpacity={isSel || isHov ? 0.92 : 0.32}
+                            className="pointer-events-none"
+                          />
+                        );
+                      })}
+                  {showCompactWormholes &&
+                    compactGalaxy.gridData.hyperlanes
+                      .filter((lane) => lane.isWormhole)
+                      .map((lane) => {
+                        const isSel =
+                          selectedCompactSystem &&
+                          (lane.sourceId === selectedCompactSystem.id ||
+                            lane.targetId === selectedCompactSystem.id);
+                        const isHov =
+                          hoveredCompactSystem &&
+                          (lane.sourceId === hoveredCompactSystem.id ||
+                            lane.targetId === hoveredCompactSystem.id);
+                        const dx = lane.x2 - lane.x1;
+                        const dy = lane.y2 - lane.y1;
+                        const len = Math.max(1, Math.hypot(dx, dy));
+                        const nx = -dy / len;
+                        const ny = dx / len;
+                        const bend =
+                          getWormholeArchSign(lane.id) * Math.min(180, Math.max(40, len * 0.22));
+                        const cx = (lane.x1 + lane.x2) * 0.5 + nx * bend;
+                        const cy = (lane.y1 + lane.y2) * 0.5 + ny * bend;
+                        return (
+                          <path
+                            key={lane.id}
+                            d={`M ${lane.x1} ${lane.y1} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${lane.x2} ${lane.y2}`}
+                            fill="none"
+                            stroke={isSel || isHov ? '#f5d0fe' : '#e879f9'}
+                            strokeWidth={isSel || isHov ? 3.2 : 1.8}
+                            strokeDasharray="10,6"
+                            strokeOpacity={isSel || isHov ? 0.98 : 0.72}
+                            className="pointer-events-none"
+                          />
+                        );
+                      })}
                   {compactGalaxy.gridData.systems.map((sys) => {
                     const isSMBH = sys.mass > 999999;
                     const isSel = selectedCompactSystem?.id === sys.id;
@@ -1586,6 +1670,11 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
               system={hoveredCompactSystem}
               containerRef={containerRef}
               isCached={hoveredCompactSystem ? compactCachedSystemIds.has(hoveredCompactSystem.id) : false}
+              wormholeTargetLabel={
+                hoveredCompactSystem
+                  ? wormholeTargetBySystemId.get(hoveredCompactSystem.id) ?? null
+                  : null
+              }
             />
           ) : (
             <GalaxySectorTooltip
@@ -1666,6 +1755,19 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
                     </button>
                     <button
                       type="button"
+                      onClick={() => setShowCompactWormholes((v) => !v)}
+                      className={`px-2 py-1 rounded-lg transition cursor-pointer flex items-center gap-1 text-[10px] ${
+                        showCompactWormholes
+                          ? 'text-fuchsia-200 bg-fuchsia-950/80 border border-fuchsia-500/80 font-bold'
+                          : 'text-slate-400 hover:text-white hover:bg-slate-800 border border-transparent'
+                      }`}
+                      title="Toggle Black Hole wormhole arches"
+                    >
+                      <Orbit className="w-3 h-3" />
+                      <span className="hidden sm:inline">Wormholes</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setShowCompactHabitableRings((v) => !v)}
                       className={`px-2 py-1 rounded-lg transition cursor-pointer flex items-center gap-1 text-[10px] ${
                         showCompactHabitableRings
@@ -1682,7 +1784,11 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
                 <div className="h-4 w-px bg-slate-800 mx-1" />
                 <span className="px-1.5 text-[10px] text-slate-400 font-mono hidden md:inline">
                   {galaxyMode === 'compact' && compactGalaxy
-                    ? `${compactGalaxy.gridData.systems.length.toLocaleString()} stars • ${compactGalaxy.gridData.hyperlanes.length.toLocaleString()} lanes`
+                    ? `${compactGalaxy.gridData.systems.length.toLocaleString()} stars • ${compactStandardLaneCount.toLocaleString()} lanes${
+                        compactWormholeCount > 0
+                          ? ` • ${compactWormholeCount.toLocaleString()} wormholes`
+                          : ''
+                      }`
                     : `${(galaxy3DPointCloud?.starCount ?? 0).toLocaleString()} stars`}
                 </span>
                 <div className="h-4 w-px bg-slate-800 mx-0.5 hidden lg:block" />

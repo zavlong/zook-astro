@@ -17,7 +17,9 @@ import type { SectorEmpire } from '../../../core/generation/empireGen';
 import {
   type Sector3DSceneData,
   type Sector3DSystemNode,
+  WORMHOLE_ARCH_SEGMENTS,
   buildCircleRingPositions,
+  sampleWormholeArchSegments,
 } from '../generation/sector3DPointCloudGen';
 import {
   createCloudBillboardGeometry,
@@ -348,6 +350,7 @@ export interface SectorScene3DProps {
   matchedSystemIds: Set<string> | null;
   cachedSystemIds: Set<string>;
   showHyperlanes: boolean;
+  showWormholes?: boolean;
   showHexBoundaries: boolean;
   showNebulae: boolean;
   showHabitableRings?: boolean;
@@ -410,6 +413,7 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
   matchedSystemIds,
   cachedSystemIds,
   showHyperlanes,
+  showWormholes = true,
   showHexBoundaries,
   showNebulae,
   showHabitableRings = false,
@@ -465,6 +469,18 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
     laneGeo.setAttribute('position', new THREE.BufferAttribute(sceneData.hyperlanePositions, 3));
     laneGeo.setAttribute('color', new THREE.BufferAttribute(sceneData.hyperlaneColors, 3));
 
+    const wormholeGeo =
+      sceneData.wormholePositions &&
+      sceneData.wormholeColors &&
+      (sceneData.wormholeCount ?? 0) > 0
+        ? (() => {
+            const g = new THREE.BufferGeometry();
+            g.setAttribute('position', new THREE.BufferAttribute(sceneData.wormholePositions, 3));
+            g.setAttribute('color', new THREE.BufferAttribute(sceneData.wormholeColors, 3));
+            return g;
+          })()
+        : null;
+
     const stemGeo = new THREE.BufferGeometry();
     stemGeo.setAttribute('position', new THREE.BufferAttribute(sceneData.dropStemPositions, 3));
 
@@ -489,12 +505,23 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
 
     const hitSphereGeo = new THREE.SphereGeometry(1, 10, 8);
 
-    return { starGeo, bhGeo, giantGeo, laneGeo, stemGeo, hexGeo, gasGeo, dustGeo, hitSphereGeo };
+    return {
+      starGeo,
+      bhGeo,
+      giantGeo,
+      laneGeo,
+      wormholeGeo,
+      stemGeo,
+      hexGeo,
+      gasGeo,
+      dustGeo,
+      hitSphereGeo,
+    };
   }, [sceneData]);
 
   useEffect(() => {
     return () => {
-      Object.values(geometries).forEach((g) => g.dispose());
+      Object.values(geometries).forEach((g) => g?.dispose());
     };
   }, [geometries]);
 
@@ -618,6 +645,7 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
     const cyan = [0.13, 0.83, 0.93];
     const amber = [0.98, 0.75, 0.14];
     for (const lane of gridData.hyperlanes) {
+      if (lane.isWormhole) continue;
       const hitSel = selId && (lane.sourceId === selId || lane.targetId === selId);
       const hitHov = hovId && (lane.sourceId === hovId || lane.targetId === hovId);
       if (!hitSel && !hitHov) continue;
@@ -635,6 +663,42 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
     return g;
   }, [showHyperlanes, selectedSystem?.id, hoveredSystem?.id, gridData.hyperlanes, nodeById]);
   useEffect(() => () => highlightLaneGeo?.dispose(), [highlightLaneGeo]);
+
+  // Highlighted curved wormhole arches connected to selected or hovered black hole
+  const highlightWormholeGeo = useMemo(() => {
+    const selId = selectedSystem?.id;
+    const hovId = hoveredSystem?.id;
+    if (!showWormholes || (!selId && !hovId)) return null;
+    const pts: number[] = [];
+    const cols: number[] = [];
+    const neonFuchsia: [number, number, number] = [0.96, 0.82, 1.0];
+    let ptr = 0;
+    for (const lane of gridData.hyperlanes) {
+      if (!lane.isWormhole) continue;
+      const hitSel = selId && (lane.sourceId === selId || lane.targetId === selId);
+      const hitHov = hovId && (lane.sourceId === hovId || lane.targetId === hovId);
+      if (!hitSel && !hitHov) continue;
+      const src = nodeById.get(lane.sourceId);
+      const tgt = nodeById.get(lane.targetId);
+      if (!src || !tgt) continue;
+      ptr = sampleWormholeArchSegments(
+        src,
+        tgt,
+        lane.id,
+        pts,
+        cols,
+        ptr,
+        WORMHOLE_ARCH_SEGMENTS,
+        neonFuchsia
+      );
+    }
+    if (pts.length === 0) return null;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pts), 3));
+    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(cols), 3));
+    return g;
+  }, [showWormholes, selectedSystem?.id, hoveredSystem?.id, gridData.hyperlanes, nodeById]);
+  useEffect(() => () => highlightWormholeGeo?.dispose(), [highlightWormholeGeo]);
 
   const materials = useMemo(() => {
     const starMat = new THREE.ShaderMaterial({
@@ -856,6 +920,30 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       {highlightLaneGeo && (
         <lineSegments geometry={highlightLaneGeo} renderOrder={4}>
           <lineBasicMaterial vertexColors transparent opacity={0.95} />
+        </lineSegments>
+      )}
+
+      {/* Curved 3D Black Hole Wormhole Arches */}
+      {showWormholes && geometries.wormholeGeo && (sceneData.wormholeCount ?? 0) > 0 && (
+        <lineSegments geometry={geometries.wormholeGeo} renderOrder={5}>
+          <lineBasicMaterial
+            vertexColors
+            transparent
+            opacity={0.72}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+          />
+        </lineSegments>
+      )}
+      {highlightWormholeGeo && (
+        <lineSegments geometry={highlightWormholeGeo} renderOrder={6}>
+          <lineBasicMaterial
+            vertexColors
+            transparent
+            opacity={1.0}
+            blending={THREE.AdditiveBlending}
+            depthWrite={false}
+          />
         </lineSegments>
       )}
 

@@ -9,7 +9,7 @@
  */
 
 import type { GalaxyGridData } from '../../../core/data/galaxyData';
-import type { SectorHexGridData, SectorHexSystem } from '../../../core/data/sectorData';
+import type { SectorHexGridData, SectorHexSystem, SectorHyperlane } from '../../../core/data/sectorData';
 import {
   deriveSectorSystemPropsFromSysResult,
   generateProceduralHyperlanes,
@@ -20,7 +20,9 @@ import { runRealisticGenerator, type StarGenParams } from '../../../core/generat
 import {
   type Sector3DSceneData,
   type Sector3DSystemNode,
+  WORMHOLE_ARCH_SEGMENTS,
   classifyStarVisual,
+  sampleWormholeArchSegments,
 } from '../../sector/generation/sector3DPointCloudGen';
 import {
   GALAXY_3D_HEX_RADIUS,
@@ -464,7 +466,92 @@ export function generateCompactGalaxy(galaxyData: GalaxyGridData): CompactGalaxy
     dropStemPositions[stemPtr++] = node.z;
   }
 
-  // Exact 3D hyperlane segments
+  // Deterministically pair every Black Hole with another random Black Hole (wormholes)
+  const bhIndices: number[] = [];
+  for (let i = 0; i < systems3D.length; i++) {
+    if (systems3D[i].isBH || systems3D[i].isSMBH) {
+      bhIndices.push(i);
+    }
+  }
+  const wormholeLanes: SectorHyperlane[] = [];
+  const wormholePairs: { lane: SectorHyperlane; src: Sector3DSystemNode; tgt: Sector3DSystemNode }[] = [];
+  if (bhIndices.length >= 2) {
+    const whRand = mulberry32((config.seed ^ 0x6b8b4567) >>> 0);
+    const shuffled = bhIndices.slice();
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(whRand() * (i + 1));
+      const tmp = shuffled[i];
+      shuffled[i] = shuffled[j];
+      shuffled[j] = tmp;
+    }
+
+    const pairEdges: [number, number][] = [];
+    for (let i = 0; i + 1 < shuffled.length; i += 2) {
+      pairEdges.push([shuffled[i], shuffled[i + 1]]);
+    }
+    if (shuffled.length % 2 === 1 && shuffled.length >= 3) {
+      const oddIdx = shuffled[shuffled.length - 1];
+      const smbhIdx = shuffled.find((idx) => systems3D[idx].isSMBH && idx !== oddIdx);
+      const partnerIdx = smbhIdx !== undefined ? smbhIdx : shuffled[0];
+      pairEdges.push([oddIdx, partnerIdx]);
+    }
+
+    const lyPerPx = (parsecWidth * 3.26156) / Math.max(1, sectorWidth);
+    for (let p = 0; p < pairEdges.length; p++) {
+      const [idxA, idxB] = pairEdges[p];
+      const src = systems3D[idxA];
+      const tgt = systems3D[idxB];
+      const sysA = src.system;
+      const sysB = tgt.system;
+      const lengthPx = Math.hypot(
+        sysB.x - sysA.x,
+        sysB.y - sysA.y,
+        (sysB.z ?? 0) - (sysA.z ?? 0)
+      );
+      const lane: SectorHyperlane = {
+        id: `WH-${sysA.coord}-${sysB.coord}`,
+        sourceId: sysA.id,
+        targetId: sysB.id,
+        sourceCoord: sysA.coord,
+        targetCoord: sysB.coord,
+        x1: sysA.x,
+        y1: sysA.y,
+        x2: sysB.x,
+        y2: sysB.y,
+        lengthPx: +lengthPx.toFixed(1),
+        lengthLy: +(lengthPx * lyPerPx).toFixed(1),
+        isWormhole: true,
+      };
+      wormholeLanes.push(lane);
+      wormholePairs.push({ lane, src, tgt });
+    }
+  }
+
+  const finalGridData: SectorHexGridData =
+    wormholeLanes.length > 0
+      ? {
+          ...gridData,
+          hyperlanes: [...hyperlanes, ...wormholeLanes],
+        }
+      : gridData;
+
+  const wormholePositions = new Float32Array(wormholePairs.length * WORMHOLE_ARCH_SEGMENTS * 2 * 3);
+  const wormholeColors = new Float32Array(wormholePairs.length * WORMHOLE_ARCH_SEGMENTS * 2 * 3);
+  let whPtr = 0;
+  for (let i = 0; i < wormholePairs.length; i++) {
+    const { lane, src, tgt } = wormholePairs[i];
+    whPtr = sampleWormholeArchSegments(
+      src,
+      tgt,
+      lane.id,
+      wormholePositions,
+      wormholeColors,
+      whPtr,
+      WORMHOLE_ARCH_SEGMENTS
+    );
+  }
+
+  // Exact 3D hyperlane segments (excluding wormholes, which render as curved arches)
   const validLanes = hyperlanes.filter((l) => byId.has(l.sourceId) && byId.has(l.targetId));
   const hyperlanePositions = new Float32Array(validLanes.length * 2 * 3);
   const hyperlaneColors = new Float32Array(validLanes.length * 2 * 3);
@@ -492,7 +579,7 @@ export function generateCompactGalaxy(galaxyData: GalaxyGridData): CompactGalaxy
   const galaxyCloud = generateGalaxy3DPointCloud(galaxyData);
 
   return {
-    gridData,
+    gridData: finalGridData,
     sceneData: {
       scale: 1,
       worldRadius: galaxyCloud.worldRadius,
@@ -515,6 +602,9 @@ export function generateCompactGalaxy(galaxyData: GalaxyGridData): CompactGalaxy
       hyperlanePositions,
       hyperlaneColors,
       hyperlaneCount: validLanes.length,
+      wormholePositions,
+      wormholeColors,
+      wormholeCount: wormholePairs.length,
       dropStemPositions,
       hexBorderPositions: new Float32Array(0),
       gasPositions: galaxyCloud.gasPositions,

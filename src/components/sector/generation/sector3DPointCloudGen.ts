@@ -73,6 +73,9 @@ export interface Sector3DSceneData {
   hyperlanePositions: Float32Array;
   hyperlaneColors: Float32Array;
   hyperlaneCount: number;
+  wormholePositions?: Float32Array;
+  wormholeColors?: Float32Array;
+  wormholeCount?: number;
   dropStemPositions: Float32Array;
   hexBorderPositions: Float32Array;
   gasPositions: Float32Array;
@@ -827,4 +830,84 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
     dustSeeds,
     dustCount: dustPtr,
   };
+}
+
+export const WORMHOLE_ARCH_SEGMENTS = 28;
+
+/**
+ * Deterministic arch orientation (+1 above plane, -1 below plane) keyed by lane ID
+ * so base and highlighted wormhole arches always align identically.
+ */
+export function getWormholeArchSign(laneId: string): number {
+  return (hashString(laneId) & 1) === 0 ? 1 : -1;
+}
+
+/**
+ * Samples a curved 3D quadratic Bezier arch between two nodes into line-segment
+ * vertex buffers (`segments * 2 * 3` floats written starting at `posOffset`).
+ */
+export function sampleWormholeArchSegments(
+  src: { x: number; y: number; z: number },
+  tgt: { x: number; y: number; z: number },
+  laneId: string,
+  positions: Float32Array | number[],
+  colors: Float32Array | number[],
+  posOffset: number,
+  segments: number = WORMHOLE_ARCH_SEGMENTS,
+  highlightColor?: [number, number, number]
+): number {
+  const dist3D = Math.hypot(tgt.x - src.x, tgt.y - src.y, tgt.z - src.z);
+  const archY = getWormholeArchSign(laneId) * Math.min(44, Math.max(12, dist3D * 0.24));
+  const ctrlX = (src.x + tgt.x) * 0.5;
+  const ctrlY = (src.y + tgt.y) * 0.5 + archY;
+  const ctrlZ = (src.z + tgt.z) * 0.5;
+
+  const evalPos = (t: number): [number, number, number] => {
+    const u = 1 - t;
+    return [
+      u * u * src.x + 2 * u * t * ctrlX + t * t * tgt.x,
+      u * u * src.y + 2 * u * t * ctrlY + t * t * tgt.y,
+      u * u * src.z + 2 * u * t * ctrlZ + t * t * tgt.z,
+    ];
+  };
+
+  const evalCol = (t: number): [number, number, number] => {
+    if (highlightColor) return highlightColor;
+    // Electric violet endpoints -> magenta -> cyan-violet shimmer at the apex
+    const crown = Math.sin(Math.PI * t);
+    const mid = Math.sin(Math.PI * t) ** 2;
+    const r = 0.66 + 0.25 * crown - 0.36 * mid;
+    const g = 0.24 + 0.28 * crown + 0.42 * mid;
+    const b = 0.98;
+    return [r, g, b];
+  };
+
+  let ptr = posOffset;
+  let prevP = evalPos(0);
+  let prevC = evalCol(0);
+  for (let s = 1; s <= segments; s++) {
+    const t = s / segments;
+    const curP = evalPos(t);
+    const curC = evalCol(t);
+
+    positions[ptr] = prevP[0];
+    positions[ptr + 1] = prevP[1];
+    positions[ptr + 2] = prevP[2];
+    colors[ptr] = prevC[0];
+    colors[ptr + 1] = prevC[1];
+    colors[ptr + 2] = prevC[2];
+    ptr += 3;
+
+    positions[ptr] = curP[0];
+    positions[ptr + 1] = curP[1];
+    positions[ptr + 2] = curP[2];
+    colors[ptr] = curC[0];
+    colors[ptr + 1] = curC[1];
+    colors[ptr + 2] = curC[2];
+    ptr += 3;
+
+    prevP = curP;
+    prevC = curC;
+  }
+  return ptr;
 }

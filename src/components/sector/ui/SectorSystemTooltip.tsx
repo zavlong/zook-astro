@@ -15,10 +15,11 @@ export interface SectorSystemTooltipProps {
   containerRef: React.RefObject<HTMLDivElement | null>;
   empire?: SectorEmpire | null;
   isCached?: boolean;
+  wormholeTargetLabel?: string | null;
 }
 
 export const SectorSystemTooltip: React.FC<SectorSystemTooltipProps> = React.memo(
-  ({ system, containerRef, empire = null, isCached = false }) => {
+  ({ system, containerRef, empire = null, isCached = false, wormholeTargetLabel = null }) => {
     const tooltipRef = useRef<HTMLDivElement | null>(null);
     const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
 
@@ -97,8 +98,17 @@ export const SectorSystemTooltip: React.FC<SectorSystemTooltipProps> = React.mem
         </div>
 
         {/* Badges */}
-        {(system.candidateHabitable || system.isGiantSystem || isCached || empire) && (
+        {(system.candidateHabitable ||
+          system.isGiantSystem ||
+          isCached ||
+          empire ||
+          wormholeTargetLabel) && (
           <div className="flex items-center flex-wrap gap-1 mb-2 text-[9.5px]">
+            {wormholeTargetLabel && (
+              <span className="px-1.5 py-0.5 rounded-full bg-fuchsia-950/90 text-fuchsia-200 border border-fuchsia-500/70 shadow-[0_0_8px_rgba(232,121,249,0.45)] font-sans font-semibold">
+                🌀 Wormhole → {wormholeTargetLabel}
+              </span>
+            )}
             {empire && (
               <span
                 className="px-1.5 py-0.2 rounded-full border font-sans font-semibold"

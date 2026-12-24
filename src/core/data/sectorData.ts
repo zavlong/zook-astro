@@ -81,6 +81,7 @@ export interface SectorHyperlane {
   lengthPx: number;
   lengthLy: number;
   isEdgeLane?: boolean;
+  isWormhole?: boolean;
 }
 
 export interface SectorNebulaBlob {
