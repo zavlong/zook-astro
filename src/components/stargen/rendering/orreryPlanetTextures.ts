@@ -4,9 +4,9 @@
  * Rendering layer: bakes equirectangular Surface View textures (`albedoMap` +
  * packed `dataMap`: R = bump height, G = ocean specular mask, B = lava/volcano
  * emissive) directly from `generatePlanetarySurfaceModel` with two tiers:
- *  - Fast preview (`360×180`, `iconFastMode = true`) for instant first paint
- *  - High-resolution (`720×360` planets, `512×256` moons, full model) via a
- *    prioritized sequential background queue so camera orbit stays silky smooth.
+ *  - Fast preview (`360×180`, `iconFastMode = true`) baked lazily when zooming near a body
+ *  - High-resolution (`720×360` planets, `512×256` moons, full model) baked lazily when
+ *    zoomed in closely or tracking a body via a unified prioritized sequential queue.
  */
 
 import * as THREE from 'three';
@@ -247,64 +247,103 @@ export function getOrCreateOrreryBodyTexturePack(
   return pack;
 }
 
-interface HighResJob {
+interface OrreryTextureJob {
   key: string;
   planet: RealisticPlanetBody;
   moon?: RealisticMoon | null;
   zone?: RealisticPlanetaryZone | null;
   stars?: RealisticStarNode[] | null;
-  onReady: (pack: OrreryBodyTexturePack) => void;
-  cancelled: boolean;
+  highRes: boolean;
+  priorityScore: number;
+  callbacks: Set<(pack: OrreryBodyTexturePack) => void>;
 }
 
-const hiResQueue: HighResJob[] = [];
-let hiResTimer: ReturnType<typeof setTimeout> | null = null;
+const bakeQueue: OrreryTextureJob[] = [];
+let bakeTimer: ReturnType<typeof setTimeout> | null = null;
 
-function drainHighResQueue(): void {
-  hiResTimer = null;
-  while (hiResQueue.length > 0) {
-    const job = hiResQueue.shift()!;
-    if (job.cancelled) continue;
-    const pack = getOrCreateOrreryBodyTexturePack(job.planet, job.moon, job.zone, job.stars, true);
-    if (!job.cancelled) job.onReady(pack);
-    break;
+function drainBakeQueue(): void {
+  bakeTimer = null;
+  for (let i = bakeQueue.length - 1; i >= 0; i--) {
+    if (bakeQueue[i].callbacks.size === 0) {
+      bakeQueue.splice(i, 1);
+    }
   }
-  if (hiResQueue.length > 0) {
-    hiResTimer = setTimeout(drainHighResQueue, 28);
+  if (bakeQueue.length === 0) return;
+
+  let bestIdx = 0;
+  for (let i = 1; i < bakeQueue.length; i++) {
+    if (bakeQueue[i].priorityScore > bakeQueue[bestIdx].priorityScore) {
+      bestIdx = i;
+    }
+  }
+
+  const [job] = bakeQueue.splice(bestIdx, 1);
+  const pack = getOrCreateOrreryBodyTexturePack(
+    job.planet,
+    job.moon,
+    job.zone,
+    job.stars,
+    job.highRes
+  );
+  const cbs = Array.from(job.callbacks);
+  job.callbacks.clear();
+  for (const cb of cbs) {
+    cb(pack);
+  }
+
+  if (bakeQueue.length > 0) {
+    bakeTimer = setTimeout(drainBakeQueue, 20);
   }
 }
 
 /**
- * Schedules a sequential background high-resolution texture bake (`720×360` planets,
- * `512×256` moons). Priority jobs (selected/tracked bodies) jump to the front of the queue.
+ * Schedules a lazy sequential texture bake for a planet or moon (`360×180` preview or
+ * `720×360` / `512×256` high-res). Duplicate requests share a single job and raise its
+ * `priorityScore` so zoomed/tracked bodies always bake first.
  */
-export function scheduleHighResOrreryTexture(
+export function scheduleOrreryTexture(
   planet: RealisticPlanetBody,
   moon: RealisticMoon | null | undefined,
   zone: RealisticPlanetaryZone | null | undefined,
   stars: RealisticStarNode[] | null | undefined,
-  priority: boolean,
+  options: { highRes: boolean; priorityScore: number },
   onReady: (pack: OrreryBodyTexturePack) => void
 ): () => void {
-  const cached = getCachedOrreryBodyTexturePack(planet, moon, zone, stars, true);
+  const cached = getCachedOrreryBodyTexturePack(planet, moon, zone, stars, options.highRes);
   if (cached) {
     onReady(cached);
     return () => {};
   }
 
-  const key = makeTierKey(computeSurfaceModelCacheKey(planet, moon, zone, stars), true);
-  const job: HighResJob = { key, planet, moon, zone, stars, onReady, cancelled: false };
-  if (priority) {
-    hiResQueue.unshift(job);
+  const key = makeTierKey(computeSurfaceModelCacheKey(planet, moon, zone, stars), options.highRes);
+  let job = bakeQueue.find((j) => j.key === key);
+  if (job) {
+    job.callbacks.add(onReady);
+    job.priorityScore = Math.max(job.priorityScore, options.priorityScore);
   } else {
-    hiResQueue.push(job);
+    job = {
+      key,
+      planet,
+      moon,
+      zone,
+      stars,
+      highRes: options.highRes,
+      priorityScore: options.priorityScore,
+      callbacks: new Set([onReady]),
+    };
+    bakeQueue.push(job);
   }
 
-  if (hiResTimer === null) {
-    hiResTimer = setTimeout(drainHighResQueue, 28);
+  if (bakeTimer === null) {
+    bakeTimer = setTimeout(drainBakeQueue, 16);
   }
 
+  const activeJob = job;
   return () => {
-    job.cancelled = true;
+    activeJob.callbacks.delete(onReady);
+    if (activeJob.callbacks.size === 0) {
+      const idx = bakeQueue.indexOf(activeJob);
+      if (idx >= 0) bakeQueue.splice(idx, 1);
+    }
   };
 }

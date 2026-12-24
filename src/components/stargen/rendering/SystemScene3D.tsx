@@ -17,7 +17,7 @@ import type {
   RealisticPlanetaryZone,
   RealisticStarSystemResult,
 } from '../../../core/data/starSystemData';
-import type { RealisticStarNode } from '../../../types/astrophysics';
+import type { RealisticMoon, RealisticStarNode } from '../../../types/astrophysics';
 import { useOrbitKeyboardNav } from '../../../core/rendering/useOrbitKeyboardNav';
 import {
   type System3DBeltSpec,
@@ -32,9 +32,9 @@ import {
 } from '../generation/system3DLayoutGen';
 import {
   DUMMY_DATA_TEXTURE,
+  type OrreryBodyTexturePack,
   getCachedOrreryBodyTexturePack,
-  getOrCreateOrreryBodyTexturePack,
-  scheduleHighResOrreryTexture,
+  scheduleOrreryTexture,
 } from './orreryPlanetTextures';
 import type { SelectedMapEntity } from '../types';
 
@@ -435,6 +435,182 @@ function entityMatches(a: SelectedMapEntity | null, b: SelectedMapEntity): boole
   return false;
 }
 
+function applyOrreryTexturePack(
+  material: THREE.ShaderMaterial,
+  pack: OrreryBodyTexturePack,
+  bumpScale: number
+): void {
+  material.uniforms.uAlbedoMap.value = pack.albedoMap;
+  material.uniforms.uDataMap.value = pack.dataMap;
+  material.uniforms.uTexelStep.value.set(1 / pack.width, 1 / pack.height);
+  material.uniforms.uHasTexture.value = 1.0;
+  material.uniforms.uBumpScale.value = pack.hasBump ? bumpScale : 0.0;
+}
+
+interface LazyTextureState {
+  hasLo: boolean;
+  hasHi: boolean;
+  disposed: boolean;
+  cancelLo: (() => void) | null;
+  cancelHi: (() => void) | null;
+  isTracked: boolean;
+  tmpCamDir: THREE.Vector3;
+  tmpToBody: THREE.Vector3;
+}
+
+function useLazyBodyTexture(params: {
+  material: THREE.ShaderMaterial;
+  planet: RealisticPlanetBody;
+  moon: RealisticMoon | null;
+  zone: RealisticPlanetaryZone | undefined;
+  stars: RealisticStarNode[];
+  bumpScale: number;
+  isTracked: boolean;
+}): (
+  camera: THREE.Camera,
+  viewportHeight: number,
+  worldPos: THREE.Vector3,
+  visualRadius: number
+) => void {
+  const { material, planet, moon, zone, stars, bumpScale, isTracked } = params;
+  const stateRef = useRef<LazyTextureState>({
+    hasLo: false,
+    hasHi: false,
+    disposed: false,
+    cancelLo: null,
+    cancelHi: null,
+    isTracked,
+    tmpCamDir: new THREE.Vector3(),
+    tmpToBody: new THREE.Vector3(),
+  });
+  stateRef.current.isTracked = isTracked;
+
+  useEffect(() => {
+    const s = stateRef.current;
+    s.hasLo = false;
+    s.hasHi = false;
+    s.disposed = false;
+    if (s.cancelLo) {
+      s.cancelLo();
+      s.cancelLo = null;
+    }
+    if (s.cancelHi) {
+      s.cancelHi();
+      s.cancelHi = null;
+    }
+
+    const cachedHi = getCachedOrreryBodyTexturePack(planet, moon, zone, stars, true);
+    if (cachedHi) {
+      applyOrreryTexturePack(material, cachedHi, bumpScale);
+      s.hasLo = true;
+      s.hasHi = true;
+      return () => {
+        s.disposed = true;
+      };
+    }
+
+    const cachedLo = getCachedOrreryBodyTexturePack(planet, moon, zone, stars, false);
+    if (cachedLo) {
+      applyOrreryTexturePack(material, cachedLo, bumpScale);
+      s.hasLo = true;
+    }
+
+    return () => {
+      s.disposed = true;
+      if (s.cancelLo) {
+        s.cancelLo();
+        s.cancelLo = null;
+      }
+      if (s.cancelHi) {
+        s.cancelHi();
+        s.cancelHi = null;
+      }
+    };
+  }, [material, planet, moon, zone, stars, bumpScale]);
+
+  return useMemo(
+    () =>
+      (
+        camera: THREE.Camera,
+        viewportHeight: number,
+        worldPos: THREE.Vector3,
+        visualRadius: number
+      ) => {
+        const s = stateRef.current;
+        if (s.hasHi || s.disposed) return;
+
+        const dist = camera.position.distanceTo(worldPos);
+        const fovDeg = (camera as THREE.PerspectiveCamera).fov || 46;
+        const tanHalfFov = Math.tan((fovDeg * Math.PI) / 360);
+        const diameterPx =
+          dist > 1e-6 ? (visualRadius * viewportHeight) / (dist * tanHalfFov) : 9999;
+
+        camera.getWorldDirection(s.tmpCamDir);
+        s.tmpToBody.subVectors(worldPos, camera.position);
+        const inView =
+          dist < visualRadius * 8 ||
+          s.tmpToBody.dot(s.tmpCamDir) / Math.max(1e-6, dist) > 0.35;
+        const tracked = s.isTracked;
+
+        const wantLo = tracked || (inView && diameterPx >= 24);
+        const dropLo = !tracked && (!inView || diameterPx < 16);
+        if (!s.hasLo && wantLo && !s.cancelLo) {
+          s.cancelLo = scheduleOrreryTexture(
+            planet,
+            moon,
+            zone,
+            stars,
+            {
+              highRes: false,
+              priorityScore: (tracked ? 10000 : 1000) + Math.min(900, diameterPx),
+            },
+            (pack) => {
+              s.cancelLo = null;
+              s.hasLo = true;
+              if (!s.disposed && !s.hasHi) {
+                applyOrreryTexturePack(material, pack, bumpScale);
+              }
+            }
+          );
+        } else if (dropLo && s.cancelLo) {
+          s.cancelLo();
+          s.cancelLo = null;
+        }
+
+        const wantHi = tracked || (inView && diameterPx >= 72);
+        const dropHi = !tracked && (!inView || diameterPx < 48);
+        if (!s.hasHi && wantHi && !s.cancelHi) {
+          s.cancelHi = scheduleOrreryTexture(
+            planet,
+            moon,
+            zone,
+            stars,
+            {
+              highRes: true,
+              priorityScore: (tracked ? 500 : 0) + Math.min(450, diameterPx),
+            },
+            (pack) => {
+              s.cancelHi = null;
+              s.hasLo = true;
+              s.hasHi = true;
+              if (s.cancelLo) {
+                s.cancelLo();
+                s.cancelLo = null;
+              }
+              if (!s.disposed) {
+                applyOrreryTexturePack(material, pack, bumpScale);
+              }
+            }
+          );
+        } else if (dropHi && s.cancelHi) {
+          s.cancelHi();
+          s.cancelHi = null;
+        }
+      },
+    [material, planet, moon, zone, stars, bumpScale]
+  );
+}
+
 const BeltCloud: React.FC<{ belt: System3DBeltSpec; isPlaying: boolean; speedMultiplier: number }> = ({
   belt,
   isPlaying,
@@ -605,6 +781,7 @@ const MoonNode: React.FC<{
   planetIndexInZone: number;
   moonIndex: number;
   showOrbit: boolean;
+  isTracked: boolean;
   orbitGeo: THREE.BufferGeometry;
   simTimeRef: React.MutableRefObject<number>;
   isPlaying: boolean;
@@ -618,9 +795,10 @@ const MoonNode: React.FC<{
   parentPlanet,
   zone,
   stars,
-  planetIndexInZone,
+  planetIndexInZone: _planetIndexInZone,
   moonIndex,
   showOrbit,
+  isTracked,
   orbitGeo,
   simTimeRef,
   isPlaying,
@@ -700,54 +878,18 @@ const MoonNode: React.FC<{
     };
   }, [registerBodyRef, m.zoneIdx, m.bodyIdx, m.moonIdx, moonMat, moonAtmoMat]);
 
-  // Progressive non-blocking Surface View texture baking (fast 360x180 -> high-res 512x256)
-  useEffect(() => {
-    const applyPack = (pack: ReturnType<typeof getOrCreateOrreryBodyTexturePack>) => {
-      moonMat.uniforms.uAlbedoMap.value = pack.albedoMap;
-      moonMat.uniforms.uDataMap.value = pack.dataMap;
-      moonMat.uniforms.uTexelStep.value.set(1 / pack.width, 1 / pack.height);
-      moonMat.uniforms.uHasTexture.value = 1.0;
-      moonMat.uniforms.uBumpScale.value = pack.hasBump ? 2.6 : 0.0;
-    };
+  // Lazy zoom/track-triggered Surface View texture baking (360×180 preview -> 512×256 hi-res)
+  const updateZoomTexture = useLazyBodyTexture({
+    material: moonMat,
+    planet: parentPlanet,
+    moon: m.moon,
+    zone,
+    stars,
+    bumpScale: 2.6,
+    isTracked,
+  });
 
-    const cachedHi = getCachedOrreryBodyTexturePack(parentPlanet, m.moon, zone, stars, true);
-    if (cachedHi) {
-      applyPack(cachedHi);
-      return;
-    }
-
-    let cancelled = false;
-    let fastTimer: ReturnType<typeof setTimeout> | null = null;
-    const cachedLo = getCachedOrreryBodyTexturePack(parentPlanet, m.moon, zone, stars, false);
-    if (cachedLo) {
-      applyPack(cachedLo);
-    } else {
-      const delay = Math.min(200, 80 + (planetIndexInZone * 4 + moonIndex) * 20);
-      fastTimer = setTimeout(() => {
-        if (cancelled) return;
-        applyPack(getOrCreateOrreryBodyTexturePack(parentPlanet, m.moon, zone, stars, false));
-      }, delay);
-    }
-
-    const cancelHi = scheduleHighResOrreryTexture(
-      parentPlanet,
-      m.moon,
-      zone,
-      stars,
-      false,
-      (hiPack) => {
-        if (!cancelled) applyPack(hiPack);
-      }
-    );
-
-    return () => {
-      cancelled = true;
-      if (fastTimer) clearTimeout(fastTimer);
-      cancelHi();
-    };
-  }, [parentPlanet, m.moon, zone, stars, planetIndexInZone, moonIndex, moonMat]);
-
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
     const mg = groupRef.current;
     if (!mg) return;
     const t = simTimeRef.current;
@@ -761,6 +903,7 @@ const MoonNode: React.FC<{
     );
     mg.position.set(mx, my, mz);
     mg.getWorldPosition(tmpWorld.current);
+    updateZoomTexture(state.camera, state.size.height, tmpWorld.current, m.visualRadius);
     tmpLight.current.subVectors(hostStarPosRef.current, tmpWorld.current).normalize();
     moonMat.uniforms.uLightDir.value.copy(tmpLight.current);
     if (moonAtmoMat) {
@@ -870,6 +1013,8 @@ const PlanetNode: React.FC<{
   stars: RealisticStarNode[];
   showOrbits: boolean;
   isSelected: boolean;
+  isTracked: boolean;
+  trackedTarget: SelectedMapEntity | null;
   simTimeRef: React.MutableRefObject<number>;
   isPlaying: boolean;
   registerBodyRef: (key: string, group: THREE.Group | null) => void;
@@ -883,6 +1028,8 @@ const PlanetNode: React.FC<{
   stars,
   showOrbits,
   isSelected,
+  isTracked,
+  trackedTarget,
   simTimeRef,
   isPlaying,
   registerBodyRef,
@@ -1000,54 +1147,18 @@ const PlanetNode: React.FC<{
     };
   }, [registerBodyRef, spec.zoneIdx, spec.bodyIdx, orbitGeo, planetMat, atmoMat, ringMat, moonOrbits]);
 
-  // Progressive non-blocking Surface View texture baking (fast 360x180 -> high-res 720x360)
-  useEffect(() => {
-    const applyPack = (pack: ReturnType<typeof getOrCreateOrreryBodyTexturePack>) => {
-      planetMat.uniforms.uAlbedoMap.value = pack.albedoMap;
-      planetMat.uniforms.uDataMap.value = pack.dataMap;
-      planetMat.uniforms.uTexelStep.value.set(1 / pack.width, 1 / pack.height);
-      planetMat.uniforms.uHasTexture.value = 1.0;
-      planetMat.uniforms.uBumpScale.value = pack.hasBump ? 2.4 : 0.0;
-    };
+  // Lazy zoom/track-triggered Surface View texture baking (360×180 preview -> 720×360 hi-res)
+  const updateZoomTexture = useLazyBodyTexture({
+    material: planetMat,
+    planet: spec.planet,
+    moon: null,
+    zone,
+    stars,
+    bumpScale: 2.4,
+    isTracked,
+  });
 
-    const cachedHi = getCachedOrreryBodyTexturePack(spec.planet, null, zone, stars, true);
-    if (cachedHi) {
-      applyPack(cachedHi);
-      return;
-    }
-
-    let cancelled = false;
-    let fastTimer: ReturnType<typeof setTimeout> | null = null;
-    const cachedLo = getCachedOrreryBodyTexturePack(spec.planet, null, zone, stars, false);
-    if (cachedLo) {
-      applyPack(cachedLo);
-    } else {
-      const delay = Math.min(180, (spec.zoneIdx * 6 + spec.planetIndexInZone) * 18);
-      fastTimer = setTimeout(() => {
-        if (cancelled) return;
-        applyPack(getOrCreateOrreryBodyTexturePack(spec.planet, null, zone, stars, false));
-      }, delay);
-    }
-
-    const cancelHi = scheduleHighResOrreryTexture(
-      spec.planet,
-      null,
-      zone,
-      stars,
-      isSelected,
-      (hiPack) => {
-        if (!cancelled) applyPack(hiPack);
-      }
-    );
-
-    return () => {
-      cancelled = true;
-      if (fastTimer) clearTimeout(fastTimer);
-      cancelHi();
-    };
-  }, [spec.planet, spec.zoneIdx, spec.planetIndexInZone, zone, stars, isSelected, planetMat]);
-
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
     const g = groupRef.current;
     if (!g) return;
     const t = simTimeRef.current;
@@ -1063,6 +1174,7 @@ const PlanetNode: React.FC<{
 
     // Update star-direction light vector so day/night terminator tracks host star
     g.getWorldPosition(tmpWorld.current);
+    updateZoomTexture(state.camera, state.size.height, tmpWorld.current, spec.visualRadius);
     tmpLight.current.subVectors(hostStarPosRef.current, tmpWorld.current).normalize();
     planetMat.uniforms.uLightDir.value.copy(tmpLight.current);
     if (atmoMat) {
@@ -1192,6 +1304,12 @@ const PlanetNode: React.FC<{
             planetIndexInZone={spec.planetIndexInZone}
             moonIndex={mi}
             showOrbit={showOrbits}
+            isTracked={entityMatches(trackedTarget, {
+              kind: 'moon',
+              zoneIdx: m.zoneIdx,
+              bodyIdx: m.bodyIdx,
+              moonIdx: m.moonIdx,
+            })}
             orbitGeo={moonOrbits[mi]}
             simTimeRef={simTimeRef}
             isPlaying={isPlaying}
@@ -1659,6 +1777,12 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
                   zoneIdx: p.zoneIdx,
                   bodyIdx: p.bodyIdx,
                 })}
+                isTracked={entityMatches(trackedTarget, {
+                  kind: 'planet',
+                  zoneIdx: p.zoneIdx,
+                  bodyIdx: p.bodyIdx,
+                })}
+                trackedTarget={trackedTarget}
                 simTimeRef={simTimeRef}
                 isPlaying={isPlaying}
                 registerBodyRef={registerBodyRef}
