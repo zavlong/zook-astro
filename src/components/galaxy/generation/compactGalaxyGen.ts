@@ -125,85 +125,104 @@ export function generateCompactGalaxy(galaxyData: GalaxyGridData): CompactGalaxy
     if (morphology === 'empty' || s.density <= 0.005) continue;
 
     const rand = mulberry32((s.seed ^ 0x4f1bbcdc) >>> 0);
-    const isCoreSMBH = s.col === 25 && s.row === 25;
+    const isCoreCell = s.col === 25 && s.row === 25;
 
-    // Density = direct probability that a star spawns in this galaxy hex
-    if (!isCoreSMBH && rand() >= Math.min(1.0, s.density)) continue;
+    // Multi-star spawning from density: e.g. 1.5 -> 1 guaranteed + 50% chance of 2nd, 2.0 -> 2 guaranteed
+    const wholeCount = Math.floor(s.density);
+    const fracChance = s.density - wholeCount;
+    let spawnCount = Math.min(8, wholeCount + (rand() < fracChance ? 1 : 0));
+    if (isCoreCell && spawnCount < 1) spawnCount = 1;
+    if (spawnCount <= 0) continue;
 
-    const jAng = rand() * Math.PI * 2;
-    const jMag = isCoreSMBH ? 0 : Math.sqrt(rand()) * 0.42;
-
-    // Match 2D SVG coordinates with GalaxyGenApp pointy-topped hex layout
+    // Match 2D SVG & 3D world center with GalaxyGenApp pointy-topped hex layout
     const xOffset = s.row % 2 === 1 ? COMPACT_SVG_HEX_WIDTH * 0.5 : 0;
     const svgCx = (s.col - 1) * COMPACT_SVG_COL_SPACING + COMPACT_SVG_HEX_RADIUS + xOffset + 40;
     const svgCy = (s.row - 1) * COMPACT_SVG_ROW_SPACING + COMPACT_SVG_HEX_RADIUS + 40;
-    const svgX = +(svgCx + Math.cos(jAng) * jMag * COMPACT_SVG_HEX_RADIUS).toFixed(1);
-    const svgY = +(svgCy + Math.sin(jAng) * jMag * COMPACT_SVG_HEX_RADIUS).toFixed(1);
-
-    // Exact 3D XZ + vertical scale height matching galaxy3DPointCloudGen
     const worldCenter = sectorToWorldXZ(s.col, s.row, columns, rows);
-    const wx = worldCenter.x + Math.cos(jAng) * jMag * GALAXY_3D_HEX_RADIUS;
-    const wz = worldCenter.z + Math.sin(jAng) * jMag * GALAXY_3D_HEX_RADIUS;
     const sigY = verticalScaleHeight(s.rNorm, morphology, coreRadiusFraction);
-    const wy = isCoreSMBH ? 0 : gaussian(rand) * sigY;
+    const baseAngle = rand() * Math.PI * 2;
 
-    const mass = isCoreSMBH ? 1000000 : sampleCompactMass(rand, s.density);
-    const age = isCoreSMBH
-      ? s.meanAge
-      : +Math.max(
-          0.1,
-          Math.min(12.8, s.meanAge + (rand() - 0.5) * Math.max(0.8, s.ageRange || 2.0))
-        ).toFixed(2);
-    const feh = isCoreSMBH
-      ? Math.max(0.2, s.metallicityMean)
-      : +Math.max(-1.8, Math.min(0.55, s.metallicityMean + gaussian(rand) * 0.16)).toFixed(2);
+    // Inherit age and metallicity directly from the corresponding galaxy sector
+    const sectorAge = +Math.max(0.1, Math.min(12.8, s.meanAge)).toFixed(2);
+    const sectorFeh = +Math.max(-1.8, Math.min(0.55, s.metallicityMean)).toFixed(2);
 
-    const id = isCoreSMBH ? 'COMPACT-2525-SMBH' : `CG-${config.seed}-${s.coord}`;
-    const name = isCoreSMBH
-      ? 'Sagittarius A* (Galactic SMBH)'
-      : generateCompactStarName(s.col, s.row, rand);
+    for (let k = 0; k < spawnCount; k++) {
+      const isCoreSMBH = isCoreCell && k === 0;
+      let jAng = 0;
+      let jMag = 0;
+      if (!isCoreSMBH) {
+        if (spawnCount === 1) {
+          jAng = rand() * Math.PI * 2;
+          jMag = Math.sqrt(rand()) * 0.42;
+        } else {
+          jAng = baseAngle + (k / spawnCount) * Math.PI * 2 + (rand() - 0.5) * 0.55;
+          jMag = 0.36 + rand() * 0.42;
+        }
+      }
 
-    const params: StarGenParams = {
-      sysMass: mass,
-      age,
-      feh,
-      id,
-      name,
-      forcedMult: 'auto',
-    };
-    const sysResult = runRealisticGenerator(params);
-    const sys = deriveSectorSystemPropsFromSysResult(
-      sysResult,
-      s.col,
-      s.row,
-      svgX,
-      svgY,
-      {
-        seed: config.seed,
-        name: config.name,
-        columns,
-        rows,
-        density: config.overallDensityScale,
-        meanAge: galaxyData.stats.avgAge,
-        ageSigma: 2.0,
-        metallicityMean: galaxyData.stats.avgMetallicity,
-        metallicitySigma: 0.2,
-        hasNebula: true,
-      },
-      sectorWidth,
-      sectorHeight,
-      parsecWidth,
-      parsecHeight,
-      id,
-      name
-    );
-    if (isCoreSMBH) {
-      sys.influenceRadius = 36;
-      sys.glowColor = '#a855f7';
+      const svgX = +(svgCx + Math.cos(jAng) * jMag * COMPACT_SVG_HEX_RADIUS).toFixed(1);
+      const svgY = +(svgCy + Math.sin(jAng) * jMag * COMPACT_SVG_HEX_RADIUS).toFixed(1);
+
+      const wx = worldCenter.x + Math.cos(jAng) * jMag * GALAXY_3D_HEX_RADIUS;
+      const wz = worldCenter.z + Math.sin(jAng) * jMag * GALAXY_3D_HEX_RADIUS;
+      const wy = isCoreSMBH ? 0 : gaussian(rand) * sigY;
+
+      const mass = isCoreSMBH ? 1000000 : sampleCompactMass(rand, s.density);
+      const id = isCoreSMBH
+        ? 'COMPACT-2525-SMBH'
+        : k === 0
+        ? `CG-${config.seed}-${s.coord}`
+        : `CG-${config.seed}-${s.coord}-${k + 1}`;
+      const coord = k === 0 ? s.coord : `${s.coord}-${k + 1}`;
+      const name = isCoreSMBH
+        ? 'Sagittarius A* (Galactic SMBH)'
+        : generateCompactStarName(s.col, s.row, rand);
+
+      const params: StarGenParams = {
+        sysMass: mass,
+        age: sectorAge,
+        feh: sectorFeh,
+        id,
+        name,
+        forcedMult: 'auto',
+      };
+      const sysResult = runRealisticGenerator(params);
+      const sys = deriveSectorSystemPropsFromSysResult(
+        sysResult,
+        s.col,
+        s.row,
+        svgX,
+        svgY,
+        {
+          seed: config.seed,
+          name: config.name,
+          columns,
+          rows,
+          density: config.overallDensityScale,
+          meanAge: s.meanAge,
+          ageSigma: 2.0,
+          metallicityMean: s.metallicityMean,
+          metallicitySigma: 0.2,
+          hasNebula: true,
+        },
+        sectorWidth,
+        sectorHeight,
+        parsecWidth,
+        parsecHeight,
+        id,
+        name
+      );
+      if (k > 0) {
+        sys.coord = coord;
+      }
+      if (isCoreSMBH) {
+        sys.influenceRadius = 36;
+        sys.glowColor = '#a855f7';
+      }
+
+      systems.push(sys);
+      nodePositions3D.push({ x: wx, y: wy, z: wz });
     }
-
-    systems.push(sys);
-    nodePositions3D.push({ x: wx, y: wy, z: wz });
   }
 
   // Empty hexVertices avoids artificial perimeter edge-stubs
