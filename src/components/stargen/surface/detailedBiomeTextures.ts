@@ -72,7 +72,15 @@ export function getBiomeTextureArchetype(
   surfaceModel: PlanetarySurfaceModel
 ): BiomeTextureArchetype {
   // Volcanic / Molten
-  if (biomeId === 14 || biomeId === 15 || biomeId === 22 || surfaceModel.isMoltenWorld) {
+  if (
+    biomeId === 14 ||
+    biomeId === 15 ||
+    biomeId === 22 ||
+    biomeId === 24 ||
+    biomeId === 25 ||
+    biomeId === 26 ||
+    surfaceModel.isMoltenWorld
+  ) {
     return 'VESICULAR_BASALT';
   }
 

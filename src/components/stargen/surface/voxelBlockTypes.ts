@@ -20,6 +20,8 @@ export const VOXEL_BLOCK = {
   CLOUDS: 10,
   MUD: 11,
   SNOW: 12,
+  WATER: 13,
+  ALGAL_MAT: 14,
 } as const;
 
 export type VoxelBlockId = (typeof VOXEL_BLOCK)[keyof typeof VOXEL_BLOCK];
@@ -32,6 +34,7 @@ export interface VoxelBlockMeta {
   atlasSlot: number; // 0..15 in 4x4 atlas
   isEmissive?: boolean;
   isCloud?: boolean;
+  isLiquid?: boolean;
 }
 
 export const VOXEL_BLOCK_REGISTRY: VoxelBlockMeta[] = [
@@ -47,6 +50,8 @@ export const VOXEL_BLOCK_REGISTRY: VoxelBlockMeta[] = [
   { id: VOXEL_BLOCK.CLOUDS, key: 'clouds', label: 'Cloud Vapor', filename: 'clouds.png', atlasSlot: 9, isCloud: true },
   { id: VOXEL_BLOCK.MUD, key: 'mud', label: 'Alluvial Mud', filename: 'mud.png', atlasSlot: 10 },
   { id: VOXEL_BLOCK.SNOW, key: 'snow', label: 'Alpine Snow', filename: 'snow.png', atlasSlot: 11 },
+  { id: VOXEL_BLOCK.WATER, key: 'water', label: 'Liquid Water / Solvent', filename: 'water.png', atlasSlot: 12, isLiquid: true },
+  { id: VOXEL_BLOCK.ALGAL_MAT, key: 'algal_mat', label: 'Algal Mat / Biofilm', filename: 'algal_mat.png', atlasSlot: 13 },
 ];
 
 export const BLOCK_META_BY_ID: Record<number, VoxelBlockMeta> = Object.fromEntries(
@@ -61,19 +66,32 @@ export function classifySurfaceBlockType(params: {
   isIce: boolean;
   isLava: boolean;
   isOcean: boolean;
+  isAlgalSurface?: boolean;
   hasBiosphere: boolean;
   hasLiquid: boolean;
   hY: number;
   seaLevelY: number;
   maxSlope: number;
 }): VoxelBlockId {
-  const { biomeId, isIce, isLava, isOcean, hasBiosphere, hasLiquid, hY, seaLevelY, maxSlope } = params;
+  const {
+    biomeId,
+    isIce,
+    isLava,
+    isOcean,
+    isAlgalSurface,
+    hasBiosphere,
+    hasLiquid,
+    hY,
+    seaLevelY,
+    maxSlope,
+  } = params;
 
   if (isLava) return VOXEL_BLOCK.LAVA;
-  if (isOcean || (hasLiquid && seaLevelY > hY)) return VOXEL_BLOCK.MUD;
+  if (isOcean || (hasLiquid && seaLevelY > hY && biomeId <= 2)) return VOXEL_BLOCK.MUD;
   if (hY > 52) return VOXEL_BLOCK.SNOW;
   if (isIce || biomeId === 8 || biomeId === 13 || biomeId === 18 || biomeId === 21) return VOXEL_BLOCK.ICE;
   if (maxSlope >= 3) return VOXEL_BLOCK.STONE;
+  if (isAlgalSurface) return VOXEL_BLOCK.ALGAL_MAT;
   if (hasLiquid && Math.abs(hY - seaLevelY) <= 1) return VOXEL_BLOCK.SAND;
   if (biomeId === 10 || biomeId === 9) return VOXEL_BLOCK.SAND;
   if (biomeId === 14) return VOXEL_BLOCK.BASALT;

@@ -5,6 +5,8 @@ import {
   computeSurfaceModelCacheKey,
   getCachedPlanetarySurfaceModel,
   iconSurfaceModelCache,
+  isLavaOceanBiomeId,
+  isWaterOceanBiomeId,
   surfaceModelCache,
 } from './data/surfaceModelData';
 import type {
@@ -18,7 +20,13 @@ import type {
   SurfacePointTelemetry,
 } from './data/surfaceModelData';
 
-export { BIOMES, computeSurfaceModelCacheKey, getCachedPlanetarySurfaceModel };
+export {
+  BIOMES,
+  computeSurfaceModelCacheKey,
+  getCachedPlanetarySurfaceModel,
+  isLavaOceanBiomeId,
+  isWaterOceanBiomeId,
+};
 export type {
   AtmosphereCloudPalette,
   CrustCompositionPalette,
@@ -3027,11 +3035,11 @@ export function generatePlanetarySurfaceModel(
         craterGrid[idx] = 0;
         const magmaDepthRatio = (localMagmaLevel - hNorm) / Math.max(0.001, localMagmaLevel);
         if (magmaDepthRatio > 0.6) {
-          biomeGrid[idx] = 0; // Abyssal Magma Trench
+          biomeGrid[idx] = 24; // Abyssal Magma Trench
         } else if (magmaDepthRatio > 0.25) {
-          biomeGrid[idx] = 1; // Deep Magma Ocean
+          biomeGrid[idx] = 25; // Deep Magma Ocean
         } else {
-          biomeGrid[idx] = 2; // Shallow Magma Sea
+          biomeGrid[idx] = 26; // Shallow Magma Sea
         }
       } else if (volcVal > 0.38) {
         biomeGrid[idx] = 22; // Active Volcanic Shield & Basalt Edifice (solid rock cone above magma sea level)
@@ -3575,7 +3583,7 @@ export function generatePlanetarySurfaceModel(
             for (let dx = -1; dx <= 1; dx++) {
               const nx = (x + dx + width) % width;
               const nb = tempBiomes[ny * width + nx];
-              if (nb <= 2 || nb === 23 || nb === 21 || nb === 22) continue;
+              if (isWaterOceanBiomeId(nb) || isLavaOceanBiomeId(nb) || nb === 21 || nb === 22) continue;
               const weight = dx === 0 && ny === y ? 2 : 1;
               counts[nb] += weight;
               if (nb === bCenter && !(dx === 0 && ny === y)) sameCount++;
@@ -3654,8 +3662,8 @@ export function generatePlanetarySurfaceModel(
         for (let x = 0; x < width; x++) {
           const idx = y * width + x;
           const bCenter = biomeGrid[idx];
-          const isWaterCenter = !isNoSurface && (bCenter <= 2 || bCenter === 23);
-          if (isWaterCenter || volcanoGrid[idx] > 1.1) {
+          const isLiquidCenter = !isNoSurface && (isWaterOceanBiomeId(bCenter) || isLavaOceanBiomeId(bCenter));
+          if (isLiquidCenter || volcanoGrid[idx] > 1.1) {
             dst[idx * 3] = src[idx * 3];
             dst[idx * 3 + 1] = src[idx * 3 + 1];
             dst[idx * 3 + 2] = src[idx * 3 + 2];
@@ -3671,8 +3679,8 @@ export function generatePlanetarySurfaceModel(
               const nx = (x + dx + width) % width;
               const nIdx = ny * width + nx;
               const nBiome = biomeGrid[nIdx];
-              const isWaterNeighbor = !isNoSurface && (nBiome <= 2 || nBiome === 23);
-              if (isWaterNeighbor || volcanoGrid[nIdx] > 1.1) continue;
+              const isLiquidNeighbor = !isNoSurface && (nBiome <= 2 || nBiome === 23 || isLavaOceanBiomeId(nBiome));
+              if (isLiquidNeighbor || volcanoGrid[nIdx] > 1.1) continue;
               const w = dx === 0 && dy === 0 ? 4 : dx === 0 || dy === 0 ? 2 : 1;
               sumR += src[nIdx * 3] * w;
               sumG += src[nIdx * 3 + 1] * w;
@@ -4126,15 +4134,17 @@ export function evaluateSurfaceMapTexel(
   const h = hypsometry[idx];
   const volcVal = volcanoGrid[idx];
   const biomeId = biomeGrid[idx];
-  // Any cell with biomeId 0, 1, 2, or 23 (Algal Sea) is liquid water/ocean (including small meltwater patches > 273 K on ice-dominated worlds!)
-  const isWater = !isNoSurface && (biomeId === 0 || biomeId === 1 || biomeId === 2 || biomeId === 23);
-  const isMoltenLiquid = isWater && (isMoltenWorld || seaPalette.solventKey === 'Silicate Magma');
+  // Liquid water/solvent oceans (0, 1, 2, 17, 23) vs dedicated molten lava oceans (24, 25, 26)
+  const isWater = !isNoSurface && isWaterOceanBiomeId(biomeId);
+  const isLavaOcean = !isNoSurface && isLavaOceanBiomeId(biomeId);
+  const isLiquidSurface = isWater || isLavaOcean;
+  const isMoltenLiquid = isLavaOcean || (isWater && (isMoltenWorld || seaPalette.solventKey === 'Silicate Magma'));
   const isIceCell = biomeId === 8 || biomeId === 13 || biomeId === 18 || biomeId === 21;
   const isFrozenSeaIce =
     !isNoSurface &&
     !isIcyWorld &&
     hasLiquid &&
-    !isWater &&
+    !isLiquidSurface &&
     isIceCell &&
     h <= seaLevelNormalized &&
     volcVal < 0.35;
@@ -4147,7 +4157,7 @@ export function evaluateSurfaceMapTexel(
   const rawDhdy = (clampSea(hypsometry[yDown * width + gx]) - clampSea(hypsometry[yUp * width + gx])) * 0.5;
 
   const dhdx =
-    isWater && activeLayer === 'satellite'
+    isLiquidSurface && activeLayer === 'satellite'
       ? 0
       : isFrozenSeaIce
       ? rawDhdx * 0.18
@@ -4155,7 +4165,7 @@ export function evaluateSurfaceMapTexel(
       ? rawDhdx * 0.58
       : rawDhdx;
   const dhdy =
-    isWater && activeLayer === 'satellite'
+    isLiquidSurface && activeLayer === 'satellite'
       ? 0
       : isFrozenSeaIce
       ? rawDhdy * 0.18
@@ -4167,10 +4177,19 @@ export function evaluateSurfaceMapTexel(
   let r = 0;
   let g = 0;
   let b = 0;
-  let isSelfLuminous = volcVal > 1.1 || biomeId === 15;
+  let isSelfLuminous = volcVal > 1.1 || biomeId === 15 || isLavaOcean;
 
   if (activeLayer === 'satellite' || activeLayer === 'biomes') {
-    if (isWater) {
+    if (isLavaOcean) {
+      isSelfLuminous = true;
+      const magmaTrench = seaPalette.solventKey === 'Silicate Magma' ? seaPalette.trenchRgb : [122, 18, 4];
+      const magmaDeep = seaPalette.solventKey === 'Silicate Magma' ? seaPalette.deepRgb : [200, 45, 8];
+      const magmaShallow = seaPalette.solventKey === 'Silicate Magma' ? seaPalette.shallowRgb : [245, 106, 18];
+      const rgb = biomeId === 24 ? magmaTrench : biomeId === 25 ? magmaDeep : magmaShallow;
+      r = rgb[0];
+      g = rgb[1];
+      b = rgb[2];
+    } else if (isWater) {
       if (isMoltenLiquid) isSelfLuminous = true;
       const depthRatio =
         h < seaLevelNormalized
@@ -4311,14 +4330,14 @@ export function evaluateSurfaceMapTexel(
       if (applyReliefInSatellite) {
         const craterProm = surfaceModel.craterProminence || 1.0;
         const craterReliefMult = craterGrid[idx] > 0.04 ? 0.85 + 0.35 * craterProm : 1.0;
-        const bumpScale = (isWater ? 0 : biomeId === 15 ? 24 : 46) * craterReliefMult;
+        const bumpScale = (isLiquidSurface ? 0 : biomeId === 15 ? 24 : 46) * craterReliefMult;
         const nx = -dhdx * bumpScale;
         const ny = -dhdy * bumpScale;
         const nz = 1.0;
         const invLen = 1.0 / Math.sqrt(nx * nx + ny * ny + nz * nz);
         const NdotL = (nx * Lx + ny * Ly + nz * Lz) * invLen;
         const reliefShade =
-          volcVal > 1.1
+          volcVal > 1.1 || isLavaOcean
             ? 1.0
             : biomeId === 15
             ? 0.95 + (NdotL - Lz) * 0.55
@@ -4350,12 +4369,14 @@ export function evaluateSurfaceMapTexel(
       b = Math.max(0, Math.min(255, Math.round(b)));
     }
   } else if (activeLayer === 'topography') {
-    if (isWater) {
+    if (isLiquidSurface) {
       const depthRatio =
         h < seaLevelNormalized
           ? Math.max(0, Math.min(1, (seaLevelNormalized - h) / Math.max(0.001, seaLevelNormalized)))
-          : biomeId === 1
+          : biomeId === 1 || biomeId === 25
           ? 0.42
+          : biomeId === 0 || biomeId === 24
+          ? 0.78
           : 0.14;
       r = Math.round(seaPalette.trenchRgb[0] + (seaPalette.shallowRgb[0] - seaPalette.trenchRgb[0]) * (1 - depthRatio) * 0.82);
       g = Math.round(seaPalette.trenchRgb[1] + (seaPalette.shallowRgb[1] - seaPalette.trenchRgb[1]) * (1 - depthRatio) * 0.82);
@@ -4417,7 +4438,7 @@ export function evaluateSurfaceMapTexel(
         b = Math.round(mtnBase[2] + (peakBase[2] - mtnBase[2]) * t);
       }
     }
-    const topoBump = isWater ? 14 : 34;
+    const topoBump = isLiquidSurface ? 14 : 34;
     const nx = -dhdx * topoBump;
     const ny = -dhdy * topoBump;
     const invLen = 1.0 / Math.sqrt(nx * nx + ny * ny + 1.0);
@@ -4612,13 +4633,15 @@ export function sampleSurfacePoint(
   const hNorm = model.hypsometry[idx];
   const volcVal = model.volcanoGrid[idx];
   const biomeId = model.biomeGrid[idx];
-  const isOcean = !model.isNoSurface && (biomeId === 0 || biomeId === 1 || biomeId === 2 || biomeId === 23);
+  const isOcean = !model.isNoSurface && isWaterOceanBiomeId(biomeId);
+  const isLavaOcean = !model.isNoSurface && isLavaOceanBiomeId(biomeId);
   const isIceCell = biomeId === 8 || biomeId === 13 || biomeId === 18 || biomeId === 21;
   const isFrozenSea =
     !model.isNoSurface &&
     !model.isIcyWorld &&
     model.hasLiquid &&
     !isOcean &&
+    !isLavaOcean &&
     (isIceCell || biomeId === 14) &&
     hNorm <= model.seaLevelNormalized &&
     volcVal < 0.35;
@@ -4627,6 +4650,7 @@ export function sampleSurfacePoint(
     !model.isIcyWorld &&
     model.hasLiquid &&
     !isOcean &&
+    !isLavaOcean &&
     !isFrozenSea &&
     biomeId === 10 &&
     hNorm <= model.seaLevelNormalized &&
@@ -4634,12 +4658,14 @@ export function sampleSurfacePoint(
 
   let elevationKm = 0;
   if (!model.isNoSurface) {
-    if (isOcean || isBoiledSeaBasin) {
+    if (isOcean || isLavaOcean || isBoiledSeaBasin) {
       const depthRatio =
         hNorm < model.seaLevelNormalized
           ? Math.max(0.02, (model.seaLevelNormalized - hNorm) / Math.max(0.001, model.seaLevelNormalized))
-          : biomeId === 1
+          : biomeId === 1 || biomeId === 25
           ? 0.25
+          : biomeId === 0 || biomeId === 24
+          ? 0.55
           : 0.08;
       elevationKm = +(depthRatio * model.minElevationKm).toFixed(2);
     } else if (isFrozenSea) {
@@ -4691,6 +4717,19 @@ export function sampleSurfacePoint(
   } else if (volcVal > 0.38) {
     biomeName = 'Volcanic Shield Cone';
     biomeColor = '#4a2518';
+  } else if (isLavaOcean) {
+    const pal = model.seaPalette;
+    const usePal = pal.solventKey === 'Silicate Magma';
+    if (biomeId === 24) {
+      biomeName = 'Abyssal Magma Trench';
+      biomeColor = usePal ? rgbToHex(pal.trenchRgb) : '#7a1204';
+    } else if (biomeId === 25) {
+      biomeName = 'Deep Magma Ocean';
+      biomeColor = usePal ? rgbToHex(pal.deepRgb) : '#c82d08';
+    } else {
+      biomeName = 'Shallow Magma Sea';
+      biomeColor = usePal ? rgbToHex(pal.shallowRgb) : '#f56a12';
+    }
   } else if (isOcean) {
     const pal = model.seaPalette;
     const fp = model.floraPalette;

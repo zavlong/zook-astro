@@ -227,6 +227,7 @@ export class VoxelSectorWorkerPool {
         job.resolve({
           chunkMeta: msg.chunkMeta,
           solid: msg.solid,
+          liquid: msg.liquid,
           emissive: msg.emissive,
           clouds: msg.clouds,
           outerSkirt: msg.outerSkirt,
@@ -280,6 +281,7 @@ export class VoxelSectorWorkerPool {
     return {
       chunkMeta,
       solid: buildSmoothedChunkMeshBuffers(chunk, 'solid', { smoothPasses: params.smoothPasses, uvScale: 0.055 }),
+      liquid: buildSmoothedChunkMeshBuffers(chunk, 'liquid', { smoothPasses: 0, uvScale: 0.06 }),
       emissive: buildSmoothedChunkMeshBuffers(chunk, 'emissive', { smoothPasses: Math.min(2, params.smoothPasses), uvScale: 0.08 }),
       clouds: buildSmoothedChunkMeshBuffers(chunk, 'clouds', { smoothPasses: Math.min(2, params.smoothPasses), uvScale: 0.05 }),
       outerSkirt: generateOuterLowResTerrainBuffers(chunk, surfaceModel, pixelBuffer, planetCtx, planet, moon),

@@ -32,7 +32,7 @@ const FACE_DEFS: Array<{
  */
 export function buildSmoothedChunkMeshBuffers(
   chunk: VoxelChunkData,
-  targetGroup: 'solid' | 'emissive' | 'clouds',
+  targetGroup: 'solid' | 'liquid' | 'emissive' | 'clouds',
   options: { smoothPasses?: number; uvScale?: number } = {}
 ): RawVoxelMeshBuffers | null {
   const { dimX, dimY, dimZ, halfX, halfZ, worldBaseY, occ, solidHeights, colRgb } = chunk;
@@ -40,21 +40,39 @@ export function buildSmoothedChunkMeshBuffers(
 
   const matchesTarget = (t: number): boolean => {
     if (t === VOXEL_BLOCK.AIR) return false;
+    if (targetGroup === 'liquid') return t === VOXEL_BLOCK.WATER;
     if (targetGroup === 'emissive') return t === VOXEL_BLOCK.LAVA;
     if (targetGroup === 'clouds') return t === VOXEL_BLOCK.CLOUDS;
-    return t !== VOXEL_BLOCK.LAVA && t !== VOXEL_BLOCK.CLOUDS;
+    return (
+      t !== VOXEL_BLOCK.WATER &&
+      t !== VOXEL_BLOCK.LAVA &&
+      t !== VOXEL_BLOCK.CLOUDS
+    );
   };
 
   const isOpaqueNeighbor = (t: number): boolean => {
     if (targetGroup === 'clouds') return t === VOXEL_BLOCK.CLOUDS;
-    return t !== VOXEL_BLOCK.AIR && t !== VOXEL_BLOCK.CLOUDS;
+    if (targetGroup === 'liquid') return t !== VOXEL_BLOCK.AIR && t !== VOXEL_BLOCK.CLOUDS;
+    return t !== VOXEL_BLOCK.AIR && t !== VOXEL_BLOCK.CLOUDS && t !== VOXEL_BLOCK.WATER;
   };
 
   const getVoxelRgb = (x: number, y: number, z: number, t: number): [number, number, number] => {
+    if (t === VOXEL_BLOCK.WATER) return chunk.seaRgb;
     if (t === VOXEL_BLOCK.LAVA) return [1.0, 0.48, 0.08];
     if (t === VOXEL_BLOCK.WOOD) return chunk.trunkRgb;
     if (t === VOXEL_BLOCK.CLOUDS) return chunk.cloudRgb;
     const cIdx = z * dimX + x;
+    if (t === VOXEL_BLOCK.ALGAL_MAT) {
+      const hY = solidHeights[cIdx];
+      const wy = y + worldBaseY;
+      // Floating marine algal rafts take vibrant algalRgb; shoreline/terrestrial mats blend softly with terrain
+      if (wy > hY) return chunk.algalRgb;
+      return [
+        chunk.algalRgb[0] * 0.65 + colRgb[cIdx * 3] * 0.35,
+        chunk.algalRgb[1] * 0.65 + colRgb[cIdx * 3 + 1] * 0.35,
+        chunk.algalRgb[2] * 0.65 + colRgb[cIdx * 3 + 2] * 0.35,
+      ];
+    }
     if (t === VOXEL_BLOCK.FOLIAGE) {
       return [
         Math.min(1, colRgb[cIdx * 3] * 1.03),
@@ -190,7 +208,7 @@ export function buildSmoothedChunkMeshBuffers(
           const hD = solidHeights[(z + 1) * dimX + x];
           const minN = Math.min(hL, hR, hU, hD);
           yStart = Math.max(0, minN - worldBaseY - 1);
-          yEnd = Math.min(dimY - 1, (hY - worldBaseY) + 9); // includes trees above hY
+          yEnd = Math.min(dimY - 1, Math.max(hY, chunk.hasLiquid ? chunk.seaLevelY : hY) - worldBaseY + 9); // includes trees & liquid surface above hY
         }
 
         const emitY = (y: number) => {

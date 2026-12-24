@@ -535,7 +535,16 @@ export const FirstPersonSurfaceView: React.FC<FirstPersonSurfaceViewProps> = ({
       }
     }
 
-    const isVolcanicAny = bId1 === 15 || bId2 === 15 || surfaceModel.isMoltenWorld;
+    const isVolcanicAny =
+      bId1 === 15 ||
+      bId2 === 15 ||
+      bId1 === 24 ||
+      bId1 === 25 ||
+      bId1 === 26 ||
+      bId2 === 24 ||
+      bId2 === 25 ||
+      bId2 === 26 ||
+      surfaceModel.isMoltenWorld;
 
     const evalSolidBiomeTexel = (
       targetBiomeId: number,

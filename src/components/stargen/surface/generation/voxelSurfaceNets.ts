@@ -30,7 +30,7 @@ const CORNER_OFFSETS: readonly [number, number, number][] = [
  */
 export function buildSurfaceNetsGeometryData(
   chunk: VoxelChunkData,
-  targetGroup: 'solid' | 'emissive' | 'clouds',
+  targetGroup: 'solid' | 'liquid' | 'emissive' | 'clouds',
   matchesTarget: (t: number) => boolean,
   getVoxelRgb: (x: number, y: number, z: number, t: number) => [number, number, number]
 ): SurfaceNetsBuildResult | null {
@@ -178,7 +178,7 @@ export function buildSurfaceNetsGeometryData(
         const hD = solidHeights[(z + 1) * dimX + x];
         const minN = Math.min(hL, hR, hU, hD);
         yStart = Math.max(0, minN - worldBaseY - 2);
-        yEnd = Math.min(dimY - 1, hY - worldBaseY + 10);
+        yEnd = Math.min(dimY - 1, Math.max(hY, chunk.hasLiquid ? chunk.seaLevelY : hY) - worldBaseY + 10);
       }
 
       for (let y = yStart; y <= yEnd; y++) {

@@ -711,7 +711,16 @@ export const LocalTileTerrainView: React.FC<LocalTileTerrainViewProps> = ({
       }
     }
 
-    const isVolcanicAny = bId1 === 15 || bId2 === 15 || surfaceModel.isMoltenWorld;
+    const isVolcanicAny =
+      bId1 === 15 ||
+      bId2 === 15 ||
+      bId1 === 24 ||
+      bId1 === 25 ||
+      bId1 === 26 ||
+      bId2 === 24 ||
+      bId2 === 25 ||
+      bId2 === 26 ||
+      surfaceModel.isMoltenWorld;
 
     // Evaluates the high-detail solid-surface micro-texture and bump normal for a specific biome ID
     const evalSolidBiomeTexel = (

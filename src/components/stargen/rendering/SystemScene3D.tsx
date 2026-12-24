@@ -25,6 +25,7 @@ import {
   type System3DMoonSpec,
   type System3DPlanetSpec,
   type System3DScaleMode,
+  type System3DSplitKinematic,
   type System3DStarSpec,
   evaluateBlueprintCenters3D,
   sampleOrbitPoint3D,
@@ -1206,6 +1207,46 @@ const PlanetNode: React.FC<{
   );
 };
 
+const SplitOrbitNode: React.FC<{ split: System3DSplitKinematic }> = ({ split }) => {
+  const geo1 = useMemo(() => {
+    if (split.r1Scene <= 0.05) return null;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(split.orbit1Positions, 3));
+    return g;
+  }, [split.r1Scene, split.orbit1Positions]);
+
+  const geo2 = useMemo(() => {
+    if (split.r2Scene <= 0.05 || Math.abs(split.r2Scene - split.r1Scene) <= 0.08) return null;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(split.orbit2Positions, 3));
+    return g;
+  }, [split.r1Scene, split.r2Scene, split.orbit2Positions]);
+
+  useEffect(() => {
+    return () => {
+      geo1?.dispose();
+      geo2?.dispose();
+    };
+  }, [geo1, geo2]);
+
+  const opacity = split.parentBaryKey ? 0.42 : 0.32;
+
+  return (
+    <>
+      {geo1 && (
+        <lineSegments geometry={geo1}>
+          <lineBasicMaterial color="#f59e0b" transparent opacity={opacity} depthWrite={false} />
+        </lineSegments>
+      )}
+      {geo2 && (
+        <lineSegments geometry={geo2}>
+          <lineBasicMaterial color="#f59e0b" transparent opacity={opacity} depthWrite={false} />
+        </lineSegments>
+      )}
+    </>
+  );
+};
+
 const ZoneOverlayRings: React.FC<{
   hzInner: number;
   hzOuter: number;
@@ -1306,7 +1347,7 @@ const CameraController: React.FC<{
   const trackZoomTargetDist = useRef<number | null>(null);
 
   useOrbitKeyboardNav(controlsRef, {
-    minSpeed: 0.12,
+    minSpeed: 0.015,
     maxSpeed: 240,
     yawSpeed: 1.35,
     onUserMove: () => {
@@ -1350,13 +1391,25 @@ const CameraController: React.FC<{
         p?.moons.find((mn) => mn.moonIdx === trackedTarget.moonIdx)?.visualRadius ?? null;
     }
     trackZoomTargetDist.current =
-      trackedRadius !== null ? Math.max(0.06, trackedRadius * 6.0) : null;
+      trackedRadius !== null ? Math.max(0.005, trackedRadius * 6.0) : null;
   }, [trackedTarget, blueprint]);
 
   useFrame((_, delta) => {
     const ctrl = controlsRef.current;
     if (!ctrl) return;
     const dt = Math.min(delta, 0.05);
+
+    const camDist = camera.position.distanceTo(ctrl.target);
+    const desiredNear = Math.max(0.0004, Math.min(0.5, camDist * 0.015));
+    const desiredFar = Math.max(8000, camDist * 20, defaultDistance * 18);
+    if (
+      Math.abs(camera.near - desiredNear) / Math.max(1e-6, camera.near) > 0.15 ||
+      Math.abs(camera.far - desiredFar) / Math.max(1e-6, camera.far) > 0.15
+    ) {
+      camera.near = desiredNear;
+      camera.far = desiredFar;
+      camera.updateProjectionMatrix();
+    }
 
     if (targetCamPos.current && targetLookAt.current) {
       const k = 1 - Math.exp(-dt * 6.5);
@@ -1419,8 +1472,8 @@ const CameraController: React.FC<{
       ref={controlsRef}
       enableDamping
       dampingFactor={0.07}
-      minDistance={0.03}
-      maxDistance={Math.max(1600, defaultDistance * 4.5)}
+      minDistance={0.0015}
+      maxDistance={Math.max(4500, defaultDistance * 4.5)}
       onStart={() => {
         targetCamPos.current = null;
         targetLookAt.current = null;
@@ -1450,6 +1503,7 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
 }) => {
   const simTimeRef = useRef<number>(0);
   const starGroupRefs = useRef<Record<string, THREE.Group | null>>({});
+  const splitGroupRefs = useRef<Record<string, THREE.Group | null>>({});
   const zoneGroupRefs = useRef<(THREE.Group | null)[]>([]);
   const zoneHostPosRefs = useRef<THREE.Vector3[]>([]);
   const bodyRefsMap = useRef<Map<string, THREE.Object3D>>(new Map());
@@ -1475,7 +1529,8 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
     for (let i = 0; i < count; i++) {
       const u = rand() * 2 - 1;
       const th = rand() * Math.PI * 2;
-      const r = 1200 + rand() * 260;
+      const bgR = Math.max(4200, blueprint.maxExtentScene * 3.2);
+      const r = bgR + rand() * bgR * 0.25;
       const sq = Math.sqrt(Math.max(0, 1 - u * u));
       pos[i * 3] = r * sq * Math.cos(th);
       pos[i * 3 + 1] = r * u;
@@ -1489,7 +1544,7 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     return g;
-  }, []);
+  }, [blueprint.maxExtentScene]);
   useEffect(() => () => bgStarGeo.dispose(), [bgStarGeo]);
 
   // Animate star/barycenter positions directly on refs (zero React re-renders!)
@@ -1497,10 +1552,16 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
     if (isPlaying) {
       simTimeRef.current += Math.min(delta, 0.05) * speedMultiplier * 0.25;
     }
-    const { starPos3D, zoneCenters3D } = evaluateBlueprintCenters3D(
+    const { starPos3D, zoneCenters3D, baryPos3D } = evaluateBlueprintCenters3D(
       blueprint,
       simTimeRef.current
     );
+    for (const sp of blueprint.splitKinematics) {
+      const spg = splitGroupRefs.current[sp.pair];
+      if (!spg) continue;
+      const pPos = sp.parentBaryKey ? baryPos3D[sp.parentBaryKey] || [0, 0, 0] : [0, 0, 0];
+      spg.position.set(pPos[0], pPos[1], pPos[2]);
+    }
     for (const [label, pos] of Object.entries(starPos3D)) {
       const sg = starGroupRefs.current[label];
       if (sg) sg.position.set(pos[0], pos[1], pos[2]);
@@ -1524,6 +1585,18 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
       <points geometry={bgStarGeo} renderOrder={0}>
         <pointsMaterial size={1.25} vertexColors transparent opacity={0.7} sizeAttenuation={false} />
       </points>
+
+      {showOrbits &&
+        blueprint.splitKinematics.map((sp) => (
+          <group
+            key={`split-orbit-${sp.pair}`}
+            ref={(el) => {
+              splitGroupRefs.current[sp.pair] = el;
+            }}
+          >
+            <SplitOrbitNode split={sp} />
+          </group>
+        ))}
 
       {blueprint.stars.map((star) => (
         <group
@@ -1620,8 +1693,8 @@ export const SystemScene3D: React.FC<SystemScene3DProps> = (props) => {
       camera={{
         position: [0, d * 0.56, d * 0.85],
         fov: 46,
-        near: 0.008,
-        far: Math.max(5500, d * 12),
+        near: 0.0015,
+        far: Math.max(10000, d * 16),
       }}
       dpr={[1, 2]}
       gl={{ antialias: true, powerPreference: 'high-performance' }}

@@ -33,6 +33,8 @@ export interface VoxelChunkData extends VoxelChunkSummary {
   crustRgb: [number, number, number];
   sedimentRgb: [number, number, number];
   floraRgb: [number, number, number];
+  algalRgb: [number, number, number];
+  seaRgb: [number, number, number];
   trunkRgb: [number, number, number];
   cloudRgb: [number, number, number];
 }
@@ -57,6 +59,7 @@ export interface RawOuterSkirtBuffers {
 export interface GeneratedVoxelSectorRaw {
   chunkMeta: VoxelChunkSummary;
   solid: RawVoxelMeshBuffers | null;
+  liquid: RawVoxelMeshBuffers | null;
   emissive: RawVoxelMeshBuffers | null;
   clouds: RawVoxelMeshBuffers | null;
   outerSkirt: RawOuterSkirtBuffers;

@@ -185,7 +185,18 @@ export const BIOMES = [
   { id: 21, name: 'Cryotectonic Ice Fissure (Linea)', color: '#3b7ea1', isWater: false },
   { id: 22, name: 'Active Volcanic Shield & Lava Caldera', color: '#f97316', isWater: false },
   { id: 23, name: 'Algal Sea', color: '#1b7a5e', isWater: true },
+  { id: 24, name: 'Abyssal Magma Trench', color: '#7a1204', isWater: false },
+  { id: 25, name: 'Deep Magma Ocean', color: '#c82d08', isWater: false },
+  { id: 26, name: 'Shallow Magma Sea', color: '#f56a12', isWater: false },
 ];
+
+export function isLavaOceanBiomeId(id: number): boolean {
+  return id === 24 || id === 25 || id === 26;
+}
+
+export function isWaterOceanBiomeId(id: number): boolean {
+  return id === 0 || id === 1 || id === 2 || id === 17 || id === 23;
+}
 
 export const surfaceModelCache = new Map<string, PlanetarySurfaceModel>();
 export const iconSurfaceModelCache = new Map<string, PlanetarySurfaceModel>();

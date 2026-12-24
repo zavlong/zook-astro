@@ -52,6 +52,7 @@ export type VoxelWorkerOutMessage =
       planetVersion: number;
       chunkMeta: VoxelChunkSummary;
       solid: RawVoxelMeshBuffers | null;
+      liquid: RawVoxelMeshBuffers | null;
       emissive: RawVoxelMeshBuffers | null;
       clouds: RawVoxelMeshBuffers | null;
       outerSkirt: RawOuterSkirtBuffers;
@@ -136,6 +137,10 @@ workerScope.onmessage = (ev: MessageEvent<VoxelWorkerInMessage>) => {
         smoothPasses: msg.smoothPasses,
         uvScale: 0.055,
       });
+      const liquid = buildSmoothedChunkMeshBuffers(chunk, 'liquid', {
+        smoothPasses: 0,
+        uvScale: 0.06,
+      });
       const emissive = buildSmoothedChunkMeshBuffers(chunk, 'emissive', {
         smoothPasses: Math.min(2, msg.smoothPasses),
         uvScale: 0.08,
@@ -185,6 +190,7 @@ workerScope.onmessage = (ev: MessageEvent<VoxelWorkerInMessage>) => {
         outerSkirt.indices.buffer,
       ];
       pushMeshBuffers(solid, transferables);
+      pushMeshBuffers(liquid, transferables);
       pushMeshBuffers(emissive, transferables);
       pushMeshBuffers(clouds, transferables);
 
@@ -196,6 +202,7 @@ workerScope.onmessage = (ev: MessageEvent<VoxelWorkerInMessage>) => {
           planetVersion: msg.planetVersion,
           chunkMeta,
           solid,
+          liquid,
           emissive,
           clouds,
           outerSkirt,

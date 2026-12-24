@@ -1191,6 +1191,10 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
               speed={orrerySpeed}
               setSpeed={setOrrerySpeed}
               showUI={showUI}
+              showQuickJump={showQuickJump}
+              setShowQuickJump={setShowQuickJump}
+              setActiveHierarchyPlanet={setActiveHierarchyPlanet}
+              resolvedActivePlanet={resolvedActivePlanet}
               onOpenSurfaceGen={onOpenSurfaceGen}
             />
           ) : mapMode === 'schematic' ? (

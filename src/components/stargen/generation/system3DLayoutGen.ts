@@ -148,6 +148,8 @@ export interface System3DSplitKinematic {
   r2Scene: number;
   angularVel: number;
   initialAngle: number;
+  orbit1Positions: Float32Array;
+  orbit2Positions: Float32Array;
 }
 
 export interface System3DBlueprint {
@@ -236,12 +238,12 @@ export function auToSceneRadius(
 ): number {
   const a = Math.max(0, aAU);
   if (mode === 'true') {
-    return Math.min(780, a * linearUnitsPerAU);
+    return Math.min(2800, a * linearUnitsPerAU);
   }
   if (mode === 'sqrt') {
-    return Math.min(720, Math.sqrt(a) * sqrtUnitsPerSqrtAU);
+    return Math.min(960, Math.sqrt(a) * sqrtUnitsPerSqrtAU);
   }
-  return 16.5 * Math.log1p(a * 5.0);
+  return 19.5 * Math.log1p(a * 6.0);
 }
 
 /**
@@ -419,12 +421,12 @@ function bodyEarthRadiiToScene(
 ): number {
   const r = Math.max(0.01, rEarth);
   if (mode === 'true') {
-    return Math.max(isCompactRemnant ? 0.018 : 0.005, r * linearBodyScale);
+    return Math.max(isCompactRemnant ? 0.015 : 0.00015, r * linearBodyScale);
   }
   if (mode === 'sqrt') {
-    return Math.max(isCompactRemnant ? 0.16 : 0.05, Math.sqrt(r) * sqrtBodyScale);
+    return Math.max(isCompactRemnant ? 0.14 : 0.005, Math.sqrt(r) * sqrtBodyScale);
   }
-  return Math.max(isCompactRemnant ? 0.28 : 0.09, 0.32 * Math.log1p(r * 2.0));
+  return Math.max(isCompactRemnant ? 0.25 : 0.01, 0.32 * Math.log1p(r * 2.0));
 }
 
 /**
@@ -438,6 +440,7 @@ export function evaluateBlueprintCenters3D(
 ): {
   starPos3D: Record<string, [number, number, number]>;
   zoneCenters3D: [number, number, number][];
+  baryPos3D: Record<string, [number, number, number]>;
 } {
   const posMap: Record<string, [number, number, number]> = {};
 
@@ -475,7 +478,7 @@ export function evaluateBlueprintCenters3D(
     starPos3D[s.label] = posMap[s.label.toUpperCase()] || [0, 0, 0];
   }
   const zoneCenters3D = blueprint.zones.map((z) => posMap[z.anchorKey] || [0, 0, 0]);
-  return { starPos3D, zoneCenters3D };
+  return { starPos3D, zoneCenters3D, baryPos3D: posMap };
 }
 
 /**
@@ -670,8 +673,10 @@ function buildZoneSpec(
     const moons: System3DMoonSpec[] = (body.moons || []).slice(0, 6).map((moon, moonIdx) => {
       const mRand = mulberry32((sysSeed ^ (zoneIdx * 997 + bodyIdx * 131 + moonIdx * 8191)) >>> 0);
       const mPalette = derivePlanetarySurfaceVisualPalette(body, moon, zone, hStars);
+      const moonREarth =
+        moon.radiusKm > 0 ? moon.radiusKm / 6371 : Math.max(0.005, moon.radiusEarth || 0.2);
       const mRad = bodyEarthRadiiToScene(
-        Math.max(0.02, moon.radiusEarth || 0.25),
+        moonREarth,
         scaleMode,
         linearBodyScale,
         sqrtBodyScale
@@ -734,13 +739,22 @@ function buildZoneSpec(
         ? ringOuterRadius + Math.max(0.04, visualRadius * 0.25)
         : visualRadius * 1.25 + 0.04;
 
+    const ecc = Math.max(0, Math.min(0.65, body.e || 0));
+    const periFactor = Math.max(0.18, 1 - ecc);
+    const minPeriFromStar =
+      hostRadius * (isTrueScale ? 1.85 : isSqrtScale ? 1.75 : 1.65) + visualRadius * 1.4;
+    const minSemiMajorFromStar = minPeriFromStar / periFactor;
+
     const minClearance = Math.max(
       mapRadius(body.a),
       kind === 'circumbinary'
         ? minInnerR + visualRadius
-        : hostRadius +
-            visualRadius +
-            (isTrueScale ? Math.max(0.15, visualRadius * 0.5) : isSqrtScale ? 1.2 : 2.4),
+        : Math.max(
+            minSemiMajorFromStar,
+            hostRadius +
+              visualRadius +
+              (isTrueScale ? Math.max(0.15, visualRadius * 0.5) : isSqrtScale ? 1.2 : 2.4)
+          ),
       prevReach +
         (isTrueScale
           ? Math.max(visualRadius, 0.04) + Math.max(0.12, visualRadius * 0.6)
@@ -759,7 +773,6 @@ function buildZoneSpec(
       0.05,
       body.orbitalPeriodDays ? body.orbitalPeriodDays / 365.25 : Math.pow(Math.max(0.02, body.a), 1.5)
     );
-    const ecc = Math.max(0, Math.min(0.65, body.e || 0));
     const incDeg = Math.max(-25, Math.min(25, body.incDeg || 0));
     const omegaNodeDeg = body.omegaNodeDeg ?? pRand() * 360;
     const argPeriDeg = body.argPeriDeg ?? pRand() * 360;
@@ -879,24 +892,6 @@ export function buildSystem3DBlueprint(
   const splits = systemResult.hierarchy?.splits || [];
   const rawZones = systemResult.zones || [];
 
-  // System-adaptive linear & square-root scales so distances stay readable across M-dwarf to O-star systems
-  let maxBodyAU = 0;
-  for (const z of rawZones) {
-    for (const b of z.bodies || []) {
-      if (b.a > maxBodyAU) maxBodyAU = b.a;
-    }
-  }
-  const linearUnitsPerAU = clamp(
-    240 / Math.max(0.35, Math.min(45, maxBodyAU > 0 ? maxBodyAU : 10)),
-    7.5,
-    130.0
-  );
-  const sqrtUnitsPerSqrtAU = clamp(
-    175 / Math.sqrt(Math.max(0.25, Math.min(50, maxBodyAU > 0 ? maxBodyAU : 10))),
-    22.0,
-    110.0
-  );
-
   // Unified system-wide body scales so stars, planets, and moons share the same physical curve
   const maxStarREarth = Math.max(
     10,
@@ -905,8 +900,31 @@ export function buildSystem3DBlueprint(
       return getStarPhysicalEarthRadii(s, isBH, isSMBH);
     })
   );
-  const linearBodyScale = clamp(9.5 / maxStarREarth, 0.0025, 0.03);
+  const linearBodyScale = clamp(3.5 / maxStarREarth, 0.0008, 0.0075);
   const sqrtBodyScale = clamp(8.0 / Math.sqrt(maxStarREarth), 0.08, 0.22);
+
+  // System-adaptive linear & square-root orbital scales with physical star-radius safety floor
+  let maxBodyAU = 0;
+  for (const z of rawZones) {
+    for (const b of z.bodies || []) {
+      if (b.a > maxBodyAU) maxBodyAU = b.a;
+    }
+  }
+  const baseLinearAU = clamp(
+    360 / Math.max(0.35, Math.min(45, maxBodyAU > 0 ? maxBodyAU : 10)),
+    14.0,
+    220.0
+  );
+  const maxStarVisualLinear = maxStarREarth * linearBodyScale;
+  const maxStarAU = Math.max(0.003, maxStarREarth / 23454.8);
+  const minStarSafeLinearAU = clamp((maxStarVisualLinear / maxStarAU) * 0.3, 14.0, 180.0);
+  const linearUnitsPerAU = Math.max(baseLinearAU, minStarSafeLinearAU);
+
+  const sqrtUnitsPerSqrtAU = clamp(
+    240 / Math.sqrt(Math.max(0.25, Math.min(50, maxBodyAU > 0 ? maxBodyAU : 10))),
+    32.0,
+    145.0
+  );
 
   const stars: System3DStarSpec[] = hStars.map((star, idx) => {
     const { isBH, isSMBH } = isStarBlackHole(star);
@@ -1043,6 +1061,8 @@ export function buildSystem3DBlueprint(
       r2Scene,
       angularVel: getSplitAngularVel(aAU, mTot),
       initialAngle,
+      orbit1Positions: buildOrbitLinePositions(r1Scene, 0, 0, 0, 0, 128),
+      orbit2Positions: buildOrbitLinePositions(r2Scene, 0, 0, 0, 0, 128),
     };
   };
 
@@ -1215,7 +1235,7 @@ export function buildSystem3DBlueprint(
   });
 
   const zones = builtZones.filter((z): z is System3DZoneSpec => z !== null);
-  const defaultCameraDistance = clamp(maxExtentScene * 1.35, 48, 620);
+  const defaultCameraDistance = clamp(maxExtentScene * 1.15, 36, 1400);
 
   return {
     scaleMode,

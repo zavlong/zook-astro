@@ -7,14 +7,9 @@
 
 import React, { useMemo, useRef, useState } from 'react';
 import {
-  ChevronLeft,
-  ChevronRight,
   CircleDot,
   Compass,
   Crosshair,
-  Disc,
-  Globe,
-  ListTree,
   Pause,
   Play,
   Sparkles,
@@ -32,6 +27,11 @@ import {
   SystemScene3D,
 } from '../rendering/SystemScene3D';
 import { SystemBodyTooltip } from '../ui/SystemBodyTooltip';
+import {
+  type ActiveHierarchyPlanetTarget,
+  type ResolvedActivePlanet,
+  SystemHierarchyPanel,
+} from '../ui/SystemHierarchyPanel';
 import type { PlanetarySurfaceTarget } from '../../surface/PlanetarySurfaceApp';
 
 export interface SystemOrrery3DViewProps {
@@ -45,6 +45,10 @@ export interface SystemOrrery3DViewProps {
   speed: number;
   setSpeed: React.Dispatch<React.SetStateAction<number>>;
   showUI?: boolean;
+  showQuickJump?: boolean;
+  setShowQuickJump?: React.Dispatch<React.SetStateAction<boolean>>;
+  setActiveHierarchyPlanet?: React.Dispatch<React.SetStateAction<ActiveHierarchyPlanetTarget | null>>;
+  resolvedActivePlanet?: ResolvedActivePlanet | null;
   onOpenSurfaceGen?: (target: PlanetarySurfaceTarget) => void;
 }
 
@@ -66,6 +70,10 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
   speed,
   setSpeed,
   showUI = true,
+  showQuickJump: propsShowQuickJump,
+  setShowQuickJump: propsSetShowQuickJump,
+  setActiveHierarchyPlanet: propsSetActiveHierarchyPlanet,
+  resolvedActivePlanet: propsResolvedActivePlanet,
   onOpenSurfaceGen,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -75,8 +83,45 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
   const [showOrbits, setShowOrbits] = useState<boolean>(true);
   const [showBelts, setShowBelts] = useState<boolean>(true);
   const [showHZ, setShowHZ] = useState<boolean>(true);
-  const [showTree, setShowTree] = useState<boolean>(false);
+  const [localShowQuickJump, setLocalShowQuickJump] = useState<boolean>(true);
+  const [localActivePlanet, setLocalActivePlanet] = useState<ActiveHierarchyPlanetTarget | null>(null);
   const [hoveredBody, setHoveredBody] = useState<HoveredSystemBody | null>(null);
+
+  const showQuickJump = propsShowQuickJump !== undefined ? propsShowQuickJump : localShowQuickJump;
+  const setShowQuickJump = propsSetShowQuickJump || setLocalShowQuickJump;
+  const setActiveHierarchyPlanet = propsSetActiveHierarchyPlanet || setLocalActivePlanet;
+
+  const resolvedActivePlanet = useMemo<ResolvedActivePlanet | null>(() => {
+    if (propsResolvedActivePlanet !== undefined) return propsResolvedActivePlanet;
+    const target = localActivePlanet;
+    if (target) {
+      const z = systemResult.zones[target.zoneIdx];
+      const b = z?.bodies[target.bodyIdx];
+      if (z && b && b.kind === 'planet') {
+        const m = target.kind === 'moon' && target.moonIdx !== undefined ? b.moons[target.moonIdx] : null;
+        return {
+          kind: m ? 'moon' : 'planet',
+          zoneIdx: target.zoneIdx,
+          bodyIdx: target.bodyIdx,
+          moonIdx: m ? target.moonIdx : undefined,
+          zone: z,
+          planet: b,
+          moon: m,
+        };
+      }
+    }
+    for (let zi = 0; zi < systemResult.zones.length; zi++) {
+      const z = systemResult.zones[zi];
+      const bi = z.bodies.findIndex((b) => b.kind === 'planet');
+      if (bi >= 0) {
+        const b = z.bodies[bi];
+        if (b.kind === 'planet') {
+          return { kind: 'planet', zoneIdx: zi, bodyIdx: bi, zone: z, planet: b, moon: null };
+        }
+      }
+    }
+    return null;
+  }, [propsResolvedActivePlanet, localActivePlanet, systemResult]);
 
   const blueprint = useMemo(
     () => buildSystem3DBlueprint(systemResult, scaleMode),
@@ -129,143 +174,28 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
 
       <SystemBodyTooltip body={hoveredBody} containerRef={containerRef} />
 
-      {/* Left Collapsible Quick-Jump System Hierarchy Drawer */}
-      {showUI && (
-        <div className="absolute top-3 left-3 z-20 flex items-start gap-1.5">
-          <button
-            type="button"
-            onClick={() => setShowTree((v) => !v)}
-            className="px-2 py-1.5 rounded-lg bg-slate-950/88 hover:bg-slate-900 border border-slate-700/80 text-sky-300 text-[10.5px] font-mono font-bold flex items-center gap-1 shadow-xl backdrop-blur-md cursor-pointer"
-            title="Toggle System Hierarchy Quick-Jump"
-          >
-            <ListTree className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">System Tree</span>
-            {showTree ? <ChevronLeft className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
-          </button>
-
-          {showTree && (
-            <div className="w-64 max-h-[65vh] overflow-y-auto custom-scrollbar rounded-xl bg-slate-950/92 border border-slate-800 backdrop-blur-md shadow-2xl p-2.5 text-[11px] font-mono flex flex-col gap-2">
-              <div className="text-[10px] uppercase tracking-wider text-slate-400 font-bold border-b border-slate-800 pb-1">
-                {systemResult.step1?.name || 'Star System'} &bull; {systemResult.hierarchy.archName}
-              </div>
-
-              {/* Stars */}
-              <div className="flex flex-col gap-1">
-                {blueprint.stars.map((s) => (
-                  <div
-                    key={s.label}
-                    className="flex items-center justify-between gap-1 px-1.5 py-1 rounded bg-slate-900/80 hover:bg-slate-800 border border-slate-800/80"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setSelectedEntity({ kind: 'star', starIdx: s.starIdx })}
-                      className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
-                    >
-                      <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0"
-                        style={{ backgroundColor: s.colorHex, boxShadow: `0 0 6px ${s.colorHex}` }}
-                      />
-                      <span className="text-slate-100 truncate font-semibold">Star {s.label}</span>
-                      <span className="text-[9.5px] text-slate-400 truncate">
-                        {s.star.spectralType}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setTrackedTarget({ kind: 'star', starIdx: s.starIdx })}
-                      className="p-0.5 text-slate-400 hover:text-cyan-300 cursor-pointer"
-                      title="Track Star"
-                    >
-                      <Crosshair className="w-3 h-3" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-
-              {/* Zones & Planets */}
-              {blueprint.zones.map((z) => (
-                <div key={z.title} className="flex flex-col gap-1 pt-1 border-t border-slate-800/70">
-                  <div className="text-[9.5px] uppercase text-sky-400 font-bold">{z.title}</div>
-                  {z.planets.map((p) => (
-                    <div
-                      key={`${z.zoneIdx}-${p.bodyIdx}`}
-                      className="flex items-center justify-between gap-1 px-1.5 py-1 rounded hover:bg-slate-900 border border-transparent hover:border-slate-800"
-                    >
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSelectedEntity({ kind: 'planet', zoneIdx: p.zoneIdx, bodyIdx: p.bodyIdx })
-                        }
-                        className="flex items-center gap-1.5 min-w-0 flex-1 text-left cursor-pointer"
-                      >
-                        <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0"
-                          style={{ backgroundColor: p.baseColorHex }}
-                        />
-                        <span className="text-slate-200 truncate">{p.label}</span>
-                        {p.habitableKind === 'water' && (
-                          <span
-                            className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"
-                            title="Water Habitable Zone world"
-                          />
-                        )}
-                        {p.habitableKind === 'ammonia' && (
-                          <span
-                            className="w-1.5 h-1.5 rounded-full bg-blue-400 shrink-0"
-                            title="Ammonia (NH₃-H₂O) Habitable Zone world"
-                          />
-                        )}
-                      </button>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setTrackedTarget({
-                              kind: 'planet',
-                              zoneIdx: p.zoneIdx,
-                              bodyIdx: p.bodyIdx,
-                            })
-                          }
-                          className="p-0.5 text-slate-400 hover:text-cyan-300 cursor-pointer"
-                          title="Track Planet"
-                        >
-                          <Crosshair className="w-3 h-3" />
-                        </button>
-                        {onOpenSurfaceGen && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const zoneData = systemResult.zones[p.zoneIdx];
-                              onOpenSurfaceGen({
-                                planet: p.planet,
-                                zone: zoneData,
-                                stars: systemResult.hierarchy.stars,
-                              });
-                            }}
-                            className="p-0.5 text-slate-400 hover:text-emerald-300 cursor-pointer"
-                            title="Explore Planet Surface"
-                          >
-                            <Globe className="w-3 h-3" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                  {z.belts.map((b) => (
-                    <div
-                      key={`${z.zoneIdx}-b-${b.bodyIdx}`}
-                      className="flex items-center gap-1.5 px-1.5 py-0.5 text-[10px] text-slate-400"
-                    >
-                      <Disc className="w-2.5 h-2.5 text-slate-500" />
-                      <span className="truncate">{b.label}</span>
-                    </div>
-                  ))}
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+      {/* Shared Left-Hand Collapsible System Hierarchy Quick-Jump Panel (matches 2D Orrery) */}
+      <SystemHierarchyPanel
+        systemResult={systemResult}
+        showQuickJump={showQuickJump}
+        setShowQuickJump={setShowQuickJump}
+        selectedEntity={selectedEntity}
+        setSelectedEntity={setSelectedEntity}
+        trackedTarget={trackedTarget}
+        setTrackedTarget={setTrackedTarget}
+        setActiveHierarchyPlanet={setActiveHierarchyPlanet}
+        resolvedActivePlanet={resolvedActivePlanet}
+        onZoomToEntity={(ent) => {
+          if (ent.kind === 'belt') setSelectedEntity(ent);
+          else setTrackedTarget(ent);
+        }}
+        onTrackEntity={(ent) => setTrackedTarget(ent)}
+        onResetView={() => {
+          setTrackedTarget(null);
+          setPresetNonce((n) => n + 1);
+        }}
+        onOpenSurfaceGen={onOpenSurfaceGen}
+      />
 
       {/* Active Tracking Pill */}
       {showUI && trackedLabel && (
@@ -285,7 +215,11 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
 
       {/* Bottom-Left Floating 3D Controls Bar */}
       {showUI && (
-        <div className="absolute bottom-4 left-4 z-20 flex flex-wrap items-center gap-1.5 bg-slate-950/88 backdrop-blur-md p-1.5 rounded-xl border border-slate-800 text-[10px] font-mono shadow-2xl">
+        <div
+          className={`absolute bottom-4 ${
+            showQuickJump ? 'left-[19rem] sm:left-[21rem]' : 'left-4'
+          } z-20 flex flex-wrap items-center gap-1.5 bg-slate-950/88 backdrop-blur-md p-1.5 rounded-xl border border-slate-800 text-[10px] font-mono shadow-2xl transition-all`}
+        >
           <button
             type="button"
             onClick={() => setIsPlaying((v) => !v)}

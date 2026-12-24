@@ -2,12 +2,9 @@ import React, { useState, useMemo, useRef } from 'react';
 import {
   Compass,
   Crosshair,
-  FileText,
   Gauge,
-  Globe,
   ListTree,
   Lock,
-  Maximize2,
   Move,
   Pause,
   Play,
@@ -22,15 +19,11 @@ import {
 import type {
   CustomStellarConfig,
   RealisticPlanetBody,
-  RealisticPlanetaryZone,
   RealisticStarSystemResult,
   StarGenParams,
 } from '../../../core/generation/realisticStarGen';
 import { getPlanetVisualColor } from '../../../core/generation/realisticStarGen';
-import type {
-  RealisticStarNode,
-  RealisticMoon,
-} from '../../../types/astrophysics';
+import type { RealisticStarNode } from '../../../types/astrophysics';
 import { getProceduralPlanetIconDataUrl } from '../ProceduralPlanetPortrait';
 import { getProceduralStarSpriteDataUrl } from '../../../core/rendering/starPortraitRenderer';
 import { isBlackHoleStar } from '../../../core/generation/sectorHex';
@@ -40,11 +33,9 @@ import type {
   Vec2AU,
 } from '../types';
 import {
-  shortClassLabel,
   clamp,
   lerp,
   log10,
-  formatDistanceKm,
 } from '../types';
 import {
   computeSystem2DLayout,
@@ -55,6 +46,12 @@ import type {
   ColonyDesignation,
 } from '../../../core/generation/empireGen';
 import type { PlanetarySurfaceTarget } from '../../surface/PlanetarySurfaceApp';
+import {
+  SystemHierarchyPanel,
+  type ResolvedActivePlanet,
+} from '../ui/SystemHierarchyPanel';
+
+export type { ResolvedActivePlanet };
 
 export interface SystemBriefingStats {
   sysName: string;
@@ -66,16 +63,6 @@ export interface SystemBriefingStats {
   planetCount: number;
   beltCount: number;
   biosphereText: string;
-}
-
-export interface ResolvedActivePlanet {
-  kind: 'planet' | 'moon';
-  zoneIdx: number;
-  bodyIdx: number;
-  moonIdx?: number;
-  zone: RealisticPlanetaryZone;
-  planet: RealisticPlanetBody;
-  moon: RealisticMoon | null;
 }
 
 export interface SystemOrreryViewProps {
@@ -924,7 +911,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
             {/* Keplerian Orbit Speed Slider (up to 10x slower) */}
             <div
               className="flex items-center gap-1.5 bg-slate-900 px-2 py-1 rounded border border-slate-700 text-[11px] font-mono"
-              title="Orbit Speed Slider: 0.1× is 10× slower than baseline"
+              title="Orbit Speed Slider: 0.1Ã— is 10Ã— slower than baseline"
             >
               <Gauge className="w-3 h-3 text-sky-400" />
               <span className="text-slate-400 text-[10px]">Speed:</span>
@@ -938,7 +925,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                 className="w-16 accent-sky-400 cursor-pointer"
               />
               <span className="text-sky-300 min-w-[34px] text-right font-bold text-[10px]">
-                {orrerySpeed <= 0.1 ? '0.1× (10× slow)' : `${orrerySpeed.toFixed(1)}×`}
+                {orrerySpeed <= 0.1 ? '0.1Ã— (10Ã— slow)' : `${orrerySpeed.toFixed(1)}Ã—`}
               </span>
             </div>
 
@@ -980,7 +967,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                 setOrreryPitch(0.94);
               }}
               className="px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 text-sky-300 border border-slate-700 text-[11px] cursor-pointer"
-              title="3D Isometric Perspective (54° Pitch)"
+              title="3D Isometric Perspective (54Â° Pitch)"
             >
               3D Iso
             </button>
@@ -991,7 +978,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                 setOrreryPitch(1.42);
               }}
               className="px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 text-amber-300 border border-slate-700 text-[11px] cursor-pointer"
-              title="Edge-On Orbital Plane View (81° Pitch)"
+              title="Edge-On Orbital Plane View (81Â° Pitch)"
             >
               Edge-On
             </button>
@@ -1002,7 +989,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                 setOrreryPitch(0);
               }}
               className="px-2 py-1 rounded bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-700 text-[11px] cursor-pointer"
-              title="Top-Down Plan View (0° Pitch)"
+              title="Top-Down Plan View (0Â° Pitch)"
             >
               Top-Down
             </button>
@@ -1016,9 +1003,9 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                   ? 'bg-indigo-950/80 text-indigo-300 border-indigo-600'
                   : 'bg-slate-900 text-slate-400 border-slate-700'
               }`}
-              title="Toggle Vertical Inclination Exaggeration (1× True vs 4× Exaggerated)"
+              title="Toggle Vertical Inclination Exaggeration (1Ã— True vs 4Ã— Exaggerated)"
             >
-              Inc {orreryIncScale}×
+              Inc {orreryIncScale}Ã—
             </button>
 
             {/* Toggle Hierarchy Tree */}
@@ -1202,7 +1189,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
               )}
               <span>
                 {customStellarConfig?.enabled
-                  ? `Stars Locked (${customStellarConfig.nStars}★)`
+                  ? `Stars Locked (${customStellarConfig.nStars}â˜…)`
                   : 'Pre-Program Stars'}
               </span>
             </button>
@@ -1263,7 +1250,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                 <div className="flex items-center justify-between py-1.5 border-b border-slate-800/60 text-xs sm:text-sm">
                   <span className="text-slate-400">Primary Star</span>
                   <span className="text-slate-200 font-semibold">
-                    {systemBriefingStats.primaryStar.spectralType} {systemBriefingStats.primaryStar.mass.toFixed(3)} M☉
+                    {systemBriefingStats.primaryStar.spectralType} {systemBriefingStats.primaryStar.mass.toFixed(3)} Mâ˜‰
                   </span>
                 </div>
               )}
@@ -1287,7 +1274,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                             />
                           )}
                           <span>
-                            {cs.label}: {cs.spectralType} {cs.mass.toFixed(3)} M☉
+                            {cs.label}: {cs.spectralType} {cs.mass.toFixed(3)} Mâ˜‰
                           </span>
                         </div>
                       );
@@ -1299,7 +1286,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
               {/* Luminosity: sum of all star luminosities */}
               <div className="flex items-center justify-between py-1.5 border-b border-slate-800/60 text-xs sm:text-sm">
                 <span className="text-slate-400">Luminosity</span>
-                <span className="text-slate-200 font-semibold">{systemBriefingStats.totalLuminosity} L☉</span>
+                <span className="text-slate-200 font-semibold">{systemBriefingStats.totalLuminosity} Lâ˜‰</span>
               </div>
 
               {/* Effective Temp & Evolutionary State: only for single star systems */}
@@ -1337,740 +1324,21 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
             </div>
           )}
 
-          {/* Left-Hand Floating Button When Hierarchy is Collapsed */}
-          {!showQuickJump && (
-            <button
-              type="button"
-              onClick={() => setShowQuickJump(true)}
-              aria-keyshortcuts="j"
-              className="absolute top-3 left-3 z-20 flex items-center gap-1.5 bg-[#0b111e]/90 hover:bg-slate-800 text-slate-200 hover:text-white px-2.5 py-1.5 rounded-xl border border-slate-800 shadow-xl text-[11px] font-mono cursor-pointer transition"
-              title="Open System Hierarchy Quick Jump Tree (Hotkey: J)"
-            >
-              <ListTree className="w-3.5 h-3.5 text-sky-400" />
-              <span>Hierarchy</span>
-              <kbd className="px-1 py-0.2 text-[9px] bg-slate-950/80 rounded text-slate-400 border border-slate-700 font-mono ml-0.5">
-                J
-              </kbd>
-            </button>
-          )}
-
-          {/* Left-Hand Collapsible Hierarchy List Tree (Accessible in Immersion Mode & Normal UI) */}
-          {showQuickJump && (
-            <aside
-              role="region"
-              aria-label="System Hierarchy Quick Jump"
-              onWheel={(e) => e.stopPropagation()}
-              className="absolute top-3 left-3 bottom-3 w-72 sm:w-80 z-30 flex flex-col bg-[#080d1a]/95 backdrop-blur-md border border-slate-700/90 rounded-xl shadow-2xl overflow-hidden font-mono text-xs"
-            >
-              {/* Header */}
-              <div className="flex items-center justify-between px-3 py-2 border-b border-slate-800/90 bg-slate-900/60">
-                <div className="flex items-center gap-2 text-sky-300 font-bold text-xs tracking-wide">
-                  <ListTree className="w-4 h-4 text-sky-400" />
-                  <span>Hierarchy</span>
-                  <kbd className="px-1 py-0.2 text-[9px] bg-slate-950 rounded text-slate-400 border border-slate-700 font-mono">
-                    J
-                  </kbd>
-                </div>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTrackedTarget(null);
-                      fitOrreryToFullSystem(res);
-                    }}
-                    className="px-2 py-0.5 rounded bg-sky-950/70 hover:bg-sky-900 text-sky-300 border border-sky-800/70 text-[10px] cursor-pointer transition"
-                    title="Fit Camera to Entire System"
-                  >
-                    Reset
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowQuickJump(false)}
-                    className="p-1 rounded text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
-                    title="Close Hierarchy (Hotkey: J)"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-
-              {/* Scrollable Tree Content */}
-              <div className="flex-1 overflow-y-auto p-2 space-y-2 select-none overscroll-contain">
-                {res.hierarchy.stars.map((st, sIdx) => {
-                  const sZoneIdx = res.zones.findIndex((z) =>
-                    z.title.startsWith(`Star ${st.label} `)
-                  );
-                  const sZone = sZoneIdx >= 0 ? res.zones[sZoneIdx] : null;
-
-                  return (
-                    <div key={`tree-star-${st.label}`} className="space-y-1">
-                      {/* Star Item */}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (e.shiftKey) {
-                            handleTrackBody({ kind: 'star', starIdx: sIdx });
-                          } else {
-                            handleZoomToEntity({ kind: 'star', starIdx: sIdx });
-                          }
-                        }}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setSelectedEntity({ kind: 'star', starIdx: sIdx });
-                        }}
-                        onDoubleClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedEntity({ kind: 'star', starIdx: sIdx });
-                        }}
-                        className="w-full text-left px-2 py-1.5 rounded-lg bg-slate-900/80 hover:bg-slate-800/90 border border-slate-800 hover:border-slate-700 flex items-center justify-between group cursor-pointer transition select-none"
-                        title={`Star ${st.label} (${st.spectralType})\n• Right-Click: Open Star Data Screen\n• Click: Zoom to\n• Shift+Click: Lock Camera & Track\n• Double-Click: Open Detailed Stats`}
-                      >
-                        <div className="flex items-center gap-2 truncate">
-                          <img
-                            src={getProceduralStarSpriteDataUrl(st, 40)}
-                            alt=""
-                            className="w-4 h-4 shrink-0"
-                          />
-                          <span className="font-bold text-slate-200 group-hover:text-white truncate">
-                            Star {st.label}
-                          </span>
-                          <span className="text-[10px] text-slate-400 font-mono">
-                            {st.spectralType}
-                          </span>
-                        </div>
-                        <span className="text-[10px] text-slate-500 font-mono shrink-0 ml-1">
-                          {st.mass.toFixed(2)} M☉
-                        </span>
-                      </button>
-
-                      {/* Planet & Belt Children */}
-                      {sZone && sZone.bodies.length > 0 && (
-                        <div className="ml-3 pl-2.5 border-l border-slate-800/90 space-y-1">
-                          {sZone.bodies.map((b, bIdx) => {
-                            if (b.kind === 'belt') {
-                              return (
-                                <button
-                                  key={`tree-belt-${sZoneIdx}-${bIdx}`}
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (e.shiftKey) {
-                                      handleTrackBody({
-                                        kind: 'belt',
-                                        zoneIdx: sZoneIdx,
-                                        bodyIdx: bIdx,
-                                      });
-                                    } else {
-                                      handleZoomToEntity({
-                                        kind: 'belt',
-                                        zoneIdx: sZoneIdx,
-                                        bodyIdx: bIdx,
-                                      });
-                                    }
-                                  }}
-                                  onContextMenu={(e) => {
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    setSelectedEntity({
-                                      kind: 'belt',
-                                      zoneIdx: sZoneIdx,
-                                      bodyIdx: bIdx,
-                                    });
-                                  }}
-                                  onDoubleClick={(e) => {
-                                    e.stopPropagation();
-                                    setSelectedEntity({
-                                      kind: 'belt',
-                                      zoneIdx: sZoneIdx,
-                                      bodyIdx: bIdx,
-                                    });
-                                  }}
-                                  className="w-full text-left px-2 py-1 rounded text-[11px] text-slate-400 hover:text-slate-200 hover:bg-slate-900/60 flex items-center justify-between cursor-pointer transition select-none"
-                                  title={`${b.role || 'Asteroid Belt'} (${b.a.toFixed(2)} AU)\n• Right-Click: Open Belt Data Screen\n• Click: Zoom to\n• Shift+Click: Lock Camera & Track\n• Double-Click: Open Detailed Stats`}
-                                >
-                                  <div className="flex items-center gap-1.5 truncate">
-                                    <span className="text-slate-600 text-[10px]">├─</span>
-                                    <span className="truncate">
-                                      {b.role || 'Asteroid Belt'}
-                                    </span>
-                                  </div>
-                                  <span className="text-[10px] text-slate-500 shrink-0">
-                                    {b.a.toFixed(2)} AU
-                                  </span>
-                                </button>
-                              );
-                            }
-
-                            const isTracked =
-                              trackedTarget?.kind === 'planet' &&
-                              trackedTarget.zoneIdx === sZoneIdx &&
-                              trackedTarget.bodyIdx === bIdx;
-                            const isDossier =
-                              selectedEntity?.kind === 'planet' &&
-                              selectedEntity.zoneIdx === sZoneIdx &&
-                              selectedEntity.bodyIdx === bIdx;
-                            const isActive =
-                              resolvedActivePlanet?.kind === 'planet' &&
-                              resolvedActivePlanet.zoneIdx === sZoneIdx &&
-                              resolvedActivePlanet.bodyIdx === bIdx;
-
-                              return (
-                                <div
-                                  key={`tree-planet-${sZoneIdx}-${bIdx}`}
-                                  className="space-y-0.5"
-                                  onClick={() => {
-                                    setActiveHierarchyPlanet({
-                                      kind: 'planet',
-                                      zoneIdx: sZoneIdx,
-                                      bodyIdx: bIdx,
-                                    });
-                                  }}
-                                  onContextMenu={(e) => {
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    setActiveHierarchyPlanet({
-                                      kind: 'planet',
-                                      zoneIdx: sZoneIdx,
-                                      bodyIdx: bIdx,
-                                    });
-                                    setSelectedEntity({
-                                      kind: 'planet',
-                                      zoneIdx: sZoneIdx,
-                                      bodyIdx: bIdx,
-                                    });
-                                  }}
-                                >
-                                  <div
-                                    className={`flex items-center justify-between px-2 py-1 rounded-lg border transition ${
-                                      isTracked || isActive
-                                        ? 'bg-sky-950/80 border-sky-500 text-sky-200 shadow-sm shadow-sky-950'
-                                        : isDossier
-                                        ? 'bg-slate-800/90 border-slate-600 text-white'
-                                        : 'bg-slate-950/50 hover:bg-slate-900 border-transparent hover:border-slate-800 text-slate-300'
-                                    }`}
-                                  >
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setActiveHierarchyPlanet({
-                                          kind: 'planet',
-                                          zoneIdx: sZoneIdx,
-                                          bodyIdx: bIdx,
-                                        });
-                                        if (e.shiftKey) {
-                                          handleTrackBody({
-                                            kind: 'planet',
-                                            zoneIdx: sZoneIdx,
-                                            bodyIdx: bIdx,
-                                          });
-                                        } else {
-                                          handleZoomToEntity({
-                                            kind: 'planet',
-                                            zoneIdx: sZoneIdx,
-                                            bodyIdx: bIdx,
-                                          });
-                                        }
-                                      }}
-                                      onContextMenu={(e) => {
-                                        e.preventDefault();
-                                        e.stopPropagation();
-                                        setSelectedEntity({
-                                          kind: 'planet',
-                                          zoneIdx: sZoneIdx,
-                                          bodyIdx: bIdx,
-                                        });
-                                      }}
-                                      onDoubleClick={(e) => {
-                                        e.stopPropagation();
-                                        setSelectedEntity({
-                                          kind: 'planet',
-                                          zoneIdx: sZoneIdx,
-                                          bodyIdx: bIdx,
-                                        });
-                                      }}
-                                      className="flex items-center gap-1.5 truncate flex-1 text-left cursor-pointer mr-1 select-none"
-                                      title={`Planet #${bIdx + 1}: ${b.planetClass.replace(/\s*\([^)]*\)/g, '')}\n• Click: Zoom to\n• Shift+Click: Lock Camera & Track Orbit\n• Double-Click / Right-Click: Open Detailed Stats`}
-                                    >
-                                      <span className="text-slate-600 text-[10px]">├─</span>
-                                      <span
-                                        className="w-2 h-2 rounded-full shrink-0"
-                                        style={{
-                                          backgroundColor: getPlanetVisualColor(b),
-                                        }}
-                                      />
-                                      <span className="truncate text-[11px]">
-                                        #{bIdx + 1} {shortClassLabel(b.planetClass)}
-                                      </span>
-                                      {b.moons.length > 0 && (
-                                        <span className="text-[9px] text-indigo-300 bg-indigo-950/80 px-1 rounded font-mono">
-                                          {b.moons.length}☾
-                                        </span>
-                                      )}
-                                      {b.hydrosphere?.biosphere && b.hydrosphere.biosphere !== 'none' && (
-                                        <span
-                                          className="text-[10px]"
-                                          title={`Biosphere: ${b.hydrosphere.biosphere} (${b.hydrosphere.solvent || 'water'})`}
-                                        >
-                                          🌱
-                                        </span>
-                                      )}
-                                    </button>
-                                    <div className="flex items-center gap-1 shrink-0">
-                                      <span className="text-[10px] text-slate-400 font-mono">
-                                        {b.a.toFixed(2)} AU
-                                      </span>
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          setSelectedEntity({
-                                            kind: 'planet',
-                                            zoneIdx: sZoneIdx,
-                                            bodyIdx: bIdx,
-                                          });
-                                        }}
-                                        className="p-1 rounded text-slate-500 hover:text-sky-300 hover:bg-slate-800 cursor-pointer"
-                                        title="Open Detailed Stats Dossier"
-                                      >
-                                        <Maximize2 className="w-2.5 h-2.5" />
-                                      </button>
-                                    </div>
-                                  </div>
-
-                                  {/* Ring Belt & Moons under this planet */}
-                                  {(b.ringSystem || b.moons.length > 0) && (
-                                    <div className="ml-4 pl-2 border-l border-slate-800/80 space-y-0.5">
-                                      {b.ringSystem && (
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            if (e.shiftKey) {
-                                              handleTrackBody({
-                                                kind: 'planet',
-                                                zoneIdx: sZoneIdx,
-                                                bodyIdx: bIdx,
-                                              });
-                                            } else {
-                                              handleZoomToEntity({
-                                                kind: 'planet',
-                                                zoneIdx: sZoneIdx,
-                                                bodyIdx: bIdx,
-                                              });
-                                            }
-                                          }}
-                                          onContextMenu={(e) => {
-                                            e.preventDefault();
-                                            e.stopPropagation();
-                                            setSelectedEntity({
-                                              kind: 'planet',
-                                              zoneIdx: sZoneIdx,
-                                              bodyIdx: bIdx,
-                                            });
-                                          }}
-                                          onDoubleClick={(e) => {
-                                            e.stopPropagation();
-                                            setSelectedEntity({
-                                              kind: 'planet',
-                                              zoneIdx: sZoneIdx,
-                                              bodyIdx: bIdx,
-                                            });
-                                          }}
-                                          className="w-full flex items-center justify-between px-1.5 py-0.5 rounded text-[10px] text-amber-300/85 hover:text-amber-200 hover:bg-amber-950/30 transition cursor-pointer select-none"
-                                          title={`Planetary Ring Belt: ${b.ringSystem.ringClass}\n• Inner–Outer: ${formatDistanceKm(b.ringSystem.innerRadiusKm)}–${formatDistanceKm(b.ringSystem.outerRadiusKm)}\n• Composition: ${b.ringSystem.compositionLabel}\n• Click: Zoom to\n• Double-Click / Right-Click: Open Stats`}
-                                        >
-                                          <span className="truncate">
-                                            └─ 🪐 {b.ringSystem.ringClass.replace(/\s*\([^)]*\)/g, '')}
-                                          </span>
-                                          <span className="text-[9px] text-amber-400/80 font-mono shrink-0 ml-1">
-                                            {b.ringSystem.innerRadiusKm.toLocaleString()}–{b.ringSystem.outerRadiusKm.toLocaleString()} km
-                                          </span>
-                                        </button>
-                                      )}
-                                      {b.moons.map((m, mIdx) => {
-                                        const isMoonTracked =
-                                          trackedTarget?.kind === 'moon' &&
-                                          trackedTarget.zoneIdx === sZoneIdx &&
-                                          trackedTarget.bodyIdx === bIdx &&
-                                          trackedTarget.moonIdx === mIdx;
-                                        const isMoonActive =
-                                          resolvedActivePlanet?.kind === 'moon' &&
-                                          resolvedActivePlanet.zoneIdx === sZoneIdx &&
-                                          resolvedActivePlanet.bodyIdx === bIdx &&
-                                          resolvedActivePlanet.moonIdx === mIdx;
-
-                                        return (
-                                          <div
-                                            key={`tree-moon-${sZoneIdx}-${bIdx}-${mIdx}`}
-                                            className={`flex items-center justify-between px-1.5 py-0.5 rounded text-[10px] transition cursor-pointer ${
-                                              isMoonTracked || isMoonActive
-                                                ? 'bg-indigo-950/80 text-indigo-200 border border-indigo-500/70 shadow-sm'
-                                                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/60 border border-transparent'
-                                            }`}
-                                            onClick={() => {
-                                              setActiveHierarchyPlanet({
-                                                kind: 'moon',
-                                                zoneIdx: sZoneIdx,
-                                                bodyIdx: bIdx,
-                                                moonIdx: mIdx,
-                                              });
-                                            }}
-                                            onContextMenu={(e) => {
-                                              e.preventDefault();
-                                              e.stopPropagation();
-                                              setActiveHierarchyPlanet({
-                                                kind: 'moon',
-                                                zoneIdx: sZoneIdx,
-                                                bodyIdx: bIdx,
-                                                moonIdx: mIdx,
-                                              });
-                                              setSelectedEntity({
-                                                kind: 'moon',
-                                                zoneIdx: sZoneIdx,
-                                                bodyIdx: bIdx,
-                                                moonIdx: mIdx,
-                                              });
-                                            }}
-                                          >
-                                            <button
-                                              type="button"
-                                              onClick={(e) => {
-                                                e.stopPropagation();
-                                                setActiveHierarchyPlanet({
-                                                  kind: 'moon',
-                                                  zoneIdx: sZoneIdx,
-                                                  bodyIdx: bIdx,
-                                                  moonIdx: mIdx,
-                                                });
-                                                if (e.shiftKey) {
-                                                  handleTrackBody({
-                                                    kind: 'moon',
-                                                    zoneIdx: sZoneIdx,
-                                                    bodyIdx: bIdx,
-                                                    moonIdx: mIdx,
-                                                  });
-                                                } else {
-                                                  handleZoomToEntity({
-                                                    kind: 'moon',
-                                                    zoneIdx: sZoneIdx,
-                                                    bodyIdx: bIdx,
-                                                    moonIdx: mIdx,
-                                                  });
-                                                }
-                                              }}
-                                              onContextMenu={(e) => {
-                                                e.preventDefault();
-                                                e.stopPropagation();
-                                                setSelectedEntity({
-                                                  kind: 'moon',
-                                                  zoneIdx: sZoneIdx,
-                                                  bodyIdx: bIdx,
-                                                  moonIdx: mIdx,
-                                                });
-                                              }}
-                                              onDoubleClick={(e) => {
-                                                e.stopPropagation();
-                                                setSelectedEntity({
-                                                  kind: 'moon',
-                                                  zoneIdx: sZoneIdx,
-                                                  bodyIdx: bIdx,
-                                                  moonIdx: mIdx,
-                                                });
-                                              }}
-                                              className="flex items-center gap-1 truncate flex-1 text-left cursor-pointer select-none"
-                                              title={`Moon: ${m.name} (${m.moonClass})\n• Click: Zoom to\n• Shift+Click: Lock Camera & Track Orbit\n• Double-Click / Right-Click: Open Detailed Stats`}
-                                            >
-                                              <span className="text-slate-600 text-[9px]">└─</span>
-                                              <span className="truncate">
-                                                {m.name || `Moon ${mIdx + 1}`}
-                                              </span>
-                                            </button>
-                                            <span className="text-[9px] text-slate-500 font-mono shrink-0 ml-1">
-                                              {m.radiusKm.toLocaleString()} km
-                                            </span>
-                                          </div>
-                                        );
-                                      })}
-                                    </div>
-                                  )}
-                                </div>
-                              );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-
-                {/* Circumbinary / Outer Zones */}
-                {res.zones
-                  .map((z, zIdx) => ({ z, zIdx }))
-                  .filter(({ z }) => z.title.includes('Circumbinary'))
-                  .map(({ z, zIdx }) => (
-                    <div key={`tree-cb-${zIdx}`} className="space-y-1 pt-1">
-                      <div className="px-2 py-1 rounded bg-amber-950/50 border border-amber-800/60 text-amber-200 font-bold text-xs flex items-center justify-between">
-                        <span>{z.title.replace(' (P-Type)', '')}</span>
-                      </div>
-                      <div className="ml-3 pl-2.5 border-l border-amber-900/40 space-y-1">
-                        {z.bodies.map((b, bIdx) => {
-                          if (b.kind === 'belt') {
-                            return (
-                              <button
-                                key={`tree-cb-belt-${zIdx}-${bIdx}`}
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  if (e.shiftKey) {
-                                    handleTrackBody({
-                                      kind: 'belt',
-                                      zoneIdx: zIdx,
-                                      bodyIdx: bIdx,
-                                    });
-                                  } else {
-                                    handleZoomToEntity({
-                                      kind: 'belt',
-                                      zoneIdx: zIdx,
-                                      bodyIdx: bIdx,
-                                    });
-                                  }
-                                }}
-                                onContextMenu={(e) => {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  setSelectedEntity({
-                                    kind: 'belt',
-                                    zoneIdx: zIdx,
-                                    bodyIdx: bIdx,
-                                  });
-                                }}
-                                onDoubleClick={(e) => {
-                                  e.stopPropagation();
-                                  setSelectedEntity({
-                                    kind: 'belt',
-                                    zoneIdx: zIdx,
-                                    bodyIdx: bIdx,
-                                  });
-                                }}
-                                className="w-full text-left px-2 py-1 rounded text-[11px] text-amber-300/70 hover:text-amber-200 hover:bg-amber-950/40 flex items-center justify-between cursor-pointer transition select-none"
-                                title={`Circumbinary Belt: ${b.role || 'Belt'}\n• Click: Zoom to\n• Shift+Click: Lock Camera & Track\n• Double-Click / Right-Click: Open Detailed Stats`}
-                              >
-                                <span>{b.role || 'Belt'}</span>
-                                <span className="text-[10px]">{b.a.toFixed(2)} AU</span>
-                              </button>
-                            );
-                          }
-                          const isTracked =
-                            trackedTarget?.kind === 'planet' &&
-                            trackedTarget.zoneIdx === zIdx &&
-                            trackedTarget.bodyIdx === bIdx;
-                          const isCbActive =
-                            resolvedActivePlanet?.kind === 'planet' &&
-                            resolvedActivePlanet.zoneIdx === zIdx &&
-                            resolvedActivePlanet.bodyIdx === bIdx;
-
-                          return (
-                            <div
-                              key={`tree-cb-body-${zIdx}-${bIdx}`}
-                              className={`flex items-center justify-between px-2 py-1 rounded text-[11px] border transition cursor-pointer ${
-                                isTracked || isCbActive
-                                  ? 'bg-sky-950/80 border-sky-500 text-sky-200 shadow-sm'
-                                  : 'bg-slate-950/40 hover:bg-slate-900 border-transparent text-slate-300'
-                              }`}
-                              onClick={() => {
-                                setActiveHierarchyPlanet({
-                                  kind: 'planet',
-                                  zoneIdx: zIdx,
-                                  bodyIdx: bIdx,
-                                });
-                              }}
-                              onContextMenu={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                setActiveHierarchyPlanet({
-                                  kind: 'planet',
-                                  zoneIdx: zIdx,
-                                  bodyIdx: bIdx,
-                                });
-                                setSelectedEntity({
-                                  kind: 'planet',
-                                  zoneIdx: zIdx,
-                                  bodyIdx: bIdx,
-                                });
-                              }}
-                            >
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setActiveHierarchyPlanet({
-                                    kind: 'planet',
-                                    zoneIdx: zIdx,
-                                    bodyIdx: bIdx,
-                                  });
-                                  if (e.shiftKey) {
-                                    handleTrackBody({
-                                      kind: 'planet',
-                                      zoneIdx: zIdx,
-                                      bodyIdx: bIdx,
-                                    });
-                                  } else {
-                                    handleZoomToEntity({
-                                      kind: 'planet',
-                                      zoneIdx: zIdx,
-                                      bodyIdx: bIdx,
-                                    });
-                                  }
-                                }}
-                                onContextMenu={(e) => {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  setActiveHierarchyPlanet({
-                                    kind: 'planet',
-                                    zoneIdx: zIdx,
-                                    bodyIdx: bIdx,
-                                  });
-                                  setSelectedEntity({
-                                    kind: 'planet',
-                                    zoneIdx: zIdx,
-                                    bodyIdx: bIdx,
-                                  });
-                                }}
-                                onDoubleClick={(e) => {
-                                  e.stopPropagation();
-                                  setSelectedEntity({
-                                    kind: 'planet',
-                                    zoneIdx: zIdx,
-                                    bodyIdx: bIdx,
-                                  });
-                                }}
-                                className="flex items-center gap-1.5 truncate flex-1 text-left cursor-pointer select-none"
-                                title={`Circumbinary Planet #${bIdx + 1}: ${b.planetClass.replace(/\s*\([^)]*\)/g, '')}\n• Click: Zoom to\n• Shift+Click: Lock Camera & Track Orbit\n• Double-Click / Right-Click: Open Detailed Stats`}
-                              >
-                                <span
-                                  className="w-2 h-2 rounded-full shrink-0"
-                                  style={{
-                                    backgroundColor: getPlanetVisualColor(b),
-                                  }}
-                                />
-                                <span className="truncate">
-                                  #{bIdx + 1} {shortClassLabel(b.planetClass)}
-                                </span>
-                              </button>
-                              <span className="text-[10px] text-slate-400 font-mono ml-1">
-                                {b.a.toFixed(2)} AU
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))}
-              </div>
-
-              {/* Bottom Action Footer: Prominent Planet Data & Planet Surface Buttons */}
-              {resolvedActivePlanet && (
-                <div className="p-2.5 bg-[#080d1a]/95 border-t border-slate-800/90 shrink-0 space-y-2 select-none shadow-[0_-4px_16px_rgba(0,0,0,0.5)]">
-                  {/* Active Selection Badge */}
-                  <div className="flex items-center justify-between px-1 text-[11px]">
-                    <div className="flex items-center gap-1.5 truncate">
-                      <span
-                        className="w-2.5 h-2.5 rounded-full shrink-0 shadow-sm"
-                        style={{
-                          backgroundColor: getPlanetVisualColor(resolvedActivePlanet.planet),
-                        }}
-                      />
-                      <span className="font-bold text-slate-200 truncate">
-                        {resolvedActivePlanet.moon
-                          ? resolvedActivePlanet.moon.name
-                          : `#${resolvedActivePlanet.bodyIdx + 1} ${shortClassLabel(resolvedActivePlanet.planet.planetClass)}`}
-                      </span>
-                      {resolvedActivePlanet.planet.hydrosphere?.biosphere &&
-                        resolvedActivePlanet.planet.hydrosphere.biosphere !== 'none' && (
-                          <span
-                            className="text-[10px]"
-                            title={`Biosphere: ${resolvedActivePlanet.planet.hydrosphere.biosphere}`}
-                          >
-                            🌱
-                          </span>
-                        )}
-                    </div>
-                    <span className="text-[10px] text-sky-400 font-mono shrink-0 ml-1">
-                      {resolvedActivePlanet.planet.a.toFixed(2)} AU
-                    </span>
-                  </div>
-
-                  {/* Prominent Action Buttons */}
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (
-                          resolvedActivePlanet.kind === 'moon' &&
-                          resolvedActivePlanet.moonIdx !== undefined
-                        ) {
-                          setSelectedEntity({
-                            kind: 'moon',
-                            zoneIdx: resolvedActivePlanet.zoneIdx,
-                            bodyIdx: resolvedActivePlanet.bodyIdx,
-                            moonIdx: resolvedActivePlanet.moonIdx,
-                          });
-                        } else {
-                          setSelectedEntity({
-                            kind: 'planet',
-                            zoneIdx: resolvedActivePlanet.zoneIdx,
-                            bodyIdx: resolvedActivePlanet.bodyIdx,
-                          });
-                        }
-                      }}
-                      className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 hover:text-white border border-slate-600/80 hover:border-sky-400 font-bold text-xs tracking-wide shadow-md transition cursor-pointer active:scale-95"
-                      title="Open Detailed Planetary Telemetry & Data Dossier"
-                    >
-                      <FileText className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                      <span className="truncate">Planet Data</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (onOpenSurfaceGen && systemResult) {
-                          onOpenSurfaceGen({
-                            planet: resolvedActivePlanet.planet,
-                            moon: resolvedActivePlanet.moon ?? null,
-                            zone: resolvedActivePlanet.zone,
-                            stars: systemResult.hierarchy.stars,
-                          });
-                        } else if (
-                          resolvedActivePlanet.kind === 'moon' &&
-                          resolvedActivePlanet.moonIdx !== undefined
-                        ) {
-                          setSelectedEntity({
-                            kind: 'moon',
-                            zoneIdx: resolvedActivePlanet.zoneIdx,
-                            bodyIdx: resolvedActivePlanet.bodyIdx,
-                            moonIdx: resolvedActivePlanet.moonIdx,
-                          });
-                        } else {
-                          setSelectedEntity({
-                            kind: 'planet',
-                            zoneIdx: resolvedActivePlanet.zoneIdx,
-                            bodyIdx: resolvedActivePlanet.bodyIdx,
-                          });
-                        }
-                      }}
-                      className="flex items-center justify-center gap-1.5 py-2 px-2 rounded-lg bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-bold text-xs tracking-wide shadow-lg shadow-emerald-950/60 border border-emerald-400/50 hover:border-emerald-300 transition cursor-pointer active:scale-95"
-                      title="Open Full 3D Procedural Surface & Biosphere Explorer"
-                    >
-                      <Globe className="w-3.5 h-3.5 text-emerald-200 shrink-0" />
-                      <span className="truncate">Planet Surface</span>
-                    </button>
-                  </div>
-                </div>
-              )}
-            </aside>
-          )}
+          <SystemHierarchyPanel
+            systemResult={res}
+            showQuickJump={showQuickJump}
+            setShowQuickJump={setShowQuickJump}
+            selectedEntity={selectedEntity}
+            setSelectedEntity={setSelectedEntity}
+            trackedTarget={trackedTarget}
+            setTrackedTarget={setTrackedTarget}
+            setActiveHierarchyPlanet={setActiveHierarchyPlanet}
+            resolvedActivePlanet={resolvedActivePlanet}
+            onZoomToEntity={(ent) => handleZoomToEntity(ent)}
+            onTrackEntity={(ent) => handleTrackBody(ent)}
+            onResetView={() => fitOrreryToFullSystem(res)}
+            onOpenSurfaceGen={onOpenSurfaceGen}
+          />
 
           {/* Right-Hand Dedicated Orbital Mechanics & Flight Planner Overlay (Toggled with P) */}
           {showLagrange &&
@@ -2313,15 +1581,15 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
 
                         <div className="grid grid-cols-2 gap-2 bg-[#0c121d] p-2.5 rounded-lg border border-slate-800">
                           <div>
-                            <span className="text-slate-400 block text-[9px]">DEPARTURE ΔV</span>
+                            <span className="text-slate-400 block text-[9px]">DEPARTURE Î”V</span>
                             <b className="text-amber-300">{transferStats.dv1.toFixed(2)} km/s</b>
                           </div>
                           <div>
-                            <span className="text-slate-400 block text-[9px]">ARRIVAL ΔV</span>
+                            <span className="text-slate-400 block text-[9px]">ARRIVAL Î”V</span>
                             <b className="text-amber-300">{transferStats.dv2.toFixed(2)} km/s</b>
                           </div>
                           <div>
-                            <span className="text-slate-400 block text-[9px]">TOTAL ΔV</span>
+                            <span className="text-slate-400 block text-[9px]">TOTAL Î”V</span>
                             <b className="text-white">{transferStats.totalDv.toFixed(2)} km/s</b>
                           </div>
                           <div>
@@ -2333,7 +1601,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                             </b>
                             <span className="text-[9px] text-slate-400 block">
                               Phase {transferStats.phaseAngleDeg >= 0 ? '+' : ''}
-                              {transferStats.phaseAngleDeg.toFixed(0)}°
+                              {transferStats.phaseAngleDeg.toFixed(0)}Â°
                             </span>
                           </div>
                         </div>
@@ -2342,8 +1610,8 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
 
                     {/* Compact Map Legend */}
                     <div className="flex items-center justify-between text-[10px] text-slate-400 pt-1 border-t border-slate-800/80">
-                      <span className="text-sky-300">◇ L1–L3</span>
-                      <span className="text-emerald-300">△ L4/L5 Trojans</span>
+                      <span className="text-sky-300">â—‡ L1â€“L3</span>
+                      <span className="text-emerald-300">â–³ L4/L5 Trojans</span>
                       <span className="text-amber-300">--- Transfer</span>
                     </div>
                   </div>
@@ -2643,7 +1911,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                               fontSize={8.5}
                               fontFamily="monospace"
                             >
-                              ❄️ {z.a_snow.toFixed(2)} AU
+                              â„ï¸ {z.a_snow.toFixed(2)} AU
                             </text>
                           )}
                       </g>
@@ -2865,7 +2133,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                               });
                             }}
                           >
-                            <title>{`${b.role || 'Asteroid Belt'} (${b.a.toFixed(2)} AU)\n• Click: Zoom to\n• Shift+Click: Lock Camera & Track\n• Right-Click / Double-Click: Open Detailed Stats`}</title>
+                            <title>{`${b.role || 'Asteroid Belt'} (${b.a.toFixed(2)} AU)\nâ€¢ Click: Zoom to\nâ€¢ Shift+Click: Lock Camera & Track\nâ€¢ Right-Click / Double-Click: Open Detailed Stats`}</title>
                             {/* Subtle diffuse zodiacal dust glow & wide transparent click hit-ring */}
                             {beltPath && (
                               <path
@@ -3085,7 +2353,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                         if (isPlanetBodyVisible && b.ringSystem && pRad > 2.6) {
                           const rSys = b.ringSystem;
                           const tau = rSys.opticalDepth;
-                          // Normalized visual density factor from optical depth τ ∈ [0.04, 2.0]
+                          // Normalized visual density factor from optical depth Ï„ âˆˆ [0.04, 2.0]
                           const densityNorm = clamp(Math.sqrt(tau / 1.45), 0.14, 1.15);
                           const isMajorRing = tau >= 0.9 || rSys.ringClass.includes('Major');
                           const isDenseRing =
@@ -3100,7 +2368,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                           const ringFrontSign = Math.sin(orreryPitch) < 0 ? -1 : 1;
                           const ringSeed = zIdx * 997 + bIdx * 313 + Math.round(b.a * 1000);
 
-                          // Scale micro-asteroid speck count strongly with optical depth τ
+                          // Scale micro-asteroid speck count strongly with optical depth Ï„
                           const speckCount = Math.round(
                             clamp(22 + tau * 115, 26, 195)
                           );
@@ -3169,7 +2437,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                             const bandAlpha = clamp(0.11 + 0.14 * densityNorm, 0.14, 0.25);
                             pushRingletArcs('ring-dense-main', midRx, spanPx * 0.68, bandAlpha);
                           } else {
-                            // Faint dusty rings (low optical depth τ < 0.28): gossamer translucent dust track
+                            // Faint dusty rings (low optical depth Ï„ < 0.28): gossamer translucent dust track
                             const midRx = rInnerPx + spanPx * 0.5;
                             const bandAlpha = clamp(0.03 + 0.06 * densityNorm, 0.035, 0.085);
                             pushRingletArcs('ring-faint-dust', midRx, spanPx * 0.45, bandAlpha);
@@ -3368,7 +2636,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                                         }
                                       }}
                                     >
-                                      <title>{`${m.name} (${m.moonClass})\n• Click: Zoom to\n• Shift+Click: Lock Camera & Track Orbit\n• Right-Click: Open Detailed Stats (Dossier)\n• Double-Click: Open Surface View`}</title>
+                                      <title>{`${m.name} (${m.moonClass})\nâ€¢ Click: Zoom to\nâ€¢ Shift+Click: Lock Camera & Track Orbit\nâ€¢ Right-Click: Open Detailed Stats (Dossier)\nâ€¢ Double-Click: Open Surface View`}</title>
                                       <ellipse
                                         cx={pProj.x}
                                         cy={pProj.y}
@@ -3476,7 +2744,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                                     }
                                   }}
                                 >
-                                  <title>{`${claimInfo ? `[${claimInfo.empire.name} — ${claimInfo.designation}] ` : ''}Planet #${bIdx + 1}: ${b.planetClass.replace(/\s*\([^)]*\)/g, '')}${b.ringSystem ? `\nRing System: ${b.ringSystem.ringClass} (${b.ringSystem.innerRadiusKm.toLocaleString()}–${b.ringSystem.outerRadiusKm.toLocaleString()} km, ${b.ringSystem.compositionLabel})` : ''}\n• Click: Zoom to\n• Shift+Click: Lock Camera & Track Orbit\n• Right-Click: Open Detailed Stats (Dossier)\n• Double-Click: Open Planetary Surface Generator`}</title>
+                                  <title>{`${claimInfo ? `[${claimInfo.empire.name} â€” ${claimInfo.designation}] ` : ''}Planet #${bIdx + 1}: ${b.planetClass.replace(/\s*\([^)]*\)/g, '')}${b.ringSystem ? `\nRing System: ${b.ringSystem.ringClass} (${b.ringSystem.innerRadiusKm.toLocaleString()}â€“${b.ringSystem.outerRadiusKm.toLocaleString()} km, ${b.ringSystem.compositionLabel})` : ''}\nâ€¢ Click: Zoom to\nâ€¢ Shift+Click: Lock Camera & Track Orbit\nâ€¢ Right-Click: Open Detailed Stats (Dossier)\nâ€¢ Double-Click: Open Planetary Surface Generator`}</title>
                                   {/* Invisible click target for easy selection */}
                                   <circle
                                     cx={pProj.x}
@@ -3542,7 +2810,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                                       fontFamily="monospace"
                                       textAnchor="middle"
                                     >
-                                      {claimInfo ? (claimInfo.designation === 'Capital' ? '👑 ' : '🚩 ') : ''}#{bIdx + 1} ({b.a.toFixed(2)} AU)
+                                      {claimInfo ? (claimInfo.designation === 'Capital' ? 'ðŸ‘‘ ' : 'ðŸš© ') : ''}#{bIdx + 1} ({b.a.toFixed(2)} AU)
                                     </text>
                                   )}
                                 </g>
@@ -3788,7 +3056,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                                         fontWeight="bold"
                                         textAnchor="middle"
                                       >
-                                        Δv {hohmannDvTotal.toFixed(1)} km/s
+                                        Î”v {hohmannDvTotal.toFixed(1)} km/s
                                       </text>
                                     </g>
                                   )}
@@ -3901,7 +3169,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                         setSelectedEntity({ kind: 'star', starIdx: sIdx });
                       }}
                     >
-                      <title>{`Star ${st.label} (${st.spectralType})\n• Click: Zoom to\n• Shift+Click: Lock Camera & Track\n• Right-Click / Double-Click: Open Detailed Stats`}</title>
+                      <title>{`Star ${st.label} (${st.spectralType})\nâ€¢ Click: Zoom to\nâ€¢ Shift+Click: Lock Camera & Track\nâ€¢ Right-Click / Double-Click: Open Detailed Stats`}</title>
                       <defs>
                         <radialGradient
                           id={starGradId}
@@ -4039,8 +3307,8 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                 fontSize={8.5}
                 fontFamily="monospace"
               >
-                3D Pitch {Math.round((orreryPitch * 180) / Math.PI)}° · Yaw{' '}
-                {Math.round(((orreryYaw * 180) / Math.PI) % 360)}° · Click: Zoom · Right-Click: Planet Data · Shift+Click: Track Orbit · Double-Click: Surface · Drag: Rotate
+                3D Pitch {Math.round((orreryPitch * 180) / Math.PI)}Â° Â· Yaw{' '}
+                {Math.round(((orreryYaw * 180) / Math.PI) % 360)}Â° Â· Click: Zoom Â· Right-Click: Planet Data Â· Shift+Click: Track Orbit Â· Double-Click: Surface Â· Drag: Rotate
               </text>
             </g>
           </svg>

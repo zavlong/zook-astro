@@ -259,21 +259,22 @@ export const VoxelScene3D: React.FC<VoxelScene3DProps> = ({
                 </mesh>
               )}
 
-              {voxelChunk.hasLiquid && (
+              {activeSector?.liquid && (
                 <mesh
-                  position={[-0.5, voxelChunk.seaLevelWorldY, -0.5]}
-                  rotation={[-Math.PI / 2, 0, 0]}
+                  geometry={activeSector.liquid.geometry}
                   onPointerMove={onPointerMove}
                   onPointerOut={onPointerOut}
+                  onClick={onSurfaceClick}
                 >
-                  <planeGeometry args={[voxelChunk.dimX * 3.4, voxelChunk.dimZ * 3.4]} />
                   <meshStandardMaterial
-                    color={voxelChunk.seaColorHex}
+                    key={`liquid-mat-${texVersion}`}
+                    vertexColors
+                    map={voxelBlockAtlas || undefined}
                     bumpMap={biomeTextures.waterBumpMap}
                     bumpScale={0.08}
                     transparent
-                    opacity={0.62}
-                    roughness={0.14}
+                    opacity={0.72}
+                    roughness={0.12}
                     metalness={0.22}
                     side={THREE.DoubleSide}
                   />

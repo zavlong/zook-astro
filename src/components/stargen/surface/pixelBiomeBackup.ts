@@ -27,6 +27,8 @@ import {
   FloraPigmentPalette,
   PlanetarySurfaceModel,
   SolventSeaPalette,
+  isLavaOceanBiomeId,
+  isWaterOceanBiomeId,
   resolveSolidBiomeColorHex,
 } from './surfaceGenMath';
 
@@ -212,62 +214,108 @@ export function buildPlanetBiomeAnchors(ctx: PixelBiomePlanetContext): BiomeColo
     });
   }
 
-  // Solvent oceans / seas when planet has liquid
+  // Solvent oceans / seas when planet has liquid (lava oceans use dedicated biome IDs 24, 25, 26)
   if (ctx.hasLiquid) {
     const seaLabel = ctx.seaPalette.displayName;
-    const isMagmaOcean = ctx.seaPalette.solventKey === 'Silicate Magma';
-    anchors.push(
-      {
-        biomeId: 0,
-        biomeName: `Abyssal ${seaLabel} Trench`,
-        rgb: ctx.seaPalette.trenchRgb,
-        hex: rgbToHex(...ctx.seaPalette.trenchRgb),
-        isOcean: true,
-        isIce: false,
-        isLava: isMagmaOcean,
-        isCloudDeck: false,
-        elevationHint: 0.08,
-        moistureHint: 1.0,
-      },
-      {
-        biomeId: 1,
-        biomeName: `Deep ${seaLabel} Ocean`,
-        rgb: ctx.seaPalette.deepRgb,
-        hex: rgbToHex(...ctx.seaPalette.deepRgb),
-        isOcean: true,
-        isIce: false,
-        isLava: isMagmaOcean,
-        isCloudDeck: false,
-        elevationHint: 0.22,
-        moistureHint: 1.0,
-      },
-      {
-        biomeId: 2,
-        biomeName: `Shallow ${seaLabel} Shelf`,
-        rgb: ctx.seaPalette.shallowRgb,
-        hex: rgbToHex(...ctx.seaPalette.shallowRgb),
-        isOcean: true,
-        isIce: false,
-        isLava: isMagmaOcean,
-        isCloudDeck: false,
-        elevationHint: 0.38,
-        moistureHint: 1.0,
-      }
-    );
+    const isMagmaOcean = ctx.seaPalette.solventKey === 'Silicate Magma' || ctx.isMoltenWorld;
+    if (isMagmaOcean) {
+      anchors.push(
+        {
+          biomeId: 24,
+          biomeName: 'Abyssal Magma Trench',
+          rgb: ctx.seaPalette.trenchRgb,
+          hex: rgbToHex(...ctx.seaPalette.trenchRgb),
+          isOcean: false,
+          isIce: false,
+          isLava: true,
+          isCloudDeck: false,
+          elevationHint: 0.08,
+          moistureHint: 0.0,
+        },
+        {
+          biomeId: 25,
+          biomeName: 'Deep Magma Ocean',
+          rgb: ctx.seaPalette.deepRgb,
+          hex: rgbToHex(...ctx.seaPalette.deepRgb),
+          isOcean: false,
+          isIce: false,
+          isLava: true,
+          isCloudDeck: false,
+          elevationHint: 0.22,
+          moistureHint: 0.0,
+        },
+        {
+          biomeId: 26,
+          biomeName: 'Shallow Magma Sea',
+          rgb: ctx.seaPalette.shallowRgb,
+          hex: rgbToHex(...ctx.seaPalette.shallowRgb),
+          isOcean: false,
+          isIce: false,
+          isLava: true,
+          isCloudDeck: false,
+          elevationHint: 0.38,
+          moistureHint: 0.0,
+        }
+      );
+    } else {
+      anchors.push(
+        {
+          biomeId: 0,
+          biomeName: `Abyssal ${seaLabel} Trench`,
+          rgb: ctx.seaPalette.trenchRgb,
+          hex: rgbToHex(...ctx.seaPalette.trenchRgb),
+          isOcean: true,
+          isIce: false,
+          isLava: false,
+          isCloudDeck: false,
+          elevationHint: 0.08,
+          moistureHint: 1.0,
+        },
+        {
+          biomeId: 1,
+          biomeName: `Deep ${seaLabel} Ocean`,
+          rgb: ctx.seaPalette.deepRgb,
+          hex: rgbToHex(...ctx.seaPalette.deepRgb),
+          isOcean: true,
+          isIce: false,
+          isLava: false,
+          isCloudDeck: false,
+          elevationHint: 0.22,
+          moistureHint: 1.0,
+        },
+        {
+          biomeId: 2,
+          biomeName: `Shallow ${seaLabel} Shelf`,
+          rgb: ctx.seaPalette.shallowRgb,
+          hex: rgbToHex(...ctx.seaPalette.shallowRgb),
+          isOcean: true,
+          isIce: false,
+          isLava: false,
+          isCloudDeck: false,
+          elevationHint: 0.38,
+          moistureHint: 1.0,
+        }
+      );
 
-    if (ctx.hasBiosphere && ctx.hasWaterLife) {
-      anchors.push({
-        biomeId: 23,
-        biomeName: 'Bioluminescent Algal Sea',
-        rgb: [27, 122, 94],
-        hex: '#1b7a5e',
-        isOcean: true,
-        isIce: false,
-        isLava: false,
-        isCloudDeck: false,
-        elevationHint: 0.36,
-        moistureHint: 1.0,
-      });
+      if (ctx.hasBiosphere && (ctx.hasWaterLife || ctx.solventKey === 'NH3-H2O')) {
+        const algalRgb: [number, number, number] = [
+          Math.round(ctx.seaPalette.shallowRgb[0] * 0.42 + ctx.floraPalette.lowRgb[0] * 0.58),
+          Math.round(ctx.seaPalette.shallowRgb[1] * 0.42 + ctx.floraPalette.lowRgb[1] * 0.58),
+          Math.round(ctx.seaPalette.shallowRgb[2] * 0.42 + ctx.floraPalette.lowRgb[2] * 0.58),
+        ];
+        anchors.push({
+          biomeId: 23,
+          biomeName: ctx.solventKey === 'NH3-H2O' ? 'Ammoniated Algal Sea' : 'Algal Sea',
+          rgb: algalRgb,
+          hex: rgbToHex(...algalRgb),
+          isOcean: true,
+          isIce: false,
+          isLava: false,
+          isCloudDeck: false,
+          elevationHint: 0.36,
+          moistureHint: 1.0,
+        });
+      }
     }
   }
 
@@ -386,34 +434,54 @@ export function decodeBiomeFromPixelColor(
     const taggedId = decodeBiomeTagFromPixelRgb(r, g, b);
     const known = BIOMES.find((bm) => bm.id === taggedId);
     if (known) {
-      const isOcean = known.isWater && ctx.hasLiquid;
+      const isLavaOcean = isLavaOceanBiomeId(taggedId);
+      const isOcean = isWaterOceanBiomeId(taggedId) && ctx.hasLiquid;
       const seaLabel = ctx.seaPalette.displayName;
-      const seaRgb =
-        taggedId === 0
+      const algalRgb: [number, number, number] = [
+        Math.round(ctx.seaPalette.shallowRgb[0] * 0.42 + ctx.floraPalette.lowRgb[0] * 0.58),
+        Math.round(ctx.seaPalette.shallowRgb[1] * 0.42 + ctx.floraPalette.lowRgb[1] * 0.58),
+        Math.round(ctx.seaPalette.shallowRgb[2] * 0.42 + ctx.floraPalette.lowRgb[2] * 0.58),
+      ];
+      const seaRgb: [number, number, number] = isLavaOcean
+        ? taggedId === 24
           ? ctx.seaPalette.trenchRgb
-          : taggedId === 1
+          : taggedId === 25
           ? ctx.seaPalette.deepRgb
-          : ctx.seaPalette.shallowRgb;
-      const biomeName = isOcean
-        ? taggedId === 0
+          : ctx.seaPalette.shallowRgb
+        : taggedId === 23
+        ? algalRgb
+        : taggedId === 0
+        ? ctx.seaPalette.trenchRgb
+        : taggedId === 1
+        ? ctx.seaPalette.deepRgb
+        : ctx.seaPalette.shallowRgb;
+      const biomeName = isLavaOcean
+        ? known.name
+        : isOcean
+        ? taggedId === 23
+          ? ctx.solventKey === 'NH3-H2O'
+            ? 'Ammoniated Algal Sea'
+            : 'Algal Sea'
+          : taggedId === 0
           ? `Abyssal ${seaLabel} Trench`
           : taggedId === 1
           ? `Deep ${seaLabel} Ocean`
           : `Shallow ${seaLabel} Shelf`
         : known.name;
-      const hex = isOcean
-        ? rgbToHex(...seaRgb)
-        : resolveSolidBiomeColorHex(taggedId, ctx.floraPalette, ctx.compositionPalette);
+      const hex =
+        isOcean || isLavaOcean
+          ? rgbToHex(...seaRgb)
+          : resolveSolidBiomeColorHex(taggedId, ctx.floraPalette, ctx.compositionPalette);
       return {
         biomeId: taggedId,
         biomeName,
         isOcean,
         isIce: taggedId === 8 || taggedId === 13 || taggedId === 18 || taggedId === 21,
-        isLava: taggedId === 15 || taggedId === 22 || (isOcean && ctx.seaPalette.solventKey === 'Silicate Magma'),
+        isLava: isLavaOcean || taggedId === 15 || taggedId === 22,
         isCloudDeck: taggedId === 19 || taggedId === 20,
         confidence: 1.0,
-        elevationHint: known.isWater ? 0.25 : 0.55,
-        moistureHint: known.isWater ? 1.0 : 0.3,
+        elevationHint: isOcean || isLavaOcean ? 0.25 : 0.55,
+        moistureHint: isOcean ? 1.0 : isLavaOcean ? 0.0 : 0.3,
         anchorHex: hex,
         source: 'lsb_tag',
       };
@@ -493,7 +561,28 @@ export function buildPixelEncodedSurfaceBuffer(
       let g = surfaceModel.blendedLandRgb[srcIdx * 3 + 1];
       let b = surfaceModel.blendedLandRgb[srcIdx * 3 + 2];
 
-      if (surfaceModel.hasLiquid && biomeId <= 2) {
+      if (biomeId === 23 && surfaceModel.hasLiquid) {
+        r = Math.round(surfaceModel.seaPalette.shallowRgb[0] * 0.42 + surfaceModel.floraPalette.lowRgb[0] * 0.58);
+        g = Math.round(surfaceModel.seaPalette.shallowRgb[1] * 0.42 + surfaceModel.floraPalette.lowRgb[1] * 0.58);
+        b = Math.round(surfaceModel.seaPalette.shallowRgb[2] * 0.42 + surfaceModel.floraPalette.lowRgb[2] * 0.58);
+      } else if (isLavaOceanBiomeId(biomeId)) {
+        const usePal = surfaceModel.seaPalette.solventKey === 'Silicate Magma';
+        const lavaRgb: [number, number, number] =
+          biomeId === 24
+            ? usePal
+              ? surfaceModel.seaPalette.trenchRgb
+              : [122, 18, 4]
+            : biomeId === 25
+            ? usePal
+              ? surfaceModel.seaPalette.deepRgb
+              : [200, 45, 8]
+            : usePal
+            ? surfaceModel.seaPalette.shallowRgb
+            : [245, 106, 18];
+        r = lavaRgb[0];
+        g = lavaRgb[1];
+        b = lavaRgb[2];
+      } else if (surfaceModel.hasLiquid && biomeId <= 2) {
         const seaRgb =
           biomeId === 0
             ? surfaceModel.seaPalette.trenchRgb

@@ -479,10 +479,10 @@ export function getPlanetaryGoldbergGrid(
   const { tileCount, cells, texelTileId } = topology;
 
   // Accumulators per tile over the 360x180 spherical grid (weighted by cos(lat) solid angle)
-  const biomeWeights = Array.from({ length: tileCount }, () => new Float32Array(25));
-  const biomeRepLat = Array.from({ length: tileCount }, () => new Float32Array(25));
-  const biomeRepLon = Array.from({ length: tileCount }, () => new Float32Array(25));
-  const biomeHasRep = Array.from({ length: tileCount }, () => new Uint8Array(25));
+  const biomeWeights = Array.from({ length: tileCount }, () => new Float32Array(27));
+  const biomeRepLat = Array.from({ length: tileCount }, () => new Float32Array(27));
+  const biomeRepLon = Array.from({ length: tileCount }, () => new Float32Array(27));
+  const biomeHasRep = Array.from({ length: tileCount }, () => new Uint8Array(27));
   const sumWeight = new Float32Array(tileCount);
   const sumHNorm = new Float32Array(tileCount);
   const minHNorm = new Float32Array(tileCount).fill(1.0);
@@ -546,7 +546,7 @@ export function getPlanetaryGoldbergGrid(
     // Pick primary dominant biome for this tile
     let bestBiome = 4;
     let bestW = -1;
-    for (let b = 0; b < 25; b++) {
+    for (let b = 0; b < 27; b++) {
       if (weights[b] > bestW) {
         bestW = weights[b];
         bestBiome = b;
@@ -609,7 +609,7 @@ export function getPlanetaryGoldbergGrid(
       let candW = 0;
       let candSample: ReturnType<typeof sampleSurfacePoint> | null = null;
 
-      for (let b = 0; b < 25; b++) {
+      for (let b = 0; b < 27; b++) {
         if (b === bestBiome) continue;
         const bw = weights[b];
         if (bw / w >= 0.08 && bw > candW && biomeHasRep[tId][b]) {
@@ -652,6 +652,9 @@ export function getPlanetaryGoldbergGrid(
     const isIce = bestBiome === 8 || bestBiome === 13 || bestBiome === 18 || bestBiome === 21;
     const isLava =
       bestBiome === 15 ||
+      bestBiome === 24 ||
+      bestBiome === 25 ||
+      bestBiome === 26 ||
       (isOcean && (surfaceModel.isMoltenWorld || surfaceModel.seaPalette.solventKey === 'Silicate Magma'));
 
     const spanNorm = Math.max(0.02, maxHNorm[tId] - minHNorm[tId]);
@@ -716,7 +719,7 @@ export function getPlanetaryGoldbergGrid(
       let candW = candBiome >= 0 ? weights[candBiome] : 0;
       let candSample: ReturnType<typeof sampleSurfacePoint> | null = null;
 
-      for (let b = 0; b < 25; b++) {
+      for (let b = 0; b < 27; b++) {
         if (b === bestBiome) continue;
         const bw = weights[b];
         if (bw / w >= 0.075 && biomeHasRep[tId][b]) {
@@ -813,7 +816,7 @@ function isIceBiomeId(id: number): boolean {
 }
 
 function isVolcanicBiomeId(id: number): boolean {
-  return id === 14 || id === 15 || id === 22;
+  return id === 14 || id === 15 || id === 22 || id === 24 || id === 25 || id === 26;
 }
 
 function isHighlandBiomeId(id: number): boolean {
@@ -840,7 +843,8 @@ function characteristicBiomeTraits(id: number): {
   if (id === 12) return { elev: 0.4, moist: 0.35, temp: 0.35 };
   if (id === 13) return { elev: 0.44, moist: 0.45, temp: 0.12 };
   if (id === 14 || id === 16) return { elev: 0.15, moist: 0.08, temp: 0.5 };
-  if (id === 15 || id === 22) return { elev: 0.28, moist: 0.08, temp: 0.95 };
+  if (id === 15 || id === 22 || id === 24 || id === 25 || id === 26)
+    return { elev: id === 24 ? -0.35 : id === 25 ? -0.22 : id === 26 ? -0.08 : 0.28, moist: 0.0, temp: 0.95 };
   if (id === 18) return { elev: 0.08, moist: 0.3, temp: 0.05 };
   return { elev: 0.12, moist: 0.4, temp: 0.5 };
 }
