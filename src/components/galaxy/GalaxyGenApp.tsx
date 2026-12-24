@@ -41,6 +41,7 @@ import {
 } from '../../core/generation/sectorHex';
 import type { StarGenParams } from '../../core/generation/realisticStarGen';
 import {
+  buildSystemColonyMap,
   importEmpiresFromJSON,
   loadEmpiresForSector,
   saveEmpiresForSector,
@@ -243,6 +244,11 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
     return compactEmpires.find((e) => e.id === activeCompactEmpireId) || compactEmpires[0];
   }, [compactEmpires, activeCompactEmpireId]);
 
+  const compactColonyMap = useMemo(
+    () => buildSystemColonyMap(compactEmpires),
+    [compactEmpires]
+  );
+
   const compactEmpireMap = useMemo(() => {
     const map = new Map<string, SectorEmpire>();
     for (const emp of compactEmpires) {
@@ -250,8 +256,13 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
         map.set(sysId, emp);
       }
     }
+    for (const [sysId, info] of compactColonyMap.entries()) {
+      if (!map.has(sysId)) {
+        map.set(sysId, info.empire);
+      }
+    }
     return map;
-  }, [compactEmpires]);
+  }, [compactEmpires, compactColonyMap]);
 
   const handleStartSpawnCompactEmpire = useCallback(() => {
     if (selectedCompactSystem && selectedCompactSystem.candidateHabitable) {
@@ -1464,6 +1475,7 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
               selectedSystem={selectedCompactSystem}
               hoveredSystem={hoveredCompactSystem}
               empireMap={compactEmpireMap}
+              colonyMap={compactColonyMap}
               matchedSystemIds={compactMatchedSystemIds}
               cachedSystemIds={compactCachedSystemIds}
               showHyperlanes={showCompactHyperlanes}
@@ -1669,8 +1681,10 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
                     const isSel = selectedCompactSystem?.id === sys.id;
                     const isHov = hoveredCompactSystem?.id === sys.id;
                     const sysEmpire = compactEmpireMap.get(sys.id);
+                    const sysColonyInfo = compactColonyMap.get(sys.id);
                     const isCapital =
-                      sysEmpire != null && sysEmpire.homeworldSystemId === sys.id;
+                      (sysEmpire != null && sysEmpire.homeworldSystemId === sys.id) ||
+                      Boolean(sysColonyInfo?.isCapital);
                     const r = isSMBH
                       ? 12
                       : Math.max(3.5, Math.min(9.5, 3.8 + Math.log10(Math.max(0.1, sys.lumLsun || 1) + 1) * 1.4));
@@ -1749,6 +1763,59 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
                           stroke={isSMBH ? '#f59e0b' : '#ffffff'}
                           strokeWidth={isSMBH ? 2.0 : 0.6}
                         />
+                        {isCapital && (
+                          <text
+                            x={sysColonyInfo && sysColonyInfo.colonyCount > 1 ? -5 : 0}
+                            y={-(r + 12)}
+                            textAnchor="middle"
+                            fontSize={10}
+                            className="pointer-events-none"
+                          >
+                            👑
+                          </text>
+                        )}
+                        {sysColonyInfo && sysColonyInfo.colonyCount > 0 && !isCapital && (
+                          <g
+                            transform={`translate(0, ${(-(r + 13)).toFixed(1)})`}
+                            className="pointer-events-none"
+                          >
+                            <circle
+                              r={5.5}
+                              fill="#081021"
+                              stroke={sysColonyInfo.empire.color}
+                              strokeWidth={1.2}
+                            />
+                            <ellipse
+                              rx={3.4}
+                              ry={1.4}
+                              fill="none"
+                              stroke={sysColonyInfo.empire.color}
+                              strokeWidth={0.9}
+                              transform="rotate(-22)"
+                            />
+                            <circle r={1.2} fill="#e2e8f0" />
+                            <circle cx={-2.8} cy={0} r={0.8} fill="#38bdf8" />
+                            <circle cx={2.8} cy={0} r={0.8} fill="#38bdf8" />
+                          </g>
+                        )}
+                        {sysColonyInfo && sysColonyInfo.colonyCount > 1 && (
+                          <g
+                            transform={`translate(6, ${(-(r + 16)).toFixed(1)})`}
+                            className="pointer-events-none"
+                          >
+                            <circle r={4.2} fill="#064e3b" stroke="#34d399" strokeWidth={0.8} />
+                            <text
+                              y={2.2}
+                              textAnchor="middle"
+                              fontSize={6}
+                              fontWeight="bold"
+                              fill="#ecfdf5"
+                              fontFamily="monospace"
+                            >
+                              {sysColonyInfo.colonyCount}
+                            </text>
+                          </g>
+                        )}
                       </g>
                     );
                   })}
@@ -2051,6 +2118,7 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
               system={hoveredCompactSystem}
               containerRef={containerRef}
               empire={hoveredCompactSystem ? compactEmpireMap.get(hoveredCompactSystem.id) ?? null : null}
+              colonyInfo={hoveredCompactSystem ? compactColonyMap.get(hoveredCompactSystem.id) ?? null : null}
               isCached={hoveredCompactSystem ? compactCachedSystemIds.has(hoveredCompactSystem.id) : false}
               wormholeTargetLabel={
                 hoveredCompactSystem

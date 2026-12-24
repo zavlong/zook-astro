@@ -42,6 +42,7 @@ import {
 import { GenerationLoadingOverlay, yieldToMainThread } from '../ui/GenerationLoadingOverlay';
 import {
   SectorEmpire,
+  buildSystemColonyMap,
   loadEmpiresForSector,
   saveEmpiresForSector,
   loadLastSectorConfig,
@@ -684,6 +685,9 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
     return empires.find((e) => e.id === activeEmpireId) || empires[0];
   }, [empires, activeEmpireId]);
 
+  // O(1) System ID -> Colony Summary Map
+  const colonyMap = useMemo(() => buildSystemColonyMap(empires), [empires]);
+
   // O(1) System ID -> Empire Lookup Map
   const empireMap = useMemo(() => {
     const map = new Map<string, SectorEmpire>();
@@ -692,8 +696,13 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
         map.set(sysId, emp);
       }
     }
+    for (const [sysId, info] of colonyMap.entries()) {
+      if (!map.has(sysId)) {
+        map.set(sysId, info.empire);
+      }
+    }
     return map;
-  }, [empires]);
+  }, [empires, colonyMap]);
 
   // Auto-dismiss transient banner notices
   useEffect(() => {
@@ -1862,6 +1871,7 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
               selectedSystem={selectedSystem}
               hoveredSystem={hoveredSystem}
               empireMap={empireMap}
+              colonyMap={colonyMap}
               matchedSystemIds={matchedSystemIds}
               cachedSystemIds={cachedSystemIds}
               showHyperlanes={showHyperlanes}
@@ -2268,7 +2278,10 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
                 const isSelected = selectedSystem?.id === system.id || selectedCoord === system.coord;
                 const isHovered = hoveredSystem?.id === system.id;
                 const systemEmpire = empireMap.get(system.id);
-                const isCapital = systemEmpire != null && systemEmpire.homeworldSystemId === system.id;
+                const colonyInfo = colonyMap.get(system.id);
+                const isCapital =
+                  (systemEmpire != null && systemEmpire.homeworldSystemId === system.id) ||
+                  Boolean(colonyInfo?.isCapital);
 
                 // Filter check (O(1) pre-indexed traits lookup, multi-filter combination supported)
                 const matchesFilter = checkSystemMatchesFilters(
@@ -2349,7 +2362,7 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
                       <circle
                         r={system.influenceRadius + 8}
                         fill="none"
-                        stroke={systemEmpire.color}
+                        stroke={systemEmpire?.color || colonyInfo?.empire.color || '#fbbf24'}
                         strokeWidth={1.5}
                         strokeDasharray="3,3"
                         opacity={0.85}
@@ -2434,9 +2447,10 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
                     {/* Render Multiple Stars (A, B, C, D) with their exact colors and sizes */}
                     {renderSystemStars(system)}
 
-                    {/* Capital Crown Badge Icon */}
+                    {/* Capital Crown & Colony Orbital Station Badge Icon */}
                     {isCapital && (
                       <text
+                        x={colonyInfo && colonyInfo.colonyCount > 1 ? -5 : 0}
                         y={-system.influenceRadius - 8}
                         textAnchor="middle"
                         fontSize={11}
@@ -2444,6 +2458,48 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
                       >
                         👑
                       </text>
+                    )}
+                    {colonyInfo && colonyInfo.colonyCount > 0 && !isCapital && (
+                      <g
+                        transform={`translate(0, ${(-system.influenceRadius - 10).toFixed(1)})`}
+                        style={{ pointerEvents: 'none' }}
+                      >
+                        <circle
+                          r={6}
+                          fill="#081021"
+                          stroke={colonyInfo.empire.color}
+                          strokeWidth={1.3}
+                        />
+                        <ellipse
+                          rx={3.8}
+                          ry={1.6}
+                          fill="none"
+                          stroke={colonyInfo.empire.color}
+                          strokeWidth={1.0}
+                          transform="rotate(-22)"
+                        />
+                        <circle r={1.3} fill="#e2e8f0" />
+                        <circle cx={-3.2} cy={0} r={0.85} fill="#38bdf8" />
+                        <circle cx={3.2} cy={0} r={0.85} fill="#38bdf8" />
+                      </g>
+                    )}
+                    {colonyInfo && colonyInfo.colonyCount > 1 && (
+                      <g
+                        transform={`translate(${isCapital ? 7 : 7}, ${(-system.influenceRadius - 13).toFixed(1)})`}
+                        style={{ pointerEvents: 'none' }}
+                      >
+                        <circle r={4.5} fill="#064e3b" stroke="#34d399" strokeWidth={0.8} />
+                        <text
+                          y={2.4}
+                          textAnchor="middle"
+                          fontSize={6.5}
+                          fontWeight="bold"
+                          fill="#ecfdf5"
+                          fontFamily="monospace"
+                        >
+                          {colonyInfo.colonyCount}
+                        </text>
+                      </g>
                     )}
 
                     {/* Habitable World Green Badge Dot */}
@@ -2586,6 +2642,7 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
             system={hoveredSystem}
             containerRef={containerRef}
             empire={hoveredSystem ? empireMap.get(hoveredSystem.id) ?? null : null}
+            colonyInfo={hoveredSystem ? colonyMap.get(hoveredSystem.id) ?? null : null}
             isCached={hoveredSystem ? cachedSystemIds.has(hoveredSystem.id) : false}
           />
 

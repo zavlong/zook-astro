@@ -2769,19 +2769,49 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                                     />
                                   )}
 
-                                  {/* Imperial Sovereignty Halo */}
-                                  {claimInfo && (
-                                    <circle
-                                      cx={pProj.x}
-                                      cy={pProj.y}
-                                      r={pRad + 4.5}
-                                      fill="none"
-                                      stroke={claimInfo.empire.color}
-                                      strokeWidth={2.0}
-                                      strokeDasharray={claimInfo.designation === 'Capital' ? undefined : '3,2'}
-                                      opacity={0.9}
-                                    />
-                                  )}
+                                  {/* Imperial Sovereignty Halo & Orbiting Space Station */}
+                                  {claimInfo && (() => {
+                                    const stRx = pRad + 6;
+                                    const stRy = stRx * 0.48;
+                                    const stAngle = orreryTimeYr * 8 + zIdx * 1.7 + bIdx * 2.3;
+                                    const stX = pProj.x + Math.cos(stAngle) * stRx;
+                                    const stY = pProj.y + Math.sin(stAngle) * stRy;
+                                    const stIsCap = claimInfo.designation === 'Capital';
+                                    const stCol = claimInfo.empire.color;
+                                    return (
+                                      <g className="pointer-events-none">
+                                        <circle
+                                          cx={pProj.x}
+                                          cy={pProj.y}
+                                          r={pRad + 4.5}
+                                          fill="none"
+                                          stroke={stCol}
+                                          strokeWidth={2.0}
+                                          strokeDasharray={stIsCap ? undefined : '3,2'}
+                                          opacity={0.9}
+                                        />
+                                        <ellipse
+                                          cx={pProj.x}
+                                          cy={pProj.y}
+                                          rx={stRx}
+                                          ry={stRy}
+                                          fill="none"
+                                          stroke={stCol}
+                                          strokeWidth={0.7}
+                                          strokeDasharray="2,2"
+                                          opacity={0.5}
+                                          transform={`rotate(-18 ${pProj.x.toFixed(1)} ${pProj.y.toFixed(1)})`}
+                                        />
+                                        <g
+                                          transform={`translate(${pProj.x.toFixed(1)}, ${pProj.y.toFixed(1)}) rotate(-18) translate(${(stX - pProj.x).toFixed(1)}, ${(stY - pProj.y).toFixed(1)})`}
+                                        >
+                                          <line x1={-4.2} y1={0} x2={4.2} y2={0} stroke="#38bdf8" strokeWidth={1.1} />
+                                          <circle r={stIsCap ? 2.6 : 2.1} fill="#0f172a" stroke={stCol} strokeWidth={1.1} />
+                                          <circle r={0.9} fill={stIsCap ? '#fbbf24' : '#e2e8f0'} />
+                                        </g>
+                                      </g>
+                                    );
+                                  })()}
 
                                   {/* Back-Half of 3D Micro-Asteroid Ring Belt (occluded by planet globe) */}
                                   {ringBackNodes}

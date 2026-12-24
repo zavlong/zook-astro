@@ -16,7 +16,11 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import type { RealisticStarSystemResult } from '../../../core/data/starSystemData';
+import type {
+  RealisticPlanetBody,
+  RealisticStarSystemResult,
+} from '../../../core/data/starSystemData';
+import type { PlanetClaimInfo } from '../rendering/OrbitalStation3D';
 import type { SelectedMapEntity } from '../types';
 import {
   formatSpeedDaysPerSec,
@@ -56,6 +60,11 @@ export interface SystemOrrery3DViewProps {
   setActiveHierarchyPlanet?: React.Dispatch<React.SetStateAction<ActiveHierarchyPlanetTarget | null>>;
   resolvedActivePlanet?: ResolvedActivePlanet | null;
   onOpenSurfaceGen?: (target: PlanetarySurfaceTarget) => void;
+  getPlanetClaimInfo?: (
+    b: RealisticPlanetBody,
+    zoneIdx: number,
+    bIdx: number
+  ) => PlanetClaimInfo | null;
 }
 
 export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
@@ -74,6 +83,7 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
   setActiveHierarchyPlanet: propsSetActiveHierarchyPlanet,
   resolvedActivePlanet: propsResolvedActivePlanet,
   onOpenSurfaceGen,
+  getPlanetClaimInfo,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [scaleMode, setScaleMode] = useState<System3DScaleMode>('true');
@@ -169,6 +179,7 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
         onSelectEntity={(ent) => setSelectedEntity(ent)}
         onTrackEntity={(ent) => setTrackedTarget(ent)}
         onClearTrack={() => setTrackedTarget(null)}
+        getPlanetClaimInfo={getPlanetClaimInfo}
       />
 
       <SystemBodyTooltip body={hoveredBody} containerRef={containerRef} />

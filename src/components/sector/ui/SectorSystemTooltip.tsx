@@ -8,18 +8,26 @@
 
 import React, { useEffect, useRef } from 'react';
 import type { SectorHexSystem } from '../../../core/data/sectorData';
-import type { SectorEmpire } from '../../../core/generation/empireGen';
+import type { SectorEmpire, SystemColonySummary } from '../../../core/generation/empireGen';
 
 export interface SectorSystemTooltipProps {
   system: SectorHexSystem | null;
   containerRef: React.RefObject<HTMLDivElement | null>;
   empire?: SectorEmpire | null;
+  colonyInfo?: SystemColonySummary | null;
   isCached?: boolean;
   wormholeTargetLabel?: string | null;
 }
 
 export const SectorSystemTooltip: React.FC<SectorSystemTooltipProps> = React.memo(
-  ({ system, containerRef, empire = null, isCached = false, wormholeTargetLabel = null }) => {
+  ({
+    system,
+    containerRef,
+    empire = null,
+    colonyInfo = null,
+    isCached = false,
+    wormholeTargetLabel = null,
+  }) => {
     const tooltipRef = useRef<HTMLDivElement | null>(null);
     const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
 
@@ -102,6 +110,7 @@ export const SectorSystemTooltip: React.FC<SectorSystemTooltipProps> = React.mem
           system.isGiantSystem ||
           isCached ||
           empire ||
+          colonyInfo ||
           wormholeTargetLabel) && (
           <div className="flex items-center flex-wrap gap-1 mb-2 text-[9.5px]">
             {wormholeTargetLabel && (
@@ -120,6 +129,18 @@ export const SectorSystemTooltip: React.FC<SectorSystemTooltipProps> = React.mem
               >
                 {isCapital ? '👑 Capital • ' : ''}
                 {empire.name}
+              </span>
+            )}
+            {colonyInfo && colonyInfo.colonyCount > 0 && (
+              <span
+                className="px-1.5 py-0.2 rounded-full border font-sans font-semibold"
+                style={{
+                  color: '#e0f2fe',
+                  borderColor: `${colonyInfo.empire.color}88`,
+                  backgroundColor: `${colonyInfo.empire.color}28`,
+                }}
+              >
+                🛰 {colonyInfo.colonyCount} {colonyInfo.colonyCount === 1 ? 'Colony' : 'Colonies'}
               </span>
             )}
             {system.candidateHabitable && (

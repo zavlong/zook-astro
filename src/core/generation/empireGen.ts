@@ -401,6 +401,62 @@ export function importEmpiresFromJSON(jsonString: string): boolean {
   return false;
 }
 
+export interface SystemColonySummary {
+  empire: SectorEmpire;
+  colonyCount: number;
+  isCapital: boolean;
+  designations: ColonyDesignation[];
+}
+
+export function buildSystemColonyMap(empires: SectorEmpire[]): Map<string, SystemColonySummary> {
+  const map = new Map<string, SystemColonySummary>();
+
+  for (const emp of empires) {
+    const planetKeys = emp.claimedPlanetKeys || [];
+    for (const planetKey of planetKeys) {
+      const { systemId } = parsePlanetKey(planetKey);
+      if (!systemId) continue;
+      const designation: ColonyDesignation = emp.planetDesignations?.[planetKey] || 'Colony';
+      const isCap = emp.homeworldSystemId === systemId || designation === 'Capital';
+      const existing = map.get(systemId);
+      if (existing) {
+        existing.colonyCount += 1;
+        existing.isCapital = existing.isCapital || isCap;
+        if (!existing.designations.includes(designation)) {
+          existing.designations.push(designation);
+        }
+      } else {
+        map.set(systemId, {
+          empire: emp,
+          colonyCount: 1,
+          isCapital: isCap,
+          designations: [designation],
+        });
+      }
+    }
+
+    if (emp.homeworldSystemId) {
+      const existing = map.get(emp.homeworldSystemId);
+      if (existing) {
+        existing.isCapital = true;
+        existing.colonyCount = Math.max(1, existing.colonyCount);
+        if (!existing.designations.includes('Capital')) {
+          existing.designations.unshift('Capital');
+        }
+      } else {
+        map.set(emp.homeworldSystemId, {
+          empire: emp,
+          colonyCount: 1,
+          isCapital: true,
+          designations: ['Capital'],
+        });
+      }
+    }
+  }
+
+  return map;
+}
+
 export function claimPlanetForEmpire(
   seed: number,
   empireId: string,
@@ -413,12 +469,22 @@ export function claimPlanetForEmpire(
   const keySpecific = getSectorStorageKey(seed, columns, rows);
   const keyGeneric = getSectorStorageKey(seed);
   const empires = store.sectors[keySpecific] || store.sectors[keyGeneric] || [];
+  const { systemId } = parsePlanetKey(planetKey);
 
   const updated = empires.map((emp) => {
     if (emp.id === empireId) {
       const keys = Array.from(new Set([...(emp.claimedPlanetKeys || []), planetKey]));
       const designations = { ...(emp.planetDesignations || {}), [planetKey]: designation };
-      return { ...emp, claimedPlanetKeys: keys, planetDesignations: designations };
+      const claimedSystemIds =
+        systemId && !(emp.claimedSystemIds || []).includes(systemId)
+          ? [...(emp.claimedSystemIds || []), systemId]
+          : emp.claimedSystemIds || [];
+      return {
+        ...emp,
+        claimedSystemIds,
+        claimedPlanetKeys: keys,
+        planetDesignations: designations,
+      };
     } else {
       // Remove from other empires if claimed
       const keys = (emp.claimedPlanetKeys || []).filter((k) => k !== planetKey);

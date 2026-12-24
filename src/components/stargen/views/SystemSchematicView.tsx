@@ -1009,18 +1009,40 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                             />
                           )}
 
-                          {/* Imperial Sovereignty Halo */}
-                          {claimInfo && (
-                            <circle
-                              cx={bx}
-                              cy={midY}
-                              r={rP + (isPlanetSel ? 6.5 : 4.5)}
-                              fill="none"
-                              stroke={claimInfo.empire.color}
-                              strokeWidth={2.0}
-                              strokeDasharray={claimInfo.designation === 'Capital' ? undefined : '4,2'}
-                            />
-                          )}
+                          {/* Imperial Sovereignty Halo & Orbiting Space Station */}
+                          {claimInfo && (() => {
+                            const stR = rP + 6.5;
+                            const stX = bx + stR * 0.78;
+                            const stY = midY - stR * 0.78;
+                            const stIsCap = claimInfo.designation === 'Capital';
+                            const stCol = claimInfo.empire.color;
+                            return (
+                              <g className="pointer-events-none">
+                                <circle
+                                  cx={bx}
+                                  cy={midY}
+                                  r={rP + (isPlanetSel ? 6.5 : 4.5)}
+                                  fill="none"
+                                  stroke={stCol}
+                                  strokeWidth={2.0}
+                                  strokeDasharray={stIsCap ? undefined : '4,2'}
+                                />
+                                <path
+                                  d={`M ${(bx + rP * 0.35).toFixed(1)} ${(midY - stR * 0.92).toFixed(1)} A ${stR.toFixed(1)} ${stR.toFixed(1)} 0 0 1 ${(bx + stR * 0.98).toFixed(1)} ${(midY - rP * 0.25).toFixed(1)}`}
+                                  fill="none"
+                                  stroke={stCol}
+                                  strokeWidth={0.8}
+                                  strokeDasharray="2,2"
+                                  opacity={0.65}
+                                />
+                                <g transform={`translate(${stX.toFixed(1)}, ${stY.toFixed(1)})`}>
+                                  <line x1={-4.6} y1={0} x2={4.6} y2={0} stroke="#38bdf8" strokeWidth={1.2} />
+                                  <circle r={stIsCap ? 3.0 : 2.4} fill="#0f172a" stroke={stCol} strokeWidth={1.2} />
+                                  <circle r={1.0} fill={stIsCap ? '#fbbf24' : '#e2e8f0'} />
+                                </g>
+                              </g>
+                            );
+                          })()}
 
                           {/* Low-Res Procedural Planet Portrait Icon (includes 3D rings, eyeball oceans, magma, bands) */}
                           <image

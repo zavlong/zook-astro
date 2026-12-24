@@ -1201,6 +1201,7 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
               setActiveHierarchyPlanet={setActiveHierarchyPlanet}
               resolvedActivePlanet={resolvedActivePlanet}
               onOpenSurfaceGen={onOpenSurfaceGen}
+              getPlanetClaimInfo={getPlanetClaimInfo}
             />
           ) : mapMode === 'schematic' ? (
             <SystemSchematicView

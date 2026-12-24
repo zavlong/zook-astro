@@ -13,7 +13,11 @@ import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import * as THREE from 'three';
 import type { SectorHexGridData, SectorHexSystem } from '../../../core/data/sectorData';
-import type { SectorEmpire } from '../../../core/generation/empireGen';
+import {
+  buildSystemColonyMap,
+  type SectorEmpire,
+  type SystemColonySummary,
+} from '../../../core/generation/empireGen';
 import {
   type Sector3DSceneData,
   type Sector3DSystemNode,
@@ -419,6 +423,100 @@ const SystemReticle: React.FC<{
   );
 };
 
+const COLONY_ICON_VERT = `
+  attribute vec3 aColor;
+  attribute float aKind;
+  attribute float aCount;
+  attribute float aAlpha;
+  uniform float uPixelRatio;
+  uniform float uViewportHeight;
+  varying vec3 vColor;
+  varying float vKind;
+  varying float vCount;
+  varying float vAlpha;
+
+  void main() {
+    vColor = aColor;
+    vKind = aKind;
+    vCount = aCount;
+    vAlpha = aAlpha;
+    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * mvPosition;
+    float baseSize = aKind > 0.5 ? 20.0 : 17.0;
+    float distFactor = 140.0 / max(-mvPosition.z, 25.0);
+    gl_PointSize = clamp(baseSize * uPixelRatio * distFactor, 15.0 * uPixelRatio, 26.0 * uPixelRatio);
+    float offsetPx = gl_PointSize * 0.62;
+    gl_Position.y += (offsetPx / max(uViewportHeight, 1.0)) * 2.0 * gl_Position.w;
+  }
+`;
+
+const COLONY_ICON_FRAG = `
+  varying vec3 vColor;
+  varying float vKind;
+  varying float vCount;
+  varying float vAlpha;
+
+  void main() {
+    vec2 uv = gl_PointCoord - vec2(0.5);
+    // Flip Y so +Y is up in badge local space
+    uv.y = -uv.y;
+    float d = length(uv);
+
+    // Outer circular badge border + dark translucent backing
+    if (d > 0.48) discard;
+    float fillMask = smoothstep(0.45, 0.41, d);
+    vec3 borderCol = vKind > 0.5 ? mix(vColor, vec3(0.99, 0.78, 0.22), 0.55) : vColor;
+    float borderMask = smoothstep(0.055, 0.02, abs(d - 0.40));
+
+    vec3 col = vec3(0.03, 0.06, 0.13) * fillMask;
+    float alpha = fillMask * 0.88;
+
+    col = mix(col, borderCol, borderMask);
+    alpha = max(alpha, borderMask * 0.96);
+
+    if (vKind < 0.5) {
+      // Colony emblem: tilted elliptical station ring + core hub + docking wings
+      vec2 ruv = mat2(0.92, -0.39, 0.39, 0.92) * uv;
+      float ringDist = abs(length(vec2(ruv.x * 0.82, ruv.y * 1.95)) - 0.21);
+      float ring = smoothstep(0.045, 0.015, ringDist);
+      float core = smoothstep(0.095, 0.05, d);
+      float wingL = smoothstep(0.055, 0.02, length(uv - vec2(-0.23, 0.0)));
+      float wingR = smoothstep(0.055, 0.02, length(uv - vec2(0.23, 0.0)));
+      col = mix(col, vColor * 1.2 + vec3(0.18), ring);
+      col = mix(col, vec3(0.93, 0.97, 1.0), core);
+      col = mix(col, vec3(0.35, 0.78, 0.98), max(wingL, wingR));
+      alpha = max(alpha, max(ring, max(core, max(wingL, wingR))));
+    } else {
+      // Capital emblem: crisp 3-point gold imperial crown + empire-colored center gem
+      vec2 p = uv + vec2(0.0, 0.02);
+      float baseBar = step(abs(p.x), 0.22) * smoothstep(0.045, 0.015, abs(p.y + 0.12));
+      float leftSpike = smoothstep(0.065, 0.02, abs(p.x + 0.18 - clamp((p.y + 0.12) * 0.18, -0.05, 0.05)))
+        * step(-0.12, p.y) * step(p.y, 0.13);
+      float midSpike = smoothstep(0.075, 0.02, abs(p.x) / max(0.25, 1.15 - (p.y + 0.12) * 3.2))
+        * step(-0.12, p.y) * step(p.y, 0.19);
+      float rightSpike = smoothstep(0.065, 0.02, abs(p.x - 0.18 + clamp((p.y + 0.12) * 0.18, -0.05, 0.05)))
+        * step(-0.12, p.y) * step(p.y, 0.13);
+      float crown = max(max(baseBar, midSpike), max(leftSpike, rightSpike));
+      float gem = smoothstep(0.058, 0.025, length(p - vec2(0.0, -0.02)));
+      col = mix(col, vec3(0.99, 0.78, 0.16), crown);
+      col = mix(col, vColor * 1.25 + vec3(0.15), gem);
+      alpha = max(alpha, crown);
+    }
+
+    // Multi-colony pip in upper-right rim when system has >1 colony
+    if (vCount > 1.5) {
+      float pipD = length(uv - vec2(0.30, 0.28));
+      float pip = smoothstep(0.11, 0.075, pipD);
+      float pipRing = smoothstep(0.032, 0.01, abs(pipD - 0.105));
+      col = mix(col, vec3(0.02, 0.05, 0.1), pipRing);
+      col = mix(col, vec3(0.22, 0.92, 0.78), pip);
+      alpha = max(alpha, max(pip, pipRing));
+    }
+
+    gl_FragColor = vec4(col, alpha * vAlpha);
+  }
+`;
+
 const SectorCenterLabel3D: React.FC<{
   coord: string;
   position: [number, number, number];
@@ -471,6 +569,7 @@ export interface SectorScene3DProps {
   selectedSystem: SectorHexSystem | null;
   hoveredSystem: SectorHexSystem | null;
   empireMap: Map<string, SectorEmpire>;
+  colonyMap?: Map<string, SystemColonySummary>;
   matchedSystemIds: Set<string> | null;
   cachedSystemIds: Set<string>;
   showHyperlanes: boolean;
@@ -499,6 +598,7 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
   selectedSystem,
   hoveredSystem,
   empireMap,
+  colonyMap,
   matchedSystemIds,
   cachedSystemIds,
   showHyperlanes,
@@ -520,7 +620,7 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
   onSelectAdjacentSector,
   onHoverAdjacentSector,
 }) => {
-  const { gl } = useThree();
+  const { gl, size } = useThree();
   const pixelRatio = Math.min(2, gl.getPixelRatio() || 1);
   const hitMeshRef = useRef<THREE.InstancedMesh | null>(null);
   const empireBubbleMeshRef = useRef<THREE.InstancedMesh | null>(null);
@@ -705,6 +805,97 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
     return g;
   }, []);
   useEffect(() => () => bgStarGeo.dispose(), [bgStarGeo]);
+
+  const effectiveColonyMap = useMemo(() => {
+    if (colonyMap) return colonyMap;
+    return buildSystemColonyMap(Array.from(new Set(empireMap.values())));
+  }, [colonyMap, empireMap]);
+
+  const colonyIconData = useMemo(() => {
+    const entries: Array<{
+      node: Sector3DSystemNode;
+      summary: SystemColonySummary;
+    }> = [];
+    for (const node of sceneData.systems3D) {
+      const summary = effectiveColonyMap.get(node.system.id);
+      if (summary && summary.colonyCount > 0) {
+        entries.push({ node, summary });
+      }
+    }
+    if (entries.length === 0) return null;
+
+    const count = entries.length;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    const kinds = new Float32Array(count);
+    const counts = new Float32Array(count);
+    const alphas = new Float32Array(count).fill(1.0);
+    const systemIds: string[] = new Array(count);
+    const tmpCol = new THREE.Color();
+
+    for (let i = 0; i < count; i++) {
+      const { node, summary } = entries[i];
+      positions[i * 3] = node.x;
+      positions[i * 3 + 1] = node.y;
+      positions[i * 3 + 2] = node.z;
+      tmpCol.set(summary.empire.color || '#22d3ee');
+      colors[i * 3] = tmpCol.r;
+      colors[i * 3 + 1] = tmpCol.g;
+      colors[i * 3 + 2] = tmpCol.b;
+      kinds[i] = summary.isCapital ? 1.0 : 0.0;
+      counts[i] = summary.colonyCount;
+      systemIds[i] = node.system.id;
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
+    geo.setAttribute('aKind', new THREE.BufferAttribute(kinds, 1));
+    geo.setAttribute('aCount', new THREE.BufferAttribute(counts, 1));
+    geo.setAttribute('aAlpha', new THREE.BufferAttribute(alphas, 1));
+    return { geo, systemIds };
+  }, [sceneData.systems3D, effectiveColonyMap]);
+
+  useEffect(() => {
+    return () => {
+      colonyIconData?.geo.dispose();
+    };
+  }, [colonyIconData]);
+
+  useEffect(() => {
+    if (!colonyIconData) return;
+    const attr = colonyIconData.geo.getAttribute('aAlpha') as THREE.BufferAttribute;
+    const arr = attr.array as Float32Array;
+    for (let i = 0; i < colonyIconData.systemIds.length; i++) {
+      const id = colonyIconData.systemIds[i];
+      arr[i] = !matchedSystemIds || matchedSystemIds.has(id) ? 1.0 : 0.22;
+    }
+    attr.needsUpdate = true;
+  }, [colonyIconData, matchedSystemIds]);
+
+  const colonyIconMat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: COLONY_ICON_VERT,
+        fragmentShader: COLONY_ICON_FRAG,
+        uniforms: {
+          uPixelRatio: { value: pixelRatio },
+          uViewportHeight: { value: Math.max(1, size.height * pixelRatio) },
+        },
+        transparent: true,
+        depthWrite: false,
+        depthTest: false,
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+
+  useEffect(() => {
+    colonyIconMat.uniforms.uPixelRatio.value = pixelRatio;
+    colonyIconMat.uniforms.uViewportHeight.value = Math.max(1, size.height * pixelRatio);
+  }, [colonyIconMat, pixelRatio, size.height]);
+
+  useEffect(() => () => colonyIconMat.dispose(), [colonyIconMat]);
 
   // Transparent colored 3D empire territory bubbles & optional habitable/cached boundary spheres
   const empireBubbleItems = useMemo(() => {
@@ -1199,6 +1390,17 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       {/* Dedicated Black Holes & SMBHs with real black event horizon silhouettes */}
       {sceneData.bhCount > 0 && (
         <points geometry={geometries.bhGeo} material={materials.bhMat} renderOrder={7} />
+      )}
+
+      {/* Floating colony & capital station icons above colonized star systems */}
+      {colonyIconData && (
+        <points
+          geometry={colonyIconData.geo}
+          material={colonyIconMat}
+          renderOrder={9}
+          frustumCulled={false}
+          raycast={() => null}
+        />
       )}
 
       {/* Transparent colored 3D empire territory bubbles */}

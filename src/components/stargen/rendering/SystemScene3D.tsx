@@ -38,6 +38,7 @@ import {
 } from './orreryPlanetTextures';
 import { DAYS_PER_YEAR } from '../math/kepler';
 import type { SelectedMapEntity } from '../types';
+import { OrbitalStation3D, type PlanetClaimInfo } from './OrbitalStation3D';
 
 export type System3DCameraPreset = 'oblique' | 'top' | 'edge';
 
@@ -71,6 +72,11 @@ export interface SystemScene3DProps {
   onSelectEntity: (entity: SelectedMapEntity) => void;
   onTrackEntity: (entity: SelectedMapEntity) => void;
   onClearTrack?: () => void;
+  getPlanetClaimInfo?: (
+    b: RealisticPlanetBody,
+    zoneIdx: number,
+    bIdx: number
+  ) => PlanetClaimInfo | null;
 }
 
 const UNIT_SPHERE_PLANET = new THREE.SphereGeometry(1, 64, 48);
@@ -1118,6 +1124,7 @@ const PlanetNode: React.FC<{
   onHoverBody: (body: HoveredSystemBody | null) => void;
   onSelectEntity: (entity: SelectedMapEntity) => void;
   onTrackEntity: (entity: SelectedMapEntity) => void;
+  claimInfo?: PlanetClaimInfo | null;
 }> = ({
   spec,
   zone,
@@ -1133,6 +1140,7 @@ const PlanetNode: React.FC<{
   onHoverBody,
   onSelectEntity,
   onTrackEntity,
+  claimInfo = null,
 }) => {
   const groupRef = useRef<THREE.Group | null>(null);
   const spinRef = useRef<THREE.Mesh | null>(null);
@@ -1291,6 +1299,11 @@ const PlanetNode: React.FC<{
 
   const ent: SelectedMapEntity = { kind: 'planet', zoneIdx: spec.zoneIdx, bodyIdx: spec.bodyIdx };
   const badges: string[] = [];
+  if (claimInfo) {
+    badges.push(
+      `${claimInfo.designation === 'Capital' ? '👑 Capital' : `🛰 ${claimInfo.designation}`} (${claimInfo.empire.name})`
+    );
+  }
   if (spec.habitableKind === 'water') badges.push('Habitable');
   else if (spec.habitableKind === 'ammonia') badges.push('Ammonia HZ');
   if (spec.hasRings) badges.push('Ringed');
@@ -1317,6 +1330,8 @@ const PlanetNode: React.FC<{
             color={
               isSelected
                 ? '#22d3ee'
+                : claimInfo
+                ? claimInfo.empire.color
                 : spec.habitableKind === 'water'
                 ? '#34d399'
                 : spec.habitableKind === 'ammonia'
@@ -1324,7 +1339,7 @@ const PlanetNode: React.FC<{
                 : '#64748b'
             }
             transparent
-            opacity={isSelected ? 0.92 : spec.isHabitable ? 0.45 : 0.28}
+            opacity={isSelected ? 0.92 : claimInfo ? 0.58 : spec.isHabitable ? 0.45 : 0.28}
           />
         </lineSegments>
       )}
@@ -1389,6 +1404,19 @@ const PlanetNode: React.FC<{
             </mesh>
           )}
         </group>
+
+        {claimInfo && (
+          <OrbitalStation3D
+            planetRadius={spec.visualRadius}
+            hasRings={spec.hasRings}
+            ringOuterRadius={spec.ringOuterRadius}
+            firstMoonOrbitRadius={spec.moons[0]?.orbitRadiusScene}
+            claimInfo={claimInfo}
+            simTimeRef={simTimeRef}
+            isPlaying={isPlaying}
+            seed={spec.seed}
+          />
+        )}
 
         {spec.moons.map((m, mi) => (
           <MoonNode
@@ -1714,6 +1742,7 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
   onSelectEntity,
   onTrackEntity,
   onClearTrack,
+  getPlanetClaimInfo,
 }) => {
   const simTimeRef = useRef<number>(0);
   const starGroupRefs = useRef<Record<string, THREE.Group | null>>({});
@@ -1885,6 +1914,7 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
                 onHoverBody={onHoverBody}
                 onSelectEntity={onSelectEntity}
                 onTrackEntity={onTrackEntity}
+                claimInfo={getPlanetClaimInfo ? getPlanetClaimInfo(p.planet, p.zoneIdx, p.bodyIdx) : null}
               />
             ))}
           </group>
