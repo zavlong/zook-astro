@@ -12,17 +12,28 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import * as THREE from 'three';
-import type { RealisticStarSystemResult } from '../../../core/data/starSystemData';
+import type {
+  RealisticPlanetBody,
+  RealisticPlanetaryZone,
+  RealisticStarSystemResult,
+} from '../../../core/data/starSystemData';
+import type { RealisticStarNode } from '../../../types/astrophysics';
 import { useOrbitKeyboardNav } from '../../../core/rendering/useOrbitKeyboardNav';
 import {
   type System3DBeltSpec,
   type System3DBlueprint,
+  type System3DMoonSpec,
   type System3DPlanetSpec,
   type System3DScaleMode,
   type System3DStarSpec,
   evaluateBlueprintCenters3D,
   sampleOrbitPoint3D,
 } from '../generation/system3DLayoutGen';
+import {
+  DUMMY_DATA_TEXTURE,
+  getCachedOrreryBodyTexturePack,
+  getOrCreateOrreryBodyTexturePack,
+} from './orreryPlanetTextures';
 import type { SelectedMapEntity } from '../types';
 
 export type System3DCameraPreset = 'oblique' | 'top' | 'edge';
@@ -159,19 +170,38 @@ const BH_DISK_FRAG = `
 `;
 
 const PLANET_VERT = `
+  varying vec2 vUv;
   varying vec3 vLocalPos;
   varying vec3 vWorldNormal;
+  varying vec3 vWorldTangent;
+  varying vec3 vWorldBitangent;
   varying vec3 vWorldPos;
   void main() {
+    vUv = uv;
     vLocalPos = normalize(position);
     vec4 wp = modelMatrix * vec4(position, 1.0);
     vWorldPos = wp.xyz;
-    vWorldNormal = normalize(mat3(modelMatrix) * normal);
+    mat3 nm = mat3(modelMatrix);
+    vec3 N = normalize(nm * normal);
+    vec3 localUp = vec3(0.0, 1.0, 0.0);
+    vec3 localTan = cross(localUp, vLocalPos);
+    if (dot(localTan, localTan) < 1e-4) localTan = vec3(1.0, 0.0, 0.0);
+    vec3 T = normalize(nm * normalize(localTan));
+    vec3 B = normalize(cross(N, T));
+    vWorldNormal = N;
+    vWorldTangent = T;
+    vWorldBitangent = B;
     gl_Position = projectionMatrix * viewMatrix * wp;
   }
 `;
 
 const PLANET_FRAG = `
+  uniform sampler2D uAlbedoMap;
+  uniform sampler2D uDataMap;
+  uniform float uHasTexture;
+  uniform float uBumpScale;
+  uniform vec3 uAtmoColor;
+  uniform float uAtmoOpacity;
   uniform vec3 uBaseColor;
   uniform vec3 uSecondColor;
   uniform vec3 uOceanColor;
@@ -190,8 +220,11 @@ const PLANET_FRAG = `
   uniform float uHasClouds;
   uniform float uSeed;
   uniform float uTime;
+  varying vec2 vUv;
   varying vec3 vLocalPos;
   varying vec3 vWorldNormal;
+  varying vec3 vWorldTangent;
+  varying vec3 vWorldBitangent;
   varying vec3 vWorldPos;
   ${GLSL_NOISE_3D}
   void main() {
@@ -199,13 +232,43 @@ const PLANET_FRAG = `
     vec3 N = normalize(vWorldNormal);
     vec3 L = normalize(uLightDir);
     vec3 V = normalize(cameraPosition - vWorldPos);
-    float ndl = max(0.0, dot(N, L));
 
     vec3 albedo = uBaseColor;
     float spec = 0.0;
     vec3 emissive = vec3(0.0);
+    float ndl = max(0.0, dot(N, L));
 
-    if (uIsIceGiant > 0.5) {
+    if (uHasTexture > 0.5) {
+      vec3 texCol = texture2D(uAlbedoMap, vUv).rgb;
+      vec3 data = texture2D(uDataMap, vUv).rgb;
+
+      if (uBumpScale > 0.001) {
+        float hC = data.r;
+        float hU = texture2D(uDataMap, vec2(fract(vUv.x + 1.0 / 360.0), vUv.y)).r;
+        float hV = texture2D(uDataMap, vec2(vUv.x, clamp(vUv.y + 1.0 / 180.0, 0.0, 1.0))).r;
+        float dHdu = hU - hC;
+        float dHdv = hV - hC;
+        N = normalize(N - normalize(vWorldTangent) * dHdu * uBumpScale - normalize(vWorldBitangent) * dHdv * uBumpScale);
+      }
+
+      ndl = max(0.0, dot(N, L));
+      albedo = texCol;
+
+      // Ocean specular glint
+      vec3 H = normalize(L + V);
+      spec = data.g * pow(max(0.0, dot(N, H)), 32.0) * 0.55 * ndl;
+
+      // Nightside magma / active volcano emissive glow
+      if (data.b > 0.1) {
+        emissive = max(texCol, vec3(1.0, 0.35, 0.08)) * data.b * 1.35;
+      }
+
+      // Subtle atmospheric Fresnel limb scattering
+      if (uAtmoOpacity > 0.01) {
+        float rim = pow(1.0 - max(0.0, dot(normalize(vWorldNormal), V)), 2.8);
+        albedo = mix(albedo, mix(uAtmoColor, vec3(0.95, 0.98, 1.0), 0.25), rim * clamp(uAtmoOpacity * 0.55, 0.0, 0.42));
+      }
+    } else if (uIsIceGiant > 0.5) {
       // Smooth, hazy Uranus/Neptune-style methane ice giant
       float subtleWarp = fbm3(vec3(p.x * 2.2 + uTime * 0.02, p.y * 3.0, p.z * 2.2 + uSeed));
       float broadBand = 0.5 + 0.5 * sin(p.y * 5.2 + subtleWarp * 0.45 + uSeed);
@@ -472,8 +535,190 @@ const StarMesh: React.FC<{
   );
 };
 
+const MoonNode: React.FC<{
+  m: System3DMoonSpec;
+  parentPlanet: RealisticPlanetBody;
+  zone: RealisticPlanetaryZone | undefined;
+  stars: RealisticStarNode[];
+  planetIndexInZone: number;
+  moonIndex: number;
+  showOrbit: boolean;
+  orbitGeo: THREE.BufferGeometry;
+  simTimeRef: React.MutableRefObject<number>;
+  isPlaying: boolean;
+  hostStarPosRef: React.MutableRefObject<THREE.Vector3>;
+  registerBodyRef: (key: string, group: THREE.Group | null) => void;
+  onHoverBody: (body: HoveredSystemBody | null) => void;
+  onSelectEntity: (entity: SelectedMapEntity) => void;
+  onTrackEntity: (entity: SelectedMapEntity) => void;
+}> = ({
+  m,
+  parentPlanet,
+  zone,
+  stars,
+  planetIndexInZone,
+  moonIndex,
+  showOrbit,
+  orbitGeo,
+  simTimeRef,
+  isPlaying,
+  hostStarPosRef,
+  registerBodyRef,
+  onHoverBody,
+  onSelectEntity,
+  onTrackEntity,
+}) => {
+  const groupRef = useRef<THREE.Group | null>(null);
+  const spinRef = useRef<THREE.Mesh | null>(null);
+  const tmpWorld = useRef(new THREE.Vector3());
+  const tmpLight = useRef(new THREE.Vector3());
+
+  const moonMat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: PLANET_VERT,
+        fragmentShader: PLANET_FRAG,
+        uniforms: {
+          uAlbedoMap: { value: DUMMY_DATA_TEXTURE },
+          uDataMap: { value: DUMMY_DATA_TEXTURE },
+          uHasTexture: { value: 0.0 },
+          uBumpScale: { value: 0.0 },
+          uAtmoColor: { value: new THREE.Color(m.atmosphereColorHex) },
+          uAtmoOpacity: { value: m.atmosphereOpacity },
+          uBaseColor: { value: new THREE.Color(m.baseColorHex) },
+          uSecondColor: { value: new THREE.Color(m.secondColorHex) },
+          uOceanColor: { value: new THREE.Color(m.oceanColorHex) },
+          uIceCapColor: { value: new THREE.Color(m.iceCapColorHex) },
+          uCloudColor: { value: new THREE.Color(m.cloudColorHex) },
+          uCloudOpacity: { value: m.cloudOpacity },
+          uOceanCoverage: { value: m.oceanCoverage },
+          uIsIcy: { value: m.isIcyWorld ? 1.0 : 0.0 },
+          uIsIceGiant: { value: 0.0 },
+          uIsSupercritical: { value: 0.0 },
+          uLightDir: { value: new THREE.Vector3(1, 0.2, 0) },
+          uGasFrac: { value: 0.0 },
+          uIceFrac: { value: m.moon.iceFrac || 0.0 },
+          uHasOcean: { value: m.hasOcean ? 1.0 : 0.0 },
+          uHasLava: { value: m.hasLava ? 1.0 : 0.0 },
+          uHasClouds: { value: m.hasClouds ? 1.0 : 0.0 },
+          uSeed: { value: m.seed },
+          uTime: { value: 0 },
+        },
+      }),
+    [m]
+  );
+
+  useEffect(() => {
+    registerBodyRef(`m:${m.zoneIdx}:${m.bodyIdx}:${m.moonIdx}`, groupRef.current);
+    return () => {
+      registerBodyRef(`m:${m.zoneIdx}:${m.bodyIdx}:${m.moonIdx}`, null);
+      moonMat.dispose();
+    };
+  }, [registerBodyRef, m.zoneIdx, m.bodyIdx, m.moonIdx, moonMat]);
+
+  // Progressive non-blocking Surface View texture baking for each moon
+  useEffect(() => {
+    const cached = getCachedOrreryBodyTexturePack(parentPlanet, m.moon, zone, stars);
+    if (cached) {
+      moonMat.uniforms.uAlbedoMap.value = cached.albedoMap;
+      moonMat.uniforms.uDataMap.value = cached.dataMap;
+      moonMat.uniforms.uHasTexture.value = 1.0;
+      moonMat.uniforms.uBumpScale.value = cached.hasBump ? 2.6 : 0.0;
+      return;
+    }
+    let cancelled = false;
+    const delay = Math.min(600, 140 + (planetIndexInZone * 4 + moonIndex) * 28);
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      const pack = getOrCreateOrreryBodyTexturePack(parentPlanet, m.moon, zone, stars);
+      if (cancelled) return;
+      moonMat.uniforms.uAlbedoMap.value = pack.albedoMap;
+      moonMat.uniforms.uDataMap.value = pack.dataMap;
+      moonMat.uniforms.uHasTexture.value = 1.0;
+      moonMat.uniforms.uBumpScale.value = pack.hasBump ? 2.6 : 0.0;
+    }, delay);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [parentPlanet, m.moon, zone, stars, planetIndexInZone, moonIndex, moonMat]);
+
+  useFrame((_, delta) => {
+    const mg = groupRef.current;
+    if (!mg) return;
+    const t = simTimeRef.current;
+    const [mx, my, mz] = sampleOrbitPoint3D(
+      m.orbitRadiusScene,
+      m.ecc,
+      m.incDeg,
+      m.omegaNodeDeg,
+      m.argPeriDeg,
+      m.initialMeanAnomaly + t * m.angularSpeedRadPerYr
+    );
+    mg.position.set(mx, my, mz);
+    mg.getWorldPosition(tmpWorld.current);
+    tmpLight.current.subVectors(hostStarPosRef.current, tmpWorld.current).normalize();
+    moonMat.uniforms.uLightDir.value.copy(tmpLight.current);
+    if (isPlaying && spinRef.current) {
+      const dt = Math.min(delta, 0.05);
+      moonMat.uniforms.uTime.value += dt;
+      spinRef.current.rotation.y += dt * 0.14;
+    }
+  });
+
+  const mEnt: SelectedMapEntity = {
+    kind: 'moon',
+    zoneIdx: m.zoneIdx,
+    bodyIdx: m.bodyIdx,
+    moonIdx: m.moonIdx,
+  };
+
+  return (
+    <>
+      {showOrbit && (
+        <lineSegments geometry={orbitGeo}>
+          <lineBasicMaterial color="#94a3b8" transparent opacity={0.18} />
+        </lineSegments>
+      )}
+      <group ref={groupRef}>
+        <mesh
+          ref={spinRef}
+          material={moonMat}
+          onPointerOver={(e) => {
+            e.stopPropagation();
+            onHoverBody({
+              kind: 'moon',
+              name: m.moon.name || `Moon ${moonIndex + 1}`,
+              sublabel: m.moon.moonClass || 'Moon',
+              colorHex: m.baseColorHex,
+              periodDays: m.moon.periodDays,
+              tempK: m.moon.surfaceTempK,
+              massLabel: `${m.moon.massLunar.toFixed(2)} M☽`,
+              radiusLabel: `${Math.round(m.moon.radiusKm)} km`,
+            });
+          }}
+          onPointerOut={() => onHoverBody(null)}
+          onClick={(e) => {
+            if (e.delta > 4) return;
+            e.stopPropagation();
+            onSelectEntity(mEnt);
+          }}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            onTrackEntity(mEnt);
+          }}
+        >
+          <sphereGeometry args={[m.visualRadius, 28, 20]} />
+        </mesh>
+      </group>
+    </>
+  );
+};
+
 const PlanetNode: React.FC<{
   spec: System3DPlanetSpec;
+  zone: RealisticPlanetaryZone | undefined;
+  stars: RealisticStarNode[];
   showOrbits: boolean;
   isSelected: boolean;
   simTimeRef: React.MutableRefObject<number>;
@@ -485,6 +730,8 @@ const PlanetNode: React.FC<{
   onTrackEntity: (entity: SelectedMapEntity) => void;
 }> = ({
   spec,
+  zone,
+  stars,
   showOrbits,
   isSelected,
   simTimeRef,
@@ -497,7 +744,6 @@ const PlanetNode: React.FC<{
 }) => {
   const groupRef = useRef<THREE.Group | null>(null);
   const spinRef = useRef<THREE.Mesh | null>(null);
-  const moonRefs = useRef<(THREE.Group | null)[]>([]);
   const tmpWorld = useRef(new THREE.Vector3());
   const tmpLight = useRef(new THREE.Vector3());
 
@@ -513,6 +759,12 @@ const PlanetNode: React.FC<{
         vertexShader: PLANET_VERT,
         fragmentShader: PLANET_FRAG,
         uniforms: {
+          uAlbedoMap: { value: DUMMY_DATA_TEXTURE },
+          uDataMap: { value: DUMMY_DATA_TEXTURE },
+          uHasTexture: { value: 0.0 },
+          uBumpScale: { value: 0.0 },
+          uAtmoColor: { value: new THREE.Color(spec.atmosphereColorHex) },
+          uAtmoOpacity: { value: spec.atmosphereOpacity },
           uBaseColor: { value: new THREE.Color(spec.baseColorHex) },
           uSecondColor: { value: new THREE.Color(spec.secondColorHex) },
           uOceanColor: { value: new THREE.Color(spec.oceanColorHex) },
@@ -596,6 +848,33 @@ const PlanetNode: React.FC<{
     };
   }, [registerBodyRef, spec.zoneIdx, spec.bodyIdx, orbitGeo, planetMat, atmoMat, ringMat, moonOrbits]);
 
+  // Progressive non-blocking Surface View texture baking for every planet
+  useEffect(() => {
+    const cached = getCachedOrreryBodyTexturePack(spec.planet, null, zone, stars);
+    if (cached) {
+      planetMat.uniforms.uAlbedoMap.value = cached.albedoMap;
+      planetMat.uniforms.uDataMap.value = cached.dataMap;
+      planetMat.uniforms.uHasTexture.value = 1.0;
+      planetMat.uniforms.uBumpScale.value = cached.hasBump ? 2.4 : 0.0;
+      return;
+    }
+    let cancelled = false;
+    const delay = Math.min(450, (spec.zoneIdx * 6 + spec.planetIndexInZone) * 20);
+    const timer = setTimeout(() => {
+      if (cancelled) return;
+      const pack = getOrCreateOrreryBodyTexturePack(spec.planet, null, zone, stars);
+      if (cancelled) return;
+      planetMat.uniforms.uAlbedoMap.value = pack.albedoMap;
+      planetMat.uniforms.uDataMap.value = pack.dataMap;
+      planetMat.uniforms.uHasTexture.value = 1.0;
+      planetMat.uniforms.uBumpScale.value = pack.hasBump ? 2.4 : 0.0;
+    }, delay);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [spec.planet, spec.zoneIdx, spec.planetIndexInZone, zone, stars, planetMat]);
+
   useFrame((_, delta) => {
     const g = groupRef.current;
     if (!g) return;
@@ -618,21 +897,6 @@ const PlanetNode: React.FC<{
       const dt = Math.min(delta, 0.05);
       planetMat.uniforms.uTime.value += dt;
       if (spinRef.current) spinRef.current.rotation.y += dt * spec.rotationSpeedRadPerSec;
-    }
-
-    for (let i = 0; i < spec.moons.length; i++) {
-      const mg = moonRefs.current[i];
-      if (!mg) continue;
-      const m = spec.moons[i];
-      const [mx, my, mz] = sampleOrbitPoint3D(
-        m.orbitRadiusScene,
-        m.ecc,
-        m.incDeg,
-        m.omegaNodeDeg,
-        m.argPeriDeg,
-        m.initialMeanAnomaly + t * m.angularSpeedRadPerYr
-      );
-      mg.position.set(mx, my, mz);
     }
   });
 
@@ -686,7 +950,7 @@ const PlanetNode: React.FC<{
               onTrackEntity(ent);
             }}
           >
-            <sphereGeometry args={[spec.visualRadius, 32, 24]} />
+            <sphereGeometry args={[spec.visualRadius, 48, 36]} />
           </mesh>
           {atmoMat && (
             <mesh material={atmoMat}>
@@ -700,63 +964,26 @@ const PlanetNode: React.FC<{
           )}
         </group>
 
-        {spec.moons.map((m, mi) => {
-          const mEnt: SelectedMapEntity = {
-            kind: 'moon',
-            zoneIdx: m.zoneIdx,
-            bodyIdx: m.bodyIdx,
-            moonIdx: m.moonIdx,
-          };
-          return (
-            <React.Fragment key={m.moon.id || `${spec.bodyIdx}-m-${mi}`}>
-              {showOrbits && (
-                <lineSegments geometry={moonOrbits[mi]}>
-                  <lineBasicMaterial color="#94a3b8" transparent opacity={0.18} />
-                </lineSegments>
-              )}
-              <group
-                ref={(el) => {
-                  moonRefs.current[mi] = el;
-                  registerBodyRef(`m:${m.zoneIdx}:${m.bodyIdx}:${m.moonIdx}`, el);
-                }}
-              >
-                <mesh
-                  onPointerOver={(e) => {
-                    e.stopPropagation();
-                    onHoverBody({
-                      kind: 'moon',
-                      name: m.moon.name || `Moon ${mi + 1}`,
-                      sublabel: m.moon.moonClass || 'Moon',
-                      colorHex: m.baseColorHex,
-                      periodDays: m.moon.periodDays,
-                      tempK: m.moon.surfaceTempK,
-                      massLabel: `${m.moon.massLunar.toFixed(2)} M☽`,
-                      radiusLabel: `${Math.round(m.moon.radiusKm)} km`,
-                    });
-                  }}
-                  onPointerOut={() => onHoverBody(null)}
-                  onClick={(e) => {
-                    if (e.delta > 4) return;
-                    e.stopPropagation();
-                    onSelectEntity(mEnt);
-                  }}
-                  onDoubleClick={(e) => {
-                    e.stopPropagation();
-                    onTrackEntity(mEnt);
-                  }}
-                >
-                  <sphereGeometry args={[m.visualRadius, 18, 14]} />
-                  <meshStandardMaterial
-                    color={m.hasOcean && m.oceanCoverage > 0.5 ? m.oceanColorHex : m.baseColorHex}
-                    emissive={m.hasLava ? m.oceanColorHex : '#000000'}
-                    emissiveIntensity={m.hasLava ? 0.85 : 0}
-                    roughness={m.hasOcean ? 0.42 : m.isIcyWorld ? 0.58 : 0.85}
-                  />
-                </mesh>
-              </group>
-            </React.Fragment>
-          );
-        })}
+        {spec.moons.map((m, mi) => (
+          <MoonNode
+            key={m.moon.id || `${spec.bodyIdx}-m-${mi}`}
+            m={m}
+            parentPlanet={spec.planet}
+            zone={zone}
+            stars={stars}
+            planetIndexInZone={spec.planetIndexInZone}
+            moonIndex={mi}
+            showOrbit={showOrbits}
+            orbitGeo={moonOrbits[mi]}
+            simTimeRef={simTimeRef}
+            isPlaying={isPlaying}
+            hostStarPosRef={hostStarPosRef}
+            registerBodyRef={registerBodyRef}
+            onHoverBody={onHoverBody}
+            onSelectEntity={onSelectEntity}
+            onTrackEntity={onTrackEntity}
+          />
+        ))}
       </group>
     </>
   );
@@ -875,7 +1102,7 @@ const CameraController: React.FC<{
 };
 
 const SystemSceneContent: React.FC<SystemScene3DProps> = ({
-  systemResult: _systemResult,
+  systemResult,
   blueprint,
   scaleMode: _scaleMode,
   isPlaying,
@@ -1037,6 +1264,8 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
               <PlanetNode
                 key={`${zIdx}-p-${p.bodyIdx}`}
                 spec={p}
+                zone={systemResult.zones?.[zIdx]}
+                stars={systemResult.hierarchy?.stars || []}
                 showOrbits={showOrbits}
                 isSelected={entityMatches(selectedEntity, {
                   kind: 'planet',
