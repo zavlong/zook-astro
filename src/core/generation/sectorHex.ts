@@ -937,8 +937,10 @@ import {
   hasMulticellularLife,
   hasTerrestrialLife,
   checkSystemMatchesFilters,
+  LIFE_FILTER_CATEGORIES,
   type SystemFilterTraits,
   type SectorFilterCategory,
+  type LifeFilterLogic,
   type MassFilterBracket,
 } from './sectorFilters';
 
@@ -962,6 +964,7 @@ export {
   hasMulticellularLife,
   hasTerrestrialLife,
   checkSystemMatchesFilters,
+  LIFE_FILTER_CATEGORIES,
   distToSegmentSq,
   ccw,
   doSegmentsCross,
@@ -969,6 +972,7 @@ export {
   generateProceduralHyperlanes,
   type SystemFilterTraits,
   type SectorFilterCategory,
+  type LifeFilterLogic,
   type MassFilterBracket,
 };
 

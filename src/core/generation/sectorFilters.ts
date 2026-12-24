@@ -344,6 +344,15 @@ export type SectorFilterCategory =
   | 'non-ms'
   | 'mass';
 
+export type LifeFilterLogic = 'and' | 'or';
+
+export const LIFE_FILTER_CATEGORIES: readonly SectorFilterCategory[] = [
+  'water-world',
+  'ammonia-world',
+  'multicellular',
+  'terrestrial-life',
+] as const;
+
 export type MassFilterBracket =
   | 'all'
   | 'low' // < 0.8 M☉
@@ -363,7 +372,8 @@ export function checkSystemMatchesFilters(
   massBracket: MassFilterBracket = 'all',
   customMinMass = '',
   customMaxMass = '',
-  traits?: Partial<SystemFilterTraits>
+  traits?: Partial<SystemFilterTraits>,
+  lifeLogic: LifeFilterLogic = 'and'
 ): boolean {
   if (activeFilterCats.size === 0 && massBracket === 'all') {
     return true;
@@ -389,24 +399,23 @@ export function checkSystemMatchesFilters(
     if (!system.candidateHabitable) return false;
   }
 
+  const lifeResults: boolean[] = [];
   if (activeFilterCats.has('water-world')) {
-    const hasWater = traits?.hasWater ?? hasWaterWorld(system);
-    if (!hasWater) return false;
+    lifeResults.push(traits?.hasWater ?? hasWaterWorld(system));
   }
-
   if (activeFilterCats.has('ammonia-world')) {
-    const hasAmmonia = traits?.hasAmmonia ?? hasAmmoniaWorld(system);
-    if (!hasAmmonia) return false;
+    lifeResults.push(traits?.hasAmmonia ?? hasAmmoniaWorld(system));
   }
-
   if (activeFilterCats.has('multicellular')) {
-    const hasMulti = traits?.hasMulti ?? hasMulticellularLife(system);
-    if (!hasMulti) return false;
+    lifeResults.push(traits?.hasMulti ?? hasMulticellularLife(system));
   }
-
   if (activeFilterCats.has('terrestrial-life')) {
-    const hasTerrestrial = traits?.hasTerrestrial ?? hasTerrestrialLife(system);
-    if (!hasTerrestrial) return false;
+    lifeResults.push(traits?.hasTerrestrial ?? hasTerrestrialLife(system));
+  }
+  if (lifeResults.length > 0) {
+    const lifeMatched =
+      lifeLogic === 'or' ? lifeResults.some(Boolean) : lifeResults.every(Boolean);
+    if (!lifeMatched) return false;
   }
 
   if (massBracket !== 'all') {

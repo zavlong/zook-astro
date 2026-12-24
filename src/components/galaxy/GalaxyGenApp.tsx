@@ -35,6 +35,9 @@ import {
   SectorHexSystem,
   DEFAULT_SECTOR_CONFIG,
   computeSystemFilterTraits,
+  checkSystemMatchesFilters,
+  type SectorFilterCategory,
+  type LifeFilterLogic,
 } from '../../core/generation/sectorHex';
 import type { StarGenParams } from '../../core/generation/realisticStarGen';
 import {
@@ -60,6 +63,7 @@ import {
 import { SectorScene3D } from '../sector/rendering/SectorScene3D';
 import { getWormholeArchSign } from '../sector/generation/sector3DPointCloudGen';
 import { SectorSystemTooltip } from '../sector/ui/SectorSystemTooltip';
+import { LifeFilterGroup } from '../sector/ui/LifeFilterGroup';
 import { SpawnEmpireModal } from '../sector/SpawnEmpireModal';
 import { ActiveEmpireBar } from '../sector/ui/ActiveEmpireBar';
 import {
@@ -514,6 +518,52 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
     }
     return map;
   }, [compactGalaxy]);
+
+  const [compactLifeFilters, setCompactLifeFilters] = useState<Set<SectorFilterCategory>>(
+    () => new Set()
+  );
+  const [compactLifeLogic, setCompactLifeLogic] = useState<LifeFilterLogic>('and');
+
+  const toggleCompactLifeFilter = useCallback((id: SectorFilterCategory) => {
+    if (id === 'all') {
+      setCompactLifeFilters(new Set());
+      return;
+    }
+    setCompactLifeFilters((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  }, []);
+
+  const compactMatchedSystemIds = useMemo(() => {
+    if (!compactGalaxy || compactLifeFilters.size === 0) return null;
+    const set = new Set<string>();
+    for (const sys of compactGalaxy.gridData.systems) {
+      if (
+        checkSystemMatchesFilters(
+          sys,
+          compactLifeFilters,
+          'all',
+          '',
+          '',
+          compactTraitsMap.get(sys.id),
+          compactLifeLogic
+        )
+      ) {
+        set.add(sys.id);
+      }
+    }
+    return set;
+  }, [compactGalaxy, compactLifeFilters, compactLifeLogic, compactTraitsMap]);
+
+  const compactMatchingCount = compactMatchedSystemIds
+    ? compactMatchedSystemIds.size
+    : (compactGalaxy?.gridData.systems.length ?? 0);
 
   const { wormholeTargetBySystemId, compactWormholeCount, compactStandardLaneCount } = useMemo(() => {
     const map = new Map<string, string>();
@@ -1414,7 +1464,7 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
               selectedSystem={selectedCompactSystem}
               hoveredSystem={hoveredCompactSystem}
               empireMap={compactEmpireMap}
-              matchedSystemIds={null}
+              matchedSystemIds={compactMatchedSystemIds}
               cachedSystemIds={compactCachedSystemIds}
               showHyperlanes={showCompactHyperlanes}
               showWormholes={showCompactWormholes}
@@ -1562,6 +1612,10 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
                           hoveredCompactSystem &&
                           (lane.sourceId === hoveredCompactSystem.id ||
                             lane.targetId === hoveredCompactSystem.id);
+                        const laneMatches =
+                          !compactMatchedSystemIds ||
+                          compactMatchedSystemIds.has(lane.sourceId) ||
+                          compactMatchedSystemIds.has(lane.targetId);
                         return (
                           <line
                             key={lane.id}
@@ -1571,7 +1625,7 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
                             y2={lane.y2}
                             stroke={isSel ? '#22d3ee' : isHov ? '#fbbf24' : '#38bdf8'}
                             strokeWidth={isSel || isHov ? 2.6 : 1.1}
-                            strokeOpacity={isSel || isHov ? 0.92 : 0.32}
+                            strokeOpacity={isSel || isHov ? 0.92 : laneMatches ? 0.32 : 0.1}
                             className="pointer-events-none"
                           />
                         );
@@ -1620,10 +1674,13 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
                     const r = isSMBH
                       ? 12
                       : Math.max(3.5, Math.min(9.5, 3.8 + Math.log10(Math.max(0.1, sys.lumLsun || 1) + 1) * 1.4));
+                    const matchesFilter =
+                      !compactMatchedSystemIds || compactMatchedSystemIds.has(sys.id);
                     return (
                       <g
                         key={sys.id}
                         transform={`translate(${sys.x}, ${sys.y})`}
+                        opacity={matchesFilter ? 1 : 0.16}
                         className="cursor-pointer"
                         onMouseEnter={() => setHoveredCompactSystem(sys)}
                         onMouseLeave={() => setHoveredCompactSystem(null)}
@@ -2012,7 +2069,20 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
 
           {/* Viewport Floating Zoom & Fit / 3D Camera Controls */}
           {showUI && (
-            <div className="absolute bottom-5 left-5 flex items-center gap-1.5 bg-slate-950/85 backdrop-blur-md p-1.5 rounded-xl border border-slate-800 text-xs font-mono shadow-xl z-10">
+            <div className="absolute bottom-5 left-5 flex flex-col gap-2 z-10 pointer-events-none">
+              {galaxyMode === 'compact' && compactGalaxy && (
+                <LifeFilterGroup
+                  standalone
+                  activeFilterCats={compactLifeFilters}
+                  lifeFilterLogic={compactLifeLogic}
+                  onToggleFilterCat={toggleCompactLifeFilter}
+                  onChangeLifeFilterLogic={setCompactLifeLogic}
+                  matchingCount={compactMatchingCount}
+                  totalCount={compactGalaxy.gridData.systems.length}
+                  onClear={() => setCompactLifeFilters(new Set())}
+                />
+              )}
+              <div className="flex items-center gap-1.5 bg-slate-950/85 backdrop-blur-md p-1.5 rounded-xl border border-slate-800 text-xs font-mono shadow-xl pointer-events-auto w-fit">
             {viewMode === '3d' ? (
               <>
                 {([
@@ -2257,7 +2327,8 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
                 </div>
               </>
             )}
-          </div>
+              </div>
+            </div>
           )}
 
           {/* High Zoom Threshold Indicator Pill */}

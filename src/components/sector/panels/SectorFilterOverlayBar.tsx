@@ -14,8 +14,10 @@ import {
 } from 'lucide-react';
 import {
   SectorFilterCategory,
+  LifeFilterLogic,
   MassFilterBracket,
 } from '../../../core/generation/sectorHex';
+import { LifeFilterGroup } from '../ui/LifeFilterGroup';
 
 export const SECTOR_FILTER_OPTIONS: Array<{
   id: SectorFilterCategory;
@@ -63,6 +65,14 @@ export const SECTOR_FILTER_OPTIONS: Array<{
   },
 ];
 
+const SPECTRAL_FILTER_OPTIONS = SECTOR_FILTER_OPTIONS.filter(
+  (f) =>
+    f.id !== 'water-world' &&
+    f.id !== 'ammonia-world' &&
+    f.id !== 'multicellular' &&
+    f.id !== 'terrestrial-life'
+);
+
 const MASS_PRESETS: Array<{ id: MassFilterBracket; label: string; sub: string }> = [
   { id: 'all', label: 'All Masses', sub: 'Reset mass filter' },
   { id: 'low', label: '< 0.8 M☉', sub: 'Low Mass / Red Dwarfs' },
@@ -78,6 +88,8 @@ export interface SectorFilterOverlayBarProps {
   hasActiveFilters: boolean;
   activeFilterCats: Set<SectorFilterCategory>;
   onToggleFilterCat: (id: SectorFilterCategory) => void;
+  lifeFilterLogic: LifeFilterLogic;
+  onChangeLifeFilterLogic: (logic: LifeFilterLogic) => void;
   massBracket: MassFilterBracket;
   onSelectMassBracket: (bracket: MassFilterBracket) => void;
   customMinMass: string;
@@ -113,6 +125,8 @@ export const SectorFilterOverlayBar: React.FC<SectorFilterOverlayBarProps> = Rea
     hasActiveFilters,
     activeFilterCats,
     onToggleFilterCat,
+    lifeFilterLogic,
+    onChangeLifeFilterLogic,
     massBracket,
     onSelectMassBracket,
     customMinMass,
@@ -163,7 +177,7 @@ export const SectorFilterOverlayBar: React.FC<SectorFilterOverlayBarProps> = Rea
           <span className="text-[10px] text-slate-500 uppercase mr-1 flex items-center gap-1">
             <Filter className="w-3 h-3 text-cyan-400" /> Filter:
           </span>
-          {SECTOR_FILTER_OPTIONS.map((f) => {
+          {SPECTRAL_FILTER_OPTIONS.map((f) => {
             const isSelected = f.id === 'all' ? !hasActiveFilters : activeFilterCats.has(f.id);
             return (
               <button
@@ -187,6 +201,16 @@ export const SectorFilterOverlayBar: React.FC<SectorFilterOverlayBarProps> = Rea
               </button>
             );
           })}
+
+          <LifeFilterGroup
+            activeFilterCats={activeFilterCats}
+            lifeFilterLogic={lifeFilterLogic}
+            onToggleFilterCat={(id) => {
+              onToggleFilterCat(id);
+              setShowMassMenu(false);
+            }}
+            onChangeLifeFilterLogic={onChangeLifeFilterLogic}
+          />
 
           {/* Mass Filter Button with Interactive Popover */}
           <div className="relative">

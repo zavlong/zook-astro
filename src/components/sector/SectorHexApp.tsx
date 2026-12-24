@@ -23,6 +23,7 @@ import {
   checkSystemMatchesFilters,
   computeSystemFilterTraits,
   type SectorFilterCategory,
+  type LifeFilterLogic,
   type MassFilterBracket,
   generateProceduralHyperlanes,
   formatHexCoord,
@@ -133,6 +134,7 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
   const [activePreset, setActivePreset] = useState<SectorPresetKey>('disk');
   const [searchCoord, setSearchCoord] = useState<string>('');
   const [activeFilterCats, setActiveFilterCats] = useState<Set<SectorFilterCategory>>(new Set());
+  const [lifeFilterLogic, setLifeFilterLogic] = useState<LifeFilterLogic>('and');
   const [massBracket, setMassBracket] = useState<MassFilterBracket>('all');
   const [customMinMass, setCustomMinMass] = useState<string>('0.1');
   const [customMaxMass, setCustomMaxMass] = useState<string>('50.0');
@@ -352,10 +354,19 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
         massBracket,
         customMinMass,
         customMaxMass,
-        traits
+        traits,
+        lifeFilterLogic
       );
     }).length;
-  }, [gridData.systems, systemTraitsMap, activeFilterCats, massBracket, customMinMass, customMaxMass]);
+  }, [
+    gridData.systems,
+    systemTraitsMap,
+    activeFilterCats,
+    massBracket,
+    customMinMass,
+    customMaxMass,
+    lifeFilterLogic,
+  ]);
 
   // Matched system IDs Set for GPU filter dimming (null when no active filters)
   const matchedSystemIds = useMemo(() => {
@@ -369,7 +380,8 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
           massBracket,
           customMinMass,
           customMaxMass,
-          systemTraitsMap.get(system.id)
+          systemTraitsMap.get(system.id),
+          lifeFilterLogic
         )
       ) {
         set.add(system.id);
@@ -384,6 +396,7 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
     massBracket,
     customMinMass,
     customMaxMass,
+    lifeFilterLogic,
   ]);
 
   // Pure 2.5D/3D GPU sector scene buffers (computed only while in 3D mode)
@@ -2264,7 +2277,8 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
                   massBracket,
                   customMinMass,
                   customMaxMass,
-                  systemTraitsMap.get(system.id)
+                  systemTraitsMap.get(system.id),
+                  lifeFilterLogic
                 );
 
                 const systemOpacity = matchesFilter ? 1 : 0.20;
@@ -2710,6 +2724,8 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
             hasActiveFilters={hasActiveFilters}
             activeFilterCats={activeFilterCats}
             onToggleFilterCat={toggleFilterCat}
+            lifeFilterLogic={lifeFilterLogic}
+            onChangeLifeFilterLogic={setLifeFilterLogic}
             massBracket={massBracket}
             onSelectMassBracket={setMassBracket}
             customMinMass={customMinMass}
