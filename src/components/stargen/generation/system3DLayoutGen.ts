@@ -15,6 +15,7 @@ import type {
   RealisticStarSystemResult,
 } from '../../../core/data/starSystemData';
 import type { RealisticMoon, RealisticStarNode } from '../../../types/astrophysics';
+import { getStarSpectralPalette } from '../../../core/data/starPaletteData';
 import { derivePlanetarySurfaceVisualPalette } from '../surface/surfaceGenMath';
 import {
   computeSystem2DLayout,
@@ -35,6 +36,12 @@ export interface System3DStarSpec {
   isSMBH: boolean;
   isNeutron: boolean;
   isWhiteDwarf: boolean;
+  isBrownDwarf: boolean;
+  bdBeltHex?: string;
+  bdDeepBeltHex?: string;
+  bdCoreHex?: string;
+  bdLimbHex?: string;
+  bdSeed?: number;
   hasLight: boolean;
 }
 
@@ -927,11 +934,14 @@ export function buildSystem3DBlueprint(
     const isNeutron = cat.includes('neutron') || sp.includes('neutron') || sp.includes('pulsar');
     const isWhiteDwarf =
       cat.includes('white dwarf') || sp.includes('white dwarf') || /^d[abcoqz]/i.test(sp);
+    const starPal = getStarSpectralPalette(star);
+    const isBrownDwarf =
+      !isBH && !isSMBH && !isNeutron && !isWhiteDwarf && starPal.isBrownDwarf;
     return {
       starIdx: idx,
       label: star.label || String.fromCharCode(65 + idx),
       star,
-      colorHex: star.colorHex || '#fff4ea',
+      colorHex: isBrownDwarf ? starPal.baseHex : (star.colorHex || '#fff4ea'),
       visualRadius: bodyEarthRadiiToScene(
         getStarPhysicalEarthRadii(star, isBH, isSMBH),
         scaleMode,
@@ -943,6 +953,12 @@ export function buildSystem3DBlueprint(
       isSMBH,
       isNeutron,
       isWhiteDwarf,
+      isBrownDwarf,
+      bdBeltHex: starPal.penumbraHex,
+      bdDeepBeltHex: starPal.umbraHex,
+      bdCoreHex: starPal.coreHex,
+      bdLimbHex: starPal.limbHex,
+      bdSeed: (((sysSeed ^ (idx * 7919 + 131)) >>> 0) % 1000) / 10,
       hasLight: !isBH && !isSMBH,
     };
   });

@@ -149,6 +149,59 @@ const STAR_FRAG = `
   }
 `;
 
+const BROWN_DWARF_FRAG = `
+  uniform vec3 uColor;
+  uniform vec3 uBeltColor;
+  uniform vec3 uDeepBeltColor;
+  uniform vec3 uCoreColor;
+  uniform vec3 uLimbColor;
+  uniform float uSeed;
+  uniform float uTime;
+  varying vec3 vNormal;
+  varying vec3 vLocalPos;
+  varying vec3 vViewDir;
+  ${GLSL_NOISE_3D}
+  void main() {
+    vec3 p = normalize(vLocalPos);
+    float rotAng = uTime * (0.14 - 0.05 * p.y * p.y);
+    float ca = cos(rotAng);
+    float sa = sin(rotAng);
+    vec3 rp = vec3(p.x * ca - p.z * sa, p.y, p.x * sa + p.z * ca);
+
+    // Stretched equatorial domain warp driving gas-giant zonal jets & swirling eddies
+    float warp1 = (fbm3(vec3(rp.x * 2.6 + uSeed, rp.y * 6.8, rp.z * 2.6 + uSeed * 0.37)) - 0.5) * 0.38;
+    float warp2 = (fbm3(vec3(rp.x * 6.0 - uSeed * 0.5, rp.y * 14.0, rp.z * 6.0 + warp1 * 2.2)) - 0.5) * 0.14;
+    float lat = rp.y * 14.5 + warp1 * 6.2 + warp2 * 4.0 + uSeed;
+
+    float primaryBand = 0.5 + 0.5 * cos(lat);
+    float jetStream = 0.5 + 0.5 * sin(lat * 2.25 + warp1 * 3.8);
+    float bandMix = clamp(primaryBand * 0.72 + jetStream * 0.28, 0.0, 1.0);
+
+    // Darkened condensate belts vs warmer glowing cloud bands
+    vec3 col;
+    if (bandMix < 0.45) {
+      col = mix(uDeepBeltColor, uBeltColor, bandMix / 0.45);
+    } else {
+      col = mix(uBeltColor, uColor, (bandMix - 0.45) / 0.55);
+    }
+
+    // Patchy mid-latitude storm ovals & glowing deep-atmosphere thermal rifts
+    float vortexNoise = fbm3(vec3(rp.x * 4.2 + warp1 * 1.6, rp.y * 9.5, rp.z * 4.2 + uSeed));
+    float riftMask = smoothstep(0.66, 0.86, vortexNoise) * (1.0 - smoothstep(0.68, 0.94, abs(rp.y)));
+    float bandCrest = pow(max(0.0, bandMix - 0.55) / 0.45, 1.55);
+    col = mix(col, uCoreColor, clamp(riftMask * 0.62 + bandCrest * 0.28, 0.0, 0.78));
+
+    // Cooler, muted polar hoods
+    float polar = smoothstep(0.62, 0.96, abs(rp.y) + warp2 * 0.5);
+    col = mix(col, uDeepBeltColor * 0.85, polar * 0.52);
+
+    float ndv = max(0.0, dot(normalize(vNormal), normalize(vViewDir)));
+    float limbDark = 0.34 + pow(ndv, 0.58) * 0.74;
+    vec3 finalCol = col * limbDark + uLimbColor * pow(1.0 - ndv, 3.2) * 0.24;
+    gl_FragColor = vec4(finalCol, 1.0);
+  }
+`;
+
 const BH_DISK_VERT = `
   varying vec2 vUv;
   void main() {
@@ -370,11 +423,12 @@ const STAR_CORONA_VERT = `
 
 const STAR_CORONA_FRAG = `
   uniform vec3 uColor;
+  uniform float uIntensity;
   varying vec3 vNormal;
   varying vec3 vViewDir;
   void main() {
     float ndv = max(0.0, dot(-normalize(vNormal), normalize(vViewDir)));
-    float glow = pow(ndv, 3.0) * 0.48 + pow(ndv, 7.5) * 0.72;
+    float glow = (pow(ndv, 3.0) * 0.48 + pow(ndv, 7.5) * 0.72) * uIntensity;
     vec3 col = mix(uColor, vec3(1.0, 0.96, 0.88), pow(ndv, 6.0) * 0.45);
     gl_FragColor = vec4(col, clamp(glow, 0.0, 0.95));
   }
@@ -659,6 +713,34 @@ const StarMesh: React.FC<{
     [spec.colorHex]
   );
 
+  const brownDwarfMat = useMemo(
+    () =>
+      spec.isBrownDwarf
+        ? new THREE.ShaderMaterial({
+            vertexShader: STAR_VERT,
+            fragmentShader: BROWN_DWARF_FRAG,
+            uniforms: {
+              uColor: { value: new THREE.Color(spec.colorHex) },
+              uBeltColor: { value: new THREE.Color(spec.bdBeltHex || spec.colorHex) },
+              uDeepBeltColor: { value: new THREE.Color(spec.bdDeepBeltHex || '#241218') },
+              uCoreColor: { value: new THREE.Color(spec.bdCoreHex || spec.colorHex) },
+              uLimbColor: { value: new THREE.Color(spec.bdLimbHex || spec.colorHex) },
+              uSeed: { value: spec.bdSeed ?? 0 },
+              uTime: { value: 0 },
+            },
+          })
+        : null,
+    [
+      spec.isBrownDwarf,
+      spec.colorHex,
+      spec.bdBeltHex,
+      spec.bdDeepBeltHex,
+      spec.bdCoreHex,
+      spec.bdLimbHex,
+      spec.bdSeed,
+    ]
+  );
+
   const coronaMat = useMemo(
     () =>
       new THREE.ShaderMaterial({
@@ -666,13 +748,14 @@ const StarMesh: React.FC<{
         fragmentShader: STAR_CORONA_FRAG,
         uniforms: {
           uColor: { value: new THREE.Color(spec.colorHex) },
+          uIntensity: { value: spec.isBrownDwarf ? 0.28 : 1.0 },
         },
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
         side: THREE.BackSide,
       }),
-    [spec.colorHex]
+    [spec.colorHex, spec.isBrownDwarf]
   );
 
   const bhDiskMat = useMemo(
@@ -694,14 +777,16 @@ const StarMesh: React.FC<{
   useEffect(() => {
     return () => {
       starMat.dispose();
+      brownDwarfMat?.dispose();
       coronaMat.dispose();
       bhDiskMat.dispose();
     };
-  }, [starMat, coronaMat, bhDiskMat]);
+  }, [starMat, brownDwarfMat, coronaMat, bhDiskMat]);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
     starMat.uniforms.uTime.value += dt;
+    if (brownDwarfMat) brownDwarfMat.uniforms.uTime.value += dt;
     bhDiskMat.uniforms.uTime.value += dt;
   });
 
@@ -761,15 +846,24 @@ const StarMesh: React.FC<{
         onTrackEntity(ent);
       }}
     >
-      <mesh geometry={UNIT_SPHERE_STAR} scale={spec.visualRadius} material={starMat} />
+      <mesh
+        geometry={brownDwarfMat ? UNIT_SPHERE_PLANET : UNIT_SPHERE_STAR}
+        scale={spec.visualRadius}
+        material={brownDwarfMat || starMat}
+      />
       <mesh
         geometry={UNIT_SPHERE_MED}
-        scale={spec.visualRadius * 2.65}
+        scale={spec.visualRadius * (spec.isBrownDwarf ? 1.38 : 2.65)}
         material={coronaMat}
         raycast={() => null}
       />
       {spec.hasLight && (
-        <pointLight color={spec.colorHex} intensity={2.6} distance={480} decay={0.2} />
+        <pointLight
+          color={spec.colorHex}
+          intensity={spec.isBrownDwarf ? 0.85 : 2.6}
+          distance={480}
+          decay={0.2}
+        />
       )}
     </group>
   );
