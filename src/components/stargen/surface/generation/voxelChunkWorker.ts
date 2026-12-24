@@ -11,6 +11,7 @@ import { PixelBiomePlanetContext } from '../pixelBiomeBackup';
 import { RealisticPlanetBody } from '../../../../core/generation/realisticStarGen';
 import { RealisticMoon } from '../../../../types/astrophysics';
 import type {
+  RawForestInstanceBuffers,
   RawOuterSkirtBuffers,
   RawVoxelMeshBuffers,
   VoxelChunkSummary,
@@ -56,6 +57,7 @@ export type VoxelWorkerOutMessage =
       emissive: RawVoxelMeshBuffers | null;
       clouds: RawVoxelMeshBuffers | null;
       outerSkirt: RawOuterSkirtBuffers;
+      forest: RawForestInstanceBuffers | null;
     }
   | {
       type: 'sectorStale';
@@ -193,6 +195,15 @@ workerScope.onmessage = (ev: MessageEvent<VoxelWorkerInMessage>) => {
       pushMeshBuffers(liquid, transferables);
       pushMeshBuffers(emissive, transferables);
       pushMeshBuffers(clouds, transferables);
+      const forest = chunk.forest ?? null;
+      if (forest) {
+        transferables.push(
+          forest.positions.buffer,
+          forest.transforms.buffer,
+          forest.canopyColors.buffer,
+          forest.trunkColors.buffer
+        );
+      }
 
       workerScope.postMessage(
         {
@@ -206,6 +217,7 @@ workerScope.onmessage = (ev: MessageEvent<VoxelWorkerInMessage>) => {
           emissive,
           clouds,
           outerSkirt,
+          forest,
         },
         transferables
       );

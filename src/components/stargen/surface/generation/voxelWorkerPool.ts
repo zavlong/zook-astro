@@ -231,6 +231,7 @@ export class VoxelSectorWorkerPool {
           emissive: msg.emissive,
           clouds: msg.clouds,
           outerSkirt: msg.outerSkirt,
+          forest: msg.forest,
         });
       } else {
         job.resolve(null);
@@ -285,6 +286,7 @@ export class VoxelSectorWorkerPool {
       emissive: buildSmoothedChunkMeshBuffers(chunk, 'emissive', { smoothPasses: Math.min(2, params.smoothPasses), uvScale: 0.08 }),
       clouds: buildSmoothedChunkMeshBuffers(chunk, 'clouds', { smoothPasses: Math.min(2, params.smoothPasses), uvScale: 0.05 }),
       outerSkirt: generateOuterLowResTerrainBuffers(chunk, surfaceModel, pixelBuffer, planetCtx, planet, moon),
+      forest: chunk.forest ?? null,
     };
   }
 

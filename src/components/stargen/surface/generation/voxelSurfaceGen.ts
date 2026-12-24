@@ -16,6 +16,7 @@ import { fbm2D, ridgedFbm2D, hash2 } from '../terrainNoise';
 import { VOXEL_BLOCK, classifySurfaceBlockType } from '../voxelBlockTypes';
 import { isLavaOceanBiomeId } from '../data/surfaceModelData';
 import type {
+  RawForestInstanceBuffers,
   RawOuterSkirtBuffers,
   VoxelChunkData,
   VoxelChunkSummary,
@@ -589,6 +590,7 @@ export function generateVoxelTerrainChunkGrid(
       seaLevelY: 0,
       seaLevelWorldY: 0,
       seaColorHex: '#38bdf8',
+      forest: null,
     };
   }
 
@@ -638,10 +640,8 @@ export function generateVoxelTerrainChunkGrid(
 
   for (let iz = 0; iz < N; iz++) {
     const lat = Math.max(-89.9, Math.min(89.9, centerLatDeg + (half - iz) * stepDeg));
-    const latGridIdx = Math.round(lat / stepDeg);
     for (let ix = 0; ix < N; ix++) {
       const lon = centerLonDeg + (ix - half) * stepDeg;
-      const lonGridIdx = Math.round(lon / stepDeg);
       const cIdx = iz * N + ix;
 
       const ev = evaluateWorldColumn(lat, lon, surfaceModel, pixelBuffer, planetCtx, landforms, lodLevel, oceanDepthScale);
@@ -693,53 +693,18 @@ export function generateVoxelTerrainChunkGrid(
         }
       }
 
-      if (
-        surfaceModel.hasBiosphere &&
-        surfaceModel.isMulticellularLife &&
-        (!surfaceModel.hasLiquid || worldTopY > globalSeaVoxY + 2) &&
-        !ev.decoded.isIce &&
-        !isLava &&
-        !ev.decoded.isOcean &&
-        ix > 4 &&
-        ix < N - 5 &&
-        iz > 4 &&
-        iz < N - 5
-      ) {
-        const treeRoll = hash3i(lonGridIdx, 99, latGridIdx, seed + 777);
-        if (treeRoll > 0.986) {
-          const trunkH = treeRoll > 0.994 ? 5 : 3;
-          for (let ty = 1; ty <= trunkH; ty++) {
-            const iyT = localTop + ty;
-            if (iyT >= 0 && iyT < H - 4) occ[(iz * H + iyT) * N + ix] = VOXEL_BLOCK.WOOD;
-          }
-          const topCrown = localTop + trunkH + 1;
-          for (let dy = 0; dy <= 2; dy++) {
-            const rad = dy === 2 ? 1 : 2;
-            for (let dz = -rad; dz <= rad; dz++) {
-              for (let dx = -rad; dx <= rad; dx++) {
-                if (Math.abs(dx) + Math.abs(dz) > rad + 1) continue;
-                const yy = topCrown + dy;
-                if (yy >= 0 && yy < H - 3) occ[((iz + dz) * H + yy) * N + (ix + dx)] = VOXEL_BLOCK.FOLIAGE;
-              }
-            }
-          }
-        }
-      }
-
-      // Altitude-stratified 3D clouds: cumulus in box 0/1, high cirrus in box 2+
+      // Altitude-stratified 3D clouds: continuous puffy cumulus in box 0/1, thin cirrus in box 2+
       if (
         includeClouds &&
         surfaceModel.cloudOpacity > 0.08 &&
-        verticalBoxIdx >= 0 &&
-        Math.abs(lonGridIdx) % 3 === 0 &&
-        Math.abs(latGridIdx) % 3 === 0
+        verticalBoxIdx >= 0
       ) {
         const cloudLayerWorldY = 34 + verticalBoxIdx * 48;
         const localCloudY = cloudLayerWorldY - worldBaseY;
         if (localCloudY >= 4 && localCloudY < H - 4) {
           const cVal = fbm2D(lon * (0.25 + verticalBoxIdx * 0.12) + 11, lat * (0.25 + verticalBoxIdx * 0.12) + 23, seed + 901 + verticalBoxIdx * 53, 3);
           if (cVal * surfaceModel.cloudOpacity > (verticalBoxIdx >= 2 ? 0.42 : 0.34)) {
-            const thick = verticalBoxIdx >= 2 ? 1 : 3;
+            const thick = verticalBoxIdx >= 2 ? 1 : 2;
             for (let cy = 0; cy < thick; cy++) {
               if (localCloudY + cy < H - 1) {
                 occ[(iz * H + localCloudY + cy) * N + ix] = VOXEL_BLOCK.CLOUDS;
@@ -917,6 +882,168 @@ export function generateVoxelTerrainChunkGrid(
     }
   }
 
+  // Biome-clustered, slope-filtered, gravity-scaled 3D instanced forest scatter pass
+  let forest: RawForestInstanceBuffers | null = null;
+  if (surfaceModel.hasBiosphere && surfaceModel.isMulticellularLife) {
+    const MAX_TREES_PER_CHUNK = 2400;
+    const gravG = Math.max(0.25, body.gravityG || 1.0);
+    const gravHeightMult = Math.max(0.65, Math.min(1.55, Math.pow(1.0 / gravG, 0.35)));
+    const fPos: number[] = [];
+    const fTrans: number[] = [];
+    const fCanopy: number[] = [];
+    const fTrunk: number[] = [];
+
+    for (let iz = 2; iz < N - 2; iz++) {
+      const lat = Math.max(-89.9, Math.min(89.9, centerLatDeg + (half - iz) * stepDeg));
+      const latGridIdx = Math.round(lat / stepDeg);
+      for (let ix = 2; ix < N - 2; ix++) {
+        const lon = centerLonDeg + (ix - half) * stepDeg;
+        const lonGridIdx = Math.round(lon / stepDeg);
+        const cIdx = iz * N + ix;
+        const flags = colFlags[cIdx];
+        // Skip ice (1), lava (2), aquatic (4)
+        if ((flags & 7) !== 0) continue;
+
+        const worldTopY = solidHeights[cIdx];
+        if (surfaceModel.hasLiquid && worldTopY <= globalSeaVoxY + 1) continue;
+        if (worldTopY < worldBaseY - 2 || worldTopY > worldBaseY + H - 2) continue;
+
+        // Skip steep cliffs
+        const maxDiff = Math.max(
+          Math.abs(worldTopY - solidHeights[cIdx - 1]),
+          Math.abs(worldTopY - solidHeights[cIdx + 1]),
+          Math.abs(worldTopY - solidHeights[cIdx - N]),
+          Math.abs(worldTopY - solidHeights[cIdx + N])
+        );
+        if (maxDiff > 4) continue;
+
+        const bId = colBiomeIds[cIdx];
+        let baseDensity = 0;
+        let primaryKind = 0;
+        let secondaryKind = 1;
+        let secondaryProb = 0.25;
+        let heightBias = 1.0;
+
+        if (bId === 4) {
+          // Lowland Plains / Rainforest
+          baseDensity = 0.52;
+          primaryKind = 2;
+          secondaryKind = 0;
+          secondaryProb = 0.38;
+          heightBias = 1.15;
+        } else if (bId === 5) {
+          // Temperate Continental Basin
+          baseDensity = 0.46;
+          primaryKind = 0;
+          secondaryKind = 1;
+          secondaryProb = 0.32;
+          heightBias = 1.05;
+        } else if (bId === 3) {
+          // Coastal Alluvial Basin
+          baseDensity = 0.36;
+          primaryKind = 0;
+          secondaryKind = 2;
+          secondaryProb = 0.35;
+          heightBias = 0.96;
+        } else if (bId === 6) {
+          // High-Latitude Steppe / Boreal Taiga
+          baseDensity = 0.44;
+          primaryKind = 1;
+          secondaryKind = 1;
+          secondaryProb = 0;
+          heightBias = 1.05;
+        } else if (bId === 7) {
+          // Tundra (stunted conifers)
+          baseDensity = 0.14;
+          primaryKind = 1;
+          secondaryKind = 1;
+          secondaryProb = 0;
+          heightBias = 0.68;
+        } else if (bId === 9) {
+          // Arid Steppe / Savannah
+          baseDensity = 0.13;
+          primaryKind = 2;
+          secondaryKind = 2;
+          secondaryProb = 0;
+          heightBias = 0.92;
+        } else if ((bId === 11 || bId === 12) && worldTopY < 26) {
+          // Mountain foothills below alpine snowline
+          baseDensity = 0.10;
+          primaryKind = 1;
+          secondaryKind = 1;
+          secondaryProb = 0;
+          heightBias = 0.85;
+        } else {
+          continue;
+        }
+
+        // World-space woodland clustering & organic clearings/glades
+        const grove = fbm2D(lon * 1.45 + 17.3, lat * 1.45 + 29.1, seed + 1301, 3);
+        const clearing = fbm2D(lon * 3.1 + 5.7, lat * 3.1 - 11.4, seed + 1709, 2);
+        const groveFactor = Math.max(0, Math.min(1.35, (grove - 0.24) * 2.1));
+        const clearingFactor = clearing < 0.30 ? 0.12 : 1.0;
+        const density = baseDensity * groveFactor * clearingFactor;
+
+        // Subtle forest-floor darkening beneath dense groves to anchor stands
+        if (density > 0.45) {
+          const shade = Math.max(0.76, 1.0 - (density - 0.45) * 0.28);
+          colRgb[cIdx * 3] *= shade;
+          colRgb[cIdx * 3 + 1] *= shade;
+          colRgb[cIdx * 3 + 2] *= shade;
+        }
+
+        if (fPos.length / 3 >= MAX_TREES_PER_CHUNK) continue;
+        const roll = hash3i(lonGridIdx, 73, latGridIdx, seed + 777);
+        if (roll >= density) continue;
+
+        const r2 = hash3i(lonGridIdx, 19, latGridIdx, seed + 881);
+        const r3 = hash3i(lonGridIdx, 41, latGridIdx, seed + 991);
+        const r4 = hash3i(lonGridIdx, 61, latGridIdx, seed + 1117);
+
+        const jitterX = (r2 - 0.5) * 0.72;
+        const jitterZ = (r3 - 0.5) * 0.72;
+        const speciesKind = r4 < secondaryProb ? secondaryKind : primaryKind;
+
+        const scaleXZ = 0.72 + r2 * 0.73;
+        const scaleY = (0.80 + r3 * 0.90) * gravHeightMult * heightBias;
+        const yaw = r4 * Math.PI * 2;
+
+        // Sink base slightly into slope so trunks never float on hillsides
+        fPos.push(ix - half + jitterX, worldTopY - 0.35, iz - half + jitterZ);
+        fTrans.push(scaleXZ, scaleY, yaw, speciesKind);
+
+        // Canopy tint matched to cell's grass/flora pigment with sunlit/shaded per-tree variance
+        const varMult = 0.91 + r4 * 0.18;
+        const baseR = colRgb[cIdx * 3] * 0.72 + floraRgb[0] * 0.28;
+        const baseG = colRgb[cIdx * 3 + 1] * 0.72 + floraRgb[1] * 0.28;
+        const baseB = colRgb[cIdx * 3 + 2] * 0.72 + floraRgb[2] * 0.28;
+        fCanopy.push(
+          Math.min(1, baseR * varMult),
+          Math.min(1, baseG * varMult),
+          Math.min(1, baseB * varMult)
+        );
+
+        const barkVar = 0.85 + r2 * 0.30;
+        fTrunk.push(
+          Math.min(1, trunkRgb[0] * barkVar),
+          Math.min(1, trunkRgb[1] * barkVar),
+          Math.min(1, trunkRgb[2] * barkVar)
+        );
+      }
+    }
+
+    const count = fPos.length / 3;
+    if (count > 0) {
+      forest = {
+        count,
+        positions: new Float32Array(fPos),
+        transforms: new Float32Array(fTrans),
+        canopyColors: new Float32Array(fCanopy),
+        trunkColors: new Float32Array(fTrunk),
+      };
+    }
+  }
+
   const [sr, sg, sb] = surfaceModel.seaPalette.shallowRgb;
   const seaColorHex = `#${sr.toString(16).padStart(2, '0')}${sg.toString(16).padStart(2, '0')}${sb
     .toString(16)
@@ -952,6 +1079,7 @@ export function generateVoxelTerrainChunkGrid(
     seaLevelY,
     seaLevelWorldY: globalSeaVoxY + 0.15,
     seaColorHex,
+    forest,
   };
 }
 

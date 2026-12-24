@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import type {
   GeneratedVoxelSectorRaw,
+  RawForestInstanceBuffers,
   RawOuterSkirtBuffers,
   RawVoxelMeshBuffers,
   VoxelChunkData,
@@ -39,6 +40,7 @@ export interface RenderedVoxelSector {
   emissive: BuiltVoxelGeometry | null;
   clouds: BuiltVoxelGeometry | null;
   outerSkirt: THREE.BufferGeometry;
+  forest: RawForestInstanceBuffers | null;
 }
 
 export function disposeRenderedVoxelSector(entry: RenderedVoxelSector): void {
@@ -83,6 +85,7 @@ export function buildRenderedVoxelSector(raw: GeneratedVoxelSectorRaw): Rendered
     emissive: rawMeshBuffersToGeometry(raw.emissive),
     clouds: rawMeshBuffersToGeometry(raw.clouds),
     outerSkirt: rawOuterSkirtToGeometry(raw.outerSkirt),
+    forest: raw.forest ?? null,
   };
 }
 

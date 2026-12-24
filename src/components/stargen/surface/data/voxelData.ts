@@ -26,6 +26,14 @@ export interface VoxelChunkSummary {
   seaColorHex: string;
 }
 
+export interface RawForestInstanceBuffers {
+  count: number;
+  positions: Float32Array;
+  transforms: Float32Array;
+  canopyColors: Float32Array;
+  trunkColors: Float32Array;
+}
+
 export interface VoxelChunkData extends VoxelChunkSummary {
   occ: Uint8Array;
   colRgb: Float32Array;
@@ -37,6 +45,7 @@ export interface VoxelChunkData extends VoxelChunkSummary {
   seaRgb: [number, number, number];
   trunkRgb: [number, number, number];
   cloudRgb: [number, number, number];
+  forest?: RawForestInstanceBuffers | null;
 }
 
 export interface RawVoxelMeshBuffers {
@@ -63,6 +72,7 @@ export interface GeneratedVoxelSectorRaw {
   emissive: RawVoxelMeshBuffers | null;
   clouds: RawVoxelMeshBuffers | null;
   outerSkirt: RawOuterSkirtBuffers;
+  forest?: RawForestInstanceBuffers | null;
 }
 
 export type VoxelSubMode = 'planet' | 'chunk';

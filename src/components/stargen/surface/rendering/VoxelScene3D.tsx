@@ -12,6 +12,7 @@ import type { AtmoSkyAndLighting, VoxelSubMode } from '../data/voxelData';
 import type { RenderedVoxelSector } from './voxelMeshBuilder';
 import { PlanetarySkyDome } from './PlanetarySkyDome';
 import { VoxelCameraRig } from './VoxelCameraRig';
+import { VoxelForest3D } from './VoxelForest3D';
 
 const UP_VEC = new THREE.Vector3(0, 1, 0);
 
@@ -295,6 +296,8 @@ export const VoxelScene3D: React.FC<VoxelScene3DProps> = ({
                   />
                 </mesh>
               )}
+
+              <VoxelForest3D forest={activeSector?.forest ?? null} />
 
               {chunkPinPos && <ChunkSelectionPointer position={chunkPinPos} />}
             </>
