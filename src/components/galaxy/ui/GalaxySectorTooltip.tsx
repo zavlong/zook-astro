@@ -14,10 +14,19 @@ export interface GalaxySectorTooltipProps {
   containerRef: React.RefObject<HTMLDivElement | null>;
   customName?: string;
   isCached?: boolean;
+  starCountOverride?: number;
+  actionHint?: string;
 }
 
 export const GalaxySectorTooltip: React.FC<GalaxySectorTooltipProps> = React.memo(
-  ({ sector, containerRef, customName, isCached = false }) => {
+  ({
+    sector,
+    containerRef,
+    customName,
+    isCached = false,
+    starCountOverride,
+    actionHint = 'Click to inspect • Double-click to enter',
+  }) => {
     const tooltipRef = useRef<HTMLDivElement | null>(null);
     const lastPointerRef = useRef<{ x: number; y: number } | null>(null);
 
@@ -107,8 +116,15 @@ export const GalaxySectorTooltip: React.FC<GalaxySectorTooltipProps> = React.mem
             <span className="text-cyan-200">{Math.round(sector.density * 100)}%</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-slate-500">Est. ★</span>
-            <span className="text-slate-100">{sector.estimatedStars50x50.toLocaleString()}</span>
+            <span className="text-slate-500">
+              {starCountOverride !== undefined ? 'Stars' : 'Est. ★'}
+            </span>
+            <span className="text-slate-100">
+              {(starCountOverride !== undefined
+                ? starCountOverride
+                : sector.estimatedStars50x50
+              ).toLocaleString()}
+            </span>
           </div>
           <div className="flex justify-between">
             <span className="text-slate-500">Age</span>
@@ -124,7 +140,7 @@ export const GalaxySectorTooltip: React.FC<GalaxySectorTooltipProps> = React.mem
         </div>
 
         <div className="mt-1.5 pt-1 border-t border-slate-800/70 text-[9.5px] text-slate-500 font-sans text-center">
-          Click to inspect &bull; Double-click to enter
+          {actionHint}
         </div>
       </div>
     );

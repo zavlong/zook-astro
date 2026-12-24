@@ -418,6 +418,69 @@ const SystemReticle: React.FC<{
   );
 };
 
+const SectorCenterLabel3D: React.FC<{
+  coord: string;
+  name: string;
+  subtitle: string;
+  position: [number, number, number];
+  size: number;
+  opacity: number;
+}> = ({ coord, name, subtitle, position, size, opacity }) => {
+  const texture = useMemo(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 256;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      // Tracked monospace sector coordinate
+      ctx.font = 'bold 34px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+      ctx.fillStyle = '#bae6fd';
+      ctx.fillText(coord, 256, 76);
+
+      // Clean uppercase sector name (truncated gracefully)
+      const upperName = name.trim().toUpperCase();
+      const displayName =
+        upperName.length > 22 ? `${upperName.slice(0, 21).trimEnd()}…` : upperName;
+      ctx.font = '700 40px ui-sans-serif, system-ui, -apple-system, sans-serif';
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(displayName, 256, 132);
+
+      // Subtle subtitle
+      ctx.font = '600 22px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText(subtitle.toUpperCase(), 256, 182);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }, [coord, name, subtitle]);
+
+  useEffect(() => () => texture.dispose(), [texture]);
+
+  return (
+    <mesh
+      position={position}
+      rotation={[-Math.PI / 2, 0, 0]}
+      renderOrder={3}
+      raycast={() => null}
+    >
+      <planeGeometry args={[size, size * 0.5]} />
+      <meshBasicMaterial
+        map={texture}
+        transparent
+        opacity={opacity}
+        depthWrite={false}
+        side={THREE.DoubleSide}
+      />
+    </mesh>
+  );
+};
+
 export interface SectorScene3DProps {
   gridData: SectorHexGridData;
   sceneData: Sector3DSceneData;
@@ -431,6 +494,7 @@ export interface SectorScene3DProps {
   showHexBoundaries: boolean;
   showNebulae: boolean;
   showHabitableRings?: boolean;
+  showSectorLabels?: boolean;
   showOuterHexBorder?: boolean;
   gasOpacity?: number;
   dustOpacity?: number;
@@ -458,6 +522,7 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
   showHexBoundaries,
   showNebulae,
   showHabitableRings = false,
+  showSectorLabels = true,
   showOuterHexBorder = true,
   gasOpacity = 0.28,
   dustOpacity = 0.26,
@@ -1040,6 +1105,35 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
           renderOrder={1}
           frustumCulled={false}
         />
+      )}
+
+      {/* Faint centered sector overlay labels (Sector view only) */}
+      {showSectorLabels && showOuterHexBorder && (
+        <group>
+          <SectorCenterLabel3D
+            coord={gridData.config.coord || 'SECTOR'}
+            name={gridData.config.name || 'Active Sector'}
+            subtitle={`${gridData.systems.length.toLocaleString()} SYSTEMS`}
+            position={[0, 0.25, 0]}
+            size={sceneData.worldRadius * 1.05}
+            opacity={0.2}
+          />
+          {(adjacentBuffers?.neighbors3D || []).map((nb) => (
+            <SectorCenterLabel3D
+              key={`adj-label-${nb.descriptor.coord}`}
+              coord={nb.descriptor.coord}
+              name={nb.descriptor.name}
+              subtitle={
+                nb.descriptor.cachedSystems
+                  ? `${nb.descriptor.cachedSystems.length.toLocaleString()} SYSTEMS`
+                  : `${Math.round(nb.descriptor.density * 100)}% DENSITY`
+              }
+              position={[nb.worldX, 0.25, nb.worldZ]}
+              size={nb.hexR * 1.1}
+              opacity={hoveredAdjacentCoord === nb.descriptor.coord ? 0.56 : 0.26}
+            />
+          ))}
+        </group>
       )}
 
       {/* 3D Sector hexagon boundary ring at y = 0 */}

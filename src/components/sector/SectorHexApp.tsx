@@ -10,6 +10,7 @@ import {
   RotateCw,
   CircleDot,
   Cloud,
+  Tag,
 } from 'lucide-react';
 import {
   SectorHexConfig,
@@ -75,6 +76,7 @@ import {
 import { SectorScene3D, type Sector3DCameraPreset } from './rendering/SectorScene3D';
 import { generateSector3DSceneData } from './generation/sector3DPointCloudGen';
 import { SectorSystemTooltip } from './ui/SectorSystemTooltip';
+import { GalaxySectorTooltip } from '../galaxy/ui/GalaxySectorTooltip';
 
 interface SectorHexAppProps {
   onLaunchStarGen: (params: StarGenParams, coord?: string) => void;
@@ -440,6 +442,14 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
 
   const [hoveredAdjacentSector, setHoveredAdjacentSector] =
     useState<AdjacentSectorDescriptor | null>(null);
+  const [showSectorLabels, setShowSectorLabels] = useState<boolean>(true);
+
+  const hoveredAdjacentGalaxySector = useMemo(() => {
+    if (!hoveredAdjacentSector) return null;
+    return (
+      activeGalaxyData.sectors.find((s) => s.coord === hoveredAdjacentSector.coord) || null
+    );
+  }, [hoveredAdjacentSector, activeGalaxyData.sectors]);
 
   const handleSelectAdjacentSector = useCallback(
     (neighbor: AdjacentSectorDescriptor) => {
@@ -1845,6 +1855,7 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
               showHexBoundaries={showHexBoundaries}
               showNebulae={showNebulae}
               showHabitableRings={showHabitableRings}
+              showSectorLabels={showSectorLabels}
               gasOpacity={0.34 * sectorCloudOpacity}
               dustOpacity={0.30 * sectorCloudOpacity}
               autoRotate={autoRotate3D}
@@ -1972,6 +1983,10 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
                     key={`adj-2d-${nb.coord}`}
                     opacity={0.28}
                     className="cursor-pointer transition-opacity hover:opacity-55"
+                    onMouseEnter={() => setHoveredAdjacentSector(nb)}
+                    onMouseLeave={() =>
+                      setHoveredAdjacentSector((curr) => (curr?.coord === nb.coord ? null : curr))
+                    }
                     onClick={(e) => {
                       const moved = Math.hypot(
                         e.clientX - dragStartRef.current.x,
@@ -2005,29 +2020,33 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
                         className="pointer-events-none"
                       />
                     ))}
-                    <text
-                      x={adjCx}
-                      y={adjCy - 6}
-                      textAnchor="middle"
-                      fill="#bae6fd"
-                      fontSize={22}
-                      fontFamily="monospace"
-                      fontWeight="bold"
-                      className="pointer-events-none"
-                    >
-                      {nb.coord}
-                    </text>
-                    <text
-                      x={adjCx}
-                      y={adjCy + 20}
-                      textAnchor="middle"
-                      fill="#e2e8f0"
-                      fontSize={16}
-                      fontWeight="600"
-                      className="pointer-events-none"
-                    >
-                      {nb.name}
-                    </text>
+                    {showSectorLabels && (
+                      <>
+                        <text
+                          x={adjCx}
+                          y={adjCy - 6}
+                          textAnchor="middle"
+                          fill="#bae6fd"
+                          fontSize={22}
+                          fontFamily="monospace"
+                          fontWeight="bold"
+                          className="pointer-events-none"
+                        >
+                          {nb.coord}
+                        </text>
+                        <text
+                          x={adjCx}
+                          y={adjCy + 20}
+                          textAnchor="middle"
+                          fill="#e2e8f0"
+                          fontSize={16}
+                          fontWeight="600"
+                          className="pointer-events-none"
+                        >
+                          {nb.name}
+                        </text>
+                      </>
+                    )}
                   </g>
                 );
               })}
@@ -2040,6 +2059,44 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
                 strokeWidth={2.4}
                 strokeOpacity={0.75}
               />
+
+              {/* Faint centered active sector overlay label (2D SVG) */}
+              {showSectorLabels && (
+                <g opacity={0.18} className="pointer-events-none">
+                  <text
+                    x={gridData.hexCenterX}
+                    y={gridData.hexCenterY - 26}
+                    textAnchor="middle"
+                    fill="#bae6fd"
+                    fontSize={36}
+                    fontFamily="monospace"
+                    fontWeight="bold"
+                  >
+                    {gridData.config.coord || 'SECTOR'}
+                  </text>
+                  <text
+                    x={gridData.hexCenterX}
+                    y={gridData.hexCenterY + 18}
+                    textAnchor="middle"
+                    fill="#f8fafc"
+                    fontSize={44}
+                    fontWeight="700"
+                  >
+                    {(gridData.config.name || 'Active Sector').toUpperCase()}
+                  </text>
+                  <text
+                    x={gridData.hexCenterX}
+                    y={gridData.hexCenterY + 52}
+                    textAnchor="middle"
+                    fill="#94a3b8"
+                    fontSize={22}
+                    fontFamily="monospace"
+                    fontWeight="600"
+                  >
+                    {gridData.systems.length.toLocaleString()} SYSTEMS
+                  </text>
+                </g>
+              )}
 
               {/* Inner Dashed Hexagon Guideline */}
               <polygon
@@ -2552,6 +2609,15 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
             isCached={hoveredSystem ? cachedSystemIds.has(hoveredSystem.id) : false}
           />
 
+          {/* Floating Cursor-Following Neighboring Sector Tooltip (Both 3D & 2D) */}
+          <GalaxySectorTooltip
+            sector={!hoveredSystem ? hoveredAdjacentGalaxySector : null}
+            containerRef={containerRef}
+            isCached={Boolean(hoveredAdjacentSector?.cachedSystems)}
+            starCountOverride={hoveredAdjacentSector?.cachedSystems?.length}
+            actionHint="Click to spawn & enter sector"
+          />
+
           {/* Floating 3D Camera Controls (Bottom Right, clear of SectorFilterOverlayBar) */}
           {showUI && viewMode === '3d' && sector3DData && (
             <div className="absolute bottom-5 right-5 flex items-center gap-1.5 bg-slate-950/85 backdrop-blur-md p-1.5 rounded-xl border border-slate-800 text-xs font-mono shadow-xl z-10">
@@ -2643,6 +2709,19 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
               >
                 <Cloud className="w-3 h-3" />
                 <span className="hidden sm:inline">Clouds</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowSectorLabels((v) => !v)}
+                className={`px-2 py-1 rounded-lg transition cursor-pointer flex items-center gap-1 text-[10px] ${
+                  showSectorLabels
+                    ? 'text-cyan-200 bg-cyan-950/80 border border-cyan-600/80 font-bold'
+                    : 'text-slate-400 hover:text-white hover:bg-slate-800 border border-transparent'
+                }`}
+                title="Toggle faint sector name & coordinate overlay labels"
+              >
+                <Tag className="w-3 h-3" />
+                <span className="hidden sm:inline">Sector Labels</span>
               </button>
               <div className="h-4 w-px bg-slate-800 mx-0.5" />
               <span className="px-1.5 text-[10px] text-slate-400 font-mono hidden md:inline">
@@ -2810,20 +2889,6 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
               >
                 Cancel
               </button>
-            </div>
-          )}
-
-          {/* Adjacent Neighbor Hover Pill */}
-          {viewMode === '3d' && hoveredAdjacentSector && !isSpawnEmpireMode && !bannerNotice && (
-            <div className="absolute top-4 left-1/2 -translate-x-1/2 bg-slate-950/92 backdrop-blur-md border border-cyan-500/60 text-cyan-200 px-3.5 py-1.5 rounded-full shadow-xl z-20 font-mono text-[11px] flex items-center gap-2 pointer-events-none">
-              <span
-                className="w-2 h-2 rounded-full"
-                style={{ backgroundColor: hoveredAdjacentSector.colorHex }}
-              />
-              <span>
-                Click to spawn Sector <strong>{hoveredAdjacentSector.coord}</strong> &bull;{' '}
-                {hoveredAdjacentSector.name} ({Math.round(hoveredAdjacentSector.density * 100)}% density)
-              </span>
             </div>
           )}
 
