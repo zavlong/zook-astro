@@ -88,6 +88,7 @@ export interface System3DPlanetSpec {
   cloudOpacity: number;
   oceanCoverage: number;
   isIcyWorld: boolean;
+  isIceGiant: boolean;
   isSupercritical: boolean;
   gasFrac: number;
   iceFrac: number;
@@ -156,6 +157,11 @@ export interface System3DBlueprint {
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
+}
+
+function planetIndexToLetter(n: number): string {
+  if (n >= 1 && n <= 25) return String.fromCharCode(97 + n); // 1 -> 'b', 2 -> 'c', ...
+  return `p${n}`;
 }
 
 function hashString(str: string): number {
@@ -468,7 +474,9 @@ function buildZoneSpec(
   hostRadius: number,
   scaleMode: System3DScaleMode,
   sysSeed: number,
-  hStars: RealisticStarNode[]
+  hStars: RealisticStarNode[],
+  systemName: string,
+  isMultiStar: boolean
 ): { spec: System3DZoneSpec; outerExtent: number } {
   const hostStarLabel =
     zone.starLabel || (zone.title.startsWith('Star ') ? zone.title.charAt(5) : 'A');
@@ -562,7 +570,11 @@ function buildZoneSpec(
     const pRand = mulberry32((sysSeed ^ (zoneIdx * 4099 + bodyIdx * 2654435761)) >>> 0);
     const palette = derivePlanetarySurfaceVisualPalette(body, null, zone, hStars);
     const rEarth = Math.max(0.15, body.radiusEarth || 1);
-    const isGiantVisual = palette.isGasGiant || palette.isSupercritical || (body.gasFrac ?? 0) >= 0.15;
+    const isGiantVisual =
+      palette.isGasGiant ||
+      palette.isIceGiant ||
+      palette.isSupercritical ||
+      (body.gasFrac ?? 0) >= 0.15;
     const visualRadius = isGiantVisual
       ? clamp(0.7 + Math.pow(Math.max(1, rEarth), 0.36) * 0.38, 0.8, 1.95)
       : clamp(0.26 + Math.pow(rEarth, 0.42) * 0.25, 0.28, 0.85);
@@ -657,12 +669,22 @@ function buildZoneSpec(
       ((bio.length > 0 && bio !== 'none' && !bio.includes('barren') && !bio.includes('sterile')) ||
         (body.surfaceTempK >= 220 && body.surfaceTempK <= 330));
 
+    const rawName = (body as { name?: string }).name?.trim();
+    const letter = planetIndexToLetter(pCounter);
+    const planetLabel =
+      rawName ||
+      (!isMultiStar
+        ? `${systemName} ${letter}`
+        : kind === 'circumbinary'
+        ? `${systemName} ${anchorKey} ${letter}`
+        : `${systemName} ${hostStarLabel} ${letter}`);
+
     planets.push({
       zoneIdx,
       bodyIdx,
       planetIndexInZone: pCounter,
       planet: body,
-      label: body.role ? `${body.role}` : `${zone.starLabel || 'A'} ${pCounter}`,
+      label: planetLabel,
       orbitRadiusScene,
       ecc,
       incDeg,
@@ -683,6 +705,7 @@ function buildZoneSpec(
       cloudOpacity: palette.cloudOpacity,
       oceanCoverage: palette.oceanCoverage,
       isIcyWorld: palette.isIcyWorld,
+      isIceGiant: palette.isIceGiant,
       isSupercritical: palette.isSupercritical,
       gasFrac: isGiantVisual ? Math.max(body.gasFrac || 0, 0.2) : body.gasFrac || 0,
       iceFrac: body.iceFrac || 0,
@@ -732,7 +755,9 @@ export function buildSystem3DBlueprint(
   scaleMode: System3DScaleMode = 'compressed'
 ): System3DBlueprint {
   const sysSeed = hashString(systemResult.step1?.id || systemResult.step1?.name || 'system');
+  const systemName = (systemResult.step1?.name || 'System').trim();
   const hStars = systemResult.hierarchy?.stars || [];
+  const isMultiStar = hStars.length > 1;
   const splits = systemResult.hierarchy?.splits || [];
   const rawZones = systemResult.zones || [];
 
@@ -789,7 +814,9 @@ export function buildSystem3DBlueprint(
       sr,
       scaleMode,
       sysSeed,
-      hStars
+      hStars,
+      systemName,
+      isMultiStar
     );
     builtZones[zoneIdx] = spec;
     starOuterExtent[anchorKey] = Math.max(starOuterExtent[anchorKey] || 0, outerExtent);
@@ -816,7 +843,9 @@ export function buildSystem3DBlueprint(
         0,
         scaleMode,
         sysSeed,
-        hStars
+        hStars,
+        systemName,
+        isMultiStar
       );
       builtZones[zoneIdx] = spec;
       pairEnclosedRadius[normKey] = Math.max(pairEnclosedRadius[normKey] || 0, outerExtent);
@@ -1009,7 +1038,9 @@ export function buildSystem3DBlueprint(
       0,
       scaleMode,
       sysSeed,
-      hStars
+      hStars,
+      systemName,
+      isMultiStar
     );
     builtZones[zoneIdx] = spec;
     maxExtentScene = Math.max(maxExtentScene, outerExtent);

@@ -180,6 +180,7 @@ const PLANET_FRAG = `
   uniform float uCloudOpacity;
   uniform float uOceanCoverage;
   uniform float uIsIcy;
+  uniform float uIsIceGiant;
   uniform float uIsSupercritical;
   uniform vec3 uLightDir;
   uniform float uGasFrac;
@@ -204,7 +205,26 @@ const PLANET_FRAG = `
     float spec = 0.0;
     vec3 emissive = vec3(0.0);
 
-    if (uGasFrac >= 0.15 || uIsSupercritical > 0.5) {
+    if (uIsIceGiant > 0.5) {
+      // Smooth, hazy Uranus/Neptune-style methane ice giant
+      float subtleWarp = fbm3(vec3(p.x * 2.2 + uTime * 0.02, p.y * 3.0, p.z * 2.2 + uSeed));
+      float broadBand = 0.5 + 0.5 * sin(p.y * 5.2 + subtleWarp * 0.45 + uSeed);
+      float bandMix = 0.42 + broadBand * 0.23; // subtle ~18% zonal contrast
+      albedo = mix(uSecondColor, uBaseColor, bandMix);
+
+      // Soft pale polar hood brightening
+      float polarHood = smoothstep(0.48, 0.94, abs(p.y)) * 0.22;
+      albedo = mix(albedo, uCloudColor, polarHood);
+
+      // Delicate horizontally elongated high-altitude methane cirrus streaks
+      float cirrusNoise = fbm3(vec3(p.x * 2.0 - uTime * 0.05, p.y * 13.0, p.z * 2.0 + uSeed));
+      float cirrus = smoothstep(0.72, 0.88, cirrusNoise) * (1.0 - smoothstep(0.75, 0.95, abs(p.y)));
+      albedo = mix(albedo, uCloudColor, cirrus * 0.32);
+
+      // Gentle Rayleigh limb haze brightening
+      float limbHaze = pow(1.0 - max(0.0, dot(N, V)), 2.5) * 0.24;
+      albedo = mix(albedo, mix(uBaseColor, vec3(0.86, 0.96, 1.0), 0.35), limbHaze);
+    } else if (uGasFrac >= 0.15 || uIsSupercritical > 0.5) {
       float bandWarp = fbm3(p * 3.2 + vec3(uSeed, uTime * 0.04, 0.0));
       float lat = p.y * 9.5 + bandWarp * 2.1 + uSeed;
       float band = 0.5 + 0.5 * sin(lat);
@@ -501,6 +521,7 @@ const PlanetNode: React.FC<{
           uCloudOpacity: { value: spec.cloudOpacity },
           uOceanCoverage: { value: spec.oceanCoverage },
           uIsIcy: { value: spec.isIcyWorld ? 1.0 : 0.0 },
+          uIsIceGiant: { value: spec.isIceGiant ? 1.0 : 0.0 },
           uIsSupercritical: { value: spec.isSupercritical ? 1.0 : 0.0 },
           uLightDir: { value: new THREE.Vector3(1, 0.2, 0) },
           uGasFrac: { value: spec.gasFrac },

@@ -1382,11 +1382,20 @@ export function derivePlanetarySurfaceVisualPalette(
   const bodyClass = isMoon ? moon?.moonClass || '' : planet.planetClass || '';
   const bodyClassLower = bodyClass.toLowerCase();
 
-  const isGasGiant = !isMoon && ((planet.gasFrac ?? 0) >= 0.015 || planet.massEarth >= 15);
+  const isClassGiant =
+    bodyClassLower.includes('gas giant') ||
+    bodyClassLower.includes('ice giant') ||
+    bodyClassLower.includes('neptune') ||
+    bodyClassLower.includes('jupiter') ||
+    bodyClassLower.includes('gas dwarf') ||
+    bodyClassLower.includes('sub-neptune');
+  const isGasGiant = !isMoon && (isClassGiant || (planet.gasFrac ?? 0) >= 0.015 || planet.massEarth >= 15);
   const isIceGiant =
     isGasGiant &&
     (bodyClassLower.includes('ice giant') ||
       bodyClassLower.includes('neptune') ||
+      bodyClassLower.includes('gas dwarf') ||
+      bodyClassLower.includes('sub-neptune') ||
       ((planet.iceFrac ?? 0) > (planet.gasFrac ?? 0) && planet.massEarth < 65));
 
   const hydro = activeBody.hydrosphere as RealisticHydrosphere | null | undefined;
@@ -1695,11 +1704,20 @@ export function generatePlanetarySurfaceModel(
   const bodyClass = isMoon ? (moon?.moonClass || '') : planet.planetClass;
   const bodyClassLower = bodyClass.toLowerCase();
 
-  const isGasGiant = !isMoon && (planet.gasFrac >= 0.015 || planet.massEarth >= 15);
+  const isClassGiant =
+    bodyClassLower.includes('gas giant') ||
+    bodyClassLower.includes('ice giant') ||
+    bodyClassLower.includes('neptune') ||
+    bodyClassLower.includes('jupiter') ||
+    bodyClassLower.includes('gas dwarf') ||
+    bodyClassLower.includes('sub-neptune');
+  const isGasGiant = !isMoon && (isClassGiant || planet.gasFrac >= 0.015 || planet.massEarth >= 15);
   const isIceGiant =
     isGasGiant &&
     (bodyClassLower.includes('ice giant') ||
       bodyClassLower.includes('neptune') ||
+      bodyClassLower.includes('gas dwarf') ||
+      bodyClassLower.includes('sub-neptune') ||
       ((planet.iceFrac ?? 0) > (planet.gasFrac ?? 0) && planet.massEarth < 65));
 
   const hydro = activeBody.hydrosphere as RealisticHydrosphere | null | undefined;
