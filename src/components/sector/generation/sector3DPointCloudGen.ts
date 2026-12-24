@@ -538,8 +538,13 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
     sPtr++;
   }
 
-  // 3D Hyperlanes connecting exact (x, y, z) system coordinates
-  const validLanes = hyperlanes.filter((l) => byId.has(l.sourceId) && byId.has(l.targetId));
+  // 3D Hyperlanes & Wormholes connecting exact (x, y, z) system coordinates
+  const validLanes = hyperlanes.filter(
+    (l) => !l.isWormhole && byId.has(l.sourceId) && byId.has(l.targetId)
+  );
+  const validWormholes = hyperlanes.filter(
+    (l) => l.isWormhole && byId.has(l.sourceId) && byId.has(l.targetId)
+  );
   const hyperlanePositions = new Float32Array(validLanes.length * 2 * 3);
   const hyperlaneColors = new Float32Array(validLanes.length * 2 * 3);
   let lPtr = 0;
@@ -570,6 +575,28 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
       hyperlaneColors[(lPtr + 1) * 3 + 2] = 0.92;
     }
     lPtr += 2;
+  }
+
+  const wormholePositions = new Float32Array(
+    validWormholes.length * WORMHOLE_ARCH_SEGMENTS * 2 * 3
+  );
+  const wormholeColors = new Float32Array(
+    validWormholes.length * WORMHOLE_ARCH_SEGMENTS * 2 * 3
+  );
+  let whPtr = 0;
+  for (let i = 0; i < validWormholes.length; i++) {
+    const lane = validWormholes[i];
+    const src = byId.get(lane.sourceId)!;
+    const tgt = byId.get(lane.targetId)!;
+    whPtr = sampleWormholeArchSegments(
+      src,
+      tgt,
+      lane.id,
+      wormholePositions,
+      wormholeColors,
+      whPtr,
+      WORMHOLE_ARCH_SEGMENTS
+    );
   }
 
   // Outer 3D hexagon boundary ring at y = 0
@@ -817,6 +844,9 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
     hyperlanePositions,
     hyperlaneColors,
     hyperlaneCount: validLanes.length,
+    wormholePositions,
+    wormholeColors,
+    wormholeCount: validWormholes.length,
     dropStemPositions,
     hexBorderPositions,
     gasPositions,

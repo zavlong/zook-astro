@@ -142,6 +142,18 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleOpenSectorConfig = (sectorConfig: Partial<SectorHexConfig>) => {
+    setReturnToGalaxyTransition(false);
+    setSectorInitialConfig(sectorConfig);
+    if (typeof document !== 'undefined' && 'startViewTransition' in document) {
+      (document as unknown as { startViewTransition: (cb: () => void) => void }).startViewTransition(() => {
+        setActiveApp('sector-hex');
+      });
+    } else {
+      setActiveApp('sector-hex');
+    }
+  };
+
   const handleBackToGalaxy = (targetCoord?: string) => {
     if (targetCoord) {
       const clean = targetCoord.padStart(4, '0');
@@ -453,6 +465,7 @@ export const App: React.FC = () => {
           <main className={`w-full flex-1 min-h-0 relative ${showUI ? 'rounded-xl glass-hud border border-slate-800/80' : 'rounded-none border-0'}`}>
             <GalaxyGenApp
               onSelectSector={handleSelectGalaxySector}
+              onOpenAsSector={handleOpenSectorConfig}
               onLaunchStarGen={handleLaunchStarGenFromGalaxy}
               galaxyMode={galaxyMode}
               onChangeGalaxyMode={setGalaxyMode}

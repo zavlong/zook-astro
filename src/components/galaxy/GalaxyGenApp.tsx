@@ -31,6 +31,7 @@ import { ImageQuantizerModal } from './ImageQuantizerModal';
 import { SavedGalaxiesModal } from './SavedGalaxiesModal';
 import { SectorExportImportModal } from '../sector/SectorExportImportModal';
 import {
+  SectorHexConfig,
   SectorHexGridData,
   SectorHexSystem,
   DEFAULT_SECTOR_CONFIG,
@@ -62,7 +63,10 @@ import {
   type CompactGalaxyResult,
 } from './generation/compactGalaxyGen';
 import { SectorScene3D } from '../sector/rendering/SectorScene3D';
-import { getWormholeArchSign } from '../sector/generation/sector3DPointCloudGen';
+import {
+  generateSector3DSceneData,
+  getWormholeArchSign,
+} from '../sector/generation/sector3DPointCloudGen';
 import { SectorSystemTooltip } from '../sector/ui/SectorSystemTooltip';
 import { LifeFilterGroup } from '../sector/ui/LifeFilterGroup';
 import { SpawnEmpireModal } from '../sector/SpawnEmpireModal';
@@ -74,6 +78,7 @@ import {
 
 interface GalaxyGenAppProps {
   onSelectSector: (sector: GalaxySectorHex) => void;
+  onOpenAsSector?: (sectorConfig: Partial<SectorHexConfig>) => void;
   onLaunchStarGen?: (params: StarGenParams, coord?: string) => void;
   galaxyMode?: 'sectors' | 'compact';
   onChangeGalaxyMode?: (mode: 'sectors' | 'compact') => void;
@@ -86,6 +91,7 @@ interface GalaxyGenAppProps {
 
 export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
   onSelectSector,
+  onOpenAsSector,
   onLaunchStarGen,
   galaxyMode: galaxyModeProp,
   onChangeGalaxyMode,
@@ -619,6 +625,63 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
       compactStandardLaneCount: laneCount,
     };
   }, [compactGalaxy]);
+
+  const buildCompactSectorPayload = useCallback((): SectorHexGridData | null => {
+    if (!compactGalaxy) return null;
+    const baseName = config.name || `Galaxy #${config.seed}`;
+    const sectorConfig: SectorHexConfig = {
+      ...compactGalaxy.gridData.config,
+      seed: compactEmpireSeed,
+      name: `${baseName} (Game Sector)`,
+      coord: undefined,
+    };
+    return {
+      ...compactGalaxy.gridData,
+      config: sectorConfig,
+    };
+  }, [compactGalaxy, config.name, config.seed, compactEmpireSeed]);
+
+  const cacheCompactAsSector = useCallback(
+    (sectorGrid: SectorHexGridData) => {
+      const secKey = universeCache.getSectorCacheKey(
+        sectorGrid.config.seed,
+        sectorGrid.config.coord
+      );
+      universeCache.cacheLoadedSector(secKey, sectorGrid);
+      for (const sys of sectorGrid.systems) {
+        if (sys.sysResult) universeCache.cacheLoadedSystem(sys.id, sys.sysResult);
+      }
+      saveEmpiresForSector(
+        sectorGrid.config.seed,
+        compactEmpires,
+        activeCompactEmpireId,
+        sectorGrid.config.columns,
+        sectorGrid.config.rows
+      );
+      setSaveCatalogVersion((v) => v + 1);
+    },
+    [compactEmpires, activeCompactEmpireId]
+  );
+
+  const handleSaveCompactAsSector = useCallback(() => {
+    const sectorGrid = buildCompactSectorPayload();
+    if (!sectorGrid) return;
+    cacheCompactAsSector(sectorGrid);
+    setExportSectorGridData(sectorGrid);
+    setShowSectorExportModal(true);
+    showTransientNotice(
+      `Cached Game Mode galaxy as Sector "${sectorGrid.config.name}" (${sectorGrid.systems.length} systems).`,
+      4000
+    );
+  }, [buildCompactSectorPayload, cacheCompactAsSector, showTransientNotice]);
+
+  const handleOpenCompactInSectorView = useCallback(() => {
+    const sectorGrid = exportSectorGridData || buildCompactSectorPayload();
+    if (!sectorGrid) return;
+    cacheCompactAsSector(sectorGrid);
+    setShowSectorExportModal(false);
+    onOpenAsSector?.(sectorGrid.config);
+  }, [exportSectorGridData, buildCompactSectorPayload, cacheCompactAsSector, onOpenAsSector]);
 
   const handleLaunchCompactStarGen = useCallback(
     (system: SectorHexSystem) => {
@@ -1441,6 +1504,7 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
         setGalaxyMode={setGalaxyMode}
         isSpawnEmpireMode={isSpawnCompactEmpireMode}
         onStartSpawnEmpire={handleStartSpawnCompactEmpire}
+        onSaveCompactAsSector={compactGalaxy ? handleSaveCompactAsSector : undefined}
         compactStats={
           compactGalaxy
             ? {
@@ -2548,7 +2612,10 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
       {/* Individual Sector Export / Import Modal */}
       {showSectorExportModal && exportSectorGridData && (() => {
         const isCompactExport =
-          galaxyMode === 'compact' && exportSectorGridData === compactGalaxy?.gridData;
+          galaxyMode === 'compact' &&
+          Boolean(compactGalaxy) &&
+          (exportSectorGridData === compactGalaxy?.gridData ||
+            exportSectorGridData.config.seed === compactEmpireSeed);
         const loadedEmp = isCompactExport
           ? { empires: compactEmpires, activeEmpireId: activeCompactEmpireId }
           : loadEmpiresForSector(
@@ -2563,6 +2630,11 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
             gridData={exportSectorGridData}
             empires={loadedEmp.empires}
             activeEmpireId={loadedEmp.activeEmpireId}
+            defaultFormat={isCompactExport ? 'stargen-sector' : undefined}
+            title={isCompactExport ? 'Save Game Galaxy as Sector' : undefined}
+            onOpenInSectorView={
+              isCompactExport && onOpenAsSector ? handleOpenCompactInSectorView : undefined
+            }
             onImportSector={(imported: ParsedSectorImportResult) => {
               if (isCompactExport && imported.empires) {
                 const nextActiveId = imported.activeEmpireId ?? (imported.empires[0]?.id || null);
@@ -2576,8 +2648,12 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
                   config.rows
                 );
               }
-              const targetCoord = selectedSector?.coord || imported.config.coord;
-              const targetSeed = selectedSector?.seed || imported.config.seed;
+              const targetCoord = isCompactExport
+                ? undefined
+                : selectedSector?.coord || imported.config.coord;
+              const targetSeed = isCompactExport
+                ? compactEmpireSeed
+                : selectedSector?.seed || imported.config.seed;
               const finalConfig = {
                 ...imported.config,
                 coord: targetCoord,
@@ -2592,7 +2668,27 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
               finalGrid.systems.forEach((s) => {
                 if (s.sysResult) universeCache.cacheLoadedSystem(s.id, s.sysResult);
               });
-              if (!isCompactExport && imported.empires) {
+              if (isCompactExport) {
+                const rebuilt = generateSector3DSceneData(finalGrid);
+                setCompactGalaxy({
+                  gridData: finalGrid,
+                  sceneData: galaxy3DPointCloud
+                    ? {
+                        ...rebuilt,
+                        gasPositions: galaxy3DPointCloud.gasPositions,
+                        gasColors: galaxy3DPointCloud.gasColors,
+                        gasSizes: galaxy3DPointCloud.gasSizes,
+                        gasSeeds: galaxy3DPointCloud.gasSeeds,
+                        gasCount: galaxy3DPointCloud.gasCount,
+                        dustPositions: galaxy3DPointCloud.dustPositions,
+                        dustColors: galaxy3DPointCloud.dustColors,
+                        dustSizes: galaxy3DPointCloud.dustSizes,
+                        dustSeeds: galaxy3DPointCloud.dustSeeds,
+                        dustCount: galaxy3DPointCloud.dustCount,
+                      }
+                    : rebuilt,
+                });
+              } else if (imported.empires) {
                 saveEmpiresForSector(
                   targetSeed,
                   imported.empires,
@@ -2603,7 +2699,9 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
               }
               setExportSectorGridData(finalGrid);
               setSaveBanner(
-                `Imported Sector "${finalConfig.name}" (${finalGrid.systems.length} systems, ${finalGrid.hyperlanes.length} hyperlanes) into Sector ${targetCoord || targetSeed}!`
+                isCompactExport
+                  ? `Loaded Sector "${finalConfig.name}" (${finalGrid.systems.length} systems, ${finalGrid.hyperlanes.length} hyperlanes) into Game Mode!`
+                  : `Imported Sector "${finalConfig.name}" (${finalGrid.systems.length} systems, ${finalGrid.hyperlanes.length} hyperlanes) into Sector ${targetCoord || targetSeed}!`
               );
               setTimeout(() => setSaveBanner(null), 4000);
             }}

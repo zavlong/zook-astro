@@ -15,6 +15,7 @@ import {
   Gamepad2,
   Grid,
   Crown,
+  Hexagon,
 } from 'lucide-react';
 import {
   GalaxyConfig,
@@ -62,6 +63,7 @@ export interface GalaxyTopToolbarProps {
   setGalaxyMode: (mode: 'sectors' | 'compact') => void;
   isSpawnEmpireMode?: boolean;
   onStartSpawnEmpire?: () => void;
+  onSaveCompactAsSector?: () => void;
   compactStats?: {
     systemCount: number;
     hyperlaneCount: number;
@@ -91,6 +93,7 @@ export const GalaxyTopToolbar: React.FC<GalaxyTopToolbarProps> = React.memo(({
   setGalaxyMode,
   isSpawnEmpireMode = false,
   onStartSpawnEmpire,
+  onSaveCompactAsSector,
   compactStats,
 }) => {
   if (!showUI) return null;
@@ -329,7 +332,7 @@ export const GalaxyTopToolbar: React.FC<GalaxyTopToolbarProps> = React.memo(({
           </button>
         </form>
 
-        {/* Spawn Empire Button (Compact / Game Mode) */}
+        {/* Spawn Empire & Save as Sector Buttons (Compact / Game Mode) */}
         {galaxyMode === 'compact' && onStartSpawnEmpire && (
           <button
             type="button"
@@ -343,6 +346,17 @@ export const GalaxyTopToolbar: React.FC<GalaxyTopToolbarProps> = React.memo(({
           >
             <Crown className="w-3.5 h-3.5" />
             <span>{isSpawnEmpireMode ? 'Select Habitable Star...' : 'Spawn Empire'}</span>
+          </button>
+        )}
+        {galaxyMode === 'compact' && onSaveCompactAsSector && (
+          <button
+            type="button"
+            onClick={onSaveCompactAsSector}
+            className="px-3 py-1.5 rounded-lg text-xs font-mono font-bold flex items-center gap-1.5 shadow-lg transition cursor-pointer bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-white shadow-indigo-500/25 border border-indigo-400/40"
+            title="Save or export this Game Mode galaxy as a Sector (.json, Stellaris, SpaceEngine) or open it in Sector View"
+          >
+            <Hexagon className="w-3.5 h-3.5" />
+            <span>Save as Sector</span>
           </button>
         )}
 

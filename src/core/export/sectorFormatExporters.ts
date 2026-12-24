@@ -233,10 +233,12 @@ export function exportSectorAsStellarisStaticGalaxy(
   });
 
   // Hyperlanes
+  const standardHyperlanes = hyperlanes.filter((l) => !l.isWormhole);
+  const wormholeLanes = hyperlanes.filter((l) => l.isWormhole);
   out.push(`\t# ------------------------------------------------------------------------`);
-  out.push(`\t# Hyperlane Network (${hyperlanes.length} routes)`);
+  out.push(`\t# Hyperlane Network (${standardHyperlanes.length} routes)`);
   out.push(`\t# ------------------------------------------------------------------------`);
-  hyperlanes.forEach((lane) => {
+  standardHyperlanes.forEach((lane) => {
     const fromIdx = sysIdToIndex.get(lane.sourceId);
     const toIdx = sysIdToIndex.get(lane.targetId);
     if (!lane.isEdgeLane && fromIdx !== undefined && toIdx !== undefined) {
@@ -251,6 +253,19 @@ export function exportSectorAsStellarisStaticGalaxy(
       );
     }
   });
+  if (wormholeLanes.length > 0) {
+    out.push(``);
+    out.push(`\t# Wormhole Pairs (${wormholeLanes.length})`);
+    wormholeLanes.forEach((lane) => {
+      const fromIdx = sysIdToIndex.get(lane.sourceId);
+      const toIdx = sysIdToIndex.get(lane.targetId);
+      if (fromIdx !== undefined && toIdx !== undefined) {
+        out.push(
+          `\t# wormhole = { from = "${fromIdx}" to = "${toIdx}" } # ${lane.sourceCoord} <-> ${lane.targetCoord}`
+        );
+      }
+    });
+  }
   out.push(``);
 
   // Nebula

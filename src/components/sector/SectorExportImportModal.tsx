@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Download,
   Upload,
@@ -27,6 +27,9 @@ interface SectorExportImportModalProps {
   empires: SectorEmpire[];
   activeEmpireId: string | null;
   onImportSector: (imported: ParsedSectorImportResult) => void;
+  defaultFormat?: SectorExportFormatType;
+  title?: string;
+  onOpenInSectorView?: () => void;
 }
 
 export const SectorExportImportModal: React.FC<SectorExportImportModalProps> = ({
@@ -36,10 +39,20 @@ export const SectorExportImportModal: React.FC<SectorExportImportModalProps> = (
   empires,
   activeEmpireId,
   onImportSector,
+  defaultFormat = 'stellaris-static-galaxy',
+  title,
+  onOpenInSectorView,
 }) => {
   const [tab, setTab] = useState<'export' | 'import'>('export');
-  const [exportFormat, setExportFormat] = useState<SectorExportFormatType>('stellaris-static-galaxy');
+  const [exportFormat, setExportFormat] = useState<SectorExportFormatType>(defaultFormat);
   const [includeStellarisInitializers, setIncludeStellarisInitializers] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (isOpen) {
+      setExportFormat(defaultFormat);
+      setTab('export');
+    }
+  }, [isOpen, defaultFormat]);
   const [importText, setImportText] = useState<string>('');
   const [importError, setImportError] = useState<string | null>(null);
   const [importSuccess, setImportSuccess] = useState<boolean>(false);
@@ -142,7 +155,7 @@ export const SectorExportImportModal: React.FC<SectorExportImportModalProps> = (
           <div className="flex items-center gap-3 flex-wrap">
             <span className="text-sm font-bold uppercase text-cyan-400 font-mono flex items-center gap-1.5">
               <Hexagon className="w-4 h-4 text-cyan-400" />
-              Sector Export / Import Manager
+              {title || 'Sector Export / Import Manager'}
             </span>
             <div className="flex items-center bg-[#151d2c] p-0.5 rounded-lg border border-[#2a3852] text-xs font-mono">
               <button
@@ -212,6 +225,17 @@ export const SectorExportImportModal: React.FC<SectorExportImportModalProps> = (
                   <Download className="w-3.5 h-3.5" />
                   Save File ({exportPayload.filename})
                 </button>
+                {onOpenInSectorView && (
+                  <button
+                    type="button"
+                    onClick={onOpenInSectorView}
+                    className="px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-indigo-600 hover:bg-indigo-500 text-white flex items-center gap-1.5 cursor-pointer shadow"
+                    title="Cache this sector and open it directly in Sector View"
+                  >
+                    <Hexagon className="w-3.5 h-3.5" />
+                    Open in Sector View
+                  </button>
+                )}
               </>
             ) : (
               <>
