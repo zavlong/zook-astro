@@ -684,7 +684,7 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
     const cz = (blob.cy - hexCenterY) * scale;
     const rx = Math.max(12, blob.rx * scale);
     const ry = Math.max(12, blob.ry * scale);
-    const baseSize = Math.max(28, Math.min(64, (rx + ry) * 0.65));
+    const baseSize = Math.max(24, Math.min(50, (rx + ry) * 0.58));
     const bright = Math.max(0.55, Math.min(1.0, (blob.opacity || 0.5) * 1.5));
 
     for (let p = 0; p < puffsPerBlob; p++) {
@@ -702,7 +702,7 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
       gasColors[gasPtr * 3] = (cr1 * (1 - t) + cr2 * t) * bright;
       gasColors[gasPtr * 3 + 1] = (cg1 * (1 - t) + cg2 * t) * bright;
       gasColors[gasPtr * 3 + 2] = (cb1 * (1 - t) + cb2 * t) * bright;
-      gasSizes[gasPtr] = baseSize * (0.62 + nebRand() * 0.65);
+      gasSizes[gasPtr] = Math.max(24, Math.min(50, baseSize * (0.62 + nebRand() * 0.55)));
       gasSeeds[gasPtr] = nebRand() * 100.0;
       gasPtr++;
     }
@@ -734,6 +734,54 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
       dustSizes[dustPtr] = baseSize * (0.72 + nebRand() * 0.55);
       dustSeeds[dustPtr] = nebRand() * 100.0;
       dustPtr++;
+    }
+  }
+
+  // Re-center both gas & dust clouds on (0, 0) and clamp inside the pointy-topped hexagon footprint
+  const SQRT3 = Math.sqrt(3);
+  const clampInsideSectorHex = (x: number, z: number, maxHexR: number): [number, number] => {
+    const wR = maxHexR * (SQRT3 * 0.5);
+    const ax = Math.abs(x);
+    const az = Math.abs(z);
+    if (ax <= wR && az <= maxHexR && ax / SQRT3 + az <= maxHexR) {
+      return [x, z];
+    }
+    const sW = ax > 1e-6 ? wR / ax : Infinity;
+    const sZ = az > 1e-6 ? maxHexR / az : Infinity;
+    const sD = ax / SQRT3 + az > 1e-6 ? maxHexR / (ax / SQRT3 + az) : Infinity;
+    const k = Math.min(1, sW, sZ, sD);
+    return [x * k, z * k];
+  };
+
+  if (gasPtr > 0) {
+    let sumX = 0;
+    let sumZ = 0;
+    for (let i = 0; i < gasPtr; i++) {
+      sumX += gasPositions[i * 3];
+      sumZ += gasPositions[i * 3 + 2];
+    }
+    const meanX = sumX / gasPtr;
+    const meanZ = sumZ / gasPtr;
+    const maxGasR = SECTOR_3D_WORLD_RADIUS * 0.72;
+    const maxDustR = SECTOR_3D_WORLD_RADIUS * 0.76;
+
+    for (let i = 0; i < gasPtr; i++) {
+      const [cx, cz] = clampInsideSectorHex(
+        gasPositions[i * 3] - meanX,
+        gasPositions[i * 3 + 2] - meanZ,
+        maxGasR
+      );
+      gasPositions[i * 3] = cx;
+      gasPositions[i * 3 + 2] = cz;
+    }
+    for (let i = 0; i < dustPtr; i++) {
+      const [cx, cz] = clampInsideSectorHex(
+        dustPositions[i * 3] - meanX,
+        dustPositions[i * 3 + 2] - meanZ,
+        maxDustR
+      );
+      dustPositions[i * 3] = cx;
+      dustPositions[i * 3 + 2] = cz;
     }
   }
 

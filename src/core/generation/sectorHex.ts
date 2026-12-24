@@ -831,27 +831,38 @@ export function generateSectorNebula(
   const blobCount = Math.floor(rng.next() * 6) + 8; // 8 to 13 cloud lobes
   const blobs: SectorNebulaBlob[] = [];
 
-  // Anchor primary cloud centers around 1 or 2 focal regions in the sector
+  // Anchor primary cloud centers symmetrically around the exact sector center
+  const centerX = sectorWidth * 0.5;
+  const centerY = sectorHeight * 0.5;
+  const minDim = Math.min(sectorWidth, sectorHeight);
+  const clampToCenterRadius = (x: number, y: number, maxR: number): [number, number] => {
+    const dx = x - centerX;
+    const dy = y - centerY;
+    const dist = Math.hypot(dx, dy);
+    if (dist <= maxR || dist < 1e-6) return [x, y];
+    const k = maxR / dist;
+    return [centerX + dx * k, centerY + dy * k];
+  };
+
   const focalCenters = [
     {
-      x: sectorWidth * (0.3 + rng.next() * 0.4),
-      y: sectorHeight * (0.3 + rng.next() * 0.4),
+      x: centerX + (rng.next() - 0.5) * (minDim * 0.28),
+      y: centerY + (rng.next() - 0.5) * (minDim * 0.28),
     },
     {
-      x: sectorWidth * (0.2 + rng.next() * 0.6),
-      y: sectorHeight * (0.2 + rng.next() * 0.6),
+      x: centerX - (rng.next() - 0.5) * (minDim * 0.28),
+      y: centerY - (rng.next() - 0.5) * (minDim * 0.28),
     },
   ];
 
   for (let i = 0; i < blobCount; i++) {
     const focal = focalCenters[i % focalCenters.length];
-    const offsetX = (rng.next() - 0.5) * (sectorWidth * 0.65);
-    const offsetY = (rng.next() - 0.5) * (sectorHeight * 0.65);
-    const cx = Math.max(0, Math.min(sectorWidth, focal.x + offsetX));
-    const cy = Math.max(0, Math.min(sectorHeight, focal.y + offsetY));
+    const offsetX = (rng.next() - 0.5) * (minDim * 0.42);
+    const offsetY = (rng.next() - 0.5) * (minDim * 0.42);
+    const [cx, cy] = clampToCenterRadius(focal.x + offsetX, focal.y + offsetY, minDim * 0.36);
 
-    const rx = Math.max(80, (0.18 + rng.next() * 0.32) * sectorWidth);
-    const ry = Math.max(60, (0.14 + rng.next() * 0.28) * sectorHeight);
+    const rx = Math.max(70, (0.16 + rng.next() * 0.22) * minDim);
+    const ry = Math.max(55, (0.12 + rng.next() * 0.20) * minDim);
     const rotation = Math.floor(rng.next() * 180);
 
     const coreColor = CORE_COLORS[Math.floor(rng.next() * CORE_COLORS.length)];
@@ -870,17 +881,23 @@ export function generateSectorNebula(
     });
   }
 
-  // Generate 3 to 6 dark dust absorption filaments
+  // Generate 3 to 6 dark dust absorption filaments centered inside the cloud complex
   const dustLaneCount = Math.floor(rng.next() * 4) + 3;
   const dustLanes: SectorNebulaDustLane[] = [];
   for (let i = 0; i < dustLaneCount; i++) {
     const focal = focalCenters[i % focalCenters.length];
-    const x1 = focal.x + (rng.next() - 0.5) * (sectorWidth * 0.45);
-    const y1 = focal.y + (rng.next() - 0.5) * (sectorHeight * 0.45);
+    const [x1, y1] = clampToCenterRadius(
+      focal.x + (rng.next() - 0.5) * (minDim * 0.34),
+      focal.y + (rng.next() - 0.5) * (minDim * 0.34),
+      minDim * 0.34
+    );
     const angle = rng.next() * Math.PI * 2;
-    const len = 70 + rng.next() * 180;
-    const x2 = x1 + Math.cos(angle) * len;
-    const y2 = y1 + Math.sin(angle) * len;
+    const len = 70 + rng.next() * Math.min(180, minDim * 0.28);
+    const [x2, y2] = clampToCenterRadius(
+      x1 + Math.cos(angle) * len,
+      y1 + Math.sin(angle) * len,
+      minDim * 0.38
+    );
 
     dustLanes.push({
       x1: +x1.toFixed(1),
