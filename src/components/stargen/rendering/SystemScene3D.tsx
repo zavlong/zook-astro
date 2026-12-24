@@ -33,6 +33,7 @@ import {
   DUMMY_DATA_TEXTURE,
   getCachedOrreryBodyTexturePack,
   getOrCreateOrreryBodyTexturePack,
+  scheduleHighResOrreryTexture,
 } from './orreryPlanetTextures';
 import type { SelectedMapEntity } from '../types';
 
@@ -198,6 +199,7 @@ const PLANET_VERT = `
 const PLANET_FRAG = `
   uniform sampler2D uAlbedoMap;
   uniform sampler2D uDataMap;
+  uniform vec2 uTexelStep;
   uniform float uHasTexture;
   uniform float uBumpScale;
   uniform vec3 uAtmoColor;
@@ -244,8 +246,8 @@ const PLANET_FRAG = `
 
       if (uBumpScale > 0.001) {
         float hC = data.r;
-        float hU = texture2D(uDataMap, vec2(fract(vUv.x + 1.0 / 360.0), vUv.y)).r;
-        float hV = texture2D(uDataMap, vec2(vUv.x, clamp(vUv.y + 1.0 / 180.0, 0.0, 1.0))).r;
+        float hU = texture2D(uDataMap, vec2(fract(vUv.x + uTexelStep.x), vUv.y)).r;
+        float hV = texture2D(uDataMap, vec2(vUv.x, clamp(vUv.y + uTexelStep.y, 0.0, 1.0))).r;
         float dHdu = hU - hC;
         float dHdv = hV - hC;
         N = normalize(N - normalize(vWorldTangent) * dHdu * uBumpScale - normalize(vWorldBitangent) * dHdv * uBumpScale);
@@ -253,6 +255,12 @@ const PLANET_FRAG = `
 
       ndl = max(0.0, dot(N, L));
       albedo = texCol;
+
+      // Subtle procedural micro-detail on solid non-ocean terrain for crisp close-up horizons
+      if (uBumpScale > 0.001) {
+        float micro = (fbm3(p * 32.0 + vec3(uSeed)) - 0.5) * 0.08 * (1.0 - data.g);
+        albedo = clamp(albedo + vec3(micro), 0.0, 1.0);
+      }
 
       // Ocean specular glint
       vec3 H = normalize(L + V);
@@ -581,6 +589,7 @@ const MoonNode: React.FC<{
         uniforms: {
           uAlbedoMap: { value: DUMMY_DATA_TEXTURE },
           uDataMap: { value: DUMMY_DATA_TEXTURE },
+          uTexelStep: { value: new THREE.Vector2(1 / 360, 1 / 180) },
           uHasTexture: { value: 0.0 },
           uBumpScale: { value: 0.0 },
           uAtmoColor: { value: new THREE.Color(m.atmosphereColorHex) },
@@ -616,30 +625,50 @@ const MoonNode: React.FC<{
     };
   }, [registerBodyRef, m.zoneIdx, m.bodyIdx, m.moonIdx, moonMat]);
 
-  // Progressive non-blocking Surface View texture baking for each moon
+  // Progressive non-blocking Surface View texture baking (fast 360x180 -> high-res 512x256)
   useEffect(() => {
-    const cached = getCachedOrreryBodyTexturePack(parentPlanet, m.moon, zone, stars);
-    if (cached) {
-      moonMat.uniforms.uAlbedoMap.value = cached.albedoMap;
-      moonMat.uniforms.uDataMap.value = cached.dataMap;
-      moonMat.uniforms.uHasTexture.value = 1.0;
-      moonMat.uniforms.uBumpScale.value = cached.hasBump ? 2.6 : 0.0;
-      return;
-    }
-    let cancelled = false;
-    const delay = Math.min(600, 140 + (planetIndexInZone * 4 + moonIndex) * 28);
-    const timer = setTimeout(() => {
-      if (cancelled) return;
-      const pack = getOrCreateOrreryBodyTexturePack(parentPlanet, m.moon, zone, stars);
-      if (cancelled) return;
+    const applyPack = (pack: ReturnType<typeof getOrCreateOrreryBodyTexturePack>) => {
       moonMat.uniforms.uAlbedoMap.value = pack.albedoMap;
       moonMat.uniforms.uDataMap.value = pack.dataMap;
+      moonMat.uniforms.uTexelStep.value.set(1 / pack.width, 1 / pack.height);
       moonMat.uniforms.uHasTexture.value = 1.0;
       moonMat.uniforms.uBumpScale.value = pack.hasBump ? 2.6 : 0.0;
-    }, delay);
+    };
+
+    const cachedHi = getCachedOrreryBodyTexturePack(parentPlanet, m.moon, zone, stars, true);
+    if (cachedHi) {
+      applyPack(cachedHi);
+      return;
+    }
+
+    let cancelled = false;
+    let fastTimer: ReturnType<typeof setTimeout> | null = null;
+    const cachedLo = getCachedOrreryBodyTexturePack(parentPlanet, m.moon, zone, stars, false);
+    if (cachedLo) {
+      applyPack(cachedLo);
+    } else {
+      const delay = Math.min(200, 80 + (planetIndexInZone * 4 + moonIndex) * 20);
+      fastTimer = setTimeout(() => {
+        if (cancelled) return;
+        applyPack(getOrCreateOrreryBodyTexturePack(parentPlanet, m.moon, zone, stars, false));
+      }, delay);
+    }
+
+    const cancelHi = scheduleHighResOrreryTexture(
+      parentPlanet,
+      m.moon,
+      zone,
+      stars,
+      false,
+      (hiPack) => {
+        if (!cancelled) applyPack(hiPack);
+      }
+    );
+
     return () => {
       cancelled = true;
-      clearTimeout(timer);
+      if (fastTimer) clearTimeout(fastTimer);
+      cancelHi();
     };
   }, [parentPlanet, m.moon, zone, stars, planetIndexInZone, moonIndex, moonMat]);
 
@@ -659,10 +688,13 @@ const MoonNode: React.FC<{
     mg.getWorldPosition(tmpWorld.current);
     tmpLight.current.subVectors(hostStarPosRef.current, tmpWorld.current).normalize();
     moonMat.uniforms.uLightDir.value.copy(tmpLight.current);
-    if (isPlaying && spinRef.current) {
+    // Lock moon's near-side toward its parent planet at local origin (even when paused)
+    if (spinRef.current) {
+      spinRef.current.rotation.y = Math.atan2(mz, -mx);
+    }
+    if (isPlaying) {
       const dt = Math.min(delta, 0.05);
       moonMat.uniforms.uTime.value += dt;
-      spinRef.current.rotation.y += dt * 0.14;
     }
   });
 
@@ -708,7 +740,7 @@ const MoonNode: React.FC<{
             onTrackEntity(mEnt);
           }}
         >
-          <sphereGeometry args={[m.visualRadius, 28, 20]} />
+          <sphereGeometry args={[m.visualRadius, 36, 28]} />
         </mesh>
       </group>
     </>
@@ -761,6 +793,7 @@ const PlanetNode: React.FC<{
         uniforms: {
           uAlbedoMap: { value: DUMMY_DATA_TEXTURE },
           uDataMap: { value: DUMMY_DATA_TEXTURE },
+          uTexelStep: { value: new THREE.Vector2(1 / 360, 1 / 180) },
           uHasTexture: { value: 0.0 },
           uBumpScale: { value: 0.0 },
           uAtmoColor: { value: new THREE.Color(spec.atmosphereColorHex) },
@@ -848,32 +881,52 @@ const PlanetNode: React.FC<{
     };
   }, [registerBodyRef, spec.zoneIdx, spec.bodyIdx, orbitGeo, planetMat, atmoMat, ringMat, moonOrbits]);
 
-  // Progressive non-blocking Surface View texture baking for every planet
+  // Progressive non-blocking Surface View texture baking (fast 360x180 -> high-res 720x360)
   useEffect(() => {
-    const cached = getCachedOrreryBodyTexturePack(spec.planet, null, zone, stars);
-    if (cached) {
-      planetMat.uniforms.uAlbedoMap.value = cached.albedoMap;
-      planetMat.uniforms.uDataMap.value = cached.dataMap;
-      planetMat.uniforms.uHasTexture.value = 1.0;
-      planetMat.uniforms.uBumpScale.value = cached.hasBump ? 2.4 : 0.0;
-      return;
-    }
-    let cancelled = false;
-    const delay = Math.min(450, (spec.zoneIdx * 6 + spec.planetIndexInZone) * 20);
-    const timer = setTimeout(() => {
-      if (cancelled) return;
-      const pack = getOrCreateOrreryBodyTexturePack(spec.planet, null, zone, stars);
-      if (cancelled) return;
+    const applyPack = (pack: ReturnType<typeof getOrCreateOrreryBodyTexturePack>) => {
       planetMat.uniforms.uAlbedoMap.value = pack.albedoMap;
       planetMat.uniforms.uDataMap.value = pack.dataMap;
+      planetMat.uniforms.uTexelStep.value.set(1 / pack.width, 1 / pack.height);
       planetMat.uniforms.uHasTexture.value = 1.0;
       planetMat.uniforms.uBumpScale.value = pack.hasBump ? 2.4 : 0.0;
-    }, delay);
+    };
+
+    const cachedHi = getCachedOrreryBodyTexturePack(spec.planet, null, zone, stars, true);
+    if (cachedHi) {
+      applyPack(cachedHi);
+      return;
+    }
+
+    let cancelled = false;
+    let fastTimer: ReturnType<typeof setTimeout> | null = null;
+    const cachedLo = getCachedOrreryBodyTexturePack(spec.planet, null, zone, stars, false);
+    if (cachedLo) {
+      applyPack(cachedLo);
+    } else {
+      const delay = Math.min(180, (spec.zoneIdx * 6 + spec.planetIndexInZone) * 18);
+      fastTimer = setTimeout(() => {
+        if (cancelled) return;
+        applyPack(getOrCreateOrreryBodyTexturePack(spec.planet, null, zone, stars, false));
+      }, delay);
+    }
+
+    const cancelHi = scheduleHighResOrreryTexture(
+      spec.planet,
+      null,
+      zone,
+      stars,
+      isSelected,
+      (hiPack) => {
+        if (!cancelled) applyPack(hiPack);
+      }
+    );
+
     return () => {
       cancelled = true;
-      clearTimeout(timer);
+      if (fastTimer) clearTimeout(fastTimer);
+      cancelHi();
     };
-  }, [spec.planet, spec.zoneIdx, spec.planetIndexInZone, zone, stars, planetMat]);
+  }, [spec.planet, spec.zoneIdx, spec.planetIndexInZone, zone, stars, isSelected, planetMat]);
 
   useFrame((_, delta) => {
     const g = groupRef.current;
@@ -893,10 +946,16 @@ const PlanetNode: React.FC<{
     g.getWorldPosition(tmpWorld.current);
     tmpLight.current.subVectors(hostStarPosRef.current, tmpWorld.current).normalize();
     planetMat.uniforms.uLightDir.value.copy(tmpLight.current);
+
+    if (spec.isTidallyLocked && spinRef.current) {
+      // Substellar (lat=0, lon=0) sits on local +X of SphereGeometry; rotate to always face host star
+      spinRef.current.rotation.y = Math.atan2(-tmpLight.current.z, tmpLight.current.x);
+    } else if (isPlaying && spinRef.current) {
+      spinRef.current.rotation.y += Math.min(delta, 0.05) * spec.rotationSpeedRadPerSec;
+    }
+
     if (isPlaying) {
-      const dt = Math.min(delta, 0.05);
-      planetMat.uniforms.uTime.value += dt;
-      if (spinRef.current) spinRef.current.rotation.y += dt * spec.rotationSpeedRadPerSec;
+      planetMat.uniforms.uTime.value += Math.min(delta, 0.05);
     }
   });
 
@@ -950,7 +1009,7 @@ const PlanetNode: React.FC<{
               onTrackEntity(ent);
             }}
           >
-            <sphereGeometry args={[spec.visualRadius, 48, 36]} />
+            <sphereGeometry args={[spec.visualRadius, 64, 48]} />
           </mesh>
           {atmoMat && (
             <mesh material={atmoMat}>

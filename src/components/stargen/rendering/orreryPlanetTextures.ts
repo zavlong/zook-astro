@@ -3,9 +3,10 @@
  *
  * Rendering layer: bakes equirectangular Surface View textures (`albedoMap` +
  * packed `dataMap`: R = bump height, G = ocean specular mask, B = lava/volcano
- * emissive) directly from `generatePlanetarySurfaceModel` (iconFastMode) with
- * an LRU GPU texture cache so planets and moons in the 3D orrery show rich,
- * exact Surface View landforms, craters, oceans, clouds, storms, and lava.
+ * emissive) directly from `generatePlanetarySurfaceModel` with two tiers:
+ *  - Fast preview (`360×180`, `iconFastMode = true`) for instant first paint
+ *  - High-resolution (`720×360` planets, `512×256` moons, full model) via a
+ *    prioritized sequential background queue so camera orbit stays silky smooth.
  */
 
 import * as THREE from 'three';
@@ -16,6 +17,7 @@ import type {
 import type { RealisticMoon, RealisticStarNode } from '../../../types/astrophysics';
 import {
   computeSurfaceModelCacheKey,
+  evaluateSurfaceMapBilinear,
   evaluateSurfaceMapTexel,
   generatePlanetarySurfaceModel,
 } from '../surface/surfaceGenMath';
@@ -24,10 +26,19 @@ export interface OrreryBodyTexturePack {
   albedoMap: THREE.DataTexture;
   dataMap: THREE.DataTexture; // R = bump height, G = ocean specular mask, B = lava/volcano emissive
   hasBump: boolean;
+  width: number;
+  height: number;
+  isHighRes: boolean;
 }
 
-const TEX_WIDTH = 360;
-const TEX_HEIGHT = 180;
+const SRC_WIDTH = 360;
+const SRC_HEIGHT = 180;
+const LO_WIDTH = 360;
+const LO_HEIGHT = 180;
+const HI_PLANET_WIDTH = 720;
+const HI_PLANET_HEIGHT = 360;
+const HI_MOON_WIDTH = 512;
+const HI_MOON_HEIGHT = 256;
 const MAX_CACHE_ENTRIES = 160;
 
 const textureCache = new Map<string, OrreryBodyTexturePack>();
@@ -43,6 +54,29 @@ export const DUMMY_DATA_TEXTURE = (() => {
 
 function clampByte(v: number): number {
   return Math.max(0, Math.min(255, Math.round(v)));
+}
+
+function sampleGridBilinear(grid: Float32Array, gx: number, gy: number): number {
+  const xFloor = Math.floor(gx);
+  let x0 = xFloor % SRC_WIDTH;
+  if (x0 < 0) x0 += SRC_WIDTH;
+  const x1 = (x0 + 1) % SRC_WIDTH;
+  const y0 = Math.max(0, Math.min(SRC_HEIGHT - 1, Math.floor(gy)));
+  const y1 = Math.max(0, Math.min(SRC_HEIGHT - 1, y0 + 1));
+  const fx = gx - xFloor;
+  const fy = Math.max(0, Math.min(1, gy - y0));
+
+  const r0 = y0 * SRC_WIDTH;
+  const r1 = y1 * SRC_WIDTH;
+  const v00 = grid[r0 + x0];
+  const v10 = grid[r0 + x1];
+  const v01 = grid[r1 + x0];
+  const v11 = grid[r1 + x1];
+  return (v00 * (1 - fx) + v10 * fx) * (1 - fy) + (v01 * (1 - fx) + v11 * fx) * fy;
+}
+
+function makeTierKey(baseKey: string, highRes: boolean): string {
+  return `${baseKey}|${highRes ? 'hi' : 'lo'}`;
 }
 
 function evictOldestIfNeeded(): void {
@@ -62,12 +96,12 @@ export function getCachedOrreryBodyTexturePack(
   planet: RealisticPlanetBody,
   moon?: RealisticMoon | null,
   zone?: RealisticPlanetaryZone | null,
-  stars?: RealisticStarNode[] | null
+  stars?: RealisticStarNode[] | null,
+  highRes = false
 ): OrreryBodyTexturePack | null {
-  const key = computeSurfaceModelCacheKey(planet, moon, zone, stars);
+  const key = makeTierKey(computeSurfaceModelCacheKey(planet, moon, zone, stars), highRes);
   const hit = textureCache.get(key);
   if (!hit) return null;
-  // Refresh LRU recency
   textureCache.delete(key);
   textureCache.set(key, hit);
   return hit;
@@ -77,9 +111,10 @@ export function getOrCreateOrreryBodyTexturePack(
   planet: RealisticPlanetBody,
   moon?: RealisticMoon | null,
   zone?: RealisticPlanetaryZone | null,
-  stars?: RealisticStarNode[] | null
+  stars?: RealisticStarNode[] | null,
+  highRes = false
 ): OrreryBodyTexturePack {
-  const key = computeSurfaceModelCacheKey(planet, moon, zone, stars);
+  const key = makeTierKey(computeSurfaceModelCacheKey(planet, moon, zone, stars), highRes);
   const existing = textureCache.get(key);
   if (existing) {
     textureCache.delete(key);
@@ -89,8 +124,12 @@ export function getOrCreateOrreryBodyTexturePack(
 
   evictOldestIfNeeded();
 
-  const model = generatePlanetarySurfaceModel(planet, moon, zone, stars, true);
-  const pixelCount = TEX_WIDTH * TEX_HEIGHT;
+  const isMoon = Boolean(moon);
+  const width = highRes ? (isMoon ? HI_MOON_WIDTH : HI_PLANET_WIDTH) : LO_WIDTH;
+  const height = highRes ? (isMoon ? HI_MOON_HEIGHT : HI_PLANET_HEIGHT) : LO_HEIGHT;
+  const model = generatePlanetarySurfaceModel(planet, moon, zone, stars, !highRes);
+
+  const pixelCount = width * height;
   const albedoBuf = new Uint8Array(pixelCount * 4);
   const dataBuf = new Uint8Array(pixelCount * 4);
 
@@ -100,55 +139,94 @@ export function getOrCreateOrreryBodyTexturePack(
   const seaLvl = model.seaLevelNormalized;
   const cloudOp = model.cloudOpacity;
 
-  for (let y = 0; y < TEX_HEIGHT; y++) {
-    // flipY = true expects row 0 = bottom (south) or flipY = false?
-    // evaluateSurfaceMapTexel uses y=0 as North Pole; with flipY=true WebGL flips row 0 to v=1 (North Pole).
-    const rowOff = y * TEX_WIDTH;
-    for (let x = 0; x < TEX_WIDTH; x++) {
-      const idx = rowOff + x;
-      const pIdx = idx * 4;
+  if (highRes) {
+    for (let y = 0; y < height; y++) {
+      const mapY = (y / height) * SRC_HEIGHT;
+      const rowOff = y * width;
+      for (let x = 0; x < width; x++) {
+        const mapX = (x / width) * SRC_WIDTH;
+        const pIdx = (rowOff + x) * 4;
 
-      const texel = evaluateSurfaceMapTexel(model, x, y, 'satellite', true, true);
-      albedoBuf[pIdx] = clampByte(texel.r);
-      albedoBuf[pIdx + 1] = clampByte(texel.g);
-      albedoBuf[pIdx + 2] = clampByte(texel.b);
-      albedoBuf[pIdx + 3] = 255;
+        const texel = evaluateSurfaceMapBilinear(model, mapX, mapY, 'satellite', true, true);
+        albedoBuf[pIdx] = clampByte(texel.r);
+        albedoBuf[pIdx + 1] = clampByte(texel.g);
+        albedoBuf[pIdx + 2] = clampByte(texel.b);
+        albedoBuf[pIdx + 3] = 255;
 
-      if (!hasBump) {
-        dataBuf[pIdx] = 128;
-        dataBuf[pIdx + 1] = 0;
-        dataBuf[pIdx + 2] = 0;
-      } else {
-        const h = model.hypsometry[idx];
-        const cr = model.craterGrid[idx];
-        const fr = model.fractureGrid[idx];
-        const bump = h + cr * 0.28 - fr * 0.38;
-        const spec =
-          !isMolten && hasLiquid && h < seaLvl
-            ? clampByte((1 - model.cloudGrid[idx] * cloudOp) * 255)
-            : 0;
-        const emis =
-          (isMolten && h <= seaLvl + 0.025) || model.volcanoGrid[idx] > 1.0 ? 255 : 0;
+        if (!hasBump) {
+          dataBuf[pIdx] = 128;
+          dataBuf[pIdx + 1] = 0;
+          dataBuf[pIdx + 2] = 0;
+        } else {
+          const h = sampleGridBilinear(model.hypsometry, mapX, mapY);
+          const cr = sampleGridBilinear(model.craterGrid, mapX, mapY);
+          const fr = sampleGridBilinear(model.fractureGrid, mapX, mapY);
+          const cl = sampleGridBilinear(model.cloudGrid, mapX, mapY);
+          const vc = sampleGridBilinear(model.volcanoGrid, mapX, mapY);
 
-        dataBuf[pIdx] = clampByte(bump * 255);
-        dataBuf[pIdx + 1] = spec;
-        dataBuf[pIdx + 2] = emis;
+          const bump = h + cr * 0.28 - fr * 0.38;
+          const spec =
+            !isMolten && hasLiquid && h < seaLvl ? clampByte((1 - cl * cloudOp) * 255) : 0;
+          const emis = (isMolten && h <= seaLvl + 0.025) || vc > 1.0 ? 255 : 0;
+
+          dataBuf[pIdx] = clampByte(bump * 255);
+          dataBuf[pIdx + 1] = spec;
+          dataBuf[pIdx + 2] = emis;
+        }
+        dataBuf[pIdx + 3] = 255;
       }
-      dataBuf[pIdx + 3] = 255;
+    }
+  } else {
+    for (let y = 0; y < LO_HEIGHT; y++) {
+      const rowOff = y * LO_WIDTH;
+      for (let x = 0; x < LO_WIDTH; x++) {
+        const idx = rowOff + x;
+        const pIdx = idx * 4;
+
+        const texel = evaluateSurfaceMapTexel(model, x, y, 'satellite', true, true);
+        albedoBuf[pIdx] = clampByte(texel.r);
+        albedoBuf[pIdx + 1] = clampByte(texel.g);
+        albedoBuf[pIdx + 2] = clampByte(texel.b);
+        albedoBuf[pIdx + 3] = 255;
+
+        if (!hasBump) {
+          dataBuf[pIdx] = 128;
+          dataBuf[pIdx + 1] = 0;
+          dataBuf[pIdx + 2] = 0;
+        } else {
+          const h = model.hypsometry[idx];
+          const cr = model.craterGrid[idx];
+          const fr = model.fractureGrid[idx];
+          const bump = h + cr * 0.28 - fr * 0.38;
+          const spec =
+            !isMolten && hasLiquid && h < seaLvl
+              ? clampByte((1 - model.cloudGrid[idx] * cloudOp) * 255)
+              : 0;
+          const emis =
+            (isMolten && h <= seaLvl + 0.025) || model.volcanoGrid[idx] > 1.0 ? 255 : 0;
+
+          dataBuf[pIdx] = clampByte(bump * 255);
+          dataBuf[pIdx + 1] = spec;
+          dataBuf[pIdx + 2] = emis;
+        }
+        dataBuf[pIdx + 3] = 255;
+      }
     }
   }
 
   // Keep NoColorSpace on raw sRGB bytes so ShaderMaterial outputs directly without double-darkening.
-  const albedoMap = new THREE.DataTexture(albedoBuf, TEX_WIDTH, TEX_HEIGHT, THREE.RGBAFormat);
+  const albedoMap = new THREE.DataTexture(albedoBuf, width, height, THREE.RGBAFormat);
   albedoMap.colorSpace = THREE.NoColorSpace;
   albedoMap.flipY = true;
   albedoMap.wrapS = THREE.RepeatWrapping;
   albedoMap.wrapT = THREE.ClampToEdgeWrapping;
   albedoMap.magFilter = THREE.LinearFilter;
-  albedoMap.minFilter = THREE.LinearFilter;
+  albedoMap.minFilter = THREE.LinearMipmapLinearFilter;
+  albedoMap.generateMipmaps = true;
+  albedoMap.anisotropy = 4;
   albedoMap.needsUpdate = true;
 
-  const dataMap = new THREE.DataTexture(dataBuf, TEX_WIDTH, TEX_HEIGHT, THREE.RGBAFormat);
+  const dataMap = new THREE.DataTexture(dataBuf, width, height, THREE.RGBAFormat);
   dataMap.colorSpace = THREE.NoColorSpace;
   dataMap.flipY = true;
   dataMap.wrapS = THREE.RepeatWrapping;
@@ -157,7 +235,76 @@ export function getOrCreateOrreryBodyTexturePack(
   dataMap.minFilter = THREE.LinearFilter;
   dataMap.needsUpdate = true;
 
-  const pack: OrreryBodyTexturePack = { albedoMap, dataMap, hasBump };
+  const pack: OrreryBodyTexturePack = {
+    albedoMap,
+    dataMap,
+    hasBump,
+    width,
+    height,
+    isHighRes: highRes,
+  };
   textureCache.set(key, pack);
   return pack;
+}
+
+interface HighResJob {
+  key: string;
+  planet: RealisticPlanetBody;
+  moon?: RealisticMoon | null;
+  zone?: RealisticPlanetaryZone | null;
+  stars?: RealisticStarNode[] | null;
+  onReady: (pack: OrreryBodyTexturePack) => void;
+  cancelled: boolean;
+}
+
+const hiResQueue: HighResJob[] = [];
+let hiResTimer: ReturnType<typeof setTimeout> | null = null;
+
+function drainHighResQueue(): void {
+  hiResTimer = null;
+  while (hiResQueue.length > 0) {
+    const job = hiResQueue.shift()!;
+    if (job.cancelled) continue;
+    const pack = getOrCreateOrreryBodyTexturePack(job.planet, job.moon, job.zone, job.stars, true);
+    if (!job.cancelled) job.onReady(pack);
+    break;
+  }
+  if (hiResQueue.length > 0) {
+    hiResTimer = setTimeout(drainHighResQueue, 28);
+  }
+}
+
+/**
+ * Schedules a sequential background high-resolution texture bake (`720×360` planets,
+ * `512×256` moons). Priority jobs (selected/tracked bodies) jump to the front of the queue.
+ */
+export function scheduleHighResOrreryTexture(
+  planet: RealisticPlanetBody,
+  moon: RealisticMoon | null | undefined,
+  zone: RealisticPlanetaryZone | null | undefined,
+  stars: RealisticStarNode[] | null | undefined,
+  priority: boolean,
+  onReady: (pack: OrreryBodyTexturePack) => void
+): () => void {
+  const cached = getCachedOrreryBodyTexturePack(planet, moon, zone, stars, true);
+  if (cached) {
+    onReady(cached);
+    return () => {};
+  }
+
+  const key = makeTierKey(computeSurfaceModelCacheKey(planet, moon, zone, stars), true);
+  const job: HighResJob = { key, planet, moon, zone, stars, onReady, cancelled: false };
+  if (priority) {
+    hiResQueue.unshift(job);
+  } else {
+    hiResQueue.push(job);
+  }
+
+  if (hiResTimer === null) {
+    hiResTimer = setTimeout(drainHighResQueue, 28);
+  }
+
+  return () => {
+    job.cancelled = true;
+  };
 }

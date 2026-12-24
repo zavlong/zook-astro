@@ -79,6 +79,7 @@ export interface System3DPlanetSpec {
   angularSpeedRadPerYr: number;
   axialTiltRad: number;
   rotationSpeedRadPerSec: number;
+  isTidallyLocked: boolean;
   visualRadius: number;
   baseColorHex: string;
   secondColorHex: string;
@@ -690,6 +691,10 @@ function buildZoneSpec(
         ? `${systemName} ${anchorKey} ${letter}`
         : `${systemName} ${hostStarLabel} ${letter}`);
 
+    const isTidallyLocked = Boolean(
+      body.spinState?.toLowerCase().includes('locked') || body.spinState?.includes('1:1')
+    );
+
     planets.push({
       zoneIdx,
       bodyIdx,
@@ -704,9 +709,10 @@ function buildZoneSpec(
       initialMeanAnomaly: pRand() * Math.PI * 2,
       angularSpeedRadPerYr: Math.min(8, (Math.PI * 2) / Math.max(0.25, periodYr)),
       axialTiltRad: ((body.axialTiltDeg || 0) * Math.PI) / 180,
-      rotationSpeedRadPerSec: body.spinState?.toLowerCase().includes('locked')
-        ? 0.05
+      rotationSpeedRadPerSec: isTidallyLocked
+        ? 0
         : clamp(8 / Math.max(6, Math.abs(body.rotationHours || 24)), 0.12, 1.4),
+      isTidallyLocked,
       visualRadius,
       baseColorHex: palette.baseColorHex,
       secondColorHex: palette.secondColorHex,
