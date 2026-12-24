@@ -7,7 +7,7 @@
  * rings, and O(1) instancedMesh raycast picking.
  */
 
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, ThreeEvent, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
@@ -25,6 +25,10 @@ import {
   createGasCloudMaterial,
 } from '../../../core/rendering/cloudBillboard3D';
 import { useOrbitKeyboardNav } from '../../../core/rendering/useOrbitKeyboardNav';
+import type {
+  AdjacentSectorDescriptor,
+  AdjacentSectors3DBuffers,
+} from '../generation/adjacentSectorsGen';
 
 export type Sector3DCameraPreset = 'oblique' | 'top' | 'edge';
 
@@ -212,6 +216,39 @@ const GIANT_FRAG_SHADER = `
   }
 `;
 
+const ADJ_STAR_VERT_SHADER = `
+  attribute float aSize;
+  attribute vec3 aColor;
+  attribute float aAlpha;
+  varying vec3 vColor;
+  varying float vAlpha;
+  uniform float uPixelRatio;
+  void main() {
+    vColor = aColor;
+    vAlpha = aAlpha;
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * mvPos;
+    float dist = max(20.0, -mvPos.z);
+    gl_PointSize = clamp(aSize * uPixelRatio * (280.0 / dist), 1.4, 24.0);
+  }
+`;
+
+const ADJ_STAR_FRAG_SHADER = `
+  varying vec3 vColor;
+  varying float vAlpha;
+  void main() {
+    vec2 uv = gl_PointCoord - vec2(0.5);
+    float d = length(uv);
+    if (d > 0.5) discard;
+    float core = exp(-d * d * 28.0);
+    float halo = pow(max(0.0, 1.0 - d * 2.0), 2.2) * 0.55;
+    vec3 col = mix(vColor, vec3(1.0), core * 0.45);
+    float alpha = (core + halo) * vAlpha;
+    if (alpha < 0.004) discard;
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
 const CameraPresetController: React.FC<{
   cameraPreset: Sector3DCameraPreset;
   presetNonce: number;
@@ -257,7 +294,7 @@ const CameraPresetController: React.FC<{
       autoRotate={autoRotate}
       autoRotateSpeed={0.42}
       minDistance={18}
-      maxDistance={420}
+      maxDistance={560}
       onStart={() => {
         targetCamPos.current = null;
       }}
@@ -323,6 +360,8 @@ export interface SectorScene3DProps {
   onHoverSystem: (system: SectorHexSystem | null) => void;
   onSelectSystem: (system: SectorHexSystem, shiftKey: boolean) => void;
   onEnterSystem: (system: SectorHexSystem) => void;
+  adjacentBuffers?: AdjacentSectors3DBuffers | null;
+  onSelectAdjacentSector?: (neighbor: AdjacentSectorDescriptor) => void;
 }
 
 function buildRingSegmentsGeo(
@@ -383,10 +422,13 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
   onHoverSystem,
   onSelectSystem,
   onEnterSystem,
+  adjacentBuffers = null,
+  onSelectAdjacentSector,
 }) => {
   const { gl } = useThree();
   const pixelRatio = Math.min(2, gl.getPixelRatio() || 1);
   const hitMeshRef = useRef<THREE.InstancedMesh | null>(null);
+  const [hoveredAdjacentCoord, setHoveredAdjacentCoord] = useState<string | null>(null);
 
   const nodeById = useMemo(() => {
     const m = new Map<string, Sector3DSystemNode>();
@@ -626,8 +668,76 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       opacity: 0,
       depthWrite: false,
     });
-    return { starMat, giantMat, bhMat, gasMat, dustMat, hitMat };
+    const adjStarMat = new THREE.ShaderMaterial({
+      vertexShader: ADJ_STAR_VERT_SHADER,
+      fragmentShader: ADJ_STAR_FRAG_SHADER,
+      uniforms: { uPixelRatio: { value: pixelRatio } },
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const adjGasMat = createGasCloudMaterial(0.11);
+    return { starMat, giantMat, bhMat, gasMat, dustMat, hitMat, adjStarMat, adjGasMat };
   }, [pixelRatio]);
+
+  // Adjacent sector geometries (faded hex borders, stars, gas clouds, and picking hex)
+  const adjGeos = useMemo(() => {
+    if (!adjacentBuffers) return null;
+    const hexGeo = new THREE.BufferGeometry();
+    hexGeo.setAttribute('position', new THREE.BufferAttribute(adjacentBuffers.hexLinePositions, 3));
+
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(adjacentBuffers.starPositions, 3));
+    starGeo.setAttribute('aColor', new THREE.BufferAttribute(adjacentBuffers.starColors, 3));
+    starGeo.setAttribute('aSize', new THREE.BufferAttribute(adjacentBuffers.starSizes, 1));
+    starGeo.setAttribute('aAlpha', new THREE.BufferAttribute(adjacentBuffers.starAlphas, 1));
+
+    const gasGeo =
+      adjacentBuffers.gasCount > 0
+        ? createCloudBillboardGeometry(
+            adjacentBuffers.gasPositions,
+            adjacentBuffers.gasColors,
+            adjacentBuffers.gasSizes,
+            adjacentBuffers.gasSeeds,
+            adjacentBuffers.gasCount
+          )
+        : null;
+
+    const hitHexGeo = new THREE.CircleGeometry(1, 6);
+    return { hexGeo, starGeo, gasGeo, hitHexGeo };
+  }, [adjacentBuffers]);
+
+  useEffect(() => {
+    return () => {
+      if (!adjGeos) return;
+      adjGeos.hexGeo.dispose();
+      adjGeos.starGeo.dispose();
+      adjGeos.gasGeo?.dispose();
+      adjGeos.hitHexGeo.dispose();
+    };
+  }, [adjGeos]);
+
+  const hoveredAdjHexGeo = useMemo(() => {
+    if (!hoveredAdjacentCoord || !adjacentBuffers) return null;
+    const nb = adjacentBuffers.neighbors3D.find((n) => n.descriptor.coord === hoveredAdjacentCoord);
+    if (!nb) return null;
+    const pts = new Float32Array(12 * 3);
+    let ptr = 0;
+    for (let e = 0; e < 6; e++) {
+      const a0 = ((60 * e - 30) * Math.PI) / 180;
+      const a1 = ((60 * (e + 1) - 30) * Math.PI) / 180;
+      pts[ptr++] = nb.worldX + nb.hexR * Math.cos(a0);
+      pts[ptr++] = 0.08;
+      pts[ptr++] = nb.worldZ + nb.hexR * Math.sin(a0);
+      pts[ptr++] = nb.worldX + nb.hexR * Math.cos(a1);
+      pts[ptr++] = 0.08;
+      pts[ptr++] = nb.worldZ + nb.hexR * Math.sin(a1);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pts, 3));
+    return g;
+  }, [hoveredAdjacentCoord, adjacentBuffers]);
+  useEffect(() => () => hoveredAdjHexGeo?.dispose(), [hoveredAdjHexGeo]);
 
   useEffect(() => {
     return () => {
@@ -656,6 +766,56 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       <points geometry={bgStarGeo} renderOrder={0}>
         <pointsMaterial size={1.25} vertexColors transparent opacity={0.65} sizeAttenuation={false} />
       </points>
+
+      {/* Faded adjacent neighboring galaxy sectors tiled edge-to-edge */}
+      {adjacentBuffers && adjGeos && (
+        <group>
+          {showNebulae && adjGeos.gasGeo && (
+            <mesh
+              geometry={adjGeos.gasGeo}
+              material={materials.adjGasMat}
+              renderOrder={0}
+              frustumCulled={false}
+            />
+          )}
+          <lineSegments geometry={adjGeos.hexGeo} renderOrder={1}>
+            <lineBasicMaterial color="#38bdf8" transparent opacity={0.14} />
+          </lineSegments>
+          {adjacentBuffers.starCount > 0 && (
+            <points geometry={adjGeos.starGeo} material={materials.adjStarMat} renderOrder={2} />
+          )}
+          {hoveredAdjHexGeo && (
+            <lineSegments geometry={hoveredAdjHexGeo} renderOrder={2}>
+              <lineBasicMaterial color="#38bdf8" transparent opacity={0.45} />
+            </lineSegments>
+          )}
+          {onSelectAdjacentSector &&
+            adjacentBuffers.neighbors3D.map((nb) => (
+              <mesh
+                key={nb.descriptor.coord}
+                geometry={adjGeos.hitHexGeo}
+                position={[nb.worldX, -0.1, nb.worldZ]}
+                rotation={[-Math.PI / 2, 0, Math.PI / 6]}
+                scale={nb.hexR * 0.96}
+                onPointerOver={(e) => {
+                  e.stopPropagation();
+                  setHoveredAdjacentCoord(nb.descriptor.coord);
+                }}
+                onPointerOut={() => {
+                  setHoveredAdjacentCoord((curr) =>
+                    curr === nb.descriptor.coord ? null : curr
+                  );
+                }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation();
+                  onSelectAdjacentSector(nb.descriptor);
+                }}
+              >
+                <meshBasicMaterial transparent opacity={0} depthWrite={false} side={THREE.DoubleSide} />
+              </mesh>
+            ))}
+        </group>
+      )}
 
       {/* Volumetric 3D nebula gas clouds */}
       {showNebulae && sceneData.gasCount > 0 && gasOpacity > 0.005 && (

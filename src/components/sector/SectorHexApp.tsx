@@ -65,8 +65,15 @@ import {
   SectorSystemInspector,
   getBiosphereDisplay,
 } from './panels/SectorSystemInspector';
-import { generateSector3DSceneData } from './generation/sector3DPointCloudGen';
+import { generateGalaxyGrid } from '../../core/generation/galaxyGen';
+import {
+  resolveAdjacentSectors,
+  generateAdjacentSectors3D,
+  generateAdjacent2DPreviewStars,
+  type AdjacentSectorDescriptor,
+} from './generation/adjacentSectorsGen';
 import { SectorScene3D, type Sector3DCameraPreset } from './rendering/SectorScene3D';
+import { generateSector3DSceneData } from './generation/sector3DPointCloudGen';
 import { SectorSystemTooltip } from './ui/SectorSystemTooltip';
 
 interface SectorHexAppProps {
@@ -392,6 +399,69 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
     [gridData, viewMode]
   );
 
+  // Cached star systems count (hoisted so adjacentSectors re-resolves when cache updates)
+  const [cachedSystemCount, setCachedSystemCount] = useState<number>(() =>
+    universeCache.getLoadedSystemCount()
+  );
+
+  // Adjacent neighboring galaxy sectors (faded context around the active sector)
+  const activeGalaxyData = useMemo(
+    () => generateGalaxyGrid(universeCache.getActiveGalaxyConfig()),
+    [config.coord, config.seed]
+  );
+
+  const adjacentSectors = useMemo(
+    () =>
+      resolveAdjacentSectors(config.coord, activeGalaxyData, (coord, seed) =>
+        universeCache.getCachedSectorByCoord(coord, seed)
+      ),
+    [config.coord, activeGalaxyData, cachedSystemCount]
+  );
+
+  const adjacent3DBuffers = useMemo(() => {
+    if (viewMode !== '3d' || !sector3DData || adjacentSectors.length === 0) return null;
+    return generateAdjacentSectors3D(
+      adjacentSectors,
+      gridData.hexRadius * sector3DData.scale,
+      sector3DData.scale,
+      gridData.hexCenterX,
+      gridData.hexCenterY
+    );
+  }, [
+    viewMode,
+    sector3DData,
+    adjacentSectors,
+    gridData.hexRadius,
+    gridData.hexCenterX,
+    gridData.hexCenterY,
+  ]);
+
+  const handleSelectAdjacentSector = useCallback(
+    (neighbor: AdjacentSectorDescriptor) => {
+      setConfig((prev) => ({
+        ...prev,
+        seed: neighbor.seed,
+        name: neighbor.name,
+        coord: neighbor.coord,
+        density: neighbor.density,
+        meanAge: neighbor.meanAge,
+        ageRange: neighbor.ageRange,
+        ageDistribution: neighbor.ageDistribution,
+        ageSigma:
+          neighbor.ageDistribution === 'uniform'
+            ? +(neighbor.ageRange / Math.sqrt(12)).toFixed(2)
+            : +(neighbor.ageRange / 2.2).toFixed(2),
+        metallicityMean: neighbor.metallicityMean,
+        hasNebula: neighbor.hasNebula,
+        galaxyColorHex: neighbor.colorHex,
+        galaxyOpacity: neighbor.opacity,
+      }));
+      setBannerNotice(`⟶ Entered adjacent Sector ${neighbor.coord} (${neighbor.name})`);
+      setTimeout(() => setBannerNotice(null), 3500);
+    },
+    []
+  );
+
   const getMassFilterButtonLabel = () => {
     if (massBracket === 'low') return 'Mass: <0.8M☉';
     if (massBracket === 'solar') return 'Mass: 0.8-2M☉';
@@ -439,10 +509,7 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
   const [showLabels, setShowLabels] = useState<boolean>(false);
   const [showNebulae, setShowNebulae] = useState<boolean>(true);
 
-  // Cached star systems count & sector tally
-  const [cachedSystemCount, setCachedSystemCount] = useState<number>(() =>
-    universeCache.getLoadedSystemCount()
-  );
+  // Refresh cached star systems count on mount
 
   useEffect(() => {
     const updateCacheCount = () => {
@@ -1804,6 +1871,8 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
                 setSelectedCoord(system.coord);
               }}
               onEnterSystem={(system) => handleLaunchSystemGenerator(system)}
+              adjacentBuffers={adjacent3DBuffers}
+              onSelectAdjacentSector={handleSelectAdjacentSector}
             />
           ) : (
             <>
@@ -1873,6 +1942,80 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
                     : 'none',
               }}
             >
+              {/* Faded Adjacent Neighboring Galaxy Sectors (2D SVG Context) */}
+              {adjacentSectors.map((nb) => {
+                const adjCx = gridData.hexCenterX + nb.offsetFactorX * gridData.hexRadius;
+                const adjCy = gridData.hexCenterY + nb.offsetFactorZ * gridData.hexRadius;
+                const pts = Array.from({ length: 6 }, (_, i) => {
+                  const a = ((60 * i - 30) * Math.PI) / 180;
+                  return `${(adjCx + gridData.hexRadius * Math.cos(a)).toFixed(1)},${(
+                    adjCy + gridData.hexRadius * Math.sin(a)
+                  ).toFixed(1)}`;
+                }).join(' ');
+                const previewStars = generateAdjacent2DPreviewStars(
+                  nb,
+                  adjCx,
+                  adjCy,
+                  gridData.hexRadius,
+                  gridData.hexCenterX,
+                  gridData.hexCenterY
+                );
+                return (
+                  <g
+                    key={`adj-2d-${nb.coord}`}
+                    opacity={0.28}
+                    className="cursor-pointer transition-opacity hover:opacity-55"
+                    onDoubleClick={(e) => {
+                      e.stopPropagation();
+                      handleSelectAdjacentSector(nb);
+                    }}
+                  >
+                    <polygon
+                      points={pts}
+                      fill={nb.colorHex}
+                      fillOpacity={Math.max(0.06, Math.min(0.24, nb.opacity * 0.25))}
+                      stroke="#38bdf8"
+                      strokeWidth={1.6}
+                      strokeOpacity={0.55}
+                    />
+                    {previewStars.map((st, idx) => (
+                      <circle
+                        key={`adj-star-${nb.coord}-${idx}`}
+                        cx={st.x}
+                        cy={st.y}
+                        r={st.r}
+                        fill={st.color}
+                        opacity={st.opacity}
+                        className="pointer-events-none"
+                      />
+                    ))}
+                    <text
+                      x={adjCx}
+                      y={adjCy - 6}
+                      textAnchor="middle"
+                      fill="#bae6fd"
+                      fontSize={22}
+                      fontFamily="monospace"
+                      fontWeight="bold"
+                      className="pointer-events-none"
+                    >
+                      {nb.coord}
+                    </text>
+                    <text
+                      x={adjCx}
+                      y={adjCy + 20}
+                      textAnchor="middle"
+                      fill="#e2e8f0"
+                      fontSize={16}
+                      fontWeight="600"
+                      className="pointer-events-none"
+                    >
+                      {nb.name}
+                    </text>
+                  </g>
+                );
+              })}
+
               {/* Sector Hexagon Border & Fill */}
               <polygon
                 points={gridData.hexPoints}
