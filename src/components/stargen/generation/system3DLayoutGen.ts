@@ -105,6 +105,7 @@ export interface System3DPlanetSpec {
   ringColorHex: string;
   ringOpacity: number;
   isHabitable: boolean;
+  habitableKind: 'none' | 'water' | 'ammonia';
   orbitPositions: Float32Array;
   moons: System3DMoonSpec[];
   seed: number;
@@ -131,6 +132,8 @@ export interface System3DZoneSpec {
   anchorKey: string;
   hzInnerScene: number;
   hzOuterScene: number;
+  ammoniaHzInnerScene: number;
+  ammoniaHzOuterScene: number;
   snowLineScene: number;
   planets: System3DPlanetSpec[];
   belts: System3DBeltSpec[];
@@ -508,7 +511,9 @@ function buildZoneSpec(
   const lum = Math.max(1e-4, zone.lum || 1);
   const sqrtLum = Math.sqrt(lum);
   const hzInAU = Math.max(0.01, 0.85 * sqrtLum);
-  const hzOutAU = Math.max(0.02, 1.5 * sqrtLum);
+  const hzOutAU = Math.max(0.02, 1.65 * sqrtLum);
+  const nh3InAU = Math.max(0.02, 1.7 * sqrtLum);
+  const nh3OutAU = Math.max(0.04, 4.2 * sqrtLum);
   const snowAU = Math.max(0.02, zone.a_snow || 2.7 * sqrtLum);
 
   let hzInnerScene = 0;
@@ -521,6 +526,25 @@ function buildZoneSpec(
       hzOuterScene = Math.max(hzInnerScene + 1.2, hzOuterScene);
     } else if (hzOuterScene < hzInnerScene + 0.45) {
       hzOuterScene = hzInnerScene + 0.45;
+    }
+  }
+
+  let ammoniaHzInnerScene = 0;
+  let ammoniaHzOuterScene = 0;
+  if (!(kind === 'circumbinary' && nh3OutAU < (zone.a_in || 0) * 0.85)) {
+    ammoniaHzInnerScene = mapRadius(nh3InAU);
+    ammoniaHzOuterScene = mapRadius(nh3OutAU);
+    if (kind === 'circumbinary') {
+      ammoniaHzInnerScene = Math.max(minInnerR - 1.5, ammoniaHzInnerScene);
+      ammoniaHzOuterScene = Math.max(ammoniaHzInnerScene + 1.2, ammoniaHzOuterScene);
+    } else if (ammoniaHzOuterScene < ammoniaHzInnerScene + 0.45) {
+      ammoniaHzOuterScene = ammoniaHzInnerScene + 0.45;
+    }
+    if (hzOuterScene > 0 && ammoniaHzInnerScene < hzOuterScene + 0.08) {
+      ammoniaHzInnerScene = hzOuterScene + 0.08;
+      if (ammoniaHzOuterScene < ammoniaHzInnerScene + 0.45) {
+        ammoniaHzOuterScene = ammoniaHzInnerScene + 0.45;
+      }
     }
   }
 
@@ -676,10 +700,19 @@ function buildZoneSpec(
     const argPeriDeg = body.argPeriDeg ?? pRand() * 360;
 
     const bio = (body.hydrosphere?.biosphere || '').toLowerCase();
-    const isHabitable =
-      palette.hasOcean &&
-      ((bio.length > 0 && bio !== 'none' && !bio.includes('barren') && !bio.includes('sterile')) ||
-        (body.surfaceTempK >= 220 && body.surfaceTempK <= 330));
+    const pClassLower = (body.planetClass || '').toLowerCase();
+    const isAmmoniaSolvent =
+      body.hydrosphere?.solvent === 'NH3-H2O' || pClassLower.includes('ammonia');
+    const hasActiveBio =
+      bio.length > 0 && bio !== 'none' && !bio.includes('barren') && !bio.includes('sterile');
+    const habitableKind: 'none' | 'water' | 'ammonia' =
+      palette.hasOcean && isAmmoniaSolvent
+        ? 'ammonia'
+        : palette.hasOcean &&
+          (hasActiveBio || (body.surfaceTempK >= 220 && body.surfaceTempK <= 330))
+        ? 'water'
+        : 'none';
+    const isHabitable = habitableKind !== 'none';
 
     const rawName = (body as { name?: string }).name?.trim();
     const letter = planetIndexToLetter(pCounter);
@@ -738,6 +771,7 @@ function buildZoneSpec(
       ringColorHex,
       ringOpacity: clamp((body.ringSystem?.opticalDepth ?? 0.55) * 0.9, 0.35, 0.85),
       isHabitable,
+      habitableKind,
       orbitPositions: buildOrbitLinePositions(orbitRadiusScene, ecc, incDeg, omegaNodeDeg, argPeriDeg, 128),
       moons,
       seed: pRand() * 100,
@@ -753,6 +787,8 @@ function buildZoneSpec(
       anchorKey,
       hzInnerScene,
       hzOuterScene,
+      ammoniaHzInnerScene,
+      ammoniaHzOuterScene,
       snowLineScene,
       planets,
       belts,

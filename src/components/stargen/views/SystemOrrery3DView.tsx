@@ -203,8 +203,17 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
                           style={{ backgroundColor: p.baseColorHex }}
                         />
                         <span className="text-slate-200 truncate">{p.label}</span>
-                        {p.isHabitable && (
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
+                        {p.habitableKind === 'water' && (
+                          <span
+                            className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0"
+                            title="Water Habitable Zone world"
+                          />
+                        )}
+                        {p.habitableKind === 'ammonia' && (
+                          <span
+                            className="w-1.5 h-1.5 rounded-full bg-blue-400 shrink-0"
+                            title="Ammonia (NH₃-H₂O) Habitable Zone world"
+                          />
                         )}
                       </button>
                       <div className="flex items-center gap-1 shrink-0">
@@ -361,6 +370,7 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
           <button
             type="button"
             onClick={() => setShowHZ((v) => !v)}
+            title="Toggle Water (green) & Ammonia (blue) Habitable Zones + Snow Line"
             className={`px-2 py-1 rounded-lg cursor-pointer flex items-center gap-1 transition ${
               showHZ
                 ? 'text-emerald-200 bg-emerald-950/70 border border-emerald-700/80'
@@ -369,6 +379,10 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
           >
             <CircleDot className="w-3 h-3" />
             <span>HZ</span>
+            <span className="flex items-center gap-0.5 ml-0.5" aria-hidden="true">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
+            </span>
           </button>
 
           <button

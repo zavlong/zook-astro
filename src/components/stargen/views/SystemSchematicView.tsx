@@ -596,18 +596,25 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
           const xOut = mx(z.a_out);
           const isCircumbinary = row.rowKind === 'circumbinary' || z.title.includes('Circumbinary');
 
-          const hzInAU = 0.75 * Math.sqrt(z.lum);
-          const hzOutAU = 1.7 * Math.sqrt(z.lum);
+          const hzInAU = 0.85 * Math.sqrt(z.lum);
+          const hzOutAU = 1.65 * Math.sqrt(z.lum);
+          const nh3InAU = 1.7 * Math.sqrt(z.lum);
+          const nh3OutAU = 4.2 * Math.sqrt(z.lum);
           // For a circumbinary system, do NOT show Habitable Zone or Snow Line if they fall inside the binary pair's orbit / inner stability limit (z.a_in)
           const showHZ = isCircumbinary
             ? hzInAU >= z.a_in && hzInAU < z.a_out
             : hzInAU < z.a_out;
+          const showAmmoniaHZ = isCircumbinary
+            ? nh3OutAU >= z.a_in && nh3InAU < z.a_out
+            : nh3InAU < z.a_out;
           const showSnow = isCircumbinary
             ? z.a_snow >= z.a_in && z.a_snow <= z.a_out
             : z.a_snow <= z.a_out;
 
           const xH1 = mx(Math.max(z.a_in, hzInAU));
           const xH2 = mx(Math.min(z.a_out, hzOutAU));
+          const xN1 = mx(Math.max(z.a_in, nh3InAU));
+          const xN2 = mx(Math.min(z.a_out, nh3OutAU));
           const xSnow = mx(z.a_snow);
 
           return (
@@ -641,13 +648,16 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                 ) : null}
                 Disk: {z.diskMassEarth} M⊕
                 {showHZ && xH2 > xH1
-                  ? ` · Habitable Zone: ${hzInAU.toFixed(2)} – ${hzOutAU.toFixed(2)} AU`
+                  ? ` · H₂O HZ: ${hzInAU.toFixed(2)} – ${hzOutAU.toFixed(2)} AU`
+                  : ''}
+                {showAmmoniaHZ && xN2 > xN1
+                  ? ` · NH₃ HZ: ${nh3InAU.toFixed(2)} – ${nh3OutAU.toFixed(2)} AU`
                   : ''}
                 {showSnow ? ` · Snow Line: ${z.a_snow.toFixed(2)} AU` : ''} · Stable Zone: [
                 {z.a_in.toFixed(2)} – {z.a_out.toFixed(2)} AU]
               </text>
 
-              {/* Habitable Zone Shaded Band (hidden if inside circumbinary orbit) */}
+              {/* Water Habitable Zone Shaded Band (hidden if inside circumbinary orbit) */}
               {showHZ && xH2 > xH1 && (
                 <g>
                   <rect
@@ -655,21 +665,51 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                     y={laneTop + 48}
                     width={Math.max(4, xH2 - xH1)}
                     height={laneHeight - 66}
-                    fill="rgba(16, 185, 129, 0.11)"
+                    fill="rgba(16, 185, 129, 0.12)"
                     stroke="rgba(16, 185, 129, 0.32)"
                     strokeWidth={1}
                     rx={4}
                   />
-                  <text
-                    x={(xH1 + xH2) / 2}
-                    y={laneTop + 60}
-                    fill="#34d399"
-                    fontSize={9}
-                    fontFamily="monospace"
-                    textAnchor="middle"
-                  >
-                    HABITABLE ZONE
-                  </text>
+                  {xH2 - xH1 > 34 && (
+                    <text
+                      x={(xH1 + xH2) / 2}
+                      y={laneTop + 60}
+                      fill="#34d399"
+                      fontSize={9}
+                      fontFamily="monospace"
+                      textAnchor="middle"
+                    >
+                      H₂O HZ
+                    </text>
+                  )}
+                </g>
+              )}
+
+              {/* Ammonia (NH3-H2O) Habitable Zone Shaded Band */}
+              {showAmmoniaHZ && xN2 > xN1 && (
+                <g>
+                  <rect
+                    x={xN1}
+                    y={laneTop + 48}
+                    width={Math.max(4, xN2 - xN1)}
+                    height={laneHeight - 66}
+                    fill="rgba(59, 130, 246, 0.12)"
+                    stroke="rgba(59, 130, 246, 0.34)"
+                    strokeWidth={1}
+                    rx={4}
+                  />
+                  {xN2 - xN1 > 34 && (
+                    <text
+                      x={(xN1 + xN2) / 2}
+                      y={laneTop + 60}
+                      fill="#60a5fa"
+                      fontSize={9}
+                      fontFamily="monospace"
+                      textAnchor="middle"
+                    >
+                      NH₃ HZ
+                    </text>
+                  )}
                 </g>
               )}
 

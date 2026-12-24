@@ -2491,13 +2491,18 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
               const centerAU = layout.zoneCenters[zIdx] || { x: 0, y: 0 };
               const isCircumbinary = z.title.includes('Circumbinary');
 
-              const hzInAU = 0.75 * Math.sqrt(z.lum);
-              const hzOutAU = 1.7 * Math.sqrt(z.lum);
+              const hzInAU = 0.85 * Math.sqrt(z.lum);
+              const hzOutAU = 1.65 * Math.sqrt(z.lum);
+              const nh3InAU = 1.7 * Math.sqrt(z.lum);
+              const nh3OutAU = 4.2 * Math.sqrt(z.lum);
 
               // Hide Habitable Zone and Snow Line in circumbinary systems if they fall inside the binary pair's orbit (z.a_in)
               const showHZ = isCircumbinary
                 ? hzInAU >= z.a_in && hzInAU < z.a_out
                 : hzInAU < z.a_out;
+              const showAmmoniaHZ = isCircumbinary
+                ? nh3OutAU >= z.a_in && nh3InAU < z.a_out
+                : nh3InAU < z.a_out;
               const showSnow = isCircumbinary
                 ? z.a_snow >= z.a_in && z.a_snow <= z.a_out
                 : z.a_snow <= z.a_out;
@@ -2506,6 +2511,10 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
               const hzOuterClampAU = Math.min(z.a_out, hzOutAU);
               const rHZInPx = hzInnerClampAU * orreryPxPerAU;
               const rHZOutPx = hzOuterClampAU * orreryPxPerAU;
+              const nh3InnerClampAU = Math.max(z.a_in, nh3InAU);
+              const nh3OuterClampAU = Math.min(z.a_out, nh3OutAU);
+              const rNH3InPx = nh3InnerClampAU * orreryPxPerAU;
+              const rNH3OutPx = nh3OuterClampAU * orreryPxPerAU;
               const rSnowPx = z.a_snow * orreryPxPerAU;
 
               const snowLabelPt = project3D(
@@ -2557,6 +2566,53 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                           d={build3DCirclePath(centerAU.x, centerAU.y, hzInnerClampAU, 56)}
                           fill="none"
                           stroke="rgba(16, 185, 129, 0.45)"
+                          strokeWidth={1.2}
+                          strokeDasharray="6,4"
+                        />
+                      </g>
+                    ))}
+
+                  {/* 3D Ammonia (NH3-H2O) Habitable Zone Shaded Annulus */}
+                  {showAmmoniaHZ &&
+                    rNH3OutPx > rNH3InPx &&
+                    rNH3OutPx > 3 &&
+                    rNH3InPx < 60000 &&
+                    doesRadialBandIntersectViewport(centerAU, nh3InnerClampAU, nh3OuterClampAU) &&
+                    (rNH3OutPx <= 2800 ? (
+                      <path
+                        d={`${build3DCirclePath(
+                          centerAU.x,
+                          centerAU.y,
+                          nh3OuterClampAU,
+                          56,
+                          false,
+                          true
+                        )} ${build3DCirclePath(
+                          centerAU.x,
+                          centerAU.y,
+                          nh3InnerClampAU,
+                          56,
+                          true,
+                          true
+                        )}`}
+                        fill="rgba(59, 130, 246, 0.13)"
+                        fillRule="evenodd"
+                        stroke="rgba(59, 130, 246, 0.36)"
+                        strokeWidth={0.9}
+                      />
+                    ) : (
+                      <g>
+                        <path
+                          d={build3DCirclePath(centerAU.x, centerAU.y, nh3OuterClampAU, 56)}
+                          fill="none"
+                          stroke="rgba(59, 130, 246, 0.45)"
+                          strokeWidth={1.2}
+                          strokeDasharray="6,4"
+                        />
+                        <path
+                          d={build3DCirclePath(centerAU.x, centerAU.y, nh3InnerClampAU, 56)}
+                          fill="none"
+                          stroke="rgba(59, 130, 246, 0.45)"
                           strokeWidth={1.2}
                           strokeDasharray="6,4"
                         />

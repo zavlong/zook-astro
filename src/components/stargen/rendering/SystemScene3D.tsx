@@ -1007,7 +1007,8 @@ const PlanetNode: React.FC<{
 
   const ent: SelectedMapEntity = { kind: 'planet', zoneIdx: spec.zoneIdx, bodyIdx: spec.bodyIdx };
   const badges: string[] = [];
-  if (spec.isHabitable) badges.push('Habitable');
+  if (spec.habitableKind === 'water') badges.push('Habitable');
+  else if (spec.habitableKind === 'ammonia') badges.push('Ammonia HZ');
   if (spec.hasRings) badges.push('Ringed');
   if (spec.moons.length > 0) badges.push(`${spec.moons.length} Moon${spec.moons.length > 1 ? 's' : ''}`);
 
@@ -1029,7 +1030,15 @@ const PlanetNode: React.FC<{
       {showOrbits && (
         <lineSegments geometry={orbitGeo}>
           <lineBasicMaterial
-            color={isSelected ? '#22d3ee' : spec.isHabitable ? '#34d399' : '#64748b'}
+            color={
+              isSelected
+                ? '#22d3ee'
+                : spec.habitableKind === 'water'
+                ? '#34d399'
+                : spec.habitableKind === 'ammonia'
+                ? '#60a5fa'
+                : '#64748b'
+            }
             transparent
             opacity={isSelected ? 0.92 : spec.isHabitable ? 0.45 : 0.28}
           />
@@ -1097,11 +1106,20 @@ const PlanetNode: React.FC<{
 const ZoneOverlayRings: React.FC<{
   hzInner: number;
   hzOuter: number;
+  ammoniaHzInner: number;
+  ammoniaHzOuter: number;
   snowLine: number;
-}> = ({ hzInner, hzOuter, snowLine }) => {
+}> = ({ hzInner, hzOuter, ammoniaHzInner, ammoniaHzOuter, snowLine }) => {
   const hzGeo = useMemo(
     () => (hzOuter > hzInner ? new THREE.RingGeometry(hzInner, hzOuter, 128) : null),
     [hzInner, hzOuter]
+  );
+  const ammoniaHzGeo = useMemo(
+    () =>
+      ammoniaHzOuter > ammoniaHzInner && ammoniaHzInner > 0
+        ? new THREE.RingGeometry(ammoniaHzInner, ammoniaHzOuter, 128)
+        : null,
+    [ammoniaHzInner, ammoniaHzOuter]
   );
   const snowGeo = useMemo(() => {
     if (snowLine <= 2) return null;
@@ -1112,9 +1130,10 @@ const ZoneOverlayRings: React.FC<{
   useEffect(() => {
     return () => {
       hzGeo?.dispose();
+      ammoniaHzGeo?.dispose();
       snowGeo?.dispose();
     };
-  }, [hzGeo, snowGeo]);
+  }, [hzGeo, ammoniaHzGeo, snowGeo]);
 
   return (
     <>
@@ -1122,6 +1141,17 @@ const ZoneOverlayRings: React.FC<{
         <mesh geometry={hzGeo} rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.05, 0]}>
           <meshBasicMaterial
             color="#10b981"
+            transparent
+            opacity={0.17}
+            depthWrite={false}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+      )}
+      {ammoniaHzGeo && (
+        <mesh geometry={ammoniaHzGeo} rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.06, 0]}>
+          <meshBasicMaterial
+            color="#3b82f6"
             transparent
             opacity={0.16}
             depthWrite={false}
@@ -1132,9 +1162,9 @@ const ZoneOverlayRings: React.FC<{
       {snowGeo && (
         <mesh geometry={snowGeo} rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.03, 0]}>
           <meshBasicMaterial
-            color="#38bdf8"
+            color="#bae6fd"
             transparent
-            opacity={0.3}
+            opacity={0.22}
             depthWrite={false}
             side={THREE.DoubleSide}
           />
@@ -1384,6 +1414,8 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
               <ZoneOverlayRings
                 hzInner={zone.hzInnerScene}
                 hzOuter={zone.hzOuterScene}
+                ammoniaHzInner={zone.ammoniaHzInnerScene}
+                ammoniaHzOuter={zone.ammoniaHzOuterScene}
                 snowLine={zone.snowLineScene}
               />
             )}
