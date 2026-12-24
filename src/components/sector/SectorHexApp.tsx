@@ -2021,31 +2021,18 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
                       />
                     ))}
                     {showSectorLabels && (
-                      <>
-                        <text
-                          x={adjCx}
-                          y={adjCy - 6}
-                          textAnchor="middle"
-                          fill="#bae6fd"
-                          fontSize={22}
-                          fontFamily="monospace"
-                          fontWeight="bold"
-                          className="pointer-events-none"
-                        >
-                          {nb.coord}
-                        </text>
-                        <text
-                          x={adjCx}
-                          y={adjCy + 20}
-                          textAnchor="middle"
-                          fill="#e2e8f0"
-                          fontSize={16}
-                          fontWeight="600"
-                          className="pointer-events-none"
-                        >
-                          {nb.name}
-                        </text>
-                      </>
+                      <text
+                        x={adjCx}
+                        y={adjCy + 12}
+                        textAnchor="middle"
+                        fill="#e2e8f0"
+                        fontSize={44}
+                        fontFamily="monospace"
+                        fontWeight="bold"
+                        className="pointer-events-none"
+                      >
+                        {nb.coord}
+                      </text>
                     )}
                   </g>
                 );
@@ -2061,41 +2048,20 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
               />
 
               {/* Faint centered active sector overlay label (2D SVG) */}
-              {showSectorLabels && (
-                <g opacity={0.18} className="pointer-events-none">
-                  <text
-                    x={gridData.hexCenterX}
-                    y={gridData.hexCenterY - 26}
-                    textAnchor="middle"
-                    fill="#bae6fd"
-                    fontSize={36}
-                    fontFamily="monospace"
-                    fontWeight="bold"
-                  >
-                    {gridData.config.coord || 'SECTOR'}
-                  </text>
-                  <text
-                    x={gridData.hexCenterX}
-                    y={gridData.hexCenterY + 18}
-                    textAnchor="middle"
-                    fill="#f8fafc"
-                    fontSize={44}
-                    fontWeight="700"
-                  >
-                    {(gridData.config.name || 'Active Sector').toUpperCase()}
-                  </text>
-                  <text
-                    x={gridData.hexCenterX}
-                    y={gridData.hexCenterY + 52}
-                    textAnchor="middle"
-                    fill="#94a3b8"
-                    fontSize={22}
-                    fontFamily="monospace"
-                    fontWeight="600"
-                  >
-                    {gridData.systems.length.toLocaleString()} SYSTEMS
-                  </text>
-                </g>
+              {showSectorLabels && gridData.config.coord && (
+                <text
+                  x={gridData.hexCenterX}
+                  y={gridData.hexCenterY + 28}
+                  textAnchor="middle"
+                  fill="#e2e8f0"
+                  fontSize={96}
+                  fontFamily="monospace"
+                  fontWeight="700"
+                  opacity={0.18}
+                  className="pointer-events-none"
+                >
+                  {gridData.config.coord}
+                </text>
               )}
 
               {/* Inner Dashed Hexagon Guideline */}

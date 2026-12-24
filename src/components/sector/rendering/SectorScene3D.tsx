@@ -421,12 +421,10 @@ const SystemReticle: React.FC<{
 
 const SectorCenterLabel3D: React.FC<{
   coord: string;
-  name: string;
-  subtitle: string;
   position: [number, number, number];
   size: number;
   opacity: number;
-}> = ({ coord, name, subtitle, position, size, opacity }) => {
+}> = ({ coord, position, size, opacity }) => {
   const texture = useMemo(() => {
     const canvas = document.createElement('canvas');
     canvas.width = 512;
@@ -436,30 +434,15 @@ const SectorCenterLabel3D: React.FC<{
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-
-      // Tracked monospace sector coordinate
-      ctx.font = 'bold 34px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
-      ctx.fillStyle = '#bae6fd';
-      ctx.fillText(coord, 256, 76);
-
-      // Clean uppercase sector name (truncated gracefully)
-      const upperName = name.trim().toUpperCase();
-      const displayName =
-        upperName.length > 22 ? `${upperName.slice(0, 21).trimEnd()}…` : upperName;
-      ctx.font = '700 40px ui-sans-serif, system-ui, -apple-system, sans-serif';
-      ctx.fillStyle = '#f8fafc';
-      ctx.fillText(displayName, 256, 132);
-
-      // Subtle subtitle
-      ctx.font = '600 22px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
-      ctx.fillStyle = '#94a3b8';
-      ctx.fillText(subtitle.toUpperCase(), 256, 182);
+      ctx.font = '700 112px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillText(coord, 256, 128);
     }
     const tex = new THREE.CanvasTexture(canvas);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.needsUpdate = true;
     return tex;
-  }, [coord, name, subtitle]);
+  }, [coord]);
 
   useEffect(() => () => texture.dispose(), [texture]);
 
@@ -1122,9 +1105,7 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       {showSectorLabels && showOuterHexBorder && (
         <group>
           <SectorCenterLabel3D
-            coord={gridData.config.coord || 'SECTOR'}
-            name={gridData.config.name || 'Active Sector'}
-            subtitle={`${gridData.systems.length.toLocaleString()} SYSTEMS`}
+            coord={gridData.config.coord || ''}
             position={[0, 0.25, 0]}
             size={sceneData.worldRadius * 1.05}
             opacity={0.2}
@@ -1133,12 +1114,6 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
             <SectorCenterLabel3D
               key={`adj-label-${nb.descriptor.coord}`}
               coord={nb.descriptor.coord}
-              name={nb.descriptor.name}
-              subtitle={
-                nb.descriptor.cachedSystems
-                  ? `${nb.descriptor.cachedSystems.length.toLocaleString()} SYSTEMS`
-                  : `${Math.round(nb.descriptor.density * 100)}% DENSITY`
-              }
               position={[nb.worldX, 0.25, nb.worldZ]}
               size={nb.hexR * 1.1}
               opacity={hoveredAdjacentCoord === nb.descriptor.coord ? 0.56 : 0.26}
