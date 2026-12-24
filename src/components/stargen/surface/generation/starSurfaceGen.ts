@@ -5,7 +5,7 @@
  */
 
 import { RealisticStarNode } from '../../../../types/astrophysics';
-import { getStarSpectralPalette } from '../../../../core/generation/starAssets';
+import { getStarSpectralPalette } from '../../../../core/data/starPaletteData';
 import { fbm2D, ridgedFbm2D } from '../terrainNoise';
 import {
   GeneratedStarPatchData,

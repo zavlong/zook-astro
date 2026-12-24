@@ -54,7 +54,7 @@ import { SurfaceTelemetryFooter } from './ui/SurfaceTelemetryFooter';
 import { PlanetaryChemistrySection } from './PlanetaryChemistrySection';
 import { SurfaceEcosystemPanel } from './SurfaceEcosystemPanel';
 import { AiImageGenModal, AiImageTarget } from '../modals/AiImageGenModal';
-import { SpecimenSpecies } from '../../../core/xenobiology/botanicalArtGen';
+import { SpecimenSpecies } from '../../../core/data/botanicalSpecimenData';
 import { generatePlantEcosystem } from '../../../core/xenobiology/floraGen';
 import { generateFungiEcosystem } from '../../../core/xenobiology/fungiGen';
 import { resolveHostStarForBody } from '../../../core/generation/realisticStarGen';

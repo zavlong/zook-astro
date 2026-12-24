@@ -13,7 +13,7 @@ import {
   clamp,
   log10,
 } from '../types';
-import { getProceduralStarSpriteDataUrl } from '../../../core/generation/starAssets';
+import { getProceduralStarSpriteDataUrl } from '../../../core/rendering/starPortraitRenderer';
 import { getProceduralPlanetIconDataUrl } from '../ProceduralPlanetPortrait';
 import {
   SectorEmpire,

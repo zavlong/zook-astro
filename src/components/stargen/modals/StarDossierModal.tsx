@@ -7,7 +7,7 @@ import {
   getProceduralStarSpriteDataUrl,
   getStarSpectralPalette,
   renderProceduralStarToCanvas,
-} from '../../../core/generation/starAssets';
+} from '../../../core/rendering/starPortraitRenderer';
 
 interface StarDossierModalProps {
   star: RealisticStarNode;

@@ -17,11 +17,11 @@ import {
   GalaxyMorphology,
   generateGalaxyGrid,
   GalaxyGridData,
-  generateBlurredGalaxyBackground,
   applyCachedSectorsToGalaxyGrid,
 } from '../../core/generation/galaxyGen';
-import { getHexGridOverlayUrl } from '../../core/generation/hexGridOverlay';
-import { getStarAssetPath } from '../../core/generation/starAssets';
+import { generateBlurredGalaxyBackground } from '../../core/rendering/galaxyBackdropRenderer';
+import { getHexGridOverlayUrl } from '../../core/rendering/hexGridOverlayRenderer';
+import { getStarAssetPath } from '../../core/rendering/starPortraitRenderer';
 import { ImageQuantizerModal } from './ImageQuantizerModal';
 import { SavedGalaxiesModal } from './SavedGalaxiesModal';
 import { SectorExportImportModal } from '../sector/SectorExportImportModal';

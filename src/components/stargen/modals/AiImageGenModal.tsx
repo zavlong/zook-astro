@@ -36,7 +36,7 @@ import {
   FluxProvider,
   AiImageResult,
 } from '../../../core/api/geminiImageGen';
-import { SpecimenSpecies } from '../../../core/xenobiology/botanicalArtGen';
+import { SpecimenSpecies } from '../../../core/data/botanicalSpecimenData';
 import { BotanicalSpecimenPlate } from '../surface/BotanicalSpecimenPlate';
 
 export type AiImageTarget =

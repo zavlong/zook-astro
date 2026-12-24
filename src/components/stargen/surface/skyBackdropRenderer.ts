@@ -4,7 +4,7 @@
  */
 
 import { PlanetarySurfaceModel } from './surfaceGenMath';
-import { getStarSpectralPalette } from '../../../core/generation/starAssets';
+import { getStarSpectralPalette } from '../../../core/data/starPaletteData';
 import { hexToRgb } from './terrainNoise';
 
 export interface SkyBackdropRenderParams {

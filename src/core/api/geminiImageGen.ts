@@ -8,7 +8,7 @@
  * Connects directly to Google's Imagen 3 API (imagen-3.0-generate-002) via Google AI Studio.
  */
 
-import { SpecimenSpecies } from '../xenobiology/botanicalArtGen';
+import { SpecimenSpecies } from '../data/botanicalSpecimenData';
 
 export type SpeciesImageStyle = 'botanical-plate' | 'photorealistic-field';
 export type SurfaceImageStyle = 'landscape-16-9' | 'first-person-4-3' | 'orbital-panoramic';

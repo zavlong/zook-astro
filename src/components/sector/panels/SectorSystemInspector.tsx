@@ -24,7 +24,7 @@ import {
   hasTerrestrialBiosphere,
 } from '../../../core/generation/sectorHex';
 import { BlackHoleIcon } from '../../ui/BlackHoleIcon';
-import { getProceduralStarSpriteDataUrl } from '../../../core/generation/starAssets';
+import { getProceduralStarSpriteDataUrl } from '../../../core/rendering/starPortraitRenderer';
 import { universeCache } from '../../../core/storage/universeCache';
 import { SectorEmpire, parsePlanetKey } from '../../../core/generation/empireGen';
 

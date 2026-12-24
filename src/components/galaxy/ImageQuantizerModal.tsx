@@ -14,7 +14,7 @@ import {
   ImageQuantizeOptions,
   DEFAULT_QUANTIZE_OPTIONS,
   quantizeImageToGalaxy,
-} from '../../core/generation/imageQuantizer';
+} from '../../core/rendering/imageQuantizerRenderer';
 import { GalaxyGridData } from '../../core/generation/galaxyGen';
 
 interface ImageQuantizerModalProps {

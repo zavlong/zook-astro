@@ -17,7 +17,7 @@ import {
   PlanetaryFungiSummary,
   getFungiForTileBiomes,
 } from '../../../core/xenobiology/fungiGen';
-import { SpecimenSpecies } from '../../../core/xenobiology/botanicalArtGen';
+import { SpecimenSpecies } from '../../../core/data/botanicalSpecimenData';
 import { GoldbergPlanetaryTile } from './goldbergTileGrid';
 import { BotanicalSpecimenPlate } from './BotanicalSpecimenPlate';
 

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Maximize2, X, Download, Sprout, Disc } from 'lucide-react';
-import { SpecimenSpecies, generateBotanicalSvg } from '../../../core/xenobiology/botanicalArtGen';
+import { SpecimenSpecies, generateBotanicalSvg } from '../../../core/rendering/botanicalArtRenderer';
 
 export interface BotanicalSpecimenPlateProps {
   species: SpecimenSpecies;

@@ -7,7 +7,7 @@ import { StarSystem, PlanetArchetype } from '../../types/astrophysics';
 import { computePlanetPhysics } from '../../core/generation/planets';
 import { createPlanetShaderMaterial } from './PlanetShaderMaterial';
 import { createStarShaderMaterial } from './StarShaderMaterial';
-import { generateProceduralPlanetTextures } from '../../core/generation/planetTextures';
+import { generateProceduralPlanetTextures } from '../../core/rendering/planetTextureRenderer';
 import {
   CircumstellarControlsOverlay,
   CircumstellarCameraPresets,

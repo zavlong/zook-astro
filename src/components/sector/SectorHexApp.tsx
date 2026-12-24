@@ -32,7 +32,7 @@ import {
   getProceduralStarSpriteDataUrl,
   getStarAssetPath,
   type StarAssetDescriptor,
-} from '../../core/generation/starAssets';
+} from '../../core/rendering/starPortraitRenderer';
 import { GenerationLoadingOverlay, yieldToMainThread } from '../ui/GenerationLoadingOverlay';
 import {
   SectorEmpire,
@@ -40,9 +40,9 @@ import {
   saveEmpiresForSector,
   loadLastSectorConfig,
   saveLastSectorConfig,
-  downloadEmpiresJSON,
   importEmpiresFromJSON,
 } from '../../core/generation/empireGen';
+import { downloadEmpiresJSON } from '../../core/export/empireExporter';
 import { SpawnEmpireModal } from './SpawnEmpireModal';
 import { SectorExportImportModal } from './SectorExportImportModal';
 import { ParsedSectorImportResult } from '../../core/export/sectorFormatExporters';

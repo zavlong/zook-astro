@@ -6,8 +6,8 @@ import {
   rgbToHex,
   getSectorOpacityByDensity,
   generateGalaxyGiantStars,
-} from './galaxyGen';
-import { PRNG, seedFromId } from './prng';
+} from '../generation/galaxyGen';
+import { PRNG, seedFromId } from '../generation/prng';
 
 export interface ImageQuantizeOptions {
   name?: string;

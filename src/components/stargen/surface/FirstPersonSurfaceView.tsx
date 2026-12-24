@@ -24,7 +24,7 @@ import {
   PlanetaryGoldbergGrid,
   createNeighborAwareTileEvaluator,
 } from './goldbergTileGrid';
-import { getStarSpectralPalette } from '../../../core/generation/starAssets';
+import { getStarSpectralPalette } from '../../../core/data/starPaletteData';
 import {
   FLAG_WATER,
   FLAG_LAVA,

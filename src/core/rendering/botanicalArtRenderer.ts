@@ -6,20 +6,13 @@
  * photosynthetic pigments, structural polymers, and astrophysical scaling.
  */
 
-import { XenofloraSpecies, PlantFormCategory } from './floraGen';
-import { XenofungiSpecies, FungiFormCategory } from './fungiGen';
+import type {
+  BotanicalArtOptions,
+  SpecimenFormCategory,
+  SpecimenSpecies,
+} from '../data/botanicalSpecimenData';
 
-export type SpecimenSpecies = XenofloraSpecies | XenofungiSpecies;
-export type SpecimenFormCategory = PlantFormCategory | FungiFormCategory;
-
-export interface BotanicalArtOptions {
-  width?: number;
-  height?: number;
-  showScaleBar?: boolean;
-  showGrid?: boolean;
-  showLabels?: boolean;
-  starTeff?: number;
-}
+export type { BotanicalArtOptions, SpecimenFormCategory, SpecimenSpecies };
 
 // Simple deterministic hash for procedural geometry
 function hashString(str: string): number {

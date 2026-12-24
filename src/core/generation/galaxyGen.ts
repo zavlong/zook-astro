@@ -1,94 +1,20 @@
 import { PRNG, seedFromId } from './prng';
 
-export type GalaxyMorphology =
-  | 'spiral'
-  | 'barred-spiral'
-  | 'elliptical'
-  | 'lenticular'
-  | 'ring'
-  | 'irregular'
-  | 'empty';
-
-export interface GalaxyConfig {
-  seed: number;
-  name: string;
-  morphology: GalaxyMorphology;
-  columns: number; // 50
-  rows: number; // 50
-  radiusKpc: number; // 10 to 50 kpc (50 kpc fills entire grid, 25 kpc extends halfway out)
-  coreRadiusFraction: number; // 0.10 to 0.30
-  armCount: number; // 2, 3, 4, or 6
-  armWinding: number; // Spiral pitch / tightness (0.5 to 5.0)
-  armWidth: number; // Width of spiral arms (0.3 to 2.5, default 1.0)
-  armStrength: number; // Density multiplier for spiral arms (0.2 to 3.0, default 1.0)
-  overallDensityScale: number; // 0.5 to 3.0
-}
-
-export interface GalaxyGiantStar {
-  id: string;
-  relX: number; // offset from hex center in pixels (-hexRadius to +hexRadius)
-  relY: number; // offset from hex center in pixels (-hexRadius to +hexRadius)
-  mass: number; // 10 to 50 M_sun
-  spectralType: string;
-  spectralCat: 'ob' | 'af' | 'g' | 'km' | 'remnant';
-  colorHex: string;
-  glowColor: string;
-  size: number;
-}
-
-export interface GalaxySectorHex {
-  col: number; // 1 to 50
-  row: number; // 1 to 50
-  coord: string; // "2525"
-  name: string;
-  seed: number; // Seed passed to SectorHex
-  seedString: string; // e.g. "GAL-4289-SEC-2525"
-  rNorm: number; // Normalized radial distance (0 = core, 1.0 = edge of galaxy disk)
-  rKpc: number; // Distance from core in kiloparsecs
-  thetaRad: number; // Polar angle in radians
-  density: number; // 0.0 to 3.5 (supports >100% overdensities)
-  meanAge: number; // Mean stellar age in Gyr
-  ageRange: number; // Total age spread in Gyr (narrow in halo, wide uniform in bulge)
-  ageDistribution: 'normal' | 'uniform'; // Galactic bulge has uniform distribution
-  ageMin: number;
-  ageMax: number;
-  metallicityMean: number; // -1.6 to +0.45 dex
-  colorHex: string; // Bluer for young, redder for old
-  opacity: number; // More opaque for dense, transparent for sparse
-  region: string; // "Galactic Bulge", "Spiral Arm Ridge", "Inter-arm Disk", etc.
-  estimatedStars50x50: number; // Stars if generated at 50x50
-  giantStars: GalaxyGiantStar[]; // Giant star systems (mass 10 to 50 M_sun)
-  hasNebula: boolean; // True if young sector (<1.0 Gyr) contains an active purple-red emission nebula
-  nebulaName?: string; // Procedural nebula complex designation
-}
-
-export interface GalaxyGridData {
-  config: GalaxyConfig;
-  sectors: GalaxySectorHex[];
-  stats: {
-    totalSectors: number;
-    activeSectors: number;
-    avgDensity: number;
-    avgAge: number;
-    avgMetallicity: number;
-    totalEstimatedStars: number;
-    nebulaCount: number;
-  };
-}
-
-export const DEFAULT_GALAXY_CONFIG: GalaxyConfig = {
-  seed: 4289,
-  name: 'Orion-Perseus Galaxy',
-  morphology: 'spiral',
-  columns: 50,
-  rows: 50,
-  radiusKpc: 35,
-  coreRadiusFraction: 0.16,
-  armCount: 4,
-  armWinding: 1.5,
-  armWidth: 1.0,
-  armStrength: 1.0,
-  overallDensityScale: 1.0,
+import { DEFAULT_GALAXY_CONFIG } from '../data/galaxyData';
+import type {
+  GalaxyConfig,
+  GalaxyGiantStar,
+  GalaxyGridData,
+  GalaxyMorphology,
+  GalaxySectorHex,
+} from '../data/galaxyData';
+export { DEFAULT_GALAXY_CONFIG };
+export type {
+  GalaxyConfig,
+  GalaxyGiantStar,
+  GalaxyGridData,
+  GalaxyMorphology,
+  GalaxySectorHex,
 };
 
 import {
@@ -954,70 +880,4 @@ export function applyCachedSectorsToGalaxyGrid(
       nebulaCount,
     },
   };
-}
-
-/**
- * Generates an in-memory blurred background image from the galaxy's sector hexes.
- * Uses an offscreen canvas with a strong Gaussian blur filter to turn the discrete
- * hexes into a silky-smooth, continuous celestial galactic disk and spiral arms.
- */
-export function generateBlurredGalaxyBackground(
-  sectors: GalaxySectorHex[],
-  columns: number,
-  rows: number,
-  colSpacing: number,
-  rowSpacing: number,
-  hexRadius: number,
-  hexWidth: number,
-  blurPx: number = 30
-): string {
-  if (typeof document === 'undefined') return '';
-
-  const totalW = Math.round(columns * colSpacing + hexWidth);
-  const totalH = Math.round(rows * rowSpacing + 2 * hexRadius);
-  if (totalW <= 0 || totalH <= 0) return '';
-
-  // Render on a quarter-scale canvas for ultra-fast GPU blur (<1.5ms) and fast WebP encoding
-  const scale = 0.25;
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(10, Math.round(totalW * scale));
-  canvas.height = Math.max(10, Math.round(totalH * scale));
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return '';
-
-  ctx.save();
-  ctx.scale(scale, scale);
-
-  // Draw soft radial bursts for each active sector
-  for (const sector of sectors) {
-    if (sector.density < 0.03) continue;
-    const xOffset = sector.row % 2 === 1 ? hexWidth * 0.5 : 0;
-    const cx = (sector.col - 1) * colSpacing + hexRadius + xOffset;
-    const cy = (sector.row - 1) * rowSpacing + hexRadius;
-
-    ctx.beginPath();
-    ctx.arc(cx, cy, hexRadius * 1.35, 0, Math.PI * 2);
-    ctx.fillStyle = sector.colorHex;
-    ctx.globalAlpha = Math.min(1.0, sector.opacity * 1.4);
-    ctx.fill();
-  }
-  ctx.restore();
-
-  // Create blurred canvas applying strong blur filter
-  const blurCanvas = document.createElement('canvas');
-  blurCanvas.width = canvas.width;
-  blurCanvas.height = canvas.height;
-  const blurCtx = blurCanvas.getContext('2d');
-  if (!blurCtx) return canvas.toDataURL('image/webp', 0.85);
-
-  // Apply strong blur filter to melt hex boundaries into organic cosmic gas
-  blurCtx.filter = `blur(${Math.max(2, Math.round(blurPx * scale))}px)`;
-  blurCtx.drawImage(canvas, 0, 0);
-
-  // Soft secondary pass for deep atmospheric glow
-  blurCtx.filter = `blur(${Math.max(1, Math.round(blurPx * 0.5 * scale))}px)`;
-  blurCtx.globalAlpha = 0.85;
-  blurCtx.drawImage(canvas, 0, 0);
-
-  return blurCanvas.toDataURL('image/webp', 0.85);
 }

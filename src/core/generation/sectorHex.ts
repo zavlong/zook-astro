@@ -4,169 +4,30 @@ import {
   StarGenParams,
   RealisticStarSystemResult,
 } from './realisticStarGen';
-import {
-  RealisticStarNode,
-  SpectralCategory,
-} from '../../types/astrophysics';
+import { SpectralCategory } from '../../types/astrophysics';
 import { hexToRgb, rgbToHex, desaturateToWhite } from './galaxyGen';
 
-export interface SectorHexSystem {
-  // Required core tuple: { age, mass, metallicity, id }
-  age: number; // System age in Gyr (e.g. 4.6)
-  mass: number; // Progenitor system mass in M_sun (sysMass, e.g. 1.02)
-  metallicity: number; // [Fe/H] in dex (e.g. +0.05)
-  id: string; // Deterministic PRNG seed string (e.g. "SYS-0408-A938")
-
-  // Position and Zone of Influence
-  x: number; // Continuous X position within sector bounds (px)
-  y: number; // Continuous Y position within sector bounds (px)
-  influenceRadius: number; // Radius of circular zone of influence (e.g. 24 to 42 px)
-  parsecX: number; // Astronomical relative position in parsecs
-  parsecY: number;
-
-  // Exact stellar data derived directly from system generator (RealisticStarSystemResult)
-  name: string;
-  col: number; // 1-indexed column / sector quadrant X
-  row: number; // 1-indexed row / sector quadrant Y
-  coord: string; // "0101", "0408"
-  primaryClass: string; // Exact spectral type from Star A (e.g. "G2V", "M4V", "B5V")
-  primaryMass: number; // Mass of Star A in M_sun
-  spectralCat: SpectralCategory;
-  colorHex: string; // Star A color hex
-  glowColor: string;
-  teff: number; // Star A Teff in K
-  lumLsun: number; // Star A luminosity L/L_sun
-  isRemnant: boolean;
-  remnantType: string | null;
-  nStars: number; // 1 = Single, 2 = Binary, 3 = Trinary, 4 = Quadruple
-  archName: string; // "Single Star", "Binary Star System", etc.
-  companionStars: RealisticStarNode[];
-  planetCount: number;
-  beltCount: number;
-  candidateHabitable: boolean;
-  habitableWorldCount?: number;
-  habitableTypes?: string[];
-  isGiantSystem?: boolean; // Giant star system (mass 10 to 50 M_sun)
-  sysResult: RealisticStarSystemResult; // The full system generation result
-}
-
-export interface SectorHexCell {
-  col: number;
-  row: number;
-  coord: string;
-  system: SectorHexSystem | null;
-}
-
-export interface SectorHexConfig {
-  seed: number;
-  name: string;
-  coord?: string; // e.g. "2525" for central galactic sector
-  columns: number;
-  rows: number;
-  density: number; // 0.05 to 3.5 (supports >100% overdensities)
-  meanAge: number; // 0.5 to 11 Gyr
-  ageSigma: number;
-  ageRange?: number; // Total age spread in Gyr (e.g. 1.5 Gyr for halo, 11.2 Gyr for bulge)
-  ageDistribution?: 'normal' | 'uniform'; // Galactic bulge has uniform distribution
-  metallicityMean: number; // -1.5 to +0.4 dex
-  metallicitySigma: number;
-  hasNebula?: boolean; // Flag: whether background is plain black or noise clouds
-}
-
-export interface SectorHyperlane {
-  id: string; // "HL-SYS1__SYS2" or "HL-EDGE-SYS"
-  sourceId: string;
-  targetId: string;
-  sourceCoord: string;
-  targetCoord: string;
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-  lengthPx: number;
-  lengthLy: number;
-  isEdgeLane?: boolean; // Connects border star to hexagon perimeter
-}
-
-export interface SectorNebulaBlob {
-  cx: number;
-  cy: number;
-  rx: number;
-  ry: number;
-  rotation: number;
-  coreColor: string;
-  midColor: string;
-  opacity: number;
-}
-
-export interface SectorNebulaDustLane {
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
-  cx: number;
-  cy: number;
-  strokeWidth: number;
-  opacity: number;
-}
-
-export interface SectorNebula {
-  name: string;
-  type: string; // "H II Emission Nursery"
-  description: string;
-  blobs: SectorNebulaBlob[];
-  dustLanes: SectorNebulaDustLane[];
-}
-
-export interface SectorHexGridData {
-  config: SectorHexConfig;
-  sectorWidth: number;
-  sectorHeight: number;
-  parsecWidth: number;
-  parsecHeight: number;
-  cells: SectorHexCell[];
-  systems: SectorHexSystem[];
-  hyperlanes: SectorHyperlane[]; // Procedural hyperlanes connecting neighboring stars
-  integratedColorHex: string; // Luminosity-weighted average color of all constituent stars in sector
-  hasNebula: boolean; // Flag: whether sector map background should be noise clouds (true) or plain black (false)
-  nebula: SectorNebula | null; // Procedural purple-red cloud nebula (only present in young sectors < 1.0 Gyr)
-  hexRadius: number; // Pointy-topped regular hexagon radius of sector boundary
-  hexCenterX: number;
-  hexCenterY: number;
-  hexPoints: string; // SVG polygon points string for sector hexagon border
-  hexInnerPoints: string; // SVG polygon points string for inner dashed boundary
-  hexVertices: { x: number; y: number }[]; // 6 vertex coordinates
-  stats: {
-    totalHexes: number;
-    occupiedHexes: number;
-    occupancyPct: number;
-    totalStars: number;
-    hyperlaneCount: number;
-    obCount: number;
-    afCount: number;
-    gCount: number;
-    kmCount: number;
-    remnantCount: number;
-    multipleSystemCount: number;
-    heavyMassCount: number;
-    giantCount: number;
-    habitableCount: number;
-    nonMsCount: number;
-  };
-}
-
-export const DEFAULT_SECTOR_CONFIG: SectorHexConfig = {
-  seed: 4289,
-  name: 'Orion Cygnus Spur',
-  columns: 10,
-  rows: 10,
-  density: 0.38,
-  meanAge: 4.8,
-  ageSigma: 2.2,
-  ageRange: 7.5,
-  metallicityMean: 0.04,
-  metallicitySigma: 0.22,
-  hasNebula: false,
+import { DEFAULT_SECTOR_CONFIG } from '../data/sectorData';
+import type {
+  SectorHexCell,
+  SectorHexConfig,
+  SectorHexGridData,
+  SectorHexSystem,
+  SectorHyperlane,
+  SectorNebula,
+  SectorNebulaBlob,
+  SectorNebulaDustLane,
+} from '../data/sectorData';
+export { DEFAULT_SECTOR_CONFIG };
+export type {
+  SectorHexCell,
+  SectorHexConfig,
+  SectorHexGridData,
+  SectorHexSystem,
+  SectorHyperlane,
+  SectorNebula,
+  SectorNebulaBlob,
+  SectorNebulaDustLane,
 };
 
 // Procedural catalog star names

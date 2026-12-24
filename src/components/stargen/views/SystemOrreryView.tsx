@@ -32,7 +32,7 @@ import type {
   RealisticMoon,
 } from '../../../types/astrophysics';
 import { getProceduralPlanetIconDataUrl } from '../ProceduralPlanetPortrait';
-import { getProceduralStarSpriteDataUrl } from '../../../core/generation/starAssets';
+import { getProceduralStarSpriteDataUrl } from '../../../core/rendering/starPortraitRenderer';
 import { isBlackHoleStar } from '../../../core/generation/sectorHex';
 import { BlackHoleIcon } from '../../ui/BlackHoleIcon';
 import type {
