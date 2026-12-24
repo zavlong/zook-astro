@@ -963,6 +963,7 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
           metallicitySigma: 0.22,
           seed: newSeed,
           galaxyColorHex: sector.colorHex,
+          galaxyOpacity: sector.opacity,
           coord: sector.coord,
           name: finalName,
           hasNebula: opts.hasNebula,

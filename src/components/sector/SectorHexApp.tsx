@@ -382,6 +382,11 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
   const [autoRotate3D, setAutoRotate3D] = useState<boolean>(false);
   const [showHabitableRings, setShowHabitableRings] = useState<boolean>(false);
 
+  const sectorCloudOpacity =
+    typeof gridData.config.galaxyOpacity === 'number'
+      ? Math.max(0.04, Math.min(1.0, gridData.config.galaxyOpacity))
+      : Math.max(0.18, Math.min(1.0, gridData.config.density));
+
   const sector3DData = useMemo(
     () => (viewMode === '3d' ? generateSector3DSceneData(gridData) : null),
     [gridData, viewMode]
@@ -1767,6 +1772,8 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
               showHexBoundaries={showHexBoundaries}
               showNebulae={showNebulae}
               showHabitableRings={showHabitableRings}
+              gasOpacity={0.34 * sectorCloudOpacity}
+              dustOpacity={0.30 * sectorCloudOpacity}
               autoRotate={autoRotate3D}
               cameraPreset={cameraPreset}
               presetNonce={presetNonce}
@@ -1887,7 +1894,10 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
               {/* Clipped Environment: Hardware-Accelerated Radial Nebula Clouds & Parsec Coordinates (Zero SVG Filter Lag) */}
               <g clipPath="url(#sector-hex-clip)">
                 {gridData.hasNebula && showNebulae && (
-                  <g className="sector-nebula-layer pointer-events-none">
+                  <g
+                    className="sector-nebula-layer pointer-events-none"
+                    opacity={sectorCloudOpacity}
+                  >
                     <rect
                       x={0}
                       y={0}

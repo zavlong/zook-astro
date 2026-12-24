@@ -130,6 +130,7 @@ export const App: React.FC = () => {
       metallicityMean: sector.metallicityMean,
       hasNebula: sector.hasNebula,
       galaxyColorHex: sector.colorHex,
+      galaxyOpacity: sector.opacity,
     });
 
     if (typeof document !== 'undefined' && 'startViewTransition' in document) {
