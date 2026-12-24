@@ -25,7 +25,6 @@ import {
   generatePlanetarySurfaceModel,
   getCachedPlanetarySurfaceModel,
   sampleSurfacePoint,
-  evaluateSurfaceMapBilinear,
   renderSurfaceProjectedGlobeToCanvas,
   pickLatLonFromProjectedGlobe,
   PlanetarySurfaceModel,
@@ -47,7 +46,11 @@ import {
 import { LocalTileTerrainView } from './LocalTileTerrainView';
 import { FirstPersonSurfaceView } from './FirstPersonSurfaceView';
 import { VoxelSurfaceView } from './VoxelSurfaceView';
-import { formatCentideg, degToCentideg } from './voxelSurfaceGen';
+import {
+  drawEquirectangularMapCanvas,
+  rasterizeEquirectangularMapPixels,
+} from './rendering/surfaceMapCanvasRenderer';
+import { SurfaceTelemetryFooter } from './ui/SurfaceTelemetryFooter';
 import { PlanetaryChemistrySection } from './PlanetaryChemistrySection';
 import { SurfaceEcosystemPanel } from './SurfaceEcosystemPanel';
 import { AiImageGenModal, AiImageTarget } from '../modals/AiImageGenModal';
@@ -422,160 +425,31 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
     return () => cancelAnimationFrame(rafId);
   }, [displayMode, autoSpinGlobe, isDraggingGlobe]);
 
-  // Pre-compute and cache the 720x360 base map (+ optional Goldberg borders if toggled on) so mouse hover is < 1ms
   const baseMapPixels = useMemo<Uint8ClampedArray | null>(() => {
     if (!surfaceModel) return null;
-    const width = 720;
-    const height = 360;
-    const buf = new Uint8ClampedArray(width * height * 4);
-    const topo = showTileGrid && goldbergGrid ? goldbergGrid.topology : null;
-
-    for (let y = 0; y < height; y++) {
-      const mapY = (y / height) * 180;
-      for (let x = 0; x < width; x++) {
-        const mapX = (x / width) * 360;
-        const pIdx = (y * width + x) * 4;
-        const texel = evaluateSurfaceMapBilinear(surfaceModel, mapX, mapY, activeLayer, showCloudsOverlay, true);
-        let r = texel.r;
-        let g = texel.g;
-        let b = texel.b;
-
-        if (topo && !isBlankSurfaceLayer) {
-          const hIdx = y * width + x;
-          if (topo.hiResIsBorder[hIdx] === 1) {
-            const tId = topo.hiResTileId[hIdx];
-            const isPent = topo.cells[tId].isPentagon;
-            const alpha = isPent ? 0.42 : 0.26;
-            r = Math.round(r * (1 - alpha) + (isPent ? 251 : 226) * alpha);
-            g = Math.round(g * (1 - alpha) + (isPent ? 191 : 232) * alpha);
-            b = Math.round(b * (1 - alpha) + (isPent ? 36 : 240) * alpha);
-          }
-        }
-
-        buf[pIdx] = r;
-        buf[pIdx + 1] = g;
-        buf[pIdx + 2] = b;
-        buf[pIdx + 3] = 255;
-      }
-    }
-    return buf;
+    return rasterizeEquirectangularMapPixels(
+      surfaceModel,
+      activeLayer,
+      showCloudsOverlay,
+      showTileGrid,
+      isBlankSurfaceLayer,
+      goldbergGrid
+    );
   }, [surfaceModel, activeLayer, showCloudsOverlay, showTileGrid, isBlankSurfaceLayer, goldbergGrid]);
 
-  // Render 2D Cartographic Surface Map (fast memcpy from cached baseMapPixels + optional tile highlight)
   useEffect(() => {
     if (displayMode !== 'map' || !baseMapPixels) return;
     const canvas = mapCanvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const width = 720;
-    const height = 360;
-    if (canvas.width !== width) canvas.width = width;
-    if (canvas.height !== height) canvas.height = height;
-
-    const imgData = ctx.createImageData(width, height);
-    const data = imgData.data;
-    data.set(baseMapPixels);
-
-    if (showTileGrid && goldbergGrid && !isBlankSurfaceLayer && selectedTile) {
-      const topo = goldbergGrid.topology;
-      const selTileId = selectedTile.tileId;
-      const hovTileId = hoveredTile?.tileId ?? -1;
-
-      for (let y = 0; y < height; y++) {
-        const yDown = Math.min(height - 1, y + 1);
-        const rowOff = y * width;
-        const downOff = yDown * width;
-        for (let x = 0; x < width; x++) {
-          const hIdx = rowOff + x;
-          const tId = topo.hiResTileId[hIdx];
-          const isBorder = topo.hiResIsBorder[hIdx] === 1;
-
-          if (!isBorder && tId !== selTileId && tId !== hovTileId) continue;
-
-          const pIdx = hIdx * 4;
-          const r = data[pIdx];
-          const g = data[pIdx + 1];
-          const b = data[pIdx + 2];
-
-          if (isBorder) {
-            const xRight = (x + 1) % width;
-            const tRight = topo.hiResTileId[rowOff + xRight];
-            const tDown = topo.hiResTileId[downOff + x];
-            if (tId === selTileId || tRight === selTileId || tDown === selTileId) {
-              data[pIdx] = Math.round(r * 0.15 + 56 * 0.85);
-              data[pIdx + 1] = Math.round(g * 0.15 + 189 * 0.85);
-              data[pIdx + 2] = Math.round(b * 0.15 + 248 * 0.85);
-            } else if (hovTileId >= 0 && (tId === hovTileId || tRight === hovTileId || tDown === hovTileId)) {
-              data[pIdx] = Math.round(r * 0.2 + 250 * 0.8);
-              data[pIdx + 1] = Math.round(g * 0.2 + 204 * 0.8);
-              data[pIdx + 2] = Math.round(b * 0.2 + 21 * 0.8);
-            }
-          } else if (tId === selTileId) {
-            data[pIdx] = Math.round(r * 0.85 + 56 * 0.15);
-            data[pIdx + 1] = Math.round(g * 0.85 + 189 * 0.15);
-            data[pIdx + 2] = Math.round(b * 0.85 + 248 * 0.15);
-          } else if (tId === hovTileId) {
-            data[pIdx] = Math.round(r * 0.9 + 250 * 0.1);
-            data[pIdx + 1] = Math.round(g * 0.9 + 204 * 0.1);
-            data[pIdx + 2] = Math.round(b * 0.9 + 21 * 0.1);
-          }
-        }
-      }
-    }
-
-    ctx.putImageData(imgData, 0, 0);
-
-    // Overlay Coordinate Grid & Equator if enabled
-    if (showGrid) {
-      ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
-      ctx.lineWidth = 1;
-
-      for (let lat = -60; lat <= 60; lat += 30) {
-        const y = ((90 - lat) / 180) * height;
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(width, y);
-        ctx.stroke();
-      }
-
-      for (let lon = -120; lon <= 120; lon += 60) {
-        const x = ((lon + 180) / 360) * width;
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, height);
-        ctx.stroke();
-      }
-
-      ctx.strokeStyle = 'rgba(56, 189, 248, 0.4)';
-      ctx.beginPath();
-      ctx.moveTo(0, height * 0.5);
-      ctx.lineTo(width, height * 0.5);
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.moveTo(width * 0.5, 0);
-      ctx.lineTo(width * 0.5, height);
-      ctx.stroke();
-    }
-
-    // Draw Landing Site / Selected Tile Center Marker
-    const markerLon = (showTileGrid && selectedTile) ? selectedTile.centerLon : selectedCoords.lon;
-    const markerLat = (showTileGrid && selectedTile) ? selectedTile.centerLat : selectedCoords.lat;
-    const markerX = ((markerLon + 180) / 360) * width;
-    const markerY = ((90 - markerLat) / 180) * height;
-
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.arc(markerX, markerY, 7, 0, Math.PI * 2);
-    ctx.stroke();
-
-    ctx.fillStyle = '#38bdf8';
-    ctx.beginPath();
-    ctx.arc(markerX, markerY, 2.5, 0, Math.PI * 2);
-    ctx.fill();
+    drawEquirectangularMapCanvas(canvas, baseMapPixels, {
+      showGrid,
+      showTileGrid,
+      isBlankSurfaceLayer,
+      goldbergGrid,
+      selectedCoords,
+      selectedTile,
+      hoveredTile,
+    });
   }, [
     displayMode,
     baseMapPixels,
@@ -1232,100 +1106,17 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
 
       {/* Interactive Surface Site Telemetry Inspector (hidden in fullscreen) */}
       {!isFullscreen && (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-2.5 bg-[#151d2c] p-3 rounded-xl border border-slate-800">
-          <div>
-            <span className="text-sky-400 font-bold block text-[10px]">
-              LAT / LONG
-            </span>
-            <b className="text-sky-200 font-mono text-sm">
-              {currentTelemetry.lat >= 0
-                ? `${formatCentideg(degToCentideg(currentTelemetry.lat))}N`
-                : `${formatCentideg(degToCentideg(Math.abs(currentTelemetry.lat)))}S`}
-              ,{' '}
-              {currentTelemetry.lon >= 0
-                ? `${formatCentideg(degToCentideg(currentTelemetry.lon))}E`
-                : `${formatCentideg(degToCentideg(Math.abs(currentTelemetry.lon)))}W`}
-            </b>
-          </div>
-
-          <div>
-            <span className="text-emerald-400 font-bold block text-[10px]">
-              {showTileGrid ? 'BIOME (HEX TILE)' : 'BIOME (PIXEL)'}
-            </span>
-            <div className="flex items-center gap-1.5 mt-0.5">
-              <span
-                className="w-2.5 h-2.5 rounded-sm shrink-0 border border-white/20"
-                style={{ backgroundColor: currentTelemetry.biomeColor }}
-              />
-              <b className="text-emerald-200 text-xs leading-tight truncate" title={currentTelemetry.biome}>
-                {currentTelemetry.biome}
-              </b>
-            </div>
-          </div>
-
-          <div>
-            <span className="text-slate-400 block text-[10px]">AVERAGE ELEVATION</span>
-            <b
-              className={
-                surfaceModel?.isNoSurface
-                  ? 'text-slate-400'
-                  : currentTelemetry.isOcean
-                  ? surfaceModel?.isMoltenWorld
-                    ? 'text-amber-400'
-                    : 'text-sky-300'
-                  : 'text-amber-200'
-              }
-            >
-              {surfaceModel?.isNoSurface
-                ? 'No Solid Surface'
-                : currentTelemetry.elevationMeters > 0
-                ? `+${currentTelemetry.elevationMeters.toLocaleString()} m`
-                : `${currentTelemetry.elevationMeters.toLocaleString()} m`}
-            </b>
-            <span className="text-[9px] text-slate-400 block">
-              {surfaceModel?.isNoSurface
-                ? '100% Cloud Envelope'
-                : currentTelemetry.isOcean
-                ? surfaceModel?.isMoltenWorld
-                  ? 'Magma Depth'
-                  : 'Abyssal Depth'
-                : `${currentTelemetry.elevationKm} km alt`}
-            </span>
-          </div>
-
-          <div>
-            <span className="text-slate-400 block text-[10px]">TEMPERATURE</span>
-            <b className={currentTelemetry.temperatureC > 0 ? 'text-amber-300' : 'text-cyan-300'}>
-              {currentTelemetry.temperatureK} K ({currentTelemetry.temperatureC}°C)
-            </b>
-          </div>
-
-          <div>
-            <span className="text-slate-400 block text-[10px]">PRESSURE</span>
-            <b className="text-white">
-              {surfaceModel?.isNoSurface
-                ? 'Opaque Deck'
-                : currentTelemetry.pressureBar > 0
-                ? `${currentTelemetry.pressureBar} bar`
-                : '0 bar (Vacuum)'}
-            </b>
-          </div>
-
-          <div>
-            <span className="text-slate-400 block text-[10px]">CLOUD COVERAGE</span>
-            <b className="text-sky-200">
-              {surfaceModel?.isNoSurface
-                ? '100%'
-                : currentTelemetry.pressureBar > 0
-                ? `${Math.round(
-                    (showTileGrid || displayMode === 'terrain' || displayMode === 'horizon'
-                      ? activeInspectedTile?.cloudCover ?? (surfaceModel?.cloudOpacity ?? 0)
-                      : surfaceModel?.cloudOpacity ?? 0) * 100
-                  )}%`
-                : '0%'}
-            </b>
-          </div>
-        </div>
+        <SurfaceTelemetryFooter
+          currentTelemetry={currentTelemetry}
+          showTileGrid={showTileGrid}
+          isNoSurface={Boolean(surfaceModel?.isNoSurface)}
+          isMoltenWorld={Boolean(surfaceModel?.isMoltenWorld)}
+          cloudPct={Math.round(
+            (showTileGrid || displayMode === 'terrain' || displayMode === 'horizon'
+              ? activeInspectedTile?.cloudCover ?? (surfaceModel?.cloudOpacity ?? 0)
+              : surfaceModel?.cloudOpacity ?? 0) * 100
+          )}
+        />
       )}
 
       {/* Indigenous Xenoflora, Xenofungi & Detailed Ecosystem Catalog (hidden in fullscreen) */}

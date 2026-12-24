@@ -1,45 +1,21 @@
 /**
- * Zook Astro — Multi-Worker Voxel Sector Pool & Priority Scheduler
+ * Zook Astro — Pure Multi-Worker Voxel Generation Pool & Priority Scheduler
  *
- * Manages a pool of `voxelChunkWorker` instances with:
- * - Cached planet state broadcast (`initPlanet`) using monotonic `planetVersion`
- * - In-flight deduplication by `cacheKey`
- * - Dual-tier priority queues (`high` for active camera sector, `low` for neighbor prefetch)
- * - Automatic main-thread fallback when Web Workers are unavailable
+ * Zero React, zero Three.js dependencies. Returns pure `GeneratedVoxelSectorRaw`
+ * typed-array buffers transferred zero-copy from `voxelChunkWorker`.
  */
 
-import * as THREE from 'three';
-import { PlanetarySurfaceModel } from './surfaceGenMath';
-import { PixelBiomePlanetContext } from './pixelBiomeBackup';
-import { RealisticPlanetBody } from '../../../core/generation/realisticStarGen';
-import { RealisticMoon } from '../../../types/astrophysics';
+import { PlanetarySurfaceModel } from '../data/surfaceModelData';
+import { PixelBiomePlanetContext } from '../pixelBiomeBackup';
+import { RealisticPlanetBody } from '../../../../core/generation/realisticStarGen';
+import { RealisticMoon } from '../../../../types/astrophysics';
+import type { GeneratedVoxelSectorRaw, VoxelChunkSummary } from '../data/voxelData';
 import {
-  VoxelChunkSummary,
+  generateOuterLowResTerrainBuffers,
   generateVoxelTerrainChunkGrid,
 } from './voxelSurfaceGen';
-import {
-  BuiltVoxelGeometry,
-  buildSmoothedChunkMesh,
-  generateOuterLowResTerrainGeometry,
-  rawMeshBuffersToGeometry,
-  rawOuterSkirtToGeometry,
-} from './voxelMeshBuilder';
+import { buildSmoothedChunkMeshBuffers } from './voxelMeshBuffers';
 import type { VoxelWorkerInMessage, VoxelWorkerOutMessage } from './voxelChunkWorker';
-
-export interface CachedSectorEntry {
-  chunk: VoxelChunkSummary;
-  solid: BuiltVoxelGeometry | null;
-  emissive: BuiltVoxelGeometry | null;
-  clouds: BuiltVoxelGeometry | null;
-  outerSkirt: THREE.BufferGeometry;
-}
-
-export function disposeCachedSector(entry: CachedSectorEntry): void {
-  entry.solid?.geometry.dispose();
-  entry.emissive?.geometry.dispose();
-  entry.clouds?.geometry.dispose();
-  entry.outerSkirt.dispose();
-}
 
 export interface SectorBuildParams {
   cacheKey: string;
@@ -56,7 +32,7 @@ interface QueuedJob {
   params: SectorBuildParams;
   planetVersion: number;
   priority: 'high' | 'low';
-  resolve: (entry: CachedSectorEntry | null) => void;
+  resolve: (raw: GeneratedVoxelSectorRaw | null) => void;
 }
 
 interface WorkerSlot {
@@ -77,7 +53,7 @@ export class VoxelSectorWorkerPool {
   private slots: WorkerSlot[] = [];
   private highQueue: QueuedJob[] = [];
   private lowQueue: QueuedJob[] = [];
-  private inFlightByKey = new Map<string, Promise<CachedSectorEntry | null>>();
+  private inFlightByKey = new Map<string, Promise<GeneratedVoxelSectorRaw | null>>();
   private nextReqId = 1;
   private planetVersion = 0;
   private currentPlanet: PlanetContextPayload | null = null;
@@ -112,7 +88,7 @@ export class VoxelSectorWorkerPool {
         };
         this.slots.push(slot);
       } catch {
-        // Ignore worker instantiation failures; fallback handles remaining work
+        // Fallback path handles work synchronously if workers cannot spawn
       }
     }
   }
@@ -132,7 +108,6 @@ export class VoxelSectorWorkerPool {
     this.planetVersion += 1;
     this.currentPlanet = { surfaceModel, pixelBuffer, planetCtx, planet, moon };
 
-    // Cancel queued jobs from prior planet
     for (const job of this.highQueue) {
       this.inFlightByKey.delete(job.params.cacheKey);
       job.resolve(null);
@@ -161,14 +136,13 @@ export class VoxelSectorWorkerPool {
   public requestSector(
     params: SectorBuildParams,
     priority: 'high' | 'low' = 'high'
-  ): Promise<CachedSectorEntry | null> {
+  ): Promise<GeneratedVoxelSectorRaw | null> {
     if (this.disposed || !this.currentPlanet) {
       return Promise.resolve(null);
     }
 
     const existing = this.inFlightByKey.get(params.cacheKey);
     if (existing) {
-      // Promote queued low-priority prefetch if user now actively requests it
       if (priority === 'high') {
         const idx = this.lowQueue.findIndex((j) => j.params.cacheKey === params.cacheKey);
         if (idx !== -1) {
@@ -181,12 +155,10 @@ export class VoxelSectorWorkerPool {
       return existing;
     }
 
-    // Fallback path if no workers could be created
     if (this.slots.length === 0) {
       return Promise.resolve(this.buildSynchronously(params));
     }
 
-    // Supersede stale queued high-priority requests that haven't started yet
     if (priority === 'high' && this.highQueue.length > 0) {
       const dropped = this.highQueue;
       this.highQueue = [];
@@ -196,8 +168,8 @@ export class VoxelSectorWorkerPool {
       }
     }
 
-    let resolveFn!: (entry: CachedSectorEntry | null) => void;
-    const promise = new Promise<CachedSectorEntry | null>((resolve) => {
+    let resolveFn!: (raw: GeneratedVoxelSectorRaw | null) => void;
+    const promise = new Promise<GeneratedVoxelSectorRaw | null>((resolve) => {
       resolveFn = resolve;
     });
 
@@ -251,19 +223,14 @@ export class VoxelSectorWorkerPool {
     if (job && job.reqId === msg.reqId) {
       this.inFlightByKey.delete(job.params.cacheKey);
 
-      if (msg.type === 'sectorBuilt') {
-        if (this.disposed || msg.planetVersion !== this.planetVersion) {
-          job.resolve(null);
-        } else {
-          const entry: CachedSectorEntry = {
-            chunk: msg.chunkMeta,
-            solid: rawMeshBuffersToGeometry(msg.solid),
-            emissive: rawMeshBuffersToGeometry(msg.emissive),
-            clouds: rawMeshBuffersToGeometry(msg.clouds),
-            outerSkirt: rawOuterSkirtToGeometry(msg.outerSkirt),
-          };
-          job.resolve(entry);
-        }
+      if (msg.type === 'sectorBuilt' && !this.disposed && msg.planetVersion === this.planetVersion) {
+        job.resolve({
+          chunkMeta: msg.chunkMeta,
+          solid: msg.solid,
+          emissive: msg.emissive,
+          clouds: msg.clouds,
+          outerSkirt: msg.outerSkirt,
+        });
       } else {
         job.resolve(null);
       }
@@ -272,7 +239,7 @@ export class VoxelSectorWorkerPool {
     this.drainQueues();
   }
 
-  private buildSynchronously(params: SectorBuildParams): CachedSectorEntry | null {
+  private buildSynchronously(params: SectorBuildParams): GeneratedVoxelSectorRaw | null {
     if (!this.currentPlanet) return null;
     const { surfaceModel, pixelBuffer, planetCtx, planet, moon } = this.currentPlanet;
     const chunk = generateVoxelTerrainChunkGrid(
@@ -289,12 +256,33 @@ export class VoxelSectorWorkerPool {
         includeClouds: params.includeClouds,
       }
     );
+    const chunkMeta: VoxelChunkSummary = {
+      dimX: chunk.dimX,
+      dimY: chunk.dimY,
+      dimZ: chunk.dimZ,
+      halfX: chunk.halfX,
+      halfY: chunk.halfY,
+      halfZ: chunk.halfZ,
+      solidHeights: chunk.solidHeights,
+      centerLatCentideg: chunk.centerLatCentideg,
+      centerLonCentideg: chunk.centerLonCentideg,
+      stepCentideg: chunk.stepCentideg,
+      stepDeg: chunk.stepDeg,
+      lodLevel: chunk.lodLevel,
+      verticalBoxIdx: chunk.verticalBoxIdx,
+      worldBaseY: chunk.worldBaseY,
+      isNoSurface: chunk.isNoSurface,
+      hasLiquid: chunk.hasLiquid,
+      seaLevelY: chunk.seaLevelY,
+      seaLevelWorldY: chunk.seaLevelWorldY,
+      seaColorHex: chunk.seaColorHex,
+    };
     return {
-      chunk,
-      solid: buildSmoothedChunkMesh(chunk, 'solid', { smoothPasses: params.smoothPasses, uvScale: 0.055 }),
-      emissive: buildSmoothedChunkMesh(chunk, 'emissive', { smoothPasses: Math.min(2, params.smoothPasses), uvScale: 0.08 }),
-      clouds: buildSmoothedChunkMesh(chunk, 'clouds', { smoothPasses: Math.min(2, params.smoothPasses), uvScale: 0.05 }),
-      outerSkirt: generateOuterLowResTerrainGeometry(chunk, surfaceModel, pixelBuffer, planetCtx, planet, moon),
+      chunkMeta,
+      solid: buildSmoothedChunkMeshBuffers(chunk, 'solid', { smoothPasses: params.smoothPasses, uvScale: 0.055 }),
+      emissive: buildSmoothedChunkMeshBuffers(chunk, 'emissive', { smoothPasses: Math.min(2, params.smoothPasses), uvScale: 0.08 }),
+      clouds: buildSmoothedChunkMeshBuffers(chunk, 'clouds', { smoothPasses: Math.min(2, params.smoothPasses), uvScale: 0.05 }),
+      outerSkirt: generateOuterLowResTerrainBuffers(chunk, surfaceModel, pixelBuffer, planetCtx, planet, moon),
     };
   }
 

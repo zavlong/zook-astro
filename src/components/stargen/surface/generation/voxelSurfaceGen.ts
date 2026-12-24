@@ -5,15 +5,22 @@
  * rounding artifacts, and strictly `surfaceModel.seed` for 100% deterministic world-space terrain.
  */
 
-import { PlanetarySurfaceModel } from './surfaceGenMath';
+import { PlanetarySurfaceModel } from '../data/surfaceModelData';
 import {
   PixelBiomePlanetContext,
   samplePixelBiomeAtLatLon,
-} from './pixelBiomeBackup';
-import { RealisticPlanetBody } from '../../../core/generation/realisticStarGen';
-import { RealisticMoon } from '../../../types/astrophysics';
-import { fbm2D, ridgedFbm2D, hash2 } from './terrainNoise';
-import { VOXEL_BLOCK, classifySurfaceBlockType } from './voxelBlockTypes';
+} from '../pixelBiomeBackup';
+import { RealisticPlanetBody } from '../../../../core/generation/realisticStarGen';
+import { RealisticMoon } from '../../../../types/astrophysics';
+import { fbm2D, ridgedFbm2D, hash2 } from '../terrainNoise';
+import { VOXEL_BLOCK, classifySurfaceBlockType } from '../voxelBlockTypes';
+import type {
+  RawOuterSkirtBuffers,
+  VoxelChunkData,
+  VoxelChunkSummary,
+} from '../data/voxelData';
+
+export type { RawOuterSkirtBuffers, VoxelChunkData, VoxelChunkSummary };
 
 export const CENTIDEG_PER_DEG = 100;
 
@@ -32,47 +39,6 @@ export function formatCentideg(cd: number): string {
   const whole = Math.floor(abs / 100);
   const frac = abs % 100;
   return `${sign}${whole}.${String(frac).padStart(2, '0')}°`;
-}
-
-export interface VoxelChunkSummary {
-  dimX: number;
-  dimY: number;
-  dimZ: number;
-  halfX: number;
-  halfY: number;
-  halfZ: number;
-  solidHeights: Int32Array;
-  centerLatCentideg: number;
-  centerLonCentideg: number;
-  stepCentideg: number;
-  stepDeg: number;
-  lodLevel: number;
-  verticalBoxIdx: number;
-  worldBaseY: number;
-  isNoSurface: boolean;
-  hasLiquid: boolean;
-  seaLevelY: number;
-  seaLevelWorldY: number;
-  seaColorHex: string;
-}
-
-export interface VoxelChunkData extends VoxelChunkSummary {
-  occ: Uint8Array;
-  colRgb: Float32Array;
-  basaltRgb: [number, number, number];
-  crustRgb: [number, number, number];
-  sedimentRgb: [number, number, number];
-  floraRgb: [number, number, number];
-  trunkRgb: [number, number, number];
-  cloudRgb: [number, number, number];
-}
-
-export interface RawOuterSkirtBuffers {
-  positions: Float32Array;
-  normals: Float32Array;
-  colors: Float32Array;
-  uvs: Float32Array;
-  indices: Uint32Array;
 }
 
 /**

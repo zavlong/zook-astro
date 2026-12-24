@@ -1,29 +1,30 @@
 /**
  * Zook Astro — Three.js Voxel Geometry & Texture Builders
  *
- * Wraps pure worker-safe typed-array buffers from `voxelMeshBuffers.ts` and
- * `voxelSurfaceGen.ts` into `THREE.BufferGeometry`, and builds tiled biome
- * & 2D equirectangular globe textures.
+ * Rendering layer: wraps pure `GeneratedVoxelSectorRaw` typed-array buffers from
+ * `generation/` into `THREE.BufferGeometry`, and builds tiled biome & 2D globe textures.
  */
 
 import * as THREE from 'three';
-import {
+import type {
+  GeneratedVoxelSectorRaw,
   RawOuterSkirtBuffers,
+  RawVoxelMeshBuffers,
   VoxelChunkData,
   VoxelChunkSummary,
-  generateOuterLowResTerrainBuffers,
-} from './voxelSurfaceGen';
-import { RawVoxelMeshBuffers, buildSmoothedChunkMeshBuffers } from './voxelMeshBuffers';
-import { PlanetarySurfaceModel } from './surfaceGenMath';
-import { PixelBiomePlanetContext } from './pixelBiomeBackup';
-import { RealisticPlanetBody } from '../../../core/generation/realisticStarGen';
-import { RealisticMoon } from '../../../types/astrophysics';
-import { getBiomeTextureArchetype } from './detailedBiomeTextures';
+} from '../data/voxelData';
+import { generateOuterLowResTerrainBuffers } from '../generation/voxelSurfaceGen';
+import { buildSmoothedChunkMeshBuffers } from '../generation/voxelMeshBuffers';
+import { PlanetarySurfaceModel } from '../data/surfaceModelData';
+import { PixelBiomePlanetContext } from '../pixelBiomeBackup';
+import { RealisticPlanetBody } from '../../../../core/generation/realisticStarGen';
+import { RealisticMoon } from '../../../../types/astrophysics';
+import { getBiomeTextureArchetype } from '../detailedBiomeTextures';
 import {
   BiomeTextureArchetype,
   loadStaticBiomeTextures,
   sampleTiledBiomeTexel,
-} from '../../../core/textures/biomeTextureAtlas';
+} from '../../../../core/textures/biomeTextureAtlas';
 
 export interface BuiltVoxelGeometry {
   geometry: THREE.BufferGeometry;
@@ -31,9 +32,21 @@ export interface BuiltVoxelGeometry {
   vertexCount: number;
 }
 
-/**
- * Wraps zero-copy transferred voxel mesh TypedArrays into a `THREE.BufferGeometry`.
- */
+export interface RenderedVoxelSector {
+  chunk: VoxelChunkSummary;
+  solid: BuiltVoxelGeometry | null;
+  emissive: BuiltVoxelGeometry | null;
+  clouds: BuiltVoxelGeometry | null;
+  outerSkirt: THREE.BufferGeometry;
+}
+
+export function disposeRenderedVoxelSector(entry: RenderedVoxelSector): void {
+  entry.solid?.geometry.dispose();
+  entry.emissive?.geometry.dispose();
+  entry.clouds?.geometry.dispose();
+  entry.outerSkirt.dispose();
+}
+
 export function rawMeshBuffersToGeometry(buf: RawVoxelMeshBuffers | null): BuiltVoxelGeometry | null {
   if (!buf) return null;
   const geometry = new THREE.BufferGeometry();
@@ -49,9 +62,6 @@ export function rawMeshBuffersToGeometry(buf: RawVoxelMeshBuffers | null): Built
   };
 }
 
-/**
- * Wraps zero-copy transferred outer low-res horizon skirt TypedArrays into a `THREE.BufferGeometry`.
- */
 export function rawOuterSkirtToGeometry(buf: RawOuterSkirtBuffers): THREE.BufferGeometry {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(buf.positions, 3));
@@ -63,9 +73,16 @@ export function rawOuterSkirtToGeometry(buf: RawOuterSkirtBuffers): THREE.Buffer
   return geo;
 }
 
-/**
- * Builds a `THREE.BufferGeometry` directly on the main thread (fallback when Web Workers are unavailable).
- */
+export function buildRenderedVoxelSector(raw: GeneratedVoxelSectorRaw): RenderedVoxelSector {
+  return {
+    chunk: raw.chunkMeta,
+    solid: rawMeshBuffersToGeometry(raw.solid),
+    emissive: rawMeshBuffersToGeometry(raw.emissive),
+    clouds: rawMeshBuffersToGeometry(raw.clouds),
+    outerSkirt: rawOuterSkirtToGeometry(raw.outerSkirt),
+  };
+}
+
 export function buildSmoothedChunkMesh(
   chunk: VoxelChunkData,
   targetGroup: 'solid' | 'emissive' | 'clouds',
@@ -74,9 +91,6 @@ export function buildSmoothedChunkMesh(
   return rawMeshBuffersToGeometry(buildSmoothedChunkMeshBuffers(chunk, targetGroup, options));
 }
 
-/**
- * Builds the outer low-res terrain skirt `THREE.BufferGeometry` on the main thread (fallback).
- */
 export function generateOuterLowResTerrainGeometry(
   chunk: VoxelChunkSummary,
   surfaceModel: PlanetarySurfaceModel,
@@ -176,7 +190,6 @@ export function build2DGlobeTextures(
   const bumpData = new Uint8Array(360 * 180 * 4);
   const cloudData = new Uint8Array(360 * 180 * 4);
 
-  // Flip Y for Three.js SphereGeometry UV orientation
   for (let y = 0; y < h; y++) {
     const srcY = h - 1 - y;
     for (let x = 0; x < w; x++) {

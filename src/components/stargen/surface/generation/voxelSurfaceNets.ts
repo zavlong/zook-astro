@@ -1,4 +1,4 @@
-import type { VoxelChunkData } from './voxelSurfaceGen';
+import type { VoxelChunkData } from '../data/voxelData';
 
 export interface SurfaceNetsBuildResult {
   positions: Float32Array;

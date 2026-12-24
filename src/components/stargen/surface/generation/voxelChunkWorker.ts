@@ -6,20 +6,20 @@
  * zero-copy `Transferable` ArrayBuffers (dropping unused `occ` and `colRgb` grids).
  */
 
-import { PlanetarySurfaceModel } from './surfaceGenMath';
-import { PixelBiomePlanetContext } from './pixelBiomeBackup';
-import { RealisticPlanetBody } from '../../../core/generation/realisticStarGen';
-import { RealisticMoon } from '../../../types/astrophysics';
-import {
+import { PlanetarySurfaceModel } from '../data/surfaceModelData';
+import { PixelBiomePlanetContext } from '../pixelBiomeBackup';
+import { RealisticPlanetBody } from '../../../../core/generation/realisticStarGen';
+import { RealisticMoon } from '../../../../types/astrophysics';
+import type {
   RawOuterSkirtBuffers,
+  RawVoxelMeshBuffers,
   VoxelChunkSummary,
+} from '../data/voxelData';
+import {
   generateOuterLowResTerrainBuffers,
   generateVoxelTerrainChunkGrid,
 } from './voxelSurfaceGen';
-import {
-  RawVoxelMeshBuffers,
-  buildSmoothedChunkMeshBuffers,
-} from './voxelMeshBuffers';
+import { buildSmoothedChunkMeshBuffers } from './voxelMeshBuffers';
 
 export type VoxelWorkerInMessage =
   | {

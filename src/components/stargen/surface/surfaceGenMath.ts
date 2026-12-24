@@ -1,136 +1,39 @@
-import { RealisticPlanetBody, RealisticPlanetaryZone, resolveHostStarForBody } from '../../../core/generation/realisticStarGen';
+﻿import { RealisticPlanetBody, RealisticPlanetaryZone, resolveHostStarForBody } from '../../../core/generation/realisticStarGen';
 import { RealisticMoon, RealisticStarNode, RealisticHydrosphere } from '../../../types/astrophysics';
+import {
+  BIOMES,
+  computeSurfaceModelCacheKey,
+  getCachedPlanetarySurfaceModel,
+  iconSurfaceModelCache,
+  surfaceModelCache,
+} from './data/surfaceModelData';
+import type {
+  AtmosphereCloudPalette,
+  CrustCompositionPalette,
+  FloraPigmentPalette,
+  GasGiantStormPalette,
+  PlanetarySurfaceModel,
+  SolventSeaPalette,
+  SurfaceMapLayerType,
+  SurfacePointTelemetry,
+} from './data/surfaceModelData';
 
-export interface SurfacePointTelemetry {
-  lat: number;
-  lon: number;
-  elevationMeters: number;
-  elevationKm: number;
-  isOcean: boolean;
-  temperatureK: number;
-  temperatureC: number;
-  pressureBar: number;
-  biome: string;
-  biomeColor: string;
-  featureName: string;
-}
-
-export interface SolventSeaPalette {
-  solventKey: string;
-  displayName: string;
-  freezingPointK: number;
-  iceBiomeName: string;
-  trenchRgb: [number, number, number];
-  deepRgb: [number, number, number];
-  shallowRgb: [number, number, number];
-  horizonTopHex: string;
-  horizonBotHex: string;
-}
-
-export interface FloraPigmentPalette {
-  hasWaterLife: boolean;
-  hasAnyLife: boolean;
-  pigmentName: string;
-  plainsHex: string;
-  woodlandHex: string;
-  taigaHex: string;
-  marshHex: string;
-  lowRgb: [number, number, number];
-  highRgb: [number, number, number];
-}
-
-export interface AtmosphereCloudPalette {
-  classLabel: string;
-  atmoRgb: [number, number, number];
-  bandLightRgb: [number, number, number];
-  bandDarkRgb: [number, number, number];
-  cloudRgb: [number, number, number];
-}
-
-export interface CrustCompositionPalette {
-  compositionLabel: string;
-  craterlandHex: string;
-  alluvialHex: string;
-  lowlandHex: string;
-  basinHex: string;
-  steppeHex: string;
-  aridHex: string;
-  duneHex: string;
-  plateauHex: string;
-  mountainHex: string;
-  peakHex: string;
-  tundraHex: string;
-  iceHex: string;
-  cryoPlainsHex: string;
-  basaltHex: string;
-  lowlandRgb: [number, number, number];
-  plateauRgb: [number, number, number];
-  mountainRgb: [number, number, number];
-  peakRgb: [number, number, number];
-  iceEjectaBoost: number; // Bright icy crater ejecta on ice-silicate worlds
-}
-
-export interface PlanetarySurfaceModel {
-  seed: number;
-  isGasGiant: boolean;
-  isIceGiant: boolean;
-  isSupercritical: boolean;
-  isNoSurface: boolean;
-  isIcyWorld: boolean;
-  isMoltenWorld: boolean;
-  hasActiveGeology: boolean;
-  hasBiosphere: boolean;
-  isMulticellularLife: boolean;
-  isUnicellularOnly: boolean;
-  hasWaterLife: boolean;
-  floraPalette: FloraPigmentPalette;
-  compositionPalette: CrustCompositionPalette;
-  hasLiquid: boolean;
-  seaLevelNormalized: number;
-  minElevationKm: number;
-  maxElevationKm: number;
-  hypsometry: Float32Array; // Normalized [0, 1] elevation grid: 360 x 180 (1 deg resolution)
-  temperatureGrid: Float32Array; // Surface temperature in Kelvin
-  moistureGrid: Float32Array; // Continuous [0, 1] surface moisture/precipitation index
-  biomeGrid: Uint8Array; // Contiguous biome index grid
-  blendedLandRgb: Uint8Array; // Smoothly blended RGB (360 * 180 * 3) across biome transitions
-  craterGrid: Float32Array; // Impact crater rim/bowl intensity
-  craterProminence: number; // Inverse size/gravity scaling factor for crater visibility (higher on smaller airless worlds)
-  fractureGrid: Float32Array; // Cryotectonic ice crack or tectonic lava fissure intensity
-  volcanoGrid: Float32Array; // Discrete volcanic cone slope (0..1) and active lava caldera (>1.0)
-  volcanoCount: number;
-  cloudGrid: Float32Array; // Cloud & atmospheric swirl density [0, 1]
-  cloudOpacity: number; // Overall cloud/atmosphere layer opacity [0, 1] proportional to atmospheric density
-  weatherRegime: string; // Physical atmospheric circulation & storm regime summary
-  atmospherePalette: AtmosphereCloudPalette;
-  tectonicPlateGrid: Uint8Array; // Plate IDs
-  platesCount: number;
-  solvent: string;
-  solventColorHex: string;
-  seaPalette: SolventSeaPalette;
-  skyColorHex: string;
-  skyHorizonHex: string;
-  starAngularDiameterDeg: number;
-  starColorHex: string;
-  starTeff: number;
-  ambientIllumination: number; // 0 to 1
-  hasRings: boolean;
-  ringInnerRp: number;
-  ringOuterRp: number;
-  ringColorHex: string;
-  ringTau: number;
-  moonsInSky: Array<{
-    name: string;
-    angularDiameterDeg: number;
-    visualColor: string;
-    altitudeDeg: number;
-    azimuthDeg: number;
-    phase: number; // 0 (new) to 1 (full)
-    isParentPlanet?: boolean;
-    hasRings?: boolean;
-    ringColorHex?: string;
-  }>;
-}
+export { BIOMES, computeSurfaceModelCacheKey, getCachedPlanetarySurfaceModel };
+export type {
+  AtmosphereCloudPalette,
+  CrustCompositionPalette,
+  FloraPigmentPalette,
+  GasGiantStormPalette,
+  PlanetarySurfaceModel,
+  SolventSeaPalette,
+  SurfaceMapLayerType,
+  SurfacePointTelemetry,
+};
+export {
+  renderSurfaceProjectedGlobeToCanvas,
+  pickLatLonFromProjectedGlobe,
+} from './rendering/projectedGlobeRenderer';
+export type { RenderProjectedGlobeOptions } from './rendering/projectedGlobeRenderer';
 
 function rgbToHex(rgb: [number, number, number]): string {
   const [r, g, b] = rgb.map((v) => Math.max(0, Math.min(255, Math.round(v))));
@@ -580,8 +483,8 @@ export function deriveCrustCompositionPalette(params: {
   return {
     compositionLabel:
       maficFactor > 0.65
-        ? `Fe-Mg Mafic Basalt & Silicate Crust (${densityGcm3.toFixed(2)} g/cm³)`
-        : `Felsic-Granitic & Silicate Continental Crust (${densityGcm3.toFixed(2)} g/cm³)`,
+        ? `Fe-Mg Mafic Basalt & Silicate Crust (${densityGcm3.toFixed(2)} g/cmÂ³)`
+        : `Felsic-Granitic & Silicate Continental Crust (${densityGcm3.toFixed(2)} g/cmÂ³)`,
     craterlandHex: rgbToHex(lerpRgbTuple([104, 98, 92], [86, 84, 82], maficFactor)),
     alluvialHex: rgbToHex(lerpRgbTuple([118, 98, 76], [98, 84, 68], maficFactor)),
     lowlandHex: rgbToHex(lowRgb),
@@ -875,8 +778,8 @@ export function computeLocalBoilingPointK(
     return Math.min(240.0, 122.0 / Math.max(0.45, 1 - Math.log(P / 1.01325) / 9.8));
   }
   if (key === 'NH3-H2O') {
-    // Aqueous ammonia-water (NH3-H2O) seas do NOT boil at -33.3°C (239.8 K, pure anhydrous NH3);
-    // strong H-bonding in H2O elevates the mixture's boiling curve to ~345–373 K at 1 atm (critical point ~605 K).
+    // Aqueous ammonia-water (NH3-H2O) seas do NOT boil at -33.3Â°C (239.8 K, pure anhydrous NH3);
+    // strong H-bonding in H2O elevates the mixture's boiling curve to ~345â€“373 K at 1 atm (critical point ~605 K).
     if (P < 0.0061) return 176.0;
     return Math.min(605.0, 350.0 / Math.max(0.45, 1 - Math.log(P / 1.01325) / 12.6));
   }
@@ -891,34 +794,6 @@ export function computeLocalBoilingPointK(
   if (P < 0.0061) return 273.15;
   return Math.min(647.1, 373.15 / Math.max(0.45, 1 - Math.log(P / 1.01325) / 13.1));
 }
-
-// Note: Biomes 3, 4, 5, 6 dynamically adapt their color & name via floraPalette in sampleSurfacePoint and map rendering!
-export const BIOMES = [
-  { id: 0, name: 'Abyssal Trench', color: '#041230', isWater: true },
-  { id: 1, name: 'Deep Ocean', color: '#0a306c', isWater: true },
-  { id: 2, name: 'Continental Shelf / Shallows', color: '#1880c6', isWater: true },
-  { id: 3, name: 'Coastal Alluvial Basin', color: '#6b5b47', isWater: false },
-  { id: 4, name: 'Lowland Silicate Plains', color: '#8c7355', isWater: false },
-  { id: 5, name: 'Temperate Continental Basin', color: '#786248', isWater: false },
-  { id: 6, name: 'High-Latitude Rocky Steppe', color: '#6c5a49', isWater: false },
-  { id: 7, name: 'Tundra / Permafrost', color: '#706b63', isWater: false },
-  { id: 8, name: 'Polar Glacial Ice', color: '#dce8f5', isWater: false },
-  { id: 9, name: 'Arid Steppe / Scrub', color: '#9d7c44', isWater: false },
-  { id: 10, name: 'Hyper-Arid Dunes / Desert', color: '#c49a4f', isWater: false },
-  { id: 11, name: 'High Plateau / Badlands', color: '#885834', isWater: false },
-  { id: 12, name: 'Mountain Cordillera', color: '#605553', isWater: false },
-  { id: 13, name: 'Alpine Glacial Peaks', color: '#edf2f7', isWater: false },
-  { id: 14, name: 'Basalt Volcanic Crust', color: '#261914', isWater: false },
-  { id: 15, name: 'Active Lava Caldera & Fissure', color: '#ffa21a', isWater: false },
-  { id: 16, name: 'Regolith Impact Craterlands', color: '#5b6472', isWater: false },
-  { id: 17, name: 'Hydrocarbon Methane Sea', color: '#4a260b', isWater: true },
-  { id: 18, name: 'Cryovolcanic Nitrogen Plains', color: '#c8d3e0', isWater: false },
-  { id: 19, name: 'Supercritical Water Cloud Deck (Class II)', color: '#dbeafe', isWater: false },
-  { id: 20, name: 'Gas Giant Cloud Deck (Continuous Envelope)', color: '#b88656', isWater: false },
-  { id: 21, name: 'Cryotectonic Ice Fissure (Linea)', color: '#3b7ea1', isWater: false },
-  { id: 22, name: 'Active Volcanic Shield & Lava Caldera', color: '#f97316', isWater: false },
-  { id: 23, name: 'Algal Sea', color: '#1b7a5e', isWater: true },
-];
 
 // Fast PRNG
 function createPrng(seed: number) {
@@ -1030,9 +905,9 @@ function generateSphericalCraters(
     // Steep power-law size distribution: many small craters, very few larger basins
     const sizeRoll = Math.pow(craterPrng(), 2.65);
     // Base radii shrunk substantially:
-    // - Small worlds (angularScale ~ 0.52): minRad ~ 0.016 rad (~0.9°), maxRad ~ 0.109 rad (~6.2°)
-    // - Mid-sized worlds (angularScale ~ 0.30): minRad ~ 0.012 rad (~0.7°), maxRad ~ 0.063 rad (~3.6°)
-    // - Large worlds (angularScale ~ 0.16): minRad ~ 0.009 rad (~0.5°), maxRad ~ 0.034 rad (~1.9°)
+    // - Small worlds (angularScale ~ 0.52): minRad ~ 0.016 rad (~0.9Â°), maxRad ~ 0.109 rad (~6.2Â°)
+    // - Mid-sized worlds (angularScale ~ 0.30): minRad ~ 0.012 rad (~0.7Â°), maxRad ~ 0.063 rad (~3.6Â°)
+    // - Large worlds (angularScale ~ 0.16): minRad ~ 0.009 rad (~0.5Â°), maxRad ~ 0.034 rad (~1.9Â°)
     const minRad = (pBar < 0.01 ? 0.007 : 0.010) + 0.017 * angularScale;
     const maxRad = 0.21 * angularScale;
     const radiusRad = minRad + sizeRoll * (maxRad - minRad);
@@ -1460,42 +1335,6 @@ export function deriveAtmosphericSkyColors(
     horizon: `rgb(${hr}, ${hg}, ${hb})`,
     hazeFactor: Math.min(1.0, 0.22 + p * 0.35),
   };
-}
-
-export type SurfaceMapLayerType =
-  | 'satellite'
-  | 'clouds'
-  | 'biomes'
-  | 'topography'
-  | 'temperature'
-  | 'moisture'
-  | 'plates';
-
-const surfaceModelCache = new Map<string, PlanetarySurfaceModel>();
-const iconSurfaceModelCache = new Map<string, PlanetarySurfaceModel>();
-
-export function computeSurfaceModelCacheKey(
-  planet: RealisticPlanetBody,
-  moon?: RealisticMoon | null,
-  zone?: RealisticPlanetaryZone | null,
-  stars?: RealisticStarNode[] | null
-): string {
-  const isMoon = Boolean(moon);
-  const resolved = resolveHostStarForBody(planet, zone, stars);
-  const starTeff = resolved.star?.Teff ?? resolved.starTeff;
-  return isMoon
-    ? `moon_${moon?.id || moon?.name}_${moon?.moonClass}_${moon?.radiusKm}_${moon?.gravityG}_${moon?.rockFrac}_${moon?.iceFrac}_${moon?.densityGcm3}_${moon?.surfaceTempK}_${moon?.pressureBar}_${moon?.hydrosphere?.coveragePct}_${starTeff}`
-    : `planet_${planet.a}_${planet.massEarth}_${planet.radiusEarth}_${planet.gravityG}_${planet.planetClass}_${planet.rockFrac}_${planet.iceFrac}_${planet.densityGcm3}_${planet.surfaceTempK}_${planet.pressureBar}_${planet.hydrosphere?.coveragePct}_${starTeff}`;
-}
-
-export function getCachedPlanetarySurfaceModel(
-  planet: RealisticPlanetBody,
-  moon?: RealisticMoon | null,
-  zone?: RealisticPlanetaryZone | null,
-  stars?: RealisticStarNode[] | null
-): PlanetarySurfaceModel | null {
-  const key = computeSurfaceModelCacheKey(planet, moon, zone, stars);
-  return surfaceModelCache.get(key) || null;
 }
 
 /**
@@ -2115,7 +1954,7 @@ export function generatePlanetarySurfaceModel(
           }
         }
 
-        // 3. Circumpolar Cyclonic Vortex Collar (Hexagonal / Rosette Polar Jet at |lat| > 72°)
+        // 3. Circumpolar Cyclonic Vortex Collar (Hexagonal / Rosette Polar Jet at |lat| > 72Â°)
         const absLat = Math.abs(lat);
         if (absLat > 71) {
           const lonRad = (lon * Math.PI) / 180;
@@ -2786,7 +2625,7 @@ export function generatePlanetarySurfaceModel(
           Math.exp(-Math.pow(effAbsLat / 38.0, 2)) * 0.24 -
           Math.exp(-Math.pow((effAbsLat - 72.0) / 18.0, 2)) * 0.26;
       } else {
-        // Earth-like 3-cell circulation: ITCZ equatorial belt, subtropical high-pressure desert belt (~25°), Ferrel storm track (~52°)
+        // Earth-like 3-cell circulation: ITCZ equatorial belt, subtropical high-pressure desert belt (~25Â°), Ferrel storm track (~52Â°)
         const itczBoost = Math.exp(-Math.pow(effAbsLat / 14.5, 2)) * 0.26;
         const hadleyDip = Math.exp(-Math.pow((effAbsLat - 25.0) / 11.5, 2)) * 0.34;
         const ferrelBoost = Math.exp(-Math.pow((effAbsLat - 52.0) / 14.0, 2)) * 0.18;
@@ -3700,14 +3539,6 @@ export function resolveSolidBiomeColorHex(
   return (BIOMES.find((bm) => bm.id === biomeId) || BIOMES[4]).color;
 }
 
-export interface GasGiantStormPalette {
-  greatOvalName: string;
-  coreRgb: [number, number, number];
-  collarRgb: [number, number, number];
-  supercellRgb: [number, number, number];
-  polarRgb: [number, number, number];
-}
-
 export function resolveGasGiantStormColors(
   atmospherePalette: AtmosphereCloudPalette,
   isSupercritical: boolean,
@@ -4425,542 +4256,6 @@ export function evaluateSurfaceMapBilinear(
   };
 }
 
-export interface RenderProjectedGlobeOptions {
-  activeLayer?: SurfaceMapLayerType;
-  showCloudsOverlay?: boolean;
-  showGrid?: boolean;
-  rotYaw?: number;
-  rotPitch?: number;
-  transparentBg?: boolean;
-  includeRings?: boolean;
-  selectedCoords?: { lat: number; lon: number } | null;
-  goldbergOverlay?: {
-    texelTileId: Uint16Array;
-    cells: ReadonlyArray<{
-      unitVec: [number, number, number];
-      neighbors: number[];
-      isPentagon: boolean;
-    }>;
-    selectedTileId?: number | null;
-    hoveredTileId?: number | null;
-  } | null;
-}
-
-/**
- * Projects the generated 360x180 planetary surface model onto a 3D sphere with:
- * - Satellite base (topography normal-map relief + biomes + craters + cracks + volcanoes)
- * - Cloud & atmosphere overlay (proportional to atmospheric density, or 100% for Sudarsky/Class-II fluid worlds)
- * - Outer atmospheric halo glow & Fresnel limb scattering
- * - Optional planetary ring system & coordinate grid / landing marker
- */
-export function renderSurfaceProjectedGlobeToCanvas(
-  canvas: HTMLCanvasElement,
-  surfaceModel: PlanetarySurfaceModel,
-  planet: RealisticPlanetBody,
-  moon: RealisticMoon | null | undefined,
-  options: RenderProjectedGlobeOptions = {}
-): { cx: number; cy: number; R: number } {
-  const ctx = canvas.getContext('2d');
-  const W = canvas.width;
-  const H = canvas.height;
-  const activeBody = moon || planet;
-  const isMoon = Boolean(moon);
-  const includeRings = options.includeRings ?? !isMoon;
-  const hasRings = Boolean(!isMoon && includeRings && (planet.rings || surfaceModel.hasRings));
-  const transparentBg = options.transparentBg ?? false;
-  const activeLayer = options.activeLayer ?? 'satellite';
-  const showCloudsOverlay = options.showCloudsOverlay ?? true;
-  const showGrid = options.showGrid ?? false;
-  const rotYaw = options.rotYaw ?? 0;
-  const rotPitch = options.rotPitch ?? 0;
-
-  const cx = W * 0.5;
-  const cy = H * 0.5;
-  const R = Math.min(W, H) * (hasRings ? 0.34 : transparentBg ? 0.44 : 0.41);
-
-  if (!ctx) return { cx, cy, R };
-
-  const img = ctx.createImageData(W, H);
-  const data = img.data;
-
-  const isBlankSurfaceLayer =
-    surfaceModel.isNoSurface &&
-    (activeLayer === 'biomes' || activeLayer === 'topography' || activeLayer === 'moisture' || activeLayer === 'plates');
-
-  // Starlight direction vector in world space
-  const isTidallyLockedPlanet = !isMoon && (planet.spinState || '').includes('1:1');
-  const lx = isTidallyLockedPlanet ? -0.52 : -0.58;
-  const ly = isTidallyLockedPlanet ? -0.18 : -0.32;
-  const lz = isTidallyLockedPlanet ? 0.835 : 0.748;
-
-  const cosYaw = Math.cos(rotYaw);
-  const sinYaw = Math.sin(rotYaw);
-  const cosPitch = Math.cos(rotPitch);
-  const sinPitch = Math.sin(rotPitch);
-
-  // Transform starlight into camera space for rim/halo & specular glint
-  const laX = lx * cosYaw - lz * sinYaw;
-  const laZ = lx * sinYaw + lz * cosYaw;
-  const lCamX = laX;
-  const lCamY = ly * cosPitch + laZ * sinPitch;
-  const lCamZ = -ly * sinPitch + laZ * cosPitch;
-
-  // Axial tilt
-  const tiltDeg = activeBody.axialTiltDeg ?? 0;
-  const tiltRad = (Math.max(0, Math.min(90, tiltDeg)) * Math.PI) / 180;
-  const cTilt = Math.cos(tiltRad * 0.38);
-  const sTilt = Math.sin(tiltRad * 0.38);
-
-  // Ring geometry in 3D camera space
-  const ringTiltRad = ((22 + (surfaceModel.seed % 18)) * Math.PI) / 180;
-  const sinT = Math.sin(ringTiltRad);
-  const cosT = Math.cos(ringTiltRad);
-  const rInner = R * (planet.ringSystem ? planet.ringSystem.innerRadiusRp : 1.24);
-  const rOuter = R * (planet.ringSystem ? Math.min(2.25, planet.ringSystem.outerRadiusRp) : 1.88);
-  const rnaX = -sinT * -sinYaw;
-  const rnaZ = -sinT * cosYaw;
-  const rNormX = rnaX;
-  const rNormY = cosT * cosPitch + rnaZ * sinPitch;
-  const rNormZ = -cosT * sinPitch + rnaZ * cosPitch;
-
-  // Atmospheric glow color & strength (Rayleigh blue or cool aerosol grey)
-  const pBar = activeBody.pressureBar;
-  const hasAtmoGlow = surfaceModel.isNoSurface || (pBar !== null && pBar !== undefined && pBar > 0.005);
-  const atmoGlowRgb: [number, number, number] = surfaceModel.isSupercritical
-    ? [72, 162, 248]
-    : surfaceModel.isNoSurface
-    ? surfaceModel.atmospherePalette.bandLightRgb
-    : surfaceModel.atmospherePalette.atmoRgb[0] +
-        surfaceModel.atmospherePalette.atmoRgb[1] +
-        surfaceModel.atmospherePalette.atmoRgb[2] >
-      30
-    ? surfaceModel.atmospherePalette.atmoRgb
-    : [88, 172, 252];
-  const atmoGlowStrength = surfaceModel.isNoSurface
-    ? 0.85
-    : hasAtmoGlow
-    ? Math.min(0.88, Math.max(0.22, 0.25 + surfaceModel.cloudOpacity * 0.65))
-    : 0;
-
-  // Host star RGB tint
-  const starHex = (surfaceModel.starColorHex || '#fff4e6').replace('#', '');
-  const starNum = parseInt(starHex, 16) || 0xfff4e6;
-  const starR = (starNum >> 16) & 255;
-  const starG = (starNum >> 8) & 255;
-  const starB = starNum & 255;
-
-  for (let py = 0; py < H; py++) {
-    for (let px = 0; px < W; px++) {
-      const pIdx = (py * W + px) * 4;
-      const dx = px - cx;
-      const dy = py - cy;
-      const distSq = dx * dx + dy * dy;
-      const dist = Math.sqrt(distSq);
-
-      // Space background & subtle starfield
-      let bgR = 5;
-      let bgG = 8;
-      let bgB = 16;
-      if (!transparentBg) {
-        const starHash = hash2D(px, py, surfaceModel.seed);
-        if (starHash > 0.9978) {
-          const br = Math.round(140 + 115 * ((starHash - 0.9978) / 0.0022));
-          bgR = br;
-          bgG = br;
-          bgB = Math.min(255, br + 20);
-        }
-      }
-
-      // Check 3D Ring Intersection
-      let ringAlpha = 0;
-      let ringR = 0;
-      let ringG = 0;
-      let ringB = 0;
-      let ringZ = 0;
-
-      if (hasRings) {
-        const nzPlane = Math.abs(rNormZ) < 0.04 ? (rNormZ >= 0 ? 0.04 : -0.04) : rNormZ;
-        ringZ = -(dx * rNormX + dy * rNormY) / nzPlane;
-        const r3d = Math.sqrt(dx * dx + dy * dy + ringZ * ringZ);
-        if (r3d >= rInner && r3d <= rOuter) {
-          const u = (r3d - rInner) / (rOuter - rInner);
-          const band1 = Math.sin(u * 28 + (surfaceModel.seed % 7)) * 0.5 + 0.5;
-          const band2 = Math.sin(u * 74 + 1.7) * 0.5 + 0.5;
-          const cassiniGap = Math.abs(u - 0.62) < 0.045 ? 0.12 : 1.0;
-          const tau = surfaceModel.ringTau || 0.45;
-          const baseRingAlpha = Math.max(0.18, Math.min(0.68, 0.18 + 0.42 * Math.sqrt(Math.min(1.2, tau / 1.5))));
-          ringAlpha = baseRingAlpha * (0.45 + 0.35 * band1 + 0.2 * band2) * cassiniGap * Math.sin(u * Math.PI);
-
-          const dotL = dx * lCamX + dy * lCamY + ringZ * lCamZ;
-          const perpSq = Math.max(0, r3d * r3d - dotL * dotL);
-          const shadowFactor =
-            dotL < 0 && perpSq < R * R * 0.96
-              ? Math.max(0.12, Math.min(1.0, (Math.sqrt(perpSq) - R * 0.86) / (R * 0.12)))
-              : 1.0;
-
-          const isIcyRing = (planet.rings || '').includes('Icy') || (planet.rings || '').includes('Major');
-          ringR = (isIcyRing ? 215 : 182) * (0.78 + 0.22 * band1) * shadowFactor;
-          ringG = (isIcyRing ? 208 : 158) * (0.78 + 0.22 * band1) * shadowFactor;
-          ringB = (isIcyRing ? 195 : 132) * (0.78 + 0.22 * band1) * shadowFactor;
-        }
-      }
-
-      // Outside sphere: render outer atmospheric halo glow + rings
-      if (dist > R) {
-        const haloDist = (dist - R) / (R * 0.18);
-        let haloAlpha = 0;
-        if (hasAtmoGlow && haloDist < 1.0 && !isBlankSurfaceLayer) {
-          const sunSide = Math.max(0.18, Math.min(1.0, ((dx / dist) * lCamX + (dy / dist) * lCamY + 0.4) * 0.85));
-          haloAlpha = Math.pow(1 - haloDist, 2.3) * sunSide * atmoGlowStrength * 0.78;
-        }
-
-        if (transparentBg) {
-          const totA = Math.max(0, Math.min(1, haloAlpha + ringAlpha * (1 - haloAlpha)));
-          if (totA <= 0.01) {
-            data[pIdx + 3] = 0;
-            continue;
-          }
-          const outR = (atmoGlowRgb[0] * haloAlpha + ringR * ringAlpha * (1 - haloAlpha)) / totA;
-          const outG = (atmoGlowRgb[1] * haloAlpha + ringG * ringAlpha * (1 - haloAlpha)) / totA;
-          const outB = (atmoGlowRgb[2] * haloAlpha + ringB * ringAlpha * (1 - haloAlpha)) / totA;
-          data[pIdx] = Math.round(outR);
-          data[pIdx + 1] = Math.round(outG);
-          data[pIdx + 2] = Math.round(outB);
-          data[pIdx + 3] = Math.round(totA * 255);
-          continue;
-        } else {
-          if (haloAlpha > 0) {
-            bgR = Math.round(bgR + (atmoGlowRgb[0] - bgR) * haloAlpha);
-            bgG = Math.round(bgG + (atmoGlowRgb[1] - bgG) * haloAlpha);
-            bgB = Math.round(bgB + (atmoGlowRgb[2] - bgB) * haloAlpha);
-          }
-          if (ringAlpha > 0) {
-            bgR = Math.round(bgR + (ringR - bgR) * ringAlpha);
-            bgG = Math.round(bgG + (ringG - bgG) * ringAlpha);
-            bgB = Math.round(bgB + (ringB - bgB) * ringAlpha);
-          }
-          data[pIdx] = bgR;
-          data[pIdx + 1] = bgG;
-          data[pIdx + 2] = bgB;
-          data[pIdx + 3] = 255;
-          continue;
-        }
-      }
-
-      // Inside sphere: compute 3D unit normal in camera space (nx, ny, nz)
-      const nx = dx / R;
-      const ny = -dy / R; // +ny is North (up on screen)
-      const nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
-
-      // Rotate camera normal into 3D world space (wx, wy, wz)
-      const y1 = ny * cosPitch - nz * sinPitch;
-      const z1 = ny * sinPitch + nz * cosPitch;
-      const wx = nx * cosYaw + z1 * sinYaw;
-      const wy = y1;
-      const wz = -nx * sinYaw + z1 * cosYaw;
-
-      // Apply axial tilt to get planetary body coordinates (sx, sy, sz)
-      const sx = wx * cTilt - wy * sTilt;
-      const sy = Math.max(-1, Math.min(1, wx * sTilt + wy * cTilt));
-      const sz = wz;
-
-      // Convert 3D spherical point (sx, sy, sz) to (lat, lon) in degrees:
-      // At yaw=0, pitch=0, tilt=0: center of disk is (nx=0, ny=0, nz=1) -> (sx=0, sy=0, sz=1) -> lat=0, lon=0!
-      const latDeg = (Math.asin(sy) * 180) / Math.PI;
-      const lonDeg = (Math.atan2(sx, sz) * 180) / Math.PI;
-
-      const mapX = (((lonDeg + 180) % 360) + 360) % 360;
-      const mapY = Math.max(0, Math.min(179.0, 90 - latDeg));
-
-      // Sample the surface generator texel (use fast single-tap lookup for small overview icons where 1px > 3.5 deg)
-      // For 'satellite' on the 3D globe, we apply 3D normal-map bump relief directly in 3D sphere lighting below
-      const texel =
-        W <= 72
-          ? evaluateSurfaceMapTexel(
-              surfaceModel,
-              Math.floor(mapX),
-              Math.floor(mapY),
-              activeLayer,
-              showCloudsOverlay,
-              activeLayer !== 'satellite'
-            )
-          : evaluateSurfaceMapBilinear(
-              surfaceModel,
-              mapX,
-              mapY,
-              activeLayer,
-              showCloudsOverlay,
-              activeLayer !== 'satellite'
-            );
-
-      if (isBlankSurfaceLayer) {
-        data[pIdx] = texel.r;
-        data[pIdx + 1] = texel.g;
-        data[pIdx + 2] = texel.b;
-        data[pIdx + 3] = 255;
-        continue;
-      }
-
-      // Compute 3D spherical illumination + normal-map relief bump in camera/world space
-      const globeCraterMult =
-        !surfaceModel.isNoSurface && !texel.isWater && surfaceModel.cloudOpacity < 0.35
-          ? 0.85 + 0.32 * (surfaceModel.craterProminence || 1.0)
-          : 1.0;
-      const bumpScale =
-        (surfaceModel.isNoSurface
-          ? 8
-          : texel.isWater && !(surfaceModel.isMoltenWorld || surfaceModel.seaPalette.solventKey === 'Silicate Magma')
-          ? 0
-          : 38) * globeCraterMult;
-      const bNx = wx - texel.dhdx * bumpScale * 0.45;
-      const bNy = wy + texel.dhdy * bumpScale * 0.45;
-      const bNz = wz;
-      const bLen = Math.sqrt(bNx * bNx + bNy * bNy + bNz * bNz) || 1;
-
-      const ndotl = (bNx * lx + bNy * ly + bNz * lz) / bLen;
-      const smoothNdotL = wx * lx + wy * ly + wz * lz;
-
-      // In data layers (biomes, topography, temperature, moisture, plates), keep nightside brighter so the user can inspect the full globe
-      const isDataLayer = activeLayer !== 'satellite' && activeLayer !== 'clouds';
-      const ambientMin = isDataLayer ? 0.58 : 0.08;
-      const atmoScatter = hasAtmoGlow ? 0.16 : 0.04;
-      const diff = isDataLayer
-        ? Math.max(ambientMin, Math.min(1.08, 0.68 + 0.38 * ndotl))
-        : Math.max(ambientMin, Math.min(1.06, (ndotl + atmoScatter) / (1 + atmoScatter)));
-
-      let litR = texel.r * diff * (0.84 + 0.16 * (starR / 255));
-      let litG = texel.g * diff * (0.84 + 0.16 * (starG / 255));
-      let litB = texel.b * diff * (0.84 + 0.16 * (starB / 255));
-
-      // Specular glint on liquid seas in 'satellite' mode
-      if (activeLayer === 'satellite' && texel.isWater && smoothNdotL > 0) {
-        const hx = lCamX;
-        const hy = -lCamY;
-        const hz = lCamZ + 1.0;
-        const hLen = Math.sqrt(hx * hx + hy * hy + hz * hz) || 1;
-        const ndoth = Math.max(0, (nx * hx + ny * hy + nz * hz) / hLen);
-        // Attenuate ocean glint under thick cloud decks
-        const cloudAtten = showCloudsOverlay ? Math.max(0.1, 1.0 - surfaceModel.cloudOpacity * 0.75) : 1.0;
-        const spec = Math.pow(ndoth, 22) * 0.65 * cloudAtten;
-        litR += 235 * spec;
-        litG += 245 * spec;
-        litB += 255 * spec;
-      }
-
-      // Self-luminous volcanic calderas, molten oceans, & magma fissures glow even on the nightside
-      if (texel.isSelfLuminous) {
-        litR = Math.max(litR, texel.r * 0.92);
-        litG = Math.max(litG, texel.g * 0.92);
-        litB = Math.max(litB, texel.b * 0.92);
-      }
-
-      // Atmospheric Fresnel Limb Glow (inner rim scattering)
-      if (hasAtmoGlow && (activeLayer === 'satellite' || activeLayer === 'clouds')) {
-        const fresnel = Math.pow(1 - nz, 2.5);
-        const sunRim = Math.max(0.22, Math.min(0.95, (smoothNdotL + 0.48) * 0.78));
-        const limbStrength = fresnel * sunRim * atmoGlowStrength * 0.82;
-        litR = litR + (atmoGlowRgb[0] - litR) * limbStrength;
-        litG = litG + (atmoGlowRgb[1] - litG) * limbStrength;
-        litB = litB + (atmoGlowRgb[2] - litB) * limbStrength;
-      }
-
-      // Optional Lat/Lon Grid lines on the 3D Globe
-      if (showGrid) {
-        const nearParallel = Math.abs(((latDeg + 90) % 30) - 15) > 14.35;
-        const nearMeridian = Math.abs(((lonDeg + 180) % 60) - 30) > 29.25;
-        const nearEquator = Math.abs(latDeg) < 0.65;
-        const nearPrime = Math.abs(lonDeg) < 0.65;
-        if (nearEquator || nearPrime) {
-          litR = litR * 0.6 + 56 * 0.4;
-          litG = litG * 0.6 + 189 * 0.4;
-          litB = litB * 0.6 + 248 * 0.4;
-        } else if (nearParallel || nearMeridian) {
-          litR = litR * 0.82 + 255 * 0.18;
-          litG = litG * 0.82 + 255 * 0.18;
-          litB = litB * 0.82 + 255 * 0.18;
-        }
-      }
-
-      // Optional Goldberg Polyhedron Hex/Pentagon Tile Grid Overlay on the 3D Globe
-      if (options.goldbergOverlay && !isBlankSurfaceLayer) {
-        const gb = options.goldbergOverlay;
-        const seedIdx = Math.floor(mapY) * 360 + Math.floor(mapX);
-        const seedId = gb.texelTileId[seedIdx] || 0;
-        const cells = gb.cells;
-        let bestId = seedId;
-        const sv = cells[seedId].unitVec;
-        let bestDot = sx * sv[0] + sy * sv[1] + sz * sv[2];
-        let secondId = seedId;
-        let secondDot = -2;
-
-        const nbs = cells[seedId].neighbors;
-        for (let i = 0; i < nbs.length; i++) {
-          const cid = nbs[i];
-          const cv = cells[cid].unitVec;
-          const dot = sx * cv[0] + sy * cv[1] + sz * cv[2];
-          if (dot > bestDot) {
-            secondDot = bestDot;
-            secondId = bestId;
-            bestDot = dot;
-            bestId = cid;
-          } else if (dot > secondDot) {
-            secondDot = dot;
-            secondId = cid;
-          }
-        }
-        if (bestId !== seedId) {
-          const nbs2 = cells[bestId].neighbors;
-          for (let i = 0; i < nbs2.length; i++) {
-            const cid = nbs2[i];
-            if (cid === bestId) continue;
-            const cv = cells[cid].unitVec;
-            const dot = sx * cv[0] + sy * cv[1] + sz * cv[2];
-            if (dot > bestDot) {
-              secondDot = bestDot;
-              secondId = bestId;
-              bestDot = dot;
-              bestId = cid;
-            } else if (dot > secondDot) {
-              secondDot = dot;
-              secondId = cid;
-            }
-          }
-        }
-
-        const gap = Math.max(0, bestDot - secondDot);
-        const isSelTile = bestId === gb.selectedTileId;
-        const isHovTile = bestId === gb.hoveredTileId;
-        const isSelBorder = gap < 0.0028 && (isSelTile || secondId === gb.selectedTileId);
-        const isHovBorder = gap < 0.0025 && (isHovTile || secondId === gb.hoveredTileId);
-
-        if (isSelBorder) {
-          litR = litR * 0.2 + 56 * 0.8;
-          litG = litG * 0.2 + 189 * 0.8;
-          litB = litB * 0.2 + 248 * 0.8;
-        } else if (isHovBorder) {
-          litR = litR * 0.25 + 250 * 0.75;
-          litG = litG * 0.25 + 204 * 0.75;
-          litB = litB * 0.25 + 21 * 0.75;
-        } else if (gap < 0.0019) {
-          const isPent = cells[bestId].isPentagon;
-          const bAlpha = isPent ? 0.42 : 0.28;
-          litR = litR * (1 - bAlpha) + (isPent ? 251 : 226) * bAlpha;
-          litG = litG * (1 - bAlpha) + (isPent ? 191 : 232) * bAlpha;
-          litB = litB * (1 - bAlpha) + (isPent ? 36 : 240) * bAlpha;
-        } else if (isSelTile) {
-          litR = litR * 0.86 + 56 * 0.14;
-          litG = litG * 0.86 + 189 * 0.14;
-          litB = litB * 0.86 + 248 * 0.14;
-        } else if (isHovTile) {
-          litR = litR * 0.9 + 250 * 0.1;
-          litG = litG * 0.9 + 204 * 0.1;
-          litB = litB * 0.9 + 21 * 0.1;
-        }
-      }
-
-      // Front of ring (in front of sphere: ringZ > 0)
-      if (ringAlpha > 0 && ringZ > 0) {
-        litR = litR + (ringR - litR) * ringAlpha;
-        litG = litG + (ringG - litG) * ringAlpha;
-        litB = litB + (ringB - litB) * ringAlpha;
-      }
-
-      data[pIdx] = Math.max(0, Math.min(255, Math.round(litR)));
-      data[pIdx + 1] = Math.max(0, Math.min(255, Math.round(litG)));
-      data[pIdx + 2] = Math.max(0, Math.min(255, Math.round(litB)));
-      data[pIdx + 3] = 255;
-    }
-  }
-
-  ctx.putImageData(img, 0, 0);
-
-  // If selectedCoords is provided, project landing site marker onto visible hemisphere of the 3D globe
-  if (options.selectedCoords && !isBlankSurfaceLayer) {
-    const sLatRad = (options.selectedCoords.lat * Math.PI) / 180;
-    const sLonRad = (options.selectedCoords.lon * Math.PI) / 180;
-    const psx = Math.cos(sLatRad) * Math.sin(sLonRad);
-    const psy = Math.sin(sLatRad);
-    const psz = Math.cos(sLatRad) * Math.cos(sLonRad);
-
-    // Inverse axial tilt: (psx, psy, psz) -> world (wx, wy, wz)
-    const wx = psx * cTilt + psy * sTilt;
-    const wy = -psx * sTilt + psy * cTilt;
-    const wz = psz;
-
-    // Inverse yaw & pitch: world (wx, wy, wz) -> camera (nx, ny, nz)
-    const x1 = wx * cosYaw - wz * sinYaw;
-    const z1 = wx * sinYaw + wz * cosYaw;
-    const camNx = x1;
-    const camNy = wy * cosPitch + z1 * sinPitch;
-    const camNz = -wy * sinPitch + z1 * cosPitch;
-
-    if (camNz > 0.05) {
-      const mPx = cx + camNx * R;
-      const mPy = cy - camNy * R;
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.arc(mPx, mPy, 5.5, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.fillStyle = '#38bdf8';
-      ctx.beginPath();
-      ctx.arc(mPx, mPy, 1.8, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  return { cx, cy, R };
-}
-
-/**
- * Inverse-projects a 2D pixel click/hover (px, py) on the 3D Globe canvas into planetary (lat, lon) degrees,
- * or returns null if the pointer is outside the globe disk.
- */
-export function pickLatLonFromProjectedGlobe(
-  px: number,
-  py: number,
-  cx: number,
-  cy: number,
-  R: number,
-  rotYaw: number,
-  rotPitch: number,
-  axialTiltDeg = 0
-): { lat: number; lon: number } | null {
-  const dx = px - cx;
-  const dy = py - cy;
-  const distSq = dx * dx + dy * dy;
-  if (distSq > R * R) return null;
-
-  const nx = dx / R;
-  const ny = -dy / R;
-  const nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
-
-  const cosYaw = Math.cos(rotYaw);
-  const sinYaw = Math.sin(rotYaw);
-  const cosPitch = Math.cos(rotPitch);
-  const sinPitch = Math.sin(rotPitch);
-
-  const y1 = ny * cosPitch - nz * sinPitch;
-  const z1 = ny * sinPitch + nz * cosPitch;
-  const wx = nx * cosYaw + z1 * sinYaw;
-  const wy = y1;
-  const wz = -nx * sinYaw + z1 * cosYaw;
-
-  const tiltRad = (Math.max(0, Math.min(90, axialTiltDeg)) * Math.PI) / 180;
-  const cTilt = Math.cos(tiltRad * 0.38);
-  const sTilt = Math.sin(tiltRad * 0.38);
-
-  const sx = wx * cTilt - wy * sTilt;
-  const sy = Math.max(-1, Math.min(1, wx * sTilt + wy * cTilt));
-  const sz = wz;
-
-  const lat = Math.round((Math.asin(sy) * 180) / Math.PI);
-  const lon = Math.round((Math.atan2(sx, sz) * 180) / Math.PI);
-  return { lat: Math.max(-90, Math.min(90, lat)), lon: Math.max(-180, Math.min(180, lon)) };
-}
-
-
 /**
  * Samples exact telemetry at a given latitude (-90 to +90) and longitude (-180 to +180).
  */
@@ -5161,7 +4456,7 @@ export function sampleSurfacePoint(
     biomeName = isTholinIce ? 'Tholin-Stained Cryotectonic Fissure' : 'Cryotectonic Ice Fissure';
     biomeColor = isTholinIce ? '#6e3219' : '#3b7ea1';
   } else if (model.isIcyWorld && !isIceCell) {
-    biomeName = `Exposed Silicate Bedrock — ${biomeDef.name}`;
+    biomeName = `Exposed Silicate Bedrock â€” ${biomeDef.name}`;
   } else if (model.craterGrid[idx] > 0.35) {
     biomeName = `${biomeDef.name} (Impact Crater)`;
   } else {
@@ -5198,7 +4493,7 @@ export function sampleSurfacePoint(
     : elevationKm > 2.5
     ? 'Planum'
     : 'Vallis';
-  const featureName = `${prefix} ${hemisphere} (Lat ${Math.round(clampedLat)}°, Lon ${Math.round(normalizedLon)}°)`;
+  const featureName = `${prefix} ${hemisphere} (Lat ${Math.round(clampedLat)}Â°, Lon ${Math.round(normalizedLon)}Â°)`;
 
   return {
     lat: clampedLat,

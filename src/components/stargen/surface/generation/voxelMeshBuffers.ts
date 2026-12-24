@@ -6,18 +6,12 @@
  * zero-copy `Transferable` ArrayBuffers.
  */
 
-import { VoxelChunkData, computeIndexedVertexNormals } from './voxelSurfaceGen';
-import { BLOCK_META_BY_ID, VOXEL_BLOCK } from './voxelBlockTypes';
+import type { RawVoxelMeshBuffers, VoxelChunkData } from '../data/voxelData';
+import { computeIndexedVertexNormals } from './voxelSurfaceGen';
+import { BLOCK_META_BY_ID, VOXEL_BLOCK } from '../voxelBlockTypes';
 import { buildSurfaceNetsGeometryData } from './voxelSurfaceNets';
 
-export interface RawVoxelMeshBuffers {
-  positions: Float32Array;
-  normals: Float32Array;
-  colors: Float32Array;
-  uvs: Float32Array;
-  triangleCount: number;
-  vertexCount: number;
-}
+export type { RawVoxelMeshBuffers };
 
 const FACE_DEFS: Array<{
   dir: [number, number, number];
