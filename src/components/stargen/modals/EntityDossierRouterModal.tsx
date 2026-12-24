@@ -27,7 +27,8 @@ export interface EntityDossierRouterModalProps {
   getPlanetClaimInfo?: (
     planet: RealisticPlanetBody,
     zoneIdx: number,
-    bodyIdx: number
+    bodyIdx: number,
+    moonIdx?: number
   ) => {
     empire: SectorEmpire;
     key: string;
@@ -38,7 +39,8 @@ export interface EntityDossierRouterModalProps {
     zoneIdx: number,
     bodyIdx: number,
     designation?: ColonyDesignation,
-    empireId?: string
+    empireId?: string,
+    moonIdx?: number
   ) => void;
   onOpenSurfaceGen?: (target: PlanetarySurfaceTarget) => void;
 }
@@ -107,8 +109,9 @@ export const EntityDossierRouterModal: React.FC<EntityDossierRouterModalProps> =
   // 4. Planet & Moon Dossier Modal
   if (selectedEntity.kind === 'planet' || selectedEntity.kind === 'moon') {
     const hostPlanet = systemResult.zones[selectedEntity.zoneIdx]?.bodies[selectedEntity.bodyIdx] as RealisticPlanetBody | undefined;
+    const moonIdx = selectedEntity.kind === 'moon' ? selectedEntity.moonIdx : undefined;
     const claimInfo = (hostPlanet && getPlanetClaimInfo)
-      ? getPlanetClaimInfo(hostPlanet, selectedEntity.zoneIdx, selectedEntity.bodyIdx)
+      ? getPlanetClaimInfo(hostPlanet, selectedEntity.zoneIdx, selectedEntity.bodyIdx, moonIdx)
       : null;
 
     return (
@@ -125,7 +128,7 @@ export const EntityDossierRouterModal: React.FC<EntityDossierRouterModalProps> =
         planetClaimInfo={claimInfo}
         onToggleClaimPlanet={(des, empId) => {
           if (hostPlanet && onToggleClaimPlanet) {
-            onToggleClaimPlanet(hostPlanet, selectedEntity.zoneIdx, selectedEntity.bodyIdx, des, empId);
+            onToggleClaimPlanet(hostPlanet, selectedEntity.zoneIdx, selectedEntity.bodyIdx, des, empId, moonIdx);
           }
         }}
         onOpenSurfaceGen={onOpenSurfaceGen}

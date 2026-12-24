@@ -144,6 +144,15 @@ export function makePlanetKey(systemId: string, planetRole: string): string {
   return `${systemId}_${planetRole}`;
 }
 
+export function makeMoonKey(
+  systemId: string,
+  zoneIdx: number,
+  bodyIdx: number,
+  moonIdx: number
+): string {
+  return makePlanetKey(systemId, `z${zoneIdx}_p${bodyIdx + 1}_m${moonIdx + 1}`);
+}
+
 export function parsePlanetKey(planetKey: string): {
   systemId: string;
   planetRole: string;
@@ -155,6 +164,17 @@ export function parsePlanetKey(planetKey: string): {
   }
   const systemId = planetKey.substring(0, firstUnderscore);
   const planetRole = planetKey.substring(firstUnderscore + 1);
+
+  // Check if planetRole matches z{zoneIdx}_p{planetNum}_m{moonNum}
+  const matchMoon = planetRole.match(/^z(\d+)_p(\d+)_m(\d+)$/i);
+  if (matchMoon) {
+    const zIdx = parseInt(matchMoon[1], 10);
+    const pNum = parseInt(matchMoon[2], 10);
+    const mNum = parseInt(matchMoon[3], 10);
+    const starLetter = String.fromCharCode(65 + zIdx);
+    const label = `Star ${starLetter} · Planet ${pNum} · Moon ${mNum}`;
+    return { systemId, planetRole, label };
+  }
 
   // Check if planetRole matches z{zoneIdx}_p{planetNum}
   const matchZone = planetRole.match(/^z(\d+)_p(\d+)$/i);
@@ -220,7 +240,38 @@ export function generateRandomEmpire(
       if (homeworldPlanetKey) break;
     }
 
-    // 2. Fallback to first planet in zone 0 if no candidate world found
+    // 2. Next look for candidate habitable / ammonia / active biosphere moons
+    if (!homeworldPlanetKey) {
+      for (let zIdx = 0; zIdx < homeworldSystem.sysResult.zones.length; zIdx++) {
+        const z = homeworldSystem.sysResult.zones[zIdx];
+        for (let bIdx = 0; bIdx < z.bodies.length; bIdx++) {
+          const b = z.bodies[bIdx];
+          if (b.kind === 'planet' && Array.isArray(b.moons)) {
+            for (let mIdx = 0; mIdx < b.moons.length; mIdx++) {
+              const m = b.moons[mIdx];
+              const isPrimeMoon =
+                m.moonClass.includes('Habitable') ||
+                m.moonClass.includes('Ammonia') ||
+                m.moonClass.includes('Cryo-Ammonia') ||
+                m.hydrosphere?.solvent === 'NH3-H2O' ||
+                Boolean(m.hydrosphere?.biosphere) ||
+                (m.surfaceTempK >= 255 &&
+                  m.surfaceTempK <= 335 &&
+                  m.hydrosphere &&
+                  (m.hydrosphere.coveragePct || 0) > 5);
+              if (isPrimeMoon) {
+                homeworldPlanetKey = makeMoonKey(homeworldSystem.id, zIdx, bIdx, mIdx);
+                break;
+              }
+            }
+          }
+          if (homeworldPlanetKey) break;
+        }
+        if (homeworldPlanetKey) break;
+      }
+    }
+
+    // 3. Fallback to first planet in zone 0 if no candidate world found
     if (!homeworldPlanetKey) {
       for (let zIdx = 0; zIdx < homeworldSystem.sysResult.zones.length; zIdx++) {
         const z = homeworldSystem.sysResult.zones[zIdx];

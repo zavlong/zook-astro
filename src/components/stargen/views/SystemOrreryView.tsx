@@ -211,7 +211,8 @@ export interface SystemOrreryViewProps {
   getPlanetClaimInfo?: (
     b: RealisticPlanetBody,
     zoneIdx: number,
-    bIdx: number
+    bIdx: number,
+    moonIdx?: number
   ) => {
     empire: SectorEmpire;
     key: string;
@@ -2587,6 +2588,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                                     selectedEntity.bodyIdx === bIdx &&
                                     selectedEntity.moonIdx === mIdx;
                                   const isMoonSel = isMoonTracked || isMoonDossier;
+                                  const moonClaimInfo = getPlanetClaimInfo(b, zIdx, bIdx, mIdx);
 
                                   return (
                                     <g
@@ -2653,12 +2655,41 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                                           )
                                         }
                                         fill="none"
-                                        stroke="rgba(100,116,139,0.28)"
-                                        strokeWidth={0.7}
+                                        stroke={
+                                          moonClaimInfo
+                                            ? `${moonClaimInfo.empire.color}88`
+                                            : 'rgba(100,116,139,0.28)'
+                                        }
+                                        strokeWidth={moonClaimInfo ? 1.0 : 0.7}
                                         strokeDasharray="2,2"
                                       />
                                       {isMoonInView && (
                                         <>
+                                          {moonClaimInfo && (() => {
+                                            const mStR = mRad + 4.0;
+                                            const mStAng = orreryTimeYr * 11 + mIdx * 2.1 + bIdx;
+                                            const mStX = mxPos + Math.cos(mStAng) * mStR;
+                                            const mStY = myPos + Math.sin(mStAng) * mStR * 0.55;
+                                            const mCap = moonClaimInfo.designation === 'Capital';
+                                            return (
+                                              <g className="pointer-events-none">
+                                                <circle
+                                                  cx={mxPos}
+                                                  cy={myPos}
+                                                  r={mRad + 2.8}
+                                                  fill="none"
+                                                  stroke={moonClaimInfo.empire.color}
+                                                  strokeWidth={1.3}
+                                                  strokeDasharray={mCap ? undefined : '2,1.5'}
+                                                />
+                                                <g transform={`translate(${mStX.toFixed(1)}, ${mStY.toFixed(1)})`}>
+                                                  <line x1={-2.8} y1={0} x2={2.8} y2={0} stroke="#38bdf8" strokeWidth={0.9} />
+                                                  <circle r={mCap ? 1.9 : 1.5} fill="#0f172a" stroke={moonClaimInfo.empire.color} strokeWidth={0.9} />
+                                                  <circle r={0.65} fill={mCap ? '#fbbf24' : '#e2e8f0'} />
+                                                </g>
+                                              </g>
+                                            );
+                                          })()}
                                           {isMoonSel && (
                                             <circle
                                               cx={mxPos}

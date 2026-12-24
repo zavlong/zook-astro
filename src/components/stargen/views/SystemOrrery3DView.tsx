@@ -63,7 +63,8 @@ export interface SystemOrrery3DViewProps {
   getPlanetClaimInfo?: (
     b: RealisticPlanetBody,
     zoneIdx: number,
-    bIdx: number
+    bIdx: number,
+    moonIdx?: number
   ) => PlanetClaimInfo | null;
 }
 

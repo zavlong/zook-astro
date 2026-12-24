@@ -50,7 +50,8 @@ export interface SystemSchematicViewProps {
   getPlanetClaimInfo?: (
     b: RealisticPlanetBody,
     zoneIdx: number,
-    bIdx: number
+    bIdx: number,
+    moonIdx?: number
   ) => PlanetClaimInfo | null;
   /** Active player or inspector empire */
   currentEmpire?: SectorEmpire | null;
@@ -943,6 +944,9 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                         selectedEntity.zoneIdx === zIdx &&
                         selectedEntity.bodyIdx === bIdx &&
                         selectedEntity.moonIdx === mIdx;
+                      const moonClaimInfo = getPlanetClaimInfo
+                        ? getPlanetClaimInfo(b, zIdx, bIdx, mIdx)
+                        : null;
 
                       return (
                         <g
@@ -969,9 +973,33 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                           }}
                         >
                           <title>
+                            {moonClaimInfo ? `[${moonClaimInfo.designation}] ` : ''}
                             {m.name} ({m.moonClass})
                           </title>
                           <circle cx={bx} cy={my} r={mRad + 3} fill="transparent" />
+                          {moonClaimInfo && (() => {
+                            const mStX = bx + mRad + 5.5;
+                            const mStY = my - mRad * 0.4;
+                            const mCap = moonClaimInfo.designation === 'Capital';
+                            return (
+                              <g className="pointer-events-none">
+                                <circle
+                                  cx={bx}
+                                  cy={my}
+                                  r={mRad + 2.2}
+                                  fill="none"
+                                  stroke={moonClaimInfo.empire.color}
+                                  strokeWidth={1.3}
+                                  strokeDasharray={mCap ? undefined : '2.5,1.5'}
+                                />
+                                <g transform={`translate(${mStX.toFixed(1)}, ${mStY.toFixed(1)})`}>
+                                  <line x1={-3} y1={0} x2={3} y2={0} stroke="#38bdf8" strokeWidth={0.9} />
+                                  <circle r={mCap ? 2.0 : 1.6} fill="#0f172a" stroke={moonClaimInfo.empire.color} strokeWidth={0.9} />
+                                  <circle r={0.7} fill={mCap ? '#fbbf24' : '#e2e8f0'} />
+                                </g>
+                              </g>
+                            );
+                          })()}
                           {isMoonSel && (
                             <circle
                               cx={bx}

@@ -16,6 +16,7 @@ import {
   generateRandomEmpire,
   generateRandomEthicsAndGov,
   makePlanetKey,
+  makeMoonKey,
   ColonyDesignation,
 } from '../../core/generation/empireGen';
 import { SectorHexSystem } from '../../core/generation/sectorHex';
@@ -143,7 +144,38 @@ export const SpawnEmpireModal: React.FC<SpawnEmpireModalProps> = ({
         if (homeworldPlanetKey) break;
       }
 
-      // 2. Fallback to first planet if no candidate matched
+      // 2. Next check candidate habitable / ammonia / active biosphere moons
+      if (!homeworldPlanetKey) {
+        for (let zIdx = 0; zIdx < homeworldSystem.sysResult.zones.length; zIdx++) {
+          const z = homeworldSystem.sysResult.zones[zIdx];
+          for (let bIdx = 0; bIdx < z.bodies.length; bIdx++) {
+            const b = z.bodies[bIdx];
+            if (b.kind === 'planet' && Array.isArray(b.moons)) {
+              for (let mIdx = 0; mIdx < b.moons.length; mIdx++) {
+                const m = b.moons[mIdx];
+                const isPrimeMoon =
+                  m.moonClass.includes('Habitable') ||
+                  m.moonClass.includes('Ammonia') ||
+                  m.moonClass.includes('Cryo-Ammonia') ||
+                  m.hydrosphere?.solvent === 'NH3-H2O' ||
+                  Boolean(m.hydrosphere?.biosphere) ||
+                  (m.surfaceTempK >= 255 &&
+                    m.surfaceTempK <= 335 &&
+                    m.hydrosphere &&
+                    (m.hydrosphere.coveragePct || 0) > 5);
+                if (isPrimeMoon) {
+                  homeworldPlanetKey = makeMoonKey(homeworldSystem.id, zIdx, bIdx, mIdx);
+                  break;
+                }
+              }
+            }
+            if (homeworldPlanetKey) break;
+          }
+          if (homeworldPlanetKey) break;
+        }
+      }
+
+      // 3. Fallback to first planet if no candidate matched
       if (!homeworldPlanetKey) {
         for (let zIdx = 0; zIdx < homeworldSystem.sysResult.zones.length; zIdx++) {
           const z = homeworldSystem.sysResult.zones[zIdx];

@@ -113,6 +113,8 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
   useEffect(() => {
     if (planetClaimInfo?.designation) {
       setSelectedDesignation(planetClaimInfo.designation);
+    } else {
+      setSelectedDesignation('Colony');
     }
     if (planetClaimInfo?.empire?.id) {
       setTargetEmpireId(planetClaimInfo.empire.id);
@@ -121,7 +123,7 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
     } else if (sectorEmpires[0]?.id) {
       setTargetEmpireId(sectorEmpires[0].id);
     }
-  }, [planetClaimInfo, currentEmpire, sectorEmpires]);
+  }, [selectedEntity, planetClaimInfo?.key, planetClaimInfo?.designation, planetClaimInfo?.empire?.id, currentEmpire?.id, sectorEmpires]);
 
   sanitizeRealisticSystem(systemResult);
   const zone = systemResult.zones[selectedEntity.zoneIdx];
@@ -1143,8 +1145,7 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
         {/* ============================================================================ */}
         {/* IMPERIAL SOVEREIGNTY & COLONY ADMINISTRATION CARD                           */}
         {/* ============================================================================ */}
-        {(!isMoon || planetClaimInfo) && (
-          <div
+        <div
             className="p-3.5 rounded-xl border font-mono text-xs flex flex-col gap-2.5 transition shadow-lg"
             style={{
               backgroundColor: planetClaimInfo ? `${planetClaimInfo.empire.color}15` : '#131a26',
@@ -1173,7 +1174,11 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
                     backgroundColor: `${planetClaimInfo.empire.color}25`,
                   }}
                 >
-                  {planetClaimInfo.designation === 'Capital' ? '👑 Capital World' : `🚩 ${planetClaimInfo.designation}`}
+                  {planetClaimInfo.designation === 'Capital'
+                    ? isMoon
+                      ? '👑 Capital Moon'
+                      : '👑 Capital World'
+                    : `🚩 ${planetClaimInfo.designation}`}
                 </span>
               ) : (
                 <span className="px-2 py-0.5 rounded text-[10px] text-slate-400 bg-slate-900 border border-slate-800">
@@ -1245,10 +1250,10 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
                         type="button"
                         onClick={() => onToggleClaimPlanet(undefined, planetClaimInfo.empire.id)}
                         className="w-full sm:w-auto py-1.5 px-3 rounded-lg bg-rose-950/40 hover:bg-rose-900/60 border border-rose-800/60 text-rose-300 text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer"
-                        title="Relinquish sovereignty over this world"
+                        title={`Relinquish sovereignty over this ${isMoon ? 'moon' : 'world'}`}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                        <span>Relinquish Planet Claim</span>
+                        <span>{isMoon ? 'Relinquish Moon Claim' : 'Relinquish Planet Claim'}</span>
                       </button>
                     )}
                   </div>
@@ -1258,7 +1263,9 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
               /* Unclaimed UI */
               <div className="space-y-3">
                 <p className="text-[11px] text-slate-400 leading-relaxed">
-                  This world has no active colony charter. An established interstellar empire can claim this body and commission an orbital colony or planetary outpost.
+                  {isMoon
+                    ? 'This moon has no active colony charter. An established interstellar empire can claim this satellite and commission an orbital colony or lunar outpost.'
+                    : 'This world has no active colony charter. An established interstellar empire can claim this body and commission an orbital colony or planetary outpost.'}
                 </p>
 
                 {sectorEmpires.length > 0 ? (
@@ -1325,7 +1332,6 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
               </div>
             )}
           </div>
-        )}
 
         {/* Planetary Ring System (Micro-Belt) */}
         {!isMoon && hostPlanet.ringSystem && (

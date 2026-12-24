@@ -45,6 +45,7 @@ import {
   claimPlanetForEmpire,
   unclaimPlanetForEmpire,
   makePlanetKey,
+  makeMoonKey,
   SectorEmpire,
   ColonyDesignation,
 } from '../../core/generation/empireGen';
@@ -533,13 +534,24 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
   }, [sectorEmpires, currentSysId, initialParams?.empireId]);
 
   const getPlanetClaimInfo = useCallback(
-    (b: RealisticPlanetBody, zoneIdx: number, bIdx: number) => {
+    (b: RealisticPlanetBody, zoneIdx: number, bIdx: number, moonIdx?: number) => {
       if (!currentSysId) return null;
       const pKeySpecific = makePlanetKey(currentSysId, `z${zoneIdx}_p${bIdx + 1}`);
       const pKeyLegacy = makePlanetKey(currentSysId, `p${bIdx + 1}`);
       const pKeyRole = b.role ? makePlanetKey(currentSysId, b.role) : '';
 
       for (const emp of sectorEmpires) {
+        if (moonIdx !== undefined) {
+          const mKey = makeMoonKey(currentSysId, zoneIdx, bIdx, moonIdx);
+          if ((emp.claimedPlanetKeys || []).includes(mKey)) {
+            return {
+              empire: emp,
+              key: mKey,
+              designation: (emp.planetDesignations?.[mKey] || 'Colony') as ColonyDesignation,
+            };
+          }
+          continue;
+        }
         const keys = emp.claimedPlanetKeys || [];
         if (keys.includes(pKeySpecific)) {
           return {
@@ -577,7 +589,8 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
       zoneIdx: number,
       bIdx: number,
       designation?: ColonyDesignation,
-      targetEmpireId?: string
+      targetEmpireId?: string,
+      moonIdx?: number
     ) => {
       if (!currentSysId) return;
       const effSeed = sectorSeed ?? 4289;
@@ -587,8 +600,11 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
         sectorEmpires[0];
       if (!empireToUse) return;
 
-      const pKey = makePlanetKey(currentSysId, `z${zoneIdx}_p${bIdx + 1}`);
-      const existing = getPlanetClaimInfo(b, zoneIdx, bIdx);
+      const pKey =
+        moonIdx !== undefined
+          ? makeMoonKey(currentSysId, zoneIdx, bIdx, moonIdx)
+          : makePlanetKey(currentSysId, `z${zoneIdx}_p${bIdx + 1}`);
+      const existing = getPlanetClaimInfo(b, zoneIdx, bIdx, moonIdx);
 
       if (existing && !designation) {
         // Relinquish

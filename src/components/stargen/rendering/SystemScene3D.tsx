@@ -76,7 +76,8 @@ export interface SystemScene3DProps {
   getPlanetClaimInfo?: (
     b: RealisticPlanetBody,
     zoneIdx: number,
-    bIdx: number
+    bIdx: number,
+    moonIdx?: number
   ) => PlanetClaimInfo | null;
 }
 
@@ -932,6 +933,7 @@ const MoonNode: React.FC<{
   onHoverBody: (body: HoveredSystemBody | null) => void;
   onSelectEntity: (entity: SelectedMapEntity) => void;
   onTrackEntity: (entity: SelectedMapEntity) => void;
+  claimInfo?: PlanetClaimInfo | null;
 }> = ({
   m,
   parentPlanet,
@@ -949,6 +951,7 @@ const MoonNode: React.FC<{
   onHoverBody,
   onSelectEntity,
   onTrackEntity,
+  claimInfo = null,
 }) => {
   const groupRef = useRef<THREE.Group | null>(null);
   const spinRef = useRef<THREE.Mesh | null>(null);
@@ -1072,7 +1075,11 @@ const MoonNode: React.FC<{
     <>
       {showOrbit && (
         <lineSegments geometry={orbitGeo}>
-          <lineBasicMaterial color="#94a3b8" transparent opacity={0.18} />
+          <lineBasicMaterial
+            color={claimInfo ? claimInfo.empire.color : '#94a3b8'}
+            transparent
+            opacity={claimInfo ? 0.55 : 0.18}
+          />
         </lineSegments>
       )}
       <group ref={groupRef}>
@@ -1083,6 +1090,12 @@ const MoonNode: React.FC<{
           material={moonMat}
           onPointerOver={(e) => {
             e.stopPropagation();
+            const badges: string[] = [];
+            if (claimInfo) {
+              badges.push(
+                `${claimInfo.designation === 'Capital' ? '👑 Capital' : `🛰 ${claimInfo.designation}`} (${claimInfo.empire.name})`
+              );
+            }
             onHoverBody({
               kind: 'moon',
               name: m.moon.name || `Moon ${moonIndex + 1}`,
@@ -1092,6 +1105,7 @@ const MoonNode: React.FC<{
               tempK: m.moon.surfaceTempK,
               massLabel: `${m.moon.massLunar.toFixed(2)} M☽`,
               radiusLabel: `${Math.round(m.moon.radiusKm)} km`,
+              badges: badges.length > 0 ? badges : undefined,
             });
           }}
           onPointerOut={() => onHoverBody(null)}
@@ -1144,6 +1158,17 @@ const MoonNode: React.FC<{
             raycast={() => null}
           />
         )}
+        {claimInfo && (
+          <OrbitalStation3D
+            planetRadius={m.visualRadius}
+            hasRings={false}
+            ringOuterRadius={0}
+            claimInfo={claimInfo}
+            simTimeRef={simTimeRef}
+            isPlaying={isPlaying}
+            seed={m.seed}
+          />
+        )}
       </group>
     </>
   );
@@ -1165,6 +1190,7 @@ const PlanetNode: React.FC<{
   onSelectEntity: (entity: SelectedMapEntity) => void;
   onTrackEntity: (entity: SelectedMapEntity) => void;
   claimInfo?: PlanetClaimInfo | null;
+  getMoonClaimInfo?: (moonIdx: number) => PlanetClaimInfo | null;
 }> = ({
   spec,
   zone,
@@ -1181,6 +1207,7 @@ const PlanetNode: React.FC<{
   onSelectEntity,
   onTrackEntity,
   claimInfo = null,
+  getMoonClaimInfo,
 }) => {
   const groupRef = useRef<THREE.Group | null>(null);
   const spinRef = useRef<THREE.Mesh | null>(null);
@@ -1482,6 +1509,7 @@ const PlanetNode: React.FC<{
             onHoverBody={onHoverBody}
             onSelectEntity={onSelectEntity}
             onTrackEntity={onTrackEntity}
+            claimInfo={getMoonClaimInfo ? getMoonClaimInfo(m.moonIdx) : null}
           />
         ))}
       </group>
@@ -1956,6 +1984,11 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
                 onSelectEntity={onSelectEntity}
                 onTrackEntity={onTrackEntity}
                 claimInfo={getPlanetClaimInfo ? getPlanetClaimInfo(p.planet, p.zoneIdx, p.bodyIdx) : null}
+                getMoonClaimInfo={
+                  getPlanetClaimInfo
+                    ? (moonIdx: number) => getPlanetClaimInfo(p.planet, p.zoneIdx, p.bodyIdx, moonIdx)
+                    : undefined
+                }
               />
             ))}
           </group>
