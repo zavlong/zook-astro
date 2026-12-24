@@ -389,24 +389,24 @@ const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
         />
       )}
 
-      {/* Subtle dark interstellar dust tendrils carved behind stars */}
-      {showGasAndDust && pointCloud.dustCount > 0 && glowOpacity > 0.01 && (
-        <mesh
-          geometry={geometries.dustGeo}
-          material={materials.dustMat}
-          renderOrder={3}
-          frustumCulled={false}
-        />
-      )}
-
       {/* Main 2.5D/3D procedural star disk & central bulge */}
       {pointCloud.starCount > 0 && (
-        <points geometry={geometries.starGeo} material={materials.starMat} renderOrder={4} />
+        <points geometry={geometries.starGeo} material={materials.starMat} renderOrder={3} />
       )}
 
       {/* Hero O/B supergiant stars with diffraction spikes */}
       {pointCloud.giantCount > 0 && (
-        <points geometry={geometries.giantGeo} material={materials.giantMat} renderOrder={5} />
+        <points geometry={geometries.giantGeo} material={materials.giantMat} renderOrder={4} />
+      )}
+
+      {/* Subtle dark interstellar dust tendrils rendered above stars for realistic dimming */}
+      {showGasAndDust && pointCloud.dustCount > 0 && glowOpacity > 0.01 && (
+        <mesh
+          geometry={geometries.dustGeo}
+          material={materials.dustMat}
+          renderOrder={5}
+          frustumCulled={false}
+        />
       )}
 
       {/* Optional 3D hex boundary lattice on y = 0.05 */}

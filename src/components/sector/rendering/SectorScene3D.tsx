@@ -282,11 +282,11 @@ const SystemReticle: React.FC<{
 
   return (
     <group>
-      <lineSegments geometry={geo} renderOrder={7}>
+      <lineSegments geometry={geo} renderOrder={8}>
         <lineBasicMaterial color={color} transparent opacity={0.96} />
       </lineSegments>
       {showBeacon && (
-        <mesh position={[node.x, node.y + 5, node.z]} renderOrder={7}>
+        <mesh position={[node.x, node.y + 5, node.z]} renderOrder={8}>
           <cylinderGeometry args={[0.06, 0.16, 10, 12, 1, true]} />
           <meshBasicMaterial
             color={color}
@@ -657,20 +657,12 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
         <pointsMaterial size={1.25} vertexColors transparent opacity={0.65} sizeAttenuation={false} />
       </points>
 
-      {/* Volumetric 3D nebula gas clouds & dark dust lanes */}
+      {/* Volumetric 3D nebula gas clouds */}
       {showNebulae && sceneData.gasCount > 0 && gasOpacity > 0.005 && (
         <mesh
           geometry={geometries.gasGeo}
           material={materials.gasMat}
           renderOrder={1}
-          frustumCulled={false}
-        />
-      )}
-      {showNebulae && sceneData.dustCount > 0 && dustOpacity > 0.005 && (
-        <mesh
-          geometry={geometries.dustGeo}
-          material={materials.dustMat}
-          renderOrder={2}
           frustumCulled={false}
         />
       )}
@@ -715,14 +707,24 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
         <points geometry={geometries.giantGeo} material={materials.giantMat} renderOrder={5} />
       )}
 
+      {/* Subtle dark dust lanes rendered above stars for realistic dimming */}
+      {showNebulae && sceneData.dustCount > 0 && dustOpacity > 0.005 && (
+        <mesh
+          geometry={geometries.dustGeo}
+          material={materials.dustMat}
+          renderOrder={6}
+          frustumCulled={false}
+        />
+      )}
+
       {/* Dedicated Black Holes & SMBHs with real black event horizon silhouettes */}
       {sceneData.bhCount > 0 && (
-        <points geometry={geometries.bhGeo} material={materials.bhMat} renderOrder={6} />
+        <points geometry={geometries.bhGeo} material={materials.bhMat} renderOrder={7} />
       )}
 
       {/* Batched empire & optional habitable/cached rings */}
       {annotationGeo && (
-        <lineSegments geometry={annotationGeo} renderOrder={6}>
+        <lineSegments geometry={annotationGeo} renderOrder={7}>
           <lineBasicMaterial vertexColors transparent opacity={0.62} />
         </lineSegments>
       )}
