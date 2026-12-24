@@ -177,14 +177,14 @@ export const StarGenHeaderControls: React.FC<StarGenHeaderControlsProps> = React
                 className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-indigo-950/80 hover:bg-indigo-900 text-indigo-200 border border-indigo-700 flex items-center gap-1.5 cursor-pointer transition shadow"
                 title="Return to Sector Map (Hotkey: Page Up)"
               >
-                <span>&larr; Back to Sector Map</span>
+                <span>&larr; Sector</span>
                 <kbd className="px-1.5 py-0.5 text-[9px] bg-slate-900/90 border border-indigo-500/50 rounded text-indigo-300 font-sans font-normal ml-0.5">
                   PgUp
                 </kbd>
               </button>
             )}
             <h1 className="text-sm md:text-base font-bold text-white flex items-center gap-2">
-              <span>2D Astrophysical System Map</span>
+              <span>Star System</span>
               {systemResult?.step1?.id && (
                 <span className="text-[10.5px] font-mono px-2 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-800">
                   {systemResult.step1.name || systemResult.step1.id}
@@ -196,7 +196,7 @@ export const StarGenHeaderControls: React.FC<StarGenHeaderControlsProps> = React
                   title="System state restored from persistent universe cache"
                 >
                   <span>💾</span>
-                  <span>Cached System</span>
+                  <span>Cached</span>
                 </span>
               )}
             </h1>
@@ -227,7 +227,7 @@ export const StarGenHeaderControls: React.FC<StarGenHeaderControlsProps> = React
               title="Keep current star(s) fixed and re-roll only the planets and moons"
             >
               <RefreshCw className="w-3.5 h-3.5 text-amber-400" />
-              Roll Planets Only
+              Reroll Planets
             </button>
             {/* Universal Star & Planet Architect Button */}
             <button
@@ -237,7 +237,7 @@ export const StarGenHeaderControls: React.FC<StarGenHeaderControlsProps> = React
               title="Edit all stars, planetary zones, orbits, physical parameters, atmospheres, oceans, biospheres, and moons in this system"
             >
               <Edit3 className="w-3.5 h-3.5" />
-              <span>Edit System & Planets</span>
+              <span>Edit System</span>
             </button>
 
             <button
@@ -256,8 +256,8 @@ export const StarGenHeaderControls: React.FC<StarGenHeaderControlsProps> = React
                 <Star className="w-3.5 h-3.5 text-amber-400" />
               )}
               {customStellarConfig?.enabled
-                ? `Stars Pre-Programmed (${customStellarConfig.nStars}★)`
-                : 'Pre-Program Stars'}
+                ? `Custom Stars (${customStellarConfig.nStars}★)`
+                : 'Custom Stars'}
             </button>
             {systemResult && systemResult.zones.length > 0 && (
               <>

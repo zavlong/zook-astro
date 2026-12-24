@@ -280,7 +280,7 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
           fontWeight="bold"
           fontFamily="monospace"
         >
-          {h.stars.length === 1 ? 'STELLAR SYSTEM' : 'STELLAR HIERARCHY'}
+          {h.stars.length === 1 ? 'SYSTEM' : 'HIERARCHY'}
         </text>
 
         {/* Vertical AU Grid Lines across all orbital lanes */}
@@ -545,7 +545,7 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                   fontFamily="monospace"
                   textAnchor="middle"
                 >
-                  ⚡ Circumbinary [{row.pairName}]
+                  Circumbinary {row.pairName}
                 </text>
                 <text
                   x={173}
@@ -556,8 +556,8 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                   textAnchor="middle"
                 >
                   {row.split
-                    ? `Binary a = ${row.split.a_AU} AU (e=${row.split.e}) · P-Type`
-                    : 'P-Type Circumbinary Zone'}
+                    ? `a = ${row.split.a_AU} AU · e = ${row.split.e}`
+                    : 'Circumbinary'}
                 </text>
               </g>
             );
@@ -584,7 +584,7 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                   fontFamily="monospace"
                   textAnchor="middle"
                 >
-                  Star {row.star.label} Circumstellar (S-Type) Zone Cleared by Close Binary Companion — Orbits Form in Circumbinary Zone
+                  Cleared (circumbinary)
                 </text>
               </g>
             );
@@ -643,18 +643,17 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
               >
                 {isCircumbinary ? (
                   <tspan fill="#fde68a" fontWeight="bold">
-                    {z.title} &bull;{' '}
+                    {z.title} &middot;{' '}
                   </tspan>
                 ) : null}
-                Disk: {z.diskMassEarth} M⊕
+                Disk {z.diskMassEarth} M⊕
                 {showHZ && xH2 > xH1
-                  ? ` · H₂O HZ: ${hzInAU.toFixed(2)} – ${hzOutAU.toFixed(2)} AU`
+                  ? ` · H₂O ${hzInAU.toFixed(2)}–${hzOutAU.toFixed(2)}`
                   : ''}
                 {showAmmoniaHZ && xN2 > xN1
-                  ? ` · NH₃ HZ: ${nh3InAU.toFixed(2)} – ${nh3OutAU.toFixed(2)} AU`
+                  ? ` · NH₃ ${nh3InAU.toFixed(2)}–${nh3OutAU.toFixed(2)}`
                   : ''}
-                {showSnow ? ` · Snow Line: ${z.a_snow.toFixed(2)} AU` : ''} · Stable Zone: [
-                {z.a_in.toFixed(2)} – {z.a_out.toFixed(2)} AU]
+                {showSnow ? ` · Snow ${z.a_snow.toFixed(2)}` : ''} · Stable {z.a_in.toFixed(2)}–{z.a_out.toFixed(2)} AU
               </text>
 
               {/* Water Habitable Zone Shaded Band (hidden if inside circumbinary orbit) */}
@@ -949,7 +948,7 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                           }}
                         >
                           <title>
-                            {m.name} ({m.moonClass}) — Click for details · Shift+Click to track in Orrery
+                            {m.name} ({m.moonClass})
                           </title>
                           <circle cx={bx} cy={my} r={mRad + 3} fill="transparent" />
                           {isMoonSel && (
@@ -996,7 +995,7 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                             }
                           }}
                         >
-                          <title>{`${claimInfo ? `[${claimInfo.empire.name} — ${claimInfo.designation}] ` : ''}Planet #${bIdx + 1}: ${b.planetClass.replace(/\s*\([^)]*\)/g, '')} — Click for details · Shift+Click to track in Orrery`}</title>
+                          <title>{`${claimInfo ? `[${claimInfo.empire.name} · ${claimInfo.designation}] ` : ''}#${bIdx + 1} ${b.planetClass.replace(/\s*\([^)]*\)/g, '')}`}</title>
                           {/* Selection / Habitable Halo */}
                           {(isPlanetSel || b.planetClass.includes('Habitable')) && (
                             <circle

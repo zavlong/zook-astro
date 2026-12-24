@@ -81,7 +81,7 @@ export const VoxelToolbar: React.FC<VoxelToolbarProps> = ({
         }`}
       >
         <Globe className="w-3.5 h-3.5" />
-        3D Globe (2D Surface)
+        Globe
       </button>
     </div>
 

@@ -1085,7 +1085,7 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
             <div className="flex flex-wrap justify-between items-center gap-2">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold uppercase text-sky-400 tracking-wider font-mono">
-                  Interactive Map — Click Object for Details
+                  System Map
                 </span>
               </div>
 

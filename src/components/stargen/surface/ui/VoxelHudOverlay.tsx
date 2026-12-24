@@ -59,7 +59,7 @@ export const VoxelHudOverlay: React.FC<VoxelHudOverlayProps> = ({
           <Sparkles className="w-3.5 h-3.5 text-violet-400" />
           <span>
             {subMode === 'planet'
-              ? '2D-mapped 3D Globe • Click surface to inspect 1°×1° Voxel Chunk'
+              ? 'Click globe to open 1°×1° chunk'
               : `WASD Move • R/F Up/Down • ALT ${altitudeInfo.aglM.toLocaleString()}m AGL (${altitudeInfo.aslM >= 0 ? '+' : ''}${altitudeInfo.aslM.toLocaleString()}m ASL)`}
           </span>
         </div>

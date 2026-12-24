@@ -140,7 +140,7 @@ export const SystemBodyTooltip: React.FC<SystemBodyTooltipProps> = React.memo(
         </div>
 
         <div className="mt-1.5 pt-1 border-t border-slate-800/70 text-[9.5px] text-slate-500 font-sans text-center">
-          Click for dossier &bull; Double-click to track
+          Click: dossier &bull; Dbl-click: track
         </div>
       </div>
     );
