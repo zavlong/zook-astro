@@ -69,7 +69,7 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
   onOpenSurfaceGen,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [scaleMode, setScaleMode] = useState<System3DScaleMode>('compressed');
+  const [scaleMode, setScaleMode] = useState<System3DScaleMode>('true');
   const [cameraPreset, setCameraPreset] = useState<System3DCameraPreset>('oblique');
   const [presetNonce, setPresetNonce] = useState<number>(0);
   const [showOrbits, setShowOrbits] = useState<boolean>(true);
@@ -385,14 +385,27 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setScaleMode((m) => (m === 'compressed' ? 'true' : 'compressed'))}
-            className="px-2 py-1 rounded-lg cursor-pointer bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 transition"
-            title="Switch between Logarithmic (compressed) and Linear (proportional AU) orbital distances"
-          >
-            {scaleMode === 'compressed' ? 'Log Scale' : 'Linear Scale'}
-          </button>
+          <div className="flex items-center gap-0.5 bg-slate-900/90 p-0.5 rounded-lg border border-slate-800">
+            {([
+              { id: 'true', label: 'Linear', title: 'Linear scale (proportional AU distances)' },
+              { id: 'sqrt', label: 'Sqrt', title: 'Quadratic / square-root scale (r ∝ √a)' },
+              { id: 'compressed', label: 'Log', title: 'Logarithmic compressed orbital distances' },
+            ] as const).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setScaleMode(opt.id)}
+                title={opt.title}
+                className={`px-1.5 py-0.5 rounded cursor-pointer transition ${
+                  scaleMode === opt.id
+                    ? 'bg-sky-600 text-white font-bold'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
 
           <div className="h-4 w-px bg-slate-800 mx-0.5 hidden lg:block" />
           <span

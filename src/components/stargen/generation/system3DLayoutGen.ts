@@ -18,7 +18,7 @@ import type { RealisticMoon, RealisticStarNode } from '../../../types/astrophysi
 import { derivePlanetarySurfaceVisualPalette } from '../surface/surfaceGenMath';
 import { computeSystem2DLayout } from '../math/kepler';
 
-export type System3DScaleMode = 'compressed' | 'true';
+export type System3DScaleMode = 'true' | 'sqrt' | 'compressed';
 
 export interface System3DStarSpec {
   starIdx: number;
@@ -231,11 +231,15 @@ function getSplitAngularVel(a_AU: number, mTot: number): number {
 export function auToSceneRadius(
   aAU: number,
   mode: System3DScaleMode,
-  linearUnitsPerAU = 14
+  linearUnitsPerAU = 14,
+  sqrtUnitsPerSqrtAU = 32
 ): number {
   const a = Math.max(0, aAU);
   if (mode === 'true') {
     return Math.min(780, a * linearUnitsPerAU);
+  }
+  if (mode === 'sqrt') {
+    return Math.min(720, Math.sqrt(a) * sqrtUnitsPerSqrtAU);
   }
   return 16.5 * Math.log1p(a * 5.0);
 }
@@ -482,6 +486,7 @@ function buildZoneSpec(
   hostRadius: number,
   scaleMode: System3DScaleMode,
   linearUnitsPerAU: number,
+  sqrtUnitsPerSqrtAU: number,
   sysSeed: number,
   hStars: RealisticStarNode[],
   systemName: string,
@@ -498,14 +503,20 @@ function buildZoneSpec(
     kind === 'circumbinary'
       ? Math.max(0.01, Math.min(zone.a_in || firstBodyA || 0.5, Number.isFinite(firstBodyA) ? firstBodyA : 0.5))
       : 0;
-  const aRefScene = kind === 'circumbinary' ? auToSceneRadius(aRefAU, scaleMode, linearUnitsPerAU) : 0;
+  const aRefScene =
+    kind === 'circumbinary'
+      ? auToSceneRadius(aRefAU, scaleMode, linearUnitsPerAU, sqrtUnitsPerSqrtAU)
+      : 0;
 
   const mapRadius = (aAU: number): number => {
-    const base = auToSceneRadius(aAU, scaleMode, linearUnitsPerAU);
+    const base = auToSceneRadius(aAU, scaleMode, linearUnitsPerAU, sqrtUnitsPerSqrtAU);
     if (kind === 'circumbinary') {
       return Math.max(base, minInnerR + Math.max(0, base - aRefScene));
     }
-    return Math.max(scaleMode === 'true' ? hostRadius + 0.35 : minInnerR, base);
+    return Math.max(
+      scaleMode === 'true' ? hostRadius + 0.35 : scaleMode === 'sqrt' ? hostRadius + 1.2 : minInnerR,
+      base
+    );
   };
 
   const lum = Math.max(1e-4, zone.lum || 1);
@@ -561,10 +572,11 @@ function buildZoneSpec(
   const planets: System3DPlanetSpec[] = [];
   const belts: System3DBeltSpec[] = [];
   const isTrueScale = scaleMode === 'true';
+  const isSqrtScale = scaleMode === 'sqrt';
   let prevReach =
     kind === 'circumbinary'
       ? minInnerR - 1.5
-      : hostRadius + (isTrueScale ? 0.35 : 1.4);
+      : hostRadius + (isTrueScale ? 0.35 : isSqrtScale ? 1.0 : 1.4);
   let outerExtent = Math.max(hostRadius + 2.2, kind === 'circumbinary' ? minInnerR : 0);
   let pCounter = 0;
 
@@ -683,8 +695,13 @@ function buildZoneSpec(
       mapRadius(body.a),
       kind === 'circumbinary'
         ? minInnerR + visualRadius
-        : hostRadius + visualRadius + (isTrueScale ? 0.45 : 2.4),
-      prevReach + (isTrueScale ? Math.max(visualRadius, 0.35) + 0.45 : Math.max(visualRadius, 0.5) + 1.5)
+        : hostRadius + visualRadius + (isTrueScale ? 0.45 : isSqrtScale ? 1.2 : 2.4),
+      prevReach +
+        (isTrueScale
+          ? Math.max(visualRadius, 0.35) + 0.45
+          : isSqrtScale
+          ? Math.max(visualRadius, 0.4) + 0.9
+          : Math.max(visualRadius, 0.5) + 1.5)
     );
     const orbitRadiusScene = minClearance;
     prevReach = Math.max(prevReach, orbitRadiusScene + Math.min(moonMaxReach, 2.6));
@@ -805,7 +822,7 @@ function buildZoneSpec(
  */
 export function buildSystem3DBlueprint(
   systemResult: RealisticStarSystemResult,
-  scaleMode: System3DScaleMode = 'compressed'
+  scaleMode: System3DScaleMode = 'true'
 ): System3DBlueprint {
   const sysSeed = hashString(systemResult.step1?.id || systemResult.step1?.name || 'system');
   const systemName = (systemResult.step1?.name || 'System').trim();
@@ -814,7 +831,7 @@ export function buildSystem3DBlueprint(
   const splits = systemResult.hierarchy?.splits || [];
   const rawZones = systemResult.zones || [];
 
-  // System-adaptive linear scale so proportional AU distances stay readable across M-dwarf to O-star systems
+  // System-adaptive linear & square-root scales so distances stay readable across M-dwarf to O-star systems
   let maxBodyAU = 0;
   for (const z of rawZones) {
     for (const b of z.bodies || []) {
@@ -825,6 +842,11 @@ export function buildSystem3DBlueprint(
     240 / Math.max(0.35, Math.min(45, maxBodyAU > 0 ? maxBodyAU : 10)),
     7.5,
     130.0
+  );
+  const sqrtUnitsPerSqrtAU = clamp(
+    175 / Math.sqrt(Math.max(0.25, Math.min(50, maxBodyAU > 0 ? maxBodyAU : 10))),
+    22.0,
+    110.0
   );
 
   const stars: System3DStarSpec[] = hStars.map((star, idx) => {
@@ -880,6 +902,7 @@ export function buildSystem3DBlueprint(
       sr,
       scaleMode,
       linearUnitsPerAU,
+      sqrtUnitsPerSqrtAU,
       sysSeed,
       hStars,
       systemName,
@@ -910,6 +933,7 @@ export function buildSystem3DBlueprint(
         0,
         scaleMode,
         linearUnitsPerAU,
+        sqrtUnitsPerSqrtAU,
         sysSeed,
         hStars,
         systemName,
@@ -934,7 +958,10 @@ export function buildSystem3DBlueprint(
     initialAngle: number
   ): System3DSplitKinematic => {
     const mTot = Math.max(0.05, m1 + m2);
-    const sepScene = Math.max(auToSceneRadius(aAU, scaleMode, linearUnitsPerAU), R1 + R2 + 6.5);
+    const sepScene = Math.max(
+      auToSceneRadius(aAU, scaleMode, linearUnitsPerAU, sqrtUnitsPerSqrtAU),
+      R1 + R2 + 6.5
+    );
     const r1Scene = sepScene * (m2 / mTot);
     const r2Scene = sepScene * (m1 / mTot);
     pairEnclosedRadius[pairKey] = Math.max(r1Scene + R1, r2Scene + R2);
@@ -1106,6 +1133,7 @@ export function buildSystem3DBlueprint(
       0,
       scaleMode,
       linearUnitsPerAU,
+      sqrtUnitsPerSqrtAU,
       sysSeed,
       hStars,
       systemName,
