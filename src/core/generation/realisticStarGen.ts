@@ -484,7 +484,7 @@ export function buildHierarchy(
           age,
           feh,
           a_in: +Math.max(0.015, 0.055 * Math.sqrt(sA.lumNum)).toFixed(4),
-          a_out: +(50.0 * Math.pow(sA.mass, 0.55)).toFixed(2),
+          a_out: +((rem === 'White Dwarf' ? 85.0 : 50.0) * Math.pow(sA.mass, 0.55)).toFixed(2),
           starTeff: sA.Teff,
           starCategory: sA.category,
           starSpectralType: sA.spectralType,
@@ -676,9 +676,9 @@ export function buildHierarchy(
 
   function addLeaf(st: RealisticStarNode, cap: number) {
     const aIn = Math.max(0.015, 0.055 * Math.sqrt(st.lumNum));
-    const nat = 50.0 * Math.pow(st.mass, 0.55);
-    const aOut = Math.min(nat, cap);
     const remType = getStarRemnantType(st.category, st.spectralType);
+    const nat = (remType === 'White Dwarf' ? 85.0 : 50.0) * Math.pow(st.mass, 0.55);
+    const aOut = Math.min(nat, cap);
     if (aOut / aIn >= 2.2) {
       zones.push({
         title: `Star ${st.label} (${st.spectralType})`,
@@ -843,7 +843,7 @@ export function buildCustomHierarchy(
           age,
           feh,
           a_in: +Math.max(0.015, 0.055 * Math.sqrt(sA.lumNum)).toFixed(4),
-          a_out: +(50.0 * Math.pow(sA.mass, 0.55)).toFixed(2),
+          a_out: +((rem === 'White Dwarf' ? 85.0 : 50.0) * Math.pow(sA.mass, 0.55)).toFixed(2),
           starTeff: sA.Teff,
           starCategory: sA.category,
           starSpectralType: sA.spectralType,
@@ -972,9 +972,9 @@ export function buildCustomHierarchy(
 
   function addLeaf(st: RealisticStarNode, cap: number) {
     const aIn = Math.max(0.015, 0.055 * Math.sqrt(st.lumNum));
-    const nat = 50.0 * Math.pow(st.mass, 0.55);
-    const aOut = Math.min(nat, cap);
     const remType = getStarRemnantType(st.category, st.spectralType);
+    const nat = (remType === 'White Dwarf' ? 85.0 : 50.0) * Math.pow(st.mass, 0.55);
+    const aOut = Math.min(nat, cap);
     if (aOut / aIn >= 2.2) {
       zones.push({
         title: `Star ${st.label} (${st.spectralType})`,
@@ -1065,7 +1065,7 @@ export function buildCustomHierarchy(
       age,
       feh,
       a_in: +Math.max(0.015, 0.055 * Math.sqrt(sA.lumNum)).toFixed(4),
-      a_out: +(50.0 * Math.pow(sA.mass, 0.55)).toFixed(2),
+      a_out: +((rem === 'White Dwarf' ? 85.0 : 50.0) * Math.pow(sA.mass, 0.55)).toFixed(2),
       starTeff: sA.Teff,
       starCategory: sA.category,
       starSpectralType: sA.spectralType,
@@ -1358,6 +1358,37 @@ export function generateZoneSystem(
       Boolean(z.starCategory && z.starCategory.includes('White Dwarf')) ||
       Boolean(z.title && (z.title.includes('White Dwarf') || z.title.includes('DA') || z.title.includes('DC'))));
 
+  // Direct White Dwarf host zone (excludes distant main-sequence companions in multi-star systems)
+  const isDirectWhiteDwarfZone =
+    !isNeutronOrBH &&
+    (z.remnantType === 'White Dwarf' ||
+      Boolean(z.starCategory && z.starCategory.includes('White Dwarf')) ||
+      Boolean(
+        z.title &&
+          (z.title.includes('White Dwarf') || /\((?:DA|DB|DC|DO|DQ|DZ)\d/i.test(z.title))
+      ));
+
+  const wdInitMatch = isDirectWhiteDwarfZone ? z.starCategory?.match(/Init\s+([\d.]+)/i) : null;
+  const wdProgenitorMass = isDirectWhiteDwarfZone
+    ? wdInitMatch
+      ? clamp(parseFloat(wdInitMatch[1]), 0.85, 8.0)
+      : clamp((z.mass - 0.48) / 0.09, 0.85, 8.0)
+    : z.mass;
+  const wdProgenitorLum = isDirectWhiteDwarfZone
+    ? wdProgenitorMass < 2.0
+      ? 0.7 * Math.pow(wdProgenitorMass, 4.0)
+      : 1.15 * Math.pow(wdProgenitorMass, 3.5)
+    : z.lum;
+
+  // Use progenitor MS disk properties for Steps 6A–6C on direct White Dwarf zones,
+  // while keeping present-day z.mass, z.lum, z.a_in, z.a_out, a_snow for Step 6D/6E physics.
+  const formMass = isDirectWhiteDwarfZone ? wdProgenitorMass : z.mass;
+  const formLum = isDirectWhiteDwarfZone ? wdProgenitorLum : z.lum;
+  const formAIn = isDirectWhiteDwarfZone ? Math.max(0.03, 0.055 * Math.sqrt(formLum)) : z.a_in;
+  const formAOut = isDirectWhiteDwarfZone
+    ? Math.max(z.a_out, 50.0 * Math.pow(formMass, 0.55))
+    : z.a_out;
+
   // G-type (Solar analogs) and K-type (Orange dwarfs) provide optimal, superhabitable stellar environments
   const specUpper = (z.starSpectralType || '').toUpperCase().trim();
   const isGKStar =
@@ -1372,10 +1403,11 @@ export function generateZoneSystem(
         z.starTeff <= 6050));
 
   const a_snow = Math.max(0.04, 2.7 * Math.sqrt(z.lum));
-  const M_sol = Math.pow(z.mass, 0.8) * Math.pow(10, z.feh);
+  const a_snow_form = Math.max(0.04, 2.7 * Math.sqrt(formLum));
+  const M_sol = Math.pow(formMass, 0.8) * Math.pow(10, z.feh);
   const lnM = Math.log(Math.max(1e-4, M_sol));
-  const inOk = z.a_in <= 0.45 * a_snow;
-  const outOk = z.a_out >= 2.5 * a_snow && z.mass >= 0.1;
+  const inOk = formAIn <= 0.45 * a_snow_form;
+  const outOk = formAOut >= 2.5 * a_snow_form && formMass >= 0.1;
 
   const WA = inOk ? 1.1 / (1.0 + Math.pow(M_sol / 1.05, 2)) : 0.0;
   const WB = outOk
@@ -1386,7 +1418,7 @@ export function generateZoneSystem(
   const WD =
     0.08 +
     1.4 * Math.exp(-z.age / 0.35) +
-    0.25 * Math.max(0, z.mass - 1.4) +
+    0.25 * Math.max(0, formMass - 1.4) +
     0.55 * Math.exp(-M_sol / 0.12);
   const WT = WA + WB + WC + WD;
   const probs = { A: WA / WT, B: WB / WT, C: WC / WT, D: WD / WT };
@@ -1421,23 +1453,23 @@ export function generateZoneSystem(
 
   if (arch === 'A') {
     const nA = randInt(5, 8);
-    let acA = Math.max(z.a_in * rand(1.1, 2.2), Math.min(0.085 * a_snow, 0.14 * z.a_out));
-    const cliff = Math.min(0.75 * z.a_out, 4.5 * a_snow);
+    let acA = Math.max(formAIn * rand(1.1, 2.2), Math.min(0.085 * a_snow_form, 0.14 * formAOut));
+    const cliff = Math.min(0.75 * formAOut, 4.5 * a_snow_form);
     let prA: RawBody | null = null;
     for (let iA = 0; iA < nA && acA <= cliff; iA++) {
       const eA = safeE(acA, rand(0.002, 0.035), prA, 1.15);
-      const cab = iA >= nA - 2 && acA >= 0.95 * a_snow;
+      const cab = iA >= nA - 2 && acA >= 0.95 * a_snow_form;
       prA = { kind: 'planet', role: cab ? 'caboose' : 'pea', a: +acA.toFixed(4), e: eA };
       bodies.push(prA);
       acA *= rand(1.42, 1.85);
     }
     const abA = prA
-      ? Math.min(0.88 * z.a_out, prA.a * rand(1.55, 2.1))
-      : Math.min(0.8 * z.a_out, z.a_in * 4.5);
-    if (abA < z.a_out && (!prA || abA > prA.a * 1.32)) {
+      ? Math.min(0.88 * formAOut, prA.a * rand(1.55, 2.1))
+      : Math.min(0.8 * formAOut, formAIn * 4.5);
+    if (abA < formAOut && (!prA || abA > prA.a * 1.32)) {
       bodies.push({
         kind: 'belt',
-        role: abA < a_snow ? 'Rocky Asteroid Belt' : 'Icy Asteroid Belt',
+        role: abA < a_snow_form ? 'Rocky Asteroid Belt' : 'Icy Asteroid Belt',
         a: +abA.toFixed(4),
         beltWidth: +(0.3 * abA).toFixed(4),
       });
@@ -1446,8 +1478,8 @@ export function generateZoneSystem(
     // 52% chance of an inner ultra-short-period / close-in rocky world before the belt & giants
     let prB: RawBody | null = null;
     if (random() < 0.52) {
-      const aUsp = clamp(z.a_in * rand(1.12, 2.6), z.a_in * 1.05, 0.14 * a_snow);
-      if (aUsp < z.a_out * 0.25) {
+      const aUsp = clamp(formAIn * rand(1.12, 2.6), formAIn * 1.05, 0.14 * a_snow_form);
+      if (aUsp < formAOut * 0.25) {
         prB = {
           kind: 'planet',
           role: 'terrestrial',
@@ -1458,20 +1490,20 @@ export function generateZoneSystem(
       }
     }
     const abB = clamp(
-      a_snow * rand(0.35, 0.75),
-      Math.max(z.a_in * 1.8, prB ? prB.a * 1.6 : 0),
-      z.a_out * 0.35
+      a_snow_form * rand(0.35, 0.75),
+      Math.max(formAIn * 1.8, prB ? prB.a * 1.6 : 0),
+      formAOut * 0.35
     );
     bodies.push({
       kind: 'belt',
-      role: abB < a_snow ? 'Rocky Asteroid Belt' : 'Icy Asteroid Belt',
+      role: abB < a_snow_form ? 'Rocky Asteroid Belt' : 'Icy Asteroid Belt',
       a: +abB.toFixed(4),
       beltWidth: +(0.24 * abB).toFixed(4),
     });
     const nB = randInt(2, 5);
-    let acB = Math.max(abB * rand(1.65, 2.2), a_snow * rand(0.85, 1.45));
+    let acB = Math.max(abB * rand(1.65, 2.2), a_snow_form * rand(0.85, 1.45));
     prB = null;
-    for (let iB = 0; iB < nB && acB <= 0.9 * z.a_out; iB++) {
+    for (let iB = 0; iB < nB && acB <= 0.9 * formAOut; iB++) {
       prB = {
         kind: 'planet',
         role: 'gas_giant',
@@ -1481,20 +1513,20 @@ export function generateZoneSystem(
       bodies.push(prB);
       acB *= rand(2.05, 3.7);
     }
-    if (prB && prB.a * 1.7 < 0.9 * z.a_out && random() < 0.55) {
+    if (prB && prB.a * 1.7 < 0.9 * formAOut && random() < 0.55) {
       const akB = prB.a * rand(1.65, 2.15);
       bodies.push({
         kind: 'belt',
-        role: akB < a_snow ? 'Rocky Asteroid Belt' : 'Icy Asteroid Belt',
+        role: akB < a_snow_form ? 'Rocky Asteroid Belt' : 'Icy Asteroid Belt',
         a: +akB.toFixed(4),
         beltWidth: +(0.3 * akB).toFixed(4),
       });
     }
   } else if (arch === 'C') {
     const nIn = randInt(3, 5);
-    let acC = Math.max(z.a_in * rand(1.12, 2.1), a_snow * rand(0.032, 0.11));
+    let acC = Math.max(formAIn * rand(1.12, 2.1), a_snow_form * rand(0.032, 0.11));
     let prC: RawBody | null = null;
-    for (let iC = 0; iC < nIn && acC <= 0.64 * a_snow && acC <= 0.5 * z.a_out; iC++) {
+    for (let iC = 0; iC < nIn && acC <= 0.64 * a_snow_form && acC <= 0.5 * formAOut; iC++) {
       prC = {
         kind: 'planet',
         role: 'terrestrial',
@@ -1504,19 +1536,19 @@ export function generateZoneSystem(
       bodies.push(prC);
       acC *= rand(1.4, 1.88);
     }
-    const abM = Math.max(prC ? prC.a * 1.36 : z.a_in * 2.2, a_snow * rand(0.75, 1.0));
-    if (abM < 0.85 * z.a_out) {
+    const abM = Math.max(prC ? prC.a * 1.36 : formAIn * 2.2, a_snow_form * rand(0.75, 1.0));
+    if (abM < 0.85 * formAOut) {
       bodies.push({
         kind: 'belt',
-        role: abM < a_snow ? 'Rocky Asteroid Belt' : 'Icy Asteroid Belt',
+        role: abM < a_snow_form ? 'Rocky Asteroid Belt' : 'Icy Asteroid Belt',
         a: +abM.toFixed(4),
         beltWidth: +(0.22 * abM).toFixed(4),
       });
     }
     const nOut = randInt(2, 5);
-    acC = Math.max(abM * rand(1.5, 1.9), a_snow * rand(1.35, 2.05));
+    acC = Math.max(abM * rand(1.5, 1.9), a_snow_form * rand(1.35, 2.05));
     prC = null;
-    for (let jC = 0; jC < nOut && acC <= 0.88 * z.a_out; jC++) {
+    for (let jC = 0; jC < nOut && acC <= 0.88 * formAOut; jC++) {
       prC = {
         kind: 'planet',
         role: jC < 2 ? 'gas_giant' : 'ice_giant',
@@ -1526,11 +1558,11 @@ export function generateZoneSystem(
       bodies.push(prC);
       acC *= rand(1.75, 2.5);
     }
-    if (prC && prC.a * 1.55 < 0.92 * z.a_out) {
+    if (prC && prC.a * 1.55 < 0.92 * formAOut) {
       const akC = prC.a * rand(1.5, 1.85);
       bodies.push({
         kind: 'belt',
-        role: akC < a_snow ? 'Rocky Asteroid Belt' : 'Icy Asteroid Belt',
+        role: akC < a_snow_form ? 'Rocky Asteroid Belt' : 'Icy Asteroid Belt',
         a: +akC.toFixed(4),
         beltWidth: +(0.28 * akC).toFixed(4),
       });
@@ -1538,12 +1570,12 @@ export function generateZoneSystem(
   } else {
     const nD = randInt(2, 4);
     const bRad: number[] = [];
-    let acD = Math.max(z.a_in * rand(1.8, 3.2), Math.min(0.25 * a_snow, z.a_in * 2.5));
-    for (let iD = 0; iD < nD && acD <= 0.85 * z.a_out; iD++) {
+    let acD = Math.max(formAIn * rand(1.8, 3.2), Math.min(0.25 * a_snow_form, formAIn * 2.5));
+    for (let iD = 0; iD < nD && acD <= 0.85 * formAOut; iD++) {
       bRad.push(acD);
       bodies.push({
         kind: 'belt',
-        role: acD < a_snow ? 'Rocky Asteroid Belt' : 'Icy Asteroid Belt',
+        role: acD < a_snow_form ? 'Rocky Asteroid Belt' : 'Icy Asteroid Belt',
         a: +acD.toFixed(4),
         beltWidth: +(0.28 * acD).toFixed(4),
       });
@@ -1554,7 +1586,7 @@ export function generateZoneSystem(
       const apD = Math.sqrt(bRad[jD] * bRad[jD + 1]);
       bodies.push({
         kind: 'planet',
-        role: apD > a_snow ? 'ice_giant' : 'terrestrial',
+        role: apD > a_snow_form ? 'ice_giant' : 'terrestrial',
         a: +apD.toFixed(4),
         e: +rand(0.02, 0.14).toFixed(3),
       });
@@ -1564,9 +1596,9 @@ export function generateZoneSystem(
 
   // Step 6B: 1-2% Disk Partitioning & 3-Snow-Line Composition
   const N = bodies.length;
-  const natOut = 50.0 * Math.pow(z.mass, 0.55);
+  const natOut = 50.0 * Math.pow(formMass, 0.55);
   const diskEarth =
-    z.mass * M_SUN_EARTH * rand(0.01, 0.02) * Math.min(1.0, Math.pow(z.a_out / natOut, 0.75));
+    formMass * M_SUN_EARTH * rand(0.01, 0.02) * Math.min(1.0, Math.pow(formAOut / natOut, 0.75));
   const mScale = Math.pow(10, z.feh);
   const wts: number[] = [];
   let sumW = 0;
@@ -1574,12 +1606,12 @@ export function generateZoneSystem(
     const bw = bodies[wI];
     const w =
       arch === 'A'
-        ? Math.pow(bw.a / a_snow, 0.18) *
+        ? Math.pow(bw.a / a_snow_form, 0.18) *
           (bw.role === 'caboose' ? rand(2.1, 3.5) : 1.0) *
           rand(0.8, 1.22)
         : bw.role === 'terrestrial'
-        ? 0.45 * Math.pow(bw.a / a_snow, 0.3) * rand(0.6, 1.45)
-        : Math.pow(Math.min(bw.a / a_snow, 4.0), 0.4) * rand(0.65, 1.5);
+        ? 0.45 * Math.pow(bw.a / a_snow_form, 0.3) * rand(0.6, 1.45)
+        : Math.pow(Math.min(bw.a / a_snow_form, 4.0), 0.4) * rand(0.65, 1.5);
     wts.push(w);
     sumW += w;
   }
@@ -1607,12 +1639,12 @@ export function generateZoneSystem(
   for (let mI = 0; mI < N; mI++) {
     const bd = bodies[mI];
     const slotM = diskEarth * (wts[mI] / Math.max(1e-6, sumW));
-    const Tdisk = (280.0 * Math.pow(z.lum, 0.25)) / Math.sqrt(bd.a);
+    const Tdisk = (280.0 * Math.pow(formLum, 0.25)) / Math.sqrt(bd.a);
     const fRock = (Tdisk <= 1050 ? 0.0048 : Tdisk <= 1450 ? 0.0022 : 0.0005) * mScale;
     const fIce =
-      ((bd.a >= a_snow ? 0.006 : 0) +
-        (bd.a >= 3.2 * a_snow ? 0.0025 : 0) +
-        (bd.a >= 12.0 * a_snow ? 0.0015 : 0)) *
+      ((bd.a >= a_snow_form ? 0.006 : 0) +
+        (bd.a >= 3.2 * a_snow_form ? 0.0025 : 0) +
+        (bd.a >= 12.0 * a_snow_form ? 0.0015 : 0)) *
       mScale;
     const fSol = clamp(fRock + fIce, 1e-4, 0.12);
     const mRock = Math.max(1e-4, slotM * fRock);
@@ -1622,7 +1654,7 @@ export function generateZoneSystem(
 
     if (bd.kind === 'belt') {
       const dep =
-        arch === 'D' || bd.a > 2.5 * a_snow || z.age < 0.3
+        arch === 'D' || bd.a > 2.5 * a_snow_form || z.age < 0.3
           ? rand(0.01, 0.07)
           : rand(0.0004, 0.003);
       mBodies.push({
@@ -1646,7 +1678,7 @@ export function generateZoneSystem(
       continue;
     }
 
-    const S_b = z.lum / (bd.a * bd.a);
+    const S_b = formLum / (bd.a * bd.a);
     const M_str = 2.2 * Math.pow(S_b, 0.22);
     let hasOutP = false;
     for (let hI = mI + 1; hI < N; hI++) {
@@ -1684,7 +1716,7 @@ export function generateZoneSystem(
 
   // Step 6C: Migration
   const pRot = rand(3.5, 7.0) / 365.25;
-  const a_cav = Math.max(z.a_in, Math.pow(z.mass * pRot * pRot, 0.333));
+  const a_cav = Math.max(formAIn, Math.pow(formMass * pRot * pRot, 0.333));
 
   if (arch === 'A') {
     const plsA = mBodies.filter((x) => x.kind === 'planet');
@@ -1695,7 +1727,7 @@ export function generateZoneSystem(
         plsA[pI].a = +Math.min(plsA[pI].a_birth, aRes).toFixed(4);
         plsA[pI].e = +rand(0.002, 0.028).toFixed(4);
         plsA[pI].migrationHistory =
-          plsA[pI].a_birth >= a_snow && plsA[pI].a < a_snow
+          plsA[pI].a_birth >= a_snow_form && plsA[pI].a < a_snow_form
             ? plsA[pI].massEarth >= 18
               ? 'Type I/II Convoy Caboose Giant (Kepler-90 h)'
               : 'Type I Convoy Across Snow Line (Water World)'
@@ -1706,8 +1738,8 @@ export function generateZoneSystem(
     const gtsB = mBodies.filter((x) => x.kind === 'planet' && x.massEarth >= 28);
     if (gtsB.length >= 1 && random() < 0.64) {
       const hj = gtsB[0];
-      const rp = rand(Math.max(0.014, z.a_in * 0.8), 0.055);
-      const af = clamp(2 * rp, z.a_in * 0.95, Math.max(0.06, 0.095 * Math.sqrt(z.lum)));
+      const rp = rand(Math.max(0.014, formAIn * 0.8), 0.055);
+      const af = clamp(2 * rp, formAIn * 0.95, Math.max(0.06, 0.095 * Math.sqrt(formLum)));
       const tcB = 0.35 * Math.pow(hj.massJup, 0.6) * Math.pow(af / 0.05, 6.5);
       if (z.age >= tcB) {
         hj.a = +af.toFixed(4);
@@ -1729,7 +1761,7 @@ export function generateZoneSystem(
     }
   } else if (arch === 'C') {
     const gtsC = mBodies.filter(
-      (x) => x.kind === 'planet' && x.a >= 0.95 * a_snow && x.massEarth >= 16
+      (x) => x.kind === 'planet' && x.a >= 0.95 * a_snow_form && x.massEarth >= 16
     );
     if (gtsC.length >= 1) {
       const g1 = gtsC[0];
@@ -1750,12 +1782,12 @@ export function generateZoneSystem(
         const tLead = isHotJupiterPark
           ? clamp(
               a_cav * rand(1.08, 2.3),
-              z.a_in * 1.05,
-              Math.max(0.055, 0.095 * Math.sqrt(z.lum))
+              formAIn * 1.05,
+              Math.max(0.055, 0.095 * Math.sqrt(formLum))
             )
           : cCnt >= 2
-          ? clamp(a_snow * rand(0.05, 0.18), a_cav * 2.2, 0.35 * a_snow)
-          : clamp(a_snow * rand(0.22, 0.62), a_cav * 2.2, 0.72 * a_snow);
+          ? clamp(a_snow_form * rand(0.05, 0.18), a_cav * 2.2, 0.35 * a_snow_form)
+          : clamp(a_snow_form * rand(0.22, 0.62), a_cav * 2.2, 0.72 * a_snow_form);
         const cRat = tLead / g1.a;
         let prA2 = tLead;
         for (let gI = 0; gI < mGs.length; gI++) {
@@ -1763,7 +1795,7 @@ export function generateZoneSystem(
           mGs[gI].e = +rand(0.003, 0.045).toFixed(4);
           mGs[gI].migrationHistory = isHotJupiterPark
             ? 'Type II Magnetospheric Cavity Stall (Hot Jupiter)'
-            : mGs[gI].a >= 0.28 * a_snow && mGs[gI].a <= 0.78 * a_snow
+            : mGs[gI].a >= 0.28 * a_snow_form && mGs[gI].a <= 0.78 * a_snow_form
             ? 'Type II HZ Stall (55 Cnc f / HD 10180 g)'
             : 'Type II Convoy Giant';
           prA2 = mGs[gI].a;
@@ -1775,12 +1807,108 @@ export function generateZoneSystem(
           x.a = +(x.a * cRat * rand(0.55, 0.78)).toFixed(4);
           x.e = +rand(0.004, 0.038).toFixed(4);
           x.migrationHistory = 'Accordion-Compressed Inner World (55 Cnc e)';
-          return x.a >= z.a_in * 0.9 && x.a <= tLead * 0.68;
+          return x.a >= formAIn * 0.9 && x.a <= tLead * 0.68;
         });
       }
     }
   }
   mBodies.sort((x, y) => x.a - y.a);
+
+  // Step 6C-WD: Red Giant / AGB Engulfment, Adiabatic Mass-Loss Expansion & Post-AGB Clearing
+  if (isDirectWhiteDwarfZone) {
+    const aEngulf = clamp(1.45 + 0.55 * (wdProgenitorMass - 1.0), 1.35, 3.6);
+    const expFactor = clamp(wdProgenitorMass / Math.max(0.4, z.mass), 1.25, 5.5);
+
+    const survivors: MidBody[] = [];
+    for (const b of mBodies) {
+      if (b.a <= aEngulf) {
+        // Rare common-envelope stripped bare Chthonian core from a massive engulfed giant
+        if (b.kind === 'planet' && b.massEarth >= 120 && b.a > aEngulf * 0.75 && random() < 0.1) {
+          const coreM = Math.max(1.5, b.coreMassEarth);
+          survivors.push({
+            ...b,
+            role: 'terrestrial',
+            massEarth: coreM,
+            massJup: coreM / M_JUP_EARTH,
+            rockMassEarth: coreM,
+            iceMassEarth: 0,
+            rockFrac: 1,
+            iceFrac: 0,
+            gasFrac: 0,
+            a: +clamp(rand(0.03, 0.12), z.a_in, Math.min(0.25, z.a_out * 0.6)).toFixed(4),
+            e: +rand(0.002, 0.03).toFixed(4),
+            migrationHistory: 'Post-AGB Common-Envelope Stripped Core',
+          });
+        }
+        continue;
+      }
+
+      const aPost = +(b.a * expFactor).toFixed(4);
+      if (aPost > z.a_out * 0.96) continue;
+
+      if (b.kind === 'planet') {
+        if (random() < 0.42) continue;
+        survivors.push({
+          ...b,
+          a: aPost,
+          e: +Math.min(0.55, b.e + rand(0.02, 0.14)).toFixed(4),
+          migrationHistory: 'Post-AGB Adiabatically Expanded Survivor',
+        });
+      } else {
+        survivors.push({
+          ...b,
+          a: aPost,
+          beltWidth: +((b.beltWidth || 0.25 * b.a) * expFactor).toFixed(4),
+          migrationHistory: 'Post-AGB Expanded Debris Belt',
+        });
+      }
+    }
+
+    // Cap surviving outer planets (keep 3 most massive) and outer belts (max 2)
+    let survPlanets = survivors.filter((b) => b.kind === 'planet');
+    if (survPlanets.length > 3) {
+      survPlanets = survPlanets.sort((x, y) => y.massEarth - x.massEarth).slice(0, 3);
+    }
+    const survBelts = survivors.filter((b) => b.kind === 'belt').slice(0, 2);
+    mBodies = [...survPlanets, ...survBelts];
+
+    // Rare WD 1856+534 b-style scattered close-in giant survivor
+    const hasClosePlanet = mBodies.some((b) => b.kind === 'planet' && b.a < 0.5);
+    if (!hasClosePlanet && z.a_out >= 1.2 && random() < 0.09) {
+      const giantCand = mBodies.find((b) => b.kind === 'planet' && b.massEarth >= 15);
+      if (giantCand) {
+        giantCand.a = +clamp(rand(0.02, 0.09), z.a_in * 1.1, Math.min(0.15, z.a_out * 0.4)).toFixed(4);
+        giantCand.e = +rand(0.002, 0.04).toFixed(4);
+        giantCand.migrationHistory = 'Post-AGB Tidally Circularized Scattered Giant';
+      }
+    }
+
+    // Optional polluted tidal debris ring from disrupted planetesimals
+    const hasInnerBelt = mBodies.some((b) => b.kind === 'belt' && b.a < 1.0);
+    if (!hasInnerBelt && z.a_out >= 0.35 && random() < 0.35) {
+      const aRing = +clamp(rand(0.04, 0.22), z.a_in * 1.2, Math.min(0.4, z.a_out * 0.5)).toFixed(4);
+      mBodies.push({
+        kind: 'belt',
+        role: 'Tidal Debris Ring (Disrupted Planetesimals)',
+        a: aRing,
+        a_birth: aRing,
+        e: 0,
+        beltWidth: +(0.25 * aRing).toFixed(4),
+        migrationHistory: 'Post-AGB Disrupted Planetesimal Ring',
+        rawSlotMassEarth: 0.1,
+        coreMassEarth: 0.001,
+        rockMassEarth: 0.001,
+        iceMassEarth: 0,
+        massEarth: 0.0001,
+        massJup: 0,
+        rockFrac: 1,
+        iceFrac: 0,
+        gasFrac: 0,
+      });
+    }
+
+    mBodies.sort((x, y) => x.a - y.a);
+  }
 
   // Step 6D & 6E: Finalize Atmospheres, Water & Exotic Solvent Worlds, Moons & Spin
   function ghDelta(
@@ -3784,7 +3912,7 @@ export function generateZoneSystem(
       };
     }
 
-    if (maxPro >= roche * 2.2) {
+    if (maxPro >= roche * 2.2 && !(isDirectWhiteDwarfZone && b.a < 1.0)) {
       if (hasEnv && b.massEarth >= 6 && maxPro >= Math.max(10, roche * 2.5)) {
         const totM =
           b.massEarth *
