@@ -156,7 +156,7 @@ export const VoxelScene3D: React.FC<VoxelScene3DProps> = ({
   return (
     <Canvas
       key={`${subMode}`}
-      camera={{ position: [camDist * 0.72, camDist * 0.44, camDist * 0.72], fov: 45, near: 0.5, far: 1600 }}
+      camera={{ position: [camDist * 0.72, camDist * 0.44, camDist * 0.72], fov: 45, near: 0.2, far: 1600 }}
       dpr={[1, 2]}
     >
       <PlanetarySkyDome
@@ -262,6 +262,7 @@ export const VoxelScene3D: React.FC<VoxelScene3DProps> = ({
               {activeSector?.liquid && (
                 <mesh
                   geometry={activeSector.liquid.geometry}
+                  renderOrder={1}
                   onPointerMove={onPointerMove}
                   onPointerOut={onPointerOut}
                   onClick={onSurfaceClick}
@@ -276,6 +277,7 @@ export const VoxelScene3D: React.FC<VoxelScene3DProps> = ({
                     opacity={0.72}
                     roughness={0.12}
                     metalness={0.22}
+                    depthWrite={false}
                     side={THREE.DoubleSide}
                   />
                 </mesh>

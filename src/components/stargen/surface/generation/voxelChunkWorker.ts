@@ -138,7 +138,7 @@ workerScope.onmessage = (ev: MessageEvent<VoxelWorkerInMessage>) => {
         uvScale: 0.055,
       });
       const liquid = buildSmoothedChunkMeshBuffers(chunk, 'liquid', {
-        smoothPasses: 0,
+        smoothPasses: msg.smoothPasses,
         uvScale: 0.06,
       });
       const emissive = buildSmoothedChunkMeshBuffers(chunk, 'emissive', {

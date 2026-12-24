@@ -684,30 +684,6 @@ export function generateVoxelTerrainChunkGrid(
         }
       }
 
-      // Dedicated aquatic-only water column fill (NEVER floods dry non-aquatic basins/craters)
-      if (isAquatic && surfaceModel.hasLiquid && localSeaY > localTop) {
-        const waterStart = Math.max(0, localTop + 1);
-        const waterEnd = Math.min(H - 1, localSeaY);
-        for (let iy = waterStart; iy <= waterEnd; iy++) {
-          occ[colBase + iy * N] = VOXEL_BLOCK.WATER;
-        }
-        // Floating marine algal mats in Algal Sea (23) and shallow coastal Shelf (2)
-        if (
-          surfaceModel.hasBiosphere &&
-          localSeaY >= 0 &&
-          localSeaY < H &&
-          (bId === 23 || (bId === 2 && globalSeaVoxY - worldTopY <= 4))
-        ) {
-          const matNoise =
-            fbm2D(lon * 18, lat * 18, seed + 1907, 3) * 0.72 +
-            fbm2D(lon * 48, lat * 48, seed + 1933, 2) * 0.28;
-          const threshold = bId === 23 ? 0.43 : 0.62;
-          if (matNoise > threshold) {
-            occ[colBase + localSeaY * N] = VOXEL_BLOCK.ALGAL_MAT;
-          }
-        }
-      }
-
       // Dedicated emissive lava ocean fill (separate from water oceans)
       if (isLavaOcean && localSeaY >= localTop) {
         const lavaStart = Math.max(0, localTop);
@@ -769,6 +745,89 @@ export function generateVoxelTerrainChunkGrid(
                 occ[(iz * H + localCloudY + cy) * N + ix] = VOXEL_BLOCK.CLOUDS;
               }
             }
+          }
+        }
+      }
+    }
+  }
+
+  // Connected 2D BFS aquatic flood-fill so sub-sea-level shoreline slopes connect seamlessly without dry-cut shelves
+  if (surfaceModel.hasLiquid) {
+    const waterMask = new Uint8Array(N * N);
+    const queue = new Int32Array(N * N);
+    let qHead = 0;
+    let qTail = 0;
+
+    for (let cIdx = 0; cIdx < N * N; cIdx++) {
+      if ((colFlags[cIdx] & 4) !== 0 && solidHeights[cIdx] < globalSeaVoxY) {
+        waterMask[cIdx] = 1;
+        queue[qTail++] = cIdx;
+      }
+    }
+
+    while (qHead < qTail) {
+      const curr = queue[qHead++];
+      const cx = curr % N;
+      const cz = (curr - cx) / N;
+      if (cx > 0) {
+        const nIdx = curr - 1;
+        if (!waterMask[nIdx] && !isLavaOceanBiomeId(colBiomeIds[nIdx]) && solidHeights[nIdx] < globalSeaVoxY) {
+          waterMask[nIdx] = 1;
+          queue[qTail++] = nIdx;
+        }
+      }
+      if (cx < N - 1) {
+        const nIdx = curr + 1;
+        if (!waterMask[nIdx] && !isLavaOceanBiomeId(colBiomeIds[nIdx]) && solidHeights[nIdx] < globalSeaVoxY) {
+          waterMask[nIdx] = 1;
+          queue[qTail++] = nIdx;
+        }
+      }
+      if (cz > 0) {
+        const nIdx = curr - N;
+        if (!waterMask[nIdx] && !isLavaOceanBiomeId(colBiomeIds[nIdx]) && solidHeights[nIdx] < globalSeaVoxY) {
+          waterMask[nIdx] = 1;
+          queue[qTail++] = nIdx;
+        }
+      }
+      if (cz < N - 1) {
+        const nIdx = curr + N;
+        if (!waterMask[nIdx] && !isLavaOceanBiomeId(colBiomeIds[nIdx]) && solidHeights[nIdx] < globalSeaVoxY) {
+          waterMask[nIdx] = 1;
+          queue[qTail++] = nIdx;
+        }
+      }
+    }
+
+    const localSeaY = globalSeaVoxY - worldBaseY;
+    for (let iz = 0; iz < N; iz++) {
+      const lat = Math.max(-89.9, Math.min(89.9, centerLatDeg + (half - iz) * stepDeg));
+      for (let ix = 0; ix < N; ix++) {
+        const cIdx = iz * N + ix;
+        if (!waterMask[cIdx]) continue;
+        colFlags[cIdx] |= 4;
+        const worldTopY = solidHeights[cIdx];
+        const localTop = worldTopY - worldBaseY;
+        const waterStart = Math.max(0, localTop + 1);
+        const waterEnd = Math.min(H - 1, localSeaY);
+        const colBase = iz * H * N + ix;
+        for (let iy = waterStart; iy <= waterEnd; iy++) {
+          occ[colBase + iy * N] = VOXEL_BLOCK.WATER;
+        }
+        const bId = colBiomeIds[cIdx];
+        if (
+          surfaceModel.hasBiosphere &&
+          localSeaY >= 0 &&
+          localSeaY < H &&
+          (bId === 23 || (bId === 2 && globalSeaVoxY - worldTopY <= 4))
+        ) {
+          const lon = centerLonDeg + (ix - half) * stepDeg;
+          const matNoise =
+            fbm2D(lon * 18, lat * 18, seed + 1907, 3) * 0.72 +
+            fbm2D(lon * 48, lat * 48, seed + 1933, 2) * 0.28;
+          const threshold = bId === 23 ? 0.43 : 0.62;
+          if (matNoise > threshold) {
+            occ[colBase + localSeaY * N] = VOXEL_BLOCK.ALGAL_MAT;
           }
         }
       }
@@ -891,7 +950,7 @@ export function generateVoxelTerrainChunkGrid(
     isNoSurface: false,
     hasLiquid: surfaceModel.hasLiquid,
     seaLevelY,
-    seaLevelWorldY: globalSeaVoxY + 0.35,
+    seaLevelWorldY: globalSeaVoxY + 0.15,
     seaColorHex,
   };
 }
@@ -911,7 +970,7 @@ export function generateOuterLowResTerrainBuffers(
   const gridN = 101;
   const outerHalf = 150;
   const cellWorld = (outerHalf * 2) / (gridN - 1);
-  const innerHalf = chunk.halfX - 3; // 3-unit overlap collar tucked cleanly under chunk border
+  const innerHalf = chunk.halfX - 2; // 2-unit overlap collar tucked cleanly under chunk border
 
   const centerLatDeg = chunk.centerLatCentideg / CENTIDEG_PER_DEG;
   const centerLonDeg = chunk.centerLonCentideg / CENTIDEG_PER_DEG;
@@ -934,6 +993,14 @@ export function generateOuterLowResTerrainBuffers(
         surfaceModel.hasActiveGeology || surfaceModel.isMoltenWorld,
         surfaceModel.isIcyWorld || surfaceModel.isMoltenWorld
       );
+
+  const body = moon || planet;
+  const isGlobalOceanWorld =
+    surfaceModel.hasLiquid &&
+    (planetCtx.planetClass.toLowerCase().includes('ocean') ||
+      (body.hydrosphere?.coveragePct ?? 0) >= 85 ||
+      (body.hydrosphere?.liqKm ?? 0) >= 12);
+  const oceanDepthScale = isGlobalOceanWorld ? 1.45 : 1.0;
 
   const bandLight = surfaceModel.atmospherePalette.bandLightRgb.map((v) => v / 255) as [number, number, number];
   const bandDark = surfaceModel.atmospherePalette.bandDarkRgb.map((v) => v / 255) as [number, number, number];
@@ -968,7 +1035,7 @@ export function generateOuterLowResTerrainBuffers(
           decoded.pixelRgb[2] / 255,
         ], 0.55);
       } else {
-        const ev = evaluateWorldColumn(lat, lon, surfaceModel, pixelBuffer, planetCtx, landforms, 0);
+        const ev = evaluateWorldColumn(lat, lon, surfaceModel, pixelBuffer, planetCtx, landforms, 0, oceanDepthScale);
         const isSkirtLiquid =
           (ev.decoded.isOcean && surfaceModel.hasLiquid) ||
           isLavaOceanBiomeId(ev.decoded.biomeId);
@@ -976,13 +1043,17 @@ export function generateOuterLowResTerrainBuffers(
           ? Math.max(chunk.seaLevelWorldY, 4 + ev.hClamped * 64 - chunk.halfY)
           : 4 + ev.hClamped * 64 - chunk.halfY;
 
-        // Stitch inner boundary smoothly to the exact quantized chunk border height (eliminates seam cliffs)
+        // Stitch inner boundary smoothly to chunk surface/sea level (eliminates seabed-to-ocean horizon wall)
         const distFromEdge = Math.max(Math.abs(wx) - chunk.halfX, Math.abs(wz) - chunk.halfZ);
-        if (distFromEdge < 10) {
+        if (distFromEdge < 8) {
           const cx = Math.max(0, Math.min(chunk.dimX - 1, Math.round(wx + chunk.halfX)));
           const cz = Math.max(0, Math.min(chunk.dimZ - 1, Math.round(wz + chunk.halfZ)));
-          const borderY = (chunk.solidHeights[cz * chunk.dimX + cx] ?? 4) - 0.08;
-          const blendT = Math.max(0, Math.min(1, distFromEdge / 10));
+          const rawBorderSolidY = (chunk.solidHeights[cz * chunk.dimX + cx] ?? 4) + 0.25;
+          const borderSurfaceY = isSkirtLiquid
+            ? Math.max(chunk.seaLevelWorldY, rawBorderSolidY)
+            : rawBorderSolidY;
+          const borderY = borderSurfaceY - 0.12;
+          const blendT = Math.max(0, Math.min(1, distFromEdge / 8));
           const smoothT = blendT * blendT * (3 - 2 * blendT);
           wy = borderY + (floatY - borderY) * smoothT;
         } else {
