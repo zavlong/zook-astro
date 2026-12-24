@@ -1,0 +1,1041 @@
+/**
+ * Zook Astro — GPU-Accelerated 3D Star System Orrery Renderer (Three.js / R3F)
+ *
+ * Pure rendering layer: consumes `System3DBlueprint` with animated GLSL
+ * photosphere & black-hole shaders, star-lit procedural planet surfaces,
+ * atmospheric Fresnel rims, multi-band planetary rings, orbiting moons,
+ * 3D asteroid/Kuiper belts, habitable zones, tracking, and WASD/QE/RF flight.
+ */
+
+import React, { useEffect, useMemo, useRef } from 'react';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { OrbitControls } from '@react-three/drei';
+import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
+import * as THREE from 'three';
+import type { RealisticStarSystemResult } from '../../../core/data/starSystemData';
+import { useOrbitKeyboardNav } from '../../../core/rendering/useOrbitKeyboardNav';
+import {
+  type System3DBeltSpec,
+  type System3DBlueprint,
+  type System3DPlanetSpec,
+  type System3DScaleMode,
+  type System3DStarSpec,
+  evaluateZoneAndStarCenters3D,
+  sampleOrbitPoint3D,
+} from '../generation/system3DLayoutGen';
+import type { SelectedMapEntity } from '../types';
+
+export type System3DCameraPreset = 'oblique' | 'top' | 'edge';
+
+export interface HoveredSystemBody {
+  kind: 'star' | 'planet' | 'moon' | 'belt';
+  name: string;
+  sublabel: string;
+  colorHex: string;
+  distanceAU?: number;
+  periodDays?: number;
+  tempK?: number;
+  massLabel?: string;
+  radiusLabel?: string;
+  badges?: string[];
+}
+
+export interface SystemScene3DProps {
+  systemResult: RealisticStarSystemResult;
+  blueprint: System3DBlueprint;
+  scaleMode: System3DScaleMode;
+  isPlaying: boolean;
+  speedMultiplier: number;
+  showOrbits: boolean;
+  showBelts: boolean;
+  showHZ: boolean;
+  selectedEntity: SelectedMapEntity | null;
+  trackedTarget: SelectedMapEntity | null;
+  cameraPreset: System3DCameraPreset;
+  presetNonce: number;
+  onHoverBody: (body: HoveredSystemBody | null) => void;
+  onSelectEntity: (entity: SelectedMapEntity) => void;
+  onTrackEntity: (entity: SelectedMapEntity) => void;
+  onClearTrack?: () => void;
+}
+
+const GLSL_NOISE_3D = `
+  float hash31(vec3 p) {
+    p = fract(p * 0.1031);
+    p += dot(p, p.zyx + 31.32);
+    return fract((p.x + p.y) * p.z);
+  }
+
+  float vnoise3(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    vec3 u = f * f * (3.0 - 2.0 * f);
+    float n000 = hash31(i + vec3(0,0,0));
+    float n100 = hash31(i + vec3(1,0,0));
+    float n010 = hash31(i + vec3(0,1,0));
+    float n110 = hash31(i + vec3(1,1,0));
+    float n001 = hash31(i + vec3(0,0,1));
+    float n101 = hash31(i + vec3(1,0,1));
+    float n011 = hash31(i + vec3(0,1,1));
+    float n111 = hash31(i + vec3(1,1,1));
+    return mix(
+      mix(mix(n000, n100, u.x), mix(n010, n110, u.x), u.y),
+      mix(mix(n001, n101, u.x), mix(n011, n111, u.x), u.y),
+      u.z
+    );
+  }
+
+  float fbm3(vec3 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++) {
+      v += a * vnoise3(p);
+      p = p * 2.07 + vec3(13.1, 7.7, 5.3);
+      a *= 0.5;
+    }
+    return v;
+  }
+`;
+
+const STAR_VERT = `
+  varying vec3 vNormal;
+  varying vec3 vLocalPos;
+  varying vec3 vViewDir;
+  void main() {
+    vLocalPos = normalize(position);
+    vNormal = normalize(normalMatrix * normal);
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    vViewDir = normalize(-mvPos.xyz);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const STAR_FRAG = `
+  uniform vec3 uColor;
+  uniform float uTime;
+  varying vec3 vNormal;
+  varying vec3 vLocalPos;
+  varying vec3 vViewDir;
+  ${GLSL_NOISE_3D}
+  void main() {
+    float n1 = fbm3(vLocalPos * 4.2 + vec3(uTime * 0.16, -uTime * 0.11, uTime * 0.09));
+    float n2 = fbm3(vLocalPos * 8.5 - vec3(uTime * 0.12, uTime * 0.18, 0.0) + n1 * 0.9);
+    float plasma = n1 * 0.58 + n2 * 0.42;
+    float ndv = max(0.0, dot(normalize(vNormal), normalize(vViewDir)));
+    float limb = pow(ndv, 0.42);
+    vec3 coreCol = mix(uColor * 0.55, mix(uColor, vec3(1.0), 0.72), smoothstep(0.28, 0.78, plasma));
+    vec3 finalCol = coreCol * (0.72 + limb * 0.85) + uColor * pow(1.0 - ndv, 3.0) * 0.75;
+    gl_FragColor = vec4(finalCol, 1.0);
+  }
+`;
+
+const BH_DISK_VERT = `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const BH_DISK_FRAG = `
+  uniform float uTime;
+  uniform float uIsSMBH;
+  varying vec2 vUv;
+  ${GLSL_NOISE_3D}
+  void main() {
+    vec2 p = vUv * 2.0 - 1.0;
+    float r = length(p);
+    if (r < 0.34 || r > 1.0) discard;
+    float ang = atan(p.y, p.x) - uTime * (1.8 / pow(max(0.35, r), 1.3)) - log(r) * 2.6;
+    vec2 sp = vec2(cos(ang), sin(ang)) * r * 3.8;
+    float n = fbm3(vec3(sp, r * 2.5 - uTime * 0.25));
+    float fade = smoothstep(0.34, 0.43, r) * pow(max(0.0, 1.0 - (r - 0.34) / 0.66), 1.35);
+    float hot = exp(-pow((r - 0.39) * 14.0, 2.0));
+    vec3 col = mix(vec3(0.75, 0.18, 0.05), vec3(1.0, 0.72, 0.26), smoothstep(0.2, 0.85, n * 0.7 + hot * 0.7));
+    if (uIsSMBH < 0.5) col = mix(col, vec3(0.82, 0.90, 1.0), hot * 0.45);
+    float alpha = clamp((fade * (0.42 + n * 0.65) + hot * 0.75), 0.0, 0.95);
+    gl_FragColor = vec4(col * (1.1 + hot * 0.8), alpha);
+  }
+`;
+
+const PLANET_VERT = `
+  varying vec3 vLocalPos;
+  varying vec3 vWorldNormal;
+  varying vec3 vWorldPos;
+  void main() {
+    vLocalPos = normalize(position);
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    vWorldNormal = normalize(mat3(modelMatrix) * normal);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const PLANET_FRAG = `
+  uniform vec3 uBaseColor;
+  uniform vec3 uSecondColor;
+  uniform vec3 uOceanColor;
+  uniform vec3 uLightDir;
+  uniform float uGasFrac;
+  uniform float uIceFrac;
+  uniform float uHasOcean;
+  uniform float uHasLava;
+  uniform float uHasClouds;
+  uniform float uSeed;
+  uniform float uTime;
+  varying vec3 vLocalPos;
+  varying vec3 vWorldNormal;
+  varying vec3 vWorldPos;
+  ${GLSL_NOISE_3D}
+  void main() {
+    vec3 p = vLocalPos;
+    vec3 N = normalize(vWorldNormal);
+    vec3 L = normalize(uLightDir);
+    vec3 V = normalize(cameraPosition - vWorldPos);
+    float ndl = max(0.0, dot(N, L));
+
+    vec3 albedo = uBaseColor;
+    float spec = 0.0;
+    vec3 emissive = vec3(0.0);
+
+    if (uGasFrac >= 0.15) {
+      float bandWarp = fbm3(p * 3.2 + vec3(uSeed, uTime * 0.04, 0.0));
+      float lat = p.y * 9.5 + bandWarp * 2.1 + uSeed;
+      float band = 0.5 + 0.5 * sin(lat);
+      float storm = smoothstep(0.68, 0.88, fbm3(vec3(p.x * 4.5 - uTime * 0.06, p.y * 9.0, p.z * 4.5 + uSeed)));
+      albedo = mix(uBaseColor, uSecondColor, band * 0.72 + storm * 0.28);
+    } else if (uHasLava > 0.5) {
+      float crust = fbm3(p * 4.8 + vec3(uSeed));
+      float crack = smoothstep(0.56, 0.44, crust);
+      albedo = mix(vec3(0.11, 0.08, 0.07), uBaseColor, 0.35);
+      emissive = mix(vec3(1.0, 0.28, 0.04), vec3(1.0, 0.78, 0.22), crack) * crack * 1.45;
+    } else {
+      float n = fbm3(p * 3.6 + vec3(uSeed, uSeed * 0.37, 0.0));
+      float detail = fbm3(p * 8.2 - vec3(uSeed * 0.5));
+      float h = n * 0.72 + detail * 0.28;
+      if (uHasOcean > 0.5) {
+        float land = smoothstep(0.47, 0.52, h);
+        vec3 landCol = mix(uBaseColor, uSecondColor, smoothstep(0.52, 0.78, h));
+        albedo = mix(uOceanColor, landCol, land);
+        float iceMask = smoothstep(0.72, 0.90, abs(p.y) + (n - 0.5) * 0.2);
+        albedo = mix(albedo, vec3(0.90, 0.94, 0.98), iceMask * 0.88);
+        vec3 H = normalize(L + V);
+        spec = (1.0 - land) * pow(max(0.0, dot(N, H)), 28.0) * 0.65 * ndl;
+      } else {
+        albedo = mix(uSecondColor, uBaseColor, smoothstep(0.28, 0.75, h));
+        if (uIceFrac > 0.35) {
+          albedo = mix(albedo, vec3(0.84, 0.91, 0.97), smoothstep(0.35, 0.75, uIceFrac * 0.8 + detail * 0.3));
+        }
+      }
+      if (uHasClouds > 0.5) {
+        float cl = fbm3(p * 4.4 + vec3(uTime * 0.06 + uSeed, 0.0, -uTime * 0.04));
+        float cloudMask = smoothstep(0.52, 0.74, cl);
+        albedo = mix(albedo, vec3(0.96, 0.97, 1.0), cloudMask * 0.58);
+      }
+    }
+
+    float ambient = 0.09;
+    vec3 lit = albedo * (ambient + ndl * 1.15) + vec3(spec) + emissive;
+    gl_FragColor = vec4(lit, 1.0);
+  }
+`;
+
+const ATMO_VERT = `
+  varying vec3 vNormal;
+  varying vec3 vViewDir;
+  void main() {
+    vNormal = normalize(normalMatrix * normal);
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    vViewDir = normalize(-mvPos.xyz);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const ATMO_FRAG = `
+  uniform vec3 uColor;
+  uniform float uOpacity;
+  varying vec3 vNormal;
+  varying vec3 vViewDir;
+  void main() {
+    float rim = pow(max(0.0, 1.0 - max(0.0, dot(normalize(vNormal), normalize(vViewDir)))), 2.8);
+    gl_FragColor = vec4(uColor, rim * uOpacity);
+  }
+`;
+
+const RING_FRAG = `
+  uniform vec3 uColor;
+  uniform float uOpacity;
+  uniform float uInnerR;
+  uniform float uOuterR;
+  varying vec2 vUv;
+  void main() {
+    float t = (length(vUv - vec2(0.5)) * 2.0 - uInnerR / uOuterR) / max(0.01, 1.0 - uInnerR / uOuterR);
+    if (t < 0.0 || t > 1.0) discard;
+    float bands = 0.55 + 0.45 * sin(t * 48.0) * cos(t * 19.0);
+    float cassini = 1.0 - 0.85 * exp(-pow((t - 0.58) * 28.0, 2.0));
+    float fade = smoothstep(0.0, 0.08, t) * smoothstep(1.0, 0.88, t);
+    float alpha = bands * cassini * fade * uOpacity;
+    gl_FragColor = vec4(uColor * (0.85 + 0.25 * bands), alpha);
+  }
+`;
+
+function entityMatches(a: SelectedMapEntity | null, b: SelectedMapEntity): boolean {
+  if (!a || a.kind !== b.kind) return false;
+  if (a.kind === 'star' && b.kind === 'star') return a.starIdx === b.starIdx;
+  if (a.kind === 'planet' && b.kind === 'planet')
+    return a.zoneIdx === b.zoneIdx && a.bodyIdx === b.bodyIdx;
+  if (a.kind === 'moon' && b.kind === 'moon')
+    return a.zoneIdx === b.zoneIdx && a.bodyIdx === b.bodyIdx && a.moonIdx === b.moonIdx;
+  return false;
+}
+
+const BeltCloud: React.FC<{ belt: System3DBeltSpec; isPlaying: boolean; speedMultiplier: number }> = ({
+  belt,
+  isPlaying,
+  speedMultiplier,
+}) => {
+  const ref = useRef<THREE.Points | null>(null);
+  const geo = useMemo(() => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(belt.positions, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(belt.colors, 3));
+    return g;
+  }, [belt]);
+  useEffect(() => () => geo.dispose(), [geo]);
+
+  useFrame((_, delta) => {
+    if (isPlaying && ref.current) {
+      ref.current.rotation.y += Math.min(delta, 0.05) * speedMultiplier * belt.angularSpeedRadPerYr * 0.06;
+    }
+  });
+
+  return (
+    <points ref={ref} geometry={geo}>
+      <pointsMaterial size={1.6} vertexColors transparent opacity={0.72} sizeAttenuation={false} />
+    </points>
+  );
+};
+
+const StarMesh: React.FC<{
+  spec: System3DStarSpec;
+  onHoverBody: (body: HoveredSystemBody | null) => void;
+  onSelectEntity: (entity: SelectedMapEntity) => void;
+  onTrackEntity: (entity: SelectedMapEntity) => void;
+}> = ({ spec, onHoverBody, onSelectEntity, onTrackEntity }) => {
+  const starMat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: STAR_VERT,
+        fragmentShader: STAR_FRAG,
+        uniforms: {
+          uColor: { value: new THREE.Color(spec.colorHex) },
+          uTime: { value: 0 },
+        },
+      }),
+    [spec.colorHex]
+  );
+
+  const bhDiskMat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: BH_DISK_VERT,
+        fragmentShader: BH_DISK_FRAG,
+        uniforms: {
+          uTime: { value: 0 },
+          uIsSMBH: { value: spec.isSMBH ? 1.0 : 0.0 },
+        },
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+    [spec.isSMBH]
+  );
+
+  useEffect(() => {
+    return () => {
+      starMat.dispose();
+      bhDiskMat.dispose();
+    };
+  }, [starMat, bhDiskMat]);
+
+  useFrame((_, delta) => {
+    const dt = Math.min(delta, 0.05);
+    starMat.uniforms.uTime.value += dt;
+    bhDiskMat.uniforms.uTime.value += dt;
+  });
+
+  const ent: SelectedMapEntity = { kind: 'star', starIdx: spec.starIdx };
+  const hoverPayload: HoveredSystemBody = {
+    kind: 'star',
+    name: `Star ${spec.label}`,
+    sublabel: spec.star.spectralType || spec.star.category || 'Star',
+    colorHex: spec.colorHex,
+    massLabel: spec.isSMBH ? '10⁶ M☉ SMBH' : `${spec.star.mass.toFixed(2)} M☉`,
+    radiusLabel: spec.isBlackHole || spec.isSMBH ? 'Event Horizon' : `${(spec.star.radius || 1).toFixed(2)} R☉`,
+    tempK: spec.star.Teff,
+  };
+
+  if (spec.isBlackHole || spec.isSMBH) {
+    return (
+      <group
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          onHoverBody(hoverPayload);
+        }}
+        onPointerOut={() => onHoverBody(null)}
+        onClick={(e) => {
+          if (e.delta > 4) return;
+          e.stopPropagation();
+          onSelectEntity(ent);
+        }}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          onTrackEntity(ent);
+        }}
+      >
+        <mesh>
+          <sphereGeometry args={[spec.visualRadius, 36, 28]} />
+          <meshBasicMaterial color="#000000" />
+        </mesh>
+        <mesh rotation={[Math.PI * 0.43, 0.14, 0]} material={bhDiskMat}>
+          <planeGeometry args={[spec.visualRadius * 6.0, spec.visualRadius * 6.0]} />
+        </mesh>
+      </group>
+    );
+  }
+
+  return (
+    <group
+      onPointerOver={(e) => {
+        e.stopPropagation();
+        onHoverBody(hoverPayload);
+      }}
+      onPointerOut={() => onHoverBody(null)}
+      onClick={(e) => {
+        if (e.delta > 4) return;
+        e.stopPropagation();
+        onSelectEntity(ent);
+      }}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        onTrackEntity(ent);
+      }}
+    >
+      <mesh material={starMat}>
+        <sphereGeometry args={[spec.visualRadius, 40, 32]} />
+      </mesh>
+      <mesh>
+        <sphereGeometry args={[spec.visualRadius * 1.32, 28, 22]} />
+        <meshBasicMaterial
+          color={spec.colorHex}
+          transparent
+          opacity={0.18}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+        />
+      </mesh>
+      {spec.hasLight && (
+        <pointLight color={spec.colorHex} intensity={2.6} distance={480} decay={0.2} />
+      )}
+    </group>
+  );
+};
+
+const PlanetNode: React.FC<{
+  spec: System3DPlanetSpec;
+  showOrbits: boolean;
+  isSelected: boolean;
+  simTimeRef: React.MutableRefObject<number>;
+  isPlaying: boolean;
+  registerBodyRef: (key: string, group: THREE.Group | null) => void;
+  hostStarPosRef: React.MutableRefObject<THREE.Vector3>;
+  onHoverBody: (body: HoveredSystemBody | null) => void;
+  onSelectEntity: (entity: SelectedMapEntity) => void;
+  onTrackEntity: (entity: SelectedMapEntity) => void;
+}> = ({
+  spec,
+  showOrbits,
+  isSelected,
+  simTimeRef,
+  isPlaying,
+  registerBodyRef,
+  hostStarPosRef,
+  onHoverBody,
+  onSelectEntity,
+  onTrackEntity,
+}) => {
+  const groupRef = useRef<THREE.Group | null>(null);
+  const spinRef = useRef<THREE.Mesh | null>(null);
+  const moonRefs = useRef<(THREE.Group | null)[]>([]);
+  const tmpWorld = useRef(new THREE.Vector3());
+  const tmpLight = useRef(new THREE.Vector3());
+
+  const orbitGeo = useMemo(() => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(spec.orbitPositions, 3));
+    return g;
+  }, [spec.orbitPositions]);
+
+  const planetMat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: PLANET_VERT,
+        fragmentShader: PLANET_FRAG,
+        uniforms: {
+          uBaseColor: { value: new THREE.Color(spec.baseColorHex) },
+          uSecondColor: { value: new THREE.Color(spec.secondColorHex) },
+          uOceanColor: { value: new THREE.Color(spec.oceanColorHex) },
+          uLightDir: { value: new THREE.Vector3(1, 0.2, 0) },
+          uGasFrac: { value: spec.gasFrac },
+          uIceFrac: { value: spec.iceFrac },
+          uHasOcean: { value: spec.hasOcean ? 1.0 : 0.0 },
+          uHasLava: { value: spec.hasLava ? 1.0 : 0.0 },
+          uHasClouds: { value: spec.hasClouds ? 1.0 : 0.0 },
+          uSeed: { value: spec.seed },
+          uTime: { value: 0 },
+        },
+      }),
+    [spec]
+  );
+
+  const atmoMat = useMemo(
+    () =>
+      spec.atmosphereOpacity > 0.01
+        ? new THREE.ShaderMaterial({
+            vertexShader: ATMO_VERT,
+            fragmentShader: ATMO_FRAG,
+            uniforms: {
+              uColor: { value: new THREE.Color(spec.atmosphereColorHex) },
+              uOpacity: { value: spec.atmosphereOpacity },
+            },
+            transparent: true,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+          })
+        : null,
+    [spec.atmosphereColorHex, spec.atmosphereOpacity]
+  );
+
+  const ringMat = useMemo(
+    () =>
+      spec.hasRings
+        ? new THREE.ShaderMaterial({
+            vertexShader: BH_DISK_VERT,
+            fragmentShader: RING_FRAG,
+            uniforms: {
+              uColor: { value: new THREE.Color(spec.ringColorHex) },
+              uOpacity: { value: spec.ringOpacity },
+              uInnerR: { value: spec.ringInnerRadius },
+              uOuterR: { value: spec.ringOuterRadius },
+            },
+            transparent: true,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+          })
+        : null,
+    [spec.hasRings, spec.ringColorHex, spec.ringOpacity, spec.ringInnerRadius, spec.ringOuterRadius]
+  );
+
+  const moonOrbits = useMemo(
+    () =>
+      spec.moons.map((m) => {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.BufferAttribute(m.orbitPositions, 3));
+        return g;
+      }),
+    [spec.moons]
+  );
+
+  useEffect(() => {
+    registerBodyRef(`p:${spec.zoneIdx}:${spec.bodyIdx}`, groupRef.current);
+    return () => {
+      registerBodyRef(`p:${spec.zoneIdx}:${spec.bodyIdx}`, null);
+      orbitGeo.dispose();
+      planetMat.dispose();
+      atmoMat?.dispose();
+      ringMat?.dispose();
+      moonOrbits.forEach((g) => g.dispose());
+    };
+  }, [registerBodyRef, spec.zoneIdx, spec.bodyIdx, orbitGeo, planetMat, atmoMat, ringMat, moonOrbits]);
+
+  useFrame((_, delta) => {
+    const g = groupRef.current;
+    if (!g) return;
+    const t = simTimeRef.current;
+    const [ox, oy, oz] = sampleOrbitPoint3D(
+      spec.orbitRadiusScene,
+      spec.ecc,
+      spec.incDeg,
+      spec.omegaNodeDeg,
+      spec.argPeriDeg,
+      spec.initialMeanAnomaly + t * spec.angularSpeedRadPerYr
+    );
+    g.position.set(ox, oy, oz);
+
+    // Update star-direction light vector so day/night terminator tracks host star
+    g.getWorldPosition(tmpWorld.current);
+    tmpLight.current.subVectors(hostStarPosRef.current, tmpWorld.current).normalize();
+    planetMat.uniforms.uLightDir.value.copy(tmpLight.current);
+    if (isPlaying) {
+      const dt = Math.min(delta, 0.05);
+      planetMat.uniforms.uTime.value += dt;
+      if (spinRef.current) spinRef.current.rotation.y += dt * spec.rotationSpeedRadPerSec;
+    }
+
+    for (let i = 0; i < spec.moons.length; i++) {
+      const mg = moonRefs.current[i];
+      if (!mg) continue;
+      const m = spec.moons[i];
+      const [mx, my, mz] = sampleOrbitPoint3D(
+        m.orbitRadiusScene,
+        m.ecc,
+        m.incDeg,
+        m.omegaNodeDeg,
+        m.argPeriDeg,
+        m.initialMeanAnomaly + t * m.angularSpeedRadPerYr
+      );
+      mg.position.set(mx, my, mz);
+    }
+  });
+
+  const ent: SelectedMapEntity = { kind: 'planet', zoneIdx: spec.zoneIdx, bodyIdx: spec.bodyIdx };
+  const badges: string[] = [];
+  if (spec.isHabitable) badges.push('Habitable');
+  if (spec.hasRings) badges.push('Ringed');
+  if (spec.moons.length > 0) badges.push(`${spec.moons.length} Moon${spec.moons.length > 1 ? 's' : ''}`);
+
+  const hoverPayload: HoveredSystemBody = {
+    kind: 'planet',
+    name: spec.label,
+    sublabel: spec.planet.planetClass || 'Planet',
+    colorHex: spec.baseColorHex,
+    distanceAU: spec.planet.a,
+    periodDays: spec.planet.orbitalPeriodDays,
+    tempK: spec.planet.surfaceTempK,
+    massLabel: `${spec.planet.massEarth.toFixed(2)} M⊕`,
+    radiusLabel: `${spec.planet.radiusEarth.toFixed(2)} R⊕`,
+    badges,
+  };
+
+  return (
+    <>
+      {showOrbits && (
+        <lineSegments geometry={orbitGeo}>
+          <lineBasicMaterial
+            color={isSelected ? '#22d3ee' : spec.isHabitable ? '#34d399' : '#64748b'}
+            transparent
+            opacity={isSelected ? 0.92 : spec.isHabitable ? 0.45 : 0.28}
+          />
+        </lineSegments>
+      )}
+      <group ref={groupRef}>
+        <group rotation={[0, 0, spec.axialTiltRad]}>
+          <mesh
+            ref={spinRef}
+            material={planetMat}
+            onPointerOver={(e) => {
+              e.stopPropagation();
+              onHoverBody(hoverPayload);
+            }}
+            onPointerOut={() => onHoverBody(null)}
+            onClick={(e) => {
+              if (e.delta > 4) return;
+              e.stopPropagation();
+              onSelectEntity(ent);
+            }}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              onTrackEntity(ent);
+            }}
+          >
+            <sphereGeometry args={[spec.visualRadius, 32, 24]} />
+          </mesh>
+          {atmoMat && (
+            <mesh material={atmoMat}>
+              <sphereGeometry args={[spec.visualRadius * 1.12, 24, 18]} />
+            </mesh>
+          )}
+          {ringMat && (
+            <mesh rotation={[Math.PI * 0.5, 0, 0]} material={ringMat}>
+              <planeGeometry args={[spec.ringOuterRadius * 2, spec.ringOuterRadius * 2]} />
+            </mesh>
+          )}
+        </group>
+
+        {spec.moons.map((m, mi) => {
+          const mEnt: SelectedMapEntity = {
+            kind: 'moon',
+            zoneIdx: m.zoneIdx,
+            bodyIdx: m.bodyIdx,
+            moonIdx: m.moonIdx,
+          };
+          return (
+            <React.Fragment key={m.moon.id || `${spec.bodyIdx}-m-${mi}`}>
+              {showOrbits && (
+                <lineSegments geometry={moonOrbits[mi]}>
+                  <lineBasicMaterial color="#94a3b8" transparent opacity={0.18} />
+                </lineSegments>
+              )}
+              <group
+                ref={(el) => {
+                  moonRefs.current[mi] = el;
+                  registerBodyRef(`m:${m.zoneIdx}:${m.bodyIdx}:${m.moonIdx}`, el);
+                }}
+              >
+                <mesh
+                  onPointerOver={(e) => {
+                    e.stopPropagation();
+                    onHoverBody({
+                      kind: 'moon',
+                      name: m.moon.name || `Moon ${mi + 1}`,
+                      sublabel: m.moon.moonClass || 'Moon',
+                      colorHex: m.baseColorHex,
+                      periodDays: m.moon.periodDays,
+                      tempK: m.moon.surfaceTempK,
+                      massLabel: `${m.moon.massLunar.toFixed(2)} M☽`,
+                      radiusLabel: `${Math.round(m.moon.radiusKm)} km`,
+                    });
+                  }}
+                  onPointerOut={() => onHoverBody(null)}
+                  onClick={(e) => {
+                    if (e.delta > 4) return;
+                    e.stopPropagation();
+                    onSelectEntity(mEnt);
+                  }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    onTrackEntity(mEnt);
+                  }}
+                >
+                  <sphereGeometry args={[m.visualRadius, 18, 14]} />
+                  <meshStandardMaterial color={m.baseColorHex} roughness={0.85} />
+                </mesh>
+              </group>
+            </React.Fragment>
+          );
+        })}
+      </group>
+    </>
+  );
+};
+
+const CameraController: React.FC<{
+  defaultDistance: number;
+  cameraPreset: System3DCameraPreset;
+  presetNonce: number;
+  trackedTarget: SelectedMapEntity | null;
+  bodyRefsMap: React.MutableRefObject<Map<string, THREE.Object3D>>;
+  onClearTrack?: () => void;
+}> = ({
+  defaultDistance,
+  cameraPreset,
+  presetNonce,
+  trackedTarget,
+  bodyRefsMap,
+  onClearTrack,
+}) => {
+  const controlsRef = useRef<OrbitControlsImpl | null>(null);
+  const { camera } = useThree();
+  const targetCamPos = useRef<THREE.Vector3 | null>(null);
+  const targetLookAt = useRef<THREE.Vector3 | null>(null);
+  const lastTrackPos = useRef<THREE.Vector3>(new THREE.Vector3());
+  const tmpPos = useRef<THREE.Vector3>(new THREE.Vector3());
+  const tmpDelta = useRef<THREE.Vector3>(new THREE.Vector3());
+  const trackInitialized = useRef<boolean>(false);
+
+  useOrbitKeyboardNav(controlsRef, {
+    minSpeed: 12,
+    maxSpeed: 240,
+    yawSpeed: 1.35,
+    onUserMove: () => {
+      targetCamPos.current = null;
+      targetLookAt.current = null;
+      if (trackedTarget && onClearTrack) onClearTrack();
+    },
+  });
+
+  useEffect(() => {
+    if (presetNonce === 0) return;
+    const d = defaultDistance;
+    const p: [number, number, number] =
+      cameraPreset === 'top'
+        ? [0, d * 1.15, 0.01]
+        : cameraPreset === 'edge'
+        ? [0, d * 0.08, d * 1.05]
+        : [0, d * 0.56, d * 0.85];
+    targetCamPos.current = new THREE.Vector3(p[0], p[1], p[2]);
+    targetLookAt.current = new THREE.Vector3(0, 0, 0);
+  }, [cameraPreset, presetNonce, defaultDistance]);
+
+  useEffect(() => {
+    trackInitialized.current = false;
+  }, [trackedTarget]);
+
+  useFrame((_, delta) => {
+    const ctrl = controlsRef.current;
+    if (!ctrl) return;
+    const dt = Math.min(delta, 0.05);
+
+    if (targetCamPos.current && targetLookAt.current) {
+      const k = 1 - Math.exp(-dt * 6.5);
+      camera.position.lerp(targetCamPos.current, k);
+      ctrl.target.lerp(targetLookAt.current, k);
+      ctrl.update();
+      if (camera.position.distanceTo(targetCamPos.current) < 0.6) {
+        camera.position.copy(targetCamPos.current);
+        ctrl.target.copy(targetLookAt.current);
+        targetCamPos.current = null;
+        targetLookAt.current = null;
+        ctrl.update();
+      }
+      return;
+    }
+
+    if (trackedTarget) {
+      const key =
+        trackedTarget.kind === 'star'
+          ? `s:${trackedTarget.starIdx}`
+          : trackedTarget.kind === 'planet'
+          ? `p:${trackedTarget.zoneIdx}:${trackedTarget.bodyIdx}`
+          : trackedTarget.kind === 'moon'
+          ? `m:${trackedTarget.zoneIdx}:${trackedTarget.bodyIdx}:${trackedTarget.moonIdx}`
+          : '';
+      const obj = bodyRefsMap.current.get(key);
+      if (obj) {
+        obj.getWorldPosition(tmpPos.current);
+        if (!trackInitialized.current) {
+          trackInitialized.current = true;
+          lastTrackPos.current.copy(tmpPos.current);
+        }
+        tmpDelta.current.subVectors(tmpPos.current, lastTrackPos.current);
+        camera.position.add(tmpDelta.current);
+        ctrl.target.lerp(tmpPos.current, 1 - Math.exp(-dt * 8));
+        lastTrackPos.current.copy(tmpPos.current);
+        ctrl.update();
+      }
+    }
+  });
+
+  return (
+    <OrbitControls
+      ref={controlsRef}
+      enableDamping
+      dampingFactor={0.07}
+      minDistance={3.5}
+      maxDistance={900}
+      onStart={() => {
+        targetCamPos.current = null;
+        targetLookAt.current = null;
+      }}
+    />
+  );
+};
+
+const SystemSceneContent: React.FC<SystemScene3DProps> = ({
+  systemResult,
+  blueprint,
+  scaleMode,
+  isPlaying,
+  speedMultiplier,
+  showOrbits,
+  showBelts,
+  showHZ,
+  selectedEntity,
+  trackedTarget,
+  cameraPreset,
+  presetNonce,
+  onHoverBody,
+  onSelectEntity,
+  onTrackEntity,
+  onClearTrack,
+}) => {
+  const simTimeRef = useRef<number>(0);
+  const starGroupRefs = useRef<Record<string, THREE.Group | null>>({});
+  const zoneGroupRefs = useRef<(THREE.Group | null)[]>([]);
+  const zoneHostPosRefs = useRef<THREE.Vector3[]>([]);
+  const bodyRefsMap = useRef<Map<string, THREE.Object3D>>(new Map());
+
+  const registerBodyRef = useMemo(
+    () => (key: string, obj: THREE.Object3D | null) => {
+      if (obj) bodyRefsMap.current.set(key, obj);
+      else bodyRefsMap.current.delete(key);
+    },
+    []
+  );
+
+  // Deep-space background starfield
+  const bgStarGeo = useMemo(() => {
+    const count = 1500;
+    const pos = new Float32Array(count * 3);
+    const col = new Float32Array(count * 3);
+    let s = 0x517cc1b7;
+    const rand = () => {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+    for (let i = 0; i < count; i++) {
+      const u = rand() * 2 - 1;
+      const th = rand() * Math.PI * 2;
+      const r = 1200 + rand() * 260;
+      const sq = Math.sqrt(Math.max(0, 1 - u * u));
+      pos[i * 3] = r * sq * Math.cos(th);
+      pos[i * 3 + 1] = r * u;
+      pos[i * 3 + 2] = r * sq * Math.sin(th);
+      const b = 0.3 + rand() * 0.52;
+      col[i * 3] = b * (0.85 + rand() * 0.15);
+      col[i * 3 + 1] = b * 0.9;
+      col[i * 3 + 2] = b * (0.9 + rand() * 0.1);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    return g;
+  }, []);
+  useEffect(() => () => bgStarGeo.dispose(), [bgStarGeo]);
+
+  // Animate star/barycenter positions directly on refs (zero React re-renders!)
+  useFrame((_, delta) => {
+    if (isPlaying) {
+      simTimeRef.current += Math.min(delta, 0.05) * speedMultiplier * 0.25;
+    }
+    const { starPos3D, zoneCenters3D } = evaluateZoneAndStarCenters3D(
+      systemResult,
+      simTimeRef.current,
+      scaleMode
+    );
+    for (const [label, pos] of Object.entries(starPos3D)) {
+      const sg = starGroupRefs.current[label];
+      if (sg) sg.position.set(pos[0], pos[1], pos[2]);
+    }
+    for (let z = 0; z < zoneCenters3D.length; z++) {
+      const zg = zoneGroupRefs.current[z];
+      const pos = zoneCenters3D[z];
+      if (zg) zg.position.set(pos[0], pos[1], pos[2]);
+      if (!zoneHostPosRefs.current[z]) {
+        zoneHostPosRefs.current[z] = new THREE.Vector3();
+      }
+      zoneHostPosRefs.current[z].set(pos[0], pos[1], pos[2]);
+    }
+  });
+
+  return (
+    <>
+      <color attach="background" args={['#02040b']} />
+      <ambientLight intensity={0.18} />
+
+      <points geometry={bgStarGeo} renderOrder={0}>
+        <pointsMaterial size={1.25} vertexColors transparent opacity={0.7} sizeAttenuation={false} />
+      </points>
+
+      {blueprint.stars.map((star) => (
+        <group
+          key={star.label}
+          ref={(el) => {
+            starGroupRefs.current[star.label] = el;
+            registerBodyRef(`s:${star.starIdx}`, el);
+          }}
+        >
+          <StarMesh
+            spec={star}
+            onHoverBody={onHoverBody}
+            onSelectEntity={onSelectEntity}
+            onTrackEntity={onTrackEntity}
+          />
+        </group>
+      ))}
+
+      {blueprint.zones.map((zone, zIdx) => {
+        if (!zoneHostPosRefs.current[zIdx]) {
+          zoneHostPosRefs.current[zIdx] = new THREE.Vector3();
+        }
+        const hostPosRef = { current: zoneHostPosRefs.current[zIdx] };
+        return (
+          <group
+            key={zone.title}
+            ref={(el) => {
+              zoneGroupRefs.current[zIdx] = el;
+            }}
+          >
+            {showHZ && zone.hzOuterScene > zone.hzInnerScene && (
+              <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.05, 0]}>
+                <ringGeometry args={[zone.hzInnerScene, zone.hzOuterScene, 96]} />
+                <meshBasicMaterial
+                  color="#10b981"
+                  transparent
+                  opacity={0.14}
+                  depthWrite={false}
+                  side={THREE.DoubleSide}
+                />
+              </mesh>
+            )}
+            {showHZ && zone.snowLineScene > 2 && (
+              <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.03, 0]}>
+                <ringGeometry args={[zone.snowLineScene - 0.14, zone.snowLineScene + 0.14, 96]} />
+                <meshBasicMaterial
+                  color="#38bdf8"
+                  transparent
+                  opacity={0.28}
+                  depthWrite={false}
+                  side={THREE.DoubleSide}
+                />
+              </mesh>
+            )}
+
+            {showBelts &&
+              zone.belts.map((belt) => (
+                <BeltCloud
+                  key={`${zIdx}-belt-${belt.bodyIdx}`}
+                  belt={belt}
+                  isPlaying={isPlaying}
+                  speedMultiplier={speedMultiplier}
+                />
+              ))}
+
+            {zone.planets.map((p) => (
+              <PlanetNode
+                key={`${zIdx}-p-${p.bodyIdx}`}
+                spec={p}
+                showOrbits={showOrbits}
+                isSelected={entityMatches(selectedEntity, {
+                  kind: 'planet',
+                  zoneIdx: p.zoneIdx,
+                  bodyIdx: p.bodyIdx,
+                })}
+                simTimeRef={simTimeRef}
+                isPlaying={isPlaying}
+                registerBodyRef={registerBodyRef}
+                hostStarPosRef={hostPosRef}
+                onHoverBody={onHoverBody}
+                onSelectEntity={onSelectEntity}
+                onTrackEntity={onTrackEntity}
+              />
+            ))}
+          </group>
+        );
+      })}
+
+      <CameraController
+        defaultDistance={blueprint.defaultCameraDistance}
+        cameraPreset={cameraPreset}
+        presetNonce={presetNonce}
+        trackedTarget={trackedTarget}
+        bodyRefsMap={bodyRefsMap}
+        onClearTrack={onClearTrack}
+      />
+    </>
+  );
+};
+
+export const SystemScene3D: React.FC<SystemScene3DProps> = (props) => {
+  const d = props.blueprint.defaultCameraDistance;
+  return (
+    <Canvas
+      className="w-full h-full absolute inset-0"
+      camera={{ position: [0, d * 0.56, d * 0.85], fov: 46, near: 0.25, far: 3000 }}
+      dpr={[1, 2]}
+      gl={{ antialias: true, powerPreference: 'high-performance' }}
+    >
+      <SystemSceneContent {...props} />
+    </Canvas>
+  );
+};

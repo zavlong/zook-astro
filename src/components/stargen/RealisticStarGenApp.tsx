@@ -5,6 +5,7 @@ import {
   ZoomIn,
   ZoomOut,
   Tag,
+  Box,
 } from 'lucide-react';
 import {
   CustomStellarConfig,
@@ -36,6 +37,7 @@ import { EntityDossierRouterModal } from './modals/EntityDossierRouterModal';
 import { StarGenHeaderControls } from './panels/StarGenHeaderControls';
 import { SystemSchematicView } from './views/SystemSchematicView';
 import { SystemOrreryView } from './views/SystemOrreryView';
+import { SystemOrrery3DView } from './views/SystemOrrery3DView';
 import {
   loadEmpiresForSector,
   claimPlanetForEmpire,
@@ -76,8 +78,8 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
   // Generated System Result
   const [systemResult, setSystemResult] = useState<RealisticStarSystemResult | null>(null);
 
-  // 2D Map View Mode & Zoom (Orrery is the default view)
-  const [mapMode, setMapMode] = useState<'schematic' | 'orrery2d'>('orrery2d');
+  // Map View Mode & Zoom (3D GPU Orrery is the default view)
+  const [mapMode, setMapMode] = useState<'orrery3d' | 'schematic' | 'orrery2d'>('orrery3d');
   const [mapZoom, setMapZoom] = useState<number>(1.0);
 
   // Proportional 3D Orrery Camera State (pxPerAU, center in AU, 3D Yaw & Pitch, Orbit Animation)
@@ -1092,15 +1094,15 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
                 <div className="flex items-center bg-[#151d2c] p-0.5 rounded-lg border border-[#2a3852] text-xs font-mono">
                   <button
                     type="button"
-                    onClick={() => setMapMode('schematic')}
+                    onClick={() => setMapMode('orrery3d')}
                     className={`px-2.5 py-1 rounded-md flex items-center gap-1 cursor-pointer transition ${
-                      mapMode === 'schematic'
-                        ? 'bg-sky-600 text-white font-bold'
+                      mapMode === 'orrery3d'
+                        ? 'bg-gradient-to-r from-cyan-600 to-blue-600 text-white font-bold shadow-md shadow-cyan-500/20'
                         : 'text-slate-400 hover:text-white'
                     }`}
                   >
-                    <Layers className="w-3.5 h-3.5" />
-                    Schematic
+                    <Box className="w-3.5 h-3.5" />
+                    3D Orrery
                   </button>
                   <button
                     type="button"
@@ -1112,7 +1114,19 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
                     }`}
                   >
                     <Compass className="w-3.5 h-3.5" />
-                    Orrery
+                    Orrery 2D
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMapMode('schematic')}
+                    className={`px-2.5 py-1 rounded-md flex items-center gap-1 cursor-pointer transition ${
+                      mapMode === 'schematic'
+                        ? 'bg-sky-600 text-white font-bold'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                    Schematic
                   </button>
                 </div>
 
@@ -1164,8 +1178,22 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
             </div>
           )}
 
-          {/* Render Unified 2D System Map */}
-          {mapMode === 'schematic' ? (
+          {/* Render System Map (3D GPU Orrery, Schematic, or 2D Orrery) */}
+          {mapMode === 'orrery3d' ? (
+            <SystemOrrery3DView
+              systemResult={systemResult}
+              selectedEntity={selectedEntity}
+              setSelectedEntity={setSelectedEntity}
+              trackedTarget={trackedTarget}
+              setTrackedTarget={setTrackedTarget}
+              isPlaying={orreryPlaying}
+              setIsPlaying={setOrreryPlaying}
+              speed={orrerySpeed}
+              setSpeed={setOrrerySpeed}
+              showUI={showUI}
+              onOpenSurfaceGen={onOpenSurfaceGen}
+            />
+          ) : mapMode === 'schematic' ? (
             <SystemSchematicView
               systemResult={systemResult}
               mapZoom={mapZoom}
@@ -1256,7 +1284,7 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
         onSelectEntity={setSelectedEntity}
         onTrackInOrrery={(ent) => {
           handleTrackBody(ent);
-          setMapMode('orrery2d');
+          setMapMode((prev) => (prev === 'schematic' ? 'orrery3d' : prev));
         }}
         onOpenPreProgramStars={() => setShowPreProgramModal(true)}
         onClose={() => setSelectedEntity(null)}
