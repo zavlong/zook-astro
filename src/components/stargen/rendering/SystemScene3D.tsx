@@ -273,8 +273,8 @@ const PLANET_FRAG = `
 
       // Subtle atmospheric Fresnel limb scattering
       if (uAtmoOpacity > 0.01) {
-        float rim = pow(1.0 - max(0.0, dot(normalize(vWorldNormal), V)), 2.8);
-        albedo = mix(albedo, mix(uAtmoColor, vec3(0.95, 0.98, 1.0), 0.25), rim * clamp(uAtmoOpacity * 0.55, 0.0, 0.42));
+        float rim = pow(1.0 - max(0.0, dot(normalize(vWorldNormal), V)), 3.2);
+        albedo = mix(albedo, mix(uAtmoColor, vec3(0.95, 0.98, 1.0), 0.25), rim * clamp(uAtmoOpacity * 0.38, 0.0, 0.30));
       }
     } else if (uIsIceGiant > 0.5) {
       // Smooth, hazy Uranus/Neptune-style methane ice giant
@@ -342,7 +342,7 @@ const PLANET_FRAG = `
   }
 `;
 
-const ATMO_VERT = `
+const STAR_CORONA_VERT = `
   varying vec3 vNormal;
   varying vec3 vViewDir;
   void main() {
@@ -353,14 +353,45 @@ const ATMO_VERT = `
   }
 `;
 
-const ATMO_FRAG = `
+const STAR_CORONA_FRAG = `
   uniform vec3 uColor;
-  uniform float uOpacity;
   varying vec3 vNormal;
   varying vec3 vViewDir;
   void main() {
-    float rim = pow(max(0.0, 1.0 - max(0.0, dot(normalize(vNormal), normalize(vViewDir)))), 2.8);
-    gl_FragColor = vec4(uColor, rim * uOpacity);
+    float ndv = max(0.0, dot(-normalize(vNormal), normalize(vViewDir)));
+    float glow = pow(ndv, 3.0) * 0.48 + pow(ndv, 7.5) * 0.72;
+    vec3 col = mix(uColor, vec3(1.0, 0.96, 0.88), pow(ndv, 6.0) * 0.45);
+    gl_FragColor = vec4(col, clamp(glow, 0.0, 0.95));
+  }
+`;
+
+const ATMO_VERT = `
+  varying vec3 vViewNormal;
+  varying vec3 vWorldNormal;
+  varying vec3 vViewDir;
+  void main() {
+    vViewNormal = normalize(normalMatrix * normal);
+    vWorldNormal = normalize(mat3(modelMatrix) * normal);
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    vViewDir = normalize(-mvPos.xyz);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const ATMO_FRAG = `
+  uniform vec3 uColor;
+  uniform float uOpacity;
+  uniform vec3 uLightDir;
+  varying vec3 vViewNormal;
+  varying vec3 vWorldNormal;
+  varying vec3 vViewDir;
+  void main() {
+    float ndv = max(0.0, dot(-normalize(vViewNormal), normalize(vViewDir)));
+    float glow = pow(ndv, 3.2) * 0.78 + pow(ndv, 7.0) * 0.52;
+    float daySide = smoothstep(-0.32, 0.58, dot(normalize(vWorldNormal), normalize(uLightDir)));
+    float alpha = clamp(glow * uOpacity * (0.14 + 0.86 * daySide), 0.0, 0.92);
+    vec3 col = mix(uColor, vec3(0.95, 0.98, 1.0), pow(ndv, 6.0) * 0.25);
+    gl_FragColor = vec4(col, alpha);
   }
 `;
 
@@ -437,6 +468,22 @@ const StarMesh: React.FC<{
     [spec.colorHex]
   );
 
+  const coronaMat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: STAR_CORONA_VERT,
+        fragmentShader: STAR_CORONA_FRAG,
+        uniforms: {
+          uColor: { value: new THREE.Color(spec.colorHex) },
+        },
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        side: THREE.BackSide,
+      }),
+    [spec.colorHex]
+  );
+
   const bhDiskMat = useMemo(
     () =>
       new THREE.ShaderMaterial({
@@ -456,9 +503,10 @@ const StarMesh: React.FC<{
   useEffect(() => {
     return () => {
       starMat.dispose();
+      coronaMat.dispose();
       bhDiskMat.dispose();
     };
-  }, [starMat, bhDiskMat]);
+  }, [starMat, coronaMat, bhDiskMat]);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -526,15 +574,8 @@ const StarMesh: React.FC<{
       <mesh material={starMat}>
         <sphereGeometry args={[spec.visualRadius, 40, 32]} />
       </mesh>
-      <mesh>
-        <sphereGeometry args={[spec.visualRadius * 1.32, 28, 22]} />
-        <meshBasicMaterial
-          color={spec.colorHex}
-          transparent
-          opacity={0.18}
-          blending={THREE.AdditiveBlending}
-          depthWrite={false}
-        />
+      <mesh material={coronaMat} raycast={() => null}>
+        <sphereGeometry args={[spec.visualRadius * 2.65, 36, 28]} />
       </mesh>
       {spec.hasLight && (
         <pointLight color={spec.colorHex} intensity={2.6} distance={480} decay={0.2} />
@@ -830,10 +871,12 @@ const PlanetNode: React.FC<{
             uniforms: {
               uColor: { value: new THREE.Color(spec.atmosphereColorHex) },
               uOpacity: { value: spec.atmosphereOpacity },
+              uLightDir: { value: new THREE.Vector3(1, 0.2, 0) },
             },
             transparent: true,
             depthWrite: false,
             blending: THREE.AdditiveBlending,
+            side: THREE.BackSide,
           })
         : null,
     [spec.atmosphereColorHex, spec.atmosphereOpacity]
@@ -946,6 +989,9 @@ const PlanetNode: React.FC<{
     g.getWorldPosition(tmpWorld.current);
     tmpLight.current.subVectors(hostStarPosRef.current, tmpWorld.current).normalize();
     planetMat.uniforms.uLightDir.value.copy(tmpLight.current);
+    if (atmoMat) {
+      atmoMat.uniforms.uLightDir.value.copy(tmpLight.current);
+    }
 
     if (spec.isTidallyLocked && spinRef.current) {
       // Substellar (lat=0, lon=0) sits on local +X of SphereGeometry; rotate to always face host star
@@ -1012,8 +1058,8 @@ const PlanetNode: React.FC<{
             <sphereGeometry args={[spec.visualRadius, 64, 48]} />
           </mesh>
           {atmoMat && (
-            <mesh material={atmoMat}>
-              <sphereGeometry args={[spec.visualRadius * 1.12, 24, 18]} />
+            <mesh material={atmoMat} raycast={() => null}>
+              <sphereGeometry args={[spec.visualRadius * 1.26, 36, 28]} />
             </mesh>
           )}
           {ringMat && (
@@ -1200,8 +1246,8 @@ const CameraController: React.FC<{
       ref={controlsRef}
       enableDamping
       dampingFactor={0.07}
-      minDistance={3.5}
-      maxDistance={Math.max(1200, defaultDistance * 4.5)}
+      minDistance={0.8}
+      maxDistance={Math.max(1600, defaultDistance * 4.5)}
       onStart={() => {
         targetCamPos.current = null;
         targetLookAt.current = null;
@@ -1398,7 +1444,7 @@ export const SystemScene3D: React.FC<SystemScene3DProps> = (props) => {
         position: [0, d * 0.56, d * 0.85],
         fov: 46,
         near: 0.25,
-        far: Math.max(4000, d * 12),
+        far: Math.max(5500, d * 12),
       }}
       dpr={[1, 2]}
       gl={{ antialias: true, powerPreference: 'high-performance' }}

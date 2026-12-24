@@ -232,9 +232,9 @@ export function auToSceneRadius(
 ): number {
   const a = Math.max(0, aAU);
   if (mode === 'true') {
-    return Math.min(520, a * linearUnitsPerAU);
+    return Math.min(780, a * linearUnitsPerAU);
   }
-  return 10.5 * Math.log1p(a * 4.5);
+  return 16.5 * Math.log1p(a * 5.0);
 }
 
 /**
@@ -380,15 +380,15 @@ function isStarBlackHole(star: RealisticStarNode): { isBH: boolean; isSMBH: bool
 }
 
 function computeStarVisualRadius(star: RealisticStarNode, isBH: boolean, isSMBH: boolean): number {
-  if (isSMBH) return 3.2;
-  if (isBH) return 1.55;
+  if (isSMBH) return 2.2;
+  if (isBH) return 1.05;
   const sp = (star.spectralType || '').toLowerCase();
   const cat = (star.category || '').toLowerCase();
-  if (cat.includes('neutron') || sp.includes('neutron') || sp.includes('pulsar')) return 0.7;
+  if (cat.includes('neutron') || sp.includes('neutron') || sp.includes('pulsar')) return 0.45;
   if (cat.includes('white dwarf') || sp.includes('white dwarf') || /^d[abcoqz]/i.test(sp))
-    return 0.85;
+    return 0.55;
   const rSun = Math.max(0.08, star.radius || Math.pow(Math.max(0.08, star.mass || 1), 0.78));
-  return clamp(1.05 + Math.pow(rSun, 0.36) * 0.9, 1.2, 3.4);
+  return clamp(0.72 + Math.pow(rSun, 0.36) * 0.62, 0.85, 2.35);
 }
 
 /**
@@ -547,7 +547,7 @@ function buildZoneSpec(
   for (const { body, bodyIdx } of indexedBodies) {
     if (body.kind === 'belt') {
       const mappedA = mapRadius(body.a);
-      const wScene = clamp(mappedA * 0.085, 0.9, 3.2);
+      const wScene = clamp(mappedA * 0.075, 0.9, 3.8);
       const aScene = Math.max(mappedA, prevReach + wScene * 0.5 + 1.2);
       const isIcy =
         body.role.toLowerCase().includes('kuiper') ||
@@ -586,8 +586,8 @@ function buildZoneSpec(
       palette.isSupercritical ||
       (body.gasFrac ?? 0) >= 0.15;
     const visualRadius = isGiantVisual
-      ? clamp(0.7 + Math.pow(Math.max(1, rEarth), 0.36) * 0.38, 0.8, 1.95)
-      : clamp(0.26 + Math.pow(rEarth, 0.42) * 0.25, 0.28, 0.85);
+      ? clamp(0.42 + Math.pow(Math.max(1, rEarth), 0.36) * 0.24, 0.48, 1.20)
+      : clamp(0.16 + Math.pow(rEarth, 0.42) * 0.15, 0.18, 0.52);
 
     const hasRings = Boolean(body.ringSystem || body.rings);
     const ringInnerRp = body.ringSystem?.innerRadiusRp ?? 1.42;
@@ -601,13 +601,13 @@ function buildZoneSpec(
       const mRand = mulberry32((sysSeed ^ (zoneIdx * 997 + bodyIdx * 131 + moonIdx * 8191)) >>> 0);
       const mPalette = derivePlanetarySurfaceVisualPalette(body, moon, zone, hStars);
       const mRad = clamp(
-        0.1 + Math.sqrt(Math.max(0.01, moon.radiusEarth || 0.2)) * 0.13,
-        0.1,
-        0.24
+        0.065 + Math.sqrt(Math.max(0.01, moon.radiusEarth || 0.2)) * 0.08,
+        0.065,
+        0.15
       );
       const moonOrbitR =
-        (hasRings ? ringOuterRadius + 0.55 : visualRadius + 0.62) +
-        moonIdx * (0.42 + Math.min(0.32, visualRadius * 0.16));
+        (hasRings ? ringOuterRadius + 0.45 : visualRadius + 0.52) +
+        moonIdx * (0.35 + Math.min(0.24, visualRadius * 0.2));
       const mPeriodYr = Math.max(0.01, (moon.periodDays || 10 + moonIdx * 12) / 365.25);
       return {
         zoneIdx,
@@ -786,9 +786,9 @@ export function buildSystem3DBlueprint(
     }
   }
   const linearUnitsPerAU = clamp(
-    150 / Math.max(0.35, Math.min(45, maxBodyAU > 0 ? maxBodyAU : 10)),
-    4.5,
-    85.0
+    240 / Math.max(0.35, Math.min(45, maxBodyAU > 0 ? maxBodyAU : 10)),
+    7.5,
+    130.0
   );
 
   const stars: System3DStarSpec[] = hStars.map((star, idx) => {
@@ -840,7 +840,7 @@ export function buildSystem3DBlueprint(
       zoneIdx,
       'star',
       anchorKey,
-      sr + 2.8,
+      sr + 3.2,
       sr,
       scaleMode,
       linearUnitsPerAU,
@@ -862,7 +862,7 @@ export function buildSystem3DBlueprint(
     const entries = circZonesByPair.get(pairKey);
     if (!entries || entries.length === 0) return;
     const normKey = normalizePairKey(pairKey);
-    let minInnerR = (pairEnclosedRadius[normKey] ?? 18) + 7.5;
+    let minInnerR = (pairEnclosedRadius[normKey] ?? 18) + 10.0;
     for (const { zone, zoneIdx } of entries) {
       if (builtZones[zoneIdx]) continue;
       const { spec, outerExtent } = buildZoneSpec(
@@ -1060,7 +1060,7 @@ export function buildSystem3DBlueprint(
   rawZones.forEach((zone, zoneIdx) => {
     if (builtZones[zoneIdx]) return;
     const { anchorKey } = parseZoneAnchor(zone);
-    const minInnerR = (pairEnclosedRadius[anchorKey] ?? maxExtentScene) + 7.5;
+    const minInnerR = (pairEnclosedRadius[anchorKey] ?? maxExtentScene) + 10.0;
     const { spec, outerExtent } = buildZoneSpec(
       zone,
       zoneIdx,
@@ -1080,7 +1080,7 @@ export function buildSystem3DBlueprint(
   });
 
   const zones = builtZones.filter((z): z is System3DZoneSpec => z !== null);
-  const defaultCameraDistance = clamp(maxExtentScene * 1.45, 42, 480);
+  const defaultCameraDistance = clamp(maxExtentScene * 1.35, 48, 620);
 
   return {
     scaleMode,
