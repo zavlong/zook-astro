@@ -24,6 +24,7 @@ import {
   createDustCloudMaterial,
   createGasCloudMaterial,
 } from '../../../core/rendering/cloudBillboard3D';
+import { useOrbitKeyboardNav } from '../../../core/rendering/useOrbitKeyboardNav';
 
 export type Galaxy3DCameraPreset = 'oblique' | 'top' | 'edge';
 
@@ -114,6 +115,12 @@ const CameraPresetController: React.FC<{
   const { camera } = useThree();
   const targetCamPos = useRef<THREE.Vector3 | null>(null);
   const targetLookAt = useRef<THREE.Vector3>(new THREE.Vector3(0, 0, 0));
+
+  useOrbitKeyboardNav(controlsRef, {
+    onUserMove: () => {
+      targetCamPos.current = null;
+    },
+  });
 
   useEffect(() => {
     if (presetNonce === 0) return;

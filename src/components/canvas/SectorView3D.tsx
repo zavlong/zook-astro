@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
+import { OrbitKeyboardNav } from '../../core/rendering/useOrbitKeyboardNav';
 import { FilterCategory, StarSystem } from '../../types/astrophysics';
 import { SectorControlsOverlay, SectorTooltip } from './sector';
 
@@ -215,6 +216,7 @@ export const SectorView3D: React.FC<SectorView3DProps> = ({
           minDistance={8}
           maxDistance={radiusLy * 12}
         />
+        <OrbitKeyboardNav controlsRef={controlsRef} />
         <RangeRings radiusLy={radiusLy} />
         <SelectionMarker selectedStar={selectedStar} />
         <StarPoints

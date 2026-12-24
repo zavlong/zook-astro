@@ -1683,6 +1683,13 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
                     ? `${compactGalaxy.gridData.systems.length.toLocaleString()} stars • ${compactGalaxy.gridData.hyperlanes.length.toLocaleString()} lanes`
                     : `${(galaxy3DPointCloud?.starCount ?? 0).toLocaleString()} stars`}
                 </span>
+                <div className="h-4 w-px bg-slate-800 mx-0.5 hidden lg:block" />
+                <span
+                  className="px-1.5 text-[9.5px] text-slate-500 font-mono hidden lg:inline"
+                  title="Hold Shift for 2.4× boost • Arrow keys also pan"
+                >
+                  WASD &bull; Q/E &bull; R/F
+                </span>
               </>
             ) : (
               <>
