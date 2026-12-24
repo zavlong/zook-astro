@@ -1822,8 +1822,16 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
           >
             <defs>
               <radialGradient id="sector-ambient-nebula-glow" cx="50%" cy="50%" r="50%">
-                <stop offset="0%" stopColor="#86198f" stopOpacity="0.28" />
-                <stop offset="45%" stopColor="#4a044e" stopOpacity="0.16" />
+                <stop
+                  offset="0%"
+                  stopColor={gridData.config.galaxyColorHex || gridData.integratedColorHex || '#86198f'}
+                  stopOpacity="0.28"
+                />
+                <stop
+                  offset="45%"
+                  stopColor={gridData.config.galaxyColorHex || gridData.integratedColorHex || '#4a044e'}
+                  stopOpacity="0.14"
+                />
                 <stop offset="100%" stopColor="#080314" stopOpacity="0" />
               </radialGradient>
 
@@ -1837,7 +1845,7 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
                 >
                   <stop offset="0%" stopColor={blob.coreColor} stopOpacity={blob.opacity} />
                   <stop offset="35%" stopColor={blob.midColor} stopOpacity={blob.opacity * 0.78} />
-                  <stop offset="70%" stopColor="#4a044e" stopOpacity={blob.opacity * 0.40} />
+                  <stop offset="70%" stopColor={blob.midColor} stopOpacity={blob.opacity * 0.34} />
                   <stop offset="100%" stopColor="#080314" stopOpacity="0" />
                 </radialGradient>
               ))}
@@ -2439,8 +2447,9 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
                           prev.config.seed,
                           prev.sectorWidth,
                           prev.sectorHeight,
-                          0.5,
-                          true
+                          prev.config.meanAge,
+                          true,
+                          prev.config.galaxyColorHex || prev.integratedColorHex
                         );
                       const next = {
                         ...prev,
@@ -2541,8 +2550,9 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
                       prev.config.seed,
                       prev.sectorWidth,
                       prev.sectorHeight,
-                      0.5,
-                      true
+                      prev.config.meanAge,
+                      true,
+                      prev.config.galaxyColorHex || prev.integratedColorHex
                     );
                   const next = {
                     ...prev,

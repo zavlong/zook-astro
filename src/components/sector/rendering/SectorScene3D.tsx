@@ -375,7 +375,7 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
   showHabitableRings = false,
   showOuterHexBorder = true,
   gasOpacity = 0.28,
-  dustOpacity = 0.65,
+  dustOpacity = 0.26,
   autoRotate,
   cameraPreset,
   presetNonce,
@@ -616,7 +616,7 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       blending: THREE.NormalBlending,
     });
     const gasMat = createGasCloudMaterial(0.28);
-    const dustMat = createDustCloudMaterial(0.65);
+    const dustMat = createDustCloudMaterial(0.26);
     const hitMat = new THREE.MeshBasicMaterial({
       transparent: true,
       opacity: 0,

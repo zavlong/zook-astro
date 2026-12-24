@@ -211,23 +211,23 @@ export function generateGalaxy3DPointCloud(galaxyData: GalaxyGridData): Galaxy3D
       totalGas += gN;
     }
 
-    if (isDiskGalaxy && s.density >= 0.14) {
-      const dN = s.density >= 0.55 ? 4 : s.density >= 0.32 ? 3 : 2;
+    if (isDiskGalaxy && s.density >= 0.24 && s.rNorm >= coreRadiusFraction * 0.92) {
+      const dN = s.density >= 0.58 ? 2 : 1;
       dustCounts[i] = dN;
       totalDust += dN;
-    } else if (morphology === 'irregular' && s.density >= 0.18) {
-      dustCounts[i] = 2;
-      totalDust += 2;
-    } else if (morphology === 'elliptical' && s.rNorm < 0.28 && s.density >= 0.25) {
+    } else if (morphology === 'irregular' && s.density >= 0.24) {
+      dustCounts[i] = 1;
+      totalDust += 1;
+    } else if (morphology === 'elliptical' && s.rNorm < 0.24 && s.density >= 0.35) {
       dustCounts[i] = 1;
       totalDust += 1;
     }
   }
 
-  // Add subtle core glow & gas wisps for non-empty galaxies, plus midplane dust band for disk galaxies
+  // Add subtle core glow & gas wisps for non-empty galaxies, plus slim midplane dust tendrils for disk galaxies
   const extraCoreGlows = morphology === 'empty' ? 0 : 12;
   const extraCoreGas = morphology === 'empty' ? 0 : 18;
-  const extraMidplaneDust = isDiskGalaxy ? 220 : 0;
+  const extraMidplaneDust = isDiskGalaxy ? 75 : 0;
   totalGlows += extraCoreGlows;
   totalGas += extraCoreGas;
   totalDust += extraMidplaneDust;
@@ -295,20 +295,20 @@ export function generateGalaxy3DPointCloud(galaxyData: GalaxyGridData): Galaxy3D
     gasPtr++;
   }
 
-  // Equatorial midplane dark dust band so edge-on views clearly bisect the bulge & disk
+  // Slim equatorial midplane dark dust tendrils so edge-on views stay crisp without muddying top-down
   const dustBandRand = mulberry32(config.seed ^ 0x517cc1b7);
   for (let k = 0; k < extraMidplaneDust; k++) {
-    const rNorm = 0.06 + Math.pow(dustBandRand(), 0.85) * 0.79;
+    const rNorm = 0.14 + Math.pow(dustBandRand(), 0.9) * 0.68;
     const theta = dustBandRand() * Math.PI * 2;
     const rWorld = rNorm * worldRadius * 0.96;
-    const yClamped = Math.max(-1.28, Math.min(1.28, gaussianPair(dustBandRand)[0] * 0.58));
+    const yClamped = Math.max(-0.85, Math.min(0.85, gaussianPair(dustBandRand)[0] * 0.38));
     dustPositions[dustPtr * 3] = Math.cos(theta) * rWorld;
     dustPositions[dustPtr * 3 + 1] = yClamped;
     dustPositions[dustPtr * 3 + 2] = Math.sin(theta) * rWorld;
     dustColors[dustPtr * 3] = 0.025 + dustBandRand() * 0.032;
     dustColors[dustPtr * 3 + 1] = 0.014 + dustBandRand() * 0.022;
     dustColors[dustPtr * 3 + 2] = 0.018 + dustBandRand() * 0.026;
-    dustSizes[dustPtr] = 14 + dustBandRand() * 12;
+    dustSizes[dustPtr] = 8 + dustBandRand() * 6;
     dustSeeds[dustPtr] = dustBandRand() * 100.0;
     dustPtr++;
   }
@@ -382,7 +382,7 @@ export function generateGalaxy3DPointCloud(galaxyData: GalaxyGridData): Galaxy3D
         gasColors[gasPtr * 3] = Math.max(0.05, Math.min(1.0, (baseR + j) * gasBoost));
         gasColors[gasPtr * 3 + 1] = Math.max(0.05, Math.min(1.0, (baseG + j * 0.5) * gasBoost));
         gasColors[gasPtr * 3 + 2] = Math.max(0.05, Math.min(1.0, (baseB - j * 0.5) * gasBoost));
-        gasSizes[gasPtr] = 16 + rand() * 12 + Math.min(6, s.density * 6);
+        gasSizes[gasPtr] = 14 + rand() * 11 + Math.min(5, s.density * 5);
         gasSeeds[gasPtr] = rand() * 100.0;
         gasPtr++;
       }
@@ -420,19 +420,19 @@ export function generateGalaxy3DPointCloud(galaxyData: GalaxyGridData): Galaxy3D
           : 0.75 + 0.55 * Math.exp(-s.rNorm * 2.2);
       const baseX = center.x;
       const baseZ = center.z;
-      const cosOff = isDiskGalaxy ? Math.cos(-0.08) : 1;
-      const sinOff = isDiskGalaxy ? Math.sin(-0.08) : 0;
+      const cosOff = isDiskGalaxy ? Math.cos(-0.07) : 1;
+      const sinOff = isDiskGalaxy ? Math.sin(-0.07) : 0;
       const dustCx = baseX * cosOff - baseZ * sinOff;
       const dustCz = baseX * sinOff + baseZ * cosOff;
 
       for (let d = 0; d < dustN; d++) {
-        dustPositions[dustPtr * 3] = dustCx + (rand() - 0.5) * GALAXY_3D_HEX_RADIUS * 2.0;
+        dustPositions[dustPtr * 3] = dustCx + (rand() - 0.5) * GALAXY_3D_HEX_RADIUS * 1.8;
         dustPositions[dustPtr * 3 + 1] = gaussianPair(rand)[0] * sigYDust;
-        dustPositions[dustPtr * 3 + 2] = dustCz + (rand() - 0.5) * GALAXY_3D_HEX_RADIUS * 2.0;
-        dustColors[dustPtr * 3] = 0.025 + rand() * 0.04;
-        dustColors[dustPtr * 3 + 1] = 0.014 + rand() * 0.024;
-        dustColors[dustPtr * 3 + 2] = 0.018 + rand() * 0.03;
-        dustSizes[dustPtr] = 12 + rand() * 12;
+        dustPositions[dustPtr * 3 + 2] = dustCz + (rand() - 0.5) * GALAXY_3D_HEX_RADIUS * 1.8;
+        dustColors[dustPtr * 3] = 0.025 + rand() * 0.035;
+        dustColors[dustPtr * 3 + 1] = 0.014 + rand() * 0.02;
+        dustColors[dustPtr * 3 + 2] = 0.018 + rand() * 0.024;
+        dustSizes[dustPtr] = 8 + rand() * 7;
         dustSeeds[dustPtr] = rand() * 100.0;
         dustPtr++;
       }

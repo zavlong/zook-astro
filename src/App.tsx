@@ -129,6 +129,7 @@ export const App: React.FC = () => {
           : +(sector.ageRange / 2.2).toFixed(2),
       metallicityMean: sector.metallicityMean,
       hasNebula: sector.hasNebula,
+      galaxyColorHex: sector.colorHex,
     });
 
     if (typeof document !== 'undefined' && 'startViewTransition' in document) {

@@ -962,6 +962,7 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
           metallicityMean: opts.metallicityMean,
           metallicitySigma: 0.22,
           seed: newSeed,
+          galaxyColorHex: sector.colorHex,
           coord: sector.coord,
           name: finalName,
           hasNebula: opts.hasNebula,
@@ -1099,8 +1100,8 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
               showNebulae={showGasAndDust}
               showHabitableRings={showCompactHabitableRings}
               showOuterHexBorder={false}
-              gasOpacity={Math.max(0, Math.min(0.45, bgImageOpacity * 0.22))}
-              dustOpacity={Math.max(0.1, Math.min(0.85, bgImageOpacity * 0.72))}
+              gasOpacity={Math.max(0, Math.min(0.34, bgImageOpacity * 0.22))}
+              dustOpacity={Math.max(0.04, Math.min(0.30, bgImageOpacity * 0.26))}
               autoRotate={autoRotate3D}
               cameraPreset={cameraPreset}
               presetNonce={presetNonce}

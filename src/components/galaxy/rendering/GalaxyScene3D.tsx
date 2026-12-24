@@ -57,7 +57,7 @@ const STAR_FRAG_SHADER = `
     if (d > 0.5) discard;
     float core = exp(-d * d * 28.0);
     float halo = pow(max(0.0, 1.0 - d * 2.0), 2.2) * 0.65;
-    vec3 col = mix(vColor, vec3(1.0), core * 0.85);
+    vec3 col = mix(vColor, vec3(1.0), core * 0.52);
     float alpha = (core + halo) * uOpacity;
     gl_FragColor = vec4(col * alpha, alpha);
   }
@@ -335,7 +335,7 @@ const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
       blending: THREE.AdditiveBlending,
     });
     const gasMat = createGasCloudMaterial(0.18);
-    const dustMat = createDustCloudMaterial(0.58);
+    const dustMat = createDustCloudMaterial(0.24);
     return { starMat, glowMat, gasMat, dustMat, giantMat };
   }, [pixelRatio]);
 
@@ -343,8 +343,8 @@ const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
     materials.starMat.uniforms.uOpacity.value = Math.max(0.15, Math.min(1.0, sectorOpacity));
     materials.giantMat.uniforms.uOpacity.value = Math.max(0.25, Math.min(1.0, sectorOpacity));
     materials.glowMat.uniforms.uOpacity.value = Math.max(0, Math.min(1.0, glowOpacity));
-    materials.gasMat.uniforms.uOpacity.value = Math.max(0, Math.min(0.45, glowOpacity * 0.24));
-    materials.dustMat.uniforms.uOpacity.value = Math.max(0.1, Math.min(0.85, glowOpacity * 0.76));
+    materials.gasMat.uniforms.uOpacity.value = Math.max(0, Math.min(0.34, glowOpacity * 0.22));
+    materials.dustMat.uniforms.uOpacity.value = Math.max(0.04, Math.min(0.32, glowOpacity * 0.28));
   }, [materials, sectorOpacity, glowOpacity]);
 
   useEffect(() => {
@@ -389,19 +389,19 @@ const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
         />
       )}
 
-      {/* Main 2.5D/3D procedural star disk & central bulge */}
-      {pointCloud.starCount > 0 && (
-        <points geometry={geometries.starGeo} material={materials.starMat} renderOrder={3} />
-      )}
-
-      {/* Dark interstellar dust lanes bisecting the bulge & spiral arms */}
+      {/* Subtle dark interstellar dust tendrils carved behind stars */}
       {showGasAndDust && pointCloud.dustCount > 0 && glowOpacity > 0.01 && (
         <mesh
           geometry={geometries.dustGeo}
           material={materials.dustMat}
-          renderOrder={4}
+          renderOrder={3}
           frustumCulled={false}
         />
+      )}
+
+      {/* Main 2.5D/3D procedural star disk & central bulge */}
+      {pointCloud.starCount > 0 && (
+        <points geometry={geometries.starGeo} material={materials.starMat} renderOrder={4} />
       )}
 
       {/* Hero O/B supergiant stars with diffraction spikes */}

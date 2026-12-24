@@ -106,9 +106,9 @@ export const DUST_CLOUD_FRAG_SHADER = `
     float n1 = fbm4(p);
     float n2 = fbm4(p * 1.9 + vec2(n1 * 1.4, n1 * 0.7));
     float ridge = 1.0 - abs(n1 * 2.0 - 1.0);
-    float filament = smoothstep(0.42, 0.76, ridge * 0.55 + n2 * 0.45);
-    float falloff = pow(max(0.0, 1.0 - d * 2.0), 1.45);
-    float alpha = clamp(filament * falloff * uOpacity, 0.0, 0.82);
+    float filament = pow(smoothstep(0.46, 0.78, ridge * 0.55 + n2 * 0.45), 1.85);
+    float falloff = pow(max(0.0, 1.0 - d * 2.0), 1.8);
+    float alpha = clamp(filament * falloff * uOpacity, 0.0, 0.36);
     if (alpha < 0.008) discard;
     gl_FragColor = vec4(vColor, alpha);
   }
@@ -152,7 +152,7 @@ export function createGasCloudMaterial(opacity = 0.22): THREE.ShaderMaterial {
   });
 }
 
-export function createDustCloudMaterial(opacity = 0.62): THREE.ShaderMaterial {
+export function createDustCloudMaterial(opacity = 0.24): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     vertexShader: CLOUD_BILLBOARD_VERT_SHADER,
     fragmentShader: DUST_CLOUD_FRAG_SHADER,

@@ -63,6 +63,7 @@ export interface SectorHexConfig {
   metallicityMean: number;
   metallicitySigma: number;
   hasNebula?: boolean;
+  galaxyColorHex?: string;
 }
 
 export interface SectorHyperlane {

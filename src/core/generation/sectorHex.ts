@@ -669,8 +669,17 @@ export function generateSectorHexGrid(config: SectorHexConfig = DEFAULT_SECTOR_C
       : (config.meanAge < 1.0 && config.density >= 0.08)
   );
 
-  // If hasNebula is true, always generate the nebula cloud structures for the noise clouds
-  const nebula = hasNebula ? generateSectorNebula(config.seed, sectorWidth, sectorHeight, 0.5, true) : null;
+  // If hasNebula is true, always generate the nebula cloud structures matched to the galaxy area color
+  const nebula = hasNebula
+    ? generateSectorNebula(
+        config.seed,
+        sectorWidth,
+        sectorHeight,
+        config.meanAge,
+        true,
+        config.galaxyColorHex || integratedColorHex
+      )
+    : null;
 
   return {
     config: { ...config, hasNebula },
@@ -749,7 +758,8 @@ export function generateSectorNebula(
   sectorWidth: number,
   sectorHeight: number,
   meanAge: number,
-  forceGenerate: boolean = false
+  forceGenerate: boolean = false,
+  baseColorHex?: string
 ): SectorNebula | null {
   // STRICT RULE: Can only generate procedurally in young sectors (< 1.0 Gyr) unless explicitly forced
   if (!forceGenerate && meanAge >= 1.0) return null;
@@ -774,22 +784,49 @@ export function generateSectorNebula(
   ];
   const name = NEBULA_NAMES[Math.floor(rng.next() * NEBULA_NAMES.length)];
 
-  // Distinct purple-red color palettes typical of ionized hydrogen-alpha (656.3 nm) and young stellar winds
-  const CORE_COLORS = [
-    '#e11d48', // Crimson rose
-    '#f43f5e', // Hot pink / rose
-    '#be123c', // Deep crimson
-    '#c026d3', // Electric fuchsia
-    '#db2777', // Vivid magenta
-    '#e879f9', // Bright lilac-pink
-  ];
-  const MID_COLORS = [
-    '#9333ea', // Deep violet
-    '#7e22ce', // Royal purple
-    '#a855f7', // Electric purple
-    '#581c87', // Dark cosmic plum
-    '#6b21a8', // Rich violet
-  ];
+  // Derive multi-stop cloud palettes directly from the corresponding galaxy area color
+  const clampByte = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+  const tintHex = (hex: string, dr: number, dg: number, db: number, scale: number) => {
+    const { r, g, b } = hexToRgb(hex);
+    return rgbToHex(clampByte((r + dr) * scale), clampByte((g + dg) * scale), clampByte((b + db) * scale));
+  };
+
+  let CORE_COLORS: string[];
+  let MID_COLORS: string[];
+  if (baseColorHex && /^#[0-9a-fA-F]{6}$/.test(baseColorHex.trim())) {
+    const base = baseColorHex.trim();
+    CORE_COLORS = [
+      tintHex(base, 26, 26, 26, 1.08), // Bright boosted core
+      tintHex(base, 24, 6, -16, 1.0),  // Warm-shifted variant
+      tintHex(base, -16, 10, 26, 1.0), // Cool-shifted variant
+      base,                             // Exact galaxy region color
+    ];
+    if (meanAge < 1.2) {
+      CORE_COLORS.push('#e11d48'); // Subtle H-II starburst rose accent in very young regions
+    }
+    MID_COLORS = [
+      tintHex(base, 0, 0, 0, 0.56),
+      tintHex(base, 14, -6, -10, 0.52),
+      tintHex(base, -10, 4, 16, 0.58),
+      tintHex(base, -8, -8, -4, 0.44),
+    ];
+  } else {
+    CORE_COLORS = [
+      '#e11d48',
+      '#f43f5e',
+      '#be123c',
+      '#c026d3',
+      '#db2777',
+      '#e879f9',
+    ];
+    MID_COLORS = [
+      '#9333ea',
+      '#7e22ce',
+      '#a855f7',
+      '#581c87',
+      '#6b21a8',
+    ];
+  }
 
   const blobCount = Math.floor(rng.next() * 6) + 8; // 8 to 13 cloud lobes
   const blobs: SectorNebulaBlob[] = [];
