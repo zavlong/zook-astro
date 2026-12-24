@@ -131,6 +131,7 @@ export const StarSurfaceView: React.FC<StarSurfaceViewProps> = ({ star, isBlackH
           mode={mode}
           autoSpin={autoSpin}
           isBlackHole={isBlackHole}
+          starMass={star.mass}
           starColorHex={star.colorHex || '#fff4e6'}
           photosphereData={photosphereData}
           patchData={patchData}
@@ -140,7 +141,7 @@ export const StarSurfaceView: React.FC<StarSurfaceViewProps> = ({ star, isBlackH
           <Flame className="w-3.5 h-3.5 text-orange-400" />
           <span>
             {isBlackHole
-              ? `Event Horizon • ${star.mass.toLocaleString()} M☉`
+              ? `Event Horizon • ${star.mass.toLocaleString()} M☉ • Drag to orbit • WASD + R/F`
               : `Teff ${star.Teff.toLocaleString()} K • ${star.spectralType} • ${
                   mode === 'photosphere' ? `WASD + R/F • ${patchButtonLabel}` : 'Drag to orbit'
                 }`}

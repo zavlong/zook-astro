@@ -6,9 +6,12 @@
  */
 
 import React, { useEffect, useMemo, useRef } from 'react';
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
+import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import * as THREE from 'three';
+import { useOrbitKeyboardNav } from '../../../../core/rendering/useOrbitKeyboardNav';
+import { BlackHoleRelativisticScene } from './BlackHoleRelativisticScene';
 import type {
   GeneratedStarPatchData,
   GeneratedStarPhotosphereData,
@@ -28,42 +31,24 @@ const StarSpinGroup: React.FC<{ autoSpin: boolean; children: React.ReactNode }> 
   return <group ref={ref}>{children}</group>;
 };
 
-const StarCameraControls: React.FC<{ mode: StarViewMode }> = ({ mode }) => {
-  const { camera } = useThree();
-  const keysRef = useRef<Set<string>>(new Set());
+const StarCameraControls: React.FC<{ mode: StarViewMode; isBlackHole: boolean }> = ({
+  mode,
+  isBlackHole,
+}) => {
+  const controlsRef = useRef<OrbitControlsImpl | null>(null);
 
-  useEffect(() => {
-    const down = (e: KeyboardEvent) => keysRef.current.add(e.code);
-    const up = (e: KeyboardEvent) => keysRef.current.delete(e.code);
-    window.addEventListener('keydown', down);
-    window.addEventListener('keyup', up);
-    return () => {
-      window.removeEventListener('keydown', down);
-      window.removeEventListener('keyup', up);
-    };
-  }, []);
-
-  useFrame((_, delta) => {
-    if (mode !== 'photosphere' || keysRef.current.size === 0) return;
-    const speed = 18 * Math.min(0.05, delta);
-    const fwd = new THREE.Vector3();
-    camera.getWorldDirection(fwd);
-    fwd.y = 0;
-    if (fwd.lengthSq() > 1e-5) fwd.normalize();
-    const right = new THREE.Vector3().crossVectors(fwd, camera.up).normalize();
-    if (keysRef.current.has('KeyW')) camera.position.addScaledVector(fwd, speed);
-    if (keysRef.current.has('KeyS')) camera.position.addScaledVector(fwd, -speed);
-    if (keysRef.current.has('KeyD')) camera.position.addScaledVector(right, speed);
-    if (keysRef.current.has('KeyA')) camera.position.addScaledVector(right, -speed);
-    if (keysRef.current.has('KeyR')) camera.position.y += speed;
-    if (keysRef.current.has('KeyF')) camera.position.y = Math.max(8, camera.position.y - speed);
+  useOrbitKeyboardNav(controlsRef, {
+    minSpeed: 10,
+    maxSpeed: 120,
+    yawSpeed: 1.35,
   });
 
   return (
     <OrbitControls
+      ref={controlsRef}
       enableDamping
       dampingFactor={0.08}
-      minDistance={mode === 'globe' ? 32 : 8}
+      minDistance={isBlackHole ? 18 : mode === 'globe' ? 32 : 8}
       maxDistance={180}
     />
   );
@@ -73,6 +58,7 @@ export interface StarSurfaceScene3DProps {
   mode: StarViewMode;
   autoSpin: boolean;
   isBlackHole: boolean;
+  starMass?: number;
   starColorHex: string;
   photosphereData: GeneratedStarPhotosphereData;
   patchData: GeneratedStarPatchData;
@@ -82,6 +68,7 @@ export const StarSurfaceScene3D: React.FC<StarSurfaceScene3DProps> = ({
   mode,
   autoSpin,
   isBlackHole,
+  starMass = 10,
   starColorHex,
   photosphereData,
   patchData,
@@ -127,67 +114,63 @@ export const StarSurfaceScene3D: React.FC<StarSurfaceScene3DProps> = ({
   return (
     <Canvas
       key={`${mode}-${isBlackHole ? 'bh' : 'star'}`}
-      camera={{ position: mode === 'globe' ? [0, 14, 62] : [0, 26, 42], fov: 45, near: 0.5, far: 800 }}
+      camera={{
+        position: isBlackHole ? [0, 10, 56] : mode === 'globe' ? [0, 14, 62] : [0, 26, 42],
+        fov: 45,
+        near: 0.5,
+        far: 800,
+      }}
       dpr={[1, 2]}
     >
       <color attach="background" args={['#04060c']} />
-      <ambientLight intensity={0.45} color={coronaHex} />
-      <pointLight position={[0, 25, 25]} intensity={2.2} color={starColorHex} />
+      {isBlackHole ? (
+        <BlackHoleRelativisticScene autoSpin={autoSpin} starMass={starMass} />
+      ) : (
+        <>
+          <ambientLight intensity={0.45} color={coronaHex} />
+          <pointLight position={[0, 25, 25]} intensity={2.2} color={starColorHex} />
 
-      <StarSpinGroup autoSpin={autoSpin && mode === 'globe'}>
-        {isBlackHole ? (
-          <>
-            <mesh>
-              <sphereGeometry args={[14, 64, 48]} />
-              <meshBasicMaterial color="#000000" />
-            </mesh>
-            <mesh rotation={[Math.PI * 0.44, 0.15, 0]}>
-              <ringGeometry args={[17, 36, 96]} />
-              <meshBasicMaterial color="#ff8a3d" side={THREE.DoubleSide} transparent opacity={0.85} />
-            </mesh>
-            <mesh rotation={[Math.PI * 0.44, 0.15, 0]}>
-              <ringGeometry args={[15.2, 17, 96]} />
-              <meshBasicMaterial color="#fff3d6" side={THREE.DoubleSide} />
-            </mesh>
-          </>
-        ) : mode === 'globe' ? (
-          <>
-            <mesh>
-              <sphereGeometry args={[22, 96, 64]} />
-              <meshStandardMaterial
-                map={textures.surfaceMap}
-                bumpMap={textures.bumpMap}
-                bumpScale={0.4}
-                emissiveMap={textures.surfaceMap}
-                emissive="#ffffff"
-                emissiveIntensity={0.88}
-                roughness={0.7}
-              />
-            </mesh>
-            <mesh>
-              <sphereGeometry args={[23.4, 64, 48]} />
-              <meshBasicMaterial
-                color={coronaHex}
-                transparent
-                opacity={0.18}
-                blending={THREE.AdditiveBlending}
-                depthWrite={false}
-              />
-            </mesh>
-          </>
-        ) : (
-          <mesh geometry={chunkGeo}>
-            <meshStandardMaterial
-              vertexColors
-              emissive={coronaHex}
-              emissiveIntensity={0.35}
-              roughness={0.55}
-            />
-          </mesh>
-        )}
-      </StarSpinGroup>
+          <StarSpinGroup autoSpin={autoSpin && mode === 'globe'}>
+            {mode === 'globe' ? (
+              <>
+                <mesh>
+                  <sphereGeometry args={[22, 96, 64]} />
+                  <meshStandardMaterial
+                    map={textures.surfaceMap}
+                    bumpMap={textures.bumpMap}
+                    bumpScale={0.4}
+                    emissiveMap={textures.surfaceMap}
+                    emissive="#ffffff"
+                    emissiveIntensity={0.88}
+                    roughness={0.7}
+                  />
+                </mesh>
+                <mesh>
+                  <sphereGeometry args={[23.4, 64, 48]} />
+                  <meshBasicMaterial
+                    color={coronaHex}
+                    transparent
+                    opacity={0.18}
+                    blending={THREE.AdditiveBlending}
+                    depthWrite={false}
+                  />
+                </mesh>
+              </>
+            ) : (
+              <mesh geometry={chunkGeo}>
+                <meshStandardMaterial
+                  vertexColors
+                  emissive={coronaHex}
+                  emissiveIntensity={0.35}
+                  roughness={0.55}
+                />
+              </mesh>
+            )}
+          </StarSpinGroup>
+        </>
+      )}
 
-      <StarCameraControls mode={mode} />
+      <StarCameraControls mode={mode} isBlackHole={isBlackHole} />
     </Canvas>
   );
 };
