@@ -32,32 +32,160 @@ const STAR_VERT_SHADER = `
   attribute float aSize;
   attribute vec3 aColor;
   attribute float aAlpha;
+  attribute float aKind;
   varying vec3 vColor;
   varying float vAlpha;
+  varying float vKind;
   uniform float uPixelRatio;
   void main() {
     vColor = aColor;
     vAlpha = aAlpha;
+    vKind = aKind;
     vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * mvPos;
     float dist = max(14.0, -mvPos.z);
-    gl_PointSize = clamp(aSize * uPixelRatio * (260.0 / dist), 1.6, 38.0);
+    gl_PointSize = clamp(aSize * uPixelRatio * (310.0 / dist), 1.8, 64.0);
   }
 `;
 
 const STAR_FRAG_SHADER = `
   varying vec3 vColor;
   varying float vAlpha;
+  varying float vKind;
   void main() {
     vec2 uv = gl_PointCoord - vec2(0.5);
     float d = length(uv);
     if (d > 0.5) discard;
-    float core = exp(-d * d * 26.0);
-    float halo = pow(max(0.0, 1.0 - d * 2.0), 2.1) * 0.72;
-    vec3 col = mix(vColor, vec3(1.0), core * 0.88);
-    float alpha = (core + halo) * vAlpha;
+
+    float kind = floor(vKind + 0.5);
+    vec3 col = vColor;
+    float alpha = 0.0;
+
+    if (kind < 0.5) {
+      // 0: Faint background dust star
+      float core = exp(-d * d * 36.0);
+      alpha = core * vAlpha * 0.68;
+      col = mix(vColor, vec3(1.0), core * 0.55);
+    } else if (kind < 1.5) {
+      // 1: Brown Dwarf (soft dim crimson ember, no white blowout)
+      float ember = exp(-d * d * 18.0);
+      float core = exp(-d * d * 42.0);
+      col = mix(vColor, vec3(1.0, 0.5, 0.4), core * 0.18);
+      alpha = (ember * 0.65 + core * 0.32) * vAlpha;
+    } else if (kind < 2.5) {
+      // 2: M Red Dwarf (compact vivid ruby-orange sphere)
+      float core = exp(-d * d * 34.0);
+      float corona = pow(max(0.0, 1.0 - d * 2.0), 2.5) * 0.58;
+      col = mix(vColor, vec3(1.0, 0.72, 0.55), core * 0.32);
+      alpha = (core + corona) * vAlpha;
+    } else if (kind < 3.5) {
+      // 3: K / G Main Sequence (crisp glowing amber/gold disk)
+      float disk = smoothstep(0.22, 0.09, d);
+      float corona = pow(max(0.0, 1.0 - d * 2.0), 2.2) * 0.65;
+      float core = exp(-d * d * 30.0);
+      col = mix(vColor, vec3(1.0, 0.96, 0.85), core * 0.52);
+      alpha = (disk * 0.65 + core * 0.55 + corona) * vAlpha;
+    } else if (kind < 4.5) {
+      // 4: F / A Main Sequence (bright crisp center + subtle 4-point cross)
+      float core = exp(-d * d * 32.0);
+      float halo = pow(max(0.0, 1.0 - d * 2.0), 2.1) * 0.62;
+      float spikeX = exp(-abs(uv.y) * 44.0) * exp(-abs(uv.x) * 8.5) * 0.22;
+      float spikeY = exp(-abs(uv.x) * 44.0) * exp(-abs(uv.y) * 8.5) * 0.22;
+      col = mix(vColor, vec3(1.0), core * 0.72);
+      alpha = (core + halo + spikeX + spikeY) * vAlpha;
+    } else if (kind < 5.5) {
+      // 5: Hot O / B Blue Giant / Supergiant (electric sapphire + long cross + minor diagonals)
+      float core = exp(-d * d * 34.0);
+      float halo = pow(max(0.0, 1.0 - d * 2.0), 1.9) * 0.78;
+      float spikeX = exp(-abs(uv.y) * 34.0) * exp(-abs(uv.x) * 4.8) * 0.68;
+      float spikeY = exp(-abs(uv.x) * 34.0) * exp(-abs(uv.y) * 4.8) * 0.68;
+      vec2 duv = mat2(0.7071, -0.7071, 0.7071, 0.7071) * uv;
+      float diagX = exp(-abs(duv.y) * 46.0) * exp(-abs(duv.x) * 8.0) * 0.24;
+      float diagY = exp(-abs(duv.x) * 46.0) * exp(-abs(duv.y) * 8.0) * 0.24;
+      col = mix(vColor, vec3(0.92, 0.97, 1.0), core * 0.78);
+      alpha = (core + halo + spikeX + spikeY + diagX + diagY) * vAlpha;
+    } else if (kind < 6.5) {
+      // 6: Red / Orange / Yellow Giant & Supergiant (swollen limb-darkened photosphere orb + dusty halo)
+      float disk = smoothstep(0.32, 0.08, d);
+      float limbDark = pow(max(0.0, 1.0 - min(1.0, d / 0.30)), 0.55);
+      float atmoHalo = pow(max(0.0, 1.0 - d * 2.0), 1.65) * 0.58;
+      col = mix(vColor, vec3(1.0, 0.85, 0.48), limbDark * 0.38);
+      alpha = (disk * 0.92 + atmoHalo) * vAlpha;
+    } else if (kind < 7.5) {
+      // 7: White Dwarf (razor-sharp tiny pinpoint + crisp cyan diamond glint)
+      float pin = exp(-d * d * 160.0);
+      float halo = exp(-d * d * 28.0) * 0.38;
+      float glintX = exp(-abs(uv.y) * 65.0) * exp(-abs(uv.x) * 7.5) * 0.82;
+      float glintY = exp(-abs(uv.x) * 65.0) * exp(-abs(uv.y) * 7.5) * 0.82;
+      col = mix(vColor, vec3(1.0), pin * 0.92);
+      alpha = (pin + halo + glintX + glintY) * vAlpha;
+    } else {
+      // 8: Neutron Star / Pulsar (tight cyan-violet core + tilted bipolar jets + magnetosphere ring)
+      float core = exp(-d * d * 120.0);
+      vec2 ruv = mat2(0.8192, -0.5736, 0.5736, 0.8192) * uv;
+      float jet = exp(-abs(ruv.y) * 58.0) * exp(-abs(ruv.x) * 2.8) * 0.92;
+      float ring = exp(-pow((d - 0.19) * 32.0, 2.0)) * 0.38;
+      col = mix(vColor, vec3(0.95, 0.98, 1.0), core * 0.9 + jet * 0.35);
+      alpha = (core + jet + ring) * vAlpha;
+    }
+
     if (alpha < 0.005) discard;
     gl_FragColor = vec4(col * alpha, alpha);
+  }
+`;
+
+const BH_VERT_SHADER = `
+  attribute float aSize;
+  attribute vec3 aColor;
+  attribute float aAlpha;
+  attribute float aTilt;
+  varying vec3 vColor;
+  varying float vAlpha;
+  varying float vTilt;
+  uniform float uPixelRatio;
+  void main() {
+    vColor = aColor;
+    vAlpha = aAlpha;
+    vTilt = aTilt;
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * mvPos;
+    float dist = max(16.0, -mvPos.z);
+    gl_PointSize = clamp(aSize * uPixelRatio * (340.0 / dist), 14.0, 110.0);
+  }
+`;
+
+const BH_FRAG_SHADER = `
+  varying vec3 vColor;
+  varying float vAlpha;
+  varying float vTilt;
+  void main() {
+    vec2 uv = gl_PointCoord - vec2(0.5);
+    float d = length(uv);
+    if (d > 0.5) discard;
+
+    float ct = cos(vTilt);
+    float st = sin(vTilt);
+    vec2 rotUV = mat2(ct, -st, st, ct) * uv;
+
+    // Tilted elliptical accretion disk + relativistic polar jets
+    float diskDist = length(vec2(rotUV.x, rotUV.y * 3.2));
+    float diskGlow = exp(-pow((diskDist - 0.24) * 11.5, 2.0)) * 0.92;
+    float diskOuter = smoothstep(0.49, 0.17, diskDist) * 0.35;
+    float photonRing = exp(-pow((d - 0.15) * 38.0, 2.0)) * 1.15;
+    float jets = exp(-abs(rotUV.x) * 44.0) * exp(-abs(rotUV.y) * 5.2) * 0.38;
+
+    // Jet-black central event horizon silhouette
+    float horizon = smoothstep(0.145, 0.12, d);
+
+    vec3 diskCol = mix(vec3(0.62, 0.22, 0.96), vColor, smoothstep(0.42, 0.18, diskDist));
+    vec3 ringCol = mix(vColor, vec3(1.0, 0.96, 0.88), 0.72);
+    vec3 glowCol = diskCol * (diskGlow + diskOuter) + ringCol * photonRing + vec3(0.75, 0.52, 1.0) * jets;
+
+    float glowAlpha = clamp((diskGlow + diskOuter + photonRing + jets) * vAlpha, 0.0, 0.96);
+    vec3 finalCol = mix(glowCol, vec3(0.0, 0.0, 0.0), horizon);
+    float finalAlpha = max(glowAlpha, horizon * vAlpha);
+    if (finalAlpha < 0.008) discard;
+    gl_FragColor = vec4(finalCol, finalAlpha);
   }
 `;
 
@@ -68,12 +196,12 @@ const GIANT_FRAG_SHADER = `
     vec2 uv = gl_PointCoord - vec2(0.5);
     float d = length(uv);
     if (d > 0.5) discard;
-    float core = exp(-d * d * 38.0);
-    float spikeX = exp(-abs(uv.y) * 30.0) * exp(-abs(uv.x) * 6.0) * 0.6;
-    float spikeY = exp(-abs(uv.x) * 30.0) * exp(-abs(uv.y) * 6.0) * 0.6;
-    float intensity = (core + spikeX + spikeY) * vAlpha;
+    float core = exp(-d * d * 42.0);
+    float spikeX = exp(-abs(uv.y) * 32.0) * exp(-abs(uv.x) * 5.2) * 0.55;
+    float spikeY = exp(-abs(uv.x) * 32.0) * exp(-abs(uv.y) * 5.2) * 0.55;
+    float intensity = (core * 0.5 + spikeX + spikeY) * vAlpha;
     if (intensity < 0.005) discard;
-    vec3 col = mix(vColor, vec3(1.0), core * 0.82);
+    vec3 col = mix(vColor, vec3(1.0), core * 0.65);
     gl_FragColor = vec4(col * intensity, intensity);
   }
 `;
@@ -264,6 +392,7 @@ export interface SectorScene3DProps {
   showHyperlanes: boolean;
   showHexBoundaries: boolean;
   showNebulae: boolean;
+  showHabitableRings?: boolean;
   autoRotate: boolean;
   cameraPreset: Sector3DCameraPreset;
   presetNonce: number;
@@ -320,6 +449,7 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
   showHyperlanes,
   showHexBoundaries,
   showNebulae,
+  showHabitableRings = false,
   autoRotate,
   cameraPreset,
   presetNonce,
@@ -343,13 +473,23 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
     starGeo.setAttribute('position', new THREE.BufferAttribute(sceneData.starPositions, 3));
     starGeo.setAttribute('aColor', new THREE.BufferAttribute(sceneData.starColors, 3));
     starGeo.setAttribute('aSize', new THREE.BufferAttribute(sceneData.starSizes, 1));
+    starGeo.setAttribute('aKind', new THREE.BufferAttribute(sceneData.starKinds, 1));
     starGeo.setAttribute('aAlpha', new THREE.BufferAttribute(starAlpha, 1));
+
+    const bhAlpha = new Float32Array(sceneData.bhSizes.length).fill(1.0);
+    const bhGeo = new THREE.BufferGeometry();
+    bhGeo.setAttribute('position', new THREE.BufferAttribute(sceneData.bhPositions, 3));
+    bhGeo.setAttribute('aColor', new THREE.BufferAttribute(sceneData.bhColors, 3));
+    bhGeo.setAttribute('aSize', new THREE.BufferAttribute(sceneData.bhSizes, 1));
+    bhGeo.setAttribute('aTilt', new THREE.BufferAttribute(sceneData.bhTilts, 1));
+    bhGeo.setAttribute('aAlpha', new THREE.BufferAttribute(bhAlpha, 1));
 
     const giantAlpha = new Float32Array(sceneData.giantSizes.length).fill(1.0);
     const giantGeo = new THREE.BufferGeometry();
     giantGeo.setAttribute('position', new THREE.BufferAttribute(sceneData.giantPositions, 3));
     giantGeo.setAttribute('aColor', new THREE.BufferAttribute(sceneData.giantColors, 3));
     giantGeo.setAttribute('aSize', new THREE.BufferAttribute(sceneData.giantSizes, 1));
+    giantGeo.setAttribute('aKind', new THREE.BufferAttribute(new Float32Array(sceneData.giantSizes.length), 1));
     giantGeo.setAttribute('aAlpha', new THREE.BufferAttribute(giantAlpha, 1));
 
     const laneGeo = new THREE.BufferGeometry();
@@ -376,7 +516,7 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
 
     const hitSphereGeo = new THREE.SphereGeometry(1, 10, 8);
 
-    return { starGeo, giantGeo, laneGeo, stemGeo, hexGeo, gasGeo, dustGeo, hitSphereGeo };
+    return { starGeo, bhGeo, giantGeo, laneGeo, stemGeo, hexGeo, gasGeo, dustGeo, hitSphereGeo };
   }, [sceneData]);
 
   useEffect(() => {
@@ -411,6 +551,15 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       gArr[i] = !matchedSystemIds || matchedSystemIds.has(sysId) ? 1.0 : 0.16;
     }
     gAttr.needsUpdate = true;
+
+    const bhAttr = geometries.bhGeo.getAttribute('aAlpha') as THREE.BufferAttribute;
+    const bhArr = bhAttr.array as Float32Array;
+    const bhIdx = sceneData.bhSystemIndices;
+    for (let i = 0; i < bhIdx.length; i++) {
+      const sysId = sceneData.systems3D[bhIdx[i]].system.id;
+      bhArr[i] = !matchedSystemIds || matchedSystemIds.has(sysId) ? 1.0 : 0.18;
+    }
+    bhAttr.needsUpdate = true;
   }, [geometries, sceneData, matchedSystemIds]);
 
   // Populate instancedMesh matrices for O(1) GPU-friendly system picking
@@ -458,7 +607,7 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
   }, []);
   useEffect(() => () => bgStarGeo.dispose(), [bgStarGeo]);
 
-  // Batched annotation rings (empires, cached, habitable, BH/SMBH accretion rings)
+  // Batched annotation rings (empires always; habitable/cached rings only when toggled ON)
   const annotationGeo = useMemo(() => {
     const items: { x: number; y: number; z: number; r: number; color: string }[] = [];
     for (const n of sceneData.systems3D) {
@@ -470,21 +619,17 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
           items.push({ x: n.x, y: n.y, z: n.z, r: n.pickRadius * 1.55, color: empire.color });
         }
       }
-      if (cachedSystemIds.has(sys.id)) {
-        items.push({ x: n.x, y: n.y, z: n.z, r: n.pickRadius * 1.24, color: '#10b981' });
-      }
-      if (sys.candidateHabitable) {
-        items.push({ x: n.x, y: n.y + 0.08, z: n.z, r: n.pickRadius * 0.88, color: '#34d399' });
-      }
-      if (n.isSMBH) {
-        items.push({ x: n.x, y: n.y, z: n.z, r: n.pickRadius * 1.05, color: '#c084fc' });
-        items.push({ x: n.x, y: n.y + 0.15, z: n.z, r: n.pickRadius * 1.38, color: '#a855f7' });
-      } else if (n.isBH) {
-        items.push({ x: n.x, y: n.y, z: n.z, r: n.pickRadius * 0.95, color: '#c084fc' });
+      if (showHabitableRings) {
+        if (cachedSystemIds.has(sys.id)) {
+          items.push({ x: n.x, y: n.y, z: n.z, r: n.pickRadius * 0.85, color: '#10b981' });
+        }
+        if (sys.candidateHabitable) {
+          items.push({ x: n.x, y: n.y + 0.08, z: n.z, r: n.pickRadius * 0.68, color: '#34d399' });
+        }
       }
     }
     return buildRingSegmentsGeo(items, 24);
-  }, [sceneData.systems3D, empireMap, cachedSystemIds]);
+  }, [sceneData.systems3D, empireMap, cachedSystemIds, showHabitableRings]);
   useEffect(() => () => annotationGeo?.dispose(), [annotationGeo]);
 
   // Highlighted hyperlanes connected to selected or hovered system
@@ -532,6 +677,14 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
+    const bhMat = new THREE.ShaderMaterial({
+      vertexShader: BH_VERT_SHADER,
+      fragmentShader: BH_FRAG_SHADER,
+      uniforms: { uPixelRatio: { value: pixelRatio } },
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+    });
     const gasMat = new THREE.ShaderMaterial({
       vertexShader: CLOUD_VERT_SHADER,
       fragmentShader: GAS_FRAG_SHADER,
@@ -554,7 +707,7 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       opacity: 0,
       depthWrite: false,
     });
-    return { starMat, giantMat, gasMat, dustMat, hitMat };
+    return { starMat, giantMat, bhMat, gasMat, dustMat, hitMat };
   }, [pixelRatio]);
 
   useEffect(() => {
@@ -621,15 +774,20 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       {/* Main star points & companions */}
       <points geometry={geometries.starGeo} material={materials.starMat} renderOrder={4} />
 
-      {/* Hero giant / SMBH diffraction spikes */}
+      {/* Hero giant / O-B diffraction spikes */}
       {sceneData.giantSystemIndices.length > 0 && (
         <points geometry={geometries.giantGeo} material={materials.giantMat} renderOrder={5} />
       )}
 
-      {/* Batched empire, cached, habitable & BH rings */}
+      {/* Dedicated Black Holes & SMBHs with real black event horizon silhouettes */}
+      {sceneData.bhCount > 0 && (
+        <points geometry={geometries.bhGeo} material={materials.bhMat} renderOrder={6} />
+      )}
+
+      {/* Batched empire & optional habitable/cached rings */}
       {annotationGeo && (
         <lineSegments geometry={annotationGeo} renderOrder={6}>
-          <lineBasicMaterial vertexColors transparent opacity={0.78} />
+          <lineBasicMaterial vertexColors transparent opacity={0.62} />
         </lineSegments>
       )}
 

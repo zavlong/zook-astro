@@ -8,6 +8,7 @@ import {
   Download,
   Upload,
   RotateCw,
+  CircleDot,
 } from 'lucide-react';
 import {
   SectorHexConfig,
@@ -377,6 +378,7 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
   const [cameraPreset, setCameraPreset] = useState<Sector3DCameraPreset>('oblique');
   const [presetNonce, setPresetNonce] = useState<number>(0);
   const [autoRotate3D, setAutoRotate3D] = useState<boolean>(false);
+  const [showHabitableRings, setShowHabitableRings] = useState<boolean>(false);
 
   const sector3DData = useMemo(
     () => (viewMode === '3d' ? generateSector3DSceneData(gridData) : null),
@@ -1762,6 +1764,7 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
               showHyperlanes={showHyperlanes}
               showHexBoundaries={showHexBoundaries}
               showNebulae={showNebulae}
+              showHabitableRings={showHabitableRings}
               autoRotate={autoRotate3D}
               cameraPreset={cameraPreset}
               presetNonce={presetNonce}
@@ -2407,6 +2410,19 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
               >
                 <RotateCw className={`w-3 h-3 ${autoRotate3D ? 'animate-spin' : ''}`} />
                 <span className="hidden sm:inline">Spin</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowHabitableRings((v) => !v)}
+                className={`px-2 py-1 rounded-lg transition cursor-pointer flex items-center gap-1 text-[10px] ${
+                  showHabitableRings
+                    ? 'text-emerald-200 bg-emerald-950/80 border border-emerald-600/80 font-bold'
+                    : 'text-slate-400 hover:text-white hover:bg-slate-800 border border-transparent'
+                }`}
+                title="Toggle green habitable & explored rings around star systems"
+              >
+                <CircleDot className="w-3 h-3" />
+                <span className="hidden sm:inline">Habitable Rings</span>
               </button>
               <div className="h-4 w-px bg-slate-800 mx-0.5" />
               <span className="px-1.5 text-[10px] text-slate-400 font-mono hidden md:inline">

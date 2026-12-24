@@ -58,7 +58,14 @@ export interface Sector3DSceneData {
   starPositions: Float32Array;
   starColors: Float32Array;
   starSizes: Float32Array;
+  starKinds: Float32Array;
   starSystemIndices: Int32Array;
+  bhPositions: Float32Array;
+  bhColors: Float32Array;
+  bhSizes: Float32Array;
+  bhTilts: Float32Array;
+  bhSystemIndices: Int32Array;
+  bhCount: number;
   giantPositions: Float32Array;
   giantColors: Float32Array;
   giantSizes: Float32Array;
@@ -78,6 +85,179 @@ export interface Sector3DSceneData {
   dustSizes: Float32Array;
   dustSeeds: Float32Array;
   dustCount: number;
+}
+
+/**
+ * Boosts RGB color saturation around luminance so spectral classes stay distinct.
+ */
+function saturateRgb(
+  r: number,
+  g: number,
+  b: number,
+  factor: number
+): [number, number, number] {
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return [
+    Math.max(0.02, Math.min(1.0, lum + (r - lum) * factor)),
+    Math.max(0.02, Math.min(1.0, lum + (g - lum) * factor)),
+    Math.max(0.02, Math.min(1.0, lum + (b - lum) * factor)),
+  ];
+}
+
+type StarVisualClassification = {
+  kind: number;
+  color: [number, number, number];
+  size: number;
+  isBH: boolean;
+  isSMBH: boolean;
+};
+
+function classifyStarVisual(
+  spectralType: string,
+  category: string,
+  colorHex: string,
+  teff: number,
+  radiusSolar: number,
+  massSolar: number,
+  isGiantFlag: boolean,
+  isSMBHFlag: boolean
+): StarVisualClassification {
+  const sp = (spectralType || '').trim();
+  const spLow = sp.toLowerCase();
+  const catLow = (category || '').toLowerCase();
+  const isSMBH = isSMBHFlag || massSolar > 999999 || spLow.includes('smbh');
+  const isBH =
+    !isSMBH &&
+    (catLow.includes('black hole') ||
+      spLow.includes('black hole') ||
+      spLow === 'bh' ||
+      spLow.startsWith('bh ') ||
+      spLow.startsWith('bh(') ||
+      spLow.includes('/ bh') ||
+      sp.includes('BH'));
+
+  if (isSMBH) {
+    return { kind: -1, color: [1.0, 0.62, 0.28], size: 28.0, isBH: false, isSMBH: true };
+  }
+  if (isBH) {
+    return { kind: -1, color: [0.95, 0.52, 0.24], size: 16.0, isBH: true, isSMBH: false };
+  }
+
+  const [rawR, rawG, rawB] = hexToRgb01(colorHex || '#fff4ea');
+  const rRad = Math.max(0.08, radiusSolar || Math.pow(Math.max(0.08, massSolar || 1), 0.78));
+  const sqrtR = Math.sqrt(rRad);
+
+  // Neutron star / pulsar
+  if (
+    catLow.includes('neutron') ||
+    spLow.includes('neutron') ||
+    spLow.includes('pulsar') ||
+    /\b(ns|psr)\b/.test(spLow)
+  ) {
+    return {
+      kind: 8,
+      color: [0.56, 0.86, 1.0],
+      size: 11.5 + (massSolar > 1.7 ? 2.2 : 1.0),
+      isBH: false,
+      isSMBH: false,
+    };
+  }
+
+  // White dwarf
+  if (
+    catLow.includes('white dwarf') ||
+    spLow.includes('white dwarf') ||
+    /\bwd\b/.test(spLow) ||
+    /^d[abcoqz]/i.test(sp)
+  ) {
+    return {
+      kind: 7,
+      color: [0.68, 0.92, 1.0],
+      size: 7.5 + (teff > 14000 ? 1.4 : 0.4),
+      isBH: false,
+      isSMBH: false,
+    };
+  }
+
+  // Brown dwarf (L/T/Y)
+  if (
+    catLow.includes('brown dwarf') ||
+    spLow.includes('brown dwarf') ||
+    /^[lty]\d?/i.test(sp)
+  ) {
+    const bdR = 0.66;
+    const bdG = 0.11;
+    const bdB = 0.27;
+    return {
+      kind: 1,
+      color: [bdR, bdG, bdB],
+      size: 3.0 + Math.min(1.2, Math.max(0, (teff - 400) / 1800) * 1.2),
+      isBH: false,
+      isSMBH: false,
+    };
+  }
+
+  const hasGiantClass =
+    isGiantFlag ||
+    catLow.includes('giant') ||
+    catLow.includes('supergiant') ||
+    spLow.includes('giant') ||
+    /\b(ia0?|ib|ii|iii)\b/i.test(sp);
+
+  // Hot O / B stars & hot giants/supergiants
+  const firstChar = sp.charAt(0).toUpperCase();
+  if (firstChar === 'O' || firstChar === 'B' || (hasGiantClass && teff >= 9500)) {
+    const sat = saturateRgb(
+      Math.min(1, rawR * 0.62 + 0.18),
+      Math.min(1, rawG * 0.85 + 0.14),
+      Math.min(1, rawB * 0.6 + 0.4),
+      1.45
+    );
+    const sz = Math.max(13.0, Math.min(22.0, 12.6 + sqrtR * 1.7 + (firstChar === 'O' ? 2.4 : 0)));
+    return { kind: 5, color: sat, size: sz, isBH: false, isSMBH: false };
+  }
+
+  // Red / Orange / Yellow Giants & Supergiants
+  if (hasGiantClass || (rRad >= 4.5 && teff < 9500)) {
+    const isVeryCool = teff < 4200 || firstChar === 'M';
+    const isOrange = !isVeryCool && (teff < 5200 || firstChar === 'K');
+    const sat = isVeryCool
+      ? saturateRgb(1.0, 0.30, 0.12, 1.35)
+      : isOrange
+      ? saturateRgb(1.0, 0.56, 0.16, 1.35)
+      : saturateRgb(1.0, 0.82, 0.32, 1.35);
+    const sz = Math.max(14.0, Math.min(25.0, 12.5 + Math.min(12.5, sqrtR * 1.85)));
+    return { kind: 6, color: sat, size: sz, isBH: false, isSMBH: false };
+  }
+
+  // A / F Luminous White & Blue-White Main Sequence
+  if (firstChar === 'A' || firstChar === 'F' || teff >= 6000) {
+    const isA = firstChar === 'A' || teff >= 7400;
+    const sat = isA
+      ? saturateRgb(0.74, 0.88, 1.0, 1.38)
+      : saturateRgb(1.0, 0.94, 0.78, 1.32);
+    const sz = isA
+      ? Math.max(9.6, Math.min(12.0, 9.4 + sqrtR * 1.1))
+      : Math.max(8.2, Math.min(10.2, 8.0 + sqrtR * 1.0));
+    return { kind: 4, color: sat, size: sz, isBH: false, isSMBH: false };
+  }
+
+  // G / K Main Sequence
+  if (firstChar === 'G' || firstChar === 'K' || teff >= 3700) {
+    const isG = firstChar === 'G' || teff >= 5200;
+    const sat = isG
+      ? saturateRgb(1.0, 0.84, 0.28, 1.38)
+      : saturateRgb(1.0, 0.56, 0.16, 1.42);
+    const sz = isG
+      ? Math.max(6.6, Math.min(8.4, 6.2 + sqrtR * 1.4))
+      : Math.max(5.2, Math.min(6.8, 4.8 + sqrtR * 1.4));
+    return { kind: 3, color: sat, size: sz, isBH: false, isSMBH: false };
+  }
+
+  // M Red Dwarf
+  const mSat = saturateRgb(1.0, 0.26, 0.16, 1.42);
+  const mSz = Math.max(3.6, Math.min(5.2, 3.3 + sqrtR * 1.8));
+  return { kind: 2, color: mSat, size: mSz, isBH: false, isSMBH: false };
 }
 
 /**
@@ -142,7 +322,9 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
   // Map systems into centered 2.5D XZ plane with subtle deterministic Y spread
   const systems3D: Sector3DSystemNode[] = new Array(systems.length);
   const byId = new Map<string, Sector3DSystemNode>();
+  const primaryClassifications: StarVisualClassification[] = new Array(systems.length);
   let totalStars = 0;
+  let totalBH = 0;
   let totalGiants = 0;
 
   for (let i = 0; i < systems.length; i++) {
@@ -162,16 +344,44 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
     systems3D[i] = node;
     byId.set(sys.id, node);
 
-    const compCount = sys.companionStars ? sys.companionStars.length : 0;
-    totalStars += 1 + compCount;
+    const hStars = sys.sysResult?.hierarchy?.stars || [];
+    const pStar = hStars[0];
+    const pCls = classifyStarVisual(
+      pStar?.spectralType || sys.primaryClass,
+      pStar?.category || '',
+      pStar?.colorHex || sys.colorHex,
+      pStar?.Teff || sys.teff,
+      pStar?.radius || 0,
+      pStar?.mass || sys.primaryMass || sys.mass,
+      Boolean(sys.isGiantSystem),
+      isSMBH
+    );
+    primaryClassifications[i] = pCls;
+    if (pCls.isBH || pCls.isSMBH) {
+      totalBH += 1;
+    } else {
+      totalStars += 1;
+    }
 
-    const isGiantLike =
-      isSMBH ||
-      Boolean(sys.isGiantSystem) ||
-      sys.spectralCat === 'ob' ||
-      sys.spectralCat === 'af' ||
-      sys.lumLsun > 12;
-    if (isGiantLike) totalGiants += 1;
+    const compCount = sys.companionStars ? sys.companionStars.length : 0;
+    for (let c = 0; c < compCount; c++) {
+      const comp = hStars[c + 1] || sys.companionStars[c];
+      const cCls = classifyStarVisual(
+        comp?.spectralType || '',
+        comp?.category || '',
+        comp?.colorHex || sys.colorHex,
+        comp?.Teff || 4500,
+        comp?.radius || 0,
+        comp?.mass || 0.5,
+        false,
+        false
+      );
+      if (cCls.isBH || cCls.isSMBH) totalBH += 1;
+      else totalStars += 1;
+    }
+
+    const isBrightGiantOverlay = pCls.kind === 5 || (pCls.kind === 6 && sys.lumLsun > 40);
+    if (isBrightGiantOverlay) totalGiants += 1;
   }
 
   // Subtle ambient background dust stars inside the sector volume
@@ -181,7 +391,14 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
   const starPositions = new Float32Array(totalStars * 3);
   const starColors = new Float32Array(totalStars * 3);
   const starSizes = new Float32Array(totalStars);
+  const starKinds = new Float32Array(totalStars);
   const starSystemIndices = new Int32Array(totalStars);
+
+  const bhPositions = new Float32Array(totalBH * 3);
+  const bhColors = new Float32Array(totalBH * 3);
+  const bhSizes = new Float32Array(totalBH);
+  const bhTilts = new Float32Array(totalBH);
+  const bhSystemIndices = new Int32Array(totalBH);
 
   const giantPositions = new Float32Array(totalGiants * 3);
   const giantColors = new Float32Array(totalGiants * 3);
@@ -191,80 +408,93 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
   const dropStemPositions = new Float32Array(systems3D.length * 2 * 3);
 
   let sPtr = 0;
+  let bhPtr = 0;
   let gPtr = 0;
   let stemPtr = 0;
 
   for (let i = 0; i < systems3D.length; i++) {
     const node = systems3D[i];
     const sys = node.system;
-    const [cr, cg, cb] = hexToRgb01(sys.colorHex);
+    const hStars = sys.sysResult?.hierarchy?.stars || [];
+    const pCls = primaryClassifications[i];
     const lumLog = Math.log10(Math.max(0.01, sys.lumLsun || 1) + 1);
-    const massBoost = Math.min(2.6, Math.pow(Math.max(0.08, sys.primaryMass || 1), 0.25));
 
-    // Primary star point
-    starPositions[sPtr * 3] = node.x;
-    starPositions[sPtr * 3 + 1] = node.y;
-    starPositions[sPtr * 3 + 2] = node.z;
-    if (node.isSMBH) {
-      starColors[sPtr * 3] = 0.88;
-      starColors[sPtr * 3 + 1] = 0.56;
-      starColors[sPtr * 3 + 2] = 1.0;
-      starSizes[sPtr] = 12.0;
-    } else if (node.isBH) {
-      starColors[sPtr * 3] = 0.72;
-      starColors[sPtr * 3 + 1] = 0.42;
-      starColors[sPtr * 3 + 2] = 1.0;
-      starSizes[sPtr] = 7.4;
+    // Primary star OR dedicated black hole event horizon sprite
+    if (pCls.isBH || pCls.isSMBH) {
+      bhPositions[bhPtr * 3] = node.x;
+      bhPositions[bhPtr * 3 + 1] = node.y;
+      bhPositions[bhPtr * 3 + 2] = node.z;
+      bhColors[bhPtr * 3] = pCls.color[0];
+      bhColors[bhPtr * 3 + 1] = pCls.color[1];
+      bhColors[bhPtr * 3 + 2] = pCls.color[2];
+      bhSizes[bhPtr] = pCls.size;
+      bhTilts[bhPtr] = pCls.isSMBH ? 0.35 : ((i * 1.37) % Math.PI);
+      bhSystemIndices[bhPtr] = i;
+      bhPtr++;
     } else {
-      starColors[sPtr * 3] = Math.min(1, cr * 1.12);
-      starColors[sPtr * 3 + 1] = Math.min(1, cg * 1.12);
-      starColors[sPtr * 3 + 2] = Math.min(1, cb * 1.12);
-      starSizes[sPtr] = Math.max(3.6, Math.min(10.5, 3.8 + lumLog * 1.9 + massBoost * 0.9));
-    }
-    starSystemIndices[sPtr] = i;
-    sPtr++;
-
-    // Companion stars offset gently in 3D around the primary
-    const companions = sys.companionStars || [];
-    for (let c = 0; c < companions.length; c++) {
-      const comp = companions[c];
-      const ang = (c / Math.max(1, companions.length)) * Math.PI * 2 + (i * 0.73);
-      const offR = 1.05 + c * 0.45;
-      const offY = ((c % 2 === 0 ? 1 : -1) * 0.45) + Math.sin(i + c) * 0.25;
-      const [ccr, ccg, ccb] = hexToRgb01(comp.colorHex || sys.colorHex);
-      starPositions[sPtr * 3] = node.x + Math.cos(ang) * offR;
-      starPositions[sPtr * 3 + 1] = node.y + offY;
-      starPositions[sPtr * 3 + 2] = node.z + Math.sin(ang) * offR;
-      starColors[sPtr * 3] = Math.min(1, ccr * 1.08);
-      starColors[sPtr * 3 + 1] = Math.min(1, ccg * 1.08);
-      starColors[sPtr * 3 + 2] = Math.min(1, ccb * 1.08);
-      starSizes[sPtr] = Math.max(2.6, Math.min(6.4, 2.8 + Math.pow(Math.max(0.08, comp.mass || 0.5), 0.25)));
+      starPositions[sPtr * 3] = node.x;
+      starPositions[sPtr * 3 + 1] = node.y;
+      starPositions[sPtr * 3 + 2] = node.z;
+      starColors[sPtr * 3] = pCls.color[0];
+      starColors[sPtr * 3 + 1] = pCls.color[1];
+      starColors[sPtr * 3 + 2] = pCls.color[2];
+      starSizes[sPtr] = pCls.size;
+      starKinds[sPtr] = pCls.kind;
       starSystemIndices[sPtr] = i;
       sPtr++;
     }
 
-    // Hero diffraction-spike sprite for bright/giant/SMBH systems
-    const isGiantLike =
-      node.isSMBH ||
-      Boolean(sys.isGiantSystem) ||
-      sys.spectralCat === 'ob' ||
-      sys.spectralCat === 'af' ||
-      sys.lumLsun > 12;
-    if (isGiantLike) {
+    // Companion stars offset gently in 3D around the primary
+    const companions = sys.companionStars || [];
+    for (let c = 0; c < companions.length; c++) {
+      const comp = hStars[c + 1] || companions[c];
+      const ang = (c / Math.max(1, companions.length)) * Math.PI * 2 + i * 0.73;
+      const offR = 1.2 + c * 0.55;
+      const offY = (c % 2 === 0 ? 1 : -1) * 0.45 + Math.sin(i + c) * 0.25;
+      const cCls = classifyStarVisual(
+        comp?.spectralType || '',
+        comp?.category || '',
+        comp?.colorHex || sys.colorHex,
+        comp?.Teff || 4500,
+        comp?.radius || 0,
+        comp?.mass || 0.5,
+        false,
+        false
+      );
+      if (cCls.isBH || cCls.isSMBH) {
+        bhPositions[bhPtr * 3] = node.x + Math.cos(ang) * offR;
+        bhPositions[bhPtr * 3 + 1] = node.y + offY;
+        bhPositions[bhPtr * 3 + 2] = node.z + Math.sin(ang) * offR;
+        bhColors[bhPtr * 3] = cCls.color[0];
+        bhColors[bhPtr * 3 + 1] = cCls.color[1];
+        bhColors[bhPtr * 3 + 2] = cCls.color[2];
+        bhSizes[bhPtr] = cCls.size * 0.85;
+        bhTilts[bhPtr] = ((i + c) * 1.13) % Math.PI;
+        bhSystemIndices[bhPtr] = i;
+        bhPtr++;
+      } else {
+        starPositions[sPtr * 3] = node.x + Math.cos(ang) * offR;
+        starPositions[sPtr * 3 + 1] = node.y + offY;
+        starPositions[sPtr * 3 + 2] = node.z + Math.sin(ang) * offR;
+        starColors[sPtr * 3] = cCls.color[0];
+        starColors[sPtr * 3 + 1] = cCls.color[1];
+        starColors[sPtr * 3 + 2] = cCls.color[2];
+        starSizes[sPtr] = cCls.size * 0.85;
+        starKinds[sPtr] = cCls.kind;
+        starSystemIndices[sPtr] = i;
+        sPtr++;
+      }
+    }
+
+    // Hero diffraction-spike overlay only for true bright O/B & luminous giants/supergiants
+    if (pCls.kind === 5 || (pCls.kind === 6 && sys.lumLsun > 40)) {
       giantPositions[gPtr * 3] = node.x;
       giantPositions[gPtr * 3 + 1] = node.y;
       giantPositions[gPtr * 3 + 2] = node.z;
-      if (node.isSMBH) {
-        giantColors[gPtr * 3] = 0.82;
-        giantColors[gPtr * 3 + 1] = 0.48;
-        giantColors[gPtr * 3 + 2] = 1.0;
-        giantSizes[gPtr] = 18.0;
-      } else {
-        giantColors[gPtr * 3] = Math.min(1, cr * 1.15);
-        giantColors[gPtr * 3 + 1] = Math.min(1, cg * 1.15);
-        giantColors[gPtr * 3 + 2] = Math.min(1, cb * 1.15);
-        giantSizes[gPtr] = Math.max(7.2, Math.min(15.0, 6.8 + lumLog * 2.1));
-      }
+      giantColors[gPtr * 3] = pCls.color[0];
+      giantColors[gPtr * 3 + 1] = pCls.color[1];
+      giantColors[gPtr * 3 + 2] = pCls.color[2];
+      giantSizes[gPtr] = Math.max(12.0, Math.min(26.0, 10.5 + lumLog * 2.8));
       giantSystemIndices[gPtr] = i;
       gPtr++;
     }
@@ -292,7 +522,8 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
     starColors[sPtr * 3] = b * (warm > 0.6 ? 1.05 : 0.85);
     starColors[sPtr * 3 + 1] = b * 0.92;
     starColors[sPtr * 3 + 2] = b * (warm < 0.35 ? 1.1 : 0.88);
-    starSizes[sPtr] = 1.2 + dustStarRand() * 1.3;
+    starSizes[sPtr] = 1.4 + dustStarRand() * 1.4;
+    starKinds[sPtr] = 0;
     starSystemIndices[sPtr] = -1;
     sPtr++;
   }
@@ -453,7 +684,14 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
     starPositions,
     starColors,
     starSizes,
+    starKinds,
     starSystemIndices,
+    bhPositions,
+    bhColors,
+    bhSizes,
+    bhTilts,
+    bhSystemIndices,
+    bhCount: bhPtr,
     giantPositions,
     giantColors,
     giantSizes,
