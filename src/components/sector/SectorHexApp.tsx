@@ -9,6 +9,7 @@ import {
   Upload,
   RotateCw,
   CircleDot,
+  Cloud,
 } from 'lucide-react';
 import {
   SectorHexConfig,
@@ -27,6 +28,7 @@ import {
   recomputeSectorStats,
   recomputeSectorIntegratedColor,
   deriveSectorSystemPropsFromSysResult,
+  generateSectorNebula,
 } from '../../core/generation/sectorHex';
 import { runRealisticGenerator, RealisticStarSystemResult } from '../../core/generation/realisticStarGen';
 import { SystemEditorModal } from './SystemEditorModal';
@@ -2424,6 +2426,46 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
                 <CircleDot className="w-3 h-3" />
                 <span className="hidden sm:inline">Habitable Rings</span>
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (gridData.hasNebula) {
+                    setShowNebulae((v) => !v);
+                  } else {
+                    setGridData((prev) => {
+                      const neb =
+                        prev.nebula ||
+                        generateSectorNebula(
+                          prev.config.seed,
+                          prev.sectorWidth,
+                          prev.sectorHeight,
+                          0.5,
+                          true
+                        );
+                      const next = {
+                        ...prev,
+                        hasNebula: true,
+                        nebula: neb,
+                        config: { ...prev.config, hasNebula: true },
+                      };
+                      if (universeCache.getCachedSector(sectorCacheKey)) {
+                        universeCache.cacheLoadedSector(sectorCacheKey, next);
+                      }
+                      return next;
+                    });
+                    setShowNebulae(true);
+                  }
+                }}
+                className={`px-2 py-1 rounded-lg transition cursor-pointer flex items-center gap-1 text-[10px] ${
+                  gridData.hasNebula && showNebulae
+                    ? 'text-fuchsia-200 bg-fuchsia-950/80 border border-fuchsia-600/80 font-bold'
+                    : 'text-slate-400 hover:text-white hover:bg-slate-800 border border-transparent'
+                }`}
+                title="Toggle 3D volumetric nebula gas & dark dust clouds"
+              >
+                <Cloud className="w-3 h-3" />
+                <span className="hidden sm:inline">Clouds</span>
+              </button>
               <div className="h-4 w-px bg-slate-800 mx-0.5" />
               <span className="px-1.5 text-[10px] text-slate-400 font-mono hidden md:inline">
                 {sector3DData.systems3D.length.toLocaleString()} sys
@@ -2485,7 +2527,27 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
               if (gridData.hasNebula) {
                 setShowNebulae((v) => !v);
               } else {
-                setConfig((prev) => ({ ...prev, hasNebula: true }));
+                setGridData((prev) => {
+                  const neb =
+                    prev.nebula ||
+                    generateSectorNebula(
+                      prev.config.seed,
+                      prev.sectorWidth,
+                      prev.sectorHeight,
+                      0.5,
+                      true
+                    );
+                  const next = {
+                    ...prev,
+                    hasNebula: true,
+                    nebula: neb,
+                    config: { ...prev.config, hasNebula: true },
+                  };
+                  if (universeCache.getCachedSector(sectorCacheKey)) {
+                    universeCache.cacheLoadedSector(sectorCacheKey, next);
+                  }
+                  return next;
+                });
                 setShowNebulae(true);
               }
             }}

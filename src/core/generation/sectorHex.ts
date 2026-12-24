@@ -669,8 +669,8 @@ export function generateSectorHexGrid(config: SectorHexConfig = DEFAULT_SECTOR_C
       : (config.meanAge < 1.0 && config.density >= 0.08)
   );
 
-  // If hasNebula is true, generate the nebula cloud structures for the noise clouds
-  const nebula = hasNebula ? generateSectorNebula(config.seed, sectorWidth, sectorHeight, 0.5) : null;
+  // If hasNebula is true, always generate the nebula cloud structures for the noise clouds
+  const nebula = hasNebula ? generateSectorNebula(config.seed, sectorWidth, sectorHeight, 0.5, true) : null;
 
   return {
     config: { ...config, hasNebula },
@@ -748,14 +748,15 @@ export function generateSectorNebula(
   seed: number,
   sectorWidth: number,
   sectorHeight: number,
-  meanAge: number
+  meanAge: number,
+  forceGenerate: boolean = false
 ): SectorNebula | null {
-  // STRICT RULE: Can only generate in young sectors (< 1.0 Gyr)
-  if (meanAge >= 1.0) return null;
+  // STRICT RULE: Can only generate procedurally in young sectors (< 1.0 Gyr) unless explicitly forced
+  if (!forceGenerate && meanAge >= 1.0) return null;
 
   const rng = new PRNG(seed + 9999);
   // ~65% probability of a young sector (<1 Gy) harboring an active nebula complex
-  if (rng.next() >= 0.65) return null;
+  if (!forceGenerate && rng.next() >= 0.65) return null;
 
   const NEBULA_NAMES = [
     'Carina Starburst Complex',

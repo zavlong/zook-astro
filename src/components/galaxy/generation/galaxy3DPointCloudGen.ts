@@ -290,7 +290,7 @@ export function generateGalaxy3DPointCloud(galaxyData: GalaxyGridData): Galaxy3D
     gasColors[gasPtr * 3] = 0.96 + coreRand() * 0.04;
     gasColors[gasPtr * 3 + 1] = 0.68 + coreRand() * 0.16;
     gasColors[gasPtr * 3 + 2] = 0.36 + coreRand() * 0.2;
-    gasSizes[gasPtr] = 28 + coreRand() * 26;
+    gasSizes[gasPtr] = 30 + coreRand() * 22;
     gasSeeds[gasPtr] = coreRand() * 100.0;
     gasPtr++;
   }
@@ -308,7 +308,7 @@ export function generateGalaxy3DPointCloud(galaxyData: GalaxyGridData): Galaxy3D
     dustColors[dustPtr * 3] = 0.025 + dustBandRand() * 0.032;
     dustColors[dustPtr * 3 + 1] = 0.014 + dustBandRand() * 0.022;
     dustColors[dustPtr * 3 + 2] = 0.018 + dustBandRand() * 0.026;
-    dustSizes[dustPtr] = 13 + dustBandRand() * 11;
+    dustSizes[dustPtr] = 14 + dustBandRand() * 12;
     dustSeeds[dustPtr] = dustBandRand() * 100.0;
     dustPtr++;
   }
@@ -382,7 +382,7 @@ export function generateGalaxy3DPointCloud(galaxyData: GalaxyGridData): Galaxy3D
         gasColors[gasPtr * 3] = Math.max(0.05, Math.min(1.0, (baseR + j) * gasBoost));
         gasColors[gasPtr * 3 + 1] = Math.max(0.05, Math.min(1.0, (baseG + j * 0.5) * gasBoost));
         gasColors[gasPtr * 3 + 2] = Math.max(0.05, Math.min(1.0, (baseB - j * 0.5) * gasBoost));
-        gasSizes[gasPtr] = 16 + rand() * 14 + Math.min(8, s.density * 7);
+        gasSizes[gasPtr] = 16 + rand() * 12 + Math.min(6, s.density * 6);
         gasSeeds[gasPtr] = rand() * 100.0;
         gasPtr++;
       }
@@ -402,7 +402,7 @@ export function generateGalaxy3DPointCloud(galaxyData: GalaxyGridData): Galaxy3D
             gasColors[gasPtr * 3 + 1] = 0.24 + rand() * 0.12;
             gasColors[gasPtr * 3 + 2] = 0.98;
           }
-          gasSizes[gasPtr] = 18 + rand() * 14;
+          gasSizes[gasPtr] = 20 + rand() * 14;
           gasSeeds[gasPtr] = rand() * 100.0;
           gasPtr++;
         }
@@ -432,7 +432,7 @@ export function generateGalaxy3DPointCloud(galaxyData: GalaxyGridData): Galaxy3D
         dustColors[dustPtr * 3] = 0.025 + rand() * 0.04;
         dustColors[dustPtr * 3 + 1] = 0.014 + rand() * 0.024;
         dustColors[dustPtr * 3 + 2] = 0.018 + rand() * 0.03;
-        dustSizes[dustPtr] = 11 + rand() * 13;
+        dustSizes[dustPtr] = 12 + rand() * 12;
         dustSeeds[dustPtr] = rand() * 100.0;
         dustPtr++;
       }

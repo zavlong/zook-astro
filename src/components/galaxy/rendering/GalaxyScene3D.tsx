@@ -19,6 +19,11 @@ import {
   sectorToWorldXZ,
   worldXZToSectorCoord,
 } from '../generation/galaxy3DPointCloudGen';
+import {
+  createCloudBillboardGeometry,
+  createDustCloudMaterial,
+  createGasCloudMaterial,
+} from '../../../core/rendering/cloudBillboard3D';
 
 export type Galaxy3DCameraPreset = 'oblique' | 'top' | 'edge';
 
@@ -79,8 +84,8 @@ const GLOW_FRAG_SHADER = `
     float d = length(uv);
     if (d > 0.5) discard;
     float falloff = pow(max(0.0, 1.0 - d * 2.0), 2.4);
-    float alpha = falloff * uOpacity * 0.22;
-    gl_FragColor = vec4(vColor * alpha, alpha);
+    float alpha = falloff * uOpacity * 0.11;
+    gl_FragColor = vec4(vColor, alpha);
   }
 `;
 
@@ -97,98 +102,6 @@ const GIANT_FRAG_SHADER = `
     float intensity = (core + spikeX + spikeY) * uOpacity;
     vec3 col = mix(vColor, vec3(1.0), core * 0.8);
     gl_FragColor = vec4(col * intensity, intensity);
-  }
-`;
-
-const CLOUD_VERT_SHADER = `
-  attribute float aSize;
-  attribute vec3 aColor;
-  attribute float aSeed;
-  varying vec3 vColor;
-  varying float vSeed;
-  uniform float uPixelRatio;
-  void main() {
-    vColor = aColor;
-    vSeed = aSeed;
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    gl_Position = projectionMatrix * mvPos;
-    float dist = max(18.0, -mvPos.z);
-    gl_PointSize = clamp(aSize * uPixelRatio * (380.0 / dist), 8.0, 280.0);
-  }
-`;
-
-const FBM_GLSL_HELPERS = `
-  float hash21(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
-  }
-
-  float vnoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    float a = hash21(i);
-    float b = hash21(i + vec2(1.0, 0.0));
-    float c = hash21(i + vec2(0.0, 1.0));
-    float d = hash21(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-  }
-
-  float fbm4(vec2 p) {
-    float val = 0.0;
-    float amp = 0.5;
-    mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
-    for (int i = 0; i < 4; i++) {
-      val += amp * vnoise(p);
-      p = rot * p * 2.05;
-      amp *= 0.5;
-    }
-    return val;
-  }
-`;
-
-const GAS_FRAG_SHADER = `
-  varying vec3 vColor;
-  varying float vSeed;
-  uniform float uOpacity;
-  ${FBM_GLSL_HELPERS}
-  void main() {
-    vec2 uv = gl_PointCoord - vec2(0.5);
-    float d = length(uv);
-    if (d > 0.5) discard;
-    float ang = vSeed * 0.6283185;
-    mat2 r = mat2(cos(ang), -sin(ang), sin(ang), cos(ang));
-    vec2 p = r * uv * 4.4 + vec2(vSeed * 1.7, vSeed * 0.9);
-    float n1 = fbm4(p);
-    float n2 = fbm4(p * 1.8 + vec2(n1 * 1.4, -n1 * 0.9));
-    float wisp = smoothstep(0.24, 0.82, n1 * 0.58 + n2 * 0.42);
-    float falloff = pow(max(0.0, 1.0 - d * 2.0), 1.85);
-    float alpha = wisp * falloff * uOpacity * 0.24;
-    if (alpha < 0.004) discard;
-    gl_FragColor = vec4(vColor * alpha, alpha);
-  }
-`;
-
-const DUST_FRAG_SHADER = `
-  varying vec3 vColor;
-  varying float vSeed;
-  uniform float uOpacity;
-  ${FBM_GLSL_HELPERS}
-  void main() {
-    vec2 uv = gl_PointCoord - vec2(0.5);
-    float d = length(uv);
-    if (d > 0.5) discard;
-    float ang = vSeed * 0.9137;
-    mat2 r = mat2(cos(ang), -sin(ang), sin(ang), cos(ang));
-    vec2 p = r * uv * vec2(5.2, 3.6) + vec2(vSeed * 2.3, -vSeed * 1.1);
-    float n1 = fbm4(p);
-    float n2 = fbm4(p * 2.1 + vec2(n1 * 1.6, n1 * 0.8));
-    float filament = smoothstep(0.32, 0.86, abs(n1 - 0.5) * 1.4 + n2 * 0.62);
-    float falloff = pow(max(0.0, 1.0 - d * 2.0), 1.55);
-    float alpha = clamp(filament * falloff * 0.42 * uOpacity, 0.0, 0.72);
-    if (alpha < 0.01) discard;
-    gl_FragColor = vec4(vColor, alpha);
   }
 `;
 
@@ -312,17 +225,21 @@ const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
     glowGeo.setAttribute('aColor', new THREE.BufferAttribute(pointCloud.glowColors, 3));
     glowGeo.setAttribute('aSize', new THREE.BufferAttribute(pointCloud.glowSizes, 1));
 
-    const gasGeo = new THREE.BufferGeometry();
-    gasGeo.setAttribute('position', new THREE.BufferAttribute(pointCloud.gasPositions, 3));
-    gasGeo.setAttribute('aColor', new THREE.BufferAttribute(pointCloud.gasColors, 3));
-    gasGeo.setAttribute('aSize', new THREE.BufferAttribute(pointCloud.gasSizes, 1));
-    gasGeo.setAttribute('aSeed', new THREE.BufferAttribute(pointCloud.gasSeeds, 1));
+    const gasGeo = createCloudBillboardGeometry(
+      pointCloud.gasPositions,
+      pointCloud.gasColors,
+      pointCloud.gasSizes,
+      pointCloud.gasSeeds,
+      pointCloud.gasCount
+    );
 
-    const dustGeo = new THREE.BufferGeometry();
-    dustGeo.setAttribute('position', new THREE.BufferAttribute(pointCloud.dustPositions, 3));
-    dustGeo.setAttribute('aColor', new THREE.BufferAttribute(pointCloud.dustColors, 3));
-    dustGeo.setAttribute('aSize', new THREE.BufferAttribute(pointCloud.dustSizes, 1));
-    dustGeo.setAttribute('aSeed', new THREE.BufferAttribute(pointCloud.dustSeeds, 1));
+    const dustGeo = createCloudBillboardGeometry(
+      pointCloud.dustPositions,
+      pointCloud.dustColors,
+      pointCloud.dustSizes,
+      pointCloud.dustSeeds,
+      pointCloud.dustCount
+    );
 
     const giantGeo = new THREE.BufferGeometry();
     giantGeo.setAttribute('position', new THREE.BufferAttribute(pointCloud.giantPositions, 3));
@@ -410,29 +327,8 @@ const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
-    const gasMat = new THREE.ShaderMaterial({
-      vertexShader: CLOUD_VERT_SHADER,
-      fragmentShader: GAS_FRAG_SHADER,
-      uniforms: {
-        uPixelRatio: { value: pixelRatio },
-        uOpacity: { value: 0.75 },
-      },
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    const dustMat = new THREE.ShaderMaterial({
-      vertexShader: CLOUD_VERT_SHADER,
-      fragmentShader: DUST_FRAG_SHADER,
-      uniforms: {
-        uPixelRatio: { value: pixelRatio },
-        uOpacity: { value: 0.85 },
-      },
-      transparent: true,
-      depthWrite: false,
-      depthTest: true,
-      blending: THREE.NormalBlending,
-    });
+    const gasMat = createGasCloudMaterial(0.18);
+    const dustMat = createDustCloudMaterial(0.58);
     return { starMat, glowMat, gasMat, dustMat, giantMat };
   }, [pixelRatio]);
 
@@ -440,8 +336,8 @@ const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
     materials.starMat.uniforms.uOpacity.value = Math.max(0.15, Math.min(1.0, sectorOpacity));
     materials.giantMat.uniforms.uOpacity.value = Math.max(0.25, Math.min(1.0, sectorOpacity));
     materials.glowMat.uniforms.uOpacity.value = Math.max(0, Math.min(1.0, glowOpacity));
-    materials.gasMat.uniforms.uOpacity.value = Math.max(0, Math.min(1.0, glowOpacity * 1.15));
-    materials.dustMat.uniforms.uOpacity.value = Math.max(0.15, Math.min(1.0, glowOpacity * 1.15));
+    materials.gasMat.uniforms.uOpacity.value = Math.max(0, Math.min(0.45, glowOpacity * 0.24));
+    materials.dustMat.uniforms.uOpacity.value = Math.max(0.1, Math.min(0.85, glowOpacity * 0.76));
   }, [materials, sectorOpacity, glowOpacity]);
 
   useEffect(() => {
@@ -478,7 +374,12 @@ const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
 
       {/* Wispy 3D luminous emission gas clouds along spiral arms & H-II regions */}
       {showGasAndDust && pointCloud.gasCount > 0 && glowOpacity > 0.01 && (
-        <points geometry={geometries.gasGeo} material={materials.gasMat} renderOrder={2} />
+        <mesh
+          geometry={geometries.gasGeo}
+          material={materials.gasMat}
+          renderOrder={2}
+          frustumCulled={false}
+        />
       )}
 
       {/* Main 2.5D/3D procedural star disk & central bulge */}
@@ -488,7 +389,12 @@ const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
 
       {/* Dark interstellar dust lanes bisecting the bulge & spiral arms */}
       {showGasAndDust && pointCloud.dustCount > 0 && glowOpacity > 0.01 && (
-        <points geometry={geometries.dustGeo} material={materials.dustMat} renderOrder={4} />
+        <mesh
+          geometry={geometries.dustGeo}
+          material={materials.dustMat}
+          renderOrder={4}
+          frustumCulled={false}
+        />
       )}
 
       {/* Hero O/B supergiant stars with diffraction spikes */}

@@ -592,9 +592,54 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
     }
   }
 
-  // Volumetric 3D nebula gas clouds & dark dust lanes (from gridData.nebula)
-  const blobs = gridData.hasNebula && gridData.nebula ? gridData.nebula.blobs : [];
-  const dustLanes = gridData.hasNebula && gridData.nebula ? gridData.nebula.dustLanes : [];
+  // Volumetric 3D nebula gas clouds & dark dust lanes (from gridData.nebula, or deterministic fallback if missing)
+  const nebRand = mulberry32(gridData.config.seed ^ 0x85ebca6b);
+  let blobs = gridData.hasNebula && gridData.nebula?.blobs ? gridData.nebula.blobs : [];
+  let dustLanes = gridData.hasNebula && gridData.nebula?.dustLanes ? gridData.nebula.dustLanes : [];
+
+  if (gridData.hasNebula && (blobs.length === 0 || dustLanes.length === 0)) {
+    const fallbackCore = ['#e11d48', '#f43f5e', '#d946ef', '#a855f7', '#38bdf8'];
+    const fallbackMid = ['#9333ea', '#7e22ce', '#be185d', '#6d28d9', '#0284c7'];
+    const spanR = baseRadius * 0.65;
+    if (blobs.length === 0) {
+      blobs = Array.from({ length: 10 }, (_, idx) => {
+        const ang = nebRand() * Math.PI * 2;
+        const rad = Math.sqrt(nebRand()) * spanR;
+        return {
+          cx: hexCenterX + Math.cos(ang) * rad,
+          cy: hexCenterY + Math.sin(ang) * rad,
+          rx: baseRadius * (0.28 + nebRand() * 0.34),
+          ry: baseRadius * (0.20 + nebRand() * 0.28),
+          rotation: nebRand() * 360,
+          coreColor: fallbackCore[idx % fallbackCore.length],
+          midColor: fallbackMid[idx % fallbackMid.length],
+          opacity: 0.44 + nebRand() * 0.26,
+        };
+      });
+    }
+    if (dustLanes.length === 0) {
+      dustLanes = Array.from({ length: 5 }, () => {
+        const a = nebRand() * Math.PI * 2;
+        const r1 = (0.15 + nebRand() * 0.55) * spanR;
+        const x1 = hexCenterX + Math.cos(a) * r1;
+        const y1 = hexCenterY + Math.sin(a) * r1;
+        const len = baseRadius * (0.55 + nebRand() * 0.5);
+        const dir = a + Math.PI * (0.65 + nebRand() * 0.7);
+        const x2 = x1 + Math.cos(dir) * len;
+        const y2 = y1 + Math.sin(dir) * len;
+        return {
+          x1,
+          y1,
+          x2,
+          y2,
+          cx: (x1 + x2) * 0.5 + (nebRand() - 0.5) * baseRadius * 0.3,
+          cy: (y1 + y2) * 0.5 + (nebRand() - 0.5) * baseRadius * 0.3,
+          strokeWidth: baseRadius * (0.08 + nebRand() * 0.08),
+          opacity: 0.6,
+        };
+      });
+    }
+  }
 
   const puffsPerBlob = 18;
   const puffsPerDustLane = 18;
@@ -611,7 +656,6 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
   const dustSizes = new Float32Array(dustCount);
   const dustSeeds = new Float32Array(dustCount);
 
-  const nebRand = mulberry32(gridData.config.seed ^ 0x85ebca6b);
   let gasPtr = 0;
   for (let b = 0; b < blobs.length; b++) {
     const blob = blobs[b];
@@ -622,10 +666,10 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
     const sinR = Math.sin(rotRad);
     const cx = (blob.cx - hexCenterX) * scale;
     const cz = (blob.cy - hexCenterY) * scale;
-    const rx = Math.max(8, blob.rx * scale);
-    const ry = Math.max(8, blob.ry * scale);
-    const baseSize = Math.max(18, Math.min(54, (rx + ry) * 0.56));
-    const bright = Math.max(0.35, Math.min(1.0, (blob.opacity || 0.45) * 1.45));
+    const rx = Math.max(12, blob.rx * scale);
+    const ry = Math.max(12, blob.ry * scale);
+    const baseSize = Math.max(28, Math.min(64, (rx + ry) * 0.65));
+    const bright = Math.max(0.55, Math.min(1.0, (blob.opacity || 0.5) * 1.5));
 
     for (let p = 0; p < puffsPerBlob; p++) {
       const ang = nebRand() * Math.PI * 2;
@@ -657,7 +701,7 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
     const cz = (lane.cy - hexCenterY) * scale;
     const x2 = (lane.x2 - hexCenterX) * scale;
     const z2 = (lane.y2 - hexCenterY) * scale;
-    const baseSize = Math.max(14, Math.min(38, (lane.strokeWidth || 24) * scale * 0.85));
+    const baseSize = Math.max(18, Math.min(40, (lane.strokeWidth || 26) * scale * 0.95));
 
     for (let p = 0; p < puffsPerDustLane; p++) {
       const t = (p + nebRand() * 0.6) / puffsPerDustLane;

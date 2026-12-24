@@ -19,6 +19,11 @@ import {
   type Sector3DSystemNode,
   buildCircleRingPositions,
 } from '../generation/sector3DPointCloudGen';
+import {
+  createCloudBillboardGeometry,
+  createDustCloudMaterial,
+  createGasCloudMaterial,
+} from '../../../core/rendering/cloudBillboard3D';
 
 export type Sector3DCameraPreset = 'oblique' | 'top' | 'edge';
 
@@ -203,98 +208,6 @@ const GIANT_FRAG_SHADER = `
     if (intensity < 0.005) discard;
     vec3 col = mix(vColor, vec3(1.0), core * 0.65);
     gl_FragColor = vec4(col * intensity, intensity);
-  }
-`;
-
-const CLOUD_VERT_SHADER = `
-  attribute float aSize;
-  attribute vec3 aColor;
-  attribute float aSeed;
-  varying vec3 vColor;
-  varying float vSeed;
-  uniform float uPixelRatio;
-  void main() {
-    vColor = aColor;
-    vSeed = aSeed;
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    gl_Position = projectionMatrix * mvPos;
-    float dist = max(18.0, -mvPos.z);
-    gl_PointSize = clamp(aSize * uPixelRatio * (340.0 / dist), 10.0, 290.0);
-  }
-`;
-
-const FBM_GLSL_HELPERS = `
-  float hash21(vec2 p) {
-    p = fract(p * vec2(123.34, 456.21));
-    p += dot(p, p + 45.32);
-    return fract(p.x * p.y);
-  }
-
-  float vnoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(
-      mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
-      mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
-      u.y
-    );
-  }
-
-  float fbm4(vec2 p) {
-    float val = 0.0;
-    float amp = 0.5;
-    mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
-    for (int i = 0; i < 4; i++) {
-      val += amp * vnoise(p);
-      p = rot * p * 2.05;
-      amp *= 0.5;
-    }
-    return val;
-  }
-`;
-
-const GAS_FRAG_SHADER = `
-  varying vec3 vColor;
-  varying float vSeed;
-  uniform float uOpacity;
-  ${FBM_GLSL_HELPERS}
-  void main() {
-    vec2 uv = gl_PointCoord - vec2(0.5);
-    float d = length(uv);
-    if (d > 0.5) discard;
-    float ang = vSeed * 0.6283185;
-    mat2 r = mat2(cos(ang), -sin(ang), sin(ang), cos(ang));
-    vec2 p = r * uv * 4.2 + vec2(vSeed * 1.3, vSeed * 0.7);
-    float n1 = fbm4(p);
-    float n2 = fbm4(p * 1.9 + vec2(n1 * 1.3, -n1 * 0.8));
-    float wisp = smoothstep(0.22, 0.82, n1 * 0.56 + n2 * 0.44);
-    float falloff = pow(max(0.0, 1.0 - d * 2.0), 1.8);
-    float alpha = wisp * falloff * uOpacity * 0.22;
-    if (alpha < 0.004) discard;
-    gl_FragColor = vec4(vColor * alpha, alpha);
-  }
-`;
-
-const DUST_FRAG_SHADER = `
-  varying vec3 vColor;
-  varying float vSeed;
-  uniform float uOpacity;
-  ${FBM_GLSL_HELPERS}
-  void main() {
-    vec2 uv = gl_PointCoord - vec2(0.5);
-    float d = length(uv);
-    if (d > 0.5) discard;
-    float ang = vSeed * 0.9137;
-    mat2 r = mat2(cos(ang), -sin(ang), sin(ang), cos(ang));
-    vec2 p = r * uv * vec2(4.8, 3.4) + vec2(vSeed * 2.1, -vSeed * 1.0);
-    float n1 = fbm4(p);
-    float n2 = fbm4(p * 2.0 + vec2(n1 * 1.5, n1 * 0.7));
-    float filament = smoothstep(0.32, 0.86, abs(n1 - 0.5) * 1.4 + n2 * 0.62);
-    float falloff = pow(max(0.0, 1.0 - d * 2.0), 1.55);
-    float alpha = clamp(filament * falloff * 0.44 * uOpacity, 0.0, 0.72);
-    if (alpha < 0.01) discard;
-    gl_FragColor = vec4(vColor, alpha);
   }
 `;
 
@@ -502,17 +415,21 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
     const hexGeo = new THREE.BufferGeometry();
     hexGeo.setAttribute('position', new THREE.BufferAttribute(sceneData.hexBorderPositions, 3));
 
-    const gasGeo = new THREE.BufferGeometry();
-    gasGeo.setAttribute('position', new THREE.BufferAttribute(sceneData.gasPositions, 3));
-    gasGeo.setAttribute('aColor', new THREE.BufferAttribute(sceneData.gasColors, 3));
-    gasGeo.setAttribute('aSize', new THREE.BufferAttribute(sceneData.gasSizes, 1));
-    gasGeo.setAttribute('aSeed', new THREE.BufferAttribute(sceneData.gasSeeds, 1));
+    const gasGeo = createCloudBillboardGeometry(
+      sceneData.gasPositions,
+      sceneData.gasColors,
+      sceneData.gasSizes,
+      sceneData.gasSeeds,
+      sceneData.gasCount
+    );
 
-    const dustGeo = new THREE.BufferGeometry();
-    dustGeo.setAttribute('position', new THREE.BufferAttribute(sceneData.dustPositions, 3));
-    dustGeo.setAttribute('aColor', new THREE.BufferAttribute(sceneData.dustColors, 3));
-    dustGeo.setAttribute('aSize', new THREE.BufferAttribute(sceneData.dustSizes, 1));
-    dustGeo.setAttribute('aSeed', new THREE.BufferAttribute(sceneData.dustSeeds, 1));
+    const dustGeo = createCloudBillboardGeometry(
+      sceneData.dustPositions,
+      sceneData.dustColors,
+      sceneData.dustSizes,
+      sceneData.dustSeeds,
+      sceneData.dustCount
+    );
 
     const hitSphereGeo = new THREE.SphereGeometry(1, 10, 8);
 
@@ -685,23 +602,8 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       depthWrite: false,
       blending: THREE.NormalBlending,
     });
-    const gasMat = new THREE.ShaderMaterial({
-      vertexShader: CLOUD_VERT_SHADER,
-      fragmentShader: GAS_FRAG_SHADER,
-      uniforms: { uPixelRatio: { value: pixelRatio }, uOpacity: { value: 0.9 } },
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    const dustMat = new THREE.ShaderMaterial({
-      vertexShader: CLOUD_VERT_SHADER,
-      fragmentShader: DUST_FRAG_SHADER,
-      uniforms: { uPixelRatio: { value: pixelRatio }, uOpacity: { value: 0.9 } },
-      transparent: true,
-      depthWrite: false,
-      depthTest: true,
-      blending: THREE.NormalBlending,
-    });
+    const gasMat = createGasCloudMaterial(0.28);
+    const dustMat = createDustCloudMaterial(0.65);
     const hitMat = new THREE.MeshBasicMaterial({
       transparent: true,
       opacity: 0,
@@ -735,10 +637,20 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
 
       {/* Volumetric 3D nebula gas clouds & dark dust lanes */}
       {showNebulae && gridData.hasNebula && sceneData.gasCount > 0 && (
-        <points geometry={geometries.gasGeo} material={materials.gasMat} renderOrder={1} />
+        <mesh
+          geometry={geometries.gasGeo}
+          material={materials.gasMat}
+          renderOrder={1}
+          frustumCulled={false}
+        />
       )}
       {showNebulae && gridData.hasNebula && sceneData.dustCount > 0 && (
-        <points geometry={geometries.dustGeo} material={materials.dustMat} renderOrder={2} />
+        <mesh
+          geometry={geometries.dustGeo}
+          material={materials.dustMat}
+          renderOrder={2}
+          frustumCulled={false}
+        />
       )}
 
       {/* 3D Sector hexagon boundary ring at y = 0 */}
