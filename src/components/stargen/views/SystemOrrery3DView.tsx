@@ -375,9 +375,9 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
             type="button"
             onClick={() => setScaleMode((m) => (m === 'compressed' ? 'true' : 'compressed'))}
             className="px-2 py-1 rounded-lg cursor-pointer bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 transition"
-            title="Switch between Compressed (logarithmic) and True proportional AU distances"
+            title="Switch between Logarithmic (compressed) and Linear (proportional AU) orbital distances"
           >
-            {scaleMode === 'compressed' ? 'Log Scale' : 'True Scale'}
+            {scaleMode === 'compressed' ? 'Log Scale' : 'Linear Scale'}
           </button>
 
           <div className="h-4 w-px bg-slate-800 mx-0.5 hidden lg:block" />

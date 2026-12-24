@@ -989,6 +989,56 @@ const PlanetNode: React.FC<{
   );
 };
 
+const ZoneOverlayRings: React.FC<{
+  hzInner: number;
+  hzOuter: number;
+  snowLine: number;
+}> = ({ hzInner, hzOuter, snowLine }) => {
+  const hzGeo = useMemo(
+    () => (hzOuter > hzInner ? new THREE.RingGeometry(hzInner, hzOuter, 128) : null),
+    [hzInner, hzOuter]
+  );
+  const snowGeo = useMemo(() => {
+    if (snowLine <= 2) return null;
+    const halfW = Math.max(0.14, Math.min(0.45, snowLine * 0.006));
+    return new THREE.RingGeometry(Math.max(0.5, snowLine - halfW), snowLine + halfW, 128);
+  }, [snowLine]);
+
+  useEffect(() => {
+    return () => {
+      hzGeo?.dispose();
+      snowGeo?.dispose();
+    };
+  }, [hzGeo, snowGeo]);
+
+  return (
+    <>
+      {hzGeo && (
+        <mesh geometry={hzGeo} rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.05, 0]}>
+          <meshBasicMaterial
+            color="#10b981"
+            transparent
+            opacity={0.16}
+            depthWrite={false}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+      )}
+      {snowGeo && (
+        <mesh geometry={snowGeo} rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.03, 0]}>
+          <meshBasicMaterial
+            color="#38bdf8"
+            transparent
+            opacity={0.3}
+            depthWrite={false}
+            side={THREE.DoubleSide}
+          />
+        </mesh>
+      )}
+    </>
+  );
+};
+
 const CameraController: React.FC<{
   defaultDistance: number;
   cameraPreset: System3DCameraPreset;
@@ -1225,29 +1275,12 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
               zoneGroupRefs.current[zIdx] = el;
             }}
           >
-            {showHZ && zone.hzOuterScene > zone.hzInnerScene && (
-              <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.05, 0]}>
-                <ringGeometry args={[zone.hzInnerScene, zone.hzOuterScene, 96]} />
-                <meshBasicMaterial
-                  color="#10b981"
-                  transparent
-                  opacity={0.14}
-                  depthWrite={false}
-                  side={THREE.DoubleSide}
-                />
-              </mesh>
-            )}
-            {showHZ && zone.snowLineScene > 2 && (
-              <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.03, 0]}>
-                <ringGeometry args={[zone.snowLineScene - 0.14, zone.snowLineScene + 0.14, 96]} />
-                <meshBasicMaterial
-                  color="#38bdf8"
-                  transparent
-                  opacity={0.28}
-                  depthWrite={false}
-                  side={THREE.DoubleSide}
-                />
-              </mesh>
+            {showHZ && (
+              <ZoneOverlayRings
+                hzInner={zone.hzInnerScene}
+                hzOuter={zone.hzOuterScene}
+                snowLine={zone.snowLineScene}
+              />
             )}
 
             {showBelts &&
