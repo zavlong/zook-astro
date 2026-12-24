@@ -271,10 +271,15 @@ const PLANET_FRAG = `
         emissive = max(texCol, vec3(1.0, 0.35, 0.08)) * data.b * 1.35;
       }
 
-      // Subtle atmospheric Fresnel limb scattering
+      // Subtle atmospheric Fresnel limb scattering on the sunlit horizon
       if (uAtmoOpacity > 0.01) {
-        float rim = pow(1.0 - max(0.0, dot(normalize(vWorldNormal), V)), 3.2);
-        albedo = mix(albedo, mix(uAtmoColor, vec3(0.95, 0.98, 1.0), 0.25), rim * clamp(uAtmoOpacity * 0.38, 0.0, 0.30));
+        float rim = pow(1.0 - max(0.0, dot(normalize(vWorldNormal), V)), 3.6);
+        float dayLimb = smoothstep(-0.2, 0.45, dot(normalize(vWorldNormal), L));
+        albedo = mix(
+          albedo,
+          mix(uAtmoColor, vec3(0.95, 0.98, 1.0), 0.25),
+          rim * dayLimb * clamp(uAtmoOpacity * 0.36, 0.0, 0.26)
+        );
       }
     } else if (uIsIceGiant > 0.5) {
       // Smooth, hazy Uranus/Neptune-style methane ice giant
@@ -387,10 +392,11 @@ const ATMO_FRAG = `
   varying vec3 vViewDir;
   void main() {
     float ndv = max(0.0, dot(-normalize(vViewNormal), normalize(vViewDir)));
-    float glow = pow(ndv, 3.2) * 0.78 + pow(ndv, 7.0) * 0.52;
-    float daySide = smoothstep(-0.32, 0.58, dot(normalize(vWorldNormal), normalize(uLightDir)));
-    float alpha = clamp(glow * uOpacity * (0.14 + 0.86 * daySide), 0.0, 0.92);
-    vec3 col = mix(uColor, vec3(0.95, 0.98, 1.0), pow(ndv, 6.0) * 0.25);
+    float t = clamp(ndv / 0.42, 0.0, 1.0);
+    float glow = pow(t, 3.4);
+    float daySide = smoothstep(-0.25, 0.55, dot(normalize(vWorldNormal), normalize(uLightDir)));
+    float alpha = clamp(glow * uOpacity * 0.52 * (0.06 + 0.94 * daySide), 0.0, 0.48);
+    vec3 col = mix(uColor, vec3(0.95, 0.98, 1.0), pow(t, 4.0) * 0.22);
     gl_FragColor = vec4(col, alpha);
   }
 `;
@@ -658,13 +664,34 @@ const MoonNode: React.FC<{
     [m]
   );
 
+  const moonAtmoMat = useMemo(
+    () =>
+      m.atmosphereOpacity > 0.01
+        ? new THREE.ShaderMaterial({
+            vertexShader: ATMO_VERT,
+            fragmentShader: ATMO_FRAG,
+            uniforms: {
+              uColor: { value: new THREE.Color(m.atmosphereColorHex) },
+              uOpacity: { value: m.atmosphereOpacity },
+              uLightDir: { value: new THREE.Vector3(1, 0.2, 0) },
+            },
+            transparent: true,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+            side: THREE.BackSide,
+          })
+        : null,
+    [m.atmosphereColorHex, m.atmosphereOpacity]
+  );
+
   useEffect(() => {
     registerBodyRef(`m:${m.zoneIdx}:${m.bodyIdx}:${m.moonIdx}`, groupRef.current);
     return () => {
       registerBodyRef(`m:${m.zoneIdx}:${m.bodyIdx}:${m.moonIdx}`, null);
       moonMat.dispose();
+      moonAtmoMat?.dispose();
     };
-  }, [registerBodyRef, m.zoneIdx, m.bodyIdx, m.moonIdx, moonMat]);
+  }, [registerBodyRef, m.zoneIdx, m.bodyIdx, m.moonIdx, moonMat, moonAtmoMat]);
 
   // Progressive non-blocking Surface View texture baking (fast 360x180 -> high-res 512x256)
   useEffect(() => {
@@ -729,6 +756,9 @@ const MoonNode: React.FC<{
     mg.getWorldPosition(tmpWorld.current);
     tmpLight.current.subVectors(hostStarPosRef.current, tmpWorld.current).normalize();
     moonMat.uniforms.uLightDir.value.copy(tmpLight.current);
+    if (moonAtmoMat) {
+      moonAtmoMat.uniforms.uLightDir.value.copy(tmpLight.current);
+    }
     // Lock moon's near-side toward its parent planet at local origin (even when paused)
     if (spinRef.current) {
       spinRef.current.rotation.y = Math.atan2(mz, -mx);
@@ -783,6 +813,11 @@ const MoonNode: React.FC<{
         >
           <sphereGeometry args={[m.visualRadius, 36, 28]} />
         </mesh>
+        {moonAtmoMat && (
+          <mesh material={moonAtmoMat} raycast={() => null}>
+            <sphereGeometry args={[m.visualRadius * 1.1, 28, 22]} />
+          </mesh>
+        )}
       </group>
     </>
   );
@@ -1068,7 +1103,7 @@ const PlanetNode: React.FC<{
           </mesh>
           {atmoMat && (
             <mesh material={atmoMat} raycast={() => null}>
-              <sphereGeometry args={[spec.visualRadius * 1.26, 36, 28]} />
+              <sphereGeometry args={[spec.visualRadius * 1.1, 40, 32]} />
             </mesh>
           )}
           {ringMat && (
