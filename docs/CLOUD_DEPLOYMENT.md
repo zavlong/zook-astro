@@ -74,7 +74,7 @@ Deployment uses **keyless Workload Identity Federation (WIF)**. Configure these 
 - `GCP_REGION` (`us-east1`)
 - `APP_DOMAIN` (`zook.astro`)
 - `ALLOWED_ORIGINS` (defaults to `https://<FIREBASE_PROJECT_ID>.web.app,https://<FIREBASE_PROJECT_ID>.firebaseapp.com`)
-- `ADMIN_BOOTSTRAP_EMAIL` (`calongusa@gmail.com`)
+- `ADMIN_BOOTSTRAP_EMAIL` (`zavierlong@gmail.com`)
 - `ADMIN_BOOTSTRAP_NAME` (`Zook Astro Admin`)
 
 > **Safe rollout default:** Pull requests and pushes to `main` run `verify` only (automatic prod deploy on merge to `main` is skipped until `production` is provisioned). Pushes to `stage`, `feat/**`, or `fix/**` deploy to `staging` once WIF secrets are configured; manual `workflow_dispatch` supports both `stage` and `prod`.
