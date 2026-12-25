@@ -1,10 +1,8 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import {
-  Compass,
   Layers,
   ZoomIn,
   ZoomOut,
-  Tag,
   Box,
 } from 'lucide-react';
 import {
@@ -19,15 +17,11 @@ import {
 import { GenerationLoadingOverlay, yieldToMainThread } from '../ui/GenerationLoadingOverlay';
 import {
   SelectedMapEntity,
-  Vec2AU,
   clamp,
   log10,
 } from './types';
 import {
-  DAYS_PER_YEAR,
   DEFAULT_ORRERY_SPEED_DPS,
-  computeSystem2DLayout,
-  getBodyWorldPosAU,
 } from './math/kepler';
 import { SystemJsonManagerModal } from './modals/SystemJsonManagerModal';
 import { PreProgramStarModal } from './modals/PreProgramStarModal';
@@ -35,7 +29,6 @@ import { SystemEditorModal } from './modals/SystemEditorModal';
 import { EntityDossierRouterModal } from './modals/EntityDossierRouterModal';
 import { StarGenHeaderControls } from './panels/StarGenHeaderControls';
 import { SystemSchematicView } from './views/SystemSchematicView';
-import { SystemOrreryView } from './views/SystemOrreryView';
 import { SystemOrrery3DView } from './views/SystemOrrery3DView';
 import {
   loadEmpiresForSector,
@@ -75,33 +68,13 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
   const [systemResult, setSystemResult] = useState<RealisticStarSystemResult | null>(null);
 
   // Map View Mode & Zoom (3D GPU Orrery is the default view)
-  const [mapMode, setMapMode] = useState<'orrery3d' | 'schematic' | 'orrery2d'>('orrery3d');
+  const [mapMode, setMapMode] = useState<'orrery3d' | 'schematic'>('orrery3d');
   const [mapZoom, setMapZoom] = useState<number>(1.0);
 
-  // Proportional 3D Orrery Camera State (pxPerAU, center in AU, 3D Yaw & Pitch, Orbit Animation)
-  const [orreryPxPerAU, setOrreryPxPerAU] = useState<number>(35);
-  const [orreryCamAU, setOrreryCamAU] = useState<Vec2AU>({ x: 0, y: 0, z: 0 });
-  const [orreryYaw, setOrreryYaw] = useState<number>(-0.42);
-  const [orreryPitch, setOrreryPitch] = useState<number>(0.94); // ~54° 3D perspective tilt
-  const [orreryDragMode, setOrreryDragMode] = useState<'rotate' | 'pan'>('rotate');
-  const [orreryIncScale, setOrreryIncScale] = useState<number>(1);
+  // 3D Orrery Playback & Tracking State
   const [orreryPlaying, setOrreryPlaying] = useState<boolean>(false);
   const [orrerySpeed, setOrrerySpeed] = useState<number>(DEFAULT_ORRERY_SPEED_DPS); // Earth days/second (1 to 1000)
-  const [orreryTimeYr, setOrreryTimeYr] = useState<number>(0);
   const [trackedTarget, setTrackedTarget] = useState<SelectedMapEntity | null>(null);
-  const [isDraggingOrrery, setIsDraggingOrrery] = useState<boolean>(false);
-  const dragStartRef = useRef<{
-    clientX: number;
-    clientY: number;
-    camX: number;
-    camY: number;
-    camZ: number;
-    yaw: number;
-    pitch: number;
-    action: 'rotate' | 'pan';
-  } | null>(null);
-  const orrerySvgRef = useRef<SVGSVGElement | null>(null);
-  const orreryContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Click-to-Blow-Up Selected Entity Modal State
   const [selectedEntity, setSelectedEntity] = useState<SelectedMapEntity | null>(null);
@@ -114,9 +87,6 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
     CustomStellarConfig | undefined
   >(undefined);
 
-  // Orrery System Map Labels Toggle (default false)
-  const [showLabels, setShowLabels] = useState<boolean>(false);
-
   // Quick Jump Hierarchy Tree on left side (toggled with J or button - defaults to open)
   const [showQuickJump, setShowQuickJump] = useState<boolean>(true);
 
@@ -127,70 +97,6 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
     bodyIdx: number;
     moonIdx?: number;
   } | null>(null);
-
-  // Dedicated Orbital Mechanics & Flight Planner Overlay (toggled with P or button)
-  const [showLagrange, setShowLagrange] = useState<boolean>(false);
-  const [navZoneIdx, setNavZoneIdx] = useState<number>(0);
-  const [navOriginIdx, setNavOriginIdx] = useState<number>(0);
-  const [navDestIdx, setNavDestIdx] = useState<number>(1);
-
-  // Sync Orbital Mechanics Origin when system changes
-  useEffect(() => {
-    if (!systemResult) return;
-    let bestZ = 0;
-    let bestB = 0;
-    let bestScore = -1;
-    systemResult.zones.forEach((z, zIdx) => {
-      z.bodies.forEach((cand, bIdx) => {
-        if (cand.kind !== 'planet') return;
-        const score =
-          (cand.hydrosphere?.biosphere && cand.hydrosphere.biosphere !== 'none' ? 1000 : 0) +
-          (cand.gasFrac < 0.05 ? 100 : 0) +
-          Math.min(50, cand.massEarth);
-        if (score > bestScore) {
-          bestScore = score;
-          bestZ = zIdx;
-          bestB = bIdx;
-        }
-      });
-    });
-    setNavZoneIdx(bestZ);
-    setNavOriginIdx(bestB);
-    const zoneBodies = systemResult.zones[bestZ]?.bodies || [];
-    const nextPlanetIdx = zoneBodies.findIndex(
-      (b, idx) => b.kind === 'planet' && idx > bestB
-    );
-    const prevPlanetIdx = zoneBodies.findIndex(
-      (b, idx) => b.kind === 'planet' && idx !== bestB
-    );
-    setNavDestIdx(nextPlanetIdx !== -1 ? nextPlanetIdx : prevPlanetIdx !== -1 ? prevPlanetIdx : bestB);
-  }, [systemResult?.step1?.id, systemResult?.roll]);
-
-  // Sync Orbital Mechanics Origin when user tracks or selects a planet on the map
-  useEffect(() => {
-    const active = trackedTarget || selectedEntity;
-    if (!active || !systemResult) return;
-    if (active.kind === 'planet' || active.kind === 'moon') {
-      const zIdx = active.zoneIdx;
-      const bIdx = active.bodyIdx;
-      setNavZoneIdx(zIdx);
-      setNavOriginIdx(bIdx);
-      setNavDestIdx((prevDest) => {
-        const zoneBodies = systemResult.zones[zIdx]?.bodies || [];
-        if (
-          prevDest !== bIdx &&
-          zoneBodies[prevDest] &&
-          zoneBodies[prevDest].kind === 'planet'
-        ) {
-          return prevDest;
-        }
-        const nextIdx = zoneBodies.findIndex((b, idx) => b.kind === 'planet' && idx > bIdx);
-        if (nextIdx !== -1) return nextIdx;
-        const anyOtherIdx = zoneBodies.findIndex((b, idx) => b.kind === 'planet' && idx !== bIdx);
-        return anyOtherIdx !== -1 ? anyOtherIdx : bIdx;
-      });
-    }
-  }, [trackedTarget, selectedEntity, systemResult]);
 
   // Sync activeHierarchyPlanet with trackedTarget or selectedEntity
   useEffect(() => {
@@ -279,183 +185,6 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
     };
   }, [systemResult, activeHierarchyPlanet]);
 
-  // "Entering <System>" Briefing Overlay State (docked at top, fades immediately)
-  const [showEnteringOverlay, setShowEnteringOverlay] = useState<boolean>(true);
-  const [isEnteringFading, setIsEnteringFading] = useState<boolean>(false);
-  const enteringTimerRef = useRef<NodeJS.Timeout | null>(null);
-  const enteringFadeTimerRef = useRef<NodeJS.Timeout | null>(null);
-
-  useEffect(() => {
-    if (!systemResult) return;
-
-    if (enteringTimerRef.current) clearTimeout(enteringTimerRef.current);
-    if (enteringFadeTimerRef.current) clearTimeout(enteringFadeTimerRef.current);
-
-    setShowEnteringOverlay(true);
-    setIsEnteringFading(false);
-
-    // Stays solid briefly for 750ms, then fades smoothly out immediately (1000ms transition)
-    enteringTimerRef.current = setTimeout(() => {
-      setIsEnteringFading(true);
-      enteringFadeTimerRef.current = setTimeout(() => {
-        setShowEnteringOverlay(false);
-      }, 1000);
-    }, 750);
-
-    return () => {
-      if (enteringTimerRef.current) clearTimeout(enteringTimerRef.current);
-      if (enteringFadeTimerRef.current) clearTimeout(enteringFadeTimerRef.current);
-    };
-  }, [systemResult?.step1?.id, systemResult?.roll]);
-
-  // System stats summary for the "Entering <System>" briefing card
-  const systemBriefingStats = useMemo(() => {
-    if (!systemResult) return null;
-    const sysName =
-      systemResult.step1?.name ||
-      initialParams?.name ||
-      systemResult.step1?.id ||
-      'System';
-    const stars = systemResult.hierarchy?.stars || [];
-    const primaryStar = stars[0];
-    const companionStars = stars.slice(1);
-    const isMultiple = stars.length > 1;
-    const archName =
-      systemResult.hierarchy?.archName?.replace(/\s*\(.*\)/g, '') ||
-      (isMultiple ? 'BINARY SYSTEM' : 'SINGLE STAR');
-
-    const totalLuminosity = +stars
-      .reduce(
-        (acc, st) => acc + (typeof st.lumNum === 'number' ? st.lumNum : 0),
-        0
-      )
-      .toFixed(3);
-
-    let planetCount = 0;
-    let beltCount = 0;
-    let biospheresWithLife = 0;
-    let dominantLiquid = 'water';
-
-    (systemResult.zones || []).forEach((z) => {
-      (z.bodies || []).forEach((b) => {
-        if (b.kind === 'belt') {
-          beltCount++;
-        } else if (b.kind === 'planet') {
-          planetCount++;
-          if (b.hydrosphere?.biosphere && b.hydrosphere.biosphere !== 'none') {
-            biospheresWithLife++;
-            if (b.hydrosphere.solvent) dominantLiquid = b.hydrosphere.solvent;
-          }
-        }
-      });
-    });
-
-    const biosphereText =
-      biospheresWithLife === 0
-        ? '<none>'
-        : `${biospheresWithLife} (${dominantLiquid})`;
-
-    return {
-      sysName,
-      archName,
-      primaryStar,
-      companionStars,
-      isMultiple,
-      totalLuminosity,
-      planetCount,
-      beltCount,
-      biosphereText,
-    };
-  }, [systemResult, initialParams?.name]);
-
-  const orreryStateRef = useRef({
-    pxPerAU: orreryPxPerAU,
-    pitch: orreryPitch,
-    yaw: orreryYaw,
-  });
-
-  useEffect(() => {
-    orreryStateRef.current = {
-      pxPerAU: orreryPxPerAU,
-      pitch: orreryPitch,
-      yaw: orreryYaw,
-    };
-  }, [orreryPxPerAU, orreryPitch, orreryYaw]);
-
-  const handleNativeWheel = useCallback((e: WheelEvent) => {
-    // Intercept and prevent the browser from scrolling the containing page
-    e.preventDefault();
-    e.stopPropagation();
-
-    const { pxPerAU, pitch, yaw } = orreryStateRef.current;
-    const zoomFactor = e.deltaY < 0 ? 1.22 : 0.82;
-    const newPxPerAU = clamp(pxPerAU * zoomFactor, 0.05, 5000000);
-    if (newPxPerAU === pxPerAU) return;
-
-    const svgEl = orrerySvgRef.current;
-    if (svgEl) {
-      const rect = svgEl.getBoundingClientRect();
-      const vW = rect.width || 1280;
-      const vH = rect.height || 780;
-      const mouseSvgX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * vW;
-      const mouseSvgY = ((e.clientY - rect.top) / Math.max(1, rect.height)) * vH;
-      const cxScreen = vW / 2;
-      const cyScreen = vH / 2;
-      const dxSvg = mouseSvgX - cxScreen;
-      const dySvg = mouseSvgY - cyScreen;
-      const rawCosP = Math.cos(pitch);
-      const cosP = (rawCosP < 0 ? -1 : 1) * Math.max(0.2, Math.abs(rawCosP));
-      const cosY = Math.cos(yaw);
-      const sinY = Math.sin(yaw);
-      const xCam = dxSvg / pxPerAU;
-      const yCam = dySvg / (pxPerAU * cosP);
-      const dAU_x = xCam * cosY + yCam * sinY;
-      const dAU_y = -xCam * sinY + yCam * cosY;
-      const k = newPxPerAU / pxPerAU;
-
-      setTrackedTarget(null);
-      setOrreryCamAU((prev) => ({
-        x: prev.x + dAU_x * (1 - 1 / k),
-        y: prev.y + dAU_y * (1 - 1 / k),
-        z: prev.z ?? 0,
-      }));
-    }
-
-    if (e.deltaY < 0 && newPxPerAU >= 160000 && onOpenSurfaceGen && systemResult) {
-      const active = trackedTarget || selectedEntity;
-      if (active && (active.kind === 'planet' || active.kind === 'moon')) {
-        const z = systemResult.zones[active.zoneIdx];
-        const pb = z?.bodies[active.bodyIdx];
-        if (pb && pb.kind === 'planet') {
-          const m = active.kind === 'moon' ? pb.moons[active.moonIdx] : null;
-          setOrreryPxPerAU(Math.min(pxPerAU, 65000));
-          onOpenSurfaceGen({
-            planet: pb,
-            moon: m,
-            zone: z,
-            stars: systemResult.hierarchy.stars,
-          });
-          return;
-        }
-      }
-    }
-
-    setOrreryPxPerAU(newPxPerAU);
-  }, [onOpenSurfaceGen, systemResult, trackedTarget, selectedEntity]);
-
-  const setOrreryContainer = useCallback(
-    (node: HTMLDivElement | null) => {
-      if (orreryContainerRef.current) {
-        orreryContainerRef.current.removeEventListener('wheel', handleNativeWheel);
-      }
-      orreryContainerRef.current = node;
-      if (node) {
-        node.addEventListener('wheel', handleNativeWheel, { passive: false });
-      }
-    },
-    [handleNativeWheel]
-  );
-
   // Transition state when returning to Sector Hex Map
   const [isExitingToSector, setIsExitingToSector] = useState<boolean>(false);
   const exitTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -481,8 +210,6 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
     }
 
     setIsExitingToSector(true);
-    // Smoothly zoom out orrery camera
-    setOrreryPxPerAU((p) => Math.max(0.05, p / 3));
 
     if (exitTimerRef.current) {
       clearTimeout(exitTimerRef.current);
@@ -614,94 +341,9 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
 
   const sysMass = +Math.pow(10, logMass).toFixed(3);
 
-  const fitOrreryToFullSystem = (res: RealisticStarSystemResult) => {
-    const layout = computeSystem2DLayout(res);
-    const fitPxPerAU = clamp(320 / Math.max(0.2, layout.maxExtentAU), 0.15, 4000);
-    setOrreryPxPerAU(fitPxPerAU);
-    setOrreryCamAU({ x: 0, y: 0, z: 0 });
-    setTrackedTarget(null);
-  };
-
   const handleTrackBody = (entity: SelectedMapEntity) => {
     setTrackedTarget(entity);
     setSelectedEntity(null);
-    if (systemResult) {
-      const targetPos = getBodyWorldPosAU(
-        systemResult,
-        entity,
-        orreryTimeYr,
-        orreryIncScale,
-        orreryPitch,
-        orreryYaw,
-        orreryPxPerAU
-      );
-      if (targetPos) {
-        setOrreryCamAU(targetPos);
-      }
-    }
-  };
-
-
-  const handleZoomToEntity = (entity: SelectedMapEntity) => {
-    if (!systemResult) return;
-    setTrackedTarget(entity);
-    const layout = computeSystem2DLayout(systemResult, orreryTimeYr);
-
-    if (entity.kind === 'star') {
-      const st = systemResult.hierarchy.stars[entity.starIdx];
-      if (!st) return;
-      const sPos = layout.starPos[st.label] || { x: 0, y: 0 };
-      const sZone = systemResult.zones.find((z) =>
-        z.title.startsWith(`Star ${st.label} `)
-      );
-      const maxPlanetA = sZone
-        ? sZone.bodies.reduce((m, b) => Math.max(m, b.a), sZone.a_in * 4)
-        : 2.5;
-      setOrreryCamAU({ x: sPos.x, y: sPos.y, z: 0 });
-      setOrreryPxPerAU(clamp(260 / Math.max(0.05, maxPlanetA * 1.25), 0.15, 60000));
-      return;
-    }
-
-    if (entity.kind === 'split') {
-      const sp = systemResult.hierarchy.splits[entity.splitIdx];
-      if (!sp) return;
-      const bPos = layout.baryPos[sp.pair] || { x: 0, y: 0 };
-      setOrreryCamAU({ x: bPos.x, y: bPos.y, z: 0 });
-      setOrreryPxPerAU(clamp(260 / Math.max(0.5, sp.a_AU * 2.2), 0.15, 60000));
-      return;
-    }
-
-    let targetZoom = orreryPxPerAU;
-    if (entity.kind === 'planet') {
-      const z = systemResult.zones[entity.zoneIdx];
-      const b = z?.bodies[entity.bodyIdx];
-      if (b && b.kind === 'planet') {
-        const hasMoons = b.moons && b.moons.length > 0;
-        targetZoom = hasMoons ? 12000 : 22000;
-      } else {
-        targetZoom = 1200;
-      }
-    } else if (entity.kind === 'moon') {
-      targetZoom = 45000;
-    } else if (entity.kind === 'belt') {
-      const z = systemResult.zones[entity.zoneIdx];
-      const b = z?.bodies[entity.bodyIdx];
-      const beltA = b ? b.a : 3.0;
-      targetZoom = clamp(260 / Math.max(0.5, beltA * 1.5), 0.15, 60000);
-    }
-    setOrreryPxPerAU(targetZoom);
-
-    const pos = getBodyWorldPosAU(
-      systemResult,
-      entity,
-      orreryTimeYr,
-      orreryIncScale,
-      orreryPitch,
-      orreryYaw,
-      targetZoom
-    );
-    if (!pos) return;
-    setOrreryCamAU(pos);
   };
 
   // System persistent cache status & loading state
@@ -732,7 +374,6 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
         setIsGeneratingSystem(false);
         setSelectedEntity(null);
         setTrackedTarget(null);
-        fitOrreryToFullSystem(cached);
         return;
       }
     }
@@ -756,7 +397,6 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
     setSystemResult(res);
     setSelectedEntity(null);
     setTrackedTarget(null);
-    fitOrreryToFullSystem(res);
     setIsGeneratingSystem(false);
   };
 
@@ -782,49 +422,6 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
     }
   }, [initialParams]);
 
-  // 3D Orrery live Keplerian orbit animation loop (with dynamic speed & camera tracking)
-  useEffect(() => {
-    if (!isActive || !orreryPlaying || mapMode !== 'orrery2d') return;
-    let rafId = 0;
-    let lastNow = performance.now();
-    const step = (now: number) => {
-      const dtSec = Math.min((now - lastNow) / 1000, 0.05);
-      lastNow = now;
-      setOrreryTimeYr((t) => {
-        const nextTime = t + (dtSec * orrerySpeed) / DAYS_PER_YEAR;
-        if (trackedTarget && systemResult) {
-          const targetPos = getBodyWorldPosAU(
-            systemResult,
-            trackedTarget,
-            nextTime,
-            orreryIncScale,
-            orreryPitch,
-            orreryYaw,
-            orreryPxPerAU
-          );
-          if (targetPos) {
-            setOrreryCamAU(targetPos);
-          }
-        }
-        return nextTime;
-      });
-      rafId = requestAnimationFrame(step);
-    };
-    rafId = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(rafId);
-  }, [
-    isActive,
-    orreryPlaying,
-    mapMode,
-    orrerySpeed,
-    trackedTarget,
-    systemResult,
-    orreryIncScale,
-    orreryPitch,
-    orreryYaw,
-    orreryPxPerAU,
-  ]);
-
   // Close blow-up modal on Escape
   useEffect(() => {
     if (!isActive) return;
@@ -848,10 +445,8 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
         e.code === 'PageDown' ||
         e.key === 'PageUp' ||
         e.code === 'PageUp';
-      const isLabelKey = e.key === 'l' || e.key === 'L';
       const isQuickJumpKey = e.key === 'j' || e.key === 'J';
-      const isLagrangeKey = e.key === 'p' || e.key === 'P';
-      if (!isPageKey && !isLabelKey && !isQuickJumpKey && !isLagrangeKey) return;
+      if (!isPageKey && !isQuickJumpKey) return;
 
       const target = e.target as HTMLElement | null;
       if (
@@ -866,24 +461,10 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
 
       if (selectedEntity || showJsonModal || showPreProgramModal) return;
 
-      if (isLabelKey) {
-        e.preventDefault();
-        e.stopPropagation();
-        setShowLabels((v) => !v);
-        return;
-      }
-
       if (isQuickJumpKey) {
         e.preventDefault();
         e.stopPropagation();
         setShowQuickJump((v) => !v);
-        return;
-      }
-
-      if (isLagrangeKey) {
-        e.preventDefault();
-        e.stopPropagation();
-        setShowLagrange((v) => !v);
         return;
       }
 
@@ -1082,7 +663,7 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
         onSelectPreset={handleSelectPreset}
       />
 
-      {/* Main Unified 2D System Map Box */}
+      {/* Main Unified System Map Box */}
       {systemResult && (
         <div className={`flex-1 flex flex-col ${showUI ? 'bg-[#0e131d] border border-[#2a3852] rounded-xl p-3.5 gap-3 shadow-lg' : 'bg-transparent border-0 rounded-none p-0 gap-0 h-full w-full'}`}>
           {showUI && (
@@ -1110,18 +691,6 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setMapMode('orrery2d')}
-                    className={`px-2.5 py-1 rounded-md flex items-center gap-1 cursor-pointer transition ${
-                      mapMode === 'orrery2d'
-                        ? 'bg-sky-600 text-white font-bold'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    <Compass className="w-3.5 h-3.5" />
-                    Orrery 2D
-                  </button>
-                  <button
-                    type="button"
                     onClick={() => setMapMode('schematic')}
                     className={`px-2.5 py-1 rounded-md flex items-center gap-1 cursor-pointer transition ${
                       mapMode === 'schematic'
@@ -1133,27 +702,6 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
                     Schematic
                   </button>
                 </div>
-
-                {mapMode === 'orrery2d' && (
-                  <button
-                    type="button"
-                    onClick={() => setShowLabels((v) => !v)}
-                    aria-pressed={showLabels}
-                    aria-keyshortcuts="l"
-                    className={`px-2.5 py-1 rounded-lg border text-xs font-mono flex items-center gap-1.5 cursor-pointer transition ${
-                      showLabels
-                        ? 'bg-sky-600 text-white border-sky-400 font-bold shadow-md shadow-sky-500/25'
-                        : 'bg-[#151d2c] text-slate-300 border-[#2a3852] hover:text-white hover:border-slate-500'
-                    }`}
-                    title="Toggle Planetary, Star & Orbit Labels (Hotkey: L)"
-                  >
-                    <Tag className="w-3.5 h-3.5" />
-                    <span>Labels {showLabels ? 'ON' : 'OFF'}</span>
-                    <kbd className="px-1 py-0.2 text-[9px] bg-slate-900/90 rounded text-slate-400 border border-slate-700 font-mono ml-0.5">
-                      L
-                    </kbd>
-                  </button>
-                )}
 
                 {mapMode === 'schematic' && (
                   <div className="flex items-center gap-1 bg-[#151d2c] px-2 py-1 rounded-lg border border-[#2a3852] text-xs font-mono">
@@ -1182,7 +730,7 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
             </div>
           )}
 
-          {/* Render System Map (3D GPU Orrery, Schematic, or 2D Orrery) */}
+          {/* Render System Map (3D GPU Orrery or Schematic) */}
           {mapMode === 'orrery3d' ? (
             <SystemOrrery3DView
               systemResult={systemResult}
@@ -1202,84 +750,18 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
               onOpenSurfaceGen={onOpenSurfaceGen}
               getPlanetClaimInfo={getPlanetClaimInfo}
             />
-          ) : mapMode === 'schematic' ? (
+          ) : (
             <SystemSchematicView
               systemResult={systemResult}
               mapZoom={mapZoom}
               selectedEntity={selectedEntity}
               setSelectedEntity={setSelectedEntity}
               setMapMode={(m) => {
-                if (m === 'schematic' || m === 'orrery2d') setMapMode(m);
+                if (m === 'schematic' || m === 'orrery3d') setMapMode(m);
               }}
               handleTrackBody={handleTrackBody}
               getPlanetClaimInfo={getPlanetClaimInfo}
               currentEmpire={currentEmpire}
-            />
-          ) : (
-            <SystemOrreryView
-              systemResult={systemResult}
-              initialParams={initialParams}
-              orreryTimeYr={orreryTimeYr}
-              setOrreryTimeYr={setOrreryTimeYr}
-              orreryPlaying={orreryPlaying}
-              setOrreryPlaying={setOrreryPlaying}
-              orrerySpeed={orrerySpeed}
-              setOrrerySpeed={setOrrerySpeed}
-              orreryPxPerAU={orreryPxPerAU}
-              setOrreryPxPerAU={setOrreryPxPerAU}
-              orreryCamAU={orreryCamAU}
-              setOrreryCamAU={setOrreryCamAU}
-              orreryYaw={orreryYaw}
-              setOrreryYaw={setOrreryYaw}
-              orreryPitch={orreryPitch}
-              setOrreryPitch={setOrreryPitch}
-              orreryDragMode={orreryDragMode}
-              setOrreryDragMode={setOrreryDragMode}
-              isDraggingOrrery={isDraggingOrrery}
-              setIsDraggingOrrery={setIsDraggingOrrery}
-              dragStartRef={dragStartRef}
-              orrerySvgRef={orrerySvgRef}
-              setOrreryContainer={setOrreryContainer}
-              orreryIncScale={orreryIncScale}
-              setOrreryIncScale={setOrreryIncScale}
-              selectedEntity={selectedEntity}
-              setSelectedEntity={setSelectedEntity}
-              trackedTarget={trackedTarget}
-              setTrackedTarget={setTrackedTarget}
-              handleTrackBody={handleTrackBody}
-              handleZoomToEntity={handleZoomToEntity}
-              fitOrreryToFullSystem={fitOrreryToFullSystem}
-              showLagrange={showLagrange}
-              setShowLagrange={setShowLagrange}
-              showQuickJump={showQuickJump}
-              setShowQuickJump={setShowQuickJump}
-              showUI={showUI}
-              showLabels={showLabels}
-              setShowLabels={setShowLabels}
-              showEnteringOverlay={showEnteringOverlay}
-              setShowEnteringOverlay={setShowEnteringOverlay}
-              isEnteringFading={isEnteringFading}
-              setIsEnteringFading={setIsEnteringFading}
-              enteringTimerRef={enteringTimerRef}
-              enteringFadeTimerRef={enteringFadeTimerRef}
-              systemBriefingStats={systemBriefingStats}
-              activeHierarchyPlanet={activeHierarchyPlanet}
-              setActiveHierarchyPlanet={setActiveHierarchyPlanet}
-              resolvedActivePlanet={resolvedActivePlanet}
-              navZoneIdx={navZoneIdx}
-              setNavZoneIdx={setNavZoneIdx}
-              navOriginIdx={navOriginIdx}
-              setNavOriginIdx={setNavOriginIdx}
-              navDestIdx={navDestIdx}
-              setNavDestIdx={setNavDestIdx}
-              currentEmpire={currentEmpire}
-              getPlanetClaimInfo={getPlanetClaimInfo}
-              customStellarConfig={customStellarConfig}
-              setShowPreProgramModal={setShowPreProgramModal}
-              handleRerollPlanetsOnly={handleRerollPlanetsOnly}
-              onOpenSurfaceGen={onOpenSurfaceGen}
-              onBackToSectorHex={onBackToSectorHex}
-              handleBackToSectorWithTransition={handleBackToSectorWithTransition}
             />
           )}
         </div>
@@ -1325,7 +807,6 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
             setSystemResult(imported);
             setSelectedEntity(null);
             setTrackedTarget(null);
-            fitOrreryToFullSystem(imported);
             setShowJsonModal(false);
           }}
           onClose={() => setShowJsonModal(false)}
@@ -1343,7 +824,7 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
             universeCache.setLastActiveSystem(updated);
             setSystemResult(updated);
             setSelectedEntity(null);
-            fitOrreryToFullSystem(updated);
+            setTrackedTarget(null);
             setShowSystemEditorModal(false);
           }}
           onClose={() => setShowSystemEditorModal(false)}

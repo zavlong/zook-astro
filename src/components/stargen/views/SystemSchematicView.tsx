@@ -43,11 +43,11 @@ export interface SystemSchematicViewProps {
   setSelectedEntity?: (entity: SelectedMapEntity | null) => void;
   /** Optional alias for setSelectedEntity */
   onSelectEntity?: (entity: SelectedMapEntity | null) => void;
-  /** Switch map mode (e.g. to 'orrery2d' on Shift+Click) */
-  setMapMode?: (mode: 'schematic' | 'orrery2d' | 'surface') => void;
+  /** Switch map mode (e.g. to 'orrery3d' on Shift+Click) */
+  setMapMode?: (mode: 'schematic' | 'orrery3d' | 'surface') => void;
   /** Optional alias for setMapMode */
-  onSetMapMode?: (mode: 'schematic' | 'orrery2d' | 'surface') => void;
-  /** Track entity in the 2D orrery view (triggered by Shift+Click) */
+  onSetMapMode?: (mode: 'schematic' | 'orrery3d' | 'surface') => void;
+  /** Track entity in the 3D orrery view (triggered by Shift+Click) */
   handleTrackBody?: (entity: SelectedMapEntity) => void;
   /** Optional alias for handleTrackBody */
   onTrackBody?: (entity: SelectedMapEntity) => void;
@@ -331,7 +331,7 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                 onClick={(e) => {
                   e.stopPropagation();
                   if (e.shiftKey) {
-                    changeMapMode('orrery2d');
+                    changeMapMode('orrery3d');
                     trackBody(stEnt);
                   } else {
                     selectEntity(stEnt);
@@ -560,7 +560,7 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                     className="cursor-pointer"
                     onClick={(e) => {
                       if (e.shiftKey) {
-                        changeMapMode('orrery2d');
+                        changeMapMode('orrery3d');
                         trackBody({ kind: 'star', starIdx: sIdx });
                       } else {
                         selectEntity({ kind: 'star', starIdx: sIdx });
@@ -1083,7 +1083,7 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                           onClick={(e) => {
                             e.stopPropagation();
                             if (e.shiftKey) {
-                              changeMapMode('orrery2d');
+                              changeMapMode('orrery3d');
                               trackBody({
                                 kind: 'moon',
                                 zoneIdx: zIdx,
@@ -1139,7 +1139,7 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     if (e.shiftKey) {
-                                      changeMapMode('orrery2d');
+                                      changeMapMode('orrery3d');
                                       trackBody(mStEnt);
                                     } else {
                                       selectEntity(mStEnt);
@@ -1188,7 +1188,7 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                           className="cursor-pointer"
                           onClick={(e) => {
                             if (e.shiftKey) {
-                              changeMapMode('orrery2d');
+                              changeMapMode('orrery3d');
                               trackBody({
                                 kind: 'planet',
                                 zoneIdx: zIdx,
@@ -1262,7 +1262,7 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                                   onClick={(e) => {
                                     e.stopPropagation();
                                     if (e.shiftKey) {
-                                      changeMapMode('orrery2d');
+                                      changeMapMode('orrery3d');
                                       trackBody(pStEnt);
                                     } else {
                                       selectEntity(pStEnt);

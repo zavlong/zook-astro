@@ -175,8 +175,12 @@ const SHARED_TRUNK_MAT = new THREE.MeshStandardMaterial({
 
 const SHARED_CANOPY_MAT = new THREE.MeshStandardMaterial({
   vertexColors: true,
-  roughness: 0.86,
+  roughness: 0.82,
   metalness: 0.0,
+  transparent: true,
+  opacity: 0.68,
+  depthWrite: false,
+  side: THREE.FrontSide,
 });
 
 const SpeciesForestMeshGroup: React.FC<{
@@ -254,6 +258,7 @@ const SpeciesForestMeshGroup: React.FC<{
         key={`c-${speciesIdx}-${count}`}
         ref={canopyRef}
         args={[geos.canopy, SHARED_CANOPY_MAT, count]}
+        renderOrder={3}
         frustumCulled={false}
         raycast={() => null}
       />

@@ -70,7 +70,10 @@ export const PlanetarySkyDome: React.FC<PlanetarySkyDomeProps> = ({
   const skyShaderArgs = useMemo(() => {
     const zenithCol = new THREE.Color(skyLighting.zenithHex);
     const horizonCol = new THREE.Color(skyLighting.horizonHex);
-    const sunCol = new THREE.Color(skyLighting.sunLightHex);
+    const sunCol = new THREE.Color(skyLighting.sunLightHex).lerp(
+      new THREE.Color(surfaceModel.starColorHex || '#fff4e6'),
+      0.4
+    );
 
     return {
       uniforms: {
@@ -193,7 +196,13 @@ export const PlanetarySkyDome: React.FC<PlanetarySkyDomeProps> = ({
         {/* Host Star Disc (exact angular diameter, zero parallax) */}
         <mesh position={[sunDir.x * sunDist, sunDir.y * sunDist, sunDir.z * sunDist]}>
           <sphereGeometry args={[sunRadius, 24, 16]} />
-          <meshBasicMaterial color={surfaceModel.starColorHex || '#fff4e6'} fog={false} />
+          <meshBasicMaterial
+            color={new THREE.Color(surfaceModel.starColorHex || '#fff4e6').lerp(
+              new THREE.Color('#ffffff'),
+              0.35
+            )}
+            fog={false}
+          />
         </mesh>
 
         {/* Moons & Parent Planet in Sky */}

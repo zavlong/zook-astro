@@ -41,6 +41,7 @@ export interface OrbitalStation3DProps {
   isPlaying: boolean;
   seed: number;
   hostStarPosRef?: React.MutableRefObject<THREE.Vector3>;
+  hostStarColorHex?: string;
   onHover?: () => void;
   onHoverEnd?: () => void;
   onClick?: () => void;
@@ -73,6 +74,7 @@ const HULL_FRAG = `
   uniform vec3 uBaseColor;
   uniform vec3 uTrimColor;
   uniform vec3 uLightDir;
+  uniform vec3 uLightColor;
   uniform vec2 uPanelScale;
   uniform float uStripeMask;
   uniform float uHasWindows;
@@ -114,9 +116,10 @@ const HULL_FRAG = `
     float ndl = max(0.0, dot(N, L));
     float spec = pow(max(0.0, dot(N, H)), 42.0) * (0.48 + 0.25 * seam);
     float rim = pow(1.0 - max(0.0, dot(N, V)), 3.0);
-    vec3 ambient = vec3(0.07, 0.095, 0.14);
+    vec3 sunLight = mix(vec3(1.0), uLightColor, 0.85);
+    vec3 ambient = vec3(0.07, 0.095, 0.14) * mix(vec3(1.0), uLightColor, 0.35);
     vec3 rimTint = mix(vec3(0.32, 0.48, 0.68), mix(uTrimColor, vec3(0.75, 0.94, 1.0), 0.55), uFresnelBoost * 0.7);
-    vec3 lit = albedo * (ambient + ndl * 1.18) + vec3(0.86, 0.93, 1.0) * spec + rimTint * rim * (0.20 + uFresnelBoost * 0.55);
+    vec3 lit = albedo * (ambient + sunLight * ndl * 1.20) + mix(vec3(0.86, 0.93, 1.0), sunLight, 0.80) * spec + rimTint * rim * (0.20 + uFresnelBoost * 0.55);
 
     if (uConduitGlow > 0.05) {
       float seamLine = 1.0 - seamX * seamY;
@@ -159,6 +162,7 @@ const FIELD_AURA_FRAG = `
 
 const SOLAR_FRAG = `
   uniform vec3 uLightDir;
+  uniform vec3 uLightColor;
   varying vec2 vUv;
   varying vec3 vNormal;
   varying vec3 vViewDir;
@@ -188,7 +192,8 @@ const SOLAR_FRAG = `
     float ndl = max(0.0, dot(N, L));
     float spec = pow(max(0.0, dot(N, H)), 64.0) * 1.15;
     vec3 rim = vec3(0.25, 0.58, 0.95) * pow(1.0 - max(0.0, dot(N, V)), 2.8) * 0.25;
-    vec3 col = base * (vec3(0.08, 0.11, 0.17) + ndl * 1.15) + vec3(0.72, 0.90, 1.0) * spec + rim;
+    vec3 sunLight = mix(vec3(1.0), uLightColor, 0.85);
+    vec3 col = base * (vec3(0.08, 0.11, 0.17) * mix(vec3(1.0), uLightColor, 0.30) + sunLight * ndl * 1.18) + mix(vec3(0.72, 0.90, 1.0), sunLight, 0.75) * spec + rim;
 
     gl_FragColor = vec4(col, 1.0);
   }
@@ -196,6 +201,7 @@ const SOLAR_FRAG = `
 
 const TRUSS_FRAG = `
   uniform vec3 uLightDir;
+  uniform vec3 uLightColor;
   varying vec2 vUv;
   varying vec3 vNormal;
   varying vec3 vViewDir;
@@ -211,13 +217,15 @@ const TRUSS_FRAG = `
     float ndl = max(0.0, dot(N, L));
     float spec = pow(max(0.0, dot(N, H)), 28.0) * 0.42;
     float rim = pow(1.0 - max(0.0, dot(N, V)), 3.0) * 0.18;
-    vec3 col = base * (vec3(0.09, 0.11, 0.15) + ndl * 1.05) + vec3(0.75, 0.84, 0.95) * spec + vec3(0.35, 0.46, 0.62) * rim;
+    vec3 sunLight = mix(vec3(1.0), uLightColor, 0.85);
+    vec3 col = base * (vec3(0.09, 0.11, 0.15) * mix(vec3(1.0), uLightColor, 0.30) + sunLight * ndl * 1.08) + mix(vec3(0.75, 0.84, 0.95), sunLight, 0.80) * spec + vec3(0.35, 0.46, 0.62) * rim;
     gl_FragColor = vec4(col, 1.0);
   }
 `;
 
 const BIODOME_FRAG = `
   uniform vec3 uLightDir;
+  uniform vec3 uLightColor;
   varying vec2 vUv;
   varying vec3 vNormal;
   varying vec3 vViewDir;
@@ -240,13 +248,14 @@ const BIODOME_FRAG = `
     float ndv = max(0.0, dot(N, V));
     vec3 foliage = mix(vec3(0.08, 0.38, 0.18), vec3(0.28, 0.78, 0.42), 0.35 + 0.65 * vUv.y);
     vec3 growGlow = vec3(0.55, 0.95, 0.62) * mix(0.65, 0.25, ndl);
-    vec3 glass = foliage * (0.35 + ndl * 0.95) + growGlow * 0.55;
-    vec3 frame = vec3(0.68, 0.74, 0.82) * (0.18 + ndl * 1.05);
+    vec3 sunLight = mix(vec3(1.0), uLightColor, 0.82);
+    vec3 glass = foliage * (0.35 + sunLight * ndl * 0.95) + growGlow * 0.55;
+    vec3 frame = vec3(0.68, 0.74, 0.82) * (0.18 * mix(vec3(1.0), uLightColor, 0.30) + sunLight * ndl * 1.08);
 
     vec3 col = mix(frame, glass, glassPane);
     float spec = pow(max(0.0, dot(N, H)), 56.0) * 1.05 * glassPane;
     float fresnel = pow(1.0 - ndv, 2.8) * 0.48;
-    col += vec3(0.80, 0.96, 1.0) * (spec + fresnel * 0.45);
+    col += mix(vec3(0.80, 0.96, 1.0), sunLight, 0.75) * (spec + fresnel * 0.45);
     gl_FragColor = vec4(col, 1.0);
   }
 `;
@@ -346,10 +355,12 @@ function getDesignationScaleMult(designation: ColonyDesignation): number {
 function useStationMaterials(
   empireColor: string,
   isCapital: boolean,
-  profile: StationVisualProfile
+  profile: StationVisualProfile,
+  hostStarColorHex: string = '#fff4e6'
 ) {
   const mats = useMemo(() => {
     const initLight = new THREE.Vector3(0.65, 0.35, 0.65).normalize();
+    const lightCol = new THREE.Color(hostStarColorHex || '#fff4e6');
     const makeHull = (
       baseHex: string,
       panelX: number,
@@ -364,6 +375,7 @@ function useStationMaterials(
           uBaseColor: { value: new THREE.Color(baseHex) },
           uTrimColor: { value: new THREE.Color(empireColor) },
           uLightDir: { value: initLight.clone() },
+          uLightColor: { value: lightCol.clone() },
           uPanelScale: { value: new THREE.Vector2(panelX, panelY) },
           uStripeMask: { value: stripe ? 1.0 : 0.0 },
           uHasWindows: { value: windows ? 1.0 : 0.0 },
@@ -379,19 +391,28 @@ function useStationMaterials(
     const solarMat = new THREE.ShaderMaterial({
       vertexShader: STATION_VERT,
       fragmentShader: SOLAR_FRAG,
-      uniforms: { uLightDir: { value: initLight.clone() } },
+      uniforms: {
+        uLightDir: { value: initLight.clone() },
+        uLightColor: { value: lightCol.clone() },
+      },
       side: THREE.DoubleSide,
     });
     const trussMat = new THREE.ShaderMaterial({
       vertexShader: STATION_VERT,
       fragmentShader: TRUSS_FRAG,
-      uniforms: { uLightDir: { value: initLight.clone() } },
+      uniforms: {
+        uLightDir: { value: initLight.clone() },
+        uLightColor: { value: lightCol.clone() },
+      },
       side: THREE.DoubleSide,
     });
     const biodomeMat = new THREE.ShaderMaterial({
       vertexShader: STATION_VERT,
       fragmentShader: BIODOME_FRAG,
-      uniforms: { uLightDir: { value: initLight.clone() } },
+      uniforms: {
+        uLightDir: { value: initLight.clone() },
+        uLightColor: { value: lightCol.clone() },
+      },
     });
     const accentGlowMat = new THREE.MeshBasicMaterial({
       color: empireColor,
@@ -465,6 +486,7 @@ function useStationMaterials(
     profile.conduitGlow,
     profile.fresnelBoost,
     profile.techTier,
+    hostStarColorHex,
   ]);
 
   useEffect(() => {
@@ -921,6 +943,7 @@ export interface OrbitalStationShowcaseModelProps {
   population?: number;
   techTier?: number;
   techLevel?: number;
+  hostStarColorHex?: string;
 }
 
 /**
@@ -928,7 +951,7 @@ export interface OrbitalStationShowcaseModelProps {
  * Shares the exact primitive geometries and GLSL shaders with OrbitalStation3D.
  */
 export const OrbitalStationShowcaseModel: React.FC<OrbitalStationShowcaseModelProps> = React.memo(
-  ({ designation, empireColor, seed = 1, population, techTier, techLevel }) => {
+  ({ designation, empireColor, seed = 1, population, techTier, techLevel, hostStarColorHex = '#fff4e6' }) => {
     const rootRef = useRef<THREE.Group | null>(null);
     const mainRingRef = useRef<THREE.Group | null>(null);
     const upperRingRef = useRef<THREE.Group | null>(null);
@@ -944,7 +967,7 @@ export const OrbitalStationShowcaseModel: React.FC<OrbitalStationShowcaseModelPr
       () => deriveStationVisualProfile({ designation, population, techTier, techLevel }),
       [designation, population, techTier, techLevel]
     );
-    const mats = useStationMaterials(empireColor || '#22d3ee', isCapital, profile);
+    const mats = useStationMaterials(empireColor || '#22d3ee', isCapital, profile, hostStarColorHex);
 
     useFrame((state, delta) => {
       const dt = Math.min(delta, 0.05);
@@ -1009,6 +1032,7 @@ export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
     isPlaying,
     seed,
     hostStarPosRef,
+    hostStarColorHex = '#fff4e6',
     onHover,
     onHoverEnd,
     onClick,
@@ -1079,7 +1103,7 @@ export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
       return g;
     }, [stationOrbitR]);
 
-    const mats = useStationMaterials(empireColor, isCapital, profile);
+    const mats = useStationMaterials(empireColor, isCapital, profile, hostStarColorHex);
 
     useEffect(() => {
       return () => {

@@ -16,6 +16,7 @@ import type {
 } from '../../../core/data/starSystemData';
 import type { RealisticMoon, RealisticStarNode } from '../../../types/astrophysics';
 import { getStarSpectralPalette } from '../../../core/data/starPaletteData';
+import { teffToHex } from '../../../core/astrophysics/colors';
 import { derivePlanetarySurfaceVisualPalette } from '../surface/surfaceGenMath';
 import {
   computeSystem2DLayout,
@@ -142,6 +143,7 @@ export interface System3DZoneSpec {
   zoneIdx: number;
   title: string;
   hostStarLabel: string;
+  hostStarColorHex: string;
   kind: 'star' | 'circumbinary';
   anchorKey: string;
   hzInnerScene: number;
@@ -859,11 +861,65 @@ function buildZoneSpec(
     });
   }
 
+function hexToRgb01Local(hex: string): [number, number, number] {
+  const clean = (hex || '#fff4e6').replace('#', '');
+  const full =
+    clean.length === 3
+      ? `${clean[0]}${clean[0]}${clean[1]}${clean[1]}${clean[2]}${clean[2]}`
+      : clean;
+  const num = parseInt(full, 16);
+  if (Number.isNaN(num)) return [1, 1, 1];
+  return [((num >> 16) & 255) / 255, ((num >> 8) & 255) / 255, (num & 255) / 255];
+}
+
+function rgb01ToHexLocal(r: number, g: number, b: number): string {
+  const toByte = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)));
+  return `#${toByte(r).toString(16).padStart(2, '0')}${toByte(g).toString(16).padStart(2, '0')}${toByte(b).toString(16).padStart(2, '0')}`;
+}
+
+function getStarLightHex(s: RealisticStarNode): string {
+  if (isStarBlackHole(s).isBH) return '#ffd6a8';
+  return s.colorHex || teffToHex(s.Teff, s.category.includes('Brown Dwarf'));
+}
+
+function resolveZoneSunlightHex(
+  kind: 'star' | 'circumbinary',
+  hostStarLabel: string,
+  anchorKey: string,
+  hStars: RealisticStarNode[]
+): string {
+  if (!hStars || hStars.length === 0) return '#fff4e6';
+  if (kind === 'star') {
+    const match =
+      hStars.find((s) => s.label === hostStarLabel) ||
+      hStars.find((s) => s.label === anchorKey) ||
+      hStars[0];
+    return getStarLightHex(match);
+  }
+  const subset = hStars.filter((s) => s.label && anchorKey.includes(s.label));
+  const pool = subset.length > 0 ? subset : hStars;
+  let sumW = 0;
+  let r = 0;
+  let g = 0;
+  let b = 0;
+  for (const s of pool) {
+    const w = Math.max(1e-4, Number.isFinite(s.lumNum) ? s.lumNum : 0.01);
+    const [sr, sg, sb] = hexToRgb01Local(getStarLightHex(s));
+    r += sr * w;
+    g += sg * w;
+    b += sb * w;
+    sumW += w;
+  }
+  if (sumW <= 0) return '#fff4e6';
+  return rgb01ToHexLocal(r / sumW, g / sumW, b / sumW);
+}
+
   return {
     spec: {
       zoneIdx,
       title: zone.title,
       hostStarLabel,
+      hostStarColorHex: resolveZoneSunlightHex(kind, hostStarLabel, anchorKey, hStars),
       kind,
       anchorKey,
       hzInnerScene,

@@ -23,12 +23,21 @@ export function teffToRgb(Teff: number, isBrownDwarf: boolean = false): [number,
   // Sub-stellar Brown Dwarf regime (L / T / Y sequence below 2250 K, or explicit BD flag < 2450 K)
   if (T < 2250 || (isBrownDwarf && T < 2450)) {
     if (T >= 1350) {
-      // L-dwarf sequence (1350 K - 2250 K): glowing ember-crimson to deep ruby-magenta
-      const w = Math.max(0, Math.min(1, (T - 1350) / (2250 - 1350)));
+      // L-dwarf sequence (1350 K - 2250 K): glowing ember-crimson to deep ruby-magenta,
+      // ramping smoothly near 1900-2250 K toward the calibrated M-dwarf Planckian locus.
+      if (T >= 1900) {
+        const w = Math.max(0, Math.min(1, (T - 1900) / (2250 - 1900)));
+        return [
+          clampByte(216 + 39 * w),
+          clampByte(48 + 101 * w),
+          clampByte(68 - 54 * w),
+        ];
+      }
+      const w = Math.max(0, Math.min(1, (T - 1350) / (1900 - 1350)));
       return [
-        clampByte(188 + 34 * w),
-        clampByte(36 - 4 * w),
-        clampByte(112 - 96 * w),
+        clampByte(188 + 28 * w),
+        clampByte(36 + 12 * w),
+        clampByte(112 - 44 * w),
       ];
     }
     if (T >= 550) {
@@ -63,11 +72,15 @@ export function teffToRgb(Teff: number, isBrownDwarf: boolean = false): [number,
     return [Math.max(115, r), Math.max(158, g), b];
   }
 
-  // Cooler than 6500 K (2250 K -> 6500 K): continuous Planckian locus from ruby-red -> orange -> yellow -> 6500 K white
-  const u = Math.max(0, Math.min(1, (T - 2250) / (6500 - 2250)));
-  const r = T >= 3000 ? 255 : clampByte(222 + 33 * ((T - 2250) / 750));
-  const g = clampByte(32 + 223 * Math.pow(u, 0.72));
-  const b = clampByte(16 + 239 * Math.pow(u, 1.92));
+  // Cooler than 6500 K (2250 K -> 6500 K): calibrated CIE D65 Planckian blackbody sRGB locus
+  // Anchored so 6500 K = [255,255,255], 5778 K ≈ #fff3eb, 3500 K ≈ #ffc190, 3000 K ≈ #ffb270, 2500 K ≈ #ffa047
+  const t100 = Math.max(10.5, T / 100);
+  const r = 255;
+  const gRaw = 99.4708025861 * Math.log(t100) - 161.1195681661;
+  const bRaw = t100 > 19 ? 138.5177312231 * Math.log(t100 - 10) - 305.0447927307 : 0;
+  // Normalize slight fit offset at 6500 K (gRaw(65) ≈ 254.11, bRaw(65) ≈ 250.04) so 6500 K hits exact white
+  const g = clampByte(gRaw * (255 / 254.1114));
+  const b = clampByte(bRaw * (255 / 250.0445));
   return [r, g, b];
 }
 

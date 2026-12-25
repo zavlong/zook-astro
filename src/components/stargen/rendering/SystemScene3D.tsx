@@ -264,6 +264,7 @@ const PLANET_FRAG = `
   uniform float uBumpScale;
   uniform vec3 uAtmoColor;
   uniform float uAtmoOpacity;
+  uniform vec3 uLightColor;
   uniform vec3 uBaseColor;
   uniform vec3 uSecondColor;
   uniform vec3 uOceanColor;
@@ -435,7 +436,9 @@ const PLANET_FRAG = `
       emissive += cityCol * (cityMask * 1.15 + coreGlow * 0.95) * nightMask;
     }
 
-    vec3 lit = albedo * (ambient + ndl * 1.15) + vec3(spec) + emissive;
+    vec3 sunLight = mix(vec3(1.0), uLightColor, 0.86);
+    vec3 ambLight = mix(vec3(1.0), uLightColor, 0.35) * ambient;
+    vec3 lit = albedo * (ambLight + sunLight * ndl * 1.18) + sunLight * spec + emissive;
     gl_FragColor = vec4(lit, 1.0);
   }
 `;
@@ -481,6 +484,7 @@ const ATMO_FRAG = `
   uniform vec3 uColor;
   uniform float uOpacity;
   uniform vec3 uLightDir;
+  uniform vec3 uLightColor;
   varying vec3 vViewNormal;
   varying vec3 vWorldNormal;
   varying vec3 vViewDir;
@@ -490,7 +494,8 @@ const ATMO_FRAG = `
     float glow = pow(t, 3.4);
     float daySide = smoothstep(-0.25, 0.55, dot(normalize(vWorldNormal), normalize(uLightDir)));
     float alpha = clamp(glow * uOpacity * 0.52 * (0.06 + 0.94 * daySide), 0.0, 0.48);
-    vec3 col = mix(uColor, vec3(0.95, 0.98, 1.0), pow(t, 4.0) * 0.22);
+    vec3 sunTint = mix(vec3(1.0), uLightColor, 0.72);
+    vec3 col = mix(uColor, vec3(0.95, 0.98, 1.0), pow(t, 4.0) * 0.22) * sunTint;
     gl_FragColor = vec4(col, alpha);
   }
 `;
@@ -505,6 +510,7 @@ const PLANET_RING_VERT = `
 
 const RING_FRAG = `
   uniform vec3 uColor;
+  uniform vec3 uLightColor;
   uniform float uOpacity;
   uniform float uInnerR;
   uniform float uOuterR;
@@ -516,7 +522,8 @@ const RING_FRAG = `
     float cassini = 1.0 - 0.85 * exp(-pow((t - 0.58) * 28.0, 2.0));
     float fade = smoothstep(0.0, 0.08, t) * smoothstep(1.0, 0.88, t);
     float alpha = bands * cassini * fade * uOpacity;
-    gl_FragColor = vec4(uColor * (0.85 + 0.25 * bands), alpha);
+    vec3 sunTint = mix(vec3(1.0), uLightColor, 0.82);
+    gl_FragColor = vec4(uColor * sunTint * (0.85 + 0.25 * bands), alpha);
   }
 `;
 
@@ -884,9 +891,9 @@ const StarMesh: React.FC<{
       {spec.hasLight && (
         <pointLight
           color={spec.colorHex}
-          intensity={spec.isBrownDwarf ? 0.85 : 2.6}
-          distance={480}
-          decay={0.2}
+          intensity={spec.isBrownDwarf ? 0.55 : 1.35}
+          distance={0}
+          decay={0}
         />
       )}
     </group>
@@ -906,6 +913,7 @@ const MoonNode: React.FC<{
   simTimeRef: React.MutableRefObject<number>;
   isPlaying: boolean;
   hostStarPosRef: React.MutableRefObject<THREE.Vector3>;
+  hostStarColorHex: string;
   registerBodyRef: (key: string, group: THREE.Group | null) => void;
   onHoverBody: (body: HoveredSystemBody | null) => void;
   onSelectEntity: (entity: SelectedMapEntity) => void;
@@ -924,6 +932,7 @@ const MoonNode: React.FC<{
   simTimeRef,
   isPlaying,
   hostStarPosRef,
+  hostStarColorHex,
   registerBodyRef,
   onHoverBody,
   onSelectEntity,
@@ -959,6 +968,7 @@ const MoonNode: React.FC<{
           uIsIceGiant: { value: 0.0 },
           uIsSupercritical: { value: 0.0 },
           uLightDir: { value: new THREE.Vector3(1, 0.2, 0) },
+          uLightColor: { value: new THREE.Color(hostStarColorHex) },
           uGasFrac: { value: 0.0 },
           uIceFrac: { value: m.moon.iceFrac || 0.0 },
           uHasOcean: { value: m.hasOcean ? 1.0 : 0.0 },
@@ -971,7 +981,7 @@ const MoonNode: React.FC<{
           uEffectiveTiltDeg: { value: foldEffectiveObliquityDeg(m.moon.axialTiltDeg) },
         },
       }),
-    [m]
+    [m, hostStarColorHex]
   );
 
   useEffect(() => {
@@ -994,6 +1004,7 @@ const MoonNode: React.FC<{
               uColor: { value: new THREE.Color(m.atmosphereColorHex) },
               uOpacity: { value: m.atmosphereOpacity },
               uLightDir: { value: new THREE.Vector3(1, 0.2, 0) },
+              uLightColor: { value: new THREE.Color(hostStarColorHex) },
             },
             transparent: true,
             depthWrite: false,
@@ -1001,7 +1012,7 @@ const MoonNode: React.FC<{
             side: THREE.BackSide,
           })
         : null,
-    [m.atmosphereColorHex, m.atmosphereOpacity]
+    [m.atmosphereColorHex, m.atmosphereOpacity, hostStarColorHex]
   );
 
   const moonStationReport = useMemo(() => {
@@ -1175,6 +1186,7 @@ const MoonNode: React.FC<{
             isPlaying={isPlaying}
             seed={m.seed}
             hostStarPosRef={hostStarPosRef}
+            hostStarColorHex={hostStarColorHex}
             population={moonStationReport?.population.total}
             techTier={moonStationReport?.tech.tier}
             techLevel={moonStationReport?.tech.techLevel}
@@ -1222,6 +1234,7 @@ const PlanetNode: React.FC<{
   isPlaying: boolean;
   registerBodyRef: (key: string, group: THREE.Group | null) => void;
   hostStarPosRef: React.MutableRefObject<THREE.Vector3>;
+  hostStarColorHex: string;
   onHoverBody: (body: HoveredSystemBody | null) => void;
   onSelectEntity: (entity: SelectedMapEntity) => void;
   onTrackEntity: (entity: SelectedMapEntity) => void;
@@ -1239,6 +1252,7 @@ const PlanetNode: React.FC<{
   isPlaying,
   registerBodyRef,
   hostStarPosRef,
+  hostStarColorHex,
   onHoverBody,
   onSelectEntity,
   onTrackEntity,
@@ -1280,6 +1294,7 @@ const PlanetNode: React.FC<{
           uIsIceGiant: { value: spec.isIceGiant ? 1.0 : 0.0 },
           uIsSupercritical: { value: spec.isSupercritical ? 1.0 : 0.0 },
           uLightDir: { value: new THREE.Vector3(1, 0.2, 0) },
+          uLightColor: { value: new THREE.Color(hostStarColorHex) },
           uGasFrac: { value: spec.gasFrac },
           uIceFrac: { value: spec.iceFrac },
           uHasOcean: { value: spec.hasOcean ? 1.0 : 0.0 },
@@ -1292,7 +1307,7 @@ const PlanetNode: React.FC<{
           uEffectiveTiltDeg: { value: foldEffectiveObliquityDeg(spec.planet.axialTiltDeg) },
         },
       }),
-    [spec]
+    [spec, hostStarColorHex]
   );
 
   useEffect(() => {
@@ -1315,6 +1330,7 @@ const PlanetNode: React.FC<{
               uColor: { value: new THREE.Color(spec.atmosphereColorHex) },
               uOpacity: { value: spec.atmosphereOpacity },
               uLightDir: { value: new THREE.Vector3(1, 0.2, 0) },
+              uLightColor: { value: new THREE.Color(hostStarColorHex) },
             },
             transparent: true,
             depthWrite: false,
@@ -1322,7 +1338,7 @@ const PlanetNode: React.FC<{
             side: THREE.BackSide,
           })
         : null,
-    [spec.atmosphereColorHex, spec.atmosphereOpacity]
+    [spec.atmosphereColorHex, spec.atmosphereOpacity, hostStarColorHex]
   );
 
   const ringMat = useMemo(
@@ -1333,6 +1349,7 @@ const PlanetNode: React.FC<{
             fragmentShader: RING_FRAG,
             uniforms: {
               uColor: { value: new THREE.Color(spec.ringColorHex) },
+              uLightColor: { value: new THREE.Color(hostStarColorHex) },
               uOpacity: { value: spec.ringOpacity },
               uInnerR: { value: spec.ringInnerRadius },
               uOuterR: { value: spec.ringOuterRadius },
@@ -1342,7 +1359,7 @@ const PlanetNode: React.FC<{
             side: THREE.DoubleSide,
           })
         : null,
-    [spec.hasRings, spec.ringColorHex, spec.ringOpacity, spec.ringInnerRadius, spec.ringOuterRadius]
+    [spec.hasRings, spec.ringColorHex, spec.ringOpacity, spec.ringInnerRadius, spec.ringOuterRadius, hostStarColorHex]
   );
 
   const moonOrbits = useMemo(
@@ -1548,6 +1565,7 @@ const PlanetNode: React.FC<{
             isPlaying={isPlaying}
             seed={spec.seed}
             hostStarPosRef={hostStarPosRef}
+            hostStarColorHex={hostStarColorHex}
             population={planetStationReport?.population.total}
             techTier={planetStationReport?.tech.tier}
             techLevel={planetStationReport?.tech.techLevel}
@@ -1599,6 +1617,7 @@ const PlanetNode: React.FC<{
             simTimeRef={simTimeRef}
             isPlaying={isPlaying}
             hostStarPosRef={hostStarPosRef}
+            hostStarColorHex={hostStarColorHex}
             registerBodyRef={registerBodyRef}
             onHoverBody={onHoverBody}
             onSelectEntity={onSelectEntity}
@@ -1938,6 +1957,13 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
     [blueprint.stars]
   );
 
+  const primaryAmbientColor = useMemo(() => {
+    const baseHex =
+      blueprint.zones[0]?.hostStarColorHex ||
+      (blueprint.stars[0] && !blueprint.stars[0].isBlackHole ? blueprint.stars[0].colorHex : '#fff4e6');
+    return new THREE.Color(baseHex).lerp(new THREE.Color('#ffffff'), 0.65);
+  }, [blueprint]);
+
   useEffect(() => {
     dilationFactorRef.current = 1;
     lastReportedDilationRef.current = { active: false, factor: 1 };
@@ -2045,7 +2071,7 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
   return (
     <>
       <color attach="background" args={['#02040b']} />
-      <ambientLight intensity={0.18} />
+      <ambientLight color={primaryAmbientColor} intensity={0.20} />
 
       <points geometry={bgStarGeo} renderOrder={-5}>
         <pointsMaterial size={1.25} vertexColors transparent opacity={0.7} sizeAttenuation={false} />
@@ -2143,6 +2169,7 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
                 isPlaying={isPlaying}
                 registerBodyRef={registerBodyRef}
                 hostStarPosRef={hostPosRef}
+                hostStarColorHex={zone.hostStarColorHex}
                 onHoverBody={onHoverBody}
                 onSelectEntity={onSelectEntity}
                 onTrackEntity={onTrackEntity}
