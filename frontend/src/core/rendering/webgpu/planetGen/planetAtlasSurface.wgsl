@@ -31,7 +31,7 @@ struct SurfaceViewUniforms {
   isMolten: f32,
   isNoSurface: f32,
   atmoOpacity: f32,
-  flagsPad: f32,
+  globeZoom: f32,
   // 96..111
   selectedLatLon: vec2<f32>, // radians (lat, lon)
   hasRings: f32,
@@ -193,7 +193,7 @@ fn evaluateLayerColor(raw: vec4<f32>, dir: vec3<f32>) -> vec3<f32> {
   let desertCol = u.landLow.rgb * vec3<f32>(1.16, 1.06, 0.86);
   let sandTint = mix(u.landLow.rgb * 1.18, vec3<f32>(0.78, 0.73, 0.59), 0.45);
   var landCol = mix(u.landLow.rgb, desertCol, aridMask * (1.0 - landSnowMask));
-  landCol = mix(landCol, u.landHigh.rgb, smoothstep(0.26, 0.84, altNorm));
+  landCol = mix(landCol, u.landHigh.rgb, smoothstep(0.16, 0.88, altNorm));
   landCol = mix(landCol, mix(u.landLow.rgb, floraShade, 0.46), scrubMask * (1.0 - landSnowMask));
   landCol = mix(landCol, floraShade, lushMask * (1.0 - landSnowMask));
   landCol = mix(landCol, sandTint, beachMask * 0.72);
@@ -220,7 +220,7 @@ fn evaluateLayerColor(raw: vec4<f32>, dir: vec3<f32>) -> vec3<f32> {
     let landRamp = mix(
       vec3<f32>(0.22, 0.56, 0.28),
       mix(vec3<f32>(0.68, 0.62, 0.36), vec3<f32>(0.96, 0.98, 1.0), smoothstep(0.38, 0.95, altNorm)),
-      smoothstep(0.0, 0.55, altNorm)
+      smoothstep(0.0, 0.60, altNorm)
     );
     return mix(landRamp, oceanRamp, oceanMask);
   }
@@ -245,7 +245,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let mapDir = vec3<f32>(cos(lat) * sin(lon), sin(lat), cos(lat) * cos(lon));
 
   let aspect = u.resolution.x / max(u.resolution.y, 1.0);
-  let rScale = select(2.35, 2.95, u.hasRings > 0.5);
+  let rScale = select(2.35, 2.95, u.hasRings > 0.5) / max(0.5, u.globeZoom);
   let centered = (px - vec2<f32>(0.5, 0.5)) * vec2<f32>(aspect, 1.0) * rScale;
   let r2 = dot(centered, centered);
   let nz = sqrt(max(0.0, 1.0 - r2));

@@ -141,3 +141,11 @@ export {
   runStage5TerrainParityTest,
   type Stage5TerrainParityResult,
 } from './stage5TerrainGpuTest';
+
+export {
+  TREE_GRID_SIDE,
+  TREE_MAX_INSTANCES,
+  TREE_VERTEX_STRIDE,
+  createProceduralTreeMesh,
+  type ProceduralTreeMeshData,
+} from './terrainTreeMesh';

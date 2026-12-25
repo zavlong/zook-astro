@@ -129,7 +129,12 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
     } | null>(null);
     const layersRef = useRef<[number, number, number, number, number, number]>([0, 1, 2, 3, 4, 5]);
     const lastSeedRef = useRef<number | null>(null);
+    const zoomRef = useRef<number>(1.0);
+    const modeRef = useRef<'map' | 'globe'>(mode);
+    modeRef.current = mode;
+    const gpuReadyRef = useRef<boolean>(false);
     const [gpuReady, setGpuReady] = useState(false);
+    gpuReadyRef.current = gpuReady;
 
     const drawRef = useRef<() => void>(() => {});
 
@@ -163,6 +168,7 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
           res.layers[5] ?? 0,
         ];
         lastSeedRef.current = params.planetSeed;
+        zoomRef.current = 1.0;
       }
 
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -205,7 +211,7 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       f32[20] = palette.isMolten ? 1.0 : 0.0;
       f32[21] = palette.isNoSurface ? 1.0 : 0.0;
       f32[22] = palette.atmosphereOpacity;
-      f32[23] = 0.0;
+      f32[23] = mode === 'globe' ? zoomRef.current : 1.0;
       // 96..111: selectedLatLon, hasRings, axialTiltRad
       f32[24] = (selectedCoords.lat * Math.PI) / 180;
       f32[25] = (selectedCoords.lon * Math.PI) / 180;
@@ -319,6 +325,27 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       axialTiltDeg,
     ]);
 
+    // Reset globe zoom when switching between map & globe modes
+    useEffect(() => {
+      zoomRef.current = 1.0;
+    }, [mode]);
+
+    // Non-passive wheel zoom so scrolling inside the 3D globe zooms instead of scrolling the page
+    useEffect(() => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const onNativeWheel = (e: WheelEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (modeRef.current !== 'globe') return;
+        const dy = Math.max(-300, Math.min(300, e.deltaY));
+        zoomRef.current = Math.max(0.7, Math.min(4.5, zoomRef.current * Math.exp(-dy * 0.0012)));
+        if (gpuReadyRef.current) drawRef.current();
+      };
+      canvas.addEventListener('wheel', onNativeWheel, { passive: false });
+      return () => canvas.removeEventListener('wheel', onNativeWheel);
+    }, []);
+
     // Resize observer keeps sharp DPR when layout changes
     useEffect(() => {
       const canvas = canvasRef.current;
@@ -333,7 +360,7 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
     return (
       <canvas
         ref={canvasRef}
-        className={className}
+        className={className ? `overscroll-none ${className}` : 'overscroll-none'}
         onClick={onClick}
         onDoubleClick={onDoubleClick}
         onMouseMove={onMouseMove}

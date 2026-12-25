@@ -173,8 +173,9 @@ export function tangentFrameToLatLonDeg(
 
 /**
  * Exact elevation-to-meters contract matching `terrainPatchCompute.wgsl` (`elevScaleKm = 12.0`).
- * Liquid worlds use a smooth hypsometric coastal shelf curve so beaches slope gently into `0 m`
- * water before rising into highlands and peaks; dry/airless worlds keep linear scaling.
+ * Liquid worlds use a C¹-smooth hypsometric coastal shelf curve (`0` slope at `seaLevel`,
+ * gentle beaches `< 100 m` at `altNorm = 0.05`, rising to `12,000 m` peaks); dry/airless
+ * worlds use a smooth continuous `pow(altNorm, 1.2)` curve.
  */
 export function elevationToGroundMeters(
   elevation: number,
@@ -183,12 +184,14 @@ export function elevationToGroundMeters(
   isNoSurface: boolean
 ): number {
   if (isNoSurface) return 0;
+  const altNorm = Math.max(0, Math.min(1, (elevation - seaLevel) / Math.max(0.01, 1 - seaLevel)));
   if (hasLiquid && seaLevel > 0.001) {
     if (elevation <= seaLevel) return 0;
-    const altNorm = Math.max(0, Math.min(1, (elevation - seaLevel) / Math.max(0.01, 1 - seaLevel)));
-    return altNorm * (0.22 + 0.78 * altNorm) * TERRAIN_ELEVATION_SCALE_M;
+    const s = Math.max(0, Math.min(1, altNorm / 0.16));
+    const shelfT = s * s * (3 - 2 * s);
+    return (altNorm * 0.10 * shelfT + Math.pow(altNorm, 1.85) * 0.90) * TERRAIN_ELEVATION_SCALE_M;
   }
-  return ((elevation - seaLevel) / Math.max(0.01, 1 - seaLevel)) * TERRAIN_ELEVATION_SCALE_M;
+  return Math.pow(altNorm, 1.2) * TERRAIN_ELEVATION_SCALE_M;
 }
 
 /**
@@ -200,7 +203,7 @@ export function createTerrainPatchMesh(
   gridN: number = DEFAULT_PATCH_GRID_N,
   innerSpanM: number = DEFAULT_PATCH_INNER_SPAN_M,
   outerSpanM: number = DEFAULT_PATCH_OUTER_SPAN_M,
-  midSpanM: number = DEFAULT_PATCH_MID_SPAN_M
+  _midSpanM: number = DEFAULT_PATCH_MID_SPAN_M
 ): TerrainPatchMeshData {
   const n = Math.max(12, Math.floor(gridN));
   const rowStride = n + 1;
@@ -209,13 +212,8 @@ export function createTerrainPatchMesh(
   const indices = new Uint32Array(n * n * 6);
   const centerGridCoords = new Float32Array(CENTER_HEIGHT_SIDE);
 
-  const mid = Math.min(midSpanM, Math.max(0, outerSpanM - innerSpanM));
-  const outerTerm = Math.max(0, outerSpanM - innerSpanM - mid);
-
-  const warpMag = (s: number): number => {
-    const s3 = s * s * s;
-    return innerSpanM * s + mid * s3 + outerTerm * s3 * s * s;
-  };
+  const outerTerm = Math.max(0, outerSpanM - innerSpanM);
+  const warpMag = (s: number): number => innerSpanM * s + outerTerm * Math.pow(s, 3.2);
   const warp = (t: number): number => Math.sign(t) * warpMag(Math.abs(t));
 
   let vIdx = 0;
@@ -223,12 +221,14 @@ export function createTerrainPatchMesh(
     const tz = (iz / n) * 2 - 1;
     for (let ix = 0; ix <= n; ix++) {
       const tx = (ix / n) * 2 - 1;
-      // Isotropic concentric-square radial max-norm warp: keeps cells near-square
-      // everywhere (no 625:1 needle slivers along X=0 or Z=0 centerlines).
-      const s = Math.max(Math.abs(tx), Math.abs(tz));
+      // C∞ smooth elliptical square-to-disc radial mapping: zero axis needle
+      // slivers, zero diagonal corners, and smooth circular horizon matching fog.
+      const ux = tx * Math.sqrt(Math.max(0, 1 - 0.5 * tz * tz));
+      const uz = tz * Math.sqrt(Math.max(0, 1 - 0.5 * tx * tx));
+      const s = Math.hypot(ux, uz);
       const scale = s > 1e-9 ? warpMag(s) / s : innerSpanM;
-      vertices[vIdx++] = tx * scale;
-      vertices[vIdx++] = tz * scale;
+      vertices[vIdx++] = ux * scale;
+      vertices[vIdx++] = uz * scale;
     }
   }
 

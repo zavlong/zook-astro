@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  TREE_VERTEX_STRIDE,
+  createProceduralTreeMesh,
+} from './terrainTreeMesh';
+import {
   CENTER_HEIGHT_SIDE,
   DEFAULT_PATCH_GRID_N,
   DEFAULT_PATCH_OUTER_SPAN_M,
@@ -72,27 +76,69 @@ describe('Stage 5 floating-origin tangent frame & terrain patch mesh', () => {
     expect(ll.lon).toBeCloseTo((10_000 / radiusM) * (180 / Math.PI), 4);
   });
 
-  it('applies hypsometric coastal shelves on liquid worlds while keeping dry worlds linear', () => {
+  it('applies C¹-smooth hypsometric coastal shelves on liquid worlds and continuous power scaling on dry worlds', () => {
     expect(elevationToGroundMeters(0.25, 0.5, true, false)).toBe(0);
     expect(elevationToGroundMeters(0.5, 0.5, true, false)).toBe(0);
     expect(elevationToGroundMeters(1.0, 0.5, true, false)).toBeCloseTo(TERRAIN_ELEVATION_SCALE_M, 5);
-    expect(elevationToGroundMeters(0.75, 0.5, true, false)).toBeCloseTo(
-      0.5 * (0.22 + 0.78 * 0.5) * TERRAIN_ELEVATION_SCALE_M,
+    // Gentle C¹ coastal shelf: altNorm = 0.05 stays under 100 m
+    const beachH = elevationToGroundMeters(0.525, 0.5, true, false);
+    expect(beachH).toBeGreaterThan(0);
+    expect(beachH).toBeLessThan(100);
+    // Strictly monotonic across [0, 1]
+    let prev = 0;
+    for (let i = 1; i <= 20; i++) {
+      const h = elevationToGroundMeters(0.5 + (i / 20) * 0.5, 0.5, true, false);
+      expect(h).toBeGreaterThan(prev);
+      prev = h;
+    }
+    // Dry/airless worlds use continuous pow(altNorm, 1.2)
+    expect(elevationToGroundMeters(0.75, 0.5, false, false)).toBeCloseTo(
+      Math.pow(0.5, 1.2) * TERRAIN_ELEVATION_SCALE_M,
       5
     );
-    // Gentle coastal shelf: altNorm = 0.05 stays under 200 m instead of forming a 600 m cliff
-    expect(elevationToGroundMeters(0.525, 0.5, true, false)).toBeLessThan(200);
-    // Dry/airless worlds keep linear scaling
-    expect(elevationToGroundMeters(0.75, 0.5, false, false)).toBeCloseTo(TERRAIN_ELEVATION_SCALE_M * 0.5, 5);
     expect(elevationToGroundMeters(0.8, 0.5, false, true)).toBe(0);
   });
 
-  it('builds a watertight quintic-warped patch mesh with ~4 m near spacing and valid WebGPU [0, 1] matrices', () => {
+  it('builds a valid unit-height procedural tree mesh with trunk, canopy, and unit normals', () => {
+    const tree = createProceduralTreeMesh();
+    const floatsPerVert = TREE_VERTEX_STRIDE / 4;
+    expect(tree.vertexCount).toBeGreaterThan(40);
+    expect(tree.indexCount).toBeGreaterThan(40);
+    expect(tree.indexCount % 3).toBe(0);
+    for (let i = 0; i < tree.indexCount; i++) {
+      expect(tree.indices[i]).toBeLessThan(tree.vertexCount);
+    }
+    let hasTrunk = false;
+    let hasCanopy = false;
+    for (let v = 0; v < tree.vertexCount; v++) {
+      const base = v * floatsPerVert;
+      const y = tree.vertices[base + 1];
+      const nLen = Math.hypot(tree.vertices[base + 3], tree.vertices[base + 4], tree.vertices[base + 5]);
+      const part = tree.vertices[base + 6];
+      expect(y).toBeGreaterThanOrEqual(-1e-5);
+      expect(y).toBeLessThanOrEqual(1.00001);
+      expect(nLen).toBeCloseTo(1, 4);
+      if (part === 0) hasTrunk = true;
+      if (part === 1) hasCanopy = true;
+    }
+    expect(hasTrunk).toBe(true);
+    expect(hasCanopy).toBe(true);
+  });
+
+  it('builds a watertight C∞ radial disc patch mesh with ~4 m near spacing and valid WebGPU [0, 1] matrices', () => {
     const mesh = createTerrainPatchMesh(DEFAULT_PATCH_GRID_N);
     expect(mesh.vertexCount).toBe((DEFAULT_PATCH_GRID_N + 1) * (DEFAULT_PATCH_GRID_N + 1));
     expect(mesh.indexCount).toBe(DEFAULT_PATCH_GRID_N * DEFAULT_PATCH_GRID_N * 6);
-    expect(mesh.vertices[0]).toBeCloseTo(-DEFAULT_PATCH_OUTER_SPAN_M, 1);
-    expect(mesh.vertices[mesh.vertices.length - 1]).toBeCloseTo(DEFAULT_PATCH_OUTER_SPAN_M, 1);
+    // Circular outer rim radius equals DEFAULT_PATCH_OUTER_SPAN_M everywhere
+    expect(Math.hypot(mesh.vertices[0], mesh.vertices[1])).toBeCloseTo(DEFAULT_PATCH_OUTER_SPAN_M, 1);
+    const lastBase = mesh.vertices.length - 2;
+    expect(Math.hypot(mesh.vertices[lastBase], mesh.vertices[lastBase + 1])).toBeCloseTo(
+      DEFAULT_PATCH_OUTER_SPAN_M,
+      1
+    );
+    const stride = DEFAULT_PATCH_GRID_N + 1;
+    const edgeMidIdx = Math.floor(DEFAULT_PATCH_GRID_N / 2) * stride * 2;
+    expect(mesh.vertices[edgeMidIdx]).toBeCloseTo(-DEFAULT_PATCH_OUTER_SPAN_M, 1);
 
     expect(mesh.centerGridCoords.length).toBe(CENTER_HEIGHT_SIDE);
     const innerCellSpacing = mesh.centerGridCoords[6] - mesh.centerGridCoords[5];
@@ -100,8 +146,7 @@ describe('Stage 5 floating-origin tangent frame & terrain patch mesh', () => {
     expect(mesh.centerGridCoords[CENTER_HEIGHT_SIDE - 1]).toBeGreaterThan(DEFAULT_SNAP_THRESHOLD_M);
     expect(mesh.centerGridCoords[0]).toBeLessThan(-DEFAULT_SNAP_THRESHOLD_M);
 
-    // Confirm isotropic spacing far from origin along X=0 (no separable-warp needle slivers)
-    const stride = DEFAULT_PATCH_GRID_N + 1;
+    // Confirm isotropic spacing far from origin along X=0 (no needle slivers)
     const izFar = Math.round(DEFAULT_PATCH_GRID_N * 0.9); // tz = 0.8
     const ixCenter = Math.floor(DEFAULT_PATCH_GRID_N / 2); // tx = 0.0
     const farDx = Math.abs(

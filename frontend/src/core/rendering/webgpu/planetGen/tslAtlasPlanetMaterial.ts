@@ -275,7 +275,7 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
       const desertCol = uLandLow.mul(vec3(1.16, 1.06, 0.86));
       const sandTint = mix(uLandLow.mul(1.18), vec3(0.78, 0.73, 0.59), 0.45);
       const landCol = mix(uLandLow, desertCol, aridMask.mul(float(1.0).sub(landSnowMask))).toVar();
-      landCol.assign(mix(landCol, uLandHigh, smoothstep(0.26, 0.84, altNorm)));
+      landCol.assign(mix(landCol, uLandHigh, smoothstep(0.16, 0.88, altNorm)));
       landCol.assign(mix(landCol, mix(uLandLow, floraShade, 0.46), scrubMask.mul(float(1.0).sub(landSnowMask))));
       landCol.assign(mix(landCol, floraShade, lushMask.mul(float(1.0).sub(landSnowMask))));
       landCol.assign(mix(landCol, sandTint, beachMask.mul(0.72)));
@@ -355,7 +355,7 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
         const landRamp = mix(
           vec3(0.22, 0.56, 0.28),
           mix(vec3(0.68, 0.62, 0.36), vec3(0.96, 0.98, 1.0), smoothstep(0.38, 0.95, altNorm)),
-          smoothstep(0.0, 0.55, altNorm)
+          smoothstep(0.0, 0.60, altNorm)
         );
         outRgb.assign(mix(landRamp, oceanRamp, oceanMask));
       }).ElseIf(uDisplayLayer.equal(uint(3)), () => {

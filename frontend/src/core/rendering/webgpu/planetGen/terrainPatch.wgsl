@@ -51,6 +51,7 @@ struct TerrainUniforms {
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
 @group(0) @binding(1) var<storage, read> patchXZ: array<vec2<f32>>;
 @group(0) @binding(2) var<storage, read> bakedSamples: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> bakedLandforms: array<vec4<f32>>;
 
 // Seamless power-of-two periodic 3D value noise using bitwise wrap (`& mask`).
 // Eliminates negative-modulo edge cases and stays 100% locked across 16 m anchor snaps.
@@ -89,6 +90,7 @@ struct VSOut {
   @location(2) sampleXYZ: vec3<f32>, // (elevation, temperatureK, moisture) — NO cloud .w
   @location(3) dir3D: vec3<f32>,
   @location(4) metricPos: vec3<f32>,
+  @location(5) landform: vec4<f32>, // (lavaGlow, fissureDepth, craterEjecta, mountainRidge)
 };
 
 @vertex
@@ -142,6 +144,7 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VSOut {
   out.dir3D = dir3D;
   out.metricPos =
     u.anchorMetricMod.xyz + u.east.xyz * xz.x + u.north.xyz * xz.y + u.anchorDir.xyz * s4.w;
+  out.landform = bakedLandforms[vid];
   return out;
 }
 
@@ -161,7 +164,11 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let dist = length(in.relPos);
   var N = normalize(in.normalLocal);
   let slope = clamp(1.0 - max(0.0, N.y), 0.0, 1.0);
-  let cliffMask = smoothstep(0.14, 0.42, slope);
+  let cliffMask = smoothstep(0.18, 0.48, slope);
+  let lavaGlow = clamp(in.landform.x, 0.0, 1.0);
+  let fissure = clamp(in.landform.y, 0.0, 1.0);
+  let ejecta = in.landform.z;
+  let mtnRidge = clamp(in.landform.w, 0.0, 1.0);
 
   // Unified crisp shoreline + 6-zone ecological biome transitions (strictly cloud-free on ground!)
   let hasOceanNow = hasLiquid * step(0.001, seaLevel);
@@ -219,13 +226,27 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let desertCol = u.landLow.rgb * vec3<f32>(1.16, 1.06, 0.86);
   let sandTint = mix(u.landLow.rgb * 1.18, vec3<f32>(0.78, 0.73, 0.59), 0.45);
   var landCol = mix(u.landLow.rgb, desertCol, aridMask * (1.0 - landSnowMask));
-  landCol = mix(landCol, u.landHigh.rgb, smoothstep(0.26, 0.84, altNorm));
+  landCol = mix(landCol, u.landHigh.rgb, smoothstep(0.16, 0.88, altNorm));
   landCol = mix(landCol, mix(u.landLow.rgb, floraShade, 0.46), scrubMask * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.8));
   landCol = mix(landCol, floraShade, lushMask * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.85));
   landCol = mix(landCol, sandTint, beachMask * 0.72);
   landCol = landCol * (1.0 - wetShoreMask * 0.28);
   landCol = mix(landCol, mix(u.landHigh.rgb * 0.82, u.ice.rgb * 0.76, 0.42), tundraMask * 0.60);
   landCol = mix(landCol, u.ice.rgb, landSnowMask * (1.0 - cliffMask * 0.65));
+
+  // Landform albedo tinting: alpine ridges, crater ejecta/bowls & fissures/ice lineae
+  landCol = mix(landCol, u.landHigh.rgb * 0.90, mtnRidge * 0.45 * (1.0 - landSnowMask * 0.5));
+  let rimDust = max(0.0, ejecta);
+  let bowlDark = min(0.0, ejecta);
+  landCol = mix(landCol, mix(landCol * 1.32, u.ice.rgb, 0.22), rimDust * 0.55);
+  landCol = landCol * (1.0 + bowlDark * 0.28);
+  if (fissure > 0.01) {
+    if (tempK < freezingK - 4.0 && hasFreeze > 0.5) {
+      landCol = mix(landCol, vec3<f32>(0.18, 0.54, 0.78), fissure * 0.72);
+    } else {
+      landCol = landCol * (1.0 - fissure * 0.46);
+    }
+  }
 
   // Snap-invariant periodic metric detail (16 m, 4 m, 1 m) locked to planetary surface
   let mp = in.metricPos;
@@ -254,15 +275,17 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let albedoDetail = n16 * 0.24 * fade16 + n4 * 0.18 * fade4 + n1 * 0.12 * fade1;
   landCol = landCol * clamp(1.0 + albedoDetail, 0.70, 1.30);
 
-  // Delicate shoreline surf / foam ribbon right along the water's edge
+  // Delicate shoreline surf / foam ribbon right along the water's edge (no shelf stipple)
+  let surfFade = 1.0 - smoothstep(800.0, 6000.0, dist);
   let surfBand =
-    (1.0 - smoothstep(0.0, 0.0016, abs(elev - seaLevel))) *
+    (1.0 - smoothstep(0.0, 0.0005, abs(elev - seaLevel))) *
     hasOceanNow *
     (1.0 - isMolten) *
     (1.0 - seaIceMask) *
-    (0.55 + 0.45 * sin(u.cameraMeta.w * 1.4 + n16 * 8.0 + n4 * 3.0));
+    surfFade *
+    (0.65 + 0.35 * sin(u.cameraMeta.w * 1.3 + n16 * 5.0));
   var biomeCol = mix(landCol, waterCol, oceanMask);
-  biomeCol = mix(biomeCol, mix(u.ice.rgb, vec3<f32>(0.94, 0.97, 1.0), 0.5), surfBand * 0.58);
+  biomeCol = mix(biomeCol, mix(u.ice.rgb, vec3<f32>(0.94, 0.97, 1.0), 0.5), surfBand * 0.34);
   let iceMask = max(seaIceMask, landSnowMask);
   let oceanCol = oceanBase;
   if (isNoSurface > 0.5) {
@@ -333,9 +356,17 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     lit = lit + starTint * spec;
   }
 
-  // Self-luminous molten magma seas
+  // Self-luminous molten magma seas + volcanic caldera/channel/fissure lava
   if (isMolten > 0.5 && hasLiquid > 0.5) {
     lit = max(lit, oceanCol * oceanMask * 1.05);
+  }
+  if (lavaGlow > 0.01) {
+    let magmaCol = mix(
+      vec3<f32>(1.45, 0.34, 0.04),
+      vec3<f32>(1.95, 1.25, 0.36),
+      smoothstep(0.55, 1.0, lavaGlow)
+    );
+    lit = max(lit, magmaCol * lavaGlow);
   }
 
   // Gentle highlight roll-off so sunlit glacial ice slopes keep crisp shading detail

@@ -1,11 +1,16 @@
-// Zook Astro — Stage 5 High-Resolution Terrain Patch Compute Bake Pass (WGSL)
+// Zook Astro — Stage 5 High-Resolution Terrain & Landform Compute Bake Pass (WGSL)
 //
 // Concatenated after `samplePlanet.wgsl` at compile time. Evaluates `samplePlanet`
-// ONCE per vertex only when `anchorDir` or planet parameters change, layers 4
-// deterministic metric-scale high-resolution octaves (3.8 km, 720 m, plus f32-exact
-// periodic 128 m & 32 m octaves that never quantize on large planets), applies a
-// smooth hypsometric coastal shelf on liquid worlds, and exports the exact center
-// 11×11 height window for smooth First-Person camera ground tracking.
+// ONCE per vertex only when `anchorDir` or planet parameters change, applies a
+// C¹-smooth hypsometric coastal shelf, layers Nyquist-safe metric octaves, and
+// synthesizes all 5 procedural landform families directly on the GPU:
+//   1. Alpine mountains, badland terraces & wind-swept dunes
+//   2. Tectonic fissures, rift canyons & cryotectonic ice lineae
+//   3. Volcanic cones, shield volcanoes & active calderas w/ radial lava channels
+//   4. Pressure-scaled impact craters w/ raised rims, bowls & central peaks
+//   5. Organic archipelago islands, volcanic atolls & coastal sea stacks
+//
+// Exports `bakedSamples`, `bakedLandforms`, and the `11×11` `centerHeights` window.
 
 struct TerrainBakeUniforms {
   // 0..63 (exact 64-byte PlanetParams)
@@ -16,7 +21,7 @@ struct TerrainBakeUniforms {
   east: vec4<f32>,
   // 96..111 (.xyz = north, .w = 0.0)
   north: vec4<f32>,
-  // 112..127 (hasLiquid, isNoSurface, 0.0, 0.0)
+  // 112..127 (hasLiquid, isNoSurface, pressureBar, isMolten)
   flags: vec4<f32>,
   // 128..143 (.xyz = f64 (anchorDir * R) mod 16384.0, .w = 16384.0)
   anchorMetricMod: vec4<f32>,
@@ -26,6 +31,7 @@ struct TerrainBakeUniforms {
 @group(0) @binding(1) var<storage, read> patchXZ: array<vec2<f32>>;
 @group(0) @binding(2) var<storage, read_write> bakedSamples: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read_write> centerHeights: array<f32>;
+@group(0) @binding(4) var<storage, read_write> bakedLandforms: array<vec4<f32>>;
 
 // Power-of-two periodic 3D value noise wrapping seamlessly across `16384 m`.
 fn noise3DPeriodicBake(p: vec3<f32>, mask: i32, seed: u32) -> f32 {
@@ -90,6 +96,49 @@ fn ridgedFbm3DPeriodicBake(p_in: vec3<f32>, baseMask: i32, seed: u32, octaves: i
   return value / max(norm, 1e-5);
 }
 
+// Compact periodic 3D Voronoi cell query (3×3×3 wrapped by `& mask`).
+// Returns vec4<f32>(minDist, cellHashA, cellHashB, atan2(delta.z, delta.x)).
+fn evalPeriodicVoronoi3D(p: vec3<f32>, mask: i32, seed: u32) -> vec4<f32> {
+  let base = floor(p);
+  let bx = i32(base.x);
+  let by = i32(base.y);
+  let bz = i32(base.z);
+
+  var minDist: f32 = 10.0;
+  var secondDist: f32 = 10.0;
+  var bestA: f32 = 0.0;
+  var bestB: f32 = 0.0;
+  var bestAng: f32 = 0.0;
+
+  for (var dz: i32 = -1; dz <= 1; dz = dz + 1) {
+    for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
+      for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
+        let ix = bx + dx;
+        let iy = by + dy;
+        let iz = bz + dz;
+        let wx = ix & mask;
+        let wy = iy & mask;
+        let wz = iz & mask;
+        let jitter = hash3vec(wx, wy, wz, seed) * 0.60 + vec3<f32>(0.20);
+        let site = vec3<f32>(f32(ix), f32(iy), f32(iz)) + jitter;
+        let delta = p - site;
+        let dist = length(delta);
+        if (dist < minDist) {
+          secondDist = minDist;
+          minDist = dist;
+          bestA = hash3f(wx, wy, wz, seed + 409u);
+          bestB = hash3f(wx, wy, wz, seed + 827u);
+          bestAng = atan2(delta.z, delta.x);
+        } else if (dist < secondDist) {
+          secondDist = dist;
+        }
+      }
+    }
+  }
+  // Pack cell-border fade smoothly into `bestAng`? No — return borderDist via helper!
+  return vec4<f32>(minDist, bestA, bestB, clamp(secondDist - minDist, 0.0, 1.0));
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let stride = u32(bake.east.w + 0.5);
@@ -109,51 +158,219 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let metricP = bake.anchorMetricMod.xyz + bake.east.xyz * xz.x + bake.north.xyz * xz.y;
   let s = samplePlanet(dir3D, bake.planet);
 
-  // Isotropic radial Nyquist attenuation (crisp near camera, band-limited to smooth horizon)
+  // Smooth overlapping radial Nyquist falloffs (>= 4 vertices per shortest wavelength)
   let r = length(xz);
-  let wMicro = 1.0 - smoothstep(140.0, 520.0, r);
-  let wCrag = 1.0 - smoothstep(900.0, 3200.0, r);
-  let wHill = 1.0 - smoothstep(5500.0, 22000.0, r);
-  let wMeso = 1.0 - smoothstep(32000.0, 95000.0, r);
+  let wMicro = 1.0 - smoothstep(45.0, 420.0, r);
+  let wCrag = 1.0 - smoothstep(220.0, 3800.0, r);
+  let wHill = 1.0 - smoothstep(2500.0, 22000.0, r);
+  let wMeso = 1.0 - smoothstep(18000.0, 95000.0, r);
 
-  // Macro/meso spherical octaves + f32-exact snap-invariant periodic local octaves
-  let mesoRidge = ridgedFbm3D(dir3D * (metricR / 3800.0), seed + 1409u, 4) - 0.42;
-  let localHill = fbm3D(dir3D * (metricR / 720.0), seed + 1877u, 4) - 0.5;
-  let cragRidge = ridgedFbm3DPeriodicBake(metricP * (1.0 / 128.0), 127, seed + 2503u, 3) - 0.40;
-  let microBump = fbm3DPeriodicBake(metricP * (1.0 / 32.0), 511, seed + 3187u, 3) - 0.5;
+  // Macro/meso spherical octaves + f32-exact snap-invariant 2-octave local detail
+  let mesoRidge = ridgedFbm3D(dir3D * (metricR / 3800.0), seed + 1409u, 3) - 0.42;
+  let localHill = fbm3D(dir3D * (metricR / 720.0), seed + 1877u, 3) - 0.5;
+  let cragRidge = ridgedFbm3DPeriodicBake(metricP * (1.0 / 128.0), 127, seed + 2503u, 2) - 0.40;
+  let microBump = fbm3DPeriodicBake(metricP * (1.0 / 32.0), 511, seed + 3187u, 2) - 0.5;
+
+  let pressureBar = bake.flags.z;
+  let isMolten = bake.flags.w;
+  let isNoSurface = bake.flags.y > 0.5;
 
   var elevRefined: f32 = s.r;
   var tempRefined: f32 = s.g;
   var moistRefined: f32 = s.b;
   var heightM: f32 = 0.0;
+  var lavaGlow: f32 = 0.0;
+  var fissureDepth: f32 = 0.0;
+  var craterEjecta: f32 = 0.0;
+  var mountainRidge: f32 = 0.0;
 
-  if (bake.flags.y > 0.5) {
+  if (isNoSurface) {
     heightM = (fbm3D(dir3D * 42.0, seed + 613u, 3) - 0.5) * 420.0 + localHill * 95.0 * wHill;
   } else {
     let seaLevel = bake.planet.seaLevel;
     let ridgeK = clamp(bake.planet.ridgeStrength, 0.25, 1.8);
+    let hasSea = bake.flags.x > 0.5 && seaLevel > 0.001;
     let coastDetail =
-      (mesoRidge * 0.0065 * wMeso + localHill * 0.0048 * wHill + cragRidge * 0.0016 * wCrag) *
+      (mesoRidge * 0.0065 * wMeso + localHill * 0.0048 * wHill + cragRidge * 0.0014 * wCrag) *
       (0.75 + 0.35 * ridgeK);
     elevRefined = clamp(s.r + coastDetail, 0.0, 1.0);
 
-    let hasSea = bake.flags.x > 0.5 && seaLevel > 0.001;
+    // Grid A (2048 m cells) & Grid B (512 m cells) — shared across islands, volcanoes & craters
+    let vorA = evalPeriodicVoronoi3D(metricP * (1.0 / 2048.0), 7, seed + 9103u);
+    let vorB = select(
+      vec4<f32>(10.0, 0.0, 0.0, 0.0),
+      evalPeriodicVoronoi3D(metricP * (1.0 / 512.0), 31, seed + 9419u),
+      wCrag > 0.01
+    );
+
+    // 5. Archipelago Islands & Coastal Sea Stacks (lifts organic land cleanly through seaLevel)
+    var islandLiftM: f32 = 0.0;
+    if (hasSea && elevRefined <= seaLevel + 0.018 && elevRefined > seaLevel - 0.22) {
+      let shelfW = smoothstep(seaLevel - 0.22, seaLevel - 0.05, elevRefined) * wHill;
+      if (vorA.y < 0.28) {
+        let iRad = 0.20 + vorA.z * 0.20;
+        let iShape = 1.0 - smoothstep(0.0, iRad, vorA.x + localHill * 0.09);
+        let iSmooth = iShape * iShape * shelfW;
+        if (iSmooth > 0.001) {
+          elevRefined = max(elevRefined, seaLevel + iSmooth * (0.045 + vorA.z * 0.055) - 0.008 * (1.0 - iSmooth));
+          islandLiftM = islandLiftM + iSmooth * (40.0 + vorA.z * 280.0);
+        }
+      }
+      if (wCrag > 0.01 && elevRefined > seaLevel - 0.09 && vorB.y < 0.18) {
+        let sRad = 0.16 + vorB.z * 0.18;
+        let sShape = 1.0 - smoothstep(0.0, sRad, vorB.x + microBump * 0.05);
+        let sSmooth = sShape * sShape * wCrag;
+        if (sSmooth > 0.001) {
+          elevRefined = max(elevRefined, seaLevel + sSmooth * 0.028 - 0.004 * (1.0 - sSmooth));
+          islandLiftM = islandLiftM + sSmooth * (12.0 + vorB.z * 63.0);
+        }
+      }
+    }
+
     let isSea = hasSea && elevRefined <= seaLevel;
     let altNorm = clamp((elevRefined - seaLevel) / max(0.01, 1.0 - seaLevel), 0.0, 1.0);
 
-    // Smooth hypsometric shelf on liquid worlds so beaches slope gently into water
+    // C¹-smooth hypsometric coastal shelf on liquid worlds; continuous power curve on dry worlds
+    let sT = clamp(altNorm / 0.16, 0.0, 1.0);
+    let shelfT = sT * sT * (3.0 - 2.0 * sT);
+    let macroShelf = (altNorm * 0.10 * shelfT + pow(altNorm, 1.85) * 0.90) * 12000.0;
+    let macroDry = pow(altNorm, 1.2) * 12000.0;
+    let macroH = select(macroDry, macroShelf, hasSea);
+
     let coastalRamp = select(1.0, smoothstep(0.0, 0.14, altNorm), hasSea);
     let reliefGain = (coastalRamp * coastalRamp) * (0.38 + 1.12 * altNorm) * (0.55 + 0.55 * ridgeK);
     let detailMeters =
-      (mesoRidge * 340.0 * wMeso +
-        localHill * 145.0 * wHill +
-        cragRidge * 52.0 * wCrag +
-        microBump * 14.0 * wMicro) *
+      (mesoRidge * 320.0 * wMeso +
+        localHill * 140.0 * wHill +
+        cragRidge * 18.0 * wCrag +
+        microBump * 1.4 * wMicro) *
       reliefGain;
-    let macroLinear = ((elevRefined - seaLevel) / max(0.01, 1.0 - seaLevel)) * 12000.0;
-    let macroShelf = altNorm * (0.22 + 0.78 * altNorm) * 12000.0;
-    let macroH = select(macroLinear, macroShelf, hasSea);
-    heightM = select(macroH + detailMeters, 0.0, isSea);
+
+    var landH = macroH + detailMeters + islandLiftM;
+
+    // 1. Alpine Mountains, Mesas / Badland Terraces & Desert Wind Dunes
+    let mtnGate = smoothstep(0.18, 0.68, altNorm) * ridgeK * coastalRamp;
+    let mtnMeso = pow(clamp(mesoRidge + 0.42, 0.0, 1.0), 1.65) * 480.0 * wMeso;
+    let mtnCrag = pow(clamp(cragRidge + 0.40, 0.0, 1.0), 1.5) * 45.0 * wCrag;
+    landH = landH + (mtnMeso + mtnCrag) * mtnGate;
+    mountainRidge = clamp(((mtnMeso / 360.0) + (mtnCrag / 45.0)) * mtnGate, 0.0, 1.0);
+
+    let mesaGate =
+      smoothstep(0.14, 0.24, altNorm) *
+      (1.0 - smoothstep(0.46, 0.62, altNorm)) *
+      (1.0 - smoothstep(0.22, 0.40, s.b)) *
+      coastalRamp;
+    landH = landH + sin(macroH * 0.025) * 16.0 * wHill * mesaGate;
+
+    let duneGate =
+      smoothstep(0.015, 0.08, pressureBar) *
+      (1.0 - smoothstep(0.16, 0.34, s.b)) *
+      (1.0 - smoothstep(0.20, 0.42, altNorm)) *
+      coastalRamp;
+    let duneWave = pow(sin(metricP.x * 0.026 + metricP.z * 0.011 + localHill * 4.5) * 0.5 + 0.5, 1.6) - 0.5;
+    landH = landH + duneWave * 14.0 * wCrag * duneGate;
+
+    // 2. Tectonic Fissures, Rift Canyons & Cryotectonic Ice Lineae
+    let fissureActive =
+      bake.planet.tectonicMode == 0u ||
+      bake.planet.tectonicMode == 2u ||
+      bake.planet.tectonicMode == 3u ||
+      isMolten > 0.5 ||
+      s.g < 255.0;
+    if (fissureActive && !isSea) {
+      let fWarp = (fbm3D(dir3D * (metricR / 5500.0), seed + 8011u, 3) - 0.5) * 0.38;
+      let fDist = abs(
+        fbm3D(dir3D * (metricR / 3000.0) + vec3<f32>(fWarp, -fWarp * 0.7, fWarp * 0.5), seed + 8111u, 3) - 0.5
+      );
+      let fRaw = 1.0 - smoothstep(0.0, 0.030, fDist);
+      let fCarve = fRaw * fRaw * wHill * coastalRamp;
+      landH = landH - fCarve * 260.0;
+      fissureDepth = clamp(fCarve, 0.0, 1.0);
+      if (isMolten > 0.5 || bake.planet.tectonicMode == 3u) {
+        lavaGlow = max(lavaGlow, smoothstep(0.55, 0.95, fCarve));
+      }
+    }
+
+    // 3. Volcanic Cones, Shield Volcanoes & Active Calderas (Grid A, border-safe!)
+    var volcProb: f32 = 0.05;
+    if (isMolten > 0.5 || bake.planet.tectonicMode == 3u) {
+      volcProb = 0.42;
+    } else if (bake.planet.tectonicMode == 0u && ridgeK > 0.35) {
+      volcProb = 0.16;
+    }
+    let edgeFadeA = smoothstep(0.0, 0.09, vorA.w);
+    let edgeFadeB = smoothstep(0.0, 0.09, vorB.w);
+    let isVolcCell = vorA.y < volcProb;
+    let canVolc = !isSea || (hasSea && elevRefined > seaLevel - 0.14);
+    if (isVolcCell && canVolc && wHill > 0.01) {
+      let vRad = 0.24 + vorA.z * 0.12;
+      let uv = vorA.x / vRad;
+      if (uv < 1.15) {
+        let vH = (420.0 + vorA.z * 540.0) * wHill * edgeFadeA;
+        // True concave stratovolcano profile (sweeping gentle flanks rising to a sharp caldera rim)
+        let cone = pow(max(0.0, 1.0 - uv / 1.15), 2.15) * vH;
+        let calderaDip = (1.0 - smoothstep(0.0, 0.20, uv)) * vH * 0.38;
+        landH = landH + cone - calderaDip;
+        if (hasSea && cone > 35.0) {
+          elevRefined = max(elevRefined, seaLevel + smoothstep(35.0, 420.0, cone) * 0.08);
+        }
+        mountainRidge = max(mountainRidge, (1.0 - smoothstep(0.15, 0.85, uv)) * edgeFadeA * 0.82);
+
+        // Only emit glowing lava on genuinely molten/volcanic worlds (never dormant/airless)
+        let isActiveVolc = isMolten > 0.5 || bake.planet.tectonicMode == 3u;
+        if (isActiveVolc) {
+          let pool = (1.0 - smoothstep(0.06, 0.16, uv)) * edgeFadeA;
+          let flowPhase = metricP.x * 0.012 + metricP.z * 0.015 + localHill * 4.2;
+          let flowChan = smoothstep(0.68, 0.88, sin(flowPhase));
+          let flankMask = smoothstep(0.14, 0.24, uv) * (1.0 - smoothstep(0.75, 1.05, uv)) * edgeFadeA;
+          lavaGlow = max(lavaGlow, max(pool, flowChan * flankMask * 0.78));
+        }
+      }
+    }
+
+    // 4. Pressure-Scaled Impact Craters (raised rims, bowls & central peaks, border-safe)
+    var craterProm: f32 = 0.0;
+    if (!isSea && isMolten < 0.5) {
+      if (pressureBar < 0.02) {
+        craterProm = 0.85;
+      } else if (pressureBar < 0.35) {
+        craterProm = 0.45;
+      } else {
+        craterProm = 0.10;
+      }
+    }
+    if (craterProm > 0.01) {
+      // Hero craters (non-volcano Grid A cells)
+      if (!isVolcCell && vorA.y > 1.0 - craterProm * 0.55 && wHill > 0.01) {
+        let cRad = 0.20 + vorA.z * 0.16;
+        let uc = vorA.x / cRad;
+        if (uc < 1.38) {
+          let cDepth = (140.0 + vorA.z * 200.0) * wHill * edgeFadeA;
+          let bowl = 1.0 - smoothstep(0.0, 0.82, uc);
+          let peak = select(0.0, (1.0 - smoothstep(0.0, 0.28, uc)) * cDepth * 0.48, vorA.z > 0.45);
+          let rim = smoothstep(0.58, 0.88, uc) * (1.0 - smoothstep(0.88, 1.38, uc));
+          landH = landH - bowl * cDepth + peak + rim * cDepth * 0.42;
+          craterEjecta = clamp(craterEjecta + (rim * 0.92 - bowl * 0.58) * edgeFadeA, -1.0, 1.0);
+        }
+      }
+      // Secondary craters (Grid B)
+      if (wCrag > 0.01 && craterProm > 0.15 && vorB.y > 1.0 - craterProm * 0.45) {
+        let sRad = 0.16 + vorB.z * 0.16;
+        let us = vorB.x / sRad;
+        if (us < 1.38) {
+          let sDepth = (28.0 + vorB.z * 48.0) * wCrag * edgeFadeB;
+          let sBowl = 1.0 - smoothstep(0.0, 0.82, us);
+          let sRim = smoothstep(0.58, 0.88, us) * (1.0 - smoothstep(0.88, 1.38, us));
+          landH = landH - sBowl * sDepth + sRim * sDepth * 0.40;
+          craterEjecta = clamp(craterEjecta + (sRim * 0.72 - sBowl * 0.42) * edgeFadeB, -1.0, 1.0);
+        }
+      }
+    }
+
+    // Guarantee C¹-smooth shoreline entry into 0 m water (zero vertical cliff kinks)
+    let shoreEntry = select(1.0, smoothstep(seaLevel, seaLevel + 0.008, elevRefined), hasSea);
+    let finalIsSea = hasSea && elevRefined <= seaLevel;
+    heightM = select(landH * shoreEntry, 0.0, finalIsSea);
 
     let dElev = elevRefined - s.r;
     tempRefined = max(
@@ -165,12 +382,18 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
       mesoRidge * 0.10 * wMeso -
       cragRidge * 0.06 * wCrag;
     let landBlend = select(1.0, smoothstep(seaLevel, seaLevel + 0.032, elevRefined), hasSea);
-    moistRefined = select(clamp(s.b + moistLocal * landBlend, 0.02, 0.98), 1.0, isSea);
+    moistRefined = select(clamp(s.b + moistLocal * landBlend, 0.02, 0.98), 1.0, finalIsSea);
   }
 
   let curDrop = (xz.x * xz.x + xz.y * xz.y) * (0.5 * invR);
   let finalH = heightM - curDrop;
   bakedSamples[idx] = vec4<f32>(elevRefined, tempRefined, moistRefined, finalH);
+  bakedLandforms[idx] = vec4<f32>(
+    clamp(lavaGlow, 0.0, 1.0),
+    clamp(fissureDepth, 0.0, 1.0),
+    clamp(craterEjecta, -1.0, 1.0),
+    clamp(mountainRidge, 0.0, 1.0)
+  );
 
   let centerIdx = stride / 2u;
   if (

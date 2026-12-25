@@ -21,6 +21,12 @@ import samplePlanetWgsl from './samplePlanet.wgsl?raw';
 import terrainPatchComputeWgsl from './terrainPatchCompute.wgsl?raw';
 import terrainPatchWgsl from './terrainPatch.wgsl?raw';
 import terrainSkyDomeWgsl from './terrainSkyDome.wgsl?raw';
+import terrainTreesWgsl from './terrainTrees.wgsl?raw';
+import {
+  TREE_MAX_INSTANCES,
+  TREE_VERTEX_STRIDE,
+  createProceduralTreeMesh,
+} from './terrainTreeMesh';
 import { packPlanetParams, createPlanetParamsBuffer, type PlanetParams } from './planetParams';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
 import {
@@ -77,8 +83,13 @@ interface SharedTerrainResources {
   skyPipeline: GPURenderPipeline;
   bakePipeline: GPUComputePipeline;
   terrainPipeline: GPURenderPipeline;
+  treePlacePipeline: GPUComputePipeline;
+  treeRenderPipeline: GPURenderPipeline;
   patchXZBuf: GPUBuffer;
   indexBuf: GPUBuffer;
+  treeVertexBuf: GPUBuffer;
+  treeIndexBuf: GPUBuffer;
+  treeIndexCount: number;
   centerGridCoords: Float32Array;
   indexCount: number;
   vertexCount: number;
@@ -108,7 +119,7 @@ function getOrCreateSharedTerrainResources(
 ): Promise<SharedTerrainResources | null> {
   if (cachedResourcesPromise) return cachedResourcesPromise;
   cachedResourcesPromise = (async () => {
-    const [skyMod, bakeMod, terrainMod] = await Promise.all([
+    const [skyMod, bakeMod, terrainMod, treeMod] = await Promise.all([
       compileShaderOrThrow(
         ctx.device,
         'terrainSkyDomeModule',
@@ -124,9 +135,14 @@ function getOrCreateSharedTerrainResources(
         'terrainPatchModule',
         `${samplePlanetWgsl}\n${terrainPatchWgsl}`
       ),
+      compileShaderOrThrow(
+        ctx.device,
+        'terrainTreesModule',
+        `${samplePlanetWgsl}\n${terrainTreesWgsl}`
+      ),
     ]);
 
-    const [skyPipeline, bakePipeline, terrainPipeline] = await Promise.all([
+    const [skyPipeline, bakePipeline, terrainPipeline, treePlacePipeline, treeRenderPipeline] = await Promise.all([
       ctx.device.createRenderPipelineAsync({
         label: 'terrainSkyDomePipeline',
         layout: 'auto',
@@ -156,6 +172,36 @@ function getOrCreateSharedTerrainResources(
           depthCompare: 'less',
         },
       }),
+      ctx.device.createComputePipelineAsync({
+        label: 'terrainTreePlacePipeline',
+        layout: 'auto',
+        compute: { module: treeMod, entryPoint: 'cs_place_trees' },
+      }),
+      ctx.device.createRenderPipelineAsync({
+        label: 'terrainTreeRenderPipeline',
+        layout: 'auto',
+        vertex: {
+          module: treeMod,
+          entryPoint: 'vs_tree',
+          buffers: [
+            {
+              arrayStride: TREE_VERTEX_STRIDE,
+              attributes: [
+                { shaderLocation: 0, offset: 0, format: 'float32x3' },
+                { shaderLocation: 1, offset: 12, format: 'float32x3' },
+                { shaderLocation: 2, offset: 24, format: 'float32x2' },
+              ],
+            },
+          ],
+        },
+        fragment: { module: treeMod, entryPoint: 'fs_tree', targets: [{ format: ctx.format }] },
+        primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
+        depthStencil: {
+          format: 'depth24plus',
+          depthWriteEnabled: true,
+          depthCompare: 'less',
+        },
+      }),
     ]);
 
     const mesh = createTerrainPatchMesh();
@@ -174,12 +220,32 @@ function getOrCreateSharedTerrainResources(
     });
     ctx.device.queue.writeBuffer(indexBuf, 0, mesh.indices.buffer);
 
+    const treeMesh = createProceduralTreeMesh();
+    const treeVertexBuf = ctx.device.createBuffer({
+      label: 'terrainTreeVertexBuf',
+      size: treeMesh.vertices.byteLength,
+      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+    });
+    ctx.device.queue.writeBuffer(treeVertexBuf, 0, treeMesh.vertices.buffer);
+
+    const treeIndexBuf = ctx.device.createBuffer({
+      label: 'terrainTreeIndexBuf',
+      size: treeMesh.indices.byteLength,
+      usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
+    });
+    ctx.device.queue.writeBuffer(treeIndexBuf, 0, treeMesh.indices.buffer);
+
     return {
       skyPipeline,
       bakePipeline,
       terrainPipeline,
+      treePlacePipeline,
+      treeRenderPipeline,
       patchXZBuf,
       indexBuf,
+      treeVertexBuf,
+      treeIndexBuf,
+      treeIndexCount: treeMesh.indexCount,
       centerGridCoords: mesh.centerGridCoords,
       indexCount: mesh.indexCount,
       vertexCount: mesh.vertexCount,
@@ -259,6 +325,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       orbitDistM: number;
       fpYaw: number;
       fpPitch: number;
+      fpFovDeg: number;
       lastSeed: number;
       lastInitLat: number;
       lastInitLon: number;
@@ -282,6 +349,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       orbitDistM: 12000,
       fpYaw: 0.0,
       fpPitch: -0.05,
+      fpFovDeg: 52,
       lastSeed: params.planetSeed,
       lastInitLat: initialCoords.lat,
       lastInitLon: initialCoords.lon,
@@ -342,6 +410,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       skyBuf: GPUBuffer;
       bakeBuf: GPUBuffer;
       bakedSamplesBuf: GPUBuffer;
+      bakedLandformsBuf: GPUBuffer;
+      treeInstancesBuf: GPUBuffer;
       centerHeightsGpuBuf: GPUBuffer;
       centerHeightsReadBuf: GPUBuffer;
       centerReadInFlight: boolean;
@@ -350,6 +420,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       skyBG: GPUBindGroup;
       bakeBG: GPUBindGroup;
       terrainBG: GPUBindGroup;
+      treePlaceBG: GPUBindGroup;
+      treeRenderBG: GPUBindGroup;
       depthTex: GPUTexture | null;
       depthW: number;
       depthH: number;
@@ -409,6 +481,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       s.orbitDistM = 12000;
       s.fpYaw = 0.0;
       s.fpPitch = -0.05;
+      s.fpFovDeg = 52;
     };
 
     useImperativeHandle(ref, () => ({
@@ -468,6 +541,16 @@ export const TerrainViewportCanvas = React.forwardRef<
           size: res.vertexCount * 16,
           usage: GPUBufferUsage.STORAGE,
         });
+        const bakedLandformsBuf = ctx.device.createBuffer({
+          label: 'terrainBakedLandformsBuf',
+          size: res.vertexCount * 16,
+          usage: GPUBufferUsage.STORAGE,
+        });
+        const treeInstancesBuf = ctx.device.createBuffer({
+          label: 'terrainTreeInstancesBuf',
+          size: TREE_MAX_INSTANCES * 32,
+          usage: GPUBufferUsage.STORAGE,
+        });
         const centerHeightsGpuBuf = ctx.device.createBuffer({
           label: 'terrainCenterHeightsGpuBuf',
           size: 512, // 11×11 f32 (484 bytes) rounded up to 512 bytes
@@ -493,6 +576,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             { binding: 1, resource: { buffer: res.patchXZBuf } },
             { binding: 2, resource: { buffer: bakedSamplesBuf } },
             { binding: 3, resource: { buffer: centerHeightsGpuBuf } },
+            { binding: 4, resource: { buffer: bakedLandformsBuf } },
           ],
         });
         const terrainBG = ctx.device.createBindGroup({
@@ -501,6 +585,24 @@ export const TerrainViewportCanvas = React.forwardRef<
             { binding: 0, resource: { buffer: terrainBuf } },
             { binding: 1, resource: { buffer: res.patchXZBuf } },
             { binding: 2, resource: { buffer: bakedSamplesBuf } },
+            { binding: 3, resource: { buffer: bakedLandformsBuf } },
+          ],
+        });
+        const treePlaceBG = ctx.device.createBindGroup({
+          layout: res.treePlacePipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: terrainBuf } },
+            { binding: 1, resource: { buffer: res.patchXZBuf } },
+            { binding: 2, resource: { buffer: bakedSamplesBuf } },
+            { binding: 3, resource: { buffer: bakedLandformsBuf } },
+            { binding: 4, resource: { buffer: treeInstancesBuf } },
+          ],
+        });
+        const treeRenderBG = ctx.device.createBindGroup({
+          layout: res.treeRenderPipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: terrainBuf } },
+            { binding: 1, resource: { buffer: treeInstancesBuf } },
           ],
         });
         const skyStaging = new ArrayBuffer(256);
@@ -514,6 +616,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           skyBuf,
           bakeBuf,
           bakedSamplesBuf,
+          bakedLandformsBuf,
+          treeInstancesBuf,
           centerHeightsGpuBuf,
           centerHeightsReadBuf,
           centerReadInFlight: false,
@@ -522,6 +626,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           skyBG,
           bakeBG,
           terrainBG,
+          treePlaceBG,
+          treeRenderBG,
           depthTex: null,
           depthW: 0,
           depthH: 0,
@@ -555,6 +661,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           g.skyBuf.destroy();
           g.bakeBuf.destroy();
           g.bakedSamplesBuf.destroy();
+          g.bakedLandformsBuf.destroy();
+          g.treeInstancesBuf.destroy();
           g.centerHeightsGpuBuf.destroy();
           g.centerHeightsReadBuf.destroy();
           g.terrainBuf.destroy();
@@ -718,7 +826,13 @@ export const TerrainViewportCanvas = React.forwardRef<
           p.onHeadingChange?.(headingDeg);
         }
 
-        buildPerspectiveMatrix((52 * Math.PI) / 180, w / h, nearM, farM, g.projMat);
+        buildPerspectiveMatrix(
+          ((p.cameraMode === 'overview' ? 52 : s.fpFovDeg) * Math.PI) / 180,
+          w / h,
+          nearM,
+          farM,
+          g.projMat
+        );
         multiplyMat4(g.projMat, g.viewMat, g.vpMat);
         invertMat4(g.vpMat, g.invVpMat);
 
@@ -790,12 +904,16 @@ export const TerrainViewportCanvas = React.forwardRef<
           p.params.ridgeStrength.toFixed(4),
           p.palette.hasLiquid ? 1 : 0,
           p.palette.isNoSurface ? 1 : 0,
+          p.palette.isMolten ? 1 : 0,
+          p.palette.hasBiosphere ? 1 : 0,
+          p.pressureBar.toFixed(3),
           Math.round(p.resolvedRadiusM),
           s.frame.anchorDir[0].toFixed(7),
           s.frame.anchorDir[1].toFixed(7),
           s.frame.anchorDir[2].toFixed(7),
         ].join('|');
 
+        const drawTrees = p.palette.hasBiosphere && !p.palette.isNoSurface && !p.palette.isMolten;
         const enc = g.ctx.device.createCommandEncoder();
         let shouldMapCenter = false;
         if (bakeKey !== g.lastBakeKey) {
@@ -808,8 +926,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           bf[24] = s.frame.north[0]; bf[25] = s.frame.north[1]; bf[26] = s.frame.north[2]; bf[27] = 0;
           bf[28] = p.palette.hasLiquid ? 1.0 : 0.0;
           bf[29] = p.palette.isNoSurface ? 1.0 : 0.0;
-          bf[30] = 0;
-          bf[31] = 0;
+          bf[30] = p.pressureBar;
+          bf[31] = p.palette.isMolten ? 1.0 : 0.0;
           const bakeMetricMod = computeAnchorMetricMod(s.frame.anchorDir, p.resolvedRadiusM, 16384);
           bf[32] = bakeMetricMod[0];
           bf[33] = bakeMetricMod[1];
@@ -822,6 +940,11 @@ export const TerrainViewportCanvas = React.forwardRef<
           cPass.setBindGroup(0, g.bakeBG);
           const wg = Math.ceil(g.res.gridStride / 8);
           cPass.dispatchWorkgroups(wg, wg, 1);
+          if (drawTrees) {
+            cPass.setPipeline(g.res.treePlacePipeline);
+            cPass.setBindGroup(0, g.treePlaceBG);
+            cPass.dispatchWorkgroups(8, 8, 1); // 64×64 = 4096 candidates
+          }
           cPass.end();
 
           if (!g.centerReadInFlight) {
@@ -859,6 +982,15 @@ export const TerrainViewportCanvas = React.forwardRef<
         pass.setIndexBuffer(g.res.indexBuf, 'uint32');
         pass.drawIndexed(g.res.indexCount);
 
+        // Draw GPU-instanced procedural trees / xenoflora on habitable biosphere land
+        if (drawTrees) {
+          pass.setPipeline(g.res.treeRenderPipeline);
+          pass.setBindGroup(0, g.treeRenderBG);
+          pass.setVertexBuffer(0, g.res.treeVertexBuf);
+          pass.setIndexBuffer(g.res.treeIndexBuf, 'uint32');
+          pass.drawIndexed(g.res.treeIndexCount, TREE_MAX_INSTANCES);
+        }
+
         pass.end();
         g.ctx.device.queue.submit([enc.finish()]);
 
@@ -885,6 +1017,26 @@ export const TerrainViewportCanvas = React.forwardRef<
         window.removeEventListener('keyup', onKeyUp);
       };
     }, [gpuReady]);
+
+    // Non-passive native wheel listener so scrolling zooms instead of scrolling the window
+    useEffect(() => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const onNativeWheel = (e: WheelEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const s = stateRef.current;
+        const p = latestPropsRef.current;
+        const dy = clamp(e.deltaY, -300, 300);
+        if (p.cameraMode === 'overview') {
+          s.orbitDistM = clamp(s.orbitDistM * Math.exp(dy * 0.0014), 120, 85000);
+        } else {
+          s.fpFovDeg = clamp(s.fpFovDeg * Math.exp(dy * 0.001), 22, 72);
+        }
+      };
+      canvas.addEventListener('wheel', onNativeWheel, { passive: false });
+      return () => canvas.removeEventListener('wheel', onNativeWheel);
+    }, []);
 
     const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -942,23 +1094,18 @@ export const TerrainViewportCanvas = React.forwardRef<
       sampleGroundHeight(false);
     };
 
-    const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-      const s = stateRef.current;
-      const p = latestPropsRef.current;
-      if (p.cameraMode === 'overview') {
-        s.orbitDistM = clamp(s.orbitDistM * Math.exp(e.deltaY * 0.0014), 350, 85000);
-      }
-    };
-
     return (
       <canvas
         ref={canvasRef}
-        className={className ? `touch-none cursor-grab active:cursor-grabbing ${className}` : 'w-full h-full block touch-none cursor-grab active:cursor-grabbing'}
+        className={
+          className
+            ? `touch-none overscroll-none cursor-grab active:cursor-grabbing ${className}`
+            : 'w-full h-full block touch-none overscroll-none cursor-grab active:cursor-grabbing'
+        }
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        onWheel={handleWheel}
         onContextMenu={(e) => e.preventDefault()}
       />
     );
