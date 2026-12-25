@@ -1,6 +1,6 @@
 {
   "projects": {
     "default": "zook-astro",
-    "stage": "zookastro-stage"
+    "stage": "zook-astro"
   }
 }

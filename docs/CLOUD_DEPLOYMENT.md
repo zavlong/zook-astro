@@ -36,7 +36,7 @@ Zook Astro mirrors the CompanySmith and TreeFarm Google Cloud architecture: **Fi
 Preview the validated `gcloud` commands first:
 
 ```bash
-./scripts/provision-gcp-free-db-vm.sh --dry-run --project zookastro-stage --env stage --zone us-east1-b
+./scripts/provision-gcp-free-db-vm.sh --dry-run --project zook-astro --env stage --zone us-east1-b
 ```
 
 Run it when ready to provision, then follow the printed post-install commands to:
@@ -48,7 +48,7 @@ Run it when ready to provision, then follow the printed post-install commands to
 
 ## Step 2: Secret Manager Secrets
 
-Create these secrets in each GCP project (`zookastro-stage` / `zookastro-prod`) and grant `roles/secretmanager.secretAccessor` to `zookastro-runtime@<PROJECT_ID>.iam.gserviceaccount.com`:
+Create these secrets in each GCP project (`zook-astro` (`990008392270`) / `zookastro-prod`) and grant `roles/secretmanager.secretAccessor` to `zookastro-runtime@<PROJECT_ID>.iam.gserviceaccount.com`:
 
 | Secret Name | Env Var | Notes |
 | :--- | :--- | :--- |
@@ -64,11 +64,11 @@ Create these secrets in each GCP project (`zookastro-stage` / `zookastro-prod`) 
 
 Deployment uses **keyless Workload Identity Federation (WIF)**. Configure these in GitHub **Settings → Environments** for `staging` (and `production` when ready):
 
-**Secrets:**
-- `GCP_PROJECT_ID` (e.g. `zookastro-stage`)
-- `FIREBASE_PROJECT_ID` (defaults to `GCP_PROJECT_ID` if omitted)
-- `WIF_PROVIDER` (full Workload Identity Pool Provider resource name)
-- `WIF_SERVICE_ACCOUNT` (deploy service account email)
+**Secrets (or Variables fallback):**
+- `GCP_PROJECT_ID` (defaults to `zook-astro` in `.github/workflows/ci-deploy.yml`)
+- `FIREBASE_PROJECT_ID` (defaults to `zook-astro` in `.github/workflows/ci-deploy.yml`)
+- `WIF_PROVIDER` (full Workload Identity Pool Provider resource name — required once provisioned in GCP project `zook-astro` / `990008392270`)
+- `WIF_SERVICE_ACCOUNT` (deploy service account email — required once provisioned in GCP project `zook-astro` / `990008392270`)
 
 **Variables (optional defaults shown):**
 - `GCP_REGION` (`us-east1`)

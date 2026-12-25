@@ -169,3 +169,24 @@ func TestSectorFiltersAndSMBH2525(t *testing.T) {
 		t.Fatalf("SMBH system should not match ob filter")
 	}
 }
+
+func TestRoundFixedHalfTieParity(t *testing.T) {
+	a1, b1 := 10.15, 2.8
+	a2, b2 := 10.45, 2.8
+	cases := []struct {
+		x      float64
+		digits int
+		want   float64
+	}{
+		{a1 + b1, 1, 12.9},
+		{a2 - b2, 1, 7.6},
+		{0.25, 1, 0.3},
+		{-0.25, 1, -0.3},
+		{1.125, 2, 1.13},
+	}
+	for _, tc := range cases {
+		if got := RoundFixed(tc.x, tc.digits); got != tc.want {
+			t.Fatalf("RoundFixed(%v, %d) = %v, want %v", tc.x, tc.digits, got, tc.want)
+		}
+	}
+}

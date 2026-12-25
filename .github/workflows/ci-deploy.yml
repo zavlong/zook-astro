@@ -97,14 +97,14 @@ jobs:
       - name: Check Cloud / Firebase deployment configuration
         id: config
         env:
-          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID || vars.GCP_PROJECT_ID || 'zook-astro' }}
           GCP_REGION: ${{ vars.GCP_REGION || 'us-east1' }}
-          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
-          WIF_PROVIDER: ${{ secrets.WIF_PROVIDER }}
-          WIF_SERVICE_ACCOUNT: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID || vars.FIREBASE_PROJECT_ID || 'zook-astro' }}
+          WIF_PROVIDER: ${{ secrets.WIF_PROVIDER || vars.WIF_PROVIDER }}
+          WIF_SERVICE_ACCOUNT: ${{ secrets.WIF_SERVICE_ACCOUNT || vars.WIF_SERVICE_ACCOUNT }}
         run: |
-          if [[ -z "$GCP_PROJECT_ID" || -z "$WIF_PROVIDER" || -z "$WIF_SERVICE_ACCOUNT" ]]; then
-            echo "::notice::Skipping cloud deploy for ${{ steps.target.outputs.env }}: configure GCP_PROJECT_ID, WIF_PROVIDER, WIF_SERVICE_ACCOUNT, and FIREBASE_PROJECT_ID in GitHub Environment '${{ (steps.target.outputs.env == 'prod') && 'production' || 'staging' }}'."
+          if [[ -z "$WIF_PROVIDER" || -z "$WIF_SERVICE_ACCOUNT" ]]; then
+            echo "::notice::Skipping cloud deploy for ${{ steps.target.outputs.env }} (project defaults to '${GCP_PROJECT_ID}'): configure WIF_PROVIDER and WIF_SERVICE_ACCOUNT in GitHub Environment '${{ (steps.target.outputs.env == 'prod') && 'production' || 'staging' }}' once provisioned in GCP."
             echo "ready=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -114,8 +114,8 @@ jobs:
         if: steps.config.outputs.ready == 'true'
         uses: google-github-actions/auth@v2
         with:
-          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
-          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER || vars.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT || vars.WIF_SERVICE_ACCOUNT }}
 
       - name: Setup Cloud SDK
         if: steps.config.outputs.ready == 'true'
@@ -126,8 +126,8 @@ jobs:
         env:
           TARGET_ENV: ${{ steps.target.outputs.env }}
           RUNTIME_APP_ENV: ${{ steps.target.outputs.runtime_app_env }}
-          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
-          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID || secrets.GCP_PROJECT_ID }}
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID || vars.GCP_PROJECT_ID || 'zook-astro' }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID || vars.FIREBASE_PROJECT_ID || 'zook-astro' }}
           GCP_REGION: ${{ vars.GCP_REGION || 'us-east1' }}
           APP_DOMAIN: ${{ vars.APP_DOMAIN || 'zook.astro' }}
           ALLOWED_ORIGINS: ${{ vars.ALLOWED_ORIGINS }}
@@ -157,7 +157,7 @@ jobs:
         if: steps.config.outputs.ready == 'true'
         env:
           TARGET_ENV: ${{ steps.target.outputs.env }}
-          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID || secrets.GCP_PROJECT_ID }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID || vars.FIREBASE_PROJECT_ID || 'zook-astro' }}
           GCP_REGION: ${{ vars.GCP_REGION || 'us-east1' }}
         run: |
           python3 - <<'PY'

@@ -3,6 +3,7 @@ package sector
 import (
 	"fmt"
 	"math"
+	"math/big"
 	"strconv"
 	"strings"
 )
@@ -48,11 +49,16 @@ func RoundFixed(x float64, digits int) float64 {
 	if digits <= 6 && math.Abs(x) < 1e9 {
 		scaled := x * pow
 		if math.Abs(scaled-math.Trunc(scaled)) == 0.5 {
-			v := math.Round(scaled) / pow
-			if v == 0 {
-				return 0
+			if r := new(big.Rat).SetFloat64(x); r != nil {
+				r.Mul(r, big.NewRat(int64(pow), 1))
+				if r.Denom().IsInt64() && r.Denom().Int64() == 2 {
+					v := math.Round(scaled) / pow
+					if v == 0 {
+						return 0
+					}
+					return v
+				}
 			}
-			return v
 		}
 	}
 	s := strconv.FormatFloat(x, 'f', digits, 64)
