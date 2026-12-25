@@ -2,13 +2,14 @@
  * Data synthesis & backend API hydration hook for PlanetarySurfaceExplorer.
  */
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { RealisticPlanetBody, RealisticPlanetaryZone } from '../../../../core/data/starSystemData';
 import { resolveHostStarForBody } from '../../../../core/data/starSystemHelpers';
 import type { RealisticMoon, RealisticStarNode } from '../../../../types/astrophysics';
 import type { PlanetaryEcosystemSummary, PlanetaryFungiSummary } from '../../../../core/data/botanicalSpecimenData';
 import { surfaceApi } from '../../../../core/api/surfaceApi';
 import {
+  computeSurfaceModelCacheKey,
   generatePlanetarySurfaceModel,
   getCachedPlanetarySurfaceModel,
   type PlanetarySurfaceModel,
@@ -31,6 +32,11 @@ export function useSurfaceExplorerData(params: {
 }) {
   const { planet, moon, zone, stars, selectedCoords, needsGoldbergGrid } = params;
 
+  const cacheKey = useMemo(
+    () => computeSurfaceModelCacheKey(planet, moon, zone, stars),
+    [planet, moon, zone, stars]
+  );
+
   const [surfaceModel, setSurfaceModel] = useState<PlanetarySurfaceModel | null>(() =>
     getCachedPlanetarySurfaceModel(planet, moon, zone, stars)
   );
@@ -42,9 +48,16 @@ export function useSurfaceExplorerData(params: {
     'Synthesizing spherical topography & pixel biomes...'
   );
 
+  const inputsRef = useRef({ planet, moon, zone, stars });
+  inputsRef.current = { planet, moon, zone, stars };
+  const lastSynthKeyRef = useRef<string | null>(surfaceModel ? cacheKey : null);
+
+  // Keyed strictly on `cacheKey` so telemetry merges or UI state switches NEVER re-run synthesis.
   useEffect(() => {
-    const currentCached = getCachedPlanetarySurfaceModel(planet, moon, zone, stars);
-    if (currentCached && surfaceModel === currentCached) {
+    const { planet: p, moon: m, zone: z, stars: s } = inputsRef.current;
+    const currentCached = getCachedPlanetarySurfaceModel(p, m, z, s);
+    if (lastSynthKeyRef.current === cacheKey && currentCached) {
+      setSurfaceModel((prev) => prev ?? currentCached);
       setIsSynthesizing(false);
       return;
     }
@@ -61,8 +74,12 @@ export function useSurfaceExplorerData(params: {
         requestAnimationFrame(() => {
           if (isCancelled) return;
           try {
-            const model = currentCached || generatePlanetarySurfaceModel(planet, moon, zone, stars);
+            const latest = inputsRef.current;
+            const model =
+              currentCached ||
+              generatePlanetarySurfaceModel(latest.planet, latest.moon, latest.zone, latest.stars);
             if (!isCancelled) {
+              lastSynthKeyRef.current = cacheKey;
               setSurfaceModel(model);
               setIsSynthesizing(false);
             }
@@ -75,7 +92,7 @@ export function useSurfaceExplorerData(params: {
     }, 25);
 
     surfaceApi
-      .fetchSurfaceModelCached({ planet, moon, zone, stars })
+      .fetchSurfaceModelCached({ planet: p, moon: m, zone: z, stars: s })
       .then((res) => {
         if (isCancelled || !res?.telemetry) return;
         setSurfaceModel((prev) => (prev ? { ...prev, ...res.telemetry } : prev));
@@ -86,7 +103,7 @@ export function useSurfaceExplorerData(params: {
       isCancelled = true;
       clearTimeout(timer);
     };
-  }, [planet, moon, zone, stars, surfaceModel]);
+  }, [cacheKey]);
 
   useEffect(() => {
     if (!needsGoldbergGrid || !surfaceModel || goldbergGrid) return;

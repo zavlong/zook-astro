@@ -1,5 +1,5 @@
 /**
- * Diagnostic data-layer color evaluators (Topography, Temperature, Moisture, Plates)
+ * Diagnostic data-layer color evaluators (Topography, Temperature, Moisture)
  * for 2D & 3D planetary surface visualization.
  */
 
@@ -156,56 +156,4 @@ export function evaluateMoistureColor(
   }
   const t = (moist - 0.65) / 0.35;
   return [Math.round(58 - t * 32), Math.round(164 - t * 28), Math.round(138 + t * 62)];
-}
-
-export function evaluateTectonicPlatesColor(
-  surfaceModel: PlanetarySurfaceModel,
-  width: number,
-  gx: number,
-  gy: number,
-  idx: number,
-  xLeft: number,
-  xRight: number,
-  yUp: number,
-  yDown: number
-): [number, number, number] {
-  const pId = surfaceModel.tectonicPlateGrid[idx];
-  const pLeft = surfaceModel.tectonicPlateGrid[gy * width + xLeft];
-  const pRight = surfaceModel.tectonicPlateGrid[gy * width + xRight];
-  const pUp = surfaceModel.tectonicPlateGrid[yUp * width + gx];
-  const pDown = surfaceModel.tectonicPlateGrid[yDown * width + gx];
-  const colors = [
-    [212, 72, 68],
-    [64, 142, 218],
-    [218, 168, 52],
-    [168, 74, 212],
-    [58, 192, 198],
-    [222, 118, 54],
-    [142, 122, 96],
-    [112, 128, 148],
-    [92, 178, 104],
-    [196, 92, 148],
-  ];
-  const cCenter = colors[Math.abs(pId) % colors.length];
-  const cLeft = colors[Math.abs(pLeft) % colors.length];
-  const cRight = colors[Math.abs(pRight) % colors.length];
-  const cUp = colors[Math.abs(pUp) % colors.length];
-  const cDown = colors[Math.abs(pDown) % colors.length];
-  const diffCount =
-    (pId !== pLeft ? 1 : 0) +
-    (pId !== pRight ? 1 : 0) +
-    (pId !== pUp ? 1 : 0) +
-    (pId !== pDown ? 1 : 0);
-  const avgR = cCenter[0] * 0.44 + (cLeft[0] + cRight[0] + cUp[0] + cDown[0]) * 0.14;
-  const avgG = cCenter[1] * 0.44 + (cLeft[1] + cRight[1] + cUp[1] + cDown[1]) * 0.14;
-  const avgB = cCenter[2] * 0.44 + (cLeft[2] + cRight[2] + cUp[2] + cDown[2]) * 0.14;
-  if (diffCount > 0 && surfaceModel.platesCount > 0) {
-    const glow = Math.min(0.32, diffCount * 0.11);
-    return [
-      Math.min(255, Math.round(avgR * (1 - glow) + 245 * glow)),
-      Math.min(255, Math.round(avgG * (1 - glow) + 195 * glow)),
-      Math.min(255, Math.round(avgB * (1 - glow) + 110 * glow)),
-    ];
-  }
-  return [Math.round(avgR), Math.round(avgG), Math.round(avgB)];
 }

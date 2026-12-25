@@ -11,6 +11,10 @@ import {
   createTSLStarCoronaMaterial,
   createTSLPlanetMaterial,
   createTSLOrreryPlanetMaterial,
+  DUMMY_PLANET_DIFFUSE_TEX,
+  DUMMY_PLANET_SPECULAR_TEX,
+  DUMMY_PLANET_CLOUD_TEX,
+  DUMMY_PLANET_NIGHT_TEX,
   createTSLPlanetAtmosphereMaterial,
   createTSLPlanetRingMaterial,
   createTSLCityLightsShellMaterial,
@@ -89,14 +93,52 @@ describe('TSL Stellar, Planetary & Cloud Materials', () => {
       specularTexture: tex,
       nightTexture: tex,
       cloudTexture: tex,
-      cloudOpacity: 0.6,
+      cloudCoverage: 0.6,
+      displayLayer: 0,
+      overlayFlags: 0,
       starColorHex: '#fff5d6',
       planetType: 'Habitable Ocean',
     });
+    const planet2 = createTSLPlanetMaterial({
+      diffuseTexture: tex,
+      displayLayer: 3,
+      overlayFlags: 3,
+      cloudCoverage: 0.25,
+      starColorHex: '#ffd7a8',
+      planetType: 'Gas Giant',
+    });
     expect(planet.material.isNodeMaterial).toBe(true);
+    // Shared module-level pipeline — zero recompile across layer/type/overlay switches.
+    expect(planet.material.colorNode).toBe(planet2.material.colorNode);
     planet.updateSunPosition(new THREE.Vector3(10, 0, 0));
     expect(planet.uniforms.sunPosition.value.x).toBe(10);
+    planet.uniforms.displayLayer.value = 2;
+    planet.uniforms.cloudCoverage.value = 0.42;
+    planet.uniforms.overlayFlags.value = 3;
+    expect(planet.material.userData.displayLayer).toBe(2);
+    expect(planet.material.userData.cloudCoverage).toBe(0.42);
+    expect(planet.uniforms.cloudOpacity.value).toBe(0.42);
+    expect(planet.material.userData.overlayFlags).toBe(3);
+
+    // Anti-aliasing guard: all 4 texture slots must hold strictly distinct UUIDs even when same tex passed.
+    const slotUuids = [
+      (planet.material.userData.diffuseMap as THREE.Texture).uuid,
+      (planet.material.userData.specularMap as THREE.Texture).uuid,
+      (planet.material.userData.cloudMap as THREE.Texture).uuid,
+      (planet.material.userData.nightMap as THREE.Texture).uuid,
+    ];
+    expect(new Set(slotUuids).size).toBe(4);
+
+    const dummyUuids = [
+      DUMMY_PLANET_DIFFUSE_TEX.uuid,
+      DUMMY_PLANET_SPECULAR_TEX.uuid,
+      DUMMY_PLANET_CLOUD_TEX.uuid,
+      DUMMY_PLANET_NIGHT_TEX.uuid,
+    ];
+    expect(new Set(dummyUuids).size).toBe(4);
+
     planet.dispose();
+    planet2.dispose();
 
     const orreryPlanet = createTSLOrreryPlanetMaterial({
       albedoMap: tex,

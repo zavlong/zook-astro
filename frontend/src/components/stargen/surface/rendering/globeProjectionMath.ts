@@ -12,6 +12,7 @@ export function hash2DGlobe(x: number, y: number, seed: number): number {
 
 export interface RenderProjectedGlobeOptions {
   activeLayer?: SurfaceMapLayerType;
+  cloudCoverage?: number;
   showCloudsOverlay?: boolean;
   showGrid?: boolean;
   rotYaw?: number;

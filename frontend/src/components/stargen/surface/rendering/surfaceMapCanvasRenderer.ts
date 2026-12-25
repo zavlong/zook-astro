@@ -1,52 +1,111 @@
 /**
  * Zook Astro — 2D Equirectangular Surface Map Canvas Renderer
  *
- * Rendering layer: rasterizes `PlanetarySurfaceModel` into a 720x360 pixel buffer and
- * draws it onto a 2D `<canvas>` with optional Goldberg hex borders, graticule, and marker.
+ * Rendering layer:
+ * - `rasterizeEquirectangularLayerPixels`: rasterizes a clean, cloud-free, overlay-free
+ *   720x360 pixel buffer for one `displayLayer` (`0..4`). Cached per model/layer.
+ * - `drawEquirectangularMapCanvas`: composites `cloudCoverage` (on Satellite) and
+ *   pure procedural `overlayFlags` (`HEX_TILES = 1 << 0`, `GRID = 1 << 1`) directly
+ *   without regenerating the planetary model or computing Goldberg topology.
  */
 
-import type { PlanetarySurfaceModel, SurfaceMapLayerType } from '../data/surfaceModelData';
+import {
+  SURFACE_DISPLAY_LAYER,
+  SURFACE_OVERLAY_FLAGS,
+  displayLayerToMapLayer,
+  hasOverlayFlag,
+  type PlanetarySurfaceModel,
+  type SurfaceDisplayLayer,
+} from '../data/surfaceModelData';
 import { evaluateSurfaceMapBilinear } from '../surfaceGenMath';
-import type { GoldbergPlanetaryTile, PlanetaryGoldbergGrid } from '../goldbergTileGrid';
 
-export function rasterizeEquirectangularMapPixels(
+const MAP_WIDTH = 720;
+const MAP_HEIGHT = 360;
+const SQRT3 = 1.7320508075688772;
+const HEX_SCALE = 8.5;
+
+function positiveMod(a: number, b: number): number {
+  const m = a % b;
+  return m < 0 ? m + b : m;
+}
+
+/**
+ * Pure procedural spherical hex border mask (0..1) using cube-face axial hex tiling,
+ * matching the WebGPU TSL shader overlay bit-for-bit in spirit.
+ */
+function sampleProceduralSphericalHexEdge(lonRad: number, latRad: number): number {
+  const cosLat = Math.cos(latRad);
+  const px = cosLat * Math.sin(lonRad);
+  const py = Math.sin(latRad);
+  const pz = cosLat * Math.cos(lonRad);
+
+  const ax = Math.abs(px);
+  const ay = Math.abs(py);
+  const az = Math.abs(pz);
+
+  let u: number;
+  let v: number;
+  if (ax >= ay && ax >= az) {
+    u = pz / ax;
+    v = py / ax;
+  } else if (ay >= ax && ay >= az) {
+    u = px / ay;
+    v = pz / ay;
+  } else {
+    u = px / az;
+    v = py / az;
+  }
+
+  const qx = u * HEX_SCALE;
+  const qy = v * HEX_SCALE;
+  const rx = 1.0;
+  const ry = SQRT3;
+  const hx = 0.5;
+  const hy = SQRT3 * 0.5;
+
+  const ax0 = positiveMod(qx, rx) - hx;
+  const ay0 = positiveMod(qy, ry) - hy;
+  const bx0 = positiveMod(qx - hx, rx) - hx;
+  const by0 = positiveMod(qy - hy, ry) - hy;
+
+  const useA = ax0 * ax0 + ay0 * ay0 <= bx0 * bx0 + by0 * by0;
+  const gx = Math.abs(useA ? ax0 : bx0);
+  const gy = Math.abs(useA ? ay0 : by0);
+
+  const nLen = Math.hypot(rx, ry);
+  const hexDist = Math.max(gx * (rx / nLen) + gy * (ry / nLen), gx);
+
+  const t = Math.max(0, Math.min(1, (hexDist - 0.455) / (0.495 - 0.455)));
+  return t * t * (3 - 2 * t);
+}
+
+export function rasterizeEquirectangularLayerPixels(
   surfaceModel: PlanetarySurfaceModel,
-  activeLayer: SurfaceMapLayerType,
-  showCloudsOverlay: boolean,
-  showTileGrid: boolean,
-  isBlankSurfaceLayer: boolean,
-  goldbergGrid: PlanetaryGoldbergGrid | null
+  displayLayer: SurfaceDisplayLayer,
+  isBlankSurfaceLayer: boolean
 ): Uint8ClampedArray {
-  const width = 720;
-  const height = 360;
-  const buf = new Uint8ClampedArray(width * height * 4);
-  const topo = showTileGrid && goldbergGrid ? goldbergGrid.topology : null;
+  const buf = new Uint8ClampedArray(MAP_WIDTH * MAP_HEIGHT * 4);
+  if (isBlankSurfaceLayer) {
+    for (let i = 0; i < MAP_WIDTH * MAP_HEIGHT; i++) {
+      const pIdx = i * 4;
+      buf[pIdx] = 10;
+      buf[pIdx + 1] = 15;
+      buf[pIdx + 2] = 26;
+      buf[pIdx + 3] = 255;
+    }
+    return buf;
+  }
 
-  for (let y = 0; y < height; y++) {
-    const mapY = (y / height) * 180;
-    for (let x = 0; x < width; x++) {
-      const mapX = (x / width) * 360;
-      const pIdx = (y * width + x) * 4;
-      const texel = evaluateSurfaceMapBilinear(surfaceModel, mapX, mapY, activeLayer, showCloudsOverlay, true);
-      let r = texel.r;
-      let g = texel.g;
-      let b = texel.b;
-
-      if (topo && !isBlankSurfaceLayer) {
-        const hIdx = y * width + x;
-        if (topo.hiResIsBorder[hIdx] === 1) {
-          const tId = topo.hiResTileId[hIdx];
-          const isPent = topo.cells[tId].isPentagon;
-          const alpha = isPent ? 0.42 : 0.26;
-          r = Math.round(r * (1 - alpha) + (isPent ? 251 : 226) * alpha);
-          g = Math.round(g * (1 - alpha) + (isPent ? 191 : 232) * alpha);
-          b = Math.round(b * (1 - alpha) + (isPent ? 36 : 240) * alpha);
-        }
-      }
-
-      buf[pIdx] = r;
-      buf[pIdx + 1] = g;
-      buf[pIdx + 2] = b;
+  const layerKey = displayLayerToMapLayer(displayLayer);
+  for (let y = 0; y < MAP_HEIGHT; y++) {
+    const mapY = (y / MAP_HEIGHT) * 180;
+    for (let x = 0; x < MAP_WIDTH; x++) {
+      const mapX = (x / MAP_WIDTH) * 360;
+      const pIdx = (y * MAP_WIDTH + x) * 4;
+      const texel = evaluateSurfaceMapBilinear(surfaceModel, mapX, mapY, layerKey, 0, true);
+      buf[pIdx] = texel.r;
+      buf[pIdx + 1] = texel.g;
+      buf[pIdx + 2] = texel.b;
       buf[pIdx + 3] = 255;
     }
   }
@@ -54,85 +113,93 @@ export function rasterizeEquirectangularMapPixels(
 }
 
 export interface DrawEquirectangularMapOptions {
-  showGrid: boolean;
-  showTileGrid: boolean;
+  surfaceModel: PlanetarySurfaceModel;
+  displayLayer: SurfaceDisplayLayer;
+  cloudCoverage: number;
+  overlayFlags: number;
   isBlankSurfaceLayer: boolean;
-  goldbergGrid: PlanetaryGoldbergGrid | null;
   selectedCoords: { lat: number; lon: number };
-  selectedTile: GoldbergPlanetaryTile | null;
-  hoveredTile: GoldbergPlanetaryTile | null;
 }
 
 export function drawEquirectangularMapCanvas(
   canvas: HTMLCanvasElement,
-  baseMapPixels: Uint8ClampedArray,
+  baseLayerPixels: Uint8ClampedArray,
   options: DrawEquirectangularMapOptions
 ): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
 
-  const width = 720;
-  const height = 360;
-  if (canvas.width !== width) canvas.width = width;
-  if (canvas.height !== height) canvas.height = height;
+  if (canvas.width !== MAP_WIDTH) canvas.width = MAP_WIDTH;
+  if (canvas.height !== MAP_HEIGHT) canvas.height = MAP_HEIGHT;
 
-  const imgData = ctx.createImageData(width, height);
+  const imgData = ctx.createImageData(MAP_WIDTH, MAP_HEIGHT);
   const data = imgData.data;
-  data.set(baseMapPixels);
+  data.set(baseLayerPixels);
 
   const {
-    showGrid,
-    showTileGrid,
+    surfaceModel,
+    displayLayer,
+    cloudCoverage,
+    overlayFlags,
     isBlankSurfaceLayer,
-    goldbergGrid,
     selectedCoords,
-    selectedTile,
-    hoveredTile,
   } = options;
 
-  if (showTileGrid && goldbergGrid && !isBlankSurfaceLayer && selectedTile) {
-    const topo = goldbergGrid.topology;
-    const selTileId = selectedTile.tileId;
-    const hovTileId = hoveredTile?.tileId ?? -1;
+  const showClouds =
+    displayLayer === SURFACE_DISPLAY_LAYER.SATELLITE &&
+    !surfaceModel.isNoSurface &&
+    cloudCoverage > 0.001;
 
-    for (let y = 0; y < height; y++) {
-      const yDown = Math.min(height - 1, y + 1);
-      const rowOff = y * width;
-      const downOff = yDown * width;
-      for (let x = 0; x < width; x++) {
-        const hIdx = rowOff + x;
-        const tId = topo.hiResTileId[hIdx];
-        const isBorder = topo.hiResIsBorder[hIdx] === 1;
+  const showHexTiles =
+    hasOverlayFlag(overlayFlags, SURFACE_OVERLAY_FLAGS.HEX_TILES) && !isBlankSurfaceLayer;
 
-        if (!isBorder && tId !== selTileId && tId !== hovTileId) continue;
+  const showGrid = hasOverlayFlag(overlayFlags, SURFACE_OVERLAY_FLAGS.GRID);
 
-        const pIdx = hIdx * 4;
-        const r = data[pIdx];
-        const g = data[pIdx + 1];
-        const b = data[pIdx + 2];
+  if (showClouds || showHexTiles) {
+    const cloudGrid = surfaceModel.cloudGrid;
+    const atmoRgb = surfaceModel.atmospherePalette.atmoRgb;
+    const cloudRgb = surfaceModel.atmospherePalette.cloudRgb;
+    const atmoTintWeight = cloudCoverage * 0.24;
 
-        if (isBorder) {
-          const xRight = (x + 1) % width;
-          const tRight = topo.hiResTileId[rowOff + xRight];
-          const tDown = topo.hiResTileId[downOff + x];
-          if (tId === selTileId || tRight === selTileId || tDown === selTileId) {
-            data[pIdx] = Math.round(r * 0.15 + 56 * 0.85);
-            data[pIdx + 1] = Math.round(g * 0.15 + 189 * 0.85);
-            data[pIdx + 2] = Math.round(b * 0.15 + 248 * 0.85);
-          } else if (hovTileId >= 0 && (tId === hovTileId || tRight === hovTileId || tDown === hovTileId)) {
-            data[pIdx] = Math.round(r * 0.2 + 250 * 0.8);
-            data[pIdx + 1] = Math.round(g * 0.2 + 204 * 0.8);
-            data[pIdx + 2] = Math.round(b * 0.2 + 21 * 0.8);
-          }
-        } else if (tId === selTileId) {
-          data[pIdx] = Math.round(r * 0.85 + 56 * 0.15);
-          data[pIdx + 1] = Math.round(g * 0.85 + 189 * 0.15);
-          data[pIdx + 2] = Math.round(b * 0.85 + 248 * 0.15);
-        } else if (tId === hovTileId) {
-          data[pIdx] = Math.round(r * 0.9 + 250 * 0.1);
-          data[pIdx + 1] = Math.round(g * 0.9 + 204 * 0.1);
-          data[pIdx + 2] = Math.round(b * 0.9 + 21 * 0.1);
+    for (let y = 0; y < MAP_HEIGHT; y++) {
+      const cy = Math.min(179, y >> 1);
+      const latRad = ((90 - ((y + 0.5) / MAP_HEIGHT) * 180) * Math.PI) / 180;
+      const rowOff = y * MAP_WIDTH;
+      const cRowOff = cy * 360;
+
+      for (let x = 0; x < MAP_WIDTH; x++) {
+        const pIdx = (rowOff + x) * 4;
+        let r = data[pIdx];
+        let g = data[pIdx + 1];
+        let b = data[pIdx + 2];
+
+        if (showClouds) {
+          const cx = x >> 1;
+          const cVal = cloudGrid[cRowOff + cx] ?? 0;
+          r = r * (1 - atmoTintWeight) + atmoRgb[0] * atmoTintWeight;
+          g = g * (1 - atmoTintWeight) + atmoRgb[1] * atmoTintWeight;
+          b = b * (1 - atmoTintWeight) + atmoRgb[2] * atmoTintWeight;
+
+          const cloudAlpha = Math.min(0.95, cloudCoverage * Math.pow(Math.max(0, cVal), 0.85) * 0.92);
+          r = r * (1 - cloudAlpha) + cloudRgb[0] * cloudAlpha;
+          g = g * (1 - cloudAlpha) + cloudRgb[1] * cloudAlpha;
+          b = b * (1 - cloudAlpha) + cloudRgb[2] * cloudAlpha;
         }
+
+        if (showHexTiles) {
+          const lonRad = ((((x + 0.5) / MAP_WIDTH) * 360 - 180) * Math.PI) / 180;
+          const edgeMask = sampleProceduralSphericalHexEdge(lonRad, latRad);
+          if (edgeMask > 0.01) {
+            const alpha = edgeMask * 0.34;
+            r = r * (1 - alpha) + 214 * alpha;
+            g = g * (1 - alpha) + 232 * alpha;
+            b = b * (1 - alpha) + 250 * alpha;
+          }
+        }
+
+        data[pIdx] = Math.round(r);
+        data[pIdx + 1] = Math.round(g);
+        data[pIdx + 2] = Math.round(b);
       }
     }
   }
@@ -140,41 +207,41 @@ export function drawEquirectangularMapCanvas(
   ctx.putImageData(imgData, 0, 0);
 
   if (showGrid) {
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
     ctx.lineWidth = 1;
 
     for (let lat = -60; lat <= 60; lat += 30) {
-      const y = ((90 - lat) / 180) * height;
+      if (lat === 0) continue;
+      const y = ((90 - lat) / 180) * MAP_HEIGHT;
       ctx.beginPath();
       ctx.moveTo(0, y);
-      ctx.lineTo(width, y);
+      ctx.lineTo(MAP_WIDTH, y);
       ctx.stroke();
     }
 
-    for (let lon = -120; lon <= 120; lon += 60) {
-      const x = ((lon + 180) / 360) * width;
+    for (let lon = -150; lon <= 150; lon += 30) {
+      if (lon === 0) continue;
+      const x = ((lon + 180) / 360) * MAP_WIDTH;
       ctx.beginPath();
       ctx.moveTo(x, 0);
-      ctx.lineTo(x, height);
+      ctx.lineTo(x, MAP_HEIGHT);
       ctx.stroke();
     }
 
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.4)';
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.42)';
     ctx.beginPath();
-    ctx.moveTo(0, height * 0.5);
-    ctx.lineTo(width, height * 0.5);
+    ctx.moveTo(0, MAP_HEIGHT * 0.5);
+    ctx.lineTo(MAP_WIDTH, MAP_HEIGHT * 0.5);
     ctx.stroke();
 
     ctx.beginPath();
-    ctx.moveTo(width * 0.5, 0);
-    ctx.lineTo(width * 0.5, height);
+    ctx.moveTo(MAP_WIDTH * 0.5, 0);
+    ctx.lineTo(MAP_WIDTH * 0.5, MAP_HEIGHT);
     ctx.stroke();
   }
 
-  const markerLon = showTileGrid && selectedTile ? selectedTile.centerLon : selectedCoords.lon;
-  const markerLat = showTileGrid && selectedTile ? selectedTile.centerLat : selectedCoords.lat;
-  const markerX = ((markerLon + 180) / 360) * width;
-  const markerY = ((90 - markerLat) / 180) * height;
+  const markerX = ((selectedCoords.lon + 180) / 360) * MAP_WIDTH;
+  const markerY = ((90 - selectedCoords.lat) / 180) * MAP_HEIGHT;
 
   ctx.strokeStyle = '#38bdf8';
   ctx.lineWidth = 2.2;

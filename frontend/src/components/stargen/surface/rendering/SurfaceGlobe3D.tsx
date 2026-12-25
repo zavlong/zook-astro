@@ -1,10 +1,15 @@
 /**
  * Zook Astro — Full-Bleed 60fps WebGPU 3D Planetary Surface Globe (`SurfaceGlobe3D`)
  *
- * Interactive 64×64 WebGPU sphere textured live from `baseMapPixels` with TSL
- * solar-terminator & ocean-specular lighting, outer Rayleigh/Mie atmosphere shell,
- * optional animated cloud deck & planetary ring disc, glowing lat/lon pin beacon,
- * deep-space pinpoint starfield, and exact 3D raycast single/double-tap picking.
+ * Persistent zero-recompile WebGPU sphere textured live from `baseMapPixels` with
+ * the shared module-level TSL planetary surface material:
+ * - `displayLayer: u32` (`0..4`)
+ * - `cloudCoverage: f32` (`0..1`)
+ * - `overlayFlags: u32` bitmask (`HEX_TILES = 1 << 0`, `GRID = 1 << 1`)
+ *
+ * Materials and textures are allocated ONCE per mount and updated in-place so
+ * switching layers, clouds, overlays, worlds, or views never disposes/recreates
+ * TSL materials or recompiles WGSL pipelines.
  */
 
 import React, { useEffect, useMemo, useRef } from 'react';
@@ -13,7 +18,7 @@ import * as THREE from 'three';
 import { TrackpadOrbitControls } from '../../../../core/rendering/TrackpadOrbitControls';
 import type { RealisticPlanetBody } from '../../../../core/data/starSystemData';
 import type { RealisticMoon } from '../../../../types/astrophysics';
-import type { PlanetarySurfaceModel, SurfaceMapLayerType } from '../data/surfaceModelData';
+import type { PlanetarySurfaceModel, SurfaceDisplayLayer } from '../data/surfaceModelData';
 import {
   WebGPUCanvas,
   createInstancedStarfield,
@@ -31,11 +36,13 @@ export interface SurfaceGlobe3DProps {
   layerHeight?: number;
   planet: RealisticPlanetBody;
   moon?: RealisticMoon | null;
-  activeLayer: SurfaceMapLayerType;
-  showCloudsOverlay: boolean;
+  displayLayer: SurfaceDisplayLayer;
+  cloudCoverage: number;
+  overlayFlags: number;
   selectedCoords: { lat: number; lon: number };
   lightingPreset: SurfaceGlobeLightingPreset;
   autoSpin: boolean;
+  active?: boolean;
   onSelectCoords: (coords: { lat: number; lon: number }) => void;
   onDoubleClickCoords: (coords: { lat: number; lon: number }) => void;
   onUserInteract?: () => void;
@@ -56,12 +63,14 @@ function rgbToHex(rgb: [number, number, number]): string {
   const h = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
   return `#${h(rgb[0])}${h(rgb[1])}${h(rgb[2])}`;
 }
+
 function latLonToLocalVec3(lat: number, lon: number, r: number): THREE.Vector3 {
   const phi = ((lon + 180) / 360) * Math.PI * 2;
   const theta = (1 - (lat + 90) / 180) * Math.PI;
   const sinT = Math.sin(theta);
   return new THREE.Vector3(-r * Math.cos(phi) * sinT, r * Math.cos(theta), r * Math.sin(phi) * sinT);
 }
+
 function localUnitVecToLatLon(localDir: THREE.Vector3): { lat: number; lon: number } {
   const latRaw = (Math.asin(Math.max(-1, Math.min(1, localDir.y))) * 180) / Math.PI;
   let phi = Math.atan2(localDir.z, -localDir.x);
@@ -96,15 +105,13 @@ function paintDiffuseCanvas(
   ctx.fillRect(0, 0, width, height);
 }
 
-function buildSpecularDataTexture(
-  surfaceModel: PlanetarySurfaceModel | null,
-  activeLayer: SurfaceMapLayerType
-): THREE.DataTexture {
+function writeSpecularData(
+  data: Uint8Array,
+  surfaceModel: PlanetarySurfaceModel | null
+): void {
   const w = 360;
   const h = 180;
-  const data = new Uint8Array(w * h * 4);
-  const oceanGlint =
-    activeLayer === 'satellite' && Boolean(surfaceModel?.hasLiquid && !surfaceModel?.isNoSurface);
+  const oceanGlint = Boolean(surfaceModel?.hasLiquid && !surfaceModel?.isNoSurface);
 
   if (oceanGlint && surfaceModel) {
     const sea = surfaceModel.seaLevelNormalized;
@@ -119,44 +126,44 @@ function buildSpecularDataTexture(
         data[idx + 3] = 255;
       }
     }
-  } else {
-    for (let i = 0; i < w * h; i++) {
-      const idx = i * 4;
-      data[idx] = data[idx + 1] = data[idx + 2] = 14;
-      data[idx + 3] = 255;
-    }
+    return;
   }
 
-  const tex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.minFilter = tex.magFilter = THREE.LinearFilter;
-  tex.needsUpdate = true;
-  return tex;
+  for (let i = 0; i < w * h; i++) {
+    const idx = i * 4;
+    data[idx] = data[idx + 1] = data[idx + 2] = 14;
+    data[idx + 3] = 255;
+  }
 }
 
-function buildCloudCanvasTexture(surfaceModel: PlanetarySurfaceModel): THREE.CanvasTexture {
-  const w = 360, h = 180;
-  const canvas = document.createElement('canvas');
-  canvas.width = w; canvas.height = h;
+function paintCloudCanvas(
+  canvas: HTMLCanvasElement,
+  surfaceModel: PlanetarySurfaceModel | null
+): void {
+  const w = 360;
+  const h = 180;
+  if (canvas.width !== w) canvas.width = w;
+  if (canvas.height !== h) canvas.height = h;
   const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const img = ctx.createImageData(w, h);
-    const out = img.data;
-    const [cr, cg, cb] = surfaceModel.atmospherePalette.cloudRgb;
-    const grid = surfaceModel.cloudGrid;
-    for (let i = 0; i < w * h; i++) {
-      const idx = i * 4;
-      out[idx] = cr; out[idx + 1] = cg; out[idx + 2] = cb;
-      out[idx + 3] = Math.round(Math.pow(Math.max(0, Math.min(1, grid[i] ?? 0)), 1.35) * 255);
-    }
-    ctx.putImageData(img, 0, 0);
+  if (!ctx) return;
+
+  if (!surfaceModel || surfaceModel.isNoSurface) {
+    ctx.clearRect(0, 0, w, h);
+    return;
   }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.anisotropy = 4; tex.needsUpdate = true;
-  return tex;
+
+  const img = ctx.createImageData(w, h);
+  const out = img.data;
+  const [cr, cg, cb] = surfaceModel.atmospherePalette.cloudRgb;
+  const grid = surfaceModel.cloudGrid;
+  for (let i = 0; i < w * h; i++) {
+    const idx = i * 4;
+    out[idx] = cr;
+    out[idx + 1] = cg;
+    out[idx + 2] = cb;
+    out[idx + 3] = Math.round(Math.pow(Math.max(0, Math.min(1, grid[i] ?? 0)), 0.85) * 235);
+  }
+  ctx.putImageData(img, 0, 0);
 }
 
 const DeepSpaceStarfield: React.FC = () => {
@@ -233,19 +240,22 @@ const CoordPinBeacon: React.FC<{ coords: { lat: number; lon: number } }> = ({ co
 interface GlobeSceneProps extends Omit<SurfaceGlobe3DProps, 'className'> {
   layerWidth: number;
   layerHeight: number;
+  active: boolean;
 }
 
 const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   surfaceModel, baseMapPixels, layerWidth, layerHeight,
-  planet, moon, activeLayer, showCloudsOverlay,
-  selectedCoords, lightingPreset, autoSpin, onSelectCoords, onDoubleClickCoords, onUserInteract,
+  planet, moon, displayLayer, cloudCoverage, overlayFlags,
+  selectedCoords, lightingPreset, autoSpin, active,
+  onSelectCoords, onDoubleClickCoords, onUserInteract,
 }) => {
   const spinGroupRef = useRef<THREE.Group | null>(null);
   const planetMeshRef = useRef<THREE.Mesh | null>(null);
-  const cloudMeshRef = useRef<THREE.Mesh | null>(null);
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
   const lastTapRef = useRef<number>(0);
+  const elapsedRef = useRef<number>(0);
 
+  // Persistent GPU textures — allocated once per mount, updated strictly in-place.
   const diffuseBundle = useMemo(() => {
     const canvas = document.createElement('canvas');
     paintDiffuseCanvas(canvas, null, layerWidth, layerHeight);
@@ -257,17 +267,46 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
     return { canvas, texture };
   }, [layerWidth, layerHeight]);
 
+  const specularBundle = useMemo(() => {
+    const data = new Uint8Array(360 * 180 * 4);
+    writeSpecularData(data, null);
+    const texture = new THREE.DataTexture(data, 360, 180, THREE.RGBAFormat);
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.ClampToEdgeWrapping;
+    texture.minFilter = texture.magFilter = THREE.LinearFilter;
+    texture.needsUpdate = true;
+    return { data, texture };
+  }, []);
+
+  const cloudBundle = useMemo(() => {
+    const canvas = document.createElement('canvas');
+    paintCloudCanvas(canvas, null);
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.ClampToEdgeWrapping;
+    texture.anisotropy = 4;
+    texture.needsUpdate = true;
+    return { canvas, texture };
+  }, []);
+
+  useEffect(() => () => {
+    diffuseBundle.texture.dispose();
+    specularBundle.texture.dispose();
+    cloudBundle.texture.dispose();
+  }, [diffuseBundle, specularBundle, cloudBundle]);
+
   useEffect(() => {
     paintDiffuseCanvas(diffuseBundle.canvas, baseMapPixels, layerWidth, layerHeight);
     diffuseBundle.texture.needsUpdate = true;
   }, [diffuseBundle, baseMapPixels, layerWidth, layerHeight]);
-  useEffect(() => () => diffuseBundle.texture.dispose(), [diffuseBundle]);
 
-  const specularTex = useMemo(
-    () => buildSpecularDataTexture(surfaceModel, activeLayer),
-    [surfaceModel, activeLayer]
-  );
-  useEffect(() => () => specularTex.dispose(), [specularTex]);
+  useEffect(() => {
+    writeSpecularData(specularBundle.data, surfaceModel);
+    specularBundle.texture.needsUpdate = true;
+    paintCloudCanvas(cloudBundle.canvas, surfaceModel);
+    cloudBundle.texture.needsUpdate = true;
+  }, [surfaceModel, specularBundle, cloudBundle]);
 
   const planetType = useMemo(() => {
     if (surfaceModel?.isMoltenWorld) return 'Lava';
@@ -280,23 +319,59 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   const starColorHex = surfaceModel?.starColorHex || planet.hostStarColorHex || '#fff4e6';
   const sunPos = LIGHTING_SUN_POSITIONS[lightingPreset];
 
+  // Persistent shared-pipeline TSL material — NEVER disposed/recreated on state switches.
   const planetMatHandle = useMemo(
     () => createTSLPlanetMaterial({
       diffuseTexture: diffuseBundle.texture,
-      specularTexture: specularTex,
-      starColorHex,
-      planetType,
+      specularTexture: specularBundle.texture,
+      cloudTexture: cloudBundle.texture,
+      cloudCoverage: 0,
+      cloudSpeed: 0.012,
+      displayLayer: 0,
+      overlayFlags: 0,
+      starColorHex: '#fff4e6',
+      planetType: 'Terrestrial',
       sunPosition: LIGHTING_SUN_POSITIONS.dayside,
     }),
-    [diffuseBundle.texture, specularTex, starColorHex, planetType]
+    [diffuseBundle.texture, specularBundle.texture, cloudBundle.texture]
   );
-  useEffect(() => { planetMatHandle.updateSunPosition(sunPos); }, [planetMatHandle, sunPos]);
   useEffect(() => () => planetMatHandle.dispose(), [planetMatHandle]);
 
-  const atmoHandle = useMemo(() => {
-    const pBar = (moon || planet).pressureBar;
-    const hasAtmo = Boolean(surfaceModel?.isNoSurface) || (pBar !== null && pBar !== undefined && pBar > 0.005);
-    if (!hasAtmo) return null;
+  useEffect(() => {
+    planetMatHandle.uniforms.displayLayer.value = displayLayer >>> 0;
+  }, [planetMatHandle, displayLayer]);
+
+  useEffect(() => {
+    planetMatHandle.uniforms.cloudCoverage.value = surfaceModel?.isNoSurface ? 0 : cloudCoverage;
+  }, [planetMatHandle, surfaceModel?.isNoSurface, cloudCoverage]);
+
+  useEffect(() => {
+    planetMatHandle.uniforms.overlayFlags.value = overlayFlags >>> 0;
+  }, [planetMatHandle, overlayFlags]);
+
+  useEffect(() => {
+    planetMatHandle.uniforms.starColor.value.set(starColorHex);
+  }, [planetMatHandle, starColorHex]);
+
+  useEffect(() => {
+    planetMatHandle.setPlanetType(planetType);
+  }, [planetMatHandle, planetType]);
+
+  useEffect(() => {
+    planetMatHandle.updateSunPosition(sunPos);
+  }, [planetMatHandle, sunPos]);
+
+  // Persistent Rayleigh atmosphere halo shell — updated in-place.
+  const atmoHandle = useMemo(
+    () => createTSLPlanetAtmosphereMaterial('#58acfc', 0.4, LIGHTING_SUN_POSITIONS.dayside),
+    []
+  );
+  useEffect(() => () => atmoHandle.dispose(), [atmoHandle]);
+
+  const pBar = (moon || planet).pressureBar;
+  const hasAtmo = Boolean(surfaceModel?.isNoSurface) || (pBar !== null && pBar !== undefined && pBar > 0.005);
+
+  useEffect(() => {
     const rgb: [number, number, number] = surfaceModel?.isSupercritical
       ? [72, 162, 248]
       : surfaceModel?.isNoSurface
@@ -306,27 +381,14 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
           : [88, 172, 252];
     const opacity = surfaceModel?.isNoSurface
       ? 0.82
-      : Math.min(0.88, Math.max(0.28, 0.3 + (surfaceModel?.cloudOpacity ?? 0.25) * 0.6));
-    return createTSLPlanetAtmosphereMaterial(rgbToHex(rgb), opacity, LIGHTING_SUN_POSITIONS.dayside);
-  }, [surfaceModel, planet, moon]);
-  useEffect(() => { atmoHandle?.uniforms.lightDir.value.copy(sunPos).normalize(); }, [atmoHandle, sunPos]);
-  useEffect(() => () => atmoHandle?.dispose(), [atmoHandle]);
+      : Math.min(0.88, Math.max(0.28, 0.3 + cloudCoverage * 0.6));
+    atmoHandle.uniforms.color.value.set(rgbToHex(rgb));
+    atmoHandle.uniforms.opacity.value = opacity;
+  }, [atmoHandle, surfaceModel, cloudCoverage]);
 
-  const hasCloudDeck = Boolean(
-    showCloudsOverlay && surfaceModel && surfaceModel.cloudOpacity > 0.01 &&
-    !surfaceModel.isNoSurface && activeLayer === 'satellite'
-  );
-  const cloudBundle = useMemo(() => {
-    if (!hasCloudDeck || !surfaceModel) return null;
-    const tex = buildCloudCanvasTexture(surfaceModel);
-    const mat = new THREE.MeshBasicMaterial({
-      map: tex, transparent: true,
-      opacity: Math.min(0.42, surfaceModel.cloudOpacity * 0.55),
-      depthWrite: false,
-    });
-    return { tex, mat };
-  }, [hasCloudDeck, surfaceModel]);
-  useEffect(() => () => { cloudBundle?.tex.dispose(); cloudBundle?.mat.dispose(); }, [cloudBundle]);
+  useEffect(() => {
+    atmoHandle.uniforms.lightDir.value.copy(sunPos).normalize();
+  }, [atmoHandle, sunPos]);
 
   const hasRings = Boolean(!moon && (planet.rings || planet.ringSystem || surfaceModel?.hasRings));
   const ringBundle = useMemo(() => {
@@ -344,11 +406,11 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
 
   const sphereGeos = useMemo(() => ({
     planet: new THREE.SphereGeometry(PLANET_RADIUS, 64, 64),
-    clouds: new THREE.SphereGeometry(PLANET_RADIUS * 1.015, 48, 48),
     atmo: new THREE.SphereGeometry(PLANET_RADIUS * 1.045, 48, 48),
   }), []);
   useEffect(() => () => {
-    sphereGeos.planet.dispose(); sphereGeos.clouds.dispose(); sphereGeos.atmo.dispose();
+    sphereGeos.planet.dispose();
+    sphereGeos.atmo.dispose();
   }, [sphereGeos]);
 
   const axialTiltRad = useMemo(() => {
@@ -358,9 +420,13 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   }, [planet.axialTiltDeg, moon, hasRings]);
 
   useFrame((_, delta) => {
+    if (!active) return;
     const dt = Math.min(delta, 0.05);
     if (autoSpin && spinGroupRef.current) spinGroupRef.current.rotation.y += dt * 0.14;
-    if (cloudMeshRef.current) cloudMeshRef.current.rotation.y += dt * 0.022;
+    if (cloudCoverage > 0.001) {
+      elapsedRef.current += dt;
+      planetMatHandle.updateTime(elapsedRef.current);
+    }
   });
 
   const handlePointerDown = (e: ThreeEvent<PointerEvent>) => {
@@ -403,19 +469,15 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
           >
             <CoordPinBeacon coords={selectedCoords} />
           </mesh>
-          {cloudBundle && (
-            <mesh ref={cloudMeshRef} geometry={sphereGeos.clouds} material={cloudBundle.mat} raycast={() => null} />
-          )}
         </group>
-        {atmoHandle && (
-          <mesh geometry={sphereGeos.atmo} material={atmoHandle.material} raycast={() => null} />
-        )}
+        <mesh geometry={sphereGeos.atmo} material={atmoHandle.material} visible={hasAtmo} raycast={() => null} />
         {ringBundle && (
           <mesh geometry={ringBundle.geo} material={ringBundle.handle.material} rotation={[-Math.PI / 2, 0, 0]} raycast={() => null} />
         )}
       </group>
 
       <TrackpadOrbitControls
+        enabled={active}
         enableDamping
         dampingFactor={0.07}
         enablePan={false}
@@ -432,16 +494,18 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
 export const SurfaceGlobe3D: React.FC<SurfaceGlobe3DProps> = ({
   layerWidth = 720,
   layerHeight = 360,
+  active = true,
   className,
   ...rest
 }) => (
   <div className={className ? `w-full h-full ${className}` : 'w-full h-full'}>
     <WebGPUCanvas
+      frameloop={active ? 'always' : 'never'}
       dpr={[1, 1.5]}
       antialias
       camera={{ position: [3.25, 0.75, 0.65], fov: 38, near: 0.05, far: 1500 }}
     >
-      <SurfaceGlobeScene {...rest} layerWidth={layerWidth} layerHeight={layerHeight} />
+      <SurfaceGlobeScene {...rest} active={active} layerWidth={layerWidth} layerHeight={layerHeight} />
     </WebGPUCanvas>
   </div>
 );

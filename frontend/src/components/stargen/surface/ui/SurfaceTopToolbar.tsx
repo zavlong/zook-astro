@@ -11,7 +11,12 @@ import {
   Grid,
   Cloud,
 } from 'lucide-react';
-import type { SurfaceMapLayerType } from '../surfaceGenMath';
+import {
+  SURFACE_DISPLAY_LAYERS,
+  SURFACE_OVERLAY_FLAGS,
+  hasOverlayFlag,
+  type SurfaceDisplayLayer,
+} from '../surfaceGenMath';
 import { Button, Popover, PopoverItem } from '../../../ui';
 
 export type SurfaceDisplayMode = 'map' | 'globe' | 'horizon';
@@ -19,49 +24,43 @@ export type SurfaceDisplayMode = 'map' | 'globe' | 'horizon';
 export interface SurfaceTopToolbarProps {
   displayMode: SurfaceDisplayMode;
   onChangeDisplayMode: (mode: SurfaceDisplayMode) => void;
-  activeLayer: SurfaceMapLayerType;
-  onChangeLayer: (layer: SurfaceMapLayerType) => void;
-  cloudPct: number;
-  canToggleClouds: boolean;
-  showCloudsOverlay: boolean;
-  onToggleCloudsOverlay: () => void;
-  showTileGrid: boolean;
-  onToggleTileGrid: () => void;
-  showGrid: boolean;
-  onToggleGrid: () => void;
+  displayLayer: SurfaceDisplayLayer;
+  onChangeDisplayLayer: (layer: SurfaceDisplayLayer) => void;
+  cloudCoverage: number;
+  defaultCloudCoverage: number;
+  canAdjustClouds: boolean;
+  onChangeCloudCoverage: (value: number) => void;
+  overlayFlags: number;
+  onToggleOverlayFlag: (flag: number) => void;
   onDownloadMap: () => void;
   drawerOpen: boolean;
   onToggleDrawer: () => void;
 }
 
-const LAYERS: Array<{ id: SurfaceMapLayerType; label: string }> = [
-  { id: 'satellite', label: 'Satellite' },
-  { id: 'clouds', label: 'Atmosphere' },
-  { id: 'biomes', label: 'Biomes' },
-  { id: 'topography', label: 'Topography' },
-  { id: 'temperature', label: 'Temperature' },
-  { id: 'moisture', label: 'Moisture' },
-  { id: 'plates', label: 'Tectonic Plates' },
-];
-
 export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
   displayMode,
   onChangeDisplayMode,
-  activeLayer,
-  onChangeLayer,
-  cloudPct,
-  canToggleClouds,
-  showCloudsOverlay,
-  onToggleCloudsOverlay,
-  showTileGrid,
-  onToggleTileGrid,
-  showGrid,
-  onToggleGrid,
+  displayLayer,
+  onChangeDisplayLayer,
+  cloudCoverage,
+  defaultCloudCoverage,
+  canAdjustClouds,
+  onChangeCloudCoverage,
+  overlayFlags,
+  onToggleOverlayFlag,
   onDownloadMap,
   drawerOpen,
   onToggleDrawer,
 }) => {
-  const is2DMode = displayMode === 'map' || displayMode === 'globe';
+  const is2DOrGlobeMode = displayMode === 'map' || displayMode === 'globe';
+  const cloudPct = Math.round(cloudCoverage * 100);
+  const cloudsOn = cloudCoverage > 0.001;
+  const hexActive = hasOverlayFlag(overlayFlags, SURFACE_OVERLAY_FLAGS.HEX_TILES);
+  const gridActive = hasOverlayFlag(overlayFlags, SURFACE_OVERLAY_FLAGS.GRID);
+
+  const handleToggleClouds = () => {
+    onChangeCloudCoverage(cloudsOn ? 0 : Math.max(0.25, defaultCloudCoverage));
+  };
 
   return (
     <div
@@ -71,130 +70,148 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
         right: drawerOpen ? 'calc(420px + 2 * var(--zk-hud-inset))' : 'var(--zk-hud-inset)',
       }}
     >
-    <div
-      data-tour="surface-toolbar"
-      className="pointer-events-auto zk-overlay-panel p-1 flex items-center gap-1 flex-nowrap whitespace-nowrap max-w-full overflow-x-auto"
-    >
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-pressed={displayMode === 'map'}
-        icon={<MapIcon />}
-        onClick={() => onChangeDisplayMode('map')}
+      <div
+        data-tour="surface-toolbar"
+        className="pointer-events-auto zk-overlay-panel p-1 flex items-center gap-1 flex-nowrap whitespace-nowrap max-w-full overflow-x-auto"
       >
-        <span className="hidden lg:inline">Map</span>
-      </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-pressed={displayMode === 'globe'}
-        icon={<Globe />}
-        onClick={() => onChangeDisplayMode('globe')}
-      >
-        <span className="hidden lg:inline">Globe</span>
-      </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-pressed={displayMode === 'horizon'}
-        icon={<Eye />}
-        onClick={() => onChangeDisplayMode('horizon')}
-      >
-        <span className="hidden lg:inline">Horizon</span>
-      </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-pressed={displayMode === 'map'}
+          icon={<MapIcon />}
+          onClick={() => onChangeDisplayMode('map')}
+        >
+          <span className="hidden lg:inline">Map</span>
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-pressed={displayMode === 'globe'}
+          icon={<Globe />}
+          onClick={() => onChangeDisplayMode('globe')}
+        >
+          <span className="hidden lg:inline">Globe</span>
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-pressed={displayMode === 'horizon'}
+          icon={<Eye />}
+          onClick={() => onChangeDisplayMode('horizon')}
+        >
+          <span className="hidden lg:inline">Horizon</span>
+        </Button>
 
-      {is2DMode && (
-        <>
-          <div className="h-4 w-px bg-line mx-0.5 shrink-0" aria-hidden />
-          <Popover
-            label="Surface layers and overlays"
-            align="end"
-            width={230}
-            trigger={({ toggle, triggerProps }) => (
-              <Button
-                variant="ghost"
-                size="sm"
-                icon={<SlidersHorizontal />}
-                onClick={toggle}
-                {...triggerProps}
-              >
-                <span className="hidden md:inline">Layers</span>
-              </Button>
-            )}
-          >
-            {(close) => (
-              <div className="p-1 flex flex-col gap-0.5">
-                <div className="px-2 py-1 zk-label">Surface Layer</div>
-                {LAYERS.map((l) => (
+        {is2DOrGlobeMode && (
+          <>
+            <div className="h-4 w-px bg-line mx-0.5 shrink-0" aria-hidden />
+            <Popover
+              label="Surface layers and overlays"
+              align="end"
+              width={236}
+              trigger={({ toggle, triggerProps }) => (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={<SlidersHorizontal />}
+                  onClick={toggle}
+                  {...triggerProps}
+                >
+                  <span className="hidden md:inline">Layers</span>
+                </Button>
+              )}
+            >
+              {(close) => (
+                <div className="p-1 flex flex-col gap-0.5">
+                  <div className="px-2 py-1 zk-label">Surface Layer</div>
+                  {SURFACE_DISPLAY_LAYERS.map((l) => (
+                    <PopoverItem
+                      key={l.id}
+                      icon={<Layers className="size-3.5" />}
+                      active={displayLayer === l.id}
+                      onClick={() => {
+                        onChangeDisplayLayer(l.id);
+                        close();
+                      }}
+                    >
+                      {l.label}
+                    </PopoverItem>
+                  ))}
+
+                  <div className="my-1 border-t border-line" />
+                  <div className="px-2 py-1 zk-label">Overlays</div>
+
+                  {canAdjustClouds && (
+                    <div className="flex flex-col gap-1 pb-1">
+                      <PopoverItem
+                        icon={<Cloud className="size-3.5" />}
+                        active={cloudsOn}
+                        onClick={handleToggleClouds}
+                      >
+                        Clouds ({cloudsOn ? `${cloudPct}%` : 'Off'})
+                      </PopoverItem>
+                      <div className="px-2.5 flex items-center gap-2">
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          step={1}
+                          value={cloudPct}
+                          aria-label="Cloud coverage"
+                          onChange={(e) => onChangeCloudCoverage(Number(e.target.value) / 100)}
+                          className="w-full h-1 accent-accent cursor-pointer"
+                        />
+                        <span className="font-mono text-[10px] text-ink-2 zk-num w-8 text-right">
+                          {cloudPct}%
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
                   <PopoverItem
-                    key={l.id}
-                    icon={<Layers className="size-3.5" />}
-                    active={activeLayer === l.id}
+                    icon={<Hexagon className="size-3.5" />}
+                    active={hexActive}
+                    onClick={() => onToggleOverlayFlag(SURFACE_OVERLAY_FLAGS.HEX_TILES)}
+                  >
+                    Hex Tiles
+                  </PopoverItem>
+                  <PopoverItem
+                    icon={<Grid className="size-3.5" />}
+                    active={gridActive}
+                    onClick={() => onToggleOverlayFlag(SURFACE_OVERLAY_FLAGS.GRID)}
+                  >
+                    Lat / Lon Graticule
+                  </PopoverItem>
+
+                  <div className="my-1 border-t border-line" />
+                  <PopoverItem
+                    icon={<Download className="size-3.5" />}
                     onClick={() => {
-                      onChangeLayer(l.id);
+                      onDownloadMap();
                       close();
                     }}
                   >
-                    {l.id === 'clouds' ? `Atmosphere (${cloudPct}%)` : l.label}
+                    Export Map PNG
                   </PopoverItem>
-                ))}
+                </div>
+              )}
+            </Popover>
+          </>
+        )}
 
-                <div className="my-1 border-t border-line" />
-                <div className="px-2 py-1 zk-label">Overlays</div>
+        <div className="h-4 w-px bg-line mx-0.5 shrink-0" aria-hidden />
 
-                {activeLayer === 'satellite' && canToggleClouds && (
-                  <PopoverItem
-                    icon={<Cloud className="size-3.5" />}
-                    active={showCloudsOverlay}
-                    onClick={onToggleCloudsOverlay}
-                  >
-                    Cloud Deck ({showCloudsOverlay ? `${cloudPct}%` : 'Off'})
-                  </PopoverItem>
-                )}
-                <PopoverItem
-                  icon={<Hexagon className="size-3.5" />}
-                  active={showTileGrid}
-                  onClick={onToggleTileGrid}
-                >
-                  Goldberg Hex Tiles
-                </PopoverItem>
-                <PopoverItem
-                  icon={<Grid className="size-3.5" />}
-                  active={showGrid}
-                  onClick={onToggleGrid}
-                >
-                  Lat / Lon Graticule
-                </PopoverItem>
-
-                <div className="my-1 border-t border-line" />
-                <PopoverItem
-                  icon={<Download className="size-3.5" />}
-                  onClick={() => {
-                    onDownloadMap();
-                    close();
-                  }}
-                >
-                  Export Map PNG
-                </PopoverItem>
-              </div>
-            )}
-          </Popover>
-        </>
-      )}
-
-      <div className="h-4 w-px bg-line mx-0.5 shrink-0" aria-hidden />
-
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-pressed={drawerOpen}
-        icon={<PanelRight />}
-        onClick={onToggleDrawer}
-        title="Toggle planetary dossier drawer"
-      >
-        <span className="hidden md:inline">Dossier</span>
-      </Button>
-    </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-pressed={drawerOpen}
+          icon={<PanelRight />}
+          onClick={onToggleDrawer}
+          title="Toggle planetary dossier drawer"
+        >
+          <span className="hidden md:inline">Dossier</span>
+        </Button>
+      </div>
     </div>
   );
 };

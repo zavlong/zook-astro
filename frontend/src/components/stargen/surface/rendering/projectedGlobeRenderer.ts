@@ -38,7 +38,12 @@ export function renderSurfaceProjectedGlobeToCanvas(
   const hasRings = Boolean(!isMoon && includeRings && (planet.rings || surfaceModel.hasRings));
   const transparentBg = options.transparentBg ?? false;
   const activeLayer = options.activeLayer ?? 'satellite';
-  const showCloudsOverlay = options.showCloudsOverlay ?? true;
+  const cloudCoverage =
+    options.cloudCoverage !== undefined
+      ? Math.max(0, Math.min(1, Number.isFinite(options.cloudCoverage) ? options.cloudCoverage : 0))
+      : options.showCloudsOverlay === false
+      ? 0
+      : surfaceModel.cloudOpacity;
   const showGrid = options.showGrid ?? false;
   const rotYaw = options.rotYaw ?? 0;
   const rotPitch = options.rotPitch ?? 0;
@@ -56,8 +61,7 @@ export function renderSurfaceProjectedGlobeToCanvas(
     surfaceModel.isNoSurface &&
     (activeLayer === 'biomes' ||
       activeLayer === 'topography' ||
-      activeLayer === 'moisture' ||
-      activeLayer === 'plates');
+      activeLayer === 'moisture');
 
   const isTidallyLockedPlanet = !isMoon && (planet.spinState || '').includes('1:1');
   const lx = isTidallyLockedPlanet ? -0.52 : -0.58;
@@ -237,7 +241,7 @@ export function renderSurfaceProjectedGlobeToCanvas(
               Math.floor(mapX),
               Math.floor(mapY),
               activeLayer,
-              showCloudsOverlay,
+              cloudCoverage,
               activeLayer !== 'satellite'
             )
           : evaluateSurfaceMapBilinear(
@@ -245,7 +249,7 @@ export function renderSurfaceProjectedGlobeToCanvas(
               mapX,
               mapY,
               activeLayer,
-              showCloudsOverlay,
+              cloudCoverage,
               activeLayer !== 'satellite'
             );
 
@@ -275,7 +279,7 @@ export function renderSurfaceProjectedGlobeToCanvas(
       const ndotl = (bNx * lx + bNy * ly + bNz * lz) / bLen;
       const smoothNdotL = wx * lx + wy * ly + wz * lz;
 
-      const isDataLayer = activeLayer !== 'satellite' && activeLayer !== 'clouds';
+      const isDataLayer = activeLayer !== 'satellite';
       const ambientMin = isDataLayer ? 0.58 : 0.08;
       const atmoScatter = hasAtmoGlow ? 0.16 : 0.04;
       const diff = isDataLayer
@@ -292,7 +296,7 @@ export function renderSurfaceProjectedGlobeToCanvas(
         const hz = lCamZ + 1.0;
         const hLen = Math.sqrt(hx * hx + hy * hy + hz * hz) || 1;
         const ndoth = Math.max(0, (nx * hx + ny * hy + nz * hz) / hLen);
-        const cloudAtten = showCloudsOverlay ? Math.max(0.1, 1.0 - surfaceModel.cloudOpacity * 0.75) : 1.0;
+        const cloudAtten = Math.max(0.1, 1.0 - cloudCoverage * 0.75);
         const spec = Math.pow(ndoth, 22) * 0.65 * cloudAtten;
         litR += 235 * spec;
         litG += 245 * spec;
@@ -305,7 +309,7 @@ export function renderSurfaceProjectedGlobeToCanvas(
         litB = Math.max(litB, texel.b * 0.92);
       }
 
-      if (hasAtmoGlow && (activeLayer === 'satellite' || activeLayer === 'clouds')) {
+      if (hasAtmoGlow && activeLayer === 'satellite') {
         const fresnel = Math.pow(1 - nz, 2.5);
         const sunRim = Math.max(0.22, Math.min(0.95, (smoothNdotL + 0.48) * 0.78));
         const limbStrength = fresnel * sunRim * atmoGlowStrength * 0.82;

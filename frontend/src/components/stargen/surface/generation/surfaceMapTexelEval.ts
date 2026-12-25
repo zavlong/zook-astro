@@ -16,7 +16,6 @@ import {
 } from './surfaceMapLayerColors';
 import {
   evaluateMoistureColor,
-  evaluateTectonicPlatesColor,
   evaluateTemperatureColor,
   evaluateTopographyColor,
 } from './surfaceMapDiagnosticLayers';
@@ -31,7 +30,7 @@ export function evaluateSurfaceMapTexel(
   x: number,
   y: number,
   activeLayer: SurfaceMapLayerType,
-  showCloudsOverlay: boolean,
+  cloudCoverage: number | boolean,
   applyReliefInSatellite = true
 ): SurfaceTexelSample {
   const width = 360;
@@ -64,18 +63,24 @@ export function evaluateSurfaceMapTexel(
     seaPalette,
   } = surfaceModel;
 
+  const effectiveCloudCoverage =
+    typeof cloudCoverage === 'boolean'
+      ? cloudCoverage
+        ? cloudOpacity
+        : 0
+      : Math.max(0, Math.min(1, Number.isFinite(cloudCoverage) ? cloudCoverage : 0));
+
   const isBlankSurfaceLayer =
     isNoSurface &&
     (activeLayer === 'biomes' ||
       activeLayer === 'topography' ||
-      activeLayer === 'moisture' ||
-      activeLayer === 'plates');
+      activeLayer === 'moisture');
 
   if (isBlankSurfaceLayer) {
     return { r: 10, g: 15, b: 26, isWater: false, isSelfLuminous: false, dhdx: 0, dhdy: 0 };
   }
 
-  if (activeLayer === 'clouds' || (isNoSurface && activeLayer === 'satellite')) {
+  if (isNoSurface && activeLayer === 'satellite') {
     return evaluateCloudOrNoSurfaceTexel(
       surfaceModel,
       gx,
@@ -315,14 +320,14 @@ export function evaluateSurfaceMapTexel(
         b = Math.max(0, Math.min(255, Math.round(b * reliefShade)));
       }
 
-      if (showCloudsOverlay && cloudOpacity > 0.001) {
+      if (effectiveCloudCoverage > 0.001) {
         const cVal = cloudGrid[idx];
-        const atmoTintWeight = cloudOpacity * 0.24;
+        const atmoTintWeight = effectiveCloudCoverage * 0.24;
         r = r * (1 - atmoTintWeight) + atmospherePalette.atmoRgb[0] * atmoTintWeight;
         g = g * (1 - atmoTintWeight) + atmospherePalette.atmoRgb[1] * atmoTintWeight;
         b = b * (1 - atmoTintWeight) + atmospherePalette.atmoRgb[2] * atmoTintWeight;
 
-        const cloudAlpha = Math.min(0.95, cloudOpacity * Math.pow(cVal, 0.85) * 0.92);
+        const cloudAlpha = Math.min(0.95, effectiveCloudCoverage * Math.pow(cVal, 0.85) * 0.92);
         r = Math.round(r * (1 - cloudAlpha) + atmospherePalette.cloudRgb[0] * cloudAlpha);
         g = Math.round(g * (1 - cloudAlpha) + atmospherePalette.cloudRgb[1] * cloudAlpha);
         b = Math.round(b * (1 - cloudAlpha) + atmospherePalette.cloudRgb[2] * cloudAlpha);
@@ -349,18 +354,6 @@ export function evaluateSurfaceMapTexel(
     [r, g, b] = evaluateTemperatureColor(temperatureGrid[idx]);
   } else if (activeLayer === 'moisture') {
     [r, g, b] = evaluateMoistureColor(surfaceModel, idx, isWater);
-  } else if (activeLayer === 'plates') {
-    [r, g, b] = evaluateTectonicPlatesColor(
-      surfaceModel,
-      width,
-      gx,
-      gy,
-      idx,
-      xLeft,
-      xRight,
-      yUp,
-      yDown
-    );
   }
 
   return { r, g, b, isWater, isSelfLuminous, dhdx, dhdy };
@@ -374,7 +367,7 @@ export function evaluateSurfaceMapBilinear(
   xFloat: number,
   yFloat: number,
   activeLayer: SurfaceMapLayerType,
-  showCloudsOverlay: boolean,
+  cloudCoverage: number | boolean,
   applyReliefInSatellite = true
 ): SurfaceTexelSample {
   const width = 360;
@@ -395,15 +388,15 @@ export function evaluateSurfaceMapBilinear(
       x0,
       y0,
       activeLayer,
-      showCloudsOverlay,
+      cloudCoverage,
       applyReliefInSatellite
     );
   }
 
-  const t00 = evaluateSurfaceMapTexel(surfaceModel, x0, y0, activeLayer, showCloudsOverlay, applyReliefInSatellite);
-  const t10 = evaluateSurfaceMapTexel(surfaceModel, x1, y0, activeLayer, showCloudsOverlay, applyReliefInSatellite);
-  const t01 = evaluateSurfaceMapTexel(surfaceModel, x0, y1, activeLayer, showCloudsOverlay, applyReliefInSatellite);
-  const t11 = evaluateSurfaceMapTexel(surfaceModel, x1, y1, activeLayer, showCloudsOverlay, applyReliefInSatellite);
+  const t00 = evaluateSurfaceMapTexel(surfaceModel, x0, y0, activeLayer, cloudCoverage, applyReliefInSatellite);
+  const t10 = evaluateSurfaceMapTexel(surfaceModel, x1, y0, activeLayer, cloudCoverage, applyReliefInSatellite);
+  const t01 = evaluateSurfaceMapTexel(surfaceModel, x0, y1, activeLayer, cloudCoverage, applyReliefInSatellite);
+  const t11 = evaluateSurfaceMapTexel(surfaceModel, x1, y1, activeLayer, cloudCoverage, applyReliefInSatellite);
 
   const w00 = (1 - fx) * (1 - fy);
   const w10 = fx * (1 - fy);

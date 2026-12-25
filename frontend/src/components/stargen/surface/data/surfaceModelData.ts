@@ -154,14 +154,20 @@ export interface GasGiantStormPalette {
   polarRgb: [number, number, number];
 }
 
-export type SurfaceMapLayerType =
-  | 'satellite'
-  | 'clouds'
-  | 'biomes'
-  | 'topography'
-  | 'temperature'
-  | 'moisture'
-  | 'plates';
+export {
+  SURFACE_DISPLAY_LAYER,
+  SURFACE_DISPLAY_LAYERS,
+  SURFACE_OVERLAY_FLAGS,
+  clampCloudCoverage,
+  defaultCloudCoverageForModel,
+  displayLayerToMapLayer,
+  hasOverlayFlag,
+  isBlankNoSurfaceLayer,
+  mapLayerToDisplayLayer,
+  setOverlayFlag,
+  toggleOverlayFlag,
+} from './surfaceDisplayState';
+export type { SurfaceDisplayLayer, SurfaceMapLayerType } from './surfaceDisplayState';
 
 // Note: Biomes 3, 4, 5, 6 dynamically adapt their color & name via floraPalette in sampleSurfacePoint and map rendering!
 export const BIOMES = [

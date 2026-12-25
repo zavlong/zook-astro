@@ -9,10 +9,21 @@
 
 export {
   BIOMES,
+  SURFACE_DISPLAY_LAYER,
+  SURFACE_DISPLAY_LAYERS,
+  SURFACE_OVERLAY_FLAGS,
+  clampCloudCoverage,
   computeSurfaceModelCacheKey,
+  defaultCloudCoverageForModel,
+  displayLayerToMapLayer,
   getCachedPlanetarySurfaceModel,
+  hasOverlayFlag,
+  isBlankNoSurfaceLayer,
   isLavaOceanBiomeId,
   isWaterOceanBiomeId,
+  mapLayerToDisplayLayer,
+  setOverlayFlag,
+  toggleOverlayFlag,
 } from './data/surfaceModelData';
 export type {
   AtmosphereCloudPalette,
@@ -21,6 +32,7 @@ export type {
   GasGiantStormPalette,
   PlanetarySurfaceModel,
   SolventSeaPalette,
+  SurfaceDisplayLayer,
   SurfaceMapLayerType,
   SurfacePointTelemetry,
 } from './data/surfaceModelData';

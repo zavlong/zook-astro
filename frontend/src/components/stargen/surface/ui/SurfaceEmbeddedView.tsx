@@ -10,6 +10,7 @@ import {
   Sprout,
   Maximize2,
   Minimize2,
+  Cloud,
 } from 'lucide-react';
 import type { RealisticPlanetBody } from '../../../../core/data/starSystemData';
 import type { RealisticMoon } from '../../../../types/astrophysics';
@@ -18,10 +19,13 @@ import type {
   PlanetaryFungiSummary,
   SpecimenSpecies,
 } from '../../../../core/data/botanicalSpecimenData';
-import type {
-  PlanetarySurfaceModel,
-  SurfaceMapLayerType,
-  SurfacePointTelemetry,
+import {
+  SURFACE_DISPLAY_LAYERS,
+  SURFACE_OVERLAY_FLAGS,
+  hasOverlayFlag,
+  type PlanetarySurfaceModel,
+  type SurfaceDisplayLayer,
+  type SurfacePointTelemetry,
 } from '../surfaceGenMath';
 import type { GoldbergPlanetaryTile } from '../goldbergTileGrid';
 import { SurfaceTelemetryFooter } from './SurfaceTelemetryFooter';
@@ -36,14 +40,15 @@ export interface SurfaceEmbeddedViewProps {
   surfaceModel: PlanetarySurfaceModel | null;
   displayMode: SurfaceDisplayMode;
   onChangeDisplayMode: (m: SurfaceDisplayMode) => void;
-  activeLayer: SurfaceMapLayerType;
-  onChangeLayer: (l: SurfaceMapLayerType) => void;
-  showCloudsOverlay: boolean;
-  onToggleCloudsOverlay: () => void;
-  showTileGrid: boolean;
-  onToggleTileGrid: () => void;
-  showGrid: boolean;
-  onToggleGrid: () => void;
+  displayLayer: SurfaceDisplayLayer;
+  onChangeDisplayLayer: (layer: SurfaceDisplayLayer) => void;
+  cloudCoverage: number;
+  defaultCloudCoverage: number;
+  canAdjustClouds: boolean;
+  onChangeCloudCoverage: (value: number) => void;
+  overlayFlags: number;
+  onToggleOverlayFlag: (flag: number) => void;
+  showHexTiles: boolean;
   showEcosystemPanel: boolean;
   onToggleEcosystemPanel: () => void;
   isFullscreen: boolean;
@@ -58,30 +63,21 @@ export interface SurfaceEmbeddedViewProps {
   fungiEcosystem: PlanetaryFungiSummary;
 }
 
-const LAYERS: SurfaceMapLayerType[] = [
-  'satellite',
-  'clouds',
-  'biomes',
-  'topography',
-  'temperature',
-  'moisture',
-  'plates',
-];
-
 export const SurfaceEmbeddedView: React.FC<SurfaceEmbeddedViewProps> = ({
   planet,
   moon,
   surfaceModel,
   displayMode,
   onChangeDisplayMode,
-  activeLayer,
-  onChangeLayer,
-  showCloudsOverlay,
-  onToggleCloudsOverlay,
-  showTileGrid,
-  onToggleTileGrid,
-  showGrid,
-  onToggleGrid,
+  displayLayer,
+  onChangeDisplayLayer,
+  cloudCoverage,
+  defaultCloudCoverage,
+  canAdjustClouds,
+  onChangeCloudCoverage,
+  overlayFlags,
+  onToggleOverlayFlag,
+  showHexTiles,
   showEcosystemPanel,
   onToggleEcosystemPanel,
   isFullscreen,
@@ -95,6 +91,14 @@ export const SurfaceEmbeddedView: React.FC<SurfaceEmbeddedViewProps> = ({
   ecosystem,
   fungiEcosystem,
 }) => {
+  const cloudPct = Math.round(cloudCoverage * 100);
+  const cloudsOn = cloudCoverage > 0.001;
+  const gridActive = hasOverlayFlag(overlayFlags, SURFACE_OVERLAY_FLAGS.GRID);
+
+  const handleToggleClouds = () => {
+    onChangeCloudCoverage(cloudsOn ? 0 : Math.max(0.25, defaultCloudCoverage));
+  };
+
   const toolbar = (
     <div className="flex flex-wrap items-center justify-between gap-2 bg-surface-1 p-2 rounded-md border border-line shrink-0">
       <div className="flex items-center gap-1.5 flex-wrap">
@@ -124,27 +128,49 @@ export const SurfaceEmbeddedView: React.FC<SurfaceEmbeddedViewProps> = ({
             <Layers className="size-3" />
             Layer
           </span>
-          {LAYERS.map((layer) => (
+          {SURFACE_DISPLAY_LAYERS.map((layer) => (
             <Button
-              key={layer}
+              key={layer.id}
               variant="ghost"
               size="xs"
-              aria-pressed={activeLayer === layer}
-              onClick={() => onChangeLayer(layer)}
-              className="capitalize"
+              aria-pressed={displayLayer === layer.id}
+              onClick={() => onChangeDisplayLayer(layer.id)}
             >
-              {layer === 'clouds' ? `Atmo (${Math.round((surfaceModel?.cloudOpacity ?? 0) * 100)}%)` : layer}
+              {layer.label}
             </Button>
           ))}
-          {activeLayer === 'satellite' && surfaceModel && !surfaceModel.isNoSurface && surfaceModel.cloudOpacity > 0.001 && (
-            <Button variant="ghost" size="xs" aria-pressed={showCloudsOverlay} onClick={onToggleCloudsOverlay}>
-              Clouds: {showCloudsOverlay ? `${Math.round((surfaceModel?.cloudOpacity ?? 0) * 100)}%` : 'Off'}
-            </Button>
+          {canAdjustClouds && (
+            <div className="flex items-center gap-1.5 px-1 border-l border-line ml-0.5">
+              <Button variant="ghost" size="xs" aria-pressed={cloudsOn} icon={<Cloud />} onClick={handleToggleClouds}>
+                Clouds: {cloudsOn ? `${cloudPct}%` : 'Off'}
+              </Button>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={cloudPct}
+                aria-label="Cloud coverage"
+                onChange={(e) => onChangeCloudCoverage(Number(e.target.value) / 100)}
+                className="w-16 h-1 accent-accent cursor-pointer"
+              />
+            </div>
           )}
-          <Button variant="ghost" size="xs" aria-pressed={showTileGrid} icon={<Hexagon />} onClick={onToggleTileGrid}>
+          <Button
+            variant="ghost"
+            size="xs"
+            aria-pressed={showHexTiles}
+            icon={<Hexagon />}
+            onClick={() => onToggleOverlayFlag(SURFACE_OVERLAY_FLAGS.HEX_TILES)}
+          >
             Hex Tiles
           </Button>
-          <Button variant="ghost" size="xs" aria-pressed={showGrid} onClick={onToggleGrid}>
+          <Button
+            variant="ghost"
+            size="xs"
+            aria-pressed={gridActive}
+            onClick={() => onToggleOverlayFlag(SURFACE_OVERLAY_FLAGS.GRID)}
+          >
             Grid
           </Button>
           <Button variant="ghost" size="xs" aria-pressed={showEcosystemPanel} icon={<Sprout />} onClick={onToggleEcosystemPanel}>
@@ -182,13 +208,13 @@ export const SurfaceEmbeddedView: React.FC<SurfaceEmbeddedViewProps> = ({
       {!isFullscreen && (
         <SurfaceTelemetryFooter
           currentTelemetry={currentTelemetry}
-          showTileGrid={showTileGrid}
+          showTileGrid={displayMode === 'horizon'}
           isNoSurface={Boolean(surfaceModel?.isNoSurface)}
           isMoltenWorld={Boolean(surfaceModel?.isMoltenWorld)}
           cloudPct={Math.round(
-            (showTileGrid || displayMode === 'horizon'
-              ? activeInspectedTile?.cloudCover ?? surfaceModel?.cloudOpacity ?? 0
-              : surfaceModel?.cloudOpacity ?? 0) * 100
+            (displayMode === 'horizon'
+              ? activeInspectedTile?.cloudCover ?? cloudCoverage
+              : cloudCoverage) * 100
           )}
         />
       )}
