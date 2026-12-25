@@ -253,7 +253,7 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (*Server, error
 	}
 
 	s.registerCoreRoutes()
-	if err := s.wirePhase2Modules(bgCtx, o.modules); err != nil {
+	if err := s.wireDomainModules(bgCtx, o.modules); err != nil {
 		s.Close()
 		return nil, err
 	}
@@ -328,7 +328,7 @@ func (s *Server) buildHandler() http.Handler {
 	h = middleware.AuthPrefixGuard(middleware.AuthPrefixGuardConfig{
 		Authenticator:    middleware.AuthenticatorFunc(s.authenticateRequest),
 		ProtectedPrefix:  "/api/",
-		PublicExactPaths: phase2PublicExactPaths,
+		PublicExactPaths: domainPublicExactPaths,
 		AllowedOrigins:   s.Config.AllowedOrigins,
 		SessionCookie:    auth.SessionCookieName,
 	}, h)

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -9,6 +10,8 @@ import (
 
 	"github.com/zookastro/backend-go/internal/core"
 	"github.com/zookastro/backend-go/internal/core/contracts"
+	"github.com/zookastro/backend-go/internal/engines/sector"
+	stargenengine "github.com/zookastro/backend-go/internal/engines/stargen"
 	"github.com/zookastro/backend-go/internal/modules/ai_media"
 	"github.com/zookastro/backend-go/internal/modules/architect"
 	"github.com/zookastro/backend-go/internal/modules/celldesigner"
@@ -16,12 +19,15 @@ import (
 	"github.com/zookastro/backend-go/internal/modules/galaxies"
 	"github.com/zookastro/backend-go/internal/modules/realtime"
 	"github.com/zookastro/backend-go/internal/modules/sectors"
+	"github.com/zookastro/backend-go/internal/modules/stargen"
+	"github.com/zookastro/backend-go/internal/modules/surface"
 )
 
-// phase2PublicExactPaths lists explicitly public stateless catalog/compiler
-// endpoints across Phase 2 modules; all tenant-owned, stateful, and mutating
-// domain routes remain protected (401 fail-closed) by AuthPrefixGuard.
-var phase2PublicExactPaths = []string{
+// domainPublicExactPaths lists explicitly public stateless catalog/compiler/generator
+// endpoints across Phase 2 & Phase 3 vertical modules; all tenant-owned, stateful,
+// and mutating persistence routes remain protected (401 fail-closed) by AuthPrefixGuard.
+var domainPublicExactPaths = []string{
+	// Phase 2 public catalog/compiler/webhook routes
 	"/api/billing/stripe/webhook",
 	"/api/architect/presets",
 	"/api/architect/export/system",
@@ -29,13 +35,60 @@ var phase2PublicExactPaths = []string{
 	"/api/architect/import/stellaris",
 	"/api/ai-media/config",
 	"/api/ai-media/prompt-preview",
+	// Phase 3 stateless deterministic generator/physics routes (guest 3D preview)
+	"/api/galaxies/generate",
+	"/api/galaxies/generate-compact",
+	"/api/sectors/generate",
+	"/api/sectors/generate-3d",
+	"/api/sectors/generate-empires",
+	"/api/sectors/recompute-system",
+	"/api/stargen/generate",
+	"/api/stargen/presets",
+	"/api/stargen/kepler",
+	"/api/stargen/black-hole",
+	"/api/surface/model",
+	"/api/surface/sample",
+	"/api/surface/xenobiology",
 }
 
-// wirePhase2Modules instantiates all 7 Phase 2 vertical modules using PG stores
+// wireDefaultStarGen connects the authoritative Go engines/stargen generator
+// into engines/sector so stateless galaxy/sector generation endpoints produce
+// full multi-star hierarchies, planets, moons, and habitable civilizations.
+func wireDefaultStarGen() {
+	sector.RegisterDefaultStarGen(func(params sector.StarGenParams) *sector.StarSystemResult {
+		sgParams := stargenengine.StarGenParams{
+			SysMass:       params.SysMass,
+			Age:           params.Age,
+			FeH:           params.Feh,
+			ForcedMult:    params.ForcedMult,
+			Seed:          params.Seed,
+			ID:            params.ID,
+			Name:          params.Name,
+			SectorSeed:    params.SectorSeed,
+			SectorColumns: params.SectorColumns,
+			SectorRows:    params.SectorRows,
+			EmpireID:      params.EmpireID,
+		}
+		res := stargenengine.Generate(sgParams)
+		raw, err := json.Marshal(res)
+		if err != nil {
+			return sector.DefaultStarGen(params)
+		}
+		var out sector.StarSystemResult
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return sector.DefaultStarGen(params)
+		}
+		return &out
+	})
+}
+
+// wireDomainModules instantiates all Phase 2 & Phase 3 vertical modules using PG stores
 // when a PostgreSQL pool is active (or in-memory stores for offline tests),
 // registers any module not overridden by WithModules, and starts the realtime
 // Postgres LISTEN/NOTIFY bridge on the server lifecycle context.
-func (s *Server) wirePhase2Modules(bgCtx context.Context, customModules []core.Module) error {
+func (s *Server) wireDomainModules(bgCtx context.Context, customModules []core.Module) error {
+	wireDefaultStarGen()
+
 	for _, mod := range customModules {
 		if err := s.Registry.Register(mod); err != nil {
 			return fmt.Errorf("httpapi: register custom module %s: %w", mod.ID(), err)
@@ -50,6 +103,8 @@ func (s *Server) wirePhase2Modules(bgCtx context.Context, customModules []core.M
 		celldesignerMod *celldesigner.Module
 		architectMod    *architect.Module
 		aiMediaMod      *ai_media.Module
+		stargenMod      *stargen.Module
+		surfaceMod      *surface.Module
 	)
 
 	if s.Pool != nil {
@@ -60,6 +115,8 @@ func (s *Server) wirePhase2Modules(bgCtx context.Context, customModules []core.M
 		celldesignerMod = celldesigner.NewPGModule(s.Pool)
 		architectMod = architect.NewModule(architect.NewPGStore(s.Pool))
 		aiMediaMod = ai_media.NewModule(ai_media.NewPGStore(s.Pool))
+		stargenMod = stargen.NewPGModule(s.Pool)
+		surfaceMod = surface.NewPGModule(s.Pool)
 	} else {
 		galaxiesMod = galaxies.NewMemoryModule()
 		sectorsMod = sectors.NewMemoryModule()
@@ -68,6 +125,8 @@ func (s *Server) wirePhase2Modules(bgCtx context.Context, customModules []core.M
 		celldesignerMod = celldesigner.NewMemoryModule()
 		architectMod = architect.NewModule(architect.NewMemoryStore())
 		aiMediaMod = ai_media.NewModule(ai_media.NewMemoryStore())
+		stargenMod = stargen.NewMemoryModule()
+		surfaceMod = surface.NewMemoryModule()
 	}
 
 	defaults := []core.Module{
@@ -78,6 +137,8 @@ func (s *Server) wirePhase2Modules(bgCtx context.Context, customModules []core.M
 		celldesignerMod,
 		architectMod,
 		aiMediaMod,
+		stargenMod,
+		surfaceMod,
 	}
 
 	for _, mod := range defaults {

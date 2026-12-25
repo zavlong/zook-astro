@@ -21,6 +21,9 @@ func createPrng(seed uint32) PRNG {
 // jsToUint32 matches ECMAScript ToUint32 for finite float64 integer values
 // (including values > 2^53 produced by float64 multiplication before bitwise ops).
 func jsToUint32(v float64) uint32 {
+	if v > -4.5e18 && v < 4.5e18 {
+		return uint32(int64(v))
+	}
 	if math.IsNaN(v) || math.IsInf(v, 0) || v == 0 {
 		return 0
 	}
@@ -40,14 +43,12 @@ func jsToInt32(v float64) int32 {
 // multiplication semantics prior to the final bitwise XOR/shift.
 func hash2D(x, y, seed int32) float64 {
 	// Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1274126177)
-	sum := float64(x*int32(374761393)) + float64(y*int32(668265263)) + float64(seed*int32(1274126177))
-	hInt := jsToInt32(sum)
-	hShift := jsToUint32(sum) >> 13
-	hXor := hInt ^ int32(hShift)
+	sum := int64(x*int32(374761393)) + int64(y*int32(668265263)) + int64(seed*int32(1274126177))
+	h := uint32(sum)
+	hXor := int32(h ^ (h >> 13))
 	prod := float64(hXor) * 1274126177.0
-	pInt := jsToInt32(prod)
-	pShift := jsToUint32(prod) >> 16
-	res := uint32(pInt ^ int32(pShift))
+	p := uint32(int64(prod))
+	res := p ^ (p >> 16)
 	return float64(res) / 4294967295.0
 }
 
@@ -75,7 +76,7 @@ func fbm2D(x, y float64, seed uint32, octaves int) float64 {
 	freq := 1.0
 	norm := 0.0
 	for i := 0; i < octaves; i++ {
-		s := jsToInt32(float64(seed) + float64(i*83))
+		s := int32(seed + uint32(i*83))
 		val += amp * noise2D(x*freq, y*freq, s)
 		norm += amp
 		amp *= 0.5
