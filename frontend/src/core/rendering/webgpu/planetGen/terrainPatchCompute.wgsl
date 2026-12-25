@@ -343,29 +343,36 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let duneWave = pow(sin(metricP.x * 0.026 + metricP.z * 0.011 + localHill * 4.5) * 0.5 + 0.5, 1.6) - 0.5;
     landH = landH + duneWave * 14.0 * wCrag * duneGate;
 
-    // 2. Tectonic Fissures, Rift Canyons & Cryotectonic Ice Lineae (smooth thermal & coastal fade)
+    // 2. Broad Sloped Rift Valleys, Tectonic Grabens & Cryotectonic Ice Lineae (no vertical cliff slots)
     let cryoW = 1.0 - smootherstep(245.0, 268.0, s.g);
+    let isVolcOrMolten = select(0.0, 1.0, isMolten > 0.5 || bake.planet.tectonicMode == 3u);
     let tectW = select(
       0.0,
       1.0,
       bake.planet.tectonicMode == 0u ||
         bake.planet.tectonicMode == 2u ||
-        bake.planet.tectonicMode == 3u ||
-        isMolten > 0.5
+        isVolcOrMolten > 0.5
     );
     let fActiveW = max(tectW, cryoW);
     let fLandFade = select(1.0, smootherstep(seaLevel, seaLevel + 0.045, elevRefined), hasSea);
     if (fActiveW * fLandFade > 0.002) {
-      let fWarp = (fbm3D(dir3D * (metricR / 5500.0), seed + 8011u, 3) - 0.5) * 0.38;
-      let fDist = abs(
-        fbm3D(dir3D * (metricR / 3000.0) + vec3<f32>(fWarp, -fWarp * 0.7, fWarp * 0.5), seed + 8111u, 3) - 0.5
-      );
-      let fRaw = 1.0 - smootherstep(0.0, 0.032, fDist);
-      let fCarve = fRaw * fRaw * wHill * coastalRamp * fActiveW * fLandFade;
-      landH = landH - fCarve * 260.0;
-      fissureDepth = clamp(fCarve, 0.0, 1.0);
-      if (isMolten > 0.5 || bake.planet.tectonicMode == 3u) {
-        lavaGlow = max(lavaGlow, smootherstep(0.55, 0.95, fCarve));
+      let riftZone = smootherstep(0.48, 0.76, fbm3D(dir3D * (metricR / 24000.0), seed + 8233u, 3));
+      let zoneW = max(riftZone, max(cryoW, isVolcOrMolten));
+      if (zoneW > 0.002) {
+        let fWarp = (fbm3D(dir3D * (metricR / 5500.0), seed + 8011u, 3) - 0.5) * 0.38;
+        let fDist = abs(
+          fbm3D(dir3D * (metricR / 3000.0) + vec3<f32>(fWarp, -fWarp * 0.7, fWarp * 0.5), seed + 8111u, 3) - 0.5
+        );
+        let fOuter = 1.0 - smootherstep(0.0, 0.072, fDist);
+        let shoulder = smootherstep(0.032, 0.068, fDist) * (1.0 - smootherstep(0.068, 0.125, fDist));
+        let envW = wHill * coastalRamp * fActiveW * fLandFade * zoneW;
+        let fCarve = fOuter * fOuter * envW;
+        let carveDepth = mix(110.0, 185.0, max(cryoW, isVolcOrMolten));
+        landH = landH - fCarve * carveDepth + shoulder * 26.0 * envW;
+        fissureDepth = clamp(fCarve, 0.0, 1.0);
+        if (isVolcOrMolten > 0.5) {
+          lavaGlow = max(lavaGlow, smootherstep(0.55, 0.95, fCarve));
+        }
       }
     }
 
@@ -448,10 +455,15 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
       }
     }
 
-    // Guarantee C²-smooth shoreline entry into 0 m water (zero vertical cliff kinks)
+    // Guarantee C²-smooth shoreline entry into 0 m water + real continuous 3D submerged seabed
     let shoreEntry = select(1.0, smootherstep(seaLevel, seaLevel + 0.016, elevRefined), hasSea);
     let finalIsSea = hasSea && elevRefined <= seaLevel;
-    heightM = select(landH * shoreEntry, 0.0, finalIsSea);
+    let depthNorm = clamp((seaLevel - elevRefined) / max(0.01, seaLevel), 0.0, 1.0);
+    let bLow = smootherstep(0.0, 0.20, depthNorm);
+    let bedMacro = -(depthNorm * 0.14 * bLow + pow(depthNorm, 1.45) * 0.86) * 10500.0;
+    let bedDetail = detailMeters * 0.35 * smootherstep(0.0, 0.12, depthNorm);
+    let bedH = min(-0.05, bedMacro + bedDetail + islandLiftM * 0.45);
+    heightM = select(landH * shoreEntry, bedH, finalIsSea);
 
     let dElev = elevRefined - s.r;
     tempRefined = max(

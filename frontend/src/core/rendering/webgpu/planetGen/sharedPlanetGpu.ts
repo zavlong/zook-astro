@@ -41,6 +41,7 @@ import {
   type GpuPlanetPointSample,
   type PlanetVisualPalette,
 } from './planetParamsBuilder';
+import { elevationToSignedMeters } from './terrainFloatingOrigin';
 
 const POINT_QUERY_WGSL = `${samplePlanetWgsl}
 
@@ -468,10 +469,15 @@ export function queryPlanetPointGpu(
 
     const cls = classifyBiomeFromGpuSample(raw, params, palette);
     const activeBody = moon || planet;
-    const elevScaleKm = palette.isNoSurface ? 0 : 12.0;
-    const elevationKm = palette.isNoSurface
-      ? 0
-      : Math.round(((raw.elevation - params.seaLevel) / Math.max(0.01, 1 - params.seaLevel)) * elevScaleKm * 100) / 100;
+    const elevationMeters = Math.round(
+      elevationToSignedMeters(
+        raw.elevation,
+        params.seaLevel,
+        palette.hasLiquid,
+        palette.isNoSurface
+      )
+    );
+    const elevationKm = +(elevationMeters / 1000).toFixed(2);
     const basePressure = activeBody.pressureBar ?? 0;
     const scaleHeightKm = 8.4 / Math.max(0.2, activeBody.gravityG || 1);
     const localPressure =
@@ -483,7 +489,7 @@ export function queryPlanetPointGpu(
       lat: latDeg,
       lon: lonDeg,
       elevationKm,
-      elevationMeters: Math.round(elevationKm * 1000),
+      elevationMeters,
       temperatureK: Math.round(raw.temperatureK),
       temperatureC: Math.round(raw.temperatureK - 273.15),
       pressureBar: localPressure,

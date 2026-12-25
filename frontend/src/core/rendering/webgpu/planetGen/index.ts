@@ -105,6 +105,8 @@ export {
 
 export {
   TERRAIN_ELEVATION_SCALE_M,
+  SURFACE_SCALE_COMPRESSION,
+  MIN_COMPRESSED_SURFACE_RADIUS_M,
   DEFAULT_SNAP_THRESHOLD_M,
   DEFAULT_PATCH_GRID_N,
   DEFAULT_PATCH_INNER_SPAN_M,
@@ -112,11 +114,13 @@ export {
   DEFAULT_PATCH_OUTER_SPAN_M,
   CENTER_HEIGHT_HALF,
   CENTER_HEIGHT_SIDE,
+  compressSurfaceRadiusM,
   orthonormalizeTangentBasis,
   createTangentFrameFromLatLon,
   advanceAndRecenterTangentFrame,
   tangentFrameToLatLonDeg,
   elevationToGroundMeters,
+  elevationToSignedMeters,
   createTerrainPatchMesh,
   sampleCenterHeightBilinear,
   computeAnchorMetricMod,

@@ -272,7 +272,8 @@ export const PlanetNode3D: React.FC<{
           atmoHandle.uniforms.lightDir.value.copy(lDir);
         }
         if (spec.isTidallyLocked && spinRef.current) {
-          spinRef.current.rotation.y = Math.atan2(-lDir.z, lDir.x);
+          // `samplePlanet.wgsl` places the substellar dayside at local +Z; under Three.js rotation.y = θ, +Z -> (sin θ, 0, cos θ).
+          spinRef.current.rotation.y = Math.atan2(lDir.x, lDir.z);
         }
       }
 

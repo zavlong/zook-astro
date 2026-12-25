@@ -46,29 +46,103 @@ fn smootherstep(lo: f32, hi: f32, x: f32) -> f32 {
   return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
 }
 
+// Exact inverse of `createTerrainPatchMesh` elliptical disc-to-square + radial warp.
+// Maps patch-local (dxEastM, dzNorthM) back into fractional grid indices (fx, fz).
+fn metersToPatchGridUV(xzM: vec2<f32>, stride: u32) -> vec2<f32> {
+  let maxIdx = f32(stride - 1u);
+  let r = length(xzM);
+  if (r <= 1e-3) {
+    return vec2<f32>(maxIdx * 0.5, maxIdx * 0.5);
+  }
+  if (r >= 159990.0) {
+    return vec2<f32>(-10.0, -10.0);
+  }
+  // Solve 640 * s + 159360 * s^3.2 = r for s in [0, 1] via 6 Newton steps (guarded against pow(0)).
+  var s = clamp(pow(r / 160000.0, 1.0 / 3.2), 1e-4, 1.0);
+  for (var i: i32 = 0; i < 6; i = i + 1) {
+    let sp = max(s, 1e-4);
+    let f = 640.0 * sp + 159360.0 * pow(sp, 3.2) - r;
+    let df = 640.0 + 509952.0 * pow(sp, 2.2);
+    s = clamp(sp - f / max(df, 1.0), 1e-4, 1.0);
+  }
+  let u = xzM.x * (s / r);
+  let v = xzM.y * (s / r);
+  // Closed-form Fong/Shirley inverse elliptical disc-to-square mapping
+  let u2 = u * u;
+  let v2 = v * v;
+  let twoSq2 = 2.82842712;
+  let termA = 2.0 + u2 - v2;
+  let termB = 2.0 - u2 + v2;
+  let tx = 0.5 * (sqrt(max(0.0, termA + u * twoSq2)) - sqrt(max(0.0, termA - u * twoSq2)));
+  let tz = 0.5 * (sqrt(max(0.0, termB + v * twoSq2)) - sqrt(max(0.0, termB - v * twoSq2)));
+  return (vec2<f32>(tx, tz) * 0.5 + vec2<f32>(0.5, 0.5)) * maxIdx;
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
-  if (gid.x >= 64u || gid.y >= 64u) {
+  if (gid.x >= 128u || gid.y >= 128u) {
     return;
   }
-  let instIdx = gid.y * 64u + gid.x;
+  let instIdx = gid.y * 128u + gid.x;
   var inst: TreeInstance;
   inst.posAndHeight = vec4<f32>(0.0);
   inst.scaleYawTintAlive = vec4<f32>(0.0);
 
   let stride = max(4u, u32(u.extra.z + 0.5));
-  let centerIdx = stride / 2u;
-  let ix = centerIdx - 64u + gid.x * 2u;
-  let iz = centerIdx - 64u + gid.y * 2u;
-  if (ix <= 1u || ix >= stride - 2u || iz <= 1u || iz >= stride - 2u) {
+  let maxGrid = f32(stride - 2u);
+
+  // World-locked 32 m x 32 m tree grid across 4,096 m x 4,096 m (128x128), wrapped at 65,536 m.
+  // Uniform density everywhere — only per-tree polygon resolution changes with distance!
+  let CELL_M: f32 = 32.0;
+  let wE = u.extra.y;
+  let wN = u.extra.w;
+  let baseCellE = i32(floor(wE / CELL_M));
+  let baseCellN = i32(floor(wN / CELL_M));
+  let fracE = wE - f32(baseCellE) * CELL_M;
+  let fracN = wN - f32(baseCellN) * CELL_M;
+
+  let relE = i32(gid.x) - 64;
+  let relN = i32(gid.y) - 64;
+  let ce = (baseCellE + relE) & 2047;
+  let cn = (baseCellN + relN) & 2047;
+  let seed = u.planet.planetSeed;
+
+  let hJit = hash3vec(ce, cn, 0, seed + 12497u);
+  let treeEastM = (f32(relE) + 0.12 + hJit.x * 0.76) * CELL_M - fracE;
+  let treeNorthM = (f32(relN) + 0.12 + hJit.y * 0.76) * CELL_M - fracN;
+
+  // Circular horizon boundary (eliminates harsh square forest edge in Overview)
+  if (length(vec2<f32>(treeEastM, treeNorthM)) > 2016.0) {
     treePlaceOut[instIdx] = inst;
     return;
   }
 
-  let idx = iz * stride + ix;
-  let xz = patchXZ[idx];
-  let s4 = bakedSamples[idx];
-  let lf = bakedLandforms[idx];
+  let fuv = metersToPatchGridUV(vec2<f32>(treeEastM, treeNorthM), stride);
+  if (fuv.x < 1.0 || fuv.x > maxGrid || fuv.y < 1.0 || fuv.y > maxGrid) {
+    treePlaceOut[instIdx] = inst;
+    return;
+  }
+
+  let ix0 = clamp(u32(floor(fuv.x)), 0u, stride - 2u);
+  let iz0 = clamp(u32(floor(fuv.y)), 0u, stride - 2u);
+  let fx = fract(fuv.x);
+  let fz = fract(fuv.y);
+
+  let i00 = iz0 * stride + ix0;
+  let i10 = i00 + 1u;
+  let i01 = i00 + stride;
+  let i11 = i01 + 1u;
+
+  let s4 = mix(
+    mix(bakedSamples[i00], bakedSamples[i10], fx),
+    mix(bakedSamples[i01], bakedSamples[i11], fx),
+    fz
+  );
+  let lf = mix(
+    mix(bakedLandforms[i00], bakedLandforms[i10], fx),
+    mix(bakedLandforms[i01], bakedLandforms[i11], fx),
+    fz
+  );
 
   let elev = s4.x;
   let tempK = s4.y;
@@ -77,21 +151,28 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
   let seaLevel = u.planet.seaLevel;
   let freezingK = u.sunDir.w;
   let altNorm = clamp((elev - seaLevel) / max(0.01, 1.0 - seaLevel), 0.0, 1.0);
+  let curDrop = (treeEastM * treeEastM + treeNorthM * treeNorthM) * (0.5 / max(u.anchorDir.w, 1000.0));
+  let trueGroundM = heightM + curDrop;
 
-  // Local slope from neighbor baked heights
-  let idxL = iz * stride + (ix - 1u);
-  let idxR = iz * stride + (ix + 1u);
-  let idxD = (iz - 1u) * stride + ix;
-  let idxU = (iz + 1u) * stride + ix;
+  // Local slope from surrounding grid vertices
+  let ixL = select(ix0 - 1u, 0u, ix0 == 0u);
+  let ixR = min(ix0 + 1u, stride - 1u);
+  let izD = select(iz0 - 1u, 0u, iz0 == 0u);
+  let izU = min(iz0 + 1u, stride - 1u);
+  let idxL = iz0 * stride + ixL;
+  let idxR = iz0 * stride + ixR;
+  let idxD = izD * stride + ix0;
+  let idxU = izU * stride + ix0;
   let dxSpan = max(1.0, patchXZ[idxR].x - patchXZ[idxL].x);
   let dzSpan = max(1.0, patchXZ[idxU].y - patchXZ[idxD].y);
   let dhdx = (bakedSamples[idxR].w - bakedSamples[idxL].w) / dxSpan;
   let dhdz = (bakedSamples[idxU].w - bakedSamples[idxD].w) / dzSpan;
   let slope = clamp(1.0 - (1.0 / sqrt(1.0 + dhdx * dhdx + dhdz * dhdz)), 0.0, 1.0);
 
-  // C²-smooth ecological placement suitability (natural tapering at coasts & timberlines)
+  // C²-smooth ecological placement suitability (strictly above liquid surface)
   let hasBio = u.flags.x > 0.5 && u.flags.z < 0.5 && u.flags.w < 0.5;
   let hasOcean = u.flags.y > 0.5 && seaLevel > 0.001;
+  let dryOk = !hasOcean || (trueGroundM > 0.8 && altNorm > 0.012);
   let coastW = select(1.0, smootherstep(0.012, 0.075, altNorm), hasOcean);
   let timberW = 1.0 - smootherstep(0.32, 0.66, altNorm);
   let moistW = smootherstep(0.24, 0.68, moist);
@@ -100,36 +181,26 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
   let lavaFissureW = (1.0 - smootherstep(0.04, 0.14, lf.x)) * (1.0 - smootherstep(0.35, 0.58, lf.y));
   let treeSuit = coastW * timberW * moistW * tempW * slopeW * lavaFissureW;
 
-  if (!hasBio || treeSuit <= 0.005) {
+  if (!hasBio || !dryOk || treeSuit <= 0.005) {
     treePlaceOut[instIdx] = inst;
     return;
   }
 
-  // World-locked jitter & density hash so trees stay anchored while walking
-  let metricP = u.anchorMetricMod.xyz + u.east.xyz * xz.x + u.north.xyz * xz.y;
-  let gx = i32(floor(metricP.x * 0.1));
-  let gy = i32(floor(metricP.y * 0.1));
-  let gz = i32(floor(metricP.z * 0.1));
-  let seed = u.planet.planetSeed;
-  let hKeep = hash3f(gx, gy, gz, seed + 12007u);
+  let hKeep = hash3f(ce, cn, 0, seed + 12007u);
   if (hKeep > treeSuit * 0.88) {
     treePlaceOut[instIdx] = inst;
     return;
   }
 
-  let hJit = hash3vec(gx, gy, gz, seed + 12497u);
   let gravScale = clamp(1.0 / pow(max(0.25, u.planet.gravity), 0.45), 0.55, 1.85);
   let edgeScale = mix(0.45, 1.0, smootherstep(0.0, 0.45, treeSuit));
-  let treeH = clamp((9.0 + hJit.x * 13.0) * gravScale * edgeScale, 4.0, 32.0);
+  let treeH = clamp((18.0 + hJit.x * 26.0) * gravScale * edgeScale, 9.0, 62.0);
   let coolT = select(0.0, 1.0 - smootherstep(freezingK - 2.0, freezingK + 20.0, tempK), freezingK > 1.0);
-  let widthScale = mix(0.95 + hJit.y * 0.35, 0.68 + hJit.y * 0.22, coolT);
+  let widthScale = mix(1.05 + hJit.y * 0.40, 0.78 + hJit.y * 0.25, coolT);
   let yaw = hJit.z * 6.2831853;
-  let tint = hash3f(gx, gy, gz, seed + 13001u);
+  let tint = hash3f(ce, cn, 0, seed + 13001u);
 
-  let jitterE = (hJit.x - 0.5) * 4.5;
-  let jitterN = (hJit.y - 0.5) * 4.5;
-
-  inst.posAndHeight = vec4<f32>(xz.x + jitterE, heightM - 0.35, xz.y + jitterN, treeH);
+  inst.posAndHeight = vec4<f32>(treeEastM, heightM - 0.65, treeNorthM, treeH);
   inst.scaleYawTintAlive = vec4<f32>(widthScale, yaw, tint, 1.0);
   treePlaceOut[instIdx] = inst;
 }
@@ -150,8 +221,7 @@ struct TreeVSOut {
   @location(3) tint: f32,
 };
 
-@vertex
-fn vs_tree(in: TreeVSIn, @builtin(instance_index) instanceIdx: u32) -> TreeVSOut {
+fn evalTreeVertex(in: TreeVSIn, instanceIdx: u32, isLod1: bool) -> TreeVSOut {
   let inst = treeInstances[instanceIdx];
   var out: TreeVSOut;
   if (inst.scaleYawTintAlive.w < 0.5) {
@@ -169,7 +239,24 @@ fn vs_tree(in: TreeVSIn, @builtin(instance_index) instanceIdx: u32) -> TreeVSOut
     -(inst.posAndHeight.z - u.north.w)
   );
   let camDist = length(baseRel);
-  let distFade = 1.0 - smoothstep(1600.0, 2400.0, camDist);
+
+  // Crisp non-overlapping per-tree geometry LOD handoff at 435 m:
+  // ZERO density drop — every tree stays visible, only triangle resolution swaps!
+  if ((!isLod1 && camDist >= 435.0) || (isLod1 && camDist < 435.0)) {
+    out.pos = vec4<f32>(0.0, 0.0, -2.0, 1.0);
+    out.relPos = baseRel;
+    out.normalLocal = vec3<f32>(0.0, 1.0, 0.0);
+    out.partAO = vec2<f32>(0.0);
+    out.tint = 0.0;
+    return out;
+  }
+
+  let rimFade = select(
+    1.0,
+    1.0 - smootherstep(1720.0, 2016.0, length(inst.posAndHeight.xz)),
+    isLod1
+  );
+  let distFade = (1.0 - smoothstep(3800.0, 6200.0, camDist)) * rimFade;
   if (distFade <= 0.005) {
     out.pos = vec4<f32>(0.0, 0.0, -2.0, 1.0);
     out.relPos = baseRel;
@@ -186,10 +273,12 @@ fn vs_tree(in: TreeVSIn, @builtin(instance_index) instanceIdx: u32) -> TreeVSOut
   let sy = sin(yaw);
 
   var lp = vec3<f32>(in.pos.x * treeW, in.pos.y * treeH, in.pos.z * treeW);
-  // Subtle atmospheric wind sway on upper canopy
-  let swayAmp = clamp(u.cameraMeta.y, 0.0, 1.0) * 0.045 * in.partAndAO.x;
-  let sway = sin(u.cameraMeta.w * 1.4 + inst.scaleYawTintAlive.z * 12.56) * swayAmp * lp.y;
-  lp.x = lp.x + sway;
+  // Subtle atmospheric wind sway on upper canopy (LOD0 close-up detail)
+  if (!isLod1) {
+    let swayAmp = clamp(u.cameraMeta.y, 0.0, 1.0) * 0.045 * in.partAndAO.x;
+    let sway = sin(u.cameraMeta.w * 1.4 + inst.scaleYawTintAlive.z * 12.56) * swayAmp * lp.y;
+    lp.x = lp.x + sway;
+  }
 
   let rotPos = vec3<f32>(lp.x * cy - lp.z * sy, lp.y, lp.x * sy + lp.z * cy);
   let rotN = normalize(vec3<f32>(in.normal.x * cy - in.normal.z * sy, in.normal.y, in.normal.x * sy + in.normal.z * cy));
@@ -201,6 +290,16 @@ fn vs_tree(in: TreeVSIn, @builtin(instance_index) instanceIdx: u32) -> TreeVSOut
   out.partAO = in.partAndAO;
   out.tint = inst.scaleYawTintAlive.z;
   return out;
+}
+
+@vertex
+fn vs_tree_lod0(in: TreeVSIn, @builtin(instance_index) instanceIdx: u32) -> TreeVSOut {
+  return evalTreeVertex(in, instanceIdx, false);
+}
+
+@vertex
+fn vs_tree_lod1(in: TreeVSIn, @builtin(instance_index) instanceIdx: u32) -> TreeVSOut {
+  return evalTreeVertex(in, instanceIdx, true);
 }
 
 @fragment

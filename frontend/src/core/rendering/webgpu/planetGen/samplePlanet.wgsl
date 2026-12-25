@@ -116,27 +116,35 @@ fn ridgedFbm3D(p_in: vec3<f32>, seed: u32, octaves: i32) -> f32 {
   return value / max(norm, 1e-5);
 }
 
-// Internal local-register 3D tectonic Voronoi plates (never stored in tile atlas).
-// Returns vec3<f32>(blendedBuoyancy, boundaryProximity, convergence).
+// Named `quinticStep` to avoid colliding with `smootherstep` in concatenated terrain shaders.
+fn quinticStep(lo: f32, hi: f32, x: f32) -> f32 {
+  let t = clamp((x - lo) / max(1e-5, hi - lo), 0.0, 1.0);
+  return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+}
+
+// Internal local-register C² continuum 3D plate tectonics (Wendland kernel, never stored in atlas).
+// Eliminates Voronoi polygon-edge cliffs and triple-junction step discontinuities.
+// Returns vec3<f32>(smoothBuoyancy, converge, diverge).
 fn evalTectonicPlates3D(d: vec3<f32>, scale: f32, seed: u32) -> vec3<f32> {
   let warp = vec3<f32>(
-    fbm3D(d * 1.9, seed + 211u, 3) - 0.5,
-    fbm3D(d * 1.9 + vec3<f32>(11.3, 4.7, 2.1), seed + 263u, 3) - 0.5,
-    fbm3D(d * 1.9 + vec3<f32>(3.9, 13.1, 7.3), seed + 307u, 3) - 0.5
-  ) * 0.24;
+    fbm3D(d * 1.85, seed + 211u, 4) - 0.5,
+    fbm3D(d * 1.85 + vec3<f32>(11.3, 4.7, 2.1), seed + 263u, 4) - 0.5,
+    fbm3D(d * 1.85 + vec3<f32>(3.9, 13.1, 7.3), seed + 307u, 4) - 0.5
+  ) * 0.30;
 
   let q = (d + warp) * max(scale, 0.35) * 1.45;
   let baseCell = floor(q);
   let baseI = vec3<i32>(i32(baseCell.x), i32(baseCell.y), i32(baseCell.z));
 
-  var d1: f32 = 1e9;
-  var d2: f32 = 1e9;
-  var buoy1: f32 = 0.0;
-  var buoy2: f32 = 0.0;
-  var vel1 = vec3<f32>(0.0);
-  var vel2 = vec3<f32>(0.0);
-  var pt1 = vec3<f32>(0.0);
-  var pt2 = vec3<f32>(0.0);
+  let R: f32 = 1.12;
+  let invR: f32 = 1.0 / R;
+  let gScale: f32 = 20.0 / (R * R);
+
+  var sumW: f32 = 0.0;
+  var sumBuoy: f32 = 0.0;
+  var sumVel = vec3<f32>(0.0);
+  var sumDotRV: f32 = 0.0;
+  var sumGR = vec3<f32>(0.0);
 
   for (var dz: i32 = -1; dz <= 1; dz = dz + 1) {
     for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
@@ -144,46 +152,38 @@ fn evalTectonicPlates3D(d: vec3<f32>, scale: f32, seed: u32) -> vec3<f32> {
         let cx = baseI.x + dx;
         let cy = baseI.y + dy;
         let cz = baseI.z + dz;
-        let jitter = hash3vec(cx, cy, cz, seed + 101u);
-        let site = vec3<f32>(f32(cx), f32(cy), f32(cz)) + jitter * 0.85 + vec3<f32>(0.075);
+        let jitter = hash3vec(cx, cy, cz, seed + 101u) * 0.60 + vec3<f32>(0.20);
+        let site = vec3<f32>(f32(cx), f32(cy), f32(cz)) + jitter;
         let diff = site - q;
         let dist = sqrt(dot(diff, diff));
-        let plateBuoy = hash3f(cx, cy, cz, seed + 409u) * 2.0 - 1.0;
-        let plateVel = normalize(hash3vec(cx, cy, cz, seed + 521u) * 2.0 - vec3<f32>(1.0) + vec3<f32>(1e-4));
+        let t = dist * invR;
+        if (t < 1.0) {
+          let om = 1.0 - t;
+          let om2 = om * om;
+          let om3 = om2 * om;
+          let K = om2 * om2 * (4.0 * t + 1.0);
+          let g = gScale * om3;
+          let plateBuoy = hash3f(cx, cy, cz, seed + 409u) * 2.0 - 1.0;
+          let plateVel = normalize(hash3vec(cx, cy, cz, seed + 521u) * 2.0 - vec3<f32>(1.0) + vec3<f32>(1e-4));
 
-        if (dist < d1) {
-          d2 = d1;
-          buoy2 = buoy1;
-          vel2 = vel1;
-          pt2 = pt1;
-          d1 = dist;
-          buoy1 = plateBuoy;
-          vel1 = plateVel;
-          pt1 = site;
-        } else if (dist < d2) {
-          d2 = dist;
-          buoy2 = plateBuoy;
-          vel2 = plateVel;
-          pt2 = site;
+          sumW = sumW + K;
+          sumBuoy = sumBuoy + K * plateBuoy;
+          sumVel = sumVel + K * plateVel;
+          sumDotRV = sumDotRV + g * dot(diff, plateVel);
+          sumGR = sumGR + g * diff;
         }
       }
     }
   }
 
-  let borderDist = max(0.0, d2 - d1);
-  let boundaryProximity = exp(-(borderDist * borderDist) / (0.14 * 0.14));
-  let toOther = normalize(pt2 - pt1 + vec3<f32>(1e-4));
-  let convergence = clamp(dot(toOther, vel1 - vel2) * 0.5, -1.0, 1.0);
-  let blendW = smoothstep(0.0, 0.28, borderDist);
-  let blendedBuoy = mix((buoy1 + buoy2) * 0.5, buoy1, blendW);
+  let invW = 1.0 / max(sumW, 1e-5);
+  let smoothBuoy = sumBuoy * invW;
+  let velAvg = sumVel * invW;
+  let divV = (sumDotRV - dot(sumGR, velAvg)) * invW;
+  let converge = clamp(-divV * 0.18, 0.0, 1.0);
+  let diverge = clamp(divV * 0.18, 0.0, 1.0);
 
-  return vec3<f32>(blendedBuoy, boundaryProximity, convergence);
-}
-
-// Named `quinticStep` to avoid colliding with `smootherstep` in concatenated terrain shaders.
-fn quinticStep(lo: f32, hi: f32, x: f32) -> f32 {
-  let t = clamp((x - lo) / max(1e-5, hi - lo), 0.0, 1.0);
-  return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+  return vec3<f32>(smoothBuoy, converge, diverge);
 }
 
 // Overlap-safe 3D spherical crater layer (3x3x3 cell neighborhood, zero Voronoi clipping, zero seams).
@@ -346,11 +346,15 @@ fn samplePlanet(dir: vec3<f32>, p: PlanetParams) -> vec4<f32> {
 
     if (p.tectonicMode == 0u) {
       let plate = evalTectonicPlates3D(d, cScale, p.planetSeed);
-      let buoyancy = plate.x * 0.16;
-      let orogeny = plate.y * max(0.0, plate.z) * (0.12 + 0.18 * ridges) * p.ridgeStrength;
-      let rift = -plate.y * max(0.0, -plate.z) * 0.08 * p.ridgeStrength;
+      let buoyancy = plate.x * 0.14;
+      let broadUplift = quinticStep(0.06, 0.85, plate.y);
+      let overriding = 0.40 + 0.60 * quinticStep(-0.35, 0.35, plate.x);
+      let orogeny = broadUplift * overriding * (0.06 + 0.15 * ridges + 0.06 * mesoHills) * p.ridgeStrength;
+      let trench = -quinticStep(0.18, 0.85, plate.y) * (1.0 - quinticStep(-0.35, 0.10, plate.x)) * 0.045 * p.ridgeStrength;
+      let riftSwell = quinticStep(0.05, 0.70, plate.z) * 0.045 * p.ridgeStrength;
+      let axialRift = -quinticStep(0.45, 0.95, plate.z) * 0.055 * p.ridgeStrength;
       elevation = clamp(
-        macroCont * 0.58 + mesoHills * 0.24 + ridges * 0.18 * p.ridgeStrength + buoyancy + orogeny + rift,
+        macroCont * 0.58 + mesoHills * 0.24 + ridges * 0.16 * p.ridgeStrength + buoyancy + orogeny + trench + riftSwell + axialRift,
         0.0,
         1.0
       );

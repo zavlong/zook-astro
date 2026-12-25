@@ -8,8 +8,8 @@
  *   pos.xyz (12 B) | normal.xyz (12 B) | partId (4 B: 0=trunk, 1=canopy) | crownAO (4 B)
  */
 
-export const TREE_GRID_SIDE = 64;
-export const TREE_MAX_INSTANCES = TREE_GRID_SIDE * TREE_GRID_SIDE; // 4096
+export const TREE_GRID_SIDE = 128;
+export const TREE_MAX_INSTANCES = TREE_GRID_SIDE * TREE_GRID_SIDE; // 16,384 (4,096 m x 4,096 m uniform forest)
 export const TREE_VERTEX_STRIDE = 32; // 8 floats
 
 export interface ProceduralTreeMeshData {
@@ -54,19 +54,19 @@ function pushFaceTri(
 }
 
 /**
- * Builds one faceted tapered trunk (`y = 0..0.46`) topped with 3 slightly
- * rotated stacked canopy cones (`y = 0.30..1.00`), CCW outward winding.
+ * LOD0 — High-detail close-up faceted tree (`y = 0..1`, `camDist < 435 m`).
+ * 8-sided tapered trunk + 4 rotated stacked canopy tiers with underside caps.
  */
 export function createProceduralTreeMesh(): ProceduralTreeMeshData {
   const verts: number[] = [];
   const inds: number[] = [];
-  const sides = 6;
+  const sides = 8;
 
-  // 1. 6-sided tapered trunk
-  const rBot = 0.065;
-  const rTop = 0.028;
+  // 1. 8-sided tapered trunk (grand towering proportions)
+  const rBot = 0.055;
+  const rTop = 0.022;
   const yBot = 0.0;
-  const yTop = 0.46;
+  const yTop = 0.50;
   for (let i = 0; i < sides; i++) {
     const a0 = (i / sides) * Math.PI * 2;
     const a1 = ((i + 1) / sides) * Math.PI * 2;
@@ -74,16 +74,16 @@ export function createProceduralTreeMesh(): ProceduralTreeMeshData {
     const b1: [number, number, number] = [Math.cos(a1) * rBot, yBot, Math.sin(a1) * rBot];
     const t0: [number, number, number] = [Math.cos(a0) * rTop, yTop, Math.sin(a0) * rTop];
     const t1: [number, number, number] = [Math.cos(a1) * rTop, yTop, Math.sin(a1) * rTop];
-    // Outward CCW winding when viewed from outside (+X, +Y, +Z right-handed)
     pushFaceTri(verts, inds, b0, t0, t1, 0.0, 0.65, 0.85, 0.85);
     pushFaceTri(verts, inds, b0, t1, b1, 0.0, 0.65, 0.85, 0.65);
   }
 
-  // 2. Three stacked slightly-rotated faceted canopy cones
+  // 2. Four stacked slightly-rotated fuller faceted canopy cones
   const tiers = [
-    { y0: 0.30, y1: 0.68, r: 0.34, rot: 0.0, ao0: 0.58, ao1: 0.80 },
-    { y0: 0.50, y1: 0.86, r: 0.26, rot: Math.PI / 6, ao0: 0.72, ao1: 0.92 },
-    { y0: 0.68, y1: 1.00, r: 0.17, rot: Math.PI / 12, ao0: 0.84, ao1: 1.00 },
+    { y0: 0.34, y1: 0.64, r: 0.39, rot: 0.0, ao0: 0.56, ao1: 0.78 },
+    { y0: 0.48, y1: 0.78, r: 0.32, rot: Math.PI / 8, ao0: 0.68, ao1: 0.88 },
+    { y0: 0.62, y1: 0.90, r: 0.24, rot: Math.PI / 4, ao0: 0.78, ao1: 0.95 },
+    { y0: 0.76, y1: 1.00, r: 0.15, rot: Math.PI / 16, ao0: 0.88, ao1: 1.00 },
   ];
 
   for (const tier of tiers) {
@@ -99,6 +99,50 @@ export function createProceduralTreeMesh(): ProceduralTreeMeshData {
       // Underside cap (downward CCW so canopies look solid from below in 1.7 m First-Person)
       pushFaceTri(verts, inds, p0, p1, centerBot, 1.0, tier.ao0 * 0.82, tier.ao0 * 0.82, tier.ao0 * 0.68);
     }
+  }
+
+  return {
+    vertices: new Float32Array(verts),
+    indices: new Uint32Array(inds),
+    vertexCount: verts.length / 8,
+    indexCount: inds.length,
+  };
+}
+
+/**
+ * LOD1 — Ultra-light distant faceted tree (`y = 0..1`, `camDist >= 435 m`).
+ * 3-sided trunk + single 4-sided canopy pyramid (10 triangles total, matching
+ * LOD0 height/width so uniform density extends seamlessly across 4 km x 4 km).
+ */
+export function createProceduralTreeLod1Mesh(): ProceduralTreeMeshData {
+  const verts: number[] = [];
+  const inds: number[] = [];
+
+  // 1. 3-sided tapered trunk (6 triangles)
+  const trunkSides = 3;
+  const rBot = 0.055;
+  const rTop = 0.024;
+  for (let i = 0; i < trunkSides; i++) {
+    const a0 = (i / trunkSides) * Math.PI * 2;
+    const a1 = ((i + 1) / trunkSides) * Math.PI * 2;
+    const b0: [number, number, number] = [Math.cos(a0) * rBot, 0.0, Math.sin(a0) * rBot];
+    const b1: [number, number, number] = [Math.cos(a1) * rBot, 0.0, Math.sin(a1) * rBot];
+    const t0: [number, number, number] = [Math.cos(a0) * rTop, 0.46, Math.sin(a0) * rTop];
+    const t1: [number, number, number] = [Math.cos(a1) * rTop, 0.46, Math.sin(a1) * rTop];
+    pushFaceTri(verts, inds, b0, t0, t1, 0.0, 0.65, 0.85, 0.85);
+    pushFaceTri(verts, inds, b0, t1, b1, 0.0, 0.65, 0.85, 0.65);
+  }
+
+  // 2. Single 4-sided canopy pyramid (4 triangles — no underside cap needed at >= 435 m)
+  const canopySides = 4;
+  const apex: [number, number, number] = [0, 1.0, 0];
+  const r = 0.38;
+  for (let i = 0; i < canopySides; i++) {
+    const a0 = (i / canopySides) * Math.PI * 2;
+    const a1 = ((i + 1) / canopySides) * Math.PI * 2;
+    const p0: [number, number, number] = [Math.cos(a0) * r, 0.34, Math.sin(a0) * r];
+    const p1: [number, number, number] = [Math.cos(a1) * r, 0.34, Math.sin(a1) * r];
+    pushFaceTri(verts, inds, p0, apex, p1, 1.0, 0.64, 0.96, 0.64);
   }
 
   return {

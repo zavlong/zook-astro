@@ -254,9 +254,10 @@ export const MoonNode3D: React.FC<{
       }
 
       if (spinRef.current) {
+        // Align tidally locked moon local +Z toward its host planet (-localOrbitOffset).
         spinRef.current.rotation.y = Math.atan2(
-          localOrbitOffset.current.z,
-          -localOrbitOffset.current.x
+          -localOrbitOffset.current.x,
+          -localOrbitOffset.current.z
         );
       }
       if (isPlaying) {

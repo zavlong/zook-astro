@@ -12,6 +12,7 @@ import type { RealisticPlanetBody } from '../../../core/data/starSystemData';
 import type { RealisticMoon } from '../../../types/astrophysics';
 import {
   TerrainViewportCanvas,
+  compressSurfaceRadiusM,
   type PlanetParams,
   type PlanetVisualPalette,
   type TerrainCameraMode,
@@ -69,9 +70,10 @@ export const SurfaceCloseupView: React.FC<SurfaceCloseupViewProps> = ({
   const [headingDeg, setHeadingDeg] = useState<number>(0);
 
   const activeBody = moon || planet;
-  const planetRadiusM = moon
+  const physicalRadiusM = moon
     ? Math.max(150_000, (moon.radiusKm || 1737) * 1000)
     : Math.max(1_000_000, (planet.radiusEarth || 1.0) * 6_371_000);
+  const planetRadiusM = compressSurfaceRadiusM(physicalRadiusM);
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-canvas">

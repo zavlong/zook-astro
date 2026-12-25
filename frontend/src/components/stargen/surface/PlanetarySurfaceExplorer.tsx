@@ -211,8 +211,8 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
   const mapEventToCoords = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     return {
-      lon: Math.round(Math.max(-180, Math.min(180, ((e.clientX - rect.left) / rect.width) * 360 - 180))),
-      lat: Math.round(Math.max(-90, Math.min(90, 90 - ((e.clientY - rect.top) / rect.height) * 180))),
+      lon: +Math.max(-180, Math.min(180, ((e.clientX - rect.left) / rect.width) * 360 - 180)).toFixed(2),
+      lat: +Math.max(-90, Math.min(90, 90 - ((e.clientY - rect.top) / rect.height) * 180)).toFixed(2),
     };
   };
 

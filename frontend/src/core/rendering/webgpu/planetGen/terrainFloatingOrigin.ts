@@ -14,6 +14,8 @@ export type Vec3 = [number, number, number];
 export type TerrainCameraMode = 'overview' | 'first-person';
 
 export const TERRAIN_ELEVATION_SCALE_M = 12000.0;
+export const SURFACE_SCALE_COMPRESSION = 10.0;
+export const MIN_COMPRESSED_SURFACE_RADIUS_M = 240_000;
 export const DEFAULT_SNAP_THRESHOLD_M = 16.0;
 export const DEFAULT_PATCH_GRID_N = 320;
 export const DEFAULT_PATCH_INNER_SPAN_M = 640.0;
@@ -21,6 +23,15 @@ export const DEFAULT_PATCH_MID_SPAN_M = 11000.0;
 export const DEFAULT_PATCH_OUTER_SPAN_M = 160000.0;
 export const CENTER_HEIGHT_HALF = 5;
 export const CENTER_HEIGHT_SIDE = CENTER_HEIGHT_HALF * 2 + 1;
+
+/**
+ * Compresses close-up horizontal planetary surface radius 10:1 so continents,
+ * bays, craters, and mountains read dramatically from Overview and First-Person
+ * without altering physical telemetry or orbital mechanics.
+ */
+export function compressSurfaceRadiusM(physicalRadiusM: number): number {
+  return Math.max(MIN_COMPRESSED_SURFACE_RADIUS_M, physicalRadiusM / SURFACE_SCALE_COMPRESSION);
+}
 
 export interface TangentFrame {
   /** Unit sphere outward normal at the patch origin (`up === anchorDir`). */
@@ -31,6 +42,9 @@ export interface TangentFrame {
   /** Residual camera offset in meters relative to `anchorDir` (kept within `snapThresholdM`). */
   camOffsetEastM: number;
   camOffsetNorthM: number;
+  /** Cumulative meters traveled east/north across anchor snaps for world-locked tree placement. */
+  worldOriginEastM: number;
+  worldOriginNorthM: number;
 }
 
 export interface TerrainPatchMeshData {
@@ -109,6 +123,8 @@ export function createTangentFrameFromLatLon(latDeg: number, lonDeg: number): Ta
     up: basis.up,
     camOffsetEastM: 0,
     camOffsetNorthM: 0,
+    worldOriginEastM: 0,
+    worldOriginNorthM: 0,
   };
 }
 
@@ -150,6 +166,8 @@ export function advanceAndRecenterTangentFrame(
       up: basis.up,
       camOffsetEastM: 0,
       camOffsetNorthM: 0,
+      worldOriginEastM: frame.worldOriginEastM + nextEast,
+      worldOriginNorthM: frame.worldOriginNorthM + nextNorth,
     },
     recentered: true,
   };
@@ -203,6 +221,26 @@ export function elevationToGroundMeters(
     );
   }
   return Math.pow(altNorm, 1.2) * TERRAIN_ELEVATION_SCALE_M;
+}
+
+/**
+ * Signed elevation in meters matching `terrainPatchCompute.wgsl` 1:1 (including
+ * continuous negative bathymetry below `seaLevel` on liquid worlds).
+ */
+export function elevationToSignedMeters(
+  elevation: number,
+  seaLevel: number,
+  hasLiquid: boolean,
+  isNoSurface: boolean
+): number {
+  if (isNoSurface) return 0;
+  if (hasLiquid && seaLevel > 0.001 && elevation <= seaLevel) {
+    const depthNorm = Math.max(0, Math.min(1, (seaLevel - elevation) / Math.max(0.01, seaLevel)));
+    if (depthNorm === 0) return 0;
+    const bLow = smootherstep01(0.0, 0.20, depthNorm);
+    return -(depthNorm * 0.14 * bLow + Math.pow(depthNorm, 1.45) * 0.86) * 10500.0;
+  }
+  return elevationToGroundMeters(elevation, seaLevel, hasLiquid, isNoSurface);
 }
 
 /**

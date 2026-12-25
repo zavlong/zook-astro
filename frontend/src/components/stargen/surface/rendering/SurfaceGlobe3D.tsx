@@ -72,12 +72,14 @@ function latLonToLocalVec3(lat: number, lon: number, r: number): THREE.Vector3 {
 }
 
 function localUnitVecToLatLon(localDir: THREE.Vector3): { lat: number; lon: number } {
-  const lat = Math.round(
-    Math.max(-90, Math.min(90, (Math.asin(Math.max(-1, Math.min(1, localDir.y))) * 180) / Math.PI))
-  );
-  const lon = Math.round(
-    Math.max(-180, Math.min(180, (Math.atan2(localDir.x, localDir.z) * 180) / Math.PI))
-  );
+  const lat = +Math.max(
+    -90,
+    Math.min(90, (Math.asin(Math.max(-1, Math.min(1, localDir.y))) * 180) / Math.PI)
+  ).toFixed(2);
+  const lon = +Math.max(
+    -180,
+    Math.min(180, (Math.atan2(localDir.x, localDir.z) * 180) / Math.PI)
+  ).toFixed(2);
   return { lat, lon };
 }
 
@@ -169,6 +171,9 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
 
   const rendererAtlas = useRendererPlanetAtlas();
   const sunPos = LIGHTING_SUN_POSITIONS[lightingPreset];
+  const isTidallyLocked = planetParams.rotationBands <= 0.25;
+  const lockedBaseRotY =
+    lightingPreset === 'term' ? 0.20 + Math.PI / 2 : lightingPreset === 'night' ? 0.20 + Math.PI : 0.20;
 
   // Persistent shared-pipeline atlas material — created ONCE per renderer atlas.
   const atlasHandle = useMemo(() => {
@@ -209,8 +214,18 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   }, [atlasHandle, overlayFlags]);
 
   useEffect(() => {
-    if (atlasHandle) atlasHandle.uniforms.lightDir.value.copy(sunPos);
-  }, [atlasHandle, sunPos]);
+    if (isTidallyLocked && spinGroupRef.current) {
+      spinGroupRef.current.rotation.y = lockedBaseRotY;
+    }
+    const rotY = isTidallyLocked ? lockedBaseRotY : 0;
+    if (atlasHandle) {
+      if (isTidallyLocked) {
+        atlasHandle.uniforms.lightDir.value.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
+      } else {
+        atlasHandle.uniforms.lightDir.value.copy(sunPos);
+      }
+    }
+  }, [atlasHandle, sunPos, isTidallyLocked, lockedBaseRotY, planetParams.planetSeed]);
 
   // Persistent Rayleigh atmosphere shell — updated in-place.
   const atmoHandle = useMemo(
@@ -226,8 +241,12 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   }, [atmoHandle, visualPalette]);
 
   useEffect(() => {
-    atmoHandle.uniforms.lightDir.value.copy(sunPos).normalize();
-  }, [atmoHandle, sunPos]);
+    if (isTidallyLocked) {
+      atmoHandle.uniforms.lightDir.value.set(Math.sin(lockedBaseRotY), 0, Math.cos(lockedBaseRotY));
+    } else {
+      atmoHandle.uniforms.lightDir.value.copy(sunPos).normalize();
+    }
+  }, [atmoHandle, sunPos, isTidallyLocked, lockedBaseRotY, planetParams.planetSeed]);
 
   const hasRings = Boolean(!moon && (planet.rings || planet.ringSystem));
   const ringBundle = useMemo(() => {
@@ -257,6 +276,13 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
     if (!active) return;
     const dt = Math.min(delta, 0.05);
     if (autoSpin && spinGroupRef.current) spinGroupRef.current.rotation.y += dt * 0.14;
+    if (isTidallyLocked && spinGroupRef.current) {
+      const rotY = spinGroupRef.current.rotation.y;
+      const sx = Math.sin(rotY);
+      const sz = Math.cos(rotY);
+      if (atlasHandle) atlasHandle.uniforms.lightDir.value.set(sx * 30, 0, sz * 30);
+      atmoHandle.uniforms.lightDir.value.set(sx, 0, sz);
+    }
   });
 
   const handlePointerDown = (e: ThreeEvent<PointerEvent>) => {

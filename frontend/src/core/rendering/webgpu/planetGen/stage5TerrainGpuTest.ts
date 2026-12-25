@@ -13,6 +13,7 @@ import terrainPatchComputeWgsl from './terrainPatchCompute.wgsl?raw';
 import terrainPatchWgsl from './terrainPatch.wgsl?raw';
 import terrainSkyDomeWgsl from './terrainSkyDome.wgsl?raw';
 import terrainTreesWgsl from './terrainTrees.wgsl?raw';
+import terrainWaterWgsl from './terrainWater.wgsl?raw';
 import { EARTH_LIKE_PLANET_PARAMS, createPlanetParamsBuffer, packPlanetParams } from './planetParams';
 import { getSharedPlanetGpu, latLonDegToDir3D } from './sharedPlanetGpu';
 import { createTangentFrameFromLatLon } from './terrainFloatingOrigin';
@@ -59,6 +60,7 @@ export async function runStage5TerrainParityTest(): Promise<Stage5TerrainParityR
     checkMod('stage5TerrainBakeCheck', `${samplePlanetWgsl}\n${terrainPatchComputeWgsl}`),
     checkMod('stage5TerrainPatchCheck', `${samplePlanetWgsl}\n${terrainPatchWgsl}`),
     checkMod('stage5TreesCheck', `${samplePlanetWgsl}\n${terrainTreesWgsl}`),
+    checkMod('stage5WaterCheck', `${samplePlanetWgsl}\n${terrainWaterWgsl}`),
   ]);
 
   const lat = 12.5;

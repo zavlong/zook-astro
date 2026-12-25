@@ -175,23 +175,13 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let ejecta = in.landform.z;
   let mtnRidge = clamp(in.landform.w, 0.0, 1.0);
 
-  // Unified crisp shoreline + C² 7-zone elevation & ecological progression (strictly cloud-free on ground!)
+  // Solid terrain + submerged seabed (liquid surface renders on dedicated `terrainWater.wgsl` pass!)
   let hasOceanNow = hasLiquid * step(0.001, seaLevel);
   let hasFreeze = step(1.0, freezingK) * (1.0 - isMolten);
-  let oceanMask = (1.0 - smootherstep(seaLevel - 0.0012, seaLevel + 0.0012, elev)) * hasOceanNow;
+  let seaIceMask = (1.0 - smootherstep(freezingK - 18.0, freezingK + 4.0, tempK)) * hasFreeze;
   let altNorm = clamp((elev - seaLevel) / max(0.01, 1.0 - seaLevel), 0.0, 1.0);
   let depthNorm = clamp((seaLevel - elev) / max(0.01, seaLevel), 0.0, 1.0);
-
-  // Two-stage bathymetry: luminous shallow coastal shelf -> mid-ocean -> oceanDeep
-  let shallowShelf = 1.0 - smootherstep(0.0, 0.24, depthNorm);
-  let oceanBase = mix(u.oceanShallow.rgb, u.oceanDeep.rgb, smootherstep(0.02, 0.78, depthNorm));
-  let oceanShelfCol = mix(oceanBase, u.oceanShallow.rgb * 1.15, shallowShelf * 0.55);
-
-  // Two-stage sea-ice transition (thin translucent pack ice -> thick bright pack ice)
-  let seaIceMask = (1.0 - smootherstep(freezingK - 18.0, freezingK + 4.0, tempK)) * hasFreeze;
-  let thinIceCol = mix(u.oceanShallow.rgb, u.ice.rgb, 0.58);
-  let seaIceCol = mix(thinIceCol, u.ice.rgb, smootherstep(0.45, 1.0, seaIceMask));
-  let waterCol = mix(oceanShelfCol, seaIceCol, smootherstep(0.0, 0.55, seaIceMask));
+  let submergedMask = (1.0 - smootherstep(seaLevel - 0.002, seaLevel + 0.002, elev)) * hasOceanNow;
 
   // Moisture- & altitude-coupled snowpack / glacier (no ruler-straight white walls)
   let snowBase = (1.0 - smootherstep(freezingK - 22.0, freezingK + 6.0, tempK)) * hasFreeze;
@@ -284,27 +274,32 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let albedoDetail = n16 * 0.24 * fade16 + n4 * 0.18 * fade4 + n1 * 0.12 * fade1;
   landCol = landCol * clamp(1.0 + albedoDetail, 0.70, 1.30);
 
-  // Delicate shoreline surf / foam ribbon right along the water's edge (no shelf stipple)
-  let surfFade = 1.0 - smoothstep(800.0, 6000.0, dist);
-  let surfBand =
-    (1.0 - smoothstep(0.0, 0.0005, abs(elev - seaLevel))) *
-    hasOceanNow *
-    (1.0 - isMolten) *
-    (1.0 - seaIceMask) *
-    surfFade *
-    (0.65 + 0.35 * sin(u.cameraMeta.w * 1.3 + n16 * 5.0));
-  var biomeCol = mix(landCol, waterCol, oceanMask);
-  biomeCol = mix(biomeCol, mix(u.ice.rgb, vec3<f32>(0.94, 0.97, 1.0), 0.5), surfBand * 0.34);
-  let iceMask = max(seaIceMask, landSnowMask);
-  let oceanCol = oceanBase;
+  // Submerged seabed material: sandy shallows -> silty rock bed + subtle sunlit caustics
+  var biomeCol = landCol;
+  if (submergedMask > 0.005) {
+    let bedSand = sandTint * 0.78;
+    let bedRock = mix(u.landHigh.rgb * 0.42, u.landLow.rgb * 0.36, 0.45);
+    var seabedCol = mix(bedSand, bedRock, smootherstep(0.0, 0.22, depthNorm));
+    if (isMolten > 0.5) {
+      seabedCol = mix(u.landLow.rgb * 0.24, u.oceanDeep.rgb * 0.45, smootherstep(0.0, 0.35, depthNorm));
+    } else if (depthNorm < 0.05 && seaIceMask < 0.5) {
+      let cFade = (1.0 - smootherstep(0.0, 0.05, depthNorm)) * (1.0 - smoothstep(180.0, 1600.0, dist));
+      let ct = u.cameraMeta.w * 0.9;
+      let c1 = noise3DPeriodic(mp * 0.125 + vec3<f32>(ct * 0.25, 0.0, -ct * 0.18), 127, seed + 17011u);
+      let c2 = noise3DPeriodic(mp * 0.25 + vec3<f32>(-ct * 0.20, ct * 0.15, ct * 0.22), 255, seed + 17327u);
+      let caustic = smoothstep(0.56, 0.85, (c1 * 0.55 + c2 * 0.45)) * cFade * 0.42;
+      seabedCol = seabedCol + vec3<f32>(caustic * 0.9, caustic * 1.0, caustic * 1.05);
+    }
+    biomeCol = mix(landCol, seabedCol, submergedMask);
+  }
   if (isNoSurface > 0.5) {
     let bandT = smoothstep(0.28, 0.72, sin(in.dir3D.y * 18.0 + elev * 6.0) * 0.5 + 0.5);
     biomeCol = mix(u.oceanDeep.rgb, u.landLow.rgb, bandT);
   }
 
-  // Close-up fragment micro-normal relief on solid land (zero shimmer at horizon)
-  if (oceanMask < 0.8 && isNoSurface < 0.5 && fade16 > 0.005) {
-    let landW = 1.0 - oceanMask;
+  // Close-up fragment micro-normal relief on solid land & submerged seabed
+  if (isNoSurface < 0.5 && fade16 > 0.005) {
+    let landW = mix(1.0, 0.55, submergedMask);
     let eDir = u.east.xyz;
     let nDir = u.north.xyz;
     var gX: f32 = 0.0;
@@ -331,7 +326,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       gZ = gZ + gz * 0.95 * fade1;
 
       // Analytical 8 m periodic micro-crater dimples (1.4–3.2 m radius) on airless/thin worlds
-      if (airlessK > 0.05 && oceanMask < 0.2 && isMolten < 0.5) {
+      if (airlessK > 0.05 && submergedMask < 0.2 && isMolten < 0.5) {
         let q8 = mp * 0.125;
         let b8 = floor(q8);
         let bx8 = i32(b8.x);
@@ -387,23 +382,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     N = normalize(N + vec3<f32>(gX, 0.0, gZ) * landW);
   }
 
-  // Organic crossed noise ripples on open liquid oceans (no parallel stripe banding)
-  if (oceanMask > 0.5 && iceMask < 0.3 && isNoSurface < 0.5) {
-    let waveFade = 1.0 - smoothstep(2000.0, 32000.0, dist);
-    if (waveFade > 0.005) {
-      let t = u.cameraMeta.w * 0.55;
-      let p1 = in.dir3D * 9500.0 + vec3<f32>(t * 0.65, 0.0, -t * 0.42);
-      let p2 = in.dir3D * 19000.0 + vec3<f32>(-t * 0.48, t * 0.31, t * 0.55);
-      let w1 = noise3D(p1, seed + 3109u) - 0.5;
-      let w2 = noise3D(p2, seed + 4211u) - 0.5;
-      let wx = (w1 * 0.6 + w2 * 0.4) * 0.09 * waveFade;
-      let wz = (w2 * 0.6 - w1 * 0.4) * 0.09 * waveFade;
-      N = normalize(mix(N, normalize(vec3<f32>(wx, 1.0, wz)), oceanMask * 0.75 * waveFade));
-    }
-  }
-
   let L = normalize(u.sunDir.xyz);
-  let V = normalize(-in.relPos);
   let ndl = max(0.0, dot(N, L));
   let dayFactor = smoothstep(-0.14, 0.28, L.y);
   let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
@@ -412,17 +391,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 
   var lit = biomeCol * (skyAmbient * (0.28 + 0.32 * max(0.0, N.y)) + starTint * ndl * 1.24);
 
-  // Specular glint on liquid non-frozen, non-molten oceans
-  if (oceanMask > 0.05 && isMolten < 0.5 && isNoSurface < 0.5) {
-    let H = normalize(L + V);
-    let spec = pow(max(0.0, dot(N, H)), 48.0) * oceanMask * (1.0 - iceMask) * dayFactor * 0.72;
-    lit = lit + starTint * spec;
-  }
-
-  // Self-luminous molten magma seas + volcanic caldera/channel/fissure lava
-  if (isMolten > 0.5 && hasLiquid > 0.5) {
-    lit = max(lit, oceanCol * oceanMask * 1.05);
-  }
+  // Volcanic caldera/channel/fissure lava (ocean molten surface lives on `terrainWater.wgsl`)
   if (lavaGlow > 0.01) {
     let magmaCol = mix(
       vec3<f32>(1.45, 0.34, 0.04),
@@ -437,7 +406,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 
   // Aerial perspective distance fog + seamless far-edge horizon blend
   let fogT = smoothstep(u.extra.x * 0.14, u.extra.x, dist);
-  let edgeFade = smoothstep(138000.0, 158000.0, dist);
+  let edgeFade = smoothstep(78000.0, 128000.0, dist);
   let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
   let horizonFallback = mix(vec3<f32>(0.012, 0.018, 0.036), atmoFogColor, clamp(atmo, 0.0, 1.0));
   lit = mix(lit, atmoFogColor, fogT * clamp(atmo * 0.92, 0.0, 0.92));

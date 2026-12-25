@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   TREE_VERTEX_STRIDE,
+  createProceduralTreeLod1Mesh,
   createProceduralTreeMesh,
 } from './terrainTreeMesh';
 import {
@@ -8,15 +9,18 @@ import {
   DEFAULT_PATCH_GRID_N,
   DEFAULT_PATCH_OUTER_SPAN_M,
   DEFAULT_SNAP_THRESHOLD_M,
+  MIN_COMPRESSED_SURFACE_RADIUS_M,
   TERRAIN_ELEVATION_SCALE_M,
   advanceAndRecenterTangentFrame,
   buildLookAtMatrix,
   buildPerspectiveMatrix,
+  compressSurfaceRadiusM,
   computeAnchorMetricMod,
   computeSunDirLocal,
   createTangentFrameFromLatLon,
   createTerrainPatchMesh,
   elevationToGroundMeters,
+  elevationToSignedMeters,
   invertMat4,
   multiplyMat4,
   sampleCenterHeightBilinear,
@@ -103,32 +107,67 @@ describe('Stage 5 floating-origin tangent frame & terrain patch mesh', () => {
       5
     );
     expect(elevationToGroundMeters(0.8, 0.5, false, true)).toBe(0);
+    // Signed field elevation: positive land, 0 shoreline, smooth negative bathymetry
+    expect(elevationToSignedMeters(0.5, 0.5, true, false)).toBe(0);
+    expect(elevationToSignedMeters(0.75, 0.5, true, false)).toBeCloseTo(
+      elevationToGroundMeters(0.75, 0.5, true, false),
+      5
+    );
+    const shallowBed = elevationToSignedMeters(0.45, 0.5, true, false);
+    const deepBed = elevationToSignedMeters(0.0, 0.5, true, false);
+    expect(shallowBed).toBeLessThan(0);
+    expect(deepBed).toBeCloseTo(-10500, 3);
+    expect(deepBed).toBeLessThan(shallowBed);
+    expect(elevationToSignedMeters(0.3, 0.5, false, true)).toBe(0);
   });
 
-  it('builds a valid unit-height procedural tree mesh with trunk, canopy, and unit normals', () => {
-    const tree = createProceduralTreeMesh();
-    const floatsPerVert = TREE_VERTEX_STRIDE / 4;
-    expect(tree.vertexCount).toBeGreaterThan(40);
-    expect(tree.indexCount).toBeGreaterThan(40);
-    expect(tree.indexCount % 3).toBe(0);
-    for (let i = 0; i < tree.indexCount; i++) {
-      expect(tree.indices[i]).toBeLessThan(tree.vertexCount);
+  it('tracks cumulative worldOriginEastM/worldOriginNorthM across anchor snaps', () => {
+    let frame = createTangentFrameFromLatLon(0, 0);
+    expect(frame.worldOriginEastM).toBe(0);
+    expect(frame.worldOriginNorthM).toBe(0);
+    for (let i = 0; i < 10; i++) {
+      frame = advanceAndRecenterTangentFrame(frame, 10, -4, 6_371_000, 16).frame;
     }
-    let hasTrunk = false;
-    let hasCanopy = false;
-    for (let v = 0; v < tree.vertexCount; v++) {
-      const base = v * floatsPerVert;
-      const y = tree.vertices[base + 1];
-      const nLen = Math.hypot(tree.vertices[base + 3], tree.vertices[base + 4], tree.vertices[base + 5]);
-      const part = tree.vertices[base + 6];
-      expect(y).toBeGreaterThanOrEqual(-1e-5);
-      expect(y).toBeLessThanOrEqual(1.00001);
-      expect(nLen).toBeCloseTo(1, 4);
-      if (part === 0) hasTrunk = true;
-      if (part === 1) hasCanopy = true;
-    }
-    expect(hasTrunk).toBe(true);
-    expect(hasCanopy).toBe(true);
+    expect(frame.worldOriginEastM + frame.camOffsetEastM).toBeCloseTo(100, 4);
+    expect(frame.worldOriginNorthM + frame.camOffsetNorthM).toBeCloseTo(-40, 4);
+  });
+
+  it('compresses close-up planetary surface radius 10:1 with a safe moon curvature floor', () => {
+    expect(compressSurfaceRadiusM(6_371_000)).toBe(637_100);
+    expect(compressSurfaceRadiusM(1_000_000)).toBe(MIN_COMPRESSED_SURFACE_RADIUS_M);
+    expect(compressSurfaceRadiusM(300_000)).toBe(MIN_COMPRESSED_SURFACE_RADIUS_M);
+  });
+
+  it('builds valid unit-height LOD0 and ultra-light LOD1 procedural tree meshes with matching layout', () => {
+    const validateMesh = (tree: ReturnType<typeof createProceduralTreeMesh>) => {
+      const floatsPerVert = TREE_VERTEX_STRIDE / 4;
+      expect(tree.vertexCount).toBeGreaterThan(10);
+      expect(tree.indexCount).toBeGreaterThan(10);
+      expect(tree.indexCount % 3).toBe(0);
+      for (let i = 0; i < tree.indexCount; i++) {
+        expect(tree.indices[i]).toBeLessThan(tree.vertexCount);
+      }
+      let hasTrunk = false;
+      let hasCanopy = false;
+      for (let v = 0; v < tree.vertexCount; v++) {
+        const base = v * floatsPerVert;
+        const y = tree.vertices[base + 1];
+        const nLen = Math.hypot(tree.vertices[base + 3], tree.vertices[base + 4], tree.vertices[base + 5]);
+        const part = tree.vertices[base + 6];
+        expect(y).toBeGreaterThanOrEqual(-1e-5);
+        expect(y).toBeLessThanOrEqual(1.00001);
+        expect(nLen).toBeCloseTo(1, 4);
+        if (part === 0) hasTrunk = true;
+        if (part === 1) hasCanopy = true;
+      }
+      expect(hasTrunk).toBe(true);
+      expect(hasCanopy).toBe(true);
+    };
+    const lod0 = createProceduralTreeMesh();
+    const lod1 = createProceduralTreeLod1Mesh();
+    validateMesh(lod0);
+    validateMesh(lod1);
+    expect(lod1.indexCount).toBeLessThan(lod0.indexCount / 4);
   });
 
   it('builds a watertight C∞ radial disc patch mesh with ~4 m near spacing and valid WebGPU [0, 1] matrices', () => {
