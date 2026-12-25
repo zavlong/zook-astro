@@ -10,6 +10,7 @@ import type { VoxelSubMode } from '../data/voxelData';
 
 export interface VoxelToolbarProps {
   isFullscreen: boolean;
+  fullBleed?: boolean;
   subMode: VoxelSubMode;
   verticalBoxIdx: number;
   lodLevel: number;
@@ -32,6 +33,7 @@ export interface VoxelToolbarProps {
 
 export const VoxelToolbar: React.FC<VoxelToolbarProps> = ({
   isFullscreen,
+  fullBleed = false,
   subMode,
   verticalBoxIdx,
   lodLevel,
@@ -53,7 +55,9 @@ export const VoxelToolbar: React.FC<VoxelToolbarProps> = ({
 }) => (
   <div
     className={
-      isFullscreen
+      fullBleed
+        ? 'absolute bottom-[var(--zk-hud-inset)] left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center justify-center gap-2 zk-overlay-panel px-3 py-1.5 text-[11px] font-mono max-w-[calc(100%-24rem)]'
+        : isFullscreen
         ? 'fixed bottom-3 left-1/2 -translate-x-1/2 z-[100000] flex flex-wrap items-center justify-center gap-2 bg-[#0c121e]/85 backdrop-blur-md border border-slate-700/80 rounded-xl px-3 py-1.5 text-[11px] font-mono shadow-2xl'
         : 'flex flex-wrap items-center justify-between gap-2 bg-[#0c121e] border border-slate-800 rounded-lg px-2.5 py-1.5 text-[11px] font-mono'
     }

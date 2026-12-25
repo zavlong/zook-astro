@@ -9,6 +9,7 @@ import { Sparkles } from 'lucide-react';
 import type { VoxelHoverInfo, VoxelSubMode } from '../data/voxelData';
 
 export interface VoxelHudOverlayProps {
+  fullBleed?: boolean;
   subMode: VoxelSubMode;
   hoverInfo: VoxelHoverInfo | null;
   biomeArchetype: string;
@@ -25,6 +26,7 @@ export interface VoxelHudOverlayProps {
 }
 
 export const VoxelHudOverlay: React.FC<VoxelHudOverlayProps> = ({
+  fullBleed = false,
   subMode,
   hoverInfo,
   biomeArchetype,
@@ -40,7 +42,11 @@ export const VoxelHudOverlay: React.FC<VoxelHudOverlayProps> = ({
   workerCount,
 }) => (
   <>
-    <div className="absolute top-2.5 left-2.5 pointer-events-none bg-slate-950/85 border border-slate-700/80 rounded-lg px-2.5 py-1.5 text-[11px] font-mono backdrop-blur-xs">
+    <div
+      className={`absolute ${
+        fullBleed ? 'top-16 left-[var(--zk-hud-inset)]' : 'top-2.5 left-2.5'
+      } pointer-events-none zk-overlay-panel px-2.5 py-1.5 text-[11px] font-mono`}
+    >
       {hoverInfo ? (
         <div className="flex items-center gap-2">
           <span
@@ -66,10 +72,14 @@ export const VoxelHudOverlay: React.FC<VoxelHudOverlayProps> = ({
       )}
     </div>
 
-    <div className="absolute bottom-2.5 right-2.5 pointer-events-none flex items-center gap-2 bg-slate-950/85 border border-slate-800 rounded px-2 py-1 text-[10px] font-mono text-slate-400">
+    <div
+      className={`absolute ${
+        fullBleed ? 'bottom-11 right-[var(--zk-hud-inset)]' : 'bottom-2.5 right-2.5'
+      } pointer-events-none flex items-center gap-2 zk-overlay-panel px-2 py-1 text-[10px] font-mono text-ink-3`}
+    >
       {isStreamingSector && subMode === 'chunk' && (
-        <span className="inline-flex items-center gap-1 text-emerald-300 animate-pulse">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+        <span className="inline-flex items-center gap-1 text-ok">
+          <span className="w-1.5 h-1.5 rounded-full bg-ok" />
           Streaming...
         </span>
       )}

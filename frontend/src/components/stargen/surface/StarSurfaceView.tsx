@@ -11,6 +11,8 @@ import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Flame, Globe, Layers, Maximize2, Minimize2, Pause, Play } from 'lucide-react';
 import { RealisticStarNode } from '../../../types/astrophysics';
+import { Badge } from '../../ui';
+import { useGpuBackend } from '../../../core/rendering/webgpu';
 import type { StarViewMode } from './data/starSurfaceData';
 import {
   classifyStellarRegime,
@@ -29,6 +31,7 @@ export const StarSurfaceView: React.FC<StarSurfaceViewProps> = ({ star, isBlackH
   const [mode, setMode] = useState<StarViewMode>('globe');
   const [autoSpin, setAutoSpin] = useState<boolean>(true);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const { backend } = useGpuBackend();
 
   const regime = useMemo(() => classifyStellarRegime(star, isBlackHole), [star, isBlackHole]);
   const seed = useMemo(() => computeStarSurfaceSeed(star), [star]);
@@ -132,20 +135,29 @@ export const StarSurfaceView: React.FC<StarSurfaceViewProps> = ({ star, isBlackH
           autoSpin={autoSpin}
           isBlackHole={isBlackHole}
           starMass={star.mass}
+          starTeff={star.Teff}
+          starPhase={star.category}
+          starSpectralType={star.spectralType}
           starColorHex={star.colorHex || '#fff4e6'}
           photosphereData={photosphereData}
           patchData={patchData}
         />
 
-        <div className="absolute bottom-2.5 left-2.5 pointer-events-none bg-slate-950/85 border border-slate-800 rounded-lg px-2.5 py-1 text-[10px] font-mono text-amber-200 flex items-center gap-1.5">
-          <Flame className="w-3.5 h-3.5 text-orange-400" />
-          <span>
+        <div className="absolute bottom-2.5 left-2.5 pointer-events-none zk-overlay-panel px-2.5 py-1 text-[10px] font-mono text-ink-2 flex items-center gap-1.5">
+          <Flame className="w-3.5 h-3.5 text-accent" />
+          <span className="zk-num">
             {isBlackHole
               ? `Event Horizon • ${star.mass.toLocaleString()} M☉ • Drag to orbit • WASD + R/F`
               : `Teff ${star.Teff.toLocaleString()} K • ${star.spectralType} • ${
                   mode === 'photosphere' ? `WASD + R/F • ${patchButtonLabel}` : 'Drag to orbit'
                 }`}
           </span>
+        </div>
+
+        <div className="absolute bottom-2.5 right-2.5 pointer-events-none">
+          <Badge tone={backend === 'webgpu' ? 'ok' : 'warn'} dot>
+            {backend === 'webgpu' ? 'WebGPU' : 'WebGL2'}
+          </Badge>
         </div>
       </div>
     </div>
