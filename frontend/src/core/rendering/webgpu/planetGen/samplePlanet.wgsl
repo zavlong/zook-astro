@@ -1,0 +1,425 @@
+// Zook Astro — Stage 0/1 Pure Planetary Surface Sampling Shader (WGSL)
+//
+// Single continuous GPU source of truth for planetary topography & climate.
+// - Strictly 64-byte aligned `PlanetParams` uniform struct (4 x 16-byte blocks)
+// - Seamless 3D unit-direction noise & internal 3D tectonic Voronoi (no polar pinch / seams)
+// - Returns vec4<f32>(elevation, temperatureK, moisture, cloudDensity)
+
+struct PlanetParams {
+  // Block 0 (bytes 0-15)
+  spinAxis: vec3<f32>,
+  gravity: f32,
+  // Block 1 (bytes 16-31)
+  seaLevel: f32,
+  obliquity: f32,
+  rotationBands: f32,
+  eqTemp: f32,
+  // Block 2 (bytes 32-47)
+  planetSeed: u32,
+  tectonicMode: u32,
+  continentScale: f32,
+  ridgeStrength: f32,
+  // Block 3 (bytes 48-63)
+  moistureBias: f32,
+  lapseRate: f32,
+  _pad0: f32,
+  _pad1: f32,
+};
+
+fn pcgMixU32(v_in: u32) -> u32 {
+  var v = v_in;
+  v = v ^ (v >> 16u);
+  v = v * 0x7feb352du;
+  v = v ^ (v >> 15u);
+  v = v * 0x846ca68bu;
+  v = v ^ (v >> 16u);
+  return v;
+}
+
+fn hash3u(ix: i32, iy: i32, iz: i32, seed: u32) -> u32 {
+  let ux = bitcast<u32>(ix) * 0x27d4eb2du;
+  let uy = bitcast<u32>(iy) * 0x165667b1u;
+  let uz = bitcast<u32>(iz) * 0xd3a2646cu;
+  return pcgMixU32(ux ^ uy ^ uz ^ (seed * 0x9e3779b9u));
+}
+
+fn hash3f(ix: i32, iy: i32, iz: i32, seed: u32) -> f32 {
+  return f32(hash3u(ix, iy, iz, seed) & 0x00ffffffu) * (1.0 / 16777216.0);
+}
+
+fn hash3vec(ix: i32, iy: i32, iz: i32, seed: u32) -> vec3<f32> {
+  let hx = hash3f(ix, iy, iz, seed);
+  let hy = hash3f(ix, iy, iz, seed + 1013u);
+  let hz = hash3f(ix, iy, iz, seed + 2027u);
+  return vec3<f32>(hx, hy, hz);
+}
+
+// C2 quintic-interpolated 3D value noise on integer lattice (deterministic u32 hash).
+fn noise3D(p: vec3<f32>, seed: u32) -> f32 {
+  let i = floor(p);
+  let f = p - i;
+  let ix = i32(i.x);
+  let iy = i32(i.y);
+  let iz = i32(i.z);
+
+  let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+
+  let n000 = hash3f(ix, iy, iz, seed);
+  let n100 = hash3f(ix + 1, iy, iz, seed);
+  let n010 = hash3f(ix, iy + 1, iz, seed);
+  let n110 = hash3f(ix + 1, iy + 1, iz, seed);
+  let n001 = hash3f(ix, iy, iz + 1, seed);
+  let n101 = hash3f(ix + 1, iy, iz + 1, seed);
+  let n011 = hash3f(ix, iy + 1, iz + 1, seed);
+  let n111 = hash3f(ix + 1, iy + 1, iz + 1, seed);
+
+  let nx00 = mix(n000, n100, u.x);
+  let nx10 = mix(n010, n110, u.x);
+  let nx01 = mix(n001, n101, u.x);
+  let nx11 = mix(n011, n111, u.x);
+
+  let nxy0 = mix(nx00, nx10, u.y);
+  let nxy1 = mix(nx01, nx11, u.y);
+
+  return mix(nxy0, nxy1, u.z);
+}
+
+fn fbm3D(p_in: vec3<f32>, seed: u32, octaves: i32) -> f32 {
+  var value: f32 = 0.0;
+  var amp: f32 = 0.5;
+  var freq: f32 = 1.0;
+  var norm: f32 = 0.0;
+  for (var i: i32 = 0; i < octaves; i = i + 1) {
+    let octSeed = seed + u32(i) * 7919u;
+    value = value + amp * noise3D(p_in * freq, octSeed);
+    norm = norm + amp;
+    freq = freq * 2.03;
+    amp = amp * 0.5;
+  }
+  return value / max(norm, 1e-5);
+}
+
+fn ridgedFbm3D(p_in: vec3<f32>, seed: u32, octaves: i32) -> f32 {
+  var value: f32 = 0.0;
+  var amp: f32 = 0.55;
+  var freq: f32 = 1.0;
+  var norm: f32 = 0.0;
+  for (var i: i32 = 0; i < octaves; i = i + 1) {
+    let octSeed = seed + u32(i) * 6151u;
+    let n = noise3D(p_in * freq, octSeed);
+    let r = 1.0 - abs(n * 2.0 - 1.0);
+    value = value + amp * (r * r);
+    norm = norm + amp;
+    freq = freq * 2.07;
+    amp = amp * 0.5;
+  }
+  return value / max(norm, 1e-5);
+}
+
+// Internal local-register 3D tectonic Voronoi plates (never stored in tile atlas).
+// Returns vec3<f32>(blendedBuoyancy, boundaryProximity, convergence).
+fn evalTectonicPlates3D(d: vec3<f32>, scale: f32, seed: u32) -> vec3<f32> {
+  let warp = vec3<f32>(
+    fbm3D(d * 1.9, seed + 211u, 3) - 0.5,
+    fbm3D(d * 1.9 + vec3<f32>(11.3, 4.7, 2.1), seed + 263u, 3) - 0.5,
+    fbm3D(d * 1.9 + vec3<f32>(3.9, 13.1, 7.3), seed + 307u, 3) - 0.5
+  ) * 0.24;
+
+  let q = (d + warp) * max(scale, 0.35) * 1.45;
+  let baseCell = floor(q);
+  let baseI = vec3<i32>(i32(baseCell.x), i32(baseCell.y), i32(baseCell.z));
+
+  var d1: f32 = 1e9;
+  var d2: f32 = 1e9;
+  var buoy1: f32 = 0.0;
+  var buoy2: f32 = 0.0;
+  var vel1 = vec3<f32>(0.0);
+  var vel2 = vec3<f32>(0.0);
+  var pt1 = vec3<f32>(0.0);
+  var pt2 = vec3<f32>(0.0);
+
+  for (var dz: i32 = -1; dz <= 1; dz = dz + 1) {
+    for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
+      for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
+        let cx = baseI.x + dx;
+        let cy = baseI.y + dy;
+        let cz = baseI.z + dz;
+        let jitter = hash3vec(cx, cy, cz, seed + 101u);
+        let site = vec3<f32>(f32(cx), f32(cy), f32(cz)) + jitter * 0.85 + vec3<f32>(0.075);
+        let diff = site - q;
+        let dist = sqrt(dot(diff, diff));
+        let plateBuoy = hash3f(cx, cy, cz, seed + 409u) * 2.0 - 1.0;
+        let plateVel = normalize(hash3vec(cx, cy, cz, seed + 521u) * 2.0 - vec3<f32>(1.0) + vec3<f32>(1e-4));
+
+        if (dist < d1) {
+          d2 = d1;
+          buoy2 = buoy1;
+          vel2 = vel1;
+          pt2 = pt1;
+          d1 = dist;
+          buoy1 = plateBuoy;
+          vel1 = plateVel;
+          pt1 = site;
+        } else if (dist < d2) {
+          d2 = dist;
+          buoy2 = plateBuoy;
+          vel2 = plateVel;
+          pt2 = site;
+        }
+      }
+    }
+  }
+
+  let borderDist = max(0.0, d2 - d1);
+  let boundaryProximity = exp(-(borderDist * borderDist) / (0.14 * 0.14));
+  let toOther = normalize(pt2 - pt1 + vec3<f32>(1e-4));
+  let convergence = clamp(dot(toOther, vel1 - vel2) * 0.5, -1.0, 1.0);
+  let blendW = smoothstep(0.0, 0.28, borderDist);
+  let blendedBuoy = mix((buoy1 + buoy2) * 0.5, buoy1, blendW);
+
+  return vec3<f32>(blendedBuoy, boundaryProximity, convergence);
+}
+
+// Obliquity-coupled circulation moisture anomaly mirroring `obliquityClimate.ts`.
+fn evalCirculationMoisture(effAbsLat: f32, rotationBands: f32, tiltDeg: f32, inv: f32) -> f32 {
+  if (rotationBands >= 4.5) {
+    let zonalBands = cos((effAbsLat * 0.0174532925) * 5.5) * (0.22 * (1.0 - 0.35 * inv));
+    let pShiftA = (effAbsLat - 70.0) / 16.0;
+    let pShiftB = effAbsLat / 18.0;
+    let polarShift = exp(-(pShiftA * pShiftA)) * 0.16 - exp(-(pShiftB * pShiftB)) * 0.14;
+    return zonalBands + inv * polarShift;
+  }
+
+  if (rotationBands <= 1.5) {
+    let sA = effAbsLat / 38.0;
+    let sB = (effAbsLat - 72.0) / 18.0;
+    let iA = (effAbsLat - 68.0) / 20.0;
+    let iB = effAbsLat / 26.0;
+    let stdTerm = exp(-(sA * sA)) * 0.24 - exp(-(sB * sB)) * 0.26;
+    let invTerm = exp(-(iA * iA)) * 0.26 - exp(-(iB * iB)) * 0.26;
+    return mix(stdTerm, invTerm, inv);
+  }
+
+  let itczWidth = 10.5 + tiltDeg * 0.22;
+  let itczAmp = max(0.14, 0.30 - tiltDeg * 0.0022);
+  let hadleyCenter = 22.0 + tiltDeg * 0.28;
+  let hadleyWidth = 9.5 + tiltDeg * 0.16;
+  let hadleyAmp = max(0.16, 0.38 - tiltDeg * 0.003);
+  let ferrelCenter = min(68.0, 49.0 + tiltDeg * 0.22);
+  let ferrelWidth = 13.5 + tiltDeg * 0.06;
+
+  let tItcz = effAbsLat / itczWidth;
+  let tHadley = (effAbsLat - hadleyCenter) / hadleyWidth;
+  let tFerrel = (effAbsLat - ferrelCenter) / ferrelWidth;
+  let stdTerm =
+    exp(-(tItcz * tItcz)) * itczAmp -
+    exp(-(tHadley * tHadley)) * hadleyAmp +
+    exp(-(tFerrel * tFerrel)) * 0.18;
+
+  let i1 = effAbsLat / 22.0;
+  let i2 = (effAbsLat - 68.0) / 18.0;
+  let i3 = (effAbsLat - 38.0) / 14.0;
+  let invTerm =
+    -exp(-(i1 * i1)) * 0.28 +
+    exp(-(i2 * i2)) * 0.26 +
+    exp(-(i3 * i3)) * 0.08;
+
+  return mix(stdTerm, invTerm, inv);
+}
+
+// Obliquity-coupled cloud-belt envelope mirroring `obliquityClimate.ts`.
+fn evalCloudEnvelope(effAbsLat: f32, rotationBands: f32, tiltDeg: f32, inv: f32) -> f32 {
+  if (rotationBands <= 1.5) {
+    let sA = effAbsLat / 28.0;
+    let sB = (effAbsLat - 78.0) / 14.0;
+    let iA = (effAbsLat - 68.0) / 20.0;
+    let iB = effAbsLat / 24.0;
+    let stdHood = 0.82 + 0.22 * exp(-(sA * sA)) + 0.18 * exp(-(sB * sB));
+    let invHood = 0.82 + 0.28 * exp(-(iA * iA)) - 0.20 * exp(-(iB * iB));
+    return mix(stdHood, invHood, inv);
+  }
+
+  let itczWidth = 8.5 + tiltDeg * 0.18;
+  let itczAmp = max(0.14, 0.36 - tiltDeg * 0.0025);
+  let clearCenter = 22.5 + tiltDeg * 0.28;
+  let clearWidth = 9.0 + tiltDeg * 0.14;
+  let clearAmp = max(0.12, 0.28 - tiltDeg * 0.002);
+  let ferrelCenter = min(68.0, 49.0 + tiltDeg * 0.22);
+  let ferrelWidth = 14.0 + tiltDeg * 0.06;
+
+  let tItcz = effAbsLat / itczWidth;
+  let tClear = (effAbsLat - clearCenter) / clearWidth;
+  let tFerrel = (effAbsLat - ferrelCenter) / ferrelWidth;
+  let stdEnv =
+    0.76 +
+    exp(-(tItcz * tItcz)) * itczAmp -
+    exp(-(tClear * tClear)) * clearAmp +
+    exp(-(tFerrel * tFerrel)) * 0.26;
+
+  let i1 = effAbsLat / 22.0;
+  let i2 = (effAbsLat - 68.0) / 18.0;
+  let i3 = (effAbsLat - 38.0) / 14.0;
+  let invEnv =
+    0.76 -
+    exp(-(i1 * i1)) * 0.26 +
+    exp(-(i2 * i2)) * 0.32 +
+    exp(-(i3 * i3)) * 0.10;
+
+  return mix(stdEnv, invEnv, inv);
+}
+
+// Pure continuous planetary surface sampler.
+// Input: normalized unit sphere direction `dir` and 64-byte `PlanetParams`.
+// Output: vec4<f32>(elevation [0..1], temperature [K], moisture [0..1], cloudDensity [0..1]).
+fn samplePlanet(dir: vec3<f32>, p: PlanetParams) -> vec4<f32> {
+  let d = normalize(dir);
+  let axis = normalize(p.spinAxis);
+  let cScale = max(p.continentScale, 0.25);
+
+  // 1. Topography (internal plates + seeded 3D fBm & ridged orogeny)
+  var elevation: f32 = 0.5;
+  if (p.tectonicMode == 4u) {
+    // Fluid / gas envelope — continuous banded height field
+    let latBand = fbm3D(vec3<f32>(d.x * 0.8, d.y * 5.2, d.z * 0.8), p.planetSeed + 19u, 4);
+    elevation = clamp(0.45 + (latBand - 0.5) * 0.18, 0.0, 1.0);
+  } else if (p.tectonicMode == 2u) {
+    // Ocean / glacial ice shell
+    let macroIce = fbm3D(d * cScale * 0.9, p.planetSeed + 19u, 4);
+    let mesoIce = fbm3D(d * cScale * 2.1, p.planetSeed + 83u, 3);
+    let crack = abs(fbm3D(d * cScale * 2.8, p.planetSeed + 1319u, 3) - 0.5);
+    let crackDip = (1.0 - smoothstep(0.0, 0.045, crack)) * 0.12 * p.ridgeStrength;
+    elevation = clamp(macroIce * 0.72 + mesoIce * 0.28 - crackDip, 0.0, 1.0);
+  } else {
+    let macroCont = fbm3D(d * cScale, p.planetSeed, 5);
+    let mesoHills = fbm3D(d * cScale * 2.4, p.planetSeed + 73u, 4);
+    let ridges = ridgedFbm3D(d * cScale * 1.9, p.planetSeed + 499u, 4);
+
+    if (p.tectonicMode == 0u) {
+      let plate = evalTectonicPlates3D(d, cScale, p.planetSeed);
+      let buoyancy = plate.x * 0.16;
+      let orogeny = plate.y * max(0.0, plate.z) * (0.12 + 0.18 * ridges) * p.ridgeStrength;
+      let rift = -plate.y * max(0.0, -plate.z) * 0.08 * p.ridgeStrength;
+      elevation = clamp(
+        macroCont * 0.58 + mesoHills * 0.24 + ridges * 0.18 * p.ridgeStrength + buoyancy + orogeny + rift,
+        0.0,
+        1.0
+      );
+    } else if (p.tectonicMode == 3u) {
+      // Tidal volcanic world with prominent calderas & lava plains
+      let shield = ridgedFbm3D(d * cScale * 2.7, p.planetSeed + 773u, 4);
+      elevation = clamp(
+        macroCont * 0.42 + mesoHills * 0.22 + (ridges * 0.45 + shield * 0.55) * p.ridgeStrength * 0.48,
+        0.0,
+        1.0
+      );
+    } else {
+      // Stagnant-lid terrestrial world
+      elevation = clamp(
+        macroCont * 0.64 + mesoHills * 0.24 + ridges * 0.12 * max(0.2, p.ridgeStrength),
+        0.0,
+        1.0
+      );
+    }
+  }
+
+  // 2. Latitude derived from dir3D & spinAxis
+  let sinLat = clamp(dot(d, axis), -1.0, 1.0);
+  let latRad = asin(sinLat);
+  let absLatRad = abs(latRad);
+  let absLatDeg = absLatRad * 57.2957795;
+
+  // Domain warp for realistic meandering weather & climate belts
+  let warpLatDeg = (fbm3D(d * 2.1, p.planetSeed + 401u, 3) - 0.5) * 28.0;
+  let effAbsLatDeg = clamp(absLatDeg + warpLatDeg, 0.0, 90.0);
+
+  // 3. Temperature (K)
+  let tiltDeg = clamp(p.obliquity * 57.2957795, 0.0, 90.0);
+  let inv = smoothstep(42.0, 66.0, tiltDeg);
+  let isTidallyLocked = p.rotationBands <= 0.25;
+  let climateWave =
+    ((fbm3D(d * 2.4, p.planetSeed + 313u, 3) - 0.5) * 8.0 +
+     (fbm3D(d * 4.8, p.planetSeed + 353u, 2) - 0.5) * 3.0);
+
+  var tClimate: f32 = p.eqTemp;
+  var distFromSubstellar: f32 = 0.5;
+  if (isTidallyLocked) {
+    // Pick a deterministic substellar axis orthogonal to spinAxis
+    var refAxis = vec3<f32>(1.0, 0.0, 0.0);
+    if (abs(axis.x) > 0.9) {
+      refAxis = vec3<f32>(0.0, 0.0, 1.0);
+    }
+    let subAxis = normalize(cross(axis, refAxis));
+    let cosPsi = clamp(dot(d, subAxis), -1.0, 1.0);
+    distFromSubstellar = acos(cosPsi) * 0.318309886;
+    var lockedAnom: f32 = 0.0;
+    if (distFromSubstellar <= 0.5) {
+      let t = max(0.0, 1.0 - distFromSubstellar * 2.0);
+      lockedAnom = 0.5 * sqrt(t) - 0.16 * (distFromSubstellar * 2.0);
+    } else {
+      let t = max(0.0, (distFromSubstellar - 0.5) * 2.0);
+      lockedAnom = -0.16 - 0.66 * sqrt(t);
+    }
+    tClimate = p.eqTemp * (1.0 + lockedAnom * 0.65) + climateWave;
+  } else {
+    // Annual-mean insolation profile smoothly inverting above ~54° obliquity
+    let blendedAbsLat = mix(absLatRad, effAbsLatDeg * 0.0174532925, 0.38);
+    let stdInsol = mix(0.56, 1.24, cos(blendedAbsLat));
+    let invInsol = mix(0.84, 1.18, sin(blendedAbsLat));
+    let insol = mix(stdInsol, invInsol, inv);
+    tClimate = p.eqTemp * (1.0 + (insol - 1.0) * 0.52) + climateWave;
+  }
+
+  let isBelowSea = p.tectonicMode != 4u && p.seaLevel > 0.001 && elevation <= p.seaLevel;
+  var altNorm: f32 = 0.0;
+  if (!isBelowSea && p.tectonicMode != 4u) {
+    altNorm = max(0.0, (elevation - p.seaLevel) / max(0.01, 1.0 - p.seaLevel));
+  }
+  let gravityScale = clamp(p.gravity, 0.25, 3.0);
+  let temperature = max(15.0, tClimate - altNorm * p.lapseRate * (0.65 + 0.35 * gravityScale));
+
+  // 4. Moisture [0..1]
+  var moisture: f32 = 1.0;
+  if (!isBelowSea) {
+    let moistNoise =
+      fbm3D(d * 2.0 + vec3<f32>(0.0, warpLatDeg * 0.012, 0.0), p.planetSeed + 509u, 4) * 0.74 +
+      fbm3D(d * 4.3, p.planetSeed + 547u, 3) * 0.26;
+    var circMoist: f32 = 0.0;
+    if (isTidallyLocked) {
+      let sConv = distFromSubstellar / 0.34;
+      let nightDry = max(0.0, min(0.46, (distFromSubstellar - 0.48) * 0.92));
+      circMoist = exp(-(sConv * sConv)) * 0.42 - nightDry;
+    } else {
+      circMoist = evalCirculationMoisture(effAbsLatDeg, p.rotationBands, tiltDeg, inv);
+    }
+    var coastalBoost: f32 = 0.0;
+    if (p.seaLevel > 0.001 && p.tectonicMode != 4u) {
+      coastalBoost = max(0.0, (0.22 - altNorm) * 0.82);
+    }
+    let continentalDry = max(0.0, (altNorm - 0.18) * 0.45);
+    let rawMoist =
+      (moistNoise - 0.5) * 1.38 + 0.52 + circMoist + coastalBoost - continentalDry + p.moistureBias;
+    moisture = clamp(rawMoist, 0.02, 0.98);
+  }
+
+  // 5. Cloud Density [0..1]
+  let swirl = fbm3D(d * 2.8, p.planetSeed + 887u, 3);
+  let swirlPos = d * 3.1 + vec3<f32>(swirl - 0.5, (swirl - 0.5) * 0.45, -(swirl - 0.5)) * 1.1;
+  let cloudNoise = fbm3D(swirlPos, p.planetSeed + 991u, 4);
+  var evapBoost: f32 = 0.88;
+  if (isBelowSea) {
+    evapBoost = 1.18;
+  } else if (p.seaLevel > 0.001 && p.tectonicMode != 4u) {
+    evapBoost = 0.74 + 0.38 * moisture;
+  }
+  var cloudEnv: f32 = 1.0;
+  if (isTidallyLocked) {
+    let sAnv = distFromSubstellar / 0.28;
+    let convEnv = exp(-(sAnv * sAnv)) * 0.95 + 0.28;
+    cloudEnv = convEnv;
+  } else {
+    cloudEnv = evalCloudEnvelope(effAbsLatDeg, p.rotationBands, tiltDeg, inv);
+  }
+  let cloudDensity = clamp((cloudNoise * cloudEnv * evapBoost - 0.30) / 0.70, 0.0, 1.0);
+
+  return vec4<f32>(elevation, temperature, moisture, cloudDensity);
+}
