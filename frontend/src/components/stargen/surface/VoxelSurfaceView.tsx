@@ -19,6 +19,7 @@ import {
   samplePixelBiomeAtLatLon,
 } from './pixelBiomeBackup';
 import { centidegToDeg, degToCentideg, formatCentideg } from './generation/voxelSurfaceGen';
+import { scheduleVoxelNeighborPrefetches } from './generation/voxelPrefetchHelper';
 import { VoxelSectorWorkerPool } from './generation/voxelWorkerPool';
 import { computeAtmoSkyAndLighting } from './generation/atmosphereLightingGen';
 import {
@@ -52,6 +53,8 @@ interface VoxelSurfaceViewProps {
   selectedCoords: { lat: number; lon: number };
   onSelectCoords: (coords: { lat: number; lon: number }) => void;
   isFullscreen?: boolean;
+  fullBleed?: boolean;
+  showUI?: boolean;
   colonyDesignation?: ColonyDesignation;
   empireColor?: string;
 }
@@ -65,6 +68,8 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
   selectedCoords,
   onSelectCoords,
   isFullscreen = false,
+  fullBleed = false,
+  showUI = true,
   colonyDesignation,
   empireColor,
 }) => {
@@ -158,50 +163,21 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
     const cache = sectorCacheRef.current;
     let cancelled = false;
 
-    const scheduleNeighborPrefetches = () => {
-      const stepCd = lodLevel === 2 ? 0.2 : lodLevel === 1 ? 0.5 : 1.0;
-      const strideCd = Math.max(1, Math.round(21 * stepCd));
-      const wrapLonCd = (cd: number) => (cd > 18000 ? cd - 36000 : cd < -18000 ? cd + 36000 : cd);
-      const targets = [
-        ...(verticalBoxIdx < 5 ? [{ latCd: snappedLatCd, lonCd: snappedLonCd, boxIdx: verticalBoxIdx + 1 }] : []),
-        ...(verticalBoxIdx > -1 ? [{ latCd: snappedLatCd, lonCd: snappedLonCd, boxIdx: verticalBoxIdx - 1 }] : []),
-        { latCd: Math.max(-8900, Math.min(8900, snappedLatCd + strideCd)), lonCd: snappedLonCd, boxIdx: verticalBoxIdx },
-        { latCd: Math.max(-8900, Math.min(8900, snappedLatCd - strideCd)), lonCd: snappedLonCd, boxIdx: verticalBoxIdx },
-        { latCd: snappedLatCd, lonCd: wrapLonCd(snappedLonCd + strideCd), boxIdx: verticalBoxIdx },
-        { latCd: snappedLatCd, lonCd: wrapLonCd(snappedLonCd - strideCd), boxIdx: verticalBoxIdx },
-      ];
-
-      for (const t of targets) {
-        const nKey = makeSectorCacheKey(
-          surfaceModel.seed,
-          t.latCd,
-          t.lonCd,
-          lodLevel,
-          t.boxIdx,
-          includeClouds,
-          smoothPasses
-        );
-        if (cache.has(nKey)) continue;
-        pool
-          .requestSector(
-            {
-              cacheKey: nKey,
-              centerLat: centidegToDeg(t.latCd),
-              centerLon: centidegToDeg(t.lonCd),
-              lodLevel,
-              verticalBoxIdx: t.boxIdx,
-              includeClouds,
-              smoothPasses,
-            },
-            'low'
-          )
-          .then((raw) => {
-            if (!raw || cancelled) return;
-            storeSectorInLru(cache, nKey, buildRenderedVoxelSector(raw), disposeRenderedVoxelSector, cacheKey);
-            setCachedSectorCount(cache.size);
-          });
-      }
-    };
+    const triggerPrefetch = () =>
+      scheduleVoxelNeighborPrefetches({
+        pool,
+        cache,
+        seed: surfaceModel.seed,
+        snappedLatCd,
+        snappedLonCd,
+        lodLevel,
+        verticalBoxIdx,
+        includeClouds,
+        smoothPasses,
+        activeKey: cacheKey,
+        isCancelled: () => cancelled,
+        onCacheSizeChange: setCachedSectorCount,
+      });
 
     const hit = cache.get(cacheKey);
     if (hit) {
@@ -210,7 +186,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
       setActiveSector(hit);
       setIsStreamingSector(false);
       setCachedSectorCount(cache.size);
-      scheduleNeighborPrefetches();
+      triggerPrefetch();
       return () => {
         cancelled = true;
       };
@@ -245,7 +221,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
         setActiveSector(entry);
         setIsStreamingSector(false);
         setCachedSectorCount(cache.size);
-        scheduleNeighborPrefetches();
+        triggerPrefetch();
       });
 
     return () => {
@@ -382,38 +358,53 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
     : formatCentideg(degToCentideg(selectedCoords.lon));
 
   return (
-    <div className={isFullscreen ? 'w-screen h-screen relative overflow-hidden bg-[#050811]' : 'w-full flex flex-col gap-2'}>
-      <VoxelToolbar
-        isFullscreen={isFullscreen}
-        subMode={subMode}
-        verticalBoxIdx={verticalBoxIdx}
-        lodLevel={lodLevel}
-        displayLatLabel={displayLatLabel}
-        displayLonLabel={displayLonLabel}
-        smoothPasses={smoothPasses}
-        autoLod={autoLod}
-        includeClouds={includeClouds}
-        autoSpin={autoSpin}
-        showTexturesModal={showTexturesModal}
-        onSelectChunkMode={() => {
-          if (verticalBoxIdx >= 5) setVerticalBoxIdx(0);
-          setSubMode('chunk');
-        }}
-        onSelectPlanetMode={() => setSubMode('planet')}
-        onSetSmoothPasses={setSmoothPasses}
-        onToggleAutoLod={() => setAutoLod((a) => !a)}
-        onSelectManualLod={(l) => {
-          setAutoLod(false);
-          setLodLevel(l);
-        }}
-        onToggleClouds={() => setIncludeClouds((c) => !c)}
-        onToggleSpin={() => setAutoSpin((s) => !s)}
-        onToggleTexturesModal={() => setShowTexturesModal((v) => !v)}
-      />
+    <div
+      className={
+        fullBleed
+          ? 'w-full h-full relative overflow-hidden bg-canvas'
+          : isFullscreen
+          ? 'w-screen h-screen relative overflow-hidden bg-[#050811]'
+          : 'w-full flex flex-col gap-2'
+      }
+    >
+      {showUI && (
+        <VoxelToolbar
+          isFullscreen={isFullscreen}
+          fullBleed={fullBleed}
+          subMode={subMode}
+          verticalBoxIdx={verticalBoxIdx}
+          lodLevel={lodLevel}
+          displayLatLabel={displayLatLabel}
+          displayLonLabel={displayLonLabel}
+          smoothPasses={smoothPasses}
+          autoLod={autoLod}
+          includeClouds={includeClouds}
+          autoSpin={autoSpin}
+          showTexturesModal={showTexturesModal}
+          onSelectChunkMode={() => {
+            if (verticalBoxIdx >= 5) setVerticalBoxIdx(0);
+            setSubMode('chunk');
+          }}
+          onSelectPlanetMode={() => setSubMode('planet')}
+          onSetSmoothPasses={setSmoothPasses}
+          onToggleAutoLod={() => setAutoLod((a) => !a)}
+          onSelectManualLod={(l) => {
+            setAutoLod(false);
+            setLodLevel(l);
+          }}
+          onToggleClouds={() => setIncludeClouds((c) => !c)}
+          onToggleSpin={() => setAutoSpin((s) => !s)}
+          onToggleTexturesModal={() => setShowTexturesModal((v) => !v)}
+        />
+      )}
 
       <div
         className={`relative w-full bg-[#050811] overflow-hidden ${
-          isFullscreen ? 'w-screen h-screen border-0 rounded-none' : 'h-[450px] rounded-lg border border-slate-800'
+          fullBleed
+            ? 'w-full h-full border-0 rounded-none'
+            : isFullscreen
+            ? 'w-screen h-screen border-0 rounded-none'
+            : 'h-[450px] rounded-lg border border-slate-800'
         }`}
       >
         <VoxelScene3D
@@ -450,21 +441,24 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
           onAltitudeUpdate={setAltitudeInfo}
         />
 
-        <VoxelHudOverlay
-          subMode={subMode}
-          hoverInfo={hoverInfo}
-          biomeArchetype={biomeTextures.archetype}
-          altitudeInfo={altitudeInfo}
-          isStreamingSector={isStreamingSector}
-          planetBufferWidth={pixelBuffer.width}
-          planetBufferHeight={pixelBuffer.height}
-          seed={surfaceModel.seed}
-          verticalBoxIdx={verticalBoxIdx}
-          lodLevel={lodLevel}
-          totalTris={totalTris}
-          cachedSectorCount={cachedSectorCount}
-          workerCount={workerCount}
-        />
+        {showUI && (
+          <VoxelHudOverlay
+            fullBleed={fullBleed}
+            subMode={subMode}
+            hoverInfo={hoverInfo}
+            biomeArchetype={biomeTextures.archetype}
+            altitudeInfo={altitudeInfo}
+            isStreamingSector={isStreamingSector}
+            planetBufferWidth={pixelBuffer.width}
+            planetBufferHeight={pixelBuffer.height}
+            seed={surfaceModel.seed}
+            verticalBoxIdx={verticalBoxIdx}
+            lodLevel={lodLevel}
+            totalTris={totalTris}
+            cachedSectorCount={cachedSectorCount}
+            workerCount={workerCount}
+          />
+        )}
 
         {showTexturesModal && (
           <VoxelTexturesModal

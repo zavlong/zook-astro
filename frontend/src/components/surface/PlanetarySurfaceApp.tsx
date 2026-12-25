@@ -1,19 +1,40 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import {
-  ArrowLeft,
-  Globe,
-  Shuffle,
-  ChevronDown,
-} from 'lucide-react';
 import type {
   RealisticPlanetBody,
   RealisticPlanetaryZone,
   RealisticPlanetOrBelt,
 } from '../../core/data/starSystemData';
 import { stargenApi } from '../../core/api/stargenApi';
-import { RealisticMoon, RealisticStarNode } from '../../types/astrophysics';
+import type { RealisticMoon, RealisticStarNode } from '../../types/astrophysics';
 import type { ColonyDesignation } from '../../core/data/empireData';
+import { registerHelpTour } from '../../core/help';
 import { PlanetarySurfaceExplorer } from '../stargen/surface/PlanetarySurfaceExplorer';
+import { EmptyState, GenerationLoadingOverlay, type SelectOption } from '../ui';
+
+registerHelpTour({
+  id: 'surface-gen',
+  title: 'Planetary surface observatory',
+  steps: [
+    {
+      id: 'canvas',
+      target: '[data-tour="surface-canvas"]',
+      title: 'Inspect the world',
+      body: 'Click anywhere on the map or globe to sample local elevation, climate and biome data, or double-click to descend to 3D terrain.',
+    },
+    {
+      id: 'toolbar',
+      target: '[data-tour="surface-toolbar"]',
+      title: 'Switch view scales',
+      body: 'Jump between Cartographic Map, 3D Globe, Voxel Strata, Goldberg Tile 3D, and First-Person Horizon views.',
+    },
+    {
+      id: 'dossier',
+      target: '[data-tour="surface-dossier"]',
+      title: 'Telemetry, chemistry & ecosystem',
+      body: 'Switch target worlds and inspect site telemetry, geochemistry, xenoflora and colony status in the collapsible dossier drawer.',
+    },
+  ],
+});
 
 export interface PlanetarySurfaceTarget {
   planet: RealisticPlanetBody;
@@ -27,11 +48,19 @@ export interface PlanetarySurfaceTarget {
 interface PlanetarySurfaceAppProps {
   initialTarget?: PlanetarySurfaceTarget | null;
   onBackToStarGen?: () => void;
+  showUI?: boolean;
+}
+
+interface BodyOptionEntry {
+  id: string;
+  label: string;
+  planet: RealisticPlanetBody;
+  moon?: RealisticMoon | null;
 }
 
 export const PlanetarySurfaceApp: React.FC<PlanetarySurfaceAppProps> = ({
   initialTarget,
-  onBackToStarGen,
+  showUI = true,
 }) => {
   const [currentTarget, setCurrentTarget] = useState<PlanetarySurfaceTarget | null>(
     initialTarget ?? null
@@ -79,24 +108,23 @@ export const PlanetarySurfaceApp: React.FC<PlanetarySurfaceAppProps> = ({
     };
   }, [initialTarget]);
 
-  const availableBodies = useMemo(() => {
+  const availableBodies = useMemo<BodyOptionEntry[]>(() => {
     if (!currentTarget) return [];
-    const list: Array<{
-      label: string;
-      planet: RealisticPlanetBody;
-      moon?: RealisticMoon | null;
-    }> = [];
+    const list: BodyOptionEntry[] = [];
 
     currentTarget.zone.bodies.forEach((b: RealisticPlanetOrBelt, bIdx: number) => {
       if (b.kind === 'planet') {
+        const cleanClass = b.planetClass.replace(/\s*\([^)]*\)/g, '');
         list.push({
-          label: `Planet #${bIdx + 1}: ${b.planetClass.replace(/\s*\([^)]*\)/g, '')}`,
+          id: `p_${bIdx}_${cleanClass}`,
+          label: `Planet #${bIdx + 1}: ${cleanClass}`,
           planet: b,
           moon: null,
         });
-        b.moons.forEach((m: RealisticMoon) => {
+        b.moons.forEach((m: RealisticMoon, mIdx: number) => {
           list.push({
-            label: `└─ 🌙 Moon ${m.name} (${m.moonClass})`,
+            id: `p_${bIdx}_m_${mIdx}_${m.name}`,
+            label: `  Moon ${m.name} (${m.moonClass})`,
             planet: b,
             moon: m,
           });
@@ -106,6 +134,36 @@ export const PlanetarySurfaceApp: React.FC<PlanetarySurfaceAppProps> = ({
 
     return list;
   }, [currentTarget]);
+
+  const selectedBodyId = useMemo(() => {
+    if (!currentTarget || availableBodies.length === 0) return '';
+    const match = availableBodies.find(
+      (entry) =>
+        entry.planet === currentTarget.planet &&
+        (entry.moon ?? null) === (currentTarget.moon ?? null)
+    );
+    return match?.id ?? availableBodies[0].id;
+  }, [currentTarget, availableBodies]);
+
+  const worldOptions = useMemo<SelectOption<string>[]>(
+    () => availableBodies.map((b) => ({ value: b.id, label: b.label })),
+    [availableBodies]
+  );
+
+  const handleSelectBodyId = (id: string) => {
+    const selected = availableBodies.find((b) => b.id === id);
+    if (selected) {
+      setCurrentTarget((prev) =>
+        prev
+          ? {
+              ...prev,
+              planet: selected.planet,
+              moon: selected.moon,
+            }
+          : prev
+      );
+    }
+  };
 
   const handleRandomExoplanet = async () => {
     const randomMass = +(0.3 + Math.random() * 1.8).toFixed(2);
@@ -141,123 +199,42 @@ export const PlanetarySurfaceApp: React.FC<PlanetarySurfaceAppProps> = ({
 
   if (!currentTarget) {
     return (
-      <div className="w-full h-full min-h-screen bg-[#070b13] text-slate-300 flex items-center justify-center font-mono text-xs">
-        {isLoadingWorld ? 'Synthesizing planetary world via Go engine...' : 'No world selected.'}
+      <div className="relative w-full h-full overflow-hidden bg-canvas flex items-center justify-center">
+        {isLoadingWorld ? (
+          <GenerationLoadingOverlay
+            title="Synthesizing Planetary World"
+            subtitle="Querying Go astrophysics simulation"
+            detail="Preparing planetary topography & atmospheric envelope..."
+            accentColor="#e3a849"
+          />
+        ) : (
+          <EmptyState
+            size="page"
+            title="No planetary target selected"
+            description="Select a world from a star system or generate a random exoplanet."
+          />
+        )}
       </div>
     );
   }
 
-  const activeTitle = currentTarget.moon
-    ? `Moon ${currentTarget.moon.name} (${currentTarget.moon.moonClass})`
-    : currentTarget.planet.planetClass;
-
   return (
-    <div className="w-full h-full min-h-screen bg-[#070b13] text-slate-100 flex flex-col font-mono select-none">
-      {/* Top Application Bar */}
-      <header className="w-full bg-[#0d1422] border-b border-slate-800 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 shadow-md z-20">
-        <div className="flex items-center gap-3">
-          {onBackToStarGen && (
-            <button
-              type="button"
-              onClick={onBackToStarGen}
-              className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs flex items-center gap-1.5 transition cursor-pointer"
-              title="Return to 3D System Orrery (PageUp)"
-            >
-              <ArrowLeft className="w-4 h-4 text-cyan-400" />
-              <span>Back to Orrery</span>
-            </button>
-          )}
-
-          <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-amber-600 via-sky-600 to-indigo-600 flex items-center justify-center shadow-md shadow-amber-500/20">
-              <Globe className="w-4 h-4 text-white" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-sm font-bold text-white tracking-wide flex items-center gap-1.5">
-                  PLANETARY SURFACE GENERATOR
-                </h1>
-                <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-950/80 border border-amber-700/80 text-amber-300 font-bold">
-                  View Level 0
-                </span>
-              </div>
-              <p className="text-[10.5px] text-slate-400">
-                {activeTitle} &bull; a = {currentTarget.planet.a} AU &bull; {currentTarget.stars[0]?.label || 'Star'}
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* World Switcher Dropdown & Randomizer */}
-        <div className="flex items-center gap-2">
-          {availableBodies.length > 1 && (
-            <div className="relative">
-              <select
-                value={
-                  currentTarget.moon
-                    ? `${currentTarget.planet.planetClass}_${currentTarget.moon.name}`
-                    : currentTarget.planet.planetClass
-                }
-                onChange={(e) => {
-                  const selected = availableBodies.find((b) => {
-                    const id = b.moon
-                      ? `${b.planet.planetClass}_${b.moon.name}`
-                      : b.planet.planetClass;
-                    return id === e.target.value;
-                  });
-                  if (selected) {
-                    setCurrentTarget((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            planet: selected.planet,
-                            moon: selected.moon,
-                          }
-                        : prev
-                    );
-                  }
-                }}
-                className="appearance-none bg-slate-900 border border-slate-700 text-slate-200 text-xs rounded-lg px-3 py-1.5 pr-8 cursor-pointer hover:border-slate-600 focus:outline-none focus:border-cyan-500"
-              >
-                {availableBodies.map((b) => {
-                  const key = b.moon
-                    ? `${b.planet.planetClass}_${b.moon.name}`
-                    : b.planet.planetClass;
-                  return (
-                    <option key={key} value={key}>
-                      {b.label}
-                    </option>
-                  );
-                })}
-              </select>
-              <ChevronDown className="w-3.5 h-3.5 text-slate-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            </div>
-          )}
-
-          <button
-            type="button"
-            onClick={() => void handleRandomExoplanet()}
-            disabled={isLoadingWorld}
-            className="px-2.5 py-1.5 rounded-lg bg-indigo-950 hover:bg-indigo-900 border border-indigo-700 text-indigo-200 text-xs flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
-            title="Generate Random Exoplanet Surface"
-          >
-            <Shuffle className="w-3.5 h-3.5 text-indigo-400" />
-            <span>{isLoadingWorld ? 'Rolling...' : 'Random World'}</span>
-          </button>
-        </div>
-      </header>
-
-      {/* Main Body Surface Explorer */}
-      <main className="flex-1 p-4 max-w-6xl mx-auto w-full">
-        <PlanetarySurfaceExplorer
-          planet={currentTarget.planet}
-          moon={currentTarget.moon}
-          zone={currentTarget.zone}
-          stars={currentTarget.stars}
-          colonyDesignation={currentTarget.colonyDesignation}
-          empireColor={currentTarget.empireColor}
-        />
-      </main>
+    <div className="relative w-full h-full overflow-hidden bg-canvas">
+      <PlanetarySurfaceExplorer
+        planet={currentTarget.planet}
+        moon={currentTarget.moon}
+        zone={currentTarget.zone}
+        stars={currentTarget.stars}
+        colonyDesignation={currentTarget.colonyDesignation}
+        empireColor={currentTarget.empireColor}
+        layoutMode="full-bleed"
+        showUI={showUI}
+        worldOptions={worldOptions}
+        selectedBodyId={selectedBodyId}
+        onSelectBodyId={handleSelectBodyId}
+        onRandomExoplanet={() => void handleRandomExoplanet()}
+        isLoadingWorld={isLoadingWorld}
+      />
     </div>
   );
 };
