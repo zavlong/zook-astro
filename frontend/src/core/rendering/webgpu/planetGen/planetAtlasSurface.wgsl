@@ -180,22 +180,36 @@ fn evaluateLayerColor(raw: vec4<f32>, dir: vec3<f32>) -> vec3<f32> {
     1.0
   );
 
-  // C² 7-zone progression: shelf -> beach -> lowland -> midland -> upland -> alpine rock -> snowpack
+  // C² 5-biome vegetated shading: Shrubland, Grassland/Savanna, Subarctic Boreal, Temperate Broadleaf, Tropical Rainforest
+  let dT = select(20.0, tempK - u.freezingK, hasFreeze > 0.5);
   let aridMask =
-    (1.0 - smootherstep(0.10, 0.38, moist)) *
-    smootherstep(u.freezingK - 4.0, u.freezingK + 22.0, tempK);
-  let scrubMask =
-    smootherstep(0.16, 0.42, moist) *
-    (1.0 - smootherstep(0.45, 0.72, moist)) *
-    (1.0 - smootherstep(0.32, 0.70, altNorm)) *
+    (1.0 - smootherstep(0.10, 0.28, moist)) *
+    smootherstep(-4.0, 22.0, dT);
+  let shrubMask =
+    smootherstep(0.14, 0.24, moist) *
+    (1.0 - smootherstep(0.28, 0.38, moist)) *
+    (1.0 - smootherstep(0.32, 0.64, altNorm)) *
     u.hasBiosphere;
-  let lushMask =
-    smootherstep(0.36, 0.72, moist) *
+  let grassMask =
+    smootherstep(0.26, 0.36, moist) *
+    (1.0 - smootherstep(0.46, 0.56, moist)) *
+    smootherstep(6.0, 14.0, dT) *
+    (1.0 - smootherstep(0.32, 0.66, altNorm)) *
+    u.hasBiosphere;
+  let forestMask =
+    smootherstep(0.40, 0.54, moist) *
     (1.0 - smootherstep(0.36, 0.74, altNorm)) *
     u.hasBiosphere;
-  let coolFloraT = (1.0 - smootherstep(u.freezingK - 2.0, u.freezingK + 20.0, tempK)) * hasFreeze;
-  let floraShade = mix(u.flora.rgb, u.flora.rgb * 0.68 + u.landHigh.rgb * 0.16, coolFloraT * 0.75);
-  let tundraMask = (1.0 - smootherstep(u.freezingK - 8.0, u.freezingK + 14.0, tempK)) * hasFreeze;
+  let borealCol = u.flora.rgb * vec3<f32>(0.62, 0.80, 0.88);
+  let tropCol = u.flora.rgb * vec3<f32>(0.76, 1.12, 0.78);
+  let forestCol = mix(
+    mix(borealCol, u.flora.rgb, smootherstep(10.0, 18.0, dT)),
+    tropCol,
+    smootherstep(22.0, 30.0, dT)
+  );
+  let shrubCol = mix(u.landLow.rgb * 1.02, u.flora.rgb * 0.76, 0.34);
+  let grassCol = mix(u.landLow.rgb * vec3<f32>(1.06, 1.04, 0.74), u.flora.rgb * vec3<f32>(1.14, 1.08, 0.68), 0.58);
+  let tundraMask = (1.0 - smootherstep(-8.0, 6.0, dT)) * hasFreeze;
   let beachMask =
     (1.0 - smootherstep(0.0, 0.065, altNorm)) *
     hasOceanNow *
@@ -210,8 +224,9 @@ fn evaluateLayerColor(raw: vec4<f32>, dir: vec3<f32>) -> vec3<f32> {
   landCol = mix(landCol, midlandCol, smootherstep(0.06, 0.42, altNorm));
   landCol = mix(landCol, u.landHigh.rgb, smootherstep(0.32, 0.74, altNorm));
   landCol = mix(landCol, alpineRockCol, smootherstep(0.64, 0.96, altNorm));
-  landCol = mix(landCol, mix(u.landLow.rgb, floraShade, 0.46), scrubMask * (1.0 - landSnowMask));
-  landCol = mix(landCol, floraShade, lushMask * (1.0 - landSnowMask));
+  landCol = mix(landCol, shrubCol, shrubMask * (1.0 - landSnowMask));
+  landCol = mix(landCol, grassCol, grassMask * (1.0 - landSnowMask));
+  landCol = mix(landCol, forestCol, forestMask * (1.0 - landSnowMask));
   landCol = mix(landCol, sandTint, beachMask * 0.72);
   landCol = mix(landCol, mix(u.landHigh.rgb * 0.82, u.ice.rgb * 0.76, 0.42), tundraMask * 0.60);
   landCol = mix(landCol, u.ice.rgb, landSnowMask);

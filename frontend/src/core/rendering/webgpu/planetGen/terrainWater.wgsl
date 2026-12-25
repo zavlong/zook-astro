@@ -91,7 +91,7 @@ fn vs_water(@builtin(vertex_index) vid: u32) -> WaterVSOut {
   let freezingK = u.sunDir.w;
   let isMolten = u.flags.z;
   let hasFreeze = step(1.0, freezingK) * (1.0 - isMolten);
-  let seaIceMask = (1.0 - waterQuintic(freezingK - 18.0, freezingK + 4.0, s4.y)) * hasFreeze;
+  let seaIceMask = (1.0 - waterQuintic(freezingK - 4.0, freezingK - 0.6, s4.y)) * hasFreeze;
 
   let r = length(xz);
   let waveFade = 1.0 - waterQuintic(1200.0, 14000.0, r);
@@ -134,7 +134,7 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let freezingK = u.sunDir.w;
   let isMolten = u.flags.z;
   let hasFreeze = step(1.0, freezingK) * (1.0 - isMolten);
-  let seaIceMask = (1.0 - waterQuintic(freezingK - 18.0, freezingK + 4.0, in.tempK)) * hasFreeze;
+  let seaIceMask = (1.0 - waterQuintic(freezingK - 4.0, freezingK - 0.6, in.tempK)) * hasFreeze;
 
   let L = normalize(u.sunDir.xyz);
   let V = normalize(-in.relPos);

@@ -551,7 +551,9 @@ export function classifyBiomeFromGpuSample(
     };
   }
 
-  if (palette.freezingPointK > 1 && sample.temperatureK <= palette.freezingPointK + 6) {
+  const dT = palette.freezingPointK > 1 ? sample.temperatureK - palette.freezingPointK : 20;
+
+  if (palette.freezingPointK > 1 && dT <= 2) {
     return {
       biome: alt > 0.55 ? 'Alpine Tundra' : 'Permafrost Tundra',
       biomeColor: palette.landHighHex,
@@ -578,27 +580,47 @@ export function classifyBiomeFromGpuSample(
     };
   }
 
-  if (palette.hasBiosphere && sample.moisture > 0.42 && alt < 0.72) {
-    const isCool = palette.freezingPointK > 1 && sample.temperatureK < palette.freezingPointK + 14;
-    return {
-      biome: isCool
-        ? 'Boreal Taiga'
-        : sample.moisture > 0.68
-          ? 'Temperate / Tropical Forest'
-          : 'Lowland Flora Plains',
-      biomeColor: palette.floraHex,
-      isOcean: false,
-      featureName: sample.moisture > 0.68 ? 'Biome Canopy' : 'Continental Basin',
-    };
-  }
-
-  if (palette.hasBiosphere && sample.moisture >= 0.24 && alt < 0.64) {
-    return {
-      biome: 'Savanna / Steppe Scrub',
-      biomeColor: palette.landLowHex,
-      isOcean: false,
-      featureName: 'Steppe Basin',
-    };
+  if (palette.hasBiosphere && alt < 0.72) {
+    if (dT >= 26 && sample.moisture >= 0.52) {
+      return {
+        biome: 'Tropical Rainforest',
+        biomeColor: palette.floraHex,
+        isOcean: false,
+        featureName: 'Emergent Canopy',
+      };
+    }
+    if (dT >= 2 && dT < 14 && sample.moisture >= 0.38) {
+      return {
+        biome: 'Subarctic Boreal Forest',
+        biomeColor: palette.floraHex,
+        isOcean: false,
+        featureName: 'Conifer Taiga',
+      };
+    }
+    if (dT >= 14 && sample.moisture >= 0.48) {
+      return {
+        biome: 'Temperate Broadleaf Forest',
+        biomeColor: palette.floraHex,
+        isOcean: false,
+        featureName: 'Broadleaf Canopy',
+      };
+    }
+    if (dT >= 10 && sample.moisture >= 0.30 && alt < 0.64) {
+      return {
+        biome: 'Grassland / Savanna',
+        biomeColor: palette.floraHex,
+        isOcean: false,
+        featureName: 'Savanna Plains',
+      };
+    }
+    if (sample.moisture >= 0.15 && alt < 0.62) {
+      return {
+        biome: dT < 10 ? 'Subarctic Shrubland' : 'Chaparral Shrubland',
+        biomeColor: palette.landLowHex,
+        isOcean: false,
+        featureName: 'Scrub Basin',
+      };
+    }
   }
 
   if (sample.moisture < 0.26) {

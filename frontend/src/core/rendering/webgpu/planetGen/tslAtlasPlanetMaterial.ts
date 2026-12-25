@@ -258,23 +258,38 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
         1.0
       );
 
-      // C² 7-zone progression: shelf -> beach -> lowland -> midland -> upland -> alpine rock -> snowpack
+      // C² 5-biome vegetated shading: Shrubland, Grassland/Savanna, Subarctic Boreal, Temperate Broadleaf, Tropical Rainforest
+      const dT = mix(float(20.0), tempK.sub(uFreezingK), step(0.5, hasFreeze));
       const aridMask = float(1.0)
-        .sub(smootherstep(0.10, 0.38, moist))
-        .mul(smootherstep(uFreezingK.sub(4.0), uFreezingK.add(22.0), tempK));
-      const scrubMask = smootherstep(0.16, 0.42, moist)
-        .mul(float(1.0).sub(smootherstep(0.45, 0.72, moist)))
-        .mul(float(1.0).sub(smootherstep(0.32, 0.70, altNorm)))
+        .sub(smootherstep(0.10, 0.28, moist))
+        .mul(smootherstep(-4.0, 22.0, dT));
+      const shrubMask = smootherstep(0.14, 0.24, moist)
+        .mul(float(1.0).sub(smootherstep(0.28, 0.38, moist)))
+        .mul(float(1.0).sub(smootherstep(0.32, 0.64, altNorm)))
         .mul(uHasBiosphere);
-      const lushMask = smootherstep(0.36, 0.72, moist)
+      const grassMask = smootherstep(0.26, 0.36, moist)
+        .mul(float(1.0).sub(smootherstep(0.46, 0.56, moist)))
+        .mul(smootherstep(6.0, 14.0, dT))
+        .mul(float(1.0).sub(smootherstep(0.32, 0.66, altNorm)))
+        .mul(uHasBiosphere);
+      const forestMask = smootherstep(0.40, 0.54, moist)
         .mul(float(1.0).sub(smootherstep(0.36, 0.74, altNorm)))
         .mul(uHasBiosphere);
-      const coolFloraT = float(1.0)
-        .sub(smootherstep(uFreezingK.sub(2.0), uFreezingK.add(20.0), tempK))
-        .mul(hasFreeze);
-      const floraShade = mix(uFlora, uFlora.mul(0.68).add(uLandHigh.mul(0.16)), coolFloraT.mul(0.75));
+      const borealCol = uFlora.mul(vec3(0.62, 0.80, 0.88));
+      const tropCol = uFlora.mul(vec3(0.76, 1.12, 0.78));
+      const forestCol = mix(
+        mix(borealCol, uFlora, smootherstep(10.0, 18.0, dT)),
+        tropCol,
+        smootherstep(22.0, 30.0, dT)
+      );
+      const shrubCol = mix(uLandLow.mul(1.02), uFlora.mul(0.76), 0.34);
+      const grassCol = mix(
+        uLandLow.mul(vec3(1.06, 1.04, 0.74)),
+        uFlora.mul(vec3(1.14, 1.08, 0.68)),
+        0.58
+      );
       const tundraMask = float(1.0)
-        .sub(smootherstep(uFreezingK.sub(8.0), uFreezingK.add(14.0), tempK))
+        .sub(smootherstep(-8.0, 6.0, dT))
         .mul(hasFreeze);
       const beachMask = float(1.0)
         .sub(smootherstep(0.0, 0.065, altNorm))
@@ -290,8 +305,9 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
       landCol.assign(mix(landCol, midlandCol, smootherstep(0.06, 0.42, altNorm)));
       landCol.assign(mix(landCol, uLandHigh, smootherstep(0.32, 0.74, altNorm)));
       landCol.assign(mix(landCol, alpineRockCol, smootherstep(0.64, 0.96, altNorm)));
-      landCol.assign(mix(landCol, mix(uLandLow, floraShade, 0.46), scrubMask.mul(float(1.0).sub(landSnowMask))));
-      landCol.assign(mix(landCol, floraShade, lushMask.mul(float(1.0).sub(landSnowMask))));
+      landCol.assign(mix(landCol, shrubCol, shrubMask.mul(float(1.0).sub(landSnowMask))));
+      landCol.assign(mix(landCol, grassCol, grassMask.mul(float(1.0).sub(landSnowMask))));
+      landCol.assign(mix(landCol, forestCol, forestMask.mul(float(1.0).sub(landSnowMask))));
       landCol.assign(mix(landCol, sandTint, beachMask.mul(0.72)));
       landCol.assign(mix(landCol, mix(uLandHigh.mul(0.82), uIce.mul(0.76), 0.42), tundraMask.mul(0.60)));
       landCol.assign(mix(landCol, uIce, landSnowMask));

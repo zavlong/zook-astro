@@ -180,10 +180,74 @@ fn evalTectonicPlates3D(d: vec3<f32>, scale: f32, seed: u32) -> vec3<f32> {
   let smoothBuoy = sumBuoy * invW;
   let velAvg = sumVel * invW;
   let divV = (sumDotRV - dot(sumGR, velAvg)) * invW;
-  let converge = clamp(-divV * 0.18, 0.0, 1.0);
-  let diverge = clamp(divV * 0.18, 0.0, 1.0);
+  let converge = clamp(-divV * 0.26, 0.0, 1.0);
+  let diverge = clamp(divV * 0.26, 0.0, 1.0);
 
   return vec3<f32>(smoothBuoy, converge, diverge);
+}
+
+struct PlanetSampleDetail {
+  sample: vec4<f32>,    // (elevation, temperatureK, moisture, cloudDensity)
+  plate: vec3<f32>,     // (smoothBuoy, converge, diverge)
+  midRelief: vec4<f32>, // (midElevDelta, rangeMask, valleyMask, hillMask)
+};
+
+// Domain-warped mid-level elevation noise map (Nyquist-safe for 128x128 cube atlas).
+// Couples rolling hills, strike-aligned cordillera ranges, and valleys to plate boundaries.
+fn evalMidLevelElevation3D(
+  d: vec3<f32>, cScale: f32, seed: u32, plate: vec3<f32>, ridgeStrength: f32, tectonicMode: u32
+) -> vec4<f32> {
+  if (tectonicMode == 4u) { return vec4<f32>(0.0); }
+  let wFreq = cScale * 2.3;
+  let warp = vec3<f32>(
+    fbm3D(d * wFreq, seed + 1511u, 3) - 0.5,
+    fbm3D(d * wFreq + vec3<f32>(5.7, -3.1, 9.4), seed + 1559u, 3) - 0.5,
+    fbm3D(d * wFreq + vec3<f32>(-8.2, 6.9, 2.3), seed + 1597u, 3) - 0.5
+  ) * 0.14;
+  let dw = d + warp;
+  let rawMidHills = fbm3D(dw * cScale * 4.4, seed + 1637u, 3);
+  let midHills = rawMidHills - 0.5;
+  let hillSwell = quinticStep(0.28, 0.85, rawMidHills) - 0.14;
+  let midRidges = ridgedFbm3D(dw * cScale * 5.0, seed + 1709u, 3);
+  let vField = abs(fbm3D(dw * cScale * 4.2 + vec3<f32>(4.1, -6.3, 8.7), seed + 1777u, 3) - 0.5) * 2.0;
+  let vBand = 1.0 - quinticStep(0.0, 0.34, vField);
+  let valleyCarve = vBand * vBand;
+  let rK = clamp(ridgeStrength, 0.25, 1.8);
+  let hillRegion = quinticStep(0.38, 0.78, fbm3D(d * cScale * 1.9 + vec3<f32>(3.1, -5.4, 2.7), seed + 1613u, 3));
+
+  if (tectonicMode == 0u) {
+    let foldPhase = plate.x * 6.5 + (plate.y - plate.z) * 5.2 + midHills * 2.6;
+    let foldChain = 0.5 + 0.5 * cos(foldPhase * 3.14159265);
+    let foldPeak = foldChain * foldChain;
+    let foldTrough = (1.0 - foldChain) * (1.0 - foldChain);
+    let overriding = 0.42 + 0.58 * quinticStep(-0.35, 0.30, plate.x);
+    let convCore = quinticStep(0.10, 0.72, plate.y) * overriding;
+    let convFoothill = quinticStep(0.02, 0.36, plate.y) * (1.0 - 0.45 * convCore);
+    let divShoulder = quinticStep(0.06, 0.46, plate.z) * (1.0 - quinticStep(0.46, 0.88, plate.z));
+    let divRift = quinticStep(0.36, 0.90, plate.z);
+    let rangeLift = convCore * (0.065 + 0.145 * midRidges * (0.45 + 0.55 * foldPeak)) * rK;
+    let convValley = -convCore * (0.018 * foldTrough + 0.016 * valleyCarve) * rK;
+    let hillLift = (0.014 + 0.026 * hillRegion + 0.034 * convFoothill + 0.024 * divShoulder) * hillSwell * (0.65 + 0.45 * rK)
+      + convFoothill * (0.018 * midRidges - 0.007 * valleyCarve) * rK;
+    let riftDelta = divShoulder * (0.042 + 0.050 * midRidges) * rK
+      - divRift * (0.036 + 0.014 * (0.5 - midHills)) * rK;
+    let trench = -quinticStep(0.14, 0.78, plate.y) * (1.0 - quinticStep(-0.35, 0.12, plate.x)) * 0.065 * rK;
+    let interiorValley = -0.006 * valleyCarve * quinticStep(-0.15, 0.35, plate.x);
+    let midDelta = rangeLift + convValley + hillLift + riftDelta + trench + interiorValley;
+    return vec4<f32>(
+      midDelta,
+      clamp(convCore * (0.35 + 0.65 * foldPeak) + divShoulder * 0.45, 0.0, 1.0),
+      clamp(divRift + convCore * max(foldTrough * 0.75, valleyCarve) + valleyCarve * 0.35, 0.0, 1.0),
+      clamp(hillRegion * 0.45 + convFoothill * 0.55 + divShoulder * 0.35, 0.0, 1.0)
+    );
+  }
+  if (tectonicMode == 3u) {
+    return vec4<f32>(hillSwell * 0.026 + (midRidges - 0.38) * 0.095 * rK - valleyCarve * 0.016, clamp(midRidges * 0.85, 0.0, 1.0), clamp(valleyCarve * 0.75, 0.0, 1.0), 0.28 * (0.35 + 0.65 * hillRegion));
+  }
+  if (tectonicMode == 2u) {
+    return vec4<f32>(hillSwell * 0.014 + (midRidges - 0.45) * 0.045 * rK - valleyCarve * 0.014, clamp(midRidges * 0.35, 0.0, 1.0), clamp(valleyCarve * 0.65, 0.0, 1.0), 0.16 * (0.35 + 0.65 * hillRegion));
+  }
+  return vec4<f32>(hillSwell * 0.026 + (midRidges - 0.42) * 0.060 * rK - valleyCarve * 0.012, clamp(midRidges * 0.50, 0.0, 1.0), clamp(valleyCarve * 0.55, 0.0, 1.0), 0.32 * (0.35 + 0.65 * hillRegion));
 }
 
 // Overlap-safe 3D spherical crater layer (3x3x3 cell neighborhood, zero Voronoi clipping, zero seams).
@@ -321,13 +385,15 @@ fn evalCloudEnvelope(effAbsLat: f32, rotationBands: f32, tiltDeg: f32, inv: f32)
 // Pure continuous planetary surface sampler.
 // Input: normalized unit sphere direction `dir` and 64-byte `PlanetParams`.
 // Output: vec4<f32>(elevation [0..1], temperature [K], moisture [0..1], cloudDensity [0..1]).
-fn samplePlanet(dir: vec3<f32>, p: PlanetParams) -> vec4<f32> {
+fn samplePlanetDetailed(dir: vec3<f32>, p: PlanetParams) -> PlanetSampleDetail {
   let d = normalize(dir);
   let axis = normalize(p.spinAxis);
   let cScale = max(p.continentScale, 0.25);
 
-  // 1. Topography (internal plates + seeded 3D fBm & ridged orogeny)
+  // 1. Topography (internal plates + seeded 3D fBm, mid-level relief & ridged orogeny)
   var elevation: f32 = 0.5;
+  var plate = vec3<f32>(0.0);
+  var midRelief = vec4<f32>(0.0);
   if (p.tectonicMode == 4u) {
     // Fluid / gas envelope — continuous banded height field
     let latBand = fbm3D(vec3<f32>(d.x * 0.8, d.y * 5.2, d.z * 0.8), p.planetSeed + 19u, 4);
@@ -338,42 +404,37 @@ fn samplePlanet(dir: vec3<f32>, p: PlanetParams) -> vec4<f32> {
     let mesoIce = fbm3D(d * cScale * 2.1, p.planetSeed + 83u, 3);
     let crack = abs(fbm3D(d * cScale * 2.8, p.planetSeed + 1319u, 3) - 0.5);
     let crackDip = (1.0 - smoothstep(0.0, 0.045, crack)) * 0.12 * p.ridgeStrength;
-    elevation = clamp(macroIce * 0.72 + mesoIce * 0.28 - crackDip, 0.0, 1.0);
+    midRelief = evalMidLevelElevation3D(d, cScale, p.planetSeed, plate, p.ridgeStrength, p.tectonicMode);
+    let baseElev = macroIce * 0.72 + mesoIce * 0.28 - crackDip;
+    let aboveSea = baseElev - p.seaLevel;
+    let negGate = select(1.0, max(quinticStep(0.02, 0.14, aboveSea), 1.0 - quinticStep(-0.06, 0.0, aboveSea)), p.seaLevel > 0.001);
+    let midApplied = max(0.0, midRelief.x) + min(0.0, midRelief.x) * negGate;
+    elevation = clamp(baseElev + midApplied, 0.0, 1.0);
   } else {
     let macroCont = fbm3D(d * cScale, p.planetSeed, 5);
     let mesoHills = fbm3D(d * cScale * 2.4, p.planetSeed + 73u, 4);
     let ridges = ridgedFbm3D(d * cScale * 1.9, p.planetSeed + 499u, 4);
+    var baseElev: f32 = 0.5;
 
     if (p.tectonicMode == 0u) {
-      let plate = evalTectonicPlates3D(d, cScale, p.planetSeed);
+      plate = evalTectonicPlates3D(d, cScale, p.planetSeed);
+      midRelief = evalMidLevelElevation3D(d, cScale, p.planetSeed, plate, p.ridgeStrength, p.tectonicMode);
       let buoyancy = plate.x * 0.14;
-      let broadUplift = quinticStep(0.06, 0.85, plate.y);
-      let overriding = 0.40 + 0.60 * quinticStep(-0.35, 0.35, plate.x);
-      let orogeny = broadUplift * overriding * (0.06 + 0.15 * ridges + 0.06 * mesoHills) * p.ridgeStrength;
-      let trench = -quinticStep(0.18, 0.85, plate.y) * (1.0 - quinticStep(-0.35, 0.10, plate.x)) * 0.045 * p.ridgeStrength;
-      let riftSwell = quinticStep(0.05, 0.70, plate.z) * 0.045 * p.ridgeStrength;
-      let axialRift = -quinticStep(0.45, 0.95, plate.z) * 0.055 * p.ridgeStrength;
-      elevation = clamp(
-        macroCont * 0.58 + mesoHills * 0.24 + ridges * 0.16 * p.ridgeStrength + buoyancy + orogeny + trench + riftSwell + axialRift,
-        0.0,
-        1.0
-      );
+      baseElev = macroCont * 0.62 + mesoHills * 0.16 + ridges * 0.08 * p.ridgeStrength + buoyancy;
     } else if (p.tectonicMode == 3u) {
       // Tidal volcanic world with prominent calderas & lava plains
       let shield = ridgedFbm3D(d * cScale * 2.7, p.planetSeed + 773u, 4);
-      elevation = clamp(
-        macroCont * 0.42 + mesoHills * 0.22 + (ridges * 0.45 + shield * 0.55) * p.ridgeStrength * 0.48,
-        0.0,
-        1.0
-      );
+      midRelief = evalMidLevelElevation3D(d, cScale, p.planetSeed, plate, p.ridgeStrength, p.tectonicMode);
+      baseElev = macroCont * 0.42 + mesoHills * 0.22 + (ridges * 0.45 + shield * 0.55) * p.ridgeStrength * 0.48;
     } else {
       // Stagnant-lid terrestrial world
-      elevation = clamp(
-        macroCont * 0.64 + mesoHills * 0.24 + ridges * 0.12 * max(0.2, p.ridgeStrength),
-        0.0,
-        1.0
-      );
+      midRelief = evalMidLevelElevation3D(d, cScale, p.planetSeed, plate, p.ridgeStrength, p.tectonicMode);
+      baseElev = macroCont * 0.64 + mesoHills * 0.24 + ridges * 0.12 * max(0.2, p.ridgeStrength);
     }
+    let aboveSea = baseElev - p.seaLevel;
+    let negGate = select(1.0, max(quinticStep(0.02, 0.14, aboveSea), 1.0 - quinticStep(-0.06, 0.0, aboveSea)), p.seaLevel > 0.001);
+    let midApplied = max(0.0, midRelief.x) + min(0.0, midRelief.x) * negGate;
+    elevation = clamp(baseElev + midApplied, 0.0, 1.0);
   }
 
   // Seamless 3-tier planetary impact craters (giant basins, regional craters, highland pockmarks)
@@ -471,7 +532,8 @@ fn samplePlanet(dir: vec3<f32>, p: PlanetParams) -> vec4<f32> {
     }
     let continentalDry = max(0.0, (altNorm - 0.18) * 0.45);
     let rawMoist =
-      (moistNoise - 0.5) * 1.38 + 0.52 + circMoist + coastalBoost - continentalDry + p.moistureBias;
+      (moistNoise - 0.5) * 1.38 + 0.52 + circMoist + coastalBoost - continentalDry +
+      midRelief.z * 0.08 - midRelief.y * 0.05 + p.moistureBias;
     let landMoisture = clamp(rawMoist, 0.02, 0.98);
     moisture = mix(1.0, landMoisture, landMask);
   }
@@ -494,5 +556,9 @@ fn samplePlanet(dir: vec3<f32>, p: PlanetParams) -> vec4<f32> {
   }
   let cloudDensity = clamp((cloudNoise * cloudEnv * evapBoost - 0.30) / 0.70, 0.0, 1.0);
 
-  return vec4<f32>(elevation, temperature, moisture, cloudDensity);
+  return PlanetSampleDetail(vec4<f32>(elevation, temperature, moisture, cloudDensity), plate, midRelief);
+}
+
+fn samplePlanet(dir: vec3<f32>, p: PlanetParams) -> vec4<f32> {
+  return samplePlanetDetailed(dir, p).sample;
 }

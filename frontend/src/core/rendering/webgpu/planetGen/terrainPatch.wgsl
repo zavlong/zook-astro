@@ -96,6 +96,7 @@ struct VSOut {
   @location(3) dir3D: vec3<f32>,
   @location(4) metricPos: vec3<f32>,
   @location(5) landform: vec4<f32>, // (lavaGlow, fissureDepth, craterEjecta, mountainRidge)
+  @location(6) groundHeightM: f32,
 };
 
 @vertex
@@ -150,6 +151,7 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VSOut {
   out.metricPos =
     u.anchorMetricMod.xyz + u.east.xyz * xz.x + u.north.xyz * xz.y + u.anchorDir.xyz * s4.w;
   out.landform = bakedLandforms[vid];
+  out.groundHeightM = s4.w + (xz.x * xz.x + xz.y * xz.y) * (0.5 * invR);
   return out;
 }
 
@@ -195,22 +197,36 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     1.0
   );
 
-  // C² 7-zone progression: shelf -> beach -> lowland -> midland -> upland -> alpine rock -> snowpack
+  // C² 5-biome vegetated shading: Shrubland, Grassland/Savanna, Subarctic Boreal, Temperate Broadleaf, Tropical Rainforest
+  let dT = select(20.0, tempK - freezingK, hasFreeze > 0.5);
   let aridMask =
-    (1.0 - smootherstep(0.10, 0.38, moist)) *
-    smootherstep(freezingK - 4.0, freezingK + 22.0, tempK);
-  let scrubMask =
-    smootherstep(0.16, 0.42, moist) *
-    (1.0 - smootherstep(0.45, 0.72, moist)) *
-    (1.0 - smootherstep(0.32, 0.70, altNorm)) *
+    (1.0 - smootherstep(0.10, 0.28, moist)) *
+    smootherstep(-4.0, 22.0, dT);
+  let shrubMask =
+    smootherstep(0.14, 0.24, moist) *
+    (1.0 - smootherstep(0.28, 0.38, moist)) *
+    (1.0 - smootherstep(0.32, 0.64, altNorm)) *
     hasBiosphere;
-  let lushMask =
-    smootherstep(0.36, 0.72, moist) *
+  let grassMask =
+    smootherstep(0.26, 0.36, moist) *
+    (1.0 - smootherstep(0.46, 0.56, moist)) *
+    smootherstep(6.0, 14.0, dT) *
+    (1.0 - smootherstep(0.32, 0.66, altNorm)) *
+    hasBiosphere;
+  let forestMask =
+    smootherstep(0.40, 0.54, moist) *
     (1.0 - smootherstep(0.36, 0.74, altNorm)) *
     hasBiosphere;
-  let coolFloraT = (1.0 - smootherstep(freezingK - 2.0, freezingK + 20.0, tempK)) * hasFreeze;
-  let floraShade = mix(u.flora.rgb, u.flora.rgb * 0.68 + u.landHigh.rgb * 0.16, coolFloraT * 0.75);
-  let tundraMask = (1.0 - smootherstep(freezingK - 8.0, freezingK + 14.0, tempK)) * hasFreeze;
+  let borealCol = u.flora.rgb * vec3<f32>(0.62, 0.80, 0.88);
+  let tropCol = u.flora.rgb * vec3<f32>(0.76, 1.12, 0.78);
+  let forestCol = mix(
+    mix(borealCol, u.flora.rgb, smootherstep(10.0, 18.0, dT)),
+    tropCol,
+    smootherstep(22.0, 30.0, dT)
+  );
+  let shrubCol = mix(u.landLow.rgb * 1.02, u.flora.rgb * 0.76, 0.34);
+  let grassCol = mix(u.landLow.rgb * vec3<f32>(1.06, 1.04, 0.74), u.flora.rgb * vec3<f32>(1.14, 1.08, 0.68), 0.58);
+  let tundraMask = (1.0 - smootherstep(-8.0, 6.0, dT)) * hasFreeze;
   let beachMask =
     (1.0 - smootherstep(0.0, 0.065, altNorm)) *
     hasOceanNow *
@@ -226,8 +242,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   landCol = mix(landCol, midlandCol, smootherstep(0.06, 0.42, altNorm));
   landCol = mix(landCol, u.landHigh.rgb, smootherstep(0.32, 0.74, altNorm));
   landCol = mix(landCol, alpineRockCol, smootherstep(0.64, 0.96, altNorm));
-  landCol = mix(landCol, mix(u.landLow.rgb, floraShade, 0.46), scrubMask * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.8));
-  landCol = mix(landCol, floraShade, lushMask * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.85));
+  landCol = mix(landCol, shrubCol, shrubMask * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.8));
+  landCol = mix(landCol, grassCol, grassMask * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.8));
+  landCol = mix(landCol, forestCol, forestMask * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.85));
   landCol = mix(landCol, sandTint, beachMask * 0.72);
   landCol = landCol * (1.0 - wetShoreMask * 0.28);
   landCol = mix(landCol, mix(u.landHigh.rgb * 0.82, u.ice.rgb * 0.76, 0.42), tundraMask * 0.60);
@@ -264,17 +281,19 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     n1 = noise3DPeriodic(mp, 1023, seed + 7103u) - 0.5;
   }
 
-  // Exposed bedrock strata on steep slopes
+  // Exposed bedrock strata on steep slopes (glacial cyan-blue ice on frozen cliffs)
   if (cliffMask > 0.01 && isNoSurface < 0.5) {
     let strataBand = sin(mp.y * 0.14 + n16 * 5.0 + n4 * 1.8) * 0.5 + 0.5;
     let bedrock = mix(u.landLow.rgb * 0.72, u.landHigh.rgb * 0.85, strataBand);
-    landCol = mix(landCol, bedrock, cliffMask * 0.88);
+    let glacialWall = mix(vec3<f32>(0.24, 0.58, 0.82), u.ice.rgb * vec3<f32>(0.78, 0.95, 1.08), strataBand);
+    let wallMat = mix(bedrock, glacialWall, clamp(landSnowMask * 0.92, 0.0, 1.0));
+    landCol = mix(landCol, wallMat, cliffMask * 0.88);
   }
 
   let albedoDetail = n16 * 0.24 * fade16 + n4 * 0.18 * fade4 + n1 * 0.12 * fade1;
   landCol = landCol * clamp(1.0 + albedoDetail, 0.70, 1.30);
 
-  // Submerged seabed material: sandy shallows -> silty rock bed + subtle sunlit caustics
+  // Submerged seabed material OR elevated polar ice-shelf cliff wall / snow plateau
   var biomeCol = landCol;
   if (submergedMask > 0.005) {
     let bedSand = sandTint * 0.78;
@@ -289,6 +308,14 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       let c2 = noise3DPeriodic(mp * 0.25 + vec3<f32>(-ct * 0.20, ct * 0.15, ct * 0.22), 255, seed + 17327u);
       let caustic = smoothstep(0.56, 0.85, (c1 * 0.55 + c2 * 0.45)) * cFade * 0.42;
       seabedCol = seabedCol + vec3<f32>(caustic * 0.9, caustic * 1.0, caustic * 1.05);
+    }
+    let shelfVis = smootherstep(-14.0, -0.5, in.groundHeightM) * seaIceMask * (1.0 - isMolten);
+    if (shelfVis > 0.01) {
+      let iceStrata = sin(mp.y * 0.28 + n16 * 4.5 + n4 * 1.6) * 0.5 + 0.5;
+      let iceCliffCol = mix(vec3<f32>(0.24, 0.58, 0.82), u.ice.rgb * vec3<f32>(0.78, 0.95, 1.08), iceStrata);
+      let iceTopCol = mix(u.ice.rgb, vec3<f32>(0.95, 0.98, 1.0), 0.45) * clamp(1.0 + n16 * 0.12 * fade16, 0.88, 1.12);
+      let shelfCol = mix(iceTopCol, iceCliffCol, cliffMask);
+      seabedCol = mix(seabedCol, shelfCol, shelfVis);
     }
     biomeCol = mix(landCol, seabedCol, submergedMask);
   }

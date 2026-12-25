@@ -19,7 +19,7 @@ struct TerrainBakeUniforms {
   anchorDir: vec4<f32>,
   // 80..95 (.xyz = east, .w = gridStride = 321.0)
   east: vec4<f32>,
-  // 96..111 (.xyz = north, .w = 0.0)
+  // 96..111 (.xyz = north, .w = freezingK)
   north: vec4<f32>,
   // 112..127 (hasLiquid, isNoSurface, pressureBar, isMolten)
   flags: vec4<f32>,
@@ -219,7 +219,10 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     bake.anchorDir.xyz + (bake.east.xyz * xz.x + bake.north.xyz * xz.y) * invR
   );
   let metricP = bake.anchorMetricMod.xyz + bake.east.xyz * xz.x + bake.north.xyz * xz.y;
-  let s = samplePlanet(dir3D, bake.planet);
+  let det = samplePlanetDetailed(dir3D, bake.planet);
+  let s = det.sample;
+  let plate = det.plate;
+  let midRelief = det.midRelief;
 
   // Smooth overlapping radial Nyquist falloffs (>= 4 vertices per shortest wavelength)
   let r = length(xz);
@@ -227,6 +230,8 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let wCrag = 1.0 - smoothstep(220.0, 3800.0, r);
   let wHill = 1.0 - smoothstep(2500.0, 22000.0, r);
   let wMeso = 1.0 - smoothstep(18000.0, 95000.0, r);
+  let wBroadHill = 1.0 - smootherstep(26000.0, 88000.0, r);
+  let wRange = 1.0 - smootherstep(72000.0, 145000.0, r);
 
   // Macro/meso spherical octaves + f32-exact snap-invariant 2-octave local detail
   let mesoRidge = ridgedFbm3D(dir3D * (metricR / 3800.0), seed + 1409u, 3) - 0.42;
@@ -234,9 +239,23 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let cragRidge = ridgedFbm3DPeriodicBake(metricP * (1.0 / 128.0), 127, seed + 2503u, 2) - 0.40;
   let microBump = fbm3DPeriodicBake(metricP * (1.0 / 32.0), 511, seed + 3187u, 2) - 0.5;
 
+  // Mid-level spherical geomorphology noise map (snap-invariant, coupled to plate boundaries)
+  let midWarpClose = vec3<f32>(
+    fbm3D(dir3D * (metricR / 22000.0), seed + 15803u, 2) - 0.5,
+    fbm3D(dir3D * (metricR / 22000.0) + vec3<f32>(4.7, -8.3, 2.9), seed + 15859u, 2) - 0.5,
+    fbm3D(dir3D * (metricR / 22000.0) + vec3<f32>(-6.1, 3.4, 7.2), seed + 15913u, 2) - 0.5
+  ) * 0.18;
+  let rangeSpine = ridgedFbm3D(dir3D * (metricR / 16000.0) + midWarpClose, seed + 16001u, 3);
+  let valleyCloseRaw = abs(fbm3D(dir3D * (metricR / 13000.0) + midWarpClose * 1.15, seed + 16127u, 3) - 0.5) * 2.0;
+  let valleyClose = 1.0 - smootherstep(0.0, 0.30, valleyCloseRaw);
+  let rawBroadHill = fbm3D(dir3D * (metricR / 6200.0) + midWarpClose * 0.55, seed + 16301u, 3);
+  let hillSwell = smootherstep(0.28, 0.84, rawBroadHill) - 0.14;
+  let spurRidge = ridgedFbm3D(dir3D * (metricR / 4800.0), seed + 16451u, 3) - 0.42;
+
   let pressureBar = bake.flags.z;
   let isMolten = bake.flags.w;
   let isNoSurface = bake.flags.y > 0.5;
+  let freezingK = bake.north.w;
 
   var elevRefined: f32 = s.r;
   var tempRefined: f32 = s.g;
@@ -254,7 +273,7 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let ridgeK = clamp(bake.planet.ridgeStrength, 0.25, 1.8);
     let hasSea = bake.flags.x > 0.5 && seaLevel > 0.001;
     let coastDetail =
-      (mesoRidge * 0.0065 * wMeso + localHill * 0.0048 * wHill + cragRidge * 0.0014 * wCrag) *
+      (mesoRidge * 0.0036 * wMeso + localHill * 0.0024 * wHill + cragRidge * 0.0008 * wCrag) *
       (0.75 + 0.35 * ridgeK);
     elevRefined = clamp(s.r + coastDetail, 0.0, 1.0);
 
@@ -266,33 +285,34 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
       wCrag > 0.01
     );
 
-    // 5. Archipelago Islands & Coastal Sea Stacks (C²-smooth shelf/coast blending, zero max() ring creases)
+    // 5. Archipelago Islands & Coastal Sea Stacks (sparse, shelf-bound, C²-smooth blending)
     var islandLiftM: f32 = 0.0;
+    let archMask = smootherstep(0.62, 0.84, fbm3D(dir3D * (metricR / 36000.0), seed + 9719u, 2));
     let islandZone =
-      smootherstep(seaLevel - 0.24, seaLevel - 0.04, elevRefined) *
-      (1.0 - smootherstep(seaLevel - 0.01, seaLevel + 0.075, elevRefined));
+      smootherstep(seaLevel - 0.085, seaLevel - 0.015, elevRefined) *
+      (1.0 - smootherstep(seaLevel - 0.005, seaLevel + 0.035, elevRefined));
     let stackZone =
-      smootherstep(seaLevel - 0.11, seaLevel - 0.015, elevRefined) *
-      (1.0 - smootherstep(seaLevel, seaLevel + 0.05, elevRefined));
-    if (hasSea && (islandZone > 0.001 || stackZone > 0.001)) {
-      if (islandZone > 0.001 && vorA.y < 0.28) {
+      smootherstep(seaLevel - 0.04, seaLevel - 0.008, elevRefined) *
+      (1.0 - smootherstep(seaLevel, seaLevel + 0.022, elevRefined));
+    if (hasSea && archMask > 0.01 && (islandZone > 0.001 || stackZone > 0.001)) {
+      if (islandZone > 0.001 && vorA.y < 0.10) {
         let iRad = 0.20 + vorA.z * 0.20;
         let iShape = 1.0 - smootherstep(0.0, iRad, vorA.x + localHill * 0.09);
-        let iSmooth = iShape * iShape * islandZone * wHill;
+        let iSmooth = iShape * iShape * islandZone * archMask * wHill;
         if (iSmooth > 0.001) {
-          let iTarget = seaLevel + iSmooth * (0.045 + vorA.z * 0.055) - 0.006 * (1.0 - iSmooth);
+          let iTarget = seaLevel + iSmooth * (0.018 + vorA.z * 0.022) - 0.004 * (1.0 - iSmooth);
           elevRefined = mix(elevRefined, smax(elevRefined, iTarget, 0.014), smootherstep(0.0, 0.18, iSmooth));
-          islandLiftM = islandLiftM + iSmooth * (40.0 + vorA.z * 280.0);
+          islandLiftM = islandLiftM + iSmooth * (12.0 + vorA.z * 78.0);
         }
       }
-      if (stackZone > 0.001 && wCrag > 0.01 && vorB.y < 0.18) {
+      if (stackZone > 0.001 && wCrag > 0.01 && vorB.y < 0.045) {
         let sRad = 0.16 + vorB.z * 0.18;
         let sShape = 1.0 - smootherstep(0.0, sRad, vorB.x + microBump * 0.05);
-        let sSmooth = sShape * sShape * stackZone * wCrag;
+        let sSmooth = sShape * sShape * stackZone * archMask * wCrag;
         if (sSmooth > 0.001) {
-          let sTarget = seaLevel + sSmooth * 0.028 - 0.004 * (1.0 - sSmooth);
+          let sTarget = seaLevel + sSmooth * 0.014 - 0.003 * (1.0 - sSmooth);
           elevRefined = mix(elevRefined, smax(elevRefined, sTarget, 0.009), smootherstep(0.0, 0.18, sSmooth));
-          islandLiftM = islandLiftM + sSmooth * (12.0 + vorB.z * 63.0);
+          islandLiftM = islandLiftM + sSmooth * (6.0 + vorB.z * 22.0);
         }
       }
     }
@@ -311,22 +331,34 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let macroH = select(macroDry, macroShelf, hasSea);
 
     let coastalRamp = select(1.0, smootherstep(0.0, 0.18, altNorm), hasSea);
-    let reliefGain = (coastalRamp * coastalRamp) * (0.38 + 1.12 * altNorm) * (0.55 + 0.55 * ridgeK);
+    let reliefGain = (coastalRamp * coastalRamp) * (0.22 + 0.58 * midRelief.w + 0.65 * altNorm) * (0.55 + 0.55 * ridgeK);
     let detailMeters =
-      (mesoRidge * 320.0 * wMeso +
-        localHill * 140.0 * wHill +
-        cragRidge * 18.0 * wCrag +
-        microBump * 1.4 * wMicro) *
+      (mesoRidge * 145.0 * wMeso +
+        localHill * 48.0 * wHill +
+        cragRidge * 11.0 * wCrag +
+        microBump * 1.0 * wMicro) *
       reliefGain;
 
     var landH = macroH + detailMeters + islandLiftM;
 
-    // 1. Alpine Mountains, Mesas / Badland Terraces & Desert Wind Dunes (C² overlapping gates)
+    // 1. Mid-Level Hills, Plate-Boundary Cordillera Ranges, Valleys & Surface Landforms
+    let hillMidM = hillSwell * (55.0 + 175.0 * midRelief.w) * wBroadHill * coastalRamp * (0.50 + 0.50 * ridgeK);
+    let rangeAmp = clamp(midRelief.y * 1.15 + smootherstep(0.18, 0.72, altNorm) * 0.42, 0.0, 1.35) * ridgeK * coastalRamp;
+    let rangeMidM = (pow(max(0.0, rangeSpine), 1.45) * 760.0 * wRange + max(0.0, spurRidge + 0.14) * 240.0 * wBroadHill) * rangeAmp;
+    let valleyUpland = select(1.0, smootherstep(0.10, 0.36, altNorm), hasSea);
+    let valleyMidM = (valleyClose * valleyClose * wRange * valleyUpland) * (45.0 + 210.0 * midRelief.y + 115.0 * midRelief.z) * coastalRamp * (0.55 + 0.40 * ridgeK);
+    let midReliefMeters = hillMidM + rangeMidM - valleyMidM;
+    landH = landH + midReliefMeters;
+
     let mtnGate = smootherstep(0.14, 0.68, altNorm) * ridgeK * coastalRamp;
-    let mtnMeso = pow(clamp(mesoRidge + 0.42, 0.0, 1.0), 1.65) * 480.0 * wMeso;
+    let mtnMeso = pow(clamp(mesoRidge + 0.42, 0.0, 1.0), 1.65) * 340.0 * wMeso;
     let mtnCrag = pow(clamp(cragRidge + 0.40, 0.0, 1.0), 1.5) * 45.0 * wCrag;
     landH = landH + (mtnMeso + mtnCrag) * mtnGate;
-    mountainRidge = clamp(((mtnMeso / 360.0) + (mtnCrag / 45.0)) * mtnGate, 0.0, 1.0);
+    mountainRidge = clamp(
+      max(((mtnMeso / 360.0) + (mtnCrag / 45.0)) * mtnGate, rangeAmp * (0.45 * rangeSpine + 0.35 * max(0.0, spurRidge + 0.14))),
+      0.0,
+      1.0
+    );
 
     let mesaGate =
       smootherstep(0.12, 0.30, altNorm) *
@@ -354,9 +386,13 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
         isVolcOrMolten > 0.5
     );
     let fActiveW = max(tectW, cryoW);
-    let fLandFade = select(1.0, smootherstep(seaLevel, seaLevel + 0.045, elevRefined), hasSea);
+    let fLandFade = select(1.0, smootherstep(seaLevel + 0.02, seaLevel + 0.10, elevRefined), hasSea);
     if (fActiveW * fLandFade > 0.002) {
-      let riftZone = smootherstep(0.48, 0.76, fbm3D(dir3D * (metricR / 24000.0), seed + 8233u, 3));
+      let riftZone = select(
+        smootherstep(0.48, 0.76, fbm3D(dir3D * (metricR / 24000.0), seed + 8233u, 3)),
+        smootherstep(0.18, 0.68, plate.z),
+        bake.planet.tectonicMode == 0u
+      );
       let zoneW = max(riftZone, max(cryoW, isVolcOrMolten));
       if (zoneW > 0.002) {
         let fWarp = (fbm3D(dir3D * (metricR / 5500.0), seed + 8011u, 3) - 0.5) * 0.38;
@@ -381,17 +417,17 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (isMolten > 0.5 || bake.planet.tectonicMode == 3u) {
       volcProb = 0.42;
     } else if (bake.planet.tectonicMode == 0u && ridgeK > 0.35) {
-      volcProb = 0.16;
+      volcProb = mix(0.018, 0.095, smootherstep(0.22, 0.72, max(plate.y, plate.z)));
     }
     let edgeFadeA = smootherstep(0.0, 0.11, vorA.w);
     let edgeFadeB = smootherstep(0.0, 0.11, vorB.w);
     let isVolcCell = vorA.y < volcProb;
-    let volcDepthFade = select(1.0, smootherstep(seaLevel - 0.18, seaLevel - 0.02, elevRefined), hasSea);
+    let volcDepthFade = select(1.0, smootherstep(seaLevel - 0.06, seaLevel - 0.01, elevRefined), hasSea);
     if (isVolcCell && volcDepthFade > 0.002 && wHill > 0.01) {
       let vRad = 0.24 + vorA.z * 0.12;
       let uv = vorA.x / vRad;
       if (uv < 1.15) {
-        let vH = (420.0 + vorA.z * 540.0) * wHill * edgeFadeA * volcDepthFade;
+        let vH = (260.0 + vorA.z * 360.0) * wHill * edgeFadeA * volcDepthFade;
         // True concave stratovolcano profile (sweeping gentle flanks rising to a smooth caldera rim)
         let cone = pow(max(0.0, 1.0 - uv / 1.15), 2.15) * vH;
         let calderaDip = (1.0 - smootherstep(0.0, 0.24, uv)) * vH * 0.38;
@@ -455,7 +491,7 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
       }
     }
 
-    // Guarantee C²-smooth shoreline entry into 0 m water + real continuous 3D submerged seabed
+    // Guarantee C²-smooth shoreline entry into 0 m water, above-sea-level land safety, seabed & polar ice cliffs
     let shoreEntry = select(1.0, smootherstep(seaLevel, seaLevel + 0.016, elevRefined), hasSea);
     let finalIsSea = hasSea && elevRefined <= seaLevel;
     let depthNorm = clamp((seaLevel - elevRefined) / max(0.01, seaLevel), 0.0, 1.0);
@@ -463,15 +499,38 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let bedMacro = -(depthNorm * 0.14 * bLow + pow(depthNorm, 1.45) * 0.86) * 10500.0;
     let bedDetail = detailMeters * 0.35 * smootherstep(0.0, 0.12, depthNorm);
     let bedH = min(-0.05, bedMacro + bedDetail + islandLiftM * 0.45);
-    heightM = select(landH * shoreEntry, bedH, finalIsSea);
+
+    var safeLandH = select(landH, smax(landH, 1.5, 18.0), hasSea);
+    if (!finalIsSea && hasSea && isMolten < 0.5 && freezingK > 1.0 && s.g < freezingK + 1.0) {
+      let frozenCoast = 1.0 - smootherstep(freezingK - 4.0, freezingK + 1.0, s.g);
+      safeLandH = safeLandH + frozenCoast * smootherstep(0.003, 0.015, altNorm) * (1.0 - smootherstep(0.03, 0.09, altNorm)) * 22.0;
+    }
+
+    var seaFinalH = bedH;
+    if (finalIsSea && isMolten < 0.5 && freezingK > 1.0) {
+      let frontJitter =
+        (fbm3D(dir3D * (metricR / 11000.0), seed + 18119u, 3) - 0.5) * 4.0 +
+        (fbm3D(dir3D * (metricR / 2400.0), seed + 18307u, 2) - 0.5) * 1.4 * wMeso;
+      let effIceTemp = s.g + frontJitter;
+      let shelfMask = 1.0 - smootherstep(freezingK - 3.6, freezingK - 1.4, effIceTemp);
+      if (shelfMask > 0.05) {
+        let shelfUndul = fbm3D(dir3D * (metricR / 4200.0), seed + 18521u, 3) * 14.0 + max(0.0, localHill) * 5.0 * wHill;
+        let shelfTopH = 26.0 + shelfUndul;
+        let wallH = mix(-18.0, shelfTopH, smootherstep(0.08, 0.42, shelfMask));
+        seaFinalH = max(bedH, wallH);
+      }
+    }
+    heightM = select(safeLandH * shoreEntry, seaFinalH, finalIsSea);
 
     let dElev = elevRefined - s.r;
     tempRefined = max(
       15.0,
-      s.g - dElev * bake.planet.lapseRate * 1.4 - (detailMeters / 1000.0) * 6.2 + localHill * 2.4 * wHill
+      s.g - dElev * bake.planet.lapseRate * 1.4 - ((detailMeters + midReliefMeters) / 1000.0) * 5.8 + localHill * 2.4 * wHill
     );
     let moistLocal =
-      ((fbm3D(dir3D * (metricR / 1400.0), seed + 4099u, 3) - 0.5) * 0.18 * wHill) -
+      ((fbm3D(dir3D * (metricR / 1400.0), seed + 4099u, 3) - 0.5) * 0.18 * wHill) +
+      (valleyClose * valleyClose * wRange * (0.06 + 0.10 * midRelief.z)) -
+      (rangeAmp * 0.05 * rangeSpine) -
       mesoRidge * 0.10 * wMeso -
       cragRidge * 0.06 * wCrag;
     let landBlend = select(1.0, smootherstep(seaLevel, seaLevel + 0.045, elevRefined), hasSea);
