@@ -6,9 +6,9 @@
  * universe persistence have been removed.
  */
 
-import { GalaxyConfig, DEFAULT_GALAXY_CONFIG } from '../generation/galaxyGen';
-import { SectorHexGridData } from '../generation/sectorHex';
-import { sanitizeRealisticSystem } from '../generation/realisticStarGen';
+import { GalaxyConfig, DEFAULT_GALAXY_CONFIG } from '../data/galaxyData';
+import { SectorHexGridData } from '../data/sectorData';
+import { sanitizeRealisticSystem } from '../data/starSystemHelpers';
 import { galaxiesApi, type GalaxyRecord } from '../api/galaxiesApi';
 import { isUnauthorizedError } from '../api/client';
 

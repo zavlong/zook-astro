@@ -48,7 +48,7 @@ import {
 } from '../math/blackHolePhysics';
 import { getColonyCityLightConfig } from './cityLightsTextureGen';
 import { foldEffectiveObliquityDeg } from '../surface/generation/obliquityClimate';
-import { generateColonyStatusReport } from '../../../core/generation/colonyStatsGen';
+import { useColonyStatusReport } from '../../../core/api/useColonyStatusReport';
 
 export type System3DCameraPreset = 'oblique' | 'top' | 'edge';
 
@@ -1004,15 +1004,12 @@ const MoonNode: React.FC<{
     [m.atmosphereColorHex, m.atmosphereOpacity]
   );
 
-  const moonStationReport = useMemo(() => {
-    if (!claimInfo) return null;
-    return generateColonyStatusReport({
-      claimInfo,
-      planet: parentPlanet,
-      moon: m.moon,
-      hostName: m.moon.name || `Moon ${moonIndex + 1}`,
-    });
-  }, [claimInfo, parentPlanet, m.moon, moonIndex]);
+  const moonStationReport = useColonyStatusReport(
+    claimInfo,
+    parentPlanet,
+    m.moon,
+    m.moon.name || `Moon ${moonIndex + 1}`
+  );
 
   const moonStationEnt: SelectedMapEntity = {
     kind: 'station',
@@ -1355,15 +1352,12 @@ const PlanetNode: React.FC<{
     [spec.moons]
   );
 
-  const planetStationReport = useMemo(() => {
-    if (!claimInfo) return null;
-    return generateColonyStatusReport({
-      claimInfo,
-      planet: spec.planet,
-      moon: null,
-      hostName: spec.label,
-    });
-  }, [claimInfo, spec.planet, spec.label]);
+  const planetStationReport = useColonyStatusReport(
+    claimInfo,
+    spec.planet,
+    null,
+    spec.label
+  );
 
   const planetStationEnt: SelectedMapEntity = {
     kind: 'station',

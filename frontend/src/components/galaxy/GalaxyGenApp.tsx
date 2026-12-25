@@ -20,10 +20,9 @@ import {
   GalaxyConfig,
   GalaxySectorHex,
   GalaxyMorphology,
-  generateGalaxyGrid,
   GalaxyGridData,
   applyCachedSectorsToGalaxyGrid,
-} from '../../core/generation/galaxyGen';
+} from '../../core/data/galaxyData';
 import { generateBlurredGalaxyBackground } from '../../core/rendering/galaxyBackdropRenderer';
 import { getHexGridOverlayUrl } from '../../core/rendering/hexGridOverlayRenderer';
 import { getStarAssetPath } from '../../core/rendering/starPortraitRenderer';
@@ -35,33 +34,38 @@ import {
   SectorHexGridData,
   SectorHexSystem,
   DEFAULT_SECTOR_CONFIG,
+} from '../../core/data/sectorData';
+import {
   computeSystemFilterTraits,
   checkSystemMatchesFilters,
   type SectorFilterCategory,
   type LifeFilterLogic,
-} from '../../core/generation/sectorHex';
-import type { StarGenParams } from '../../core/generation/realisticStarGen';
+} from '../../core/generation/sectorFilters';
+import type { StarGenParams } from '../../core/data/starSystemData';
 import {
   buildSystemColonyMap,
   importEmpiresFromJSON,
   loadEmpiresForSector,
   saveEmpiresForSector,
   type SectorEmpire,
-} from '../../core/generation/empireGen';
+} from '../../core/data/empireSession';
 import { downloadEmpiresBackup } from '../../core/api/exportHelpers';
-import { autoGenerateCivilizationsForSector } from '../../core/generation/autoCivilizationGen';
 import { type ParsedSectorImportResult } from '../../core/api/architectApi';
 import { empiresApi, type EmpireExportBackup } from '../../core/api/empiresApi';
+import { galaxiesApi } from '../../core/api/galaxiesApi';
 import { sectorsApi } from '../../core/api/sectorsApi';
+import { stargenApi } from '../../core/api/stargenApi';
 import { createGalaxyRealtimeClient } from '../../core/api/realtimeClient';
 import { universeCache, SavedGalaxy } from '../../core/storage/universeCache';
-import { GenerationLoadingOverlay, yieldToMainThread } from '../ui/GenerationLoadingOverlay';
+import { GenerationLoadingOverlay } from '../ui/GenerationLoadingOverlay';
 import { GalaxyTopToolbar } from './panels/GalaxyTopToolbar';
 import { GalaxySectorInspector } from './panels/GalaxySectorInspector';
 import { GalaxyParametersModal } from './modals/GalaxyParametersModal';
 import { generateGalaxy3DPointCloud } from './generation/galaxy3DPointCloudGen';
 import { GalaxyScene3D, type Galaxy3DCameraPreset } from './rendering/GalaxyScene3D';
 import { hexToRgb, rgbToHex } from '../../core/math/colorUtils';
+
+const yieldToMainThread = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 function mixSectorHexWithMagenta(hex: string, magentaWeight = 0.58): string {
   const [r, g, b] = hexToRgb(hex);
@@ -78,15 +82,17 @@ function mixSectorHexWithMagenta(hex: string, magentaWeight = 0.58): string {
   return rgbToHex(cr, cg, cb);
 }
 import { GalaxySectorTooltip } from './ui/GalaxySectorTooltip';
-import {
-  generateCompactGalaxy,
-  type CompactGalaxyResult,
-} from './generation/compactGalaxyGen';
 import { SectorScene3D } from '../sector/rendering/SectorScene3D';
 import {
   generateSector3DSceneData,
   getWormholeArchSign,
+  type Sector3DSceneData,
 } from '../sector/generation/sector3DPointCloudGen';
+
+interface CompactGalaxyResult {
+  gridData: SectorHexGridData;
+  sceneData: Sector3DSceneData;
+}
 import { SectorSystemTooltip } from '../sector/ui/SectorSystemTooltip';
 import { LifeFilterGroup } from '../sector/ui/LifeFilterGroup';
 import { SpawnEmpireModal } from '../sector/SpawnEmpireModal';
@@ -225,32 +231,40 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
   }, []);
 
   // Reload compact empires whenever galaxy seed, grid dimensions, or mode changes.
-  // Automatically seeds procedural civilizations on ~25% of multicellular-life systems on first visit.
+  // Automatically seeds procedural civilizations via Go `/api/sectors/generate-empires` on first visit.
   useEffect(() => {
     const loaded = loadEmpiresForSector(compactEmpireSeed, config.columns, config.rows);
     if (galaxyMode === 'compact' && !loaded.hasAutoSeeded) {
       if (isGeneratingCompact || !compactGalaxy || compactGalaxy.gridData.systems.length === 0) {
         return;
       }
-      const generated = autoGenerateCivilizationsForSector(
-        compactGalaxy.gridData.systems,
-        compactGalaxy.gridData.hyperlanes,
-        compactEmpireSeed
-      );
-      const nextActiveId = generated[0]?.id ?? null;
-      saveEmpiresForSector(
-        compactEmpireSeed,
-        generated,
-        nextActiveId,
-        config.columns,
-        config.rows,
-        true
-      );
-      setCompactEmpires(generated);
-      setActiveCompactEmpireId(nextActiveId);
-      setIsSpawnCompactEmpireMode(false);
-      loadedCompactEmpireKeyRef.current = compactEmpireKey;
-      return;
+      let cancelled = false;
+      sectorsApi
+        .generateEmpires({
+          systems: compactGalaxy.gridData.systems,
+          hyperlanes: compactGalaxy.gridData.hyperlanes,
+          sectorSeed: compactEmpireSeed,
+        })
+        .then((generated) => {
+          if (cancelled) return;
+          const nextActiveId = generated[0]?.id ?? null;
+          saveEmpiresForSector(
+            compactEmpireSeed,
+            generated,
+            nextActiveId,
+            config.columns,
+            config.rows,
+            true
+          );
+          setCompactEmpires(generated);
+          setActiveCompactEmpireId(nextActiveId);
+          setIsSpawnCompactEmpireMode(false);
+          loadedCompactEmpireKeyRef.current = compactEmpireKey;
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+      };
     }
 
     setCompactEmpires(loaded.empires);
@@ -505,10 +519,39 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
     universeCache.saveActiveGalaxyConfig(config);
   }, [config]);
 
-  // Generate full 50x50 Galaxy Grid (2,500 sectors) or use custom quantized image data, hydrated with cached/placed sectors
-  const baseGalaxyData = useMemo(
-    () => customGalaxyData || generateGalaxyGrid(config),
-    [customGalaxyData, config]
+  // Generate full 50x50 Galaxy Grid via Go `/api/galaxies/generate` or use custom quantized image data, hydrated with cached/placed sectors
+  const [serverGalaxyData, setServerGalaxyData] = useState<GalaxyGridData | null>(null);
+  useEffect(() => {
+    if (customGalaxyData) return;
+    let cancelled = false;
+    galaxiesApi
+      .fetchGalaxyCached(config)
+      .then((grid) => {
+        if (!cancelled) setServerGalaxyData(grid);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [customGalaxyData, config]);
+
+  const baseGalaxyData = useMemo<GalaxyGridData>(
+    () =>
+      customGalaxyData ||
+      serverGalaxyData || {
+        config,
+        sectors: [],
+        stats: {
+          totalSectors: config.columns * config.rows,
+          activeSectors: 0,
+          avgDensity: 0,
+          avgAge: 0,
+          avgMetallicity: 0,
+          totalEstimatedStars: 0,
+          nebulaCount: 0,
+        },
+      },
+    [customGalaxyData, serverGalaxyData, config]
   );
   const galaxyData = useMemo(
     () =>
@@ -544,17 +587,20 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
     return set;
   }, [galaxyData.sectors, saveCatalogVersion]);
 
-  // Synthesize Compact / 4X Game Mode galaxy asynchronously when active
+  // Synthesize Compact / 4X Game Mode galaxy via Go `/api/galaxies/generate-compact` when active
   useEffect(() => {
-    if (galaxyMode !== 'compact') return;
+    if (galaxyMode !== 'compact' || galaxyData.sectors.length === 0) return;
     let cancelled = false;
     setIsGeneratingCompact(true);
     setCompactGalaxy(null);
-    (async () => {
-      await yieldToMainThread();
-      if (cancelled) return;
-      const result = generateCompactGalaxy(galaxyData);
-      if (!cancelled) {
+    galaxiesApi
+      .generateCompactGalaxy({ galaxyData })
+      .then((res) => {
+        if (cancelled) return;
+        const result: CompactGalaxyResult = {
+          gridData: res.gridData,
+          sceneData: generateSector3DSceneData(res.gridData),
+        };
         setCompactGalaxy(result);
         setSelectedCompactSystem((prev) => {
           if (prev) {
@@ -565,8 +611,10 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
           return core || result.gridData.systems[0] || null;
         });
         setIsGeneratingCompact(false);
-      }
-    })();
+      })
+      .catch(() => {
+        if (!cancelled) setIsGeneratingCompact(false);
+      });
     return () => {
       cancelled = true;
     };
@@ -803,7 +851,7 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
     return coreSector || galaxyData.sectors[0] || null;
   });
 
-  // Keep selected sector valid on regeneration
+  // Keep selected sector valid on regeneration & prefetch sector drill-down
   useEffect(() => {
     if (selectedSector) {
       const match = sectorByCoordMap.get(selectedSector.coord);
@@ -812,9 +860,49 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
         return;
       }
     }
+    if (initialSelectedCoord) {
+      const initMatch = sectorByCoordMap.get(initialSelectedCoord);
+      if (initMatch) {
+        setSelectedSector(initMatch);
+        return;
+      }
+    }
     const core = sectorByCoordMap.get('2525');
     setSelectedSector(core || galaxyData.sectors[0] || null);
-  }, [galaxyData, sectorByCoordMap]);
+  }, [galaxyData, sectorByCoordMap, initialSelectedCoord]);
+
+  useEffect(() => {
+    const target = hoveredSector || selectedSector;
+    if (!target || galaxyMode !== 'sectors') return;
+    void sectorsApi.prefetchSector({
+      seed: target.seed,
+      name: target.name,
+      coord: target.coord,
+      columns: 50,
+      rows: 50,
+      density: target.density,
+      meanAge: target.meanAge,
+      ageRange: target.ageRange,
+      ageDistribution: target.ageDistribution,
+      metallicityMean: target.metallicityMean,
+      hasNebula: target.hasNebula,
+      galaxyColorHex: target.colorHex,
+      galaxyOpacity: target.opacity,
+    });
+  }, [hoveredSector, selectedSector, galaxyMode]);
+
+  useEffect(() => {
+    const target = hoveredCompactSystem || selectedCompactSystem;
+    if (!target || galaxyMode !== 'compact') return;
+    void stargenApi.prefetchSystem({
+      sysMass: target.mass,
+      age: target.age,
+      feh: target.metallicity,
+      forcedMult: 'auto',
+      id: target.id,
+      name: target.name,
+    });
+  }, [hoveredCompactSystem, selectedCompactSystem, galaxyMode]);
 
   // Custom Sector Names map (in-memory + cloud sector rename sync)
   const [customSectorNames, setCustomSectorNames] = useState<Record<string, string>>(() =>

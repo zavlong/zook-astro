@@ -7,7 +7,7 @@
  * with continental corridors, metropolitan cores, scattered towns, and cloud dimming.
  */
 
-import type { ColonyDesignation } from '../../../core/generation/empireGen';
+import type { ColonyDesignation } from '../../../core/data/empireData';
 
 export interface ColonyCityLightConfig {
   intensity: number;

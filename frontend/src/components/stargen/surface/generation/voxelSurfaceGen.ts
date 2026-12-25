@@ -10,7 +10,7 @@ import {
   PixelBiomePlanetContext,
   samplePixelBiomeAtLatLon,
 } from '../pixelBiomeBackup';
-import { RealisticPlanetBody } from '../../../../core/generation/realisticStarGen';
+import { RealisticPlanetBody } from '../../../../core/data/starSystemData';
 import { RealisticMoon } from '../../../../types/astrophysics';
 import { fbm2D, ridgedFbm2D, hash2 } from '../terrainNoise';
 import { VOXEL_BLOCK, classifySurfaceBlockType } from '../voxelBlockTypes';

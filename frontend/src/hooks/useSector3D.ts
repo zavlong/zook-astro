@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { FilterCategory, SectorConfiguration, StarSystem, ActiveAppMode } from '../types/astrophysics';
-import { generateSectorStars } from '../core/generation/sector';
+import { sectorsApi } from '../core/api/sectorsApi';
 import { calculateStellarEvolution } from '../core/astrophysics/evolution';
 import { getStarColorRGB } from '../core/astrophysics/colors';
-import { yieldToMainThread } from '../components/ui/GenerationLoadingOverlay';
 
 export const MORPHOLOGY_LABELS: Record<string, string> = {
   disk: 'Thin Disk',
@@ -32,16 +31,18 @@ export function useSector3D(activeApp: ActiveAppMode) {
   const handleRegenerate = useCallback(
     async (currentConfig: SectorConfiguration = config) => {
       setIsGenerating(true);
-      await yieldToMainThread();
-      const generated = generateSectorStars(currentConfig);
-      setStars(generated);
-      // Default to a 1.0 M_sun Solar analog if present
-      const solAnalog = generated.find(
-        (s) => s.progenitorMass >= 0.98 && s.progenitorMass <= 1.05 && !s.starState.isRemnant
-      );
-      setSelectedStar(solAnalog || generated[0] || null);
-      setSelectedPlanetIndex(0);
-      setIsGenerating(false);
+      try {
+        const res = await sectorsApi.generateSector3D(currentConfig);
+        const generated = res.stars ?? [];
+        setStars(generated);
+        const solAnalog = generated.find(
+          (s) => s.progenitorMass >= 0.98 && s.progenitorMass <= 1.05 && !s.starState.isRemnant
+        );
+        setSelectedStar(solAnalog || generated[0] || null);
+        setSelectedPlanetIndex(0);
+      } finally {
+        setIsGenerating(false);
+      }
     },
     [config]
   );

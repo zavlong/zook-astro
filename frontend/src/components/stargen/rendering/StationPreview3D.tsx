@@ -10,7 +10,7 @@ import React, { useEffect, useMemo } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
-import type { ColonyDesignation } from '../../../core/generation/empireGen';
+import type { ColonyDesignation } from '../../../core/data/empireData';
 import { OrbitalStationShowcaseModel } from './OrbitalStation3D';
 import { deriveStationVisualProfile } from './stationArchitectureProfile';
 

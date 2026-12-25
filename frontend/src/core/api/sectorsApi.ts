@@ -1,6 +1,23 @@
 import { apiClient } from './client';
-import type { SectorHexConfig } from '../generation/sectorHex';
-import type { SectorConfiguration } from '../../types/astrophysics';
+import { appQueryClient, DETERMINISTIC_STALE_TIME_MS, queryKeys } from './queryClient';
+import type {
+  SectorHexConfig,
+  SectorHexGridData,
+  SectorHexSystem,
+  SectorHyperlane,
+} from '../data/sectorData';
+import type { ColonyDesignation, ColonyStatusReport, SectorEmpire } from '../data/empireData';
+import type {
+  RealisticPlanetBody,
+  PlanetaryNebulaData,
+} from '../data/starSystemData';
+import type { PlanetBlankFieldFlags, StarBlankFieldFlags } from '../data/systemEditorData';
+import type {
+  RealisticMoon,
+  RealisticStarNode,
+  SectorConfiguration,
+  StarSystem,
+} from '../../types/astrophysics';
 
 export type SectorDeltaType =
   | 'system_add'
@@ -96,7 +113,94 @@ export interface Create3DPresetInput {
   config: SectorConfiguration | Record<string, unknown>;
 }
 
+export interface GenerateEmpiresRequest {
+  systems?: SectorHexSystem[];
+  hyperlanes?: SectorHyperlane[];
+  sectorSeed?: number;
+  sectorConfig?: Partial<SectorHexConfig>;
+  terrestrialSpawnChance?: number;
+  oceanSpawnChance?: number;
+}
+
+export type RecomputeSystemRequest =
+  | { mode: 'star_calc'; star: RealisticStarNode; sysAge: number; sysFeh: number }
+  | {
+      mode: 'star_autofill';
+      star: RealisticStarNode;
+      sysAge: number;
+      sysFeh: number;
+      starBlankFlags: StarBlankFieldFlags;
+    }
+  | { mode: 'planet_calc'; planet: RealisticPlanetBody; hostStarMass: number; hostStarLum: number }
+  | {
+      mode: 'planet_autofill';
+      planet: RealisticPlanetBody;
+      hostStarMass: number;
+      hostStarLum: number;
+      planetBlankFlags: PlanetBlankFieldFlags;
+    }
+  | { mode: 'moon_calc'; moon: RealisticMoon; hostPlanet: RealisticPlanetBody; hostStarLum: number }
+  | {
+      mode: 'greenhouse';
+      pressureBar: number | null | undefined;
+      gases: Record<string, number> | null | undefined;
+      teq: number;
+      grav: number;
+    }
+  | {
+      mode: 'colony_stats';
+      claimInfo: { empire: SectorEmpire; key: string; designation: ColonyDesignation };
+      planet: RealisticPlanetBody;
+      moon?: RealisticMoon | null;
+      hostName: string;
+    }
+  | { mode: 'planetary_nebula'; stars: RealisticStarNode[]; seedInput: unknown; chance?: number }
+  | { mode: 'hyperlanes'; systems: SectorHexSystem[]; hexVertices: Array<{ x: number; y: number }> };
+
+export interface RecomputeSystemResponse {
+  star?: RealisticStarNode;
+  planet?: RealisticPlanetBody;
+  moon?: RealisticMoon;
+  greenhouseK?: number;
+  report?: ColonyStatusReport;
+  planetaryNebula?: PlanetaryNebulaData | null;
+  hyperlanes?: SectorHyperlane[];
+}
+
 export const sectorsApi = {
+  generateSector: (config: Partial<SectorHexConfig> = {}): Promise<SectorHexGridData> =>
+    apiClient.post<SectorHexGridData>('/sectors/generate', config),
+
+  fetchSectorCached: (config: Partial<SectorHexConfig> = {}): Promise<SectorHexGridData> =>
+    appQueryClient.fetchQuery({
+      queryKey: queryKeys.sector(JSON.stringify(config)),
+      queryFn: () => apiClient.post<SectorHexGridData>('/sectors/generate', config),
+      staleTime: DETERMINISTIC_STALE_TIME_MS,
+    }),
+
+  prefetchSector: (config: Partial<SectorHexConfig> = {}): Promise<void> =>
+    appQueryClient.prefetchQuery({
+      queryKey: queryKeys.sector(JSON.stringify(config)),
+      queryFn: () => apiClient.post<SectorHexGridData>('/sectors/generate', config),
+      staleTime: DETERMINISTIC_STALE_TIME_MS,
+    }),
+
+  generateSector3D: (
+    config: Partial<SectorConfiguration> = {}
+  ): Promise<{ config: SectorConfiguration; stars: StarSystem[] }> =>
+    apiClient.post<{ config: SectorConfiguration; stars: StarSystem[] }>(
+      '/sectors/generate-3d',
+      config
+    ),
+
+  generateEmpires: async (req: GenerateEmpiresRequest): Promise<SectorEmpire[]> => {
+    const res = await apiClient.post<{ empires: SectorEmpire[] }>('/sectors/generate-empires', req);
+    return res.empires ?? [];
+  },
+
+  recomputeSystem: (req: RecomputeSystemRequest): Promise<RecomputeSystemResponse> =>
+    apiClient.post<RecomputeSystemResponse>('/sectors/recompute-system', req),
+
   listSectors: async (galaxyId?: string): Promise<SectorConfigRecord[]> => {
     const res = await apiClient.get<{ sectors: SectorConfigRecord[] }>('/sectors', {
       query: { galaxyId },

@@ -4,11 +4,11 @@
  * Pure data layer: zero React, zero Three.js, zero procedural generation algorithms.
  */
 
-import {
+import type {
   RealisticPlanetBody,
   RealisticPlanetaryZone,
-  resolveHostStarForBody,
-} from '../../../../core/generation/realisticStarGen';
+} from '../../../../core/data/starSystemData';
+import { resolveHostStarForBody } from '../../../../core/data/starSystemHelpers';
 import { RealisticMoon, RealisticStarNode } from '../../../../types/astrophysics';
 
 export interface SurfacePointTelemetry {

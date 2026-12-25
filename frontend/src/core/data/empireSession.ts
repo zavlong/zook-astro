@@ -1,9 +1,11 @@
-// ============================================================================
-// EMPIRE GENERATION & PHENOTYPE DEFINITIONS FOR SECTOR HEX
-// ============================================================================
+/**
+ * Zook Astro — In-Memory Empire Session Store & Key Helpers
+ *
+ * Pure UI/session helpers for empire claims and planet/moon keys.
+ * Authoritative empire generation runs on Go (`POST /api/sectors/generate-empires`).
+ */
 
-import { SectorHexSystem } from './sectorHex';
-
+import type { SectorHexSystem } from './sectorData';
 import {
   ALIEN_PHENOTYPES,
   EMPIRE_COLOR_PALETTE,
@@ -12,17 +14,16 @@ import {
   ETHICS_LIST,
   GOVERNMENT_LIST,
   PHENOTYPE_LIST,
-} from '../data/empireData';
-import type {
-  AlienPhenotype,
-  AlienPhenotypeId,
-  ColonyDesignation,
-  EmpireEthic,
-  EmpireEthicId,
-  EmpireGovernmentType,
-  EmpireGovernmentTypeId,
-  SectorEmpire,
-} from '../data/empireData';
+  type AlienPhenotype,
+  type AlienPhenotypeId,
+  type ColonyDesignation,
+  type EmpireEthic,
+  type EmpireEthicId,
+  type EmpireGovernmentType,
+  type EmpireGovernmentTypeId,
+  type SectorEmpire,
+} from './empireData';
+
 export {
   ALIEN_PHENOTYPES,
   EMPIRE_COLOR_PALETTE,
@@ -64,13 +65,13 @@ export function generateRandomEmpireName(phenotypeId?: AlienPhenotypeId): string
   const prefix = SPECIES_PREFIXES[Math.floor(Math.random() * SPECIES_PREFIXES.length)];
   const suffix = SPECIES_SUFFIXES[Math.floor(Math.random() * SPECIES_SUFFIXES.length)];
   const species = `${prefix}${suffix}`;
-  
+
   let gov = GOV_TYPES[Math.floor(Math.random() * GOV_TYPES.length)];
   if (phenotypeId === 'arthropoid' && Math.random() < 0.4) gov = 'Hivemind';
   if (phenotypeId === 'synthetic' && Math.random() < 0.4) gov = 'Nexus Matrix';
   if (phenotypeId === 'fungoid' && Math.random() < 0.3) gov = 'Spore Colony';
   if (phenotypeId === 'energy' && Math.random() < 0.3) gov = 'Convergence';
-  
+
   const formats = [
     `${species} ${gov}`,
     `United ${species} ${gov}`,
@@ -85,19 +86,12 @@ export function generateRandomEthicsAndGov(phenotypeId: AlienPhenotypeId): {
   government: EmpireGovernmentType;
 } {
   if (phenotypeId === 'synthetic' && Math.random() < 0.5) {
-    return {
-      ethics: [EMPIRE_ETHICS.gestalt],
-      government: EMPIRE_GOVERNMENTS.hivemind,
-    };
+    return { ethics: [EMPIRE_ETHICS.gestalt], government: EMPIRE_GOVERNMENTS.hivemind };
   }
   if ((phenotypeId === 'arthropoid' || phenotypeId === 'fungoid') && Math.random() < 0.45) {
-    return {
-      ethics: [EMPIRE_ETHICS.gestalt],
-      government: EMPIRE_GOVERNMENTS.hivemind,
-    };
+    return { ethics: [EMPIRE_ETHICS.gestalt], government: EMPIRE_GOVERNMENTS.hivemind };
   }
 
-  // Pick 2-3 compatible ethics from regular ethics
   const nonGestalt = [
     EMPIRE_ETHICS.militarist,
     EMPIRE_ETHICS.pacifist,
@@ -108,10 +102,8 @@ export function generateRandomEthicsAndGov(phenotypeId: AlienPhenotypeId): {
     EMPIRE_ETHICS.xenophile,
     EMPIRE_ETHICS.xenophobe,
   ];
-
   const shuffled = [...nonGestalt].sort(() => Math.random() - 0.5);
   const chosenEthics: EmpireEthic[] = [];
-
   for (const ethic of shuffled) {
     const hasOpposite = chosenEthics.some((e) => e.oppositeId === ethic.id || ethic.oppositeId === e.id);
     if (!hasOpposite) {
@@ -120,7 +112,6 @@ export function generateRandomEthicsAndGov(phenotypeId: AlienPhenotypeId): {
     }
   }
 
-  // Select matching government based on ethics
   let gov = EMPIRE_GOVERNMENTS.democracy;
   if (chosenEthics.some((e) => e.id === 'materialist')) {
     gov = Math.random() < 0.6 ? EMPIRE_GOVERNMENTS.technocracy : EMPIRE_GOVERNMENTS.oligarchy;
@@ -136,162 +127,79 @@ export function generateRandomEthicsAndGov(phenotypeId: AlienPhenotypeId): {
     const govs = [EMPIRE_GOVERNMENTS.democracy, EMPIRE_GOVERNMENTS.oligarchy, EMPIRE_GOVERNMENTS.autocracy];
     gov = govs[Math.floor(Math.random() * govs.length)];
   }
-
   return { ethics: chosenEthics, government: gov };
 }
 
 export function makePlanetKey(systemId: string, planetRole: string): string {
   return `${systemId}_${planetRole}`;
 }
-
-export function makeMoonKey(
-  systemId: string,
-  zoneIdx: number,
-  bodyIdx: number,
-  moonIdx: number
-): string {
+export function makeMoonKey(systemId: string, zoneIdx: number, bodyIdx: number, moonIdx: number): string {
   return makePlanetKey(systemId, `z${zoneIdx}_p${bodyIdx + 1}_m${moonIdx + 1}`);
 }
-
-export function parsePlanetKey(planetKey: string): {
-  systemId: string;
-  planetRole: string;
-  label: string;
-} {
-  const firstUnderscore = planetKey.indexOf('_');
-  if (firstUnderscore === -1) {
-    return { systemId: planetKey, planetRole: '', label: 'Planet' };
-  }
-  const systemId = planetKey.substring(0, firstUnderscore);
-  const planetRole = planetKey.substring(firstUnderscore + 1);
-
-  // Check if planetRole matches z{zoneIdx}_p{planetNum}_m{moonNum}
+export function parsePlanetKey(planetKey: string): { systemId: string; planetRole: string; label: string } {
+  const idx = planetKey.indexOf('_');
+  if (idx === -1) return { systemId: planetKey, planetRole: '', label: 'Planet' };
+  const systemId = planetKey.substring(0, idx);
+  const planetRole = planetKey.substring(idx + 1);
   const matchMoon = planetRole.match(/^z(\d+)_p(\d+)_m(\d+)$/i);
   if (matchMoon) {
-    const zIdx = parseInt(matchMoon[1], 10);
-    const pNum = parseInt(matchMoon[2], 10);
-    const mNum = parseInt(matchMoon[3], 10);
-    const starLetter = String.fromCharCode(65 + zIdx);
-    const label = `Star ${starLetter} · Planet ${pNum} · Moon ${mNum}`;
-    return { systemId, planetRole, label };
+    return { systemId, planetRole, label: `Star ${String.fromCharCode(65 + parseInt(matchMoon[1], 10))} · Planet ${matchMoon[2]} · Moon ${matchMoon[3]}` };
   }
-
-  // Check if planetRole matches z{zoneIdx}_p{planetNum}
   const matchZone = planetRole.match(/^z(\d+)_p(\d+)$/i);
   if (matchZone) {
-    const zIdx = parseInt(matchZone[1], 10);
-    const pNum = parseInt(matchZone[2], 10);
-    const starLetter = String.fromCharCode(65 + zIdx);
-    const label = `Star ${starLetter} · Planet ${pNum}`;
-    return { systemId, planetRole, label };
+    return { systemId, planetRole, label: `Star ${String.fromCharCode(65 + parseInt(matchZone[1], 10))} · Planet ${matchZone[2]}` };
   }
-
   const matchSimple = planetRole.match(/^p(\d+)$/i);
-  if (matchSimple) {
-    return { systemId, planetRole, label: `Planet ${matchSimple[1]}` };
-  }
-
-  // Fallback for role strings like 'terrestrial'
+  if (matchSimple) return { systemId, planetRole, label: `Planet ${matchSimple[1]}` };
   const cleanRole = planetRole.replace(/[-_]/g, ' ').trim();
-  const label = cleanRole ? `${cleanRole.charAt(0).toUpperCase() + cleanRole.slice(1)} World` : 'Planet';
-  return { systemId, planetRole, label };
+  return { systemId, planetRole, label: cleanRole ? `${cleanRole.charAt(0).toUpperCase() + cleanRole.slice(1)} World` : 'Planet' };
 }
 
 export function generateRandomEmpire(
   homeworldSystem: SectorHexSystem,
   usedColors: string[] = []
 ): SectorEmpire {
-  const phenotypes = PHENOTYPE_LIST;
-  const phenotype = phenotypes[Math.floor(Math.random() * phenotypes.length)];
-  
-  // Pick unused color if possible
+  const phenotype = PHENOTYPE_LIST[Math.floor(Math.random() * PHENOTYPE_LIST.length)];
   const availableColors = EMPIRE_COLOR_PALETTE.filter((c) => !usedColors.includes(c.hex));
-  const chosenColor = availableColors.length > 0
-    ? availableColors[Math.floor(Math.random() * availableColors.length)].hex
-    : EMPIRE_COLOR_PALETTE[Math.floor(Math.random() * EMPIRE_COLOR_PALETTE.length)].hex;
+  const chosenColor = (availableColors.length > 0 ? availableColors : EMPIRE_COLOR_PALETTE)[
+    Math.floor(Math.random() * (availableColors.length > 0 ? availableColors.length : EMPIRE_COLOR_PALETTE.length))
+  ].hex;
 
   const name = generateRandomEmpireName(phenotype.id);
   const id = `emp-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 6)}`;
   const { ethics, government } = generateRandomEthicsAndGov(phenotype.id);
 
-  // Automatically find prime planet in homeworld system if available
-  let homeworldPlanetKey: string | undefined = undefined;
-  if (homeworldSystem.sysResult && homeworldSystem.sysResult.zones) {
-    // 1. First look for candidate habitable / ammonia / active biosphere world
-    for (let zIdx = 0; zIdx < homeworldSystem.sysResult.zones.length; zIdx++) {
-      const z = homeworldSystem.sysResult.zones[zIdx];
-      for (let bIdx = 0; bIdx < z.bodies.length; bIdx++) {
-        const b = z.bodies[bIdx];
-        if (b.kind === 'planet') {
-          const isPrime =
-            b.planetClass.includes('Habitable') ||
-            b.planetClass.includes('Ammonia') ||
-            b.planetClass.includes('Cryo-Ammonia') ||
-            b.hydrosphere?.solvent === 'NH3-H2O' ||
-            Boolean(b.hydrosphere?.biosphere) ||
-            (b.surfaceTempK >= 255 && b.surfaceTempK <= 335 && b.hydrosphere && (b.hydrosphere.coveragePct || 0) > 5);
-
-          if (isPrime) {
-            homeworldPlanetKey = makePlanetKey(homeworldSystem.id, `z${zIdx}_p${bIdx + 1}`);
-            break;
-          }
-        }
-      }
-      if (homeworldPlanetKey) break;
-    }
-
-    // 2. Next look for candidate habitable / ammonia / active biosphere moons
-    if (!homeworldPlanetKey) {
-      for (let zIdx = 0; zIdx < homeworldSystem.sysResult.zones.length; zIdx++) {
-        const z = homeworldSystem.sysResult.zones[zIdx];
-        for (let bIdx = 0; bIdx < z.bodies.length; bIdx++) {
-          const b = z.bodies[bIdx];
-          if (b.kind === 'planet' && Array.isArray(b.moons)) {
-            for (let mIdx = 0; mIdx < b.moons.length; mIdx++) {
-              const m = b.moons[mIdx];
-              const isPrimeMoon =
-                m.moonClass.includes('Habitable') ||
-                m.moonClass.includes('Ammonia') ||
-                m.moonClass.includes('Cryo-Ammonia') ||
-                m.hydrosphere?.solvent === 'NH3-H2O' ||
-                Boolean(m.hydrosphere?.biosphere) ||
-                (m.surfaceTempK >= 255 &&
-                  m.surfaceTempK <= 335 &&
-                  m.hydrosphere &&
-                  (m.hydrosphere.coveragePct || 0) > 5);
-              if (isPrimeMoon) {
-                homeworldPlanetKey = makeMoonKey(homeworldSystem.id, zIdx, bIdx, mIdx);
-                break;
-              }
-            }
-          }
-          if (homeworldPlanetKey) break;
-        }
-        if (homeworldPlanetKey) break;
+  let homeworldPlanetKey: string | undefined;
+  const zones = homeworldSystem.sysResult?.zones || [];
+  for (let zIdx = 0; zIdx < zones.length && !homeworldPlanetKey; zIdx++) {
+    const z = zones[zIdx];
+    for (let bIdx = 0; bIdx < z.bodies.length; bIdx++) {
+      const b = z.bodies[bIdx];
+      if (b.kind !== 'planet') continue;
+      const isPrime =
+        b.planetClass.includes('Habitable') ||
+        b.planetClass.includes('Ammonia') ||
+        b.hydrosphere?.solvent === 'NH3-H2O' ||
+        Boolean(b.hydrosphere?.biosphere) ||
+        (b.surfaceTempK >= 255 && b.surfaceTempK <= 335 && (b.hydrosphere?.coveragePct || 0) > 5);
+      if (isPrime) {
+        homeworldPlanetKey = makePlanetKey(homeworldSystem.id, `z${zIdx}_p${bIdx + 1}`);
+        break;
       }
     }
-
-    // 3. Fallback to first planet in zone 0 if no candidate world found
-    if (!homeworldPlanetKey) {
-      for (let zIdx = 0; zIdx < homeworldSystem.sysResult.zones.length; zIdx++) {
-        const z = homeworldSystem.sysResult.zones[zIdx];
-        for (let bIdx = 0; bIdx < z.bodies.length; bIdx++) {
-          const b = z.bodies[bIdx];
-          if (b.kind === 'planet') {
-            homeworldPlanetKey = makePlanetKey(homeworldSystem.id, `z${zIdx}_p${bIdx + 1}`);
-            break;
-          }
-        }
-        if (homeworldPlanetKey) break;
+  }
+  if (!homeworldPlanetKey) {
+    for (let zIdx = 0; zIdx < zones.length && !homeworldPlanetKey; zIdx++) {
+      const bIdx = zones[zIdx].bodies.findIndex((b) => b.kind === 'planet');
+      if (bIdx >= 0) {
+        homeworldPlanetKey = makePlanetKey(homeworldSystem.id, `z${zIdx}_p${bIdx + 1}`);
       }
     }
   }
 
   const claimedPlanetKeys = homeworldPlanetKey ? [homeworldPlanetKey] : [];
   const planetDesignations: Record<string, ColonyDesignation> = {};
-  if (homeworldPlanetKey) {
-    planetDesignations[homeworldPlanetKey] = 'Capital';
-  }
+  if (homeworldPlanetKey) planetDesignations[homeworldPlanetKey] = 'Capital';
 
   return {
     id,
@@ -310,10 +218,6 @@ export function generateRandomEmpire(
     createdAt: Date.now(),
   };
 }
-
-// ============================================================================
-// IN-MEMORY SESSION STORE FOR SECTOR EMPIRES (CANONICAL STATE LIVES IN GO API)
-// ============================================================================
 
 export const CURRENT_AUTO_SEED_VERSION = 3;
 
@@ -336,10 +240,7 @@ let inMemoryEmpireStore: SectorEmpireStore = {
 let inMemoryLastSectorConfig: any | null = null;
 
 export function getSectorStorageKey(seed: number, columns?: number, rows?: number): string {
-  if (columns && rows) {
-    return `seed_${seed}_${columns}x${rows}`;
-  }
-  return `seed_${seed}`;
+  return columns && rows ? `seed_${seed}_${columns}x${rows}` : `seed_${seed}`;
 }
 
 export function loadEmpireStore(): SectorEmpireStore {
@@ -370,17 +271,9 @@ export function loadEmpiresForSector(
   const store = loadEmpireStore();
   const keySpecific = getSectorStorageKey(seed, columns, rows);
   const keyGeneric = getSectorStorageKey(seed);
-
   const empires = store.sectors[keySpecific] || store.sectors[keyGeneric] || [];
-  const seedVer =
-    store.autoSeededVersion?.[keySpecific] ??
-    store.autoSeededVersion?.[keyGeneric] ??
-    1;
-  if (
-    empires.length > 0 &&
-    empires.every((e) => e.id.startsWith('civ-')) &&
-    seedVer < CURRENT_AUTO_SEED_VERSION
-  ) {
+  const seedVer = store.autoSeededVersion?.[keySpecific] ?? store.autoSeededVersion?.[keyGeneric] ?? 1;
+  if (empires.length > 0 && empires.every((e) => e.id.startsWith('civ-')) && seedVer < CURRENT_AUTO_SEED_VERSION) {
     return { empires: [], activeEmpireId: null, hasAutoSeeded: false };
   }
   const activeEmpireId =
@@ -389,11 +282,7 @@ export function loadEmpiresForSector(
     (empires.length > 0 ? empires[0].id : null);
   const hasAutoSeeded =
     empires.length > 0 ||
-    Boolean(
-      (store.autoSeededSectors?.[keySpecific] || store.autoSeededSectors?.[keyGeneric]) &&
-        seedVer >= CURRENT_AUTO_SEED_VERSION
-    );
-
+    Boolean((store.autoSeededSectors?.[keySpecific] || store.autoSeededSectors?.[keyGeneric]) && seedVer >= CURRENT_AUTO_SEED_VERSION);
   return { empires, activeEmpireId, hasAutoSeeded };
 }
 
@@ -403,12 +292,11 @@ export function saveEmpiresForSector(
   activeEmpireId?: string | null,
   columns?: number,
   rows?: number,
-  markAutoSeeded: boolean = false
+  markAutoSeeded = false
 ): void {
   const store = loadEmpireStore();
   const keySpecific = getSectorStorageKey(seed, columns, rows);
   const keyGeneric = getSectorStorageKey(seed);
-
   store.sectors[keySpecific] = empires;
   store.sectors[keyGeneric] = empires;
 
@@ -443,8 +331,7 @@ export function saveLastSectorConfig(config: any): void {
 }
 
 export function exportEmpiresToJSON(): string {
-  const store = loadEmpireStore();
-  return JSON.stringify(store, null, 2);
+  return JSON.stringify(loadEmpireStore(), null, 2);
 }
 
 export function importEmpiresFromJSON(jsonString: string): boolean {
@@ -475,10 +362,8 @@ export interface SystemColonySummary {
 
 export function buildSystemColonyMap(empires: SectorEmpire[]): Map<string, SystemColonySummary> {
   const map = new Map<string, SystemColonySummary>();
-
   for (const emp of empires) {
-    const planetKeys = emp.claimedPlanetKeys || [];
-    for (const planetKey of planetKeys) {
+    for (const planetKey of emp.claimedPlanetKeys || []) {
       const { systemId } = parsePlanetKey(planetKey);
       if (!systemId) continue;
       const designation: ColonyDesignation = emp.planetDesignations?.[planetKey] || 'Colony';
@@ -487,38 +372,22 @@ export function buildSystemColonyMap(empires: SectorEmpire[]): Map<string, Syste
       if (existing) {
         existing.colonyCount += 1;
         existing.isCapital = existing.isCapital || isCap;
-        if (!existing.designations.includes(designation)) {
-          existing.designations.push(designation);
-        }
+        if (!existing.designations.includes(designation)) existing.designations.push(designation);
       } else {
-        map.set(systemId, {
-          empire: emp,
-          colonyCount: 1,
-          isCapital: isCap,
-          designations: [designation],
-        });
+        map.set(systemId, { empire: emp, colonyCount: 1, isCapital: isCap, designations: [designation] });
       }
     }
-
     if (emp.homeworldSystemId) {
       const existing = map.get(emp.homeworldSystemId);
       if (existing) {
         existing.isCapital = true;
         existing.colonyCount = Math.max(1, existing.colonyCount);
-        if (!existing.designations.includes('Capital')) {
-          existing.designations.unshift('Capital');
-        }
+        if (!existing.designations.includes('Capital')) existing.designations.unshift('Capital');
       } else {
-        map.set(emp.homeworldSystemId, {
-          empire: emp,
-          colonyCount: 1,
-          isCapital: true,
-          designations: ['Capital'],
-        });
+        map.set(emp.homeworldSystemId, { empire: emp, colonyCount: 1, isCapital: true, designations: ['Capital'] });
       }
     }
   }
-
   return map;
 }
 
@@ -544,19 +413,12 @@ export function claimPlanetForEmpire(
         systemId && !(emp.claimedSystemIds || []).includes(systemId)
           ? [...(emp.claimedSystemIds || []), systemId]
           : emp.claimedSystemIds || [];
-      return {
-        ...emp,
-        claimedSystemIds,
-        claimedPlanetKeys: keys,
-        planetDesignations: designations,
-      };
-    } else {
-      // Remove from other empires if claimed
-      const keys = (emp.claimedPlanetKeys || []).filter((k) => k !== planetKey);
-      const designations = { ...(emp.planetDesignations || {}) };
-      delete designations[planetKey];
-      return { ...emp, claimedPlanetKeys: keys, planetDesignations: designations };
+      return { ...emp, claimedSystemIds, claimedPlanetKeys: keys, planetDesignations: designations };
     }
+    const keys = (emp.claimedPlanetKeys || []).filter((k) => k !== planetKey);
+    const designations = { ...(emp.planetDesignations || {}) };
+    delete designations[planetKey];
+    return { ...emp, claimedPlanetKeys: keys, planetDesignations: designations };
   });
 
   saveEmpiresForSector(seed, updated, empireId, columns, rows);
@@ -586,8 +448,3 @@ export function unclaimPlanetForEmpire(
 
   saveEmpiresForSector(seed, updated, empireId, columns, rows);
 }
-
-
-
-
-

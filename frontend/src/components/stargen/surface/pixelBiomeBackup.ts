@@ -18,7 +18,7 @@
  *     heavy atmospheric tinting or custom palettes.
  */
 
-import { RealisticPlanetBody, RealisticPlanetaryZone } from '../../../core/generation/realisticStarGen';
+import { RealisticPlanetBody, RealisticPlanetaryZone } from '../../../core/data/starSystemData';
 import { RealisticMoon, RealisticStarNode } from '../../../types/astrophysics';
 import {
   AtmosphereCloudPalette,

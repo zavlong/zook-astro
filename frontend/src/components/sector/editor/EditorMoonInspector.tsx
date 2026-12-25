@@ -1,15 +1,15 @@
 import React from 'react';
 import { Trash2, Activity } from 'lucide-react';
 import { RealisticMoon } from '../../../types/astrophysics';
-import { RealisticPlanetBody } from '../../../core/generation/realisticStarGen';
+import { RealisticPlanetBody } from '../../../core/data/starSystemData';
 import {
   MOON_CLASSES,
   ATMOSPHERE_TYPES,
   OCEAN_SOLVENTS,
   BIOSPHERE_TYPES,
   isNoOceanSolvent,
-  autoCalculateMoonPhysics,
-} from '../../../core/generation/systemEditorPhysics';
+} from '../../../core/data/systemEditorData';
+import { sectorsApi } from '../../../core/api/sectorsApi';
 
 export interface EditorMoonInspectorProps {
   currentMoon: RealisticMoon;
@@ -33,9 +33,20 @@ export const EditorMoonInspector: React.FC<EditorMoonInspectorProps> = ({
   onReplaceMoon,
   onDeleteMoon,
 }) => {
-  const handleAutoCalcMoon = () => {
-    const computed = autoCalculateMoonPhysics(currentMoon, planetBody, hostStarLum);
-    onReplaceMoon(selectedMoonIdx, computed);
+  const handleAutoCalcMoon = async () => {
+    try {
+      const res = await sectorsApi.recomputeSystem({
+        mode: 'moon_calc',
+        moon: currentMoon,
+        hostPlanet: planetBody,
+        hostStarLum,
+      });
+      if (res.moon) {
+        onReplaceMoon(selectedMoonIdx, res.moon);
+      }
+    } catch {
+      // Preserve draft on error
+    }
   };
 
   const currentSolvent =

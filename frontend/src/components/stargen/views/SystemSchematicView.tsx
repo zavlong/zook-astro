@@ -1,9 +1,9 @@
 import React from 'react';
-import {
+import type {
   RealisticPlanetBody,
   RealisticPlanetaryZone,
   RealisticStarSystemResult,
-} from '../../../core/generation/realisticStarGen';
+} from '../../../core/data/starSystemData';
 import {
   RealisticBinarySplit,
   RealisticStarNode,
@@ -16,13 +16,14 @@ import {
 import { getProceduralStarSpriteDataUrl } from '../../../core/rendering/starPortraitRenderer';
 import { getProceduralPlanetIconDataUrl } from '../ProceduralPlanetPortrait';
 import {
-  SectorEmpire,
-  ColonyDesignation,
-} from '../../../core/generation/empireGen';
-import {
+  type SectorEmpire,
+  type ColonyDesignation,
   type ColonyStatusReport,
-  generateColonyStatusReport,
-} from '../../../core/generation/colonyStatsGen';
+} from '../../../core/data/empireData';
+import {
+  useColonyReportMap,
+  type ColonyReportJob,
+} from '../../../core/api/useColonyStatusReport';
 import type { RealisticMoon } from '../../../types/astrophysics';
 
 export interface PlanetClaimInfo {
@@ -235,25 +236,60 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
     }
   });
 
+  const colonyJobs = React.useMemo<ColonyReportJob[]>(() => {
+    if (!getPlanetClaimInfo) return [];
+    const jobs: ColonyReportJob[] = [];
+    zones.forEach((z, zIdx) => {
+      z.bodies.forEach((b, bIdx) => {
+        if (b.kind !== 'planet') return;
+        const pClaim = getPlanetClaimInfo(b, zIdx, bIdx);
+        const emp = pClaim?.empire as SectorEmpire | undefined;
+        if (pClaim && emp?.id && emp?.phenotype && emp?.government) {
+          jobs.push({
+            id: `p_${zIdx}_${bIdx}`,
+            claimInfo: {
+              empire: emp,
+              key: pClaim.key || `Planet #${bIdx + 1}_${pClaim.designation}`,
+              designation: pClaim.designation as ColonyDesignation,
+            },
+            planet: b,
+            moon: null,
+            hostName: `Planet #${bIdx + 1}`,
+          });
+        }
+        b.moons?.forEach((m, mIdx) => {
+          const mClaim = getPlanetClaimInfo(b, zIdx, bIdx, mIdx);
+          const mEmp = mClaim?.empire as SectorEmpire | undefined;
+          if (mClaim && mEmp?.id && mEmp?.phenotype && mEmp?.government) {
+            const hostName = m.name || `Moon ${mIdx + 1}`;
+            jobs.push({
+              id: `m_${zIdx}_${bIdx}_${mIdx}`,
+              claimInfo: {
+                empire: mEmp,
+                key: mClaim.key || `${hostName}_${mClaim.designation}`,
+                designation: mClaim.designation as ColonyDesignation,
+              },
+              planet: b,
+              moon: m,
+              hostName,
+            });
+          }
+        });
+      });
+    });
+    return jobs;
+  }, [zones, getPlanetClaimInfo]);
+  const colonyReportMap = useColonyReportMap(colonyJobs);
+
   const buildSafeStationReport = (
     claimInfo: PlanetClaimInfo | null,
-    planet: RealisticPlanetBody,
-    moon: RealisticMoon | null,
-    hostName: string
+    _planet: RealisticPlanetBody,
+    _moon: RealisticMoon | null,
+    _hostName: string,
+    repKey?: string
   ): ColonyStatusReport | null => {
-    if (!claimInfo) return null;
-    const emp = claimInfo.empire as SectorEmpire;
-    if (!emp?.id || !emp?.phenotype || !emp?.government) return null;
-    return generateColonyStatusReport({
-      claimInfo: {
-        empire: emp,
-        key: claimInfo.key || `${hostName}_${claimInfo.designation}`,
-        designation: claimInfo.designation as ColonyDesignation,
-      },
-      planet,
-      moon,
-      hostName,
-    });
+    if (!claimInfo || !repKey) return null;
+    return colonyReportMap.get(repKey) ?? null;
   };
 
   const systemStations: Array<{
@@ -272,7 +308,7 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
         const pClaim = getPlanetClaimInfo(b, zIdx, bIdx);
         if (pClaim) {
           const hostLabel = `#${bIdx + 1} ${b.planetClass.replace(/\s*\([^)]*\)/g, '')}`;
-          const rep = buildSafeStationReport(pClaim, b, null, `Planet #${bIdx + 1}`);
+          const rep = buildSafeStationReport(pClaim, b, null, `Planet #${bIdx + 1}`, `p_${zIdx}_${bIdx}`);
           if (rep) {
             systemStations.push({
               zoneIdx: zIdx,
@@ -287,7 +323,7 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
           const mClaim = getPlanetClaimInfo(b, zIdx, bIdx, mIdx);
           if (mClaim) {
             const hostLabel = m.name || `Moon ${mIdx + 1}`;
-            const rep = buildSafeStationReport(mClaim, b, m, hostLabel);
+            const rep = buildSafeStationReport(mClaim, b, m, hostLabel, `m_${zIdx}_${bIdx}_${mIdx}`);
             if (rep) {
               systemStations.push({
                 zoneIdx: zIdx,
@@ -1113,7 +1149,8 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                               moonClaimInfo,
                               b,
                               m,
-                              m.name || `Moon ${mIdx + 1}`
+                              m.name || `Moon ${mIdx + 1}`,
+                              `m_${zIdx}_${bIdx}_${mIdx}`
                             );
                             const mStEnt: SelectedMapEntity = {
                               kind: 'station',
@@ -1228,7 +1265,8 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                               claimInfo,
                               b,
                               null,
-                              `Planet #${bIdx + 1}`
+                              `Planet #${bIdx + 1}`,
+                              `p_${zIdx}_${bIdx}`
                             );
                             const pStEnt: SelectedMapEntity = {
                               kind: 'station',

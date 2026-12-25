@@ -1,11 +1,11 @@
-import {
+import type {
   RealisticBeltBody,
   RealisticPlanetBody,
   RealisticPlanetaryZone,
   RealisticStarSystemResult,
-  STARGEN_BENCHMARK_PRESETS,
   StarGenParams,
-} from '../../core/generation/realisticStarGen';
+} from '../../core/data/starSystemData';
+import { STARGEN_BENCHMARK_PRESETS } from '../../core/data/starSystemHelpers';
 import {
   RealisticBinarySplit,
   RealisticMoon,

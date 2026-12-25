@@ -9,8 +9,8 @@ import {
   FileCode,
   Hexagon,
 } from 'lucide-react';
-import { SectorHexGridData } from '../../core/generation/sectorHex';
-import { SectorEmpire } from '../../core/generation/empireGen';
+import { SectorHexGridData } from '../../core/data/sectorData';
+import { SectorEmpire } from '../../core/data/empireData';
 import {
   architectApi,
   type SectorExportFormatType,

@@ -15,7 +15,7 @@ import {
   RealisticPlanetBody,
   RealisticBeltBody,
   RealisticPlanetOrBelt,
-} from '../../../core/generation/realisticStarGen';
+} from '../../../core/data/starSystemData';
 import { RealisticMoon } from '../../../types/astrophysics';
 import {
   PLANET_CLASSES,
@@ -28,12 +28,10 @@ import {
   isNoOceanSolvent,
   ensureNormalizedGasRecord,
   normalizeGasesTo100,
-  computeGreenhouseWarming,
   formatCleanNumber,
-  autoFillBlankPlanetFields,
-  autoCalculatePlanetPhysics,
   PlanetBlankFieldFlags,
-} from '../../../core/generation/systemEditorPhysics';
+} from '../../../core/data/systemEditorData';
+import { sectorsApi } from '../../../core/api/sectorsApi';
 import { EditorMoonInspector } from './EditorMoonInspector';
 
 export interface EditorPlanetInspectorProps {
@@ -141,7 +139,7 @@ export const EditorPlanetInspector: React.FC<EditorPlanetInspectorProps> = ({
     });
   };
 
-  const handleAutoFillBlanks = () => {
+  const handleAutoFillBlanks = async () => {
     if (!planetBody) return;
     const blankFlags: PlanetBlankFieldFlags = {
       aBlank: isPlanetBlank('a'),
@@ -163,25 +161,39 @@ export const EditorPlanetInspector: React.FC<EditorPlanetInspectorProps> = ({
       ghBlank: isPlanetBlank('greenhouseK'),
       tsurfBlank: isPlanetBlank('surfaceTempK'),
     };
-    const filled = autoFillBlankPlanetFields(
-      planetBody,
-      hostStarMass,
-      hostStarLum,
-      blankFlags
-    );
-    onReplacePlanet(filled);
-    clearDraftsForBody();
+    try {
+      const res = await sectorsApi.recomputeSystem({
+        mode: 'planet_autofill',
+        planet: planetBody,
+        hostStarMass,
+        hostStarLum,
+        planetBlankFlags: blankFlags,
+      });
+      if (res.planet) {
+        onReplacePlanet(res.planet);
+        clearDraftsForBody();
+      }
+    } catch {
+      // Preserve draft on error
+    }
   };
 
-  const handleAutoCalcPhysics = () => {
+  const handleAutoCalcPhysics = async () => {
     if (!planetBody) return;
-    const computed = autoCalculatePlanetPhysics(
-      planetBody,
-      hostStarMass,
-      hostStarLum
-    );
-    onReplacePlanet(computed);
-    clearDraftsForBody();
+    try {
+      const res = await sectorsApi.recomputeSystem({
+        mode: 'planet_calc',
+        planet: planetBody,
+        hostStarMass,
+        hostStarLum,
+      });
+      if (res.planet) {
+        onReplacePlanet(res.planet);
+        clearDraftsForBody();
+      }
+    } catch {
+      // Preserve draft on error
+    }
   };
 
   // Atmosphere options with custom fallback
@@ -193,7 +205,7 @@ export const EditorPlanetInspector: React.FC<EditorPlanetInspectorProps> = ({
     return ATMOSPHERE_TYPES;
   }, [planetBody?.atmosphereType]);
 
-  const applyAtmospherePreset = (
+  const applyAtmospherePreset = async (
     type: string,
     preset: {
       pressureBar: number;
@@ -210,12 +222,16 @@ export const EditorPlanetInspector: React.FC<EditorPlanetInspectorProps> = ({
           Math.sqrt(Math.max(0.01, planetBody.a || 1))) *
         Math.pow(1 - albedo, 0.25)
     );
-    const gh = computeGreenhouseWarming(
-      preset.pressureBar,
-      preset.gases,
-      Teq,
-      planetBody.gravityG || 1.0
-    );
+    const ghRes = await sectorsApi
+      .recomputeSystem({
+        mode: 'greenhouse',
+        pressureBar: preset.pressureBar,
+        gases: preset.gases,
+        teq: Teq,
+        grav: planetBody.gravityG || 1.0,
+      })
+      .catch(() => null);
+    const gh = ghRes?.greenhouseK ?? planetBody.greenhouseK ?? 0;
     const tSurf = Math.max(3, +(Teq + gh).toFixed(1));
 
     onReplacePlanet({
@@ -309,18 +325,26 @@ export const EditorPlanetInspector: React.FC<EditorPlanetInspectorProps> = ({
     onUpdatePlanetField('gases', norm);
   };
 
-  const handleRecalcGreenhouse = () => {
+  const handleRecalcGreenhouse = async () => {
     if (!planetBody) return;
-    const gh = computeGreenhouseWarming(
-      planetBody.pressureBar,
-      planetBody.gases,
-      planetBody.T_eq,
-      planetBody.gravityG
-    );
-    const tSurf = Math.max(3, +(planetBody.T_eq + gh).toFixed(1));
-    onUpdatePlanetField('greenhouseK', gh);
-    onUpdatePlanetField('surfaceTempK', tSurf);
-    clearDraftsForBody();
+    try {
+      const res = await sectorsApi.recomputeSystem({
+        mode: 'greenhouse',
+        pressureBar: planetBody.pressureBar,
+        gases: planetBody.gases,
+        teq: planetBody.T_eq,
+        grav: planetBody.gravityG,
+      });
+      if (res.greenhouseK !== undefined) {
+        const gh = res.greenhouseK;
+        const tSurf = Math.max(3, +(planetBody.T_eq + gh).toFixed(1));
+        onUpdatePlanetField('greenhouseK', gh);
+        onUpdatePlanetField('surfaceTempK', tSurf);
+        clearDraftsForBody();
+      }
+    } catch {
+      // Preserve draft on error
+    }
   };
 
   // Hydrosphere solvent helper

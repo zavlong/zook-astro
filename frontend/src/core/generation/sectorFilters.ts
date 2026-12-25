@@ -1,5 +1,5 @@
 import type { RealisticHydrosphere, SpectralCategory } from '../../types/astrophysics';
-import type { SectorHexSystem } from './sectorHex';
+import type { SectorHexSystem } from '../data/sectorData';
 
 /**
  * Returns true if the system's primary star is Non-Main Sequence

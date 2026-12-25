@@ -1,11 +1,12 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { X, MapPin, Check, Navigation } from 'lucide-react';
-import { SectorHexGridData } from '../../../core/generation/sectorHex';
+import { SectorHexGridData } from '../../../core/data/sectorData';
 import {
-  generateGalaxyGrid,
   applyCachedSectorsToGalaxyGrid,
+  GalaxyGridData,
   GalaxySectorHex,
-} from '../../../core/generation/galaxyGen';
+} from '../../../core/data/galaxyData';
+import { galaxiesApi } from '../../../core/api/galaxiesApi';
 import { universeCache } from '../../../core/storage/universeCache';
 
 export interface PlaceSectorInGalaxyModalProps {
@@ -41,10 +42,24 @@ export const PlaceSectorInGalaxyModal: React.FC<PlaceSectorInGalaxyModalProps> =
 
   // Load active galaxy configuration and sectors only when modal is open
   const galConfig = useMemo(() => universeCache.getActiveGalaxyConfig(), [isOpen]);
-  const baseGrid = useMemo(
-    () => (isOpen ? generateGalaxyGrid(galConfig) : { config: galConfig, sectors: [], stats: { totalSectors: 0, activeSectors: 0, avgDensity: 0, avgAge: 0, avgMetallicity: 0, totalEstimatedStars: 0, nebulaCount: 0 } }),
-    [galConfig, isOpen]
-  );
+  const [baseGrid, setBaseGrid] = useState<GalaxyGridData>({
+    config: galConfig,
+    sectors: [],
+    stats: { totalSectors: 0, activeSectors: 0, avgDensity: 0, avgAge: 0, avgMetallicity: 0, totalEstimatedStars: 0, nebulaCount: 0 },
+  });
+  useEffect(() => {
+    if (!isOpen) return;
+    let cancelled = false;
+    galaxiesApi
+      .fetchGalaxyCached(galConfig)
+      .then((res) => {
+        if (!cancelled) setBaseGrid(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [galConfig, isOpen]);
   const galaxyGrid = useMemo(() => {
     if (!isOpen) return baseGrid;
     return applyCachedSectorsToGalaxyGrid(baseGrid, (c, s) =>

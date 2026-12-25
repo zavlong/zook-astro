@@ -14,7 +14,7 @@ import { PlanetarySkyDome } from './PlanetarySkyDome';
 import { VoxelCameraRig } from './VoxelCameraRig';
 import { VoxelForest3D } from './VoxelForest3D';
 import { getColonyCityLightConfig } from '../../rendering/cityLightsTextureGen';
-import type { ColonyDesignation } from '../../../../core/generation/empireGen';
+import type { ColonyDesignation } from '../../../../core/data/empireData';
 
 const CITY_LIGHTS_VERT = `
   varying vec2 vUv;

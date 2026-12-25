@@ -1,7 +1,7 @@
 import React from 'react';
 import { Compass, Minimize2, X, Globe } from 'lucide-react';
 import { StarSystem } from '../../../types/astrophysics';
-import { computePlanetPhysics } from '../../../core/generation/planets';
+import { computePlanetPhysics } from '../../../core/astrophysics/planetEvolution';
 import { CircumstellarView3D } from '../../canvas/CircumstellarView3D';
 
 interface ExpandedSolarSystemTheaterProps {

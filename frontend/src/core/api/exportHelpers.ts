@@ -1,6 +1,6 @@
 import { empiresApi } from './empiresApi';
-import { exportEmpiresToJSON } from '../generation/empireGen';
-import { sanitizeRealisticSystem } from '../generation/realisticStarGen';
+import { exportEmpiresToJSON } from '../data/empireSession';
+import { sanitizeRealisticSystem } from '../data/starSystemHelpers';
 import type {
   RealisticPlanetBody,
   RealisticStarSystemResult,

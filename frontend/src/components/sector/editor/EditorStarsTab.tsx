@@ -12,10 +12,9 @@ import {
 } from '../../../types/astrophysics';
 import {
   formatCleanNumber,
-  autoFillBlankStarFields,
-  autoCalculateStarFromMassAge,
   StarBlankFieldFlags,
-} from '../../../core/generation/systemEditorPhysics';
+} from '../../../core/data/systemEditorData';
+import { sectorsApi } from '../../../core/api/sectorsApi';
 
 export const STAR_LABELS = ['A', 'B', 'C', 'D'] as const;
 
@@ -126,24 +125,32 @@ export const EditorStarsTab: React.FC<EditorStarsTabProps> = ({
     const num = parseFloat(text);
     if (!Number.isNaN(num)) {
       if (field === 'mass' && autoRecalcOnMass && num > 0) {
-        const recomputed = autoCalculateStarFromMassAge(
-          { ...star, mass: num },
-          sysAge,
-          sysFeh
-        );
-        onReplaceStar(sIdx, recomputed);
-        setDrafts((prev) => ({
-          ...prev,
-          [`${sIdx}-mass`]: text,
-          [`${sIdx}-spectralType`]: recomputed.spectralType || '',
-          [`${sIdx}-radius`]: String(formatCleanNumber(recomputed.radius)),
-          [`${sIdx}-Teff`]: String(Math.round(recomputed.Teff)),
-          [`${sIdx}-lumNum`]: String(
-            formatCleanNumber(
-              typeof recomputed.lumNum === 'number' ? recomputed.lumNum : 1
-            )
-          ),
-        }));
+        onUpdateStarField(sIdx, 'mass', num);
+        void sectorsApi
+          .recomputeSystem({
+            mode: 'star_calc',
+            star: { ...star, mass: num },
+            sysAge,
+            sysFeh,
+          })
+          .then((res) => {
+            if (!res.star) return;
+            const recomputed = res.star;
+            onReplaceStar(sIdx, recomputed);
+            setDrafts((prev) => ({
+              ...prev,
+              [`${sIdx}-mass`]: text,
+              [`${sIdx}-spectralType`]: recomputed.spectralType || '',
+              [`${sIdx}-radius`]: String(formatCleanNumber(recomputed.radius)),
+              [`${sIdx}-Teff`]: String(Math.round(recomputed.Teff)),
+              [`${sIdx}-lumNum`]: String(
+                formatCleanNumber(
+                  typeof recomputed.lumNum === 'number' ? recomputed.lumNum : 1
+                )
+              ),
+            }));
+          })
+          .catch(() => {});
       } else {
         onUpdateStarField(sIdx, field, num);
         if (field === 'lumNum') {
@@ -153,7 +160,7 @@ export const EditorStarsTab: React.FC<EditorStarsTabProps> = ({
     }
   };
 
-  const handleAutoFillBlanks = (sIdx: number) => {
+  const handleAutoFillBlanks = async (sIdx: number) => {
     const star = stars[sIdx];
     if (!star) return;
 
@@ -165,62 +172,89 @@ export const EditorStarsTab: React.FC<EditorStarsTabProps> = ({
       lumBlank: isBlank(sIdx, 'lumNum', star),
     };
 
-    const filled = autoFillBlankStarFields(star, sysAge, sysFeh, blankFlags);
-    onReplaceStar(sIdx, filled);
+    try {
+      const res = await sectorsApi.recomputeSystem({
+        mode: 'star_autofill',
+        star,
+        sysAge,
+        sysFeh,
+        starBlankFlags: blankFlags,
+      });
+      const filled = res.star;
+      if (!filled) return;
+      onReplaceStar(sIdx, filled);
 
-    setDrafts((prev) => ({
-      ...prev,
-      [`${sIdx}-spectralType`]: filled.spectralType || '',
-      [`${sIdx}-mass`]: String(formatCleanNumber(filled.mass)),
-      [`${sIdx}-radius`]: String(formatCleanNumber(filled.radius)),
-      [`${sIdx}-Teff`]: String(Math.round(filled.Teff)),
-      [`${sIdx}-lumNum`]: String(
-        formatCleanNumber(
-          typeof filled.lumNum === 'number' ? filled.lumNum : 1
-        )
-      ),
-    }));
+      setDrafts((prev) => ({
+        ...prev,
+        [`${sIdx}-spectralType`]: filled.spectralType || '',
+        [`${sIdx}-mass`]: String(formatCleanNumber(filled.mass)),
+        [`${sIdx}-radius`]: String(formatCleanNumber(filled.radius)),
+        [`${sIdx}-Teff`]: String(Math.round(filled.Teff)),
+        [`${sIdx}-lumNum`]: String(
+          formatCleanNumber(
+            typeof filled.lumNum === 'number' ? filled.lumNum : 1
+          )
+        ),
+      }));
+    } catch {
+      // Preserve draft on error
+    }
   };
 
-  const handleAutoCalcStar = (sIdx: number) => {
+  const handleAutoCalcStar = async (sIdx: number) => {
     const star = stars[sIdx];
     if (!star) return;
 
     const rawMass = getDraft(sIdx, 'mass', star);
     const parsedMass = parseFloat(rawMass) || star.mass || 1.0;
-    const recomputed = autoCalculateStarFromMassAge(
-      { ...star, mass: parsedMass },
-      sysAge,
-      sysFeh
-    );
-    onReplaceStar(sIdx, recomputed);
-
-    setDrafts((prev) => ({
-      ...prev,
-      [`${sIdx}-spectralType`]: recomputed.spectralType || '',
-      [`${sIdx}-mass`]: String(formatCleanNumber(recomputed.mass)),
-      [`${sIdx}-radius`]: String(formatCleanNumber(recomputed.radius)),
-      [`${sIdx}-Teff`]: String(Math.round(recomputed.Teff)),
-      [`${sIdx}-lumNum`]: String(
-        formatCleanNumber(
-          typeof recomputed.lumNum === 'number' ? recomputed.lumNum : 1
-        )
-      ),
-    }));
-  };
-
-  const handleAutoCalcAllStars = () => {
-    const nextDrafts = { ...drafts };
-    stars.forEach((star, sIdx) => {
-      const rawMass = getDraft(sIdx, 'mass', star);
-      const parsedMass = parseFloat(rawMass) || star.mass || 1.0;
-      const recomputed = autoCalculateStarFromMassAge(
-        { ...star, mass: parsedMass },
+    try {
+      const res = await sectorsApi.recomputeSystem({
+        mode: 'star_calc',
+        star: { ...star, mass: parsedMass },
         sysAge,
-        sysFeh
-      );
+        sysFeh,
+      });
+      const recomputed = res.star;
+      if (!recomputed) return;
       onReplaceStar(sIdx, recomputed);
 
+      setDrafts((prev) => ({
+        ...prev,
+        [`${sIdx}-spectralType`]: recomputed.spectralType || '',
+        [`${sIdx}-mass`]: String(formatCleanNumber(recomputed.mass)),
+        [`${sIdx}-radius`]: String(formatCleanNumber(recomputed.radius)),
+        [`${sIdx}-Teff`]: String(Math.round(recomputed.Teff)),
+        [`${sIdx}-lumNum`]: String(
+          formatCleanNumber(
+            typeof recomputed.lumNum === 'number' ? recomputed.lumNum : 1
+          )
+        ),
+      }));
+    } catch {
+      // Preserve draft on error
+    }
+  };
+
+  const handleAutoCalcAllStars = async () => {
+    const results = await Promise.all(
+      stars.map(async (star, sIdx) => {
+        const rawMass = getDraft(sIdx, 'mass', star);
+        const parsedMass = parseFloat(rawMass) || star.mass || 1.0;
+        const res = await sectorsApi
+          .recomputeSystem({
+            mode: 'star_calc',
+            star: { ...star, mass: parsedMass },
+            sysAge,
+            sysFeh,
+          })
+          .catch(() => null);
+        return { sIdx, recomputed: res?.star || null };
+      })
+    );
+    const nextDrafts = { ...drafts };
+    for (const { sIdx, recomputed } of results) {
+      if (!recomputed) continue;
+      onReplaceStar(sIdx, recomputed);
       nextDrafts[`${sIdx}-spectralType`] = recomputed.spectralType || '';
       nextDrafts[`${sIdx}-mass`] = String(formatCleanNumber(recomputed.mass));
       nextDrafts[`${sIdx}-radius`] = String(formatCleanNumber(recomputed.radius));
@@ -230,7 +264,7 @@ export const EditorStarsTab: React.FC<EditorStarsTabProps> = ({
           typeof recomputed.lumNum === 'number' ? recomputed.lumNum : 1
         )
       );
-    });
+    }
     setDrafts(nextDrafts);
   };
 

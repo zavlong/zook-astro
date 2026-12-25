@@ -6,7 +6,7 @@
 
 import React, { useRef } from 'react';
 import { Crown, Download, Trash2, Upload } from 'lucide-react';
-import type { SectorEmpire } from '../../../core/generation/empireGen';
+import type { SectorEmpire } from '../../../core/data/empireData';
 
 export interface ActiveEmpireBarProps {
   showUI?: boolean;

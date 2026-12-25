@@ -18,7 +18,7 @@ import { generateOuterLowResTerrainBuffers } from '../generation/voxelSurfaceGen
 import { buildSmoothedChunkMeshBuffers } from '../generation/voxelMeshBuffers';
 import { PlanetarySurfaceModel } from '../data/surfaceModelData';
 import { PixelBiomePlanetContext } from '../pixelBiomeBackup';
-import { RealisticPlanetBody } from '../../../../core/generation/realisticStarGen';
+import { RealisticPlanetBody } from '../../../../core/data/starSystemData';
 import { RealisticMoon } from '../../../../types/astrophysics';
 import { getBiomeTextureArchetype } from '../detailedBiomeTextures';
 import {

@@ -6,7 +6,7 @@
  * orbiting space station proxy, with live designation switching.
  */
 
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect } from 'react';
 import {
   Activity,
   Cpu,
@@ -21,9 +21,9 @@ import {
 import type {
   ColonyDesignation,
   SectorEmpire,
-} from '../../../core/generation/empireGen';
-import { generateColonyStatusReport } from '../../../core/generation/colonyStatsGen';
-import { getPlanetVisualColor } from '../../../core/generation/realisticStarGen';
+} from '../../../core/data/empireData';
+import { getPlanetVisualColor } from '../../../core/data/starSystemHelpers';
+import { useColonyStatusReport } from '../../../core/api/useColonyStatusReport';
 import { StationPreview3D } from '../rendering/StationPreview3D';
 import { ColonyCityscapeView } from '../ui/ColonyCityscapeView';
 import type { RealisticMoon, RealisticPlanetBody } from '../types';
@@ -122,16 +122,19 @@ export const ColonyStatusModal: React.FC<ColonyStatusModalProps> = React.memo(
       return () => window.removeEventListener('keydown', onKey);
     }, [onClose]);
 
-    const report = useMemo(
-      () =>
-        generateColonyStatusReport({
-          claimInfo,
-          planet,
-          moon,
-          hostName,
-        }),
-      [claimInfo, planet, moon, hostName]
-    );
+    const report = useColonyStatusReport(claimInfo, planet, moon, hostName);
+    if (!report) {
+      return (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-3 sm:p-5"
+          onClick={onClose}
+        >
+          <div className="rounded-2xl bg-[#0d1320]/96 border border-slate-800 px-6 py-5 text-xs font-mono text-slate-300 shadow-2xl">
+            Synthesizing colony telemetry...
+          </div>
+        </div>
+      );
+    }
 
     const empColor = report.empire.color || '#22d3ee';
     const isCapital = report.designation === 'Capital';

@@ -23,9 +23,8 @@ import { AstroArchitectCanvas3D } from '../canvas/AstroArchitectCanvas3D';
 import {
   STARGEN_BENCHMARK_PRESETS,
   convertRealisticToArchitectSystem,
-  rollStep1,
-  runRealisticGenerator,
-} from '../../core/generation/realisticStarGen';
+} from '../../core/data/starSystemHelpers';
+import { stargenApi } from '../../core/api/stargenApi';
 
 interface Props {
   onBackToSectorSim: () => void;
@@ -66,35 +65,58 @@ export const AstroArchitectApp: React.FC<Props> = ({
     }
   }, [initialSystem]);
 
-  const handleSynthesizeRealisticSystem = (
+  const handleSynthesizeRealisticSystem = async (
     m = sgMass,
     a = sgAge,
     f = sgFeh,
     mult = sgMult
   ) => {
-    const res = runRealisticGenerator({
-      sysMass: m,
-      age: a,
-      feh: f,
-      forcedMult: mult,
-    });
-    const archSys = convertRealisticToArchitectSystem(res, 0);
-    setCurrentSystem(archSys);
-    setViewMode('orrery');
-    const z0 = res.zones[0];
-    setSgSummary(
-      `${res.hierarchy.archName} • ${
-        z0 ? `Type ${z0.archetype} (${z0.diskMassEarth} M⊕ Disk, Snow ${z0.a_snow} AU)` : 'Cleared'
-      }`
-    );
+    try {
+      const res = await stargenApi.fetchSystemCached({
+        sysMass: m,
+        age: a,
+        feh: f,
+        forcedMult: mult,
+      });
+      const archSys = convertRealisticToArchitectSystem(res, 0);
+      setCurrentSystem(archSys);
+      setViewMode('orrery');
+      const z0 = res.zones[0];
+      setSgSummary(
+        `${res.hierarchy.archName} • ${
+          z0 ? `Type ${z0.archetype} (${z0.diskMassEarth} M⊕ Disk, Snow ${z0.a_snow} AU)` : 'Cleared'
+        }`
+      );
+    } catch {
+      // Keep current system on API error
+    }
   };
 
-  const handleRollIMFInArchitect = () => {
-    const p = rollStep1();
-    setSgMass(p.sysMass);
-    setSgAge(p.age);
-    setSgFeh(p.feh);
-    handleSynthesizeRealisticSystem(p.sysMass, p.age, p.feh, sgMult);
+  const handleRollIMFInArchitect = async () => {
+    try {
+      const res = await stargenApi.generateSystem({
+        sysMass: sgMass,
+        age: sgAge,
+        feh: sgFeh,
+        forcedMult: sgMult,
+        seed: Math.floor(Math.random() * 2147483647),
+        rollStep1: true,
+      });
+      setSgMass(res.step1.sysMass);
+      setSgAge(res.step1.age);
+      setSgFeh(res.step1.feh);
+      const archSys = convertRealisticToArchitectSystem(res, 0);
+      setCurrentSystem(archSys);
+      setViewMode('orrery');
+      const z0 = res.zones[0];
+      setSgSummary(
+        `${res.hierarchy.archName} • ${
+          z0 ? `Type ${z0.archetype} (${z0.diskMassEarth} M⊕ Disk, Snow ${z0.a_snow} AU)` : 'Cleared'
+        }`
+      );
+    } catch {
+      // Keep current system on API error
+    }
   };
 
   // Cloud Project & Server Script State

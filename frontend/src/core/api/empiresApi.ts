@@ -1,5 +1,5 @@
 import { apiClient } from './client';
-import type { SectorEmpire, ColonyDesignation } from '../generation/empireGen';
+import type { SectorEmpire, ColonyDesignation } from '../data/empireData';
 
 export interface EmpireRecord {
   id: string;

@@ -6,7 +6,7 @@
 
 import { PlanetarySurfaceModel } from './surfaceGenMath';
 import { GoldbergPlanetaryTile } from './goldbergTileGrid';
-import { PlanetaryEcosystemSummary, XenofloraSpecies } from '../../../core/xenobiology/floraGen';
+import { PlanetaryEcosystemSummary, XenofloraSpecies } from '../../../core/data/botanicalSpecimenData';
 import { hash2, fbm2D, hexToRgb } from './terrainNoise';
 
 export type TreeStyle = 'broadleaf' | 'conifer' | 'mangrove';

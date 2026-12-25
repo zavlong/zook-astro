@@ -305,3 +305,84 @@ export const EMPIRE_COLOR_PALETTE: { name: string; hex: string }[] = [
   { name: 'Gold', hex: '#eab308' },
   { name: 'Sky Blue', hex: '#0ea5e9' },
 ];
+
+export interface ColonyPopulationStats {
+  total: number;
+  totalFormatted: string;
+  orbitalCrew: number;
+  orbitalCrewFormatted: string;
+  growthRatePct: number;
+  urbanizationPct: number;
+  habitabilityPct: number;
+  habitatMode: string;
+  stabilityPct: number;
+  moralePct: number;
+}
+
+export interface ColonyTechStats {
+  tier: number;
+  tierRoman: 'I' | 'II' | 'III' | 'IV' | 'V';
+  techLevel: number;
+  kardashevIndex: string;
+  physicsRp: number;
+  engineeringRp: number;
+  societyRp: number;
+  totalRp: number;
+  automationPct: number;
+  breakthroughs: string[];
+}
+
+export interface ColonyResourceFlows {
+  energy: number;
+  minerals: number;
+  alloys: number;
+  food: number;
+  consumerGoods: number;
+  exotics: number;
+  exoticLabel: string;
+}
+
+export interface ColonyEconomyStats {
+  gdpBillions: number;
+  gdpFormatted: string;
+  gdpPerCapitaCr: number;
+  netBalanceBillions: number;
+  netBalanceFormatted: string;
+  infrastructureClass: string;
+  infrastructureScore: number;
+  flows: ColonyResourceFlows;
+  primaryExports: string[];
+}
+
+export interface ColonyStatusReport {
+  stationName: string;
+  stationArchetype: string;
+  hostName: string;
+  hostClass: string;
+  isMoon: boolean;
+  designation: ColonyDesignation;
+  empire: SectorEmpire;
+  colonyAgeYears: number;
+  population: ColonyPopulationStats;
+  tech: ColonyTechStats;
+  economy: ColonyEconomyStats;
+}
+
+export function getStationArchetypeLabel(designation: ColonyDesignation): string {
+  switch (designation) {
+    case 'Capital':
+      return 'Imperial Citadel Starbase';
+    case 'Colony':
+      return 'Stanford Torus Ring Station';
+    case 'Mining Outpost':
+      return 'Orbital Ore Refinery & Mass-Driver';
+    case 'Research Station':
+      return 'Deep-Space Observatory & Xenology Array';
+    case 'Industrial Hub':
+      return 'Orbital Drydock Shipyard & Foundry';
+    case 'Agri-World':
+      return 'Orbital Hydroponic Bio-Dome Hub';
+    default:
+      return 'Orbital Colony Station';
+  }
+}

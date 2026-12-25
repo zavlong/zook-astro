@@ -7,7 +7,7 @@
  * ring tiers, power systems, and high-tech exotic superstructures.
  */
 
-import type { ColonyDesignation } from '../../../core/generation/empireGen';
+import type { ColonyDesignation } from '../../../core/data/empireData';
 
 export type StationPopClass = 0 | 1 | 2 | 3;
 export type StationTechTier = 1 | 2 | 3 | 4 | 5;
