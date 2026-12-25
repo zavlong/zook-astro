@@ -1,5 +1,5 @@
 /**
- * Zook Astro — Stage 0/1 Continuous GPU Planetary Generation Contract
+ * Zook Astro — Stage 0/1/2 Continuous GPU Planetary Generation Contract
  */
 
 export {
@@ -28,3 +28,40 @@ export {
   type ByteOffsetCheckResult,
   type PlanetParamsGpuVerificationResult,
 } from './planetParamsGpuTest';
+
+export {
+  TILE_INTERIOR_SIZE,
+  TILE_GUTTER,
+  TILE_ALLOC_SIZE,
+  TILE_MIP_LEVEL_COUNT,
+  CUBE_FACE_COUNT,
+  TILE_JOB_HEADER_WORDS,
+  TILE_JOB_WORD_COUNT,
+  TILE_JOB_BYTE_LENGTH,
+  DEFAULT_ATLAS_CAPACITY,
+  DEFAULT_MAX_BATCH_SIZE,
+  TileAtlasAllocator,
+  makeTileKey,
+  getMipDimension,
+  packTileJobs,
+  type CubeFaceIndex,
+  type TileCoord,
+  type TileJobDescriptor,
+  type TileSlotAcquisition,
+  type TileAtlasAllocatorStats,
+} from './tileAtlasAllocator';
+
+export {
+  PlanetTileAtlas,
+  TILE_GEN_COMPUTE_WGSL,
+  TILE_MIP_COMPUTE_WGSL,
+  type PlanetTileAtlasOptions,
+  type TileGenerationRequest,
+  type TileBatchDispatchResult,
+} from './planetTileAtlas';
+
+export {
+  runTileAtlasGpuSelfTest,
+  type ChannelStats,
+  type TileAtlasGpuVerificationResult,
+} from './tileAtlasGpuTest';
