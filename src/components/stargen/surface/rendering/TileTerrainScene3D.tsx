@@ -706,16 +706,22 @@ const TileTerrainSceneContent: React.FC<TileTerrainScene3DProps> = ({
 
   const borderLineObj = useMemo(() => {
     const pts = meshData.perimeterPositions;
-    const scaled = new Float32Array(pts.length);
+    // Duplicate first vertex to close loop with THREE.Line (WebGPURenderer does not support THREE.LineLoop)
+    const scaled = new Float32Array(pts.length + 3);
     for (let i = 0; i < pts.length; i += 3) {
       scaled[i] = pts[i];
       scaled[i + 1] = pts[i + 1] * verticalExag + 0.006;
       scaled[i + 2] = pts[i + 2];
     }
+    if (pts.length >= 3) {
+      scaled[pts.length] = scaled[0];
+      scaled[pts.length + 1] = scaled[1];
+      scaled[pts.length + 2] = scaled[2];
+    }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(scaled, 3));
     const m = new THREE.LineBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.72 });
-    return new THREE.LineLoop(g, m);
+    return new THREE.Line(g, m);
   }, [meshData.perimeterPositions, verticalExag]);
 
   const { terrainMat, horizonMat } = useMemo(() => {

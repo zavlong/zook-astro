@@ -22,7 +22,37 @@ export function createWebGPURenderer(options: WebGPURendererOptions = {}) {
       alpha: options.alpha ?? false,
       powerPreference: 'high-performance',
     });
-    await renderer.init();
+
+    // Guard Three.js 0.174 WebGPURenderer.dispose() against undefined texture/device .destroy()
+    // when R3F unmounts a <Canvas> mid-init or switches sub-modes rapidly.
+    const origDispose = renderer.dispose.bind(renderer);
+    let isInitialized = false;
+    let isDisposed = false;
+    renderer.dispose = () => {
+      if (isDisposed) return;
+      isDisposed = true;
+      if (!isInitialized) return;
+      try {
+        origDispose();
+      } catch {
+        // Ignore Three.js 0.174 WebGPUBackend teardown race
+      }
+    };
+
+    try {
+      await renderer.init();
+      isInitialized = true;
+    } catch (err) {
+      isDisposed = true;
+      throw err;
+    }
+    if (isDisposed) {
+      try {
+        origDispose();
+      } catch {
+        // Already torn down before init resolved
+      }
+    }
     return renderer as unknown as Renderer;
   };
 }
