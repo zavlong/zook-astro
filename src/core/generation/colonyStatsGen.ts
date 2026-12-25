@@ -142,6 +142,101 @@ const CALLSIGN_NOUNS: Record<ColonyDesignation, string[]> = {
 
 const CALLSIGN_SUFFIXES = ['Prime', 'Alpha', 'I', '01', 'Central', 'Station', 'High', 'Beacon'];
 
+const EMPIRE_TITLE_WORDS = new Set([
+  'the',
+  'of',
+  'and',
+  'united',
+  'grand',
+  'great',
+  'greater',
+  'free',
+  'holy',
+  'sacred',
+  'imperial',
+  'royal',
+  'stellar',
+  'star',
+  'galactic',
+  'democratic',
+  'peoples',
+  "people's",
+  'empire',
+  'republic',
+  'dominion',
+  'directorate',
+  'hegemony',
+  'ascendancy',
+  'collective',
+  'commonwealth',
+  'concordat',
+  'sovereignty',
+  'league',
+  'hivemind',
+  'synod',
+  'coalition',
+  'federation',
+  'compact',
+  'union',
+  'mandate',
+  'kingdom',
+  'confederacy',
+  'confederation',
+  'alliance',
+  'nexus',
+  'matrix',
+  'spore',
+  'colony',
+  'convergence',
+  'imperium',
+  'order',
+  'state',
+  'states',
+]);
+
+/**
+ * Extracts the core species/polity demonym from an empire name so stations use
+ * e.g. "Zoror" instead of "Grand" for "Grand Commonwealth of Zoror", and
+ * "Gorgix" instead of "United" for "United Gorgix Empire".
+ */
+export function extractEmpireDemonym(empireName: string): string {
+  const cleaned = (empireName || '').trim().replace(/[.,;:!?]+$/g, '');
+  if (!cleaned) return 'Orbital';
+
+  // 1. Prefer the phrase following "of [the]" (e.g. "Grand Empire of Zoror" -> "Zoror")
+  const ofMatch = cleaned.match(/\bof\s+(?:the\s+)?(.+)$/i);
+  if (ofMatch && ofMatch[1]) {
+    const tail = ofMatch[1].trim().replace(/[.,;:!?]+$/g, '');
+    const tailWords = tail.split(/\s+/).filter(Boolean);
+    if (tailWords.length > 0 && tailWords.length <= 2) {
+      return tailWords.join(' ');
+    }
+    const coreWord = tailWords.find(
+      (w) => !EMPIRE_TITLE_WORDS.has(w.toLowerCase().replace(/[^a-z']/g, ''))
+    );
+    if (coreWord) return coreWord;
+    if (tailWords.length >= 2) return `${tailWords[0]} ${tailWords[1]}`;
+  }
+
+  // 2. Otherwise pick the first non-title word (skips "United", "Grand", "The", etc.)
+  const words = cleaned.split(/\s+/).filter(Boolean);
+  for (const w of words) {
+    const key = w.toLowerCase().replace(/[^a-z']/g, '');
+    if (key && !EMPIRE_TITLE_WORDS.has(key)) {
+      return w;
+    }
+  }
+
+  // 3. Fallback: last non-article word
+  for (let i = words.length - 1; i >= 0; i--) {
+    const key = words[i].toLowerCase().replace(/[^a-z']/g, '');
+    if (key && key !== 'the' && key !== 'of') {
+      return words[i];
+    }
+  }
+  return 'Orbital';
+}
+
 const TECH_POOL_BY_DES: Record<ColonyDesignation, string[]> = {
   Capital: [
     'Orbital Ring Elevators',
@@ -323,7 +418,7 @@ export function generateColonyStatusReport(params: {
   const isGestalt = ethicsIds.has('gestalt');
 
   // Station callsign
-  const empWord = empire.name.split(/\s+/)[0] || 'Orbital';
+  const empWord = extractEmpireDemonym(empire.name);
   const nouns = CALLSIGN_NOUNS[designation] || CALLSIGN_NOUNS.Colony;
   const noun = nouns[Math.floor(rng() * nouns.length)];
   const suffix = CALLSIGN_SUFFIXES[Math.floor(rng() * CALLSIGN_SUFFIXES.length)];
