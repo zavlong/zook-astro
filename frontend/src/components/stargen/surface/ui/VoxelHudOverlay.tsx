@@ -10,6 +10,7 @@ import type { VoxelHoverInfo, VoxelSubMode } from '../data/voxelData';
 
 export interface VoxelHudOverlayProps {
   fullBleed?: boolean;
+  drawerOpen?: boolean;
   subMode: VoxelSubMode;
   hoverInfo: VoxelHoverInfo | null;
   biomeArchetype: string;
@@ -27,6 +28,7 @@ export interface VoxelHudOverlayProps {
 
 export const VoxelHudOverlay: React.FC<VoxelHudOverlayProps> = ({
   fullBleed = false,
+  drawerOpen = false,
   subMode,
   hoverInfo,
   biomeArchetype,
@@ -74,8 +76,15 @@ export const VoxelHudOverlay: React.FC<VoxelHudOverlayProps> = ({
 
     <div
       className={`absolute ${
-        fullBleed ? 'bottom-11 right-[var(--zk-hud-inset)]' : 'bottom-2.5 right-2.5'
-      } pointer-events-none flex items-center gap-2 zk-overlay-panel px-2 py-1 text-[10px] font-mono text-ink-3`}
+        fullBleed
+          ? 'top-16'
+          : 'bottom-2.5 right-2.5'
+      } pointer-events-none flex items-center gap-2 zk-overlay-panel px-2 py-1 text-[10px] font-mono text-ink-3 transition-all`}
+      style={
+        fullBleed
+          ? { right: drawerOpen ? 'calc(420px + 24px)' : 'var(--zk-hud-inset)' }
+          : undefined
+      }
     >
       {isStreamingSector && subMode === 'chunk' && (
         <span className="inline-flex items-center gap-1 text-ok">

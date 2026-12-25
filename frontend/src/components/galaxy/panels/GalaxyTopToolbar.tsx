@@ -40,6 +40,7 @@ export interface GalaxyTopToolbarProps {
   setShowImageModal: (show: boolean) => void;
   handleResetToProcedural: () => void;
   paramsOpen: boolean;
+  inspectorOpen?: boolean;
   onToggleParams: () => void;
   handleRollGalaxy: () => void;
   viewMode: '2d' | '3d';
@@ -75,6 +76,7 @@ export const GalaxyTopToolbar: React.FC<GalaxyTopToolbarProps> = React.memo(({
   handleResetToProcedural,
   paramsOpen,
   onToggleParams,
+  inspectorOpen = false,
   handleRollGalaxy,
   viewMode,
   setViewMode,
@@ -91,20 +93,27 @@ export const GalaxyTopToolbar: React.FC<GalaxyTopToolbarProps> = React.memo(({
 
   return (
     <div
-      data-tour="galaxy-toolbar"
-      className="zk-overlay-panel absolute top-[var(--zk-hud-inset)] left-1/2 -translate-x-1/2 z-20 p-1 flex items-center gap-1 flex-nowrap max-w-[calc(100%-2*var(--zk-drawer-w)-48px)]"
+      className="pointer-events-none absolute top-[var(--zk-hud-inset)] z-20 flex justify-center transition-all"
+      style={{
+        left: paramsOpen ? 'calc(var(--zk-drawer-w) + 24px)' : 'var(--zk-hud-inset)',
+        right: inspectorOpen ? 'calc(var(--zk-drawer-w) + 24px)' : 'var(--zk-hud-inset)',
+      }}
     >
-      {/* Parameters drawer toggle */}
-      <Button
-        variant="ghost"
-        size="sm"
-        icon={<Sliders />}
-        aria-pressed={paramsOpen}
-        onClick={onToggleParams}
-        title="Toggle Galaxy Parameters Drawer"
+      <div
+        data-tour="galaxy-toolbar"
+        className="pointer-events-auto zk-overlay-panel p-1 flex items-center gap-1 flex-nowrap max-w-full"
       >
-        <span className="hidden xl:inline">Params</span>
-      </Button>
+        {/* Parameters drawer toggle */}
+        <Button
+          variant="ghost"
+          size="sm"
+          icon={<Sliders />}
+          aria-pressed={paramsOpen}
+          onClick={onToggleParams}
+          title="Toggle Galaxy Parameters Drawer"
+        >
+          <span className="hidden 2xl:inline">Params</span>
+        </Button>
 
       <div className="h-4 w-px bg-line shrink-0" />
 
@@ -161,7 +170,7 @@ export const GalaxyTopToolbar: React.FC<GalaxyTopToolbarProps> = React.memo(({
       <div className="h-4 w-px bg-line shrink-0 hidden md:block" />
 
       {/* Compact Morphology Selector */}
-      <div className="hidden md:block w-36 shrink-0">
+      <div className="hidden md:block w-[176px] shrink-0">
         <Select
           aria-label="Galaxy morphology"
           size="sm"
@@ -333,6 +342,7 @@ export const GalaxyTopToolbar: React.FC<GalaxyTopToolbarProps> = React.memo(({
           </div>
         )}
       </Popover>
+      </div>
     </div>
   );
 });

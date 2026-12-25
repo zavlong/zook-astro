@@ -159,7 +159,7 @@ export const ProceduralPlanetPortrait: React.FC<ProceduralPlanetPortraitProps> =
           )}
           {hasBio && (
             <span className="px-2 py-0.5 rounded bg-emerald-950/90 border border-emerald-600/70 text-[10px] font-mono text-emerald-300 font-bold">
-              ðŸ§¬ Active Biosphere
+              🧬 Active Biosphere
             </span>
           )}
         </div>
@@ -228,7 +228,7 @@ export const ProceduralPlanetPortrait: React.FC<ProceduralPlanetPortraitProps> =
               e.stopPropagation();
               onOpenSurfaceGen?.();
             }}
-            title="Drag to rotate â€¢ Double-click to open Planetary Surface Generator"
+            title="Drag to rotate • Double-click to open Planetary Surface Generator"
             className={`${
               expandedMode === 'split' ? 'md:col-span-4' : 'w-full'
             } relative bg-[#050810] rounded-lg border border-slate-800/90 overflow-hidden flex items-center justify-center p-2 select-none ${
@@ -319,7 +319,7 @@ export const ProceduralPlanetPortrait: React.FC<ProceduralPlanetPortraitProps> =
                   className="px-1.5 py-0.5 rounded text-amber-300 hover:bg-slate-800 cursor-pointer"
                   title="Face Substellar / Dayside Center"
                 >
-                  â˜€ Dayside
+                  ☀ Dayside
                 </button>
                 <button
                   type="button"
@@ -331,7 +331,7 @@ export const ProceduralPlanetPortrait: React.FC<ProceduralPlanetPortraitProps> =
                   className="px-1.5 py-0.5 rounded text-sky-300 hover:bg-slate-800 cursor-pointer"
                   title="Face Terminator / Default Angle"
                 >
-                  â— Term
+                  ◐ Term
                 </button>
                 <button
                   type="button"
@@ -343,7 +343,7 @@ export const ProceduralPlanetPortrait: React.FC<ProceduralPlanetPortraitProps> =
                   className="px-1.5 py-0.5 rounded text-indigo-300 hover:bg-slate-800 cursor-pointer"
                   title="Face Anti-Stellar / Nightside"
                 >
-                  â˜¾ Night
+                  ☾ Night
                 </button>
                 {(Math.abs(rotYaw) > 0.01 || Math.abs(rotPitch) > 0.01) && (
                   <button

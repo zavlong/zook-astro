@@ -319,6 +319,13 @@ export function mountMilkyWayScene(container: HTMLDivElement): () => void {
     cancelAnimationFrame(animId);
     window.removeEventListener('mousemove', onMouseMove);
     window.removeEventListener('resize', onResize);
+    // Dispose scene resources BEFORE tearing down the WebGPU renderer
+    // so geometry `onDispose` listeners run against a live backend.
+    starfield.dispose();
+    planeGeoCache.forEach((g) => g.dispose());
+    nebulaMats.forEach((m) => m.dispose());
+    starTexture.dispose();
+    Object.values(nebulaTextures).forEach((t) => t.dispose());
     if (managed) {
       const dom = managed.renderer.domElement;
       if (dom && container.contains(dom)) {
@@ -327,10 +334,5 @@ export function mountMilkyWayScene(container: HTMLDivElement): () => void {
       managed.dispose();
       managed = null;
     }
-    starfield.dispose();
-    planeGeoCache.forEach((g) => g.dispose());
-    nebulaMats.forEach((m) => m.dispose());
-    starTexture.dispose();
-    Object.values(nebulaTextures).forEach((t) => t.dispose());
   };
 }

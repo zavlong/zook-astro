@@ -113,9 +113,13 @@ export function SandboxSection({ onSelect, sectorPreviewRef, architectPreviewRef
             onClick={() => onSelect(s.mode)}
             className="group zk-overlay-panel overflow-hidden flex flex-col text-left cursor-pointer transition-colors duration-200 hover:border-ink-3"
           >
-            <div className="relative h-36 border-b border-line bg-canvas/60">
-              {previews[s.mode]}
-              <span className="absolute left-3 bottom-2.5 zk-label">{captions[s.mode]}</span>
+            <div className="flex flex-col border-b border-line bg-canvas/60">
+              <div className="relative h-32 w-full overflow-hidden">
+                {previews[s.mode]}
+              </div>
+              <div className="px-3 py-1.5 border-t border-line/60 bg-canvas/70 backdrop-blur-sm flex items-center">
+                <span className="zk-label leading-none">{captions[s.mode]}</span>
+              </div>
             </div>
             <div className="p-5 flex-1 flex flex-col">
               <div className="flex items-center justify-between">

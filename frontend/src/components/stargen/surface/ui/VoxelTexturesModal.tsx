@@ -62,7 +62,9 @@ export const VoxelTexturesModal: React.FC<VoxelTexturesModalProps> = ({
         >
           <div>
             <div className="text-slate-200 font-bold">{b.label}</div>
-            <div className="text-[9px] text-slate-500">{b.filename}</div>
+            <div className="text-[9px] text-slate-500">
+              {b.isProcedural ? 'Procedural texture (upload to override)' : b.filename}
+            </div>
           </div>
           <label className="px-2 py-0.5 rounded bg-teal-900/70 hover:bg-teal-800 border border-teal-600/60 text-teal-200 text-[10px] cursor-pointer flex items-center gap-1">
             <Upload className="w-2.5 h-2.5" />

@@ -42,6 +42,10 @@ export function OverviewRoom({ onNavigateRoom }: { onNavigateRoom: (id: AdminRoo
   }
   if (!data) return null;
 
+  const tierEntries = Object.entries(data.subscriptionsByTier || {});
+  const ticketEntries = Object.entries(data.ticketsByStatus || {});
+  const capabilityEntries = Object.entries(data.capabilitiesByStatus || {});
+
   return (
     <div className="pt-6 flex flex-col gap-6">
       <div className="flex items-center justify-between gap-4">
@@ -101,12 +105,18 @@ export function OverviewRoom({ onNavigateRoom }: { onNavigateRoom: (id: AdminRoo
             </Button>
           </div>
           <div className="divide-y divide-line text-[13px]">
-            {Object.entries(data.subscriptionsByTier || {}).map(([tier, count]) => (
-              <div key={tier} className="h-9 flex items-center justify-between">
-                <span className="capitalize text-ink-2">{tier.replace(/_/g, ' ')}</span>
-                <span className="zk-num font-medium text-ink">{count}</span>
+            {tierEntries.length > 0 ? (
+              tierEntries.map(([tier, count]) => (
+                <div key={tier} className="h-9 flex items-center justify-between">
+                  <span className="capitalize text-ink-2">{tier.replace(/_/g, ' ')}</span>
+                  <span className="zk-num font-medium text-ink">{count}</span>
+                </div>
+              ))
+            ) : (
+              <div className="h-9 flex items-center text-xs text-ink-3">
+                No active subscriptions yet
               </div>
-            ))}
+            )}
           </div>
         </div>
 
@@ -118,14 +128,20 @@ export function OverviewRoom({ onNavigateRoom }: { onNavigateRoom: (id: AdminRoo
             </Button>
           </div>
           <div className="divide-y divide-line text-[13px]">
-            {Object.entries(data.ticketsByStatus || {}).map(([status, count]) => (
-              <div key={status} className="h-9 flex items-center justify-between">
-                <Badge tone={status === 'open' ? 'warn' : status === 'resolved' ? 'ok' : 'neutral'}>
-                  {status.replace(/_/g, ' ')}
-                </Badge>
-                <span className="zk-num font-medium text-ink">{count}</span>
+            {ticketEntries.length > 0 ? (
+              ticketEntries.map(([status, count]) => (
+                <div key={status} className="h-9 flex items-center justify-between">
+                  <Badge tone={status === 'open' ? 'warn' : status === 'resolved' ? 'ok' : 'neutral'}>
+                    {status.replace(/_/g, ' ')}
+                  </Badge>
+                  <span className="zk-num font-medium text-ink">{count}</span>
+                </div>
+              ))
+            ) : (
+              <div className="h-9 flex items-center text-xs text-ink-3">
+                No queued tickets
               </div>
-            ))}
+            )}
           </div>
         </div>
 
@@ -137,14 +153,20 @@ export function OverviewRoom({ onNavigateRoom }: { onNavigateRoom: (id: AdminRoo
             </Button>
           </div>
           <div className="divide-y divide-line text-[13px]">
-            {Object.entries(data.capabilitiesByStatus || {}).map(([state, count]) => (
-              <div key={state} className="h-9 flex items-center justify-between">
-                <Badge tone={state === 'GA' ? 'ok' : state === 'BETA' ? 'accent' : 'danger'}>
-                  {state}
-                </Badge>
-                <span className="zk-num font-medium text-ink">{count}</span>
+            {capabilityEntries.length > 0 ? (
+              capabilityEntries.map(([state, count]) => (
+                <div key={state} className="h-9 flex items-center justify-between">
+                  <Badge tone={state === 'GA' ? 'ok' : state === 'BETA' ? 'accent' : 'danger'}>
+                    {state}
+                  </Badge>
+                  <span className="zk-num font-medium text-ink">{count}</span>
+                </div>
+              ))
+            ) : (
+              <div className="h-9 flex items-center text-xs text-ink-3">
+                No capabilities registered
               </div>
-            ))}
+            )}
             <div className="h-9 flex items-center justify-between">
               <span className="text-ink-2">Active promos</span>
               <span className="zk-num text-ink">

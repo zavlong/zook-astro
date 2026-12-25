@@ -328,6 +328,7 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ showUI = true 
             selectedAtomId={selectedAtomId}
             onClickAtom={handleClickAtom}
             showUI={showUI}
+            leftDrawerOpen={showBiochem}
           />
         ) : (
           <CellCanvas worldRef={worldRef} inputRef={inputRef} onHudTick={forceHudUpdate} />

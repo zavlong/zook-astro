@@ -345,7 +345,7 @@ func SampleSurfacePoint(
 	default:
 		prefix = "Vallis"
 	}
-	featureName := fmt.Sprintf("%s %s (Lat %d\u00c2\u00b0, Lon %d\u00c2\u00b0)", prefix, hemisphere, jsRound(clampedLat), jsRound(normalizedLon))
+	featureName := fmt.Sprintf("%s %s (Lat %d\u00b0, Lon %d\u00b0)", prefix, hemisphere, jsRound(clampedLat), jsRound(normalizedLon))
 
 	return SurfacePointTelemetry{
 		Lat:             clampedLat,

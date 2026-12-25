@@ -192,6 +192,7 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
         onSelectPreset={h.handleSelectPreset}
         presets={SECTOR_PRESETS}
         paramsOpen={showConfigModal}
+        inspectorOpen={inspectorOpen}
         onToggleParams={() => setShowConfigModal((v) => !v)}
         searchCoord={h.searchCoord}
         onSearchCoordChange={h.setSearchCoord}

@@ -146,6 +146,62 @@ function applyRendererDefaults(
   }
 }
 
+interface PatchedWebGPUBackend {
+  get?: (key: unknown) => { buffer?: { destroy?: () => void } } | undefined;
+  delete?: (key: unknown) => void;
+  attributeUtils?: {
+    destroyAttribute?: (attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute) => void;
+    _getBufferAttribute?: (
+      attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute
+    ) => unknown;
+    __zookDisposePatched?: boolean;
+  };
+}
+
+/**
+ * Guards `three@0.174.0`'s `WebGPUAttributeUtils.destroyAttribute`, which
+ * unconditionally invokes `data.buffer.destroy()` and deletes `attribute`
+ * instead of the underlying `InterleavedBuffer`. Prevents
+ * `TypeError: Cannot read properties of undefined (reading 'destroy')` on
+ * partial/already-destroyed attributes or R3F idle disposal after unmount.
+ */
+export function patchWebGPUAttributeDisposal(renderer: { backend?: unknown }): void {
+  const backend = renderer.backend as PatchedWebGPUBackend | undefined;
+  const attributeUtils = backend?.attributeUtils;
+  if (
+    !backend ||
+    !attributeUtils ||
+    typeof attributeUtils.destroyAttribute !== 'function' ||
+    attributeUtils.__zookDisposePatched
+  ) {
+    return;
+  }
+
+  const origDestroyAttribute = attributeUtils.destroyAttribute.bind(attributeUtils);
+  attributeUtils.destroyAttribute = (
+    attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute
+  ) => {
+    const bufferKey =
+      typeof attributeUtils._getBufferAttribute === 'function'
+        ? attributeUtils._getBufferAttribute(attribute)
+        : attribute;
+    const data = backend.get?.(bufferKey);
+    if (!data || !data.buffer) {
+      backend.delete?.(attribute);
+      if (bufferKey !== attribute) {
+        backend.delete?.(bufferKey);
+      }
+      return;
+    }
+
+    origDestroyAttribute(attribute);
+    if (bufferKey !== attribute) {
+      backend.delete?.(bufferKey);
+    }
+  };
+  attributeUtils.__zookDisposePatched = true;
+}
+
 /**
  * Creates and asynchronously initializes a `WebGPURenderer` (calling `await renderer.init()`).
  * Automatically falls back to WebGL2 if WebGPU adapter initialization fails, updates
@@ -188,6 +244,8 @@ export async function createWebGPURenderer(
     }
   }
 
+  patchWebGPUAttributeDisposal(renderer);
+
   const backend = resolveRendererBackend(renderer);
   setGpuBackendInfo({
     backend,
@@ -206,16 +264,32 @@ export async function createWebGPURenderer(
   };
 
   let disposed = false;
+  const origRendererDispose = renderer.dispose.bind(renderer);
   const dispose = () => {
     if (disposed) return;
     disposed = true;
     try {
       renderer.setAnimationLoop(null);
     } catch {
-      // Safe no-op if loop wasn't started
+      // Safe no-op if animation loop wasn't started
     }
-    renderer.dispose();
+    try {
+      origRendererDispose();
+    } catch (err) {
+      // Guard against partial-teardown WebGPU/WebGL2 backend disposal errors
+      // (e.g. StrictMode double-unmount or already-lost device) without crashing UI.
+      if (
+        !(err instanceof TypeError) ||
+        !/destroy|undefined|null/i.test(err.message)
+      ) {
+        throw err;
+      }
+    }
   };
+
+  // Make `renderer.dispose()` itself idempotent so R3F unmount + StrictMode
+  // `isActive` cancellation cannot double-dispose the same WebGPURenderer.
+  renderer.dispose = dispose;
 
   return { renderer, backend, resize, dispose };
 }

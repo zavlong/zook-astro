@@ -36,6 +36,7 @@ interface Props {
   onDeleteGalaxySystem?: (sysId: string) => void;
   onConnectHyperlane?: (sysA: string, sysB: string) => void;
   showUI?: boolean;
+  leftDrawerOpen?: boolean;
 }
 
 export const AstroArchitectCanvas3D: React.FC<Props> = ({
@@ -51,6 +52,7 @@ export const AstroArchitectCanvas3D: React.FC<Props> = ({
   onDeleteGalaxySystem,
   onConnectHyperlane,
   showUI = true,
+  leftDrawerOpen = false,
 }) => {
   const mountRef = useRef<HTMLDivElement>(null);
   const [hoveredSystem, setHoveredSystem] = useState<GalaxySystemNode | null>(null);
@@ -298,16 +300,18 @@ export const AstroArchitectCanvas3D: React.FC<Props> = ({
       container.removeEventListener('click', onClick);
       container.removeEventListener('contextmenu', onContextMenu);
       resizeObserver.disconnect();
+      // Dispose scene resources BEFORE tearing down the WebGPU renderer
+      // so geometry `onDispose` listeners run against a live backend.
+      bgBundle.dispose();
+      clearThreeGroup(galaxyGroupRef.current);
+      clearThreeGroup(hyperlanesGroupRef.current);
+      clearThreeGroup(orreryGroupRef.current);
       if (managed) {
         const dom = managed.renderer.domElement;
         if (dom && container.contains(dom)) container.removeChild(dom);
         managed.dispose();
         managed = null;
       }
-      bgBundle.dispose();
-      clearThreeGroup(galaxyGroupRef.current);
-      clearThreeGroup(hyperlanesGroupRef.current);
-      clearThreeGroup(orreryGroupRef.current);
     };
   }, []);
 
@@ -358,7 +362,10 @@ export const AstroArchitectCanvas3D: React.FC<Props> = ({
     >
       {showUI && (
         <>
-          <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex flex-col gap-1.5">
+          <div
+            className="pointer-events-none absolute bottom-3 z-10 flex flex-col gap-1.5 transition-all"
+            style={{ left: leftDrawerOpen ? 'calc(360px + 24px)' : 'var(--zk-hud-inset)' }}
+          >
             {viewMode === 'galaxy' && hoveredSystem && (
               <div className="zk-overlay-panel p-3 flex flex-col gap-1 min-w-[200px]">
                 <div className="flex items-center justify-between text-xs font-mono text-ink">

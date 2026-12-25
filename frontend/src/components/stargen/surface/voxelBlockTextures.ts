@@ -123,6 +123,7 @@ export function reloadVoxelFolderTextures(bustCache = true): void {
   ensureAtlasInitialized();
   const suffix = bustCache ? `?t=${Date.now()}` : '';
   for (const meta of VOXEL_BLOCK_REGISTRY) {
+    if (meta.isProcedural) continue;
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.src = `/assets/textures/voxels/${meta.filename}${suffix}`;

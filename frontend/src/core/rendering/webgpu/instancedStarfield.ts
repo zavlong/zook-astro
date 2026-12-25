@@ -381,7 +381,8 @@ export function createInstancedStarfield(
   };
 
   const dispose = () => {
-    sprite.geometry.dispose();
+    // Never dispose `sprite.geometry`: THREE.Sprite shares a single module-level
+    // default InterleavedBufferGeometry across all sprites in the app.
     material.dispose();
   };
 

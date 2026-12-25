@@ -109,10 +109,18 @@ export function Sector3DStage({ sector, showUI }: Sector3DStageProps) {
           />
         </React.Suspense>
         {showUI && (
-          <div className="absolute top-[var(--zk-hud-inset)] left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-24px)] flex items-center gap-2 zk-overlay-panel p-1">
-            <Tabs aria-label="Spectral filter" items={filterItems} value={activeFilter} onChange={setActiveFilter} />
-            <Button variant="ghost" size="sm" icon={<Shuffle />} onClick={sector.handleRandomTarget} title="Jump to an interesting system">
-              <span className="hidden lg:inline">Random target</span>
+          <div className="absolute top-[var(--zk-hud-inset)] left-1/2 -translate-x-1/2 z-20 max-w-[calc(100%-24px)] flex items-center gap-1 flex-nowrap zk-overlay-panel p-1 overflow-x-auto">
+            <Tabs aria-label="Spectral filter" items={filterItems} value={activeFilter} onChange={setActiveFilter} className="min-w-0 shrink-0" />
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={<Shuffle />}
+              onClick={sector.handleRandomTarget}
+              aria-label="Random target"
+              title="Jump to an interesting system"
+              className="shrink-0 whitespace-nowrap"
+            >
+              <span className="hidden 2xl:inline">Random target</span>
             </Button>
           </div>
         )}

@@ -1,7 +1,7 @@
 import React from 'react';
 import { Sliders, RefreshCw, Dices } from 'lucide-react';
 import { SectorConfiguration, SectorMorphology } from '../../types/astrophysics';
-import { Button, Select, Slider, Badge } from './index';
+import { Button, Select, Slider } from './index';
 
 interface SectorControlsProps {
   config: SectorConfiguration;
@@ -29,20 +29,22 @@ export const SectorControls: React.FC<SectorControlsProps> = ({
       data-section="Sector Generator Parameters"
       className="zk-panel h-full p-3 flex flex-col gap-3 overflow-y-auto"
     >
-      <header className="flex items-center justify-between gap-2 pb-2.5 border-b border-line">
-        <div className="flex items-center gap-2 min-w-0">
-          <Sliders className="size-3.5 text-accent shrink-0" aria-hidden />
-          <span className="text-[13px] font-semibold text-ink truncate">
-            Sector Parameters
-          </span>
-          <Badge tone="neutral" className="shrink-0">SEC-02</Badge>
+      <header className="flex items-start justify-between gap-2 pb-2.5 border-b border-line">
+        <div className="flex flex-col gap-0.5 min-w-0">
+          <span className="zk-label">SEC-02</span>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Sliders className="size-3.5 text-accent shrink-0" aria-hidden />
+            <span className="text-[13px] font-semibold text-ink whitespace-nowrap">
+              Sector Parameters
+            </span>
+          </div>
         </div>
         <Button
           variant="ghost"
           size="xs"
           icon={<Dices />}
           onClick={onNewSeed}
-          className="zk-num shrink-0"
+          className="zk-num shrink-0 mt-0.5"
           title="Roll new PRNG seed"
         >
           #{config.seed}

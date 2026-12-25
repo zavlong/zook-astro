@@ -354,7 +354,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
         <VoxelSurfaceView
           surfaceModel={surfaceModel} pixelBuffer={pixelBiomeBuffer} planetCtx={pixelBiomeContext}
           planet={planet} moon={moon} selectedCoords={selectedCoords} onSelectCoords={setSelectedCoords}
-          isFullscreen={isFullscreen} fullBleed={isFullBleed} showUI={showUI}
+          isFullscreen={isFullscreen} fullBleed={isFullBleed} showUI={showUI} drawerOpen={drawerOpen}
           colonyDesignation={colonyDesignation} empireColor={empireColor}
         />
       ) : displayMode === 'terrain' && selectedTile && goldbergGrid ? (

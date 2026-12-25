@@ -215,6 +215,7 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
           state.setBgImageUrl(null);
         }}
         paramsOpen={showConfigModal}
+        inspectorOpen={inspectorOpen}
         onToggleParams={() => setShowConfigModal((v) => !v)}
         handleRollGalaxy={state.handleRollGalaxy}
         viewMode={viewMode}

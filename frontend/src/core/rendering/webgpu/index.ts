@@ -7,6 +7,7 @@
 export {
   createWebGPURenderer,
   createR3FWebGPUGLFactory,
+  patchWebGPUAttributeDisposal,
   detectWebGPUSupport,
   resolveRendererBackend,
   useGpuBackend,

@@ -45,7 +45,7 @@ export function Select<T extends string>({
           value={value}
           onChange={(e) => onChange(e.target.value as T)}
           className={cx(
-            'w-full appearance-none rounded-sm border border-line-strong bg-surface-2 text-ink',
+            'w-full appearance-none truncate whitespace-nowrap rounded-sm border border-line-strong bg-surface-2 text-ink',
             'pl-2.5 pr-7 cursor-pointer hover:border-ink-3 transition-colors',
             size === 'sm' ? 'h-7 text-xs' : 'h-8 text-[13px]'
           )}

@@ -6,11 +6,12 @@
  * without requiring a live WebGPU adapter.
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import * as THREE from 'three';
 import {
   WebGPUCanvas,
   createR3FWebGPUGLFactory,
+  patchWebGPUAttributeDisposal,
   detectWebGPUSupport,
   getGpuBackendInfo,
   setGpuBackendInfo,
@@ -375,5 +376,113 @@ describe('TSL Black Hole, Nebula, Jets, Station, SkyDome & Sector Materials', ()
     badge.dispose();
     lane.dispose();
     glow.dispose();
+  });
+});
+
+describe('WebGPU Disposal Safety Regressions', () => {
+  it('never disposes THREE.Sprite shared default geometry in instancedStarfield or tslSectorSprites', () => {
+    const referenceSprite = new THREE.Sprite();
+    const sharedGeometry = referenceSprite.geometry;
+    const onGeometryDispose = vi.fn();
+    sharedGeometry.addEventListener('dispose', onGeometryDispose);
+
+    try {
+      const sf = createInstancedStarfield({
+        positions: new Float32Array([0, 0, 0, 1, 2, 3]),
+        colors: new Float32Array([1, 1, 1, 0.5, 0.7, 1]),
+        sizes: new Float32Array([2, 3]),
+        count: 2,
+      });
+      const bh = createTSLBlackHoleMarkerMaterial({
+        positions: new Float32Array([0, 0, 0]),
+        colors: new Float32Array([1, 0.7, 0.3]),
+        sizes: new Float32Array([8]),
+        tilts: new Float32Array([0.4]),
+        count: 1,
+      });
+      const pn = createTSLPlanetaryNebulaMarkerMaterial({
+        positions: new Float32Array([0, 0, 0]),
+        innerColors: new Float32Array([0.2, 0.8, 1]),
+        outerColors: new Float32Array([1, 0.3, 0.5]),
+        sizes: new Float32Array([10]),
+        morphs: new Float32Array([1]),
+        count: 1,
+      });
+      const badge = createTSLColonyBadgeMaterial({
+        positions: new Float32Array([0, 0, 0]),
+        colors: new Float32Array([0.9, 0.6, 0.2]),
+        kinds: new Float32Array([1]),
+        counts: new Float32Array([3]),
+        count: 1,
+      });
+
+      expect(sf.sprite.geometry).toBe(sharedGeometry);
+      expect(bh.sprite.geometry).toBe(sharedGeometry);
+      expect(pn.sprite.geometry).toBe(sharedGeometry);
+      expect(badge.sprite.geometry).toBe(sharedGeometry);
+
+      const matDisposes = [
+        vi.spyOn(sf.material, 'dispose'),
+        vi.spyOn(bh.material, 'dispose'),
+        vi.spyOn(pn.material, 'dispose'),
+        vi.spyOn(badge.material, 'dispose'),
+      ];
+
+      sf.dispose();
+      bh.dispose();
+      pn.dispose();
+      badge.dispose();
+
+      expect(onGeometryDispose).not.toHaveBeenCalled();
+      for (const spy of matDisposes) {
+        expect(spy).toHaveBeenCalledTimes(1);
+      }
+    } finally {
+      sharedGeometry.removeEventListener('dispose', onGeometryDispose);
+    }
+  });
+
+  it('guards WebGPUAttributeUtils.destroyAttribute against undefined buffer and interleaved double-destroy', () => {
+    const interleaved = new THREE.InterleavedBuffer(new Float32Array(10), 5);
+    const posAttr = new THREE.InterleavedBufferAttribute(interleaved, 3, 0, false);
+    const uvAttr = new THREE.InterleavedBufferAttribute(interleaved, 2, 3, false);
+    const orphanAttr = new THREE.BufferAttribute(new Float32Array(3), 3);
+
+    const destroySpy = vi.fn();
+    const store = new Map<unknown, { buffer?: { destroy: () => void } }>();
+    store.set(interleaved, { buffer: { destroy: destroySpy } });
+
+    const fakeBackend = {
+      get: (key: unknown) => store.get(key) ?? {},
+      delete: (key: unknown) => {
+        store.delete(key);
+      },
+      attributeUtils: {
+        _getBufferAttribute: (attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute) =>
+          (attr as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute
+            ? (attr as THREE.InterleavedBufferAttribute).data
+            : attr,
+        destroyAttribute(attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute) {
+          const data = fakeBackend.get(this._getBufferAttribute(attr));
+          // Replicates three@0.174.0 throwing when data.buffer is undefined
+          data.buffer!.destroy();
+          fakeBackend.delete(attr);
+        },
+      },
+    };
+
+    patchWebGPUAttributeDisposal({ backend: fakeBackend });
+
+    // 1. Live interleaved attribute destroys buffer once and clears interleaved key
+    expect(() => fakeBackend.attributeUtils.destroyAttribute(posAttr)).not.toThrow();
+    expect(destroySpy).toHaveBeenCalledTimes(1);
+    expect(store.has(interleaved)).toBe(false);
+
+    // 2. Second interleaved sibling sharing the same buffer does not crash
+    expect(() => fakeBackend.attributeUtils.destroyAttribute(uvAttr)).not.toThrow();
+    expect(destroySpy).toHaveBeenCalledTimes(1);
+
+    // 3. Attribute with no GPU buffer entry does not throw TypeError
+    expect(() => fakeBackend.attributeUtils.destroyAttribute(orphanAttr)).not.toThrow();
   });
 });

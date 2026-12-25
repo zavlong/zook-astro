@@ -152,7 +152,7 @@ export function getStarSpectralPalette(star?: StarAssetDescriptor | null): StarS
   const sp = (star?.spectralType || '').trim().toUpperCase();
   const teff = resolveEffectiveTeff(star);
 
-  // 1. Dead Star: Black Hole (Stellar or Supermassive) â€” no sunspots
+  // 1. Dead Star: Black Hole (Stellar or Supermassive) — no sunspots
   if (
     cat.includes('black hole') ||
     cat.includes('supermassive') ||
@@ -180,7 +180,7 @@ export function getStarSpectralPalette(star?: StarAssetDescriptor | null): StarS
     };
   }
 
-  // 2. Dead Stars: Neutron Star / Pulsar or White Dwarf â€” colored by Teff (6500 K = white), NO sunspots!
+  // 2. Dead Stars: Neutron Star / Pulsar or White Dwarf — colored by Teff (6500 K = white), NO sunspots!
   const isNeutronStar =
     cat.includes('neutron') ||
     cat.includes('pulsar') ||
@@ -372,7 +372,7 @@ function generateDeterministicSunspots(seed: number, spotCoverage: number): Suns
     const h3 = starHash3(i, 47, 13, seed);
     const h4 = starHash3(i, 71, 19, seed);
 
-    // SpÃ¶rer's Law: Sunspots form in active mid-latitude belts (Â±8Â° to Â±42Â°), or broader on M-dwarfs
+    // Spörer's Law: Sunspots form in active mid-latitude belts (±8° to ±42°), or broader on M-dwarfs
     const beltSign = i % 2 === 0 ? 1 : -1;
     const minLatDeg = spotCoverage > 1.3 ? 4 : 8;
     const maxLatDeg = spotCoverage > 1.3 ? 56 : 38;

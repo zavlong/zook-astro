@@ -53,11 +53,6 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
         aria-hidden
         className="absolute inset-0 pointer-events-none bg-[radial-gradient(ellipse_at_50%_38%,transparent_40%,rgb(8_9_11/0.86)_100%)]"
       />
-      {/* Reading scrim: keeps hero copy legible over the bright bulge without hiding the galaxy. */}
-      <div
-        aria-hidden
-        className="absolute inset-0 pointer-events-none bg-[linear-gradient(90deg,rgb(8_9_11/0.78)_0%,rgb(8_9_11/0.5)_38%,transparent_68%)]"
-      />
 
       <div className="absolute inset-0 overflow-y-auto">
         <div className="mx-auto w-full max-w-[1200px] px-6 lg:px-10">
@@ -94,7 +89,18 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
           </div>
 
           {/* Editorial hero */}
-          <section className="pt-[11vh] pb-16 max-w-[760px] zk-fade-up">
+          <section className="relative isolate pt-[11vh] pb-16 max-w-[760px] zk-fade-up">
+            {/* Scoped radial scrim behind the hero copy block only, keeping the galaxy crisp elsewhere. */}
+            <div
+              aria-hidden
+              className="pointer-events-none absolute -inset-x-16 top-2 bottom-2 -z-10"
+              style={{
+                backgroundImage: [
+                  'radial-gradient(ellipse 58% 48% at 38% 66%, rgb(8 9 11 / 0.86) 0%, rgb(8 9 11 / 0.54) 48%, transparent 100%)',
+                  'radial-gradient(ellipse 68% 66% at 44% 52%, rgb(8 9 11 / 0.62) 0%, rgb(8 9 11 / 0.28) 56%, transparent 100%)',
+                ].join(', '),
+              }}
+            />
             <p className="zk-label mb-6">Zook Astro · Precision universe observatory</p>
             <h1 className="font-display font-normal text-[clamp(44px,6.2vw,84px)] leading-[0.98] tracking-[-0.02em] text-ink">
               Chart a galaxy, <em className="italic text-ink-2">down to the soil</em> of a single world.

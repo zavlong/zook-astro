@@ -159,7 +159,7 @@ export function getProceduralPlanetIconDataUrl(
 ): string {
   const isMoon = Boolean(moon);
   const magG = (isMoon ? moon?.magneticField?.surfaceFieldGauss : planet.magneticField?.surfaceFieldGauss) ?? 0;
-  // Quantize yaw/pitch to ~0.22 rad (~12.5Â°) steps so 3D camera drags remain fast & cached
+  // Quantize yaw/pitch to ~0.22 rad (~12.5°) steps so 3D camera drags remain fast & cached
   const qYaw = Math.round(rotYaw / 0.22) * 0.22;
   const qPitch = Math.round(rotPitch / 0.22) * 0.22;
   const key = [

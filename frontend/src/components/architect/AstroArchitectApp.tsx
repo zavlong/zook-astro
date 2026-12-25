@@ -297,6 +297,7 @@ export const AstroArchitectApp: React.FC<Props> = ({
             setGalaxyTool('select');
           }}
           showUI={showUI}
+          leftDrawerOpen={drawerOpen}
         />
       </div>
 

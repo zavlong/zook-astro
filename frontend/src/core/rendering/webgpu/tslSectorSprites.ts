@@ -164,7 +164,7 @@ export function createTSLBlackHoleMarkerMaterial(options: TSLBlackHoleMarkerOpti
       alphaAttr.needsUpdate = true;
     },
     dispose: () => {
-      sprite.geometry.dispose();
+      // Never dispose `sprite.geometry`: THREE.Sprite shares a module-level geometry.
       material.dispose();
     },
   };
@@ -283,7 +283,7 @@ export function createTSLPlanetaryNebulaMarkerMaterial(
     alphaAttribute: alphaAttr,
     uniforms: { pixelRatio: uPixelRatio },
     dispose: () => {
-      sprite.geometry.dispose();
+      // Never dispose `sprite.geometry`: THREE.Sprite shares a module-level geometry.
       material.dispose();
     },
   };
@@ -419,7 +419,7 @@ export function createTSLColonyBadgeMaterial(options: TSLColonyBadgeOptions) {
     alphaAttribute: alphaAttr,
     uniforms: { pixelRatio: uPixelRatio },
     dispose: () => {
-      sprite.geometry.dispose();
+      // Never dispose `sprite.geometry`: THREE.Sprite shares a module-level geometry.
       material.dispose();
     },
   };

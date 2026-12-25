@@ -13,18 +13,27 @@ export interface GalaxyHitTarget {
 
 /** Disposes geometries and materials inside a Three.js group before rebuilding. */
 export function clearThreeGroup(group: THREE.Group): void {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+
   while (group.children.length > 0) {
     const obj = group.children[0];
     group.remove(obj);
     obj.traverse((child) => {
-      if (child instanceof THREE.Mesh || child instanceof THREE.Line || child instanceof THREE.Sprite) {
-        child.geometry?.dispose();
+      if (child instanceof THREE.Mesh || child instanceof THREE.Line) {
+        if (child.geometry) geometries.add(child.geometry);
         const mat = child.material;
-        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
-        else mat?.dispose();
+        if (Array.isArray(mat)) mat.forEach((m) => materials.add(m));
+        else if (mat) materials.add(mat);
+      } else if (child instanceof THREE.Sprite) {
+        // Never dispose `child.geometry`: THREE.Sprite shares a module-level geometry.
+        if (child.material) materials.add(child.material);
       }
     });
   }
+
+  geometries.forEach((g) => g.dispose());
+  materials.forEach((m) => m.dispose());
 }
 
 /** Rebuilds 3D galaxy system nodes, TSL corona sprites, and hyperlane links. */

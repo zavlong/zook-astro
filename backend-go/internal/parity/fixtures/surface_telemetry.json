@@ -437,7 +437,7 @@
           "pressureBar": 2.971,
           "biome": "Algal Sea",
           "biomeColor": "#2e7f72",
-          "featureName": "Mare Southern (Lat -75Â°, Lon -135Â°)"
+          "featureName": "Mare Southern (Lat -75°, Lon -135°)"
         },
         {
           "lat": -75,
@@ -450,7 +450,7 @@
           "pressureBar": 2.84,
           "biome": "Boreal Forest",
           "biomeColor": "#1c4828",
-          "featureName": "Vallis Southern (Lat -75Â°, Lon -45Â°)"
+          "featureName": "Vallis Southern (Lat -75°, Lon -45°)"
         },
         {
           "lat": -75,
@@ -463,7 +463,7 @@
           "pressureBar": 2.761,
           "biome": "Boreal Forest",
           "biomeColor": "#1c4828",
-          "featureName": "Vallis Southern (Lat -75Â°, Lon 0Â°)"
+          "featureName": "Vallis Southern (Lat -75°, Lon 0°)"
         },
         {
           "lat": -75,
@@ -476,7 +476,7 @@
           "pressureBar": 2.971,
           "biome": "Algal Sea",
           "biomeColor": "#2e7f72",
-          "featureName": "Mare Southern (Lat -75Â°, Lon 45Â°)"
+          "featureName": "Mare Southern (Lat -75°, Lon 45°)"
         },
         {
           "lat": -75,
@@ -489,7 +489,7 @@
           "pressureBar": 2.971,
           "biome": "Algal Sea",
           "biomeColor": "#2e7f72",
-          "featureName": "Mare Southern (Lat -75Â°, Lon 135Â°)"
+          "featureName": "Mare Southern (Lat -75°, Lon 135°)"
         },
         {
           "lat": -45,
@@ -502,7 +502,7 @@
           "pressureBar": 2.64,
           "biome": "Grassland",
           "biomeColor": "#3c7d3b",
-          "featureName": "Vallis Southern (Lat -45Â°, Lon -135Â°)"
+          "featureName": "Vallis Southern (Lat -45°, Lon -135°)"
         },
         {
           "lat": -45,
@@ -515,7 +515,7 @@
           "pressureBar": 2.611,
           "biome": "Forest",
           "biomeColor": "#235f27",
-          "featureName": "Vallis Southern (Lat -45Â°, Lon -45Â°)"
+          "featureName": "Vallis Southern (Lat -45°, Lon -45°)"
         },
         {
           "lat": -45,
@@ -528,7 +528,7 @@
           "pressureBar": 2.649,
           "biome": "Forest",
           "biomeColor": "#235f27",
-          "featureName": "Vallis Southern (Lat -45Â°, Lon 0Â°)"
+          "featureName": "Vallis Southern (Lat -45°, Lon 0°)"
         },
         {
           "lat": -45,
@@ -541,7 +541,7 @@
           "pressureBar": 2.691,
           "biome": "Forest",
           "biomeColor": "#235f27",
-          "featureName": "Vallis Southern (Lat -45Â°, Lon 45Â°)"
+          "featureName": "Vallis Southern (Lat -45°, Lon 45°)"
         },
         {
           "lat": -45,
@@ -554,7 +554,7 @@
           "pressureBar": 2.971,
           "biome": "Algal Sea",
           "biomeColor": "#2e7f72",
-          "featureName": "Mare Southern (Lat -45Â°, Lon 135Â°)"
+          "featureName": "Mare Southern (Lat -45°, Lon 135°)"
         },
         {
           "lat": -15,
@@ -567,7 +567,7 @@
           "pressureBar": 2.971,
           "biome": "Algal Sea",
           "biomeColor": "#2e7f72",
-          "featureName": "Mare Southern (Lat -15Â°, Lon -135Â°)"
+          "featureName": "Mare Southern (Lat -15°, Lon -135°)"
         },
         {
           "lat": -15,
@@ -580,7 +580,7 @@
           "pressureBar": 2.478,
           "biome": "High Plateau / Badlands",
           "biomeColor": "#3f4550",
-          "featureName": "Planum Southern (Lat -15Â°, Lon -45Â°)"
+          "featureName": "Planum Southern (Lat -15°, Lon -45°)"
         },
         {
           "lat": -15,
@@ -593,7 +593,7 @@
           "pressureBar": 2.728,
           "biome": "Forest",
           "biomeColor": "#235f27",
-          "featureName": "Vallis Southern (Lat -15Â°, Lon 0Â°)"
+          "featureName": "Vallis Southern (Lat -15°, Lon 0°)"
         },
         {
           "lat": -15,
@@ -606,7 +606,7 @@
           "pressureBar": 2.971,
           "biome": "Algal Sea",
           "biomeColor": "#2e7f72",
-          "featureName": "Mare Southern (Lat -15Â°, Lon 45Â°)"
+          "featureName": "Mare Southern (Lat -15°, Lon 45°)"
         },
         {
           "lat": -15,
@@ -619,7 +619,7 @@
           "pressureBar": 2.971,
           "biome": "Algal Sea",
           "biomeColor": "#2e7f72",
-          "featureName": "Mare Southern (Lat -15Â°, Lon 135Â°)"
+          "featureName": "Mare Southern (Lat -15°, Lon 135°)"
         },
         {
           "lat": 0,
@@ -632,7 +632,7 @@
           "pressureBar": 2.971,
           "biome": "Algal Sea",
           "biomeColor": "#2e7f72",
-          "featureName": "Mare Northern (Lat 0Â°, Lon -135Â°)"
+          "featureName": "Mare Northern (Lat 0°, Lon -135°)"
         },
         {
           "lat": 0,
@@ -645,7 +645,7 @@
           "pressureBar": 2.599,
           "biome": "Forest",
           "biomeColor": "#235f27",
-          "featureName": "Planum Northern (Lat 0Â°, Lon -45Â°)"
+          "featureName": "Planum Northern (Lat 0°, Lon -45°)"
         },
         {
           "lat": 0,
@@ -658,7 +658,7 @@
           "pressureBar": 2.971,
           "biome": "Algal Sea",
           "biomeColor": "#2e7f72",
-          "featureName": "Mare Northern (Lat 0Â°, Lon 0Â°)"
+          "featureName": "Mare Northern (Lat 0°, Lon 0°)"
         },
         {
           "lat": 0,
@@ -671,7 +671,7 @@
           "pressureBar": 2.59,
           "biome": "Forest",
           "biomeColor": "#235f27",
-          "featureName": "Planum Northern (Lat 0Â°, Lon 45Â°)"
+          "featureName": "Planum Northern (Lat 0°, Lon 45°)"
         },
         {
           "lat": 0,
@@ -684,7 +684,7 @@
           "pressureBar": 2.971,
           "biome": "Algal Sea",
           "biomeColor": "#2e7f72",
-          "featureName": "Mare Northern (Lat 0Â°, Lon 135Â°)"
+          "featureName": "Mare Northern (Lat 0°, Lon 135°)"
         },
         {
           "lat": 15,
@@ -697,7 +697,7 @@
           "pressureBar": 2.805,
           "biome": "Grassland",
           "biomeColor": "#3c7d3b",
-          "featureName": "Vallis Northern (Lat 15Â°, Lon -135Â°)"
+          "featureName": "Vallis Northern (Lat 15°, Lon -135°)"
         },
         {
           "lat": 15,
@@ -710,7 +710,7 @@
           "pressureBar": 2.736,
           "biome": "Active Volcanic Lava Caldera",
           "biomeColor": "#fbbf24",
-          "featureName": "Tholus / Mons Northern (Lat 15Â°, Lon -45Â°)"
+          "featureName": "Tholus / Mons Northern (Lat 15°, Lon -45°)"
         },
         {
           "lat": 15,
@@ -723,7 +723,7 @@
           "pressureBar": 2.835,
           "biome": "Forest",
           "biomeColor": "#235f27",
-          "featureName": "Vallis Northern (Lat 15Â°, Lon 0Â°)"
+          "featureName": "Vallis Northern (Lat 15°, Lon 0°)"
         },
         {
           "lat": 15,
@@ -736,7 +736,7 @@
           "pressureBar": 2.737,
           "biome": "Forest",
           "biomeColor": "#235f27",
-          "featureName": "Vallis Northern (Lat 15Â°, Lon 45Â°)"
+          "featureName": "Vallis Northern (Lat 15°, Lon 45°)"
         },
         {
           "lat": 15,
@@ -749,7 +749,7 @@
           "pressureBar": 2.971,
           "biome": "Algal Sea",
           "biomeColor": "#2e7f72",
-          "featureName": "Mare Northern (Lat 15Â°, Lon 135Â°)"
+          "featureName": "Mare Northern (Lat 15°, Lon 135°)"
         },
         {
           "lat": 45,
@@ -762,7 +762,7 @@
           "pressureBar": 2.892,
           "biome": "Forest",
           "biomeColor": "#235f27",
-          "featureName": "Vallis Northern (Lat 45Â°, Lon -135Â°)"
+          "featureName": "Vallis Northern (Lat 45°, Lon -135°)"
         },
         {
           "lat": 45,
@@ -775,7 +775,7 @@
           "pressureBar": 2.971,
           "biome": "Algal Sea",
           "biomeColor": "#2e7f72",
-          "featureName": "Mare Northern (Lat 45Â°, Lon -45Â°)"
+          "featureName": "Mare Northern (Lat 45°, Lon -45°)"
         },
         {
           "lat": 45,
@@ -788,7 +788,7 @@
           "pressureBar": 2.971,
           "biome": "Algal Sea",
           "biomeColor": "#2e7f72",
-          "featureName": "Mare Northern (Lat 45Â°, Lon 0Â°)"
+          "featureName": "Mare Northern (Lat 45°, Lon 0°)"
         },
         {
           "lat": 45,
@@ -801,7 +801,7 @@
           "pressureBar": 2.945,
           "biome": "Forest",
           "biomeColor": "#235f27",
-          "featureName": "Vallis Northern (Lat 45Â°, Lon 45Â°)"
+          "featureName": "Vallis Northern (Lat 45°, Lon 45°)"
         },
         {
           "lat": 45,
@@ -814,7 +814,7 @@
           "pressureBar": 2.971,
           "biome": "Algal Sea",
           "biomeColor": "#2e7f72",
-          "featureName": "Mare Northern (Lat 45Â°, Lon 135Â°)"
+          "featureName": "Mare Northern (Lat 45°, Lon 135°)"
         },
         {
           "lat": 75,
@@ -827,7 +827,7 @@
           "pressureBar": 2.971,
           "biome": "Abyssal Water Trench",
           "biomeColor": "#04122e",
-          "featureName": "Mare Northern (Lat 75Â°, Lon -135Â°)"
+          "featureName": "Mare Northern (Lat 75°, Lon -135°)"
         },
         {
           "lat": 75,
@@ -840,7 +840,7 @@
           "pressureBar": 2.971,
           "biome": "Algal Sea",
           "biomeColor": "#2e7f72",
-          "featureName": "Mare Northern (Lat 75Â°, Lon -45Â°)"
+          "featureName": "Mare Northern (Lat 75°, Lon -45°)"
         },
         {
           "lat": 75,
@@ -853,7 +853,7 @@
           "pressureBar": 2.971,
           "biome": "Algal Sea",
           "biomeColor": "#2e7f72",
-          "featureName": "Mare Northern (Lat 75Â°, Lon 0Â°)"
+          "featureName": "Mare Northern (Lat 75°, Lon 0°)"
         },
         {
           "lat": 75,
@@ -866,7 +866,7 @@
           "pressureBar": 2.971,
           "biome": "Algal Sea",
           "biomeColor": "#2e7f72",
-          "featureName": "Mare Northern (Lat 75Â°, Lon 45Â°)"
+          "featureName": "Mare Northern (Lat 75°, Lon 45°)"
         },
         {
           "lat": 75,
@@ -879,7 +879,7 @@
           "pressureBar": 2.948,
           "biome": "Boreal Forest",
           "biomeColor": "#1c4828",
-          "featureName": "Vallis Northern (Lat 75Â°, Lon 135Â°)"
+          "featureName": "Vallis Northern (Lat 75°, Lon 135°)"
         }
       ]
     },
@@ -1308,7 +1308,7 @@
           "pressureBar": 24.016,
           "biome": "Abyssal Water Trench",
           "biomeColor": "#051331",
-          "featureName": "Mare Southern (Lat -75Â°, Lon -135Â°)"
+          "featureName": "Mare Southern (Lat -75°, Lon -135°)"
         },
         {
           "lat": -75,
@@ -1321,7 +1321,7 @@
           "pressureBar": 24.016,
           "biome": "Abyssal Water Trench",
           "biomeColor": "#051331",
-          "featureName": "Mare Southern (Lat -75Â°, Lon -45Â°)"
+          "featureName": "Mare Southern (Lat -75°, Lon -45°)"
         },
         {
           "lat": -75,
@@ -1334,7 +1334,7 @@
           "pressureBar": 24.016,
           "biome": "Abyssal Water Trench",
           "biomeColor": "#051331",
-          "featureName": "Mare Southern (Lat -75Â°, Lon 0Â°)"
+          "featureName": "Mare Southern (Lat -75°, Lon 0°)"
         },
         {
           "lat": -75,
@@ -1347,7 +1347,7 @@
           "pressureBar": 24.016,
           "biome": "Abyssal Water Trench",
           "biomeColor": "#051331",
-          "featureName": "Mare Southern (Lat -75Â°, Lon 45Â°)"
+          "featureName": "Mare Southern (Lat -75°, Lon 45°)"
         },
         {
           "lat": -75,
@@ -1360,7 +1360,7 @@
           "pressureBar": 24.016,
           "biome": "Deep Water Ocean",
           "biomeColor": "#0d3170",
-          "featureName": "Mare Southern (Lat -75Â°, Lon 135Â°)"
+          "featureName": "Mare Southern (Lat -75°, Lon 135°)"
         },
         {
           "lat": -45,
@@ -1373,7 +1373,7 @@
           "pressureBar": 24.016,
           "biome": "Abyssal Water Trench",
           "biomeColor": "#051331",
-          "featureName": "Mare Southern (Lat -45Â°, Lon -135Â°)"
+          "featureName": "Mare Southern (Lat -45°, Lon -135°)"
         },
         {
           "lat": -45,
@@ -1386,7 +1386,7 @@
           "pressureBar": 24.016,
           "biome": "Deep Water Ocean",
           "biomeColor": "#0d3170",
-          "featureName": "Mare Southern (Lat -45Â°, Lon -45Â°)"
+          "featureName": "Mare Southern (Lat -45°, Lon -45°)"
         },
         {
           "lat": -45,
@@ -1399,7 +1399,7 @@
           "pressureBar": 24.016,
           "biome": "Abyssal Water Trench",
           "biomeColor": "#051331",
-          "featureName": "Mare Southern (Lat -45Â°, Lon 0Â°)"
+          "featureName": "Mare Southern (Lat -45°, Lon 0°)"
         },
         {
           "lat": -45,
@@ -1412,7 +1412,7 @@
           "pressureBar": 24.016,
           "biome": "Deep Water Ocean",
           "biomeColor": "#0d3170",
-          "featureName": "Mare Southern (Lat -45Â°, Lon 45Â°)"
+          "featureName": "Mare Southern (Lat -45°, Lon 45°)"
         },
         {
           "lat": -45,
@@ -1425,7 +1425,7 @@
           "pressureBar": 24.016,
           "biome": "Abyssal Water Trench",
           "biomeColor": "#051331",
-          "featureName": "Mare Southern (Lat -45Â°, Lon 135Â°)"
+          "featureName": "Mare Southern (Lat -45°, Lon 135°)"
         },
         {
           "lat": -15,
@@ -1438,7 +1438,7 @@
           "pressureBar": 24.016,
           "biome": "Deep Water Ocean",
           "biomeColor": "#0d3170",
-          "featureName": "Mare Southern (Lat -15Â°, Lon -135Â°)"
+          "featureName": "Mare Southern (Lat -15°, Lon -135°)"
         },
         {
           "lat": -15,
@@ -1451,7 +1451,7 @@
           "pressureBar": 24.016,
           "biome": "Deep Water Ocean",
           "biomeColor": "#0d3170",
-          "featureName": "Mare Southern (Lat -15Â°, Lon -45Â°)"
+          "featureName": "Mare Southern (Lat -15°, Lon -45°)"
         },
         {
           "lat": -15,
@@ -1464,7 +1464,7 @@
           "pressureBar": 24.016,
           "biome": "Deep Water Ocean",
           "biomeColor": "#0d3170",
-          "featureName": "Mare Southern (Lat -15Â°, Lon 0Â°)"
+          "featureName": "Mare Southern (Lat -15°, Lon 0°)"
         },
         {
           "lat": -15,
@@ -1477,7 +1477,7 @@
           "pressureBar": 24.016,
           "biome": "Deep Water Ocean",
           "biomeColor": "#0d3170",
-          "featureName": "Mare Southern (Lat -15Â°, Lon 45Â°)"
+          "featureName": "Mare Southern (Lat -15°, Lon 45°)"
         },
         {
           "lat": -15,
@@ -1490,7 +1490,7 @@
           "pressureBar": 24.016,
           "biome": "Deep Water Ocean",
           "biomeColor": "#0d3170",
-          "featureName": "Mare Southern (Lat -15Â°, Lon 135Â°)"
+          "featureName": "Mare Southern (Lat -15°, Lon 135°)"
         },
         {
           "lat": 0,
@@ -1503,7 +1503,7 @@
           "pressureBar": 24.016,
           "biome": "Abyssal Water Trench",
           "biomeColor": "#051331",
-          "featureName": "Mare Northern (Lat 0Â°, Lon -135Â°)"
+          "featureName": "Mare Northern (Lat 0°, Lon -135°)"
         },
         {
           "lat": 0,
@@ -1516,7 +1516,7 @@
           "pressureBar": 24.016,
           "biome": "Deep Water Ocean",
           "biomeColor": "#0d3170",
-          "featureName": "Mare Northern (Lat 0Â°, Lon -45Â°)"
+          "featureName": "Mare Northern (Lat 0°, Lon -45°)"
         },
         {
           "lat": 0,
@@ -1529,7 +1529,7 @@
           "pressureBar": 24.016,
           "biome": "Deep Water Ocean",
           "biomeColor": "#0d3170",
-          "featureName": "Mare Northern (Lat 0Â°, Lon 0Â°)"
+          "featureName": "Mare Northern (Lat 0°, Lon 0°)"
         },
         {
           "lat": 0,
@@ -1542,7 +1542,7 @@
           "pressureBar": 24.016,
           "biome": "Deep Water Ocean",
           "biomeColor": "#0d3170",
-          "featureName": "Mare Northern (Lat 0Â°, Lon 45Â°)"
+          "featureName": "Mare Northern (Lat 0°, Lon 45°)"
         },
         {
           "lat": 0,
@@ -1555,7 +1555,7 @@
           "pressureBar": 24.016,
           "biome": "Deep Water Ocean",
           "biomeColor": "#0d3170",
-          "featureName": "Mare Northern (Lat 0Â°, Lon 135Â°)"
+          "featureName": "Mare Northern (Lat 0°, Lon 135°)"
         },
         {
           "lat": 15,
@@ -1568,7 +1568,7 @@
           "pressureBar": 24.016,
           "biome": "Deep Water Ocean",
           "biomeColor": "#0d3170",
-          "featureName": "Mare Northern (Lat 15Â°, Lon -135Â°)"
+          "featureName": "Mare Northern (Lat 15°, Lon -135°)"
         },
         {
           "lat": 15,
@@ -1581,7 +1581,7 @@
           "pressureBar": 24.016,
           "biome": "Deep Water Ocean",
           "biomeColor": "#0d3170",
-          "featureName": "Mare Northern (Lat 15Â°, Lon -45Â°)"
+          "featureName": "Mare Northern (Lat 15°, Lon -45°)"
         },
         {
           "lat": 15,
@@ -1594,7 +1594,7 @@
           "pressureBar": 24.016,
           "biome": "Deep Water Ocean",
           "biomeColor": "#0d3170",
-          "featureName": "Mare Northern (Lat 15Â°, Lon 0Â°)"
+          "featureName": "Mare Northern (Lat 15°, Lon 0°)"
         },
         {
           "lat": 15,
@@ -1607,7 +1607,7 @@
           "pressureBar": 24.016,
           "biome": "Deep Water Ocean",
           "biomeColor": "#0d3170",
-          "featureName": "Mare Northern (Lat 15Â°, Lon 45Â°)"
+          "featureName": "Mare Northern (Lat 15°, Lon 45°)"
         },
         {
           "lat": 15,
@@ -1620,7 +1620,7 @@
           "pressureBar": 24.016,
           "biome": "Abyssal Water Trench",
           "biomeColor": "#051331",
-          "featureName": "Mare Northern (Lat 15Â°, Lon 135Â°)"
+          "featureName": "Mare Northern (Lat 15°, Lon 135°)"
         },
         {
           "lat": 45,
@@ -1633,7 +1633,7 @@
           "pressureBar": 24.016,
           "biome": "Deep Water Ocean",
           "biomeColor": "#0d3170",
-          "featureName": "Mare Northern (Lat 45Â°, Lon -135Â°)"
+          "featureName": "Mare Northern (Lat 45°, Lon -135°)"
         },
         {
           "lat": 45,
@@ -1646,7 +1646,7 @@
           "pressureBar": 24.016,
           "biome": "Deep Water Ocean",
           "biomeColor": "#0d3170",
-          "featureName": "Mare Northern (Lat 45Â°, Lon -45Â°)"
+          "featureName": "Mare Northern (Lat 45°, Lon -45°)"
         },
         {
           "lat": 45,
@@ -1659,7 +1659,7 @@
           "pressureBar": 24.016,
           "biome": "Deep Water Ocean",
           "biomeColor": "#0d3170",
-          "featureName": "Mare Northern (Lat 45Â°, Lon 0Â°)"
+          "featureName": "Mare Northern (Lat 45°, Lon 0°)"
         },
         {
           "lat": 45,
@@ -1672,7 +1672,7 @@
           "pressureBar": 24.016,
           "biome": "Deep Water Ocean",
           "biomeColor": "#0d3170",
-          "featureName": "Mare Northern (Lat 45Â°, Lon 45Â°)"
+          "featureName": "Mare Northern (Lat 45°, Lon 45°)"
         },
         {
           "lat": 45,
@@ -1685,7 +1685,7 @@
           "pressureBar": 24.016,
           "biome": "Deep Water Ocean",
           "biomeColor": "#0d3170",
-          "featureName": "Mare Northern (Lat 45Â°, Lon 135Â°)"
+          "featureName": "Mare Northern (Lat 45°, Lon 135°)"
         },
         {
           "lat": 75,
@@ -1698,7 +1698,7 @@
           "pressureBar": 24.016,
           "biome": "Abyssal Water Trench",
           "biomeColor": "#051331",
-          "featureName": "Mare Northern (Lat 75Â°, Lon -135Â°)"
+          "featureName": "Mare Northern (Lat 75°, Lon -135°)"
         },
         {
           "lat": 75,
@@ -1711,7 +1711,7 @@
           "pressureBar": 24.016,
           "biome": "Deep Water Ocean",
           "biomeColor": "#0d3170",
-          "featureName": "Mare Northern (Lat 75Â°, Lon -45Â°)"
+          "featureName": "Mare Northern (Lat 75°, Lon -45°)"
         },
         {
           "lat": 75,
@@ -1724,7 +1724,7 @@
           "pressureBar": 24.016,
           "biome": "Deep Water Ocean",
           "biomeColor": "#0d3170",
-          "featureName": "Mare Northern (Lat 75Â°, Lon 0Â°)"
+          "featureName": "Mare Northern (Lat 75°, Lon 0°)"
         },
         {
           "lat": 75,
@@ -1737,7 +1737,7 @@
           "pressureBar": 24.016,
           "biome": "Deep Water Ocean",
           "biomeColor": "#0d3170",
-          "featureName": "Mare Northern (Lat 75Â°, Lon 45Â°)"
+          "featureName": "Mare Northern (Lat 75°, Lon 45°)"
         },
         {
           "lat": 75,
@@ -1750,7 +1750,7 @@
           "pressureBar": 24.016,
           "biome": "Deep Water Ocean",
           "biomeColor": "#0d3170",
-          "featureName": "Mare Northern (Lat 75Â°, Lon 135Â°)"
+          "featureName": "Mare Northern (Lat 75°, Lon 135°)"
         }
       ]
     },
@@ -2182,7 +2182,7 @@
           "pressureBar": 12.025,
           "biome": "Polar Glacial Ice",
           "biomeColor": "#c46e3d",
-          "featureName": "Vallis Southern (Lat -75Â°, Lon -135Â°)"
+          "featureName": "Vallis Southern (Lat -75°, Lon -135°)"
         },
         {
           "lat": -75,
@@ -2195,7 +2195,7 @@
           "pressureBar": 12.174,
           "biome": "Polar Glacial Ice",
           "biomeColor": "#c46e3d",
-          "featureName": "Vallis Southern (Lat -75Â°, Lon -45Â°)"
+          "featureName": "Vallis Southern (Lat -75°, Lon -45°)"
         },
         {
           "lat": -75,
@@ -2208,7 +2208,7 @@
           "pressureBar": 12.394,
           "biome": "Polar Glacial Ice",
           "biomeColor": "#c46e3d",
-          "featureName": "Vallis Southern (Lat -75Â°, Lon 0Â°)"
+          "featureName": "Vallis Southern (Lat -75°, Lon 0°)"
         },
         {
           "lat": -75,
@@ -2221,7 +2221,7 @@
           "pressureBar": 12.238,
           "biome": "Polar Glacial Ice",
           "biomeColor": "#c46e3d",
-          "featureName": "Vallis Southern (Lat -75Â°, Lon 45Â°)"
+          "featureName": "Vallis Southern (Lat -75°, Lon 45°)"
         },
         {
           "lat": -75,
@@ -2234,7 +2234,7 @@
           "pressureBar": 11.711,
           "biome": "Alpine Glacial Peaks",
           "biomeColor": "#d68653",
-          "featureName": "Vallis Southern (Lat -75Â°, Lon 135Â°)"
+          "featureName": "Vallis Southern (Lat -75°, Lon 135°)"
         },
         {
           "lat": -45,
@@ -2247,7 +2247,7 @@
           "pressureBar": 12.522,
           "biome": "Polar Glacial Ice",
           "biomeColor": "#c46e3d",
-          "featureName": "Vallis Southern (Lat -45Â°, Lon -135Â°)"
+          "featureName": "Vallis Southern (Lat -45°, Lon -135°)"
         },
         {
           "lat": -45,
@@ -2260,7 +2260,7 @@
           "pressureBar": 12.199,
           "biome": "Polar Glacial Ice",
           "biomeColor": "#c46e3d",
-          "featureName": "Vallis Southern (Lat -45Â°, Lon -45Â°)"
+          "featureName": "Vallis Southern (Lat -45°, Lon -45°)"
         },
         {
           "lat": -45,
@@ -2273,7 +2273,7 @@
           "pressureBar": 12.868,
           "biome": "Deep Ammonia Ocean",
           "biomeColor": "#2e2687",
-          "featureName": "Mare Southern (Lat -45Â°, Lon 0Â°)"
+          "featureName": "Mare Southern (Lat -45°, Lon 0°)"
         },
         {
           "lat": -45,
@@ -2286,7 +2286,7 @@
           "pressureBar": 12.868,
           "biome": "Deep Ammonia Ocean",
           "biomeColor": "#2e2687",
-          "featureName": "Mare Southern (Lat -45Â°, Lon 45Â°)"
+          "featureName": "Mare Southern (Lat -45°, Lon 45°)"
         },
         {
           "lat": -45,
@@ -2299,7 +2299,7 @@
           "pressureBar": 12.868,
           "biome": "Deep Ammonia Ocean",
           "biomeColor": "#2e2687",
-          "featureName": "Mare Southern (Lat -45Â°, Lon 135Â°)"
+          "featureName": "Mare Southern (Lat -45°, Lon 135°)"
         },
         {
           "lat": -15,
@@ -2312,7 +2312,7 @@
           "pressureBar": 12.232,
           "biome": "Equatorial Tholin Ice Belt",
           "biomeColor": "#c46e3d",
-          "featureName": "Vallis Southern (Lat -15Â°, Lon -135Â°)"
+          "featureName": "Vallis Southern (Lat -15°, Lon -135°)"
         },
         {
           "lat": -15,
@@ -2325,7 +2325,7 @@
           "pressureBar": 12.577,
           "biome": "Cryovolcanic Nitrogen Plains",
           "biomeColor": "#b45c30",
-          "featureName": "Vallis Southern (Lat -15Â°, Lon -45Â°)"
+          "featureName": "Vallis Southern (Lat -15°, Lon -45°)"
         },
         {
           "lat": -15,
@@ -2338,7 +2338,7 @@
           "pressureBar": 12.658,
           "biome": "Cryovolcanic Nitrogen Plains",
           "biomeColor": "#b45c30",
-          "featureName": "Vallis Southern (Lat -15Â°, Lon 0Â°)"
+          "featureName": "Vallis Southern (Lat -15°, Lon 0°)"
         },
         {
           "lat": -15,
@@ -2351,7 +2351,7 @@
           "pressureBar": 12.868,
           "biome": "Deep Ammonia Ocean",
           "biomeColor": "#2e2687",
-          "featureName": "Mare Southern (Lat -15Â°, Lon 45Â°)"
+          "featureName": "Mare Southern (Lat -15°, Lon 45°)"
         },
         {
           "lat": -15,
@@ -2364,7 +2364,7 @@
           "pressureBar": 12.11,
           "biome": "Equatorial Tholin Ice Belt",
           "biomeColor": "#c46e3d",
-          "featureName": "Vallis Southern (Lat -15Â°, Lon 135Â°)"
+          "featureName": "Vallis Southern (Lat -15°, Lon 135°)"
         },
         {
           "lat": 0,
@@ -2377,7 +2377,7 @@
           "pressureBar": 12.479,
           "biome": "Equatorial Tholin Ice Belt",
           "biomeColor": "#c46e3d",
-          "featureName": "Vallis Northern (Lat 0Â°, Lon -135Â°)"
+          "featureName": "Vallis Northern (Lat 0°, Lon -135°)"
         },
         {
           "lat": 0,
@@ -2390,7 +2390,7 @@
           "pressureBar": 12.629,
           "biome": "Cryovolcanic Nitrogen Plains",
           "biomeColor": "#b45c30",
-          "featureName": "Vallis Northern (Lat 0Â°, Lon -45Â°)"
+          "featureName": "Vallis Northern (Lat 0°, Lon -45°)"
         },
         {
           "lat": 0,
@@ -2403,7 +2403,7 @@
           "pressureBar": 12.868,
           "biome": "Shallow Ammonia Sea",
           "biomeColor": "#6c67e3",
-          "featureName": "Mare Northern (Lat 0Â°, Lon 0Â°)"
+          "featureName": "Mare Northern (Lat 0°, Lon 0°)"
         },
         {
           "lat": 0,
@@ -2416,7 +2416,7 @@
           "pressureBar": 12.868,
           "biome": "Shallow Ammonia Sea",
           "biomeColor": "#6c67e3",
-          "featureName": "Mare Northern (Lat 0Â°, Lon 45Â°)"
+          "featureName": "Mare Northern (Lat 0°, Lon 45°)"
         },
         {
           "lat": 0,
@@ -2429,7 +2429,7 @@
           "pressureBar": 12.103,
           "biome": "Equatorial Tholin Ice Belt",
           "biomeColor": "#c46e3d",
-          "featureName": "Vallis Northern (Lat 0Â°, Lon 135Â°)"
+          "featureName": "Vallis Northern (Lat 0°, Lon 135°)"
         },
         {
           "lat": 15,
@@ -2442,7 +2442,7 @@
           "pressureBar": 12.868,
           "biome": "Deep Ammonia Ocean",
           "biomeColor": "#2e2687",
-          "featureName": "Mare Northern (Lat 15Â°, Lon -135Â°)"
+          "featureName": "Mare Northern (Lat 15°, Lon -135°)"
         },
         {
           "lat": 15,
@@ -2455,7 +2455,7 @@
           "pressureBar": 12.868,
           "biome": "Shallow Ammonia Sea",
           "biomeColor": "#6c67e3",
-          "featureName": "Mare Northern (Lat 15Â°, Lon -45Â°)"
+          "featureName": "Mare Northern (Lat 15°, Lon -45°)"
         },
         {
           "lat": 15,
@@ -2468,7 +2468,7 @@
           "pressureBar": 12.394,
           "biome": "Equatorial Tholin Ice Belt",
           "biomeColor": "#c46e3d",
-          "featureName": "Vallis Northern (Lat 15Â°, Lon 0Â°)"
+          "featureName": "Vallis Northern (Lat 15°, Lon 0°)"
         },
         {
           "lat": 15,
@@ -2481,7 +2481,7 @@
           "pressureBar": 12.868,
           "biome": "Deep Ammonia Ocean",
           "biomeColor": "#2e2687",
-          "featureName": "Mare Northern (Lat 15Â°, Lon 45Â°)"
+          "featureName": "Mare Northern (Lat 15°, Lon 45°)"
         },
         {
           "lat": 15,
@@ -2494,7 +2494,7 @@
           "pressureBar": 12.372,
           "biome": "Equatorial Tholin Ice Belt",
           "biomeColor": "#c46e3d",
-          "featureName": "Vallis Northern (Lat 15Â°, Lon 135Â°)"
+          "featureName": "Vallis Northern (Lat 15°, Lon 135°)"
         },
         {
           "lat": 45,
@@ -2507,7 +2507,7 @@
           "pressureBar": 12.868,
           "biome": "Deep Ammonia Ocean",
           "biomeColor": "#2e2687",
-          "featureName": "Mare Northern (Lat 45Â°, Lon -135Â°)"
+          "featureName": "Mare Northern (Lat 45°, Lon -135°)"
         },
         {
           "lat": 45,
@@ -2520,7 +2520,7 @@
           "pressureBar": 12.213,
           "biome": "Polar Glacial Ice",
           "biomeColor": "#c46e3d",
-          "featureName": "Vallis Northern (Lat 45Â°, Lon -45Â°)"
+          "featureName": "Vallis Northern (Lat 45°, Lon -45°)"
         },
         {
           "lat": 45,
@@ -2533,7 +2533,7 @@
           "pressureBar": 12.868,
           "biome": "Shallow Ammonia Sea",
           "biomeColor": "#6c67e3",
-          "featureName": "Mare Northern (Lat 45Â°, Lon 0Â°)"
+          "featureName": "Mare Northern (Lat 45°, Lon 0°)"
         },
         {
           "lat": 45,
@@ -2546,7 +2546,7 @@
           "pressureBar": 12.868,
           "biome": "Deep Ammonia Ocean",
           "biomeColor": "#2e2687",
-          "featureName": "Mare Northern (Lat 45Â°, Lon 45Â°)"
+          "featureName": "Mare Northern (Lat 45°, Lon 45°)"
         },
         {
           "lat": 45,
@@ -2559,7 +2559,7 @@
           "pressureBar": 12.868,
           "biome": "Deep Ammonia Ocean",
           "biomeColor": "#2e2687",
-          "featureName": "Mare Northern (Lat 45Â°, Lon 135Â°)"
+          "featureName": "Mare Northern (Lat 45°, Lon 135°)"
         },
         {
           "lat": 75,
@@ -2572,7 +2572,7 @@
           "pressureBar": 12.868,
           "biome": "Deep Ammonia Ocean",
           "biomeColor": "#2e2687",
-          "featureName": "Mare Northern (Lat 75Â°, Lon -135Â°)"
+          "featureName": "Mare Northern (Lat 75°, Lon -135°)"
         },
         {
           "lat": 75,
@@ -2585,7 +2585,7 @@
           "pressureBar": 12.868,
           "biome": "Deep Ammonia Ocean",
           "biomeColor": "#2e2687",
-          "featureName": "Mare Northern (Lat 75Â°, Lon -45Â°)"
+          "featureName": "Mare Northern (Lat 75°, Lon -45°)"
         },
         {
           "lat": 75,
@@ -2598,7 +2598,7 @@
           "pressureBar": 11.976,
           "biome": "Polar Glacial Ice",
           "biomeColor": "#c46e3d",
-          "featureName": "Vallis Northern (Lat 75Â°, Lon 0Â°)"
+          "featureName": "Vallis Northern (Lat 75°, Lon 0°)"
         },
         {
           "lat": 75,
@@ -2611,7 +2611,7 @@
           "pressureBar": 12.868,
           "biome": "Deep Ammonia Ocean",
           "biomeColor": "#2e2687",
-          "featureName": "Mare Northern (Lat 75Â°, Lon 45Â°)"
+          "featureName": "Mare Northern (Lat 75°, Lon 45°)"
         },
         {
           "lat": 75,
@@ -2624,7 +2624,7 @@
           "pressureBar": 12.868,
           "biome": "Deep Ammonia Ocean",
           "biomeColor": "#2e2687",
-          "featureName": "Mare Northern (Lat 75Â°, Lon 135Â°)"
+          "featureName": "Mare Northern (Lat 75°, Lon 135°)"
         }
       ]
     }

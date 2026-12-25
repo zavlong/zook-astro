@@ -32,6 +32,22 @@ interface MolecularViewer3DProps {
   selectedAtomId: number | null;
   onClickAtom?: (atomId: number) => void;
   showUI?: boolean;
+  leftDrawerOpen?: boolean;
+}
+
+function disposeMoleculeGroup(group: THREE.Group): void {
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+  group.traverse((obj) => {
+    if (obj instanceof THREE.Mesh || obj instanceof THREE.Line) {
+      if (obj.geometry) geometries.add(obj.geometry);
+      const mat = obj.material;
+      if (Array.isArray(mat)) mat.forEach((m) => materials.add(m));
+      else if (mat) materials.add(mat);
+    }
+  });
+  geometries.forEach((g) => g.dispose());
+  materials.forEach((m) => m.dispose());
 }
 
 export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
@@ -45,6 +61,7 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
   selectedAtomId,
   onClickAtom,
   showUI = true,
+  leftDrawerOpen = false,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -198,6 +215,11 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
       window.removeEventListener('resize', onResize);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      if (modelGroupRef.current) {
+        scene.remove(modelGroupRef.current);
+        disposeMoleculeGroup(modelGroupRef.current);
+        modelGroupRef.current = null;
+      }
       if (dom) {
         dom.removeEventListener('pointerdown', onDown);
         dom.removeEventListener('wheel', onWheel);
@@ -208,7 +230,6 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
       managed?.dispose();
       managed = null;
       sceneRef.current = null;
-      modelGroupRef.current = null;
     };
   }, []);
 
@@ -219,11 +240,7 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
 
     if (modelGroupRef.current) {
       scene.remove(modelGroupRef.current);
-      modelGroupRef.current.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.geometry.dispose();
-        }
-      });
+      disposeMoleculeGroup(modelGroupRef.current);
     }
 
     const libMap = new Map(moleculeLibrary.map((m) => [m.id, m]));
@@ -254,7 +271,10 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
 
       {showUI && (
         <>
-          <div className="pointer-events-none absolute top-4 left-4 zk-overlay-panel p-3 text-[11px] font-mono space-y-1.5 max-w-[260px]">
+          <div
+            className="pointer-events-none absolute top-16 zk-overlay-panel p-3 text-[11px] font-mono space-y-1.5 max-w-[260px] transition-all"
+            style={{ left: leftDrawerOpen ? 'calc(var(--zk-drawer-w) + 24px)' : 'var(--zk-hud-inset)' }}
+          >
             {mode === 'dna' ? (
               <>
                 <div className="zk-label mb-1">3D Ball-and-Stick Helix (CPK)</div>
@@ -319,7 +339,10 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
             )}
           </div>
 
-          <div className="pointer-events-none absolute bottom-3 left-3 zk-overlay-panel px-2.5 py-1 text-[10px] font-mono text-ink-2">
+          <div
+            className="pointer-events-none absolute bottom-3 zk-overlay-panel px-2.5 py-1 text-[10px] font-mono text-ink-2 transition-all"
+            style={{ left: leftDrawerOpen ? 'calc(var(--zk-drawer-w) + 24px)' : 'var(--zk-hud-inset)' }}
+          >
             Drag rotate · Scroll zoom
           </div>
 

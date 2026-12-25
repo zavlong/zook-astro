@@ -100,12 +100,8 @@ export function mountSectorPreview(container: HTMLDivElement): () => void {
   return () => {
     disposed = true;
     cancelAnimationFrame(animId);
-    if (managed) {
-      const dom = managed.renderer.domElement;
-      if (dom && container.contains(dom)) container.removeChild(dom);
-      managed.dispose();
-      managed = null;
-    }
+    // Dispose scene resources BEFORE tearing down the WebGPU renderer
+    // so geometry `onDispose` listeners run against a live backend.
     starGeo.dispose();
     starHandle.dispose();
     haloGeo.dispose();
@@ -114,6 +110,12 @@ export function mountSectorPreview(container: HTMLDivElement): () => void {
     orbitMat.dispose();
     planetGeo.dispose();
     planetMat.dispose();
+    if (managed) {
+      const dom = managed.renderer.domElement;
+      if (dom && container.contains(dom)) container.removeChild(dom);
+      managed.dispose();
+      managed = null;
+    }
   };
 }
 
@@ -152,7 +154,8 @@ export function mountArchitectPreview(container: HTMLDivElement): () => void {
     sprite.scale.set(n.size * 3.4, n.size * 3.4, 1);
     clusterGroup.add(sprite);
 
-    disposables.push(geom, mat, glowHandle, sprite.geometry);
+    // Never dispose `sprite.geometry`: THREE.Sprite shares a module-level geometry.
+    disposables.push(geom, mat, glowHandle);
   });
 
   const lineMat = new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.5 });
@@ -213,12 +216,13 @@ export function mountArchitectPreview(container: HTMLDivElement): () => void {
   return () => {
     disposed = true;
     cancelAnimationFrame(animId);
+    // Dispose scene resources BEFORE tearing down the WebGPU renderer.
+    disposables.forEach((d) => d.dispose());
     if (managed) {
       const dom = managed.renderer.domElement;
       if (dom && container.contains(dom)) container.removeChild(dom);
       managed.dispose();
       managed = null;
     }
-    disposables.forEach((d) => d.dispose());
   };
 }

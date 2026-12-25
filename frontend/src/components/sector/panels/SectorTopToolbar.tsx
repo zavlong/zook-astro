@@ -38,6 +38,7 @@ export interface SectorTopToolbarProps {
   onSelectPreset: (preset: SectorPreset) => void;
   presets?: SectorPreset[];
   paramsOpen: boolean;
+  inspectorOpen?: boolean;
   onToggleParams: () => void;
   searchCoord: string;
   onSearchCoordChange: (value: string) => void;
@@ -74,6 +75,7 @@ export const SectorTopToolbar: React.FC<SectorTopToolbarProps> = React.memo(
     onSelectPreset,
     presets = SECTOR_PRESETS,
     paramsOpen,
+    inspectorOpen = false,
     onToggleParams,
     searchCoord,
     onSearchCoordChange,
@@ -123,19 +125,26 @@ export const SectorTopToolbar: React.FC<SectorTopToolbarProps> = React.memo(
       <>
         {showUI && (
           <div
-            data-tour="sector-toolbar"
-            className="zk-overlay-panel absolute top-[var(--zk-hud-inset)] left-1/2 -translate-x-1/2 z-20 p-1 flex items-center gap-1 flex-nowrap max-w-[calc(100%-2*var(--zk-drawer-w)-48px)]"
+            className="pointer-events-none absolute top-[var(--zk-hud-inset)] z-20 flex justify-center transition-all"
+            style={{
+              left: paramsOpen ? 'calc(var(--zk-drawer-w) + 24px)' : 'var(--zk-hud-inset)',
+              right: inspectorOpen ? 'calc(var(--zk-drawer-w) + 24px)' : 'var(--zk-hud-inset)',
+            }}
           >
-            <Button
-              variant="ghost"
-              size="sm"
-              icon={<Sliders />}
-              aria-pressed={paramsOpen}
-              onClick={onToggleParams}
-              title="Toggle Sector Parameters Drawer"
+            <div
+              data-tour="sector-toolbar"
+              className="pointer-events-auto zk-overlay-panel p-1 flex items-center gap-1 flex-nowrap max-w-full"
             >
-              <span className="hidden xl:inline">Params</span>
-            </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                icon={<Sliders />}
+                aria-pressed={paramsOpen}
+                onClick={onToggleParams}
+                title="Toggle Sector Parameters Drawer"
+              >
+                <span className="hidden 2xl:inline">Params</span>
+              </Button>
 
             {setViewMode && (
               <>
@@ -168,7 +177,7 @@ export const SectorTopToolbar: React.FC<SectorTopToolbarProps> = React.memo(
             <div className="h-4 w-px bg-line shrink-0 hidden md:block" />
 
             {/* Compact Preset Select */}
-            <div className="hidden md:block w-36 shrink-0">
+            <div className="hidden md:block w-40 shrink-0">
               <Select
                 aria-label="Sector preset"
                 size="sm"
@@ -319,6 +328,7 @@ export const SectorTopToolbar: React.FC<SectorTopToolbarProps> = React.memo(
                 </div>
               )}
             </Popover>
+            </div>
           </div>
         )}
 

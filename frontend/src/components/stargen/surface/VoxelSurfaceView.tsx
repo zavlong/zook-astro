@@ -55,6 +55,7 @@ interface VoxelSurfaceViewProps {
   isFullscreen?: boolean;
   fullBleed?: boolean;
   showUI?: boolean;
+  drawerOpen?: boolean;
   colonyDesignation?: ColonyDesignation;
   empireColor?: string;
 }
@@ -70,6 +71,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
   isFullscreen = false,
   fullBleed = false,
   showUI = true,
+  drawerOpen = false,
   colonyDesignation,
   empireColor,
 }) => {
@@ -444,6 +446,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
         {showUI && (
           <VoxelHudOverlay
             fullBleed={fullBleed}
+            drawerOpen={drawerOpen}
             subMode={subMode}
             hoverInfo={hoverInfo}
             biomeArchetype={biomeTextures.archetype}

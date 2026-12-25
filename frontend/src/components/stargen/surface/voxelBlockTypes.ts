@@ -35,6 +35,7 @@ export interface VoxelBlockMeta {
   isEmissive?: boolean;
   isCloud?: boolean;
   isLiquid?: boolean;
+  isProcedural?: boolean;
 }
 
 export const VOXEL_BLOCK_REGISTRY: VoxelBlockMeta[] = [
@@ -50,8 +51,8 @@ export const VOXEL_BLOCK_REGISTRY: VoxelBlockMeta[] = [
   { id: VOXEL_BLOCK.CLOUDS, key: 'clouds', label: 'Cloud Vapor', filename: 'clouds.png', atlasSlot: 9, isCloud: true },
   { id: VOXEL_BLOCK.MUD, key: 'mud', label: 'Alluvial Mud', filename: 'mud.png', atlasSlot: 10 },
   { id: VOXEL_BLOCK.SNOW, key: 'snow', label: 'Alpine Snow', filename: 'snow.png', atlasSlot: 11 },
-  { id: VOXEL_BLOCK.WATER, key: 'water', label: 'Liquid Water / Solvent', filename: 'water.png', atlasSlot: 12, isLiquid: true },
-  { id: VOXEL_BLOCK.ALGAL_MAT, key: 'algal_mat', label: 'Algal Mat / Biofilm', filename: 'algal_mat.png', atlasSlot: 13 },
+  { id: VOXEL_BLOCK.WATER, key: 'water', label: 'Liquid Water / Solvent', filename: 'water.png', atlasSlot: 12, isLiquid: true, isProcedural: true },
+  { id: VOXEL_BLOCK.ALGAL_MAT, key: 'algal_mat', label: 'Algal Mat / Biofilm', filename: 'algal_mat.png', atlasSlot: 13, isProcedural: true },
 ];
 
 export const BLOCK_META_BY_ID: Record<number, VoxelBlockMeta> = Object.fromEntries(
