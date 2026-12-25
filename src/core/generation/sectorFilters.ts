@@ -169,7 +169,11 @@ export function hasTerrestrialBiosphere(
     pClass.includes('ocean') ||
     pClass.includes('pelagic') ||
     pClass.includes('water world') ||
-    pClass.includes('aquatic') ||
+    (pClass.includes('aquatic') &&
+      !pClass.includes('terrestrial') &&
+      !pClass.includes('rocky') &&
+      !pClass.includes('continental') &&
+      !state.includes('continent')) ||
     pClass.includes('gas') ||
     pClass.includes('supercritical') ||
     pClass.includes('steam') ||

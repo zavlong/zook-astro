@@ -317,7 +317,7 @@ export function generateRandomEmpire(
 
 export const STORAGE_KEY_EMPIRES = 'zook_astro_sector_empires_v1';
 export const STORAGE_KEY_LAST_CONFIG = 'zook_astro_last_sector_config';
-export const CURRENT_AUTO_SEED_VERSION = 2;
+export const CURRENT_AUTO_SEED_VERSION = 3;
 
 export interface SectorEmpireStore {
   version: 1;
