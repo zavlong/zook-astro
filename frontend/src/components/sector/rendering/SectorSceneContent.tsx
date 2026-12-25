@@ -24,6 +24,7 @@ import type {
 } from '../generation/adjacentSectorsGen';
 import { SectorCameraController, type Sector3DCameraPreset } from './SectorCameraController';
 import { SectorAdjacentLayer, SectorCenterLabel3D } from './SectorAdjacentLayer';
+import { NOOP_RAYCAST, useSpatialPicking } from '../../../core/rendering/useSpatialPicking';
 import {
   ColonyAndNebulaSprites,
   EmpireAndBoundaryMeshes,
@@ -128,22 +129,9 @@ export const SectorSceneContent: React.FC<SectorScene3DProps> = ({
     const hexGeo = new THREE.BufferGeometry();
     hexGeo.setAttribute('position', new THREE.BufferAttribute(sceneData.hexBorderPositions, 3));
 
-    const gasGeo = createTSLCloudBillboardGeometry(
-      sceneData.gasPositions,
-      sceneData.gasColors,
-      sceneData.gasSizes,
-      sceneData.gasSeeds,
-      sceneData.gasCount
-    );
-    const dustGeo = createTSLCloudBillboardGeometry(
-      sceneData.dustPositions,
-      sceneData.dustColors,
-      sceneData.dustSizes,
-      sceneData.dustSeeds,
-      sceneData.dustCount
-    );
+    const gasGeo = createTSLCloudBillboardGeometry(sceneData.gasPositions, sceneData.gasColors, sceneData.gasSizes, sceneData.gasSeeds, sceneData.gasCount);
+    const dustGeo = createTSLCloudBillboardGeometry(sceneData.dustPositions, sceneData.dustColors, sceneData.dustSizes, sceneData.dustSeeds, sceneData.dustCount);
     const hitSphereGeo = new THREE.SphereGeometry(1, 10, 8);
-
     return { laneGeo, wormholeGeo, stemGeo, hexGeo, gasGeo, dustGeo, hitSphereGeo };
   }, [sceneData]);
 
@@ -178,17 +166,8 @@ export const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       sizes[i] = 1.5 + rand() * 1.4;
     }
     return createInstancedStarfield({
-      positions: pos,
-      colors: col,
-      sizes,
-      count,
-      style: 'soft-glow',
-      opacity: 0.65,
-      distanceScale: 240,
-      minDistance: 50,
-      minPixelSize: 1.2,
-      maxPixelSize: 3.4,
-      pixelRatio,
+      positions: pos, colors: col, sizes, count, style: 'soft-glow', opacity: 0.65,
+      distanceScale: 240, minDistance: 50, minPixelSize: 1.2, maxPixelSize: 3.4, pixelRatio,
     });
   }, [pixelRatio]);
 
@@ -196,42 +175,23 @@ export const SectorSceneContent: React.FC<SectorScene3DProps> = ({
 
   const starfields = useMemo(() => {
     const stars = createInstancedStarfield({
-      positions: sceneData.starPositions,
-      colors: sceneData.starColors,
-      sizes: sceneData.starSizes,
-      kinds: sceneData.starKinds,
-      count: sceneData.starSizes.length,
-      style: 'sector-spectral',
-      distanceScale: 310,
-      minDistance: 14,
-      minPixelSize: 1.8,
-      maxPixelSize: 64,
-      pixelRatio,
+      positions: sceneData.starPositions, colors: sceneData.starColors, sizes: sceneData.starSizes,
+      kinds: sceneData.starKinds, count: sceneData.starSizes.length, style: 'sector-spectral',
+      distanceScale: 310, minDistance: 14, minPixelSize: 1.8, maxPixelSize: 64, pixelRatio,
     });
     const giants =
       sceneData.giantSystemIndices.length > 0
         ? createInstancedStarfield({
-            positions: sceneData.giantPositions,
-            colors: sceneData.giantColors,
-            sizes: sceneData.giantSizes,
-            count: sceneData.giantSizes.length,
-            style: 'diffraction-giant',
-            distanceScale: 310,
-            minDistance: 14,
-            minPixelSize: 1.8,
-            maxPixelSize: 64,
-            pixelRatio,
+            positions: sceneData.giantPositions, colors: sceneData.giantColors, sizes: sceneData.giantSizes,
+            count: sceneData.giantSizes.length, style: 'diffraction-giant',
+            distanceScale: 310, minDistance: 14, minPixelSize: 1.8, maxPixelSize: 64, pixelRatio,
           })
         : null;
     const blackHoles =
       sceneData.bhCount > 0
         ? createTSLBlackHoleMarkerMaterial({
-            positions: sceneData.bhPositions,
-            colors: sceneData.bhColors,
-            sizes: sceneData.bhSizes,
-            tilts: sceneData.bhTilts,
-            count: sceneData.bhCount,
-            pixelRatio,
+            positions: sceneData.bhPositions, colors: sceneData.bhColors, sizes: sceneData.bhSizes,
+            tilts: sceneData.bhTilts, count: sceneData.bhCount, pixelRatio,
           })
         : null;
     return { stars, giants, blackHoles };
@@ -284,7 +244,7 @@ export const SectorSceneContent: React.FC<SectorScene3DProps> = ({
     for (let i = 0; i < sceneData.systems3D.length; i++) {
       const n = sceneData.systems3D[i];
       dummy.position.set(n.x, n.y, n.z);
-      dummy.scale.setScalar(n.pickRadius);
+      dummy.scale.setScalar(Math.max(n.pickRadius * 1.65, 2.6));
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
     }
@@ -325,11 +285,23 @@ export const SectorSceneContent: React.FC<SectorScene3DProps> = ({
     return sceneData.systems3D[e.instanceId]?.system ?? null;
   };
 
+  const systemPicking = useSpatialPicking<SectorHexSystem>({
+    getId: (sys) => sys.id,
+    focusedItem: selectedSystem,
+    enableEnterKey: true,
+    onHover: (sys) => {
+      onHoverSystem(sys);
+      gl.domElement.style.cursor = sys ? 'pointer' : hoveredAdjacentCoord ? 'pointer' : '';
+    },
+    onSelect: (sys, shiftKey) => onSelectSystem(sys, shiftKey),
+    onEnter: (sys) => onEnterSystem(sys),
+  });
+
   return (
     <>
       <color attach="background" args={[gridData.hasNebula ? '#06070a' : '#08090b']} />
 
-      <primitive object={bgStarfield.sprite} renderOrder={0} />
+      <primitive object={bgStarfield.sprite} renderOrder={0} raycast={NOOP_RAYCAST} />
 
       {adjacentBuffers && (
         <SectorAdjacentLayer
@@ -343,7 +315,13 @@ export const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       )}
 
       {showNebulae && sceneData.gasCount > 0 && gasOpacity > 0.005 && (
-        <mesh geometry={geometries.gasGeo} material={cloudMats.gasMat.material} renderOrder={1} frustumCulled={false} />
+        <mesh
+          geometry={geometries.gasGeo}
+          material={cloudMats.gasMat.material}
+          renderOrder={1}
+          frustumCulled={false}
+          raycast={NOOP_RAYCAST}
+        />
       )}
 
       {showSectorLabels && showOuterHexBorder && (
@@ -367,12 +345,12 @@ export const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       )}
 
       {showOuterHexBorder && sceneData.hexBorderPositions.length > 0 && (
-        <lineSegments geometry={geometries.hexGeo} renderOrder={2}>
+        <lineSegments geometry={geometries.hexGeo} renderOrder={2} raycast={NOOP_RAYCAST}>
           <lineBasicMaterial color="#8db7dc" transparent opacity={showHexBoundaries ? 0.52 : 0.24} />
         </lineSegments>
       )}
 
-      <lineSegments geometry={geometries.stemGeo} renderOrder={2}>
+      <lineSegments geometry={geometries.stemGeo} renderOrder={2} raycast={NOOP_RAYCAST}>
         <lineBasicMaterial color="#6c7079" transparent opacity={showHexBoundaries ? 0.28 : 0.16} />
       </lineSegments>
 
@@ -394,15 +372,25 @@ export const SectorSceneContent: React.FC<SectorScene3DProps> = ({
         matchedSystemIds={matchedSystemIds}
       />
 
-      <primitive object={starfields.stars.sprite} renderOrder={4} />
+      <primitive object={starfields.stars.sprite} renderOrder={4} raycast={NOOP_RAYCAST} />
 
-      {starfields.giants && <primitive object={starfields.giants.sprite} renderOrder={5} />}
-
-      {showNebulae && sceneData.dustCount > 0 && dustOpacity > 0.005 && (
-        <mesh geometry={geometries.dustGeo} material={cloudMats.dustMat.material} renderOrder={6} frustumCulled={false} />
+      {starfields.giants && (
+        <primitive object={starfields.giants.sprite} renderOrder={5} raycast={NOOP_RAYCAST} />
       )}
 
-      {starfields.blackHoles && <primitive object={starfields.blackHoles.sprite} renderOrder={7} />}
+      {showNebulae && sceneData.dustCount > 0 && dustOpacity > 0.005 && (
+        <mesh
+          geometry={geometries.dustGeo}
+          material={cloudMats.dustMat.material}
+          renderOrder={6}
+          frustumCulled={false}
+          raycast={NOOP_RAYCAST}
+        />
+      )}
+
+      {starfields.blackHoles && (
+        <primitive object={starfields.blackHoles.sprite} renderOrder={7} raycast={NOOP_RAYCAST} />
+      )}
 
       <EmpireAndBoundaryMeshes
         sceneData={sceneData}
@@ -426,19 +414,20 @@ export const SectorSceneContent: React.FC<SectorScene3DProps> = ({
           args={[geometries.hitSphereGeo, cloudMats.hitMat, sceneData.systems3D.length]}
           onPointerMove={(e) => {
             e.stopPropagation();
-            onHoverSystem(getHitSystem(e));
+            systemPicking.handlePointerMove(e, getHitSystem(e));
           }}
-          onPointerOut={() => onHoverSystem(null)}
-          onClick={(e) => {
-            if (e.delta > 4) return;
+          onPointerOut={() => systemPicking.clearHover()}
+          onPointerDown={(e) => {
             e.stopPropagation();
-            const sys = getHitSystem(e);
-            if (sys) onSelectSystem(sys, e.nativeEvent.shiftKey);
+            systemPicking.handlePointerDown(e, getHitSystem(e));
+          }}
+          onPointerUp={(e) => {
+            e.stopPropagation();
+            systemPicking.handlePointerUp(e, getHitSystem(e));
           }}
           onDoubleClick={(e) => {
             e.stopPropagation();
-            const sys = getHitSystem(e);
-            if (sys) onEnterSystem(sys);
+            systemPicking.handleDoubleClick(e, getHitSystem(e));
           }}
         />
       )}

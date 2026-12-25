@@ -20,8 +20,8 @@ export const GalaxyScene3D: React.FC<GalaxyScene3DProps> = (props) => {
     <WebGPUCanvas
       className="w-full h-full absolute inset-0"
       camera={{ position: GALAXY_PRESET_POSITIONS.oblique, fov: 46, near: 0.5, far: 2200 }}
-      dpr={[1, 2]}
-      antialias
+      dpr={[1, 1.5]}
+      antialias={false}
       alpha={false}
       powerPreference="high-performance"
       style={{ background: '#08090b' }}

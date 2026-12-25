@@ -10,6 +10,7 @@ import type {
   AdjacentSectorDescriptor,
   AdjacentSectors3DBuffers,
 } from '../generation/adjacentSectorsGen';
+import { NOOP_RAYCAST, useSpatialPicking } from '../../../core/rendering/useSpatialPicking';
 
 export const SectorCenterLabel3D: React.FC<{
   coord: string;
@@ -39,7 +40,7 @@ export const SectorCenterLabel3D: React.FC<{
   useEffect(() => () => texture.dispose(), [texture]);
 
   return (
-    <mesh position={position} rotation={[-Math.PI / 2, 0, 0]} renderOrder={3} raycast={() => null}>
+    <mesh position={position} rotation={[-Math.PI / 2, 0, 0]} renderOrder={3} raycast={NOOP_RAYCAST}>
       <planeGeometry args={[size, size * 0.5]} />
       <meshBasicMaterial
         map={texture}
@@ -142,6 +143,19 @@ export const SectorAdjacentLayer: React.FC<SectorAdjacentLayerProps> = ({
 
   useEffect(() => () => hoveredAdjHexGeo?.dispose(), [hoveredAdjHexGeo]);
 
+  const adjacentPicking = useSpatialPicking<AdjacentSectorDescriptor>({
+    getId: (nb) => nb.coord,
+    enableEnterKey: false,
+    onHover: (nb) => {
+      setHoveredAdjacentCoord(nb ? nb.coord : null);
+      onHoverAdjacentSector?.(nb);
+      gl.domElement.style.cursor = nb ? 'pointer' : '';
+    },
+    onSelect: (nb) => {
+      onSelectAdjacentSector?.(nb);
+    },
+  });
+
   return (
     <group>
       {showNebulae && adjGeos.gasGeo && (
@@ -150,14 +164,17 @@ export const SectorAdjacentLayer: React.FC<SectorAdjacentLayerProps> = ({
           material={adjGasMat.material}
           renderOrder={0}
           frustumCulled={false}
+          raycast={NOOP_RAYCAST}
         />
       )}
-      <lineSegments geometry={adjGeos.hexGeo} renderOrder={1}>
+      <lineSegments geometry={adjGeos.hexGeo} renderOrder={1} raycast={NOOP_RAYCAST}>
         <lineBasicMaterial color="#8db7dc" transparent opacity={0.14} />
       </lineSegments>
-      {adjStarfield && <primitive object={adjStarfield.sprite} renderOrder={2} />}
+      {adjStarfield && (
+        <primitive object={adjStarfield.sprite} renderOrder={2} raycast={NOOP_RAYCAST} />
+      )}
       {hoveredAdjHexGeo && (
-        <lineSegments geometry={hoveredAdjHexGeo} renderOrder={2}>
+        <lineSegments geometry={hoveredAdjHexGeo} renderOrder={2} raycast={NOOP_RAYCAST}>
           <lineBasicMaterial color="#8db7dc" transparent opacity={0.45} />
         </lineSegments>
       )}
@@ -169,25 +186,24 @@ export const SectorAdjacentLayer: React.FC<SectorAdjacentLayerProps> = ({
             position={[nb.worldX, -0.1, nb.worldZ]}
             rotation={[-Math.PI / 2, 0, Math.PI / 6]}
             scale={nb.hexR * 0.96}
+            onPointerMove={(e) => {
+              e.stopPropagation();
+              adjacentPicking.handlePointerMove(e, nb.descriptor);
+            }}
             onPointerOver={(e) => {
               e.stopPropagation();
-              setHoveredAdjacentCoord(nb.descriptor.coord);
-              onHoverAdjacentSector?.(nb.descriptor);
-              gl.domElement.style.cursor = 'pointer';
+              adjacentPicking.reportHover(nb.descriptor);
             }}
             onPointerOut={() => {
-              setHoveredAdjacentCoord((curr) => (curr === nb.descriptor.coord ? null : curr));
-              onHoverAdjacentSector?.(null);
-              gl.domElement.style.cursor = '';
+              adjacentPicking.clearHover();
             }}
-            onClick={(e) => {
-              if (e.delta > 4) return;
+            onPointerDown={(e) => {
               e.stopPropagation();
-              onSelectAdjacentSector(nb.descriptor);
+              adjacentPicking.handlePointerDown(e, nb.descriptor);
             }}
-            onDoubleClick={(e) => {
+            onPointerUp={(e) => {
               e.stopPropagation();
-              onSelectAdjacentSector(nb.descriptor);
+              adjacentPicking.handlePointerUp(e, nb.descriptor);
             }}
           >
             <meshBasicMaterial transparent opacity={0} depthWrite={false} side={THREE.DoubleSide} />

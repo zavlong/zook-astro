@@ -28,6 +28,7 @@ import {
   entityMatches,
   useLazyBodyTexture,
 } from './systemSceneShared';
+import { NOOP_RAYCAST, useSpatialPicking } from '../../../core/rendering/useSpatialPicking';
 
 export const PlanetNode3D: React.FC<{
   spec: System3DPlanetSpec;
@@ -250,10 +251,19 @@ export const PlanetNode3D: React.FC<{
     badges,
   };
 
+  const planetId = `p:${spec.zoneIdx}:${spec.bodyIdx}`;
+  const planetPicking = useSpatialPicking<SelectedMapEntity>({
+    getId: () => planetId,
+    enableEnterKey: false,
+    onHover: (hit) => onHoverBody(hit ? hoverPayload : null),
+    onSelect: (hit) => onSelectEntity(hit),
+    onEnter: (hit) => onTrackEntity(hit),
+  });
+
   return (
     <>
       {showOrbits && (
-        <lineSegments geometry={orbitGeo}>
+        <lineSegments geometry={orbitGeo} raycast={NOOP_RAYCAST}>
           <lineBasicMaterial
             color={
               isSelected
@@ -280,17 +290,20 @@ export const PlanetNode3D: React.FC<{
             material={planetHandle.material}
             onPointerOver={(e) => {
               e.stopPropagation();
-              onHoverBody(hoverPayload);
+              planetPicking.reportHover(ent);
             }}
-            onPointerOut={() => onHoverBody(null)}
-            onClick={(e) => {
-              if (e.delta > 4) return;
+            onPointerOut={() => planetPicking.clearHover()}
+            onPointerDown={(e) => {
               e.stopPropagation();
-              onSelectEntity(ent);
+              planetPicking.handlePointerDown(e, ent);
+            }}
+            onPointerUp={(e) => {
+              e.stopPropagation();
+              planetPicking.handlePointerUp(e, ent);
             }}
             onDoubleClick={(e) => {
               e.stopPropagation();
-              onTrackEntity(ent);
+              planetPicking.handleDoubleClick(e, ent);
             }}
           />
           {spec.visualRadius < 0.22 && (
@@ -302,17 +315,20 @@ export const PlanetNode3D: React.FC<{
               )}
               onPointerOver={(e) => {
                 e.stopPropagation();
-                onHoverBody(hoverPayload);
+                planetPicking.reportHover(ent);
               }}
-              onPointerOut={() => onHoverBody(null)}
-              onClick={(e) => {
-                if (e.delta > 4) return;
+              onPointerOut={() => planetPicking.clearHover()}
+              onPointerDown={(e) => {
                 e.stopPropagation();
-                onSelectEntity(ent);
+                planetPicking.handlePointerDown(e, ent);
+              }}
+              onPointerUp={(e) => {
+                e.stopPropagation();
+                planetPicking.handlePointerUp(e, ent);
               }}
               onDoubleClick={(e) => {
                 e.stopPropagation();
-                onTrackEntity(ent);
+                planetPicking.handleDoubleClick(e, ent);
               }}
             >
               <meshBasicMaterial transparent opacity={0} depthWrite={false} />
@@ -323,11 +339,15 @@ export const PlanetNode3D: React.FC<{
               geometry={UNIT_SPHERE_STAR}
               scale={spec.visualRadius * 1.1}
               material={atmoHandle.material}
-              raycast={() => null}
+              raycast={NOOP_RAYCAST}
             />
           )}
           {ringHandle && (
-            <mesh rotation={[Math.PI * 0.5, 0, 0]} material={ringHandle.material}>
+            <mesh
+              rotation={[Math.PI * 0.5, 0, 0]}
+              material={ringHandle.material}
+              raycast={NOOP_RAYCAST}
+            >
               <planeGeometry args={[spec.ringOuterRadius * 2, spec.ringOuterRadius * 2]} />
             </mesh>
           )}

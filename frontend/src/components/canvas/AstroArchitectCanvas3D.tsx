@@ -6,6 +6,13 @@ import {
   type ManagedWebGPURenderer,
 } from '../../core/rendering/webgpu';
 import {
+  classifyWheelGesture,
+  createWheelGestureClassifier,
+  normalizeWheelDeltaY,
+} from '../../core/rendering/TrackpadOrbitControls';
+import { DEFAULT_CLICK_TOLERANCE_PX } from '../../core/rendering/useSpatialPicking';
+import { clamp } from '../../core/math/mathUtils';
+import {
   ArchitectSystem,
   ArchitectViewMode,
   GalaxySystemNode,
@@ -67,26 +74,8 @@ export const AstroArchitectCanvas3D: React.FC<Props> = ({
   const orreryHitTargets = useRef<OrreryHitTarget[]>([]);
   const targetCamLook = useRef<THREE.Vector3>(new THREE.Vector3(0, 0, 0));
 
-  const latestRef = useRef({
-    viewMode,
-    simSpeed,
-    isPaused,
-    galaxyTool,
-    onSelectSystemFromGalaxy,
-    onAddGalaxySystem,
-    onDeleteGalaxySystem,
-    onConnectHyperlane,
-  });
-  latestRef.current = {
-    viewMode,
-    simSpeed,
-    isPaused,
-    galaxyTool,
-    onSelectSystemFromGalaxy,
-    onAddGalaxySystem,
-    onDeleteGalaxySystem,
-    onConnectHyperlane,
-  };
+  const latestRef = useRef({ viewMode, simSpeed, isPaused, galaxyTool, onSelectSystemFromGalaxy, onAddGalaxySystem, onDeleteGalaxySystem, onConnectHyperlane });
+  latestRef.current = { viewMode, simSpeed, isPaused, galaxyTool, onSelectSystemFromGalaxy, onAddGalaxySystem, onDeleteGalaxySystem, onConnectHyperlane };
   const hyperlaneStartRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -113,15 +102,45 @@ export const AstroArchitectCanvas3D: React.FC<Props> = ({
 
     let isUserDragging = false;
     let dragMode: 'rotate' | 'pan' = 'rotate';
+    let downMouse = { x: 0, y: 0, button: 0 };
     let prevMouse = { x: 0, y: 0 };
     const spherical = { radius: 360, theta: 0.8, phi: 1.1 };
     const targetCamPos = new THREE.Vector3(0, 180, 280);
     const currentCamLook = new THREE.Vector3(0, 0, 0);
+    const wheelState = createWheelGestureClassifier();
+    const panRight = new THREE.Vector3();
+    const panUp = new THREE.Vector3();
+    let lastHoveredSystemId: string | null = null;
+    let lastHoveredBodyName: string | null = null;
     let simTime = 0;
+
+    const prevContainerOverscroll = container.style.overscrollBehavior;
+    const prevContainerTouchAction = container.style.touchAction;
+    container.style.overscrollBehavior = 'none';
+    container.style.touchAction = 'none';
+
+    const panViewPlane = (dxPx: number, dyPx: number) => {
+      camera.updateMatrix();
+      panRight.setFromMatrixColumn(camera.matrix, 0);
+      panUp.setFromMatrixColumn(camera.matrix, 1);
+      const fovRad = THREE.MathUtils.degToRad(camera.fov);
+      const worldPerPx = (2 * spherical.radius * Math.tan(fovRad * 0.5)) / Math.max(1, container.clientHeight || 640);
+      targetCamLook.current.addScaledVector(panRight, dxPx * worldPerPx);
+      targetCamLook.current.addScaledVector(panUp, dyPx * worldPerPx);
+    };
+
+    const getPointerRaycaster = (e: MouseEvent) => {
+      const rect = container.getBoundingClientRect();
+      const mouse = new THREE.Vector2(((e.clientX - rect.left) / rect.width) * 2 - 1, -((e.clientY - rect.top) / rect.height) * 2 + 1);
+      const raycaster = new THREE.Raycaster();
+      raycaster.setFromCamera(mouse, camera);
+      return raycaster;
+    };
 
     const onMouseDown = (e: MouseEvent) => {
       isUserDragging = true;
       dragMode = e.button === 2 || e.shiftKey ? 'pan' : 'rotate';
+      downMouse = { x: e.clientX, y: e.clientY, button: e.button };
       prevMouse = { x: e.clientX, y: e.clientY };
     };
 
@@ -132,52 +151,56 @@ export const AstroArchitectCanvas3D: React.FC<Props> = ({
         prevMouse = { x: e.clientX, y: e.clientY };
         if (dragMode === 'rotate') {
           spherical.theta -= dx * 0.006;
-          spherical.phi = Math.max(0.1, Math.min(Math.PI / 2 - 0.05, spherical.phi + dy * 0.006));
+          spherical.phi = clamp(spherical.phi + dy * 0.006, 0.1, Math.PI / 2 - 0.05);
         } else {
-          const forward = new THREE.Vector3().subVectors(targetCamLook.current, camera.position).normalize();
-          const right = new THREE.Vector3().crossVectors(forward, camera.up).normalize();
-          const up = new THREE.Vector3().crossVectors(right, forward).normalize();
-          targetCamLook.current.addScaledVector(right, -dx * 0.3);
-          targetCamLook.current.addScaledVector(up, dy * 0.3);
+          panViewPlane(-dx, dy);
         }
       }
 
-      const rect = container.getBoundingClientRect();
-      const mouse = new THREE.Vector2(
-        ((e.clientX - rect.left) / rect.width) * 2 - 1,
-        -((e.clientY - rect.top) / rect.height) * 2 + 1
-      );
-      const raycaster = new THREE.Raycaster();
-      raycaster.setFromCamera(mouse, camera);
-
+      const raycaster = getPointerRaycaster(e);
       if (latestRef.current.viewMode === 'galaxy') {
         const hits = raycaster.intersectObjects(galaxyHitTargets.current.map((t) => t.mesh));
         const hit = hits.length > 0 ? galaxyHitTargets.current.find((t) => t.mesh === hits[0].object) : null;
-        setHoveredSystem(hit ? hit.node : null);
+        const nextId = hit ? hit.node.id : null;
+        if (nextId !== lastHoveredSystemId) {
+          lastHoveredSystemId = nextId;
+          setHoveredSystem(hit ? hit.node : null);
+        }
       } else {
         const hits = raycaster.intersectObjects(orreryHitTargets.current.map((t) => t.mesh));
         const hit = hits.length > 0 ? orreryHitTargets.current.find((t) => t.mesh === hits[0].object) : null;
-        setHoveredBody(hit ? hit.name : null);
+        const nextName = hit ? hit.name : null;
+        if (nextName !== lastHoveredBodyName) {
+          lastHoveredBodyName = nextName;
+          setHoveredBody(nextName);
+        }
       }
     };
 
-    const onMouseUp = () => {
-      isUserDragging = false;
-    };
+    const onMouseUp = () => { isUserDragging = false; };
 
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      spherical.radius = Math.max(15, Math.min(800, spherical.radius + e.deltaY * 0.35));
+      e.stopPropagation();
+      const kind = classifyWheelGesture(e, wheelState);
+      if (kind === 'pinch-zoom') {
+        spherical.radius = clamp(spherical.radius * Math.exp(clamp(normalizeWheelDeltaY(e), -120, 120) * 0.0085), 15, 800);
+      } else if (kind === 'wheel-zoom') {
+        spherical.radius = clamp(spherical.radius * Math.exp(clamp(normalizeWheelDeltaY(e), -300, 300) * 0.0014), 15, 800);
+      } else if (kind === 'trackpad-orbit') {
+        spherical.theta -= clamp(e.deltaX, -180, 180) * 0.0045;
+        spherical.phi = clamp(spherical.phi - clamp(e.deltaY, -180, 180) * 0.0045, 0.1, Math.PI / 2 - 0.05);
+      } else {
+        panViewPlane(clamp(e.deltaX, -180, 180), -clamp(e.deltaY, -180, 180));
+      }
     };
 
+    const preventSafariGesture = (e: Event) => e.preventDefault();
+
     const onClick = (e: MouseEvent) => {
-      const rect = container.getBoundingClientRect();
-      const mouse = new THREE.Vector2(
-        ((e.clientX - rect.left) / rect.width) * 2 - 1,
-        -((e.clientY - rect.top) / rect.height) * 2 + 1
-      );
-      const raycaster = new THREE.Raycaster();
-      raycaster.setFromCamera(mouse, camera);
+      if (downMouse.button !== 0) return;
+      if (Math.hypot(e.clientX - downMouse.x, e.clientY - downMouse.y) > DEFAULT_CLICK_TOLERANCE_PX) return;
+      const raycaster = getPointerRaycaster(e);
 
       const cur = latestRef.current;
       if (cur.viewMode === 'galaxy') {
@@ -217,7 +240,9 @@ export const AstroArchitectCanvas3D: React.FC<Props> = ({
     container.addEventListener('mousedown', onMouseDown);
     window.addEventListener('mousemove', onMouseMove);
     window.addEventListener('mouseup', onMouseUp);
-    container.addEventListener('wheel', onWheel, { passive: false });
+    container.addEventListener('wheel', onWheel, { passive: false, capture: true });
+    container.addEventListener('gesturestart', preventSafariGesture, { passive: false });
+    container.addEventListener('gesturechange', preventSafariGesture, { passive: false });
     container.addEventListener('click', onClick);
     container.addEventListener('contextmenu', onContextMenu);
 
@@ -253,6 +278,8 @@ export const AstroArchitectCanvas3D: React.FC<Props> = ({
         res.renderer.domElement.style.width = '100%';
         res.renderer.domElement.style.height = '100%';
         res.renderer.domElement.style.display = 'block';
+        res.renderer.domElement.style.overscrollBehavior = 'none';
+        res.renderer.domElement.style.touchAction = 'none';
         container.appendChild(res.renderer.domElement);
         handleResize();
 
@@ -296,9 +323,13 @@ export const AstroArchitectCanvas3D: React.FC<Props> = ({
       container.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('mouseup', onMouseUp);
-      container.removeEventListener('wheel', onWheel);
+      container.removeEventListener('wheel', onWheel, { capture: true });
+      container.removeEventListener('gesturestart', preventSafariGesture);
+      container.removeEventListener('gesturechange', preventSafariGesture);
       container.removeEventListener('click', onClick);
       container.removeEventListener('contextmenu', onContextMenu);
+      container.style.overscrollBehavior = prevContainerOverscroll;
+      container.style.touchAction = prevContainerTouchAction;
       resizeObserver.disconnect();
       // Dispose scene resources BEFORE tearing down the WebGPU renderer
       // so geometry `onDispose` listeners run against a live backend.
@@ -389,7 +420,7 @@ export const AstroArchitectCanvas3D: React.FC<Props> = ({
             <div className="zk-overlay-panel px-2.5 py-1 text-[10px] font-mono text-ink-2 flex items-center gap-2">
               <span className="text-ink font-medium">{currentSystem?.star?.name || 'System'}</span>
               <span className="text-ink-3">·</span>
-              <span>Drag rotate · Shift+drag pan · Scroll zoom</span>
+              <span>Two-finger pan · Pinch zoom · Drag rotate</span>
             </div>
           </div>
 

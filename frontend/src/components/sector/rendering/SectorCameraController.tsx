@@ -1,9 +1,9 @@
 import React, { useEffect, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import * as THREE from 'three';
 import { useOrbitKeyboardNav } from '../../../core/rendering/useOrbitKeyboardNav';
+import { TrackpadOrbitControls } from '../../../core/rendering/TrackpadOrbitControls';
 
 export type Sector3DCameraPreset = 'oblique' | 'top' | 'edge';
 
@@ -51,7 +51,7 @@ export const SectorCameraController: React.FC<{
   });
 
   return (
-    <OrbitControls
+    <TrackpadOrbitControls
       ref={controlsRef}
       enableDamping
       dampingFactor={0.07}
@@ -60,6 +60,9 @@ export const SectorCameraController: React.FC<{
       minDistance={18}
       maxDistance={560}
       onStart={() => {
+        targetCamPos.current = null;
+      }}
+      onInteract={() => {
         targetCamPos.current = null;
       }}
     />

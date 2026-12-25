@@ -16,6 +16,7 @@ import {
   WORMHOLE_ARCH_SEGMENTS,
   sampleWormholeArchSegments,
 } from '../generation/sector3DPointCloudGen';
+import { NOOP_RAYCAST } from '../../../core/rendering/useSpatialPicking';
 
 export const SystemReticle: React.FC<{
   node: Sector3DSystemNode;
@@ -29,15 +30,15 @@ export const SystemReticle: React.FC<{
 
   return (
     <group position={[node.x, node.y, node.z]}>
-      <mesh material={handle.material} renderOrder={8} raycast={() => null}>
+      <mesh material={handle.material} renderOrder={8} raycast={NOOP_RAYCAST}>
         <sphereGeometry args={[sphereRadius, 22, 16]} />
       </mesh>
-      <mesh renderOrder={8} raycast={() => null}>
+      <mesh renderOrder={8} raycast={NOOP_RAYCAST}>
         <icosahedronGeometry args={[sphereRadius, 1]} />
         <meshBasicMaterial color={color} wireframe transparent opacity={0.22} depthWrite={false} />
       </mesh>
       {showBeacon && (
-        <mesh position={[0, sphereRadius + 4.5, 0]} renderOrder={8} raycast={() => null}>
+        <mesh position={[0, sphereRadius + 4.5, 0]} renderOrder={8} raycast={NOOP_RAYCAST}>
           <cylinderGeometry args={[0.06, 0.16, 9, 12, 1, true]} />
           <meshBasicMaterial
             color={color}
@@ -108,42 +109,29 @@ export const EmpireAndBoundaryMeshes: React.FC<{
   }, [sceneData.systems3D, cachedSystemIds, showHabitableRings, showOuterHexBorder]);
 
   useEffect(() => {
-    const mesh = empireBubbleMeshRef.current;
-    if (!mesh || empireBubbleItems.length === 0) return;
-    const dummy = new THREE.Object3D();
-    const tmpCol = new THREE.Color();
-    for (let i = 0; i < empireBubbleItems.length; i++) {
-      const it = empireBubbleItems[i];
-      dummy.position.set(it.x, it.y, it.z);
-      dummy.scale.setScalar(it.r);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-      tmpCol.set(it.color);
-      mesh.setColorAt(i, tmpCol);
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.computeBoundingSphere();
-  }, [empireBubbleItems]);
-
-  useEffect(() => {
-    const mesh = boundarySphereMeshRef.current;
-    if (!mesh || boundarySphereItems.length === 0) return;
-    const dummy = new THREE.Object3D();
-    const tmpCol = new THREE.Color();
-    for (let i = 0; i < boundarySphereItems.length; i++) {
-      const it = boundarySphereItems[i];
-      dummy.position.set(it.x, it.y, it.z);
-      dummy.scale.setScalar(it.r);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-      tmpCol.set(it.color);
-      mesh.setColorAt(i, tmpCol);
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.computeBoundingSphere();
-  }, [boundarySphereItems]);
+    const apply = (
+      mesh: THREE.InstancedMesh | null,
+      items: { x: number; y: number; z: number; r: number; color: string }[]
+    ) => {
+      if (!mesh || items.length === 0) return;
+      const dummy = new THREE.Object3D();
+      const tmpCol = new THREE.Color();
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i];
+        dummy.position.set(it.x, it.y, it.z);
+        dummy.scale.setScalar(it.r);
+        dummy.updateMatrix();
+        mesh.setMatrixAt(i, dummy.matrix);
+        tmpCol.set(it.color);
+        mesh.setColorAt(i, tmpCol);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+    };
+    apply(empireBubbleMeshRef.current, empireBubbleItems);
+    apply(boundarySphereMeshRef.current, boundarySphereItems);
+  }, [empireBubbleItems, boundarySphereItems]);
 
   const geos = useMemo(
     () => ({
@@ -182,7 +170,7 @@ export const EmpireAndBoundaryMeshes: React.FC<{
           ref={empireBubbleMeshRef}
           args={[geos.unitBubbleGeo, empireMat.material, empireBubbleItems.length]}
           renderOrder={5}
-          raycast={() => null}
+          raycast={NOOP_RAYCAST}
         />
       )}
       {boundarySphereItems.length > 0 && (
@@ -191,7 +179,7 @@ export const EmpireAndBoundaryMeshes: React.FC<{
           ref={boundarySphereMeshRef}
           args={[geos.unitBoundaryGeo, boundaryMat.material, boundarySphereItems.length]}
           renderOrder={7}
-          raycast={() => null}
+          raycast={NOOP_RAYCAST}
         />
       )}
     </>
@@ -220,46 +208,19 @@ export const HyperlaneAndWormholeLayers: React.FC<{
   showWormholes,
 }) => {
   const baseLaneMat = useMemo(
-    () =>
-      createTSLHyperlaneMaterial({
-        opacity: 0.34,
-        vertexColors: true,
-        blending: THREE.NormalBlending,
-        pulseStrength: 0.0,
-      }),
+    () => createTSLHyperlaneMaterial({ opacity: 0.34, vertexColors: true, blending: THREE.NormalBlending, pulseStrength: 0.0 }),
     []
   );
   const highlightLaneMat = useMemo(
-    () =>
-      createTSLHyperlaneMaterial({
-        opacity: 0.95,
-        vertexColors: true,
-        blending: THREE.AdditiveBlending,
-        pulseSpeed: 2.5,
-        pulseStrength: 0.4,
-      }),
+    () => createTSLHyperlaneMaterial({ opacity: 0.95, vertexColors: true, blending: THREE.AdditiveBlending, pulseSpeed: 2.5, pulseStrength: 0.4 }),
     []
   );
   const wormholeMat = useMemo(
-    () =>
-      createTSLHyperlaneMaterial({
-        opacity: 0.72,
-        vertexColors: true,
-        blending: THREE.AdditiveBlending,
-        pulseSpeed: 2.2,
-        pulseStrength: 0.35,
-      }),
+    () => createTSLHyperlaneMaterial({ opacity: 0.72, vertexColors: true, blending: THREE.AdditiveBlending, pulseSpeed: 2.2, pulseStrength: 0.35 }),
     []
   );
   const highlightWormholeMat = useMemo(
-    () =>
-      createTSLHyperlaneMaterial({
-        opacity: 1.0,
-        vertexColors: true,
-        blending: THREE.AdditiveBlending,
-        pulseSpeed: 3.2,
-        pulseStrength: 0.5,
-      }),
+    () => createTSLHyperlaneMaterial({ opacity: 1.0, vertexColors: true, blending: THREE.AdditiveBlending, pulseSpeed: 3.2, pulseStrength: 0.5 }),
     []
   );
 
@@ -338,16 +299,16 @@ export const HyperlaneAndWormholeLayers: React.FC<{
   return (
     <>
       {showHyperlanes && sceneData.hyperlaneCount > 0 && (
-        <lineSegments geometry={laneGeo} material={baseLaneMat.material} renderOrder={3} />
+        <lineSegments geometry={laneGeo} material={baseLaneMat.material} renderOrder={3} raycast={NOOP_RAYCAST} />
       )}
       {highlightLaneGeo && (
-        <lineSegments geometry={highlightLaneGeo} material={highlightLaneMat.material} renderOrder={4} />
+        <lineSegments geometry={highlightLaneGeo} material={highlightLaneMat.material} renderOrder={4} raycast={NOOP_RAYCAST} />
       )}
       {showWormholes && wormholeGeo && (sceneData.wormholeCount ?? 0) > 0 && (
-        <lineSegments geometry={wormholeGeo} material={wormholeMat.material} renderOrder={5} />
+        <lineSegments geometry={wormholeGeo} material={wormholeMat.material} renderOrder={5} raycast={NOOP_RAYCAST} />
       )}
       {highlightWormholeGeo && (
-        <lineSegments geometry={highlightWormholeGeo} material={highlightWormholeMat.material} renderOrder={6} />
+        <lineSegments geometry={highlightWormholeGeo} material={highlightWormholeMat.material} renderOrder={6} raycast={NOOP_RAYCAST} />
       )}
     </>
   );
@@ -391,14 +352,7 @@ export const ColonyAndNebulaSprites: React.FC<{
       systemIds[i] = node.system.id;
     }
 
-    const handle = createTSLColonyBadgeMaterial({
-      positions,
-      colors,
-      kinds,
-      counts,
-      count,
-      pixelRatio,
-    });
+    const handle = createTSLColonyBadgeMaterial({ positions, colors, kinds, counts, count, pixelRatio });
     return { handle, systemIds };
   }, [sceneData.systems3D, effectiveColonyMap, pixelRatio]);
 
@@ -451,15 +405,7 @@ export const ColonyAndNebulaSprites: React.FC<{
       systemIds[i] = node.system.id;
     }
 
-    const handle = createTSLPlanetaryNebulaMarkerMaterial({
-      positions,
-      innerColors,
-      outerColors,
-      sizes,
-      morphs,
-      count,
-      pixelRatio,
-    });
+    const handle = createTSLPlanetaryNebulaMarkerMaterial({ positions, innerColors, outerColors, sizes, morphs, count, pixelRatio });
     return { handle, systemIds };
   }, [sceneData.systems3D, pixelRatio]);
 
@@ -476,9 +422,11 @@ export const ColonyAndNebulaSprites: React.FC<{
 
   return (
     <>
-      {pnHandle && <primitive object={pnHandle.handle.sprite} renderOrder={3} />}
+      {pnHandle && (
+        <primitive object={pnHandle.handle.sprite} renderOrder={3} raycast={NOOP_RAYCAST} />
+      )}
       {colonyHandle && (
-        <primitive object={colonyHandle.handle.sprite} renderOrder={9} raycast={() => null} />
+        <primitive object={colonyHandle.handle.sprite} renderOrder={9} raycast={NOOP_RAYCAST} />
       )}
     </>
   );

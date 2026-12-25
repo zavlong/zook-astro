@@ -4,10 +4,10 @@
 
 import React, { useEffect, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import * as THREE from 'three';
 import { useOrbitKeyboardNav } from '../../../core/rendering/useOrbitKeyboardNav';
+import { TrackpadOrbitControls } from '../../../core/rendering/TrackpadOrbitControls';
 import type { System3DBlueprint } from '../generation/system3DLayoutGen';
 import type { SelectedMapEntity } from '../types';
 import type { System3DCameraPreset } from './systemSceneShared';
@@ -181,13 +181,18 @@ export const SystemCameraController: React.FC<{
   });
 
   return (
-    <OrbitControls
+    <TrackpadOrbitControls
       ref={controlsRef}
       enableDamping
       dampingFactor={0.07}
       minDistance={0.0006}
       maxDistance={Math.max(4500, defaultDistance * 4.5)}
       onStart={() => {
+        targetCamPos.current = null;
+        targetLookAt.current = null;
+        trackZoomTargetDist.current = null;
+      }}
+      onInteract={() => {
         targetCamPos.current = null;
         targetLookAt.current = null;
         trackZoomTargetDist.current = null;
