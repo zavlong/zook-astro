@@ -1,26 +1,27 @@
 # Agent Instructions for Zook Astro
 
-## Subagent & Model Routing Strategy (Flash 3.8 vs. Gemini 4 Argon)
-To maximize model efficiency across all chats, coordinate tasks by routing work to the appropriate model tier via `invoke_subagent` (`Model` parameter) or direct execution:
+## Subagent & Model Routing Strategy (Neon + Helium + Opus Design Only)
+**Forbidden in swarms and subagents:** NEVER use **Gemini Hydrogen** (`gemini-4-hydrogen-*`) or **Gemini Carbon** (`gemini-4-carbon-*`).
 
-1. **Flash 3.8 (`Model: "flash"`) — UI, Styling, Routine Edits & Lookups**:
-   - **When to use**: UI components, layout/CSS/Tailwind styling, modal/panel wiring, filter toggles, data formatting, codebase searches, file inspection, and other non-heavy-lift frontend or boilerplate tasks.
-   - **Action**: Delegate these tasks to subagents (`self` or `research`) with `Model: "flash"` (or `Model: "flash_lite"` for simple read-only lookups) so heavy reasoning quota is conserved.
+Match every task to the approved model tier:
 
-2. **Gemini 4 Argon (`Model: "pro"` or direct when active) — Intensive Math, Physics & Deep Architecture**:
-   - **When to use**: Astrophysics modeling, orbital mechanics, radiative-convective atmosphere/greenhouse equations, 3D spherical procedural generation/shaders (`surfaceGenMath.ts`, `realisticStarGen.ts`), complex algorithmic optimization, and tricky multi-system debugging.
-   - **Action**: Reserve Gemini 4 Argon (`Model: "pro"`, or `Model: "inherit"` when the active chat is already running Gemini 4 Argon) strictly for tasks requiring intensive mathematical reasoning or deep architectural synthesis.
+1. **Gemini Helium (`gemini-helium-high`) — UI Rollout, Refactors, Boilerplate & QA**:
+   - **When to use**: UI implementation after design scaffold is set, layout/CSS/Tailwind styling, modal/drawer/panel wiring, `<= 500`-line file decomposition, strangler cutovers, dead-code cleanup, codebase searches, and build/test QA grunt work.
+   - **Action**: Route all routine engineering, bulk UI rollout, and verification workers to **`gemini-helium-high`**.
 
-3. **Hybrid Task Decomposition**:
-   - When a user request combines both math/physics and UI work, split the task:
-     - Handle the core mathematical/physical equations or algorithm design on **Gemini 4 Argon (`pro`)**.
-     - Delegate the accompanying UI controls, badges, modals, and codebase lookups to a **Flash 3.8 (`flash`)** subagent.
+2. **Gemini Neon (`gemini-4-neon-high`) — Heavy Math, WebGPU/TSL, Go Backend & Security/RLS**:
+   - **When to use**: Astrophysics modeling, orbital mechanics, golden parity engines, WebGPU/TSL (`three/webgpu` + `three/tsl`) shader architecture, multi-tenant Postgres RLS/auth security, Go vertical backend modules, complex algorithmic optimization, and tricky multi-system debugging.
+   - **Action**: Route all complex backend, math, shader, and security work to **`gemini-4-neon-high`** (also serves as the in-place fallback if Claude Opus quota runs out during UI design).
+
+3. **Claude Opus (`claude-opus-5-5-high`) — UI Design Systems & Scaffold ONLY**:
+   - **When to use**: Establishing initial visual design systems, typography/token foundations, shared UI primitives, and reference layout scaffolds so interfaces never look generic.
+   - **Handoff & Fallback**: Immediately hand off bulk UI rollout and grunt work to **Gemini Helium (`gemini-helium-high`)** or **Gemini Neon (`gemini-4-neon-high`)** once the scaffold merges. Only fall back from Opus to **Gemini Neon (`gemini-4-neon-high`)** if Opus runs out of quota.
 
 ## Modular Architecture & Efficiency Guidelines
 - **500-Line File Target**: Keep files focused, modular, and under **~500 lines** whenever logically separable; avoid monolithic multi-thousand-line files.
-- **Shared Custom Libraries**: Centralize reusable math (`clamp`, `lerp`, `smoothstep`, `log10`, `hash2`, `hash3`), color conversion (`hexToRgb`, `rgbToHex`), and formatting helpers in `src/core/math/` and `src/core/utils/` instead of duplicating inline across components.
-- **Pure Domain Modules**: Pure math, physics, noise algorithms, and static palettes belong in pure `.ts` modules under `src/core/` or dedicated utility files, decoupled from React `.tsx` components.
-- **View & Sub-Component Extraction**: Distinct views (Schematic, Orrery, Surface modes), sub-panels, and modals must be extracted into dedicated `React.memo` components under `views/`, `panels/`, or `modals/`. (See `.agents/rules/modular-architecture.md`).
+- **Shared Custom Libraries**: Centralize reusable math (`clamp`, `lerp`, `smoothstep`, `log10`, `hash2`, `hash3`), color conversion (`hexToRgb`, `rgbToHex`), and formatting helpers in `frontend/src/core/math/` and `frontend/src/core/utils/` instead of duplicating inline across components.
+- **Pure Domain Modules**: Authoritative simulation, astrophysics, export, and AI proxy logic belongs in `backend-go/` (`internal/engines/`, `internal/modules/`), decoupled from React `.tsx` components.
+- **View & Sub-Component Extraction**: Distinct views, sub-panels, and drawers must be extracted into dedicated modular components under `views/`, `panels/`, `modals/`, or `shell/`. (See `.agents/rules/modular-architecture.md`).
 
 ## Automatic Git Commits & Pushes
 - Upon completing every user request, refactor, or feature update:
