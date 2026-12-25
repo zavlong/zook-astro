@@ -90,6 +90,15 @@ interface SectorHexAppProps {
 
 export type { SectorFilterCategory, MassFilterBracket };
 
+function doesCachedSectorMatchConfig(cached: SectorHexGridData, cfg: SectorHexConfig): boolean {
+  if (Boolean(cached.hasNebula) !== Boolean(cfg.hasNebula)) return false;
+  if (cached.config.columns !== cfg.columns || cached.config.rows !== cfg.rows) return false;
+  if (Math.abs((cached.config.density ?? 0) - (cfg.density ?? 0)) >= 0.005) return false;
+  if (Math.abs((cached.config.meanAge ?? 0) - (cfg.meanAge ?? 0)) >= 0.05) return false;
+  if (Math.abs((cached.config.metallicityMean ?? 0) - (cfg.metallicityMean ?? 0)) >= 0.01) return false;
+  return true;
+}
+
 export const SectorHexApp: React.FC<SectorHexAppProps> = ({
   onLaunchStarGen,
   onBackToGalaxy,
@@ -215,7 +224,7 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
   const [gridData, setGridData] = useState<SectorHexGridData>(() => {
     const key = universeCache.getSectorCacheKey(config.seed, config.coord);
     const cached = universeCache.getCachedSector(key);
-    if (cached) return cached;
+    if (cached && doesCachedSectorMatchConfig(cached, config)) return cached;
     return {
       config,
       cells: [],
@@ -257,7 +266,7 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
   // Asynchronous sector synthesis with main-thread yield so the loading screen paints smoothly
   useEffect(() => {
     const cached = universeCache.getCachedSector(sectorCacheKey);
-    if (cached) {
+    if (cached && doesCachedSectorMatchConfig(cached, config)) {
       setIsFromCache(true);
       setGridData(cached);
       setIsGeneratingSector(false);
@@ -1321,6 +1330,9 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
   // Preset Selector
   const handleSelectPreset = (preset: SectorPreset) => {
     setActivePreset(preset.id);
+    if (preset.hasNebula) {
+      setShowNebulae(true);
+    }
     setConfig((prev) => ({
       ...prev,
       density: preset.density,
@@ -1328,12 +1340,15 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
       ageSigma: preset.ageSigma,
       metallicityMean: preset.metallicityMean,
       metallicitySigma: preset.metallicitySigma,
+      hasNebula: Boolean(preset.hasNebula),
       coord: preset.coord,
       columns: preset.coord === '2525' ? Math.max(50, prev.columns) : prev.columns,
       rows: preset.coord === '2525' ? Math.max(50, prev.rows) : prev.rows,
       name:
         preset.id === 'empty'
           ? `Sector ${prev.coord || 'Empty'} (Empty Canvas)`
+          : preset.id === 'nebula-complex'
+          ? `Sector ${prev.coord || 'Nebula'} (Starburst Nebula)`
           : preset.coord === '2525'
           ? 'Sector 2525 (Galactic Nucleus)'
           : prev.name,
@@ -1369,6 +1384,9 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
         ? +(clampedAgeRange / Math.sqrt(12)).toFixed(2)
         : +(clampedAgeRange / 2.2).toFixed(2);
 
+    if (newHasNebula) {
+      setShowNebulae(true);
+    }
     setConfig((prev) => ({
       ...prev,
       columns: clampedCols,

@@ -415,6 +415,7 @@ export function generateGalaxyGrid(config: GalaxyConfig = DEFAULT_GALAXY_CONFIG)
       let ageDistribution: 'normal' | 'uniform' = 'normal';
       let baseFeh = 0.0;
       let isArmSector = false;
+      let armSignal = 0;
 
       const noise = secRng.nextGaussian(0, 0.035);
 
@@ -463,6 +464,7 @@ export function generateGalaxyGrid(config: GalaxyConfig = DEFAULT_GALAXY_CONFIG)
           Math.exp(-Math.pow(Math.max(0, rNorm - 0.70) / 0.44, 2));
 
         const armWeight = armAngularFalloff * armRadialEnvelope;
+        armSignal = armWeight;
 
         if (armWeight > 0.32 && rNorm >= 0.12) {
           isArmSector = true;
@@ -547,6 +549,7 @@ export function generateGalaxyGrid(config: GalaxyConfig = DEFAULT_GALAXY_CONFIG)
         const nucleus = Math.exp(-(rNorm * rNorm) / 0.028);
         const ringDist = Math.abs(rNorm - 0.72);
         const ringWeight = Math.exp(-(ringDist * ringDist) / (2 * 0.09 * 0.09));
+        armSignal = ringWeight;
         const interGap = Math.exp(-rNorm / 0.5) * 0.12;
         const edgeTaper = rNorm <= 0.88 ? 1.0 : Math.exp(-Math.pow((rNorm - 0.88) / 0.36, 1.8));
 
@@ -582,6 +585,7 @@ export function generateGalaxyGrid(config: GalaxyConfig = DEFAULT_GALAXY_CONFIG)
         const clump1 = Math.exp(-(Math.pow(dx - diskRadiusCells * 0.25, 2) + Math.pow(dy - diskRadiusCells * 0.15, 2)) / (diskRadiusCells * 1.5));
         const clump2 = Math.exp(-(Math.pow(dx + diskRadiusCells * 0.22, 2) + Math.pow(dy - diskRadiusCells * 0.30, 2)) / (diskRadiusCells * 2.0));
         const clump3 = Math.exp(-(Math.pow(dx + diskRadiusCells * 0.10, 2) + Math.pow(dy + diskRadiusCells * 0.28, 2)) / (diskRadiusCells * 2.2));
+        armSignal = Math.max(clump1, clump2, clump3);
         const diffuse = Math.exp(-rNorm / 0.48);
         const edgeTaper = rNorm <= 0.85 ? 1.0 : Math.exp(-Math.pow((rNorm - 0.85) / 0.42, 1.6));
 
@@ -650,8 +654,16 @@ export function generateGalaxyGrid(config: GalaxyConfig = DEFAULT_GALAXY_CONFIG)
 
       const giantStars = isEmptyMorph ? [] : generateGalaxyGiantStars(density, meanAge, sectorSeedNum, 26);
 
-      // Nebulae can ONLY generate in young sectors (< 1.0 Gyr) with sufficient density
-      const hasNebula = !isEmptyMorph && meanAge < 1.0 && density >= 0.08 && secRng.next() < 0.55;
+      // Active H-II emission nebulae trace young starburst regions, spiral density-wave arms, collisional rings & starburst knots
+      let hasNebula = false;
+      if (!isEmptyMorph && density >= 0.08) {
+        if (meanAge < 1.2) {
+          hasNebula = secRng.next() < 0.58;
+        } else if (isArmSector && density >= 0.14) {
+          const armProb = Math.max(0.14, Math.min(0.44, 0.16 + Math.max(0, armSignal - 0.32) * 0.45));
+          hasNebula = secRng.next() < armProb;
+        }
+      }
       let nebulaName: string | undefined = undefined;
       if (hasNebula) {
         nebulaCount++;

@@ -335,16 +335,16 @@ export const SectorParametersModal: React.FC<SectorParametersModalProps> = React
             </button>
           </div>
 
-          {/* Background Atmosphere: Plain Black vs Nebula Noise Clouds */}
+          {/* Background Atmosphere: Ambient Clouds vs Dense Nebula */}
           <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800">
             <div className="flex justify-between items-center mb-1.5">
               <span className="text-slate-400">Background Atmosphere:</span>
               <span
                 className={`font-bold text-xs ${
-                  draftHasNebula ? 'text-fuchsia-300' : 'text-slate-300'
+                  draftHasNebula ? 'text-fuchsia-300' : 'text-cyan-300'
                 }`}
               >
-                {draftHasNebula ? 'Nebula Noise Clouds' : 'Plain Black Space'}
+                {draftHasNebula ? 'Dense H-II Nebula' : 'Ambient ISM Clouds'}
               </span>
             </div>
             <div className="grid grid-cols-2 gap-2">
@@ -353,11 +353,11 @@ export const SectorParametersModal: React.FC<SectorParametersModalProps> = React
                 onClick={() => setDraftHasNebula(false)}
                 className={`py-1.5 px-3 rounded-lg text-xs font-semibold transition cursor-pointer border ${
                   !draftHasNebula
-                    ? 'bg-slate-800 text-white border-slate-600 shadow'
+                    ? 'bg-cyan-950/70 text-cyan-200 border-cyan-600 shadow'
                     : 'bg-slate-950/70 text-slate-400 border-slate-800 hover:text-slate-200'
                 }`}
               >
-                Plain Black
+                Ambient Clouds
               </button>
               <button
                 type="button"
@@ -368,13 +368,13 @@ export const SectorParametersModal: React.FC<SectorParametersModalProps> = React
                     : 'bg-slate-950/70 text-slate-400 border-slate-800 hover:text-slate-200'
                 }`}
               >
-                Noise Clouds
+                Dense Nebula
               </button>
             </div>
             <p className="text-[10px] text-slate-500 mt-1.5">
               {draftHasNebula
-                ? 'Active H-II ionization clouds and fractal dust fill the sector background.'
-                : 'Deep space plain black background devoid of emission nebulae.'}
+                ? 'Dense H-II emission clouds and dark dust lanes fill the sector background.'
+                : 'Subtle ambient interstellar clouds matched to the galaxy region color.'}
             </p>
           </div>
 

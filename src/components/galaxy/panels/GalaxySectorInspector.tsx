@@ -434,14 +434,14 @@ export const GalaxySectorInspector: React.FC<GalaxySectorInspectorProps> = React
                   <span>🌌</span> Active Emission Nebula
                 </span>
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-fuchsia-950/90 text-fuchsia-300 border border-fuchsia-700 font-bold">
-                  &lt;1.0 Gyr
+                  H-II Star-Forming
                 </span>
               </div>
               <div className="text-xs font-bold text-white tracking-wide">
                 {selectedSector.nebulaName || 'H-II Starburst Complex'}
               </div>
               <div className="text-[10px] text-fuchsia-200/80 leading-relaxed">
-                Glowing purple-red H-II gas cloud on galaxy map. Sector map background will render as colored noise clouds!
+                Dense H-II emission gas &amp; dust clouds inside this spiral-arm nebula sector.
               </div>
             </div>
           )}

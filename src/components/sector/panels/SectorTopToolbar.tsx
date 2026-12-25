@@ -26,6 +26,7 @@ export type SectorPresetKey =
   | 'empty'
   | 'disk'
   | 'young-cluster'
+  | 'nebula-complex'
   | 'old-halo'
   | 'dense-core'
   | 'galactic-nucleus';
@@ -39,6 +40,7 @@ export interface SectorPreset {
   ageSigma: number;
   metallicityMean: number;
   metallicitySigma: number;
+  hasNebula?: boolean;
   coord?: string;
 }
 
@@ -52,6 +54,7 @@ export const SECTOR_PRESETS: SectorPreset[] = [
     ageSigma: 1.8,
     metallicityMean: 0.0,
     metallicitySigma: 0.2,
+    hasNebula: false,
   },
   {
     id: 'disk',
@@ -62,6 +65,7 @@ export const SECTOR_PRESETS: SectorPreset[] = [
     ageSigma: 1.8,
     metallicityMean: 0.04,
     metallicitySigma: 0.22,
+    hasNebula: false,
   },
   {
     id: 'young-cluster',
@@ -72,6 +76,18 @@ export const SECTOR_PRESETS: SectorPreset[] = [
     ageSigma: 0.5,
     metallicityMean: 0.24,
     metallicitySigma: 0.12,
+    hasNebula: true,
+  },
+  {
+    id: 'nebula-complex',
+    label: 'Nebula Starburst',
+    description: 'Dense H-II ionized gas & dust cloud complex packed with young OB stars and nurseries.',
+    density: 0.52,
+    meanAge: 0.7,
+    ageSigma: 0.45,
+    metallicityMean: 0.22,
+    metallicitySigma: 0.14,
+    hasNebula: true,
   },
   {
     id: 'old-halo',
@@ -82,6 +98,7 @@ export const SECTOR_PRESETS: SectorPreset[] = [
     ageSigma: 1.6,
     metallicityMean: -0.95,
     metallicitySigma: 0.35,
+    hasNebula: false,
   },
   {
     id: 'dense-core',
@@ -92,6 +109,7 @@ export const SECTOR_PRESETS: SectorPreset[] = [
     ageSigma: 2.0,
     metallicityMean: 0.18,
     metallicitySigma: 0.28,
+    hasNebula: false,
   },
   {
     id: 'galactic-nucleus',
@@ -103,6 +121,7 @@ export const SECTOR_PRESETS: SectorPreset[] = [
     ageSigma: 2.2,
     metallicityMean: 0.25,
     metallicitySigma: 0.18,
+    hasNebula: false,
     coord: '2525',
   },
 ];
