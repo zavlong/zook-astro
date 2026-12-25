@@ -205,7 +205,9 @@ export const BlackHoleRelativisticScene: React.FC<BlackHoleRelativisticSceneProp
       });
 
       const photonCol = mix(vec3(1.0, 0.88, 0.72), vec3(1.0, 0.82, 0.54), uIsSMBH);
-      accum.addAssign(trans.mul(photonCol).mul(min(float(1.8), photonGlow)));
+      accum.addAssign(
+        trans.mul(photonCol).mul(min(float(1.8), photonGlow)).mul(float(1.0).sub(captured.mul(0.9)))
+      );
 
       If(captured.lessThan(0.5), () => {
         accum.addAssign(trans.mul(sampleBackground(d)));
@@ -217,7 +219,7 @@ export const BlackHoleRelativisticScene: React.FC<BlackHoleRelativisticSceneProp
         0.0,
         1.0
       );
-      return vec4(pow(max(vec3(1e-4), mapped), vec3(1.0 / 2.2)), 1.0);
+      return vec4(mapped, 1.0);
     });
 
     const geo = new THREE.PlaneGeometry(2, 2);

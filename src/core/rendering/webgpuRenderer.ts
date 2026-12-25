@@ -23,14 +23,31 @@ export function createWebGPURenderer(options: WebGPURendererOptions = {}) {
       powerPreference: 'high-performance',
     });
 
-    // Guard Three.js 0.174 WebGPURenderer.dispose() against undefined texture/device .destroy()
-    // when R3F unmounts a <Canvas> mid-init or switches sub-modes rapidly.
+    // Guard Three.js 0.174 WebGPURenderer.dispose() and _nodes.delete() against undefined
+    // texture/device .destroy() and 'usedTimes' crashes when R3F unmounts a <Canvas>
+    // mid-init or disposes child materials/geometries after renderer.dispose().
+    const rAny = renderer as unknown as { _nodes?: { delete?: (o: unknown) => void } };
+    const guardNodesDelete = () => {
+      const nodes = rAny._nodes;
+      if (nodes && typeof nodes.delete === 'function') {
+        const origDelete = nodes.delete.bind(nodes);
+        nodes.delete = (obj: unknown) => {
+          try {
+            origDelete(obj);
+          } catch {
+            // Ignore Three.js 0.174 late-dispose WeakMap 'usedTimes' crash
+          }
+        };
+      }
+    };
+
     const origDispose = renderer.dispose.bind(renderer);
     let isInitialized = false;
     let isDisposed = false;
     renderer.dispose = () => {
       if (isDisposed) return;
       isDisposed = true;
+      guardNodesDelete();
       if (!isInitialized) return;
       try {
         origDispose();
@@ -42,6 +59,7 @@ export function createWebGPURenderer(options: WebGPURendererOptions = {}) {
     try {
       await renderer.init();
       isInitialized = true;
+      guardNodesDelete();
     } catch (err) {
       isDisposed = true;
       throw err;

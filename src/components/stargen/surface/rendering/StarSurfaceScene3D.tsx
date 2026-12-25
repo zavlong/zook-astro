@@ -6,7 +6,7 @@
  */
 
 import React, { useEffect, useMemo, useRef } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import * as THREE from 'three';
@@ -37,6 +37,21 @@ const StarCameraControls: React.FC<{ mode: StarViewMode; isBlackHole: boolean }>
   isBlackHole,
 }) => {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
+  const { camera } = useThree();
+
+  useEffect(() => {
+    if (isBlackHole) {
+      camera.position.set(0, 10, 56);
+    } else if (mode === 'globe') {
+      camera.position.set(0, 14, 62);
+    } else {
+      camera.position.set(0, 26, 42);
+    }
+    if (controlsRef.current) {
+      controlsRef.current.target.set(0, 0, 0);
+      controlsRef.current.update();
+    }
+  }, [mode, isBlackHole, camera]);
 
   useOrbitKeyboardNav(controlsRef, {
     minSpeed: 10,
@@ -114,7 +129,6 @@ export const StarSurfaceScene3D: React.FC<StarSurfaceScene3DProps> = ({
 
   return (
     <Canvas
-      key={`${mode}-${isBlackHole ? 'bh' : 'star'}`}
       camera={{
         position: isBlackHole ? [0, 10, 56] : mode === 'globe' ? [0, 14, 62] : [0, 26, 42],
         fov: 45,

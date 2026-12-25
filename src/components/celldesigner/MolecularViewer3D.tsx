@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
+import { WebGPURenderer } from 'three/webgpu';
 import { CustomMolecule } from '../../core/celldesigner/customMolecule';
 import {
   ALPHABET_INFO,
@@ -72,7 +73,7 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
     camera.position.set(0, 0, 11.2);
     cameraRef.current = camera;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    const renderer = new WebGPURenderer({ antialias: true, alpha: true });
     renderer.setSize(width, height);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     container.appendChild(renderer.domElement);
@@ -85,7 +86,10 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
     scene.add(ambient, dir1, dir2);
 
     let rafId = 0;
+    let disposed = false;
+    let initialized = false;
     const animate = () => {
+      if (disposed) return;
       const r = rotRef.current;
       if (!r.dragging && modeRef.current !== 'custom') {
         r.y += 0.0055;
@@ -98,7 +102,17 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
       renderer.render(scene, camera);
       rafId = requestAnimationFrame(animate);
     };
-    rafId = requestAnimationFrame(animate);
+    renderer
+      .init()
+      .then(() => {
+        initialized = true;
+        if (!disposed) {
+          rafId = requestAnimationFrame(animate);
+        }
+      })
+      .catch(() => {
+        // Ignore teardown/context errors on rapid navigation
+      });
 
     const onResize = () => {
       const w = container.clientWidth || 640;
@@ -160,13 +174,56 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
     dom.addEventListener('wheel', onWheel, { passive: false });
 
     return () => {
+      disposed = true;
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', onResize);
       dom.removeEventListener('pointerdown', onDown);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       dom.removeEventListener('wheel', onWheel);
-      renderer.dispose();
+
+      // Guard Three.js 0.174 _nodes.delete() before disposing scene objects
+      const rAny = renderer as unknown as { _nodes?: { delete?: (o: unknown) => void } };
+      if (rAny._nodes && typeof rAny._nodes.delete === 'function') {
+        const origDelete = rAny._nodes.delete.bind(rAny._nodes);
+        rAny._nodes.delete = (obj: unknown) => {
+          try {
+            origDelete(obj);
+          } catch {
+            // Ignore Three.js 0.174 WeakMap 'usedTimes' teardown race
+          }
+        };
+      }
+
+      if (modelGroupRef.current) {
+        modelGroupRef.current.traverse((obj) => {
+          if (obj instanceof THREE.Mesh) {
+            try {
+              obj.geometry.dispose();
+            } catch {}
+            const m = obj.material;
+            if (Array.isArray(m)) {
+              m.forEach((mat) => {
+                try {
+                  mat.dispose();
+                } catch {}
+              });
+            } else if (m) {
+              try {
+                m.dispose();
+              } catch {}
+            }
+          }
+        });
+      }
+
+      if (initialized) {
+        try {
+          renderer.dispose();
+        } catch {
+          // Ignore Three.js 0.174 WebGPUBackend teardown race
+        }
+      }
       if (dom.parentElement === container) {
         container.removeChild(dom);
       }

@@ -504,9 +504,43 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
       cancelAnimationFrame(animId);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('resize', onResize);
-      if (renderer.domElement && container.contains(renderer.domElement)) {
-        container.removeChild(renderer.domElement);
+
+      // Guard Three.js 0.174 _nodes.delete() before any scene/material disposal
+      const rAny = renderer as unknown as { _nodes?: { delete?: (o: unknown) => void } };
+      if (rAny._nodes && typeof rAny._nodes.delete === 'function') {
+        const origDelete = rAny._nodes.delete.bind(rAny._nodes);
+        rAny._nodes.delete = (obj: unknown) => {
+          try {
+            origDelete(obj);
+          } catch {
+            // Ignore Three.js 0.174 WeakMap 'usedTimes' teardown race
+          }
+        };
       }
+
+      // Dispose all geometries, materials & textures BEFORE renderer.dispose()
+      const safeDispose = (obj?: { dispose?: () => void } | null) => {
+        if (!obj || typeof obj.dispose !== 'function') return;
+        try {
+          obj.dispose();
+        } catch {
+          // Ignore teardown race
+        }
+      };
+      nebulaClouds.forEach((cloud) => {
+        safeDispose(cloud.mesh.geometry);
+        const m = cloud.mesh.material;
+        if (Array.isArray(m)) m.forEach(safeDispose);
+        else safeDispose(m);
+      });
+      safeDispose(starInstancedGeo);
+      safeDispose(starShaderMat);
+      safeDispose(starTexture);
+      safeDispose(cyanNebulaTex);
+      safeDispose(magentaNebulaTex);
+      safeDispose(goldNebulaTex);
+      safeDispose(violetNebulaTex);
+
       if (initialized) {
         try {
           renderer.dispose();
@@ -514,13 +548,9 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
           // Ignore Three.js 0.174 WebGPUBackend teardown race
         }
       }
-      starInstancedGeo.dispose();
-      starShaderMat.dispose();
-      starTexture.dispose();
-      cyanNebulaTex.dispose();
-      magentaNebulaTex.dispose();
-      goldNebulaTex.dispose();
-      violetNebulaTex.dispose();
+      if (renderer.domElement && container.contains(renderer.domElement)) {
+        container.removeChild(renderer.domElement);
+      }
     };
   }, []);
 
