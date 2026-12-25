@@ -38,6 +38,7 @@ export interface RenderedVoxelSector {
   chunk: VoxelChunkSummary;
   solid: BuiltVoxelGeometry | null;
   liquid: BuiltVoxelGeometry | null;
+  algal: BuiltVoxelGeometry | null;
   emissive: BuiltVoxelGeometry | null;
   clouds: BuiltVoxelGeometry | null;
   outerSkirt: THREE.BufferGeometry;
@@ -47,6 +48,7 @@ export interface RenderedVoxelSector {
 export function disposeRenderedVoxelSector(entry: RenderedVoxelSector): void {
   entry.solid?.geometry.dispose();
   entry.liquid?.geometry.dispose();
+  entry.algal?.geometry.dispose();
   entry.emissive?.geometry.dispose();
   entry.clouds?.geometry.dispose();
   entry.outerSkirt.dispose();
@@ -83,6 +85,7 @@ export function buildRenderedVoxelSector(raw: GeneratedVoxelSectorRaw): Rendered
     chunk: raw.chunkMeta,
     solid: rawMeshBuffersToGeometry(raw.solid),
     liquid: rawMeshBuffersToGeometry(raw.liquid),
+    algal: rawMeshBuffersToGeometry(raw.algal ?? null),
     emissive: rawMeshBuffersToGeometry(raw.emissive),
     clouds: rawMeshBuffersToGeometry(raw.clouds),
     outerSkirt: rawOuterSkirtToGeometry(raw.outerSkirt),
@@ -92,7 +95,7 @@ export function buildRenderedVoxelSector(raw: GeneratedVoxelSectorRaw): Rendered
 
 export function buildSmoothedChunkMesh(
   chunk: VoxelChunkData,
-  targetGroup: 'solid' | 'liquid' | 'emissive' | 'clouds',
+  targetGroup: 'solid' | 'liquid' | 'emissive' | 'clouds' | 'algal',
   options: { smoothPasses?: number; uvScale?: number } = {}
 ): BuiltVoxelGeometry | null {
   return rawMeshBuffersToGeometry(buildSmoothedChunkMeshBuffers(chunk, targetGroup, options));

@@ -368,6 +368,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
 
   const totalTris =
     (activeSector?.solid?.triangleCount ?? 0) +
+    (activeSector?.algal?.triangleCount ?? 0) +
     (activeSector?.emissive?.triangleCount ?? 0) +
     (activeSector?.clouds?.triangleCount ?? 0);
 

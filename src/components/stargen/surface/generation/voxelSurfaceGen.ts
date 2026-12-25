@@ -830,7 +830,8 @@ export function generateVoxelTerrainChunkGrid(
         isIce,
         isLava,
         isOcean,
-        isAlgalSurface,
+        // Keep ground solid underneath so translucent algal mats never punch holes in land
+        isAlgalSurface: false,
         hasBiosphere: surfaceModel.hasBiosphere,
         hasLiquid: surfaceModel.hasLiquid,
         hY: worldTopY,

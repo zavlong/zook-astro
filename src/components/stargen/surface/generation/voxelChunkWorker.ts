@@ -54,6 +54,7 @@ export type VoxelWorkerOutMessage =
       chunkMeta: VoxelChunkSummary;
       solid: RawVoxelMeshBuffers | null;
       liquid: RawVoxelMeshBuffers | null;
+      algal?: RawVoxelMeshBuffers | null;
       emissive: RawVoxelMeshBuffers | null;
       clouds: RawVoxelMeshBuffers | null;
       outerSkirt: RawOuterSkirtBuffers;
@@ -143,6 +144,10 @@ workerScope.onmessage = (ev: MessageEvent<VoxelWorkerInMessage>) => {
         smoothPasses: msg.smoothPasses,
         uvScale: 0.06,
       });
+      const algal = buildSmoothedChunkMeshBuffers(chunk, 'algal', {
+        smoothPasses: Math.min(2, msg.smoothPasses),
+        uvScale: 0.06,
+      });
       const emissive = buildSmoothedChunkMeshBuffers(chunk, 'emissive', {
         smoothPasses: Math.min(2, msg.smoothPasses),
         uvScale: 0.08,
@@ -193,6 +198,7 @@ workerScope.onmessage = (ev: MessageEvent<VoxelWorkerInMessage>) => {
       ];
       pushMeshBuffers(solid, transferables);
       pushMeshBuffers(liquid, transferables);
+      pushMeshBuffers(algal, transferables);
       pushMeshBuffers(emissive, transferables);
       pushMeshBuffers(clouds, transferables);
       const forest = chunk.forest ?? null;
@@ -214,6 +220,7 @@ workerScope.onmessage = (ev: MessageEvent<VoxelWorkerInMessage>) => {
           chunkMeta,
           solid,
           liquid,
+          algal,
           emissive,
           clouds,
           outerSkirt,

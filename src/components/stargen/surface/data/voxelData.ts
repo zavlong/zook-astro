@@ -69,6 +69,7 @@ export interface GeneratedVoxelSectorRaw {
   chunkMeta: VoxelChunkSummary;
   solid: RawVoxelMeshBuffers | null;
   liquid: RawVoxelMeshBuffers | null;
+  algal?: RawVoxelMeshBuffers | null;
   emissive: RawVoxelMeshBuffers | null;
   clouds: RawVoxelMeshBuffers | null;
   outerSkirt: RawOuterSkirtBuffers;

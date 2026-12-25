@@ -363,6 +363,28 @@ export const VoxelScene3D: React.FC<VoxelScene3DProps> = ({
                 </mesh>
               )}
 
+              {activeSector?.algal && (
+                <mesh
+                  geometry={activeSector.algal.geometry}
+                  renderOrder={2}
+                  onPointerMove={onPointerMove}
+                  onPointerOut={onPointerOut}
+                  onClick={onSurfaceClick}
+                >
+                  <meshStandardMaterial
+                    key={`algal-mat-${texVersion}`}
+                    vertexColors
+                    map={voxelBlockAtlas || undefined}
+                    transparent
+                    opacity={0.55}
+                    roughness={0.48}
+                    metalness={0.05}
+                    depthWrite={false}
+                    side={THREE.DoubleSide}
+                  />
+                </mesh>
+              )}
+
               {activeSector?.clouds && (
                 <mesh geometry={activeSector.clouds.geometry}>
                   <meshStandardMaterial

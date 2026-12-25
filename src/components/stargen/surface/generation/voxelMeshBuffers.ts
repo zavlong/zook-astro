@@ -173,7 +173,7 @@ function buildFlatLiquidSurfaceBuffers(
  */
 export function buildSmoothedChunkMeshBuffers(
   chunk: VoxelChunkData,
-  targetGroup: 'solid' | 'liquid' | 'emissive' | 'clouds',
+  targetGroup: 'solid' | 'liquid' | 'emissive' | 'clouds' | 'algal',
   options: { smoothPasses?: number; uvScale?: number } = {}
 ): RawVoxelMeshBuffers | null {
   const { dimX, dimY, dimZ, halfX, halfZ, worldBaseY, occ, solidHeights, colRgb } = chunk;
@@ -187,16 +187,24 @@ export function buildSmoothedChunkMeshBuffers(
     if (t === VOXEL_BLOCK.AIR) return false;
     if (targetGroup === 'emissive') return t === VOXEL_BLOCK.LAVA;
     if (targetGroup === 'clouds') return t === VOXEL_BLOCK.CLOUDS;
+    if (targetGroup === 'algal') return t === VOXEL_BLOCK.ALGAL_MAT;
     return (
       t !== VOXEL_BLOCK.WATER &&
       t !== VOXEL_BLOCK.LAVA &&
-      t !== VOXEL_BLOCK.CLOUDS
+      t !== VOXEL_BLOCK.CLOUDS &&
+      t !== VOXEL_BLOCK.ALGAL_MAT
     );
   };
 
   const isOpaqueNeighbor = (t: number): boolean => {
     if (targetGroup === 'clouds') return t === VOXEL_BLOCK.CLOUDS;
-    return t !== VOXEL_BLOCK.AIR && t !== VOXEL_BLOCK.CLOUDS && t !== VOXEL_BLOCK.WATER;
+    if (targetGroup === 'algal') return t === VOXEL_BLOCK.ALGAL_MAT;
+    return (
+      t !== VOXEL_BLOCK.AIR &&
+      t !== VOXEL_BLOCK.CLOUDS &&
+      t !== VOXEL_BLOCK.WATER &&
+      t !== VOXEL_BLOCK.ALGAL_MAT
+    );
   };
 
   const getVoxelRgb = (x: number, y: number, z: number, t: number): [number, number, number] => {

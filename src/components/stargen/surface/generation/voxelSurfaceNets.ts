@@ -30,7 +30,7 @@ const CORNER_OFFSETS: readonly [number, number, number][] = [
  */
 export function buildSurfaceNetsGeometryData(
   chunk: VoxelChunkData,
-  targetGroup: 'solid' | 'liquid' | 'emissive' | 'clouds',
+  targetGroup: 'solid' | 'liquid' | 'emissive' | 'clouds' | 'algal',
   matchesTarget: (t: number) => boolean,
   getVoxelRgb: (x: number, y: number, z: number, t: number) => [number, number, number]
 ): SurfaceNetsBuildResult | null {
