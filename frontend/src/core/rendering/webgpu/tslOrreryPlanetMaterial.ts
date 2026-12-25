@@ -25,6 +25,7 @@ import {
   abs,
   pow,
   sin,
+  cos,
   dot,
   cross,
   max,
@@ -37,7 +38,6 @@ import {
   cameraViewMatrix,
   modelNormalMatrix,
 } from 'three/tsl';
-import { sampleSphereNoise } from './tslProceduralNoiseTex';
 
 export interface TSLOrreryPlanetOptions {
   albedoMap: THREE.Texture;
@@ -157,7 +157,6 @@ const SHARED_ORRERY_PLANET_COLOR_NODE = Fn(() => {
   const uOceanColor = materialReference('userData.oceanColor', 'color');
   const uIceCapColor = materialReference('userData.iceCapColor', 'color');
   const uCloudColor = materialReference('userData.cloudColor', 'color');
-  const uCloudOpacity = materialReference('userData.cloudOpacity', 'float');
   const uOceanCoverage = materialReference('userData.oceanCoverage', 'float');
   const uIsIcy = materialReference('userData.isIcy', 'float');
   const uIsIceGiant = materialReference('userData.isIceGiant', 'float');
@@ -166,20 +165,14 @@ const SHARED_ORRERY_PLANET_COLOR_NODE = Fn(() => {
   const uIceFrac = materialReference('userData.iceFrac', 'float');
   const uHasOcean = materialReference('userData.hasOcean', 'float');
   const uHasLava = materialReference('userData.hasLava', 'float');
-  const uHasClouds = materialReference('userData.hasClouds', 'float');
   const uSeed = materialReference('userData.seed', 'float');
-  const uTime = materialReference('userData.time', 'float');
   const uColonyIntensity = materialReference('userData.colonyIntensity', 'float');
   const uCityColor = materialReference('userData.cityColor', 'color');
-  const uEffectiveTiltDeg = materialReference('userData.effectiveTiltDeg', 'float');
   const uOpacity = materialReference('userData.opacity', 'float');
   const uSimplified = materialReference('userData.simplified', 'float');
 
   // Uniform top-level samples & screen-space derivatives in unit-sphere local space (WGSL Tint-safe)
   const p = normalize(positionLocal);
-  const nMacro = sampleSphereNoise(p, float(0.85), uSeed.mul(0.13));
-  const nDetail = sampleSphereNoise(p, float(2.1), uSeed.mul(0.29).add(0.41));
-  const nFlow = sampleSphereNoise(p, float(1.15), uSeed.mul(0.17).add(uTime.mul(0.015)));
   const texCol = uAlbedoMap.rgb;
   const data = uDataMap;
   const hSample = data.r;
@@ -200,16 +193,7 @@ const SHARED_ORRERY_PLANET_COLOR_NODE = Fn(() => {
   const emissive = vec3(0.0, 0.0, 0.0).toVar();
   const ndl = max(float(0.0), geomNdl).toVar();
 
-  If(uSimplified.greaterThan(0.5), () => {
-    // Fast mid-distance (4 px – 12 px cross-fade) lit sphere: flat color blend + Lambertian + minimal limb
-    const latBlend = smoothstep(-0.75, 0.75, p.y).mul(0.35).add(0.2);
-    albedo.assign(mix(uBaseColor, uSecondColor, latBlend));
-    const limb = pow(float(1.0).sub(max(float(0.0), dot(geomN, V))), 3.0)
-      .mul(smoothstep(-0.15, 0.5, geomNdl))
-      .mul(0.22);
-    albedo.assign(mix(albedo, mix(uAtmoColor, vec3(0.95, 0.98, 1.0), 0.25), limb));
-  }).Else(() => {
-    If(uHasTexture.greaterThan(0.5), () => {
+  If(uHasTexture.greaterThan(0.5).and(uSimplified.lessThanEqual(0.5)), () => {
     If(uBumpScale.greaterThan(0.001), () => {
       const r1 = cross(dPy, p);
       const r2 = cross(p, dPx);
@@ -252,118 +236,74 @@ const SHARED_ORRERY_PLANET_COLOR_NODE = Fn(() => {
         )
       );
     });
-  }).ElseIf(uIsIceGiant.greaterThan(0.5), () => {
-    const subtleWarp = nFlow.g;
-    const broadBand = sin(p.y.mul(5.2).add(subtleWarp.mul(0.45)).add(uSeed))
-      .mul(0.5)
-      .add(0.5);
-    albedo.assign(mix(uSecondColor, uBaseColor, float(0.42).add(broadBand.mul(0.23))));
-    albedo.assign(mix(albedo, uCloudColor, smoothstep(0.48, 0.94, abs(p.y)).mul(0.22)));
-    const cirrus = smoothstep(0.68, 0.86, subtleWarp).mul(
-      float(1.0).sub(smoothstep(0.75, 0.95, abs(p.y)))
-    );
-    albedo.assign(mix(albedo, uCloudColor, cirrus.mul(0.32)));
-    const limbHaze = pow(float(1.0).sub(max(float(0.0), dot(N, V))), 2.5).mul(0.24);
-    albedo.assign(mix(albedo, mix(uBaseColor, vec3(0.86, 0.96, 1.0), 0.35), limbHaze));
-  }).ElseIf(uGasFrac.greaterThanEqual(0.15).or(uIsSupercritical.greaterThan(0.5)), () => {
-    const bandWarp = nFlow.r;
-    const band = sin(p.y.mul(9.5).add(bandWarp.mul(2.1)).add(uSeed)).mul(0.5).add(0.5);
-    const storm = smoothstep(0.66, 0.86, nDetail.g);
-    albedo.assign(mix(uBaseColor, uSecondColor, band.mul(0.72).add(storm.mul(0.28))));
-    If(uIsSupercritical.greaterThan(0.5), () => {
-      albedo.assign(mix(albedo, uCloudColor, smoothstep(0.45, 0.78, bandWarp).mul(0.42)));
+
+    const nightMask = smoothstep(0.14, -0.18, geomNdl);
+    If(uColonyIntensity.greaterThan(0.01).and(nightMask.greaterThan(0.005)), () => {
+      const cityMask = smoothstep(float(0.9).sub(uColonyIntensity.mul(0.76)), 0.99, data.a);
+      const coreGlow = pow(cityMask, 2.2);
+      const cityCol = mix(uCityColor, vec3(1.0, 0.97, 0.91), coreGlow.mul(0.62));
+      emissive.addAssign(cityCol.mul(cityMask.mul(1.15).add(coreGlow.mul(0.95))).mul(nightMask));
     });
-  }).ElseIf(uHasLava.greaterThan(0.5), () => {
-    const crust = nMacro.r.mul(0.55).add(nDetail.b.mul(0.45));
-    const crack = smoothstep(
-      0.56,
-      float(0.44).sub(clamp(uOceanCoverage, 0.0, 0.35).mul(0.35)),
-      crust
-    );
-    albedo.assign(mix(uBaseColor, uSecondColor, smoothstep(0.35, 0.82, crust).mul(0.45)));
-    emissive.assign(
-      mix(uOceanColor, vec3(1.0, 0.82, 0.34), crack)
-        .mul(crack)
-        .mul(float(0.95).add(clamp(uOceanCoverage, 0.0, 1.0).mul(0.85)))
-    );
   }).Else(() => {
-    const n = nMacro.r;
-    const detail = nDetail.b;
-    const h = n.mul(0.72).add(detail.mul(0.28));
-
-    If(uHasOcean.greaterThan(0.5), () => {
-      const landThresh = clamp(uOceanCoverage, 0.05, 0.96);
-      const land = smoothstep(landThresh.sub(0.04), landThresh.add(0.04), h);
-      const landCol = mix(
-        uBaseColor,
-        uSecondColor,
-        smoothstep(landThresh, min(float(1.0), landThresh.add(0.28)), h)
+    // Simple planet-class shaded fallback (shared by untextured worlds & 4–12 px cross-fade)
+    If(uIsIceGiant.greaterThan(0.5), () => {
+      const band = cos(p.y.mul(4.5).add(uSeed)).mul(0.5).add(0.5);
+      albedo.assign(mix(uSecondColor, uBaseColor, float(0.35).add(band.mul(0.45))));
+      albedo.assign(mix(albedo, uCloudColor, smoothstep(0.55, 0.95, abs(p.y)).mul(0.22)));
+    }).ElseIf(uGasFrac.greaterThanEqual(0.15).or(uIsSupercritical.greaterThan(0.5)), () => {
+      const bandA = sin(p.y.mul(8.0).add(uSeed)).mul(0.5).add(0.5);
+      const bandB = cos(p.y.mul(3.5).sub(uSeed)).mul(0.5).add(0.5);
+      albedo.assign(mix(uBaseColor, uSecondColor, bandA.mul(0.68).add(bandB.mul(0.32))));
+      If(uIsSupercritical.greaterThan(0.5), () => {
+        albedo.assign(mix(albedo, uCloudColor, smoothstep(0.25, 0.85, bandB).mul(0.28)));
+      });
+    }).ElseIf(uHasLava.greaterThan(0.5), () => {
+      const crustBlend = smoothstep(-0.75, 0.75, p.y).mul(0.5).add(0.25);
+      albedo.assign(mix(uBaseColor, uSecondColor, crustBlend));
+      emissive.assign(
+        uOceanColor.mul(float(0.25).add(clamp(uOceanCoverage, 0.0, 1.0).mul(0.55)))
       );
-      albedo.assign(mix(uOceanColor, landCol, land));
-
-      const polarFade = float(1.0).sub(smoothstep(38.0, 54.0, uEffectiveTiltDeg));
-      const polarEdge = mix(0.62, 0.86, clamp(uEffectiveTiltDeg.div(45.0), 0.0, 1.0));
-      const polarIce = smoothstep(
-        polarEdge,
-        polarEdge.add(0.16),
-        abs(p.y).add(n.sub(0.5).mul(0.18))
-      ).mul(polarFade);
-      const eqStrength = smoothstep(56.0, 78.0, uEffectiveTiltDeg);
-      const eqBand = mix(0.1, 0.34, clamp(uEffectiveTiltDeg.sub(56.0).div(34.0), 0.0, 1.0));
-      const eqIce = float(1.0)
-        .sub(smoothstep(eqBand.mul(0.55), eqBand.add(0.12), abs(p.y).add(n.sub(0.5).mul(0.16))))
-        .mul(eqStrength);
-      albedo.assign(mix(albedo, uIceCapColor, max(polarIce, eqIce).mul(0.86)));
-
+    }).ElseIf(uHasOcean.greaterThan(0.5), () => {
+      const oceanWeight = clamp(uOceanCoverage, 0.15, 0.92);
+      albedo.assign(mix(uBaseColor, uOceanColor, oceanWeight));
+      albedo.assign(mix(albedo, uIceCapColor, smoothstep(0.74, 0.94, abs(p.y)).mul(0.55)));
       const H = normalize(L.add(V));
       spec.assign(
-        float(1.0).sub(land).mul(pow(max(float(0.0), dot(N, H)), 28.0)).mul(0.62).mul(ndl).mul(dayGate)
+        pow(max(float(0.0), dot(geomN, H)), 24.0).mul(0.28).mul(oceanWeight).mul(ndl).mul(dayGate)
       );
+    }).ElseIf(uIsIcy.greaterThan(0.5).or(uIceFrac.greaterThan(0.35)), () => {
+      const iceBlend = smoothstep(-0.7, 0.85, p.y).mul(0.45).add(0.25);
+      albedo.assign(mix(uBaseColor, uIceCapColor, iceBlend));
     }).Else(() => {
-      albedo.assign(mix(uSecondColor, uBaseColor, smoothstep(0.28, 0.75, h)));
-      If(uIsIcy.greaterThan(0.5).or(uIceFrac.greaterThan(0.35)), () => {
-        albedo.assign(
-          mix(
-            albedo,
-            uIceCapColor,
-            smoothstep(0.3, 0.76, max(uIsIcy.mul(0.68), uIceFrac.mul(0.8)).add(detail.mul(0.24)))
-          )
-        );
-      });
+      const latBlend = smoothstep(-0.8, 0.8, p.y).mul(0.35).add(0.2);
+      albedo.assign(mix(uBaseColor, uSecondColor, latBlend));
     });
 
-    If(uHasClouds.greaterThan(0.5).and(uCloudOpacity.greaterThan(0.05)), () => {
-      const cl = nFlow.g;
+    If(uAtmoOpacity.greaterThan(0.01), () => {
+      const rim = pow(float(1.0).sub(max(float(0.0), dot(geomN, V))), 3.2);
+      const dayLimb = smoothstep(-0.15, 0.5, geomNdl);
       albedo.assign(
         mix(
           albedo,
-          uCloudColor,
-          smoothstep(0.5, 0.76, cl).mul(clamp(uCloudOpacity.mul(0.65), 0.0, 0.72))
+          mix(uAtmoColor, vec3(0.95, 0.98, 1.0), 0.25),
+          rim.mul(dayLimb).mul(clamp(uAtmoOpacity.mul(0.32), 0.0, 0.24))
         )
       );
     });
-  });
 
-  const nightMask = smoothstep(0.14, -0.18, dot(geomN, L));
-  If(uColonyIntensity.greaterThan(0.01).and(nightMask.greaterThan(0.005)), () => {
-    const rawCity = float(0.0).toVar();
-    If(uHasTexture.greaterThan(0.5), () => {
-      rawCity.assign(data.a);
-    }).Else(() => {
-      const latMask = mix(
-        float(1.0).sub(smoothstep(0.66, 0.88, abs(p.y))),
-        1.0,
-        smoothstep(42.0, 58.0, uEffectiveTiltDeg)
-      );
-      const region = smoothstep(0.38, 0.72, nMacro.b);
-      const hubs = pow(smoothstep(0.56, 0.84, nDetail.a), 1.35);
-      rawCity.assign(hubs.mul(1.25).mul(float(0.32).add(region.mul(0.68))).mul(latMask));
-    });
-    const cityMask = smoothstep(float(0.9).sub(uColonyIntensity.mul(0.76)), 0.99, rawCity);
-    const coreGlow = pow(cityMask, 2.2);
-    const cityCol = mix(uCityColor, vec3(1.0, 0.97, 0.91), coreGlow.mul(0.62));
-    emissive.addAssign(cityCol.mul(cityMask.mul(1.15).add(coreGlow.mul(0.95))).mul(nightMask));
-  });
+    const nightMask = smoothstep(0.14, -0.18, geomNdl);
+    If(
+      uColonyIntensity
+        .greaterThan(0.01)
+        .and(uSimplified.lessThanEqual(0.5))
+        .and(nightMask.greaterThan(0.005)),
+      () => {
+        const eqBand = float(1.0).sub(smoothstep(0.45, 0.88, abs(p.y)));
+        emissive.addAssign(
+          uCityColor.mul(eqBand).mul(uColonyIntensity.mul(0.16)).mul(nightMask)
+        );
+      }
+    );
   });
 
   const litColor = albedo.mul(float(0.025).add(ndl.mul(1.28))).add(vec3(spec)).add(emissive);

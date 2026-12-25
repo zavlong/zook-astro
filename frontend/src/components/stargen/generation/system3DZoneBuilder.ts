@@ -3,6 +3,7 @@
  */
 
 import type { RealisticPlanetaryZone } from '../../../core/data/starSystemData';
+import { getMoonVisualColor, getPlanetVisualColor } from '../../../core/data/starSystemHelpers';
 import type { RealisticStarNode } from '../../../types/astrophysics';
 import { derivePlanetarySurfaceVisualPalette } from '../surface/surfaceGenMath';
 import {
@@ -221,7 +222,7 @@ export function buildZoneSpec(
         initialMeanAnomaly: mRand() * Math.PI * 2,
         angularSpeedRadPerYr: getMoonAngularVelRadPerYr(moon, moonIdx),
         visualRadius: mRad,
-        baseColorHex: mPalette.baseColorHex,
+        baseColorHex: mPalette.baseColorHex || getMoonVisualColor(moon),
         secondColorHex: mPalette.secondColorHex,
         oceanColorHex: mPalette.oceanColorHex,
         iceCapColorHex: mPalette.iceCapColorHex,
@@ -338,7 +339,7 @@ export function buildZoneSpec(
         : clamp3D(8 / Math.max(6, Math.abs(body.rotationHours || 24)), 0.12, 1.4),
       isTidallyLocked,
       visualRadius,
-      baseColorHex: palette.baseColorHex,
+      baseColorHex: palette.baseColorHex || getPlanetVisualColor(body),
       secondColorHex: palette.secondColorHex,
       oceanColorHex: palette.oceanColorHex,
       iceCapColorHex: palette.iceCapColorHex,

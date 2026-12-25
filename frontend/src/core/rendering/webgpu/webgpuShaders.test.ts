@@ -478,4 +478,31 @@ describe('TSL Black Hole, Nebula, Jets, Station, SkyDome & Sector Materials', ()
       sharedGeometry.removeEventListener('dispose', onGeometryDispose);
     }
   });
+
+  it('uses one shared pipeline for untextured planet-class shaded fallbacks', () => {
+    const classes = [
+      { baseColorHex: '#d4a373', secondColorHex: '#8d5524', gasFrac: 0.85 },
+      { baseColorHex: '#38bdf8', secondColorHex: '#1d4ed8', isIceGiant: true, gasFrac: 0.4 },
+      { baseColorHex: '#27272a', secondColorHex: '#18181b', oceanColorHex: '#f97316', hasLava: true, oceanCoverage: 0.6 },
+      { baseColorHex: '#22c55e', secondColorHex: '#15803d', oceanColorHex: '#0284c7', hasOcean: true, oceanCoverage: 0.7 },
+      { baseColorHex: '#bae6fd', secondColorHex: '#7dd3fc', iceCapColorHex: '#f0f9ff', isIcy: true, iceFrac: 0.7 },
+      { baseColorHex: '#a8a29e', secondColorHex: '#57534e' },
+    ];
+
+    const handles = classes.map((cfg) =>
+      createTSLOrreryPlanetMaterial({
+        albedoMap: DUMMY_ALBEDO_TEXTURE,
+        dataMap: DUMMY_DATA_TEXTURE,
+        hasTexture: false,
+        ...cfg,
+      })
+    );
+
+    const expectedKey = handles[0].material.customProgramCacheKey();
+    for (const h of handles) {
+      expect(h.uniforms.hasTexture.value).toBe(0);
+      expect(h.material.customProgramCacheKey()).toBe(expectedKey);
+      h.dispose();
+    }
+  });
 });
