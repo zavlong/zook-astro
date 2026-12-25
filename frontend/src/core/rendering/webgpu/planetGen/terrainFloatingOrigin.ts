@@ -14,10 +14,13 @@ export type Vec3 = [number, number, number];
 export type TerrainCameraMode = 'overview' | 'first-person';
 
 export const TERRAIN_ELEVATION_SCALE_M = 12000.0;
-export const DEFAULT_SNAP_THRESHOLD_M = 64.0;
-export const DEFAULT_PATCH_GRID_N = 160;
-export const DEFAULT_PATCH_INNER_SPAN_M = 3200.0;
+export const DEFAULT_SNAP_THRESHOLD_M = 16.0;
+export const DEFAULT_PATCH_GRID_N = 320;
+export const DEFAULT_PATCH_INNER_SPAN_M = 640.0;
+export const DEFAULT_PATCH_MID_SPAN_M = 11000.0;
 export const DEFAULT_PATCH_OUTER_SPAN_M = 160000.0;
+export const CENTER_HEIGHT_HALF = 5;
+export const CENTER_HEIGHT_SIDE = CENTER_HEIGHT_HALF * 2 + 1;
 
 export interface TangentFrame {
   /** Unit sphere outward normal at the patch origin (`up === anchorDir`). */
@@ -34,6 +37,8 @@ export interface TerrainPatchMeshData {
   /** Packed `(dxEast, dzNorth)` pairs in meters (`Float32Array`, stride 2 floats). */
   vertices: Float32Array;
   indices: Uint32Array;
+  /** Exact 1D coordinates (m) of the `11×11` center height readback window. */
+  centerGridCoords: Float32Array;
   vertexCount: number;
   indexCount: number;
   gridN: number;
@@ -167,8 +172,9 @@ export function tangentFrameToLatLonDeg(
 }
 
 /**
- * Exact elevation-to-meters contract matching Stage 3 `queryPlanetPointGpu` (`elevScaleKm = 12.0`).
- * Ocean surfaces sit flat at `0 m` while underwater depth continues to drive ocean shading.
+ * Exact elevation-to-meters contract matching `terrainPatchCompute.wgsl` (`elevScaleKm = 12.0`).
+ * Liquid worlds use a smooth hypsometric coastal shelf curve so beaches slope gently into `0 m`
+ * water before rising into highlands and peaks; dry/airless worlds keep linear scaling.
  */
 export function elevationToGroundMeters(
   elevation: number,
@@ -177,39 +183,59 @@ export function elevationToGroundMeters(
   isNoSurface: boolean
 ): number {
   if (isNoSurface) return 0;
-  if (hasLiquid && seaLevel > 0.001 && elevation <= seaLevel) return 0;
+  if (hasLiquid && seaLevel > 0.001) {
+    if (elevation <= seaLevel) return 0;
+    const altNorm = Math.max(0, Math.min(1, (elevation - seaLevel) / Math.max(0.01, 1 - seaLevel)));
+    return altNorm * (0.22 + 0.78 * altNorm) * TERRAIN_ELEVATION_SCALE_M;
+  }
   return ((elevation - seaLevel) / Math.max(0.01, 1 - seaLevel)) * TERRAIN_ELEVATION_SCALE_M;
 }
 
 /**
- * Builds one static watertight cubic-warped grid storing `(dxEast, dzNorth)` offsets in meters.
- * Dense near `(0, 0)` (~25–60 m cell spacing) expanding smoothly to `±outerSpanM` horizon.
+ * Builds one static watertight quintic-warped grid storing `(dxEast, dzNorth)` offsets in meters.
+ * Ultra-dense near `(0, 0)` (~4.0 m cell spacing at default 320×320) expanding smoothly
+ * to `±outerSpanM` horizon without losing outer LOD coverage.
  */
 export function createTerrainPatchMesh(
   gridN: number = DEFAULT_PATCH_GRID_N,
   innerSpanM: number = DEFAULT_PATCH_INNER_SPAN_M,
-  outerSpanM: number = DEFAULT_PATCH_OUTER_SPAN_M
+  outerSpanM: number = DEFAULT_PATCH_OUTER_SPAN_M,
+  midSpanM: number = DEFAULT_PATCH_MID_SPAN_M
 ): TerrainPatchMeshData {
-  const n = Math.max(8, Math.floor(gridN));
+  const n = Math.max(12, Math.floor(gridN));
   const rowStride = n + 1;
   const vertexCount = rowStride * rowStride;
   const vertices = new Float32Array(vertexCount * 2);
   const indices = new Uint32Array(n * n * 6);
+  const centerGridCoords = new Float32Array(CENTER_HEIGHT_SIDE);
 
-  const warp = (t: number): number => {
-    const a = Math.abs(t);
-    return Math.sign(t) * (innerSpanM * a + (outerSpanM - innerSpanM) * a * a * a);
+  const mid = Math.min(midSpanM, Math.max(0, outerSpanM - innerSpanM));
+  const outerTerm = Math.max(0, outerSpanM - innerSpanM - mid);
+
+  const warpMag = (s: number): number => {
+    const s3 = s * s * s;
+    return innerSpanM * s + mid * s3 + outerTerm * s3 * s * s;
   };
+  const warp = (t: number): number => Math.sign(t) * warpMag(Math.abs(t));
 
   let vIdx = 0;
   for (let iz = 0; iz <= n; iz++) {
     const tz = (iz / n) * 2 - 1;
-    const dz = warp(tz);
     for (let ix = 0; ix <= n; ix++) {
       const tx = (ix / n) * 2 - 1;
-      vertices[vIdx++] = warp(tx);
-      vertices[vIdx++] = dz;
+      // Isotropic concentric-square radial max-norm warp: keeps cells near-square
+      // everywhere (no 625:1 needle slivers along X=0 or Z=0 centerlines).
+      const s = Math.max(Math.abs(tx), Math.abs(tz));
+      const scale = s > 1e-9 ? warpMag(s) / s : innerSpanM;
+      vertices[vIdx++] = tx * scale;
+      vertices[vIdx++] = tz * scale;
     }
+  }
+
+  const centerIdx = Math.floor(n / 2);
+  for (let i = 0; i < CENTER_HEIGHT_SIDE; i++) {
+    const t = ((centerIdx - CENTER_HEIGHT_HALF + i) / n) * 2 - 1;
+    centerGridCoords[i] = warp(t);
   }
 
   let iIdx = 0;
@@ -229,7 +255,58 @@ export function createTerrainPatchMesh(
     }
   }
 
-  return { vertices, indices, vertexCount, indexCount: indices.length, gridN: n };
+  return { vertices, indices, centerGridCoords, vertexCount, indexCount: indices.length, gridN: n };
+}
+
+/**
+ * Bilinearly samples the baked `11×11` center height window (`heights` indexed by
+ * `iz * side + ix`) at local `(eastM, northM)` offset, clamping cleanly inside bounds.
+ */
+export function sampleCenterHeightBilinear(
+  heights: Float32Array,
+  coords: Float32Array,
+  eastM: number,
+  northM: number
+): number {
+  const side = coords.length;
+  if (side < 2 || heights.length < side * side) return 0;
+
+  const minC = coords[0];
+  const maxC = coords[side - 1];
+  const e = Math.max(minC, Math.min(maxC, eastM));
+  const n = Math.max(minC, Math.min(maxC, northM));
+
+  let ix = 0;
+  while (ix < side - 2 && coords[ix + 1] < e) ix++;
+  let iz = 0;
+  while (iz < side - 2 && coords[iz + 1] < n) iz++;
+
+  const dx = coords[ix + 1] - coords[ix];
+  const dz = coords[iz + 1] - coords[iz];
+  const tx = dx > 1e-6 ? Math.max(0, Math.min(1, (e - coords[ix]) / dx)) : 0;
+  const tz = dz > 1e-6 ? Math.max(0, Math.min(1, (n - coords[iz]) / dz)) : 0;
+
+  const h00 = heights[iz * side + ix];
+  const h10 = heights[iz * side + ix + 1];
+  const h01 = heights[(iz + 1) * side + ix];
+  const h11 = heights[(iz + 1) * side + ix + 1];
+
+  const h0 = h00 + (h10 - h00) * tx;
+  const h1 = h01 + (h11 - h01) * tx;
+  return h0 + (h1 - h0) * tz;
+}
+
+/**
+ * Computes exact `f64` `(anchorDir * planetRadiusM) mod periodM` wrapped into `[0, periodM)`
+ * so snap-invariant periodic fragment noise never swims or loses `f32` precision at any radius.
+ */
+export function computeAnchorMetricMod(
+  anchorDir: Vec3,
+  planetRadiusM: number,
+  periodM: number = 1024
+): Vec3 {
+  const modPos = (v: number): number => (((v * planetRadiusM) % periodM) + periodM) % periodM;
+  return [modPos(anchorDir[0]), modPos(anchorDir[1]), modPos(anchorDir[2])];
 }
 
 /** Column-major WebGPU perspective matrix mapping depth strictly to `[0, 1]`. */

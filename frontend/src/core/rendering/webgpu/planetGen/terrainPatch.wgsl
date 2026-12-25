@@ -1,6 +1,6 @@
 // Zook Astro — Stage 5 Unified Close-Up Terrain Patch Shader (WGSL)
 //
-// Concatenated after `samplePlanet.wgsl` at shader compile time so `fbm3D` /
+// Concatenated after `samplePlanet.wgsl` at shader compile time so `hash3f` /
 // `noise3D` are reused directly (`samplePlanet` itself runs in the 1× compute
 // bake pass `terrainPatchCompute.wgsl` and is dead-code-eliminated here).
 //
@@ -44,11 +44,43 @@ struct TerrainUniforms {
   skyHorizon: vec4<f32>,
   // 368..383 (fogMaxDistM, microReliefScaleM, gridStride, pad)
   extra: vec4<f32>,
+  // 384..399 (.xyz = f64 (anchorDir * R) mod 1024, .w = 1024.0)
+  anchorMetricMod: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
 @group(0) @binding(1) var<storage, read> patchXZ: array<vec2<f32>>;
 @group(0) @binding(2) var<storage, read> bakedSamples: array<vec4<f32>>;
+
+// Seamless power-of-two periodic 3D value noise using bitwise wrap (`& mask`).
+// Eliminates negative-modulo edge cases and stays 100% locked across 16 m anchor snaps.
+fn noise3DPeriodic(p: vec3<f32>, mask: i32, seed: u32) -> f32 {
+  let i = floor(p);
+  let f = p - i;
+  let uq = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+
+  let ix0 = i32(i.x) & mask;
+  let iy0 = i32(i.y) & mask;
+  let iz0 = i32(i.z) & mask;
+  let ix1 = (ix0 + 1) & mask;
+  let iy1 = (iy0 + 1) & mask;
+  let iz1 = (iz0 + 1) & mask;
+
+  let n000 = hash3f(ix0, iy0, iz0, seed);
+  let n100 = hash3f(ix1, iy0, iz0, seed);
+  let n010 = hash3f(ix0, iy1, iz0, seed);
+  let n110 = hash3f(ix1, iy1, iz0, seed);
+  let n001 = hash3f(ix0, iy0, iz1, seed);
+  let n101 = hash3f(ix1, iy0, iz1, seed);
+  let n011 = hash3f(ix0, iy1, iz1, seed);
+  let n111 = hash3f(ix1, iy1, iz1, seed);
+
+  let nx00 = mix(n000, n100, uq.x);
+  let nx10 = mix(n010, n110, uq.x);
+  let nx01 = mix(n001, n101, uq.x);
+  let nx11 = mix(n011, n111, uq.x);
+  return mix(mix(nx00, nx10, uq.y), mix(nx01, nx11, uq.y), uq.z);
+}
 
 struct VSOut {
   @builtin(position) pos: vec4<f32>,
@@ -56,6 +88,7 @@ struct VSOut {
   @location(1) normalLocal: vec3<f32>,
   @location(2) sampleXYZ: vec3<f32>, // (elevation, temperatureK, moisture) — NO cloud .w
   @location(3) dir3D: vec3<f32>,
+  @location(4) metricPos: vec3<f32>,
 };
 
 @vertex
@@ -76,13 +109,19 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VSOut {
   let xz = patchXZ[vid];
   let s4 = bakedSamples[vid];
 
-  // Finite-difference normals directly from the baked height grid (zero drift)
-  let dxSpan = max(1.0, patchXZ[idxR].x - patchXZ[idxL].x);
-  let dzSpan = max(1.0, patchXZ[idxU].y - patchXZ[idxD].y);
-  let dhdx = (bakedSamples[idxR].w - bakedSamples[idxL].w) / dxSpan;
-  let dhdz = (bakedSamples[idxU].w - bakedSamples[idxD].w) / dzSpan;
-  // Right-handed render frame (+X=east, +Y=up, -Z=north)
-  let nLocal = normalize(vec3<f32>(-dhdx, 1.0, dhdz));
+  // Exact 3D tangent cross-product normals (handles concentric-square diagonals identically)
+  let pL = patchXZ[idxL];
+  let pR = patchXZ[idxR];
+  let pD = patchXZ[idxD];
+  let pU = patchXZ[idxU];
+  let hL = bakedSamples[idxL].w;
+  let hR = bakedSamples[idxR].w;
+  let hD = bakedSamples[idxD].w;
+  let hU = bakedSamples[idxU].w;
+  let tX = vec3<f32>(pR.x - pL.x, hR - hL, -(pR.y - pL.y));
+  let tZ = vec3<f32>(pU.x - pD.x, hU - hD, -(pU.y - pD.y));
+  let rawN = cross(tX, tZ);
+  let nLocal = select(vec3<f32>(0.0, 1.0, 0.0), normalize(rawN), length(rawN) > 1e-5);
 
   let invR = 1.0 / max(u.anchorDir.w, 1000.0);
   let dir3D = normalize(
@@ -101,6 +140,8 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VSOut {
   out.normalLocal = nLocal;
   out.sampleXYZ = s4.xyz;
   out.dir3D = dir3D;
+  out.metricPos =
+    u.anchorMetricMod.xyz + u.east.xyz * xz.x + u.north.xyz * xz.y + u.anchorDir.xyz * s4.w;
   return out;
 }
 
@@ -117,48 +158,147 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let isMolten = u.flags.z;
   let isNoSurface = u.flags.w;
 
-  // Shared Stage 3 smoothstep() biome blending (strictly cloud-free on ground!)
+  let dist = length(in.relPos);
+  var N = normalize(in.normalLocal);
+  let slope = clamp(1.0 - max(0.0, N.y), 0.0, 1.0);
+  let cliffMask = smoothstep(0.14, 0.42, slope);
+
+  // Unified crisp shoreline + 6-zone ecological biome transitions (strictly cloud-free on ground!)
   let hasOceanNow = hasLiquid * step(0.001, seaLevel);
-  let oceanMask = (1.0 - smoothstep(seaLevel - 0.016, seaLevel + 0.016, elev)) * hasOceanNow;
+  let hasFreeze = step(1.0, freezingK) * (1.0 - isMolten);
+  let oceanMask = (1.0 - smoothstep(seaLevel - 0.0012, seaLevel + 0.0012, elev)) * hasOceanNow;
   let altNorm = clamp((elev - seaLevel) / max(0.01, 1.0 - seaLevel), 0.0, 1.0);
-  let iceMask =
-    (1.0 - smoothstep(freezingK - 7.0, freezingK + 5.0, tempK)) *
-    step(1.0, freezingK) *
-    (1.0 - isMolten);
-  let floraMask =
-    smoothstep(0.32, 0.62, moist) *
-    (1.0 - smoothstep(0.52, 0.78, altNorm)) *
-    (1.0 - iceMask) *
-    hasBiosphere;
-
   let depthNorm = clamp((seaLevel - elev) / max(0.01, seaLevel), 0.0, 1.0);
-  let oceanCol = mix(u.oceanShallow.rgb, u.oceanDeep.rgb, smoothstep(0.0, 0.75, depthNorm));
-  var landCol = mix(u.landLow.rgb, u.landHigh.rgb, smoothstep(0.22, 0.85, altNorm));
-  landCol = mix(landCol, u.flora.rgb, floraMask);
-  landCol = mix(landCol, u.ice.rgb, iceMask);
 
-  // Subtle high-frequency mineral/soil grain on solid ground for close-up readability
-  let grain = fbm3D(in.dir3D * 4200.0, u.planet.planetSeed + 2029u, 3);
-  landCol = landCol * (0.86 + grain * 0.28);
+  // Two-stage bathymetry: luminous shallow coastal shelf -> mid-ocean -> oceanDeep
+  let shallowShelf = 1.0 - smoothstep(0.0, 0.18, depthNorm);
+  let oceanBase = mix(u.oceanShallow.rgb, u.oceanDeep.rgb, smoothstep(0.04, 0.72, depthNorm));
+  let oceanShelfCol = mix(oceanBase, u.oceanShallow.rgb * 1.15, shallowShelf * 0.55);
 
-  var biomeCol = mix(landCol, mix(oceanCol, u.ice.rgb, iceMask * 0.88 * (1.0 - isMolten)), oceanMask);
+  // Two-stage sea-ice transition (thin translucent pack ice -> thick bright pack ice)
+  let seaIceMask = (1.0 - smoothstep(freezingK - 18.0, freezingK + 4.0, tempK)) * hasFreeze;
+  let thinIceCol = mix(u.oceanShallow.rgb, u.ice.rgb, 0.58);
+  let seaIceCol = mix(thinIceCol, u.ice.rgb, smoothstep(0.45, 1.0, seaIceMask));
+  let waterCol = mix(oceanShelfCol, seaIceCol, smoothstep(0.0, 0.55, seaIceMask));
+
+  // Moisture- & altitude-coupled snowpack / glacier (no ruler-straight white walls)
+  let snowBase = (1.0 - smoothstep(freezingK - 22.0, freezingK + 6.0, tempK)) * hasFreeze;
+  let alpineSnow =
+    smoothstep(0.55, 0.88, altNorm) *
+    (1.0 - smoothstep(freezingK - 6.0, freezingK + 18.0, tempK)) *
+    hasFreeze;
+  let landSnowMask = clamp(
+    snowBase * (0.42 + 0.68 * smoothstep(0.08, 0.55, moist)) + alpineSnow * 0.72,
+    0.0,
+    1.0
+  );
+
+  // 6-zone ecological progression: coastal beach -> desert -> savanna/scrub -> lush/boreal -> tundra -> snowpack
+  let aridMask =
+    (1.0 - smoothstep(0.10, 0.38, moist)) *
+    smoothstep(freezingK - 4.0, freezingK + 22.0, tempK);
+  let scrubMask =
+    smoothstep(0.16, 0.42, moist) *
+    (1.0 - smoothstep(0.45, 0.72, moist)) *
+    (1.0 - smoothstep(0.42, 0.72, altNorm)) *
+    hasBiosphere;
+  let lushMask =
+    smoothstep(0.36, 0.72, moist) *
+    (1.0 - smoothstep(0.46, 0.76, altNorm)) *
+    hasBiosphere;
+  let coolFloraT = (1.0 - smoothstep(freezingK - 2.0, freezingK + 20.0, tempK)) * hasFreeze;
+  let floraShade = mix(u.flora.rgb, u.flora.rgb * 0.68 + u.landHigh.rgb * 0.16, coolFloraT * 0.75);
+  let tundraMask = (1.0 - smoothstep(freezingK - 8.0, freezingK + 14.0, tempK)) * hasFreeze;
+  let beachMask =
+    (1.0 - smoothstep(0.0, 0.045, altNorm)) *
+    hasOceanNow *
+    (1.0 - isMolten) *
+    (1.0 - landSnowMask * 0.7);
+  let wetShoreMask = (1.0 - smoothstep(0.0, 0.008, altNorm)) * hasOceanNow * (1.0 - isMolten) * (1.0 - seaIceMask);
+
+  let desertCol = u.landLow.rgb * vec3<f32>(1.16, 1.06, 0.86);
+  let sandTint = mix(u.landLow.rgb * 1.18, vec3<f32>(0.78, 0.73, 0.59), 0.45);
+  var landCol = mix(u.landLow.rgb, desertCol, aridMask * (1.0 - landSnowMask));
+  landCol = mix(landCol, u.landHigh.rgb, smoothstep(0.26, 0.84, altNorm));
+  landCol = mix(landCol, mix(u.landLow.rgb, floraShade, 0.46), scrubMask * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.8));
+  landCol = mix(landCol, floraShade, lushMask * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.85));
+  landCol = mix(landCol, sandTint, beachMask * 0.72);
+  landCol = landCol * (1.0 - wetShoreMask * 0.28);
+  landCol = mix(landCol, mix(u.landHigh.rgb * 0.82, u.ice.rgb * 0.76, 0.42), tundraMask * 0.60);
+  landCol = mix(landCol, u.ice.rgb, landSnowMask * (1.0 - cliffMask * 0.65));
+
+  // Snap-invariant periodic metric detail (16 m, 4 m, 1 m) locked to planetary surface
+  let mp = in.metricPos;
+  let seed = u.planet.planetSeed;
+  let fade16 = 1.0 - smoothstep(4500.0, 18000.0, dist);
+  let fade4 = 1.0 - smoothstep(320.0, 3200.0, dist);
+  let fade1 = 1.0 - smoothstep(20.0, 420.0, dist);
+
+  let n16 = noise3DPeriodic(mp * 0.0625, 63, seed + 5101u) - 0.5;
+  var n4: f32 = 0.0;
+  var n1: f32 = 0.0;
+  if (fade4 > 0.005) {
+    n4 = noise3DPeriodic(mp * 0.25, 255, seed + 6101u) - 0.5;
+  }
+  if (fade1 > 0.005) {
+    n1 = noise3DPeriodic(mp, 1023, seed + 7103u) - 0.5;
+  }
+
+  // Exposed bedrock strata on steep slopes
+  if (cliffMask > 0.01 && isNoSurface < 0.5) {
+    let strataBand = sin(mp.y * 0.14 + n16 * 5.0 + n4 * 1.8) * 0.5 + 0.5;
+    let bedrock = mix(u.landLow.rgb * 0.72, u.landHigh.rgb * 0.85, strataBand);
+    landCol = mix(landCol, bedrock, cliffMask * 0.88);
+  }
+
+  let albedoDetail = n16 * 0.24 * fade16 + n4 * 0.18 * fade4 + n1 * 0.12 * fade1;
+  landCol = landCol * clamp(1.0 + albedoDetail, 0.70, 1.30);
+
+  // Delicate shoreline surf / foam ribbon right along the water's edge
+  let surfBand =
+    (1.0 - smoothstep(0.0, 0.0016, abs(elev - seaLevel))) *
+    hasOceanNow *
+    (1.0 - isMolten) *
+    (1.0 - seaIceMask) *
+    (0.55 + 0.45 * sin(u.cameraMeta.w * 1.4 + n16 * 8.0 + n4 * 3.0));
+  var biomeCol = mix(landCol, waterCol, oceanMask);
+  biomeCol = mix(biomeCol, mix(u.ice.rgb, vec3<f32>(0.94, 0.97, 1.0), 0.5), surfBand * 0.58);
+  let iceMask = max(seaIceMask, landSnowMask);
+  let oceanCol = oceanBase;
   if (isNoSurface > 0.5) {
     let bandT = smoothstep(0.28, 0.72, sin(in.dir3D.y * 18.0 + elev * 6.0) * 0.5 + 0.5);
     biomeCol = mix(u.oceanDeep.rgb, u.landLow.rgb, bandT);
   }
 
-  let dist = length(in.relPos);
-  let L = normalize(u.sunDir.xyz);
-  let V = normalize(-in.relPos);
-  var N = normalize(in.normalLocal);
+  // Close-up fragment micro-normal relief on solid land (zero shimmer at horizon)
+  if (oceanMask < 0.8 && isNoSurface < 0.5 && fade16 > 0.005) {
+    let landW = 1.0 - oceanMask;
+    let eDir = u.east.xyz;
+    let nDir = u.north.xyz;
+    var gX: f32 = 0.0;
+    var gZ: f32 = 0.0;
 
-  // Close-up fragment micro-normal relief on solid land (never shifts vertex height)
-  if (oceanMask < 0.8 && isNoSurface < 0.5 && dist < 24000.0) {
-    let detailFade = (1.0 - smoothstep(600.0, 22000.0, dist)) * (1.0 - oceanMask);
-    let g0 = fbm3D(in.dir3D * 3800.0, u.planet.planetSeed + 2029u, 3);
-    let gE = fbm3D((in.dir3D + u.east.xyz * 0.00018) * 3800.0, u.planet.planetSeed + 2029u, 3);
-    let gN = fbm3D((in.dir3D + u.north.xyz * 0.00018) * 3800.0, u.planet.planetSeed + 2029u, 3);
-    N = normalize(N + vec3<f32>((g0 - gE) * 1.4, 0.0, (gN - g0) * 1.4) * detailFade);
+    if (fade16 > 0.005) {
+      let s16 = 0.0625;
+      let gx = noise3DPeriodic((mp + eDir * 2.0) * s16, 63, seed + 5101u) - 0.5 - n16;
+      let gz = noise3DPeriodic((mp + nDir * 2.0) * s16, 63, seed + 5101u) - 0.5 - n16;
+      gX = gX - gx * 0.95 * fade16;
+      gZ = gZ + gz * 0.95 * fade16;
+    }
+    if (fade4 > 0.005) {
+      let s4f = 0.25;
+      let gx = noise3DPeriodic((mp + eDir * 0.75) * s4f, 255, seed + 6101u) - 0.5 - n4;
+      let gz = noise3DPeriodic((mp + nDir * 0.75) * s4f, 255, seed + 6101u) - 0.5 - n4;
+      gX = gX - gx * 1.15 * fade4;
+      gZ = gZ + gz * 1.15 * fade4;
+    }
+    if (fade1 > 0.005) {
+      let gx = noise3DPeriodic(mp + eDir * 0.25, 1023, seed + 7103u) - 0.5 - n1;
+      let gz = noise3DPeriodic(mp + nDir * 0.25, 1023, seed + 7103u) - 0.5 - n1;
+      gX = gX - gx * 0.95 * fade1;
+      gZ = gZ + gz * 0.95 * fade1;
+    }
+    N = normalize(N + vec3<f32>(gX, 0.0, gZ) * landW);
   }
 
   // Organic crossed noise ripples on open liquid oceans (no parallel stripe banding)
@@ -168,14 +308,16 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       let t = u.cameraMeta.w * 0.55;
       let p1 = in.dir3D * 9500.0 + vec3<f32>(t * 0.65, 0.0, -t * 0.42);
       let p2 = in.dir3D * 19000.0 + vec3<f32>(-t * 0.48, t * 0.31, t * 0.55);
-      let w1 = noise3D(p1, u.planet.planetSeed + 3109u) - 0.5;
-      let w2 = noise3D(p2, u.planet.planetSeed + 4211u) - 0.5;
+      let w1 = noise3D(p1, seed + 3109u) - 0.5;
+      let w2 = noise3D(p2, seed + 4211u) - 0.5;
       let wx = (w1 * 0.6 + w2 * 0.4) * 0.09 * waveFade;
       let wz = (w2 * 0.6 - w1 * 0.4) * 0.09 * waveFade;
       N = normalize(mix(N, normalize(vec3<f32>(wx, 1.0, wz)), oceanMask * 0.75 * waveFade));
     }
   }
 
+  let L = normalize(u.sunDir.xyz);
+  let V = normalize(-in.relPos);
   let ndl = max(0.0, dot(N, L));
   let dayFactor = smoothstep(-0.14, 0.28, L.y);
   let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
@@ -196,10 +338,16 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     lit = max(lit, oceanCol * oceanMask * 1.05);
   }
 
-  // Aerial perspective distance fog into horizon color (scaled by atmosphere opacity)
+  // Gentle highlight roll-off so sunlit glacial ice slopes keep crisp shading detail
+  lit = lit / (vec3<f32>(0.88) + lit * 0.32);
+
+  // Aerial perspective distance fog + seamless far-edge horizon blend
   let fogT = smoothstep(u.extra.x * 0.14, u.extra.x, dist);
-  let fogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
-  lit = mix(lit, fogColor, fogT * clamp(atmo * 0.92, 0.0, 0.92));
+  let edgeFade = smoothstep(138000.0, 158000.0, dist);
+  let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
+  let horizonFallback = mix(vec3<f32>(0.012, 0.018, 0.036), atmoFogColor, clamp(atmo, 0.0, 1.0));
+  lit = mix(lit, atmoFogColor, fogT * clamp(atmo * 0.92, 0.0, 0.92));
+  lit = mix(lit, horizonFallback, edgeFade);
 
   return vec4<f32>(lit, 1.0);
 }

@@ -1,17 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CENTER_HEIGHT_SIDE,
   DEFAULT_PATCH_GRID_N,
   DEFAULT_PATCH_OUTER_SPAN_M,
+  DEFAULT_SNAP_THRESHOLD_M,
   TERRAIN_ELEVATION_SCALE_M,
   advanceAndRecenterTangentFrame,
   buildLookAtMatrix,
   buildPerspectiveMatrix,
+  computeAnchorMetricMod,
   computeSunDirLocal,
   createTangentFrameFromLatLon,
   createTerrainPatchMesh,
   elevationToGroundMeters,
   invertMat4,
   multiplyMat4,
+  sampleCenterHeightBilinear,
   tangentFrameToLatLonDeg,
 } from './terrainFloatingOrigin';
 
@@ -68,20 +72,43 @@ describe('Stage 5 floating-origin tangent frame & terrain patch mesh', () => {
     expect(ll.lon).toBeCloseTo((10_000 / radiusM) * (180 / Math.PI), 4);
   });
 
-  it('matches Stage 3 elevation-to-meters parity contract', () => {
+  it('applies hypsometric coastal shelves on liquid worlds while keeping dry worlds linear', () => {
     expect(elevationToGroundMeters(0.25, 0.5, true, false)).toBe(0);
     expect(elevationToGroundMeters(0.5, 0.5, true, false)).toBe(0);
     expect(elevationToGroundMeters(1.0, 0.5, true, false)).toBeCloseTo(TERRAIN_ELEVATION_SCALE_M, 5);
-    expect(elevationToGroundMeters(0.75, 0.5, true, false)).toBeCloseTo(TERRAIN_ELEVATION_SCALE_M * 0.5, 5);
+    expect(elevationToGroundMeters(0.75, 0.5, true, false)).toBeCloseTo(
+      0.5 * (0.22 + 0.78 * 0.5) * TERRAIN_ELEVATION_SCALE_M,
+      5
+    );
+    // Gentle coastal shelf: altNorm = 0.05 stays under 200 m instead of forming a 600 m cliff
+    expect(elevationToGroundMeters(0.525, 0.5, true, false)).toBeLessThan(200);
+    // Dry/airless worlds keep linear scaling
+    expect(elevationToGroundMeters(0.75, 0.5, false, false)).toBeCloseTo(TERRAIN_ELEVATION_SCALE_M * 0.5, 5);
     expect(elevationToGroundMeters(0.8, 0.5, false, true)).toBe(0);
   });
 
-  it('builds a watertight cubic-warped patch mesh and valid WebGPU [0, 1] matrices', () => {
+  it('builds a watertight quintic-warped patch mesh with ~4 m near spacing and valid WebGPU [0, 1] matrices', () => {
     const mesh = createTerrainPatchMesh(DEFAULT_PATCH_GRID_N);
     expect(mesh.vertexCount).toBe((DEFAULT_PATCH_GRID_N + 1) * (DEFAULT_PATCH_GRID_N + 1));
     expect(mesh.indexCount).toBe(DEFAULT_PATCH_GRID_N * DEFAULT_PATCH_GRID_N * 6);
     expect(mesh.vertices[0]).toBeCloseTo(-DEFAULT_PATCH_OUTER_SPAN_M, 1);
     expect(mesh.vertices[mesh.vertices.length - 1]).toBeCloseTo(DEFAULT_PATCH_OUTER_SPAN_M, 1);
+
+    expect(mesh.centerGridCoords.length).toBe(CENTER_HEIGHT_SIDE);
+    const innerCellSpacing = mesh.centerGridCoords[6] - mesh.centerGridCoords[5];
+    expect(innerCellSpacing).toBeLessThan(5.0);
+    expect(mesh.centerGridCoords[CENTER_HEIGHT_SIDE - 1]).toBeGreaterThan(DEFAULT_SNAP_THRESHOLD_M);
+    expect(mesh.centerGridCoords[0]).toBeLessThan(-DEFAULT_SNAP_THRESHOLD_M);
+
+    // Confirm isotropic spacing far from origin along X=0 (no separable-warp needle slivers)
+    const stride = DEFAULT_PATCH_GRID_N + 1;
+    const izFar = Math.round(DEFAULT_PATCH_GRID_N * 0.9); // tz = 0.8
+    const ixCenter = Math.floor(DEFAULT_PATCH_GRID_N / 2); // tx = 0.0
+    const farDx = Math.abs(
+      mesh.vertices[(izFar * stride + ixCenter + 1) * 2] -
+        mesh.vertices[(izFar * stride + ixCenter) * 2]
+    );
+    expect(farDx).toBeGreaterThan(200.0);
 
     const proj = buildPerspectiveMatrix((52 * Math.PI) / 180, 16 / 9, 0.5, 220000);
     const view = buildLookAtMatrix([0, 0, 0], [0, 0, -1], [0, 1, 0]);
@@ -96,5 +123,33 @@ describe('Stage 5 floating-origin tangent frame & terrain patch mesh', () => {
 
     const sunNoon = computeSunDirLocal(90);
     expect(sunNoon[1]).toBeGreaterThan(0.7);
+  });
+
+  it('bilinearly interpolates linear center height planes and clamps safely at bounds', () => {
+    const coords = new Float32Array([-20, -10, 0, 10, 20]);
+    const side = coords.length;
+    const heights = new Float32Array(side * side);
+    for (let iz = 0; iz < side; iz++) {
+      for (let ix = 0; ix < side; ix++) {
+        heights[iz * side + ix] = 100 + coords[ix] * 1.5 - coords[iz] * 0.75;
+      }
+    }
+
+    expect(sampleCenterHeightBilinear(heights, coords, 0, 0)).toBeCloseTo(100, 5);
+    expect(sampleCenterHeightBilinear(heights, coords, 4.5, -12.5)).toBeCloseTo(100 + 4.5 * 1.5 + 12.5 * 0.75, 5);
+    expect(sampleCenterHeightBilinear(heights, coords, -999, 999)).toBeCloseTo(100 + -20 * 1.5 - 20 * 0.75, 5);
+  });
+
+  it('keeps anchor metric mod cleanly in [0, periodM) across large radii and negative axes', () => {
+    const mod = computeAnchorMetricMod([-0.57735, 0.57735, -0.57735], 12_742_000, 1024);
+    for (const v of mod) {
+      expect(v).toBeGreaterThanOrEqual(0);
+      expect(v).toBeLessThan(1024);
+    }
+    const modBig = computeAnchorMetricMod([-0.123456, 0.876543, -0.465123], 30_000_000, 1024);
+    for (const v of modBig) {
+      expect(v).toBeGreaterThanOrEqual(0);
+      expect(v).toBeLessThan(1024);
+    }
   });
 });

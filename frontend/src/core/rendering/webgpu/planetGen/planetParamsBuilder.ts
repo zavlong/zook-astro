@@ -485,9 +485,9 @@ export function classifyBiomeFromGpuSample(
         featureName: 'Molten Basin',
       };
     }
-    if (sample.temperatureK <= palette.freezingPointK - 2) {
+    if (palette.freezingPointK > 1 && sample.temperatureK <= palette.freezingPointK - 3) {
       return {
-        biome: 'Polar Sea Ice',
+        biome: sample.temperatureK <= palette.freezingPointK - 14 ? 'Polar Pack Ice' : 'Marginal Sea Ice',
         biomeColor: palette.iceHex,
         isOcean: false,
         featureName: 'Frozen Shelf',
@@ -495,10 +495,10 @@ export function classifyBiomeFromGpuSample(
     }
     const depth = (params.seaLevel - sample.elevation) / Math.max(0.01, params.seaLevel);
     return {
-      biome: depth > 0.55 ? 'Abyssal Ocean Trench' : depth > 0.2 ? 'Deep Ocean' : 'Continental Shelf',
-      biomeColor: depth > 0.2 ? palette.oceanDeepHex : palette.oceanShallowHex,
+      biome: depth > 0.55 ? 'Abyssal Ocean Trench' : depth > 0.18 ? 'Deep Ocean' : 'Shallow Coastal Shelf',
+      biomeColor: depth > 0.18 ? palette.oceanDeepHex : palette.oceanShallowHex,
       isOcean: true,
-      featureName: depth > 0.2 ? 'Oceanic Basin' : 'Coastal Shallows',
+      featureName: depth > 0.18 ? 'Oceanic Basin' : 'Coastal Shallows',
     };
   }
 
@@ -516,12 +516,34 @@ export function classifyBiomeFromGpuSample(
     };
   }
 
-  if (sample.temperatureK <= palette.freezingPointK - 2) {
+  if (
+    palette.freezingPointK > 1 &&
+    (sample.temperatureK <= palette.freezingPointK - 12 ||
+      (sample.temperatureK <= palette.freezingPointK - 4 && sample.moisture > 0.25))
+  ) {
     return {
-      biome: alt > 0.6 ? 'Alpine Glacial Peaks' : 'Glacial Ice Sheet',
+      biome: alt > 0.58 ? 'Alpine Glacial Peaks' : 'Glacial Ice Sheet',
       biomeColor: palette.iceHex,
       isOcean: false,
-      featureName: alt > 0.6 ? 'Ice Peak' : 'Polar Cap',
+      featureName: alt > 0.58 ? 'Ice Peak' : 'Polar Cap',
+    };
+  }
+
+  if (palette.freezingPointK > 1 && sample.temperatureK <= palette.freezingPointK + 6) {
+    return {
+      biome: alt > 0.55 ? 'Alpine Tundra' : 'Permafrost Tundra',
+      biomeColor: palette.landHighHex,
+      isOcean: false,
+      featureName: 'Frozen Steppe',
+    };
+  }
+
+  if (palette.hasLiquid && params.seaLevel > 0.001 && alt < 0.045) {
+    return {
+      biome: 'Coastal Littoral Shore',
+      biomeColor: palette.landLowHex,
+      isOcean: false,
+      featureName: 'Shoreline Beach',
     };
   }
 
@@ -534,16 +556,30 @@ export function classifyBiomeFromGpuSample(
     };
   }
 
-  if (palette.hasBiosphere && sample.moisture > 0.42) {
+  if (palette.hasBiosphere && sample.moisture > 0.42 && alt < 0.72) {
+    const isCool = palette.freezingPointK > 1 && sample.temperatureK < palette.freezingPointK + 14;
     return {
-      biome: sample.moisture > 0.68 ? 'Temperate / Tropical Forest' : 'Lowland Flora Plains',
+      biome: isCool
+        ? 'Boreal Taiga'
+        : sample.moisture > 0.68
+          ? 'Temperate / Tropical Forest'
+          : 'Lowland Flora Plains',
       biomeColor: palette.floraHex,
       isOcean: false,
       featureName: sample.moisture > 0.68 ? 'Biome Canopy' : 'Continental Basin',
     };
   }
 
-  if (sample.moisture < 0.3) {
+  if (palette.hasBiosphere && sample.moisture >= 0.24 && alt < 0.64) {
+    return {
+      biome: 'Savanna / Steppe Scrub',
+      biomeColor: palette.landLowHex,
+      isOcean: false,
+      featureName: 'Steppe Basin',
+    };
+  }
+
+  if (sample.moisture < 0.26) {
     return {
       biome: 'Arid Dunes / Desert',
       biomeColor: palette.landLowHex,

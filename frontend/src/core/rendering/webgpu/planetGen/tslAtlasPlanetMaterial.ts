@@ -210,30 +210,78 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
       const cloudD = clamp(raw.a, 0.0, 1.0);
 
       const hasOceanNow = uHasLiquid.mul(step(0.001, uSeaLevel));
+      const hasFreeze = step(1.0, uFreezingK).mul(float(1.0).sub(uIsMolten));
       const oceanMask = float(1.0)
-        .sub(smoothstep(uSeaLevel.sub(0.016), uSeaLevel.add(0.016), elev))
+        .sub(smoothstep(uSeaLevel.sub(0.004), uSeaLevel.add(0.004), elev))
         .mul(hasOceanNow);
       const altNorm = clamp(
         elev.sub(uSeaLevel).div(max(float(0.01), float(1.0).sub(uSeaLevel))),
         0.0,
         1.0
       );
-      const iceMask = float(1.0)
-        .sub(smoothstep(uFreezingK.sub(7.0), uFreezingK.add(5.0), tempK))
-        .mul(step(1.0, uFreezingK))
-        .mul(float(1.0).sub(uIsMolten));
-      const floraMask = smoothstep(0.32, 0.62, moist)
-        .mul(float(1.0).sub(smoothstep(0.52, 0.78, altNorm)))
-        .mul(float(1.0).sub(iceMask))
-        .mul(uHasBiosphere);
-
-      // Compute smooth biome albedo (shared by Satellite=0 and Biomes=1)
       const depthNorm = clamp(uSeaLevel.sub(elev).div(max(float(0.01), uSeaLevel)), 0.0, 1.0);
-      const oceanCol = mix(uOceanShallow, uOceanDeep, smoothstep(0.0, 0.75, depthNorm));
-      const landCol = mix(uLandLow, uLandHigh, smoothstep(0.22, 0.85, altNorm)).toVar();
-      landCol.assign(mix(landCol, uFlora, floraMask));
-      landCol.assign(mix(landCol, uIce, iceMask));
-      const biomeCol = mix(landCol, mix(oceanCol, uIce, iceMask.mul(0.88).mul(float(1.0).sub(uIsMolten))), oceanMask).toVar();
+
+      // Two-stage bathymetry: luminous shallow coastal shelf -> mid-ocean -> oceanDeep
+      const shallowShelf = float(1.0).sub(smoothstep(0.0, 0.18, depthNorm));
+      const oceanCol = mix(uOceanShallow, uOceanDeep, smoothstep(0.04, 0.72, depthNorm));
+      const oceanShelfCol = mix(oceanCol, uOceanShallow.mul(1.15), shallowShelf.mul(0.55));
+
+      // Two-stage sea-ice transition (thin translucent pack ice -> thick bright pack ice)
+      const seaIceMask = float(1.0)
+        .sub(smoothstep(uFreezingK.sub(18.0), uFreezingK.add(4.0), tempK))
+        .mul(hasFreeze);
+      const thinIceCol = mix(uOceanShallow, uIce, 0.58);
+      const seaIceCol = mix(thinIceCol, uIce, smoothstep(0.45, 1.0, seaIceMask));
+      const waterCol = mix(oceanShelfCol, seaIceCol, smoothstep(0.0, 0.55, seaIceMask));
+      const iceMask = seaIceMask;
+
+      // Moisture- & altitude-coupled snowpack / glacier (no hard white walls)
+      const snowBase = float(1.0)
+        .sub(smoothstep(uFreezingK.sub(22.0), uFreezingK.add(6.0), tempK))
+        .mul(hasFreeze);
+      const alpineSnow = smoothstep(0.55, 0.88, altNorm)
+        .mul(float(1.0).sub(smoothstep(uFreezingK.sub(6.0), uFreezingK.add(18.0), tempK)))
+        .mul(hasFreeze);
+      const landSnowMask = clamp(
+        snowBase.mul(float(0.42).add(smoothstep(0.08, 0.55, moist).mul(0.68))).add(alpineSnow.mul(0.72)),
+        0.0,
+        1.0
+      );
+
+      // 6-zone ecological progression: coastal beach -> desert -> savanna/scrub -> lush/boreal -> tundra -> snowpack
+      const aridMask = float(1.0)
+        .sub(smoothstep(0.10, 0.38, moist))
+        .mul(smoothstep(uFreezingK.sub(4.0), uFreezingK.add(22.0), tempK));
+      const scrubMask = smoothstep(0.16, 0.42, moist)
+        .mul(float(1.0).sub(smoothstep(0.45, 0.72, moist)))
+        .mul(float(1.0).sub(smoothstep(0.42, 0.72, altNorm)))
+        .mul(uHasBiosphere);
+      const lushMask = smoothstep(0.36, 0.72, moist)
+        .mul(float(1.0).sub(smoothstep(0.46, 0.76, altNorm)))
+        .mul(uHasBiosphere);
+      const coolFloraT = float(1.0)
+        .sub(smoothstep(uFreezingK.sub(2.0), uFreezingK.add(20.0), tempK))
+        .mul(hasFreeze);
+      const floraShade = mix(uFlora, uFlora.mul(0.68).add(uLandHigh.mul(0.16)), coolFloraT.mul(0.75));
+      const tundraMask = float(1.0)
+        .sub(smoothstep(uFreezingK.sub(8.0), uFreezingK.add(14.0), tempK))
+        .mul(hasFreeze);
+      const beachMask = float(1.0)
+        .sub(smoothstep(0.0, 0.045, altNorm))
+        .mul(hasOceanNow)
+        .mul(float(1.0).sub(uIsMolten))
+        .mul(float(1.0).sub(landSnowMask.mul(0.7)));
+
+      const desertCol = uLandLow.mul(vec3(1.16, 1.06, 0.86));
+      const sandTint = mix(uLandLow.mul(1.18), vec3(0.78, 0.73, 0.59), 0.45);
+      const landCol = mix(uLandLow, desertCol, aridMask.mul(float(1.0).sub(landSnowMask))).toVar();
+      landCol.assign(mix(landCol, uLandHigh, smoothstep(0.26, 0.84, altNorm)));
+      landCol.assign(mix(landCol, mix(uLandLow, floraShade, 0.46), scrubMask.mul(float(1.0).sub(landSnowMask))));
+      landCol.assign(mix(landCol, floraShade, lushMask.mul(float(1.0).sub(landSnowMask))));
+      landCol.assign(mix(landCol, sandTint, beachMask.mul(0.72)));
+      landCol.assign(mix(landCol, mix(uLandHigh.mul(0.82), uIce.mul(0.76), 0.42), tundraMask.mul(0.60)));
+      landCol.assign(mix(landCol, uIce, landSnowMask));
+      const biomeCol = mix(landCol, waterCol, oceanMask).toVar();
 
       // Gas/ice giant banded continuous envelope override
       If(uIsNoSurface.greaterThan(0.5), () => {

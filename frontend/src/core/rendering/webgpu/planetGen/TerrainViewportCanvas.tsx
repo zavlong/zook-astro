@@ -35,12 +35,14 @@ import {
   advanceAndRecenterTangentFrame,
   buildLookAtMatrix,
   buildPerspectiveMatrix,
+  computeAnchorMetricMod,
   computeSunDirLocal,
   createTangentFrameFromLatLon,
   createTerrainPatchMesh,
   elevationToGroundMeters,
   invertMat4,
   multiplyMat4,
+  sampleCenterHeightBilinear,
   tangentFrameToLatLonDeg,
   type Vec3,
 } from './terrainFloatingOrigin';
@@ -77,6 +79,7 @@ interface SharedTerrainResources {
   terrainPipeline: GPURenderPipeline;
   patchXZBuf: GPUBuffer;
   indexBuf: GPUBuffer;
+  centerGridCoords: Float32Array;
   indexCount: number;
   vertexCount: number;
   gridStride: number;
@@ -177,6 +180,7 @@ function getOrCreateSharedTerrainResources(
       terrainPipeline,
       patchXZBuf,
       indexBuf,
+      centerGridCoords: mesh.centerGridCoords,
       indexCount: mesh.indexCount,
       vertexCount: mesh.vertexCount,
       gridStride,
@@ -249,6 +253,7 @@ export const TerrainViewportCanvas = React.forwardRef<
     const stateRef = useRef<{
       frame: TangentFrame;
       groundHeightM: number;
+      centerHeights: Float32Array | null;
       orbitYaw: number;
       orbitPitch: number;
       orbitDistM: number;
@@ -271,6 +276,7 @@ export const TerrainViewportCanvas = React.forwardRef<
     }>({
       frame: createTangentFrameFromLatLon(initialCoords.lat, initialCoords.lon),
       groundHeightM: 0,
+      centerHeights: null,
       orbitYaw: 0.65,
       orbitPitch: 0.56,
       orbitDistM: 12000,
@@ -336,6 +342,10 @@ export const TerrainViewportCanvas = React.forwardRef<
       skyBuf: GPUBuffer;
       bakeBuf: GPUBuffer;
       bakedSamplesBuf: GPUBuffer;
+      centerHeightsGpuBuf: GPUBuffer;
+      centerHeightsReadBuf: GPUBuffer;
+      centerReadInFlight: boolean;
+      destroyed: boolean;
       terrainBuf: GPUBuffer;
       skyBG: GPUBindGroup;
       bakeBG: GPUBindGroup;
@@ -423,6 +433,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         s.lastSeed = params.planetSeed;
         s.lastInitLat = initialCoords.lat;
         s.lastInitLon = initialCoords.lon;
+        s.centerHeights = null;
         s.frame = createTangentFrameFromLatLon(initialCoords.lat, initialCoords.lon);
         sampleGroundHeight(true);
       }
@@ -449,7 +460,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const bakeBuf = ctx.device.createBuffer({
-          size: 128,
+          size: 144,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const bakedSamplesBuf = ctx.device.createBuffer({
@@ -457,8 +468,18 @@ export const TerrainViewportCanvas = React.forwardRef<
           size: res.vertexCount * 16,
           usage: GPUBufferUsage.STORAGE,
         });
+        const centerHeightsGpuBuf = ctx.device.createBuffer({
+          label: 'terrainCenterHeightsGpuBuf',
+          size: 512, // 11×11 f32 (484 bytes) rounded up to 512 bytes
+          usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+        });
+        const centerHeightsReadBuf = ctx.device.createBuffer({
+          label: 'terrainCenterHeightsReadBuf',
+          size: 512,
+          usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+        });
         const terrainBuf = ctx.device.createBuffer({
-          size: 384,
+          size: 400,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const skyBG = ctx.device.createBindGroup({
@@ -471,6 +492,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             { binding: 0, resource: { buffer: bakeBuf } },
             { binding: 1, resource: { buffer: res.patchXZBuf } },
             { binding: 2, resource: { buffer: bakedSamplesBuf } },
+            { binding: 3, resource: { buffer: centerHeightsGpuBuf } },
           ],
         });
         const terrainBG = ctx.device.createBindGroup({
@@ -482,8 +504,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           ],
         });
         const skyStaging = new ArrayBuffer(256);
-        const bakeStaging = new ArrayBuffer(128);
-        const terrainStaging = new ArrayBuffer(384);
+        const bakeStaging = new ArrayBuffer(144);
+        const terrainStaging = new ArrayBuffer(400);
 
         gpuRef.current = {
           ctx,
@@ -492,6 +514,10 @@ export const TerrainViewportCanvas = React.forwardRef<
           skyBuf,
           bakeBuf,
           bakedSamplesBuf,
+          centerHeightsGpuBuf,
+          centerHeightsReadBuf,
+          centerReadInFlight: false,
+          destroyed: false,
           terrainBuf,
           skyBG,
           bakeBG,
@@ -522,11 +548,17 @@ export const TerrainViewportCanvas = React.forwardRef<
         cancelled = true;
         const g = gpuRef.current;
         gpuRef.current = null;
-        g?.depthTex?.destroy();
-        g?.skyBuf.destroy();
-        g?.bakeBuf.destroy();
-        g?.bakedSamplesBuf.destroy();
-        g?.terrainBuf.destroy();
+        if (g) {
+          g.destroyed = true;
+          try { g.centerHeightsReadBuf.unmap(); } catch {}
+          g.depthTex?.destroy();
+          g.skyBuf.destroy();
+          g.bakeBuf.destroy();
+          g.bakedSamplesBuf.destroy();
+          g.centerHeightsGpuBuf.destroy();
+          g.centerHeightsReadBuf.destroy();
+          g.terrainBuf.destroy();
+        }
       };
     }, []);
 
@@ -625,6 +657,16 @@ export const TerrainViewportCanvas = React.forwardRef<
           });
           g.depthW = w;
           g.depthH = h;
+        }
+
+        // Keep exact GPU-baked ground height directly under the camera
+        if (s.centerHeights) {
+          s.groundHeightM = sampleCenterHeightBilinear(
+            s.centerHeights,
+            g.res.centerGridCoords,
+            s.frame.camOffsetEastM,
+            s.frame.camOffsetNorthM
+          );
         }
 
         // Compute camera eye & look target in right-handed local render frame (+X=east, +Y=up, -Z=north)
@@ -733,6 +775,11 @@ export const TerrainViewportCanvas = React.forwardRef<
         tf[93] = 0.0;
         tf[94] = g.res.gridStride;
         tf[95] = 0.0;
+        const metricMod = computeAnchorMetricMod(s.frame.anchorDir, p.resolvedRadiusM, 1024);
+        tf[96] = metricMod[0];
+        tf[97] = metricMod[1];
+        tf[98] = metricMod[2];
+        tf[99] = 1024.0;
         g.ctx.device.queue.writeBuffer(g.terrainBuf, 0, g.terrainStaging);
 
         const bakeKey = [
@@ -750,6 +797,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         ].join('|');
 
         const enc = g.ctx.device.createCommandEncoder();
+        let shouldMapCenter = false;
         if (bakeKey !== g.lastBakeKey) {
           g.lastBakeKey = bakeKey;
           const bf = g.bakeF32;
@@ -762,6 +810,11 @@ export const TerrainViewportCanvas = React.forwardRef<
           bf[29] = p.palette.isNoSurface ? 1.0 : 0.0;
           bf[30] = 0;
           bf[31] = 0;
+          const bakeMetricMod = computeAnchorMetricMod(s.frame.anchorDir, p.resolvedRadiusM, 16384);
+          bf[32] = bakeMetricMod[0];
+          bf[33] = bakeMetricMod[1];
+          bf[34] = bakeMetricMod[2];
+          bf[35] = 16384.0;
           g.ctx.device.queue.writeBuffer(g.bakeBuf, 0, g.bakeStaging);
 
           const cPass = enc.beginComputePass();
@@ -770,6 +823,12 @@ export const TerrainViewportCanvas = React.forwardRef<
           const wg = Math.ceil(g.res.gridStride / 8);
           cPass.dispatchWorkgroups(wg, wg, 1);
           cPass.end();
+
+          if (!g.centerReadInFlight) {
+            enc.copyBufferToBuffer(g.centerHeightsGpuBuf, 0, g.centerHeightsReadBuf, 0, 512);
+            shouldMapCenter = true;
+            g.centerReadInFlight = true;
+          }
         }
 
         const pass = enc.beginRenderPass({
@@ -802,6 +861,21 @@ export const TerrainViewportCanvas = React.forwardRef<
 
         pass.end();
         g.ctx.device.queue.submit([enc.finish()]);
+
+        if (shouldMapCenter) {
+          g.centerHeightsReadBuf
+            .mapAsync(GPUMapMode.READ)
+            .then(() => {
+              if (g.destroyed) return;
+              const copy = new Float32Array(g.centerHeightsReadBuf.getMappedRange(0, 121 * 4).slice(0));
+              g.centerHeightsReadBuf.unmap();
+              stateRef.current.centerHeights = copy;
+              g.centerReadInFlight = false;
+            })
+            .catch(() => {
+              if (!g.destroyed) g.centerReadInFlight = false;
+            });
+        }
       };
 
       rafId = requestAnimationFrame(frameTick);

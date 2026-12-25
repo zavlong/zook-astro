@@ -140,24 +140,66 @@ fn evaluateLayerColor(raw: vec4<f32>, dir: vec3<f32>) -> vec3<f32> {
   let cloudD = clamp(raw.a, 0.0, 1.0);
 
   let hasOceanNow = u.hasLiquid * step(0.001, u.seaLevel);
-  let oceanMask = (1.0 - smoothstep(u.seaLevel - 0.016, u.seaLevel + 0.016, elev)) * hasOceanNow;
+  let hasFreeze = step(1.0, u.freezingK) * (1.0 - u.isMolten);
+  let oceanMask = (1.0 - smoothstep(u.seaLevel - 0.004, u.seaLevel + 0.004, elev)) * hasOceanNow;
   let altNorm = clamp((elev - u.seaLevel) / max(0.01, 1.0 - u.seaLevel), 0.0, 1.0);
-  let iceMask =
-    (1.0 - smoothstep(u.freezingK - 7.0, u.freezingK + 5.0, tempK)) *
-    step(1.0, u.freezingK) *
-    (1.0 - u.isMolten);
-  let floraMask =
-    smoothstep(0.32, 0.62, moist) *
-    (1.0 - smoothstep(0.52, 0.78, altNorm)) *
-    (1.0 - iceMask) *
-    u.hasBiosphere;
-
   let depthNorm = clamp((u.seaLevel - elev) / max(0.01, u.seaLevel), 0.0, 1.0);
-  let oceanCol = mix(u.oceanShallow.rgb, u.oceanDeep.rgb, smoothstep(0.0, 0.75, depthNorm));
-  var landCol = mix(u.landLow.rgb, u.landHigh.rgb, smoothstep(0.22, 0.85, altNorm));
-  landCol = mix(landCol, u.flora.rgb, floraMask);
-  landCol = mix(landCol, u.ice.rgb, iceMask);
-  var biomeCol = mix(landCol, mix(oceanCol, u.ice.rgb, iceMask * 0.88 * (1.0 - u.isMolten)), oceanMask);
+
+  // Two-stage bathymetry: luminous shallow coastal shelf -> mid-ocean -> oceanDeep
+  let shallowShelf = 1.0 - smoothstep(0.0, 0.18, depthNorm);
+  let oceanBase = mix(u.oceanShallow.rgb, u.oceanDeep.rgb, smoothstep(0.04, 0.72, depthNorm));
+  let oceanShelfCol = mix(oceanBase, u.oceanShallow.rgb * 1.15, shallowShelf * 0.55);
+
+  // Two-stage sea-ice transition (thin translucent pack ice -> thick bright pack ice)
+  let seaIceMask = (1.0 - smoothstep(u.freezingK - 18.0, u.freezingK + 4.0, tempK)) * hasFreeze;
+  let thinIceCol = mix(u.oceanShallow.rgb, u.ice.rgb, 0.58);
+  let seaIceCol = mix(thinIceCol, u.ice.rgb, smoothstep(0.45, 1.0, seaIceMask));
+  let waterCol = mix(oceanShelfCol, seaIceCol, smoothstep(0.0, 0.55, seaIceMask));
+
+  // Moisture- & altitude-coupled snowpack / glacier (eliminates hard white terminator walls)
+  let snowBase = (1.0 - smoothstep(u.freezingK - 22.0, u.freezingK + 6.0, tempK)) * hasFreeze;
+  let alpineSnow =
+    smoothstep(0.55, 0.88, altNorm) *
+    (1.0 - smoothstep(u.freezingK - 6.0, u.freezingK + 18.0, tempK)) *
+    hasFreeze;
+  let landSnowMask = clamp(
+    snowBase * (0.42 + 0.68 * smoothstep(0.08, 0.55, moist)) + alpineSnow * 0.72,
+    0.0,
+    1.0
+  );
+
+  // 6-zone ecological progression: coastal beach -> desert -> savanna/scrub -> lush/boreal -> tundra -> snowpack
+  let aridMask =
+    (1.0 - smoothstep(0.10, 0.38, moist)) *
+    smoothstep(u.freezingK - 4.0, u.freezingK + 22.0, tempK);
+  let scrubMask =
+    smoothstep(0.16, 0.42, moist) *
+    (1.0 - smoothstep(0.45, 0.72, moist)) *
+    (1.0 - smoothstep(0.42, 0.72, altNorm)) *
+    u.hasBiosphere;
+  let lushMask =
+    smoothstep(0.36, 0.72, moist) *
+    (1.0 - smoothstep(0.46, 0.76, altNorm)) *
+    u.hasBiosphere;
+  let coolFloraT = (1.0 - smoothstep(u.freezingK - 2.0, u.freezingK + 20.0, tempK)) * hasFreeze;
+  let floraShade = mix(u.flora.rgb, u.flora.rgb * 0.68 + u.landHigh.rgb * 0.16, coolFloraT * 0.75);
+  let tundraMask = (1.0 - smoothstep(u.freezingK - 8.0, u.freezingK + 14.0, tempK)) * hasFreeze;
+  let beachMask =
+    (1.0 - smoothstep(0.0, 0.045, altNorm)) *
+    hasOceanNow *
+    (1.0 - u.isMolten) *
+    (1.0 - landSnowMask * 0.7);
+
+  let desertCol = u.landLow.rgb * vec3<f32>(1.16, 1.06, 0.86);
+  let sandTint = mix(u.landLow.rgb * 1.18, vec3<f32>(0.78, 0.73, 0.59), 0.45);
+  var landCol = mix(u.landLow.rgb, desertCol, aridMask * (1.0 - landSnowMask));
+  landCol = mix(landCol, u.landHigh.rgb, smoothstep(0.26, 0.84, altNorm));
+  landCol = mix(landCol, mix(u.landLow.rgb, floraShade, 0.46), scrubMask * (1.0 - landSnowMask));
+  landCol = mix(landCol, floraShade, lushMask * (1.0 - landSnowMask));
+  landCol = mix(landCol, sandTint, beachMask * 0.72);
+  landCol = mix(landCol, mix(u.landHigh.rgb * 0.82, u.ice.rgb * 0.76, 0.42), tundraMask * 0.60);
+  landCol = mix(landCol, u.ice.rgb, landSnowMask);
+  var biomeCol = mix(landCol, waterCol, oceanMask);
 
   if (u.isNoSurface > 0.5) {
     let bandT = smoothstep(0.28, 0.72, sin(dir.y * 18.0 + raw.r * 6.0) * 0.5 + 0.5);
