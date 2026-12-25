@@ -277,6 +277,41 @@ export const SectorSystemInspector: React.FC<SectorSystemInspectorProps> = React
               </div>
             </div>
 
+            {/* Planetary Nebula / Supernova Remnant Callout */}
+            {(() => {
+              const pn = selectedSystem.planetaryNebula || selectedSystem.sysResult?.planetaryNebula;
+              if (!pn) return null;
+              return (
+                <div
+                  className="p-3 rounded-xl border text-xs font-mono shadow-lg"
+                  style={{
+                    borderColor: `${pn.innerColorHex}88`,
+                    background: `linear-gradient(135deg, ${pn.innerColorHex}1c, ${pn.outerColorHex}18 65%, rgba(2,6,23,0.9))`,
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <span className="font-sans font-bold text-cyan-100 flex items-center gap-1.5">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full inline-block border border-white/60"
+                        style={{
+                          background: `radial-gradient(circle, ${pn.innerColorHex}, ${pn.outerColorHex})`,
+                        }}
+                      />
+                      {pn.name}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded bg-slate-950/80 border border-slate-700 text-[9.5px] text-cyan-300 uppercase">
+                      Star {pn.hostStarLabel} &bull; {pn.hostRemnantClass}
+                    </span>
+                  </div>
+                  <div className="flex items-center flex-wrap gap-x-3 gap-y-0.5 text-[10.5px] text-slate-300">
+                    <span>Radius: <strong className="text-white">{pn.radiusLy.toFixed(2)} ly</strong></span>
+                    <span>Expansion: <strong className="text-white">{pn.expansionKmS.toLocaleString()} km/s</strong></span>
+                    <span>Age: <strong className="text-white">{pn.ageKyr.toFixed(1)} kyr</strong></span>
+                  </div>
+                </div>
+              );
+            })()}
+
             {/* System Stats Card */}
             <div className="p-3.5 rounded-xl bg-gradient-to-br from-indigo-950/50 via-slate-900 to-slate-950 border border-cyan-500/40 shadow-xl relative overflow-hidden">
               <div className="flex items-center justify-between pb-2 border-b border-cyan-900/40 mb-3">

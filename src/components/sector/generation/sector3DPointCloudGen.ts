@@ -629,12 +629,14 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
     }
   }
 
-  // Volumetric 3D nebula gas clouds & dark dust lanes (from gridData.nebula, or deterministic fallback if missing)
+  // Volumetric 3D background clouds: ALL sectors receive subtle ambient ISM clouds;
+  // nebula sectors receive much denser, brighter, multi-layered emission clouds & dust lanes.
   const nebRand = mulberry32(gridData.config.seed ^ 0x85ebca6b);
-  let blobs = gridData.hasNebula && gridData.nebula?.blobs ? gridData.nebula.blobs : [];
-  let dustLanes = gridData.hasNebula && gridData.nebula?.dustLanes ? gridData.nebula.dustLanes : [];
+  const isDenseNebula = Boolean(gridData.hasNebula);
+  let blobs = isDenseNebula && gridData.nebula?.blobs ? gridData.nebula.blobs : [];
+  let dustLanes = isDenseNebula && gridData.nebula?.dustLanes ? gridData.nebula.dustLanes : [];
 
-  if (gridData.hasNebula && (blobs.length === 0 || dustLanes.length === 0)) {
+  if (blobs.length === 0 || dustLanes.length === 0) {
     const baseHex = gridData.config.galaxyColorHex || gridData.integratedColorHex || '#38bdf8';
     const [br, bg, bb] = hexToRgb(baseHex);
     const toHex = (r: number, g: number, b: number) =>
@@ -653,25 +655,27 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
       toHex((br - 8) * 0.58, (bg + 4) * 0.58, (bb + 14) * 0.58),
       toHex(br * 0.44, bg * 0.44, bb * 0.44),
     ];
-    const spanR = baseRadius * 0.65;
+    const spanR = baseRadius * (isDenseNebula ? 0.65 : 0.72);
     if (blobs.length === 0) {
-      blobs = Array.from({ length: 10 }, (_, idx) => {
+      const blobCount = isDenseNebula ? 12 : 5;
+      blobs = Array.from({ length: blobCount }, (_, idx) => {
         const ang = nebRand() * Math.PI * 2;
         const rad = Math.sqrt(nebRand()) * spanR;
         return {
           cx: hexCenterX + Math.cos(ang) * rad,
           cy: hexCenterY + Math.sin(ang) * rad,
-          rx: baseRadius * (0.28 + nebRand() * 0.34),
-          ry: baseRadius * (0.20 + nebRand() * 0.28),
+          rx: baseRadius * (isDenseNebula ? 0.28 + nebRand() * 0.34 : 0.32 + nebRand() * 0.36),
+          ry: baseRadius * (isDenseNebula ? 0.20 + nebRand() * 0.28 : 0.24 + nebRand() * 0.30),
           rotation: nebRand() * 360,
           coreColor: fallbackCore[idx % fallbackCore.length],
           midColor: fallbackMid[idx % fallbackMid.length],
-          opacity: 0.44 + nebRand() * 0.26,
+          opacity: isDenseNebula ? 0.48 + nebRand() * 0.26 : 0.16 + nebRand() * 0.12,
         };
       });
     }
     if (dustLanes.length === 0) {
-      dustLanes = Array.from({ length: 5 }, () => {
+      const laneCount = isDenseNebula ? 6 : 2;
+      dustLanes = Array.from({ length: laneCount }, () => {
         const a = nebRand() * Math.PI * 2;
         const r1 = (0.15 + nebRand() * 0.55) * spanR;
         const x1 = hexCenterX + Math.cos(a) * r1;
@@ -687,15 +691,15 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
           y2,
           cx: (x1 + x2) * 0.5 + (nebRand() - 0.5) * baseRadius * 0.3,
           cy: (y1 + y2) * 0.5 + (nebRand() - 0.5) * baseRadius * 0.3,
-          strokeWidth: baseRadius * (0.08 + nebRand() * 0.08),
-          opacity: 0.6,
+          strokeWidth: baseRadius * (isDenseNebula ? 0.08 + nebRand() * 0.08 : 0.06 + nebRand() * 0.05),
+          opacity: isDenseNebula ? 0.65 : 0.28,
         };
       });
     }
   }
 
-  const puffsPerBlob = 18;
-  const puffsPerDustLane = 12;
+  const puffsPerBlob = isDenseNebula ? 26 : 9;
+  const puffsPerDustLane = isDenseNebula ? 16 : 7;
   const gasCount = blobs.length * puffsPerBlob;
   const dustCount = dustLanes.length * puffsPerDustLane;
 
@@ -721,8 +725,12 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
     const cz = (blob.cy - hexCenterY) * scale;
     const rx = Math.max(12, blob.rx * scale);
     const ry = Math.max(12, blob.ry * scale);
-    const baseSize = Math.max(24, Math.min(50, (rx + ry) * 0.58));
-    const bright = Math.max(0.55, Math.min(1.0, (blob.opacity || 0.5) * 1.5));
+    const baseSize = isDenseNebula
+      ? Math.max(24, Math.min(52, (rx + ry) * 0.6))
+      : Math.max(28, Math.min(54, (rx + ry) * 0.66));
+    const bright = isDenseNebula
+      ? Math.max(0.68, Math.min(1.12, (blob.opacity || 0.55) * 1.65))
+      : Math.max(0.24, Math.min(0.38, (blob.opacity || 0.22) * 1.35));
 
     for (let p = 0; p < puffsPerBlob; p++) {
       const ang = nebRand() * Math.PI * 2;
@@ -731,7 +739,7 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
       const lz = Math.sin(ang) * rad * ry;
       const wx = cx + lx * cosR - lz * sinR;
       const wz = cz + lx * sinR + lz * cosR;
-      const wy = Math.max(-13, Math.min(13, gaussian(nebRand) * 5.2));
+      const wy = Math.max(-13, Math.min(13, gaussian(nebRand) * (isDenseNebula ? 5.2 : 6.0)));
       const t = Math.min(1, rad);
       gasPositions[gasPtr * 3] = wx;
       gasPositions[gasPtr * 3 + 1] = wy;
@@ -739,7 +747,9 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
       gasColors[gasPtr * 3] = (cr1 * (1 - t) + cr2 * t) * bright;
       gasColors[gasPtr * 3 + 1] = (cg1 * (1 - t) + cg2 * t) * bright;
       gasColors[gasPtr * 3 + 2] = (cb1 * (1 - t) + cb2 * t) * bright;
-      gasSizes[gasPtr] = Math.max(24, Math.min(50, baseSize * (0.62 + nebRand() * 0.55)));
+      gasSizes[gasPtr] = isDenseNebula
+        ? Math.max(24, Math.min(52, baseSize * (0.62 + nebRand() * 0.55)))
+        : Math.max(28, Math.min(54, baseSize * (0.72 + nebRand() * 0.45)));
       gasSeeds[gasPtr] = nebRand() * 100.0;
       gasPtr++;
     }

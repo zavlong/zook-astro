@@ -4,7 +4,7 @@
  * Pure data layer: zero DOM, zero Canvas, zero Three.js, zero React, zero generation logic.
  */
 
-import type { RealisticStarSystemResult } from './starSystemData';
+import type { PlanetaryNebulaData, RealisticStarSystemResult } from './starSystemData';
 import type { RealisticStarNode, SpectralCategory } from '../../types/astrophysics';
 
 export interface SectorHexSystem {
@@ -40,6 +40,7 @@ export interface SectorHexSystem {
   habitableWorldCount?: number;
   habitableTypes?: string[];
   isGiantSystem?: boolean;
+  planetaryNebula?: PlanetaryNebulaData | null;
   sysResult: RealisticStarSystemResult;
 }
 

@@ -22,6 +22,7 @@ import {
   calculateStellarEvolution,
 } from '../astrophysics/evolution';
 import { getStarColorRGB, teffToHex } from '../astrophysics/colors';
+import { generatePlanetaryNebulaForSystem } from './planetaryNebulaGen';
 import {
   resolvePlanetClass,
   resolveMoonClass,
@@ -4233,12 +4234,17 @@ export function runRealisticGenerator(
     });
     pZones.push(gz);
   }
+  const planetaryNebula = generatePlanetaryNebulaForSystem(
+    h.stars,
+    seedUsed ?? params.id ?? params.name ?? globalRollCounter
+  );
   return {
     roll: globalRollCounter,
     step1: params,
     hierarchy: h,
     zones: pZones,
     seedUsed,
+    planetaryNebula,
   };
 }
 
@@ -4252,6 +4258,12 @@ export function sanitizeRealisticSystem(
   sys: RealisticStarSystemResult | null | undefined
 ): RealisticStarSystemResult | null {
   if (!sys || !Array.isArray(sys.zones)) return sys ?? null;
+  if (sys.planetaryNebula === undefined && sys.hierarchy?.stars) {
+    sys.planetaryNebula = generatePlanetaryNebulaForSystem(
+      sys.hierarchy.stars,
+      sys.seedUsed ?? sys.step1?.id ?? sys.step1?.name ?? 0
+    );
+  }
   for (const zone of sys.zones) {
     if (!zone || !Array.isArray(zone.bodies)) continue;
     for (const body of zone.bodies) {

@@ -246,19 +246,42 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
         </div>
       )}
 
-      {/* Active Tracking Pill */}
-      {showUI && trackedLabel && (
-        <div className="absolute top-3 right-3 z-20 flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-950/90 border border-cyan-500/60 text-cyan-200 text-[10.5px] font-mono shadow-xl backdrop-blur-md">
-          <Crosshair className="w-3 h-3 text-cyan-400" />
-          <span>Tracking: <strong>{trackedLabel}</strong></span>
-          <button
-            type="button"
-            onClick={() => setTrackedTarget(null)}
-            className="hover:text-white cursor-pointer"
-            title="Clear tracking lock"
-          >
-            <X className="w-3 h-3" />
-          </button>
+      {/* Active Tracking & Planetary Nebula Pills */}
+      {showUI && (trackedLabel || systemResult.planetaryNebula) && (
+        <div className="absolute top-3 right-3 z-20 flex flex-col items-end gap-1.5">
+          {trackedLabel && (
+            <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-950/90 border border-cyan-500/60 text-cyan-200 text-[10.5px] font-mono shadow-xl backdrop-blur-md">
+              <Crosshair className="w-3 h-3 text-cyan-400" />
+              <span>Tracking: <strong>{trackedLabel}</strong></span>
+              <button
+                type="button"
+                onClick={() => setTrackedTarget(null)}
+                className="hover:text-white cursor-pointer"
+                title="Clear tracking lock"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+          {systemResult.planetaryNebula && (
+            <div
+              className="flex items-center gap-2 px-3 py-1 rounded-full border text-cyan-100 text-[10.5px] font-mono shadow-xl backdrop-blur-md"
+              style={{
+                borderColor: `${systemResult.planetaryNebula.innerColorHex}88`,
+                background: `linear-gradient(135deg, ${systemResult.planetaryNebula.innerColorHex}28, ${systemResult.planetaryNebula.outerColorHex}22 70%, rgba(2,6,23,0.9))`,
+              }}
+              title={`Host: Star ${systemResult.planetaryNebula.hostStarLabel} (${systemResult.planetaryNebula.hostRemnantClass}) • Expansion ${systemResult.planetaryNebula.expansionKmS.toLocaleString()} km/s • Age ${systemResult.planetaryNebula.ageKyr.toFixed(1)} kyr`}
+            >
+              <Sparkles className="w-3 h-3 text-cyan-300" />
+              <span>
+                {systemResult.planetaryNebula.kind === 'supernova-remnant'
+                  ? 'Remnant Nebula'
+                  : 'Planetary Nebula'}{' '}
+                &bull; <strong>{systemResult.planetaryNebula.name}</strong> &bull;{' '}
+                {systemResult.planetaryNebula.radiusLy.toFixed(2)} ly
+              </span>
+            </div>
+          )}
         </div>
       )}
 

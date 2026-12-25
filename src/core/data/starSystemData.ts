@@ -172,10 +172,30 @@ export interface RealisticHierarchyResult {
   zones: RealisticZoneInput[];
 }
 
+export type PlanetaryNebulaMorphology = 'ring' | 'bipolar' | 'cats-eye' | 'crab-snr';
+
+export interface PlanetaryNebulaData {
+  name: string;
+  kind: 'planetary-nebula' | 'supernova-remnant';
+  morphology: PlanetaryNebulaMorphology;
+  hostStarLabel: string;
+  hostRemnantClass: 'WD' | 'NS' | 'BH';
+  innerColorHex: string;
+  outerColorHex: string;
+  accentColorHex: string;
+  radiusLy: number;
+  expansionKmS: number;
+  ageKyr: number;
+  tiltX: number;
+  tiltZ: number;
+  seed: number;
+}
+
 export interface RealisticStarSystemResult {
   roll: number;
   step1: StarGenParams;
   hierarchy: RealisticHierarchyResult;
   zones: RealisticPlanetaryZone[];
   seedUsed?: number;
+  planetaryNebula?: PlanetaryNebulaData | null;
 }

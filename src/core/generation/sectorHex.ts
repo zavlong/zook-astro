@@ -531,6 +531,7 @@ export function generateSectorHexGrid(config: SectorHexConfig = DEFAULT_SECTOR_C
       habitableWorldCount,
       habitableTypes,
       isGiantSystem,
+      planetaryNebula: sysResult.planetaryNebula ?? null,
       sysResult,
     };
 
@@ -1248,6 +1249,7 @@ export function deriveSectorSystemPropsFromSysResult(
     habitableWorldCount,
     habitableTypes,
     isGiantSystem,
+    planetaryNebula: sysResult.planetaryNebula ?? null,
     sysResult,
   };
 }

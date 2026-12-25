@@ -41,6 +41,7 @@ import type { SelectedMapEntity } from '../types';
 import { OrbitalStation3D, type PlanetClaimInfo } from './OrbitalStation3D';
 import { RelativisticJetCones3D } from './RelativisticJetCones3D';
 import { BlackHoleLensed3D } from './BlackHoleLensed3D';
+import { PlanetaryNebulaShell3D } from './PlanetaryNebulaShell3D';
 import {
   type BlackHoleTimeDilationState,
   computeBlackHoleTimeDilation,
@@ -2043,6 +2044,14 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
       <points geometry={bgStarGeo} renderOrder={0}>
         <pointsMaterial size={1.25} vertexColors transparent opacity={0.7} sizeAttenuation={false} />
       </points>
+
+      {systemResult.planetaryNebula && (
+        <PlanetaryNebulaShell3D
+          nebula={systemResult.planetaryNebula}
+          maxExtentScene={blueprint.maxExtentScene}
+          isPlaying={isPlaying}
+        />
+      )}
 
       {showOrbits &&
         blueprint.splitKinematics.map((sp) => (

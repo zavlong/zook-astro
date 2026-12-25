@@ -70,6 +70,7 @@ export const SectorSystemTooltip: React.FC<SectorSystemTooltipProps> = React.mem
     const isSMBH = system.mass > 999999;
     const isCapital = empire != null && empire.homeworldSystemId === system.id;
     const massLabel = isSMBH ? '10⁶ M☉ SMBH' : `${system.primaryMass.toFixed(2)} M☉`;
+    const pn = system.planetaryNebula || system.sysResult?.planetaryNebula || null;
 
     return (
       <div
@@ -111,8 +112,17 @@ export const SectorSystemTooltip: React.FC<SectorSystemTooltipProps> = React.mem
           isCached ||
           empire ||
           colonyInfo ||
-          wormholeTargetLabel) && (
+          wormholeTargetLabel ||
+          pn) && (
           <div className="flex items-center flex-wrap gap-1 mb-2 text-[9.5px]">
+            {pn && (
+              <span
+                className="px-1.5 py-0.5 rounded-full border border-cyan-500/70 bg-cyan-950/90 text-cyan-200 font-sans font-semibold"
+                title={pn.name}
+              >
+                ✦ {pn.kind === 'supernova-remnant' ? 'Remnant Nebula' : 'Planetary Nebula'}
+              </span>
+            )}
             {wormholeTargetLabel && (
               <span className="px-1.5 py-0.5 rounded-full bg-fuchsia-950/90 text-fuchsia-200 border border-fuchsia-500/70 shadow-[0_0_8px_rgba(232,121,249,0.45)] font-sans font-semibold">
                 🌀 Wormhole → {wormholeTargetLabel}

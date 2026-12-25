@@ -30,7 +30,6 @@ import {
   recomputeSectorStats,
   recomputeSectorIntegratedColor,
   deriveSectorSystemPropsFromSysResult,
-  generateSectorNebula,
 } from '../../core/generation/sectorHex';
 import { runRealisticGenerator, RealisticStarSystemResult } from '../../core/generation/realisticStarGen';
 import { SystemEditorModal } from './SystemEditorModal';
@@ -1884,8 +1883,14 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
               showNebulae={showNebulae}
               showHabitableRings={showHabitableRings}
               showSectorLabels={showSectorLabels}
-              gasOpacity={0.34 * sectorCloudOpacity}
-              dustOpacity={0.30 * sectorCloudOpacity}
+              gasOpacity={
+                (gridData.hasNebula ? 0.44 : 0.14) *
+                Math.max(gridData.hasNebula ? 0.65 : 0.45, sectorCloudOpacity)
+              }
+              dustOpacity={
+                (gridData.hasNebula ? 0.38 : 0.11) *
+                Math.max(gridData.hasNebula ? 0.65 : 0.45, sectorCloudOpacity)
+              }
               autoRotate={autoRotate3D}
               cameraPreset={cameraPreset}
               presetNonce={presetNonce}
@@ -2103,6 +2108,30 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
 
               {/* Clipped Environment: Hardware-Accelerated Radial Nebula Clouds & Parsec Coordinates (Zero SVG Filter Lag) */}
               <g clipPath="url(#sector-hex-clip)">
+                {showNebulae && !gridData.hasNebula && (
+                  <g
+                    className="sector-ambient-ism-layer pointer-events-none"
+                    opacity={Math.max(0.14, sectorCloudOpacity * 0.28)}
+                    style={{ mixBlendMode: 'screen' }}
+                  >
+                    <ellipse
+                      cx={gridData.hexCenterX - gridData.hexRadius * 0.18}
+                      cy={gridData.hexCenterY - gridData.hexRadius * 0.10}
+                      rx={gridData.hexRadius * 0.68}
+                      ry={gridData.hexRadius * 0.52}
+                      fill={gridData.config.galaxyColorHex || gridData.integratedColorHex || '#38bdf8'}
+                      opacity={0.36}
+                    />
+                    <ellipse
+                      cx={gridData.hexCenterX + gridData.hexRadius * 0.22}
+                      cy={gridData.hexCenterY + gridData.hexRadius * 0.16}
+                      rx={gridData.hexRadius * 0.56}
+                      ry={gridData.hexRadius * 0.44}
+                      fill={gridData.integratedColorHex || gridData.config.galaxyColorHex || '#6366f1'}
+                      opacity={0.28}
+                    />
+                  </g>
+                )}
                 {gridData.hasNebula && showNebulae && (
                   <g
                     className="sector-nebula-layer pointer-events-none"
@@ -2342,6 +2371,36 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
                     className="cursor-pointer transition-opacity"
                     style={{ opacity: systemOpacity }}
                   >
+                    {/* Planetary Nebula / Supernova Remnant Dual-Color Halo */}
+                    {(() => {
+                      const pn = system.planetaryNebula || system.sysResult?.planetaryNebula;
+                      if (!pn) return null;
+                      return (
+                        <g className="pointer-events-none" style={{ mixBlendMode: 'screen' }}>
+                          <circle
+                            r={system.influenceRadius * 0.72 + 5}
+                            fill={pn.outerColorHex}
+                            opacity={0.18}
+                          />
+                          <circle
+                            r={system.influenceRadius * 0.48 + 3}
+                            fill="none"
+                            stroke={pn.innerColorHex}
+                            strokeWidth={1.8}
+                            strokeOpacity={0.72}
+                          />
+                          <circle
+                            r={system.influenceRadius * 0.62 + 4}
+                            fill="none"
+                            stroke={pn.outerColorHex}
+                            strokeWidth={1.2}
+                            strokeDasharray={pn.morphology === 'crab-snr' ? '3,2' : undefined}
+                            strokeOpacity={0.55}
+                          />
+                        </g>
+                      );
+                    })()}
+
                     {/* Outer Subtle Gravitational Sphere Fringe */}
                     <circle
                       r={system.influenceRadius + 4}
@@ -2713,44 +2772,22 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  if (gridData.hasNebula) {
-                    setShowNebulae((v) => !v);
-                  } else {
-                    setGridData((prev) => {
-                      const neb =
-                        prev.nebula ||
-                        generateSectorNebula(
-                          prev.config.seed,
-                          prev.sectorWidth,
-                          prev.sectorHeight,
-                          prev.config.meanAge,
-                          true,
-                          prev.config.galaxyColorHex || prev.integratedColorHex
-                        );
-                      const next = {
-                        ...prev,
-                        hasNebula: true,
-                        nebula: neb,
-                        config: { ...prev.config, hasNebula: true },
-                      };
-                      if (universeCache.getCachedSector(sectorCacheKey)) {
-                        universeCache.cacheLoadedSector(sectorCacheKey, next);
-                      }
-                      return next;
-                    });
-                    setShowNebulae(true);
-                  }
-                }}
+                onClick={() => setShowNebulae((v) => !v)}
                 className={`px-2 py-1 rounded-lg transition cursor-pointer flex items-center gap-1 text-[10px] ${
-                  gridData.hasNebula && showNebulae
-                    ? 'text-fuchsia-200 bg-fuchsia-950/80 border border-fuchsia-600/80 font-bold'
+                  showNebulae
+                    ? gridData.hasNebula
+                      ? 'text-fuchsia-200 bg-fuchsia-950/80 border border-fuchsia-600/80 font-bold'
+                      : 'text-cyan-200 bg-cyan-950/70 border border-cyan-700/70 font-semibold'
                     : 'text-slate-400 hover:text-white hover:bg-slate-800 border border-transparent'
                 }`}
-                title="Toggle 3D volumetric nebula gas & dark dust clouds"
+                title={
+                  gridData.hasNebula
+                    ? 'Toggle dense 3D nebula gas & dust clouds'
+                    : 'Toggle subtle ambient background ISM clouds'
+                }
               >
                 <Cloud className="w-3 h-3" />
-                <span className="hidden sm:inline">Clouds</span>
+                <span className="hidden sm:inline">{gridData.hasNebula ? 'Nebula' : 'Clouds'}</span>
               </button>
               <button
                 type="button"
@@ -2831,35 +2868,7 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
             onToggleLabels={() => setShowLabels((v) => !v)}
             hasNebula={gridData.hasNebula}
             showNebulae={showNebulae}
-            onToggleNebulae={() => {
-              if (gridData.hasNebula) {
-                setShowNebulae((v) => !v);
-              } else {
-                setGridData((prev) => {
-                  const neb =
-                    prev.nebula ||
-                    generateSectorNebula(
-                      prev.config.seed,
-                      prev.sectorWidth,
-                      prev.sectorHeight,
-                      prev.config.meanAge,
-                      true,
-                      prev.config.galaxyColorHex || prev.integratedColorHex
-                    );
-                  const next = {
-                    ...prev,
-                    hasNebula: true,
-                    nebula: neb,
-                    config: { ...prev.config, hasNebula: true },
-                  };
-                  if (universeCache.getCachedSector(sectorCacheKey)) {
-                    universeCache.cacheLoadedSector(sectorCacheKey, next);
-                  }
-                  return next;
-                });
-                setShowNebulae(true);
-              }
-            }}
+            onToggleNebulae={() => setShowNebulae((v) => !v)}
             sectorCachedCount={sectorCachedCount}
           />
 

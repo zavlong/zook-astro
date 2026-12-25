@@ -274,10 +274,13 @@ export function generateAdjacentSectors3D(
     }
 
     // Soft faded gas clouds tinted by neighbor's galaxy color & opacity
-    if (nb.density > 0.04) {
-      const puffCount = nb.hasNebula ? 14 : 10;
+    // All non-empty neighbors get subtle ambient ISM clouds; nebula sectors are much denser.
+    if (nb.density > 0.005) {
+      const puffCount = nb.hasNebula ? 18 : 6;
       const cloudR = centerHexRadius3D * 0.58;
-      const bright = Math.max(0.18, Math.min(0.85, nb.opacity * 0.85));
+      const bright = nb.hasNebula
+        ? Math.max(0.42, Math.min(0.95, nb.opacity * 1.05))
+        : Math.max(0.10, Math.min(0.30, nb.opacity * 0.34));
       for (let p = 0; p < puffCount; p++) {
         const ang = rand() * Math.PI * 2;
         const rad = Math.sqrt(rand()) * cloudR;

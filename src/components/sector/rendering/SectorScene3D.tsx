@@ -254,6 +254,76 @@ const ADJ_STAR_FRAG_SHADER = `
   }
 `;
 
+const PN_SPRITE_VERT = `
+  attribute float aSize;
+  attribute vec3 aInnerColor;
+  attribute vec3 aOuterColor;
+  attribute float aMorph;
+  attribute float aAlpha;
+  varying vec3 vInnerColor;
+  varying vec3 vOuterColor;
+  varying float vMorph;
+  varying float vAlpha;
+  uniform float uPixelRatio;
+  void main() {
+    vInnerColor = aInnerColor;
+    vOuterColor = aOuterColor;
+    vMorph = aMorph;
+    vAlpha = aAlpha;
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * mvPos;
+    float dist = max(18.0, -mvPos.z);
+    gl_PointSize = clamp(aSize * uPixelRatio * (340.0 / dist), 10.0, 72.0);
+  }
+`;
+
+const PN_SPRITE_FRAG = `
+  varying vec3 vInnerColor;
+  varying vec3 vOuterColor;
+  varying float vMorph;
+  varying float vAlpha;
+  void main() {
+    vec2 uv = gl_PointCoord - vec2(0.5);
+    float d = length(uv);
+    if (d > 0.5) discard;
+    float a = atan(uv.y, uv.x);
+    float intensity = 0.0;
+    float colMix = smoothstep(0.10, 0.40, d);
+
+    if (vMorph < 0.5) {
+      // Ring / Helix torus
+      float ring = exp(-pow((d - 0.28) * 11.0, 2.0));
+      float inner = smoothstep(0.28, 0.06, d) * 0.42;
+      intensity = ring * 0.85 + inner;
+    } else if (vMorph < 1.5) {
+      // Bipolar hourglass lobes
+      float pinch = 0.45 + 0.55 * abs(sin(a));
+      float lobeR = d / max(0.32, pinch);
+      float outerLobe = exp(-pow((lobeR - 0.30) * 9.5, 2.0)) * (0.45 + 0.55 * abs(sin(a)));
+      float core = exp(-d * d * 42.0) * 0.48;
+      intensity = outerLobe * 0.85 + core;
+      colMix = smoothstep(0.12, 0.42, lobeR);
+    } else if (vMorph < 2.5) {
+      // Nested Cat's Eye multi-shell
+      float r1 = exp(-pow((d - 0.19) * 16.0, 2.0)) * 0.72;
+      float r2 = exp(-pow((d - 0.34) * 13.0, 2.0)) * 0.65;
+      float wave = 0.8 + 0.2 * sin(a * 6.0);
+      intensity = (r1 + r2) * wave + smoothstep(0.19, 0.04, d) * 0.30;
+    } else {
+      // Filamentary Crab supernova remnant
+      float web = 0.62 + 0.38 * sin(a * 7.0 + d * 18.0) * cos(a * 5.0 - d * 14.0);
+      float shell = smoothstep(0.49, 0.14, d) * web;
+      float rim = exp(-pow((d - 0.33) * 9.0, 2.0)) * 0.55;
+      intensity = shell * 0.68 + rim;
+    }
+
+    vec3 col = mix(vInnerColor, vOuterColor, colMix);
+    float alpha = clamp(intensity * vAlpha * 0.68, 0.0, 0.85);
+    if (alpha < 0.008) discard;
+    gl_FragColor = vec4(col * alpha, alpha);
+  }
+`;
+
 const EMPIRE_BUBBLE_VERT = `
   varying vec3 vNormal;
   varying vec3 vViewDir;
@@ -897,6 +967,93 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
 
   useEffect(() => () => colonyIconMat.dispose(), [colonyIconMat]);
 
+  // Glowing miniature planetary nebula & supernova remnant sprites (dead star 1% spawn)
+  const pnSpriteData = useMemo(() => {
+    const entries: Array<{
+      node: Sector3DSystemNode;
+      pn: NonNullable<SectorHexSystem['planetaryNebula']>;
+    }> = [];
+    for (const node of sceneData.systems3D) {
+      const pn = node.system.planetaryNebula || node.system.sysResult?.planetaryNebula;
+      if (pn) {
+        entries.push({ node, pn });
+      }
+    }
+    if (entries.length === 0) return null;
+
+    const count = entries.length;
+    const positions = new Float32Array(count * 3);
+    const innerColors = new Float32Array(count * 3);
+    const outerColors = new Float32Array(count * 3);
+    const sizes = new Float32Array(count);
+    const morphs = new Float32Array(count);
+    const alphas = new Float32Array(count).fill(1.0);
+    const systemIds: string[] = new Array(count);
+    const tmpCol = new THREE.Color();
+
+    for (let i = 0; i < count; i++) {
+      const { node, pn } = entries[i];
+      positions[i * 3] = node.x;
+      positions[i * 3 + 1] = node.y;
+      positions[i * 3 + 2] = node.z;
+      tmpCol.set(pn.innerColorHex || '#22d3ee');
+      innerColors[i * 3] = tmpCol.r;
+      innerColors[i * 3 + 1] = tmpCol.g;
+      innerColors[i * 3 + 2] = tmpCol.b;
+      tmpCol.set(pn.outerColorHex || '#f43f5e');
+      outerColors[i * 3] = tmpCol.r;
+      outerColors[i * 3 + 1] = tmpCol.g;
+      outerColors[i * 3 + 2] = tmpCol.b;
+      sizes[i] = pn.kind === 'supernova-remnant' ? 30.0 : 23.0;
+      morphs[i] =
+        pn.morphology === 'ring'
+          ? 0
+          : pn.morphology === 'bipolar'
+          ? 1
+          : pn.morphology === 'cats-eye'
+          ? 2
+          : 3;
+      systemIds[i] = node.system.id;
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('aInnerColor', new THREE.BufferAttribute(innerColors, 3));
+    geo.setAttribute('aOuterColor', new THREE.BufferAttribute(outerColors, 3));
+    geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+    geo.setAttribute('aMorph', new THREE.BufferAttribute(morphs, 1));
+    geo.setAttribute('aAlpha', new THREE.BufferAttribute(alphas, 1));
+    return { geo, systemIds };
+  }, [sceneData.systems3D]);
+
+  useEffect(() => () => pnSpriteData?.geo.dispose(), [pnSpriteData]);
+
+  useEffect(() => {
+    if (!pnSpriteData) return;
+    const attr = pnSpriteData.geo.getAttribute('aAlpha') as THREE.BufferAttribute;
+    const arr = attr.array as Float32Array;
+    for (let i = 0; i < pnSpriteData.systemIds.length; i++) {
+      const id = pnSpriteData.systemIds[i];
+      arr[i] = !matchedSystemIds || matchedSystemIds.has(id) ? 1.0 : 0.16;
+    }
+    attr.needsUpdate = true;
+  }, [pnSpriteData, matchedSystemIds]);
+
+  const pnSpriteMat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: PN_SPRITE_VERT,
+        fragmentShader: PN_SPRITE_FRAG,
+        uniforms: { uPixelRatio: { value: pixelRatio } },
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }),
+    [pixelRatio]
+  );
+
+  useEffect(() => () => pnSpriteMat.dispose(), [pnSpriteMat]);
+
   // Transparent colored 3D empire territory bubbles & optional habitable/cached boundary spheres
   const empireBubbleItems = useMemo(() => {
     const items: { x: number; y: number; z: number; r: number; color: string }[] = [];
@@ -1367,6 +1524,11 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
             depthWrite={false}
           />
         </lineSegments>
+      )}
+
+      {/* Planetary Nebula & Supernova Remnant halos around rare dead star systems (1% spawn) */}
+      {pnSpriteData && (
+        <points geometry={pnSpriteData.geo} material={pnSpriteMat} renderOrder={3} />
       )}
 
       {/* Main star points & companions */}
