@@ -1,0 +1,1142 @@
+{
+  "generator": "autoCivilizationGen.autoGenerateCivilizationsForSector",
+  "sectorConfig": {
+    "seed": 9042,
+    "name": "Cradle of Civilizations Sector",
+    "coord": "2419",
+    "columns": 16,
+    "rows": 16,
+    "density": 0.72,
+    "meanAge": 5.4,
+    "ageSigma": 1.6,
+    "ageRange": 5,
+    "metallicityMean": 0.12,
+    "metallicitySigma": 0.15,
+    "hasNebula": false
+  },
+  "sectorStats": {
+    "totalHexes": 256,
+    "occupiedHexes": 92,
+    "occupancyPct": 35.9,
+    "totalStars": 92,
+    "hyperlaneCount": 199,
+    "obCount": 7,
+    "afCount": 1,
+    "gCount": 2,
+    "kmCount": 82,
+    "remnantCount": 0,
+    "multipleSystemCount": 43,
+    "heavyMassCount": 10,
+    "giantCount": 7,
+    "habitableCount": 29,
+    "nonMsCount": 6
+  },
+  "habitableSystemIds": [
+    {
+      "id": "SYS-0804-BEA",
+      "name": "Astraea 2",
+      "coord": "0804",
+      "habitableTypes": [
+        "Water HZ",
+        "Multicellular Life",
+        "Terrestrial Life"
+      ]
+    },
+    {
+      "id": "SYS-1014-A4F",
+      "name": "Elysium 9",
+      "coord": "1014",
+      "habitableTypes": [
+        "Ammonia World"
+      ]
+    },
+    {
+      "id": "SYS-0611-AD7",
+      "name": "Gliese-6724",
+      "coord": "0611",
+      "habitableTypes": [
+        "Water HZ",
+        "Multicellular Life",
+        "Terrestrial Life"
+      ]
+    },
+    {
+      "id": "SYS-0712-13BA",
+      "name": "Pi Carinae",
+      "coord": "0712",
+      "habitableTypes": [
+        "Ammonia World",
+        "Water HZ"
+      ]
+    },
+    {
+      "id": "SYS-0409-11A0",
+      "name": "HD-6111",
+      "coord": "0409",
+      "habitableTypes": [
+        "Water HZ",
+        "Multicellular Life",
+        "Terrestrial Life"
+      ]
+    },
+    {
+      "id": "SYS-0805-16AE",
+      "name": "Nu Cygni",
+      "coord": "0805",
+      "habitableTypes": [
+        "Water HZ",
+        "Ammonia World"
+      ]
+    },
+    {
+      "id": "SYS-1312-DF9",
+      "name": "Sigma Aurigae",
+      "coord": "1312",
+      "habitableTypes": [
+        "Water HZ",
+        "Multicellular Life",
+        "Terrestrial Life"
+      ]
+    },
+    {
+      "id": "SYS-1011-17EE",
+      "name": "Lumira 2",
+      "coord": "1011",
+      "habitableTypes": [
+        "Ammonia World"
+      ]
+    },
+    {
+      "id": "SYS-0913-F90",
+      "name": "Persephone 7",
+      "coord": "0913",
+      "habitableTypes": [
+        "Ammonia Moon"
+      ]
+    },
+    {
+      "id": "SYS-1213-1104",
+      "name": "Ross-7050",
+      "coord": "1213",
+      "habitableTypes": [
+        "Water HZ"
+      ]
+    },
+    {
+      "id": "SYS-1103-25DD",
+      "name": "HIP-4797",
+      "coord": "1103",
+      "habitableTypes": [
+        "Water HZ",
+        "Ammonia World"
+      ]
+    },
+    {
+      "id": "SYS-0703-F08",
+      "name": "HD-4993",
+      "coord": "0703",
+      "habitableTypes": [
+        "Ammonia World",
+        "Multicellular Life"
+      ]
+    },
+    {
+      "id": "SYS-0411-2567",
+      "name": "Ross-6274",
+      "coord": "0411",
+      "habitableTypes": [
+        "Water HZ",
+        "Multicellular Life",
+        "Terrestrial Life"
+      ]
+    },
+    {
+      "id": "SYS-0604-1FE0",
+      "name": "Wolf-6889",
+      "coord": "0604",
+      "habitableTypes": [
+        "Water HZ"
+      ]
+    },
+    {
+      "id": "SYS-1309-229F",
+      "name": "Sector Hex-1309",
+      "coord": "1309",
+      "habitableTypes": [
+        "Water HZ"
+      ]
+    },
+    {
+      "id": "SYS-1209-22F2",
+      "name": "Gliese-4817",
+      "coord": "1209",
+      "habitableTypes": [
+        "Water HZ",
+        "Ammonia Moon",
+        "Terrestrial Life"
+      ]
+    },
+    {
+      "id": "SYS-0411-5C1",
+      "name": "Sigma Carinae",
+      "coord": "0411",
+      "habitableTypes": [
+        "Habitable Moon"
+      ]
+    },
+    {
+      "id": "SYS-1306-94D",
+      "name": "Sector Hex-1306",
+      "coord": "1306",
+      "habitableTypes": [
+        "Water HZ",
+        "Ammonia World"
+      ]
+    },
+    {
+      "id": "SYS-1406-772",
+      "name": "Tau Hydrae",
+      "coord": "1406",
+      "habitableTypes": [
+        "Ammonia World"
+      ]
+    },
+    {
+      "id": "SYS-1208-11D9",
+      "name": "Sector Hex-1208",
+      "coord": "1208",
+      "habitableTypes": [
+        "Water HZ",
+        "Multicellular Life",
+        "Terrestrial Life"
+      ]
+    },
+    {
+      "id": "SYS-0806-7E4",
+      "name": "Astraea 9",
+      "coord": "0806",
+      "habitableTypes": [
+        "Water HZ"
+      ]
+    },
+    {
+      "id": "SYS-0406-C19",
+      "name": "Epsilon Persei",
+      "coord": "0406",
+      "habitableTypes": [
+        "Ammonia World"
+      ]
+    },
+    {
+      "id": "SYS-1107-72A",
+      "name": "Alpha Serpentis",
+      "coord": "1107",
+      "habitableTypes": [
+        "Water HZ",
+        "Multicellular Life",
+        "Terrestrial Life"
+      ]
+    },
+    {
+      "id": "SYS-1311-1DAD",
+      "name": "Chi Tauri",
+      "coord": "1311",
+      "habitableTypes": [
+        "Water HZ",
+        "Multicellular Life",
+        "Terrestrial Life"
+      ]
+    },
+    {
+      "id": "SYS-1008-42B",
+      "name": "Solaria 5",
+      "coord": "1008",
+      "habitableTypes": [
+        "Ammonia Moon",
+        "Terrestrial Life"
+      ]
+    },
+    {
+      "id": "SYS-1205-25E9",
+      "name": "LHS-9301",
+      "coord": "1205",
+      "habitableTypes": [
+        "Ammonia World",
+        "Water HZ"
+      ]
+    },
+    {
+      "id": "SYS-1313-10C2",
+      "name": "Ophion 6",
+      "coord": "1313",
+      "habitableTypes": [
+        "Ammonia World",
+        "Multicellular Life"
+      ]
+    },
+    {
+      "id": "SYS-1008-10A9",
+      "name": "Phi Centauri",
+      "coord": "1008",
+      "habitableTypes": [
+        "Ammonia World",
+        "Water HZ"
+      ]
+    },
+    {
+      "id": "SYS-0806-1410",
+      "name": "Ishtar 6",
+      "coord": "0806",
+      "habitableTypes": [
+        "Water HZ",
+        "Multicellular Life",
+        "Terrestrial Life"
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "default_spawn_rates_50pct_10pct",
+      "terrestrialSpawnChance": 0.5,
+      "oceanSpawnChance": 0.1,
+      "empires": [
+        {
+          "id": "civ-3pkdkd",
+          "name": "Grand Hivemind of Gorgex",
+          "color": "#ec4899",
+          "phenotype": {
+            "id": "arthropoid",
+            "name": "Arthropoid",
+            "icon": "🦗",
+            "description": "Chitin-armored multi-limbed insectoids structured in hyper-coordinated hive castes.",
+            "favoredBiomes": [
+              "Subterranean",
+              "Jungle",
+              "Deserts"
+            ]
+          },
+          "government": {
+            "id": "hivemind",
+            "name": "Hive Mind / Collective",
+            "icon": "🌐",
+            "description": "A single psionic or biological consciousness acting as an indivisible whole.",
+            "typicalCivics": [
+              "Subsumed Will",
+              "One Mind",
+              "Pooled Synapses"
+            ]
+          },
+          "ethics": [
+            {
+              "id": "gestalt",
+              "name": "Gestalt Consciousness",
+              "icon": "🧠",
+              "description": "Billions of semi-autonomous bodies united under an indivisible hivemind."
+            }
+          ],
+          "homeworldSystemId": "SYS-0409-11A0",
+          "homeworldName": "HD-6111",
+          "homeworldCoord": "0409",
+          "homeworldPlanetKey": "SYS-0409-11A0_z0_p4",
+          "claimedSystemIds": [
+            "SYS-0409-11A0",
+            "SYS-0310-6A5",
+            "SYS-0508-1B84",
+            "SYS-0308-4DE",
+            "SYS-0308-624"
+          ],
+          "claimedPlanetKeys": [
+            "SYS-0409-11A0_z0_p4",
+            "SYS-0409-11A0_z0_p3",
+            "SYS-0310-6A5_z0_p1",
+            "SYS-0508-1B84_z0_p2_m1",
+            "SYS-0308-4DE_z0_p1",
+            "SYS-0308-624_z0_p1"
+          ],
+          "planetDesignations": {
+            "SYS-0409-11A0_z0_p4": "Capital",
+            "SYS-0409-11A0_z0_p3": "Mining Outpost",
+            "SYS-0310-6A5_z0_p1": "Mining Outpost",
+            "SYS-0508-1B84_z0_p2_m1": "Mining Outpost",
+            "SYS-0308-4DE_z0_p1": "Mining Outpost",
+            "SYS-0308-624_z0_p1": "Industrial Hub"
+          },
+          "createdAt": 1700000000028
+        },
+        {
+          "id": "civ-opxknr",
+          "name": "Phaerari Star Federation",
+          "color": "#f97316",
+          "phenotype": {
+            "id": "plantoid",
+            "name": "Plantoid",
+            "icon": "🌿",
+            "description": "Photosynthetic cellulose organisms linked via deep soil neural rhizome webs.",
+            "favoredBiomes": [
+              "Continental",
+              "Tropical",
+              "Garden Worlds"
+            ]
+          },
+          "government": {
+            "id": "technocracy",
+            "name": "Technocratic Directorate",
+            "icon": "🧪",
+            "description": "Scientific and analytical ministers govern based on empirical optimization.",
+            "typicalCivics": [
+              "Scientific Ascendancy",
+              "Mechanized Logistics",
+              "Calculated Consensus"
+            ]
+          },
+          "ethics": [
+            {
+              "id": "xenophobe",
+              "name": "Xenophobe",
+              "icon": "🛡️",
+              "oppositeId": "xenophile",
+              "description": "Species preservation, planetary purity, and suspicion of outsiders."
+            },
+            {
+              "id": "materialist",
+              "name": "Materialist",
+              "icon": "🔬",
+              "oppositeId": "spiritualist",
+              "description": "Empirical rationalism, automation, and technological ascendancy."
+            },
+            {
+              "id": "militarist",
+              "name": "Militarist",
+              "icon": "⚔️",
+              "oppositeId": "pacifist",
+              "description": "Martial prowess, fleet supremacy, and conquest drive state policy."
+            }
+          ],
+          "homeworldSystemId": "SYS-1312-DF9",
+          "homeworldName": "Sigma Aurigae",
+          "homeworldCoord": "1312",
+          "homeworldPlanetKey": "SYS-1312-DF9_z0_p4",
+          "claimedSystemIds": [
+            "SYS-1312-DF9",
+            "SYS-1412-19EA",
+            "SYS-1212-2642",
+            "SYS-1313-10C2",
+            "SYS-1311-1DAD",
+            "SYS-1509-E0D"
+          ],
+          "claimedPlanetKeys": [
+            "SYS-1312-DF9_z0_p4",
+            "SYS-1412-19EA_z0_p3",
+            "SYS-1212-2642_z0_p1",
+            "SYS-1313-10C2_z0_p2",
+            "SYS-1311-1DAD_z0_p6",
+            "SYS-1509-E0D_z0_p3"
+          ],
+          "planetDesignations": {
+            "SYS-1312-DF9_z0_p4": "Capital",
+            "SYS-1412-19EA_z0_p3": "Industrial Hub",
+            "SYS-1212-2642_z0_p1": "Mining Outpost",
+            "SYS-1313-10C2_z0_p2": "Industrial Hub",
+            "SYS-1311-1DAD_z0_p6": "Agri-World",
+            "SYS-1509-E0D_z0_p3": "Industrial Hub"
+          },
+          "createdAt": 1700000000034
+        }
+      ]
+    },
+    {
+      "id": "elevated_spawn_rates_100pct_50pct",
+      "terrestrialSpawnChance": 1,
+      "oceanSpawnChance": 0.5,
+      "empires": [
+        {
+          "id": "civ-1yio3xt",
+          "name": "Zennun Star Hivemind",
+          "color": "#ec4899",
+          "phenotype": {
+            "id": "humanoid",
+            "name": "Humanoid",
+            "icon": "👤",
+            "description": "Bipedal mammalian upright species with high adaptable generalist traits.",
+            "favoredBiomes": [
+              "Continental",
+              "Temperate",
+              "Savannah"
+            ]
+          },
+          "government": {
+            "id": "theocracy",
+            "name": "Theocratic Synod",
+            "icon": "⛪",
+            "description": "High hierophants and spiritual dogmas guide celestial legislation.",
+            "typicalCivics": [
+              "Exalted Priesthood",
+              "Sacred Asceticism",
+              "Divine Mandate"
+            ]
+          },
+          "ethics": [
+            {
+              "id": "spiritualist",
+              "name": "Spiritualist",
+              "icon": "✨",
+              "oppositeId": "materialist",
+              "description": "Cosmic consciousness, psionic mysteries, and sacred reverence."
+            },
+            {
+              "id": "militarist",
+              "name": "Militarist",
+              "icon": "⚔️",
+              "oppositeId": "pacifist",
+              "description": "Martial prowess, fleet supremacy, and conquest drive state policy."
+            },
+            {
+              "id": "xenophobe",
+              "name": "Xenophobe",
+              "icon": "🛡️",
+              "oppositeId": "xenophile",
+              "description": "Species preservation, planetary purity, and suspicion of outsiders."
+            }
+          ],
+          "homeworldSystemId": "SYS-0804-BEA",
+          "homeworldName": "Astraea 2",
+          "homeworldCoord": "0804",
+          "homeworldPlanetKey": "SYS-0804-BEA_z0_p5",
+          "claimedSystemIds": [
+            "SYS-0804-BEA",
+            "SYS-0703-F08"
+          ],
+          "claimedPlanetKeys": [
+            "SYS-0804-BEA_z0_p5",
+            "SYS-0703-F08_z0_p5"
+          ],
+          "planetDesignations": {
+            "SYS-0804-BEA_z0_p5": "Capital",
+            "SYS-0703-F08_z0_p5": "Agri-World"
+          },
+          "createdAt": 1700000000010
+        },
+        {
+          "id": "civ-4ky8nb",
+          "name": "United Pythath Dominion",
+          "color": "#f97316",
+          "phenotype": {
+            "id": "arthropoid",
+            "name": "Arthropoid",
+            "icon": "🦗",
+            "description": "Chitin-armored multi-limbed insectoids structured in hyper-coordinated hive castes.",
+            "favoredBiomes": [
+              "Subterranean",
+              "Jungle",
+              "Deserts"
+            ]
+          },
+          "government": {
+            "id": "oligarchy",
+            "name": "Corporate Directorate",
+            "icon": "💼",
+            "description": "Leadership is selected by influential merchant cartels and industrial boards.",
+            "typicalCivics": [
+              "Corporate Dominance",
+              "Ruthless Competition",
+              "Technological Concession"
+            ]
+          },
+          "ethics": [
+            {
+              "id": "xenophile",
+              "name": "Xenophile",
+              "icon": "🤝",
+              "oppositeId": "xenophobe",
+              "description": "Active celebration of diverse species, cultural exchange, and migration."
+            },
+            {
+              "id": "pacifist",
+              "name": "Pacifist",
+              "icon": "🕊️",
+              "oppositeId": "militarist",
+              "description": "Diplomatic consensus, non-violence, and internal prosperity are paramount."
+            },
+            {
+              "id": "materialist",
+              "name": "Materialist",
+              "icon": "🔬",
+              "oppositeId": "spiritualist",
+              "description": "Empirical rationalism, automation, and technological ascendancy."
+            }
+          ],
+          "homeworldSystemId": "SYS-0611-AD7",
+          "homeworldName": "Gliese-6724",
+          "homeworldCoord": "0611",
+          "homeworldPlanetKey": "SYS-0611-AD7_z0_p5",
+          "claimedSystemIds": [
+            "SYS-0611-AD7"
+          ],
+          "claimedPlanetKeys": [
+            "SYS-0611-AD7_z0_p5"
+          ],
+          "planetDesignations": {
+            "SYS-0611-AD7_z0_p5": "Capital"
+          },
+          "createdAt": 1700000000020
+        },
+        {
+          "id": "civ-3pkdkd",
+          "name": "Grand Hivemind of Gorgex",
+          "color": "#14b8a6",
+          "phenotype": {
+            "id": "arthropoid",
+            "name": "Arthropoid",
+            "icon": "🦗",
+            "description": "Chitin-armored multi-limbed insectoids structured in hyper-coordinated hive castes.",
+            "favoredBiomes": [
+              "Subterranean",
+              "Jungle",
+              "Deserts"
+            ]
+          },
+          "government": {
+            "id": "hivemind",
+            "name": "Hive Mind / Collective",
+            "icon": "🌐",
+            "description": "A single psionic or biological consciousness acting as an indivisible whole.",
+            "typicalCivics": [
+              "Subsumed Will",
+              "One Mind",
+              "Pooled Synapses"
+            ]
+          },
+          "ethics": [
+            {
+              "id": "gestalt",
+              "name": "Gestalt Consciousness",
+              "icon": "🧠",
+              "description": "Billions of semi-autonomous bodies united under an indivisible hivemind."
+            }
+          ],
+          "homeworldSystemId": "SYS-0409-11A0",
+          "homeworldName": "HD-6111",
+          "homeworldCoord": "0409",
+          "homeworldPlanetKey": "SYS-0409-11A0_z0_p4",
+          "claimedSystemIds": [
+            "SYS-0409-11A0",
+            "SYS-0308-624",
+            "SYS-0308-4DE",
+            "SYS-0508-1B84",
+            "SYS-0310-6A5"
+          ],
+          "claimedPlanetKeys": [
+            "SYS-0409-11A0_z0_p4",
+            "SYS-0409-11A0_z0_p3",
+            "SYS-0308-624_z0_p3",
+            "SYS-0308-4DE_z0_p2",
+            "SYS-0508-1B84_z0_p2_m2",
+            "SYS-0310-6A5_z0_p3"
+          ],
+          "planetDesignations": {
+            "SYS-0409-11A0_z0_p4": "Capital",
+            "SYS-0409-11A0_z0_p3": "Mining Outpost",
+            "SYS-0308-624_z0_p3": "Industrial Hub",
+            "SYS-0308-4DE_z0_p2": "Mining Outpost",
+            "SYS-0508-1B84_z0_p2_m2": "Mining Outpost",
+            "SYS-0310-6A5_z0_p3": "Mining Outpost"
+          },
+          "createdAt": 1700000000028
+        },
+        {
+          "id": "civ-opxknr",
+          "name": "Phaerari Star Federation",
+          "color": "#10b981",
+          "phenotype": {
+            "id": "plantoid",
+            "name": "Plantoid",
+            "icon": "🌿",
+            "description": "Photosynthetic cellulose organisms linked via deep soil neural rhizome webs.",
+            "favoredBiomes": [
+              "Continental",
+              "Tropical",
+              "Garden Worlds"
+            ]
+          },
+          "government": {
+            "id": "technocracy",
+            "name": "Technocratic Directorate",
+            "icon": "🧪",
+            "description": "Scientific and analytical ministers govern based on empirical optimization.",
+            "typicalCivics": [
+              "Scientific Ascendancy",
+              "Mechanized Logistics",
+              "Calculated Consensus"
+            ]
+          },
+          "ethics": [
+            {
+              "id": "xenophobe",
+              "name": "Xenophobe",
+              "icon": "🛡️",
+              "oppositeId": "xenophile",
+              "description": "Species preservation, planetary purity, and suspicion of outsiders."
+            },
+            {
+              "id": "materialist",
+              "name": "Materialist",
+              "icon": "🔬",
+              "oppositeId": "spiritualist",
+              "description": "Empirical rationalism, automation, and technological ascendancy."
+            },
+            {
+              "id": "militarist",
+              "name": "Militarist",
+              "icon": "⚔️",
+              "oppositeId": "pacifist",
+              "description": "Martial prowess, fleet supremacy, and conquest drive state policy."
+            }
+          ],
+          "homeworldSystemId": "SYS-1312-DF9",
+          "homeworldName": "Sigma Aurigae",
+          "homeworldCoord": "1312",
+          "homeworldPlanetKey": "SYS-1312-DF9_z0_p4",
+          "claimedSystemIds": [
+            "SYS-1312-DF9",
+            "SYS-1212-2642",
+            "SYS-1412-19EA",
+            "SYS-1110-23D2",
+            "SYS-1509-E0D",
+            "SYS-1011-FF3"
+          ],
+          "claimedPlanetKeys": [
+            "SYS-1312-DF9_z0_p4",
+            "SYS-1212-2642_z0_p3",
+            "SYS-1412-19EA_z0_p1",
+            "SYS-1110-23D2_z0_p2",
+            "SYS-1509-E0D_z0_p2",
+            "SYS-1011-FF3_z1_p1"
+          ],
+          "planetDesignations": {
+            "SYS-1312-DF9_z0_p4": "Capital",
+            "SYS-1212-2642_z0_p3": "Mining Outpost",
+            "SYS-1412-19EA_z0_p1": "Industrial Hub",
+            "SYS-1110-23D2_z0_p2": "Mining Outpost",
+            "SYS-1509-E0D_z0_p2": "Mining Outpost",
+            "SYS-1011-FF3_z1_p1": "Mining Outpost"
+          },
+          "createdAt": 1700000000034
+        },
+        {
+          "id": "civ-1jl3r3b",
+          "name": "United Draxath Union",
+          "color": "#ef4444",
+          "phenotype": {
+            "id": "lithoid",
+            "name": "Lithoid",
+            "icon": "💎",
+            "description": "Silicon-crystalline beings sustained through mineral metabolism and tectonic harmonics.",
+            "favoredBiomes": [
+              "Tomb Worlds",
+              "Barren Craters",
+              "Basalt Plains"
+            ]
+          },
+          "government": {
+            "id": "theocracy",
+            "name": "Theocratic Synod",
+            "icon": "⛪",
+            "description": "High hierophants and spiritual dogmas guide celestial legislation.",
+            "typicalCivics": [
+              "Exalted Priesthood",
+              "Sacred Asceticism",
+              "Divine Mandate"
+            ]
+          },
+          "ethics": [
+            {
+              "id": "spiritualist",
+              "name": "Spiritualist",
+              "icon": "✨",
+              "oppositeId": "materialist",
+              "description": "Cosmic consciousness, psionic mysteries, and sacred reverence."
+            },
+            {
+              "id": "xenophile",
+              "name": "Xenophile",
+              "icon": "🤝",
+              "oppositeId": "xenophobe",
+              "description": "Active celebration of diverse species, cultural exchange, and migration."
+            },
+            {
+              "id": "pacifist",
+              "name": "Pacifist",
+              "icon": "🕊️",
+              "oppositeId": "militarist",
+              "description": "Diplomatic consensus, non-violence, and internal prosperity are paramount."
+            }
+          ],
+          "homeworldSystemId": "SYS-0411-2567",
+          "homeworldName": "Ross-6274",
+          "homeworldCoord": "0411",
+          "homeworldPlanetKey": "SYS-0411-2567_z0_p6",
+          "claimedSystemIds": [
+            "SYS-0411-2567",
+            "SYS-0411-5C1",
+            "SYS-0511-1E32"
+          ],
+          "claimedPlanetKeys": [
+            "SYS-0411-2567_z0_p6",
+            "SYS-0411-2567_z0_p1",
+            "SYS-0411-2567_z0_p2",
+            "SYS-0411-5C1_z0_p3",
+            "SYS-0511-1E32_z0_p2"
+          ],
+          "planetDesignations": {
+            "SYS-0411-2567_z0_p6": "Capital",
+            "SYS-0411-2567_z0_p1": "Mining Outpost",
+            "SYS-0411-2567_z0_p2": "Mining Outpost",
+            "SYS-0411-5C1_z0_p3": "Research Station",
+            "SYS-0511-1E32_z0_p2": "Mining Outpost"
+          },
+          "createdAt": 1700000000043
+        },
+        {
+          "id": "civ-2agf5r",
+          "name": "United Caelian Federation",
+          "color": "#3b82f6",
+          "phenotype": {
+            "id": "humanoid",
+            "name": "Humanoid",
+            "icon": "👤",
+            "description": "Bipedal mammalian upright species with high adaptable generalist traits.",
+            "favoredBiomes": [
+              "Continental",
+              "Temperate",
+              "Savannah"
+            ]
+          },
+          "government": {
+            "id": "autocracy",
+            "name": "Imperial Dynastic Realm",
+            "icon": "👑",
+            "description": "Absolute dynastic sovereign with unquestioned rule across star systems.",
+            "typicalCivics": [
+              "Aristocratic Elite",
+              "Philosopher King",
+              "Imperial Cult"
+            ]
+          },
+          "ethics": [
+            {
+              "id": "xenophobe",
+              "name": "Xenophobe",
+              "icon": "🛡️",
+              "oppositeId": "xenophile",
+              "description": "Species preservation, planetary purity, and suspicion of outsiders."
+            },
+            {
+              "id": "egalitarian",
+              "name": "Egalitarian",
+              "icon": "⚖️",
+              "oppositeId": "authoritarian",
+              "description": "Democratic liberties, individual merit, and equal representation for all."
+            },
+            {
+              "id": "militarist",
+              "name": "Militarist",
+              "icon": "⚔️",
+              "oppositeId": "pacifist",
+              "description": "Martial prowess, fleet supremacy, and conquest drive state policy."
+            }
+          ],
+          "homeworldSystemId": "SYS-1208-11D9",
+          "homeworldName": "Sector Hex-1208",
+          "homeworldCoord": "1208",
+          "homeworldPlanetKey": "SYS-1208-11D9_z0_p2",
+          "claimedSystemIds": [
+            "SYS-1208-11D9"
+          ],
+          "claimedPlanetKeys": [
+            "SYS-1208-11D9_z0_p2",
+            "SYS-1208-11D9_z0_p1",
+            "SYS-1208-11D9_z0_p5"
+          ],
+          "planetDesignations": {
+            "SYS-1208-11D9_z0_p2": "Capital",
+            "SYS-1208-11D9_z0_p1": "Mining Outpost",
+            "SYS-1208-11D9_z0_p5": "Research Station"
+          },
+          "createdAt": 1700000000062
+        },
+        {
+          "id": "civ-a7f0t2",
+          "name": "Grand Concordat of Lyraara",
+          "color": "#6366f1",
+          "phenotype": {
+            "id": "lithoid",
+            "name": "Lithoid",
+            "icon": "💎",
+            "description": "Silicon-crystalline beings sustained through mineral metabolism and tectonic harmonics.",
+            "favoredBiomes": [
+              "Tomb Worlds",
+              "Barren Craters",
+              "Basalt Plains"
+            ]
+          },
+          "government": {
+            "id": "theocracy",
+            "name": "Theocratic Synod",
+            "icon": "⛪",
+            "description": "High hierophants and spiritual dogmas guide celestial legislation.",
+            "typicalCivics": [
+              "Exalted Priesthood",
+              "Sacred Asceticism",
+              "Divine Mandate"
+            ]
+          },
+          "ethics": [
+            {
+              "id": "spiritualist",
+              "name": "Spiritualist",
+              "icon": "✨",
+              "oppositeId": "materialist",
+              "description": "Cosmic consciousness, psionic mysteries, and sacred reverence."
+            },
+            {
+              "id": "xenophile",
+              "name": "Xenophile",
+              "icon": "🤝",
+              "oppositeId": "xenophobe",
+              "description": "Active celebration of diverse species, cultural exchange, and migration."
+            },
+            {
+              "id": "egalitarian",
+              "name": "Egalitarian",
+              "icon": "⚖️",
+              "oppositeId": "authoritarian",
+              "description": "Democratic liberties, individual merit, and equal representation for all."
+            }
+          ],
+          "homeworldSystemId": "SYS-1107-72A",
+          "homeworldName": "Alpha Serpentis",
+          "homeworldCoord": "1107",
+          "homeworldPlanetKey": "SYS-1107-72A_z0_p5",
+          "claimedSystemIds": [
+            "SYS-1107-72A",
+            "SYS-1207-11E6"
+          ],
+          "claimedPlanetKeys": [
+            "SYS-1107-72A_z0_p5",
+            "SYS-1207-11E6_z0_p1"
+          ],
+          "planetDesignations": {
+            "SYS-1107-72A_z0_p5": "Capital",
+            "SYS-1207-11E6_z0_p1": "Mining Outpost"
+          },
+          "createdAt": 1700000000077
+        },
+        {
+          "id": "civ-16xofnt",
+          "name": "United Draxok Dominion",
+          "color": "#eab308",
+          "phenotype": {
+            "id": "lithoid",
+            "name": "Lithoid",
+            "icon": "💎",
+            "description": "Silicon-crystalline beings sustained through mineral metabolism and tectonic harmonics.",
+            "favoredBiomes": [
+              "Tomb Worlds",
+              "Barren Craters",
+              "Basalt Plains"
+            ]
+          },
+          "government": {
+            "id": "theocracy",
+            "name": "Theocratic Synod",
+            "icon": "⛪",
+            "description": "High hierophants and spiritual dogmas guide celestial legislation.",
+            "typicalCivics": [
+              "Exalted Priesthood",
+              "Sacred Asceticism",
+              "Divine Mandate"
+            ]
+          },
+          "ethics": [
+            {
+              "id": "militarist",
+              "name": "Militarist",
+              "icon": "⚔️",
+              "oppositeId": "pacifist",
+              "description": "Martial prowess, fleet supremacy, and conquest drive state policy."
+            },
+            {
+              "id": "spiritualist",
+              "name": "Spiritualist",
+              "icon": "✨",
+              "oppositeId": "materialist",
+              "description": "Cosmic consciousness, psionic mysteries, and sacred reverence."
+            },
+            {
+              "id": "xenophobe",
+              "name": "Xenophobe",
+              "icon": "🛡️",
+              "oppositeId": "xenophile",
+              "description": "Species preservation, planetary purity, and suspicion of outsiders."
+            }
+          ],
+          "homeworldSystemId": "SYS-1311-1DAD",
+          "homeworldName": "Chi Tauri",
+          "homeworldCoord": "1311",
+          "homeworldPlanetKey": "SYS-1311-1DAD_z0_p5",
+          "claimedSystemIds": [
+            "SYS-1311-1DAD"
+          ],
+          "claimedPlanetKeys": [
+            "SYS-1311-1DAD_z0_p5",
+            "SYS-1311-1DAD_z0_p4"
+          ],
+          "planetDesignations": {
+            "SYS-1311-1DAD_z0_p5": "Capital",
+            "SYS-1311-1DAD_z0_p4": "Agri-World"
+          },
+          "createdAt": 1700000000080
+        },
+        {
+          "id": "civ-1s8ih4n",
+          "name": "United Draxath Hegemony",
+          "color": "#8b5cf6",
+          "phenotype": {
+            "id": "molluscoid",
+            "name": "Molluscoid",
+            "icon": "🐙",
+            "description": "Soft-bodied tentacled amphibious cephalopods adept at fluid pressure and acoustics.",
+            "favoredBiomes": [
+              "Ocean",
+              "Archipelago",
+              "Trench"
+            ]
+          },
+          "government": {
+            "id": "oligarchy",
+            "name": "Corporate Directorate",
+            "icon": "💼",
+            "description": "Leadership is selected by influential merchant cartels and industrial boards.",
+            "typicalCivics": [
+              "Corporate Dominance",
+              "Ruthless Competition",
+              "Technological Concession"
+            ]
+          },
+          "ethics": [
+            {
+              "id": "pacifist",
+              "name": "Pacifist",
+              "icon": "🕊️",
+              "oppositeId": "militarist",
+              "description": "Diplomatic consensus, non-violence, and internal prosperity are paramount."
+            },
+            {
+              "id": "materialist",
+              "name": "Materialist",
+              "icon": "🔬",
+              "oppositeId": "spiritualist",
+              "description": "Empirical rationalism, automation, and technological ascendancy."
+            },
+            {
+              "id": "authoritarian",
+              "name": "Authoritarian",
+              "icon": "👑",
+              "oppositeId": "egalitarian",
+              "description": "Hierarchical social order and supreme central command maintain order."
+            }
+          ],
+          "homeworldSystemId": "SYS-1313-10C2",
+          "homeworldName": "Ophion 6",
+          "homeworldCoord": "1313",
+          "homeworldPlanetKey": "SYS-1313-10C2_z0_p5",
+          "claimedSystemIds": [
+            "SYS-1313-10C2",
+            "SYS-1213-1104",
+            "SYS-1112-26EC"
+          ],
+          "claimedPlanetKeys": [
+            "SYS-1313-10C2_z0_p5",
+            "SYS-1213-1104_z0_p3",
+            "SYS-1112-26EC_z0_p3"
+          ],
+          "planetDesignations": {
+            "SYS-1313-10C2_z0_p5": "Capital",
+            "SYS-1213-1104_z0_p3": "Mining Outpost",
+            "SYS-1112-26EC_z0_p3": "Industrial Hub"
+          },
+          "createdAt": 1700000000087
+        },
+        {
+          "id": "civ-ml8sld",
+          "name": "United Silicir Hivemind",
+          "color": "#06b6d4",
+          "phenotype": {
+            "id": "plantoid",
+            "name": "Plantoid",
+            "icon": "🌿",
+            "description": "Photosynthetic cellulose organisms linked via deep soil neural rhizome webs.",
+            "favoredBiomes": [
+              "Continental",
+              "Tropical",
+              "Garden Worlds"
+            ]
+          },
+          "government": {
+            "id": "oligarchy",
+            "name": "Corporate Directorate",
+            "icon": "💼",
+            "description": "Leadership is selected by influential merchant cartels and industrial boards.",
+            "typicalCivics": [
+              "Corporate Dominance",
+              "Ruthless Competition",
+              "Technological Concession"
+            ]
+          },
+          "ethics": [
+            {
+              "id": "authoritarian",
+              "name": "Authoritarian",
+              "icon": "👑",
+              "oppositeId": "egalitarian",
+              "description": "Hierarchical social order and supreme central command maintain order."
+            },
+            {
+              "id": "materialist",
+              "name": "Materialist",
+              "icon": "🔬",
+              "oppositeId": "spiritualist",
+              "description": "Empirical rationalism, automation, and technological ascendancy."
+            },
+            {
+              "id": "militarist",
+              "name": "Militarist",
+              "icon": "⚔️",
+              "oppositeId": "pacifist",
+              "description": "Martial prowess, fleet supremacy, and conquest drive state policy."
+            }
+          ],
+          "homeworldSystemId": "SYS-0806-1410",
+          "homeworldName": "Ishtar 6",
+          "homeworldCoord": "0806",
+          "homeworldPlanetKey": "SYS-0806-1410_z0_p6",
+          "claimedSystemIds": [
+            "SYS-0806-1410",
+            "SYS-0907-1A20"
+          ],
+          "claimedPlanetKeys": [
+            "SYS-0806-1410_z0_p6",
+            "SYS-0806-1410_z0_p1",
+            "SYS-0907-1A20_z0_p2"
+          ],
+          "planetDesignations": {
+            "SYS-0806-1410_z0_p6": "Capital",
+            "SYS-0806-1410_z0_p1": "Mining Outpost",
+            "SYS-0907-1A20_z0_p2": "Mining Outpost"
+          },
+          "createdAt": 1700000000091
+        }
+      ]
+    }
+  ]
+}

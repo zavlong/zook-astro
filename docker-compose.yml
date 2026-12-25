@@ -1,0 +1,105 @@
+name: zookastro
+
+services:
+  traefik:
+    image: traefik:v3
+    container_name: zookastro-traefik
+    command:
+      - "--api.dashboard=true"
+      - "--api.insecure=false"
+      - "--ping=true"
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--providers.docker.network=zookastro_net"
+      - '--providers.docker.constraints=Label(`com.zookastro.traefik`,`true`)'
+      - "--entrypoints.web.address=:80"
+    ports:
+      - "${TRAEFIK_HTTP_PORT:-18180}:80"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    labels:
+      - "com.zookastro.traefik=true"
+      - "traefik.enable=true"
+      - 'traefik.http.routers.zookastro-traefik.rule=Host(`traefik.zook.localhost`)'
+      - "traefik.http.routers.zookastro-traefik.entrypoints=web"
+      - "traefik.http.routers.zookastro-traefik.service=api@internal"
+      - "traefik.http.routers.zookastro-traefik.priority=100"
+    networks:
+      - zookastro_net
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: zookastro-postgres
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:-zookastro}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-zookastro}"
+      POSTGRES_DB: "${POSTGRES_DB:-zookastro}"
+    ports:
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - zookastro_pgdata:/var/lib/postgresql/data
+      - ./backend-go/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-zookastro} -d ${POSTGRES_DB:-zookastro}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - zookastro_net
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend-go
+      target: server
+    container_name: zookastro-backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORT: "8080"
+      APP_ENV: "${APP_ENV:-development}"
+      SESSION_SECRET: "${SESSION_SECRET:-zookastro-local-dev-secret-change-in-production-32b}"
+      COOKIE_DOMAIN: "${COOKIE_DOMAIN:-}"
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-http://zook.localhost,http://zook.localhost:18180,http://admin.zook.localhost,http://admin.zook.localhost:18180,http://localhost:3000,http://localhost:5173}"
+      MIGRATION_DATABASE_URL: "${MIGRATION_DATABASE_URL:-postgres://zookastro:zookastro@postgres:5432/zookastro?sslmode=disable}"
+      DATABASE_URL: "${DATABASE_URL:-postgres://zookastro:zookastro@postgres:5432/zookastro?sslmode=disable}"
+      APP_DOMAIN: "${APP_DOMAIN:-zook.localhost}"
+      GCP_PROJECT_ID: "${GCP_PROJECT_ID:-zookastro-local}"
+      GCP_REGION: "${GCP_REGION:-us-east1}"
+    labels:
+      - "com.zookastro.traefik=true"
+      - "traefik.enable=true"
+      - 'traefik.http.routers.zookastro-api.rule=(Host(`zook.localhost`) || Host(`admin.zook.localhost`)) && PathPrefix(`/api`) || Host(`api.zook.localhost`)'
+      - "traefik.http.routers.zookastro-api.entrypoints=web"
+      - "traefik.http.routers.zookastro-api.priority=100"
+      - "traefik.http.routers.zookastro-api.service=zookastro-api"
+      - "traefik.http.services.zookastro-api.loadbalancer.server.port=8080"
+    networks:
+      - zookastro_net
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+    container_name: zookastro-frontend
+    depends_on:
+      - backend
+    labels:
+      - "com.zookastro.traefik=true"
+      - "traefik.enable=true"
+      - 'traefik.http.routers.zookastro-web.rule=Host(`zook.localhost`) || Host(`admin.zook.localhost`)'
+      - "traefik.http.routers.zookastro-web.entrypoints=web"
+      - "traefik.http.routers.zookastro-web.priority=10"
+      - "traefik.http.services.zookastro-web.loadbalancer.server.port=80"
+    networks:
+      - zookastro_net
+    restart: unless-stopped
+
+networks:
+  zookastro_net:
+    name: zookastro_net
+
+volumes:
+  zookastro_pgdata:
