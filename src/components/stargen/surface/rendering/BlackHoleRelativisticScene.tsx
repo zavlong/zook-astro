@@ -222,7 +222,8 @@ export const BlackHoleRelativisticScene: React.FC<BlackHoleRelativisticSceneProp
       return vec4(mapped, 1.0);
     });
 
-    const geo = new THREE.PlaneGeometry(2, 2);
+    // Non-indexed quad avoids Three.js 0.174 WebGPU setIndexBuffer race on first-frame BH open
+    const geo = new THREE.PlaneGeometry(2, 2).toNonIndexed();
     const mat = new MeshBasicNodeMaterial({
       depthTest: false,
       depthWrite: false,
