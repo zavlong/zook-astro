@@ -4,6 +4,7 @@ import { formatHexCoord } from '../../core/data/sectorHelpers';
 import type { StarGenParams } from '../../core/data/starSystemData';
 import type { SectorEmpire } from '../../core/data/empireData';
 import { universeCache } from '../../core/storage/universeCache';
+import { stargenApi } from '../../core/api/stargenApi';
 import { toast } from '../ui';
 
 export interface UseSectorHexCameraOptions {
@@ -190,6 +191,8 @@ export function useSectorHexCamera({
       if (system.sysResult && !universeCache.hasCachedSystem(system.id)) {
         universeCache.cacheLoadedSystem(system.id, system.sysResult);
         setCachedSystemCount(universeCache.getLoadedSystemCount());
+      } else if (!system.sysResult && !universeCache.hasCachedSystem(system.id)) {
+        void stargenApi.prefetchSystem(params);
       }
       const reduced =
         typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -208,7 +211,7 @@ export function useSectorHexCamera({
         setPan({ x: clientWidth / 2 - system.x * targetZoom, y: clientHeight / 2 - system.y * targetZoom });
       }
       if (systemTransitionTimerRef.current) clearTimeout(systemTransitionTimerRef.current);
-      systemTransitionTimerRef.current = setTimeout(() => onLaunchStarGen(params, system.coord), 450);
+      systemTransitionTimerRef.current = setTimeout(() => onLaunchStarGen(params, system.coord), 180);
     },
     [isEnteringSystem, empireMap, config, activeEmpire, setCachedSystemCount, onLaunchStarGen, setSelectedSystem, setSelectedCoord, setZoom, setPan]
   );

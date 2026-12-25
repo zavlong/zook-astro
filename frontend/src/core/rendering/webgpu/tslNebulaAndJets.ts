@@ -13,6 +13,7 @@ import {
   If,
   Discard,
   uniform,
+  materialReference,
   uv,
   float,
   vec2,
@@ -34,7 +35,8 @@ import {
   positionViewDirection,
 } from 'three/tsl';
 import type UniformNode from 'three/src/nodes/core/UniformNode.js';
-import { tslFbm2D, tslFbm3D, tslValueNoise2D } from './tslNoise';
+import { tslFbm2D, tslValueNoise2D } from './tslNoise';
+import { sampleSphereNoise } from './tslProceduralNoiseTex';
 
 export type NebulaMorphology = 'ring' | 'bipolar' | 'cats-eye' | 'crab-snr';
 
@@ -48,14 +50,18 @@ export interface TSLPlanetaryNebulaOptions {
   opacity?: number;
 }
 
+interface ValueRef<T> {
+  value: T;
+}
+
 export interface TSLPlanetaryNebulaHandle {
   material: MeshBasicNodeMaterial;
   uniforms: {
-    time: UniformNode<number>;
-    opacity: UniformNode<number>;
-    innerColor: UniformNode<THREE.Color>;
-    outerColor: UniformNode<THREE.Color>;
-    accentColor: UniformNode<THREE.Color>;
+    time: ValueRef<number>;
+    opacity: ValueRef<number>;
+    innerColor: ValueRef<THREE.Color>;
+    outerColor: ValueRef<THREE.Color>;
+    accentColor: ValueRef<THREE.Color>;
   };
   updateTime: (t: number) => void;
   dispose: () => void;
@@ -76,22 +82,143 @@ function morphologyToIndex(m: NebulaMorphology): number {
   }
 }
 
+function makeNebulaRef<T>(ud: Record<string, unknown>, key: string): ValueRef<T> {
+  return {
+    get value(): T { return ud[key] as T; },
+    set value(v: T) { ud[key] = v; },
+  };
+}
+
+const SHARED_PLANETARY_NEBULA_COLOR_NODE = Fn(() => {
+  const uInnerColor = materialReference('userData.innerColor', 'color');
+  const uOuterColor = materialReference('userData.outerColor', 'color');
+  const uAccentColor = materialReference('userData.accentColor', 'color');
+  const uMorph = materialReference('userData.morph', 'float');
+  const uTime = materialReference('userData.time', 'float');
+  const uSeed = materialReference('userData.seed', 'float');
+  const uOpacity = materialReference('userData.opacity', 'float');
+  const uLayer = materialReference('userData.layer', 'float');
+
+  const p = normalize(positionLocal);
+  const ay = abs(p.y);
+  const isInnerLayer = uLayer.greaterThan(0.5);
+
+  const layerShift = uLayer.mul(1.7);
+  const freq1 = isInnerLayer.select(float(1.15), float(0.8));
+  const freq2 = isInnerLayer.select(float(2.15), float(1.55));
+
+  // Uniform top-level noise texture lookups (WGSL Tint-safe)
+  const n1 = sampleSphereNoise(p, freq1, uSeed.mul(0.013).add(layerShift).add(uTime.mul(0.014))).r;
+  const n2 = sampleSphereNoise(p, freq2, uSeed.mul(0.021).sub(n1.mul(0.28)).add(uTime.mul(-0.011))).g;
+
+  const filaments = smoothstep(0.24, 0.78, n1.mul(0.56).add(n2.mul(0.44)));
+  const tendrils = pow(max(float(0.0), float(1.0).sub(abs(n2.sub(0.5)).mul(2.8))), 2.0);
+  const knots = pow(max(float(0.0), n1.mul(0.5).add(n2.mul(0.5))), 1.8);
+
+  const structMask = float(0.0).toVar();
+  const colorMix = float(0.0).toVar();
+  const accentMask = float(0.0).toVar();
+  const highlight = float(0.0).toVar();
+
+  If(uMorph.lessThan(0.5), () => {
+    // 0: Helix/Ring toroidal planetary nebula
+    const warp = n1.sub(0.5).mul(0.16);
+    const bandDist = abs(ay.sub(0.08).add(warp));
+    const torus = exp(bandDist.mul(bandDist).mul(-8.5));
+    const rimDiff = bandDist.sub(0.24);
+    const outerRim = exp(rimDiff.mul(rimDiff).mul(-18.0)).mul(0.78);
+    const innerVeil = float(1.0).sub(torus).mul(float(0.28).add(n1.mul(0.48)));
+
+    If(isInnerLayer, () => {
+      structMask.assign(
+        torus
+          .mul(float(0.45).add(tendrils.mul(0.95)))
+          .add(outerRim.mul(float(0.55).add(filaments.mul(0.65))))
+      );
+      highlight.assign(tendrils.mul(torus).mul(0.75));
+    }).Else(() => {
+      structMask.assign(
+        torus
+          .mul(float(0.72).add(filaments.mul(0.68)))
+          .add(outerRim.mul(0.65))
+          .add(innerVeil.mul(0.65))
+      );
+      highlight.assign(knots.mul(torus).mul(0.45));
+    });
+    colorMix.assign(clamp(torus.mul(0.52).add(outerRim.mul(0.72)).add(n2.mul(0.25)), 0.0, 1.0));
+    accentMask.assign(clamp(outerRim.mul(0.55).add(tendrils.mul(0.65).mul(torus)), 0.0, 0.85));
+  }).ElseIf(uMorph.lessThan(1.5), () => {
+    // 1: Bipolar hourglass outflow lobes
+    const waist = exp(ay.mul(ay).mul(-9.5)).mul(0.9);
+    const lobes = smoothstep(0.14, 0.86, ay.add(n1.sub(0.5).mul(0.18))).mul(
+      float(0.55).add(filaments.mul(0.88))
+    );
+    const arcDiff = ay.sub(0.64).sub(n2.sub(0.5).mul(0.14));
+    const shockArc = exp(arcDiff.mul(arcDiff).mul(-24.0));
+
+    If(isInnerLayer, () => {
+      structMask.assign(
+        shockArc
+          .mul(float(0.65).add(tendrils.mul(0.85)))
+          .add(waist.mul(float(0.5).add(n2.mul(0.6))))
+      );
+      highlight.assign(shockArc.add(waist).mul(0.45).mul(tendrils));
+    }).Else(() => {
+      structMask.assign(
+        lobes
+          .mul(0.85)
+          .add(waist.mul(float(0.58).add(n1.mul(0.48))))
+          .add(shockArc.mul(0.45))
+      );
+      highlight.assign(knots.mul(lobes).mul(0.42));
+    });
+    colorMix.assign(clamp(ay.mul(0.88).add(n1.sub(0.5).mul(0.3)), 0.0, 1.0));
+    accentMask.assign(
+      clamp(waist.mul(0.75).add(shockArc.mul(0.58)).add(tendrils.mul(0.4)), 0.0, 0.88)
+    );
+  }).ElseIf(uMorph.lessThan(2.5), () => {
+    // 2: Nested Cat's Eye multi-shell interference arcs
+    const shells = sin(ay.mul(10.5).add(n1.mul(3.4)).mul(1.35)).mul(0.48).add(0.52);
+    const ridges = smoothstep(0.58, 0.96, shells);
+    If(isInnerLayer, () => {
+      structMask.assign(ridges.mul(float(0.65).add(tendrils.mul(0.85))).add(knots.mul(0.55)));
+      highlight.assign(ridges.mul(tendrils).mul(0.72));
+    }).Else(() => {
+      structMask.assign(shells.mul(0.72).add(ridges.mul(0.48)).add(n2.mul(0.36)));
+      highlight.assign(knots.mul(0.48));
+    });
+    colorMix.assign(clamp(shells.mul(0.58).add(n1.mul(0.42)), 0.0, 1.0));
+    accentMask.assign(clamp(ridges.mul(0.7).add(tendrils.mul(0.45)), 0.0, 0.85));
+  }).Else(() => {
+    // 3: Filamentary Crab supernova remnant
+    const web = pow(max(float(0.0), float(1.0).sub(abs(n1.sub(0.52)).mul(2.6))), 1.65);
+    const shock = smoothstep(0.28, 0.84, n2).mul(0.82);
+    If(isInnerLayer, () => {
+      structMask.assign(web.mul(0.92).add(tendrils.mul(0.82)));
+      highlight.assign(web.mul(tendrils).mul(0.82));
+    }).Else(() => {
+      structMask.assign(web.mul(0.75).add(shock.mul(0.78)).add(n1.mul(0.32)));
+      highlight.assign(knots.mul(0.45));
+    });
+    colorMix.assign(clamp(shock.mul(0.72).add(web.mul(0.38)), 0.0, 1.0));
+    accentMask.assign(clamp(web.mul(0.65).add(tendrils.mul(0.6)), 0.0, 0.88));
+  });
+
+  const col = mix(uInnerColor, uOuterColor, colorMix).toVar();
+  col.assign(mix(col, uAccentColor, accentMask.mul(0.72)));
+  col.assign(mix(col, vec3(1.0, 1.0, 1.0), clamp(highlight.mul(0.28), 0.0, 0.42)));
+
+  const alpha = clamp(structMask.mul(uOpacity), 0.0, 0.88);
+  return vec4(col, alpha);
+})();
+
 /**
  * Volumetric planetary nebula / supernova remnant skybox shell TSL material
- * (`PlanetaryNebulaShell3D.tsx`).
+ * (`PlanetaryNebulaShell3D.tsx`). Shares ONE compiled WGSL pipeline across layers.
  */
 export function createTSLPlanetaryNebulaMaterial(
   options: TSLPlanetaryNebulaOptions
 ): TSLPlanetaryNebulaHandle {
-  const uInnerColor = uniform(new THREE.Color(options.innerColorHex));
-  const uOuterColor = uniform(new THREE.Color(options.outerColorHex));
-  const uAccentColor = uniform(new THREE.Color(options.accentColorHex));
-  const uMorph = uniform(morphologyToIndex(options.morphology));
-  const uTime = uniform(0.0);
-  const uSeed = uniform(options.seed);
-  const uOpacity = uniform(options.opacity ?? (options.layer === 1 ? 0.42 : 0.62));
-  const uLayer = uniform(options.layer);
-
   const material = new MeshBasicNodeMaterial({
     transparent: true,
     depthTest: false,
@@ -99,139 +226,28 @@ export function createTSLPlanetaryNebulaMaterial(
     blending: THREE.AdditiveBlending,
     side: THREE.BackSide,
   });
-
-  material.colorNode = Fn(() => {
-    const p = normalize(positionLocal);
-    const ay = abs(p.y);
-    const isInnerLayer = uLayer.greaterThan(0.5);
-
-    const layerShift = uLayer.mul(1.7);
-    const freq1 = isInnerLayer.select(float(4.4), float(2.9));
-    const freq2 = isInnerLayer.select(float(7.8), float(5.6));
-
-    const np = p
-      .mul(freq1)
-      .add(vec3(uSeed.mul(0.013).add(layerShift), uTime.mul(0.014), uTime.mul(-0.011)));
-    const n1 = tslFbm3D(np);
-    const n2 = tslFbm3D(
-      p.mul(freq2).sub(vec3(n1.mul(1.25), uSeed.mul(0.021), uTime.mul(0.018)))
-    );
-
-    const filaments = smoothstep(0.24, 0.78, n1.mul(0.56).add(n2.mul(0.44)));
-    const tendrils = pow(max(float(0.0), float(1.0).sub(abs(n2.sub(0.5)).mul(2.8))), 2.0);
-    const knots = pow(max(float(0.0), n1.mul(0.5).add(n2.mul(0.5))), 1.8);
-
-    const structMask = float(0.0).toVar();
-    const colorMix = float(0.0).toVar();
-    const accentMask = float(0.0).toVar();
-    const highlight = float(0.0).toVar();
-
-    If(uMorph.lessThan(0.5), () => {
-      // 0: Helix/Ring toroidal planetary nebula
-      const warp = n1.sub(0.5).mul(0.16);
-      const bandDist = abs(ay.sub(0.08).add(warp));
-      const torus = exp(bandDist.mul(bandDist).mul(-8.5));
-      const rimDiff = bandDist.sub(0.24);
-      const outerRim = exp(rimDiff.mul(rimDiff).mul(-18.0)).mul(0.78);
-      const innerVeil = float(1.0).sub(torus).mul(float(0.28).add(n1.mul(0.48)));
-
-      If(isInnerLayer, () => {
-        structMask.assign(
-          torus
-            .mul(float(0.45).add(tendrils.mul(0.95)))
-            .add(outerRim.mul(float(0.55).add(filaments.mul(0.65))))
-        );
-        highlight.assign(tendrils.mul(torus).mul(0.75));
-      }).Else(() => {
-        structMask.assign(
-          torus
-            .mul(float(0.72).add(filaments.mul(0.68)))
-            .add(outerRim.mul(0.65))
-            .add(innerVeil.mul(0.65))
-        );
-        highlight.assign(knots.mul(torus).mul(0.45));
-      });
-      colorMix.assign(clamp(torus.mul(0.52).add(outerRim.mul(0.72)).add(n2.mul(0.25)), 0.0, 1.0));
-      accentMask.assign(clamp(outerRim.mul(0.55).add(tendrils.mul(0.65).mul(torus)), 0.0, 0.85));
-    }).ElseIf(uMorph.lessThan(1.5), () => {
-      // 1: Bipolar hourglass outflow lobes
-      const waist = exp(ay.mul(ay).mul(-9.5)).mul(0.9);
-      const lobes = smoothstep(0.14, 0.86, ay.add(n1.sub(0.5).mul(0.18))).mul(
-        float(0.55).add(filaments.mul(0.88))
-      );
-      const arcDiff = ay.sub(0.64).sub(n2.sub(0.5).mul(0.14));
-      const shockArc = exp(arcDiff.mul(arcDiff).mul(-24.0));
-
-      If(isInnerLayer, () => {
-        structMask.assign(
-          shockArc
-            .mul(float(0.65).add(tendrils.mul(0.85)))
-            .add(waist.mul(float(0.5).add(n2.mul(0.6))))
-        );
-        highlight.assign(shockArc.add(waist).mul(0.45).mul(tendrils));
-      }).Else(() => {
-        structMask.assign(
-          lobes
-            .mul(0.85)
-            .add(waist.mul(float(0.58).add(n1.mul(0.48))))
-            .add(shockArc.mul(0.45))
-        );
-        highlight.assign(knots.mul(lobes).mul(0.42));
-      });
-      colorMix.assign(clamp(ay.mul(0.88).add(n1.sub(0.5).mul(0.3)), 0.0, 1.0));
-      accentMask.assign(
-        clamp(waist.mul(0.75).add(shockArc.mul(0.58)).add(tendrils.mul(0.4)), 0.0, 0.88)
-      );
-    }).ElseIf(uMorph.lessThan(2.5), () => {
-      // 2: Nested Cat's Eye multi-shell interference arcs
-      const shells = sin(ay.mul(10.5).add(n1.mul(3.4)).mul(1.35)).mul(0.48).add(0.52);
-      const ridges = smoothstep(0.58, 0.96, shells);
-      If(isInnerLayer, () => {
-        structMask.assign(ridges.mul(float(0.65).add(tendrils.mul(0.85))).add(knots.mul(0.55)));
-        highlight.assign(ridges.mul(tendrils).mul(0.72));
-      }).Else(() => {
-        structMask.assign(shells.mul(0.72).add(ridges.mul(0.48)).add(n2.mul(0.36)));
-        highlight.assign(knots.mul(0.48));
-      });
-      colorMix.assign(clamp(shells.mul(0.58).add(n1.mul(0.42)), 0.0, 1.0));
-      accentMask.assign(clamp(ridges.mul(0.7).add(tendrils.mul(0.45)), 0.0, 0.85));
-    }).Else(() => {
-      // 3: Filamentary Crab supernova remnant
-      const web = pow(max(float(0.0), float(1.0).sub(abs(n1.sub(0.52)).mul(2.6))), 1.65);
-      const shock = smoothstep(0.28, 0.84, n2).mul(0.82);
-      If(isInnerLayer, () => {
-        structMask.assign(web.mul(0.92).add(tendrils.mul(0.82)));
-        highlight.assign(web.mul(tendrils).mul(0.82));
-      }).Else(() => {
-        structMask.assign(web.mul(0.75).add(shock.mul(0.78)).add(n1.mul(0.32)));
-        highlight.assign(knots.mul(0.45));
-      });
-      colorMix.assign(clamp(shock.mul(0.72).add(web.mul(0.38)), 0.0, 1.0));
-      accentMask.assign(clamp(web.mul(0.65).add(tendrils.mul(0.6)), 0.0, 0.88));
-    });
-
-    const col = mix(uInnerColor, uOuterColor, colorMix).toVar();
-    col.assign(mix(col, uAccentColor, accentMask.mul(0.72)));
-    col.assign(mix(col, vec3(1.0, 1.0, 1.0), clamp(highlight.mul(0.28), 0.0, 0.42)));
-
-    const alpha = clamp(structMask.mul(uOpacity), 0.0, 0.88);
-    If(alpha.lessThan(0.004), () => {
-      Discard();
-    });
-    return vec4(col, alpha);
-  })();
+  const ud = material.userData;
+  ud.innerColor = new THREE.Color(options.innerColorHex);
+  ud.outerColor = new THREE.Color(options.outerColorHex);
+  ud.accentColor = new THREE.Color(options.accentColorHex);
+  ud.morph = morphologyToIndex(options.morphology);
+  ud.time = 0.0;
+  ud.seed = options.seed;
+  ud.opacity = options.opacity ?? (options.layer === 1 ? 0.42 : 0.62);
+  ud.layer = options.layer;
+  material.colorNode = SHARED_PLANETARY_NEBULA_COLOR_NODE;
 
   return {
     material,
     uniforms: {
-      time: uTime,
-      opacity: uOpacity,
-      innerColor: uInnerColor,
-      outerColor: uOuterColor,
-      accentColor: uAccentColor,
+      time: makeNebulaRef<number>(ud, 'time'),
+      opacity: makeNebulaRef<number>(ud, 'opacity'),
+      innerColor: makeNebulaRef<THREE.Color>(ud, 'innerColor'),
+      outerColor: makeNebulaRef<THREE.Color>(ud, 'outerColor'),
+      accentColor: makeNebulaRef<THREE.Color>(ud, 'accentColor'),
     },
     updateTime: (t: number) => {
-      uTime.value = t;
+      ud.time = t;
     },
     dispose: () => material.dispose(),
   };

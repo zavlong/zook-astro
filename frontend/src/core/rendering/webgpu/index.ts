@@ -51,6 +51,11 @@ export {
 } from './tslNoise';
 
 export {
+  PROCEDURAL_NOISE_TEXTURE,
+  sampleSphereNoise,
+} from './tslProceduralNoiseTex';
+
+export {
   createInstancedStarfield,
   type StarfieldSpriteStyle,
   type InstancedStarfieldOptions,

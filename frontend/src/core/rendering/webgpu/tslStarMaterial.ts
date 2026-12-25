@@ -33,7 +33,8 @@ import {
 } from 'three/tsl';
 import type UniformNode from 'three/src/nodes/core/UniformNode.js';
 import type { SpectralCategory } from '../../../types/astrophysics';
-import { tslFbm3D, tslFbm3D3, tslSimplex3D } from './tslNoise';
+import { tslSimplex3D } from './tslNoise';
+import { sampleSphereNoise } from './tslProceduralNoiseTex';
 
 export interface TSLStarMaterialOptions {
   teff: number;
@@ -233,12 +234,8 @@ const SHARED_ORRERY_STAR_COLOR_NODE = Fn(() => {
   const uColor = materialReference('userData.color', 'color');
   const uTime = materialReference('userData.time', 'float');
   const p = normalize(positionLocal);
-  const n1 = tslFbm3D3(
-    p.mul(4.2).add(vec3(uTime.mul(0.16), uTime.mul(-0.11), uTime.mul(0.09)))
-  );
-  const n2 = tslFbm3D3(
-    p.mul(8.5).sub(vec3(uTime.mul(0.12), uTime.mul(0.18), 0.0)).add(n1.mul(0.9))
-  );
+  const n1 = sampleSphereNoise(p, float(1.2), uTime.mul(0.035)).r;
+  const n2 = sampleSphereNoise(p, float(2.4), uTime.mul(-0.025).add(n1.mul(0.25))).g;
   const plasma = n1.mul(0.58).add(n2.mul(0.42));
   const ndv = max(float(0.0), dot(normalize(normalView), normalize(positionViewDirection)));
   const limb = pow(ndv, 0.42);
@@ -291,82 +288,95 @@ export interface TSLBrownDwarfOptions {
   seed?: number;
 }
 
+const SHARED_BROWN_DWARF_COLOR_NODE = Fn(() => {
+  const uColor = materialReference('userData.color', 'color');
+  const uBeltColor = materialReference('userData.beltColor', 'color');
+  const uDeepBeltColor = materialReference('userData.deepBeltColor', 'color');
+  const uCoreColor = materialReference('userData.coreColor', 'color');
+  const uLimbColor = materialReference('userData.limbColor', 'color');
+  const uSeed = materialReference('userData.seed', 'float');
+  const uTime = materialReference('userData.time', 'float');
+
+  const p = normalize(positionLocal);
+  const rotAng = uTime.mul(float(0.14).sub(p.y.mul(p.y).mul(0.05)));
+  const ca = cos(rotAng);
+  const sa = sin(rotAng);
+  const rp = vec3(p.x.mul(ca).sub(p.z.mul(sa)), p.y, p.x.mul(sa).add(p.z.mul(ca)));
+
+  // Uniform top-level noise texture lookups (WGSL Tint-safe)
+  const nMacro = sampleSphereNoise(rp, float(1.15), uSeed.mul(0.17));
+  const nDetail = sampleSphereNoise(rp, float(2.35), uSeed.mul(0.31).add(0.43));
+
+  const warp1 = nMacro.r.sub(0.5).mul(0.38);
+  const warp2 = nDetail.g.sub(0.5).mul(0.14);
+
+  const lat = rp.y.mul(14.5).add(warp1.mul(6.2)).add(warp2.mul(4.0)).add(uSeed);
+  const bandMix = clamp(
+    cos(lat).mul(0.5).add(0.5).mul(0.72).add(
+      sin(lat.mul(2.25).add(warp1.mul(3.8))).mul(0.5).add(0.5).mul(0.28)
+    ),
+    0.0,
+    1.0
+  );
+
+  const col = vec3(0.0, 0.0, 0.0).toVar();
+  If(bandMix.lessThan(0.45), () => {
+    col.assign(mix(uDeepBeltColor, uBeltColor, bandMix.div(0.45)));
+  }).Else(() => {
+    col.assign(mix(uBeltColor, uColor, bandMix.sub(0.45).div(0.55)));
+  });
+
+  const vortexNoise = nDetail.b.mul(0.65).add(nMacro.g.mul(0.35));
+  const riftMask = smoothstep(0.66, 0.86, vortexNoise).mul(
+    float(1.0).sub(smoothstep(0.68, 0.94, abs(rp.y)))
+  );
+  const bandCrest = pow(max(float(0.0), bandMix.sub(0.55)).div(0.45), 1.55);
+  col.assign(
+    mix(col, uCoreColor, clamp(riftMask.mul(0.62).add(bandCrest.mul(0.28)), 0.0, 0.78))
+  );
+  col.assign(
+    mix(col, uDeepBeltColor.mul(0.85), smoothstep(0.62, 0.96, abs(rp.y).add(warp2.mul(0.5))).mul(0.52))
+  );
+
+  const ndv = max(float(0.0), dot(normalize(normalView), normalize(positionViewDirection)));
+  const limbDark = float(0.34).add(pow(ndv, 0.58).mul(0.74));
+  return col.mul(limbDark).add(uLimbColor.mul(pow(float(1.0).sub(ndv), 3.2).mul(0.24)));
+})();
+
 /**
  * Banded atmospheric brown dwarf TSL material (`SystemScene3D` `BROWN_DWARF_FRAG`).
+ * Shares ONE compiled WGSL pipeline across all brown dwarfs.
  */
 export function createTSLBrownDwarfMaterial(options: TSLBrownDwarfOptions) {
-  const uColor = uniform(new THREE.Color(options.colorHex));
-  const uBeltColor = uniform(new THREE.Color(options.beltHex || options.colorHex));
-  const uDeepBeltColor = uniform(new THREE.Color(options.deepBeltHex || '#241218'));
-  const uCoreColor = uniform(new THREE.Color(options.coreHex || options.colorHex));
-  const uLimbColor = uniform(new THREE.Color(options.limbHex || options.colorHex));
-  const uSeed = uniform(options.seed ?? 0.0);
-  const uTime = uniform(0.0);
-
   const material = new MeshBasicNodeMaterial();
-
-  material.colorNode = Fn(() => {
-    const p = normalize(positionLocal);
-    const rotAng = uTime.mul(float(0.14).sub(p.y.mul(p.y).mul(0.05)));
-    const ca = cos(rotAng);
-    const sa = sin(rotAng);
-    const rp = vec3(p.x.mul(ca).sub(p.z.mul(sa)), p.y, p.x.mul(sa).add(p.z.mul(ca)));
-
-    const warp1 = tslFbm3D(
-      vec3(rp.x.mul(2.6).add(uSeed), rp.y.mul(6.8), rp.z.mul(2.6).add(uSeed.mul(0.37)))
-    )
-      .sub(0.5)
-      .mul(0.38);
-    const warp2 = tslFbm3D(
-      vec3(
-        rp.x.mul(6.0).sub(uSeed.mul(0.5)),
-        rp.y.mul(14.0),
-        rp.z.mul(6.0).add(warp1.mul(2.2))
-      )
-    )
-      .sub(0.5)
-      .mul(0.14);
-
-    const lat = rp.y.mul(14.5).add(warp1.mul(6.2)).add(warp2.mul(4.0)).add(uSeed);
-    const bandMix = clamp(
-      cos(lat).mul(0.5).add(0.5).mul(0.72).add(
-        sin(lat.mul(2.25).add(warp1.mul(3.8))).mul(0.5).add(0.5).mul(0.28)
-      ),
-      0.0,
-      1.0
-    );
-
-    const col = vec3(0.0, 0.0, 0.0).toVar();
-    If(bandMix.lessThan(0.45), () => {
-      col.assign(mix(uDeepBeltColor, uBeltColor, bandMix.div(0.45)));
-    }).Else(() => {
-      col.assign(mix(uBeltColor, uColor, bandMix.sub(0.45).div(0.55)));
-    });
-
-    const vortexNoise = tslFbm3D(
-      vec3(rp.x.mul(4.2).add(warp1.mul(1.6)), rp.y.mul(9.5), rp.z.mul(4.2).add(uSeed))
-    );
-    const riftMask = smoothstep(0.66, 0.86, vortexNoise).mul(
-      float(1.0).sub(smoothstep(0.68, 0.94, abs(rp.y)))
-    );
-    const bandCrest = pow(max(float(0.0), bandMix.sub(0.55)).div(0.45), 1.55);
-    col.assign(
-      mix(col, uCoreColor, clamp(riftMask.mul(0.62).add(bandCrest.mul(0.28)), 0.0, 0.78))
-    );
-    col.assign(
-      mix(col, uDeepBeltColor.mul(0.85), smoothstep(0.62, 0.96, abs(rp.y).add(warp2.mul(0.5))).mul(0.52))
-    );
-
-    const ndv = max(float(0.0), dot(normalize(normalView), normalize(positionViewDirection)));
-    const limbDark = float(0.34).add(pow(ndv, 0.58).mul(0.74));
-    return col.mul(limbDark).add(uLimbColor.mul(pow(float(1.0).sub(ndv), 3.2).mul(0.24)));
-  })();
+  const ud = material.userData;
+  ud.color = new THREE.Color(options.colorHex);
+  ud.beltColor = new THREE.Color(options.beltHex || options.colorHex);
+  ud.deepBeltColor = new THREE.Color(options.deepBeltHex || '#241218');
+  ud.coreColor = new THREE.Color(options.coreHex || options.colorHex);
+  ud.limbColor = new THREE.Color(options.limbHex || options.colorHex);
+  ud.seed = options.seed ?? 0.0;
+  ud.time = 0.0;
+  material.colorNode = SHARED_BROWN_DWARF_COLOR_NODE;
 
   return {
     material,
-    uniforms: { color: uColor, time: uTime, seed: uSeed },
+    uniforms: {
+      color: {
+        get value() { return ud.color as THREE.Color; },
+        set value(v: THREE.Color) { ud.color = v; },
+      },
+      time: {
+        get value() { return ud.time as number; },
+        set value(v: number) { ud.time = v; },
+      },
+      seed: {
+        get value() { return ud.seed as number; },
+        set value(v: number) { ud.seed = v; },
+      },
+    },
     updateTime: (t: number) => {
-      uTime.value = t;
+      ud.time = t;
     },
     dispose: () => material.dispose(),
   };

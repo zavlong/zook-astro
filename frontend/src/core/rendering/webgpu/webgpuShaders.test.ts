@@ -37,6 +37,7 @@ import {
   createTSLHyperlaneMaterial,
   createTSLGlowSpriteMaterial,
   createTSLZoneRingMaterial,
+  PROCEDURAL_NOISE_TEXTURE,
 } from './index';
 import {
   DUMMY_ALBEDO_TEXTURE,
@@ -371,5 +372,38 @@ describe('TSL Black Hole, Nebula, Jets, Station, SkyDome & Sector Materials', ()
     ret1.dispose(); ret2.dispose();
     hl1.dispose(); hl2.dispose();
     gl1.dispose(); gl2.dispose();
+
+    expect(PROCEDURAL_NOISE_TEXTURE).toBeInstanceOf(THREE.DataTexture);
+    expect(PROCEDURAL_NOISE_TEXTURE.image.width).toBe(128);
+    expect(PROCEDURAL_NOISE_TEXTURE.image.height).toBe(128);
+    expect(PROCEDURAL_NOISE_TEXTURE.colorSpace).toBe(THREE.NoColorSpace);
+    expect(PROCEDURAL_NOISE_TEXTURE.wrapS).toBe(THREE.RepeatWrapping);
+    expect(PROCEDURAL_NOISE_TEXTURE.wrapT).toBe(THREE.RepeatWrapping);
+
+    const bd1 = createTSLBrownDwarfMaterial({ colorHex: '#9a3412', seed: 1.5 });
+    const bd2 = createTSLBrownDwarfMaterial({ colorHex: '#4c1d95', seed: 42.0 });
+    expect(bd1.material.customProgramCacheKey()).toBe(bd2.material.customProgramCacheKey());
+    bd1.dispose();
+    bd2.dispose();
+
+    const pn1 = createTSLPlanetaryNebulaMaterial({
+      innerColorHex: '#38bdf8',
+      outerColorHex: '#ec4899',
+      accentColorHex: '#f59e0b',
+      morphology: 'ring',
+      seed: 1,
+      layer: 0,
+    });
+    const pn2 = createTSLPlanetaryNebulaMaterial({
+      innerColorHex: '#22c55e',
+      outerColorHex: '#6366f1',
+      accentColorHex: '#f43f5e',
+      morphology: 'bipolar',
+      seed: 9,
+      layer: 1,
+    });
+    expect(pn1.material.customProgramCacheKey()).toBe(pn2.material.customProgramCacheKey());
+    pn1.dispose();
+    pn2.dispose();
   });
 });

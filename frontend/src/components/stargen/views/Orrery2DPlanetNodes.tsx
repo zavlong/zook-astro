@@ -120,7 +120,7 @@ export function buildPlanetDepthNode(params: {
         zoneStar?.colorHex || '#fff4e6',
         zoneStar?.Teff || 5778,
         0,
-        144,
+        64,
         0,
         0,
         false
@@ -171,7 +171,7 @@ export function buildPlanetDepthNode(params: {
                   zoneStar?.colorHex || '#fff4e6',
                   zoneStar?.Teff || 5778,
                   mIdx,
-                  72,
+                  48,
                   0,
                   0
                 )

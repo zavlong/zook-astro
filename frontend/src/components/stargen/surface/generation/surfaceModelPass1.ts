@@ -42,6 +42,7 @@ export function runSurfaceModelTerrainPass(ctx: SurfaceModelBuildContext): numbe
   let rawBaseMin = Infinity;
   let rawBaseMax = -Infinity;
   const fbmOct = (n: number) => (iconFastMode ? Math.max(2, n - 1) : n);
+  const plateScores = new Float64Array(Math.max(1, platesCount));
 
   for (
     let y = 0;
@@ -79,7 +80,6 @@ export function runSurfaceModelTerrainPass(ctx: SurfaceModelBuildContext): numbe
         let bestScore = -1e9;
         let secondScore = -1e9;
 
-        const plateScores = new Float64Array(platesCount);
         for (let p = 0; p < platesCount; p++) {
           const pc = plateCenters[p];
           const pJitter =

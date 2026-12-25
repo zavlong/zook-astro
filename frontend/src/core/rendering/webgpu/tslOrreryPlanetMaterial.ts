@@ -37,7 +37,7 @@ import {
   cameraViewMatrix,
   modelNormalMatrix,
 } from 'three/tsl';
-import { tslFbm3D3 } from './tslNoise';
+import { sampleSphereNoise } from './tslProceduralNoiseTex';
 
 export interface TSLOrreryPlanetOptions {
   albedoMap: THREE.Texture;
@@ -171,6 +171,9 @@ const SHARED_ORRERY_PLANET_COLOR_NODE = Fn(() => {
 
   // Uniform top-level samples & screen-space derivatives in unit-sphere local space (WGSL Tint-safe)
   const p = normalize(positionLocal);
+  const nMacro = sampleSphereNoise(p, float(0.85), uSeed.mul(0.13));
+  const nDetail = sampleSphereNoise(p, float(2.1), uSeed.mul(0.29).add(0.41));
+  const nFlow = sampleSphereNoise(p, float(1.15), uSeed.mul(0.17).add(uTime.mul(0.015)));
   const texCol = uAlbedoMap.rgb;
   const data = uDataMap;
   const hSample = data.r;
@@ -235,9 +238,7 @@ const SHARED_ORRERY_PLANET_COLOR_NODE = Fn(() => {
       );
     });
   }).ElseIf(uIsIceGiant.greaterThan(0.5), () => {
-    const subtleWarp = tslFbm3D3(
-      vec3(p.x.mul(2.2).add(uTime.mul(0.02)), p.y.mul(3.0), p.z.mul(2.2).add(uSeed))
-    );
+    const subtleWarp = nFlow.g;
     const broadBand = sin(p.y.mul(5.2).add(subtleWarp.mul(0.45)).add(uSeed))
       .mul(0.5)
       .add(0.5);
@@ -250,21 +251,15 @@ const SHARED_ORRERY_PLANET_COLOR_NODE = Fn(() => {
     const limbHaze = pow(float(1.0).sub(max(float(0.0), dot(N, V))), 2.5).mul(0.24);
     albedo.assign(mix(albedo, mix(uBaseColor, vec3(0.86, 0.96, 1.0), 0.35), limbHaze));
   }).ElseIf(uGasFrac.greaterThanEqual(0.15).or(uIsSupercritical.greaterThan(0.5)), () => {
-    const bandWarp = tslFbm3D3(p.mul(3.2).add(vec3(uSeed, uTime.mul(0.04), 0.0)));
+    const bandWarp = nFlow.r;
     const band = sin(p.y.mul(9.5).add(bandWarp.mul(2.1)).add(uSeed)).mul(0.5).add(0.5);
-    const storm = smoothstep(
-      0.66,
-      0.86,
-      tslFbm3D3(
-        vec3(p.x.mul(4.5).sub(uTime.mul(0.06)), p.y.mul(9.0), p.z.mul(4.5).add(uSeed))
-      )
-    );
+    const storm = smoothstep(0.66, 0.86, nDetail.g);
     albedo.assign(mix(uBaseColor, uSecondColor, band.mul(0.72).add(storm.mul(0.28))));
     If(uIsSupercritical.greaterThan(0.5), () => {
       albedo.assign(mix(albedo, uCloudColor, smoothstep(0.45, 0.78, bandWarp).mul(0.42)));
     });
   }).ElseIf(uHasLava.greaterThan(0.5), () => {
-    const crust = tslFbm3D3(p.mul(4.8).add(vec3(uSeed)));
+    const crust = nMacro.r.mul(0.55).add(nDetail.b.mul(0.45));
     const crack = smoothstep(
       0.56,
       float(0.44).sub(clamp(uOceanCoverage, 0.0, 0.35).mul(0.35)),
@@ -277,8 +272,8 @@ const SHARED_ORRERY_PLANET_COLOR_NODE = Fn(() => {
         .mul(float(0.95).add(clamp(uOceanCoverage, 0.0, 1.0).mul(0.85)))
     );
   }).Else(() => {
-    const n = tslFbm3D3(p.mul(3.6).add(vec3(uSeed, uSeed.mul(0.37), 0.0)));
-    const detail = tslFbm3D3(p.mul(8.2).sub(vec3(uSeed.mul(0.5))));
+    const n = nMacro.r;
+    const detail = nDetail.b;
     const h = n.mul(0.72).add(detail.mul(0.28));
 
     If(uHasOcean.greaterThan(0.5), () => {
@@ -323,9 +318,7 @@ const SHARED_ORRERY_PLANET_COLOR_NODE = Fn(() => {
     });
 
     If(uHasClouds.greaterThan(0.5).and(uCloudOpacity.greaterThan(0.05)), () => {
-      const cl = tslFbm3D3(
-        p.mul(4.4).add(vec3(uTime.mul(0.06).add(uSeed), 0.0, uTime.mul(-0.04)))
-      );
+      const cl = nFlow.g;
       albedo.assign(
         mix(
           albedo,
@@ -347,11 +340,8 @@ const SHARED_ORRERY_PLANET_COLOR_NODE = Fn(() => {
         1.0,
         smoothstep(42.0, 58.0, uEffectiveTiltDeg)
       );
-      const region = smoothstep(0.38, 0.72, tslFbm3D3(p.mul(3.4).add(vec3(uSeed.add(3.1)))));
-      const hubs = pow(
-        smoothstep(0.56, 0.84, tslFbm3D3(p.mul(12.5).add(vec3(uSeed.sub(2.4))))),
-        1.35
-      );
+      const region = smoothstep(0.38, 0.72, nMacro.b);
+      const hubs = pow(smoothstep(0.56, 0.84, nDetail.a), 1.35);
       rawCity.assign(hubs.mul(1.25).mul(float(0.32).add(region.mul(0.68))).mul(latMask));
     });
     const cityMask = smoothstep(float(0.9).sub(uColonyIntensity.mul(0.76)), 0.99, rawCity);

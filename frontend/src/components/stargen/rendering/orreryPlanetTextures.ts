@@ -130,6 +130,97 @@ export function getCachedOrreryBodyTexturePack(
   return hit;
 }
 
+function bakeBodyBuffers(
+  planet: RealisticPlanetBody,
+  moon: RealisticMoon | null | undefined,
+  zone: RealisticPlanetaryZone | null | undefined,
+  stars: RealisticStarNode[] | null | undefined,
+  highRes: boolean
+): {
+  albedoBuf: Uint8Array;
+  dataBuf: Uint8Array;
+  hasBump: boolean;
+  width: number;
+  height: number;
+} {
+  const isMoon = Boolean(moon);
+  const width = highRes ? (isMoon ? HI_MOON_WIDTH : HI_PLANET_WIDTH) : LO_WIDTH;
+  const height = highRes ? (isMoon ? HI_MOON_HEIGHT : HI_PLANET_HEIGHT) : LO_HEIGHT;
+  const model = generatePlanetarySurfaceModel(planet, moon, zone, stars, !highRes);
+
+  const pixelCount = width * height;
+  const albedoBuf = new Uint8Array(pixelCount * 4);
+  const dataBuf = new Uint8Array(pixelCount * 4);
+
+  const hasBump = !model.isNoSurface;
+  const isMolten = model.isMoltenWorld;
+  const hasLiquid = model.hasLiquid;
+  const seaLvl = model.seaLevelNormalized;
+  const cloudOp = model.cloudOpacity;
+
+  for (let y = 0; y < height; y++) {
+    const mapY = highRes ? (y / height) * SRC_HEIGHT : y;
+    const latRad = (0.5 - y / height) * Math.PI;
+    const rowOff = y * width;
+    for (let x = 0; x < width; x++) {
+      const mapX = highRes ? (x / width) * SRC_WIDTH : x;
+      const lonRad = (x / width) * Math.PI * 2 - Math.PI;
+      const idx = rowOff + x;
+      const pIdx = idx * 4;
+
+      const texel = highRes
+        ? evaluateSurfaceMapBilinear(model, mapX, mapY, 'satellite', true, true)
+        : evaluateSurfaceMapTexel(model, x, y, 'satellite', true, true);
+      albedoBuf[pIdx] = clampByte(texel.r);
+      albedoBuf[pIdx + 1] = clampByte(texel.g);
+      albedoBuf[pIdx + 2] = clampByte(texel.b);
+      albedoBuf[pIdx + 3] = 255;
+
+      if (!hasBump) {
+        dataBuf[pIdx] = 128;
+        dataBuf[pIdx + 1] = 0;
+        dataBuf[pIdx + 2] = 0;
+        dataBuf[pIdx + 3] = 0;
+        continue;
+      }
+
+      const h = highRes ? sampleGridBilinear(model.hypsometry, mapX, mapY) : model.hypsometry[idx];
+      const cr = highRes ? sampleGridBilinear(model.craterGrid, mapX, mapY) : model.craterGrid[idx];
+      const fr = highRes ? sampleGridBilinear(model.fractureGrid, mapX, mapY) : model.fractureGrid[idx];
+      const cl = highRes ? sampleGridBilinear(model.cloudGrid, mapX, mapY) : model.cloudGrid[idx];
+      const vc = highRes ? sampleGridBilinear(model.volcanoGrid, mapX, mapY) : model.volcanoGrid[idx];
+      const bId = highRes
+        ? model.biomeGrid[
+            Math.min(SRC_HEIGHT - 1, Math.floor(mapY)) * SRC_WIDTH + (Math.floor(mapX) % SRC_WIDTH)
+          ]
+        : model.biomeGrid[idx];
+
+      const bump = h + cr * 0.28 - fr * 0.38;
+      const spec = !isMolten && hasLiquid && h < seaLvl ? clampByte((1 - cl * cloudOp) * 255) : 0;
+      const emis = (isMolten && h <= seaLvl + 0.025) || vc > 1.0 ? 255 : 0;
+      const city = sampleCityLightValue(
+        lonRad,
+        latRad,
+        h,
+        seaLvl,
+        hasLiquid,
+        isMolten,
+        cl * cloudOp,
+        model.seed,
+        model.isInvertedInsolation,
+        bId === 8 || bId === 13
+      );
+
+      dataBuf[pIdx] = clampByte(bump * 255);
+      dataBuf[pIdx + 1] = spec;
+      dataBuf[pIdx + 2] = emis;
+      dataBuf[pIdx + 3] = clampByte(city * 255);
+    }
+  }
+
+  return { albedoBuf, dataBuf, hasBump, width, height };
+}
+
 export function getOrCreateOrreryBodyTexturePack(
   planet: RealisticPlanetBody,
   moon?: RealisticMoon | null,
@@ -146,163 +237,15 @@ export function getOrCreateOrreryBodyTexturePack(
   }
 
   evictOldestIfNeeded();
-
-  const isMoon = Boolean(moon);
-  const width = highRes ? (isMoon ? HI_MOON_WIDTH : HI_PLANET_WIDTH) : LO_WIDTH;
-  const height = highRes ? (isMoon ? HI_MOON_HEIGHT : HI_PLANET_HEIGHT) : LO_HEIGHT;
-  const model = generatePlanetarySurfaceModel(planet, moon, zone, stars, !highRes);
-
-  const pixelCount = width * height;
-  const albedoBuf = new Uint8Array(pixelCount * 4);
-  const dataBuf = new Uint8Array(pixelCount * 4);
-
-  const hasBump = !model.isNoSurface;
-  const isMolten = model.isMoltenWorld;
-  const hasLiquid = model.hasLiquid;
-  const seaLvl = model.seaLevelNormalized;
-  const cloudOp = model.cloudOpacity;
-
-  if (highRes) {
-    for (let y = 0; y < height; y++) {
-      const mapY = (y / height) * SRC_HEIGHT;
-      const latRad = ((0.5 - y / height) * Math.PI);
-      const rowOff = y * width;
-      for (let x = 0; x < width; x++) {
-        const mapX = (x / width) * SRC_WIDTH;
-        const lonRad = ((x / width) * Math.PI * 2 - Math.PI);
-        const pIdx = (rowOff + x) * 4;
-
-        const texel = evaluateSurfaceMapBilinear(model, mapX, mapY, 'satellite', true, true);
-        albedoBuf[pIdx] = clampByte(texel.r);
-        albedoBuf[pIdx + 1] = clampByte(texel.g);
-        albedoBuf[pIdx + 2] = clampByte(texel.b);
-        albedoBuf[pIdx + 3] = 255;
-
-        if (!hasBump) {
-          dataBuf[pIdx] = 128;
-          dataBuf[pIdx + 1] = 0;
-          dataBuf[pIdx + 2] = 0;
-          dataBuf[pIdx + 3] = 0;
-        } else {
-          const h = sampleGridBilinear(model.hypsometry, mapX, mapY);
-          const cr = sampleGridBilinear(model.craterGrid, mapX, mapY);
-          const fr = sampleGridBilinear(model.fractureGrid, mapX, mapY);
-          const cl = sampleGridBilinear(model.cloudGrid, mapX, mapY);
-          const vc = sampleGridBilinear(model.volcanoGrid, mapX, mapY);
-
-          const bump = h + cr * 0.28 - fr * 0.38;
-          const spec =
-            !isMolten && hasLiquid && h < seaLvl ? clampByte((1 - cl * cloudOp) * 255) : 0;
-          const emis = (isMolten && h <= seaLvl + 0.025) || vc > 1.0 ? 255 : 0;
-          const bId =
-            model.biomeGrid[(Math.min(SRC_HEIGHT - 1, Math.floor(mapY)) * SRC_WIDTH) + (Math.floor(mapX) % SRC_WIDTH)];
-          const isGlacialIce = bId === 8 || bId === 13;
-          const city = sampleCityLightValue(
-            lonRad,
-            latRad,
-            h,
-            seaLvl,
-            hasLiquid,
-            isMolten,
-            cl * cloudOp,
-            model.seed,
-            model.isInvertedInsolation,
-            isGlacialIce
-          );
-
-          dataBuf[pIdx] = clampByte(bump * 255);
-          dataBuf[pIdx + 1] = spec;
-          dataBuf[pIdx + 2] = emis;
-          dataBuf[pIdx + 3] = clampByte(city * 255);
-        }
-      }
-    }
-  } else {
-    for (let y = 0; y < LO_HEIGHT; y++) {
-      const latRad = ((0.5 - y / LO_HEIGHT) * Math.PI);
-      const rowOff = y * LO_WIDTH;
-      for (let x = 0; x < LO_WIDTH; x++) {
-        const lonRad = ((x / LO_WIDTH) * Math.PI * 2 - Math.PI);
-        const idx = rowOff + x;
-        const pIdx = idx * 4;
-
-        const texel = evaluateSurfaceMapTexel(model, x, y, 'satellite', true, true);
-        albedoBuf[pIdx] = clampByte(texel.r);
-        albedoBuf[pIdx + 1] = clampByte(texel.g);
-        albedoBuf[pIdx + 2] = clampByte(texel.b);
-        albedoBuf[pIdx + 3] = 255;
-
-        if (!hasBump) {
-          dataBuf[pIdx] = 128;
-          dataBuf[pIdx + 1] = 0;
-          dataBuf[pIdx + 2] = 0;
-          dataBuf[pIdx + 3] = 0;
-        } else {
-          const h = model.hypsometry[idx];
-          const cr = model.craterGrid[idx];
-          const fr = model.fractureGrid[idx];
-          const cl = model.cloudGrid[idx];
-          const bump = h + cr * 0.28 - fr * 0.38;
-          const spec =
-            !isMolten && hasLiquid && h < seaLvl
-              ? clampByte((1 - cl * cloudOp) * 255)
-              : 0;
-          const emis =
-            (isMolten && h <= seaLvl + 0.025) || model.volcanoGrid[idx] > 1.0 ? 255 : 0;
-          const bId = model.biomeGrid[idx];
-          const isGlacialIce = bId === 8 || bId === 13;
-          const city = sampleCityLightValue(
-            lonRad,
-            latRad,
-            h,
-            seaLvl,
-            hasLiquid,
-            isMolten,
-            cl * cloudOp,
-            model.seed,
-            model.isInvertedInsolation,
-            isGlacialIce
-          );
-
-          dataBuf[pIdx] = clampByte(bump * 255);
-          dataBuf[pIdx + 1] = spec;
-          dataBuf[pIdx + 2] = emis;
-          dataBuf[pIdx + 3] = clampByte(city * 255);
-        }
-      }
-    }
-  }
-
-  // Mark baked albedo bytes as SRGBColorSpace so MeshBasicNodeMaterial + WebGPURenderer
-  // sample in linear working space before ACES Filmic tone mapping and sRGB output encoding.
-  const albedoMap = new THREE.DataTexture(albedoBuf, width, height, THREE.RGBAFormat);
-  albedoMap.colorSpace = THREE.SRGBColorSpace;
-  albedoMap.flipY = true;
-  albedoMap.wrapS = THREE.RepeatWrapping;
-  albedoMap.wrapT = THREE.ClampToEdgeWrapping;
-  albedoMap.magFilter = THREE.LinearFilter;
-  albedoMap.minFilter = THREE.LinearMipmapLinearFilter;
-  albedoMap.generateMipmaps = true;
-  albedoMap.anisotropy = 4;
-  albedoMap.needsUpdate = true;
-
-  const dataMap = new THREE.DataTexture(dataBuf, width, height, THREE.RGBAFormat);
-  dataMap.colorSpace = THREE.NoColorSpace;
-  dataMap.flipY = true;
-  dataMap.wrapS = THREE.RepeatWrapping;
-  dataMap.wrapT = THREE.ClampToEdgeWrapping;
-  dataMap.magFilter = THREE.LinearFilter;
-  dataMap.minFilter = THREE.LinearFilter;
-  dataMap.needsUpdate = true;
-
-  const pack: OrreryBodyTexturePack = {
-    albedoMap,
-    dataMap,
-    hasBump,
-    width,
-    height,
-    isHighRes: highRes,
-  };
+  const baked = bakeBodyBuffers(planet, moon, zone, stars, highRes);
+  const pack = wrapBakedBuffers(
+    baked.albedoBuf,
+    baked.dataBuf,
+    baked.width,
+    baked.height,
+    baked.hasBump,
+    highRes
+  );
   textureCache.set(key, pack);
   return pack;
 }
@@ -351,14 +294,42 @@ interface OrreryTextureJob {
   callbacks: Set<(pack: OrreryBodyTexturePack) => void>;
 }
 
+interface WorkerSlot {
+  worker: Worker;
+  activeJob: { requestId: number; job: OrreryTextureJob } | null;
+}
+
+interface PendingUpload {
+  job: OrreryTextureJob;
+  albedoBuf: Uint8Array;
+  dataBuf: Uint8Array;
+  width: number;
+  height: number;
+  hasBump: boolean;
+  highRes: boolean;
+}
+
 const bakeQueue: OrreryTextureJob[] = [];
+const workerPool: WorkerSlot[] = [];
+const pendingUploads: PendingUpload[] = [];
 let bakeTimer: ReturnType<typeof setTimeout> | null = null;
-let textureWorker: Worker | null = null;
+let uploadRafId: number | null = null;
 let nextTexReqId = 1;
-let activeWorkerJob: { requestId: number; job: OrreryTextureJob } | null = null;
+
+function getMaxWorkers(): number {
+  if (typeof navigator === 'undefined') return 1;
+  return Math.min(2, Math.max(1, (navigator.hardwareConcurrency || 2) - 1));
+}
+
+function hasActiveJobs(): boolean {
+  return workerPool.some((s) => s.activeJob !== null);
+}
 
 function scheduleNextDrain(delayMs = 16): void {
-  if (bakeQueue.length === 0 || bakeTimer !== null || activeWorkerJob !== null) return;
+  if (bakeQueue.length === 0 || bakeTimer !== null) return;
+  if (typeof Worker !== 'undefined' && workerPool.length >= getMaxWorkers() && !workerPool.some((s) => s.activeJob === null)) {
+    return;
+  }
   bakeTimer = setTimeout(drainBakeQueue, delayMs);
 }
 
@@ -370,69 +341,109 @@ function finalizeJob(job: OrreryTextureJob, pack: OrreryBodyTexturePack): void {
   for (const cb of cbs) cb(pack);
 }
 
-function getTextureWorker(): Worker | null {
-  if (typeof Worker === 'undefined') return null;
-  if (!textureWorker) {
-    textureWorker = new Worker(new URL('./orreryPlanetTextureWorker.ts', import.meta.url), {
-      type: 'module',
-    });
-    textureWorker.onmessage = (ev: MessageEvent<OrreryTextureWorkerOutMessage>) => {
-      const msg = ev.data;
-      const inflight = activeWorkerJob;
-      if (!inflight || inflight.requestId !== msg.requestId) return;
-      activeWorkerJob = null;
-      if (msg.type === 'ok') {
-        const pack = wrapBakedBuffers(
-          msg.albedoBuf,
-          msg.dataBuf,
-          msg.width,
-          msg.height,
-          msg.hasBump,
-          msg.highRes
-        );
-        finalizeJob(inflight.job, pack);
-      } else {
-        const pack = getOrCreateOrreryBodyTexturePack(
-          inflight.job.planet,
-          inflight.job.moon,
-          inflight.job.zone,
-          inflight.job.stars,
-          inflight.job.highRes
-        );
-        finalizeJob(inflight.job, pack);
-      }
-      scheduleNextDrain(8);
-    };
-    textureWorker.onerror = () => {
-      const inflight = activeWorkerJob;
-      activeWorkerJob = null;
-      textureWorker?.terminate();
-      textureWorker = null;
-      if (inflight) {
-        const pack = getOrCreateOrreryBodyTexturePack(
-          inflight.job.planet,
-          inflight.job.moon,
-          inflight.job.zone,
-          inflight.job.stars,
-          inflight.job.highRes
-        );
-        finalizeJob(inflight.job, pack);
-      }
-      scheduleNextDrain(50);
-    };
+function flushOneUpload(): void {
+  uploadRafId = null;
+  while (pendingUploads.length > 0) {
+    const item = pendingUploads.shift()!;
+    if (item.job.callbacks.size === 0) continue;
+    const pack = wrapBakedBuffers(
+      item.albedoBuf,
+      item.dataBuf,
+      item.width,
+      item.height,
+      item.hasBump,
+      item.highRes
+    );
+    finalizeJob(item.job, pack);
+    break;
   }
-  return textureWorker;
+  if (pendingUploads.length > 0) {
+    uploadRafId = requestAnimationFrame(flushOneUpload);
+  }
 }
 
-function drainBakeQueue(): void {
-  bakeTimer = null;
-  if (activeWorkerJob !== null) return;
+function enqueueUpload(item: PendingUpload): void {
+  if (typeof requestAnimationFrame === 'undefined') {
+    if (item.job.callbacks.size === 0) return;
+    const pack = wrapBakedBuffers(
+      item.albedoBuf,
+      item.dataBuf,
+      item.width,
+      item.height,
+      item.hasBump,
+      item.highRes
+    );
+    finalizeJob(item.job, pack);
+    return;
+  }
+  pendingUploads.push(item);
+  if (uploadRafId === null) {
+    uploadRafId = requestAnimationFrame(flushOneUpload);
+  }
+}
+
+function createWorkerSlot(): WorkerSlot {
+  const worker = new Worker(new URL('./orreryPlanetTextureWorker.ts', import.meta.url), {
+    type: 'module',
+  });
+  const slot: WorkerSlot = { worker, activeJob: null };
+
+  worker.onmessage = (ev: MessageEvent<OrreryTextureWorkerOutMessage>) => {
+    const msg = ev.data;
+    const inflight = slot.activeJob;
+    if (!inflight || inflight.requestId !== msg.requestId) return;
+    slot.activeJob = null;
+    if (msg.type === 'ok') {
+      enqueueUpload({
+        job: inflight.job,
+        albedoBuf: msg.albedoBuf,
+        dataBuf: msg.dataBuf,
+        width: msg.width,
+        height: msg.height,
+        hasBump: msg.hasBump,
+        highRes: msg.highRes,
+      });
+    } else {
+      console.warn('[orreryPlanetTextures] worker bake failed; keeping procedural shader:', msg.message);
+      inflight.job.callbacks.clear();
+    }
+    scheduleNextDrain(8);
+  };
+
+  worker.onerror = (err) => {
+    const inflight = slot.activeJob;
+    slot.activeJob = null;
+    const idx = workerPool.indexOf(slot);
+    if (idx >= 0) workerPool.splice(idx, 1);
+    worker.terminate();
+    if (inflight) {
+      console.warn('[orreryPlanetTextures] worker crashed; keeping procedural shader:', err.message);
+      inflight.job.callbacks.clear();
+    }
+    scheduleNextDrain(50);
+  };
+
+  workerPool.push(slot);
+  return slot;
+}
+
+function acquireIdleWorkerSlot(): WorkerSlot | null {
+  if (typeof Worker === 'undefined') return null;
+  const idle = workerPool.find((s) => s.activeJob === null);
+  if (idle) return idle;
+  if (workerPool.length < getMaxWorkers()) {
+    return createWorkerSlot();
+  }
+  return null;
+}
+
+function pickHighestPriorityJob(): OrreryTextureJob | null {
   for (let i = bakeQueue.length - 1; i >= 0; i--) {
     if (bakeQueue[i].callbacks.size === 0) {
       bakeQueue.splice(i, 1);
     }
   }
-  if (bakeQueue.length === 0) return;
+  if (bakeQueue.length === 0) return null;
 
   let bestIdx = 0;
   for (let i = 1; i < bakeQueue.length; i++) {
@@ -440,24 +451,36 @@ function drainBakeQueue(): void {
       bestIdx = i;
     }
   }
-
   const [job] = bakeQueue.splice(bestIdx, 1);
-  const worker = getTextureWorker();
-  if (worker) {
-    const requestId = nextTexReqId++;
-    activeWorkerJob = { requestId, job };
-    const msg: OrreryTextureWorkerInMessage = {
-      requestId,
-      planet: job.planet,
-      moon: job.moon,
-      zone: job.zone,
-      stars: job.stars,
-      highRes: job.highRes,
-    };
-    worker.postMessage(msg);
+  return job;
+}
+
+function drainBakeQueue(): void {
+  bakeTimer = null;
+
+  if (typeof Worker !== 'undefined') {
+    while (bakeQueue.length > 0) {
+      const slot = acquireIdleWorkerSlot();
+      if (!slot) break;
+      const job = pickHighestPriorityJob();
+      if (!job) break;
+      const requestId = nextTexReqId++;
+      slot.activeJob = { requestId, job };
+      const msg: OrreryTextureWorkerInMessage = {
+        requestId,
+        planet: job.planet,
+        moon: job.moon,
+        zone: job.zone,
+        stars: job.stars,
+        highRes: job.highRes,
+      };
+      slot.worker.postMessage(msg);
+    }
     return;
   }
 
+  const job = pickHighestPriorityJob();
+  if (!job) return;
   const pack = getOrCreateOrreryBodyTexturePack(
     job.planet,
     job.moon,
@@ -470,9 +493,9 @@ function drainBakeQueue(): void {
 }
 
 /**
- * Schedules a lazy sequential texture bake for a planet or moon (`360×180` preview or
- * `720×360` / `512×256` high-res). Duplicate requests share a single job and raise its
- * `priorityScore` so zoomed/tracked bodies always bake first.
+ * Schedules a lazy prioritized texture bake for a planet or moon (`360×180` preview or
+ * `720×360` / `512×256` high-res) across a small Web Worker pool. Duplicate requests
+ * share a single job and raise its `priorityScore` so zoomed/tracked bodies always bake first.
  */
 export function scheduleOrreryTexture(
   planet: RealisticPlanetBody,
@@ -507,7 +530,7 @@ export function scheduleOrreryTexture(
     bakeQueue.push(job);
   }
 
-  scheduleNextDrain(16);
+  scheduleNextDrain(hasActiveJobs() ? 16 : 120);
 
   const activeJob = job;
   return () => {

@@ -451,11 +451,14 @@ export function useStarGenSystemState({
     if (!resolvedActivePlanet) return;
     const { planet, moon, zone } = resolvedActivePlanet;
     const stars = systemResult?.hierarchy?.stars;
-    void surfaceApi.prefetchSurfaceModel({ planet, moon, zone, stars });
-    const hasBio = Boolean(moon ? moon.hydrosphere?.biosphere : planet.hydrosphere?.biosphere);
-    if (hasBio) {
-      void surfaceApi.prefetchXenobiology({ seed: 1337, hasBiosphere: true, planet, moon, zone, stars });
-    }
+    const timer = setTimeout(() => {
+      void surfaceApi.prefetchSurfaceModel({ planet, moon, zone, stars });
+      const hasBio = Boolean(moon ? moon.hydrosphere?.biosphere : planet.hydrosphere?.biosphere);
+      if (hasBio) {
+        void surfaceApi.prefetchXenobiology({ seed: 1337, hasBiosphere: true, planet, moon, zone, stars });
+      }
+    }, 1200);
+    return () => clearTimeout(timer);
   }, [resolvedActivePlanet, systemResult?.hierarchy?.stars]);
 
   return {
