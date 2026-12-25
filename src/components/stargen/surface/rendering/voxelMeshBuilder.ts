@@ -26,6 +26,7 @@ import {
   loadStaticBiomeTextures,
   sampleTiledBiomeTexel,
 } from '../../../../core/textures/biomeTextureAtlas';
+import { sampleCityLightValue } from '../../rendering/cityLightsTextureGen';
 
 export interface BuiltVoxelGeometry {
   geometry: THREE.BufferGeometry;
@@ -184,17 +185,22 @@ export function buildBiomeThreeTextures(
  */
 export function build2DGlobeTextures(
   surfaceModel: PlanetarySurfaceModel,
-  pixelBuffer: { width: number; height: number; pixels: Uint8ClampedArray }
+  pixelBuffer: { width: number; height: number; pixels: Uint8ClampedArray },
+  includeCityLights = false
 ): {
   surfaceMap: THREE.DataTexture;
   bumpMap: THREE.DataTexture;
   cloudMap: THREE.DataTexture;
+  cityLightsMap: THREE.DataTexture | null;
 } {
   const w = pixelBuffer.width;
   const h = pixelBuffer.height;
   const flippedSurface = new Uint8Array(w * h * 4);
   const bumpData = new Uint8Array(360 * 180 * 4);
   const cloudData = new Uint8Array(360 * 180 * 4);
+  const cityData = includeCityLights && !surfaceModel.isNoSurface
+    ? new Uint8Array(360 * 180 * 4)
+    : null;
 
   for (let y = 0; y < h; y++) {
     const srcY = h - 1 - y;
@@ -211,23 +217,42 @@ export function build2DGlobeTextures(
   const [cr, cg, cb] = surfaceModel.atmospherePalette.cloudRgb;
   for (let y = 0; y < 180; y++) {
     const srcY = 179 - y;
+    const latRad = (0.5 - srcY / 180) * Math.PI;
     for (let x = 0; x < 360; x++) {
       const sIdx = srcY * 360 + x;
       const dIdx = (y * 360 + x) * 4;
-      const hByte = Math.max(0, Math.min(255, Math.round(surfaceModel.hypsometry[sIdx] * 255)));
+      const hy = surfaceModel.hypsometry[sIdx];
+      const hByte = Math.max(0, Math.min(255, Math.round(hy * 255)));
       bumpData[dIdx] = hByte;
       bumpData[dIdx + 1] = hByte;
       bumpData[dIdx + 2] = hByte;
       bumpData[dIdx + 3] = 255;
 
-      const cAlpha = Math.max(
-        0,
-        Math.min(255, Math.round(surfaceModel.cloudGrid[sIdx] * surfaceModel.cloudOpacity * 255))
-      );
+      const clVal = surfaceModel.cloudGrid[sIdx] * surfaceModel.cloudOpacity;
+      const cAlpha = Math.max(0, Math.min(255, Math.round(clVal * 255)));
       cloudData[dIdx] = cr;
       cloudData[dIdx + 1] = cg;
       cloudData[dIdx + 2] = cb;
       cloudData[dIdx + 3] = cAlpha;
+
+      if (cityData) {
+        const lonRad = (x / 360) * Math.PI * 2 - Math.PI;
+        const city = sampleCityLightValue(
+          lonRad,
+          latRad,
+          hy,
+          surfaceModel.seaLevelNormalized,
+          surfaceModel.hasLiquid,
+          surfaceModel.isMoltenWorld,
+          clVal,
+          surfaceModel.seed
+        );
+        const cityByte = Math.max(0, Math.min(255, Math.round(city * 255)));
+        cityData[dIdx] = cityByte;
+        cityData[dIdx + 1] = cityByte;
+        cityData[dIdx + 2] = cityByte;
+        cityData[dIdx + 3] = 255;
+      }
     }
   }
 
@@ -247,5 +272,6 @@ export function build2DGlobeTextures(
     surfaceMap: makeTex(flippedSurface, w, h, true),
     bumpMap: makeTex(bumpData, 360, 180),
     cloudMap: makeTex(cloudData, 360, 180, true),
+    cityLightsMap: cityData ? makeTex(cityData, 360, 180, false) : null,
   };
 }

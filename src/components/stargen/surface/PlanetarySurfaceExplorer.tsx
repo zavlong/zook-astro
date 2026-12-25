@@ -58,12 +58,15 @@ import { SpecimenSpecies } from '../../../core/data/botanicalSpecimenData';
 import { generatePlantEcosystem } from '../../../core/xenobiology/floraGen';
 import { generateFungiEcosystem } from '../../../core/xenobiology/fungiGen';
 import { resolveHostStarForBody } from '../../../core/generation/realisticStarGen';
+import type { ColonyDesignation } from '../../../core/generation/empireGen';
 
 interface PlanetarySurfaceExplorerProps {
   planet: RealisticPlanetBody;
   moon?: RealisticMoon | null;
   zone: RealisticPlanetaryZone;
   stars: RealisticStarNode[];
+  colonyDesignation?: ColonyDesignation;
+  empireColor?: string;
 }
 
 type MapLayer = SurfaceMapLayerType;
@@ -74,6 +77,8 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
   moon,
   zone,
   stars,
+  colonyDesignation,
+  empireColor,
 }) => {
   const [displayMode, setDisplayMode] = useState<DisplayMode>('map');
   const [activeLayer, setActiveLayer] = useState<MapLayer>('satellite');
@@ -1018,6 +1023,8 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
             selectedCoords={selectedCoords}
             onSelectCoords={setSelectedCoords}
             isFullscreen={isFullscreen}
+            colonyDesignation={colonyDesignation}
+            empireColor={empireColor}
           />
         ) : displayMode === 'terrain' && selectedTile && goldbergGrid ? (
           <LocalTileTerrainView

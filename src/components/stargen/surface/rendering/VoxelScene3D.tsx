@@ -13,6 +13,71 @@ import type { RenderedVoxelSector } from './voxelMeshBuilder';
 import { PlanetarySkyDome } from './PlanetarySkyDome';
 import { VoxelCameraRig } from './VoxelCameraRig';
 import { VoxelForest3D } from './VoxelForest3D';
+import { getColonyCityLightConfig } from '../../rendering/cityLightsTextureGen';
+import type { ColonyDesignation } from '../../../../core/generation/empireGen';
+
+const CITY_LIGHTS_VERT = `
+  varying vec2 vUv;
+  varying vec3 vWorldNormal;
+  void main() {
+    vUv = uv;
+    vWorldNormal = normalize(mat3(modelMatrix) * normal);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const CITY_LIGHTS_FRAG = `
+  uniform sampler2D uCityMap;
+  uniform vec3 uLightDir;
+  uniform vec3 uCityColor;
+  uniform float uIntensity;
+  varying vec2 vUv;
+  varying vec3 vWorldNormal;
+  void main() {
+    float ndl = dot(normalize(vWorldNormal), normalize(uLightDir));
+    float nightMask = smoothstep(0.14, -0.20, ndl);
+    if (nightMask < 0.005) discard;
+    float raw = texture2D(uCityMap, vUv).r;
+    float cityMask = smoothstep(0.90 - uIntensity * 0.76, 0.99, raw);
+    float core = pow(cityMask, 2.2);
+    vec3 col = mix(uCityColor, vec3(1.0, 0.97, 0.91), core * 0.62);
+    float glow = (cityMask * 1.15 + core * 0.95) * nightMask;
+    if (glow < 0.005) discard;
+    gl_FragColor = vec4(col * glow, clamp(glow, 0.0, 1.0));
+  }
+`;
+
+const GlobeCityLightsShell: React.FC<{
+  radius: number;
+  cityMap: THREE.DataTexture;
+  designation: ColonyDesignation;
+  empireColor?: string;
+}> = ({ radius, cityMap, designation, empireColor }) => {
+  const mat = useMemo(() => {
+    const cfg = getColonyCityLightConfig(designation, empireColor);
+    return new THREE.ShaderMaterial({
+      vertexShader: CITY_LIGHTS_VERT,
+      fragmentShader: CITY_LIGHTS_FRAG,
+      uniforms: {
+        uCityMap: { value: cityMap },
+        uLightDir: { value: new THREE.Vector3(110, 84, 90).normalize() },
+        uCityColor: { value: new THREE.Color(cfg.rgb[0], cfg.rgb[1], cfg.rgb[2]) },
+        uIntensity: { value: cfg.intensity },
+      },
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+  }, [cityMap, designation, empireColor]);
+
+  React.useEffect(() => () => mat.dispose(), [mat]);
+
+  return (
+    <mesh material={mat} raycast={() => null}>
+      <sphereGeometry args={[radius + 0.03, 96, 64]} />
+    </mesh>
+  );
+};
 
 const UP_VEC = new THREE.Vector3(0, 1, 0);
 
@@ -93,7 +158,10 @@ export interface VoxelScene3DProps {
     surfaceMap: THREE.DataTexture;
     bumpMap: THREE.DataTexture;
     cloudMap: THREE.DataTexture;
+    cityLightsMap?: THREE.DataTexture | null;
   };
+  colonyDesignation?: ColonyDesignation;
+  empireColor?: string;
   biomeTextures: {
     detailMap: THREE.DataTexture;
     bumpMap: THREE.DataTexture;
@@ -131,6 +199,8 @@ export const VoxelScene3D: React.FC<VoxelScene3DProps> = ({
   activeSector,
   globeTextures,
   biomeTextures,
+  colonyDesignation,
+  empireColor,
   voxelBlockAtlas,
   texVersion,
   useBiomeTint,
@@ -208,6 +278,15 @@ export const VoxelScene3D: React.FC<VoxelScene3DProps> = ({
                   depthWrite={false}
                 />
               </mesh>
+            )}
+
+            {colonyDesignation && globeTextures.cityLightsMap && (
+              <GlobeCityLightsShell
+                radius={globeRadius}
+                cityMap={globeTextures.cityLightsMap}
+                designation={colonyDesignation}
+                empireColor={empireColor}
+              />
             )}
 
             <GlobeSelectionPointer lat={selectedCoords.lat} lon={selectedCoords.lon} radius={globeRadius} />

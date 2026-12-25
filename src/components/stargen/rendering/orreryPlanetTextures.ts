@@ -21,10 +21,11 @@ import {
   evaluateSurfaceMapTexel,
   generatePlanetarySurfaceModel,
 } from '../surface/surfaceGenMath';
+import { sampleCityLightValue } from './cityLightsTextureGen';
 
 export interface OrreryBodyTexturePack {
   albedoMap: THREE.DataTexture;
-  dataMap: THREE.DataTexture; // R = bump height, G = ocean specular mask, B = lava/volcano emissive
+  dataMap: THREE.DataTexture; // R = bump height, G = ocean specular mask, B = lava/volcano emissive, A = city lights mask
   hasBump: boolean;
   width: number;
   height: number;
@@ -142,9 +143,11 @@ export function getOrCreateOrreryBodyTexturePack(
   if (highRes) {
     for (let y = 0; y < height; y++) {
       const mapY = (y / height) * SRC_HEIGHT;
+      const latRad = ((0.5 - y / height) * Math.PI);
       const rowOff = y * width;
       for (let x = 0; x < width; x++) {
         const mapX = (x / width) * SRC_WIDTH;
+        const lonRad = ((x / width) * Math.PI * 2 - Math.PI);
         const pIdx = (rowOff + x) * 4;
 
         const texel = evaluateSurfaceMapBilinear(model, mapX, mapY, 'satellite', true, true);
@@ -157,6 +160,7 @@ export function getOrCreateOrreryBodyTexturePack(
           dataBuf[pIdx] = 128;
           dataBuf[pIdx + 1] = 0;
           dataBuf[pIdx + 2] = 0;
+          dataBuf[pIdx + 3] = 0;
         } else {
           const h = sampleGridBilinear(model.hypsometry, mapX, mapY);
           const cr = sampleGridBilinear(model.craterGrid, mapX, mapY);
@@ -168,18 +172,30 @@ export function getOrCreateOrreryBodyTexturePack(
           const spec =
             !isMolten && hasLiquid && h < seaLvl ? clampByte((1 - cl * cloudOp) * 255) : 0;
           const emis = (isMolten && h <= seaLvl + 0.025) || vc > 1.0 ? 255 : 0;
+          const city = sampleCityLightValue(
+            lonRad,
+            latRad,
+            h,
+            seaLvl,
+            hasLiquid,
+            isMolten,
+            cl * cloudOp,
+            model.seed
+          );
 
           dataBuf[pIdx] = clampByte(bump * 255);
           dataBuf[pIdx + 1] = spec;
           dataBuf[pIdx + 2] = emis;
+          dataBuf[pIdx + 3] = clampByte(city * 255);
         }
-        dataBuf[pIdx + 3] = 255;
       }
     }
   } else {
     for (let y = 0; y < LO_HEIGHT; y++) {
+      const latRad = ((0.5 - y / LO_HEIGHT) * Math.PI);
       const rowOff = y * LO_WIDTH;
       for (let x = 0; x < LO_WIDTH; x++) {
+        const lonRad = ((x / LO_WIDTH) * Math.PI * 2 - Math.PI);
         const idx = rowOff + x;
         const pIdx = idx * 4;
 
@@ -193,23 +209,35 @@ export function getOrCreateOrreryBodyTexturePack(
           dataBuf[pIdx] = 128;
           dataBuf[pIdx + 1] = 0;
           dataBuf[pIdx + 2] = 0;
+          dataBuf[pIdx + 3] = 0;
         } else {
           const h = model.hypsometry[idx];
           const cr = model.craterGrid[idx];
           const fr = model.fractureGrid[idx];
+          const cl = model.cloudGrid[idx];
           const bump = h + cr * 0.28 - fr * 0.38;
           const spec =
             !isMolten && hasLiquid && h < seaLvl
-              ? clampByte((1 - model.cloudGrid[idx] * cloudOp) * 255)
+              ? clampByte((1 - cl * cloudOp) * 255)
               : 0;
           const emis =
             (isMolten && h <= seaLvl + 0.025) || model.volcanoGrid[idx] > 1.0 ? 255 : 0;
+          const city = sampleCityLightValue(
+            lonRad,
+            latRad,
+            h,
+            seaLvl,
+            hasLiquid,
+            isMolten,
+            cl * cloudOp,
+            model.seed
+          );
 
           dataBuf[pIdx] = clampByte(bump * 255);
           dataBuf[pIdx + 1] = spec;
           dataBuf[pIdx + 2] = emis;
+          dataBuf[pIdx + 3] = clampByte(city * 255);
         }
-        dataBuf[pIdx + 3] = 255;
       }
     }
   }

@@ -41,6 +41,7 @@ import {
 } from './voxelBlockTextures';
 import { RealisticPlanetBody } from '../../../core/generation/realisticStarGen';
 import { RealisticMoon } from '../../../types/astrophysics';
+import type { ColonyDesignation } from '../../../core/generation/empireGen';
 
 interface VoxelSurfaceViewProps {
   surfaceModel: PlanetarySurfaceModel;
@@ -51,6 +52,8 @@ interface VoxelSurfaceViewProps {
   selectedCoords: { lat: number; lon: number };
   onSelectCoords: (coords: { lat: number; lon: number }) => void;
   isFullscreen?: boolean;
+  colonyDesignation?: ColonyDesignation;
+  empireColor?: string;
 }
 
 export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
@@ -62,6 +65,8 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
   selectedCoords,
   onSelectCoords,
   isFullscreen = false,
+  colonyDesignation,
+  empireColor,
 }) => {
   const [subMode, setSubMode] = useState<VoxelSubMode>('chunk');
   const [lodLevel, setLodLevel] = useState<number>(0);
@@ -261,8 +266,8 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
   const voxelChunk = activeSector?.chunk ?? null;
 
   const globeTextures = useMemo(
-    () => build2DGlobeTextures(surfaceModel, pixelBuffer),
-    [surfaceModel, pixelBuffer]
+    () => build2DGlobeTextures(surfaceModel, pixelBuffer, Boolean(colonyDesignation)),
+    [surfaceModel, pixelBuffer, colonyDesignation]
   );
 
   useEffect(() => {
@@ -270,6 +275,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
       globeTextures.surfaceMap.dispose();
       globeTextures.bumpMap.dispose();
       globeTextures.cloudMap.dispose();
+      globeTextures.cityLightsMap?.dispose();
     };
   }, [globeTextures]);
 
@@ -420,6 +426,8 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
           activeSector={activeSector}
           globeTextures={globeTextures}
           biomeTextures={biomeTextures}
+          colonyDesignation={colonyDesignation}
+          empireColor={empireColor}
           voxelBlockAtlas={voxelBlockAtlas}
           texVersion={texVersion}
           useBiomeTint={useBiomeTint}

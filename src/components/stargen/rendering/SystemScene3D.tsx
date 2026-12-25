@@ -40,6 +40,7 @@ import { DAYS_PER_YEAR } from '../math/kepler';
 import type { SelectedMapEntity } from '../types';
 import { OrbitalStation3D, type PlanetClaimInfo } from './OrbitalStation3D';
 import { RelativisticJetCones3D } from './RelativisticJetCones3D';
+import { getColonyCityLightConfig } from './cityLightsTextureGen';
 
 export type System3DCameraPreset = 'oblique' | 'top' | 'edge';
 
@@ -292,6 +293,8 @@ const PLANET_FRAG = `
   uniform float uHasClouds;
   uniform float uSeed;
   uniform float uTime;
+  uniform float uColonyIntensity;
+  uniform vec3 uCityColor;
   varying vec2 vUv;
   varying vec3 vLocalPos;
   varying vec3 vViewNormal;
@@ -413,6 +416,30 @@ const PLANET_FRAG = `
     }
 
     float ambient = 0.11;
+    // Geography-aware night-side city lights overlay for colonized worlds & moons
+    float nightMask = smoothstep(0.14, -0.18, dot(normalize(vViewNormal), L));
+    if (uColonyIntensity > 0.01 && nightMask > 0.005) {
+      float rawCity = 0.0;
+      if (uHasTexture > 0.5) {
+        rawCity = texture2D(uDataMap, vUv).a;
+      } else {
+        float latMask = 1.0 - smoothstep(0.66, 0.88, abs(p.y));
+        float landMask = 1.0;
+        if (uHasOcean > 0.5) {
+          float nh = fbm3(p * 3.6 + vec3(uSeed, uSeed * 0.37, 0.0)) * 0.72 + fbm3(p * 8.2 - vec3(uSeed * 0.5)) * 0.28;
+          landMask = smoothstep(clamp(uOceanCoverage, 0.05, 0.96) - 0.02, clamp(uOceanCoverage, 0.05, 0.96) + 0.03, nh);
+        }
+        float region = smoothstep(0.38, 0.72, fbm3(p * 3.4 + vec3(uSeed + 3.1)));
+        float hubs = pow(smoothstep(0.55, 0.82, fbm3(p * 11.5 + vec3(uSeed - 2.4))), 1.4);
+        float towns = pow(smoothstep(0.66, 0.88, fbm3(p * 26.0 + vec3(uSeed + 7.1))), 1.2) * 0.55;
+        rawCity = (hubs * 1.1 + towns) * (0.3 + 0.7 * region) * landMask * latMask;
+      }
+      float cityMask = smoothstep(0.90 - uColonyIntensity * 0.76, 0.99, rawCity);
+      float coreGlow = pow(cityMask, 2.2);
+      vec3 cityCol = mix(uCityColor, vec3(1.0, 0.97, 0.91), coreGlow * 0.62);
+      emissive += cityCol * (cityMask * 1.15 + coreGlow * 0.95) * nightMask;
+    }
+
     vec3 lit = albedo * (ambient + ndl * 1.15) + vec3(spec) + emissive;
     gl_FragColor = vec4(lit, 1.0);
   }
@@ -989,10 +1016,22 @@ const MoonNode: React.FC<{
           uHasClouds: { value: m.hasClouds ? 1.0 : 0.0 },
           uSeed: { value: m.seed },
           uTime: { value: 0 },
+          uColonyIntensity: { value: 0.0 },
+          uCityColor: { value: new THREE.Color('#ffbe5c') },
         },
       }),
     [m]
   );
+
+  useEffect(() => {
+    if (claimInfo) {
+      const cfg = getColonyCityLightConfig(claimInfo.designation, claimInfo.empire.color);
+      moonMat.uniforms.uColonyIntensity.value = cfg.intensity;
+      moonMat.uniforms.uCityColor.value.setRGB(cfg.rgb[0], cfg.rgb[1], cfg.rgb[2]);
+    } else {
+      moonMat.uniforms.uColonyIntensity.value = 0.0;
+    }
+  }, [moonMat, claimInfo?.designation, claimInfo?.empire.color]);
 
   const moonAtmoMat = useMemo(
     () =>
@@ -1252,10 +1291,22 @@ const PlanetNode: React.FC<{
           uHasClouds: { value: spec.hasClouds ? 1.0 : 0.0 },
           uSeed: { value: spec.seed },
           uTime: { value: 0 },
+          uColonyIntensity: { value: 0.0 },
+          uCityColor: { value: new THREE.Color('#ffbe5c') },
         },
       }),
     [spec]
   );
+
+  useEffect(() => {
+    if (claimInfo) {
+      const cfg = getColonyCityLightConfig(claimInfo.designation, claimInfo.empire.color);
+      planetMat.uniforms.uColonyIntensity.value = cfg.intensity;
+      planetMat.uniforms.uCityColor.value.setRGB(cfg.rgb[0], cfg.rgb[1], cfg.rgb[2]);
+    } else {
+      planetMat.uniforms.uColonyIntensity.value = 0.0;
+    }
+  }, [planetMat, claimInfo?.designation, claimInfo?.empire.color]);
 
   const atmoMat = useMemo(
     () =>

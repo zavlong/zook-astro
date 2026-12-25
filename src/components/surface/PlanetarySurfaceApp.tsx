@@ -12,6 +12,7 @@ import {
   runRealisticGenerator,
 } from '../../core/generation/realisticStarGen';
 import { RealisticMoon, RealisticStarNode } from '../../types/astrophysics';
+import type { ColonyDesignation } from '../../core/generation/empireGen';
 import { PlanetarySurfaceExplorer } from '../stargen/surface/PlanetarySurfaceExplorer';
 
 export interface PlanetarySurfaceTarget {
@@ -19,6 +20,8 @@ export interface PlanetarySurfaceTarget {
   moon?: RealisticMoon | null;
   zone: RealisticPlanetaryZone;
   stars: RealisticStarNode[];
+  colonyDesignation?: ColonyDesignation;
+  empireColor?: string;
 }
 
 interface PlanetarySurfaceAppProps {
@@ -215,6 +218,8 @@ export const PlanetarySurfaceApp: React.FC<PlanetarySurfaceAppProps> = ({
           moon={currentTarget.moon}
           zone={currentTarget.zone}
           stars={currentTarget.stars}
+          colonyDesignation={currentTarget.colonyDesignation}
+          empireColor={currentTarget.empireColor}
         />
       </main>
     </div>

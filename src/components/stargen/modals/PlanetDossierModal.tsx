@@ -668,6 +668,8 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
                     moon: activeMoon,
                     zone,
                     stars: systemResult.hierarchy.stars,
+                    colonyDesignation: planetClaimInfo?.designation,
+                    empireColor: planetClaimInfo?.empire.color,
                   });
                 } else {
                   setActiveTab('surface');
@@ -766,6 +768,8 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
                 moon: activeMoon,
                 zone,
                 stars: systemResult.hierarchy.stars,
+                colonyDesignation: planetClaimInfo?.designation,
+                empireColor: planetClaimInfo?.empire.color,
               });
             } else {
               setActiveTab('surface');
