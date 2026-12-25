@@ -1175,6 +1175,9 @@ const MoonNode: React.FC<{
             isPlaying={isPlaying}
             seed={m.seed}
             hostStarPosRef={hostStarPosRef}
+            population={moonStationReport?.population.total}
+            techTier={moonStationReport?.tech.tier}
+            techLevel={moonStationReport?.tech.techLevel}
             registerStationRef={(g) =>
               registerBodyRef(`stm:${m.zoneIdx}:${m.bodyIdx}:${m.moonIdx}`, g)
             }
@@ -1545,6 +1548,9 @@ const PlanetNode: React.FC<{
             isPlaying={isPlaying}
             seed={spec.seed}
             hostStarPosRef={hostStarPosRef}
+            population={planetStationReport?.population.total}
+            techTier={planetStationReport?.tech.tier}
+            techLevel={planetStationReport?.tech.techLevel}
             registerStationRef={(g) =>
               registerBodyRef(`st:${spec.zoneIdx}:${spec.bodyIdx}`, g)
             }

@@ -12,6 +12,7 @@ import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import type { ColonyDesignation } from '../../../core/generation/empireGen';
 import { OrbitalStationShowcaseModel } from './OrbitalStation3D';
+import { deriveStationVisualProfile } from './stationArchitectureProfile';
 
 export interface StationPreview3DProps {
   designation: ColonyDesignation;
@@ -19,6 +20,9 @@ export interface StationPreview3DProps {
   stationArchetype: string;
   hostColorHex: string;
   seed?: number;
+  population?: number;
+  techTier?: number;
+  techLevel?: number;
 }
 
 const BackdropStars: React.FC<{ seed: number }> = ({ seed }) => {
@@ -55,9 +59,22 @@ const BackdropStars: React.FC<{ seed: number }> = ({ seed }) => {
 };
 
 export const StationPreview3D: React.FC<StationPreview3DProps> = React.memo(
-  ({ designation, empireColor, stationArchetype, hostColorHex, seed = 1 }) => {
+  ({
+    designation,
+    empireColor,
+    stationArchetype,
+    hostColorHex,
+    seed = 1,
+    population,
+    techTier,
+    techLevel,
+  }) => {
     const emp = empireColor || '#22d3ee';
     const host = hostColorHex || '#38bdf8';
+    const profile = useMemo(
+      () => deriveStationVisualProfile({ designation, population, techTier, techLevel }),
+      [designation, population, techTier, techLevel]
+    );
 
     return (
       <div
@@ -77,6 +94,9 @@ export const StationPreview3D: React.FC<StationPreview3DProps> = React.memo(
             designation={designation}
             empireColor={emp}
             seed={seed}
+            population={population}
+            techTier={techTier}
+            techLevel={techLevel}
           />
           <OrbitControls
             enablePan={false}
@@ -90,6 +110,14 @@ export const StationPreview3D: React.FC<StationPreview3DProps> = React.memo(
         {/* Top-left label */}
         <div className="pointer-events-none absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 backdrop-blur-sm border border-slate-700/70 text-[9.5px] font-bold uppercase tracking-wider text-slate-200">
           3D Orbital Station
+        </div>
+
+        {/* Top-right size class & tech era badge */}
+        <div
+          className="pointer-events-none absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/80 backdrop-blur-sm border text-[9.5px] font-mono font-semibold text-cyan-200"
+          style={{ borderColor: `${emp}66` }}
+        >
+          {profile.sizeClassLabel} &bull; T{profile.techTier} {profile.eraLabel}
         </div>
 
         {/* Bottom captions */}

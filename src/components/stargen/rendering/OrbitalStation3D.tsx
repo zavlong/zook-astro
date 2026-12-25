@@ -20,6 +20,10 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import type { ColonyDesignation, SectorEmpire } from '../../../core/generation/empireGen';
+import {
+  deriveStationVisualProfile,
+  type StationVisualProfile,
+} from './stationArchitectureProfile';
 
 export interface PlanetClaimInfo {
   empire: SectorEmpire;
@@ -42,6 +46,9 @@ export interface OrbitalStation3DProps {
   onClick?: () => void;
   onDoubleClick?: () => void;
   registerStationRef?: (group: THREE.Group | null) => void;
+  population?: number;
+  techTier?: number;
+  techLevel?: number;
 }
 
 // ============================================================================
@@ -69,6 +76,9 @@ const HULL_FRAG = `
   uniform vec2 uPanelScale;
   uniform float uStripeMask;
   uniform float uHasWindows;
+  uniform float uWindowDensity;
+  uniform float uConduitGlow;
+  uniform float uFresnelBoost;
   varying vec2 vUv;
   varying vec3 vNormal;
   varying vec3 vViewDir;
@@ -103,9 +113,17 @@ const HULL_FRAG = `
 
     float ndl = max(0.0, dot(N, L));
     float spec = pow(max(0.0, dot(N, H)), 42.0) * (0.48 + 0.25 * seam);
-    float rim = pow(1.0 - max(0.0, dot(N, V)), 3.2);
+    float rim = pow(1.0 - max(0.0, dot(N, V)), 3.0);
     vec3 ambient = vec3(0.07, 0.095, 0.14);
-    vec3 lit = albedo * (ambient + ndl * 1.18) + vec3(0.86, 0.93, 1.0) * spec + vec3(0.32, 0.48, 0.68) * rim * 0.24;
+    vec3 rimTint = mix(vec3(0.32, 0.48, 0.68), mix(uTrimColor, vec3(0.75, 0.94, 1.0), 0.55), uFresnelBoost * 0.7);
+    vec3 lit = albedo * (ambient + ndl * 1.18) + vec3(0.86, 0.93, 1.0) * spec + rimTint * rim * (0.20 + uFresnelBoost * 0.55);
+
+    if (uConduitGlow > 0.05) {
+      float seamLine = 1.0 - seamX * seamY;
+      float circuitGate = step(0.46, hash21(cell + vec2(9.1, 14.3)));
+      vec3 conduitCol = mix(uTrimColor, vec3(0.78, 0.95, 1.0), 0.58);
+      lit += conduitCol * seamLine * circuitGate * uConduitGlow * 0.62;
+    }
 
     if (uHasWindows > 0.5) {
       vec2 wg = vUv * vec2(uPanelScale.x * 3.0, 6.0);
@@ -113,14 +131,29 @@ const HULL_FRAG = `
       vec2 wf = fract(wg);
       float rowMask = smoothstep(0.36, 0.42, vUv.y) * (1.0 - smoothstep(0.58, 0.64, vUv.y));
       float winBox = step(0.28, wf.x) * step(wf.x, 0.72) * step(0.34, wf.y) * step(wf.y, 0.68);
-      float winOn = step(0.42, hash21(wCell + vec2(17.1, 3.7)));
+      float winThreshold = clamp(1.0 - uWindowDensity, 0.04, 0.90);
+      float winOn = step(winThreshold, hash21(wCell + vec2(17.1, 3.7)));
       float win = winBox * winOn * rowMask;
       vec3 winCol = mix(vec3(1.0, 0.88, 0.62), vec3(0.55, 0.90, 1.0), hash21(wCell + vec2(4.2, 9.8)));
       float nightBoost = mix(1.25, 0.45, ndl);
-      lit += winCol * win * nightBoost * 0.95;
+      lit += winCol * win * nightBoost * (0.72 + uWindowDensity * 0.42);
     }
 
     gl_FragColor = vec4(lit, 1.0);
+  }
+`;
+
+const FIELD_AURA_FRAG = `
+  uniform vec3 uColor;
+  varying vec3 vNormal;
+  varying vec3 vViewDir;
+
+  void main() {
+    float ndv = max(0.0, dot(normalize(vNormal), normalize(vViewDir)));
+    float rim = pow(1.0 - ndv, 2.6);
+    float alpha = clamp(rim * 0.34 + 0.03, 0.0, 0.42);
+    vec3 col = mix(uColor, vec3(0.84, 0.96, 1.0), rim * 0.48);
+    gl_FragColor = vec4(col * alpha, alpha);
   }
 `;
 
@@ -273,6 +306,19 @@ const AGRI_ARM_GEO = new THREE.BoxGeometry(0.76, 0.048, 0.085);
 const AGRI_RING_GEO = new THREE.TorusGeometry(0.95, 0.022, 8, 36);
 const STATION_PICK_GEO = new THREE.SphereGeometry(1.45, 10, 8);
 
+// Population & Tech evolution superstructures (shared module-level primitives)
+const MEGA_RING_GEO = new THREE.TorusGeometry(1.12, 0.052, 12, 48);
+const MEGA_SPOKE_GEO = new THREE.CylinderGeometry(0.02, 0.024, 2.22, 8);
+const GYRO_FIELD_RING_GEO = new THREE.TorusGeometry(1.04, 0.015, 8, 48);
+const FLOATING_PYLON_GEO = new THREE.OctahedronGeometry(0.095, 0);
+const ZP_CORE_GEO = new THREE.IcosahedronGeometry(0.15, 1);
+const AURA_SHELL_GEO = new THREE.SphereGeometry(1.24, 24, 18);
+const RADIATOR_WING_GEO = new THREE.BoxGeometry(0.48, 0.014, 0.20);
+
+const HEX_ANGLES = [0, Math.PI / 3, (Math.PI * 2) / 3, Math.PI, (Math.PI * 4) / 3, (Math.PI * 5) / 3];
+const OPP_ANGLES = [0, Math.PI];
+const OUTER_WING_OFFSETS = [-0.44, 0.44];
+
 const ORBIT_SEGMENTS = 64;
 const ORBIT_TILT_RAD = 0.32;
 const ORBIT_RATE_RAD_PER_YR = 16.0;
@@ -297,7 +343,11 @@ function getDesignationScaleMult(designation: ColonyDesignation): number {
   }
 }
 
-function useStationMaterials(empireColor: string, isCapital: boolean) {
+function useStationMaterials(
+  empireColor: string,
+  isCapital: boolean,
+  profile: StationVisualProfile
+) {
   const mats = useMemo(() => {
     const initLight = new THREE.Vector3(0.65, 0.35, 0.65).normalize();
     const makeHull = (
@@ -317,12 +367,15 @@ function useStationMaterials(empireColor: string, isCapital: boolean) {
           uPanelScale: { value: new THREE.Vector2(panelX, panelY) },
           uStripeMask: { value: stripe ? 1.0 : 0.0 },
           uHasWindows: { value: windows ? 1.0 : 0.0 },
+          uWindowDensity: { value: profile.windowDensity },
+          uConduitGlow: { value: profile.conduitGlow },
+          uFresnelBoost: { value: profile.fresnelBoost },
         },
         side: THREE.DoubleSide,
       });
 
-    const hullMat = makeHull('#aeb8c6', 8, 6, true, false);
-    const ringHullMat = makeHull('#bdc6d2', 22, 4, true, true);
+    const hullMat = makeHull(profile.hullBaseHex, 8, 6, true, false);
+    const ringHullMat = makeHull(profile.ringBaseHex, 22, 4, true, true);
     const solarMat = new THREE.ShaderMaterial({
       vertexShader: STATION_VERT,
       fragmentShader: SOLAR_FRAG,
@@ -355,8 +408,29 @@ function useStationMaterials(empireColor: string, isCapital: boolean) {
       transparent: true,
       opacity: 0.9,
     });
+    const radiatorGlowMat = new THREE.MeshBasicMaterial({
+      color: profile.techTier >= 4 ? '#38bdf8' : '#fb923c',
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+    });
+    const fieldRingMat = new THREE.MeshBasicMaterial({
+      color: profile.techTier >= 5 ? '#e0f2fe' : '#38bdf8',
+      transparent: true,
+      opacity: profile.techTier >= 5 ? 0.88 : 0.72,
+    });
+    const auraMat = new THREE.ShaderMaterial({
+      vertexShader: STATION_VERT,
+      fragmentShader: FIELD_AURA_FRAG,
+      uniforms: {
+        uColor: { value: new THREE.Color(empireColor) },
+      },
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
     const strobeMat = new THREE.MeshBasicMaterial({
-      color: isCapital ? '#fbbf24' : '#38bdf8',
+      color: isCapital || profile.techTier >= 5 ? '#fbbf24' : '#38bdf8',
       transparent: true,
       opacity: 0.95,
     });
@@ -376,10 +450,22 @@ function useStationMaterials(empireColor: string, isCapital: boolean) {
       accentGlowMat,
       amberGlowMat,
       cyanGlowMat,
+      radiatorGlowMat,
+      fieldRingMat,
+      auraMat,
       strobeMat,
       orbitLineMat,
     };
-  }, [empireColor, isCapital]);
+  }, [
+    empireColor,
+    isCapital,
+    profile.hullBaseHex,
+    profile.ringBaseHex,
+    profile.windowDensity,
+    profile.conduitGlow,
+    profile.fresnelBoost,
+    profile.techTier,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -391,6 +477,9 @@ function useStationMaterials(empireColor: string, isCapital: boolean) {
       mats.accentGlowMat.dispose();
       mats.amberGlowMat.dispose();
       mats.cyanGlowMat.dispose();
+      mats.radiatorGlowMat.dispose();
+      mats.fieldRingMat.dispose();
+      mats.auraMat.dispose();
       mats.strobeMat.dispose();
       mats.orbitLineMat.dispose();
     };
@@ -401,13 +490,164 @@ function useStationMaterials(empireColor: string, isCapital: boolean) {
 
 type StationMaterials = ReturnType<typeof useStationMaterials>;
 
+const PowerArrayWings: React.FC<{
+  profile: StationVisualProfile;
+  mats: StationMaterials;
+  position?: [number, number, number];
+  rotation?: [number, number, number];
+  scale?: [number, number, number];
+}> = ({ profile, mats, position = [0, -0.24, 0], rotation = [0.18, 0, 0], scale = [1, 1, 1] }) => {
+  if (profile.powerStyle === 'graviton' || profile.powerStyle === 'ascendant') {
+    // High-tech graviton/ascendant stations replace bulky solar wings with compact plasma stabilizer fins
+    return (
+      <group position={position} rotation={rotation} scale={scale}>
+        {DOCK_ANGLES.map((a, idx) => (
+          <mesh
+            key={`grfin-${idx}`}
+            geometry={RADIATOR_WING_GEO}
+            material={mats.radiatorGlowMat}
+            position={[Math.cos(a) * 0.56, 0, Math.sin(a) * 0.56]}
+            rotation={[0, -a, 0]}
+            scale={[0.72, 1, 0.72]}
+            raycast={() => null}
+          />
+        ))}
+      </group>
+    );
+  }
+  if (profile.powerStyle === 'radiator') {
+    // Tier III Antimatter Era: glowing thermal radiator fins instead of photovoltaic wings
+    return (
+      <group position={position} rotation={rotation} scale={scale}>
+        <mesh geometry={SOLAR_BOOM_GEO} material={mats.trussMat} scale={[0.88, 1, 1]} raycast={() => null} />
+        {WING_OFFSETS.map((ox, idx) => (
+          <mesh
+            key={`rfin-${idx}`}
+            geometry={RADIATOR_WING_GEO}
+            material={mats.radiatorGlowMat}
+            position={[ox * 0.88, 0, 0]}
+            raycast={() => null}
+          />
+        ))}
+      </group>
+    );
+  }
+  const offsets = profile.popClass === 0 ? OUTER_WING_OFFSETS : WING_OFFSETS;
+  return (
+    <group position={position} rotation={rotation} scale={scale}>
+      <mesh
+        geometry={SOLAR_BOOM_GEO}
+        material={mats.trussMat}
+        scale={[profile.popClass === 0 ? 0.68 : 1.0, 1, 1]}
+        raycast={() => null}
+      />
+      {offsets.map((ox, idx) => (
+        <mesh
+          key={`wing-${idx}`}
+          geometry={SOLAR_PANEL_GEO}
+          material={mats.solarMat}
+          position={[ox, 0, 0]}
+          raycast={() => null}
+        />
+      ))}
+      <mesh geometry={STROBE_GEO} material={mats.strobeMat} position={[profile.popClass === 0 ? -0.82 : -1.2, 0, 0]} scale={0.75} raycast={() => null} />
+      <mesh geometry={STROBE_GEO} material={mats.strobeMat} position={[profile.popClass === 0 ? 0.82 : 1.2, 0, 0]} scale={0.75} raycast={() => null} />
+    </group>
+  );
+};
+
+const TechSuperstructureOverlays: React.FC<{
+  profile: StationVisualProfile;
+  mats: StationMaterials;
+  gyroRingRef: React.MutableRefObject<THREE.Group | null>;
+}> = ({ profile, mats, gyroRingRef }) => {
+  if (!profile.hasGyroFieldRings && !profile.hasFloatingPylons && !profile.hasZeroPointCore && !profile.hasShieldAura) {
+    return null;
+  }
+  const pylonAngles = profile.techTier >= 5 ? HEX_ANGLES : DOCK_ANGLES;
+  return (
+    <>
+      {profile.hasGyroFieldRings && (
+        <group ref={gyroRingRef}>
+          <mesh
+            geometry={GYRO_FIELD_RING_GEO}
+            material={mats.fieldRingMat}
+            rotation={[Math.PI * 0.28, 0, Math.PI * 0.14]}
+            raycast={() => null}
+          />
+          {profile.techTier >= 5 && (
+            <mesh
+              geometry={GYRO_FIELD_RING_GEO}
+              material={mats.accentGlowMat}
+              rotation={[-Math.PI * 0.28, Math.PI * 0.35, -Math.PI * 0.18]}
+              scale={1.06}
+              raycast={() => null}
+            />
+          )}
+        </group>
+      )}
+      {profile.hasFloatingPylons &&
+        pylonAngles.map((a, idx) => (
+          <mesh
+            key={`fpylon-${idx}`}
+            geometry={FLOATING_PYLON_GEO}
+            material={profile.techTier >= 5 ? mats.cyanGlowMat : mats.hullMat}
+            position={[Math.cos(a) * 1.18, idx % 2 === 0 ? 0.22 : -0.22, Math.sin(a) * 1.18]}
+            scale={[0.85, 1.85, 0.85]}
+            raycast={() => null}
+          />
+        ))}
+      {profile.hasZeroPointCore && (
+        <mesh
+          geometry={ZP_CORE_GEO}
+          material={mats.fieldRingMat}
+          position={[0, 0, 0]}
+          raycast={() => null}
+        />
+      )}
+      {profile.hasShieldAura && (
+        <mesh
+          geometry={AURA_SHELL_GEO}
+          material={mats.auraMat}
+          raycast={() => null}
+        />
+      )}
+    </>
+  );
+};
+
+const MegaOuterRing: React.FC<{
+  mats: StationMaterials;
+  outerRingRef: React.MutableRefObject<THREE.Group | null>;
+  y?: number;
+}> = ({ mats, outerRingRef, y = -0.04 }) => (
+  <group ref={outerRingRef} position={[0, y, 0]}>
+    <mesh geometry={MEGA_RING_GEO} material={mats.ringHullMat} rotation={[Math.PI * 0.5, 0, 0]} raycast={() => null} />
+    <mesh geometry={MEGA_SPOKE_GEO} material={mats.trussMat} rotation={[0, 0, Math.PI * 0.5]} raycast={() => null} />
+    <mesh geometry={MEGA_SPOKE_GEO} material={mats.trussMat} rotation={[Math.PI * 0.5, 0, 0]} raycast={() => null} />
+    {DOCK_ANGLES.map((a, idx) => (
+      <mesh
+        key={`megacap-${idx}`}
+        geometry={SPOKE_CAP_GEO}
+        material={mats.accentGlowMat}
+        position={[Math.cos(a) * 1.12, 0, Math.sin(a) * 1.12]}
+        rotation={[0, -a, Math.PI * 0.5]}
+        raycast={() => null}
+      />
+    ))}
+  </group>
+);
+
 const StationGeometryBody: React.FC<{
   designation: ColonyDesignation;
+  profile: StationVisualProfile;
   mats: StationMaterials;
   mainRingRef: React.MutableRefObject<THREE.Group | null>;
   upperRingRef: React.MutableRefObject<THREE.Group | null>;
-}> = ({ designation, mats, mainRingRef, upperRingRef }) => {
-  const isCapital = designation === 'Capital';
+  outerRingRef: React.MutableRefObject<THREE.Group | null>;
+  gyroRingRef: React.MutableRefObject<THREE.Group | null>;
+}> = ({ designation, profile, mats, mainRingRef, upperRingRef, outerRingRef, gyroRingRef }) => {
+  const overlays = <TechSuperstructureOverlays profile={profile} mats={mats} gyroRingRef={gyroRingRef} />;
 
   if (designation === 'Mining Outpost') {
     return (
@@ -422,12 +662,31 @@ const StationGeometryBody: React.FC<{
               <mesh geometry={ORE_SILO_GEO} material={mats.hullMat} raycast={() => null} />
               <mesh geometry={SILO_CAP_GEO} material={mats.trussMat} position={[0, 0.24, 0]} scale={[1, 0.55, 1]} raycast={() => null} />
             </group>
-            <group position={[Math.cos(a + 0.52) * 0.34, -0.26, Math.sin(a + 0.52) * 0.34]}>
-              <mesh geometry={ORE_SILO_GEO} material={mats.hullMat} raycast={() => null} />
-              <mesh geometry={SILO_CAP_GEO} material={mats.trussMat} position={[0, -0.24, 0]} scale={[1, 0.55, 1]} raycast={() => null} />
-            </group>
+            {profile.popClass >= 1 && (
+              <group position={[Math.cos(a + 0.52) * 0.34, -0.26, Math.sin(a + 0.52) * 0.34]}>
+                <mesh geometry={ORE_SILO_GEO} material={mats.hullMat} raycast={() => null} />
+                <mesh geometry={SILO_CAP_GEO} material={mats.trussMat} position={[0, -0.24, 0]} scale={[1, 0.55, 1]} raycast={() => null} />
+              </group>
+            )}
+            {profile.popClass >= 3 && (
+              <group position={[Math.cos(a + 1.04) * 0.62, 0.0, Math.sin(a + 1.04) * 0.62]}>
+                <mesh geometry={ORE_SILO_GEO} material={mats.hullMat} scale={[1.15, 1.25, 1.15]} raycast={() => null} />
+                <mesh geometry={SILO_CAP_GEO} material={mats.trussMat} position={[0, 0.30, 0]} scale={[1.15, 0.55, 1.15]} raycast={() => null} />
+              </group>
+            )}
           </React.Fragment>
         ))}
+        {profile.hasUpperRing && (
+          <group ref={upperRingRef} position={[0, 0.42, 0]}>
+            <mesh geometry={CAPITAL_RING_GEO} material={mats.ringHullMat} rotation={[Math.PI * 0.5, 0, 0]} scale={0.92} raycast={() => null} />
+          </group>
+        )}
+        {profile.hasMegaOuterRing && (
+          <>
+            <mesh geometry={SMELTER_VENT_GEO} material={mats.amberGlowMat} position={[0, -0.22, 0]} rotation={[Math.PI * 0.5, 0, 0]} scale={1.35} raycast={() => null} />
+            <MegaOuterRing mats={mats} outerRingRef={outerRingRef} y={-0.06} />
+          </>
+        )}
         <mesh geometry={MINING_BOOM_GEO} material={mats.trussMat} position={[0.62, 0.08, 0]} raycast={() => null} />
         <mesh geometry={MINING_BOOM_GEO} material={mats.trussMat} position={[-0.48, -0.14, 0.22]} rotation={[0, 0.35, 0]} scale={[0.78, 1, 1]} raycast={() => null} />
         {DOCK_ANGLES.map((a, idx) => (
@@ -435,6 +694,7 @@ const StationGeometryBody: React.FC<{
         ))}
         <mesh geometry={STROBE_GEO} material={mats.amberGlowMat} position={[1.08, 0.08, 0]} raycast={() => null} />
         <mesh geometry={STROBE_GEO} material={mats.strobeMat} position={[0, 0.62, 0]} raycast={() => null} />
+        {overlays}
       </>
     );
   }
@@ -446,35 +706,58 @@ const StationGeometryBody: React.FC<{
         <mesh geometry={DOCKING_COLLAR_GEO} material={mats.hullMat} scale={[0.85, 1.2, 0.85]} raycast={() => null} />
         <mesh geometry={LAB_POD_GEO} material={mats.cyanGlowMat} position={[0, 0.42, 0]} raycast={() => null} />
         <mesh geometry={REACTOR_RING_GEO} material={mats.hullMat} position={[0, 0.42, 0]} rotation={[Math.PI * 0.5, 0, 0]} scale={[2.05, 2.05, 1.2]} raycast={() => null} />
-        <mesh geometry={LAB_POD_GEO} material={mats.cyanGlowMat} position={[0, -0.44, 0]} scale={0.85} raycast={() => null} />
         <mesh geometry={OBS_DISH_LARGE_GEO} material={mats.hullMat} position={[0, 0.84, 0.08]} rotation={[0.45, 0, 0]} raycast={() => null} />
-        <mesh geometry={SCIENCE_BOOM_GEO} material={mats.trussMat} position={[0.38, 0.06, 0]} rotation={[0, 0, Math.PI * 0.5]} raycast={() => null} />
-        <mesh geometry={OBS_DISH_SIDE_GEO} material={mats.hullMat} position={[0.74, 0.06, 0.05]} rotation={[0.65, 0.25, -0.4]} raycast={() => null} />
-        <mesh geometry={SCIENCE_BOOM_GEO} material={mats.trussMat} position={[-0.38, 0.06, 0]} rotation={[0, 0, Math.PI * 0.5]} raycast={() => null} />
-        <mesh geometry={OBS_DISH_SIDE_GEO} material={mats.hullMat} position={[-0.74, 0.06, -0.05]} rotation={[-0.65, -0.25, 0.4]} raycast={() => null} />
-        <group position={[0, -0.08, 0]} rotation={[0.15, Math.PI * 0.5, 0]}>
-          <mesh geometry={SOLAR_BOOM_GEO} material={mats.trussMat} scale={[0.92, 0.85, 0.85]} raycast={() => null} />
-          {WING_OFFSETS.map((ox, idx) => (
-            <mesh key={`rwing-${idx}`} geometry={SOLAR_PANEL_GEO} material={mats.solarMat} position={[ox * 0.9, 0, 0]} scale={[0.88, 1, 0.72]} raycast={() => null} />
-          ))}
-        </group>
+        {profile.popClass >= 1 && (
+          <>
+            <mesh geometry={LAB_POD_GEO} material={mats.cyanGlowMat} position={[0, -0.44, 0]} scale={0.85} raycast={() => null} />
+            <mesh geometry={SCIENCE_BOOM_GEO} material={mats.trussMat} position={[0.38, 0.06, 0]} rotation={[0, 0, Math.PI * 0.5]} raycast={() => null} />
+            <mesh geometry={OBS_DISH_SIDE_GEO} material={mats.hullMat} position={[0.74, 0.06, 0.05]} rotation={[0.65, 0.25, -0.4]} raycast={() => null} />
+            <mesh geometry={SCIENCE_BOOM_GEO} material={mats.trussMat} position={[-0.38, 0.06, 0]} rotation={[0, 0, Math.PI * 0.5]} raycast={() => null} />
+            <mesh geometry={OBS_DISH_SIDE_GEO} material={mats.hullMat} position={[-0.74, 0.06, -0.05]} rotation={[-0.65, -0.25, 0.4]} raycast={() => null} />
+          </>
+        )}
+        {profile.popClass >= 2 && (
+          <>
+            <mesh geometry={LAB_POD_GEO} material={mats.cyanGlowMat} position={[0.38, -0.38, 0.22]} scale={0.62} raycast={() => null} />
+            <mesh geometry={LAB_POD_GEO} material={mats.cyanGlowMat} position={[-0.38, -0.38, -0.22]} scale={0.62} raycast={() => null} />
+            <group ref={mainRingRef} position={[0, -0.14, 0]}>
+              <mesh geometry={HAB_RING_GEO} material={mats.ringHullMat} rotation={[Math.PI * 0.5, 0, 0]} scale={0.84} raycast={() => null} />
+            </group>
+          </>
+        )}
+        {profile.popClass >= 3 && (
+          <>
+            <mesh geometry={OBS_DISH_SIDE_GEO} material={mats.hullMat} position={[0, 0.06, 0.78]} rotation={[0.5, 0, 0]} raycast={() => null} />
+            <mesh geometry={OBS_DISH_SIDE_GEO} material={mats.hullMat} position={[0, 0.06, -0.78]} rotation={[-0.5, 0, 0]} raycast={() => null} />
+            <MegaOuterRing mats={mats} outerRingRef={outerRingRef} y={0.02} />
+          </>
+        )}
+        <PowerArrayWings
+          profile={profile}
+          mats={mats}
+          position={[0, -0.08, 0]}
+          rotation={[0.15, Math.PI * 0.5, 0]}
+          scale={[0.92, 0.85, 0.85]}
+        />
         <mesh geometry={STROBE_GEO} material={mats.strobeMat} position={[0, 0.95, 0]} raycast={() => null} />
+        {overlays}
       </>
     );
   }
 
   if (designation === 'Industrial Hub') {
+    const ribs = profile.popClass === 0 ? [-0.42, 0.42] : [-0.68, -0.22, 0.22, 0.68];
     return (
       <>
-        <mesh geometry={DRYDOCK_RAIL_GEO} material={mats.trussMat} position={[0, 0.34, 0.36]} raycast={() => null} />
-        <mesh geometry={DRYDOCK_RAIL_GEO} material={mats.trussMat} position={[0, 0.34, -0.36]} raycast={() => null} />
-        <mesh geometry={DRYDOCK_RAIL_GEO} material={mats.trussMat} position={[0, -0.34, 0.36]} raycast={() => null} />
-        <mesh geometry={DRYDOCK_RAIL_GEO} material={mats.trussMat} position={[0, -0.34, -0.36]} raycast={() => null} />
-        <mesh geometry={BAY_LIGHT_STRIP_GEO} material={mats.amberGlowMat} position={[0, 0.28, 0.31]} raycast={() => null} />
-        <mesh geometry={BAY_LIGHT_STRIP_GEO} material={mats.amberGlowMat} position={[0, 0.28, -0.31]} raycast={() => null} />
-        <mesh geometry={BAY_LIGHT_STRIP_GEO} material={mats.amberGlowMat} position={[0, -0.28, 0.31]} raycast={() => null} />
-        <mesh geometry={BAY_LIGHT_STRIP_GEO} material={mats.amberGlowMat} position={[0, -0.28, -0.31]} raycast={() => null} />
-        {[-0.68, -0.22, 0.22, 0.68].map((rx, idx) => (
+        <mesh geometry={DRYDOCK_RAIL_GEO} material={mats.trussMat} position={[0, 0.34, 0.36]} scale={[profile.popClass === 0 ? 0.68 : 1, 1, 1]} raycast={() => null} />
+        <mesh geometry={DRYDOCK_RAIL_GEO} material={mats.trussMat} position={[0, 0.34, -0.36]} scale={[profile.popClass === 0 ? 0.68 : 1, 1, 1]} raycast={() => null} />
+        <mesh geometry={DRYDOCK_RAIL_GEO} material={mats.trussMat} position={[0, -0.34, 0.36]} scale={[profile.popClass === 0 ? 0.68 : 1, 1, 1]} raycast={() => null} />
+        <mesh geometry={DRYDOCK_RAIL_GEO} material={mats.trussMat} position={[0, -0.34, -0.36]} scale={[profile.popClass === 0 ? 0.68 : 1, 1, 1]} raycast={() => null} />
+        <mesh geometry={BAY_LIGHT_STRIP_GEO} material={mats.amberGlowMat} position={[0, 0.28, 0.31]} scale={[profile.popClass === 0 ? 0.68 : 1, 1, 1]} raycast={() => null} />
+        <mesh geometry={BAY_LIGHT_STRIP_GEO} material={mats.amberGlowMat} position={[0, 0.28, -0.31]} scale={[profile.popClass === 0 ? 0.68 : 1, 1, 1]} raycast={() => null} />
+        <mesh geometry={BAY_LIGHT_STRIP_GEO} material={mats.amberGlowMat} position={[0, -0.28, 0.31]} scale={[profile.popClass === 0 ? 0.68 : 1, 1, 1]} raycast={() => null} />
+        <mesh geometry={BAY_LIGHT_STRIP_GEO} material={mats.amberGlowMat} position={[0, -0.28, -0.31]} scale={[profile.popClass === 0 ? 0.68 : 1, 1, 1]} raycast={() => null} />
+        {ribs.map((rx, idx) => (
           <React.Fragment key={`rib-${idx}`}>
             <mesh geometry={DRYDOCK_RIB_GEO} material={mats.trussMat} position={[rx, 0, 0.36]} raycast={() => null} />
             <mesh geometry={DRYDOCK_RIB_GEO} material={mats.trussMat} position={[rx, 0, -0.36]} raycast={() => null} />
@@ -483,25 +766,43 @@ const StationGeometryBody: React.FC<{
           </React.Fragment>
         ))}
         <mesh geometry={FOUNDRY_BLOCK_GEO} material={mats.hullMat} position={[-0.62, 0, 0.56]} raycast={() => null} />
-        <mesh geometry={FOUNDRY_BLOCK_GEO} material={mats.hullMat} position={[0.62, 0, 0.56]} raycast={() => null} />
-        <mesh geometry={FOUNDRY_BLOCK_GEO} material={mats.hullMat} position={[-0.62, 0, -0.56]} raycast={() => null} />
         <mesh geometry={FOUNDRY_BLOCK_GEO} material={mats.hullMat} position={[0.62, 0, -0.56]} raycast={() => null} />
+        {profile.popClass >= 1 && (
+          <>
+            <mesh geometry={FOUNDRY_BLOCK_GEO} material={mats.hullMat} position={[0.62, 0, 0.56]} raycast={() => null} />
+            <mesh geometry={FOUNDRY_BLOCK_GEO} material={mats.hullMat} position={[-0.62, 0, -0.56]} raycast={() => null} />
+          </>
+        )}
+        {profile.popClass >= 2 && (
+          <>
+            <mesh geometry={FOUNDRY_BLOCK_GEO} material={mats.hullMat} position={[0, 0.52, 0.44]} scale={[0.85, 0.72, 0.72]} raycast={() => null} />
+            <mesh geometry={FOUNDRY_BLOCK_GEO} material={mats.hullMat} position={[0, -0.52, -0.44]} scale={[0.85, 0.72, 0.72]} raycast={() => null} />
+            <group ref={upperRingRef} position={[0, 0.56, 0]}>
+              <mesh geometry={CAPITAL_RING_GEO} material={mats.ringHullMat} rotation={[Math.PI * 0.5, 0, 0]} scale={0.95} raycast={() => null} />
+            </group>
+          </>
+        )}
+        {profile.hasMegaOuterRing && (
+          <MegaOuterRing mats={mats} outerRingRef={outerRingRef} y={0} />
+        )}
         <mesh geometry={DOCKING_COLLAR_GEO} material={mats.hullMat} position={[0, 0.44, 0]} scale={[1.1, 0.85, 1.1]} raycast={() => null} />
         <mesh geometry={COMMS_MAST_GEO} material={mats.trussMat} position={[0, 0.66, 0]} raycast={() => null} />
         <mesh geometry={STROBE_GEO} material={mats.amberGlowMat} position={[0.88, 0.38, 0.36]} raycast={() => null} />
         <mesh geometry={STROBE_GEO} material={mats.amberGlowMat} position={[-0.88, 0.38, -0.36]} raycast={() => null} />
+        {overlays}
       </>
     );
   }
 
   if (designation === 'Agri-World') {
+    const innerDomeAngles = profile.popClass === 0 ? OPP_ANGLES : TRI_ANGLES;
     return (
       <>
         <mesh geometry={CORE_SPINE_GEO} material={mats.hullMat} scale={[1.05, 0.85, 1.05]} raycast={() => null} />
         <mesh geometry={COMMAND_TOWER_GEO} material={mats.hullMat} position={[0, 0.42, 0]} raycast={() => null} />
         <mesh geometry={COMMS_MAST_GEO} material={mats.trussMat} position={[0, 0.66, 0]} raycast={() => null} />
         <mesh geometry={STROBE_GEO} material={mats.strobeMat} position={[0, 0.84, 0]} raycast={() => null} />
-        {TRI_ANGLES.map((a, idx) => (
+        {innerDomeAngles.map((a, idx) => (
           <group key={`dome-${idx}`} rotation={[0, a, 0]}>
             <mesh geometry={AGRI_ARM_GEO} material={mats.trussMat} position={[0.38, -0.06, 0]} raycast={() => null} />
             <group position={[0.76, -0.02, 0]}>
@@ -510,19 +811,41 @@ const StationGeometryBody: React.FC<{
             </group>
           </group>
         ))}
+        {profile.popClass >= 2 && (
+          <group ref={upperRingRef} position={[0, 0.32, 0]}>
+            <mesh geometry={CAPITAL_RING_GEO} material={mats.ringHullMat} rotation={[Math.PI * 0.5, 0, 0]} scale={0.94} raycast={() => null} />
+          </group>
+        )}
+        {profile.popClass >= 3 && (
+          <>
+            {TRI_ANGLES.map((a, idx) => (
+              <group key={`odome-${idx}`} rotation={[0, a + Math.PI / 3, 0]}>
+                <group position={[1.08, 0.14, 0]}>
+                  <mesh geometry={DOME_BASE_GEO} material={mats.hullMat} position={[0, -0.06, 0]} scale={0.82} raycast={() => null} />
+                  <mesh geometry={BIODOME_GEO} material={mats.biodomeMat} scale={0.82} raycast={() => null} />
+                </group>
+              </group>
+            ))}
+            <MegaOuterRing mats={mats} outerRingRef={outerRingRef} y={-0.08} />
+          </>
+        )}
         <group ref={mainRingRef} position={[0, -0.18, 0]}>
           <mesh geometry={AGRI_RING_GEO} material={mats.accentGlowMat} rotation={[Math.PI * 0.5, 0, 0]} raycast={() => null} />
         </group>
-        <group position={[0, -0.34, 0]} rotation={[0.22, 0.3, 0]}>
-          <mesh geometry={SOLAR_BOOM_GEO} material={mats.trussMat} scale={[0.88, 0.9, 0.9]} raycast={() => null} />
-          {WING_OFFSETS.map((ox, idx) => (
-            <mesh key={`awing-${idx}`} geometry={SOLAR_PANEL_GEO} material={mats.solarMat} position={[ox * 0.86, 0, 0]} raycast={() => null} />
-          ))}
-        </group>
+        <PowerArrayWings
+          profile={profile}
+          mats={mats}
+          position={[0, -0.34, 0]}
+          rotation={[0.22, 0.3, 0]}
+          scale={[0.88, 0.9, 0.9]}
+        />
+        {overlays}
       </>
     );
   }
 
+  // Colony & Capital (Stanford Torus -> Dual-Ring Citadel -> Triple-Ring Mega Arcology)
+  const dockAngles = profile.popClass === 0 ? OPP_ANGLES : DOCK_ANGLES;
   return (
     <>
       <mesh geometry={CORE_SPINE_GEO} material={mats.hullMat} raycast={() => null} />
@@ -530,11 +853,14 @@ const StationGeometryBody: React.FC<{
       <mesh geometry={DOCKING_COLLAR_GEO} material={mats.trussMat} raycast={() => null} />
       <mesh geometry={REACTOR_HULL_GEO} material={mats.trussMat} position={[0, -0.52, 0]} raycast={() => null} />
       <mesh geometry={REACTOR_RING_GEO} material={mats.accentGlowMat} position={[0, -0.56, 0]} rotation={[Math.PI * 0.5, 0, 0]} raycast={() => null} />
+      {profile.techTier >= 3 && (
+        <mesh geometry={REACTOR_RING_GEO} material={mats.cyanGlowMat} position={[0, -0.66, 0]} rotation={[Math.PI * 0.5, 0, 0]} scale={1.18} raycast={() => null} />
+      )}
       <mesh geometry={COMMS_MAST_GEO} material={mats.trussMat} position={[0, 0.74, 0]} raycast={() => null} />
       <mesh geometry={DISH_GEO} material={mats.hullMat} position={[0.07, 0.74, 0.05]} rotation={[0.55, 0.35, -0.45]} raycast={() => null} />
       <mesh geometry={ANTENNA_GEO} material={mats.trussMat} position={[-0.04, 0.88, -0.02]} raycast={() => null} />
       <mesh geometry={STROBE_GEO} material={mats.strobeMat} position={[0, 0.92, 0]} raycast={() => null} />
-      {DOCK_ANGLES.map((a, idx) => (
+      {dockAngles.map((a, idx) => (
         <group key={`dock-${idx}`} rotation={[0, a, 0]}>
           <mesh geometry={DOCK_BAY_GEO} material={mats.hullMat} position={[0.20, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} raycast={() => null} />
           <mesh geometry={DOCK_ACCENT_GEO} material={mats.accentGlowMat} position={[0.28, 0, 0]} rotation={[0, Math.PI * 0.5, 0]} raycast={() => null} />
@@ -553,8 +879,10 @@ const StationGeometryBody: React.FC<{
       <group ref={mainRingRef}>
         <mesh geometry={HAB_RING_GEO} material={mats.ringHullMat} rotation={[Math.PI * 0.5, 0, 0]} raycast={() => null} />
         <mesh geometry={SPOKE_GEO} material={mats.trussMat} rotation={[0, 0, Math.PI * 0.5]} raycast={() => null} />
-        <mesh geometry={SPOKE_GEO} material={mats.trussMat} rotation={[Math.PI * 0.5, 0, 0]} raycast={() => null} />
-        {DOCK_ANGLES.map((a, idx) => (
+        {profile.popClass >= 1 && (
+          <mesh geometry={SPOKE_GEO} material={mats.trussMat} rotation={[Math.PI * 0.5, 0, 0]} raycast={() => null} />
+        )}
+        {dockAngles.map((a, idx) => (
           <mesh
             key={`cap-${idx}`}
             geometry={SPOKE_CAP_GEO}
@@ -565,7 +893,7 @@ const StationGeometryBody: React.FC<{
           />
         ))}
       </group>
-      {isCapital && (
+      {profile.hasUpperRing && (
         <>
           <group ref={upperRingRef} position={[0, 0.34, 0]}>
             <mesh geometry={CAPITAL_RING_GEO} material={mats.ringHullMat} rotation={[Math.PI * 0.5, 0, 0]} raycast={() => null} />
@@ -577,14 +905,11 @@ const StationGeometryBody: React.FC<{
           ))}
         </>
       )}
-      <group position={[0, -0.24, 0]} rotation={[0.18, 0, 0]}>
-        <mesh geometry={SOLAR_BOOM_GEO} material={mats.trussMat} raycast={() => null} />
-        {WING_OFFSETS.map((ox, idx) => (
-          <mesh key={`wing-${idx}`} geometry={SOLAR_PANEL_GEO} material={mats.solarMat} position={[ox, 0, 0]} raycast={() => null} />
-        ))}
-        <mesh geometry={STROBE_GEO} material={mats.strobeMat} position={[-1.2, 0, 0]} scale={0.75} raycast={() => null} />
-        <mesh geometry={STROBE_GEO} material={mats.strobeMat} position={[1.2, 0, 0]} scale={0.75} raycast={() => null} />
-      </group>
+      {profile.hasMegaOuterRing && (
+        <MegaOuterRing mats={mats} outerRingRef={outerRingRef} y={-0.06} />
+      )}
+      <PowerArrayWings profile={profile} mats={mats} />
+      {overlays}
     </>
   );
 };
@@ -593,6 +918,9 @@ export interface OrbitalStationShowcaseModelProps {
   designation: ColonyDesignation;
   empireColor: string;
   seed?: number;
+  population?: number;
+  techTier?: number;
+  techLevel?: number;
 }
 
 /**
@@ -600,23 +928,34 @@ export interface OrbitalStationShowcaseModelProps {
  * Shares the exact primitive geometries and GLSL shaders with OrbitalStation3D.
  */
 export const OrbitalStationShowcaseModel: React.FC<OrbitalStationShowcaseModelProps> = React.memo(
-  ({ designation, empireColor, seed = 1 }) => {
+  ({ designation, empireColor, seed = 1, population, techTier, techLevel }) => {
     const rootRef = useRef<THREE.Group | null>(null);
     const mainRingRef = useRef<THREE.Group | null>(null);
     const upperRingRef = useRef<THREE.Group | null>(null);
+    const outerRingRef = useRef<THREE.Group | null>(null);
+    const gyroRingRef = useRef<THREE.Group | null>(null);
     const tmpLightWorld = useRef(new THREE.Vector3(2.2, 1.4, 2.0).normalize());
     const tmpLightView = useRef(new THREE.Vector3());
     const tmpViewRot = useRef(new THREE.Matrix3());
     const strobeTimeRef = useRef<number>(seed * 0.7);
 
     const isCapital = designation === 'Capital';
-    const mats = useStationMaterials(empireColor || '#22d3ee', isCapital);
+    const profile = useMemo(
+      () => deriveStationVisualProfile({ designation, population, techTier, techLevel }),
+      [designation, population, techTier, techLevel]
+    );
+    const mats = useStationMaterials(empireColor || '#22d3ee', isCapital, profile);
 
     useFrame((state, delta) => {
       const dt = Math.min(delta, 0.05);
       if (rootRef.current) rootRef.current.rotation.y += dt * 0.22;
       if (mainRingRef.current) mainRingRef.current.rotation.y += dt * 0.72;
       if (upperRingRef.current) upperRingRef.current.rotation.y -= dt * 1.1;
+      if (outerRingRef.current) outerRingRef.current.rotation.y -= dt * 0.36;
+      if (gyroRingRef.current) {
+        gyroRingRef.current.rotation.y += dt * 0.62;
+        gyroRingRef.current.rotation.x += dt * 0.34;
+      }
 
       tmpViewRot.current.setFromMatrix4(state.camera.matrixWorldInverse);
       tmpLightView.current.copy(tmpLightWorld.current).applyMatrix3(tmpViewRot.current).normalize();
@@ -631,7 +970,7 @@ export const OrbitalStationShowcaseModel: React.FC<OrbitalStationShowcaseModelPr
         0.28 + 0.72 * Math.pow(0.5 + 0.5 * Math.sin(strobeTimeRef.current * 4.2), 4.0);
     });
 
-    const scale =
+    const baseScale =
       designation === 'Industrial Hub'
         ? 0.88
         : designation === 'Agri-World'
@@ -639,14 +978,18 @@ export const OrbitalStationShowcaseModel: React.FC<OrbitalStationShowcaseModelPr
         : designation === 'Research Station'
         ? 0.90
         : 0.95;
+    const scale = baseScale * profile.showcaseScaleMult;
 
     return (
       <group ref={rootRef} scale={scale} rotation={[0.12, 0.4, 0]}>
         <StationGeometryBody
           designation={designation}
+          profile={profile}
           mats={mats}
           mainRingRef={mainRingRef}
           upperRingRef={upperRingRef}
+          outerRingRef={outerRingRef}
+          gyroRingRef={gyroRingRef}
         />
       </group>
     );
@@ -671,6 +1014,9 @@ export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
     onClick,
     onDoubleClick,
     registerStationRef,
+    population,
+    techTier,
+    techLevel,
   }) => {
     const stationGroupRef = useRef<THREE.Group | null>(null);
 
@@ -682,6 +1028,8 @@ export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
     }, [registerStationRef]);
     const mainRingRef = useRef<THREE.Group | null>(null);
     const upperRingRef = useRef<THREE.Group | null>(null);
+    const outerRingRef = useRef<THREE.Group | null>(null);
+    const gyroRingRef = useRef<THREE.Group | null>(null);
     const tmpStationWorld = useRef(new THREE.Vector3());
     const tmpLightWorld = useRef(new THREE.Vector3());
     const tmpLightView = useRef(new THREE.Vector3());
@@ -691,6 +1039,10 @@ export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
     const designation = claimInfo.designation;
     const isCapital = designation === 'Capital';
     const empireColor = claimInfo.empire.color || '#22d3ee';
+    const profile = useMemo(
+      () => deriveStationVisualProfile({ designation, population, techTier, techLevel }),
+      [designation, population, techTier, techLevel]
+    );
 
     const stationOrbitR = useMemo(() => {
       let r = hasRings
@@ -702,7 +1054,10 @@ export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
       return Math.max(planetRadius * 1.28, r);
     }, [planetRadius, hasRings, ringOuterRadius, firstMoonOrbitRadius]);
 
-    const stationScale = planetRadius * getDesignationScaleMult(designation);
+    const stationScale = Math.min(
+      planetRadius * 0.27,
+      planetRadius * getDesignationScaleMult(designation) * profile.scaleMult
+    );
     const initialPhase = ((seed * 1.6180339) % 1) * Math.PI * 2;
     const nodeYaw = ((seed * 2.71828) % 1) * Math.PI * 2;
 
@@ -724,7 +1079,7 @@ export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
       return g;
     }, [stationOrbitR]);
 
-    const mats = useStationMaterials(empireColor, isCapital);
+    const mats = useStationMaterials(empireColor, isCapital, profile);
 
     useEffect(() => {
       return () => {
@@ -763,6 +1118,11 @@ export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
       if (isPlaying) {
         if (mainRingRef.current) mainRingRef.current.rotation.y += dt * 0.85;
         if (upperRingRef.current) upperRingRef.current.rotation.y -= dt * 1.3;
+        if (outerRingRef.current) outerRingRef.current.rotation.y -= dt * 0.42;
+        if (gyroRingRef.current) {
+          gyroRingRef.current.rotation.y += dt * 0.7;
+          gyroRingRef.current.rotation.x += dt * 0.38;
+        }
       }
 
       strobeTimeRef.current += dt;
@@ -788,9 +1148,12 @@ export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
         >
           <StationGeometryBody
             designation={designation}
+            profile={profile}
             mats={mats}
             mainRingRef={mainRingRef}
             upperRingRef={upperRingRef}
+            outerRingRef={outerRingRef}
+            gyroRingRef={gyroRingRef}
           />
           {(onHover || onClick || onDoubleClick) && (
             <mesh

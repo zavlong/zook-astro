@@ -284,6 +284,9 @@ export const ColonyStatusModal: React.FC<ColonyStatusModalProps> = React.memo(
                   stationArchetype={report.stationArchetype}
                   hostColorHex={getPlanetVisualColor(planet)}
                   seed={report.colonyAgeYears + report.population.stabilityPct * 13}
+                  population={report.population.total}
+                  techTier={report.tech.tier}
+                  techLevel={report.tech.techLevel}
                 />
               </div>
               <div className="md:col-span-3">
