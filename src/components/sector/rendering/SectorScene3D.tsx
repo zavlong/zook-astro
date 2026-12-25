@@ -29,7 +29,22 @@ import {
   createDustCloudMaterial,
   createSectorNebulaMaterial,
 } from '../../../core/rendering/cloudBillboard3D';
+import {
+  createInstancedBillboardGeo,
+  createInstancedSphereGeo,
+} from '../../../core/rendering/billboardSpriteTSL';
+import { createWebGPURenderer } from '../../../core/rendering/webgpuRenderer';
 import { useOrbitKeyboardNav } from '../../../core/rendering/useOrbitKeyboardNav';
+import {
+  createSectorAdjStarMaterial,
+  createSectorBlackHoleMaterial,
+  createSectorColonyIconMaterial,
+  createSectorGiantMaterial,
+  createSectorPnSpriteMaterial,
+  createSectorReticleMaterial,
+  createSectorSphereBubbleMaterial,
+  createSectorStarMaterial,
+} from './sectorSceneMaterials';
 import type {
   AdjacentSectorDescriptor,
   AdjacentSectors3DBuffers,
@@ -42,350 +57,6 @@ const PRESET_POSITIONS: Record<Sector3DCameraPreset, [number, number, number]> =
   top: [0, 200, 0.01],
   edge: [0, 14, 185],
 };
-
-const STAR_VERT_SHADER = `
-  attribute float aSize;
-  attribute vec3 aColor;
-  attribute float aAlpha;
-  attribute float aKind;
-  varying vec3 vColor;
-  varying float vAlpha;
-  varying float vKind;
-  uniform float uPixelRatio;
-  void main() {
-    vColor = aColor;
-    vAlpha = aAlpha;
-    vKind = aKind;
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    gl_Position = projectionMatrix * mvPos;
-    float dist = max(14.0, -mvPos.z);
-    gl_PointSize = clamp(aSize * uPixelRatio * (310.0 / dist), 1.8, 64.0);
-  }
-`;
-
-const STAR_FRAG_SHADER = `
-  varying vec3 vColor;
-  varying float vAlpha;
-  varying float vKind;
-  void main() {
-    vec2 uv = gl_PointCoord - vec2(0.5);
-    float d = length(uv);
-    if (d > 0.5) discard;
-
-    float kind = floor(vKind + 0.5);
-    vec3 col = vColor;
-    float alpha = 0.0;
-
-    if (kind < 0.5) {
-      // 0: Faint background dust star
-      float core = exp(-d * d * 36.0);
-      alpha = core * vAlpha * 0.68;
-      col = mix(vColor, vec3(1.0), core * 0.55);
-    } else if (kind < 1.5) {
-      // 1: Brown Dwarf (soft dim crimson ember, no white blowout)
-      float ember = exp(-d * d * 18.0);
-      float core = exp(-d * d * 42.0);
-      col = mix(vColor, vec3(1.0, 0.5, 0.4), core * 0.18);
-      alpha = (ember * 0.65 + core * 0.32) * vAlpha;
-    } else if (kind < 2.5) {
-      // 2: M Red Dwarf (compact vivid ruby-orange sphere)
-      float core = exp(-d * d * 34.0);
-      float corona = pow(max(0.0, 1.0 - d * 2.0), 2.5) * 0.58;
-      col = mix(vColor, vec3(1.0, 0.72, 0.55), core * 0.32);
-      alpha = (core + corona) * vAlpha;
-    } else if (kind < 3.5) {
-      // 3: K / G Main Sequence (crisp glowing amber/gold disk)
-      float disk = smoothstep(0.22, 0.09, d);
-      float corona = pow(max(0.0, 1.0 - d * 2.0), 2.2) * 0.65;
-      float core = exp(-d * d * 30.0);
-      col = mix(vColor, vec3(1.0, 0.96, 0.85), core * 0.52);
-      alpha = (disk * 0.65 + core * 0.55 + corona) * vAlpha;
-    } else if (kind < 4.5) {
-      // 4: F / A Main Sequence (bright crisp center + subtle 4-point cross)
-      float core = exp(-d * d * 32.0);
-      float halo = pow(max(0.0, 1.0 - d * 2.0), 2.1) * 0.62;
-      float spikeX = exp(-abs(uv.y) * 44.0) * exp(-abs(uv.x) * 8.5) * 0.22;
-      float spikeY = exp(-abs(uv.x) * 44.0) * exp(-abs(uv.y) * 8.5) * 0.22;
-      col = mix(vColor, vec3(1.0), core * 0.72);
-      alpha = (core + halo + spikeX + spikeY) * vAlpha;
-    } else if (kind < 5.5) {
-      // 5: Hot O / B Blue Giant / Supergiant (electric sapphire + long cross + minor diagonals)
-      float core = exp(-d * d * 34.0);
-      float halo = pow(max(0.0, 1.0 - d * 2.0), 1.9) * 0.78;
-      float spikeX = exp(-abs(uv.y) * 34.0) * exp(-abs(uv.x) * 4.8) * 0.68;
-      float spikeY = exp(-abs(uv.x) * 34.0) * exp(-abs(uv.y) * 4.8) * 0.68;
-      vec2 duv = mat2(0.7071, -0.7071, 0.7071, 0.7071) * uv;
-      float diagX = exp(-abs(duv.y) * 46.0) * exp(-abs(duv.x) * 8.0) * 0.24;
-      float diagY = exp(-abs(duv.x) * 46.0) * exp(-abs(duv.y) * 8.0) * 0.24;
-      col = mix(vColor, vec3(0.92, 0.97, 1.0), core * 0.78);
-      alpha = (core + halo + spikeX + spikeY + diagX + diagY) * vAlpha;
-    } else if (kind < 6.5) {
-      // 6: Red / Orange / Yellow Giant & Supergiant (swollen limb-darkened photosphere orb + dusty halo)
-      float disk = smoothstep(0.32, 0.08, d);
-      float limbDark = pow(max(0.0, 1.0 - min(1.0, d / 0.30)), 0.55);
-      float atmoHalo = pow(max(0.0, 1.0 - d * 2.0), 1.65) * 0.58;
-      col = mix(vColor, vec3(1.0, 0.85, 0.48), limbDark * 0.38);
-      alpha = (disk * 0.92 + atmoHalo) * vAlpha;
-    } else if (kind < 7.5) {
-      // 7: White Dwarf (razor-sharp tiny pinpoint + crisp cyan diamond glint)
-      float pin = exp(-d * d * 160.0);
-      float halo = exp(-d * d * 28.0) * 0.38;
-      float glintX = exp(-abs(uv.y) * 65.0) * exp(-abs(uv.x) * 7.5) * 0.82;
-      float glintY = exp(-abs(uv.x) * 65.0) * exp(-abs(uv.y) * 7.5) * 0.82;
-      col = mix(vColor, vec3(1.0), pin * 0.92);
-      alpha = (pin + halo + glintX + glintY) * vAlpha;
-    } else {
-      // 8: Neutron Star / Pulsar (tight cyan-violet core + tilted bipolar jets + magnetosphere ring)
-      float core = exp(-d * d * 120.0);
-      vec2 ruv = mat2(0.8192, -0.5736, 0.5736, 0.8192) * uv;
-      float jet = exp(-abs(ruv.y) * 58.0) * exp(-abs(ruv.x) * 2.8) * 0.92;
-      float ring = exp(-pow((d - 0.19) * 32.0, 2.0)) * 0.38;
-      col = mix(vColor, vec3(0.95, 0.98, 1.0), core * 0.9 + jet * 0.35);
-      alpha = (core + jet + ring) * vAlpha;
-    }
-
-    if (alpha < 0.005) discard;
-    gl_FragColor = vec4(col * alpha, alpha);
-  }
-`;
-
-const BH_VERT_SHADER = `
-  attribute float aSize;
-  attribute vec3 aColor;
-  attribute float aAlpha;
-  attribute float aTilt;
-  varying vec3 vColor;
-  varying float vAlpha;
-  varying float vTilt;
-  uniform float uPixelRatio;
-  void main() {
-    vColor = aColor;
-    vAlpha = aAlpha;
-    vTilt = aTilt;
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    gl_Position = projectionMatrix * mvPos;
-    float dist = max(16.0, -mvPos.z);
-    gl_PointSize = clamp(aSize * uPixelRatio * (340.0 / dist), 14.0, 110.0);
-  }
-`;
-
-const BH_FRAG_SHADER = `
-  varying vec3 vColor;
-  varying float vAlpha;
-  varying float vTilt;
-  void main() {
-    vec2 uv = gl_PointCoord - vec2(0.5);
-    float d = length(uv);
-    if (d > 0.5) discard;
-
-    float ct = cos(vTilt);
-    float st = sin(vTilt);
-    vec2 rotUV = mat2(ct, -st, st, ct) * uv;
-
-    // Tilted elliptical accretion disk + relativistic polar jets
-    float diskDist = length(vec2(rotUV.x, rotUV.y * 3.2));
-    float diskGlow = exp(-pow((diskDist - 0.24) * 11.5, 2.0)) * 0.92;
-    float diskOuter = smoothstep(0.49, 0.17, diskDist) * 0.35;
-    float photonRing = exp(-pow((d - 0.15) * 38.0, 2.0)) * 1.15;
-    float jets = exp(-abs(rotUV.x) * 44.0) * exp(-abs(rotUV.y) * 5.2) * 0.38;
-
-    // Jet-black central event horizon silhouette
-    float horizon = smoothstep(0.145, 0.12, d);
-
-    vec3 diskCol = mix(vec3(0.62, 0.22, 0.96), vColor, smoothstep(0.42, 0.18, diskDist));
-    vec3 ringCol = mix(vColor, vec3(1.0, 0.96, 0.88), 0.72);
-    vec3 glowCol = diskCol * (diskGlow + diskOuter) + ringCol * photonRing + vec3(0.75, 0.52, 1.0) * jets;
-
-    float glowAlpha = clamp((diskGlow + diskOuter + photonRing + jets) * vAlpha, 0.0, 0.96);
-    vec3 finalCol = mix(glowCol, vec3(0.0, 0.0, 0.0), horizon);
-    float finalAlpha = max(glowAlpha, horizon * vAlpha);
-    if (finalAlpha < 0.008) discard;
-    gl_FragColor = vec4(finalCol, finalAlpha);
-  }
-`;
-
-const GIANT_FRAG_SHADER = `
-  varying vec3 vColor;
-  varying float vAlpha;
-  void main() {
-    vec2 uv = gl_PointCoord - vec2(0.5);
-    float d = length(uv);
-    if (d > 0.5) discard;
-    float core = exp(-d * d * 42.0);
-    float spikeX = exp(-abs(uv.y) * 32.0) * exp(-abs(uv.x) * 5.2) * 0.55;
-    float spikeY = exp(-abs(uv.x) * 32.0) * exp(-abs(uv.y) * 5.2) * 0.55;
-    float intensity = (core * 0.5 + spikeX + spikeY) * vAlpha;
-    if (intensity < 0.005) discard;
-    vec3 col = mix(vColor, vec3(1.0), core * 0.65);
-    gl_FragColor = vec4(col * intensity, intensity);
-  }
-`;
-
-const ADJ_STAR_VERT_SHADER = `
-  attribute float aSize;
-  attribute vec3 aColor;
-  attribute float aAlpha;
-  varying vec3 vColor;
-  varying float vAlpha;
-  uniform float uPixelRatio;
-  void main() {
-    vColor = aColor;
-    vAlpha = aAlpha;
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    gl_Position = projectionMatrix * mvPos;
-    float dist = max(20.0, -mvPos.z);
-    gl_PointSize = clamp(aSize * uPixelRatio * (280.0 / dist), 1.4, 24.0);
-  }
-`;
-
-const ADJ_STAR_FRAG_SHADER = `
-  varying vec3 vColor;
-  varying float vAlpha;
-  void main() {
-    vec2 uv = gl_PointCoord - vec2(0.5);
-    float d = length(uv);
-    if (d > 0.5) discard;
-    float core = exp(-d * d * 28.0);
-    float halo = pow(max(0.0, 1.0 - d * 2.0), 2.2) * 0.55;
-    vec3 col = mix(vColor, vec3(1.0), core * 0.45);
-    float alpha = (core + halo) * vAlpha;
-    if (alpha < 0.004) discard;
-    gl_FragColor = vec4(col, alpha);
-  }
-`;
-
-const PN_SPRITE_VERT = `
-  attribute float aSize;
-  attribute vec3 aInnerColor;
-  attribute vec3 aOuterColor;
-  attribute float aMorph;
-  attribute float aAlpha;
-  varying vec3 vInnerColor;
-  varying vec3 vOuterColor;
-  varying float vMorph;
-  varying float vAlpha;
-  uniform float uPixelRatio;
-  void main() {
-    vInnerColor = aInnerColor;
-    vOuterColor = aOuterColor;
-    vMorph = aMorph;
-    vAlpha = aAlpha;
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    gl_Position = projectionMatrix * mvPos;
-    float dist = max(18.0, -mvPos.z);
-    gl_PointSize = clamp(aSize * uPixelRatio * (340.0 / dist), 10.0, 72.0);
-  }
-`;
-
-const PN_SPRITE_FRAG = `
-  varying vec3 vInnerColor;
-  varying vec3 vOuterColor;
-  varying float vMorph;
-  varying float vAlpha;
-  void main() {
-    vec2 uv = gl_PointCoord - vec2(0.5);
-    float d = length(uv);
-    if (d > 0.5) discard;
-    float a = atan(uv.y, uv.x);
-    float intensity = 0.0;
-    float colMix = smoothstep(0.10, 0.40, d);
-
-    if (vMorph < 0.5) {
-      // Ring / Helix torus
-      float ring = exp(-pow((d - 0.28) * 11.0, 2.0));
-      float inner = smoothstep(0.28, 0.06, d) * 0.42;
-      intensity = ring * 0.85 + inner;
-    } else if (vMorph < 1.5) {
-      // Bipolar hourglass lobes
-      float pinch = 0.45 + 0.55 * abs(sin(a));
-      float lobeR = d / max(0.32, pinch);
-      float outerLobe = exp(-pow((lobeR - 0.30) * 9.5, 2.0)) * (0.45 + 0.55 * abs(sin(a)));
-      float core = exp(-d * d * 42.0) * 0.48;
-      intensity = outerLobe * 0.85 + core;
-      colMix = smoothstep(0.12, 0.42, lobeR);
-    } else if (vMorph < 2.5) {
-      // Nested Cat's Eye multi-shell
-      float r1 = exp(-pow((d - 0.19) * 16.0, 2.0)) * 0.72;
-      float r2 = exp(-pow((d - 0.34) * 13.0, 2.0)) * 0.65;
-      float wave = 0.8 + 0.2 * sin(a * 6.0);
-      intensity = (r1 + r2) * wave + smoothstep(0.19, 0.04, d) * 0.30;
-    } else {
-      // Filamentary Crab supernova remnant
-      float web = 0.62 + 0.38 * sin(a * 7.0 + d * 18.0) * cos(a * 5.0 - d * 14.0);
-      float shell = smoothstep(0.49, 0.14, d) * web;
-      float rim = exp(-pow((d - 0.33) * 9.0, 2.0)) * 0.55;
-      intensity = shell * 0.68 + rim;
-    }
-
-    vec3 col = mix(vInnerColor, vOuterColor, colMix);
-    float alpha = clamp(intensity * vAlpha * 0.68, 0.0, 0.85);
-    if (alpha < 0.008) discard;
-    gl_FragColor = vec4(col * alpha, alpha);
-  }
-`;
-
-const EMPIRE_BUBBLE_VERT = `
-  varying vec3 vNormal;
-  varying vec3 vViewDir;
-  varying vec3 vColor;
-  void main() {
-    #ifdef USE_INSTANCING_COLOR
-      vColor = instanceColor;
-    #else
-      vColor = vec3(0.22, 0.74, 0.97);
-    #endif
-    vec4 localPos = vec4(position, 1.0);
-    vec3 transformedNormal = normal;
-    #ifdef USE_INSTANCING
-      localPos = instanceMatrix * localPos;
-      transformedNormal = mat3(instanceMatrix) * transformedNormal;
-    #endif
-    vNormal = normalize(normalMatrix * transformedNormal);
-    vec4 mvPos = modelViewMatrix * localPos;
-    vViewDir = normalize(-mvPos.xyz);
-    gl_Position = projectionMatrix * mvPos;
-  }
-`;
-
-const EMPIRE_BUBBLE_FRAG = `
-  varying vec3 vNormal;
-  varying vec3 vViewDir;
-  varying vec3 vColor;
-  uniform float uBaseFill;
-  uniform float uRimStrength;
-  uniform float uRimPower;
-  void main() {
-    float ndv = max(0.0, dot(normalize(vNormal), normalize(vViewDir)));
-    float rim = pow(1.0 - ndv, uRimPower) * uRimStrength;
-    float alpha = clamp(uBaseFill + rim, 0.0, 0.78);
-    if (alpha < 0.005) discard;
-    vec3 col = mix(vColor, mix(vColor, vec3(1.0), 0.35), rim);
-    gl_FragColor = vec4(col, alpha);
-  }
-`;
-
-const RETICLE_SPHERE_VERT = `
-  varying vec3 vNormal;
-  varying vec3 vViewDir;
-  void main() {
-    vNormal = normalize(normalMatrix * normal);
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    vViewDir = normalize(-mvPos.xyz);
-    gl_Position = projectionMatrix * mvPos;
-  }
-`;
-
-const RETICLE_SPHERE_FRAG = `
-  uniform vec3 uColor;
-  varying vec3 vNormal;
-  varying vec3 vViewDir;
-  void main() {
-    float ndv = max(0.0, dot(normalize(vNormal), normalize(vViewDir)));
-    float rim = pow(1.0 - ndv, 2.1) * 0.65;
-    float alpha = clamp(0.05 + rim, 0.0, 0.85);
-    gl_FragColor = vec4(mix(uColor, vec3(1.0), rim * 0.4), alpha);
-  }
-`;
 
 const CameraPresetController: React.FC<{
   cameraPreset: Sector3DCameraPreset;
@@ -447,18 +118,7 @@ const SystemReticle: React.FC<{
   radiusScale?: number;
 }> = ({ node, color, showBeacon = false, radiusScale = 1 }) => {
   const sphereRadius = Math.max(0.68, Math.min(2.6, node.pickRadius * 0.62 * radiusScale));
-  const mat = useMemo(
-    () =>
-      new THREE.ShaderMaterial({
-        vertexShader: RETICLE_SPHERE_VERT,
-        fragmentShader: RETICLE_SPHERE_FRAG,
-        uniforms: { uColor: { value: new THREE.Color(color) } },
-        transparent: true,
-        depthWrite: false,
-        side: THREE.FrontSide,
-      }),
-    [color]
-  );
+  const mat = useMemo(() => createSectorReticleMaterial(color), [color]);
   useEffect(() => () => mat.dispose(), [mat]);
 
   return (
@@ -492,100 +152,6 @@ const SystemReticle: React.FC<{
     </group>
   );
 };
-
-const COLONY_ICON_VERT = `
-  attribute vec3 aColor;
-  attribute float aKind;
-  attribute float aCount;
-  attribute float aAlpha;
-  uniform float uPixelRatio;
-  uniform float uViewportHeight;
-  varying vec3 vColor;
-  varying float vKind;
-  varying float vCount;
-  varying float vAlpha;
-
-  void main() {
-    vColor = aColor;
-    vKind = aKind;
-    vCount = aCount;
-    vAlpha = aAlpha;
-    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-    gl_Position = projectionMatrix * mvPosition;
-    float baseSize = aKind > 0.5 ? 20.0 : 17.0;
-    float distFactor = 140.0 / max(-mvPosition.z, 25.0);
-    gl_PointSize = clamp(baseSize * uPixelRatio * distFactor, 15.0 * uPixelRatio, 26.0 * uPixelRatio);
-    float offsetPx = gl_PointSize * 0.62;
-    gl_Position.y += (offsetPx / max(uViewportHeight, 1.0)) * 2.0 * gl_Position.w;
-  }
-`;
-
-const COLONY_ICON_FRAG = `
-  varying vec3 vColor;
-  varying float vKind;
-  varying float vCount;
-  varying float vAlpha;
-
-  void main() {
-    vec2 uv = gl_PointCoord - vec2(0.5);
-    // Flip Y so +Y is up in badge local space
-    uv.y = -uv.y;
-    float d = length(uv);
-
-    // Outer circular badge border + dark translucent backing
-    if (d > 0.48) discard;
-    float fillMask = smoothstep(0.45, 0.41, d);
-    vec3 borderCol = vKind > 0.5 ? mix(vColor, vec3(0.99, 0.78, 0.22), 0.55) : vColor;
-    float borderMask = smoothstep(0.055, 0.02, abs(d - 0.40));
-
-    vec3 col = vec3(0.03, 0.06, 0.13) * fillMask;
-    float alpha = fillMask * 0.88;
-
-    col = mix(col, borderCol, borderMask);
-    alpha = max(alpha, borderMask * 0.96);
-
-    if (vKind < 0.5) {
-      // Colony emblem: tilted elliptical station ring + core hub + docking wings
-      vec2 ruv = mat2(0.92, -0.39, 0.39, 0.92) * uv;
-      float ringDist = abs(length(vec2(ruv.x * 0.82, ruv.y * 1.95)) - 0.21);
-      float ring = smoothstep(0.045, 0.015, ringDist);
-      float core = smoothstep(0.095, 0.05, d);
-      float wingL = smoothstep(0.055, 0.02, length(uv - vec2(-0.23, 0.0)));
-      float wingR = smoothstep(0.055, 0.02, length(uv - vec2(0.23, 0.0)));
-      col = mix(col, vColor * 1.2 + vec3(0.18), ring);
-      col = mix(col, vec3(0.93, 0.97, 1.0), core);
-      col = mix(col, vec3(0.35, 0.78, 0.98), max(wingL, wingR));
-      alpha = max(alpha, max(ring, max(core, max(wingL, wingR))));
-    } else {
-      // Capital emblem: crisp 3-point gold imperial crown + empire-colored center gem
-      vec2 p = uv + vec2(0.0, 0.02);
-      float baseBar = step(abs(p.x), 0.22) * smoothstep(0.045, 0.015, abs(p.y + 0.12));
-      float leftSpike = smoothstep(0.065, 0.02, abs(p.x + 0.18 - clamp((p.y + 0.12) * 0.18, -0.05, 0.05)))
-        * step(-0.12, p.y) * step(p.y, 0.13);
-      float midSpike = smoothstep(0.075, 0.02, abs(p.x) / max(0.25, 1.15 - (p.y + 0.12) * 3.2))
-        * step(-0.12, p.y) * step(p.y, 0.19);
-      float rightSpike = smoothstep(0.065, 0.02, abs(p.x - 0.18 + clamp((p.y + 0.12) * 0.18, -0.05, 0.05)))
-        * step(-0.12, p.y) * step(p.y, 0.13);
-      float crown = max(max(baseBar, midSpike), max(leftSpike, rightSpike));
-      float gem = smoothstep(0.058, 0.025, length(p - vec2(0.0, -0.02)));
-      col = mix(col, vec3(0.99, 0.78, 0.16), crown);
-      col = mix(col, vColor * 1.25 + vec3(0.15), gem);
-      alpha = max(alpha, crown);
-    }
-
-    // Multi-colony pip in upper-right rim when system has >1 colony
-    if (vCount > 1.5) {
-      float pipD = length(uv - vec2(0.30, 0.28));
-      float pip = smoothstep(0.11, 0.075, pipD);
-      float pipRing = smoothstep(0.032, 0.01, abs(pipD - 0.105));
-      col = mix(col, vec3(0.02, 0.05, 0.1), pipRing);
-      col = mix(col, vec3(0.22, 0.92, 0.78), pip);
-      alpha = max(alpha, max(pip, pipRing));
-    }
-
-    gl_FragColor = vec4(col, alpha * vAlpha);
-  }
-`;
 
 const SectorCenterLabel3D: React.FC<{
   coord: string;
@@ -692,9 +258,9 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
 }) => {
   const { gl, size } = useThree();
   const pixelRatio = Math.min(2, gl.getPixelRatio() || 1);
+  const vpW = Math.max(1, size.width * pixelRatio);
+  const vpH = Math.max(1, size.height * pixelRatio);
   const hitMeshRef = useRef<THREE.InstancedMesh | null>(null);
-  const empireBubbleMeshRef = useRef<THREE.InstancedMesh | null>(null);
-  const boundarySphereMeshRef = useRef<THREE.InstancedMesh | null>(null);
   const [hoveredAdjacentCoord, setHoveredAdjacentCoord] = useState<string | null>(null);
 
   useEffect(() => {
@@ -711,28 +277,30 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
 
   const geometries = useMemo(() => {
     const starAlpha = new Float32Array(sceneData.starSizes.length).fill(1.0);
-    const starGeo = new THREE.BufferGeometry();
-    starGeo.setAttribute('position', new THREE.BufferAttribute(sceneData.starPositions, 3));
-    starGeo.setAttribute('aColor', new THREE.BufferAttribute(sceneData.starColors, 3));
-    starGeo.setAttribute('aSize', new THREE.BufferAttribute(sceneData.starSizes, 1));
-    starGeo.setAttribute('aKind', new THREE.BufferAttribute(sceneData.starKinds, 1));
-    starGeo.setAttribute('aAlpha', new THREE.BufferAttribute(starAlpha, 1));
+    const starGeo = createInstancedBillboardGeo(sceneData.starSizes.length, {
+      aCenter: { data: sceneData.starPositions, itemSize: 3 },
+      aColor: { data: sceneData.starColors, itemSize: 3 },
+      aSize: { data: sceneData.starSizes, itemSize: 1 },
+      aKind: { data: sceneData.starKinds, itemSize: 1 },
+      aAlpha: { data: starAlpha, itemSize: 1 },
+    });
 
     const bhAlpha = new Float32Array(sceneData.bhSizes.length).fill(1.0);
-    const bhGeo = new THREE.BufferGeometry();
-    bhGeo.setAttribute('position', new THREE.BufferAttribute(sceneData.bhPositions, 3));
-    bhGeo.setAttribute('aColor', new THREE.BufferAttribute(sceneData.bhColors, 3));
-    bhGeo.setAttribute('aSize', new THREE.BufferAttribute(sceneData.bhSizes, 1));
-    bhGeo.setAttribute('aTilt', new THREE.BufferAttribute(sceneData.bhTilts, 1));
-    bhGeo.setAttribute('aAlpha', new THREE.BufferAttribute(bhAlpha, 1));
+    const bhGeo = createInstancedBillboardGeo(sceneData.bhSizes.length, {
+      aCenter: { data: sceneData.bhPositions, itemSize: 3 },
+      aColor: { data: sceneData.bhColors, itemSize: 3 },
+      aSize: { data: sceneData.bhSizes, itemSize: 1 },
+      aTilt: { data: sceneData.bhTilts, itemSize: 1 },
+      aAlpha: { data: bhAlpha, itemSize: 1 },
+    });
 
     const giantAlpha = new Float32Array(sceneData.giantSizes.length).fill(1.0);
-    const giantGeo = new THREE.BufferGeometry();
-    giantGeo.setAttribute('position', new THREE.BufferAttribute(sceneData.giantPositions, 3));
-    giantGeo.setAttribute('aColor', new THREE.BufferAttribute(sceneData.giantColors, 3));
-    giantGeo.setAttribute('aSize', new THREE.BufferAttribute(sceneData.giantSizes, 1));
-    giantGeo.setAttribute('aKind', new THREE.BufferAttribute(new Float32Array(sceneData.giantSizes.length), 1));
-    giantGeo.setAttribute('aAlpha', new THREE.BufferAttribute(giantAlpha, 1));
+    const giantGeo = createInstancedBillboardGeo(sceneData.giantSizes.length, {
+      aCenter: { data: sceneData.giantPositions, itemSize: 3 },
+      aColor: { data: sceneData.giantColors, itemSize: 3 },
+      aSize: { data: sceneData.giantSizes, itemSize: 1 },
+      aAlpha: { data: giantAlpha, itemSize: 1 },
+    });
 
     const laneGeo = new THREE.BufferGeometry();
     laneGeo.setAttribute('position', new THREE.BufferAttribute(sceneData.hyperlanePositions, 3));
@@ -917,12 +485,13 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       systemIds[i] = node.system.id;
     }
 
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geo.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
-    geo.setAttribute('aKind', new THREE.BufferAttribute(kinds, 1));
-    geo.setAttribute('aCount', new THREE.BufferAttribute(counts, 1));
-    geo.setAttribute('aAlpha', new THREE.BufferAttribute(alphas, 1));
+    const geo = createInstancedBillboardGeo(count, {
+      aCenter: { data: positions, itemSize: 3 },
+      aColor: { data: colors, itemSize: 3 },
+      aKind: { data: kinds, itemSize: 1 },
+      aCount: { data: counts, itemSize: 1 },
+      aAlpha: { data: alphas, itemSize: 1 },
+    });
     return { geo, systemIds };
   }, [sceneData.systems3D, effectiveColonyMap]);
 
@@ -943,29 +512,18 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
     attr.needsUpdate = true;
   }, [colonyIconData, matchedSystemIds]);
 
-  const colonyIconMat = useMemo(
-    () =>
-      new THREE.ShaderMaterial({
-        vertexShader: COLONY_ICON_VERT,
-        fragmentShader: COLONY_ICON_FRAG,
-        uniforms: {
-          uPixelRatio: { value: pixelRatio },
-          uViewportHeight: { value: Math.max(1, size.height * pixelRatio) },
-        },
-        transparent: true,
-        depthWrite: false,
-        depthTest: false,
-      }),
+  const colonyIconHandle = useMemo(
+    () => createSectorColonyIconMaterial(pixelRatio, vpW, vpH),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     []
   );
 
   useEffect(() => {
-    colonyIconMat.uniforms.uPixelRatio.value = pixelRatio;
-    colonyIconMat.uniforms.uViewportHeight.value = Math.max(1, size.height * pixelRatio);
-  }, [colonyIconMat, pixelRatio, size.height]);
+    colonyIconHandle.uPixelRatio.value = pixelRatio;
+    colonyIconHandle.uViewportSize.value.set(vpW, vpH);
+  }, [colonyIconHandle, pixelRatio, vpW, vpH]);
 
-  useEffect(() => () => colonyIconMat.dispose(), [colonyIconMat]);
+  useEffect(() => () => colonyIconHandle.dispose(), [colonyIconHandle]);
 
   // Glowing miniature planetary nebula & supernova remnant sprites (dead star 1% spawn)
   const pnSpriteData = useMemo(() => {
@@ -1016,13 +574,14 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       systemIds[i] = node.system.id;
     }
 
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geo.setAttribute('aInnerColor', new THREE.BufferAttribute(innerColors, 3));
-    geo.setAttribute('aOuterColor', new THREE.BufferAttribute(outerColors, 3));
-    geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
-    geo.setAttribute('aMorph', new THREE.BufferAttribute(morphs, 1));
-    geo.setAttribute('aAlpha', new THREE.BufferAttribute(alphas, 1));
+    const geo = createInstancedBillboardGeo(count, {
+      aCenter: { data: positions, itemSize: 3 },
+      aInnerColor: { data: innerColors, itemSize: 3 },
+      aOuterColor: { data: outerColors, itemSize: 3 },
+      aSize: { data: sizes, itemSize: 1 },
+      aMorph: { data: morphs, itemSize: 1 },
+      aAlpha: { data: alphas, itemSize: 1 },
+    });
     return { geo, systemIds };
   }, [sceneData.systems3D]);
 
@@ -1039,20 +598,18 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
     attr.needsUpdate = true;
   }, [pnSpriteData, matchedSystemIds]);
 
-  const pnSpriteMat = useMemo(
-    () =>
-      new THREE.ShaderMaterial({
-        vertexShader: PN_SPRITE_VERT,
-        fragmentShader: PN_SPRITE_FRAG,
-        uniforms: { uPixelRatio: { value: pixelRatio } },
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-      }),
-    [pixelRatio]
+  const pnSpriteHandle = useMemo(
+    () => createSectorPnSpriteMaterial(pixelRatio, vpW, vpH),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
   );
 
-  useEffect(() => () => pnSpriteMat.dispose(), [pnSpriteMat]);
+  useEffect(() => {
+    pnSpriteHandle.uPixelRatio.value = pixelRatio;
+    pnSpriteHandle.uViewportSize.value.set(vpW, vpH);
+  }, [pnSpriteHandle, pixelRatio, vpW, vpH]);
+
+  useEffect(() => () => pnSpriteHandle.dispose(), [pnSpriteHandle]);
 
   // Transparent colored 3D empire territory bubbles & optional habitable/cached boundary spheres
   const empireBubbleItems = useMemo(() => {
@@ -1099,55 +656,21 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
     return items;
   }, [sceneData.systems3D, cachedSystemIds, showHabitableRings, showOuterHexBorder]);
 
-  useEffect(() => {
-    const mesh = empireBubbleMeshRef.current;
-    if (!mesh || empireBubbleItems.length === 0) return;
-    const dummy = new THREE.Object3D();
-    const tmpCol = new THREE.Color();
-    for (let i = 0; i < empireBubbleItems.length; i++) {
-      const it = empireBubbleItems[i];
-      dummy.position.set(it.x, it.y, it.z);
-      dummy.scale.setScalar(it.r);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-      tmpCol.set(it.color);
-      mesh.setColorAt(i, tmpCol);
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.computeBoundingSphere();
-  }, [empireBubbleItems]);
+  const empireBubbleGeo = useMemo(
+    () =>
+      empireBubbleItems.length > 0 ? createInstancedSphereGeo(empireBubbleItems, 28, 20) : null,
+    [empireBubbleItems]
+  );
+  useEffect(() => () => empireBubbleGeo?.dispose(), [empireBubbleGeo]);
 
-  useEffect(() => {
-    const mesh = boundarySphereMeshRef.current;
-    if (!mesh || boundarySphereItems.length === 0) return;
-    const dummy = new THREE.Object3D();
-    const tmpCol = new THREE.Color();
-    for (let i = 0; i < boundarySphereItems.length; i++) {
-      const it = boundarySphereItems[i];
-      dummy.position.set(it.x, it.y, it.z);
-      dummy.scale.setScalar(it.r);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-      tmpCol.set(it.color);
-      mesh.setColorAt(i, tmpCol);
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.computeBoundingSphere();
-  }, [boundarySphereItems]);
-
-  const sphereGeos = useMemo(() => {
-    const unitBubbleGeo = new THREE.SphereGeometry(1, 28, 20);
-    const unitBoundaryGeo = new THREE.SphereGeometry(1, 16, 12);
-    return { unitBubbleGeo, unitBoundaryGeo };
-  }, []);
-  useEffect(() => {
-    return () => {
-      sphereGeos.unitBubbleGeo.dispose();
-      sphereGeos.unitBoundaryGeo.dispose();
-    };
-  }, [sphereGeos]);
+  const boundarySphereGeo = useMemo(
+    () =>
+      boundarySphereItems.length > 0
+        ? createInstancedSphereGeo(boundarySphereItems, 16, 12)
+        : null,
+    [boundarySphereItems]
+  );
+  useEffect(() => () => boundarySphereGeo?.dispose(), [boundarySphereGeo]);
 
   // Highlighted hyperlanes connected to selected or hovered system
   const highlightLaneGeo = useMemo(() => {
@@ -1215,83 +738,49 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
   useEffect(() => () => highlightWormholeGeo?.dispose(), [highlightWormholeGeo]);
 
   const materials = useMemo(() => {
-    const starMat = new THREE.ShaderMaterial({
-      vertexShader: STAR_VERT_SHADER,
-      fragmentShader: STAR_FRAG_SHADER,
-      uniforms: { uPixelRatio: { value: pixelRatio } },
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    const giantMat = new THREE.ShaderMaterial({
-      vertexShader: STAR_VERT_SHADER,
-      fragmentShader: GIANT_FRAG_SHADER,
-      uniforms: { uPixelRatio: { value: pixelRatio } },
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    const bhMat = new THREE.ShaderMaterial({
-      vertexShader: BH_VERT_SHADER,
-      fragmentShader: BH_FRAG_SHADER,
-      uniforms: { uPixelRatio: { value: pixelRatio } },
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.NormalBlending,
-    });
-    const gasMat = createSectorNebulaMaterial(0.18);
-    const dustMat = createDustCloudMaterial(0.14);
+    const star = createSectorStarMaterial(pixelRatio, vpW, vpH);
+    const giant = createSectorGiantMaterial(pixelRatio, vpW, vpH);
+    const bh = createSectorBlackHoleMaterial(pixelRatio, vpW, vpH);
+    const gas = createSectorNebulaMaterial(0.18);
+    const dust = createDustCloudMaterial(0.14);
     const hitMat = new THREE.MeshBasicMaterial({
       transparent: true,
       opacity: 0,
       depthWrite: false,
     });
-    const adjStarMat = new THREE.ShaderMaterial({
-      vertexShader: ADJ_STAR_VERT_SHADER,
-      fragmentShader: ADJ_STAR_FRAG_SHADER,
-      uniforms: { uPixelRatio: { value: pixelRatio } },
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
+    const adjStar = createSectorAdjStarMaterial(pixelRatio, vpW, vpH);
+    const adjGas = createSectorNebulaMaterial(0.08);
+    const empireBubbleMat = createSectorSphereBubbleMaterial({
+      baseFill: 0.13,
+      rimStrength: 0.58,
+      rimPower: 2.2,
     });
-    const adjGasMat = createSectorNebulaMaterial(0.08);
-    const empireBubbleMat = new THREE.ShaderMaterial({
-      vertexShader: EMPIRE_BUBBLE_VERT,
-      fragmentShader: EMPIRE_BUBBLE_FRAG,
-      uniforms: {
-        uBaseFill: { value: 0.13 },
-        uRimStrength: { value: 0.58 },
-        uRimPower: { value: 2.2 },
-      },
-      transparent: true,
-      depthWrite: false,
-      side: THREE.FrontSide,
-    });
-    const boundarySphereMat = new THREE.ShaderMaterial({
-      vertexShader: EMPIRE_BUBBLE_VERT,
-      fragmentShader: EMPIRE_BUBBLE_FRAG,
-      uniforms: {
-        uBaseFill: { value: 0.04 },
-        uRimStrength: { value: 0.48 },
-        uRimPower: { value: 2.4 },
-      },
-      transparent: true,
-      depthWrite: false,
-      side: THREE.FrontSide,
+    const boundarySphereMat = createSectorSphereBubbleMaterial({
+      baseFill: 0.04,
+      rimStrength: 0.48,
+      rimPower: 2.4,
     });
     return {
-      starMat,
-      giantMat,
-      bhMat,
-      gasMat,
-      dustMat,
+      star,
+      giant,
+      bh,
+      gas,
+      dust,
       hitMat,
-      adjStarMat,
-      adjGasMat,
+      adjStar,
+      adjGas,
       empireBubbleMat,
       boundarySphereMat,
     };
-  }, [pixelRatio]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    for (const h of [materials.star, materials.giant, materials.bh, materials.adjStar]) {
+      h.uPixelRatio.value = pixelRatio;
+      h.uViewportSize.value.set(vpW, vpH);
+    }
+  }, [materials, pixelRatio, vpW, vpH]);
 
   // Adjacent sector geometries (faded hex borders, stars, gas clouds, and picking hex)
   const adjGeos = useMemo(() => {
@@ -1299,11 +788,12 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
     const hexGeo = new THREE.BufferGeometry();
     hexGeo.setAttribute('position', new THREE.BufferAttribute(adjacentBuffers.hexLinePositions, 3));
 
-    const starGeo = new THREE.BufferGeometry();
-    starGeo.setAttribute('position', new THREE.BufferAttribute(adjacentBuffers.starPositions, 3));
-    starGeo.setAttribute('aColor', new THREE.BufferAttribute(adjacentBuffers.starColors, 3));
-    starGeo.setAttribute('aSize', new THREE.BufferAttribute(adjacentBuffers.starSizes, 1));
-    starGeo.setAttribute('aAlpha', new THREE.BufferAttribute(adjacentBuffers.starAlphas, 1));
+    const starGeo = createInstancedBillboardGeo(adjacentBuffers.starCount, {
+      aCenter: { data: adjacentBuffers.starPositions, itemSize: 3 },
+      aColor: { data: adjacentBuffers.starColors, itemSize: 3 },
+      aSize: { data: adjacentBuffers.starSizes, itemSize: 1 },
+      aAlpha: { data: adjacentBuffers.starAlphas, itemSize: 1 },
+    });
 
     const gasGeo =
       adjacentBuffers.gasCount > 0
@@ -1354,13 +844,22 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
 
   useEffect(() => {
     return () => {
-      Object.values(materials).forEach((m) => m.dispose());
+      materials.star.dispose();
+      materials.giant.dispose();
+      materials.bh.dispose();
+      materials.gas.dispose();
+      materials.dust.dispose();
+      materials.hitMat.dispose();
+      materials.adjStar.dispose();
+      materials.adjGas.dispose();
+      materials.empireBubbleMat.dispose();
+      materials.boundarySphereMat.dispose();
     };
   }, [materials]);
 
   useEffect(() => {
-    materials.gasMat.uniforms.uOpacity.value = gasOpacity;
-    materials.dustMat.uniforms.uOpacity.value = Math.min(0.18, dustOpacity);
+    materials.gas.uOpacity.value = gasOpacity;
+    materials.dust.uOpacity.value = Math.min(0.18, dustOpacity);
   }, [materials, gasOpacity, dustOpacity]);
 
   const selectedNode = selectedSystem ? nodeById.get(selectedSystem.id) ?? null : null;
@@ -1386,16 +885,23 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
           {showNebulae && adjGeos.gasGeo && (
             <mesh
               geometry={adjGeos.gasGeo}
-              material={materials.adjGasMat}
+              material={materials.adjGas.mat}
               renderOrder={0}
               frustumCulled={false}
+              raycast={() => null}
             />
           )}
           <lineSegments geometry={adjGeos.hexGeo} renderOrder={1}>
             <lineBasicMaterial color="#38bdf8" transparent opacity={0.14} />
           </lineSegments>
           {adjacentBuffers.starCount > 0 && (
-            <points geometry={adjGeos.starGeo} material={materials.adjStarMat} renderOrder={2} />
+            <mesh
+              geometry={adjGeos.starGeo}
+              material={materials.adjStar.mat}
+              renderOrder={2}
+              frustumCulled={false}
+              raycast={() => null}
+            />
           )}
           {hoveredAdjHexGeo && (
             <lineSegments geometry={hoveredAdjHexGeo} renderOrder={2}>
@@ -1443,17 +949,19 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       {showNebulae && sceneData.gasCount > 0 && gasOpacity > 0.005 && (
         <mesh
           geometry={geometries.gasGeo}
-          material={materials.gasMat}
+          material={materials.gas.mat}
           renderOrder={1}
           frustumCulled={false}
+          raycast={() => null}
         />
       )}
       {showNebulae && sceneData.dustCount > 0 && dustOpacity > 0.005 && (
         <mesh
           geometry={geometries.dustGeo}
-          material={materials.dustMat}
+          material={materials.dust.mat}
           renderOrder={1}
           frustumCulled={false}
+          raycast={() => null}
         />
       )}
 
@@ -1536,27 +1044,51 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
 
       {/* Planetary Nebula & Supernova Remnant halos around rare dead star systems (1% spawn) */}
       {pnSpriteData && (
-        <points geometry={pnSpriteData.geo} material={pnSpriteMat} renderOrder={3} />
+        <mesh
+          geometry={pnSpriteData.geo}
+          material={pnSpriteHandle.mat}
+          renderOrder={3}
+          frustumCulled={false}
+          raycast={() => null}
+        />
       )}
 
       {/* Main star points & companions */}
-      <points geometry={geometries.starGeo} material={materials.starMat} renderOrder={4} />
+      <mesh
+        geometry={geometries.starGeo}
+        material={materials.star.mat}
+        renderOrder={4}
+        frustumCulled={false}
+        raycast={() => null}
+      />
 
       {/* Hero giant / O-B diffraction spikes */}
       {sceneData.giantSystemIndices.length > 0 && (
-        <points geometry={geometries.giantGeo} material={materials.giantMat} renderOrder={5} />
+        <mesh
+          geometry={geometries.giantGeo}
+          material={materials.giant.mat}
+          renderOrder={5}
+          frustumCulled={false}
+          raycast={() => null}
+        />
       )}
 
       {/* Dedicated Black Holes & SMBHs with real black event horizon silhouettes */}
       {sceneData.bhCount > 0 && (
-        <points geometry={geometries.bhGeo} material={materials.bhMat} renderOrder={7} />
+        <mesh
+          geometry={geometries.bhGeo}
+          material={materials.bh.mat}
+          renderOrder={7}
+          frustumCulled={false}
+          raycast={() => null}
+        />
       )}
 
       {/* Floating colony & capital station icons above colonized star systems */}
       {colonyIconData && (
-        <points
+        <mesh
           geometry={colonyIconData.geo}
-          material={colonyIconMat}
+          material={colonyIconHandle.mat}
           renderOrder={9}
           frustumCulled={false}
           raycast={() => null}
@@ -1564,23 +1096,23 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       )}
 
       {/* Transparent colored 3D empire territory bubbles */}
-      {empireBubbleItems.length > 0 && (
-        <instancedMesh
-          key={`emp-bubbles-${empireBubbleItems.length}`}
-          ref={empireBubbleMeshRef}
-          args={[sphereGeos.unitBubbleGeo, materials.empireBubbleMat, empireBubbleItems.length]}
+      {empireBubbleGeo && (
+        <mesh
+          geometry={empireBubbleGeo}
+          material={materials.empireBubbleMat}
           renderOrder={5}
+          frustumCulled={false}
           raycast={() => null}
         />
       )}
 
       {/* Optional habitable & explored 3D spherical boundaries */}
-      {boundarySphereItems.length > 0 && (
-        <instancedMesh
-          key={`bnd-spheres-${boundarySphereItems.length}`}
-          ref={boundarySphereMeshRef}
-          args={[sphereGeos.unitBoundaryGeo, materials.boundarySphereMat, boundarySphereItems.length]}
+      {boundarySphereGeo && (
+        <mesh
+          geometry={boundarySphereGeo}
+          material={materials.boundarySphereMat}
           renderOrder={7}
+          frustumCulled={false}
           raycast={() => null}
         />
       )}
@@ -1642,7 +1174,7 @@ export const SectorScene3D: React.FC<SectorScene3DProps> = (props) => {
       className="w-full h-full absolute inset-0"
       camera={{ position: PRESET_POSITIONS.oblique, fov: 46, near: 0.5, far: 2200 }}
       dpr={[1, 2]}
-      gl={{ antialias: true, powerPreference: 'high-performance' }}
+      gl={createWebGPURenderer()}
     >
       <SectorSceneContent {...props} />
     </Canvas>

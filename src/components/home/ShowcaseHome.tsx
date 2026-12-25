@@ -1,5 +1,11 @@
 import React, { useRef, useEffect, useState } from 'react';
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial, WebGPURenderer } from 'three/webgpu';
+import { attribute, texture, uniform, uv } from 'three/tsl';
+import {
+  applyScreenSpriteVertexNode,
+  createInstancedBillboardGeo,
+} from '../../core/rendering/billboardSpriteTSL';
 import { ActiveAppMode } from '../../types/astrophysics';
 import {
   Activity,
@@ -57,9 +63,10 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
     const camera = new THREE.PerspectiveCamera(50, width / height, 0.1, 2500);
     camera.position.set(0, 35, 180);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    const pixelRatio = Math.min(window.devicePixelRatio, 2);
+    const renderer = new WebGPURenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
     renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(pixelRatio);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.2;
     container.appendChild(renderer.domElement);
@@ -385,47 +392,42 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
       starAlphas[i] = alpha;
     }
 
-    starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
-    starGeo.setAttribute('aColor', new THREE.BufferAttribute(starColors, 3));
-    starGeo.setAttribute('aSize', new THREE.BufferAttribute(starSizes, 1));
-    starGeo.setAttribute('aAlpha', new THREE.BufferAttribute(starAlphas, 1));
+    const starInstancedGeo = createInstancedBillboardGeo(starCount, {
+      aCenter: { data: starPositions, itemSize: 3 },
+      aColor: { data: starColors, itemSize: 3 },
+      aSize: { data: starSizes, itemSize: 1 },
+      aAlpha: { data: starAlphas, itemSize: 1 },
+    });
+    starGeo.dispose();
 
-    // Custom WebGL Points Shader Material with per-star size attenuation and alpha modulation
-    const starShaderMat = new THREE.ShaderMaterial({
-      uniforms: {
-        pointTexture: { value: starTexture }
-      },
-      vertexShader: `
-        attribute vec3 aColor;
-        attribute float aSize;
-        attribute float aAlpha;
-        varying vec3 vColor;
-        varying float vAlpha;
-        void main() {
-          vColor = aColor;
-          vAlpha = aAlpha;
-          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = aSize * (220.0 / -mvPosition.z);
-          // Realistic astronomical point sizes: pinpoint 0.8px to crisp beacon 4.2px
-          gl_PointSize = clamp(gl_PointSize, 0.8, 4.2);
-          gl_Position = projectionMatrix * mvPosition;
-        }
-      `,
-      fragmentShader: `
-        uniform sampler2D pointTexture;
-        varying vec3 vColor;
-        varying float vAlpha;
-        void main() {
-          vec4 tex = texture2D(pointTexture, gl_PointCoord);
-          gl_FragColor = vec4(vColor, 1.0) * tex.a * vAlpha;
-        }
-      `,
+    const uPixelRatio = uniform(pixelRatio);
+    const uViewportSize = uniform(new THREE.Vector2(Math.max(1, width * pixelRatio), Math.max(1, height * pixelRatio)));
+    const aColor = attribute('aColor', 'vec3');
+    const aSize = attribute('aSize', 'float');
+    const aAlpha = attribute('aAlpha', 'float');
+    const texSample = texture(starTexture, uv());
+
+    // WebGPU / TSL screen-space instanced sprite material matching legacy gl_PointSize
+    const starShaderMat = new MeshBasicNodeMaterial({
       transparent: true,
       blending: THREE.AdditiveBlending,
-      depthWrite: false
+      depthWrite: false,
+      side: THREE.DoubleSide,
     });
+    applyScreenSpriteVertexNode(starShaderMat, {
+      sizeNode: aSize,
+      minDist: 1.0,
+      sizeScale: 220.0,
+      minPx: 0.8 * pixelRatio,
+      maxPx: 4.2 * pixelRatio,
+      pixelRatioU: uPixelRatio,
+      viewportSizeU: uViewportSize,
+    });
+    starShaderMat.colorNode = aColor.mul(texSample.a).mul(aAlpha);
+    starShaderMat.opacityNode = texSample.a.mul(aAlpha);
 
-    const galaxyPoints = new THREE.Points(starGeo, starShaderMat);
+    const galaxyPoints = new THREE.Mesh(starInstancedGeo, starShaderMat);
+    galaxyPoints.frustumCulled = false;
     galaxyDiskGroup.add(galaxyPoints);
 
     // Interactive mouse parallax
@@ -446,9 +448,13 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
       if (!container || !renderer || !camera) return;
       const w = container.clientWidth;
       const h = container.clientHeight;
+      const dpr = Math.min(window.devicePixelRatio, 2);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
+      renderer.setPixelRatio(dpr);
       renderer.setSize(w, h);
+      uPixelRatio.value = dpr;
+      uViewportSize.value.set(Math.max(1, w * dpr), Math.max(1, h * dpr));
     };
 
     window.addEventListener('resize', onResize);
@@ -481,17 +487,34 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
       renderer.render(scene, camera);
     };
 
-    animate();
+    let disposed = false;
+    let initialized = false;
+    renderer
+      .init()
+      .then(() => {
+        initialized = true;
+        if (!disposed) animate();
+      })
+      .catch(() => {
+        // Ignore teardown/context errors on rapid navigation
+      });
 
     return () => {
+      disposed = true;
       cancelAnimationFrame(animId);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('resize', onResize);
       if (renderer.domElement && container.contains(renderer.domElement)) {
         container.removeChild(renderer.domElement);
       }
-      renderer.dispose();
-      starGeo.dispose();
+      if (initialized) {
+        try {
+          renderer.dispose();
+        } catch {
+          // Ignore Three.js 0.174 WebGPUBackend teardown race
+        }
+      }
+      starInstancedGeo.dispose();
       starShaderMat.dispose();
       starTexture.dispose();
       cyanNebulaTex.dispose();
