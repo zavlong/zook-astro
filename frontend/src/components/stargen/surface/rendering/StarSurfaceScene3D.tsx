@@ -168,7 +168,7 @@ export const StarSurfaceScene3D: React.FC<StarSurfaceScene3DProps> = ({
         near: 0.5,
         far: 800,
       }}
-      dpr={[1, 2]}
+      dpr={[1, 1.5]}
     >
       <color attach="background" args={['#04060c']} />
       {isBlackHole ? (

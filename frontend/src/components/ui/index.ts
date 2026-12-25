@@ -8,6 +8,8 @@ export { Button } from './Button';
 export type { ButtonProps, ButtonVariant, ButtonSize } from './Button';
 export { Badge } from './Badge';
 export type { BadgeProps, BadgeTone } from './Badge';
+export { GpuBackendBadge } from './inspector/GpuBackendBadge';
+export type { GpuBackendBadgeProps } from './inspector/GpuBackendBadge';
 export { TelemetryStat } from './TelemetryStat';
 export type { TelemetryStatProps } from './TelemetryStat';
 export { SyncStatusPill } from './SyncStatusPill';

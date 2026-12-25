@@ -365,7 +365,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
         fullBleed
           ? 'w-full h-full relative overflow-hidden bg-canvas'
           : isFullscreen
-          ? 'w-screen h-screen relative overflow-hidden bg-[#050811]'
+          ? 'w-screen h-screen relative overflow-hidden bg-canvas'
           : 'w-full flex flex-col gap-2'
       }
     >
@@ -401,12 +401,12 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
       )}
 
       <div
-        className={`relative w-full bg-[#050811] overflow-hidden ${
+        className={`relative w-full bg-canvas overflow-hidden ${
           fullBleed
             ? 'w-full h-full border-0 rounded-none'
             : isFullscreen
             ? 'w-screen h-screen border-0 rounded-none'
-            : 'h-[450px] rounded-lg border border-slate-800'
+            : 'h-[450px] rounded-md border border-rim'
         }`}
       >
         <VoxelScene3D
@@ -442,6 +442,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
           onEdgeCrossSwap={onSelectCoords}
           onAltitudeUpdate={setAltitudeInfo}
         />
+        <div aria-hidden className="zk-vignette opacity-50" />
 
         {showUI && (
           <VoxelHudOverlay

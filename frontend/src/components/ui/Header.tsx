@@ -47,7 +47,7 @@ export const Header: React.FC<HeaderProps> = ({
     <header
       id="section-01-command-bar"
       data-section="Command Bar & Filters"
-      className="w-full flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl glass-hud border-slate-800/80 relative"
+      className="w-full flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-md zk-overlay-panel relative"
     >
       {/* Title & App Branding (clickable to Home) */}
       <div

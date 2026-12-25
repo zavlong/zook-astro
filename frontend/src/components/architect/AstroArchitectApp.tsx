@@ -299,6 +299,7 @@ export const AstroArchitectApp: React.FC<Props> = ({
           showUI={showUI}
           leftDrawerOpen={drawerOpen}
         />
+        <div aria-hidden className="zk-vignette opacity-55" />
       </div>
 
       {showUI && (

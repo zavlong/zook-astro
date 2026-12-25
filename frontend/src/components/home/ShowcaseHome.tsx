@@ -166,7 +166,7 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
                 <span aria-hidden className="size-1.5 rounded-full bg-signal shadow-[0_0_6px_var(--zk-signal)] zk-beacon" />
               </div>
               <span aria-hidden className="zk-hairline-glow -mt-2" />
-              <TelemetryStat label="Hero starfield" value="180,000" unit="stars" hint="WebGPU point shader · additive" />
+              <TelemetryStat label="Hero starfield" value="75,000" unit="stars" hint="WebGPU instanced billboards · additive" />
               <TelemetryStat label="Sectors / galaxy" value="2,500" hint="50 × 50 survey grid" />
               <TelemetryStat label="Scale span" value="10¹⁵" unit="×" tone="accent" hint="Galactic disk → planetary crust" />
               <TelemetryStat label="Hierarchy depth" value="4" unit="tiers" hint="Star → planet → moon → sub-moon" />

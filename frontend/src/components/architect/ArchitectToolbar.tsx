@@ -36,7 +36,7 @@ export const ArchitectToolbar: React.FC<ArchitectToolbarProps> = React.memo(
     return (
       <div
         data-tour="architect-toolbar"
-        className="zk-overlay-panel absolute top-3 left-1/2 -translate-x-1/2 z-20 p-1 flex items-center gap-1 max-w-[calc(100%-2*var(--zk-drawer-w)-48px)]"
+        className="zk-overlay-panel absolute top-[var(--zk-hud-inset)] left-1/2 -translate-x-1/2 z-20 p-1 flex items-center gap-1 max-w-[calc(100%-2*var(--zk-drawer-w)-48px)]"
       >
         <Tabs
           aria-label="Architect viewport mode"

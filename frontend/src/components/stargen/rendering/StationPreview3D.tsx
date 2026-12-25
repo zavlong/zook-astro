@@ -99,7 +99,7 @@ export const StationPreview3D: React.FC<StationPreview3DProps> = React.memo(
       >
         <WebGPUCanvas
           camera={{ position: [2.15, 1.15, 2.35], fov: 36 }}
-          dpr={[1, 2]}
+          dpr={[1, 1.5]}
           antialias
           alpha
         >

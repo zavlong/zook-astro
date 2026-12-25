@@ -125,10 +125,10 @@ export const SectorTopToolbar: React.FC<SectorTopToolbarProps> = React.memo(
       <>
         {showUI && (
           <div
-            className="pointer-events-none absolute top-[var(--zk-hud-inset)] z-20 flex justify-center transition-all"
+            className="pointer-events-none absolute top-[var(--zk-hud-inset)] z-20 flex justify-center transition-[left,right] duration-[var(--zk-dur-3)] ease-[var(--zk-ease-out)]"
             style={{
-              left: paramsOpen ? 'calc(var(--zk-drawer-w) + 24px)' : 'var(--zk-hud-inset)',
-              right: inspectorOpen ? 'calc(var(--zk-drawer-w) + 24px)' : 'var(--zk-hud-inset)',
+              left: paramsOpen ? 'calc(var(--zk-drawer-w) + 2 * var(--zk-hud-inset))' : 'var(--zk-hud-inset)',
+              right: inspectorOpen ? 'calc(var(--zk-drawer-w) + 2 * var(--zk-hud-inset))' : 'var(--zk-hud-inset)',
             }}
           >
             <div
@@ -334,8 +334,8 @@ export const SectorTopToolbar: React.FC<SectorTopToolbarProps> = React.memo(
 
         {/* Compact Edit Mode Floating Sub-Bar */}
         {showUI && isSectorEditMode && (
-          <div className="zk-overlay-panel absolute top-[calc(var(--zk-hud-inset)+var(--zk-toolbar-h)+8px)] left-1/2 -translate-x-1/2 z-20 p-1 flex items-center gap-1 flex-nowrap border-accent">
-            <span className="zk-label text-accent px-2 whitespace-nowrap">
+          <div className="zk-overlay-panel zk-corner-ticks zk-corner-ticks-solar absolute top-[calc(var(--zk-hud-inset)+var(--zk-toolbar-h)+8px)] left-1/2 -translate-x-1/2 z-20 p-1 flex items-center gap-1 flex-nowrap border-solar/40">
+            <span className="zk-label text-solar px-2 whitespace-nowrap">
               {isMovingSystem && selectedSystem
                 ? `Click hex to move ${selectedSystem.name}`
                 : 'Architect Edit'}

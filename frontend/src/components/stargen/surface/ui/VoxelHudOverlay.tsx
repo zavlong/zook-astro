@@ -46,29 +46,31 @@ export const VoxelHudOverlay: React.FC<VoxelHudOverlayProps> = ({
   <>
     <div
       className={`absolute ${
-        fullBleed ? 'top-16 left-[var(--zk-hud-inset)]' : 'top-2.5 left-2.5'
-      } pointer-events-none zk-overlay-panel px-2.5 py-1.5 text-[11px] font-mono`}
+        fullBleed
+          ? 'top-[calc(var(--zk-hud-inset)+var(--zk-toolbar-h)+12px)] left-[var(--zk-hud-inset)]'
+          : 'top-2.5 left-2.5'
+      } pointer-events-none zk-overlay-panel zk-corner-ticks px-2.5 py-1.5 text-[11px] font-mono`}
     >
       {hoverInfo ? (
         <div className="flex items-center gap-2">
           <span
-            className="w-3 h-3 rounded-xs border border-white/30 shrink-0"
+            className="w-3 h-3 rounded-xs border border-rim shrink-0"
             style={{ backgroundColor: hoverInfo.hex }}
           />
           <div>
-            <div className="text-emerald-300 font-bold">{hoverInfo.biomeName}</div>
-            <div className="text-[10px] text-slate-400">
-              {hoverInfo.latLabel}, {hoverInfo.lonLabel} • Texture: {biomeArchetype}
+            <div className="text-ok font-semibold">{hoverInfo.biomeName}</div>
+            <div className="text-[10px] text-ink-2 zk-num">
+              {hoverInfo.latLabel}, {hoverInfo.lonLabel} · Texture: {biomeArchetype}
             </div>
           </div>
         </div>
       ) : (
-        <div className="flex items-center gap-1.5 text-slate-400">
-          <Sparkles className="w-3.5 h-3.5 text-violet-400" />
-          <span>
+        <div className="flex items-center gap-1.5 text-ink-2">
+          <Sparkles className="w-3.5 h-3.5 text-ice" />
+          <span className="zk-num">
             {subMode === 'planet'
               ? 'Click globe to open 1°×1° chunk'
-              : `WASD Move • R/F Up/Down • ALT ${altitudeInfo.aglM.toLocaleString()}m AGL (${altitudeInfo.aslM >= 0 ? '+' : ''}${altitudeInfo.aslM.toLocaleString()}m ASL)`}
+              : `WASD Move · R/F Up/Down · ALT ${altitudeInfo.aglM.toLocaleString()}m AGL (${altitudeInfo.aslM >= 0 ? '+' : ''}${altitudeInfo.aslM.toLocaleString()}m ASL)`}
           </span>
         </div>
       )}
@@ -77,12 +79,12 @@ export const VoxelHudOverlay: React.FC<VoxelHudOverlayProps> = ({
     <div
       className={`absolute ${
         fullBleed
-          ? 'top-16'
+          ? 'top-[calc(var(--zk-hud-inset)+var(--zk-toolbar-h)+12px)]'
           : 'bottom-2.5 right-2.5'
-      } pointer-events-none flex items-center gap-2 zk-overlay-panel px-2 py-1 text-[10px] font-mono text-ink-3 transition-all`}
+      } pointer-events-none flex items-center gap-2 zk-hud-pill text-[10px] text-ink-2 zk-num transition-[right] duration-[var(--zk-dur-3)] ease-[var(--zk-ease-out)]`}
       style={
         fullBleed
-          ? { right: drawerOpen ? 'calc(420px + 24px)' : 'var(--zk-hud-inset)' }
+          ? { right: drawerOpen ? 'calc(420px + 2 * var(--zk-hud-inset))' : 'var(--zk-hud-inset)' }
           : undefined
       }
     >

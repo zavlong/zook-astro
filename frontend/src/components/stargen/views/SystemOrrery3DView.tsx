@@ -17,11 +17,10 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import type {
-  RealisticPlanetBody,
-  RealisticStarSystemResult,
+import {
+  type RealisticPlanetBody,
+  type RealisticStarSystemResult,
 } from '../../../core/data/starSystemData';
-import { useGpuBackend } from '../../../core/rendering/webgpu';
 import type { PlanetClaimInfo } from '../rendering/OrbitalStation3D';
 import type { SelectedMapEntity } from '../types';
 import {
@@ -50,7 +49,7 @@ import {
   SystemHierarchyPanel,
 } from '../ui/SystemHierarchyPanel';
 import type { PlanetarySurfaceTarget } from '../../surface/PlanetarySurfaceApp';
-import { Badge, Button } from '../../ui';
+import { Badge, Button, GpuBackendBadge } from '../../ui';
 
 export interface SystemOrrery3DViewProps {
   systemResult: RealisticStarSystemResult;
@@ -109,7 +108,6 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
   const [hoveredBody, setHoveredBody] = useState<HoveredSystemBody | null>(null);
   const [bhDilation, setBhDilation] = useState<BlackHoleTimeDilationState | null>(null);
 
-  const gpuBackend = useGpuBackend();
   const showQuickJump =
     propsShowQuickJump !== undefined ? propsShowQuickJump : localShowQuickJump;
   const setShowQuickJump = propsSetShowQuickJump || setLocalShowQuickJump;
@@ -446,17 +444,8 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
 
       {/* Bottom-Right GPU Backend Telemetry Badge */}
       {showUI && (
-        <div
-          className="pointer-events-none absolute bottom-[var(--zk-hud-inset)] right-[var(--zk-hud-inset)] z-20"
-          title={
-            gpuBackend.error
-              ? `GPU Backend: ${gpuBackend.backend.toUpperCase()} (${gpuBackend.error})`
-              : `GPU Backend: ${gpuBackend.backend.toUpperCase()}`
-          }
-        >
-          <Badge tone={gpuBackend.backend === 'webgpu' ? 'ok' : 'warn'} dot>
-            {gpuBackend.backend === 'webgpu' ? 'WebGPU' : 'WebGL2'}
-          </Badge>
+        <div className="pointer-events-none absolute bottom-[var(--zk-hud-inset)] right-[var(--zk-hud-inset)] z-20">
+          <GpuBackendBadge />
         </div>
       )}
     </div>

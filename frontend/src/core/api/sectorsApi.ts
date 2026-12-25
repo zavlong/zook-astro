@@ -1,5 +1,6 @@
 import { apiClient } from './client';
 import { appQueryClient, DETERMINISTIC_STALE_TIME_MS, queryKeys } from './queryClient';
+import { sanitizeRealisticSystem } from '../data/starSystemHelpers';
 import type {
   SectorHexConfig,
   SectorHexGridData,
@@ -167,21 +168,35 @@ export interface RecomputeSystemResponse {
   hyperlanes?: SectorHyperlane[];
 }
 
+function normalizeSectorGridData(grid: SectorHexGridData): SectorHexGridData {
+  if (!Array.isArray(grid.systems)) grid.systems = [];
+  if (!Array.isArray(grid.hyperlanes)) grid.hyperlanes = [];
+  if (!Array.isArray(grid.cells)) grid.cells = [];
+  for (const sys of grid.systems) {
+    if (sys?.sysResult) {
+      sanitizeRealisticSystem(sys.sysResult);
+    }
+  }
+  return grid;
+}
+
 export const sectorsApi = {
-  generateSector: (config: Partial<SectorHexConfig> = {}): Promise<SectorHexGridData> =>
-    apiClient.post<SectorHexGridData>('/sectors/generate', config),
+  generateSector: async (config: Partial<SectorHexConfig> = {}): Promise<SectorHexGridData> =>
+    normalizeSectorGridData(await apiClient.post<SectorHexGridData>('/sectors/generate', config)),
 
   fetchSectorCached: (config: Partial<SectorHexConfig> = {}): Promise<SectorHexGridData> =>
     appQueryClient.fetchQuery({
       queryKey: queryKeys.sector(JSON.stringify(config)),
-      queryFn: () => apiClient.post<SectorHexGridData>('/sectors/generate', config),
+      queryFn: async () =>
+        normalizeSectorGridData(await apiClient.post<SectorHexGridData>('/sectors/generate', config)),
       staleTime: DETERMINISTIC_STALE_TIME_MS,
     }),
 
   prefetchSector: (config: Partial<SectorHexConfig> = {}): Promise<void> =>
     appQueryClient.prefetchQuery({
       queryKey: queryKeys.sector(JSON.stringify(config)),
-      queryFn: () => apiClient.post<SectorHexGridData>('/sectors/generate', config),
+      queryFn: async () =>
+        normalizeSectorGridData(await apiClient.post<SectorHexGridData>('/sectors/generate', config)),
       staleTime: DETERMINISTIC_STALE_TIME_MS,
     }),
 

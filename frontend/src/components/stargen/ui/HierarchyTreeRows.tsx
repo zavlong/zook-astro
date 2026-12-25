@@ -174,10 +174,11 @@ export const PlanetTreeBranch: React.FC<{
     resolvedActivePlanet?.kind === 'planet' &&
     resolvedActivePlanet.zoneIdx === zoneIdx &&
     resolvedActivePlanet.bodyIdx === bodyIdx;
+  const moons = b.moons ?? [];
   const planetClaim = getPlanetClaimInfo ? getPlanetClaimInfo(b, zoneIdx, bodyIdx) : null;
   const hasAnyMoonClaim =
     Boolean(getPlanetClaimInfo) &&
-    b.moons.some((_, mi) => Boolean(getPlanetClaimInfo!(b, zoneIdx, bodyIdx, mi)));
+    moons.some((_, mi) => Boolean(getPlanetClaimInfo!(b, zoneIdx, bodyIdx, mi)));
 
   return (
     <div
@@ -225,8 +226,8 @@ export const PlanetTreeBranch: React.FC<{
           <span className="truncate text-[12px]">
             #{bodyIdx + 1} {shortClassLabel(b.planetClass)}
           </span>
-          {b.moons.length > 0 && (
-            <span className="text-[10px] text-ink-3 zk-num">{b.moons.length}m</span>
+          {moons.length > 0 && (
+            <span className="text-[10px] text-ink-3 zk-num">{moons.length}m</span>
           )}
           {b.hydrosphere?.biosphere && b.hydrosphere.biosphere !== 'none' && (
             <Sprout className="size-3 text-ok shrink-0" />
@@ -248,7 +249,7 @@ export const PlanetTreeBranch: React.FC<{
         </div>
       </div>
 
-      {(Boolean(planetClaim) || hasAnyMoonClaim || b.ringSystem || b.moons.length > 0) && (
+      {(Boolean(planetClaim) || hasAnyMoonClaim || b.ringSystem || moons.length > 0) && (
         <div className="ml-3 pl-2 border-l border-line space-y-0.5">
           {planetClaim && (
             <StationTreeRow
@@ -288,7 +289,7 @@ export const PlanetTreeBranch: React.FC<{
               <span className="text-[10px] text-ink-3 zk-num shrink-0 ml-1">Rings</span>
             </button>
           )}
-          {b.moons.map((m, mIdx) => {
+          {moons.map((m, mIdx) => {
             const isMoonTracked =
               trackedTarget?.kind === 'moon' &&
               trackedTarget.zoneIdx === zoneIdx &&

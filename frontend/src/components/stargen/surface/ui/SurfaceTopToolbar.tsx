@@ -69,8 +69,15 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
 
   return (
     <div
+      className="pointer-events-none absolute top-[var(--zk-hud-inset)] z-20 flex justify-center transition-[left,right] duration-[var(--zk-dur-3)] ease-[var(--zk-ease-out)]"
+      style={{
+        left: 'var(--zk-hud-inset)',
+        right: drawerOpen ? 'calc(420px + 2 * var(--zk-hud-inset))' : 'var(--zk-hud-inset)',
+      }}
+    >
+    <div
       data-tour="surface-toolbar"
-      className="zk-overlay-panel absolute top-[var(--zk-hud-inset)] left-1/2 -translate-x-1/2 z-20 p-1 flex items-center gap-1 whitespace-nowrap max-w-[calc(100%-2*var(--zk-hud-inset))]"
+      className="pointer-events-auto zk-overlay-panel p-1 flex items-center gap-1 flex-nowrap whitespace-nowrap max-w-full overflow-x-auto"
     >
       <Button
         variant="ghost"
@@ -202,7 +209,7 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
       <Button
         variant="ghost"
         size="sm"
-        icon={<Sparkles className="text-accent" />}
+        icon={<Sparkles className="text-solar" />}
         onClick={onOpenAiSurface}
         title="Generate AI landscape artwork"
       >
@@ -219,6 +226,7 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
       >
         <span className="hidden md:inline">Dossier</span>
       </Button>
+    </div>
     </div>
   );
 };

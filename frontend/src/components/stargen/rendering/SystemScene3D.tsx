@@ -287,7 +287,7 @@ export const SystemScene3D: React.FC<SystemScene3DProps> = (props) => {
         near: 0.0015,
         far: Math.max(10000, d * 16, props.blueprint.maxExtentScene * 6.0),
       }}
-      dpr={[1, 2]}
+      dpr={[1, 1.5]}
       antialias
       powerPreference="high-performance"
     >

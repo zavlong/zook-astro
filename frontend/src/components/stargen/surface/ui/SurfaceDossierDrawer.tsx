@@ -140,9 +140,9 @@ export const SurfaceDossierDrawer: React.FC<SurfaceDossierDrawerProps> = ({
                   </Badge>
                 </div>
 
-                <div className="flex items-center gap-2 p-2.5 rounded-sm bg-surface-2 border border-line">
+                <div className="flex items-center gap-2 p-2.5 rounded-sm bg-fill-1 border border-line">
                   <span
-                    className="size-3.5 rounded-xs border border-line-strong shrink-0"
+                    className="size-3.5 rounded-xs border border-rim shrink-0"
                     style={{ backgroundColor: currentTelemetry.biomeColor }}
                   />
                   <div className="min-w-0 flex-1">
@@ -155,7 +155,7 @@ export const SurfaceDossierDrawer: React.FC<SurfaceDossierDrawerProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3 p-3 rounded-sm bg-surface-2 border border-line">
+                <div className="grid grid-cols-2 gap-3 pt-2 border-t border-line">
                   <TelemetryStat
                     size="sm"
                     label="Temperature"
@@ -187,7 +187,7 @@ export const SurfaceDossierDrawer: React.FC<SurfaceDossierDrawerProps> = ({
               {surfaceModel && (
                 <section className="flex flex-col gap-2.5 pt-3 border-t border-line">
                   <h3 className="zk-label">Planetary Regime</h3>
-                  <div className="grid grid-cols-2 gap-3 p-3 rounded-sm bg-surface-2 border border-line">
+                  <div className="grid grid-cols-2 gap-3 pt-1">
                     <TelemetryStat
                       size="sm"
                       label="Axial Tilt"
@@ -228,7 +228,7 @@ export const SurfaceDossierDrawer: React.FC<SurfaceDossierDrawerProps> = ({
                       {colonyDesignation}
                     </Badge>
                   </div>
-                  <div className="p-3 rounded-sm bg-surface-2 border border-line flex items-center justify-between gap-2">
+                  <div className="p-2.5 rounded-sm bg-fill-1 border border-line flex items-center justify-between gap-2">
                     <div className="min-w-0">
                       <div className="text-xs font-medium text-ink truncate">
                         {getStationArchetypeLabel(colonyDesignation)}

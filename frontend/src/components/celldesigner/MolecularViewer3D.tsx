@@ -331,8 +331,8 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
       {showUI && (
         <>
           <div
-            className="pointer-events-none absolute top-16 zk-overlay-panel p-3 text-[11px] font-mono space-y-1.5 max-w-[260px] transition-all"
-            style={{ left: leftDrawerOpen ? 'calc(var(--zk-drawer-w) + 24px)' : 'var(--zk-hud-inset)' }}
+            className="pointer-events-none absolute top-[calc(var(--zk-hud-inset)+var(--zk-toolbar-h)+12px)] zk-overlay-panel zk-corner-ticks p-3 text-[11px] font-mono space-y-1.5 max-w-[260px] transition-[left] duration-[var(--zk-dur-3)] ease-[var(--zk-ease-out)]"
+            style={{ left: leftDrawerOpen ? 'calc(var(--zk-drawer-w) + 2 * var(--zk-hud-inset))' : 'var(--zk-hud-inset)' }}
           >
             {mode === 'dna' ? (
               <>
@@ -399,16 +399,18 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
           </div>
 
           <div
-            className="pointer-events-none absolute bottom-3 zk-overlay-panel px-2.5 py-1 text-[10px] font-mono text-ink-2 transition-all"
-            style={{ left: leftDrawerOpen ? 'calc(var(--zk-drawer-w) + 24px)' : 'var(--zk-hud-inset)' }}
+            className="pointer-events-none absolute bottom-[var(--zk-hud-inset)] zk-hud-pill text-[10px] text-ink-2 transition-[left] duration-[var(--zk-dur-3)] ease-[var(--zk-ease-out)]"
+            style={{ left: leftDrawerOpen ? 'calc(var(--zk-drawer-w) + 2 * var(--zk-hud-inset))' : 'var(--zk-hud-inset)' }}
           >
             Two-finger pan · Pinch zoom · Drag rotate
           </div>
 
-          <div className="pointer-events-none absolute bottom-3 right-3">
-            <Badge tone={backend === 'webgpu' ? 'ok' : 'warn'} dot>
-              {backend === 'webgpu' ? 'WebGPU' : backend === 'webgl2' ? 'WebGL2' : 'GPU Init'}
-            </Badge>
+          <div className="pointer-events-none absolute bottom-[var(--zk-hud-inset)] right-[var(--zk-hud-inset)]">
+            <div className="zk-hud-pill">
+              <Badge tone={backend === 'webgpu' ? 'ok' : 'warn'} dot>
+                {backend === 'webgpu' ? 'WebGPU' : backend === 'webgl2' ? 'WebGL2' : 'GPU Init'}
+              </Badge>
+            </div>
           </div>
         </>
       )}

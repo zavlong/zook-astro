@@ -190,7 +190,7 @@ export const VoxelScene3D: React.FC<VoxelScene3DProps> = ({
     <WebGPUCanvas
       key={`${subMode}`}
       camera={{ position: [camDist * 0.72, camDist * 0.44, camDist * 0.72], fov: 45, near: 0.2, far: 1600 }}
-      dpr={[1, 2]}
+      dpr={[1, 1.5]}
     >
       <PlanetarySkyDome
         surfaceModel={surfaceModel}

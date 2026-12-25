@@ -38,8 +38,8 @@ export const ActiveEmpireBar: React.FC<ActiveEmpireBarProps> = React.memo(
     return (
       <>
         {isSpawnEmpireMode && (
-          <div className="zk-overlay-panel absolute top-14 left-1/2 -translate-x-1/2 z-30 px-3 py-1.5 flex items-center gap-2.5 text-xs font-mono border-accent">
-            <Crown className="size-3.5 text-accent shrink-0" aria-hidden />
+          <div className="zk-overlay-panel zk-corner-ticks zk-corner-ticks-solar absolute top-[calc(var(--zk-hud-inset)+var(--zk-toolbar-h)+8px)] left-1/2 -translate-x-1/2 z-30 px-3 py-1.5 flex items-center gap-2.5 text-xs font-mono border-solar/40">
+            <Crown className="size-3.5 text-solar shrink-0" aria-hidden />
             <span className="text-ink">
               Click any habitable star system to found an empire capital.
             </span>

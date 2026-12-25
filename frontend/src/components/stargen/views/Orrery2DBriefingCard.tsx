@@ -23,7 +23,7 @@ export const Orrery2DBriefingCard: React.FC<{
     <div
       onMouseEnter={onMouseEnter}
       onMouseLeave={onMouseLeave}
-      className={`absolute top-14 left-1/2 -translate-x-1/2 z-40 w-[92%] sm:w-[460px] max-h-[78vh] overflow-y-auto p-4 zk-overlay-panel text-[12px] space-y-2 select-none pointer-events-auto transition-all duration-700 ease-out ${
+      className={`absolute top-[calc(var(--zk-hud-inset)+var(--zk-toolbar-h)+10px)] left-1/2 -translate-x-1/2 z-40 w-[92%] sm:w-[460px] max-h-[78vh] overflow-y-auto p-4 zk-overlay-panel zk-corner-ticks text-[12px] space-y-2 select-none pointer-events-auto transition-all duration-700 ease-out ${
         isFading ? 'opacity-0 -translate-y-3 pointer-events-none' : 'opacity-100 translate-y-0'
       }`}
     >

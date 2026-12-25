@@ -17,6 +17,7 @@ export {
   subscribeGpuBackend,
   recordGpuFrame,
   getGpuFps,
+  useGpuFps,
   resetGpuFps,
   getDefaultPixelRatio,
   DEFAULT_MAX_DPR,

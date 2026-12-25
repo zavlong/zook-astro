@@ -266,10 +266,10 @@ export const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
       sizes: pointCloud.glowSizes,
       count: pointCloud.glowCount,
       style: 'galaxy-glow',
-      distanceScale: 380,
+      distanceScale: 340,
       minDistance: 20,
-      minPixelSize: 6,
-      maxPixelSize: 260,
+      minPixelSize: 4,
+      maxPixelSize: 110,
       pixelRatio,
     });
     const nebulae = createInstancedStarfield({
@@ -278,10 +278,10 @@ export const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
       sizes: pointCloud.nebulaSizes,
       count: pointCloud.nebulaCount,
       style: 'nebula-wisp',
-      distanceScale: 390,
+      distanceScale: 340,
       minDistance: 20,
-      minPixelSize: 8,
-      maxPixelSize: 220,
+      minPixelSize: 5,
+      maxPixelSize: 92,
       pixelRatio,
     });
     const giants = createInstancedStarfield({
@@ -324,9 +324,9 @@ export const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
   useEffect(() => {
     starfields.stars.uniforms.opacity.value = Math.max(0.15, Math.min(1.0, sectorOpacity));
     starfields.giants.uniforms.opacity.value = Math.max(0.25, Math.min(1.0, sectorOpacity));
-    starfields.glows.uniforms.opacity.value = Math.max(0, Math.min(0.85, glowOpacity * 0.72));
+    starfields.glows.uniforms.opacity.value = Math.max(0, Math.min(0.42, glowOpacity * 0.36));
     starfields.nebulae.uniforms.opacity.value =
-      glowOpacity <= 0.01 ? 0 : Math.max(0.35, Math.min(1.0, glowOpacity * 1.35));
+      glowOpacity <= 0.01 ? 0 : Math.max(0.18, Math.min(0.55, glowOpacity * 0.62));
     cloudMats.gasMat.setOpacity(Math.max(0, Math.min(0.22, glowOpacity * 0.14)));
     cloudMats.dustMat.setOpacity(Math.max(0.04, Math.min(0.28, glowOpacity * 0.24)));
   }, [starfields, cloudMats, sectorOpacity, glowOpacity]);

@@ -338,7 +338,7 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ showUI = true 
       {showUI && (
         <div
           data-tour="cell-toolbar"
-          className="zk-overlay-panel absolute top-3 left-1/2 -translate-x-1/2 z-20 p-1 flex items-center gap-1 max-w-[calc(100%-2*var(--zk-drawer-w)-48px)]"
+          className="zk-overlay-panel absolute top-[var(--zk-hud-inset)] left-1/2 -translate-x-1/2 z-20 p-1 flex items-center gap-1 max-w-[calc(100%-2*var(--zk-drawer-w)-48px)]"
         >
           <Button variant="ghost" size="sm" icon={<FlaskConical />} aria-pressed={showBiochem} onClick={() => setShowBiochem((v) => !v)}>
             <span className="hidden lg:inline">Biochem</span>

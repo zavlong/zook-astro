@@ -5,7 +5,6 @@ import type { RealisticMoon, RealisticStarNode } from '../../../types/astrophysi
 import {
   sampleSurfacePoint,
   renderSurfaceProjectedGlobeToCanvas,
-  pickLatLonFromProjectedGlobe,
   SurfacePointTelemetry,
   SurfaceMapLayerType,
 } from './surfaceGenMath';
@@ -18,11 +17,11 @@ import { LocalTileTerrainView } from './LocalTileTerrainView';
 import { FirstPersonSurfaceView } from './FirstPersonSurfaceView';
 import { VoxelSurfaceView } from './VoxelSurfaceView';
 import { drawEquirectangularMapCanvas, rasterizeEquirectangularMapPixels } from './rendering/surfaceMapCanvasRenderer';
+import { SurfaceGlobe3D, type SurfaceGlobeLightingPreset } from './rendering/SurfaceGlobe3D';
 import { AiImageGenModal, AiImageTarget } from '../modals/AiImageGenModal';
 import type { SpecimenSpecies } from '../../../core/data/botanicalSpecimenData';
 import type { ColonyDesignation } from '../../../core/data/empireData';
-import { useGpuBackend } from '../../../core/rendering/webgpu';
-import { Badge, Button, GenerationLoadingOverlay, type SelectOption } from '../../ui';
+import { Button, GenerationLoadingOverlay, GpuBackendBadge, type SelectOption } from '../../ui';
 import { SurfaceTopToolbar, type SurfaceDisplayMode } from './ui/SurfaceTopToolbar';
 import { SurfaceDossierDrawer } from './ui/SurfaceDossierDrawer';
 import { SurfaceEmbeddedView } from './ui/SurfaceEmbeddedView';
@@ -60,9 +59,8 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
   isLoadingWorld = false,
 }) => {
   const isFullBleed = layoutMode === 'full-bleed';
-  const { backend } = useGpuBackend();
 
-  const [displayMode, setDisplayMode] = useState<SurfaceDisplayMode>('map');
+  const [displayMode, setDisplayMode] = useState<SurfaceDisplayMode>('globe');
   const [activeLayer, setActiveLayer] = useState<SurfaceMapLayerType>('satellite');
   const [showCloudsOverlay, setShowCloudsOverlay] = useState<boolean>(true);
   const [selectedCoords, setSelectedCoords] = useState<{ lat: number; lon: number }>({ lat: 0, lon: 0 });
@@ -74,15 +72,10 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
   const [drawerOpen, setDrawerOpen] = useState<boolean>(true);
   const [aiGenTarget, setAiGenTarget] = useState<AiImageTarget | null>(null);
 
-  const [globeYaw, setGlobeYaw] = useState<number>(0);
-  const [globePitch, setGlobePitch] = useState<number>(0);
-  const [isDraggingGlobe, setIsDraggingGlobe] = useState<boolean>(false);
-  const [autoSpinGlobe, setAutoSpinGlobe] = useState<boolean>(false);
-  const globeDragRef = useRef<{ startX: number; startY: number; startYaw: number; startPitch: number; moved: boolean } | null>(null);
-  const globeGeomRef = useRef<{ cx: number; cy: number; R: number }>({ cx: 210, cy: 170, R: 140 });
+  const [lightingPreset, setLightingPreset] = useState<SurfaceGlobeLightingPreset>('dayside');
+  const [autoSpinGlobe, setAutoSpinGlobe] = useState<boolean>(true);
 
   const mapCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const globeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
   const toggleFullscreen = () => {
@@ -206,14 +199,6 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
     surfaceModel?.isNoSurface && (activeLayer === 'biomes' || activeLayer === 'topography' || activeLayer === 'moisture' || activeLayer === 'plates')
   );
 
-  useEffect(() => {
-    if (displayMode !== 'globe' || !autoSpinGlobe || isDraggingGlobe) return;
-    let rafId = 0;
-    const step = () => { setGlobeYaw((prev) => (prev + 0.022) % (Math.PI * 2)); rafId = requestAnimationFrame(step); };
-    rafId = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(rafId);
-  }, [displayMode, autoSpinGlobe, isDraggingGlobe]);
-
   const baseMapPixels = useMemo<Uint8ClampedArray | null>(
     () => (surfaceModel ? rasterizeEquirectangularMapPixels(surfaceModel, activeLayer, showCloudsOverlay, showTileGrid, isBlankSurfaceLayer, goldbergGrid) : null),
     [surfaceModel, activeLayer, showCloudsOverlay, showTileGrid, isBlankSurfaceLayer, goldbergGrid]
@@ -226,21 +211,6 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
     });
   }, [displayMode, baseMapPixels, showGrid, showTileGrid, selectedCoords, selectedTile, hoveredTile, goldbergGrid, isBlankSurfaceLayer]);
 
-  useEffect(() => {
-    if (displayMode !== 'globe' || !surfaceModel || !globeCanvasRef.current) return;
-    const canvas = globeCanvasRef.current;
-    const isFast = isDraggingGlobe || autoSpinGlobe;
-    canvas.width = isFullBleed ? (isFast ? 480 : 680) : isFast ? 320 : 420;
-    canvas.height = isFullBleed ? (isFast ? 380 : 540) : isFast ? 250 : 330;
-    globeGeomRef.current = renderSurfaceProjectedGlobeToCanvas(canvas, surfaceModel, planet, moon, {
-      activeLayer, showCloudsOverlay, showGrid, rotYaw: globeYaw, rotPitch: globePitch, transparentBg: false, includeRings: !moon,
-      selectedCoords: showTileGrid && selectedTile ? { lat: selectedTile.centerLat, lon: selectedTile.centerLon } : selectedCoords,
-      goldbergOverlay: showTileGrid && goldbergGrid
-        ? { texelTileId: goldbergGrid.topology.texelTileId, cells: goldbergGrid.topology.cells, selectedTileId: selectedTile?.tileId ?? -1, hoveredTileId: hoveredTile?.tileId ?? null }
-        : null,
-    });
-  }, [displayMode, activeLayer, showCloudsOverlay, showGrid, showTileGrid, globeYaw, globePitch, isDraggingGlobe, autoSpinGlobe, surfaceModel, planet, moon, selectedCoords, selectedTile, hoveredTile, goldbergGrid, isFullBleed]);
-
   const mapEventToCoords = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const canvas = mapCanvasRef.current;
     if (!canvas) return null;
@@ -251,22 +221,28 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
     };
   };
 
-  const getCoordsFromGlobeEvent = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const canvas = globeCanvasRef.current;
-    if (!canvas) return null;
-    const rect = canvas.getBoundingClientRect();
-    const px = (e.clientX - rect.left) * (canvas.width / rect.width);
-    const py = (e.clientY - rect.top) * (canvas.height / rect.height);
-    const { cx, cy, R } = globeGeomRef.current;
-    return pickLatLonFromProjectedGlobe(px, py, cx, cy, R, globeYaw, globePitch, (moon || planet).axialTiltDeg ?? 0);
-  };
-
   const handleDownloadMap = () => {
-    const canvas = displayMode === 'globe' ? globeCanvasRef.current : mapCanvasRef.current;
-    if (!canvas) return;
+    let exportCanvas: HTMLCanvasElement | null = mapCanvasRef.current;
+    if (displayMode === 'globe' && surfaceModel) {
+      const offscreen = document.createElement('canvas');
+      offscreen.width = 1024;
+      offscreen.height = 768;
+      renderSurfaceProjectedGlobeToCanvas(offscreen, surfaceModel, planet, moon, {
+        activeLayer,
+        showCloudsOverlay,
+        showGrid,
+        rotYaw: lightingPreset === 'dayside' ? -0.52 : lightingPreset === 'night' ? 2.55 : 0,
+        rotPitch: lightingPreset === 'dayside' ? -0.18 : lightingPreset === 'night' ? 0.18 : 0,
+        transparentBg: false,
+        includeRings: !moon,
+        selectedCoords: showTileGrid && selectedTile ? { lat: selectedTile.centerLat, lon: selectedTile.centerLon } : selectedCoords,
+      });
+      exportCanvas = offscreen;
+    }
+    if (!exportCanvas) return;
     const link = document.createElement('a');
     link.download = `${(moon?.name || planet.planetClass).toLowerCase().replace(/[^a-z0-9]/g, '_')}_${displayMode}.png`;
-    link.href = canvas.toDataURL('image/png');
+    link.href = exportCanvas.toDataURL('image/png');
     link.click();
   };
 
@@ -284,71 +260,78 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
           title="Synthesizing Planetary Topography"
           subtitle={synthesisStage}
           detail="Generating plate tectonics, hypsometric relief, thermal biomes & pixel encoding..."
-          accentColor="#e3a849"
+          accentColor="#f5b84c"
         />
       ) : displayMode === 'map' ? (
-        <div className="w-full h-full flex items-center justify-center relative p-2">
+        <div
+          className={`w-full h-full flex items-center justify-center relative overflow-hidden ${
+            isFullBleed ? 'pt-[calc(var(--zk-hud-inset)+var(--zk-toolbar-h)+8px)] pb-[calc(var(--zk-hud-inset)+52px)] px-3' : 'p-1'
+          }`}
+        >
           <canvas
             ref={mapCanvasRef}
             onClick={(e) => { const c = mapEventToCoords(e); if (c) setSelectedCoords(c); }}
             onDoubleClick={(e) => { const c = mapEventToCoords(e); if (c) { setSelectedCoords(c); setDisplayMode('terrain'); } }}
             onMouseMove={(e) => { const c = mapEventToCoords(e); if (c) setHoverCoords(c); }}
             onMouseLeave={() => setHoverCoords(null)}
-            className={isFullBleed || isFullscreen ? 'max-w-full max-h-full w-auto h-auto object-contain rounded-sm border border-line cursor-crosshair' : 'w-full max-w-4xl h-auto rounded-sm border border-line cursor-crosshair'}
+            className={
+              isFullBleed || isFullscreen
+                ? 'w-[min(100%,calc((100vh-var(--zk-commandbar-h)-120px)*2))] aspect-[2/1] h-auto max-h-full block rounded-sm border border-rim shadow-zk-2 cursor-crosshair'
+                : 'w-full aspect-[2/1] h-auto block rounded-sm border border-rim cursor-crosshair'
+            }
           />
           {isBlankSurfaceLayer && (
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none px-4 text-center">
-              <div className="zk-overlay-panel px-4 py-3 max-w-md">
-                <p className="text-signal font-medium text-xs">No Solid Surface — Fluid / Gas Envelope</p>
+              <div className="zk-overlay-panel zk-corner-ticks px-4 py-3 max-w-md">
+                <p className="text-ice font-medium text-xs font-display uppercase tracking-wide">No Solid Surface — Fluid / Gas Envelope</p>
                 <p className="text-ink-2 text-[11px] mt-1">Switch to Satellite or Atmosphere to inspect the cloud deck.</p>
               </div>
             </div>
           )}
         </div>
       ) : displayMode === 'globe' ? (
-        <div className="w-full h-full flex items-center justify-center relative">
+        <div
+          className={`w-full relative overflow-hidden bg-canvas ${
+            isFullBleed || isFullscreen ? 'h-full' : 'h-80 sm:h-[420px] rounded-sm'
+          }`}
+        >
+          <SurfaceGlobe3D
+            surfaceModel={surfaceModel}
+            baseMapPixels={baseMapPixels}
+            layerWidth={720}
+            layerHeight={360}
+            planet={planet}
+            moon={moon}
+            activeLayer={activeLayer}
+            showCloudsOverlay={showCloudsOverlay}
+            selectedCoords={showTileGrid && selectedTile ? { lat: selectedTile.centerLat, lon: selectedTile.centerLon } : selectedCoords}
+            lightingPreset={lightingPreset}
+            autoSpin={autoSpinGlobe}
+            onSelectCoords={setSelectedCoords}
+            onDoubleClickCoords={(c) => { setSelectedCoords(c); setDisplayMode('terrain'); }}
+            onUserInteract={() => setAutoSpinGlobe(false)}
+          />
+          <div aria-hidden className="zk-vignette opacity-60" />
           {showUI && (
-            <div className="zk-overlay-panel absolute top-3 left-3 z-10 p-1 flex items-center gap-1">
+            <div
+              className={`zk-overlay-panel z-20 p-1 flex items-center gap-1 ${
+                isFullBleed
+                  ? 'absolute bottom-[var(--zk-hud-inset)] left-1/2 -translate-x-1/2'
+                  : 'absolute top-3 left-3'
+              }`}
+            >
               <Button variant="ghost" size="xs" aria-pressed={autoSpinGlobe} icon={autoSpinGlobe ? <Pause /> : <Play />} onClick={() => setAutoSpinGlobe((s) => !s)}>
                 Spin
               </Button>
-              <Button variant="ghost" size="xs" onClick={() => { setAutoSpinGlobe(false); setGlobeYaw(-0.52); setGlobePitch(-0.18); }}>Dayside</Button>
-              <Button variant="ghost" size="xs" onClick={() => { setAutoSpinGlobe(false); setGlobeYaw(0); setGlobePitch(0); }}>Term</Button>
-              <Button variant="ghost" size="xs" onClick={() => { setAutoSpinGlobe(false); setGlobeYaw(2.55); setGlobePitch(0.18); }}>Night</Button>
-              {(Math.abs(globeYaw) > 0.01 || Math.abs(globePitch) > 0.01) && (
-                <Button variant="ghost" size="xs" iconOnly aria-label="Reset orientation" icon={<RotateCcw />} onClick={() => { setAutoSpinGlobe(false); setGlobeYaw(0); setGlobePitch(0); }} />
+              <div className="h-3.5 w-px bg-line mx-0.5 shrink-0" aria-hidden />
+              <Button variant="ghost" size="xs" aria-pressed={lightingPreset === 'dayside'} onClick={() => setLightingPreset('dayside')}>Dayside</Button>
+              <Button variant="ghost" size="xs" aria-pressed={lightingPreset === 'term'} onClick={() => setLightingPreset('term')}>Term</Button>
+              <Button variant="ghost" size="xs" aria-pressed={lightingPreset === 'night'} onClick={() => setLightingPreset('night')}>Night</Button>
+              {(lightingPreset !== 'dayside' || !autoSpinGlobe) && (
+                <Button variant="ghost" size="xs" iconOnly aria-label="Reset globe view" icon={<RotateCcw />} onClick={() => { setLightingPreset('dayside'); setAutoSpinGlobe(true); }} />
               )}
             </div>
           )}
-          <canvas
-            ref={globeCanvasRef}
-            className={`${isFullBleed || isFullscreen ? 'max-h-[90vh] max-w-[90vw] w-auto h-auto' : 'h-80 sm:h-96 w-auto'} rounded-sm border border-line ${isDraggingGlobe ? 'cursor-grabbing' : 'cursor-grab'}`}
-            onMouseDown={(e) => {
-              if (e.button !== 0) return;
-              setIsDraggingGlobe(true);
-              globeDragRef.current = { startX: e.clientX, startY: e.clientY, startYaw: globeYaw, startPitch: globePitch, moved: false };
-            }}
-            onMouseMove={(e) => {
-              if (isDraggingGlobe && globeDragRef.current) {
-                const dx = e.clientX - globeDragRef.current.startX, dy = e.clientY - globeDragRef.current.startY;
-                if (Math.abs(dx) > 3 || Math.abs(dy) > 3) globeDragRef.current.moved = true;
-                setGlobeYaw(globeDragRef.current.startYaw - dx * 0.014);
-                setGlobePitch(Math.max(-1.35, Math.min(1.35, globeDragRef.current.startPitch + dy * 0.013)));
-              } else {
-                setHoverCoords(getCoordsFromGlobeEvent(e));
-              }
-            }}
-            onMouseUp={(e) => {
-              if (globeDragRef.current && !globeDragRef.current.moved) {
-                const c = getCoordsFromGlobeEvent(e);
-                if (c) setSelectedCoords(c);
-              }
-              setIsDraggingGlobe(false);
-              globeDragRef.current = null;
-            }}
-            onDoubleClick={(e) => { const c = getCoordsFromGlobeEvent(e); if (c) { setSelectedCoords(c); setDisplayMode('terrain'); } }}
-            onMouseLeave={() => { setIsDraggingGlobe(false); globeDragRef.current = null; setHoverCoords(null); }}
-          />
         </div>
       ) : displayMode === 'voxel' && pixelBiomeBuffer && pixelBiomeContext ? (
         <VoxelSurfaceView
@@ -420,22 +403,20 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
             {/* BOTTOM-LEFT: Biome & Site Telemetry Legend */}
             <div
               data-tour="surface-legend"
-              className="zk-overlay-panel absolute bottom-[var(--zk-hud-inset)] left-[var(--zk-hud-inset)] z-20 px-3 py-1.5 flex items-center gap-2.5 text-[11px] pointer-events-none"
+              className="zk-overlay-panel zk-corner-ticks absolute bottom-[var(--zk-hud-inset)] left-[var(--zk-hud-inset)] z-20 px-3 py-1.5 flex items-center gap-2.5 text-[11px] pointer-events-none"
             >
-              <span className="size-3 rounded-xs border border-line-strong shrink-0" style={{ backgroundColor: currentTelemetry.biomeColor }} />
+              <span className="size-3 rounded-xs border border-rim shrink-0" style={{ backgroundColor: currentTelemetry.biomeColor }} />
               <div className="min-w-0">
                 <div className="text-ink font-medium truncate max-w-[220px]">{currentTelemetry.biome}</div>
-                <div className="font-mono text-[10px] text-ink-3 zk-num">
-                  {currentTelemetry.lat.toFixed(1)}°, {currentTelemetry.lon.toFixed(1)}° • {currentTelemetry.temperatureK} K • {currentTelemetry.elevationMeters >= 0 ? '+' : ''}{currentTelemetry.elevationMeters}m
+                <div className="font-mono text-[10px] text-ink-2 zk-num">
+                  {currentTelemetry.lat.toFixed(1)}°, {currentTelemetry.lon.toFixed(1)}° · {currentTelemetry.temperatureK} K · {currentTelemetry.elevationMeters >= 0 ? '+' : ''}{currentTelemetry.elevationMeters}m
                 </div>
               </div>
             </div>
 
-            {/* BOTTOM-RIGHT: Reserved GPU Backend Status Badge */}
+            {/* BOTTOM-RIGHT: Reserved GPU Backend Status Pill */}
             <div className="absolute bottom-[var(--zk-hud-inset)] right-[var(--zk-hud-inset)] z-20 pointer-events-none">
-              <Badge tone={backend === 'webgpu' ? 'ok' : 'warn'} dot>
-                {backend === 'webgpu' ? 'WebGPU' : 'WebGL2'}
-              </Badge>
+              <GpuBackendBadge />
             </div>
           </>
         )}

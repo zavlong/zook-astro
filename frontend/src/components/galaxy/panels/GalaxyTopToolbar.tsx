@@ -93,10 +93,10 @@ export const GalaxyTopToolbar: React.FC<GalaxyTopToolbarProps> = React.memo(({
 
   return (
     <div
-      className="pointer-events-none absolute top-[var(--zk-hud-inset)] z-20 flex justify-center transition-all"
+      className="pointer-events-none absolute top-[var(--zk-hud-inset)] z-20 flex justify-center transition-[left,right] duration-[var(--zk-dur-3)] ease-[var(--zk-ease-out)]"
       style={{
-        left: paramsOpen ? 'calc(var(--zk-drawer-w) + 24px)' : 'var(--zk-hud-inset)',
-        right: inspectorOpen ? 'calc(var(--zk-drawer-w) + 24px)' : 'var(--zk-hud-inset)',
+        left: paramsOpen ? 'calc(var(--zk-drawer-w) + 2 * var(--zk-hud-inset))' : 'var(--zk-hud-inset)',
+        right: inspectorOpen ? 'calc(var(--zk-drawer-w) + 2 * var(--zk-hud-inset))' : 'var(--zk-hud-inset)',
       }}
     >
       <div

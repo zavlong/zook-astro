@@ -7,7 +7,7 @@
  * reserved in `docs/DESIGN_SYSTEM.md` §13.
  */
 
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import * as THREE from 'three';
 import { WebGPURenderer } from 'three/webgpu';
 import type { WebGPURendererParameters } from 'three/src/renderers/webgpu/WebGPURenderer.js';
@@ -127,6 +127,24 @@ export function recordGpuFrame(nowMs?: number): void {
 
 export function getGpuFps(): GpuFpsSnapshot {
   return { ...fpsSnapshot };
+}
+
+export function useGpuFps(pollMs = 500): GpuFpsSnapshot {
+  const [snap, setSnap] = useState<GpuFpsSnapshot>(() => getGpuFps());
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      const next = getGpuFps();
+      setSnap((prev) =>
+        Math.round(prev.fps) === Math.round(next.fps) && prev.samples === next.samples
+          ? prev
+          : next
+      );
+    }, pollMs);
+    return () => clearInterval(id);
+  }, [pollMs]);
+
+  return snap;
 }
 
 export function resetGpuFps(): void {

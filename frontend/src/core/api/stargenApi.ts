@@ -1,5 +1,6 @@
 import { apiClient } from './client';
 import { appQueryClient, DETERMINISTIC_STALE_TIME_MS, queryKeys } from './queryClient';
+import { sanitizeRealisticSystem } from '../data/starSystemHelpers';
 import type {
   RealisticStarSystemResult,
   StarGenParams,
@@ -129,21 +130,27 @@ function stableStarGenKey(params: GenerateSystemRequest): string {
   });
 }
 
+function normalizeSystem(res: RealisticStarSystemResult): RealisticStarSystemResult {
+  return sanitizeRealisticSystem(res) || res;
+}
+
 export const stargenApi = {
-  generateSystem: (params: GenerateSystemRequest): Promise<RealisticStarSystemResult> =>
-    apiClient.post<RealisticStarSystemResult>('/stargen/generate', params),
+  generateSystem: async (params: GenerateSystemRequest): Promise<RealisticStarSystemResult> =>
+    normalizeSystem(await apiClient.post<RealisticStarSystemResult>('/stargen/generate', params)),
 
   fetchSystemCached: (params: GenerateSystemRequest): Promise<RealisticStarSystemResult> =>
     appQueryClient.fetchQuery({
       queryKey: queryKeys.stargen(stableStarGenKey(params)),
-      queryFn: () => apiClient.post<RealisticStarSystemResult>('/stargen/generate', params),
+      queryFn: async () =>
+        normalizeSystem(await apiClient.post<RealisticStarSystemResult>('/stargen/generate', params)),
       staleTime: params.rollStep1 ? 0 : DETERMINISTIC_STALE_TIME_MS,
     }),
 
   prefetchSystem: (params: GenerateSystemRequest): Promise<void> =>
     appQueryClient.prefetchQuery({
       queryKey: queryKeys.stargen(stableStarGenKey(params)),
-      queryFn: () => apiClient.post<RealisticStarSystemResult>('/stargen/generate', params),
+      queryFn: async () =>
+        normalizeSystem(await apiClient.post<RealisticStarSystemResult>('/stargen/generate', params)),
       staleTime: DETERMINISTIC_STALE_TIME_MS,
     }),
 
@@ -162,8 +169,14 @@ export const stargenApi = {
     return res.systems ?? [];
   },
 
-  getSystem: (key: string): Promise<ResolvedSystemResponse> =>
-    apiClient.get<ResolvedSystemResponse>(`/stargen/systems/${encodeURIComponent(key)}`),
+  getSystem: async (key: string): Promise<ResolvedSystemResponse> => {
+    const res = await apiClient.get<ResolvedSystemResponse>(
+      `/stargen/systems/${encodeURIComponent(key)}`
+    );
+    if (res.baseSystem) normalizeSystem(res.baseSystem);
+    if (res.system) normalizeSystem(res.system);
+    return res;
+  },
 
   saveSystemOverride: async (input: SaveSystemOverrideInput): Promise<SystemOverrideRecord> => {
     if (input.expectedVersion !== undefined || input.version !== undefined) {

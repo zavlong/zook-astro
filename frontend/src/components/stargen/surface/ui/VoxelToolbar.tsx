@@ -56,32 +56,34 @@ export const VoxelToolbar: React.FC<VoxelToolbarProps> = ({
   <div
     className={
       fullBleed
-        ? 'absolute bottom-[var(--zk-hud-inset)] left-1/2 -translate-x-1/2 z-20 flex flex-wrap items-center justify-center gap-2 zk-overlay-panel px-3 py-1.5 text-[11px] font-mono max-w-[calc(100%-24rem)]'
+        ? 'absolute bottom-[var(--zk-hud-inset)] left-1/2 -translate-x-1/2 z-20 flex flex-nowrap items-center justify-center gap-1.5 zk-overlay-panel p-1 text-[11px] font-mono max-w-[calc(100%-24rem)] overflow-x-auto'
         : isFullscreen
-        ? 'fixed bottom-3 left-1/2 -translate-x-1/2 z-[100000] flex flex-wrap items-center justify-center gap-2 bg-[#0c121e]/85 backdrop-blur-md border border-slate-700/80 rounded-xl px-3 py-1.5 text-[11px] font-mono shadow-2xl'
-        : 'flex flex-wrap items-center justify-between gap-2 bg-[#0c121e] border border-slate-800 rounded-lg px-2.5 py-1.5 text-[11px] font-mono'
+        ? 'fixed bottom-3 left-1/2 -translate-x-1/2 z-[100000] flex flex-wrap items-center justify-center gap-1.5 zk-overlay-panel p-1 text-[11px] font-mono'
+        : 'flex flex-wrap items-center justify-between gap-2 bg-surface-1 border border-line rounded-md px-2 py-1.5 text-[11px] font-mono'
     }
   >
-    <div className="flex items-center gap-1.5 flex-wrap">
+    <div className="flex items-center gap-1 shrink-0">
       <button
         type="button"
         onClick={onSelectChunkMode}
-        className={`px-2.5 py-1 rounded border font-bold flex items-center gap-1.5 cursor-pointer transition ${
+        className={`h-7 px-2.5 rounded-sm border font-medium flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap ${
           subMode === 'chunk'
-            ? 'bg-emerald-950/90 border-emerald-400 text-emerald-200'
-            : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+            ? 'bg-fill-3 border-ice/50 text-ice shadow-glow-ice'
+            : 'bg-fill-1 border-line text-ink-2 hover:text-ink hover:bg-fill-2'
         }`}
       >
         <Layers className="w-3.5 h-3.5" />
-        Voxel 100²×64 (Box {verticalBoxIdx} • LOD {lodLevel} • {displayLatLabel}, {displayLonLabel})
+        <span className="zk-num">
+          Chunk {displayLatLabel}, {displayLonLabel} (B{verticalBoxIdx}·L{lodLevel})
+        </span>
       </button>
       <button
         type="button"
         onClick={onSelectPlanetMode}
-        className={`px-2.5 py-1 rounded border font-bold flex items-center gap-1.5 cursor-pointer transition ${
+        className={`h-7 px-2.5 rounded-sm border font-medium flex items-center gap-1.5 cursor-pointer transition whitespace-nowrap ${
           subMode === 'planet'
-            ? 'bg-violet-950/90 border-violet-400 text-violet-200'
-            : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
+            ? 'bg-fill-3 border-solar/50 text-solar shadow-glow-solar'
+            : 'bg-fill-1 border-line text-ink-2 hover:text-ink hover:bg-fill-2'
         }`}
       >
         <Globe className="w-3.5 h-3.5" />
@@ -89,39 +91,40 @@ export const VoxelToolbar: React.FC<VoxelToolbarProps> = ({
       </button>
     </div>
 
-    <div className="flex items-center gap-2 flex-wrap">
+    <div className="h-4 w-px bg-line shrink-0" aria-hidden />
+
+    <div className="flex items-center gap-1 shrink-0">
       {subMode === 'chunk' && (
         <>
-          <div className="flex items-center gap-1 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5">
-            <span className="text-[10px] text-slate-400">MESH:</span>
+          <div className="flex items-center gap-0.5 bg-fill-1 border border-line rounded-sm p-0.5">
+            <span className="zk-label px-1">Mesh</span>
             <button
               type="button"
               onClick={() => onSetSmoothPasses(3)}
-              className={`px-1.5 py-0.5 rounded text-[10px] cursor-pointer ${
-                smoothPasses > 0 ? 'bg-sky-600 text-white font-bold' : 'text-slate-400 hover:text-white'
+              className={`px-1.5 py-0.5 rounded-xs text-[10px] cursor-pointer transition ${
+                smoothPasses > 0 ? 'bg-fill-3 text-ice font-semibold' : 'text-ink-2 hover:text-ink'
               }`}
             >
-              Smoothed
+              Smooth
             </button>
             <button
               type="button"
               onClick={() => onSetSmoothPasses(0)}
-              className={`px-1.5 py-0.5 rounded text-[10px] cursor-pointer ${
-                smoothPasses === 0 ? 'bg-amber-600 text-white font-bold' : 'text-slate-400 hover:text-white'
+              className={`px-1.5 py-0.5 rounded-xs text-[10px] cursor-pointer transition ${
+                smoothPasses === 0 ? 'bg-fill-3 text-solar font-semibold' : 'text-ink-2 hover:text-ink'
               }`}
             >
               Blocky
             </button>
           </div>
 
-          <div className="flex items-center gap-1 bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5">
-            <Box className="w-3 h-3 text-emerald-400" />
-            <span className="text-[10px] text-slate-400">LOD:</span>
+          <div className="flex items-center gap-0.5 bg-fill-1 border border-line rounded-sm p-0.5">
+            <Box className="w-3 h-3 text-ice ml-1" />
             <button
               type="button"
               onClick={onToggleAutoLod}
-              className={`px-1.5 py-0.5 rounded text-[10px] cursor-pointer ${
-                autoLod ? 'bg-sky-600 text-white font-bold' : 'text-slate-400 hover:text-white'
+              className={`px-1.5 py-0.5 rounded-xs text-[10px] cursor-pointer transition ${
+                autoLod ? 'bg-fill-3 text-ice font-semibold' : 'text-ink-2 hover:text-ink'
               }`}
             >
               Auto
@@ -135,8 +138,8 @@ export const VoxelToolbar: React.FC<VoxelToolbarProps> = ({
                 key={opt.l}
                 type="button"
                 onClick={() => onSelectManualLod(opt.l)}
-                className={`px-1.5 py-0.5 rounded text-[10px] cursor-pointer ${
-                  lodLevel === opt.l ? 'bg-emerald-600 text-white font-bold' : 'text-slate-400 hover:text-white'
+                className={`px-1.5 py-0.5 rounded-xs text-[10px] zk-num cursor-pointer transition ${
+                  lodLevel === opt.l ? 'bg-fill-3 text-solar font-semibold' : 'text-ink-2 hover:text-ink'
                 }`}
               >
                 {opt.label}
@@ -149,10 +152,10 @@ export const VoxelToolbar: React.FC<VoxelToolbarProps> = ({
       <button
         type="button"
         onClick={onToggleClouds}
-        className={`px-2 py-1 rounded border font-bold flex items-center gap-1 cursor-pointer transition ${
+        className={`h-7 px-2 rounded-sm border font-medium flex items-center gap-1 cursor-pointer transition whitespace-nowrap ${
           includeClouds
-            ? 'bg-sky-950/80 border-sky-500 text-sky-200'
-            : 'bg-slate-900 border-slate-700 text-slate-400'
+            ? 'bg-fill-3 border-ice/45 text-ice'
+            : 'bg-fill-1 border-line text-ink-2 hover:text-ink hover:bg-fill-2'
         }`}
       >
         <Cloud className="w-3 h-3" />
@@ -162,10 +165,10 @@ export const VoxelToolbar: React.FC<VoxelToolbarProps> = ({
       <button
         type="button"
         onClick={onToggleSpin}
-        className={`px-2 py-1 rounded border font-bold flex items-center gap-1 cursor-pointer transition ${
+        className={`h-7 px-2 rounded-sm border font-medium flex items-center gap-1 cursor-pointer transition whitespace-nowrap ${
           autoSpin
-            ? 'bg-amber-950/80 border-amber-500 text-amber-200'
-            : 'bg-slate-900 border-slate-700 text-slate-400'
+            ? 'bg-fill-3 border-solar/45 text-solar'
+            : 'bg-fill-1 border-line text-ink-2 hover:text-ink hover:bg-fill-2'
         }`}
       >
         {autoSpin ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
@@ -176,15 +179,15 @@ export const VoxelToolbar: React.FC<VoxelToolbarProps> = ({
         <button
           type="button"
           onClick={onToggleTexturesModal}
-          className={`px-2 py-1 rounded border font-bold flex items-center gap-1 cursor-pointer transition ${
+          className={`h-7 px-2 rounded-sm border font-medium flex items-center gap-1 cursor-pointer transition whitespace-nowrap ${
             showTexturesModal
-              ? 'bg-teal-950/80 border-teal-400 text-teal-200'
-              : 'bg-slate-900 border-slate-700 text-slate-300 hover:text-white'
+              ? 'bg-fill-3 border-ice/50 text-ice'
+              : 'bg-fill-1 border-line text-ink-2 hover:text-ink hover:bg-fill-2'
           }`}
           title="Customize or upload textures for each voxel block type (public/assets/textures/voxels/)"
         >
           <ImageIcon className="w-3 h-3" />
-          Block Textures
+          Textures
         </button>
       )}
     </div>

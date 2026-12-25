@@ -9,8 +9,8 @@
 
 import React, { useEffect, useMemo, useRef } from 'react';
 import { type ThreeEvent, useFrame } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
+import { TrackpadOrbitControls } from '../../../../core/rendering/TrackpadOrbitControls';
 import type { RealisticPlanetBody } from '../../../../core/data/starSystemData';
 import type { RealisticMoon } from '../../../../types/astrophysics';
 import type { PlanetarySurfaceModel, SurfaceMapLayerType } from '../data/surfaceModelData';
@@ -38,6 +38,7 @@ export interface SurfaceGlobe3DProps {
   autoSpin: boolean;
   onSelectCoords: (coords: { lat: number; lon: number }) => void;
   onDoubleClickCoords: (coords: { lat: number; lon: number }) => void;
+  onUserInteract?: () => void;
   className?: string;
 }
 
@@ -204,13 +205,13 @@ const CoordPinBeacon: React.FC<{ coords: { lat: number; lon: number } }> = ({ co
     coreGeo: new THREE.SphereGeometry(0.017, 14, 14),
     ringGeo: new THREE.RingGeometry(0.028, 0.04, 32),
     spireGeo: new THREE.CylinderGeometry(0.0025, 0.006, 0.09, 8, 1, true),
-    coreMat: new THREE.MeshBasicMaterial({ color: '#38bdf8', depthWrite: false }),
+    coreMat: new THREE.MeshBasicMaterial({ color: '#58c4ff', depthWrite: false }),
     ringMat: new THREE.MeshBasicMaterial({
-      color: '#7dd3fc', transparent: true, opacity: 0.85,
+      color: '#f5b84c', transparent: true, opacity: 0.9,
       blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
     }),
     spireMat: new THREE.MeshBasicMaterial({
-      color: '#38bdf8', transparent: true, opacity: 0.55,
+      color: '#58c4ff', transparent: true, opacity: 0.6,
       blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
     }),
   }), []);
@@ -237,7 +238,7 @@ interface GlobeSceneProps extends Omit<SurfaceGlobe3DProps, 'className'> {
 const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   surfaceModel, baseMapPixels, layerWidth, layerHeight,
   planet, moon, activeLayer, showCloudsOverlay,
-  selectedCoords, lightingPreset, autoSpin, onSelectCoords, onDoubleClickCoords,
+  selectedCoords, lightingPreset, autoSpin, onSelectCoords, onDoubleClickCoords, onUserInteract,
 }) => {
   const spinGroupRef = useRef<THREE.Group | null>(null);
   const planetMeshRef = useRef<THREE.Mesh | null>(null);
@@ -414,7 +415,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
         )}
       </group>
 
-      <OrbitControls
+      <TrackpadOrbitControls
         enableDamping
         dampingFactor={0.07}
         enablePan={false}
@@ -422,6 +423,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
         maxDistance={hasRings ? 7.0 : 5.5}
         rotateSpeed={0.65}
         zoomSpeed={0.85}
+        onInteract={onUserInteract}
       />
     </>
   );

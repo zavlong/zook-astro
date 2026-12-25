@@ -325,8 +325,8 @@ export const GalaxyHudOverlays: React.FC<GalaxyHudOverlaysProps> = ({
 
       {/* High Zoom Threshold Pill */}
       {zoom >= 1.6 && selectedSector && !isEnteringSector && (
-        <div className="zk-overlay-panel absolute top-16 left-1/2 -translate-x-1/2 px-3 py-1.5 text-[11px] font-mono text-ink flex items-center gap-2 pointer-events-none z-20">
-          <Sparkles className="size-3.5 text-accent" aria-hidden />
+        <div className="zk-hud-pill absolute top-[calc(var(--zk-hud-inset)+var(--zk-toolbar-h)+12px)] left-1/2 -translate-x-1/2 text-[11px] text-ink pointer-events-none z-20">
+          <Sparkles className="size-3.5 text-solar" aria-hidden />
           <span>
             Zoom further or double-click to enter Sector <strong>{selectedSector.coord}</strong>
           </span>

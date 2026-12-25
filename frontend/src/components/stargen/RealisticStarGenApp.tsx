@@ -5,12 +5,11 @@
 import React from 'react';
 import type { StarGenParams } from '../../core/data/starSystemData';
 import { registerHelpTour } from '../../core/help/helpTopics';
-import { useGpuBackend } from '../../core/rendering/webgpu';
 import { universeCache } from '../../core/storage/universeCache';
 import type { ArchitectSystem } from '../../types/architect';
 import type { StarSystem } from '../../types/astrophysics';
 import type { PlanetarySurfaceTarget } from '../surface/PlanetarySurfaceApp';
-import { Badge, GenerationLoadingOverlay } from '../ui';
+import { GenerationLoadingOverlay, GpuBackendBadge } from '../ui';
 import { EntityDossierRouterModal } from './modals/EntityDossierRouterModal';
 import { PreProgramStarModal } from './modals/PreProgramStarModal';
 import { SystemEditorModal } from './modals/SystemEditorModal';
@@ -81,7 +80,6 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
     onBackToSectorHex,
     onOpenSurfaceGen,
   });
-  const gpuBackend = useGpuBackend();
 
   const openPreProgramDrawer = () => {
     s.setShowParamsDrawer(false);
@@ -243,9 +241,7 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
 
       {showUI && s.mapMode !== 'orrery3d' && (
         <div className="pointer-events-none absolute bottom-[var(--zk-hud-inset)] right-[var(--zk-hud-inset)] z-20">
-          <Badge tone={gpuBackend.backend === 'webgpu' ? 'ok' : 'warn'} dot>
-            {gpuBackend.backend === 'webgpu' ? 'WebGPU' : 'WebGL2'}
-          </Badge>
+          <GpuBackendBadge />
         </div>
       )}
 

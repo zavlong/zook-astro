@@ -15,14 +15,14 @@ export const CellHudOverlays: React.FC<CellHudOverlaysProps> = React.memo(
     const atpPct = Math.round((p.atp / Math.max(1, p.maxAtp)) * 100);
     const lightPct = Math.round(p.localLight * 100);
 
-    const leftOffset = hasBiochemOpen ? 'calc(var(--zk-drawer-w) + 24px)' : 'var(--zk-hud-inset)';
-    const rightOffset = hasEvoOpen ? 'calc(var(--zk-drawer-w) + 24px)' : 'var(--zk-hud-inset)';
+    const leftOffset = hasBiochemOpen ? 'calc(var(--zk-drawer-w) + 2 * var(--zk-hud-inset))' : 'var(--zk-hud-inset)';
+    const rightOffset = hasEvoOpen ? 'calc(var(--zk-drawer-w) + 2 * var(--zk-hud-inset))' : 'var(--zk-hud-inset)';
 
     return (
       <>
         {/* Bottom-left: vital telemetry strip */}
         <div
-          className="pointer-events-none absolute bottom-3 z-20 zk-overlay-panel px-3 py-2 flex items-center gap-4"
+          className="pointer-events-none absolute bottom-[var(--zk-hud-inset)] z-20 zk-overlay-panel zk-corner-ticks px-3 py-2 flex items-center gap-4 transition-[left] duration-[var(--zk-dur-3)] ease-[var(--zk-ease-out)]"
           style={{ left: leftOffset }}
         >
           <TelemetryStat
@@ -45,7 +45,7 @@ export const CellHudOverlays: React.FC<CellHudOverlaysProps> = React.memo(
 
         {/* Bottom-right: compact depth gauge & controls */}
         <div
-          className="pointer-events-none absolute bottom-3 z-20 zk-overlay-panel px-2.5 py-1.5 hidden md:flex items-center gap-2 text-[10px] font-mono text-ink-2"
+          className="pointer-events-none absolute bottom-[var(--zk-hud-inset)] z-20 zk-hud-pill hidden md:inline-flex text-[10px] text-ink-2 transition-[right] duration-[var(--zk-dur-3)] ease-[var(--zk-ease-out)]"
           style={{ right: rightOffset }}
         >
           <span>WASD / Click swim · R/F depth · E dash · Scroll zoom</span>

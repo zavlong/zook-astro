@@ -154,11 +154,38 @@ export function resolveHostStarForBody(
 export function sanitizeRealisticSystem(
   sys: RealisticStarSystemResult | null | undefined
 ): RealisticStarSystemResult | null {
-  if (!sys || !Array.isArray(sys.zones)) return sys ?? null;
+  if (!sys) return null;
+  if (!sys.hierarchy) {
+    sys.hierarchy = { archName: 'Single Star', stars: [], splits: [], zones: [] };
+  } else {
+    if (!Array.isArray(sys.hierarchy.stars)) sys.hierarchy.stars = [];
+    if (!Array.isArray(sys.hierarchy.splits)) sys.hierarchy.splits = [];
+    if (!Array.isArray(sys.hierarchy.zones)) sys.hierarchy.zones = [];
+  }
+  if (!Array.isArray(sys.zones)) {
+    sys.zones = [];
+    return sys;
+  }
   for (const zone of sys.zones) {
-    if (!zone || !Array.isArray(zone.bodies)) continue;
+    if (!zone) continue;
+    if (!Array.isArray(zone.bodies)) zone.bodies = [];
     for (const body of zone.bodies) {
       if (!body || body.kind !== 'planet') continue;
+      if (!Array.isArray(body.moons)) body.moons = [];
+      if (!body.gases || typeof body.gases !== 'object') body.gases = {};
+      body.e ??= 0;
+      body.gasFrac ??= 0;
+      body.iceFrac ??= 0;
+      body.rockFrac ??= 0;
+      body.greenhouseK ??= 0;
+      body.axialTiltDeg ??= 0;
+      body.rotationHours ??= 24;
+      body.orbitalPeriodDays ??= 365;
+      body.planetClass ||= 'Terrestrial World';
+      body.atmosphereType ||= 'Airless';
+      for (const m of body.moons) {
+        if (m && (!m.gases || typeof m.gases !== 'object')) m.gases = {};
+      }
       const hasEnv = body.gasFrac >= 0.015 || body.massEarth >= 12;
       const Teq = body.T_eq ?? 255;
       const Tatm = body.T_atm ?? Teq;

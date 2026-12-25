@@ -107,7 +107,7 @@ export const StarGenHeaderControls: React.FC<StarGenHeaderControlsProps> = ({
         variant="secondary"
         size="sm"
         onClick={onRollPureIMF}
-        icon={<Dices className="size-3.5 text-accent" />}
+        icon={<Dices className="size-3.5 text-solar" />}
         title="Roll random system from Kroupa/Chabrier IMF"
       >
         Roll
@@ -117,7 +117,7 @@ export const StarGenHeaderControls: React.FC<StarGenHeaderControlsProps> = ({
         variant="ghost"
         size="sm"
         onClick={onRerollKeepSliders}
-        icon={<RefreshCw className="size-3.5 text-signal" />}
+        icon={<RefreshCw className="size-3.5 text-ice" />}
         title="Re-roll with current mass, age & metallicity"
       >
         Re-Roll
@@ -217,7 +217,7 @@ export const StarGenHeaderControls: React.FC<StarGenHeaderControlsProps> = ({
         {(close) => (
           <div className="py-1">
             <PopoverItem
-              icon={<RefreshCw className="size-3.5 text-signal" />}
+              icon={<RefreshCw className="size-3.5 text-ice" />}
               onClick={() => {
                 close();
                 onRerollPlanetsOnly();
@@ -226,7 +226,7 @@ export const StarGenHeaderControls: React.FC<StarGenHeaderControlsProps> = ({
               Re-roll Planets Only
             </PopoverItem>
             <PopoverItem
-              icon={<Settings2 className="size-3.5 text-accent" />}
+              icon={<Settings2 className="size-3.5 text-solar" />}
               onClick={() => {
                 close();
                 onOpenSystemEditor();

@@ -169,7 +169,7 @@ func decodeOptionalJSON(r *http.Request, dst any) error {
 		return nil
 	}
 	defer r.Body.Close()
-	err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 4<<20)).Decode(dst)
+	err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 24<<20)).Decode(dst)
 	if err == io.EOF {
 		return nil
 	}
