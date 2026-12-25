@@ -42,11 +42,12 @@ import { OrbitalStation3D, type PlanetClaimInfo } from './OrbitalStation3D';
 import { RelativisticJetCones3D } from './RelativisticJetCones3D';
 import { getColonyCityLightConfig } from './cityLightsTextureGen';
 import { foldEffectiveObliquityDeg } from '../surface/generation/obliquityClimate';
+import { generateColonyStatusReport } from '../../../core/generation/colonyStatsGen';
 
 export type System3DCameraPreset = 'oblique' | 'top' | 'edge';
 
 export interface HoveredSystemBody {
-  kind: 'star' | 'planet' | 'moon' | 'belt';
+  kind: 'star' | 'planet' | 'moon' | 'belt' | 'station';
   name: string;
   sublabel: string;
   colorHex: string;
@@ -56,6 +57,14 @@ export interface HoveredSystemBody {
   massLabel?: string;
   radiusLabel?: string;
   badges?: string[];
+  stationStats?: {
+    population: string;
+    techLabel: string;
+    gdp: string;
+    stability: string;
+    empireName: string;
+    designation: string;
+  };
 }
 
 export interface SystemScene3DProps {
@@ -531,6 +540,8 @@ function entityMatches(a: SelectedMapEntity | null, b: SelectedMapEntity): boole
   if (a.kind === 'planet' && b.kind === 'planet')
     return a.zoneIdx === b.zoneIdx && a.bodyIdx === b.bodyIdx;
   if (a.kind === 'moon' && b.kind === 'moon')
+    return a.zoneIdx === b.zoneIdx && a.bodyIdx === b.bodyIdx && a.moonIdx === b.moonIdx;
+  if (a.kind === 'station' && b.kind === 'station')
     return a.zoneIdx === b.zoneIdx && a.bodyIdx === b.bodyIdx && a.moonIdx === b.moonIdx;
   return false;
 }
@@ -1062,6 +1073,23 @@ const MoonNode: React.FC<{
     [m.atmosphereColorHex, m.atmosphereOpacity]
   );
 
+  const moonStationReport = useMemo(() => {
+    if (!claimInfo) return null;
+    return generateColonyStatusReport({
+      claimInfo,
+      planet: parentPlanet,
+      moon: m.moon,
+      hostName: m.moon.name || `Moon ${moonIndex + 1}`,
+    });
+  }, [claimInfo, parentPlanet, m.moon, moonIndex]);
+
+  const moonStationEnt: SelectedMapEntity = {
+    kind: 'station',
+    zoneIdx: m.zoneIdx,
+    bodyIdx: m.bodyIdx,
+    moonIdx: m.moonIdx,
+  };
+
   useEffect(() => {
     registerBodyRef(`m:${m.zoneIdx}:${m.bodyIdx}:${m.moonIdx}`, groupRef.current);
     return () => {
@@ -1216,6 +1244,31 @@ const MoonNode: React.FC<{
             isPlaying={isPlaying}
             seed={m.seed}
             hostStarPosRef={hostStarPosRef}
+            registerStationRef={(g) =>
+              registerBodyRef(`stm:${m.zoneIdx}:${m.bodyIdx}:${m.moonIdx}`, g)
+            }
+            onHover={
+              moonStationReport
+                ? () =>
+                    onHoverBody({
+                      kind: 'station',
+                      name: moonStationReport.stationName,
+                      sublabel: `${moonStationReport.stationArchetype} • ${moonStationReport.hostName}`,
+                      colorHex: claimInfo.empire.color,
+                      stationStats: {
+                        population: moonStationReport.population.totalFormatted,
+                        techLabel: `Tier ${moonStationReport.tech.tierRoman} (${moonStationReport.tech.techLevel.toFixed(1)})`,
+                        gdp: moonStationReport.economy.gdpFormatted,
+                        stability: `${moonStationReport.population.stabilityPct}%`,
+                        empireName: claimInfo.empire.name,
+                        designation: claimInfo.designation,
+                      },
+                    })
+                : undefined
+            }
+            onHoverEnd={() => onHoverBody(null)}
+            onClick={() => onSelectEntity(moonStationEnt)}
+            onDoubleClick={() => onTrackEntity(moonStationEnt)}
           />
         )}
       </group>
@@ -1367,6 +1420,22 @@ const PlanetNode: React.FC<{
       }),
     [spec.moons]
   );
+
+  const planetStationReport = useMemo(() => {
+    if (!claimInfo) return null;
+    return generateColonyStatusReport({
+      claimInfo,
+      planet: spec.planet,
+      moon: null,
+      hostName: spec.label,
+    });
+  }, [claimInfo, spec.planet, spec.label]);
+
+  const planetStationEnt: SelectedMapEntity = {
+    kind: 'station',
+    zoneIdx: spec.zoneIdx,
+    bodyIdx: spec.bodyIdx,
+  };
 
   useEffect(() => {
     registerBodyRef(`p:${spec.zoneIdx}:${spec.bodyIdx}`, groupRef.current);
@@ -1545,6 +1614,31 @@ const PlanetNode: React.FC<{
             isPlaying={isPlaying}
             seed={spec.seed}
             hostStarPosRef={hostStarPosRef}
+            registerStationRef={(g) =>
+              registerBodyRef(`st:${spec.zoneIdx}:${spec.bodyIdx}`, g)
+            }
+            onHover={
+              planetStationReport
+                ? () =>
+                    onHoverBody({
+                      kind: 'station',
+                      name: planetStationReport.stationName,
+                      sublabel: `${planetStationReport.stationArchetype} • ${planetStationReport.hostName}`,
+                      colorHex: claimInfo.empire.color,
+                      stationStats: {
+                        population: planetStationReport.population.totalFormatted,
+                        techLabel: `Tier ${planetStationReport.tech.tierRoman} (${planetStationReport.tech.techLevel.toFixed(1)})`,
+                        gdp: planetStationReport.economy.gdpFormatted,
+                        stability: `${planetStationReport.population.stabilityPct}%`,
+                        empireName: claimInfo.empire.name,
+                        designation: claimInfo.designation,
+                      },
+                    })
+                : undefined
+            }
+            onHoverEnd={() => onHoverBody(null)}
+            onClick={() => onSelectEntity(planetStationEnt)}
+            onDoubleClick={() => onTrackEntity(planetStationEnt)}
           />
         )}
 
@@ -1762,6 +1856,15 @@ const CameraController: React.FC<{
       const p = z?.planets.find((pl) => pl.bodyIdx === trackedTarget.bodyIdx);
       trackedRadius =
         p?.moons.find((mn) => mn.moonIdx === trackedTarget.moonIdx)?.visualRadius ?? null;
+    } else if (trackedTarget.kind === 'station') {
+      const z = blueprint.zones.find((zn) => zn.zoneIdx === trackedTarget.zoneIdx);
+      const p = z?.planets.find((pl) => pl.bodyIdx === trackedTarget.bodyIdx);
+      if (trackedTarget.moonIdx !== undefined) {
+        const mr = p?.moons.find((mn) => mn.moonIdx === trackedTarget.moonIdx)?.visualRadius ?? null;
+        trackedRadius = mr !== null ? mr * 0.25 : null;
+      } else {
+        trackedRadius = p ? p.visualRadius * 0.25 : null;
+      }
     }
     trackZoomTargetDist.current =
       trackedRadius !== null ? Math.max(0.005, trackedRadius * 6.0) : null;
@@ -1807,6 +1910,10 @@ const CameraController: React.FC<{
           ? `p:${trackedTarget.zoneIdx}:${trackedTarget.bodyIdx}`
           : trackedTarget.kind === 'moon'
           ? `m:${trackedTarget.zoneIdx}:${trackedTarget.bodyIdx}:${trackedTarget.moonIdx}`
+          : trackedTarget.kind === 'station'
+          ? trackedTarget.moonIdx !== undefined
+            ? `stm:${trackedTarget.zoneIdx}:${trackedTarget.bodyIdx}:${trackedTarget.moonIdx}`
+            : `st:${trackedTarget.zoneIdx}:${trackedTarget.bodyIdx}`
           : '';
       const obj = bodyRefsMap.current.get(key);
       if (obj) {

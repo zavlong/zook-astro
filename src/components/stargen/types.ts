@@ -60,6 +60,12 @@ export type SelectedMapEntity =
   | {
       kind: 'split';
       splitIdx: number;
+    }
+  | {
+      kind: 'station';
+      zoneIdx: number;
+      bodyIdx: number;
+      moonIdx?: number;
     };
 
 export interface Vec2AU {

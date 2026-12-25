@@ -37,6 +37,11 @@ export interface OrbitalStation3DProps {
   isPlaying: boolean;
   seed: number;
   hostStarPosRef?: React.MutableRefObject<THREE.Vector3>;
+  onHover?: () => void;
+  onHoverEnd?: () => void;
+  onClick?: () => void;
+  onDoubleClick?: () => void;
+  registerStationRef?: (group: THREE.Group | null) => void;
 }
 
 // ============================================================================
@@ -266,6 +271,7 @@ const BIODOME_GEO = new THREE.SphereGeometry(0.30, 18, 12, 0, Math.PI * 2, 0, Ma
 const DOME_BASE_GEO = new THREE.CylinderGeometry(0.31, 0.28, 0.12, 12);
 const AGRI_ARM_GEO = new THREE.BoxGeometry(0.76, 0.048, 0.085);
 const AGRI_RING_GEO = new THREE.TorusGeometry(0.95, 0.022, 8, 36);
+const STATION_PICK_GEO = new THREE.SphereGeometry(1.45, 10, 8);
 
 const ORBIT_SEGMENTS = 64;
 const ORBIT_TILT_RAD = 0.32;
@@ -302,8 +308,20 @@ export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
     isPlaying,
     seed,
     hostStarPosRef,
+    onHover,
+    onHoverEnd,
+    onClick,
+    onDoubleClick,
+    registerStationRef,
   }) => {
     const stationGroupRef = useRef<THREE.Group | null>(null);
+
+    useEffect(() => {
+      registerStationRef?.(stationGroupRef.current);
+      return () => {
+        registerStationRef?.(null);
+      };
+    }, [registerStationRef]);
     const mainRingRef = useRef<THREE.Group | null>(null);
     const upperRingRef = useRef<THREE.Group | null>(null);
     const tmpStationWorld = useRef(new THREE.Vector3());
@@ -899,6 +917,29 @@ export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
           scale={stationScale}
         >
           {renderStationBody()}
+          {(onHover || onClick || onDoubleClick) && (
+            <mesh
+              geometry={STATION_PICK_GEO}
+              onPointerOver={(e) => {
+                e.stopPropagation();
+                onHover?.();
+              }}
+              onPointerOut={() => {
+                onHoverEnd?.();
+              }}
+              onClick={(e) => {
+                if (e.delta > 4) return;
+                e.stopPropagation();
+                onClick?.();
+              }}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                onDoubleClick?.();
+              }}
+            >
+              <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+            </mesh>
+          )}
         </group>
       </group>
     );

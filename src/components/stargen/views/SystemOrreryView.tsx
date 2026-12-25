@@ -52,6 +52,7 @@ import type {
   SectorEmpire,
   ColonyDesignation,
 } from '../../../core/generation/empireGen';
+import { generateColonyStatusReport } from '../../../core/generation/colonyStatsGen';
 import type { PlanetarySurfaceTarget } from '../../surface/PlanetarySurfaceApp';
 import {
   SystemHierarchyPanel,
@@ -2671,8 +2672,14 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                                             const mStX = mxPos + Math.cos(mStAng) * mStR;
                                             const mStY = myPos + Math.sin(mStAng) * mStR * 0.55;
                                             const mCap = moonClaimInfo.designation === 'Capital';
+                                            const mRep = generateColonyStatusReport({
+                                              claimInfo: moonClaimInfo,
+                                              planet: b,
+                                              moon: m,
+                                              hostName: m.name || `Moon ${mIdx + 1}`,
+                                            });
                                             return (
-                                              <g className="pointer-events-none">
+                                              <g>
                                                 <circle
                                                   cx={mxPos}
                                                   cy={myPos}
@@ -2681,8 +2688,23 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                                                   stroke={moonClaimInfo.empire.color}
                                                   strokeWidth={1.3}
                                                   strokeDasharray={mCap ? undefined : '2,1.5'}
+                                                  className="pointer-events-none"
                                                 />
-                                                <g transform={`translate(${mStX.toFixed(1)}, ${mStY.toFixed(1)})`}>
+                                                <g
+                                                  transform={`translate(${mStX.toFixed(1)}, ${mStY.toFixed(1)})`}
+                                                  className="cursor-pointer"
+                                                  onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setSelectedEntity({
+                                                      kind: 'station',
+                                                      zoneIdx: zIdx,
+                                                      bodyIdx: bIdx,
+                                                      moonIdx: mIdx,
+                                                    });
+                                                  }}
+                                                >
+                                                  <title>{`${mRep.stationName} (${mRep.designation}) • ${moonClaimInfo.empire.name}\nPop: ${mRep.population.totalFormatted} • Tech: Tier ${mRep.tech.tierRoman} (${mRep.tech.techLevel.toFixed(1)}) • GDP: ${mRep.economy.gdpFormatted}`}</title>
+                                                  <circle r={4.2} fill="transparent" />
                                                   <line x1={-2.8} y1={0} x2={2.8} y2={0} stroke="#38bdf8" strokeWidth={0.9} />
                                                   <circle r={mCap ? 1.9 : 1.5} fill="#0f172a" stroke={moonClaimInfo.empire.color} strokeWidth={0.9} />
                                                   <circle r={0.65} fill={mCap ? '#fbbf24' : '#e2e8f0'} />
@@ -2809,8 +2831,14 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                                     const stY = pProj.y + Math.sin(stAngle) * stRy;
                                     const stIsCap = claimInfo.designation === 'Capital';
                                     const stCol = claimInfo.empire.color;
+                                    const pRep = generateColonyStatusReport({
+                                      claimInfo,
+                                      planet: b,
+                                      moon: null,
+                                      hostName: `Planet #${bIdx + 1}`,
+                                    });
                                     return (
-                                      <g className="pointer-events-none">
+                                      <g>
                                         <circle
                                           cx={pProj.x}
                                           cy={pProj.y}
@@ -2820,6 +2848,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                                           strokeWidth={2.0}
                                           strokeDasharray={stIsCap ? undefined : '3,2'}
                                           opacity={0.9}
+                                          className="pointer-events-none"
                                         />
                                         <ellipse
                                           cx={pProj.x}
@@ -2832,10 +2861,22 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                                           strokeDasharray="2,2"
                                           opacity={0.5}
                                           transform={`rotate(-18 ${pProj.x.toFixed(1)} ${pProj.y.toFixed(1)})`}
+                                          className="pointer-events-none"
                                         />
                                         <g
                                           transform={`translate(${pProj.x.toFixed(1)}, ${pProj.y.toFixed(1)}) rotate(-18) translate(${(stX - pProj.x).toFixed(1)}, ${(stY - pProj.y).toFixed(1)})`}
+                                          className="cursor-pointer"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            setSelectedEntity({
+                                              kind: 'station',
+                                              zoneIdx: zIdx,
+                                              bodyIdx: bIdx,
+                                            });
+                                          }}
                                         >
+                                          <title>{`${pRep.stationName} (${pRep.designation}) • ${claimInfo.empire.name}\nPop: ${pRep.population.totalFormatted} • Tech: Tier ${pRep.tech.tierRoman} (${pRep.tech.techLevel.toFixed(1)}) • GDP: ${pRep.economy.gdpFormatted}`}</title>
+                                          <circle r={6.0} fill="transparent" />
                                           <line x1={-4.2} y1={0} x2={4.2} y2={0} stroke="#38bdf8" strokeWidth={1.1} />
                                           <circle r={stIsCap ? 2.6 : 2.1} fill="#0f172a" stroke={stCol} strokeWidth={1.1} />
                                           <circle r={0.9} fill={stIsCap ? '#fbbf24' : '#e2e8f0'} />

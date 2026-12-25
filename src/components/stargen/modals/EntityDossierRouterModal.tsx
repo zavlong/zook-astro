@@ -9,6 +9,7 @@ import { StarDossierModal } from './StarDossierModal';
 import { BinarySplitModal } from './BinarySplitModal';
 import { BeltDossierModal } from './BeltDossierModal';
 import { PlanetDossierModal } from './PlanetDossierModal';
+import { ColonyStatusModal } from './ColonyStatusModal';
 import {
   SectorEmpire,
   ColonyDesignation,
@@ -132,6 +133,63 @@ export const EntityDossierRouterModal: React.FC<EntityDossierRouterModalProps> =
           }
         }}
         onOpenSurfaceGen={onOpenSurfaceGen}
+      />
+    );
+  }
+
+  // 5. Orbital Station / Colony Status Modal
+  if (selectedEntity.kind === 'station') {
+    const zone = systemResult.zones[selectedEntity.zoneIdx];
+    const hostPlanet = zone?.bodies[selectedEntity.bodyIdx] as RealisticPlanetBody | undefined;
+    if (!hostPlanet || hostPlanet.kind !== 'planet') return null;
+    const moonIdx = selectedEntity.moonIdx;
+    const activeMoon = moonIdx !== undefined ? hostPlanet.moons[moonIdx] || null : null;
+    const claimInfo = getPlanetClaimInfo
+      ? getPlanetClaimInfo(hostPlanet, selectedEntity.zoneIdx, selectedEntity.bodyIdx, moonIdx)
+      : null;
+    if (!claimInfo) return null;
+    const hostName = activeMoon
+      ? `Planet #${selectedEntity.bodyIdx + 1} ${activeMoon.name}`
+      : `Planet #${selectedEntity.bodyIdx + 1} (${hostPlanet.planetClass})`;
+
+    return (
+      <ColonyStatusModal
+        claimInfo={claimInfo}
+        planet={hostPlanet}
+        moon={activeMoon}
+        hostName={hostName}
+        onTrackStation={() => onTrackInOrrery?.(selectedEntity)}
+        onSelectHostWorld={() => {
+          if (moonIdx !== undefined) {
+            onSelectEntity({
+              kind: 'moon',
+              zoneIdx: selectedEntity.zoneIdx,
+              bodyIdx: selectedEntity.bodyIdx,
+              moonIdx,
+            });
+          } else {
+            onSelectEntity({
+              kind: 'planet',
+              zoneIdx: selectedEntity.zoneIdx,
+              bodyIdx: selectedEntity.bodyIdx,
+            });
+          }
+        }}
+        onChangeDesignation={
+          onToggleClaimPlanet
+            ? (newDes) => {
+                onToggleClaimPlanet(
+                  hostPlanet,
+                  selectedEntity.zoneIdx,
+                  selectedEntity.bodyIdx,
+                  newDes,
+                  claimInfo.empire.id,
+                  moonIdx
+                );
+              }
+            : undefined
+        }
+        onClose={onClose}
       />
     );
   }

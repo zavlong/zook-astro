@@ -155,6 +155,15 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
       const m = p?.moons.find((mn) => mn.moonIdx === trackedTarget.moonIdx);
       return m?.moon.name || 'Moon';
     }
+    if (trackedTarget.kind === 'station') {
+      const z = blueprint.zones[trackedTarget.zoneIdx];
+      const p = z?.planets.find((pl) => pl.bodyIdx === trackedTarget.bodyIdx);
+      if (trackedTarget.moonIdx !== undefined) {
+        const m = p?.moons.find((mn) => mn.moonIdx === trackedTarget.moonIdx);
+        return `Station (${m?.moon.name || 'Moon'})`;
+      }
+      return `Station (${p?.label || 'Planet'})`;
+    }
     return null;
   }, [trackedTarget, blueprint]);
 

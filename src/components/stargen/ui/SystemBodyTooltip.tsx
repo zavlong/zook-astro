@@ -100,48 +100,89 @@ export const SystemBodyTooltip: React.FC<SystemBodyTooltipProps> = React.memo(
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] border-t border-slate-800/90 pt-1.5">
-          {typeof body.distanceAU === 'number' && (
-            <div className="flex justify-between">
-              <span className="text-slate-500">Orbit</span>
-              <span className="text-cyan-200">{body.distanceAU.toFixed(2)} AU</span>
-            </div>
-          )}
-          {typeof body.periodDays === 'number' && (
-            <div className="flex justify-between">
-              <span className="text-slate-500">Period</span>
-              <span className="text-slate-200">
-                {body.periodDays >= 730
-                  ? `${(body.periodDays / 365.25).toFixed(1)} yr`
-                  : `${Math.round(body.periodDays)} d`}
+        {body.kind === 'station' && body.stationStats ? (
+          <>
+            <div className="flex flex-wrap gap-1 mb-2 text-[9.5px]">
+              <span
+                className="px-1.5 py-0.2 rounded-full border bg-slate-900/90"
+                style={{ borderColor: `${body.colorHex}80`, color: body.colorHex }}
+              >
+                {body.stationStats.empireName}
+              </span>
+              <span className="px-1.5 py-0.2 rounded-full border bg-amber-950/70 text-amber-200 border-amber-700/60">
+                {body.stationStats.designation}
               </span>
             </div>
-          )}
-          {typeof body.tempK === 'number' && (
-            <div className="flex justify-between">
-              <span className="text-slate-500">Temp</span>
-              <span className="text-amber-200">
-                {Math.round(body.tempK)} K ({tempC}°C)
-              </span>
-            </div>
-          )}
-          {body.massLabel && (
-            <div className="flex justify-between">
-              <span className="text-slate-500">Mass</span>
-              <span className="text-slate-100">{body.massLabel}</span>
-            </div>
-          )}
-          {body.radiusLabel && (
-            <div className="flex justify-between">
-              <span className="text-slate-500">Radius</span>
-              <span className="text-indigo-200">{body.radiusLabel}</span>
-            </div>
-          )}
-        </div>
 
-        <div className="mt-1.5 pt-1 border-t border-slate-800/70 text-[9.5px] text-slate-500 font-sans text-center">
-          Click: dossier &bull; Dbl-click: track
-        </div>
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] border-t border-slate-800/90 pt-1.5">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Pop</span>
+                <span className="text-emerald-300 font-semibold">{body.stationStats.population}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Tech</span>
+                <span className="text-cyan-300 font-semibold">{body.stationStats.techLabel}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">GDP</span>
+                <span className="text-amber-200 font-semibold">{body.stationStats.gdp}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Stab</span>
+                <span className="text-violet-200 font-semibold">{body.stationStats.stability}</span>
+              </div>
+            </div>
+
+            <div className="mt-1.5 pt-1 border-t border-slate-800/70 text-[9.5px] text-slate-500 font-sans text-center">
+              Click: colony status &bull; Dbl-click: track station
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] border-t border-slate-800/90 pt-1.5">
+              {typeof body.distanceAU === 'number' && (
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Orbit</span>
+                  <span className="text-cyan-200">{body.distanceAU.toFixed(2)} AU</span>
+                </div>
+              )}
+              {typeof body.periodDays === 'number' && (
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Period</span>
+                  <span className="text-slate-200">
+                    {body.periodDays >= 730
+                      ? `${(body.periodDays / 365.25).toFixed(1)} yr`
+                      : `${Math.round(body.periodDays)} d`}
+                  </span>
+                </div>
+              )}
+              {typeof body.tempK === 'number' && (
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Temp</span>
+                  <span className="text-amber-200">
+                    {Math.round(body.tempK)} K ({tempC}°C)
+                  </span>
+                </div>
+              )}
+              {body.massLabel && (
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Mass</span>
+                  <span className="text-slate-100">{body.massLabel}</span>
+                </div>
+              )}
+              {body.radiusLabel && (
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Radius</span>
+                  <span className="text-indigo-200">{body.radiusLabel}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="mt-1.5 pt-1 border-t border-slate-800/70 text-[9.5px] text-slate-500 font-sans text-center">
+              Click: dossier &bull; Dbl-click: track
+            </div>
+          </>
+        )}
       </div>
     );
   }

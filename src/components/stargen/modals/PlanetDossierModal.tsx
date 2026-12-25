@@ -1170,20 +1170,36 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
               </span>
 
               {planetClaimInfo ? (
-                <span
-                  className="px-2 py-0.5 rounded text-[10px] font-bold border"
-                  style={{
-                    color: planetClaimInfo.empire.color,
-                    borderColor: `${planetClaimInfo.empire.color}60`,
-                    backgroundColor: `${planetClaimInfo.empire.color}25`,
-                  }}
-                >
-                  {planetClaimInfo.designation === 'Capital'
-                    ? isMoon
-                      ? '👑 Capital Moon'
-                      : '👑 Capital World'
-                    : `🚩 ${planetClaimInfo.designation}`}
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSelectEntity({
+                        kind: 'station',
+                        zoneIdx: selectedEntity.zoneIdx,
+                        bodyIdx: selectedEntity.bodyIdx,
+                        moonIdx: selectedEntity.kind === 'moon' ? selectedEntity.moonIdx : undefined,
+                      })
+                    }
+                    className="px-2 py-0.5 rounded text-[10px] font-bold border bg-slate-900/90 hover:bg-slate-800 border-cyan-700/70 text-cyan-200 cursor-pointer transition"
+                  >
+                    🛰 Colony Status
+                  </button>
+                  <span
+                    className="px-2 py-0.5 rounded text-[10px] font-bold border"
+                    style={{
+                      color: planetClaimInfo.empire.color,
+                      borderColor: `${planetClaimInfo.empire.color}60`,
+                      backgroundColor: `${planetClaimInfo.empire.color}25`,
+                    }}
+                  >
+                    {planetClaimInfo.designation === 'Capital'
+                      ? isMoon
+                        ? '👑 Capital Moon'
+                        : '👑 Capital World'
+                      : `🚩 ${planetClaimInfo.designation}`}
+                  </span>
+                </div>
               ) : (
                 <span className="px-2 py-0.5 rounded text-[10px] text-slate-400 bg-slate-900 border border-slate-800">
                   Unclaimed Celestial Body

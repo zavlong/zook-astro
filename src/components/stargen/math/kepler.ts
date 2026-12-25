@@ -438,8 +438,15 @@ export function getBodyWorldPosAU(
     theta
   );
 
-  if (entity.kind === 'moon' && b.kind === 'planet' && b.moons && b.moons.length > 0) {
-    const mIdx = clamp(entity.moonIdx, 0, b.moons.length - 1);
+  const targetMoonIdx =
+    entity.kind === 'moon'
+      ? entity.moonIdx
+      : entity.kind === 'station' && entity.moonIdx !== undefined
+      ? entity.moonIdx
+      : null;
+
+  if (targetMoonIdx !== null && b.kind === 'planet' && b.moons && b.moons.length > 0) {
+    const mIdx = clamp(targetMoonIdx, 0, b.moons.length - 1);
     const mSpeed = getMoonAngularVelRadPerYr(b.moons[mIdx], mIdx);
     const mAngle =
       theta +
