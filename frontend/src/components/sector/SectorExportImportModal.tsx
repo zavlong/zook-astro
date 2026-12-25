@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Download,
   Upload,
@@ -12,13 +12,11 @@ import {
 import { SectorHexGridData } from '../../core/generation/sectorHex';
 import { SectorEmpire } from '../../core/generation/empireGen';
 import {
-  SectorExportFormatType,
-  ParsedSectorImportResult,
-  exportSectorAsZookJson,
-  exportSectorAsStellarisStaticGalaxy,
-  exportSectorAsSpaceEngineSc,
-  parseImportedSectorData,
-} from '../../core/export/sectorFormatExporters';
+  architectApi,
+  type SectorExportFormatType,
+  type ParsedSectorImportResult,
+} from '../../core/api/architectApi';
+import { downloadTextFile } from '../../core/api/exportHelpers';
 
 interface SectorExportImportModalProps {
   isOpen: boolean;
@@ -47,66 +45,76 @@ export const SectorExportImportModal: React.FC<SectorExportImportModalProps> = (
   const [exportFormat, setExportFormat] = useState<SectorExportFormatType>(defaultFormat);
   const [includeStellarisInitializers, setIncludeStellarisInitializers] = useState<boolean>(false);
 
+  const [exportPayload, setExportPayload] = useState<{
+    content: string;
+    filename: string;
+    mimeType: string;
+  }>({ content: '', filename: 'sector.json', mimeType: 'application/json' });
+  const [isExportLoading, setIsExportLoading] = useState<boolean>(false);
+  const [isImporting, setIsImporting] = useState<boolean>(false);
+
+  const [importText, setImportText] = useState<string>('');
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importSuccess, setImportSuccess] = useState<boolean>(false);
+  const [copied, setCopied] = useState<boolean>(false);
+
   useEffect(() => {
     if (isOpen) {
       setExportFormat(defaultFormat);
       setTab('export');
     }
   }, [isOpen, defaultFormat]);
-  const [importText, setImportText] = useState<string>('');
-  const [importError, setImportError] = useState<string | null>(null);
-  const [importSuccess, setImportSuccess] = useState<boolean>(false);
-  const [copied, setCopied] = useState<boolean>(false);
 
-  const exportPayload = useMemo(() => {
-    if (!isOpen) {
-      return { content: '', filename: 'sector.json', mimeType: 'application/json' };
-    }
-    const cfg = gridData.config;
-    const rawName = cfg.name || (cfg.coord ? `sector-${cfg.coord}` : `sector-${cfg.seed}`);
-    const safeSlug = rawName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || `sector-${cfg.seed}`;
-
-    if (exportFormat === 'stellaris-static-galaxy') {
-      return {
-        content: exportSectorAsStellarisStaticGalaxy(gridData, empires, includeStellarisInitializers),
-        filename: `${safeSlug}_static_galaxy.txt`,
-        mimeType: 'text/plain',
-      };
-    }
-
-    if (exportFormat === 'spaceengine-sector') {
-      return {
-        content: exportSectorAsSpaceEngineSc(gridData),
-        filename: `${safeSlug}_sector.sc`,
-        mimeType: 'text/plain',
-      };
-    }
-
-    return {
-      content: exportSectorAsZookJson(gridData, empires, activeEmpireId),
-      filename: `${safeSlug}_sector.json`,
-      mimeType: 'application/json',
+  useEffect(() => {
+    if (!isOpen || tab !== 'export') return;
+    let cancelled = false;
+    setIsExportLoading(true);
+    architectApi
+      .exportSector({
+        format: exportFormat,
+        gridData,
+        empires,
+        activeEmpireId,
+        includeSystemInitializers: includeStellarisInitializers,
+      })
+      .then((res) => {
+        if (!cancelled) {
+          setExportPayload({
+            content: res.content,
+            filename: res.filename,
+            mimeType: res.mimeType,
+          });
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setExportPayload({
+            content: `# Sector export failed: ${err instanceof Error ? err.message : String(err)}`,
+            filename: 'sector_error.txt',
+            mimeType: 'text/plain',
+          });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsExportLoading(false);
+      });
+    return () => {
+      cancelled = true;
     };
-  }, [isOpen, gridData, empires, activeEmpireId, exportFormat, includeStellarisInitializers]);
+  }, [isOpen, tab, gridData, empires, activeEmpireId, exportFormat, includeStellarisInitializers]);
 
   if (!isOpen) return null;
 
   const handleCopyExport = () => {
     if (!exportPayload.content) return;
-    navigator.clipboard.writeText(exportPayload.content);
+    void navigator.clipboard.writeText(exportPayload.content);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
 
   const handleDownloadExport = () => {
     if (!exportPayload.content) return;
-    const blob = new Blob([exportPayload.content], { type: exportPayload.mimeType });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = exportPayload.filename;
-    link.click();
-    URL.revokeObjectURL(url);
+    downloadTextFile(exportPayload.content, exportPayload.filename, exportPayload.mimeType);
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -126,18 +134,27 @@ export const SectorExportImportModal: React.FC<SectorExportImportModalProps> = (
     e.target.value = '';
   };
 
-  const handleApplyImport = () => {
+  const handleApplyImport = async () => {
+    setIsImporting(true);
+    setImportError(null);
     try {
-      const result = parseImportedSectorData(importText);
-      setImportError(null);
+      const res = await architectApi.importStellaris({
+        script: importText,
+        mode: 'sector',
+      });
+      if (!res.sectorImport) {
+        throw new Error('Server returned empty sector import payload.');
+      }
       setImportSuccess(true);
       setTimeout(() => {
-        onImportSector(result);
+        onImportSector(res.sectorImport!);
         setImportSuccess(false);
         onClose();
-      }, 350);
+      }, 300);
     } catch (err) {
       setImportError(`Sector import failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setIsImporting(false);
     }
   };
 
@@ -150,7 +167,6 @@ export const SectorExportImportModal: React.FC<SectorExportImportModalProps> = (
         className="bg-[#0e131d] border border-[#2a3852] rounded-2xl max-w-4xl w-full p-5 flex flex-col gap-3.5 shadow-2xl text-slate-100"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Modal Header */}
         <div className="flex flex-wrap justify-between items-center gap-2 pb-3 border-b border-[#2a3852]">
           <div className="flex items-center gap-3 flex-wrap">
             <span className="text-sm font-bold uppercase text-cyan-400 font-mono flex items-center gap-1.5">
@@ -197,7 +213,8 @@ export const SectorExportImportModal: React.FC<SectorExportImportModalProps> = (
                 <button
                   type="button"
                   onClick={handleCopyExport}
-                  className="px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-[#151d2c] hover:bg-[#1e293b] border border-[#2a3852] text-emerald-300 flex items-center gap-1.5 cursor-pointer"
+                  disabled={isExportLoading || !exportPayload.content}
+                  className="px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-[#151d2c] hover:bg-[#1e293b] border border-[#2a3852] text-emerald-300 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
                   {copied ? (
                     <>
@@ -219,7 +236,8 @@ export const SectorExportImportModal: React.FC<SectorExportImportModalProps> = (
                 <button
                   type="button"
                   onClick={handleDownloadExport}
-                  className="px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-[#151d2c] hover:bg-[#1e293b] border border-[#2a3852] text-sky-300 flex items-center gap-1.5 cursor-pointer"
+                  disabled={isExportLoading || !exportPayload.content}
+                  className="px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-[#151d2c] hover:bg-[#1e293b] border border-[#2a3852] text-sky-300 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                   title={`Download ${exportPayload.filename}`}
                 >
                   <Download className="w-3.5 h-3.5" />
@@ -251,8 +269,8 @@ export const SectorExportImportModal: React.FC<SectorExportImportModalProps> = (
                 </label>
                 <button
                   type="button"
-                  onClick={handleApplyImport}
-                  disabled={!importText.trim()}
+                  onClick={() => void handleApplyImport()}
+                  disabled={isImporting || !importText.trim()}
                   className="px-3 py-1.5 rounded-lg text-xs font-mono font-semibold bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white flex items-center gap-1.5 cursor-pointer shadow"
                 >
                   {importSuccess ? (
@@ -263,7 +281,7 @@ export const SectorExportImportModal: React.FC<SectorExportImportModalProps> = (
                   ) : (
                     <>
                       <Play className="w-3.5 h-3.5" />
-                      Load Sector
+                      {isImporting ? 'Importing...' : 'Load Sector'}
                     </>
                   )}
                 </button>
@@ -280,7 +298,6 @@ export const SectorExportImportModal: React.FC<SectorExportImportModalProps> = (
           </div>
         </div>
 
-        {/* Format & Options Bar */}
         {tab === 'export' ? (
           <div className="flex flex-col gap-2 bg-[#131b2a] p-3 rounded-xl border border-[#24324b] font-mono text-xs">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -294,19 +311,16 @@ export const SectorExportImportModal: React.FC<SectorExportImportModalProps> = (
                       {
                         id: 'stellaris-static-galaxy',
                         label: 'Stellaris Static Galaxy (.txt)',
-                        badge: 'static_galaxy_scenario',
                       },
                       {
                         id: 'stargen-sector',
                         label: 'Stargen Sector (.json)',
-                        badge: 'Full Sector JSON',
                       },
                       {
                         id: 'spaceengine-sector',
                         label: 'SpaceEngine Sector (.sc)',
-                        badge: 'All Systems .sc',
                       },
-                    ] as { id: SectorExportFormatType; label: string; badge: string }[]
+                    ] as { id: SectorExportFormatType; label: string }[]
                   ).map((fmt) => (
                     <button
                       key={fmt.id}
@@ -338,29 +352,11 @@ export const SectorExportImportModal: React.FC<SectorExportImportModalProps> = (
             </div>
 
             <p className="text-[11px] text-slate-400 leading-relaxed">
-              {exportFormat === 'stellaris-static-galaxy' ? (
-                <>
-                  Exports <strong className="text-white">{gridData.config.name || 'this sector'}</strong> (
-                  {gridData.systems.length} star systems, {gridData.hyperlanes.filter((l) => !l.isEdgeLane).length}{' '}
-                  hyperlanes) in Stellaris{' '}
-                  <code className="text-cyan-300">static_galaxy_scenario = &#123; ... &#125;</code> format (
-                  <code className="text-slate-300">map/setup_scenarios/*.txt</code>). All unused Zook Astro / Stargen
-                  astrophysical data is commented out with <code className="text-amber-300"># ...</code> and preserved
-                  for lossless round-trip re-importing.
-                </>
-              ) : exportFormat === 'stargen-sector' ? (
-                <>
-                  Exports the complete sector state ({gridData.systems.length} star systems, full planetary hierarchies,
-                  hyperlanes, nebulae, and {empires.length} empires) as a native Zook Astro / Stargen{' '}
-                  <code className="text-cyan-300">.json</code> bundle.
-                </>
-              ) : (
-                <>
-                  Exports all {gridData.systems.length} star systems and their planetary bodies in SpaceEngine{' '}
-                  <code className="text-cyan-300">.sc</code> catalog syntax, with unused sector &amp; Stargen telemetry
-                  commented out (<code className="text-amber-300">// ...</code>).
-                </>
-              )}
+              {exportFormat === 'stellaris-static-galaxy'
+                ? `Exports ${gridData.config.name || 'this sector'} (${gridData.systems.length} systems, ${gridData.hyperlanes.filter((l) => !l.isEdgeLane).length} hyperlanes) via Go Architect Stellaris scenario compiler.`
+                : exportFormat === 'stargen-sector'
+                ? `Exports complete sector JSON (${gridData.systems.length} systems, ${empires.length} empires) via Go Architect service.`
+                : `Exports all ${gridData.systems.length} star systems in SpaceEngine .sc catalog syntax via Go Architect service.`}
             </p>
           </div>
         ) : (
@@ -370,11 +366,8 @@ export const SectorExportImportModal: React.FC<SectorExportImportModalProps> = (
               <span>Supports Both Stargen Sector (.json) &amp; Stellaris Static Galaxy (.txt)</span>
             </div>
             <p className="text-[11px] text-slate-400 leading-relaxed">
-              Upload or paste either a <strong className="text-slate-200">Zook / Stargen Sector JSON</strong> file or
-              any <strong className="text-cyan-300">Stellaris Static Galaxy Scenario</strong> (
-              <code className="text-slate-300">static_galaxy_scenario = &#123; system = &#123; ... &#125; add_hyperlane = &#123; ... &#125; &#125;</code>
-              ). External Stellaris static galaxies automatically map their star coordinates and hyperlanes onto the
-              sector hex grid and synthesize full realistic planetary systems for every star.
+              Imports Stargen Sector JSON or Stellaris Static Galaxy Scenario scripts via Go{' '}
+              <code className="text-slate-300">/api/architect/import/stellaris</code>.
             </p>
           </div>
         )}
@@ -388,7 +381,7 @@ export const SectorExportImportModal: React.FC<SectorExportImportModalProps> = (
         {tab === 'export' ? (
           <textarea
             readOnly
-            value={exportPayload.content}
+            value={isExportLoading ? 'Compiling sector export via Go backend...' : exportPayload.content}
             rows={18}
             className="w-full p-3 rounded-lg bg-[#080c14] border border-[#2a3852] text-[11px] font-mono text-slate-200 focus:outline-none focus:border-cyan-500"
           />
@@ -399,7 +392,7 @@ export const SectorExportImportModal: React.FC<SectorExportImportModalProps> = (
               setImportText(e.target.value);
               setImportError(null);
             }}
-            placeholder={`Paste a Stargen Sector JSON (.json) OR a Stellaris Static Galaxy scenario (.txt) here...\n\nExample Stellaris Static Galaxy:\nstatic_galaxy_scenario = {\n\tname = "Orion Spur"\n\tsystem = {\n\t\tid = "0"\n\t\tname = "Sol"\n\t\tposition = { x = 0 y = 0 }\n\t}\n\tsystem = {\n\t\tid = "1"\n\t\tname = "Alpha Centauri"\n\t\tposition = { x = -24.5 y = 18.2 }\n\t}\n\tadd_hyperlane = { from = "0" to = "1" }\n}`}
+            placeholder={`Paste a Stargen Sector JSON (.json) OR a Stellaris Static Galaxy scenario (.txt) here...`}
             rows={18}
             className="w-full p-3 rounded-lg bg-[#080c14] border border-[#2a3852] text-[11px] font-mono text-slate-200 focus:outline-none focus:border-emerald-500"
           />

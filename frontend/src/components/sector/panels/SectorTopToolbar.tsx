@@ -205,16 +205,19 @@ export const SectorTopToolbar: React.FC<SectorTopToolbarProps> = React.memo(
       const galConfig = universeCache.getActiveGalaxyConfig();
       const secCount = universeCache.getLoadedSectorCount();
       const sysCount = universeCache.getLoadedSystemCount();
-      const saved = universeCache.saveCurrentUniverse(
-        galConfig,
-        galConfig.name || `Galaxy Seed #${galConfig.seed}`,
-        `Saved from Sector ${config.name || config.coord || ''} with ${secCount} sectors and ${sysCount} systems.`
-      );
-      if (setBannerNotice) {
-        setBannerNotice(
-          `💾 Saved Universe & Galaxy (Seed #${saved.seed}) with ${secCount} sectors & ${sysCount} systems!`
-        );
-      }
+      void universeCache
+        .saveCurrentUniverseToCloud(
+          galConfig,
+          galConfig.name || `Galaxy Seed #${galConfig.seed}`,
+          `Saved from Sector ${config.name || config.coord || ''} with ${secCount} sectors and ${sysCount} systems.`
+        )
+        .then((saved) => {
+          if (setBannerNotice) {
+            setBannerNotice(
+              `💾 Saved Universe & Galaxy (Seed #${saved.seed}) with ${secCount} sectors & ${sysCount} systems!`
+            );
+          }
+        });
     };
 
     return (

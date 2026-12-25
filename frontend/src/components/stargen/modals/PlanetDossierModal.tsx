@@ -25,9 +25,13 @@ import { generatePlantEcosystem } from '../../../core/xenobiology/floraGen';
 import { generateFungiEcosystem } from '../../../core/xenobiology/fungiGen';
 import { generateColonyStatusReport } from '../../../core/generation/colonyStatsGen';
 import {
-  ExportFormatType,
-  exportSingleEntityInFormat,
-} from '../../../core/export/systemFormatExporters';
+  architectApi,
+  type ExportFormatType,
+} from '../../../core/api/architectApi';
+import {
+  buildScopedSystemForEntity,
+  downloadTextFile,
+} from '../../../core/api/exportHelpers';
 import {
   RealisticPlanetBody,
   RealisticMoon,
@@ -108,8 +112,60 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
   const [activeTab, setActiveTab] = useState<'overview' | 'surface'>('overview');
   const [showExportPanel, setShowExportPanel] = useState(false);
   const [exportFormat, setExportFormat] = useState<ExportFormatType>('spaceengine');
+  const [exportedPayload, setExportedPayload] = useState<{
+    content: string;
+    filename: string;
+    mimeType: string;
+  }>({ content: '', filename: 'world.txt', mimeType: 'text/plain' });
+  const [isExportLoading, setIsExportLoading] = useState(false);
   const [copiedExport, setCopiedExport] = useState(false);
   const [aiGenTarget, setAiGenTarget] = useState<AiImageTarget | null>(null);
+
+  useEffect(() => {
+    if (!showExportPanel) return;
+    const { scopedSystem, singleEntityJson, safeSlug } = buildScopedSystemForEntity(
+      systemResult,
+      selectedEntity.zoneIdx,
+      selectedEntity.bodyIdx,
+      selectedEntity.kind === 'moon' ? selectedEntity.moonIdx : null
+    );
+    if (exportFormat === 'stargen') {
+      setExportedPayload({
+        content: singleEntityJson,
+        filename: `stargen-${safeSlug}.json`,
+        mimeType: 'application/json',
+      });
+      return;
+    }
+    let cancelled = false;
+    setIsExportLoading(true);
+    architectApi
+      .exportSystem({ format: exportFormat, system: scopedSystem })
+      .then((res) => {
+        if (!cancelled) {
+          setExportedPayload({
+            content: res.content,
+            filename: `${safeSlug}.${exportFormat === 'spaceengine' ? 'sc' : 'txt'}`,
+            mimeType: res.mimeType,
+          });
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setExportedPayload({
+            content: `# Export failed: ${err instanceof Error ? err.message : String(err)}`,
+            filename: `${safeSlug}.txt`,
+            mimeType: 'text/plain',
+          });
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setIsExportLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showExportPanel, exportFormat, systemResult, selectedEntity]);
 
   useEffect(() => {
     if (planetClaimInfo?.designation) {
@@ -603,15 +659,7 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
         </div>
 
         {/* Collapsible Multi-Format World Exporter (Stargen / SpaceEngine / Stellaris) */}
-        {showExportPanel && (() => {
-          const exported = exportSingleEntityInFormat(
-            systemResult,
-            selectedEntity.zoneIdx,
-            selectedEntity.bodyIdx,
-            selectedEntity.kind === 'moon' ? selectedEntity.moonIdx : null,
-            exportFormat
-          );
-          return (
+        {showExportPanel && (
             <div className="bg-[#0c121d] p-3.5 rounded-xl border border-emerald-700/60 flex flex-col gap-2.5 font-mono text-xs shadow-lg">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -645,31 +693,31 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
+                    disabled={isExportLoading || !exportedPayload.content}
                     onClick={() => {
-                      navigator.clipboard.writeText(exported.content);
+                      void navigator.clipboard.writeText(exportedPayload.content);
                       setCopiedExport(true);
                       setTimeout(() => setCopiedExport(false), 1800);
                     }}
-                    className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-sky-300 border border-slate-700 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-sky-300 border border-slate-700 text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
                   >
                     {copiedExport ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                     {copiedExport ? 'Copied!' : 'Copy'}
                   </button>
                   <button
                     type="button"
+                    disabled={isExportLoading || !exportedPayload.content}
                     onClick={() => {
-                      const blob = new Blob([exported.content], { type: exported.mimeType });
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement('a');
-                      a.href = url;
-                      a.download = exported.filename;
-                      a.click();
-                      URL.revokeObjectURL(url);
+                      downloadTextFile(
+                        exportedPayload.content,
+                        exportedPayload.filename,
+                        exportedPayload.mimeType
+                      );
                     }}
-                    className="px-2.5 py-1 rounded-lg bg-emerald-950 hover:bg-emerald-900 text-emerald-200 border border-emerald-700 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                    className="px-2.5 py-1 rounded-lg bg-emerald-950 hover:bg-emerald-900 text-emerald-200 border border-emerald-700 text-[11px] font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    Download {exported.filename}
+                    Download {exportedPayload.filename}
                   </button>
                 </div>
               </div>
@@ -677,18 +725,17 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
                 {exportFormat === 'stargen'
                   ? 'Raw Stargen astrophysical JSON object for this body.'
                   : exportFormat === 'spaceengine'
-                  ? 'SpaceEngine .sc script block with derived procedural Surface/Clouds/Ocean/Atmosphere/Aurora/Orbit parameters; unused Stargen telemetry and inactive blocks are commented out (//).'
-                  : 'Stellaris planet/moon initializer block with scaled size and orbit_distance; unused Stargen astrophysical fields are commented out (#).'}
+                  ? 'SpaceEngine .sc script block compiled via Go Architect backend.'
+                  : 'Stellaris planet/moon initializer block compiled via Go Architect backend.'}
               </p>
               <textarea
                 readOnly
-                value={exported.content}
+                value={isExportLoading ? 'Compiling export via Go backend...' : exportedPayload.content}
                 rows={12}
                 className="w-full p-2.5 rounded-lg bg-[#070b12] border border-slate-800 text-[11px] font-mono text-slate-200 focus:outline-none focus:border-emerald-500"
               />
             </div>
-          );
-        })()}
+        )}
 
         {/* Main World Title & Visual Banner */}
         <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-[#151d2c] p-4 rounded-xl border border-[#2a3852]">

@@ -1,5 +1,5 @@
 import React from 'react';
-import { StellarisImportConversionConfig } from '../../../core/export/stellarisScriptImporter';
+import { type StellarisImportConversionConfig } from '../../../core/api/architectApi';
 import { RealisticPlanetBody, RealisticStarSystemResult } from '../types';
 
 export type ConversionPresetKey = 'zook_native' | 'linear_30' | 'linear_20' | 'linear_50' | 'custom';

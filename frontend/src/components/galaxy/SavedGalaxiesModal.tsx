@@ -45,23 +45,26 @@ export const SavedGalaxiesModal: React.FC<SavedGalaxiesModalProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Sync saved list from universeCache on open
+  // Sync saved list from universeCache & Go cloud catalog on open
   useEffect(() => {
     if (isOpen) {
       setSavedList(universeCache.getSavedGalaxies());
       setDraftName(currentConfig.name || `Galaxy Seed #${currentConfig.seed}`);
       setDraftNotes('');
       setSaveSuccess(false);
+      void universeCache.syncGalaxiesFromCloud().then((list) => {
+        setSavedList(list);
+      });
     }
   }, [isOpen, currentConfig]);
 
   if (!isOpen) return null;
 
   // Save current galaxy with all seeds and cached sectors/systems
-  const handleSaveCurrent = (e: React.FormEvent) => {
+  const handleSaveCurrent = async (e: React.FormEvent) => {
     e.preventDefault();
     const finalName = draftName.trim() || `Galaxy Seed #${currentConfig.seed}`;
-    universeCache.saveCurrentUniverse(
+    await universeCache.saveCurrentUniverseToCloud(
       currentConfig,
       finalName,
       draftNotes.trim() || undefined,
@@ -73,10 +76,10 @@ export const SavedGalaxiesModal: React.FC<SavedGalaxiesModalProps> = ({
   };
 
   // Delete saved galaxy
-  const handleDelete = (id: string, e: React.MouseEvent) => {
+  const handleDelete = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (window.confirm('Delete this saved galaxy from your catalog?')) {
-      universeCache.deleteSavedGalaxy(id);
+      await universeCache.deleteGalaxyFromCloud(id);
       setSavedList(universeCache.getSavedGalaxies());
     }
   };

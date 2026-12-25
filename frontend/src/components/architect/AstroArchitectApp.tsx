@@ -9,7 +9,16 @@ import {
   computeRadialDistances,
   CelestialBody
 } from '../../types/architect';
-import { ARCHITECT_PRESETS, INITIAL_GALAXY_SYSTEMS, INITIAL_HYPERLANES } from '../../core/architect/presets';
+import {
+  ARCHITECT_PRESETS,
+  INITIAL_GALAXY_SYSTEMS,
+  INITIAL_HYPERLANES,
+} from '../../core/architect/presets';
+import {
+  architectApi,
+  type ArchitectProjectRecord,
+} from '../../core/api/architectApi';
+import { isUnauthorizedError } from '../../core/api/client';
 import { AstroArchitectCanvas3D } from '../canvas/AstroArchitectCanvas3D';
 import {
   STARGEN_BENCHMARK_PRESETS,
@@ -88,10 +97,45 @@ export const AstroArchitectApp: React.FC<Props> = ({
     handleSynthesizeRealisticSystem(p.sysMass, p.age, p.feh, sgMult);
   };
 
+  // Cloud Project & Server Script State
+  const [cloudProjects, setCloudProjects] = useState<ArchitectProjectRecord[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
+  const [projectNameDraft, setProjectNameDraft] = useState<string>('Custom Sector Architecture');
+  const [cloudStatusMsg, setCloudStatusMsg] = useState<string | null>(null);
+  const [serverStellarisScript, setServerStellarisScript] = useState<string>('');
+  const [isCompilingScript, setIsCompilingScript] = useState<boolean>(false);
+
   // Animation Controls
   const [simSpeed, setSimSpeed] = useState<number>(1.0);
   const [isPaused, setIsPaused] = useState<boolean>(false);
   const [copiedToast, setCopiedToast] = useState<boolean>(false);
+
+  // Hydrate presets & cloud projects (non-blocking guest preview if 401)
+  useEffect(() => {
+    let cancelled = false;
+    architectApi
+      .getPresets()
+      .then((catalog) => {
+        if (cancelled) return;
+        if (!initialSystem && catalog.presets?.sol && currentSystem.id === ARCHITECT_PRESETS.sol.id) {
+          setCurrentSystem(catalog.presets.sol);
+        }
+      })
+      .catch(() => {
+        // Keep bundled fallback presets when offline
+      });
+    architectApi
+      .listProjects(false)
+      .then((projects) => {
+        if (!cancelled) setCloudProjects(projects);
+      })
+      .catch(() => {
+        // Guest mode: ignore 401
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Resizable sidebar state
   const [sidebarWidth, setSidebarWidth] = useState<number>(480);
@@ -298,10 +342,89 @@ export const AstroArchitectApp: React.FC<Props> = ({
     });
   };
 
-  // Copy Stellaris Script
-  const stellarisScript = generateStellarisScript(computeRadialDistances(currentSystem));
+  // Compute Stellaris Script asynchronously via Go /api/architect/export/system
+  const computedSystem = computeRadialDistances(currentSystem);
+  const fallbackScript = generateStellarisScript(computedSystem);
+  const stellarisScript = serverStellarisScript || fallbackScript;
+
+  useEffect(() => {
+    if (activeTab !== 'script') return;
+    let cancelled = false;
+    setIsCompilingScript(true);
+    architectApi
+      .exportSystem({
+        format: 'architect_stellaris',
+        architectSystem: computedSystem,
+      })
+      .then((res) => {
+        if (!cancelled && res.content) {
+          setServerStellarisScript(res.content);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setServerStellarisScript('');
+      })
+      .finally(() => {
+        if (!cancelled) setIsCompilingScript(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, currentSystem]);
+
+  const handleSaveCloudProject = async () => {
+    setCloudStatusMsg(null);
+    const systemsMap: Record<string, ArchitectSystem> = {
+      [currentSystem._galaxyId || currentSystem.id]: currentSystem,
+    };
+    try {
+      let saved: ArchitectProjectRecord;
+      if (activeProjectId) {
+        saved = await architectApi.updateProject(activeProjectId, {
+          name: projectNameDraft.trim() || 'Untitled Project',
+          galaxyNodes: galaxySystems,
+          hyperlanes,
+          systems: systemsMap,
+          scalingConfig: currentSystem.scaling,
+        });
+      } else {
+        saved = await architectApi.createProject({
+          name: projectNameDraft.trim() || 'Untitled Project',
+          galaxyNodes: galaxySystems,
+          hyperlanes,
+          systems: systemsMap,
+          scalingConfig: currentSystem.scaling,
+        });
+      }
+      setActiveProjectId(saved.id);
+      setCloudProjects((prev) => [saved, ...prev.filter((p) => p.id !== saved.id)]);
+      setCloudStatusMsg(`Saved cloud project "${saved.name}".`);
+    } catch (err) {
+      if (isUnauthorizedError(err)) {
+        setCloudStatusMsg('Sign in to save Architect projects to the cloud.');
+      } else {
+        setCloudStatusMsg(err instanceof Error ? err.message : String(err));
+      }
+    }
+  };
+
+  const handleCompileCloudProject = async () => {
+    if (!activeProjectId) return;
+    setCloudStatusMsg(null);
+    try {
+      const compiled = await architectApi.compileProject(activeProjectId);
+      setServerStellarisScript(compiled.combinedScript);
+      setActiveTab('script');
+      setCloudStatusMsg(
+        `Compiled ${compiled.systemCount} systems & ${compiled.hyperlaneCount} hyperlanes via Go API.`
+      );
+    } catch (err) {
+      setCloudStatusMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const handleCopyScript = () => {
-    navigator.clipboard.writeText(stellarisScript);
+    void navigator.clipboard.writeText(stellarisScript);
     setCopiedToast(true);
     setTimeout(() => setCopiedToast(false), 2500);
   };
@@ -381,6 +504,66 @@ export const AstroArchitectApp: React.FC<Props> = ({
         {/* Tab 1: Hierarchy & Layout */}
         {activeTab === 'design' && (
           <div className="flex-1 overflow-y-auto p-3 space-y-3 font-sans text-xs custom-scrollbar">
+            {/* Cloud Architect Projects */}
+            <div className="p-2.5 rounded-lg bg-slate-900/60 border border-slate-800/80 flex flex-col gap-1.5">
+              <div className="flex items-center justify-between">
+                <label className="text-[10px] font-mono uppercase text-emerald-400 font-semibold">
+                  Cloud Project Sync
+                </label>
+                {activeProjectId && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCompileCloudProject()}
+                    className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-emerald-950/60 hover:bg-emerald-900 text-emerald-300 border border-emerald-700/60 cursor-pointer"
+                  >
+                    Compile Bundle
+                  </button>
+                )}
+              </div>
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={projectNameDraft}
+                  onChange={(e) => setProjectNameDraft(e.target.value)}
+                  placeholder="Project name..."
+                  className="flex-1 bg-slate-950 border border-slate-700/80 rounded px-2 py-1 text-xs text-white font-mono"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleSaveCloudProject()}
+                  className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10.5px] font-mono font-bold cursor-pointer"
+                >
+                  Save
+                </button>
+              </div>
+              {cloudProjects.length > 0 && (
+                <select
+                  value={activeProjectId || ''}
+                  onChange={(e) => {
+                    const proj = cloudProjects.find((p) => p.id === e.target.value);
+                    if (!proj) return;
+                    setActiveProjectId(proj.id);
+                    setProjectNameDraft(proj.name);
+                    if (proj.galaxyNodes?.length) setGalaxySystems(proj.galaxyNodes);
+                    if (proj.hyperlanes) setHyperlanes(proj.hyperlanes);
+                    const firstSys = Object.values(proj.systems || {})[0];
+                    if (firstSys) setCurrentSystem(firstSys);
+                  }}
+                  className="w-full bg-slate-950 border border-slate-700/80 rounded px-2 py-1 text-[10.5px] text-slate-200 font-mono"
+                >
+                  <option value="">-- Load Cloud Project ({cloudProjects.length}) --</option>
+                  {cloudProjects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {cloudStatusMsg && (
+                <div className="text-[10px] font-mono text-sky-300">{cloudStatusMsg}</div>
+              )}
+            </div>
+
             {/* Preset Selector */}
             <div className="p-2.5 rounded-lg bg-slate-900/60 border border-slate-800/80 flex flex-col gap-1.5">
               <label className="text-[10px] font-mono uppercase text-slate-400 font-semibold">Load Preset System</label>
@@ -922,7 +1105,9 @@ export const AstroArchitectApp: React.FC<Props> = ({
         {activeTab === 'script' && (
           <div className="flex-1 flex flex-col p-3 overflow-hidden font-mono text-xs">
             <div className="flex items-center justify-between mb-2">
-              <span className="text-[10px] text-slate-400 uppercase font-semibold">Generated Initializer</span>
+              <span className="text-[10px] text-slate-400 uppercase font-semibold">
+                Generated Initializer {isCompilingScript ? '(Syncing Go API...)' : ''}
+              </span>
               <button
                 onClick={handleCopyScript}
                 className="px-3 py-1 bg-amber-600 hover:bg-amber-500 text-white rounded text-xs font-semibold shadow flex items-center gap-1.5 transition-all"

@@ -355,29 +355,17 @@ export function createStarterLibrary(): CustomMolecule[] {
   ];
 }
 
-const SAVED_MOLECULES_STORAGE_KEY = 'zook_celldesigner_saved_molecules_v1';
+let inMemorySavedMolecules: CustomMolecule[] | null = null;
 
 export function loadSavedMolecules(): CustomMolecule[] {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      const raw = window.localStorage.getItem(SAVED_MOLECULES_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
-        }
-      }
-    }
-  } catch {}
-  return createStarterLibrary();
+  if (!inMemorySavedMolecules || inMemorySavedMolecules.length === 0) {
+    inMemorySavedMolecules = createStarterLibrary();
+  }
+  return inMemorySavedMolecules;
 }
 
 export function persistSavedMolecules(list: CustomMolecule[]): void {
-  try {
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.setItem(SAVED_MOLECULES_STORAGE_KEY, JSON.stringify(list));
-    }
-  } catch {}
+  inMemorySavedMolecules = list.length > 0 ? list : createStarterLibrary();
 }
 
 export function getAtomBondOrderSum(mol: CustomMolecule, atomId: number): number {

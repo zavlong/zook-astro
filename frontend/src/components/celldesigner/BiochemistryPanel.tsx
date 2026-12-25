@@ -11,6 +11,11 @@ import {
   ElementSymbol,
   persistSavedMolecules,
 } from '../../core/celldesigner/customMolecule';
+import {
+  cellDesignerApi,
+  toCustomMolecule,
+  toMoleculeInput,
+} from '../../core/api/cellDesignerApi';
 import { BuilderToolMode, CustomMoleculePanel } from './CustomMoleculePanel';
 import { MoleculeDesignerPanel } from './MoleculeDesignerPanel';
 import { ProteinDesignerPanel } from './ProteinDesignerPanel';
@@ -183,6 +188,15 @@ export const BiochemistryPanel: React.FC<BiochemistryPanelProps> = React.memo(
               const nextLib = [savedCopy, ...config.moleculeLibrary];
               persistSavedMolecules(nextLib);
               onChangeConfig({ ...config, customMolecule: savedCopy, moleculeLibrary: nextLib });
+              void cellDesignerApi
+                .createMolecule(toMoleculeInput(savedCopy))
+                .then((rec) => {
+                  const synced = toCustomMolecule(rec);
+                  const updatedLib = nextLib.map((m) => (m.id === savedCopy.id ? synced : m));
+                  persistSavedMolecules(updatedLib);
+                  onChangeConfig({ ...config, customMolecule: synced, moleculeLibrary: updatedLib });
+                })
+                .catch(() => {});
             }}
             onRemoveFromLibrary={(id: string) => {
               const nextLib = config.moleculeLibrary.filter((m) => m.id !== id);
@@ -191,6 +205,9 @@ export const BiochemistryPanel: React.FC<BiochemistryPanelProps> = React.memo(
               const nextCurrent =
                 config.customMolecule.id === id ? nextLib[0] : config.customMolecule;
               onChangeConfig({ ...config, customMolecule: nextCurrent, moleculeLibrary: nextLib });
+              if (/^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(id)) {
+                void cellDesignerApi.deleteMolecule(id).catch(() => {});
+              }
             }}
             onSelectFromLibrary={(mol) => onChangeConfig({ ...config, customMolecule: mol })}
             onCreateNewMolecule={(role: CustomMoleculeRole) => {
@@ -202,6 +219,15 @@ export const BiochemistryPanel: React.FC<BiochemistryPanelProps> = React.memo(
                 customMolecule: fresh,
                 moleculeLibrary: nextLib,
               });
+              void cellDesignerApi
+                .createMolecule(toMoleculeInput(fresh))
+                .then((rec) => {
+                  const synced = toCustomMolecule(rec);
+                  const updatedLib = nextLib.map((m) => (m.id === fresh.id ? synced : m));
+                  persistSavedMolecules(updatedLib);
+                  onChangeConfig({ ...config, customMolecule: synced, moleculeLibrary: updatedLib });
+                })
+                .catch(() => {});
             }}
             onSelectElement={onSelectElement}
             onSelectBondOrder={onSelectBondOrder}

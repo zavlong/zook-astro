@@ -23,7 +23,13 @@ import {
 import {
   attachAtomToTarget,
   ElementSymbol,
+  persistSavedMolecules,
 } from '../../core/celldesigner/customMolecule';
+import {
+  cellDesignerApi,
+  toCustomMolecule,
+  toMoleculeInput,
+} from '../../core/api/cellDesignerApi';
 import { getOrganelleUpgradeCost, ORGANELLE_CATALOG } from '../../core/celldesigner/organelles';
 import { BuilderToolMode } from './CustomMoleculePanel';
 import {
@@ -81,8 +87,42 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
   );
   const [hasPendingEvolution, setHasPendingEvolution] = useState(false);
 
-  const forceHudUpdate = useCallback(() => {
-    setHudTick((t) => (t + 1) % 100000);
+  // Hydrate saved molecules & loadouts from Go API when authenticated (guest falls back to starter library)
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [molecules, loadouts] = await Promise.all([
+          cellDesignerApi.listMolecules({ scope: 'all' }),
+          cellDesignerApi.listLoadouts({ scope: 'mine' }),
+        ]);
+        if (cancelled) return;
+        if (molecules.length > 0) {
+          const converted = molecules.map(toCustomMolecule);
+          persistSavedMolecules(converted);
+          setDraftConfig((prev) => ({
+            ...prev,
+            moleculeLibrary: converted,
+            customMolecule: converted[0] || prev.customMolecule,
+          }));
+        }
+        if (loadouts.length > 0) {
+          const latest = loadouts[0];
+          const cfg = latest.config as Partial<BiochemistryConfig>;
+          if (cfg && typeof cfg === 'object') {
+            setDraftConfig((prev) => ({ ...prev, ...cfg }));
+          }
+          if (Array.isArray(latest.organelles) && latest.organelles.length > 0) {
+            setDraftOrganelles(latest.organelles);
+          }
+        }
+      } catch {
+        // Guest or offline mode: keep in-memory starter library
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Main physics/simulation loop
@@ -162,13 +202,30 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
     p.localVentIntensity
   );
 
+  const forceHudUpdate = useCallback(() => {
+    setHudTick((t) => (t + 1) % 100000);
+  }, []);
+
+  const syncMoleculeChangeToCloud = useCallback((next: BiochemistryConfig, prev: BiochemistryConfig) => {
+    if (next.customMolecule !== prev.customMolecule && next.customMolecule.atoms.length > 0) {
+      const mol = next.customMolecule;
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(mol.id);
+      if (isUuid) {
+        void cellDesignerApi.updateMolecule(mol.id, toMoleculeInput(mol)).catch(() => {});
+      }
+    }
+  }, []);
+
   const handleChangeConfig = useCallback(
     (next: BiochemistryConfig) => {
-      setDraftConfig(next);
+      setDraftConfig((prev) => {
+        syncMoleculeChangeToCloud(next, prev);
+        return next;
+      });
       setHasPendingEvolution(true);
       forceHudUpdate();
     },
-    [forceHudUpdate]
+    [forceHudUpdate, syncMoleculeChangeToCloud]
   );
 
   const handleSelectSolvent = useCallback(
@@ -255,6 +312,14 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ onGoHome }) =>
     if (triggerMitosis(worldRef.current, draftConfig, draftOrganelles)) {
       setHasPendingEvolution(false);
       forceHudUpdate();
+      void cellDesignerApi
+        .createLoadout({
+          name: `Gen ${worldRef.current.player.generation} (${draftConfig.solvent})`,
+          solvent: draftConfig.solvent,
+          config: draftConfig,
+          organelles: draftOrganelles,
+        })
+        .catch(() => {});
     }
   }, [draftConfig, draftOrganelles, forceHudUpdate]);
 

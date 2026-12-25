@@ -48,9 +48,12 @@ import {
   saveEmpiresForSector,
   type SectorEmpire,
 } from '../../core/generation/empireGen';
-import { downloadEmpiresJSON } from '../../core/export/empireExporter';
+import { downloadEmpiresBackup } from '../../core/api/exportHelpers';
 import { autoGenerateCivilizationsForSector } from '../../core/generation/autoCivilizationGen';
-import { ParsedSectorImportResult } from '../../core/export/sectorFormatExporters';
+import { type ParsedSectorImportResult } from '../../core/api/architectApi';
+import { empiresApi, type EmpireExportBackup } from '../../core/api/empiresApi';
+import { sectorsApi } from '../../core/api/sectorsApi';
+import { createGalaxyRealtimeClient } from '../../core/api/realtimeClient';
 import { universeCache, SavedGalaxy } from '../../core/storage/universeCache';
 import { GenerationLoadingOverlay, yieldToMainThread } from '../ui/GenerationLoadingOverlay';
 import { GalaxyTopToolbar } from './panels/GalaxyTopToolbar';
@@ -453,8 +456,16 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
   }, [compactEmpires.length, compactEmpireSeed, config.columns, config.rows, showTransientNotice]);
 
   const handleExportCompactEmpires = useCallback(() => {
-    downloadEmpiresJSON(compactEmpireSeed);
-    showTransientNotice('💾 Downloaded alien empires backup JSON.');
+    void downloadEmpiresBackup(
+      compactEmpireSeed,
+      universeCache.getActiveCloudGalaxyId()
+    ).then((src) => {
+      showTransientNotice(
+        src === 'cloud'
+          ? '💾 Downloaded cloud alien empires backup JSON.'
+          : '💾 Downloaded session alien empires backup JSON.'
+      );
+    });
   }, [compactEmpireSeed, showTransientNotice]);
 
   const handleImportCompactEmpiresFile = useCallback(
@@ -470,6 +481,12 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
             const loaded = loadEmpiresForSector(compactEmpireSeed, config.columns, config.rows);
             setCompactEmpires(loaded.empires);
             setActiveCompactEmpireId(loaded.activeEmpireId);
+            try {
+              const parsed = JSON.parse(content) as EmpireExportBackup;
+              void empiresApi.importEmpires(parsed).catch(() => {});
+            } catch {
+              // Ignore cloud sync errors in guest mode
+            }
             showTransientNotice('✅ Successfully restored empires from backup file!');
           } else {
             showTransientNotice('❌ Invalid empires JSON backup file.');
@@ -799,26 +816,38 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
     setSelectedSector(core || galaxyData.sectors[0] || null);
   }, [galaxyData, sectorByCoordMap]);
 
-  // Custom Sector Names map (persisted in localStorage by galaxy seed)
-  const [customSectorNames, setCustomSectorNames] = useState<Record<string, string>>(() => {
-    if (typeof window === 'undefined') return {};
-    try {
-      const raw = localStorage.getItem(`zook_sector_names_${config.seed}`);
-      return raw ? JSON.parse(raw) : {};
-    } catch {
-      return {};
-    }
-  });
+  // Custom Sector Names map (in-memory + cloud sector rename sync)
+  const [customSectorNames, setCustomSectorNames] = useState<Record<string, string>>(() =>
+    universeCache.getSectorNamesForSeed(config.seed)
+  );
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    try {
-      const raw = localStorage.getItem(`zook_sector_names_${config.seed}`);
-      setCustomSectorNames(raw ? JSON.parse(raw) : {});
-    } catch {
-      setCustomSectorNames({});
-    }
+    setCustomSectorNames(universeCache.getSectorNamesForSeed(config.seed));
   }, [config.seed]);
+
+  // Realtime SSE subscription & presence heartbeat when a cloud galaxy is active
+  const activeCloudGalaxyId = universeCache.getActiveCloudGalaxyId();
+  useEffect(() => {
+    if (!activeCloudGalaxyId) return;
+    const rt = createGalaxyRealtimeClient(activeCloudGalaxyId, {
+      view: galaxyMode === 'compact' ? 'galaxy-compact' : 'galaxy',
+      coord: selectedSector?.coord,
+    });
+    rt.on('sector.renamed', (msg) => {
+      const p = msg.payload as { coord?: string; customName?: string } | undefined;
+      if (p?.coord && p?.customName) {
+        universeCache.setSectorNameForSeed(config.seed, p.coord, p.customName);
+        setCustomSectorNames(universeCache.getSectorNamesForSeed(config.seed));
+      }
+    });
+    rt.on('galaxy.updated', () => {
+      void universeCache.syncGalaxiesFromCloud();
+    });
+    rt.connect();
+    return () => {
+      rt.close();
+    };
+  }, [activeCloudGalaxyId, config.seed, galaxyMode]);
 
   const [isEditingSectorName, setIsEditingSectorName] = useState<boolean>(false);
   const [sectorNameDraft, setSectorNameDraft] = useState<string>('');
@@ -834,12 +863,13 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
     if (!selectedSector) return;
     const trimmed = sectorNameDraft.trim();
     const finalName = trimmed || selectedSector.name;
-    const updated = { ...customSectorNames, [selectedSector.coord]: finalName };
-    setCustomSectorNames(updated);
-    try {
-      localStorage.setItem(`zook_sector_names_${config.seed}`, JSON.stringify(updated));
-    } catch (e) {
-      console.warn('Failed to save custom sector name:', e);
+    universeCache.setSectorNameForSeed(config.seed, selectedSector.coord, finalName);
+    setCustomSectorNames(universeCache.getSectorNamesForSeed(config.seed));
+    if (activeCloudGalaxyId) {
+      void sectorsApi
+        .getGalaxySectorByCoord(activeCloudGalaxyId, selectedSector.coord)
+        .then((bundle) => sectorsApi.renameSector(bundle.sector.id, finalName))
+        .catch(() => {});
     }
     setIsEditingSectorName(false);
   };
@@ -1091,17 +1121,20 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
     const secCount = universeCache.getLoadedSectorCount();
     const sysCount = universeCache.getLoadedSystemCount();
     const finalName = config.name || `Galaxy Seed #${config.seed}`;
-    const saved = universeCache.saveCurrentUniverse(
-      { ...config, name: finalName },
-      finalName,
-      `Saved with ${secCount} cached sectors and ${sysCount} star systems.`,
-      galaxyData.stats
-    );
-    setSaveCatalogVersion((v) => v + 1);
-    setSaveBanner(
-      `💾 Saved "${saved.name}" (Seed #${saved.seed}) with ${secCount} cached sectors & ${sysCount} systems!`
-    );
-    setTimeout(() => setSaveBanner(null), 4500);
+    void universeCache
+      .saveCurrentUniverseToCloud(
+        { ...config, name: finalName },
+        finalName,
+        `Saved with ${secCount} cached sectors and ${sysCount} star systems.`,
+        galaxyData.stats
+      )
+      .then((saved) => {
+        setSaveCatalogVersion((v) => v + 1);
+        setSaveBanner(
+          `💾 Saved "${saved.name}" (Seed #${saved.seed}) with ${secCount} cached sectors & ${sysCount} systems!`
+        );
+        setTimeout(() => setSaveBanner(null), 4500);
+      });
   }, [config, galaxyData]);
 
   // Keyboard navigation & Shortcuts: Page Down (Sector), Page Up, Ctrl+S / Cmd+S (Save Galaxy)

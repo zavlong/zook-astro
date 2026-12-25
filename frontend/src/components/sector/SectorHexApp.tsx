@@ -48,11 +48,13 @@ import {
   saveLastSectorConfig,
   importEmpiresFromJSON,
 } from '../../core/generation/empireGen';
-import { downloadEmpiresJSON } from '../../core/export/empireExporter';
+import { downloadEmpiresBackup } from '../../core/api/exportHelpers';
 import { autoGenerateCivilizationsForSector } from '../../core/generation/autoCivilizationGen';
 import { SpawnEmpireModal } from './SpawnEmpireModal';
 import { SectorExportImportModal } from './SectorExportImportModal';
-import { ParsedSectorImportResult } from '../../core/export/sectorFormatExporters';
+import { type ParsedSectorImportResult } from '../../core/api/architectApi';
+import { empiresApi, type EmpireExportBackup } from '../../core/api/empiresApi';
+import { createGalaxyRealtimeClient } from '../../core/api/realtimeClient';
 import { StarGenParams } from '../../core/generation/realisticStarGen';
 import { universeCache } from '../../core/storage/universeCache';
 import {
@@ -636,16 +638,45 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
     activeEmpireKey,
   ]);
 
-  // Persist empires to localStorage only after the active sector key has finished loading
+  // Persist empires to in-memory session store after active sector finishes loading
   useEffect(() => {
     if (loadedEmpireKeyRef.current !== activeEmpireKey) return;
     saveEmpiresForSector(config.seed, empires, activeEmpireId, config.columns, config.rows, true);
   }, [empires, activeEmpireId, config.seed, config.columns, config.rows, activeEmpireKey]);
 
-  // Export empires JSON backup
+  // Realtime SSE presence & live multiplayer updates when an active cloud galaxy is loaded
+  useEffect(() => {
+    const cloudGalaxyId = universeCache.getActiveCloudGalaxyId();
+    if (!cloudGalaxyId) return;
+    const rt = createGalaxyRealtimeClient(cloudGalaxyId, {
+      view: 'sector',
+      coord: config.coord,
+    });
+    rt.on('empire.*', () => {
+      void empiresApi
+        .listEmpires(cloudGalaxyId)
+        .then(() => {
+          setBannerNotice('🔄 Live empire update received from galaxy lobby.');
+        })
+        .catch(() => {});
+    });
+    rt.connect();
+    return () => {
+      rt.close();
+    };
+  }, [config.coord]);
+
+  // Export empires JSON backup via Go /api/empires/export (with guest session fallback)
   const handleExportEmpires = useCallback(() => {
-    downloadEmpiresJSON(config.seed);
-    setBannerNotice('💾 Downloaded alien empires backup JSON.');
+    void downloadEmpiresBackup(config.seed, universeCache.getActiveCloudGalaxyId()).then(
+      (src) => {
+        setBannerNotice(
+          src === 'cloud'
+            ? '💾 Downloaded cloud alien empires backup JSON.'
+            : '💾 Downloaded session alien empires backup JSON.'
+        );
+      }
+    );
   }, [config.seed]);
 
   // Import empires from JSON file
@@ -662,6 +693,12 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
             const loaded = loadEmpiresForSector(config.seed, config.columns, config.rows);
             setEmpires(loaded.empires);
             setActiveEmpireId(loaded.activeEmpireId);
+            try {
+              const parsed = JSON.parse(content) as EmpireExportBackup;
+              void empiresApi.importEmpires(parsed).catch(() => {});
+            } catch {
+              // Guest mode fallback
+            }
             setBannerNotice('✅ Successfully restored empires from backup file!');
           } else {
             setBannerNotice('❌ Invalid empires JSON backup file.');

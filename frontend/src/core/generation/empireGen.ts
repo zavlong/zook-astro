@@ -312,11 +312,9 @@ export function generateRandomEmpire(
 }
 
 // ============================================================================
-// PERSISTENT STORAGE FOR SECTOR EMPIRES
+// IN-MEMORY SESSION STORE FOR SECTOR EMPIRES (CANONICAL STATE LIVES IN GO API)
 // ============================================================================
 
-export const STORAGE_KEY_EMPIRES = 'zook_astro_sector_empires_v1';
-export const STORAGE_KEY_LAST_CONFIG = 'zook_astro_last_sector_config';
 export const CURRENT_AUTO_SEED_VERSION = 3;
 
 export interface SectorEmpireStore {
@@ -327,6 +325,16 @@ export interface SectorEmpireStore {
   autoSeededVersion?: Record<string, number>;
 }
 
+let inMemoryEmpireStore: SectorEmpireStore = {
+  version: 1,
+  sectors: {},
+  lastActiveEmpireBySector: {},
+  autoSeededSectors: {},
+  autoSeededVersion: {},
+};
+
+let inMemoryLastSectorConfig: any | null = null;
+
 export function getSectorStorageKey(seed: number, columns?: number, rows?: number): string {
   if (columns && rows) {
     return `seed_${seed}_${columns}x${rows}`;
@@ -335,55 +343,23 @@ export function getSectorStorageKey(seed: number, columns?: number, rows?: numbe
 }
 
 export function loadEmpireStore(): SectorEmpireStore {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) {
-      return {
-        version: 1,
-        sectors: {},
-        lastActiveEmpireBySector: {},
-        autoSeededSectors: {},
-        autoSeededVersion: {},
-      };
-    }
-    const raw = localStorage.getItem(STORAGE_KEY_EMPIRES);
-    if (!raw) {
-      return {
-        version: 1,
-        sectors: {},
-        lastActiveEmpireBySector: {},
-        autoSeededSectors: {},
-        autoSeededVersion: {},
-      };
-    }
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object') {
-      return {
-        version: 1,
-        sectors: parsed.sectors || {},
-        lastActiveEmpireBySector: parsed.lastActiveEmpireBySector || {},
-        autoSeededSectors: parsed.autoSeededSectors || {},
-        autoSeededVersion: parsed.autoSeededVersion || {},
-      };
-    }
-  } catch (err) {
-    console.warn('Failed to load empire store from localStorage:', err);
-  }
   return {
     version: 1,
-    sectors: {},
-    lastActiveEmpireBySector: {},
-    autoSeededSectors: {},
-    autoSeededVersion: {},
+    sectors: { ...inMemoryEmpireStore.sectors },
+    lastActiveEmpireBySector: { ...inMemoryEmpireStore.lastActiveEmpireBySector },
+    autoSeededSectors: { ...(inMemoryEmpireStore.autoSeededSectors || {}) },
+    autoSeededVersion: { ...(inMemoryEmpireStore.autoSeededVersion || {}) },
   };
 }
 
 export function saveEmpireStore(store: SectorEmpireStore): void {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return;
-    localStorage.setItem(STORAGE_KEY_EMPIRES, JSON.stringify(store));
-  } catch (err) {
-    console.warn('Failed to save empire store to localStorage:', err);
-  }
+  inMemoryEmpireStore = {
+    version: 1,
+    sectors: store.sectors || {},
+    lastActiveEmpireBySector: store.lastActiveEmpireBySector || {},
+    autoSeededSectors: store.autoSeededSectors || {},
+    autoSeededVersion: store.autoSeededVersion || {},
+  };
 }
 
 export function loadEmpiresForSector(
@@ -459,25 +435,11 @@ export function saveEmpiresForSector(
 }
 
 export function loadLastSectorConfig(): any | null {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return null;
-    const raw = localStorage.getItem(STORAGE_KEY_LAST_CONFIG);
-    if (raw) {
-      return JSON.parse(raw);
-    }
-  } catch (err) {
-    console.warn('Failed to load last sector config:', err);
-  }
-  return null;
+  return inMemoryLastSectorConfig;
 }
 
 export function saveLastSectorConfig(config: any): void {
-  try {
-    if (typeof window === 'undefined' || !window.localStorage) return;
-    localStorage.setItem(STORAGE_KEY_LAST_CONFIG, JSON.stringify(config));
-  } catch (err) {
-    console.warn('Failed to save last sector config:', err);
-  }
+  inMemoryLastSectorConfig = config;
 }
 
 export function exportEmpiresToJSON(): string {
@@ -494,6 +456,7 @@ export function importEmpiresFromJSON(jsonString: string): boolean {
         sectors: parsed.sectors,
         lastActiveEmpireBySector: parsed.lastActiveEmpireBySector || {},
         autoSeededSectors: parsed.autoSeededSectors || {},
+        autoSeededVersion: parsed.autoSeededVersion || {},
       });
       return true;
     }
