@@ -1,6 +1,6 @@
 /**
- * Home hero: 180,000-star Milky Way rendered via WebGPU (`createWebGPURenderer` +
- * `createInstancedStarfield` + additive nebulae). Pure imperative mount -> synchronous
+ * Home hero: 75,000-star pinpoint Milky Way rendered via WebGPU (`createWebGPURenderer` +
+ * `createInstancedStarfield` + delicate additive nebulae). Pure imperative mount -> synchronous
  * disposer that safely cancels if unmounted before async renderer init resolves.
  */
 import * as THREE from 'three';
@@ -21,21 +21,21 @@ interface NebulaCloud {
 }
 
 const CLOUD_DEFS = [
-  { key: 'gold', scale: 200, dist: 25, color: 0xffd28a, opacity: 0.11 },
-  { key: 'violet', scale: 220, dist: 45, color: 0xc084fc, opacity: 0.09 },
-  { key: 'gold', scale: 180, dist: 70, color: 0xf59e0b, opacity: 0.08 },
-  { key: 'magenta', scale: 250, dist: 110, color: 0xf43f5e, opacity: 0.10 },
-  { key: 'magenta', scale: 230, dist: 150, color: 0xe11d48, opacity: 0.09 },
-  { key: 'violet', scale: 260, dist: 190, color: 0x9333ea, opacity: 0.08 },
-  { key: 'magenta', scale: 240, dist: 240, color: 0xfb7185, opacity: 0.07 },
-  { key: 'cyan', scale: 250, dist: 120, color: 0x38bdf8, opacity: 0.10 },
-  { key: 'cyan', scale: 230, dist: 170, color: 0x06b6d4, opacity: 0.09 },
-  { key: 'cyan', scale: 260, dist: 220, color: 0x0284c7, opacity: 0.08 },
-  { key: 'violet', scale: 250, dist: 260, color: 0x7c3aed, opacity: 0.07 },
-  { key: 'cyan', scale: 270, dist: 85, color: 0x22d3ee, opacity: 0.08 },
-  { key: 'magenta', scale: 250, dist: 140, color: 0xf43f5e, opacity: 0.07 },
-  { key: 'gold', scale: 220, dist: 125, color: 0xfbbf24, opacity: 0.08 },
-  { key: 'violet', scale: 240, dist: 200, color: 0xa855f7, opacity: 0.06 },
+  { key: 'gold', scale: 145, dist: 22, color: 0xffd28a, opacity: 0.068 },
+  { key: 'violet', scale: 160, dist: 48, color: 0xc084fc, opacity: 0.048 },
+  { key: 'gold', scale: 135, dist: 68, color: 0xf59e0b, opacity: 0.045 },
+  { key: 'magenta', scale: 175, dist: 112, color: 0xf43f5e, opacity: 0.052 },
+  { key: 'magenta', scale: 165, dist: 152, color: 0xe11d48, opacity: 0.046 },
+  { key: 'violet', scale: 185, dist: 192, color: 0x9333ea, opacity: 0.042 },
+  { key: 'magenta', scale: 170, dist: 238, color: 0xfb7185, opacity: 0.036 },
+  { key: 'cyan', scale: 180, dist: 118, color: 0x38bdf8, opacity: 0.056 },
+  { key: 'cyan', scale: 165, dist: 172, color: 0x06b6d4, opacity: 0.048 },
+  { key: 'cyan', scale: 190, dist: 222, color: 0x0284c7, opacity: 0.044 },
+  { key: 'violet', scale: 180, dist: 258, color: 0x7c3aed, opacity: 0.035 },
+  { key: 'cyan', scale: 185, dist: 86, color: 0x22d3ee, opacity: 0.045 },
+  { key: 'magenta', scale: 170, dist: 142, color: 0xf43f5e, opacity: 0.038 },
+  { key: 'gold', scale: 150, dist: 122, color: 0xfbbf24, opacity: 0.042 },
+  { key: 'violet', scale: 170, dist: 202, color: 0xa855f7, opacity: 0.032 },
 ] as const;
 
 const DENSE_CLUSTERS = [
@@ -166,10 +166,10 @@ export function mountMilkyWayScene(container: HTMLDivElement): () => void {
 
   const starTexture = createStarTexture();
   const nebulaTextures = {
-    cyan: createNebulaCloudTexture('rgba(56, 189, 248, 0.28)', 'rgba(14, 116, 144, 0.12)', 'rgba(3, 105, 161, 0.02)'),
-    magenta: createNebulaCloudTexture('rgba(244, 63, 94, 0.28)', 'rgba(168, 85, 247, 0.12)', 'rgba(91, 33, 182, 0.02)'),
-    gold: createNebulaCloudTexture('rgba(251, 191, 36, 0.25)', 'rgba(217, 119, 6, 0.10)', 'rgba(180, 83, 9, 0.02)'),
-    violet: createNebulaCloudTexture('rgba(192, 132, 252, 0.24)', 'rgba(126, 34, 206, 0.09)', 'rgba(59, 7, 100, 0.02)'),
+    cyan: createNebulaCloudTexture('rgba(56, 189, 248, 0.20)', 'rgba(14, 116, 144, 0.08)', 'rgba(3, 105, 161, 0.01)'),
+    magenta: createNebulaCloudTexture('rgba(244, 63, 94, 0.19)', 'rgba(168, 85, 247, 0.08)', 'rgba(91, 33, 182, 0.01)'),
+    gold: createNebulaCloudTexture('rgba(251, 191, 36, 0.18)', 'rgba(217, 119, 6, 0.07)', 'rgba(180, 83, 9, 0.01)'),
+    violet: createNebulaCloudTexture('rgba(192, 132, 252, 0.17)', 'rgba(126, 34, 206, 0.06)', 'rgba(59, 7, 100, 0.01)'),
   };
 
   const galaxyDiskGroup = new THREE.Group();
@@ -221,9 +221,9 @@ export function mountMilkyWayScene(container: HTMLDivElement): () => void {
     });
   });
 
-  const starCount = 180000;
+  const starCount = 75000;
   const { positions, colors, sizes, alphas } = buildMilkyWayStarArrays(starCount);
-  const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, 1.5);
   const starfield: InstancedStarfieldResult = createInstancedStarfield({
     positions,
     colors,
@@ -232,14 +232,15 @@ export function mountMilkyWayScene(container: HTMLDivElement): () => void {
     count: starCount,
     style: 'texture',
     map: starTexture,
-    distanceScale: 220,
-    minDistance: 1.0,
-    minPixelSize: 0.8,
-    maxPixelSize: 4.2,
+    distanceScale: 240,
+    minDistance: 2.0,
+    minPixelSize: 1.25,
+    maxPixelSize: 4.5,
     pixelRatio,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
+  starfield.sprite.raycast = () => null;
   galaxyDiskGroup.add(starfield.sprite);
 
   const targetCamera = { x: 0, y: 35, z: 180 };
@@ -261,17 +262,17 @@ export function mountMilkyWayScene(container: HTMLDivElement): () => void {
     if (disposed || !managed) return;
     const w = container.clientWidth || 1;
     const h = container.clientHeight || 1;
-    starfield.uniforms.pixelRatio.value = Math.min(window.devicePixelRatio || 1, 2);
+    starfield.uniforms.pixelRatio.value = Math.min(window.devicePixelRatio || 1, 1.5);
     managed.resize(w, h, camera);
   };
   window.addEventListener('resize', onResize);
 
   void createWebGPURenderer({
-    antialias: true,
+    antialias: false,
     alpha: true,
     powerPreference: 'high-performance',
     toneMapping: THREE.ACESFilmicToneMapping,
-    toneMappingExposure: 1.2,
+    toneMappingExposure: 1.15,
     width,
     height,
     pixelRatio,

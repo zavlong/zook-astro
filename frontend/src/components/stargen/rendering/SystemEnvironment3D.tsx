@@ -6,7 +6,10 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { createInstancedStarfield } from '../../../core/rendering/webgpu';
+import {
+  createInstancedStarfield,
+  createTSLZoneRingMaterial,
+} from '../../../core/rendering/webgpu';
 import type { System3DBeltSpec, System3DSplitKinematic } from '../generation/system3DLayoutGen';
 
 export const BgStarfield: React.FC<{ maxExtentScene: number }> = ({ maxExtentScene }) => {
@@ -63,21 +66,50 @@ export const BeltCloud: React.FC<{
   const ref = useRef<THREE.Group | null>(null);
   const starfield = useMemo(() => {
     const count = belt.positions.length / 3;
-    const sizes = new Float32Array(count).fill(1.6);
+    const positions = new Float32Array(belt.positions);
+    const colors = new Float32Array(belt.colors.length);
+    const sizes = new Float32Array(count);
+
+    let outerRadiusScene = 24;
+    for (let i = 0; i < count; i++) {
+      const px = positions[i * 3];
+      const pz = positions[i * 3 + 2];
+      const r = Math.hypot(px, pz);
+      if (r > outerRadiusScene) outerRadiusScene = r;
+
+      const srcSize = belt.sizes && belt.sizes.length === count ? belt.sizes[i] : 1.4;
+      sizes[i] = Math.max(1.0, Math.min(3.4, srcSize * 1.18));
+
+      // Crisp rocky amber-gray & icy cyan-white glitter visible from default Orrery framing
+      const cr = belt.colors[i * 3];
+      const cg = belt.colors[i * 3 + 1];
+      const cb = belt.colors[i * 3 + 2];
+      if (belt.isIcy) {
+        colors[i * 3] = Math.min(1.0, cr * 1.25 + 0.14);
+        colors[i * 3 + 1] = Math.min(1.0, cg * 1.24 + 0.14);
+        colors[i * 3 + 2] = Math.min(1.0, cb * 1.15 + 0.1);
+      } else {
+        colors[i * 3] = Math.min(1.0, cr * 1.32 + 0.12);
+        colors[i * 3 + 1] = Math.min(1.0, cg * 1.22 + 0.08);
+        colors[i * 3 + 2] = Math.min(1.0, cb * 1.1 + 0.05);
+      }
+    }
+
     const sf = createInstancedStarfield({
-      positions: new Float32Array(belt.positions),
-      colors: new Float32Array(belt.colors),
+      positions,
+      colors,
       sizes,
       count,
       style: 'soft-glow',
-      opacity: 0.72,
-      blending: THREE.NormalBlending,
-      distanceScale: 60,
-      minDistance: 4,
-      minPixelSize: 1.4,
-      maxPixelSize: 4.0,
+      opacity: belt.isIcy ? 0.85 : 0.78,
+      blending: THREE.AdditiveBlending,
+      distanceScale: Math.max(120, outerRadiusScene * 2.2),
+      minDistance: 6,
+      minPixelSize: 1.6,
+      maxPixelSize: 4.5,
     });
     sf.sprite.frustumCulled = false;
+    sf.sprite.raycast = () => null;
     return sf;
   }, [belt]);
 
@@ -143,65 +175,90 @@ export const ZoneOverlayRings: React.FC<{
   ammoniaHzOuter: number;
   snowLine: number;
 }> = ({ hzInner, hzOuter, ammoniaHzInner, ammoniaHzOuter, snowLine }) => {
-  const hzGeo = useMemo(
-    () => (hzOuter > hzInner ? new THREE.RingGeometry(hzInner, hzOuter, 128) : null),
-    [hzInner, hzOuter]
-  );
-  const ammoniaHzGeo = useMemo(
-    () =>
-      ammoniaHzOuter > ammoniaHzInner && ammoniaHzInner > 0
-        ? new THREE.RingGeometry(ammoniaHzInner, ammoniaHzOuter, 128)
-        : null,
-    [ammoniaHzInner, ammoniaHzOuter]
-  );
-  const snowGeo = useMemo(() => {
+  const hzRing = useMemo(() => {
+    if (hzOuter <= hzInner) return null;
+    return {
+      geo: new THREE.RingGeometry(hzInner, hzOuter, 128),
+      mat: createTSLZoneRingMaterial({
+        colorHex: '#10b981',
+        innerRadius: hzInner,
+        outerRadius: hzOuter,
+        bandOpacity: 0.065,
+        rimOpacity: 0.28,
+      }),
+    };
+  }, [hzInner, hzOuter]);
+
+  const ammoniaHzRing = useMemo(() => {
+    if (ammoniaHzOuter <= ammoniaHzInner || ammoniaHzInner <= 0) return null;
+    return {
+      geo: new THREE.RingGeometry(ammoniaHzInner, ammoniaHzOuter, 128),
+      mat: createTSLZoneRingMaterial({
+        colorHex: '#3b82f6',
+        innerRadius: ammoniaHzInner,
+        outerRadius: ammoniaHzOuter,
+        bandOpacity: 0.055,
+        rimOpacity: 0.25,
+      }),
+    };
+  }, [ammoniaHzInner, ammoniaHzOuter]);
+
+  const snowRing = useMemo(() => {
     if (snowLine <= 2) return null;
-    const halfW = Math.max(0.14, Math.min(0.45, snowLine * 0.006));
-    return new THREE.RingGeometry(Math.max(0.5, snowLine - halfW), snowLine + halfW, 128);
+    const halfW = Math.max(0.18, Math.min(0.6, snowLine * 0.008));
+    const inner = Math.max(0.5, snowLine - halfW);
+    const outer = snowLine + halfW;
+    return {
+      geo: new THREE.RingGeometry(inner, outer, 128),
+      mat: createTSLZoneRingMaterial({
+        colorHex: '#bae6fd',
+        innerRadius: inner,
+        outerRadius: outer,
+        rimOpacity: 0.28,
+        isLine: true,
+      }),
+    };
   }, [snowLine]);
 
   useEffect(() => {
     return () => {
-      hzGeo?.dispose();
-      ammoniaHzGeo?.dispose();
-      snowGeo?.dispose();
+      hzRing?.geo.dispose();
+      hzRing?.mat.dispose();
+      ammoniaHzRing?.geo.dispose();
+      ammoniaHzRing?.mat.dispose();
+      snowRing?.geo.dispose();
+      snowRing?.mat.dispose();
     };
-  }, [hzGeo, ammoniaHzGeo, snowGeo]);
+  }, [hzRing, ammoniaHzRing, snowRing]);
 
   return (
     <>
-      {hzGeo && (
-        <mesh geometry={hzGeo} rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.05, 0]}>
-          <meshBasicMaterial
-            color="#10b981"
-            transparent
-            opacity={0.17}
-            depthWrite={false}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
+      {hzRing && (
+        <mesh
+          geometry={hzRing.geo}
+          material={hzRing.mat.material}
+          rotation={[-Math.PI / 2, 0, 0]}
+          position={[0, -0.05, 0]}
+          raycast={() => null}
+        />
       )}
-      {ammoniaHzGeo && (
-        <mesh geometry={ammoniaHzGeo} rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.06, 0]}>
-          <meshBasicMaterial
-            color="#3b82f6"
-            transparent
-            opacity={0.16}
-            depthWrite={false}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
+      {ammoniaHzRing && (
+        <mesh
+          geometry={ammoniaHzRing.geo}
+          material={ammoniaHzRing.mat.material}
+          rotation={[-Math.PI / 2, 0, 0]}
+          position={[0, -0.06, 0]}
+          raycast={() => null}
+        />
       )}
-      {snowGeo && (
-        <mesh geometry={snowGeo} rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.03, 0]}>
-          <meshBasicMaterial
-            color="#bae6fd"
-            transparent
-            opacity={0.22}
-            depthWrite={false}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
+      {snowRing && (
+        <mesh
+          geometry={snowRing.geo}
+          material={snowRing.mat.material}
+          rotation={[-Math.PI / 2, 0, 0]}
+          position={[0, -0.03, 0]}
+          raycast={() => null}
+        />
       )}
     </>
   );

@@ -15,14 +15,26 @@ export {
   setGpuBackendInfo,
   resetGpuBackendInfo,
   subscribeGpuBackend,
+  recordGpuFrame,
+  getGpuFps,
+  resetGpuFps,
+  getDefaultPixelRatio,
+  DEFAULT_MAX_DPR,
   type GpuBackendKind,
   type GpuBackendInfo,
+  type GpuFpsSnapshot,
   type CreateWebGPURendererOptions,
   type ManagedWebGPURenderer,
   type R3FWebGPUFactoryOptions,
 } from './createWebGPURenderer';
 
 export { WebGPUCanvas, type WebGPUCanvasProps } from './WebGPUCanvas';
+
+export {
+  createTSLZoneRingMaterial,
+  type TSLZoneRingOptions,
+  type TSLZoneRingHandle,
+} from './tslZoneRings';
 
 export {
   tslHash21,

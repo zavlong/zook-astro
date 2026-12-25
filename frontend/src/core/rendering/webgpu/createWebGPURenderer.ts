@@ -59,6 +59,98 @@ export function subscribeGpuBackend(listener: () => void): () => void {
   };
 }
 
+export interface GpuFpsSnapshot {
+  fps: number;
+  frameMs: number;
+  samples: number;
+  updatedAt: number;
+}
+
+const FPS_WINDOW = 30;
+const frameDeltas = new Float64Array(FPS_WINDOW);
+let fpsHead = 0;
+let fpsCount = 0;
+let fpsSumMs = 0;
+let lastFrameTs = 0;
+
+const fpsSnapshot: GpuFpsSnapshot = {
+  fps: 0,
+  frameMs: 0,
+  samples: 0,
+  updatedAt: 0,
+};
+
+declare global {
+  interface Window {
+    __zookFps?: GpuFpsSnapshot;
+  }
+}
+
+/**
+ * Records a completed GPU frame timestamp into the zero-allocation rolling
+ * 30-frame FPS probe and updates `window.__zookFps` for live QA inspection.
+ */
+export function recordGpuFrame(nowMs?: number): void {
+  const ts =
+    typeof nowMs === 'number'
+      ? nowMs
+      : typeof performance !== 'undefined'
+        ? performance.now()
+        : Date.now();
+
+  if (lastFrameTs > 0) {
+    const dt = ts - lastFrameTs;
+    // Ignore huge tab-background pauses (> 2000ms) or non-positive timestamps
+    if (dt > 0 && dt < 2000) {
+      if (fpsCount === FPS_WINDOW) {
+        fpsSumMs -= frameDeltas[fpsHead];
+      } else {
+        fpsCount++;
+      }
+      frameDeltas[fpsHead] = dt;
+      fpsSumMs += dt;
+      fpsHead = (fpsHead + 1) % FPS_WINDOW;
+
+      const avgMs = fpsSumMs / fpsCount;
+      fpsSnapshot.frameMs = Math.round(avgMs * 100) / 100;
+      fpsSnapshot.fps = avgMs > 0 ? Math.round((1000 / avgMs) * 10) / 10 : 0;
+      fpsSnapshot.samples = fpsCount;
+      fpsSnapshot.updatedAt = ts;
+
+      if (typeof window !== 'undefined') {
+        window.__zookFps = fpsSnapshot;
+      }
+    }
+  }
+  lastFrameTs = ts;
+}
+
+export function getGpuFps(): GpuFpsSnapshot {
+  return { ...fpsSnapshot };
+}
+
+export function resetGpuFps(): void {
+  frameDeltas.fill(0);
+  fpsHead = 0;
+  fpsCount = 0;
+  fpsSumMs = 0;
+  lastFrameTs = 0;
+  fpsSnapshot.fps = 0;
+  fpsSnapshot.frameMs = 0;
+  fpsSnapshot.samples = 0;
+  fpsSnapshot.updatedAt = 0;
+  if (typeof window !== 'undefined') {
+    window.__zookFps = fpsSnapshot;
+  }
+}
+
+export const DEFAULT_MAX_DPR = 1.5;
+
+export function getDefaultPixelRatio(): number {
+  if (typeof window === 'undefined') return 1;
+  return Math.min(window.devicePixelRatio || 1, DEFAULT_MAX_DPR);
+}
+
 /**
  * React hook subscribed to the active renderer backend (`"webgpu"` | `"webgl2"`).
  * Intended for the BOTTOM-RIGHT HUD badge slot in `docs/DESIGN_SYSTEM.md` §13.
@@ -138,7 +230,7 @@ function applyRendererDefaults(
   if (typeof options.pixelRatio === 'number') {
     renderer.setPixelRatio(options.pixelRatio);
   } else if (typeof window !== 'undefined') {
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(getDefaultPixelRatio());
   }
 
   if (typeof options.width === 'number' && typeof options.height === 'number') {
@@ -245,6 +337,15 @@ export async function createWebGPURenderer(
   }
 
   patchWebGPUAttributeDisposal(renderer);
+
+  // Instrument renderer.render() with the lightweight rolling FPS probe
+  // so both R3F `<WebGPUCanvas>` scenes and imperative WebGPU loops publish `window.__zookFps`.
+  const origRender = renderer.render.bind(renderer);
+  renderer.render = ((...args: Parameters<typeof renderer.render>) => {
+    const res = origRender(...args);
+    recordGpuFrame();
+    return res;
+  }) as typeof renderer.render;
 
   const backend = resolveRendererBackend(renderer);
   setGpuBackendInfo({

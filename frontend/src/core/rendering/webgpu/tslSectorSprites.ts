@@ -36,13 +36,11 @@ import {
   cameraProjectionMatrix,
   screenSize,
 } from 'three/tsl';
-import type UniformNode from 'three/src/nodes/core/UniformNode.js';
 import type { TSLNode } from './tslNoise';
 
 function buildPixelClampedSpriteScale(
   posNode: TSLNode,
   sizeNode: TSLNode,
-  uPixelRatio: UniformNode<number>,
   distanceScale: number,
   minDist: number,
   minPx: number,
@@ -52,10 +50,11 @@ function buildPixelClampedSpriteScale(
     const mvPos = modelViewMatrix.mul(vec4(posNode, 1.0));
     const viewDepth = max(float(0.05), mvPos.z.negate());
     const clampedDist = max(float(minDist), viewDepth);
+    // `screenSize.y` is physical framebuffer height in three@0.174.0; clamp in physical pixels.
     const desiredPx = clamp(
-      sizeNode.mul(uPixelRatio).mul(float(distanceScale).div(clampedDist)),
-      float(minPx).mul(uPixelRatio),
-      float(maxPx).mul(uPixelRatio)
+      sizeNode.mul(float(distanceScale).div(clampedDist)),
+      float(minPx),
+      float(maxPx)
     );
     const projY = max(float(0.001), cameraProjectionMatrix.element(1).element(1));
     const screenH = max(float(1.0), screenSize.y);
@@ -103,7 +102,6 @@ export function createTSLBlackHoleMarkerMaterial(options: TSLBlackHoleMarkerOpti
   material.scaleNode = buildPixelClampedSpriteScale(
     posNode,
     sizeNode,
-    uPixelRatio,
     340.0,
     16.0,
     14.0,
@@ -153,6 +151,7 @@ export function createTSLBlackHoleMarkerMaterial(options: TSLBlackHoleMarkerOpti
   const sprite = new THREE.Sprite(material);
   (sprite as THREE.Sprite & { count: number }).count = Math.max(0, count);
   sprite.frustumCulled = false;
+  sprite.raycast = () => null;
 
   return {
     sprite,
@@ -218,7 +217,6 @@ export function createTSLPlanetaryNebulaMarkerMaterial(
   material.scaleNode = buildPixelClampedSpriteScale(
     posNode,
     sizeNode,
-    uPixelRatio,
     340.0,
     18.0,
     10.0,
@@ -228,9 +226,7 @@ export function createTSLPlanetaryNebulaMarkerMaterial(
   material.colorNode = Fn(() => {
     const p = uv().sub(vec2(0.5, 0.5));
     const d = length(p);
-    If(d.greaterThan(0.5), () => {
-      Discard();
-    });
+    const edgeMask = smoothstep(0.5, 0.44, d);
     const a = atan2(p.y, p.x);
     const intensity = float(0.0).toVar();
     const colMix = smoothstep(0.1, 0.4, d).toVar();
@@ -266,16 +262,14 @@ export function createTSLPlanetaryNebulaMarkerMaterial(
     });
 
     const col = mix(innerCol, outerCol, colMix);
-    const alpha = clamp(intensity.mul(alphaNode).mul(0.68), 0.0, 0.85);
-    If(alpha.lessThan(0.008), () => {
-      Discard();
-    });
+    const alpha = clamp(intensity.mul(edgeMask).mul(alphaNode).mul(0.68), 0.0, 0.85);
     return vec4(col, alpha);
   })();
 
   const sprite = new THREE.Sprite(material);
   (sprite as THREE.Sprite & { count: number }).count = Math.max(0, count);
   sprite.frustumCulled = false;
+  sprite.raycast = () => null;
 
   return {
     sprite,
@@ -330,7 +324,6 @@ export function createTSLColonyBadgeMaterial(options: TSLColonyBadgeOptions) {
   material.scaleNode = buildPixelClampedSpriteScale(
     posNode,
     kindNode.greaterThan(0.5).select(float(20.0), float(17.0)),
-    uPixelRatio,
     140.0,
     25.0,
     15.0,
@@ -412,6 +405,7 @@ export function createTSLColonyBadgeMaterial(options: TSLColonyBadgeOptions) {
   const sprite = new THREE.Sprite(material);
   (sprite as THREE.Sprite & { count: number }).count = Math.max(0, count);
   sprite.frustumCulled = false;
+  sprite.raycast = () => null;
 
   return {
     sprite,

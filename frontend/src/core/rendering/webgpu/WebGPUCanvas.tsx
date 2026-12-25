@@ -70,6 +70,7 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
   forceWebGL = false,
   antialias = true,
   alpha = true,
+  dpr = [1, 1.5],
   powerPreference = 'high-performance',
   logarithmicDepthBuffer = false,
   toneMapping = THREE.ACESFilmicToneMapping,
@@ -121,7 +122,7 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
 
   return (
     <WebGPUErrorBoundary fallback={errorFallback}>
-      <Canvas {...canvasProps} gl={glFactory}>
+      <Canvas {...canvasProps} dpr={dpr} gl={glFactory}>
         {children}
       </Canvas>
     </WebGPUErrorBoundary>
