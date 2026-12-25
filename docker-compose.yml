@@ -13,10 +13,16 @@ services:
       - "--providers.docker.network=zookastro_net"
       - '--providers.docker.constraints=Label(`com.zookastro.traefik`,`true`)'
       - "--entrypoints.web.address=:80"
+      - "--entrypoints.websecure.address=:443"
+      - "--providers.file.directory=/etc/traefik/dynamic"
+      - "--providers.file.watch=true"
     ports:
       - "${TRAEFIK_HTTP_PORT:-18180}:80"
+      - "${TRAEFIK_HTTPS_PORT:-18443}:443"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./infra/traefik/dynamic:/etc/traefik/dynamic:ro
+      - ./infra/traefik/certs:/etc/traefik/certs:ro
     labels:
       - "com.zookastro.traefik=true"
       - "traefik.enable=true"
@@ -63,7 +69,7 @@ services:
       SESSION_SECRET: "${SESSION_SECRET:-zookastro-local-dev-secret-change-in-production-32b}"
       INTEGRATION_MASTER_KEY: "${INTEGRATION_MASTER_KEY:-zook-astro-dev-vault-master-key-not-for-prod}"
       COOKIE_DOMAIN: "${COOKIE_DOMAIN:-}"
-      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-http://zook.localhost,http://zook.localhost:18180,http://admin.zook.localhost,http://admin.zook.localhost:18180,http://localhost:3000,http://localhost:5173,http://127.0.0.1:8080}"
+      ALLOWED_ORIGINS: "${ALLOWED_ORIGINS:-http://zook.localhost,http://zook.localhost:18180,https://zook.localhost:18443,http://admin.zook.localhost,http://admin.zook.localhost:18180,https://admin.zook.localhost:18443,http://192.168.4.255:18180,https://192.168.4.255:18443,http://boa.local:18180,https://boa.local:18443,http://localhost:3000,http://localhost:5173,http://127.0.0.1:8080}"
       MIGRATION_DATABASE_URL: "${MIGRATION_DATABASE_URL:-postgres://zookastro:zookastro@postgres:5432/zookastro?sslmode=disable}"
       DATABASE_URL: "${DATABASE_URL:-postgres://zook_app:zookastro_app@postgres:5432/zookastro?sslmode=disable}"
       ADMIN_BOOTSTRAP_EMAIL: "${ADMIN_BOOTSTRAP_EMAIL:-admin@zook.localhost}"
@@ -75,10 +81,15 @@ services:
     labels:
       - "com.zookastro.traefik=true"
       - "traefik.enable=true"
-      - 'traefik.http.routers.zookastro-api.rule=(Host(`zook.localhost`) || Host(`admin.zook.localhost`)) && PathPrefix(`/api`) || Host(`api.zook.localhost`)'
+      - 'traefik.http.routers.zookastro-api.rule=PathPrefix(`/api`) || Host(`api.zook.localhost`)'
       - "traefik.http.routers.zookastro-api.entrypoints=web"
       - "traefik.http.routers.zookastro-api.priority=100"
       - "traefik.http.routers.zookastro-api.service=zookastro-api"
+      - 'traefik.http.routers.zookastro-api-tls.rule=PathPrefix(`/api`) || Host(`api.zook.localhost`)'
+      - "traefik.http.routers.zookastro-api-tls.entrypoints=websecure"
+      - "traefik.http.routers.zookastro-api-tls.tls=true"
+      - "traefik.http.routers.zookastro-api-tls.priority=100"
+      - "traefik.http.routers.zookastro-api-tls.service=zookastro-api"
       - "traefik.http.services.zookastro-api.loadbalancer.server.port=8080"
     networks:
       - zookastro_net
@@ -93,9 +104,15 @@ services:
     labels:
       - "com.zookastro.traefik=true"
       - "traefik.enable=true"
-      - 'traefik.http.routers.zookastro-web.rule=Host(`zook.localhost`) || Host(`admin.zook.localhost`)'
+      - 'traefik.http.routers.zookastro-web.rule=PathPrefix(`/`)'
       - "traefik.http.routers.zookastro-web.entrypoints=web"
       - "traefik.http.routers.zookastro-web.priority=10"
+      - "traefik.http.routers.zookastro-web.service=zookastro-web"
+      - 'traefik.http.routers.zookastro-web-tls.rule=PathPrefix(`/`)'
+      - "traefik.http.routers.zookastro-web-tls.entrypoints=websecure"
+      - "traefik.http.routers.zookastro-web-tls.tls=true"
+      - "traefik.http.routers.zookastro-web-tls.priority=10"
+      - "traefik.http.routers.zookastro-web-tls.service=zookastro-web"
       - "traefik.http.services.zookastro-web.loadbalancer.server.port=80"
     networks:
       - zookastro_net

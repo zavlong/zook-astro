@@ -43,3 +43,6 @@ pnpm-debug.log*
 family - Chat*
 **/family - Chat*
 scratch/
+
+# Local Traefik TLS certificates & private keys
+infra/traefik/certs/
