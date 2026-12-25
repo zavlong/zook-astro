@@ -183,7 +183,7 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
   // Spawns strictly in open frigid liquid water outside the +26 m ice-shelf cliff.
   if (hasOcean && freezingK > 1.0 && u.flags.z < 0.5 && u.flags.w < 0.5 && trueGroundM < -1.5) {
     let bergBand =
-      smootherstep(freezingK - 5.5, freezingK - 1.2, tempK) *
+      smootherstep(freezingK - 4.5, freezingK - 2.2, tempK) *
       (1.0 - smootherstep(freezingK + 2.5, freezingK + 13.5, tempK));
     if (bergBand > 0.02 && hKeep <= bergBand * 0.085) {
       let bergSp = select(6u, 5u, hSpecA < 0.55);

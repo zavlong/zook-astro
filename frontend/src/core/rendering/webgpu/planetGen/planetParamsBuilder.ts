@@ -507,7 +507,7 @@ export function classifyBiomeFromGpuSample(
         featureName: 'Molten Basin',
       };
     }
-    if (palette.freezingPointK > 1 && sample.temperatureK <= palette.freezingPointK - 3) {
+    if (palette.freezingPointK > 1 && sample.temperatureK <= palette.freezingPointK - 1.2) {
       return {
         biome: sample.temperatureK <= palette.freezingPointK - 14 ? 'Polar Pack Ice' : 'Marginal Sea Ice',
         biomeColor: palette.iceHex,

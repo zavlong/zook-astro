@@ -309,7 +309,10 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       let caustic = smoothstep(0.56, 0.85, (c1 * 0.55 + c2 * 0.45)) * cFade * 0.42;
       seabedCol = seabedCol + vec3<f32>(caustic * 0.9, caustic * 1.0, caustic * 1.05);
     }
-    let shelfVis = smootherstep(-14.0, -0.5, in.groundHeightM) * seaIceMask * (1.0 - isMolten);
+    let shelfTempOk = (1.0 - smootherstep(freezingK + 1.5, freezingK + 4.5, tempK)) * hasFreeze * (1.0 - isMolten);
+    let aboveSeaIce = smootherstep(-0.25, 0.35, in.groundHeightM);
+    let deepShelfSkirt = smootherstep(-16.0, -0.5, in.groundHeightM) * smootherstep(0.008, 0.03, depthNorm);
+    let shelfVis = max(aboveSeaIce, deepShelfSkirt) * shelfTempOk;
     if (shelfVis > 0.01) {
       let iceStrata = sin(mp.y * 0.28 + n16 * 4.5 + n4 * 1.6) * 0.5 + 0.5;
       let iceCliffCol = mix(vec3<f32>(0.24, 0.58, 0.82), u.ice.rgb * vec3<f32>(0.78, 0.95, 1.08), iceStrata);

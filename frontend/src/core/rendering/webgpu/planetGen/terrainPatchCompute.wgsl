@@ -500,27 +500,34 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let bedDetail = detailMeters * 0.35 * smootherstep(0.0, 0.12, depthNorm);
     let bedH = min(-0.05, bedMacro + bedDetail + islandLiftM * 0.45);
 
-    var safeLandH = select(landH, smax(landH, 1.5, 18.0), hasSea);
-    if (!finalIsSea && hasSea && isMolten < 0.5 && freezingK > 1.0 && s.g < freezingK + 1.0) {
-      let frozenCoast = 1.0 - smootherstep(freezingK - 4.0, freezingK + 1.0, s.g);
-      safeLandH = safeLandH + frozenCoast * smootherstep(0.003, 0.015, altNorm) * (1.0 - smootherstep(0.03, 0.09, altNorm)) * 22.0;
-    }
-
-    var seaFinalH = bedH;
-    if (finalIsSea && isMolten < 0.5 && freezingK > 1.0) {
+    // Continuous polar ice shelf & ocean-facing calving cliff (strictly at the open-ocean edge;
+    // frozen polar continents rise smoothly above the shelf with zero backwards inland cliff)
+    var shelfWallH: f32 = -1000.0;
+    var hasActiveShelf: bool = false;
+    if (hasSea && isMolten < 0.5 && freezingK > 1.0) {
       let frontJitter =
-        (fbm3D(dir3D * (metricR / 11000.0), seed + 18119u, 3) - 0.5) * 4.0 +
-        (fbm3D(dir3D * (metricR / 2400.0), seed + 18307u, 2) - 0.5) * 1.4 * wMeso;
+        (fbm3D(dir3D * (metricR / 11000.0), seed + 18119u, 3) - 0.5) * 3.0 +
+        (fbm3D(dir3D * (metricR / 2400.0), seed + 18307u, 2) - 0.5) * 1.0 * wMeso +
+        (fbm3D(dir3D * (metricR / 600.0), seed + 18401u, 2) - 0.5) * 0.22 * wHill;
       let effIceTemp = s.g + frontJitter;
-      let shelfMask = 1.0 - smootherstep(freezingK - 3.6, freezingK - 1.4, effIceTemp);
-      if (shelfMask > 0.05) {
-        let shelfUndul = fbm3D(dir3D * (metricR / 4200.0), seed + 18521u, 3) * 14.0 + max(0.0, localHill) * 5.0 * wHill;
+      let iceMarginK = (freezingK - 1.2) - effIceTemp;
+      let cliffSpanK = mix(0.036, 0.24, smoothstep(600.0, 14000.0, r));
+      let cliffT = smootherstep(-0.008, cliffSpanK, iceMarginK);
+      if (cliffT > 0.001) {
+        hasActiveShelf = true;
+        let shelfUndul =
+          fbm3D(dir3D * (metricR / 4200.0), seed + 18521u, 3) * 12.0 +
+          max(0.0, localHill) * 4.5 * wHill;
         let shelfTopH = 26.0 + shelfUndul;
-        let wallH = mix(-18.0, shelfTopH, smootherstep(0.08, 0.42, shelfMask));
-        seaFinalH = max(bedH, wallH);
+        shelfWallH = mix(-20.0, shelfTopH, cliffT);
       }
     }
-    heightM = select(safeLandH * shoreEntry, seaFinalH, finalIsSea);
+
+    let safeLandH = select(landH, smax(landH, 1.5, 18.0), hasSea);
+    let groundedIceBase = select(0.0, max(0.0, shelfWallH), hasActiveShelf);
+    let landFinalH = groundedIceBase + safeLandH * shoreEntry;
+    let seaFinalH = select(bedH, max(bedH, shelfWallH), hasActiveShelf);
+    heightM = select(landFinalH, seaFinalH, finalIsSea);
 
     let dElev = elevRefined - s.r;
     tempRefined = max(
