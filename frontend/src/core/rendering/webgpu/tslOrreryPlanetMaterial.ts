@@ -67,6 +67,8 @@ export interface TSLOrreryPlanetOptions {
   hasTexture?: boolean;
   texelStep?: THREE.Vector2;
   lightDir?: THREE.Vector3;
+  opacity?: number;
+  simplified?: number | boolean;
 }
 
 export interface ValueRef<T> {
@@ -85,6 +87,8 @@ export interface TSLOrreryPlanetHandle {
     time: ValueRef<number>;
     colonyIntensity: ValueRef<number>;
     cityColor: ValueRef<THREE.Color>;
+    opacity: ValueRef<number>;
+    simplified: ValueRef<number>;
   };
   applyTexturePack: (
     albedo: THREE.Texture,
@@ -168,6 +172,8 @@ const SHARED_ORRERY_PLANET_COLOR_NODE = Fn(() => {
   const uColonyIntensity = materialReference('userData.colonyIntensity', 'float');
   const uCityColor = materialReference('userData.cityColor', 'color');
   const uEffectiveTiltDeg = materialReference('userData.effectiveTiltDeg', 'float');
+  const uOpacity = materialReference('userData.opacity', 'float');
+  const uSimplified = materialReference('userData.simplified', 'float');
 
   // Uniform top-level samples & screen-space derivatives in unit-sphere local space (WGSL Tint-safe)
   const p = normalize(positionLocal);
@@ -192,9 +198,18 @@ const SHARED_ORRERY_PLANET_COLOR_NODE = Fn(() => {
   const albedo = vec3(uBaseColor).toVar();
   const spec = float(0.0).toVar();
   const emissive = vec3(0.0, 0.0, 0.0).toVar();
-  const ndl = max(float(0.0), dot(N, L)).toVar();
+  const ndl = max(float(0.0), geomNdl).toVar();
 
-  If(uHasTexture.greaterThan(0.5), () => {
+  If(uSimplified.greaterThan(0.5), () => {
+    // Fast mid-distance (4 px – 12 px cross-fade) lit sphere: flat color blend + Lambertian + minimal limb
+    const latBlend = smoothstep(-0.75, 0.75, p.y).mul(0.35).add(0.2);
+    albedo.assign(mix(uBaseColor, uSecondColor, latBlend));
+    const limb = pow(float(1.0).sub(max(float(0.0), dot(geomN, V))), 3.0)
+      .mul(smoothstep(-0.15, 0.5, geomNdl))
+      .mul(0.22);
+    albedo.assign(mix(albedo, mix(uAtmoColor, vec3(0.95, 0.98, 1.0), 0.25), limb));
+  }).Else(() => {
+    If(uHasTexture.greaterThan(0.5), () => {
     If(uBumpScale.greaterThan(0.001), () => {
       const r1 = cross(dPy, p);
       const r2 = cross(p, dPx);
@@ -349,14 +364,19 @@ const SHARED_ORRERY_PLANET_COLOR_NODE = Fn(() => {
     const cityCol = mix(uCityColor, vec3(1.0, 0.97, 0.91), coreGlow.mul(0.62));
     emissive.addAssign(cityCol.mul(cityMask.mul(1.15).add(coreGlow.mul(0.95))).mul(nightMask));
   });
+  });
 
-  return albedo.mul(float(0.025).add(ndl.mul(1.28))).add(vec3(spec)).add(emissive);
+  const litColor = albedo.mul(float(0.025).add(ndl.mul(1.28))).add(vec3(spec)).add(emissive);
+  return vec4(litColor, clamp(uOpacity, 0.0, 1.0));
 })();
 
 export function createTSLOrreryPlanetMaterial(
   options: TSLOrreryPlanetOptions
 ): TSLOrreryPlanetHandle {
-  const material = new MeshBasicNodeMaterial();
+  const material = new MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: true,
+  });
   const ud = material.userData;
 
   const safeAlbedo = options.albedoMap;
@@ -395,6 +415,13 @@ export function createTSLOrreryPlanetMaterial(
   ud.colonyIntensity = options.colonyIntensity ?? 0.0;
   ud.cityColor = new THREE.Color(options.cityColorHex || '#ffcf7a');
   ud.effectiveTiltDeg = options.effectiveTiltDeg ?? 23.5;
+  ud.opacity = options.opacity ?? 1.0;
+  ud.simplified =
+    typeof options.simplified === 'boolean'
+      ? options.simplified
+        ? 1.0
+        : 0.0
+      : (options.simplified ?? 0.0);
 
   material.colorNode = SHARED_ORRERY_PLANET_COLOR_NODE;
 
@@ -429,6 +456,8 @@ export function createTSLOrreryPlanetMaterial(
       time: makePropRef<number>(ud, 'time'),
       colonyIntensity: makePropRef<number>(ud, 'colonyIntensity'),
       cityColor: makePropRef<THREE.Color>(ud, 'cityColor'),
+      opacity: makePropRef<number>(ud, 'opacity'),
+      simplified: makePropRef<number>(ud, 'simplified'),
     },
     applyTexturePack,
     dispose: () => material.dispose(),

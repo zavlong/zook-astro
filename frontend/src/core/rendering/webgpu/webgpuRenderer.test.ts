@@ -4,9 +4,11 @@
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import * as THREE from 'three';
+import { highpModelNormalViewMatrix, highpModelViewMatrix } from 'three/tsl';
 import {
   WebGPUCanvas,
   createR3FWebGPUGLFactory,
+  configureHighPrecisionModelView,
   patchWebGPUAttributeDisposal,
   detectWebGPUSupport,
   getGpuBackendInfo,
@@ -66,6 +68,22 @@ describe('GPU Backend Telemetry Store', () => {
     expect(typeof WebGPUCanvas).toBe('function');
     const factory = createR3FWebGPUGLFactory({ antialias: true });
     expect(typeof factory).toBe('function');
+  });
+
+  it('configures Float64 high-precision modelViewMatrix nodes and resets to null when disabled', () => {
+    const fakeRenderer: { nodes?: { modelViewMatrix?: unknown; modelNormalViewMatrix?: unknown } } =
+      { nodes: {} };
+
+    configureHighPrecisionModelView(fakeRenderer);
+    expect(fakeRenderer.nodes?.modelViewMatrix).toBe(highpModelViewMatrix);
+    expect(fakeRenderer.nodes?.modelViewMatrix).toBeTruthy();
+    expect(fakeRenderer.nodes?.modelNormalViewMatrix).toBe(highpModelNormalViewMatrix);
+
+    configureHighPrecisionModelView(fakeRenderer, false);
+    expect(fakeRenderer.nodes?.modelViewMatrix).toBeNull();
+    expect(fakeRenderer.nodes?.modelNormalViewMatrix).toBeNull();
+
+    expect(() => configureHighPrecisionModelView({})).not.toThrow();
   });
 
   it('tracks rolling GPU FPS via recordGpuFrame / getGpuFps and caps default DPR at 1.5', () => {

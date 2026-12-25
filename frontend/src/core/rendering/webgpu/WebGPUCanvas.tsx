@@ -20,6 +20,7 @@ export interface WebGPUCanvasProps extends Omit<CanvasProps, 'gl'> {
   alpha?: boolean;
   powerPreference?: GPUPowerPreference;
   logarithmicDepthBuffer?: boolean;
+  highPrecisionModelView?: boolean;
   toneMapping?: THREE.ToneMapping;
   toneMappingExposure?: number;
   /** Invoked once `renderer.init()` resolves with the active GPU backend. */
@@ -73,6 +74,7 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
   dpr = [1, 1.5],
   powerPreference = 'high-performance',
   logarithmicDepthBuffer = false,
+  highPrecisionModelView = true,
   toneMapping = THREE.ACESFilmicToneMapping,
   toneMappingExposure = 1.0,
   onBackendReady,
@@ -105,6 +107,7 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
       alpha,
       powerPreference,
       logarithmicDepthBuffer,
+      highPrecisionModelView,
       toneMapping,
       toneMappingExposure,
       isActive: () => mountedRef.current && mountGenRef.current >= gen,
@@ -121,6 +124,7 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
     alpha,
     powerPreference,
     logarithmicDepthBuffer,
+    highPrecisionModelView,
     toneMapping,
     toneMappingExposure,
   ]);

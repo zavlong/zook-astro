@@ -10,6 +10,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import * as THREE from 'three';
 import { WebGPURenderer } from 'three/webgpu';
+import { highpModelNormalViewMatrix, highpModelViewMatrix } from 'three/tsl';
 import type { WebGPURendererParameters } from 'three/src/renderers/webgpu/WebGPURenderer.js';
 import type { GLProps, Renderer as R3FRenderer } from '@react-three/fiber';
 
@@ -207,6 +208,7 @@ export interface CreateWebGPURendererOptions {
   logarithmicDepthBuffer?: boolean;
   powerPreference?: GPUPowerPreference;
   forceWebGL?: boolean;
+  highPrecisionModelView?: boolean;
   toneMapping?: THREE.ToneMapping;
   toneMappingExposure?: number;
   pixelRatio?: number;
@@ -238,10 +240,28 @@ function buildRendererParams(
   };
 }
 
+/**
+ * Configures `WebGPURenderer.nodes` to compute `modelViewMatrix` and
+ * `modelNormalViewMatrix` in IEEE-754 Float64 on the CPU before GPU upload,
+ * eliminating Float32 cancellation jitter when zoomed tightly onto distant bodies.
+ */
+export function configureHighPrecisionModelView(
+  renderer: { nodes?: { modelViewMatrix?: unknown; modelNormalViewMatrix?: unknown } },
+  enabled = true
+): void {
+  if (!renderer.nodes) return;
+  renderer.nodes.modelViewMatrix = enabled ? highpModelViewMatrix : null;
+  renderer.nodes.modelNormalViewMatrix = enabled ? highpModelNormalViewMatrix : null;
+}
+
 function applyRendererDefaults(
   renderer: WebGPURenderer,
   options: CreateWebGPURendererOptions
 ): void {
+  configureHighPrecisionModelView(
+    renderer as unknown as { nodes?: { modelViewMatrix?: unknown; modelNormalViewMatrix?: unknown } },
+    options.highPrecisionModelView !== false
+  );
   renderer.toneMapping = options.toneMapping ?? THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = options.toneMappingExposure ?? 1.0;
 
@@ -418,6 +438,7 @@ export interface R3FWebGPUFactoryOptions {
   alpha?: boolean;
   powerPreference?: GPUPowerPreference;
   forceWebGL?: boolean;
+  highPrecisionModelView?: boolean;
   logarithmicDepthBuffer?: boolean;
   toneMapping?: THREE.ToneMapping;
   toneMappingExposure?: number;
@@ -445,6 +466,7 @@ export function createR3FWebGPUGLFactory(
         options.logarithmicDepthBuffer ?? defaultProps.logarithmicDepthBuffer ?? false,
       powerPreference: options.powerPreference ?? 'high-performance',
       forceWebGL: options.forceWebGL ?? false,
+      highPrecisionModelView: options.highPrecisionModelView,
       toneMapping: options.toneMapping ?? THREE.ACESFilmicToneMapping,
       toneMappingExposure: options.toneMappingExposure ?? 1.0,
       onBackendReady: (backend) => {

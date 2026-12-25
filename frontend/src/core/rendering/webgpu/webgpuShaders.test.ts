@@ -2,7 +2,7 @@
  * Zook Astro — TSL NodeMaterial Shader Factory Unit Tests
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import * as THREE from 'three';
 import {
   createTSLStarMaterial,
@@ -29,6 +29,8 @@ import {
   createTSLStationMaterialSet,
   createTSLSkyDomeMaterial,
   createTSLAtmosphereLimbMaterial,
+  createTSLSkyBillboard,
+  DEFAULT_SKY_BILLBOARD_MAX_COUNT,
   createTSLEmpireBubbleMaterial,
   createTSLReticleSphereMaterial,
   createTSLBlackHoleMarkerMaterial,
@@ -106,6 +108,14 @@ describe('TSL Stellar, Planetary & Cloud Materials', () => {
       colonyIntensity: 0.7,
     });
     expect(orreryPlanet.material.isNodeMaterial).toBe(true);
+    expect(orreryPlanet.material.transparent).toBe(true);
+    expect(orreryPlanet.material.depthWrite).toBe(true);
+    expect(orreryPlanet.uniforms.opacity.value).toBe(1.0);
+    expect(orreryPlanet.uniforms.simplified.value).toBe(0.0);
+    orreryPlanet.uniforms.opacity.value = 0.45;
+    orreryPlanet.uniforms.simplified.value = 1.0;
+    expect(orreryPlanet.material.userData.opacity).toBe(0.45);
+    expect(orreryPlanet.material.userData.simplified).toBe(1.0);
     expect(orreryPlanet.material.userData.albedoMap).not.toBe(orreryPlanet.material.userData.dataMap);
     expect((orreryPlanet.material.userData.albedoMap as THREE.Texture).uuid).not.toBe(
       (orreryPlanet.material.userData.dataMap as THREE.Texture).uuid
@@ -298,12 +308,16 @@ describe('TSL Black Hole, Nebula, Jets, Station, SkyDome & Sector Materials', ()
     const texB = makeDummyDataTexture();
 
     const p1 = createTSLOrreryPlanetMaterial({
-      albedoMap: texA, dataMap: texA, baseColorHex: '#ff6633', secondColorHex: '#221100', hasLava: true, seed: 1,
+      albedoMap: texA, dataMap: texA, baseColorHex: '#ff6633', secondColorHex: '#221100', hasLava: true, seed: 1, opacity: 0.35, simplified: 1.0,
     });
     const p2 = createTSLOrreryPlanetMaterial({
-      albedoMap: texB, dataMap: texB, baseColorHex: '#3399ff', secondColorHex: '#115522', hasOcean: true, seed: 99,
+      albedoMap: texB, dataMap: texB, baseColorHex: '#3399ff', secondColorHex: '#115522', hasOcean: true, seed: 99, opacity: 1.0, simplified: 0.0,
     });
     expect(p1.material.customProgramCacheKey()).toBe(p2.material.customProgramCacheKey());
+    expect(p1.uniforms.opacity.value).toBe(0.35);
+    expect(p1.uniforms.simplified.value).toBe(1.0);
+    expect(p2.uniforms.opacity.value).toBe(1.0);
+    expect(p2.uniforms.simplified.value).toBe(0.0);
 
     const a1 = createTSLPlanetAtmosphereMaterial('#38bdf8', 0.4);
     const a2 = createTSLPlanetAtmosphereMaterial('#f59e0b', 0.9);
@@ -405,5 +419,63 @@ describe('TSL Black Hole, Nebula, Jets, Station, SkyDome & Sector Materials', ()
     expect(pn1.material.customProgramCacheKey()).toBe(pn2.material.customProgramCacheKey());
     pn1.dispose();
     pn2.dispose();
+  });
+
+  it('constructs Pass 1 TSL sky billboards with zero-alloc slot updates, shared cache key, and safe disposal', () => {
+    const referenceSprite = new THREE.Sprite();
+    const sharedGeometry = referenceSprite.geometry;
+    const onGeometryDispose = vi.fn();
+    sharedGeometry.addEventListener('dispose', onGeometryDispose);
+
+    try {
+      const sky1 = createTSLSkyBillboard();
+      const sky2 = createTSLSkyBillboard({ opacity: 0.75 });
+
+      expect(sky1.maxCount).toBe(DEFAULT_SKY_BILLBOARD_MAX_COUNT);
+      expect(sky1.material.isSpriteNodeMaterial).toBe(true);
+      expect(sky1.material.transparent).toBe(true);
+      expect(sky1.material.depthWrite).toBe(false);
+      expect(sky1.material.depthTest).toBe(false);
+      expect(sky1.material.blending).toBe(THREE.AdditiveBlending);
+      expect(sky1.sprite.frustumCulled).toBe(false);
+      expect(sky1.sprite.raycast(new THREE.Raycaster(), [])).toBeNull();
+      expect(sky1.sprite.geometry).toBe(sharedGeometry);
+      expect((sky1.sprite as THREE.Sprite & { count: number }).count).toBe(0);
+      expect(sky1.sprite.visible).toBe(false);
+      expect(sky1.material.customProgramCacheKey()).toBe(sky2.material.customProgramCacheKey());
+
+      const prevPosVersion = sky1.positionAttribute.version;
+      sky1.updateSlot(0, 100, 200, -300, 1.0, 0.85, 0.55, 22, 0.95, 1);
+      sky1.updateSlot(1, -40, 12, 398, 0.35, 0.65, 1.0, 3.5, 0.6, 0);
+      sky1.updateSlot(-1, 1, 1, 1, 1, 1, 1, 5, 1, 0);
+      sky1.updateSlot(999, 1, 1, 1, 1, 1, 1, 5, 1, 0);
+      sky1.commit(2);
+
+      expect((sky1.sprite as THREE.Sprite & { count: number }).count).toBe(2);
+      expect(sky1.sprite.visible).toBe(true);
+      expect(sky1.positionAttribute.version).toBeGreaterThan(prevPosVersion);
+      expect(Array.from((sky1.positionAttribute.array as Float32Array).slice(0, 6))).toEqual([
+        100, 200, -300, -40, 12, 398,
+      ]);
+      expect((sky1.sizeAttribute.array as Float32Array)[0]).toBe(22);
+      expect((sky1.alphaAttribute.array as Float32Array)[1]).toBeCloseTo(0.6);
+      expect((sky1.kindAttribute.array as Float32Array)[0]).toBe(1);
+      expect((sky1.kindAttribute.array as Float32Array)[1]).toBe(0);
+
+      sky1.commit(0);
+      expect((sky1.sprite as THREE.Sprite & { count: number }).count).toBe(0);
+      expect(sky1.sprite.visible).toBe(false);
+
+      const matDispose1 = vi.spyOn(sky1.material, 'dispose');
+      const matDispose2 = vi.spyOn(sky2.material, 'dispose');
+      sky1.dispose();
+      sky2.dispose();
+
+      expect(onGeometryDispose).not.toHaveBeenCalled();
+      expect(matDispose1).toHaveBeenCalledTimes(1);
+      expect(matDispose2).toHaveBeenCalledTimes(1);
+    } finally {
+      sharedGeometry.removeEventListener('dispose', onGeometryDispose);
+    }
   });
 });

@@ -12,12 +12,17 @@ import type {
 } from '../../../core/data/starSystemData';
 import type { RealisticMoon, RealisticStarNode } from '../../../types/astrophysics';
 import type { TSLOrreryPlanetHandle } from '../../../core/rendering/webgpu';
-import type { System3DBlueprint, System3DScaleMode } from '../generation/system3DLayoutGen';
+import type {
+  System3DBlueprint,
+  System3DPlanetSpec,
+  System3DScaleMode,
+} from '../generation/system3DLayoutGen';
 import {
   type OrreryBodyTexturePack,
   getCachedOrreryBodyTexturePack,
   scheduleOrreryTexture,
 } from './orreryPlanetTextures';
+import { LOD_DETAIL_TEXTURES_MIN_PX } from './orreryFloatingOrigin';
 import type { SelectedMapEntity } from '../types';
 import type { PlanetClaimInfo } from './OrbitalStation3D';
 import type { BlackHoleTimeDilationState } from '../math/blackHolePhysics';
@@ -89,6 +94,59 @@ export function entityMatches(a: SelectedMapEntity | null, b: SelectedMapEntity)
   return false;
 }
 
+export function buildPlanetHoverPayload(
+  spec: System3DPlanetSpec,
+  claimInfo: PlanetClaimInfo | null
+): HoveredSystemBody {
+  const badges: string[] = [];
+  if (claimInfo) badges.push(`${claimInfo.designation} (${claimInfo.empire.name})`);
+  if (spec.habitableKind === 'water') badges.push('Habitable');
+  else if (spec.habitableKind === 'ammonia') badges.push('Ammonia HZ');
+  if (spec.hasRings) badges.push('Ringed');
+  if (spec.moons.length > 0) {
+    badges.push(`${spec.moons.length} Moon${spec.moons.length > 1 ? 's' : ''}`);
+  }
+  return {
+    kind: 'planet',
+    name: spec.label,
+    sublabel: spec.planet.planetClass || 'Planet',
+    colorHex: spec.baseColorHex,
+    distanceAU: spec.planet.a,
+    periodDays: spec.planet.orbitalPeriodDays,
+    tempK: spec.planet.surfaceTempK,
+    massLabel: `${spec.planet.massEarth.toFixed(2)} M⊕`,
+    radiusLabel: `${spec.planet.radiusEarth.toFixed(2)} R⊕`,
+    badges,
+  };
+}
+
+export function buildStationHoverPayload(
+  report: {
+    stationName: string;
+    stationArchetype: string;
+    hostName: string;
+    population: { totalFormatted: string; stabilityPct: number };
+    tech: { tierRoman: string; techLevel: number };
+    economy: { gdpFormatted: string };
+  },
+  claimInfo: PlanetClaimInfo
+): HoveredSystemBody {
+  return {
+    kind: 'station',
+    name: report.stationName,
+    sublabel: `${report.stationArchetype} • ${report.hostName}`,
+    colorHex: claimInfo.empire.color,
+    stationStats: {
+      population: report.population.totalFormatted,
+      techLabel: `Tier ${report.tech.tierRoman} (${report.tech.techLevel.toFixed(1)})`,
+      gdp: report.economy.gdpFormatted,
+      stability: `${report.population.stabilityPct}%`,
+      empireName: claimInfo.empire.name,
+      designation: claimInfo.designation,
+    },
+  };
+}
+
 function applyPackToHandle(
   handle: TSLOrreryPlanetHandle,
   pack: OrreryBodyTexturePack,
@@ -124,9 +182,13 @@ export function useLazyBodyTexture(params: {
   isTracked: boolean;
 }): (
   camera: THREE.Camera,
-  viewportHeight: number,
-  worldPos: THREE.Vector3,
-  visualRadius: number
+  pixelDiameter: number,
+  relX: number,
+  relY: number,
+  relZ: number,
+  dist: number,
+  visualRadius: number,
+  enableDetailTextures: boolean
 ) => void {
   const { handle, planet, moon, zone, stars, bumpScale, isTracked } = params;
   const stateRef = useRef<LazyTextureState>({
@@ -188,28 +250,38 @@ export function useLazyBodyTexture(params: {
     () =>
       (
         camera: THREE.Camera,
-        viewportHeight: number,
-        worldPos: THREE.Vector3,
-        visualRadius: number
+        pixelDiameter: number,
+        relX: number,
+        relY: number,
+        relZ: number,
+        dist: number,
+        visualRadius: number,
+        enableDetailTextures: boolean
       ) => {
         const s = stateRef.current;
         if (s.hasHi || s.disposed) return;
 
-        const dist = camera.position.distanceTo(worldPos);
-        const fovDeg = (camera as THREE.PerspectiveCamera).fov || 46;
-        const tanHalfFov = Math.tan((fovDeg * Math.PI) / 360);
-        const diameterPx =
-          dist > 1e-6 ? (visualRadius * viewportHeight) / (dist * tanHalfFov) : 9999;
+        const tracked = s.isTracked;
+        if (!enableDetailTextures && !tracked) {
+          if (s.cancelLo) {
+            s.cancelLo();
+            s.cancelLo = null;
+          }
+          if (s.cancelHi) {
+            s.cancelHi();
+            s.cancelHi = null;
+          }
+          return;
+        }
 
         camera.getWorldDirection(s.tmpCamDir);
-        s.tmpToBody.subVectors(worldPos, camera.position);
+        s.tmpToBody.set(relX, relY, relZ);
         const inView =
           dist < visualRadius * 8 ||
           s.tmpToBody.dot(s.tmpCamDir) / Math.max(1e-6, dist) > 0.35;
-        const tracked = s.isTracked;
 
-        const wantLo = tracked || (inView && diameterPx >= 56);
-        const dropLo = !tracked && (!inView || diameterPx < 36);
+        const wantLo = tracked || (inView && pixelDiameter >= LOD_DETAIL_TEXTURES_MIN_PX);
+        const dropLo = !tracked && (!inView || pixelDiameter < 32);
         if (!s.hasLo && wantLo && !s.cancelLo) {
           s.cancelLo = scheduleOrreryTexture(
             planet,
@@ -218,7 +290,7 @@ export function useLazyBodyTexture(params: {
             stars,
             {
               highRes: false,
-              priorityScore: (tracked ? 10000 : 1000) + Math.min(900, diameterPx),
+              priorityScore: (tracked ? 10000 : 1000) + Math.min(900, pixelDiameter),
             },
             (pack) => {
               s.cancelLo = null;
@@ -233,8 +305,8 @@ export function useLazyBodyTexture(params: {
           s.cancelLo = null;
         }
 
-        const wantHi = s.hasLo && (tracked || (inView && diameterPx >= 110));
-        const dropHi = !tracked && (!inView || diameterPx < 76);
+        const wantHi = s.hasLo && (tracked || (inView && pixelDiameter >= 110));
+        const dropHi = !tracked && (!inView || pixelDiameter < 76);
         if (!s.hasHi && wantHi && !s.cancelHi) {
           s.cancelHi = scheduleOrreryTexture(
             planet,
@@ -243,7 +315,7 @@ export function useLazyBodyTexture(params: {
             stars,
             {
               highRes: true,
-              priorityScore: (tracked ? 500 : 0) + Math.min(450, diameterPx),
+              priorityScore: (tracked ? 500 : 0) + Math.min(450, pixelDiameter),
             },
             (pack) => {
               s.cancelHi = null;

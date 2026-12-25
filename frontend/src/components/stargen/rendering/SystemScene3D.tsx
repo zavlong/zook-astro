@@ -1,16 +1,18 @@
 /**
  * Zook Astro — WebGPU-Accelerated 3D Star System Orrery Renderer (Three.js / R3F)
  *
- * Pure rendering layer: consumes `System3DBlueprint` inside `<WebGPUCanvas>` with
- * TSL photosphere & black-hole shaders, star-lit procedural planet surfaces,
- * atmospheric Fresnel rims, multi-band planetary rings, orbiting moons,
- * 3D asteroid/Kuiper belts, habitable zones, tracking, and WASD/QE/RF flight.
+ * Floating-origin f64 + Per-Body `pixelDiameter` LOD + Two-Pass Sky/Local Depth architecture:
+ * - Pass 1 (Sky Scene): background `#02040b`, deep-space starfield, planetary nebula
+ *   skybox, and `TSLSkyBillboard` on a fixed sky sphere around `(0, 0, 0)`.
+ * - Pass 2 (Local Focus Scene): camera-relative `f32` stars, planets, moons, rings,
+ *   stations, belts, and orbit lines near `(0, 0, 0)` with tight dynamic `near/far`
+ *   clip planes and a freshly cleared depth buffer preserving Pass 1 sky color.
  */
 
 import React, { useEffect, useMemo, useRef } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { createPortal, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { WebGPUCanvas } from '../../../core/rendering/webgpu';
+import { WebGPUCanvas, createTSLSkyBillboard } from '../../../core/rendering/webgpu';
 import { evaluateBlueprintCenters3D } from '../generation/system3DLayoutGen';
 import { DAYS_PER_YEAR } from '../math/kepler';
 import { PlanetaryNebulaShell3D } from './PlanetaryNebulaShell3D';
@@ -27,6 +29,24 @@ import {
 import { StarMesh3D } from './StarMesh3D';
 import { PlanetNode3D } from './PlanetNode3D';
 import { SystemCameraController } from './SystemCameraController';
+import {
+  type CameraRelativeResult,
+  DEFAULT_SKY_SPHERE_RADIUS,
+  OrreryOriginStore,
+  computeCameraRelativeF64,
+} from './orreryFloatingOrigin';
+import {
+  type OrreryFrameBounds,
+  SKY_BACKGROUND_COLOR,
+  SKY_CAMERA_FAR,
+  SKY_CAMERA_NEAR,
+  createFrameBounds,
+  executeTwoPassOrreryRender,
+  flushSkyBillboards,
+  restoreRendererAutoClear,
+  syncSkyCamera,
+  updateLocalCameraClipPlanes,
+} from './orreryRenderPasses';
 import {
   type HoveredSystemBody,
   type System3DCameraPreset,
@@ -56,48 +76,101 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
   getPlanetClaimInfo,
   onTimeDilationChange,
 }) => {
+  const { gl, scene: localScene } = useThree();
+
   const simTimeRef = useRef<number>(0);
-  const starGroupRefs = useRef<Record<string, THREE.Group | null>>({});
   const splitGroupRefs = useRef<Record<string, THREE.Group | null>>({});
   const zoneGroupRefs = useRef<(THREE.Group | null)[]>([]);
-  const zoneHostPosRefs = useRef<THREE.Vector3[]>([]);
-  const bodyRefsMap = useRef<Map<string, THREE.Object3D>>(new Map());
   const dilationFactorRef = useRef<number>(1);
-  const tmpBhWorldPos = useRef<THREE.Vector3>(new THREE.Vector3());
+  const frameBoundsRef = useRef<OrreryFrameBounds>(createFrameBounds());
+  const tmpRel = useRef<CameraRelativeResult>({ dx: 0, dy: 0, dz: 0, distance: 0 });
   const lastReportedDilationRef = useRef<{ active: boolean; factor: number }>({
     active: false,
     factor: 1,
   });
+
+  const billboardCapacity = useMemo(() => {
+    let bodyCount = blueprint.stars.length;
+    for (const z of blueprint.zones) {
+      bodyCount += z.planets.length;
+      for (const p of z.planets) bodyCount += p.moons.length;
+    }
+    return Math.max(128, Math.ceil((bodyCount + 16) / 64) * 64);
+  }, [blueprint]);
+
+  const originStore = useMemo(
+    () => new OrreryOriginStore(billboardCapacity, DEFAULT_SKY_SPHERE_RADIUS),
+    [billboardCapacity]
+  );
+
+  const skyScene = useMemo(() => {
+    const s = new THREE.Scene();
+    s.background = SKY_BACKGROUND_COLOR;
+    return s;
+  }, []);
+
+  const skyCamera = useMemo(
+    () => new THREE.PerspectiveCamera(46, 1, SKY_CAMERA_NEAR, SKY_CAMERA_FAR),
+    []
+  );
+
+  const skyBillboard = useMemo(
+    () =>
+      createTSLSkyBillboard({
+        maxCount: billboardCapacity,
+        minPixelSize: 1.5,
+        maxPixelSize: 96.0,
+        opacity: 1.0,
+      }),
+    [billboardCapacity]
+  );
 
   const blackHoleStars = useMemo(
     () => blueprint.stars.filter((s) => s.isBlackHole || s.isSMBH),
     [blueprint.stars]
   );
 
+  // Keep Pass 2 Local Scene background strictly null so Pass 1 sky color is preserved
+  useEffect(() => {
+    localScene.background = null;
+    return () => {
+      restoreRendererAutoClear(gl as unknown as Parameters<typeof restoreRendererAutoClear>[0]);
+    };
+  }, [gl, localScene]);
+
+  useEffect(() => {
+    return () => {
+      skyBillboard.dispose();
+    };
+  }, [skyBillboard]);
+
+  const onTimeDilationChangeRef = useRef(onTimeDilationChange);
+  onTimeDilationChangeRef.current = onTimeDilationChange;
+
   useEffect(() => {
     dilationFactorRef.current = 1;
     lastReportedDilationRef.current = { active: false, factor: 1 };
-    onTimeDilationChange?.(null);
-  }, [blueprint, onTimeDilationChange]);
+    onTimeDilationChangeRef.current?.(null);
+    return () => {
+      originStore.clear();
+    };
+  }, [blueprint, originStore]);
 
-  const registerBodyRef = useMemo(
-    () => (key: string, obj: THREE.Object3D | null) => {
-      if (obj) bodyRefsMap.current.set(key, obj);
-      else bodyRefsMap.current.delete(key);
-    },
-    []
-  );
-
-  useFrame((state, delta) => {
+  // Priority -5: advance f64 simulation and write star, split, and zone world coords
+  useFrame((_, delta) => {
     let bestDilation: BlackHoleTimeDilationState | null = null;
     if (blackHoleStars.length > 0) {
       for (let i = 0; i < blackHoleStars.length; i++) {
         const bh = blackHoleStars[i];
-        const grp = starGroupRefs.current[bh.label];
-        if (!grp) continue;
-        grp.getWorldPosition(tmpBhWorldPos.current);
-        const dist = state.camera.position.distanceTo(tmpBhWorldPos.current);
-        const dState = computeBlackHoleTimeDilation(dist, bh.visualRadius, bh.isSMBH, bh.label);
+        const bhWorld = originStore.getBodyWorldPos(`s:${bh.starIdx}`);
+        if (!bhWorld) continue;
+        const rel = computeCameraRelativeF64(bhWorld, originStore.cameraWorldPos, tmpRel.current);
+        const dState = computeBlackHoleTimeDilation(
+          rel.distance,
+          bh.visualRadius,
+          bh.isSMBH,
+          bh.label
+        );
         if (!bestDilation || dState.factor > bestDilation.factor) {
           bestDilation = dState;
         }
@@ -121,46 +194,85 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
       simTimeRef.current +=
         (Math.min(delta, 0.05) * speedDaysPerSec * dilationFactorRef.current) / DAYS_PER_YEAR;
     }
+
     const { starPos3D, zoneCenters3D, baryPos3D } = evaluateBlueprintCenters3D(
       blueprint,
       simTimeRef.current
     );
+
     for (const sp of blueprint.splitKinematics) {
-      const spg = splitGroupRefs.current[sp.pair];
-      if (!spg) continue;
       const pPos = sp.parentBaryKey ? baryPos3D[sp.parentBaryKey] || [0, 0, 0] : [0, 0, 0];
-      spg.position.set(pPos[0], pPos[1], pPos[2]);
+      originStore.setBodyWorldPos(`split:${sp.pair}`, pPos[0], pPos[1], pPos[2]);
     }
-    for (const [label, pos] of Object.entries(starPos3D)) {
-      const sg = starGroupRefs.current[label];
-      if (sg) sg.position.set(pos[0], pos[1], pos[2]);
+    for (const star of blueprint.stars) {
+      const pos = starPos3D[star.label] || [0, 0, 0];
+      originStore.setBodyWorldPos(`s:${star.starIdx}`, pos[0], pos[1], pos[2]);
     }
     for (let z = 0; z < zoneCenters3D.length; z++) {
-      const zg = zoneGroupRefs.current[z];
       const pos = zoneCenters3D[z];
-      if (zg) zg.position.set(pos[0], pos[1], pos[2]);
-      if (!zoneHostPosRefs.current[z]) {
-        zoneHostPosRefs.current[z] = new THREE.Vector3();
-      }
-      zoneHostPosRefs.current[z].set(pos[0], pos[1], pos[2]);
+      originStore.setBodyWorldPos(`z:${z}`, pos[0], pos[1], pos[2]);
     }
-  });
+  }, -5);
+
+  // Priority 2: shift zone overlays, belts, and binary split orbits into camera-relative f32 space
+  useFrame(() => {
+    const camW = originStore.cameraWorldPos;
+    for (const sp of blueprint.splitKinematics) {
+      const spg = splitGroupRefs.current[sp.pair];
+      const worldPos = originStore.getBodyWorldPos(`split:${sp.pair}`);
+      if (!spg || !worldPos) continue;
+      const rel = computeCameraRelativeF64(worldPos, camW, tmpRel.current);
+      spg.position.set(rel.dx, rel.dy, rel.dz);
+    }
+    for (let z = 0; z < blueprint.zones.length; z++) {
+      const zg = zoneGroupRefs.current[z];
+      const worldPos = originStore.getBodyWorldPos(`z:${z}`);
+      if (!zg || !worldPos) continue;
+      const rel = computeCameraRelativeF64(worldPos, camW, tmpRel.current);
+      zg.position.set(rel.dx, rel.dy, rel.dz);
+    }
+  }, 2);
+
+  // Priority 3: flush Pass 1 sky billboards, compute tight Pass 2 near/far, execute two-pass render
+  useFrame((state) => {
+    flushSkyBillboards(originStore, skyBillboard);
+    syncSkyCamera(skyCamera, state.camera);
+
+    const camW = originStore.cameraWorldPos;
+    const tgtW = originStore.targetWorldPos;
+    const camTargetDist = Math.hypot(tgtW.x - camW.x, tgtW.y - camW.y, tgtW.z - camW.z);
+    updateLocalCameraClipPlanes(state.camera, frameBoundsRef.current, camTargetDist);
+
+    executeTwoPassOrreryRender(
+      state.gl as unknown as Parameters<typeof executeTwoPassOrreryRender>[0],
+      skyScene,
+      skyCamera,
+      state.scene,
+      state.camera
+    );
+  }, 3);
 
   return (
     <>
-      <color attach="background" args={['#02040b']} />
       <ambientLight intensity={0.18} />
 
-      <BgStarfield maxExtentScene={blueprint.maxExtentScene} />
-
-      {systemResult.planetaryNebula && (
-        <PlanetaryNebulaShell3D
-          nebula={systemResult.planetaryNebula}
-          maxExtentScene={blueprint.maxExtentScene}
-          isPlaying={isPlaying}
-        />
+      {/* Pass 1 (Sky Scene): background deep-space starfield, nebula skybox, and TSLSkyBillboard */}
+      {createPortal(
+        <>
+          <BgStarfield maxExtentScene={blueprint.maxExtentScene} />
+          {systemResult.planetaryNebula && (
+            <PlanetaryNebulaShell3D
+              nebula={systemResult.planetaryNebula}
+              maxExtentScene={blueprint.maxExtentScene}
+              isPlaying={isPlaying}
+            />
+          )}
+          <primitive object={skyBillboard.sprite} renderOrder={2} />
+        </>,
+        skyScene
       )}
 
+      {/* Pass 2 (Local Focus Scene): camera-relative f32 geometry near (0, 0, 0) */}
       {showOrbits &&
         blueprint.splitKinematics.map((sp) => (
           <group
@@ -174,54 +286,47 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
         ))}
 
       {blueprint.stars.map((star) => (
-        <group
+        <StarMesh3D
           key={star.label}
-          ref={(el) => {
-            starGroupRefs.current[star.label] = el;
-            registerBodyRef(`s:${star.starIdx}`, el);
-          }}
-        >
-          <StarMesh3D
-            spec={star}
-            isPlaying={isPlaying}
-            dilationFactorRef={dilationFactorRef}
-            onHoverBody={onHoverBody}
-            onSelectEntity={onSelectEntity}
-            onTrackEntity={onTrackEntity}
-          />
-        </group>
+          spec={star}
+          isPlaying={isPlaying}
+          originStore={originStore}
+          frameBoundsRef={frameBoundsRef}
+          dilationFactorRef={dilationFactorRef}
+          onHoverBody={onHoverBody}
+          onSelectEntity={onSelectEntity}
+          onTrackEntity={onTrackEntity}
+        />
       ))}
 
       {blueprint.zones.map((zone, zIdx) => {
-        if (!zoneHostPosRefs.current[zIdx]) {
-          zoneHostPosRefs.current[zIdx] = new THREE.Vector3();
-        }
-        const hostPosRef = { current: zoneHostPosRefs.current[zIdx] };
+        const zoneKey = `z:${zIdx}`;
         return (
-          <group
-            key={zone.title}
-            ref={(el) => {
-              zoneGroupRefs.current[zIdx] = el;
-            }}
-          >
-            {showHZ && (
-              <ZoneOverlayRings
-                hzInner={zone.hzInnerScene}
-                hzOuter={zone.hzOuterScene}
-                ammoniaHzInner={zone.ammoniaHzInnerScene}
-                ammoniaHzOuter={zone.ammoniaHzOuterScene}
-                snowLine={zone.snowLineScene}
-              />
-            )}
-
-            {showBelts &&
-              zone.belts.map((belt) => (
-                <BeltCloud
-                  key={`${zIdx}-belt-${belt.bodyIdx}`}
-                  belt={belt}
-                  simTimeRef={simTimeRef}
+          <React.Fragment key={zone.title}>
+            <group
+              ref={(el) => {
+                zoneGroupRefs.current[zIdx] = el;
+              }}
+            >
+              {showHZ && (
+                <ZoneOverlayRings
+                  hzInner={zone.hzInnerScene}
+                  hzOuter={zone.hzOuterScene}
+                  ammoniaHzInner={zone.ammoniaHzInnerScene}
+                  ammoniaHzOuter={zone.ammoniaHzOuterScene}
+                  snowLine={zone.snowLineScene}
                 />
-              ))}
+              )}
+
+              {showBelts &&
+                zone.belts.map((belt) => (
+                  <BeltCloud
+                    key={`${zIdx}-belt-${belt.bodyIdx}`}
+                    belt={belt}
+                    simTimeRef={simTimeRef}
+                  />
+                ))}
+            </group>
 
             {zone.planets.map((p) => (
               <PlanetNode3D
@@ -243,8 +348,9 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
                 trackedTarget={trackedTarget}
                 simTimeRef={simTimeRef}
                 isPlaying={isPlaying}
-                registerBodyRef={registerBodyRef}
-                hostStarPosRef={hostPosRef}
+                originStore={originStore}
+                hostZoneKey={zoneKey}
+                frameBoundsRef={frameBoundsRef}
                 onHoverBody={onHoverBody}
                 onSelectEntity={onSelectEntity}
                 onTrackEntity={onTrackEntity}
@@ -259,7 +365,7 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
                 }
               />
             ))}
-          </group>
+          </React.Fragment>
         );
       })}
 
@@ -269,7 +375,8 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
         cameraPreset={cameraPreset}
         presetNonce={presetNonce}
         trackedTarget={trackedTarget}
-        bodyRefsMap={bodyRefsMap}
+        originStore={originStore}
+        frameBoundsRef={frameBoundsRef}
         onClearTrack={onClearTrack}
       />
     </>
@@ -277,15 +384,14 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
 };
 
 export const SystemScene3D: React.FC<SystemScene3DProps> = (props) => {
-  const d = props.blueprint.defaultCameraDistance;
   return (
     <WebGPUCanvas
       className="w-full h-full absolute inset-0"
       camera={{
-        position: [0, d * 0.56, d * 0.85],
+        position: [0, 0, 0],
         fov: 46,
-        near: 0.0015,
-        far: Math.max(10000, d * 16, props.blueprint.maxExtentScene * 6.0),
+        near: 0.05,
+        far: 5000,
       }}
       dpr={[1, 1.5]}
       antialias

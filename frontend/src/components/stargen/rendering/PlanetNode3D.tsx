@@ -1,5 +1,11 @@
 /**
  * WebGPU TSL planet orbital node renderer for SystemScene3D.
+ *
+ * Computes orbital position in f64 inside `OrreryOriginStore`, positions its GPU group
+ * via CPU camera-relative subtraction (`planetPos_f64 - camPos_f64`), and applies
+ * per-body `pixelDiameter` LOD (`< 4 px` Pass 1 sky billboard, `4–12 px` simplified
+ * crossfade, `> 12 px` full 3D + rings `>= 12 px` + atmosphere `>= 16 px` + lazy async
+ * worker texture streaming `>= 44 px`).
  */
 
 import React, { useEffect, useMemo, useRef } from 'react';
@@ -21,10 +27,29 @@ import { foldEffectiveObliquityDeg } from '../surface/generation/obliquityClimat
 import { useColonyStatusReport } from '../../../core/api/useColonyStatusReport';
 import { MoonNode3D } from './MoonNode3D';
 import {
+  type BodyLODClassification,
+  type CameraRelativeResult,
+  type OrreryOriginStore,
+  type Vec3F64,
+  classifyBodyLOD,
+  computeCameraRelativeF64,
+  computePixelDiameter,
+  projectToSkySphereF64,
+} from './orreryFloatingOrigin';
+import {
+  type OrreryFrameBounds,
+  computeUnitLightDirF64,
+  createDefaultBodyLOD,
+  hexToRgbTuple,
+  recordLocalBodyDist,
+} from './orreryRenderPasses';
+import {
   type HoveredSystemBody,
   UNIT_SPHERE_PICK,
   UNIT_SPHERE_PLANET,
   UNIT_SPHERE_STAR,
+  buildPlanetHoverPayload,
+  buildStationHoverPayload,
   entityMatches,
   useLazyBodyTexture,
 } from './systemSceneShared';
@@ -40,8 +65,9 @@ export const PlanetNode3D: React.FC<{
   trackedTarget: SelectedMapEntity | null;
   simTimeRef: React.MutableRefObject<number>;
   isPlaying: boolean;
-  registerBodyRef: (key: string, group: THREE.Group | null) => void;
-  hostStarPosRef: React.MutableRefObject<THREE.Vector3>;
+  originStore: OrreryOriginStore;
+  hostZoneKey: string;
+  frameBoundsRef: React.MutableRefObject<OrreryFrameBounds>;
   onHoverBody: (body: HoveredSystemBody | null) => void;
   onSelectEntity: (entity: SelectedMapEntity) => void;
   onTrackEntity: (entity: SelectedMapEntity) => void;
@@ -57,18 +83,31 @@ export const PlanetNode3D: React.FC<{
   trackedTarget,
   simTimeRef,
   isPlaying,
-  registerBodyRef,
-  hostStarPosRef,
+  originStore,
+  hostZoneKey,
+  frameBoundsRef,
   onHoverBody,
   onSelectEntity,
   onTrackEntity,
   claimInfo = null,
   getMoonClaimInfo,
 }) => {
+  const orbitLineRef = useRef<THREE.LineSegments | null>(null);
   const groupRef = useRef<THREE.Group | null>(null);
   const spinRef = useRef<THREE.Mesh | null>(null);
-  const tmpWorld = useRef(new THREE.Vector3());
-  const tmpLight = useRef(new THREE.Vector3());
+  const atmoRef = useRef<THREE.Mesh | null>(null);
+  const ringRef = useRef<THREE.Mesh | null>(null);
+  const pickRef = useRef<THREE.Mesh | null>(null);
+  const stationVisibleRef = useRef<boolean>(false);
+
+  const tmpRel = useRef<CameraRelativeResult>({ dx: 0, dy: 0, dz: 0, distance: 0 });
+  const tmpZoneRel = useRef<CameraRelativeResult>({ dx: 0, dy: 0, dz: 0, distance: 0 });
+  const tmpSky = useRef<Vec3F64>({ x: 0, y: 0, z: 0 });
+  const tmpLod = useRef<BodyLODClassification>(createDefaultBodyLOD());
+
+  const planetKey = `p:${spec.zoneIdx}:${spec.bodyIdx}`;
+  const stationKey = `st:${spec.zoneIdx}:${spec.bodyIdx}`;
+  const skyRgb = useMemo(() => hexToRgbTuple(spec.baseColorHex, 1.0), [spec.baseColorHex]);
 
   const orbitGeo = useMemo(() => {
     const g = new THREE.BufferGeometry();
@@ -106,6 +145,8 @@ export const PlanetNode3D: React.FC<{
         cityColorHex: '#ffbe5c',
         effectiveTiltDeg: foldEffectiveObliquityDeg(spec.planet.axialTiltDeg),
         lightDir: new THREE.Vector3(1, 0.2, 0),
+        opacity: 1.0,
+        simplified: 0.0,
       }),
     [spec]
   );
@@ -164,25 +205,15 @@ export const PlanetNode3D: React.FC<{
   };
 
   useEffect(() => {
-    registerBodyRef(`p:${spec.zoneIdx}:${spec.bodyIdx}`, groupRef.current);
     return () => {
-      registerBodyRef(`p:${spec.zoneIdx}:${spec.bodyIdx}`, null);
+      originStore.removeBodyWorldPos(planetKey);
       orbitGeo.dispose();
       planetHandle.dispose();
       atmoHandle?.dispose();
       ringHandle?.dispose();
       moonOrbits.forEach((g) => g.dispose());
     };
-  }, [
-    registerBodyRef,
-    spec.zoneIdx,
-    spec.bodyIdx,
-    orbitGeo,
-    planetHandle,
-    atmoHandle,
-    ringHandle,
-    moonOrbits,
-  ]);
+  }, [originStore, planetKey, orbitGeo, planetHandle, atmoHandle, ringHandle, moonOrbits]);
 
   const updateZoomTexture = useLazyBodyTexture({
     handle: planetHandle,
@@ -194,9 +225,10 @@ export const PlanetNode3D: React.FC<{
     isTracked,
   });
 
-  useFrame((state, delta) => {
-    const g = groupRef.current;
-    if (!g) return;
+  // Priority -4: compute exact f64 planet world position after host zone (-5)
+  useFrame(() => {
+    const zonePos = originStore.getBodyWorldPos(hostZoneKey);
+    if (!zonePos) return;
     const t = simTimeRef.current;
     const [ox, oy, oz] = sampleOrbitPoint3D(
       spec.orbitRadiusScene,
@@ -206,76 +238,155 @@ export const PlanetNode3D: React.FC<{
       spec.argPeriDeg,
       spec.initialMeanAnomaly + t * spec.angularSpeedRadPerYr
     );
-    g.position.set(ox, oy, oz);
+    originStore.setBodyWorldPos(planetKey, zonePos.x + ox, zonePos.y + oy, zonePos.z + oz);
+  }, -4);
 
-    g.getWorldPosition(tmpWorld.current);
-    updateZoomTexture(state.camera, state.size.height, tmpWorld.current, spec.visualRadius);
-    tmpLight.current.subVectors(hostStarPosRef.current, tmpWorld.current).normalize();
-    planetHandle.uniforms.lightDir.value.copy(tmpLight.current);
-    if (atmoHandle) {
-      atmoHandle.uniforms.lightDir.value.copy(tmpLight.current);
+  // Priority 2: camera-relative f32 transform + pixelDiameter LOD + Pass 1 sky billboard
+  useFrame((state, delta) => {
+    const g = groupRef.current;
+    const planetWorld = originStore.getBodyWorldPos(planetKey);
+    if (!g || !planetWorld) return;
+
+    const zoneWorld = originStore.getBodyWorldPos(hostZoneKey);
+    if (orbitLineRef.current && zoneWorld) {
+      const zRel = computeCameraRelativeF64(
+        zoneWorld,
+        originStore.cameraWorldPos,
+        tmpZoneRel.current
+      );
+      orbitLineRef.current.position.set(zRel.dx, zRel.dy, zRel.dz);
     }
 
-    if (spec.isTidallyLocked && spinRef.current) {
-      spinRef.current.rotation.y = Math.atan2(-tmpLight.current.z, tmpLight.current.x);
-    } else if (isPlaying && spinRef.current) {
-      spinRef.current.rotation.y += Math.min(delta, 0.05) * spec.rotationSpeedRadPerSec;
+    const rel = computeCameraRelativeF64(planetWorld, originStore.cameraWorldPos, tmpRel.current);
+    g.position.set(rel.dx, rel.dy, rel.dz);
+
+    const fovDeg = (state.camera as THREE.PerspectiveCamera).fov || 46;
+    const pixelDiameter = computePixelDiameter(
+      spec.visualRadius,
+      rel.distance,
+      fovDeg,
+      state.size.height
+    );
+    const lod = classifyBodyLOD(pixelDiameter, tmpLod.current);
+
+    if (spinRef.current) {
+      spinRef.current.visible = lod.renderMesh;
+    }
+    if (atmoRef.current) {
+      atmoRef.current.visible = lod.enableAtmosphere;
+    }
+    if (ringRef.current) {
+      ringRef.current.visible = lod.enableRings;
+    }
+    if (pickRef.current) {
+      pickRef.current.visible = !lod.renderMesh || spec.visualRadius < 0.22;
+    }
+    stationVisibleRef.current = lod.tier === 'full-3d';
+
+    if (lod.renderMesh) {
+      planetHandle.uniforms.opacity.value = lod.meshOpacity;
+      planetHandle.uniforms.simplified.value = lod.simplified ? 1.0 : 0.0;
+
+      if (zoneWorld && computeUnitLightDirF64(planetWorld, zoneWorld, planetHandle.uniforms.lightDir.value)) {
+        const lDir = planetHandle.uniforms.lightDir.value;
+        if (atmoHandle) {
+          atmoHandle.uniforms.lightDir.value.copy(lDir);
+        }
+        if (spec.isTidallyLocked && spinRef.current) {
+          spinRef.current.rotation.y = Math.atan2(-lDir.z, lDir.x);
+        }
+      }
+
+      if (!spec.isTidallyLocked && isPlaying && spinRef.current) {
+        spinRef.current.rotation.y += Math.min(delta, 0.05) * spec.rotationSpeedRadPerSec;
+      }
+      if (isPlaying) {
+        planetHandle.uniforms.time.value += Math.min(delta, 0.05);
+      }
+
+      const boundRadius = Math.max(
+        spec.visualRadius * 1.15,
+        spec.hasRings && lod.enableRings ? spec.ringOuterRadius : 0
+      );
+      recordLocalBodyDist(frameBoundsRef.current, rel.distance, boundRadius);
     }
 
-    if (isPlaying) {
-      planetHandle.uniforms.time.value += Math.min(delta, 0.05);
+    updateZoomTexture(
+      state.camera,
+      pixelDiameter,
+      rel.dx,
+      rel.dy,
+      rel.dz,
+      rel.distance,
+      spec.visualRadius,
+      lod.enableDetailTextures
+    );
+
+    if (lod.spriteAlpha > 0.001) {
+      const sky = projectToSkySphereF64(
+        planetWorld,
+        originStore.cameraWorldPos,
+        originStore.skyRadius,
+        tmpSky.current
+      );
+      const sizePx = Math.max(2.6, Math.min(8.5, pixelDiameter * 1.2 + 2.4));
+      originStore.upsertSkySlot(
+        planetKey,
+        sky.x,
+        sky.y,
+        sky.z,
+        skyRgb[0],
+        skyRgb[1],
+        skyRgb[2],
+        sizePx,
+        lod.spriteAlpha,
+        0
+      );
     }
-  });
+  }, 2);
 
   const ent: SelectedMapEntity = { kind: 'planet', zoneIdx: spec.zoneIdx, bodyIdx: spec.bodyIdx };
-  const badges: string[] = [];
-  if (claimInfo) {
-    badges.push(`${claimInfo.designation} (${claimInfo.empire.name})`);
-  }
-  if (spec.habitableKind === 'water') badges.push('Habitable');
-  else if (spec.habitableKind === 'ammonia') badges.push('Ammonia HZ');
-  if (spec.hasRings) badges.push('Ringed');
-  if (spec.moons.length > 0)
-    badges.push(`${spec.moons.length} Moon${spec.moons.length > 1 ? 's' : ''}`);
+  const hoverPayload = buildPlanetHoverPayload(spec, claimInfo);
 
-  const hoverPayload: HoveredSystemBody = {
-    kind: 'planet',
-    name: spec.label,
-    sublabel: spec.planet.planetClass || 'Planet',
-    colorHex: spec.baseColorHex,
-    distanceAU: spec.planet.a,
-    periodDays: spec.planet.orbitalPeriodDays,
-    tempK: spec.planet.surfaceTempK,
-    massLabel: `${spec.planet.massEarth.toFixed(2)} M⊕`,
-    radiusLabel: `${spec.planet.radiusEarth.toFixed(2)} R⊕`,
-    badges,
-  };
-
-  const planetId = `p:${spec.zoneIdx}:${spec.bodyIdx}`;
   const planetPicking = useSpatialPicking<SelectedMapEntity>({
-    getId: () => planetId,
+    getId: () => planetKey,
     enableEnterKey: false,
     onHover: (hit) => onHoverBody(hit ? hoverPayload : null),
     onSelect: (hit) => onSelectEntity(hit),
     onEnter: (hit) => onTrackEntity(hit),
   });
 
+  const pickScale = Math.max(
+    spec.visualRadius * 1.15,
+    Math.min(
+      spec.moons.length > 0 ? Math.min(0.24, spec.moons[0].orbitRadiusScene * 0.45) : 0.24,
+      Math.max(spec.visualRadius * 1.15, spec.orbitRadiusScene * 0.028)
+    )
+  );
+
+  const pickHandlers = {
+    onPointerOver: (e: { stopPropagation: () => void }) => { e.stopPropagation(); planetPicking.reportHover(ent); },
+    onPointerOut: () => planetPicking.clearHover(),
+    onPointerDown: (e: { stopPropagation: () => void; clientX: number; clientY: number }) => { e.stopPropagation(); planetPicking.handlePointerDown(e as never, ent); },
+    onPointerUp: (e: { stopPropagation: () => void; clientX: number; clientY: number }) => { e.stopPropagation(); planetPicking.handlePointerUp(e as never, ent); },
+    onDoubleClick: (e: { stopPropagation: () => void }) => { e.stopPropagation(); planetPicking.handleDoubleClick(e as never, ent); },
+  };
+  const orbitColor = isSelected
+    ? '#e3a849'
+    : claimInfo
+      ? claimInfo.empire.color
+      : spec.habitableKind === 'water'
+        ? '#34d399'
+        : spec.habitableKind === 'ammonia'
+          ? '#60a5fa'
+          : '#64748b';
+
   return (
     <>
       {showOrbits && (
-        <lineSegments geometry={orbitGeo} raycast={NOOP_RAYCAST}>
+        <lineSegments ref={orbitLineRef} geometry={orbitGeo} raycast={NOOP_RAYCAST}>
           <lineBasicMaterial
-            color={
-              isSelected
-                ? '#e3a849'
-                : claimInfo
-                  ? claimInfo.empire.color
-                  : spec.habitableKind === 'water'
-                    ? '#34d399'
-                    : spec.habitableKind === 'ammonia'
-                      ? '#60a5fa'
-                      : '#64748b'
-            }
+            color={orbitColor}
             transparent
             opacity={isSelected ? 0.92 : claimInfo ? 0.58 : spec.isHabitable ? 0.45 : 0.28}
           />
@@ -288,54 +399,20 @@ export const PlanetNode3D: React.FC<{
             geometry={UNIT_SPHERE_PLANET}
             scale={spec.visualRadius}
             material={planetHandle.material}
-            onPointerOver={(e) => {
-              e.stopPropagation();
-              planetPicking.reportHover(ent);
-            }}
-            onPointerOut={() => planetPicking.clearHover()}
-            onPointerDown={(e) => {
-              e.stopPropagation();
-              planetPicking.handlePointerDown(e, ent);
-            }}
-            onPointerUp={(e) => {
-              e.stopPropagation();
-              planetPicking.handlePointerUp(e, ent);
-            }}
-            onDoubleClick={(e) => {
-              e.stopPropagation();
-              planetPicking.handleDoubleClick(e, ent);
-            }}
+            {...pickHandlers}
           />
-          {spec.visualRadius < 0.22 && (
-            <mesh
-              geometry={UNIT_SPHERE_PICK}
-              scale={Math.min(
-                spec.moons.length > 0 ? Math.min(0.24, spec.moons[0].orbitRadiusScene * 0.45) : 0.24,
-                Math.max(spec.visualRadius * 1.15, spec.orbitRadiusScene * 0.028)
-              )}
-              onPointerOver={(e) => {
-                e.stopPropagation();
-                planetPicking.reportHover(ent);
-              }}
-              onPointerOut={() => planetPicking.clearHover()}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                planetPicking.handlePointerDown(e, ent);
-              }}
-              onPointerUp={(e) => {
-                e.stopPropagation();
-                planetPicking.handlePointerUp(e, ent);
-              }}
-              onDoubleClick={(e) => {
-                e.stopPropagation();
-                planetPicking.handleDoubleClick(e, ent);
-              }}
-            >
-              <meshBasicMaterial transparent opacity={0} depthWrite={false} />
-            </mesh>
-          )}
+          <mesh
+            ref={pickRef}
+            visible={spec.visualRadius < 0.22}
+            geometry={UNIT_SPHERE_PICK}
+            scale={pickScale}
+            {...pickHandlers}
+          >
+            <meshBasicMaterial transparent opacity={0} colorWrite={false} depthWrite={false} />
+          </mesh>
           {atmoHandle && (
             <mesh
+              ref={atmoRef}
               geometry={UNIT_SPHERE_STAR}
               scale={spec.visualRadius * 1.1}
               material={atmoHandle.material}
@@ -344,6 +421,7 @@ export const PlanetNode3D: React.FC<{
           )}
           {ringHandle && (
             <mesh
+              ref={ringRef}
               rotation={[Math.PI * 0.5, 0, 0]}
               material={ringHandle.material}
               raycast={NOOP_RAYCAST}
@@ -352,75 +430,67 @@ export const PlanetNode3D: React.FC<{
             </mesh>
           )}
         </group>
-
-        {claimInfo && (
-          <OrbitalStation3D
-            planetRadius={spec.visualRadius}
-            hasRings={spec.hasRings}
-            ringOuterRadius={spec.ringOuterRadius}
-            firstMoonOrbitRadius={spec.moons[0]?.orbitRadiusScene}
-            claimInfo={claimInfo}
-            simTimeRef={simTimeRef}
-            isPlaying={isPlaying}
-            seed={spec.seed}
-            hostStarPosRef={hostStarPosRef}
-            population={planetStationReport?.population.total}
-            techTier={planetStationReport?.tech.tier}
-            techLevel={planetStationReport?.tech.techLevel}
-            registerStationRef={(g) => registerBodyRef(`st:${spec.zoneIdx}:${spec.bodyIdx}`, g)}
-            onHover={
-              planetStationReport
-                ? () =>
-                    onHoverBody({
-                      kind: 'station',
-                      name: planetStationReport.stationName,
-                      sublabel: `${planetStationReport.stationArchetype} • ${planetStationReport.hostName}`,
-                      colorHex: claimInfo.empire.color,
-                      stationStats: {
-                        population: planetStationReport.population.totalFormatted,
-                        techLabel: `Tier ${planetStationReport.tech.tierRoman} (${planetStationReport.tech.techLevel.toFixed(1)})`,
-                        gdp: planetStationReport.economy.gdpFormatted,
-                        stability: `${planetStationReport.population.stabilityPct}%`,
-                        empireName: claimInfo.empire.name,
-                        designation: claimInfo.designation,
-                      },
-                    })
-                : undefined
-            }
-            onHoverEnd={() => onHoverBody(null)}
-            onClick={() => onSelectEntity(planetStationEnt)}
-            onDoubleClick={() => onTrackEntity(planetStationEnt)}
-          />
-        )}
-
-        {spec.moons.map((m, mi) => (
-          <MoonNode3D
-            key={m.moon.id || `${spec.bodyIdx}-m-${mi}`}
-            m={m}
-            parentPlanet={spec.planet}
-            zone={zone}
-            stars={stars}
-            planetIndexInZone={spec.planetIndexInZone}
-            moonIndex={mi}
-            showOrbit={showOrbits}
-            isTracked={entityMatches(trackedTarget, {
-              kind: 'moon',
-              zoneIdx: m.zoneIdx,
-              bodyIdx: m.bodyIdx,
-              moonIdx: m.moonIdx,
-            })}
-            orbitGeo={moonOrbits[mi]}
-            simTimeRef={simTimeRef}
-            isPlaying={isPlaying}
-            hostStarPosRef={hostStarPosRef}
-            registerBodyRef={registerBodyRef}
-            onHoverBody={onHoverBody}
-            onSelectEntity={onSelectEntity}
-            onTrackEntity={onTrackEntity}
-            claimInfo={getMoonClaimInfo ? getMoonClaimInfo(m.moonIdx) : null}
-          />
-        ))}
       </group>
+
+      {claimInfo && (
+        <OrbitalStation3D
+          planetRadius={spec.visualRadius}
+          hasRings={spec.hasRings}
+          ringOuterRadius={spec.ringOuterRadius}
+          firstMoonOrbitRadius={spec.moons[0]?.orbitRadiusScene}
+          claimInfo={claimInfo}
+          simTimeRef={simTimeRef}
+          isPlaying={isPlaying}
+          seed={spec.seed}
+          originStore={originStore}
+          hostBodyKey={planetKey}
+          hostZoneKey={hostZoneKey}
+          stationKey={stationKey}
+          frameBoundsRef={frameBoundsRef}
+          lodVisibleRef={stationVisibleRef}
+          population={planetStationReport?.population.total}
+          techTier={planetStationReport?.tech.tier}
+          techLevel={planetStationReport?.tech.techLevel}
+          onHover={
+            planetStationReport
+              ? () => onHoverBody(buildStationHoverPayload(planetStationReport, claimInfo))
+              : undefined
+          }
+          onHoverEnd={() => onHoverBody(null)}
+          onClick={() => onSelectEntity(planetStationEnt)}
+          onDoubleClick={() => onTrackEntity(planetStationEnt)}
+        />
+      )}
+
+      {spec.moons.map((m, mi) => (
+        <MoonNode3D
+          key={m.moon.id || `${spec.bodyIdx}-m-${mi}`}
+          m={m}
+          parentPlanet={spec.planet}
+          zone={zone}
+          stars={stars}
+          planetIndexInZone={spec.planetIndexInZone}
+          moonIndex={mi}
+          showOrbit={showOrbits}
+          isTracked={entityMatches(trackedTarget, {
+            kind: 'moon',
+            zoneIdx: m.zoneIdx,
+            bodyIdx: m.bodyIdx,
+            moonIdx: m.moonIdx,
+          })}
+          orbitGeo={moonOrbits[mi]}
+          simTimeRef={simTimeRef}
+          isPlaying={isPlaying}
+          originStore={originStore}
+          parentPlanetKey={planetKey}
+          hostZoneKey={hostZoneKey}
+          frameBoundsRef={frameBoundsRef}
+          onHoverBody={onHoverBody}
+          onSelectEntity={onSelectEntity}
+          onTrackEntity={onTrackEntity}
+          claimInfo={getMoonClaimInfo ? getMoonClaimInfo(m.moonIdx) : null}
+        />
+      ))}
     </>
   );
 };

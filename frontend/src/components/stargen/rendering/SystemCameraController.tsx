@@ -1,15 +1,25 @@
 /**
- * Smooth orbit/tracking/WASD-flight camera controller for SystemScene3D.
+ * Smooth floating-origin f64 orbit/tracking/WASD-flight camera controller for SystemScene3D.
+ *
+ * Maintains authoritative camera and orbit-target positions in JS float64 inside
+ * `OrreryOriginStore`, while recentering the GPU `camera.position` to `(0, 0, 0)`
+ * and `controls.target` to `targetWorldPos - cameraWorldPos` every frame so local
+ * Pass 2 meshes and R3F raycasting operate around the floating origin with zero f32 drift.
  */
 
 import React, { useEffect, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
-import * as THREE from 'three';
 import { useOrbitKeyboardNav } from '../../../core/rendering/useOrbitKeyboardNav';
 import { TrackpadOrbitControls } from '../../../core/rendering/TrackpadOrbitControls';
 import type { System3DBlueprint } from '../generation/system3DLayoutGen';
 import type { SelectedMapEntity } from '../types';
+import type { OrreryOriginStore, Vec3F64 } from './orreryFloatingOrigin';
+import {
+  type OrreryFrameBounds,
+  getTrackedEntityKey,
+  resetFrameBounds,
+} from './orreryRenderPasses';
 import type { System3DCameraPreset } from './systemSceneShared';
 
 export const SystemCameraController: React.FC<{
@@ -18,7 +28,8 @@ export const SystemCameraController: React.FC<{
   cameraPreset: System3DCameraPreset;
   presetNonce: number;
   trackedTarget: SelectedMapEntity | null;
-  bodyRefsMap: React.MutableRefObject<Map<string, THREE.Object3D>>;
+  originStore: OrreryOriginStore;
+  frameBoundsRef: React.MutableRefObject<OrreryFrameBounds>;
   onClearTrack?: () => void;
 }> = ({
   blueprint,
@@ -26,17 +37,17 @@ export const SystemCameraController: React.FC<{
   cameraPreset,
   presetNonce,
   trackedTarget,
-  bodyRefsMap,
+  originStore,
+  frameBoundsRef,
   onClearTrack,
 }) => {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const { camera } = useThree();
-  const targetCamPos = useRef<THREE.Vector3 | null>(null);
-  const targetLookAt = useRef<THREE.Vector3 | null>(null);
-  const lastTrackPos = useRef<THREE.Vector3>(new THREE.Vector3());
-  const tmpPos = useRef<THREE.Vector3>(new THREE.Vector3());
-  const tmpDelta = useRef<THREE.Vector3>(new THREE.Vector3());
-  const tmpOffset = useRef<THREE.Vector3>(new THREE.Vector3());
+
+  const initializedRef = useRef<boolean>(false);
+  const targetCamWorld = useRef<Vec3F64 | null>(null);
+  const targetLookAtWorld = useRef<Vec3F64 | null>(null);
+  const lastTrackWorld = useRef<Vec3F64>({ x: 0, y: 0, z: 0 });
   const trackInitialized = useRef<boolean>(false);
   const trackZoomTargetDist = useRef<number | null>(null);
 
@@ -45,24 +56,52 @@ export const SystemCameraController: React.FC<{
     maxSpeed: 240,
     yawSpeed: 1.35,
     onUserMove: () => {
-      targetCamPos.current = null;
-      targetLookAt.current = null;
+      targetCamWorld.current = null;
+      targetLookAtWorld.current = null;
       trackZoomTargetDist.current = null;
       if (trackedTarget && onClearTrack) onClearTrack();
     },
   });
 
+  // Reset floating-origin camera framing when a new star system blueprint mounts
+  useEffect(() => {
+    const d = defaultDistance;
+    originStore.setCameraWorldPos(0, d * 0.56, d * 0.85);
+    originStore.setTargetWorldPos(0, 0, 0);
+    targetCamWorld.current = null;
+    targetLookAtWorld.current = null;
+    trackInitialized.current = false;
+    trackZoomTargetDist.current = null;
+    initializedRef.current = true;
+
+    camera.position.set(0, 0, 0);
+    const ctrl = controlsRef.current;
+    if (ctrl) {
+      ctrl.target.set(0, -d * 0.56, -d * 0.85);
+      camera.lookAt(ctrl.target);
+      ctrl.update();
+      camera.position.set(0, 0, 0);
+      ctrl.target.set(
+        originStore.targetWorldPos.x - originStore.cameraWorldPos.x,
+        originStore.targetWorldPos.y - originStore.cameraWorldPos.y,
+        originStore.targetWorldPos.z - originStore.cameraWorldPos.z
+      );
+      camera.lookAt(ctrl.target);
+    }
+    camera.updateMatrixWorld();
+  }, [blueprint, defaultDistance, originStore, camera]);
+
   useEffect(() => {
     if (presetNonce === 0) return;
     const d = defaultDistance;
-    const p: [number, number, number] =
-      cameraPreset === 'top'
-        ? [0, d * 1.15, 0.01]
-        : cameraPreset === 'edge'
-          ? [0, d * 0.08, d * 1.05]
-          : [0, d * 0.56, d * 0.85];
-    targetCamPos.current = new THREE.Vector3(p[0], p[1], p[2]);
-    targetLookAt.current = new THREE.Vector3(0, 0, 0);
+    if (cameraPreset === 'top') {
+      targetCamWorld.current = { x: 0, y: d * 1.15, z: 0.01 };
+    } else if (cameraPreset === 'edge') {
+      targetCamWorld.current = { x: 0, y: d * 0.08, z: d * 1.05 };
+    } else {
+      targetCamWorld.current = { x: 0, y: d * 0.56, z: d * 0.85 };
+    }
+    targetLookAtWorld.current = { x: 0, y: 0, z: 0 };
   }, [cameraPreset, presetNonce, defaultDistance]);
 
   useEffect(() => {
@@ -98,103 +137,166 @@ export const SystemCameraController: React.FC<{
       trackedRadius !== null ? Math.max(0.005, trackedRadius * 6.0) : null;
   }, [trackedTarget, blueprint]);
 
+  // Priority 1: runs after simulation (-5/-4/-3), OrbitControls damping (-1), and WASD (0),
+  // and before body floating-origin projection & LOD (2) and two-pass render (3).
   useFrame((_, delta) => {
     const ctrl = controlsRef.current;
     if (!ctrl) return;
+
+    resetFrameBounds(frameBoundsRef.current);
+    originStore.resetSkySlots();
+
     const dt = Math.min(delta, 0.05);
+    const camW = originStore.cameraWorldPos;
+    const tgtW = originStore.targetWorldPos;
 
-    const camDist = camera.position.distanceTo(ctrl.target);
-    const desiredNear = Math.max(0.00015, Math.min(0.5, camDist * 0.05));
-    const desiredFar = Math.max(
-      10000,
-      camDist * 20,
-      defaultDistance * 18,
-      blueprint.maxExtentScene * 6.0
-    );
-    if (
-      Math.abs(camera.near - desiredNear) / Math.max(1e-6, camera.near) > 0.15 ||
-      Math.abs(camera.far - desiredFar) / Math.max(1e-6, camera.far) > 0.15
-    ) {
-      camera.near = desiredNear;
-      camera.far = desiredFar;
-      camera.updateProjectionMatrix();
-    }
-
-    if (targetCamPos.current && targetLookAt.current) {
-      const k = 1 - Math.exp(-dt * 6.5);
-      camera.position.lerp(targetCamPos.current, k);
-      ctrl.target.lerp(targetLookAt.current, k);
-      ctrl.update();
-      if (camera.position.distanceTo(targetCamPos.current) < 0.6) {
-        camera.position.copy(targetCamPos.current);
-        ctrl.target.copy(targetLookAt.current);
-        targetCamPos.current = null;
-        targetLookAt.current = null;
-        ctrl.update();
-      }
+    if (!initializedRef.current) {
+      initializedRef.current = true;
+      const d = defaultDistance;
+      originStore.setCameraWorldPos(0, d * 0.56, d * 0.85);
+      originStore.setTargetWorldPos(0, 0, 0);
+      camera.position.set(0, 0, 0);
+      ctrl.target.set(tgtW.x - camW.x, tgtW.y - camW.y, tgtW.z - camW.z);
+      camera.lookAt(ctrl.target);
+      camera.updateMatrixWorld();
       return;
     }
 
-    if (trackedTarget) {
-      const key =
-        trackedTarget.kind === 'star'
-          ? `s:${trackedTarget.starIdx}`
-          : trackedTarget.kind === 'planet'
-            ? `p:${trackedTarget.zoneIdx}:${trackedTarget.bodyIdx}`
-            : trackedTarget.kind === 'moon'
-              ? `m:${trackedTarget.zoneIdx}:${trackedTarget.bodyIdx}:${trackedTarget.moonIdx}`
-              : trackedTarget.kind === 'station'
-                ? trackedTarget.moonIdx !== undefined
-                  ? `stm:${trackedTarget.zoneIdx}:${trackedTarget.bodyIdx}:${trackedTarget.moonIdx}`
-                  : `st:${trackedTarget.zoneIdx}:${trackedTarget.bodyIdx}`
-                : '';
-      const obj = bodyRefsMap.current.get(key);
-      if (obj) {
-        obj.getWorldPosition(tmpPos.current);
+    // 1. Absorb any local-frame camera/target movement from OrbitControls, Trackpad, or WASD into f64
+    const prevCamX = camW.x;
+    const prevCamY = camW.y;
+    const prevCamZ = camW.z;
+    originStore.setCameraWorldPos(
+      prevCamX + camera.position.x,
+      prevCamY + camera.position.y,
+      prevCamZ + camera.position.z
+    );
+    originStore.setTargetWorldPos(
+      prevCamX + ctrl.target.x,
+      prevCamY + ctrl.target.y,
+      prevCamZ + ctrl.target.z
+    );
+
+    // 2. Smooth f64 camera preset transitions
+    if (targetCamWorld.current && targetLookAtWorld.current) {
+      const k = 1 - Math.exp(-dt * 6.5);
+      const tc = targetCamWorld.current;
+      const tl = targetLookAtWorld.current;
+      camW.x += (tc.x - camW.x) * k;
+      camW.y += (tc.y - camW.y) * k;
+      camW.z += (tc.z - camW.z) * k;
+      tgtW.x += (tl.x - tgtW.x) * k;
+      tgtW.y += (tl.y - tgtW.y) * k;
+      tgtW.z += (tl.z - tgtW.z) * k;
+
+      const rem = Math.hypot(tc.x - camW.x, tc.y - camW.y, tc.z - camW.z);
+      if (rem < 0.6) {
+        originStore.setCameraWorldPos(tc.x, tc.y, tc.z);
+        originStore.setTargetWorldPos(tl.x, tl.y, tl.z);
+        targetCamWorld.current = null;
+        targetLookAtWorld.current = null;
+      }
+    } else if (trackedTarget) {
+      // 3. Lockstep f64 target tracking directly from OrreryOriginStore (zero matrix lag)
+      const key = getTrackedEntityKey(trackedTarget);
+      const bodyPos = key ? originStore.getBodyWorldPos(key) : undefined;
+      if (bodyPos) {
         if (!trackInitialized.current) {
           trackInitialized.current = true;
-          lastTrackPos.current.copy(tmpPos.current);
+          lastTrackWorld.current.x = bodyPos.x;
+          lastTrackWorld.current.y = bodyPos.y;
+          lastTrackWorld.current.z = bodyPos.z;
+        } else {
+          const dtx = bodyPos.x - lastTrackWorld.current.x;
+          const dty = bodyPos.y - lastTrackWorld.current.y;
+          const dtz = bodyPos.z - lastTrackWorld.current.z;
+          camW.x += dtx;
+          camW.y += dty;
+          camW.z += dtz;
+          tgtW.x += dtx;
+          tgtW.y += dty;
+          tgtW.z += dtz;
+          lastTrackWorld.current.x = bodyPos.x;
+          lastTrackWorld.current.y = bodyPos.y;
+          lastTrackWorld.current.z = bodyPos.z;
         }
-        tmpDelta.current.subVectors(tmpPos.current, lastTrackPos.current);
-        camera.position.add(tmpDelta.current);
+
         if (trackZoomTargetDist.current !== null) {
-          const curDist = camera.position.distanceTo(tmpPos.current);
+          const ox = camW.x - bodyPos.x;
+          const oy = camW.y - bodyPos.y;
+          const oz = camW.z - bodyPos.z;
+          const curDist = Math.hypot(ox, oy, oz);
           const goalDist = trackZoomTargetDist.current;
           if (curDist > goalDist * 1.4) {
-            tmpOffset.current.subVectors(camera.position, tmpPos.current);
-            if (tmpOffset.current.lengthSq() < 1e-6) {
-              tmpOffset.current.set(0, 0.56, 0.85).normalize();
+            let nx = 0;
+            let ny = 0.56;
+            let nz = 0.85;
+            if (curDist > 1e-6) {
+              nx = ox / curDist;
+              ny = oy / curDist;
+              nz = oz / curDist;
             } else {
-              tmpOffset.current.normalize();
+              const inv = 1 / Math.hypot(nx, ny, nz);
+              nx *= inv;
+              ny *= inv;
+              nz *= inv;
             }
             const nextDist = curDist + (goalDist - curDist) * (1 - Math.exp(-dt * 5.5));
-            camera.position.copy(tmpPos.current).addScaledVector(tmpOffset.current, nextDist);
+            camW.x = bodyPos.x + nx * nextDist;
+            camW.y = bodyPos.y + ny * nextDist;
+            camW.z = bodyPos.z + nz * nextDist;
           } else {
             trackZoomTargetDist.current = null;
           }
         }
-        ctrl.target.lerp(tmpPos.current, 1 - Math.exp(-dt * 8));
-        lastTrackPos.current.copy(tmpPos.current);
-        ctrl.update();
+
+        const errX = bodyPos.x - tgtW.x;
+        const errY = bodyPos.y - tgtW.y;
+        const errZ = bodyPos.z - tgtW.z;
+        const errSq = errX * errX + errY * errY + errZ * errZ;
+        if (errSq > 1e-12) {
+          const k = 1 - Math.exp(-dt * 8);
+          tgtW.x += errX * k;
+          tgtW.y += errY * k;
+          tgtW.z += errZ * k;
+          const remX = bodyPos.x - tgtW.x;
+          const remY = bodyPos.y - tgtW.y;
+          const remZ = bodyPos.z - tgtW.z;
+          if (remX * remX + remY * remY + remZ * remZ <= 1e-12) {
+            tgtW.x = bodyPos.x;
+            tgtW.y = bodyPos.y;
+            tgtW.z = bodyPos.z;
+          }
+        } else {
+          tgtW.x = bodyPos.x;
+          tgtW.y = bodyPos.y;
+          tgtW.z = bodyPos.z;
+        }
       }
     }
-  });
+
+    // 4. Re-center GPU camera to floating origin (0, 0, 0) with camera-relative orbit target
+    camera.position.set(0, 0, 0);
+    ctrl.target.set(tgtW.x - camW.x, tgtW.y - camW.y, tgtW.z - camW.z);
+    camera.lookAt(ctrl.target);
+    camera.updateMatrixWorld();
+  }, 1);
 
   return (
     <TrackpadOrbitControls
       ref={controlsRef}
       enableDamping
       dampingFactor={0.07}
-      minDistance={0.0006}
+      minDistance={0.00025}
       maxDistance={Math.max(4500, defaultDistance * 4.5)}
       onStart={() => {
-        targetCamPos.current = null;
-        targetLookAt.current = null;
+        targetCamWorld.current = null;
+        targetLookAtWorld.current = null;
         trackZoomTargetDist.current = null;
       }}
       onInteract={() => {
-        targetCamPos.current = null;
-        targetLookAt.current = null;
+        targetCamWorld.current = null;
+        targetLookAtWorld.current = null;
         trackZoomTargetDist.current = null;
       }}
     />

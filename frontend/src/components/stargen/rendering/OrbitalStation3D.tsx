@@ -3,7 +3,8 @@
  *
  * Pure rendering layer powered by WebGPU TSL shaders (`createTSLStationMaterialSet`).
  * Renders designation-specific sci-fi orbital station models built from shared
- * module-level primitive geometries.
+ * module-level primitive geometries. Supports floating-origin f64 orbital state
+ * via `OrreryOriginStore` and host-body LOD visibility gating.
  */
 
 import React, { useEffect, useMemo, useRef } from 'react';
@@ -20,6 +21,12 @@ import {
 } from './stationGeometries';
 import { useStationMaterials } from './stationMaterials';
 import { StationGeometryBody } from './StationGeometryBody';
+import {
+  type CameraRelativeResult,
+  type OrreryOriginStore,
+  computeCameraRelativeF64,
+} from './orreryFloatingOrigin';
+import { type OrreryFrameBounds, recordLocalBodyDist } from './orreryRenderPasses';
 
 export interface PlanetClaimInfo {
   empire: SectorEmpire;
@@ -37,6 +44,12 @@ export interface OrbitalStation3DProps {
   isPlaying: boolean;
   seed: number;
   hostStarPosRef?: React.MutableRefObject<THREE.Vector3>;
+  originStore?: OrreryOriginStore;
+  hostBodyKey?: string;
+  hostZoneKey?: string;
+  stationKey?: string;
+  frameBoundsRef?: React.MutableRefObject<OrreryFrameBounds>;
+  lodVisibleRef?: React.MutableRefObject<boolean>;
   onHover?: () => void;
   onHoverEnd?: () => void;
   onClick?: () => void;
@@ -103,10 +116,10 @@ export const OrbitalStationShowcaseModel: React.FC<OrbitalStationShowcaseModelPr
       designation === 'Industrial Hub'
         ? 0.88
         : designation === 'Agri-World'
-        ? 0.92
-        : designation === 'Research Station'
-        ? 0.9
-        : 0.95;
+          ? 0.92
+          : designation === 'Research Station'
+            ? 0.9
+            : 0.95;
     const scale = baseScale * profile.showcaseScaleMult;
 
     return (
@@ -138,6 +151,12 @@ export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
     isPlaying,
     seed,
     hostStarPosRef,
+    originStore,
+    hostBodyKey,
+    hostZoneKey,
+    stationKey,
+    frameBoundsRef,
+    lodVisibleRef,
     onHover,
     onHoverEnd,
     onClick,
@@ -147,14 +166,20 @@ export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
     techTier,
     techLevel,
   }) => {
+    const containerRef = useRef<THREE.Group | null>(null);
     const stationGroupRef = useRef<THREE.Group | null>(null);
+    const tmpRel = useRef<CameraRelativeResult>({ dx: 0, dy: 0, dz: 0, distance: 0 });
+    const tmpStationRel = useRef<CameraRelativeResult>({ dx: 0, dy: 0, dz: 0, distance: 0 });
 
     useEffect(() => {
       registerStationRef?.(stationGroupRef.current);
       return () => {
         registerStationRef?.(null);
+        if (originStore && stationKey) {
+          originStore.removeBodyWorldPos(stationKey);
+        }
       };
-    }, [registerStationRef]);
+    }, [registerStationRef, originStore, stationKey]);
 
     const mainRingRef = useRef<THREE.Group | null>(null);
     const upperRingRef = useRef<THREE.Group | null>(null);
@@ -190,6 +215,10 @@ export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
     );
     const initialPhase = ((seed * 1.6180339) % 1) * Math.PI * 2;
     const nodeYaw = ((seed * 2.71828) % 1) * Math.PI * 2;
+    const cosTilt = Math.cos(ORBIT_TILT_RAD);
+    const sinTilt = Math.sin(ORBIT_TILT_RAD);
+    const cosYaw = Math.cos(nodeYaw);
+    const sinYaw = Math.sin(nodeYaw);
 
     const orbitGeo = useMemo(() => {
       const positions = new Float32Array(ORBIT_SEGMENTS * 2 * 3);
@@ -213,21 +242,85 @@ export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
 
     useEffect(() => () => orbitGeo.dispose(), [orbitGeo]);
 
+    // Priority -3: compute exact f64 station world position for lockstep tracking & lighting
+    useFrame(() => {
+      if (!originStore || !hostBodyKey || !stationKey) return;
+      const hostPos = originStore.getBodyWorldPos(hostBodyKey);
+      if (!hostPos) return;
+      const angle = initialPhase + simTimeRef.current * ORBIT_RATE_RAD_PER_YR;
+      const lx = Math.cos(angle) * stationOrbitR;
+      const lz = Math.sin(angle) * stationOrbitR;
+      // Euler('XYZ') rotation [0, nodeYaw, ORBIT_TILT_RAD] applied in f64
+      const x1 = lx * cosTilt;
+      const y1 = lx * sinTilt;
+      const wx = x1 * cosYaw + lz * sinYaw;
+      const wz = -x1 * sinYaw + lz * cosYaw;
+      originStore.setBodyWorldPos(stationKey, hostPos.x + wx, hostPos.y + y1, hostPos.z + wz);
+    }, -3);
+
+    // Priority 2: floating-origin positioning, LOD visibility, lighting, and local spin
     useFrame((state, delta) => {
       const dt = Math.min(delta, 0.05);
+      const visible = lodVisibleRef ? lodVisibleRef.current : true;
+      if (containerRef.current) {
+        containerRef.current.visible = visible;
+        if (originStore && hostBodyKey) {
+          const hostPos = originStore.getBodyWorldPos(hostBodyKey);
+          if (hostPos) {
+            const rel = computeCameraRelativeF64(
+              hostPos,
+              originStore.cameraWorldPos,
+              tmpRel.current
+            );
+            containerRef.current.position.set(rel.dx, rel.dy, rel.dz);
+          }
+        }
+      }
+      if (!visible) return;
+
       const sg = stationGroupRef.current;
       if (sg) {
         const angle = initialPhase + simTimeRef.current * ORBIT_RATE_RAD_PER_YR;
         sg.position.set(Math.cos(angle) * stationOrbitR, 0, Math.sin(angle) * stationOrbitR);
         sg.rotation.y = -angle;
 
-        if (hostStarPosRef) {
+        if (originStore && stationKey && hostZoneKey) {
+          const stWorld = originStore.getBodyWorldPos(stationKey);
+          const starWorld = originStore.getBodyWorldPos(hostZoneKey);
+          if (stWorld && frameBoundsRef) {
+            const stRel = computeCameraRelativeF64(
+              stWorld,
+              originStore.cameraWorldPos,
+              tmpStationRel.current
+            );
+            recordLocalBodyDist(frameBoundsRef.current, stRel.distance, stationScale * 2.5);
+          }
+          if (stWorld && starWorld) {
+            const lx = starWorld.x - stWorld.x;
+            const ly = starWorld.y - stWorld.y;
+            const lz = starWorld.z - stWorld.z;
+            const lenSq = lx * lx + ly * ly + lz * lz;
+            if (lenSq > 1e-8) {
+              const inv = 1 / Math.sqrt(lenSq);
+              tmpLightWorld.current.set(lx * inv, ly * inv, lz * inv);
+              tmpViewRot.current.setFromMatrix4(state.camera.matrixWorldInverse);
+              tmpLightView.current
+                .copy(tmpLightWorld.current)
+                .applyMatrix3(tmpViewRot.current)
+                .normalize();
+              mats.updateLightDir(tmpLightView.current);
+            }
+          }
+        } else if (hostStarPosRef) {
           sg.getWorldPosition(tmpStationWorld.current);
           tmpLightWorld.current.subVectors(hostStarPosRef.current, tmpStationWorld.current);
           if (tmpLightWorld.current.lengthSq() > 1e-8) {
             tmpLightWorld.current.normalize();
             tmpViewRot.current.setFromMatrix4(state.camera.matrixWorldInverse);
-            tmpLightView.current.copy(tmpLightWorld.current).applyMatrix3(tmpViewRot.current).normalize();
+            tmpLightView.current
+              .copy(tmpLightWorld.current)
+              .applyMatrix3(tmpViewRot.current)
+              .normalize();
             mats.updateLightDir(tmpLightView.current);
           }
         }
@@ -246,10 +339,10 @@ export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
       strobeTimeRef.current += dt;
       mats.strobeMat.opacity =
         0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(strobeTimeRef.current * 4.2), 4.0);
-    });
+    }, 2);
 
     return (
-      <group rotation={[0, nodeYaw, ORBIT_TILT_RAD]}>
+      <group ref={containerRef} rotation={[0, nodeYaw, ORBIT_TILT_RAD]}>
         <lineSegments geometry={orbitGeo} material={mats.orbitLineMat} raycast={() => null} />
         <group
           ref={stationGroupRef}
@@ -283,7 +376,7 @@ export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
                 onDoubleClick?.();
               }}
             >
-              <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+              <meshBasicMaterial transparent opacity={0} colorWrite={false} depthWrite={false} />
             </mesh>
           )}
         </group>

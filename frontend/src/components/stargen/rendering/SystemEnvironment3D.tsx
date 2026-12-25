@@ -12,7 +12,7 @@ import {
 } from '../../../core/rendering/webgpu';
 import type { System3DBeltSpec, System3DSplitKinematic } from '../generation/system3DLayoutGen';
 
-export const BgStarfield: React.FC<{ maxExtentScene: number }> = ({ maxExtentScene }) => {
+export const BgStarfield: React.FC<{ maxExtentScene?: number }> = () => {
   const starfield = useMemo(() => {
     const count = 1500;
     const pos = new Float32Array(count * 3);
@@ -23,11 +23,12 @@ export const BgStarfield: React.FC<{ maxExtentScene: number }> = ({ maxExtentSce
       s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
       return s / 4294967296;
     };
-    const bgR = Math.max(4200, maxExtentScene * 3.2);
+    // Fixed sky-sphere shell centered on Pass 1 skyCamera at (0, 0, 0)
+    const bgR = 1600;
     for (let i = 0; i < count; i++) {
       const u = rand() * 2 - 1;
       const th = rand() * Math.PI * 2;
-      const r = bgR + rand() * bgR * 0.25;
+      const r = bgR + rand() * 500;
       const sq = Math.sqrt(Math.max(0, 1 - u * u));
       pos[i * 3] = r * sq * Math.cos(th);
       pos[i * 3 + 1] = r * u;
@@ -44,15 +45,17 @@ export const BgStarfield: React.FC<{ maxExtentScene: number }> = ({ maxExtentSce
       sizes,
       count,
       style: 'soft-glow',
-      opacity: 0.7,
-      distanceScale: bgR * 1.2,
+      opacity: 0.72,
+      distanceScale: bgR * 1.25,
       minDistance: 50,
       minPixelSize: 1.3,
       maxPixelSize: 3.4,
+      depthWrite: false,
+      depthTest: false,
     });
     sf.sprite.frustumCulled = false;
     return sf;
-  }, [maxExtentScene]);
+  }, []);
 
   useEffect(() => () => starfield.dispose(), [starfield]);
 
