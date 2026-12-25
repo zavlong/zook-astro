@@ -21,6 +21,7 @@ import {
   UNIT_SPHERE_PLANET,
   UNIT_SPHERE_STAR,
 } from './systemSceneShared';
+import { NOOP_RAYCAST, useSpatialPicking } from '../../../core/rendering/useSpatialPicking';
 
 export const StarMesh3D: React.FC<{
   spec: System3DStarSpec;
@@ -104,6 +105,15 @@ export const StarMesh3D: React.FC<{
     badges: starBadges.length > 0 ? starBadges : undefined,
   };
 
+  const starId = `s:${spec.starIdx}`;
+  const starPicking = useSpatialPicking<SelectedMapEntity>({
+    getId: () => starId,
+    enableEnterKey: false,
+    onHover: (hit) => onHoverBody(hit ? hoverPayload : null),
+    onSelect: (hit) => onSelectEntity(hit),
+    onEnter: (hit) => onTrackEntity(hit),
+  });
+
   if (spec.isBlackHole || spec.isSMBH) {
     return (
       <BlackHoleLensed3D
@@ -122,17 +132,20 @@ export const StarMesh3D: React.FC<{
     <group
       onPointerOver={(e) => {
         e.stopPropagation();
-        onHoverBody(hoverPayload);
+        starPicking.reportHover(ent);
       }}
-      onPointerOut={() => onHoverBody(null)}
-      onClick={(e) => {
-        if (e.delta > 4) return;
+      onPointerOut={() => starPicking.clearHover()}
+      onPointerDown={(e) => {
         e.stopPropagation();
-        onSelectEntity(ent);
+        starPicking.handlePointerDown(e, ent);
+      }}
+      onPointerUp={(e) => {
+        e.stopPropagation();
+        starPicking.handlePointerUp(e, ent);
       }}
       onDoubleClick={(e) => {
         e.stopPropagation();
-        onTrackEntity(ent);
+        starPicking.handleDoubleClick(e, ent);
       }}
     >
       <mesh
@@ -144,12 +157,12 @@ export const StarMesh3D: React.FC<{
         geometry={UNIT_SPHERE_MED}
         scale={spec.visualRadius * (spec.isBrownDwarf ? 1.38 : 2.65)}
         material={coronaHandle.material}
-        raycast={() => null}
+        raycast={NOOP_RAYCAST}
       />
       <sprite
         scale={spec.visualRadius * (spec.isBrownDwarf ? 2.6 : 4.8)}
         material={glowSpriteHandle.material}
-        raycast={() => null}
+        raycast={NOOP_RAYCAST}
       />
       {spec.isNeutron && (
         <RelativisticJetCones3D

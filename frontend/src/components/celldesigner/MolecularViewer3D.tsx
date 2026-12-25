@@ -14,6 +14,12 @@ import {
   useGpuBackend,
   type ManagedWebGPURenderer,
 } from '../../core/rendering/webgpu';
+import {
+  classifyWheelGesture,
+  createWheelGestureClassifier,
+  normalizeWheelDeltaY,
+} from '../../core/rendering/TrackpadOrbitControls';
+import { DEFAULT_CLICK_TOLERANCE_PX } from '../../core/rendering/useSpatialPicking';
 import { Badge } from '../ui';
 import {
   buildCustomMoleculeGroup,
@@ -75,6 +81,8 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
     x: 0.15,
     y: 0,
     zoom: 1,
+    panX: 0,
+    panY: 0,
     dragging: false,
     downX: 0,
     downY: 0,
@@ -109,6 +117,12 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
     let managed: ManagedWebGPURenderer | null = null;
     let rafId = 0;
     const raycaster = new THREE.Raycaster();
+    const wheelState = createWheelGestureClassifier();
+
+    const prevContainerOverscroll = container.style.overscrollBehavior;
+    const prevContainerTouchAction = container.style.touchAction;
+    container.style.overscrollBehavior = 'none';
+    container.style.touchAction = 'none';
 
     const onResize = () => {
       if (!managed || disposed) return;
@@ -139,10 +153,15 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
       const wasDragging = rotRef.current.dragging;
       rotRef.current.dragging = false;
       if (!wasDragging || !managed) return;
-      const dom = managed.renderer.domElement;
+      const domEl = managed.renderer.domElement;
       const moved = Math.hypot(e.clientX - rotRef.current.downX, e.clientY - rotRef.current.downY);
-      if (moved < 6 && modeRef.current === 'custom' && modelGroupRef.current && cameraRef.current) {
-        const rect = dom.getBoundingClientRect();
+      if (
+        moved <= DEFAULT_CLICK_TOLERANCE_PX &&
+        modeRef.current === 'custom' &&
+        modelGroupRef.current &&
+        cameraRef.current
+      ) {
+        const rect = domEl.getBoundingClientRect();
         const ndc = new THREE.Vector2(
           ((e.clientX - rect.left) / rect.width) * 2 - 1,
           -((e.clientY - rect.top) / rect.height) * 2 + 1
@@ -161,8 +180,38 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
 
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      rotRef.current.zoom = clamp(rotRef.current.zoom * (e.deltaY > 0 ? 0.92 : 1.08), 0.6, 2.2);
+      e.stopPropagation();
+      const kind = classifyWheelGesture(e, wheelState);
+
+      if (kind === 'pinch-zoom') {
+        const dy = clamp(normalizeWheelDeltaY(e), -120, 120);
+        rotRef.current.zoom = clamp(rotRef.current.zoom * Math.exp(-dy * 0.0085), 0.5, 2.6);
+        return;
+      }
+      if (kind === 'wheel-zoom') {
+        const dy = clamp(normalizeWheelDeltaY(e), -300, 300);
+        rotRef.current.zoom = clamp(rotRef.current.zoom * Math.exp(-dy * 0.0014), 0.5, 2.6);
+        return;
+      }
+      if (kind === 'trackpad-orbit') {
+        const dx = clamp(e.deltaX, -180, 180);
+        const dy = clamp(e.deltaY, -180, 180);
+        rotRef.current.y -= dx * 0.006;
+        rotRef.current.x = clamp(rotRef.current.x - dy * 0.006, -1.4, 1.4);
+        return;
+      }
+
+      // Trackpad two-finger swipe -> smooth view-plane pan
+      const dx = clamp(e.deltaX, -180, 180);
+      const dy = clamp(e.deltaY, -180, 180);
+      const dist = clamp(11.2 / rotRef.current.zoom, 4.3, 22);
+      const fovRad = THREE.MathUtils.degToRad(camera.fov);
+      const worldPerPx = (2 * dist * Math.tan(fovRad * 0.5)) / Math.max(1, container.clientHeight || 480);
+      rotRef.current.panX = clamp(rotRef.current.panX + dx * worldPerPx, -6.5, 6.5);
+      rotRef.current.panY = clamp(rotRef.current.panY - dy * worldPerPx, -6.5, 6.5);
     };
+
+    const preventSafariGesture = (e: Event) => e.preventDefault();
 
     window.addEventListener('resize', onResize);
     window.addEventListener('pointermove', onMove);
@@ -186,9 +235,13 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
         dom.style.width = '100%';
         dom.style.height = '100%';
         dom.style.display = 'block';
+        dom.style.overscrollBehavior = 'none';
+        dom.style.touchAction = 'none';
         container.appendChild(dom);
         dom.addEventListener('pointerdown', onDown);
-        dom.addEventListener('wheel', onWheel, { passive: false });
+        dom.addEventListener('wheel', onWheel, { passive: false, capture: true });
+        dom.addEventListener('gesturestart', preventSafariGesture, { passive: false });
+        dom.addEventListener('gesturechange', preventSafariGesture, { passive: false });
         onResize();
 
         const animate = () => {
@@ -201,7 +254,9 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
             modelGroupRef.current.rotation.x = r.x;
             modelGroupRef.current.rotation.y = r.y;
           }
-          camera.position.z = clamp(11.2 / r.zoom, 5.2, 19);
+          camera.position.x = r.panX;
+          camera.position.y = r.panY;
+          camera.position.z = clamp(11.2 / r.zoom, 4.3, 22);
           managed.renderer.render(scene, camera);
           rafId = requestAnimationFrame(animate);
         };
@@ -215,6 +270,8 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
       window.removeEventListener('resize', onResize);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      container.style.overscrollBehavior = prevContainerOverscroll;
+      container.style.touchAction = prevContainerTouchAction;
       if (modelGroupRef.current) {
         scene.remove(modelGroupRef.current);
         disposeMoleculeGroup(modelGroupRef.current);
@@ -222,7 +279,9 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
       }
       if (dom) {
         dom.removeEventListener('pointerdown', onDown);
-        dom.removeEventListener('wheel', onWheel);
+        dom.removeEventListener('wheel', onWheel, { capture: true });
+        dom.removeEventListener('gesturestart', preventSafariGesture);
+        dom.removeEventListener('gesturechange', preventSafariGesture);
         if (dom.parentElement === container) {
           container.removeChild(dom);
         }
@@ -343,7 +402,7 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
             className="pointer-events-none absolute bottom-3 zk-overlay-panel px-2.5 py-1 text-[10px] font-mono text-ink-2 transition-all"
             style={{ left: leftDrawerOpen ? 'calc(var(--zk-drawer-w) + 24px)' : 'var(--zk-hud-inset)' }}
           >
-            Drag rotate · Scroll zoom
+            Two-finger pan · Pinch zoom · Drag rotate
           </div>
 
           <div className="pointer-events-none absolute bottom-3 right-3">

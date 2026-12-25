@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { ThreeEvent, useFrame, useThree } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import * as THREE from 'three';
 import type { GalaxyGridData, GalaxySectorHex } from '../../../core/data/galaxyData';
@@ -19,6 +18,8 @@ import {
   createTSLGlowSpriteMaterial,
 } from '../../../core/rendering/webgpu';
 import { useOrbitKeyboardNav } from '../../../core/rendering/useOrbitKeyboardNav';
+import { TrackpadOrbitControls } from '../../../core/rendering/TrackpadOrbitControls';
+import { NOOP_RAYCAST, useSpatialPicking } from '../../../core/rendering/useSpatialPicking';
 
 export type Galaxy3DCameraPreset = 'oblique' | 'top' | 'edge';
 
@@ -84,7 +85,7 @@ const CameraPresetController: React.FC<{
   });
 
   return (
-    <OrbitControls
+    <TrackpadOrbitControls
       ref={controlsRef}
       enableDamping
       dampingFactor={0.07}
@@ -93,6 +94,9 @@ const CameraPresetController: React.FC<{
       minDistance={24}
       maxDistance={420}
       onStart={() => {
+        targetCamPos.current = null;
+      }}
+      onInteract={() => {
         targetCamPos.current = null;
       }}
     />
@@ -133,12 +137,12 @@ const SectorReticle: React.FC<{
 
   return (
     <group>
-      <lineSegments geometry={geo}>
+      <lineSegments geometry={geo} raycast={NOOP_RAYCAST}>
         <lineBasicMaterial color={color} transparent opacity={0.95} />
       </lineSegments>
       {showBeacon && (
         <>
-          <mesh position={[center.x, 12, center.z]}>
+          <mesh position={[center.x, 12, center.z]} raycast={NOOP_RAYCAST}>
             <cylinderGeometry args={[0.14, 0.35, 24, 12, 1, true]} />
             <meshBasicMaterial
               color={color}
@@ -154,6 +158,7 @@ const SectorReticle: React.FC<{
               position={[center.x, 1.5, center.z]}
               material={beaconGlow.material}
               scale={[8, 8, 1]}
+              raycast={NOOP_RAYCAST}
             />
           )}
         </>
@@ -184,20 +189,8 @@ export const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
 
   // Cloud billboard & hex line geometries
   const geometries = useMemo(() => {
-    const gasGeo = createTSLCloudBillboardGeometry(
-      pointCloud.gasPositions,
-      pointCloud.gasColors,
-      pointCloud.gasSizes,
-      pointCloud.gasSeeds,
-      pointCloud.gasCount
-    );
-    const dustGeo = createTSLCloudBillboardGeometry(
-      pointCloud.dustPositions,
-      pointCloud.dustColors,
-      pointCloud.dustSizes,
-      pointCloud.dustSeeds,
-      pointCloud.dustCount
-    );
+    const gasGeo = createTSLCloudBillboardGeometry(pointCloud.gasPositions, pointCloud.gasColors, pointCloud.gasSizes, pointCloud.gasSeeds, pointCloud.gasCount);
+    const dustGeo = createTSLCloudBillboardGeometry(pointCloud.dustPositions, pointCloud.dustColors, pointCloud.dustSizes, pointCloud.dustSeeds, pointCloud.dustCount);
     const hexGeo = new THREE.BufferGeometry();
     hexGeo.setAttribute('position', new THREE.BufferAttribute(pointCloud.hexLinePositions, 3));
     return { gasGeo, dustGeo, hexGeo };
@@ -344,63 +337,65 @@ export const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
     return coord ? sectorByCoordMap.get(coord) ?? null : null;
   };
 
+  useEffect(() => {
+    return () => {
+      gl.domElement.style.cursor = '';
+    };
+  }, [gl]);
+
+  const picking = useSpatialPicking<GalaxySectorHex>({
+    getId: (s) => s.coord,
+    focusedItem: selectedSector,
+    enableEnterKey: true,
+    onHover: (sector) => {
+      onHoverSector(sector);
+      gl.domElement.style.cursor = sector ? 'pointer' : '';
+    },
+    onSelect: (sector) => onSelectSector(sector),
+    onEnter: (sector) => onEnterSector(sector),
+  });
+
   const planeSpan = pointCloud.worldRadius * 2.4;
 
   return (
     <>
       <color attach="background" args={['#08090b']} />
-
-      {/* Distant background starfield */}
-      <primitive object={bgStarfield.sprite} renderOrder={0} />
-
-      {/* Volumetric galactic disk & nebula glow layer */}
+      <primitive object={bgStarfield.sprite} renderOrder={0} raycast={NOOP_RAYCAST} />
       {pointCloud.glowCount > 0 && glowOpacity > 0.01 && (
-        <primitive object={starfields.glows.sprite} renderOrder={1} />
+        <primitive object={starfields.glows.sprite} renderOrder={1} raycast={NOOP_RAYCAST} />
       )}
-
-      {/* High-contrast sector-color + magenta H-II nebula emission knots */}
       {pointCloud.nebulaCount > 0 && glowOpacity > 0.01 && (
-        <primitive object={starfields.nebulae.sprite} renderOrder={2} />
+        <primitive object={starfields.nebulae.sprite} renderOrder={2} raycast={NOOP_RAYCAST} />
       )}
-
-      {/* Wispy 3D luminous emission gas clouds along spiral arms & H-II regions */}
       {showGasAndDust && pointCloud.gasCount > 0 && glowOpacity > 0.01 && (
         <mesh
           geometry={geometries.gasGeo}
           material={cloudMats.gasMat.material}
           renderOrder={2}
           frustumCulled={false}
+          raycast={NOOP_RAYCAST}
         />
       )}
-
-      {/* Main 2.5D/3D procedural star disk & central bulge */}
       {pointCloud.starCount > 0 && (
-        <primitive object={starfields.stars.sprite} renderOrder={3} />
+        <primitive object={starfields.stars.sprite} renderOrder={3} raycast={NOOP_RAYCAST} />
       )}
-
-      {/* Hero O/B supergiant stars with diffraction spikes */}
       {pointCloud.giantCount > 0 && (
-        <primitive object={starfields.giants.sprite} renderOrder={4} />
+        <primitive object={starfields.giants.sprite} renderOrder={4} raycast={NOOP_RAYCAST} />
       )}
-
-      {/* Subtle dark interstellar dust tendrils rendered above stars */}
       {showGasAndDust && pointCloud.dustCount > 0 && glowOpacity > 0.01 && (
         <mesh
           geometry={geometries.dustGeo}
           material={cloudMats.dustMat.material}
           renderOrder={5}
           frustumCulled={false}
+          raycast={NOOP_RAYCAST}
         />
       )}
-
-      {/* Optional 3D hex boundary lattice on y = 0.05 */}
       {showHexBoundaries && (
-        <lineSegments geometry={geometries.hexGeo} renderOrder={6}>
+        <lineSegments geometry={geometries.hexGeo} renderOrder={6} raycast={NOOP_RAYCAST}>
           <lineBasicMaterial color="#8db7dc" transparent opacity={0.22} />
         </lineSegments>
       )}
-
-      {/* Selected sector reticle + vertical beacon */}
       {selectedSector && (
         <SectorReticle
           sector={selectedSector}
@@ -411,8 +406,6 @@ export const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
           showBeacon
         />
       )}
-
-      {/* Hovered sector reticle */}
       {hoveredSector && hoveredSector.coord !== selectedSector?.coord && (
         <SectorReticle
           sector={hoveredSector}
@@ -427,19 +420,11 @@ export const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
         position={[0, 0, 0]}
-        onPointerMove={(e) => {
-          onHoverSector(pickSector(e));
-        }}
-        onPointerOut={() => onHoverSector(null)}
-        onClick={(e) => {
-          if (e.delta > 4) return;
-          const hit = pickSector(e);
-          if (hit) onSelectSector(hit);
-        }}
-        onDoubleClick={(e) => {
-          const hit = pickSector(e);
-          if (hit) onEnterSector(hit);
-        }}
+        onPointerMove={(e) => picking.handlePointerMove(e, pickSector(e))}
+        onPointerOut={() => picking.clearHover()}
+        onPointerDown={(e) => picking.handlePointerDown(e, pickSector(e))}
+        onPointerUp={(e) => picking.handlePointerUp(e, pickSector(e))}
+        onDoubleClick={(e) => picking.handleDoubleClick(e, pickSector(e))}
       >
         <planeGeometry args={[planeSpan, planeSpan]} />
         <meshBasicMaterial transparent opacity={0} depthWrite={false} side={THREE.DoubleSide} />

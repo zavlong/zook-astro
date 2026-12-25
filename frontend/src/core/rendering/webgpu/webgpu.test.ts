@@ -18,7 +18,13 @@ import {
   resetGpuBackendInfo,
   subscribeGpuBackend,
   useGpuBackend,
+  recordGpuFrame,
+  getGpuFps,
+  resetGpuFps,
+  getDefaultPixelRatio,
+  DEFAULT_MAX_DPR,
   createInstancedStarfield,
+  createTSLZoneRingMaterial,
   createTSLStarMaterial,
   createTSLOrreryStarMaterial,
   createTSLBrownDwarfMaterial,
@@ -91,6 +97,25 @@ describe('GPU Backend Telemetry Store', () => {
     const factory = createR3FWebGPUGLFactory({ antialias: true });
     expect(typeof factory).toBe('function');
   });
+
+  it('tracks rolling GPU FPS via recordGpuFrame / getGpuFps and caps default DPR at 1.5', () => {
+    resetGpuFps();
+    expect(getGpuFps().samples).toBe(0);
+    // Simulate 10 frames at ~120fps (8.333ms per frame)
+    let t = 1000;
+    recordGpuFrame(t);
+    for (let i = 0; i < 10; i++) {
+      t += 8.333;
+      recordGpuFrame(t);
+    }
+    const snap = getGpuFps();
+    expect(snap.samples).toBe(10);
+    expect(snap.fps).toBeGreaterThan(115);
+    expect(snap.fps).toBeLessThan(125);
+    expect(DEFAULT_MAX_DPR).toBe(1.5);
+    expect(getDefaultPixelRatio()).toBeLessThanOrEqual(1.5);
+    resetGpuFps();
+  });
 });
 
 describe('Instanced WebGPU Billboard Starfield', () => {
@@ -133,6 +158,8 @@ describe('Instanced WebGPU Billboard Starfield', () => {
     expect(sf.material.colorNode).toBeTruthy();
     expect((sf.sprite as THREE.Sprite & { count: number }).count).toBe(count);
     expect(sf.sprite.frustumCulled).toBe(false);
+    // Starfield sprites disable raycasting by default so they never block 3D clicks
+    expect(sf.sprite.raycast(new THREE.Raycaster(), [])).toBeNull();
 
     sf.uniforms.opacity.value = 0.5;
     expect(sf.uniforms.opacity.value).toBe(0.5);
@@ -220,6 +247,39 @@ describe('TSL Stellar, Planetary & Cloud Materials', () => {
     ring.dispose();
     city.dispose();
     tex.dispose();
+  });
+
+  it('constructs additive feathered TSL orbital zone ring materials (band & line modes)', () => {
+    const hz = createTSLZoneRingMaterial({
+      colorHex: '#10b981',
+      innerRadius: 12,
+      outerRadius: 24,
+      bandOpacity: 0.065,
+      rimOpacity: 0.28,
+    });
+    const snow = createTSLZoneRingMaterial({
+      colorHex: '#bae6fd',
+      innerRadius: 34.5,
+      outerRadius: 35.5,
+      rimOpacity: 0.28,
+      isLine: true,
+    });
+
+    expect(hz.material.isNodeMaterial).toBe(true);
+    expect(hz.material.transparent).toBe(true);
+    expect(hz.material.depthWrite).toBe(false);
+    expect(hz.material.blending).toBe(THREE.AdditiveBlending);
+    expect(hz.material.colorNode).toBeTruthy();
+    expect(hz.uniforms.bandOpacity.value).toBeCloseTo(0.065);
+    expect(hz.uniforms.rimOpacity.value).toBeCloseTo(0.28);
+
+    expect(snow.material.isNodeMaterial).toBe(true);
+    expect(snow.material.blending).toBe(THREE.AdditiveBlending);
+    expect(snow.material.depthWrite).toBe(false);
+    expect(snow.material.colorNode).toBeTruthy();
+
+    hz.dispose();
+    snow.dispose();
   });
 
   it('constructs volumetric gas and dust cloud billboard geometries & NodeMaterials', () => {

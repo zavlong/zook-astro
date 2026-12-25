@@ -14,7 +14,6 @@ import { SpriteNodeMaterial } from 'three/webgpu';
 import {
   Fn,
   If,
-  Discard,
   uniform,
   instancedBufferAttribute,
   uv,
@@ -109,7 +108,6 @@ export interface InstancedStarfieldResult {
 function buildPixelClampedScaleNode(
   posNode: TSLNode,
   sizeNode: TSLNode,
-  uPixelRatio: UniformNode<number>,
   distanceScale: number,
   minDistance: number,
   minPixelSize: number,
@@ -119,10 +117,13 @@ function buildPixelClampedScaleNode(
     const mvPos = modelViewMatrix.mul(vec4(posNode, 1.0));
     const viewDepth = max(float(0.05), mvPos.z.negate());
     const clampedDist = max(float(minDistance), viewDepth);
+    // In three@0.174.0, `screenSize` is populated via `renderer.getDrawingBufferSize()`
+    // (physical framebuffer pixels = cssSize * pixelRatio). Clamp `desiredPx` directly in
+    // physical screen pixels so Retina displays render razor-sharp pinpoints without 4x quad blowup.
     const desiredPx = clamp(
-      sizeNode.mul(uPixelRatio).mul(float(distanceScale).div(clampedDist)),
-      float(minPixelSize).mul(uPixelRatio),
-      float(maxPixelSize).mul(uPixelRatio)
+      sizeNode.mul(float(distanceScale).div(clampedDist)),
+      float(minPixelSize),
+      float(maxPixelSize)
     );
     const projY = max(float(0.001), cameraProjectionMatrix.element(1).element(1));
     const screenH = max(float(1.0), screenSize.y);
@@ -140,44 +141,42 @@ function buildSectorSpectralFragment(
   return Fn(() => {
     const p = uv().sub(vec2(0.5, 0.5));
     const d = length(p);
-    If(d.greaterThan(0.5), () => {
-      Discard();
-    });
+    const edgeMask = smoothstep(0.5, 0.44, d);
 
     const kind = floor(vKind.add(0.5));
     const col = vec3(vColor).toVar();
     const alpha = float(0.0).toVar();
 
     If(kind.lessThan(0.5), () => {
-      const core = exp(d.mul(d).mul(-36.0));
+      const core = exp(d.mul(d).mul(-38.0));
       alpha.assign(core.mul(vAlpha).mul(0.68));
       col.assign(mix(vColor, vec3(1.0, 1.0, 1.0), core.mul(0.55)));
     }).ElseIf(kind.lessThan(1.5), () => {
-      const ember = exp(d.mul(d).mul(-18.0));
-      const core = exp(d.mul(d).mul(-42.0));
+      const ember = exp(d.mul(d).mul(-20.0));
+      const core = exp(d.mul(d).mul(-44.0));
       col.assign(mix(vColor, vec3(1.0, 0.5, 0.4), core.mul(0.18)));
       alpha.assign(ember.mul(0.65).add(core.mul(0.32)).mul(vAlpha));
     }).ElseIf(kind.lessThan(2.5), () => {
-      const core = exp(d.mul(d).mul(-34.0));
-      const corona = pow(max(0.0, float(1.0).sub(d.mul(2.0))), 2.5).mul(0.58);
+      const core = exp(d.mul(d).mul(-36.0));
+      const corona = pow(max(0.0, float(1.0).sub(d.mul(2.0))), 2.5).mul(0.54);
       col.assign(mix(vColor, vec3(1.0, 0.72, 0.55), core.mul(0.32)));
       alpha.assign(core.add(corona).mul(vAlpha));
     }).ElseIf(kind.lessThan(3.5), () => {
       const disk = smoothstep(0.22, 0.09, d);
-      const corona = pow(max(0.0, float(1.0).sub(d.mul(2.0))), 2.2).mul(0.65);
-      const core = exp(d.mul(d).mul(-30.0));
+      const corona = pow(max(0.0, float(1.0).sub(d.mul(2.0))), 2.2).mul(0.6);
+      const core = exp(d.mul(d).mul(-32.0));
       col.assign(mix(vColor, vec3(1.0, 0.96, 0.85), core.mul(0.52)));
       alpha.assign(disk.mul(0.65).add(core.mul(0.55)).add(corona).mul(vAlpha));
     }).ElseIf(kind.lessThan(4.5), () => {
-      const core = exp(d.mul(d).mul(-32.0));
-      const halo = pow(max(0.0, float(1.0).sub(d.mul(2.0))), 2.1).mul(0.62);
+      const core = exp(d.mul(d).mul(-34.0));
+      const halo = pow(max(0.0, float(1.0).sub(d.mul(2.0))), 2.1).mul(0.58);
       const spikeX = exp(abs(p.y).mul(-44.0)).mul(exp(abs(p.x).mul(-8.5))).mul(0.22);
       const spikeY = exp(abs(p.x).mul(-44.0)).mul(exp(abs(p.y).mul(-8.5))).mul(0.22);
       col.assign(mix(vColor, vec3(1.0, 1.0, 1.0), core.mul(0.72)));
       alpha.assign(core.add(halo).add(spikeX).add(spikeY).mul(vAlpha));
     }).ElseIf(kind.lessThan(5.5), () => {
-      const core = exp(d.mul(d).mul(-34.0));
-      const halo = pow(max(0.0, float(1.0).sub(d.mul(2.0))), 1.9).mul(0.78);
+      const core = exp(d.mul(d).mul(-36.0));
+      const halo = pow(max(0.0, float(1.0).sub(d.mul(2.0))), 2.0).mul(0.72);
       const spikeX = exp(abs(p.y).mul(-34.0)).mul(exp(abs(p.x).mul(-4.8))).mul(0.68);
       const spikeY = exp(abs(p.x).mul(-34.0)).mul(exp(abs(p.y).mul(-4.8))).mul(0.68);
       const duv = vec2(
@@ -191,7 +190,7 @@ function buildSectorSpectralFragment(
     }).ElseIf(kind.lessThan(6.5), () => {
       const disk = smoothstep(0.32, 0.08, d);
       const limbDark = pow(max(0.0, float(1.0).sub(min(1.0, d.div(0.3)))), 0.55);
-      const atmoHalo = pow(max(0.0, float(1.0).sub(d.mul(2.0))), 1.65).mul(0.58);
+      const atmoHalo = pow(max(0.0, float(1.0).sub(d.mul(2.0))), 1.7).mul(0.54);
       col.assign(mix(vColor, vec3(1.0, 0.85, 0.48), limbDark.mul(0.38)));
       alpha.assign(disk.mul(0.92).add(atmoHalo).mul(vAlpha));
     }).ElseIf(kind.lessThan(7.5), () => {
@@ -213,10 +212,7 @@ function buildSectorSpectralFragment(
       alpha.assign(core.add(jet).add(ring).mul(vAlpha));
     });
 
-    const finalAlpha = clamp(alpha.mul(uOpacity), 0.0, 1.0);
-    If(finalAlpha.lessThan(0.005), () => {
-      Discard();
-    });
+    const finalAlpha = clamp(alpha.mul(edgeMask).mul(uOpacity), 0.0, 1.0);
     return vec4(col, finalAlpha);
   })();
 }
@@ -268,7 +264,6 @@ export function createInstancedStarfield(
   material.scaleNode = buildPixelClampedScaleNode(
     posNode,
     sizeNode,
-    uPixelRatio,
     options.distanceScale ?? 340.0,
     options.minDistance ?? 12.0,
     options.minPixelSize ?? 1.4,
@@ -286,16 +281,15 @@ export function createInstancedStarfield(
     colorOutput = Fn(() => {
       const p = uv().sub(vec2(0.5, 0.5));
       const d = length(p);
-      If(d.greaterThan(0.5), () => {
-        Discard();
-      });
-      const core = exp(d.mul(d).mul(-42.0));
-      const spikeX = exp(abs(p.y).mul(-32.0)).mul(exp(abs(p.x).mul(-6.0))).mul(0.55);
-      const spikeY = exp(abs(p.x).mul(-32.0)).mul(exp(abs(p.y).mul(-6.0))).mul(0.55);
-      const intensity = clamp(core.add(spikeX).add(spikeY).mul(effectiveAlpha).mul(uOpacity), 0.0, 1.0);
-      If(intensity.lessThan(0.005), () => {
-        Discard();
-      });
+      const edgeMask = smoothstep(0.5, 0.44, d);
+      const core = exp(d.mul(d).mul(-46.0));
+      const spikeX = exp(abs(p.y).mul(-34.0)).mul(exp(abs(p.x).mul(-6.2))).mul(0.55);
+      const spikeY = exp(abs(p.x).mul(-34.0)).mul(exp(abs(p.y).mul(-6.2))).mul(0.55);
+      const intensity = clamp(
+        core.add(spikeX).add(spikeY).mul(edgeMask).mul(effectiveAlpha).mul(uOpacity),
+        0.0,
+        1.0
+      );
       const col = mix(colNode, vec3(1.0, 1.0, 1.0), core.mul(0.8));
       return vec4(col, intensity);
     })();
@@ -303,34 +297,23 @@ export function createInstancedStarfield(
     colorOutput = Fn(() => {
       const p = uv().sub(vec2(0.5, 0.5));
       const d = length(p);
-      If(d.greaterThan(0.5), () => {
-        Discard();
-      });
-      const core = exp(d.mul(d).mul(-18.0));
-      const halo = pow(max(0.0, float(1.0).sub(d.mul(2.0))), 1.9);
-      const col = mix(colNode, vec3(1.0, 0.74, 0.96), core.mul(0.3));
+      const edgeMask = smoothstep(0.5, 0.42, d);
+      const core = exp(d.mul(d).mul(-24.0));
+      const halo = pow(max(0.0, float(1.0).sub(d.mul(2.0))), 2.2);
+      const col = mix(colNode, vec3(1.0, 0.78, 0.94), core.mul(0.22));
       const alpha = clamp(
-        core.mul(0.56).add(halo.mul(0.28)).mul(effectiveAlpha).mul(uOpacity),
+        core.mul(0.42).add(halo.mul(0.20)).mul(edgeMask).mul(effectiveAlpha).mul(uOpacity),
         0.0,
-        0.92
+        0.78
       );
-      If(alpha.lessThan(0.004), () => {
-        Discard();
-      });
       return vec4(col, alpha);
     })();
   } else if (style === 'galaxy-glow') {
     colorOutput = Fn(() => {
       const p = uv().sub(vec2(0.5, 0.5));
       const d = length(p);
-      If(d.greaterThan(0.5), () => {
-        Discard();
-      });
-      const falloff = pow(max(0.0, float(1.0).sub(d.mul(2.0))), 2.4);
-      const alpha = clamp(falloff.mul(effectiveAlpha).mul(uOpacity).mul(0.11), 0.0, 1.0);
-      If(alpha.lessThan(0.002), () => {
-        Discard();
-      });
+      const falloff = pow(max(0.0, float(1.0).sub(d.mul(2.0))), 2.8);
+      const alpha = clamp(falloff.mul(effectiveAlpha).mul(uOpacity).mul(0.095), 0.0, 1.0);
       return vec4(colNode, alpha);
     })();
   } else if (style === 'texture' && options.map) {
@@ -338,26 +321,22 @@ export function createInstancedStarfield(
     colorOutput = Fn(() => {
       const texSample = texNode;
       const alpha = clamp(texSample.a.mul(effectiveAlpha).mul(uOpacity), 0.0, 1.0);
-      If(alpha.lessThan(0.004), () => {
-        Discard();
-      });
       return vec4(colNode.mul(texSample.rgb), alpha);
     })();
   } else {
-    // 'soft-glow' default: crisp core + soft radial halo
+    // 'soft-glow' default: razor-sharp pinpoint core + delicate radial halo (zero Discard)
     colorOutput = Fn(() => {
       const p = uv().sub(vec2(0.5, 0.5));
       const d = length(p);
-      If(d.greaterThan(0.5), () => {
-        Discard();
-      });
-      const core = exp(d.mul(d).mul(-28.0));
-      const halo = pow(max(0.0, float(1.0).sub(d.mul(2.0))), 2.2).mul(0.65);
-      const col = mix(colNode, vec3(1.0, 1.0, 1.0), core.mul(0.52));
-      const alpha = clamp(core.add(halo).mul(effectiveAlpha).mul(uOpacity), 0.0, 1.0);
-      If(alpha.lessThan(0.004), () => {
-        Discard();
-      });
+      const edgeMask = smoothstep(0.5, 0.44, d);
+      const core = exp(d.mul(d).mul(-36.0));
+      const halo = pow(max(0.0, float(1.0).sub(d.mul(2.0))), 2.4).mul(0.48);
+      const col = mix(colNode, vec3(1.0, 1.0, 1.0), core.mul(0.55));
+      const alpha = clamp(
+        core.add(halo).mul(edgeMask).mul(effectiveAlpha).mul(uOpacity),
+        0.0,
+        1.0
+      );
       return vec4(col, alpha);
     })();
   }
@@ -367,6 +346,7 @@ export function createInstancedStarfield(
   const sprite = new THREE.Sprite(material);
   (sprite as THREE.Sprite & { count: number }).count = Math.max(0, count);
   sprite.frustumCulled = false;
+  sprite.raycast = () => null;
 
   const updateAlphas = (next: Float32Array) => {
     const arr = alphaAttribute.array as Float32Array;

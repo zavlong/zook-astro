@@ -16,8 +16,8 @@ export const SectorScene3D: React.FC<SectorScene3DProps> = (props) => {
     <WebGPUCanvas
       className="w-full h-full absolute inset-0"
       camera={{ position: SECTOR_PRESET_POSITIONS.oblique, fov: 46, near: 0.5, far: 2200 }}
-      dpr={[1, 2]}
-      antialias
+      dpr={[1, 1.5]}
+      antialias={false}
       alpha={false}
       powerPreference="high-performance"
       style={{ background: '#08090b' }}

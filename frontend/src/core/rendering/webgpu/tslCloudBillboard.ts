@@ -102,9 +102,6 @@ export function createTSLGasCloudMaterial(opacity = 0.22): TSLCloudMaterialHandl
   material.colorNode = Fn(() => {
     const pUv = uv().sub(vec2(0.5, 0.5));
     const d = length(pUv);
-    If(d.greaterThan(0.5), () => {
-      Discard();
-    });
 
     const ang = aSeed.mul(0.6283185);
     const ca = cos(ang);
@@ -120,9 +117,6 @@ export function createTSLGasCloudMaterial(opacity = 0.22): TSLCloudMaterialHandl
     const falloff = pow(max(float(0.0), float(1.0).sub(d.mul(2.0))), 1.65);
     const alpha = wisp.mul(falloff).mul(uOpacity);
 
-    If(alpha.lessThan(0.004), () => {
-      Discard();
-    });
     return vec4(aColor, clamp(alpha, 0.0, 1.0));
   })();
 

@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
-import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { OrbitKeyboardNav } from '../../core/rendering/useOrbitKeyboardNav';
+import { TrackpadOrbitControls } from '../../core/rendering/TrackpadOrbitControls';
+import { NOOP_RAYCAST, useSpatialPicking } from '../../core/rendering/useSpatialPicking';
 import { FilterCategory, StarSystem } from '../../types/astrophysics';
 import { SectorControlsOverlay, SectorTooltip } from './sector';
 import {
@@ -51,7 +52,7 @@ const RangeRings: React.FC<{ radiusLy: number }> = ({ radiusLy }) => {
   return (
     <group>
       {lineObjects.map((line, i) => (
-        <primitive key={i} object={line} />
+        <primitive key={i} object={line} raycast={NOOP_RAYCAST} />
       ))}
     </group>
   );
@@ -68,7 +69,7 @@ const SelectionMarker: React.FC<{ selectedStar: StarSystem | null }> = ({ select
     <mesh
       position={[selectedStar.x, selectedStar.z, selectedStar.y]}
       material={reticleHandle.material}
-      raycast={() => null}
+      raycast={NOOP_RAYCAST}
     >
       <sphereGeometry args={[3.1, 20, 14]} />
     </mesh>
@@ -164,7 +165,7 @@ const StarPoints: React.FC<{
     for (let i = 0; i < stars.length; i++) {
       const s = stars[i];
       dummy.position.set(s.x, s.z, s.y);
-      dummy.scale.setScalar(2.4);
+      dummy.scale.setScalar(2.8);
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
     }
@@ -172,9 +173,33 @@ const StarPoints: React.FC<{
     mesh.computeBoundingSphere();
   }, [stars]);
 
+  const lastPointerEventRef = useRef<ThreeEvent<PointerEvent> | undefined>(undefined);
+  const starPicking = useSpatialPicking<StarSystem>({
+    getId: (s) => String(s.id),
+    enableEnterKey: false,
+    onHover: (star) => {
+      onHoverStar(star, star ? lastPointerEventRef.current : undefined);
+      gl.domElement.style.cursor = star ? 'pointer' : '';
+    },
+    onSelect: (star) => onSelectStar(star),
+  });
+
+  useEffect(() => {
+    return () => {
+      gl.domElement.style.cursor = '';
+    };
+  }, [gl]);
+
+  const getHitStar = (e: ThreeEvent<PointerEvent | MouseEvent>): StarSystem | null => {
+    if (e.instanceId === undefined) return null;
+    return stars[e.instanceId] ?? null;
+  };
+
   return (
     <group>
-      {stars.length > 0 && <primitive object={starfield.sprite} renderOrder={2} />}
+      {stars.length > 0 && (
+        <primitive object={starfield.sprite} renderOrder={2} raycast={NOOP_RAYCAST} />
+      )}
       {stars.length > 0 && (
         <instancedMesh
           key={`sector3d-hit-${stars.length}`}
@@ -182,17 +207,20 @@ const StarPoints: React.FC<{
           args={[hitSphereGeo, hitMat, stars.length]}
           onPointerMove={(e) => {
             e.stopPropagation();
-            if (e.instanceId !== undefined && stars[e.instanceId]) {
-              onHoverStar(stars[e.instanceId], e);
-            }
+            lastPointerEventRef.current = e;
+            starPicking.handlePointerMove(e, getHitStar(e));
           }}
-          onPointerOut={() => onHoverStar(null)}
-          onClick={(e) => {
-            if (e.delta > 4) return;
+          onPointerOut={() => {
+            lastPointerEventRef.current = undefined;
+            starPicking.clearHover();
+          }}
+          onPointerDown={(e) => {
             e.stopPropagation();
-            if (e.instanceId !== undefined && stars[e.instanceId]) {
-              onSelectStar(stars[e.instanceId]);
-            }
+            starPicking.handlePointerDown(e, getHitStar(e));
+          }}
+          onPointerUp={(e) => {
+            e.stopPropagation();
+            starPicking.handlePointerUp(e, getHitStar(e));
           }}
         />
       )}
@@ -260,11 +288,12 @@ export const SectorView3D: React.FC<SectorView3DProps> = ({
           far: radiusLy * 25,
           position: [radiusLy * 1.5, radiusLy * 1.8, radiusLy * 1.5],
         }}
-        antialias
+        dpr={[1, 1.5]}
+        antialias={false}
         alpha={false}
         style={{ background: '#08090b' }}
       >
-        <OrbitControls
+        <TrackpadOrbitControls
           ref={controlsRef}
           makeDefault
           enableDamping
@@ -305,7 +334,7 @@ export const SectorView3D: React.FC<SectorView3DProps> = ({
       {showUI && (
         <div className="absolute bottom-[var(--zk-hud-inset)] left-[var(--zk-hud-inset)] right-[var(--zk-hud-inset)] flex items-center justify-between gap-2 pointer-events-none z-20">
           <div className="zk-overlay-panel px-2.5 h-6 flex items-center gap-2 text-[11px] font-mono text-ink-3">
-            <span className="hidden sm:inline">Drag: Rotate · Right-Drag: Pan · Wheel: Zoom</span>
+            <span className="hidden sm:inline">Two-finger pan · Pinch zoom · Drag rotate</span>
             <span className="sm:hidden">Drag to orbit · Scroll to zoom</span>
           </div>
           <GpuBackendBadge />
