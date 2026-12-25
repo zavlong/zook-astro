@@ -12,7 +12,7 @@ import {
 import type { RealisticPlanetBody, RealisticPlanetaryZone } from '../../../core/data/starSystemData';
 import type { RealisticStarNode } from '../../../types/astrophysics';
 import { type System3DMoonSpec, sampleOrbitPoint3D } from '../generation/system3DLayoutGen';
-import { DUMMY_DATA_TEXTURE } from './orreryPlanetTextures';
+import { DUMMY_ALBEDO_TEXTURE, DUMMY_DATA_TEXTURE } from './orreryPlanetTextures';
 import type { SelectedMapEntity } from '../types';
 import { OrbitalStation3D, type PlanetClaimInfo } from './OrbitalStation3D';
 import { getColonyCityLightConfig } from './cityLightsTextureGen';
@@ -71,7 +71,7 @@ export const MoonNode3D: React.FC<{
   const moonHandle = useMemo(
     () =>
       createTSLOrreryPlanetMaterial({
-        albedoMap: DUMMY_DATA_TEXTURE,
+        albedoMap: DUMMY_ALBEDO_TEXTURE,
         dataMap: DUMMY_DATA_TEXTURE,
         texelStep: new THREE.Vector2(1 / 360, 1 / 180),
         hasTexture: false,

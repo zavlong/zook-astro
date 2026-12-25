@@ -44,11 +44,29 @@ const MAX_CACHE_ENTRIES = 160;
 
 const textureCache = new Map<string, OrreryBodyTexturePack>();
 
-/** Shared 1×1 neutral texture bound before staggered texture baking completes. */
-export const DUMMY_DATA_TEXTURE = (() => {
+/** Shared 1×1 neutral sRGB albedo texture bound before staggered texture baking completes. */
+export const DUMMY_ALBEDO_TEXTURE = (() => {
   const data = new Uint8Array([128, 128, 128, 255]);
   const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+})();
+
+/** Shared 1×1 neutral data texture (bump=0.5, spec=0, lava=0, city=0) kept distinct from DUMMY_ALBEDO_TEXTURE to prevent Three.js uniform UUID aliasing. */
+export const DUMMY_DATA_TEXTURE = (() => {
+  const data = new Uint8Array([128, 0, 0, 0]);
+  const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
   tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
   tex.needsUpdate = true;
   return tex;
 })();
@@ -251,9 +269,10 @@ export function getOrCreateOrreryBodyTexturePack(
     }
   }
 
-  // Keep NoColorSpace on raw sRGB bytes so ShaderMaterial outputs directly without double-darkening.
+  // Mark baked albedo bytes as SRGBColorSpace so MeshBasicNodeMaterial + WebGPURenderer
+  // sample in linear working space before ACES Filmic tone mapping and sRGB output encoding.
   const albedoMap = new THREE.DataTexture(albedoBuf, width, height, THREE.RGBAFormat);
-  albedoMap.colorSpace = THREE.NoColorSpace;
+  albedoMap.colorSpace = THREE.SRGBColorSpace;
   albedoMap.flipY = true;
   albedoMap.wrapS = THREE.RepeatWrapping;
   albedoMap.wrapT = THREE.ClampToEdgeWrapping;

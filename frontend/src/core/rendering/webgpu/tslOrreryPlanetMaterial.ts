@@ -29,9 +29,9 @@ import {
   cross,
   max,
   min,
+  length,
   normalize,
   positionLocal,
-  positionView,
   normalView,
   positionViewDirection,
   cameraViewMatrix,
@@ -108,12 +108,41 @@ function makePropRef<T>(userData: Record<string, unknown>, key: string): ValueRe
 }
 
 /**
+ * Module-level fallback dummy textures with distinct UUIDs and proper color spaces.
+ * Used strictly as a guard if a caller accidentally passes the same texture instance
+ * for both `albedoMap` and `dataMap` (which Three.js `UniformNode` would otherwise alias).
+ */
+const FALLBACK_DUMMY_ALBEDO_TEX = (() => {
+  const tex = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1, THREE.RGBAFormat);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+})();
+
+const FALLBACK_DUMMY_DATA_TEX = (() => {
+  const tex = new THREE.DataTexture(new Uint8Array([128, 0, 0, 0]), 1, 1, THREE.RGBAFormat);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+})();
+
+/**
  * SINGLE shared WGSL colorNode across ALL Orrery planets & moons.
  * Texture samples and `dFdx`/`dFdy` run unconditionally at top level for WGSL uniformity.
  */
 const SHARED_ORRERY_PLANET_COLOR_NODE = Fn(() => {
   const uAlbedoMap = materialReference('userData.albedoMap', 'texture');
   const uDataMap = materialReference('userData.dataMap', 'texture');
+  const uTexelStep = materialReference('userData.texelStep', 'vec2');
   const uHasTexture = materialReference('userData.hasTexture', 'float');
   const uBumpScale = materialReference('userData.bumpScale', 'float');
   const uLightDir = materialReference('userData.lightDir', 'vec3');
@@ -140,20 +169,22 @@ const SHARED_ORRERY_PLANET_COLOR_NODE = Fn(() => {
   const uCityColor = materialReference('userData.cityColor', 'color');
   const uEffectiveTiltDeg = materialReference('userData.effectiveTiltDeg', 'float');
 
-  // Uniform top-level samples & screen-space derivatives (WGSL Tint-safe)
+  // Uniform top-level samples & screen-space derivatives in unit-sphere local space (WGSL Tint-safe)
+  const p = normalize(positionLocal);
   const texCol = uAlbedoMap.rgb;
   const data = uDataMap;
   const hSample = data.r;
   const dHx = dFdx(hSample);
   const dHy = dFdy(hSample);
-  const dPx = dFdx(positionView);
-  const dPy = dFdy(positionView);
+  const dPx = dFdx(p);
+  const dPy = dFdy(p);
 
-  const p = normalize(positionLocal);
   const geomN = normalize(normalView);
   const N = geomN.toVar();
   const V = normalize(positionViewDirection);
   const L = normalize(cameraViewMatrix.mul(vec4(uLightDir, 0.0)).xyz);
+  const geomNdl = dot(geomN, L);
+  const dayGate = smoothstep(-0.04, 0.12, geomNdl);
 
   const albedo = vec3(uBaseColor).toVar();
   const spec = float(0.0).toVar();
@@ -162,13 +193,23 @@ const SHARED_ORRERY_PLANET_COLOR_NODE = Fn(() => {
 
   If(uHasTexture.greaterThan(0.5), () => {
     If(uBumpScale.greaterThan(0.001), () => {
-      const r1 = cross(dPy, geomN);
-      const r2 = cross(geomN, dPx);
+      const r1 = cross(dPy, p);
+      const r2 = cross(p, dPx);
       const det = dot(dPx, r1);
-      const surfGrad = r1.mul(dHx).add(r2.mul(dHy));
-      const bumpStrength = clamp(uBumpScale.mul(2.8), 0.0, 6.0);
-      If(det.mul(det).greaterThan(1e-10), () => {
-        N.assign(normalize(geomN.sub(surfGrad.mul(bumpStrength.div(det)))));
+      const surfGradLocal = r1.mul(dHx).add(r2.mul(dHy));
+      const poleFade = float(1.0).sub(smoothstep(0.88, 0.99, abs(p.y)));
+      const texelArc = uTexelStep.x.mul(6.2831853);
+      const bumpGain = clamp(uBumpScale, 0.0, 4.0).mul(texelArc).mul(0.85).mul(poleFade);
+      If(det.mul(det).greaterThan(1e-12), () => {
+        const rawPerturb = surfGradLocal.mul(bumpGain.div(det));
+        const pertLen = length(rawPerturb);
+        const clampedPerturb = rawPerturb.mul(
+          min(float(0.55), pertLen).div(max(pertLen, float(1e-5)))
+        );
+        const bumpedLocalN = normalize(p.sub(clampedPerturb));
+        N.assign(
+          normalize(cameraViewMatrix.mul(vec4(modelNormalMatrix.mul(bumpedLocalN), 0.0)).xyz)
+        );
       });
     });
 
@@ -176,7 +217,7 @@ const SHARED_ORRERY_PLANET_COLOR_NODE = Fn(() => {
     albedo.assign(texCol);
 
     const H = normalize(L.add(V));
-    spec.assign(data.g.mul(pow(max(float(0.0), dot(N, H)), 32.0)).mul(0.55).mul(ndl));
+    spec.assign(data.g.mul(pow(max(float(0.0), dot(N, H)), 32.0)).mul(0.55).mul(ndl).mul(dayGate));
 
     If(data.b.greaterThan(0.1), () => {
       emissive.assign(max(texCol, vec3(1.0, 0.35, 0.08)).mul(data.b).mul(1.35));
@@ -266,7 +307,7 @@ const SHARED_ORRERY_PLANET_COLOR_NODE = Fn(() => {
 
       const H = normalize(L.add(V));
       spec.assign(
-        float(1.0).sub(land).mul(pow(max(float(0.0), dot(N, H)), 28.0)).mul(0.62).mul(ndl)
+        float(1.0).sub(land).mul(pow(max(float(0.0), dot(N, H)), 28.0)).mul(0.62).mul(ndl).mul(dayGate)
       );
     }).Else(() => {
       albedo.assign(mix(uSecondColor, uBaseColor, smoothstep(0.28, 0.75, h)));
@@ -319,10 +360,7 @@ const SHARED_ORRERY_PLANET_COLOR_NODE = Fn(() => {
     emissive.addAssign(cityCol.mul(cityMask.mul(1.15).add(coreGlow.mul(0.95))).mul(nightMask));
   });
 
-  // Preserve unused import check compatibility for modelNormalMatrix via reference
-  void modelNormalMatrix;
-
-  return albedo.mul(float(0.11).add(ndl.mul(1.15))).add(vec3(spec)).add(emissive);
+  return albedo.mul(float(0.025).add(ndl.mul(1.28))).add(vec3(spec)).add(emissive);
 })();
 
 export function createTSLOrreryPlanetMaterial(
@@ -331,8 +369,16 @@ export function createTSLOrreryPlanetMaterial(
   const material = new MeshBasicNodeMaterial();
   const ud = material.userData;
 
-  ud.albedoMap = options.albedoMap;
-  ud.dataMap = options.dataMap;
+  const safeAlbedo = options.albedoMap;
+  const safeData =
+    options.dataMap === safeAlbedo || options.dataMap.uuid === safeAlbedo.uuid
+      ? FALLBACK_DUMMY_DATA_TEX.uuid !== safeAlbedo.uuid
+        ? FALLBACK_DUMMY_DATA_TEX
+        : FALLBACK_DUMMY_ALBEDO_TEX
+      : options.dataMap;
+
+  ud.albedoMap = safeAlbedo;
+  ud.dataMap = safeData;
   ud.texelStep = options.texelStep?.clone() ?? new THREE.Vector2(1 / 256, 1 / 128);
   ud.hasTexture = options.hasTexture ? 1.0 : 0.0;
   ud.bumpScale = options.bumpScale ?? 0.0;
@@ -370,7 +416,12 @@ export function createTSLOrreryPlanetMaterial(
     bumpScale: number
   ) => {
     ud.albedoMap = albedo;
-    ud.dataMap = data;
+    ud.dataMap =
+      data === albedo || data.uuid === albedo.uuid
+        ? FALLBACK_DUMMY_DATA_TEX.uuid !== albedo.uuid
+          ? FALLBACK_DUMMY_DATA_TEX
+          : FALLBACK_DUMMY_ALBEDO_TEX
+        : data;
     (ud.texelStep as THREE.Vector2).set(1 / Math.max(1, width), 1 / Math.max(1, height));
     ud.hasTexture = 1.0;
     ud.bumpScale = bumpScale;

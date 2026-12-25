@@ -38,6 +38,10 @@ import {
   createTSLGlowSpriteMaterial,
   createTSLZoneRingMaterial,
 } from './index';
+import {
+  DUMMY_ALBEDO_TEXTURE,
+  DUMMY_DATA_TEXTURE,
+} from '../../../components/stargen/rendering/orreryPlanetTextures';
 
 function makeDummyDataTexture(): THREE.DataTexture {
   const data = new Uint8Array([255, 128, 64, 255]);
@@ -101,9 +105,19 @@ describe('TSL Stellar, Planetary & Cloud Materials', () => {
       colonyIntensity: 0.7,
     });
     expect(orreryPlanet.material.isNodeMaterial).toBe(true);
+    expect(orreryPlanet.material.userData.albedoMap).not.toBe(orreryPlanet.material.userData.dataMap);
+    expect((orreryPlanet.material.userData.albedoMap as THREE.Texture).uuid).not.toBe(
+      (orreryPlanet.material.userData.dataMap as THREE.Texture).uuid
+    );
     orreryPlanet.applyTexturePack(tex, tex, 256, 128, 0.35);
     expect(orreryPlanet.uniforms.hasTexture.value).toBe(1.0);
+    expect(orreryPlanet.material.userData.albedoMap).not.toBe(orreryPlanet.material.userData.dataMap);
     orreryPlanet.dispose();
+
+    expect(DUMMY_ALBEDO_TEXTURE).not.toBe(DUMMY_DATA_TEXTURE);
+    expect(DUMMY_ALBEDO_TEXTURE.uuid).not.toBe(DUMMY_DATA_TEXTURE.uuid);
+    expect(DUMMY_ALBEDO_TEXTURE.colorSpace).toBe(THREE.SRGBColorSpace);
+    expect(DUMMY_DATA_TEXTURE.colorSpace).toBe(THREE.NoColorSpace);
 
     const atmo = createTSLPlanetAtmosphereMaterial('#38bdf8', 0.65);
     const ring = createTSLPlanetRingMaterial('#d6c7b2', 0.8, 1.3, 2.4);
