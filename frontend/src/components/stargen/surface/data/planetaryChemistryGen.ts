@@ -5,7 +5,7 @@
 import type { RealisticPlanetBody } from '../../../../core/data/starSystemData';
 import type { RealisticMoon } from '../../../../types/astrophysics';
 import type { SurfaceTelemetrySummary } from '../../../../core/api/surfaceApi';
-import { PlanetarySurfaceModel, generatePlanetarySurfaceModel } from '../surfaceGenMath';
+import { PlanetarySurfaceModel, derivePlanetarySurfaceMetadata } from '../surfaceGenMath';
 import type {
   GeoActivityLevel,
   InteriorLayerRow,
@@ -59,7 +59,7 @@ export function derivePlanetaryChemistryProfile(
   moon?: RealisticMoon | null,
   model?: PlanetarySurfaceModel | SurfaceTelemetrySummary | null
 ): PlanetaryChemistryProfile {
-  const surfModel = model || generatePlanetarySurfaceModel(planet, moon);
+  const surfModel = model || derivePlanetarySurfaceMetadata(planet, moon);
   const isMoon = Boolean(moon);
   const activeBody = moon || planet;
   const seed = surfModel.seed || 1337;
@@ -110,42 +110,20 @@ export function derivePlanetaryChemistryProfile(
   const compLabel = surfModel.compositionPalette.compositionLabel;
   const solventKey = surfModel.seaPalette.solventKey;
 
-  let gridLiquidWeight = 0;
-  let gridIceWeight = 0;
-  let gridRockWeight = 0;
-  const biomeGrid =
-    'biomeGrid' in surfModel && surfModel.biomeGrid instanceof Uint8Array ? surfModel.biomeGrid : null;
-  const hasBiomeGrid = Boolean(!surfModel.isNoSurface && biomeGrid && biomeGrid.length === 360 * 180);
-  if (hasBiomeGrid && biomeGrid) {
-    for (let y = 0; y < 180; y++) {
-      const cosLat = Math.max(0.05, Math.cos(((90 - y) * Math.PI) / 180));
-      const rowOffset = y * 360;
-      for (let x = 0; x < 360; x++) {
-        const b = biomeGrid[rowOffset + x];
-        if (b <= 2) gridLiquidWeight += cosLat;
-        else if (b === 8 || b === 13 || b === 18 || b === 21) gridIceWeight += cosLat;
-        else gridRockWeight += cosLat;
-      }
-    }
-  }
-
-  const totalGridWeight = Math.max(1e-5, gridLiquidWeight + gridIceWeight + gridRockWeight);
-  const gridLiquidPct = (gridLiquidWeight / totalGridWeight) * 100;
-  const hasNoExposedRock = hasBiomeGrid && !surfModel.isMoltenWorld && gridRockWeight / totalGridWeight < 0.01;
-
   const hasSurfaceLiquid = Boolean(
     !surfModel.isNoSurface &&
       !surfModel.isMoltenWorld &&
-      (gridLiquidPct >= 0.5 ||
-        (hydro &&
-          (hydro.coveragePct ?? 0) > 0 &&
-          hydro.solvent &&
-          hydro.solvent !== 'None' &&
-          !hydro.state?.toLowerCase().includes('subsurface')))
+      hydro &&
+      (hydro.coveragePct ?? 0) > 0 &&
+      hydro.solvent &&
+      hydro.solvent !== 'None' &&
+      !hydro.state?.toLowerCase().includes('subsurface')
   );
   const surfaceCovPct = hasSurfaceLiquid
-    ? Math.max(1, Math.min(100, Math.round(gridLiquidPct >= 0.5 ? gridLiquidPct : hydro?.coveragePct ?? 0)))
+    ? Math.max(1, Math.min(100, Math.round(hydro?.coveragePct ?? 0)))
     : 0;
+  const hasNoExposedRock =
+    !surfModel.isNoSurface && !surfModel.isMoltenWorld && hasSurfaceLiquid && surfaceCovPct >= 99;
 
   const isSulfur = compLabel.includes('Sulfur Allotrope') || bodyClassLower.includes('io');
   const isIron = compLabel.includes('Iron-Rich') || bodyClassLower.includes('iron');

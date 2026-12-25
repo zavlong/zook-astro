@@ -99,17 +99,8 @@ export interface PlanetarySurfaceModel {
   seaLevelNormalized: number;
   minElevationKm: number;
   maxElevationKm: number;
-  hypsometry: Float32Array; // Normalized [0, 1] elevation grid: 360 x 180 (1 deg resolution)
-  temperatureGrid: Float32Array; // Surface temperature in Kelvin
-  moistureGrid: Float32Array; // Continuous [0, 1] surface moisture/precipitation index
-  biomeGrid: Uint8Array; // Contiguous biome index grid
-  blendedLandRgb: Uint8Array; // Smoothly blended RGB (360 * 180 * 3) across biome transitions
-  craterGrid: Float32Array; // Impact crater rim/bowl intensity
   craterProminence: number; // Inverse size/gravity scaling factor for crater visibility (higher on smaller airless worlds)
-  fractureGrid: Float32Array; // Cryotectonic ice crack or tectonic lava fissure intensity
-  volcanoGrid: Float32Array; // Discrete volcanic cone slope (0..1) and active lava caldera (>1.0)
-  volcanoCount: number;
-  cloudGrid: Float32Array; // Cloud & atmospheric swirl density [0, 1]
+  volcanoCount: number; // Algebraic active volcanic cone count
   cloudOpacity: number; // Overall cloud/atmosphere layer opacity [0, 1] proportional to atmospheric density
   weatherRegime: string; // Physical atmospheric circulation & storm regime summary
   axialTiltDeg: number; // Raw axial tilt (obliquity) in degrees [0..180]
@@ -117,7 +108,6 @@ export interface PlanetarySurfaceModel {
   climateRegime: string; // Obliquity-driven climate regime label
   isInvertedInsolation: boolean; // True when annual-mean insolation peaks at the poles (>= ~54°)
   atmospherePalette: AtmosphereCloudPalette;
-  tectonicPlateGrid: Uint8Array; // Plate IDs
   platesCount: number;
   solvent: string;
   solventColorHex: string;
@@ -208,9 +198,6 @@ export function isWaterOceanBiomeId(id: number): boolean {
   return id === 0 || id === 1 || id === 2 || id === 17 || id === 23;
 }
 
-export const surfaceModelCache = new Map<string, PlanetarySurfaceModel>();
-export const iconSurfaceModelCache = new Map<string, PlanetarySurfaceModel>();
-
 export function computeSurfaceModelCacheKey(
   planet: RealisticPlanetBody,
   moon?: RealisticMoon | null,
@@ -224,14 +211,4 @@ export function computeSurfaceModelCacheKey(
   return isMoon
     ? `moon_${moon?.id || moon?.name}_${moon?.moonClass}_${moon?.radiusKm}_${moon?.gravityG}_${moon?.rockFrac}_${moon?.iceFrac}_${moon?.densityGcm3}_${moon?.surfaceTempK}_${moon?.pressureBar}_${moon?.hydrosphere?.coveragePct}_${starTeff}_tilt${tiltKey}`
     : `planet_${planet.a}_${planet.massEarth}_${planet.radiusEarth}_${planet.gravityG}_${planet.planetClass}_${planet.rockFrac}_${planet.iceFrac}_${planet.densityGcm3}_${planet.surfaceTempK}_${planet.pressureBar}_${planet.hydrosphere?.coveragePct}_${starTeff}_tilt${tiltKey}`;
-}
-
-export function getCachedPlanetarySurfaceModel(
-  planet: RealisticPlanetBody,
-  moon?: RealisticMoon | null,
-  zone?: RealisticPlanetaryZone | null,
-  stars?: RealisticStarNode[] | null
-): PlanetarySurfaceModel | null {
-  const key = computeSurfaceModelCacheKey(planet, moon, zone, stars);
-  return surfaceModelCache.get(key) || null;
 }

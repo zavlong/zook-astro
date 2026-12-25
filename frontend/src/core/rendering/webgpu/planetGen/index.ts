@@ -85,6 +85,7 @@ export {
   getSharedPlanetGpu,
   latLonDegToDir3D,
   queryPlanetPointGpu,
+  queryPlanetPointsBatchGpu,
   type EnsuredBodyAtlasResult,
   type RendererPlanetAtlas,
   type SharedPlanetGpuContext,

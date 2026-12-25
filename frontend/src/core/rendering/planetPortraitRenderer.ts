@@ -4,153 +4,22 @@
  * Rendering layer: pure 2D Canvas renderers decoupled from React UI.
  */
 import { RealisticPlanetBody } from '../data/starSystemData';
-import { RealisticMoon, RealisticHydrosphere, RealisticStarNode } from '../../types/astrophysics';
+import { RealisticMoon, RealisticHydrosphere } from '../../types/astrophysics';
 import { formatSolventName } from '../astrophysics/classifier';
-import { generatePlanetarySurfaceModel, renderSurfaceProjectedGlobeToCanvas, PlanetarySurfaceModel } from '../../components/stargen/surface/surfaceGenMath';
-import { clamp, lerp, smoothstep, hash3 } from '../math/mathUtils';
+import { clamp } from '../math/mathUtils';
 import { renderFastPlanetIconToCanvas } from '../../components/stargen/fastPlanetIcon';
-
-function noise3D(x: number, y: number, z: number, seed: number): number {
-  const ix = Math.floor(x);
-  const iy = Math.floor(y);
-  const iz = Math.floor(z);
-  const fx = smoothstep(x - ix);
-  const fy = smoothstep(y - iy);
-  const fz = smoothstep(z - iz);
-
-  const n000 = hash3(ix, iy, iz, seed);
-  const n100 = hash3(ix + 1, iy, iz, seed);
-  const n010 = hash3(ix, iy + 1, iz, seed);
-  const n110 = hash3(ix + 1, iy + 1, iz, seed);
-  const n001 = hash3(ix, iy, iz + 1, seed);
-  const n101 = hash3(ix + 1, iy, iz + 1, seed);
-  const n011 = hash3(ix, iy + 1, iz + 1, seed);
-  const n111 = hash3(ix + 1, iy + 1, iz + 1, seed);
-
-  const nx00 = lerp(n000, n100, fx);
-  const nx10 = lerp(n010, n110, fx);
-  const nx01 = lerp(n001, n101, fx);
-  const nx11 = lerp(n011, n111, fx);
-
-  const nxy0 = lerp(nx00, nx10, fy);
-  const nxy1 = lerp(nx01, nx11, fy);
-
-  return lerp(nxy0, nxy1, fz);
-}
-
-function fbm3D(x: number, y: number, z: number, seed: number, octaves = 5): number {
-  let val = 0;
-  let amp = 0.5;
-  let freq = 1.0;
-  let norm = 0;
-  for (let i = 0; i < octaves; i++) {
-    val += amp * noise3D(x * freq, y * freq, z * freq, seed + i * 101);
-    norm += amp;
-    amp *= 0.5;
-    freq *= 2.07;
-  }
-  return val / norm;
-}
-
-// Ridged multifractal for mountain chains, tectonic rifts, and Europa linea
-function ridgedFbm3D(x: number, y: number, z: number, seed: number, octaves = 4): number {
-  let val = 0;
-  let amp = 0.5;
-  let freq = 1.0;
-  let norm = 0;
-  for (let i = 0; i < octaves; i++) {
-    const n = noise3D(x * freq, y * freq, z * freq, seed + i * 137);
-    const r = 1.0 - Math.abs(2.0 * n - 1.0);
-    val += amp * r * r;
-    norm += amp;
-    amp *= 0.5;
-    freq *= 2.12;
-  }
-  return val / norm;
-}
 
 const iconDataUrlCache = new Map<string, string>();
 
 /**
- * Renders the planet or moon's 3D globe directly by projecting its generated planetary surface
- * (Satellite base + cloud & atmosphere overlay + outer/limb atmospheric glow) onto a 3D sphere.
- */
-function renderPlanetGlobeToCanvas(
-  gCanvas: HTMLCanvasElement,
-  planet: RealisticPlanetBody,
-  moon: RealisticMoon | null | undefined,
-  starColorHex: string,
-  starTeff: number,
-  _moonIndex = 0,
-  transparentBg = false,
-  rotYaw = 0,
-  rotPitch = 0,
-  _interactiveFast = false,
-  includeSpriteRings = true,
-  cachedModel?: PlanetarySurfaceModel | null
-): PlanetarySurfaceModel {
-  const isSmallIcon = _interactiveFast || gCanvas.width <= 72;
-  const surfaceModel =
-    cachedModel ||
-    generatePlanetarySurfaceModel(
-      planet,
-      moon,
-      null,
-      [
-        {
-          Teff: starTeff || 5778,
-          colorHex: starColorHex || '#fff4e6',
-          radius: 1.0,
-          lumNum: 1.0,
-        } as RealisticStarNode,
-      ],
-      isSmallIcon
-    );
-
-  renderSurfaceProjectedGlobeToCanvas(gCanvas, surfaceModel, planet, moon, {
-    activeLayer: 'satellite',
-    showCloudsOverlay: true,
-    showGrid: false,
-    rotYaw,
-    rotPitch,
-    transparentBg,
-    includeRings: includeSpriteRings && !moon,
-    selectedCoords: null,
-  });
-
-  return surfaceModel;
-}
-
-/**
- * Draws an instant (<1ms) lightweight spherical globe preview with base color,
- * specular 3D limb gradient, atmosphere, and rings before the full surface model is drawn live.
- */
-function renderFastGlobePreview(
-  gCanvas: HTMLCanvasElement,
-  planet: RealisticPlanetBody,
-  moon: RealisticMoon | null | undefined,
-  starColorHex: string,
-  moonIndex = 0
-): void {
-  renderFastPlanetIconToCanvas(
-    gCanvas,
-    planet,
-    moon,
-    starColorHex,
-    moonIndex,
-    !moon
-  );
-}
-
-/**
- * Generates and caches a low-res procedural 3D planet/moon icon data URL (with transparent background)
- * for use on the 3D/2D Orbital Map, Linear System Overview, and Inspector tabs.
+ * Generates and caches a fast procedural planet/moon icon data URL (with transparent background)
+ * for use on the 2D Orbital Map, Linear System Overview, and Inspector tabs.
  */
 export function getProceduralPlanetIconDataUrl(
   planet: RealisticPlanetBody,
   moon: RealisticMoon | null | undefined,
   starColorHex = '#fff4e6',
-  starTeff = 5778,
+  _starTeff = 5778,
   moonIndex = 0,
   size = 56,
   rotYaw = 0,
@@ -159,7 +28,6 @@ export function getProceduralPlanetIconDataUrl(
 ): string {
   const isMoon = Boolean(moon);
   const magG = (isMoon ? moon?.magneticField?.surfaceFieldGauss : planet.magneticField?.surfaceFieldGauss) ?? 0;
-  // Quantize yaw/pitch to ~0.22 rad (~12.5°) steps so 3D camera drags remain fast & cached
   const qYaw = Math.round(rotYaw / 0.22) * 0.22;
   const qPitch = Math.round(rotPitch / 0.22) * 0.22;
   const key = [
@@ -181,30 +49,7 @@ export function getProceduralPlanetIconDataUrl(
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
-  if (size <= 64) {
-    renderFastPlanetIconToCanvas(
-      canvas,
-      planet,
-      moon,
-      starColorHex,
-      moonIndex,
-      includeSpriteRings
-    );
-  } else {
-    renderPlanetGlobeToCanvas(
-      canvas,
-      planet,
-      moon,
-      starColorHex,
-      starTeff,
-      moonIndex,
-      true,
-      qYaw,
-      qPitch,
-      true,
-      includeSpriteRings
-    );
-  }
+  renderFastPlanetIconToCanvas(canvas, planet, moon, starColorHex, moonIndex, includeSpriteRings);
   const url = canvas.toDataURL('image/png');
   if (iconDataUrlCache.size > 800) {
     iconDataUrlCache.clear();
@@ -447,4 +292,4 @@ function renderInteriorComposition(
   });
 }
 
-export { fbm3D, ridgedFbm3D, renderPlanetGlobeToCanvas, renderFastGlobePreview, renderInteriorComposition };
+export { renderInteriorComposition };

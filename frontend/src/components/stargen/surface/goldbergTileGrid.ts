@@ -1,9 +1,21 @@
-import { RealisticPlanetBody } from '../../../core/data/starSystemData';
-import { RealisticMoon } from '../../../types/astrophysics';
+/**
+ * Zook Astro — Stage 4 GPU-Backed Goldberg Planetary Tile Grid
+ *
+ * Lazily builds the Goldberg tile topology for `Horizon` (`FirstPersonSurfaceView`)
+ * using ONE batched GPU compute readback (`queryPlanetPointsBatchGpu`) instead of
+ * the deleted 360×180 CPU pixel-grid arrays.
+ */
+
+import type { RealisticPlanetBody } from '../../../core/data/starSystemData';
+import type { RealisticMoon } from '../../../types/astrophysics';
 import {
-  PlanetarySurfaceModel,
-  sampleSurfacePoint,
-} from './surfaceGenMath';
+  classifyBiomeFromGpuSample,
+  queryPlanetPointsBatchGpu,
+  type GpuPlanetPointSample,
+  type PlanetParams,
+  type PlanetVisualPalette,
+} from '../../../core/rendering/webgpu/planetGen';
+import type { PlanetarySurfaceModel } from './surfaceGenMath';
 import {
   DEFAULT_GOLDBERG_FREQ,
   getCanonicalGoldbergTopology,
@@ -76,316 +88,161 @@ export interface PlanetaryGoldbergGrid {
   topology: GoldbergTopology;
 }
 
-const planetaryGridCache = new WeakMap<PlanetarySurfaceModel, PlanetaryGoldbergGrid>();
+const gpuGridCache = new Map<number, PlanetaryGoldbergGrid>();
 
-export function getPlanetaryGoldbergGrid(
+function biomeNameToId(biomeName: string, isNoSurface: boolean): number {
+  if (isNoSurface) return 0;
+  const lower = biomeName.toLowerCase();
+  if (lower.includes('abyssal magma')) return 24;
+  if (lower.includes('magma sea')) return 26;
+  if (lower.includes('volcanic shield')) return 22;
+  if (lower.includes('basalt')) return 14;
+  if (lower.includes('alpine glacial') || lower.includes('ice peak')) return 13;
+  if (lower.includes('sea ice') || lower.includes('glacial ice')) return 8;
+  if (lower.includes('abyssal ocean')) return 0;
+  if (lower.includes('deep ocean')) return 1;
+  if (lower.includes('continental shelf')) return 2;
+  if (lower.includes('mountain')) return 12;
+  if (lower.includes('forest')) return 5;
+  if (lower.includes('flora plains')) return 4;
+  if (lower.includes('desert') || lower.includes('dune')) return 10;
+  if (lower.includes('plateau') || lower.includes('badlands')) return 11;
+  return 16;
+}
+
+function makeFallbackSample(params: PlanetParams): GpuPlanetPointSample {
+  return {
+    elevation: params.seaLevel > 0.001 ? Math.min(0.85, params.seaLevel + 0.08) : 0.48,
+    temperatureK: params.eqTemp,
+    moisture: 0.45,
+    cloudDensity: 0.25,
+  };
+}
+
+/**
+ * Builds the Goldberg tile grid lazily for `Horizon` via a single batched GPU compute
+ * readback evaluating `samplePlanet(dir3D, params)` across every tile center.
+ */
+export async function buildPlanetaryGoldbergGridFromGpu(
   surfaceModel: PlanetarySurfaceModel,
+  planetParams: PlanetParams,
+  visualPalette: PlanetVisualPalette,
   planet: RealisticPlanetBody,
   moon: RealisticMoon | null | undefined
-): PlanetaryGoldbergGrid {
-  const cached = planetaryGridCache.get(surfaceModel);
+): Promise<PlanetaryGoldbergGrid> {
+  const cached = gpuGridCache.get(planetParams.planetSeed >>> 0);
   if (cached) return cached;
 
   const topology = getCanonicalGoldbergTopology(DEFAULT_GOLDBERG_FREQ);
-  const { tileCount, cells, texelTileId } = topology;
+  const { tileCount, cells } = topology;
+  const dirs: Array<readonly [number, number, number]> = cells.map((c) => c.unitVec);
 
-  // Accumulators per tile over the 360x180 spherical grid (weighted by cos(lat) solid angle)
-  const biomeWeights = Array.from({ length: tileCount }, () => new Float32Array(27));
-  const biomeRepLat = Array.from({ length: tileCount }, () => new Float32Array(27));
-  const biomeRepLon = Array.from({ length: tileCount }, () => new Float32Array(27));
-  const biomeHasRep = Array.from({ length: tileCount }, () => new Uint8Array(27));
-  const sumWeight = new Float32Array(tileCount);
-  const sumHNorm = new Float32Array(tileCount);
-  const minHNorm = new Float32Array(tileCount).fill(1.0);
-  const maxHNorm = new Float32Array(tileCount).fill(0.0);
-  const sumTemp = new Float32Array(tileCount);
-  const sumMoist = new Float32Array(tileCount);
-  const sumCloud = new Float32Array(tileCount);
-  const sumCrater = new Float32Array(tileCount);
-  const maxCrater = new Float32Array(tileCount);
-  const sumFracture = new Float32Array(tileCount);
-  const maxFracture = new Float32Array(tileCount);
-  const maxFractureLat = new Float32Array(tileCount);
-  const maxFractureLon = new Float32Array(tileCount);
-  const maxVolcano = new Float32Array(tileCount);
-
-  for (let y = 0; y < 180; y++) {
-    const lat = 89.5 - y;
-    const cosLat = Math.max(0.05, Math.cos((lat * Math.PI) / 180));
-    for (let x = 0; x < 360; x++) {
-      const idx = y * 360 + x;
-      const tId = texelTileId[idx];
-      const bId = surfaceModel.biomeGrid[idx];
-      const h = surfaceModel.hypsometry[idx];
-
-      biomeWeights[tId][bId] += cosLat;
-      if (!biomeHasRep[tId][bId]) {
-        biomeRepLat[tId][bId] = 90 - y;
-        biomeRepLon[tId][bId] = x - 180;
-        biomeHasRep[tId][bId] = 1;
-      }
-      sumWeight[tId] += cosLat;
-      sumHNorm[tId] += h * cosLat;
-      if (h < minHNorm[tId]) minHNorm[tId] = h;
-      if (h > maxHNorm[tId]) maxHNorm[tId] = h;
-      sumTemp[tId] += surfaceModel.temperatureGrid[idx] * cosLat;
-      sumMoist[tId] += surfaceModel.moistureGrid[idx] * cosLat;
-      sumCloud[tId] += surfaceModel.cloudGrid[idx] * cosLat;
-      const crVal = surfaceModel.craterGrid[idx];
-      sumCrater[tId] += crVal * cosLat;
-      if (crVal > maxCrater[tId]) maxCrater[tId] = crVal;
-      const frVal = surfaceModel.fractureGrid[idx];
-      sumFracture[tId] += frVal * cosLat;
-      if (frVal > maxFracture[tId]) {
-        maxFracture[tId] = frVal;
-        maxFractureLat[tId] = 90 - y;
-        maxFractureLon[tId] = x - 180;
-      }
-      if (surfaceModel.volcanoGrid[idx] > maxVolcano[tId]) {
-        maxVolcano[tId] = surfaceModel.volcanoGrid[idx];
-      }
-    }
+  let samples: GpuPlanetPointSample[] | null = null;
+  try {
+    samples = await queryPlanetPointsBatchGpu(dirs, planetParams);
+  } catch {
+    samples = null;
   }
 
-  const tiles: GoldbergPlanetaryTile[] = [];
+  const activeBody = moon || planet;
+  const basePressure = activeBody.pressureBar ?? 0;
+  const scaleHeightKm = 8.4 / Math.max(0.2, activeBody.gravityG || 1);
+  const elevSpanKm = visualPalette.isNoSurface
+    ? 0
+    : Math.max(1, surfaceModel.maxElevationKm - surfaceModel.minElevationKm);
+  const fallback = makeFallbackSample(planetParams);
 
-  for (let tId = 0; tId < tileCount; tId++) {
-    const cell = cells[tId];
-    const w = sumWeight[tId] || 1;
-    const weights = biomeWeights[tId];
-
-    // Pick primary dominant biome for this tile
-    let bestBiome = 4;
-    let bestW = -1;
-    for (let b = 0; b < 27; b++) {
-      if (weights[b] > bestW) {
-        bestW = weights[b];
-        bestBiome = b;
-      }
-    }
-    // If the tile contains an active volcanic cone/caldera hotspot, preserve that geological feature
-    if (maxVolcano[tId] > 1.1) {
-      bestBiome = 15;
-    } else if (maxVolcano[tId] > 0.45 && bestBiome > 2 && bestBiome !== 23) {
-      bestBiome = 22;
-    }
-
-    const meanH = sumHNorm[tId] / w;
-    // Sample canonical telemetry at the tile center, then override with unified tile averages
-    const centerSample = sampleSurfacePoint(surfaceModel, planet, moon, cell.centerLat, cell.centerLon);
-
-    // Find a representative texel inside this tile that has `bestBiome` so the biome name & color match the primary biome
-    let repLat = cell.centerLat;
-    let repLon = cell.centerLon;
-    const cy = Math.max(0, Math.min(179, Math.floor(90 - cell.centerLat)));
-    const cx = Math.max(0, Math.min(359, Math.floor(cell.centerLon + 180)));
-    if (surfaceModel.isNoSurface && maxFracture[tId] > 0.24) {
-      repLat = maxFractureLat[tId];
-      repLon = maxFractureLon[tId];
-    } else if (surfaceModel.biomeGrid[cy * 360 + cx] !== bestBiome) {
-      if (biomeHasRep[tId][bestBiome]) {
-        repLat = biomeRepLat[tId][bestBiome];
-        repLon = biomeRepLon[tId][bestBiome];
-      } else {
-        let found = false;
-        for (let dy = -6; dy <= 6 && !found; dy++) {
-          const ny = Math.max(0, Math.min(179, cy + dy));
-          for (let dx = -8; dx <= 8; dx++) {
-            const nx = (cx + dx + 360) % 360;
-            const nIdx = ny * 360 + nx;
-            if (texelTileId[nIdx] === tId && surfaceModel.biomeGrid[nIdx] === bestBiome) {
-              repLat = 90 - ny;
-              repLon = nx - 180;
-              found = true;
-              break;
-            }
-          }
-        }
-      }
-    }
-    const snappedSample = sampleSurfacePoint(surfaceModel, planet, moon, repLat, repLon);
-    const primaryBiomeName = snappedSample.biome;
-
-    // Detect if this tile crosses a biome boundary (ecotone / coastal / alpine transition tile)
-    let secondaryBiomeId: number | null = null;
-    let secondaryBiomeName: string | null = null;
-    let secondaryBiomeColor: string | null = null;
-    let secondaryBiomeWeight = 0;
-    let transitionAngleRad = ((tId * 137.5) % 360) * (Math.PI / 180);
-
-    if (!surfaceModel.isNoSurface) {
-      // Find the strongest second biome inside the tile that has at least 8% area weight
-      // and resolves to a distinct biome name from primaryBiomeName
-      let candBiome = -1;
-      let candW = 0;
-      let candSample: ReturnType<typeof sampleSurfacePoint> | null = null;
-
-      for (let b = 0; b < 27; b++) {
-        if (b === bestBiome) continue;
-        const bw = weights[b];
-        if (bw / w >= 0.08 && bw > candW && biomeHasRep[tId][b]) {
-          const sLat = biomeRepLat[tId][b];
-          const sLon = biomeRepLon[tId][b];
-          const sSample = sampleSurfacePoint(surfaceModel, planet, moon, sLat, sLon);
-          if (sSample.biome !== primaryBiomeName) {
-            candW = bw;
-            candBiome = b;
-            candSample = sSample;
-          }
-        }
-      }
-
-      if (candBiome >= 0 && candSample) {
-        secondaryBiomeId = candBiome;
-        secondaryBiomeName = candSample.biome;
-        secondaryBiomeColor = candSample.biomeColor;
-        const rawShare = candW / Math.max(0.001, bestW + candW);
-        secondaryBiomeWeight = +Math.max(0.22, Math.min(0.5, rawShare)).toFixed(2);
-
-        // Compute geographic direction from primary biome representative point toward secondary biome point
-        const dLat = biomeRepLat[tId][candBiome] - repLat;
-        let dLon = ((biomeRepLon[tId][candBiome] - repLon + 540) % 360) - 180;
-        dLon *= Math.max(0.2, Math.cos((cell.centerLat * Math.PI) / 180));
-        if (Math.hypot(dLon, dLat) > 0.1) {
-          transitionAngleRad = Math.atan2(-dLat, dLon);
-        }
-      }
-    }
-
-    const combinedBiomeName = formatCombinedTileBiomeName(
-      bestBiome,
-      primaryBiomeName,
-      secondaryBiomeId,
-      secondaryBiomeName
-    );
-
-    const isOcean = !surfaceModel.isNoSurface && (bestBiome <= 2 || bestBiome === 17 || bestBiome === 23);
-    const isIce = bestBiome === 8 || bestBiome === 13 || bestBiome === 18 || bestBiome === 21;
+  const tiles: GoldbergPlanetaryTile[] = cells.map((cell, tId) => {
+    const sample = samples?.[tId] ?? fallback;
+    const cls = classifyBiomeFromGpuSample(sample, planetParams, visualPalette);
+    const biomeId = biomeNameToId(cls.biome, visualPalette.isNoSurface);
+    const elevScaleKm = visualPalette.isNoSurface ? 0 : 12.0;
+    const elevationKm = visualPalette.isNoSurface
+      ? 0
+      : +(
+          ((sample.elevation - planetParams.seaLevel) / Math.max(0.01, 1 - planetParams.seaLevel)) *
+          elevScaleKm
+        ).toFixed(2);
+    const localPressure =
+      elevationKm > 0 && basePressure > 0
+        ? Math.max(0, Number((basePressure * Math.exp(-elevationKm / scaleHeightKm)).toFixed(3)))
+        : basePressure;
+    const isIce = biomeId === 8 || biomeId === 13 || biomeId === 18 || biomeId === 21;
     const isLava =
-      bestBiome === 15 ||
-      bestBiome === 24 ||
-      bestBiome === 25 ||
-      bestBiome === 26 ||
-      (isOcean && (surfaceModel.isMoltenWorld || surfaceModel.seaPalette.solventKey === 'Silicate Magma'));
+      biomeId === 15 ||
+      biomeId === 22 ||
+      biomeId === 24 ||
+      biomeId === 25 ||
+      biomeId === 26 ||
+      (cls.isOcean && visualPalette.isMolten);
+    const tempK = Math.round(sample.temperatureK);
 
-    const spanNorm = Math.max(0.02, maxHNorm[tId] - minHNorm[tId]);
-    const totalElevRangeKm = Math.max(1, surfaceModel.maxElevationKm - surfaceModel.minElevationKm);
-    const reliefSpanKm = +(spanNorm * totalElevRangeKm).toFixed(2);
-
-    const meanTempK = Math.round(sumTemp[tId] / w);
-    const meanTempC = Math.round(meanTempK - 273.15);
-
-    tiles.push({
+    return {
       tileId: tId,
       isPentagon: cell.isPentagon,
       centerLat: cell.centerLat,
       centerLon: cell.centerLon,
       unitVec: cell.unitVec,
-      biomeId: bestBiome,
-      biomeName: combinedBiomeName,
-      primaryBiomeName,
-      biomeColor: snappedSample.biomeColor,
-      secondaryBiomeId,
-      secondaryBiomeName,
-      secondaryBiomeColor,
-      secondaryBiomeWeight,
-      transitionAngleRad,
-      isOcean,
+      biomeId,
+      biomeName: cls.biome,
+      primaryBiomeName: cls.biome,
+      biomeColor: cls.biomeColor,
+      secondaryBiomeId: null,
+      secondaryBiomeName: null,
+      secondaryBiomeColor: null,
+      secondaryBiomeWeight: 0,
+      transitionAngleRad: ((tId * 137.5) % 360) * (Math.PI / 180),
+      isOcean: cls.isOcean,
       isIce,
       isLava,
-      meanHNorm: meanH,
-      elevationKm: snappedSample.elevationKm,
-      elevationMeters: snappedSample.elevationMeters,
-      reliefSpanKm,
-      temperatureK: meanTempK,
-      temperatureC: meanTempC,
-      pressureBar: centerSample.pressureBar,
-      moisture: +(sumMoist[tId] / w).toFixed(2),
-      cloudCover: +(sumCloud[tId] / w).toFixed(2),
-      craterIntensity: +Math.max(sumCrater[tId] / w, maxCrater[tId] * 0.72).toFixed(2),
-      fractureIntensity: +Math.max(sumFracture[tId] / w, maxFracture[tId] * 0.65).toFixed(2),
-      volcanoIntensity: +maxVolcano[tId].toFixed(2),
-      featureName: snappedSample.featureName,
+      meanHNorm: sample.elevation,
+      elevationKm,
+      elevationMeters: Math.round(elevationKm * 1000),
+      reliefSpanKm: visualPalette.isNoSurface ? 0 : +(elevSpanKm * 0.08).toFixed(2),
+      temperatureK: tempK,
+      temperatureC: Math.round(tempK - 273.15),
+      pressureBar: localPressure,
+      moisture: +sample.moisture.toFixed(2),
+      cloudCover: +sample.cloudDensity.toFixed(2),
+      craterIntensity: !visualPalette.isNoSurface && basePressure < 0.05 ? 0.45 : 0.0,
+      fractureIntensity: visualPalette.isIcy || visualPalette.isMolten ? 0.25 : 0.0,
+      volcanoIntensity: visualPalette.isMolten ? 0.65 : 0.0,
+      featureName: cls.featureName,
       neighbors: cell.neighbors,
       neighborAzimuthDeg: cell.neighborAzimuthDeg,
       polygon3D: cell.polygon3D,
-    });
-  }
+    };
+  });
 
-  // Second pass: refine mixed tiles using bordering neighbor tiles so secondary biome choice & transition orientation
-  // align with the surrounding tiles on the planetary grid
-  if (!surfaceModel.isNoSurface) {
-    const primaryIds = tiles.map((t) => t.biomeId);
+  // Infer subtle ecotone / border transitions directly from neighboring Goldberg tiles
+  if (!visualPalette.isNoSurface) {
     for (let tId = 0; tId < tileCount; tId++) {
       const tile = tiles[tId];
       const cell = cells[tId];
-      const w = sumWeight[tId] || 1;
-      const weights = biomeWeights[tId];
-      const bestBiome = tile.biomeId;
-      const bestW = weights[bestBiome] || 0;
+      let bestNeighbor: GoldbergPlanetaryTile | null = null;
+      let bestAz = tile.transitionAngleRad;
 
-      // Re-score candidate secondary biomes with a bonus when a candidate biome matches one or more bordering tiles
-      let candBiome = tile.secondaryBiomeId ?? -1;
-      let bestScore = -1;
-      let candW = candBiome >= 0 ? weights[candBiome] : 0;
-      let candSample: ReturnType<typeof sampleSurfacePoint> | null = null;
-
-      for (let b = 0; b < 27; b++) {
-        if (b === bestBiome) continue;
-        const bw = weights[b];
-        if (bw / w >= 0.075 && biomeHasRep[tId][b]) {
-          const sLat = biomeRepLat[tId][b];
-          const sLon = biomeRepLon[tId][b];
-          const sSample = sampleSurfacePoint(surfaceModel, planet, moon, sLat, sLon);
-          if (sSample.biome !== tile.primaryBiomeName) {
-            let nbMatchCount = 0;
-            for (let k = 0; k < cell.neighbors.length; k++) {
-              const nbId = cell.neighbors[k];
-              if (primaryIds[nbId] === b || biomeSimilarityScore(primaryIds[nbId], b) >= 0.8) {
-                nbMatchCount++;
-              }
-            }
-            const score = bw * (1.0 + Math.min(0.45, nbMatchCount * 0.18));
-            if (score > bestScore) {
-              bestScore = score;
-              candW = bw;
-              candBiome = b;
-              candSample = sSample;
-            }
-          }
+      for (let k = 0; k < cell.neighbors.length; k++) {
+        const nb = tiles[cell.neighbors[k]];
+        if (!nb || nb.biomeId === tile.biomeId || nb.primaryBiomeName === tile.primaryBiomeName) continue;
+        if (!bestNeighbor || biomeSimilarityScore(nb.biomeId, tile.biomeId) < biomeSimilarityScore(bestNeighbor.biomeId, tile.biomeId)) {
+          bestNeighbor = nb;
+          bestAz = ((cell.neighborAzimuthDeg[k] ?? k * 60) * Math.PI) / 180;
         }
       }
 
-      if (candBiome >= 0) {
-        if (candSample) {
-          tile.secondaryBiomeId = candBiome;
-          tile.secondaryBiomeName = candSample.biome;
-          tile.secondaryBiomeColor = candSample.biomeColor;
-          const rawShare = candW / Math.max(0.001, bestW + candW);
-          tile.secondaryBiomeWeight = +Math.max(0.22, Math.min(0.5, rawShare)).toFixed(2);
-          tile.biomeName = formatCombinedTileBiomeName(
-            bestBiome,
-            tile.primaryBiomeName,
-            tile.secondaryBiomeId,
-            tile.secondaryBiomeName
-          );
-        }
-
-        // Orient transitionAngleRad toward the bordering tiles that have higher affinity for secondaryBiomeId
-        let vecX = 0;
-        let vecZ = 0;
-        for (let k = 0; k < cell.neighbors.length; k++) {
-          const nbTile = tiles[cell.neighbors[k]];
-          const azRad = ((cell.neighborAzimuthDeg[k] ?? k * 60) * Math.PI) / 180;
-          const sim1 = biomeSimilarityScore(nbTile.biomeId, bestBiome);
-          const sim2 = biomeSimilarityScore(nbTile.biomeId, candBiome);
-          const diff = sim2 - sim1;
-          vecX += Math.sin(azRad) * diff;
-          vecZ += Math.cos(azRad) * diff;
-        }
-        if (Math.hypot(vecX, vecZ) > 0.08) {
-          tile.transitionAngleRad = Math.atan2(vecZ, vecX);
-        }
+      if (bestNeighbor) {
+        tile.secondaryBiomeId = bestNeighbor.biomeId;
+        tile.secondaryBiomeName = bestNeighbor.primaryBiomeName;
+        tile.secondaryBiomeColor = bestNeighbor.biomeColor;
+        tile.secondaryBiomeWeight = 0.28;
+        tile.transitionAngleRad = bestAz;
+        tile.biomeName = formatCombinedTileBiomeName(
+          tile.biomeId,
+          tile.primaryBiomeName,
+          bestNeighbor.biomeId,
+          bestNeighbor.primaryBiomeName
+        );
       }
     }
   }
@@ -396,7 +253,11 @@ export function getPlanetaryGoldbergGrid(
     tiles,
     topology,
   };
-  planetaryGridCache.set(surfaceModel, grid);
+  if (gpuGridCache.size > 24) {
+    const oldest = gpuGridCache.keys().next().value;
+    if (oldest !== undefined) gpuGridCache.delete(oldest);
+  }
+  gpuGridCache.set(planetParams.planetSeed >>> 0, grid);
   return grid;
 }
 
@@ -412,4 +273,3 @@ export function getGoldbergTileAtLatLon(
   const { tileId } = queryGoldbergTileAtUnitVec(grid.topology, sx, sy, sz);
   return grid.tiles[tileId] || grid.tiles[0];
 }
-

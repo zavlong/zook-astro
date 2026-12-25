@@ -82,7 +82,6 @@ export {
 
 export {
   createTSLPlanetMaterial,
-  createTSLOrreryPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
   createTSLPlanetRingMaterial,
   createTSLCityLightsShellMaterial,
@@ -92,8 +91,6 @@ export {
   DUMMY_PLANET_NIGHT_TEX,
   type TSLPlanetMaterialOptions,
   type TSLPlanetMaterialHandle,
-  type TSLOrreryPlanetOptions,
-  type TSLOrreryPlanetHandle,
 } from './tslPlanetMaterial';
 
 export {
@@ -200,6 +197,7 @@ export {
   getOrCreateRendererPlanetAtlas,
   getSharedPlanetGpu,
   queryPlanetPointGpu,
+  queryPlanetPointsBatchGpu,
   createTSLAtlasPlanetMaterial,
   type PlanetTectonicMode,
   type PlanetParams,

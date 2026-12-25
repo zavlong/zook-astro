@@ -1,28 +1,21 @@
 /**
- * Shared types, unit sphere geometries, entity matching, and lazy equirectangular
- * texture streaming hook for SystemScene3D.
+ * Shared types, unit sphere geometries, and entity matching helpers for SystemScene3D.
+ *
+ * Stage 4: Removed legacy CPU worker texture streaming (`useLazyBodyTexture` /
+ * `orreryPlanetTextures.ts`). All planets and moons render directly from the
+ * shared WebGPU `RGBA16F` tile atlas via `createTSLAtlasPlanetMaterial`.
  */
 
-import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import type {
   RealisticPlanetBody,
-  RealisticPlanetaryZone,
   RealisticStarSystemResult,
 } from '../../../core/data/starSystemData';
-import type { RealisticMoon, RealisticStarNode } from '../../../types/astrophysics';
-import type { TSLOrreryPlanetHandle } from '../../../core/rendering/webgpu';
 import type {
   System3DBlueprint,
   System3DPlanetSpec,
   System3DScaleMode,
 } from '../generation/system3DLayoutGen';
-import {
-  type OrreryBodyTexturePack,
-  getCachedOrreryBodyTexturePack,
-  scheduleOrreryTexture,
-} from './orreryPlanetTextures';
-import { LOD_DETAIL_TEXTURES_MIN_PX } from './orreryFloatingOrigin';
 import type { SelectedMapEntity } from '../types';
 import type { PlanetClaimInfo } from './OrbitalStation3D';
 import type { BlackHoleTimeDilationState } from '../math/blackHolePhysics';
@@ -145,196 +138,4 @@ export function buildStationHoverPayload(
       designation: claimInfo.designation,
     },
   };
-}
-
-function applyPackToHandle(
-  handle: TSLOrreryPlanetHandle,
-  pack: OrreryBodyTexturePack,
-  bumpScale: number
-): void {
-  handle.applyTexturePack(
-    pack.albedoMap,
-    pack.dataMap,
-    pack.width,
-    pack.height,
-    pack.hasBump ? bumpScale : 0.0
-  );
-}
-
-interface LazyTextureState {
-  hasLo: boolean;
-  hasHi: boolean;
-  disposed: boolean;
-  cancelLo: (() => void) | null;
-  cancelHi: (() => void) | null;
-  isTracked: boolean;
-  tmpCamDir: THREE.Vector3;
-  tmpToBody: THREE.Vector3;
-}
-
-export function useLazyBodyTexture(params: {
-  handle: TSLOrreryPlanetHandle;
-  planet: RealisticPlanetBody;
-  moon: RealisticMoon | null;
-  zone: RealisticPlanetaryZone | undefined;
-  stars: RealisticStarNode[];
-  bumpScale: number;
-  isTracked: boolean;
-}): (
-  camera: THREE.Camera,
-  pixelDiameter: number,
-  relX: number,
-  relY: number,
-  relZ: number,
-  dist: number,
-  visualRadius: number,
-  enableDetailTextures: boolean
-) => void {
-  const { handle, planet, moon, zone, stars, bumpScale, isTracked } = params;
-  const stateRef = useRef<LazyTextureState>({
-    hasLo: false,
-    hasHi: false,
-    disposed: false,
-    cancelLo: null,
-    cancelHi: null,
-    isTracked,
-    tmpCamDir: new THREE.Vector3(),
-    tmpToBody: new THREE.Vector3(),
-  });
-  stateRef.current.isTracked = isTracked;
-
-  useEffect(() => {
-    const s = stateRef.current;
-    s.hasLo = false;
-    s.hasHi = false;
-    s.disposed = false;
-    if (s.cancelLo) {
-      s.cancelLo();
-      s.cancelLo = null;
-    }
-    if (s.cancelHi) {
-      s.cancelHi();
-      s.cancelHi = null;
-    }
-
-    const cachedHi = getCachedOrreryBodyTexturePack(planet, moon, zone, stars, true);
-    if (cachedHi) {
-      applyPackToHandle(handle, cachedHi, bumpScale);
-      s.hasLo = true;
-      s.hasHi = true;
-      return () => {
-        s.disposed = true;
-      };
-    }
-
-    const cachedLo = getCachedOrreryBodyTexturePack(planet, moon, zone, stars, false);
-    if (cachedLo) {
-      applyPackToHandle(handle, cachedLo, bumpScale);
-      s.hasLo = true;
-    }
-
-    return () => {
-      s.disposed = true;
-      if (s.cancelLo) {
-        s.cancelLo();
-        s.cancelLo = null;
-      }
-      if (s.cancelHi) {
-        s.cancelHi();
-        s.cancelHi = null;
-      }
-    };
-  }, [handle, planet, moon, zone, stars, bumpScale]);
-
-  return useMemo(
-    () =>
-      (
-        camera: THREE.Camera,
-        pixelDiameter: number,
-        relX: number,
-        relY: number,
-        relZ: number,
-        dist: number,
-        visualRadius: number,
-        enableDetailTextures: boolean
-      ) => {
-        const s = stateRef.current;
-        if (s.hasHi || s.disposed) return;
-
-        const tracked = s.isTracked;
-        if (!enableDetailTextures && !tracked) {
-          if (s.cancelLo) {
-            s.cancelLo();
-            s.cancelLo = null;
-          }
-          if (s.cancelHi) {
-            s.cancelHi();
-            s.cancelHi = null;
-          }
-          return;
-        }
-
-        camera.getWorldDirection(s.tmpCamDir);
-        s.tmpToBody.set(relX, relY, relZ);
-        const inView =
-          dist < visualRadius * 8 ||
-          s.tmpToBody.dot(s.tmpCamDir) / Math.max(1e-6, dist) > 0.35;
-
-        const wantLo = tracked || (inView && pixelDiameter >= LOD_DETAIL_TEXTURES_MIN_PX);
-        const dropLo = !tracked && (!inView || pixelDiameter < 32);
-        if (!s.hasLo && wantLo && !s.cancelLo) {
-          s.cancelLo = scheduleOrreryTexture(
-            planet,
-            moon,
-            zone,
-            stars,
-            {
-              highRes: false,
-              priorityScore: (tracked ? 10000 : 1000) + Math.min(900, pixelDiameter),
-            },
-            (pack) => {
-              s.cancelLo = null;
-              s.hasLo = true;
-              if (!s.disposed && !s.hasHi) {
-                applyPackToHandle(handle, pack, bumpScale);
-              }
-            }
-          );
-        } else if (dropLo && s.cancelLo) {
-          s.cancelLo();
-          s.cancelLo = null;
-        }
-
-        const wantHi = s.hasLo && (tracked || (inView && pixelDiameter >= 110));
-        const dropHi = !tracked && (!inView || pixelDiameter < 76);
-        if (!s.hasHi && wantHi && !s.cancelHi) {
-          s.cancelHi = scheduleOrreryTexture(
-            planet,
-            moon,
-            zone,
-            stars,
-            {
-              highRes: true,
-              priorityScore: (tracked ? 500 : 0) + Math.min(450, pixelDiameter),
-            },
-            (pack) => {
-              s.cancelHi = null;
-              s.hasLo = true;
-              s.hasHi = true;
-              if (s.cancelLo) {
-                s.cancelLo();
-                s.cancelLo = null;
-              }
-              if (!s.disposed) {
-                applyPackToHandle(handle, pack, bumpScale);
-              }
-            }
-          );
-        } else if (dropHi && s.cancelHi) {
-          s.cancelHi();
-          s.cancelHi = null;
-        }
-      },
-    [handle, planet, moon, zone, stars, bumpScale]
-  );
 }

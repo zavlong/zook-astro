@@ -10,7 +10,6 @@ import {
   createTSLBrownDwarfMaterial,
   createTSLStarCoronaMaterial,
   createTSLPlanetMaterial,
-  createTSLOrreryPlanetMaterial,
   DUMMY_PLANET_DIFFUSE_TEX,
   DUMMY_PLANET_SPECULAR_TEX,
   DUMMY_PLANET_CLOUD_TEX,
@@ -45,10 +44,6 @@ import {
   createTSLZoneRingMaterial,
   PROCEDURAL_NOISE_TEXTURE,
 } from './index';
-import {
-  DUMMY_ALBEDO_TEXTURE,
-  DUMMY_DATA_TEXTURE,
-} from '../../../components/stargen/rendering/orreryPlanetTextures';
 
 function makeDummyDataTexture(): THREE.DataTexture {
   const data = new Uint8Array([255, 128, 64, 255]);
@@ -139,38 +134,6 @@ describe('TSL Stellar, Planetary & Cloud Materials', () => {
 
     planet.dispose();
     planet2.dispose();
-
-    const orreryPlanet = createTSLOrreryPlanetMaterial({
-      albedoMap: tex,
-      dataMap: tex,
-      baseColorHex: '#3b82f6',
-      secondColorHex: '#15803d',
-      hasOcean: true,
-      hasClouds: true,
-      colonyIntensity: 0.7,
-    });
-    expect(orreryPlanet.material.isNodeMaterial).toBe(true);
-    expect(orreryPlanet.material.transparent).toBe(true);
-    expect(orreryPlanet.material.depthWrite).toBe(true);
-    expect(orreryPlanet.uniforms.opacity.value).toBe(1.0);
-    expect(orreryPlanet.uniforms.simplified.value).toBe(0.0);
-    orreryPlanet.uniforms.opacity.value = 0.45;
-    orreryPlanet.uniforms.simplified.value = 1.0;
-    expect(orreryPlanet.material.userData.opacity).toBe(0.45);
-    expect(orreryPlanet.material.userData.simplified).toBe(1.0);
-    expect(orreryPlanet.material.userData.albedoMap).not.toBe(orreryPlanet.material.userData.dataMap);
-    expect((orreryPlanet.material.userData.albedoMap as THREE.Texture).uuid).not.toBe(
-      (orreryPlanet.material.userData.dataMap as THREE.Texture).uuid
-    );
-    orreryPlanet.applyTexturePack(tex, tex, 256, 128, 0.35);
-    expect(orreryPlanet.uniforms.hasTexture.value).toBe(1.0);
-    expect(orreryPlanet.material.userData.albedoMap).not.toBe(orreryPlanet.material.userData.dataMap);
-    orreryPlanet.dispose();
-
-    expect(DUMMY_ALBEDO_TEXTURE).not.toBe(DUMMY_DATA_TEXTURE);
-    expect(DUMMY_ALBEDO_TEXTURE.uuid).not.toBe(DUMMY_DATA_TEXTURE.uuid);
-    expect(DUMMY_ALBEDO_TEXTURE.colorSpace).toBe(THREE.SRGBColorSpace);
-    expect(DUMMY_DATA_TEXTURE.colorSpace).toBe(THREE.NoColorSpace);
 
     const atmo = createTSLPlanetAtmosphereMaterial('#38bdf8', 0.65);
     const ring = createTSLPlanetRingMaterial('#d6c7b2', 0.8, 1.3, 2.4);
@@ -346,21 +309,6 @@ describe('TSL Black Hole, Nebula, Jets, Station, SkyDome & Sector Materials', ()
   });
 
   it('shares identical compiled WGSL pipeline cache keys across material instances', () => {
-    const texA = makeDummyDataTexture();
-    const texB = makeDummyDataTexture();
-
-    const p1 = createTSLOrreryPlanetMaterial({
-      albedoMap: texA, dataMap: texA, baseColorHex: '#ff6633', secondColorHex: '#221100', hasLava: true, seed: 1, opacity: 0.35, simplified: 1.0,
-    });
-    const p2 = createTSLOrreryPlanetMaterial({
-      albedoMap: texB, dataMap: texB, baseColorHex: '#3399ff', secondColorHex: '#115522', hasOcean: true, seed: 99, opacity: 1.0, simplified: 0.0,
-    });
-    expect(p1.material.customProgramCacheKey()).toBe(p2.material.customProgramCacheKey());
-    expect(p1.uniforms.opacity.value).toBe(0.35);
-    expect(p1.uniforms.simplified.value).toBe(1.0);
-    expect(p2.uniforms.opacity.value).toBe(1.0);
-    expect(p2.uniforms.simplified.value).toBe(0.0);
-
     const a1 = createTSLPlanetAtmosphereMaterial('#38bdf8', 0.4);
     const a2 = createTSLPlanetAtmosphereMaterial('#f59e0b', 0.9);
     expect(a1.material.customProgramCacheKey()).toBe(a2.material.customProgramCacheKey());
@@ -394,14 +342,12 @@ describe('TSL Black Hole, Nebula, Jets, Station, SkyDome & Sector Materials', ()
     expect(st1.biodomeMat.customProgramCacheKey()).toBe(st2.biodomeMat.customProgramCacheKey());
     expect(st1.auraMat.customProgramCacheKey()).toBe(st2.auraMat.customProgramCacheKey());
 
-    p1.dispose(); p2.dispose();
     a1.dispose(); a2.dispose();
     r1.dispose(); r2.dispose();
     s1.dispose(); s2.dispose();
     c1.dispose(); c2.dispose();
     z1.dispose(); z2.dispose();
     st1.dispose(); st2.dispose();
-    texA.dispose(); texB.dispose();
 
     const g1 = createTSLGasCloudMaterial(0.28);
     const g2 = createTSLGasCloudMaterial(0.11);
@@ -518,33 +464,6 @@ describe('TSL Black Hole, Nebula, Jets, Station, SkyDome & Sector Materials', ()
       expect(matDispose2).toHaveBeenCalledTimes(1);
     } finally {
       sharedGeometry.removeEventListener('dispose', onGeometryDispose);
-    }
-  });
-
-  it('uses one shared pipeline for untextured planet-class shaded fallbacks', () => {
-    const classes = [
-      { baseColorHex: '#d4a373', secondColorHex: '#8d5524', gasFrac: 0.85 },
-      { baseColorHex: '#38bdf8', secondColorHex: '#1d4ed8', isIceGiant: true, gasFrac: 0.4 },
-      { baseColorHex: '#27272a', secondColorHex: '#18181b', oceanColorHex: '#f97316', hasLava: true, oceanCoverage: 0.6 },
-      { baseColorHex: '#22c55e', secondColorHex: '#15803d', oceanColorHex: '#0284c7', hasOcean: true, oceanCoverage: 0.7 },
-      { baseColorHex: '#bae6fd', secondColorHex: '#7dd3fc', iceCapColorHex: '#f0f9ff', isIcy: true, iceFrac: 0.7 },
-      { baseColorHex: '#a8a29e', secondColorHex: '#57534e' },
-    ];
-
-    const handles = classes.map((cfg) =>
-      createTSLOrreryPlanetMaterial({
-        albedoMap: DUMMY_ALBEDO_TEXTURE,
-        dataMap: DUMMY_DATA_TEXTURE,
-        hasTexture: false,
-        ...cfg,
-      })
-    );
-
-    const expectedKey = handles[0].material.customProgramCacheKey();
-    for (const h of handles) {
-      expect(h.uniforms.hasTexture.value).toBe(0);
-      expect(h.material.customProgramCacheKey()).toBe(expectedKey);
-      h.dispose();
     }
   });
 });

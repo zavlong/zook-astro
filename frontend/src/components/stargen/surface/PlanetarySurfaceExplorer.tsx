@@ -157,7 +157,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
     };
   }, [isFullscreen]);
 
-  // Legacy surfaceModel + goldbergGrid are only needed lazily for Horizon view & Chemistry/Ecosystem metadata.
+  // Stage 4: Zero-grid O(1) metadata + lazy GPU-batched Goldberg grid only when Horizon opens.
   const needsGoldbergGrid = displayMode === 'horizon';
   const {
     surfaceModel,
@@ -172,7 +172,8 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
     moon,
     zone,
     stars,
-    selectedCoords,
+    planetParams,
+    visualPalette,
     needsGoldbergGrid,
   });
 

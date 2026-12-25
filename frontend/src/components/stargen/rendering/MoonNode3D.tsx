@@ -13,18 +13,15 @@ import * as THREE from 'three';
 import {
   UNIT_CUBESPHERE_MED,
   createTSLAtlasPlanetMaterial,
-  createTSLOrreryPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
 } from '../../../core/rendering/webgpu';
 import { useRendererPlanetAtlas } from './orrerySurfaceSource';
 import type { RealisticPlanetBody, RealisticPlanetaryZone } from '../../../core/data/starSystemData';
 import type { RealisticStarNode } from '../../../types/astrophysics';
 import { type System3DMoonSpec, sampleOrbitPoint3D } from '../generation/system3DLayoutGen';
-import { DUMMY_ALBEDO_TEXTURE, DUMMY_DATA_TEXTURE } from './orreryPlanetTextures';
 import type { SelectedMapEntity } from '../types';
 import { OrbitalStation3D, type PlanetClaimInfo } from './OrbitalStation3D';
 import { getColonyCityLightConfig } from './cityLightsTextureGen';
-import { foldEffectiveObliquityDeg } from '../surface/generation/obliquityClimate';
 import { useColonyStatusReport } from '../../../core/api/useColonyStatusReport';
 import {
   type BodyLODClassification,
@@ -44,7 +41,6 @@ import {
 } from './orreryRenderPasses';
 import {
   type HoveredSystemBody,
-  UNIT_SPHERE_MED,
   UNIT_SPHERE_PICK,
   UNIT_SPHERE_SMALL,
   buildStationHoverPayload,
@@ -117,42 +113,6 @@ export const MoonNode3D: React.FC<{
   const stationKey = `stm:${m.zoneIdx}:${m.bodyIdx}:${m.moonIdx}`;
   const skyRgb = useMemo(() => hexToRgbTuple(m.baseColorHex, 0.72), [m.baseColorHex]);
 
-  const moonHandle = useMemo(
-    () =>
-      createTSLOrreryPlanetMaterial({
-        albedoMap: DUMMY_ALBEDO_TEXTURE,
-        dataMap: DUMMY_DATA_TEXTURE,
-        texelStep: new THREE.Vector2(1 / 360, 1 / 180),
-        hasTexture: false,
-        bumpScale: 0,
-        atmoColorHex: m.atmosphereColorHex,
-        atmoOpacity: m.atmosphereOpacity,
-        baseColorHex: m.baseColorHex,
-        secondColorHex: m.secondColorHex,
-        oceanColorHex: m.oceanColorHex,
-        iceCapColorHex: m.iceCapColorHex,
-        cloudColorHex: m.cloudColorHex,
-        cloudOpacity: m.cloudOpacity,
-        oceanCoverage: m.oceanCoverage,
-        isIcy: m.isIcyWorld,
-        isIceGiant: false,
-        isSupercritical: false,
-        gasFrac: 0,
-        iceFrac: m.moon.iceFrac || 0,
-        hasOcean: m.hasOcean,
-        hasLava: m.hasLava,
-        hasClouds: m.hasClouds,
-        seed: m.seed,
-        colonyIntensity: 0,
-        cityColorHex: '#ffbe5c',
-        effectiveTiltDeg: foldEffectiveObliquityDeg(m.moon.axialTiltDeg),
-        lightDir: new THREE.Vector3(1, 0.2, 0),
-        opacity: 1.0,
-        simplified: 0.0,
-      }),
-    [m]
-  );
-
   const rendererAtlas = useRendererPlanetAtlas();
 
   const atlasHandle = useMemo(() => {
@@ -179,15 +139,15 @@ export const MoonNode3D: React.FC<{
   useEffect(() => () => atlasHandle?.dispose(), [atlasHandle]);
 
   useEffect(() => {
-    const active = atlasHandle ?? moonHandle;
+    if (!atlasHandle) return;
     if (claimInfo) {
       const cfg = getColonyCityLightConfig(claimInfo.designation, claimInfo.empire.color);
-      active.uniforms.colonyIntensity.value = cfg.intensity;
-      active.uniforms.cityColor.value.setRGB(cfg.rgb[0], cfg.rgb[1], cfg.rgb[2]);
+      atlasHandle.uniforms.colonyIntensity.value = cfg.intensity;
+      atlasHandle.uniforms.cityColor.value.setRGB(cfg.rgb[0], cfg.rgb[1], cfg.rgb[2]);
     } else {
-      active.uniforms.colonyIntensity.value = 0.0;
+      atlasHandle.uniforms.colonyIntensity.value = 0.0;
     }
-  }, [atlasHandle, moonHandle, claimInfo?.designation, claimInfo?.empire.color]);
+  }, [atlasHandle, claimInfo?.designation, claimInfo?.empire.color]);
 
   const moonAtmoHandle = useMemo(
     () =>
@@ -218,10 +178,9 @@ export const MoonNode3D: React.FC<{
   useEffect(() => {
     return () => {
       originStore.removeBodyWorldPos(moonKey);
-      moonHandle.dispose();
       moonAtmoHandle?.dispose();
     };
-  }, [originStore, moonKey, moonHandle, moonAtmoHandle]);
+  }, [originStore, moonKey, moonAtmoHandle]);
 
   // Stage 3: Powered directly by the shared RGBA16F tile atlas (legacy worker loop removed).
 
@@ -273,25 +232,24 @@ export const MoonNode3D: React.FC<{
     const lod = classifyBodyLOD(pixelDiameter, tmpLod.current);
 
     if (spinRef.current) {
-      spinRef.current.visible = lod.renderMesh;
+      spinRef.current.visible = Boolean(atlasHandle) && lod.renderMesh;
     }
     if (atmoRef.current) {
-      atmoRef.current.visible = lod.enableAtmosphere;
+      atmoRef.current.visible = Boolean(atlasHandle) && lod.enableAtmosphere;
     }
     if (pickRef.current) {
       pickRef.current.visible = !lod.renderMesh || m.visualRadius < 0.06;
     }
     stationVisibleRef.current = lod.tier === 'full-3d';
 
-    if (lod.renderMesh) {
-      const activeHandle = atlasHandle ?? moonHandle;
-      activeHandle.uniforms.opacity.value = lod.meshOpacity;
-      activeHandle.uniforms.simplified.value = lod.simplified ? 1.0 : 0.0;
+    if (lod.renderMesh && atlasHandle) {
+      atlasHandle.uniforms.opacity.value = lod.meshOpacity;
+      atlasHandle.uniforms.simplified.value = lod.simplified ? 1.0 : 0.0;
 
       const starWorld = originStore.getBodyWorldPos(hostZoneKey);
-      if (starWorld && computeUnitLightDirF64(moonWorld, starWorld, activeHandle.uniforms.lightDir.value)) {
+      if (starWorld && computeUnitLightDirF64(moonWorld, starWorld, atlasHandle.uniforms.lightDir.value)) {
         if (moonAtmoHandle) {
-          moonAtmoHandle.uniforms.lightDir.value.copy(activeHandle.uniforms.lightDir.value);
+          moonAtmoHandle.uniforms.lightDir.value.copy(atlasHandle.uniforms.lightDir.value);
         }
       }
 
@@ -302,7 +260,7 @@ export const MoonNode3D: React.FC<{
         );
       }
       if (isPlaying) {
-        activeHandle.uniforms.time.value += Math.min(delta, 0.05);
+        atlasHandle.uniforms.time.value += Math.min(delta, 0.05);
       }
 
       recordLocalBodyDist(frameBoundsRef.current, rel.distance, m.visualRadius * 1.15);
@@ -370,9 +328,10 @@ export const MoonNode3D: React.FC<{
       <group ref={groupRef}>
         <mesh
           ref={spinRef}
-          geometry={atlasHandle ? UNIT_CUBESPHERE_MED : UNIT_SPHERE_MED}
+          geometry={UNIT_CUBESPHERE_MED}
           scale={m.visualRadius}
-          material={atlasHandle ? atlasHandle.material : moonHandle.material}
+          material={atlasHandle?.material}
+          visible={Boolean(atlasHandle)}
           onPointerOver={(e) => {
             e.stopPropagation();
             hoverMoon();

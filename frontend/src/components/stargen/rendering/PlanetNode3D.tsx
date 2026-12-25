@@ -14,7 +14,6 @@ import * as THREE from 'three';
 import {
   UNIT_CUBESPHERE_HIGH,
   createTSLAtlasPlanetMaterial,
-  createTSLOrreryPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
   createTSLPlanetRingMaterial,
 } from '../../../core/rendering/webgpu';
@@ -22,11 +21,9 @@ import { useRendererPlanetAtlas } from './orrerySurfaceSource';
 import type { RealisticPlanetaryZone } from '../../../core/data/starSystemData';
 import type { RealisticStarNode } from '../../../types/astrophysics';
 import { type System3DPlanetSpec, sampleOrbitPoint3D } from '../generation/system3DLayoutGen';
-import { DUMMY_ALBEDO_TEXTURE, DUMMY_DATA_TEXTURE } from './orreryPlanetTextures';
 import type { SelectedMapEntity } from '../types';
 import { OrbitalStation3D, type PlanetClaimInfo } from './OrbitalStation3D';
 import { getColonyCityLightConfig } from './cityLightsTextureGen';
-import { foldEffectiveObliquityDeg } from '../surface/generation/obliquityClimate';
 import { useColonyStatusReport } from '../../../core/api/useColonyStatusReport';
 import { MoonNode3D } from './MoonNode3D';
 import {
@@ -49,7 +46,6 @@ import {
 import {
   type HoveredSystemBody,
   UNIT_SPHERE_PICK,
-  UNIT_SPHERE_PLANET,
   UNIT_SPHERE_STAR,
   buildPlanetHoverPayload,
   buildStationHoverPayload,
@@ -117,42 +113,6 @@ export const PlanetNode3D: React.FC<{
     return g;
   }, [spec.orbitPositions]);
 
-  const planetHandle = useMemo(
-    () =>
-      createTSLOrreryPlanetMaterial({
-        albedoMap: DUMMY_ALBEDO_TEXTURE,
-        dataMap: DUMMY_DATA_TEXTURE,
-        texelStep: new THREE.Vector2(1 / 360, 1 / 180),
-        hasTexture: false,
-        bumpScale: 0,
-        atmoColorHex: spec.atmosphereColorHex,
-        atmoOpacity: spec.atmosphereOpacity,
-        baseColorHex: spec.baseColorHex,
-        secondColorHex: spec.secondColorHex,
-        oceanColorHex: spec.oceanColorHex,
-        iceCapColorHex: spec.iceCapColorHex,
-        cloudColorHex: spec.cloudColorHex,
-        cloudOpacity: spec.cloudOpacity,
-        oceanCoverage: spec.oceanCoverage,
-        isIcy: spec.isIcyWorld,
-        isIceGiant: spec.isIceGiant,
-        isSupercritical: spec.isSupercritical,
-        gasFrac: spec.gasFrac,
-        iceFrac: spec.iceFrac,
-        hasOcean: spec.hasOcean,
-        hasLava: spec.hasLava,
-        hasClouds: spec.hasClouds,
-        seed: spec.seed,
-        colonyIntensity: 0,
-        cityColorHex: '#ffbe5c',
-        effectiveTiltDeg: foldEffectiveObliquityDeg(spec.planet.axialTiltDeg),
-        lightDir: new THREE.Vector3(1, 0.2, 0),
-        opacity: 1.0,
-        simplified: 0.0,
-      }),
-    [spec]
-  );
-
   const rendererAtlas = useRendererPlanetAtlas();
 
   const atlasHandle = useMemo(() => {
@@ -179,15 +139,15 @@ export const PlanetNode3D: React.FC<{
   useEffect(() => () => atlasHandle?.dispose(), [atlasHandle]);
 
   useEffect(() => {
-    const active = atlasHandle ?? planetHandle;
+    if (!atlasHandle) return;
     if (claimInfo) {
       const cfg = getColonyCityLightConfig(claimInfo.designation, claimInfo.empire.color);
-      active.uniforms.colonyIntensity.value = cfg.intensity;
-      active.uniforms.cityColor.value.setRGB(cfg.rgb[0], cfg.rgb[1], cfg.rgb[2]);
+      atlasHandle.uniforms.colonyIntensity.value = cfg.intensity;
+      atlasHandle.uniforms.cityColor.value.setRGB(cfg.rgb[0], cfg.rgb[1], cfg.rgb[2]);
     } else {
-      active.uniforms.colonyIntensity.value = 0.0;
+      atlasHandle.uniforms.colonyIntensity.value = 0.0;
     }
-  }, [atlasHandle, planetHandle, claimInfo?.designation, claimInfo?.empire.color]);
+  }, [atlasHandle, claimInfo?.designation, claimInfo?.empire.color]);
 
   const atmoHandle = useMemo(
     () =>
@@ -236,12 +196,11 @@ export const PlanetNode3D: React.FC<{
     return () => {
       originStore.removeBodyWorldPos(planetKey);
       orbitGeo.dispose();
-      planetHandle.dispose();
       atmoHandle?.dispose();
       ringHandle?.dispose();
       moonOrbits.forEach((g) => g.dispose());
     };
-  }, [originStore, planetKey, orbitGeo, planetHandle, atmoHandle, ringHandle, moonOrbits]);
+  }, [originStore, planetKey, orbitGeo, atmoHandle, ringHandle, moonOrbits]);
 
   // Stage 3: Powered directly by the shared RGBA16F tile atlas (legacy worker loop removed).
 
@@ -290,10 +249,10 @@ export const PlanetNode3D: React.FC<{
     const lod = classifyBodyLOD(pixelDiameter, tmpLod.current);
 
     if (spinRef.current) {
-      spinRef.current.visible = lod.renderMesh;
+      spinRef.current.visible = Boolean(atlasHandle) && lod.renderMesh;
     }
     if (atmoRef.current) {
-      atmoRef.current.visible = lod.enableAtmosphere;
+      atmoRef.current.visible = Boolean(atlasHandle) && lod.enableAtmosphere;
     }
     if (ringRef.current) {
       ringRef.current.visible = lod.enableRings;
@@ -303,13 +262,12 @@ export const PlanetNode3D: React.FC<{
     }
     stationVisibleRef.current = lod.tier === 'full-3d';
 
-    if (lod.renderMesh) {
-      const activeHandle = atlasHandle ?? planetHandle;
-      activeHandle.uniforms.opacity.value = lod.meshOpacity;
-      activeHandle.uniforms.simplified.value = lod.simplified ? 1.0 : 0.0;
+    if (lod.renderMesh && atlasHandle) {
+      atlasHandle.uniforms.opacity.value = lod.meshOpacity;
+      atlasHandle.uniforms.simplified.value = lod.simplified ? 1.0 : 0.0;
 
-      if (zoneWorld && computeUnitLightDirF64(planetWorld, zoneWorld, activeHandle.uniforms.lightDir.value)) {
-        const lDir = activeHandle.uniforms.lightDir.value;
+      if (zoneWorld && computeUnitLightDirF64(planetWorld, zoneWorld, atlasHandle.uniforms.lightDir.value)) {
+        const lDir = atlasHandle.uniforms.lightDir.value;
         if (atmoHandle) {
           atmoHandle.uniforms.lightDir.value.copy(lDir);
         }
@@ -322,7 +280,7 @@ export const PlanetNode3D: React.FC<{
         spinRef.current.rotation.y += Math.min(delta, 0.05) * spec.rotationSpeedRadPerSec;
       }
       if (isPlaying) {
-        activeHandle.uniforms.time.value += Math.min(delta, 0.05);
+        atlasHandle.uniforms.time.value += Math.min(delta, 0.05);
       }
 
       const boundRadius = Math.max(
@@ -406,9 +364,10 @@ export const PlanetNode3D: React.FC<{
         <group rotation={[0, 0, spec.axialTiltRad]}>
           <mesh
             ref={spinRef}
-            geometry={atlasHandle ? UNIT_CUBESPHERE_HIGH : UNIT_SPHERE_PLANET}
+            geometry={UNIT_CUBESPHERE_HIGH}
             scale={spec.visualRadius}
-            material={atlasHandle ? atlasHandle.material : planetHandle.material}
+            material={atlasHandle?.material}
+            visible={Boolean(atlasHandle)}
             {...pickHandlers}
           />
           <mesh

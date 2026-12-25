@@ -1,10 +1,9 @@
 ﻿/**
- * Zook Astro — Browser-Side Surface Canvas / Pixel / Voxel Helpers (Public Barrel)
+ * Zook Astro — Planetary Surface Metadata & Palette Helpers (Public Barrel)
  *
- * STRANGLER CUTOVER NOTE (Phase 3B -> Stage 4B):
- * - Decomposed into single-purpose modules under `./generation/` and `./rendering/`
- *   so every file stays <= 500 lines while preserving 100% backward-compatible imports
- *   for `planetPortraitRenderer.ts`, `orreryPlanetTextures.ts`, and `system3DLayoutGen.ts`.
+ * Stage 4: All 360×180 CPU pixel-grid arrays, RGB-to-biome reverse decoders,
+ * and synchronous texel baking helpers have been removed. Rendering is driven
+ * directly by the shared WebGPU `RGBA16F` tile atlas (`planetGen/`).
  */
 
 export {
@@ -16,7 +15,6 @@ export {
   computeSurfaceModelCacheKey,
   defaultCloudCoverageForModel,
   displayLayerToMapLayer,
-  getCachedPlanetarySurfaceModel,
   hasOverlayFlag,
   isBlankNoSurfaceLayer,
   isLavaOceanBiomeId,
@@ -37,24 +35,11 @@ export type {
   SurfacePointTelemetry,
 } from './data/surfaceModelData';
 
-export {
-  renderSurfaceProjectedGlobeToCanvas,
-  pickLatLonFromProjectedGlobe,
-} from './rendering/projectedGlobeRenderer';
-export type { RenderProjectedGlobeOptions } from './rendering/projectedGlobeRenderer';
-
-export {
-  derivePlanetarySurfaceVisualPalette,
-} from './generation/surfaceVisualPalette';
+export { derivePlanetarySurfaceVisualPalette } from './generation/surfaceVisualPalette';
 export type { PlanetarySurfaceVisualPalette } from './generation/surfaceVisualPalette';
 
-export { generatePlanetarySurfaceModel } from './generation/surfaceModelGenerator';
+export { derivePlanetarySurfaceMetadata } from './generation/surfaceMetadataBuilder';
 export {
   resolveSolidBiomeColorHex,
   resolveGasGiantStormColors,
 } from './generation/surfaceMapLayerColors';
-export {
-  evaluateSurfaceMapTexel,
-  evaluateSurfaceMapBilinear,
-} from './generation/surfaceMapTexelEval';
-export { sampleSurfacePoint } from './generation/surfaceMapPointSampler';

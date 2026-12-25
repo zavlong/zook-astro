@@ -3,7 +3,6 @@
  *
  * Pure TSL replacements for `PlanetShaderMaterial.ts`, `SystemScene3D.tsx`
  * atmosphere/ring shaders, and `VoxelScene3D.tsx` city lights shell.
- * Also re-exports `createTSLOrreryPlanetMaterial` from `tslOrreryPlanetMaterial.ts`.
  */
 
 import * as THREE from 'three';
@@ -44,12 +43,6 @@ import {
   positionViewDirection,
   cameraPosition,
 } from 'three/tsl';
-
-export {
-  createTSLOrreryPlanetMaterial,
-  type TSLOrreryPlanetOptions,
-  type TSLOrreryPlanetHandle,
-} from './tslOrreryPlanetMaterial';
 
 export interface ValueRef<T> {
   value: T;

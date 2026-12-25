@@ -58,6 +58,31 @@ fn main() {
 }
 `;
 
+const BATCH_POINT_QUERY_WGSL = `${samplePlanetWgsl}
+
+struct BatchQueryParams {
+  planet: PlanetParams,
+  count: u32,
+  _pad0: u32,
+  _pad1: u32,
+  _pad2: u32,
+};
+
+@group(0) @binding(0) var<uniform> bq: BatchQueryParams;
+@group(0) @binding(1) var<storage, read> inDirs: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> outSamples: array<vec4<f32>>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x >= bq.count) {
+    return;
+  }
+  outSamples[gid.x] = samplePlanet(inDirs[gid.x].xyz, bq.planet);
+}
+`;
+
+const MAX_BATCH_POINT_COUNT = 256;
+
 export interface EnsuredBodyAtlasResult {
   layers: [number, number, number, number, number, number];
   params: PlanetParams;
@@ -239,9 +264,18 @@ export interface SharedPlanetGpuContext {
   pointUniformBuf: GPUBuffer;
   pointOutBuf: GPUBuffer;
   pointReadBuf: GPUBuffer;
+  batchPipeline: GPUComputePipeline;
+  batchBindGroup: GPUBindGroup;
+  batchUniformBuf: GPUBuffer;
+  batchDirsBuf: GPUBuffer;
+  batchOutBuf: GPUBuffer;
+  batchReadBuf: GPUBuffer;
   stagingQueryBuf: ArrayBuffer;
   stagingQueryF32: Float32Array;
   stagingQueryU32: Uint32Array;
+  batchHeaderBuf: ArrayBuffer;
+  batchHeaderU32: Uint32Array;
+  batchDirsStaging: Float32Array;
   paramsStaging: ReturnType<typeof createPlanetParamsBuffer>;
 }
 
@@ -303,7 +337,51 @@ export function getSharedPlanetGpu(): Promise<SharedPlanetGpuContext | null> {
       ],
     });
 
+    const batchModule = device.createShaderModule({
+      label: 'planetBatchPointQueryModule',
+      code: BATCH_POINT_QUERY_WGSL,
+    });
+    const batchInfo = await batchModule.getCompilationInfo();
+    const batchErrors = batchInfo.messages.filter((m) => m.type === 'error');
+    if (batchErrors.length > 0) {
+      throw new Error(
+        `planetBatchPointQuery WGSL failed:\n${batchErrors.map((m) => `L${m.lineNum}:${m.linePos} ${m.message}`).join('\n')}`
+      );
+    }
+    const batchPipeline = await device.createComputePipelineAsync({
+      label: 'planetBatchPointQueryPipeline',
+      layout: 'auto',
+      compute: { module: batchModule, entryPoint: 'main' },
+    });
+
+    const batchBytes = MAX_BATCH_POINT_COUNT * 16;
+    const batchUniformBuf = device.createBuffer({
+      size: PLANET_PARAMS_BYTE_LENGTH + 16, // 80 bytes
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    const batchDirsBuf = device.createBuffer({
+      size: batchBytes,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    const batchOutBuf = device.createBuffer({
+      size: batchBytes,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+    });
+    const batchReadBuf = device.createBuffer({
+      size: batchBytes,
+      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+    });
+    const batchBindGroup = device.createBindGroup({
+      layout: batchPipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: batchUniformBuf } },
+        { binding: 1, resource: { buffer: batchDirsBuf } },
+        { binding: 2, resource: { buffer: batchOutBuf } },
+      ],
+    });
+
     const stagingQueryBuf = new ArrayBuffer(PLANET_PARAMS_BYTE_LENGTH + 16);
+    const batchHeaderBuf = new ArrayBuffer(PLANET_PARAMS_BYTE_LENGTH + 16);
     return {
       device,
       format,
@@ -313,9 +391,18 @@ export function getSharedPlanetGpu(): Promise<SharedPlanetGpuContext | null> {
       pointUniformBuf,
       pointOutBuf,
       pointReadBuf,
+      batchPipeline,
+      batchBindGroup,
+      batchUniformBuf,
+      batchDirsBuf,
+      batchOutBuf,
+      batchReadBuf,
       stagingQueryBuf,
       stagingQueryF32: new Float32Array(stagingQueryBuf),
       stagingQueryU32: new Uint32Array(stagingQueryBuf),
+      batchHeaderBuf,
+      batchHeaderU32: new Uint32Array(batchHeaderBuf),
+      batchDirsStaging: new Float32Array(MAX_BATCH_POINT_COUNT * 4),
       paramsStaging: createPlanetParamsBuffer(),
     };
   })().catch((err) => {
@@ -407,6 +494,76 @@ export function queryPlanetPointGpu(
     };
 
     return { raw, telemetry };
+  });
+
+  pointQueryChain = job.catch(() => null);
+  return job;
+}
+
+/**
+ * Batch async GPU compute readback evaluating `samplePlanet(dir3D, params)` across
+ * an arbitrary list of unit direction vectors (chunked to 256 vectors per dispatch).
+ */
+export function queryPlanetPointsBatchGpu(
+  dirs: ReadonlyArray<readonly [number, number, number]>,
+  params: PlanetParams
+): Promise<GpuPlanetPointSample[] | null> {
+  if (dirs.length === 0) return Promise.resolve([]);
+  const job = pointQueryChain.then(async () => {
+    const ctx = await getSharedPlanetGpu();
+    if (!ctx) return null;
+
+    packPlanetParams(params, ctx.paramsStaging);
+    ctx.batchHeaderU32.set(ctx.paramsStaging.u32, 0);
+    ctx.batchHeaderU32[17] = 0;
+    ctx.batchHeaderU32[18] = 0;
+    ctx.batchHeaderU32[19] = 0;
+
+    const results: GpuPlanetPointSample[] = new Array(dirs.length);
+    for (let offset = 0; offset < dirs.length; offset += MAX_BATCH_POINT_COUNT) {
+      const count = Math.min(MAX_BATCH_POINT_COUNT, dirs.length - offset);
+      ctx.batchHeaderU32[16] = count >>> 0;
+      for (let i = 0; i < count; i++) {
+        const d = dirs[offset + i];
+        ctx.batchDirsStaging[i * 4 + 0] = d[0];
+        ctx.batchDirsStaging[i * 4 + 1] = d[1];
+        ctx.batchDirsStaging[i * 4 + 2] = d[2];
+        ctx.batchDirsStaging[i * 4 + 3] = 0;
+      }
+
+      ctx.device.queue.writeBuffer(ctx.batchUniformBuf, 0, ctx.batchHeaderBuf);
+      ctx.device.queue.writeBuffer(
+        ctx.batchDirsBuf,
+        0,
+        ctx.batchDirsStaging.buffer,
+        0,
+        count * 16
+      );
+
+      const byteLen = count * 16;
+      const enc = ctx.device.createCommandEncoder();
+      const pass = enc.beginComputePass();
+      pass.setPipeline(ctx.batchPipeline);
+      pass.setBindGroup(0, ctx.batchBindGroup);
+      pass.dispatchWorkgroups(Math.ceil(count / 64));
+      pass.end();
+      enc.copyBufferToBuffer(ctx.batchOutBuf, 0, ctx.batchReadBuf, 0, byteLen);
+      ctx.device.queue.submit([enc.finish()]);
+
+      await ctx.batchReadBuf.mapAsync(GPUMapMode.READ, 0, byteLen);
+      const out = new Float32Array(ctx.batchReadBuf.getMappedRange(0, byteLen).slice(0));
+      ctx.batchReadBuf.unmap();
+
+      for (let i = 0; i < count; i++) {
+        results[offset + i] = {
+          elevation: out[i * 4 + 0],
+          temperatureK: out[i * 4 + 1],
+          moisture: out[i * 4 + 2],
+          cloudDensity: out[i * 4 + 3],
+        };
+      }
+    }
+    return results;
   });
 
   pointQueryChain = job.catch(() => null);
