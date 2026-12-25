@@ -1814,7 +1814,7 @@ const CameraController: React.FC<{
 
     const camDist = camera.position.distanceTo(ctrl.target);
     const desiredNear = Math.max(0.00015, Math.min(0.5, camDist * 0.05));
-    const desiredFar = Math.max(8000, camDist * 20, defaultDistance * 18);
+    const desiredFar = Math.max(10000, camDist * 20, defaultDistance * 18, blueprint.maxExtentScene * 6.0);
     if (
       Math.abs(camera.near - desiredNear) / Math.max(1e-6, camera.near) > 0.15 ||
       Math.abs(camera.far - desiredFar) / Math.max(1e-6, camera.far) > 0.15
@@ -2047,7 +2047,7 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
       <color attach="background" args={['#02040b']} />
       <ambientLight intensity={0.18} />
 
-      <points geometry={bgStarGeo} renderOrder={0}>
+      <points geometry={bgStarGeo} renderOrder={-5}>
         <pointsMaterial size={1.25} vertexColors transparent opacity={0.7} sizeAttenuation={false} />
       </points>
 
@@ -2180,7 +2180,7 @@ export const SystemScene3D: React.FC<SystemScene3DProps> = (props) => {
         position: [0, d * 0.56, d * 0.85],
         fov: 46,
         near: 0.0015,
-        far: Math.max(10000, d * 16),
+        far: Math.max(10000, d * 16, props.blueprint.maxExtentScene * 6.0),
       }}
       dpr={[1, 2]}
       gl={{ antialias: true, powerPreference: 'high-performance' }}
