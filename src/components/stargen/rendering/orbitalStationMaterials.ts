@@ -1,35 +1,353 @@
 /**
- * Zook Astro — WebGPU / TSL NodeMaterial Builders for 3D Orbital Stations
+ * Zook Astro — WebGL2 GLSL ShaderMaterial Builders for 3D Orbital Stations & Ships
  *
- * Pure rendering module (`three/webgpu` + `three/tsl`) for brushed titanium
- * hull plating, empire livery stripes, illuminated windows, solar arrays,
- * gunmetal trusses, geodesic biodomes, and station field auras.
+ * Pure rendering module (`three` WebGL2 `ShaderMaterial` with shared GLSL strings
+ * so Three.js shares compiled GPU programs across all stations and naval fleets).
+ * Preserves the exact factory names and `{ mat, uLightDir, uPulseTime }` contracts.
  */
 
 import * as THREE from 'three';
-import { MeshBasicNodeMaterial } from 'three/webgpu';
-import {
-  abs,
-  clamp,
-  dot,
-  float,
-  floor,
-  fract,
-  max,
-  mix,
-  normalView,
-  positionLocal,
-  positionViewDirection,
-  pow,
-  sin,
-  smoothstep,
-  step,
-  uniform,
-  uv,
-  vec2,
-  vec3,
-} from 'three/tsl';
-import { tslFbm3, tslHash21 } from '../../../core/rendering/tslNoise';
+
+const STATION_COMMON_VERT = /* glsl */ `
+  varying vec2 vUv;
+  varying vec3 vNormalView;
+  varying vec3 vViewPos;
+  varying vec3 vLocalPos;
+  void main() {
+    vUv = uv;
+    vLocalPos = position;
+    vNormalView = normalize(normalMatrix * normal);
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    vViewPos = -mvPos.xyz;
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const GLSL_NOISE = /* glsl */ `
+  float hash21(vec2 p) {
+    p = fract(p * vec2(234.34, 435.345));
+    p += dot(p, p + 34.23);
+    return fract(p.x * p.y);
+  }
+  float hash31(vec3 p) {
+    return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453123);
+  }
+  float vnoise3(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float n000 = hash31(i);
+    float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+    float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+    float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+    float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+    float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+    float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+    float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+    float nx00 = mix(n000, n100, f.x);
+    float nx10 = mix(n010, n110, f.x);
+    float nx01 = mix(n001, n101, f.x);
+    float nx11 = mix(n011, n111, f.x);
+    return mix(mix(nx00, nx10, f.y), mix(nx01, nx11, f.y), f.z);
+  }
+  float fbm3(vec3 p, int octs) {
+    float sum = 0.0;
+    float amp = 0.5;
+    float norm = 0.0;
+    for (int i = 0; i < 4; i++) {
+      if (i >= octs) break;
+      sum += vnoise3(p) * amp;
+      norm += amp;
+      p *= 2.03;
+      amp *= 0.5;
+    }
+    return clamp(sum / max(0.001, norm), 0.0, 1.0);
+  }
+`;
+
+const HULL_FRAG = /* glsl */ `
+  uniform vec3 uBaseColor;
+  uniform vec3 uTrimColor;
+  uniform vec3 uLightDir;
+  uniform vec3 uLightColor;
+  uniform vec2 uPanelScale;
+  uniform float uWindowDensity;
+  uniform float uConduitGlow;
+  uniform float uFresnelBoost;
+  uniform float uHasStripe;
+  uniform float uHasWindows;
+  varying vec2 vUv;
+  varying vec3 vNormalView;
+  varying vec3 vViewPos;
+  ${GLSL_NOISE}
+  void main() {
+    vec3 N = normalize(vNormalView);
+    vec3 V = normalize(vViewPos);
+    vec3 L = normalize(uLightDir);
+    vec3 H = normalize(L + V);
+
+    vec2 g = vUv * uPanelScale;
+    vec2 cell = floor(g);
+    vec2 f = fract(g);
+    float seamX = smoothstep(0.0, 0.055, f.x) * smoothstep(0.0, 0.055, 1.0 - f.x);
+    float seamY = smoothstep(0.0, 0.065, f.y) * smoothstep(0.0, 0.065, 1.0 - f.y);
+    float seam = mix(0.68, 1.0, seamX * seamY);
+    float tileTone = hash21(cell) * 0.16 + 0.90;
+
+    vec3 albedo = uBaseColor * tileTone * seam;
+    if (uHasStripe > 0.5) {
+      float stripe = smoothstep(0.42, 0.45, f.y) * (1.0 - smoothstep(0.55, 0.58, f.y));
+      float centerBand = smoothstep(0.40, 0.44, vUv.y) * (1.0 - smoothstep(0.56, 0.60, vUv.y));
+      albedo = mix(albedo, mix(uBaseColor, uTrimColor, 0.82) * seam, max(stripe * 0.45, centerBand * 0.85));
+    }
+
+    float ndl = max(0.0, dot(N, L));
+    float spec = pow(max(1e-4, dot(N, H)), 42.0) * (seam * 0.25 + 0.48);
+    float rim = pow(max(1e-4, 1.0 - max(0.0, dot(N, V))), 3.0);
+    vec3 sunLight = mix(vec3(1.0), uLightColor, 0.85);
+    vec3 ambient = vec3(0.14, 0.17, 0.23) * mix(vec3(1.0), uLightColor, 0.35);
+    vec3 rimTint = mix(vec3(0.32, 0.48, 0.68), mix(uTrimColor, vec3(0.75, 0.94, 1.0), 0.55), uFresnelBoost * 0.7);
+    vec3 lit = albedo * (ambient + sunLight * ndl * 1.12)
+             + mix(vec3(0.86, 0.93, 1.0), sunLight, 0.80) * spec
+             + rimTint * rim * (uFresnelBoost * 0.55 + 0.20);
+
+    if (uConduitGlow > 0.05) {
+      float seamLine = 1.0 - seamX * seamY;
+      float circuitGate = step(0.46, hash21(cell + vec2(9.1, 14.3)));
+      vec3 conduitCol = mix(uTrimColor, vec3(0.78, 0.95, 1.0), 0.58);
+      lit += conduitCol * seamLine * circuitGate * uConduitGlow * 0.62;
+    }
+
+    if (uHasWindows > 0.5) {
+      vec2 wg = vUv * vec2(uPanelScale.x * 3.0, 6.0);
+      vec2 wCell = floor(wg);
+      vec2 wf = fract(wg);
+      float rowMask = smoothstep(0.36, 0.42, vUv.y) * (1.0 - smoothstep(0.58, 0.64, vUv.y));
+      float winBox = step(0.28, wf.x) * step(wf.x, 0.72) * step(0.34, wf.y) * step(wf.y, 0.68);
+      float winOn = step(clamp(1.0 - uWindowDensity, 0.04, 0.90), hash21(wCell + vec2(17.1, 3.7)));
+      vec3 winCol = mix(vec3(1.0, 0.88, 0.62), vec3(0.55, 0.90, 1.0), hash21(wCell + vec2(4.2, 9.8)));
+      float nightBoost = mix(1.25, 0.45, ndl);
+      lit += winCol * winBox * winOn * rowMask * nightBoost * (uWindowDensity * 0.42 + 0.72);
+    }
+
+    gl_FragColor = vec4(lit, 1.0);
+  }
+`;
+
+const SOLAR_FRAG = /* glsl */ `
+  uniform vec3 uLightDir;
+  uniform vec3 uLightColor;
+  varying vec2 vUv;
+  varying vec3 vNormalView;
+  varying vec3 vViewPos;
+  void main() {
+    vec3 Nraw = normalize(vNormalView);
+    vec3 V = normalize(vViewPos);
+    vec3 N = dot(Nraw, V) >= 0.0 ? Nraw : -Nraw;
+    vec3 L = normalize(uLightDir);
+    vec3 H = normalize(L + V);
+
+    vec2 f = fract(vUv * vec2(12.0, 4.0));
+    float cellMask = smoothstep(0.0, 0.05, f.x) * smoothstep(0.0, 0.05, 1.0 - f.x)
+                   * smoothstep(0.0, 0.07, f.y) * smoothstep(0.0, 0.07, 1.0 - f.y);
+    float subX = step(0.08, fract(f.x * 4.0));
+    float frame = step(0.03, vUv.x) * step(vUv.x, 0.97) * step(0.06, vUv.y) * step(vUv.y, 0.94);
+    vec3 cellCol = mix(vec3(0.04, 0.11, 0.28), vec3(0.11, 0.26, 0.54), subX * 0.45 + 0.35);
+    vec3 base = mix(vec3(0.22, 0.28, 0.38), mix(vec3(0.62, 0.72, 0.85), cellCol, cellMask), frame);
+
+    float ndl = max(0.0, dot(N, L));
+    float spec = pow(max(1e-4, dot(N, H)), 64.0) * 1.10;
+    vec3 rim = vec3(0.25, 0.58, 0.95) * pow(max(1e-4, 1.0 - max(0.0, dot(N, V))), 2.8) * 0.25;
+    vec3 sunLight = mix(vec3(1.0), uLightColor, 0.85);
+    vec3 ambient = vec3(0.14, 0.17, 0.23) * mix(vec3(1.0), uLightColor, 0.30);
+    vec3 lit = base * (ambient + sunLight * ndl * 1.08) + mix(vec3(0.72, 0.90, 1.0), sunLight, 0.75) * spec + rim;
+    gl_FragColor = vec4(lit, 1.0);
+  }
+`;
+
+const TRUSS_FRAG = /* glsl */ `
+  uniform vec3 uLightDir;
+  uniform vec3 uLightColor;
+  varying vec2 vUv;
+  varying vec3 vNormalView;
+  varying vec3 vViewPos;
+  void main() {
+    vec3 N = normalize(vNormalView);
+    vec3 V = normalize(vViewPos);
+    vec3 L = normalize(uLightDir);
+    vec3 H = normalize(L + V);
+    float ribs = sin(vUv.y * 42.0) * 0.16 + 0.84;
+    vec3 base = vec3(0.22, 0.27, 0.35) * ribs;
+    float ndl = max(0.0, dot(N, L));
+    float spec = pow(max(1e-4, dot(N, H)), 28.0) * 0.42;
+    float rim = pow(max(1e-4, 1.0 - max(0.0, dot(N, V))), 3.0) * 0.18;
+    vec3 sunLight = mix(vec3(1.0), uLightColor, 0.85);
+    vec3 ambient = vec3(0.14, 0.17, 0.22) * mix(vec3(1.0), uLightColor, 0.30);
+    vec3 lit = base * (ambient + sunLight * ndl * 1.04)
+             + mix(vec3(0.75, 0.84, 0.95), sunLight, 0.80) * spec
+             + vec3(0.35, 0.46, 0.62) * rim;
+    gl_FragColor = vec4(lit, 1.0);
+  }
+`;
+
+const BIODOME_FRAG = /* glsl */ `
+  uniform vec3 uLightDir;
+  uniform vec3 uLightColor;
+  varying vec2 vUv;
+  varying vec3 vNormalView;
+  varying vec3 vViewPos;
+  void main() {
+    vec3 N = normalize(vNormalView);
+    vec3 V = normalize(vViewPos);
+    vec3 L = normalize(uLightDir);
+    vec3 H = normalize(L + V);
+    vec2 f = fract(vUv * vec2(12.0, 6.0));
+    float glassPane = smoothstep(0.0, 0.08, f.x) * smoothstep(0.0, 0.08, 1.0 - f.x)
+                    * smoothstep(0.0, 0.10, f.y) * smoothstep(0.0, 0.10, 1.0 - f.y);
+    float ndl = max(0.0, dot(N, L));
+    float ndv = max(0.0, dot(N, V));
+    vec3 foliage = mix(vec3(0.08, 0.38, 0.18), vec3(0.28, 0.78, 0.42), vUv.y * 0.65 + 0.35);
+    vec3 growGlow = vec3(0.55, 0.95, 0.62) * mix(0.65, 0.25, ndl);
+    vec3 sunLight = mix(vec3(1.0), uLightColor, 0.82);
+    vec3 glass = foliage * (sunLight * ndl * 0.88 + 0.22) + growGlow * 0.35;
+    vec3 frame = vec3(0.68, 0.74, 0.82) * (mix(vec3(1.0), uLightColor, 0.30) * 0.16 + sunLight * ndl * 1.04);
+    float spec = pow(max(1e-4, dot(N, H)), 56.0) * 1.05 * glassPane;
+    float fresnel = pow(max(1e-4, 1.0 - ndv), 2.8) * 0.48;
+    vec3 lit = mix(frame, glass, glassPane) + mix(vec3(0.80, 0.96, 1.0), sunLight, 0.75) * (spec + fresnel * 0.45);
+    gl_FragColor = vec4(lit, 1.0);
+  }
+`;
+
+const AURA_FRAG = /* glsl */ `
+  uniform vec3 uColor;
+  varying vec3 vNormalView;
+  varying vec3 vViewPos;
+  void main() {
+    float ndv = max(0.0, dot(normalize(vNormalView), normalize(vViewPos)));
+    float rim = pow(max(1e-4, 1.0 - ndv), 2.6);
+    float alpha = clamp(rim * 0.34 + 0.03, 0.0, 0.42);
+    vec3 col = mix(uColor, vec3(0.84, 0.96, 1.0), rim * 0.48) * alpha;
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+const BIO_FRAG = /* glsl */ `
+  uniform vec3 uBase;
+  uniform vec3 uVein;
+  uniform vec3 uLightDir;
+  uniform vec3 uLightColor;
+  uniform float uPulseTime;
+  uniform float uPoreDensity;
+  varying vec3 vNormalView;
+  varying vec3 vViewPos;
+  varying vec3 vLocalPos;
+  ${GLSL_NOISE}
+  void main() {
+    vec3 p = normalize(vLocalPos) * 3.4;
+    vec3 N = normalize(vNormalView);
+    vec3 V = normalize(vViewPos);
+    vec3 L = normalize(uLightDir);
+    vec3 H = normalize(L + V);
+
+    float n1 = fbm3(p + vec3(0.0, uPulseTime * 0.08, 0.0), 3);
+    float n2 = fbm3(p * 2.1 + vec3(n1 * 1.8, 2.4, -1.7), 2);
+    float ridge = 1.0 - abs(n2 * 2.0 - 1.0);
+    float veinMask = pow(max(1e-4, smoothstep(0.62, 0.96, ridge)), 2.4);
+    float pulse = sin(uPulseTime * 2.4 + n1 * 7.0) * 0.38 + 0.62;
+    vec3 cellShade = mix(uBase * 0.68, uBase * 1.18, smoothstep(0.22, 0.78, n1));
+    float poreNoise = smoothstep(0.76 - uPoreDensity * 0.35, 0.95, fbm3(p * 5.2, 2));
+
+    float ndl = max(0.0, dot(N, L));
+    float wetSpec = pow(max(1e-4, dot(N, H)), 24.0) * 0.58;
+    float sssRim = pow(max(1e-4, 1.0 - max(0.0, dot(N, V))), 2.2);
+    vec3 sunLight = mix(vec3(1.0), uLightColor, 0.82);
+
+    vec3 lit = cellShade * (vec3(0.14, 0.17, 0.14) + sunLight * ndl * 1.05)
+             + mix(vec3(0.92, 0.98, 0.94), sunLight, 0.65) * wetSpec
+             + uVein * sssRim * 0.24
+             + uVein * (veinMask * 0.48 + poreNoise * 0.26) * pulse;
+    gl_FragColor = vec4(lit, 1.0);
+  }
+`;
+
+const CRYSTAL_FRAG = /* glsl */ `
+  uniform vec3 uBase;
+  uniform vec3 uTrim;
+  uniform vec3 uLightDir;
+  uniform vec3 uLightColor;
+  varying vec3 vNormalView;
+  varying vec3 vViewPos;
+  varying vec3 vLocalPos;
+  ${GLSL_NOISE}
+  void main() {
+    vec3 N = normalize(vNormalView);
+    vec3 V = normalize(vViewPos);
+    vec3 L = normalize(uLightDir);
+    vec3 H = normalize(L + V);
+    float facet = fbm3(vLocalPos * 4.5, 2);
+    vec3 albedo = mix(uBase * 0.75, mix(uBase, uTrim, 0.32), smoothstep(0.25, 0.82, facet));
+    float ndl = max(0.0, dot(N, L));
+    float spec = pow(max(1e-4, dot(N, H)), 72.0) * 1.25;
+    float rim = pow(max(1e-4, 1.0 - max(0.0, dot(N, V))), 2.1);
+    vec3 sunLight = mix(vec3(1.0), uLightColor, 0.80);
+    vec3 lit = albedo * (vec3(0.15, 0.18, 0.24) + sunLight * ndl * 1.08)
+             + mix(vec3(0.92, 0.98, 1.0), uTrim, 0.45) * spec
+             + mix(uTrim, vec3(0.88, 0.95, 1.0), 0.55) * rim * 0.52;
+    gl_FragColor = vec4(lit, 1.0);
+  }
+`;
+
+const SYNTH_FRAG = /* glsl */ `
+  uniform vec3 uBase;
+  uniform vec3 uTrim;
+  uniform vec3 uLightDir;
+  uniform vec3 uLightColor;
+  uniform float uGlow;
+  varying vec2 vUv;
+  varying vec3 vNormalView;
+  varying vec3 vViewPos;
+  ${GLSL_NOISE}
+  void main() {
+    vec3 N = normalize(vNormalView);
+    vec3 V = normalize(vViewPos);
+    vec3 L = normalize(uLightDir);
+    vec3 H = normalize(L + V);
+    vec2 g = vUv * 10.0;
+    vec2 cell = floor(g);
+    vec2 f = fract(g);
+    float seam = smoothstep(0.0, 0.08, f.x) * smoothstep(0.0, 0.08, 1.0 - f.x)
+               * smoothstep(0.0, 0.08, f.y) * smoothstep(0.0, 0.08, 1.0 - f.y);
+    float circuit = (1.0 - seam) * step(0.32, hash21(cell + vec2(3.7, 8.2)));
+    float ndl = max(0.0, dot(N, L));
+    float spec = pow(max(1e-4, dot(N, H)), 54.0) * 0.75;
+    float rim = pow(max(1e-4, 1.0 - max(0.0, dot(N, V))), 3.0);
+    vec3 sunLight = mix(vec3(1.0), uLightColor, 0.85);
+    vec3 lit = uBase * mix(0.65, 1.08, seam) * (vec3(0.14, 0.16, 0.22) + sunLight * ndl * 1.08)
+             + uTrim * circuit * uGlow * 0.75
+             + mix(vec3(0.78, 0.90, 1.0), sunLight, 0.55) * spec
+             + uTrim * rim * 0.34;
+    gl_FragColor = vec4(lit, 1.0);
+  }
+`;
+
+const ETHEREAL_FRAG = /* glsl */ `
+  uniform vec3 uTrim;
+  uniform vec3 uLightColor;
+  uniform float uPulseTime;
+  varying vec3 vNormalView;
+  varying vec3 vViewPos;
+  varying vec3 vLocalPos;
+  ${GLSL_NOISE}
+  void main() {
+    float ndv = max(0.0, dot(normalize(vNormalView), normalize(vViewPos)));
+    float rim = pow(max(1e-4, 1.0 - ndv), 1.9);
+    float swirl = fbm3(vLocalPos * 3.2 + vec3(uPulseTime * 0.35, -uPulseTime * 0.22, 0.0), 3);
+    float pulse = sin(uPulseTime * 3.0 + swirl * 6.0) * 0.25 + 0.75;
+    float alpha = clamp((rim * 0.78 + swirl * 0.28) * pulse, 0.08, 0.92);
+    vec3 col = mix(uTrim, mix(vec3(0.92, 0.97, 1.0), uLightColor, 0.35), rim * 0.55 + swirl * 0.32);
+    gl_FragColor = vec4(col, clamp(alpha + 0.18, 0.22, 0.92));
+  }
+`;
 
 export function createStationHullNodeMaterial(params: {
   baseHex: string;
@@ -44,182 +362,81 @@ export function createStationHullNodeMaterial(params: {
   conduitGlow: number;
   fresnelBoost: number;
 }) {
-  const uBaseColor = uniform(new THREE.Color(params.baseHex));
-  const uTrimColor = uniform(new THREE.Color(params.trimHex));
-  const uLightDir = uniform(params.lightDir.clone());
-  const uLightColor = uniform(params.lightColor.clone());
-  const uPanelScale = uniform(new THREE.Vector2(params.panelX, params.panelY));
-  const uWindowDensity = uniform(params.windowDensity);
-  const uConduitGlow = uniform(params.conduitGlow);
-  const uFresnelBoost = uniform(params.fresnelBoost);
-
-  const N = normalView.normalize();
-  const V = positionViewDirection.normalize();
-  const L = uLightDir.normalize();
-  const H = L.add(V).normalize();
-  const vUv = uv();
-
-  const g = vUv.mul(uPanelScale);
-  const cell = floor(g);
-  const f = fract(g);
-  const seamX = smoothstep(0.0, 0.055, f.x).mul(smoothstep(0.0, 0.055, float(1.0).sub(f.x)));
-  const seamY = smoothstep(0.0, 0.065, f.y).mul(smoothstep(0.0, 0.065, float(1.0).sub(f.y)));
-  const seam = mix(float(0.68), float(1.0), seamX.mul(seamY));
-  const tileTone = tslHash21(cell).mul(0.16).add(0.90);
-
-  const albedo0 = uBaseColor.mul(tileTone).mul(seam);
-  const albedo = params.stripe
-    ? (() => {
-        const stripe = smoothstep(0.42, 0.45, f.y).mul(float(1.0).sub(smoothstep(0.55, 0.58, f.y)));
-        const centerBand = smoothstep(0.40, 0.44, vUv.y).mul(float(1.0).sub(smoothstep(0.56, 0.60, vUv.y)));
-        return mix(albedo0, mix(uBaseColor, uTrimColor, 0.82).mul(seam), max(stripe.mul(0.45), centerBand.mul(0.85)));
-      })()
-    : albedo0;
-
-  const ndl = max(0.0, dot(N, L));
-  const spec = pow(max(1e-4, dot(N, H)), 42.0).mul(seam.mul(0.25).add(0.48));
-  const rim = pow(max(1e-4, float(1.0).sub(max(0.0, dot(N, V)))), 3.0);
-  const sunLight = mix(vec3(1.0), uLightColor, 0.85);
-  const ambient = vec3(0.018, 0.024, 0.036).mul(mix(vec3(1.0), uLightColor, 0.35));
-  const rimTint = mix(vec3(0.32, 0.48, 0.68), mix(uTrimColor, vec3(0.75, 0.94, 1.0), 0.55), uFresnelBoost.mul(0.7));
-  const lit0 = albedo
-    .mul(ambient.add(sunLight.mul(ndl.mul(1.2))))
-    .add(mix(vec3(0.86, 0.93, 1.0), sunLight, 0.80).mul(spec))
-    .add(rimTint.mul(rim).mul(uFresnelBoost.mul(0.55).add(0.20)));
-
-  const lit1 =
-    params.conduitGlow > 0.05
-      ? (() => {
-          const seamLine = float(1.0).sub(seamX.mul(seamY));
-          const circuitGate = step(float(0.46), tslHash21(cell.add(vec2(9.1, 14.3))));
-          const conduitCol = mix(uTrimColor, vec3(0.78, 0.95, 1.0), 0.58);
-          return lit0.add(conduitCol.mul(seamLine.mul(circuitGate).mul(uConduitGlow).mul(0.62)));
-        })()
-      : lit0;
-
-  const lit = params.windows
-    ? (() => {
-        const wg = vUv.mul(vec2(uPanelScale.x.mul(3.0), 6.0));
-        const wCell = floor(wg);
-        const wf = fract(wg);
-        const rowMask = smoothstep(0.36, 0.42, vUv.y).mul(float(1.0).sub(smoothstep(0.58, 0.64, vUv.y)));
-        const winBox = step(float(0.28), wf.x).mul(step(wf.x, float(0.72))).mul(step(float(0.34), wf.y)).mul(step(wf.y, float(0.68)));
-        const winOn = step(clamp(float(1.0).sub(uWindowDensity), 0.04, 0.90), tslHash21(wCell.add(vec2(17.1, 3.7))));
-        const winCol = mix(vec3(1.0, 0.88, 0.62), vec3(0.55, 0.90, 1.0), tslHash21(wCell.add(vec2(4.2, 9.8))));
-        const nightBoost = mix(float(1.25), float(0.45), ndl);
-        return lit1.add(winCol.mul(winBox.mul(winOn).mul(rowMask).mul(nightBoost).mul(uWindowDensity.mul(0.42).add(0.72))));
-      })()
-    : lit1;
-
-  const mat = new MeshBasicNodeMaterial({ side: THREE.DoubleSide });
-  mat.colorNode = lit;
+  const uLightDir = { value: params.lightDir.clone() };
+  const mat = new THREE.ShaderMaterial({
+    vertexShader: STATION_COMMON_VERT,
+    fragmentShader: HULL_FRAG,
+    uniforms: {
+      uBaseColor: { value: new THREE.Color(params.baseHex) },
+      uTrimColor: { value: new THREE.Color(params.trimHex) },
+      uLightDir,
+      uLightColor: { value: params.lightColor.clone() },
+      uPanelScale: { value: new THREE.Vector2(params.panelX, params.panelY) },
+      uWindowDensity: { value: params.windowDensity },
+      uConduitGlow: { value: params.conduitGlow },
+      uFresnelBoost: { value: params.fresnelBoost },
+      uHasStripe: { value: params.stripe ? 1.0 : 0.0 },
+      uHasWindows: { value: params.windows ? 1.0 : 0.0 },
+    },
+    side: THREE.DoubleSide,
+  });
   return { mat, uLightDir };
 }
 
 export function createStationSolarNodeMaterial(lightDir: THREE.Vector3, lightColor: THREE.Color) {
-  const uLightDir = uniform(lightDir.clone());
-  const uLightColor = uniform(lightColor.clone());
-  const Nraw = normalView.normalize();
-  const V = positionViewDirection.normalize();
-  const N = mix(Nraw.negate(), Nraw, step(float(0.0), dot(Nraw, V)));
-  const L = uLightDir.normalize();
-  const H = L.add(V).normalize();
-  const vUv = uv();
-
-  const f = fract(vUv.mul(vec2(12.0, 4.0)));
-  const cellMask = smoothstep(0.0, 0.05, f.x)
-    .mul(smoothstep(0.0, 0.05, float(1.0).sub(f.x)))
-    .mul(smoothstep(0.0, 0.07, f.y))
-    .mul(smoothstep(0.0, 0.07, float(1.0).sub(f.y)));
-  const subX = step(float(0.08), fract(f.x.mul(4.0)));
-  const frame = step(float(0.03), vUv.x).mul(step(vUv.x, float(0.97))).mul(step(float(0.06), vUv.y)).mul(step(vUv.y, float(0.94)));
-  const cellCol = mix(vec3(0.035, 0.095, 0.24), vec3(0.09, 0.22, 0.48), subX.mul(0.45).add(0.35));
-  const base = mix(vec3(0.20, 0.26, 0.36), mix(vec3(0.62, 0.72, 0.85), cellCol, cellMask), frame);
-
-  const ndl = max(0.0, dot(N, L));
-  const spec = pow(max(1e-4, dot(N, H)), 64.0).mul(1.15);
-  const rim = vec3(0.25, 0.58, 0.95).mul(pow(max(1e-4, float(1.0).sub(max(0.0, dot(N, V)))), 2.8).mul(0.25));
-  const sunLight = mix(vec3(1.0), uLightColor, 0.85);
-
-  const mat = new MeshBasicNodeMaterial({ side: THREE.DoubleSide });
-  mat.colorNode = base
-    .mul(vec3(0.018, 0.024, 0.036).mul(mix(vec3(1.0), uLightColor, 0.30)).add(sunLight.mul(ndl.mul(1.08))))
-    .add(mix(vec3(0.72, 0.90, 1.0), sunLight, 0.75).mul(spec))
-    .add(rim);
+  const uLightDir = { value: lightDir.clone() };
+  const mat = new THREE.ShaderMaterial({
+    vertexShader: STATION_COMMON_VERT,
+    fragmentShader: SOLAR_FRAG,
+    uniforms: {
+      uLightDir,
+      uLightColor: { value: lightColor.clone() },
+    },
+    side: THREE.DoubleSide,
+  });
   return { mat, uLightDir };
 }
 
 export function createStationTrussNodeMaterial(lightDir: THREE.Vector3, lightColor: THREE.Color) {
-  const uLightDir = uniform(lightDir.clone());
-  const uLightColor = uniform(lightColor.clone());
-  const N = normalView.normalize();
-  const V = positionViewDirection.normalize();
-  const L = uLightDir.normalize();
-  const H = L.add(V).normalize();
-  const ribs = sin(uv().y.mul(42.0)).mul(0.16).add(0.84);
-  const base = vec3(0.20, 0.25, 0.33).mul(ribs);
-  const ndl = max(0.0, dot(N, L));
-  const spec = pow(max(1e-4, dot(N, H)), 28.0).mul(0.42);
-  const rim = pow(max(1e-4, float(1.0).sub(max(0.0, dot(N, V)))), 3.0).mul(0.18);
-  const sunLight = mix(vec3(1.0), uLightColor, 0.85);
-
-  const mat = new MeshBasicNodeMaterial({ side: THREE.DoubleSide });
-  mat.colorNode = base
-    .mul(vec3(0.020, 0.024, 0.034).mul(mix(vec3(1.0), uLightColor, 0.30)).add(sunLight.mul(ndl.mul(1.04))))
-    .add(mix(vec3(0.75, 0.84, 0.95), sunLight, 0.80).mul(spec))
-    .add(vec3(0.35, 0.46, 0.62).mul(rim));
+  const uLightDir = { value: lightDir.clone() };
+  const mat = new THREE.ShaderMaterial({
+    vertexShader: STATION_COMMON_VERT,
+    fragmentShader: TRUSS_FRAG,
+    uniforms: {
+      uLightDir,
+      uLightColor: { value: lightColor.clone() },
+    },
+    side: THREE.DoubleSide,
+  });
   return { mat, uLightDir };
 }
 
 export function createStationBiodomeNodeMaterial(lightDir: THREE.Vector3, lightColor: THREE.Color) {
-  const uLightDir = uniform(lightDir.clone());
-  const uLightColor = uniform(lightColor.clone());
-  const N = normalView.normalize();
-  const V = positionViewDirection.normalize();
-  const L = uLightDir.normalize();
-  const H = L.add(V).normalize();
-  const vUv = uv();
-
-  const f = fract(vUv.mul(vec2(12.0, 6.0)));
-  const glassPane = smoothstep(0.0, 0.08, f.x)
-    .mul(smoothstep(0.0, 0.08, float(1.0).sub(f.x)))
-    .mul(smoothstep(0.0, 0.10, f.y))
-    .mul(smoothstep(0.0, 0.10, float(1.0).sub(f.y)));
-  const ndl = max(0.0, dot(N, L));
-  const ndv = max(0.0, dot(N, V));
-  const foliage = mix(vec3(0.08, 0.38, 0.18), vec3(0.28, 0.78, 0.42), vUv.y.mul(0.65).add(0.35));
-  const growGlow = vec3(0.55, 0.95, 0.62).mul(mix(float(0.65), float(0.25), ndl));
-  const sunLight = mix(vec3(1.0), uLightColor, 0.82);
-  const glass = foliage.mul(sunLight.mul(ndl.mul(0.88)).add(0.18)).add(growGlow.mul(0.35));
-  const frame = vec3(0.68, 0.74, 0.82).mul(mix(vec3(1.0), uLightColor, 0.30).mul(0.035).add(sunLight.mul(ndl.mul(1.04))));
-  const spec = pow(max(1e-4, dot(N, H)), 56.0).mul(1.05).mul(glassPane);
-  const fresnel = pow(max(1e-4, float(1.0).sub(ndv)), 2.8).mul(0.48);
-
-  const mat = new MeshBasicNodeMaterial();
-  mat.colorNode = mix(frame, glass, glassPane).add(mix(vec3(0.80, 0.96, 1.0), sunLight, 0.75).mul(spec.add(fresnel.mul(0.45))));
+  const uLightDir = { value: lightDir.clone() };
+  const mat = new THREE.ShaderMaterial({
+    vertexShader: STATION_COMMON_VERT,
+    fragmentShader: BIODOME_FRAG,
+    uniforms: {
+      uLightDir,
+      uLightColor: { value: lightColor.clone() },
+    },
+  });
   return { mat, uLightDir };
 }
 
 export function createStationAuraNodeMaterial(colorHex: string) {
-  const uColor = uniform(new THREE.Color(colorHex));
-  const ndv = max(0.0, dot(normalView.normalize(), positionViewDirection.normalize()));
-  const rim = pow(max(1e-4, float(1.0).sub(ndv)), 2.6);
-  const alpha = clamp(rim.mul(0.34).add(0.03), 0.0, 0.42);
-  const mat = new MeshBasicNodeMaterial({
+  return new THREE.ShaderMaterial({
+    vertexShader: STATION_COMMON_VERT,
+    fragmentShader: AURA_FRAG,
+    uniforms: {
+      uColor: { value: new THREE.Color(colorHex) },
+    },
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
-  mat.colorNode = mix(uColor, vec3(0.84, 0.96, 1.0), rim.mul(0.48)).mul(alpha);
-  mat.opacityNode = alpha;
-  return mat;
 }
 
-/**
- * Organic chitinous carapace shader for biological / hive mind stations & bio-ships.
- * Uses 3D domain-warped FBM ridges, wet specular sheen, subsurface rim glow,
- * and animated pulsing bioluminescent synaptic veins.
- */
 export function createBioCarapaceNodeMaterial(params: {
   baseHex: string;
   veinHex: string;
@@ -227,82 +444,45 @@ export function createBioCarapaceNodeMaterial(params: {
   lightColor: THREE.Color;
   poreDensity?: number;
 }) {
-  const uBase = uniform(new THREE.Color(params.baseHex));
-  const uVein = uniform(new THREE.Color(params.veinHex));
-  const uLightDir = uniform(params.lightDir.clone());
-  const uLightColor = uniform(params.lightColor.clone());
-  const uPulseTime = uniform(0);
-
-  const p = positionLocal.normalize().mul(3.4);
-  const N = normalView.normalize();
-  const V = positionViewDirection.normalize();
-  const L = uLightDir.normalize();
-  const H = L.add(V).normalize();
-
-  const n1 = tslFbm3(p.add(vec3(0.0, uPulseTime.mul(0.08), 0.0)), 4);
-  const n2 = tslFbm3(p.mul(2.1).add(vec3(n1.mul(1.8), 2.4, -1.7)), 3);
-  const ridge = float(1.0).sub(abs(n2.mul(2.0).sub(1.0)));
-  const veinMask = pow(max(1e-4, smoothstep(0.62, 0.96, ridge)), 2.4);
-  const pulse = sin(uPulseTime.mul(2.4).add(n1.mul(7.0))).mul(0.38).add(0.62);
-
-  const cellShade = mix(uBase.mul(0.68), uBase.mul(1.18), smoothstep(0.22, 0.78, n1));
-  const poreNoise = smoothstep(0.76 - (params.poreDensity ?? 0.12) * 0.35, 0.95, tslFbm3(p.mul(5.2), 2));
-
-  const ndl = max(0.0, dot(N, L));
-  const wetSpec = pow(max(1e-4, dot(N, H)), 24.0).mul(0.58);
-  const sssRim = pow(max(1e-4, float(1.0).sub(max(0.0, dot(N, V)))), 2.2);
-  const sunLight = mix(vec3(1.0), uLightColor, 0.82);
-
-  const lit = cellShade
-    .mul(vec3(0.018, 0.022, 0.018).add(sunLight.mul(ndl.mul(1.05))))
-    .add(mix(vec3(0.92, 0.98, 0.94), sunLight, 0.65).mul(wetSpec))
-    .add(uVein.mul(sssRim).mul(0.24))
-    .add(uVein.mul(veinMask.mul(0.48).add(poreNoise.mul(0.26))).mul(pulse));
-
-  const mat = new MeshBasicNodeMaterial({ side: THREE.DoubleSide });
-  mat.colorNode = lit;
+  const uLightDir = { value: params.lightDir.clone() };
+  const uPulseTime = { value: 0 };
+  const mat = new THREE.ShaderMaterial({
+    vertexShader: STATION_COMMON_VERT,
+    fragmentShader: BIO_FRAG,
+    uniforms: {
+      uBase: { value: new THREE.Color(params.baseHex) },
+      uVein: { value: new THREE.Color(params.veinHex) },
+      uLightDir,
+      uLightColor: { value: params.lightColor.clone() },
+      uPulseTime,
+      uPoreDensity: { value: params.poreDensity ?? 0.12 },
+    },
+    side: THREE.DoubleSide,
+  });
   return { mat, uLightDir, uPulseTime };
 }
 
-/**
- * Faceted mineral crystal shader for Lithoid stations & ships.
- */
 export function createCrystalHullNodeMaterial(params: {
   baseHex: string;
   trimHex: string;
   lightDir: THREE.Vector3;
   lightColor: THREE.Color;
 }) {
-  const uBase = uniform(new THREE.Color(params.baseHex));
-  const uTrim = uniform(new THREE.Color(params.trimHex));
-  const uLightDir = uniform(params.lightDir.clone());
-  const uLightColor = uniform(params.lightColor.clone());
-
-  const N = normalView.normalize();
-  const V = positionViewDirection.normalize();
-  const L = uLightDir.normalize();
-  const H = L.add(V).normalize();
-
-  const facet = tslFbm3(positionLocal.mul(4.5), 2);
-  const albedo = mix(uBase.mul(0.75), mix(uBase, uTrim, 0.32), smoothstep(0.25, 0.82, facet));
-  const ndl = max(0.0, dot(N, L));
-  const spec = pow(max(1e-4, dot(N, H)), 72.0).mul(1.25);
-  const rim = pow(max(1e-4, float(1.0).sub(max(0.0, dot(N, V)))), 2.1);
-  const sunLight = mix(vec3(1.0), uLightColor, 0.80);
-
-  const lit = albedo
-    .mul(vec3(0.022, 0.026, 0.036).add(sunLight.mul(ndl.mul(1.08))))
-    .add(mix(vec3(0.92, 0.98, 1.0), uTrim, 0.45).mul(spec))
-    .add(mix(uTrim, vec3(0.88, 0.95, 1.0), 0.55).mul(rim).mul(0.52));
-
-  const mat = new MeshBasicNodeMaterial({ side: THREE.DoubleSide });
-  mat.colorNode = lit;
+  const uLightDir = { value: params.lightDir.clone() };
+  const mat = new THREE.ShaderMaterial({
+    vertexShader: STATION_COMMON_VERT,
+    fragmentShader: CRYSTAL_FRAG,
+    uniforms: {
+      uBase: { value: new THREE.Color(params.baseHex) },
+      uTrim: { value: new THREE.Color(params.trimHex) },
+      uLightDir,
+      uLightColor: { value: params.lightColor.clone() },
+    },
+    side: THREE.DoubleSide,
+  });
   return { mat, uLightDir };
 }
 
-/**
- * Dark obsidian cube-grid cybernetic plating with glowing conduit traces for Synthetic empires.
- */
 export function createSyntheticMonolithNodeMaterial(params: {
   baseHex: string;
   trimHex: string;
@@ -310,68 +490,39 @@ export function createSyntheticMonolithNodeMaterial(params: {
   lightColor: THREE.Color;
   conduitGlow: number;
 }) {
-  const uBase = uniform(new THREE.Color(params.baseHex));
-  const uTrim = uniform(new THREE.Color(params.trimHex));
-  const uLightDir = uniform(params.lightDir.clone());
-  const uLightColor = uniform(params.lightColor.clone());
-  const uGlow = uniform(Math.max(0.45, params.conduitGlow));
-
-  const N = normalView.normalize();
-  const V = positionViewDirection.normalize();
-  const L = uLightDir.normalize();
-  const H = L.add(V).normalize();
-
-  const g = uv().mul(vec2(10.0, 10.0));
-  const cell = floor(g);
-  const f = fract(g);
-  const seam = smoothstep(0.0, 0.08, f.x)
-    .mul(smoothstep(0.0, 0.08, float(1.0).sub(f.x)))
-    .mul(smoothstep(0.0, 0.08, f.y))
-    .mul(smoothstep(0.0, 0.08, float(1.0).sub(f.y)));
-  const circuit = float(1.0).sub(seam).mul(step(float(0.32), tslHash21(cell.add(vec2(3.7, 8.2)))));
-  const ndl = max(0.0, dot(N, L));
-  const spec = pow(max(1e-4, dot(N, H)), 54.0).mul(0.75);
-  const rim = pow(max(1e-4, float(1.0).sub(max(0.0, dot(N, V)))), 3.0);
-  const sunLight = mix(vec3(1.0), uLightColor, 0.85);
-
-  const lit = uBase
-    .mul(mix(float(0.65), float(1.08), seam))
-    .mul(vec3(0.014, 0.018, 0.028).add(sunLight.mul(ndl.mul(1.08))))
-    .add(uTrim.mul(circuit).mul(uGlow).mul(0.75))
-    .add(mix(vec3(0.78, 0.90, 1.0), sunLight, 0.55).mul(spec))
-    .add(uTrim.mul(rim).mul(0.34));
-
-  const mat = new MeshBasicNodeMaterial({ side: THREE.DoubleSide });
-  mat.colorNode = lit;
+  const uLightDir = { value: params.lightDir.clone() };
+  const mat = new THREE.ShaderMaterial({
+    vertexShader: STATION_COMMON_VERT,
+    fragmentShader: SYNTH_FRAG,
+    uniforms: {
+      uBase: { value: new THREE.Color(params.baseHex) },
+      uTrim: { value: new THREE.Color(params.trimHex) },
+      uLightDir,
+      uLightColor: { value: params.lightColor.clone() },
+      uGlow: { value: Math.max(0.45, params.conduitGlow) },
+    },
+    side: THREE.DoubleSide,
+  });
   return { mat, uLightDir };
 }
 
-/**
- * Translucent luminous plasma-lattice shader for Energy / Ethereal species stations & ships.
- */
 export function createEtherealPlasmaNodeMaterial(params: {
   trimHex: string;
   lightColor: THREE.Color;
 }) {
-  const uTrim = uniform(new THREE.Color(params.trimHex));
-  const uLightColor = uniform(params.lightColor.clone());
-  const uPulseTime = uniform(0);
-
-  const N = normalView.normalize();
-  const V = positionViewDirection.normalize();
-  const ndv = max(0.0, dot(N, V));
-  const rim = pow(max(1e-4, float(1.0).sub(ndv)), 1.9);
-  const swirl = tslFbm3(positionLocal.mul(3.2).add(vec3(uPulseTime.mul(0.35), uPulseTime.mul(-0.22), 0.0)), 3);
-  const pulse = sin(uPulseTime.mul(3.0).add(swirl.mul(6.0))).mul(0.25).add(0.75);
-  const alpha = clamp(rim.mul(0.78).add(swirl.mul(0.28)).mul(pulse), 0.08, 0.92);
-
-  const mat = new MeshBasicNodeMaterial({
+  const uPulseTime = { value: 0 };
+  const mat = new THREE.ShaderMaterial({
+    vertexShader: STATION_COMMON_VERT,
+    fragmentShader: ETHEREAL_FRAG,
+    uniforms: {
+      uTrim: { value: new THREE.Color(params.trimHex) },
+      uLightColor: { value: params.lightColor.clone() },
+      uPulseTime,
+    },
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
   });
-  mat.colorNode = mix(uTrim, mix(vec3(0.92, 0.97, 1.0), uLightColor, 0.35), rim.mul(0.55).add(swirl.mul(0.32)));
-  mat.opacityNode = clamp(alpha.add(0.18), 0.22, 0.92);
   return { mat, uPulseTime };
 }

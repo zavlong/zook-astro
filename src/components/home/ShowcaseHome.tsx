@@ -43,7 +43,7 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
     };
   }, []);
 
-  // 1. High-Precision Background 3D Deep Space Galactic Canvas (lazy-loaded so Hero UI paints instantly)
+  // 1. High-Precision Background 3D Deep Space Galactic Canvas (WebGL2, lazy-loaded for instant Hero paint)
   useEffect(() => {
     const container = mainCanvasRef.current;
     if (!container) return;
@@ -51,21 +51,8 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
     let disposed = false;
     let sceneCleanup: (() => void) | null = null;
 
-    Promise.all([
-      import('three'),
-      import('three/webgpu'),
-      import('three/tsl'),
-      import('../../core/rendering/billboardSpriteTSL'),
-      import('../../core/rendering/webgpuRenderer'),
-    ])
-      .then(async ([THREE, webgpuMod, tslMod, spriteMod, rendererMod]) => {
-        if (disposed) return;
-        const { MeshBasicNodeMaterial, WebGPURenderer } = webgpuMod;
-        const { attribute, texture, uniform, uv } = tslMod;
-        const { applyScreenSpriteVertexNode, createInstancedBillboardGeo } = spriteMod;
-        const { getSharedGPUDevice, patchWebGPURendererGuards } = rendererMod;
-
-        const sharedDevice = await getSharedGPUDevice();
+    import('three')
+      .then((THREE) => {
         if (disposed) return;
 
         const width = container.clientWidth;
@@ -77,18 +64,9 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
         const camera = new THREE.PerspectiveCamera(50, width / height, 0.1, 2500);
         camera.position.set(0, 35, 180);
 
-        const pixelRatio = Math.min(window.devicePixelRatio, 2);
-        const rendererParams: Record<string, unknown> = {
-          antialias: true,
-          alpha: true,
-          powerPreference: 'high-performance',
-        };
-        if (sharedDevice) rendererParams.device = sharedDevice;
-        const renderer = new WebGPURenderer(
-          rendererParams as ConstructorParameters<typeof WebGPURenderer>[0]
-        );
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
         renderer.setSize(width, height);
-        renderer.setPixelRatio(pixelRatio);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
         renderer.toneMapping = THREE.ACESFilmicToneMapping;
         renderer.toneMappingExposure = 1.2;
         container.appendChild(renderer.domElement);
@@ -414,42 +392,47 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
       starAlphas[i] = alpha;
     }
 
-    const starInstancedGeo = createInstancedBillboardGeo(starCount, {
-      aCenter: { data: starPositions, itemSize: 3 },
-      aColor: { data: starColors, itemSize: 3 },
-      aSize: { data: starSizes, itemSize: 1 },
-      aAlpha: { data: starAlphas, itemSize: 1 },
-    });
-    starGeo.dispose();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+    starGeo.setAttribute('aColor', new THREE.BufferAttribute(starColors, 3));
+    starGeo.setAttribute('aSize', new THREE.BufferAttribute(starSizes, 1));
+    starGeo.setAttribute('aAlpha', new THREE.BufferAttribute(starAlphas, 1));
 
-    const uPixelRatio = uniform(pixelRatio);
-    const uViewportSize = uniform(new THREE.Vector2(Math.max(1, width * pixelRatio), Math.max(1, height * pixelRatio)));
-    const aColor = attribute('aColor', 'vec3');
-    const aSize = attribute('aSize', 'float');
-    const aAlpha = attribute('aAlpha', 'float');
-    const texSample = texture(starTexture, uv());
-
-    // WebGPU / TSL screen-space instanced sprite material matching legacy gl_PointSize
-    const starShaderMat = new MeshBasicNodeMaterial({
+    // Custom WebGL Points Shader Material with per-star size attenuation and alpha modulation
+    const starShaderMat = new THREE.ShaderMaterial({
+      uniforms: {
+        pointTexture: { value: starTexture }
+      },
+      vertexShader: `
+        attribute vec3 aColor;
+        attribute float aSize;
+        attribute float aAlpha;
+        varying vec3 vColor;
+        varying float vAlpha;
+        void main() {
+          vColor = aColor;
+          vAlpha = aAlpha;
+          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = aSize * (220.0 / -mvPosition.z);
+          // Realistic astronomical point sizes: pinpoint 0.8px to crisp beacon 4.2px
+          gl_PointSize = clamp(gl_PointSize, 0.8, 4.2);
+          gl_Position = projectionMatrix * mvPosition;
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D pointTexture;
+        varying vec3 vColor;
+        varying float vAlpha;
+        void main() {
+          vec4 tex = texture2D(pointTexture, gl_PointCoord);
+          gl_FragColor = vec4(vColor, 1.0) * tex.a * vAlpha;
+        }
+      `,
       transparent: true,
       blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
+      depthWrite: false
     });
-    applyScreenSpriteVertexNode(starShaderMat, {
-      sizeNode: aSize,
-      minDist: 1.0,
-      sizeScale: 220.0,
-      minPx: 0.8 * pixelRatio,
-      maxPx: 4.2 * pixelRatio,
-      pixelRatioU: uPixelRatio,
-      viewportSizeU: uViewportSize,
-    });
-    starShaderMat.colorNode = aColor.mul(texSample.a).mul(aAlpha);
-    starShaderMat.opacityNode = texSample.a.mul(aAlpha);
 
-    const galaxyPoints = new THREE.Mesh(starInstancedGeo, starShaderMat);
-    galaxyPoints.frustumCulled = false;
+    const galaxyPoints = new THREE.Points(starGeo, starShaderMat);
     galaxyDiskGroup.add(galaxyPoints);
 
     // Interactive mouse parallax
@@ -470,13 +453,9 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
       if (!container || !renderer || !camera) return;
       const w = container.clientWidth;
       const h = container.clientHeight;
-      const dpr = Math.min(window.devicePixelRatio, 2);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setPixelRatio(dpr);
       renderer.setSize(w, h);
-      uPixelRatio.value = dpr;
-      uViewportSize.value.set(Math.max(1, w * dpr), Math.max(1, h * dpr));
     };
 
     window.addEventListener('resize', onResize);
@@ -509,62 +488,27 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
       renderer.render(scene, camera);
     };
 
-    let initialized = false;
-    renderer
-      .init()
-      .then(() => {
-        initialized = true;
-        patchWebGPURendererGuards(renderer);
-        if (!disposed) animate();
-      })
-      .catch(() => {
-        // Ignore teardown/context errors on rapid navigation
-      });
+    animate();
 
     sceneCleanup = () => {
       cancelAnimationFrame(animId);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('resize', onResize);
-
-      patchWebGPURendererGuards(renderer);
-
-      // Dispose all geometries, materials & textures BEFORE renderer.dispose()
-      const safeDispose = (obj?: { dispose?: () => void } | null) => {
-        if (!obj || typeof obj.dispose !== 'function') return;
-        try {
-          obj.dispose();
-        } catch {
-          // Ignore teardown race
-        }
-      };
-      nebulaClouds.forEach((cloud) => {
-        safeDispose(cloud.mesh.geometry);
-        const m = cloud.mesh.material;
-        if (Array.isArray(m)) m.forEach(safeDispose);
-        else safeDispose(m);
-      });
-      safeDispose(starInstancedGeo);
-      safeDispose(starShaderMat);
-      safeDispose(starTexture);
-      safeDispose(cyanNebulaTex);
-      safeDispose(magentaNebulaTex);
-      safeDispose(goldNebulaTex);
-      safeDispose(violetNebulaTex);
-
-      if (initialized) {
-        try {
-          renderer.dispose();
-        } catch {
-          // Ignore Three.js 0.174 WebGPUBackend teardown race
-        }
-      }
       if (renderer.domElement && container.contains(renderer.domElement)) {
         container.removeChild(renderer.domElement);
       }
+      renderer.dispose();
+      starGeo.dispose();
+      starShaderMat.dispose();
+      starTexture.dispose();
+      cyanNebulaTex.dispose();
+      magentaNebulaTex.dispose();
+      goldNebulaTex.dispose();
+      violetNebulaTex.dispose();
     };
       })
       .catch(() => {
-        // Ignore dynamic import or WebGPU init errors on unmount
+        // Ignore dynamic import error on unmount
       });
 
     return () => {

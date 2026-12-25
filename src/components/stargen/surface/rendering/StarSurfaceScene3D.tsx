@@ -6,12 +6,11 @@
  */
 
 import React, { useEffect, useMemo, useRef } from 'react';
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import * as THREE from 'three';
 import { useOrbitKeyboardNav } from '../../../../core/rendering/useOrbitKeyboardNav';
-import { createWebGPURenderer } from '../../../../core/rendering/webgpuRenderer';
 import { BlackHoleRelativisticScene } from './BlackHoleRelativisticScene';
 import type {
   GeneratedStarPatchData,
@@ -37,21 +36,6 @@ const StarCameraControls: React.FC<{ mode: StarViewMode; isBlackHole: boolean }>
   isBlackHole,
 }) => {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
-  const { camera } = useThree();
-
-  useEffect(() => {
-    if (isBlackHole) {
-      camera.position.set(0, 10, 56);
-    } else if (mode === 'globe') {
-      camera.position.set(0, 14, 62);
-    } else {
-      camera.position.set(0, 26, 42);
-    }
-    if (controlsRef.current) {
-      controlsRef.current.target.set(0, 0, 0);
-      controlsRef.current.update();
-    }
-  }, [mode, isBlackHole, camera]);
 
   useOrbitKeyboardNav(controlsRef, {
     minSpeed: 10,
@@ -136,7 +120,7 @@ export const StarSurfaceScene3D: React.FC<StarSurfaceScene3DProps> = ({
         far: 800,
       }}
       dpr={[1, 2]}
-      gl={createWebGPURenderer()}
+      gl={{ antialias: true, powerPreference: 'high-performance' }}
     >
       <color attach="background" args={['#04060c']} />
       {isBlackHole ? (

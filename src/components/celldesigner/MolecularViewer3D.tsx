@@ -1,6 +1,5 @@
 import React, { useEffect, useRef } from 'react';
 import * as THREE from 'three';
-import { WebGPURenderer } from 'three/webgpu';
 import { CustomMolecule } from '../../core/celldesigner/customMolecule';
 import {
   ALPHABET_INFO,
@@ -10,7 +9,6 @@ import {
 } from '../../core/celldesigner/genetics';
 import { COFACTOR_INFO, ProteinConfig } from '../../core/celldesigner/proteins';
 import { clamp } from '../../core/math/mathUtils';
-import { getSharedGPUDevice, patchWebGPURendererGuards } from '../../core/rendering/webgpuRenderer';
 import {
   buildCustomMoleculeGroup,
   buildDnaHelixGroup,
@@ -74,12 +72,10 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
     camera.position.set(0, 0, 11.2);
     cameraRef.current = camera;
 
-    let rafId = 0;
-    let disposed = false;
-    let initialized = false;
-    let cleanupFns: Array<() => void> = [];
-    let rendererRefLocal: WebGPURenderer | null = null;
-    let domLocal: HTMLCanvasElement | null = null;
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(width, height);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    container.appendChild(renderer.domElement);
 
     const ambient = new THREE.AmbientLight(0xffffff, 0.72);
     const dir1 = new THREE.DirectionalLight(0xffffff, 1.35);
@@ -88,159 +84,91 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
     dir2.position.set(-7, -5, -4);
     scene.add(ambient, dir1, dir2);
 
-    getSharedGPUDevice()
-      .then((sharedDevice) => {
-        if (disposed) return;
-        const rendererParams: Record<string, unknown> = { antialias: true, alpha: true };
-        if (sharedDevice) rendererParams.device = sharedDevice;
-        const renderer = new WebGPURenderer(
-          rendererParams as ConstructorParameters<typeof WebGPURenderer>[0]
-        );
-        rendererRefLocal = renderer;
-        renderer.setSize(width, height);
-        renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-        container.appendChild(renderer.domElement);
-        domLocal = renderer.domElement;
-
-        const animate = () => {
-          if (disposed) return;
-          const r = rotRef.current;
-          if (!r.dragging && modeRef.current !== 'custom') {
-            r.y += 0.0055;
-          }
-          if (modelGroupRef.current) {
-            modelGroupRef.current.rotation.x = r.x;
-            modelGroupRef.current.rotation.y = r.y;
-          }
-          camera.position.z = clamp(11.2 / r.zoom, 5.2, 19);
-          renderer.render(scene, camera);
-          rafId = requestAnimationFrame(animate);
-        };
-
-        const onResize = () => {
-          const w = container.clientWidth || 640;
-          const h = container.clientHeight || 480;
-          camera.aspect = w / h;
-          camera.updateProjectionMatrix();
-          renderer.setSize(w, h);
-        };
-        window.addEventListener('resize', onResize);
-
-        const dom = renderer.domElement;
-        const raycaster = new THREE.Raycaster();
-        const onDown = (e: PointerEvent) => {
-          rotRef.current.dragging = true;
-          rotRef.current.downX = e.clientX;
-          rotRef.current.downY = e.clientY;
-          rotRef.current.lastX = e.clientX;
-          rotRef.current.lastY = e.clientY;
-        };
-        const onMove = (e: PointerEvent) => {
-          if (!rotRef.current.dragging) return;
-          const dx = e.clientX - rotRef.current.lastX;
-          const dy = e.clientY - rotRef.current.lastY;
-          rotRef.current.lastX = e.clientX;
-          rotRef.current.lastY = e.clientY;
-          rotRef.current.y += dx * 0.01;
-          rotRef.current.x = clamp(rotRef.current.x + dy * 0.01, -1.4, 1.4);
-        };
-        const onUp = (e: PointerEvent) => {
-          const wasDragging = rotRef.current.dragging;
-          rotRef.current.dragging = false;
-          if (!wasDragging) return;
-          const moved = Math.hypot(e.clientX - rotRef.current.downX, e.clientY - rotRef.current.downY);
-          if (moved < 6 && modeRef.current === 'custom' && modelGroupRef.current && cameraRef.current) {
-            const rect = dom.getBoundingClientRect();
-            const ndc = new THREE.Vector2(
-              ((e.clientX - rect.left) / rect.width) * 2 - 1,
-              -((e.clientY - rect.top) / rect.height) * 2 + 1
-            );
-            raycaster.setFromCamera(ndc, cameraRef.current);
-            const hits = raycaster.intersectObjects(modelGroupRef.current.children, false);
-            for (const hit of hits) {
-              const atomId = hit.object.userData?.atomId;
-              if (typeof atomId === 'number' && onClickAtomRef.current) {
-                onClickAtomRef.current(atomId);
-                break;
-              }
-            }
-          }
-        };
-        const onWheel = (e: WheelEvent) => {
-          e.preventDefault();
-          rotRef.current.zoom = clamp(rotRef.current.zoom * (e.deltaY > 0 ? 0.92 : 1.08), 0.6, 2.2);
-        };
-
-        dom.addEventListener('pointerdown', onDown);
-        window.addEventListener('pointermove', onMove);
-        window.addEventListener('pointerup', onUp);
-        dom.addEventListener('wheel', onWheel, { passive: false });
-
-        cleanupFns = [
-          () => window.removeEventListener('resize', onResize),
-          () => dom.removeEventListener('pointerdown', onDown),
-          () => window.removeEventListener('pointermove', onMove),
-          () => window.removeEventListener('pointerup', onUp),
-          () => dom.removeEventListener('wheel', onWheel),
-        ];
-
-        renderer
-          .init()
-          .then(() => {
-            initialized = true;
-            patchWebGPURendererGuards(renderer);
-            if (!disposed) {
-              rafId = requestAnimationFrame(animate);
-            }
-          })
-          .catch(() => {
-            // Ignore teardown/context errors on rapid navigation
-          });
-      })
-      .catch(() => {
-        // Ignore teardown errors
-      });
-
-    return () => {
-      disposed = true;
-      cancelAnimationFrame(rafId);
-      cleanupFns.forEach((fn) => fn());
-
-      if (rendererRefLocal) {
-        patchWebGPURendererGuards(rendererRefLocal);
+    let rafId = 0;
+    const animate = () => {
+      const r = rotRef.current;
+      if (!r.dragging && modeRef.current !== 'custom') {
+        r.y += 0.0055;
       }
-
       if (modelGroupRef.current) {
-        modelGroupRef.current.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) {
-            try {
-              obj.geometry.dispose();
-            } catch {}
-            const m = obj.material;
-            if (Array.isArray(m)) {
-              m.forEach((mat) => {
-                try {
-                  mat.dispose();
-                } catch {}
-              });
-            } else if (m) {
-              try {
-                m.dispose();
-              } catch {}
-            }
-          }
-        });
+        modelGroupRef.current.rotation.x = r.x;
+        modelGroupRef.current.rotation.y = r.y;
       }
+      camera.position.z = clamp(11.2 / r.zoom, 5.2, 19);
+      renderer.render(scene, camera);
+      rafId = requestAnimationFrame(animate);
+    };
+    rafId = requestAnimationFrame(animate);
 
-      if (initialized && rendererRefLocal) {
-        try {
-          rendererRefLocal.dispose();
-        } catch {
-          // Ignore Three.js 0.174 WebGPUBackend teardown race
+    const onResize = () => {
+      const w = container.clientWidth || 640;
+      const h = container.clientHeight || 480;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+    };
+    window.addEventListener('resize', onResize);
+
+    const dom = renderer.domElement;
+    const raycaster = new THREE.Raycaster();
+    const onDown = (e: PointerEvent) => {
+      rotRef.current.dragging = true;
+      rotRef.current.downX = e.clientX;
+      rotRef.current.downY = e.clientY;
+      rotRef.current.lastX = e.clientX;
+      rotRef.current.lastY = e.clientY;
+    };
+    const onMove = (e: PointerEvent) => {
+      if (!rotRef.current.dragging) return;
+      const dx = e.clientX - rotRef.current.lastX;
+      const dy = e.clientY - rotRef.current.lastY;
+      rotRef.current.lastX = e.clientX;
+      rotRef.current.lastY = e.clientY;
+      rotRef.current.y += dx * 0.01;
+      rotRef.current.x = clamp(rotRef.current.x + dy * 0.01, -1.4, 1.4);
+    };
+    const onUp = (e: PointerEvent) => {
+      const wasDragging = rotRef.current.dragging;
+      rotRef.current.dragging = false;
+      if (!wasDragging) return;
+      const moved = Math.hypot(e.clientX - rotRef.current.downX, e.clientY - rotRef.current.downY);
+      if (moved < 6 && modeRef.current === 'custom' && modelGroupRef.current && cameraRef.current) {
+        const rect = dom.getBoundingClientRect();
+        const ndc = new THREE.Vector2(
+          ((e.clientX - rect.left) / rect.width) * 2 - 1,
+          -((e.clientY - rect.top) / rect.height) * 2 + 1
+        );
+        raycaster.setFromCamera(ndc, cameraRef.current);
+        const hits = raycaster.intersectObjects(modelGroupRef.current.children, false);
+        for (const hit of hits) {
+          const atomId = hit.object.userData?.atomId;
+          if (typeof atomId === 'number' && onClickAtomRef.current) {
+            onClickAtomRef.current(atomId);
+            break;
+          }
         }
       }
-      if (domLocal && domLocal.parentElement === container) {
-        container.removeChild(domLocal);
+    };
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      rotRef.current.zoom = clamp(rotRef.current.zoom * (e.deltaY > 0 ? 0.92 : 1.08), 0.6, 2.2);
+    };
+
+    dom.addEventListener('pointerdown', onDown);
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    dom.addEventListener('wheel', onWheel, { passive: false });
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', onResize);
+      dom.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      dom.removeEventListener('wheel', onWheel);
+      renderer.dispose();
+      if (dom.parentElement === container) {
+        container.removeChild(dom);
       }
       sceneRef.current = null;
       modelGroupRef.current = null;

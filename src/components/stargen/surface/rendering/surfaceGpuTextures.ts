@@ -55,7 +55,7 @@ export function buildSurfaceColorDataTexture(
   }
 
   const tex = new THREE.DataTexture(buf, SRC_COLOR_W, SRC_COLOR_H, THREE.RGBAFormat);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.colorSpace = THREE.NoColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.minFilter = THREE.LinearFilter;

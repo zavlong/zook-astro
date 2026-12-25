@@ -1,7 +1,7 @@
 /**
- * Zook Astro — Volumetric Relativistic Jet Cones for Pulsars & Accreting Black Holes (WebGPU / TSL)
+ * Zook Astro — Volumetric Relativistic Jet Cones for Pulsars & Accreting Black Holes
  *
- * Pure rendering layer: renders additive view-space TSL plasma cones with soft
+ * Pure rendering layer: renders additive view-space GLSL plasma cones with soft
  * silhouette falloff, longitudinal tapering, helical plasma flow, and traveling
  * shock knots. Uses shared module-level unit geometries (zero per-instance leaks).
  */
@@ -9,28 +9,6 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { MeshBasicNodeMaterial } from 'three/webgpu';
-import {
-  abs,
-  clamp,
-  cos,
-  dot,
-  exp,
-  float,
-  max,
-  mix,
-  mx_noise_float,
-  normalView,
-  positionViewDirection,
-  pow,
-  sin,
-  smoothstep,
-  step,
-  uniform,
-  uv,
-  vec3,
-} from 'three/tsl';
-import { tslFbm3 } from '../../../core/rendering/tslNoise';
 
 export type RelativisticJetMode = 'pulsar' | 'blackhole' | 'smbh';
 
@@ -41,6 +19,7 @@ export interface RelativisticJetCones3DProps {
   seed: number;
 }
 
+// Module-level shared open unit cone: apex (r=0.08) at y=0, flared mouth (r=1.0) at y=+1.0
 const JET_UNIT_CONE_GEO = (() => {
   const g = new THREE.CylinderGeometry(1.0, 0.08, 1.0, 32, 1, true);
   g.translate(0, 0.5, 0);
@@ -48,6 +27,100 @@ const JET_UNIT_CONE_GEO = (() => {
 })();
 
 const POLAR_CAP_GEO = new THREE.SphereGeometry(1, 16, 12);
+
+const JET_VERT = `
+  varying vec2 vUv;
+  varying vec3 vNormal;
+  varying vec3 vViewDir;
+
+  void main() {
+    vUv = uv;
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    vNormal = normalize(normalMatrix * normal);
+    vViewDir = normalize(-mvPos.xyz);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const JET_FRAG = `
+  uniform float uTime;
+  uniform vec3 uCoreColor;
+  uniform vec3 uOuterColor;
+  uniform vec3 uBaseColor;
+  uniform float uOpacity;
+  uniform float uFlowSpeed;
+  uniform float uSeed;
+  uniform float uCoreTightness;
+  varying vec2 vUv;
+  varying vec3 vNormal;
+  varying vec3 vViewDir;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  float vnoise2(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  }
+
+  float fbm2(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    for (int i = 0; i < 4; i++) {
+      v += a * vnoise2(p);
+      p = p * 2.07 + vec2(7.3, 11.7);
+      a *= 0.5;
+    }
+    return v;
+  }
+
+  void main() {
+    float h = vUv.y;
+    // Soft volumetric falloff toward cone silhouette edge (zero hard polygon border)
+    float facing = abs(dot(normalize(vNormal), normalize(vViewDir)));
+    float sheath = pow(facing, 1.55);
+    float axialCore = pow(facing, uCoreTightness);
+
+    // Smooth launch ramp at pole/disk base + long power-law taper to zero before tip
+    float launchFade = smoothstep(0.0, 0.08, h);
+    float tipFade = pow(max(0.0, 1.0 - h), 1.75);
+    float envelope = launchFade * tipFade;
+
+    // Helical outward-streaming relativistic plasma filaments
+    float ang = vUv.x * 6.2831853 + h * 4.5 - uTime * (uFlowSpeed * 0.45) + uSeed;
+    vec2 flowUv = vec2(sin(ang) * 1.4 + cos(ang) * 0.7, h * 5.2 - uTime * uFlowSpeed + uSeed * 0.3);
+    float plasma = fbm2(flowUv);
+    float fineStrands = vnoise2(vec2(ang * 2.2, h * 11.0 - uTime * uFlowSpeed * 1.65));
+
+    // Traveling relativistic shock knots pulsing outward along the jet axis
+    float knotWave = pow(max(0.0, 0.5 + 0.5 * sin(h * 14.0 - uTime * (uFlowSpeed * 2.2) + uSeed)), 3.2);
+    float knot = knotWave * axialCore * smoothstep(0.04, 0.25, h) * (1.0 - smoothstep(0.6, 0.96, h));
+
+    // Hot launch glow near the magnetic pole / inner accretion funnel
+    float baseGlow = exp(-h * 7.5) * pow(facing, 1.25);
+
+    float intensity = envelope * (
+      sheath * (0.38 + plasma * 0.52) +
+      axialCore * (0.72 + fineStrands * 0.45)
+    ) + knot * 0.75 + baseGlow * 0.85;
+
+    vec3 col = mix(uOuterColor, uCoreColor, clamp(axialCore * 0.9 + knot * 0.75, 0.0, 1.0));
+    col = mix(col, uBaseColor, clamp(baseGlow * 0.85, 0.0, 0.8));
+
+    float alpha = clamp(intensity * uOpacity, 0.0, 0.96);
+    if (alpha < 0.004) discard;
+    gl_FragColor = vec4(col * alpha, alpha);
+  }
+`;
 
 const JET_CONFIG: Record<
   RelativisticJetMode,
@@ -112,76 +185,33 @@ export const RelativisticJetCones3D: React.FC<RelativisticJetCones3DProps> = Rea
     const innerR = visualRadius * cfg.innerRadiusMult;
     const baseOffset = visualRadius * cfg.baseOffsetMult;
 
+    // Seeded lighthouse obliquity for pulsars
     const spinAxisTiltZ = 0.22 + ((seed * 0.13) % 0.18);
     const spinAxisTiltX = ((seed * 0.07) % 0.22) - 0.11;
-    const magneticObliquity = 0.38 + ((seed * 0.09) % 0.14);
+    const magneticObliquity = 0.38 + ((seed * 0.09) % 0.14); // ~22–30°
     const initialSpin = ((seed * 1.618) % 1) * Math.PI * 2;
 
-    const { outerMat, innerMat, polarMat, outerTimeU, innerTimeU } = useMemo(() => {
-      const makeMat = (opacity: number, tightness: number) => {
-        const uTime = uniform(0);
-        const uCoreColor = uniform(new THREE.Color(cfg.coreColor));
-        const uOuterColor = uniform(new THREE.Color(cfg.outerColor));
-        const uBaseColor = uniform(new THREE.Color(cfg.baseColor));
-        const uOpacity = uniform(opacity);
-        const uFlowSpeed = uniform(cfg.flowSpeed);
-        const uSeed = uniform(seed);
-
-        const vUv = uv();
-        const h = vUv.y;
-        const facing = max(1e-4, abs(dot(normalView.normalize(), positionViewDirection.normalize())));
-        const sheath = pow(facing, 1.55);
-        const axialCore = pow(facing, tightness);
-
-        const launchFade = smoothstep(0.0, 0.08, h);
-        const tipFade = pow(max(1e-4, float(1.0).sub(h)), 1.75);
-        const envelope = launchFade.mul(tipFade);
-
-        const ang = vUv.x.mul(6.2831853).add(h.mul(4.5)).sub(uTime.mul(uFlowSpeed.mul(0.45))).add(uSeed);
-        const flowPos = vec3(
-          sin(ang).mul(1.4).add(cos(ang).mul(0.7)),
-          h.mul(5.2).sub(uTime.mul(uFlowSpeed)).add(uSeed.mul(0.3)),
-          cos(ang).mul(1.1)
-        );
-        const plasma = tslFbm3(flowPos, 4);
-        const fineStrands = mx_noise_float(
-          vec3(ang.mul(2.2), h.mul(11.0).sub(uTime.mul(uFlowSpeed.mul(1.65))), uSeed)
-        )
-          .mul(0.5)
-          .add(0.5);
-
-        const knotWave = pow(
-          max(1e-4, sin(h.mul(14.0).sub(uTime.mul(uFlowSpeed.mul(2.2))).add(uSeed)).mul(0.5).add(0.5)),
-          3.2
-        );
-        const knot = knotWave
-          .mul(axialCore)
-          .mul(smoothstep(0.04, 0.25, h))
-          .mul(float(1.0).sub(smoothstep(0.6, 0.96, h)));
-
-        const baseGlow = exp(h.mul(-7.5)).mul(pow(facing, 1.25));
-        const intensity = envelope
-          .mul(sheath.mul(plasma.mul(0.52).add(0.38)).add(axialCore.mul(fineStrands.mul(0.45).add(0.72))))
-          .add(knot.mul(0.75))
-          .add(baseGlow.mul(0.85));
-
-        const colMid = mix(uOuterColor, uCoreColor, clamp(axialCore.mul(0.9).add(knot.mul(0.75)), 0.0, 1.0));
-        const col = mix(colMid, uBaseColor, clamp(baseGlow.mul(0.85), 0.0, 0.8));
-        const alpha = clamp(intensity.mul(uOpacity), 0.0, 0.96);
-
-        const mat = new MeshBasicNodeMaterial({
+    const { outerMat, innerMat, polarMat } = useMemo(() => {
+      const makeMat = (opacity: number, tightness: number) =>
+        new THREE.ShaderMaterial({
+          vertexShader: JET_VERT,
+          fragmentShader: JET_FRAG,
+          uniforms: {
+            uTime: { value: 0 },
+            uCoreColor: { value: new THREE.Color(cfg.coreColor) },
+            uOuterColor: { value: new THREE.Color(cfg.outerColor) },
+            uBaseColor: { value: new THREE.Color(cfg.baseColor) },
+            uOpacity: { value: opacity },
+            uFlowSpeed: { value: cfg.flowSpeed },
+            uSeed: { value: seed },
+            uCoreTightness: { value: tightness },
+          },
           transparent: true,
           depthWrite: false,
           blending: THREE.AdditiveBlending,
           side: THREE.DoubleSide,
         });
-        mat.colorNode = col.mul(alpha);
-        mat.opacityNode = alpha.mul(step(float(0.004), alpha));
-        return { mat, timeU: uTime };
-      };
 
-      const o = makeMat(cfg.outerOpacity, 1.8);
-      const inn = makeMat(cfg.innerOpacity, 3.6);
       const pMat =
         mode === 'pulsar'
           ? new THREE.MeshBasicMaterial({
@@ -194,11 +224,9 @@ export const RelativisticJetCones3D: React.FC<RelativisticJetCones3DProps> = Rea
           : null;
 
       return {
-        outerMat: o.mat,
-        innerMat: inn.mat,
+        outerMat: makeMat(cfg.outerOpacity, 1.8),
+        innerMat: makeMat(cfg.innerOpacity, 3.6),
         polarMat: pMat,
-        outerTimeU: o.timeU,
-        innerTimeU: inn.timeU,
       };
     }, [cfg, mode, seed]);
 
@@ -212,9 +240,9 @@ export const RelativisticJetCones3D: React.FC<RelativisticJetCones3DProps> = Rea
 
     useFrame((_, delta) => {
       const dt = Math.min(delta, 0.05);
-      const adv = isPlaying ? dt : dt * 0.25;
-      outerTimeU.value += adv;
-      innerTimeU.value += adv;
+      const timeAdvance = isPlaying ? dt : dt * 0.25;
+      outerMat.uniforms.uTime.value += timeAdvance;
+      innerMat.uniforms.uTime.value += timeAdvance;
       if (mode === 'pulsar' && spinRef.current) {
         spinRef.current.rotation.y += dt * (isPlaying ? 1.8 : 0.35);
       }
@@ -222,6 +250,7 @@ export const RelativisticJetCones3D: React.FC<RelativisticJetCones3DProps> = Rea
 
     const bipolarCones = (
       <>
+        {/* +Y Jet Cone (outer plasma sheath + bright collimated inner core) */}
         <mesh
           geometry={JET_UNIT_CONE_GEO}
           material={outerMat}
@@ -238,6 +267,8 @@ export const RelativisticJetCones3D: React.FC<RelativisticJetCones3DProps> = Rea
           renderOrder={7}
           raycast={() => null}
         />
+
+        {/* -Y Opposing Jet Cone */}
         <mesh
           geometry={JET_UNIT_CONE_GEO}
           material={outerMat}
@@ -256,6 +287,8 @@ export const RelativisticJetCones3D: React.FC<RelativisticJetCones3DProps> = Rea
           renderOrder={7}
           raycast={() => null}
         />
+
+        {/* Subtle magnetic-pole hotspot glows for pulsars */}
         {polarMat && (
           <>
             <mesh
@@ -288,6 +321,8 @@ export const RelativisticJetCones3D: React.FC<RelativisticJetCones3DProps> = Rea
         </group>
       );
     }
+
+    // Black hole & SMBH jets align strictly along local ±Y perpendicular to accretion disk XZ plane
     return <group>{bipolarCones}</group>;
   }
 );

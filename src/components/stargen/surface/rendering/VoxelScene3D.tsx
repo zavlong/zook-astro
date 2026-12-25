@@ -7,21 +7,6 @@
 import React, { useMemo } from 'react';
 import { Canvas, ThreeEvent, useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { MeshBasicNodeMaterial } from 'three/webgpu';
-import {
-  clamp,
-  dot,
-  max,
-  mix,
-  normalWorld,
-  pow,
-  smoothstep,
-  texture,
-  uniform,
-  uv,
-  vec3,
-} from 'three/tsl';
-import { createWebGPURenderer } from '../../../../core/rendering/webgpuRenderer';
 import type { PlanetarySurfaceModel } from '../data/surfaceModelData';
 import type { AtmoSkyAndLighting, VoxelSubMode } from '../data/voxelData';
 import type { RenderedVoxelSector } from './voxelMeshBuilder';
@@ -31,6 +16,35 @@ import { VoxelForest3D } from './VoxelForest3D';
 import { getColonyCityLightConfig } from '../../rendering/cityLightsTextureGen';
 import type { ColonyDesignation } from '../../../../core/generation/empireGen';
 
+const CITY_LIGHTS_VERT = /* glsl */ `
+  varying vec2 vUv;
+  varying vec3 vNormalWorld;
+  void main() {
+    vUv = uv;
+    vNormalWorld = normalize(mat3(modelMatrix) * normal);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const CITY_LIGHTS_FRAG = /* glsl */ `
+  uniform sampler2D uCityMap;
+  uniform vec3 uLightDir;
+  uniform vec3 uCityColor;
+  uniform float uIntensity;
+  varying vec2 vUv;
+  varying vec3 vNormalWorld;
+  void main() {
+    float ndl = dot(normalize(vNormalWorld), normalize(uLightDir));
+    float nightMask = smoothstep(0.14, -0.20, ndl);
+    float raw = texture2D(uCityMap, vUv).r;
+    float cityMask = smoothstep(0.90 - uIntensity * 0.76, 0.99, raw);
+    float core = pow(max(1e-4, cityMask), 2.2);
+    vec3 col = mix(uCityColor, vec3(1.0, 0.97, 0.91), core * 0.62);
+    float glow = (cityMask * 1.15 + core * 0.95) * nightMask;
+    gl_FragColor = vec4(col * glow, clamp(glow, 0.0, 1.0));
+  }
+`;
+
 const GlobeCityLightsShell: React.FC<{
   radius: number;
   cityMap: THREE.DataTexture;
@@ -39,26 +53,19 @@ const GlobeCityLightsShell: React.FC<{
 }> = ({ radius, cityMap, designation, empireColor }) => {
   const mat = useMemo(() => {
     const cfg = getColonyCityLightConfig(designation, empireColor);
-    const uLightDir = uniform(new THREE.Vector3(110, 84, 90).normalize());
-    const uCityColor = uniform(new THREE.Color(cfg.rgb[0], cfg.rgb[1], cfg.rgb[2]));
-    const uIntensity = uniform(cfg.intensity);
-
-    const ndl = dot(normalWorld.normalize(), uLightDir.normalize());
-    const nightMask = smoothstep(0.14, -0.20, ndl);
-    const raw = texture(cityMap, uv()).r;
-    const cityMask = smoothstep(uIntensity.mul(-0.76).add(0.90), 0.99, raw);
-    const core = pow(max(1e-4, cityMask), 2.2);
-    const col = mix(uCityColor, vec3(1.0, 0.97, 0.91), core.mul(0.62));
-    const glow = cityMask.mul(1.15).add(core.mul(0.95)).mul(nightMask);
-
-    const m = new MeshBasicNodeMaterial({
+    return new THREE.ShaderMaterial({
+      vertexShader: CITY_LIGHTS_VERT,
+      fragmentShader: CITY_LIGHTS_FRAG,
+      uniforms: {
+        uCityMap: { value: cityMap },
+        uLightDir: { value: new THREE.Vector3(110, 84, 90).normalize() },
+        uCityColor: { value: new THREE.Color(cfg.rgb[0], cfg.rgb[1], cfg.rgb[2]) },
+        uIntensity: { value: cfg.intensity },
+      },
       transparent: true,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
-    m.colorNode = col.mul(glow);
-    m.opacityNode = clamp(glow, 0.0, 1.0);
-    return m;
   }, [cityMap, designation, empireColor]);
 
   React.useEffect(() => () => mat.dispose(), [mat]);
@@ -221,7 +228,7 @@ export const VoxelScene3D: React.FC<VoxelScene3DProps> = ({
       key={`${subMode}`}
       camera={{ position: [camDist * 0.72, camDist * 0.44, camDist * 0.72], fov: 45, near: 0.2, far: 1600 }}
       dpr={[1, 2]}
-      gl={createWebGPURenderer()}
+      gl={{ antialias: true, powerPreference: 'high-performance' }}
     >
       <PlanetarySkyDome
         surfaceModel={surfaceModel}

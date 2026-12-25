@@ -11,7 +11,6 @@ import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import type { ColonyDesignation, SectorEmpire } from '../../../core/generation/empireGen';
-import { createWebGPURenderer } from '../../../core/rendering/webgpuRenderer';
 import { OrbitalStationShowcaseModel } from './OrbitalStation3D';
 import { deriveStationVisualProfile } from './stationArchitectureProfile';
 
@@ -93,7 +92,7 @@ export const StationPreview3D: React.FC<StationPreview3DProps> = React.memo(
             fov: 36,
           }}
           dpr={[1, 2]}
-          gl={createWebGPURenderer({ antialias: true, alpha: true })}
+          gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
         >
           <BackdropStars seed={seed} />
           <OrbitalStationShowcaseModel

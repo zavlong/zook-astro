@@ -50,11 +50,11 @@ const MAX_CACHE_ENTRIES = 160;
 
 const textureCache = new Map<string, OrreryBodyTexturePack>();
 
-/** Shared 1×1 neutral sRGB albedo texture bound before staggered texture baking completes. */
+/** Shared 1×1 neutral albedo texture bound before staggered texture baking completes. */
 export const DUMMY_ALBEDO_TEXTURE = (() => {
   const data = new Uint8Array([128, 128, 128, 255]);
   const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.colorSpace = THREE.NoColorSpace;
   tex.needsUpdate = true;
   return tex;
 })();
@@ -299,9 +299,9 @@ export function getOrCreateOrreryBodyTexturePack(
     }
   }
 
-  // Mark albedoMap as sRGB so WebGPU/TSL converts bytes to linear working space automatically.
+  // Keep albedoMap in NoColorSpace so WebGL2 ShaderMaterial reads sRGB bytes directly without double-darkening.
   const albedoMap = new THREE.DataTexture(albedoBuf, width, height, THREE.RGBAFormat);
-  albedoMap.colorSpace = THREE.SRGBColorSpace;
+  albedoMap.colorSpace = THREE.NoColorSpace;
   albedoMap.flipY = true;
   albedoMap.wrapS = THREE.RepeatWrapping;
   albedoMap.wrapT = THREE.ClampToEdgeWrapping;
