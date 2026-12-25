@@ -8,6 +8,7 @@
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite",
+    "local": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
     "generate:textures": "node scripts/generate-biome-textures.cjs",

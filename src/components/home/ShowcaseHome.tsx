@@ -2,10 +2,7 @@ import React, { useRef, useEffect, useState } from 'react';
 import * as THREE from 'three';
 import { ActiveAppMode } from '../../types/astrophysics';
 import {
-  Rocket,
-  Wrench,
   Activity,
-  Globe,
   Sun,
   Layers,
   Sparkles,
@@ -24,10 +21,7 @@ interface Props {
 
 export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
   const mainCanvasRef = useRef<HTMLDivElement>(null);
-  const sectorMiniCanvasRef = useRef<HTMLDivElement>(null);
-  const architectMiniCanvasRef = useRef<HTMLDivElement>(null);
 
-  const [hoveredCard, setHoveredCard] = useState<'sector' | 'architect' | null>(null);
   const [isAudioMuted, setIsAudioMuted] = useState<boolean>(true);
   const [activeTab, setActiveTab] = useState<'overview' | 'instruments' | 'specs'>('overview');
 
@@ -507,152 +501,6 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
     };
   }, []);
 
-  // 2. Mini Live 3D Preview: 3D Sector Simulator (Raymarched Star & Orbiting Planet)
-  useEffect(() => {
-    const container = sectorMiniCanvasRef.current;
-    if (!container) return;
-
-    const w = container.clientWidth;
-    const h = container.clientHeight;
-
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 100);
-    camera.position.set(0, 8, 22);
-
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setSize(w, h);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    container.appendChild(renderer.domElement);
-
-    // Star
-    const starGeo = new THREE.SphereGeometry(3.6, 32, 32);
-    const starMat = new THREE.MeshBasicMaterial({ color: 0xfff099 });
-    const star = new THREE.Mesh(starGeo, starMat);
-    scene.add(star);
-
-    // Corona halo
-    const haloGeo = new THREE.SphereGeometry(4.8, 32, 32);
-    const haloMat = new THREE.MeshBasicMaterial({
-      color: 0xffaa00,
-      transparent: true,
-      opacity: 0.35,
-      blending: THREE.AdditiveBlending
-    });
-    const halo = new THREE.Mesh(haloGeo, haloMat);
-    scene.add(halo);
-
-    // Orbit Ring
-    const orbitGeo = new THREE.RingGeometry(11.8, 12.0, 64);
-    const orbitMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide, transparent: true, opacity: 0.3 });
-    const orbitRing = new THREE.Mesh(orbitGeo, orbitMat);
-    orbitRing.rotation.x = Math.PI / 2;
-    scene.add(orbitRing);
-
-    // Orbiting Planet
-    const planet = new THREE.Mesh(
-      new THREE.SphereGeometry(1.2, 24, 24),
-      new THREE.MeshStandardMaterial({ color: 0x22d3ee, roughness: 0.6, metalness: 0.2 })
-    );
-    scene.add(planet);
-
-    const light = new THREE.PointLight(0xfff5cc, 2.5, 50);
-    scene.add(light);
-    scene.add(new THREE.AmbientLight(0xffffff, 0.2));
-
-    let animId = 0;
-    let t = 0;
-    const animate = () => {
-      animId = requestAnimationFrame(animate);
-      t += 0.02;
-      planet.position.x = Math.cos(t) * 12;
-      planet.position.z = Math.sin(t) * 12;
-      star.rotation.y = t * 0.5;
-      camera.lookAt(0, 0, 0);
-      renderer.render(scene, camera);
-    };
-    animate();
-
-    return () => {
-      cancelAnimationFrame(animId);
-      if (renderer.domElement && container.contains(renderer.domElement)) {
-        container.removeChild(renderer.domElement);
-      }
-      renderer.dispose();
-    };
-  }, []);
-
-  // 3. Mini Live 3D Preview: 3D Astro-Architect (Galactic Hyperlane Cluster)
-  useEffect(() => {
-    const container = architectMiniCanvasRef.current;
-    if (!container) return;
-
-    const w = container.clientWidth;
-    const h = container.clientHeight;
-
-    const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(45, w / h, 0.1, 100);
-    camera.position.set(0, 10, 22);
-
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setSize(w, h);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    container.appendChild(renderer.domElement);
-
-    const clusterGroup = new THREE.Group();
-    scene.add(clusterGroup);
-
-    // Nodes
-    const nodes = [
-      { x: 0, y: 0, z: 0, col: 0xf59e0b, size: 2.2 },
-      { x: -7, y: 2, z: 4, col: 0x38bdf8, size: 1.4 },
-      { x: 6, y: -2, z: 5, col: 0x10b981, size: 1.6 },
-      { x: 5, y: 3, z: -6, col: 0xa855f7, size: 1.5 },
-      { x: -6, y: -2, z: -5, col: 0xf43f5e, size: 1.3 },
-    ];
-
-    nodes.forEach(n => {
-      const mesh = new THREE.Mesh(
-        new THREE.SphereGeometry(n.size, 16, 16),
-        new THREE.MeshBasicMaterial({ color: n.col })
-      );
-      mesh.position.set(n.x, n.y, n.z);
-      clusterGroup.add(mesh);
-    });
-
-    // Hyperlanes
-    const lines = [
-      [0, 1], [0, 2], [0, 3], [0, 4], [1, 4], [2, 3]
-    ];
-    lines.forEach(([a, b]) => {
-      const geom = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(nodes[a].x, nodes[a].y, nodes[a].z),
-        new THREE.Vector3(nodes[b].x, nodes[b].y, nodes[b].z)
-      ]);
-      const mat = new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.5 });
-      clusterGroup.add(new THREE.Line(geom, mat));
-    });
-
-    let animId = 0;
-    let t = 0;
-    const animate = () => {
-      animId = requestAnimationFrame(animate);
-      t += 0.015;
-      clusterGroup.rotation.y = t * 0.6;
-      clusterGroup.rotation.x = Math.sin(t * 0.4) * 0.2;
-      camera.lookAt(0, 0, 0);
-      renderer.render(scene, camera);
-    };
-    animate();
-
-    return () => {
-      cancelAnimationFrame(animId);
-      if (renderer.domElement && container.contains(renderer.domElement)) {
-        container.removeChild(renderer.domElement);
-      }
-      renderer.dispose();
-    };
-  }, []);
-
   // Celestial Generative Ambient Soundscape Engine (Web Audio API)
   const toggleAmbientAudio = () => {
     if (isAudioMuted) {
@@ -866,7 +714,7 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
         {/* Observatory Mission Sub-heading */}
         <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-slate-900/90 border border-slate-700/80 text-slate-300 font-mono text-xs mb-4 backdrop-blur-md shadow-inner">
           <Radio className="w-3.5 h-3.5 text-cyan-400 animate-pulse" />
-          <span className="tracking-wide">MISSION CONTROL // DUAL DIGITAL ASTROPHYSICS DOMAINS</span>
+          <span className="tracking-wide">MISSION CONTROL // PROCEDURAL ASTROPHYSICS SUITE</span>
         </div>
 
         {/* Cinematic Headline */}
@@ -878,132 +726,10 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
         </h1>
 
         <p className="max-w-2xl text-slate-400 text-xs sm:text-sm leading-relaxed mb-6 font-sans font-normal">
-          Designed after real NASA deep-space observatories and citizen astrophysics initiatives. 
-          Step into relativistic circumstellar evolution or construct custom 3D star clusters and Stellaris mod initializers.
+          Generate full spiral galaxies, explore dense 3D sectors and civilizations, model unary to quadruple star systems, and descend onto living voxel worlds.
         </p>
 
-        {/* Sensational Living Dual Portal Cards */}
-        <div className="w-full grid grid-cols-1 md:grid-cols-2 gap-6 max-w-5xl mb-8">
-          {/* PORTAL CARD 1: 3D SECTOR SIMULATOR */}
-          <div
-            onMouseEnter={() => setHoveredCard('sector')}
-            onMouseLeave={() => setHoveredCard(null)}
-            className={`group relative rounded-2xl bg-gradient-to-b from-slate-900/90 via-slate-950/95 to-[#040711] border transition-all duration-300 flex flex-col justify-between text-left backdrop-blur-xl shadow-2xl overflow-hidden ${
-              hoveredCard === 'sector'
-                ? 'border-cyan-400 shadow-cyan-500/20 scale-[1.015]'
-                : 'border-slate-800/80 hover:border-cyan-500/50'
-            }`}
-          >
-            {/* Top Interactive Mini 3D Preview */}
-            <div className="w-full h-36 relative bg-gradient-to-b from-slate-950 to-slate-900/50 border-b border-slate-800/80 overflow-hidden">
-              <div ref={sectorMiniCanvasRef} className="w-full h-full" />
-              <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 px-2 py-0.5 rounded bg-black/70 backdrop-blur-sm border border-cyan-500/30 text-[10px] font-mono text-cyan-300">
-                <Sun className="w-3 h-3 text-amber-400 animate-spin-slow" />
-                <span>3D Circumstellar Raytracing Engine</span>
-              </div>
-              <div className="absolute bottom-2 right-2.5 text-[9px] font-mono text-slate-500">
-                LIVE 3D SIMULATION
-              </div>
-            </div>
-
-            {/* Card Content */}
-            <div className="p-5 flex-1 flex flex-col justify-between">
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-[10px] font-mono uppercase tracking-widest text-cyan-400 font-bold">
-                    DOMAIN 01 // OBSERVATORY
-                  </span>
-                  <Rocket className="w-4 h-4 text-cyan-400" />
-                </div>
-
-                <h2 className="text-xl font-extrabold text-white mb-1.5 group-hover:text-cyan-300 transition-colors">
-                  3D Sector Simulator
-                </h2>
-                <p className="text-slate-400 text-xs leading-relaxed mb-4">
-                  Deep circumstellar simulation with procedural raymarched sunspots, dynamic stellar evolution from main sequence to white dwarfs/black holes, habitable zone thermodynamics, and click-to-focus planetary orbits.
-                </p>
-
-                {/* Key Spec Pills */}
-                <div className="flex flex-wrap gap-1.5 mb-5 text-[10px] font-mono text-slate-300">
-                  <span className="px-2 py-0.5 rounded bg-slate-800/80 border border-slate-700/60">☀️ Dynamic Sunspots</span>
-                  <span className="px-2 py-0.5 rounded bg-slate-800/80 border border-slate-700/60">🪐 Habitable Zones</span>
-                  <span className="px-2 py-0.5 rounded bg-slate-800/80 border border-slate-700/60">⏳ Gravitational Warp</span>
-                  <span className="px-2 py-0.5 rounded bg-slate-800/80 border border-slate-700/60">📊 HR Diagram</span>
-                </div>
-              </div>
-
-              {/* Action Button */}
-              <button
-                onClick={() => onSelectApp('sector-3d')}
-                className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white font-mono text-xs font-bold tracking-wider uppercase transition-all shadow-lg shadow-cyan-600/30 flex items-center justify-center gap-2 group-hover:gap-3"
-              >
-                <span>Launch 3D Sector Simulator</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-
-          {/* PORTAL CARD 2: 3D ASTRO-ARCHITECT */}
-          <div
-            onMouseEnter={() => setHoveredCard('architect')}
-            onMouseLeave={() => setHoveredCard(null)}
-            className={`group relative rounded-2xl bg-gradient-to-b from-slate-900/90 via-slate-950/95 to-[#040711] border transition-all duration-300 flex flex-col justify-between text-left backdrop-blur-xl shadow-2xl overflow-hidden ${
-              hoveredCard === 'architect'
-                ? 'border-amber-400 shadow-amber-500/20 scale-[1.015]'
-                : 'border-slate-800/80 hover:border-amber-500/50'
-            }`}
-          >
-            {/* Top Interactive Mini 3D Preview */}
-            <div className="w-full h-36 relative bg-gradient-to-b from-slate-950 to-slate-900/50 border-b border-slate-800/80 overflow-hidden">
-              <div ref={architectMiniCanvasRef} className="w-full h-full" />
-              <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5 px-2 py-0.5 rounded bg-black/70 backdrop-blur-sm border border-amber-500/30 text-[10px] font-mono text-amber-300">
-                <Globe className="w-3 h-3 text-amber-400 animate-pulse" />
-                <span>3D Galactic Hyperlane Cartographer</span>
-              </div>
-              <div className="absolute bottom-2 right-2.5 text-[9px] font-mono text-slate-500">
-                INTERSTELLAR TOPOLOGY
-              </div>
-            </div>
-
-            {/* Card Content */}
-            <div className="p-5 flex-1 flex flex-col justify-between">
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-[10px] font-mono uppercase tracking-widest text-amber-400 font-bold">
-                    DOMAIN 02 // CARTOGRAPHER & MODDER
-                  </span>
-                  <Wrench className="w-4 h-4 text-amber-400" />
-                </div>
-
-                <h2 className="text-xl font-extrabold text-white mb-1.5 group-hover:text-amber-300 transition-colors">
-                  3D Astro-Architect
-                </h2>
-                <p className="text-slate-400 text-xs leading-relaxed mb-4">
-                  Full 3D interstellar cartographer with interactive hyperlanes, multi-star cluster dynamics (binary to sextuple systems), 4-tier celestial hierarchy editor (Stars → Planets → Moons → Sub-Moons), and Stellaris mod initializer script engine.
-                </p>
-
-                {/* Key Spec Pills */}
-                <div className="flex flex-wrap gap-1.5 mb-5 text-[10px] font-mono text-slate-300">
-                  <span className="px-2 py-0.5 rounded bg-slate-800/80 border border-slate-700/60">🌐 3D Hyperlanes</span>
-                  <span className="px-2 py-0.5 rounded bg-slate-800/80 border border-slate-700/60">🌳 4-Tier Hierarchy</span>
-                  <span className="px-2 py-0.5 rounded bg-slate-800/80 border border-slate-700/60">📜 Stellaris Exporter</span>
-                  <span className="px-2 py-0.5 rounded bg-slate-800/80 border border-slate-700/60">📐 Resizable Workspace</span>
-                </div>
-              </div>
-
-              {/* Action Button */}
-              <button
-                onClick={() => onSelectApp('astro-architect')}
-                className="w-full py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-500 hover:to-amber-600 text-white font-mono text-xs font-bold tracking-wider uppercase transition-all shadow-lg shadow-amber-600/30 flex items-center justify-center gap-2 group-hover:gap-3"
-              >
-                <span>Launch 3D Astro-Architect</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* PORTAL CARD 3: STEPS 1-6 ASTROPHYSICAL STARGEN WORKBENCH */}
+        {/* PRIMARY SUITE: GALAXY, SECTOR, STARGEN & SURFACE */}
         <div className="w-full max-w-5xl mb-8 rounded-2xl bg-gradient-to-r from-emerald-950/60 via-slate-900/90 to-sky-950/60 border border-emerald-500/40 hover:border-emerald-400 transition-all duration-300 p-5 flex flex-col md:flex-row items-center justify-between gap-5 text-left backdrop-blur-xl shadow-xl">
           <div className="flex-1">
             <div className="flex items-center gap-2 mb-1.5">

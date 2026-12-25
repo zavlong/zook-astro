@@ -13,12 +13,9 @@ import {
   RealisticStarSystemResult,
   STARGEN_BENCHMARK_PRESETS,
   StarGenParams,
-  convertRealisticToArchitectSystem,
   rollStep1,
   runRealisticGenerator,
 } from '../../core/generation/realisticStarGen';
-import { ArchitectSystem } from '../../types/architect';
-import { StarSystem } from '../../types/astrophysics';
 import { GenerationLoadingOverlay, yieldToMainThread } from '../ui/GenerationLoadingOverlay';
 import {
   SelectedMapEntity,
@@ -53,8 +50,6 @@ import { universeCache } from '../../core/storage/universeCache';
 import { PlanetarySurfaceTarget } from '../surface/PlanetarySurfaceApp';
 
 interface RealisticStarGenAppProps {
-  onOpenInArchitect: (archSystem: ArchitectSystem) => void;
-  onInspectInSector3D?: (starSystem: StarSystem) => void;
   initialParams?: StarGenParams | null;
   onBackToSectorHex?: () => void;
   showUI?: boolean;
@@ -63,8 +58,6 @@ interface RealisticStarGenAppProps {
 }
 
 export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
-  onOpenInArchitect,
-  onInspectInSector3D,
   initialParams,
   onBackToSectorHex,
   showUI = false,
@@ -1053,13 +1046,6 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
     handleParamChange(newLogM, p.age, p.feh, p.forcedMult, false);
   };
 
-  const sendZoneToArchitect = (zoneIdx: number) => {
-    if (!systemResult) return;
-    const archSys = convertRealisticToArchitectSystem(systemResult, zoneIdx);
-    onOpenInArchitect(archSys);
-  };
-
-
   return (
     <div className={`w-full h-full ${showUI ? 'overflow-y-auto p-3 gap-3' : 'overflow-hidden p-0 gap-0'} bg-[#060911] text-slate-100 custom-scrollbar flex flex-col relative`}>
       {isGeneratingSystem && (
@@ -1086,9 +1072,6 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
         onOpenSystemEditor={() => setShowSystemEditorModal(true)}
         onOpenPreProgramModal={() => setShowPreProgramModal(true)}
         customStellarConfig={customStellarConfig}
-        onInspectInSector3D={onInspectInSector3D}
-        onSendZoneToArchitect={sendZoneToArchitect}
-        onOpenInArchitect={onOpenInArchitect}
         onOpenJsonModal={() => setShowJsonModal(true)}
         logMass={logMass}
         age={age}
@@ -1231,7 +1214,6 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
               handleTrackBody={handleTrackBody}
               getPlanetClaimInfo={getPlanetClaimInfo}
               currentEmpire={currentEmpire}
-              sendZoneToArchitect={sendZoneToArchitect}
             />
           ) : (
             <SystemOrreryView

@@ -3,7 +3,6 @@ import { createPortal } from 'react-dom';
 import {
   Map as MapIcon,
   Globe,
-  Eye,
   Layers,
   Download,
   Play,
@@ -11,7 +10,6 @@ import {
   RotateCcw,
   Hexagon,
   Sprout,
-  Sparkles,
   Maximize2,
   Minimize2,
   Box,
@@ -44,7 +42,6 @@ import {
   PixelBiomePlanetContext,
 } from './pixelBiomeBackup';
 import { LocalTileTerrainView } from './LocalTileTerrainView';
-import { FirstPersonSurfaceView } from './FirstPersonSurfaceView';
 import { VoxelSurfaceView } from './VoxelSurfaceView';
 import {
   drawEquirectangularMapCanvas,
@@ -53,8 +50,6 @@ import {
 import { SurfaceTelemetryFooter } from './ui/SurfaceTelemetryFooter';
 import { PlanetaryChemistrySection } from './PlanetaryChemistrySection';
 import { SurfaceEcosystemPanel } from './SurfaceEcosystemPanel';
-import { AiImageGenModal, AiImageTarget } from '../modals/AiImageGenModal';
-import { SpecimenSpecies } from '../../../core/data/botanicalSpecimenData';
 import { generatePlantEcosystem } from '../../../core/xenobiology/floraGen';
 import { generateFungiEcosystem } from '../../../core/xenobiology/fungiGen';
 import { resolveHostStarForBody } from '../../../core/generation/realisticStarGen';
@@ -70,7 +65,7 @@ interface PlanetarySurfaceExplorerProps {
 }
 
 type MapLayer = SurfaceMapLayerType;
-type DisplayMode = 'map' | 'globe' | 'voxel' | 'terrain' | 'horizon';
+type DisplayMode = 'map' | 'globe' | 'voxel' | 'terrain';
 
 export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> = ({
   planet,
@@ -89,7 +84,6 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
   const [showGrid, setShowGrid] = useState<boolean>(false);
   const [showTileGrid, setShowTileGrid] = useState<boolean>(false);
   const [showEcosystemPanel, setShowEcosystemPanel] = useState<boolean>(false);
-  const [aiGenTarget, setAiGenTarget] = useState<AiImageTarget | null>(null);
 
   // Interactive 3D Globe Rotation State
   const [globeYaw, setGlobeYaw] = useState<number>(0);
@@ -198,8 +192,8 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
     };
   }, [planet, moon, zone, stars, surfaceModel]);
 
-  // Lazily build Goldberg hex grid ONLY when Hex Tiles overlay or 3D Tile Terrain/Horizon view is active
-  const needsGoldbergGrid = showTileGrid || displayMode === 'terrain' || displayMode === 'horizon';
+  // Lazily build Goldberg hex grid ONLY when Hex Tiles overlay or 3D Tile Terrain view is active
+  const needsGoldbergGrid = showTileGrid || displayMode === 'terrain';
   useEffect(() => {
     if (!needsGoldbergGrid || !surfaceModel || goldbergGrid) return;
     const rafId = requestAnimationFrame(() => {
@@ -331,7 +325,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
         featureName: 'Planetary Surface',
       };
     }
-    if ((showTileGrid || displayMode === 'terrain' || displayMode === 'horizon') && activeInspectedTile) {
+    if ((showTileGrid || displayMode === 'terrain') && activeInspectedTile) {
       const t = activeInspectedTile;
       return {
         lat: t.centerLat,
@@ -366,52 +360,6 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
     }
     return basePoint;
   }, [surfaceModel, planet, moon, hoverCoords, selectedCoords, showTileGrid, displayMode, activeInspectedTile, pixelBiomeBuffer, pixelBiomeContext]);
-
-  const handleOpenSurfaceAiGen = () => {
-    const isTidallyLocked = moon
-      ? Boolean(moon.periodDays && moon.periodDays <= 5)
-      : Boolean(planet.spinState?.toLowerCase().includes('lock') || planet.rotationHours > 1000);
-    let timeOfDay = 'midday';
-    if (timeOfDayDeg >= 315 || timeOfDayDeg < 45) timeOfDay = 'sunrise';
-    else if (timeOfDayDeg >= 45 && timeOfDayDeg < 135) timeOfDay = 'noon';
-    else if (timeOfDayDeg >= 135 && timeOfDayDeg < 225) timeOfDay = 'sunset';
-    else timeOfDay = 'night';
-
-    const planetName = moon ? `Moon ${moon.name} of ${planet.planetClass}` : planet.planetClass;
-
-    setAiGenTarget({
-      type: 'surface',
-      planetName,
-      planetClass: moon ? moon.moonClass : planet.planetClass,
-      biomeName: showTileGrid && selectedTile ? selectedTile.biomeName : currentTelemetry.biome || 'Planetary Terrain',
-      secondaryBiomeName: selectedTile?.secondaryBiomeName || undefined,
-      elevationMeters: currentTelemetry.elevationMeters,
-      temperatureK: currentTelemetry.temperatureK,
-      pressureBar: currentTelemetry.pressureBar,
-      solventKey: surfaceModel?.seaPalette?.solventKey || (moon ? moon.hydrosphere?.solvent : planet.hydrosphere?.solvent) || 'H2O',
-      liquidCoveragePct: surfaceModel?.hasLiquid ? 70 : 0,
-      cloudCoveragePct: Math.round((showTileGrid ? (selectedTile?.cloudCover ?? (surfaceModel?.cloudOpacity ?? 0)) : (surfaceModel?.cloudOpacity ?? 0)) * 100),
-      hasBiosphere: Boolean(surfaceModel?.hasBiosphere),
-      biosphereSummary: (moon ? moon.hydrosphere?.biosphere : planet.hydrosphere?.biosphere) || undefined,
-      hostStarTeff,
-      starColorHex: stars[0]?.colorHex || '#fff4e6',
-      timeOfDay,
-      isTidallyLocked,
-    });
-  };
-
-  const handleOpenSpeciesAiGen = (species: SpecimenSpecies) => {
-    const planetName = moon ? `Moon ${moon.name} of ${planet.planetClass}` : planet.planetClass;
-    setAiGenTarget({
-      type: 'species',
-      species,
-      planetName,
-      starTeff: hostStarTeff,
-      gravityG: moon ? moon.gravityG : planet.gravityG,
-      pressureBar: moon ? moon.pressureBar : planet.pressureBar,
-      solventKey: surfaceModel?.seaPalette?.solventKey || (moon ? moon.hydrosphere?.solvent : planet.hydrosphere?.solvent) || 'H2O',
-    });
-  };
 
   const isBlankSurfaceLayer = Boolean(
     surfaceModel?.isNoSurface &&
@@ -637,30 +585,6 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
           >
             <Hexagon className="w-3.5 h-3.5" />
             3D Tile Terrain
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setDisplayMode('horizon')}
-            className={`px-3 py-1.5 rounded-lg border font-bold flex items-center gap-1.5 transition cursor-pointer ${
-              displayMode === 'horizon'
-                ? 'bg-amber-950/80 border-amber-500 text-amber-200'
-                : 'bg-slate-900 border-slate-700 text-slate-400 hover:text-slate-200'
-            }`}
-            title="Explore the active Goldberg Tile in a real-time 3D First-Person Surface View (WASD + Mouse Look)"
-          >
-            <Eye className="w-3.5 h-3.5" />
-            First-Person View
-          </button>
-
-          <button
-            type="button"
-            onClick={handleOpenSurfaceAiGen}
-            className="px-3 py-1.5 rounded-lg border border-sky-500/60 bg-gradient-to-r from-sky-950/80 via-indigo-950/80 to-purple-950/80 text-sky-200 hover:text-white font-bold flex items-center gap-1.5 transition cursor-pointer shadow-md shadow-sky-950/40 hover:brightness-110"
-            title="Generate a photorealistic landscape image of this planetary surface with Google Imagen 3"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-amber-300 animate-pulse" />
-            AI Surface Art
           </button>
 
           <button
@@ -1050,32 +974,9 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
             isFullscreen={isFullscreen}
             onToggleFullscreen={toggleFullscreen}
           />
-        ) : displayMode === 'horizon' && selectedTile && goldbergGrid ? (
-          <FirstPersonSurfaceView
-            surfaceModel={surfaceModel}
-            goldbergGrid={goldbergGrid}
-            activeTile={selectedTile}
-            planet={planet}
-            moon={moon}
-            timeOfDayDeg={timeOfDayDeg}
-            onChangeTimeOfDay={setTimeOfDayDeg}
-            onSelectTile={(nextTile) =>
-              React.startTransition(() => {
-                setSelectedCoords({
-                  lat: Math.round(nextTile.centerLat),
-                  lon: Math.round(nextTile.centerLon),
-                });
-              })
-            }
-            onSwitchToBlockView={() => setDisplayMode('terrain')}
-            onToggleFlora={() => setShowEcosystemPanel(prev => !prev)}
-            isFloraOpen={showEcosystemPanel}
-            isFullscreen={isFullscreen}
-            onToggleFullscreen={toggleFullscreen}
-          />
         ) : (
           <div className="p-8 text-center text-slate-400 font-mono text-xs">
-            Preparing 3D Terrain & Horizon Vista...
+            Preparing 3D Terrain...
           </div>
         )}
       </div>
@@ -1119,7 +1020,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
           isNoSurface={Boolean(surfaceModel?.isNoSurface)}
           isMoltenWorld={Boolean(surfaceModel?.isMoltenWorld)}
           cloudPct={Math.round(
-            (showTileGrid || displayMode === 'terrain' || displayMode === 'horizon'
+            (showTileGrid || displayMode === 'terrain'
               ? activeInspectedTile?.cloudCover ?? (surfaceModel?.cloudOpacity ?? 0)
               : surfaceModel?.cloudOpacity ?? 0) * 100
           )}
@@ -1132,11 +1033,9 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
           ecosystem={ecosystem}
           fungiEcosystem={fungiEcosystem}
           activeTile={selectedTile}
-          isTileView={displayMode === 'terrain' || displayMode === 'horizon'}
+          isTileView={displayMode === 'terrain'}
           isOpen={showEcosystemPanel}
           onClose={() => setShowEcosystemPanel(false)}
-          onGenerateAiImage={handleOpenSpeciesAiGen}
-          onGenerateAiSurface={handleOpenSurfaceAiGen}
         />
       )}
 
@@ -1144,13 +1043,6 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
       {!isFullscreen && surfaceModel && (
         <PlanetaryChemistrySection planet={planet} moon={moon} surfaceModel={surfaceModel} />
       )}
-
-      {/* AI Image Generation Modal (Google Imagen 3) */}
-      <AiImageGenModal
-        target={aiGenTarget}
-        isOpen={Boolean(aiGenTarget)}
-        onClose={() => setAiGenTarget(null)}
-      />
     </div>
   );
 };

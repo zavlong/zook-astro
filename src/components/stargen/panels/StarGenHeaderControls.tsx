@@ -3,8 +3,6 @@ import {
   Sparkles,
   RefreshCw,
   Code,
-  Rocket,
-  Wrench,
   Star,
   Lock,
   Edit3,
@@ -13,11 +11,7 @@ import {
   CustomStellarConfig,
   RealisticStarSystemResult,
   STARGEN_BENCHMARK_PRESETS,
-  convertRealisticToArchitectSystem,
-  convertRealisticToSectorStarSystem,
 } from '../../../core/generation/realisticStarGen';
-import { ArchitectSystem } from '../../../types/architect';
-import { StarSystem } from '../../../types/astrophysics';
 import { SectorEmpire } from '../../../core/generation/empireGen';
 
 export interface StarGenHeaderControlsProps {
@@ -34,9 +28,6 @@ export interface StarGenHeaderControlsProps {
   onOpenSystemEditor: () => void;
   onOpenPreProgramModal: () => void;
   customStellarConfig?: CustomStellarConfig | null;
-  onInspectInSector3D?: (starSystem: StarSystem) => void;
-  onSendZoneToArchitect?: (zoneIdx: number) => void;
-  onOpenInArchitect?: (archSystem: ArchitectSystem) => void;
   onOpenJsonModal: () => void;
   // Param controls & sliders
   logMass: number;
@@ -68,9 +59,6 @@ export const StarGenHeaderControls: React.FC<StarGenHeaderControlsProps> = React
   onOpenSystemEditor,
   onOpenPreProgramModal,
   customStellarConfig,
-  onInspectInSector3D,
-  onSendZoneToArchitect,
-  onOpenInArchitect,
   onOpenJsonModal,
   logMass,
   age,
@@ -259,40 +247,6 @@ export const StarGenHeaderControls: React.FC<StarGenHeaderControlsProps> = React
                 ? `Custom Stars (${customStellarConfig.nStars}★)`
                 : 'Custom Stars'}
             </button>
-            {systemResult && systemResult.zones.length > 0 && (
-              <>
-                {onInspectInSector3D && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onInspectInSector3D(
-                        convertRealisticToSectorStarSystem(systemResult, 0)
-                      )
-                    }
-                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-950/80 hover:bg-emerald-900 text-emerald-200 border border-emerald-700 flex items-center gap-1.5 cursor-pointer transition"
-                  >
-                    <Rocket className="w-3.5 h-3.5 text-emerald-400" />
-                    Send to Sector Sim
-                  </button>
-                )}
-                {(onSendZoneToArchitect || onOpenInArchitect) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (onSendZoneToArchitect) {
-                        onSendZoneToArchitect(0);
-                      } else if (onOpenInArchitect && systemResult) {
-                        onOpenInArchitect(convertRealisticToArchitectSystem(systemResult, 0));
-                      }
-                    }}
-                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-950/80 hover:bg-amber-900 text-amber-200 border border-amber-700 flex items-center gap-1.5 cursor-pointer transition"
-                  >
-                    <Wrench className="w-3.5 h-3.5 text-amber-400" />
-                    3D Architect
-                  </button>
-                )}
-              </>
-            )}
             <button
               type="button"
               onClick={onOpenJsonModal}

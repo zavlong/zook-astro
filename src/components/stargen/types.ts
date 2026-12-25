@@ -32,8 +32,7 @@ export type {
 export { STARGEN_BENCHMARK_PRESETS };
 
 export interface RealisticStarGenAppProps {
-  onOpenInArchitect: (archSystem: ArchitectSystem) => void;
-  onInspectInSector3D?: (starSystem: StarSystem) => void;
+  initialParams?: unknown;
 }
 
 export type SelectedMapEntity =

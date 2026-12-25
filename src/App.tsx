@@ -1,25 +1,15 @@
-import React, { useState, useEffect, useCallback, Suspense } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import {
-  FilterCategory,
-  SectorConfiguration,
-  StarSystem,
   ActiveAppMode,
 } from './types/astrophysics';
-import { ArchitectSystem } from './types/architect';
-import { generateSectorStars } from './core/generation/sector';
-import { calculateStellarEvolution } from './core/astrophysics/evolution';
-import { getStarColorRGB } from './core/astrophysics/colors';
 import { Header } from './components/ui/Header';
-import { SectorControls } from './components/ui/SectorControls';
-import { StellarInspector } from './components/ui/StellarInspector';
-import { useResizableColumns } from './hooks/useResizableColumns';
 import { ShowcaseHome } from './components/home/ShowcaseHome';
 import type { StarGenParams } from './core/generation/realisticStarGen';
 import type { GalaxySectorHex } from './core/generation/galaxyGen';
 import type { SectorHexConfig } from './core/generation/sectorHex';
 import type { PlanetarySurfaceTarget } from './components/surface/PlanetarySurfaceApp';
-import { GenerationLoadingOverlay, yieldToMainThread } from './components/ui/GenerationLoadingOverlay';
+import { GenerationLoadingOverlay } from './components/ui/GenerationLoadingOverlay';
 import {
   AppErrorBoundary,
   lazyWithRetry,
@@ -38,14 +28,6 @@ function runViewTransition(cb: () => void): void {
   cb();
 }
 
-const SectorView3D = lazyWithRetry(
-  () => import('./components/canvas/SectorView3D').then((m) => ({ default: m.SectorView3D })),
-  'SectorView3D'
-);
-const AstroArchitectApp = lazyWithRetry(
-  () => import('./components/architect/AstroArchitectApp').then((m) => ({ default: m.AstroArchitectApp })),
-  'AstroArchitectApp'
-);
 const RealisticStarGenApp = lazyWithRetry(
   () => import('./components/stargen/RealisticStarGenApp').then((m) => ({ default: m.RealisticStarGenApp })),
   'RealisticStarGenApp'
@@ -106,8 +88,6 @@ export const App: React.FC = () => {
 
   // Application mode starts at the sensational homepage showcase
   const [activeApp, setActiveApp] = useState<ActiveAppMode>('home');
-  const [architectInitialSystem, setArchitectInitialSystem] =
-    useState<ArchitectSystem | null>(null);
   const [starGenInitialParams, setStarGenInitialParams] =
     useState<StarGenParams | null>(null);
   const [sectorInitialConfig, setSectorInitialConfig] =
@@ -234,21 +214,6 @@ export const App: React.FC = () => {
     }
   };
 
-  const [config, setConfig] = useState<SectorConfiguration>({
-    starCount: 1000,
-    morphology: 'disk',
-    meanAgeGyr: 4.5,
-    ageSigmaGyr: 1.5,
-    metallicityDex: 0.0,
-    radiusLy: 120,
-    seed: 4289,
-  });
-
-  const [stars, setStars] = useState<StarSystem[]>([]);
-  const [selectedStar, setSelectedStar] = useState<StarSystem | null>(null);
-  const [selectedPlanetIndex, setSelectedPlanetIndex] = useState<number>(0);
-  const [activeFilter, setActiveFilter] = useState<FilterCategory>('all');
-
   // View level hotkeys: Page Up for higher view level (System -> Sector -> Galaxy), Page Down for lower view level
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -270,31 +235,12 @@ export const App: React.FC = () => {
         } else if (activeApp === 'stargen-lab') {
           e.preventDefault();
           handleBackFromStarGen();
-        } else if (activeApp === 'sector-3d') {
-          e.preventDefault();
-          handleBackToGalaxy();
-        } else if (activeApp === 'astro-architect') {
-          e.preventDefault();
-          setActiveApp('sector-hex');
         } else if (activeApp === 'home') {
           e.preventDefault();
           setActiveApp('galaxy-gen');
         }
       } else if (e.key === 'PageDown' || e.code === 'PageDown') {
-        if (activeApp === 'sector-3d') {
-          e.preventDefault();
-          if (selectedStar) {
-            setStarGenInitialParams({
-              sysMass: selectedStar.progenitorMass,
-              age: selectedStar.starState.ageGyr,
-              feh: selectedStar.metallicityDex ?? 0.0,
-              id: String(selectedStar.id),
-              name: selectedStar.name,
-              forcedMult: 'auto',
-            });
-            setActiveApp('stargen-lab');
-          }
-        } else if (activeApp === 'home') {
+        if (activeApp === 'home') {
           e.preventDefault();
           setActiveApp('galaxy-gen');
         }
@@ -303,92 +249,7 @@ export const App: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeApp, selectedStar]);
-
-  // Resizable 3-column layout hook for 3D Sector Sim
-  const { colWidths, mainContainerRef, startDrag, resetColWidths } = useResizableColumns();
-
-  const [isGenerating3DSector, setIsGenerating3DSector] = useState<boolean>(false);
-
-  // Sector Generation
-  const handleRegenerate = useCallback(async (currentConfig = config) => {
-    setIsGenerating3DSector(true);
-    await yieldToMainThread();
-    const generated = generateSectorStars(currentConfig);
-    setStars(generated);
-
-    // Default to a 1.0 M_sun Solar analog if present
-    const solAnalog = generated.find(
-      (s) =>
-        s.progenitorMass >= 0.98 &&
-        s.progenitorMass <= 1.05 &&
-        !s.starState.isRemnant
-    );
-    setSelectedStar(solAnalog || generated[0] || null);
-    setSelectedPlanetIndex(0);
-    setIsGenerating3DSector(false);
-  }, [config]);
-
-  // Synthesize the 1,000-star 3D sector on demand when entering the 3D Sector view
-  useEffect(() => {
-    if (activeApp === 'sector-3d' && stars.length === 0) {
-      void handleRegenerate(config);
-    }
-  }, [activeApp, stars.length, config, handleRegenerate]);
-
-  // Update seed
-  const handleNewSeed = () => {
-    const newSeed = Math.floor(Math.random() * 90000) + 1000;
-    const newConfig = { ...config, seed: newSeed };
-    setConfig(newConfig);
-    handleRegenerate(newConfig);
-  };
-
-  // Live timeline scrubbing
-  const handleScrubProgress = (progressPct: number) => {
-    if (!selectedStar) return;
-    const newStarState = calculateStellarEvolution(
-      selectedStar.progenitorMass,
-      progressPct
-    );
-    const newColorData = getStarColorRGB(newStarState.Teff, newStarState.phase);
-
-    const updatedStar: StarSystem = {
-      ...selectedStar,
-      progressPct,
-      starState: newStarState,
-      colorData: newColorData,
-    };
-
-    setSelectedStar(updatedStar);
-    setStars((prev) =>
-      prev.map((s) => (s.id === updatedStar.id ? updatedStar : s))
-    );
-  };
-
-  // Find random interesting target
-  const handleRandomTarget = () => {
-    if (stars.length === 0) return;
-    const interesting = stars.filter(
-      (s) =>
-        s.hasHZPlanet ||
-        s.colorData.cat === 'ob' ||
-        s.starState.isRemnant
-    );
-    const target =
-      interesting.length > 0
-        ? interesting[Math.floor(Math.random() * interesting.length)]
-        : stars[Math.floor(Math.random() * stars.length)];
-    setSelectedStar(target);
-    setSelectedPlanetIndex(0);
-  };
-
-  const morphologyLabels: Record<string, string> = {
-    disk: 'Thin Disk',
-    core: 'Globular Core',
-    cluster: 'Open Cluster',
-    halo: 'Galactic Halo',
-  };
+  }, [activeApp]);
 
   return (
     <div className={`h-screen w-screen flex flex-col ${showUI ? 'p-2 gap-2' : 'p-0 gap-0'} bg-[#03050c] overflow-hidden relative`}>
@@ -425,12 +286,6 @@ export const App: React.FC = () => {
       {/* Top Header Command Bar (Visible when UI is ON) */}
       {showUI && (
         <Header
-          stars={stars}
-          activeFilter={activeFilter}
-          onFilterChange={setActiveFilter}
-          onRandomTarget={handleRandomTarget}
-          starCount={config.starCount}
-          morphologyLabel={morphologyLabels[config.morphology] || 'Sector'}
           activeApp={activeApp}
           onSelectApp={setActiveApp}
         />
@@ -479,93 +334,6 @@ export const App: React.FC = () => {
               showUI={showUI}
             />
           </main>
-        ) : activeApp === 'sector-3d' ? (
-          <main
-            ref={mainContainerRef}
-            className="w-full flex-1 flex flex-row gap-0 min-h-0 relative overflow-hidden select-none"
-          >
-            {isGenerating3DSector && (
-              <GenerationLoadingOverlay
-                title={`Synthesizing 3D Sector (${morphologyLabels[config.morphology] || 'Sector'})`}
-                subtitle={`${config.starCount.toLocaleString()} Stellar Systems • Radius ${config.radiusLy} ly • Seed #${config.seed}`}
-                detail="Computing 3D spatial distribution, stellar evolution tracks, and habitable zones..."
-                accentColor="#38bdf8"
-              />
-            )}
-            {/* SEC-02: LEFT PANEL - Sector Controls */}
-            {showUI && (
-              <div
-                style={{ width: `${colWidths.left}%` }}
-                className="h-full flex flex-col min-w-[210px] flex-shrink-0"
-              >
-                <SectorControls
-                  config={config}
-                  onChangeConfig={(newCfg) => {
-                    setConfig(newCfg);
-                    handleRegenerate(newCfg);
-                  }}
-                  onRegenerate={() => handleRegenerate(config)}
-                  onNewSeed={handleNewSeed}
-                />
-              </div>
-            )}
-
-            {/* DRAGGABLE RESIZE DIVIDER 1 */}
-            {showUI && (
-              <div
-                onMouseDown={() => startDrag('left')}
-                onDoubleClick={resetColWidths}
-                title="Drag horizontally to resize Left & Center panels • Double-click to reset"
-                className="w-2 hover:w-2.5 h-full cursor-col-resize flex items-center justify-center group z-30 transition-all flex-shrink-0 px-0.5"
-              >
-                <div className="w-1 h-12 bg-slate-700/80 group-hover:bg-cyan-400 group-hover:h-20 group-hover:w-1.5 rounded-full transition-all shadow-sm" />
-              </div>
-            )}
-
-            {/* SEC-03: CENTER PANEL - 3D Three.js Interactive Sector Canvas */}
-            <section
-              style={{ width: showUI ? `${colWidths.center}%` : '100%' }}
-              className={`h-full flex-1 ${showUI ? 'rounded-xl glass-hud border border-slate-800/80' : 'rounded-none border-0'} flex flex-col relative overflow-hidden min-w-[240px]`}
-            >
-              <SectorView3D
-                stars={stars}
-                selectedStar={selectedStar}
-                onSelectStar={(s) => {
-                  setSelectedStar(s);
-                  setSelectedPlanetIndex(0);
-                }}
-                activeFilter={activeFilter}
-                radiusLy={config.radiusLy}
-              />
-            </section>
-
-            {/* DRAGGABLE RESIZE DIVIDER 2 */}
-            {showUI && (
-              <div
-                onMouseDown={() => startDrag('right')}
-                onDoubleClick={resetColWidths}
-                title="Drag horizontally to resize Center & Right panels • Double-click to reset"
-                className="w-2 hover:w-2.5 h-full cursor-col-resize flex items-center justify-center group z-30 transition-all flex-shrink-0 px-0.5"
-              >
-                <div className="w-1 h-12 bg-slate-700/80 group-hover:bg-cyan-400 group-hover:h-20 group-hover:w-1.5 rounded-full transition-all shadow-sm" />
-              </div>
-            )}
-
-            {/* SEC-04 through SEC-09: RIGHT PANEL - Deep Stellar & Planetary System Inspector */}
-            {showUI && (
-              <div
-                style={{ width: `${colWidths.right}%` }}
-                className="h-full flex flex-col min-w-[280px] flex-shrink-0"
-              >
-                <StellarInspector
-                  selectedStar={selectedStar}
-                  onScrubProgress={handleScrubProgress}
-                  selectedPlanetIndex={selectedPlanetIndex}
-                  onSelectPlanet={setSelectedPlanetIndex}
-                />
-              </div>
-            )}
-          </main>
         ) : activeApp === 'stargen-lab' || activeApp === 'surface-gen' ? (
           <main className={`w-full flex-1 min-h-0 relative ${showUI ? 'rounded-xl glass-hud border border-slate-800/80' : 'rounded-none border-0'}`}>
             <div
@@ -575,16 +343,6 @@ export const App: React.FC = () => {
               <RealisticStarGenApp
                 initialParams={starGenInitialParams}
                 onBackToSectorHex={handleBackFromStarGen}
-                onOpenInArchitect={(archSys) => {
-                  setArchitectInitialSystem(archSys);
-                  setActiveApp('astro-architect');
-                }}
-                onInspectInSector3D={(starSys) => {
-                  setStars((prev) => [starSys, ...prev.filter((s) => s.id !== starSys.id)]);
-                  setSelectedStar(starSys);
-                  setSelectedPlanetIndex(0);
-                  setActiveApp('sector-3d');
-                }}
                 showUI={showUI}
                 onOpenSurfaceGen={handleLaunchSurfaceGen}
                 isActive={activeApp === 'stargen-lab'}
@@ -605,13 +363,7 @@ export const App: React.FC = () => {
           </main>
         ) : (
           <main className={`w-full flex-1 min-h-0 relative ${showUI ? 'rounded-xl glass-hud border border-slate-800/80' : 'rounded-none border-0'}`}>
-            <AstroArchitectApp
-              onBackToSectorSim={() => setActiveApp('sector-3d')}
-              onGoHome={() => setActiveApp('home')}
-              initialSystem={architectInitialSystem}
-              onOpenStarGenLab={() => setActiveApp('stargen-lab')}
-              showUI={showUI}
-            />
+            <ShowcaseHome onSelectApp={setActiveApp} />
           </main>
         )}
       </Suspense>
