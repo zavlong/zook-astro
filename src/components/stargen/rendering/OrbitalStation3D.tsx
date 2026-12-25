@@ -24,6 +24,13 @@ import {
   deriveStationVisualProfile,
   type StationVisualProfile,
 } from './stationArchitectureProfile';
+import {
+  createStationAuraNodeMaterial,
+  createStationBiodomeNodeMaterial,
+  createStationHullNodeMaterial,
+  createStationSolarNodeMaterial,
+  createStationTrussNodeMaterial,
+} from './orbitalStationMaterials';
 
 export interface PlanetClaimInfo {
   empire: SectorEmpire;
@@ -51,214 +58,6 @@ export interface OrbitalStation3DProps {
   techTier?: number;
   techLevel?: number;
 }
-
-// ============================================================================
-// VIEW-SPACE STAR-LIT PROCEDURAL SHADERS (Zero Float32 Jitter on Tiny Scales)
-// ============================================================================
-
-const STATION_VERT = `
-  varying vec2 vUv;
-  varying vec3 vNormal;
-  varying vec3 vViewDir;
-
-  void main() {
-    vUv = uv;
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    vNormal = normalize(normalMatrix * normal);
-    vViewDir = normalize(-mvPos.xyz);
-    gl_Position = projectionMatrix * mvPos;
-  }
-`;
-
-const HULL_FRAG = `
-  uniform vec3 uBaseColor;
-  uniform vec3 uTrimColor;
-  uniform vec3 uLightDir;
-  uniform vec3 uLightColor;
-  uniform vec2 uPanelScale;
-  uniform float uStripeMask;
-  uniform float uHasWindows;
-  uniform float uWindowDensity;
-  uniform float uConduitGlow;
-  uniform float uFresnelBoost;
-  varying vec2 vUv;
-  varying vec3 vNormal;
-  varying vec3 vViewDir;
-
-  float hash21(vec2 p) {
-    p = fract(p * vec2(234.34, 435.345));
-    p += dot(p, p + 34.23);
-    return fract(p.x * p.y);
-  }
-
-  void main() {
-    vec3 N = normalize(vNormal);
-    vec3 V = normalize(vViewDir);
-    vec3 L = normalize(uLightDir);
-    vec3 H = normalize(L + V);
-
-    vec2 g = vUv * uPanelScale;
-    vec2 cell = floor(g);
-    vec2 f = fract(g);
-    float seamX = smoothstep(0.0, 0.055, f.x) * smoothstep(0.0, 0.055, 1.0 - f.x);
-    float seamY = smoothstep(0.0, 0.065, f.y) * smoothstep(0.0, 0.065, 1.0 - f.y);
-    float seam = mix(0.68, 1.0, seamX * seamY);
-    float tileTone = 0.90 + 0.16 * hash21(cell);
-
-    vec3 albedo = uBaseColor * tileTone * seam;
-
-    if (uStripeMask > 0.5) {
-      float stripe = smoothstep(0.42, 0.45, f.y) * (1.0 - smoothstep(0.55, 0.58, f.y));
-      float centerBand = smoothstep(0.40, 0.44, vUv.y) * (1.0 - smoothstep(0.56, 0.60, vUv.y));
-      albedo = mix(albedo, mix(uBaseColor, uTrimColor, 0.82) * seam, max(stripe * 0.45, centerBand * 0.85));
-    }
-
-    float ndl = max(0.0, dot(N, L));
-    float spec = pow(max(0.0, dot(N, H)), 42.0) * (0.48 + 0.25 * seam);
-    float rim = pow(1.0 - max(0.0, dot(N, V)), 3.0);
-    vec3 sunLight = mix(vec3(1.0), uLightColor, 0.85);
-    vec3 ambient = vec3(0.07, 0.095, 0.14) * mix(vec3(1.0), uLightColor, 0.35);
-    vec3 rimTint = mix(vec3(0.32, 0.48, 0.68), mix(uTrimColor, vec3(0.75, 0.94, 1.0), 0.55), uFresnelBoost * 0.7);
-    vec3 lit = albedo * (ambient + sunLight * ndl * 1.20) + mix(vec3(0.86, 0.93, 1.0), sunLight, 0.80) * spec + rimTint * rim * (0.20 + uFresnelBoost * 0.55);
-
-    if (uConduitGlow > 0.05) {
-      float seamLine = 1.0 - seamX * seamY;
-      float circuitGate = step(0.46, hash21(cell + vec2(9.1, 14.3)));
-      vec3 conduitCol = mix(uTrimColor, vec3(0.78, 0.95, 1.0), 0.58);
-      lit += conduitCol * seamLine * circuitGate * uConduitGlow * 0.62;
-    }
-
-    if (uHasWindows > 0.5) {
-      vec2 wg = vUv * vec2(uPanelScale.x * 3.0, 6.0);
-      vec2 wCell = floor(wg);
-      vec2 wf = fract(wg);
-      float rowMask = smoothstep(0.36, 0.42, vUv.y) * (1.0 - smoothstep(0.58, 0.64, vUv.y));
-      float winBox = step(0.28, wf.x) * step(wf.x, 0.72) * step(0.34, wf.y) * step(wf.y, 0.68);
-      float winThreshold = clamp(1.0 - uWindowDensity, 0.04, 0.90);
-      float winOn = step(winThreshold, hash21(wCell + vec2(17.1, 3.7)));
-      float win = winBox * winOn * rowMask;
-      vec3 winCol = mix(vec3(1.0, 0.88, 0.62), vec3(0.55, 0.90, 1.0), hash21(wCell + vec2(4.2, 9.8)));
-      float nightBoost = mix(1.25, 0.45, ndl);
-      lit += winCol * win * nightBoost * (0.72 + uWindowDensity * 0.42);
-    }
-
-    gl_FragColor = vec4(lit, 1.0);
-  }
-`;
-
-const FIELD_AURA_FRAG = `
-  uniform vec3 uColor;
-  varying vec3 vNormal;
-  varying vec3 vViewDir;
-
-  void main() {
-    float ndv = max(0.0, dot(normalize(vNormal), normalize(vViewDir)));
-    float rim = pow(1.0 - ndv, 2.6);
-    float alpha = clamp(rim * 0.34 + 0.03, 0.0, 0.42);
-    vec3 col = mix(uColor, vec3(0.84, 0.96, 1.0), rim * 0.48);
-    gl_FragColor = vec4(col * alpha, alpha);
-  }
-`;
-
-const SOLAR_FRAG = `
-  uniform vec3 uLightDir;
-  uniform vec3 uLightColor;
-  varying vec2 vUv;
-  varying vec3 vNormal;
-  varying vec3 vViewDir;
-
-  void main() {
-    vec3 N = normalize(vNormal);
-    vec3 V = normalize(vViewDir);
-    vec3 L = normalize(uLightDir);
-    if (dot(N, V) < 0.0) N = -N;
-    vec3 H = normalize(L + V);
-
-    vec2 g = vUv * vec2(12.0, 4.0);
-    vec2 f = fract(g);
-    float borderX = smoothstep(0.0, 0.05, f.x) * smoothstep(0.0, 0.05, 1.0 - f.x);
-    float borderY = smoothstep(0.0, 0.07, f.y) * smoothstep(0.0, 0.07, 1.0 - f.y);
-    float cellMask = borderX * borderY;
-
-    float subX = step(0.08, fract(f.x * 4.0));
-    float frame = step(0.03, vUv.x) * step(vUv.x, 0.97) * step(0.06, vUv.y) * step(vUv.y, 0.94);
-
-    vec3 deepCell = vec3(0.035, 0.095, 0.24);
-    vec3 brightCell = vec3(0.09, 0.22, 0.48);
-    vec3 gridCol = vec3(0.62, 0.72, 0.85);
-    vec3 base = mix(gridCol, mix(deepCell, brightCell, subX * 0.45 + 0.35), cellMask);
-    base = mix(vec3(0.20, 0.26, 0.36), base, frame);
-
-    float ndl = max(0.0, dot(N, L));
-    float spec = pow(max(0.0, dot(N, H)), 64.0) * 1.15;
-    vec3 rim = vec3(0.25, 0.58, 0.95) * pow(1.0 - max(0.0, dot(N, V)), 2.8) * 0.25;
-    vec3 sunLight = mix(vec3(1.0), uLightColor, 0.85);
-    vec3 col = base * (vec3(0.08, 0.11, 0.17) * mix(vec3(1.0), uLightColor, 0.30) + sunLight * ndl * 1.18) + mix(vec3(0.72, 0.90, 1.0), sunLight, 0.75) * spec + rim;
-
-    gl_FragColor = vec4(col, 1.0);
-  }
-`;
-
-const TRUSS_FRAG = `
-  uniform vec3 uLightDir;
-  uniform vec3 uLightColor;
-  varying vec2 vUv;
-  varying vec3 vNormal;
-  varying vec3 vViewDir;
-
-  void main() {
-    vec3 N = normalize(vNormal);
-    vec3 V = normalize(vViewDir);
-    vec3 L = normalize(uLightDir);
-    vec3 H = normalize(L + V);
-
-    float ribs = 0.84 + 0.16 * sin(vUv.y * 42.0);
-    vec3 base = vec3(0.20, 0.25, 0.33) * ribs;
-    float ndl = max(0.0, dot(N, L));
-    float spec = pow(max(0.0, dot(N, H)), 28.0) * 0.42;
-    float rim = pow(1.0 - max(0.0, dot(N, V)), 3.0) * 0.18;
-    vec3 sunLight = mix(vec3(1.0), uLightColor, 0.85);
-    vec3 col = base * (vec3(0.09, 0.11, 0.15) * mix(vec3(1.0), uLightColor, 0.30) + sunLight * ndl * 1.08) + mix(vec3(0.75, 0.84, 0.95), sunLight, 0.80) * spec + vec3(0.35, 0.46, 0.62) * rim;
-    gl_FragColor = vec4(col, 1.0);
-  }
-`;
-
-const BIODOME_FRAG = `
-  uniform vec3 uLightDir;
-  uniform vec3 uLightColor;
-  varying vec2 vUv;
-  varying vec3 vNormal;
-  varying vec3 vViewDir;
-
-  void main() {
-    vec3 N = normalize(vNormal);
-    vec3 V = normalize(vViewDir);
-    vec3 L = normalize(uLightDir);
-    vec3 H = normalize(L + V);
-
-    // Geodesic glass structural ribs
-    vec2 g = vUv * vec2(12.0, 6.0);
-    vec2 f = fract(g);
-    float ribU = smoothstep(0.0, 0.08, f.x) * smoothstep(0.0, 0.08, 1.0 - f.x);
-    float ribV = smoothstep(0.0, 0.10, f.y) * smoothstep(0.0, 0.10, 1.0 - f.y);
-    float glassPane = ribU * ribV;
-
-    // Lush illuminated hydroponic interior visible through curved glazing
-    float ndl = max(0.0, dot(N, L));
-    float ndv = max(0.0, dot(N, V));
-    vec3 foliage = mix(vec3(0.08, 0.38, 0.18), vec3(0.28, 0.78, 0.42), 0.35 + 0.65 * vUv.y);
-    vec3 growGlow = vec3(0.55, 0.95, 0.62) * mix(0.65, 0.25, ndl);
-    vec3 sunLight = mix(vec3(1.0), uLightColor, 0.82);
-    vec3 glass = foliage * (0.35 + sunLight * ndl * 0.95) + growGlow * 0.55;
-    vec3 frame = vec3(0.68, 0.74, 0.82) * (0.18 * mix(vec3(1.0), uLightColor, 0.30) + sunLight * ndl * 1.08);
-
-    vec3 col = mix(frame, glass, glassPane);
-    float spec = pow(max(0.0, dot(N, H)), 56.0) * 1.05 * glassPane;
-    float fresnel = pow(1.0 - ndv, 2.8) * 0.48;
-    col += mix(vec3(0.80, 0.96, 1.0), sunLight, 0.75) * (spec + fresnel * 0.45);
-    gl_FragColor = vec4(col, 1.0);
-  }
-`;
 
 // ============================================================================
 // MODULE-LEVEL SHARED PRIMITIVE GEOMETRIES (Zero Per-Instance Allocations)
@@ -368,52 +167,37 @@ function useStationMaterials(
       stripe: boolean,
       windows: boolean
     ) =>
-      new THREE.ShaderMaterial({
-        vertexShader: STATION_VERT,
-        fragmentShader: HULL_FRAG,
-        uniforms: {
-          uBaseColor: { value: new THREE.Color(baseHex) },
-          uTrimColor: { value: new THREE.Color(empireColor) },
-          uLightDir: { value: initLight.clone() },
-          uLightColor: { value: lightCol.clone() },
-          uPanelScale: { value: new THREE.Vector2(panelX, panelY) },
-          uStripeMask: { value: stripe ? 1.0 : 0.0 },
-          uHasWindows: { value: windows ? 1.0 : 0.0 },
-          uWindowDensity: { value: profile.windowDensity },
-          uConduitGlow: { value: profile.conduitGlow },
-          uFresnelBoost: { value: profile.fresnelBoost },
-        },
-        side: THREE.DoubleSide,
+      createStationHullNodeMaterial({
+        baseHex,
+        trimHex: empireColor,
+        lightDir: initLight,
+        lightColor: lightCol,
+        panelX,
+        panelY,
+        stripe,
+        windows,
+        windowDensity: profile.windowDensity,
+        conduitGlow: profile.conduitGlow,
+        fresnelBoost: profile.fresnelBoost,
       });
 
-    const hullMat = makeHull(profile.hullBaseHex, 8, 6, true, false);
-    const ringHullMat = makeHull(profile.ringBaseHex, 22, 4, true, true);
-    const solarMat = new THREE.ShaderMaterial({
-      vertexShader: STATION_VERT,
-      fragmentShader: SOLAR_FRAG,
-      uniforms: {
-        uLightDir: { value: initLight.clone() },
-        uLightColor: { value: lightCol.clone() },
-      },
-      side: THREE.DoubleSide,
-    });
-    const trussMat = new THREE.ShaderMaterial({
-      vertexShader: STATION_VERT,
-      fragmentShader: TRUSS_FRAG,
-      uniforms: {
-        uLightDir: { value: initLight.clone() },
-        uLightColor: { value: lightCol.clone() },
-      },
-      side: THREE.DoubleSide,
-    });
-    const biodomeMat = new THREE.ShaderMaterial({
-      vertexShader: STATION_VERT,
-      fragmentShader: BIODOME_FRAG,
-      uniforms: {
-        uLightDir: { value: initLight.clone() },
-        uLightColor: { value: lightCol.clone() },
-      },
-    });
+    const hull = makeHull(profile.hullBaseHex, 8, 6, true, false);
+    const ringHull = makeHull(profile.ringBaseHex, 22, 4, true, true);
+    const solar = createStationSolarNodeMaterial(initLight, lightCol);
+    const truss = createStationTrussNodeMaterial(initLight, lightCol);
+    const biodome = createStationBiodomeNodeMaterial(initLight, lightCol);
+    const hullMat = hull.mat;
+    const ringHullMat = ringHull.mat;
+    const solarMat = solar.mat;
+    const trussMat = truss.mat;
+    const biodomeMat = biodome.mat;
+    const lightDirUniforms = [
+      hull.uLightDir,
+      ringHull.uLightDir,
+      solar.uLightDir,
+      truss.uLightDir,
+      biodome.uLightDir,
+    ];
     const accentGlowMat = new THREE.MeshBasicMaterial({
       color: empireColor,
       transparent: true,
@@ -440,16 +224,7 @@ function useStationMaterials(
       transparent: true,
       opacity: profile.techTier >= 5 ? 0.88 : 0.72,
     });
-    const auraMat = new THREE.ShaderMaterial({
-      vertexShader: STATION_VERT,
-      fragmentShader: FIELD_AURA_FRAG,
-      uniforms: {
-        uColor: { value: new THREE.Color(empireColor) },
-      },
-      transparent: true,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
+    const auraMat = createStationAuraNodeMaterial(empireColor);
     const strobeMat = new THREE.MeshBasicMaterial({
       color: isCapital || profile.techTier >= 5 ? '#fbbf24' : '#38bdf8',
       transparent: true,
@@ -476,6 +251,7 @@ function useStationMaterials(
       auraMat,
       strobeMat,
       orbitLineMat,
+      lightDirUniforms,
     };
   }, [
     empireColor,
@@ -982,11 +758,7 @@ export const OrbitalStationShowcaseModel: React.FC<OrbitalStationShowcaseModelPr
 
       tmpViewRot.current.setFromMatrix4(state.camera.matrixWorldInverse);
       tmpLightView.current.copy(tmpLightWorld.current).applyMatrix3(tmpViewRot.current).normalize();
-      mats.hullMat.uniforms.uLightDir.value.copy(tmpLightView.current);
-      mats.ringHullMat.uniforms.uLightDir.value.copy(tmpLightView.current);
-      mats.solarMat.uniforms.uLightDir.value.copy(tmpLightView.current);
-      mats.trussMat.uniforms.uLightDir.value.copy(tmpLightView.current);
-      mats.biodomeMat.uniforms.uLightDir.value.copy(tmpLightView.current);
+      for (const u of mats.lightDirUniforms) u.value.copy(tmpLightView.current);
 
       strobeTimeRef.current += dt;
       mats.strobeMat.opacity =
@@ -1130,11 +902,7 @@ export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
             tmpLightWorld.current.normalize();
             tmpViewRot.current.setFromMatrix4(state.camera.matrixWorldInverse);
             tmpLightView.current.copy(tmpLightWorld.current).applyMatrix3(tmpViewRot.current).normalize();
-            mats.hullMat.uniforms.uLightDir.value.copy(tmpLightView.current);
-            mats.ringHullMat.uniforms.uLightDir.value.copy(tmpLightView.current);
-            mats.solarMat.uniforms.uLightDir.value.copy(tmpLightView.current);
-            mats.trussMat.uniforms.uLightDir.value.copy(tmpLightView.current);
-            mats.biodomeMat.uniforms.uLightDir.value.copy(tmpLightView.current);
+            for (const u of mats.lightDirUniforms) u.value.copy(tmpLightView.current);
           }
         }
       }

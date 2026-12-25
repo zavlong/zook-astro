@@ -229,11 +229,11 @@ const GlobeSceneContent: React.FC<SurfaceGlobeWebGLProps> = ({
     const H = L.add(V).normalize();
 
     const ndl = max(0.0, dot(Nb, L));
-    const spec = pow(max(0.0, dot(Nb, H)), 32.0)
+    const spec = pow(max(1e-4, dot(Nb, H)), 32.0)
       .mul(0.24)
       .mul(ndl)
       .mul(clamp(center.a.mul(0.7).oneMinus(), 0.0, 1.0));
-    const rim = pow(max(0.0, dot(N, V)).oneMinus(), 3.2);
+    const rim = pow(max(1e-4, max(0.0, dot(N, V)).oneMinus()), 3.2);
     const dayMask = smoothstep(-0.22, 0.45, dot(N, L));
 
     const sunTint = mix(vec3(1.0), uStarColor, 0.78);
@@ -284,7 +284,7 @@ const GlobeSceneContent: React.FC<SurfaceGlobeWebGLProps> = ({
     const N = normalWorld.normalize();
     const V = cameraPosition.sub(positionWorld).normalize();
     const ndv = max(0.0, dot(N.negate(), V));
-    const glow = pow(clamp(ndv.div(0.45), 0.0, 1.0), 3.0);
+    const glow = pow(clamp(ndv.div(0.45), 1e-4, 1.0), 3.0);
     const daySide = smoothstep(-0.25, 0.55, dot(N, uLightDir.normalize()));
 
     const m = new MeshBasicNodeMaterial({
@@ -311,7 +311,8 @@ const GlobeSceneContent: React.FC<SurfaceGlobeWebGLProps> = ({
     const t = r.sub(rMin).div(Math.max(0.01, 1.0 - rMin));
     const inBand = step(float(0.0), t).mul(step(t, float(1.0)));
     const bands = sin(t.mul(48.0)).mul(cos(t.mul(17.0))).mul(0.45).add(0.55);
-    const cassini = exp(pow(t.sub(0.58).mul(26.0), 2.0).negate()).mul(-0.85).add(1.0);
+    const casD = t.sub(0.58).mul(26.0);
+    const cassini = exp(casD.mul(casD).negate()).mul(-0.85).add(1.0);
     const fade = smoothstep(0.0, 0.07, t).mul(smoothstep(1.0, 0.88, t));
 
     const L = uLightDir.normalize();

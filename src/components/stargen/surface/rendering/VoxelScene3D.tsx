@@ -11,6 +11,7 @@ import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
   clamp,
   dot,
+  max,
   mix,
   normalWorld,
   pow,
@@ -46,7 +47,7 @@ const GlobeCityLightsShell: React.FC<{
     const nightMask = smoothstep(0.14, -0.20, ndl);
     const raw = texture(cityMap, uv()).r;
     const cityMask = smoothstep(uIntensity.mul(-0.76).add(0.90), 0.99, raw);
-    const core = pow(cityMask, 2.2);
+    const core = pow(max(1e-4, cityMask), 2.2);
     const col = mix(uCityColor, vec3(1.0, 0.97, 0.91), core.mul(0.62));
     const glow = cityMask.mul(1.15).add(core.mul(0.95)).mul(nightMask);
 

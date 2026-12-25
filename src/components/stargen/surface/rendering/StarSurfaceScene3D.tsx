@@ -11,6 +11,7 @@ import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import * as THREE from 'three';
 import { useOrbitKeyboardNav } from '../../../../core/rendering/useOrbitKeyboardNav';
+import { createWebGPURenderer } from '../../../../core/rendering/webgpuRenderer';
 import { BlackHoleRelativisticScene } from './BlackHoleRelativisticScene';
 import type {
   GeneratedStarPatchData,
@@ -121,6 +122,7 @@ export const StarSurfaceScene3D: React.FC<StarSurfaceScene3DProps> = ({
         far: 800,
       }}
       dpr={[1, 2]}
+      gl={createWebGPURenderer()}
     >
       <color attach="background" args={['#04060c']} />
       {isBlackHole ? (

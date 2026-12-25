@@ -19,6 +19,16 @@ import type {
 } from '../../../core/data/starSystemData';
 import type { RealisticMoon, RealisticStarNode } from '../../../types/astrophysics';
 import { useOrbitKeyboardNav } from '../../../core/rendering/useOrbitKeyboardNav';
+import { createWebGPURenderer } from '../../../core/rendering/webgpuRenderer';
+import {
+  createAtmoNodeMaterial,
+  createBrownDwarfNodeMaterial,
+  createPlanetNodeMaterial,
+  createRingNodeMaterial,
+  createStarCoronaNodeMaterial,
+  createStarNodeMaterial,
+  type PlanetNodeMaterialHandle,
+} from './systemSceneMaterials';
 import {
   type System3DBeltSpec,
   type System3DBlueprint,
@@ -31,7 +41,6 @@ import {
   sampleOrbitPoint3D,
 } from '../generation/system3DLayoutGen';
 import {
-  DUMMY_DATA_TEXTURE,
   type OrreryBodyTexturePack,
   getCachedOrreryBodyTexturePack,
   scheduleOrreryTexture,
@@ -105,428 +114,6 @@ const UNIT_SPHERE_MED = new THREE.SphereGeometry(1, 36, 28);
 const UNIT_SPHERE_SMALL = new THREE.SphereGeometry(1, 28, 22);
 const UNIT_SPHERE_PICK = new THREE.SphereGeometry(1, 12, 10);
 
-const GLSL_NOISE_3D = `
-  float hash31(vec3 p) {
-    p = fract(p * 0.1031);
-    p += dot(p, p.zyx + 31.32);
-    return fract((p.x + p.y) * p.z);
-  }
-
-  float vnoise3(vec3 p) {
-    vec3 i = floor(p);
-    vec3 f = fract(p);
-    vec3 u = f * f * (3.0 - 2.0 * f);
-    float n000 = hash31(i + vec3(0,0,0));
-    float n100 = hash31(i + vec3(1,0,0));
-    float n010 = hash31(i + vec3(0,1,0));
-    float n110 = hash31(i + vec3(1,1,0));
-    float n001 = hash31(i + vec3(0,0,1));
-    float n101 = hash31(i + vec3(1,0,1));
-    float n011 = hash31(i + vec3(0,1,1));
-    float n111 = hash31(i + vec3(1,1,1));
-    return mix(
-      mix(mix(n000, n100, u.x), mix(n010, n110, u.x), u.y),
-      mix(mix(n001, n101, u.x), mix(n011, n111, u.x), u.y),
-      u.z
-    );
-  }
-
-  float fbm3(vec3 p) {
-    float v = 0.0;
-    float a = 0.5;
-    for (int i = 0; i < 4; i++) {
-      v += a * vnoise3(p);
-      p = p * 2.07 + vec3(13.1, 7.7, 5.3);
-      a *= 0.5;
-    }
-    return v;
-  }
-`;
-
-const STAR_VERT = `
-  varying vec3 vNormal;
-  varying vec3 vLocalPos;
-  varying vec3 vViewDir;
-  void main() {
-    vLocalPos = normalize(position);
-    vNormal = normalize(normalMatrix * normal);
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    vViewDir = normalize(-mvPos.xyz);
-    gl_Position = projectionMatrix * mvPos;
-  }
-`;
-
-const STAR_FRAG = `
-  uniform vec3 uColor;
-  uniform float uTime;
-  varying vec3 vNormal;
-  varying vec3 vLocalPos;
-  varying vec3 vViewDir;
-  ${GLSL_NOISE_3D}
-  void main() {
-    float n1 = fbm3(vLocalPos * 4.2 + vec3(uTime * 0.16, -uTime * 0.11, uTime * 0.09));
-    float n2 = fbm3(vLocalPos * 8.5 - vec3(uTime * 0.12, uTime * 0.18, 0.0) + n1 * 0.9);
-    float plasma = n1 * 0.58 + n2 * 0.42;
-    float ndv = max(0.0, dot(normalize(vNormal), normalize(vViewDir)));
-    float limb = pow(ndv, 0.42);
-    vec3 coreCol = mix(uColor * 0.55, mix(uColor, vec3(1.0), 0.72), smoothstep(0.28, 0.78, plasma));
-    vec3 finalCol = coreCol * (0.72 + limb * 0.85) + uColor * pow(1.0 - ndv, 3.0) * 0.75;
-    gl_FragColor = vec4(finalCol, 1.0);
-  }
-`;
-
-const BROWN_DWARF_FRAG = `
-  uniform vec3 uColor;
-  uniform vec3 uBeltColor;
-  uniform vec3 uDeepBeltColor;
-  uniform vec3 uCoreColor;
-  uniform vec3 uLimbColor;
-  uniform float uSeed;
-  uniform float uTime;
-  varying vec3 vNormal;
-  varying vec3 vLocalPos;
-  varying vec3 vViewDir;
-  ${GLSL_NOISE_3D}
-  void main() {
-    vec3 p = normalize(vLocalPos);
-    float rotAng = uTime * (0.14 - 0.05 * p.y * p.y);
-    float ca = cos(rotAng);
-    float sa = sin(rotAng);
-    vec3 rp = vec3(p.x * ca - p.z * sa, p.y, p.x * sa + p.z * ca);
-
-    // Stretched equatorial domain warp driving gas-giant zonal jets & swirling eddies
-    float warp1 = (fbm3(vec3(rp.x * 2.6 + uSeed, rp.y * 6.8, rp.z * 2.6 + uSeed * 0.37)) - 0.5) * 0.38;
-    float warp2 = (fbm3(vec3(rp.x * 6.0 - uSeed * 0.5, rp.y * 14.0, rp.z * 6.0 + warp1 * 2.2)) - 0.5) * 0.14;
-    float lat = rp.y * 14.5 + warp1 * 6.2 + warp2 * 4.0 + uSeed;
-
-    float primaryBand = 0.5 + 0.5 * cos(lat);
-    float jetStream = 0.5 + 0.5 * sin(lat * 2.25 + warp1 * 3.8);
-    float bandMix = clamp(primaryBand * 0.72 + jetStream * 0.28, 0.0, 1.0);
-
-    // Darkened condensate belts vs warmer glowing cloud bands
-    vec3 col;
-    if (bandMix < 0.45) {
-      col = mix(uDeepBeltColor, uBeltColor, bandMix / 0.45);
-    } else {
-      col = mix(uBeltColor, uColor, (bandMix - 0.45) / 0.55);
-    }
-
-    // Patchy mid-latitude storm ovals & glowing deep-atmosphere thermal rifts
-    float vortexNoise = fbm3(vec3(rp.x * 4.2 + warp1 * 1.6, rp.y * 9.5, rp.z * 4.2 + uSeed));
-    float riftMask = smoothstep(0.66, 0.86, vortexNoise) * (1.0 - smoothstep(0.68, 0.94, abs(rp.y)));
-    float bandCrest = pow(max(0.0, bandMix - 0.55) / 0.45, 1.55);
-    col = mix(col, uCoreColor, clamp(riftMask * 0.62 + bandCrest * 0.28, 0.0, 0.78));
-
-    // Cooler, muted polar hoods
-    float polar = smoothstep(0.62, 0.96, abs(rp.y) + warp2 * 0.5);
-    col = mix(col, uDeepBeltColor * 0.85, polar * 0.52);
-
-    float ndv = max(0.0, dot(normalize(vNormal), normalize(vViewDir)));
-    float limbDark = 0.34 + pow(ndv, 0.58) * 0.74;
-    vec3 finalCol = col * limbDark + uLimbColor * pow(1.0 - ndv, 3.2) * 0.24;
-    gl_FragColor = vec4(finalCol, 1.0);
-  }
-`;
-
-const PLANET_VERT = `
-  uniform vec3 uLightDir;
-  varying vec2 vUv;
-  varying vec3 vLocalPos;
-  varying vec3 vViewNormal;
-  varying vec3 vViewTangent;
-  varying vec3 vViewBitangent;
-  varying vec3 vViewDir;
-  varying vec3 vViewLightDir;
-  void main() {
-    vUv = uv;
-    vLocalPos = normalize(position);
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    vViewDir = normalize(-mvPos.xyz);
-    vec3 N = normalize(normalMatrix * normal);
-    vec3 localUp = vec3(0.0, 1.0, 0.0);
-    vec3 localTan = cross(localUp, vLocalPos);
-    if (dot(localTan, localTan) < 1e-4) localTan = vec3(1.0, 0.0, 0.0);
-    vec3 T = normalize(normalMatrix * normalize(localTan));
-    vec3 B = normalize(cross(N, T));
-    vViewNormal = N;
-    vViewTangent = T;
-    vViewBitangent = B;
-    vViewLightDir = normalize(mat3(viewMatrix) * uLightDir);
-    gl_Position = projectionMatrix * mvPos;
-  }
-`;
-
-const PLANET_FRAG = `
-  uniform sampler2D uAlbedoMap;
-  uniform sampler2D uDataMap;
-  uniform vec2 uTexelStep;
-  uniform float uHasTexture;
-  uniform float uBumpScale;
-  uniform vec3 uAtmoColor;
-  uniform float uAtmoOpacity;
-  uniform vec3 uLightColor;
-  uniform vec3 uBaseColor;
-  uniform vec3 uSecondColor;
-  uniform vec3 uOceanColor;
-  uniform vec3 uIceCapColor;
-  uniform vec3 uCloudColor;
-  uniform float uCloudOpacity;
-  uniform float uOceanCoverage;
-  uniform float uIsIcy;
-  uniform float uIsIceGiant;
-  uniform float uIsSupercritical;
-  uniform float uGasFrac;
-  uniform float uIceFrac;
-  uniform float uHasOcean;
-  uniform float uHasLava;
-  uniform float uHasClouds;
-  uniform float uSeed;
-  uniform float uTime;
-  uniform float uColonyIntensity;
-  uniform vec3 uCityColor;
-  uniform float uEffectiveTiltDeg;
-  varying vec2 vUv;
-  varying vec3 vLocalPos;
-  varying vec3 vViewNormal;
-  varying vec3 vViewTangent;
-  varying vec3 vViewBitangent;
-  varying vec3 vViewDir;
-  varying vec3 vViewLightDir;
-  ${GLSL_NOISE_3D}
-  void main() {
-    vec3 p = vLocalPos;
-    vec3 N = normalize(vViewNormal);
-    vec3 L = normalize(vViewLightDir);
-    vec3 V = normalize(vViewDir);
-
-    vec3 albedo = uBaseColor;
-    float spec = 0.0;
-    vec3 emissive = vec3(0.0);
-    float ndl = max(0.0, dot(N, L));
-
-    if (uHasTexture > 0.5) {
-      vec3 texCol = texture2D(uAlbedoMap, vUv).rgb;
-      vec3 data = texture2D(uDataMap, vUv).rgb;
-
-      if (uBumpScale > 0.001) {
-        float hC = data.r;
-        float hU = texture2D(uDataMap, vec2(fract(vUv.x + uTexelStep.x), vUv.y)).r;
-        float hV = texture2D(uDataMap, vec2(vUv.x, clamp(vUv.y + uTexelStep.y, 0.0, 1.0))).r;
-        float dHdu = hU - hC;
-        float dHdv = hV - hC;
-        N = normalize(N - normalize(vViewTangent) * dHdu * uBumpScale - normalize(vViewBitangent) * dHdv * uBumpScale);
-      }
-
-      ndl = max(0.0, dot(N, L));
-      albedo = texCol;
-
-      // Subtle procedural micro-detail on solid non-ocean terrain for crisp close-up horizons
-      if (uBumpScale > 0.001) {
-        float micro = (fbm3(p * 32.0 + vec3(uSeed)) - 0.5) * 0.08 * (1.0 - data.g);
-        albedo = clamp(albedo + vec3(micro), 0.0, 1.0);
-      }
-
-      // Ocean specular glint
-      vec3 H = normalize(L + V);
-      spec = data.g * pow(max(0.0, dot(N, H)), 32.0) * 0.55 * ndl;
-
-      // Nightside magma / active volcano emissive glow
-      if (data.b > 0.1) {
-        emissive = max(texCol, vec3(1.0, 0.35, 0.08)) * data.b * 1.35;
-      }
-
-      // Subtle atmospheric Fresnel limb scattering on the sunlit horizon
-      if (uAtmoOpacity > 0.01) {
-        float rim = pow(1.0 - max(0.0, dot(normalize(vViewNormal), V)), 3.6);
-        float dayLimb = smoothstep(-0.2, 0.45, dot(normalize(vViewNormal), L));
-        albedo = mix(
-          albedo,
-          mix(uAtmoColor, vec3(0.95, 0.98, 1.0), 0.25),
-          rim * dayLimb * clamp(uAtmoOpacity * 0.36, 0.0, 0.26)
-        );
-      }
-    } else if (uIsIceGiant > 0.5) {
-      // Smooth, hazy Uranus/Neptune-style methane ice giant
-      float subtleWarp = fbm3(vec3(p.x * 2.2 + uTime * 0.02, p.y * 3.0, p.z * 2.2 + uSeed));
-      float broadBand = 0.5 + 0.5 * sin(p.y * 5.2 + subtleWarp * 0.45 + uSeed);
-      float bandMix = 0.42 + broadBand * 0.23; // subtle ~18% zonal contrast
-      albedo = mix(uSecondColor, uBaseColor, bandMix);
-
-      // Soft pale polar hood brightening
-      float polarHood = smoothstep(0.48, 0.94, abs(p.y)) * 0.22;
-      albedo = mix(albedo, uCloudColor, polarHood);
-
-      // Delicate horizontally elongated high-altitude methane cirrus streaks
-      float cirrusNoise = fbm3(vec3(p.x * 2.0 - uTime * 0.05, p.y * 13.0, p.z * 2.0 + uSeed));
-      float cirrus = smoothstep(0.72, 0.88, cirrusNoise) * (1.0 - smoothstep(0.75, 0.95, abs(p.y)));
-      albedo = mix(albedo, uCloudColor, cirrus * 0.32);
-
-      // Gentle Rayleigh limb haze brightening
-      float limbHaze = pow(1.0 - max(0.0, dot(N, V)), 2.5) * 0.24;
-      albedo = mix(albedo, mix(uBaseColor, vec3(0.86, 0.96, 1.0), 0.35), limbHaze);
-    } else if (uGasFrac >= 0.15 || uIsSupercritical > 0.5) {
-      float bandWarp = fbm3(p * 3.2 + vec3(uSeed, uTime * 0.04, 0.0));
-      float lat = p.y * 9.5 + bandWarp * 2.1 + uSeed;
-      float band = 0.5 + 0.5 * sin(lat);
-      float storm = smoothstep(0.68, 0.88, fbm3(vec3(p.x * 4.5 - uTime * 0.06, p.y * 9.0, p.z * 4.5 + uSeed)));
-      albedo = mix(uBaseColor, uSecondColor, band * 0.72 + storm * 0.28);
-      if (uIsSupercritical > 0.5) {
-        float haze = fbm3(p * 4.2 + vec3(uTime * 0.05 + uSeed, 0.0, 0.0));
-        albedo = mix(albedo, uCloudColor, smoothstep(0.45, 0.78, haze) * 0.42);
-      }
-    } else if (uHasLava > 0.5) {
-      float crust = fbm3(p * 4.8 + vec3(uSeed));
-      float crack = smoothstep(0.56, 0.44 - clamp(uOceanCoverage, 0.0, 0.35) * 0.35, crust);
-      albedo = mix(uBaseColor, uSecondColor, smoothstep(0.35, 0.82, crust) * 0.45);
-      emissive = mix(uOceanColor, vec3(1.0, 0.82, 0.34), crack) * crack * (0.95 + clamp(uOceanCoverage, 0.0, 1.0) * 0.85);
-    } else {
-      float n = fbm3(p * 3.6 + vec3(uSeed, uSeed * 0.37, 0.0));
-      float detail = fbm3(p * 8.2 - vec3(uSeed * 0.5));
-      float h = n * 0.72 + detail * 0.28;
-      if (uHasOcean > 0.5) {
-        float landThresh = clamp(uOceanCoverage, 0.05, 0.96);
-        float land = smoothstep(landThresh - 0.04, landThresh + 0.04, h);
-        vec3 landCol = mix(uBaseColor, uSecondColor, smoothstep(landThresh, min(1.0, landThresh + 0.28), h));
-        albedo = mix(uOceanColor, landCol, land);
-        float polarFade = 1.0 - smoothstep(38.0, 54.0, uEffectiveTiltDeg);
-        float polarEdge = mix(0.62, 0.86, clamp(uEffectiveTiltDeg / 45.0, 0.0, 1.0));
-        float polarIce = smoothstep(polarEdge, polarEdge + 0.16, abs(p.y) + (n - 0.5) * 0.18) * polarFade;
-        float eqStrength = smoothstep(56.0, 78.0, uEffectiveTiltDeg);
-        float eqBand = mix(0.10, 0.34, clamp((uEffectiveTiltDeg - 56.0) / 34.0, 0.0, 1.0));
-        float eqIce = (1.0 - smoothstep(eqBand * 0.55, eqBand + 0.12, abs(p.y) + (n - 0.5) * 0.16)) * eqStrength;
-        float iceMask = max(polarIce, eqIce);
-        albedo = mix(albedo, uIceCapColor, iceMask * 0.86);
-        vec3 H = normalize(L + V);
-        spec = (1.0 - land) * pow(max(0.0, dot(N, H)), 28.0) * 0.62 * ndl;
-      } else {
-        albedo = mix(uSecondColor, uBaseColor, smoothstep(0.28, 0.75, h));
-        if (uIsIcy > 0.5 || uIceFrac > 0.35) {
-          albedo = mix(albedo, uIceCapColor, smoothstep(0.30, 0.76, max(uIsIcy * 0.68, uIceFrac * 0.8) + detail * 0.24));
-        }
-      }
-      if (uHasClouds > 0.5 && uCloudOpacity > 0.05) {
-        float cl = fbm3(p * 4.4 + vec3(uTime * 0.06 + uSeed, 0.0, -uTime * 0.04));
-        float cloudMask = smoothstep(0.50, 0.76, cl);
-        albedo = mix(albedo, uCloudColor, cloudMask * clamp(uCloudOpacity * 0.65, 0.0, 0.72));
-      }
-    }
-
-    float ambient = 0.11;
-    // Geography-aware night-side city lights overlay for colonized worlds & moons
-    float nightMask = smoothstep(0.14, -0.18, dot(normalize(vViewNormal), L));
-    if (uColonyIntensity > 0.01 && nightMask > 0.005) {
-      float rawCity = 0.0;
-      if (uHasTexture > 0.5) {
-        rawCity = texture2D(uDataMap, vUv).a;
-      } else {
-        float latMask = mix(1.0 - smoothstep(0.66, 0.88, abs(p.y)), 1.0, smoothstep(42.0, 58.0, uEffectiveTiltDeg));
-        float landMask = 1.0;
-        if (uHasOcean > 0.5) {
-          float nh = fbm3(p * 3.6 + vec3(uSeed, uSeed * 0.37, 0.0)) * 0.72 + fbm3(p * 8.2 - vec3(uSeed * 0.5)) * 0.28;
-          landMask = smoothstep(clamp(uOceanCoverage, 0.05, 0.96) - 0.02, clamp(uOceanCoverage, 0.05, 0.96) + 0.03, nh);
-        }
-        float region = smoothstep(0.38, 0.72, fbm3(p * 3.4 + vec3(uSeed + 3.1)));
-        float hubs = pow(smoothstep(0.55, 0.82, fbm3(p * 11.5 + vec3(uSeed - 2.4))), 1.4);
-        float towns = pow(smoothstep(0.66, 0.88, fbm3(p * 26.0 + vec3(uSeed + 7.1))), 1.2) * 0.55;
-        rawCity = (hubs * 1.1 + towns) * (0.3 + 0.7 * region) * landMask * latMask;
-      }
-      float cityMask = smoothstep(0.90 - uColonyIntensity * 0.76, 0.99, rawCity);
-      float coreGlow = pow(cityMask, 2.2);
-      vec3 cityCol = mix(uCityColor, vec3(1.0, 0.97, 0.91), coreGlow * 0.62);
-      emissive += cityCol * (cityMask * 1.15 + coreGlow * 0.95) * nightMask;
-    }
-
-    vec3 sunLight = mix(vec3(1.0), uLightColor, 0.86);
-    vec3 ambLight = mix(vec3(1.0), uLightColor, 0.35) * ambient;
-    vec3 lit = albedo * (ambLight + sunLight * ndl * 1.18) + sunLight * spec + emissive;
-    gl_FragColor = vec4(lit, 1.0);
-  }
-`;
-
-const STAR_CORONA_VERT = `
-  varying vec3 vNormal;
-  varying vec3 vViewDir;
-  void main() {
-    vNormal = normalize(normalMatrix * normal);
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    vViewDir = normalize(-mvPos.xyz);
-    gl_Position = projectionMatrix * mvPos;
-  }
-`;
-
-const STAR_CORONA_FRAG = `
-  uniform vec3 uColor;
-  uniform float uIntensity;
-  varying vec3 vNormal;
-  varying vec3 vViewDir;
-  void main() {
-    float ndv = max(0.0, dot(-normalize(vNormal), normalize(vViewDir)));
-    float glow = (pow(ndv, 3.0) * 0.48 + pow(ndv, 7.5) * 0.72) * uIntensity;
-    vec3 col = mix(uColor, vec3(1.0, 0.96, 0.88), pow(ndv, 6.0) * 0.45);
-    gl_FragColor = vec4(col, clamp(glow, 0.0, 0.95));
-  }
-`;
-
-const ATMO_VERT = `
-  varying vec3 vViewNormal;
-  varying vec3 vWorldNormal;
-  varying vec3 vViewDir;
-  void main() {
-    vViewNormal = normalize(normalMatrix * normal);
-    vWorldNormal = normalize(mat3(modelMatrix) * normal);
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    vViewDir = normalize(-mvPos.xyz);
-    gl_Position = projectionMatrix * mvPos;
-  }
-`;
-
-const ATMO_FRAG = `
-  uniform vec3 uColor;
-  uniform float uOpacity;
-  uniform vec3 uLightDir;
-  uniform vec3 uLightColor;
-  varying vec3 vViewNormal;
-  varying vec3 vWorldNormal;
-  varying vec3 vViewDir;
-  void main() {
-    float ndv = max(0.0, dot(-normalize(vViewNormal), normalize(vViewDir)));
-    float t = clamp(ndv / 0.42, 0.0, 1.0);
-    float glow = pow(t, 3.4);
-    float daySide = smoothstep(-0.25, 0.55, dot(normalize(vWorldNormal), normalize(uLightDir)));
-    float alpha = clamp(glow * uOpacity * 0.52 * (0.06 + 0.94 * daySide), 0.0, 0.48);
-    vec3 sunTint = mix(vec3(1.0), uLightColor, 0.72);
-    vec3 col = mix(uColor, vec3(0.95, 0.98, 1.0), pow(t, 4.0) * 0.22) * sunTint;
-    gl_FragColor = vec4(col, alpha);
-  }
-`;
-
-const PLANET_RING_VERT = `
-  varying vec2 vUv;
-  void main() {
-    vUv = uv;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`;
-
-const RING_FRAG = `
-  uniform vec3 uColor;
-  uniform vec3 uLightColor;
-  uniform float uOpacity;
-  uniform float uInnerR;
-  uniform float uOuterR;
-  varying vec2 vUv;
-  void main() {
-    float t = (length(vUv - vec2(0.5)) * 2.0 - uInnerR / uOuterR) / max(0.01, 1.0 - uInnerR / uOuterR);
-    if (t < 0.0 || t > 1.0) discard;
-    float bands = 0.55 + 0.45 * sin(t * 48.0) * cos(t * 19.0);
-    float cassini = 1.0 - 0.85 * exp(-pow((t - 0.58) * 28.0, 2.0));
-    float fade = smoothstep(0.0, 0.08, t) * smoothstep(1.0, 0.88, t);
-    float alpha = bands * cassini * fade * uOpacity;
-    vec3 sunTint = mix(vec3(1.0), uLightColor, 0.82);
-    gl_FragColor = vec4(uColor * sunTint * (0.85 + 0.25 * bands), alpha);
-  }
-`;
-
 function entityMatches(a: SelectedMapEntity | null, b: SelectedMapEntity): boolean {
   if (!a || a.kind !== b.kind) return false;
   if (a.kind === 'star' && b.kind === 'star') return a.starIdx === b.starIdx;
@@ -540,15 +127,11 @@ function entityMatches(a: SelectedMapEntity | null, b: SelectedMapEntity): boole
 }
 
 function applyOrreryTexturePack(
-  material: THREE.ShaderMaterial,
+  handle: PlanetNodeMaterialHandle,
   pack: OrreryBodyTexturePack,
   bumpScale: number
 ): void {
-  material.uniforms.uAlbedoMap.value = pack.albedoMap;
-  material.uniforms.uDataMap.value = pack.dataMap;
-  material.uniforms.uTexelStep.value.set(1 / pack.width, 1 / pack.height);
-  material.uniforms.uHasTexture.value = 1.0;
-  material.uniforms.uBumpScale.value = pack.hasBump ? bumpScale : 0.0;
+  handle.setTexturePack(pack, bumpScale);
 }
 
 interface LazyTextureState {
@@ -563,7 +146,7 @@ interface LazyTextureState {
 }
 
 function useLazyBodyTexture(params: {
-  material: THREE.ShaderMaterial;
+  material: PlanetNodeMaterialHandle;
   planet: RealisticPlanetBody;
   moon: RealisticMoon | null;
   zone: RealisticPlanetaryZone | undefined;
@@ -749,34 +332,21 @@ const StarMesh: React.FC<{
   onSelectEntity: (entity: SelectedMapEntity) => void;
   onTrackEntity: (entity: SelectedMapEntity) => void;
 }> = ({ spec, isPlaying, dilationFactorRef, onHoverBody, onSelectEntity, onTrackEntity }) => {
-  const starMat = useMemo(
-    () =>
-      new THREE.ShaderMaterial({
-        vertexShader: STAR_VERT,
-        fragmentShader: STAR_FRAG,
-        uniforms: {
-          uColor: { value: new THREE.Color(spec.colorHex) },
-          uTime: { value: 0 },
-        },
-      }),
+  const { mat: starMat, uTime: starTimeU } = useMemo(
+    () => createStarNodeMaterial(spec.colorHex),
     [spec.colorHex]
   );
 
-  const brownDwarfMat = useMemo(
+  const brownDwarfHandle = useMemo(
     () =>
       spec.isBrownDwarf
-        ? new THREE.ShaderMaterial({
-            vertexShader: STAR_VERT,
-            fragmentShader: BROWN_DWARF_FRAG,
-            uniforms: {
-              uColor: { value: new THREE.Color(spec.colorHex) },
-              uBeltColor: { value: new THREE.Color(spec.bdBeltHex || spec.colorHex) },
-              uDeepBeltColor: { value: new THREE.Color(spec.bdDeepBeltHex || '#241218') },
-              uCoreColor: { value: new THREE.Color(spec.bdCoreHex || spec.colorHex) },
-              uLimbColor: { value: new THREE.Color(spec.bdLimbHex || spec.colorHex) },
-              uSeed: { value: spec.bdSeed ?? 0 },
-              uTime: { value: 0 },
-            },
+        ? createBrownDwarfNodeMaterial({
+            colorHex: spec.colorHex,
+            beltHex: spec.bdBeltHex || spec.colorHex,
+            deepBeltHex: spec.bdDeepBeltHex || '#241218',
+            coreHex: spec.bdCoreHex || spec.colorHex,
+            limbHex: spec.bdLimbHex || spec.colorHex,
+            seed: spec.bdSeed ?? 0,
           })
         : null,
     [
@@ -789,36 +359,25 @@ const StarMesh: React.FC<{
       spec.bdSeed,
     ]
   );
+  const brownDwarfMat = brownDwarfHandle?.mat ?? null;
 
   const coronaMat = useMemo(
-    () =>
-      new THREE.ShaderMaterial({
-        vertexShader: STAR_CORONA_VERT,
-        fragmentShader: STAR_CORONA_FRAG,
-        uniforms: {
-          uColor: { value: new THREE.Color(spec.colorHex) },
-          uIntensity: { value: spec.isBrownDwarf ? 0.28 : 1.0 },
-        },
-        transparent: true,
-        depthWrite: false,
-        blending: THREE.AdditiveBlending,
-        side: THREE.BackSide,
-      }),
+    () => createStarCoronaNodeMaterial(spec.colorHex, spec.isBrownDwarf ? 0.28 : 1.0),
     [spec.colorHex, spec.isBrownDwarf]
   );
 
   useEffect(() => {
     return () => {
       starMat.dispose();
-      brownDwarfMat?.dispose();
+      brownDwarfHandle?.dispose();
       coronaMat.dispose();
     };
-  }, [starMat, brownDwarfMat, coronaMat]);
+  }, [starMat, brownDwarfHandle, coronaMat]);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
-    starMat.uniforms.uTime.value += dt;
-    if (brownDwarfMat) brownDwarfMat.uniforms.uTime.value += dt;
+    starTimeU.value += dt;
+    if (brownDwarfHandle) brownDwarfHandle.uTime.value += dt;
   });
 
   const starBadges: string[] = [];
@@ -944,76 +503,52 @@ const MoonNode: React.FC<{
   const tmpWorld = useRef(new THREE.Vector3());
   const tmpLight = useRef(new THREE.Vector3());
 
-  const moonMat = useMemo(
+  const moonHandle = useMemo(
     () =>
-      new THREE.ShaderMaterial({
-        vertexShader: PLANET_VERT,
-        fragmentShader: PLANET_FRAG,
-        uniforms: {
-          uAlbedoMap: { value: DUMMY_DATA_TEXTURE },
-          uDataMap: { value: DUMMY_DATA_TEXTURE },
-          uTexelStep: { value: new THREE.Vector2(1 / 360, 1 / 180) },
-          uHasTexture: { value: 0.0 },
-          uBumpScale: { value: 0.0 },
-          uAtmoColor: { value: new THREE.Color(m.atmosphereColorHex) },
-          uAtmoOpacity: { value: m.atmosphereOpacity },
-          uBaseColor: { value: new THREE.Color(m.baseColorHex) },
-          uSecondColor: { value: new THREE.Color(m.secondColorHex) },
-          uOceanColor: { value: new THREE.Color(m.oceanColorHex) },
-          uIceCapColor: { value: new THREE.Color(m.iceCapColorHex) },
-          uCloudColor: { value: new THREE.Color(m.cloudColorHex) },
-          uCloudOpacity: { value: m.cloudOpacity },
-          uOceanCoverage: { value: m.oceanCoverage },
-          uIsIcy: { value: m.isIcyWorld ? 1.0 : 0.0 },
-          uIsIceGiant: { value: 0.0 },
-          uIsSupercritical: { value: 0.0 },
-          uLightDir: { value: new THREE.Vector3(1, 0.2, 0) },
-          uLightColor: { value: new THREE.Color(hostStarColorHex) },
-          uGasFrac: { value: 0.0 },
-          uIceFrac: { value: m.moon.iceFrac || 0.0 },
-          uHasOcean: { value: m.hasOcean ? 1.0 : 0.0 },
-          uHasLava: { value: m.hasLava ? 1.0 : 0.0 },
-          uHasClouds: { value: m.hasClouds ? 1.0 : 0.0 },
-          uSeed: { value: m.seed },
-          uTime: { value: 0 },
-          uColonyIntensity: { value: 0.0 },
-          uCityColor: { value: new THREE.Color('#ffbe5c') },
-          uEffectiveTiltDeg: { value: foldEffectiveObliquityDeg(m.moon.axialTiltDeg) },
-        },
+      createPlanetNodeMaterial({
+        baseColorHex: m.baseColorHex,
+        secondColorHex: m.secondColorHex,
+        oceanColorHex: m.oceanColorHex,
+        iceCapColorHex: m.iceCapColorHex,
+        cloudColorHex: m.cloudColorHex,
+        cloudOpacity: m.cloudOpacity,
+        atmoColorHex: m.atmosphereColorHex,
+        atmoOpacity: m.atmosphereOpacity,
+        lightColorHex: hostStarColorHex,
+        oceanCoverage: m.oceanCoverage,
+        isIcyWorld: m.isIcyWorld,
+        isIceGiant: false,
+        isSupercritical: false,
+        gasFrac: 0,
+        iceFrac: m.moon.iceFrac || 0,
+        hasOcean: m.hasOcean,
+        hasLava: m.hasLava,
+        hasClouds: m.hasClouds,
+        seed: m.seed,
+        effectiveTiltDeg: foldEffectiveObliquityDeg(m.moon.axialTiltDeg),
       }),
     [m, hostStarColorHex]
   );
+  const moonMat = moonHandle.material;
 
   useEffect(() => {
     if (claimInfo) {
       const cfg = getColonyCityLightConfig(claimInfo.designation, claimInfo.empire.color);
-      moonMat.uniforms.uColonyIntensity.value = cfg.intensity;
-      moonMat.uniforms.uCityColor.value.setRGB(cfg.rgb[0], cfg.rgb[1], cfg.rgb[2]);
+      moonHandle.uniforms.uColonyIntensity.value = cfg.intensity;
+      moonHandle.uniforms.uCityColor.value.setRGB(cfg.rgb[0], cfg.rgb[1], cfg.rgb[2]);
     } else {
-      moonMat.uniforms.uColonyIntensity.value = 0.0;
+      moonHandle.uniforms.uColonyIntensity.value = 0.0;
     }
-  }, [moonMat, claimInfo?.designation, claimInfo?.empire.color]);
+  }, [moonHandle, claimInfo?.designation, claimInfo?.empire.color]);
 
-  const moonAtmoMat = useMemo(
+  const moonAtmoHandle = useMemo(
     () =>
       m.atmosphereOpacity > 0.01
-        ? new THREE.ShaderMaterial({
-            vertexShader: ATMO_VERT,
-            fragmentShader: ATMO_FRAG,
-            uniforms: {
-              uColor: { value: new THREE.Color(m.atmosphereColorHex) },
-              uOpacity: { value: m.atmosphereOpacity },
-              uLightDir: { value: new THREE.Vector3(1, 0.2, 0) },
-              uLightColor: { value: new THREE.Color(hostStarColorHex) },
-            },
-            transparent: true,
-            depthWrite: false,
-            blending: THREE.AdditiveBlending,
-            side: THREE.BackSide,
-          })
+        ? createAtmoNodeMaterial(m.atmosphereColorHex, m.atmosphereOpacity, hostStarColorHex)
         : null,
     [m.atmosphereColorHex, m.atmosphereOpacity, hostStarColorHex]
   );
+  const moonAtmoMat = moonAtmoHandle?.mat ?? null;
 
   const moonStationReport = useMemo(() => {
     if (!claimInfo) return null;
@@ -1043,7 +578,7 @@ const MoonNode: React.FC<{
 
   // Lazy zoom/track-triggered Surface View texture baking (360×180 preview -> 512×256 hi-res)
   const updateZoomTexture = useLazyBodyTexture({
-    material: moonMat,
+    material: moonHandle,
     planet: parentPlanet,
     moon: m.moon,
     zone,
@@ -1068,9 +603,9 @@ const MoonNode: React.FC<{
     mg.getWorldPosition(tmpWorld.current);
     updateZoomTexture(state.camera, state.size.height, tmpWorld.current, m.visualRadius);
     tmpLight.current.subVectors(hostStarPosRef.current, tmpWorld.current).normalize();
-    moonMat.uniforms.uLightDir.value.copy(tmpLight.current);
-    if (moonAtmoMat) {
-      moonAtmoMat.uniforms.uLightDir.value.copy(tmpLight.current);
+    moonHandle.uniforms.uLightDir.value.copy(tmpLight.current);
+    if (moonAtmoHandle) {
+      moonAtmoHandle.uLightDir.value.copy(tmpLight.current);
     }
     // Lock moon's near-side toward its parent planet at local origin (even when paused)
     if (spinRef.current) {
@@ -1078,7 +613,7 @@ const MoonNode: React.FC<{
     }
     if (isPlaying) {
       const dt = Math.min(delta, 0.05);
-      moonMat.uniforms.uTime.value += dt;
+      moonHandle.uniforms.uTime.value += dt;
     }
   });
 
@@ -1270,93 +805,62 @@ const PlanetNode: React.FC<{
     return g;
   }, [spec.orbitPositions]);
 
-  const planetMat = useMemo(
+  const planetHandle = useMemo(
     () =>
-      new THREE.ShaderMaterial({
-        vertexShader: PLANET_VERT,
-        fragmentShader: PLANET_FRAG,
-        uniforms: {
-          uAlbedoMap: { value: DUMMY_DATA_TEXTURE },
-          uDataMap: { value: DUMMY_DATA_TEXTURE },
-          uTexelStep: { value: new THREE.Vector2(1 / 360, 1 / 180) },
-          uHasTexture: { value: 0.0 },
-          uBumpScale: { value: 0.0 },
-          uAtmoColor: { value: new THREE.Color(spec.atmosphereColorHex) },
-          uAtmoOpacity: { value: spec.atmosphereOpacity },
-          uBaseColor: { value: new THREE.Color(spec.baseColorHex) },
-          uSecondColor: { value: new THREE.Color(spec.secondColorHex) },
-          uOceanColor: { value: new THREE.Color(spec.oceanColorHex) },
-          uIceCapColor: { value: new THREE.Color(spec.iceCapColorHex) },
-          uCloudColor: { value: new THREE.Color(spec.cloudColorHex) },
-          uCloudOpacity: { value: spec.cloudOpacity },
-          uOceanCoverage: { value: spec.oceanCoverage },
-          uIsIcy: { value: spec.isIcyWorld ? 1.0 : 0.0 },
-          uIsIceGiant: { value: spec.isIceGiant ? 1.0 : 0.0 },
-          uIsSupercritical: { value: spec.isSupercritical ? 1.0 : 0.0 },
-          uLightDir: { value: new THREE.Vector3(1, 0.2, 0) },
-          uLightColor: { value: new THREE.Color(hostStarColorHex) },
-          uGasFrac: { value: spec.gasFrac },
-          uIceFrac: { value: spec.iceFrac },
-          uHasOcean: { value: spec.hasOcean ? 1.0 : 0.0 },
-          uHasLava: { value: spec.hasLava ? 1.0 : 0.0 },
-          uHasClouds: { value: spec.hasClouds ? 1.0 : 0.0 },
-          uSeed: { value: spec.seed },
-          uTime: { value: 0 },
-          uColonyIntensity: { value: 0.0 },
-          uCityColor: { value: new THREE.Color('#ffbe5c') },
-          uEffectiveTiltDeg: { value: foldEffectiveObliquityDeg(spec.planet.axialTiltDeg) },
-        },
+      createPlanetNodeMaterial({
+        baseColorHex: spec.baseColorHex,
+        secondColorHex: spec.secondColorHex,
+        oceanColorHex: spec.oceanColorHex,
+        iceCapColorHex: spec.iceCapColorHex,
+        cloudColorHex: spec.cloudColorHex,
+        cloudOpacity: spec.cloudOpacity,
+        atmoColorHex: spec.atmosphereColorHex,
+        atmoOpacity: spec.atmosphereOpacity,
+        lightColorHex: hostStarColorHex,
+        oceanCoverage: spec.oceanCoverage,
+        isIcyWorld: spec.isIcyWorld,
+        isIceGiant: spec.isIceGiant,
+        isSupercritical: spec.isSupercritical,
+        gasFrac: spec.gasFrac,
+        iceFrac: spec.iceFrac,
+        hasOcean: spec.hasOcean,
+        hasLava: spec.hasLava,
+        hasClouds: spec.hasClouds,
+        seed: spec.seed,
+        effectiveTiltDeg: foldEffectiveObliquityDeg(spec.planet.axialTiltDeg),
       }),
     [spec, hostStarColorHex]
   );
+  const planetMat = planetHandle.material;
 
   useEffect(() => {
     if (claimInfo) {
       const cfg = getColonyCityLightConfig(claimInfo.designation, claimInfo.empire.color);
-      planetMat.uniforms.uColonyIntensity.value = cfg.intensity;
-      planetMat.uniforms.uCityColor.value.setRGB(cfg.rgb[0], cfg.rgb[1], cfg.rgb[2]);
+      planetHandle.uniforms.uColonyIntensity.value = cfg.intensity;
+      planetHandle.uniforms.uCityColor.value.setRGB(cfg.rgb[0], cfg.rgb[1], cfg.rgb[2]);
     } else {
-      planetMat.uniforms.uColonyIntensity.value = 0.0;
+      planetHandle.uniforms.uColonyIntensity.value = 0.0;
     }
-  }, [planetMat, claimInfo?.designation, claimInfo?.empire.color]);
+  }, [planetHandle, claimInfo?.designation, claimInfo?.empire.color]);
 
-  const atmoMat = useMemo(
+  const atmoHandle = useMemo(
     () =>
       spec.atmosphereOpacity > 0.01
-        ? new THREE.ShaderMaterial({
-            vertexShader: ATMO_VERT,
-            fragmentShader: ATMO_FRAG,
-            uniforms: {
-              uColor: { value: new THREE.Color(spec.atmosphereColorHex) },
-              uOpacity: { value: spec.atmosphereOpacity },
-              uLightDir: { value: new THREE.Vector3(1, 0.2, 0) },
-              uLightColor: { value: new THREE.Color(hostStarColorHex) },
-            },
-            transparent: true,
-            depthWrite: false,
-            blending: THREE.AdditiveBlending,
-            side: THREE.BackSide,
-          })
+        ? createAtmoNodeMaterial(spec.atmosphereColorHex, spec.atmosphereOpacity, hostStarColorHex)
         : null,
     [spec.atmosphereColorHex, spec.atmosphereOpacity, hostStarColorHex]
   );
+  const atmoMat = atmoHandle?.mat ?? null;
 
   const ringMat = useMemo(
     () =>
       spec.hasRings
-        ? new THREE.ShaderMaterial({
-            vertexShader: PLANET_RING_VERT,
-            fragmentShader: RING_FRAG,
-            uniforms: {
-              uColor: { value: new THREE.Color(spec.ringColorHex) },
-              uLightColor: { value: new THREE.Color(hostStarColorHex) },
-              uOpacity: { value: spec.ringOpacity },
-              uInnerR: { value: spec.ringInnerRadius },
-              uOuterR: { value: spec.ringOuterRadius },
-            },
-            transparent: true,
-            depthWrite: false,
-            side: THREE.DoubleSide,
+        ? createRingNodeMaterial({
+            colorHex: spec.ringColorHex,
+            lightColorHex: hostStarColorHex,
+            opacity: spec.ringOpacity,
+            innerR: spec.ringInnerRadius,
+            outerR: spec.ringOuterRadius,
           })
         : null,
     [spec.hasRings, spec.ringColorHex, spec.ringOpacity, spec.ringInnerRadius, spec.ringOuterRadius, hostStarColorHex]
@@ -1402,7 +906,7 @@ const PlanetNode: React.FC<{
 
   // Lazy zoom/track-triggered Surface View texture baking (360×180 preview -> 720×360 hi-res)
   const updateZoomTexture = useLazyBodyTexture({
-    material: planetMat,
+    material: planetHandle,
     planet: spec.planet,
     moon: null,
     zone,
@@ -1429,9 +933,9 @@ const PlanetNode: React.FC<{
     g.getWorldPosition(tmpWorld.current);
     updateZoomTexture(state.camera, state.size.height, tmpWorld.current, spec.visualRadius);
     tmpLight.current.subVectors(hostStarPosRef.current, tmpWorld.current).normalize();
-    planetMat.uniforms.uLightDir.value.copy(tmpLight.current);
-    if (atmoMat) {
-      atmoMat.uniforms.uLightDir.value.copy(tmpLight.current);
+    planetHandle.uniforms.uLightDir.value.copy(tmpLight.current);
+    if (atmoHandle) {
+      atmoHandle.uLightDir.value.copy(tmpLight.current);
     }
 
     if (spec.isTidallyLocked && spinRef.current) {
@@ -1442,7 +946,7 @@ const PlanetNode: React.FC<{
     }
 
     if (isPlaying) {
-      planetMat.uniforms.uTime.value += Math.min(delta, 0.05);
+      planetHandle.uniforms.uTime.value += Math.min(delta, 0.05);
     }
   });
 
@@ -2210,7 +1714,7 @@ export const SystemScene3D: React.FC<SystemScene3DProps> = (props) => {
         far: Math.max(10000, d * 16, props.blueprint.maxExtentScene * 6.0),
       }}
       dpr={[1, 2]}
-      gl={{ antialias: true, powerPreference: 'high-performance' }}
+      gl={createWebGPURenderer()}
     >
       <SystemSceneContent {...props} />
     </Canvas>

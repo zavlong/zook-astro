@@ -95,9 +95,9 @@ export const PlanetarySkyDome: React.FC<PlanetarySkyDomeProps> = ({
 
     const dir = positionLocal.normalize();
     const h = clamp(dir.y, -0.15, 1.0);
-    const horizonMix = pow(max(0.0, clamp(h, 0.0, 1.0).oneMinus()), mix(1.2, 2.5, uAtmo));
+    const horizonMix = pow(max(1e-4, clamp(h, 0.0, 1.0).oneMinus()), mix(1.2, 2.5, uAtmo));
     const skyBase = mix(uZenith, uHorizon, horizonMix);
-    const sunDot = max(0.0, dot(dir, uSunDir.normalize()));
+    const sunDot = max(1e-4, dot(dir, uSunDir.normalize()));
     const mieHalo = pow(sunDot, 16.0).mul(uAtmo.mul(0.28).add(0.14));
     const aureoleEdge = max(0.0, uSunCosHalf.sub(0.0008));
     const sunCore = smoothstep(aureoleEdge, uSunCosHalf, sunDot).mul(uAtmo.mul(0.42).add(0.28));
@@ -116,7 +116,7 @@ export const PlanetarySkyDome: React.FC<PlanetarySkyDomeProps> = ({
 
   const limbMat = useMemo(() => {
     const uColor = uniform(new THREE.Color(skyLighting.horizonHex));
-    const fresnel = pow(max(0.0, dot(normalView.normalize(), positionViewDirection.normalize())).oneMinus(), 3.2);
+    const fresnel = pow(max(1e-4, max(0.0, dot(normalView.normalize(), positionViewDirection.normalize())).oneMinus()), 3.2);
     const m = new MeshBasicNodeMaterial({
       transparent: true,
       depthWrite: false,

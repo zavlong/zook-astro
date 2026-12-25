@@ -16,6 +16,7 @@ import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
+  attribute,
   cameraPosition,
   cameraViewMatrix,
   clamp,
@@ -36,7 +37,6 @@ import {
   uniform,
   uv,
   vec3,
-  instancedBufferAttribute,
 } from 'three/tsl';
 import { createWebGPURenderer } from '../../../../core/rendering/webgpuRenderer';
 import type { PlanetarySurfaceModel } from '../data/surfaceModelData';
@@ -244,12 +244,13 @@ const TileSkyDome: React.FC<{
 
     const dir = positionLocal.normalize();
     const h = clamp(dir.y, -0.25, 1.0);
-    const horMix = pow(max(0.0, clamp(h, 0.0, 1.0).oneMinus()), mix(1.4, 2.6, uAtmo));
+    const horMix = pow(max(1e-4, clamp(h, 0.0, 1.0).oneMinus()), mix(1.4, 2.6, uAtmo));
     const skyBase = mix(uZenith, uHorizon, horMix);
 
-    const sunDot = max(0.0, dot(dir, uSunDir.normalize()));
+    const sunDot = max(1e-4, dot(dir, uSunDir.normalize()));
+    const hScaled = h.mul(3.8);
     const sunsetGlow = uSunset
-      .mul(exp(pow(h.mul(3.8), 2.0).negate()))
+      .mul(exp(hScaled.mul(hScaled).negate()))
       .mul(pow(sunDot, 2.2))
       .mul(uAtmo);
     const skyWarm = mix(skyBase, vec3(0.95, 0.44, 0.22), clamp(sunsetGlow.mul(0.75), 0.0, 0.8));
@@ -383,7 +384,7 @@ const TileCloudsInstanced: React.FC<{
   verticalExag: number;
 }> = React.memo(({ puffs, sunColor, nightDim, verticalExag }) => {
   const count = puffs.length;
-  const { mat, uTime } = useMemo(() => {
+  const { cloudGeo, mat, uTime } = useMemo(() => {
     const offsets = new Float32Array(count * 3);
     const scales = new Float32Array(count * 2);
     const opacities = new Float32Array(count);
@@ -408,12 +409,25 @@ const TileCloudsInstanced: React.FC<{
       lightnings[i] = p.hasLightning ? 1 : 0;
     }
 
-    const aOffset = instancedBufferAttribute(new THREE.InstancedBufferAttribute(offsets, 3));
-    const aScale = instancedBufferAttribute(new THREE.InstancedBufferAttribute(scales, 2));
-    const aOpacity = instancedBufferAttribute(new THREE.InstancedBufferAttribute(opacities, 1));
-    const aTopColor = instancedBufferAttribute(new THREE.InstancedBufferAttribute(topCols, 3));
-    const aBaseColor = instancedBufferAttribute(new THREE.InstancedBufferAttribute(baseCols, 3));
-    const aLightning = instancedBufferAttribute(new THREE.InstancedBufferAttribute(lightnings, 1));
+    const geo = new THREE.InstancedBufferGeometry();
+    const baseIdx = CLOUD_PLANE_GEO.getIndex();
+    if (baseIdx) geo.setIndex(baseIdx.clone());
+    geo.setAttribute('position', CLOUD_PLANE_GEO.getAttribute('position').clone());
+    geo.setAttribute('uv', CLOUD_PLANE_GEO.getAttribute('uv').clone());
+    geo.setAttribute('aOffset', new THREE.InstancedBufferAttribute(offsets, 3));
+    geo.setAttribute('aScale', new THREE.InstancedBufferAttribute(scales, 2));
+    geo.setAttribute('aOpacity', new THREE.InstancedBufferAttribute(opacities, 1));
+    geo.setAttribute('aTopColor', new THREE.InstancedBufferAttribute(topCols, 3));
+    geo.setAttribute('aBaseColor', new THREE.InstancedBufferAttribute(baseCols, 3));
+    geo.setAttribute('aLightning', new THREE.InstancedBufferAttribute(lightnings, 1));
+    geo.instanceCount = count;
+
+    const aOffset = attribute('aOffset', 'vec3');
+    const aScale = attribute('aScale', 'vec2');
+    const aOpacity = attribute('aOpacity', 'float');
+    const aTopColor = attribute('aTopColor', 'vec3');
+    const aBaseColor = attribute('aBaseColor', 'vec3');
+    const aLightning = attribute('aLightning', 'float');
 
     const timeU = uniform(0);
     const uSunColor = uniform(sunColor.clone());
@@ -430,13 +444,13 @@ const TileCloudsInstanced: React.FC<{
     const p = vUv.mul(2.0).sub(1.0);
     const d = dot(p, p);
     const inDisc = step(d, float(1.0));
-    const radial = pow(max(0.0, float(1.0).sub(d)), 1.55);
+    const radial = pow(max(1e-4, float(1.0).sub(d)), 1.55);
     const topGrad = smoothstep(-0.6, 0.75, p.y);
-    let col = mix(aBaseColor, aTopColor, topGrad).mul(
+    const baseLit = mix(aBaseColor, aTopColor, topGrad).mul(
       mix(vec3(0.45), mix(vec3(1.0), uSunColor, 0.48), uNightDim)
     );
-    const pulse = pow(sin(timeU.mul(4.5).add(vUv.x.mul(6.0))).mul(0.5).add(0.5), 8.0);
-    col = col.add(vec3(0.55, 0.85, 1.0).mul(pulse.mul(0.55).mul(max(0.0, float(1.0).sub(d))).mul(aLightning)));
+    const pulse = pow(max(1e-4, sin(timeU.mul(4.5).add(vUv.x.mul(6.0))).mul(0.5).add(0.5)), 8.0);
+    const col = baseLit.add(vec3(0.55, 0.85, 1.0).mul(pulse.mul(0.55).mul(max(0.0, float(1.0).sub(d))).mul(aLightning)));
 
     const m = new MeshBasicNodeMaterial({
       transparent: true,
@@ -446,20 +460,26 @@ const TileCloudsInstanced: React.FC<{
     m.colorNode = col;
     m.opacityNode = inDisc.mul(radial).mul(aOpacity);
 
-    return { mat: m, uTime: timeU };
+    return { cloudGeo: geo, mat: m, uTime: timeU };
   }, [puffs, count, verticalExag, sunColor, nightDim]);
 
   useFrame((_, delta) => {
     uTime.value += Math.min(delta, 0.05);
   });
 
-  useEffect(() => () => mat.dispose(), [mat]);
+  useEffect(() => {
+    return () => {
+      cloudGeo.dispose();
+      mat.dispose();
+    };
+  }, [cloudGeo, mat]);
 
   if (count === 0) return null;
 
   return (
-    <instancedMesh
-      args={[CLOUD_PLANE_GEO, mat, count]}
+    <mesh
+      geometry={cloudGeo}
+      material={mat}
       renderOrder={4}
       frustumCulled={false}
       raycast={() => null}
@@ -591,7 +611,7 @@ function createTerrainNodeMaterial(params: {
 
   const shininess = mix(float(28.0), float(48.0), step(float(0.8), specMask));
   const spec = specMask
-    .mul(pow(max(0.0, dot(N, H)), shininess))
+    .mul(pow(max(1e-4, dot(N, H)), shininess))
     .mul(uNightDim.mul(0.25).add(0.48))
     .mul(ndl)
     .mul(shadowMult);
@@ -601,7 +621,8 @@ function createTerrainNodeMaterial(params: {
   const withLava = mix(baseLit, lavaGlow, step(float(0.1), lavaMask).mul(lavaMask));
 
   const dist = length(cameraPosition.sub(positionWorld));
-  const fogFactor = float(1.0).sub(exp(pow(max(0.0, dist.sub(1.8)).mul(uFogDensity), 1.35).negate()));
+  const fogInput = max(1e-4, max(0.0, dist.sub(1.8)).mul(uFogDensity));
+  const fogFactor = float(1.0).sub(exp(pow(fogInput, 1.35).negate())).mul(step(1e-5, uFogDensity));
   const color = mix(withLava, uHazeColor, clamp(fogFactor, 0.0, 0.98));
 
   const m = new MeshBasicNodeMaterial();
@@ -763,7 +784,8 @@ const TileTerrainSceneContent: React.FC<TileTerrainScene3DProps> = ({
       mix(float(0.38), float(1.0), uNightDim)
     );
     const dist = length(cameraPosition.sub(positionWorld));
-    const fogFactor = float(1.0).sub(exp(pow(max(0.0, dist.sub(1.5)).mul(uFogDensity), 1.35).negate()));
+    const fogInput = max(1e-4, max(0.0, dist.sub(1.5)).mul(uFogDensity));
+    const fogFactor = float(1.0).sub(exp(pow(fogInput, 1.35).negate())).mul(step(1e-5, uFogDensity));
 
     const m = new MeshBasicNodeMaterial();
     m.colorNode = mix(base, uHazeColor, clamp(fogFactor, 0.0, 0.98));
