@@ -1,6 +1,18 @@
 {
   "version": 1,
   "skills": {
+    "asset-gen": {
+      "source": "htdt/godogen",
+      "sourceType": "github",
+      "skillPath": "skills/asset-gen/SKILL.md",
+      "computedHash": "f9b85e623ce37e017c6fab751048444dc431894bb5d6bd3fd12a0492227568ab"
+    },
+    "engine-guide": {
+      "source": "htdt/godogen",
+      "sourceType": "github",
+      "skillPath": "skills/engine-guide/SKILL.md",
+      "computedHash": "20197201342ed2c2e4caa0841cbe02f750cee1e56d228608b81313b6235d4295"
+    },
     "modern-web-guidance": {
       "source": "GoogleChrome/modern-web-guidance",
       "sourceType": "github",
