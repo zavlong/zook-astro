@@ -1,0 +1,917 @@
+/**
+ * Zook Astro — WebGL 3D Tile Terrain Scene Renderer
+ *
+ * Pure rendering layer (@react-three/fiber + Three.js):
+ * Renders a Goldberg hex/pentagon terrain patch with GPU DataTextures (albedo+shadow,
+ * bump+specular+lava), seamless mirrored-UV infinite horizon plane, atmospheric
+ * sky dome with blackbody sun disc & stars, instanced semi-transparent 3D trees,
+ * instanced volumetric cloud decks (including 3-deck gas giant storms), and
+ * clickable 3D compass navigation badges.
+ */
+
+import React, { useEffect, useMemo, useRef } from 'react';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { Html, OrbitControls } from '@react-three/drei';
+import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
+import * as THREE from 'three';
+import type { PlanetarySurfaceModel } from '../data/surfaceModelData';
+import type { GoldbergPlanetaryTile } from '../goldbergTileGrid';
+import type {
+  TileCloudPuff,
+  TileNeighborInfo,
+  TileTerrainMeshData,
+  TileTreeInstance,
+} from '../data/tileTerrainData';
+
+export interface TileTerrainScene3DProps {
+  meshData: TileTerrainMeshData;
+  surfaceModel: PlanetarySurfaceModel;
+  activeTile: GoldbergPlanetaryTile;
+  neighborTiles: TileNeighborInfo[];
+  timeOfDayDeg: number;
+  zoom: number;
+  onZoomChange: (nextZoom: number) => void;
+  resetNonce: number;
+  showClouds3D: boolean;
+  hasAtmosphere: boolean;
+  pBarAtmo: number;
+  verticalExag?: number;
+  isFullscreen?: boolean;
+  onSelectTile: (tile: GoldbergPlanetaryTile) => void;
+}
+
+// ============================================================================
+// SHARED MODULE-LEVEL PRIMITIVE GEOMETRIES & MATERIALS (Zero Per-Render Alloc)
+// ============================================================================
+
+function mergeIndexedBuffers(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  let totalVerts = 0;
+  let totalIdx = 0;
+  for (const p of parts) {
+    totalVerts += p.attributes.position.count;
+    totalIdx += p.index ? p.index.count : p.attributes.position.count;
+  }
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Float32Array(totalVerts * 3);
+  const colors = new Float32Array(totalVerts * 3);
+  const indices = new Uint32Array(totalIdx);
+
+  let vOff = 0;
+  let iOff = 0;
+  for (const p of parts) {
+    const pos = p.attributes.position;
+    const norm = p.attributes.normal;
+    const count = pos.count;
+    for (let i = 0; i < count; i++) {
+      const o = (vOff + i) * 3;
+      positions[o] = pos.getX(i);
+      positions[o + 1] = pos.getY(i);
+      positions[o + 2] = pos.getZ(i);
+      normals[o] = norm ? norm.getX(i) : 0;
+      normals[o + 1] = norm ? norm.getY(i) : 1;
+      normals[o + 2] = norm ? norm.getZ(i) : 0;
+      colors[o] = 1;
+      colors[o + 1] = 1;
+      colors[o + 2] = 1;
+    }
+    if (p.index) {
+      for (let i = 0; i < p.index.count; i++) indices[iOff++] = p.index.getX(i) + vOff;
+    } else {
+      for (let i = 0; i < count; i++) indices[iOff++] = vOff + i;
+    }
+    vOff += count;
+    p.dispose();
+  }
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  merged.setIndex(new THREE.BufferAttribute(indices, 1));
+  return merged;
+}
+
+const BROADLEAF_TRUNK = (() => {
+  const g = new THREE.CylinderGeometry(0.14, 0.24, 0.62, 6);
+  g.translate(0, 0.31, 0);
+  return mergeIndexedBuffers([g]);
+})();
+
+const BROADLEAF_CANOPY = (() => {
+  const g1 = new THREE.IcosahedronGeometry(0.72, 1);
+  g1.scale(1.0, 0.72, 1.0);
+  g1.translate(0, 0.78, 0);
+  const g2 = new THREE.IcosahedronGeometry(0.46, 0);
+  g2.translate(0.32, 0.68, 0.16);
+  return mergeIndexedBuffers([g1, g2]);
+})();
+
+const CONIFER_TRUNK = (() => {
+  const g = new THREE.CylinderGeometry(0.10, 0.20, 0.48, 6);
+  g.translate(0, 0.24, 0);
+  return mergeIndexedBuffers([g]);
+})();
+
+const CONIFER_CANOPY = (() => {
+  const c1 = new THREE.ConeGeometry(0.74, 0.56, 7);
+  c1.translate(0, 0.44, 0);
+  const c2 = new THREE.ConeGeometry(0.56, 0.52, 7);
+  c2.translate(0, 0.72, 0);
+  const c3 = new THREE.ConeGeometry(0.34, 0.44, 6);
+  c3.translate(0, 0.96, 0);
+  return mergeIndexedBuffers([c1, c2, c3]);
+})();
+
+const UMBRELLA_TRUNK = (() => {
+  const g = new THREE.CylinderGeometry(0.12, 0.22, 0.74, 6);
+  g.translate(0, 0.37, 0);
+  return mergeIndexedBuffers([g]);
+})();
+
+const UMBRELLA_CANOPY = (() => {
+  const g1 = new THREE.CylinderGeometry(0.95, 0.42, 0.26, 9);
+  g1.translate(0, 0.80, 0);
+  const g2 = new THREE.CylinderGeometry(0.58, 0.82, 0.16, 8);
+  g2.translate(0, 0.94, 0);
+  return mergeIndexedBuffers([g1, g2]);
+})();
+
+const TREE_SPECIES_GEOS = [
+  { trunk: BROADLEAF_TRUNK, canopy: BROADLEAF_CANOPY },
+  { trunk: CONIFER_TRUNK, canopy: CONIFER_CANOPY },
+  { trunk: UMBRELLA_TRUNK, canopy: UMBRELLA_CANOPY },
+];
+
+const SHARED_TRUNK_MAT = new THREE.MeshStandardMaterial({
+  vertexColors: true,
+  roughness: 0.94,
+  metalness: 0.0,
+});
+
+const SHARED_CANOPY_MAT = new THREE.MeshStandardMaterial({
+  vertexColors: true,
+  roughness: 0.82,
+  metalness: 0.0,
+  transparent: true,
+  opacity: 0.72,
+  depthWrite: false,
+  side: THREE.FrontSide,
+});
+
+const CLOUD_PLANE_GEO = new THREE.PlaneGeometry(2, 2);
+
+// ============================================================================
+// GLSL SHADERS (WebGL1/WebGL2 Compatible)
+// ============================================================================
+
+const SKY_VERT = `
+  varying vec3 vDir;
+  void main() {
+    vDir = normalize(position);
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const SKY_FRAG = `
+  uniform vec3 uZenith;
+  uniform vec3 uHorizon;
+  uniform vec3 uSunColor;
+  uniform vec3 uSunDir;
+  uniform float uAtmo;
+  uniform float uSunset;
+  varying vec3 vDir;
+  void main() {
+    vec3 dir = normalize(vDir);
+    float h = clamp(dir.y, -0.25, 1.0);
+    float horMix = pow(1.0 - clamp(h, 0.0, 1.0), mix(1.4, 2.6, uAtmo));
+    vec3 sky = mix(uZenith, uHorizon, horMix);
+
+    float sunDot = max(0.0, dot(dir, normalize(uSunDir)));
+    float sunsetGlow = uSunset * exp(-pow(h * 3.8, 2.0)) * pow(sunDot, 2.2) * uAtmo;
+    sky = mix(sky, vec3(0.95, 0.44, 0.22), clamp(sunsetGlow * 0.75, 0.0, 0.8));
+
+    float halo = pow(sunDot, 18.0) * (0.12 + 0.28 * uAtmo);
+    float disc = smoothstep(0.9968, 0.9986, sunDot);
+    vec3 discCol = mix(uSunColor, vec3(1.0), 0.42);
+    sky += uSunColor * halo + discCol * disc * 1.45;
+
+    if (h < 0.0) {
+      sky = mix(uHorizon, uHorizon * 0.48, clamp(-h * 4.2, 0.0, 1.0));
+    }
+    gl_FragColor = vec4(sky, 1.0);
+  }
+`;
+
+const TILE_TERRAIN_VERT = `
+  varying vec2 vUv;
+  varying vec3 vWorldPos;
+  varying vec3 vWorldNormal;
+  void main() {
+    vUv = uv;
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    vWorldNormal = normalize(mat3(modelMatrix) * normal);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }
+`;
+
+const TILE_TERRAIN_FRAG = `
+  uniform sampler2D uAlbedoMap;
+  uniform sampler2D uMaterialMap;
+  uniform vec3 uSunDir;
+  uniform vec3 uSunColor;
+  uniform vec3 uSkyZenith;
+  uniform vec3 uSkyHorizon;
+  uniform vec3 uHazeColor;
+  uniform float uCloudShadowStrength;
+  uniform float uNightDim;
+  uniform float uFogDensity;
+  uniform float uIsHorizon;
+  varying vec2 vUv;
+  varying vec3 vWorldPos;
+  varying vec3 vWorldNormal;
+  void main() {
+    vec4 albSample = texture2D(uAlbedoMap, vUv);
+    vec4 matSample = texture2D(uMaterialMap, vUv);
+
+    vec3 albedo = albSample.rgb;
+    float cShadow = albSample.a;
+    float bx = (matSample.r - 0.5) * 2.0;
+    float bz = (matSample.g - 0.5) * 2.0;
+    float specMask = matSample.b;
+    float lavaMask = matSample.a;
+
+    float bumpGain = mix(0.68, 0.36, uIsHorizon);
+    vec3 N = normalize(vWorldNormal + vec3(bx * bumpGain, 0.0, bz * bumpGain));
+    vec3 L = normalize(uSunDir);
+    vec3 V = normalize(cameraPosition - vWorldPos);
+    vec3 H = normalize(L + V);
+
+    float ndl = max(0.0, dot(N, L));
+    float shadowMult = 1.0 - cShadow * uCloudShadowStrength;
+
+    vec3 hemi = mix(uSkyHorizon * 0.42, uSkyZenith * 0.55 + vec3(0.18), 0.5 + 0.5 * N.y);
+    vec3 ambient = hemi * mix(0.28, 0.48, uNightDim);
+    vec3 direct = uSunColor * (ndl * 1.15 * shadowMult * uNightDim);
+
+    float shininess = specMask > 0.8 ? 48.0 : 28.0;
+    float spec = specMask * pow(max(0.0, dot(N, H)), shininess) * (0.48 + 0.25 * uNightDim) * ndl * shadowMult;
+
+    vec3 color = albedo * (ambient + direct) + uSunColor * spec;
+    if (lavaMask > 0.1) {
+      color = mix(color, albedo * 1.45 + vec3(0.45, 0.12, 0.02), lavaMask);
+    }
+
+    float dist = length(cameraPosition - vWorldPos);
+    float fogFactor = 1.0 - exp(-pow(max(0.0, dist - 1.8) * uFogDensity, 1.35));
+    color = mix(color, uHazeColor, clamp(fogFactor, 0.0, 0.98));
+
+    gl_FragColor = vec4(color, 1.0);
+  }
+`;
+
+const GAS_FLOOR_FRAG = `
+  uniform vec3 uBandDark;
+  uniform vec3 uBandLight;
+  uniform vec3 uTileTint;
+  uniform vec3 uHazeColor;
+  uniform float uSeed;
+  uniform float uNightDim;
+  uniform float uFogDensity;
+  varying vec2 vUv;
+  varying vec3 vWorldPos;
+  void main() {
+    float wave = 0.5 + 0.5 * sin(vWorldPos.z * 5.2 + sin(vWorldPos.x * 2.1 + uSeed * 0.01) * 1.35);
+    float fine = 0.5 + 0.5 * sin(vWorldPos.z * 14.0 - vWorldPos.x * 1.8 + uSeed * 0.03);
+    vec3 base = mix(uBandDark, mix(uTileTint, uBandLight, 0.55), wave * 0.72 + fine * 0.28) * mix(0.38, 1.0, uNightDim);
+    float dist = length(cameraPosition - vWorldPos);
+    float fogFactor = 1.0 - exp(-pow(max(0.0, dist - 1.5) * uFogDensity, 1.35));
+    gl_FragColor = vec4(mix(base, uHazeColor, clamp(fogFactor, 0.0, 0.98)), 1.0);
+  }
+`;
+
+const CLOUD_VERT = `
+  attribute vec3 aOffset;
+  attribute vec2 aScale;
+  attribute float aOpacity;
+  attribute vec3 aTopColor;
+  attribute vec3 aBaseColor;
+  attribute float aLightning;
+  varying vec2 vUv;
+  varying float vOpacity;
+  varying vec3 vTopColor;
+  varying vec3 vBaseColor;
+  varying float vLightning;
+  void main() {
+    vUv = uv;
+    vOpacity = aOpacity;
+    vTopColor = aTopColor;
+    vBaseColor = aBaseColor;
+    vLightning = aLightning;
+    vec3 camRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+    vec3 camUp = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+    vec3 worldPos = aOffset + camRight * (position.x * aScale.x) + camUp * (position.y * aScale.y);
+    gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
+  }
+`;
+
+const CLOUD_FRAG = `
+  uniform float uTime;
+  uniform vec3 uSunColor;
+  uniform float uNightDim;
+  varying vec2 vUv;
+  varying float vOpacity;
+  varying vec3 vTopColor;
+  varying vec3 vBaseColor;
+  varying float vLightning;
+  void main() {
+    vec2 p = vUv * 2.0 - 1.0;
+    float d = dot(p, p);
+    if (d > 1.0) discard;
+    float radial = pow(1.0 - d, 1.55);
+    float topGrad = smoothstep(-0.6, 0.75, p.y);
+    vec3 col = mix(vBaseColor, vTopColor, topGrad) * mix(vec3(0.45), mix(vec3(1.0), uSunColor, 0.48), uNightDim);
+    if (vLightning > 0.5) {
+      float pulse = pow(0.5 + 0.5 * sin(uTime * 4.5 + vUv.x * 6.0), 8.0);
+      col += vec3(0.55, 0.85, 1.0) * pulse * 0.55 * (1.0 - d);
+    }
+    gl_FragColor = vec4(col, radial * vOpacity);
+  }
+`;
+
+// ============================================================================
+// SUB-COMPONENTS
+// ============================================================================
+
+const TileSkyDome: React.FC<{
+  surfaceModel: PlanetarySurfaceModel;
+  sunDir: THREE.Vector3;
+  sunColor: THREE.Color;
+  hasAtmosphere: boolean;
+  isSunset: boolean;
+  isNight: boolean;
+}> = ({ surfaceModel, sunDir, sunColor, hasAtmosphere, isSunset, isNight }) => {
+  const skyRef = useRef<THREE.Group | null>(null);
+  const { camera } = useThree();
+
+  useFrame(() => {
+    if (skyRef.current) skyRef.current.position.copy(camera.position);
+  });
+
+  const starGeo = useMemo(() => {
+    const count = 900;
+    const pos = new Float32Array(count * 3);
+    let s = (surfaceModel.seed ^ 0x85ebca6b) >>> 0;
+    const rand = () => {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+    for (let i = 0; i < count; i++) {
+      const u = rand() * 2 - 1;
+      const th = rand() * Math.PI * 2;
+      const sq = Math.sqrt(Math.max(0, 1 - u * u));
+      pos[i * 3] = 40 * sq * Math.cos(th);
+      pos[i * 3 + 1] = 40 * u;
+      pos[i * 3 + 2] = 40 * sq * Math.sin(th);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    return g;
+  }, [surfaceModel.seed]);
+
+  const skyMat = useMemo(() => {
+    const zenith = new THREE.Color(hasAtmosphere ? surfaceModel.skyColorHex : '#03060f');
+    const horizon = new THREE.Color(hasAtmosphere ? surfaceModel.skyHorizonHex : '#080c16');
+    if (isNight) {
+      zenith.multiplyScalar(0.18);
+      horizon.multiplyScalar(0.24);
+    } else if (isSunset) {
+      zenith.lerp(new THREE.Color('#27325c'), 0.45);
+      horizon.lerp(new THREE.Color('#d97746'), 0.55);
+    }
+    return new THREE.ShaderMaterial({
+      vertexShader: SKY_VERT,
+      fragmentShader: SKY_FRAG,
+      uniforms: {
+        uZenith: { value: zenith },
+        uHorizon: { value: horizon },
+        uSunColor: { value: sunColor.clone() },
+        uSunDir: { value: sunDir.clone() },
+        uAtmo: { value: hasAtmosphere ? 1.0 : 0.08 },
+        uSunset: { value: isSunset ? 1.0 : 0.0 },
+      },
+      side: THREE.BackSide,
+      depthWrite: false,
+    });
+  }, [surfaceModel.skyColorHex, surfaceModel.skyHorizonHex, hasAtmosphere, isNight, isSunset, sunColor, sunDir]);
+
+  useEffect(() => {
+    return () => {
+      starGeo.dispose();
+      skyMat.dispose();
+    };
+  }, [starGeo, skyMat]);
+
+  const starOpacity = !hasAtmosphere ? 0.92 : isNight ? 0.78 : 0.0;
+
+  return (
+    <group ref={skyRef}>
+      <mesh material={skyMat} renderOrder={-10}>
+        <sphereGeometry args={[45, 36, 24]} />
+      </mesh>
+      {starOpacity > 0.05 && (
+        <points geometry={starGeo} renderOrder={-9}>
+          <pointsMaterial color="#e2e8f0" size={1.25} transparent opacity={starOpacity} sizeAttenuation={false} />
+        </points>
+      )}
+    </group>
+  );
+};
+
+const TileForestInstanced: React.FC<{
+  trees: TileTreeInstance[];
+  verticalExag: number;
+}> = React.memo(({ trees, verticalExag }) => {
+  const buckets = useMemo(() => {
+    const b: [TileTreeInstance[], TileTreeInstance[], TileTreeInstance[]] = [[], [], []];
+    for (const t of trees) b[t.style].push(t);
+    return b;
+  }, [trees]);
+
+  if (trees.length === 0) return null;
+
+  return (
+    <group>
+      {buckets.map((list, spIdx) =>
+        list.length > 0 ? (
+          <TileTreeGroup key={spIdx} speciesIdx={spIdx} list={list} verticalExag={verticalExag} />
+        ) : null
+      )}
+    </group>
+  );
+});
+
+const TileTreeGroup: React.FC<{
+  speciesIdx: number;
+  list: TileTreeInstance[];
+  verticalExag: number;
+}> = React.memo(({ speciesIdx, list, verticalExag }) => {
+  const trunkRef = useRef<THREE.InstancedMesh | null>(null);
+  const canopyRef = useRef<THREE.InstancedMesh | null>(null);
+  const geos = TREE_SPECIES_GEOS[speciesIdx];
+  const count = list.length;
+
+  useEffect(() => {
+    const tMesh = trunkRef.current;
+    const cMesh = canopyRef.current;
+    if (!tMesh || !cMesh || count === 0) return;
+
+    const dummy = new THREE.Object3D();
+    const col = new THREE.Color();
+    for (let i = 0; i < count; i++) {
+      const t = list[i];
+      dummy.position.set(t.x, t.y * verticalExag, t.z);
+      dummy.rotation.set(0, t.yaw, 0);
+      dummy.scale.set(t.radius, t.height, t.radius);
+      dummy.updateMatrix();
+      tMesh.setMatrixAt(i, dummy.matrix);
+      cMesh.setMatrixAt(i, dummy.matrix);
+
+      col.setRGB(t.barkRgb[0], t.barkRgb[1], t.barkRgb[2]);
+      tMesh.setColorAt(i, col);
+      col.setRGB(t.foliageRgb[0], t.foliageRgb[1], t.foliageRgb[2]);
+      cMesh.setColorAt(i, col);
+    }
+    tMesh.instanceMatrix.needsUpdate = true;
+    cMesh.instanceMatrix.needsUpdate = true;
+    if (tMesh.instanceColor) tMesh.instanceColor.needsUpdate = true;
+    if (cMesh.instanceColor) cMesh.instanceColor.needsUpdate = true;
+    tMesh.computeBoundingSphere();
+    cMesh.computeBoundingSphere();
+  }, [list, count, verticalExag]);
+
+  return (
+    <group>
+      <instancedMesh
+        key={`tt-${speciesIdx}-${count}`}
+        ref={trunkRef}
+        args={[geos.trunk, SHARED_TRUNK_MAT, count]}
+        frustumCulled={false}
+        raycast={() => null}
+      />
+      <instancedMesh
+        key={`tc-${speciesIdx}-${count}`}
+        ref={canopyRef}
+        args={[geos.canopy, SHARED_CANOPY_MAT, count]}
+        renderOrder={3}
+        frustumCulled={false}
+        raycast={() => null}
+      />
+    </group>
+  );
+});
+
+const TileCloudsInstanced: React.FC<{
+  puffs: TileCloudPuff[];
+  sunColor: THREE.Color;
+  nightDim: number;
+  verticalExag: number;
+}> = React.memo(({ puffs, sunColor, nightDim, verticalExag }) => {
+  const count = puffs.length;
+  const geo = useMemo(() => {
+    const g = new THREE.InstancedBufferGeometry();
+    g.index = CLOUD_PLANE_GEO.index;
+    g.attributes.position = CLOUD_PLANE_GEO.attributes.position;
+    g.attributes.uv = CLOUD_PLANE_GEO.attributes.uv;
+
+    const offsets = new Float32Array(count * 3);
+    const scales = new Float32Array(count * 2);
+    const opacities = new Float32Array(count);
+    const topCols = new Float32Array(count * 3);
+    const baseCols = new Float32Array(count * 3);
+    const lightnings = new Float32Array(count);
+
+    for (let i = 0; i < count; i++) {
+      const p = puffs[i];
+      offsets[i * 3] = p.x;
+      offsets[i * 3 + 1] = p.y * verticalExag;
+      offsets[i * 3 + 2] = p.z;
+      scales[i * 2] = p.rx;
+      scales[i * 2 + 1] = p.ry;
+      opacities[i] = p.density * 0.72;
+      topCols[i * 3] = p.r / 255;
+      topCols[i * 3 + 1] = p.g / 255;
+      topCols[i * 3 + 2] = p.b / 255;
+      baseCols[i * 3] = p.baseR / 255;
+      baseCols[i * 3 + 1] = p.baseG / 255;
+      baseCols[i * 3 + 2] = p.baseB / 255;
+      lightnings[i] = p.hasLightning ? 1 : 0;
+    }
+
+    g.setAttribute('aOffset', new THREE.InstancedBufferAttribute(offsets, 3));
+    g.setAttribute('aScale', new THREE.InstancedBufferAttribute(scales, 2));
+    g.setAttribute('aOpacity', new THREE.InstancedBufferAttribute(opacities, 1));
+    g.setAttribute('aTopColor', new THREE.InstancedBufferAttribute(topCols, 3));
+    g.setAttribute('aBaseColor', new THREE.InstancedBufferAttribute(baseCols, 3));
+    g.setAttribute('aLightning', new THREE.InstancedBufferAttribute(lightnings, 1));
+    g.instanceCount = count;
+    return g;
+  }, [puffs, count, verticalExag]);
+
+  const mat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: CLOUD_VERT,
+        fragmentShader: CLOUD_FRAG,
+        uniforms: {
+          uTime: { value: 0 },
+          uSunColor: { value: sunColor.clone() },
+          uNightDim: { value: nightDim },
+        },
+        transparent: true,
+        depthWrite: false,
+      }),
+    [sunColor, nightDim]
+  );
+
+  useFrame((_, delta) => {
+    mat.uniforms.uTime.value += Math.min(delta, 0.05);
+  });
+
+  useEffect(() => {
+    return () => {
+      geo.dispose();
+      mat.dispose();
+    };
+  }, [geo, mat]);
+
+  if (count === 0) return null;
+
+  return <mesh geometry={geo} material={mat} renderOrder={4} frustumCulled={false} raycast={() => null} />;
+});
+
+const TileCameraRig: React.FC<{
+  zoom: number;
+  onZoomChange: (nextZoom: number) => void;
+  resetNonce: number;
+}> = ({ zoom, onZoomChange, resetNonce }) => {
+  const ctrlRef = useRef<OrbitControlsImpl | null>(null);
+  const { camera } = useThree();
+  const prevZoomRef = useRef<number>(zoom);
+  const lastResetRef = useRef<number>(resetNonce);
+  const userDraggingRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    const ctrl = ctrlRef.current;
+    if (!ctrl) return;
+    if (resetNonce !== lastResetRef.current) {
+      lastResetRef.current = resetNonce;
+      camera.position.set(1.55, 1.38, 2.25);
+      ctrl.target.set(0, 0.03, 0);
+      ctrl.update();
+      return;
+    }
+    if (userDraggingRef.current) return;
+    if (Math.abs(zoom - prevZoomRef.current) > 0.01) {
+      prevZoomRef.current = zoom;
+      const goalDist = THREE.MathUtils.clamp(3.35 / Math.max(0.75, zoom), 1.25, 4.35);
+      const dir = camera.position.clone().sub(ctrl.target);
+      if (dir.lengthSq() > 1e-6) {
+        dir.normalize().multiplyScalar(goalDist);
+        camera.position.copy(ctrl.target).add(dir);
+        ctrl.update();
+      }
+    }
+  }, [zoom, resetNonce, camera]);
+
+  return (
+    <OrbitControls
+      ref={ctrlRef}
+      makeDefault
+      target={[0, 0.03, 0]}
+      enableDamping
+      dampingFactor={0.08}
+      enablePan={false}
+      minPolarAngle={0.18}
+      maxPolarAngle={1.38}
+      minDistance={1.2}
+      maxDistance={4.4}
+      onStart={() => {
+        userDraggingRef.current = true;
+      }}
+      onEnd={() => {
+        userDraggingRef.current = false;
+        const ctrl = ctrlRef.current;
+        if (!ctrl) return;
+        const dist = camera.position.distanceTo(ctrl.target);
+        const derivedZoom = THREE.MathUtils.clamp(+(3.35 / Math.max(0.5, dist)).toFixed(2), 0.75, 2.4);
+        prevZoomRef.current = derivedZoom;
+        onZoomChange(derivedZoom);
+      }}
+    />
+  );
+};
+
+// ============================================================================
+// MAIN SCENE CONTENT & CANVAS WRAPPER
+// ============================================================================
+
+const TileTerrainSceneContent: React.FC<TileTerrainScene3DProps> = ({
+  meshData,
+  surfaceModel,
+  activeTile,
+  neighborTiles,
+  timeOfDayDeg,
+  zoom,
+  onZoomChange,
+  resetNonce,
+  showClouds3D,
+  hasAtmosphere,
+  pBarAtmo,
+  verticalExag = 0.6,
+  onSelectTile,
+}) => {
+  const radTOD = (timeOfDayDeg * Math.PI) / 180;
+  const isNight = timeOfDayDeg < -5 || timeOfDayDeg > 185;
+  const isSunset = !isNight && (timeOfDayDeg < 22 || timeOfDayDeg > 158);
+  const nightDim = isNight ? 0.34 : isSunset ? 0.78 : 1.0;
+
+  const sunDir = useMemo(() => {
+    return new THREE.Vector3(
+      Math.cos(radTOD) * 0.82,
+      Math.max(0.16, Math.sin(radTOD) * 0.85 + 0.25),
+      0.42
+    ).normalize();
+  }, [radTOD]);
+
+  const sunColor = useMemo(() => {
+    const base = new THREE.Color(surfaceModel.starColorHex || '#fff4e6');
+    if (isSunset) base.lerp(new THREE.Color('#ff9a52'), 0.52);
+    if (isNight) base.lerp(new THREE.Color('#7aa2f7'), 0.65);
+    return base;
+  }, [surfaceModel.starColorHex, isSunset, isNight]);
+
+  const hazeColor = useMemo(() => {
+    if (isNight) return new THREE.Color('#0c1528');
+    if (isSunset) return new THREE.Color('#c8764c');
+    return new THREE.Color(hasAtmosphere ? surfaceModel.skyHorizonHex : '#050912');
+  }, [surfaceModel.skyHorizonHex, hasAtmosphere, isNight, isSunset]);
+
+  const fogDensity = hasAtmosphere
+    ? Math.min(0.28, 0.08 + surfaceModel.cloudOpacity * 0.14 + Math.min(0.06, pBarAtmo * 0.015))
+    : 0.025;
+
+  // Upload GPU DataTextures (hardware mipmaps + mirrored repeat for infinite horizon)
+  const { albedoTex, materialTex } = useMemo(() => {
+    const aTex = new THREE.DataTexture(meshData.albedoRgba, meshData.texRes, meshData.texRes, THREE.RGBAFormat);
+    aTex.wrapS = THREE.MirroredRepeatWrapping;
+    aTex.wrapT = THREE.MirroredRepeatWrapping;
+    aTex.generateMipmaps = true;
+    aTex.minFilter = THREE.LinearMipmapLinearFilter;
+    aTex.magFilter = THREE.LinearFilter;
+    aTex.anisotropy = 4;
+    aTex.flipY = false;
+    aTex.needsUpdate = true;
+
+    const mTex = new THREE.DataTexture(meshData.materialRgba, meshData.texRes, meshData.texRes, THREE.RGBAFormat);
+    mTex.wrapS = THREE.MirroredRepeatWrapping;
+    mTex.wrapT = THREE.MirroredRepeatWrapping;
+    mTex.generateMipmaps = true;
+    mTex.minFilter = THREE.LinearMipmapLinearFilter;
+    mTex.magFilter = THREE.LinearFilter;
+    mTex.anisotropy = 4;
+    mTex.flipY = false;
+    mTex.needsUpdate = true;
+
+    return { albedoTex: aTex, materialTex: mTex };
+  }, [meshData]);
+
+  const terrainGeo = useMemo(() => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(meshData.positions, 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(meshData.normals, 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(meshData.uvs, 2));
+    g.setIndex(new THREE.BufferAttribute(meshData.indices, 1));
+    return g;
+  }, [meshData]);
+
+  const horizonGeo = useMemo(() => {
+    const g = new THREE.CircleGeometry(18, 64);
+    g.rotateX(-Math.PI / 2);
+    const pos = g.attributes.position;
+    const uvs = new Float32Array(pos.count * 2);
+    for (let i = 0; i < pos.count; i++) {
+      uvs[i * 2] = (pos.getX(i) + 1) * 0.5;
+      uvs[i * 2 + 1] = (pos.getZ(i) + 1) * 0.5;
+    }
+    g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    return g;
+  }, []);
+
+  const borderLineObj = useMemo(() => {
+    const pts = meshData.perimeterPositions;
+    const scaled = new Float32Array(pts.length);
+    for (let i = 0; i < pts.length; i += 3) {
+      scaled[i] = pts[i];
+      scaled[i + 1] = pts[i + 1] * verticalExag + 0.006;
+      scaled[i + 2] = pts[i + 2];
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(scaled, 3));
+    const m = new THREE.LineBasicMaterial({ color: '#38bdf8', transparent: true, opacity: 0.72 });
+    return new THREE.LineLoop(g, m);
+  }, [meshData.perimeterPositions, verticalExag]);
+
+  const terrainMat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        vertexShader: TILE_TERRAIN_VERT,
+        fragmentShader: TILE_TERRAIN_FRAG,
+        uniforms: {
+          uAlbedoMap: { value: albedoTex },
+          uMaterialMap: { value: materialTex },
+          uSunDir: { value: sunDir.clone() },
+          uSunColor: { value: sunColor.clone() },
+          uSkyZenith: { value: new THREE.Color(hasAtmosphere ? surfaceModel.skyColorHex : '#141e30') },
+          uSkyHorizon: { value: new THREE.Color(hasAtmosphere ? surfaceModel.skyHorizonHex : '#1e293b') },
+          uHazeColor: { value: hazeColor.clone() },
+          uCloudShadowStrength: { value: showClouds3D ? Math.min(0.42, surfaceModel.cloudOpacity * 0.48) : 0 },
+          uNightDim: { value: nightDim },
+          uFogDensity: { value: fogDensity },
+          uIsHorizon: { value: 0.0 },
+        },
+      }),
+    [albedoTex, materialTex, sunDir, sunColor, hasAtmosphere, surfaceModel.skyColorHex, surfaceModel.skyHorizonHex, hazeColor, showClouds3D, surfaceModel.cloudOpacity, nightDim, fogDensity]
+  );
+
+  const horizonMat = useMemo(() => {
+    const m = terrainMat.clone();
+    m.uniforms = {
+      ...terrainMat.uniforms,
+      uIsHorizon: { value: 1.0 },
+    };
+    return m;
+  }, [terrainMat]);
+
+  const gasFloorMat = useMemo(() => {
+    const pal = surfaceModel.atmospherePalette;
+    return new THREE.ShaderMaterial({
+      vertexShader: TILE_TERRAIN_VERT,
+      fragmentShader: GAS_FLOOR_FRAG,
+      uniforms: {
+        uBandDark: { value: new THREE.Color(pal.bandDarkRgb[0] / 255, pal.bandDarkRgb[1] / 255, pal.bandDarkRgb[2] / 255) },
+        uBandLight: { value: new THREE.Color(pal.bandLightRgb[0] / 255, pal.bandLightRgb[1] / 255, pal.bandLightRgb[2] / 255) },
+        uTileTint: { value: new THREE.Color(activeTile.biomeColor || surfaceModel.skyHorizonHex) },
+        uHazeColor: { value: hazeColor.clone() },
+        uSeed: { value: meshData.tileSeed },
+        uNightDim: { value: nightDim },
+        uFogDensity: { value: Math.max(0.11, fogDensity) },
+      },
+    });
+  }, [surfaceModel.atmospherePalette, activeTile.biomeColor, surfaceModel.skyHorizonHex, hazeColor, meshData.tileSeed, nightDim, fogDensity]);
+
+  useEffect(() => {
+    return () => {
+      albedoTex.dispose();
+      materialTex.dispose();
+      terrainGeo.dispose();
+      horizonGeo.dispose();
+      borderLineObj.geometry.dispose();
+      (borderLineObj.material as THREE.Material).dispose();
+      terrainMat.dispose();
+      horizonMat.dispose();
+      gasFloorMat.dispose();
+    };
+  }, [albedoTex, materialTex, terrainGeo, horizonGeo, borderLineObj, terrainMat, horizonMat, gasFloorMat]);
+
+  return (
+    <>
+      <TileSkyDome
+        surfaceModel={surfaceModel}
+        sunDir={sunDir}
+        sunColor={sunColor}
+        hasAtmosphere={hasAtmosphere}
+        isSunset={isSunset}
+        isNight={isNight}
+      />
+
+      <hemisphereLight
+        args={[
+          hasAtmosphere ? surfaceModel.skyColorHex : '#334155',
+          hasAtmosphere ? surfaceModel.skyHorizonHex : '#0f172a',
+          isNight ? 0.35 : 0.72,
+        ]}
+      />
+      <directionalLight
+        position={[sunDir.x * 8, sunDir.y * 8, sunDir.z * 8]}
+        color={sunColor}
+        intensity={isNight ? 0.35 : 1.65}
+      />
+
+      {surfaceModel.isNoSurface ? (
+        <mesh geometry={horizonGeo} material={gasFloorMat} position={[0, -0.35, 0]} />
+      ) : (
+        <>
+          <mesh geometry={horizonGeo} material={horizonMat} position={[0, -0.004, 0]} />
+          <mesh geometry={terrainGeo} material={terrainMat} scale={[1, verticalExag, 1]} />
+        </>
+      )}
+
+      <primitive object={borderLineObj} />
+
+      {!surfaceModel.isNoSurface && (
+        <TileForestInstanced trees={meshData.trees} verticalExag={verticalExag} />
+      )}
+
+      {showClouds3D && (
+        <TileCloudsInstanced
+          puffs={meshData.cloudPuffs}
+          sunColor={sunColor}
+          nightDim={nightDim}
+          verticalExag={verticalExag}
+        />
+      )}
+
+      {/* Clickable 3D Compass Badges around tile perimeter */}
+      {meshData.corners.map((cA, s) => {
+        const cB = meshData.corners[(s + 1) % meshData.sides];
+        const nb = neighborTiles[s];
+        if (!nb) return null;
+        const midX = (cA[0] + cB[0]) * 0.5 * 1.12;
+        const midZ = (cA[1] + cB[1]) * 0.5 * 1.12;
+        return (
+          <Html
+            key={`nb-${nb.tile.tileId}-${s}`}
+            position={[midX, 0.04, midZ]}
+            center
+            zIndexRange={[10, 0]}
+          >
+            <button
+              type="button"
+              onClick={() => onSelectTile(nb.tile)}
+              className="px-1.5 py-0.5 rounded bg-slate-950/85 hover:bg-slate-800 text-slate-200 font-mono font-bold text-[10px] leading-none shadow-md cursor-pointer transition whitespace-nowrap"
+              style={{ border: `1.2px solid ${nb.tile.biomeColor || '#38bdf8'}` }}
+              title={`Travel ${nb.compass} → ${nb.tile.biomeName}`}
+            >
+              {nb.compass}
+            </button>
+          </Html>
+        );
+      })}
+
+      <TileCameraRig zoom={zoom} onZoomChange={onZoomChange} resetNonce={resetNonce} />
+    </>
+  );
+};
+
+export const TileTerrainScene3D: React.FC<TileTerrainScene3DProps> = (props) => {
+  return (
+    <Canvas
+      className={props.isFullscreen ? 'w-full h-full block' : 'w-full h-[380px] sm:h-[440px] block'}
+      camera={{ position: [1.55, 1.38, 2.25], fov: 40, near: 0.05, far: 100 }}
+      dpr={[1, 2]}
+      gl={{ antialias: true, powerPreference: 'high-performance' }}
+    >
+      <TileTerrainSceneContent {...props} />
+    </Canvas>
+  );
+};

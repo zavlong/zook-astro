@@ -23,8 +23,6 @@ import {
   generatePlanetarySurfaceModel,
   getCachedPlanetarySurfaceModel,
   sampleSurfacePoint,
-  renderSurfaceProjectedGlobeToCanvas,
-  pickLatLonFromProjectedGlobe,
   PlanetarySurfaceModel,
   SurfacePointTelemetry,
   SurfaceMapLayerType,
@@ -44,9 +42,11 @@ import {
 import { LocalTileTerrainView } from './LocalTileTerrainView';
 import { VoxelSurfaceView } from './VoxelSurfaceView';
 import {
-  drawEquirectangularMapCanvas,
-  rasterizeEquirectangularMapPixels,
-} from './rendering/surfaceMapCanvasRenderer';
+  buildSurfaceColorDataTexture,
+  buildGoldbergTileIdTexture,
+} from './rendering/surfaceGpuTextures';
+import { SurfaceMapWebGL } from './rendering/SurfaceMapWebGL';
+import { SurfaceGlobeWebGL } from './rendering/SurfaceGlobeWebGL';
 import { SurfaceTelemetryFooter } from './ui/SurfaceTelemetryFooter';
 import { PlanetaryChemistrySection } from './PlanetaryChemistrySection';
 import { SurfaceEcosystemPanel } from './SurfaceEcosystemPanel';
@@ -85,19 +85,12 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
   const [showTileGrid, setShowTileGrid] = useState<boolean>(false);
   const [showEcosystemPanel, setShowEcosystemPanel] = useState<boolean>(false);
 
-  // Interactive 3D Globe Rotation State
-  const [globeYaw, setGlobeYaw] = useState<number>(0);
-  const [globePitch, setGlobePitch] = useState<number>(0);
-  const [isDraggingGlobe, setIsDraggingGlobe] = useState<boolean>(false);
+  // Interactive WebGL 3D Globe State
   const [autoSpinGlobe, setAutoSpinGlobe] = useState<boolean>(false);
-  const globeDragRef = useRef<{
-    startX: number;
-    startY: number;
-    startYaw: number;
-    startPitch: number;
-    moved: boolean;
-  } | null>(null);
-  const globeGeomRef = useRef<{ cx: number; cy: number; R: number }>({ cx: 210, cy: 170, R: 140 });
+  const [globeCamPreset, setGlobeCamPreset] = useState<{
+    mode: 'dayside' | 'term' | 'night' | 'reset';
+    nonce: number;
+  }>({ mode: 'term', nonce: 0 });
 
   const mapCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const globeCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -366,160 +359,27 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
     (activeLayer === 'biomes' || activeLayer === 'topography' || activeLayer === 'moisture' || activeLayer === 'plates')
   );
 
-  // Auto-spin loop for 3D Globe view
-  useEffect(() => {
-    if (displayMode !== 'globe' || !autoSpinGlobe || isDraggingGlobe) return;
-    let rafId = 0;
-    const step = () => {
-      setGlobeYaw((prev) => (prev + 0.022) % (Math.PI * 2));
-      rafId = requestAnimationFrame(step);
-    };
-    rafId = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(rafId);
-  }, [displayMode, autoSpinGlobe, isDraggingGlobe]);
-
-  const baseMapPixels = useMemo<Uint8ClampedArray | null>(() => {
+  // Build GPU DataTextures shared by WebGL Cartographic Map & 3D Globe
+  const surfaceColorTex = useMemo(() => {
     if (!surfaceModel) return null;
-    return rasterizeEquirectangularMapPixels(
-      surfaceModel,
-      activeLayer,
-      showCloudsOverlay,
-      showTileGrid,
-      isBlankSurfaceLayer,
-      goldbergGrid
-    );
-  }, [surfaceModel, activeLayer, showCloudsOverlay, showTileGrid, isBlankSurfaceLayer, goldbergGrid]);
+    return buildSurfaceColorDataTexture(surfaceModel, activeLayer, showCloudsOverlay);
+  }, [surfaceModel, activeLayer, showCloudsOverlay]);
 
   useEffect(() => {
-    if (displayMode !== 'map' || !baseMapPixels) return;
-    const canvas = mapCanvasRef.current;
-    if (!canvas) return;
-    drawEquirectangularMapCanvas(canvas, baseMapPixels, {
-      showGrid,
-      showTileGrid,
-      isBlankSurfaceLayer,
-      goldbergGrid,
-      selectedCoords,
-      selectedTile,
-      hoveredTile,
-    });
-  }, [
-    displayMode,
-    baseMapPixels,
-    showGrid,
-    showTileGrid,
-    selectedCoords,
-    selectedTile,
-    hoveredTile,
-    goldbergGrid,
-    isBlankSurfaceLayer,
-  ]);
+    return () => {
+      surfaceColorTex?.dispose();
+    };
+  }, [surfaceColorTex]);
 
-  // Render 3D Projected Globe View (projecting the exact 360x180 surface map onto a 3D sphere + optional Goldberg hex overlay)
+  const goldbergTileIdTex = useMemo(() => {
+    return buildGoldbergTileIdTexture(goldbergGrid);
+  }, [goldbergGrid]);
+
   useEffect(() => {
-    if (displayMode !== 'globe' || !surfaceModel) return;
-    const canvas = globeCanvasRef.current;
-    if (!canvas) return;
-
-    const isFast = isDraggingGlobe || autoSpinGlobe;
-    canvas.width = isFast ? 320 : 420;
-    canvas.height = isFast ? 250 : 330;
-
-    const geom = renderSurfaceProjectedGlobeToCanvas(canvas, surfaceModel, planet, moon, {
-      activeLayer,
-      showCloudsOverlay,
-      showGrid,
-      rotYaw: globeYaw,
-      rotPitch: globePitch,
-      transparentBg: false,
-      includeRings: !moon,
-      selectedCoords: (showTileGrid && selectedTile)
-        ? { lat: selectedTile.centerLat, lon: selectedTile.centerLon }
-        : selectedCoords,
-      goldbergOverlay: showTileGrid && goldbergGrid
-        ? {
-            texelTileId: goldbergGrid.topology.texelTileId,
-            cells: goldbergGrid.topology.cells,
-            selectedTileId: selectedTile?.tileId ?? -1,
-            hoveredTileId: hoveredTile?.tileId ?? null,
-          }
-        : null,
-    });
-    globeGeomRef.current = geom;
-  }, [
-    displayMode,
-    activeLayer,
-    showCloudsOverlay,
-    showGrid,
-    showTileGrid,
-    globeYaw,
-    globePitch,
-    isDraggingGlobe,
-    autoSpinGlobe,
-    surfaceModel,
-    planet,
-    moon,
-    selectedCoords,
-    selectedTile,
-    hoveredTile,
-    goldbergGrid,
-  ]);
-
-  // Click on 2D map to inspect and land
-  const handleMapClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const canvas = mapCanvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const xDeg = ((e.clientX - rect.left) / rect.width) * 360;
-    const yDeg = ((e.clientY - rect.top) / rect.height) * 180;
-
-    const lon = Math.round(Math.max(-180, Math.min(180, xDeg - 180)));
-    const lat = Math.round(Math.max(-90, Math.min(90, 90 - yDeg)));
-
-    setSelectedCoords({ lat, lon });
-  };
-
-  // Double-click on 2D map tile to open the linked 3D Local Terrain Block
-  const handleMapDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const canvas = mapCanvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const xDeg = ((e.clientX - rect.left) / rect.width) * 360;
-    const yDeg = ((e.clientY - rect.top) / rect.height) * 180;
-
-    const lon = Math.round(Math.max(-180, Math.min(180, xDeg - 180)));
-    const lat = Math.round(Math.max(-90, Math.min(90, 90 - yDeg)));
-
-    setSelectedCoords({ lat, lon });
-    setDisplayMode('terrain');
-  };
-
-  const handleMapMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const canvas = mapCanvasRef.current;
-    if (!canvas) return;
-    const rect = canvas.getBoundingClientRect();
-    const xDeg = ((e.clientX - rect.left) / rect.width) * 360;
-    const yDeg = ((e.clientY - rect.top) / rect.height) * 180;
-
-    const lon = Math.round(Math.max(-180, Math.min(180, xDeg - 180)));
-    const lat = Math.round(Math.max(-90, Math.min(90, 90 - yDeg)));
-
-    setHoverCoords({ lat, lon });
-  };
-
-  // Click / Hover on 3D Globe to inspect and land
-  const getCoordsFromGlobeEvent = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const canvas = globeCanvasRef.current;
-    if (!canvas) return null;
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = canvas.width / rect.width;
-    const scaleY = canvas.height / rect.height;
-    const px = (e.clientX - rect.left) * scaleX;
-    const py = (e.clientY - rect.top) * scaleY;
-    const { cx, cy, R } = globeGeomRef.current;
-    const tilt = (moon || planet).axialTiltDeg ?? 0;
-    return pickLatLonFromProjectedGlobe(px, py, cx, cy, R, globeYaw, globePitch, tilt);
-  };
+    return () => {
+      goldbergTileIdTex?.dispose();
+    };
+  }, [goldbergTileIdTex]);
 
   const handleDownloadMap = () => {
     const canvas = displayMode === 'globe' ? globeCanvasRef.current : mapCanvasRef.current;
@@ -741,20 +601,36 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
               </div>
             </div>
           </div>
-        ) : displayMode === 'map' ? (
+        ) : displayMode === 'map' && surfaceColorTex ? (
           <div className={`w-full flex flex-col items-center relative ${isFullscreen ? 'flex-1 h-full min-h-0 justify-center' : ''}`}>
-            <canvas
-              ref={mapCanvasRef}
-              onClick={handleMapClick}
-              onDoubleClick={handleMapDoubleClick}
-              onMouseMove={handleMapMouseMove}
-              onMouseLeave={() => setHoverCoords(null)}
+            <div
               className={
                 isFullscreen
-                  ? 'max-w-full max-h-full w-auto h-auto object-contain rounded-lg border border-slate-800 shadow-2xl cursor-crosshair'
-                  : 'w-full max-w-4xl h-auto rounded-lg border border-slate-800/80 shadow-inner cursor-crosshair transition'
+                  ? 'w-full max-w-[180vh] aspect-[2/1] rounded-lg border border-slate-800 shadow-2xl overflow-hidden'
+                  : 'w-full max-w-4xl aspect-[2/1] rounded-lg border border-slate-800/80 shadow-inner overflow-hidden'
               }
-            />
+            >
+              <SurfaceMapWebGL
+                colorTex={surfaceColorTex}
+                tileIdTex={goldbergTileIdTex}
+                showTileGrid={showTileGrid}
+                showGrid={showGrid}
+                isBlankSurfaceLayer={isBlankSurfaceLayer}
+                selectedCoords={selectedCoords}
+                selectedTileId={selectedTile?.tileId ?? -1}
+                hoveredTileId={hoveredTile?.tileId ?? -1}
+                className="w-full h-full block cursor-crosshair"
+                onCanvasReady={(c) => {
+                  mapCanvasRef.current = c;
+                }}
+                onPickCoords={(c) => setSelectedCoords(c)}
+                onDoubleClickCoords={(c) => {
+                  setSelectedCoords(c);
+                  setDisplayMode('terrain');
+                }}
+                onHoverCoords={(c) => setHoverCoords(c)}
+              />
+            </div>
             {isBlankSurfaceLayer && (
               <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none px-4 text-center">
                 <div className="bg-slate-950/85 border border-slate-700/80 rounded-xl px-4 py-3 shadow-2xl">
@@ -786,7 +662,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
               </div>
             )}
           </div>
-        ) : displayMode === 'globe' ? (
+        ) : displayMode === 'globe' && surfaceColorTex ? (
           <div className={`w-full flex flex-col items-center relative ${isFullscreen ? 'flex-1 h-full min-h-0 justify-center' : ''}`}>
             {/* Top 3D Globe Orientation & Spin Controls */}
             <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5 bg-slate-950/80 backdrop-blur-xs px-2 py-1 rounded-lg border border-slate-800 text-[10px]">
@@ -804,8 +680,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
                 type="button"
                 onClick={() => {
                   setAutoSpinGlobe(false);
-                  setGlobeYaw(-0.52);
-                  setGlobePitch(-0.18);
+                  setGlobeCamPreset((p) => ({ mode: 'dayside', nonce: p.nonce + 1 }));
                 }}
                 className="px-1.5 py-0.5 rounded text-amber-300 hover:bg-slate-800 cursor-pointer"
               >
@@ -815,8 +690,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
                 type="button"
                 onClick={() => {
                   setAutoSpinGlobe(false);
-                  setGlobeYaw(0);
-                  setGlobePitch(0);
+                  setGlobeCamPreset((p) => ({ mode: 'term', nonce: p.nonce + 1 }));
                 }}
                 className="px-1.5 py-0.5 rounded text-sky-300 hover:bg-slate-800 cursor-pointer"
               >
@@ -826,86 +700,62 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
                 type="button"
                 onClick={() => {
                   setAutoSpinGlobe(false);
-                  setGlobeYaw(2.55);
-                  setGlobePitch(0.18);
+                  setGlobeCamPreset((p) => ({ mode: 'night', nonce: p.nonce + 1 }));
                 }}
                 className="px-1.5 py-0.5 rounded text-indigo-300 hover:bg-slate-800 cursor-pointer"
               >
                 ☾ Night
               </button>
-              {(Math.abs(globeYaw) > 0.01 || Math.abs(globePitch) > 0.01) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAutoSpinGlobe(false);
-                    setGlobeYaw(0);
-                    setGlobePitch(0);
-                  }}
-                  className="p-0.5 rounded text-slate-400 hover:text-white cursor-pointer"
-                  title="Reset 3D Globe Orientation"
-                >
-                  <RotateCcw className="w-3 h-3" />
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setAutoSpinGlobe(false);
+                  setGlobeCamPreset((p) => ({ mode: 'reset', nonce: p.nonce + 1 }));
+                }}
+                className="p-0.5 rounded text-slate-400 hover:text-white cursor-pointer"
+                title="Reset 3D Globe Orientation"
+              >
+                <RotateCcw className="w-3 h-3" />
+              </button>
             </div>
 
-            <canvas
-              ref={globeCanvasRef}
+            <div
               className={
                 isFullscreen
-                  ? `max-h-[88vh] max-w-[88vw] w-auto h-auto rounded-xl border border-slate-800 shadow-2xl transition ${
-                      isDraggingGlobe ? 'cursor-grabbing' : 'cursor-grab'
-                    }`
-                  : `h-80 sm:h-96 w-auto rounded-lg border border-slate-800/80 shadow-2xl transition ${
-                      isDraggingGlobe ? 'cursor-grabbing' : 'cursor-grab'
-                    }`
+                  ? 'w-full h-full max-w-[96vw] max-h-[90vh] rounded-xl border border-slate-800 shadow-2xl overflow-hidden'
+                  : 'w-full max-w-2xl h-80 sm:h-96 rounded-lg border border-slate-800/80 shadow-2xl overflow-hidden'
               }
-              onMouseDown={(e) => {
-                if (e.button !== 0) return;
-                setIsDraggingGlobe(true);
-                globeDragRef.current = {
-                  startX: e.clientX,
-                  startY: e.clientY,
-                  startYaw: globeYaw,
-                  startPitch: globePitch,
-                  moved: false,
-                };
-              }}
-              onMouseMove={(e) => {
-                if (isDraggingGlobe && globeDragRef.current) {
-                  const dx = e.clientX - globeDragRef.current.startX;
-                  const dy = e.clientY - globeDragRef.current.startY;
-                  if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
-                    globeDragRef.current.moved = true;
-                  }
-                  setGlobeYaw(globeDragRef.current.startYaw - dx * 0.014);
-                  setGlobePitch(Math.max(-1.35, Math.min(1.35, globeDragRef.current.startPitch + dy * 0.013)));
-                } else {
-                  const coords = getCoordsFromGlobeEvent(e);
-                  setHoverCoords(coords);
+            >
+              <SurfaceGlobeWebGL
+                surfaceModel={surfaceModel}
+                planet={planet}
+                moon={moon}
+                colorTex={surfaceColorTex}
+                tileIdTex={goldbergTileIdTex}
+                showTileGrid={showTileGrid}
+                showGrid={showGrid}
+                isBlankSurfaceLayer={isBlankSurfaceLayer}
+                selectedCoords={
+                  showTileGrid && selectedTile
+                    ? { lat: selectedTile.centerLat, lon: selectedTile.centerLon }
+                    : selectedCoords
                 }
-              }}
-              onMouseUp={(e) => {
-                if (globeDragRef.current && !globeDragRef.current.moved) {
-                  const coords = getCoordsFromGlobeEvent(e);
-                  if (coords) setSelectedCoords(coords);
-                }
-                setIsDraggingGlobe(false);
-                globeDragRef.current = null;
-              }}
-              onDoubleClick={(e) => {
-                const coords = getCoordsFromGlobeEvent(e);
-                if (coords) {
-                  setSelectedCoords(coords);
+                selectedTileId={selectedTile?.tileId ?? -1}
+                hoveredTileId={hoveredTile?.tileId ?? -1}
+                autoSpin={autoSpinGlobe}
+                cameraPreset={globeCamPreset}
+                className="w-full h-full block cursor-grab active:cursor-grabbing"
+                onCanvasReady={(c) => {
+                  globeCanvasRef.current = c;
+                }}
+                onPickCoords={(c) => setSelectedCoords(c)}
+                onDoubleClickCoords={(c) => {
+                  setSelectedCoords(c);
                   setDisplayMode('terrain');
-                }
-              }}
-              onMouseLeave={() => {
-                setIsDraggingGlobe(false);
-                globeDragRef.current = null;
-                setHoverCoords(null);
-              }}
-            />
+                }}
+                onHoverCoords={(c) => setHoverCoords(c)}
+              />
+            </div>
 
             {isBlankSurfaceLayer && (
               <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none px-4 text-center">
