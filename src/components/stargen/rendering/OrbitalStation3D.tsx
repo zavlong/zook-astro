@@ -25,12 +25,18 @@ import {
   type StationVisualProfile,
 } from './stationArchitectureProfile';
 import {
+  createBioCarapaceNodeMaterial,
+  createCrystalHullNodeMaterial,
+  createEtherealPlasmaNodeMaterial,
   createStationAuraNodeMaterial,
   createStationBiodomeNodeMaterial,
   createStationHullNodeMaterial,
   createStationSolarNodeMaterial,
   createStationTrussNodeMaterial,
+  createSyntheticMonolithNodeMaterial,
 } from './orbitalStationMaterials';
+import { MilitaryBastionBody, SpeciesStationBody } from './stationSpeciesBodies';
+import { OrbitalFleet3D } from './OrbitalFleet3D';
 
 export interface PlanetClaimInfo {
   empire: SectorEmpire;
@@ -139,6 +145,8 @@ function getDesignationScaleMult(designation: ColonyDesignation): number {
   switch (designation) {
     case 'Capital':
       return 0.21;
+    case 'Military Station':
+      return 0.19;
     case 'Industrial Hub':
       return 0.17;
     case 'Research Station':
@@ -186,18 +194,55 @@ function useStationMaterials(
     const solar = createStationSolarNodeMaterial(initLight, lightCol);
     const truss = createStationTrussNodeMaterial(initLight, lightCol);
     const biodome = createStationBiodomeNodeMaterial(initLight, lightCol);
+    const bio = createBioCarapaceNodeMaterial({
+      baseHex: profile.hullBaseHex,
+      veinHex: profile.bioSubTintHex || empireColor,
+      lightDir: initLight,
+      lightColor: lightCol,
+      poreDensity: profile.popClass * 0.15 + 0.1,
+    });
+    const crystal = createCrystalHullNodeMaterial({
+      baseHex: profile.hullBaseHex,
+      trimHex: empireColor,
+      lightDir: initLight,
+      lightColor: lightCol,
+    });
+    const synth = createSyntheticMonolithNodeMaterial({
+      baseHex: profile.hullBaseHex,
+      trimHex: empireColor,
+      lightDir: initLight,
+      lightColor: lightCol,
+      conduitGlow: profile.conduitGlow,
+    });
+    const ethereal = createEtherealPlasmaNodeMaterial({
+      trimHex: empireColor,
+      lightColor: lightCol,
+    });
     const hullMat = hull.mat;
     const ringHullMat = ringHull.mat;
     const solarMat = solar.mat;
     const trussMat = truss.mat;
     const biodomeMat = biodome.mat;
+    const bioMat = bio.mat;
+    const crystalMat = crystal.mat;
+    const synthMat = synth.mat;
+    const etherealMat = ethereal.mat;
     const lightDirUniforms = [
       hull.uLightDir,
       ringHull.uLightDir,
       solar.uLightDir,
       truss.uLightDir,
       biodome.uLightDir,
+      bio.uLightDir,
+      crystal.uLightDir,
+      synth.uLightDir,
     ];
+    const pulseTimeUniforms = [bio.uPulseTime, ethereal.uPulseTime];
+    const bioGlowMat = new THREE.MeshBasicMaterial({
+      color: profile.bioSubTintHex || empireColor,
+      transparent: true,
+      opacity: 0.9,
+    });
     const accentGlowMat = new THREE.MeshBasicMaterial({
       color: empireColor,
       transparent: true,
@@ -243,6 +288,11 @@ function useStationMaterials(
       solarMat,
       trussMat,
       biodomeMat,
+      bioMat,
+      bioGlowMat,
+      crystalMat,
+      synthMat,
+      etherealMat,
       accentGlowMat,
       amberGlowMat,
       cyanGlowMat,
@@ -252,16 +302,19 @@ function useStationMaterials(
       strobeMat,
       orbitLineMat,
       lightDirUniforms,
+      pulseTimeUniforms,
     };
   }, [
     empireColor,
     isCapital,
     profile.hullBaseHex,
     profile.ringBaseHex,
+    profile.bioSubTintHex,
     profile.windowDensity,
     profile.conduitGlow,
     profile.fresnelBoost,
     profile.techTier,
+    profile.popClass,
     hostStarColorHex,
   ]);
 
@@ -272,6 +325,11 @@ function useStationMaterials(
       mats.solarMat.dispose();
       mats.trussMat.dispose();
       mats.biodomeMat.dispose();
+      mats.bioMat.dispose();
+      mats.bioGlowMat.dispose();
+      mats.crystalMat.dispose();
+      mats.synthMat.dispose();
+      mats.etherealMat.dispose();
       mats.accentGlowMat.dispose();
       mats.amberGlowMat.dispose();
       mats.cyanGlowMat.dispose();
@@ -446,6 +504,31 @@ const StationGeometryBody: React.FC<{
   gyroRingRef: React.MutableRefObject<THREE.Group | null>;
 }> = ({ designation, profile, mats, mainRingRef, upperRingRef, outerRingRef, gyroRingRef }) => {
   const overlays = <TechSuperstructureOverlays profile={profile} mats={mats} gyroRingRef={gyroRingRef} />;
+
+  if (profile.speciesStyle !== 'standard') {
+    return (
+      <>
+        <SpeciesStationBody
+          designation={designation}
+          profile={profile}
+          mats={mats}
+          mainRingRef={mainRingRef}
+          upperRingRef={upperRingRef}
+          gyroRingRef={gyroRingRef}
+        />
+        {overlays}
+      </>
+    );
+  }
+
+  if (designation === 'Military Station') {
+    return (
+      <>
+        <MilitaryBastionBody mats={mats} mainRingRef={mainRingRef} />
+        {overlays}
+      </>
+    );
+  }
 
   if (designation === 'Mining Outpost') {
     return (
@@ -715,6 +798,7 @@ const StationGeometryBody: React.FC<{
 export interface OrbitalStationShowcaseModelProps {
   designation: ColonyDesignation;
   empireColor: string;
+  empire?: SectorEmpire | null;
   seed?: number;
   population?: number;
   techTier?: number;
@@ -724,10 +808,10 @@ export interface OrbitalStationShowcaseModelProps {
 
 /**
  * Standalone interactive showcase model rendered inside ColonyStatusModal.
- * Shares the exact primitive geometries and GLSL shaders with OrbitalStation3D.
+ * Shares the exact primitive geometries and TSL shaders with OrbitalStation3D.
  */
 export const OrbitalStationShowcaseModel: React.FC<OrbitalStationShowcaseModelProps> = React.memo(
-  ({ designation, empireColor, seed = 1, population, techTier, techLevel, hostStarColorHex = '#fff4e6' }) => {
+  ({ designation, empireColor, empire, seed = 1, population, techTier, techLevel, hostStarColorHex = '#fff4e6' }) => {
     const rootRef = useRef<THREE.Group | null>(null);
     const mainRingRef = useRef<THREE.Group | null>(null);
     const upperRingRef = useRef<THREE.Group | null>(null);
@@ -740,8 +824,8 @@ export const OrbitalStationShowcaseModel: React.FC<OrbitalStationShowcaseModelPr
 
     const isCapital = designation === 'Capital';
     const profile = useMemo(
-      () => deriveStationVisualProfile({ designation, population, techTier, techLevel }),
-      [designation, population, techTier, techLevel]
+      () => deriveStationVisualProfile({ designation, population, techTier, techLevel, empire, seed }),
+      [designation, population, techTier, techLevel, empire, seed]
     );
     const mats = useStationMaterials(empireColor || '#22d3ee', isCapital, profile, hostStarColorHex);
 
@@ -761,6 +845,7 @@ export const OrbitalStationShowcaseModel: React.FC<OrbitalStationShowcaseModelPr
       for (const u of mats.lightDirUniforms) u.value.copy(tmpLightView.current);
 
       strobeTimeRef.current += dt;
+      for (const u of mats.pulseTimeUniforms) u.value = strobeTimeRef.current;
       mats.strobeMat.opacity =
         0.28 + 0.72 * Math.pow(0.5 + 0.5 * Math.sin(strobeTimeRef.current * 4.2), 4.0);
     });
@@ -772,6 +857,8 @@ export const OrbitalStationShowcaseModel: React.FC<OrbitalStationShowcaseModelPr
         ? 0.92
         : designation === 'Research Station'
         ? 0.90
+        : profile.isMilitary
+        ? 0.78
         : 0.95;
     const scale = baseScale * profile.showcaseScaleMult;
 
@@ -786,6 +873,23 @@ export const OrbitalStationShowcaseModel: React.FC<OrbitalStationShowcaseModelPr
           outerRingRef={outerRingRef}
           gyroRingRef={gyroRingRef}
         />
+        {profile.isMilitary && profile.fleetShipCount > 0 && (
+          <OrbitalFleet3D
+            shipCount={profile.fleetShipCount}
+            speciesStyle={profile.speciesStyle}
+            seed={seed}
+            isPlaying
+            showcase
+            hullMat={mats.hullMat}
+            accentGlowMat={mats.accentGlowMat}
+            cyanGlowMat={mats.cyanGlowMat}
+            bioMat={mats.bioMat}
+            bioGlowMat={mats.bioGlowMat}
+            crystalMat={mats.crystalMat}
+            synthMat={mats.synthMat}
+            etherealMat={mats.etherealMat}
+          />
+        )}
       </group>
     );
   }
@@ -836,8 +940,16 @@ export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
     const isCapital = designation === 'Capital';
     const empireColor = claimInfo.empire.color || '#22d3ee';
     const profile = useMemo(
-      () => deriveStationVisualProfile({ designation, population, techTier, techLevel }),
-      [designation, population, techTier, techLevel]
+      () =>
+        deriveStationVisualProfile({
+          designation,
+          population,
+          techTier,
+          techLevel,
+          empire: claimInfo.empire,
+          seed,
+        }),
+      [designation, population, techTier, techLevel, claimInfo.empire, seed]
     );
 
     const stationOrbitR = useMemo(() => {
@@ -918,6 +1030,7 @@ export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
       }
 
       strobeTimeRef.current += dt;
+      for (const u of mats.pulseTimeUniforms) u.value = strobeTimeRef.current;
       mats.strobeMat.opacity =
         0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(strobeTimeRef.current * 4.2), 4.0);
     });
@@ -947,6 +1060,23 @@ export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
             outerRingRef={outerRingRef}
             gyroRingRef={gyroRingRef}
           />
+          {profile.isMilitary && profile.fleetShipCount > 0 && (
+            <OrbitalFleet3D
+              shipCount={profile.fleetShipCount}
+              speciesStyle={profile.speciesStyle}
+              seed={seed}
+              isPlaying={isPlaying}
+              simTimeRef={simTimeRef}
+              hullMat={mats.hullMat}
+              accentGlowMat={mats.accentGlowMat}
+              cyanGlowMat={mats.cyanGlowMat}
+              bioMat={mats.bioMat}
+              bioGlowMat={mats.bioGlowMat}
+              crystalMat={mats.crystalMat}
+              synthMat={mats.synthMat}
+              etherealMat={mats.etherealMat}
+            />
+          )}
           {(onHover || onClick || onDoubleClick) && (
             <mesh
               geometry={STATION_PICK_GEO}

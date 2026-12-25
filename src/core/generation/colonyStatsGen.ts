@@ -112,10 +112,80 @@ export function formatGalacticCredits(billions: number): string {
   return `${sign}${Math.max(1, Math.round(abs * 1000))} M Cr`;
 }
 
-export function getStationArchetypeLabel(designation: ColonyDesignation): string {
+export function getStationArchetypeLabel(
+  designation: ColonyDesignation,
+  empire?: SectorEmpire | null
+): string {
+  const isHive =
+    empire &&
+    (empire.government.id === 'hivemind' ||
+      empire.ethics.some((e) => e.id === 'gestalt'));
+  const phen = empire?.phenotype.id;
+
+  if (phen === 'synthetic') {
+    switch (designation) {
+      case 'Capital':
+        return 'Cybernetic Central Nexus';
+      case 'Military Station':
+        return 'Autonomous Defense Matrix';
+      case 'Research Station':
+        return 'Quantum Computation Spire';
+      case 'Mining Outpost':
+        return 'Automated Extraction Node';
+      case 'Industrial Hub':
+        return 'Self-Replicating Foundry Grid';
+      case 'Agri-World':
+        return 'Nutrient Synthesis Array';
+      default:
+        return 'Cybernetic Habitat Block';
+    }
+  }
+  if (phen === 'lithoid') {
+    switch (designation) {
+      case 'Capital':
+        return 'Crystalline Monolith Citadel';
+      case 'Military Station':
+        return 'Faceted Bastion Spire';
+      default:
+        return 'Resonant Quartz Habitat';
+    }
+  }
+  if (phen === 'energy') {
+    switch (designation) {
+      case 'Capital':
+        return 'Ethereal Conduit Citadel';
+      case 'Military Station':
+        return 'Plasma Lance Sanctum';
+      default:
+        return 'Harmonic Energy Lattice';
+    }
+  }
+  if (isHive || phen === 'fungoid' || phen === 'plantoid' || phen === 'arthropoid') {
+    switch (designation) {
+      case 'Capital':
+        return 'Living Hive-Spire & Synaptic Core';
+      case 'Military Station':
+        return 'Bio-Hive Brood Bastion';
+      case 'Colony':
+        return 'Organic Chrysalis Node';
+      case 'Mining Outpost':
+        return 'Bio-Acidic Harvester Tendril';
+      case 'Research Station':
+        return 'Synaptic Mycelium Cluster';
+      case 'Industrial Hub':
+        return 'Organic Spawning Vat-Hive';
+      case 'Agri-World':
+        return 'Symbiotic Canopy Nursery';
+      default:
+        return 'Organic Chrysalis Node';
+    }
+  }
+
   switch (designation) {
     case 'Capital':
       return 'Imperial Citadel Starbase';
+    case 'Military Station':
+      return 'Orbital Naval Bastion & Fleet Anchorage';
     case 'Colony':
       return 'Stanford Torus Ring Station';
     case 'Mining Outpost':
@@ -133,6 +203,7 @@ export function getStationArchetypeLabel(designation: ColonyDesignation): string
 
 const CALLSIGN_NOUNS: Record<ColonyDesignation, string[]> = {
   Capital: ['Citadel', 'Aegis', 'Crown', 'Sovereign', 'Highspire', 'Throne'],
+  'Military Station': ['Bastion', 'Bulwark', 'Vanguard', 'Aegis', 'Fortress', 'Watch'],
   Colony: ['Haven', 'Spire', 'Torus', 'Anchor', 'Horizon', 'Landing'],
   'Mining Outpost': ['Refinery', 'Foundry', 'Driver', 'Bore', 'Shaft', 'Rig'],
   'Research Station': ['Observatory', 'Array', 'Archive', 'Prism', 'Lens', 'Nexus'],
@@ -245,6 +316,14 @@ const TECH_POOL_BY_DES: Record<ColonyDesignation, string[]> = {
     'Subspace Diplomatic Core',
     'Fusion Grid Redundancy',
     'Metropolitan Arcology Spires',
+  ],
+  'Military Station': [
+    'Railgun Point-Defense Grid',
+    'Subspace Threat Telemetry',
+    'Ablative Shield Matrices',
+    'Autonomous Interceptor Bays',
+    'Fleet Command Encryption',
+    'Orbital Torpedo Magazines',
   ],
   Colony: [
     'Closed-Loop Bio-Scrubbers',
@@ -423,12 +502,14 @@ export function generateColonyStatusReport(params: {
   const noun = nouns[Math.floor(rng() * nouns.length)];
   const suffix = CALLSIGN_SUFFIXES[Math.floor(rng() * CALLSIGN_SUFFIXES.length)];
   const stationName = `${empWord} ${noun} ${suffix}`;
-  const stationArchetype = getStationArchetypeLabel(designation);
+  const stationArchetype = getStationArchetypeLabel(designation, empire);
 
   // Colony age
   const colonyAgeYears =
     designation === 'Capital'
       ? Math.round(180 + rng() * 470)
+      : designation === 'Military Station'
+      ? Math.round(35 + rng() * 195)
       : designation === 'Colony' || designation === 'Industrial Hub'
       ? Math.round(25 + rng() * 215)
       : designation === 'Agri-World'
@@ -479,6 +560,9 @@ export function generateColonyStatusReport(params: {
     case 'Research Station':
       basePop = (4.5e5 + rng() * 1.8e7);
       break;
+    case 'Military Station':
+      basePop = (1.5e6 + rng() * 3.35e7);
+      break;
     case 'Mining Outpost':
       basePop = (2.8e5 + rng() * 1.4e7);
       break;
@@ -486,11 +570,21 @@ export function generateColonyStatusReport(params: {
 
   const totalPop = Math.max(
     12000,
-    Math.round(basePop * (designation === 'Research Station' || designation === 'Mining Outpost' ? 1 : habFactor * 0.72 + 0.28) * Math.min(1.45, ageFactor))
+    Math.round(
+      basePop *
+        (designation === 'Research Station' ||
+        designation === 'Mining Outpost' ||
+        designation === 'Military Station'
+          ? 1
+          : habFactor * 0.72 + 0.28) *
+        Math.min(1.45, ageFactor)
+    )
   );
   const orbitalCrewRatio =
     designation === 'Capital'
       ? 0.008 + rng() * 0.012
+      : designation === 'Military Station'
+      ? 0.35 + rng() * 0.20
       : designation === 'Research Station' || designation === 'Mining Outpost'
       ? 0.18 + rng() * 0.28
       : isNoSurface
@@ -519,6 +613,8 @@ export function generateColonyStatusReport(params: {
         ? 86
         : designation === 'Industrial Hub'
         ? 82
+        : designation === 'Military Station'
+        ? 74
         : designation === 'Agri-World'
         ? 26
         : designation === 'Research Station'
@@ -539,7 +635,7 @@ export function generateColonyStatusReport(params: {
         (isGestalt ? 16 : 0) +
         (isAuthoritarian ? 6 : 0) +
         (isPacifist ? 5 : 0) +
-        (designation === 'Capital' ? 10 : 0) +
+        (designation === 'Capital' ? 10 : designation === 'Military Station' ? 8 : 0) +
         (habitabilityPct - 55) * 0.18 +
         (rng() - 0.5) * 16,
       45,
@@ -565,6 +661,7 @@ export function generateColonyStatusReport(params: {
   let techBase = 4.6;
   if (designation === 'Capital') techBase = 7.2;
   else if (designation === 'Research Station') techBase = 7.6;
+  else if (designation === 'Military Station') techBase = 6.6 + (isMilitarist ? 0.6 : 0);
   else if (designation === 'Industrial Hub') techBase = 6.1;
   else if (designation === 'Colony') techBase = 5.0;
   else if (designation === 'Agri-World') techBase = 4.4;
@@ -584,6 +681,8 @@ export function generateColonyStatusReport(params: {
       ? 2.8
       : designation === 'Capital'
       ? 2.3
+      : designation === 'Military Station'
+      ? 1.25
       : designation === 'Industrial Hub'
       ? 1.15
       : 0.72;
@@ -627,6 +726,8 @@ export function generateColonyStatusReport(params: {
       ? 26000
       : designation === 'Research Station'
       ? 42000
+      : designation === 'Military Station'
+      ? 28000
       : designation === 'Industrial Hub'
       ? 22000
       : designation === 'Mining Outpost'
@@ -644,6 +745,8 @@ export function generateColonyStatusReport(params: {
   const surplusRatio =
     designation === 'Research Station'
       ? -0.18 + rng() * 0.14 // usually subsidized by empire
+      : designation === 'Military Station'
+      ? -0.12 + rng() * 0.10 // naval upkeep
       : designation === 'Mining Outpost'
       ? 0.08 + rng() * 0.18
       : designation === 'Industrial Hub'
@@ -662,6 +765,8 @@ export function generateColonyStatusReport(params: {
         ? 9
         : designation === 'Industrial Hub'
         ? 8
+        : designation === 'Military Station'
+        ? 7
         : designation === 'Research Station'
         ? 6
         : designation === 'Agri-World'
@@ -700,7 +805,13 @@ export function generateColonyStatusReport(params: {
 
   const flows: ColonyResourceFlows = {
     energy: roundFlow(
-      (designation === 'Mining Outpost' ? 8 : designation === 'Industrial Hub' ? -14 : 6) * scale +
+      (designation === 'Mining Outpost'
+        ? 8
+        : designation === 'Industrial Hub'
+        ? -14
+        : designation === 'Military Station'
+        ? -12
+        : 6) * scale +
         (isNoSurface ? 18 : 0) +
         (rng() - 0.35) * 40
     ),
@@ -721,6 +832,8 @@ export function generateColonyStatusReport(params: {
         ? 24
         : designation === 'Capital'
         ? 10
+        : designation === 'Military Station'
+        ? -12
         : designation === 'Mining Outpost'
         ? 6
         : -4) *
@@ -759,6 +872,7 @@ export function generateColonyStatusReport(params: {
   // Primary exports
   const exportsList: string[] = [];
   if (designation === 'Capital') exportsList.push('Imperial Bonds', 'High-Tech Avionics', 'Cultural Media');
+  else if (designation === 'Military Station') exportsList.push('Naval Patrol Escorts', 'Tactical Sensor Sweeps', 'Orbital Defense Munitions');
   else if (designation === 'Mining Outpost') exportsList.push(isIcy ? 'Water Ice & Propellant' : 'Raw Silicate Ore', 'Refined Heavy Metals', exoticLabel);
   else if (designation === 'Industrial Hub') exportsList.push('Starship Hull Alloys', 'Fusion Reactors', 'Heavy Machinery');
   else if (designation === 'Research Station') exportsList.push('Sensor Telemetry', 'Licensed Patents', exoticLabel);

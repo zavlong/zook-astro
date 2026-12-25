@@ -250,7 +250,8 @@ function chooseColonyForSystem(
   system: SectorHexSystem,
   excludeKeys: Set<string>,
   isLocalSibling: boolean,
-  rand: () => number
+  rand: () => number,
+  militaryBias = 0.22
 ): { key: string; designation: ColonyDesignation } | null {
   const zones = system.sysResult?.zones;
   if (!zones || zones.length === 0) return null;
@@ -277,13 +278,27 @@ function chooseColonyForSystem(
           designation = isLocalSibling ? 'Agri-World' : rand() < 0.38 ? 'Agri-World' : 'Colony';
           priority = 4;
         } else if (isGiant) {
-          designation = 'Research Station';
+          designation = rand() < militaryBias * 0.9 ? 'Military Station' : 'Research Station';
           priority = 2;
         } else if (cls.includes('lava') || cls.includes('metal') || cls.includes('coreless') || (b.rockFrac ?? 0) > 0.65) {
-          designation = rand() < 0.45 && !isLocalSibling ? 'Industrial Hub' : 'Mining Outpost';
+          const r = rand();
+          designation =
+            r < militaryBias * 0.85
+              ? 'Military Station'
+              : r < 0.62 && !isLocalSibling
+              ? 'Industrial Hub'
+              : 'Mining Outpost';
           priority = 3;
         } else {
-          designation = isLocalSibling ? 'Mining Outpost' : rand() < 0.5 ? 'Mining Outpost' : 'Research Station';
+          const r = rand();
+          designation =
+            r < militaryBias
+              ? 'Military Station'
+              : isLocalSibling
+              ? 'Mining Outpost'
+              : r < 0.65
+              ? 'Mining Outpost'
+              : 'Research Station';
           priority = 1;
         }
         candidates.push({ key: pKey, designation, priority });
@@ -295,9 +310,16 @@ function chooseColonyForSystem(
           if (excludeKeys.has(mKey)) continue;
           const mCls = (m.moonClass || '').toLowerCase();
           const isHabMoon = Boolean(m.hydrosphere?.biosphere) || mCls.includes('habitable');
+          const rM = rand();
           candidates.push({
             key: mKey,
-            designation: isHabMoon ? 'Agri-World' : rand() < 0.55 ? 'Mining Outpost' : 'Research Station',
+            designation: isHabMoon
+              ? 'Agri-World'
+              : rM < militaryBias
+              ? 'Military Station'
+              : rM < 0.68
+              ? 'Mining Outpost'
+              : 'Research Station',
             priority: isHabMoon ? 3 : 1,
           });
         }
@@ -362,9 +384,14 @@ export function autoGenerateCivilizationsForSector(
     const usedKeys = new Set<string>(claimedKeys);
 
     // Seed 0–2 deterministic local sibling outposts inside the home system
+    const localMilBias =
+      ethics.some((e) => e.id === 'militarist' || e.id === 'xenophobe') ||
+      government.id === 'hivemind'
+        ? 0.42
+        : 0.22;
     const siblingCount = sysRand() < 0.35 ? 0 : sysRand() < 0.78 ? 1 : 2;
     for (let s = 0; s < siblingCount; s++) {
-      const sib = chooseColonyForSystem(sys, usedKeys, true, sysRand);
+      const sib = chooseColonyForSystem(sys, usedKeys, true, sysRand, localMilBias);
       if (!sib) break;
       usedKeys.add(sib.key);
       claimedKeys.push(sib.key);
@@ -453,7 +480,18 @@ export function autoGenerateCivilizationsForSector(
         emp.claimedSystemIds.push(nextId);
         frontier.push(nextId);
 
-        const col = chooseColonyForSystem(nextSys, new Set(emp.claimedPlanetKeys), false, expandRand);
+        const empMilBias =
+          emp.ethics.some((e) => e.id === 'militarist' || e.id === 'xenophobe') ||
+          emp.government.id === 'hivemind'
+            ? 0.38
+            : 0.22;
+        const col = chooseColonyForSystem(
+          nextSys,
+          new Set(emp.claimedPlanetKeys),
+          false,
+          expandRand,
+          empMilBias
+        );
         if (col) {
           emp.claimedPlanetKeys.push(col.key);
           emp.planetDesignations = emp.planetDesignations || {};

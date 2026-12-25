@@ -375,10 +375,13 @@ export function createCityscapeScene(
     report.population.habitatMode.includes('Dome') ||
     report.population.habitatMode.includes('Thermal Vault') ||
     des === 'Agri-World' ||
-    des === 'Research Station';
+    des === 'Research Station' ||
+    des === 'Military Station';
   const isIndustrial = des === 'Industrial Hub' || des === 'Mining Outpost';
+  const isMilitary = des === 'Military Station';
 
   const pickStyle = (): BuildingSpec['style'] => {
+    if (isMilitary && rng() < 0.62) return rng() < 0.5 ? 'ziggurat' : 'monolith';
     if (isIndustrial && rng() < 0.48) return rng() < 0.5 ? 'silo' : 'gantry';
     if (des === 'Research Station' && rng() < 0.42) return 'observatory';
     if (phen === 'lithoid') return rng() < 0.65 ? 'crystal' : 'ziggurat';

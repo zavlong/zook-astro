@@ -10,7 +10,7 @@ import React, { useEffect, useMemo } from 'react';
 import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
-import type { ColonyDesignation } from '../../../core/generation/empireGen';
+import type { ColonyDesignation, SectorEmpire } from '../../../core/generation/empireGen';
 import { createWebGPURenderer } from '../../../core/rendering/webgpuRenderer';
 import { OrbitalStationShowcaseModel } from './OrbitalStation3D';
 import { deriveStationVisualProfile } from './stationArchitectureProfile';
@@ -18,6 +18,7 @@ import { deriveStationVisualProfile } from './stationArchitectureProfile';
 export interface StationPreview3DProps {
   designation: ColonyDesignation;
   empireColor: string;
+  empire?: SectorEmpire | null;
   stationArchetype: string;
   hostColorHex: string;
   seed?: number;
@@ -63,6 +64,7 @@ export const StationPreview3D: React.FC<StationPreview3DProps> = React.memo(
   ({
     designation,
     empireColor,
+    empire,
     stationArchetype,
     hostColorHex,
     seed = 1,
@@ -73,8 +75,8 @@ export const StationPreview3D: React.FC<StationPreview3DProps> = React.memo(
     const emp = empireColor || '#22d3ee';
     const host = hostColorHex || '#38bdf8';
     const profile = useMemo(
-      () => deriveStationVisualProfile({ designation, population, techTier, techLevel }),
-      [designation, population, techTier, techLevel]
+      () => deriveStationVisualProfile({ designation, population, techTier, techLevel, empire, seed }),
+      [designation, population, techTier, techLevel, empire, seed]
     );
 
     return (
@@ -86,7 +88,10 @@ export const StationPreview3D: React.FC<StationPreview3DProps> = React.memo(
         }}
       >
         <Canvas
-          camera={{ position: [2.15, 1.15, 2.35], fov: 36 }}
+          camera={{
+            position: profile.isMilitary ? [2.75, 1.45, 2.95] : [2.15, 1.15, 2.35],
+            fov: 36,
+          }}
           dpr={[1, 2]}
           gl={createWebGPURenderer({ antialias: true, alpha: true })}
         >
@@ -94,6 +99,7 @@ export const StationPreview3D: React.FC<StationPreview3DProps> = React.memo(
           <OrbitalStationShowcaseModel
             designation={designation}
             empireColor={emp}
+            empire={empire}
             seed={seed}
             population={population}
             techTier={techTier}
@@ -104,13 +110,14 @@ export const StationPreview3D: React.FC<StationPreview3DProps> = React.memo(
             enableDamping
             dampingFactor={0.08}
             minDistance={1.6}
-            maxDistance={4.8}
+            maxDistance={5.8}
           />
         </Canvas>
 
         {/* Top-left label */}
         <div className="pointer-events-none absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 backdrop-blur-sm border border-slate-700/70 text-[9.5px] font-bold uppercase tracking-wider text-slate-200">
-          3D Orbital Station
+          {profile.speciesStyleLabel}
+          {profile.isMilitary ? ` • ⚔️ ${profile.fleetShipCount} Ships` : ' • 3D Station'}
         </div>
 
         {/* Top-right size class & tech era badge */}

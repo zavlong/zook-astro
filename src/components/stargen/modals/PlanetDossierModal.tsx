@@ -59,7 +59,8 @@ import {
 } from '../../../core/generation/empireGen';
 
 export const COLONY_DESIGNATIONS: { id: ColonyDesignation; label: string; icon: string; desc: string }[] = [
-  { id: 'Capital', label: 'Imperial Capital', icon: '👑', desc: 'Central administrative throne world of the empire' },
+  { id: 'Capital', label: 'Imperial Capital', icon: '👑', desc: 'Central administrative throne world & primary naval bastion' },
+  { id: 'Military Station', label: 'Military Station', icon: '⚔️', desc: 'Fortified naval bastion, starfighter defense grid, and orbital fleet anchorage' },
   { id: 'Colony', label: 'Planetary Colony', icon: '🚀', desc: 'General civilian settlement and population center' },
   { id: 'Mining Outpost', label: 'Mining Outpost', icon: '⛏️', desc: 'Resource extraction and deep crustal refineries' },
   { id: 'Research Station', label: 'Research Station', icon: '🧪', desc: 'Planetary science labs, observatories, and xenology' },

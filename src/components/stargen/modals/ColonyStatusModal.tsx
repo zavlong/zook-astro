@@ -46,6 +46,7 @@ export interface ColonyStatusModalProps {
 
 const DESIGNATION_OPTIONS: ColonyDesignation[] = [
   'Capital',
+  'Military Station',
   'Colony',
   'Industrial Hub',
   'Research Station',
@@ -179,8 +180,17 @@ export const ColonyStatusModal: React.FC<ColonyStatusModalProps> = React.memo(
                     backgroundColor: `${empColor}22`,
                   }}
                 >
-                  {isCapital ? '👑 Capital' : `🛰 ${report.designation}`}
+                  {isCapital
+                    ? '👑 Capital'
+                    : report.designation === 'Military Station'
+                    ? '⚔️ Military Station'
+                    : `🛰 ${report.designation}`}
                 </span>
+                {(isCapital || report.designation === 'Military Station') && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border border-rose-500/45 bg-rose-950/60 text-rose-200 uppercase tracking-wider">
+                    ⚔️ Orbital Defense Fleet
+                  </span>
+                )}
               </div>
               <div className="text-[11px] text-slate-400 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                 <span className="text-slate-300">{report.stationArchetype}</span>
@@ -281,6 +291,7 @@ export const ColonyStatusModal: React.FC<ColonyStatusModalProps> = React.memo(
                 <StationPreview3D
                   designation={report.designation}
                   empireColor={empColor}
+                  empire={report.empire}
                   stationArchetype={report.stationArchetype}
                   hostColorHex={getPlanetVisualColor(planet)}
                   seed={report.colonyAgeYears + report.population.stabilityPct * 13}

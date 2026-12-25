@@ -266,6 +266,7 @@ export const GOVERNMENT_LIST: EmpireGovernmentType[] = Object.values(EMPIRE_GOVE
 
 export type ColonyDesignation =
   | 'Capital'
+  | 'Military Station'
   | 'Colony'
   | 'Mining Outpost'
   | 'Research Station'

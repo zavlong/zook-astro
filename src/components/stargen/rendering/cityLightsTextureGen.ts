@@ -54,6 +54,8 @@ export function getColonyCityLightConfig(
       return { intensity: 0.44, colorHex: '#d8f5a2', rgb: [0.847, 0.961, 0.635] };
     case 'Mining Outpost':
       return { intensity: 0.3, colorHex: '#f59e0b', rgb: [0.961, 0.62, 0.043] };
+    case 'Military Station':
+      return { intensity: 0.42, colorHex: '#fb7185', rgb: [0.984, 0.443, 0.522] };
     case 'Research Station':
       return { intensity: 0.24, colorHex: '#7dd3fc', rgb: [0.49, 0.827, 0.988] };
     default:

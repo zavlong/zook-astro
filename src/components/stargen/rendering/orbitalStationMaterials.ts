@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
+  abs,
   clamp,
   dot,
   float,
@@ -17,6 +18,7 @@ import {
   max,
   mix,
   normalView,
+  positionLocal,
   positionViewDirection,
   pow,
   sin,
@@ -27,7 +29,7 @@ import {
   vec2,
   vec3,
 } from 'three/tsl';
-import { tslHash21 } from '../../../core/rendering/tslNoise';
+import { tslFbm3, tslHash21 } from '../../../core/rendering/tslNoise';
 
 export function createStationHullNodeMaterial(params: {
   baseHex: string;
@@ -211,4 +213,165 @@ export function createStationAuraNodeMaterial(colorHex: string) {
   mat.colorNode = mix(uColor, vec3(0.84, 0.96, 1.0), rim.mul(0.48)).mul(alpha);
   mat.opacityNode = alpha;
   return mat;
+}
+
+/**
+ * Organic chitinous carapace shader for biological / hive mind stations & bio-ships.
+ * Uses 3D domain-warped FBM ridges, wet specular sheen, subsurface rim glow,
+ * and animated pulsing bioluminescent synaptic veins.
+ */
+export function createBioCarapaceNodeMaterial(params: {
+  baseHex: string;
+  veinHex: string;
+  lightDir: THREE.Vector3;
+  lightColor: THREE.Color;
+  poreDensity?: number;
+}) {
+  const uBase = uniform(new THREE.Color(params.baseHex));
+  const uVein = uniform(new THREE.Color(params.veinHex));
+  const uLightDir = uniform(params.lightDir.clone());
+  const uLightColor = uniform(params.lightColor.clone());
+  const uPulseTime = uniform(0);
+
+  const p = positionLocal.normalize().mul(3.4);
+  const N = normalView.normalize();
+  const V = positionViewDirection.normalize();
+  const L = uLightDir.normalize();
+  const H = L.add(V).normalize();
+
+  const n1 = tslFbm3(p.add(vec3(0.0, uPulseTime.mul(0.08), 0.0)), 4);
+  const n2 = tslFbm3(p.mul(2.1).add(vec3(n1.mul(1.8), 2.4, -1.7)), 3);
+  const ridge = float(1.0).sub(abs(n2.mul(2.0).sub(1.0)));
+  const veinMask = pow(max(1e-4, smoothstep(0.62, 0.96, ridge)), 2.4);
+  const pulse = sin(uPulseTime.mul(2.4).add(n1.mul(7.0))).mul(0.38).add(0.62);
+
+  const cellShade = mix(uBase.mul(0.68), uBase.mul(1.18), smoothstep(0.22, 0.78, n1));
+  const poreNoise = smoothstep(0.76 - (params.poreDensity ?? 0.12) * 0.35, 0.95, tslFbm3(p.mul(5.2), 2));
+
+  const ndl = max(0.0, dot(N, L));
+  const wetSpec = pow(max(1e-4, dot(N, H)), 24.0).mul(0.58);
+  const sssRim = pow(max(1e-4, float(1.0).sub(max(0.0, dot(N, V)))), 2.2);
+  const sunLight = mix(vec3(1.0), uLightColor, 0.82);
+
+  const lit = cellShade
+    .mul(vec3(0.08, 0.09, 0.08).add(sunLight.mul(ndl.mul(1.15))))
+    .add(mix(vec3(0.92, 0.98, 0.94), sunLight, 0.65).mul(wetSpec))
+    .add(uVein.mul(sssRim).mul(0.36))
+    .add(uVein.mul(veinMask.mul(0.85).add(poreNoise.mul(0.45))).mul(pulse));
+
+  const mat = new MeshBasicNodeMaterial({ side: THREE.DoubleSide });
+  mat.colorNode = lit;
+  return { mat, uLightDir, uPulseTime };
+}
+
+/**
+ * Faceted mineral crystal shader for Lithoid stations & ships.
+ */
+export function createCrystalHullNodeMaterial(params: {
+  baseHex: string;
+  trimHex: string;
+  lightDir: THREE.Vector3;
+  lightColor: THREE.Color;
+}) {
+  const uBase = uniform(new THREE.Color(params.baseHex));
+  const uTrim = uniform(new THREE.Color(params.trimHex));
+  const uLightDir = uniform(params.lightDir.clone());
+  const uLightColor = uniform(params.lightColor.clone());
+
+  const N = normalView.normalize();
+  const V = positionViewDirection.normalize();
+  const L = uLightDir.normalize();
+  const H = L.add(V).normalize();
+
+  const facet = tslFbm3(positionLocal.mul(4.5), 2);
+  const albedo = mix(uBase.mul(0.75), mix(uBase, uTrim, 0.32), smoothstep(0.25, 0.82, facet));
+  const ndl = max(0.0, dot(N, L));
+  const spec = pow(max(1e-4, dot(N, H)), 72.0).mul(1.25);
+  const rim = pow(max(1e-4, float(1.0).sub(max(0.0, dot(N, V)))), 2.1);
+  const sunLight = mix(vec3(1.0), uLightColor, 0.80);
+
+  const lit = albedo
+    .mul(vec3(0.10, 0.12, 0.16).add(sunLight.mul(ndl.mul(1.22))))
+    .add(mix(vec3(0.92, 0.98, 1.0), uTrim, 0.45).mul(spec))
+    .add(mix(uTrim, vec3(0.88, 0.95, 1.0), 0.55).mul(rim).mul(0.68));
+
+  const mat = new MeshBasicNodeMaterial({ side: THREE.DoubleSide });
+  mat.colorNode = lit;
+  return { mat, uLightDir };
+}
+
+/**
+ * Dark obsidian cube-grid cybernetic plating with glowing conduit traces for Synthetic empires.
+ */
+export function createSyntheticMonolithNodeMaterial(params: {
+  baseHex: string;
+  trimHex: string;
+  lightDir: THREE.Vector3;
+  lightColor: THREE.Color;
+  conduitGlow: number;
+}) {
+  const uBase = uniform(new THREE.Color(params.baseHex));
+  const uTrim = uniform(new THREE.Color(params.trimHex));
+  const uLightDir = uniform(params.lightDir.clone());
+  const uLightColor = uniform(params.lightColor.clone());
+  const uGlow = uniform(Math.max(0.45, params.conduitGlow));
+
+  const N = normalView.normalize();
+  const V = positionViewDirection.normalize();
+  const L = uLightDir.normalize();
+  const H = L.add(V).normalize();
+
+  const g = uv().mul(vec2(10.0, 10.0));
+  const cell = floor(g);
+  const f = fract(g);
+  const seam = smoothstep(0.0, 0.08, f.x)
+    .mul(smoothstep(0.0, 0.08, float(1.0).sub(f.x)))
+    .mul(smoothstep(0.0, 0.08, f.y))
+    .mul(smoothstep(0.0, 0.08, float(1.0).sub(f.y)));
+  const circuit = float(1.0).sub(seam).mul(step(float(0.32), tslHash21(cell.add(vec2(3.7, 8.2)))));
+  const ndl = max(0.0, dot(N, L));
+  const spec = pow(max(1e-4, dot(N, H)), 54.0).mul(0.75);
+  const rim = pow(max(1e-4, float(1.0).sub(max(0.0, dot(N, V)))), 3.0);
+  const sunLight = mix(vec3(1.0), uLightColor, 0.85);
+
+  const lit = uBase
+    .mul(mix(float(0.65), float(1.08), seam))
+    .mul(vec3(0.06, 0.08, 0.12).add(sunLight.mul(ndl.mul(1.18))))
+    .add(uTrim.mul(circuit).mul(uGlow).mul(0.95))
+    .add(mix(vec3(0.78, 0.90, 1.0), sunLight, 0.55).mul(spec))
+    .add(uTrim.mul(rim).mul(0.42));
+
+  const mat = new MeshBasicNodeMaterial({ side: THREE.DoubleSide });
+  mat.colorNode = lit;
+  return { mat, uLightDir };
+}
+
+/**
+ * Translucent luminous plasma-lattice shader for Energy / Ethereal species stations & ships.
+ */
+export function createEtherealPlasmaNodeMaterial(params: {
+  trimHex: string;
+  lightColor: THREE.Color;
+}) {
+  const uTrim = uniform(new THREE.Color(params.trimHex));
+  const uLightColor = uniform(params.lightColor.clone());
+  const uPulseTime = uniform(0);
+
+  const N = normalView.normalize();
+  const V = positionViewDirection.normalize();
+  const ndv = max(0.0, dot(N, V));
+  const rim = pow(max(1e-4, float(1.0).sub(ndv)), 1.9);
+  const swirl = tslFbm3(positionLocal.mul(3.2).add(vec3(uPulseTime.mul(0.35), -uPulseTime.mul(0.22), 0.0)), 3);
+  const pulse = sin(uPulseTime.mul(3.0).add(swirl.mul(6.0))).mul(0.25).add(0.75);
+  const alpha = clamp(rim.mul(0.78).add(swirl.mul(0.28)).mul(pulse), 0.08, 0.92);
+
+  const mat = new MeshBasicNodeMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+  mat.colorNode = mix(uTrim, mix(vec3(0.92, 0.97, 1.0), uLightColor, 0.35), rim.mul(0.55).add(swirl.mul(0.32))).mul(alpha);
+  mat.opacityNode = alpha;
+  return { mat, uPulseTime };
 }
