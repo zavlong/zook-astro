@@ -1,8 +1,9 @@
 import React from 'react';
-import { Compass, Minimize2, X, Globe } from 'lucide-react';
+import { Compass, Minimize2, X, Globe, Sun } from 'lucide-react';
 import { StarSystem } from '../../../types/astrophysics';
 import { computePlanetPhysics } from '../../../core/astrophysics/planetEvolution';
 import { CircumstellarView3D } from '../../canvas/CircumstellarView3D';
+import { Badge, Button, TelemetryStat } from '../index';
 
 interface ExpandedSolarSystemTheaterProps {
   selectedStar: StarSystem;
@@ -28,61 +29,51 @@ export const ExpandedSolarSystemTheater: React.FC<ExpandedSolarSystemTheaterProp
     <div
       id="section-10-expanded-solar-system-theater"
       data-section="Expanded 3D Solar System Theater"
-      className="fixed inset-3 z-50 rounded-2xl glass-hud border border-cyan-500/50 shadow-2xl flex flex-col p-3 backdrop-blur-2xl bg-slate-950/95 animate-in fade-in zoom-in-95 duration-200"
+      className="zk-overlay-panel fixed inset-3 z-50 flex flex-col p-3 gap-2.5"
     >
       {/* Theater Header Bar */}
-      <div className="flex items-center justify-between pb-2 border-b border-slate-800">
-        <div className="flex items-center gap-3">
-          <div className="w-7 h-7 rounded-lg bg-cyan-950 border border-cyan-700 flex items-center justify-center">
-            <Compass className="w-4 h-4 text-cyan-400" />
+      <header className="flex items-center justify-between gap-3 pb-2.5 border-b border-line">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="size-7 rounded-sm bg-surface-2 border border-line-strong flex items-center justify-center shrink-0">
+            <Compass className="size-4 text-accent" aria-hidden />
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-base font-bold text-white font-mono">
-                {selectedStar.name} &bull; 3D Circumstellar Solar System
+          <div className="min-w-0">
+            <div className="flex items-center gap-2 flex-nowrap">
+              <h2 className="text-[14px] font-semibold text-ink font-mono truncate">
+                {selectedStar.name} · Circumstellar 3D
               </h2>
-              <span className="px-2 py-0.5 rounded text-xs font-mono font-bold bg-amber-950 text-amber-300 border border-amber-700">
+              <Badge tone="accent" variant="soft" className="shrink-0">
                 {state.spectralMK}
-              </span>
-              <span className="text-[9px] font-mono text-cyan-400 bg-cyan-950 px-2 py-0.5 rounded border border-cyan-800">
-                SEC-10: Expanded 3D Theater
-              </span>
+              </Badge>
             </div>
-            <p className="text-[11px] text-slate-400 font-mono">
-              {state.phase} &bull; Mass: {state.currentMass.toFixed(2)} M☉ &bull; Lum:{' '}
-              {state.L >= 100 ? Math.round(state.L).toLocaleString() : state.L.toFixed(2)} L☉ &bull;
-              HZ: {state.rInHZ.toFixed(2)} - {state.rOutHZ.toFixed(2)} AU
+            <p className="zk-num text-[11px] text-ink-2 truncate">
+              {state.phase} · {state.currentMass.toFixed(2)} M☉ ·{' '}
+              {state.L >= 100 ? Math.round(state.L).toLocaleString() : state.L.toFixed(2)} L☉ ·
+              HZ {state.rInHZ.toFixed(2)}–{state.rOutHZ.toFixed(2)} AU
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-mono text-slate-400 mr-2">
-            Press{' '}
-            <kbd className="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-200">
-              Esc
-            </kbd>{' '}
-            to exit
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="text-[11px] font-mono text-ink-3 hidden sm:inline">
+            Press <kbd className="px-1 rounded-xs border border-line text-ink">Esc</kbd> to exit
           </span>
-          <button
-            onClick={onClose}
-            className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-slate-200 hover:text-white border border-slate-700 flex items-center gap-1.5 font-mono text-xs shadow transition"
-          >
-            <Minimize2 className="w-4 h-4 text-cyan-400" />
+          <Button variant="secondary" size="sm" icon={<Minimize2 />} onClick={onClose}>
             Minimize
-          </button>
-          <button
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            icon={<X />}
             onClick={onClose}
-            className="p-1.5 rounded-lg bg-rose-950/80 hover:bg-rose-900 text-rose-300 border border-rose-800 flex items-center justify-center transition shadow"
-            title="Close"
-          >
-            <X className="w-4 h-4" />
-          </button>
+            aria-label="Close expanded theater"
+          />
         </div>
-      </div>
+      </header>
 
-      {/* Main 3D High-Res Viewport */}
-      <div className="flex-1 relative w-full h-full min-h-0 rounded-xl overflow-hidden border border-slate-800 my-2 shadow-inner">
+      {/* Main 3D Viewport */}
+      <div className="flex-1 relative w-full min-h-0 rounded-sm overflow-hidden border border-line">
         <CircumstellarView3D
           selectedStar={selectedStar}
           selectedPlanetIndex={selectedPlanetIndex}
@@ -93,82 +84,72 @@ export const ExpandedSolarSystemTheater: React.FC<ExpandedSolarSystemTheaterProp
       </div>
 
       {/* Theater Bottom Quick Planet Selector & Live Telemetry Bar */}
-      <div className="bg-slate-900/90 rounded-xl p-2 border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
-        <div className="flex items-center gap-2 overflow-x-auto py-1">
-          <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mr-1">
-            Focus:
-          </span>
-          <button
+      <footer className="bg-surface-1 rounded-sm p-2 border border-line flex items-center justify-between gap-3">
+        <div className="flex items-center gap-1.5 overflow-x-auto min-w-0">
+          <span className="zk-label shrink-0 mr-1">Focus</span>
+          <Button
+            variant="ghost"
+            size="xs"
+            icon={<Sun className="text-accent" />}
+            aria-pressed={selectedPlanetIndex === -1}
             onClick={() => onSelectPlanet(-1)}
-            className={`px-2.5 py-1 rounded-lg border text-[11px] font-mono flex items-center gap-1.5 transition ${
-              selectedPlanetIndex === -1
-                ? 'bg-amber-950 text-amber-300 border-amber-500 shadow-lg shadow-amber-500/20 font-bold'
-                : 'bg-slate-950 hover:bg-slate-800 text-slate-300 border-slate-800'
-            }`}
-            title="Full Screen Solar System View centered on the Sun"
+            title="Center on Host Star"
           >
-            <span
-              className="w-2.5 h-2.5 rounded-full shadow-sm"
-              style={{ backgroundColor: selectedStar.colorData.hex }}
-            />
-            <span>☀️ Sun / Star</span>
-          </button>
+            Host Star
+          </Button>
           {selectedStar.planets.map((p, idx) => {
             const isSelected = idx === selectedPlanetIndex;
             const phys = computePlanetPhysics(p, state, selectedStar.progenitorMass);
             return (
-              <button
+              <Button
                 key={p.id}
+                variant="ghost"
+                size="xs"
+                aria-pressed={isSelected}
                 onClick={() => onSelectPlanet(idx)}
-                className={`px-2.5 py-1 rounded-lg border text-[11px] font-mono flex items-center gap-1.5 transition ${
-                  isSelected
-                    ? 'bg-cyan-950 text-cyan-300 border-cyan-500 shadow-lg shadow-cyan-500/20 font-bold'
-                    : 'bg-slate-950 hover:bg-slate-800 text-slate-300 border-slate-800'
-                }`}
+                className="zk-num"
               >
                 <span
-                  className="w-2.5 h-2.5 rounded-full"
+                  className="size-2 rounded-full shrink-0"
                   style={{ backgroundColor: p.color }}
                 />
                 <span>{p.name}</span>
-                <span className="text-[9.5px] text-slate-400">
-                  ({phys.currentA.toFixed(2)} AU)
-                </span>
-              </button>
+                <span className="text-ink-3">({phys.currentA.toFixed(2)} AU)</span>
+              </Button>
             );
           })}
         </div>
 
         {curPlanet && curPhys && (
-          <div className="flex items-center gap-4 bg-slate-950 px-3 py-1 rounded-lg border border-slate-800 text-[10.5px]">
-            <div className="flex items-center gap-1.5">
-              <Globe className="w-3.5 h-3.5 text-cyan-400" />
-              <span className="text-white font-bold">{curPlanet.name}:</span>
-              <span className="text-cyan-300">{curPlanet.type}</span>
+          <div className="flex items-center gap-4 shrink-0 pl-3 border-l border-line">
+            <div className="flex items-center gap-1.5 text-xs font-mono">
+              <Globe className="size-3.5 text-signal shrink-0" aria-hidden />
+              <span className="font-semibold text-ink">{curPlanet.name}</span>
+              <span className="text-ink-2 hidden md:inline">{curPlanet.type}</span>
             </div>
-            <div className="text-slate-300">
-              Surface T:{' '}
-              <strong className="text-amber-300">
-                {curPhys.tsurf} K ({curPhys.tsurfC}°C)
-              </strong>
-            </div>
-            <div className="text-slate-300">
-              Status:{' '}
-              <span
-                className={`px-1.5 py-0.2 rounded text-[9px] font-bold border ${
-                  curPhys.isEngulfed
-                    ? 'bg-rose-950 text-rose-300 border-rose-800'
-                    : curPhys.status === 'Candidate Habitable'
-                    ? 'bg-emerald-950 text-emerald-300 border-emerald-700 animate-pulse'
-                    : 'bg-slate-900 text-slate-300 border-slate-700'
-                }`}
-              >
-                {curPhys.status}
-              </span>
-            </div>
+            <TelemetryStat
+              size="sm"
+              label="Surface"
+              value={`${curPhys.tsurf} K`}
+              unit={`(${curPhys.tsurfC}°C)`}
+              className="hidden sm:block"
+            />
+            <Badge
+              tone={
+                curPhys.isEngulfed
+                  ? 'danger'
+                  : curPhys.status === 'Candidate Habitable'
+                    ? 'ok'
+                    : 'neutral'
+              }
+              variant="soft"
+              dot
+            >
+              {curPhys.status}
+            </Badge>
           </div>
         )}
-      </div>
+      </footer>
     </div>
   );
 };

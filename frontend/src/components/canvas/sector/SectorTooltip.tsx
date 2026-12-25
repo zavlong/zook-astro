@@ -12,17 +12,17 @@ export const SectorTooltip: React.FC<SectorTooltipProps> = ({
 }) => {
   return (
     <div
-      className="absolute z-30 pointer-events-none bg-slate-950/95 border border-cyan-500/60 rounded-lg p-2 text-xs shadow-2xl font-mono text-slate-200"
+      className="zk-overlay-panel absolute z-30 pointer-events-none px-2.5 py-2 text-xs font-mono text-ink"
       style={{ left: `${position.x}px`, top: `${position.y}px` }}
     >
-      <div className="font-bold text-cyan-400 flex items-center gap-1.5 text-[11px]">
+      <div className="font-semibold text-accent text-[11px] leading-tight">
         {hoveredStar.name}
       </div>
-      <div className="text-[10px] text-slate-300">
-        {hoveredStar.starState.spectralMK} &bull; {hoveredStar.progenitorMass.toFixed(2)} M☉
+      <div className="zk-num text-[10px] text-ink-2 mt-0.5">
+        {hoveredStar.starState.spectralMK} · {hoveredStar.progenitorMass.toFixed(2)} M☉
       </div>
-      <div className="text-[9.5px] text-emerald-400">
-        {hoveredStar.planets.length} Exoplanets {hoveredStar.hasHZPlanet ? '(HZ Life!)' : ''}
+      <div className="zk-num text-[10px] text-ok mt-0.5">
+        {hoveredStar.planets.length} planets {hoveredStar.hasHZPlanet ? '· HZ' : ''}
       </div>
     </div>
   );

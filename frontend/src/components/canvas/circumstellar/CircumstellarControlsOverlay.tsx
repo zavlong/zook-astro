@@ -1,5 +1,6 @@
 import React from 'react';
 import { Play, Pause, Maximize2 } from 'lucide-react';
+import { Button } from '../../ui';
 
 interface CircumstellarControlsOverlayProps {
   isPlaying: boolean;
@@ -18,34 +19,50 @@ export const CircumstellarControlsOverlay: React.FC<CircumstellarControlsOverlay
   isExpanded,
   onToggleExpand,
 }) => {
+  if (!isExpanded) {
+    // Compact non-overlapping top-right bar for mini SEC-07 viewport
+    return (
+      <div className="absolute top-1.5 right-1.5 z-20 flex items-center gap-1 zk-overlay-panel p-0.5 pointer-events-auto">
+        <Button
+          variant="ghost"
+          size="xs"
+          iconOnly
+          icon={isPlaying ? <Pause /> : <Play />}
+          aria-pressed={!isPlaying}
+          onClick={onTogglePlay}
+          aria-label={isPlaying ? 'Pause 3D Orbits (Space)' : 'Resume 3D Orbits (Space)'}
+          title={isPlaying ? 'Pause (Space)' : 'Resume (Space)'}
+        />
+        <span className="zk-num text-[10px] text-ink-2 px-1">{speed.toFixed(1)}×</span>
+        {onToggleExpand && (
+          <Button
+            variant="ghost"
+            size="xs"
+            iconOnly
+            icon={<Maximize2 />}
+            onClick={onToggleExpand}
+            aria-label="Expand 3D Solar System"
+            title="Expand 3D Solar System"
+          />
+        )}
+      </div>
+    );
+  }
+
   return (
-    <div className="absolute top-2 right-2 z-20 flex items-center gap-1.5 pointer-events-auto bg-slate-950/85 backdrop-blur-md px-2 py-1 rounded-lg border border-slate-800/90 shadow-xl text-xs font-mono">
-      {/* Play / Pause Button */}
-      <button
+    <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1.5 pointer-events-auto zk-overlay-panel p-1">
+      <Button
+        variant={isPlaying ? 'ghost' : 'accent'}
+        size="xs"
+        icon={isPlaying ? <Pause /> : <Play />}
         onClick={onTogglePlay}
-        className={`px-2 py-1 rounded border flex items-center gap-1 text-[11px] font-mono shadow transition select-none ${
-          isPlaying
-            ? 'bg-slate-900 hover:bg-slate-800 text-slate-200 border-slate-700'
-            : 'bg-emerald-950 hover:bg-emerald-900 text-emerald-300 border-emerald-600 animate-pulse font-bold'
-        }`}
         title={isPlaying ? 'Pause 3D Orbits (Space)' : 'Resume 3D Orbits (Space)'}
       >
-        {isPlaying ? (
-          <>
-            <Pause className="w-3.5 h-3.5 text-amber-400" />
-            <span className="hidden sm:inline">Pause</span>
-          </>
-        ) : (
-          <>
-            <Play className="w-3.5 h-3.5 fill-current text-emerald-400" />
-            <span>Resume</span>
-          </>
-        )}
-      </button>
+        {isPlaying ? 'Pause' : 'Resume'}
+      </Button>
 
-      {/* Orbit Speed Slider with Slow-Down Capability */}
-      <div className="flex items-center gap-1.5 border-l border-slate-800 pl-2">
-        <span className="text-[10px] text-slate-400 select-none">Speed:</span>
+      <div className="flex items-center gap-1.5 border-l border-line pl-2">
+        <span className="zk-label">Speed</span>
         <input
           type="range"
           min="0.05"
@@ -53,44 +70,39 @@ export const CircumstellarControlsOverlay: React.FC<CircumstellarControlsOverlay
           step="0.05"
           value={speed}
           onChange={(e) => onSpeedChange(parseFloat(e.target.value))}
-          className="w-14 sm:w-20 accent-cyan-400 h-1.5 bg-slate-800 rounded cursor-pointer"
-          title={`Orbit speed multiplier: ${speed.toFixed(2)}x (drag to slow down or speed up)`}
+          className="w-16 sm:w-20 cursor-pointer"
+          title={`Orbit speed multiplier: ${speed.toFixed(2)}×`}
         />
-        <span className="text-[10px] text-cyan-400 font-bold tabular-nums w-8 text-right select-none">
-          {speed.toFixed(2)}x
+        <span className="zk-num text-[11px] text-accent w-9 text-right">
+          {speed.toFixed(2)}×
         </span>
 
-        {/* Speed Presets */}
         <div className="flex items-center gap-0.5 ml-0.5">
           {[0.2, 1.0, 2.5].map((preset) => (
-            <button
+            <Button
               key={preset}
+              variant="ghost"
+              size="xs"
+              aria-pressed={Math.abs(speed - preset) < 0.05}
               onClick={() => onSpeedChange(preset)}
-              className={`px-1 py-0.5 text-[8.5px] rounded transition ${
-                Math.abs(speed - preset) < 0.05
-                  ? 'bg-cyan-950 text-cyan-300 border border-cyan-700/80 font-bold'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
-              }`}
-              title={`Set speed to ${preset}x (${
-                preset < 1 ? 'Slow Motion' : preset === 1 ? 'Real-Time' : 'Fast'
-              })`}
+              title={`Set speed to ${preset}×`}
             >
-              {preset === 0.2 ? '0.2x' : preset === 1 ? '1x' : `${preset}x`}
-            </button>
+              {preset === 0.2 ? '0.2×' : preset === 1 ? '1×' : `${preset}×`}
+            </Button>
           ))}
         </div>
       </div>
 
-      {/* Blow Up 3D Button - Only shown when NOT expanded */}
       {!isExpanded && onToggleExpand && (
-        <button
+        <Button
+          variant="secondary"
+          size="xs"
+          icon={<Maximize2 />}
           onClick={onToggleExpand}
-          className="ml-1 px-2 py-1 rounded bg-indigo-900/90 hover:bg-indigo-800 text-indigo-200 border border-indigo-500/50 text-[10px] font-mono shadow flex items-center gap-1 transition"
-          title="Blow Up / Expand 3D Solar System"
+          title="Expand 3D Solar System"
         >
-          <Maximize2 className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">Blow Up 3D</span>
-        </button>
+          Expand
+        </Button>
       )}
     </div>
   );

@@ -1,15 +1,8 @@
-/**
- * Zook Astro — Floating Sector Star System Hover Tooltip (2D & 3D)
- *
- * Pure UI layer: tracks cursor coordinates directly via a passive DOM listener
- * on `containerRef` so hovering across systems triggers ZERO React re-renders
- * of the parent sector viewport.
- */
-
 import React, { useEffect, useRef } from 'react';
 import type { SectorHexSystem } from '../../../core/data/sectorData';
 import type { SectorEmpire } from '../../../core/data/empireData';
 import type { SystemColonySummary } from '../../../core/data/empireSession';
+import { Badge } from '../../ui';
 
 export interface SectorSystemTooltipProps {
   system: SectorHexSystem | null;
@@ -76,38 +69,30 @@ export const SectorSystemTooltip: React.FC<SectorSystemTooltipProps> = React.mem
     return (
       <div
         ref={tooltipRef}
-        className="absolute top-0 left-0 z-40 pointer-events-none w-64 rounded-xl bg-slate-950/92 backdrop-blur-md border border-slate-700/80 shadow-2xl shadow-black/70 p-2.5 text-[11px] font-mono text-slate-200 will-change-transform"
+        className="zk-overlay-panel absolute top-0 left-0 z-40 pointer-events-none w-64 p-2.5 text-[11px] font-mono text-ink will-change-transform"
         style={{ transform: 'translate3d(-9999px, -9999px, 0)' }}
       >
-        {/* Header: Star Orb + Name + Coord */}
         <div className="flex items-start justify-between gap-2 mb-1.5">
           <div className="flex items-center gap-2 min-w-0">
             <span
-              className="w-3 h-3 rounded-full shrink-0 border border-white/50"
-              style={{
-                backgroundColor: system.colorHex,
-                boxShadow: `0 0 9px ${system.colorHex}`,
-              }}
+              className="size-2.5 rounded-full shrink-0 border border-white/30"
+              style={{ backgroundColor: system.colorHex }}
             />
-            <span className="font-sans font-bold text-xs text-white truncate">{system.name}</span>
+            <span className="font-sans font-semibold text-xs text-ink truncate">{system.name}</span>
           </div>
-          <span className="px-1.5 py-0.5 rounded bg-slate-800/90 text-cyan-300 border border-slate-700 text-[10px] shrink-0">
+          <Badge tone="signal" className="shrink-0">
             {system.coord}
-          </span>
+          </Badge>
         </div>
 
-        {/* Spectral Class & Architecture */}
-        <div className="text-[10px] text-slate-400 mb-1.5 truncate">
-          <span style={{ color: system.colorHex }} className="font-bold">
+        <div className="text-[10px] text-ink-2 mb-1.5 truncate">
+          <span style={{ color: system.colorHex }} className="font-semibold">
             {system.primaryClass}
           </span>
-          <span className="text-slate-600"> &bull; </span>
-          <span>
-            {system.archName || (system.nStars > 1 ? `${system.nStars}-Star` : 'Single')}
-          </span>
+          <span className="text-ink-3"> · </span>
+          <span>{system.archName || (system.nStars > 1 ? `${system.nStars}-Star` : 'Single')}</span>
         </div>
 
-        {/* Badges */}
         {(system.candidateHabitable ||
           system.isGiantSystem ||
           isCached ||
@@ -115,87 +100,70 @@ export const SectorSystemTooltip: React.FC<SectorSystemTooltipProps> = React.mem
           colonyInfo ||
           wormholeTargetLabel ||
           pn) && (
-          <div className="flex items-center flex-wrap gap-1 mb-2 text-[9.5px]">
+          <div className="flex items-center flex-wrap gap-1 mb-2">
             {pn && (
-              <span
-                className="px-1.5 py-0.5 rounded-full border border-cyan-500/70 bg-cyan-950/90 text-cyan-200 font-sans font-semibold"
-                title={pn.name}
-              >
-                ✦ {pn.kind === 'supernova-remnant' ? 'Remnant Nebula' : 'Planetary Nebula'}
-              </span>
+              <Badge tone="signal" variant="soft">
+                {pn.kind === 'supernova-remnant' ? 'Remnant Nebula' : 'Planetary Nebula'}
+              </Badge>
             )}
             {wormholeTargetLabel && (
-              <span className="px-1.5 py-0.5 rounded-full bg-fuchsia-950/90 text-fuchsia-200 border border-fuchsia-500/70 shadow-[0_0_8px_rgba(232,121,249,0.45)] font-sans font-semibold">
-                🌀 Wormhole → {wormholeTargetLabel}
-              </span>
+              <Badge tone="accent" variant="soft">
+                Wormhole → {wormholeTargetLabel}
+              </Badge>
             )}
             {empire && (
-              <span
-                className="px-1.5 py-0.2 rounded-full border font-sans font-semibold"
-                style={{
-                  color: empire.color,
-                  borderColor: `${empire.color}88`,
-                  backgroundColor: `${empire.color}22`,
-                }}
+              <Badge
+                variant="outline"
+                style={{ color: empire.color, borderColor: `${empire.color}66` }}
               >
-                {isCapital ? '👑 Capital • ' : ''}
+                {isCapital ? 'Capital · ' : ''}
                 {empire.name}
-              </span>
+              </Badge>
             )}
             {colonyInfo && colonyInfo.colonyCount > 0 && (
-              <span
-                className="px-1.5 py-0.2 rounded-full border font-sans font-semibold"
-                style={{
-                  color: '#e0f2fe',
-                  borderColor: `${colonyInfo.empire.color}88`,
-                  backgroundColor: `${colonyInfo.empire.color}28`,
-                }}
-              >
-                🛰 {colonyInfo.colonyCount} {colonyInfo.colonyCount === 1 ? 'Colony' : 'Colonies'}
-              </span>
+              <Badge tone="signal" variant="soft">
+                {colonyInfo.colonyCount} {colonyInfo.colonyCount === 1 ? 'Colony' : 'Colonies'}
+              </Badge>
             )}
             {system.candidateHabitable && (
-              <span className="px-1.5 py-0.2 rounded-full bg-emerald-950/90 text-emerald-300 border border-emerald-700/70">
+              <Badge tone="ok" variant="soft">
                 Habitable{system.habitableWorldCount ? ` (${system.habitableWorldCount})` : ''}
-              </span>
+              </Badge>
             )}
             {system.isGiantSystem && (
-              <span className="px-1.5 py-0.2 rounded-full bg-amber-950/90 text-amber-300 border border-amber-700/70">
+              <Badge tone="warn" variant="soft">
                 Giant
-              </span>
+              </Badge>
             )}
             {isCached && (
-              <span className="px-1.5 py-0.2 rounded-full bg-teal-950/90 text-teal-300 border border-teal-700/70">
+              <Badge tone="ok" variant="outline">
                 Explored
-              </span>
+              </Badge>
             )}
           </div>
         )}
 
-        {/* Stats Grid */}
-        <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] border-t border-slate-800/90 pt-1.5">
+        <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] border-t border-line pt-1.5 zk-num">
           <div className="flex justify-between">
-            <span className="text-slate-500">Mass</span>
-            <span className={isSMBH ? 'text-purple-300 font-bold' : 'text-slate-100'}>
-              {massLabel}
-            </span>
+            <span className="text-ink-3">Mass</span>
+            <span className="text-ink font-medium">{massLabel}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-slate-500">Age</span>
-            <span className="text-amber-200">{system.age.toFixed(1)} Gyr</span>
+            <span className="text-ink-3">Age</span>
+            <span className="text-accent">{system.age.toFixed(1)} Gyr</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-slate-500">Planets</span>
-            <span className="text-cyan-200">{system.planetCount}</span>
+            <span className="text-ink-3">Planets</span>
+            <span className="text-ink">{system.planetCount}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-slate-500">Belts</span>
-            <span className="text-slate-300">{system.beltCount}</span>
+            <span className="text-ink-3">Belts</span>
+            <span className="text-ink-2">{system.beltCount}</span>
           </div>
         </div>
 
-        <div className="mt-1.5 pt-1 border-t border-slate-800/70 text-[9.5px] text-slate-500 font-sans text-center">
-          Click to inspect &bull; Double-click to open StarGen
+        <div className="mt-1.5 pt-1 border-t border-line text-[10px] text-ink-3 font-sans text-center">
+          Click to inspect · Double-click to open StarGen
         </div>
       </div>
     );

@@ -1,6 +1,7 @@
 import React from 'react';
-import { Eye, RotateCcw } from 'lucide-react';
+import { Eye, RotateCcw, Sun, Crosshair } from 'lucide-react';
 import { StarSystem } from '../../../types/astrophysics';
+import { Button, Badge } from '../../ui';
 
 interface CircumstellarCameraPresetsProps {
   onSetCameraPreset: (preset: 'top' | 'inclined' | 'edge') => void;
@@ -8,6 +9,7 @@ interface CircumstellarCameraPresetsProps {
   onToggleActivePlanetFocus: () => void;
   focusedPlanet: number | null;
   selectedStar: StarSystem | null;
+  isExpanded?: boolean;
 }
 
 export const CircumstellarCameraPresets: React.FC<CircumstellarCameraPresetsProps> = ({
@@ -16,96 +18,105 @@ export const CircumstellarCameraPresets: React.FC<CircumstellarCameraPresetsProp
   onToggleActivePlanetFocus,
   focusedPlanet,
   selectedStar,
+  isExpanded = false,
 }) => {
-  return (
-    <div className="absolute top-2 left-2 z-20 flex flex-wrap items-center gap-1.5 pointer-events-auto">
-      <span className="text-[9px] font-mono text-cyan-400 bg-slate-900/90 px-2 py-0.5 rounded border border-slate-700/80 shadow flex items-center gap-1">
-        <Eye className="w-3 h-3 text-emerald-400" />
-        Raytraced Solar Shadows
-      </span>
+  const activePlanet =
+    focusedPlanet !== null && focusedPlanet >= 0 ? selectedStar?.planets[focusedPlanet] : null;
 
-      {/* Camera Preset Quick Buttons */}
-      <div className="flex items-center gap-1 bg-slate-900/90 p-0.5 rounded border border-slate-800 text-[8.5px] font-mono">
-        <button
-          onClick={() => onSetCameraPreset('top')}
-          className="px-1.5 py-0.5 hover:bg-slate-800 text-slate-300 hover:text-white rounded"
-          title="Top-Down Polar View"
-        >
+  if (!isExpanded) {
+    // Compact single-row bottom-left bar in mini SEC-07 viewport so it never collides with playback controls
+    return (
+      <div className="absolute bottom-1.5 left-1.5 z-20 flex items-center gap-0.5 zk-overlay-panel p-0.5 pointer-events-auto max-w-[calc(100%-12px)] overflow-x-auto">
+        <Button variant="ghost" size="xs" onClick={() => onSetCameraPreset('top')} title="Top-Down Polar View">
           Top
-        </button>
-        <button
-          onClick={() => onSetCameraPreset('inclined')}
-          className="px-1.5 py-0.5 hover:bg-slate-800 text-slate-300 hover:text-white rounded"
-          title="Inclined Perspective (45°)"
-        >
+        </Button>
+        <Button variant="ghost" size="xs" onClick={() => onSetCameraPreset('inclined')} title="Inclined 45° View">
           45°
-        </button>
-        <button
-          onClick={() => onSetCameraPreset('edge')}
-          className="px-1.5 py-0.5 hover:bg-slate-800 text-slate-300 hover:text-white rounded"
-          title="Ecliptic Edge-On View"
-        >
+        </Button>
+        <Button variant="ghost" size="xs" onClick={() => onSetCameraPreset('edge')} title="Ecliptic Edge-On">
           Edge
-        </button>
-        <button
+        </Button>
+        <Button
+          variant="ghost"
+          size="xs"
+          icon={<Sun />}
+          aria-pressed={focusedPlanet === null || focusedPlanet < 0}
           onClick={onFocusSun}
-          className={`px-1.5 py-0.5 rounded transition ${
-            focusedPlanet === null
-              ? 'bg-amber-950/80 text-amber-300 border border-amber-600/70 font-bold'
-              : 'hover:bg-slate-800 text-amber-400 font-semibold'
-          }`}
-          title="Full Screen Solar System View centered on the Sun"
-        >
-          ☀️ Sun
-        </button>
-        <button
+          title="Center on Host Star"
+        />
+        <Button
+          variant="ghost"
+          size="xs"
+          icon={<Crosshair />}
+          aria-pressed={Boolean(activePlanet)}
           onClick={onToggleActivePlanetFocus}
-          className={`px-1.5 py-0.5 rounded transition ${
-            focusedPlanet !== null
-              ? 'bg-cyan-500 text-slate-950 font-bold shadow'
-              : 'hover:bg-slate-800 text-cyan-400 font-bold'
-          }`}
-          title={
-            focusedPlanet !== null
-              ? 'Unlock Camera / Return to Overview'
-              : 'Focus & Zoom on Active Planet'
-          }
+          title={activePlanet ? 'Return to Overview' : 'Track Active Planet'}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="absolute top-2.5 left-2.5 z-20 flex items-center gap-1.5 pointer-events-auto max-w-[calc(100%-240px)]">
+      <Badge tone="ok" variant="soft" className="zk-overlay-panel shrink-0 hidden md:inline-flex">
+        <Eye className="size-3" aria-hidden />
+        Raytraced Solar Shadows
+      </Badge>
+
+      <div className="zk-overlay-panel p-1 flex items-center gap-1 flex-nowrap">
+        <Button variant="ghost" size="xs" onClick={() => onSetCameraPreset('top')} title="Top-Down Polar View">
+          Top
+        </Button>
+        <Button variant="ghost" size="xs" onClick={() => onSetCameraPreset('inclined')} title="Inclined Perspective (45°)">
+          45°
+        </Button>
+        <Button variant="ghost" size="xs" onClick={() => onSetCameraPreset('edge')} title="Ecliptic Edge-On View">
+          Edge
+        </Button>
+        <Button
+          variant="ghost"
+          size="xs"
+          icon={<Sun />}
+          aria-pressed={focusedPlanet === null || focusedPlanet < 0}
+          onClick={onFocusSun}
+          title="Center camera on Host Star"
         >
-          {focusedPlanet !== null ? 'Tracking' : 'Target'}
-        </button>
-        <button
+          Star
+        </Button>
+        <Button
+          variant="ghost"
+          size="xs"
+          icon={<Crosshair />}
+          aria-pressed={Boolean(activePlanet)}
+          onClick={onToggleActivePlanetFocus}
+          title={activePlanet ? 'Unlock Camera / Return to Overview' : 'Focus & Track Active Planet'}
+        >
+          {activePlanet ? 'Tracking' : 'Target'}
+        </Button>
+        <Button
+          variant="ghost"
+          size="xs"
+          iconOnly
+          icon={<RotateCcw />}
           onClick={() => {
             onFocusSun();
             onSetCameraPreset('inclined');
           }}
-          className="p-0.5 hover:bg-slate-800 text-slate-400 hover:text-white rounded"
+          aria-label="Reset to System Overview"
           title="Reset to System Overview"
-        >
-          <RotateCcw className="w-3 h-3" />
-        </button>
+        />
       </div>
 
-      {/* Active Focused Planet Badge with One-Click Exit & Sun Click Guidance */}
-      {focusedPlanet !== null && selectedStar?.planets[focusedPlanet] && (
-        <div className="flex items-center gap-1.5 bg-cyan-950/95 text-cyan-200 px-2 py-0.5 rounded border border-cyan-500/80 shadow text-[9px] font-mono">
+      {activePlanet && (
+        <div className="zk-overlay-panel px-2 h-7 flex items-center gap-1.5 text-[11px] font-mono text-ink shrink-0">
           <span
-            className="w-2 h-2 rounded-full ring-1 ring-cyan-400"
-            style={{ backgroundColor: selectedStar.planets[focusedPlanet].color }}
+            className="size-2 rounded-full shrink-0"
+            style={{ backgroundColor: activePlanet.color }}
           />
-          <span className="font-bold">{selectedStar.planets[focusedPlanet].name}</span>
-          <span className="text-cyan-400 hidden sm:inline">
-            ({selectedStar.planets[focusedPlanet].type})
-          </span>
-          <span className="text-amber-400 font-semibold text-[8.5px] border-l border-cyan-800 pl-1.5 ml-0.5 hidden md:inline">
-            Click Sun to exit
-          </span>
-          <button
-            onClick={onFocusSun}
-            className="ml-1 px-1.5 py-0.2 bg-cyan-900/80 hover:bg-rose-900 hover:text-rose-200 rounded text-cyan-300 transition text-[8.5px]"
-            title="Return to System Overview (or click on the Sun)"
-          >
-            Exit Focus
-          </button>
+          <span className="font-semibold truncate max-w-[110px]">{activePlanet.name}</span>
+          <Button variant="ghost" size="xs" onClick={onFocusSun}>
+            Exit
+          </Button>
         </div>
       )}
     </div>
