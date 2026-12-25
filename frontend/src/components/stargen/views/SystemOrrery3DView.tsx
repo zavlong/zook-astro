@@ -1,8 +1,9 @@
 /**
- * Zook Astro — 3D Star System Orrery View Shell
+ * Zook Astro — 3D Star System Orrery View Shell (Observatory UI)
  *
- * Thin UI wrapper pairing `SystemScene3D`, `SystemBodyTooltip`, a collapsible
- * quick-jump hierarchy drawer, and bottom-left playback/camera/layer controls.
+ * Thin UI wrapper pairing WebGPU `SystemScene3D`, `SystemBodyTooltip`, a
+ * collapsible quick-jump hierarchy `GlassDrawer`, Observatory bottom-left
+ * camera/layer controls, and bottom-right GPU backend badge.
  */
 
 import React, { useMemo, useRef, useState } from 'react';
@@ -20,6 +21,7 @@ import type {
   RealisticPlanetBody,
   RealisticStarSystemResult,
 } from '../../../core/data/starSystemData';
+import { useGpuBackend } from '../../../core/rendering/webgpu';
 import type { PlanetClaimInfo } from '../rendering/OrbitalStation3D';
 import type { SelectedMapEntity } from '../types';
 import {
@@ -48,6 +50,7 @@ import {
   SystemHierarchyPanel,
 } from '../ui/SystemHierarchyPanel';
 import type { PlanetarySurfaceTarget } from '../../surface/PlanetarySurfaceApp';
+import { Badge, Button } from '../../ui';
 
 export interface SystemOrrery3DViewProps {
   systemResult: RealisticStarSystemResult;
@@ -62,7 +65,9 @@ export interface SystemOrrery3DViewProps {
   showUI?: boolean;
   showQuickJump?: boolean;
   setShowQuickJump?: React.Dispatch<React.SetStateAction<boolean>>;
-  setActiveHierarchyPlanet?: React.Dispatch<React.SetStateAction<ActiveHierarchyPlanetTarget | null>>;
+  setActiveHierarchyPlanet?: React.Dispatch<
+    React.SetStateAction<ActiveHierarchyPlanetTarget | null>
+  >;
   resolvedActivePlanet?: ResolvedActivePlanet | null;
   onOpenSurfaceGen?: (target: PlanetarySurfaceTarget) => void;
   getPlanetClaimInfo?: (
@@ -99,13 +104,17 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
   const [showBelts, setShowBelts] = useState<boolean>(true);
   const [showHZ, setShowHZ] = useState<boolean>(true);
   const [localShowQuickJump, setLocalShowQuickJump] = useState<boolean>(true);
-  const [localActivePlanet, setLocalActivePlanet] = useState<ActiveHierarchyPlanetTarget | null>(null);
+  const [localActivePlanet, setLocalActivePlanet] =
+    useState<ActiveHierarchyPlanetTarget | null>(null);
   const [hoveredBody, setHoveredBody] = useState<HoveredSystemBody | null>(null);
   const [bhDilation, setBhDilation] = useState<BlackHoleTimeDilationState | null>(null);
 
-  const showQuickJump = propsShowQuickJump !== undefined ? propsShowQuickJump : localShowQuickJump;
+  const gpuBackend = useGpuBackend();
+  const showQuickJump =
+    propsShowQuickJump !== undefined ? propsShowQuickJump : localShowQuickJump;
   const setShowQuickJump = propsSetShowQuickJump || setLocalShowQuickJump;
-  const setActiveHierarchyPlanet = propsSetActiveHierarchyPlanet || setLocalActivePlanet;
+  const setActiveHierarchyPlanet =
+    propsSetActiveHierarchyPlanet || setLocalActivePlanet;
 
   const resolvedActivePlanet = useMemo<ResolvedActivePlanet | null>(() => {
     if (propsResolvedActivePlanet !== undefined) return propsResolvedActivePlanet;
@@ -114,7 +123,10 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
       const z = systemResult.zones[target.zoneIdx];
       const b = z?.bodies[target.bodyIdx];
       if (z && b && b.kind === 'planet') {
-        const m = target.kind === 'moon' && target.moonIdx !== undefined ? b.moons[target.moonIdx] : null;
+        const m =
+          target.kind === 'moon' && target.moonIdx !== undefined
+            ? b.moons[target.moonIdx]
+            : null;
         return {
           kind: m ? 'moon' : 'planet',
           zoneIdx: target.zoneIdx,
@@ -174,10 +186,7 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
   }, [trackedTarget, blueprint]);
 
   return (
-    <div
-      ref={containerRef}
-      className="relative flex-1 w-full h-full min-h-[420px] rounded-xl overflow-hidden bg-[#02040b]"
-    >
+    <div ref={containerRef} className="relative w-full h-full overflow-hidden bg-canvas">
       <SystemScene3D
         systemResult={systemResult}
         blueprint={blueprint}
@@ -201,11 +210,11 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
 
       <SystemBodyTooltip body={hoveredBody} containerRef={containerRef} />
 
-      {/* Shared Left-Hand Collapsible System Hierarchy Quick-Jump Panel (matches 2D Orrery) */}
       <SystemHierarchyPanel
         systemResult={systemResult}
         showQuickJump={showQuickJump}
         setShowQuickJump={setShowQuickJump}
+        showUI={showUI}
         selectedEntity={selectedEntity}
         setSelectedEntity={setSelectedEntity}
         trackedTarget={trackedTarget}
@@ -225,92 +234,90 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
         getPlanetClaimInfo={getPlanetClaimInfo}
       />
 
-      {/* Gravitational Time Dilation Banner when zoomed near a Black Hole */}
+      {/* Gravitational Time Dilation Pill */}
       {bhDilation?.active && isPlaying && (
         <div
-          className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-1 rounded-full bg-violet-950/88 border border-amber-400/55 text-amber-100 text-[10.5px] font-mono shadow-xl backdrop-blur-md pointer-events-none"
-          title="Schwarzschild gravitational time dilation: orbital time accelerates relative to your local clock near the event horizon."
+          className="pointer-events-none absolute top-[calc(var(--zk-hud-inset)+44px)] left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-1 rounded-full zk-overlay-panel text-[11px] font-mono text-ink"
+          title="Schwarzschild gravitational time dilation near the event horizon."
         >
-          <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
-          <span className="font-bold text-amber-300">
-            GR Time Dilation {formatDilationFactor(bhDilation.factor)}
+          <span className="size-1.5 rounded-full bg-accent animate-pulse" />
+          <span className="font-semibold text-accent">
+            GR {formatDilationFactor(bhDilation.factor)}
           </span>
-          <span className="text-violet-300/80">&bull;</span>
-          <span className="text-slate-200 tabular-nums">
+          <span className="text-ink-3">&bull;</span>
+          <span className="zk-num text-ink-2">
             d&tau;/dt {bhDilation.properRate < 0.01 ? '< 0.01' : bhDilation.properRate.toFixed(2)}
           </span>
-          <span className="text-violet-300/80">&bull;</span>
-          <span className="text-amber-200 font-bold tabular-nums">
+          <span className="text-ink-3">&bull;</span>
+          <span className="zk-num text-accent font-semibold">
             {formatEffectiveSpeedDaysPerSec(speed * bhDilation.factor)}
           </span>
         </div>
       )}
 
-      {/* Active Tracking & Planetary Nebula Pills */}
+      {/* Top-Right Active Tracking & Planetary Nebula Telemetry Pills */}
       {showUI && (trackedLabel || systemResult.planetaryNebula) && (
-        <div className="absolute top-3 right-3 z-20 flex flex-col items-end gap-1.5">
+        <div className="absolute top-[var(--zk-hud-inset)] right-[var(--zk-hud-inset)] z-20 flex flex-col items-end gap-1.5">
           {trackedLabel && (
-            <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-950/90 border border-cyan-500/60 text-cyan-200 text-[10.5px] font-mono shadow-xl backdrop-blur-md">
-              <Crosshair className="w-3 h-3 text-cyan-400" />
-              <span>Tracking: <strong>{trackedLabel}</strong></span>
+            <div className="flex items-center gap-2 px-2.5 py-1 rounded-md zk-overlay-panel text-[11px] font-mono text-ink">
+              <Crosshair className="size-3.5 text-signal" />
+              <span>
+                Tracking: <strong className="text-signal">{trackedLabel}</strong>
+              </span>
               <button
                 type="button"
                 onClick={() => setTrackedTarget(null)}
-                className="hover:text-white cursor-pointer"
+                className="text-ink-3 hover:text-ink cursor-pointer"
                 title="Clear tracking lock"
+                aria-label="Clear tracking lock"
               >
-                <X className="w-3 h-3" />
+                <X className="size-3.5" />
               </button>
             </div>
           )}
           {systemResult.planetaryNebula && (
             <div
-              className="flex items-center gap-2 px-3 py-1 rounded-full border text-cyan-100 text-[10.5px] font-mono shadow-xl backdrop-blur-md"
-              style={{
-                borderColor: `${systemResult.planetaryNebula.innerColorHex}88`,
-                background: `linear-gradient(135deg, ${systemResult.planetaryNebula.innerColorHex}28, ${systemResult.planetaryNebula.outerColorHex}22 70%, rgba(2,6,23,0.9))`,
-              }}
+              className="flex items-center gap-2 px-2.5 py-1 rounded-md zk-overlay-panel text-[11px] font-mono text-ink-2"
               title={`Host: Star ${systemResult.planetaryNebula.hostStarLabel} (${systemResult.planetaryNebula.hostRemnantClass}) • Expansion ${systemResult.planetaryNebula.expansionKmS.toLocaleString()} km/s • Age ${systemResult.planetaryNebula.ageKyr.toFixed(1)} kyr`}
             >
-              <Sparkles className="w-3 h-3 text-cyan-300" />
+              <Sparkles className="size-3.5 text-accent" />
               <span>
                 {systemResult.planetaryNebula.kind === 'supernova-remnant'
                   ? 'Remnant Nebula'
                   : 'Planetary Nebula'}{' '}
-                &bull; <strong>{systemResult.planetaryNebula.name}</strong> &bull;{' '}
-                {systemResult.planetaryNebula.radiusLy.toFixed(2)} ly
+                &bull; <strong className="text-ink">{systemResult.planetaryNebula.name}</strong> &bull;{' '}
+                <span className="zk-num">{systemResult.planetaryNebula.radiusLy.toFixed(2)} ly</span>
               </span>
             </div>
           )}
         </div>
       )}
 
-      {/* Bottom-Left Floating 3D Controls Bar */}
+      {/* Bottom-Left Floating 3D Observatory Controls Bar */}
       {showUI && (
         <div
-          className={`absolute bottom-4 ${
-            showQuickJump ? 'left-[19rem] sm:left-[21rem]' : 'left-4'
-          } z-20 flex flex-wrap items-center gap-1.5 bg-slate-950/88 backdrop-blur-md p-1.5 rounded-xl border border-slate-800 text-[10px] font-mono shadow-2xl transition-all`}
+          className="absolute z-20 flex flex-wrap items-center gap-1 zk-overlay-panel p-1 text-[11px] font-mono transition-[left] duration-200 ease-out"
+          style={{
+            left: showQuickJump ? 'calc(var(--zk-drawer-w) + 24px)' : 'var(--zk-hud-inset)',
+            bottom: 'var(--zk-hud-inset)',
+          }}
         >
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-pressed={isPlaying}
             onClick={() => setIsPlaying((v) => !v)}
-            className={`px-2 py-1 rounded-lg flex items-center gap-1 transition cursor-pointer ${
-              isPlaying
-                ? 'bg-cyan-950/90 text-cyan-200 border border-cyan-600/80 font-bold'
-                : 'text-slate-300 hover:bg-slate-800 border border-transparent'
-            }`}
+            icon={isPlaying ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
             title="Play / Pause orbital simulation"
           >
-            {isPlaying ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-            <span>{isPlaying ? 'Pause' : 'Play'}</span>
-          </button>
+            {isPlaying ? 'Pause' : 'Play'}
+          </Button>
 
           <div
-            className="flex items-center gap-1.5 bg-slate-900/90 px-2 py-1 rounded-lg border border-slate-800"
+            className="flex items-center gap-1.5 bg-surface-2 px-2 py-1 rounded-sm border border-line"
             title="Orbital speed (1–1000 Earth days per second)"
           >
-            <Gauge className="w-3 h-3 text-sky-400 shrink-0" />
+            <Gauge className="size-3.5 text-signal shrink-0" />
             <input
               type="range"
               min={0}
@@ -319,136 +326,137 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
               value={speedToSlider(speed)}
               onChange={(e) => setSpeed(sliderToSpeed(parseFloat(e.target.value)))}
               aria-label="Orbital speed in Earth days per second"
-              className="w-20 sm:w-24 h-1 accent-sky-400 cursor-pointer"
+              className="w-20 sm:w-24 cursor-pointer"
             />
             {isPlaying && bhDilation?.active ? (
-              <span
-                className="flex items-center gap-1 tabular-nums"
-                title={`Base speed ${formatSpeedDaysPerSec(speed)} × ${formatDilationFactor(bhDilation.factor)} gravitational time dilation near Star ${bhDilation.bhLabel}`}
-              >
-                <span className="text-amber-300 font-bold min-w-[54px] text-right">
+              <span className="flex items-center gap-1 zk-num">
+                <span className="text-accent font-semibold min-w-[52px] text-right">
                   {formatEffectiveSpeedDaysPerSec(speed * bhDilation.factor)}
                 </span>
-                <span className="px-1 py-0.5 rounded bg-violet-950/90 border border-amber-400/50 text-[9px] font-bold text-amber-300">
+                <Badge tone="accent" variant="outline">
                   GR {formatDilationFactor(bhDilation.factor)}
-                </span>
+                </Badge>
               </span>
             ) : (
-              <span className="text-sky-300 font-bold tabular-nums min-w-[54px] text-right">
+              <span className="text-signal font-semibold zk-num min-w-[52px] text-right">
                 {formatSpeedDaysPerSec(speed)}
               </span>
             )}
           </div>
 
-          <div className="h-4 w-px bg-slate-800 mx-0.5" />
+          <div className="h-4 w-px bg-line mx-0.5" />
 
-          {([
-            { id: 'oblique', label: 'Oblique' },
-            { id: 'top', label: 'Top-Down' },
-            { id: 'edge', label: 'Edge-On' },
-          ] as const).map((p) => (
-            <button
+          {(
+            [
+              { id: 'oblique', label: 'Oblique' },
+              { id: 'top', label: 'Top-Down' },
+              { id: 'edge', label: 'Edge-On' },
+            ] as const
+          ).map((p) => (
+            <Button
               key={p.id}
-              type="button"
+              variant="ghost"
+              size="xs"
+              aria-pressed={cameraPreset === p.id}
               onClick={() => {
                 setCameraPreset(p.id);
                 setPresetNonce((n) => n + 1);
               }}
-              className={`px-2 py-1 rounded-lg cursor-pointer transition ${
-                cameraPreset === p.id
-                  ? 'text-cyan-200 bg-cyan-950/80 border border-cyan-600/80 font-bold'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800 border border-transparent'
-              }`}
             >
               {p.label}
-            </button>
+            </Button>
           ))}
 
-          <div className="h-4 w-px bg-slate-800 mx-0.5" />
+          <div className="h-4 w-px bg-line mx-0.5" />
 
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="xs"
+            aria-pressed={showOrbits}
             onClick={() => setShowOrbits((v) => !v)}
-            className={`px-2 py-1 rounded-lg cursor-pointer flex items-center gap-1 transition ${
-              showOrbits
-                ? 'text-sky-200 bg-sky-950/70 border border-sky-700/80'
-                : 'text-slate-500 hover:text-slate-200 border border-transparent'
-            }`}
+            icon={<Compass className="size-3" />}
           >
-            <Compass className="w-3 h-3" />
-            <span>Orbits</span>
-          </button>
-          <button
-            type="button"
+            Orbits
+          </Button>
+          <Button
+            variant="ghost"
+            size="xs"
+            aria-pressed={showBelts}
             onClick={() => setShowBelts((v) => !v)}
-            className={`px-2 py-1 rounded-lg cursor-pointer flex items-center gap-1 transition ${
-              showBelts
-                ? 'text-amber-200 bg-amber-950/70 border border-amber-700/80'
-                : 'text-slate-500 hover:text-slate-200 border border-transparent'
-            }`}
+            icon={<Sparkles className="size-3" />}
           >
-            <Sparkles className="w-3 h-3" />
-            <span>Belts</span>
-          </button>
-          <button
-            type="button"
+            Belts
+          </Button>
+          <Button
+            variant="ghost"
+            size="xs"
+            aria-pressed={showHZ}
             onClick={() => setShowHZ((v) => !v)}
             title="Toggle Water (green) & Ammonia (blue) Habitable Zones + Snow Line"
-            className={`px-2 py-1 rounded-lg cursor-pointer flex items-center gap-1 transition ${
-              showHZ
-                ? 'text-emerald-200 bg-emerald-950/70 border border-emerald-700/80'
-                : 'text-slate-500 hover:text-slate-200 border border-transparent'
-            }`}
+            icon={<CircleDot className="size-3" />}
           >
-            <CircleDot className="w-3 h-3" />
             <span>HZ</span>
             <span className="flex items-center gap-0.5 ml-0.5" aria-hidden="true">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-              <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
+              <span className="size-1.5 rounded-full bg-ok" />
+              <span className="size-1.5 rounded-full bg-signal" />
             </span>
-          </button>
+          </Button>
 
-          <div className="flex items-center gap-0.5 bg-slate-900/90 p-0.5 rounded-lg border border-slate-800">
-            {([
-              {
-                id: 'true',
-                label: 'Linear',
-                title: 'Linear scale — proportional AU distances and sphere sizes (1 R☉ ≈ 109 R⊕)',
-              },
-              {
-                id: 'sqrt',
-                label: 'Sqrt',
-                title: 'Quadratic / square-root scale — distances ∝ √a and sphere sizes ∝ √R',
-              },
-              {
-                id: 'compressed',
-                label: 'Log',
-                title: 'Logarithmic scale — compressed distances and sphere sizes',
-              },
-            ] as const).map((opt) => (
-              <button
+          <div className="flex items-center gap-0.5 bg-surface-2 p-0.5 rounded-sm border border-line">
+            {(
+              [
+                {
+                  id: 'true',
+                  label: 'Linear',
+                  title: 'Linear scale — proportional AU distances and sphere sizes',
+                },
+                {
+                  id: 'sqrt',
+                  label: 'Sqrt',
+                  title: 'Square-root scale — distances ∝ √a and sphere sizes ∝ √R',
+                },
+                {
+                  id: 'compressed',
+                  label: 'Log',
+                  title: 'Logarithmic scale — compressed distances and sphere sizes',
+                },
+              ] as const
+            ).map((opt) => (
+              <Button
                 key={opt.id}
-                type="button"
+                variant={scaleMode === opt.id ? 'accent' : 'ghost'}
+                size="xs"
+                aria-pressed={scaleMode === opt.id}
                 onClick={() => setScaleMode(opt.id)}
                 title={opt.title}
-                className={`px-1.5 py-0.5 rounded cursor-pointer transition ${
-                  scaleMode === opt.id
-                    ? 'bg-sky-600 text-white font-bold'
-                    : 'text-slate-400 hover:text-white'
-                }`}
               >
                 {opt.label}
-              </button>
+              </Button>
             ))}
           </div>
 
-          <div className="h-4 w-px bg-slate-800 mx-0.5 hidden lg:block" />
           <span
-            className="px-1.5 text-[9.5px] text-slate-500 hidden lg:inline"
+            className="px-1.5 text-[10px] text-ink-3 hidden xl:inline"
             title="Hold Shift for 2.4× boost"
           >
             WASD &bull; Q/E &bull; R/F
           </span>
+        </div>
+      )}
+
+      {/* Bottom-Right GPU Backend Telemetry Badge */}
+      {showUI && (
+        <div
+          className="pointer-events-none absolute bottom-[var(--zk-hud-inset)] right-[var(--zk-hud-inset)] z-20"
+          title={
+            gpuBackend.error
+              ? `GPU Backend: ${gpuBackend.backend.toUpperCase()} (${gpuBackend.error})`
+              : `GPU Backend: ${gpuBackend.backend.toUpperCase()}`
+          }
+        >
+          <Badge tone={gpuBackend.backend === 'webgpu' ? 'ok' : 'warn'} dot>
+            {gpuBackend.backend === 'webgpu' ? 'WebGPU' : 'WebGL2'}
+          </Badge>
         </div>
       )}
     </div>

@@ -3,13 +3,13 @@
  *
  * Pure rendering wrapper for ColonyStatusModal: displays the exact 3D station
  * model orbiting a stylized starfield backdrop tinted by the host world and
- * empire livery, with OrbitControls rotation & zoom.
+ * empire livery, with OrbitControls rotation & zoom on WebGPU/WebGL2.
  */
 
 import React, { useEffect, useMemo } from 'react';
-import { Canvas } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
-import * as THREE from 'three';
+import { WebGPUCanvas, createInstancedStarfield } from '../../../core/rendering/webgpu';
+import { Badge } from '../../ui';
 import type { ColonyDesignation } from '../../../core/data/empireData';
 import { OrbitalStationShowcaseModel } from './OrbitalStation3D';
 import { deriveStationVisualProfile } from './stationArchitectureProfile';
@@ -26,9 +26,11 @@ export interface StationPreview3DProps {
 }
 
 const BackdropStars: React.FC<{ seed: number }> = ({ seed }) => {
-  const geo = useMemo(() => {
+  const starfield = useMemo(() => {
     const count = 160;
     const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    const sizes = new Float32Array(count);
     let s = (seed * 2654435761) >>> 0;
     const rnd = () => {
       s = (s + 0x6d2b79f5) >>> 0;
@@ -43,19 +45,31 @@ const BackdropStars: React.FC<{ seed: number }> = ({ seed }) => {
       positions[i * 3] = r * Math.sin(ph) * Math.cos(th);
       positions[i * 3 + 1] = r * Math.cos(ph);
       positions[i * 3 + 2] = r * Math.sin(ph) * Math.sin(th);
+      const b = 0.72 + rnd() * 0.28;
+      colors[i * 3] = b * 0.88;
+      colors[i * 3 + 1] = b * 0.92;
+      colors[i * 3 + 2] = b;
+      sizes[i] = 0.9 + rnd() * 1.1;
     }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    return g;
+    const sf = createInstancedStarfield({
+      positions,
+      colors,
+      sizes,
+      count,
+      style: 'soft-glow',
+      opacity: 0.85,
+      distanceScale: 16,
+      minDistance: 4,
+      minPixelSize: 1.5,
+      maxPixelSize: 4.5,
+    });
+    sf.sprite.frustumCulled = false;
+    return sf;
   }, [seed]);
 
-  useEffect(() => () => geo.dispose(), [geo]);
+  useEffect(() => () => starfield.dispose(), [starfield]);
 
-  return (
-    <points geometry={geo}>
-      <pointsMaterial color="#cbd5e1" size={0.075} sizeAttenuation transparent opacity={0.85} />
-    </points>
-  );
+  return <primitive object={starfield.sprite} raycast={() => null} />;
 };
 
 export const StationPreview3D: React.FC<StationPreview3DProps> = React.memo(
@@ -69,8 +83,8 @@ export const StationPreview3D: React.FC<StationPreview3DProps> = React.memo(
     techTier,
     techLevel,
   }) => {
-    const emp = empireColor || '#22d3ee';
-    const host = hostColorHex || '#38bdf8';
+    const emp = empireColor || '#e3a849';
+    const host = hostColorHex || '#8db7dc';
     const profile = useMemo(
       () => deriveStationVisualProfile({ designation, population, techTier, techLevel }),
       [designation, population, techTier, techLevel]
@@ -78,16 +92,16 @@ export const StationPreview3D: React.FC<StationPreview3DProps> = React.memo(
 
     return (
       <div
-        className="relative h-56 sm:h-60 rounded-xl overflow-hidden bg-[#040812] border select-none"
+        className="relative h-56 sm:h-60 rounded-md overflow-hidden bg-canvas border border-line-strong select-none zk-night"
         style={{
-          borderColor: `${emp}45`,
-          backgroundImage: `radial-gradient(circle at 75% 88%, ${host}33 0%, transparent 52%), radial-gradient(circle at 22% 18%, ${emp}22 0%, transparent 45%)`,
+          backgroundImage: `radial-gradient(circle at 75% 88%, ${host}26 0%, transparent 52%), radial-gradient(circle at 22% 18%, ${emp}1c 0%, transparent 45%)`,
         }}
       >
-        <Canvas
+        <WebGPUCanvas
           camera={{ position: [2.15, 1.15, 2.35], fov: 36 }}
           dpr={[1, 2]}
-          gl={{ antialias: true, alpha: true }}
+          antialias
+          alpha
         >
           <BackdropStars seed={seed} />
           <OrbitalStationShowcaseModel
@@ -105,27 +119,28 @@ export const StationPreview3D: React.FC<StationPreview3DProps> = React.memo(
             minDistance={1.6}
             maxDistance={4.8}
           />
-        </Canvas>
+        </WebGPUCanvas>
 
         {/* Top-left label */}
-        <div className="pointer-events-none absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 backdrop-blur-sm border border-slate-700/70 text-[9.5px] font-bold uppercase tracking-wider text-slate-200">
-          3D Orbital Station
+        <div className="pointer-events-none absolute top-2.5 left-2.5 zk-overlay-panel px-2 py-0.5">
+          <span className="zk-label text-ink-2">3D Orbital Station</span>
         </div>
 
         {/* Top-right size class & tech era badge */}
-        <div
-          className="pointer-events-none absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/80 backdrop-blur-sm border text-[9.5px] font-mono font-semibold text-cyan-200"
-          style={{ borderColor: `${emp}66` }}
-        >
-          {profile.sizeClassLabel} &bull; T{profile.techTier} {profile.eraLabel}
+        <div className="pointer-events-none absolute top-2.5 right-2.5">
+          <Badge tone="neutral" variant="outline" className="bg-overlay backdrop-blur-md">
+            <span className="zk-num">
+              {profile.sizeClassLabel} &middot; T{profile.techTier} {profile.eraLabel}
+            </span>
+          </Badge>
         </div>
 
         {/* Bottom captions */}
-        <div className="pointer-events-none absolute bottom-2 left-2.5 right-2.5 flex items-end justify-between gap-2 text-[9.5px]">
-          <span className="px-2 py-0.5 rounded bg-slate-950/75 backdrop-blur-sm border border-slate-800/80 text-slate-300 truncate">
+        <div className="pointer-events-none absolute bottom-2 left-2.5 right-2.5 flex items-end justify-between gap-2 text-[11px]">
+          <span className="zk-overlay-panel px-2 py-0.5 text-ink-2 truncate">
             {stationArchetype}
           </span>
-          <span className="text-slate-500 shrink-0 hidden sm:inline">Drag to rotate</span>
+          <span className="text-ink-3 shrink-0 hidden sm:inline">Drag to rotate</span>
         </div>
       </div>
     );
