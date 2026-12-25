@@ -6,8 +6,6 @@ import {
   Layers,
   Download,
   Hexagon,
-  Sparkles,
-  Box,
   SlidersHorizontal,
   PanelRight,
   Grid,
@@ -16,7 +14,7 @@ import {
 import type { SurfaceMapLayerType } from '../surfaceGenMath';
 import { Button, Popover, PopoverItem } from '../../../ui';
 
-export type SurfaceDisplayMode = 'map' | 'globe' | 'voxel' | 'terrain' | 'horizon';
+export type SurfaceDisplayMode = 'map' | 'globe' | 'horizon';
 
 export interface SurfaceTopToolbarProps {
   displayMode: SurfaceDisplayMode;
@@ -32,7 +30,6 @@ export interface SurfaceTopToolbarProps {
   showGrid: boolean;
   onToggleGrid: () => void;
   onDownloadMap: () => void;
-  onOpenAiSurface: () => void;
   drawerOpen: boolean;
   onToggleDrawer: () => void;
 }
@@ -61,7 +58,6 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
   showGrid,
   onToggleGrid,
   onDownloadMap,
-  onOpenAiSurface,
   drawerOpen,
   onToggleDrawer,
 }) => {
@@ -96,24 +92,6 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
         onClick={() => onChangeDisplayMode('globe')}
       >
         <span className="hidden lg:inline">Globe</span>
-      </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-pressed={displayMode === 'voxel'}
-        icon={<Box />}
-        onClick={() => onChangeDisplayMode('voxel')}
-      >
-        <span className="hidden lg:inline">Voxel</span>
-      </Button>
-      <Button
-        variant="ghost"
-        size="sm"
-        aria-pressed={displayMode === 'terrain'}
-        icon={<Hexagon />}
-        onClick={() => onChangeDisplayMode('terrain')}
-      >
-        <span className="hidden lg:inline">Tile 3D</span>
       </Button>
       <Button
         variant="ghost"
@@ -205,16 +183,6 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
       )}
 
       <div className="h-4 w-px bg-line mx-0.5 shrink-0" aria-hidden />
-
-      <Button
-        variant="ghost"
-        size="sm"
-        icon={<Sparkles className="text-solar" />}
-        onClick={onOpenAiSurface}
-        title="Generate AI landscape artwork"
-      >
-        <span className="hidden xl:inline">AI Art</span>
-      </Button>
 
       <Button
         variant="ghost"

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Sprout, Disc, X, Filter, Sparkles } from 'lucide-react';
+import { Sprout, Disc, X, Filter } from 'lucide-react';
 import {
   type PlanetaryEcosystemSummary,
   type PlanetaryFungiSummary,
@@ -20,7 +20,6 @@ interface SurfaceEcosystemPanelProps {
   compact?: boolean;
   onClose?: () => void;
   onGenerateAiImage?: (species: SpecimenSpecies) => void;
-  onGenerateAiSurface?: () => void;
 }
 
 export const SurfaceEcosystemPanel: React.FC<SurfaceEcosystemPanelProps> = ({
@@ -32,7 +31,6 @@ export const SurfaceEcosystemPanel: React.FC<SurfaceEcosystemPanelProps> = ({
   compact = false,
   onClose,
   onGenerateAiImage,
-  onGenerateAiSurface,
 }) => {
   const [activeTab, setActiveTab] = useState<'plants' | 'fungi'>('plants');
   const [filterMode, setFilterMode] = useState<'all' | 'tile'>('all');
@@ -148,17 +146,6 @@ export const SurfaceEcosystemPanel: React.FC<SurfaceEcosystemPanelProps> = ({
                 Tile ({currentTileNative.length})
               </Button>
             </div>
-          )}
-
-          {onGenerateAiSurface && !compact && (
-            <Button
-              variant="secondary"
-              size="xs"
-              icon={<Sparkles className="text-accent" />}
-              onClick={onGenerateAiSurface}
-            >
-              AI Surface
-            </Button>
           )}
 
           {onClose && !compact && (

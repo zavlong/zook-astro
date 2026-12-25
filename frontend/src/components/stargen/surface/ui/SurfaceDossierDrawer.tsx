@@ -35,7 +35,6 @@ export interface SurfaceDossierDrawerProps {
   onRandomExoplanet?: () => void;
   isLoadingWorld?: boolean;
   onGenerateAiImage: (species: SpecimenSpecies) => void;
-  onGenerateAiSurface: () => void;
 }
 
 export const SurfaceDossierDrawer: React.FC<SurfaceDossierDrawerProps> = ({
@@ -58,7 +57,6 @@ export const SurfaceDossierDrawer: React.FC<SurfaceDossierDrawerProps> = ({
   onRandomExoplanet,
   isLoadingWorld = false,
   onGenerateAiImage,
-  onGenerateAiSurface,
 }) => {
   const [tab, setTab] = useState<'telemetry' | 'chemistry' | 'ecosystem'>('telemetry');
 
@@ -263,11 +261,10 @@ export const SurfaceDossierDrawer: React.FC<SurfaceDossierDrawerProps> = ({
               ecosystem={ecosystem}
               fungiEcosystem={fungiEcosystem}
               activeTile={selectedTile}
-              isTileView={displayMode === 'terrain' || displayMode === 'horizon'}
+              isTileView={displayMode === 'horizon'}
               isOpen
               compact
               onGenerateAiImage={onGenerateAiImage}
-              onGenerateAiSurface={onGenerateAiSurface}
             />
           )}
         </div>

@@ -8,10 +8,8 @@ import {
   Download,
   Hexagon,
   Sprout,
-  Sparkles,
   Maximize2,
   Minimize2,
-  Box,
 } from 'lucide-react';
 import type { RealisticPlanetBody } from '../../../../core/data/starSystemData';
 import type { RealisticMoon } from '../../../../types/astrophysics';
@@ -50,7 +48,6 @@ export interface SurfaceEmbeddedViewProps {
   onToggleEcosystemPanel: () => void;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
-  onOpenSurfaceAiGen: () => void;
   onOpenSpeciesAiGen: (species: SpecimenSpecies) => void;
   onDownloadMap: () => void;
   mainDisplayArea: React.ReactNode;
@@ -89,7 +86,6 @@ export const SurfaceEmbeddedView: React.FC<SurfaceEmbeddedViewProps> = ({
   onToggleEcosystemPanel,
   isFullscreen,
   onToggleFullscreen,
-  onOpenSurfaceAiGen,
   onOpenSpeciesAiGen,
   onDownloadMap,
   mainDisplayArea,
@@ -108,17 +104,8 @@ export const SurfaceEmbeddedView: React.FC<SurfaceEmbeddedViewProps> = ({
         <Button variant="ghost" size="xs" aria-pressed={displayMode === 'globe'} icon={<Globe />} onClick={() => onChangeDisplayMode('globe')}>
           Globe
         </Button>
-        <Button variant="ghost" size="xs" aria-pressed={displayMode === 'voxel'} icon={<Box />} onClick={() => onChangeDisplayMode('voxel')}>
-          Voxel
-        </Button>
-        <Button variant="ghost" size="xs" aria-pressed={displayMode === 'terrain'} icon={<Hexagon />} onClick={() => onChangeDisplayMode('terrain')}>
-          Tile 3D
-        </Button>
         <Button variant="ghost" size="xs" aria-pressed={displayMode === 'horizon'} icon={<Eye />} onClick={() => onChangeDisplayMode('horizon')}>
           First-Person
-        </Button>
-        <Button variant="secondary" size="xs" icon={<Sparkles className="text-accent" />} onClick={onOpenSurfaceAiGen}>
-          AI Surface Art
         </Button>
         <Button
           variant="ghost"
@@ -199,7 +186,7 @@ export const SurfaceEmbeddedView: React.FC<SurfaceEmbeddedViewProps> = ({
           isNoSurface={Boolean(surfaceModel?.isNoSurface)}
           isMoltenWorld={Boolean(surfaceModel?.isMoltenWorld)}
           cloudPct={Math.round(
-            (showTileGrid || displayMode === 'terrain' || displayMode === 'horizon'
+            (showTileGrid || displayMode === 'horizon'
               ? activeInspectedTile?.cloudCover ?? surfaceModel?.cloudOpacity ?? 0
               : surfaceModel?.cloudOpacity ?? 0) * 100
           )}
@@ -211,11 +198,10 @@ export const SurfaceEmbeddedView: React.FC<SurfaceEmbeddedViewProps> = ({
           ecosystem={ecosystem}
           fungiEcosystem={fungiEcosystem}
           activeTile={selectedTile}
-          isTileView={displayMode === 'terrain' || displayMode === 'horizon'}
+          isTileView={displayMode === 'horizon'}
           isOpen={showEcosystemPanel}
           onClose={onToggleEcosystemPanel}
           onGenerateAiImage={onOpenSpeciesAiGen}
-          onGenerateAiSurface={onOpenSurfaceAiGen}
         />
       )}
 

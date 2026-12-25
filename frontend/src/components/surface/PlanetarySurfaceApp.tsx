@@ -25,7 +25,7 @@ registerHelpTour({
       id: 'toolbar',
       target: '[data-tour="surface-toolbar"]',
       title: 'Switch view scales',
-      body: 'Jump between Cartographic Map, 3D Globe, Voxel Strata, Goldberg Tile 3D, and First-Person Horizon views.',
+      body: 'Jump between Cartographic Map, 3D Globe, and First-Person Horizon views.',
     },
     {
       id: 'dossier',

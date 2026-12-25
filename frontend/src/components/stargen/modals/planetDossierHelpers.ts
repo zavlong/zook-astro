@@ -35,7 +35,6 @@ import {
   type SelectedMapEntity,
   formatSemiMajorAxisKm,
 } from '../types';
-import type { AiImageTarget } from './AiImageGenModal';
 
 export const COLONY_DESIGNATIONS: { id: ColonyDesignation; label: string; desc: string }[] = [
   { id: 'Capital', label: 'Imperial Capital', desc: 'Central administrative throne world of the empire' },
@@ -348,58 +347,6 @@ export function usePlanetDossierData(params: {
           76
         );
 
-  const buildAiTarget = (biosphereMode: boolean): AiImageTarget => {
-    const isTidallyLocked = isMoon
-      ? Boolean(activeMoon && activeMoon.periodDays && activeMoon.periodDays <= 5)
-      : Boolean(
-          hostPlanet.spinState?.toLowerCase().includes('lock') ||
-            hostPlanet.rotationHours > 1000
-        );
-    const name =
-      isMoon && activeMoon
-        ? `Planet #${selectedEntity.bodyIdx + 1} Moon ${activeMoon.name}`
-        : `Planet #${selectedEntity.bodyIdx + 1}`;
-    const cls = isMoon && activeMoon ? cleanMoonClass : cleanPlanetClass;
-    if (biosphereMode) {
-      return {
-        type: 'surface',
-        planetName: name,
-        planetClass: cls,
-        biomeName: ecosystemData?.ecosystem?.speciesList[0]?.nativeBiomeNames[0] || 'Alien Lowlands',
-        elevationMeters: 50,
-        temperatureK: Tsurf,
-        pressureBar: pBar,
-        solventKey: hydro?.solvent || 'H2O',
-        liquidCoveragePct: hydro?.coveragePct ?? 70,
-        cloudCoveragePct: 45,
-        hasBiosphere: true,
-        biosphereSummary: `${hydro?.biosphere || ''} Dominant vegetation: ${ecosystemData?.ecosystem?.speciesList.map((s) => s.commonName).slice(0, 3).join(', ') || 'Indigenous Flora'}.`,
-        hostStarTeff,
-        starColorHex: inspectorStar?.colorHex || '#fff4e6',
-        timeOfDay: 'afternoon',
-        isTidallyLocked,
-      };
-    }
-    return {
-      type: 'surface',
-      planetName: name,
-      planetClass: cls,
-      biomeName: isMoon && activeMoon ? 'Lunar Surface Basin' : cleanPlanetClass,
-      elevationMeters: 0,
-      temperatureK: Tsurf,
-      pressureBar: pBar,
-      solventKey: hydro?.solvent || 'H2O',
-      liquidCoveragePct: hydro?.coveragePct ?? (cleanPlanetClass.includes('Ocean') ? 100 : 0),
-      cloudCoveragePct: cleanPlanetClass.includes('Gas') ? 100 : (pBar ?? 0) > 0.05 ? 50 : 0,
-      hasBiosphere: Boolean(hydro?.biosphere),
-      biosphereSummary: hydro?.biosphere || undefined,
-      hostStarTeff,
-      starColorHex: inspectorStar?.colorHex || '#fff4e6',
-      timeOfDay: 'afternoon',
-      isTidallyLocked,
-    };
-  };
-
   return {
     zone,
     hostPlanet,
@@ -443,6 +390,5 @@ export function usePlanetDossierData(params: {
     isEcosystemLoading,
     exportedPayload,
     isExportLoading,
-    buildAiTarget,
   };
 }

@@ -14,7 +14,6 @@ import {
   Globe,
   Map as MapIcon,
   Orbit,
-  Sparkles,
 } from 'lucide-react';
 import type { ExportFormatType } from '../../../core/api/architectApi';
 import { downloadTextFile } from '../../../core/api/exportHelpers';
@@ -31,7 +30,6 @@ import {
   shortClassLabel,
   shortMoonLabel,
 } from '../types';
-import { AiImageGenModal, type AiImageTarget } from './AiImageGenModal';
 import { PlanetDossierBiosphere } from './PlanetDossierBiosphere';
 import { COLONY_DESIGNATIONS, usePlanetDossierData } from './planetDossierHelpers';
 import { PlanetDossierSovereignty } from './PlanetDossierSovereignty';
@@ -78,7 +76,6 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
   const [showExportPanel, setShowExportPanel] = useState(false);
   const [exportFormat, setExportFormat] = useState<ExportFormatType>('spaceengine');
   const [copiedExport, setCopiedExport] = useState(false);
-  const [aiGenTarget, setAiGenTarget] = useState<AiImageTarget | null>(null);
 
   useEffect(() => {
     setSelectedDesignation(planetClaimInfo?.designation || 'Colony');
@@ -238,14 +235,6 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
               icon={<Download className="size-3.5 text-ok" />}
             >
               Export
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setAiGenTarget(d.buildAiTarget(false))}
-              icon={<Sparkles className="size-3.5 text-accent" />}
-            >
-              AI Image
             </Button>
             <Button variant="ghost" size="sm" onClick={onClose}>
               Close
@@ -452,7 +441,6 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
               isEcosystemLoading={d.isEcosystemLoading}
               planetEcosystem={d.planetEcosystem}
               planetFungi={d.planetFungi}
-              onOpenAiGenBiosphere={() => setAiGenTarget(d.buildAiTarget(true))}
               onSwitchToSurfaceTab={() => setActiveTab('surface')}
             />
 
@@ -471,12 +459,6 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
           </>
         )}
       </div>
-
-      <AiImageGenModal
-        target={aiGenTarget}
-        isOpen={Boolean(aiGenTarget)}
-        onClose={() => setAiGenTarget(null)}
-      />
     </Dialog>
   );
 };

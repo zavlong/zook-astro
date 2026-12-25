@@ -6,7 +6,7 @@ import {
   Eye,
   Footprints,
   Plane,
-  Hexagon,
+  Globe,
   Layers,
   Sprout,
   Maximize2,
@@ -36,7 +36,7 @@ interface FirstPersonSurfaceViewProps {
   timeOfDayDeg: number;
   onChangeTimeOfDay: (deg: number) => void;
   onSelectTile: (tile: GoldbergPlanetaryTile) => void;
-  onSwitchToBlockView: () => void;
+  onBackToGlobe: () => void;
   onToggleFlora?: () => void;
   isFloraOpen?: boolean;
   isFullscreen?: boolean;
@@ -52,7 +52,7 @@ export const FirstPersonSurfaceView: React.FC<FirstPersonSurfaceViewProps> = ({
   timeOfDayDeg,
   onChangeTimeOfDay,
   onSelectTile,
-  onSwitchToBlockView,
+  onBackToGlobe,
   onToggleFlora,
   isFloraOpen,
   isFullscreen,
@@ -277,8 +277,8 @@ export const FirstPersonSurfaceView: React.FC<FirstPersonSurfaceViewProps> = ({
             <div className="w-24">
               <Slider label="Sun" min={-60} max={180} step={5} value={timeOfDayDeg} unit="°" onChange={onChangeTimeOfDay} />
             </div>
-            <Button variant="secondary" size="xs" icon={<Hexagon />} onClick={onSwitchToBlockView}>
-              Tile View
+            <Button variant="secondary" size="xs" icon={<Globe />} onClick={onBackToGlobe}>
+              Globe View
             </Button>
             <Button variant="ghost" size="xs" icon={<RotateCcw />} onClick={() => { camRef.current.x = 0; camRef.current.z = -0.25; camRef.current.yaw = 0.25; camRef.current.pitch = -0.06; }}>
               Reset

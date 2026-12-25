@@ -65,7 +65,7 @@ export const HELP_TOPICS: Record<ActiveAppMode, HelpTopic> = {
     title: 'Stage 4 · Surface',
     stage: 4,
     summary:
-      'Full-bleed planetary surface: plate tectonics, radiative-convective climate, biomes, xenobiology and voxel exploration on a Goldberg tile globe.',
+      'Full-bleed planetary surface: plate tectonics, radiative-convective climate, biomes, and xenobiology on a Goldberg tile globe.',
     shortcuts: [
       PAGE_KEYS[0],
       PAGE_KEYS[2],
@@ -243,8 +243,8 @@ const BUILTIN_TOURS: HelpTour[] = [
       {
         id: 'surface-inspector',
         target: '[data-tour="surface-inspector"]',
-        title: 'Climate, xenobiology & voxel explorer',
-        body: 'Review radiative-convective climate telemetry, native xenoflora and descend to first-person voxel terrain.',
+        title: 'Climate & xenobiology explorer',
+        body: 'Review radiative-convective climate telemetry, native xenoflora, and first-person horizon views.',
       },
     ],
   },

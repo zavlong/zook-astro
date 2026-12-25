@@ -12,7 +12,49 @@ import {
   GeneratedStarPhotosphereData,
   StellarSurfaceRegime,
 } from '../data/starSurfaceData';
-import { computeIndexedVertexNormals } from './voxelSurfaceGen';
+
+function computeIndexedVertexNormals(
+  positions: Float32Array,
+  indices: ArrayLike<number>
+): Float32Array {
+  const normals = new Float32Array(positions.length);
+  const idxLen = indices.length;
+
+  for (let i = 0; i < idxLen; i += 3) {
+    const a = indices[i] * 3;
+    const b = indices[i + 1] * 3;
+    const c = indices[i + 2] * 3;
+
+    const abx = positions[b] - positions[a];
+    const aby = positions[b + 1] - positions[a + 1];
+    const abz = positions[b + 2] - positions[a + 2];
+
+    const acx = positions[c] - positions[a];
+    const acy = positions[c + 1] - positions[a + 1];
+    const acz = positions[c + 2] - positions[a + 2];
+
+    const nx = aby * acz - abz * acy;
+    const ny = abz * acx - abx * acz;
+    const nz = abx * acy - aby * acx;
+
+    normals[a] += nx; normals[a + 1] += ny; normals[a + 2] += nz;
+    normals[b] += nx; normals[b + 1] += ny; normals[b + 2] += nz;
+    normals[c] += nx; normals[c + 1] += ny; normals[c + 2] += nz;
+  }
+
+  for (let i = 0; i < normals.length; i += 3) {
+    const nx = normals[i], ny = normals[i + 1], nz = normals[i + 2];
+    const len = Math.sqrt(nx * nx + ny * ny + nz * nz);
+    if (len > 1e-8) {
+      const inv = 1 / len;
+      normals[i] = nx * inv; normals[i + 1] = ny * inv; normals[i + 2] = nz * inv;
+    } else {
+      normals[i] = 0; normals[i + 1] = 1; normals[i + 2] = 0;
+    }
+  }
+
+  return normals;
+}
 
 type Rgb01 = [number, number, number];
 

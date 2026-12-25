@@ -6,7 +6,19 @@
 
 import React from 'react';
 import type { SurfacePointTelemetry } from '../data/surfaceModelData';
-import { degToCentideg, formatCentideg } from '../generation/voxelSurfaceGen';
+
+const CENTIDEG_PER_DEG = 100;
+
+function degToCentideg(deg: number): number {
+  return Math.round(deg * CENTIDEG_PER_DEG);
+}
+
+function formatCentideg(cd: number): string {
+  const rounded = Math.round(cd);
+  const sign = rounded < 0 ? '-' : '';
+  const abs = Math.abs(rounded);
+  return `${sign}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, '0')}°`;
+}
 
 export interface SurfaceTelemetryFooterProps {
   currentTelemetry: SurfacePointTelemetry;

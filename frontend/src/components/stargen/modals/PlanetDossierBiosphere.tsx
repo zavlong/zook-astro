@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { ArrowRight, Compass, RefreshCw, Sparkles, Sprout } from 'lucide-react';
+import { ArrowRight, Compass, RefreshCw, Sprout } from 'lucide-react';
 import { formatSolventName } from '../../../core/astrophysics/classifier';
 import type {
   PlanetaryEcosystemSummary,
@@ -28,7 +28,6 @@ export const PlanetDossierBiosphere: React.FC<{
   isEcosystemLoading: boolean;
   planetEcosystem: PlanetaryEcosystemSummary | null;
   planetFungi: PlanetaryFungiSummary | null;
-  onOpenAiGenBiosphere: () => void;
   onSwitchToSurfaceTab: () => void;
 }> = ({
   hydro,
@@ -40,7 +39,6 @@ export const PlanetDossierBiosphere: React.FC<{
   isEcosystemLoading,
   planetEcosystem,
   planetFungi,
-  onOpenAiGenBiosphere,
   onSwitchToSurfaceTab,
 }) => {
   const hasBiosphere =
@@ -58,14 +56,6 @@ export const PlanetDossierBiosphere: React.FC<{
               Biosphere &amp; Evolutionary Complexity
             </span>
             <div className="flex items-center gap-2">
-              <Button
-                variant="secondary"
-                size="xs"
-                onClick={onOpenAiGenBiosphere}
-                icon={<Sparkles className="size-3 text-accent" />}
-              >
-                AI Biosphere
-              </Button>
               <Badge tone="ok">
                 {sysAge >= 3.0 ? 'Multicellular Life' : 'Unicellular Life'}
               </Badge>

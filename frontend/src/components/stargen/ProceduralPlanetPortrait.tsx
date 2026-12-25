@@ -4,19 +4,17 @@
  * Thin React UI shell delegating all 2D/3D canvas rendering to src/core/rendering/.
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { Eye, Globe, RotateCcw, Play, Pause, Layers } from 'lucide-react';
+import { Globe, RotateCcw, Play, Pause, Layers } from 'lucide-react';
 import { RealisticPlanetBody, RealisticPlanetaryZone } from '../../core/data/starSystemData';
 import { RealisticMoon, RealisticStarNode } from '../../types/astrophysics';
 import { formatSolventName } from '../../core/astrophysics/classifier';
 import { PlanetarySurfaceModel } from './surface/surfaceGenMath';
-import { hexToRgb } from '../../core/math/colorUtils';
 import {
   getProceduralPlanetIconDataUrl,
   renderFastGlobePreview,
   renderInteriorComposition,
   renderPlanetGlobeToCanvas,
 } from '../../core/rendering/planetPortraitRenderer';
-import { renderPlanetHorizonVistaToCanvas } from '../../core/rendering/planetVistaRenderer';
 
 export { getProceduralPlanetIconDataUrl };
 
@@ -41,8 +39,7 @@ export const ProceduralPlanetPortrait: React.FC<ProceduralPlanetPortraitProps> =
 }) => {
   const globeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const interiorCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const vistaCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [expandedMode, setExpandedMode] = useState<'split' | 'globe' | 'interior' | 'vista'>('split');
+  const [expandedMode, setExpandedMode] = useState<'split' | 'globe' | 'interior'>('split');
   const [isSurfaceReady, setIsSurfaceReady] = useState<boolean>(false);
   const [isDrawingLive, setIsDrawingLive] = useState<boolean>(true);
   const surfaceModelRef = useRef<PlanetarySurfaceModel | null>(null);
@@ -56,23 +53,10 @@ export const ProceduralPlanetPortrait: React.FC<ProceduralPlanetPortraitProps> =
   const isMoon = Boolean(moon);
   const pClass = isMoon && moon ? moon.moonClass : planet.planetClass;
   const hydro = isMoon && moon ? moon.hydrosphere : planet.hydrosphere;
-  const gases = isMoon && moon ? moon.gases : planet.gases;
-  const pBar = isMoon && moon ? moon.pressureBar : planet.pressureBar;
-  const Tsurf = isMoon && moon ? moon.surfaceTempK : planet.surfaceTempK;
-  const Teq = isMoon && moon ? moon.T_eq : planet.T_eq;
   const iceF = isMoon && moon ? moon.iceFrac : planet.iceFrac;
   const gasF = isMoon && moon ? moon.gasFrac : planet.gasFrac;
-  const tilt = isMoon && moon ? moon.axialTiltDeg : planet.axialTiltDeg;
-  const spinState = isMoon && moon ? moon.spinState : planet.spinState;
-  const rings = isMoon ? null : planet.rings;
-  const sudarsky = isMoon ? null : planet.sudarskyClass;
-  const isTidallyLockedPlanet = !isMoon && spinState.includes('1:1 Tidally Locked');
-  const isGasOrFluidEnvelope =
-    pBar === null || gasF >= 0.015 || pClass.includes('Gas Giant') || pClass.includes('Hot Jupiter') ||
-    pClass.includes('Ice Giant') || pClass.includes('Neptune') || pClass.includes('Gas Dwarf') || pClass.includes('Supercritical');
   const worldSeed = Math.round(planet.a * 10000 + planet.massEarth * 137 + planet.T_eq * 19 + (isMoon && moon ? (moonIndex + 1) * 7919 + moon.a_Rp * 313 : 0));
   const primaryStar = stars.find((s) => zone.title.startsWith(`Star ${s.label} `)) || stars[0];
-  const starRgb = hexToRgb(primaryStar?.colorHex || '#fff4e6');
   const solvent = hydro?.solvent || null;
   const hasBio = Boolean(hydro?.biosphere);
   const covPct = hydro?.coveragePct !== undefined ? hydro.coveragePct : hydro && hydro.liqKm > 0 && !hydro.crustKm ? 100 : 0;
@@ -98,7 +82,7 @@ export const ProceduralPlanetPortrait: React.FC<ProceduralPlanetPortraitProps> =
 
   useEffect(() => {
     const gCanvas = globeCanvasRef.current;
-    if (!gCanvas || expandedMode === 'vista') return;
+    if (!gCanvas || expandedMode === 'interior') return;
     const starColor = primaryStar?.colorHex || '#fff4e6';
     const starT = primaryStar?.Teff || 5778;
     if (surfaceModelRef.current) {
@@ -122,16 +106,6 @@ export const ProceduralPlanetPortrait: React.FC<ProceduralPlanetPortraitProps> =
     }, 25);
     return () => clearTimeout(timer);
   }, [planet, moon, primaryStar, moonIndex, expandedMode, rotYaw, rotPitch, isDraggingGlobe, autoSpin, worldSeed]);
-
-  useEffect(() => {
-    const vCanvas = vistaCanvasRef.current;
-    if (!vCanvas || (expandedMode !== 'split' && expandedMode !== 'vista')) return;
-    renderPlanetHorizonVistaToCanvas(vCanvas, {
-      planet, moon, isMoon, pClass, hydro, gases, pBar, Tsurf, Teq, iceF, gasF,
-      tilt, spinState, rings, sudarsky, isTidallyLockedPlanet, isGasOrFluidEnvelope,
-      worldSeed, primaryStar, stars, starRgb, solvent, hasBio, covPct, moonIndex,
-    });
-  }, [planet, moon, isMoon, pClass, hydro, gases, pBar, Tsurf, Teq, iceF, gasF, tilt, spinState, rings, sudarsky, isTidallyLockedPlanet, isGasOrFluidEnvelope, worldSeed, primaryStar, stars, starRgb, solvent, hasBio, covPct, moonIndex, expandedMode]);
 
   useEffect(() => {
     const iCanvas = interiorCanvasRef.current;
@@ -200,18 +174,6 @@ export const ProceduralPlanetPortrait: React.FC<ProceduralPlanetPortraitProps> =
             <Layers className="w-3 h-3" />
             Interior
           </button>
-          <button
-            type="button"
-            onClick={() => setExpandedMode('vista')}
-            className={`px-2 py-0.5 rounded flex items-center gap-1 cursor-pointer transition ${
-              expandedMode === 'vista'
-                ? 'bg-sky-600 text-white font-bold'
-                : 'bg-slate-900 text-slate-400 hover:text-white border border-slate-800'
-            }`}
-          >
-            <Eye className="w-3 h-3" />
-            Surface
-          </button>
         </div>
       </div>
 
@@ -230,7 +192,7 @@ export const ProceduralPlanetPortrait: React.FC<ProceduralPlanetPortraitProps> =
             }}
             title="Drag to rotate • Double-click to open Planetary Surface Generator"
             className={`${
-              expandedMode === 'split' ? 'md:col-span-4' : 'w-full'
+              expandedMode === 'split' ? 'md:col-span-6' : 'w-full'
             } relative bg-[#050810] rounded-lg border border-slate-800/90 overflow-hidden flex items-center justify-center p-2 select-none ${
               isDraggingGlobe ? 'cursor-grabbing' : 'cursor-grab'
             }`}
@@ -396,11 +358,11 @@ export const ProceduralPlanetPortrait: React.FC<ProceduralPlanetPortraitProps> =
           </div>
         )}
 
-        {/* Middle: Internal Composition Cutaway (To the left of the surface vista) */}
+        {/* Right: Internal Composition Cutaway */}
         {(expandedMode === 'split' || expandedMode === 'interior') && (
           <div
             className={`${
-              expandedMode === 'split' ? 'md:col-span-3' : 'w-full'
+              expandedMode === 'split' ? 'md:col-span-6' : 'w-full'
             } relative bg-[#050810] rounded-lg border border-slate-800/90 overflow-hidden flex flex-col items-center justify-center p-2 select-none`}
           >
             <div className="absolute top-2 left-2 z-10 flex items-center gap-1 text-[10px] font-mono bg-black/70 backdrop-blur-xs px-1.5 py-0.5 rounded border border-slate-800 text-slate-300">
@@ -414,45 +376,6 @@ export const ProceduralPlanetPortrait: React.FC<ProceduralPlanetPortraitProps> =
               className={`${
                 expandedMode === 'interior' ? 'h-64' : 'h-40'
               } w-auto object-contain rounded`}
-            />
-          </div>
-        )}
-
-        {/* Right: Panoramic Surface Horizon / Atmospheric Cloud-Top Vista */}
-        {(expandedMode === 'split' || expandedMode === 'vista') && (
-          <div
-            onDoubleClick={(e) => {
-              e.stopPropagation();
-              onOpenSurfaceGen?.();
-            }}
-            title="Double-click to open Planetary Surface Generator"
-            className={`${
-              expandedMode === 'split' ? 'md:col-span-5' : 'w-full'
-            } relative bg-[#050810] rounded-lg border border-slate-800/90 overflow-hidden flex items-center justify-center cursor-pointer`}
-          >
-            {isDrawingLive && (
-              <div className="absolute inset-0 bg-[#050810]/35 backdrop-blur-[1px] flex flex-col items-center justify-center gap-1.5 pointer-events-none z-20">
-                <div className="w-5 h-5 rounded-full border border-amber-500/30 border-t-amber-400 animate-spin" />
-                <span className="text-[9px] font-mono font-bold text-amber-300 tracking-wider uppercase animate-pulse">
-                  Drawing Horizon Vista...
-                </span>
-              </div>
-            )}
-
-            <div className="absolute bottom-2 left-2 z-10 flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#050810]/85 border border-slate-800 text-[9px] font-mono shadow-sm backdrop-blur-xs pointer-events-none">
-              <span className={`w-1.5 h-1.5 rounded-full ${isSurfaceReady ? 'bg-emerald-400' : 'bg-amber-400 animate-ping'}`} />
-              <span className={isSurfaceReady ? 'text-slate-300' : 'text-amber-300 font-semibold'}>
-                {isSurfaceReady ? 'Horizon Vista Live' : 'Drawing Vista...'}
-              </span>
-            </div>
-
-            <canvas
-              ref={vistaCanvasRef}
-              width={380}
-              height={180}
-              className={`${
-                expandedMode === 'vista' ? 'h-64' : 'h-40'
-              } w-full object-cover`}
             />
           </div>
         )}
