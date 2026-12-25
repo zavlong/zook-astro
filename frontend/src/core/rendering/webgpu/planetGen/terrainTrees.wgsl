@@ -41,6 +41,11 @@ struct TreeInstance {
 @group(0) @binding(3) var<storage, read> bakedLandforms: array<vec4<f32>>;
 @group(0) @binding(4) var<storage, read_write> treePlaceOut: array<TreeInstance>;
 
+fn smootherstep(lo: f32, hi: f32, x: f32) -> f32 {
+  let t = clamp((x - lo) / max(1e-5, hi - lo), 0.0, 1.0);
+  return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= 64u || gid.y >= 64u) {
@@ -84,15 +89,18 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
   let dhdz = (bakedSamples[idxU].w - bakedSamples[idxD].w) / dzSpan;
   let slope = clamp(1.0 - (1.0 / sqrt(1.0 + dhdx * dhdx + dhdz * dhdz)), 0.0, 1.0);
 
-  // Ecological placement suitability
+  // C²-smooth ecological placement suitability (natural tapering at coasts & timberlines)
   let hasBio = u.flags.x > 0.5 && u.flags.z < 0.5 && u.flags.w < 0.5;
-  let notOcean = u.flags.y < 0.5 || seaLevel <= 0.001 || elev > seaLevel + 0.008;
-  let notFrozen = freezingK <= 1.0 || tempK > freezingK - 4.0;
-  let notLava = lf.x < 0.10;
-  let notFissure = lf.y < 0.50;
-  let suitable = hasBio && notOcean && notFrozen && notLava && notFissure && moist > 0.30 && altNorm < 0.62 && slope < 0.38;
+  let hasOcean = u.flags.y > 0.5 && seaLevel > 0.001;
+  let coastW = select(1.0, smootherstep(0.012, 0.075, altNorm), hasOcean);
+  let timberW = 1.0 - smootherstep(0.32, 0.66, altNorm);
+  let moistW = smootherstep(0.24, 0.68, moist);
+  let tempW = select(1.0, smootherstep(freezingK - 6.0, freezingK + 14.0, tempK), freezingK > 1.0);
+  let slopeW = 1.0 - smootherstep(0.20, 0.42, slope);
+  let lavaFissureW = (1.0 - smootherstep(0.04, 0.14, lf.x)) * (1.0 - smootherstep(0.35, 0.58, lf.y));
+  let treeSuit = coastW * timberW * moistW * tempW * slopeW * lavaFissureW;
 
-  if (!suitable) {
+  if (!hasBio || treeSuit <= 0.005) {
     treePlaceOut[instIdx] = inst;
     return;
   }
@@ -104,16 +112,16 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
   let gz = i32(floor(metricP.z * 0.1));
   let seed = u.planet.planetSeed;
   let hKeep = hash3f(gx, gy, gz, seed + 12007u);
-  let density = smoothstep(0.28, 0.72, moist) * (1.0 - smoothstep(0.38, 0.62, altNorm));
-  if (hKeep > 0.22 + density * 0.68) {
+  if (hKeep > treeSuit * 0.88) {
     treePlaceOut[instIdx] = inst;
     return;
   }
 
   let hJit = hash3vec(gx, gy, gz, seed + 12497u);
   let gravScale = clamp(1.0 / pow(max(0.25, u.planet.gravity), 0.45), 0.55, 1.85);
-  let treeH = clamp((9.0 + hJit.x * 13.0) * gravScale, 6.0, 32.0);
-  let coolT = select(0.0, 1.0 - smoothstep(freezingK - 2.0, freezingK + 20.0, tempK), freezingK > 1.0);
+  let edgeScale = mix(0.45, 1.0, smootherstep(0.0, 0.45, treeSuit));
+  let treeH = clamp((9.0 + hJit.x * 13.0) * gravScale * edgeScale, 4.0, 32.0);
+  let coolT = select(0.0, 1.0 - smootherstep(freezingK - 2.0, freezingK + 20.0, tempK), freezingK > 1.0);
   let widthScale = mix(0.95 + hJit.y * 0.35, 0.68 + hJit.y * 0.22, coolT);
   let yaw = hJit.z * 6.2831853;
   let tint = hash3f(gx, gy, gz, seed + 13001u);

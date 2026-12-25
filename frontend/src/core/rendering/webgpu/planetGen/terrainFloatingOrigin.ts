@@ -171,11 +171,16 @@ export function tangentFrameToLatLonDeg(
   return { lat, lon };
 }
 
+function smootherstep01(lo: number, hi: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - lo) / Math.max(1e-5, hi - lo)));
+  return t * t * t * (t * (t * 6 - 15) + 10);
+}
+
 /**
  * Exact elevation-to-meters contract matching `terrainPatchCompute.wgsl` (`elevScaleKm = 12.0`).
- * Liquid worlds use a C¹-smooth hypsometric coastal shelf curve (`0` slope at `seaLevel`,
- * gentle beaches `< 100 m` at `altNorm = 0.05`, rising to `12,000 m` peaks); dry/airless
- * worlds use a smooth continuous `pow(altNorm, 1.2)` curve.
+ * Liquid worlds use a C²-smooth 4-zone hypsometric coastal shelf curve (`0` slope and
+ * curvature at `seaLevel`, gentle beaches `< 100 m` at `altNorm = 0.05`, rising smoothly
+ * to `12,000 m` peaks); dry/airless worlds use a continuous `pow(altNorm, 1.2)` curve.
  */
 export function elevationToGroundMeters(
   elevation: number,
@@ -187,9 +192,15 @@ export function elevationToGroundMeters(
   const altNorm = Math.max(0, Math.min(1, (elevation - seaLevel) / Math.max(0.01, 1 - seaLevel)));
   if (hasLiquid && seaLevel > 0.001) {
     if (elevation <= seaLevel) return 0;
-    const s = Math.max(0, Math.min(1, altNorm / 0.16));
-    const shelfT = s * s * (3 - 2 * s);
-    return (altNorm * 0.10 * shelfT + Math.pow(altNorm, 1.85) * 0.90) * TERRAIN_ELEVATION_SCALE_M;
+    const zLow = smootherstep01(0.0, 0.24, altNorm);
+    const zMid = smootherstep01(0.18, 0.62, altNorm);
+    const zHigh = smootherstep01(0.52, 1.0, altNorm);
+    return (
+      (altNorm * 0.12 * zLow +
+        Math.pow(altNorm, 1.65) * 0.43 * (0.25 + 0.75 * zMid) +
+        Math.pow(altNorm, 2.15) * 0.45 * (0.30 + 0.70 * zHigh)) *
+      TERRAIN_ELEVATION_SCALE_M
+    );
   }
   return Math.pow(altNorm, 1.2) * TERRAIN_ELEVATION_SCALE_M;
 }

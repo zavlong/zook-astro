@@ -139,6 +139,19 @@ fn evalPeriodicVoronoi3D(p: vec3<f32>, mask: i32, seed: u32) -> vec4<f32> {
   return vec4<f32>(minDist, bestA, bestB, clamp(secondDist - minDist, 0.0, 1.0));
 }
 
+// C² quintic Hermite interpolation (zero slope and curvature at both endpoints).
+// Always pass lo < hi; use `1.0 - smootherstep(lo, hi, x)` for descending ramps.
+fn smootherstep(lo: f32, hi: f32, x: f32) -> f32 {
+  let t = clamp((x - lo) / max(1e-5, hi - lo), 0.0, 1.0);
+  return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+}
+
+// C² polynomial smooth maximum (eliminates hard C⁰ ring creases).
+fn smax(a: f32, b: f32, k: f32) -> f32 {
+  let h = max(k - abs(a - b), 0.0) / max(1e-5, k);
+  return max(a, b) + h * h * h * k * (1.0 / 6.0);
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let stride = u32(bake.east.w + 0.5);
@@ -203,41 +216,51 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
       wCrag > 0.01
     );
 
-    // 5. Archipelago Islands & Coastal Sea Stacks (lifts organic land cleanly through seaLevel)
+    // 5. Archipelago Islands & Coastal Sea Stacks (C²-smooth shelf/coast blending, zero max() ring creases)
     var islandLiftM: f32 = 0.0;
-    if (hasSea && elevRefined <= seaLevel + 0.018 && elevRefined > seaLevel - 0.22) {
-      let shelfW = smoothstep(seaLevel - 0.22, seaLevel - 0.05, elevRefined) * wHill;
-      if (vorA.y < 0.28) {
+    let islandZone =
+      smootherstep(seaLevel - 0.24, seaLevel - 0.04, elevRefined) *
+      (1.0 - smootherstep(seaLevel - 0.01, seaLevel + 0.075, elevRefined));
+    let stackZone =
+      smootherstep(seaLevel - 0.11, seaLevel - 0.015, elevRefined) *
+      (1.0 - smootherstep(seaLevel, seaLevel + 0.05, elevRefined));
+    if (hasSea && (islandZone > 0.001 || stackZone > 0.001)) {
+      if (islandZone > 0.001 && vorA.y < 0.28) {
         let iRad = 0.20 + vorA.z * 0.20;
-        let iShape = 1.0 - smoothstep(0.0, iRad, vorA.x + localHill * 0.09);
-        let iSmooth = iShape * iShape * shelfW;
+        let iShape = 1.0 - smootherstep(0.0, iRad, vorA.x + localHill * 0.09);
+        let iSmooth = iShape * iShape * islandZone * wHill;
         if (iSmooth > 0.001) {
-          elevRefined = max(elevRefined, seaLevel + iSmooth * (0.045 + vorA.z * 0.055) - 0.008 * (1.0 - iSmooth));
+          let iTarget = seaLevel + iSmooth * (0.045 + vorA.z * 0.055) - 0.006 * (1.0 - iSmooth);
+          elevRefined = mix(elevRefined, smax(elevRefined, iTarget, 0.014), smootherstep(0.0, 0.18, iSmooth));
           islandLiftM = islandLiftM + iSmooth * (40.0 + vorA.z * 280.0);
         }
       }
-      if (wCrag > 0.01 && elevRefined > seaLevel - 0.09 && vorB.y < 0.18) {
+      if (stackZone > 0.001 && wCrag > 0.01 && vorB.y < 0.18) {
         let sRad = 0.16 + vorB.z * 0.18;
-        let sShape = 1.0 - smoothstep(0.0, sRad, vorB.x + microBump * 0.05);
-        let sSmooth = sShape * sShape * wCrag;
+        let sShape = 1.0 - smootherstep(0.0, sRad, vorB.x + microBump * 0.05);
+        let sSmooth = sShape * sShape * stackZone * wCrag;
         if (sSmooth > 0.001) {
-          elevRefined = max(elevRefined, seaLevel + sSmooth * 0.028 - 0.004 * (1.0 - sSmooth));
+          let sTarget = seaLevel + sSmooth * 0.028 - 0.004 * (1.0 - sSmooth);
+          elevRefined = mix(elevRefined, smax(elevRefined, sTarget, 0.009), smootherstep(0.0, 0.18, sSmooth));
           islandLiftM = islandLiftM + sSmooth * (12.0 + vorB.z * 63.0);
         }
       }
     }
 
-    let isSea = hasSea && elevRefined <= seaLevel;
     let altNorm = clamp((elevRefined - seaLevel) / max(0.01, 1.0 - seaLevel), 0.0, 1.0);
 
-    // C¹-smooth hypsometric coastal shelf on liquid worlds; continuous power curve on dry worlds
-    let sT = clamp(altNorm / 0.16, 0.0, 1.0);
-    let shelfT = sT * sT * (3.0 - 2.0 * sT);
-    let macroShelf = (altNorm * 0.10 * shelfT + pow(altNorm, 1.85) * 0.90) * 12000.0;
+    // C²-smooth 4-zone hypsometric coastal shelf on liquid worlds; continuous power curve on dry worlds
+    let zLow = smootherstep(0.0, 0.24, altNorm);
+    let zMid = smootherstep(0.18, 0.62, altNorm);
+    let zHigh = smootherstep(0.52, 1.00, altNorm);
+    let macroShelf =
+      (altNorm * 0.12 * zLow +
+        pow(altNorm, 1.65) * 0.43 * (0.25 + 0.75 * zMid) +
+        pow(altNorm, 2.15) * 0.45 * (0.30 + 0.70 * zHigh)) * 12000.0;
     let macroDry = pow(altNorm, 1.2) * 12000.0;
     let macroH = select(macroDry, macroShelf, hasSea);
 
-    let coastalRamp = select(1.0, smoothstep(0.0, 0.14, altNorm), hasSea);
+    let coastalRamp = select(1.0, smootherstep(0.0, 0.18, altNorm), hasSea);
     let reliefGain = (coastalRamp * coastalRamp) * (0.38 + 1.12 * altNorm) * (0.55 + 0.55 * ridgeK);
     let detailMeters =
       (mesoRidge * 320.0 * wMeso +
@@ -248,127 +271,129 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     var landH = macroH + detailMeters + islandLiftM;
 
-    // 1. Alpine Mountains, Mesas / Badland Terraces & Desert Wind Dunes
-    let mtnGate = smoothstep(0.18, 0.68, altNorm) * ridgeK * coastalRamp;
+    // 1. Alpine Mountains, Mesas / Badland Terraces & Desert Wind Dunes (C² overlapping gates)
+    let mtnGate = smootherstep(0.14, 0.68, altNorm) * ridgeK * coastalRamp;
     let mtnMeso = pow(clamp(mesoRidge + 0.42, 0.0, 1.0), 1.65) * 480.0 * wMeso;
     let mtnCrag = pow(clamp(cragRidge + 0.40, 0.0, 1.0), 1.5) * 45.0 * wCrag;
     landH = landH + (mtnMeso + mtnCrag) * mtnGate;
     mountainRidge = clamp(((mtnMeso / 360.0) + (mtnCrag / 45.0)) * mtnGate, 0.0, 1.0);
 
     let mesaGate =
-      smoothstep(0.14, 0.24, altNorm) *
-      (1.0 - smoothstep(0.46, 0.62, altNorm)) *
-      (1.0 - smoothstep(0.22, 0.40, s.b)) *
+      smootherstep(0.12, 0.30, altNorm) *
+      (1.0 - smootherstep(0.44, 0.68, altNorm)) *
+      (1.0 - smootherstep(0.18, 0.44, s.b)) *
       coastalRamp;
-    landH = landH + sin(macroH * 0.025) * 16.0 * wHill * mesaGate;
+    landH = landH + sin(macroH * 0.018 + localHill * 3.2) * 12.0 * wHill * mesaGate;
 
     let duneGate =
-      smoothstep(0.015, 0.08, pressureBar) *
-      (1.0 - smoothstep(0.16, 0.34, s.b)) *
-      (1.0 - smoothstep(0.20, 0.42, altNorm)) *
+      smootherstep(0.015, 0.09, pressureBar) *
+      (1.0 - smootherstep(0.15, 0.38, s.b)) *
+      (1.0 - smootherstep(0.18, 0.46, altNorm)) *
       coastalRamp;
     let duneWave = pow(sin(metricP.x * 0.026 + metricP.z * 0.011 + localHill * 4.5) * 0.5 + 0.5, 1.6) - 0.5;
     landH = landH + duneWave * 14.0 * wCrag * duneGate;
 
-    // 2. Tectonic Fissures, Rift Canyons & Cryotectonic Ice Lineae
-    let fissureActive =
+    // 2. Tectonic Fissures, Rift Canyons & Cryotectonic Ice Lineae (smooth thermal & coastal fade)
+    let cryoW = 1.0 - smootherstep(245.0, 268.0, s.g);
+    let tectW = select(
+      0.0,
+      1.0,
       bake.planet.tectonicMode == 0u ||
-      bake.planet.tectonicMode == 2u ||
-      bake.planet.tectonicMode == 3u ||
-      isMolten > 0.5 ||
-      s.g < 255.0;
-    if (fissureActive && !isSea) {
+        bake.planet.tectonicMode == 2u ||
+        bake.planet.tectonicMode == 3u ||
+        isMolten > 0.5
+    );
+    let fActiveW = max(tectW, cryoW);
+    let fLandFade = select(1.0, smootherstep(seaLevel, seaLevel + 0.045, elevRefined), hasSea);
+    if (fActiveW * fLandFade > 0.002) {
       let fWarp = (fbm3D(dir3D * (metricR / 5500.0), seed + 8011u, 3) - 0.5) * 0.38;
       let fDist = abs(
         fbm3D(dir3D * (metricR / 3000.0) + vec3<f32>(fWarp, -fWarp * 0.7, fWarp * 0.5), seed + 8111u, 3) - 0.5
       );
-      let fRaw = 1.0 - smoothstep(0.0, 0.030, fDist);
-      let fCarve = fRaw * fRaw * wHill * coastalRamp;
+      let fRaw = 1.0 - smootherstep(0.0, 0.032, fDist);
+      let fCarve = fRaw * fRaw * wHill * coastalRamp * fActiveW * fLandFade;
       landH = landH - fCarve * 260.0;
       fissureDepth = clamp(fCarve, 0.0, 1.0);
       if (isMolten > 0.5 || bake.planet.tectonicMode == 3u) {
-        lavaGlow = max(lavaGlow, smoothstep(0.55, 0.95, fCarve));
+        lavaGlow = max(lavaGlow, smootherstep(0.55, 0.95, fCarve));
       }
     }
 
-    // 3. Volcanic Cones, Shield Volcanoes & Active Calderas (Grid A, border-safe!)
+    // 3. Volcanic Cones, Shield Volcanoes & Active Calderas (Grid A, border-safe & depth-faded)
     var volcProb: f32 = 0.05;
     if (isMolten > 0.5 || bake.planet.tectonicMode == 3u) {
       volcProb = 0.42;
     } else if (bake.planet.tectonicMode == 0u && ridgeK > 0.35) {
       volcProb = 0.16;
     }
-    let edgeFadeA = smoothstep(0.0, 0.09, vorA.w);
-    let edgeFadeB = smoothstep(0.0, 0.09, vorB.w);
+    let edgeFadeA = smootherstep(0.0, 0.11, vorA.w);
+    let edgeFadeB = smootherstep(0.0, 0.11, vorB.w);
     let isVolcCell = vorA.y < volcProb;
-    let canVolc = !isSea || (hasSea && elevRefined > seaLevel - 0.14);
-    if (isVolcCell && canVolc && wHill > 0.01) {
+    let volcDepthFade = select(1.0, smootherstep(seaLevel - 0.18, seaLevel - 0.02, elevRefined), hasSea);
+    if (isVolcCell && volcDepthFade > 0.002 && wHill > 0.01) {
       let vRad = 0.24 + vorA.z * 0.12;
       let uv = vorA.x / vRad;
       if (uv < 1.15) {
-        let vH = (420.0 + vorA.z * 540.0) * wHill * edgeFadeA;
-        // True concave stratovolcano profile (sweeping gentle flanks rising to a sharp caldera rim)
+        let vH = (420.0 + vorA.z * 540.0) * wHill * edgeFadeA * volcDepthFade;
+        // True concave stratovolcano profile (sweeping gentle flanks rising to a smooth caldera rim)
         let cone = pow(max(0.0, 1.0 - uv / 1.15), 2.15) * vH;
-        let calderaDip = (1.0 - smoothstep(0.0, 0.20, uv)) * vH * 0.38;
+        let calderaDip = (1.0 - smootherstep(0.0, 0.24, uv)) * vH * 0.38;
         landH = landH + cone - calderaDip;
-        if (hasSea && cone > 35.0) {
-          elevRefined = max(elevRefined, seaLevel + smoothstep(35.0, 420.0, cone) * 0.08);
+        if (hasSea && cone > 10.0) {
+          let emergeW = smootherstep(10.0, 420.0, cone);
+          let blendW = smootherstep(10.0, 85.0, cone);
+          elevRefined = mix(elevRefined, smax(elevRefined, seaLevel + emergeW * 0.085, 0.014), blendW);
         }
-        mountainRidge = max(mountainRidge, (1.0 - smoothstep(0.15, 0.85, uv)) * edgeFadeA * 0.82);
+        mountainRidge = max(mountainRidge, (1.0 - smootherstep(0.15, 0.85, uv)) * edgeFadeA * volcDepthFade * 0.82);
 
         // Only emit glowing lava on genuinely molten/volcanic worlds (never dormant/airless)
         let isActiveVolc = isMolten > 0.5 || bake.planet.tectonicMode == 3u;
         if (isActiveVolc) {
-          let pool = (1.0 - smoothstep(0.06, 0.16, uv)) * edgeFadeA;
+          let pool = (1.0 - smootherstep(0.06, 0.16, uv)) * edgeFadeA;
           let flowPhase = metricP.x * 0.012 + metricP.z * 0.015 + localHill * 4.2;
-          let flowChan = smoothstep(0.68, 0.88, sin(flowPhase));
-          let flankMask = smoothstep(0.14, 0.24, uv) * (1.0 - smoothstep(0.75, 1.05, uv)) * edgeFadeA;
+          let flowChan = smootherstep(0.68, 0.88, sin(flowPhase));
+          let flankMask = smootherstep(0.14, 0.24, uv) * (1.0 - smootherstep(0.75, 1.05, uv)) * edgeFadeA;
           lavaGlow = max(lavaGlow, max(pool, flowChan * flankMask * 0.78));
         }
       }
     }
 
-    // 4. Pressure-Scaled Impact Craters (raised rims, bowls & central peaks, border-safe)
-    var craterProm: f32 = 0.0;
-    if (!isSea && isMolten < 0.5) {
-      if (pressureBar < 0.02) {
-        craterProm = 0.85;
-      } else if (pressureBar < 0.35) {
-        craterProm = 0.45;
-      } else {
-        craterProm = 0.10;
-      }
-    }
+    // 4. Pressure-Scaled Impact Craters (raised rims, bowls & central peaks, smooth coastal fade)
+    let craterCoastalFade = select(1.0, smootherstep(seaLevel, seaLevel + 0.045, elevRefined), hasSea);
+    let craterProm =
+      mix(0.85, 0.10, smootherstep(0.01, 0.55, pressureBar)) *
+      craterCoastalFade *
+      (1.0 - isMolten);
     if (craterProm > 0.01) {
       // Hero craters (non-volcano Grid A cells)
       if (!isVolcCell && vorA.y > 1.0 - craterProm * 0.55 && wHill > 0.01) {
         let cRad = 0.20 + vorA.z * 0.16;
         let uc = vorA.x / cRad;
         if (uc < 1.38) {
-          let cDepth = (140.0 + vorA.z * 200.0) * wHill * edgeFadeA;
-          let bowl = 1.0 - smoothstep(0.0, 0.82, uc);
-          let peak = select(0.0, (1.0 - smoothstep(0.0, 0.28, uc)) * cDepth * 0.48, vorA.z > 0.45);
-          let rim = smoothstep(0.58, 0.88, uc) * (1.0 - smoothstep(0.88, 1.38, uc));
+          let cDepth = (140.0 + vorA.z * 200.0) * wHill * edgeFadeA * craterCoastalFade;
+          let bowl = 1.0 - smootherstep(0.0, 0.82, uc);
+          let peak = select(0.0, (1.0 - smootherstep(0.0, 0.28, uc)) * cDepth * 0.48, vorA.z > 0.45);
+          let rim = smootherstep(0.58, 0.88, uc) * (1.0 - smootherstep(0.88, 1.38, uc));
           landH = landH - bowl * cDepth + peak + rim * cDepth * 0.42;
-          craterEjecta = clamp(craterEjecta + (rim * 0.92 - bowl * 0.58) * edgeFadeA, -1.0, 1.0);
+          craterEjecta = clamp(craterEjecta + (rim * 0.92 - bowl * 0.58) * edgeFadeA * craterCoastalFade, -1.0, 1.0);
         }
       }
       // Secondary craters (Grid B)
-      if (wCrag > 0.01 && craterProm > 0.15 && vorB.y > 1.0 - craterProm * 0.45) {
+      if (wCrag > 0.01 && craterProm > 0.12 && vorB.y > 1.0 - craterProm * 0.45) {
         let sRad = 0.16 + vorB.z * 0.16;
         let us = vorB.x / sRad;
         if (us < 1.38) {
-          let sDepth = (28.0 + vorB.z * 48.0) * wCrag * edgeFadeB;
-          let sBowl = 1.0 - smoothstep(0.0, 0.82, us);
-          let sRim = smoothstep(0.58, 0.88, us) * (1.0 - smoothstep(0.88, 1.38, us));
+          let sDepth = (28.0 + vorB.z * 48.0) * wCrag * edgeFadeB * craterCoastalFade;
+          let sBowl = 1.0 - smootherstep(0.0, 0.82, us);
+          let sRim = smootherstep(0.58, 0.88, us) * (1.0 - smootherstep(0.88, 1.38, us));
           landH = landH - sBowl * sDepth + sRim * sDepth * 0.40;
-          craterEjecta = clamp(craterEjecta + (sRim * 0.72 - sBowl * 0.42) * edgeFadeB, -1.0, 1.0);
+          craterEjecta = clamp(craterEjecta + (sRim * 0.72 - sBowl * 0.42) * edgeFadeB * craterCoastalFade, -1.0, 1.0);
         }
       }
     }
 
-    // Guarantee C¹-smooth shoreline entry into 0 m water (zero vertical cliff kinks)
-    let shoreEntry = select(1.0, smoothstep(seaLevel, seaLevel + 0.008, elevRefined), hasSea);
+    // Guarantee C²-smooth shoreline entry into 0 m water (zero vertical cliff kinks)
+    let shoreEntry = select(1.0, smootherstep(seaLevel, seaLevel + 0.016, elevRefined), hasSea);
     let finalIsSea = hasSea && elevRefined <= seaLevel;
     heightM = select(landH * shoreEntry, 0.0, finalIsSea);
 
@@ -381,7 +406,7 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
       ((fbm3D(dir3D * (metricR / 1400.0), seed + 4099u, 3) - 0.5) * 0.18 * wHill) -
       mesoRidge * 0.10 * wMeso -
       cragRidge * 0.06 * wCrag;
-    let landBlend = select(1.0, smoothstep(seaLevel, seaLevel + 0.032, elevRefined), hasSea);
+    let landBlend = select(1.0, smootherstep(seaLevel, seaLevel + 0.045, elevRefined), hasSea);
     moistRefined = select(clamp(s.b + moistLocal * landBlend, 0.02, 0.98), 1.0, finalIsSea);
   }
 

@@ -83,6 +83,11 @@ fn noise3DPeriodic(p: vec3<f32>, mask: i32, seed: u32) -> f32 {
   return mix(mix(nx00, nx10, uq.y), mix(nx01, nx11, uq.y), uq.z);
 }
 
+fn smootherstep(lo: f32, hi: f32, x: f32) -> f32 {
+  let t = clamp((x - lo) / max(1e-5, hi - lo), 0.0, 1.0);
+  return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+}
+
 struct VSOut {
   @builtin(position) pos: vec4<f32>,
   @location(0) relPos: vec3<f32>,
@@ -164,69 +169,73 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let dist = length(in.relPos);
   var N = normalize(in.normalLocal);
   let slope = clamp(1.0 - max(0.0, N.y), 0.0, 1.0);
-  let cliffMask = smoothstep(0.18, 0.48, slope);
+  let cliffMask = smootherstep(0.14, 0.52, slope);
   let lavaGlow = clamp(in.landform.x, 0.0, 1.0);
   let fissure = clamp(in.landform.y, 0.0, 1.0);
   let ejecta = in.landform.z;
   let mtnRidge = clamp(in.landform.w, 0.0, 1.0);
 
-  // Unified crisp shoreline + 6-zone ecological biome transitions (strictly cloud-free on ground!)
+  // Unified crisp shoreline + C² 7-zone elevation & ecological progression (strictly cloud-free on ground!)
   let hasOceanNow = hasLiquid * step(0.001, seaLevel);
   let hasFreeze = step(1.0, freezingK) * (1.0 - isMolten);
-  let oceanMask = (1.0 - smoothstep(seaLevel - 0.0012, seaLevel + 0.0012, elev)) * hasOceanNow;
+  let oceanMask = (1.0 - smootherstep(seaLevel - 0.0012, seaLevel + 0.0012, elev)) * hasOceanNow;
   let altNorm = clamp((elev - seaLevel) / max(0.01, 1.0 - seaLevel), 0.0, 1.0);
   let depthNorm = clamp((seaLevel - elev) / max(0.01, seaLevel), 0.0, 1.0);
 
   // Two-stage bathymetry: luminous shallow coastal shelf -> mid-ocean -> oceanDeep
-  let shallowShelf = 1.0 - smoothstep(0.0, 0.18, depthNorm);
-  let oceanBase = mix(u.oceanShallow.rgb, u.oceanDeep.rgb, smoothstep(0.04, 0.72, depthNorm));
+  let shallowShelf = 1.0 - smootherstep(0.0, 0.24, depthNorm);
+  let oceanBase = mix(u.oceanShallow.rgb, u.oceanDeep.rgb, smootherstep(0.02, 0.78, depthNorm));
   let oceanShelfCol = mix(oceanBase, u.oceanShallow.rgb * 1.15, shallowShelf * 0.55);
 
   // Two-stage sea-ice transition (thin translucent pack ice -> thick bright pack ice)
-  let seaIceMask = (1.0 - smoothstep(freezingK - 18.0, freezingK + 4.0, tempK)) * hasFreeze;
+  let seaIceMask = (1.0 - smootherstep(freezingK - 18.0, freezingK + 4.0, tempK)) * hasFreeze;
   let thinIceCol = mix(u.oceanShallow.rgb, u.ice.rgb, 0.58);
-  let seaIceCol = mix(thinIceCol, u.ice.rgb, smoothstep(0.45, 1.0, seaIceMask));
-  let waterCol = mix(oceanShelfCol, seaIceCol, smoothstep(0.0, 0.55, seaIceMask));
+  let seaIceCol = mix(thinIceCol, u.ice.rgb, smootherstep(0.45, 1.0, seaIceMask));
+  let waterCol = mix(oceanShelfCol, seaIceCol, smootherstep(0.0, 0.55, seaIceMask));
 
   // Moisture- & altitude-coupled snowpack / glacier (no ruler-straight white walls)
-  let snowBase = (1.0 - smoothstep(freezingK - 22.0, freezingK + 6.0, tempK)) * hasFreeze;
+  let snowBase = (1.0 - smootherstep(freezingK - 22.0, freezingK + 6.0, tempK)) * hasFreeze;
   let alpineSnow =
-    smoothstep(0.55, 0.88, altNorm) *
-    (1.0 - smoothstep(freezingK - 6.0, freezingK + 18.0, tempK)) *
+    smootherstep(0.50, 0.90, altNorm) *
+    (1.0 - smootherstep(freezingK - 6.0, freezingK + 18.0, tempK)) *
     hasFreeze;
   let landSnowMask = clamp(
-    snowBase * (0.42 + 0.68 * smoothstep(0.08, 0.55, moist)) + alpineSnow * 0.72,
+    snowBase * (0.42 + 0.68 * smootherstep(0.08, 0.55, moist)) + alpineSnow * 0.72,
     0.0,
     1.0
   );
 
-  // 6-zone ecological progression: coastal beach -> desert -> savanna/scrub -> lush/boreal -> tundra -> snowpack
+  // C² 7-zone progression: shelf -> beach -> lowland -> midland -> upland -> alpine rock -> snowpack
   let aridMask =
-    (1.0 - smoothstep(0.10, 0.38, moist)) *
-    smoothstep(freezingK - 4.0, freezingK + 22.0, tempK);
+    (1.0 - smootherstep(0.10, 0.38, moist)) *
+    smootherstep(freezingK - 4.0, freezingK + 22.0, tempK);
   let scrubMask =
-    smoothstep(0.16, 0.42, moist) *
-    (1.0 - smoothstep(0.45, 0.72, moist)) *
-    (1.0 - smoothstep(0.42, 0.72, altNorm)) *
+    smootherstep(0.16, 0.42, moist) *
+    (1.0 - smootherstep(0.45, 0.72, moist)) *
+    (1.0 - smootherstep(0.32, 0.70, altNorm)) *
     hasBiosphere;
   let lushMask =
-    smoothstep(0.36, 0.72, moist) *
-    (1.0 - smoothstep(0.46, 0.76, altNorm)) *
+    smootherstep(0.36, 0.72, moist) *
+    (1.0 - smootherstep(0.36, 0.74, altNorm)) *
     hasBiosphere;
-  let coolFloraT = (1.0 - smoothstep(freezingK - 2.0, freezingK + 20.0, tempK)) * hasFreeze;
+  let coolFloraT = (1.0 - smootherstep(freezingK - 2.0, freezingK + 20.0, tempK)) * hasFreeze;
   let floraShade = mix(u.flora.rgb, u.flora.rgb * 0.68 + u.landHigh.rgb * 0.16, coolFloraT * 0.75);
-  let tundraMask = (1.0 - smoothstep(freezingK - 8.0, freezingK + 14.0, tempK)) * hasFreeze;
+  let tundraMask = (1.0 - smootherstep(freezingK - 8.0, freezingK + 14.0, tempK)) * hasFreeze;
   let beachMask =
-    (1.0 - smoothstep(0.0, 0.045, altNorm)) *
+    (1.0 - smootherstep(0.0, 0.065, altNorm)) *
     hasOceanNow *
     (1.0 - isMolten) *
     (1.0 - landSnowMask * 0.7);
-  let wetShoreMask = (1.0 - smoothstep(0.0, 0.008, altNorm)) * hasOceanNow * (1.0 - isMolten) * (1.0 - seaIceMask);
+  let wetShoreMask = (1.0 - smootherstep(0.0, 0.015, altNorm)) * hasOceanNow * (1.0 - isMolten) * (1.0 - seaIceMask);
 
   let desertCol = u.landLow.rgb * vec3<f32>(1.16, 1.06, 0.86);
   let sandTint = mix(u.landLow.rgb * 1.18, vec3<f32>(0.78, 0.73, 0.59), 0.45);
+  let midlandCol = mix(u.landLow.rgb, u.landHigh.rgb, 0.45) * vec3<f32>(1.03, 1.01, 0.97);
+  let alpineRockCol = mix(u.landHigh.rgb, u.ice.rgb * 0.72 + vec3<f32>(0.22, 0.23, 0.25), 0.34);
   var landCol = mix(u.landLow.rgb, desertCol, aridMask * (1.0 - landSnowMask));
-  landCol = mix(landCol, u.landHigh.rgb, smoothstep(0.16, 0.88, altNorm));
+  landCol = mix(landCol, midlandCol, smootherstep(0.06, 0.42, altNorm));
+  landCol = mix(landCol, u.landHigh.rgb, smootherstep(0.32, 0.74, altNorm));
+  landCol = mix(landCol, alpineRockCol, smootherstep(0.64, 0.96, altNorm));
   landCol = mix(landCol, mix(u.landLow.rgb, floraShade, 0.46), scrubMask * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.8));
   landCol = mix(landCol, floraShade, lushMask * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.85));
   landCol = mix(landCol, sandTint, beachMask * 0.72);
@@ -234,18 +243,17 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   landCol = mix(landCol, mix(u.landHigh.rgb * 0.82, u.ice.rgb * 0.76, 0.42), tundraMask * 0.60);
   landCol = mix(landCol, u.ice.rgb, landSnowMask * (1.0 - cliffMask * 0.65));
 
-  // Landform albedo tinting: alpine ridges, crater ejecta/bowls & fissures/ice lineae
+  // Landform albedo tinting: alpine ridges, crater ejecta/bowls & smooth thermal fissures/ice lineae
   landCol = mix(landCol, u.landHigh.rgb * 0.90, mtnRidge * 0.45 * (1.0 - landSnowMask * 0.5));
   let rimDust = max(0.0, ejecta);
   let bowlDark = min(0.0, ejecta);
   landCol = mix(landCol, mix(landCol * 1.32, u.ice.rgb, 0.22), rimDust * 0.55);
   landCol = landCol * (1.0 + bowlDark * 0.28);
-  if (fissure > 0.01) {
-    if (tempK < freezingK - 4.0 && hasFreeze > 0.5) {
-      landCol = mix(landCol, vec3<f32>(0.18, 0.54, 0.78), fissure * 0.72);
-    } else {
-      landCol = landCol * (1.0 - fissure * 0.46);
-    }
+  if (fissure > 0.005) {
+    let cryoFissureW = (1.0 - smootherstep(freezingK - 12.0, freezingK + 4.0, tempK)) * hasFreeze;
+    let fissureRockCol = landCol * (1.0 - fissure * 0.46);
+    let fissureIceCol = mix(landCol, vec3<f32>(0.18, 0.54, 0.78), fissure * 0.72);
+    landCol = mix(fissureRockCol, fissureIceCol, cryoFissureW);
   }
 
   // Snap-invariant periodic metric detail (16 m, 4 m, 1 m) locked to planetary surface

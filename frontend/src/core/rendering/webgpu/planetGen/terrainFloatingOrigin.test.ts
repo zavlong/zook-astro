@@ -76,20 +76,26 @@ describe('Stage 5 floating-origin tangent frame & terrain patch mesh', () => {
     expect(ll.lon).toBeCloseTo((10_000 / radiusM) * (180 / Math.PI), 4);
   });
 
-  it('applies C¹-smooth hypsometric coastal shelves on liquid worlds and continuous power scaling on dry worlds', () => {
+  it('applies C²-smooth multi-zone hypsometric coastal shelves on liquid worlds and continuous power scaling on dry worlds', () => {
     expect(elevationToGroundMeters(0.25, 0.5, true, false)).toBe(0);
     expect(elevationToGroundMeters(0.5, 0.5, true, false)).toBe(0);
     expect(elevationToGroundMeters(1.0, 0.5, true, false)).toBeCloseTo(TERRAIN_ELEVATION_SCALE_M, 5);
-    // Gentle C¹ coastal shelf: altNorm = 0.05 stays under 100 m
+    // Gentle C² coastal shelf: altNorm = 0.05 stays under 100 m
     const beachH = elevationToGroundMeters(0.525, 0.5, true, false);
     expect(beachH).toBeGreaterThan(0);
     expect(beachH).toBeLessThan(100);
-    // Strictly monotonic across [0, 1]
-    let prev = 0;
-    for (let i = 1; i <= 20; i++) {
-      const h = elevationToGroundMeters(0.5 + (i / 20) * 0.5, 0.5, true, false);
-      expect(h).toBeGreaterThan(prev);
-      prev = h;
+    // Strictly monotonic with smooth bounded second differences across 50 uniform steps
+    const steps = 50;
+    const samples: number[] = [];
+    for (let i = 0; i <= steps; i++) {
+      samples.push(elevationToGroundMeters(0.5 + (i / steps) * 0.5, 0.5, true, false));
+    }
+    for (let i = 1; i <= steps; i++) {
+      expect(samples[i]).toBeGreaterThan(samples[i - 1]);
+    }
+    for (let i = 1; i < steps; i++) {
+      const d2 = Math.abs(samples[i + 1] - 2 * samples[i] + samples[i - 1]);
+      expect(d2).toBeLessThan(40);
     }
     // Dry/airless worlds use continuous pow(altNorm, 1.2)
     expect(elevationToGroundMeters(0.75, 0.5, false, false)).toBeCloseTo(
