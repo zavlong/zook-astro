@@ -40,6 +40,11 @@ import { DAYS_PER_YEAR } from '../math/kepler';
 import type { SelectedMapEntity } from '../types';
 import { OrbitalStation3D, type PlanetClaimInfo } from './OrbitalStation3D';
 import { RelativisticJetCones3D } from './RelativisticJetCones3D';
+import { BlackHoleLensed3D } from './BlackHoleLensed3D';
+import {
+  type BlackHoleTimeDilationState,
+  computeBlackHoleTimeDilation,
+} from '../math/blackHolePhysics';
 import { getColonyCityLightConfig } from './cityLightsTextureGen';
 import { foldEffectiveObliquityDeg } from '../surface/generation/obliquityClimate';
 import { generateColonyStatusReport } from '../../../core/generation/colonyStatsGen';
@@ -90,6 +95,7 @@ export interface SystemScene3DProps {
     bIdx: number,
     moonIdx?: number
   ) => PlanetClaimInfo | null;
+  onTimeDilationChange?: (state: BlackHoleTimeDilationState | null) => void;
 }
 
 const UNIT_SPHERE_PLANET = new THREE.SphereGeometry(1, 64, 48);
@@ -218,35 +224,6 @@ const BROWN_DWARF_FRAG = `
     float limbDark = 0.34 + pow(ndv, 0.58) * 0.74;
     vec3 finalCol = col * limbDark + uLimbColor * pow(1.0 - ndv, 3.2) * 0.24;
     gl_FragColor = vec4(finalCol, 1.0);
-  }
-`;
-
-const BH_DISK_VERT = `
-  varying vec2 vUv;
-  void main() {
-    vUv = uv;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-  }
-`;
-
-const BH_DISK_FRAG = `
-  uniform float uTime;
-  uniform float uIsSMBH;
-  varying vec2 vUv;
-  ${GLSL_NOISE_3D}
-  void main() {
-    vec2 p = vUv * 2.0 - 1.0;
-    float r = length(p);
-    if (r < 0.34 || r > 1.0) discard;
-    float ang = atan(p.y, p.x) - uTime * (1.8 / pow(max(0.35, r), 1.3)) - log(r) * 2.6;
-    vec2 sp = vec2(cos(ang), sin(ang)) * r * 3.8;
-    float n = fbm3(vec3(sp, r * 2.5 - uTime * 0.25));
-    float fade = smoothstep(0.34, 0.43, r) * pow(max(0.0, 1.0 - (r - 0.34) / 0.66), 1.35);
-    float hot = exp(-pow((r - 0.39) * 14.0, 2.0));
-    vec3 col = mix(vec3(0.75, 0.18, 0.05), vec3(1.0, 0.72, 0.26), smoothstep(0.2, 0.85, n * 0.7 + hot * 0.7));
-    if (uIsSMBH < 0.5) col = mix(col, vec3(0.82, 0.90, 1.0), hot * 0.45);
-    float alpha = clamp((fade * (0.42 + n * 0.65) + hot * 0.75), 0.0, 0.95);
-    gl_FragColor = vec4(col * (1.1 + hot * 0.8), alpha);
   }
 `;
 
@@ -517,6 +494,14 @@ const ATMO_FRAG = `
   }
 `;
 
+const PLANET_RING_VERT = `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
 const RING_FRAG = `
   uniform vec3 uColor;
   uniform float uOpacity;
@@ -751,10 +736,11 @@ const BeltCloud: React.FC<{
 const StarMesh: React.FC<{
   spec: System3DStarSpec;
   isPlaying: boolean;
+  dilationFactorRef?: React.MutableRefObject<number>;
   onHoverBody: (body: HoveredSystemBody | null) => void;
   onSelectEntity: (entity: SelectedMapEntity) => void;
   onTrackEntity: (entity: SelectedMapEntity) => void;
-}> = ({ spec, isPlaying, onHoverBody, onSelectEntity, onTrackEntity }) => {
+}> = ({ spec, isPlaying, dilationFactorRef, onHoverBody, onSelectEntity, onTrackEntity }) => {
   const starMat = useMemo(
     () =>
       new THREE.ShaderMaterial({
@@ -813,36 +799,18 @@ const StarMesh: React.FC<{
     [spec.colorHex, spec.isBrownDwarf]
   );
 
-  const bhDiskMat = useMemo(
-    () =>
-      new THREE.ShaderMaterial({
-        vertexShader: BH_DISK_VERT,
-        fragmentShader: BH_DISK_FRAG,
-        uniforms: {
-          uTime: { value: 0 },
-          uIsSMBH: { value: spec.isSMBH ? 1.0 : 0.0 },
-        },
-        transparent: true,
-        depthWrite: false,
-        side: THREE.DoubleSide,
-      }),
-    [spec.isSMBH]
-  );
-
   useEffect(() => {
     return () => {
       starMat.dispose();
       brownDwarfMat?.dispose();
       coronaMat.dispose();
-      bhDiskMat.dispose();
     };
-  }, [starMat, brownDwarfMat, coronaMat, bhDiskMat]);
+  }, [starMat, brownDwarfMat, coronaMat]);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
     starMat.uniforms.uTime.value += dt;
     if (brownDwarfMat) brownDwarfMat.uniforms.uTime.value += dt;
-    bhDiskMat.uniforms.uTime.value += dt;
   });
 
   const starBadges: string[] = [];
@@ -864,53 +832,15 @@ const StarMesh: React.FC<{
 
   if (spec.isBlackHole || spec.isSMBH) {
     return (
-      <group
-        onPointerOver={(e) => {
-          e.stopPropagation();
-          onHoverBody(hoverPayload);
-        }}
-        onPointerOut={() => onHoverBody(null)}
-        onClick={(e) => {
-          if (e.delta > 4) return;
-          e.stopPropagation();
-          onSelectEntity(ent);
-        }}
-        onDoubleClick={(e) => {
-          e.stopPropagation();
-          onTrackEntity(ent);
-        }}
-      >
-        <mesh geometry={UNIT_SPHERE_MED} scale={spec.visualRadius}>
-          <meshBasicMaterial color="#000000" />
-        </mesh>
-        {spec.isAccretingBH ? (
-          <group rotation={[0.14, 0, 0.16]}>
-            <mesh rotation={[-Math.PI * 0.5, 0, 0]} material={bhDiskMat} renderOrder={4}>
-              <planeGeometry args={[spec.visualRadius * 6.0, spec.visualRadius * 6.0]} />
-            </mesh>
-            <RelativisticJetCones3D
-              mode={spec.isSMBH ? 'smbh' : 'blackhole'}
-              visualRadius={spec.visualRadius}
-              isPlaying={isPlaying}
-              seed={spec.jetSeed}
-            />
-          </group>
-        ) : (
-          <mesh
-            geometry={UNIT_SPHERE_MED}
-            scale={spec.visualRadius * 1.18}
-            raycast={() => null}
-          >
-            <meshBasicMaterial
-              color="#a855f7"
-              transparent
-              opacity={0.14}
-              depthWrite={false}
-              side={THREE.BackSide}
-            />
-          </mesh>
-        )}
-      </group>
+      <BlackHoleLensed3D
+        spec={spec}
+        isPlaying={isPlaying}
+        dilationFactorRef={dilationFactorRef}
+        hoverPayload={hoverPayload}
+        onHoverBody={onHoverBody}
+        onSelectEntity={onSelectEntity}
+        onTrackEntity={onTrackEntity}
+      />
     );
   }
 
@@ -1395,7 +1325,7 @@ const PlanetNode: React.FC<{
     () =>
       spec.hasRings
         ? new THREE.ShaderMaterial({
-            vertexShader: BH_DISK_VERT,
+            vertexShader: PLANET_RING_VERT,
             fragmentShader: RING_FRAG,
             uniforms: {
               uColor: { value: new THREE.Color(spec.ringColorHex) },
@@ -1981,6 +1911,7 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
   onTrackEntity,
   onClearTrack,
   getPlanetClaimInfo,
+  onTimeDilationChange,
 }) => {
   const simTimeRef = useRef<number>(0);
   const starGroupRefs = useRef<Record<string, THREE.Group | null>>({});
@@ -1988,6 +1919,23 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
   const zoneGroupRefs = useRef<(THREE.Group | null)[]>([]);
   const zoneHostPosRefs = useRef<THREE.Vector3[]>([]);
   const bodyRefsMap = useRef<Map<string, THREE.Object3D>>(new Map());
+  const dilationFactorRef = useRef<number>(1);
+  const tmpBhWorldPos = useRef<THREE.Vector3>(new THREE.Vector3());
+  const lastReportedDilationRef = useRef<{ active: boolean; factor: number }>({
+    active: false,
+    factor: 1,
+  });
+
+  const blackHoleStars = useMemo(
+    () => blueprint.stars.filter((s) => s.isBlackHole || s.isSMBH),
+    [blueprint.stars]
+  );
+
+  useEffect(() => {
+    dilationFactorRef.current = 1;
+    lastReportedDilationRef.current = { active: false, factor: 1 };
+    onTimeDilationChange?.(null);
+  }, [blueprint, onTimeDilationChange]);
 
   const registerBodyRef = useMemo(
     () => (key: string, obj: THREE.Object3D | null) => {
@@ -2029,9 +1977,38 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
   useEffect(() => () => bgStarGeo.dispose(), [bgStarGeo]);
 
   // Animate star/barycenter positions directly on refs (zero React re-renders!)
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
+    let bestDilation: BlackHoleTimeDilationState | null = null;
+    if (blackHoleStars.length > 0) {
+      for (let i = 0; i < blackHoleStars.length; i++) {
+        const bh = blackHoleStars[i];
+        const grp = starGroupRefs.current[bh.label];
+        if (!grp) continue;
+        grp.getWorldPosition(tmpBhWorldPos.current);
+        const dist = state.camera.position.distanceTo(tmpBhWorldPos.current);
+        const dState = computeBlackHoleTimeDilation(dist, bh.visualRadius, bh.isSMBH, bh.label);
+        if (!bestDilation || dState.factor > bestDilation.factor) {
+          bestDilation = dState;
+        }
+      }
+    }
+
+    const nextFactor = bestDilation ? bestDilation.factor : 1;
+    dilationFactorRef.current = nextFactor;
+
+    if (onTimeDilationChange) {
+      const nextActive = Boolean(bestDilation?.active);
+      const prev = lastReportedDilationRef.current;
+      const relDiff = Math.abs(nextFactor - prev.factor) / Math.max(1, prev.factor);
+      if (nextActive !== prev.active || (nextActive && relDiff > 0.04)) {
+        lastReportedDilationRef.current = { active: nextActive, factor: nextFactor };
+        onTimeDilationChange(nextActive ? bestDilation : null);
+      }
+    }
+
     if (isPlaying) {
-      simTimeRef.current += (Math.min(delta, 0.05) * speedDaysPerSec) / DAYS_PER_YEAR;
+      simTimeRef.current +=
+        (Math.min(delta, 0.05) * speedDaysPerSec * dilationFactorRef.current) / DAYS_PER_YEAR;
     }
     const { starPos3D, zoneCenters3D, baryPos3D } = evaluateBlueprintCenters3D(
       blueprint,
@@ -2090,6 +2067,7 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
           <StarMesh
             spec={star}
             isPlaying={isPlaying}
+            dilationFactorRef={dilationFactorRef}
             onHoverBody={onHoverBody}
             onSelectEntity={onSelectEntity}
             onTrackEntity={onTrackEntity}

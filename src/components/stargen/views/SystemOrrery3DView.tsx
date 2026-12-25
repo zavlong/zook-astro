@@ -28,6 +28,11 @@ import {
   speedToSlider,
 } from '../math/kepler';
 import {
+  type BlackHoleTimeDilationState,
+  formatDilationFactor,
+  formatEffectiveSpeedDaysPerSec,
+} from '../math/blackHolePhysics';
+import {
   type System3DScaleMode,
   buildSystem3DBlueprint,
 } from '../generation/system3DLayoutGen';
@@ -96,6 +101,7 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
   const [localShowQuickJump, setLocalShowQuickJump] = useState<boolean>(true);
   const [localActivePlanet, setLocalActivePlanet] = useState<ActiveHierarchyPlanetTarget | null>(null);
   const [hoveredBody, setHoveredBody] = useState<HoveredSystemBody | null>(null);
+  const [bhDilation, setBhDilation] = useState<BlackHoleTimeDilationState | null>(null);
 
   const showQuickJump = propsShowQuickJump !== undefined ? propsShowQuickJump : localShowQuickJump;
   const setShowQuickJump = propsSetShowQuickJump || setLocalShowQuickJump;
@@ -190,6 +196,7 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
         onTrackEntity={(ent) => setTrackedTarget(ent)}
         onClearTrack={() => setTrackedTarget(null)}
         getPlanetClaimInfo={getPlanetClaimInfo}
+        onTimeDilationChange={setBhDilation}
       />
 
       <SystemBodyTooltip body={hoveredBody} containerRef={containerRef} />
@@ -217,6 +224,27 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
         onOpenSurfaceGen={onOpenSurfaceGen}
         getPlanetClaimInfo={getPlanetClaimInfo}
       />
+
+      {/* Gravitational Time Dilation Banner when zoomed near a Black Hole */}
+      {bhDilation?.active && isPlaying && (
+        <div
+          className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-1 rounded-full bg-violet-950/88 border border-amber-400/55 text-amber-100 text-[10.5px] font-mono shadow-xl backdrop-blur-md pointer-events-none"
+          title="Schwarzschild gravitational time dilation: orbital time accelerates relative to your local clock near the event horizon."
+        >
+          <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
+          <span className="font-bold text-amber-300">
+            GR Time Dilation {formatDilationFactor(bhDilation.factor)}
+          </span>
+          <span className="text-violet-300/80">&bull;</span>
+          <span className="text-slate-200 tabular-nums">
+            d&tau;/dt {bhDilation.properRate < 0.01 ? '< 0.01' : bhDilation.properRate.toFixed(2)}
+          </span>
+          <span className="text-violet-300/80">&bull;</span>
+          <span className="text-amber-200 font-bold tabular-nums">
+            {formatEffectiveSpeedDaysPerSec(speed * bhDilation.factor)}
+          </span>
+        </div>
+      )}
 
       {/* Active Tracking Pill */}
       {showUI && trackedLabel && (
@@ -270,9 +298,23 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
               aria-label="Orbital speed in Earth days per second"
               className="w-20 sm:w-24 h-1 accent-sky-400 cursor-pointer"
             />
-            <span className="text-sky-300 font-bold tabular-nums min-w-[54px] text-right">
-              {formatSpeedDaysPerSec(speed)}
-            </span>
+            {isPlaying && bhDilation?.active ? (
+              <span
+                className="flex items-center gap-1 tabular-nums"
+                title={`Base speed ${formatSpeedDaysPerSec(speed)} × ${formatDilationFactor(bhDilation.factor)} gravitational time dilation near Star ${bhDilation.bhLabel}`}
+              >
+                <span className="text-amber-300 font-bold min-w-[54px] text-right">
+                  {formatEffectiveSpeedDaysPerSec(speed * bhDilation.factor)}
+                </span>
+                <span className="px-1 py-0.5 rounded bg-violet-950/90 border border-amber-400/50 text-[9px] font-bold text-amber-300">
+                  GR {formatDilationFactor(bhDilation.factor)}
+                </span>
+              </span>
+            ) : (
+              <span className="text-sky-300 font-bold tabular-nums min-w-[54px] text-right">
+                {formatSpeedDaysPerSec(speed)}
+              </span>
+            )}
           </div>
 
           <div className="h-4 w-px bg-slate-800 mx-0.5" />
