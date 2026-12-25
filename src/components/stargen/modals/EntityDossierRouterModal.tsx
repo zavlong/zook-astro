@@ -158,6 +158,11 @@ export const EntityDossierRouterModal: React.FC<EntityDossierRouterModalProps> =
         planet={hostPlanet}
         moon={activeMoon}
         hostName={hostName}
+        starColorHex={
+          hostPlanet.hostStarColorHex ||
+          systemResult.hierarchy.stars[0]?.colorHex ||
+          '#fff4e6'
+        }
         onTrackStation={() => onTrackInOrrery?.(selectedEntity)}
         onSelectHostWorld={() => {
           if (moonIdx !== undefined) {

@@ -23,6 +23,9 @@ import type {
   SectorEmpire,
 } from '../../../core/generation/empireGen';
 import { generateColonyStatusReport } from '../../../core/generation/colonyStatsGen';
+import { getPlanetVisualColor } from '../../../core/generation/realisticStarGen';
+import { StationPreview3D } from '../rendering/StationPreview3D';
+import { ColonyCityscapeView } from '../ui/ColonyCityscapeView';
 import type { RealisticMoon, RealisticPlanetBody } from '../types';
 
 export interface ColonyStatusModalProps {
@@ -34,6 +37,7 @@ export interface ColonyStatusModalProps {
   planet: RealisticPlanetBody;
   moon?: RealisticMoon | null;
   hostName: string;
+  starColorHex?: string;
   onTrackStation?: () => void;
   onSelectHostWorld?: () => void;
   onChangeDesignation?: (newDesignation: ColonyDesignation) => void;
@@ -104,6 +108,7 @@ export const ColonyStatusModal: React.FC<ColonyStatusModalProps> = React.memo(
     planet,
     moon,
     hostName,
+    starColorHex = '#fff4e6',
     onTrackStation,
     onSelectHostWorld,
     onChangeDesignation,
@@ -267,6 +272,27 @@ export const ColonyStatusModal: React.FC<ColonyStatusModalProps> = React.memo(
                     ))}
                   </select>
                 )}
+              </div>
+            </div>
+
+            {/* Visual Showcase Row: Interactive 3D Station Model + Procedural Planetary Cityscape */}
+            <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+              <div className="md:col-span-2">
+                <StationPreview3D
+                  designation={report.designation}
+                  empireColor={empColor}
+                  stationArchetype={report.stationArchetype}
+                  hostColorHex={getPlanetVisualColor(planet)}
+                  seed={report.colonyAgeYears + report.population.stabilityPct * 13}
+                />
+              </div>
+              <div className="md:col-span-3">
+                <ColonyCityscapeView
+                  report={report}
+                  planet={planet}
+                  moon={moon}
+                  starColorHex={starColorHex}
+                />
               </div>
             </div>
 

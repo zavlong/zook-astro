@@ -297,6 +297,364 @@ function getDesignationScaleMult(designation: ColonyDesignation): number {
   }
 }
 
+function useStationMaterials(empireColor: string, isCapital: boolean) {
+  const mats = useMemo(() => {
+    const initLight = new THREE.Vector3(0.65, 0.35, 0.65).normalize();
+    const makeHull = (
+      baseHex: string,
+      panelX: number,
+      panelY: number,
+      stripe: boolean,
+      windows: boolean
+    ) =>
+      new THREE.ShaderMaterial({
+        vertexShader: STATION_VERT,
+        fragmentShader: HULL_FRAG,
+        uniforms: {
+          uBaseColor: { value: new THREE.Color(baseHex) },
+          uTrimColor: { value: new THREE.Color(empireColor) },
+          uLightDir: { value: initLight.clone() },
+          uPanelScale: { value: new THREE.Vector2(panelX, panelY) },
+          uStripeMask: { value: stripe ? 1.0 : 0.0 },
+          uHasWindows: { value: windows ? 1.0 : 0.0 },
+        },
+        side: THREE.DoubleSide,
+      });
+
+    const hullMat = makeHull('#aeb8c6', 8, 6, true, false);
+    const ringHullMat = makeHull('#bdc6d2', 22, 4, true, true);
+    const solarMat = new THREE.ShaderMaterial({
+      vertexShader: STATION_VERT,
+      fragmentShader: SOLAR_FRAG,
+      uniforms: { uLightDir: { value: initLight.clone() } },
+      side: THREE.DoubleSide,
+    });
+    const trussMat = new THREE.ShaderMaterial({
+      vertexShader: STATION_VERT,
+      fragmentShader: TRUSS_FRAG,
+      uniforms: { uLightDir: { value: initLight.clone() } },
+      side: THREE.DoubleSide,
+    });
+    const biodomeMat = new THREE.ShaderMaterial({
+      vertexShader: STATION_VERT,
+      fragmentShader: BIODOME_FRAG,
+      uniforms: { uLightDir: { value: initLight.clone() } },
+    });
+    const accentGlowMat = new THREE.MeshBasicMaterial({
+      color: empireColor,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const amberGlowMat = new THREE.MeshBasicMaterial({
+      color: '#f97316',
+      transparent: true,
+      opacity: 0.92,
+    });
+    const cyanGlowMat = new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.9,
+    });
+    const strobeMat = new THREE.MeshBasicMaterial({
+      color: isCapital ? '#fbbf24' : '#38bdf8',
+      transparent: true,
+      opacity: 0.95,
+    });
+    const orbitLineMat = new THREE.LineBasicMaterial({
+      color: empireColor,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+    });
+
+    return {
+      hullMat,
+      ringHullMat,
+      solarMat,
+      trussMat,
+      biodomeMat,
+      accentGlowMat,
+      amberGlowMat,
+      cyanGlowMat,
+      strobeMat,
+      orbitLineMat,
+    };
+  }, [empireColor, isCapital]);
+
+  useEffect(() => {
+    return () => {
+      mats.hullMat.dispose();
+      mats.ringHullMat.dispose();
+      mats.solarMat.dispose();
+      mats.trussMat.dispose();
+      mats.biodomeMat.dispose();
+      mats.accentGlowMat.dispose();
+      mats.amberGlowMat.dispose();
+      mats.cyanGlowMat.dispose();
+      mats.strobeMat.dispose();
+      mats.orbitLineMat.dispose();
+    };
+  }, [mats]);
+
+  return mats;
+}
+
+type StationMaterials = ReturnType<typeof useStationMaterials>;
+
+const StationGeometryBody: React.FC<{
+  designation: ColonyDesignation;
+  mats: StationMaterials;
+  mainRingRef: React.MutableRefObject<THREE.Group | null>;
+  upperRingRef: React.MutableRefObject<THREE.Group | null>;
+}> = ({ designation, mats, mainRingRef, upperRingRef }) => {
+  const isCapital = designation === 'Capital';
+
+  if (designation === 'Mining Outpost') {
+    return (
+      <>
+        <mesh geometry={SMELTER_CORE_GEO} material={mats.trussMat} raycast={() => null} />
+        <mesh geometry={SMELTER_VENT_GEO} material={mats.amberGlowMat} position={[0, 0, 0]} rotation={[Math.PI * 0.5, 0, 0]} raycast={() => null} />
+        <mesh geometry={CORE_SPINE_GEO} material={mats.hullMat} position={[0, 0.25, 0]} scale={[0.85, 0.9, 0.85]} raycast={() => null} />
+        <mesh geometry={REACTOR_HULL_GEO} material={mats.trussMat} position={[0, -0.42, 0]} raycast={() => null} />
+        {TRI_ANGLES.map((a, idx) => (
+          <React.Fragment key={`silo-${idx}`}>
+            <group position={[Math.cos(a) * 0.34, 0.28, Math.sin(a) * 0.34]}>
+              <mesh geometry={ORE_SILO_GEO} material={mats.hullMat} raycast={() => null} />
+              <mesh geometry={SILO_CAP_GEO} material={mats.trussMat} position={[0, 0.24, 0]} scale={[1, 0.55, 1]} raycast={() => null} />
+            </group>
+            <group position={[Math.cos(a + 0.52) * 0.34, -0.26, Math.sin(a + 0.52) * 0.34]}>
+              <mesh geometry={ORE_SILO_GEO} material={mats.hullMat} raycast={() => null} />
+              <mesh geometry={SILO_CAP_GEO} material={mats.trussMat} position={[0, -0.24, 0]} scale={[1, 0.55, 1]} raycast={() => null} />
+            </group>
+          </React.Fragment>
+        ))}
+        <mesh geometry={MINING_BOOM_GEO} material={mats.trussMat} position={[0.62, 0.08, 0]} raycast={() => null} />
+        <mesh geometry={MINING_BOOM_GEO} material={mats.trussMat} position={[-0.48, -0.14, 0.22]} rotation={[0, 0.35, 0]} scale={[0.78, 1, 1]} raycast={() => null} />
+        {DOCK_ANGLES.map((a, idx) => (
+          <mesh key={`mrad-${idx}`} geometry={RADIATOR_FIN_GEO} material={mats.trussMat} position={[Math.cos(a) * 0.28, -0.58, Math.sin(a) * 0.28]} rotation={[0, -a, 0]} raycast={() => null} />
+        ))}
+        <mesh geometry={STROBE_GEO} material={mats.amberGlowMat} position={[1.08, 0.08, 0]} raycast={() => null} />
+        <mesh geometry={STROBE_GEO} material={mats.strobeMat} position={[0, 0.62, 0]} raycast={() => null} />
+      </>
+    );
+  }
+
+  if (designation === 'Research Station') {
+    return (
+      <>
+        <mesh geometry={SCIENCE_SPINE_GEO} material={mats.trussMat} raycast={() => null} />
+        <mesh geometry={DOCKING_COLLAR_GEO} material={mats.hullMat} scale={[0.85, 1.2, 0.85]} raycast={() => null} />
+        <mesh geometry={LAB_POD_GEO} material={mats.cyanGlowMat} position={[0, 0.42, 0]} raycast={() => null} />
+        <mesh geometry={REACTOR_RING_GEO} material={mats.hullMat} position={[0, 0.42, 0]} rotation={[Math.PI * 0.5, 0, 0]} scale={[2.05, 2.05, 1.2]} raycast={() => null} />
+        <mesh geometry={LAB_POD_GEO} material={mats.cyanGlowMat} position={[0, -0.44, 0]} scale={0.85} raycast={() => null} />
+        <mesh geometry={OBS_DISH_LARGE_GEO} material={mats.hullMat} position={[0, 0.84, 0.08]} rotation={[0.45, 0, 0]} raycast={() => null} />
+        <mesh geometry={SCIENCE_BOOM_GEO} material={mats.trussMat} position={[0.38, 0.06, 0]} rotation={[0, 0, Math.PI * 0.5]} raycast={() => null} />
+        <mesh geometry={OBS_DISH_SIDE_GEO} material={mats.hullMat} position={[0.74, 0.06, 0.05]} rotation={[0.65, 0.25, -0.4]} raycast={() => null} />
+        <mesh geometry={SCIENCE_BOOM_GEO} material={mats.trussMat} position={[-0.38, 0.06, 0]} rotation={[0, 0, Math.PI * 0.5]} raycast={() => null} />
+        <mesh geometry={OBS_DISH_SIDE_GEO} material={mats.hullMat} position={[-0.74, 0.06, -0.05]} rotation={[-0.65, -0.25, 0.4]} raycast={() => null} />
+        <group position={[0, -0.08, 0]} rotation={[0.15, Math.PI * 0.5, 0]}>
+          <mesh geometry={SOLAR_BOOM_GEO} material={mats.trussMat} scale={[0.92, 0.85, 0.85]} raycast={() => null} />
+          {WING_OFFSETS.map((ox, idx) => (
+            <mesh key={`rwing-${idx}`} geometry={SOLAR_PANEL_GEO} material={mats.solarMat} position={[ox * 0.9, 0, 0]} scale={[0.88, 1, 0.72]} raycast={() => null} />
+          ))}
+        </group>
+        <mesh geometry={STROBE_GEO} material={mats.strobeMat} position={[0, 0.95, 0]} raycast={() => null} />
+      </>
+    );
+  }
+
+  if (designation === 'Industrial Hub') {
+    return (
+      <>
+        <mesh geometry={DRYDOCK_RAIL_GEO} material={mats.trussMat} position={[0, 0.34, 0.36]} raycast={() => null} />
+        <mesh geometry={DRYDOCK_RAIL_GEO} material={mats.trussMat} position={[0, 0.34, -0.36]} raycast={() => null} />
+        <mesh geometry={DRYDOCK_RAIL_GEO} material={mats.trussMat} position={[0, -0.34, 0.36]} raycast={() => null} />
+        <mesh geometry={DRYDOCK_RAIL_GEO} material={mats.trussMat} position={[0, -0.34, -0.36]} raycast={() => null} />
+        <mesh geometry={BAY_LIGHT_STRIP_GEO} material={mats.amberGlowMat} position={[0, 0.28, 0.31]} raycast={() => null} />
+        <mesh geometry={BAY_LIGHT_STRIP_GEO} material={mats.amberGlowMat} position={[0, 0.28, -0.31]} raycast={() => null} />
+        <mesh geometry={BAY_LIGHT_STRIP_GEO} material={mats.amberGlowMat} position={[0, -0.28, 0.31]} raycast={() => null} />
+        <mesh geometry={BAY_LIGHT_STRIP_GEO} material={mats.amberGlowMat} position={[0, -0.28, -0.31]} raycast={() => null} />
+        {[-0.68, -0.22, 0.22, 0.68].map((rx, idx) => (
+          <React.Fragment key={`rib-${idx}`}>
+            <mesh geometry={DRYDOCK_RIB_GEO} material={mats.trussMat} position={[rx, 0, 0.36]} raycast={() => null} />
+            <mesh geometry={DRYDOCK_RIB_GEO} material={mats.trussMat} position={[rx, 0, -0.36]} raycast={() => null} />
+            <mesh geometry={DRYDOCK_CROSS_GEO} material={mats.trussMat} position={[rx, 0.34, 0]} raycast={() => null} />
+            <mesh geometry={DRYDOCK_CROSS_GEO} material={mats.trussMat} position={[rx, -0.34, 0]} raycast={() => null} />
+          </React.Fragment>
+        ))}
+        <mesh geometry={FOUNDRY_BLOCK_GEO} material={mats.hullMat} position={[-0.62, 0, 0.56]} raycast={() => null} />
+        <mesh geometry={FOUNDRY_BLOCK_GEO} material={mats.hullMat} position={[0.62, 0, 0.56]} raycast={() => null} />
+        <mesh geometry={FOUNDRY_BLOCK_GEO} material={mats.hullMat} position={[-0.62, 0, -0.56]} raycast={() => null} />
+        <mesh geometry={FOUNDRY_BLOCK_GEO} material={mats.hullMat} position={[0.62, 0, -0.56]} raycast={() => null} />
+        <mesh geometry={DOCKING_COLLAR_GEO} material={mats.hullMat} position={[0, 0.44, 0]} scale={[1.1, 0.85, 1.1]} raycast={() => null} />
+        <mesh geometry={COMMS_MAST_GEO} material={mats.trussMat} position={[0, 0.66, 0]} raycast={() => null} />
+        <mesh geometry={STROBE_GEO} material={mats.amberGlowMat} position={[0.88, 0.38, 0.36]} raycast={() => null} />
+        <mesh geometry={STROBE_GEO} material={mats.amberGlowMat} position={[-0.88, 0.38, -0.36]} raycast={() => null} />
+      </>
+    );
+  }
+
+  if (designation === 'Agri-World') {
+    return (
+      <>
+        <mesh geometry={CORE_SPINE_GEO} material={mats.hullMat} scale={[1.05, 0.85, 1.05]} raycast={() => null} />
+        <mesh geometry={COMMAND_TOWER_GEO} material={mats.hullMat} position={[0, 0.42, 0]} raycast={() => null} />
+        <mesh geometry={COMMS_MAST_GEO} material={mats.trussMat} position={[0, 0.66, 0]} raycast={() => null} />
+        <mesh geometry={STROBE_GEO} material={mats.strobeMat} position={[0, 0.84, 0]} raycast={() => null} />
+        {TRI_ANGLES.map((a, idx) => (
+          <group key={`dome-${idx}`} rotation={[0, a, 0]}>
+            <mesh geometry={AGRI_ARM_GEO} material={mats.trussMat} position={[0.38, -0.06, 0]} raycast={() => null} />
+            <group position={[0.76, -0.02, 0]}>
+              <mesh geometry={DOME_BASE_GEO} material={mats.hullMat} position={[0, -0.06, 0]} raycast={() => null} />
+              <mesh geometry={BIODOME_GEO} material={mats.biodomeMat} raycast={() => null} />
+            </group>
+          </group>
+        ))}
+        <group ref={mainRingRef} position={[0, -0.18, 0]}>
+          <mesh geometry={AGRI_RING_GEO} material={mats.accentGlowMat} rotation={[Math.PI * 0.5, 0, 0]} raycast={() => null} />
+        </group>
+        <group position={[0, -0.34, 0]} rotation={[0.22, 0.3, 0]}>
+          <mesh geometry={SOLAR_BOOM_GEO} material={mats.trussMat} scale={[0.88, 0.9, 0.9]} raycast={() => null} />
+          {WING_OFFSETS.map((ox, idx) => (
+            <mesh key={`awing-${idx}`} geometry={SOLAR_PANEL_GEO} material={mats.solarMat} position={[ox * 0.86, 0, 0]} raycast={() => null} />
+          ))}
+        </group>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <mesh geometry={CORE_SPINE_GEO} material={mats.hullMat} raycast={() => null} />
+      <mesh geometry={COMMAND_TOWER_GEO} material={mats.hullMat} position={[0, 0.47, 0]} raycast={() => null} />
+      <mesh geometry={DOCKING_COLLAR_GEO} material={mats.trussMat} raycast={() => null} />
+      <mesh geometry={REACTOR_HULL_GEO} material={mats.trussMat} position={[0, -0.52, 0]} raycast={() => null} />
+      <mesh geometry={REACTOR_RING_GEO} material={mats.accentGlowMat} position={[0, -0.56, 0]} rotation={[Math.PI * 0.5, 0, 0]} raycast={() => null} />
+      <mesh geometry={COMMS_MAST_GEO} material={mats.trussMat} position={[0, 0.74, 0]} raycast={() => null} />
+      <mesh geometry={DISH_GEO} material={mats.hullMat} position={[0.07, 0.74, 0.05]} rotation={[0.55, 0.35, -0.45]} raycast={() => null} />
+      <mesh geometry={ANTENNA_GEO} material={mats.trussMat} position={[-0.04, 0.88, -0.02]} raycast={() => null} />
+      <mesh geometry={STROBE_GEO} material={mats.strobeMat} position={[0, 0.92, 0]} raycast={() => null} />
+      {DOCK_ANGLES.map((a, idx) => (
+        <group key={`dock-${idx}`} rotation={[0, a, 0]}>
+          <mesh geometry={DOCK_BAY_GEO} material={mats.hullMat} position={[0.20, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} raycast={() => null} />
+          <mesh geometry={DOCK_ACCENT_GEO} material={mats.accentGlowMat} position={[0.28, 0, 0]} rotation={[0, Math.PI * 0.5, 0]} raycast={() => null} />
+        </group>
+      ))}
+      {DOCK_ANGLES.map((a, idx) => (
+        <mesh
+          key={`rad-${idx}`}
+          geometry={RADIATOR_FIN_GEO}
+          material={mats.trussMat}
+          position={[Math.cos(a + Math.PI * 0.25) * 0.22, -0.52, Math.sin(a + Math.PI * 0.25) * 0.22]}
+          rotation={[0, -(a + Math.PI * 0.25), 0]}
+          raycast={() => null}
+        />
+      ))}
+      <group ref={mainRingRef}>
+        <mesh geometry={HAB_RING_GEO} material={mats.ringHullMat} rotation={[Math.PI * 0.5, 0, 0]} raycast={() => null} />
+        <mesh geometry={SPOKE_GEO} material={mats.trussMat} rotation={[0, 0, Math.PI * 0.5]} raycast={() => null} />
+        <mesh geometry={SPOKE_GEO} material={mats.trussMat} rotation={[Math.PI * 0.5, 0, 0]} raycast={() => null} />
+        {DOCK_ANGLES.map((a, idx) => (
+          <mesh
+            key={`cap-${idx}`}
+            geometry={SPOKE_CAP_GEO}
+            material={mats.hullMat}
+            position={[Math.cos(a) * 0.78, 0, Math.sin(a) * 0.78]}
+            rotation={[0, -a, Math.PI * 0.5]}
+            raycast={() => null}
+          />
+        ))}
+      </group>
+      {isCapital && (
+        <>
+          <group ref={upperRingRef} position={[0, 0.34, 0]}>
+            <mesh geometry={CAPITAL_RING_GEO} material={mats.ringHullMat} rotation={[Math.PI * 0.5, 0, 0]} raycast={() => null} />
+            <mesh geometry={SPOKE_GEO} material={mats.trussMat} scale={[0.66, 0.66, 0.66]} rotation={[0, 0, Math.PI * 0.5]} raycast={() => null} />
+            <mesh geometry={SPOKE_GEO} material={mats.trussMat} scale={[0.66, 0.66, 0.66]} rotation={[Math.PI * 0.5, 0, 0]} raycast={() => null} />
+          </group>
+          {DOCK_ANGLES.map((a, idx) => (
+            <mesh key={`gantry-${idx}`} geometry={GANTRY_PYLON_GEO} material={mats.trussMat} position={[Math.cos(a) * 0.34, -0.32, Math.sin(a) * 0.34]} raycast={() => null} />
+          ))}
+        </>
+      )}
+      <group position={[0, -0.24, 0]} rotation={[0.18, 0, 0]}>
+        <mesh geometry={SOLAR_BOOM_GEO} material={mats.trussMat} raycast={() => null} />
+        {WING_OFFSETS.map((ox, idx) => (
+          <mesh key={`wing-${idx}`} geometry={SOLAR_PANEL_GEO} material={mats.solarMat} position={[ox, 0, 0]} raycast={() => null} />
+        ))}
+        <mesh geometry={STROBE_GEO} material={mats.strobeMat} position={[-1.2, 0, 0]} scale={0.75} raycast={() => null} />
+        <mesh geometry={STROBE_GEO} material={mats.strobeMat} position={[1.2, 0, 0]} scale={0.75} raycast={() => null} />
+      </group>
+    </>
+  );
+};
+
+export interface OrbitalStationShowcaseModelProps {
+  designation: ColonyDesignation;
+  empireColor: string;
+  seed?: number;
+}
+
+/**
+ * Standalone interactive showcase model rendered inside ColonyStatusModal.
+ * Shares the exact primitive geometries and GLSL shaders with OrbitalStation3D.
+ */
+export const OrbitalStationShowcaseModel: React.FC<OrbitalStationShowcaseModelProps> = React.memo(
+  ({ designation, empireColor, seed = 1 }) => {
+    const rootRef = useRef<THREE.Group | null>(null);
+    const mainRingRef = useRef<THREE.Group | null>(null);
+    const upperRingRef = useRef<THREE.Group | null>(null);
+    const tmpLightWorld = useRef(new THREE.Vector3(2.2, 1.4, 2.0).normalize());
+    const tmpLightView = useRef(new THREE.Vector3());
+    const tmpViewRot = useRef(new THREE.Matrix3());
+    const strobeTimeRef = useRef<number>(seed * 0.7);
+
+    const isCapital = designation === 'Capital';
+    const mats = useStationMaterials(empireColor || '#22d3ee', isCapital);
+
+    useFrame((state, delta) => {
+      const dt = Math.min(delta, 0.05);
+      if (rootRef.current) rootRef.current.rotation.y += dt * 0.22;
+      if (mainRingRef.current) mainRingRef.current.rotation.y += dt * 0.72;
+      if (upperRingRef.current) upperRingRef.current.rotation.y -= dt * 1.1;
+
+      tmpViewRot.current.setFromMatrix4(state.camera.matrixWorldInverse);
+      tmpLightView.current.copy(tmpLightWorld.current).applyMatrix3(tmpViewRot.current).normalize();
+      mats.hullMat.uniforms.uLightDir.value.copy(tmpLightView.current);
+      mats.ringHullMat.uniforms.uLightDir.value.copy(tmpLightView.current);
+      mats.solarMat.uniforms.uLightDir.value.copy(tmpLightView.current);
+      mats.trussMat.uniforms.uLightDir.value.copy(tmpLightView.current);
+      mats.biodomeMat.uniforms.uLightDir.value.copy(tmpLightView.current);
+
+      strobeTimeRef.current += dt;
+      mats.strobeMat.opacity =
+        0.28 + 0.72 * Math.pow(0.5 + 0.5 * Math.sin(strobeTimeRef.current * 4.2), 4.0);
+    });
+
+    const scale =
+      designation === 'Industrial Hub'
+        ? 0.88
+        : designation === 'Agri-World'
+        ? 0.92
+        : designation === 'Research Station'
+        ? 0.90
+        : 0.95;
+
+    return (
+      <group ref={rootRef} scale={scale} rotation={[0.12, 0.4, 0]}>
+        <StationGeometryBody
+          designation={designation}
+          mats={mats}
+          mainRingRef={mainRingRef}
+          upperRingRef={upperRingRef}
+        />
+      </group>
+    );
+  }
+);
+
+OrbitalStationShowcaseModel.displayName = 'OrbitalStationShowcaseModel';
+
 export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
   ({
     planetRadius,
@@ -366,104 +724,13 @@ export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
       return g;
     }, [stationOrbitR]);
 
-    const mats = useMemo(() => {
-      const initLight = new THREE.Vector3(0.65, 0.35, 0.65).normalize();
-      const makeHull = (
-        baseHex: string,
-        panelX: number,
-        panelY: number,
-        stripe: boolean,
-        windows: boolean
-      ) =>
-        new THREE.ShaderMaterial({
-          vertexShader: STATION_VERT,
-          fragmentShader: HULL_FRAG,
-          uniforms: {
-            uBaseColor: { value: new THREE.Color(baseHex) },
-            uTrimColor: { value: new THREE.Color(empireColor) },
-            uLightDir: { value: initLight.clone() },
-            uPanelScale: { value: new THREE.Vector2(panelX, panelY) },
-            uStripeMask: { value: stripe ? 1.0 : 0.0 },
-            uHasWindows: { value: windows ? 1.0 : 0.0 },
-          },
-          side: THREE.DoubleSide,
-        });
-
-      const hullMat = makeHull('#aeb8c6', 8, 6, true, false);
-      const ringHullMat = makeHull('#bdc6d2', 22, 4, true, true);
-      const solarMat = new THREE.ShaderMaterial({
-        vertexShader: STATION_VERT,
-        fragmentShader: SOLAR_FRAG,
-        uniforms: { uLightDir: { value: initLight.clone() } },
-        side: THREE.DoubleSide,
-      });
-      const trussMat = new THREE.ShaderMaterial({
-        vertexShader: STATION_VERT,
-        fragmentShader: TRUSS_FRAG,
-        uniforms: { uLightDir: { value: initLight.clone() } },
-        side: THREE.DoubleSide,
-      });
-      const biodomeMat = new THREE.ShaderMaterial({
-        vertexShader: STATION_VERT,
-        fragmentShader: BIODOME_FRAG,
-        uniforms: { uLightDir: { value: initLight.clone() } },
-      });
-      const accentGlowMat = new THREE.MeshBasicMaterial({
-        color: empireColor,
-        transparent: true,
-        opacity: 0.9,
-      });
-      const amberGlowMat = new THREE.MeshBasicMaterial({
-        color: '#f97316',
-        transparent: true,
-        opacity: 0.92,
-      });
-      const cyanGlowMat = new THREE.MeshBasicMaterial({
-        color: '#38bdf8',
-        transparent: true,
-        opacity: 0.9,
-      });
-      const strobeMat = new THREE.MeshBasicMaterial({
-        color: isCapital ? '#fbbf24' : '#38bdf8',
-        transparent: true,
-        opacity: 0.95,
-      });
-      const orbitLineMat = new THREE.LineBasicMaterial({
-        color: empireColor,
-        transparent: true,
-        opacity: 0.34,
-        depthWrite: false,
-      });
-
-      return {
-        hullMat,
-        ringHullMat,
-        solarMat,
-        trussMat,
-        biodomeMat,
-        accentGlowMat,
-        amberGlowMat,
-        cyanGlowMat,
-        strobeMat,
-        orbitLineMat,
-      };
-    }, [empireColor, isCapital]);
+    const mats = useStationMaterials(empireColor, isCapital);
 
     useEffect(() => {
       return () => {
         orbitGeo.dispose();
-        mats.hullMat.dispose();
-        mats.ringHullMat.dispose();
-        mats.solarMat.dispose();
-        mats.trussMat.dispose();
-        mats.biodomeMat.dispose();
-        mats.accentGlowMat.dispose();
-        mats.amberGlowMat.dispose();
-        mats.cyanGlowMat.dispose();
-        mats.strobeMat.dispose();
-        mats.orbitLineMat.dispose();
       };
-    }, [orbitGeo, mats]);
+    }, [orbitGeo]);
 
     useFrame((state, delta) => {
       const dt = Math.min(delta, 0.05);
@@ -503,403 +770,6 @@ export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
         0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(strobeTimeRef.current * 4.2), 4.0);
     });
 
-    const renderStationBody = () => {
-      if (designation === 'Mining Outpost') {
-        // Rugged Orbital Ore Refinery & Mass-Driver Rig (NO centrifuge ring)
-        return (
-          <>
-            <mesh geometry={SMELTER_CORE_GEO} material={mats.trussMat} raycast={() => null} />
-            <mesh
-              geometry={SMELTER_VENT_GEO}
-              material={mats.amberGlowMat}
-              position={[0, 0, 0]}
-              rotation={[Math.PI * 0.5, 0, 0]}
-              raycast={() => null}
-            />
-            <mesh
-              geometry={CORE_SPINE_GEO}
-              material={mats.hullMat}
-              position={[0, 0.25, 0]}
-              scale={[0.85, 0.9, 0.85]}
-              raycast={() => null}
-            />
-            <mesh
-              geometry={REACTOR_HULL_GEO}
-              material={mats.trussMat}
-              position={[0, -0.42, 0]}
-              raycast={() => null}
-            />
-
-            {/* 6 Clustered Cylindrical Ore & Propellant Silos (2 tiers of 3) */}
-            {TRI_ANGLES.map((a, idx) => (
-              <React.Fragment key={`silo-${idx}`}>
-                <group position={[Math.cos(a) * 0.34, 0.28, Math.sin(a) * 0.34]}>
-                  <mesh geometry={ORE_SILO_GEO} material={mats.hullMat} raycast={() => null} />
-                  <mesh
-                    geometry={SILO_CAP_GEO}
-                    material={mats.trussMat}
-                    position={[0, 0.24, 0]}
-                    scale={[1, 0.55, 1]}
-                    raycast={() => null}
-                  />
-                </group>
-                <group position={[Math.cos(a + 0.52) * 0.34, -0.26, Math.sin(a + 0.52) * 0.34]}>
-                  <mesh geometry={ORE_SILO_GEO} material={mats.hullMat} raycast={() => null} />
-                  <mesh
-                    geometry={SILO_CAP_GEO}
-                    material={mats.trussMat}
-                    position={[0, -0.24, 0]}
-                    scale={[1, 0.55, 1]}
-                    raycast={() => null}
-                  />
-                </group>
-              </React.Fragment>
-            ))}
-
-            {/* Twin Asymmetric Ore-Crusher / Mass-Driver Cargo Booms */}
-            <mesh
-              geometry={MINING_BOOM_GEO}
-              material={mats.trussMat}
-              position={[0.62, 0.08, 0]}
-              raycast={() => null}
-            />
-            <mesh
-              geometry={MINING_BOOM_GEO}
-              material={mats.trussMat}
-              position={[-0.48, -0.14, 0.22]}
-              rotation={[0, 0.35, 0]}
-              scale={[0.78, 1, 1]}
-              raycast={() => null}
-            />
-
-            {/* Armored Ventral Radiator Fins & Nav Strobes */}
-            {DOCK_ANGLES.map((a, idx) => (
-              <mesh
-                key={`mrad-${idx}`}
-                geometry={RADIATOR_FIN_GEO}
-                material={mats.trussMat}
-                position={[Math.cos(a) * 0.28, -0.58, Math.sin(a) * 0.28]}
-                rotation={[0, -a, 0]}
-                raycast={() => null}
-              />
-            ))}
-            <mesh
-              geometry={STROBE_GEO}
-              material={mats.amberGlowMat}
-              position={[1.08, 0.08, 0]}
-              raycast={() => null}
-            />
-            <mesh
-              geometry={STROBE_GEO}
-              material={mats.strobeMat}
-              position={[0, 0.62, 0]}
-              raycast={() => null}
-            />
-          </>
-        );
-      }
-
-      if (designation === 'Research Station') {
-        // Deep-Space Observatory & Xenology Array (NO centrifuge ring)
-        return (
-          <>
-            <mesh geometry={SCIENCE_SPINE_GEO} material={mats.trussMat} raycast={() => null} />
-            <mesh
-              geometry={DOCKING_COLLAR_GEO}
-              material={mats.hullMat}
-              scale={[0.85, 1.2, 0.85]}
-              raycast={() => null}
-            />
-
-            {/* Twin Glowing Cyan Spherical Containment Lab Pods */}
-            <mesh
-              geometry={LAB_POD_GEO}
-              material={mats.cyanGlowMat}
-              position={[0, 0.42, 0]}
-              raycast={() => null}
-            />
-            <mesh
-              geometry={REACTOR_RING_GEO}
-              material={mats.hullMat}
-              position={[0, 0.42, 0]}
-              rotation={[Math.PI * 0.5, 0, 0]}
-              scale={[2.05, 2.05, 1.2]}
-              raycast={() => null}
-            />
-            <mesh
-              geometry={LAB_POD_GEO}
-              material={mats.cyanGlowMat}
-              position={[0, -0.44, 0]}
-              scale={0.85}
-              raycast={() => null}
-            />
-
-            {/* 3 Large Angled Parabolic Observatory & Deep-Space Radio Dishes */}
-            <mesh
-              geometry={OBS_DISH_LARGE_GEO}
-              material={mats.hullMat}
-              position={[0, 0.84, 0.08]}
-              rotation={[0.45, 0, 0]}
-              raycast={() => null}
-            />
-            <mesh
-              geometry={SCIENCE_BOOM_GEO}
-              material={mats.trussMat}
-              position={[0.38, 0.06, 0]}
-              rotation={[0, 0, Math.PI * 0.5]}
-              raycast={() => null}
-            />
-            <mesh
-              geometry={OBS_DISH_SIDE_GEO}
-              material={mats.hullMat}
-              position={[0.74, 0.06, 0.05]}
-              rotation={[0.65, 0.25, -0.4]}
-              raycast={() => null}
-            />
-            <mesh
-              geometry={SCIENCE_BOOM_GEO}
-              material={mats.trussMat}
-              position={[-0.38, 0.06, 0]}
-              rotation={[0, 0, Math.PI * 0.5]}
-              raycast={() => null}
-            />
-            <mesh
-              geometry={OBS_DISH_SIDE_GEO}
-              material={mats.hullMat}
-              position={[-0.74, 0.06, -0.05]}
-              rotation={[-0.65, -0.25, 0.4]}
-              raycast={() => null}
-            />
-
-            {/* Cross-Shaped Gossamer Solar Arrays */}
-            <group position={[0, -0.08, 0]} rotation={[0.15, Math.PI * 0.5, 0]}>
-              <mesh geometry={SOLAR_BOOM_GEO} material={mats.trussMat} scale={[0.92, 0.85, 0.85]} raycast={() => null} />
-              {WING_OFFSETS.map((ox, idx) => (
-                <mesh
-                  key={`rwing-${idx}`}
-                  geometry={SOLAR_PANEL_GEO}
-                  material={mats.solarMat}
-                  position={[ox * 0.9, 0, 0]}
-                  scale={[0.88, 1, 0.72]}
-                  raycast={() => null}
-                />
-              ))}
-            </group>
-            <mesh
-              geometry={STROBE_GEO}
-              material={mats.strobeMat}
-              position={[0, 0.95, 0]}
-              raycast={() => null}
-            />
-          </>
-        );
-      }
-
-      if (designation === 'Industrial Hub') {
-        // Wide Parallel Double-Rail Rectangular Drydock Shipyard & Heavy Foundry
-        return (
-          <>
-            {/* Parallel Horizontal Gantry Rails Framing Open Shipbuilding Bay */}
-            <mesh geometry={DRYDOCK_RAIL_GEO} material={mats.trussMat} position={[0, 0.34, 0.36]} raycast={() => null} />
-            <mesh geometry={DRYDOCK_RAIL_GEO} material={mats.trussMat} position={[0, 0.34, -0.36]} raycast={() => null} />
-            <mesh geometry={DRYDOCK_RAIL_GEO} material={mats.trussMat} position={[0, -0.34, 0.36]} raycast={() => null} />
-            <mesh geometry={DRYDOCK_RAIL_GEO} material={mats.trussMat} position={[0, -0.34, -0.36]} raycast={() => null} />
-
-            {/* Illuminated Amber Bay Worklight Strips */}
-            <mesh geometry={BAY_LIGHT_STRIP_GEO} material={mats.amberGlowMat} position={[0, 0.28, 0.31]} raycast={() => null} />
-            <mesh geometry={BAY_LIGHT_STRIP_GEO} material={mats.amberGlowMat} position={[0, 0.28, -0.31]} raycast={() => null} />
-            <mesh geometry={BAY_LIGHT_STRIP_GEO} material={mats.amberGlowMat} position={[0, -0.28, 0.31]} raycast={() => null} />
-            <mesh geometry={BAY_LIGHT_STRIP_GEO} material={mats.amberGlowMat} position={[0, -0.28, -0.31]} raycast={() => null} />
-
-            {/* Vertical & Cross-Bay Structural Frame Ribs */}
-            {[-0.68, -0.22, 0.22, 0.68].map((rx, idx) => (
-              <React.Fragment key={`rib-${idx}`}>
-                <mesh geometry={DRYDOCK_RIB_GEO} material={mats.trussMat} position={[rx, 0, 0.36]} raycast={() => null} />
-                <mesh geometry={DRYDOCK_RIB_GEO} material={mats.trussMat} position={[rx, 0, -0.36]} raycast={() => null} />
-                <mesh geometry={DRYDOCK_CROSS_GEO} material={mats.trussMat} position={[rx, 0.34, 0]} raycast={() => null} />
-                <mesh geometry={DRYDOCK_CROSS_GEO} material={mats.trussMat} position={[rx, -0.34, 0]} raycast={() => null} />
-              </React.Fragment>
-            ))}
-
-            {/* 4 Flanking Modular Foundry Hull Blocks */}
-            <mesh geometry={FOUNDRY_BLOCK_GEO} material={mats.hullMat} position={[-0.62, 0, 0.56]} raycast={() => null} />
-            <mesh geometry={FOUNDRY_BLOCK_GEO} material={mats.hullMat} position={[0.62, 0, 0.56]} raycast={() => null} />
-            <mesh geometry={FOUNDRY_BLOCK_GEO} material={mats.hullMat} position={[-0.62, 0, -0.56]} raycast={() => null} />
-            <mesh geometry={FOUNDRY_BLOCK_GEO} material={mats.hullMat} position={[0.62, 0, -0.56]} raycast={() => null} />
-
-            {/* Central Keel Spine & Comms Mast */}
-            <mesh geometry={DOCKING_COLLAR_GEO} material={mats.hullMat} position={[0, 0.44, 0]} scale={[1.1, 0.85, 1.1]} raycast={() => null} />
-            <mesh geometry={COMMS_MAST_GEO} material={mats.trussMat} position={[0, 0.66, 0]} raycast={() => null} />
-            <mesh geometry={STROBE_GEO} material={mats.amberGlowMat} position={[0.88, 0.38, 0.36]} raycast={() => null} />
-            <mesh geometry={STROBE_GEO} material={mats.amberGlowMat} position={[-0.88, 0.38, -0.36]} raycast={() => null} />
-          </>
-        );
-      }
-
-      if (designation === 'Agri-World') {
-        // Orbital Hydroponic Bio-Dome Hub (3 geodesic emerald greenhouse domes + sun ring)
-        return (
-          <>
-            <mesh geometry={CORE_SPINE_GEO} material={mats.hullMat} scale={[1.05, 0.85, 1.05]} raycast={() => null} />
-            <mesh geometry={COMMAND_TOWER_GEO} material={mats.hullMat} position={[0, 0.42, 0]} raycast={() => null} />
-            <mesh geometry={COMMS_MAST_GEO} material={mats.trussMat} position={[0, 0.66, 0]} raycast={() => null} />
-            <mesh geometry={STROBE_GEO} material={mats.strobeMat} position={[0, 0.84, 0]} raycast={() => null} />
-
-            {/* 3 Radial Spokes Carrying Illuminated Emerald Geodesic Bio-Domes */}
-            {TRI_ANGLES.map((a, idx) => (
-              <group key={`dome-${idx}`} rotation={[0, a, 0]}>
-                <mesh
-                  geometry={AGRI_ARM_GEO}
-                  material={mats.trussMat}
-                  position={[0.38, -0.06, 0]}
-                  raycast={() => null}
-                />
-                <group position={[0.76, -0.02, 0]}>
-                  <mesh geometry={DOME_BASE_GEO} material={mats.hullMat} position={[0, -0.06, 0]} raycast={() => null} />
-                  <mesh geometry={BIODOME_GEO} material={mats.biodomeMat} raycast={() => null} />
-                </group>
-              </group>
-            ))}
-
-            {/* Slender Rotating Solar Collector Ring */}
-            <group ref={mainRingRef} position={[0, -0.18, 0]}>
-              <mesh
-                geometry={AGRI_RING_GEO}
-                material={mats.accentGlowMat}
-                rotation={[Math.PI * 0.5, 0, 0]}
-                raycast={() => null}
-              />
-            </group>
-
-            {/* Twin Sun-Collector Solar Paddles */}
-            <group position={[0, -0.34, 0]} rotation={[0.22, 0.3, 0]}>
-              <mesh geometry={SOLAR_BOOM_GEO} material={mats.trussMat} scale={[0.88, 0.9, 0.9]} raycast={() => null} />
-              {WING_OFFSETS.map((ox, idx) => (
-                <mesh
-                  key={`awing-${idx}`}
-                  geometry={SOLAR_PANEL_GEO}
-                  material={mats.solarMat}
-                  position={[ox * 0.86, 0, 0]}
-                  raycast={() => null}
-                />
-              ))}
-            </group>
-          </>
-        );
-      }
-
-      // Default: 'Colony' (Stanford Torus) & 'Capital' (Imperial Citadel Dual-Ring Starbase)
-      return (
-        <>
-          <mesh geometry={CORE_SPINE_GEO} material={mats.hullMat} raycast={() => null} />
-          <mesh geometry={COMMAND_TOWER_GEO} material={mats.hullMat} position={[0, 0.47, 0]} raycast={() => null} />
-          <mesh geometry={DOCKING_COLLAR_GEO} material={mats.trussMat} raycast={() => null} />
-          <mesh geometry={REACTOR_HULL_GEO} material={mats.trussMat} position={[0, -0.52, 0]} raycast={() => null} />
-          <mesh
-            geometry={REACTOR_RING_GEO}
-            material={mats.accentGlowMat}
-            position={[0, -0.56, 0]}
-            rotation={[Math.PI * 0.5, 0, 0]}
-            raycast={() => null}
-          />
-
-          <mesh geometry={COMMS_MAST_GEO} material={mats.trussMat} position={[0, 0.74, 0]} raycast={() => null} />
-          <mesh
-            geometry={DISH_GEO}
-            material={mats.hullMat}
-            position={[0.07, 0.74, 0.05]}
-            rotation={[0.55, 0.35, -0.45]}
-            raycast={() => null}
-          />
-          <mesh geometry={ANTENNA_GEO} material={mats.trussMat} position={[-0.04, 0.88, -0.02]} raycast={() => null} />
-          <mesh geometry={STROBE_GEO} material={mats.strobeMat} position={[0, 0.92, 0]} raycast={() => null} />
-
-          {DOCK_ANGLES.map((a, idx) => (
-            <group key={`dock-${idx}`} rotation={[0, a, 0]}>
-              <mesh
-                geometry={DOCK_BAY_GEO}
-                material={mats.hullMat}
-                position={[0.20, 0, 0]}
-                rotation={[0, 0, Math.PI * 0.5]}
-                raycast={() => null}
-              />
-              <mesh
-                geometry={DOCK_ACCENT_GEO}
-                material={mats.accentGlowMat}
-                position={[0.28, 0, 0]}
-                rotation={[0, Math.PI * 0.5, 0]}
-                raycast={() => null}
-              />
-            </group>
-          ))}
-
-          {DOCK_ANGLES.map((a, idx) => (
-            <mesh
-              key={`rad-${idx}`}
-              geometry={RADIATOR_FIN_GEO}
-              material={mats.trussMat}
-              position={[Math.cos(a + Math.PI * 0.25) * 0.22, -0.52, Math.sin(a + Math.PI * 0.25) * 0.22]}
-              rotation={[0, -(a + Math.PI * 0.25), 0]}
-              raycast={() => null}
-            />
-          ))}
-
-          {/* Primary Rotating Centrifuge Habitat Ring & Structural Spokes */}
-          <group ref={mainRingRef}>
-            <mesh geometry={HAB_RING_GEO} material={mats.ringHullMat} rotation={[Math.PI * 0.5, 0, 0]} raycast={() => null} />
-            <mesh geometry={SPOKE_GEO} material={mats.trussMat} rotation={[0, 0, Math.PI * 0.5]} raycast={() => null} />
-            <mesh geometry={SPOKE_GEO} material={mats.trussMat} rotation={[Math.PI * 0.5, 0, 0]} raycast={() => null} />
-            {DOCK_ANGLES.map((a, idx) => (
-              <mesh
-                key={`cap-${idx}`}
-                geometry={SPOKE_CAP_GEO}
-                material={mats.hullMat}
-                position={[Math.cos(a) * 0.78, 0, Math.sin(a) * 0.78]}
-                rotation={[0, -a, Math.PI * 0.5]}
-                raycast={() => null}
-              />
-            ))}
-          </group>
-
-          {/* Capital: Counter-Rotating Secondary Upper Ring & 4 Outer Shipyard Gantry Pylons */}
-          {isCapital && (
-            <>
-              <group ref={upperRingRef} position={[0, 0.34, 0]}>
-                <mesh geometry={CAPITAL_RING_GEO} material={mats.ringHullMat} rotation={[Math.PI * 0.5, 0, 0]} raycast={() => null} />
-                <mesh geometry={SPOKE_GEO} material={mats.trussMat} scale={[0.66, 0.66, 0.66]} rotation={[0, 0, Math.PI * 0.5]} raycast={() => null} />
-                <mesh geometry={SPOKE_GEO} material={mats.trussMat} scale={[0.66, 0.66, 0.66]} rotation={[Math.PI * 0.5, 0, 0]} raycast={() => null} />
-              </group>
-              {DOCK_ANGLES.map((a, idx) => (
-                <mesh
-                  key={`gantry-${idx}`}
-                  geometry={GANTRY_PYLON_GEO}
-                  material={mats.trussMat}
-                  position={[Math.cos(a) * 0.34, -0.32, Math.sin(a) * 0.34]}
-                  raycast={() => null}
-                />
-              ))}
-            </>
-          )}
-
-          {/* Articulated Segmented Photovoltaic Solar Wing Arrays */}
-          <group position={[0, -0.24, 0]} rotation={[0.18, 0, 0]}>
-            <mesh geometry={SOLAR_BOOM_GEO} material={mats.trussMat} raycast={() => null} />
-            {WING_OFFSETS.map((ox, idx) => (
-              <mesh
-                key={`wing-${idx}`}
-                geometry={SOLAR_PANEL_GEO}
-                material={mats.solarMat}
-                position={[ox, 0, 0]}
-                raycast={() => null}
-              />
-            ))}
-            <mesh geometry={STROBE_GEO} material={mats.strobeMat} position={[-1.2, 0, 0]} scale={0.75} raycast={() => null} />
-            <mesh geometry={STROBE_GEO} material={mats.strobeMat} position={[1.2, 0, 0]} scale={0.75} raycast={() => null} />
-          </group>
-        </>
-      );
-    };
-
     return (
       <group rotation={[0, nodeYaw, ORBIT_TILT_RAD]}>
         <lineSegments
@@ -916,7 +786,12 @@ export const OrbitalStation3D: React.FC<OrbitalStation3DProps> = React.memo(
           ]}
           scale={stationScale}
         >
-          {renderStationBody()}
+          <StationGeometryBody
+            designation={designation}
+            mats={mats}
+            mainRingRef={mainRingRef}
+            upperRingRef={upperRingRef}
+          />
           {(onHover || onClick || onDoubleClick) && (
             <mesh
               geometry={STATION_PICK_GEO}
