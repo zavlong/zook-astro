@@ -14,33 +14,33 @@ import (
 
 // ListCapabilities reads `capability_flags` (falling back to DefaultCapabilities if empty).
 func (p *PGStore) ListCapabilities(ctx context.Context) ([]contracts.CapabilityFlag, error) {
-	if p == nil || p.db == nil {
-		return nil, errors.New("adminportal: pg store db is nil")
-	}
-	rows, err := p.db.Query(ctx, `
-		SELECT id, name, category, COALESCE(description, ''), status,
-		       COALESCE(required_tier, 'free'), COALESCE(sort_order, 0),
-		       COALESCE(updated_by, ''), updated_at
-		FROM capability_flags
-		ORDER BY sort_order ASC, id ASC
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
 	var out []contracts.CapabilityFlag
-	for rows.Next() {
-		var c contracts.CapabilityFlag
-		if err := rows.Scan(&c.ID, &c.Name, &c.Category, &c.Description, &c.Status, &c.RequiredTier, &c.SortOrder, &c.UpdatedBy, &c.UpdatedAt); err != nil {
-			return nil, err
+	err := p.withPublicCatalog(ctx, func(q Querier) error {
+		rows, err := q.Query(ctx, `
+			SELECT id, name, category, COALESCE(description, ''), status,
+			       COALESCE(required_tier, 'free'), COALESCE(sort_order, 0),
+			       COALESCE(updated_by, ''), updated_at
+			FROM capability_flags
+			ORDER BY sort_order ASC, id ASC
+		`)
+		if err != nil {
+			return err
 		}
-		if norm, ok := contracts.NormalizeCapabilityStatus(c.Status); ok {
-			c.Status = norm
+		defer rows.Close()
+
+		for rows.Next() {
+			var c contracts.CapabilityFlag
+			if err := rows.Scan(&c.ID, &c.Name, &c.Category, &c.Description, &c.Status, &c.RequiredTier, &c.SortOrder, &c.UpdatedBy, &c.UpdatedAt); err != nil {
+				return err
+			}
+			if norm, ok := contracts.NormalizeCapabilityStatus(c.Status); ok {
+				c.Status = norm
+			}
+			out = append(out, c)
 		}
-		out = append(out, c)
-	}
-	if err := rows.Err(); err != nil {
+		return rows.Err()
+	})
+	if err != nil {
 		return nil, err
 	}
 	if len(out) == 0 {
@@ -77,34 +77,46 @@ func (p *PGStore) SetCapabilityStatus(ctx context.Context, id, status, actor str
 	existing.Status = status
 	existing.UpdatedBy = strings.TrimSpace(actor)
 	existing.UpdatedAt = now
+	dbStatus := strings.ToLower(strings.TrimSpace(status))
 
-	_, err = p.db.Exec(ctx, `
-		INSERT INTO capability_flags (id, name, category, description, status, required_tier, sort_order, updated_by, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-		ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at
-	`, existing.ID, existing.Name, existing.Category, existing.Description, existing.Status, existing.RequiredTier, existing.SortOrder, existing.UpdatedBy, now)
+	err = p.withAdmin(ctx, func(q Querier) error {
+		_, err := q.Exec(ctx, `
+			INSERT INTO capability_flags (id, name, category, description, status, required_tier, sort_order, updated_by, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			ON CONFLICT (id) DO UPDATE SET status = EXCLUDED.status, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at
+		`, existing.ID, existing.Name, existing.Category, existing.Description, dbStatus, existing.RequiredTier, existing.SortOrder, existing.UpdatedBy, now)
+		return err
+	})
 	return existing, err
 }
 
 // GetThemeDefaults reads `theme_defaults` (falling back to DefaultThemeDefaults).
 func (p *PGStore) GetThemeDefaults(ctx context.Context) (ThemeDefaults, error) {
-	if p == nil || p.db == nil {
-		return ThemeDefaults{}, errors.New("adminportal: pg store db is nil")
-	}
 	var raw []byte
 	var updatedBy string
 	var updatedAt time.Time
-	err := p.db.QueryRow(ctx, `
-		SELECT value_json, COALESCE(updated_by, ''), updated_at
-		FROM theme_defaults
-		ORDER BY updated_at DESC
-		LIMIT 1
-	`).Scan(&raw, &updatedBy, &updatedAt)
-	if err != nil {
+	var found bool
+	err := p.withPublicCatalog(ctx, func(q Querier) error {
+		err := q.QueryRow(ctx, `
+			SELECT value_json, COALESCE(updated_by, ''), updated_at
+			FROM theme_defaults
+			ORDER BY updated_at DESC
+			LIMIT 1
+		`).Scan(&raw, &updatedBy, &updatedAt)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return DefaultThemeDefaults(time.Now().UTC()), nil
+			return nil
 		}
+		if err != nil {
+			return err
+		}
+		found = true
+		return nil
+	})
+	if err != nil {
 		return ThemeDefaults{}, err
+	}
+	if !found {
+		return DefaultThemeDefaults(time.Now().UTC()), nil
 	}
 	td := DefaultThemeDefaults(updatedAt)
 	_ = json.Unmarshal(raw, &td)
@@ -121,72 +133,89 @@ func (p *PGStore) SaveThemeDefaults(ctx context.Context, td ThemeDefaults) (Them
 	if err != nil {
 		return ThemeDefaults{}, err
 	}
-	_, err = p.db.Exec(ctx, `
-		INSERT INTO theme_defaults (id, value_json, updated_by, updated_at)
-		VALUES ('default', $1::jsonb, $2, $3)
-		ON CONFLICT (id) DO UPDATE SET value_json = EXCLUDED.value_json, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at
-	`, string(raw), td.UpdatedBy, now)
+	err = p.withAdmin(ctx, func(q Querier) error {
+		_, err := q.Exec(ctx, `
+			INSERT INTO theme_defaults (key, value_json, updated_by, updated_at)
+			VALUES ('default', $1::jsonb, $2, $3)
+			ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at
+		`, string(raw), td.UpdatedBy, now)
+		return err
+	})
 	return td, err
 }
 
 // ListTeamAdmins lists users holding one of the 4 platform admin roles.
 func (p *PGStore) ListTeamAdmins(ctx context.Context) ([]TeamAdmin, error) {
-	rows, err := p.db.Query(ctx, `
-		SELECT id::text, email, COALESCE(display_name, ''), platform_role, COALESCE(account_status, 'active'), created_at, updated_at
-		FROM users
-		WHERE platform_role IN ('super_admin', 'ops_support', 'finance_analytics', 'support_readonly')
-		ORDER BY created_at ASC
-	`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
 	var out []TeamAdmin
-	for rows.Next() {
-		var a TeamAdmin
-		if err := rows.Scan(&a.ID, &a.Email, &a.DisplayName, &a.Role, &a.Status, &a.CreatedAt, &a.UpdatedAt); err != nil {
-			return nil, err
+	err := p.withAdmin(ctx, func(q Querier) error {
+		rows, err := q.Query(ctx, `
+			SELECT id::text, email, COALESCE(display_name, ''), platform_role, COALESCE(status, 'active'), created_at, updated_at
+			FROM users
+			WHERE platform_role IN ('super_admin', 'ops_support', 'finance_analytics', 'support_readonly')
+			ORDER BY created_at ASC
+		`)
+		if err != nil {
+			return err
 		}
-		a.UserID = a.ID
-		out = append(out, a)
-	}
-	return out, rows.Err()
+		defer rows.Close()
+
+		for rows.Next() {
+			var a TeamAdmin
+			if err := rows.Scan(&a.ID, &a.Email, &a.DisplayName, &a.Role, &a.Status, &a.CreatedAt, &a.UpdatedAt); err != nil {
+				return err
+			}
+			a.UserID = a.ID
+			out = append(out, a)
+		}
+		return rows.Err()
+	})
+	return out, err
 }
 
 // GetTeamAdminByUserOrEmail looks up an admin user in `users`.
 func (p *PGStore) GetTeamAdminByUserOrEmail(ctx context.Context, userID, email string) (TeamAdmin, bool, error) {
 	var a TeamAdmin
-	err := p.db.QueryRow(ctx, `
-		SELECT id::text, email, COALESCE(display_name, ''), platform_role, COALESCE(account_status, 'active'), created_at, updated_at
-		FROM users
-		WHERE platform_role IN ('super_admin', 'ops_support', 'finance_analytics', 'support_readonly')
-		  AND (($1 <> '' AND id::text = $1) OR ($2 <> '' AND LOWER(email) = LOWER($2)))
-		LIMIT 1
-	`, strings.TrimSpace(userID), strings.TrimSpace(email)).Scan(
-		&a.ID, &a.Email, &a.DisplayName, &a.Role, &a.Status, &a.CreatedAt, &a.UpdatedAt,
-	)
-	if err != nil {
+	var found bool
+	err := p.withAdmin(ctx, func(q Querier) error {
+		err := q.QueryRow(ctx, `
+			SELECT id::text, email, COALESCE(display_name, ''), platform_role, COALESCE(status, 'active'), created_at, updated_at
+			FROM users
+			WHERE platform_role IN ('super_admin', 'ops_support', 'finance_analytics', 'support_readonly')
+			  AND (($1 <> '' AND id::text = $1) OR ($2 <> '' AND LOWER(email) = LOWER($2)))
+			LIMIT 1
+		`, strings.TrimSpace(userID), strings.TrimSpace(email)).Scan(
+			&a.ID, &a.Email, &a.DisplayName, &a.Role, &a.Status, &a.CreatedAt, &a.UpdatedAt,
+		)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return TeamAdmin{}, false, nil
+			return nil
 		}
-		return TeamAdmin{}, false, err
-	}
-	a.UserID = a.ID
-	return a, true, nil
+		if err != nil {
+			return err
+		}
+		a.UserID = a.ID
+		found = true
+		return nil
+	})
+	return a, found, err
 }
 
 // CreateTeamAdmin elevates an existing user to an Admin HQ role.
 func (p *PGStore) CreateTeamAdmin(ctx context.Context, admin TeamAdmin) (TeamAdmin, error) {
-	tag, err := p.db.Exec(ctx, `
-		UPDATE users SET platform_role = $2, display_name = COALESCE(NULLIF($3, ''), display_name), updated_at = $4
-		WHERE LOWER(email) = LOWER($1)
-	`, admin.Email, admin.Role, admin.DisplayName, admin.UpdatedAt)
+	err := p.withAdmin(ctx, func(q Querier) error {
+		tag, err := q.Exec(ctx, `
+			UPDATE users SET platform_role = $2, display_name = COALESCE(NULLIF($3, ''), display_name), updated_at = $4
+			WHERE LOWER(email) = LOWER($1)
+		`, admin.Email, admin.Role, admin.DisplayName, admin.UpdatedAt)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
 	if err != nil {
 		return TeamAdmin{}, err
-	}
-	if tag.RowsAffected() == 0 {
-		return TeamAdmin{}, ErrNotFound
 	}
 	got, _, err := p.GetTeamAdminByUserOrEmail(ctx, "", admin.Email)
 	return got, err
@@ -211,23 +240,28 @@ func (p *PGStore) UpdateTeamAdmin(ctx context.Context, id string, patch TeamAdmi
 		cur.Status = strings.ToLower(strings.TrimSpace(*patch.Status))
 	}
 	cur.UpdatedAt = time.Now().UTC()
-	_, err = p.db.Exec(ctx, `
-		UPDATE users SET display_name = $2, platform_role = $3, account_status = $4, updated_at = $5
-		WHERE id::text = $1
-	`, cur.ID, cur.DisplayName, cur.Role, cur.Status, cur.UpdatedAt)
+	err = p.withAdmin(ctx, func(q Querier) error {
+		_, err := q.Exec(ctx, `
+			UPDATE users SET display_name = $2, platform_role = $3, status = $4, updated_at = $5
+			WHERE id::text = $1
+		`, cur.ID, cur.DisplayName, cur.Role, cur.Status, cur.UpdatedAt)
+		return err
+	})
 	return cur, err
 }
 
 // DeleteTeamAdmin demotes an admin back to standard `user` role.
 func (p *PGStore) DeleteTeamAdmin(ctx context.Context, id string) error {
-	tag, err := p.db.Exec(ctx, `UPDATE users SET platform_role = 'user', updated_at = $2 WHERE id::text = $1`, strings.TrimSpace(id), time.Now().UTC())
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return p.withAdmin(ctx, func(q Querier) error {
+		tag, err := q.Exec(ctx, `UPDATE users SET platform_role = 'user', updated_at = $2 WHERE id::text = $1`, strings.TrimSpace(id), time.Now().UTC())
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
 }
 
 // AppendAuditLog inserts an immutable row into `admin_audit_logs` (strictly append-only: no UPDATE/DELETE ever exists).
@@ -244,15 +278,17 @@ func (p *PGStore) AppendAuditLog(ctx context.Context, entry contracts.AuditEntry
 			details = b
 		}
 	}
-	_, err := p.db.Exec(ctx, `
-		INSERT INTO admin_audit_logs (
-			id, actor_id, actor_email, actor_role, action,
-			target_type, target_id, details_json, created_at
-		)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)
-	`, entry.ID, entry.ActorID, entry.ActorEmail, entry.ActorRole, entry.Action,
-		entry.TargetType, entry.TargetID, string(details), entry.CreatedAt)
-	return err
+	return p.withAdmin(ctx, func(q Querier) error {
+		_, err := q.Exec(ctx, `
+			INSERT INTO admin_audit_logs (
+				id, actor_user_id, actor_email, actor_role, action,
+				target_type, target_id, details_json, created_at
+			)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)
+		`, entry.ID, entry.ActorID, entry.ActorEmail, entry.ActorRole, entry.Action,
+			entry.TargetType, entry.TargetID, string(details), entry.CreatedAt)
+		return err
+	})
 }
 
 // ListAuditLogs reads immutable records from `admin_audit_logs`.
@@ -261,30 +297,33 @@ func (p *PGStore) ListAuditLogs(ctx context.Context, filter AuditFilter) ([]cont
 	if limit <= 0 {
 		limit = 100
 	}
-	rows, err := p.db.Query(ctx, `
-		SELECT id, COALESCE(actor_id, ''), COALESCE(actor_email, ''), COALESCE(actor_role, ''),
-		       action, COALESCE(target_type, ''), COALESCE(target_id, ''), COALESCE(details_json, '{}'::jsonb), created_at
-		FROM admin_audit_logs
-		WHERE ($1 = '' OR LOWER(action) = LOWER($1))
-		ORDER BY created_at DESC
-		LIMIT $2
-	`, strings.TrimSpace(filter.Action), limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
 	var out []contracts.AuditEntry
-	for rows.Next() {
-		var e contracts.AuditEntry
-		var rawDetails []byte
-		if err := rows.Scan(&e.ID, &e.ActorID, &e.ActorEmail, &e.ActorRole, &e.Action, &e.TargetType, &e.TargetID, &rawDetails, &e.CreatedAt); err != nil {
-			return nil, err
+	err := p.withAdmin(ctx, func(q Querier) error {
+		rows, err := q.Query(ctx, `
+			SELECT id, COALESCE(actor_user_id, ''), COALESCE(actor_email, ''), COALESCE(actor_role, ''),
+			       action, COALESCE(target_type, ''), COALESCE(target_id, ''), COALESCE(details_json, '{}'::jsonb), created_at
+			FROM admin_audit_logs
+			WHERE ($1 = '' OR LOWER(action) = LOWER($1))
+			ORDER BY created_at DESC
+			LIMIT $2
+		`, strings.TrimSpace(filter.Action), limit)
+		if err != nil {
+			return err
 		}
-		if len(rawDetails) > 0 {
-			_ = json.Unmarshal(rawDetails, &e.Details)
+		defer rows.Close()
+
+		for rows.Next() {
+			var e contracts.AuditEntry
+			var rawDetails []byte
+			if err := rows.Scan(&e.ID, &e.ActorID, &e.ActorEmail, &e.ActorRole, &e.Action, &e.TargetType, &e.TargetID, &rawDetails, &e.CreatedAt); err != nil {
+				return err
+			}
+			if len(rawDetails) > 0 {
+				_ = json.Unmarshal(rawDetails, &e.Details)
+			}
+			out = append(out, e)
 		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
+		return rows.Err()
+	})
+	return out, err
 }

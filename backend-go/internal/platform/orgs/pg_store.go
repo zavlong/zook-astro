@@ -86,7 +86,9 @@ func (p *PGStore) CreateOrg(ctx context.Context, org Org, owner OrgMember) (Org,
 func (p *PGStore) GetOrgByID(ctx context.Context, userID, orgID string, isAdmin bool) (Org, bool, error) {
 	var out Org
 	var found bool
-	err := db.WithTenantContext(ctx, p.pool, userID, orgID, isAdmin, func(tx pgx.Tx) error {
+	// Do NOT pass orgID into app.current_org_id here; otherwise RLS `id = app_current_org_id()`
+	// would let a non-member read another tenant's org by guessing its UUID.
+	err := db.WithTenantContext(ctx, p.pool, userID, "", isAdmin, func(tx pgx.Tx) error {
 		o, err := scanOrg(tx.QueryRow(ctx, `SELECT `+orgCols+` FROM orgs WHERE id = $1`, orgID))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -189,7 +191,7 @@ func (p *PGStore) DeleteOrg(ctx context.Context, userID, orgID string, isAdmin b
 func (p *PGStore) GetMember(ctx context.Context, orgID, userID string) (OrgMember, bool, error) {
 	var out OrgMember
 	var found bool
-	err := db.WithTenantContext(ctx, p.pool, userID, orgID, false, func(tx pgx.Tx) error {
+	err := db.WithTenantContext(ctx, p.pool, userID, "", false, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `
 			SELECT id, org_id, user_id, role, joined_at, updated_at
 			FROM org_members WHERE org_id = $1 AND user_id = $2

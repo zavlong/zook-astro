@@ -11,6 +11,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/zookastro/backend-go/internal/platform/db"
 )
 
 // Querier matches *pgxpool.Pool, *pgx.Conn, and pgx.Tx without coupling to pool internals.
@@ -21,7 +23,7 @@ type Querier interface {
 }
 
 // PGStore persists pricing plans and subscriptions in PostgreSQL `billing_plans`
-// and `user_subscriptions`.
+// and `user_subscriptions` under transaction-local FORCE RLS context.
 type PGStore struct {
 	db Querier
 
@@ -39,41 +41,87 @@ func NewPGStore(db Querier) *PGStore {
 	}
 }
 
+func (p *PGStore) withScoped(ctx context.Context, gucs map[string]string, fn func(q Querier) error) error {
+	if p == nil || p.db == nil {
+		return errors.New("billing: pg store db is nil")
+	}
+	if pool, ok := p.db.(*pgxpool.Pool); ok {
+		return db.WithScopedGUCs(ctx, pool, gucs, func(tx pgx.Tx) error {
+			return fn(tx)
+		})
+	}
+	return fn(p.db)
+}
+
+func (p *PGStore) withTenant(ctx context.Context, userID, orgID string, isAdmin bool, fn func(q Querier) error) error {
+	if p == nil || p.db == nil {
+		return errors.New("billing: pg store db is nil")
+	}
+	if pool, ok := p.db.(*pgxpool.Pool); ok {
+		return db.WithTenantContext(ctx, pool, userID, orgID, isAdmin, func(tx pgx.Tx) error {
+			return fn(tx)
+		})
+	}
+	return fn(p.db)
+}
+
+type planLimitsMeta struct {
+	AnnualStripeID   string   `json:"annual_stripe_id,omitempty"`
+	MonthlyCredits   *int     `json:"monthly_credits,omitempty"`
+	MonthlyBudgetUSD *float64 `json:"monthly_budget_usd,omitempty"`
+	MaxGalaxies      *int     `json:"max_galaxies,omitempty"`
+	MaxLobbyPlayers  *int     `json:"max_lobby_players,omitempty"`
+	Recurring        *bool    `json:"recurring,omitempty"`
+	Metered          *bool    `json:"metered,omitempty"`
+	IsSystem         *bool    `json:"is_system,omitempty"`
+}
+
+func defaultPlanByID(id string) (Plan, bool) {
+	for _, d := range DefaultPlans(time.Now().UTC()) {
+		if d.ID == id {
+			return d, true
+		}
+	}
+	return Plan{}, false
+}
+
 // ListPlans queries `billing_plans` ordered by sort_order, id.
 func (p *PGStore) ListPlans(ctx context.Context, includeInactive bool) ([]Plan, error) {
-	if p == nil || p.db == nil {
-		return nil, errors.New("billing: pg store db is nil")
+	gucs := map[string]string{"app.public_catalog_read": "true"}
+	if includeInactive {
+		gucs["app.is_admin"] = "true"
 	}
-	rows, err := p.db.Query(ctx, `
-		SELECT
-			id, name, tagline, COALESCE(badge, ''),
-			monthly_price_usd::float8, COALESCE(annual_price_usd, 0)::float8,
-			COALESCE(stripe_price_id, ''), COALESCE(annual_stripe_id, ''),
-			COALESCE(monthly_credits, 0), COALESCE(monthly_budget_usd, 0)::float8,
-			COALESCE(max_galaxies, 1), COALESCE(max_lobby_players, 1),
-			COALESCE(recurring, false), COALESCE(metered, false),
-			COALESCE(features_json, '[]'::jsonb),
-			COALESCE(sort_order, 0), COALESCE(is_system, false),
-			active, COALESCE(archived, false),
-			COALESCE(updated_by, ''), updated_at
-		FROM billing_plans
-		WHERE ($1 OR (active = true AND COALESCE(archived, false) = false))
-		ORDER BY sort_order ASC, id ASC
-	`, includeInactive)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
 	var out []Plan
-	for rows.Next() {
-		plan, err := scanPlanRow(rows)
+	err := p.withScoped(ctx, gucs, func(q Querier) error {
+		rows, err := q.Query(ctx, `
+			SELECT
+				id, name, tagline, COALESCE(badge, ''),
+				monthly_price_usd::float8, COALESCE(annual_price_usd, 0)::float8,
+				COALESCE(stripe_price_id, ''),
+				COALESCE(features_json, '[]'::jsonb),
+				COALESCE(limits_json, '{}'::jsonb),
+				COALESCE(sort_order, 0),
+				active, COALESCE(archived, false),
+				COALESCE(updated_by, ''), updated_at
+			FROM billing_plans
+			WHERE ($1 OR (active = true AND COALESCE(archived, false) = false))
+			ORDER BY sort_order ASC, id ASC
+		`, includeInactive)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		out = append(out, plan)
-	}
-	if err := rows.Err(); err != nil {
+		defer rows.Close()
+
+		for rows.Next() {
+			plan, err := scanPlanRow(rows)
+			if err != nil {
+				return err
+			}
+			out = append(out, plan)
+		}
+		return rows.Err()
+	})
+	if err != nil {
 		return nil, err
 	}
 	if len(out) == 0 && !includeInactive {
@@ -84,57 +132,75 @@ func (p *PGStore) ListPlans(ctx context.Context, includeInactive bool) ([]Plan, 
 
 // GetPlan fetches a single row from `billing_plans` by ID.
 func (p *PGStore) GetPlan(ctx context.Context, planID string) (Plan, bool, error) {
-	if p == nil || p.db == nil {
-		return Plan{}, false, errors.New("billing: pg store db is nil")
-	}
 	id := strings.ToLower(strings.TrimSpace(planID))
-	row := p.db.QueryRow(ctx, `
-		SELECT
-			id, name, tagline, COALESCE(badge, ''),
-			monthly_price_usd::float8, COALESCE(annual_price_usd, 0)::float8,
-			COALESCE(stripe_price_id, ''), COALESCE(annual_stripe_id, ''),
-			COALESCE(monthly_credits, 0), COALESCE(monthly_budget_usd, 0)::float8,
-			COALESCE(max_galaxies, 1), COALESCE(max_lobby_players, 1),
-			COALESCE(recurring, false), COALESCE(metered, false),
-			COALESCE(features_json, '[]'::jsonb),
-			COALESCE(sort_order, 0), COALESCE(is_system, false),
-			active, COALESCE(archived, false),
-			COALESCE(updated_by, ''), updated_at
-		FROM billing_plans
-		WHERE id = $1
-	`, id)
-	plan, err := scanPlanRow(row)
-	if err != nil {
+	var out Plan
+	var found bool
+	err := p.withScoped(ctx, map[string]string{"app.public_catalog_read": "true"}, func(q Querier) error {
+		row := q.QueryRow(ctx, `
+			SELECT
+				id, name, tagline, COALESCE(badge, ''),
+				monthly_price_usd::float8, COALESCE(annual_price_usd, 0)::float8,
+				COALESCE(stripe_price_id, ''),
+				COALESCE(features_json, '[]'::jsonb),
+				COALESCE(limits_json, '{}'::jsonb),
+				COALESCE(sort_order, 0),
+				active, COALESCE(archived, false),
+				COALESCE(updated_by, ''), updated_at
+			FROM billing_plans
+			WHERE id = $1
+		`, id)
+		plan, err := scanPlanRow(row)
 		if errors.Is(err, pgx.ErrNoRows) {
-			for _, d := range DefaultPlans(time.Now().UTC()) {
-				if d.ID == id {
-					return d, true, nil
-				}
-			}
-			return Plan{}, false, nil
+			return nil
 		}
+		if err != nil {
+			return err
+		}
+		out = plan
+		found = true
+		return nil
+	})
+	if err != nil {
 		return Plan{}, false, err
 	}
-	return plan, true, nil
+	if !found {
+		if d, ok := defaultPlanByID(id); ok {
+			return d, true, nil
+		}
+		return Plan{}, false, nil
+	}
+	return out, true, nil
 }
 
 func scanPlanRow(row pgx.Row) (Plan, error) {
 	var pl Plan
-	var featuresRaw []byte
+	var featuresRaw, limitsRaw []byte
 	err := row.Scan(
 		&pl.ID, &pl.Name, &pl.Tagline, &pl.Badge,
 		&pl.MonthlyPriceUSD, &pl.AnnualPriceUSD,
-		&pl.StripePriceID, &pl.AnnualStripeID,
-		&pl.MonthlyCredits, &pl.MonthlyBudgetUSD,
-		&pl.MaxGalaxies, &pl.MaxLobbyPlayers,
-		&pl.Recurring, &pl.Metered,
+		&pl.StripePriceID,
 		&featuresRaw,
-		&pl.SortOrder, &pl.IsSystem,
+		&limitsRaw,
+		&pl.SortOrder,
 		&pl.Active, &pl.Archived,
 		&pl.UpdatedBy, &pl.UpdatedAt,
 	)
 	if err != nil {
 		return Plan{}, err
+	}
+	if def, ok := defaultPlanByID(pl.ID); ok {
+		pl.AnnualStripeID = def.AnnualStripeID
+		pl.MonthlyCredits = def.MonthlyCredits
+		pl.MonthlyBudgetUSD = def.MonthlyBudgetUSD
+		pl.MaxGalaxies = def.MaxGalaxies
+		pl.MaxLobbyPlayers = def.MaxLobbyPlayers
+		pl.Recurring = def.Recurring
+		pl.Metered = def.Metered
+		pl.IsSystem = def.IsSystem
+	} else {
+		pl.MaxGalaxies = 1
+		pl.MaxLobbyPlayers = 1
+		pl.Recurring = pl.MonthlyPriceUSD > 0
 	}
 	if len(featuresRaw) > 0 {
 		_ = json.Unmarshal(featuresRaw, &pl.Features)
@@ -142,14 +208,40 @@ func scanPlanRow(row pgx.Row) (Plan, error) {
 	if pl.Features == nil {
 		pl.Features = []string{}
 	}
+	if len(limitsRaw) > 0 {
+		var meta planLimitsMeta
+		if json.Unmarshal(limitsRaw, &meta) == nil {
+			if meta.AnnualStripeID != "" {
+				pl.AnnualStripeID = meta.AnnualStripeID
+			}
+			if meta.MonthlyCredits != nil {
+				pl.MonthlyCredits = *meta.MonthlyCredits
+			}
+			if meta.MonthlyBudgetUSD != nil {
+				pl.MonthlyBudgetUSD = *meta.MonthlyBudgetUSD
+			}
+			if meta.MaxGalaxies != nil {
+				pl.MaxGalaxies = *meta.MaxGalaxies
+			}
+			if meta.MaxLobbyPlayers != nil {
+				pl.MaxLobbyPlayers = *meta.MaxLobbyPlayers
+			}
+			if meta.Recurring != nil {
+				pl.Recurring = *meta.Recurring
+			}
+			if meta.Metered != nil {
+				pl.Metered = *meta.Metered
+			}
+			if meta.IsSystem != nil {
+				pl.IsSystem = *meta.IsSystem
+			}
+		}
+	}
 	return pl, nil
 }
 
 // UpsertPlan writes or updates a Plan row in `billing_plans`.
 func (p *PGStore) UpsertPlan(ctx context.Context, plan Plan) (Plan, error) {
-	if p == nil || p.db == nil {
-		return Plan{}, errors.New("billing: pg store db is nil")
-	}
 	if plan.UpdatedAt.IsZero() {
 		plan.UpdatedAt = time.Now().UTC()
 	}
@@ -157,45 +249,52 @@ func (p *PGStore) UpsertPlan(ctx context.Context, plan Plan) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	_, err = p.db.Exec(ctx, `
-		INSERT INTO billing_plans (
-			id, name, tagline, badge, monthly_price_usd, annual_price_usd,
-			stripe_price_id, annual_stripe_id, monthly_credits, monthly_budget_usd,
-			max_galaxies, max_lobby_players, recurring, metered, features_json,
-			sort_order, is_system, active, archived, updated_by, updated_at
+	limitsBytes, err := json.Marshal(map[string]any{
+		"annual_stripe_id":   plan.AnnualStripeID,
+		"monthly_credits":    plan.MonthlyCredits,
+		"monthly_budget_usd": plan.MonthlyBudgetUSD,
+		"max_galaxies":       plan.MaxGalaxies,
+		"max_lobby_players":  plan.MaxLobbyPlayers,
+		"recurring":          plan.Recurring,
+		"metered":            plan.Metered,
+		"is_system":          plan.IsSystem,
+	})
+	if err != nil {
+		return Plan{}, err
+	}
+	err = p.withTenant(ctx, "", "", true, func(q Querier) error {
+		_, err := q.Exec(ctx, `
+			INSERT INTO billing_plans (
+				id, name, tagline, badge, monthly_price_usd, annual_price_usd,
+				stripe_price_id, features_json, limits_json,
+				sort_order, active, archived, updated_by, updated_at
+			)
+			VALUES (
+				$1, $2, $3, $4, $5, $6,
+				$7, $8::jsonb, $9::jsonb,
+				$10, $11, $12, $13, $14
+			)
+			ON CONFLICT (id) DO UPDATE SET
+				name              = EXCLUDED.name,
+				tagline           = EXCLUDED.tagline,
+				badge             = EXCLUDED.badge,
+				monthly_price_usd = EXCLUDED.monthly_price_usd,
+				annual_price_usd  = EXCLUDED.annual_price_usd,
+				stripe_price_id   = EXCLUDED.stripe_price_id,
+				features_json     = EXCLUDED.features_json,
+				limits_json       = EXCLUDED.limits_json,
+				sort_order        = EXCLUDED.sort_order,
+				active            = EXCLUDED.active,
+				archived          = EXCLUDED.archived,
+				updated_by        = EXCLUDED.updated_by,
+				updated_at        = EXCLUDED.updated_at
+		`,
+			plan.ID, plan.Name, plan.Tagline, plan.Badge, plan.MonthlyPriceUSD, plan.AnnualPriceUSD,
+			plan.StripePriceID, string(featBytes), string(limitsBytes),
+			plan.SortOrder, plan.Active, plan.Archived, plan.UpdatedBy, plan.UpdatedAt,
 		)
-		VALUES (
-			$1, $2, $3, $4, $5, $6,
-			$7, $8, $9, $10,
-			$11, $12, $13, $14, $15::jsonb,
-			$16, $17, $18, $19, $20, $21
-		)
-		ON CONFLICT (id) DO UPDATE SET
-			name               = EXCLUDED.name,
-			tagline            = EXCLUDED.tagline,
-			badge              = EXCLUDED.badge,
-			monthly_price_usd  = EXCLUDED.monthly_price_usd,
-			annual_price_usd   = EXCLUDED.annual_price_usd,
-			stripe_price_id    = EXCLUDED.stripe_price_id,
-			annual_stripe_id   = EXCLUDED.annual_stripe_id,
-			monthly_credits    = EXCLUDED.monthly_credits,
-			monthly_budget_usd = EXCLUDED.monthly_budget_usd,
-			max_galaxies       = EXCLUDED.max_galaxies,
-			max_lobby_players  = EXCLUDED.max_lobby_players,
-			recurring          = EXCLUDED.recurring,
-			metered            = EXCLUDED.metered,
-			features_json      = EXCLUDED.features_json,
-			sort_order         = EXCLUDED.sort_order,
-			active             = EXCLUDED.active,
-			archived           = EXCLUDED.archived,
-			updated_by         = EXCLUDED.updated_by,
-			updated_at         = EXCLUDED.updated_at
-	`,
-		plan.ID, plan.Name, plan.Tagline, plan.Badge, plan.MonthlyPriceUSD, plan.AnnualPriceUSD,
-		plan.StripePriceID, plan.AnnualStripeID, plan.MonthlyCredits, plan.MonthlyBudgetUSD,
-		plan.MaxGalaxies, plan.MaxLobbyPlayers, plan.Recurring, plan.Metered, string(featBytes),
-		plan.SortOrder, plan.IsSystem, plan.Active, plan.Archived, plan.UpdatedBy, plan.UpdatedAt,
-	)
+		return err
+	})
 	if err != nil {
 		return Plan{}, err
 	}
@@ -204,100 +303,120 @@ func (p *PGStore) UpsertPlan(ctx context.Context, plan Plan) (Plan, error) {
 
 // ArchivePlan marks a non-free plan archived in `billing_plans`.
 func (p *PGStore) ArchivePlan(ctx context.Context, planID, actor string) (bool, error) {
-	if p == nil || p.db == nil {
-		return false, errors.New("billing: pg store db is nil")
-	}
 	id := strings.ToLower(strings.TrimSpace(planID))
 	if id == TierFree {
 		return false, ErrSystemPlanProtected
 	}
-	tag, err := p.db.Exec(ctx, `
-		UPDATE billing_plans
-		SET active = false, archived = true, updated_by = $2, updated_at = $3
-		WHERE id = $1
-	`, id, strings.TrimSpace(actor), time.Now().UTC())
+	err := p.withTenant(ctx, "", "", true, func(q Querier) error {
+		tag, err := q.Exec(ctx, `
+			UPDATE billing_plans
+			SET active = false, archived = true, updated_by = $2, updated_at = $3
+			WHERE id = $1
+		`, id, strings.TrimSpace(actor), time.Now().UTC())
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrPlanNotFound
+		}
+		return nil
+	})
 	if err != nil {
 		return false, err
-	}
-	if tag.RowsAffected() == 0 {
-		return false, ErrPlanNotFound
 	}
 	return true, nil
 }
 
 // GetSubscription reads the latest subscription row from `user_subscriptions`.
 func (p *PGStore) GetSubscription(ctx context.Context, userID, orgID string) (UserSubscription, bool, error) {
-	if p == nil || p.db == nil {
-		return UserSubscription{}, false, errors.New("billing: pg store db is nil")
-	}
+	uid := strings.TrimSpace(userID)
+	oid := strings.TrimSpace(orgID)
 	var sub UserSubscription
-	err := p.db.QueryRow(ctx, `
-		SELECT
-			id, user_id, COALESCE(org_id, ''), plan_id, status,
-			COALESCE(billing_cycle, 'monthly'), COALESCE(provider, 'stripe'),
-			COALESCE(stripe_customer_id, ''), COALESCE(stripe_subscription_id, ''),
-			COALESCE(cancel_at_period_end, false), current_period_end, updated_at
-		FROM user_subscriptions
-		WHERE ($2 <> '' AND org_id = $2) OR ($1 <> '' AND user_id = $1)
-		ORDER BY updated_at DESC
-		LIMIT 1
-	`, strings.TrimSpace(userID), strings.TrimSpace(orgID)).Scan(
-		&sub.ID, &sub.UserID, &sub.OrgID, &sub.PlanID, &sub.Status,
-		&sub.BillingCycle, &sub.Provider,
-		&sub.StripeCustomerID, &sub.StripeSubscriptionID,
-		&sub.CancelAtPeriodEnd, &sub.CurrentPeriodEnd, &sub.UpdatedAt,
-	)
-	if err != nil {
+	var found bool
+	err := p.withTenant(ctx, uid, oid, uid == "" && oid == "", func(q Querier) error {
+		err := q.QueryRow(ctx, `
+			SELECT
+				id::text, user_id::text, COALESCE(org_id::text, ''), plan_id, status,
+				COALESCE(stripe_customer_id, ''), COALESCE(stripe_subscription_id, ''),
+				COALESCE(cancel_at_period_end, false), current_period_end, updated_at
+			FROM user_subscriptions
+			WHERE ($2 <> '' AND org_id::text = $2) OR ($1 <> '' AND user_id::text = $1)
+			ORDER BY updated_at DESC
+			LIMIT 1
+		`, uid, oid).Scan(
+			&sub.ID, &sub.UserID, &sub.OrgID, &sub.PlanID, &sub.Status,
+			&sub.StripeCustomerID, &sub.StripeSubscriptionID,
+			&sub.CancelAtPeriodEnd, &sub.CurrentPeriodEnd, &sub.UpdatedAt,
+		)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return UserSubscription{}, false, nil
+			return nil
 		}
-		return UserSubscription{}, false, err
-	}
-	return sub, true, nil
+		if err != nil {
+			return err
+		}
+		sub.BillingCycle = CycleMonthly
+		if sub.StripeSubscriptionID != "" {
+			sub.Provider = "stripe"
+		} else {
+			sub.Provider = "sandbox"
+		}
+		found = true
+		return nil
+	})
+	return sub, found, err
 }
 
 // UpsertSubscription inserts or updates a row in `user_subscriptions`.
 func (p *PGStore) UpsertSubscription(ctx context.Context, sub UserSubscription) (UserSubscription, error) {
-	if p == nil || p.db == nil {
-		return UserSubscription{}, errors.New("billing: pg store db is nil")
-	}
-	if sub.ID == "" {
-		sub.ID = "sub-" + uuid.NewString()
+	if _, err := uuid.Parse(sub.ID); err != nil {
+		sub.ID = uuid.NewString()
 	}
 	if sub.UpdatedAt.IsZero() {
 		sub.UpdatedAt = time.Now().UTC()
 	}
-	_, err := p.db.Exec(ctx, `
-		INSERT INTO user_subscriptions (
-			id, user_id, org_id, plan_id, status, billing_cycle, provider,
-			stripe_customer_id, stripe_subscription_id, cancel_at_period_end,
-			current_period_end, updated_at
+	uid := strings.TrimSpace(sub.UserID)
+	oid := strings.TrimSpace(sub.OrgID)
+	err := p.withTenant(ctx, uid, oid, uid == "", func(q Querier) error {
+		tag, err := q.Exec(ctx, `
+			UPDATE user_subscriptions SET
+				org_id                 = COALESCE(NULLIF($2, '')::uuid, org_id),
+				plan_id                = $3,
+				status                 = $4,
+				stripe_customer_id     = CASE WHEN $5 <> '' THEN $5 ELSE stripe_customer_id END,
+				stripe_subscription_id = CASE WHEN $6 <> '' THEN $6 ELSE stripe_subscription_id END,
+				cancel_at_period_end   = $7,
+				current_period_end     = COALESCE($8, current_period_end),
+				updated_at             = $9
+			WHERE user_id = $1::uuid
+		`, uid, oid, sub.PlanID, sub.Status, sub.StripeCustomerID, sub.StripeSubscriptionID,
+			sub.CancelAtPeriodEnd, sub.CurrentPeriodEnd, sub.UpdatedAt)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() > 0 {
+			return nil
+		}
+		_, err = q.Exec(ctx, `
+			INSERT INTO user_subscriptions (
+				id, user_id, org_id, plan_id, status,
+				stripe_customer_id, stripe_subscription_id, cancel_at_period_end,
+				current_period_end, updated_at
+			)
+			VALUES ($1::uuid, $2::uuid, NULLIF($3, '')::uuid, $4, $5, $6, $7, $8, $9, $10)
+		`,
+			sub.ID, uid, oid, sub.PlanID, sub.Status,
+			sub.StripeCustomerID, sub.StripeSubscriptionID,
+			sub.CancelAtPeriodEnd, sub.CurrentPeriodEnd, sub.UpdatedAt,
 		)
-		VALUES ($1, $2, NULLIF($3, ''), $4, $5, $6, $7, $8, $9, $10, $11, $12)
-		ON CONFLICT (user_id) DO UPDATE SET
-			org_id                 = COALESCE(EXCLUDED.org_id, user_subscriptions.org_id),
-			plan_id                = EXCLUDED.plan_id,
-			status                 = EXCLUDED.status,
-			billing_cycle          = EXCLUDED.billing_cycle,
-			provider               = EXCLUDED.provider,
-			stripe_customer_id     = CASE WHEN EXCLUDED.stripe_customer_id <> '' THEN EXCLUDED.stripe_customer_id ELSE user_subscriptions.stripe_customer_id END,
-			stripe_subscription_id = CASE WHEN EXCLUDED.stripe_subscription_id <> '' THEN EXCLUDED.stripe_subscription_id ELSE user_subscriptions.stripe_subscription_id END,
-			cancel_at_period_end   = EXCLUDED.cancel_at_period_end,
-			current_period_end     = COALESCE(EXCLUDED.current_period_end, user_subscriptions.current_period_end),
-			updated_at             = EXCLUDED.updated_at
-	`,
-		sub.ID, strings.TrimSpace(sub.UserID), strings.TrimSpace(sub.OrgID),
-		sub.PlanID, sub.Status, sub.BillingCycle, sub.Provider,
-		sub.StripeCustomerID, sub.StripeSubscriptionID,
-		sub.CancelAtPeriodEnd, sub.CurrentPeriodEnd, sub.UpdatedAt,
-	)
+		return err
+	})
 	if err != nil {
 		return UserSubscription{}, err
 	}
 	return sub, nil
 }
 
-// RecordWebhookEvent tracks processed Stripe webhook IDs in-process (and attempts optional DB dedup).
+// RecordWebhookEvent tracks processed Stripe webhook IDs in-process.
 func (p *PGStore) RecordWebhookEvent(_ context.Context, eventID, _ string) (bool, error) {
 	id := strings.TrimSpace(eventID)
 	if id == "" {

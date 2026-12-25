@@ -2,56 +2,43 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
-	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
+
+	"github.com/zookastro/backend-go/internal/config"
+	"github.com/zookastro/backend-go/internal/httpapi"
 )
-
-type healthResponse struct {
-	Status  string `json:"status"`
-	Service string `json:"service"`
-}
-
-func envOrDefault(key, fallback string) string {
-	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
-		return v
-	}
-	return fallback
-}
-
-func newMux() *http.ServeMux {
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.WriteHeader(http.StatusOK)
-		_ = json.NewEncoder(w).Encode(healthResponse{
-			Status:  "ok",
-			Service: "zookastro-backend",
-		})
-	})
-	return mux
-}
 
 func main() {
 	rootCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stopSignals()
 
-	port := envOrDefault("PORT", "8080")
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatalf("[zookastro-backend] configuration error: %v", err)
+	}
+
+	initCtx, cancelInit := context.WithTimeout(rootCtx, 30*time.Second)
+	apiSrv, err := httpapi.New(initCtx, cfg)
+	cancelInit()
+	if err != nil {
+		log.Fatalf("[zookastro-backend] initialization error: %v", err)
+	}
+	defer apiSrv.Close()
+
 	srv := &http.Server{
-		Addr:              ":" + port,
-		Handler:           newMux(),
+		Addr:              ":" + cfg.Port,
+		Handler:           apiSrv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
 	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("[zookastro-backend] listening on :%s", port)
+		log.Printf("[zookastro-backend] listening on :%s (env=%s)", cfg.Port, cfg.AppEnv)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}

@@ -2,7 +2,7 @@ package quota
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
 	"sort"
 	"strings"
 	"time"
@@ -91,9 +91,6 @@ func (m *MemoryStore) SummarizeAISpend(_ context.Context, since time.Time, days 
 
 // RecordDirectUsage appends an AI token/cost telemetry row to PostgreSQL `quota_usage_ledger`.
 func (p *PGStore) RecordDirectUsage(ctx context.Context, rec contracts.AIUsageRecord) error {
-	if p == nil || p.db == nil {
-		return errors.New("quota: pg store db is nil")
-	}
 	subj := strings.TrimSpace(rec.SubjectID)
 	if subj == "" {
 		subj = strings.TrimSpace(rec.OrgID)
@@ -109,95 +106,130 @@ func (p *PGStore) RecordDirectUsage(ctx context.Context, rec contracts.AIUsageRe
 		ts = time.Now().UTC()
 	}
 	id := uuid.NewString()
-	_, err := p.db.Exec(ctx, `
-		INSERT INTO quota_usage_ledger (
-			id, subject_id, org_id, user_id, idempotency_key, entry_type, status,
-			operation, provider, model, units_delta, usd_delta,
-			input_tokens, output_tokens, created_at, updated_at
-		)
-		VALUES ($1, $2, $3, $4, $1, 'usage', 'committed', $5, $6, $7, 0, $8, $9, $10, $11, $11)
-	`, id, subj, strings.TrimSpace(rec.OrgID), strings.TrimSpace(rec.UserID),
-		strings.TrimSpace(rec.Operation), strings.TrimSpace(rec.Provider),
-		strings.TrimSpace(rec.Model), round4(rec.CostUSD), rec.InputTokens, rec.OutputTokens, ts)
-	return err
+	return p.withRLS(ctx, rec.UserID, rec.OrgID, true, func(q queryRunner) error {
+		uid, oid, err := resolveLedgerUserAndOrg(ctx, q, subj, rec.UserID, rec.OrgID)
+		if err != nil {
+			return err
+		}
+		metaBytes, _ := json.Marshal(ledgerMeta{
+			SubjectID:      subj,
+			IdempotencyKey: id,
+			Provider:       strings.TrimSpace(rec.Provider),
+			Model:          strings.TrimSpace(rec.Model),
+			InputTokens:    rec.InputTokens,
+			OutputTokens:   rec.OutputTokens,
+		})
+		_, err = q.Exec(ctx, `
+			INSERT INTO quota_usage_ledger (
+				id, user_id, org_id, resource_type, operation, units, cost_usd,
+				status, request_id, metadata_json, created_at, updated_at
+			)
+			VALUES ($1::uuid, $2::uuid, NULLIF($3, '')::uuid, 'usage', $4, 0, $5, 'committed', $1, $6::jsonb, $7, $7)
+		`, id, uid, oid, strings.TrimSpace(rec.Operation), round4(rec.CostUSD), string(metaBytes), ts)
+		return err
+	})
 }
 
 // ListLedger fetches recent `quota_usage_ledger` rows ordered newest first.
 func (p *PGStore) ListLedger(ctx context.Context, subjectID string, limit int) ([]LedgerEntry, error) {
-	if p == nil || p.db == nil {
-		return nil, errors.New("quota: pg store db is nil")
-	}
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := p.db.Query(ctx, `
-		SELECT
-			id, subject_id, COALESCE(org_id, ''), COALESCE(user_id, ''),
-			COALESCE(reservation_id, ''), COALESCE(idempotency_key, ''),
-			entry_type, status, operation, COALESCE(provider, ''), COALESCE(model, ''),
-			units_delta, usd_delta::float8, COALESCE(input_tokens, 0), COALESCE(output_tokens, 0),
-			COALESCE(reason, ''), created_at, updated_at
-		FROM quota_usage_ledger
-		WHERE ($1 = '' OR subject_id = $1)
-		ORDER BY created_at DESC
-		LIMIT $2
-	`, strings.TrimSpace(subjectID), limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
+	subj := strings.TrimSpace(subjectID)
 	var out []LedgerEntry
-	for rows.Next() {
-		var e LedgerEntry
-		if err := rows.Scan(
-			&e.ID, &e.SubjectID, &e.OrgID, &e.UserID,
-			&e.ReservationID, &e.IdempotencyKey,
-			&e.EntryType, &e.Status, &e.Operation, &e.Provider, &e.Model,
-			&e.UnitsDelta, &e.USDDelta, &e.InputTokens, &e.OutputTokens,
-			&e.Reason, &e.CreatedAt, &e.UpdatedAt,
-		); err != nil {
-			return nil, err
+	err := p.withRLS(ctx, subj, "", true, func(q queryRunner) error {
+		rows, err := q.Query(ctx, `
+			SELECT
+				id::text, user_id::text, COALESCE(org_id::text, ''),
+				resource_type, status, operation, units, cost_usd::float8,
+				COALESCE(request_id, ''), COALESCE(metadata_json, '{}'::jsonb),
+				created_at, updated_at
+			FROM quota_usage_ledger
+			WHERE ($1 = '' OR COALESCE(metadata_json->>'subject_id', '') = $1 OR org_id::text = $1 OR user_id::text = $1)
+			ORDER BY created_at DESC
+			LIMIT $2
+		`, subj, limit)
+		if err != nil {
+			return err
 		}
-		out = append(out, e)
-	}
-	return out, rows.Err()
+		defer rows.Close()
+
+		for rows.Next() {
+			var e LedgerEntry
+			var metaRaw []byte
+			if err := rows.Scan(
+				&e.ID, &e.UserID, &e.OrgID,
+				&e.EntryType, &e.Status, &e.Operation, &e.UnitsDelta, &e.USDDelta,
+				&e.IdempotencyKey, &metaRaw, &e.CreatedAt, &e.UpdatedAt,
+			); err != nil {
+				return err
+			}
+			var meta ledgerMeta
+			_ = json.Unmarshal(metaRaw, &meta)
+			e.SubjectID = meta.SubjectID
+			if e.SubjectID == "" {
+				e.SubjectID = e.UserID
+			}
+			e.ReservationID = meta.ReservationID
+			e.Provider = meta.Provider
+			e.Model = meta.Model
+			e.InputTokens = meta.InputTokens
+			e.OutputTokens = meta.OutputTokens
+			e.Reason = meta.Reason
+			if e.EntryType == EntryRefund {
+				e.UnitsDelta = -e.UnitsDelta
+				e.USDDelta = -e.USDDelta
+			}
+			out = append(out, e)
+		}
+		return rows.Err()
+	})
+	return out, err
 }
 
 // SummarizeAISpend aggregates committed AI spend from `quota_usage_ledger` since cutoff.
 func (p *PGStore) SummarizeAISpend(ctx context.Context, since time.Time, days int) (contracts.AISpendReport, error) {
-	if p == nil || p.db == nil {
-		return contracts.AISpendReport{}, errors.New("quota: pg store db is nil")
-	}
-	rows, err := p.db.Query(ctx, `
-		SELECT
-			id, subject_id, COALESCE(org_id, ''), COALESCE(user_id, ''),
-			entry_type, status, operation, COALESCE(provider, ''), COALESCE(model, ''),
-			units_delta, usd_delta::float8, COALESCE(input_tokens, 0), COALESCE(output_tokens, 0),
-			created_at
-		FROM quota_usage_ledger
-		WHERE entry_type IN ('commit', 'usage')
-		  AND created_at >= $1
-	`, since)
-	if err != nil {
-		return contracts.AISpendReport{}, err
-	}
-	defer rows.Close()
-
 	var entries []LedgerEntry
-	for rows.Next() {
-		var e LedgerEntry
-		if err := rows.Scan(
-			&e.ID, &e.SubjectID, &e.OrgID, &e.UserID,
-			&e.EntryType, &e.Status, &e.Operation, &e.Provider, &e.Model,
-			&e.UnitsDelta, &e.USDDelta, &e.InputTokens, &e.OutputTokens,
-			&e.CreatedAt,
-		); err != nil {
-			return contracts.AISpendReport{}, err
+	err := p.withRLS(ctx, "", "", true, func(q queryRunner) error {
+		rows, err := q.Query(ctx, `
+			SELECT
+				id::text, user_id::text, COALESCE(org_id::text, ''),
+				resource_type, status, operation, units, cost_usd::float8,
+				COALESCE(metadata_json, '{}'::jsonb), created_at
+			FROM quota_usage_ledger
+			WHERE resource_type IN ('commit', 'usage')
+			  AND created_at >= $1
+		`, since)
+		if err != nil {
+			return err
 		}
-		entries = append(entries, e)
-	}
-	if err := rows.Err(); err != nil {
+		defer rows.Close()
+
+		for rows.Next() {
+			var e LedgerEntry
+			var metaRaw []byte
+			if err := rows.Scan(
+				&e.ID, &e.UserID, &e.OrgID,
+				&e.EntryType, &e.Status, &e.Operation, &e.UnitsDelta, &e.USDDelta,
+				&metaRaw, &e.CreatedAt,
+			); err != nil {
+				return err
+			}
+			var meta ledgerMeta
+			_ = json.Unmarshal(metaRaw, &meta)
+			e.SubjectID = meta.SubjectID
+			if e.SubjectID == "" {
+				e.SubjectID = e.UserID
+			}
+			e.Provider = meta.Provider
+			e.Model = meta.Model
+			e.InputTokens = meta.InputTokens
+			e.OutputTokens = meta.OutputTokens
+			entries = append(entries, e)
+		}
+		return rows.Err()
+	})
+	if err != nil {
 		return contracts.AISpendReport{}, err
 	}
 	p.mu.RLock()
