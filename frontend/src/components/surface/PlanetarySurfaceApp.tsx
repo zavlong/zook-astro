@@ -5,14 +5,14 @@ import {
   Shuffle,
   ChevronDown,
 } from 'lucide-react';
-import {
+import type {
   RealisticPlanetBody,
   RealisticPlanetaryZone,
   RealisticPlanetOrBelt,
-  runRealisticGenerator,
-} from '../../core/generation/realisticStarGen';
+} from '../../core/data/starSystemData';
+import { stargenApi } from '../../core/api/stargenApi';
 import { RealisticMoon, RealisticStarNode } from '../../types/astrophysics';
-import type { ColonyDesignation } from '../../core/generation/empireGen';
+import type { ColonyDesignation } from '../../core/data/empireData';
 import { PlanetarySurfaceExplorer } from '../stargen/surface/PlanetarySurfaceExplorer';
 
 export interface PlanetarySurfaceTarget {
@@ -33,40 +33,54 @@ export const PlanetarySurfaceApp: React.FC<PlanetarySurfaceAppProps> = ({
   initialTarget,
   onBackToStarGen,
 }) => {
-  // Fallback procedural system if opened directly
-  const defaultSystem = useMemo(() => {
-    return runRealisticGenerator({
-      sysMass: 1.0,
-      age: 4.6,
-      feh: 0.0,
-      id: 'surface_default_sol',
-      name: 'Sol System',
-      forcedMult: 'auto',
-    });
-  }, []);
-
-  const [currentTarget, setCurrentTarget] = useState<PlanetarySurfaceTarget>(() => {
-    if (initialTarget) return initialTarget;
-    const defaultZone = defaultSystem.zones[0];
-    const defaultPlanet =
-      (defaultZone.bodies.find((b: RealisticPlanetOrBelt) => b.kind === 'planet') as RealisticPlanetBody) ||
-      (defaultZone.bodies[0] as RealisticPlanetBody);
-    return {
-      planet: defaultPlanet,
-      moon: null,
-      zone: defaultZone,
-      stars: defaultSystem.hierarchy.stars,
-    };
-  });
+  const [currentTarget, setCurrentTarget] = useState<PlanetarySurfaceTarget | null>(
+    initialTarget ?? null
+  );
+  const [isLoadingWorld, setIsLoadingWorld] = useState<boolean>(!initialTarget);
 
   useEffect(() => {
     if (initialTarget) {
       setCurrentTarget(initialTarget);
+      setIsLoadingWorld(false);
+      return;
     }
+    let cancelled = false;
+    setIsLoadingWorld(true);
+    stargenApi
+      .fetchSystemCached({
+        sysMass: 1.0,
+        age: 4.6,
+        feh: 0.0,
+        id: 'surface_default_sol',
+        name: 'Sol System',
+        forcedMult: 'auto',
+      })
+      .then((defaultSystem) => {
+        if (cancelled) return;
+        const defaultZone = defaultSystem.zones[0];
+        const defaultPlanet =
+          (defaultZone?.bodies.find((b: RealisticPlanetOrBelt) => b.kind === 'planet') as RealisticPlanetBody) ||
+          (defaultZone?.bodies[0] as RealisticPlanetBody);
+        if (defaultZone && defaultPlanet) {
+          setCurrentTarget({
+            planet: defaultPlanet,
+            moon: null,
+            zone: defaultZone,
+            stars: defaultSystem.hierarchy.stars,
+          });
+        }
+        setIsLoadingWorld(false);
+      })
+      .catch(() => {
+        if (!cancelled) setIsLoadingWorld(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [initialTarget]);
 
-  // Extract all planets and moons from the current zone for quick switching
   const availableBodies = useMemo(() => {
+    if (!currentTarget) return [];
     const list: Array<{
       label: string;
       planet: RealisticPlanetBody;
@@ -91,30 +105,47 @@ export const PlanetarySurfaceApp: React.FC<PlanetarySurfaceAppProps> = ({
     });
 
     return list;
-  }, [currentTarget.zone]);
+  }, [currentTarget]);
 
-  const handleRandomExoplanet = () => {
+  const handleRandomExoplanet = async () => {
     const randomMass = +(0.3 + Math.random() * 1.8).toFixed(2);
     const randomAge = +(1.0 + Math.random() * 8.0).toFixed(1);
     const randomFeh = +(-0.4 + Math.random() * 0.8).toFixed(2);
     const randSeed = `exo_${Math.floor(Math.random() * 999999)}`;
-    const sys = runRealisticGenerator({
-      sysMass: randomMass,
-      age: randomAge,
-      feh: randomFeh,
-      id: randSeed,
-      name: 'Exoplanetary System',
-      forcedMult: 'auto',
-    });
-    const z = sys.zones[0];
-    const p = (z.bodies.find((b: RealisticPlanetOrBelt) => b.kind === 'planet') as RealisticPlanetBody) || (z.bodies[0] as RealisticPlanetBody);
-    setCurrentTarget({
-      planet: p,
-      moon: null,
-      zone: z,
-      stars: sys.hierarchy.stars,
-    });
+    setIsLoadingWorld(true);
+    try {
+      const sys = await stargenApi.generateSystem({
+        sysMass: randomMass,
+        age: randomAge,
+        feh: randomFeh,
+        id: randSeed,
+        name: 'Exoplanetary System',
+        forcedMult: 'auto',
+      });
+      const z = sys.zones[0];
+      const p =
+        (z?.bodies.find((b: RealisticPlanetOrBelt) => b.kind === 'planet') as RealisticPlanetBody) ||
+        (z?.bodies[0] as RealisticPlanetBody);
+      if (z && p) {
+        setCurrentTarget({
+          planet: p,
+          moon: null,
+          zone: z,
+          stars: sys.hierarchy.stars,
+        });
+      }
+    } finally {
+      setIsLoadingWorld(false);
+    }
   };
+
+  if (!currentTarget) {
+    return (
+      <div className="w-full h-full min-h-screen bg-[#070b13] text-slate-300 flex items-center justify-center font-mono text-xs">
+        {isLoadingWorld ? 'Synthesizing planetary world via Go engine...' : 'No world selected.'}
+      </div>
+    );
+  }
 
   const activeTitle = currentTarget.moon
     ? `Moon ${currentTarget.moon.name} (${currentTarget.moon.moonClass})`
@@ -168,18 +199,22 @@ export const PlanetarySurfaceApp: React.FC<PlanetarySurfaceAppProps> = ({
                     : currentTarget.planet.planetClass
                 }
                 onChange={(e) => {
-                  const selected = availableBodies.find((b: { planet: RealisticPlanetBody; moon?: RealisticMoon | null }) => {
+                  const selected = availableBodies.find((b) => {
                     const id = b.moon
                       ? `${b.planet.planetClass}_${b.moon.name}`
                       : b.planet.planetClass;
                     return id === e.target.value;
                   });
                   if (selected) {
-                    setCurrentTarget((prev) => ({
-                      ...prev,
-                      planet: selected.planet,
-                      moon: selected.moon,
-                    }));
+                    setCurrentTarget((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            planet: selected.planet,
+                            moon: selected.moon,
+                          }
+                        : prev
+                    );
                   }
                 }}
                 className="appearance-none bg-slate-900 border border-slate-700 text-slate-200 text-xs rounded-lg px-3 py-1.5 pr-8 cursor-pointer hover:border-slate-600 focus:outline-none focus:border-cyan-500"
@@ -201,12 +236,13 @@ export const PlanetarySurfaceApp: React.FC<PlanetarySurfaceAppProps> = ({
 
           <button
             type="button"
-            onClick={handleRandomExoplanet}
-            className="px-2.5 py-1.5 rounded-lg bg-indigo-950 hover:bg-indigo-900 border border-indigo-700 text-indigo-200 text-xs flex items-center gap-1.5 transition cursor-pointer"
+            onClick={() => void handleRandomExoplanet()}
+            disabled={isLoadingWorld}
+            className="px-2.5 py-1.5 rounded-lg bg-indigo-950 hover:bg-indigo-900 border border-indigo-700 text-indigo-200 text-xs flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
             title="Generate Random Exoplanet Surface"
           >
             <Shuffle className="w-3.5 h-3.5 text-indigo-400" />
-            <span>Random World</span>
+            <span>{isLoadingWorld ? 'Rolling...' : 'Random World'}</span>
           </button>
         </div>
       </header>

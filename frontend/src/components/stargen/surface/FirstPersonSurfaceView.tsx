@@ -12,7 +12,7 @@ import {
   Sprout,
   Maximize2,
 } from 'lucide-react';
-import { RealisticPlanetBody } from '../../../core/generation/realisticStarGen';
+import { RealisticPlanetBody } from '../../../core/data/starSystemData';
 import { RealisticMoon } from '../../../types/astrophysics';
 import {
   PlanetarySurfaceModel,

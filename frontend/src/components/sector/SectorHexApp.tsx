@@ -17,28 +17,30 @@ import {
   SectorHexGridData,
   SectorHexSystem,
   DEFAULT_SECTOR_CONFIG,
-  generateSectorHexGrid,
+} from '../../core/data/sectorData';
+import {
   isBlackHoleStar,
   isSupermassiveBlackHole,
+  formatHexCoord,
+  recomputeSectorStats,
+  recomputeSectorIntegratedColor,
+  deriveSectorSystemPropsFromSysResult,
+} from '../../core/data/sectorHelpers';
+import {
   checkSystemMatchesFilters,
   computeSystemFilterTraits,
   type SectorFilterCategory,
   type LifeFilterLogic,
   type MassFilterBracket,
-  generateProceduralHyperlanes,
-  formatHexCoord,
-  recomputeSectorStats,
-  recomputeSectorIntegratedColor,
-  deriveSectorSystemPropsFromSysResult,
-} from '../../core/generation/sectorHex';
-import { runRealisticGenerator, RealisticStarSystemResult } from '../../core/generation/realisticStarGen';
+} from '../../core/generation/sectorFilters';
+import type { RealisticStarSystemResult, StarGenParams } from '../../core/data/starSystemData';
 import { SystemEditorModal } from './SystemEditorModal';
 import {
   getProceduralStarSpriteDataUrl,
   getStarAssetPath,
   type StarAssetDescriptor,
 } from '../../core/rendering/starPortraitRenderer';
-import { GenerationLoadingOverlay, yieldToMainThread } from '../ui/GenerationLoadingOverlay';
+import { GenerationLoadingOverlay } from '../ui/GenerationLoadingOverlay';
 import {
   SectorEmpire,
   buildSystemColonyMap,
@@ -47,15 +49,17 @@ import {
   loadLastSectorConfig,
   saveLastSectorConfig,
   importEmpiresFromJSON,
-} from '../../core/generation/empireGen';
+} from '../../core/data/empireSession';
 import { downloadEmpiresBackup } from '../../core/api/exportHelpers';
-import { autoGenerateCivilizationsForSector } from '../../core/generation/autoCivilizationGen';
 import { SpawnEmpireModal } from './SpawnEmpireModal';
 import { SectorExportImportModal } from './SectorExportImportModal';
 import { type ParsedSectorImportResult } from '../../core/api/architectApi';
 import { empiresApi, type EmpireExportBackup } from '../../core/api/empiresApi';
+import { galaxiesApi } from '../../core/api/galaxiesApi';
+import { sectorsApi } from '../../core/api/sectorsApi';
+import { stargenApi } from '../../core/api/stargenApi';
 import { createGalaxyRealtimeClient } from '../../core/api/realtimeClient';
-import { StarGenParams } from '../../core/generation/realisticStarGen';
+import type { GalaxyGridData } from '../../core/data/galaxyData';
 import { universeCache } from '../../core/storage/universeCache';
 import {
   SectorTopToolbar,
@@ -70,7 +74,6 @@ import {
   SectorSystemInspector,
   getBiosphereDisplay,
 } from './panels/SectorSystemInspector';
-import { generateGalaxyGrid } from '../../core/generation/galaxyGen';
 import {
   resolveAdjacentSectors,
   generateAdjacentSectors3D,
@@ -266,7 +269,7 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
     };
   });
 
-  // Asynchronous sector synthesis with main-thread yield so the loading screen paints smoothly
+  // Sector synthesis via Go `/api/sectors/generate`
   useEffect(() => {
     const cached = universeCache.getCachedSector(sectorCacheKey);
     if (cached && doesCachedSectorMatchConfig(cached, config)) {
@@ -279,18 +282,19 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
     let cancelled = false;
     setIsGeneratingSector(true);
 
-    (async () => {
-      await yieldToMainThread();
-      if (cancelled) return;
-      const fresh = generateSectorHexGrid(config);
-      if (!cancelled) {
+    sectorsApi
+      .fetchSectorCached(config)
+      .then((fresh) => {
+        if (cancelled) return;
         universeCache.cacheLoadedSector(sectorCacheKey, fresh);
         setIsFromCache(false);
         setGridData(fresh);
         setIsGeneratingSector(false);
         setCachedSystemCount((c) => c + 1);
-      }
-    })();
+      })
+      .catch(() => {
+        if (!cancelled) setIsGeneratingSector(false);
+      });
 
     return () => {
       cancelled = true;
@@ -434,10 +438,32 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
   );
 
   // Adjacent neighboring galaxy sectors (faded context around the active sector)
-  const activeGalaxyData = useMemo(
-    () => generateGalaxyGrid(universeCache.getActiveGalaxyConfig()),
-    [config.coord, config.seed]
-  );
+  const activeGalCfg = useMemo(() => universeCache.getActiveGalaxyConfig(), [config.coord, config.seed]);
+  const [activeGalaxyData, setActiveGalaxyData] = useState<GalaxyGridData>(() => ({
+    config: activeGalCfg,
+    sectors: [],
+    stats: {
+      totalSectors: activeGalCfg.columns * activeGalCfg.rows,
+      activeSectors: 0,
+      avgDensity: 0,
+      avgAge: 0,
+      avgMetallicity: 0,
+      totalEstimatedStars: 0,
+      nebulaCount: 0,
+    },
+  }));
+  useEffect(() => {
+    let cancelled = false;
+    galaxiesApi
+      .fetchGalaxyCached(activeGalCfg)
+      .then((res) => {
+        if (!cancelled) setActiveGalaxyData(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeGalCfg]);
 
   const adjacentSectors = useMemo(
     () =>
@@ -615,20 +641,30 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
 
     const loaded = loadEmpiresForSector(config.seed, config.columns, config.rows);
     if (!loaded.hasAutoSeeded && gridData.systems.length > 0) {
-      const generated = autoGenerateCivilizationsForSector(
-        gridData.systems,
-        gridData.hyperlanes,
-        config.seed
-      );
-      const nextActiveId = generated[0]?.id ?? null;
-      saveEmpiresForSector(config.seed, generated, nextActiveId, config.columns, config.rows, true);
-      setEmpires(generated);
-      setActiveEmpireId(nextActiveId);
+      let cancelled = false;
+      sectorsApi
+        .generateEmpires({
+          systems: gridData.systems,
+          hyperlanes: gridData.hyperlanes,
+          sectorSeed: config.seed,
+        })
+        .then((generated) => {
+          if (cancelled) return;
+          const nextActiveId = generated[0]?.id ?? null;
+          saveEmpiresForSector(config.seed, generated, nextActiveId, config.columns, config.rows, true);
+          setEmpires(generated);
+          setActiveEmpireId(nextActiveId);
+          loadedEmpireKeyRef.current = activeEmpireKey;
+        })
+        .catch(() => {});
+      return () => {
+        cancelled = true;
+      };
     } else {
       setEmpires(loaded.empires);
       setActiveEmpireId(loaded.activeEmpireId);
+      loadedEmpireKeyRef.current = activeEmpireKey;
     }
-    loadedEmpireKeyRef.current = activeEmpireKey;
   }, [
     isGeneratingSector,
     gridData,
@@ -1001,8 +1037,22 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
     });
   };
 
+  // Prefetch selected/hovered star system for instant drill-down into StarGen
+  useEffect(() => {
+    const target = hoveredSystem || selectedSystem;
+    if (!target) return;
+    void stargenApi.prefetchSystem({
+      sysMass: target.mass,
+      age: target.age,
+      feh: target.metallicity,
+      forcedMult: 'auto',
+      id: target.id,
+      name: target.name,
+    });
+  }, [hoveredSystem, selectedSystem]);
+
   const handlePlaceNewSystem = useCallback(
-    (col: number, row: number, mass?: number, name?: string) => {
+    async (col: number, row: number, mass?: number, name?: string) => {
       const padding = 60;
       const usableW = gridData.sectorWidth - padding * 2;
       const usableH = gridData.sectorHeight - padding * 2;
@@ -1015,7 +1065,7 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
       const cellSeedNum = Math.floor(Math.random() * 8999) + 1000;
       const systemId = `SYS-${coord}-${cellSeedNum.toString(16).toUpperCase()}`;
 
-      const sysResult = runRealisticGenerator({
+      const sysResult = await stargenApi.generateSystem({
         sysMass: mass || (config.density > 1.2 ? 1.5 : 1.0),
         age: config.meanAge,
         feh: config.metallicityMean,
@@ -1040,7 +1090,10 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
       );
 
       const newSystems = [...gridData.systems.filter((s) => s.coord !== coord), newSystem];
-      const newHyperlanes = generateProceduralHyperlanes(newSystems, gridData.hexVertices);
+      const laneRes = await sectorsApi
+        .recomputeSystem({ mode: 'hyperlanes', systems: newSystems, hexVertices: gridData.hexVertices })
+        .catch(() => null);
+      const newHyperlanes = laneRes?.hyperlanes ?? gridData.hyperlanes;
       const newStats = recomputeSectorStats(newSystems, config, newHyperlanes.length);
       const newColor = recomputeSectorIntegratedColor(newSystems, config.density);
 
@@ -1067,9 +1120,12 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
   );
 
   const handleDeleteSystem = useCallback(
-    (sysToDelete: SectorHexSystem) => {
+    async (sysToDelete: SectorHexSystem) => {
       const newSystems = gridData.systems.filter((s) => s.id !== sysToDelete.id);
-      const newHyperlanes = generateProceduralHyperlanes(newSystems, gridData.hexVertices);
+      const laneRes = await sectorsApi
+        .recomputeSystem({ mode: 'hyperlanes', systems: newSystems, hexVertices: gridData.hexVertices })
+        .catch(() => null);
+      const newHyperlanes = laneRes?.hyperlanes ?? gridData.hyperlanes;
       const newStats = recomputeSectorStats(newSystems, config, newHyperlanes.length);
       const newColor = recomputeSectorIntegratedColor(newSystems, config.density);
 
@@ -1096,7 +1152,7 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
   );
 
   const handleMoveSystem = useCallback(
-    (sysToMove: SectorHexSystem, targetCol: number, targetRow: number) => {
+    async (sysToMove: SectorHexSystem, targetCol: number, targetRow: number) => {
       const padding = 60;
       const usableW = gridData.sectorWidth - padding * 2;
       const usableH = gridData.sectorHeight - padding * 2;
@@ -1120,7 +1176,10 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
       };
 
       const newSystems = gridData.systems.map((s) => (s.id === sysToMove.id ? movedSystem : s));
-      const newHyperlanes = generateProceduralHyperlanes(newSystems, gridData.hexVertices);
+      const laneRes = await sectorsApi
+        .recomputeSystem({ mode: 'hyperlanes', systems: newSystems, hexVertices: gridData.hexVertices })
+        .catch(() => null);
+      const newHyperlanes = laneRes?.hyperlanes ?? gridData.hyperlanes;
       const newStats = recomputeSectorStats(newSystems, config, newHyperlanes.length);
 
       const updatedGrid: SectorHexGridData = {
@@ -1145,7 +1204,7 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
   );
 
   const handleSaveEditedSystem = useCallback(
-    (
+    async (
       updatedSysResult: RealisticStarSystemResult,
       sectorUpdates?: {
         name?: string;
@@ -1194,7 +1253,10 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
       );
 
       const newSystems = gridData.systems.map((s) => (s.id === systemToEdit.id ? updatedSystem : s));
-      const newHyperlanes = generateProceduralHyperlanes(newSystems, gridData.hexVertices);
+      const laneRes = await sectorsApi
+        .recomputeSystem({ mode: 'hyperlanes', systems: newSystems, hexVertices: gridData.hexVertices })
+        .catch(() => null);
+      const newHyperlanes = laneRes?.hyperlanes ?? gridData.hyperlanes;
       const newStats = recomputeSectorStats(newSystems, config, newHyperlanes.length);
       const newColor = recomputeSectorIntegratedColor(newSystems, config.density);
 

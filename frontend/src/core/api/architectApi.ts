@@ -6,8 +6,8 @@ import type {
   SystemScaling,
 } from '../../types/architect';
 import type { RealisticStarSystemResult } from '../../components/stargen/types';
-import type { SectorHexConfig, SectorHexGridData } from '../generation/sectorHex';
-import type { SectorEmpire } from '../generation/empireGen';
+import type { SectorHexConfig, SectorHexGridData } from '../data/sectorData';
+import type { SectorEmpire } from '../data/empireData';
 
 export type ExportFormatType = 'stargen' | 'spaceengine' | 'stellaris';
 export type SystemExportFormat = ExportFormatType | 'architect_stellaris';

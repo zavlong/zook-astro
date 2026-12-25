@@ -3,10 +3,10 @@ import {
   GalaxySectorHex,
   GalaxyGridData,
   DEFAULT_GALAXY_CONFIG,
-  rgbToHex,
   getSectorOpacityByDensity,
   generateGalaxyGiantStars,
-} from '../generation/galaxyGen';
+} from '../data/galaxyData';
+import { rgbToHex } from '../math/colorUtils';
 import { PRNG, seedFromId } from '../generation/prng';
 
 export interface ImageQuantizeOptions {

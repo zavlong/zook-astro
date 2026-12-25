@@ -10,14 +10,12 @@ import {
   Sparkles,
 } from 'lucide-react';
 import {
-  PlanetaryEcosystemSummary,
+  type PlanetaryEcosystemSummary,
+  type PlanetaryFungiSummary,
+  type SpecimenSpecies,
   getSpeciesForTileBiomes,
-} from '../../../core/xenobiology/floraGen';
-import {
-  PlanetaryFungiSummary,
   getFungiForTileBiomes,
-} from '../../../core/xenobiology/fungiGen';
-import { SpecimenSpecies } from '../../../core/data/botanicalSpecimenData';
+} from '../../../core/data/botanicalSpecimenData';
 import { GoldbergPlanetaryTile } from './goldbergTileGrid';
 import { BotanicalSpecimenPlate } from './BotanicalSpecimenPlate';
 

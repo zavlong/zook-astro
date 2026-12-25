@@ -9,16 +9,18 @@ import {
   Lock,
   Edit3,
 } from 'lucide-react';
-import {
+import type {
   CustomStellarConfig,
   RealisticStarSystemResult,
+} from '../../../core/data/starSystemData';
+import {
   STARGEN_BENCHMARK_PRESETS,
   convertRealisticToArchitectSystem,
   convertRealisticToSectorStarSystem,
-} from '../../../core/generation/realisticStarGen';
+} from '../../../core/data/starSystemHelpers';
 import { ArchitectSystem } from '../../../types/architect';
 import { StarSystem } from '../../../types/astrophysics';
-import { SectorEmpire } from '../../../core/generation/empireGen';
+import { SectorEmpire } from '../../../core/data/empireData';
 
 export interface StarGenHeaderControlsProps {
   showUI?: boolean;

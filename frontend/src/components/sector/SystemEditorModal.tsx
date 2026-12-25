@@ -20,21 +20,18 @@ import {
   RealisticStarNode,
   RealisticMoon,
 } from '../stargen/types';
-import {
-  RealisticPlanetOrBelt,
-  getStarStats,
-} from '../../core/generation/realisticStarGen';
-import { SectorHexSystem } from '../../core/generation/sectorHex';
+import { RealisticPlanetOrBelt } from '../../core/data/starSystemData';
+import { SectorHexSystem } from '../../core/data/sectorData';
 import { teffToHex } from '../../core/astrophysics/colors';
 import {
-  autoFillBlankStarFields,
   ensureNormalizedGasRecord,
   PLANET_CLASSES,
   MOON_CLASSES,
   ATMOSPHERE_TYPES,
   OCEAN_SOLVENTS,
   BIOSPHERE_TYPES,
-} from '../../core/generation/systemEditorPhysics';
+} from '../../core/data/systemEditorData';
+import { sectorsApi } from '../../core/api/sectorsApi';
 import {
   EditorStarsTab,
   STAR_LABELS,
@@ -244,17 +241,34 @@ export const SystemEditorModal: React.FC<SystemEditorModalProps> = ({
     });
   };
 
-  const handleAddStar = () => {
+  const handleAddStar = async () => {
+    const currentCount = draftResult.hierarchy.stars.length;
+    if (currentCount >= 4) return;
+    const newIdx = currentCount;
+    const label = STAR_LABELS[newIdx];
+    const primaryMass = draftResult.hierarchy.stars[0]?.mass || 1.0;
+    const defaultMass = Math.max(0.08, +(primaryMass * (0.7 / (newIdx + 0.3))).toFixed(2));
+    const seedStar: RealisticStarNode = {
+      label,
+      category: 'Main Sequence',
+      mass: defaultMass,
+      lum: 1,
+      lumNum: 1,
+      radius: 1,
+      Teff: 5778,
+      logg: 4.44,
+      tau: 0.45,
+      spectralType: 'G2V',
+      colorHex: '#fff4ea',
+    };
+    const res = await sectorsApi
+      .recomputeSystem({ mode: 'star_calc', star: seedStar, sysAge, sysFeh })
+      .catch(() => null);
+    const newStar = res?.star || seedStar;
+
     setDraftResult((prev) => {
       const copy = JSON.parse(JSON.stringify(prev)) as RealisticStarSystemResult;
-      const currentCount = copy.hierarchy.stars.length;
-      if (currentCount >= 4) return copy;
-
-      const newIdx = currentCount;
-      const label = STAR_LABELS[newIdx];
-      const primaryMass = copy.hierarchy.stars[0]?.mass || 1.0;
-      const defaultMass = Math.max(0.08, +(primaryMass * (0.7 / (newIdx + 0.3))).toFixed(2));
-      const newStar = getStarStats(defaultMass, sysAge, sysFeh, label);
+      if (copy.hierarchy.stars.length >= 4) return copy;
       copy.hierarchy.stars.push(newStar);
 
       if (newIdx === 1) {
@@ -384,7 +398,19 @@ export const SystemEditorModal: React.FC<SystemEditorModalProps> = ({
         for (let idx = currentCount; idx < targetCount; idx++) {
           const label = STAR_LABELS[idx];
           const defaultMass = Math.max(0.08, +(primaryMass * (0.7 / (idx + 0.3))).toFixed(2));
-          const newStar = getStarStats(defaultMass, sysAge, sysFeh, label);
+          const newStar: RealisticStarNode = {
+            label,
+            category: 'Main Sequence',
+            mass: defaultMass,
+            lum: 1,
+            lumNum: 1,
+            radius: 1,
+            Teff: 5778,
+            logg: 4.44,
+            tau: 0.45,
+            spectralType: 'G2V',
+            colorHex: teffToHex(5778),
+          };
           copy.hierarchy.stars.push(newStar);
 
           if (idx === 1) {
@@ -681,30 +707,41 @@ export const SystemEditorModal: React.FC<SystemEditorModalProps> = ({
   // --------------------------------------------------------------------------
   // Save All Changes
   // --------------------------------------------------------------------------
-  const handleSaveAll = () => {
+  const handleSaveAll = async () => {
     const copy = JSON.parse(JSON.stringify(draftResult)) as RealisticStarSystemResult;
 
-    // 1. Auto-fill blank star fields on any star that has missing/zero fields
+    // 1. Auto-fill blank star fields on any star that has missing/zero fields via Go API
     if (copy.hierarchy && copy.hierarchy.stars) {
-      copy.hierarchy.stars = copy.hierarchy.stars.map((star) => {
-        const isMissing =
-          !star.spectralType ||
-          star.spectralType.trim() === '' ||
-          !star.mass ||
-          star.mass <= 0 ||
-          !star.radius ||
-          star.radius <= 0 ||
-          !star.Teff ||
-          star.Teff <= 0 ||
-          star.lumNum === undefined ||
-          star.lumNum === null ||
-          star.lumNum <= 0;
+      copy.hierarchy.stars = await Promise.all(
+        copy.hierarchy.stars.map(async (star) => {
+          const isMissing =
+            !star.spectralType ||
+            star.spectralType.trim() === '' ||
+            !star.mass ||
+            star.mass <= 0 ||
+            !star.radius ||
+            star.radius <= 0 ||
+            !star.Teff ||
+            star.Teff <= 0 ||
+            star.lumNum === undefined ||
+            star.lumNum === null ||
+            star.lumNum <= 0;
 
-        if (isMissing) {
-          return autoFillBlankStarFields(star, sysAge, sysFeh);
-        }
-        return star;
-      });
+          if (isMissing) {
+            const res = await sectorsApi
+              .recomputeSystem({
+                mode: 'star_autofill',
+                star,
+                sysAge,
+                sysFeh,
+                starBlankFlags: {},
+              })
+              .catch(() => null);
+            return res?.star || star;
+          }
+          return star;
+        })
+      );
     }
 
     // 2. Ensure normalized gas records on all planets and moons

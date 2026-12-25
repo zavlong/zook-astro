@@ -18,8 +18,8 @@ import {
   makePlanetKey,
   makeMoonKey,
   ColonyDesignation,
-} from '../../core/generation/empireGen';
-import { SectorHexSystem } from '../../core/generation/sectorHex';
+} from '../../core/data/empireSession';
+import { SectorHexSystem } from '../../core/data/sectorData';
 
 interface SpawnEmpireModalProps {
   isOpen: boolean;

@@ -4,7 +4,7 @@ import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { StarSystem, PlanetArchetype } from '../../types/astrophysics';
-import { computePlanetPhysics } from '../../core/generation/planets';
+import { computePlanetPhysics } from '../../core/astrophysics/planetEvolution';
 import { createPlanetShaderMaterial } from './PlanetShaderMaterial';
 import { createStarShaderMaterial } from './StarShaderMaterial';
 import { generateProceduralPlanetTextures } from '../../core/rendering/planetTextureRenderer';

@@ -7,10 +7,10 @@
  * habitat mode, colony designation, urbanization, and empire phenotype/color.
  */
 
-import type { ColonyStatusReport } from '../../../core/generation/colonyStatsGen';
+import type { ColonyStatusReport } from '../../../core/data/empireData';
 import type { RealisticPlanetBody } from '../../../core/data/starSystemData';
 import type { RealisticMoon } from '../../../types/astrophysics';
-import { getPlanetVisualColor } from '../../../core/generation/realisticStarGen';
+import { getPlanetVisualColor } from '../../../core/data/starSystemHelpers';
 
 export interface CityscapeRenderContext {
   report: ColonyStatusReport;

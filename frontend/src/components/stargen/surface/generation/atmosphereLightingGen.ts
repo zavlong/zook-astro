@@ -6,9 +6,9 @@
 
 import { PlanetarySurfaceModel } from '../data/surfaceModelData';
 import { AtmoSkyAndLighting } from '../data/voxelData';
-import { RealisticPlanetBody } from '../../../../core/generation/realisticStarGen';
+import { RealisticPlanetBody } from '../../../../core/data/starSystemData';
 import { RealisticMoon } from '../../../../types/astrophysics';
-import { ensureNormalizedGasRecord } from '../../../../core/generation/systemEditorPhysics';
+import { ensureNormalizedGasRecord } from '../../../../core/data/systemEditorData';
 
 type Rgb01 = [number, number, number];
 

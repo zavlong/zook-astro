@@ -13,7 +13,7 @@ import {
   Sparkles,
   Search,
 } from 'lucide-react';
-import { GalaxyConfig } from '../../core/generation/galaxyGen';
+import { GalaxyConfig } from '../../core/data/galaxyData';
 import { SavedGalaxy, universeCache } from '../../core/storage/universeCache';
 
 interface SavedGalaxiesModalProps {

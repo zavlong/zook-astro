@@ -21,7 +21,7 @@ import {
   GalaxyConfig,
   GalaxyMorphology,
   GalaxyGridData,
-} from '../../../core/generation/galaxyGen';
+} from '../../../core/data/galaxyData';
 import { universeCache } from '../../../core/storage/universeCache';
 
 export interface MorphologyOption {

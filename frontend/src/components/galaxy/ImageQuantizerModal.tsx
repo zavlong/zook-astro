@@ -15,7 +15,7 @@ import {
   DEFAULT_QUANTIZE_OPTIONS,
   quantizeImageToGalaxy,
 } from '../../core/rendering/imageQuantizerRenderer';
-import { GalaxyGridData } from '../../core/generation/galaxyGen';
+import { GalaxyGridData } from '../../core/data/galaxyData';
 
 interface ImageQuantizerModalProps {
   isOpen: boolean;

@@ -1,4 +1,22 @@
-﻿import { RealisticPlanetBody, RealisticPlanetaryZone, resolveHostStarForBody } from '../../../core/generation/realisticStarGen';
+﻿/**
+ * Zook Astro — Browser-Side Surface Canvas / Pixel / Voxel Helpers
+ *
+ * STRANGLER CUTOVER NOTE (Phase 3B -> Stage 4B):
+ * - Moved to Go (`backend-go/internal/engines/surface_model/` & `xenobiology/`):
+ *   Authoritative `SurfaceTelemetrySummary`, `GridSummaries`, `BIOMES` catalog,
+ *   point sampling (`POST /api/surface/sample`), and procedural flora/fungi synthesis
+ *   (`POST /api/surface/xenobiology`).
+ * - Remaining here until Stage 4B decomposes 2D/3D surface rasterizers:
+ *   Browser-side 360x180 pixel buffer synthesis (`generatePlanetarySurfaceModel`),
+ *   equirectangular texel/bilinear evaluators (`evaluateSurfaceMapTexel`,
+ *   `evaluateSurfaceMapBilinear`), biome/storm color resolvers (`resolveSolidBiomeColorHex`,
+ *   `resolveGasGiantStormColors`), fast O(1) 3D orrery visual palette helper
+ *   (`derivePlanetarySurfaceVisualPalette`), and synchronous 60fps hover / Goldberg
+ *   tile point sampling (`sampleSurfacePoint`).
+ */
+
+import type { RealisticPlanetBody, RealisticPlanetaryZone } from '../../../core/data/starSystemData';
+import { resolveHostStarForBody } from '../../../core/data/starSystemHelpers';
 import { RealisticMoon, RealisticStarNode, RealisticHydrosphere } from '../../../types/astrophysics';
 import {
   BIOMES,
@@ -149,7 +167,7 @@ function perturbHexSlightly(
  * Derives the solid crust/regolith mineral color palette from the planet's or moon's
  * bulk physical composition (rockFrac, iceFrac, densityGcm3, gases, tidal heating, temperature, and class).
  */
-export function deriveCrustCompositionPalette(params: {
+function deriveCrustCompositionPalette(params: {
   rockFrac: number;
   iceFrac: number;
   densityGcm3: number;
@@ -526,7 +544,7 @@ export function deriveCrustCompositionPalette(params: {
  * Green is ONLY used on worlds with water-based life orbiting F and G type stars (5100 K <= Teff <= 6800 K).
  * Sterile worlds inherit their lowland/basin colors directly from the planetary CrustCompositionPalette!
  */
-export function getFloraPigmentPalette(
+function getFloraPigmentPalette(
   hasBiosphere: boolean,
   solventKey: string,
   starTeff: number,
@@ -619,7 +637,7 @@ export function getFloraPigmentPalette(
   }
 }
 
-export function getSolventSeaPalette(solventRaw: string | undefined | null): SolventSeaPalette {
+function getSolventSeaPalette(solventRaw: string | undefined | null): SolventSeaPalette {
   const s = (solventRaw || 'H2O').trim();
   const sLower = s.toLowerCase();
 
@@ -771,7 +789,7 @@ export function getSolventSeaPalette(solventRaw: string | undefined | null): Sol
  * Computes the local pressure-dependent boiling point T_boil(P_local) in Kelvin
  * via the Clausius-Clapeyron relation for the active solvent.
  */
-export function computeLocalBoilingPointK(
+function computeLocalBoilingPointK(
   seaPalette: SolventSeaPalette,
   localPressureBar: number
 ): number {
@@ -1103,7 +1121,7 @@ function generateSphericalSurfaceCracks(
  * Computes Sudarsky Gas Giant class / Ice Giant / Supercritical Water World / Rocky Atmosphere
  * cloud & atmosphere colors and opacity proportional to atmospheric density.
  */
-export function deriveAtmosphereAndCloudPalette(
+function deriveAtmosphereAndCloudPalette(
   pressureBar: number | null | undefined,
   gases: Record<string, number>,
   isGasGiant: boolean,
@@ -1297,7 +1315,7 @@ export function deriveAtmosphereAndCloudPalette(
  * Derives realistic sky color and horizon scattering based on atmospheric pressure,
  * dominant gases, and star spectral type (predominantly Rayleigh blue or overcast cool grey).
  */
-export function deriveAtmosphericSkyColors(
+function deriveAtmosphericSkyColors(
   pressureBar: number | null,
   gases: Record<string, number>,
   isGasGiant: boolean,

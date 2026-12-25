@@ -4,7 +4,7 @@ import {
   LIFE_FILTER_CATEGORIES,
   type LifeFilterLogic,
   type SectorFilterCategory,
-} from '../../../core/generation/sectorHex';
+} from '../../../core/generation/sectorFilters';
 
 export const LIFE_FILTER_OPTIONS: Array<{
   id: SectorFilterCategory;

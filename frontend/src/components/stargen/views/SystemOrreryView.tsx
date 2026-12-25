@@ -21,12 +21,12 @@ import type {
   RealisticPlanetBody,
   RealisticStarSystemResult,
   StarGenParams,
-} from '../../../core/generation/realisticStarGen';
-import { getPlanetVisualColor } from '../../../core/generation/realisticStarGen';
+} from '../../../core/data/starSystemData';
+import { getPlanetVisualColor } from '../../../core/data/starSystemHelpers';
 import type { RealisticStarNode } from '../../../types/astrophysics';
 import { getProceduralPlanetIconDataUrl } from '../ProceduralPlanetPortrait';
 import { getProceduralStarSpriteDataUrl } from '../../../core/rendering/starPortraitRenderer';
-import { isBlackHoleStar } from '../../../core/generation/sectorHex';
+import { isBlackHoleStar } from '../../../core/data/sectorHelpers';
 import { BlackHoleIcon } from '../../ui/BlackHoleIcon';
 import type {
   SelectedMapEntity,
@@ -51,8 +51,11 @@ import {
 import type {
   SectorEmpire,
   ColonyDesignation,
-} from '../../../core/generation/empireGen';
-import { generateColonyStatusReport } from '../../../core/generation/colonyStatsGen';
+} from '../../../core/data/empireData';
+import {
+  useColonyReportMap,
+  type ColonyReportJob,
+} from '../../../core/api/useColonyStatusReport';
 import type { PlanetarySurfaceTarget } from '../../surface/PlanetarySurfaceApp';
 import {
   SystemHierarchyPanel,
@@ -296,6 +299,40 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
   } = props;
 
   const res = propsSystemResult || propsRes || null;
+  const colonyJobs = useMemo<ColonyReportJob[]>(() => {
+    if (!res || !propsGetPlanetClaimInfo) return [];
+    const jobs: ColonyReportJob[] = [];
+    res.zones.forEach((z, zIdx) => {
+      z.bodies.forEach((b, bIdx) => {
+        if (b.kind !== 'planet') return;
+        const pClaim = propsGetPlanetClaimInfo(b, zIdx, bIdx);
+        if (pClaim) {
+          jobs.push({
+            id: `p_${zIdx}_${bIdx}`,
+            claimInfo: pClaim,
+            planet: b,
+            moon: null,
+            hostName: `Planet #${bIdx + 1}`,
+          });
+        }
+        b.moons?.forEach((m, mIdx) => {
+          const mClaim = propsGetPlanetClaimInfo(b, zIdx, bIdx, mIdx);
+          if (mClaim) {
+            jobs.push({
+              id: `m_${zIdx}_${bIdx}_${mIdx}`,
+              claimInfo: mClaim,
+              planet: b,
+              moon: m,
+              hostName: m.name || `Moon ${mIdx + 1}`,
+            });
+          }
+        });
+      });
+    });
+    return jobs;
+  }, [res, propsGetPlanetClaimInfo]);
+  const colonyReportMap = useColonyReportMap(colonyJobs);
+
   if (!res) return null;
   const systemResult = res;
 
@@ -2673,12 +2710,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                                             const mStX = mxPos + Math.cos(mStAng) * mStR;
                                             const mStY = myPos + Math.sin(mStAng) * mStR * 0.55;
                                             const mCap = moonClaimInfo.designation === 'Capital';
-                                            const mRep = generateColonyStatusReport({
-                                              claimInfo: moonClaimInfo,
-                                              planet: b,
-                                              moon: m,
-                                              hostName: m.name || `Moon ${mIdx + 1}`,
-                                            });
+                                            const mRep = colonyReportMap.get(`m_${zIdx}_${bIdx}_${mIdx}`);
                                             return (
                                               <g>
                                                 <circle
@@ -2704,7 +2736,11 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                                                     });
                                                   }}
                                                 >
-                                                  <title>{`${mRep.stationName} (${mRep.designation}) • ${moonClaimInfo.empire.name}\nPop: ${mRep.population.totalFormatted} • Tech: Tier ${mRep.tech.tierRoman} (${mRep.tech.techLevel.toFixed(1)}) • GDP: ${mRep.economy.gdpFormatted}`}</title>
+                                                  <title>
+                                                    {mRep
+                                                      ? `${mRep.stationName} (${mRep.designation}) • ${moonClaimInfo.empire.name}\nPop: ${mRep.population.totalFormatted} • Tech: Tier ${mRep.tech.tierRoman} (${mRep.tech.techLevel.toFixed(1)}) • GDP: ${mRep.economy.gdpFormatted}`
+                                                      : `${moonClaimInfo.empire.name} • ${moonClaimInfo.designation} Station`}
+                                                  </title>
                                                   <circle r={4.2} fill="transparent" />
                                                   <line x1={-2.8} y1={0} x2={2.8} y2={0} stroke="#38bdf8" strokeWidth={0.9} />
                                                   <circle r={mCap ? 1.9 : 1.5} fill="#0f172a" stroke={moonClaimInfo.empire.color} strokeWidth={0.9} />
@@ -2832,12 +2868,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                                     const stY = pProj.y + Math.sin(stAngle) * stRy;
                                     const stIsCap = claimInfo.designation === 'Capital';
                                     const stCol = claimInfo.empire.color;
-                                    const pRep = generateColonyStatusReport({
-                                      claimInfo,
-                                      planet: b,
-                                      moon: null,
-                                      hostName: `Planet #${bIdx + 1}`,
-                                    });
+                                    const pRep = colonyReportMap.get(`p_${zIdx}_${bIdx}`);
                                     return (
                                       <g>
                                         <circle
@@ -2876,7 +2907,11 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
                                             });
                                           }}
                                         >
-                                          <title>{`${pRep.stationName} (${pRep.designation}) • ${claimInfo.empire.name}\nPop: ${pRep.population.totalFormatted} • Tech: Tier ${pRep.tech.tierRoman} (${pRep.tech.techLevel.toFixed(1)}) • GDP: ${pRep.economy.gdpFormatted}`}</title>
+                                          <title>
+                                            {pRep
+                                              ? `${pRep.stationName} (${pRep.designation}) • ${claimInfo.empire.name}\nPop: ${pRep.population.totalFormatted} • Tech: Tier ${pRep.tech.tierRoman} (${pRep.tech.techLevel.toFixed(1)}) • GDP: ${pRep.economy.gdpFormatted}`
+                                              : `${claimInfo.empire.name} • ${claimInfo.designation} Station`}
+                                          </title>
                                           <circle r={6.0} fill="transparent" />
                                           <line x1={-4.2} y1={0} x2={4.2} y2={0} stroke="#38bdf8" strokeWidth={1.1} />
                                           <circle r={stIsCap ? 2.6 : 2.1} fill="#0f172a" stroke={stCol} strokeWidth={1.1} />

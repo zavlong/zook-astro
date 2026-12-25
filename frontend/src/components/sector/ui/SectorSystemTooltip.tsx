@@ -8,7 +8,8 @@
 
 import React, { useEffect, useRef } from 'react';
 import type { SectorHexSystem } from '../../../core/data/sectorData';
-import type { SectorEmpire, SystemColonySummary } from '../../../core/generation/empireGen';
+import type { SectorEmpire } from '../../../core/data/empireData';
+import type { SystemColonySummary } from '../../../core/data/empireSession';
 
 export interface SectorSystemTooltipProps {
   system: SectorHexSystem | null;

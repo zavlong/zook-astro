@@ -7,11 +7,9 @@ import {
   Zap,
   Trash2,
 } from 'lucide-react';
-import { GalaxySectorHex } from '../../../core/generation/galaxyGen';
-import {
-  generateSectorHexGrid,
-  SectorHexGridData,
-} from '../../../core/generation/sectorHex';
+import { GalaxySectorHex } from '../../../core/data/galaxyData';
+import { SectorHexGridData } from '../../../core/data/sectorData';
+import { sectorsApi } from '../../../core/api/sectorsApi';
 import { universeCache } from '../../../core/storage/universeCache';
 
 export interface GalaxySectorInspectorProps {
@@ -168,11 +166,11 @@ export const GalaxySectorInspector: React.FC<GalaxySectorInspectorProps> = React
           </button>
           <button
             type="button"
-            onClick={() => {
+            onClick={async () => {
               const secKey = universeCache.getSectorCacheKey(selectedSector.seed, selectedSector.coord);
               let cachedGrid = universeCache.getCachedSector(secKey);
               if (!cachedGrid) {
-                cachedGrid = generateSectorHexGrid({
+                cachedGrid = await sectorsApi.fetchSectorCached({
                   seed: selectedSector.seed,
                   name: customSectorNames[selectedSector.coord] || selectedSector.name,
                   coord: selectedSector.coord,

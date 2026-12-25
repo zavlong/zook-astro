@@ -7,7 +7,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import type { ColonyStatusReport } from '../../../core/generation/colonyStatsGen';
+import type { ColonyStatusReport } from '../../../core/data/empireData';
 import type { RealisticMoon, RealisticPlanetBody } from '../types';
 import {
   type CityscapeScene,

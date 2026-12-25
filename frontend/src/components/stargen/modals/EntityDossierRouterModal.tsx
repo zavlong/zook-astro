@@ -10,10 +10,10 @@ import { BinarySplitModal } from './BinarySplitModal';
 import { BeltDossierModal } from './BeltDossierModal';
 import { PlanetDossierModal } from './PlanetDossierModal';
 import { ColonyStatusModal } from './ColonyStatusModal';
-import {
+import type {
   SectorEmpire,
   ColonyDesignation,
-} from '../../../core/generation/empireGen';
+} from '../../../core/data/empireData';
 import { PlanetarySurfaceTarget } from '../../surface/PlanetarySurfaceApp';
 
 export interface EntityDossierRouterModalProps {

@@ -10,7 +10,7 @@ import {
   Sprout,
   Maximize2,
 } from 'lucide-react';
-import { RealisticPlanetBody } from '../../../core/generation/realisticStarGen';
+import { RealisticPlanetBody } from '../../../core/data/starSystemData';
 import { RealisticMoon } from '../../../types/astrophysics';
 import {
   PlanetarySurfaceModel,
@@ -45,7 +45,7 @@ import {
   renderTileTrees,
   ProceduralTree,
 } from './proceduralTrees';
-import { PlanetaryEcosystemSummary } from '../../../core/xenobiology/floraGen';
+import { PlanetaryEcosystemSummary } from '../../../core/data/botanicalSpecimenData';
 
 interface LocalTileTerrainViewProps {
   surfaceModel: PlanetarySurfaceModel;

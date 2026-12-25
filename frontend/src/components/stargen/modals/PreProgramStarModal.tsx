@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   X,
   Star,
@@ -11,14 +11,15 @@ import {
   CheckCircle2,
   Download,
 } from 'lucide-react';
-import {
+import type {
   CustomStellarConfig,
   CustomStarInput,
   CustomBinarySplitInput,
+  RealisticHierarchyResult,
   RealisticStarSystemResult,
-  buildCustomHierarchy,
-  getStarStats,
-} from '../../../core/generation/realisticStarGen';
+} from '../../../core/data/starSystemData';
+import { stargenApi } from '../../../core/api/stargenApi';
+import { sectorsApi } from '../../../core/api/sectorsApi';
 
 interface PreProgramStarModalProps {
   currentConfig: CustomStellarConfig | undefined;
@@ -343,8 +344,28 @@ export const PreProgramStarModal: React.FC<PreProgramStarModalProps> = ({
     }
   };
 
-  // Live preview of the resulting stellar hierarchy and stability zones
-  const previewHierarchy = useMemo(() => {
+  // Live preview of the resulting stellar hierarchy and stability zones via Go `/api/stargen/generate`
+  const [previewHierarchy, setPreviewHierarchy] = useState<RealisticHierarchyResult>(() => ({
+    archName: nStars === 1 ? 'Single Star' : `${nStars}-Star System`,
+    stars: stars.slice(0, nStars).map((s, idx) => ({
+      label: s.label || STAR_LABELS[idx],
+      category: s.category || 'Main Sequence',
+      mass: s.mass || 1,
+      lum: s.lumNum || 1,
+      lumNum: s.lumNum || 1,
+      radius: s.radius || 1,
+      Teff: s.Teff || 5778,
+      logg: 4.44,
+      tau: 0.45,
+      spectralType: s.spectralType || 'G2V',
+      colorHex: s.colorHex || '#fff4ea',
+    })),
+    splits: [],
+    zones: [],
+  }));
+
+  useEffect(() => {
+    let cancelled = false;
     const cfg: CustomStellarConfig = {
       enabled: true,
       nStars,
@@ -352,7 +373,28 @@ export const PreProgramStarModal: React.FC<PreProgramStarModalProps> = ({
       stars: stars.slice(0, nStars),
       splits,
     };
-    return buildCustomHierarchy(cfg, age, feh);
+    const totalMass = Math.max(
+      0.01,
+      cfg.stars.reduce((acc, s) => acc + (Number(s.mass) || 0.5), 0)
+    );
+    stargenApi
+      .fetchSystemCached({
+        sysMass: totalMass,
+        age,
+        feh,
+        forcedMult: String(nStars) as '1' | '2' | '3' | '4',
+        seed: 1337,
+        customStellarConfig: cfg,
+      })
+      .then((res) => {
+        if (!cancelled && res?.hierarchy) {
+          setPreviewHierarchy(res.hierarchy);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [nStars, trinaryTopology, stars, splits, age, feh]);
 
   const splitDescriptions = useMemo(() => {
@@ -546,13 +588,24 @@ export const PreProgramStarModal: React.FC<PreProgramStarModalProps> = ({
                 const resolvedNode = previewHierarchy.stars[idx];
                 const isCustom = st.overrideMode === 'custom';
 
-                const syncFromMass = () => {
-                  const autoStats = getStarStats(
-                    Math.max(0.005, Number(st.mass) || 1.0),
-                    age,
-                    feh,
-                    STAR_LABELS[idx]
-                  );
+                const syncFromMass = async () => {
+                  const seedStar = {
+                    label: STAR_LABELS[idx],
+                    category: st.category || 'Main Sequence',
+                    mass: Math.max(0.005, Number(st.mass) || 1.0),
+                    lum: resolvedNode?.lumNum || 1,
+                    lumNum: resolvedNode?.lumNum || 1,
+                    radius: resolvedNode?.radius || 1,
+                    Teff: resolvedNode?.Teff || 5778,
+                    logg: 4.44,
+                    tau: 0.45,
+                    spectralType: resolvedNode?.spectralType || 'G2V',
+                    colorHex: resolvedNode?.colorHex || '#fff4ea',
+                  };
+                  const res = await sectorsApi
+                    .recomputeSystem({ mode: 'star_calc', star: seedStar, sysAge: age, sysFeh: feh })
+                    .catch(() => null);
+                  const autoStats = res?.star || resolvedNode || seedStar;
                   updateStar(idx, {
                     overrideMode: 'custom',
                     category: autoStats.category,

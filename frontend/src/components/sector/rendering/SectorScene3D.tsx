@@ -17,7 +17,7 @@ import {
   buildSystemColonyMap,
   type SectorEmpire,
   type SystemColonySummary,
-} from '../../../core/generation/empireGen';
+} from '../../../core/data/empireSession';
 import {
   type Sector3DSceneData,
   type Sector3DSystemNode,

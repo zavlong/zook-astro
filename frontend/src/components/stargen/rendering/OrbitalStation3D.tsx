@@ -19,7 +19,7 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import type { ColonyDesignation, SectorEmpire } from '../../../core/generation/empireGen';
+import type { ColonyDesignation, SectorEmpire } from '../../../core/data/empireData';
 import {
   deriveStationVisualProfile,
   type StationVisualProfile,

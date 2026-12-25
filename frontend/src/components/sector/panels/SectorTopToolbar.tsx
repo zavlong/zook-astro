@@ -19,7 +19,7 @@ import {
   SectorHexConfig,
   SectorHexGridData,
   SectorHexSystem,
-} from '../../../core/generation/sectorHex';
+} from '../../../core/data/sectorData';
 import { universeCache } from '../../../core/storage/universeCache';
 
 export type SectorPresetKey =

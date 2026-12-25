@@ -1,5 +1,8 @@
 import { apiClient } from './client';
-import type { GalaxyConfig } from '../generation/galaxyGen';
+import { appQueryClient, DETERMINISTIC_STALE_TIME_MS, queryKeys } from './queryClient';
+import type { GalaxyConfig, GalaxyGridData } from '../data/galaxyData';
+import type { SectorHexGridData } from '../data/sectorData';
+import type { Sector3DSceneData } from '../../components/sector/generation/sector3DPointCloudGen';
 
 export type GalaxyMode = 'sectors' | 'compact';
 export type GalaxyVisibility = 'private' | 'org' | 'lobby' | 'public';
@@ -90,7 +93,39 @@ export interface UpdateGalaxyRulesInput {
   isPublic?: boolean;
 }
 
+export interface GenerateCompactGalaxyRequest {
+  config?: Partial<GalaxyConfig>;
+  galaxyData?: GalaxyGridData;
+  includeSceneBuffers?: boolean;
+}
+
+export interface CompactGalaxyApiResponse {
+  gridData: SectorHexGridData;
+  sceneSummary: Record<string, unknown>;
+  sceneData?: Sector3DSceneData;
+}
+
 export const galaxiesApi = {
+  generateGalaxy: (config: Partial<GalaxyConfig> = {}): Promise<GalaxyGridData> =>
+    apiClient.post<GalaxyGridData>('/galaxies/generate', config),
+
+  fetchGalaxyCached: (config: Partial<GalaxyConfig> = {}): Promise<GalaxyGridData> =>
+    appQueryClient.fetchQuery({
+      queryKey: queryKeys.galaxy(JSON.stringify(config)),
+      queryFn: () => apiClient.post<GalaxyGridData>('/galaxies/generate', config),
+      staleTime: DETERMINISTIC_STALE_TIME_MS,
+    }),
+
+  prefetchGalaxy: (config: Partial<GalaxyConfig> = {}): Promise<void> =>
+    appQueryClient.prefetchQuery({
+      queryKey: queryKeys.galaxy(JSON.stringify(config)),
+      queryFn: () => apiClient.post<GalaxyGridData>('/galaxies/generate', config),
+      staleTime: DETERMINISTIC_STALE_TIME_MS,
+    }),
+
+  generateCompactGalaxy: (req: GenerateCompactGalaxyRequest = {}): Promise<CompactGalaxyApiResponse> =>
+    apiClient.post<CompactGalaxyApiResponse>('/galaxies/generate-compact', req),
+
   listGalaxies: async (includePublic = true): Promise<GalaxyRecord[]> => {
     const res = await apiClient.get<{ galaxies: GalaxyRecord[] }>('/galaxies', {
       query: { includePublic },

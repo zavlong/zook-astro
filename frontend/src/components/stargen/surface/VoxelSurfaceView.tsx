@@ -39,9 +39,9 @@ import {
   reloadVoxelFolderTextures,
   uploadCustomVoxelBlockTexture,
 } from './voxelBlockTextures';
-import { RealisticPlanetBody } from '../../../core/generation/realisticStarGen';
+import { RealisticPlanetBody } from '../../../core/data/starSystemData';
 import { RealisticMoon } from '../../../types/astrophysics';
-import type { ColonyDesignation } from '../../../core/generation/empireGen';
+import type { ColonyDesignation } from '../../../core/data/empireData';
 
 interface VoxelSurfaceViewProps {
   surfaceModel: PlanetarySurfaceModel;

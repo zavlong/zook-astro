@@ -19,14 +19,17 @@ import {
   SectorHexSystem,
   SectorHexGridData,
   SectorHyperlane,
+} from '../../../core/data/sectorData';
+import { isBlackHoleStar } from '../../../core/data/sectorHelpers';
+import {
   isNonMainSequenceSystem,
-  isBlackHoleStar,
   hasTerrestrialBiosphere,
-} from '../../../core/generation/sectorHex';
+} from '../../../core/generation/sectorFilters';
 import { BlackHoleIcon } from '../../ui/BlackHoleIcon';
 import { getProceduralStarSpriteDataUrl } from '../../../core/rendering/starPortraitRenderer';
 import { universeCache } from '../../../core/storage/universeCache';
-import { SectorEmpire, parsePlanetKey } from '../../../core/generation/empireGen';
+import { SectorEmpire } from '../../../core/data/empireData';
+import { parsePlanetKey } from '../../../core/data/empireSession';
 
 export const getBiosphereDisplay = (sys: SectorHexSystem): string => {
   const zones = sys.sysResult?.zones;

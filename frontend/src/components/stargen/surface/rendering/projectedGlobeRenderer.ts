@@ -6,7 +6,7 @@
  * Goldberg hex overlay. Zero generation of planetary models.
  */
 
-import { RealisticPlanetBody } from '../../../../core/generation/realisticStarGen';
+import { RealisticPlanetBody } from '../../../../core/data/starSystemData';
 import { RealisticMoon } from '../../../../types/astrophysics';
 import type { PlanetarySurfaceModel, SurfaceMapLayerType } from '../data/surfaceModelData';
 import { evaluateSurfaceMapBilinear, evaluateSurfaceMapTexel } from '../surfaceGenMath';

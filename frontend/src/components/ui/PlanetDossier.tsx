@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { M_JUP_EARTH, R_JUP_EARTH } from '../../core/astrophysics/constants';
-import { computePlanetPhysics } from '../../core/generation/planets';
+import { computePlanetPhysics } from '../../core/astrophysics/planetEvolution';
 import { StarSystem } from '../../types/astrophysics';
 import { formatSemiMajorAxisKm } from '../stargen/types';
 

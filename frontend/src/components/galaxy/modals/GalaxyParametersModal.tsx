@@ -1,6 +1,6 @@
 import React from 'react';
 import { Sliders, X } from 'lucide-react';
-import { GalaxyConfig } from '../../../core/generation/galaxyGen';
+import { GalaxyConfig } from '../../../core/data/galaxyData';
 import { MORPHOLOGY_OPTIONS } from '../panels/GalaxyTopToolbar';
 
 export interface GalaxyParametersModalProps {

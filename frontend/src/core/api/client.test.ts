@@ -16,7 +16,7 @@ import {
   loadEmpiresForSector,
   saveEmpiresForSector,
   exportEmpiresToJSON,
-} from '../generation/empireGen';
+} from '../data/empireSession';
 import { universeCache } from '../storage/universeCache';
 
 describe('API client & strangler cutover verification', () => {

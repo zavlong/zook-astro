@@ -16,10 +16,11 @@ import {
   Minimize2,
   Box,
 } from 'lucide-react';
-import {
+import type {
   RealisticPlanetBody,
-  RealisticPlanetaryZone
-} from '../../../core/generation/realisticStarGen';
+  RealisticPlanetaryZone,
+} from '../../../core/data/starSystemData';
+import { resolveHostStarForBody } from '../../../core/data/starSystemHelpers';
 import { RealisticMoon, RealisticStarNode } from '../../../types/astrophysics';
 import {
   generatePlanetarySurfaceModel,
@@ -54,11 +55,13 @@ import { SurfaceTelemetryFooter } from './ui/SurfaceTelemetryFooter';
 import { PlanetaryChemistrySection } from './PlanetaryChemistrySection';
 import { SurfaceEcosystemPanel } from './SurfaceEcosystemPanel';
 import { AiImageGenModal, AiImageTarget } from '../modals/AiImageGenModal';
-import { SpecimenSpecies } from '../../../core/data/botanicalSpecimenData';
-import { generatePlantEcosystem } from '../../../core/xenobiology/floraGen';
-import { generateFungiEcosystem } from '../../../core/xenobiology/fungiGen';
-import { resolveHostStarForBody } from '../../../core/generation/realisticStarGen';
-import type { ColonyDesignation } from '../../../core/generation/empireGen';
+import type {
+  PlanetaryEcosystemSummary,
+  PlanetaryFungiSummary,
+  SpecimenSpecies,
+} from '../../../core/data/botanicalSpecimenData';
+import { surfaceApi } from '../../../core/api/surfaceApi';
+import type { ColonyDesignation } from '../../../core/data/empireData';
 
 interface PlanetarySurfaceExplorerProps {
   planet: RealisticPlanetBody;
@@ -192,6 +195,22 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
       });
     }, 25);
 
+    // Hydrate authoritative telemetry & palettes from Go `/api/surface/model`
+    surfaceApi
+      .fetchSurfaceModelCached({ planet, moon, zone, stars })
+      .then((res) => {
+        if (isCancelled || !res?.telemetry) return;
+        setSurfaceModel((prev) =>
+          prev
+            ? {
+                ...prev,
+                ...res.telemetry,
+              }
+            : prev
+        );
+      })
+      .catch(() => {});
+
     return () => {
       isCancelled = true;
       clearTimeout(timer);
@@ -227,79 +246,110 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
     return surfaceModel?.starTeff || resolveHostStarForBody(planet, zone, stars).starTeff;
   }, [surfaceModel, planet, zone, stars]);
 
-  // Procedural Plant Ecosystem & Xenoflora
-  const ecosystem = useMemo(() => {
-    if (!surfaceModel) {
-      return generatePlantEcosystem({
-        seed: 1,
-        hasBiosphere: false,
-        starTeff: hostStarTeff,
-        gravityG: 1,
-        pressureBar: 1,
-        hasLiquid: false,
-        hasLand: true,
-        coveragePct: 0,
-      });
-    }
-    const coveragePct = (moon ? moon.hydrosphere?.coveragePct : planet.hydrosphere?.coveragePct) ?? (surfaceModel.hasLiquid ? 70 : 0);
+  const EMPTY_FLORA: PlanetaryEcosystemSummary = useMemo(
+    () => ({
+      hasPlantLife: false,
+      isMulticellular: false,
+      dominantPigment: 'None',
+      dominantPigmentHex: '#64748b',
+      photosynthesisType: 'None',
+      biochemistrySolvent: 'None',
+      structuralBase: 'None',
+      canopyHeightRangeM: { min: 0, max: 0 },
+      totalSpeciesCount: 0,
+      diversityTier: 'Sterile',
+      summaryText: 'Loading indigenous flora catalog...',
+      speciesList: [],
+    }),
+    []
+  );
+  const EMPTY_FUNGI: PlanetaryFungiSummary = useMemo(
+    () => ({
+      hasFungi: false,
+      isMulticellular: false,
+      dominantTrophicType: 'None',
+      dominantPolymer: 'None',
+      totalSpeciesCount: 0,
+      diversityTier: 'Sterile',
+      summaryText: 'Loading indigenous mycota catalog...',
+      speciesList: [],
+    }),
+    []
+  );
+
+  const [ecosystem, setEcosystem] = useState<PlanetaryEcosystemSummary>(EMPTY_FLORA);
+  const [fungiEcosystem, setFungiEcosystem] = useState<PlanetaryFungiSummary>(EMPTY_FUNGI);
+
+  // Authoritative Plant & Fungi Xenobiology synthesis via Go `/api/surface/xenobiology`
+  useEffect(() => {
+    if (!surfaceModel) return;
+    let cancelled = false;
+    const coveragePct =
+      (moon ? moon.hydrosphere?.coveragePct : planet.hydrosphere?.coveragePct) ??
+      (surfaceModel.hasLiquid ? 70 : 0);
     const hasLand = surfaceModel.hasLiquid
       ? coveragePct < 100 && !surfaceModel.isNoSurface
       : true;
-    const surfaceTempK = (moon ? moon.surfaceTempK : planet.surfaceTempK) ?? (surfaceModel.temperatureGrid ? surfaceModel.temperatureGrid[180 * 180 + 90] : undefined);
+    const surfaceTempK =
+      (moon ? moon.surfaceTempK : planet.surfaceTempK) ??
+      (surfaceModel.temperatureGrid ? surfaceModel.temperatureGrid[180 * 180 + 90] : undefined);
 
-    return generatePlantEcosystem({
-      seed: surfaceModel.seed,
-      hasBiosphere: surfaceModel.hasBiosphere,
-      biosphereDescription: (moon ? moon.hydrosphere?.biosphere : planet.hydrosphere?.biosphere) || undefined,
-      starTeff: hostStarTeff,
-      gravityG: moon ? moon.gravityG : planet.gravityG,
-      pressureBar: moon ? moon.pressureBar : planet.pressureBar,
-      solventKey: surfaceModel.seaPalette?.solventKey || (moon ? moon.hydrosphere?.solvent : planet.hydrosphere?.solvent) || 'H2O',
-      hasLiquid: surfaceModel.hasLiquid,
-      hasLand,
-      coveragePct,
-      biomeGrid: surfaceModel.biomeGrid,
-      surfaceTempK,
-    });
-  }, [surfaceModel, planet, moon, hostStarTeff]);
-
-  // Procedural Fungi & Mycota Ecosystem
-  const fungiEcosystem = useMemo(() => {
-    if (!surfaceModel) {
-      return generateFungiEcosystem({
-        seed: 1,
-        hasBiosphere: false,
+    surfaceApi
+      .fetchXenobiologyCached({
+        seed: surfaceModel.seed,
+        hasBiosphere: surfaceModel.hasBiosphere,
+        biosphereDescription: (moon ? moon.hydrosphere?.biosphere : planet.hydrosphere?.biosphere) || undefined,
         starTeff: hostStarTeff,
-        gravityG: 1,
-        pressureBar: 1,
-        hasLiquid: false,
-        hasLand: true,
-        coveragePct: 0,
-        plantMulticellular: false,
-      });
-    }
-    const coveragePct = (moon ? moon.hydrosphere?.coveragePct : planet.hydrosphere?.coveragePct) ?? (surfaceModel.hasLiquid ? 70 : 0);
-    const hasLand = surfaceModel.hasLiquid
-      ? coveragePct < 100 && !surfaceModel.isNoSurface
-      : true;
-    const surfaceTempK = (moon ? moon.surfaceTempK : planet.surfaceTempK) ?? (surfaceModel.temperatureGrid ? surfaceModel.temperatureGrid[180 * 180 + 90] : undefined);
+        gravityG: moon ? moon.gravityG : planet.gravityG,
+        pressureBar: moon ? moon.pressureBar : planet.pressureBar,
+        solventKey:
+          surfaceModel.seaPalette?.solventKey ||
+          (moon ? moon.hydrosphere?.solvent : planet.hydrosphere?.solvent) ||
+          'H2O',
+        hasLiquid: surfaceModel.hasLiquid,
+        hasLand,
+        coveragePct,
+        surfaceTempK,
+        planet,
+        moon,
+        zone,
+        stars,
+      })
+      .then((res) => {
+        if (cancelled) return;
+        if (res.flora) setEcosystem(res.flora);
+        if (res.fungi) setFungiEcosystem(res.fungi);
+      })
+      .catch(() => {});
 
-    return generateFungiEcosystem({
-      seed: surfaceModel.seed,
-      hasBiosphere: surfaceModel.hasBiosphere,
-      biosphereDescription: (moon ? moon.hydrosphere?.biosphere : planet.hydrosphere?.biosphere) || undefined,
-      starTeff: hostStarTeff,
-      gravityG: moon ? moon.gravityG : planet.gravityG,
-      pressureBar: moon ? moon.pressureBar : planet.pressureBar,
-      solventKey: surfaceModel.seaPalette?.solventKey || (moon ? moon.hydrosphere?.solvent : planet.hydrosphere?.solvent) || 'H2O',
-      hasLiquid: surfaceModel.hasLiquid,
-      hasLand,
-      coveragePct,
-      biomeGrid: surfaceModel.biomeGrid,
-      surfaceTempK,
-      plantMulticellular: ecosystem.isMulticellular,
-    });
-  }, [surfaceModel, planet, moon, hostStarTeff, ecosystem.isMulticellular]);
+    return () => {
+      cancelled = true;
+    };
+  }, [surfaceModel, planet, moon, zone, stars, hostStarTeff]);
+
+  // Authoritative Go point telemetry sample when user selects a coordinate on the globe/map
+  const [serverSelectedPoint, setServerSelectedPoint] = useState<SurfacePointTelemetry | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    surfaceApi
+      .sampleSurfacePoints({
+        planet,
+        moon,
+        zone,
+        stars,
+        lat: selectedCoords.lat,
+        lon: selectedCoords.lon,
+      })
+      .then((res) => {
+        if (!cancelled && res.samples?.[0]) {
+          setServerSelectedPoint(res.samples[0]);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [planet, moon, zone, stars, selectedCoords.lat, selectedCoords.lon]);
 
   const selectedTile = useMemo<GoldbergPlanetaryTile | null>(() => {
     if (!goldbergGrid) return null;
@@ -348,7 +398,13 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
       };
     }
     const coords = hoverCoords || selectedCoords;
-    const basePoint = sampleSurfacePoint(surfaceModel, planet, moon, coords.lat, coords.lon);
+    const basePoint =
+      !hoverCoords &&
+      serverSelectedPoint &&
+      Math.abs(serverSelectedPoint.lat - selectedCoords.lat) < 0.01 &&
+      Math.abs(serverSelectedPoint.lon - selectedCoords.lon) < 0.01
+        ? serverSelectedPoint
+        : sampleSurfacePoint(surfaceModel, planet, moon, coords.lat, coords.lon);
     if (pixelBiomeBuffer && pixelBiomeContext) {
       const pixelDecoded = samplePixelBiomeAtLatLon(
         coords.lat,
@@ -365,7 +421,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
       };
     }
     return basePoint;
-  }, [surfaceModel, planet, moon, hoverCoords, selectedCoords, showTileGrid, displayMode, activeInspectedTile, pixelBiomeBuffer, pixelBiomeContext]);
+  }, [surfaceModel, planet, moon, hoverCoords, selectedCoords, serverSelectedPoint, showTileGrid, displayMode, activeInspectedTile, pixelBiomeBuffer, pixelBiomeContext]);
 
   const handleOpenSurfaceAiGen = () => {
     const isTidallyLocked = moon

@@ -21,9 +21,12 @@ import {
 import { PlanetarySurfaceExplorer } from '../surface/PlanetarySurfaceExplorer';
 import { PlanetaryChemistrySection } from '../surface/PlanetaryChemistrySection';
 import { AiImageGenModal, AiImageTarget } from './AiImageGenModal';
-import { generatePlantEcosystem } from '../../../core/xenobiology/floraGen';
-import { generateFungiEcosystem } from '../../../core/xenobiology/fungiGen';
-import { generateColonyStatusReport } from '../../../core/generation/colonyStatsGen';
+import type {
+  PlanetaryEcosystemSummary,
+  PlanetaryFungiSummary,
+} from '../../../core/data/botanicalSpecimenData';
+import { surfaceApi } from '../../../core/api/surfaceApi';
+import { useColonyStatusReport } from '../../../core/api/useColonyStatusReport';
 import {
   architectApi,
   type ExportFormatType,
@@ -47,7 +50,7 @@ import {
   getPlanetVisualColor,
   sanitizeRealisticSystem,
   resolveHostStarForBody,
-} from '../../../core/generation/realisticStarGen';
+} from '../../../core/data/starSystemHelpers';
 import {
   resolvePlanetClass,
   resolveMoonClass,
@@ -61,7 +64,7 @@ import {
 import {
   SectorEmpire,
   ColonyDesignation,
-} from '../../../core/generation/empireGen';
+} from '../../../core/data/empireData';
 
 export const COLONY_DESIGNATIONS: { id: ColonyDesignation; label: string; icon: string; desc: string }[] = [
   { id: 'Capital', label: 'Imperial Capital', icon: '👑', desc: 'Central administrative throne world of the empire' },
@@ -193,16 +196,14 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
       ? hostPlanet.moons[selectedEntity.moonIdx]
       : null;
 
-  const stationReport = planetClaimInfo
-    ? generateColonyStatusReport({
-        claimInfo: planetClaimInfo,
-        planet: hostPlanet,
-        moon: activeMoon,
-        hostName: activeMoon
-          ? activeMoon.name || `Moon ${selectedEntity.kind === 'moon' ? selectedEntity.moonIdx + 1 : 1}`
-          : `Planet #${selectedEntity.bodyIdx + 1}`,
-      })
-    : null;
+  const stationReport = useColonyStatusReport(
+    planetClaimInfo,
+    hostPlanet,
+    activeMoon,
+    activeMoon
+      ? activeMoon.name || `Moon ${selectedEntity.kind === 'moon' ? selectedEntity.moonIdx + 1 : 1}`
+      : `Planet #${selectedEntity.bodyIdx + 1}`
+  );
 
   const rockF = isMoon && activeMoon ? activeMoon.rockFrac : hostPlanet.rockFrac;
   const iceF = isMoon && activeMoon ? activeMoon.iceFrac : hostPlanet.iceFrac;
@@ -227,8 +228,8 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
   }, [hostPlanet, zone, systemResult]);
 
   const [ecosystemData, setEcosystemData] = useState<{
-    ecosystem: ReturnType<typeof generatePlantEcosystem>;
-    fungi: ReturnType<typeof generateFungiEcosystem>;
+    ecosystem: PlanetaryEcosystemSummary;
+    fungi: PlanetaryFungiSummary;
   } | null>(null);
   const [isEcosystemLoading, setIsEcosystemLoading] = useState<boolean>(true);
 
@@ -236,16 +237,15 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
     let cancelled = false;
     setIsEcosystemLoading(true);
 
-    const timer = setTimeout(() => {
-      if (cancelled) return;
-      const seed = isMoon && activeMoon
-        ? Math.round(activeMoon.radiusKm * 31 + (activeMoon.surfaceTempK || 200))
-        : Math.round(hostPlanet.a * 1000 + hostPlanet.massEarth * 100);
-      const covPct = hydro?.coveragePct ?? (hostPlanet.planetClass.includes('Ocean') ? 100 : 0);
-      const hasLand = covPct < 100 && !hostPlanet.planetClass.includes('Gas') && !hostPlanet.planetClass.includes('Supercritical');
-      const hasLiquid = covPct > 0;
+    const seed = isMoon && activeMoon
+      ? Math.round(activeMoon.radiusKm * 31 + (activeMoon.surfaceTempK || 200))
+      : Math.round(hostPlanet.a * 1000 + hostPlanet.massEarth * 100);
+    const covPct = hydro?.coveragePct ?? (hostPlanet.planetClass.includes('Ocean') ? 100 : 0);
+    const hasLand = covPct < 100 && !hostPlanet.planetClass.includes('Gas') && !hostPlanet.planetClass.includes('Supercritical');
+    const hasLiquid = covPct > 0;
 
-      const eco = generatePlantEcosystem({
+    surfaceApi
+      .fetchXenobiologyCached({
         seed,
         hasBiosphere: Boolean(hydro?.biosphere),
         biosphereDescription: hydro?.biosphere || undefined,
@@ -258,33 +258,19 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
         hasLand,
         coveragePct: covPct,
         surfaceTempK: Tsurf,
+      })
+      .then((res) => {
+        if (!cancelled) {
+          setEcosystemData({ ecosystem: res.flora, fungi: res.fungi });
+          setIsEcosystemLoading(false);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setIsEcosystemLoading(false);
       });
-
-      const fun = generateFungiEcosystem({
-        seed,
-        hasBiosphere: Boolean(hydro?.biosphere),
-        biosphereDescription: hydro?.biosphere || undefined,
-        systemAgeGyr: sysAge,
-        starTeff: hostStarTeff,
-        gravityG: isMoon && activeMoon ? activeMoon.gravityG : hostPlanet.gravityG,
-        pressureBar: pBar,
-        solventKey: hydro?.solvent || 'H2O',
-        hasLiquid,
-        hasLand,
-        coveragePct: covPct,
-        surfaceTempK: Tsurf,
-        plantMulticellular: eco.isMulticellular,
-      });
-
-      if (!cancelled) {
-        setEcosystemData({ ecosystem: eco, fungi: fun });
-        setIsEcosystemLoading(false);
-      }
-    }, 40);
 
     return () => {
       cancelled = true;
-      clearTimeout(timer);
     };
   }, [isMoon, activeMoon, hostPlanet, hydro, sysAge, hostStarTeff, pBar, Tsurf]);
 

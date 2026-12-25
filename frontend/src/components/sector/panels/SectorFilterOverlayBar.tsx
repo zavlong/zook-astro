@@ -16,7 +16,7 @@ import {
   SectorFilterCategory,
   LifeFilterLogic,
   MassFilterBracket,
-} from '../../../core/generation/sectorHex';
+} from '../../../core/generation/sectorFilters';
 import { LifeFilterGroup } from '../ui/LifeFilterGroup';
 
 export const SECTOR_FILTER_OPTIONS: Array<{

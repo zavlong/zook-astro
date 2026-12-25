@@ -12,15 +12,19 @@ import type {
   RealisticPlanetBody,
   RealisticPlanetaryZone,
   RealisticStarSystemResult,
-} from '../../../core/generation/realisticStarGen';
-import { getPlanetVisualColor } from '../../../core/generation/realisticStarGen';
+} from '../../../core/data/starSystemData';
+import { getPlanetVisualColor } from '../../../core/data/starSystemHelpers';
 import type { RealisticMoon } from '../../../types/astrophysics';
 import { getProceduralStarSpriteDataUrl } from '../../../core/rendering/starPortraitRenderer';
 import { formatDistanceKm, shortClassLabel } from '../types';
 import type { SelectedMapEntity } from '../types';
 import type { PlanetarySurfaceTarget } from '../../surface/PlanetarySurfaceApp';
 import type { PlanetClaimInfo } from '../rendering/OrbitalStation3D';
-import { generateColonyStatusReport } from '../../../core/generation/colonyStatsGen';
+import { getStationArchetypeLabel } from '../../../core/data/empireData';
+import {
+  useColonyReportMap,
+  type ColonyReportJob,
+} from '../../../core/api/useColonyStatusReport';
 
 export interface ResolvedActivePlanet {
   kind: 'planet' | 'moon';
@@ -80,21 +84,52 @@ export const SystemHierarchyPanel: React.FC<SystemHierarchyPanelProps> = React.m
   }) => {
     const res = systemResult;
 
+    const colonyJobs = React.useMemo<ColonyReportJob[]>(() => {
+      if (!getPlanetClaimInfo) return [];
+      const jobs: ColonyReportJob[] = [];
+      res.zones.forEach((z, zIdx) => {
+        z.bodies.forEach((b, bIdx) => {
+          if (b.kind !== 'planet') return;
+          const pClaim = getPlanetClaimInfo(b, zIdx, bIdx);
+          if (pClaim) {
+            jobs.push({
+              id: `p_${zIdx}_${bIdx}`,
+              claimInfo: pClaim,
+              planet: b,
+              moon: null,
+              hostName: `Planet #${bIdx + 1}`,
+            });
+          }
+          b.moons?.forEach((m, mIdx) => {
+            const mClaim = getPlanetClaimInfo(b, zIdx, bIdx, mIdx);
+            if (mClaim) {
+              jobs.push({
+                id: `m_${zIdx}_${bIdx}_${mIdx}`,
+                claimInfo: mClaim,
+                planet: b,
+                moon: m,
+                hostName: m.name || `Moon ${mIdx + 1}`,
+              });
+            }
+          });
+        });
+      });
+      return jobs;
+    }, [res.zones, getPlanetClaimInfo]);
+    const colonyReportMap = useColonyReportMap(colonyJobs);
+
     const renderStationTreeRow = (
-      planet: RealisticPlanetBody,
+      _planet: RealisticPlanetBody,
       zoneIdx: number,
       bodyIdx: number,
-      moon: RealisticMoon | null,
+      _moon: RealisticMoon | null,
       moonIdx: number | undefined,
       claimInfo: PlanetClaimInfo,
       hostLabel: string
     ) => {
-      const report = generateColonyStatusReport({
-        claimInfo,
-        planet,
-        moon,
-        hostName: hostLabel,
-      });
+      const repKey = moonIdx !== undefined ? `m_${zoneIdx}_${bodyIdx}_${moonIdx}` : `p_${zoneIdx}_${bodyIdx}`;
+      const report = colonyReportMap.get(repKey);
+      const stationLabel = report?.stationName || `${hostLabel} ${getStationArchetypeLabel(claimInfo.designation)}`;
       const stationEnt: SelectedMapEntity =
         moonIdx !== undefined
           ? { kind: 'station', zoneIdx, bodyIdx, moonIdx }
@@ -111,6 +146,9 @@ export const SystemHierarchyPanel: React.FC<SystemHierarchyPanelProps> = React.m
         selectedEntity.moonIdx === moonIdx;
       const isCap = claimInfo.designation === 'Capital';
       const empColor = claimInfo.empire.color || '#22d3ee';
+      const stationTitle = report
+        ? `${report.stationName} (${report.stationArchetype})\n${claimInfo.empire.name} • ${claimInfo.designation}\nPop: ${report.population.totalFormatted} • Tech: Tier ${report.tech.tierRoman} (${report.tech.techLevel.toFixed(1)}) • GDP: ${report.economy.gdpFormatted}\n• Click: Open Colony Status\n• Shift+Click: Track Station`
+        : `${stationLabel}\n${claimInfo.empire.name} • ${claimInfo.designation}\n• Click: Open Colony Status\n• Shift+Click: Track Station`;
 
       return (
         <div
@@ -145,17 +183,17 @@ export const SystemHierarchyPanel: React.FC<SystemHierarchyPanelProps> = React.m
               setSelectedEntity(stationEnt);
             }}
             className="flex items-center gap-1 truncate flex-1 text-left cursor-pointer select-none"
-            title={`${report.stationName} (${report.stationArchetype})\n${claimInfo.empire.name} • ${claimInfo.designation}\nPop: ${report.population.totalFormatted} • Tech: Tier ${report.tech.tierRoman} (${report.tech.techLevel.toFixed(1)}) • GDP: ${report.economy.gdpFormatted}\n• Click: Open Colony Status\n• Shift+Click: Track Station`}
+            title={stationTitle}
           >
             <span className="text-slate-600 text-[9px]">└─</span>
             <span className="shrink-0">{isCap ? '👑' : '🛰'}</span>
             <span className="truncate font-semibold" style={{ color: empColor }}>
-              {report.stationName}
+              {stationLabel}
             </span>
           </button>
           <div className="flex items-center gap-1 shrink-0">
             <span className="text-[8.5px] text-slate-400 font-mono">
-              {report.population.totalFormatted} · T{report.tech.tierRoman}
+              {report ? `${report.population.totalFormatted} · T${report.tech.tierRoman}` : '…'}
             </span>
             <button
               type="button"
@@ -990,14 +1028,14 @@ export const SystemHierarchyPanel: React.FC<SystemHierarchyPanelProps> = React.m
                       )
                     : null;
                   if (!activeClaim) return null;
-                  const activeReport = generateColonyStatusReport({
-                    claimInfo: activeClaim,
-                    planet: resolvedActivePlanet.planet,
-                    moon: resolvedActivePlanet.moon ?? null,
-                    hostName: resolvedActivePlanet.moon
-                      ? resolvedActivePlanet.moon.name
-                      : `Planet #${resolvedActivePlanet.bodyIdx + 1}`,
-                  });
+                  const activeRepKey =
+                    activeMoonIdx !== undefined
+                      ? `m_${resolvedActivePlanet.zoneIdx}_${resolvedActivePlanet.bodyIdx}_${activeMoonIdx}`
+                      : `p_${resolvedActivePlanet.zoneIdx}_${resolvedActivePlanet.bodyIdx}`;
+                  const activeReport = colonyReportMap.get(activeRepKey);
+                  const activeStationName =
+                    activeReport?.stationName ||
+                    `${resolvedActivePlanet.moon ? resolvedActivePlanet.moon.name : `Planet #${resolvedActivePlanet.bodyIdx + 1}`} ${getStationArchetypeLabel(activeClaim.designation)}`;
                   const empColor = activeClaim.empire.color || '#22d3ee';
                   return (
                     <button
@@ -1015,11 +1053,11 @@ export const SystemHierarchyPanel: React.FC<SystemHierarchyPanelProps> = React.m
                         borderColor: `${empColor}75`,
                         color: empColor,
                       }}
-                      title={`Open Colony Status for ${activeReport.stationName}`}
+                      title={`Open Colony Status for ${activeStationName}`}
                     >
                       <span className="truncate flex items-center gap-1.5">
                         <span>{activeClaim.designation === 'Capital' ? '👑' : '🛰'}</span>
-                        <span className="truncate">{activeReport.stationName}</span>
+                        <span className="truncate">{activeStationName}</span>
                       </span>
                       <span className="text-[9.5px] text-slate-300 font-mono shrink-0">
                         Colony Status

@@ -1,7 +1,8 @@
 import React from 'react';
 import { Layers, FlaskConical, Flame, Mountain, Activity } from 'lucide-react';
-import { RealisticPlanetBody } from '../../../core/generation/realisticStarGen';
+import { RealisticPlanetBody } from '../../../core/data/starSystemData';
 import { RealisticMoon } from '../../../types/astrophysics';
+import { surfaceApi, SurfaceTelemetrySummary } from '../../../core/api/surfaceApi';
 import { PlanetarySurfaceModel, generatePlanetarySurfaceModel } from './surfaceGenMath';
 
 export type GeoActivityLevel = 'None' | 'Low' | 'Moderate' | 'High' | 'Extreme';
@@ -79,7 +80,7 @@ function normalizeElements(items: BulkElementItem[]): BulkElementItem[] {
 export function derivePlanetaryChemistryProfile(
   planet: RealisticPlanetBody,
   moon?: RealisticMoon | null,
-  model?: PlanetarySurfaceModel | null
+  model?: PlanetarySurfaceModel | SurfaceTelemetrySummary | null
 ): PlanetaryChemistryProfile {
   const surfModel = model || generatePlanetarySurfaceModel(planet, moon);
   const isMoon = Boolean(moon);
@@ -252,12 +253,17 @@ export function derivePlanetaryChemistryProfile(
   let gridLiquidWeight = 0;
   let gridIceWeight = 0;
   let gridRockWeight = 0;
-  if (!surfModel.isNoSurface && surfModel.biomeGrid && surfModel.biomeGrid.length === 360 * 180) {
+  const biomeGrid =
+    'biomeGrid' in surfModel && surfModel.biomeGrid instanceof Uint8Array
+      ? surfModel.biomeGrid
+      : null;
+  const hasBiomeGrid = Boolean(!surfModel.isNoSurface && biomeGrid && biomeGrid.length === 360 * 180);
+  if (hasBiomeGrid && biomeGrid) {
     for (let y = 0; y < 180; y++) {
       const cosLat = Math.max(0.05, Math.cos(((90 - y) * Math.PI) / 180));
       const rowOffset = y * 360;
       for (let x = 0; x < 360; x++) {
-        const b = surfModel.biomeGrid[rowOffset + x];
+        const b = biomeGrid[rowOffset + x];
         if (b <= 2) {
           gridLiquidWeight += cosLat;
         } else if (b === 8 || b === 13 || b === 18 || b === 21) {
@@ -270,7 +276,7 @@ export function derivePlanetaryChemistryProfile(
   }
   const totalGridWeight = Math.max(1e-5, gridLiquidWeight + gridIceWeight + gridRockWeight);
   const gridLiquidPct = (gridLiquidWeight / totalGridWeight) * 100;
-  const hasNoExposedRock = !surfModel.isNoSurface && !surfModel.isMoltenWorld && gridRockWeight / totalGridWeight < 0.01;
+  const hasNoExposedRock = hasBiomeGrid && !surfModel.isMoltenWorld && gridRockWeight / totalGridWeight < 0.01;
 
   const hasSurfaceLiquid = Boolean(
     !surfModel.isNoSurface &&
@@ -829,7 +835,7 @@ function getActivityBadgeStyle(level: GeoActivityLevel): string {
 interface PlanetaryChemistrySectionProps {
   planet: RealisticPlanetBody;
   moon?: RealisticMoon | null;
-  surfaceModel?: PlanetarySurfaceModel | null;
+  surfaceModel?: PlanetarySurfaceModel | SurfaceTelemetrySummary | null;
 }
 
 export const PlanetaryChemistrySection: React.FC<PlanetaryChemistrySectionProps> = ({
@@ -837,9 +843,36 @@ export const PlanetaryChemistrySection: React.FC<PlanetaryChemistrySectionProps>
   moon,
   surfaceModel,
 }) => {
+  const [remoteModel, setRemoteModel] = React.useState<SurfaceTelemetrySummary | null>(null);
+
+  React.useEffect(() => {
+    if (surfaceModel) {
+      setRemoteModel(null);
+      return;
+    }
+    let cancelled = false;
+    surfaceApi
+      .fetchSurfaceModelCached({ planet, moon })
+      .then((res) => {
+        if (!cancelled) {
+          setRemoteModel(res.telemetry);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRemoteModel(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [planet, moon, surfaceModel]);
+
+  const activeModel = surfaceModel || remoteModel;
+
   const profile = React.useMemo(
-    () => derivePlanetaryChemistryProfile(planet, moon, surfaceModel),
-    [planet, moon, surfaceModel]
+    () => derivePlanetaryChemistryProfile(planet, moon, activeModel),
+    [planet, moon, activeModel]
   );
 
   return (

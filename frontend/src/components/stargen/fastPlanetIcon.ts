@@ -1,4 +1,5 @@
-import { RealisticPlanetBody, getPlanetVisualColor } from '../../core/generation/realisticStarGen';
+import type { RealisticPlanetBody } from '../../core/data/starSystemData';
+import { getPlanetVisualColor } from '../../core/data/starSystemHelpers';
 import { RealisticMoon } from '../../types/astrophysics';
 import { clamp, hash2 } from '../../core/math/mathUtils';
 import { hexToRgb, blendRgb, scaleRgb, RgbTuple } from '../../core/math/colorUtils';

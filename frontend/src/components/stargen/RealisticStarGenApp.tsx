@@ -7,19 +7,21 @@ import {
   Tag,
   Box,
 } from 'lucide-react';
-import {
+import type {
   CustomStellarConfig,
   RealisticPlanetBody,
   RealisticStarSystemResult,
-  STARGEN_BENCHMARK_PRESETS,
   StarGenParams,
+} from '../../core/data/starSystemData';
+import {
+  STARGEN_BENCHMARK_PRESETS,
   convertRealisticToArchitectSystem,
-  rollStep1,
-  runRealisticGenerator,
-} from '../../core/generation/realisticStarGen';
+} from '../../core/data/starSystemHelpers';
+import { stargenApi } from '../../core/api/stargenApi';
+import { surfaceApi } from '../../core/api/surfaceApi';
 import { ArchitectSystem } from '../../types/architect';
 import { StarSystem } from '../../types/astrophysics';
-import { GenerationLoadingOverlay, yieldToMainThread } from '../ui/GenerationLoadingOverlay';
+import { GenerationLoadingOverlay } from '../ui/GenerationLoadingOverlay';
 import {
   SelectedMapEntity,
   Vec2AU,
@@ -48,7 +50,7 @@ import {
   makeMoonKey,
   SectorEmpire,
   ColonyDesignation,
-} from '../../core/generation/empireGen';
+} from '../../core/data/empireSession';
 import { universeCache } from '../../core/storage/universeCache';
 import { PlanetarySurfaceTarget } from '../surface/PlanetarySurfaceApp';
 
@@ -748,23 +750,26 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
     setGeneratingSystemLabel(params.name || params.id || `System (${params.sysMass} M☉)`);
     setIsGeneratingSystem(true);
 
-    await yieldToMainThread();
-    if (runId !== genRunIdRef.current) return;
+    try {
+      const res = await stargenApi.fetchSystemCached(params);
+      if (runId !== genRunIdRef.current) return;
 
-    const res = runRealisticGenerator(params);
-    const sysId = params.id || res.step1?.id || effectiveId;
-    if (res.step1 && !res.step1.id) {
-      res.step1.id = sysId;
+      const sysId = params.id || res.step1?.id || effectiveId;
+      if (res.step1 && !res.step1.id) {
+        res.step1.id = sysId;
+      }
+      universeCache.cacheLoadedSystem(sysId, res);
+
+      setIsFromCache(false);
+      setSystemResult(res);
+      setSelectedEntity(null);
+      setTrackedTarget(null);
+      fitOrreryToFullSystem(res);
+    } finally {
+      if (runId === genRunIdRef.current) {
+        setIsGeneratingSystem(false);
+      }
     }
-    universeCache.cacheLoadedSystem(sysId, res);
-    if (runId !== genRunIdRef.current) return;
-
-    setIsFromCache(false);
-    setSystemResult(res);
-    setSelectedEntity(null);
-    setTrackedTarget(null);
-    fitOrreryToFullSystem(res);
-    setIsGeneratingSystem(false);
   };
 
   useEffect(() => {
@@ -937,24 +942,57 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
     );
   };
 
-  const handleRollPureIMF = () => {
-    const p = rollStep1();
-    const newLogM = +log10(p.sysMass).toFixed(2);
-    setLogMass(newLogM);
-    setAge(p.age);
-    setFeh(p.feh);
+  // Prefetch surface model & xenobiology when user selects/tracks a planet or moon
+  useEffect(() => {
+    if (!resolvedActivePlanet) return;
+    const { planet, moon, zone } = resolvedActivePlanet;
+    const stars = systemResult?.hierarchy?.stars;
+    void surfaceApi.prefetchSurfaceModel({ planet, moon, zone, stars });
+    const hasBio = Boolean(moon ? moon.hydrosphere?.biosphere : planet.hydrosphere?.biosphere);
+    if (hasBio) {
+      void surfaceApi.prefetchXenobiology({
+        seed: 1337,
+        hasBiosphere: true,
+        planet,
+        moon,
+        zone,
+        stars,
+      });
+    }
+  }, [resolvedActivePlanet, systemResult?.hierarchy?.stars]);
+
+  const handleRollPureIMF = async () => {
+    const rollSeed = Math.floor(Math.random() * 2147483647);
+    const runId = ++genRunIdRef.current;
+    setGeneratingSystemLabel('IMF Random Roll');
+    setIsGeneratingSystem(true);
     setPresetKey('');
     setCustomStellarConfig(undefined);
-    triggerRun(
-      {
-        sysMass: p.sysMass,
-        age: p.age,
-        feh: p.feh,
+    try {
+      const res = await stargenApi.generateSystem({
+        sysMass,
+        age,
+        feh,
         forcedMult,
-        seed: Math.floor(Math.random() * 2147483647),
-      },
-      true
-    );
+        seed: rollSeed,
+        rollStep1: true,
+      });
+      if (runId !== genRunIdRef.current) return;
+      setLogMass(+log10(res.step1.sysMass).toFixed(2));
+      setAge(res.step1.age);
+      setFeh(res.step1.feh);
+      const sysId = res.step1?.id || `sys_${res.step1.sysMass}_${res.step1.age}_${res.step1.feh}_${forcedMult}`;
+      universeCache.cacheLoadedSystem(sysId, res);
+      setIsFromCache(false);
+      setSystemResult(res);
+      setSelectedEntity(null);
+      setTrackedTarget(null);
+      fitOrreryToFullSystem(res);
+    } finally {
+      if (runId === genRunIdRef.current) {
+        setIsGeneratingSystem(false);
+      }
+    }
   };
 
   const handleRerollKeepSliders = () => {
