@@ -429,7 +429,7 @@ class UniverseCacheManager {
    * Checks the exact (fallbackSeed, coord) key first, then any cached sector at that coord.
    */
   public getCachedSectorByCoord(coord: string, fallbackSeed?: number | string): SectorHexGridData | null {
-    if (!coord) return null;
+    if (typeof coord !== 'string' || !coord.trim()) return null;
     if (fallbackSeed !== undefined) {
       const exactKey = this.getSectorCacheKey(fallbackSeed, coord);
       const exact = this.sectorCache.get(exactKey);
@@ -454,7 +454,7 @@ class UniverseCacheManager {
     config: SectorHexGridData['config'],
     galaxySectorSeed?: number
   ): void {
-    const cleanCoord = coord.trim().padStart(4, '0');
+    const cleanCoord = String(coord ?? '').trim().padStart(4, '0');
     for (const k of Array.from(this.sectorCache.keys())) {
       if (k.endsWith(`_${cleanCoord}`)) {
         this.sectorCache.delete(k);
@@ -490,7 +490,7 @@ class UniverseCacheManager {
     galaxySectorSeed?: number,
     customSectorName?: string
   ): SectorHexGridData {
-    const cleanCoord = coord.trim().padStart(4, '0');
+    const cleanCoord = String(coord ?? '').trim().padStart(4, '0');
     // Remove any older cache entries for this galaxy coordinate so there is no ambiguity
     for (const k of Array.from(this.sectorCache.keys())) {
       if (k.endsWith(`_${cleanCoord}`)) {
@@ -541,7 +541,7 @@ class UniverseCacheManager {
    * Removes any cached sector override at coordinate `coord` ("0101"-"5050").
    */
   public removeSectorAtCoord(coord: string): void {
-    const cleanCoord = coord.trim().padStart(4, '0');
+    const cleanCoord = String(coord ?? '').trim().padStart(4, '0');
     for (const k of Array.from(this.sectorCache.keys())) {
       if (k.endsWith(`_${cleanCoord}`)) {
         this.sectorCache.delete(k);

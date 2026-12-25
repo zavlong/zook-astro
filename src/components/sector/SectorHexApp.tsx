@@ -1206,12 +1206,17 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
     (targetCoord?: string) => {
       if (!onBackToGalaxy || isExitingToGalaxy || isEnteringSystem) return;
 
+      const safeCoord =
+        typeof targetCoord === 'string' && targetCoord.trim().length > 0
+          ? targetCoord.trim()
+          : config.coord;
+
       const prefersReducedMotion =
         typeof window !== 'undefined' &&
         window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
       if (prefersReducedMotion) {
-        onBackToGalaxy(targetCoord || config.coord);
+        onBackToGalaxy(safeCoord);
         return;
       }
 
@@ -1220,7 +1225,7 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
         clearTimeout(exitTimerRef.current);
       }
       exitTimerRef.current = setTimeout(() => {
-        onBackToGalaxy(targetCoord || config.coord);
+        onBackToGalaxy(safeCoord);
       }, 350);
     },
     [onBackToGalaxy, isExitingToGalaxy, isEnteringSystem, config.coord]

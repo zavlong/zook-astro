@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useCallback, Suspense } from 'react';
 import { Eye, EyeOff } from 'lucide-react';
 import {
   FilterCategory,
@@ -20,27 +20,51 @@ import type { GalaxySectorHex } from './core/generation/galaxyGen';
 import type { SectorHexConfig } from './core/generation/sectorHex';
 import type { PlanetarySurfaceTarget } from './components/surface/PlanetarySurfaceApp';
 import { GenerationLoadingOverlay, yieldToMainThread } from './components/ui/GenerationLoadingOverlay';
+import {
+  AppErrorBoundary,
+  lazyWithRetry,
+  tryRecoverFromChunkError,
+} from './components/ui/AppErrorBoundary';
 
-const SectorView3D = lazy(() =>
-  import('./components/canvas/SectorView3D').then((m) => ({ default: m.SectorView3D }))
+function runViewTransition(cb: () => void): void {
+  if (typeof document !== 'undefined' && 'startViewTransition' in document) {
+    try {
+      (document as unknown as { startViewTransition: (fn: () => void) => void }).startViewTransition(cb);
+      return;
+    } catch {
+      // Fallback below if View Transition fails or is rejected
+    }
+  }
+  cb();
+}
+
+const SectorView3D = lazyWithRetry(
+  () => import('./components/canvas/SectorView3D').then((m) => ({ default: m.SectorView3D })),
+  'SectorView3D'
 );
-const AstroArchitectApp = lazy(() =>
-  import('./components/architect/AstroArchitectApp').then((m) => ({ default: m.AstroArchitectApp }))
+const AstroArchitectApp = lazyWithRetry(
+  () => import('./components/architect/AstroArchitectApp').then((m) => ({ default: m.AstroArchitectApp })),
+  'AstroArchitectApp'
 );
-const RealisticStarGenApp = lazy(() =>
-  import('./components/stargen/RealisticStarGenApp').then((m) => ({ default: m.RealisticStarGenApp }))
+const RealisticStarGenApp = lazyWithRetry(
+  () => import('./components/stargen/RealisticStarGenApp').then((m) => ({ default: m.RealisticStarGenApp })),
+  'RealisticStarGenApp'
 );
-const SectorHexApp = lazy(() =>
-  import('./components/sector/SectorHexApp').then((m) => ({ default: m.SectorHexApp }))
+const SectorHexApp = lazyWithRetry(
+  () => import('./components/sector/SectorHexApp').then((m) => ({ default: m.SectorHexApp })),
+  'SectorHexApp'
 );
-const GalaxyGenApp = lazy(() =>
-  import('./components/galaxy/GalaxyGenApp').then((m) => ({ default: m.GalaxyGenApp }))
+const GalaxyGenApp = lazyWithRetry(
+  () => import('./components/galaxy/GalaxyGenApp').then((m) => ({ default: m.GalaxyGenApp })),
+  'GalaxyGenApp'
 );
-const PlanetarySurfaceApp = lazy(() =>
-  import('./components/surface/PlanetarySurfaceApp').then((m) => ({ default: m.PlanetarySurfaceApp }))
+const PlanetarySurfaceApp = lazyWithRetry(
+  () => import('./components/surface/PlanetarySurfaceApp').then((m) => ({ default: m.PlanetarySurfaceApp })),
+  'PlanetarySurfaceApp'
 );
-const CellDesignerApp = lazy(() =>
-  import('./components/celldesigner/CellDesignerApp').then((m) => ({ default: m.CellDesignerApp }))
+const CellDesignerApp = lazyWithRetry(
+  () => import('./components/celldesigner/CellDesignerApp').then((m) => ({ default: m.CellDesignerApp })),
+  'CellDesignerApp'
 );
 
 export const App: React.FC = () => {
@@ -70,6 +94,16 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
+  // Automatically recover once if Vite fails to preload a stale chunk after a deploy
+  useEffect(() => {
+    const handlePreloadError = (e: Event) => {
+      e.preventDefault();
+      tryRecoverFromChunkError('vite_preload');
+    };
+    window.addEventListener('vite:preloadError', handlePreloadError);
+    return () => window.removeEventListener('vite:preloadError', handlePreloadError);
+  }, []);
+
   // Application mode starts at the sensational homepage showcase
   const [activeApp, setActiveApp] = useState<ActiveAppMode>('home');
   const [architectInitialSystem, setArchitectInitialSystem] =
@@ -91,72 +125,54 @@ export const App: React.FC = () => {
 
   const handleLaunchSurfaceGen = (target: PlanetarySurfaceTarget) => {
     setSurfaceInitialTarget(target);
-    if (typeof document !== 'undefined' && 'startViewTransition' in document) {
-      (document as unknown as { startViewTransition: (cb: () => void) => void }).startViewTransition(() => {
-        setActiveApp('surface-gen');
-      });
-    } else {
-      setActiveApp('surface-gen');
-    }
+    runViewTransition(() => setActiveApp('surface-gen'));
   };
 
   const handleBackToStarGen = () => {
-    if (typeof document !== 'undefined' && 'startViewTransition' in document) {
-      (document as unknown as { startViewTransition: (cb: () => void) => void }).startViewTransition(() => {
-        setActiveApp('stargen-lab');
-      });
-    } else {
-      setActiveApp('stargen-lab');
-    }
+    runViewTransition(() => setActiveApp('stargen-lab'));
   };
 
   const handleSelectGalaxySector = (sector: GalaxySectorHex) => {
+    const safeAgeRange = Number.isFinite(sector.ageRange) ? sector.ageRange : 4.0;
+    const safeDensity = Number.isFinite(sector.density) ? sector.density : 0.5;
+    const safeMeanAge = Number.isFinite(sector.meanAge) ? sector.meanAge : 4.8;
+    const safeMetallicity = Number.isFinite(sector.metallicityMean) ? sector.metallicityMean : 0.0;
+    const safeCoord = typeof sector.coord === 'string' ? sector.coord : undefined;
+
     setLastGalaxySector(sector);
     setReturnToGalaxyTransition(false);
     setSectorInitialConfig({
       seed: sector.seed,
       name: sector.name,
-      coord: sector.coord,
+      coord: safeCoord,
       columns: 50,
       rows: 50,
-      density: sector.density,
-      meanAge: sector.meanAge,
-      ageRange: sector.ageRange,
+      density: safeDensity,
+      meanAge: safeMeanAge,
+      ageRange: safeAgeRange,
       ageDistribution: sector.ageDistribution,
       ageSigma:
         sector.ageDistribution === 'uniform'
-          ? +(sector.ageRange / Math.sqrt(12)).toFixed(2)
-          : +(sector.ageRange / 2.2).toFixed(2),
-      metallicityMean: sector.metallicityMean,
+          ? +(safeAgeRange / Math.sqrt(12)).toFixed(2)
+          : +(safeAgeRange / 2.2).toFixed(2),
+      metallicityMean: safeMetallicity,
       hasNebula: sector.hasNebula,
       galaxyColorHex: sector.colorHex,
       galaxyOpacity: sector.opacity,
     });
 
-    if (typeof document !== 'undefined' && 'startViewTransition' in document) {
-      (document as unknown as { startViewTransition: (cb: () => void) => void }).startViewTransition(() => {
-        setActiveApp('sector-hex');
-      });
-    } else {
-      setActiveApp('sector-hex');
-    }
+    runViewTransition(() => setActiveApp('sector-hex'));
   };
 
   const handleOpenSectorConfig = (sectorConfig: Partial<SectorHexConfig>) => {
     setReturnToGalaxyTransition(false);
     setSectorInitialConfig(sectorConfig);
-    if (typeof document !== 'undefined' && 'startViewTransition' in document) {
-      (document as unknown as { startViewTransition: (cb: () => void) => void }).startViewTransition(() => {
-        setActiveApp('sector-hex');
-      });
-    } else {
-      setActiveApp('sector-hex');
-    }
+    runViewTransition(() => setActiveApp('sector-hex'));
   };
 
   const handleBackToGalaxy = (targetCoord?: string) => {
-    if (targetCoord) {
-      const clean = targetCoord.padStart(4, '0');
+    if (typeof targetCoord === 'string' && targetCoord.trim().length > 0) {
+      const clean = targetCoord.trim().padStart(4, '0');
       const c = parseInt(clean.slice(0, 2), 10) || 25;
       const r = parseInt(clean.slice(2, 4), 10) || 25;
       setLastGalaxySector((prev) => ({
@@ -187,13 +203,7 @@ export const App: React.FC = () => {
       }));
     }
     setReturnToGalaxyTransition(true);
-    if (typeof document !== 'undefined' && 'startViewTransition' in document) {
-      (document as unknown as { startViewTransition: (cb: () => void) => void }).startViewTransition(() => {
-        setActiveApp('galaxy-gen');
-      });
-    } else {
-      setActiveApp('galaxy-gen');
-    }
+    runViewTransition(() => setActiveApp('galaxy-gen'));
   };
 
   const handleLaunchStarGenFromSector = (params: StarGenParams, coord?: string) => {
@@ -201,37 +211,19 @@ export const App: React.FC = () => {
     setLastSectorSystemCoord(coord || params.id || null);
     setReturnToSectorTransition(false);
     setStarGenInitialParams(params);
-    if (typeof document !== 'undefined' && 'startViewTransition' in document) {
-      (document as unknown as { startViewTransition: (cb: () => void) => void }).startViewTransition(() => {
-        setActiveApp('stargen-lab');
-      });
-    } else {
-      setActiveApp('stargen-lab');
-    }
+    runViewTransition(() => setActiveApp('stargen-lab'));
   };
 
   const handleLaunchStarGenFromGalaxy = (params: StarGenParams, coord?: string) => {
     setStarGenReturnTarget('galaxy-gen');
     if (coord) setLastSectorSystemCoord(coord);
     setStarGenInitialParams(params);
-    if (typeof document !== 'undefined' && 'startViewTransition' in document) {
-      (document as unknown as { startViewTransition: (cb: () => void) => void }).startViewTransition(() => {
-        setActiveApp('stargen-lab');
-      });
-    } else {
-      setActiveApp('stargen-lab');
-    }
+    runViewTransition(() => setActiveApp('stargen-lab'));
   };
 
   const handleBackToSectorHex = () => {
     setReturnToSectorTransition(true);
-    if (typeof document !== 'undefined' && 'startViewTransition' in document) {
-      (document as unknown as { startViewTransition: (cb: () => void) => void }).startViewTransition(() => {
-        setActiveApp('sector-hex');
-      });
-    } else {
-      setActiveApp('sector-hex');
-    }
+    runViewTransition(() => setActiveApp('sector-hex'));
   };
 
   const handleBackFromStarGen = () => {
@@ -445,7 +437,8 @@ export const App: React.FC = () => {
       )}
 
       {/* Main Multi-App Viewport */}
-      <Suspense
+      <AppErrorBoundary key={activeApp} onReturnHome={() => setActiveApp('home')}>
+        <Suspense
         fallback={
           <main className={`w-full flex-1 min-h-0 relative ${showUI ? 'rounded-xl glass-hud border border-slate-800/80' : 'rounded-none border-0'}`}>
             <GenerationLoadingOverlay
@@ -622,6 +615,7 @@ export const App: React.FC = () => {
           </main>
         )}
       </Suspense>
+      </AppErrorBoundary>
     </div>
   );
 };

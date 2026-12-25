@@ -205,7 +205,7 @@ export const SectorTopToolbar: React.FC<SectorTopToolbarProps> = React.memo(
             {/* Back to Galaxy Map button if opened from GalaxyGen */}
             {handleGalaxyReturn && (
               <button
-                onClick={handleGalaxyReturn}
+                onClick={() => handleGalaxyReturn()}
                 className="px-2.5 py-1.5 rounded-xl bg-indigo-950/90 hover:bg-indigo-900 text-indigo-200 border border-indigo-700/80 flex items-center gap-1.5 cursor-pointer transition shadow text-xs font-mono font-bold group"
                 title="Return to 50x50 Galaxy Sector Map (Hotkey: Page Up)"
               >

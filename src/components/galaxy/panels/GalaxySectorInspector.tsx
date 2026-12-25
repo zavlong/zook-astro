@@ -54,8 +54,6 @@ export const GalaxySectorInspector: React.FC<GalaxySectorInspectorProps> = React
   onQuickGenerateSector,
   onClearSector,
 }) => {
-  if (!showUI) return null;
-
   const [genDensity, setGenDensity] = useState<number>(0.4);
   const [genAge, setGenAge] = useState<number>(4.8);
   const [genFeh, setGenFeh] = useState<number>(0.04);
@@ -77,6 +75,8 @@ export const GalaxySectorInspector: React.FC<GalaxySectorInspectorProps> = React
   const applyPreset = (density: number, age: number, feh: number, nebula: boolean) => {
     setGenDensity(density); setGenAge(age); setGenFeh(feh); setGenNebula(nebula);
   };
+
+  if (!showUI) return null;
 
   return (
     <aside
