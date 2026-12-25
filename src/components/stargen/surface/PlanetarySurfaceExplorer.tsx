@@ -43,6 +43,7 @@ import { LocalTileTerrainView } from './LocalTileTerrainView';
 import { VoxelSurfaceView } from './VoxelSurfaceView';
 import {
   buildSurfaceColorDataTexture,
+  buildSurfaceNormalDataTexture,
   buildGoldbergTileIdTexture,
 } from './rendering/surfaceGpuTextures';
 import { SurfaceMapWebGL } from './rendering/SurfaceMapWebGL';
@@ -371,6 +372,17 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
     };
   }, [surfaceColorTex]);
 
+  const surfaceNormalTex = useMemo(() => {
+    if (!surfaceModel) return null;
+    return buildSurfaceNormalDataTexture(surfaceModel);
+  }, [surfaceModel]);
+
+  useEffect(() => {
+    return () => {
+      surfaceNormalTex?.dispose();
+    };
+  }, [surfaceNormalTex]);
+
   const goldbergTileIdTex = useMemo(() => {
     return buildGoldbergTileIdTexture(goldbergGrid);
   }, [goldbergGrid]);
@@ -662,7 +674,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
               </div>
             )}
           </div>
-        ) : displayMode === 'globe' && surfaceColorTex ? (
+        ) : displayMode === 'globe' && surfaceColorTex && surfaceNormalTex ? (
           <div className={`w-full flex flex-col items-center relative ${isFullscreen ? 'flex-1 h-full min-h-0 justify-center' : ''}`}>
             {/* Top 3D Globe Orientation & Spin Controls */}
             <div className="absolute top-3 left-3 z-10 flex items-center gap-1.5 bg-slate-950/80 backdrop-blur-xs px-2 py-1 rounded-lg border border-slate-800 text-[10px]">
@@ -731,6 +743,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
                 planet={planet}
                 moon={moon}
                 colorTex={surfaceColorTex}
+                normalTex={surfaceNormalTex}
                 tileIdTex={goldbergTileIdTex}
                 showTileGrid={showTileGrid}
                 showGrid={showGrid}

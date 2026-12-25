@@ -27,6 +27,7 @@ import {
   sampleTiledBiomeTexel,
 } from '../../../../core/textures/biomeTextureAtlas';
 import { sampleCityLightValue } from '../../rendering/cityLightsTextureGen';
+import { buildPlanetNormalMapTexture } from '../../../../core/rendering/planetNormalMapGen';
 
 export interface BuiltVoxelGeometry {
   geometry: THREE.BufferGeometry;
@@ -193,6 +194,7 @@ export function build2DGlobeTextures(
 ): {
   surfaceMap: THREE.DataTexture;
   bumpMap: THREE.DataTexture;
+  normalMap: THREE.DataTexture;
   cloudMap: THREE.DataTexture;
   cityLightsMap: THREE.DataTexture | null;
 } {
@@ -278,6 +280,7 @@ export function build2DGlobeTextures(
   return {
     surfaceMap: makeTex(flippedSurface, w, h, true),
     bumpMap: makeTex(bumpData, 360, 180),
+    normalMap: buildPlanetNormalMapTexture(surfaceModel, 720, 360, 3.2),
     cloudMap: makeTex(cloudData, 360, 180, true),
     cityLightsMap: cityData ? makeTex(cityData, 360, 180, false) : null,
   };

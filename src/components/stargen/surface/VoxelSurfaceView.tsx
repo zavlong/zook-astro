@@ -274,6 +274,7 @@ export const VoxelSurfaceView: React.FC<VoxelSurfaceViewProps> = ({
     return () => {
       globeTextures.surfaceMap.dispose();
       globeTextures.bumpMap.dispose();
+      globeTextures.normalMap.dispose();
       globeTextures.cloudMap.dispose();
       globeTextures.cityLightsMap?.dispose();
     };

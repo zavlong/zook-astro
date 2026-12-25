@@ -1,6 +1,19 @@
-import React, { useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
+import { MeshBasicNodeMaterial } from 'three/webgpu';
+import {
+  clamp,
+  dot,
+  max,
+  mix,
+  normalView,
+  positionLocal,
+  positionViewDirection,
+  pow,
+  smoothstep,
+  uniform,
+} from 'three/tsl';
 import { PlanetarySurfaceModel } from '../data/surfaceModelData';
 import type { AtmoSkyAndLighting } from '../data/voxelData';
 
@@ -67,84 +80,61 @@ export const PlanetarySkyDome: React.FC<PlanetarySkyDomeProps> = ({
   const sunCosHalf = Math.cos(sunHalfAngleRad);
   const sunRadius = Math.max(0.45, sunDist * Math.tan(sunHalfAngleRad));
 
-  const skyShaderArgs = useMemo(() => {
-    const zenithCol = new THREE.Color(skyLighting.zenithHex);
-    const horizonCol = new THREE.Color(skyLighting.horizonHex);
-    const sunCol = new THREE.Color(skyLighting.sunLightHex).lerp(
-      new THREE.Color(surfaceModel.starColorHex || '#fff4e6'),
-      0.4
+  const skyMat = useMemo(() => {
+    const uZenith = uniform(new THREE.Color(skyLighting.zenithHex));
+    const uHorizon = uniform(new THREE.Color(skyLighting.horizonHex));
+    const uSunCol = uniform(
+      new THREE.Color(skyLighting.sunLightHex).lerp(
+        new THREE.Color(surfaceModel.starColorHex || '#fff4e6'),
+        0.4
+      )
     );
+    const uSunDir = uniform(sunDir.clone());
+    const uAtmo = uniform(skyLighting.atmoDensity);
+    const uSunCosHalf = uniform(sunCosHalf);
 
-    return {
-      uniforms: {
-        uZenith: { value: zenithCol },
-        uHorizon: { value: horizonCol },
-        uSunCol: { value: sunCol },
-        uSunDir: { value: sunDir },
-        uAtmo: { value: skyLighting.atmoDensity },
-        uSunCosHalf: { value: sunCosHalf },
-      },
-      vertexShader: `
-        varying vec3 vLocalDir;
-        void main() {
-          vLocalDir = normalize(position);
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 uZenith;
-        uniform vec3 uHorizon;
-        uniform vec3 uSunCol;
-        uniform vec3 uSunDir;
-        uniform float uAtmo;
-        uniform float uSunCosHalf;
-        varying vec3 vLocalDir;
-        void main() {
-          vec3 dir = normalize(vLocalDir);
-          float h = clamp(dir.y, -0.15, 1.0);
-          float horizonMix = pow(1.0 - clamp(h, 0.0, 1.0), mix(1.2, 2.5, uAtmo));
-          vec3 sky = mix(uZenith, uHorizon, horizonMix);
-          float sunDot = max(0.0, dot(dir, normalize(uSunDir)));
-          float mieHalo = pow(sunDot, 16.0) * (0.14 + 0.28 * uAtmo);
-          float aureoleEdge = max(0.0, uSunCosHalf - 0.0008);
-          float sunCore = smoothstep(aureoleEdge, uSunCosHalf, sunDot) * (0.28 + 0.42 * uAtmo);
-          sky += uSunCol * (mieHalo + sunCore);
-          if (h < 0.0) {
-            sky = mix(uHorizon, uHorizon * 0.45, clamp(-h * 4.0, 0.0, 1.0));
-          }
-          gl_FragColor = vec4(sky, 1.0);
-        }
-      `,
-    };
-  }, [skyLighting, sunDir, sunCosHalf]);
+    const dir = positionLocal.normalize();
+    const h = clamp(dir.y, -0.15, 1.0);
+    const horizonMix = pow(max(0.0, clamp(h, 0.0, 1.0).oneMinus()), mix(1.2, 2.5, uAtmo));
+    const skyBase = mix(uZenith, uHorizon, horizonMix);
+    const sunDot = max(0.0, dot(dir, uSunDir.normalize()));
+    const mieHalo = pow(sunDot, 16.0).mul(uAtmo.mul(0.28).add(0.14));
+    const aureoleEdge = max(0.0, uSunCosHalf.sub(0.0008));
+    const sunCore = smoothstep(aureoleEdge, uSunCosHalf, sunDot).mul(uAtmo.mul(0.42).add(0.28));
+    const skyLit = skyBase.add(uSunCol.mul(mieHalo.add(sunCore)));
+    const below = mix(uHorizon, uHorizon.mul(0.45), clamp(h.negate().mul(4.0), 0.0, 1.0));
+    const finalSky = mix(skyLit, below, smoothstep(0.0, -0.02, h));
 
-  const limbShaderArgs = useMemo(() => {
-    const rimColor = new THREE.Color(skyLighting.horizonHex);
-    return {
-      uniforms: {
-        uColor: { value: rimColor },
-      },
-      vertexShader: `
-        varying vec3 vNormal;
-        varying vec3 vViewDir;
-        void main() {
-          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-          vNormal = normalize(normalMatrix * normal);
-          vViewDir = normalize(-mvPos.xyz);
-          gl_Position = projectionMatrix * mvPos;
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 uColor;
-        varying vec3 vNormal;
-        varying vec3 vViewDir;
-        void main() {
-          float fresnel = pow(1.0 - max(0.0, dot(vNormal, vViewDir)), 3.2);
-          gl_FragColor = vec4(uColor, fresnel * 0.65);
-        }
-      `,
-    };
+    const m = new MeshBasicNodeMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+    });
+    m.colorNode = finalSky;
+    return m;
+  }, [skyLighting, surfaceModel.starColorHex, sunDir, sunCosHalf]);
+
+  const limbMat = useMemo(() => {
+    const uColor = uniform(new THREE.Color(skyLighting.horizonHex));
+    const fresnel = pow(max(0.0, dot(normalView.normalize(), positionViewDirection.normalize())).oneMinus(), 3.2);
+    const m = new MeshBasicNodeMaterial({
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.FrontSide,
+    });
+    m.colorNode = uColor;
+    m.opacityNode = fresnel.mul(0.65);
+    return m;
   }, [skyLighting.horizonHex]);
+
+  useEffect(() => {
+    return () => {
+      starGeo.dispose();
+      skyMat.dispose();
+      limbMat.dispose();
+    };
+  }, [starGeo, skyMat, limbMat]);
 
   if (mode === 'planet') {
     const showLimb = pressureBar > 0.015 || surfaceModel.isNoSurface;
@@ -155,15 +145,8 @@ export const PlanetarySkyDome: React.FC<PlanetarySkyDomeProps> = ({
           <pointsMaterial size={1.25} vertexColors transparent opacity={0.9} sizeAttenuation={false} />
         </points>
         {showLimb && (
-          <mesh>
+          <mesh material={limbMat}>
             <sphereGeometry args={[globeRadius + 0.95, 64, 48]} />
-            <shaderMaterial
-              args={[limbShaderArgs]}
-              transparent
-              depthWrite={false}
-              blending={THREE.AdditiveBlending}
-              side={THREE.FrontSide}
-            />
           </mesh>
         )}
       </>
@@ -181,9 +164,8 @@ export const PlanetarySkyDome: React.FC<PlanetarySkyDomeProps> = ({
 
       <group ref={skyGroupRef}>
         {/* Atmospheric Sky Dome */}
-        <mesh>
+        <mesh material={skyMat}>
           <sphereGeometry args={[950, 48, 32]} />
-          <shaderMaterial args={[skyShaderArgs]} side={THREE.BackSide} depthWrite={false} fog={false} />
         </mesh>
 
         {/* Stars on thin / airless worlds */}

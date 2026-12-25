@@ -10,9 +10,16 @@ import * as THREE from 'three';
 import type { PlanetarySurfaceModel, SurfaceMapLayerType } from '../data/surfaceModelData';
 import type { PlanetaryGoldbergGrid } from '../goldbergTileGrid';
 import { evaluateSurfaceMapBilinear } from '../surfaceGenMath';
+import { buildPlanetNormalMapTexture } from '../../../../core/rendering/planetNormalMapGen';
 
 export const SURFACE_TEX_W = 720;
 export const SURFACE_TEX_H = 360;
+
+export function buildSurfaceNormalDataTexture(
+  surfaceModel: PlanetarySurfaceModel
+): THREE.DataTexture {
+  return buildPlanetNormalMapTexture(surfaceModel, SURFACE_TEX_W, SURFACE_TEX_H, 3.6);
+}
 
 export function buildSurfaceColorDataTexture(
   surfaceModel: PlanetarySurfaceModel,

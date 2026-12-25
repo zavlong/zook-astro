@@ -22,10 +22,17 @@ import {
   generatePlanetarySurfaceModel,
 } from '../surface/surfaceGenMath';
 import { sampleCityLightValue } from './cityLightsTextureGen';
+import {
+  buildPlanetNormalMapTexture,
+  DUMMY_NORMAL_TEXTURE,
+} from '../../../core/rendering/planetNormalMapGen';
+
+export { DUMMY_NORMAL_TEXTURE };
 
 export interface OrreryBodyTexturePack {
   albedoMap: THREE.DataTexture;
   dataMap: THREE.DataTexture; // R = bump height, G = ocean specular mask, B = lava/volcano emissive, A = city lights mask
+  normalMap: THREE.DataTexture; // OpenGL tangent-space normal map (+X East, +Y North, +Z Out)
   hasBump: boolean;
   width: number;
   height: number;
@@ -88,6 +95,7 @@ function evictOldestIfNeeded(): void {
     if (evicted) {
       evicted.albedoMap.dispose();
       evicted.dataMap.dispose();
+      evicted.normalMap.dispose();
     }
     textureCache.delete(oldestKey);
   }
@@ -272,9 +280,17 @@ export function getOrCreateOrreryBodyTexturePack(
   dataMap.minFilter = THREE.LinearFilter;
   dataMap.needsUpdate = true;
 
+  const normalMap = buildPlanetNormalMapTexture(
+    model,
+    width,
+    height,
+    highRes ? 3.4 : 2.6
+  );
+
   const pack: OrreryBodyTexturePack = {
     albedoMap,
     dataMap,
+    normalMap,
     hasBump,
     width,
     height,
