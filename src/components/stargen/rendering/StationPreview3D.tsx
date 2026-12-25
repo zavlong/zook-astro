@@ -114,18 +114,19 @@ export const StationPreview3D: React.FC<StationPreview3DProps> = React.memo(
           />
         </Canvas>
 
-        {/* Top-left label */}
-        <div className="pointer-events-none absolute top-2.5 left-2.5 px-2 py-0.5 rounded-md bg-slate-950/75 backdrop-blur-sm border border-slate-700/70 text-[9.5px] font-bold uppercase tracking-wider text-slate-200">
-          {profile.speciesStyleLabel}
-          {profile.isMilitary ? ` • ⚔️ ${profile.fleetShipCount} Ships` : ' • 3D Station'}
-        </div>
+        {/* Top badges row (non-overlapping on Megastructure titles) */}
+        <div className="pointer-events-none absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-1.5">
+          <div className="px-2 py-0.5 rounded-md bg-slate-950/75 backdrop-blur-sm border border-slate-700/70 text-[9px] font-bold uppercase tracking-wider text-slate-200 truncate min-w-0">
+            {profile.speciesStyleLabel}
+            {profile.isMilitary ? ` • ⚔️ ${profile.fleetShipCount} Ships` : ' • 3D Station'}
+          </div>
 
-        {/* Top-right size class & tech era badge */}
-        <div
-          className="pointer-events-none absolute top-2.5 right-2.5 px-2 py-0.5 rounded-md bg-slate-950/80 backdrop-blur-sm border text-[9.5px] font-mono font-semibold text-cyan-200"
-          style={{ borderColor: `${emp}66` }}
-        >
-          {profile.sizeClassLabel} &bull; T{profile.techTier} {profile.eraLabel}
+          <div
+            className="px-2 py-0.5 rounded-md bg-slate-950/80 backdrop-blur-sm border text-[9px] font-mono font-semibold text-cyan-200 whitespace-nowrap shrink-0"
+            style={{ borderColor: `${emp}66` }}
+          >
+            {profile.sizeClassLabel} &bull; T{profile.techTier} {profile.eraLabel}
+          </div>
         </div>
 
         {/* Bottom captions */}

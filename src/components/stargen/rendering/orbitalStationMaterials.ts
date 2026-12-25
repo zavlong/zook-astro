@@ -371,7 +371,7 @@ export function createEtherealPlasmaNodeMaterial(params: {
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
   });
-  mat.colorNode = mix(uTrim, mix(vec3(0.92, 0.97, 1.0), uLightColor, 0.35), rim.mul(0.55).add(swirl.mul(0.32))).mul(alpha);
-  mat.opacityNode = alpha;
+  mat.colorNode = mix(uTrim, mix(vec3(0.92, 0.97, 1.0), uLightColor, 0.35), rim.mul(0.55).add(swirl.mul(0.32)));
+  mat.opacityNode = clamp(alpha.add(0.18), 0.22, 0.92);
   return { mat, uPulseTime };
 }
