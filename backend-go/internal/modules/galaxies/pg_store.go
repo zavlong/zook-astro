@@ -242,12 +242,17 @@ func (p *PGStore) JoinByInviteCode(ctx context.Context, actor contracts.Principa
 		"app.galaxy_lookup_invite_code": inviteCode,
 	}, func(tx pgx.Tx) error {
 		g, err := scanGalaxy(tx.QueryRow(ctx, `
-			SELECT `+galaxyCols+` FROM galaxies WHERE invite_code = $1 FOR UPDATE
+			SELECT `+galaxyCols+` FROM galaxies WHERE invite_code = $1
 		`, inviteCode))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
 		if err != nil {
+			return err
+		}
+		// Serialize concurrent lobby joins for max_players enforcement without
+		// invoking galaxies' UPDATE RLS policy (joining users only have SELECT).
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, g.ID); err != nil {
 			return err
 		}
 

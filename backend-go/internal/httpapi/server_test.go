@@ -246,6 +246,162 @@ func TestServerRegisterModuleAndKillSwitch(t *testing.T) {
 	}
 }
 
+func TestPhase2ModulesWiringAuthAndConflictGuards(t *testing.T) {
+	srv, err := New(context.Background(), testDevConfig(), WithSkipMigrations())
+	if err != nil {
+		t.Fatalf("httpapi.New failed: %v", err)
+	}
+	defer srv.Close()
+
+	// All 7 Phase 2 vertical modules must be registered.
+	for _, id := range []string{"galaxies", "sectors", "realtime", "empires", "celldesigner", "architect", "ai_media"} {
+		if _, ok := srv.Registry.Get(id); !ok {
+			t.Fatalf("expected Phase 2 module %q to be registered", id)
+		}
+	}
+
+	// Private Phase 2 routes fail closed with 401 when unauthenticated.
+	privateRoutes := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/api/galaxies"},
+		{http.MethodPost, "/api/galaxies"},
+		{http.MethodGet, "/api/sectors"},
+		{http.MethodGet, "/api/empires"},
+		{http.MethodGet, "/api/celldesigner/molecules"},
+		{http.MethodGet, "/api/architect/projects"},
+		{http.MethodPost, "/api/ai-media/generate"},
+		{http.MethodGet, "/api/ai-media/history"},
+		{http.MethodGet, "/api/realtime/galaxies/g1/presence"},
+	}
+	for _, tc := range privateRoutes {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("unauth %s %s = %d, want 401", tc.method, tc.path, rec.Code)
+		}
+	}
+
+	// Public stateless Phase 2 catalog/config routes work unauthenticated.
+	for _, path := range []string{"/api/architect/presets", "/api/ai-media/config"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("public GET %s = %d, want 200 (body=%s)", path, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Authenticated Phase 2 smoke: User A creates galaxy, User B joins, both create empires & race claim.
+	cookieA := demoSessionCookie(t, srv, "alpha@zook.localhost")
+	cookieB := demoSessionCookie(t, srv, "beta@zook.localhost")
+
+	req := httptest.NewRequest(http.MethodPost, "/api/galaxies", strings.NewReader(`{"name":"Kepler Reach","seed":4242}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "http://zook.localhost:18180")
+	req.AddCookie(cookieA)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create galaxy = %d, want 201 (body=%s)", rec.Code, rec.Body.String())
+	}
+	var galResp struct {
+		Galaxy struct {
+			ID         string `json:"id"`
+			InviteCode string `json:"inviteCode"`
+		} `json:"galaxy"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &galResp); err != nil || galResp.Galaxy.ID == "" {
+		t.Fatalf("decode galaxy failed: %v body=%s", err, rec.Body.String())
+	}
+
+	// User B joins galaxy by invite code.
+	joinBody, _ := json.Marshal(map[string]string{"inviteCode": galResp.Galaxy.InviteCode})
+	req = httptest.NewRequest(http.MethodPost, "/api/galaxies/join", bytes.NewReader(joinBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "http://zook.localhost:18180")
+	req.AddCookie(cookieB)
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("join galaxy = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+
+	// Create Empire A & Empire B on galaxy-scoped route (verifies no /api/galaxies collision).
+	empA := createTestEmpire(t, srv, cookieA, galResp.Galaxy.ID, "Solar Directorate")
+	empB := createTestEmpire(t, srv, cookieB, galResp.Galaxy.ID, "Vega Covenant")
+
+	// Claim same system: winner 201, loser 409.
+	claimURLA := "/api/galaxies/" + galResp.Galaxy.ID + "/empires/" + empA + "/systems/SYS-42/claim"
+	req = httptest.NewRequest(http.MethodPost, claimURLA, strings.NewReader(`{"sectorCoord":"0,0"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "http://zook.localhost:18180")
+	req.AddCookie(cookieA)
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("claim winner = %d, want 201 (body=%s)", rec.Code, rec.Body.String())
+	}
+
+	claimURLB := "/api/galaxies/" + galResp.Galaxy.ID + "/empires/" + empB + "/systems/SYS-42/claim"
+	req = httptest.NewRequest(http.MethodPost, claimURLB, strings.NewReader(`{"sectorCoord":"0,0"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "http://zook.localhost:18180")
+	req.AddCookie(cookieB)
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("claim loser = %d, want 409 (body=%s)", rec.Code, rec.Body.String())
+	}
+
+	// AI Media generate (sandbox SVG preview + cache hit).
+	genBody := `{"prompt":"Bioluminescent kelp forest under binary stars","model":"flux-schnell","aspectRatio":"1:1"}`
+	req = httptest.NewRequest(http.MethodPost, "/api/ai-media/generate", strings.NewReader(genBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "http://zook.localhost:18180")
+	req.AddCookie(cookieA)
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"cached":false`) {
+		t.Fatalf("first ai-media generate = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/api/ai-media/generate", strings.NewReader(genBody))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "http://zook.localhost:18180")
+	req.AddCookie(cookieA)
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"cached":true`) {
+		t.Fatalf("second ai-media generate (cache hit) = %d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func createTestEmpire(t *testing.T, srv *Server, cookie *http.Cookie, galaxyID, name string) string {
+	t.Helper()
+	body, _ := json.Marshal(map[string]string{"name": name, "colorHex": "#10b981"})
+	req := httptest.NewRequest(http.MethodPost, "/api/galaxies/"+galaxyID+"/empires", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "http://zook.localhost:18180")
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create empire %s = %d, want 201 (body=%s)", name, rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		Empire struct {
+			ID string `json:"id"`
+		} `json:"empire"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || resp.Empire.ID == "" {
+		t.Fatalf("decode empire %s failed: %v body=%s", name, err, rec.Body.String())
+	}
+	return resp.Empire.ID
+}
+
 func demoSessionCookie(t *testing.T, srv *Server, email string) *http.Cookie {
 	t.Helper()
 	body, _ := json.Marshal(map[string]string{"email": email, "role": "user"})

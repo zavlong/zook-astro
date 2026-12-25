@@ -1,10 +1,12 @@
 package middleware
 
 import (
+	"bufio"
 	"compress/gzip"
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -208,5 +210,58 @@ func TestAuthPrefixGuardAndRBACMiddlewares(t *testing.T) {
 	guarded.ServeHTTP(csrfRR, csrfReq)
 	if csrfRR.Code != http.StatusForbidden {
 		t.Fatalf("cross-origin cookie POST got %d, want 403", csrfRR.Code)
+	}
+}
+
+type hijackableRecorder struct {
+	*httptest.ResponseRecorder
+	hijacked bool
+}
+
+func (h *hijackableRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	h.hijacked = true
+	c1, c2 := net.Pipe()
+	_ = c2.Close()
+	return c1, bufio.NewReadWriter(bufio.NewReader(c1), bufio.NewWriter(c1)), nil
+}
+
+func TestGzipAndObservabilityUnwrapHijackAndSSEBypass(t *testing.T) {
+	// 1. ResponseController.Hijack works through RequestIDAndMetrics -> Gzip even with Accept-Encoding: gzip.
+	h := RequestIDAndMetrics(nil, Gzip(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Fatalf("ResponseController.Hijack failed: %v", err)
+		}
+		_ = conn.Close()
+	})))
+
+	for _, upgrade := range []string{"", "websocket"} {
+		rec := &hijackableRecorder{ResponseRecorder: httptest.NewRecorder()}
+		req := httptest.NewRequest(http.MethodGet, "/api/realtime/galaxies/g1/ws", nil)
+		req.Header.Set("Accept-Encoding", "gzip")
+		if upgrade != "" {
+			req.Header.Set("Upgrade", upgrade)
+		}
+		h.ServeHTTP(rec, req)
+		if !rec.hijacked {
+			t.Fatalf("expected Hijack to reach underlying writer (upgrade=%q)", upgrade)
+		}
+	}
+
+	// 2. text/event-stream SSE responses bypass gzip compression.
+	sseHandler := RequestIDAndMetrics(nil, Gzip(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("event: ping\ndata: {}\n\n"))
+	})))
+	sseReq := httptest.NewRequest(http.MethodGet, "/api/realtime/galaxies/g1/stream", nil)
+	sseReq.Header.Set("Accept-Encoding", "gzip")
+	sseRec := httptest.NewRecorder()
+	sseHandler.ServeHTTP(sseRec, sseReq)
+	if sseRec.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("expected SSE not to be gzipped, got Content-Encoding=%q", sseRec.Header().Get("Content-Encoding"))
+	}
+	if !strings.Contains(sseRec.Body.String(), "event: ping") {
+		t.Fatalf("unexpected SSE body: %q", sseRec.Body.String())
 	}
 }

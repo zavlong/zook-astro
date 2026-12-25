@@ -17,6 +17,9 @@ func TestListFilesOrderAndPresence(t *testing.T) {
 		"0002_zook_app_role.sql",
 		"0003_auth_sessions_mfa_orgs.sql",
 		"0004_admin_tickets_billing_vault.sql",
+		"0005_universe_galaxies_sectors.sql",
+		"0006_empires_celldesigner.sql",
+		"0007_architect_ai_media.sql",
 	}
 	if len(files) != len(expected) {
 		t.Fatalf("expected %d migration files, got %d: %v", len(expected), len(files), files)
@@ -99,6 +102,21 @@ func TestSecurityInvariantsAcrossMigrations(t *testing.T) {
 		"promo_codes",
 		"promo_code_redemptions",
 		"admin_audit_logs",
+		"galaxies",
+		"galaxy_members",
+		"sector_configs",
+		"sector_deltas",
+		"sector_3d_presets",
+		"empires",
+		"empire_system_claims",
+		"empire_planet_claims",
+		"empire_alliances",
+		"empire_alliance_members",
+		"empire_diplomacy",
+		"celldesigner_molecules",
+		"celldesigner_loadouts",
+		"architect_projects",
+		"ai_media_cache",
 	}
 	for _, tbl := range tables {
 		enableStmt := "ALTER TABLE " + tbl + " ENABLE ROW LEVEL SECURITY;"

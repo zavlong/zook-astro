@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -17,6 +16,7 @@ import (
 	"github.com/zookastro/backend-go/internal/core/contracts"
 	"github.com/zookastro/backend-go/internal/core/eventbus"
 	"github.com/zookastro/backend-go/internal/middleware"
+	"github.com/zookastro/backend-go/internal/modules/realtime"
 	"github.com/zookastro/backend-go/internal/platform/adminportal"
 	"github.com/zookastro/backend-go/internal/platform/auth"
 	"github.com/zookastro/backend-go/internal/platform/billing"
@@ -84,9 +84,11 @@ type Server struct {
 	Tickets   *tickets.Service
 	Telemetry *telemetry.Collector
 	Admin     *adminportal.Service
+	Realtime  *realtime.Module
 
-	mux     *http.ServeMux
-	handler http.Handler
+	bgCancel context.CancelFunc
+	mux      *http.ServeMux
+	handler  http.Handler
 }
 
 // New initializes migrations, PostgreSQL connection pool (when DatabaseURL is configured),
@@ -230,6 +232,8 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (*Server, error
 		}
 	}
 
+	bgCtx, bgCancel := context.WithCancel(context.Background())
+
 	s := &Server{
 		Config:    cfg,
 		Pool:      pool,
@@ -244,17 +248,15 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (*Server, error
 		Tickets:   ticketsSvc,
 		Telemetry: collector,
 		Admin:     adminSvc,
+		bgCancel:  bgCancel,
 		mux:       http.NewServeMux(),
 	}
 
 	s.registerCoreRoutes()
-	for _, mod := range o.modules {
-		if err := s.Registry.Register(mod); err != nil {
-			s.Close()
-			return nil, fmt.Errorf("httpapi: register module %s: %w", mod.ID(), err)
-		}
+	if err := s.wirePhase2Modules(bgCtx, o.modules); err != nil {
+		s.Close()
+		return nil, err
 	}
-	s.Registry.Mount(s.mux, s.ModuleDeps())
 	s.handler = s.buildHandler()
 
 	return s, nil
@@ -265,9 +267,19 @@ func (s *Server) Handler() http.Handler {
 	return s.handler
 }
 
-// Close releases resources owned by Server (such as the PostgreSQL pool).
+// Close releases resources owned by Server (background listeners and PostgreSQL pool).
 func (s *Server) Close() {
-	if s != nil && s.ownsPool && s.Pool != nil {
+	if s == nil {
+		return
+	}
+	if s.bgCancel != nil {
+		s.bgCancel()
+		s.bgCancel = nil
+	}
+	if s.Realtime != nil {
+		s.Realtime.Close()
+	}
+	if s.ownsPool && s.Pool != nil {
 		s.Pool.Close()
 		s.Pool = nil
 	}
@@ -276,34 +288,6 @@ func (s *Server) Close() {
 // AuthContext returns a contracts.AuthContext reader backed by request context.
 func (s *Server) AuthContext() contracts.AuthContext {
 	return contracts.PrincipalExtractorFunc(contracts.PrincipalFromContext)
-}
-
-// ModuleDeps returns the dependency bundle injected into Phase 2/3 vertical core.Module plugins.
-func (s *Server) ModuleDeps() core.Deps {
-	return core.Deps{
-		Bus:          s.Bus,
-		Publisher:    s.Bus,
-		Auth:         s.AuthContext(),
-		Quota:        s.Quota,
-		Secrets:      s.Secrets,
-		Audit:        s.Admin,
-		Catalog:      s.Billing,
-		Capabilities: s.Admin,
-		AIUsage:      s.Quota,
-	}
-}
-
-// RegisterModule registers and mounts an additional vertical core.Module cleanly
-// after Server creation (enabling Phase 2/3 modules with minimal server.go edits).
-func (s *Server) RegisterModule(mod core.Module) error {
-	if s == nil {
-		return errors.New("httpapi: nil server")
-	}
-	if err := s.Registry.Register(mod); err != nil {
-		return err
-	}
-	s.Registry.Mount(s.mux, s.ModuleDeps())
-	return nil
 }
 
 func (s *Server) registerCoreRoutes() {
@@ -344,7 +328,7 @@ func (s *Server) buildHandler() http.Handler {
 	h = middleware.AuthPrefixGuard(middleware.AuthPrefixGuardConfig{
 		Authenticator:    middleware.AuthenticatorFunc(s.authenticateRequest),
 		ProtectedPrefix:  "/api/",
-		PublicExactPaths: []string{"/api/billing/stripe/webhook"},
+		PublicExactPaths: phase2PublicExactPaths,
 		AllowedOrigins:   s.Config.AllowedOrigins,
 		SessionCookie:    auth.SessionCookieName,
 	}, h)
@@ -383,7 +367,8 @@ func (s *Server) principalBridgeMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx := r.Context()
 		mp, ok := middleware.PrincipalFromContext(ctx)
-		if !ok && strings.HasPrefix(r.URL.Path, "/api/shares/") && r.Method != http.MethodGet {
+		if !ok && ((strings.HasPrefix(r.URL.Path, "/api/shares/") && r.Method != http.MethodGet) ||
+			(r.URL.Path == "/api/ai-media/config" && r.Method == http.MethodGet)) {
 			if authed, err := s.authenticateRequest(ctx, r); err == nil && strings.TrimSpace(authed.UserID) != "" {
 				mp = authed
 				ok = true
@@ -437,25 +422,3 @@ func (s *Server) extractOrgCaller(r *http.Request) (orgs.CallerIdentity, bool) {
 	}
 	return orgs.CallerIdentity{}, false
 }
-
-type lazyAuditLogger struct {
-	target contracts.AuditLogger
-}
-
-func (l *lazyAuditLogger) LogAudit(ctx context.Context, entry contracts.AuditEntry) error {
-	if l == nil || l.target == nil {
-		return nil
-	}
-	return l.target.LogAudit(ctx, entry)
-}
-
-type pgPoolStatAdapter struct {
-	pool *pgxpool.Pool
-}
-
-func (a *pgPoolStatAdapter) AcquiredConns() int32           { return a.pool.Stat().AcquiredConns() }
-func (a *pgPoolStatAdapter) IdleConns() int32               { return a.pool.Stat().IdleConns() }
-func (a *pgPoolStatAdapter) TotalConns() int32              { return a.pool.Stat().TotalConns() }
-func (a *pgPoolStatAdapter) MaxConns() int32                { return a.pool.Stat().MaxConns() }
-func (a *pgPoolStatAdapter) EmptyAcquireCount() int64       { return a.pool.Stat().EmptyAcquireCount() }
-func (a *pgPoolStatAdapter) AcquireDuration() time.Duration { return a.pool.Stat().AcquireDuration() }

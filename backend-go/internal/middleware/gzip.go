@@ -1,7 +1,9 @@
 package middleware
 
 import (
+	"bufio"
 	"compress/gzip"
+	"net"
 	"net/http"
 	"strings"
 )
@@ -19,8 +21,11 @@ func (g *gzipResponseWriter) WriteHeader(code int) {
 	}
 	g.wroteHeader = true
 	ct := strings.ToLower(g.Header().Get("Content-Type"))
+	isSSE := strings.Contains(ct, "text/event-stream")
 	if code != http.StatusNoContent &&
 		code != http.StatusNotModified &&
+		code != http.StatusSwitchingProtocols &&
+		!isSSE &&
 		(strings.Contains(ct, "application/json") || strings.Contains(ct, "text/")) {
 		g.shouldGzip = true
 		g.Header().Del("Content-Length")
@@ -50,10 +55,26 @@ func (g *gzipResponseWriter) Flush() {
 	}
 }
 
+// Unwrap exposes the underlying http.ResponseWriter so http.ResponseController
+// (including RFC6455 WebSocket Hijack and Flush) can traverse the gzip wrapper.
+func (g *gzipResponseWriter) Unwrap() http.ResponseWriter {
+	return g.ResponseWriter
+}
+
+// Hijack forwards connection hijacking (RFC6455 WebSockets) to the underlying writer.
+func (g *gzipResponseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	if h, ok := g.ResponseWriter.(http.Hijacker); ok {
+		return h.Hijack()
+	}
+	return http.NewResponseController(g.ResponseWriter).Hijack()
+}
+
 // Gzip compresses JSON and text responses when the client advertises gzip support.
+// WebSocket upgrades and text/event-stream SSE responses bypass gzip compression.
 func Gzip(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip") {
+		if strings.EqualFold(strings.TrimSpace(r.Header.Get("Upgrade")), "websocket") ||
+			!strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip") {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -66,3 +87,6 @@ func Gzip(next http.Handler) http.Handler {
 		next.ServeHTTP(gw, r)
 	})
 }
+
+var _ http.Hijacker = (*gzipResponseWriter)(nil)
+var _ interface{ Unwrap() http.ResponseWriter } = (*gzipResponseWriter)(nil)

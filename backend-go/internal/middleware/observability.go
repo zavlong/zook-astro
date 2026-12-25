@@ -1,6 +1,8 @@
 package middleware
 
 import (
+	"bufio"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -36,6 +38,20 @@ func (w *statusCaptureWriter) Flush() {
 	if f, ok := w.ResponseWriter.(http.Flusher); ok {
 		f.Flush()
 	}
+}
+
+// Unwrap exposes the underlying http.ResponseWriter so http.ResponseController
+// (including RFC6455 WebSocket Hijack and Flush) can traverse statusCaptureWriter.
+func (w *statusCaptureWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+// Hijack forwards connection hijacking (RFC6455 WebSockets) to the underlying writer.
+func (w *statusCaptureWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	if h, ok := w.ResponseWriter.(http.Hijacker); ok {
+		return h.Hijack()
+	}
+	return http.NewResponseController(w.ResponseWriter).Hijack()
 }
 
 // RequestIDAndMetrics ensures every request carries an `X-Request-ID` header
