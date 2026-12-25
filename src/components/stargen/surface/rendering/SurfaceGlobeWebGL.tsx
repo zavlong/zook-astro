@@ -237,8 +237,8 @@ const GlobeSceneContent: React.FC<SurfaceGlobeWebGLProps> = ({
     const dayMask = smoothstep(-0.22, 0.45, dot(N, L));
 
     const sunTint = mix(vec3(1.0), uStarColor, 0.78);
-    const ambient = mix(vec3(0.05, 0.07, 0.11), uStarColor.mul(0.12), 0.35);
-    const baseLit = albedo.mul(ambient.add(sunTint.mul(ndl.mul(1.22)))).add(sunTint.mul(spec));
+    const ambient = mix(vec3(0.014, 0.019, 0.032), uStarColor.mul(0.028), 0.35);
+    const baseLit = albedo.mul(ambient.add(sunTint.mul(ndl.mul(1.08)))).add(sunTint.mul(spec));
     const atmoLit = baseLit.add(
       uAtmoColor
         .mul(sunTint)

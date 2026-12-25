@@ -37,6 +37,7 @@ import {
 } from 'three/tsl';
 import { tslFbm3 } from '../../../core/rendering/tslNoise';
 import {
+  DUMMY_ALBEDO_TEXTURE,
   DUMMY_DATA_TEXTURE,
   DUMMY_NORMAL_TEXTURE,
   type OrreryBodyTexturePack,
@@ -239,8 +240,9 @@ export function createPlanetNodeMaterial(params: {
   const uSeed = uniform(params.seed);
   const uEffectiveTiltDeg = uniform(params.effectiveTiltDeg);
 
-  // Use texture node bindings that can swap seamlessly via `.value`
-  const albedoNode = texture(DUMMY_DATA_TEXTURE, uv());
+  // Bind 3 distinct texture instances so WebGPU TextureNode never aliases samplers
+  // and compiles sRGB -> linear working space conversion on albedoNode from frame 0.
+  const albedoNode = texture(DUMMY_ALBEDO_TEXTURE, uv());
   const dataNode = texture(DUMMY_DATA_TEXTURE, uv());
   const normalNode = texture(DUMMY_NORMAL_TEXTURE, uv());
 
@@ -312,7 +314,7 @@ export function createPlanetNodeMaterial(params: {
 
   // Baked high-resolution texture path (with normal map + ocean spec + lava + Fresnel limb)
   const texCol = albedoNode.rgb;
-  const micro = tslFbm3(p.mul(32.0).add(vec3(uSeed)), 3).sub(0.5).mul(0.08).mul(float(1.0).sub(dataNode.g)).mul(step(float(0.001), uNormalStrength));
+  const micro = tslFbm3(p.mul(32.0).add(vec3(uSeed)), 3).sub(0.5).mul(0.035).mul(float(1.0).sub(dataNode.g)).mul(step(float(0.001), uNormalStrength));
   const texAlbRaw = clamp(texCol.add(vec3(micro)), 0.0, 1.0);
   const rim = pow(max(1e-4, float(1.0).sub(max(0.0, dot(Nw, V)))), 3.6);
   const dayLimb = smoothstep(-0.2, 0.45, dot(Nw, L));
@@ -334,14 +336,14 @@ export function createPlanetNodeMaterial(params: {
   const coreGlow = pow(max(1e-4, cityMask), 2.2);
   const cityCol = mix(uCityColor, vec3(1.0, 0.97, 0.91), coreGlow.mul(0.62));
   const cityEmissive = cityCol
-    .mul(cityMask.mul(1.15).add(coreGlow.mul(0.95)))
+    .mul(cityMask.mul(0.85).add(coreGlow.mul(0.75)))
     .mul(nightMask)
     .mul(step(float(0.01), uColonyIntensity))
     .mul(uHasTexture);
 
   const sunLight = mix(vec3(1.0), uLightColor, 0.86);
-  const ambLight = mix(vec3(1.0), uLightColor, 0.35).mul(0.11);
-  const lit = albedo.mul(ambLight.add(sunLight.mul(ndl.mul(1.18)))).add(sunLight.mul(spec)).add(baseEmissive).add(cityEmissive);
+  const ambLight = mix(vec3(1.0), uLightColor, 0.35).mul(0.018);
+  const lit = albedo.mul(ambLight.add(sunLight.mul(ndl.mul(1.06)))).add(sunLight.mul(spec)).add(baseEmissive).add(cityEmissive);
 
   const material = new MeshBasicNodeMaterial();
   material.colorNode = lit;

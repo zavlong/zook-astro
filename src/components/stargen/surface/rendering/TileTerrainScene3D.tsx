@@ -606,8 +606,8 @@ function createTerrainNodeMaterial(params: {
   const shadowMult = float(1.0).sub(cShadow.mul(uCloudShadow));
 
   const hemi = mix(uSkyHorizon.mul(0.42), uSkyZenith.mul(0.55).add(vec3(0.18)), N.y.mul(0.5).add(0.5));
-  const ambient = hemi.mul(mix(float(0.28), float(0.48), uNightDim));
-  const direct = uSunColor.mul(ndl.mul(1.15).mul(shadowMult).mul(uNightDim));
+  const ambient = hemi.mul(mix(float(0.16), float(0.32), uNightDim));
+  const direct = uSunColor.mul(ndl.mul(1.05).mul(shadowMult).mul(uNightDim));
 
   const shininess = mix(float(28.0), float(48.0), step(float(0.8), specMask));
   const spec = specMask
@@ -681,6 +681,7 @@ const TileTerrainSceneContent: React.FC<TileTerrainScene3DProps> = ({
 
   const { albedoTex, materialTex } = useMemo(() => {
     const aTex = new THREE.DataTexture(meshData.albedoRgba, meshData.texRes, meshData.texRes, THREE.RGBAFormat);
+    aTex.colorSpace = THREE.SRGBColorSpace;
     aTex.wrapS = THREE.MirroredRepeatWrapping;
     aTex.wrapT = THREE.MirroredRepeatWrapping;
     aTex.generateMipmaps = true;

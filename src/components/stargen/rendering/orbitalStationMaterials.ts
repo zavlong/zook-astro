@@ -80,7 +80,7 @@ export function createStationHullNodeMaterial(params: {
   const spec = pow(max(1e-4, dot(N, H)), 42.0).mul(seam.mul(0.25).add(0.48));
   const rim = pow(max(1e-4, float(1.0).sub(max(0.0, dot(N, V)))), 3.0);
   const sunLight = mix(vec3(1.0), uLightColor, 0.85);
-  const ambient = vec3(0.07, 0.095, 0.14).mul(mix(vec3(1.0), uLightColor, 0.35));
+  const ambient = vec3(0.018, 0.024, 0.036).mul(mix(vec3(1.0), uLightColor, 0.35));
   const rimTint = mix(vec3(0.32, 0.48, 0.68), mix(uTrimColor, vec3(0.75, 0.94, 1.0), 0.55), uFresnelBoost.mul(0.7));
   const lit0 = albedo
     .mul(ambient.add(sunLight.mul(ndl.mul(1.2))))
@@ -143,7 +143,7 @@ export function createStationSolarNodeMaterial(lightDir: THREE.Vector3, lightCol
 
   const mat = new MeshBasicNodeMaterial({ side: THREE.DoubleSide });
   mat.colorNode = base
-    .mul(vec3(0.08, 0.11, 0.17).mul(mix(vec3(1.0), uLightColor, 0.30)).add(sunLight.mul(ndl.mul(1.18))))
+    .mul(vec3(0.018, 0.024, 0.036).mul(mix(vec3(1.0), uLightColor, 0.30)).add(sunLight.mul(ndl.mul(1.08))))
     .add(mix(vec3(0.72, 0.90, 1.0), sunLight, 0.75).mul(spec))
     .add(rim);
   return { mat, uLightDir };
@@ -165,7 +165,7 @@ export function createStationTrussNodeMaterial(lightDir: THREE.Vector3, lightCol
 
   const mat = new MeshBasicNodeMaterial({ side: THREE.DoubleSide });
   mat.colorNode = base
-    .mul(vec3(0.09, 0.11, 0.15).mul(mix(vec3(1.0), uLightColor, 0.30)).add(sunLight.mul(ndl.mul(1.08))))
+    .mul(vec3(0.020, 0.024, 0.034).mul(mix(vec3(1.0), uLightColor, 0.30)).add(sunLight.mul(ndl.mul(1.04))))
     .add(mix(vec3(0.75, 0.84, 0.95), sunLight, 0.80).mul(spec))
     .add(vec3(0.35, 0.46, 0.62).mul(rim));
   return { mat, uLightDir };
@@ -190,8 +190,8 @@ export function createStationBiodomeNodeMaterial(lightDir: THREE.Vector3, lightC
   const foliage = mix(vec3(0.08, 0.38, 0.18), vec3(0.28, 0.78, 0.42), vUv.y.mul(0.65).add(0.35));
   const growGlow = vec3(0.55, 0.95, 0.62).mul(mix(float(0.65), float(0.25), ndl));
   const sunLight = mix(vec3(1.0), uLightColor, 0.82);
-  const glass = foliage.mul(sunLight.mul(ndl.mul(0.95)).add(0.35)).add(growGlow.mul(0.55));
-  const frame = vec3(0.68, 0.74, 0.82).mul(mix(vec3(1.0), uLightColor, 0.30).mul(0.18).add(sunLight.mul(ndl.mul(1.08))));
+  const glass = foliage.mul(sunLight.mul(ndl.mul(0.88)).add(0.18)).add(growGlow.mul(0.35));
+  const frame = vec3(0.68, 0.74, 0.82).mul(mix(vec3(1.0), uLightColor, 0.30).mul(0.035).add(sunLight.mul(ndl.mul(1.04))));
   const spec = pow(max(1e-4, dot(N, H)), 56.0).mul(1.05).mul(glassPane);
   const fresnel = pow(max(1e-4, float(1.0).sub(ndv)), 2.8).mul(0.48);
 
@@ -254,10 +254,10 @@ export function createBioCarapaceNodeMaterial(params: {
   const sunLight = mix(vec3(1.0), uLightColor, 0.82);
 
   const lit = cellShade
-    .mul(vec3(0.08, 0.09, 0.08).add(sunLight.mul(ndl.mul(1.15))))
+    .mul(vec3(0.018, 0.022, 0.018).add(sunLight.mul(ndl.mul(1.05))))
     .add(mix(vec3(0.92, 0.98, 0.94), sunLight, 0.65).mul(wetSpec))
-    .add(uVein.mul(sssRim).mul(0.36))
-    .add(uVein.mul(veinMask.mul(0.85).add(poreNoise.mul(0.45))).mul(pulse));
+    .add(uVein.mul(sssRim).mul(0.24))
+    .add(uVein.mul(veinMask.mul(0.48).add(poreNoise.mul(0.26))).mul(pulse));
 
   const mat = new MeshBasicNodeMaterial({ side: THREE.DoubleSide });
   mat.colorNode = lit;
@@ -291,9 +291,9 @@ export function createCrystalHullNodeMaterial(params: {
   const sunLight = mix(vec3(1.0), uLightColor, 0.80);
 
   const lit = albedo
-    .mul(vec3(0.10, 0.12, 0.16).add(sunLight.mul(ndl.mul(1.22))))
+    .mul(vec3(0.022, 0.026, 0.036).add(sunLight.mul(ndl.mul(1.08))))
     .add(mix(vec3(0.92, 0.98, 1.0), uTrim, 0.45).mul(spec))
-    .add(mix(uTrim, vec3(0.88, 0.95, 1.0), 0.55).mul(rim).mul(0.68));
+    .add(mix(uTrim, vec3(0.88, 0.95, 1.0), 0.55).mul(rim).mul(0.52));
 
   const mat = new MeshBasicNodeMaterial({ side: THREE.DoubleSide });
   mat.colorNode = lit;
@@ -336,10 +336,10 @@ export function createSyntheticMonolithNodeMaterial(params: {
 
   const lit = uBase
     .mul(mix(float(0.65), float(1.08), seam))
-    .mul(vec3(0.06, 0.08, 0.12).add(sunLight.mul(ndl.mul(1.18))))
-    .add(uTrim.mul(circuit).mul(uGlow).mul(0.95))
+    .mul(vec3(0.014, 0.018, 0.028).add(sunLight.mul(ndl.mul(1.08))))
+    .add(uTrim.mul(circuit).mul(uGlow).mul(0.75))
     .add(mix(vec3(0.78, 0.90, 1.0), sunLight, 0.55).mul(spec))
-    .add(uTrim.mul(rim).mul(0.42));
+    .add(uTrim.mul(rim).mul(0.34));
 
   const mat = new MeshBasicNodeMaterial({ side: THREE.DoubleSide });
   mat.colorNode = lit;
