@@ -322,6 +322,7 @@ export interface SectorEmpireStore {
   version: 1;
   sectors: Record<string, SectorEmpire[]>;
   lastActiveEmpireBySector: Record<string, string>;
+  autoSeededSectors?: Record<string, boolean>;
 }
 
 export function getSectorStorageKey(seed: number, columns?: number, rows?: number): string {
@@ -338,7 +339,7 @@ export function loadEmpireStore(): SectorEmpireStore {
     }
     const raw = localStorage.getItem(STORAGE_KEY_EMPIRES);
     if (!raw) {
-      return { version: 1, sectors: {}, lastActiveEmpireBySector: {} };
+      return { version: 1, sectors: {}, lastActiveEmpireBySector: {}, autoSeededSectors: {} };
     }
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === 'object') {
@@ -346,12 +347,13 @@ export function loadEmpireStore(): SectorEmpireStore {
         version: 1,
         sectors: parsed.sectors || {},
         lastActiveEmpireBySector: parsed.lastActiveEmpireBySector || {},
+        autoSeededSectors: parsed.autoSeededSectors || {},
       };
     }
   } catch (err) {
     console.warn('Failed to load empire store from localStorage:', err);
   }
-  return { version: 1, sectors: {}, lastActiveEmpireBySector: {} };
+  return { version: 1, sectors: {}, lastActiveEmpireBySector: {}, autoSeededSectors: {} };
 }
 
 export function saveEmpireStore(store: SectorEmpireStore): void {
@@ -367,7 +369,7 @@ export function loadEmpiresForSector(
   seed: number,
   columns?: number,
   rows?: number
-): { empires: SectorEmpire[]; activeEmpireId: string | null } {
+): { empires: SectorEmpire[]; activeEmpireId: string | null; hasAutoSeeded: boolean } {
   const store = loadEmpireStore();
   const keySpecific = getSectorStorageKey(seed, columns, rows);
   const keyGeneric = getSectorStorageKey(seed);
@@ -377,8 +379,14 @@ export function loadEmpiresForSector(
     store.lastActiveEmpireBySector[keySpecific] ||
     store.lastActiveEmpireBySector[keyGeneric] ||
     (empires.length > 0 ? empires[0].id : null);
+  const hasAutoSeeded =
+    empires.length > 0 ||
+    Boolean(
+      store.autoSeededSectors?.[keySpecific] ||
+      store.autoSeededSectors?.[keyGeneric]
+    );
 
-  return { empires, activeEmpireId };
+  return { empires, activeEmpireId, hasAutoSeeded };
 }
 
 export function saveEmpiresForSector(
@@ -386,7 +394,8 @@ export function saveEmpiresForSector(
   empires: SectorEmpire[],
   activeEmpireId?: string | null,
   columns?: number,
-  rows?: number
+  rows?: number,
+  markAutoSeeded: boolean = false
 ): void {
   const store = loadEmpireStore();
   const keySpecific = getSectorStorageKey(seed, columns, rows);
@@ -394,6 +403,12 @@ export function saveEmpiresForSector(
 
   store.sectors[keySpecific] = empires;
   store.sectors[keyGeneric] = empires;
+
+  if (markAutoSeeded || empires.length > 0) {
+    store.autoSeededSectors = store.autoSeededSectors || {};
+    store.autoSeededSectors[keySpecific] = true;
+    store.autoSeededSectors[keyGeneric] = true;
+  }
 
   if (activeEmpireId) {
     store.lastActiveEmpireBySector[keySpecific] = activeEmpireId;
@@ -443,6 +458,7 @@ export function importEmpiresFromJSON(jsonString: string): boolean {
         version: 1,
         sectors: parsed.sectors,
         lastActiveEmpireBySector: parsed.lastActiveEmpireBySector || {},
+        autoSeededSectors: parsed.autoSeededSectors || {},
       });
       return true;
     }

@@ -49,6 +49,7 @@ import {
   importEmpiresFromJSON,
 } from '../../core/generation/empireGen';
 import { downloadEmpiresJSON } from '../../core/export/empireExporter';
+import { autoGenerateCivilizationsForSector } from '../../core/generation/autoCivilizationGen';
 import { SpawnEmpireModal } from './SpawnEmpireModal';
 import { SectorExportImportModal } from './SectorExportImportModal';
 import { ParsedSectorImportResult } from '../../core/export/sectorFormatExporters';
@@ -595,18 +596,51 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
   const [isMovingSystem, setIsMovingSystem] = useState<boolean>(false);
 
   const importInputRef = useRef<HTMLInputElement>(null);
+  const loadedEmpireKeyRef = useRef<string | null>(null);
+  const activeEmpireKey = `${config.seed}_${config.columns}x${config.rows}`;
 
-  // Synchronize empires from localStorage whenever sector seed or scale changes
+  // Synchronize empires from localStorage whenever sector finishes loading or seed/scale changes.
+  // Automatically seeds procedural civilizations on ~25% of multicellular-life systems on first visit.
   useEffect(() => {
+    if (
+      isGeneratingSector ||
+      gridData.config.seed !== config.seed ||
+      gridData.config.columns !== config.columns ||
+      gridData.config.rows !== config.rows
+    ) {
+      return;
+    }
+
     const loaded = loadEmpiresForSector(config.seed, config.columns, config.rows);
-    setEmpires(loaded.empires);
-    setActiveEmpireId(loaded.activeEmpireId);
-  }, [config.seed, config.columns, config.rows]);
+    if (!loaded.hasAutoSeeded && gridData.systems.length > 0) {
+      const generated = autoGenerateCivilizationsForSector(
+        gridData.systems,
+        gridData.hyperlanes,
+        config.seed
+      );
+      const nextActiveId = generated[0]?.id ?? null;
+      saveEmpiresForSector(config.seed, generated, nextActiveId, config.columns, config.rows, true);
+      setEmpires(generated);
+      setActiveEmpireId(nextActiveId);
+    } else {
+      setEmpires(loaded.empires);
+      setActiveEmpireId(loaded.activeEmpireId);
+    }
+    loadedEmpireKeyRef.current = activeEmpireKey;
+  }, [
+    isGeneratingSector,
+    gridData,
+    config.seed,
+    config.columns,
+    config.rows,
+    activeEmpireKey,
+  ]);
 
-  // Persist empires to localStorage on every change
+  // Persist empires to localStorage only after the active sector key has finished loading
   useEffect(() => {
-    saveEmpiresForSector(config.seed, empires, activeEmpireId, config.columns, config.rows);
-  }, [empires, activeEmpireId, config.seed, config.columns, config.rows]);
+    if (loadedEmpireKeyRef.current !== activeEmpireKey) return;
+    saveEmpiresForSector(config.seed, empires, activeEmpireId, config.columns, config.rows, true);
+  }, [empires, activeEmpireId, config.seed, config.columns, config.rows, activeEmpireKey]);
 
   // Export empires JSON backup
   const handleExportEmpires = useCallback(() => {
@@ -645,7 +679,7 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
     if (window.confirm(`Disband and remove all ${empires.length} empires in this sector?`)) {
       setEmpires([]);
       setActiveEmpireId(null);
-      saveEmpiresForSector(config.seed, [], null, config.columns, config.rows);
+      saveEmpiresForSector(config.seed, [], null, config.columns, config.rows, true);
       setBannerNotice('All empires in this sector disbanded.');
     }
   }, [empires.length, config.seed, config.columns, config.rows]);

@@ -49,6 +49,7 @@ import {
   type SectorEmpire,
 } from '../../core/generation/empireGen';
 import { downloadEmpiresJSON } from '../../core/export/empireExporter';
+import { autoGenerateCivilizationsForSector } from '../../core/generation/autoCivilizationGen';
 import { ParsedSectorImportResult } from '../../core/export/sectorFormatExporters';
 import { universeCache, SavedGalaxy } from '../../core/storage/universeCache';
 import { GenerationLoadingOverlay, yieldToMainThread } from '../ui/GenerationLoadingOverlay';
@@ -204,14 +205,48 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
     };
   }, []);
 
-  // Reload compact empires whenever galaxy seed, grid dimensions, or mode changes
+  // Reload compact empires whenever galaxy seed, grid dimensions, or mode changes.
+  // Automatically seeds procedural civilizations on ~25% of multicellular-life systems on first visit.
   useEffect(() => {
     const loaded = loadEmpiresForSector(compactEmpireSeed, config.columns, config.rows);
+    if (galaxyMode === 'compact' && !loaded.hasAutoSeeded) {
+      if (isGeneratingCompact || !compactGalaxy || compactGalaxy.gridData.systems.length === 0) {
+        return;
+      }
+      const generated = autoGenerateCivilizationsForSector(
+        compactGalaxy.gridData.systems,
+        compactGalaxy.gridData.hyperlanes,
+        compactEmpireSeed
+      );
+      const nextActiveId = generated[0]?.id ?? null;
+      saveEmpiresForSector(
+        compactEmpireSeed,
+        generated,
+        nextActiveId,
+        config.columns,
+        config.rows,
+        true
+      );
+      setCompactEmpires(generated);
+      setActiveCompactEmpireId(nextActiveId);
+      setIsSpawnCompactEmpireMode(false);
+      loadedCompactEmpireKeyRef.current = compactEmpireKey;
+      return;
+    }
+
     setCompactEmpires(loaded.empires);
     setActiveCompactEmpireId(loaded.activeEmpireId);
     setIsSpawnCompactEmpireMode(false);
-    loadedCompactEmpireKeyRef.current = `${compactEmpireSeed}_${config.columns}x${config.rows}`;
-  }, [compactEmpireSeed, config.columns, config.rows, galaxyMode]);
+    loadedCompactEmpireKeyRef.current = compactEmpireKey;
+  }, [
+    compactEmpireSeed,
+    config.columns,
+    config.rows,
+    galaxyMode,
+    compactGalaxy,
+    isGeneratingCompact,
+    compactEmpireKey,
+  ]);
 
   // Persist compact empires only after the active key has finished loading (prevents seed-change clobber)
   useEffect(() => {
@@ -396,7 +431,7 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
     if (window.confirm(`Disband and remove all ${compactEmpires.length} empires in this galaxy?`)) {
       setCompactEmpires([]);
       setActiveCompactEmpireId(null);
-      saveEmpiresForSector(compactEmpireSeed, [], null, config.columns, config.rows);
+      saveEmpiresForSector(compactEmpireSeed, [], null, config.columns, config.rows, true);
       showTransientNotice('All empires in this galaxy disbanded.');
     }
   }, [compactEmpires.length, compactEmpireSeed, config.columns, config.rows, showTransientNotice]);
