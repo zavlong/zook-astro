@@ -20,6 +20,8 @@ export interface SupportDrawerProps {
   onRequestSignIn: () => void;
   /** Prefill for the subject (e.g. from shellCommands.openSupport). */
   initialSubject?: string;
+  /** Distance from the stage top (e.g. clear the floating deck on Home). */
+  offsetTop?: number | string;
 }
 
 const TICKETS_QUERY_KEY = ['tickets', 'mine'] as const;
@@ -57,6 +59,7 @@ export function SupportDrawer({
   isAuthenticated,
   onRequestSignIn,
   initialSubject,
+  offsetTop,
 }: SupportDrawerProps) {
   const qc = useQueryClient();
   const [tab, setTab] = useState<'new' | 'mine'>('new');
@@ -114,6 +117,7 @@ export function SupportDrawer({
       dismissIcon="close"
       showHandle={false}
       width={360}
+      offsetTop={offsetTop}
       className="z-40"
     >
       {!isAuthenticated ? (

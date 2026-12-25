@@ -106,10 +106,15 @@ export function AppShell({ activeApp, onNavigate, showUI, onShowUIChange, onOpen
         ? 'syncing'
         : 'synced';
 
+  // Home floats the deck over the full-viewport Milky Way; modules keep it in flow so
+  // their HUD zones (DESIGN_SYSTEM §7) never sit underneath it.
+  const floatingDeck = showUI && activeApp === 'home';
+
   return (
-    <div className="h-full w-full flex flex-col overflow-hidden bg-canvas">
+    <div className="relative h-full w-full flex flex-col overflow-hidden bg-canvas">
       {showUI && (
         <AppCommandBar
+          className={floatingDeck ? 'zk-night !absolute inset-x-0 top-0' : undefined}
           activeApp={activeApp}
           onNavigate={onNavigate}
           workspace={workspace}
@@ -127,7 +132,7 @@ export function AppShell({ activeApp, onNavigate, showUI, onShowUIChange, onOpen
         />
       )}
 
-      <div className="zk-stage relative flex-1 min-h-0 overflow-hidden">
+      <div className={floatingDeck ? 'zk-stage absolute inset-0 overflow-hidden' : 'zk-stage relative flex-1 min-h-0 overflow-hidden'}>
         {children}
         <SupportDrawer
           open={supportOpen}
@@ -137,6 +142,7 @@ export function AppShell({ activeApp, onNavigate, showUI, onShowUIChange, onOpen
           isAuthenticated={isAuthenticated}
           onRequestSignIn={() => setAuthOpen(true)}
           initialSubject={supportSubject}
+          offsetTop={floatingDeck ? 'calc(var(--zk-commandbar-h) + var(--zk-hud-inset))' : undefined}
         />
       </div>
 
@@ -144,10 +150,10 @@ export function AppShell({ activeApp, onNavigate, showUI, onShowUIChange, onOpen
         <button
           type="button"
           onClick={() => onShowUIChange(true)}
-          className="zk-night fixed top-3 right-3 z-50 h-7 pl-2 pr-1.5 rounded-full inline-flex items-center gap-1.5 text-[11px] font-medium text-ink-2 bg-overlay border border-line-strong backdrop-blur-md opacity-55 hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer"
+          className="zk-night zk-hud-pill fixed top-3 right-3 z-50 !h-7 !pl-2.5 !pr-1.5 text-[10.5px] uppercase opacity-60 hover:opacity-100 hover:border-accent/45 hover:shadow-glow-solar focus-visible:opacity-100 transition-[opacity,box-shadow,border-color] cursor-pointer"
           title="Exit cinema mode (U)"
         >
-          <Minimize2 className="size-3.5" aria-hidden />
+          <Minimize2 className="size-3.5 text-accent" aria-hidden />
           Exit cinema
           <kbd className="px-1 rounded-xs border border-line text-[10px] leading-4 text-ink-3">U</kbd>
         </button>

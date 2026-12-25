@@ -48,14 +48,14 @@ export function HelpPopover({
       {(close) => (
         <>
           <div className="px-4 pt-3.5 pb-3">
-            <div className="zk-label mb-1">Help</div>
-            <h2 className="text-[14px] font-semibold text-ink">{title}</h2>
+            <div className="zk-label mb-1 text-signal/90">Help</div>
+            <h2 className="font-display text-[15px] font-semibold text-ink">{title}</h2>
             <div className="mt-2 text-xs text-ink-2 leading-relaxed">
               {typeof children === 'function' ? children(close) : children}
             </div>
           </div>
           {actions && (
-            <div className="px-3 py-2.5 border-t border-line bg-surface-2/60 flex items-center gap-2">
+            <div className="px-3 py-2.5 border-t border-line bg-fill-1 flex items-center gap-2">
               {actions(close)}
             </div>
           )}

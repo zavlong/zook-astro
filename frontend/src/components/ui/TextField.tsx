@@ -12,8 +12,9 @@ export interface TextFieldProps extends Omit<React.ComponentPropsWithRef<'input'
 }
 
 const FIELD =
-  'w-full rounded-sm border bg-surface-2 text-ink placeholder:text-ink-3 px-2.5 ' +
-  'transition-colors hover:border-ink-3 focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-0';
+  'w-full rounded-sm border bg-fill-1 text-ink placeholder:text-ink-3 px-2.5 shadow-[inset_0_1px_0_var(--zk-spec)] ' +
+  'transition-[border-color,background-color,box-shadow] duration-200 hover:bg-fill-2 hover:border-line-strong ' +
+  'focus-visible:outline-none focus-visible:border-signal/60 focus-visible:shadow-glow-ice';
 
 /** Labelled input / textarea. */
 export function TextField({

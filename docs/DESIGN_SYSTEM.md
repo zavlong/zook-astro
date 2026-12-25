@@ -1,248 +1,158 @@
-# Zook Astro — Precision Observatory Design System
+# Zook Astro — Astrogation Bridge Design System (Wave 1 AAA)
 
-> Stage 4A spec. Audience: Stage 4B workers rolling the system out across `galaxy/`, `sector/`,
-> `stargen/`, `surface/`, `architect/`, `celldesigner/` and Admin HQ rooms.
+> Wave 1 spec (`aaa-design-opus`). Audience: **Wave 2 `fe-aaa-rollout`** workers rolling the system out across
+> `galaxy/`, `sector/`, `stargen/`, `surface/`, `architect/`, `celldesigner/` and Admin HQ.
 > Source of truth: [`tokens.css`](../frontend/src/styles/tokens.css), [`index.css`](../frontend/src/index.css),
 > [`components/ui/`](../frontend/src/components/ui/index.ts), [`components/shell/`](../frontend/src/components/shell/index.ts).
 
 ## 1. Character
 
-A scientific instrument, not a game launcher. Think JWST telemetry consoles, Leica product pages,
-Linear / Cron restraint: **obsidian & graphite surfaces, hairline structure, one warm signal color,
-optical typography, tabular numbers.** The 3D scene is always the hero; chrome recedes.
-
-### Anti-"AI-slop" rules (hard requirements — reviewers reject PRs that break them)
+A $200M space-sim bridge, not a docs site: *Star Citizen* ARK Starmap × *Elite Dangerous* × *NASA Eyes* ×
+*VisionOS* smoked glass. **Full-bleed 3D is the hero; chrome is translucent smoked-obsidian glass with a
+specular top edge, luminous rims, Solar Amber for intent and Ice Cyan for telemetry.**
 
 | ❌ Never | ✅ Instead |
 | --- | --- |
-| Rainbow / neon gradients (`from-cyan-500 via-indigo-600 to-purple-600`), gradient text | Solid `bg-ink` primary buttons, `text-ink` headings. One accent: `--zk-accent` (sodium amber). |
-| Colored glows (`shadow-cyan-500/30`, `drop-shadow` halos, `animate-pulse` on decorative icons) | `--zk-shadow-2/3` (neutral drop + 1px inner highlight). Pulse only live-status dots. |
-| Card-inside-card-inside-card | Max **one** surface level over a stage. Group inside a panel with hairlines (`border-line`, `divide-line`) and whitespace. |
-| Emoji as icons (☀️🪐📜), ALL-CAPS paragraphs, `✦` sparkles | `lucide-react` 14–16px icons; uppercase only for `.zk-label` micro-labels. |
-| Raw Tailwind palette (`slate-900`, `cyan-400`, `#38bdf8`) in new code | Semantic utilities: `bg-surface-1`, `text-ink-2`, `border-line`, `text-accent` … |
-| `font-black` / 900 weights, `tracking-widest` everywhere | 400–600 weights; display headlines in Instrument Serif. |
-| Blocking full-screen modals for parameters | Non-blocking `GlassDrawer`. `Dialog` only for auth / confirm / destructive. |
-| Marketing copy inside tools ("Sensational!", "MISSION CONTROL //") | Plain, precise labels with units. |
+| Flat opaque gray boxes over a stage (`bg-surface-1` drawers, `#0d0f13` cards) | `.zk-overlay-panel` / `GlassDrawer` spatial glass (`--zk-glass` + blur 24px + saturate 175%). |
+| Purple/pink neon, rainbow gradients, gradient text | Two optics only: **Solar Amber** `--zk-solar #f5b84c` (CTAs, current stage, focal beacons) and **Ice Cyan** `--zk-ice #58c4ff` (telemetry, reticles, hairlines). |
+| Blog serif / italic display type | `font-display` = Space Grotesk (uppercase hero caps, drawer titles), `font-sans` = Plus Jakarta Sans, `font-mono`/`.zk-num` = JetBrains Mono. |
+| Flat white primary buttons | `Button variant="primary"` = luminous `.zk-btn-solar`. |
+| Card-in-card-in-card, glass on glass | One glass level over a stage. Group inside with hairlines (`border-line`) / `.zk-hairline-glow`. |
+| Random glows everywhere | Glow is semantic: solar glow = primary/current; cyan glow = live/focused; status dots glow in their tone. |
+| 3D squeezed between static side columns | Canvas `absolute inset-0`; controls in collapsible `GlassDrawer`s (see `shell/Sector3DStage.tsx`). |
+| Emoji icons, marketing copy in tools | `lucide-react` 14–16px; precise labels with units. |
 
-## 2. Color tokens
+## 2. Tokens
 
-All semantic tokens are `light-dark()` pairs with `@media (prefers-color-scheme)` fallback.
-Use the **Tailwind utility** column; use the CSS var only in inline styles / canvas code.
+All semantic colors are `light-dark()` pairs (+ `@media` fallback). Use the **Tailwind** column; CSS vars only in inline styles / canvas.
 
 | Role | CSS var | Tailwind | Dark | Light |
 | --- | --- | --- | --- | --- |
-| Page canvas | `--zk-canvas` | `bg-canvas` | `#08090b` | `#f4f3ef` |
-| Structural panel | `--zk-surface-1` | `bg-surface-1` | `#0f1013` | `#fbfaf7` |
-| Raised control | `--zk-surface-2` | `bg-surface-2` | `#15161a` | `#ffffff` |
-| Hover / inset / selected | `--zk-surface-3` | `bg-surface-3` | `#1c1e23` | `#ecebe6` |
-| Glass over 3D | `--zk-overlay` | `bg-overlay` / `.zk-overlay-panel` | 80% obsidian | 86% paper |
-| Hairline | `--zk-line` | `border-line`, `divide-line` | white 7% | ink 9% |
-| Strong hairline | `--zk-line-strong` | `border-line-strong` | white 13% | ink 16% |
-| Primary text | `--zk-text` | `text-ink` / `bg-ink` | `#ecedee` | `#17181b` |
-| Secondary text | `--zk-text-2` | `text-ink-2` | `#a3a6ad` | `#52555c` |
-| Tertiary / labels | `--zk-text-3` | `text-ink-3` | `#6c7079` | `#858891` |
-| Signal accent | `--zk-accent` | `text-accent`, `bg-accent`, `border-accent` | `#e3a849` | `#a5640c` |
-| Accent wash | `--zk-accent-soft` | `bg-accent-soft` | amber 12% | amber 10% |
-| Data / info | `--zk-signal` | `text-signal` | `#8db7dc` | `#2f6f9f` |
-| Status | `--zk-ok/warn/danger` | `text-ok`, `bg-danger/10` … | | |
+| Canvas | `--zk-canvas` | `bg-canvas` | `#03060d` | `#eef2f7` |
+| Opaque panels (admin) | `--zk-surface-1..3` | `bg-surface-1..3` | `#080d17 / #0d1421 / #141d2d` | paper whites |
+| Spatial glass | `--zk-glass` (= `--zk-overlay`) | `bg-glass`, `.zk-overlay-panel` | `rgb(7 11 20 / .62)` | `rgb(246 248 252 / .7)` |
+| Dense glass (flyouts) | `--zk-glass-strong` | `.zk-glass-strong` | 88% obsidian | 92% paper |
+| Luminous rim | `--zk-rim` | `border-rim` | `rgb(148 197 255 / .14)` | navy 14% |
+| Specular edge | `--zk-spec` | `shadow-[inset_0_1px_0_var(--zk-spec)]` | white 16% | white 95% |
+| Ambient shade | `--zk-shade` | used by `shadow-zk-*` | black 55% | navy 16% |
+| Control fills | `--zk-fill-1/2/3` | `bg-fill-1` rest · `bg-fill-2` hover · `bg-fill-3` selected | cyan-tinted 5/9/14% | navy 4/8% · white |
+| Hairlines | `--zk-line`, `--zk-line-strong` | `border-line(-strong)` | cyan 8/15% | navy 10/18% |
+| Text | `--zk-text/-2/-3` | `text-ink`, `text-ink-2`, `text-ink-3` | `#eaf1fb #a2b2c8 #66778f` | `#0a1220 #3f4d63 #75839a` |
+| Solar accent | `--zk-accent` | `text-accent`, `bg-accent-soft`, `border-accent/40` | `#f5b84c` | `#b56d00` |
+| Ice telemetry | `--zk-signal` | `text-signal`, `bg-signal/12` | `#58c4ff` | `#0a7cc2` |
+| Status | `--zk-ok/warn/danger` | `text-ok` … | `#4fd6a2 #f5b84c #ff5d6e` | |
+| Fixed optics | `--zk-solar(-hi/-lo/-ink)`, `--zk-ice` | `text-solar`, `text-ice`, `shadow-glow-solar`, `shadow-glow-ice` | scheme-independent | |
 
-**Accent budget:** at most one accent element per viewport region — the current pipeline stage,
-the selected item, focus rings, a live value. Opacity modifiers work (`bg-signal/12`).
+Elevation: `shadow-zk-1/2/3` = specular inset + ambient drop (re-resolves per scheme). Radius: xs 4 · sm 7 · md 12 · lg 16.
+Motion: `--zk-dur-1/2/3` 120/220/380ms, `--zk-ease`, `--zk-ease-out` (drawers, hover lifts). Animate transform/opacity only.
 
-**Scientific color is exempt.** Stellar blackbody colors, biome palettes, heatmaps and spectral
-classes keep their physically meaningful hues *inside the canvas / data viz*. Chrome around them
-stays neutral.
+**Scientific color is exempt** inside canvases/data-viz (blackbody, biomes, heatmaps).
 
-## 3. Theme mechanism
+## 3. Theme mechanism (unchanged contract)
 
-- `index.html`: `<meta name="color-scheme" content="light dark">` + 1-line inline script that
-  applies `localStorage['color-scheme']` before paint (no FOUC).
-- `tokens.css`: `:root { color-scheme: light dark }` and
-  `:root:has(> head > meta[name="color-scheme"][content="dark"|"light"])` overrides.
-- JS API: `useColorScheme()` / `setColorSchemePreference()` in `core/utils/colorScheme.ts`.
-  UI: `shell/AppearanceToggle` (System · Dark · Light; "System" shows the current resolution).
-- **Optical stage rule:** everything under `.zk-stage` (the AppShell viewport) and any
-  `.zk-night` element is forced `color-scheme: dark`. 3D viewports always render on a night sky;
-  CommandBar, Dialogs, Toasts and **Admin HQ follow the user theme**. Tokens re-resolve automatically
-  — never hardcode a dark hex inside a stage "because it's always dark".
-- Never toggle a `.dark` class; never read `matchMedia` to style.
+- `index.html` FOUC script applies `localStorage['color-scheme']` to `<meta name="color-scheme">` before paint.
+- `.zk-stage` (AppShell viewport) and `.zk-night` force `color-scheme: dark` — 3D is always night. The CommandBar,
+  Dialogs, Toasts and Admin HQ follow the user theme (light mode = crisp daylight flight deck glass).
+- Never toggle a `.dark` class; never hardcode a dark hex inside a stage.
 
 ## 4. Typography
 
-| Use | Family | Utility | Size / weight |
-| --- | --- | --- | --- |
-| UI text | Instrument Sans | `font-sans` (default) | 13px base, 400/500/600 |
-| Editorial display (home hero, Admin room titles) | Instrument Serif | `font-display` | 34–84px, 400, italic for emphasis |
-| Telemetry, IDs, coordinates, kbd | JetBrains Mono | `font-mono` or `.zk-num` | 10–13px |
-
-- **Every physical quantity** renders with `.zk-num` (tabular, slashed zero) — values never jitter
-  while sliders move. Units are lighter: `<TelemetryStat value="5.78" unit="kK" />`.
-- `.zk-label` = 10px mono uppercase 0.08em `text-ink-3`: section heads, stat labels, eyebrows.
-- Scale: 10 · 11 · 12 · 13 · 15 · 17 · 26 · 34 · clamp(44–84). Body copy max ~70ch.
-- Use real glyphs: `−` (minus), `×`, `°`, `′`, `″`, `⊙`, superscripts `10⁵`.
-
-## 5. Spacing, radius, elevation, motion
-
-- 4px grid. Panel padding 16px (`p-4`), drawer gutters 16px, toolbar inner 4px (`p-1`).
-- Radius: `rounded-xs` 4 (chips, kbd) · `rounded-sm` 6 (buttons, inputs) · `rounded-md` 10
-  (panels, popovers) · `rounded-lg` 14 (dialogs). No `rounded-2xl/3xl` pills-on-cards.
-- Elevation: `shadow-zk-1` (segmented thumb) · `shadow-zk-2` (floating HUD) · `shadow-zk-3`
-  (popover, dialog, toast). Nothing else.
-- Motion: `--zk-dur-1/2/3` = 120/220/360ms, `--zk-ease`. Animate `transform`/`opacity` only.
-  `prefers-reduced-motion` collapses all durations globally (index.css).
-- Control heights: 24 (`xs`) · 28 (`sm`, toolbars/CommandBar) · 32 (`md`, forms) · 40 (`lg`, hero CTAs).
-
-## 6. Primitive catalog (`import { … } from '../ui'`)
-
-| Primitive | Use for | Notes |
+| Use | Family | Utility |
 | --- | --- | --- |
-| `Button` | all actions | `variant`: `primary` (1 per region) · `secondary` · `ghost` (toolbars) · `accent` (rare, live/commit) · `danger`. `iconOnly` needs `aria-label`. `aria-pressed` styles toggles. `kbd="G"` hint. |
-| `Badge` | status, enums, roles | `tone` + `variant="outline"/"soft"`, `dot`. Never as a button. |
-| `TelemetryStat` | any labelled number | `size` sm/md/lg, `tone`, `hint` for uncertainty/source. |
-| `SyncStatusPill` | cloud state | `synced · syncing · offline · error · local`. |
-| `GlassDrawer` | parameters, inspectors, support | non-blocking, see §8. |
-| `CommandBar`, `CommandBarDivider`, `CommandBarLabel` | the one top bar | Only AppShell / AdminLayout render it. |
-| `BreadcrumbTrail` | ordered stage paths | `status: complete/current/upcoming`, `index="01"`. |
-| `Tabs` | view/filter switching | `segmented` (toolbars, drawers) or `underline` (pages). Roving ←/→ focus. |
-| `Select` | enum choice ≥ 4 options | native `<select>` — keeps platform pickers. |
-| `Slider` | continuous params | label + tabular readout + `unit`; use `onCommit` for expensive regenerations. |
-| `TextField` | text / textarea | `label` required, `hint`, `error`. |
-| `Dialog` | auth, confirm, destructive | native `<dialog>.showModal()`; Esc / click-outside; `dismissible={false}` for forced choices. |
-| `toast()` + `ToastViewport` | async results | `toast({ tone: 'ok', title })`. Viewport already mounted by shells. |
-| `EmptyState` | no data / no access | `size="inline"` in drawers, `"page"` in rooms. |
-| `Popover`, `PopoverItem` | menus, switchers | light-dismiss, Esc. Don't place inside `overflow-hidden`. |
-| `HelpPopover` | contextual "?" | short copy + `actions` (e.g. start a tour). |
+| Hero / display caps, drawer & dialog titles, h1–h3 | Space Grotesk 300–700 | `font-display`, `.zk-display-caps` |
+| UI text (13px base) | Plus Jakarta Sans 400–700 | `font-sans` (default) |
+| Telemetry, coordinates, IDs, kbd, labels | JetBrains Mono | `font-mono`, `.zk-num`, `.zk-label` |
 
-Legacy domain panels (`SectorControls`, `StellarInspector`, `PlanetDossier`, `GenerationLoadingOverlay`,
-`AppErrorBoundary`, `Header`) still compile unchanged; `Header` is no longer mounted (superseded by
-`AppCommandBar`) and may be deleted once nothing imports it.
+- Every physical quantity uses `.zk-num` / `TelemetryStat`. `.zk-label` = 10px mono caps 0.1em.
+- Hero lockup: `uppercase font-semibold leading-[0.9] tracking-[-0.035em]` + a solar period. Stage labels: 11.5px caps 0.09em.
+
+## 5. Utility classes (Wave 2 toolkit, `index.css`)
+
+| Class | Use |
+| --- | --- |
+| `.zk-overlay-panel` (alias `.zk-glass`) | Any floating HUD surface over a stage: toolbars, legends, cards. |
+| `.zk-glass-strong` | Popovers, dialogs, toasts (text-dense). |
+| `.zk-hud-pill` | Capsule readouts: coordinates, status, small toggles. |
+| `.zk-corner-ticks` (+ `.zk-corner-ticks-solar`) | 8px viewfinder brackets on focal cards / drawers (`--zk-tick`, `--zk-tick-c` tunable). |
+| `.zk-btn-solar` | Luminous amber CTA (already used by `Button variant="primary"`). |
+| `.zk-vignette` | `absolute inset-0` cinematic edge vignette; centre stays clear. Put right above the canvas. |
+| `.zk-hairline-glow` | 1px ice gradient separator (section/header bottoms). |
+| `.zk-beacon` | Slow pulse for live dots only. |
+| `.zk-drawer-embed` | Wrapper that strips legacy `.zk-panel` chrome when a legacy panel is mounted in a `GlassDrawer`. |
+
+## 6. Primitive catalog (`import { … } from '../ui'`) — APIs unchanged
+
+| Primitive | Notes |
+| --- | --- |
+| `Button` | `primary` solar CTA (1 per region) · `secondary` frosted glass · `ghost` toolbar (`aria-pressed` = cyan rim) · `accent` ice-cyan live/commit · `danger`. `lg` = 44px display caps hero CTA. |
+| `Badge` | `tone` + `outline`/`soft`; `dot` glows in tone. |
+| `TelemetryStat` | cyan reticle tick on label; `tone="accent"` glows. |
+| `SyncStatusPill` | mono caps capsule with glowing dot. |
+| `GlassDrawer` | smoked glass on a backing layer (fixed children escape), corner ticks, cyan eyebrow, display title, amber edge handle. |
+| `CommandBar` | 52px glass deck; glass on a backing layer so deck popovers keep real blur. |
+| `BreadcrumbTrail` | new optional `meta` (scale micro-label); current = solar beam on the deck's bottom edge. |
+| `Tabs` | segmented: inset glass track, selected = `bg-fill-3` + amber rim; underline: solar beam. |
+| `Select`, `TextField` | glass fields, cyan focus glow. |
+| `Slider` | ice→solar filled beam, illuminated solar thumb, boxed readout. |
+| `Dialog`, `Popover`, `HelpPopover`, `Toast`, `EmptyState` | `.zk-glass-strong`; toast has a glowing tone beam; empty state uses a reticle icon. |
 
 ## 7. Spatial HUD layout zones (non-collision contract)
 
-Inside `.zk-stage` (full width × `100vh − 44px`), every module places floating UI **only** in these
-zones. Inset = `var(--zk-hud-inset)` (12px). Toolbar height = `var(--zk-toolbar-h)` (40px).
+Inside `.zk-stage` (`100vh − 52px`), floating UI lives **only** in these zones. Inset `--zk-hud-inset` 12px, toolbar 40px.
 
 ```
-┌──────────────────────────── CommandBar 44px (AppShell) ─────────────────────────────┐
+┌──────────────────────────── CommandBar 52px (AppShell) ─────────────────────────────┐
 ├─ L-DRAWER ─┬──────────── TOP-CENTER: view toolbar (filters, modes) ───┬─ R-DRAWER ─┤
-│ params     │                                                          │ inspector  │
-│ 340px max  │                  3D SCENE (unobstructed)                 │ 340px max  │
-│            │                                                          │ / support  │
-│            ├── BOTTOM-LEFT: legend / scale bar ─┬─ BOTTOM-RIGHT: camera / zoom ──┤│
-└────────────┴─────────────── BOTTOM-CENTER: primary action toolbar ──────────────┴┘
+│ params     │                  3D SCENE (full-bleed, inset-0)          │ inspector  │
+│ 340px      ├── BOTTOM-LEFT: legend / scale ─┬─ BOTTOM-RIGHT: camera / GPU badge ─┤ 340–420px │
+└────────────┴─────────────── BOTTOM-CENTER: primary action toolbar ──────────────┴───────────┘
 ```
 
-Rules:
+1. Top-right 56px reserved (cinema exit capsule). 2. Toolbars are single-row `zk-overlay-panel p-1`, never wrap;
+   **center them between open drawers** by animating `left/right` insets (reference: `Sector3DStage.tsx`).
+3. Drawers clear bottom toolbars via `offsetBottom="calc(var(--zk-hud-inset) + var(--zk-toolbar-h) + 8px)"`.
+4. No module headers / Back buttons — navigation is the deck. 5. Everything floating honors `showUI`.
+6. Z-order: canvas 0 · vignette 0 · toolbars 20 · drawers 30 · support 40 · deck/popovers 40–50 · toasts 70 · tour 80 · dialog top layer.
 
-1. **Top-right corner is reserved** (cinema exit capsule lives there when chrome is hidden). No
-   module UI in the top 56px of the right edge except a right drawer.
-2. Toolbars are single-row `zk-overlay-panel p-1 flex items-center gap-1` with `sm` ghost buttons.
-   They must **never wrap**: set `max-w-[calc(100%-2*var(--zk-drawer-w)-48px)]` when both drawers can
-   be open, overflow extra actions into a `Popover` "More" menu, and hide labels below `lg`
-   (`<span className="hidden lg:inline">`). Never `flex-wrap` a toolbar.
-3. Drawers start at `top: inset` and end at `bottom: inset + toolbar-h + 8px` when a bottom toolbar
-   exists (`<GlassDrawer offsetBottom="calc(var(--zk-hud-inset) + var(--zk-toolbar-h) + 8px)" />`).
-   Bottom-center toolbars then shift inward via `left/right: calc(var(--zk-drawer-w) + 24px)`.
-4. No module renders its own top header / title bar / "Back to Home" button — navigation is the
-   CommandBar pipeline. Module titles, if needed, go into the drawer `eyebrow`.
-5. Everything floating honors `showUI`: when `false` (cinema), render **nothing** but the canvas.
-6. Z-order: canvas 0 · HUD toolbars 20 · drawers 30 · support drawer 40 · CommandBar/popovers 40–50 ·
-   toasts 70 · tour 80 · `<dialog>` top layer.
+**Home exception:** AppShell floats the deck (`zk-night`, absolute) over the full-viewport Milky Way; ShowcaseHome pads by `--zk-commandbar-h`.
 
-## 8. Drawer pattern — replacing blocking parameter modals
-
-`GalaxyParametersModal`, `SectorParametersModal`, `PreProgramStarModal` (and any `fixed inset-0`
-overlay with a form) become **live, collapsible drawers**: the scene re-renders while you edit.
+## 8. Full-bleed stage recipe (Wave 2 must follow)
 
 ```tsx
-const [paramsOpen, setParamsOpen] = useState(true);
-<GlassDrawer
-  side="left" eyebrow="Stage 01 · Galaxy" title="Galaxy parameters"
-  open={showUI && paramsOpen} onOpenChange={setParamsOpen}
-  showHandle={showUI}                       // slim edge tab to re-open
-  footer={<><Button variant="ghost" onClick={reset}>Reset</Button>
-            <Button variant="primary" className="ml-auto" onClick={regenerate}>Regenerate</Button></>}
->
-  <div className="flex flex-col gap-5">
-    <section className="flex flex-col gap-3">
-      <h3 className="zk-label">Structure</h3>
-      <Slider label="Arms" min={2} max={6} value={arms} onChange={setArms} onCommit={regenerate} />
-      <Select label="Morphology" options={…} value={m} onChange={setM} />
-    </section>
-    <section className="flex flex-col gap-3 pt-4 border-t border-line">…</section>
-  </div>
-</GlassDrawer>
+<main className="relative w-full h-full overflow-hidden">
+  <div className="absolute inset-0"><Canvas3D /></div>
+  <div aria-hidden className="zk-vignette opacity-70" />
+  {showUI && <TopCenterToolbar style={{ left: leftInset, right: rightInset }} />}
+  <GlassDrawer side="left" eyebrow="Stage 01 · Galaxy" title="Parameters"
+    open={showUI && paramsOpen} onOpenChange={setParamsOpen} showHandle={showUI}
+    footer={<Button variant="primary" className="ml-auto">Regenerate</Button>}>…</GlassDrawer>
+  <GlassDrawer side="right" width={360} eyebrow="Inspector" title={name} …>…</GlassDrawer>
+</main>
 ```
 
-- Sections inside a drawer are separated by `border-t border-line` — **not** nested panels.
-- Cheap params update live (`onChange`); expensive ones regenerate on `onCommit` or a footer button.
-- Esc collapses the drawer when focus is inside; collapsed drawers are `inert`.
-- Parent must be `relative overflow-hidden` (the `.zk-stage` already is).
+- Legacy `.zk-panel` components inside a drawer: `bodyClassName="!p-0 !overflow-hidden flex flex-col"` + `<div className="zk-drawer-embed flex-1 min-h-0 flex flex-col [&>aside]:flex-1">`.
+- Sections inside drawers separate with `border-t border-line`; cheap params live, expensive on `onCommit`/footer.
+- Loading overlays: `GenerationLoadingOverlay accentColor="#f5b84c"`.
 
-## 9. Shell, cinema mode & navigation
+## 9. Shell & navigation
 
-- `AppShell` owns: `AppCommandBar` (brand · pipeline `Galaxy › Sector › Star System › Surface` ·
-  sandboxes `3D Sim · Architect · Cell` · LobbySwitcher · SyncStatusPill · Need help? · Help ·
-  Appearance · Cinema · Account), `SupportDrawer`, `AuthModal`, `SpotlightTour`, `ToastViewport`.
-- `showUI` **defaults to `true`**. `U`/`H` toggles cinema mode; `Esc` always exits it. Cinema keeps
-  only the "Exit cinema · U" capsule (top-right, 55% opacity until hover).
-- Modules trigger shell surfaces without props via `shellCommands` (`shell/shellEvents.ts`):
-  `shellCommands.openSupport('Galaxy froze')`, `.startTour('galaxy-gen')`, `.openAuth()`, `.setCinema(true)`.
-- Pipeline zoom-out from the CommandBar reuses the cinematic return transitions in `App.tsx`.
+- `AppCommandBar`: brand reticle · `01 GALAXY 10⁵ ly › 02 SECTOR 10² ly › 03 STAR SYSTEM 10² AU › 04 SURFACE 10³ km`
+  (meta from `navigation.ts`) · Sandboxes segmented group `3D Sim · Architect · Cell` (inline ≥1400px, popover below) ·
+  Lobby · Sync · Need help? · Help · Appearance · Cinema · Account.
+- Cinema (`U`/`H`, `Esc` exits) leaves a single `.zk-hud-pill` exit capsule. `shellCommands.*` unchanged.
 
-## 10. Admin HQ operator aesthetic (`components/admin/`)
+## 10. Admin HQ
 
-- Route: `/admin`, rooms by hash (`/admin#tickets`) so deep links survive the relative asset base.
-  `AdminLayout` adds `<meta name="robots" content="noindex, nofollow">` while mounted.
-- Theme-aware (no `.zk-stage`), opaque surfaces only — **no glass, no 3D, no blur**.
-- Layout: 248px `bg-surface-1` sidebar (5 groups / 11 rooms from `adminRooms.ts`, role locks) +
-  44px header (breadcrumb, role `Badge`, appearance, account) + content `max-w-[1200px] px-8 py-7`.
-- Room header: `.zk-label` group → `font-display` 34px title → 13px `text-ink-2` summary → hairline.
-- Data tables: `w-full text-[13px]`, header row `.zk-label` with `border-b border-line`, rows
-  `h-10 border-b border-line hover:bg-surface-3/50`, numbers right-aligned `.zk-num`, status via
-  `Badge`, row actions as `ghost xs` buttons revealed on row hover. No zebra stripes, no card grids
-  for tabular data. KPI rows: `grid grid-cols-4 divide-x divide-line zk-panel` of `TelemetryStat size="lg"`.
-- Wire rooms via `renderRoom={(room) => room.id === 'tickets' ? <TicketsRoom/> : null}`; every
-  room's backing endpoints are listed in `adminRooms.ts`.
+Theme-aware, opaque `zk-panel` surfaces (no glass, no 3D). Room titles `font-display` 30–34px; tables `.zk-label` headers,
+`.zk-num` right-aligned numbers, `Badge` status. KPI rows: `TelemetryStat size="lg"`.
 
-## 11. Full-bleed viewport rules
+## 11. Wave 2 rollout checklist (per module)
 
-- 3D modules fill the stage edge-to-edge: no outer padding, no rounded frame, no border.
-- **PlanetarySurface** is the most immersive view: the planet canvas must be `absolute inset-0` of the
-  stage; its scrollable dossier/analysis content goes in a right `GlassDrawer` (420px) — never a
-  page that scrolls the globe away. Biome/legend keys use the BOTTOM-LEFT zone.
-- Loading: reuse `GenerationLoadingOverlay` centered over the stage with `accentColor="#e3a849"`.
-
-## 12. Help & walkthroughs (`core/help/`)
-
-- `HELP_TOPICS[mode]` feeds the CommandBar "?" popover (summary + shortcuts + walkthrough button).
-- Register a module tour once at module load and tag targets:
-
-```ts
-registerHelpTour({ id: 'galaxy-gen', title: 'Galaxy map', steps: [
-  { id: 'params', target: '[data-tour="galaxy-params"]', title: 'Shape the galaxy', body: '…' },
-  { id: 'select', target: '[data-tour="galaxy-canvas"]', title: 'Pick a sector', body: '…' },
-]});
-```
-
-- Steps whose target is hidden fall back to a centered card. Keep bodies ≤ 2 sentences.
-
-## 13. GPU backend status slot (WebGPU migration)
-
-Reserved for `fe-webgpu-core`: a `Badge` in the stage BOTTOM-RIGHT zone (or drawer footer) —
-`<Badge tone="ok" dot>WebGPU</Badge>` / `<Badge tone="warn" dot>WebGL2</Badge>`, shown only when
-`showUI`. Do not put it in the CommandBar.
-
-## 14. Stage 4B migration checklist (per module)
-
-1. Delete module-level headers, "Home"/"Back" buttons and `Show UI` toggles; rely on CommandBar.
-2. Replace blocking param modals with `GlassDrawer` (§8); keep inspectors as right drawers.
-3. Collapse toolbars into single-row overlay toolbars in the zones of §7; verify at 1280×800 and
-   1440×900 with both drawers open — nothing wraps, clips or overlaps.
-4. Swap legacy classes: `bg-slate-950/90`→`bg-overlay`, `bg-slate-900`→`bg-surface-2`,
-   `border-slate-800`→`border-line`, `text-slate-400`→`text-ink-2`, `text-slate-500`→`text-ink-3`,
-   `text-white`→`text-ink`, `cyan-*/sky-*` accents→`text-accent` or neutral, `glass-hud`→`zk-overlay-panel`.
-5. Remove gradients, glows, emoji, `font-black`, `uppercase tracking-widest` paragraphs.
-6. Numbers → `TelemetryStat` / `.zk-num`; buttons → `Button`; ranges → `Slider`; selects → `Select`.
-7. Add `data-tour` targets + `registerHelpTour` for the module.
-8. Keep files ≤ 450 lines; `npm run typecheck && npm test && npm run build` green.
+1. Make the canvas `absolute inset-0`; delete static side columns / resizable column layouts.
+2. Move params/inspectors into `GlassDrawer`s (§8); toolbars to §7 zones, centered between drawers.
+3. Swap legacy chrome: `bg-slate-*`/`bg-surface-1` over stage → `zk-overlay-panel`; `border-slate-*` → `border-rim`/`border-line`;
+   `text-slate-400` → `text-ink-2`; `cyan-*`/`sky-*` → `text-signal`; amber/yellow CTAs → `Button variant="primary"`; `glass-hud` → `zk-overlay-panel`.
+4. Headings → `font-display`; numbers → `TelemetryStat`/`.zk-num`; ranges → `Slider`; enums → `Select`/`Tabs`.
+5. Add `zk-vignette` over every 3D canvas; `zk-corner-ticks` only on the 1–2 focal surfaces per view.
+6. Verify 1280×800 and 1440×900, both drawers open, dark + light: nothing wraps, clips or overlaps.
+7. Files ≤ 450 lines; `npm run typecheck && npm test && npm run build` green.

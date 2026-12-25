@@ -34,7 +34,7 @@ export function AccountMenu({ onSignIn, onOpenAdmin }: AccountMenuProps) {
   const { user, isAuthenticated, isLoading } = useSession();
 
   if (isLoading) {
-    return <span aria-hidden className="size-7 rounded-full bg-surface-3 animate-pulse" />;
+    return <span aria-hidden className="size-7 rounded-full bg-fill-2 animate-pulse" />;
   }
 
   if (!isAuthenticated || !user) {
@@ -65,7 +65,7 @@ export function AccountMenu({ onSignIn, onOpenAdmin }: AccountMenuProps) {
           type="button"
           onClick={toggle}
           aria-label={`Account: ${user.displayName}`}
-          className="size-7 ml-1 rounded-full grid place-items-center bg-surface-3 border border-line-strong text-[11px] font-semibold text-ink hover:border-ink-3 cursor-pointer overflow-hidden"
+          className="size-7 ml-1 rounded-full grid place-items-center bg-fill-2 border border-rim text-[11px] font-semibold text-ink hover:border-accent/50 hover:shadow-glow-solar transition-[border-color,box-shadow] cursor-pointer overflow-hidden"
           {...triggerProps}
         >
           {user.avatarUrl ? <img src={user.avatarUrl} alt="" className="size-full object-cover" /> : initials(user.displayName)}

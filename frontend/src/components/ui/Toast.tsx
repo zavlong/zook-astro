@@ -52,6 +52,14 @@ const ICON: Record<ToastTone, React.ReactNode> = {
   danger: <XCircle className="size-4 text-danger" />,
 };
 
+/** Luminous left status beam per tone. */
+const TONE_BAR: Record<ToastTone, string> = {
+  neutral: 'before:bg-signal before:shadow-[0_0_8px_var(--zk-signal)]',
+  ok: 'before:bg-ok before:shadow-[0_0_8px_var(--zk-ok)]',
+  warn: 'before:bg-warn before:shadow-[0_0_8px_var(--zk-warn)]',
+  danger: 'before:bg-danger before:shadow-[0_0_8px_var(--zk-danger)]',
+};
+
 /** Mount once (AppShell / AdminLayout). Bottom-right, above stage HUD, below dialogs. */
 export function ToastViewport({ className }: { className?: string }) {
   const list = useSyncExternalStore(subscribe, () => items, () => items);
@@ -67,18 +75,22 @@ export function ToastViewport({ className }: { className?: string }) {
       {list.map((t) => (
         <div
           key={t.id}
-          className="zk-fade-up pointer-events-auto w-full flex items-start gap-2.5 px-3.5 py-3 rounded-md bg-surface-1 border border-line-strong shadow-zk-3"
+          className={cx(
+            'zk-fade-up zk-glass-strong pointer-events-auto relative w-full flex items-start gap-2.5 pl-4 pr-3 py-3 rounded-md overflow-hidden',
+            'before:absolute before:left-0 before:inset-y-2 before:w-[2px] before:rounded-full',
+            TONE_BAR[t.tone]
+          )}
         >
           <span className="mt-px shrink-0">{ICON[t.tone]}</span>
           <div className="flex-1 min-w-0">
-            <p className="text-[13px] font-medium text-ink leading-snug">{t.title}</p>
+            <p className="font-display text-[13px] font-semibold text-ink leading-snug">{t.title}</p>
             {t.description && <p className="mt-0.5 text-xs text-ink-2 leading-snug">{t.description}</p>}
           </div>
           <button
             type="button"
             onClick={() => dismissToast(t.id)}
             aria-label="Dismiss notification"
-            className="size-5 grid place-items-center rounded-xs text-ink-3 hover:text-ink cursor-pointer"
+            className="size-5 grid place-items-center rounded-xs text-ink-3 hover:text-ink hover:bg-fill-2 cursor-pointer"
           >
             <X className="size-3.5" />
           </button>

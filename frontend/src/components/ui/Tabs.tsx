@@ -59,8 +59,8 @@ export function Tabs<T extends string>({
       onKeyDown={onKeyDown}
       className={cx(
         segmented
-          ? 'inline-flex items-center gap-0.5 p-0.5 rounded-sm bg-surface-3/70 border border-line'
-          : 'flex items-center gap-5 border-b border-line',
+          ? 'inline-flex items-center gap-0.5 p-0.5 rounded-sm bg-fill-1 border border-rim shadow-[inset_0_1px_2px_rgb(0_0_0/0.25)]'
+          : 'flex items-center gap-6 border-b border-line',
         className
       )}
     >
@@ -79,22 +79,31 @@ export function Tabs<T extends string>({
             disabled={t.disabled}
             onClick={() => onChange(t.id)}
             className={cx(
-              'inline-flex items-center gap-1.5 whitespace-nowrap font-medium cursor-pointer',
-              'transition-colors duration-150 disabled:opacity-40 disabled:pointer-events-none [&_svg]:size-3.5',
+              'relative inline-flex items-center gap-1.5 whitespace-nowrap font-medium cursor-pointer',
+              'transition-[color,background-color,box-shadow,border-color] duration-200',
+              'disabled:opacity-40 disabled:pointer-events-none [&_svg]:size-3.5',
               segmented
                 ? cx(
-                    'rounded-xs px-2.5',
+                    'rounded-xs px-2.5 border',
                     size === 'sm' ? 'h-6 text-xs' : 'h-7 text-[13px]',
-                    selected ? 'bg-surface-2 text-ink shadow-zk-1' : 'text-ink-2 hover:text-ink'
+                    selected
+                      ? 'bg-fill-3 text-ink border-accent/35 shadow-[inset_0_1px_0_var(--zk-spec),0_0_12px_rgb(245_184_76/0.12)]'
+                      : 'text-ink-2 border-transparent hover:text-ink hover:bg-fill-2'
                   )
                 : cx(
-                    'relative -mb-px h-9 text-[13px] border-b',
-                    selected ? 'text-ink border-ink' : 'text-ink-3 border-transparent hover:text-ink'
+                    'h-9 text-[13px] font-display tracking-[0.01em]',
+                    selected ? 'text-ink' : 'text-ink-3 hover:text-ink'
                   )
             )}
           >
             {t.icon}
             {t.label}
+            {!segmented && selected && (
+              <span
+                aria-hidden
+                className="absolute inset-x-0 -bottom-px h-[2px] rounded-full bg-accent shadow-[0_0_10px_rgb(245_184_76/0.55)]"
+              />
+            )}
           </button>
         );
       })}

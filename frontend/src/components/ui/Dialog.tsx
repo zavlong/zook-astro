@@ -69,16 +69,20 @@ export function Dialog({
         if (dismissible && pressedOutside.current && isOutside(e)) ref.current?.close();
       }}
       className={cx(
-        'm-auto p-0 bg-surface-1 text-ink border border-line-strong rounded-lg shadow-zk-3',
+        'zk-glass-strong zk-corner-ticks m-auto p-0 text-ink rounded-lg',
         'w-[min(92vw,var(--zk-dialog-w))] max-h-[88vh] overflow-hidden',
         'open:flex open:flex-col',
         className
       )}
       style={{ ['--zk-dialog-w' as string]: `${width}px` }}
     >
+      <span
+        aria-hidden
+        className="pointer-events-none absolute inset-x-8 top-0 h-px bg-[linear-gradient(90deg,transparent,rgb(245_184_76/0.6),transparent)]"
+      />
       <header className="flex items-start gap-3 px-5 pt-5 pb-3">
         <div className="flex-1 min-w-0">
-          <h1 id={titleId} className="text-[15px] font-semibold leading-tight">
+          <h1 id={titleId} className="font-display text-[17px] font-semibold tracking-[-0.01em] leading-tight">
             {title}
           </h1>
           {description && <p className="mt-1 text-[13px] text-ink-2 leading-snug">{description}</p>}
@@ -88,7 +92,7 @@ export function Dialog({
             type="button"
             onClick={() => ref.current?.close()}
             aria-label="Close"
-            className="size-7 -mr-1.5 -mt-1 grid place-items-center rounded-sm text-ink-3 hover:text-ink hover:bg-surface-3 cursor-pointer"
+            className="size-7 -mr-1.5 -mt-1 grid place-items-center rounded-sm border border-transparent text-ink-3 hover:text-ink hover:bg-fill-2 hover:border-rim cursor-pointer transition-colors"
           >
             <X className="size-4" />
           </button>
@@ -96,7 +100,7 @@ export function Dialog({
       </header>
       {children && <div className="px-5 pb-4 overflow-y-auto min-h-0">{children}</div>}
       {footer && (
-        <footer className="px-5 py-3 border-t border-line bg-surface-2/60 flex items-center justify-end gap-2">
+        <footer className="px-5 py-3 border-t border-line bg-fill-1 flex items-center justify-end gap-2">
           {footer}
         </footer>
       )}

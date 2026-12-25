@@ -38,6 +38,7 @@ export interface AppCommandBarProps {
   onStartTour: (tourId: string) => void;
   onEnterCinema: () => void;
   onOpenAdmin?: () => void;
+  className?: string;
 }
 
 export function BrandMark({ onClick }: { onClick?: () => void }) {
@@ -46,15 +47,31 @@ export function BrandMark({ onClick }: { onClick?: () => void }) {
       type="button"
       onClick={onClick}
       aria-label="Zook Astro home"
-      className="h-7 pl-1 pr-2 -ml-1 inline-flex items-center gap-2 rounded-sm hover:bg-surface-3 cursor-pointer"
+      className="group h-9 pl-1 pr-2.5 -ml-1 inline-flex items-center gap-2.5 rounded-sm border border-transparent hover:bg-fill-2 hover:border-rim transition-colors cursor-pointer"
     >
-      <svg viewBox="0 0 20 20" className="size-[18px] text-ink" aria-hidden>
-        <circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" strokeWidth="1.2" />
-        <circle cx="10" cy="10" r="1.6" fill="var(--zk-accent)" />
-        <path d="M10 0.5v4M10 15.5v4M0.5 10h4M15.5 10h4" stroke="currentColor" strokeWidth="1.2" />
+      <svg viewBox="0 0 24 24" className="size-[22px] text-ink overflow-visible" aria-hidden>
+        <circle cx="12" cy="12" r="8" fill="none" stroke="var(--zk-signal)" strokeOpacity="0.55" strokeWidth="1" />
+        <ellipse
+          cx="12"
+          cy="12"
+          rx="11"
+          ry="4.2"
+          fill="none"
+          stroke="currentColor"
+          strokeOpacity="0.8"
+          strokeWidth="1"
+          transform="rotate(-24 12 12)"
+        />
+        <path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3" stroke="currentColor" strokeOpacity="0.6" strokeWidth="1" />
+        <circle cx="12" cy="12" r="2.4" fill="var(--zk-accent)" style={{ filter: 'drop-shadow(0 0 4px var(--zk-accent))' }} />
       </svg>
-      <span className="text-[13px] font-semibold tracking-[-0.01em] text-ink">
-        Zook<span className="text-ink-3 font-medium"> Astro</span>
+      <span className="flex flex-col items-start leading-none">
+        <span className="font-display text-[13px] font-bold uppercase tracking-[0.2em] text-ink">
+          Zook<span className="text-accent">·</span>Astro
+        </span>
+        <span className="zk-num mt-1 text-[8.5px] uppercase tracking-[0.24em] text-ink-3 group-hover:text-signal transition-colors">
+          Astrogation
+        </span>
       </span>
     </button>
   );
@@ -73,6 +90,7 @@ export function AppCommandBar({
   onStartTour,
   onEnterCinema,
   onOpenAdmin,
+  className,
 }: AppCommandBarProps) {
   const current = pipelineIndexOf(activeApp);
   const topic = getHelpTopic(activeApp);
@@ -81,6 +99,7 @@ export function AppCommandBar({
     id: s.mode,
     index: s.index,
     label: s.label,
+    meta: s.scale,
     status: current === -1 ? 'upcoming' : i < current ? 'complete' : i === current ? 'current' : 'upcoming',
     onSelect: () => onNavigate(s.mode),
     title: `Stage ${s.index} · ${s.label} (${s.scale})`,
@@ -88,17 +107,18 @@ export function AppCommandBar({
 
   return (
     <CommandBar
+      className={className}
       leading={<BrandMark onClick={() => onNavigate('home')} />}
       nav={
         <>
           <CommandBarDivider />
-          <div data-tour="pipeline" className="min-w-0">
+          <div data-tour="pipeline" className="min-w-0 h-full">
             <BreadcrumbTrail aria-label="Universe pipeline" items={crumbs} />
           </div>
           <CommandBarDivider />
           <div data-tour="sandboxes" className="flex items-center gap-1">
-            <CommandBarLabel className="hidden xl:inline mr-1">Sandboxes</CommandBarLabel>
-            <div className="hidden xl:flex items-center gap-0.5">
+            <CommandBarLabel className="hidden 2xl:inline mr-1">Sandboxes</CommandBarLabel>
+            <div className="hidden min-[1400px]:flex items-center gap-0.5 p-0.5 rounded-sm border border-rim bg-fill-1 shadow-[inset_0_1px_2px_rgb(0_0_0/0.25)]">
               {SANDBOXES.map((s) => (
                 <Button
                   key={s.mode}
@@ -117,7 +137,7 @@ export function AppCommandBar({
               label="Sandboxes"
               align="start"
               width={240}
-              className="xl:hidden"
+              className="min-[1400px]:hidden"
               trigger={({ toggle, open, triggerProps }) => (
                 <Button variant="ghost" size="sm" icon={<LayoutGrid />} aria-pressed={open} onClick={toggle} {...triggerProps}>
                   Sandboxes

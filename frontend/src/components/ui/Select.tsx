@@ -18,7 +18,7 @@ export interface SelectProps<T extends string>
   size?: 'sm' | 'md';
 }
 
-/** Native <select> styled to the system — keeps platform pickers & a11y for free. */
+/** Native <select> styled as a glass instrument field — keeps platform pickers & a11y for free. */
 export function Select<T extends string>({
   label,
   hint,
@@ -39,14 +39,17 @@ export function Select<T extends string>({
           {label}
         </label>
       )}
-      <div className="relative">
+      <div className="relative group">
         <select
           id={selectId}
           value={value}
           onChange={(e) => onChange(e.target.value as T)}
           className={cx(
-            'w-full appearance-none truncate whitespace-nowrap rounded-sm border border-line-strong bg-surface-2 text-ink',
-            'pl-2.5 pr-7 cursor-pointer hover:border-ink-3 transition-colors',
+            'w-full appearance-none truncate whitespace-nowrap rounded-sm border border-rim bg-fill-1 text-ink',
+            'shadow-[inset_0_1px_0_var(--zk-spec)] pl-2.5 pr-8 cursor-pointer',
+            'transition-[border-color,background-color,box-shadow] duration-200',
+            'hover:border-line-strong hover:bg-fill-2 focus-visible:border-signal/60 focus-visible:shadow-glow-ice',
+            '[&>option]:bg-surface-2 [&>option]:text-ink',
             size === 'sm' ? 'h-7 text-xs' : 'h-8 text-[13px]'
           )}
           {...rest}
@@ -57,10 +60,12 @@ export function Select<T extends string>({
             </option>
           ))}
         </select>
-        <ChevronDown
+        <span
           aria-hidden
-          className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 size-3.5 text-ink-3"
-        />
+          className="pointer-events-none absolute right-0 inset-y-1 w-7 grid place-items-center border-l border-line"
+        >
+          <ChevronDown className="size-3.5 text-signal/80 transition-transform group-hover:translate-y-px" />
+        </span>
       </div>
       {hint && <p className="text-[11px] text-ink-3">{hint}</p>}
     </div>

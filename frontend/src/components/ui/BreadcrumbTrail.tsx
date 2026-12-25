@@ -8,6 +8,8 @@ export interface BreadcrumbItem {
   label: string;
   /** Short index such as "01". Rendered in tabular mono. */
   index?: string;
+  /** Optional micro-label under the label (e.g. physical scale `10⁵ ly`). */
+  meta?: string;
   status: BreadcrumbStatus;
   onSelect?: () => void;
   disabled?: boolean;
@@ -21,49 +23,77 @@ export interface BreadcrumbTrailProps {
 }
 
 const STATUS_CLASS: Record<BreadcrumbStatus, string> = {
-  current: 'text-ink bg-surface-3',
-  complete: 'text-ink-2 hover:text-ink hover:bg-surface-3',
-  upcoming: 'text-ink-3 hover:text-ink hover:bg-surface-3',
+  current: 'text-ink bg-fill-2 border-accent/30 shadow-[inset_0_1px_0_var(--zk-spec),0_0_18px_rgb(245_184_76/0.10)]',
+  complete: 'text-ink-2 border-transparent hover:text-ink hover:bg-fill-2 hover:border-rim',
+  upcoming: 'text-ink-3 border-transparent hover:text-ink hover:bg-fill-2 hover:border-rim',
 };
 
-/** Ordered stage trail (e.g. Galaxy › Sector › Star System › Surface). */
+/**
+ * Ordered stage trail (e.g. 01 Galaxy › 02 Sector › 03 Star System › 04 Surface).
+ * The current stage carries a luminous solar beam along the bottom edge of the deck.
+ */
 export function BreadcrumbTrail({ items, className, ...aria }: BreadcrumbTrailProps) {
   return (
-    <nav aria-label={aria['aria-label'] ?? 'Breadcrumb'} className={cx('min-w-0', className)}>
-      <ol className="flex items-center min-w-0">
-        {items.map((item, i) => (
-          <li key={item.id} className="flex items-center min-w-0">
-            {i > 0 && <ChevronRight aria-hidden className="size-3 mx-0.5 text-ink-3 shrink-0" />}
-            <button
-              type="button"
-              onClick={item.onSelect}
-              disabled={item.disabled}
-              title={item.title}
-              aria-current={item.status === 'current' ? 'step' : undefined}
-              className={cx(
-                'relative h-7 px-2 rounded-xs inline-flex items-center gap-1.5 text-xs font-medium',
-                'transition-colors duration-150 cursor-pointer whitespace-nowrap',
-                'disabled:opacity-40 disabled:pointer-events-none',
-                STATUS_CLASS[item.status]
+    <nav aria-label={aria['aria-label'] ?? 'Breadcrumb'} className={cx('min-w-0 h-full', className)}>
+      <ol className="flex items-center min-w-0 h-full">
+        {items.map((item, i) => {
+          const current = item.status === 'current';
+          return (
+            <li key={item.id} className="relative flex items-center min-w-0 h-full">
+              {i > 0 && (
+                <ChevronRight
+                  aria-hidden
+                  className={cx('size-3 mx-0.5 shrink-0', item.status === 'upcoming' ? 'text-ink-3/60' : 'text-ink-3')}
+                />
               )}
-            >
-              {item.index && (
-                <span
-                  className={cx(
-                    'zk-num text-[10px]',
-                    item.status === 'current' ? 'text-accent' : 'text-ink-3'
+              <button
+                type="button"
+                onClick={item.onSelect}
+                disabled={item.disabled}
+                title={item.title}
+                aria-current={current ? 'step' : undefined}
+                className={cx(
+                  'relative px-2.5 rounded-sm border inline-flex items-center gap-2',
+                  item.meta ? 'h-9' : 'h-7',
+                  'transition-[color,background-color,border-color,box-shadow] duration-200 cursor-pointer whitespace-nowrap',
+                  'disabled:opacity-40 disabled:pointer-events-none',
+                  STATUS_CLASS[item.status]
+                )}
+              >
+                {item.index && (
+                  <span
+                    className={cx(
+                      'zk-num text-[10px] font-semibold',
+                      current ? 'text-accent [text-shadow:0_0_10px_rgb(245_184_76/0.6)]' : 'text-ink-3'
+                    )}
+                  >
+                    {item.index}
+                  </span>
+                )}
+                <span className="flex flex-col items-start leading-none min-w-0">
+                  <span className="truncate font-display text-[11.5px] font-semibold uppercase tracking-[0.09em]">
+                    {item.label}
+                  </span>
+                  {item.meta && (
+                    <span className={cx('zk-num mt-1 text-[9.5px]', current ? 'text-signal' : 'text-ink-3')}>
+                      {item.meta}
+                    </span>
                   )}
-                >
-                  {item.index}
                 </span>
+              </button>
+              {current && (
+                <span
+                  aria-hidden
+                  className={cx(
+                    'pointer-events-none absolute right-1.5 bottom-0 h-[2px] rounded-full bg-accent',
+                    'shadow-[0_0_10px_var(--zk-accent),0_0_22px_rgb(245_184_76/0.5)]',
+                    i > 0 ? 'left-[22px]' : 'left-1.5'
+                  )}
+                />
               )}
-              <span className="truncate">{item.label}</span>
-              {item.status === 'current' && (
-                <span aria-hidden className="absolute left-2 right-2 -bottom-[9px] h-px bg-accent" />
-              )}
-            </button>
-          </li>
-        ))}
+            </li>
+          );
+        })}
       </ol>
     </nav>
   );

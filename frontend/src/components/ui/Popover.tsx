@@ -73,8 +73,8 @@ export function Popover({
           role="dialog"
           aria-label={label}
           className={cx(
-            'zk-fade-up absolute top-full mt-2 z-50 rounded-md border border-line-strong',
-            'bg-surface-1 text-ink shadow-zk-3 overflow-hidden',
+            'zk-fade-up zk-glass-strong absolute top-full mt-2 z-50 rounded-md',
+            'text-ink overflow-hidden',
             align === 'end' ? 'right-0' : 'left-0',
             panelClassName
           )}
@@ -101,8 +101,9 @@ export function PopoverItem({
       type="button"
       aria-current={active || undefined}
       className={cx(
-        'w-full flex items-center gap-2.5 px-3 h-8 text-left text-[13px] cursor-pointer',
-        'text-ink-2 hover:text-ink hover:bg-surface-3 aria-[current]:text-ink [&_svg]:size-3.5 [&_svg]:shrink-0',
+        'w-full flex items-center gap-2.5 px-3 h-8 text-left text-[13px] cursor-pointer transition-colors',
+        'text-ink-2 hover:text-ink hover:bg-fill-2 aria-[current]:text-ink aria-[current]:bg-fill-1',
+        'aria-[current]:shadow-[inset_2px_0_0_var(--zk-accent)] [&_svg]:size-3.5 [&_svg]:shrink-0',
         className
       )}
       {...rest}

@@ -60,12 +60,12 @@ export function LobbySwitcher({ workspace, onChange, isAuthenticated, onRequestS
           onClick={toggle}
           className={cx(
             'h-7 max-w-[180px] pl-2 pr-1.5 rounded-sm inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer',
-            'border border-line hover:border-line-strong hover:bg-surface-3 text-ink',
-            open && 'bg-surface-3 border-line-strong'
+            'border border-rim bg-fill-1 shadow-[inset_0_1px_0_var(--zk-spec)] hover:border-line-strong hover:bg-fill-2 text-ink transition-colors',
+            open && 'bg-fill-2 border-signal/40'
           )}
           {...triggerProps}
         >
-          <Icon className="size-3.5 text-ink-3 shrink-0" aria-hidden />
+          <Icon className="size-3.5 text-signal shrink-0" aria-hidden />
           <span className="truncate">{workspace.name}</span>
           <ChevronsUpDown className="size-3 text-ink-3 shrink-0" aria-hidden />
         </button>
@@ -172,7 +172,7 @@ function WorkspaceRow({
       type="button"
       onClick={onClick}
       aria-current={active || undefined}
-      className="w-full flex items-center gap-2.5 px-3 h-9 text-left cursor-pointer text-ink-2 hover:text-ink hover:bg-surface-3 aria-[current]:text-ink [&_svg]:size-3.5"
+      className="w-full flex items-center gap-2.5 px-3 h-9 text-left cursor-pointer text-ink-2 hover:text-ink hover:bg-fill-2 aria-[current]:text-ink aria-[current]:bg-fill-1 [&_svg]:size-3.5"
     >
       <span className="text-ink-3 shrink-0">{icon}</span>
       <span className="flex-1 min-w-0 truncate text-[13px]">{name}</span>

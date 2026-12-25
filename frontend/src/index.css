@@ -3,8 +3,8 @@
 
 /* --------------------------------------------------------------------------
    Tailwind v4 bridge — semantic tokens become utilities:
-   bg-canvas, bg-surface-1..3, bg-overlay, border-line, border-line-strong,
-   text-ink, text-ink-2, text-ink-3, text-accent, bg-accent-soft, text-ok …
+   bg-canvas, bg-surface-1..3, bg-overlay, bg-glass, bg-fill-1..3, border-rim,
+   border-line(-strong), text-ink(-2/-3), text-accent, text-signal, text-solar …
    `inline` keeps the var() live so light-dark() re-resolves per subtree.
    -------------------------------------------------------------------------- */
 @theme inline {
@@ -13,6 +13,12 @@
   --color-surface-2: var(--zk-surface-2);
   --color-surface-3: var(--zk-surface-3);
   --color-overlay: var(--zk-overlay);
+  --color-glass: var(--zk-glass);
+  --color-glass-strong: var(--zk-glass-strong);
+  --color-rim: var(--zk-rim);
+  --color-fill-1: var(--zk-fill-1);
+  --color-fill-2: var(--zk-fill-2);
+  --color-fill-3: var(--zk-fill-3);
   --color-line: var(--zk-line);
   --color-line-strong: var(--zk-line-strong);
   --color-ink: var(--zk-text);
@@ -24,6 +30,9 @@
   --color-ok: var(--zk-ok);
   --color-warn: var(--zk-warn);
   --color-danger: var(--zk-danger);
+  --color-solar: var(--zk-solar);
+  --color-solar-ink: var(--zk-solar-ink);
+  --color-ice: var(--zk-ice);
 
   --font-sans: var(--zk-font-sans);
   --font-display: var(--zk-font-display);
@@ -37,6 +46,8 @@
   --shadow-zk-1: var(--zk-shadow-1);
   --shadow-zk-2: var(--zk-shadow-2);
   --shadow-zk-3: var(--zk-shadow-3);
+  --shadow-glow-solar: var(--zk-glow-solar);
+  --shadow-glow-ice: var(--zk-glow-ice);
 }
 
 @layer base {
@@ -53,15 +64,22 @@
     font-size: 13px;
     line-height: 1.45;
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
     overflow: hidden;
   }
+  h1,
+  h2,
+  h3 {
+    font-family: var(--zk-font-display);
+    letter-spacing: -0.01em;
+  }
   :focus-visible {
-    outline: 2px solid var(--zk-accent);
+    outline: 2px solid var(--zk-signal);
     outline-offset: 2px;
   }
   ::selection {
-    background: var(--zk-accent-soft);
+    background: rgb(88 196 255 / 0.28);
   }
   kbd {
     font-family: var(--zk-font-mono);
@@ -75,21 +93,121 @@
     border: 1px solid var(--zk-line);
     border-radius: var(--zk-radius-md);
   }
-  /* Translucent panel floating over a 3D stage. ONE level only — never nest. */
-  .zk-overlay-panel {
-    background: var(--zk-overlay);
-    border: 1px solid var(--zk-line-strong);
+  /* Smoked-obsidian spatial glass floating over a 3D stage. ONE level only — never nest. */
+  .zk-overlay-panel,
+  .zk-glass {
+    background:
+      linear-gradient(180deg, rgb(255 255 255 / 0.045), transparent 38%),
+      var(--zk-glass);
+    border: 1px solid var(--zk-rim);
     border-radius: var(--zk-radius-md);
     box-shadow: var(--zk-shadow-2);
-    backdrop-filter: blur(var(--zk-blur)) saturate(1.15);
-    -webkit-backdrop-filter: blur(var(--zk-blur)) saturate(1.15);
+    backdrop-filter: blur(var(--zk-blur)) saturate(var(--zk-saturate));
+    -webkit-backdrop-filter: blur(var(--zk-blur)) saturate(var(--zk-saturate));
+  }
+  /* Denser glass for text-heavy flyouts: popovers, dialogs, toasts. */
+  .zk-glass-strong {
+    background:
+      linear-gradient(180deg, rgb(255 255 255 / 0.04), transparent 30%),
+      var(--zk-glass-strong);
+    border: 1px solid var(--zk-rim);
+    box-shadow: var(--zk-shadow-3);
+    backdrop-filter: blur(28px) saturate(var(--zk-saturate));
+    -webkit-backdrop-filter: blur(28px) saturate(var(--zk-saturate));
+  }
+  /* Capsule HUD readout (coordinates, status, toggles). */
+  .zk-hud-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    height: 28px;
+    padding-inline: 0.75rem;
+    border-radius: 9999px;
+    border: 1px solid var(--zk-rim);
+    background: var(--zk-glass);
+    box-shadow: inset 0 1px 0 var(--zk-spec);
+    backdrop-filter: blur(16px) saturate(var(--zk-saturate));
+    -webkit-backdrop-filter: blur(16px) saturate(var(--zk-saturate));
+    font-family: var(--zk-font-mono);
+    font-size: 10.5px;
+    letter-spacing: 0.06em;
+    color: var(--zk-text-2);
+    white-space: nowrap;
+  }
+  /* 8px optical viewfinder brackets on the four corners (focal cards, hero stage). */
+  .zk-corner-ticks {
+    position: relative;
+    --zk-tick: 8px;
+    --zk-tick-c: rgb(148 197 255 / 0.55);
+  }
+  .zk-corner-ticks::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    border-radius: inherit;
+    --g: linear-gradient(var(--zk-tick-c), var(--zk-tick-c));
+    background:
+      var(--g) top left / var(--zk-tick) 1px no-repeat,
+      var(--g) top left / 1px var(--zk-tick) no-repeat,
+      var(--g) top right / var(--zk-tick) 1px no-repeat,
+      var(--g) top right / 1px var(--zk-tick) no-repeat,
+      var(--g) bottom left / var(--zk-tick) 1px no-repeat,
+      var(--g) bottom left / 1px var(--zk-tick) no-repeat,
+      var(--g) bottom right / var(--zk-tick) 1px no-repeat,
+      var(--g) bottom right / 1px var(--zk-tick) no-repeat;
+  }
+  .zk-corner-ticks-solar {
+    --zk-tick-c: rgb(245 184 76 / 0.75);
+  }
+  /* Luminous Solar Amber primary CTA. */
+  .zk-btn-solar {
+    color: var(--zk-solar-ink);
+    border-color: rgb(255 216 138 / 0.65);
+    background: linear-gradient(180deg, var(--zk-solar-hi) 0%, var(--zk-solar) 46%, var(--zk-solar-lo) 100%);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.55),
+      inset 0 -1px 0 rgb(120 70 0 / 0.35),
+      var(--zk-glow-solar);
+    text-shadow: 0 1px 0 rgb(255 240 210 / 0.35);
+  }
+  .zk-btn-solar:hover {
+    filter: brightness(1.06);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.6),
+      inset 0 -1px 0 rgb(120 70 0 / 0.35),
+      0 0 32px rgb(245 184 76 / 0.42);
+  }
+  .zk-btn-solar:active {
+    filter: brightness(0.96);
+  }
+  /* Cinematic deep-space edge vignette; centre stays fully transparent (hero bright). */
+  .zk-vignette {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background:
+      radial-gradient(ellipse 85% 75% at 50% 45%, transparent 55%, rgb(2 4 10 / 0.62) 100%),
+      linear-gradient(180deg, rgb(2 4 10 / 0.5) 0%, transparent 16%, transparent 70%, rgb(2 4 10 / 0.72) 100%);
+  }
+  /* Gradient hairline separator (ice → transparent). */
+  .zk-hairline-glow {
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgb(88 196 255 / 0.45), transparent);
+  }
+  /* Space Grotesk technical display caps. */
+  .zk-display-caps {
+    font-family: var(--zk-font-display);
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-weight: 600;
   }
   /* Uppercase micro-label used above telemetry values and section heads. */
   .zk-label {
     font-family: var(--zk-font-mono);
     font-size: 10px;
     font-weight: 500;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.1em;
     text-transform: uppercase;
     color: var(--zk-text-3);
   }
@@ -105,22 +223,28 @@
   .zk-stage {
     user-select: none;
   }
+  /* Legacy opaque panels embedded in a GlassDrawer lose their own chrome. */
+  .zk-drawer-embed > .zk-panel {
+    background: transparent;
+    border-color: transparent;
+    border-radius: 0;
+  }
 }
 
-/* Legacy HUD surface still used inside feature modules (migrated in Stage 4B). */
+/* Legacy HUD surface still used inside feature modules (migrated in Wave 2). */
 .glass-hud {
-  background: var(--zk-overlay);
-  backdrop-filter: blur(var(--zk-blur));
-  -webkit-backdrop-filter: blur(var(--zk-blur));
-  border: 1px solid var(--zk-line-strong);
+  background: var(--zk-glass);
+  backdrop-filter: blur(var(--zk-blur)) saturate(var(--zk-saturate));
+  -webkit-backdrop-filter: blur(var(--zk-blur)) saturate(var(--zk-saturate));
+  border: 1px solid var(--zk-rim);
   box-shadow: var(--zk-shadow-2);
 }
 
-/* Native range sliders, brand-matched without replacing the control. */
+/* Native range sliders — optical track + illuminated thumb. */
 input[type='range'] {
   -webkit-appearance: none;
   appearance: none;
-  background: var(--zk-surface-3);
+  background: var(--zk-fill-2);
   height: 4px;
   border-radius: 9999px;
   outline: none;
@@ -128,28 +252,31 @@ input[type='range'] {
 input[type='range']::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
-  background: var(--zk-text);
-  border: 2px solid var(--zk-canvas);
-  box-shadow: 0 0 0 1px var(--zk-line-strong);
+  background: radial-gradient(circle at 50% 40%, #fff 0 30%, var(--zk-solar-hi) 60%, var(--zk-solar) 100%);
+  border: 1px solid rgb(255 216 138 / 0.9);
+  box-shadow: 0 0 0 3px rgb(245 184 76 / 0.16), 0 0 12px rgb(245 184 76 / 0.45);
   cursor: pointer;
-  transition: transform var(--zk-dur-1) ease;
+  transition: transform var(--zk-dur-1) ease, box-shadow var(--zk-dur-1) ease;
 }
 input[type='range']::-moz-range-thumb {
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   border-radius: 50%;
-  background: var(--zk-text);
-  border: 2px solid var(--zk-canvas);
+  background: radial-gradient(circle at 50% 40%, #fff 0 30%, var(--zk-solar-hi) 60%, var(--zk-solar) 100%);
+  border: 1px solid rgb(255 216 138 / 0.9);
+  box-shadow: 0 0 0 3px rgb(245 184 76 / 0.16), 0 0 12px rgb(245 184 76 / 0.45);
   cursor: pointer;
 }
-input[type='range']::-webkit-slider-thumb:hover {
-  transform: scale(1.2);
+input[type='range']::-webkit-slider-thumb:hover,
+input[type='range']:focus-visible::-webkit-slider-thumb {
+  transform: scale(1.18);
+  box-shadow: 0 0 0 4px rgb(245 184 76 / 0.22), 0 0 18px rgb(245 184 76 / 0.6);
 }
 
-/* Scrollbars — thin, neutral. */
+/* Scrollbars — thin, rim-tinted. */
 * {
   scrollbar-width: thin;
   scrollbar-color: var(--zk-line-strong) transparent;
@@ -171,13 +298,18 @@ input[type='range']::-webkit-slider-thumb:hover {
   100% { opacity: 1; transform: scale(1); filter: blur(0); }
 }
 @keyframes zkFadeUp {
-  from { opacity: 0; transform: translateY(6px); }
+  from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: none; }
+}
+@keyframes zkBeacon {
+  0%, 100% { opacity: 0.55; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.35); }
 }
 .animate-sector-enter { animation: sectorEnterSettle 450ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
 .animate-sector-exit { animation: sectorExitToGalaxy 350ms cubic-bezier(0.25, 1, 0.5, 1) forwards; }
 .animate-galaxy-return { animation: galaxyReturnSettle 450ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
-.zk-fade-up { animation: zkFadeUp var(--zk-dur-3) var(--zk-ease) both; }
+.zk-fade-up { animation: zkFadeUp var(--zk-dur-3) var(--zk-ease-out) both; }
+.zk-beacon { animation: zkBeacon 2.4s ease-in-out infinite; }
 
 /* ============================================================================ */
 /* SPA VIEW STATE CACHING & COMPLEX LAYOUT CONTAINMENT                          */
@@ -211,8 +343,8 @@ dialog:modal {
 dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
-  background: rgb(4 5 7 / 0.55);
-  backdrop-filter: blur(3px);
+  background: radial-gradient(ellipse at 50% 40%, rgb(3 6 13 / 0.45), rgb(3 6 13 / 0.72));
+  backdrop-filter: blur(6px) saturate(120%);
 }
 [popover] {
   color: var(--zk-text);

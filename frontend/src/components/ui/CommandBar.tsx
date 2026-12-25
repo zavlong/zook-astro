@@ -12,27 +12,46 @@ export interface CommandBarProps {
 }
 
 /**
- * The ONE top bar of the application (44px). Never stack a second header above a stage;
- * module-specific controls go into floating toolbars or GlassDrawers inside the stage.
+ * The ONE top telemetry deck of the application (52px smoked-obsidian glass).
+ * Never stack a second header above a stage; module-specific controls go into
+ * floating toolbars or GlassDrawers inside the stage.
+ * The glass lives on a backing layer (not the header itself) so popovers opened
+ * from the deck keep their own real backdrop blur.
  */
 export function CommandBar({ leading, nav, trailing, className }: CommandBarProps) {
   return (
     <header
       className={cx(
-        'relative z-40 shrink-0 flex items-center gap-3 px-3',
-        'h-[var(--zk-commandbar-h)] bg-surface-1 border-b border-line',
+        'relative isolate z-40 shrink-0 flex items-center gap-3 px-3.5',
+        'h-[var(--zk-commandbar-h)]',
         className
       )}
     >
+      <span
+        aria-hidden
+        className={cx(
+          'pointer-events-none absolute inset-0 -z-10 border-b border-rim',
+          'bg-[linear-gradient(180deg,rgb(255_255_255/0.05),transparent_60%),var(--zk-glass)]',
+          'backdrop-blur-[24px] backdrop-saturate-[1.75]',
+          'shadow-[inset_0_1px_0_var(--zk-spec),0_10px_40px_-12px_var(--zk-shade)]'
+        )}
+      />
+      {/* Ice-cyan luminous base hairline. */}
+      <span aria-hidden className="zk-hairline-glow pointer-events-none absolute inset-x-0 -bottom-px opacity-60" />
       {leading && <div className="flex items-center gap-2 shrink-0">{leading}</div>}
-      <div className="flex-1 min-w-0 flex items-center gap-3">{nav}</div>
+      <div className="flex-1 min-w-0 h-full flex items-center gap-3">{nav}</div>
       {trailing && <div className="flex items-center gap-1 shrink-0">{trailing}</div>}
     </header>
   );
 }
 
 export function CommandBarDivider({ className }: { className?: string }) {
-  return <span aria-hidden className={cx('h-4 w-px bg-line-strong shrink-0', className)} />;
+  return (
+    <span
+      aria-hidden
+      className={cx('h-5 w-px shrink-0 bg-[linear-gradient(180deg,transparent,var(--zk-line-strong),transparent)]', className)}
+    />
+  );
 }
 
 export function CommandBarLabel({ children, className }: { children: React.ReactNode; className?: string }) {

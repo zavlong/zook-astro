@@ -12,11 +12,39 @@ interface Props {
   onSelectApp: (mode: ActiveAppMode) => void;
 }
 
+const COORDS: Array<[string, string]> = [
+  ['RA', '17h 45m 40.0s'],
+  ['DEC', '−29° 00′ 28″'],
+  ['TGT', 'Sgr A*'],
+  ['FOV', '62°'],
+];
+
+const KBD = 'px-1.5 py-px rounded-xs border border-rim bg-fill-1 text-[10.5px] text-ink zk-num';
+
+/** Viewfinder brackets + side scale ladders framing the full viewport (purely decorative). */
+function ViewportReticle() {
+  const bracket = 'absolute size-6 border-signal/45';
+  const ladder = {
+    background: 'repeating-linear-gradient(180deg, rgb(148 197 255 / 0.35) 0 1px, transparent 1px 9px)',
+    maskImage: 'linear-gradient(180deg, transparent, black 20%, black 80%, transparent)',
+  } as const;
+  return (
+    <div aria-hidden className="pointer-events-none absolute inset-x-4 bottom-4 top-[calc(var(--zk-commandbar-h)+12px)]">
+      <span className={`${bracket} left-0 top-0 border-l border-t`} />
+      <span className={`${bracket} right-0 top-0 border-r border-t`} />
+      <span className={`${bracket} left-0 bottom-0 border-l border-b`} />
+      <span className={`${bracket} right-0 bottom-0 border-r border-b`} />
+      <span className="hidden md:block absolute left-0 top-1/2 -translate-y-1/2 h-40 w-2" style={ladder} />
+      <span className="hidden md:block absolute right-0 top-1/2 -translate-y-1/2 h-40 w-2" style={ladder} />
+    </div>
+  );
+}
+
 /**
- * Observatory home. Layers (back → front): 180k-star Milky Way canvas, optical vignette,
- * scroll layer with instrument strip, editorial hero, pipeline, sandboxes, telemetry.
- * The instrument strip is a single flex row so telemetry and the soundscape control can
- * never overlap; cinema mode is owned by the CommandBar.
+ * Astrogation home. Layers (back → front): full-bleed 180k-star WebGPU Milky Way, cinematic
+ * edge vignette, viewport reticle, then one scroll layer: instrument header → title lockup +
+ * telemetry HUD → bottom glass dock (4 pipeline portals + 3 sandbox portals).
+ * The CommandBar floats over this view (AppShell `floatingDeck`), hence the top padding.
  */
 export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
   const heroCanvasRef = useRef<HTMLDivElement>(null);
@@ -49,93 +77,113 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
   return (
     <div className="relative h-full w-full overflow-hidden bg-canvas text-ink">
       <div ref={heroCanvasRef} aria-hidden className="absolute inset-0 pointer-events-none" />
-      <div
-        aria-hidden
-        className="absolute inset-0 pointer-events-none bg-[radial-gradient(ellipse_at_50%_38%,transparent_40%,rgb(8_9_11/0.86)_100%)]"
-      />
+      <div aria-hidden className="zk-vignette" />
+      <ViewportReticle />
 
       <div className="absolute inset-0 overflow-y-auto">
-        <div className="mx-auto w-full max-w-[1200px] px-6 lg:px-10">
-          {/* Instrument strip */}
-          <div className="flex items-center justify-between gap-6 h-11 zk-hairline-b">
-            <dl className="flex items-center gap-5 min-w-0 overflow-hidden whitespace-nowrap">
-              {[
-                ['RA', '17h 45m 40.0s'],
-                ['DEC', '−29° 00′ 28″'],
-                ['Target', 'Sgr A*'],
-                ['FOV', '62°'],
-              ].map(([k, v], i) => (
-                <div key={k} className={`flex items-baseline gap-1.5 ${i > 1 ? 'hidden md:flex' : 'flex'}`}>
-                  <dt className="zk-label">{k}</dt>
-                  <dd className="zk-num text-[11px] text-ink-2">{v}</dd>
+        <div className="mx-auto w-full max-w-[1400px] min-h-full flex flex-col px-8 lg:px-12 pt-[var(--zk-commandbar-h)]">
+          {/* Instrument header */}
+          <div className="flex items-center justify-between gap-4 pt-5">
+            <dl className="zk-hud-pill !gap-0 !px-1 min-w-0 overflow-hidden">
+              {COORDS.map(([k, v], i) => (
+                <div
+                  key={k}
+                  className={`items-baseline gap-1.5 px-2.5 ${i > 0 ? 'border-l border-line' : ''} ${i > 1 ? 'hidden md:flex' : 'flex'}`}
+                >
+                  <dt className="text-[9.5px] text-ink-3 tracking-[0.12em]">{k}</dt>
+                  <dd className={`zk-num text-[11px] ${k === 'TGT' ? 'text-accent' : 'text-signal'}`}>{v}</dd>
                 </div>
               ))}
             </dl>
-            <div className="flex items-center gap-4 shrink-0">
-              <span className="hidden lg:inline-flex items-center gap-1.5 zk-label">
-                <span aria-hidden className="size-1.5 rounded-full bg-ok" />
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="zk-hud-pill hidden lg:inline-flex uppercase">
+                <span aria-hidden className="size-1.5 rounded-full bg-ok shadow-[0_0_6px_var(--zk-ok)] zk-beacon" />
                 Instruments nominal
               </span>
-              <Button
-                variant="ghost"
-                size="xs"
-                icon={soundOn ? <Volume2 /> : <VolumeX />}
+              <button
+                type="button"
                 aria-pressed={soundOn}
                 onClick={toggleSound}
+                className="zk-hud-pill uppercase cursor-pointer hover:text-ink hover:border-signal/45 aria-pressed:text-signal aria-pressed:border-signal/45 transition-colors [&_svg]:size-3.5"
               >
+                {soundOn ? <Volume2 aria-hidden /> : <VolumeX aria-hidden />}
                 Soundscape {soundOn ? 'on' : 'off'}
-              </Button>
+              </button>
             </div>
           </div>
 
-          {/* Editorial hero */}
-          <section className="relative isolate pt-[11vh] pb-16 max-w-[760px] zk-fade-up">
-            {/* Scoped radial scrim behind the hero copy block only, keeping the galaxy crisp elsewhere. */}
-            <div
-              aria-hidden
-              className="pointer-events-none absolute -inset-x-16 top-2 bottom-2 -z-10"
-              style={{
-                backgroundImage: [
-                  'radial-gradient(ellipse 58% 48% at 38% 66%, rgb(8 9 11 / 0.86) 0%, rgb(8 9 11 / 0.54) 48%, transparent 100%)',
-                  'radial-gradient(ellipse 68% 66% at 44% 52%, rgb(8 9 11 / 0.62) 0%, rgb(8 9 11 / 0.28) 56%, transparent 100%)',
-                ].join(', '),
-              }}
-            />
-            <p className="zk-label mb-6">Zook Astro · Precision universe observatory</p>
-            <h1 className="font-display font-normal text-[clamp(44px,6.2vw,84px)] leading-[0.98] tracking-[-0.02em] text-ink">
-              Chart a galaxy, <em className="italic text-ink-2">down to the soil</em> of a single world.
-            </h1>
-            <p className="mt-6 max-w-[540px] text-[15px] leading-relaxed text-ink-2">
-              Four physically linked scales — galaxy, sector, star system and surface — each derived from the
-              one above it. Zoom in with <kbd className="px-1 rounded-xs border border-line-strong text-[11px]">PgDn</kbd>,
-              out with <kbd className="px-1 rounded-xs border border-line-strong text-[11px]">PgUp</kbd>.
-            </p>
-            <div className="mt-9 flex flex-wrap items-center gap-3">
-              <Button variant="primary" size="lg" iconRight={<ArrowRight />} onClick={() => onSelectApp('galaxy-gen')}>
-                Begin at the Galaxy
-              </Button>
-              <Button variant="secondary" size="lg" icon={<Compass />} onClick={() => shellCommands.startTour('shell')}>
-                Take the 30-second tour
-              </Button>
+          {/* Title lockup + telemetry HUD */}
+          <section className="flex-1 flex items-center gap-10 py-10 min-h-[380px]">
+            <div className="relative isolate max-w-[720px] zk-fade-up">
+              {/* Soft scoped scrim for legibility — no box, stars stay visible. */}
+              <div
+                aria-hidden
+                className="pointer-events-none absolute -left-40 -right-24 -inset-y-20 -z-10"
+                style={{
+                  backgroundImage:
+                    'radial-gradient(ellipse 58% 52% at 34% 56%, rgb(3 6 13 / 0.78) 0%, rgb(3 6 13 / 0.5) 45%, rgb(3 6 13 / 0.18) 72%, transparent 100%)',
+                }}
+              />
+              <p className="zk-label !text-signal flex items-center gap-2.5 mb-5">
+                <span aria-hidden className="h-px w-10 bg-[linear-gradient(90deg,transparent,var(--zk-signal))]" />
+                Zook Astro · Astrogation console
+              </p>
+              <h1 className="font-display text-ink">
+                <span className="block uppercase font-semibold text-[clamp(46px,6.4vw,96px)] leading-[0.9] tracking-[-0.035em] [text-shadow:0_0_48px_rgb(88_196_255/0.18)]">
+                  Chart the
+                  <br />
+                  galaxy<span className="text-accent [text-shadow:0_0_24px_rgb(245_184_76/0.6)]">.</span>
+                </span>
+                <span className="block mt-4 font-normal text-[clamp(20px,2.3vw,32px)] leading-tight tracking-[-0.015em] text-ink/85 [text-shadow:0_1px_18px_rgb(3_6_13/0.9)]">
+                  Down to the soil of a single world.
+                </span>
+              </h1>
+              <p className="mt-6 max-w-[520px] text-[14.5px] leading-relaxed text-ink-2 [text-shadow:0_1px_12px_rgb(3_6_13/0.95)]">
+                Four physically linked scales — galaxy, sector, star system and surface — each derived from the
+                one above it. Zoom in with <kbd className={KBD}>PgDn</kbd>, out with <kbd className={KBD}>PgUp</kbd>.
+              </p>
+              <div className="mt-8 flex flex-wrap items-center gap-3">
+                <Button variant="primary" size="lg" iconRight={<ArrowRight />} onClick={() => onSelectApp('galaxy-gen')}>
+                  Launch galaxy map
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="lg"
+                  icon={<Compass className="text-signal" />}
+                  onClick={() => shellCommands.startTour('shell')}
+                >
+                  <span className="zk-num normal-case text-signal">30s</span> System tour
+                </Button>
+              </div>
             </div>
+
+            <aside
+              aria-label="Engine telemetry"
+              className="hidden xl:grid ml-auto w-[248px] shrink-0 grid-cols-1 gap-4 p-4 zk-overlay-panel zk-corner-ticks zk-fade-up"
+            >
+              <div className="flex items-center justify-between">
+                <span className="zk-label !text-signal">Engine telemetry</span>
+                <span aria-hidden className="size-1.5 rounded-full bg-signal shadow-[0_0_6px_var(--zk-signal)] zk-beacon" />
+              </div>
+              <span aria-hidden className="zk-hairline-glow -mt-2" />
+              <TelemetryStat label="Hero starfield" value="180,000" unit="stars" hint="WebGPU point shader · additive" />
+              <TelemetryStat label="Sectors / galaxy" value="2,500" hint="50 × 50 survey grid" />
+              <TelemetryStat label="Scale span" value="10¹⁵" unit="×" tone="accent" hint="Galactic disk → planetary crust" />
+              <TelemetryStat label="Hierarchy depth" value="4" unit="tiers" hint="Star → planet → moon → sub-moon" />
+            </aside>
           </section>
 
-          <PipelineSection onSelect={onSelectApp} />
-          <SandboxSection
-            onSelect={onSelectApp}
-            sectorPreviewRef={sectorPreviewRef}
-            architectPreviewRef={architectPreviewRef}
-          />
+          {/* Bottom portal dock */}
+          <div className="grid grid-cols-1 xl:grid-cols-[4fr_3fr] gap-x-6 gap-y-5 pb-4">
+            <PipelineSection onSelect={onSelectApp} />
+            <SandboxSection
+              onSelect={onSelectApp}
+              sectorPreviewRef={sectorPreviewRef}
+              architectPreviewRef={architectPreviewRef}
+            />
+          </div>
 
-          {/* Telemetry strip */}
-          <section aria-label="Engine telemetry" className="grid grid-cols-2 md:grid-cols-4 gap-6 py-8 border-t border-line">
-            <TelemetryStat label="Hero starfield" value="180,000" unit="stars" hint="Custom point shader · additive" />
-            <TelemetryStat label="Sectors per galaxy" value="2,500" hint="50 × 50 survey grid" />
-            <TelemetryStat label="Scale span" value="10¹⁵" unit="×" hint="Galactic disk → planetary crust" />
-            <TelemetryStat label="Hierarchy depth" value="4" unit="tiers" hint="Star → planet → moon → sub-moon" />
-          </section>
-
-          <footer className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 py-5 border-t border-line text-[11px] text-ink-3">
+          <footer className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-1 pb-5 pt-1 text-[10.5px] text-ink-3">
             <span>Zook Astro Observatory · data courtesy of NASA, ESA &amp; Kepler archives</span>
             <span className="zk-num">© 2026 · pair-programmed with Antigravity</span>
           </footer>
