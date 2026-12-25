@@ -1,0 +1,356 @@
+/**
+ * Zook Astro — Stage 5 Floating-Origin Tangent Frame, Patch Mesh & Camera Math
+ *
+ * Pure CPU `f64` math module (zero DOM, zero Three.js, zero GPU dependencies).
+ * Keeps planetary coordinates in double precision and snaps `anchorDir` whenever
+ * local camera displacement exceeds `snapThresholdM` (default 64 m) so GPU
+ * vertex offsets stay tiny `f32` meters around `(0, 0, 0)` with zero jitter.
+ *
+ * Right-handed local render basis:
+ *   +X = east,  +Y = up (anchorDir),  -Z = north  (so east × up = -north).
+ */
+
+export type Vec3 = [number, number, number];
+export type TerrainCameraMode = 'overview' | 'first-person';
+
+export const TERRAIN_ELEVATION_SCALE_M = 12000.0;
+export const DEFAULT_SNAP_THRESHOLD_M = 64.0;
+export const DEFAULT_PATCH_GRID_N = 160;
+export const DEFAULT_PATCH_INNER_SPAN_M = 3200.0;
+export const DEFAULT_PATCH_OUTER_SPAN_M = 160000.0;
+
+export interface TangentFrame {
+  /** Unit sphere outward normal at the patch origin (`up === anchorDir`). */
+  anchorDir: Vec3;
+  east: Vec3;
+  north: Vec3;
+  up: Vec3;
+  /** Residual camera offset in meters relative to `anchorDir` (kept within `snapThresholdM`). */
+  camOffsetEastM: number;
+  camOffsetNorthM: number;
+}
+
+export interface TerrainPatchMeshData {
+  /** Packed `(dxEast, dzNorth)` pairs in meters (`Float32Array`, stride 2 floats). */
+  vertices: Float32Array;
+  indices: Uint32Array;
+  vertexCount: number;
+  indexCount: number;
+  gridN: number;
+}
+
+function normalize3(v: Vec3): Vec3 {
+  const len = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0] / len, v[1] / len, v[2] / len];
+}
+
+function dot3(a: Vec3, b: Vec3): number {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+function cross3(a: Vec3, b: Vec3): Vec3 {
+  return [
+    a[1] * b[2] - a[2] * b[1],
+    a[2] * b[0] - a[0] * b[2],
+    a[0] * b[1] - a[1] * b[0],
+  ];
+}
+
+/**
+ * Orthonormalizes `(east, north, up)` via Gram-Schmidt so `up` stays unit length
+ * and `east × north = up`.
+ */
+export function orthonormalizeTangentBasis(upIn: Vec3, eastHint?: Vec3): {
+  east: Vec3;
+  north: Vec3;
+  up: Vec3;
+} {
+  const up = normalize3(upIn);
+  const worldNorth: Vec3 = Math.abs(up[1]) > 0.9995 ? [0, 0, up[1] > 0 ? -1 : 1] : [0, 1, 0];
+
+  let east: Vec3;
+  if (eastHint) {
+    const d = dot3(eastHint, up);
+    const proj: Vec3 = [eastHint[0] - up[0] * d, eastHint[1] - up[1] * d, eastHint[2] - up[2] * d];
+    const len = Math.hypot(proj[0], proj[1], proj[2]);
+    east = len > 1e-6 ? [proj[0] / len, proj[1] / len, proj[2] / len] : normalize3(cross3(worldNorth, up));
+  } else {
+    east = normalize3(cross3(worldNorth, up));
+  }
+
+  const north = normalize3(cross3(up, east));
+  return { east, north, up };
+}
+
+/**
+ * Matches `latLonDegToDir3D` in `sharedPlanetGpu.ts`:
+ *   x = cos(lat)*sin(lon), y = sin(lat), z = cos(lat)*cos(lon).
+ */
+export function createTangentFrameFromLatLon(latDeg: number, lonDeg: number): TangentFrame {
+  const latRad = (Math.max(-89.95, Math.min(89.95, latDeg)) * Math.PI) / 180;
+  const lonRad = (lonDeg * Math.PI) / 180;
+  const cosLat = Math.cos(latRad);
+  const sinLat = Math.sin(latRad);
+  const cosLon = Math.cos(lonRad);
+  const sinLon = Math.sin(lonRad);
+
+  const up: Vec3 = [cosLat * sinLon, sinLat, cosLat * cosLon];
+  const eastHint: Vec3 = [cosLon, 0, -sinLon];
+  const basis = orthonormalizeTangentBasis(up, eastHint);
+  return {
+    anchorDir: basis.up,
+    east: basis.east,
+    north: basis.north,
+    up: basis.up,
+    camOffsetEastM: 0,
+    camOffsetNorthM: 0,
+  };
+}
+
+/**
+ * Advances the camera horizontally in meters along local `(east, north)` and snaps
+ * `anchorDir` in `f64` whenever residual offset exceeds `snapThresholdM`.
+ */
+export function advanceAndRecenterTangentFrame(
+  frame: TangentFrame,
+  deltaEastM: number,
+  deltaNorthM: number,
+  planetRadiusM: number,
+  snapThresholdM: number = DEFAULT_SNAP_THRESHOLD_M
+): { frame: TangentFrame; recentered: boolean } {
+  const nextEast = frame.camOffsetEastM + deltaEastM;
+  const nextNorth = frame.camOffsetNorthM + deltaNorthM;
+  const dist = Math.hypot(nextEast, nextNorth);
+
+  if (dist < snapThresholdM || planetRadiusM <= 1) {
+    return {
+      frame: { ...frame, camOffsetEastM: nextEast, camOffsetNorthM: nextNorth },
+      recentered: false,
+    };
+  }
+
+  const invR = 1 / planetRadiusM;
+  const movedUp: Vec3 = normalize3([
+    frame.anchorDir[0] + (frame.east[0] * nextEast + frame.north[0] * nextNorth) * invR,
+    frame.anchorDir[1] + (frame.east[1] * nextEast + frame.north[1] * nextNorth) * invR,
+    frame.anchorDir[2] + (frame.east[2] * nextEast + frame.north[2] * nextNorth) * invR,
+  ]);
+
+  const basis = orthonormalizeTangentBasis(movedUp, frame.east);
+  return {
+    frame: {
+      anchorDir: basis.up,
+      east: basis.east,
+      north: basis.north,
+      up: basis.up,
+      camOffsetEastM: 0,
+      camOffsetNorthM: 0,
+    },
+    recentered: true,
+  };
+}
+
+/** Converts the camera's exact `f64` position on the unit sphere back to `(lat, lon)` degrees. */
+export function tangentFrameToLatLonDeg(
+  frame: TangentFrame,
+  planetRadiusM: number
+): { lat: number; lon: number } {
+  const invR = 1 / Math.max(1, planetRadiusM);
+  const d = normalize3([
+    frame.anchorDir[0] + (frame.east[0] * frame.camOffsetEastM + frame.north[0] * frame.camOffsetNorthM) * invR,
+    frame.anchorDir[1] + (frame.east[1] * frame.camOffsetEastM + frame.north[1] * frame.camOffsetNorthM) * invR,
+    frame.anchorDir[2] + (frame.east[2] * frame.camOffsetEastM + frame.north[2] * frame.camOffsetNorthM) * invR,
+  ]);
+  const lat = (Math.asin(Math.max(-1, Math.min(1, d[1]))) * 180) / Math.PI;
+  const lon = (Math.atan2(d[0], d[2]) * 180) / Math.PI;
+  return { lat, lon };
+}
+
+/**
+ * Exact elevation-to-meters contract matching Stage 3 `queryPlanetPointGpu` (`elevScaleKm = 12.0`).
+ * Ocean surfaces sit flat at `0 m` while underwater depth continues to drive ocean shading.
+ */
+export function elevationToGroundMeters(
+  elevation: number,
+  seaLevel: number,
+  hasLiquid: boolean,
+  isNoSurface: boolean
+): number {
+  if (isNoSurface) return 0;
+  if (hasLiquid && seaLevel > 0.001 && elevation <= seaLevel) return 0;
+  return ((elevation - seaLevel) / Math.max(0.01, 1 - seaLevel)) * TERRAIN_ELEVATION_SCALE_M;
+}
+
+/**
+ * Builds one static watertight cubic-warped grid storing `(dxEast, dzNorth)` offsets in meters.
+ * Dense near `(0, 0)` (~25–60 m cell spacing) expanding smoothly to `±outerSpanM` horizon.
+ */
+export function createTerrainPatchMesh(
+  gridN: number = DEFAULT_PATCH_GRID_N,
+  innerSpanM: number = DEFAULT_PATCH_INNER_SPAN_M,
+  outerSpanM: number = DEFAULT_PATCH_OUTER_SPAN_M
+): TerrainPatchMeshData {
+  const n = Math.max(8, Math.floor(gridN));
+  const rowStride = n + 1;
+  const vertexCount = rowStride * rowStride;
+  const vertices = new Float32Array(vertexCount * 2);
+  const indices = new Uint32Array(n * n * 6);
+
+  const warp = (t: number): number => {
+    const a = Math.abs(t);
+    return Math.sign(t) * (innerSpanM * a + (outerSpanM - innerSpanM) * a * a * a);
+  };
+
+  let vIdx = 0;
+  for (let iz = 0; iz <= n; iz++) {
+    const tz = (iz / n) * 2 - 1;
+    const dz = warp(tz);
+    for (let ix = 0; ix <= n; ix++) {
+      const tx = (ix / n) * 2 - 1;
+      vertices[vIdx++] = warp(tx);
+      vertices[vIdx++] = dz;
+    }
+  }
+
+  let iIdx = 0;
+  for (let iz = 0; iz < n; iz++) {
+    for (let ix = 0; ix < n; ix++) {
+      const a = iz * rowStride + ix;
+      const b = a + 1;
+      const c = a + rowStride;
+      const d = c + 1;
+      // Local render axes are (+east, +up, -north), so CCW upward winding is (a, b, d), (a, d, c).
+      indices[iIdx++] = a;
+      indices[iIdx++] = b;
+      indices[iIdx++] = d;
+      indices[iIdx++] = a;
+      indices[iIdx++] = d;
+      indices[iIdx++] = c;
+    }
+  }
+
+  return { vertices, indices, vertexCount, indexCount: indices.length, gridN: n };
+}
+
+/** Column-major WebGPU perspective matrix mapping depth strictly to `[0, 1]`. */
+export function buildPerspectiveMatrix(
+  fovYRad: number,
+  aspect: number,
+  near: number,
+  far: number,
+  out: Float32Array = new Float32Array(16)
+): Float32Array {
+  const f = 1.0 / Math.tan(fovYRad * 0.5);
+  const safeAspect = Math.max(0.1, aspect);
+  const invRange = 1.0 / (near - far);
+
+  out.fill(0);
+  out[0] = f / safeAspect;
+  out[5] = f;
+  out[10] = far * invRange;
+  out[11] = -1;
+  out[14] = far * near * invRange;
+  return out;
+}
+
+/** Column-major right-handed look-at matrix. */
+export function buildLookAtMatrix(
+  eye: Vec3,
+  target: Vec3,
+  up: Vec3,
+  out: Float32Array = new Float32Array(16)
+): Float32Array {
+  const z = normalize3([eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]]);
+  const x = normalize3(cross3(up, z));
+  const y = cross3(z, x);
+
+  out[0] = x[0]; out[1] = y[0]; out[2] = z[0]; out[3] = 0;
+  out[4] = x[1]; out[5] = y[1]; out[6] = z[1]; out[7] = 0;
+  out[8] = x[2]; out[9] = y[2]; out[10] = z[2]; out[11] = 0;
+  out[12] = -dot3(x, eye);
+  out[13] = -dot3(y, eye);
+  out[14] = -dot3(z, eye);
+  out[15] = 1;
+  return out;
+}
+
+/** Column-major 4x4 matrix multiply `out = a * b`. */
+export function multiplyMat4(
+  a: Float32Array,
+  b: Float32Array,
+  out: Float32Array = new Float32Array(16)
+): Float32Array {
+  for (let col = 0; col < 4; col++) {
+    const b0 = b[col * 4 + 0];
+    const b1 = b[col * 4 + 1];
+    const b2 = b[col * 4 + 2];
+    const b3 = b[col * 4 + 3];
+    out[col * 4 + 0] = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3;
+    out[col * 4 + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3;
+    out[col * 4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
+    out[col * 4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
+  }
+  return out;
+}
+
+/** Column-major 4x4 matrix inverse (Gauss-Jordan / cofactor expansion). */
+export function invertMat4(
+  m: Float32Array,
+  out: Float32Array = new Float32Array(16)
+): Float32Array {
+  const m00 = m[0], m01 = m[1], m02 = m[2], m03 = m[3];
+  const m10 = m[4], m11 = m[5], m12 = m[6], m13 = m[7];
+  const m20 = m[8], m21 = m[9], m22 = m[10], m23 = m[11];
+  const m30 = m[12], m31 = m[13], m32 = m[14], m33 = m[15];
+
+  const b00 = m00 * m11 - m01 * m10;
+  const b01 = m00 * m12 - m02 * m10;
+  const b02 = m00 * m13 - m03 * m10;
+  const b03 = m01 * m12 - m02 * m11;
+  const b04 = m01 * m13 - m03 * m11;
+  const b05 = m02 * m13 - m03 * m12;
+  const b06 = m20 * m31 - m21 * m30;
+  const b07 = m20 * m32 - m22 * m30;
+  const b08 = m20 * m33 - m23 * m30;
+  const b09 = m21 * m32 - m22 * m31;
+  const b10 = m21 * m33 - m23 * m31;
+  const b11 = m22 * m33 - m23 * m32;
+
+  const det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+  if (Math.abs(det) < 1e-18) {
+    out.fill(0);
+    out[0] = out[5] = out[10] = out[15] = 1;
+    return out;
+  }
+  const inv = 1.0 / det;
+
+  out[0] = (m11 * b11 - m12 * b10 + m13 * b09) * inv;
+  out[1] = (m02 * b10 - m01 * b11 - m03 * b09) * inv;
+  out[2] = (m31 * b05 - m32 * b04 + m33 * b03) * inv;
+  out[3] = (m22 * b04 - m21 * b05 - m23 * b03) * inv;
+  out[4] = (m12 * b08 - m10 * b11 - m13 * b07) * inv;
+  out[5] = (m00 * b11 - m02 * b08 + m03 * b07) * inv;
+  out[6] = (m32 * b02 - m30 * b05 - m33 * b01) * inv;
+  out[7] = (m20 * b05 - m22 * b02 + m23 * b01) * inv;
+  out[8] = (m10 * b10 - m11 * b08 + m13 * b06) * inv;
+  out[9] = (m01 * b08 - m00 * b10 - m03 * b06) * inv;
+  out[10] = (m30 * b04 - m31 * b02 + m33 * b00) * inv;
+  out[11] = (m21 * b02 - m20 * b04 - m23 * b00) * inv;
+  out[12] = (m11 * b07 - m10 * b09 - m12 * b06) * inv;
+  out[13] = (m00 * b09 - m01 * b07 + m02 * b06) * inv;
+  out[14] = (m31 * b01 - m30 * b03 - m32 * b00) * inv;
+  out[15] = (m20 * b03 - m21 * b01 + m22 * b00) * inv;
+  return out;
+}
+
+/**
+ * Computes unit sun direction in local render frame `(+X=east, +Y=up, -Z=north)`.
+ * `0°` = sunrise (East), `90°` = high noon (South-high), `180°` = sunset (West), `270°` = midnight.
+ */
+export function computeSunDirLocal(timeOfDayDeg: number): Vec3 {
+  const rad = (timeOfDayDeg * Math.PI) / 180;
+  const x = Math.cos(rad) * 0.92;
+  const y = Math.sin(rad) * 0.86;
+  const z = 0.36; // slight southward tilt for rich terrain relief shadows
+  return normalize3([x, y, z]);
+}

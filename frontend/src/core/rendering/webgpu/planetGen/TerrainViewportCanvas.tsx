@@ -1,0 +1,894 @@
+/**
+ * Zook Astro — Stage 5 Unified WebGPU Close-Up Terrain & First-Person Canvas
+ *
+ * Single cached GPU renderer (`terrainSkyDomePipeline` + `terrainPatchPipeline` +
+ * one static `160×160` cubic-warped patch mesh) directly evaluating `samplePlanet(dir3D, p)`.
+ *
+ * Supports BOTH camera modes on the exact same mesh & shaders:
+ *   - `'overview'` (`Tile 3D` replacement): angled orbit camera around `anchorDir`
+ *   - `'first-person'`: eye-height camera (`groundHeight + eyeOffsetM`) using local
+ *     `(east, north, up)` basis with WASD/Arrow movement & mouse-look
+ *
+ * Switching `cameraMode` updates ONLY camera uniforms — zero remount, zero rebuild,
+ * zero shader recompilation.
+ */
+
+import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
+import type { RealisticPlanetBody } from '../../../../core/data/starSystemData';
+import type { RealisticMoon } from '../../../../types/astrophysics';
+import type { SurfacePointTelemetry } from '../../../../components/stargen/surface/data/surfaceModelData';
+import samplePlanetWgsl from './samplePlanet.wgsl?raw';
+import terrainPatchComputeWgsl from './terrainPatchCompute.wgsl?raw';
+import terrainPatchWgsl from './terrainPatch.wgsl?raw';
+import terrainSkyDomeWgsl from './terrainSkyDome.wgsl?raw';
+import { packPlanetParams, createPlanetParamsBuffer, type PlanetParams } from './planetParams';
+import type { PlanetVisualPalette } from './planetParamsBuilder';
+import {
+  getSharedPlanetGpu,
+  queryPlanetPointGpu,
+  type SharedPlanetGpuContext,
+} from './sharedPlanetGpu';
+import {
+  DEFAULT_SNAP_THRESHOLD_M,
+  type TangentFrame,
+  type TerrainCameraMode,
+  advanceAndRecenterTangentFrame,
+  buildLookAtMatrix,
+  buildPerspectiveMatrix,
+  computeSunDirLocal,
+  createTangentFrameFromLatLon,
+  createTerrainPatchMesh,
+  elevationToGroundMeters,
+  invertMat4,
+  multiplyMat4,
+  tangentFrameToLatLonDeg,
+  type Vec3,
+} from './terrainFloatingOrigin';
+
+export interface TerrainViewportCanvasHandle {
+  capturePngDataUrl: () => string | null;
+  resetCamera: () => void;
+}
+
+export interface TerrainViewportCanvasProps {
+  planet: RealisticPlanetBody;
+  moon?: RealisticMoon | null;
+  params: PlanetParams;
+  palette: PlanetVisualPalette;
+  skyZenithHex: string;
+  skyHorizonHex: string;
+  starAngularDiameterDeg?: number;
+  cloudCoverage: number;
+  initialCoords: { lat: number; lon: number };
+  cameraMode: TerrainCameraMode;
+  eyeHeightM?: number;
+  timeOfDayDeg?: number;
+  planetRadiusM?: number;
+  pressureBar?: number;
+  onCoordsChange?: (coords: { lat: number; lon: number }) => void;
+  onGroundTelemetry?: (telemetry: SurfacePointTelemetry) => void;
+  onHeadingChange?: (headingDeg: number) => void;
+  className?: string;
+}
+
+interface SharedTerrainResources {
+  skyPipeline: GPURenderPipeline;
+  bakePipeline: GPUComputePipeline;
+  terrainPipeline: GPURenderPipeline;
+  patchXZBuf: GPUBuffer;
+  indexBuf: GPUBuffer;
+  indexCount: number;
+  vertexCount: number;
+  gridStride: number;
+}
+
+let cachedResourcesPromise: Promise<SharedTerrainResources | null> | null = null;
+
+async function compileShaderOrThrow(
+  device: GPUDevice,
+  label: string,
+  code: string
+): Promise<GPUShaderModule> {
+  const mod = device.createShaderModule({ label, code });
+  const info = await mod.getCompilationInfo();
+  const errs = info.messages.filter((m) => m.type === 'error');
+  if (errs.length > 0) {
+    throw new Error(
+      `${label} WGSL compilation failed:\n${errs.map((m) => `L${m.lineNum}:${m.linePos} ${m.message}`).join('\n')}`
+    );
+  }
+  return mod;
+}
+
+function getOrCreateSharedTerrainResources(
+  ctx: SharedPlanetGpuContext
+): Promise<SharedTerrainResources | null> {
+  if (cachedResourcesPromise) return cachedResourcesPromise;
+  cachedResourcesPromise = (async () => {
+    const [skyMod, bakeMod, terrainMod] = await Promise.all([
+      compileShaderOrThrow(
+        ctx.device,
+        'terrainSkyDomeModule',
+        `${samplePlanetWgsl}\n${terrainSkyDomeWgsl}`
+      ),
+      compileShaderOrThrow(
+        ctx.device,
+        'terrainPatchComputeModule',
+        `${samplePlanetWgsl}\n${terrainPatchComputeWgsl}`
+      ),
+      compileShaderOrThrow(
+        ctx.device,
+        'terrainPatchModule',
+        `${samplePlanetWgsl}\n${terrainPatchWgsl}`
+      ),
+    ]);
+
+    const [skyPipeline, bakePipeline, terrainPipeline] = await Promise.all([
+      ctx.device.createRenderPipelineAsync({
+        label: 'terrainSkyDomePipeline',
+        layout: 'auto',
+        vertex: { module: skyMod, entryPoint: 'vs_main' },
+        fragment: { module: skyMod, entryPoint: 'fs_main', targets: [{ format: ctx.format }] },
+        primitive: { topology: 'triangle-list', cullMode: 'none' },
+        depthStencil: {
+          format: 'depth24plus',
+          depthWriteEnabled: false,
+          depthCompare: 'less-equal',
+        },
+      }),
+      ctx.device.createComputePipelineAsync({
+        label: 'terrainPatchBakePipeline',
+        layout: 'auto',
+        compute: { module: bakeMod, entryPoint: 'cs_main' },
+      }),
+      ctx.device.createRenderPipelineAsync({
+        label: 'terrainPatchPipeline',
+        layout: 'auto',
+        vertex: { module: terrainMod, entryPoint: 'vs_main' },
+        fragment: { module: terrainMod, entryPoint: 'fs_main', targets: [{ format: ctx.format }] },
+        primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
+        depthStencil: {
+          format: 'depth24plus',
+          depthWriteEnabled: true,
+          depthCompare: 'less',
+        },
+      }),
+    ]);
+
+    const mesh = createTerrainPatchMesh();
+    const gridStride = mesh.gridN + 1;
+    const patchXZBuf = ctx.device.createBuffer({
+      label: 'terrainPatchXZBuf',
+      size: mesh.vertices.byteLength,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    });
+    ctx.device.queue.writeBuffer(patchXZBuf, 0, mesh.vertices.buffer);
+
+    const indexBuf = ctx.device.createBuffer({
+      label: 'terrainPatchIndexBuf',
+      size: mesh.indices.byteLength,
+      usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
+    });
+    ctx.device.queue.writeBuffer(indexBuf, 0, mesh.indices.buffer);
+
+    return {
+      skyPipeline,
+      bakePipeline,
+      terrainPipeline,
+      patchXZBuf,
+      indexBuf,
+      indexCount: mesh.indexCount,
+      vertexCount: mesh.vertexCount,
+      gridStride,
+    };
+  })().catch((err) => {
+    console.error('[Stage 5] Failed to compile terrain pipelines:', err);
+    cachedResourcesPromise = null;
+    return null;
+  });
+  return cachedResourcesPromise;
+}
+
+function hexToRgb01(hex: string): [number, number, number] {
+  const clean = (hex || '#888888').replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
+  const num = parseInt(full, 16) || 0x888888;
+  return [((num >> 16) & 255) / 255, ((num >> 8) & 255) / 255, (num & 255) / 255];
+}
+
+function writeHex4(f32: Float32Array, offset: number, hex: string, w = 1.0): void {
+  const [r, g, b] = hexToRgb01(hex);
+  f32[offset + 0] = r;
+  f32[offset + 1] = g;
+  f32[offset + 2] = b;
+  f32[offset + 3] = w;
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+export const TerrainViewportCanvas = React.forwardRef<
+  TerrainViewportCanvasHandle,
+  TerrainViewportCanvasProps
+>(
+  (
+    {
+      planet,
+      moon,
+      params,
+      palette,
+      skyZenithHex,
+      skyHorizonHex,
+      starAngularDiameterDeg = 0.6,
+      cloudCoverage,
+      initialCoords,
+      cameraMode,
+      eyeHeightM = 1.7,
+      timeOfDayDeg = 52,
+      planetRadiusM,
+      pressureBar = 1.0,
+      onCoordsChange,
+      onGroundTelemetry,
+      onHeadingChange,
+      className,
+    },
+    ref
+  ) => {
+    const canvasRef = useRef<HTMLCanvasElement | null>(null);
+    const [gpuReady, setGpuReady] = useState(false);
+
+    const resolvedRadiusM = Math.max(
+      150_000,
+      planetRadiusM ??
+        (moon
+          ? (moon.radiusKm || 1737) * 1000
+          : Math.max(0.2, planet.radiusEarth || 1.0) * 6_371_000)
+    );
+
+    const stateRef = useRef<{
+      frame: TangentFrame;
+      groundHeightM: number;
+      orbitYaw: number;
+      orbitPitch: number;
+      orbitDistM: number;
+      fpYaw: number;
+      fpPitch: number;
+      lastSeed: number;
+      lastInitLat: number;
+      lastInitLon: number;
+      lastQueryLat: number;
+      lastQueryLon: number;
+      queryInFlight: boolean;
+      dragging: boolean;
+      rightDrag: boolean;
+      lastPtrX: number;
+      lastPtrY: number;
+      keys: Set<string>;
+      timeSec: number;
+      lastReportMs: number;
+      lastHeadingDeg: number;
+    }>({
+      frame: createTangentFrameFromLatLon(initialCoords.lat, initialCoords.lon),
+      groundHeightM: 0,
+      orbitYaw: 0.65,
+      orbitPitch: 0.56,
+      orbitDistM: 12000,
+      fpYaw: 0.0,
+      fpPitch: -0.05,
+      lastSeed: params.planetSeed,
+      lastInitLat: initialCoords.lat,
+      lastInitLon: initialCoords.lon,
+      lastQueryLat: NaN,
+      lastQueryLon: NaN,
+      queryInFlight: false,
+      dragging: false,
+      rightDrag: false,
+      lastPtrX: 0,
+      lastPtrY: 0,
+      keys: new Set(),
+      timeSec: 0,
+      lastReportMs: 0,
+      lastHeadingDeg: -1,
+    });
+
+    const latestPropsRef = useRef({
+      planet,
+      moon,
+      params,
+      palette,
+      skyZenithHex,
+      skyHorizonHex,
+      starAngularDiameterDeg,
+      cloudCoverage,
+      cameraMode,
+      eyeHeightM,
+      timeOfDayDeg,
+      resolvedRadiusM,
+      pressureBar,
+      onCoordsChange,
+      onGroundTelemetry,
+      onHeadingChange,
+    });
+    latestPropsRef.current = {
+      planet,
+      moon,
+      params,
+      palette,
+      skyZenithHex,
+      skyHorizonHex,
+      starAngularDiameterDeg,
+      cloudCoverage,
+      cameraMode,
+      eyeHeightM,
+      timeOfDayDeg,
+      resolvedRadiusM,
+      pressureBar,
+      onCoordsChange,
+      onGroundTelemetry,
+      onHeadingChange,
+    };
+
+    const gpuRef = useRef<{
+      ctx: SharedPlanetGpuContext;
+      canvasCtx: GPUCanvasContext;
+      res: SharedTerrainResources;
+      skyBuf: GPUBuffer;
+      bakeBuf: GPUBuffer;
+      bakedSamplesBuf: GPUBuffer;
+      terrainBuf: GPUBuffer;
+      skyBG: GPUBindGroup;
+      bakeBG: GPUBindGroup;
+      terrainBG: GPUBindGroup;
+      depthTex: GPUTexture | null;
+      depthW: number;
+      depthH: number;
+      skyStaging: ArrayBuffer;
+      skyF32: Float32Array;
+      bakeStaging: ArrayBuffer;
+      bakeF32: Float32Array;
+      bakeU32: Uint32Array;
+      lastBakeKey: string;
+      terrainStaging: ArrayBuffer;
+      terrainF32: Float32Array;
+      terrainU32: Uint32Array;
+      paramsStaging: ReturnType<typeof createPlanetParamsBuffer>;
+      projMat: Float32Array;
+      viewMat: Float32Array;
+      vpMat: Float32Array;
+      invVpMat: Float32Array;
+    } | null>(null);
+
+    const sampleGroundHeight = (force = false) => {
+      const s = stateRef.current;
+      const p = latestPropsRef.current;
+      if (s.queryInFlight) return;
+      const cur = tangentFrameToLatLonDeg(s.frame, p.resolvedRadiusM);
+      if (
+        !force &&
+        Number.isFinite(s.lastQueryLat) &&
+        Math.hypot(cur.lat - s.lastQueryLat, cur.lon - s.lastQueryLon) < 0.0025
+      ) {
+        return;
+      }
+      s.queryInFlight = true;
+      s.lastQueryLat = cur.lat;
+      s.lastQueryLon = cur.lon;
+      queryPlanetPointGpu(cur.lat, cur.lon, p.params, p.palette, p.planet, p.moon)
+        .then((res) => {
+          if (!res) return;
+          const h = elevationToGroundMeters(
+            res.raw.elevation,
+            p.params.seaLevel,
+            p.palette.hasLiquid,
+            p.palette.isNoSurface
+          );
+          s.groundHeightM = h;
+          p.onGroundTelemetry?.(res.telemetry);
+        })
+        .catch(() => {})
+        .finally(() => {
+          s.queryInFlight = false;
+        });
+    };
+
+    const resetCamera = () => {
+      const s = stateRef.current;
+      s.orbitYaw = 0.65;
+      s.orbitPitch = 0.56;
+      s.orbitDistM = 12000;
+      s.fpYaw = 0.0;
+      s.fpPitch = -0.05;
+    };
+
+    useImperativeHandle(ref, () => ({
+      capturePngDataUrl: () => {
+        try {
+          return canvasRef.current?.toDataURL('image/png') ?? null;
+        } catch {
+          return null;
+        }
+      },
+      resetCamera,
+    }));
+
+    // Re-anchor smoothly when user switches world or picks a distant Map/Globe coordinate
+    useEffect(() => {
+      const s = stateRef.current;
+      const seedChanged = s.lastSeed !== params.planetSeed;
+      const coordJump =
+        Math.abs(initialCoords.lat - s.lastInitLat) > 0.35 ||
+        Math.abs(initialCoords.lon - s.lastInitLon) > 0.35;
+      if (seedChanged || coordJump) {
+        s.lastSeed = params.planetSeed;
+        s.lastInitLat = initialCoords.lat;
+        s.lastInitLon = initialCoords.lon;
+        s.frame = createTangentFrameFromLatLon(initialCoords.lat, initialCoords.lon);
+        sampleGroundHeight(true);
+      }
+    }, [params.planetSeed, initialCoords.lat, initialCoords.lon]);
+
+    // Initialize shared WebGPU resources ONCE per canvas mount
+    useEffect(() => {
+      let cancelled = false;
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+
+      (async () => {
+        const ctx = await getSharedPlanetGpu();
+        if (!ctx || cancelled) return;
+        const res = await getOrCreateSharedTerrainResources(ctx);
+        if (!res || cancelled) return;
+
+        const canvasCtx = canvas.getContext('webgpu');
+        if (!canvasCtx) return;
+        canvasCtx.configure({ device: ctx.device, format: ctx.format, alphaMode: 'opaque' });
+
+        const skyBuf = ctx.device.createBuffer({
+          size: 256,
+          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+        });
+        const bakeBuf = ctx.device.createBuffer({
+          size: 128,
+          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+        });
+        const bakedSamplesBuf = ctx.device.createBuffer({
+          label: 'terrainBakedSamplesBuf',
+          size: res.vertexCount * 16,
+          usage: GPUBufferUsage.STORAGE,
+        });
+        const terrainBuf = ctx.device.createBuffer({
+          size: 384,
+          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+        });
+        const skyBG = ctx.device.createBindGroup({
+          layout: res.skyPipeline.getBindGroupLayout(0),
+          entries: [{ binding: 0, resource: { buffer: skyBuf } }],
+        });
+        const bakeBG = ctx.device.createBindGroup({
+          layout: res.bakePipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: bakeBuf } },
+            { binding: 1, resource: { buffer: res.patchXZBuf } },
+            { binding: 2, resource: { buffer: bakedSamplesBuf } },
+          ],
+        });
+        const terrainBG = ctx.device.createBindGroup({
+          layout: res.terrainPipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: terrainBuf } },
+            { binding: 1, resource: { buffer: res.patchXZBuf } },
+            { binding: 2, resource: { buffer: bakedSamplesBuf } },
+          ],
+        });
+        const skyStaging = new ArrayBuffer(256);
+        const bakeStaging = new ArrayBuffer(128);
+        const terrainStaging = new ArrayBuffer(384);
+
+        gpuRef.current = {
+          ctx,
+          canvasCtx,
+          res,
+          skyBuf,
+          bakeBuf,
+          bakedSamplesBuf,
+          terrainBuf,
+          skyBG,
+          bakeBG,
+          terrainBG,
+          depthTex: null,
+          depthW: 0,
+          depthH: 0,
+          skyStaging,
+          skyF32: new Float32Array(skyStaging),
+          bakeStaging,
+          bakeF32: new Float32Array(bakeStaging),
+          bakeU32: new Uint32Array(bakeStaging),
+          lastBakeKey: '',
+          terrainStaging,
+          terrainF32: new Float32Array(terrainStaging),
+          terrainU32: new Uint32Array(terrainStaging),
+          paramsStaging: createPlanetParamsBuffer(),
+          projMat: new Float32Array(16),
+          viewMat: new Float32Array(16),
+          vpMat: new Float32Array(16),
+          invVpMat: new Float32Array(16),
+        };
+        setGpuReady(true);
+        sampleGroundHeight(true);
+      })();
+
+      return () => {
+        cancelled = true;
+        const g = gpuRef.current;
+        gpuRef.current = null;
+        g?.depthTex?.destroy();
+        g?.skyBuf.destroy();
+        g?.bakeBuf.destroy();
+        g?.bakedSamplesBuf.destroy();
+        g?.terrainBuf.destroy();
+      };
+    }, []);
+
+    // Animation, input movement & render loop (ZERO React re-renders per frame)
+    useEffect(() => {
+      if (!gpuReady) return;
+      let rafId = 0;
+      let prevTime = performance.now();
+
+      const onKeyDown = (e: KeyboardEvent) => {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        if (
+          ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'].includes(e.code)
+        ) {
+          stateRef.current.keys.add(e.code);
+        }
+      };
+      const onKeyUp = (e: KeyboardEvent) => {
+        stateRef.current.keys.delete(e.code);
+      };
+      window.addEventListener('keydown', onKeyDown);
+      window.addEventListener('keyup', onKeyUp);
+
+      const frameTick = (now: number) => {
+        rafId = requestAnimationFrame(frameTick);
+        const g = gpuRef.current;
+        const canvas = canvasRef.current;
+        if (!g || !canvas) return;
+
+        const dt = Math.min(0.05, Math.max(0.001, (now - prevTime) * 0.001));
+        prevTime = now;
+
+        const s = stateRef.current;
+        const p = latestPropsRef.current;
+        s.timeSec += dt;
+
+        // Horizontal movement in local (east, north) basis
+        let moveFwd = 0;
+        let moveRight = 0;
+        if (s.keys.has('KeyW') || s.keys.has('ArrowUp')) moveFwd += 1;
+        if (s.keys.has('KeyS') || s.keys.has('ArrowDown')) moveFwd -= 1;
+        if (s.keys.has('KeyD') || s.keys.has('ArrowRight')) moveRight += 1;
+        if (s.keys.has('KeyA') || s.keys.has('ArrowLeft')) moveRight -= 1;
+
+        if (moveFwd !== 0 || moveRight !== 0) {
+          const boost = s.keys.has('ShiftLeft') || s.keys.has('ShiftRight') ? 5.0 : 1.0;
+          const baseSpeed =
+            p.cameraMode === 'overview'
+              ? Math.max(120, s.orbitDistM * 0.65)
+              : Math.max(18, p.eyeHeightM * 2.2);
+          const yaw = p.cameraMode === 'overview' ? s.orbitYaw : s.fpYaw;
+          // Forward direction in (east, north): (sin(yaw), cos(yaw))
+          const fx = Math.sin(yaw);
+          const fz = Math.cos(yaw);
+          const rx = Math.cos(yaw);
+          const rz = -Math.sin(yaw);
+          const len = Math.hypot(moveFwd, moveRight) || 1;
+          const stepM = baseSpeed * boost * dt;
+          const dEast = ((fx * moveFwd + rx * moveRight) / len) * stepM;
+          const dNorth = ((fz * moveFwd + rz * moveRight) / len) * stepM;
+          const next = advanceAndRecenterTangentFrame(
+            s.frame,
+            dEast,
+            dNorth,
+            p.resolvedRadiusM,
+            DEFAULT_SNAP_THRESHOLD_M
+          );
+          s.frame = next.frame;
+          if (next.recentered) sampleGroundHeight(false);
+
+          if (now - s.lastReportMs > 180) {
+            s.lastReportMs = now;
+            const ll = tangentFrameToLatLonDeg(s.frame, p.resolvedRadiusM);
+            s.lastInitLat = ll.lat;
+            s.lastInitLon = ll.lon;
+            p.onCoordsChange?.({ lat: +ll.lat.toFixed(2), lon: +ll.lon.toFixed(2) });
+            sampleGroundHeight(false);
+          }
+        }
+
+        // DPR-safe canvas & depth buffer resize
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        const w = Math.max(2, Math.round((canvas.clientWidth || 640) * dpr));
+        const h = Math.max(2, Math.round((canvas.clientHeight || 360) * dpr));
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+        }
+        if (!g.depthTex || g.depthW !== w || g.depthH !== h) {
+          g.depthTex?.destroy();
+          g.depthTex = g.ctx.device.createTexture({
+            size: [w, h],
+            format: 'depth24plus',
+            usage: GPUTextureUsage.RENDER_ATTACHMENT,
+          });
+          g.depthW = w;
+          g.depthH = h;
+        }
+
+        // Compute camera eye & look target in right-handed local render frame (+X=east, +Y=up, -Z=north)
+        const baseX = s.frame.camOffsetEastM;
+        const baseZ = -s.frame.camOffsetNorthM;
+        let eye: Vec3;
+        let target: Vec3;
+        let camHeightM: number;
+        let nearM: number;
+        let farM: number;
+        let headingRad: number;
+
+        if (p.cameraMode === 'overview') {
+          const cp = Math.cos(s.orbitPitch);
+          const sp = Math.sin(s.orbitPitch);
+          const d = s.orbitDistM;
+          eye = [
+            baseX - Math.sin(s.orbitYaw) * cp * d,
+            s.groundHeightM + sp * d,
+            baseZ + Math.cos(s.orbitYaw) * cp * d,
+          ];
+          target = [baseX, s.groundHeightM, baseZ];
+          camHeightM = s.groundHeightM;
+          // Shift vertex origin relative to eye.y = eye[1] while baseX/baseZ stay in tangent frame
+          camHeightM = eye[1];
+          // Camera-relative view matrix sits at (0, 0, 0) for maximum f32 precision!
+          buildLookAtMatrix([0, 0, 0], [target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]], [0, 1, 0], g.viewMat);
+          nearM = clamp(d * 0.015, 2.0, 200.0);
+          farM = 280000;
+          headingRad = s.orbitYaw;
+        } else {
+          const eyeY = s.groundHeightM + p.eyeHeightM;
+          camHeightM = eyeY;
+          const cp = Math.cos(s.fpPitch);
+          const look: Vec3 = [
+            Math.sin(s.fpYaw) * cp,
+            Math.sin(s.fpPitch),
+            -Math.cos(s.fpYaw) * cp,
+          ];
+          buildLookAtMatrix([0, 0, 0], look, [0, 1, 0], g.viewMat);
+          nearM = 0.5;
+          farM = 220000;
+          headingRad = s.fpYaw;
+        }
+
+        const headingDeg = Math.round(((headingRad * 180) / Math.PI + 360) % 360);
+        if (headingDeg !== s.lastHeadingDeg) {
+          s.lastHeadingDeg = headingDeg;
+          p.onHeadingChange?.(headingDeg);
+        }
+
+        buildPerspectiveMatrix((52 * Math.PI) / 180, w / h, nearM, farM, g.projMat);
+        multiplyMat4(g.projMat, g.viewMat, g.vpMat);
+        invertMat4(g.vpMat, g.invVpMat);
+
+        const sunLocal = computeSunDirLocal(p.timeOfDayDeg);
+        const effEastOffset =
+          p.cameraMode === 'overview'
+            ? s.frame.camOffsetEastM - Math.sin(s.orbitYaw) * Math.cos(s.orbitPitch) * s.orbitDistM
+            : s.frame.camOffsetEastM;
+        const effNorthOffset =
+          p.cameraMode === 'overview'
+            ? s.frame.camOffsetNorthM - Math.cos(s.orbitYaw) * Math.cos(s.orbitPitch) * s.orbitDistM
+            : s.frame.camOffsetNorthM;
+
+        // Pack Sky Dome Uniforms (256 bytes)
+        const sf = g.skyF32;
+        sf.set(g.invVpMat, 0);
+        sf[16] = sunLocal[0]; sf[17] = sunLocal[1]; sf[18] = sunLocal[2]; sf[19] = s.timeSec;
+        writeHex4(sf, 20, p.palette.atmoHex, p.palette.atmosphereOpacity);
+        const sunAngRad = clamp(((p.starAngularDiameterDeg || 0.6) * Math.PI) / 360, 0.015, 0.085);
+        writeHex4(sf, 24, p.palette.starColorHex, sunAngRad);
+        writeHex4(sf, 28, p.palette.cloudHex, p.palette.isNoSurface ? 0.85 : p.cloudCoverage);
+        writeHex4(sf, 32, p.skyZenithHex, p.pressureBar);
+        writeHex4(sf, 36, p.skyHorizonHex, p.params.eqTemp);
+        sf[40] = s.frame.anchorDir[0]; sf[41] = s.frame.anchorDir[1]; sf[42] = s.frame.anchorDir[2]; sf[43] = p.params.planetSeed & 0xffff;
+        sf[44] = s.frame.east[0]; sf[45] = s.frame.east[1]; sf[46] = s.frame.east[2]; sf[47] = 0;
+        sf[48] = s.frame.north[0]; sf[49] = s.frame.north[1]; sf[50] = s.frame.north[2]; sf[51] = 0;
+        g.ctx.device.queue.writeBuffer(g.skyBuf, 0, g.skyStaging);
+
+        // Pack Terrain Patch Uniforms (384 bytes)
+        const tf = g.terrainF32;
+        const tu = g.terrainU32;
+        tf.set(g.vpMat, 0);
+        packPlanetParams(p.params, g.paramsStaging);
+        tu.set(g.paramsStaging.u32, 16); // bytes 64..127
+        tf[32] = s.frame.anchorDir[0]; tf[33] = s.frame.anchorDir[1]; tf[34] = s.frame.anchorDir[2]; tf[35] = p.resolvedRadiusM;
+        tf[36] = s.frame.east[0]; tf[37] = s.frame.east[1]; tf[38] = s.frame.east[2]; tf[39] = effEastOffset;
+        tf[40] = s.frame.north[0]; tf[41] = s.frame.north[1]; tf[42] = s.frame.north[2]; tf[43] = effNorthOffset;
+        tf[44] = camHeightM; tf[45] = p.palette.atmosphereOpacity; tf[46] = p.pressureBar; tf[47] = s.timeSec;
+        tf[48] = sunLocal[0]; tf[49] = sunLocal[1]; tf[50] = sunLocal[2]; tf[51] = p.palette.freezingPointK;
+        tf[52] = p.palette.hasBiosphere ? 1.0 : 0.0;
+        tf[53] = p.palette.hasLiquid ? 1.0 : 0.0;
+        tf[54] = p.palette.isMolten ? 1.0 : 0.0;
+        tf[55] = p.palette.isNoSurface ? 1.0 : 0.0;
+        writeHex4(tf, 56, p.palette.oceanDeepHex);
+        writeHex4(tf, 60, p.palette.oceanShallowHex);
+        writeHex4(tf, 64, p.palette.landLowHex);
+        writeHex4(tf, 68, p.palette.landHighHex);
+        writeHex4(tf, 72, p.palette.floraHex);
+        writeHex4(tf, 76, p.palette.iceHex);
+        writeHex4(tf, 80, p.palette.atmoHex);
+        writeHex4(tf, 84, p.palette.starColorHex);
+        writeHex4(tf, 88, p.skyHorizonHex);
+        tf[92] = p.cameraMode === 'overview' ? 155000.0 : 125000.0;
+        tf[93] = 0.0;
+        tf[94] = g.res.gridStride;
+        tf[95] = 0.0;
+        g.ctx.device.queue.writeBuffer(g.terrainBuf, 0, g.terrainStaging);
+
+        const bakeKey = [
+          p.params.planetSeed,
+          p.params.seaLevel.toFixed(4),
+          p.params.tectonicMode,
+          p.params.continentScale.toFixed(4),
+          p.params.ridgeStrength.toFixed(4),
+          p.palette.hasLiquid ? 1 : 0,
+          p.palette.isNoSurface ? 1 : 0,
+          Math.round(p.resolvedRadiusM),
+          s.frame.anchorDir[0].toFixed(7),
+          s.frame.anchorDir[1].toFixed(7),
+          s.frame.anchorDir[2].toFixed(7),
+        ].join('|');
+
+        const enc = g.ctx.device.createCommandEncoder();
+        if (bakeKey !== g.lastBakeKey) {
+          g.lastBakeKey = bakeKey;
+          const bf = g.bakeF32;
+          const bu = g.bakeU32;
+          bu.set(g.paramsStaging.u32, 0); // bytes 0..63
+          bf[16] = s.frame.anchorDir[0]; bf[17] = s.frame.anchorDir[1]; bf[18] = s.frame.anchorDir[2]; bf[19] = p.resolvedRadiusM;
+          bf[20] = s.frame.east[0]; bf[21] = s.frame.east[1]; bf[22] = s.frame.east[2]; bf[23] = g.res.gridStride;
+          bf[24] = s.frame.north[0]; bf[25] = s.frame.north[1]; bf[26] = s.frame.north[2]; bf[27] = 0;
+          bf[28] = p.palette.hasLiquid ? 1.0 : 0.0;
+          bf[29] = p.palette.isNoSurface ? 1.0 : 0.0;
+          bf[30] = 0;
+          bf[31] = 0;
+          g.ctx.device.queue.writeBuffer(g.bakeBuf, 0, g.bakeStaging);
+
+          const cPass = enc.beginComputePass();
+          cPass.setPipeline(g.res.bakePipeline);
+          cPass.setBindGroup(0, g.bakeBG);
+          const wg = Math.ceil(g.res.gridStride / 8);
+          cPass.dispatchWorkgroups(wg, wg, 1);
+          cPass.end();
+        }
+
+        const pass = enc.beginRenderPass({
+          colorAttachments: [
+            {
+              view: g.canvasCtx.getCurrentTexture().createView(),
+              loadOp: 'clear',
+              storeOp: 'store',
+              clearValue: { r: 0.012, g: 0.018, b: 0.036, a: 1 },
+            },
+          ],
+          depthStencilAttachment: {
+            view: g.depthTex.createView(),
+            depthClearValue: 1.0,
+            depthLoadOp: 'clear',
+            depthStoreOp: 'store',
+          },
+        });
+
+        // Draw Sky Dome (far plane, depth write off)
+        pass.setPipeline(g.res.skyPipeline);
+        pass.setBindGroup(0, g.skyBG);
+        pass.draw(3);
+
+        // Draw Floating-Origin Terrain Patch (same baked mesh & shader in both camera modes)
+        pass.setPipeline(g.res.terrainPipeline);
+        pass.setBindGroup(0, g.terrainBG);
+        pass.setIndexBuffer(g.res.indexBuf, 'uint32');
+        pass.drawIndexed(g.res.indexCount);
+
+        pass.end();
+        g.ctx.device.queue.submit([enc.finish()]);
+      };
+
+      rafId = requestAnimationFrame(frameTick);
+      return () => {
+        cancelAnimationFrame(rafId);
+        window.removeEventListener('keydown', onKeyDown);
+        window.removeEventListener('keyup', onKeyUp);
+      };
+    }, [gpuReady]);
+
+    const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const s = stateRef.current;
+      s.dragging = true;
+      s.rightDrag = e.button === 2 || e.shiftKey;
+      s.lastPtrX = e.clientX;
+      s.lastPtrY = e.clientY;
+    };
+
+    const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+      const s = stateRef.current;
+      if (!s.dragging) return;
+      const dx = e.clientX - s.lastPtrX;
+      const dy = e.clientY - s.lastPtrY;
+      s.lastPtrX = e.clientX;
+      s.lastPtrY = e.clientY;
+
+      const p = latestPropsRef.current;
+      if (p.cameraMode === 'overview') {
+        if (s.rightDrag) {
+          const panScale = Math.max(8, s.orbitDistM * 0.0014);
+          const cy = Math.cos(s.orbitYaw);
+          const sy = Math.sin(s.orbitYaw);
+          const dEast = (-dx * cy + dy * sy) * panScale;
+          const dNorth = (dx * sy + dy * cy) * panScale;
+          const next = advanceAndRecenterTangentFrame(
+            s.frame,
+            dEast,
+            dNorth,
+            p.resolvedRadiusM,
+            DEFAULT_SNAP_THRESHOLD_M
+          );
+          s.frame = next.frame;
+          if (next.recentered) sampleGroundHeight(false);
+        } else {
+          s.orbitYaw += dx * 0.0065;
+          s.orbitPitch = clamp(s.orbitPitch + dy * 0.0055, 0.24, 1.42);
+        }
+      } else {
+        s.fpYaw += dx * 0.0045;
+        s.fpPitch = clamp(s.fpPitch - dy * 0.0045, -1.36, 1.36);
+      }
+    };
+
+    const handlePointerUp = () => {
+      const s = stateRef.current;
+      if (!s.dragging) return;
+      s.dragging = false;
+      const p = latestPropsRef.current;
+      const ll = tangentFrameToLatLonDeg(s.frame, p.resolvedRadiusM);
+      s.lastInitLat = ll.lat;
+      s.lastInitLon = ll.lon;
+      p.onCoordsChange?.({ lat: +ll.lat.toFixed(2), lon: +ll.lon.toFixed(2) });
+      sampleGroundHeight(false);
+    };
+
+    const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+      const s = stateRef.current;
+      const p = latestPropsRef.current;
+      if (p.cameraMode === 'overview') {
+        s.orbitDistM = clamp(s.orbitDistM * Math.exp(e.deltaY * 0.0014), 350, 85000);
+      }
+    };
+
+    return (
+      <canvas
+        ref={canvasRef}
+        className={className ? `touch-none cursor-grab active:cursor-grabbing ${className}` : 'w-full h-full block touch-none cursor-grab active:cursor-grabbing'}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onWheel={handleWheel}
+        onContextMenu={(e) => e.preventDefault()}
+      />
+    );
+  }
+);
+
+TerrainViewportCanvas.displayName = 'TerrainViewportCanvas';

@@ -102,3 +102,37 @@ export {
   type AtlasPlanetCanvasHandle,
   type AtlasPlanetCanvasProps,
 } from './AtlasPlanetCanvas';
+
+export {
+  TERRAIN_ELEVATION_SCALE_M,
+  DEFAULT_SNAP_THRESHOLD_M,
+  DEFAULT_PATCH_GRID_N,
+  DEFAULT_PATCH_INNER_SPAN_M,
+  DEFAULT_PATCH_OUTER_SPAN_M,
+  orthonormalizeTangentBasis,
+  createTangentFrameFromLatLon,
+  advanceAndRecenterTangentFrame,
+  tangentFrameToLatLonDeg,
+  elevationToGroundMeters,
+  createTerrainPatchMesh,
+  buildPerspectiveMatrix,
+  buildLookAtMatrix,
+  multiplyMat4,
+  invertMat4,
+  computeSunDirLocal,
+  type Vec3,
+  type TerrainCameraMode,
+  type TangentFrame,
+  type TerrainPatchMeshData,
+} from './terrainFloatingOrigin';
+
+export {
+  TerrainViewportCanvas,
+  type TerrainViewportCanvasHandle,
+  type TerrainViewportCanvasProps,
+} from './TerrainViewportCanvas';
+
+export {
+  runStage5TerrainParityTest,
+  type Stage5TerrainParityResult,
+} from './stage5TerrainGpuTest';

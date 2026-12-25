@@ -261,7 +261,7 @@ export const SurfaceDossierDrawer: React.FC<SurfaceDossierDrawerProps> = ({
               ecosystem={ecosystem}
               fungiEcosystem={fungiEcosystem}
               activeTile={selectedTile}
-              isTileView={displayMode === 'horizon'}
+              isTileView={displayMode === 'overview' || displayMode === 'first-person'}
               isOpen
               compact
               onGenerateAiImage={onGenerateAiImage}

@@ -9,6 +9,7 @@ type DebugWindow = Window & {
   __runPlanetParamsGpuTest?: () => Promise<unknown>;
   __runTileAtlasGpuTest?: () => Promise<unknown>;
   __runStage3PointQueryTest?: () => Promise<unknown>;
+  __runStage5TerrainParityTest?: () => Promise<unknown>;
 };
 
 const dbgWin = window as DebugWindow;
@@ -28,6 +29,8 @@ dbgWin.__runStage3PointQueryTest = async () => {
   };
   return mod.queryPlanetPointGpu(12.5, 42.0, p, pal, { pressureBar: 1.0, gravityG: 1.0 } as never, null);
 };
+dbgWin.__runStage5TerrainParityTest = async () =>
+  (await import('./core/rendering/webgpu/planetGen/stage5TerrainGpuTest')).runStage5TerrainParityTest();
 
 const isTileAtlasDebug =
   new URLSearchParams(window.location.search).get('tileAtlasDebug') === '1';

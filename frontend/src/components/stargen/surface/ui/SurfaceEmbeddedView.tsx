@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom';
 import {
   Map as MapIcon,
   Globe,
-  Eye,
+  Mountain,
+  Footprints,
   Layers,
   Download,
   Hexagon,
@@ -86,7 +87,6 @@ export const SurfaceEmbeddedView: React.FC<SurfaceEmbeddedViewProps> = ({
   onDownloadMap,
   mainDisplayArea,
   currentTelemetry,
-  activeInspectedTile,
   selectedTile,
   ecosystem,
   fungiEcosystem,
@@ -108,7 +108,10 @@ export const SurfaceEmbeddedView: React.FC<SurfaceEmbeddedViewProps> = ({
         <Button variant="ghost" size="xs" aria-pressed={displayMode === 'globe'} icon={<Globe />} onClick={() => onChangeDisplayMode('globe')}>
           Globe
         </Button>
-        <Button variant="ghost" size="xs" aria-pressed={displayMode === 'horizon'} icon={<Eye />} onClick={() => onChangeDisplayMode('horizon')}>
+        <Button variant="ghost" size="xs" aria-pressed={displayMode === 'overview'} icon={<Mountain />} onClick={() => onChangeDisplayMode('overview')}>
+          Overview
+        </Button>
+        <Button variant="ghost" size="xs" aria-pressed={displayMode === 'first-person'} icon={<Footprints />} onClick={() => onChangeDisplayMode('first-person')}>
           First-Person
         </Button>
         <Button
@@ -208,14 +211,10 @@ export const SurfaceEmbeddedView: React.FC<SurfaceEmbeddedViewProps> = ({
       {!isFullscreen && (
         <SurfaceTelemetryFooter
           currentTelemetry={currentTelemetry}
-          showTileGrid={displayMode === 'horizon'}
+          showTileGrid={displayMode === 'overview' || displayMode === 'first-person'}
           isNoSurface={Boolean(surfaceModel?.isNoSurface)}
           isMoltenWorld={Boolean(surfaceModel?.isMoltenWorld)}
-          cloudPct={Math.round(
-            (displayMode === 'horizon'
-              ? activeInspectedTile?.cloudCover ?? cloudCoverage
-              : cloudCoverage) * 100
-          )}
+          cloudPct={Math.round(cloudCoverage * 100)}
         />
       )}
 
@@ -224,7 +223,7 @@ export const SurfaceEmbeddedView: React.FC<SurfaceEmbeddedViewProps> = ({
           ecosystem={ecosystem}
           fungiEcosystem={fungiEcosystem}
           activeTile={selectedTile}
-          isTileView={displayMode === 'horizon'}
+          isTileView={displayMode === 'overview' || displayMode === 'first-person'}
           isOpen={showEcosystemPanel}
           onClose={onToggleEcosystemPanel}
           onGenerateAiImage={onOpenSpeciesAiGen}

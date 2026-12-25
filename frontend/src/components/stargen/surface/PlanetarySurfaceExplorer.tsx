@@ -19,16 +19,12 @@ import {
   derivePlanetVisualPalette,
   queryPlanetPointGpu,
 } from '../../../core/rendering/webgpu/planetGen';
-import {
-  getGoldbergTileAtLatLon,
-  GoldbergPlanetaryTile,
-} from './goldbergTileGrid';
-import { FirstPersonSurfaceView } from './FirstPersonSurfaceView';
+import { SurfaceCloseupView } from './SurfaceCloseupView';
 import { SurfaceGlobe3D, type SurfaceGlobeLightingPreset } from './rendering/SurfaceGlobe3D';
 import { AiImageGenModal, AiImageTarget } from '../modals/AiImageGenModal';
 import type { SpecimenSpecies } from '../../../core/data/botanicalSpecimenData';
 import type { ColonyDesignation } from '../../../core/data/empireData';
-import { Button, GenerationLoadingOverlay, GpuBackendBadge, type SelectOption } from '../../ui';
+import { Button, GpuBackendBadge, type SelectOption } from '../../ui';
 import { SurfaceTopToolbar, type SurfaceDisplayMode } from './ui/SurfaceTopToolbar';
 import { SurfaceDossierDrawer } from './ui/SurfaceDossierDrawer';
 import { SurfaceEmbeddedView } from './ui/SurfaceEmbeddedView';
@@ -157,13 +153,9 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
     };
   }, [isFullscreen]);
 
-  // Stage 4: Zero-grid O(1) metadata + lazy GPU-batched Goldberg grid only when Horizon opens.
-  const needsGoldbergGrid = displayMode === 'horizon';
+  // Stage 5: Zero-grid O(1) metadata; Overview & First-Person run directly on GPU `samplePlanet()`.
   const {
     surfaceModel,
-    goldbergGrid,
-    isSynthesizing,
-    synthesisStage,
     hostStarTeff,
     ecosystem,
     fungiEcosystem,
@@ -172,9 +164,6 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
     moon,
     zone,
     stars,
-    planetParams,
-    visualPalette,
-    needsGoldbergGrid,
   });
 
   const defaultCloudCoverage = visualPalette.defaultCloudCoverage;
@@ -189,26 +178,9 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
   }, []);
 
   const showHexTiles = hasOverlayFlag(overlayFlags, SURFACE_OVERLAY_FLAGS.HEX_TILES);
-
-  const selectedTile = useMemo<GoldbergPlanetaryTile | null>(
-    () => (goldbergGrid ? getGoldbergTileAtLatLon(goldbergGrid, selectedCoords.lat, selectedCoords.lon) : null),
-    [goldbergGrid, selectedCoords]
-  );
-  const hoveredTile = useMemo<GoldbergPlanetaryTile | null>(
-    () => (goldbergGrid && hoverCoords ? getGoldbergTileAtLatLon(goldbergGrid, hoverCoords.lat, hoverCoords.lon) : null),
-    [goldbergGrid, hoverCoords]
-  );
-  const activeInspectedTile = hoveredTile || selectedTile;
+  const isCloseupActive = displayMode === 'overview' || displayMode === 'first-person';
 
   const currentTelemetry = useMemo<SurfacePointTelemetry>(() => {
-    if (displayMode === 'horizon' && activeInspectedTile) {
-      const t = activeInspectedTile;
-      return {
-        lat: t.centerLat, lon: t.centerLon, elevationKm: t.elevationKm, elevationMeters: t.elevationMeters,
-        temperatureK: t.temperatureK, temperatureC: t.temperatureC, pressureBar: t.pressureBar,
-        biome: t.biomeName, biomeColor: t.biomeColor, isOcean: t.isOcean, featureName: t.featureName,
-      };
-    }
     if (gpuPointTelemetry) return gpuPointTelemetry;
     const defaultTemp = (moon ? moon.surfaceTempK : planet.surfaceTempK) ?? 288;
     return {
@@ -224,7 +196,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
       isOcean: false,
       featureName: 'Planetary Surface',
     };
-  }, [displayMode, activeInspectedTile, gpuPointTelemetry, activeQueryCoords, moon, planet, visualPalette.landLowHex]);
+  }, [gpuPointTelemetry, activeQueryCoords, moon, planet, visualPalette.landLowHex]);
 
   const handleOpenSpeciesAiGen = (species: SpecimenSpecies) => {
     setAiGenTarget({
@@ -294,7 +266,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
           autoSpin={autoSpinGlobe}
           active={isGlobeActive}
           onSelectCoords={setSelectedCoords}
-          onDoubleClickCoords={(c) => { setSelectedCoords(c); setDisplayMode('horizon'); }}
+          onDoubleClickCoords={(c) => { setSelectedCoords(c); setDisplayMode('overview'); }}
           onUserInteract={() => setAutoSpinGlobe(false)}
         />
         <div aria-hidden className="zk-vignette opacity-60" />
@@ -336,7 +308,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
             overlayFlags={overlayFlags}
             selectedCoords={selectedCoords}
             onClick={(e) => setSelectedCoords(mapEventToCoords(e))}
-            onDoubleClick={(e) => { setSelectedCoords(mapEventToCoords(e)); setDisplayMode('horizon'); }}
+            onDoubleClick={(e) => { setSelectedCoords(mapEventToCoords(e)); setDisplayMode('overview'); }}
             onMouseMove={(e) => setHoverCoords(mapEventToCoords(e))}
             onMouseLeave={() => setHoverCoords(null)}
             className={
@@ -356,31 +328,28 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
         </div>
       )}
 
-      {displayMode === 'horizon' && (
-        selectedTile && goldbergGrid && surfaceModel && !isSynthesizing ? (
-          <div className="w-full h-full relative z-10 flex items-center justify-center bg-canvas">
-            <FirstPersonSurfaceView
-              surfaceModel={surfaceModel} goldbergGrid={goldbergGrid} activeTile={selectedTile}
-              planet={planet} moon={moon} timeOfDayDeg={timeOfDayDeg}
-              onChangeTimeOfDay={setTimeOfDayDeg}
-              onSelectTile={(nextTile) => React.startTransition(() => setSelectedCoords({ lat: Math.round(nextTile.centerLat), lon: Math.round(nextTile.centerLon) }))}
-              onBackToGlobe={() => setDisplayMode('globe')}
-              onToggleFlora={() => setShowEcosystemPanel((p) => !p)}
-              isFloraOpen={showEcosystemPanel}
-              isFullscreen={isFullscreen || isFullBleed}
-              onToggleFullscreen={isFullBleed ? undefined : toggleFullscreen}
-            />
-          </div>
-        ) : (
-          <div className="relative z-10 w-full h-full flex items-center justify-center">
-            <GenerationLoadingOverlay
-              title="Preparing Horizon View"
-              subtitle={synthesisStage}
-              detail="Building local terrain horizon mesh..."
-              accentColor="#f5b84c"
-            />
-          </div>
-        )
+      {isCloseupActive && (
+        <div className="w-full h-full relative z-10 flex items-center justify-center bg-canvas">
+          <SurfaceCloseupView
+            planet={planet}
+            moon={moon}
+            surfaceModel={surfaceModel}
+            planetParams={planetParams}
+            visualPalette={visualPalette}
+            cameraMode={displayMode === 'first-person' ? 'first-person' : 'overview'}
+            onChangeCameraMode={(nextMode) => setDisplayMode(nextMode)}
+            cloudCoverage={cloudCoverage}
+            selectedCoords={selectedCoords}
+            onCoordsChange={(c) => {
+              setSelectedCoords(c);
+              setHoverCoords(null);
+            }}
+            onGroundTelemetry={(t) => setGpuPointTelemetry(t)}
+            timeOfDayDeg={timeOfDayDeg}
+            onChangeTimeOfDay={setTimeOfDayDeg}
+            isFullBleed={isFullBleed || isFullscreen}
+          />
+        </div>
       )}
     </div>
   );
@@ -408,7 +377,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
             <SurfaceDossierDrawer
               open={drawerOpen} onOpenChange={setDrawerOpen} showHandle={showUI}
               planet={planet} moon={moon} surfaceModel={surfaceModel} currentTelemetry={currentTelemetry}
-              selectedTile={selectedTile} displayMode={displayMode}
+              selectedTile={null} displayMode={displayMode}
               ecosystem={ecosystem} fungiEcosystem={fungiEcosystem}
               colonyDesignation={colonyDesignation} empireColor={empireColor}
               worldOptions={worldOptions} selectedBodyId={selectedBodyId} onSelectBodyId={onSelectBodyId}
@@ -459,8 +428,8 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
         isFullscreen={isFullscreen} onToggleFullscreen={toggleFullscreen}
         onOpenSpeciesAiGen={handleOpenSpeciesAiGen}
         onDownloadMap={handleDownloadMap} mainDisplayArea={mainDisplayArea}
-        currentTelemetry={currentTelemetry} activeInspectedTile={activeInspectedTile}
-        selectedTile={selectedTile} ecosystem={ecosystem} fungiEcosystem={fungiEcosystem}
+        currentTelemetry={currentTelemetry} activeInspectedTile={null}
+        selectedTile={null} ecosystem={ecosystem} fungiEcosystem={fungiEcosystem}
       />
       <AiImageGenModal target={aiGenTarget} isOpen={Boolean(aiGenTarget)} onClose={() => setAiGenTarget(null)} />
     </>

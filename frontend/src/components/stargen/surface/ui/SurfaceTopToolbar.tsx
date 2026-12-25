@@ -2,7 +2,8 @@ import React from 'react';
 import {
   Map as MapIcon,
   Globe,
-  Eye,
+  Mountain,
+  Footprints,
   Layers,
   Download,
   Hexagon,
@@ -19,7 +20,7 @@ import {
 } from '../surfaceGenMath';
 import { Button, Popover, PopoverItem } from '../../../ui';
 
-export type SurfaceDisplayMode = 'map' | 'globe' | 'horizon';
+export type SurfaceDisplayMode = 'map' | 'globe' | 'overview' | 'first-person';
 
 export interface SurfaceTopToolbarProps {
   displayMode: SurfaceDisplayMode;
@@ -95,11 +96,20 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
         <Button
           variant="ghost"
           size="sm"
-          aria-pressed={displayMode === 'horizon'}
-          icon={<Eye />}
-          onClick={() => onChangeDisplayMode('horizon')}
+          aria-pressed={displayMode === 'overview'}
+          icon={<Mountain />}
+          onClick={() => onChangeDisplayMode('overview')}
         >
-          <span className="hidden lg:inline">Horizon</span>
+          <span className="hidden lg:inline">Overview</span>
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-pressed={displayMode === 'first-person'}
+          icon={<Footprints />}
+          onClick={() => onChangeDisplayMode('first-person')}
+        >
+          <span className="hidden lg:inline">First-Person</span>
         </Button>
 
         {is2DOrGlobeMode && (
