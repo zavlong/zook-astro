@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, EyeOff, Lock, ShieldCheck, Construction } from 'lucide-react';
+import { ArrowLeft, EyeOff, Lock, ShieldCheck } from 'lucide-react';
 import { Badge, Button, EmptyState, ToastViewport } from '../ui';
 import { AuthModal } from '../shell/AuthModal';
 import { AppearanceToggle } from '../shell/AppearanceToggle';
@@ -7,14 +7,29 @@ import { AccountMenu } from '../shell/AccountMenu';
 import { BrandMark } from '../shell/AppCommandBar';
 import { useSession } from '../../core/api/useSession';
 import { cx } from '../../core/utils/cx';
-import { ADMIN_GROUPS, ADMIN_ROOMS, canOpenRoom, type AdminRoom, type AdminRoomId } from './adminRooms';
+import {
+  ADMIN_GROUPS,
+  ADMIN_ROOMS,
+  canOpenRoom,
+  resolveAdminRoomId,
+  type AdminRoom,
+  type AdminRoomId,
+} from './adminRooms';
+import { AiTelemetryRoom } from './rooms/AiTelemetryRoom';
+import { AuditLogsRoom } from './rooms/AuditLogsRoom';
+import { BillingPlansRoom } from './rooms/BillingPlansRoom';
+import { IntegrationsVaultRoom } from './rooms/IntegrationsVaultRoom';
+import { LobbiesRoom } from './rooms/LobbiesRoom';
+import { OrgsRoom } from './rooms/OrgsRoom';
+import { OverviewRoom } from './rooms/OverviewRoom';
+import { PlatformConfigRoom } from './rooms/PlatformConfigRoom';
+import { SystemHealthRoom } from './rooms/SystemHealthRoom';
+import { TicketsRoom } from './rooms/TicketsRoom';
+import { UsersTeamRoom } from './rooms/UsersTeamRoom';
 
 export interface AdminLayoutProps {
   onExit: () => void;
-  /**
-   * Optional room renderer. Stage 4B: return the room page for `room.id`
-   * (e.g. `room.id === 'tickets' ? <TicketsRoom /> : null`). `null` shows the placeholder.
-   */
+  /** Optional custom room renderer override. Defaults to all 11 built-in Admin HQ rooms. */
   renderRoom?: (room: AdminRoom) => React.ReactNode;
 }
 
@@ -27,8 +42,7 @@ const ROLE_LABEL: Record<string, string> = {
 };
 
 function readRoomFromHash(): AdminRoomId {
-  const id = window.location.hash.replace(/^#/, '') as AdminRoomId;
-  return ADMIN_ROOMS.some((r) => r.id === id) ? id : 'overview';
+  return resolveAdminRoomId(window.location.hash);
 }
 
 /** Keeps admin HQ out of search indexes while mounted. */
@@ -47,11 +61,6 @@ function useNoIndex() {
   }, []);
 }
 
-/**
- * Admin HQ operator shell — "editorial observatory" aesthetic: opaque surfaces, hairline
- * structure, dense tabular data, zero 3D, fully theme-aware (light/dark).
- * Rooms are addressed by hash (`/admin#tickets`) so deep links work with relative asset base.
- */
 export function AdminLayout({ onExit, renderRoom }: AdminLayoutProps) {
   useNoIndex();
   const { user, isAuthenticated, isLoading } = useSession();
@@ -74,9 +83,37 @@ export function AdminLayout({ onExit, renderRoom }: AdminLayoutProps) {
     setRoomId(id);
   };
 
+  const renderBuiltInRoom = (activeRoom: AdminRoom): React.ReactNode => {
+    switch (activeRoom.id) {
+      case 'overview':
+        return <OverviewRoom onNavigateRoom={selectRoom} />;
+      case 'system-health':
+        return <SystemHealthRoom />;
+      case 'audit-logs':
+        return <AuditLogsRoom />;
+      case 'users':
+        return <UsersTeamRoom />;
+      case 'orgs':
+        return <OrgsRoom />;
+      case 'tickets':
+        return <TicketsRoom />;
+      case 'lobbies':
+        return <LobbiesRoom />;
+      case 'ai-telemetry':
+        return <AiTelemetryRoom />;
+      case 'billing':
+        return <BillingPlansRoom />;
+      case 'integrations':
+        return <IntegrationsVaultRoom />;
+      case 'platform':
+        return <PlatformConfigRoom />;
+      default:
+        return null;
+    }
+  };
+
   return (
     <div className="h-full w-full flex bg-canvas text-ink select-text">
-      {/* Sidebar */}
       <aside className="w-[248px] shrink-0 h-full flex flex-col bg-surface-1 border-r border-line">
         <div className="h-[var(--zk-commandbar-h)] px-3 flex items-center gap-2 border-b border-line">
           <BrandMark onClick={onExit} />
@@ -126,7 +163,6 @@ export function AdminLayout({ onExit, renderRoom }: AdminLayoutProps) {
         </div>
       </aside>
 
-      {/* Main */}
       <div className="flex-1 min-w-0 h-full flex flex-col">
         <header className="h-[var(--zk-commandbar-h)] shrink-0 px-6 flex items-center gap-3 border-b border-line bg-surface-1">
           <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-ink-3 min-w-0">
@@ -176,7 +212,7 @@ export function AdminLayout({ onExit, renderRoom }: AdminLayoutProps) {
                   <p className="mt-2 text-[13px] text-ink-2 max-w-[640px]">{room.summary}</p>
                 </div>
               </div>
-              {renderRoom?.(room) ?? <RoomPlaceholder room={room} />}
+              {renderRoom?.(room) ?? renderBuiltInRoom(room)}
             </div>
           )}
         </main>
@@ -184,37 +220,6 @@ export function AdminLayout({ onExit, renderRoom }: AdminLayoutProps) {
 
       <AuthModal open={authOpen} onClose={() => setAuthOpen(false)} />
       <ToastViewport />
-    </div>
-  );
-}
-
-function RoomPlaceholder({ room }: { room: AdminRoom }) {
-  return (
-    <div className="grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-6 pt-6">
-      <div className="zk-panel">
-        <EmptyState
-          size="page"
-          icon={<Construction />}
-          title="Control room scaffolded"
-          description="This page is ready for its data views. Build tables with hairline rows, tabular numerics and right-aligned figures (see DESIGN_SYSTEM.md §10)."
-        />
-      </div>
-      <aside className="zk-panel p-4 h-fit">
-        <div className="zk-label mb-2.5">Backing endpoints</div>
-        <ul className="flex flex-col gap-1.5">
-          {room.endpoints.map((e) => (
-            <li key={e} className="zk-num text-[11px] text-ink-2 break-all">
-              {e}
-            </li>
-          ))}
-        </ul>
-        <div className="zk-label mt-4 mb-2">Allowed roles</div>
-        <div className="flex flex-wrap gap-1">
-          {room.roles.map((r) => (
-            <Badge key={r}>{r.replace(/_/g, ' ')}</Badge>
-          ))}
-        </div>
-      </aside>
     </div>
   );
 }
