@@ -12,13 +12,23 @@ export default defineConfig({
   worker: {
     format: 'es',
   },
+  optimizeDeps: {
+    esbuildOptions: {
+      target: 'esnext',
+    },
+  },
   build: {
     target: 'esnext',
-    chunkSizeWarningLimit: 800,
+    chunkSizeWarningLimit: 1500,
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes('node_modules/three/')) {
+          if (
+            id.includes('node_modules/three/') ||
+            id.includes('node_modules\\three\\') ||
+            id.includes('three/webgpu') ||
+            id.includes('three/tsl')
+          ) {
             return 'vendor-three';
           }
           if (id.includes('@react-three') || id.includes('three-stdlib')) {
