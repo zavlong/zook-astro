@@ -1347,6 +1347,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
             onTrackEntity={(ent) => handleTrackBody(ent)}
             onResetView={() => fitOrreryToFullSystem(res)}
             onOpenSurfaceGen={onOpenSurfaceGen}
+            getPlanetClaimInfo={getPlanetClaimInfo}
           />
 
           {/* Right-Hand Dedicated Orbital Mechanics & Flight Planner Overlay (Toggled with P) */}

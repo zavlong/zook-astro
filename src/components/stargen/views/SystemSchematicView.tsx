@@ -19,6 +19,11 @@ import {
   SectorEmpire,
   ColonyDesignation,
 } from '../../../core/generation/empireGen';
+import {
+  type ColonyStatusReport,
+  generateColonyStatusReport,
+} from '../../../core/generation/colonyStatsGen';
+import type { RealisticMoon } from '../../../types/astrophysics';
 
 export interface PlanetClaimInfo {
   empire: SectorEmpire | { name: string; color: string; [key: string]: any };
@@ -230,8 +235,131 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
     }
   });
 
+  const buildSafeStationReport = (
+    claimInfo: PlanetClaimInfo | null,
+    planet: RealisticPlanetBody,
+    moon: RealisticMoon | null,
+    hostName: string
+  ): ColonyStatusReport | null => {
+    if (!claimInfo) return null;
+    const emp = claimInfo.empire as SectorEmpire;
+    if (!emp?.id || !emp?.phenotype || !emp?.government) return null;
+    return generateColonyStatusReport({
+      claimInfo: {
+        empire: emp,
+        key: claimInfo.key || `${hostName}_${claimInfo.designation}`,
+        designation: claimInfo.designation as ColonyDesignation,
+      },
+      planet,
+      moon,
+      hostName,
+    });
+  };
+
+  const systemStations: Array<{
+    zoneIdx: number;
+    bodyIdx: number;
+    moonIdx?: number;
+    hostLabel: string;
+    claimInfo: PlanetClaimInfo;
+    report: ColonyStatusReport;
+  }> = [];
+
+  if (getPlanetClaimInfo) {
+    zones.forEach((z, zIdx) => {
+      z.bodies.forEach((b, bIdx) => {
+        if (b.kind !== 'planet') return;
+        const pClaim = getPlanetClaimInfo(b, zIdx, bIdx);
+        if (pClaim) {
+          const hostLabel = `#${bIdx + 1} ${b.planetClass.replace(/\s*\([^)]*\)/g, '')}`;
+          const rep = buildSafeStationReport(pClaim, b, null, `Planet #${bIdx + 1}`);
+          if (rep) {
+            systemStations.push({
+              zoneIdx: zIdx,
+              bodyIdx: bIdx,
+              hostLabel,
+              claimInfo: pClaim,
+              report: rep,
+            });
+          }
+        }
+        b.moons.forEach((m, mIdx) => {
+          const mClaim = getPlanetClaimInfo(b, zIdx, bIdx, mIdx);
+          if (mClaim) {
+            const hostLabel = m.name || `Moon ${mIdx + 1}`;
+            const rep = buildSafeStationReport(mClaim, b, m, hostLabel);
+            if (rep) {
+              systemStations.push({
+                zoneIdx: zIdx,
+                bodyIdx: bIdx,
+                moonIdx: mIdx,
+                hostLabel,
+                claimInfo: mClaim,
+                report: rep,
+              });
+            }
+          }
+        });
+      });
+    });
+  }
+
   return (
     <div className="w-full overflow-x-auto custom-scrollbar bg-[#04070e] rounded-xl border border-slate-800/90 shadow-inner">
+      {systemStations.length > 0 && (
+        <div className="px-3 py-2 bg-[#080d19]/95 border-b border-slate-800/90 flex flex-wrap items-center gap-2 font-mono">
+          <span className="text-[10.5px] font-bold uppercase tracking-wider text-cyan-300 shrink-0 flex items-center gap-1.5 mr-1">
+            <span>🛰</span>
+            <span>Stations &amp; Colonies ({systemStations.length})</span>
+          </span>
+          {systemStations.map((st) => {
+            const stEnt: SelectedMapEntity =
+              st.moonIdx !== undefined
+                ? { kind: 'station', zoneIdx: st.zoneIdx, bodyIdx: st.bodyIdx, moonIdx: st.moonIdx }
+                : { kind: 'station', zoneIdx: st.zoneIdx, bodyIdx: st.bodyIdx };
+            const isSel =
+              selectedEntity?.kind === 'station' &&
+              selectedEntity.zoneIdx === st.zoneIdx &&
+              selectedEntity.bodyIdx === st.bodyIdx &&
+              selectedEntity.moonIdx === st.moonIdx;
+            const empColor = st.claimInfo.empire.color || '#22d3ee';
+            const isCap = st.claimInfo.designation === 'Capital';
+            return (
+              <button
+                key={`sum-st-${st.zoneIdx}-${st.bodyIdx}-${st.moonIdx ?? 'p'}`}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (e.shiftKey) {
+                    changeMapMode('orrery2d');
+                    trackBody(stEnt);
+                  } else {
+                    selectEntity(stEnt);
+                  }
+                }}
+                className={`px-2.5 py-1 rounded-lg border text-left transition cursor-pointer flex items-center gap-2 ${
+                  isSel ? 'bg-slate-800/95 shadow-md' : 'bg-slate-900/80 hover:bg-slate-800/90'
+                }`}
+                style={{
+                  borderColor: isSel ? empColor : `${empColor}55`,
+                }}
+                title={`${st.report.stationName} (${st.report.stationArchetype})\n${st.claimInfo.empire.name} • ${st.claimInfo.designation}\nOrbiting: ${st.hostLabel}\nPop: ${st.report.population.totalFormatted} • Tech: Tier ${st.report.tech.tierRoman} (${st.report.tech.techLevel.toFixed(1)}) • GDP: ${st.report.economy.gdpFormatted}\n• Click: Colony Status\n• Shift+Click: Track in Orrery`}
+              >
+                <span className="text-xs shrink-0">{isCap ? '👑' : '🛰'}</span>
+                <div className="leading-tight">
+                  <div className="text-[10.5px] font-bold flex items-center gap-1.5" style={{ color: empColor }}>
+                    <span>{st.report.stationName}</span>
+                    <span className="text-[9px] text-slate-400 font-normal">({st.claimInfo.designation})</span>
+                  </div>
+                  <div className="text-[9.5px] text-slate-400">
+                    {st.report.population.totalFormatted} • T{st.report.tech.tierRoman} • {st.report.economy.gdpFormatted}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
       <svg
         viewBox={`0 0 ${W} ${H}`}
         style={{
@@ -981,8 +1109,20 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                             const mStX = bx + mRad + 5.5;
                             const mStY = my - mRad * 0.4;
                             const mCap = moonClaimInfo.designation === 'Capital';
+                            const mRep = buildSafeStationReport(
+                              moonClaimInfo,
+                              b,
+                              m,
+                              m.name || `Moon ${mIdx + 1}`
+                            );
+                            const mStEnt: SelectedMapEntity = {
+                              kind: 'station',
+                              zoneIdx: zIdx,
+                              bodyIdx: bIdx,
+                              moonIdx: mIdx,
+                            };
                             return (
-                              <g className="pointer-events-none">
+                              <g>
                                 <circle
                                   cx={bx}
                                   cy={my}
@@ -991,8 +1131,27 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                                   stroke={moonClaimInfo.empire.color}
                                   strokeWidth={1.3}
                                   strokeDasharray={mCap ? undefined : '2.5,1.5'}
+                                  className="pointer-events-none"
                                 />
-                                <g transform={`translate(${mStX.toFixed(1)}, ${mStY.toFixed(1)})`}>
+                                <g
+                                  transform={`translate(${mStX.toFixed(1)}, ${mStY.toFixed(1)})`}
+                                  className="cursor-pointer"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (e.shiftKey) {
+                                      changeMapMode('orrery2d');
+                                      trackBody(mStEnt);
+                                    } else {
+                                      selectEntity(mStEnt);
+                                    }
+                                  }}
+                                >
+                                  <title>
+                                    {mRep
+                                      ? `${mRep.stationName} (${mRep.designation}) • ${moonClaimInfo.empire.name}\nPop: ${mRep.population.totalFormatted} • Tech: Tier ${mRep.tech.tierRoman} (${mRep.tech.techLevel.toFixed(1)}) • GDP: ${mRep.economy.gdpFormatted}`
+                                      : `${moonClaimInfo.empire.name} • ${moonClaimInfo.designation} Station`}
+                                  </title>
+                                  <circle r={5.0} fill="transparent" />
                                   <line x1={-3} y1={0} x2={3} y2={0} stroke="#38bdf8" strokeWidth={0.9} />
                                   <circle r={mCap ? 2.0 : 1.6} fill="#0f172a" stroke={moonClaimInfo.empire.color} strokeWidth={0.9} />
                                   <circle r={0.7} fill={mCap ? '#fbbf24' : '#e2e8f0'} />
@@ -1065,8 +1224,19 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                             const stY = midY - stR * 0.78;
                             const stIsCap = claimInfo.designation === 'Capital';
                             const stCol = claimInfo.empire.color;
+                            const pRep = buildSafeStationReport(
+                              claimInfo,
+                              b,
+                              null,
+                              `Planet #${bIdx + 1}`
+                            );
+                            const pStEnt: SelectedMapEntity = {
+                              kind: 'station',
+                              zoneIdx: zIdx,
+                              bodyIdx: bIdx,
+                            };
                             return (
-                              <g className="pointer-events-none">
+                              <g>
                                 <circle
                                   cx={bx}
                                   cy={midY}
@@ -1075,6 +1245,7 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                                   stroke={stCol}
                                   strokeWidth={2.0}
                                   strokeDasharray={stIsCap ? undefined : '4,2'}
+                                  className="pointer-events-none"
                                 />
                                 <path
                                   d={`M ${(bx + rP * 0.35).toFixed(1)} ${(midY - stR * 0.92).toFixed(1)} A ${stR.toFixed(1)} ${stR.toFixed(1)} 0 0 1 ${(bx + stR * 0.98).toFixed(1)} ${(midY - rP * 0.25).toFixed(1)}`}
@@ -1083,8 +1254,27 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                                   strokeWidth={0.8}
                                   strokeDasharray="2,2"
                                   opacity={0.65}
+                                  className="pointer-events-none"
                                 />
-                                <g transform={`translate(${stX.toFixed(1)}, ${stY.toFixed(1)})`}>
+                                <g
+                                  transform={`translate(${stX.toFixed(1)}, ${stY.toFixed(1)})`}
+                                  className="cursor-pointer"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (e.shiftKey) {
+                                      changeMapMode('orrery2d');
+                                      trackBody(pStEnt);
+                                    } else {
+                                      selectEntity(pStEnt);
+                                    }
+                                  }}
+                                >
+                                  <title>
+                                    {pRep
+                                      ? `${pRep.stationName} (${pRep.designation}) • ${claimInfo.empire.name}\nPop: ${pRep.population.totalFormatted} • Tech: Tier ${pRep.tech.tierRoman} (${pRep.tech.techLevel.toFixed(1)}) • GDP: ${pRep.economy.gdpFormatted}`
+                                      : `${claimInfo.empire.name} • ${claimInfo.designation} Station`}
+                                  </title>
+                                  <circle r={7.0} fill="transparent" />
                                   <line x1={-4.6} y1={0} x2={4.6} y2={0} stroke="#38bdf8" strokeWidth={1.2} />
                                   <circle r={stIsCap ? 3.0 : 2.4} fill="#0f172a" stroke={stCol} strokeWidth={1.2} />
                                   <circle r={1.0} fill={stIsCap ? '#fbbf24' : '#e2e8f0'} />

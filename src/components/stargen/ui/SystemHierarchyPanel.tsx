@@ -7,7 +7,7 @@
  */
 
 import React from 'react';
-import { FileText, Globe, ListTree, Maximize2, X } from 'lucide-react';
+import { Crosshair, FileText, Globe, ListTree, Maximize2, X } from 'lucide-react';
 import type {
   RealisticPlanetBody,
   RealisticPlanetaryZone,
@@ -19,6 +19,8 @@ import { getProceduralStarSpriteDataUrl } from '../../../core/rendering/starPort
 import { formatDistanceKm, shortClassLabel } from '../types';
 import type { SelectedMapEntity } from '../types';
 import type { PlanetarySurfaceTarget } from '../../surface/PlanetarySurfaceApp';
+import type { PlanetClaimInfo } from '../rendering/OrbitalStation3D';
+import { generateColonyStatusReport } from '../../../core/generation/colonyStatsGen';
 
 export interface ResolvedActivePlanet {
   kind: 'planet' | 'moon';
@@ -51,6 +53,12 @@ export interface SystemHierarchyPanelProps {
   onTrackEntity: (entity: SelectedMapEntity) => void;
   onResetView: () => void;
   onOpenSurfaceGen?: (target: PlanetarySurfaceTarget) => void;
+  getPlanetClaimInfo?: (
+    b: RealisticPlanetBody,
+    zoneIdx: number,
+    bIdx: number,
+    moonIdx?: number
+  ) => PlanetClaimInfo | null;
 }
 
 export const SystemHierarchyPanel: React.FC<SystemHierarchyPanelProps> = React.memo(
@@ -68,8 +76,102 @@ export const SystemHierarchyPanel: React.FC<SystemHierarchyPanelProps> = React.m
     onTrackEntity,
     onResetView,
     onOpenSurfaceGen,
+    getPlanetClaimInfo,
   }) => {
     const res = systemResult;
+
+    const renderStationTreeRow = (
+      planet: RealisticPlanetBody,
+      zoneIdx: number,
+      bodyIdx: number,
+      moon: RealisticMoon | null,
+      moonIdx: number | undefined,
+      claimInfo: PlanetClaimInfo,
+      hostLabel: string
+    ) => {
+      const report = generateColonyStatusReport({
+        claimInfo,
+        planet,
+        moon,
+        hostName: hostLabel,
+      });
+      const stationEnt: SelectedMapEntity =
+        moonIdx !== undefined
+          ? { kind: 'station', zoneIdx, bodyIdx, moonIdx }
+          : { kind: 'station', zoneIdx, bodyIdx };
+      const isStTracked =
+        trackedTarget?.kind === 'station' &&
+        trackedTarget.zoneIdx === zoneIdx &&
+        trackedTarget.bodyIdx === bodyIdx &&
+        trackedTarget.moonIdx === moonIdx;
+      const isStSel =
+        selectedEntity?.kind === 'station' &&
+        selectedEntity.zoneIdx === zoneIdx &&
+        selectedEntity.bodyIdx === bodyIdx &&
+        selectedEntity.moonIdx === moonIdx;
+      const isCap = claimInfo.designation === 'Capital';
+      const empColor = claimInfo.empire.color || '#22d3ee';
+
+      return (
+        <div
+          key={`tree-station-${zoneIdx}-${bodyIdx}-${moonIdx ?? 'p'}`}
+          className={`flex items-center justify-between gap-1 px-1.5 py-0.5 rounded text-[10px] border transition ${
+            isStTracked || isStSel
+              ? 'bg-slate-800/95 text-white shadow-sm'
+              : 'bg-slate-950/60 hover:bg-slate-900/90 text-slate-200 border-transparent'
+          }`}
+          style={{
+            borderColor: isStTracked || isStSel ? `${empColor}cc` : `${empColor}35`,
+          }}
+          onClick={(e) => e.stopPropagation()}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setSelectedEntity(stationEnt);
+          }}
+        >
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (e.shiftKey) {
+                onTrackEntity(stationEnt);
+              } else {
+                setSelectedEntity(stationEnt);
+              }
+            }}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              setSelectedEntity(stationEnt);
+            }}
+            className="flex items-center gap-1 truncate flex-1 text-left cursor-pointer select-none"
+            title={`${report.stationName} (${report.stationArchetype})\n${claimInfo.empire.name} • ${claimInfo.designation}\nPop: ${report.population.totalFormatted} • Tech: Tier ${report.tech.tierRoman} (${report.tech.techLevel.toFixed(1)}) • GDP: ${report.economy.gdpFormatted}\n• Click: Open Colony Status\n• Shift+Click: Track Station`}
+          >
+            <span className="text-slate-600 text-[9px]">└─</span>
+            <span className="shrink-0">{isCap ? '👑' : '🛰'}</span>
+            <span className="truncate font-semibold" style={{ color: empColor }}>
+              {report.stationName}
+            </span>
+          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            <span className="text-[8.5px] text-slate-400 font-mono">
+              {report.population.totalFormatted} · T{report.tech.tierRoman}
+            </span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onTrackEntity(stationEnt);
+              }}
+              className="p-0.5 rounded text-slate-500 hover:text-cyan-300 hover:bg-slate-800 cursor-pointer"
+              title="Track Orbital Station"
+            >
+              <Crosshair className="w-2.5 h-2.5" />
+            </button>
+          </div>
+        </div>
+      );
+    };
 
     return (
       <>
@@ -249,6 +351,12 @@ export const SystemHierarchyPanel: React.FC<SystemHierarchyPanelProps> = React.m
                             resolvedActivePlanet?.kind === 'planet' &&
                             resolvedActivePlanet.zoneIdx === sZoneIdx &&
                             resolvedActivePlanet.bodyIdx === bIdx;
+                          const planetClaim = getPlanetClaimInfo
+                            ? getPlanetClaimInfo(b, sZoneIdx, bIdx)
+                            : null;
+                          const hasAnyMoonClaim =
+                            Boolean(getPlanetClaimInfo) &&
+                            b.moons.some((_, mi) => Boolean(getPlanetClaimInfo!(b, sZoneIdx, bIdx, mi)));
 
                           return (
                             <div
@@ -375,9 +483,19 @@ export const SystemHierarchyPanel: React.FC<SystemHierarchyPanelProps> = React.m
                                 </div>
                               </div>
 
-                              {/* Ring Belt & Moons under this planet */}
-                              {(b.ringSystem || b.moons.length > 0) && (
+                              {/* Orbital Station, Ring Belt & Moons under this planet */}
+                              {(Boolean(planetClaim) || hasAnyMoonClaim || b.ringSystem || b.moons.length > 0) && (
                                 <div className="ml-4 pl-2 border-l border-slate-800/80 space-y-0.5">
+                                  {planetClaim &&
+                                    renderStationTreeRow(
+                                      b,
+                                      sZoneIdx,
+                                      bIdx,
+                                      null,
+                                      undefined,
+                                      planetClaim,
+                                      `Planet #${bIdx + 1}`
+                                    )}
                                   {b.ringSystem && (
                                     <button
                                       type="button"
@@ -437,10 +555,13 @@ export const SystemHierarchyPanel: React.FC<SystemHierarchyPanelProps> = React.m
                                       resolvedActivePlanet.zoneIdx === sZoneIdx &&
                                       resolvedActivePlanet.bodyIdx === bIdx &&
                                       resolvedActivePlanet.moonIdx === mIdx;
+                                    const moonClaim = getPlanetClaimInfo
+                                      ? getPlanetClaimInfo(b, sZoneIdx, bIdx, mIdx)
+                                      : null;
 
                                     return (
+                                      <div key={`tree-moon-${sZoneIdx}-${bIdx}-${mIdx}`} className="space-y-0.5">
                                       <div
-                                        key={`tree-moon-${sZoneIdx}-${bIdx}-${mIdx}`}
                                         className={`flex items-center justify-between px-1.5 py-0.5 rounded text-[10px] transition cursor-pointer ${
                                           isMoonTracked || isMoonActive
                                             ? 'bg-indigo-950/80 text-indigo-200 border border-indigo-500/70 shadow-sm'
@@ -528,6 +649,20 @@ export const SystemHierarchyPanel: React.FC<SystemHierarchyPanelProps> = React.m
                                           {m.radiusKm.toLocaleString()} km
                                         </span>
                                       </div>
+                                      {moonClaim && (
+                                        <div className="ml-3 pl-2 border-l border-slate-800/70">
+                                          {renderStationTreeRow(
+                                            b,
+                                            sZoneIdx,
+                                            bIdx,
+                                            m,
+                                            mIdx,
+                                            moonClaim,
+                                            m.name || `Moon ${mIdx + 1}`
+                                          )}
+                                        </div>
+                                      )}
+                                      </div>
                                     );
                                   })}
                                 </div>
@@ -606,10 +741,21 @@ export const SystemHierarchyPanel: React.FC<SystemHierarchyPanelProps> = React.m
                           resolvedActivePlanet?.kind === 'planet' &&
                           resolvedActivePlanet.zoneIdx === zIdx &&
                           resolvedActivePlanet.bodyIdx === bIdx;
+                        const cbClaim = getPlanetClaimInfo
+                          ? getPlanetClaimInfo(b, zIdx, bIdx)
+                          : null;
+                        const cbMoonClaims = getPlanetClaimInfo
+                          ? b.moons.map((m, mi) => ({
+                              m,
+                              mi,
+                              claim: getPlanetClaimInfo(b, zIdx, bIdx, mi),
+                            }))
+                          : [];
+                        const hasCbNested = Boolean(cbClaim) || cbMoonClaims.some((x) => Boolean(x.claim));
 
                         return (
+                          <div key={`tree-cb-body-${zIdx}-${bIdx}`} className="space-y-0.5">
                           <div
-                            key={`tree-cb-body-${zIdx}-${bIdx}`}
                             className={`flex items-center justify-between px-2 py-1 rounded text-[11px] border transition cursor-pointer ${
                               isTracked || isCbActive
                                 ? 'bg-sky-950/80 border-sky-500 text-sky-200 shadow-sm'
@@ -698,6 +844,34 @@ export const SystemHierarchyPanel: React.FC<SystemHierarchyPanelProps> = React.m
                             <span className="text-[10px] text-slate-400 font-mono ml-1">
                               {b.a.toFixed(2)} AU
                             </span>
+                          </div>
+                          {hasCbNested && (
+                            <div className="ml-3 pl-2 border-l border-amber-900/40 space-y-0.5">
+                              {cbClaim &&
+                                renderStationTreeRow(
+                                  b,
+                                  zIdx,
+                                  bIdx,
+                                  null,
+                                  undefined,
+                                  cbClaim,
+                                  `Planet #${bIdx + 1}`
+                                )}
+                              {cbMoonClaims
+                                .filter((x) => Boolean(x.claim))
+                                .map(({ m, mi, claim }) =>
+                                  renderStationTreeRow(
+                                    b,
+                                    zIdx,
+                                    bIdx,
+                                    m,
+                                    mi,
+                                    claim!,
+                                    m.name || `Moon ${mi + 1}`
+                                  )
+                                )}
+                            </div>
+                          )}
                           </div>
                         );
                       })}
@@ -803,6 +977,56 @@ export const SystemHierarchyPanel: React.FC<SystemHierarchyPanelProps> = React.m
                     <span className="truncate">Planet Surface</span>
                   </button>
                 </div>
+
+                {(() => {
+                  const activeMoonIdx =
+                    resolvedActivePlanet.kind === 'moon' ? resolvedActivePlanet.moonIdx : undefined;
+                  const activeClaim = getPlanetClaimInfo
+                    ? getPlanetClaimInfo(
+                        resolvedActivePlanet.planet,
+                        resolvedActivePlanet.zoneIdx,
+                        resolvedActivePlanet.bodyIdx,
+                        activeMoonIdx
+                      )
+                    : null;
+                  if (!activeClaim) return null;
+                  const activeReport = generateColonyStatusReport({
+                    claimInfo: activeClaim,
+                    planet: resolvedActivePlanet.planet,
+                    moon: resolvedActivePlanet.moon ?? null,
+                    hostName: resolvedActivePlanet.moon
+                      ? resolvedActivePlanet.moon.name
+                      : `Planet #${resolvedActivePlanet.bodyIdx + 1}`,
+                  });
+                  const empColor = activeClaim.empire.color || '#22d3ee';
+                  return (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedEntity({
+                          kind: 'station',
+                          zoneIdx: resolvedActivePlanet.zoneIdx,
+                          bodyIdx: resolvedActivePlanet.bodyIdx,
+                          moonIdx: activeMoonIdx,
+                        })
+                      }
+                      className="w-full flex items-center justify-between gap-2 py-1.5 px-2.5 rounded-lg bg-slate-900/90 hover:bg-slate-800 border text-[11px] font-bold transition cursor-pointer active:scale-98"
+                      style={{
+                        borderColor: `${empColor}75`,
+                        color: empColor,
+                      }}
+                      title={`Open Colony Status for ${activeReport.stationName}`}
+                    >
+                      <span className="truncate flex items-center gap-1.5">
+                        <span>{activeClaim.designation === 'Capital' ? '👑' : '🛰'}</span>
+                        <span className="truncate">{activeReport.stationName}</span>
+                      </span>
+                      <span className="text-[9.5px] text-slate-300 font-mono shrink-0">
+                        Colony Status
+                      </span>
+                    </button>
+                  );
+                })()}
               </div>
             )}
           </aside>

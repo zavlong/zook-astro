@@ -215,6 +215,7 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
           setPresetNonce((n) => n + 1);
         }}
         onOpenSurfaceGen={onOpenSurfaceGen}
+        getPlanetClaimInfo={getPlanetClaimInfo}
       />
 
       {/* Active Tracking Pill */}

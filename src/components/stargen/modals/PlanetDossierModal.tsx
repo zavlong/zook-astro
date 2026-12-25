@@ -23,6 +23,7 @@ import { PlanetaryChemistrySection } from '../surface/PlanetaryChemistrySection'
 import { AiImageGenModal, AiImageTarget } from './AiImageGenModal';
 import { generatePlantEcosystem } from '../../../core/xenobiology/floraGen';
 import { generateFungiEcosystem } from '../../../core/xenobiology/fungiGen';
+import { generateColonyStatusReport } from '../../../core/generation/colonyStatsGen';
 import {
   ExportFormatType,
   exportSingleEntityInFormat,
@@ -135,6 +136,17 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
     isMoon && hostPlanet.moons[selectedEntity.moonIdx]
       ? hostPlanet.moons[selectedEntity.moonIdx]
       : null;
+
+  const stationReport = planetClaimInfo
+    ? generateColonyStatusReport({
+        claimInfo: planetClaimInfo,
+        planet: hostPlanet,
+        moon: activeMoon,
+        hostName: activeMoon
+          ? activeMoon.name || `Moon ${selectedEntity.kind === 'moon' ? selectedEntity.moonIdx + 1 : 1}`
+          : `Planet #${selectedEntity.bodyIdx + 1}`,
+      })
+    : null;
 
   const rockF = isMoon && activeMoon ? activeMoon.rockFrac : hostPlanet.rockFrac;
   const iceF = isMoon && activeMoon ? activeMoon.iceFrac : hostPlanet.iceFrac;
@@ -488,6 +500,30 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
                 </button>
               );
             })}
+
+            {planetClaimInfo && stationReport && (
+              <button
+                type="button"
+                onClick={() =>
+                  onSelectEntity({
+                    kind: 'station',
+                    zoneIdx: selectedEntity.zoneIdx,
+                    bodyIdx: selectedEntity.bodyIdx,
+                    moonIdx: selectedEntity.kind === 'moon' ? selectedEntity.moonIdx : undefined,
+                  })
+                }
+                className="px-2.5 py-1 rounded-lg text-xs font-mono flex items-center gap-1.5 cursor-pointer transition border font-bold bg-slate-950/90 hover:bg-slate-800 shadow-sm"
+                style={{
+                  borderColor: `${planetClaimInfo.empire.color}88`,
+                  color: planetClaimInfo.empire.color,
+                }}
+                title={`${stationReport.stationName} (${stationReport.stationArchetype})\nPop: ${stationReport.population.totalFormatted} • Tech: Tier ${stationReport.tech.tierRoman} (${stationReport.tech.techLevel.toFixed(1)}) • GDP: ${stationReport.economy.gdpFormatted}\nClick to open Colony & Station Status Window`}
+              >
+                <span>{planetClaimInfo.designation === 'Capital' ? '👑' : '🛰'}</span>
+                <span>{stationReport.stationName}</span>
+                <span className="text-[10px] text-slate-400 font-normal">· {planetClaimInfo.designation}</span>
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5">
