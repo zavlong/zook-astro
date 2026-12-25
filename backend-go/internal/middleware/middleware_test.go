@@ -1,0 +1,212 @@
+package middleware
+
+import (
+	"compress/gzip"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestCORSAllowlistAndCredentials(t *testing.T) {
+	h := CORS(DefaultDevOrigins, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	// Allowed origin gets credentialed headers.
+	req := httptest.NewRequest(http.MethodOptions, "/api/orgs", nil)
+	req.Header.Set("Origin", "http://admin.zook.localhost:18180")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("preflight status = %d, want 204", rr.Code)
+	}
+	if rr.Header().Get("Access-Control-Allow-Origin") != "http://admin.zook.localhost:18180" ||
+		rr.Header().Get("Access-Control-Allow-Credentials") != "true" {
+		t.Fatalf("missing expected CORS headers: %+v", rr.Header())
+	}
+
+	// Disallowed origin gets 403 on preflight and no ACAO header.
+	bad := httptest.NewRequest(http.MethodOptions, "/api/orgs", nil)
+	bad.Header.Set("Origin", "https://evil.example.com")
+	badRR := httptest.NewRecorder()
+	h.ServeHTTP(badRR, bad)
+	if badRR.Code != http.StatusForbidden || badRR.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Fatalf("disallowed origin not rejected cleanly: code=%d acao=%q", badRR.Code, badRR.Header().Get("Access-Control-Allow-Origin"))
+	}
+}
+
+func TestSecurityHeadersAndAdminNoIndex(t *testing.T) {
+	h := SecurityHeaders(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	// Regular API route has baseline headers but NO X-Robots-Tag.
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/health", nil))
+	if rr.Header().Get("X-Content-Type-Options") != "nosniff" ||
+		rr.Header().Get("X-Frame-Options") != "DENY" ||
+		rr.Header().Get("Referrer-Policy") != "strict-origin-when-cross-origin" {
+		t.Fatalf("missing baseline security headers: %+v", rr.Header())
+	}
+	if rr.Header().Get("X-Robots-Tag") != "" {
+		t.Fatalf("unexpected X-Robots-Tag on non-admin path: %q", rr.Header().Get("X-Robots-Tag"))
+	}
+
+	// /api/admin and /admin get X-Robots-Tag: noindex, nofollow, noarchive.
+	for _, p := range []string{"/api/admin", "/api/admin/overview", "/admin", "/admin/vault"} {
+		adm := httptest.NewRecorder()
+		h.ServeHTTP(adm, httptest.NewRequest(http.MethodGet, p, nil))
+		if got := adm.Header().Get("X-Robots-Tag"); got != "noindex, nofollow, noarchive" {
+			t.Errorf("path %q: X-Robots-Tag = %q, want noindex, nofollow, noarchive", p, got)
+		}
+	}
+}
+
+func TestGzipAndObservabilityHook(t *testing.T) {
+	var recordedMethod, recordedPath string
+	var recordedStatus int
+	var recordedDur time.Duration
+
+	rec := LatencyRecorderFunc(func(method, path string, statusCode int, duration time.Duration) {
+		recordedMethod = method
+		recordedPath = path
+		recordedStatus = statusCode
+		recordedDur = duration
+	})
+
+	h := RequestIDAndMetrics(rec, Gzip(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if RequestIDFromContext(r.Context()) == "" {
+			t.Errorf("expected request ID in context")
+		}
+		WriteJSON(w, http.StatusCreated, map[string]string{"galaxy": "andromeda"})
+	})))
+
+	req := httptest.NewRequest(http.MethodPost, "/api/galaxies", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+
+	if rr.Header().Get("X-Request-ID") == "" {
+		t.Fatalf("expected X-Request-ID response header")
+	}
+	if rr.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("expected gzip Content-Encoding")
+	}
+	gz, err := gzip.NewReader(rr.Body)
+	if err != nil {
+		t.Fatalf("gzip reader: %v", err)
+	}
+	defer gz.Close()
+	body, _ := io.ReadAll(gz)
+	if !strings.Contains(string(body), "andromeda") {
+		t.Fatalf("unexpected decompressed body: %q", string(body))
+	}
+	if recordedMethod != http.MethodPost || recordedPath != "/api/galaxies" || recordedStatus != http.StatusCreated || recordedDur < 0 {
+		t.Fatalf("unexpected telemetry record: %s %s %d %v", recordedMethod, recordedPath, recordedStatus, recordedDur)
+	}
+}
+
+func TestAuthPrefixGuardAndRBACMiddlewares(t *testing.T) {
+	mockAuth := AuthenticatorFunc(func(_ context.Context, r *http.Request) (Principal, error) {
+		tok := r.Header.Get("Authorization")
+		switch tok {
+		case "Bearer super":
+			return Principal{UserID: "u-admin", PlatformRole: "super_admin"}, nil
+		case "Bearer player":
+			return Principal{UserID: "u-player", PlatformRole: "user"}, nil
+		default:
+			return Principal{}, errors.New("unauthorized")
+		}
+	})
+
+	mockOrgResolver := OrgResolverFunc(func(_ context.Context, p Principal, orgID string) (OrgContext, error) {
+		if p.UserID == "u-admin" {
+			return OrgContext{OrgID: orgID, Role: "owner"}, nil
+		}
+		if p.UserID == "u-player" && orgID == "org-1" {
+			return OrgContext{OrgID: orgID, Role: "player"}, nil
+		}
+		return OrgContext{}, errors.New("not a member")
+	})
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/health", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("GET /api/shares/abc", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.Handle("GET /api/admin/vault", RequirePlatformRole("super_admin")(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})))
+	mux.Handle("POST /api/orgs/{orgId}/kick", RequireOrgRole(mockOrgResolver, "owner", "officer")(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})))
+
+	guarded := AuthPrefixGuard(AuthPrefixGuardConfig{
+		Authenticator:  mockAuth,
+		AllowedOrigins: DefaultDevOrigins,
+	}, mux)
+
+	// 1. Public endpoints pass without auth.
+	for _, p := range []string{"/api/health", "/api/shares/abc"} {
+		rr := httptest.NewRecorder()
+		guarded.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, p, nil))
+		if rr.Code != http.StatusOK {
+			t.Fatalf("public path %q got %d, want 200", p, rr.Code)
+		}
+	}
+
+	// 2. Unauthenticated protected route fails closed with 401.
+	unauth := httptest.NewRecorder()
+	guarded.ServeHTTP(unauth, httptest.NewRequest(http.MethodGet, "/api/admin/vault", nil))
+	if unauth.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth protected path got %d, want 401", unauth.Code)
+	}
+
+	// 3. Normal user blocked from super_admin route with 403.
+	reqPlayerAdmin := httptest.NewRequest(http.MethodGet, "/api/admin/vault", nil)
+	reqPlayerAdmin.Header.Set("Authorization", "Bearer player")
+	rrPA := httptest.NewRecorder()
+	guarded.ServeHTTP(rrPA, reqPlayerAdmin)
+	if rrPA.Code != http.StatusForbidden {
+		t.Fatalf("player on super_admin route got %d, want 403", rrPA.Code)
+	}
+
+	// 4. Super admin allowed on super_admin route.
+	reqSuper := httptest.NewRequest(http.MethodGet, "/api/admin/vault", nil)
+	reqSuper.Header.Set("Authorization", "Bearer super")
+	rrSA := httptest.NewRecorder()
+	guarded.ServeHTTP(rrSA, reqSuper)
+	if rrSA.Code != http.StatusOK {
+		t.Fatalf("super_admin route got %d, want 200", rrSA.Code)
+	}
+
+	// 5. Player blocked from owner/officer org action; owner allowed.
+	reqKickPlayer := httptest.NewRequest(http.MethodPost, "/api/orgs/org-1/kick", nil)
+	reqKickPlayer.Header.Set("Authorization", "Bearer player")
+	rrKP := httptest.NewRecorder()
+	guarded.ServeHTTP(rrKP, reqKickPlayer)
+	if rrKP.Code != http.StatusForbidden {
+		t.Fatalf("player kick got %d, want 403", rrKP.Code)
+	}
+
+	reqKickOwner := httptest.NewRequest(http.MethodPost, "/api/orgs/org-1/kick", nil)
+	reqKickOwner.Header.Set("Authorization", "Bearer super")
+	rrKO := httptest.NewRecorder()
+	guarded.ServeHTTP(rrKO, reqKickOwner)
+	if rrKO.Code != http.StatusOK {
+		t.Fatalf("owner kick got %d, want 200", rrKO.Code)
+	}
+
+	// 6. Cross-origin cookie-authenticated mutating request blocked by CSRF guard with 403.
+	csrfReq := httptest.NewRequest(http.MethodPost, "/api/orgs/org-1/kick", nil)
+	csrfReq.AddCookie(&http.Cookie{Name: "zook_session", Value: "fake-cookie"})
+	csrfReq.Header.Set("Origin", "https://attacker.example")
+	csrfRR := httptest.NewRecorder()
+	guarded.ServeHTTP(csrfRR, csrfReq)
+	if csrfRR.Code != http.StatusForbidden {
+		t.Fatalf("cross-origin cookie POST got %d, want 403", csrfRR.Code)
+	}
+}

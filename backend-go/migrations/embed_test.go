@@ -1,0 +1,122 @@
+package migrations
+
+import (
+	"context"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func TestListFilesOrderAndPresence(t *testing.T) {
+	files, err := ListFiles()
+	if err != nil {
+		t.Fatalf("ListFiles failed: %v", err)
+	}
+	expected := []string{
+		"0001_init_multi_tenant_rls.sql",
+		"0002_zook_app_role.sql",
+		"0003_auth_sessions_mfa_orgs.sql",
+		"0004_admin_tickets_billing_vault.sql",
+	}
+	if len(files) != len(expected) {
+		t.Fatalf("expected %d migration files, got %d: %v", len(expected), len(files), files)
+	}
+	for i, want := range expected {
+		if files[i] != want {
+			t.Errorf("migration[%d] = %q, want %q", i, files[i], want)
+		}
+	}
+}
+
+func TestSecurityInvariantsAcrossMigrations(t *testing.T) {
+	files, err := ListFiles()
+	if err != nil {
+		t.Fatalf("ListFiles failed: %v", err)
+	}
+
+	var combined strings.Builder
+	for _, f := range files {
+		raw, err := FS.ReadFile(f)
+		if err != nil {
+			t.Fatalf("read %s: %v", f, err)
+		}
+		combined.WriteString("\n-- FILE: " + f + "\n")
+		combined.Write(raw)
+	}
+	sql := combined.String()
+
+	// Strip SQL single-line comments before scanning for forbidden permissive policies.
+	var nonComment strings.Builder
+	for _, line := range strings.Split(sql, "\n") {
+		if idx := strings.Index(line, "--"); idx >= 0 {
+			line = line[:idx]
+		}
+		nonComment.WriteString(line)
+		nonComment.WriteByte('\n')
+	}
+
+	// Zero USING (true) or WITH CHECK (true) policies anywhere in executable SQL.
+	permissiveRe := regexp.MustCompile(`(?i)\b(USING|WITH\s+CHECK)\s*\(\s*true\s*\)`)
+	if permissiveRe.MatchString(nonComment.String()) {
+		t.Fatalf("found forbidden permissive USING (true) or WITH CHECK (true) policy")
+	}
+
+	// Required helper functions and role properties.
+	requiredSnippets := []string{
+		"CREATE OR REPLACE FUNCTION public.app_current_user_id()",
+		"CREATE OR REPLACE FUNCTION public.app_current_org_id()",
+		"CREATE OR REPLACE FUNCTION public.app_is_admin()",
+		"NOBYPASSRLS",
+		"REVOKE ALL ON admin_audit_logs FROM zook_app",
+		"GRANT SELECT, INSERT ON admin_audit_logs TO zook_app",
+		"is_internal_note = false",
+	}
+	for _, s := range requiredSnippets {
+		if !strings.Contains(sql, s) {
+			t.Errorf("missing required security SQL snippet: %q", s)
+		}
+	}
+
+	// Every tenant/auth/admin table must enforce both ENABLE and FORCE RLS.
+	tables := []string{
+		"users",
+		"orgs",
+		"org_members",
+		"guest_shares",
+		"email_verifications",
+		"password_resets",
+		"mfa_challenges",
+		"mfa_recovery_codes",
+		"oauth_identities",
+		"support_tickets",
+		"ticket_messages",
+		"billing_plans",
+		"user_subscriptions",
+		"quota_usage_ledger",
+		"integration_secrets",
+		"capability_flags",
+		"theme_defaults",
+		"promo_codes",
+		"promo_code_redemptions",
+		"admin_audit_logs",
+	}
+	for _, tbl := range tables {
+		enableStmt := "ALTER TABLE " + tbl + " ENABLE ROW LEVEL SECURITY;"
+		forceStmt := "ALTER TABLE " + tbl + " FORCE ROW LEVEL SECURITY;"
+		if !strings.Contains(sql, enableStmt) {
+			t.Errorf("table %q missing %q", tbl, enableStmt)
+		}
+		if !strings.Contains(sql, forceStmt) {
+			t.Errorf("table %q missing %q", tbl, forceStmt)
+		}
+	}
+}
+
+func TestApplyMigrationsRejectsInvalidInputs(t *testing.T) {
+	if err := ApplyMigrations(context.Background(), "   "); err == nil {
+		t.Fatalf("expected error for empty database URL")
+	}
+	if err := ApplyMigrationsWithPool(context.Background(), nil); err == nil {
+		t.Fatalf("expected error for nil pool")
+	}
+}
