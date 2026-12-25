@@ -20,6 +20,9 @@ import { InspectorEmpireCard } from './InspectorEmpireCard';
 import { InspectorSectorSummaryCard } from './InspectorSectorSummaryCard';
 
 export const getBiosphereDisplay = (sys: SectorHexSystem): string => {
+  if (typeof sys.biosphereDisplay === 'string' && sys.biosphereDisplay.length > 0) {
+    return sys.biosphereDisplay;
+  }
   const zones = sys.sysResult?.zones;
   if (zones && zones.length > 0) {
     let bioCount = 0;
@@ -207,6 +210,7 @@ export const SectorSystemInspector: React.FC<SectorSystemInspectorProps> = React
                   ) : (
                     <img
                       src={getProceduralStarSpriteDataUrl(
+                        selectedSystem.primaryStar ||
                         selectedSystem.sysResult?.hierarchy?.stars?.[0] || {
                           spectralType: selectedSystem.primaryClass,
                           mass: selectedSystem.primaryMass,

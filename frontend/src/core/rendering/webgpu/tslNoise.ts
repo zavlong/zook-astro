@@ -130,6 +130,22 @@ export const tslFbm2D5 = Fn(([pIn]: [TSLNode]) => {
 });
 
 /**
+ * Fast 3-octave 3D fBm for high-FPS real-time Orrery stars & planets.
+ * Cuts WGSL shader compile size and ALU cost ~25–35% vs 4-octave fBm.
+ */
+export const tslFbm3D3 = Fn(([pIn]: [TSLNode]) => {
+  const shift = vec3(13.1, 7.7, 5.3);
+  const p0 = vec3(pIn);
+  const p1 = p0.mul(2.07).add(shift);
+  const p2 = p1.mul(2.07).add(shift);
+
+  return tslValueNoise3D(p0)
+    .mul(0.5714)
+    .add(tslValueNoise3D(p1).mul(0.2857))
+    .add(tslValueNoise3D(p2).mul(0.1429));
+});
+
+/**
  * 4-octave 3D fBm matching stellar, planetary, brown-dwarf, and planetary-nebula shaders.
  */
 export const tslFbm3D = Fn(([pIn]: [TSLNode]) => {

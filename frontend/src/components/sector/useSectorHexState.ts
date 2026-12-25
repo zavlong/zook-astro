@@ -174,14 +174,17 @@ export function useSectorHexState(initialConfig?: Partial<SectorHexConfig> | nul
   useEffect(() => {
     const target = hoveredSystem || selectedSystem;
     if (!target) return;
-    void stargenApi.prefetchSystem({
-      sysMass: target.mass,
-      age: target.age,
-      feh: target.metallicity,
-      forcedMult: 'auto',
-      id: target.id,
-      name: target.name,
-    });
+    const timer = setTimeout(() => {
+      void stargenApi.prefetchSystem({
+        sysMass: target.mass,
+        age: target.age,
+        feh: target.metallicity,
+        forcedMult: 'auto',
+        id: target.id,
+        name: target.name,
+      });
+    }, 220);
+    return () => clearTimeout(timer);
   }, [hoveredSystem, selectedSystem]);
 
   const [activeFilterCats, setActiveFilterCats] = useState<Set<SectorFilterCategory>>(new Set());
@@ -289,9 +292,17 @@ export function useSectorHexState(initialConfig?: Partial<SectorHexConfig> | nul
     }
     const loaded = loadEmpiresForSector(config.seed, config.columns, config.rows);
     if (!loaded.hasAutoSeeded && gridData.systems.length > 0) {
+      if (Array.isArray(gridData.autoEmpires)) {
+        const nextId = gridData.autoEmpires[0]?.id ?? null;
+        saveEmpiresForSector(config.seed, gridData.autoEmpires, nextId, config.columns, config.rows, true);
+        setEmpires(gridData.autoEmpires);
+        setActiveEmpireId(nextId);
+        loadedEmpireKeyRef.current = activeEmpireKey;
+        return;
+      }
       let cancelled = false;
       sectorsApi
-        .generateEmpires({ systems: gridData.systems, hyperlanes: gridData.hyperlanes, sectorSeed: config.seed })
+        .generateEmpires({ sectorConfig: config, sectorSeed: config.seed })
         .then((generated) => {
           if (cancelled) return;
           const nextId = generated[0]?.id ?? null;

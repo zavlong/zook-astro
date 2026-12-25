@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"time"
 
@@ -70,15 +69,7 @@ func wireDefaultStarGen() {
 			EmpireID:      params.EmpireID,
 		}
 		res := stargenengine.Generate(sgParams)
-		raw, err := json.Marshal(res)
-		if err != nil {
-			return sector.DefaultStarGen(params)
-		}
-		var out sector.StarSystemResult
-		if err := json.Unmarshal(raw, &out); err != nil {
-			return sector.DefaultStarGen(params)
-		}
-		return &out
+		return convertStarGenToSector(&res)
 	})
 }
 

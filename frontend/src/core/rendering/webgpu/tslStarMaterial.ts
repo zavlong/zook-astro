@@ -12,6 +12,7 @@ import {
   Fn,
   If,
   uniform,
+  materialReference,
   float,
   vec3,
   vec4,
@@ -32,7 +33,7 @@ import {
 } from 'three/tsl';
 import type UniformNode from 'three/src/nodes/core/UniformNode.js';
 import type { SpectralCategory } from '../../../types/astrophysics';
-import { tslFbm3D, tslSimplex3D } from './tslNoise';
+import { tslFbm3D, tslFbm3D3, tslSimplex3D } from './tslNoise';
 
 export interface TSLStarMaterialOptions {
   teff: number;
@@ -228,40 +229,54 @@ export function createTSLStarMaterial(options: TSLStarMaterialOptions): TSLStarM
   };
 }
 
+const SHARED_ORRERY_STAR_COLOR_NODE = Fn(() => {
+  const uColor = materialReference('userData.color', 'color');
+  const uTime = materialReference('userData.time', 'float');
+  const p = normalize(positionLocal);
+  const n1 = tslFbm3D3(
+    p.mul(4.2).add(vec3(uTime.mul(0.16), uTime.mul(-0.11), uTime.mul(0.09)))
+  );
+  const n2 = tslFbm3D3(
+    p.mul(8.5).sub(vec3(uTime.mul(0.12), uTime.mul(0.18), 0.0)).add(n1.mul(0.9))
+  );
+  const plasma = n1.mul(0.58).add(n2.mul(0.42));
+  const ndv = max(float(0.0), dot(normalize(normalView), normalize(positionViewDirection)));
+  const limb = pow(ndv, 0.42);
+  const coreCol = mix(
+    uColor.mul(0.55),
+    mix(uColor, vec3(1.0, 1.0, 1.0), 0.72),
+    smoothstep(0.28, 0.78, plasma)
+  );
+  return coreCol
+    .mul(float(0.72).add(limb.mul(0.85)))
+    .add(uColor.mul(pow(float(1.0).sub(ndv), 3.0).mul(0.75)));
+})();
+
 /**
  * Fast 3D fBm photosphere material for 3D System Orrery stars (`SystemScene3D`).
+ * Shares ONE compiled WGSL pipeline across all stars.
  */
 export function createTSLOrreryStarMaterial(colorHex: string) {
-  const uColor = uniform(new THREE.Color(colorHex));
-  const uTime = uniform(0.0);
   const material = new MeshBasicNodeMaterial();
-
-  material.colorNode = Fn(() => {
-    const p = normalize(positionLocal);
-    const n1 = tslFbm3D(
-      p.mul(4.2).add(vec3(uTime.mul(0.16), uTime.mul(-0.11), uTime.mul(0.09)))
-    );
-    const n2 = tslFbm3D(
-      p.mul(8.5).sub(vec3(uTime.mul(0.12), uTime.mul(0.18), 0.0)).add(n1.mul(0.9))
-    );
-    const plasma = n1.mul(0.58).add(n2.mul(0.42));
-    const ndv = max(float(0.0), dot(normalize(normalView), normalize(positionViewDirection)));
-    const limb = pow(ndv, 0.42);
-    const coreCol = mix(
-      uColor.mul(0.55),
-      mix(uColor, vec3(1.0, 1.0, 1.0), 0.72),
-      smoothstep(0.28, 0.78, plasma)
-    );
-    return coreCol
-      .mul(float(0.72).add(limb.mul(0.85)))
-      .add(uColor.mul(pow(float(1.0).sub(ndv), 3.0).mul(0.75)));
-  })();
+  const ud = material.userData;
+  ud.color = new THREE.Color(colorHex);
+  ud.time = 0.0;
+  material.colorNode = SHARED_ORRERY_STAR_COLOR_NODE;
 
   return {
     material,
-    uniforms: { color: uColor, time: uTime },
+    uniforms: {
+      color: {
+        get value() { return ud.color as THREE.Color; },
+        set value(v: THREE.Color) { ud.color = v; },
+      },
+      time: {
+        get value() { return ud.time as number; },
+        set value(v: number) { ud.time = v; },
+      },
+    },
     updateTime: (t: number) => {
-      uTime.value = t;
+      ud.time = t;
     },
     dispose: () => material.dispose(),
   };
@@ -357,33 +372,46 @@ export function createTSLBrownDwarfMaterial(options: TSLBrownDwarfOptions) {
   };
 }
 
+const SHARED_STAR_CORONA_COLOR_NODE = Fn(() => {
+  const uColor = materialReference('userData.color', 'color');
+  const uIntensity = materialReference('userData.intensity', 'float');
+  const ndv = max(
+    float(0.0),
+    dot(normalize(normalView).negate(), normalize(positionViewDirection))
+  );
+  const glow = pow(ndv, 3.0).mul(0.48).add(pow(ndv, 7.5).mul(0.72)).mul(uIntensity);
+  const col = mix(uColor, vec3(1.0, 0.96, 0.88), pow(ndv, 6.0).mul(0.45));
+  return vec4(col, clamp(glow, 0.0, 0.95));
+})();
+
 /**
  * Additive back-side stellar corona halo shell (`SystemScene3D` `STAR_CORONA_FRAG`).
+ * Shares ONE compiled WGSL pipeline across all stars.
  */
 export function createTSLStarCoronaMaterial(colorHex: string, intensity = 1.0) {
-  const uColor = uniform(new THREE.Color(colorHex));
-  const uIntensity = uniform(intensity);
-
   const material = new MeshBasicNodeMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.BackSide,
   });
-
-  material.colorNode = Fn(() => {
-    const ndv = max(
-      float(0.0),
-      dot(normalize(normalView).negate(), normalize(positionViewDirection))
-    );
-    const glow = pow(ndv, 3.0).mul(0.48).add(pow(ndv, 7.5).mul(0.72)).mul(uIntensity);
-    const col = mix(uColor, vec3(1.0, 0.96, 0.88), pow(ndv, 6.0).mul(0.45));
-    return vec4(col, clamp(glow, 0.0, 0.95));
-  })();
+  const ud = material.userData;
+  ud.color = new THREE.Color(colorHex);
+  ud.intensity = intensity;
+  material.colorNode = SHARED_STAR_CORONA_COLOR_NODE;
 
   return {
     material,
-    uniforms: { color: uColor, intensity: uIntensity },
+    uniforms: {
+      color: {
+        get value() { return ud.color as THREE.Color; },
+        set value(v: THREE.Color) { ud.color = v; },
+      },
+      intensity: {
+        get value() { return ud.intensity as number; },
+        set value(v: number) { ud.intensity = v; },
+      },
+    },
     dispose: () => material.dispose(),
   };
 }

@@ -188,7 +188,13 @@ export const sectorsApi = {
     appQueryClient.fetchQuery({
       queryKey: queryKeys.sector(JSON.stringify(config)),
       queryFn: async () =>
-        normalizeSectorGridData(await apiClient.post<SectorHexGridData>('/sectors/generate', config)),
+        normalizeSectorGridData(
+          await apiClient.post<SectorHexGridData>('/sectors/generate', {
+            ...config,
+            compact: true,
+            includeEmpires: true,
+          })
+        ),
       staleTime: DETERMINISTIC_STALE_TIME_MS,
     }),
 
@@ -196,7 +202,13 @@ export const sectorsApi = {
     appQueryClient.prefetchQuery({
       queryKey: queryKeys.sector(JSON.stringify(config)),
       queryFn: async () =>
-        normalizeSectorGridData(await apiClient.post<SectorHexGridData>('/sectors/generate', config)),
+        normalizeSectorGridData(
+          await apiClient.post<SectorHexGridData>('/sectors/generate', {
+            ...config,
+            compact: true,
+            includeEmpires: true,
+          })
+        ),
       staleTime: DETERMINISTIC_STALE_TIME_MS,
     }),
 

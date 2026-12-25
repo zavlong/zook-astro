@@ -13,6 +13,7 @@ import {
   If,
   Discard,
   uniform,
+  materialReference,
   texture,
   uv,
   float,
@@ -22,6 +23,7 @@ import {
   mix,
   clamp,
   smoothstep,
+  step,
   pow,
   exp,
   sin,
@@ -181,51 +183,90 @@ export function createTSLPlanetMaterial(
   };
 }
 
+const SHARED_PLANET_ATMO_COLOR_NODE = Fn(() => {
+  const uColor = materialReference('userData.color', 'color');
+  const uOpacity = materialReference('userData.opacity', 'float');
+  const uLightDir = materialReference('userData.lightDir', 'vec3');
+  const ndv = max(
+    float(0.0),
+    dot(normalize(normalView).negate(), normalize(positionViewDirection))
+  );
+  const t = clamp(ndv.div(0.42), 0.0, 1.0);
+  const glow = pow(t, 3.4);
+  const daySide = smoothstep(-0.25, 0.55, dot(normalize(normalWorld), normalize(uLightDir)));
+  const alpha = clamp(
+    glow.mul(uOpacity).mul(0.52).mul(float(0.06).add(daySide.mul(0.94))),
+    0.0,
+    0.48
+  );
+  const col = mix(uColor, vec3(0.95, 0.98, 1.0), pow(t, 4.0).mul(0.22));
+  return vec4(col, alpha);
+})();
+
 /**
  * Sunlit Rayleigh atmospheric halo shell (`SystemScene3D` `ATMO_FRAG`).
+ * Shares ONE compiled WGSL pipeline across all planetary/lunar atmospheres.
  */
 export function createTSLPlanetAtmosphereMaterial(
   colorHex: string,
   opacity: number,
   lightDir = new THREE.Vector3(1, 0, 0)
 ) {
-  const uColor = uniform(new THREE.Color(colorHex));
-  const uOpacity = uniform(opacity);
-  const uLightDir = uniform(lightDir.clone().normalize());
-
   const material = new MeshBasicNodeMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.BackSide,
   });
-
-  material.colorNode = Fn(() => {
-    const ndv = max(
-      float(0.0),
-      dot(normalize(normalView).negate(), normalize(positionViewDirection))
-    );
-    const t = clamp(ndv.div(0.42), 0.0, 1.0);
-    const glow = pow(t, 3.4);
-    const daySide = smoothstep(-0.25, 0.55, dot(normalize(normalWorld), normalize(uLightDir)));
-    const alpha = clamp(
-      glow.mul(uOpacity).mul(0.52).mul(float(0.06).add(daySide.mul(0.94))),
-      0.0,
-      0.48
-    );
-    const col = mix(uColor, vec3(0.95, 0.98, 1.0), pow(t, 4.0).mul(0.22));
-    return vec4(col, alpha);
-  })();
+  const ud = material.userData;
+  ud.color = new THREE.Color(colorHex);
+  ud.opacity = opacity;
+  ud.lightDir = lightDir.clone().normalize();
+  material.colorNode = SHARED_PLANET_ATMO_COLOR_NODE;
 
   return {
     material,
-    uniforms: { color: uColor, opacity: uOpacity, lightDir: uLightDir },
+    uniforms: {
+      color: {
+        get value() { return ud.color as THREE.Color; },
+        set value(v: THREE.Color) { ud.color = v; },
+      },
+      opacity: {
+        get value() { return ud.opacity as number; },
+        set value(v: number) { ud.opacity = v; },
+      },
+      lightDir: {
+        get value() { return ud.lightDir as THREE.Vector3; },
+        set value(v: THREE.Vector3) { ud.lightDir = v; },
+      },
+    },
     dispose: () => material.dispose(),
   };
 }
 
+const SHARED_PLANET_RING_COLOR_NODE = Fn(() => {
+  const uColor = materialReference('userData.color', 'color');
+  const uOpacity = materialReference('userData.opacity', 'float');
+  const uInnerR = materialReference('userData.innerRadius', 'float');
+  const uOuterR = materialReference('userData.outerRadius', 'float');
+  const ratio = uInnerR.div(uOuterR);
+  const t = length(uv().sub(vec2(0.5, 0.5)))
+    .mul(2.0)
+    .sub(ratio)
+    .div(max(float(0.01), float(1.0).sub(ratio)));
+
+  const inRange = step(0.0, t).mul(step(t, 1.0));
+  const bands = float(0.55).add(sin(t.mul(48.0)).mul(cos(t.mul(19.0))).mul(0.45));
+  const cassiniGap = t.sub(0.58).mul(28.0);
+  const cassini = float(1.0).sub(exp(cassiniGap.mul(cassiniGap).negate()).mul(0.85));
+  const fade = smoothstep(0.0, 0.08, t).mul(smoothstep(1.0, 0.88, t));
+  const alpha = clamp(bands.mul(cassini).mul(fade).mul(uOpacity).mul(inRange), 0.0, 1.0);
+  return vec4(uColor.mul(float(0.85).add(bands.mul(0.25))), alpha);
+})();
+
 /**
  * Multi-band planetary ring with Cassini division (`SystemScene3D` `RING_FRAG`).
+ * Discard-free and shares ONE compiled WGSL pipeline across all ringed planets.
  */
 export function createTSLPlanetRingMaterial(
   colorHex: string,
@@ -233,39 +274,30 @@ export function createTSLPlanetRingMaterial(
   innerRadius: number,
   outerRadius: number
 ) {
-  const uColor = uniform(new THREE.Color(colorHex));
-  const uOpacity = uniform(opacity);
-  const uInnerR = uniform(innerRadius);
-  const uOuterR = uniform(Math.max(outerRadius, innerRadius + 0.01));
-
   const material = new MeshBasicNodeMaterial({
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
-
-  material.colorNode = Fn(() => {
-    const ratio = uInnerR.div(uOuterR);
-    const t = length(uv().sub(vec2(0.5, 0.5)))
-      .mul(2.0)
-      .sub(ratio)
-      .div(max(float(0.01), float(1.0).sub(ratio)));
-
-    If(t.lessThan(0.0).or(t.greaterThan(1.0)), () => {
-      Discard();
-    });
-
-    const bands = float(0.55).add(sin(t.mul(48.0)).mul(cos(t.mul(19.0))).mul(0.45));
-    const cassiniGap = t.sub(0.58).mul(28.0);
-    const cassini = float(1.0).sub(exp(cassiniGap.mul(cassiniGap).negate()).mul(0.85));
-    const fade = smoothstep(0.0, 0.08, t).mul(smoothstep(1.0, 0.88, t));
-    const alpha = clamp(bands.mul(cassini).mul(fade).mul(uOpacity), 0.0, 1.0);
-    return vec4(uColor.mul(float(0.85).add(bands.mul(0.25))), alpha);
-  })();
+  const ud = material.userData;
+  ud.color = new THREE.Color(colorHex);
+  ud.opacity = opacity;
+  ud.innerRadius = innerRadius;
+  ud.outerRadius = Math.max(outerRadius, innerRadius + 0.01);
+  material.colorNode = SHARED_PLANET_RING_COLOR_NODE;
 
   return {
     material,
-    uniforms: { color: uColor, opacity: uOpacity },
+    uniforms: {
+      color: {
+        get value() { return ud.color as THREE.Color; },
+        set value(v: THREE.Color) { ud.color = v; },
+      },
+      opacity: {
+        get value() { return ud.opacity as number; },
+        set value(v: number) { ud.opacity = v; },
+      },
+    },
     dispose: () => material.dispose(),
   };
 }

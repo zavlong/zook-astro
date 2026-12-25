@@ -329,7 +329,14 @@ function drainBakeQueue(): void {
   }
 
   if (bakeQueue.length > 0) {
-    bakeTimer = setTimeout(drainBakeQueue, 20);
+    const win = typeof window !== 'undefined' ? (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }) : null;
+    if (win?.requestIdleCallback) {
+      bakeTimer = setTimeout(() => {
+        win.requestIdleCallback(() => drainBakeQueue(), { timeout: 250 });
+      }, 80);
+    } else {
+      bakeTimer = setTimeout(drainBakeQueue, 80);
+    }
   }
 }
 
@@ -372,7 +379,7 @@ export function scheduleOrreryTexture(
   }
 
   if (bakeTimer === null) {
-    bakeTimer = setTimeout(drainBakeQueue, 16);
+    bakeTimer = setTimeout(drainBakeQueue, 450);
   }
 
   const activeJob = job;

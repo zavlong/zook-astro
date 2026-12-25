@@ -10,11 +10,15 @@ import (
 
 // GenerateSectorHexGrid builds a full sector using the registered default StarGen.
 func GenerateSectorHexGrid(config SectorHexConfig) SectorHexGridData {
-	return GenerateSectorHexGridWithStarGen(config, GetDefaultStarGen())
+	return generateSectorHexGrid(config, GetDefaultStarGen(), true)
 }
 
 // GenerateSectorHexGridWithStarGen mirrors generateSectorHexGrid in sectorHex.ts.
 func GenerateSectorHexGridWithStarGen(config SectorHexConfig, starGen StarGenFunc) SectorHexGridData {
+	return generateSectorHexGrid(config, starGen, false)
+}
+
+func generateSectorHexGrid(config SectorHexConfig, starGen StarGenFunc, allowParallel bool) SectorHexGridData {
 	if starGen == nil {
 		starGen = GetDefaultStarGen()
 	}
@@ -125,6 +129,25 @@ func GenerateSectorHexGridWithStarGen(config SectorHexConfig, starGen StarGenFun
 		placedCoords = append(placedCoords, Point2D{X: JSRound(bestX), Y: JSRound(bestY)})
 	}
 
+	jobs := make([]sectorStarJob, len(placedCoords))
+	for i, pt := range placedCoords {
+		c := int(math.Min(float64(config.Columns), math.Max(1, math.Floor(((pt.X-padding)/usableW)*float64(config.Columns))+1)))
+		r := int(math.Min(float64(config.Rows), math.Max(1, math.Floor(((pt.Y-padding)/usableH)*float64(config.Rows))+1)))
+		coord := FormatHexCoord(c, r)
+		cellSeedNum := int(math.Floor(rng.Next()*8999)) + 1000
+		jobs[i] = sectorStarJob{
+			idx:      i,
+			pt:       pt,
+			col:      c,
+			row:      r,
+			coord:    coord,
+			systemID: fmt.Sprintf("SYS-%s-%X", coord, cellSeedNum),
+			isGiant:  i < numGiantSystems,
+		}
+	}
+
+	outputs := runSectorStarJobs(jobs, config, starGen, hexRadius, padding, usableW, usableH, parsecWidth, parsecHeight, allowParallel)
+
 	cells := make([]SectorHexCell, 0, targetStarCount+1)
 	systems := make([]SectorHexSystem, 0, targetStarCount+1)
 
@@ -132,99 +155,8 @@ func GenerateSectorHexGridWithStarGen(config SectorHexConfig, starGen StarGenFun
 	var multipleSystemCount, heavyMassCount, giantCount, habitableCount int
 	var sumSectorR, sumSectorG, sumSectorB, totalSectorLum float64
 
-	for i, pt := range placedCoords {
-		c := int(math.Min(float64(config.Columns), math.Max(1, math.Floor(((pt.X-padding)/usableW)*float64(config.Columns))+1)))
-		r := int(math.Min(float64(config.Rows), math.Max(1, math.Floor(((pt.Y-padding)/usableH)*float64(config.Rows))+1)))
-		coord := FormatHexCoord(c, r)
-
-		cellSeedNum := int(math.Floor(rng.Next()*8999)) + 1000
-		systemID := fmt.Sprintf("SYS-%s-%X", coord, cellSeedNum)
-		sysRng := prng.New(prng.SeedFromString(systemID))
-
-		isGiantSystem := i < numGiantSystems
-		var mass, age float64
-
-		if isGiantSystem {
-			mass = RoundFixed(10.0+sysRng.Next()*40.0, 3)
-			Lz := 1.15 * math.Pow(mass, 3.5)
-			tMS := math.Max(0.005, 10.0*(mass/Lz)*math.Pow(mass, 1.35))
-			lifeRoll := sysRng.Next()
-			if lifeRoll < 0.60 {
-				age = RoundFixed(sysRng.Next()*tMS*0.90, 4)
-			} else if lifeRoll < 0.85 {
-				age = RoundFixed(tMS*(1.01+sysRng.Next()*0.12), 4)
-			} else {
-				age = RoundFixed(tMS*(1.18+sysRng.Next()*0.50), 4)
-			}
-			heavyMassCount++
-			giantCount++
-		} else {
-			mass = sampleSystemMass(sysRng, config.Density)
-			if mass >= 3.0 {
-				heavyMassCount++
-			}
-			var rawAge float64
-			if config.AgeDistribution == "uniform" && config.AgeRange > 0 {
-				rawAge = config.MeanAge + (sysRng.Next()-0.5)*config.AgeRange
-			} else {
-				sigma := config.AgeSigma
-				if sigma == 0 {
-					if config.AgeRange > 0 {
-						sigma = config.AgeRange / 2.2
-					} else {
-						sigma = 2.0
-					}
-				}
-				if config.AgeRange > 0 && sysRng.Next() < 0.28 {
-					rawAge = config.MeanAge + (sysRng.Next()-0.5)*config.AgeRange
-				} else {
-					rawAge = config.MeanAge + sysRng.NextGaussian(0, sigma)
-				}
-			}
-			age = RoundFixed(Clamp(rawAge, 0.1, 12.8), 2)
-		}
-
-		ageDrift := -0.04 * (age - config.MeanAge)
-		rawFeh := config.MetallicityMean + ageDrift + sysRng.NextGaussian(0, config.MetallicitySigma)
-		metallicity := RoundFixed(Clamp(rawFeh, -1.8, 0.55), 2)
-
-		name := generateStarName(c, r, sysRng)
-
-		forcedMult := "auto"
-		if config.Density > 1.0 {
-			multRoll := sysRng.Next()
-			multChance := math.Min(0.90, 0.38+(config.Density-1.0)*0.26)
-			if multRoll < multChance {
-				mPick := sysRng.Next()
-				if mPick < 0.40 {
-					forcedMult = "2"
-				} else if mPick < 0.75 {
-					forcedMult = "3"
-				} else {
-					forcedMult = "4"
-				}
-			}
-		}
-
-		sysResult := starGen(StarGenParams{
-			SysMass:    mass,
-			Age:        age,
-			Feh:        metallicity,
-			ID:         systemID,
-			Name:       name,
-			ForcedMult: forcedMult,
-		})
-
-		primaryStar := sysResult.Hierarchy.Stars[0]
-		companionStars := make([]StarNode, len(sysResult.Hierarchy.Stars)-1)
-		copy(companionStars, sysResult.Hierarchy.Stars[1:])
-		nStars := len(sysResult.Hierarchy.Stars)
-		if nStars > 1 {
-			multipleSystemCount++
-		}
-
-		isRemnant, spectralCat := classifyPrimarySpectral(primaryStar)
-		switch spectralCat {
+	for _, out := range outputs {
+		switch out.spectralCat {
 		case SpectralRemnant:
 			remnantCount++
 		case SpectralOB:
@@ -236,97 +168,27 @@ func GenerateSectorHexGridWithStarGen(config SectorHexConfig, starGen StarGenFun
 		default:
 			kmCount++
 		}
-
-		planetCount, beltCount, candidateHabitable, habitableWorldCount, habitableTypes :=
-			inspectSystemHabitability(sysResult, false)
-		if candidateHabitable {
+		if out.isMultiple {
+			multipleSystemCount++
+		}
+		if out.isHeavyMass {
+			heavyMassCount++
+		}
+		if out.isGiant {
+			giantCount++
+		}
+		if out.isHabitable {
 			habitableCount++
 		}
+		sumSectorR += out.sumR
+		sumSectorG += out.sumG
+		sumSectorB += out.sumB
+		totalSectorLum += out.sumLum
 
-		lumNum := primaryStar.LumNum
-		const minBDR = 0.08
-		rSolar := math.Max(minBDR, primaryStar.Radius)
-		if isRemnant {
-			rSolar = minBDR
-		} else if primaryStar.Radius == 0 {
-			rSolar = 1.0
-		}
-		rBase := 24.0 + 4.5*math.Sqrt(rSolar)
-		rMulti := 0.0
-		if nStars > 1 {
-			if nStars == 2 {
-				rMulti = 4
-			} else {
-				rMulti = 7
-			}
-		}
-		influenceRadius := int(JSRound(Clamp(rBase+rMulti, 24, 46)))
-
-		parsecX := RoundFixed(((pt.X-padding)/usableW)*parsecWidth-parsecWidth/2, 1)
-		parsecY := RoundFixed(((pt.Y-padding)/usableH)*parsecHeight-parsecHeight/2, 1)
-
-		var remType *string
-		if isRemnant {
-			rt := primaryStar.SpectralType
-			remType = &rt
-		}
-
-		maxZ := hexRadius * 0.091
-		zVal := RoundFixed(Clamp(sysRng.NextGaussian(0, hexRadius*0.038), -maxZ, maxZ), 1)
-
-		sys := SectorHexSystem{
-			Age:                 age,
-			Mass:                mass,
-			Metallicity:         metallicity,
-			ID:                  systemID,
-			X:                   pt.X,
-			Y:                   pt.Y,
-			Z:                   &zVal,
-			InfluenceRadius:     influenceRadius,
-			ParsecX:             parsecX,
-			ParsecY:             parsecY,
-			Name:                name,
-			Col:                 c,
-			Row:                 r,
-			Coord:               coord,
-			PrimaryClass:        primaryStar.SpectralType,
-			PrimaryMass:         primaryStar.Mass,
-			SpectralCat:         spectralCat,
-			ColorHex:            primaryStar.ColorHex,
-			GlowColor:           primaryStar.ColorHex,
-			Teff:                primaryStar.Teff,
-			LumLsun:             RoundFixed(lumNum, 3),
-			IsRemnant:           isRemnant,
-			RemnantType:         remType,
-			NStars:              nStars,
-			ArchName:            sysResult.Hierarchy.ArchName,
-			CompanionStars:      companionStars,
-			PlanetCount:         planetCount,
-			BeltCount:           beltCount,
-			CandidateHabitable:  candidateHabitable,
-			HabitableWorldCount: habitableWorldCount,
-			HabitableTypes:      habitableTypes,
-			IsGiantSystem:       isGiantSystem,
-			PlanetaryNebula:     sysResult.PlanetaryNebula,
-			SysResult:           sysResult,
-		}
-
-		for _, st := range sysResult.Hierarchy.Stars {
-			lum := math.Max(1e-4, st.LumNum)
-			hexCol := st.ColorHex
-			if hexCol == "" {
-				hexCol = "#ffffff"
-			}
-			rr, gg, bb := HexToRGB(hexCol)
-			sumSectorR += lum * float64(rr)
-			sumSectorG += lum * float64(gg)
-			sumSectorB += lum * float64(bb)
-			totalSectorLum += lum
-		}
-
+		sys := out.sys
 		systems = append(systems, sys)
 		sysCopy := sys
-		cells = append(cells, SectorHexCell{Col: c, Row: r, Coord: coord, System: &sysCopy})
+		cells = append(cells, SectorHexCell{Col: sys.Col, Row: sys.Row, Coord: sys.Coord, System: &sysCopy})
 	}
 
 	var addedSMBH bool

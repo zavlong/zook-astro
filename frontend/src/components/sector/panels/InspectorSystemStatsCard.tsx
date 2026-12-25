@@ -36,6 +36,15 @@ export const InspectorSystemStatsCard: React.FC<InspectorSystemStatsCardProps> =
       );
       return +sum.toFixed(3);
     }
+    if (selectedSystem.primaryStar) {
+      const sum =
+        (selectedSystem.primaryStar.lumNum || 0) +
+        (selectedSystem.companionStars || []).reduce(
+          (acc, st) => acc + (typeof st.lumNum === 'number' ? st.lumNum : 0),
+          0
+        );
+      return +sum.toFixed(3);
+    }
     return selectedSystem.lumLsun;
   })();
 
@@ -190,7 +199,8 @@ export const InspectorSystemStatsCard: React.FC<InspectorSystemStatsCardProps> =
               <span className="text-signal">
                 {selectedSystem.isRemnant
                   ? selectedSystem.remnantType || 'Remnant'
-                  : selectedSystem.sysResult?.hierarchy?.stars?.[0]?.category ||
+                  : selectedSystem.primaryStar?.category ||
+                    selectedSystem.sysResult?.hierarchy?.stars?.[0]?.category ||
                     (isNonMainSequenceSystem(selectedSystem)
                       ? 'Non-Main Sequence'
                       : 'Main Sequence')}

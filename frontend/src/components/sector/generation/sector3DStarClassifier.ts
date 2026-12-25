@@ -197,10 +197,15 @@ export function isBlackHoleNode(system: SectorHexSystem): { isSMBH: boolean; isB
   const isSMBH = system.mass > 999999;
   if (isSMBH) return { isSMBH: true, isBH: false };
   const cls = system.primaryClass || '';
+  const pStar = system.primaryStar;
   const hasBHStar =
     system.remnantType === 'BH' ||
     cls.includes('BH') ||
     cls.toLowerCase().includes('black hole') ||
+    (pStar &&
+      ((pStar.category || '').toLowerCase().includes('black hole') ||
+        (pStar.spectralType || '').toLowerCase().includes('black hole') ||
+        (pStar.spectralType || '').includes('BH'))) ||
     Boolean(
       system.sysResult?.hierarchy?.stars?.some(
         (s) =>

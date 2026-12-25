@@ -307,6 +307,7 @@ type SectorHexSystem struct {
 	Coord               string               `json:"coord"`
 	PrimaryClass        string               `json:"primaryClass"`
 	PrimaryMass         float64              `json:"primaryMass"`
+	PrimaryStar         *StarNode            `json:"primaryStar,omitempty"`
 	SpectralCat         SpectralCategory     `json:"spectralCat"`
 	ColorHex            string               `json:"colorHex"`
 	GlowColor           string               `json:"glowColor"`
@@ -322,9 +323,11 @@ type SectorHexSystem struct {
 	CandidateHabitable  bool                 `json:"candidateHabitable"`
 	HabitableWorldCount int                  `json:"habitableWorldCount"`
 	HabitableTypes      []string             `json:"habitableTypes"`
+	BiosphereDisplay    string               `json:"biosphereDisplay,omitempty"`
+	IsNonMs             bool                 `json:"isNonMs,omitempty"`
 	IsGiantSystem       bool                 `json:"isGiantSystem"`
 	PlanetaryNebula     *PlanetaryNebulaData `json:"planetaryNebula"`
-	SysResult           *StarSystemResult    `json:"sysResult"`
+	SysResult           *StarSystemResult    `json:"sysResult,omitempty"`
 }
 
 // SectorHexCell mirrors SectorHexCell in sectorData.ts.
@@ -443,4 +446,5 @@ type SectorHexGridData struct {
 	HexInnerPoints     string            `json:"hexInnerPoints"`
 	HexVertices        []Point2D         `json:"hexVertices"`
 	Stats              SectorStats       `json:"stats"`
+	AutoEmpires        []SectorEmpire    `json:"autoEmpires,omitempty"`
 }

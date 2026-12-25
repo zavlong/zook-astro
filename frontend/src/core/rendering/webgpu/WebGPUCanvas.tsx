@@ -8,7 +8,7 @@
  * clean observatory-styled error boundary.
  */
 
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, type CanvasProps } from '@react-three/fiber';
 import * as THREE from 'three';
 import { createR3FWebGPUGLFactory } from './createWebGPURenderer';
@@ -76,6 +76,7 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
   toneMapping = THREE.ACESFilmicToneMapping,
   toneMappingExposure = 1.0,
   onBackendReady,
+  onCreated,
   errorFallback,
   children,
   ...canvasProps
@@ -84,6 +85,7 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
   const mountedRef = useRef(true);
   const onBackendReadyRef = useRef(onBackendReady);
   onBackendReadyRef.current = onBackendReady;
+  const [isReady, setIsReady] = useState(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -107,6 +109,9 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
       toneMappingExposure,
       isActive: () => mountedRef.current && mountGenRef.current >= gen,
       onBackendReady: (backend) => {
+        if (mountedRef.current && mountGenRef.current >= gen) {
+          setIsReady(true);
+        }
         onBackendReadyRef.current?.(backend);
       },
     });
@@ -122,9 +127,30 @@ export const WebGPUCanvas: React.FC<WebGPUCanvasProps> = ({
 
   return (
     <WebGPUErrorBoundary fallback={errorFallback}>
-      <Canvas {...canvasProps} dpr={dpr} gl={glFactory}>
-        {children}
-      </Canvas>
+      <div className="relative w-full h-full">
+        <Canvas
+          {...canvasProps}
+          dpr={dpr}
+          gl={glFactory}
+          onCreated={(state) => {
+            if (mountedRef.current) setIsReady(true);
+            onCreated?.(state);
+          }}
+        >
+          {children}
+        </Canvas>
+        {!isReady && (
+          <div
+            aria-live="polite"
+            className="pointer-events-none absolute inset-0 flex items-center justify-center bg-canvas/80 transition-opacity duration-300"
+          >
+            <div className="flex items-center gap-2.5 px-3.5 py-2 rounded-full zk-overlay-panel text-[11px] font-mono text-ink-2">
+              <span className="size-2 rounded-full bg-accent animate-pulse" />
+              <span>Initializing WebGPU Viewport…</span>
+            </div>
+          </div>
+        )}
+      </div>
     </WebGPUErrorBoundary>
   );
 };

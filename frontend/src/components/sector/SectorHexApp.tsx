@@ -1,7 +1,8 @@
 import React, { useState, useMemo } from 'react';
 import './sectorTours';
-import { SectorHexConfig } from '../../core/data/sectorData';
+import { SectorHexConfig, type SectorHexSystem } from '../../core/data/sectorData';
 import type { StarGenParams } from '../../core/data/starSystemData';
+import { stargenApi } from '../../core/api/stargenApi';
 import { universeCache } from '../../core/storage/universeCache';
 import { GenerationLoadingOverlay } from '../ui/GenerationLoadingOverlay';
 import { toast } from '../ui';
@@ -125,6 +126,57 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
     [st.gridData.systems, st.cachedSystemCount]
   );
 
+  const hydrateAndOpenEditor = (sys: SectorHexSystem) => {
+    const cached = sys.sysResult || universeCache.getCachedSystem(sys.id);
+    if (cached) {
+      st.setSystemToEdit({ ...sys, sysResult: cached });
+      st.setIsSystemEditorOpen(true);
+      return;
+    }
+    void stargenApi
+      .fetchSystemCached({
+        sysMass: sys.mass,
+        age: sys.age,
+        feh: sys.metallicity,
+        id: sys.id,
+        name: sys.name,
+        forcedMult: 'auto',
+      })
+      .then((res) => {
+        universeCache.cacheLoadedSystem(sys.id, res);
+        st.setSystemToEdit({ ...sys, sysResult: res });
+        st.setIsSystemEditorOpen(true);
+      })
+      .catch(() => toast({ tone: 'danger', title: `Failed to load ${sys.name}` }));
+  };
+
+  const hydrateAndOpenEmpireModal = (sys: SectorHexSystem) => {
+    const cached = sys.sysResult || universeCache.getCachedSystem(sys.id);
+    if (cached) {
+      st.setEmpireTargetSystem({ ...sys, sysResult: cached });
+      st.setIsEmpireModalOpen(true);
+      return;
+    }
+    void stargenApi
+      .fetchSystemCached({
+        sysMass: sys.mass,
+        age: sys.age,
+        feh: sys.metallicity,
+        id: sys.id,
+        name: sys.name,
+        forcedMult: 'auto',
+      })
+      .then((res) => {
+        universeCache.cacheLoadedSystem(sys.id, res);
+        st.setEmpireTargetSystem({ ...sys, sysResult: res });
+        st.setIsEmpireModalOpen(true);
+      })
+      .catch(() => {
+        st.setEmpireTargetSystem(sys);
+        st.setIsEmpireModalOpen(true);
+      });
+  };
+
   return (
     <div
       className={`w-full h-full relative overflow-hidden bg-canvas text-ink select-none ${
@@ -218,10 +270,7 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
         selectedCoord={st.selectedCoord}
         selectedSystem={st.selectedSystem}
         onPlaceNewSystem={st.handlePlaceNewSystem}
-        onOpenSystemEditor={(sys) => {
-          st.setSystemToEdit(sys);
-          st.setIsSystemEditorOpen(true);
-        }}
+        onOpenSystemEditor={hydrateAndOpenEditor}
         onDeleteSystem={st.handleDeleteSystem}
       />
 
@@ -361,15 +410,9 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
         activeEmpire={st.activeEmpire}
         systemTraitsMap={st.systemTraitsMap}
         onLaunchSystemGenerator={cam.handleLaunchSystemGenerator}
-        onOpenSystemEditor={(sys) => {
-          st.setSystemToEdit(sys);
-          st.setIsSystemEditorOpen(true);
-        }}
+        onOpenSystemEditor={hydrateAndOpenEditor}
         onDeleteSystem={st.handleDeleteSystem}
-        onOpenSpawnEmpireModal={(sys) => {
-          st.setEmpireTargetSystem(sys);
-          st.setIsEmpireModalOpen(true);
-        }}
+        onOpenSpawnEmpireModal={hydrateAndOpenEmpireModal}
         onClaimToggle={st.handleClaimToggle}
         onSelectSystem={(sys) => {
           st.setSelectedSystem(sys);
@@ -414,10 +457,10 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
         }}
       />
 
-      {st.isSystemEditorOpen && (st.systemToEdit || st.selectedSystem) && (
+      {st.isSystemEditorOpen && (st.systemToEdit || st.selectedSystem)?.sysResult && (
         <SystemEditorModal
           isOpen={st.isSystemEditorOpen}
-          systemResult={(st.systemToEdit || st.selectedSystem)!.sysResult}
+          systemResult={(st.systemToEdit || st.selectedSystem)!.sysResult!}
           sectorSystem={st.systemToEdit || st.selectedSystem}
           onSave={st.handleSaveEditedSystem}
           onClose={() => {

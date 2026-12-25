@@ -24,6 +24,8 @@ type generateSectorRequest struct {
 	HasNebula        *bool    `json:"hasNebula,omitempty"`
 	GalaxyColorHex   string   `json:"galaxyColorHex,omitempty"`
 	GalaxyOpacity    *float64 `json:"galaxyOpacity,omitempty"`
+	Compact          bool     `json:"compact,omitempty"`
+	IncludeEmpires   bool     `json:"includeEmpires,omitempty"`
 }
 
 func (req generateSectorRequest) toConfig() sector.SectorHexConfig {
@@ -190,6 +192,21 @@ func RegisterGenerateRoutes(mux *http.ServeMux) {
 			return
 		}
 		grid := sector.GenerateSectorHexGrid(cfg)
+		if req.IncludeEmpires {
+			grid.AutoEmpires = sector.AutoGenerateCivilizationsForSector(
+				grid.Systems,
+				grid.Hyperlanes,
+				cfg.Seed,
+				sector.AutoCivTerrestrialSpawnChance,
+				sector.AutoCivOceanSpawnChance,
+			)
+		}
+		if req.Compact {
+			grid.Cells = []sector.SectorHexCell{}
+			for i := range grid.Systems {
+				grid.Systems[i].SysResult = nil
+			}
+		}
 		writeJSON(w, http.StatusOK, grid)
 	})
 

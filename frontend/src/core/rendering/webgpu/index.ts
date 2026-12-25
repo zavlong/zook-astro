@@ -45,6 +45,7 @@ export {
   tslFbm2D,
   tslFbm2D5,
   tslFbm3D,
+  tslFbm3D3,
   tslSimplex3D,
   type TSLNode,
 } from './tslNoise';

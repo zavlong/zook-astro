@@ -5,6 +5,7 @@
  */
 
 import type { PlanetaryNebulaData, RealisticStarSystemResult } from './starSystemData';
+import type { SectorEmpire } from './empireData';
 import type { RealisticStarNode, SpectralCategory } from '../../types/astrophysics';
 
 export interface SectorHexSystem {
@@ -24,6 +25,7 @@ export interface SectorHexSystem {
   coord: string;
   primaryClass: string;
   primaryMass: number;
+  primaryStar?: RealisticStarNode;
   spectralCat: SpectralCategory;
   colorHex: string;
   glowColor: string;
@@ -39,9 +41,11 @@ export interface SectorHexSystem {
   candidateHabitable: boolean;
   habitableWorldCount?: number;
   habitableTypes?: string[];
+  biosphereDisplay?: string;
+  isNonMs?: boolean;
   isGiantSystem?: boolean;
   planetaryNebula?: PlanetaryNebulaData | null;
-  sysResult: RealisticStarSystemResult;
+  sysResult?: RealisticStarSystemResult | null;
 }
 
 export interface SectorHexCell {
@@ -150,6 +154,7 @@ export interface SectorHexGridData {
     habitableCount: number;
     nonMsCount: number;
   };
+  autoEmpires?: SectorEmpire[];
 }
 
 export const DEFAULT_SECTOR_CONFIG: SectorHexConfig = {

@@ -208,8 +208,8 @@ export function useLazyBodyTexture(params: {
           s.tmpToBody.dot(s.tmpCamDir) / Math.max(1e-6, dist) > 0.35;
         const tracked = s.isTracked;
 
-        const wantLo = tracked || (inView && diameterPx >= 24);
-        const dropLo = !tracked && (!inView || diameterPx < 16);
+        const wantLo = tracked || (inView && diameterPx >= 44);
+        const dropLo = !tracked && (!inView || diameterPx < 28);
         if (!s.hasLo && wantLo && !s.cancelLo) {
           s.cancelLo = scheduleOrreryTexture(
             planet,

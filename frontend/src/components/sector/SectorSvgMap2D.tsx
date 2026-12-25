@@ -25,7 +25,17 @@ function getStarScaledRadius(
 }
 
 function renderSystemStars(system: SectorHexSystem) {
-  const stars = system.sysResult.hierarchy.stars;
+  const fallbackPrimary: StarAssetDescriptor & { mass: number; radius?: number } = {
+    spectralType: system.primaryClass,
+    mass: system.primaryMass || system.mass || 1.0,
+    colorHex: system.colorHex,
+    Teff: system.teff,
+    category: system.remnantType || '',
+  };
+  const stars =
+    system.sysResult?.hierarchy?.stars && system.sysResult.hierarchy.stars.length > 0
+      ? system.sysResult.hierarchy.stars
+      : [system.primaryStar || fallbackPrimary, ...(system.companionStars || [])];
   const n = stars.length;
 
   const renderStarNode = (cx: number, cy: number, r: number, glowR: number, isBH: boolean, st: StarAssetDescriptor, key: string) => {

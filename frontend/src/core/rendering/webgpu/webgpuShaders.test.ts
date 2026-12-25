@@ -36,6 +36,7 @@ import {
   createTSLColonyBadgeMaterial,
   createTSLHyperlaneMaterial,
   createTSLGlowSpriteMaterial,
+  createTSLZoneRingMaterial,
 } from './index';
 
 function makeDummyDataTexture(): THREE.DataTexture {
@@ -275,5 +276,60 @@ describe('TSL Black Hole, Nebula, Jets, Station, SkyDome & Sector Materials', ()
     badge.dispose();
     lane.dispose();
     glow.dispose();
+  });
+
+  it('shares identical compiled WGSL pipeline cache keys across material instances', () => {
+    const texA = makeDummyDataTexture();
+    const texB = makeDummyDataTexture();
+
+    const p1 = createTSLOrreryPlanetMaterial({
+      albedoMap: texA, dataMap: texA, baseColorHex: '#ff6633', secondColorHex: '#221100', hasLava: true, seed: 1,
+    });
+    const p2 = createTSLOrreryPlanetMaterial({
+      albedoMap: texB, dataMap: texB, baseColorHex: '#3399ff', secondColorHex: '#115522', hasOcean: true, seed: 99,
+    });
+    expect(p1.material.customProgramCacheKey()).toBe(p2.material.customProgramCacheKey());
+
+    const a1 = createTSLPlanetAtmosphereMaterial('#38bdf8', 0.4);
+    const a2 = createTSLPlanetAtmosphereMaterial('#f59e0b', 0.9);
+    expect(a1.material.customProgramCacheKey()).toBe(a2.material.customProgramCacheKey());
+
+    const r1 = createTSLPlanetRingMaterial('#cbd5e1', 0.5, 1.3, 2.1);
+    const r2 = createTSLPlanetRingMaterial('#f5d0a9', 0.8, 1.5, 2.8);
+    expect(r1.material.customProgramCacheKey()).toBe(r2.material.customProgramCacheKey());
+
+    const s1 = createTSLOrreryStarMaterial('#ff8844');
+    const s2 = createTSLOrreryStarMaterial('#88ccff');
+    expect(s1.material.customProgramCacheKey()).toBe(s2.material.customProgramCacheKey());
+
+    const c1 = createTSLStarCoronaMaterial('#ff8844', 0.5);
+    const c2 = createTSLStarCoronaMaterial('#88ccff', 1.2);
+    expect(c1.material.customProgramCacheKey()).toBe(c2.material.customProgramCacheKey());
+
+    const z1 = createTSLZoneRingMaterial({ colorHex: '#10b981', innerRadius: 10, outerRadius: 20 });
+    const z2 = createTSLZoneRingMaterial({ colorHex: '#3b82f6', innerRadius: 22, outerRadius: 48 });
+    expect(z1.material.customProgramCacheKey()).toBe(z2.material.customProgramCacheKey());
+
+    const st1 = createTSLStationMaterialSet({
+      empireColorHex: '#f5b84c', hullBaseHex: '#cbd5e1', ringBaseHex: '#e2e8f0', windowDensity: 0.4, conduitGlow: 0.2, fresnelBoost: 0.1,
+    });
+    const st2 = createTSLStationMaterialSet({
+      empireColorHex: '#38bdf8', hullBaseHex: '#94a3b8', ringBaseHex: '#cbd5e1', windowDensity: 0.8, conduitGlow: 0.7, fresnelBoost: 0.5,
+    });
+    expect(st1.hullMat.customProgramCacheKey()).toBe(st2.hullMat.customProgramCacheKey());
+    expect(st1.ringHullMat.customProgramCacheKey()).toBe(st2.ringHullMat.customProgramCacheKey());
+    expect(st1.solarMat.customProgramCacheKey()).toBe(st2.solarMat.customProgramCacheKey());
+    expect(st1.trussMat.customProgramCacheKey()).toBe(st2.trussMat.customProgramCacheKey());
+    expect(st1.biodomeMat.customProgramCacheKey()).toBe(st2.biodomeMat.customProgramCacheKey());
+    expect(st1.auraMat.customProgramCacheKey()).toBe(st2.auraMat.customProgramCacheKey());
+
+    p1.dispose(); p2.dispose();
+    a1.dispose(); a2.dispose();
+    r1.dispose(); r2.dispose();
+    s1.dispose(); s2.dispose();
+    c1.dispose(); c2.dispose();
+    z1.dispose(); z2.dispose();
+    st1.dispose(); st2.dispose();
+    texA.dispose(); texB.dispose();
   });
 });

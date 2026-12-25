@@ -128,7 +128,7 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
     byId.set(sys.id, node);
 
     const hStars = sys.sysResult?.hierarchy?.stars || [];
-    const pStar = hStars[0];
+    const pStar = hStars[0] || sys.primaryStar;
     const pCls = classifyStarVisual(
       pStar?.spectralType || sys.primaryClass,
       pStar?.category || '',

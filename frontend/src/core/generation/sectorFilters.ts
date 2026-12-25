@@ -7,8 +7,9 @@ import type { SectorHexSystem } from '../data/sectorData';
  * supergiants I/Ia/Ib, subgiants IV, subdwarfs VI, white dwarfs, neutron stars, black holes, SMBH).
  */
 export function isNonMainSequenceSystem(system: SectorHexSystem): boolean {
+  if (typeof system.isNonMs === 'boolean') return system.isNonMs;
   if (system.isRemnant) return true;
-  const primary = system.sysResult?.hierarchy?.stars?.[0];
+  const primary = system.primaryStar || system.sysResult?.hierarchy?.stars?.[0];
   if (!primary) return false;
   if (primary.category && primary.category !== 'Main Sequence') return true;
 
