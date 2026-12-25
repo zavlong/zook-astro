@@ -22,6 +22,10 @@ import {
   generatePlanetarySurfaceModel,
 } from '../surface/surfaceGenMath';
 import { sampleCityLightValue } from './cityLightsTextureGen';
+import type {
+  OrreryTextureWorkerInMessage,
+  OrreryTextureWorkerOutMessage,
+} from './orreryPlanetTextureWorker';
 
 export interface OrreryBodyTexturePack {
   albedoMap: THREE.DataTexture;
@@ -303,6 +307,39 @@ export function getOrCreateOrreryBodyTexturePack(
   return pack;
 }
 
+function wrapBakedBuffers(
+  albedoBuf: Uint8Array,
+  dataBuf: Uint8Array,
+  width: number,
+  height: number,
+  hasBump: boolean,
+  highRes: boolean
+): OrreryBodyTexturePack {
+  // Mark baked albedo bytes as SRGBColorSpace so MeshBasicNodeMaterial + WebGPURenderer
+  // sample in linear working space before ACES Filmic tone mapping and sRGB output encoding.
+  const albedoMap = new THREE.DataTexture(albedoBuf, width, height, THREE.RGBAFormat);
+  albedoMap.colorSpace = THREE.SRGBColorSpace;
+  albedoMap.flipY = true;
+  albedoMap.wrapS = THREE.RepeatWrapping;
+  albedoMap.wrapT = THREE.ClampToEdgeWrapping;
+  albedoMap.magFilter = THREE.LinearFilter;
+  albedoMap.minFilter = THREE.LinearMipmapLinearFilter;
+  albedoMap.generateMipmaps = true;
+  albedoMap.anisotropy = 4;
+  albedoMap.needsUpdate = true;
+
+  const dataMap = new THREE.DataTexture(dataBuf, width, height, THREE.RGBAFormat);
+  dataMap.colorSpace = THREE.NoColorSpace;
+  dataMap.flipY = true;
+  dataMap.wrapS = THREE.RepeatWrapping;
+  dataMap.wrapT = THREE.ClampToEdgeWrapping;
+  dataMap.magFilter = THREE.LinearFilter;
+  dataMap.minFilter = THREE.LinearFilter;
+  dataMap.needsUpdate = true;
+
+  return { albedoMap, dataMap, hasBump, width, height, isHighRes: highRes };
+}
+
 interface OrreryTextureJob {
   key: string;
   planet: RealisticPlanetBody;
@@ -316,9 +353,80 @@ interface OrreryTextureJob {
 
 const bakeQueue: OrreryTextureJob[] = [];
 let bakeTimer: ReturnType<typeof setTimeout> | null = null;
+let textureWorker: Worker | null = null;
+let nextTexReqId = 1;
+let activeWorkerJob: { requestId: number; job: OrreryTextureJob } | null = null;
+
+function scheduleNextDrain(delayMs = 16): void {
+  if (bakeQueue.length === 0 || bakeTimer !== null || activeWorkerJob !== null) return;
+  bakeTimer = setTimeout(drainBakeQueue, delayMs);
+}
+
+function finalizeJob(job: OrreryTextureJob, pack: OrreryBodyTexturePack): void {
+  evictOldestIfNeeded();
+  textureCache.set(job.key, pack);
+  const cbs = Array.from(job.callbacks);
+  job.callbacks.clear();
+  for (const cb of cbs) cb(pack);
+}
+
+function getTextureWorker(): Worker | null {
+  if (typeof Worker === 'undefined') return null;
+  if (!textureWorker) {
+    textureWorker = new Worker(new URL('./orreryPlanetTextureWorker.ts', import.meta.url), {
+      type: 'module',
+    });
+    textureWorker.onmessage = (ev: MessageEvent<OrreryTextureWorkerOutMessage>) => {
+      const msg = ev.data;
+      const inflight = activeWorkerJob;
+      if (!inflight || inflight.requestId !== msg.requestId) return;
+      activeWorkerJob = null;
+      if (msg.type === 'ok') {
+        const pack = wrapBakedBuffers(
+          msg.albedoBuf,
+          msg.dataBuf,
+          msg.width,
+          msg.height,
+          msg.hasBump,
+          msg.highRes
+        );
+        finalizeJob(inflight.job, pack);
+      } else {
+        const pack = getOrCreateOrreryBodyTexturePack(
+          inflight.job.planet,
+          inflight.job.moon,
+          inflight.job.zone,
+          inflight.job.stars,
+          inflight.job.highRes
+        );
+        finalizeJob(inflight.job, pack);
+      }
+      scheduleNextDrain(8);
+    };
+    textureWorker.onerror = () => {
+      const inflight = activeWorkerJob;
+      activeWorkerJob = null;
+      textureWorker?.terminate();
+      textureWorker = null;
+      if (inflight) {
+        const pack = getOrCreateOrreryBodyTexturePack(
+          inflight.job.planet,
+          inflight.job.moon,
+          inflight.job.zone,
+          inflight.job.stars,
+          inflight.job.highRes
+        );
+        finalizeJob(inflight.job, pack);
+      }
+      scheduleNextDrain(50);
+    };
+  }
+  return textureWorker;
+}
 
 function drainBakeQueue(): void {
   bakeTimer = null;
+  if (activeWorkerJob !== null) return;
   for (let i = bakeQueue.length - 1; i >= 0; i--) {
     if (bakeQueue[i].callbacks.size === 0) {
       bakeQueue.splice(i, 1);
@@ -334,6 +442,22 @@ function drainBakeQueue(): void {
   }
 
   const [job] = bakeQueue.splice(bestIdx, 1);
+  const worker = getTextureWorker();
+  if (worker) {
+    const requestId = nextTexReqId++;
+    activeWorkerJob = { requestId, job };
+    const msg: OrreryTextureWorkerInMessage = {
+      requestId,
+      planet: job.planet,
+      moon: job.moon,
+      zone: job.zone,
+      stars: job.stars,
+      highRes: job.highRes,
+    };
+    worker.postMessage(msg);
+    return;
+  }
+
   const pack = getOrCreateOrreryBodyTexturePack(
     job.planet,
     job.moon,
@@ -341,22 +465,8 @@ function drainBakeQueue(): void {
     job.stars,
     job.highRes
   );
-  const cbs = Array.from(job.callbacks);
-  job.callbacks.clear();
-  for (const cb of cbs) {
-    cb(pack);
-  }
-
-  if (bakeQueue.length > 0) {
-    const win = typeof window !== 'undefined' ? (window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }) : null;
-    if (win?.requestIdleCallback) {
-      bakeTimer = setTimeout(() => {
-        win.requestIdleCallback(() => drainBakeQueue(), { timeout: 250 });
-      }, 80);
-    } else {
-      bakeTimer = setTimeout(drainBakeQueue, 80);
-    }
-  }
+  finalizeJob(job, pack);
+  scheduleNextDrain(80);
 }
 
 /**
@@ -397,9 +507,7 @@ export function scheduleOrreryTexture(
     bakeQueue.push(job);
   }
 
-  if (bakeTimer === null) {
-    bakeTimer = setTimeout(drainBakeQueue, 450);
-  }
+  scheduleNextDrain(16);
 
   const activeJob = job;
   return () => {

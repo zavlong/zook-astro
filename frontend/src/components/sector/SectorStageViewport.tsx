@@ -107,7 +107,7 @@ export const SectorStageViewport: React.FC<SectorStageViewportProps> = ({
         viewMode === '2d' ? (isDragging ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-default'
       }`}
     >
-      {viewMode === '3d' && sector3DData ? (
+      {viewMode === '3d' && sector3DData && sector3DData.systems3D.length > 0 ? (
         <SectorScene3D
           gridData={gridData}
           sceneData={sector3DData}

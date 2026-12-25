@@ -25,7 +25,7 @@ import { useGalaxyCamera2D } from './useGalaxyCamera2D';
 import { useGalaxyActions } from './useGalaxyActions';
 
 interface GalaxyGenAppProps {
-  onSelectSector: (sector: GalaxySectorHex) => void;
+  onSelectSector: (sector: GalaxySectorHex, adjacentSectors?: GalaxySectorHex[]) => void;
   onOpenAsSector?: (sectorConfig: Partial<SectorHexConfig>) => void;
   onLaunchStarGen?: (params: StarGenParams, coord?: string) => void;
   galaxyMode?: 'sectors' | 'compact';

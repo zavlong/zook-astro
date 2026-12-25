@@ -16,8 +16,23 @@ func Generate(params StarGenParams) StarSystemResult {
 	return GenerateWithRNG(params, nil)
 }
 
+// GenerateStarsOnly executes Steps 1–2 (hierarchy, stellar parameters, and planetary nebula)
+// without synthesizing planetary zones, enabling <100ms Stage 1 sector loading.
+func GenerateStarsOnly(params StarGenParams) StarSystemResult {
+	return GenerateStarsOnlyWithRNG(params, nil)
+}
+
+// GenerateStarsOnlyWithRNG runs the fast stars-only path with an optional caller-supplied PRNG.
+func GenerateStarsOnlyWithRNG(params StarGenParams, rng *PRNG) StarSystemResult {
+	return generateInternal(params, rng, false)
+}
+
 // GenerateWithRNG executes Steps 1–6 with an optional caller-supplied PRNG.
 func GenerateWithRNG(params StarGenParams, rng *PRNG) StarSystemResult {
+	return generateInternal(params, rng, true)
+}
+
+func generateInternal(params StarGenParams, rng *PRNG, includeZones bool) StarSystemResult {
 	var seedUsed *int64
 	if rng == nil && (params.Seed != nil || params.ID != "") {
 		var seed int64
@@ -49,16 +64,19 @@ func GenerateWithRNG(params StarGenParams, rng *PRNG) StarSystemResult {
 		h = BuildHierarchy(params.SysMass, params.Age, params.FeH, nStars, rng)
 	}
 
-	pZones := make([]PlanetaryZone, 0, len(h.Zones))
-	for i := range h.Zones {
-		gz := GenerateZoneSystem(h.Zones[i], rng)
-		for bIdx := range gz.Bodies {
-			if gz.Bodies[bIdx].Kind == "planet" && gz.Bodies[bIdx].Planet != nil {
-				zi := i
-				gz.Bodies[bIdx].Planet.ZoneIdx = &zi
+	pZones := []PlanetaryZone{}
+	if includeZones {
+		pZones = make([]PlanetaryZone, 0, len(h.Zones))
+		for i := range h.Zones {
+			gz := GenerateZoneSystem(h.Zones[i], rng)
+			for bIdx := range gz.Bodies {
+				if gz.Bodies[bIdx].Kind == "planet" && gz.Bodies[bIdx].Planet != nil {
+					zi := i
+					gz.Bodies[bIdx].Planet.ZoneIdx = &zi
+				}
 			}
+			pZones = append(pZones, gz)
 		}
-		pZones = append(pZones, gz)
 	}
 
 	var pnSeed string

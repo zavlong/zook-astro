@@ -155,6 +155,7 @@ export interface SectorHexGridData {
     nonMsCount: number;
   };
   autoEmpires?: SectorEmpire[];
+  isFastSkeleton?: boolean;
 }
 
 export const DEFAULT_SECTOR_CONFIG: SectorHexConfig = {

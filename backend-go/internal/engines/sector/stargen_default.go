@@ -11,6 +11,7 @@ import (
 var (
 	defaultStarGenMu sync.RWMutex
 	defaultStarGenFn StarGenFunc = DefaultStarGen
+	fastStarGenFn    StarGenFunc = DefaultStarGen
 )
 
 // RegisterDefaultStarGen installs an authoritative StarGen implementation
@@ -30,6 +31,25 @@ func GetDefaultStarGen() StarGenFunc {
 	defaultStarGenMu.RLock()
 	defer defaultStarGenMu.RUnlock()
 	return defaultStarGenFn
+}
+
+// RegisterFastStarGen installs a stars-only StarGen implementation used by
+// Stage 1 fast sector generation (skips planet/moon synthesis).
+func RegisterFastStarGen(fn StarGenFunc) {
+	defaultStarGenMu.Lock()
+	defer defaultStarGenMu.Unlock()
+	if fn == nil {
+		fastStarGenFn = DefaultStarGen
+		return
+	}
+	fastStarGenFn = fn
+}
+
+// GetFastStarGen returns the currently registered fast stars-only StarGenFunc.
+func GetFastStarGen() StarGenFunc {
+	defaultStarGenMu.RLock()
+	defer defaultStarGenMu.RUnlock()
+	return fastStarGenFn
 }
 
 func starColorHex(T float64, bd string) string {

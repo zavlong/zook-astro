@@ -25,6 +25,7 @@ type generateSectorRequest struct {
 	GalaxyColorHex   string   `json:"galaxyColorHex,omitempty"`
 	GalaxyOpacity    *float64 `json:"galaxyOpacity,omitempty"`
 	Compact          bool     `json:"compact,omitempty"`
+	Fast             bool     `json:"fast,omitempty"`
 	IncludeEmpires   bool     `json:"includeEmpires,omitempty"`
 }
 
@@ -191,17 +192,22 @@ func RegisterGenerateRoutes(mux *http.ServeMux) {
 			writeErr(w, http.StatusBadRequest, "invalid_config", msg)
 			return
 		}
-		grid := sector.GenerateSectorHexGrid(cfg)
-		if req.IncludeEmpires {
-			grid.AutoEmpires = sector.AutoGenerateCivilizationsForSector(
-				grid.Systems,
-				grid.Hyperlanes,
-				cfg.Seed,
-				sector.AutoCivTerrestrialSpawnChance,
-				sector.AutoCivOceanSpawnChance,
-			)
+		var grid sector.SectorHexGridData
+		if req.Fast {
+			grid = sector.GenerateSectorHexGridFast(cfg)
+		} else {
+			grid = sector.GenerateSectorHexGrid(cfg)
+			if req.IncludeEmpires {
+				grid.AutoEmpires = sector.AutoGenerateCivilizationsForSector(
+					grid.Systems,
+					grid.Hyperlanes,
+					cfg.Seed,
+					sector.AutoCivTerrestrialSpawnChance,
+					sector.AutoCivOceanSpawnChance,
+				)
+			}
 		}
-		if req.Compact {
+		if req.Compact || req.Fast {
 			grid.Cells = []sector.SectorHexCell{}
 			for i := range grid.Systems {
 				grid.Systems[i].SysResult = nil

@@ -30,11 +30,11 @@ import {
   type PresenceEntry,
   type RealtimeConnectionState,
 } from '../../core/api/realtimeClient';
-import type { GalaxyGridData } from '../../core/data/galaxyData';
+import type { GalaxyGridData, GalaxySectorHex } from '../../core/data/galaxyData';
 import { universeCache } from '../../core/storage/universeCache';
 import { toast } from '../ui';
 import { getBiosphereDisplay } from './panels/SectorSystemInspector';
-import { resolveAdjacentSectors } from './generation/adjacentSectorsGen';
+import { getAdjacentHexCoords, resolveAdjacentSectors } from './generation/adjacentSectorsGen';
 import { useSectorEditActions } from './useSectorEditActions';
 
 function doesCachedSectorMatchConfig(cached: SectorHexGridData, cfg: SectorHexConfig): boolean {
@@ -46,7 +46,10 @@ function doesCachedSectorMatchConfig(cached: SectorHexGridData, cfg: SectorHexCo
   return true;
 }
 
-export function useSectorHexState(initialConfig?: Partial<SectorHexConfig> | null) {
+export function useSectorHexState(
+  initialConfig?: Partial<SectorHexConfig> | null,
+  initialAdjacentGalaxySectors?: GalaxySectorHex[] | null
+) {
   const [config, setConfig] = useState<SectorHexConfig>(() => {
     if (initialConfig && Object.keys(initialConfig).length > 0) {
       return { ...DEFAULT_SECTOR_CONFIG, ...initialConfig };
@@ -77,6 +80,7 @@ export function useSectorHexState(initialConfig?: Partial<SectorHexConfig> | nul
   const [isGeneratingSector, setIsGeneratingSector] = useState(() =>
     !universeCache.hasCachedSector(universeCache.getSectorCacheKey(config.seed, config.coord))
   );
+  const [isEnrichingSector, setIsEnrichingSector] = useState(false);
   const [cachedSystemCount, setCachedSystemCount] = useState(() =>
     universeCache.getLoadedSystemCount()
   );
@@ -125,14 +129,32 @@ export function useSectorHexState(initialConfig?: Partial<SectorHexConfig> | nul
 
   useEffect(() => {
     const cached = universeCache.getCachedSector(sectorCacheKey);
-    if (cached && doesCachedSectorMatchConfig(cached, config)) {
+    if (cached && doesCachedSectorMatchConfig(cached, config) && !cached.isFastSkeleton) {
       setIsFromCache(true);
       setGridData(cached);
       setIsGeneratingSector(false);
+      setIsEnrichingSector(false);
       return;
     }
     let cancelled = false;
     setIsGeneratingSector(true);
+    setIsEnrichingSector(false);
+
+    // Stage 1: fast eager skeleton (stars, spectral types, colors, hyperlanes — skips planets/moons).
+    const fastPromise = sectorsApi
+      .fetchSectorFastCached(config)
+      .then((fastGrid) => {
+        if (cancelled) return;
+        setIsFromCache(false);
+        setGridData((prev) => (!prev.isFastSkeleton && prev.systems.length > 0 && doesCachedSectorMatchConfig(prev, config) && prev.config.seed === config.seed ? prev : fastGrid));
+        setIsGeneratingSector(false);
+      })
+      .catch(() => {
+        // Stage 2 below will still clear loading state if fast path fails.
+      });
+
+    // Stage 2: background enrichment (full planet/moon stats, habitability, biospheres, empires).
+    setIsEnrichingSector(true);
     sectorsApi
       .fetchSectorCached(config)
       .then((fresh) => {
@@ -141,11 +163,19 @@ export function useSectorHexState(initialConfig?: Partial<SectorHexConfig> | nul
         setIsFromCache(false);
         setGridData(fresh);
         setIsGeneratingSector(false);
+        setIsEnrichingSector(false);
         setCachedSystemCount((c) => c + 1);
       })
       .catch(() => {
-        if (!cancelled) setIsGeneratingSector(false);
+        if (cancelled) return;
+        void fastPromise.finally(() => {
+          if (!cancelled) {
+            setIsGeneratingSector(false);
+            setIsEnrichingSector(false);
+          }
+        });
       });
+
     return () => {
       cancelled = true;
     };
@@ -253,24 +283,54 @@ export function useSectorHexState(initialConfig?: Partial<SectorHexConfig> | nul
   const matchingStarsCount = matchedSystemIds ? matchedSystemIds.size : gridData.systems.length;
 
   const activeGalCfg = useMemo(() => universeCache.getActiveGalaxyConfig(), [config.coord, config.seed]);
-  const [activeGalaxyData, setActiveGalaxyData] = useState<GalaxyGridData>(() => ({
-    config: activeGalCfg,
-    sectors: [],
-    stats: {
-      totalSectors: activeGalCfg.columns * activeGalCfg.rows,
-      activeSectors: 0,
-      avgDensity: 0,
-      avgAge: 0,
-      avgMetallicity: 0,
-      totalEstimatedStars: 0,
-      nebulaCount: 0,
-    },
-  }));
+  const [neighborGalaxySectors, setNeighborGalaxySectors] = useState<GalaxySectorHex[]>(() =>
+    initialAdjacentGalaxySectors && initialAdjacentGalaxySectors.length > 0 ? initialAdjacentGalaxySectors : []
+  );
   useEffect(() => {
+    if (initialAdjacentGalaxySectors && initialAdjacentGalaxySectors.length > 0) {
+      setNeighborGalaxySectors(initialAdjacentGalaxySectors);
+    }
+  }, [initialAdjacentGalaxySectors]);
+
+  useEffect(() => {
+    const coord = config.coord && /^\d{4}$/.test(config.coord.trim()) ? config.coord.trim() : '2525';
+    const col = parseInt(coord.slice(0, 2), 10);
+    const row = parseInt(coord.slice(2, 4), 10);
+    const expectedCoords = getAdjacentHexCoords(col, row, activeGalCfg.columns, activeGalCfg.rows).map(
+      (a) => `${String(a.col).padStart(2, '0')}${String(a.row).padStart(2, '0')}`
+    );
+    const haveSet = new Set(neighborGalaxySectors.map((s) => s.coord));
+    if (expectedCoords.length > 0 && expectedCoords.every((c) => haveSet.has(c))) {
+      return;
+    }
     let cancelled = false;
-    galaxiesApi.fetchGalaxyCached(activeGalCfg).then((res) => { if (!cancelled) setActiveGalaxyData(res); }).catch(() => {});
-    return () => { cancelled = true; };
-  }, [activeGalCfg]);
+    galaxiesApi
+      .fetchAdjacentSectorsCached(activeGalCfg, coord)
+      .then((sectors) => {
+        if (!cancelled && sectors.length > 0) setNeighborGalaxySectors(sectors);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeGalCfg, config.coord]);
+
+  const activeGalaxyData = useMemo<GalaxyGridData>(
+    () => ({
+      config: activeGalCfg,
+      sectors: neighborGalaxySectors,
+      stats: {
+        totalSectors: activeGalCfg.columns * activeGalCfg.rows,
+        activeSectors: neighborGalaxySectors.length,
+        avgDensity: 0,
+        avgAge: 0,
+        avgMetallicity: 0,
+        totalEstimatedStars: 0,
+        nebulaCount: 0,
+      },
+    }),
+    [activeGalCfg, neighborGalaxySectors]
+  );
 
   const adjacentSectors = useMemo(
     () => resolveAdjacentSectors(config.coord, activeGalaxyData, (c, s) => universeCache.getCachedSectorByCoord(c, s)),
@@ -287,7 +347,7 @@ export function useSectorHexState(initialConfig?: Partial<SectorHexConfig> | nul
   const activeEmpireKey = `${config.seed}_${config.columns}x${config.rows}`;
 
   useEffect(() => {
-    if (isGeneratingSector || gridData.config.seed !== config.seed || gridData.config.columns !== config.columns || gridData.config.rows !== config.rows) {
+    if (isGeneratingSector || gridData.isFastSkeleton || gridData.config.seed !== config.seed || gridData.config.columns !== config.columns || gridData.config.rows !== config.rows) {
       return;
     }
     const loaded = loadEmpiresForSector(config.seed, config.columns, config.rows);
@@ -435,7 +495,7 @@ export function useSectorHexState(initialConfig?: Partial<SectorHexConfig> | nul
   });
 
   return {
-    config, setConfig, gridData, setGridData, sectorCacheKey, isFromCache, setIsFromCache, isGeneratingSector,
+    config, setConfig, gridData, setGridData, sectorCacheKey, isFromCache, setIsFromCache, isGeneratingSector, isEnrichingSector,
     cachedSystemCount, setCachedSystemCount, selectedCoord, setSelectedCoord, selectedSystem, setSelectedSystem,
     hoveredSystem, setHoveredSystem, activeFilterCats, setActiveFilterCats, lifeFilterLogic, setLifeFilterLogic,
     massBracket, setMassBracket, customMinMass, setCustomMinMass, customMaxMass, setCustomMaxMass, showMassMenu, setShowMassMenu,

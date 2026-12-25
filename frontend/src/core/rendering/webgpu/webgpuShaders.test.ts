@@ -345,5 +345,31 @@ describe('TSL Black Hole, Nebula, Jets, Station, SkyDome & Sector Materials', ()
     z1.dispose(); z2.dispose();
     st1.dispose(); st2.dispose();
     texA.dispose(); texB.dispose();
+
+    const g1 = createTSLGasCloudMaterial(0.28);
+    const g2 = createTSLGasCloudMaterial(0.11);
+    expect(g1.material.customProgramCacheKey()).toBe(g2.material.customProgramCacheKey());
+    const d1 = createTSLDustCloudMaterial(0.26);
+    const d2 = createTSLDustCloudMaterial(0.09);
+    expect(d1.material.customProgramCacheKey()).toBe(d2.material.customProgramCacheKey());
+    const b1 = createTSLEmpireBubbleMaterial({ baseFill: 0.13, rimStrength: 0.58 });
+    const b2 = createTSLEmpireBubbleMaterial({ baseFill: 0.04, rimStrength: 0.48 });
+    expect(b1.material.customProgramCacheKey()).toBe(b2.material.customProgramCacheKey());
+    const ret1 = createTSLReticleSphereMaterial('#e3a849');
+    const ret2 = createTSLReticleSphereMaterial('#8db7dc');
+    expect(ret1.material.customProgramCacheKey()).toBe(ret2.material.customProgramCacheKey());
+    const hl1 = createTSLHyperlaneMaterial({ opacity: 0.34, pulseStrength: 0.0 });
+    const hl2 = createTSLHyperlaneMaterial({ opacity: 0.95, pulseStrength: 0.4 });
+    expect(hl1.material.customProgramCacheKey()).toBe(hl2.material.customProgramCacheKey());
+    const gl1 = createTSLGlowSpriteMaterial({ colorHex: '#fbbf24', opacity: 0.3 });
+    const gl2 = createTSLGlowSpriteMaterial({ colorHex: '#38bdf8', opacity: 0.8 });
+    expect(gl1.material.customProgramCacheKey()).toBe(gl2.material.customProgramCacheKey());
+
+    g1.dispose(); g2.dispose();
+    d1.dispose(); d2.dispose();
+    b1.dispose(); b2.dispose();
+    ret1.dispose(); ret2.dispose();
+    hl1.dispose(); hl2.dispose();
+    gl1.dispose(); gl2.dispose();
   });
 });

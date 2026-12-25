@@ -94,6 +94,7 @@ export const App: React.FC = () => {
   const [architectInitialSystem, setArchitectInitialSystem] = useState<ArchitectSystem | null>(null);
   const [starGenInitialParams, setStarGenInitialParams] = useState<StarGenParams | null>(null);
   const [sectorInitialConfig, setSectorInitialConfig] = useState<Partial<SectorHexConfig> | null>(null);
+  const [sectorInitialNeighbors, setSectorInitialNeighbors] = useState<GalaxySectorHex[] | null>(null);
 
   const [lastGalaxySector, setLastGalaxySector] = useState<GalaxySectorHex | null>(null);
   const [returnToGalaxyTransition, setReturnToGalaxyTransition] = useState<boolean>(false);
@@ -116,7 +117,7 @@ export const App: React.FC = () => {
     runViewTransition(() => setActiveApp('stargen-lab'));
   };
 
-  const handleSelectGalaxySector = (sector: GalaxySectorHex) => {
+  const handleSelectGalaxySector = (sector: GalaxySectorHex, adjacentSectors?: GalaxySectorHex[]) => {
     const safeAgeRange = Number.isFinite(sector.ageRange) ? sector.ageRange : 4.0;
     const safeDensity = Number.isFinite(sector.density) ? sector.density : 0.5;
     const safeMeanAge = Number.isFinite(sector.meanAge) ? sector.meanAge : 4.8;
@@ -125,6 +126,7 @@ export const App: React.FC = () => {
 
     setLastGalaxySector(sector);
     setReturnToGalaxyTransition(false);
+    setSectorInitialNeighbors(adjacentSectors && adjacentSectors.length > 0 ? adjacentSectors : null);
     setSectorInitialConfig({
       seed: sector.seed,
       name: sector.name,
@@ -150,6 +152,7 @@ export const App: React.FC = () => {
 
   const handleOpenSectorConfig = (sectorConfig: Partial<SectorHexConfig>) => {
     setReturnToGalaxyTransition(false);
+    setSectorInitialNeighbors(null);
     setSectorInitialConfig(sectorConfig);
     runViewTransition(() => setActiveApp('sector-hex'));
   };
@@ -324,6 +327,7 @@ export const App: React.FC = () => {
             <main className={VIEW}>
               <SectorHexApp
                 initialConfig={sectorInitialConfig}
+                initialAdjacentGalaxySectors={sectorInitialNeighbors}
                 initialSelectedCoord={lastSectorSystemCoord}
                 returnTransition={returnToSectorTransition}
                 onBackToGalaxy={handleBackToGalaxy}

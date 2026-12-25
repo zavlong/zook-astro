@@ -2,6 +2,7 @@ import React, { useState, useMemo, useRef, useCallback, useEffect } from 'react'
 import type { GalaxyConfig, GalaxyGridData, GalaxySectorHex } from '../../core/data/galaxyData';
 import { getHexGridOverlayUrl } from '../../core/rendering/hexGridOverlayRenderer';
 import { generateBlurredGalaxyBackground } from '../../core/rendering/galaxyBackdropRenderer';
+import { getAdjacentHexCoords } from '../sector/generation/adjacentSectorsGen';
 
 export interface UseGalaxyCamera2DOptions {
   config: GalaxyConfig;
@@ -14,7 +15,7 @@ export interface UseGalaxyCamera2DOptions {
   returnTransition?: boolean;
   bgImageUrl: string | null;
   customSectorNames: Record<string, string>;
-  onSelectSector: (sector: GalaxySectorHex) => void;
+  onSelectSector: (sector: GalaxySectorHex, adjacentSectors?: GalaxySectorHex[]) => void;
 }
 
 export function useGalaxyCamera2D({
@@ -217,11 +218,18 @@ export function useGalaxyCamera2D({
       if (isEnteringSector) return;
       const customName = customSectorNames[sector.coord] || sector.name;
       const payload = { ...sector, name: customName };
+      const adjCoords = getAdjacentHexCoords(sector.col, sector.row, config.columns, config.rows);
+      const adjacentSectors: GalaxySectorHex[] = [];
+      for (const a of adjCoords) {
+        const key = `${String(a.col).padStart(2, '0')}${String(a.row).padStart(2, '0')}`;
+        const match = sectorByCoordMap.get(key);
+        if (match) adjacentSectors.push(match);
+      }
       const reduced =
         typeof window !== 'undefined' &&
         window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       if (reduced) {
-        onSelectSector(payload);
+        onSelectSector(payload, adjacentSectors);
         return;
       }
       setIsEnteringSector(true);
@@ -235,9 +243,9 @@ export function useGalaxyCamera2D({
         setPan({ x: clientWidth / 2 - cx * targetZoom, y: clientHeight / 2 - cy * targetZoom });
       }
       if (transitionTimerRef.current) clearTimeout(transitionTimerRef.current);
-      transitionTimerRef.current = setTimeout(() => onSelectSector(payload), 450);
+      transitionTimerRef.current = setTimeout(() => onSelectSector(payload, adjacentSectors), 450);
     },
-    [isEnteringSector, customSectorNames, onSelectSector, setSelectedSector, getHexCenter, setZoom, setPan]
+    [isEnteringSector, customSectorNames, config.columns, config.rows, sectorByCoordMap, onSelectSector, setSelectedSector, getHexCenter, setZoom, setPan]
   );
 
   const zoomAtScreenPoint = useCallback((screenX: number, screenY: number, factor: number) => {

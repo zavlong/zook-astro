@@ -14,9 +14,9 @@ import { SectorParametersModal } from './modals/SectorParametersModal';
 import { PlaceSectorInGalaxyModal } from './modals/PlaceSectorInGalaxyModal';
 import { SectorFilterOverlayBar } from './panels/SectorFilterOverlayBar';
 import { SectorSystemInspector } from './panels/SectorSystemInspector';
-import { generateAdjacentSectors3D, type AdjacentSectorDescriptor } from './generation/adjacentSectorsGen';
+import { type AdjacentSectorDescriptor } from './generation/adjacentSectorsGen';
 import { type Sector3DCameraPreset } from './rendering/SectorScene3D';
-import { generateSector3DSceneData } from './generation/sector3DPointCloudGen';
+import { useSector3DBuffersWorker } from './generation/useSector3DBuffersWorker';
 import { SectorSystemTooltip } from './ui/SectorSystemTooltip';
 import { GalaxySectorTooltip } from '../galaxy/ui/GalaxySectorTooltip';
 import { ActiveEmpireBar } from './ui/ActiveEmpireBar';
@@ -25,10 +25,13 @@ import { useSectorHexCamera } from './useSectorHexCamera';
 import { useSectorAppHandlers } from './useSectorAppHandlers';
 import { SectorStageViewport } from './SectorStageViewport';
 
+import type { GalaxySectorHex } from '../../core/data/galaxyData';
+
 interface SectorHexAppProps {
   onLaunchStarGen: (params: StarGenParams, coord?: string) => void;
   onBackToGalaxy?: (targetCoord?: string) => void;
   initialConfig?: Partial<SectorHexConfig> | null;
+  initialAdjacentGalaxySectors?: GalaxySectorHex[] | null;
   initialSelectedCoord?: string | null;
   returnTransition?: boolean;
   showUI?: boolean;
@@ -40,11 +43,12 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
   onLaunchStarGen,
   onBackToGalaxy,
   initialConfig,
+  initialAdjacentGalaxySectors,
   initialSelectedCoord,
   returnTransition,
   showUI = true,
 }) => {
-  const st = useSectorHexState(initialConfig);
+  const st = useSectorHexState(initialConfig, initialAdjacentGalaxySectors);
 
   const [showConfigModal, setShowConfigModal] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(true);
@@ -100,21 +104,11 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
       ? Math.max(0.04, Math.min(1.0, st.gridData.config.galaxyOpacity))
       : Math.max(0.18, Math.min(1.0, st.gridData.config.density));
 
-  const sector3DData = useMemo(
-    () => (viewMode === '3d' ? generateSector3DSceneData(st.gridData) : null),
-    [st.gridData, viewMode]
-  );
-
-  const adjacent3DBuffers = useMemo(() => {
-    if (viewMode !== '3d' || !sector3DData || st.adjacentSectors.length === 0) return null;
-    return generateAdjacentSectors3D(
-      st.adjacentSectors,
-      st.gridData.hexRadius * sector3DData.scale,
-      sector3DData.scale,
-      st.gridData.hexCenterX,
-      st.gridData.hexCenterY
-    );
-  }, [viewMode, sector3DData, st.adjacentSectors, st.gridData]);
+  const { sector3DData, adjacent3DBuffers } = useSector3DBuffersWorker({
+    gridData: st.gridData,
+    viewMode,
+    adjacentSectors: st.adjacentSectors,
+  });
 
   const hoveredAdjacentGalaxySector = useMemo(() => {
     if (!hoveredAdjacentSector) return null;

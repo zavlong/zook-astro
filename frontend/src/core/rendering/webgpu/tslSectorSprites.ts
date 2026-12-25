@@ -13,7 +13,6 @@ import { SpriteNodeMaterial } from 'three/webgpu';
 import {
   Fn,
   If,
-  Discard,
   uniform,
   instancedBufferAttribute,
   uv,
@@ -111,9 +110,7 @@ export function createTSLBlackHoleMarkerMaterial(options: TSLBlackHoleMarkerOpti
   material.colorNode = Fn(() => {
     const p = uv().sub(vec2(0.5, 0.5));
     const d = length(p);
-    If(d.greaterThan(0.5), () => {
-      Discard();
-    });
+    const edgeMask = smoothstep(0.5, 0.45, d);
 
     const ct = cos(tiltNode);
     const st = sin(tiltNode);
@@ -141,10 +138,7 @@ export function createTSLBlackHoleMarkerMaterial(options: TSLBlackHoleMarkerOpti
       0.96
     );
     const finalCol = mix(glowCol, vec3(0.0, 0.0, 0.0), horizon);
-    const finalAlpha = max(glowAlpha, horizon.mul(alphaNode));
-    If(finalAlpha.lessThan(0.008), () => {
-      Discard();
-    });
+    const finalAlpha = max(glowAlpha, horizon.mul(alphaNode)).mul(edgeMask);
     return vec4(finalCol, finalAlpha);
   })();
 
@@ -333,9 +327,7 @@ export function createTSLColonyBadgeMaterial(options: TSLColonyBadgeOptions) {
   material.colorNode = Fn(() => {
     const p = uv().sub(vec2(0.5, 0.5));
     const d = length(p);
-    If(d.greaterThan(0.48), () => {
-      Discard();
-    });
+    const badgeEdge = smoothstep(0.49, 0.45, d);
 
     const fillMask = smoothstep(0.45, 0.41, d);
     const borderCol = kindNode
@@ -399,7 +391,7 @@ export function createTSLColonyBadgeMaterial(options: TSLColonyBadgeOptions) {
       alpha.assign(max(alpha, max(pip, pipRing)));
     });
 
-    return vec4(col, alpha.mul(alphaNode));
+    return vec4(col, alpha.mul(badgeEdge).mul(alphaNode));
   })();
 
   const sprite = new THREE.Sprite(material);

@@ -13,6 +13,12 @@ func GenerateSectorHexGrid(config SectorHexConfig) SectorHexGridData {
 	return generateSectorHexGrid(config, GetDefaultStarGen(), true)
 }
 
+// GenerateSectorHexGridFast builds a Stage 1 sector skeleton (stars, spectral types, colors,
+// planetary nebulae, and hyperlanes) using the registered fast stars-only StarGen.
+func GenerateSectorHexGridFast(config SectorHexConfig) SectorHexGridData {
+	return generateSectorHexGrid(config, GetFastStarGen(), true)
+}
+
 // GenerateSectorHexGridWithStarGen mirrors generateSectorHexGrid in sectorHex.ts.
 func GenerateSectorHexGridWithStarGen(config SectorHexConfig, starGen StarGenFunc) SectorHexGridData {
 	return generateSectorHexGrid(config, starGen, false)

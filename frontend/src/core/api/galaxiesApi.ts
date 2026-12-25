@@ -1,6 +1,6 @@
 import { apiClient } from './client';
 import { appQueryClient, DETERMINISTIC_STALE_TIME_MS, queryKeys } from './queryClient';
-import type { GalaxyConfig, GalaxyGridData } from '../data/galaxyData';
+import type { GalaxyConfig, GalaxyGridData, GalaxySectorHex } from '../data/galaxyData';
 import type { SectorHexGridData } from '../data/sectorData';
 import type { Sector3DSceneData } from '../../components/sector/generation/sector3DPointCloudGen';
 
@@ -120,6 +120,22 @@ export const galaxiesApi = {
     appQueryClient.prefetchQuery({
       queryKey: queryKeys.galaxy(JSON.stringify(config)),
       queryFn: () => apiClient.post<GalaxyGridData>('/galaxies/generate', config),
+      staleTime: DETERMINISTIC_STALE_TIME_MS,
+    }),
+
+  fetchAdjacentSectorsCached: (
+    config: Partial<GalaxyConfig> = {},
+    coord = '2525'
+  ): Promise<GalaxySectorHex[]> =>
+    appQueryClient.fetchQuery({
+      queryKey: queryKeys.galaxyNeighbors(JSON.stringify({ config, coord })),
+      queryFn: async () => {
+        const res = await apiClient.post<{ config: GalaxyConfig; sectors: GalaxySectorHex[] }>(
+          '/galaxies/neighbors',
+          { ...config, coord }
+        );
+        return res.sectors ?? [];
+      },
       staleTime: DETERMINISTIC_STALE_TIME_MS,
     }),
 

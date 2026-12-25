@@ -6,8 +6,10 @@ export const DETERMINISTIC_STALE_TIME_MS = 30 * 60_000;
 
 export const queryKeys = {
   galaxy: (key: string) => ['galaxies', 'generate', key] as const,
+  galaxyNeighbors: (key: string) => ['galaxies', 'neighbors', key] as const,
   compactGalaxy: (key: string) => ['galaxies', 'compact', key] as const,
   sector: (key: string) => ['sectors', 'generate', key] as const,
+  sectorFast: (key: string) => ['sectors', 'generate-fast', key] as const,
   sector3D: (key: string) => ['sectors', 'generate3d', key] as const,
   colonyStats: (key: string) => ['sectors', 'colony-stats', key] as const,
   stargen: (key: string) => ['stargen', 'generate', key] as const,

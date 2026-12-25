@@ -184,17 +184,37 @@ export const sectorsApi = {
   generateSector: async (config: Partial<SectorHexConfig> = {}): Promise<SectorHexGridData> =>
     normalizeSectorGridData(await apiClient.post<SectorHexGridData>('/sectors/generate', config)),
 
+  fetchSectorFastCached: (config: Partial<SectorHexConfig> = {}): Promise<SectorHexGridData> =>
+    appQueryClient.fetchQuery({
+      queryKey: queryKeys.sectorFast(JSON.stringify(config)),
+      queryFn: async () => {
+        const grid = normalizeSectorGridData(
+          await apiClient.post<SectorHexGridData>('/sectors/generate', {
+            ...config,
+            fast: true,
+            compact: true,
+          })
+        );
+        grid.isFastSkeleton = true;
+        return grid;
+      },
+      staleTime: DETERMINISTIC_STALE_TIME_MS,
+    }),
+
   fetchSectorCached: (config: Partial<SectorHexConfig> = {}): Promise<SectorHexGridData> =>
     appQueryClient.fetchQuery({
       queryKey: queryKeys.sector(JSON.stringify(config)),
-      queryFn: async () =>
-        normalizeSectorGridData(
+      queryFn: async () => {
+        const grid = normalizeSectorGridData(
           await apiClient.post<SectorHexGridData>('/sectors/generate', {
             ...config,
             compact: true,
             includeEmpires: true,
           })
-        ),
+        );
+        grid.isFastSkeleton = false;
+        return grid;
+      },
       staleTime: DETERMINISTIC_STALE_TIME_MS,
     }),
 

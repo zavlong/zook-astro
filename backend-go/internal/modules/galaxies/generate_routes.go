@@ -83,6 +83,11 @@ func validateGalaxyConfig(cfg galaxy.GalaxyConfig) string {
 	return ""
 }
 
+type neighborsRequest struct {
+	Coord string `json:"coord,omitempty"`
+	generateGalaxyRequest
+}
+
 type generateCompactRequest struct {
 	Config              *generateGalaxyRequest `json:"config,omitempty"`
 	GalaxyData          *galaxy.GalaxyGridData `json:"galaxyData,omitempty"`
@@ -118,6 +123,24 @@ func RegisterGenerateRoutes(mux *http.ServeMux) {
 		}
 		grid := galaxy.GenerateGalaxyGrid(cfg)
 		writeJSON(w, http.StatusOK, grid)
+	})
+
+	mux.HandleFunc("POST /api/galaxies/neighbors", func(w http.ResponseWriter, r *http.Request) {
+		var req neighborsRequest
+		if err := decodeOptionalJSON(r, &req); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid_json", "invalid request payload")
+			return
+		}
+		cfg := req.toConfig()
+		if msg := validateGalaxyConfig(cfg); msg != "" {
+			writeErr(w, http.StatusBadRequest, "invalid_config", msg)
+			return
+		}
+		neighbors := galaxy.GenerateAdjacentGalaxySectors(cfg, req.Coord)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"config":  cfg,
+			"sectors": neighbors,
+		})
 	})
 
 	mux.HandleFunc("POST /api/galaxies/generate-compact", func(w http.ResponseWriter, r *http.Request) {

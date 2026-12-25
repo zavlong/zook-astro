@@ -36,6 +36,7 @@ var domainPublicExactPaths = []string{
 	"/api/ai-media/prompt-preview",
 	// Phase 3 stateless deterministic generator/physics routes (guest 3D preview)
 	"/api/galaxies/generate",
+	"/api/galaxies/neighbors",
 	"/api/galaxies/generate-compact",
 	"/api/sectors/generate",
 	"/api/sectors/generate-3d",
@@ -54,8 +55,8 @@ var domainPublicExactPaths = []string{
 // into engines/sector so stateless galaxy/sector generation endpoints produce
 // full multi-star hierarchies, planets, moons, and habitable civilizations.
 func wireDefaultStarGen() {
-	sector.RegisterDefaultStarGen(func(params sector.StarGenParams) *sector.StarSystemResult {
-		sgParams := stargenengine.StarGenParams{
+	toSGParams := func(params sector.StarGenParams) stargenengine.StarGenParams {
+		return stargenengine.StarGenParams{
 			SysMass:       params.SysMass,
 			Age:           params.Age,
 			FeH:           params.Feh,
@@ -68,7 +69,13 @@ func wireDefaultStarGen() {
 			SectorRows:    params.SectorRows,
 			EmpireID:      params.EmpireID,
 		}
-		res := stargenengine.Generate(sgParams)
+	}
+	sector.RegisterDefaultStarGen(func(params sector.StarGenParams) *sector.StarSystemResult {
+		res := stargenengine.Generate(toSGParams(params))
+		return convertStarGenToSector(&res)
+	})
+	sector.RegisterFastStarGen(func(params sector.StarGenParams) *sector.StarSystemResult {
+		res := stargenengine.GenerateStarsOnly(toSGParams(params))
 		return convertStarGenToSector(&res)
 	})
 }

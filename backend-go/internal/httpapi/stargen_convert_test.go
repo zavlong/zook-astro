@@ -43,3 +43,32 @@ func TestConvertStarGenToSectorMatchesJSONRoundTrip(t *testing.T) {
 		t.Fatalf("direct conversion differs from JSON round-trip:\ndirect len=%d\nroundTrip len=%d", len(rawDirect), len(rawRoundTrip))
 	}
 }
+
+func TestGenerateSectorHexGridFastParity(t *testing.T) {
+	wireDefaultStarGen()
+	cfg := sector.DefaultSectorConfig()
+	cfg.Columns = 16
+	cfg.Rows = 16
+	cfg.Density = 0.5
+
+	full := sector.GenerateSectorHexGrid(cfg)
+	fast := sector.GenerateSectorHexGridFast(cfg)
+
+	if len(fast.Systems) != len(full.Systems) {
+		t.Fatalf("system count mismatch: fast=%d full=%d", len(fast.Systems), len(full.Systems))
+	}
+	if len(fast.Hyperlanes) != len(full.Hyperlanes) {
+		t.Fatalf("hyperlane count mismatch: fast=%d full=%d", len(fast.Hyperlanes), len(full.Hyperlanes))
+	}
+	for i := range full.Systems {
+		fs, ls := full.Systems[i], fast.Systems[i]
+		if fs.ID != ls.ID || fs.Coord != ls.Coord || fs.X != ls.X || fs.Y != ls.Y ||
+			fs.PrimaryClass != ls.PrimaryClass || fs.ColorHex != ls.ColorHex ||
+			len(fs.CompanionStars) != len(ls.CompanionStars) {
+			t.Fatalf("system[%d] mismatch: fast=%+v full=%+v", i, ls, fs)
+		}
+		if (fs.Z == nil) != (ls.Z == nil) || (fs.Z != nil && *fs.Z != *ls.Z) {
+			t.Fatalf("system[%d] z mismatch", i)
+		}
+	}
+}
