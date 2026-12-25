@@ -194,50 +194,68 @@ function useStationMaterials(
     const solar = createStationSolarNodeMaterial(initLight, lightCol);
     const truss = createStationTrussNodeMaterial(initLight, lightCol);
     const biodome = createStationBiodomeNodeMaterial(initLight, lightCol);
-    const bio = createBioCarapaceNodeMaterial({
-      baseHex: profile.hullBaseHex,
-      veinHex: profile.bioSubTintHex || empireColor,
-      lightDir: initLight,
-      lightColor: lightCol,
-      poreDensity: profile.popClass * 0.15 + 0.1,
-    });
-    const crystal = createCrystalHullNodeMaterial({
-      baseHex: profile.hullBaseHex,
-      trimHex: empireColor,
-      lightDir: initLight,
-      lightColor: lightCol,
-    });
-    const synth = createSyntheticMonolithNodeMaterial({
-      baseHex: profile.hullBaseHex,
-      trimHex: empireColor,
-      lightDir: initLight,
-      lightColor: lightCol,
-      conduitGlow: profile.conduitGlow,
-    });
-    const ethereal = createEtherealPlasmaNodeMaterial({
-      trimHex: empireColor,
-      lightColor: lightCol,
-    });
     const hullMat = hull.mat;
     const ringHullMat = ringHull.mat;
     const solarMat = solar.mat;
     const trussMat = truss.mat;
     const biodomeMat = biodome.mat;
-    const bioMat = bio.mat;
-    const crystalMat = crystal.mat;
-    const synthMat = synth.mat;
-    const etherealMat = ethereal.mat;
+
+    const needBio = profile.speciesStyle === 'biological';
+    const needCrystal = profile.speciesStyle === 'crystalline';
+    const needSynth = profile.speciesStyle === 'synthetic';
+    const needEthereal = profile.speciesStyle === 'ethereal';
+
+    const bio = needBio
+      ? createBioCarapaceNodeMaterial({
+          baseHex: profile.hullBaseHex,
+          veinHex: profile.bioSubTintHex || empireColor,
+          lightDir: initLight,
+          lightColor: lightCol,
+          poreDensity: profile.popClass * 0.15 + 0.1,
+        })
+      : null;
+    const crystal = needCrystal
+      ? createCrystalHullNodeMaterial({
+          baseHex: profile.hullBaseHex,
+          trimHex: empireColor,
+          lightDir: initLight,
+          lightColor: lightCol,
+        })
+      : null;
+    const synth = needSynth
+      ? createSyntheticMonolithNodeMaterial({
+          baseHex: profile.hullBaseHex,
+          trimHex: empireColor,
+          lightDir: initLight,
+          lightColor: lightCol,
+          conduitGlow: profile.conduitGlow,
+        })
+      : null;
+    const ethereal = needEthereal
+      ? createEtherealPlasmaNodeMaterial({
+          trimHex: empireColor,
+          lightColor: lightCol,
+        })
+      : null;
+
+    const bioMat = bio ? bio.mat : hullMat;
+    const crystalMat = crystal ? crystal.mat : hullMat;
+    const synthMat = synth ? synth.mat : hullMat;
+    const etherealMat = ethereal ? ethereal.mat : hullMat;
     const lightDirUniforms = [
       hull.uLightDir,
       ringHull.uLightDir,
       solar.uLightDir,
       truss.uLightDir,
       biodome.uLightDir,
-      bio.uLightDir,
-      crystal.uLightDir,
-      synth.uLightDir,
+      ...(bio ? [bio.uLightDir] : []),
+      ...(crystal ? [crystal.uLightDir] : []),
+      ...(synth ? [synth.uLightDir] : []),
     ];
-    const pulseTimeUniforms = [bio.uPulseTime, ethereal.uPulseTime];
+    const pulseTimeUniforms = [
+      ...(bio ? [bio.uPulseTime] : []),
+      ...(ethereal ? [ethereal.uPulseTime] : []),
+    ];
     const bioGlowMat = new THREE.MeshBasicMaterial({
       color: profile.bioSubTintHex || empireColor,
       transparent: true,
@@ -315,29 +333,33 @@ function useStationMaterials(
     profile.fresnelBoost,
     profile.techTier,
     profile.popClass,
+    profile.speciesStyle,
     hostStarColorHex,
   ]);
 
   useEffect(() => {
     return () => {
-      mats.hullMat.dispose();
-      mats.ringHullMat.dispose();
-      mats.solarMat.dispose();
-      mats.trussMat.dispose();
-      mats.biodomeMat.dispose();
-      mats.bioMat.dispose();
-      mats.bioGlowMat.dispose();
-      mats.crystalMat.dispose();
-      mats.synthMat.dispose();
-      mats.etherealMat.dispose();
-      mats.accentGlowMat.dispose();
-      mats.amberGlowMat.dispose();
-      mats.cyanGlowMat.dispose();
-      mats.radiatorGlowMat.dispose();
-      mats.fieldRingMat.dispose();
-      mats.auraMat.dispose();
-      mats.strobeMat.dispose();
-      mats.orbitLineMat.dispose();
+      const uniqueMats = new Set<THREE.Material>([
+        mats.hullMat,
+        mats.ringHullMat,
+        mats.solarMat,
+        mats.trussMat,
+        mats.biodomeMat,
+        mats.bioMat,
+        mats.bioGlowMat,
+        mats.crystalMat,
+        mats.synthMat,
+        mats.etherealMat,
+        mats.accentGlowMat,
+        mats.amberGlowMat,
+        mats.cyanGlowMat,
+        mats.radiatorGlowMat,
+        mats.fieldRingMat,
+        mats.auraMat,
+        mats.strobeMat,
+        mats.orbitLineMat,
+      ]);
+      uniqueMats.forEach((m) => m.dispose());
     };
   }, [mats]);
 

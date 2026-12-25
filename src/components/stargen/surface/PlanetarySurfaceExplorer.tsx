@@ -373,9 +373,9 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
   }, [surfaceColorTex]);
 
   const surfaceNormalTex = useMemo(() => {
-    if (!surfaceModel) return null;
+    if (!surfaceModel || displayMode !== 'globe') return null;
     return buildSurfaceNormalDataTexture(surfaceModel);
-  }, [surfaceModel]);
+  }, [surfaceModel, displayMode]);
 
   useEffect(() => {
     return () => {

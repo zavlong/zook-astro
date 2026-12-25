@@ -62,24 +62,45 @@ export function buildPlanetNormalMapTexture(
   const seaLvl = model.seaLevelNormalized;
 
   const hBuf = new Float32Array(width * height);
-  for (let y = 0; y < height; y++) {
-    const mapY = (y / height) * SRC_H;
-    const rowOff = y * width;
-    for (let x = 0; x < width; x++) {
-      const mapX = (x / width) * SRC_W;
+  if (width === SRC_W && height === SRC_H) {
+    // Fast native-resolution direct indexing path (avoids bilinear interpolation overhead)
+    const count = SRC_W * SRC_H;
+    for (let i = 0; i < count; i++) {
       if (isNoSurface) {
-        const cl = sampleBilinear(model.cloudGrid, mapX, mapY);
-        const h = sampleBilinear(model.hypsometry, mapX, mapY);
-        hBuf[rowOff + x] = cl * 0.65 + h * 0.35;
+        hBuf[i] = model.cloudGrid[i] * 0.65 + model.hypsometry[i] * 0.35;
       } else {
-        const h = sampleBilinear(model.hypsometry, mapX, mapY);
+        const h = model.hypsometry[i];
         if (!isMolten && hasLiquid && h < seaLvl) {
-          hBuf[rowOff + x] = seaLvl;
+          hBuf[i] = seaLvl;
         } else {
-          const cr = sampleBilinear(model.craterGrid, mapX, mapY);
-          const fr = sampleBilinear(model.fractureGrid, mapX, mapY);
-          const vc = sampleBilinear(model.volcanoGrid, mapX, mapY);
-          hBuf[rowOff + x] = h + cr * 0.34 - fr * 0.44 + Math.max(0, vc - 0.1) * 0.32;
+          hBuf[i] =
+            h +
+            model.craterGrid[i] * 0.34 -
+            model.fractureGrid[i] * 0.44 +
+            Math.max(0, model.volcanoGrid[i] - 0.1) * 0.32;
+        }
+      }
+    }
+  } else {
+    for (let y = 0; y < height; y++) {
+      const mapY = (y / height) * SRC_H;
+      const rowOff = y * width;
+      for (let x = 0; x < width; x++) {
+        const mapX = (x / width) * SRC_W;
+        if (isNoSurface) {
+          const cl = sampleBilinear(model.cloudGrid, mapX, mapY);
+          const h = sampleBilinear(model.hypsometry, mapX, mapY);
+          hBuf[rowOff + x] = cl * 0.65 + h * 0.35;
+        } else {
+          const h = sampleBilinear(model.hypsometry, mapX, mapY);
+          if (!isMolten && hasLiquid && h < seaLvl) {
+            hBuf[rowOff + x] = seaLvl;
+          } else {
+            const cr = sampleBilinear(model.craterGrid, mapX, mapY);
+            const fr = sampleBilinear(model.fractureGrid, mapX, mapY);
+            const vc = sampleBilinear(model.volcanoGrid, mapX, mapY);
+            hBuf[rowOff + x] = h + cr * 0.34 - fr * 0.44 + Math.max(0, vc - 0.1) * 0.32;
+          }
         }
       }
     }

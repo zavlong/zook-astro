@@ -57,6 +57,7 @@ let isStaticAssetsLoaded = false;
 const loadListeners: Array<() => void> = [];
 
 export function onBiomeTexturesLoaded(listener: () => void): () => void {
+  loadStaticBiomeTextures();
   loadListeners.push(listener);
   if (isStaticAssetsLoaded) {
     listener();
@@ -156,23 +157,16 @@ function generateFallbackBuffer(archetype: BiomeTextureArchetype): Uint8Array {
   return buf;
 }
 
-// Initialize fallback buffers immediately
-const archetypes: BiomeTextureArchetype[] = [
-  'DUNE_SAND',
-  'BEDROCK_STRATA',
-  'VESICULAR_BASALT',
-  'GLACIAL_PERMAFROST',
-  'ORGANIC_VEGETATION',
-  'ALLUVIAL_SILT',
-  'REGOLITH_GRAVEL',
-];
-
-for (const arch of archetypes) {
-  textureBuffers.set(arch, generateFallbackBuffer(arch));
+function ensureFallbackBuffer(archetype: BiomeTextureArchetype): Uint8Array {
+  const existing = textureBuffers.get(archetype);
+  if (existing) return existing;
+  const buf = generateFallbackBuffer(archetype);
+  textureBuffers.set(archetype, buf);
+  return buf;
 }
 
 // ---------------------------------------------------------------------------
-// Browser Static Image Asset Loader
+// Browser Static Image Asset Loader (Lazy: only triggered when Tile Terrain opens)
 // ---------------------------------------------------------------------------
 let hasInitiatedLoad = false;
 
@@ -181,6 +175,15 @@ export function loadStaticBiomeTextures(): void {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
   hasInitiatedLoad = true;
+  const archetypes: BiomeTextureArchetype[] = [
+    'DUNE_SAND',
+    'BEDROCK_STRATA',
+    'VESICULAR_BASALT',
+    'GLACIAL_PERMAFROST',
+    'ORGANIC_VEGETATION',
+    'ALLUVIAL_SILT',
+    'REGOLITH_GRAVEL',
+  ];
   let remaining = archetypes.length;
 
   for (const arch of archetypes) {
@@ -234,7 +237,8 @@ export function sampleTiledBiomeTexel(
   worldZ: number,
   tilingFreq: number = 6.0
 ): TiledTexelSample {
-  const buf = textureBuffers.get(archetype)!;
+  loadStaticBiomeTextures();
+  const buf = ensureFallbackBuffer(archetype);
 
   // Seamless wrap onto [0, 1)
   const uFrac = ((worldX * tilingFreq) % 1.0 + 1.0) % 1.0;

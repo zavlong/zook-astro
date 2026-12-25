@@ -17,7 +17,6 @@ import type {
 import type { RealisticMoon, RealisticStarNode } from '../../../types/astrophysics';
 import {
   computeSurfaceModelCacheKey,
-  evaluateSurfaceMapBilinear,
   evaluateSurfaceMapTexel,
   generatePlanetarySurfaceModel,
 } from '../surface/surfaceGenMath';
@@ -158,19 +157,51 @@ export function getOrCreateOrreryBodyTexturePack(
   const cloudOp = model.cloudOpacity;
 
   if (highRes) {
+    // Precompute the 360x180 source RGB once (~64.8k calls) and bilinearly upsample
+    // directly into albedoBuf instead of calling evaluateSurfaceMapBilinear per hi-res pixel.
+    const srcRgb = new Uint8Array(SRC_WIDTH * SRC_HEIGHT * 3);
+    for (let sy = 0; sy < SRC_HEIGHT; sy++) {
+      const sRow = sy * SRC_WIDTH;
+      for (let sx = 0; sx < SRC_WIDTH; sx++) {
+        const texel = evaluateSurfaceMapTexel(model, sx, sy, 'satellite', true, true);
+        const o = (sRow + sx) * 3;
+        srcRgb[o] = clampByte(texel.r);
+        srcRgb[o + 1] = clampByte(texel.g);
+        srcRgb[o + 2] = clampByte(texel.b);
+      }
+    }
+
     for (let y = 0; y < height; y++) {
       const mapY = (y / height) * SRC_HEIGHT;
+      const y0 = Math.max(0, Math.min(SRC_HEIGHT - 1, Math.floor(mapY)));
+      const y1 = Math.min(SRC_HEIGHT - 1, y0 + 1);
+      const fy = Math.max(0, Math.min(1, mapY - y0));
+      const invFy = 1 - fy;
+      const r0Off = y0 * SRC_WIDTH;
+      const r1Off = y1 * SRC_WIDTH;
       const latRad = ((0.5 - y / height) * Math.PI);
       const rowOff = y * width;
       for (let x = 0; x < width; x++) {
         const mapX = (x / width) * SRC_WIDTH;
+        const xFloor = Math.floor(mapX);
+        const x0 = ((xFloor % SRC_WIDTH) + SRC_WIDTH) % SRC_WIDTH;
+        const x1 = (x0 + 1) % SRC_WIDTH;
+        const fx = mapX - xFloor;
+        const invFx = 1 - fx;
+        const w00 = invFx * invFy;
+        const w10 = fx * invFy;
+        const w01 = invFx * fy;
+        const w11 = fx * fy;
+        const i00 = (r0Off + x0) * 3;
+        const i10 = (r0Off + x1) * 3;
+        const i01 = (r1Off + x0) * 3;
+        const i11 = (r1Off + x1) * 3;
         const lonRad = ((x / width) * Math.PI * 2 - Math.PI);
         const pIdx = (rowOff + x) * 4;
 
-        const texel = evaluateSurfaceMapBilinear(model, mapX, mapY, 'satellite', true, true);
-        albedoBuf[pIdx] = clampByte(texel.r);
-        albedoBuf[pIdx + 1] = clampByte(texel.g);
-        albedoBuf[pIdx + 2] = clampByte(texel.b);
+        albedoBuf[pIdx] = clampByte(srcRgb[i00] * w00 + srcRgb[i10] * w10 + srcRgb[i01] * w01 + srcRgb[i11] * w11);
+        albedoBuf[pIdx + 1] = clampByte(srcRgb[i00 + 1] * w00 + srcRgb[i10 + 1] * w10 + srcRgb[i01 + 1] * w01 + srcRgb[i11 + 1] * w11);
+        albedoBuf[pIdx + 2] = clampByte(srcRgb[i00 + 2] * w00 + srcRgb[i10 + 2] * w10 + srcRgb[i01 + 2] * w01 + srcRgb[i11 + 2] * w11);
         albedoBuf[pIdx + 3] = 255;
 
         if (!hasBump) {
@@ -291,8 +322,8 @@ export function getOrCreateOrreryBodyTexturePack(
 
   const normalMap = buildPlanetNormalMapTexture(
     model,
-    width,
-    height,
+    SRC_WIDTH,
+    SRC_HEIGHT,
     highRes ? 3.4 : 2.6
   );
 

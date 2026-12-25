@@ -33,9 +33,10 @@ export const PlanetarySurfaceApp: React.FC<PlanetarySurfaceAppProps> = ({
   initialTarget,
   onBackToStarGen,
 }) => {
-  // Fallback procedural system if opened directly
-  const defaultSystem = useMemo(() => {
-    return runRealisticGenerator({
+  // Fallback procedural system generated lazily ONLY when no initialTarget is provided
+  const [currentTarget, setCurrentTarget] = useState<PlanetarySurfaceTarget>(() => {
+    if (initialTarget) return initialTarget;
+    const defaultSystem = runRealisticGenerator({
       sysMass: 1.0,
       age: 4.6,
       feh: 0.0,
@@ -43,10 +44,6 @@ export const PlanetarySurfaceApp: React.FC<PlanetarySurfaceAppProps> = ({
       name: 'Sol System',
       forcedMult: 'auto',
     });
-  }, []);
-
-  const [currentTarget, setCurrentTarget] = useState<PlanetarySurfaceTarget>(() => {
-    if (initialTarget) return initialTarget;
     const defaultZone = defaultSystem.zones[0];
     const defaultPlanet =
       (defaultZone.bodies.find((b: RealisticPlanetOrBelt) => b.kind === 'planet') as RealisticPlanetBody) ||

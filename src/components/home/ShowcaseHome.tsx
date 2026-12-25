@@ -1,12 +1,5 @@
 import React, { useRef, useEffect, useState } from 'react';
-import * as THREE from 'three';
-import { MeshBasicNodeMaterial, WebGPURenderer } from 'three/webgpu';
-import { attribute, texture, uniform, uv } from 'three/tsl';
-import {
-  applyScreenSpriteVertexNode,
-  createInstancedBillboardGeo,
-} from '../../core/rendering/billboardSpriteTSL';
-import { patchWebGPURendererGuards } from '../../core/rendering/webgpuRenderer';
+import type * as THREE from 'three';
 import { ActiveAppMode } from '../../types/astrophysics';
 import {
   Activity,
@@ -50,27 +43,55 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
     };
   }, []);
 
-  // 1. High-Precision Background 3D Deep Space Galactic Canvas
+  // 1. High-Precision Background 3D Deep Space Galactic Canvas (lazy-loaded so Hero UI paints instantly)
   useEffect(() => {
     const container = mainCanvasRef.current;
     if (!container) return;
 
-    const width = container.clientWidth;
-    const height = container.clientHeight;
+    let disposed = false;
+    let sceneCleanup: (() => void) | null = null;
 
-    const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x020409, 0.0006);
+    Promise.all([
+      import('three'),
+      import('three/webgpu'),
+      import('three/tsl'),
+      import('../../core/rendering/billboardSpriteTSL'),
+      import('../../core/rendering/webgpuRenderer'),
+    ])
+      .then(async ([THREE, webgpuMod, tslMod, spriteMod, rendererMod]) => {
+        if (disposed) return;
+        const { MeshBasicNodeMaterial, WebGPURenderer } = webgpuMod;
+        const { attribute, texture, uniform, uv } = tslMod;
+        const { applyScreenSpriteVertexNode, createInstancedBillboardGeo } = spriteMod;
+        const { getSharedGPUDevice, patchWebGPURendererGuards } = rendererMod;
 
-    const camera = new THREE.PerspectiveCamera(50, width / height, 0.1, 2500);
-    camera.position.set(0, 35, 180);
+        const sharedDevice = await getSharedGPUDevice();
+        if (disposed) return;
 
-    const pixelRatio = Math.min(window.devicePixelRatio, 2);
-    const renderer = new WebGPURenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
-    renderer.setSize(width, height);
-    renderer.setPixelRatio(pixelRatio);
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.2;
-    container.appendChild(renderer.domElement);
+        const width = container.clientWidth;
+        const height = container.clientHeight;
+
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x020409, 0.0006);
+
+        const camera = new THREE.PerspectiveCamera(50, width / height, 0.1, 2500);
+        camera.position.set(0, 35, 180);
+
+        const pixelRatio = Math.min(window.devicePixelRatio, 2);
+        const rendererParams: Record<string, unknown> = {
+          antialias: true,
+          alpha: true,
+          powerPreference: 'high-performance',
+        };
+        if (sharedDevice) rendererParams.device = sharedDevice;
+        const renderer = new WebGPURenderer(
+          rendererParams as ConstructorParameters<typeof WebGPURenderer>[0]
+        );
+        renderer.setSize(width, height);
+        renderer.setPixelRatio(pixelRatio);
+        renderer.toneMapping = THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = 1.2;
+        container.appendChild(renderer.domElement);
 
     // Create soft circular star sprite texture programmatically with crisp optical core
     const createStarTexture = () => {
@@ -488,7 +509,6 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
       renderer.render(scene, camera);
     };
 
-    let disposed = false;
     let initialized = false;
     renderer
       .init()
@@ -501,8 +521,7 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
         // Ignore teardown/context errors on rapid navigation
       });
 
-    return () => {
-      disposed = true;
+    sceneCleanup = () => {
       cancelAnimationFrame(animId);
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('resize', onResize);
@@ -542,6 +561,15 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
       if (renderer.domElement && container.contains(renderer.domElement)) {
         container.removeChild(renderer.domElement);
       }
+    };
+      })
+      .catch(() => {
+        // Ignore dynamic import or WebGPU init errors on unmount
+      });
+
+    return () => {
+      disposed = true;
+      sceneCleanup?.();
     };
   }, []);
 

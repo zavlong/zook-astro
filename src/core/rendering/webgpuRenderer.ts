@@ -16,6 +16,66 @@ export interface WebGPURendererOptions {
 
 const patchedTargets = new WeakSet<object>();
 
+// Singleton app-level WebGPU GPUDevice shared across all WebGPURenderer instances
+// to eliminate repeated adapter/device creation overhead on view switches.
+const DESIRED_GPU_FEATURES = [
+  'depth-clip-control',
+  'depth32float-stencil8',
+  'texture-compression-bc',
+  'texture-compression-etc2',
+  'texture-compression-astc',
+  'indirect-first-instance',
+  'shader-f16',
+  'rg11b10ufloat-renderable',
+  'bgra8unorm-storage',
+  'float32-filterable',
+];
+
+let sharedDevicePromise: Promise<unknown | undefined> | null = null;
+
+export function getSharedGPUDevice(): Promise<unknown | undefined> {
+  if (sharedDevicePromise) return sharedDevicePromise;
+  sharedDevicePromise = (async () => {
+    try {
+      const gpu = (typeof navigator !== 'undefined'
+        ? (navigator as unknown as {
+            gpu?: {
+              requestAdapter?: (opts?: { powerPreference?: string }) => Promise<{
+                features?: { has: (f: string) => boolean };
+                requestDevice?: (desc?: { requiredFeatures?: string[] }) => Promise<{
+                  lost?: Promise<unknown>;
+                }>;
+              } | null>;
+            };
+          }).gpu
+        : undefined);
+      if (!gpu || typeof gpu.requestAdapter !== 'function') return undefined;
+      const adapter = await gpu.requestAdapter({ powerPreference: 'high-performance' });
+      if (!adapter || typeof adapter.requestDevice !== 'function') return undefined;
+
+      const requiredFeatures = DESIRED_GPU_FEATURES.filter((f) => adapter.features?.has(f));
+      let device: { lost?: Promise<unknown> } | undefined;
+      try {
+        device = await adapter.requestDevice({ requiredFeatures });
+      } catch {
+        device = await adapter.requestDevice();
+      }
+      if (device?.lost) {
+        device.lost.then(() => {
+          sharedDevicePromise = null;
+        }).catch(() => {
+          sharedDevicePromise = null;
+        });
+      }
+      return device;
+    } catch {
+      sharedDevicePromise = null;
+      return undefined;
+    }
+  })();
+  return sharedDevicePromise;
+}
+
 function safeTry(fn: () => void): void {
   try {
     fn();
@@ -163,12 +223,19 @@ export function patchWebGPURendererGuards(renderer: WebGPURenderer): void {
 
 export function createWebGPURenderer(options: WebGPURendererOptions = {}) {
   return async (defaultProps: { canvas: HTMLCanvasElement | EventTarget }): Promise<Renderer> => {
-    const renderer = new WebGPURenderer({
+    const sharedDevice = await getSharedGPUDevice();
+    const rendererParams: Record<string, unknown> = {
       canvas: defaultProps.canvas as HTMLCanvasElement,
       antialias: options.antialias ?? true,
       alpha: options.alpha ?? false,
       powerPreference: 'high-performance',
-    });
+    };
+    if (sharedDevice) {
+      rendererParams.device = sharedDevice;
+    }
+    const renderer = new WebGPURenderer(
+      rendererParams as ConstructorParameters<typeof WebGPURenderer>[0]
+    );
 
     const origDispose = renderer.dispose.bind(renderer);
     let isInitialized = false;

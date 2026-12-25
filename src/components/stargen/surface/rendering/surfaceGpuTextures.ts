@@ -9,16 +9,18 @@
 import * as THREE from 'three';
 import type { PlanetarySurfaceModel, SurfaceMapLayerType } from '../data/surfaceModelData';
 import type { PlanetaryGoldbergGrid } from '../goldbergTileGrid';
-import { evaluateSurfaceMapBilinear } from '../surfaceGenMath';
+import { evaluateSurfaceMapTexel } from '../surfaceGenMath';
 import { buildPlanetNormalMapTexture } from '../../../../core/rendering/planetNormalMapGen';
 
 export const SURFACE_TEX_W = 720;
 export const SURFACE_TEX_H = 360;
+const SRC_COLOR_W = 360;
+const SRC_COLOR_H = 180;
 
 export function buildSurfaceNormalDataTexture(
   surfaceModel: PlanetarySurfaceModel
 ): THREE.DataTexture {
-  return buildPlanetNormalMapTexture(surfaceModel, SURFACE_TEX_W, SURFACE_TEX_H, 3.6);
+  return buildPlanetNormalMapTexture(surfaceModel, SRC_COLOR_W, SRC_COLOR_H, 3.6);
 }
 
 export function buildSurfaceColorDataTexture(
@@ -26,29 +28,25 @@ export function buildSurfaceColorDataTexture(
   activeLayer: SurfaceMapLayerType,
   showCloudsOverlay: boolean
 ): THREE.DataTexture {
-  const buf = new Uint8Array(SURFACE_TEX_W * SURFACE_TEX_H * 4);
+  const buf = new Uint8Array(SRC_COLOR_W * SRC_COLOR_H * 4);
   const hMap = surfaceModel.hypsometry;
-  const srcW = 360;
-  const srcH = 180;
 
-  for (let y = 0; y < SURFACE_TEX_H; y++) {
-    const mapY = (y / SURFACE_TEX_H) * 180;
-    const sy = Math.min(srcH - 1, Math.floor((y / SURFACE_TEX_H) * srcH));
-    for (let x = 0; x < SURFACE_TEX_W; x++) {
-      const mapX = (x / SURFACE_TEX_W) * 360;
-      const sx = Math.min(srcW - 1, Math.floor((x / SURFACE_TEX_W) * srcW));
-      const texel = evaluateSurfaceMapBilinear(
+  // Evaluate directly at native 360x180 source resolution; GPU LinearFilter upsamples smoothly.
+  for (let y = 0; y < SRC_COLOR_H; y++) {
+    const rowOff = y * SRC_COLOR_W;
+    for (let x = 0; x < SRC_COLOR_W; x++) {
+      const texel = evaluateSurfaceMapTexel(
         surfaceModel,
-        mapX,
-        mapY,
+        x,
+        y,
         activeLayer,
         showCloudsOverlay,
         true
       );
-      const rawH = hMap ? hMap[sy * srcW + sx] : 0.5;
+      const rawH = hMap ? hMap[rowOff + x] : 0.5;
       const hByte = Math.max(0, Math.min(255, Math.round(rawH * 255)));
 
-      const o = (y * SURFACE_TEX_W + x) * 4;
+      const o = (rowOff + x) * 4;
       buf[o] = texel.r;
       buf[o + 1] = texel.g;
       buf[o + 2] = texel.b;
@@ -56,7 +54,7 @@ export function buildSurfaceColorDataTexture(
     }
   }
 
-  const tex = new THREE.DataTexture(buf, SURFACE_TEX_W, SURFACE_TEX_H, THREE.RGBAFormat);
+  const tex = new THREE.DataTexture(buf, SRC_COLOR_W, SRC_COLOR_H, THREE.RGBAFormat);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;

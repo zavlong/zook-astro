@@ -69,8 +69,8 @@ export function createStarNodeMaterial(colorHex: string) {
   const uTime = uniform(0);
 
   const p = positionLocal.normalize();
-  const n1 = tslFbm3(p.mul(4.2).add(vec3(uTime.mul(0.16), uTime.mul(-0.11), uTime.mul(0.09))), 4);
-  const n2 = tslFbm3(p.mul(8.5).sub(vec3(uTime.mul(0.12), uTime.mul(0.18), 0.0)).add(n1.mul(0.9)), 4);
+  const n1 = tslFbm3(p.mul(4.2).add(vec3(uTime.mul(0.16), uTime.mul(-0.11), uTime.mul(0.09))), 3);
+  const n2 = tslFbm3(p.mul(8.5).sub(vec3(uTime.mul(0.12), uTime.mul(0.18), 0.0)).add(n1.mul(0.9)), 2);
   const plasma = n1.mul(0.58).add(n2.mul(0.42));
   const ndv = max(1e-4, dot(normalView.normalize(), positionViewDirection.normalize()));
   const limb = pow(ndv, 0.42);
@@ -104,8 +104,8 @@ export function createBrownDwarfNodeMaterial(params: {
   const sa = sin(rotAng);
   const rp = vec3(p.x.mul(ca).sub(p.z.mul(sa)), p.y, p.x.mul(sa).add(p.z.mul(ca)));
 
-  const warp1 = tslFbm3(vec3(rp.x.mul(2.6).add(uSeed), rp.y.mul(6.8), rp.z.mul(2.6).add(uSeed.mul(0.37))), 4).sub(0.5).mul(0.38);
-  const warp2 = tslFbm3(vec3(rp.x.mul(6.0).sub(uSeed.mul(0.5)), rp.y.mul(14.0), rp.z.mul(6.0).add(warp1.mul(2.2))), 3).sub(0.5).mul(0.14);
+  const warp1 = tslFbm3(vec3(rp.x.mul(2.6).add(uSeed), rp.y.mul(6.8), rp.z.mul(2.6).add(uSeed.mul(0.37))), 3).sub(0.5).mul(0.38);
+  const warp2 = tslFbm3(vec3(rp.x.mul(6.0).sub(uSeed.mul(0.5)), rp.y.mul(14.0), rp.z.mul(6.0).add(warp1.mul(2.2))), 2).sub(0.5).mul(0.14);
   const lat = rp.y.mul(14.5).add(warp1.mul(6.2)).add(warp2.mul(4.0)).add(uSeed);
   const bandMix = clamp(cos(lat).mul(0.5).add(0.5).mul(0.72).add(sin(lat.mul(2.25).add(warp1.mul(3.8))).mul(0.5).add(0.5).mul(0.28)), 0.0, 1.0);
 
@@ -113,7 +113,7 @@ export function createBrownDwarfNodeMaterial(params: {
   const colHigh = mix(uBeltColor, uColor, clamp(bandMix.sub(0.45).div(0.55), 0.0, 1.0));
   const baseBand = mix(colLow, colHigh, step(float(0.45), bandMix));
 
-  const vortex = tslFbm3(vec3(rp.x.mul(4.2).add(warp1.mul(1.6)), rp.y.mul(9.5), rp.z.mul(4.2).add(uSeed)), 4);
+  const vortex = tslFbm3(vec3(rp.x.mul(4.2).add(warp1.mul(1.6)), rp.y.mul(9.5), rp.z.mul(4.2).add(uSeed)), 3);
   const riftMask = smoothstep(0.66, 0.86, vortex).mul(float(1.0).sub(smoothstep(0.68, 0.94, abs(rp.y))));
   const crest = pow(max(1e-4, bandMix.sub(0.55).div(0.45)), 1.55);
   const withRifts = mix(baseBand, uCoreColor, clamp(riftMask.mul(0.62).add(crest.mul(0.28)), 0.0, 0.78));
@@ -271,23 +271,23 @@ export function createPlanetNodeMaterial(params: {
   let procEmissive = vec3(0.0);
 
   if (params.isIceGiant) {
-    const sw = tslFbm3(vec3(p.x.mul(2.2).add(uTime.mul(0.02)), p.y.mul(3.0), p.z.mul(2.2).add(uSeed)), 3);
+    const sw = tslFbm3(vec3(p.x.mul(2.2).add(uTime.mul(0.02)), p.y.mul(3.0), p.z.mul(2.2).add(uSeed)), 2);
     const broadBand = sin(p.y.mul(5.2).add(sw.mul(0.45)).add(uSeed)).mul(0.5).add(0.5);
     const bm = broadBand.mul(0.23).add(0.42);
     const hood = smoothstep(0.48, 0.94, abs(p.y)).mul(0.22);
     procAlbedo = mix(mix(uSecondColor, uBaseColor, bm), uCloudColor, hood);
   } else if (params.gasFrac > 0.08 || params.isSupercritical) {
-    const warp = tslFbm3(vec3(p.x.mul(2.4).add(uSeed), p.y.mul(6.2), p.z.mul(2.4).add(uTime.mul(0.04))), 3).sub(0.5).mul(0.32);
+    const warp = tslFbm3(vec3(p.x.mul(2.4).add(uSeed), p.y.mul(6.2), p.z.mul(2.4).add(uTime.mul(0.04))), 2).sub(0.5).mul(0.32);
     const band = cos(p.y.mul(13.0).add(warp.mul(6.0)).add(uSeed)).mul(0.5).add(0.5);
     procAlbedo = mix(uSecondColor, uBaseColor, band);
   } else if (params.hasLava) {
-    const crust = tslFbm3(p.mul(4.8).add(vec3(uSeed)), 4);
+    const crust = tslFbm3(p.mul(4.8).add(vec3(uSeed)), 3);
     const crack = smoothstep(float(0.56), float(0.44).sub(clamp(uOceanCoverage, 0.0, 0.35).mul(0.35)), crust);
     procAlbedo = mix(uBaseColor, uSecondColor, smoothstep(0.35, 0.82, crust).mul(0.45));
     procEmissive = mix(uOceanColor, vec3(1.0, 0.82, 0.34), crack).mul(crack).mul(clamp(uOceanCoverage, 0.0, 1.0).mul(0.85).add(0.95));
   } else {
-    const n = tslFbm3(p.mul(3.6).add(vec3(uSeed, uSeed.mul(0.37), 0.0)), 4);
-    const det = tslFbm3(p.mul(8.2).sub(vec3(uSeed.mul(0.5))), 3);
+    const n = tslFbm3(p.mul(3.6).add(vec3(uSeed, uSeed.mul(0.37), 0.0)), 3);
+    const det = tslFbm3(p.mul(8.2).sub(vec3(uSeed.mul(0.5))), 2);
     const h = n.mul(0.72).add(det.mul(0.28));
     if (params.hasOcean) {
       const landThresh = clamp(uOceanCoverage, 0.05, 0.96);
@@ -307,15 +307,14 @@ export function createPlanetNodeMaterial(params: {
           : a0;
     }
     if (params.hasClouds && params.cloudOpacity > 0.05) {
-      const cl = tslFbm3(p.mul(4.4).add(vec3(uTime.mul(0.06).add(uSeed), 0.0, uTime.mul(-0.04))), 3);
+      const cl = tslFbm3(p.mul(4.4).add(vec3(uTime.mul(0.06).add(uSeed), 0.0, uTime.mul(-0.04))), 2);
       procAlbedo = mix(procAlbedo, uCloudColor, smoothstep(0.50, 0.76, cl).mul(clamp(uCloudOpacity.mul(0.65), 0.0, 0.72)));
     }
   }
 
   // Baked high-resolution texture path (with normal map + ocean spec + lava + Fresnel limb)
   const texCol = albedoNode.rgb;
-  const micro = tslFbm3(p.mul(32.0).add(vec3(uSeed)), 3).sub(0.5).mul(0.035).mul(float(1.0).sub(dataNode.g)).mul(step(float(0.001), uNormalStrength));
-  const texAlbRaw = clamp(texCol.add(vec3(micro)), 0.0, 1.0);
+  const texAlbRaw = texCol;
   const rim = pow(max(1e-4, float(1.0).sub(max(0.0, dot(Nw, V)))), 3.6);
   const dayLimb = smoothstep(-0.2, 0.45, dot(Nw, L));
   const texAlb = mix(
