@@ -21,9 +21,11 @@ import {
   type SectorEmpire,
 } from '../data/empireData';
 import { makeMoonKey, makePlanetKey } from './empireGen';
-import { hasMulticellularBiosphere } from './sectorFilters';
+import { hasMulticellularBiosphere, hasTerrestrialBiosphere } from './sectorFilters';
 
-export const AUTO_CIV_SPAWN_CHANCE = 0.25;
+export const AUTO_CIV_TERRESTRIAL_SPAWN_CHANCE = 0.50;
+export const AUTO_CIV_OCEAN_SPAWN_CHANCE = 0.10;
+export const AUTO_CIV_SPAWN_CHANCE = AUTO_CIV_TERRESTRIAL_SPAWN_CHANCE;
 
 function fnv1a32(str: string): number {
   let h = 2166136261 >>> 0;
@@ -142,6 +144,7 @@ function generateSeededEthicsAndGov(
 interface HomeworldCandidate {
   planetKey: string;
   isMoon: boolean;
+  isTerrestrial: boolean;
   bodyClass: string;
   oceanCoverage: number;
   tempK: number;
@@ -153,41 +156,58 @@ function findBestMulticellularWorld(system: SectorHexSystem): HomeworldCandidate
   const zones = system.sysResult?.zones;
   if (!zones || zones.length === 0) return null;
 
-  // Prefer planets first
+  let best: HomeworldCandidate | null = null;
+  let bestPriority = -1;
+
   for (let zi = 0; zi < zones.length; zi++) {
     const z = zones[zi];
     for (let bi = 0; bi < z.bodies.length; bi++) {
       const b = z.bodies[bi];
-      if (b.kind === 'planet' && hasMulticellularBiosphere(b.hydrosphere)) {
+      if (b.kind !== 'planet') continue;
+
+      if (hasMulticellularBiosphere(b.hydrosphere)) {
         const cls = (b.planetClass || '').toLowerCase();
         const solv = (b.hydrosphere?.solvent || '').toLowerCase();
-        return {
-          planetKey: makePlanetKey(system.id, `z${zi}_p${bi + 1}`),
-          isMoon: false,
-          bodyClass: cls,
-          oceanCoverage: b.hydrosphere?.coveragePct ?? 0,
-          tempK: b.surfaceTempK ?? b.T_eq ?? 288,
-          isAmmonia: solv.includes('nh3') || solv.includes('ammonia') || cls.includes('ammonia'),
-          isIcy: cls.includes('ice') || cls.includes('cryo') || (b.surfaceTempK ?? 288) < 225,
-        };
+        const isTerrestrial = hasTerrestrialBiosphere(b.planetClass, b.hydrosphere, {
+          rockFrac: b.rockFrac,
+          iceFrac: b.iceFrac,
+          surfaceTempK: b.surfaceTempK,
+        });
+        const priority = isTerrestrial ? 4 : 2;
+        if (priority > bestPriority) {
+          bestPriority = priority;
+          best = {
+            planetKey: makePlanetKey(system.id, `z${zi}_p${bi + 1}`),
+            isMoon: false,
+            isTerrestrial,
+            bodyClass: cls,
+            oceanCoverage: b.hydrosphere?.coveragePct ?? 0,
+            tempK: b.surfaceTempK ?? b.T_eq ?? 288,
+            isAmmonia: solv.includes('nh3') || solv.includes('ammonia') || cls.includes('ammonia'),
+            isIcy: cls.includes('ice') || cls.includes('cryo') || (b.surfaceTempK ?? 288) < 225,
+          };
+          if (bestPriority === 4) return best;
+        }
       }
-    }
-  }
 
-  // Then check moons
-  for (let zi = 0; zi < zones.length; zi++) {
-    const z = zones[zi];
-    for (let bi = 0; bi < z.bodies.length; bi++) {
-      const b = z.bodies[bi];
-      if (b.kind === 'planet' && Array.isArray(b.moons)) {
+      if (Array.isArray(b.moons)) {
         for (let mi = 0; mi < b.moons.length; mi++) {
           const m = b.moons[mi];
-          if (hasMulticellularBiosphere(m.hydrosphere)) {
-            const cls = (m.moonClass || '').toLowerCase();
-            const solv = (m.hydrosphere?.solvent || '').toLowerCase();
-            return {
+          if (!hasMulticellularBiosphere(m.hydrosphere)) continue;
+          const cls = (m.moonClass || '').toLowerCase();
+          const solv = (m.hydrosphere?.solvent || '').toLowerCase();
+          const isTerrestrial = hasTerrestrialBiosphere(m.moonClass, m.hydrosphere, {
+            rockFrac: m.rockFrac,
+            iceFrac: m.iceFrac,
+            surfaceTempK: m.surfaceTempK,
+          });
+          const priority = isTerrestrial ? 3 : 1;
+          if (priority > bestPriority) {
+            bestPriority = priority;
+            best = {
               planetKey: makeMoonKey(system.id, zi, bi, mi),
               isMoon: true,
+              isTerrestrial,
               bodyClass: cls,
               oceanCoverage: m.hydrosphere?.coveragePct ?? 0,
               tempK: m.surfaceTempK ?? 260,
@@ -200,7 +220,7 @@ function findBestMulticellularWorld(system: SectorHexSystem): HomeworldCandidate
     }
   }
 
-  return null;
+  return best;
 }
 
 function pickEcologyMatchedPhenotype(
@@ -213,14 +233,14 @@ function pickEcologyMatchedPhenotype(
   if (rare < 0.08) return ALIEN_PHENOTYPES.energy;
 
   let pool: AlienPhenotypeId[];
-  if (world.oceanCoverage >= 75 || world.bodyClass.includes('ocean') || world.bodyClass.includes('pelagic')) {
+  if (!world.isTerrestrial) {
     pool = ['aquatic', 'molluscoid'];
   } else if (world.isAmmonia || world.isIcy) {
     pool = ['lithoid', 'fungoid', 'arthropoid'];
   } else if (world.tempK > 325 || world.bodyClass.includes('desert') || world.bodyClass.includes('arid')) {
     pool = ['reptilian', 'arthropoid', 'lithoid'];
   } else {
-    pool = ['humanoid', 'avian', 'reptilian', 'plantoid', 'fungoid'];
+    pool = ['humanoid', 'avian', 'reptilian', 'plantoid', 'arthropoid', 'fungoid'];
   }
   const pickedId = pool[Math.floor(rand() * pool.length)] || 'humanoid';
   return ALIEN_PHENOTYPES[pickedId] || ALIEN_PHENOTYPES.humanoid;
@@ -293,15 +313,17 @@ function chooseColonyForSystem(
 }
 
 /**
- * Deterministically auto-generates sovereign civilizations on ~25% of systems
- * harboring multicellular life, then expands a subset organically along
+ * Deterministically auto-generates sovereign civilizations on ~50% of systems
+ * harboring multicellular terrestrial life and ~10% of systems with only
+ * multicellular ocean/pelagic life, then expands a subset organically along
  * non-wormhole hyperlanes without overlapping claims.
  */
 export function autoGenerateCivilizationsForSector(
   systems: SectorHexSystem[],
   hyperlanes: SectorHyperlane[],
   sectorSeed: number,
-  spawnChance: number = AUTO_CIV_SPAWN_CHANCE
+  terrestrialSpawnChance: number = AUTO_CIV_TERRESTRIAL_SPAWN_CHANCE,
+  oceanSpawnChance: number = AUTO_CIV_OCEAN_SPAWN_CHANCE
 ): SectorEmpire[] {
   if (!systems || systems.length === 0) return [];
 
@@ -315,7 +337,7 @@ export function autoGenerateCivilizationsForSector(
     systemById.set(systems[i].id, systems[i]);
   }
 
-  // Phase 1: Homeworld seeding on ~25% of systems with multicellular life
+  // Phase 1: Homeworld seeding (50% multicellular terrestrial, 10% multicellular ocean)
   let colorCursor = fnv1a32(`${sectorSeed}::civ_colors`) % EMPIRE_COLOR_PALETTE.length;
   for (let i = 0; i < systems.length; i++) {
     const sys = systems[i];
@@ -324,7 +346,8 @@ export function autoGenerateCivilizationsForSector(
     if (!world) continue;
 
     const sysRand = mulberry32(fnv1a32(`${sectorSeed}::civ::${sys.id}`));
-    if (sysRand() >= spawnChance) continue;
+    const chance = world.isTerrestrial ? terrestrialSpawnChance : oceanSpawnChance;
+    if (sysRand() >= chance) continue;
 
     const phenotype = pickEcologyMatchedPhenotype(world, sysRand);
     const { ethics, government } = generateSeededEthicsAndGov(phenotype.id, sysRand);

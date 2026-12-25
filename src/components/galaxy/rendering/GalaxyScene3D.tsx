@@ -90,6 +90,35 @@ const GLOW_FRAG_SHADER = `
   }
 `;
 
+const NEBULA_GLOW_VERT_SHADER = `
+  attribute float aSize;
+  attribute vec3 aColor;
+  varying vec3 vColor;
+  uniform float uPixelRatio;
+  void main() {
+    vColor = aColor;
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    gl_Position = projectionMatrix * mvPos;
+    float dist = max(20.0, -mvPos.z);
+    gl_PointSize = clamp(aSize * uPixelRatio * (390.0 / dist), 8.0, 220.0);
+  }
+`;
+
+const NEBULA_GLOW_FRAG_SHADER = `
+  varying vec3 vColor;
+  uniform float uOpacity;
+  void main() {
+    vec2 uv = gl_PointCoord - vec2(0.5);
+    float d = length(uv);
+    if (d > 0.5) discard;
+    float core = exp(-d * d * 18.0);
+    float halo = pow(max(0.0, 1.0 - d * 2.0), 1.9);
+    vec3 col = mix(vColor, vec3(1.0, 0.74, 0.96), core * 0.30);
+    float alpha = clamp((core * 0.56 + halo * 0.28) * uOpacity, 0.0, 0.92);
+    gl_FragColor = vec4(col * alpha, alpha);
+  }
+`;
+
 const GIANT_FRAG_SHADER = `
   varying vec3 vColor;
   uniform float uOpacity;
@@ -232,6 +261,11 @@ const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
     glowGeo.setAttribute('aColor', new THREE.BufferAttribute(pointCloud.glowColors, 3));
     glowGeo.setAttribute('aSize', new THREE.BufferAttribute(pointCloud.glowSizes, 1));
 
+    const nebulaGeo = new THREE.BufferGeometry();
+    nebulaGeo.setAttribute('position', new THREE.BufferAttribute(pointCloud.nebulaPositions, 3));
+    nebulaGeo.setAttribute('aColor', new THREE.BufferAttribute(pointCloud.nebulaColors, 3));
+    nebulaGeo.setAttribute('aSize', new THREE.BufferAttribute(pointCloud.nebulaSizes, 1));
+
     const gasGeo = createCloudBillboardGeometry(
       pointCloud.gasPositions,
       pointCloud.gasColors,
@@ -256,13 +290,14 @@ const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
     const hexGeo = new THREE.BufferGeometry();
     hexGeo.setAttribute('position', new THREE.BufferAttribute(pointCloud.hexLinePositions, 3));
 
-    return { starGeo, glowGeo, gasGeo, dustGeo, giantGeo, hexGeo };
+    return { starGeo, glowGeo, nebulaGeo, gasGeo, dustGeo, giantGeo, hexGeo };
   }, [pointCloud]);
 
   useEffect(() => {
     return () => {
       geometries.starGeo.dispose();
       geometries.glowGeo.dispose();
+      geometries.nebulaGeo.dispose();
       geometries.gasGeo.dispose();
       geometries.dustGeo.dispose();
       geometries.giantGeo.dispose();
@@ -323,6 +358,17 @@ const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
+    const nebulaMat = new THREE.ShaderMaterial({
+      vertexShader: NEBULA_GLOW_VERT_SHADER,
+      fragmentShader: NEBULA_GLOW_FRAG_SHADER,
+      uniforms: {
+        uPixelRatio: { value: pixelRatio },
+        uOpacity: { value: 0.75 },
+      },
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
     const giantMat = new THREE.ShaderMaterial({
       vertexShader: STAR_VERT_SHADER,
       fragmentShader: GIANT_FRAG_SHADER,
@@ -336,13 +382,15 @@ const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
     });
     const gasMat = createGasCloudMaterial(0.05);
     const dustMat = createDustCloudMaterial(0.09);
-    return { starMat, glowMat, gasMat, dustMat, giantMat };
+    return { starMat, glowMat, nebulaMat, gasMat, dustMat, giantMat };
   }, [pixelRatio]);
 
   useEffect(() => {
     materials.starMat.uniforms.uOpacity.value = Math.max(0.15, Math.min(1.0, sectorOpacity));
     materials.giantMat.uniforms.uOpacity.value = Math.max(0.25, Math.min(1.0, sectorOpacity));
     materials.glowMat.uniforms.uOpacity.value = Math.max(0, Math.min(0.85, glowOpacity * 0.72));
+    materials.nebulaMat.uniforms.uOpacity.value =
+      glowOpacity <= 0.01 ? 0 : Math.max(0.35, Math.min(1.0, glowOpacity * 1.35));
     materials.gasMat.uniforms.uOpacity.value = Math.max(0, Math.min(0.22, glowOpacity * 0.14));
     materials.dustMat.uniforms.uOpacity.value = Math.max(0.04, Math.min(0.28, glowOpacity * 0.24));
   }, [materials, sectorOpacity, glowOpacity]);
@@ -351,6 +399,7 @@ const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
     return () => {
       materials.starMat.dispose();
       materials.glowMat.dispose();
+      materials.nebulaMat.dispose();
       materials.gasMat.dispose();
       materials.dustMat.dispose();
       materials.giantMat.dispose();
@@ -377,6 +426,11 @@ const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
       {/* Volumetric galactic disk & nebula glow layer */}
       {pointCloud.glowCount > 0 && glowOpacity > 0.01 && (
         <points geometry={geometries.glowGeo} material={materials.glowMat} renderOrder={1} />
+      )}
+
+      {/* High-contrast sector-color + magenta H-II nebula emission knots */}
+      {pointCloud.nebulaCount > 0 && glowOpacity > 0.01 && (
+        <points geometry={geometries.nebulaGeo} material={materials.nebulaMat} renderOrder={2} />
       )}
 
       {/* Wispy 3D luminous emission gas clouds along spiral arms & H-II regions */}

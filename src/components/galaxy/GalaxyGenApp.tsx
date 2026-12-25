@@ -58,6 +58,22 @@ import { GalaxySectorInspector } from './panels/GalaxySectorInspector';
 import { GalaxyParametersModal } from './modals/GalaxyParametersModal';
 import { generateGalaxy3DPointCloud } from './generation/galaxy3DPointCloudGen';
 import { GalaxyScene3D, type Galaxy3DCameraPreset } from './rendering/GalaxyScene3D';
+import { hexToRgb, rgbToHex } from '../../core/math/colorUtils';
+
+function mixSectorHexWithMagenta(hex: string, magentaWeight = 0.58): string {
+  const [r, g, b] = hexToRgb(hex);
+  const w = Math.max(0, Math.min(1, magentaWeight));
+  const inv = 1 - w;
+  const mr = (r / 255) * inv + 1.0 * w;
+  const mg = (g / 255) * inv + 0.08 * w;
+  const mb = (b / 255) * inv + 0.8 * w;
+  const peak = Math.max(mr, mg, mb, 1e-4);
+  const lift = peak < 0.8 ? 0.9 / peak : 1.0;
+  const cr = Math.min(255, Math.round(Math.pow(Math.min(1, mr * lift), 0.92) * 255));
+  const cg = Math.max(10, Math.min(224, Math.round(Math.pow(Math.max(0, mg * lift), 1.38) * 0.78 * 255)));
+  const cb = Math.min(255, Math.round(Math.pow(Math.min(1, mb * lift), 0.92) * 255));
+  return rgbToHex(cr, cg, cb);
+}
 import { GalaxySectorTooltip } from './ui/GalaxySectorTooltip';
 import {
   generateCompactGalaxy,
@@ -1951,11 +1967,15 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
                       fill={
                         sector.density === 0 && (config.morphology === 'empty' || showHexBoundaries)
                           ? '#1e293b'
+                          : sector.hasNebula
+                          ? mixSectorHexWithMagenta(sector.colorHex, 0.52)
                           : sector.colorHex
                       }
                       fillOpacity={
                         sector.density === 0 && (config.morphology === 'empty' || showHexBoundaries)
                           ? Math.max(sector.opacity * sectorOpacity, 0.4)
+                          : sector.hasNebula
+                          ? Math.min(1, sector.opacity * sectorOpacity * 1.25 + 0.18)
                           : sector.opacity * sectorOpacity
                       }
                       stroke={
@@ -1994,28 +2014,39 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
                       </g>
                     )}
 
-                    {/* Active Emission Nebula (Filter-Free Radial Gradients for 60fps Pan/Zoom) */}
-                    {sector.hasNebula && (
-                      <g className="pointer-events-none" style={{ mixBlendMode: 'screen' }}>
-                        <circle
-                          r={hexRadius * 1.12}
-                          fill="url(#galaxyNebulaGlow)"
-                          opacity={0.85}
-                        />
-                        <ellipse
-                          rx={hexRadius * 0.92}
-                          ry={hexRadius * 0.56}
-                          fill="url(#galaxyNebulaLobeA)"
-                          transform={`rotate(${sector.seed % 180}, 0, 0)`}
-                        />
-                        <ellipse
-                          rx={hexRadius * 0.80}
-                          ry={hexRadius * 0.48}
-                          fill="url(#galaxyNebulaLobeB)"
-                          transform={`rotate(${(sector.seed * 3) % 180}, 0, 0)`}
-                        />
-                      </g>
-                    )}
+                    {/* Active Emission Nebula (High-Contrast Sector-Color + Magenta Mix) */}
+                    {sector.hasNebula && (() => {
+                      const nebulaHex = mixSectorHexWithMagenta(sector.colorHex, 0.64);
+                      const coreHex = mixSectorHexWithMagenta(sector.colorHex, 0.72);
+                      return (
+                        <g className="pointer-events-none" style={{ mixBlendMode: 'screen' }}>
+                          <circle
+                            r={hexRadius * 1.28}
+                            fill={nebulaHex}
+                            opacity={0.34}
+                          />
+                          <ellipse
+                            rx={hexRadius * 1.02}
+                            ry={hexRadius * 0.62}
+                            fill={nebulaHex}
+                            opacity={0.56}
+                            transform={`rotate(${sector.seed % 180}, 0, 0)`}
+                          />
+                          <ellipse
+                            rx={hexRadius * 0.86}
+                            ry={hexRadius * 0.5}
+                            fill={coreHex}
+                            opacity={0.62}
+                            transform={`rotate(${(sector.seed * 3) % 180}, 0, 0)`}
+                          />
+                          <circle
+                            r={hexRadius * 0.34}
+                            fill="#ffd6f6"
+                            opacity={0.78}
+                          />
+                        </g>
+                      );
+                    })()}
 
 
 

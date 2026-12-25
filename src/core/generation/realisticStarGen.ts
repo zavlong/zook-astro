@@ -1410,12 +1410,12 @@ export function generateZoneSystem(
   const inOk = formAIn <= 0.45 * a_snow_form;
   const outOk = formAOut >= 2.5 * a_snow_form && formMass >= 0.1;
 
-  const WA = inOk ? 1.1 / (1.0 + Math.pow(M_sol / 1.05, 2)) : 0.0;
+  const WA = inOk ? 0.85 / (1.0 + Math.pow(M_sol / 1.05, 2)) : 0.0;
   const WB = outOk
     ? 0.85 * Math.exp(-Math.pow(lnM - 0.55, 2) / 0.405) +
       0.4 * Math.max(0, Math.tanh(M_sol - 1.4))
     : 0.0;
-  const WC = inOk && outOk ? 1.15 * Math.exp(-Math.pow(lnM - 0.05, 2) / 0.46) : 0.0;
+  const WC = inOk && outOk ? 1.55 * Math.exp(-Math.pow(lnM + 0.15, 2) / 0.72) : 0.0;
   const WD =
     0.08 +
     1.4 * Math.exp(-z.age / 0.35) +
@@ -1727,12 +1727,23 @@ export function generateZoneSystem(
         if (pI > 0) aRes *= plsA[pI].massEarth >= 22 ? rand(1.42, 1.72) : rand(1.25, 1.52);
         plsA[pI].a = +Math.min(plsA[pI].a_birth, aRes).toFixed(4);
         plsA[pI].e = +rand(0.002, 0.028).toFixed(4);
-        plsA[pI].migrationHistory =
-          plsA[pI].a_birth >= a_snow_form && plsA[pI].a < a_snow_form
-            ? plsA[pI].massEarth >= 18
-              ? 'Type I/II Convoy Caboose Giant (Kepler-90 h)'
-              : 'Type I Convoy Across Snow Line (Water World)'
-            : 'Type I Resonant Chain Convoy';
+        if (plsA[pI].a_birth >= a_snow_form && plsA[pI].a < a_snow_form) {
+          if (plsA[pI].massEarth >= 18) {
+            plsA[pI].migrationHistory = 'Type I/II Convoy Caboose Giant (Kepler-90 h)';
+          } else if (plsA[pI].massEarth < 12 && random() < 0.68) {
+            // Model inward-migration volatile stripping & late dry silicate accretion
+            const newIceFrac = +rand(0.0004, 0.009).toFixed(4);
+            plsA[pI].iceMassEarth = plsA[pI].massEarth * newIceFrac;
+            plsA[pI].rockMassEarth = Math.max(1e-4, plsA[pI].coreMassEarth - plsA[pI].iceMassEarth);
+            plsA[pI].iceFrac = newIceFrac;
+            plsA[pI].rockFrac = +(1 - plsA[pI].gasFrac - newIceFrac).toFixed(4);
+            plsA[pI].migrationHistory = 'Type I Convoy Across Snow Line (Desiccated Terrestrial)';
+          } else {
+            plsA[pI].migrationHistory = 'Type I Convoy Across Snow Line (Water World)';
+          }
+        } else {
+          plsA[pI].migrationHistory = 'Type I Resonant Chain Convoy';
+        }
       }
     }
   } else if (arch === 'B') {
@@ -1773,7 +1784,7 @@ export function generateZoneSystem(
         g2.massEarth / g1.massEarth >= 0.22 &&
         g2.a / g1.a <= 2.15 &&
         z.feh < 0.15;
-      if (!brk && random() < 0.56) {
+      if (!brk && random() < 0.34) {
         const isHotJupiterPark = random() < 0.46;
         const cCnt =
           !isHotJupiterPark && gtsC.length >= 3 && z.feh >= 0.08 && random() < 0.55
@@ -2395,8 +2406,8 @@ export function generateZoneSystem(
             tAtMinCO2 <= 301.0 &&
             tAtMaxCO2 >= 220.0;
 
-          const isDesiccatedSulfur = b.iceFrac < 0.003 && Teq >= 220 && random() < (isGKStar ? 0.14 : 0.22);
-          const isHighPressureCO2 = !isDesiccatedSulfur && canBeLiquidCO2 && random() < 0.38;
+          const isDesiccatedSulfur = b.iceFrac < 0.003 && Teq >= 220 && random() < (isGKStar ? 0.06 : 0.11);
+          const isHighPressureCO2 = !isDesiccatedSulfur && canBeLiquidCO2 && random() < 0.18;
 
           if (isDesiccatedSulfur) {
             pC = clamp(avCO2 * rand(0.05, 0.25), 0.4, 14);
@@ -2462,22 +2473,22 @@ export function generateZoneSystem(
               0.0002,
               avCO2
             );
-            const bioChance = isNeutronOrBH ? 0 : isWhiteDwarf ? 0.025 : isGKStar ? 0.80 : 0.65;
+            const bioChance = isNeutronOrBH ? 0 : isWhiteDwarf ? 0.025 : isGKStar ? 0.88 : 0.76;
             const minBioAge = isGKStar ? 1.2 : 1.5;
-            const bio = z.age >= minBioAge && pC < 1.5 && random() < bioChance;
+            const bio = z.age >= minBioAge && pC < 4.5 && random() < bioChance;
             if (bio) {
               if (isWhiteDwarf) {
                 biosphereDesc = 'Active Unicellular Radiotolerant Microbial Biosphere (White Dwarf Relic)';
               } else {
-                const isShielded = magField.shieldingEfficiencyPct >= 50;
+                const isShielded = magField.shieldingEfficiencyPct >= 35;
                 if (isShielded) {
                   biosphereDesc =
-                    z.age >= (isGKStar ? 2.6 : 3.0)
+                    z.age >= (isGKStar ? 2.2 : 2.6)
                       ? 'Active Multicellular Aerobic (O2-N2) Continental & Marine Biosphere'
                       : 'Active Unicellular Microbial (Archaean/Prokaryotic) Continental & Marine Biosphere';
                 } else {
                   biosphereDesc =
-                    z.age >= (isGKStar ? 3.0 : 3.4)
+                    z.age >= (isGKStar ? 2.6 : 3.0)
                       ? 'Active Multicellular Pelagic & Benthic Marine Biosphere (Radiotolerant Terrestrial Algal Mats)'
                       : 'Active Unicellular Radiotolerant Terrestrial & Marine Microbial Biosphere (High Radiation Crusts)';
                 }
@@ -2516,7 +2527,7 @@ export function generateZoneSystem(
             0.0005,
             Math.min(5.5, avCO2)
           );
-          const bioPelagicChance = isNeutronOrBH ? 0 : isWhiteDwarf ? 0.02 : isGKStar ? 0.72 : 0.58;
+          const bioPelagicChance = isNeutronOrBH ? 0 : isWhiteDwarf ? 0.015 : isGKStar ? 0.56 : 0.44;
           const bioPelagic = z.age >= (isGKStar ? 1.2 : 1.5) && pC < 6.0 && random() < bioPelagicChance;
           if (bioPelagic) {
             pO = pN * rand(0.1, 0.24);
@@ -2975,7 +2986,7 @@ export function generateZoneSystem(
           (b.iceFrac < 0.015 && pBar > 0.35 && Tsurf >= 245 && Tsurf < 647.1 && pW > 0)
         ) {
           // Earth-like / Super-Earth marine oceans with emergent continental crust
-          const covPct = randInt(24, 86);
+          const covPct = randInt(22, 74);
           const marineDepthKm = clamp(
             Math.round(rE * 6371 * Math.max(0.00055, b.iceFrac * 0.45)),
             2,
@@ -3717,7 +3728,7 @@ export function generateZoneSystem(
           siKm: 0,
         };
       } else if (mc.includes('Habitable') || (mPBar !== null && mPBar >= 0.05 && mTsurf >= 220 && mTsurf < 647)) {
-        const isMarineH2O = iceF < 0.08 || random() < 0.65;
+        const isMarineH2O = iceF < 0.12 || random() < 0.78;
         const pSatW_m = 1.013 * Math.exp(13.7 * (1 - 373.15 / Math.max(222.0, mTsurf)));
         const minH2OFrac = isMarineH2O ? 0.025 : 0.05;
         const satFrac = clamp(pSatW_m / Math.max(0.05, (mPBar || 1.0) + pSatW_m), minH2OFrac, 0.85);

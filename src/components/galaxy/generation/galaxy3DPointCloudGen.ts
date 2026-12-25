@@ -15,6 +15,31 @@ function hexToRgb01(hex: string): [number, number, number] {
   return [r / 255, g / 255, b / 255];
 }
 
+/**
+ * Blends a sector's normal background RGB [0..1] with vivid electric magenta
+ * and applies a contrast/vibrance curve so H-II nebulae pop crisply in 3D.
+ */
+function mixSectorWithMagenta(
+  r: number,
+  g: number,
+  b: number,
+  magentaWeight = 0.62
+): [number, number, number] {
+  const w = Math.max(0, Math.min(1, magentaWeight));
+  const inv = 1 - w;
+  const mr = r * inv + 1.0 * w;
+  const mg = g * inv + 0.08 * w;
+  const mb = b * inv + 0.8 * w;
+
+  // Boost contrast & vibrance: deepen green relative to R/B and lift peak channels
+  const peak = Math.max(mr, mg, mb, 1e-4);
+  const lift = peak < 0.78 ? 0.88 / peak : 1.0;
+  const cr = Math.min(1.0, Math.pow(Math.min(1.0, mr * lift), 0.92));
+  const cg = Math.max(0.04, Math.min(0.88, Math.pow(Math.max(0.0, mg * lift), 1.38) * 0.78));
+  const cb = Math.min(1.0, Math.pow(Math.min(1.0, mb * lift), 0.92));
+  return [cr, cg, cb];
+}
+
 export const GALAXY_3D_HEX_RADIUS = 2.6;
 const SQRT3 = Math.sqrt(3);
 const HEX_WIDTH = SQRT3 * GALAXY_3D_HEX_RADIUS;
@@ -28,6 +53,9 @@ export interface Galaxy3DPointCloudData {
   glowPositions: Float32Array;
   glowColors: Float32Array;
   glowSizes: Float32Array;
+  nebulaPositions: Float32Array;
+  nebulaColors: Float32Array;
+  nebulaSizes: Float32Array;
   gasPositions: Float32Array;
   gasColors: Float32Array;
   gasSizes: Float32Array;
@@ -42,6 +70,7 @@ export interface Galaxy3DPointCloudData {
   hexLinePositions: Float32Array;
   starCount: number;
   glowCount: number;
+  nebulaCount: number;
   gasCount: number;
   dustCount: number;
   giantCount: number;
@@ -186,6 +215,7 @@ export function generateGalaxy3DPointCloud(galaxyData: GalaxyGridData): Galaxy3D
   const dustCounts = new Int32Array(sectors.length);
   let totalStars = 0;
   let totalGlows = 0;
+  let totalNebula = 0;
   let totalGas = 0;
   let totalDust = 0;
   let totalGiants = 0;
@@ -203,6 +233,9 @@ export function generateGalaxy3DPointCloud(galaxyData: GalaxyGridData): Galaxy3D
     starCounts[i] = count;
     totalStars += count;
     totalGlows += s.hasNebula ? 2 : 1;
+    if (s.hasNebula) {
+      totalNebula += 2;
+    }
     totalGiants += s.giantStars.length;
 
     if (morphology !== 'empty' && s.density >= 0.04) {
@@ -240,6 +273,10 @@ export function generateGalaxy3DPointCloud(galaxyData: GalaxyGridData): Galaxy3D
   const glowColors = new Float32Array(totalGlows * 3);
   const glowSizes = new Float32Array(totalGlows);
 
+  const nebulaPositions = new Float32Array(totalNebula * 3);
+  const nebulaColors = new Float32Array(totalNebula * 3);
+  const nebulaSizes = new Float32Array(totalNebula);
+
   const gasPositions = new Float32Array(totalGas * 3);
   const gasColors = new Float32Array(totalGas * 3);
   const gasSizes = new Float32Array(totalGas);
@@ -259,6 +296,7 @@ export function generateGalaxy3DPointCloud(galaxyData: GalaxyGridData): Galaxy3D
 
   let sPtr = 0;
   let gPtr = 0;
+  let nPtr = 0;
   let gasPtr = 0;
   let dustPtr = 0;
   let giPtr = 0;
@@ -347,16 +385,39 @@ export function generateGalaxy3DPointCloud(galaxyData: GalaxyGridData): Galaxy3D
     glowSizes[gPtr] = 10.5 + Math.min(16, s.density * 6.5);
     gPtr++;
 
-    // Extra magenta H II emission nebula sprite for star-forming young sectors
+    // Extra magenta-blended H II emission nebula sprite + dedicated high-contrast knots
     if (s.hasNebula) {
+      const [nr, ng, nb] = mixSectorWithMagenta(cr, cg, cb, 0.62);
       glowPositions[gPtr * 3] = center.x + (rand() - 0.5) * 2.2;
       glowPositions[gPtr * 3 + 1] = gaussianPair(rand)[0] * sigY * 0.35;
       glowPositions[gPtr * 3 + 2] = center.z + (rand() - 0.5) * 2.2;
-      glowColors[gPtr * 3] = 0.92;
-      glowColors[gPtr * 3 + 1] = 0.24;
-      glowColors[gPtr * 3 + 2] = 0.66;
-      glowSizes[gPtr] = 14 + rand() * 8;
+      glowColors[gPtr * 3] = nr;
+      glowColors[gPtr * 3 + 1] = ng;
+      glowColors[gPtr * 3 + 2] = nb;
+      glowSizes[gPtr] = 16 + rand() * 8;
       gPtr++;
+
+      // Knot 0: tight bright luminous core mixing sector color + magenta
+      const [k0r, k0g, k0b] = mixSectorWithMagenta(cr, cg, cb, 0.58);
+      nebulaPositions[nPtr * 3] = center.x + (rand() - 0.5) * 1.4;
+      nebulaPositions[nPtr * 3 + 1] = gaussianPair(rand)[0] * sigY * 0.28;
+      nebulaPositions[nPtr * 3 + 2] = center.z + (rand() - 0.5) * 1.4;
+      nebulaColors[nPtr * 3] = Math.min(1.0, k0r * 1.12);
+      nebulaColors[nPtr * 3 + 1] = Math.min(1.0, k0g * 1.12);
+      nebulaColors[nPtr * 3 + 2] = Math.min(1.0, k0b * 1.12);
+      nebulaSizes[nPtr] = 12.5 + rand() * 5.0;
+      nPtr++;
+
+      // Knot 1: broader high-contrast H-II halo with stronger magenta mix
+      const [k1r, k1g, k1b] = mixSectorWithMagenta(cr, cg, cb, 0.72);
+      nebulaPositions[nPtr * 3] = center.x + (rand() - 0.5) * 2.8;
+      nebulaPositions[nPtr * 3 + 1] = gaussianPair(rand)[0] * sigY * 0.38;
+      nebulaPositions[nPtr * 3 + 2] = center.z + (rand() - 0.5) * 2.8;
+      nebulaColors[nPtr * 3] = k1r;
+      nebulaColors[nPtr * 3 + 1] = k1g;
+      nebulaColors[nPtr * 3 + 2] = k1b;
+      nebulaSizes[nPtr] = 20.5 + rand() * 8.5;
+      nPtr++;
     }
 
     // Layered 3D luminous gas clouds with arm-appropriate tinting
@@ -387,21 +448,16 @@ export function generateGalaxy3DPointCloud(galaxyData: GalaxyGridData): Galaxy3D
         gasPtr++;
       }
 
-      // Vivid rose/magenta/violet ionized H-II filaments for star-forming nebula sectors
+      // High-contrast sector-color + magenta ionized H-II filaments for nebula sectors
       if (s.hasNebula) {
         for (let g = 0; g < 2; g++) {
           gasPositions[gasPtr * 3] = center.x + (rand() - 0.5) * GALAXY_3D_HEX_RADIUS * 2.2;
           gasPositions[gasPtr * 3 + 1] = gaussianPair(rand)[0] * sigY * 0.42;
           gasPositions[gasPtr * 3 + 2] = center.z + (rand() - 0.5) * GALAXY_3D_HEX_RADIUS * 2.2;
-          if (g === 0) {
-            gasColors[gasPtr * 3] = 0.96;
-            gasColors[gasPtr * 3 + 1] = 0.28 + rand() * 0.12;
-            gasColors[gasPtr * 3 + 2] = 0.62 + rand() * 0.14;
-          } else {
-            gasColors[gasPtr * 3] = 0.68 + rand() * 0.18;
-            gasColors[gasPtr * 3 + 1] = 0.24 + rand() * 0.12;
-            gasColors[gasPtr * 3 + 2] = 0.98;
-          }
+          const [pr, pg, pb] = mixSectorWithMagenta(baseR, baseG, baseB, g === 0 ? 0.56 : 0.72);
+          gasColors[gasPtr * 3] = pr;
+          gasColors[gasPtr * 3 + 1] = pg;
+          gasColors[gasPtr * 3 + 2] = pb;
           gasSizes[gasPtr] = 20 + rand() * 14;
           gasSeeds[gasPtr] = rand() * 100.0;
           gasPtr++;
@@ -482,6 +538,9 @@ export function generateGalaxy3DPointCloud(galaxyData: GalaxyGridData): Galaxy3D
     glowPositions,
     glowColors,
     glowSizes,
+    nebulaPositions,
+    nebulaColors,
+    nebulaSizes,
     gasPositions,
     gasColors,
     gasSizes,
@@ -496,6 +555,7 @@ export function generateGalaxy3DPointCloud(galaxyData: GalaxyGridData): Galaxy3D
     hexLinePositions,
     starCount: totalStars,
     glowCount: totalGlows,
+    nebulaCount: nPtr,
     gasCount: gasPtr,
     dustCount: dustPtr,
     giantCount: totalGiants,
