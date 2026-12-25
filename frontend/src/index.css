@@ -1,125 +1,183 @@
-@import "tailwindcss";
+@import 'tailwindcss';
+@import './styles/tokens.css';
 
-:root {
-  --space-bg: #03050c;
-  --card-bg: rgba(10, 15, 30, 0.90);
-  --border-hud: rgba(56, 189, 248, 0.22);
+/* --------------------------------------------------------------------------
+   Tailwind v4 bridge — semantic tokens become utilities:
+   bg-canvas, bg-surface-1..3, bg-overlay, border-line, border-line-strong,
+   text-ink, text-ink-2, text-ink-3, text-accent, bg-accent-soft, text-ok …
+   `inline` keeps the var() live so light-dark() re-resolves per subtree.
+   -------------------------------------------------------------------------- */
+@theme inline {
+  --color-canvas: var(--zk-canvas);
+  --color-surface-1: var(--zk-surface-1);
+  --color-surface-2: var(--zk-surface-2);
+  --color-surface-3: var(--zk-surface-3);
+  --color-overlay: var(--zk-overlay);
+  --color-line: var(--zk-line);
+  --color-line-strong: var(--zk-line-strong);
+  --color-ink: var(--zk-text);
+  --color-ink-2: var(--zk-text-2);
+  --color-ink-3: var(--zk-text-3);
+  --color-accent: var(--zk-accent);
+  --color-accent-soft: var(--zk-accent-soft);
+  --color-signal: var(--zk-signal);
+  --color-ok: var(--zk-ok);
+  --color-warn: var(--zk-warn);
+  --color-danger: var(--zk-danger);
+
+  --font-sans: var(--zk-font-sans);
+  --font-display: var(--zk-font-display);
+  --font-mono: var(--zk-font-mono);
+
+  --radius-xs: var(--zk-radius-xs);
+  --radius-sm: var(--zk-radius-sm);
+  --radius-md: var(--zk-radius-md);
+  --radius-lg: var(--zk-radius-lg);
+
+  --shadow-zk-1: var(--zk-shadow-1);
+  --shadow-zk-2: var(--zk-shadow-2);
+  --shadow-zk-3: var(--zk-shadow-3);
 }
 
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    margin: 0;
+    background: var(--zk-canvas);
+    color: var(--zk-text);
+    font-family: var(--zk-font-sans);
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    overflow: hidden;
+  }
+  :focus-visible {
+    outline: 2px solid var(--zk-accent);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: var(--zk-accent-soft);
+  }
+  kbd {
+    font-family: var(--zk-font-mono);
+  }
+}
+
+@layer components {
+  /* Opaque structural panel (sidebars, admin cards). */
+  .zk-panel {
+    background: var(--zk-surface-1);
+    border: 1px solid var(--zk-line);
+    border-radius: var(--zk-radius-md);
+  }
+  /* Translucent panel floating over a 3D stage. ONE level only — never nest. */
+  .zk-overlay-panel {
+    background: var(--zk-overlay);
+    border: 1px solid var(--zk-line-strong);
+    border-radius: var(--zk-radius-md);
+    box-shadow: var(--zk-shadow-2);
+    backdrop-filter: blur(var(--zk-blur)) saturate(1.15);
+    -webkit-backdrop-filter: blur(var(--zk-blur)) saturate(1.15);
+  }
+  /* Uppercase micro-label used above telemetry values and section heads. */
+  .zk-label {
+    font-family: var(--zk-font-mono);
+    font-size: 10px;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--zk-text-3);
+  }
+  /* Tabular telemetry numerics. */
+  .zk-num {
+    font-family: var(--zk-font-mono);
+    font-variant-numeric: tabular-nums slashed-zero;
+    font-feature-settings: 'tnum' 1, 'zero' 1;
+  }
+  .zk-hairline-b {
+    border-bottom: 1px solid var(--zk-line);
+  }
+  .zk-stage {
+    user-select: none;
+  }
+}
+
+/* Legacy HUD surface still used inside feature modules (migrated in Stage 4B). */
 .glass-hud {
-  background: var(--card-bg);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid var(--border-hud);
-  box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.7);
+  background: var(--zk-overlay);
+  backdrop-filter: blur(var(--zk-blur));
+  -webkit-backdrop-filter: blur(var(--zk-blur));
+  border: 1px solid var(--zk-line-strong);
+  box-shadow: var(--zk-shadow-2);
 }
 
-/* Custom styled range slider */
-input[type=range] {
+/* Native range sliders, brand-matched without replacing the control. */
+input[type='range'] {
   -webkit-appearance: none;
   appearance: none;
-  background: #1e293b;
-  height: 5px;
+  background: var(--zk-surface-3);
+  height: 4px;
   border-radius: 9999px;
   outline: none;
 }
-
-input[type=range]::-webkit-slider-thumb {
+input[type='range']::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
-  background: #38bdf8;
+  background: var(--zk-text);
+  border: 2px solid var(--zk-canvas);
+  box-shadow: 0 0 0 1px var(--zk-line-strong);
   cursor: pointer;
-  box-shadow: 0 0 10px rgba(56, 189, 248, 0.8);
-  transition: transform 0.1s ease;
+  transition: transform var(--zk-dur-1) ease;
+}
+input[type='range']::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--zk-text);
+  border: 2px solid var(--zk-canvas);
+  cursor: pointer;
+}
+input[type='range']::-webkit-slider-thumb:hover {
+  transform: scale(1.2);
 }
 
-input[type=range]::-webkit-slider-thumb:hover {
-  transform: scale(1.25);
-}
-
-/* Scrollbars */
-::-webkit-scrollbar {
-  width: 4px;
-  height: 4px;
-}
-::-webkit-scrollbar-track {
-  background: #060914;
-}
-::-webkit-scrollbar-thumb {
-  background: #1e293b;
-  border-radius: 4px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: #38bdf8;
+/* Scrollbars — thin, neutral. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--zk-line-strong) transparent;
 }
 
 /* ============================================================================ */
 /* CINEMATIC FADE-ZOOM TRANSITIONS (Galaxy <-> Sector Hex)                      */
 /* ============================================================================ */
 @keyframes sectorEnterSettle {
-  0% {
-    opacity: 0;
-    transform: scale(0.92);
-    filter: blur(5px);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1);
-    filter: blur(0px);
-  }
+  0% { opacity: 0; transform: scale(0.92); filter: blur(5px); }
+  100% { opacity: 1; transform: scale(1); filter: blur(0); }
 }
-
 @keyframes sectorExitToGalaxy {
-  0% {
-    opacity: 1;
-    transform: scale(1);
-    filter: blur(0px);
-  }
-  100% {
-    opacity: 0;
-    transform: scale(0.88);
-    filter: blur(6px);
-  }
+  0% { opacity: 1; transform: scale(1); filter: blur(0); }
+  100% { opacity: 0; transform: scale(0.88); filter: blur(6px); }
 }
-
 @keyframes galaxyReturnSettle {
-  0% {
-    opacity: 0;
-    transform: scale(1.08);
-    filter: blur(4px);
-  }
-  100% {
-    opacity: 1;
-    transform: scale(1);
-    filter: blur(0px);
-  }
+  0% { opacity: 0; transform: scale(1.08); filter: blur(4px); }
+  100% { opacity: 1; transform: scale(1); filter: blur(0); }
 }
-
-.animate-sector-enter {
-  animation: sectorEnterSettle 450ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+@keyframes zkFadeUp {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
 }
-
-.animate-sector-exit {
-  animation: sectorExitToGalaxy 350ms cubic-bezier(0.25, 1, 0.5, 1) forwards;
-}
-
-.animate-galaxy-return {
-  animation: galaxyReturnSettle 450ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .animate-sector-enter,
-  .animate-sector-exit,
-  .animate-galaxy-return {
-    animation: none !important;
-    transition: opacity 150ms ease-in-out !important;
-    transform: none !important;
-    filter: none !important;
-  }
-}
+.animate-sector-enter { animation: sectorEnterSettle 450ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.animate-sector-exit { animation: sectorExitToGalaxy 350ms cubic-bezier(0.25, 1, 0.5, 1) forwards; }
+.animate-galaxy-return { animation: galaxyReturnSettle 450ms cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+.zk-fade-up { animation: zkFadeUp var(--zk-dur-3) var(--zk-ease) both; }
 
 /* ============================================================================ */
 /* SPA VIEW STATE CACHING & COMPLEX LAYOUT CONTAINMENT                          */
@@ -129,38 +187,53 @@ input[type=range]::-webkit-slider-thumb:hover {
   height: 100%;
   content-visibility: visible;
 }
-
 .spa-view-cached.spa-view-inactive {
   content-visibility: hidden;
   position: absolute;
   inset: 0;
   pointer-events: none;
 }
-
 @supports not (content-visibility: hidden) {
-  .spa-view-cached.spa-view-inactive {
-    display: none;
-  }
+  .spa-view-cached.spa-view-inactive { display: none; }
 }
-
 .contain-layout-panel {
   content-visibility: auto;
   contain-intrinsic-size: auto 320px auto 800px;
 }
-
 @supports not (content-visibility: auto) {
-  .contain-layout-panel {
-    contain: layout style paint;
-  }
+  .contain-layout-panel { contain: layout style paint; }
 }
 
+/* Native dialogs (see components/ui/Dialog.tsx). */
 dialog:modal {
   overscroll-behavior: contain;
 }
-
 dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
+  background: rgb(4 5 7 / 0.55);
+  backdrop-filter: blur(3px);
+}
+[popover] {
+  color: var(--zk-text);
+  accent-color: var(--zk-accent);
 }
 
-
+/* Reduced motion: kill transforms/blur animations everywhere. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+  .animate-sector-enter,
+  .animate-sector-exit,
+  .animate-galaxy-return {
+    animation: none !important;
+    transform: none !important;
+    filter: none !important;
+  }
+}
