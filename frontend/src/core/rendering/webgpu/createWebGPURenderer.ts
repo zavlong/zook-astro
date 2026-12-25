@@ -1,0 +1,270 @@
+/**
+ * Zook Astro — Unified WebGPU Renderer Factory & GPU Backend Telemetry Store
+ *
+ * Initializes Three.js `WebGPURenderer` (with automatic WebGL2 fallback when
+ * `navigator.gpu` is unavailable or adapter creation fails) and exposes a
+ * lightweight `useGpuBackend()` pub/sub hook for the HUD status badge
+ * reserved in `docs/DESIGN_SYSTEM.md` §13.
+ */
+
+import { useSyncExternalStore } from 'react';
+import * as THREE from 'three';
+import { WebGPURenderer } from 'three/webgpu';
+import type { WebGPURendererParameters } from 'three/src/renderers/webgpu/WebGPURenderer.js';
+import type { GLProps, Renderer as R3FRenderer } from '@react-three/fiber';
+
+type R3FAsyncGLFactory = Extract<GLProps, (defaultProps: never) => Promise<R3FRenderer>>;
+export type R3FDefaultGLProps = Parameters<R3FAsyncGLFactory>[0];
+
+export type GpuBackendKind = 'webgpu' | 'webgl2' | 'initializing' | 'error';
+
+export interface GpuBackendInfo {
+  backend: GpuBackendKind;
+  isFallback: boolean;
+  error?: string;
+}
+
+const DEFAULT_BACKEND_INFO: GpuBackendInfo = {
+  backend: 'initializing',
+  isFallback: false,
+};
+
+let currentBackendInfo: GpuBackendInfo = DEFAULT_BACKEND_INFO;
+const backendListeners = new Set<() => void>();
+
+export function getGpuBackendInfo(): GpuBackendInfo {
+  return currentBackendInfo;
+}
+
+export function setGpuBackendInfo(next: GpuBackendInfo): void {
+  if (
+    currentBackendInfo.backend === next.backend &&
+    currentBackendInfo.isFallback === next.isFallback &&
+    currentBackendInfo.error === next.error
+  ) {
+    return;
+  }
+  currentBackendInfo = next;
+  backendListeners.forEach((listener) => listener());
+}
+
+export function resetGpuBackendInfo(): void {
+  setGpuBackendInfo(DEFAULT_BACKEND_INFO);
+}
+
+export function subscribeGpuBackend(listener: () => void): () => void {
+  backendListeners.add(listener);
+  return () => {
+    backendListeners.delete(listener);
+  };
+}
+
+/**
+ * React hook subscribed to the active renderer backend (`"webgpu"` | `"webgl2"`).
+ * Intended for the BOTTOM-RIGHT HUD badge slot in `docs/DESIGN_SYSTEM.md` §13.
+ */
+export function useGpuBackend(): GpuBackendInfo {
+  return useSyncExternalStore(
+    subscribeGpuBackend,
+    getGpuBackendInfo,
+    getGpuBackendInfo
+  );
+}
+
+/**
+ * Safe runtime check for WebGPU API availability (SSR / Node / jsdom safe).
+ */
+export function detectWebGPUSupport(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return 'gpu' in navigator && Boolean((navigator as Navigator & { gpu?: unknown }).gpu);
+}
+
+/**
+ * Inspects an initialized `WebGPURenderer` instance to determine whether it
+ * bound a native WebGPU backend or fell back to WebGL2.
+ */
+export function resolveRendererBackend(renderer: WebGPURenderer): 'webgpu' | 'webgl2' {
+  const backend = renderer.backend as { isWebGPUBackend?: boolean } | undefined;
+  return backend?.isWebGPUBackend === true ? 'webgpu' : 'webgl2';
+}
+
+export interface CreateWebGPURendererOptions {
+  canvas?: HTMLCanvasElement;
+  antialias?: boolean;
+  alpha?: boolean;
+  depth?: boolean;
+  stencil?: boolean;
+  logarithmicDepthBuffer?: boolean;
+  powerPreference?: GPUPowerPreference;
+  forceWebGL?: boolean;
+  toneMapping?: THREE.ToneMapping;
+  toneMappingExposure?: number;
+  pixelRatio?: number;
+  width?: number;
+  height?: number;
+  onBackendReady?: (backend: 'webgpu' | 'webgl2') => void;
+}
+
+export interface ManagedWebGPURenderer {
+  renderer: WebGPURenderer;
+  backend: 'webgpu' | 'webgl2';
+  resize: (width: number, height: number, camera?: THREE.PerspectiveCamera) => void;
+  dispose: () => void;
+}
+
+function buildRendererParams(
+  options: CreateWebGPURendererOptions,
+  forceWebGLOverride?: boolean
+): WebGPURendererParameters {
+  return {
+    canvas: options.canvas,
+    antialias: options.antialias ?? true,
+    alpha: options.alpha ?? false,
+    depth: options.depth ?? true,
+    stencil: options.stencil ?? false,
+    logarithmicDepthBuffer: options.logarithmicDepthBuffer ?? false,
+    powerPreference: options.powerPreference ?? 'high-performance',
+    forceWebGL: forceWebGLOverride ?? options.forceWebGL ?? false,
+  };
+}
+
+function applyRendererDefaults(
+  renderer: WebGPURenderer,
+  options: CreateWebGPURendererOptions
+): void {
+  renderer.toneMapping = options.toneMapping ?? THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = options.toneMappingExposure ?? 1.0;
+
+  if (typeof options.pixelRatio === 'number') {
+    renderer.setPixelRatio(options.pixelRatio);
+  } else if (typeof window !== 'undefined') {
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  }
+
+  if (typeof options.width === 'number' && typeof options.height === 'number') {
+    renderer.setSize(options.width, options.height, false);
+  }
+}
+
+/**
+ * Creates and asynchronously initializes a `WebGPURenderer` (calling `await renderer.init()`).
+ * Automatically falls back to WebGL2 if WebGPU adapter initialization fails, updates
+ * the global `useGpuBackend()` store, and returns resize/dispose helpers.
+ */
+export async function createWebGPURenderer(
+  canvasOrOptions: HTMLCanvasElement | CreateWebGPURendererOptions = {}
+): Promise<ManagedWebGPURenderer> {
+  const options: CreateWebGPURendererOptions =
+    typeof HTMLCanvasElement !== 'undefined' && canvasOrOptions instanceof HTMLCanvasElement
+      ? { canvas: canvasOrOptions }
+      : (canvasOrOptions as CreateWebGPURendererOptions);
+
+  let renderer = new WebGPURenderer(buildRendererParams(options));
+  applyRendererDefaults(renderer, options);
+
+  try {
+    await renderer.init();
+  } catch (primaryErr) {
+    if (options.forceWebGL) {
+      const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+      setGpuBackendInfo({ backend: 'error', isFallback: true, error: msg });
+      throw primaryErr;
+    }
+
+    try {
+      renderer.dispose();
+    } catch {
+      // Ignore cleanup errors on partially initialized renderer
+    }
+
+    renderer = new WebGPURenderer(buildRendererParams(options, true));
+    applyRendererDefaults(renderer, options);
+    try {
+      await renderer.init();
+    } catch (fallbackErr) {
+      const msg = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
+      setGpuBackendInfo({ backend: 'error', isFallback: true, error: msg });
+      throw fallbackErr;
+    }
+  }
+
+  const backend = resolveRendererBackend(renderer);
+  setGpuBackendInfo({
+    backend,
+    isFallback: backend !== 'webgpu',
+  });
+  options.onBackendReady?.(backend);
+
+  const resize = (width: number, height: number, camera?: THREE.PerspectiveCamera) => {
+    const safeW = Math.max(1, width);
+    const safeH = Math.max(1, height);
+    if (camera) {
+      camera.aspect = safeW / safeH;
+      camera.updateProjectionMatrix();
+    }
+    renderer.setSize(safeW, safeH, false);
+  };
+
+  let disposed = false;
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    try {
+      renderer.setAnimationLoop(null);
+    } catch {
+      // Safe no-op if loop wasn't started
+    }
+    renderer.dispose();
+  };
+
+  return { renderer, backend, resize, dispose };
+}
+
+export interface R3FWebGPUFactoryOptions {
+  antialias?: boolean;
+  alpha?: boolean;
+  powerPreference?: GPUPowerPreference;
+  forceWebGL?: boolean;
+  logarithmicDepthBuffer?: boolean;
+  toneMapping?: THREE.ToneMapping;
+  toneMappingExposure?: number;
+  onBackendReady?: (backend: 'webgpu' | 'webgl2') => void;
+  /** Optional guard returning false if the hosting React component already unmounted. */
+  isActive?: () => boolean;
+}
+
+/**
+ * Builds an async `gl` factory for `@react-three/fiber` `<Canvas gl={...} />`.
+ * R3F v9 natively awaits `Promise<Renderer>` returned from `gl`.
+ */
+export function createR3FWebGPUGLFactory(
+  options: R3FWebGPUFactoryOptions = {}
+): (defaultProps: R3FDefaultGLProps) => Promise<R3FRenderer> {
+  return async (defaultProps: R3FDefaultGLProps): Promise<R3FRenderer> => {
+    const canvas = defaultProps.canvas as HTMLCanvasElement;
+    const managed = await createWebGPURenderer({
+      canvas,
+      antialias: options.antialias ?? defaultProps.antialias ?? true,
+      alpha: options.alpha ?? defaultProps.alpha ?? true,
+      depth: defaultProps.depth ?? true,
+      stencil: defaultProps.stencil ?? false,
+      logarithmicDepthBuffer:
+        options.logarithmicDepthBuffer ?? defaultProps.logarithmicDepthBuffer ?? false,
+      powerPreference: options.powerPreference ?? 'high-performance',
+      forceWebGL: options.forceWebGL ?? false,
+      toneMapping: options.toneMapping ?? THREE.ACESFilmicToneMapping,
+      toneMappingExposure: options.toneMappingExposure ?? 1.0,
+      onBackendReady: (backend) => {
+        if (!options.isActive || options.isActive()) {
+          options.onBackendReady?.(backend);
+        }
+      },
+    });
+
+    if (options.isActive && !options.isActive()) {
+      managed.dispose();
+    }
+
+    return managed.renderer as unknown as R3FRenderer;
+  };
+}
