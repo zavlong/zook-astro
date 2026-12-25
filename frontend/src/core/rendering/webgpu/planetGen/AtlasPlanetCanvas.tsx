@@ -1,0 +1,346 @@
+/**
+ * Zook Astro — Stage 3 Unified WebGPU `RGBA16F` Atlas Canvas (`AtlasPlanetCanvas`)
+ *
+ * Powers BOTH:
+ *   - Telemetry Modal `Surface Live` 3D orbital globe (`mode="globe"`)
+ *   - `Surface & Topography` 2D equirectangular map (`mode="map"`)
+ *
+ * Shares ONE singleton `GPUDevice` and `PlanetTileAtlas` (`getSharedPlanetGpu()`).
+ * Switching `displayLayer`, `cloudCoverage`, `overlayFlags`, or rotation updates
+ * only a 256-byte uniform buffer (<0.5 ms, zero regeneration, zero recompilation).
+ */
+
+import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
+import surfaceWgsl from './planetAtlasSurface.wgsl?raw';
+import type { PlanetParams } from './planetParams';
+import type { PlanetVisualPalette } from './planetParamsBuilder';
+import { getSharedPlanetGpu, type SharedPlanetGpuContext } from './sharedPlanetGpu';
+
+export interface AtlasPlanetCanvasHandle {
+  capturePngDataUrl: () => string | null;
+}
+
+export interface AtlasPlanetCanvasProps {
+  mode: 'globe' | 'map';
+  params: PlanetParams;
+  palette: PlanetVisualPalette;
+  displayLayer?: number;
+  cloudCoverage?: number;
+  overlayFlags?: number;
+  rotYaw?: number;
+  rotPitch?: number;
+  selectedCoords?: { lat: number; lon: number };
+  hasRings?: boolean;
+  axialTiltDeg?: number;
+  className?: string;
+  onClick?: React.MouseEventHandler<HTMLCanvasElement>;
+  onDoubleClick?: React.MouseEventHandler<HTMLCanvasElement>;
+  onMouseMove?: React.MouseEventHandler<HTMLCanvasElement>;
+  onMouseLeave?: React.MouseEventHandler<HTMLCanvasElement>;
+  onReady?: () => void;
+}
+
+interface SharedPipelineEntry {
+  pipeline: GPURenderPipeline;
+  bindGroup: GPUBindGroup;
+  uniformBuf: GPUBuffer;
+  // Weak-free single staging buffer updated strictly right before draw
+  staging: ArrayBuffer;
+  f32: Float32Array;
+  u32: Uint32Array;
+}
+
+let cachedRenderPipelinePromise: Promise<GPURenderPipeline | null> | null = null;
+
+function getOrCreateSurfaceRenderPipeline(
+  ctx: SharedPlanetGpuContext
+): Promise<GPURenderPipeline | null> {
+  if (cachedRenderPipelinePromise) return cachedRenderPipelinePromise;
+  cachedRenderPipelinePromise = (async () => {
+    const module = ctx.device.createShaderModule({
+      label: 'planetAtlasSurfaceModule',
+      code: surfaceWgsl,
+    });
+    const info = await module.getCompilationInfo();
+    const errs = info.messages.filter((m) => m.type === 'error');
+    if (errs.length > 0) {
+      throw new Error(
+        `planetAtlasSurface WGSL failed:\n${errs.map((m) => `L${m.lineNum}:${m.linePos} ${m.message}`).join('\n')}`
+      );
+    }
+    return ctx.device.createRenderPipelineAsync({
+      label: 'planetAtlasSurfacePipeline',
+      layout: 'auto',
+      vertex: { module, entryPoint: 'vs_main' },
+      fragment: { module, entryPoint: 'fs_main', targets: [{ format: ctx.format }] },
+      primitive: { topology: 'triangle-list' },
+    });
+  })().catch((err) => {
+    console.error('[Stage 3] Surface render pipeline compile failed:', err);
+    cachedRenderPipelinePromise = null;
+    return null;
+  });
+  return cachedRenderPipelinePromise;
+}
+
+function hexToRgb01(hex: string): [number, number, number] {
+  const clean = (hex || '#888888').replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
+  const num = parseInt(full, 16) || 0x888888;
+  return [((num >> 16) & 255) / 255, ((num >> 8) & 255) / 255, (num & 255) / 255];
+}
+
+function writeColorVec4(f32: Float32Array, wordOffset: number, hex: string): void {
+  const [r, g, b] = hexToRgb01(hex);
+  f32[wordOffset + 0] = r;
+  f32[wordOffset + 1] = g;
+  f32[wordOffset + 2] = b;
+  f32[wordOffset + 3] = 1.0;
+}
+
+export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, AtlasPlanetCanvasProps>(
+  (
+    {
+      mode,
+      params,
+      palette,
+      displayLayer = 0,
+      cloudCoverage,
+      overlayFlags = 0,
+      rotYaw = 0,
+      rotPitch = 0,
+      selectedCoords = { lat: 0, lon: 0 },
+      hasRings = false,
+      axialTiltDeg = 0,
+      className,
+      onClick,
+      onDoubleClick,
+      onMouseMove,
+      onMouseLeave,
+      onReady,
+    },
+    ref
+  ) => {
+    const canvasRef = useRef<HTMLCanvasElement | null>(null);
+    const gpuRef = useRef<{
+      ctx: SharedPlanetGpuContext;
+      canvasCtx: GPUCanvasContext;
+      entry: SharedPipelineEntry;
+    } | null>(null);
+    const layersRef = useRef<[number, number, number, number, number, number]>([0, 1, 2, 3, 4, 5]);
+    const lastSeedRef = useRef<number | null>(null);
+    const [gpuReady, setGpuReady] = useState(false);
+
+    const drawRef = useRef<() => void>(() => {});
+
+    useImperativeHandle(ref, () => ({
+      capturePngDataUrl: () => {
+        const c = canvasRef.current;
+        if (!c) return null;
+        drawRef.current();
+        try {
+          return c.toDataURL('image/png');
+        } catch {
+          return null;
+        }
+      },
+    }));
+
+    drawRef.current = () => {
+      const state = gpuRef.current;
+      const canvas = canvasRef.current;
+      if (!state || !canvas) return;
+
+      const { ctx, canvasCtx, entry } = state;
+      if (lastSeedRef.current !== params.planetSeed) {
+        const res = ctx.atlas.ensurePlanetRootTiles(params, { pin: false });
+        layersRef.current = [
+          res.layers[0] ?? 0,
+          res.layers[1] ?? 0,
+          res.layers[2] ?? 0,
+          res.layers[3] ?? 0,
+          res.layers[4] ?? 0,
+          res.layers[5] ?? 0,
+        ];
+        lastSeedRef.current = params.planetSeed;
+      }
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const rectW = canvas.clientWidth || canvas.width || 360;
+      const rectH = canvas.clientHeight || canvas.height || 180;
+      const w = Math.max(2, Math.round(rectW * dpr));
+      const h = Math.max(2, Math.round(rectH * dpr));
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+
+      const { f32, u32 } = entry;
+      const layers = layersRef.current;
+
+      // 0..15: resolution, rotYaw, rotPitch
+      f32[0] = w;
+      f32[1] = h;
+      f32[2] = rotYaw;
+      f32[3] = rotPitch;
+      // 16..31: viewMode, displayLayer, overlayFlags, cloudCoverage
+      u32[4] = mode === 'map' ? 1 : 0;
+      u32[5] = displayLayer >>> 0;
+      u32[6] = overlayFlags >>> 0;
+      f32[7] = Math.max(0, Math.min(1, cloudCoverage ?? palette.defaultCloudCoverage));
+      // 32..63: layers0, layers1
+      u32[8] = layers[0] >>> 0;
+      u32[9] = layers[1] >>> 0;
+      u32[10] = layers[2] >>> 0;
+      u32[11] = layers[3] >>> 0;
+      u32[12] = layers[4] >>> 0;
+      u32[13] = layers[5] >>> 0;
+      u32[14] = 0;
+      u32[15] = 0;
+      // 64..95: physical thresholds
+      f32[16] = params.seaLevel;
+      f32[17] = palette.freezingPointK;
+      f32[18] = palette.hasBiosphere ? 1.0 : 0.0;
+      f32[19] = palette.hasLiquid ? 1.0 : 0.0;
+      f32[20] = palette.isMolten ? 1.0 : 0.0;
+      f32[21] = palette.isNoSurface ? 1.0 : 0.0;
+      f32[22] = palette.atmosphereOpacity;
+      f32[23] = 0.0;
+      // 96..111: selectedLatLon, hasRings, axialTiltRad
+      f32[24] = (selectedCoords.lat * Math.PI) / 180;
+      f32[25] = (selectedCoords.lon * Math.PI) / 180;
+      f32[26] = hasRings ? 1.0 : 0.0;
+      f32[27] = (axialTiltDeg * Math.PI) / 180;
+      // 112..255: palette colors
+      writeColorVec4(f32, 28, palette.oceanDeepHex);
+      writeColorVec4(f32, 32, palette.oceanShallowHex);
+      writeColorVec4(f32, 36, palette.landLowHex);
+      writeColorVec4(f32, 40, palette.landHighHex);
+      writeColorVec4(f32, 44, palette.floraHex);
+      writeColorVec4(f32, 48, palette.iceHex);
+      writeColorVec4(f32, 52, palette.cloudHex);
+      writeColorVec4(f32, 56, palette.atmoHex);
+      writeColorVec4(f32, 60, palette.starColorHex);
+
+      ctx.device.queue.writeBuffer(entry.uniformBuf, 0, entry.staging);
+
+      const enc = ctx.device.createCommandEncoder();
+      const pass = enc.beginRenderPass({
+        colorAttachments: [
+          {
+            view: canvasCtx.getCurrentTexture().createView(),
+            loadOp: 'clear',
+            storeOp: 'store',
+            clearValue: { r: 0.02, g: 0.032, b: 0.064, a: 1 },
+          },
+        ],
+      });
+      pass.setPipeline(entry.pipeline);
+      pass.setBindGroup(0, entry.bindGroup);
+      pass.draw(3);
+      pass.end();
+      ctx.device.queue.submit([enc.finish()]);
+    };
+
+    useEffect(() => {
+      let cancelled = false;
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+
+      (async () => {
+        const ctx = await getSharedPlanetGpu();
+        if (!ctx || cancelled) return;
+        const pipeline = await getOrCreateSurfaceRenderPipeline(ctx);
+        if (!pipeline || cancelled) return;
+
+        const canvasCtx = canvas.getContext('webgpu');
+        if (!canvasCtx) return;
+        canvasCtx.configure({
+          device: ctx.device,
+          format: ctx.format,
+          alphaMode: 'opaque',
+        });
+
+        const uniformBuf = ctx.device.createBuffer({
+          size: 256,
+          usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+        });
+        const bindGroup = ctx.device.createBindGroup({
+          layout: pipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: uniformBuf } },
+            { binding: 1, resource: ctx.atlas.sampleView },
+            { binding: 2, resource: ctx.atlas.linearSampler },
+          ],
+        });
+        const staging = new ArrayBuffer(256);
+
+        gpuRef.current = {
+          ctx,
+          canvasCtx,
+          entry: {
+            pipeline,
+            bindGroup,
+            uniformBuf,
+            staging,
+            f32: new Float32Array(staging),
+            u32: new Uint32Array(staging),
+          },
+        };
+        setGpuReady(true);
+        onReady?.();
+        drawRef.current();
+      })();
+
+      return () => {
+        cancelled = true;
+        const state = gpuRef.current;
+        gpuRef.current = null;
+        state?.entry.uniformBuf.destroy();
+      };
+    }, []);
+
+    // Instant <0.5 ms uniform-only redraw on any prop switch
+    useEffect(() => {
+      if (gpuReady) drawRef.current();
+    }, [
+      gpuReady,
+      mode,
+      params,
+      palette,
+      displayLayer,
+      cloudCoverage,
+      overlayFlags,
+      rotYaw,
+      rotPitch,
+      selectedCoords.lat,
+      selectedCoords.lon,
+      hasRings,
+      axialTiltDeg,
+    ]);
+
+    // Resize observer keeps sharp DPR when layout changes
+    useEffect(() => {
+      const canvas = canvasRef.current;
+      if (!canvas || typeof ResizeObserver === 'undefined') return;
+      const ro = new ResizeObserver(() => {
+        if (gpuReady) drawRef.current();
+      });
+      ro.observe(canvas);
+      return () => ro.disconnect();
+    }, [gpuReady]);
+
+    return (
+      <canvas
+        ref={canvasRef}
+        className={className}
+        onClick={onClick}
+        onDoubleClick={onDoubleClick}
+        onMouseMove={onMouseMove}
+        onMouseLeave={onMouseLeave}
+      />
+    );
+  }
+);
+
+AtlasPlanetCanvas.displayName = 'AtlasPlanetCanvas';

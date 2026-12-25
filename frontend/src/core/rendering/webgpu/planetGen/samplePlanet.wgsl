@@ -348,7 +348,7 @@ fn samplePlanet(dir: vec3<f32>, p: PlanetParams) -> vec4<f32> {
     if (abs(axis.x) > 0.9) {
       refAxis = vec3<f32>(0.0, 0.0, 1.0);
     }
-    let subAxis = normalize(cross(axis, refAxis));
+    let subAxis = normalize(cross(refAxis, axis));
     let cosPsi = clamp(dot(d, subAxis), -1.0, 1.0);
     distFromSubstellar = acos(cosPsi) * 0.318309886;
     var lockedAnom: f32 = 0.0;
@@ -369,17 +369,21 @@ fn samplePlanet(dir: vec3<f32>, p: PlanetParams) -> vec4<f32> {
     tClimate = p.eqTemp * (1.0 + (insol - 1.0) * 0.52) + climateWave;
   }
 
-  let isBelowSea = p.tectonicMode != 4u && p.seaLevel > 0.001 && elevation <= p.seaLevel;
+  let hasSurfaceSea = p.tectonicMode != 4u && p.seaLevel > 0.001;
+  var landMask: f32 = 1.0;
+  if (hasSurfaceSea) {
+    landMask = smoothstep(p.seaLevel - 0.04, p.seaLevel + 0.04, elevation);
+  }
   var altNorm: f32 = 0.0;
-  if (!isBelowSea && p.tectonicMode != 4u) {
-    altNorm = max(0.0, (elevation - p.seaLevel) / max(0.01, 1.0 - p.seaLevel));
+  if (p.tectonicMode != 4u) {
+    altNorm = max(0.0, (elevation - p.seaLevel) / max(0.01, 1.0 - p.seaLevel)) * landMask;
   }
   let gravityScale = clamp(p.gravity, 0.25, 3.0);
   let temperature = max(15.0, tClimate - altNorm * p.lapseRate * (0.65 + 0.35 * gravityScale));
 
-  // 4. Moisture [0..1]
+  // 4. Moisture [0..1] (smoothly blended across coastline to avoid 1-texel stair-stepping)
   var moisture: f32 = 1.0;
-  if (!isBelowSea) {
+  if (p.tectonicMode != 4u) {
     let moistNoise =
       fbm3D(d * 2.0 + vec3<f32>(0.0, warpLatDeg * 0.012, 0.0), p.planetSeed + 509u, 4) * 0.74 +
       fbm3D(d * 4.3, p.planetSeed + 547u, 3) * 0.26;
@@ -392,13 +396,14 @@ fn samplePlanet(dir: vec3<f32>, p: PlanetParams) -> vec4<f32> {
       circMoist = evalCirculationMoisture(effAbsLatDeg, p.rotationBands, tiltDeg, inv);
     }
     var coastalBoost: f32 = 0.0;
-    if (p.seaLevel > 0.001 && p.tectonicMode != 4u) {
+    if (p.seaLevel > 0.001) {
       coastalBoost = max(0.0, (0.22 - altNorm) * 0.82);
     }
     let continentalDry = max(0.0, (altNorm - 0.18) * 0.45);
     let rawMoist =
       (moistNoise - 0.5) * 1.38 + 0.52 + circMoist + coastalBoost - continentalDry + p.moistureBias;
-    moisture = clamp(rawMoist, 0.02, 0.98);
+    let landMoisture = clamp(rawMoist, 0.02, 0.98);
+    moisture = mix(1.0, landMoisture, landMask);
   }
 
   // 5. Cloud Density [0..1]
@@ -406,10 +411,8 @@ fn samplePlanet(dir: vec3<f32>, p: PlanetParams) -> vec4<f32> {
   let swirlPos = d * 3.1 + vec3<f32>(swirl - 0.5, (swirl - 0.5) * 0.45, -(swirl - 0.5)) * 1.1;
   let cloudNoise = fbm3D(swirlPos, p.planetSeed + 991u, 4);
   var evapBoost: f32 = 0.88;
-  if (isBelowSea) {
-    evapBoost = 1.18;
-  } else if (p.seaLevel > 0.001 && p.tectonicMode != 4u) {
-    evapBoost = 0.74 + 0.38 * moisture;
+  if (hasSurfaceSea) {
+    evapBoost = mix(1.18, 0.74 + 0.38 * moisture, landMask);
   }
   var cloudEnv: f32 = 1.0;
   if (isTidallyLocked) {

@@ -3,17 +3,19 @@
  *
  * Thin React UI shell delegating all 2D/3D canvas rendering to src/core/rendering/.
  */
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Globe, RotateCcw, Play, Pause, Layers } from 'lucide-react';
 import { RealisticPlanetBody, RealisticPlanetaryZone } from '../../core/data/starSystemData';
 import { RealisticMoon, RealisticStarNode } from '../../types/astrophysics';
 import { formatSolventName } from '../../core/astrophysics/classifier';
-import { PlanetarySurfaceModel } from './surface/surfaceGenMath';
+import {
+  AtlasPlanetCanvas,
+  buildPlanetParamsForBody,
+  derivePlanetVisualPalette,
+} from '../../core/rendering/webgpu/planetGen';
 import {
   getProceduralPlanetIconDataUrl,
-  renderFastGlobePreview,
   renderInteriorComposition,
-  renderPlanetGlobeToCanvas,
 } from '../../core/rendering/planetPortraitRenderer';
 
 export { getProceduralPlanetIconDataUrl };
@@ -34,16 +36,12 @@ export const ProceduralPlanetPortrait: React.FC<ProceduralPlanetPortraitProps> =
   zone,
   stars,
   bodyIndex: _bodyIndex,
-  moonIndex = 0,
+  moonIndex: _moonIndex = 0,
   onOpenSurfaceGen,
 }) => {
-  const globeCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const interiorCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [expandedMode, setExpandedMode] = useState<'split' | 'globe' | 'interior'>('split');
   const [isSurfaceReady, setIsSurfaceReady] = useState<boolean>(false);
-  const [isDrawingLive, setIsDrawingLive] = useState<boolean>(true);
-  const surfaceModelRef = useRef<PlanetarySurfaceModel | null>(null);
-  const renderSeqRef = useRef<number>(0);
   const [rotYaw, setRotYaw] = useState<number>(0);
   const [rotPitch, setRotPitch] = useState<number>(0);
   const [isDraggingGlobe, setIsDraggingGlobe] = useState<boolean>(false);
@@ -55,8 +53,15 @@ export const ProceduralPlanetPortrait: React.FC<ProceduralPlanetPortraitProps> =
   const hydro = isMoon && moon ? moon.hydrosphere : planet.hydrosphere;
   const iceF = isMoon && moon ? moon.iceFrac : planet.iceFrac;
   const gasF = isMoon && moon ? moon.gasFrac : planet.gasFrac;
-  const worldSeed = Math.round(planet.a * 10000 + planet.massEarth * 137 + planet.T_eq * 19 + (isMoon && moon ? (moonIndex + 1) * 7919 + moon.a_Rp * 313 : 0));
-  const primaryStar = stars.find((s) => zone.title.startsWith(`Star ${s.label} `)) || stars[0];
+  const planetParams = useMemo(
+    () => buildPlanetParamsForBody(planet, moon, zone, stars),
+    [planet, moon, zone, stars]
+  );
+  const visualPalette = useMemo(
+    () => derivePlanetVisualPalette(planet, moon, zone, stars),
+    [planet, moon, zone, stars]
+  );
+  const worldSeed = planetParams.planetSeed;
   const solvent = hydro?.solvent || null;
   const hasBio = Boolean(hydro?.biosphere);
   const covPct = hydro?.coveragePct !== undefined ? hydro.coveragePct : hydro && hydro.liqKm > 0 && !hydro.crustKm ? 100 : 0;
@@ -64,48 +69,18 @@ export const ProceduralPlanetPortrait: React.FC<ProceduralPlanetPortraitProps> =
   useEffect(() => {
     setRotYaw(0);
     setRotPitch(0);
-    surfaceModelRef.current = null;
-    setIsSurfaceReady(false);
-    setIsDrawingLive(true);
   }, [worldSeed]);
 
   useEffect(() => {
     if (!autoSpin || isDraggingGlobe) return;
     let rafId = 0;
     const step = () => {
-      setRotYaw((prev) => (prev + 0.025) % (Math.PI * 2));
+      setRotYaw((prev) => (prev + 0.018) % (Math.PI * 2));
       rafId = requestAnimationFrame(step);
     };
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
   }, [autoSpin, isDraggingGlobe]);
-
-  useEffect(() => {
-    const gCanvas = globeCanvasRef.current;
-    if (!gCanvas || expandedMode === 'interior') return;
-    const starColor = primaryStar?.colorHex || '#fff4e6';
-    const starT = primaryStar?.Teff || 5778;
-    if (surfaceModelRef.current) {
-      renderPlanetGlobeToCanvas(gCanvas, planet, moon, starColor, starT, moonIndex, false, rotYaw, rotPitch, isDraggingGlobe || autoSpin, true, surfaceModelRef.current);
-      return;
-    }
-    renderFastGlobePreview(gCanvas, planet, moon, starColor, moonIndex);
-    const curSeq = ++renderSeqRef.current;
-    setIsDrawingLive(true);
-    const timer = setTimeout(() => {
-      if (curSeq !== renderSeqRef.current) return;
-      requestAnimationFrame(() => {
-        if (curSeq !== renderSeqRef.current) return;
-        const targetCanvas = globeCanvasRef.current;
-        if (targetCanvas) {
-          surfaceModelRef.current = renderPlanetGlobeToCanvas(targetCanvas, planet, moon, starColor, starT, moonIndex, false, rotYaw, rotPitch, false, true, null);
-        }
-        setIsSurfaceReady(true);
-        setIsDrawingLive(false);
-      });
-    }, 25);
-    return () => clearTimeout(timer);
-  }, [planet, moon, primaryStar, moonIndex, expandedMode, rotYaw, rotPitch, isDraggingGlobe, autoSpin, worldSeed]);
 
   useEffect(() => {
     const iCanvas = interiorCanvasRef.current;
@@ -324,36 +299,28 @@ export const ProceduralPlanetPortrait: React.FC<ProceduralPlanetPortraitProps> =
               </div>
             </div>
 
-            {/* Live Drawing Telemetry Overlay */}
-            {isDrawingLive && (
-              <div className="absolute inset-0 bg-[#050810]/35 backdrop-blur-[1px] flex flex-col items-center justify-center gap-1.5 pointer-events-none z-20 transition-opacity duration-300">
-                <div className="relative w-8 h-8 flex items-center justify-center">
-                  <div className="absolute inset-0 rounded-full border border-sky-500/30 border-t-sky-400 animate-spin" />
-                  <Globe className="w-4 h-4 text-sky-400 animate-pulse" />
-                </div>
-                <span className="text-[9px] font-mono font-bold text-sky-300 tracking-wider uppercase animate-pulse">
-                  Drawing Surface &amp; Clouds Live...
-                </span>
-              </div>
-            )}
-
             {/* Live Surface Telemetry Status Badge */}
             <div className="absolute bottom-2 left-2 z-10 flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#050810]/85 border border-slate-800 text-[9px] font-mono shadow-sm backdrop-blur-xs pointer-events-none">
               <span className={`w-1.5 h-1.5 rounded-full ${isSurfaceReady ? 'bg-emerald-400' : 'bg-sky-400 animate-ping'}`} />
               <span className={isSurfaceReady ? 'text-slate-300' : 'text-sky-300 font-semibold'}>
-                {isSurfaceReady ? 'Surface Live' : 'Drawing Surface...'}
+                {isSurfaceReady ? 'Surface Live · GPU Atlas' : 'Initializing GPU Atlas...'}
               </span>
             </div>
 
-            <canvas
-              ref={globeCanvasRef}
-              width={240}
-              height={180}
+            <AtlasPlanetCanvas
+              mode="globe"
+              params={planetParams}
+              palette={visualPalette}
+              displayLayer={0}
+              cloudCoverage={visualPalette.defaultCloudCoverage}
+              rotYaw={rotYaw}
+              rotPitch={rotPitch}
+              hasRings={!isMoon && Boolean(planet.rings || planet.ringSystem)}
+              axialTiltDeg={(moon ? moon.axialTiltDeg : planet.axialTiltDeg) ?? 0}
+              onReady={() => setIsSurfaceReady(true)}
               className={`${
                 expandedMode === 'globe' ? 'h-64' : 'h-40'
-              } w-auto object-contain rounded pointer-events-none transition-opacity duration-300 ${
-                isDrawingLive && !isSurfaceReady ? 'opacity-85' : 'opacity-100'
-              }`}
+              } aspect-[4/3] w-auto rounded pointer-events-none`}
             />
           </div>
         )}

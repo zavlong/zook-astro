@@ -1,0 +1,182 @@
+import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import type { RealisticPlanetBody } from '../../../data/starSystemData';
+import { createCubeSphereGeometry } from './cubeSphereGeometry';
+import {
+  buildPlanetParamsForBody,
+  classifyBiomeFromGpuSample,
+  derivePlanetVisualPalette,
+} from './planetParamsBuilder';
+import { PLANET_TECTONIC_MODE } from './planetParams';
+import { createTSLAtlasPlanetMaterial } from './tslAtlasPlanetMaterial';
+
+const EARTH_LIKE_BODY: RealisticPlanetBody = {
+  a: 1.0,
+  e: 0.017,
+  inc: 0,
+  massEarth: 1.0,
+  radiusEarth: 1.0,
+  gravityG: 1.0,
+  densityGcm3: 5.51,
+  rockFrac: 0.99,
+  iceFrac: 0.01,
+  gasFrac: 0,
+  planetClass: 'Temperate Terrestrial World',
+  T_eq: 255,
+  surfaceTempK: 288,
+  pressureBar: 1.0,
+  axialTiltDeg: 23.44,
+  rotationHours: 24,
+  spinState: 'Prograde',
+  orbitalPeriodDays: 365.25,
+  gases: { N2: 0.78, O2: 0.21, CO2: 0.0004 },
+  hydrosphere: {
+    solvent: 'H2O',
+    coveragePct: 71,
+    liqKm: 3.7,
+    crustKm: 0,
+    biosphere: 'Complex Multicellular',
+  },
+} as unknown as RealisticPlanetBody;
+
+const GAS_GIANT_BODY: RealisticPlanetBody = {
+  ...EARTH_LIKE_BODY,
+  a: 5.2,
+  massEarth: 318,
+  radiusEarth: 11.2,
+  gravityG: 2.53,
+  gasFrac: 0.9,
+  planetClass: 'Gas Giant',
+  surfaceTempK: 165,
+  pressureBar: 1000,
+  hydrosphere: null,
+} as unknown as RealisticPlanetBody;
+
+describe('Stage 3 unified planet params builder, cube-sphere & TSL atlas material', () => {
+  it('deterministically derives identical PlanetParams for the same body', () => {
+    const p1 = buildPlanetParamsForBody(EARTH_LIKE_BODY);
+    const p2 = buildPlanetParamsForBody(EARTH_LIKE_BODY);
+    expect(p1).toEqual(p2);
+    expect(p1.tectonicMode).toBe(PLANET_TECTONIC_MODE.TERRESTRIAL_PLATES);
+    expect(p1.seaLevel).toBeGreaterThan(0.5);
+    expect(p1.seaLevel).toBeLessThan(0.75);
+    expect(p1.rotationBands).toBe(3.0);
+
+    const gg = buildPlanetParamsForBody(GAS_GIANT_BODY);
+    expect(gg.tectonicMode).toBe(PLANET_TECTONIC_MODE.GAS_ENVELOPE);
+    expect(gg.seaLevel).toBe(0);
+    expect(gg.planetSeed).not.toBe(p1.planetSeed);
+  });
+
+  it('derives visual palettes and classifies 16-byte GPU samples consistently', () => {
+    const params = buildPlanetParamsForBody(EARTH_LIKE_BODY);
+    const pal = derivePlanetVisualPalette(EARTH_LIKE_BODY);
+    expect(pal.hasLiquid).toBe(true);
+    expect(pal.hasBiosphere).toBe(true);
+    expect(pal.isNoSurface).toBe(false);
+
+    const ocean = classifyBiomeFromGpuSample(
+      { elevation: 0.25, temperatureK: 288, moisture: 1.0, cloudDensity: 0.3 },
+      params,
+      pal
+    );
+    expect(ocean.isOcean).toBe(true);
+
+    const forest = classifyBiomeFromGpuSample(
+      { elevation: params.seaLevel + 0.08, temperatureK: 295, moisture: 0.82, cloudDensity: 0.4 },
+      params,
+      pal
+    );
+    expect(forest.isOcean).toBe(false);
+    expect(forest.biome).toContain('Forest');
+
+    const ice = classifyBiomeFromGpuSample(
+      { elevation: params.seaLevel + 0.12, temperatureK: 230, moisture: 0.5, cloudDensity: 0.1 },
+      params,
+      pal
+    );
+    expect(ice.biome).toContain('Ice');
+  });
+
+  it('aligns H2SO4, SO2, Brine, and Perchlorate solvent palettes and M-dwarf flora hexes', () => {
+    const sulfuric = derivePlanetVisualPalette({
+      ...EARTH_LIKE_BODY,
+      planetClass: 'Hot Sulfuric Terrestrial World',
+      hydrosphere: { solvent: 'H2SO4', coveragePct: 40, liqKm: 2, crustKm: 0 },
+    } as unknown as RealisticPlanetBody);
+    expect(sulfuric.solventKey).toBe('H2SO4');
+    expect(sulfuric.oceanDeepHex).toBe('#706212');
+    expect(sulfuric.oceanShallowHex).toBe('#c6b224');
+    expect(sulfuric.freezingPointK).toBe(263);
+
+    const so2 = derivePlanetVisualPalette({
+      ...EARTH_LIKE_BODY,
+      hydrosphere: { solvent: 'SO2', coveragePct: 35, liqKm: 1.5, crustKm: 0 },
+    } as unknown as RealisticPlanetBody);
+    expect(so2.solventKey).toBe('SO2');
+    expect(so2.oceanShallowHex).toBe('#eec21c');
+
+    const brine = derivePlanetVisualPalette({
+      ...EARTH_LIKE_BODY,
+      hydrosphere: { solvent: 'Brine Water (H2O + NaCl)', coveragePct: 60, liqKm: 3, crustKm: 0 },
+    } as unknown as RealisticPlanetBody);
+    expect(brine.solventKey).toBe('Brine');
+    expect(brine.freezingPointK).toBe(250);
+
+    const mDwarf = derivePlanetVisualPalette(EARTH_LIKE_BODY, null, null, [
+      { label: 'A', spectralType: 'M4V', Teff: 3200, colorHex: '#ff6644' } as never,
+    ]);
+    expect(mDwarf.floraHex).toBe('#5a2666');
+  });
+
+  it('builds seamless 6-face cube-sphere geometry with unit normals and aFace in 0..5', () => {
+    const geo = createCubeSphereGeometry(1.0, 8);
+    const pos = geo.getAttribute('position');
+    const nrm = geo.getAttribute('normal');
+    const uv = geo.getAttribute('uv');
+    const face = geo.getAttribute('aFace');
+
+    expect(pos.count).toBe(6 * 9 * 9);
+    const seenFaces = new Set<number>();
+    for (let i = 0; i < pos.count; i++) {
+      const len = Math.hypot(nrm.getX(i), nrm.getY(i), nrm.getZ(i));
+      expect(len).toBeCloseTo(1.0, 5);
+      expect(uv.getX(i)).toBeGreaterThanOrEqual(0);
+      expect(uv.getX(i)).toBeLessThanOrEqual(1);
+      expect(uv.getY(i)).toBeGreaterThanOrEqual(0);
+      expect(uv.getY(i)).toBeLessThanOrEqual(1);
+      seenFaces.add(face.getX(i));
+    }
+    expect(Array.from(seenFaces).sort((a, b) => a - b)).toEqual([0, 1, 2, 3, 4, 5]);
+    geo.dispose();
+  });
+
+  it('shares a single cached TSL colorNode across instances bound to the same DataArrayTexture', () => {
+    const arr = new THREE.DataArrayTexture(null, 130, 130, 16);
+    arr.format = THREE.RGBAFormat;
+    arr.type = THREE.HalfFloatType;
+
+    const params = buildPlanetParamsForBody(EARTH_LIKE_BODY);
+    const pal = derivePlanetVisualPalette(EARTH_LIKE_BODY);
+    const h1 = createTSLAtlasPlanetMaterial({ atlasTexture: arr, params, palette: pal, hasAtlas: true });
+    const h2 = createTSLAtlasPlanetMaterial({ atlasTexture: arr, displayLayer: 3, overlayFlags: 3 });
+
+    expect(h1.material.isNodeMaterial).toBe(true);
+    expect(h1.material.colorNode).toBe(h2.material.colorNode);
+
+    h1.uniforms.displayLayer.value = 4;
+    h1.uniforms.cloudCoverage.value = 0.35;
+    h1.uniforms.overlayFlags.value = 3;
+    expect(h1.material.userData.displayLayer).toBe(4);
+    expect(h1.material.userData.cloudCoverage).toBe(0.35);
+    expect(h1.material.userData.overlayFlags).toBe(3);
+
+    h1.applyAtlasLayers([6, 7, 8, 9, 10, 11], params, pal);
+    expect((h1.material.userData.layers0 as THREE.Vector4).x).toBe(6);
+    expect((h1.material.userData.layers1 as THREE.Vector4).y).toBe(11);
+
+    h1.dispose();
+    h2.dispose();
+    arr.dispose();
+  });
+});

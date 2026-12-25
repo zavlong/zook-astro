@@ -1,0 +1,414 @@
+/**
+ * Zook Astro — Stage 3 Shared GPU Atlas Bridge & 1-Thread Async Point Sampler
+ *
+ * Provides:
+ * 1. `getOrCreateRendererPlanetAtlas(renderer)`: binds a single `PlanetTileAtlas`
+ *    (`rgba16float`, `130×130×192`, `8` mips) directly into a Three.js `WebGPURenderer`
+ *    via `THREE.DataArrayTexture` so Orrery & SurfaceGlobe3D sample it natively with
+ *    zero CPU readback or duplicate VRAM.
+ * 2. `getSharedPlanetGpu()`: singleton raw `GPUDevice` + `PlanetTileAtlas` +
+ *    1-thread `samplePlanet()` point-readback pipeline shared by Modal `Surface Live`
+ *    and Surface Explorer `Map` view.
+ * 3. `queryPlanetPointGpu(...)`: 1-thread (16-byte) async GPU compute readback for
+ *    landing-site telemetry with zero duplicate TypeScript noise.
+ */
+
+import * as THREE from 'three';
+import type {
+  RealisticPlanetBody,
+  RealisticPlanetaryZone,
+} from '../../../../core/data/starSystemData';
+import type { RealisticMoon, RealisticStarNode } from '../../../../types/astrophysics';
+import type { SurfacePointTelemetry } from '../../../../components/stargen/surface/data/surfaceModelData';
+import samplePlanetWgsl from './samplePlanet.wgsl?raw';
+import {
+  PLANET_PARAMS_BYTE_LENGTH,
+  createPlanetParamsBuffer,
+  packPlanetParams,
+  type PlanetParams,
+} from './planetParams';
+import {
+  DEFAULT_ATLAS_CAPACITY,
+  DEFAULT_MAX_BATCH_SIZE,
+  TILE_ALLOC_SIZE,
+  TILE_MIP_LEVEL_COUNT,
+} from './tileAtlasAllocator';
+import { PlanetTileAtlas } from './planetTileAtlas';
+import {
+  buildPlanetParamsForBody,
+  classifyBiomeFromGpuSample,
+  derivePlanetVisualPalette,
+  type GpuPlanetPointSample,
+  type PlanetVisualPalette,
+} from './planetParamsBuilder';
+
+const POINT_QUERY_WGSL = `${samplePlanetWgsl}
+
+struct PointQueryParams {
+  planet: PlanetParams,
+  dir: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> q: PointQueryParams;
+@group(0) @binding(1) var<storage, read_write> outSample: array<vec4<f32>, 1>;
+
+@compute @workgroup_size(1)
+fn main() {
+  outSample[0] = samplePlanet(q.dir.xyz, q.planet);
+}
+`;
+
+export interface EnsuredBodyAtlasResult {
+  layers: [number, number, number, number, number, number];
+  params: PlanetParams;
+  palette: PlanetVisualPalette;
+  submittedJobs: number;
+  cacheHits: number;
+}
+
+export interface RendererPlanetAtlas {
+  device: GPUDevice;
+  atlas: PlanetTileAtlas;
+  threeTexture: THREE.DataArrayTexture;
+  ensureBodyRootTiles: (
+    planet: RealisticPlanetBody,
+    moon?: RealisticMoon | null,
+    zone?: RealisticPlanetaryZone | null,
+    stars?: RealisticStarNode[] | null,
+    options?: { pin?: boolean; force?: boolean }
+  ) => EnsuredBodyAtlasResult;
+}
+
+const rendererAtlasMap = new WeakMap<object, Promise<RendererPlanetAtlas | null>>();
+
+function registerExternalGpuTextureInThree(
+  renderer: unknown,
+  threeTexture: THREE.DataArrayTexture,
+  gpuTexture: GPUTexture,
+  gpuSampler: GPUSampler,
+  capacity: number
+): void {
+  const r = renderer as {
+    backend?: {
+      get: (obj: object) => Record<string, unknown>;
+      device?: GPUDevice;
+    };
+    _textures?: {
+      get: (obj: object) => Record<string, unknown>;
+    };
+  };
+  if (!r.backend) return;
+
+  const textureDescriptorGPU: GPUTextureDescriptor = {
+    label: 'planetTileAtlasRGBA16F',
+    size: {
+      width: TILE_ALLOC_SIZE,
+      height: TILE_ALLOC_SIZE,
+      depthOrArrayLayers: capacity,
+    },
+    mipLevelCount: TILE_MIP_LEVEL_COUNT,
+    sampleCount: 1,
+    dimension: '2d',
+    format: 'rgba16float',
+    usage:
+      GPUTextureUsage.TEXTURE_BINDING |
+      GPUTextureUsage.STORAGE_BINDING |
+      GPUTextureUsage.COPY_SRC,
+  };
+
+  const backendData = r.backend.get(threeTexture);
+  backendData.initialized = true;
+  backendData.texture = gpuTexture;
+  backendData.sampler = gpuSampler;
+  backendData.format = 'rgba16float';
+  backendData.version = threeTexture.version;
+  backendData.textureDescriptorGPU = textureDescriptorGPU;
+  backendData.isDefaultTexture = false;
+
+  if (r._textures) {
+    const texState = r._textures.get(threeTexture);
+    texState.initialized = true;
+    texState.version = threeTexture.version;
+    texState.generation = threeTexture.version;
+    texState.isDefaultTexture = false;
+  }
+}
+
+/**
+ * Attaches a single shared `PlanetTileAtlas` (`RGBA16F`, `130×130×192`, `8` mips)
+ * to a Three.js `WebGPURenderer` and exposes it as a native `THREE.DataArrayTexture`.
+ */
+export function getOrCreateRendererPlanetAtlas(
+  renderer: unknown
+): Promise<RendererPlanetAtlas | null> {
+  if (!renderer || typeof renderer !== 'object') {
+    return Promise.resolve(null);
+  }
+  const existing = rendererAtlasMap.get(renderer);
+  if (existing) return existing;
+
+  const promise = (async (): Promise<RendererPlanetAtlas | null> => {
+    const r = renderer as {
+      backend?: { isWebGPUBackend?: boolean; device?: GPUDevice };
+    };
+    const backend = r.backend;
+    if (!backend?.isWebGPUBackend || !backend.device) {
+      return null;
+    }
+
+    const device = backend.device;
+    const capacity = DEFAULT_ATLAS_CAPACITY;
+    const atlas = await PlanetTileAtlas.create(device, {
+      capacity,
+      maxBatchSize: DEFAULT_MAX_BATCH_SIZE,
+    });
+
+    const threeTexture = new THREE.DataArrayTexture(
+      null,
+      TILE_ALLOC_SIZE,
+      TILE_ALLOC_SIZE,
+      capacity
+    );
+    threeTexture.name = 'planetTileAtlasRGBA16F';
+    threeTexture.format = THREE.RGBAFormat;
+    threeTexture.type = THREE.HalfFloatType;
+    threeTexture.colorSpace = THREE.NoColorSpace;
+    threeTexture.wrapS = THREE.ClampToEdgeWrapping;
+    threeTexture.wrapT = THREE.ClampToEdgeWrapping;
+    threeTexture.minFilter = THREE.LinearMipmapLinearFilter;
+    threeTexture.magFilter = THREE.LinearFilter;
+    threeTexture.generateMipmaps = true;
+    // Leave version at 0 so Textures.updateTexture() treats our externally bound GPUTexture as current.
+    threeTexture.version = 0;
+
+    registerExternalGpuTextureInThree(
+      renderer,
+      threeTexture,
+      atlas.texture,
+      atlas.linearSampler,
+      capacity
+    );
+
+    const ensureBodyRootTiles: RendererPlanetAtlas['ensureBodyRootTiles'] = (
+      planet,
+      moon,
+      zone,
+      stars,
+      options
+    ) => {
+      const params = buildPlanetParamsForBody(planet, moon, zone, stars);
+      const palette = derivePlanetVisualPalette(planet, moon, zone, stars);
+      const res = atlas.ensurePlanetRootTiles(params, {
+        pin: options?.pin ?? false,
+        force: options?.force ?? false,
+      });
+      const layers: [number, number, number, number, number, number] = [
+        res.layers[0] ?? 0,
+        res.layers[1] ?? 0,
+        res.layers[2] ?? 0,
+        res.layers[3] ?? 0,
+        res.layers[4] ?? 0,
+        res.layers[5] ?? 0,
+      ];
+      return {
+        layers,
+        params,
+        palette,
+        submittedJobs: res.submittedJobs,
+        cacheHits: res.cacheHits,
+      };
+    };
+
+    return { device, atlas, threeTexture, ensureBodyRootTiles };
+  })().catch((err) => {
+    console.error('[Stage 3] Failed to initialize renderer PlanetTileAtlas:', err);
+    rendererAtlasMap.delete(renderer);
+    return null;
+  });
+
+  rendererAtlasMap.set(renderer, promise);
+  return promise;
+}
+
+export interface SharedPlanetGpuContext {
+  device: GPUDevice;
+  format: GPUTextureFormat;
+  atlas: PlanetTileAtlas;
+  pointPipeline: GPUComputePipeline;
+  pointBindGroup: GPUBindGroup;
+  pointUniformBuf: GPUBuffer;
+  pointOutBuf: GPUBuffer;
+  pointReadBuf: GPUBuffer;
+  stagingQueryBuf: ArrayBuffer;
+  stagingQueryF32: Float32Array;
+  stagingQueryU32: Uint32Array;
+  paramsStaging: ReturnType<typeof createPlanetParamsBuffer>;
+}
+
+let sharedGpuPromise: Promise<SharedPlanetGpuContext | null> | null = null;
+let pointQueryChain: Promise<unknown> = Promise.resolve();
+
+/**
+ * Returns the singleton shared WebGPU context (single `GPUDevice`, single `PlanetTileAtlas`,
+ * single 1-thread point-query compute pipeline) used by Modal `Surface Live` & Surface 2D `Map`.
+ */
+export function getSharedPlanetGpu(): Promise<SharedPlanetGpuContext | null> {
+  if (sharedGpuPromise) return sharedGpuPromise;
+  sharedGpuPromise = (async (): Promise<SharedPlanetGpuContext | null> => {
+    if (typeof navigator === 'undefined' || !navigator.gpu) return null;
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter) return null;
+    const device = await adapter.requestDevice();
+    const format = navigator.gpu.getPreferredCanvasFormat();
+    const atlas = await PlanetTileAtlas.create(device, {
+      capacity: DEFAULT_ATLAS_CAPACITY,
+      maxBatchSize: DEFAULT_MAX_BATCH_SIZE,
+    });
+
+    const pointModule = device.createShaderModule({
+      label: 'planetPointQueryModule',
+      code: POINT_QUERY_WGSL,
+    });
+    const info = await pointModule.getCompilationInfo();
+    const errors = info.messages.filter((m) => m.type === 'error');
+    if (errors.length > 0) {
+      throw new Error(
+        `planetPointQuery WGSL failed:\n${errors.map((m) => `L${m.lineNum}:${m.linePos} ${m.message}`).join('\n')}`
+      );
+    }
+    const pointPipeline = await device.createComputePipelineAsync({
+      label: 'planetPointQueryPipeline',
+      layout: 'auto',
+      compute: { module: pointModule, entryPoint: 'main' },
+    });
+
+    const pointUniformBuf = device.createBuffer({
+      size: PLANET_PARAMS_BYTE_LENGTH + 16, // 80 bytes
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    const pointOutBuf = device.createBuffer({
+      size: 16,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+    });
+    const pointReadBuf = device.createBuffer({
+      size: 16,
+      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+    });
+
+    const pointBindGroup = device.createBindGroup({
+      layout: pointPipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: pointUniformBuf } },
+        { binding: 1, resource: { buffer: pointOutBuf } },
+      ],
+    });
+
+    const stagingQueryBuf = new ArrayBuffer(PLANET_PARAMS_BYTE_LENGTH + 16);
+    return {
+      device,
+      format,
+      atlas,
+      pointPipeline,
+      pointBindGroup,
+      pointUniformBuf,
+      pointOutBuf,
+      pointReadBuf,
+      stagingQueryBuf,
+      stagingQueryF32: new Float32Array(stagingQueryBuf),
+      stagingQueryU32: new Uint32Array(stagingQueryBuf),
+      paramsStaging: createPlanetParamsBuffer(),
+    };
+  })().catch((err) => {
+    console.error('[Stage 3] Failed to initialize shared planet WebGPU context:', err);
+    sharedGpuPromise = null;
+    return null;
+  });
+
+  return sharedGpuPromise;
+}
+
+export function latLonDegToDir3D(latDeg: number, lonDeg: number): [number, number, number] {
+  const latRad = (latDeg * Math.PI) / 180;
+  const lonRad = (lonDeg * Math.PI) / 180;
+  const cosLat = Math.cos(latRad);
+  return [cosLat * Math.sin(lonRad), Math.sin(latRad), cosLat * Math.cos(lonRad)];
+}
+
+/**
+ * 1-thread async GPU compute readback (16 bytes) evaluating `samplePlanet(dir3D, params)`
+ * directly on the GPU. Serialized so rapid hovers never double-map the staging buffer.
+ */
+export function queryPlanetPointGpu(
+  latDeg: number,
+  lonDeg: number,
+  params: PlanetParams,
+  palette: PlanetVisualPalette,
+  planet: RealisticPlanetBody,
+  moon?: RealisticMoon | null
+): Promise<{ raw: GpuPlanetPointSample; telemetry: SurfacePointTelemetry } | null> {
+  const job = pointQueryChain.then(async () => {
+    const ctx = await getSharedPlanetGpu();
+    if (!ctx) return null;
+
+    const [dx, dy, dz] = latLonDegToDir3D(latDeg, lonDeg);
+    packPlanetParams(params, ctx.paramsStaging);
+    ctx.stagingQueryU32.set(ctx.paramsStaging.u32, 0);
+    ctx.stagingQueryF32[16] = dx;
+    ctx.stagingQueryF32[17] = dy;
+    ctx.stagingQueryF32[18] = dz;
+    ctx.stagingQueryF32[19] = 0;
+
+    ctx.device.queue.writeBuffer(ctx.pointUniformBuf, 0, ctx.stagingQueryBuf);
+    const enc = ctx.device.createCommandEncoder();
+    const pass = enc.beginComputePass();
+    pass.setPipeline(ctx.pointPipeline);
+    pass.setBindGroup(0, ctx.pointBindGroup);
+    pass.dispatchWorkgroups(1);
+    pass.end();
+    enc.copyBufferToBuffer(ctx.pointOutBuf, 0, ctx.pointReadBuf, 0, 16);
+    ctx.device.queue.submit([enc.finish()]);
+
+    await ctx.pointReadBuf.mapAsync(GPUMapMode.READ);
+    const out = new Float32Array(ctx.pointReadBuf.getMappedRange().slice(0));
+    ctx.pointReadBuf.unmap();
+
+    const raw: GpuPlanetPointSample = {
+      elevation: out[0],
+      temperatureK: out[1],
+      moisture: out[2],
+      cloudDensity: out[3],
+    };
+
+    const cls = classifyBiomeFromGpuSample(raw, params, palette);
+    const activeBody = moon || planet;
+    const elevScaleKm = palette.isNoSurface ? 0 : 12.0;
+    const elevationKm = palette.isNoSurface
+      ? 0
+      : Math.round(((raw.elevation - params.seaLevel) / Math.max(0.01, 1 - params.seaLevel)) * elevScaleKm * 100) / 100;
+    const basePressure = activeBody.pressureBar ?? 0;
+    const scaleHeightKm = 8.4 / Math.max(0.2, activeBody.gravityG || 1);
+    const localPressure =
+      elevationKm > 0 && basePressure > 0
+        ? Math.max(0, Number((basePressure * Math.exp(-elevationKm / scaleHeightKm)).toFixed(3)))
+        : basePressure;
+
+    const telemetry: SurfacePointTelemetry = {
+      lat: latDeg,
+      lon: lonDeg,
+      elevationKm,
+      elevationMeters: Math.round(elevationKm * 1000),
+      temperatureK: Math.round(raw.temperatureK),
+      temperatureC: Math.round(raw.temperatureK - 273.15),
+      pressureBar: localPressure,
+      biome: cls.biome,
+      biomeColor: cls.biomeColor,
+      isOcean: cls.isOcean,
+      featureName: cls.featureName,
+    };
+
+    return { raw, telemetry };
+  });
+
+  pointQueryChain = job.catch(() => null);
+  return job;
+}

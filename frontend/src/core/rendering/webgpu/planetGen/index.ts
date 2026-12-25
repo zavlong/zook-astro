@@ -1,5 +1,5 @@
 /**
- * Zook Astro — Stage 0/1/2 Continuous GPU Planetary Generation Contract
+ * Zook Astro — Stage 0/1/2/3 Continuous GPU Planetary Generation Contract
  */
 
 export {
@@ -65,3 +65,39 @@ export {
   type ChannelStats,
   type TileAtlasGpuVerificationResult,
 } from './tileAtlasGpuTest';
+
+export {
+  buildPlanetParamsForBody,
+  derivePlanetVisualPalette,
+  classifyBiomeFromGpuSample,
+  type PlanetVisualPalette,
+  type GpuPlanetPointSample,
+} from './planetParamsBuilder';
+
+export {
+  createCubeSphereGeometry,
+  UNIT_CUBESPHERE_HIGH,
+  UNIT_CUBESPHERE_MED,
+} from './cubeSphereGeometry';
+
+export {
+  getOrCreateRendererPlanetAtlas,
+  getSharedPlanetGpu,
+  latLonDegToDir3D,
+  queryPlanetPointGpu,
+  type EnsuredBodyAtlasResult,
+  type RendererPlanetAtlas,
+  type SharedPlanetGpuContext,
+} from './sharedPlanetGpu';
+
+export {
+  createTSLAtlasPlanetMaterial,
+  type TSLAtlasPlanetOptions,
+  type TSLAtlasPlanetHandle,
+} from './tslAtlasPlanetMaterial';
+
+export {
+  AtlasPlanetCanvas,
+  type AtlasPlanetCanvasHandle,
+  type AtlasPlanetCanvasProps,
+} from './AtlasPlanetCanvas';

@@ -1,0 +1,285 @@
+// Zook Astro — Stage 3 Unified Fragment Surface Shader (WGSL)
+//
+// Shared by:
+//   - Telemetry Modal `Surface Live` 3D orbital globe (viewMode == 0)
+//   - `Surface & Topography` 2D equirectangular map   (viewMode == 1)
+//
+// Samples the shared RGBA16F mipmapped `texture_2d_array` atlas with exact
+// gutter-safe UVs (`(uv * 128 + 1) / 130`) and continuous `dpdx`/`dpdy` LOD.
+// All layer, biome, cloud, and overlay switching is instant (<1 ms uniform write).
+
+struct SurfaceViewUniforms {
+  // 0..15
+  resolution: vec2<f32>,
+  rotYaw: f32,
+  rotPitch: f32,
+  // 16..31
+  viewMode: u32,       // 0 = globe, 1 = equirectangular map
+  displayLayer: u32,   // 0=Sat, 1=Biomes, 2=Topo, 3=Temp, 4=Moisture
+  overlayFlags: u32,   // bit 0 = hex tiles, bit 1 = lat/lon grid
+  cloudCoverage: f32,
+  // 32..47
+  layers0: vec4<u32>,  // faces 0..3
+  // 48..63
+  layers1: vec4<u32>,  // faces 4..5, pad
+  // 64..79
+  seaLevel: f32,
+  freezingK: f32,
+  hasBiosphere: f32,
+  hasLiquid: f32,
+  // 80..95
+  isMolten: f32,
+  isNoSurface: f32,
+  atmoOpacity: f32,
+  flagsPad: f32,
+  // 96..111
+  selectedLatLon: vec2<f32>, // radians (lat, lon)
+  hasRings: f32,
+  axialTiltRad: f32,
+  // 112..127
+  oceanDeep: vec4<f32>,
+  // 128..143
+  oceanShallow: vec4<f32>,
+  // 144..159
+  landLow: vec4<f32>,
+  // 160..175
+  landHigh: vec4<f32>,
+  // 176..191
+  flora: vec4<f32>,
+  // 192..207
+  ice: vec4<f32>,
+  // 208..223
+  cloud: vec4<f32>,
+  // 224..239
+  atmo: vec4<f32>,
+  // 240..255
+  starColor: vec4<f32>,
+};
+
+@group(0) @binding(0) var<uniform> u: SurfaceViewUniforms;
+@group(0) @binding(1) var atlasTex: texture_2d_array<f32>;
+@group(0) @binding(2) var atlasSampler: sampler;
+
+struct VSOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) vid: u32) -> VSOut {
+  var p = array<vec2<f32>, 3>(
+    vec2<f32>(-1.0, -1.0),
+    vec2<f32>( 3.0, -1.0),
+    vec2<f32>(-1.0,  3.0)
+  );
+  var out: VSOut;
+  out.pos = vec4<f32>(p[vid], 0.0, 1.0);
+  out.uv = p[vid] * 0.5 + 0.5;
+  return out;
+}
+
+fn getLayer(face: u32) -> i32 {
+  if (face == 0u) { return i32(u.layers0.x); }
+  if (face == 1u) { return i32(u.layers0.y); }
+  if (face == 2u) { return i32(u.layers0.z); }
+  if (face == 3u) { return i32(u.layers0.w); }
+  if (face == 4u) { return i32(u.layers1.x); }
+  return i32(u.layers1.y);
+}
+
+fn dirToCubeFaceUV(d: vec3<f32>) -> vec3<f32> {
+  let ad = abs(d);
+  var face: f32 = 4.0;
+  var sc: f32 = 0.0;
+  var tc: f32 = 0.0;
+  var ma: f32 = 1.0;
+
+  if (ad.x >= ad.y && ad.x >= ad.z) {
+    ma = ad.x;
+    if (d.x > 0.0) { face = 0.0; sc = -d.z; tc = d.y; }
+    else { face = 1.0; sc = d.z; tc = d.y; }
+  } else if (ad.y >= ad.x && ad.y >= ad.z) {
+    ma = ad.y;
+    if (d.y > 0.0) { face = 2.0; sc = d.x; tc = -d.z; }
+    else { face = 3.0; sc = d.x; tc = d.z; }
+  } else {
+    ma = ad.z;
+    if (d.z > 0.0) { face = 4.0; sc = d.x; tc = d.y; }
+    else { face = 5.0; sc = -d.x; tc = d.y; }
+  }
+
+  return vec3<f32>((sc / ma) * 0.5 + 0.5, (tc / ma) * 0.5 + 0.5, face);
+}
+
+fn hexEdgeMask(dir: vec3<f32>) -> f32 {
+  let ad = abs(dir);
+  var fuv = vec2<f32>(dir.x / max(ad.z, 1e-4), dir.y / max(ad.z, 1e-4));
+  if (ad.x >= ad.y && ad.x >= ad.z) {
+    fuv = vec2<f32>(dir.z / max(ad.x, 1e-4), dir.y / max(ad.x, 1e-4));
+  } else if (ad.y >= ad.x && ad.y >= ad.z) {
+    fuv = vec2<f32>(dir.x / max(ad.y, 1e-4), dir.z / max(ad.y, 1e-4));
+  }
+  let q = fuv * 8.5;
+  let r = vec2<f32>(1.0, 1.7320508);
+  let h = r * 0.5;
+  let a = (q - floor(q / r) * r) - h;
+  let qb = q - h;
+  let b = (qb - floor(qb / r) * r) - h;
+  var gv = abs(b);
+  if (dot(a, a) < dot(b, b)) {
+    gv = abs(a);
+  }
+  let hexDist = max(dot(gv, normalize(r)), gv.x);
+  return smoothstep(0.455, 0.495, hexDist);
+}
+
+fn evaluateLayerColor(raw: vec4<f32>, dir: vec3<f32>) -> vec3<f32> {
+  let elev = clamp(raw.r, 0.0, 1.0);
+  let tempK = raw.g;
+  let moist = clamp(raw.b, 0.0, 1.0);
+  let cloudD = clamp(raw.a, 0.0, 1.0);
+
+  let hasOceanNow = u.hasLiquid * step(0.001, u.seaLevel);
+  let oceanMask = (1.0 - smoothstep(u.seaLevel - 0.016, u.seaLevel + 0.016, elev)) * hasOceanNow;
+  let altNorm = clamp((elev - u.seaLevel) / max(0.01, 1.0 - u.seaLevel), 0.0, 1.0);
+  let iceMask =
+    (1.0 - smoothstep(u.freezingK - 7.0, u.freezingK + 5.0, tempK)) *
+    step(1.0, u.freezingK) *
+    (1.0 - u.isMolten);
+  let floraMask =
+    smoothstep(0.32, 0.62, moist) *
+    (1.0 - smoothstep(0.52, 0.78, altNorm)) *
+    (1.0 - iceMask) *
+    u.hasBiosphere;
+
+  let depthNorm = clamp((u.seaLevel - elev) / max(0.01, u.seaLevel), 0.0, 1.0);
+  let oceanCol = mix(u.oceanShallow.rgb, u.oceanDeep.rgb, smoothstep(0.0, 0.75, depthNorm));
+  var landCol = mix(u.landLow.rgb, u.landHigh.rgb, smoothstep(0.22, 0.85, altNorm));
+  landCol = mix(landCol, u.flora.rgb, floraMask);
+  landCol = mix(landCol, u.ice.rgb, iceMask);
+  var biomeCol = mix(landCol, mix(oceanCol, u.ice.rgb, iceMask * 0.88 * (1.0 - u.isMolten)), oceanMask);
+
+  if (u.isNoSurface > 0.5) {
+    let bandT = smoothstep(0.28, 0.72, sin(dir.y * 18.0 + raw.r * 6.0) * 0.5 + 0.5);
+    biomeCol = mix(u.oceanDeep.rgb, u.landLow.rgb, bandT);
+    biomeCol = mix(biomeCol, u.cloud.rgb, cloudD * 0.45);
+  }
+
+  if (u.displayLayer == 0u) {
+    let cAlpha = clamp(cloudD * u.cloudCoverage * (1.0 - u.isNoSurface), 0.0, 0.92);
+    return mix(biomeCol, u.cloud.rgb, cAlpha);
+  }
+  if (u.displayLayer == 1u) {
+    return biomeCol;
+  }
+  if (u.displayLayer == 2u) {
+    let seaT = clamp(elev / max(0.01, u.seaLevel), 0.0, 1.0);
+    let oceanRamp = mix(vec3<f32>(0.02, 0.08, 0.24), vec3<f32>(0.08, 0.48, 0.78), seaT);
+    let landRamp = mix(
+      vec3<f32>(0.22, 0.56, 0.28),
+      mix(vec3<f32>(0.68, 0.62, 0.36), vec3<f32>(0.96, 0.98, 1.0), smoothstep(0.38, 0.95, altNorm)),
+      smoothstep(0.0, 0.55, altNorm)
+    );
+    return mix(landRamp, oceanRamp, oceanMask);
+  }
+  if (u.displayLayer == 3u) {
+    let t = clamp((tempK - 200.0) / 140.0, 0.0, 1.0);
+    let cold = mix(vec3<f32>(0.08, 0.14, 0.56), vec3<f32>(0.18, 0.62, 0.92), smoothstep(0.0, 0.33, t));
+    let mid = mix(cold, vec3<f32>(0.96, 0.80, 0.24), smoothstep(0.33, 0.66, t));
+    return mix(mid, vec3<f32>(0.92, 0.18, 0.12), smoothstep(0.66, 1.0, t));
+  }
+  let mLow = mix(vec3<f32>(0.78, 0.58, 0.30), vec3<f32>(0.58, 0.52, 0.38), smoothstep(0.0, 0.35, moist));
+  let mMid = mix(mLow, vec3<f32>(0.18, 0.66, 0.54), smoothstep(0.35, 0.70, moist));
+  return mix(mMid, vec3<f32>(0.08, 0.36, 0.78), smoothstep(0.70, 1.0, moist));
+}
+
+@fragment
+fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
+  let px = vec2<f32>(in.uv.x, 1.0 - in.uv.y);
+
+  // Compute BOTH map and globe direction vectors unconditionally so dpdx/dpdy stay uniform.
+  let lon = (px.x * 2.0 - 1.0) * 3.14159265;
+  let lat = (0.5 - px.y) * 3.14159265;
+  let mapDir = vec3<f32>(cos(lat) * sin(lon), sin(lat), cos(lat) * cos(lon));
+
+  let aspect = u.resolution.x / max(u.resolution.y, 1.0);
+  let rScale = select(2.35, 2.95, u.hasRings > 0.5);
+  let centered = (px - vec2<f32>(0.5, 0.5)) * vec2<f32>(aspect, 1.0) * rScale;
+  let r2 = dot(centered, centered);
+  let nz = sqrt(max(0.0, 1.0 - r2));
+  let camN = normalize(vec3<f32>(centered.x, -centered.y, nz));
+
+  // Rotate camera normal by pitch (X) then yaw (Y)
+  let cp = cos(u.rotPitch);
+  let sp = sin(u.rotPitch);
+  let pN = vec3<f32>(camN.x, camN.y * cp - camN.z * sp, camN.y * sp + camN.z * cp);
+  let cy = cos(u.rotYaw);
+  let sy = sin(u.rotYaw);
+  let globeDir = normalize(vec3<f32>(pN.x * cy + pN.z * sy, pN.y, -pN.x * sy + pN.z * cy));
+
+  let dir = select(globeDir, mapDir, u.viewMode == 1u);
+  let ddx = dpdx(dir);
+  let ddy = dpdy(dir);
+  let lod = clamp(log2(max(max(length(ddx), length(ddy)) * 64.0, 1e-5)), 0.0, 7.0);
+
+  let faceUV = dirToCubeFaceUV(dir);
+  let atlasUV = (faceUV.xy * 128.0 + vec2<f32>(1.0)) / 130.0;
+  let layer = getLayer(u32(faceUV.z));
+  let raw = textureSampleLevel(atlasTex, atlasSampler, atlasUV, layer, lod);
+  var col = evaluateLayerColor(raw, dir);
+
+  if (u.viewMode == 1u) {
+    // 2D Equirectangular Map overlays
+    if ((u.overlayFlags & 1u) != 0u && u.isNoSurface < 0.5) {
+      let edge = hexEdgeMask(dir);
+      col = mix(col, vec3<f32>(0.84, 0.91, 0.98), edge * 0.34);
+    }
+    if ((u.overlayFlags & 2u) != 0u) {
+      let latDist = abs(fract(px.y * 6.0 + 0.5) - 0.5);
+      let lonDist = abs(fract(px.x * 12.0 + 0.5) - 0.5);
+      let minor = max(1.0 - smoothstep(0.004, 0.015, latDist), 1.0 - smoothstep(0.004, 0.014, lonDist));
+      let eqLine = 1.0 - smoothstep(0.0015, 0.004, abs(px.y - 0.5));
+      let pmLine = 1.0 - smoothstep(0.0012, 0.003, abs(px.x - 0.5));
+      col = mix(col, vec3<f32>(1.0), minor * 0.18);
+      col = mix(col, vec3<f32>(0.22, 0.74, 0.97), max(eqLine, pmLine) * 0.45);
+    }
+
+    // Selected site reticle
+    let selPx = vec2<f32>(u.selectedLatLon.y / 6.2831853 + 0.5, 0.5 - u.selectedLatLon.x / 3.14159265);
+    let md = (px - selPx) * vec2<f32>(2.0, 1.0);
+    let mDist = length(md);
+    let ring = (1.0 - smoothstep(0.002, 0.005, abs(mDist - 0.016)));
+    let dotM = 1.0 - smoothstep(0.003, 0.007, mDist);
+    col = mix(col, vec3<f32>(0.22, 0.74, 0.97), max(ring, dotM));
+    return vec4<f32>(col, 1.0);
+  }
+
+  // 3D Orbital Globe shading (Telemetry Modal `Surface Live`)
+  let L = normalize(vec3<f32>(-0.58, -0.30, 0.76));
+  var bg = vec3<f32>(0.02, 0.032, 0.064);
+
+  if (r2 > 1.0) {
+    let dist = sqrt(r2);
+    let haloT = clamp(1.0 - (dist - 1.0) / 0.22, 0.0, 1.0);
+    if (u.atmoOpacity > 0.01) {
+      let sunSide = clamp(dot(normalize(vec3<f32>(centered.x, -centered.y, 0.0)), L) + 0.45, 0.15, 1.0);
+      bg = bg + u.atmo.rgb * (haloT * haloT * haloT) * u.atmoOpacity * sunSide * 0.65;
+    }
+    return vec4<f32>(bg, 1.0);
+  }
+
+  let ndl = max(0.0, dot(camN, L));
+  let dayShade = 0.09 + ndl * 1.12;
+  let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.32);
+  var lit = col * dayShade * starTint;
+  if (u.displayLayer == 0u && u.isMolten > 0.5 && u.hasLiquid > 0.5) {
+    let glowMask = 1.0 - smoothstep(u.seaLevel - 0.015, u.seaLevel + 0.01, raw.r);
+    lit = max(lit, col * glowMask * 1.15);
+  }
+  if (u.displayLayer == 0u && u.atmoOpacity > 0.01) {
+    let fresnel = pow(max(0.0, 1.0 - nz), 2.8);
+    let rim = fresnel * smoothstep(-0.2, 0.55, dot(camN, L)) * u.atmoOpacity * 0.78;
+    lit = mix(lit, u.atmo.rgb, clamp(rim, 0.0, 0.85));
+  }
+  return vec4<f32>(lit, 1.0);
+}

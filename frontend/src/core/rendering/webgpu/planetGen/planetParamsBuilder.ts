@@ -1,0 +1,561 @@
+/**
+ * Zook Astro — Stage 3 Deterministic Body → `PlanetParams` & Visual Palette
+ *
+ * Single pure algebraic contract shared across ALL three planet views:
+ *   1. Orrery 3D (`PlanetNode3D` / `MoonNode3D`)
+ *   2. Telemetry Modal `Surface Live` globe (`ProceduralPlanetPortrait`)
+ *   3. `Surface & Topography` (`Map` / `Globe` views)
+ *
+ * Runs in <0.05 ms with ZERO grid allocation and ZERO TypeScript noise baking.
+ */
+
+import type {
+  RealisticPlanetBody,
+  RealisticPlanetaryZone,
+} from '../../../../core/data/starSystemData';
+import { resolveHostStarForBody } from '../../../../core/data/starSystemHelpers';
+import type {
+  RealisticHydrosphere,
+  RealisticMoon,
+  RealisticStarNode,
+} from '../../../../types/astrophysics';
+import { computeSurfaceModelCacheKey } from '../../../../components/stargen/surface/data/surfaceModelData';
+import { foldEffectiveObliquityDeg } from '../../../../components/stargen/surface/generation/obliquityClimate';
+import {
+  PLANET_TECTONIC_MODE,
+  type PlanetParams,
+  type PlanetTectonicMode,
+} from './planetParams';
+
+export interface PlanetVisualPalette {
+  oceanDeepHex: string;
+  oceanShallowHex: string;
+  landLowHex: string;
+  landHighHex: string;
+  floraHex: string;
+  iceHex: string;
+  cloudHex: string;
+  atmoHex: string;
+  starColorHex: string;
+  defaultCloudCoverage: number;
+  atmosphereOpacity: number;
+  freezingPointK: number;
+  hasBiosphere: boolean;
+  hasLiquid: boolean;
+  isMolten: boolean;
+  isNoSurface: boolean;
+  isIcy: boolean;
+  solventKey: string;
+}
+
+export interface GpuPlanetPointSample {
+  elevation: number;
+  temperatureK: number;
+  moisture: number;
+  cloudDensity: number;
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function hashStringU32(input: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  h ^= h >>> 16;
+  return h >>> 0;
+}
+
+function hashUnit(seed: number, salt: number): number {
+  let h = (seed >>> 0) ^ Math.imul(salt + 1, 0x9e3779b1);
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b);
+  h ^= h >>> 13;
+  return (h >>> 0) / 0xffffffff;
+}
+
+function classifyBody(
+  planet: RealisticPlanetBody,
+  moon?: RealisticMoon | null
+) {
+  const isMoon = Boolean(moon);
+  const activeBody = moon || planet;
+  const bodyClass = isMoon ? moon?.moonClass || '' : planet.planetClass || '';
+  const lower = bodyClass.toLowerCase();
+
+  const isClassGiant =
+    lower.includes('gas giant') ||
+    lower.includes('ice giant') ||
+    lower.includes('neptune') ||
+    lower.includes('jupiter') ||
+    lower.includes('gas dwarf') ||
+    lower.includes('sub-neptune');
+
+  const isGasGiant = !isMoon && (isClassGiant || planet.gasFrac >= 0.015 || planet.massEarth >= 15);
+  const isIceGiant =
+    isGasGiant &&
+    (lower.includes('ice giant') ||
+      lower.includes('neptune') ||
+      lower.includes('gas dwarf') ||
+      lower.includes('sub-neptune') ||
+      ((planet.iceFrac ?? 0) > (planet.gasFrac ?? 0) && planet.massEarth < 65));
+
+  const hydro = activeBody.hydrosphere as RealisticHydrosphere | null | undefined;
+  const solventRaw = hydro?.solvent || 'None';
+  const solventLower = solventRaw.toLowerCase();
+
+  const isSupercritical =
+    !isGasGiant &&
+    (solventLower.includes('supercritical') ||
+      lower.includes('supercritical') ||
+      lower.includes('steam world') ||
+      lower.includes('water giant') ||
+      (activeBody.pressureBar === null && !isMoon));
+
+  const isNoSurface = isGasGiant || isSupercritical;
+  const tempK = activeBody.surfaceTempK || activeBody.T_eq || 288;
+  const isMolten =
+    !isNoSurface &&
+    (tempK >= 800 ||
+      lower.includes('molten') ||
+      lower.includes('lava') ||
+      solventLower.includes('magma') ||
+      solventLower.includes('lava') ||
+      solventLower.includes('silicate'));
+
+  const rawCov = hydro?.coveragePct ?? 0;
+  const coverageFrac = isNoSurface
+    ? 0
+    : isMolten && (rawCov <= 0 || solventLower.includes('magma'))
+      ? clamp((1 + ((tempK - 800) / 700) * 99) / 100, 0.01, 1.0)
+      : clamp(rawCov / 100, 0, 1);
+
+  const hasLiquid = !isNoSurface && coverageFrac > 0.005;
+  const isIcy =
+    !isNoSurface &&
+    (lower.includes('ice') ||
+      lower.includes('frozen') ||
+      lower.includes('cryo') ||
+      lower.includes('ocean world') ||
+      (activeBody.iceFrac ?? 0) >= 0.25 ||
+      (tempK < 220 && hasLiquid));
+
+  const pressureBar = activeBody.pressureBar ?? (isNoSurface ? 10 : 0);
+  const gravityG = Math.max(0.05, activeBody.gravityG || 1.0);
+  const isTidallyLocked = ((isMoon ? '' : planet.spinState) || '').includes('1:1');
+  const rotHours = Math.abs(activeBody.rotationHours || 24);
+  const hasBiosphere = Boolean(hydro?.biosphere && !isNoSurface);
+
+  return {
+    isMoon,
+    activeBody,
+    bodyClass,
+    lower,
+    hydro,
+    solventRaw,
+    solventLower,
+    isGasGiant,
+    isIceGiant,
+    isSupercritical,
+    isNoSurface,
+    tempK,
+    isMolten,
+    coverageFrac,
+    hasLiquid,
+    isIcy,
+    pressureBar,
+    gravityG,
+    isTidallyLocked,
+    rotHours,
+    hasBiosphere,
+  };
+}
+
+function resolveSolventKey(solventLower: string, isMolten: boolean, hasLiquid: boolean): string {
+  if (isMolten && hasLiquid) return 'Silicate Magma';
+  if (solventLower.includes('sulfuric') || solventLower.includes('h2so4')) return 'H2SO4';
+  if (solventLower.includes('sulfur dioxide') || solventLower.includes('so2')) return 'SO2';
+  if (solventLower.includes('methane') || solventLower.includes('ethane') || solventLower.includes('ch4')) {
+    return 'CH4-C2H6';
+  }
+  if (solventLower.includes('ammonia') || solventLower.includes('nh3')) {
+    return 'NH3-H2O';
+  }
+  if (solventLower.includes('h2o') && solventLower.includes('co2')) return 'H2O + CO2';
+  if (solventLower.includes('co2')) return 'CO2';
+  if (solventLower.includes('perchlorate')) return 'Perchlorate';
+  if (solventLower.includes('brine') || solventLower.includes('nacl') || solventLower.includes('mgso4')) {
+    return 'Brine';
+  }
+  if (solventLower.includes('n2') || solventLower.includes('nitrogen')) return 'N2';
+  if (hasLiquid) return 'H2O';
+  return 'None';
+}
+
+/**
+ * Deterministically derives the exact 64-byte `PlanetParams` struct for any
+ * planet or moon across Orrery, Telemetry Modal, and Surface Explorer.
+ */
+export function buildPlanetParamsForBody(
+  planet: RealisticPlanetBody,
+  moon?: RealisticMoon | null,
+  zone?: RealisticPlanetaryZone | null,
+  stars?: RealisticStarNode[] | null
+): PlanetParams {
+  const info = classifyBody(planet, moon);
+  const cacheKey = computeSurfaceModelCacheKey(planet, moon, zone, stars);
+  const planetSeed = hashStringU32(cacheKey);
+
+  let tectonicMode: PlanetTectonicMode = PLANET_TECTONIC_MODE.TERRESTRIAL_PLATES;
+  if (info.isNoSurface) {
+    tectonicMode = PLANET_TECTONIC_MODE.GAS_ENVELOPE;
+  } else if (info.isMolten) {
+    tectonicMode = PLANET_TECTONIC_MODE.TIDAL_VOLCANIC;
+  } else if (info.isIcy && info.coverageFrac >= 0.7) {
+    tectonicMode = PLANET_TECTONIC_MODE.OCEAN_ICE_SHELL;
+  } else if (info.pressureBar < 0.005 || info.gravityG < 0.28) {
+    tectonicMode = PLANET_TECTONIC_MODE.STAGNANT_LID;
+  }
+
+  const seaLevel =
+    info.isNoSurface || !info.hasLiquid
+      ? 0.0
+      : clamp(0.22 + info.coverageFrac * 0.6, 0.22, 0.82);
+
+  const effObliqDeg = foldEffectiveObliquityDeg(info.activeBody.axialTiltDeg);
+  const obliquity = (effObliqDeg * Math.PI) / 180;
+
+  let rotationBands = 3.0;
+  if (info.isTidallyLocked) rotationBands = 0.0;
+  else if (info.rotHours > 96) rotationBands = 1.0;
+  else if (info.rotHours < 16) rotationBands = 5.5;
+
+  const continentScale = 1.35 + hashUnit(planetSeed, 11) * 0.8;
+  const ridgeStrength = info.isNoSurface
+    ? 0.2
+    : info.isMolten
+      ? 0.58 + hashUnit(planetSeed, 23) * 0.16
+      : clamp(0.32 + (1.2 / Math.max(0.45, info.gravityG)) * 0.14, 0.25, 0.72);
+
+  const moistureBias = info.isNoSurface
+    ? 0.12
+    : info.hasLiquid
+      ? clamp((info.coverageFrac - 0.5) * 0.55 + Math.min(0.14, info.pressureBar * 0.04), -0.35, 0.28)
+      : -0.45;
+
+  const atmoLapseFactor = Math.min(1.0, Math.pow(Math.max(0, info.pressureBar) / 0.15, 0.45));
+  const lapseRate =
+    info.isNoSurface || info.pressureBar < 0.002
+      ? 0.0
+      : clamp(42.0 * atmoLapseFactor * (0.65 + 0.35 * Math.min(2.2, info.gravityG)), 8.0, 88.0);
+
+  return {
+    spinAxis: [0, 1, 0],
+    gravity: info.gravityG,
+    seaLevel,
+    obliquity,
+    rotationBands,
+    eqTemp: clamp(info.tempK, 20, 4200),
+    planetSeed,
+    tectonicMode,
+    continentScale,
+    ridgeStrength,
+    moistureBias,
+    lapseRate,
+  };
+}
+
+/**
+ * Pure algebraic visual palette for fragment-shader biome/cloud/atmosphere coloring.
+ */
+export function derivePlanetVisualPalette(
+  planet: RealisticPlanetBody,
+  moon?: RealisticMoon | null,
+  zone?: RealisticPlanetaryZone | null,
+  stars?: RealisticStarNode[] | null
+): PlanetVisualPalette {
+  const info = classifyBody(planet, moon);
+  const resolved = resolveHostStarForBody(planet, zone, stars);
+  const starTeff = resolved.star?.Teff ?? resolved.starTeff;
+  const starColorHex = resolved.star?.colorHex || resolved.starColorHex || '#fff4e6';
+  const solventKey = resolveSolventKey(info.solventLower, info.isMolten, info.hasLiquid);
+  const cacheKey = computeSurfaceModelCacheKey(planet, moon, zone, stars);
+  const seed = hashStringU32(cacheKey);
+
+  // Flora pigment tint aligned with surfaceBioSolventPalette.ts
+  const isWaterSolvent =
+    solventKey === 'H2O' ||
+    solventKey === 'H2O + CO2' ||
+    solventKey === 'Brine' ||
+    solventKey === 'Perchlorate';
+  const floraHex = !isWaterSolvent
+    ? '#6d328f' // Cryo-ammonia / exotic polyphenols (violet-teal)
+    : starTeff < 3900
+      ? '#5a2666' // M-dwarf IR-absorbing purple
+      : starTeff < 5100
+        ? '#b87b28' // K-dwarf amber-gold
+        : starTeff <= 6800
+          ? '#3d7a42' // F/G-star chlorophyll green
+          : '#2a8c91'; // A-star cyan-teal
+
+  let oceanDeepHex = '#072452';
+  let oceanShallowHex = '#1d7db8';
+  let freezingPointK = info.hasLiquid || info.pressureBar >= 0.01 || info.isIcy ? 273.15 : 0;
+  if (solventKey === 'Silicate Magma') {
+    oceanDeepHex = '#8c1a04';
+    oceanShallowHex = '#ff8a1e';
+    freezingPointK = 760;
+  } else if (solventKey === 'H2SO4') {
+    oceanDeepHex = '#706212';
+    oceanShallowHex = '#c6b224';
+    freezingPointK = 263;
+  } else if (solventKey === 'SO2') {
+    oceanDeepHex = '#946608';
+    oceanShallowHex = '#eec21c';
+    freezingPointK = 197.7;
+  } else if (solventKey === 'CH4-C2H6') {
+    oceanDeepHex = '#381e0a';
+    oceanShallowHex = '#8c531e';
+    freezingPointK = 90.7;
+  } else if (solventKey === 'NH3-H2O') {
+    oceanDeepHex = '#13284f';
+    oceanShallowHex = '#3b82b8';
+    freezingPointK = 195;
+  } else if (solventKey === 'H2O + CO2') {
+    oceanDeepHex = '#0c415f';
+    oceanShallowHex = '#188eac';
+    freezingPointK = 270;
+  } else if (solventKey === 'CO2') {
+    oceanDeepHex = '#2a3845';
+    oceanShallowHex = '#5d7c8c';
+    freezingPointK = 216;
+  } else if (solventKey === 'Perchlorate') {
+    oceanDeepHex = '#0a3872';
+    oceanShallowHex = '#1c8ac6';
+    freezingPointK = 222;
+  } else if (solventKey === 'Brine') {
+    oceanDeepHex = '#0a3470';
+    oceanShallowHex = '#1a86c6';
+    freezingPointK = 250;
+  } else if (solventKey === 'N2') {
+    oceanDeepHex = '#283655';
+    oceanShallowHex = '#6c8ab5';
+    freezingPointK = 63;
+  }
+
+  let landLowHex = '#8a7154';
+  let landHighHex = '#5a504d';
+  let iceHex = '#dce9f7';
+  let cloudHex = '#f1f5f9';
+  let atmoHex = '#60a5fa';
+
+  if (info.isGasGiant && !info.isIceGiant) {
+    const huePick = hashUnit(seed, 31);
+    if (huePick < 0.33) {
+      landLowHex = '#b9895a';
+      landHighHex = '#7c4d2d';
+      oceanDeepHex = '#d8b98c';
+      oceanShallowHex = '#a67449';
+      cloudHex = '#f2dec0';
+      atmoHex = '#e6c08a';
+    } else if (huePick < 0.66) {
+      landLowHex = '#9ea8b8';
+      landHighHex = '#586274';
+      oceanDeepHex = '#d0d7e2';
+      oceanShallowHex = '#7d889c';
+      cloudHex = '#e8edf5';
+      atmoHex = '#b6c7e2';
+    } else {
+      landLowHex = '#c99363';
+      landHighHex = '#8f5236';
+      oceanDeepHex = '#e7caa4';
+      oceanShallowHex = '#b8764a';
+      cloudHex = '#f6e4ca';
+      atmoHex = '#efb980';
+    }
+  } else if (info.isIceGiant) {
+    landLowHex = '#2e6da4';
+    landHighHex = '#193f6e';
+    oceanDeepHex = '#5ca9e6';
+    oceanShallowHex = '#2972b3';
+    cloudHex = '#d2eaff';
+    atmoHex = '#68bdf7';
+  } else if (info.isSupercritical) {
+    landLowHex = '#93c5fd';
+    landHighHex = '#3b82f6';
+    oceanDeepHex = '#dbeafe';
+    oceanShallowHex = '#60a5fa';
+    cloudHex = '#e0f2fe';
+    atmoHex = '#60a5fa';
+  } else if (info.isMolten) {
+    landLowHex = '#2a1d19';
+    landHighHex = '#4b3124';
+    cloudHex = '#fb923c';
+    atmoHex = '#f97316';
+  } else if (info.isIcy) {
+    landLowHex = '#8fa9c2';
+    landHighHex = '#b8d1e6';
+    iceHex = '#eef5ff';
+    atmoHex = '#93c5fd';
+  } else if (info.pressureBar < 0.01) {
+    // Airless regolith / silicate body
+    landLowHex = '#646b75';
+    landHighHex = '#434850';
+    atmoHex = '#64748b';
+  } else if ((info.activeBody.gases?.CO2 || 0) > 0.5 && !info.hasLiquid) {
+    landLowHex = '#b37444';
+    landHighHex = '#6e4226';
+    cloudHex = '#f0d9b5';
+    atmoHex = '#e5a36a';
+  }
+
+  const defaultCloudCoverage = info.isNoSurface
+    ? 0.85
+    : info.pressureBar < 0.005
+      ? 0.0
+      : clamp(
+          (info.hasLiquid ? 0.36 : 0.14) + Math.min(0.45, info.pressureBar * 0.16),
+          0.0,
+          0.88
+        );
+
+  const atmosphereOpacity = info.isNoSurface
+    ? 0.78
+    : info.pressureBar < 0.005
+      ? 0.0
+      : clamp(0.24 + Math.log10(1 + info.pressureBar * 3) * 0.38, 0.2, 0.82);
+
+  return {
+    oceanDeepHex,
+    oceanShallowHex,
+    landLowHex,
+    landHighHex,
+    floraHex,
+    iceHex,
+    cloudHex,
+    atmoHex,
+    starColorHex,
+    defaultCloudCoverage,
+    atmosphereOpacity,
+    freezingPointK,
+    hasBiosphere: info.hasBiosphere,
+    hasLiquid: info.hasLiquid,
+    isMolten: info.isMolten,
+    isNoSurface: info.isNoSurface,
+    isIcy: info.isIcy,
+    solventKey,
+  };
+}
+
+/**
+ * Classifies a 16-byte GPU `samplePlanet()` readback into site telemetry matching
+ * the fragment shader biome thresholds.
+ */
+export function classifyBiomeFromGpuSample(
+  sample: GpuPlanetPointSample,
+  params: PlanetParams,
+  palette: PlanetVisualPalette
+): { biome: string; biomeColor: string; isOcean: boolean; featureName: string } {
+  if (palette.isNoSurface) {
+    return {
+      biome:
+        params.tectonicMode === PLANET_TECTONIC_MODE.GAS_ENVELOPE
+          ? 'Atmospheric Cloud Deck'
+          : 'Supercritical Fluid Envelope',
+      biomeColor: palette.cloudHex,
+      isOcean: false,
+      featureName: 'Upper Troposphere',
+    };
+  }
+
+  const isOcean = palette.hasLiquid && params.seaLevel > 0.001 && sample.elevation <= params.seaLevel;
+  if (isOcean) {
+    if (palette.isMolten) {
+      return {
+        biome: sample.elevation < params.seaLevel * 0.55 ? 'Abyssal Magma Trench' : 'Shallow Magma Sea',
+        biomeColor: sample.elevation < params.seaLevel * 0.55 ? palette.oceanDeepHex : palette.oceanShallowHex,
+        isOcean: true,
+        featureName: 'Molten Basin',
+      };
+    }
+    if (sample.temperatureK <= palette.freezingPointK - 2) {
+      return {
+        biome: 'Polar Sea Ice',
+        biomeColor: palette.iceHex,
+        isOcean: false,
+        featureName: 'Frozen Shelf',
+      };
+    }
+    const depth = (params.seaLevel - sample.elevation) / Math.max(0.01, params.seaLevel);
+    return {
+      biome: depth > 0.55 ? 'Abyssal Ocean Trench' : depth > 0.2 ? 'Deep Ocean' : 'Continental Shelf',
+      biomeColor: depth > 0.2 ? palette.oceanDeepHex : palette.oceanShallowHex,
+      isOcean: true,
+      featureName: depth > 0.2 ? 'Oceanic Basin' : 'Coastal Shallows',
+    };
+  }
+
+  const alt =
+    params.seaLevel > 0.001
+      ? clamp((sample.elevation - params.seaLevel) / Math.max(0.01, 1 - params.seaLevel), 0, 1)
+      : sample.elevation;
+
+  if (palette.isMolten) {
+    return {
+      biome: alt > 0.65 ? 'Active Volcanic Shield' : 'Basalt Volcanic Crust',
+      biomeColor: alt > 0.65 ? palette.oceanShallowHex : palette.landLowHex,
+      isOcean: false,
+      featureName: alt > 0.65 ? 'Caldera Ridge' : 'Basalt Plain',
+    };
+  }
+
+  if (sample.temperatureK <= palette.freezingPointK - 2) {
+    return {
+      biome: alt > 0.6 ? 'Alpine Glacial Peaks' : 'Glacial Ice Sheet',
+      biomeColor: palette.iceHex,
+      isOcean: false,
+      featureName: alt > 0.6 ? 'Ice Peak' : 'Polar Cap',
+    };
+  }
+
+  if (alt > 0.72) {
+    return {
+      biome: 'Mountain Cordillera',
+      biomeColor: palette.landHighHex,
+      isOcean: false,
+      featureName: 'Highland Range',
+    };
+  }
+
+  if (palette.hasBiosphere && sample.moisture > 0.42) {
+    return {
+      biome: sample.moisture > 0.68 ? 'Temperate / Tropical Forest' : 'Lowland Flora Plains',
+      biomeColor: palette.floraHex,
+      isOcean: false,
+      featureName: sample.moisture > 0.68 ? 'Biome Canopy' : 'Continental Basin',
+    };
+  }
+
+  if (sample.moisture < 0.3) {
+    return {
+      biome: 'Arid Dunes / Desert',
+      biomeColor: palette.landLowHex,
+      isOcean: false,
+      featureName: 'Arid Basin',
+    };
+  }
+
+  return {
+    biome: alt > 0.45 ? 'High Plateau / Badlands' : 'Silicate Regolith Plains',
+    biomeColor: alt > 0.45 ? palette.landHighHex : palette.landLowHex,
+    isOcean: false,
+    featureName: alt > 0.45 ? 'Plateau' : 'Continental Plain',
+  };
+}
