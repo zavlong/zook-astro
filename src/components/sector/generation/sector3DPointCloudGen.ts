@@ -698,8 +698,8 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
     }
   }
 
-  const puffsPerBlob = isDenseNebula ? 26 : 9;
-  const puffsPerDustLane = isDenseNebula ? 16 : 7;
+  const puffsPerBlob = isDenseNebula ? 12 : 6;
+  const puffsPerDustLane = isDenseNebula ? 8 : 4;
   const gasCount = blobs.length * puffsPerBlob;
   const dustCount = dustLanes.length * puffsPerDustLane;
 
@@ -729,8 +729,8 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
       ? Math.max(24, Math.min(52, (rx + ry) * 0.6))
       : Math.max(28, Math.min(54, (rx + ry) * 0.66));
     const bright = isDenseNebula
-      ? Math.max(0.68, Math.min(1.12, (blob.opacity || 0.55) * 1.65))
-      : Math.max(0.24, Math.min(0.38, (blob.opacity || 0.22) * 1.35));
+      ? Math.max(0.45, Math.min(0.78, (blob.opacity || 0.55) * 1.15))
+      : Math.max(0.28, Math.min(0.46, (blob.opacity || 0.22) * 1.35));
 
     for (let p = 0; p < puffsPerBlob; p++) {
       const ang = nebRand() * Math.PI * 2;
@@ -775,9 +775,9 @@ export function generateSector3DSceneData(gridData: SectorHexGridData): Sector3D
       dustPositions[dustPtr * 3] = wx;
       dustPositions[dustPtr * 3 + 1] = wy;
       dustPositions[dustPtr * 3 + 2] = wz;
-      dustColors[dustPtr * 3] = 0.03 + nebRand() * 0.035;
-      dustColors[dustPtr * 3 + 1] = 0.016 + nebRand() * 0.022;
-      dustColors[dustPtr * 3 + 2] = 0.022 + nebRand() * 0.028;
+      dustColors[dustPtr * 3] = 0.028 + nebRand() * 0.025;
+      dustColors[dustPtr * 3 + 1] = 0.02 + nebRand() * 0.018;
+      dustColors[dustPtr * 3 + 2] = 0.036 + nebRand() * 0.028;
       dustSizes[dustPtr] = baseSize * (0.72 + nebRand() * 0.55);
       dustSeeds[dustPtr] = nebRand() * 100.0;
       dustPtr++;

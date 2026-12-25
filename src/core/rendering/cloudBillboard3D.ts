@@ -140,6 +140,34 @@ export function createCloudBillboardGeometry(
   return geo;
 }
 
+/**
+ * Normal-blended soft volumetric sector nebula shader so overlapping puffs
+ * stay richly colored and never blow out to blinding white at oblique angles.
+ */
+export const SECTOR_NEBULA_FRAG_SHADER = `
+  varying vec2 vUv;
+  varying vec3 vColor;
+  varying float vSeed;
+  uniform float uOpacity;
+  ${FBM_GLSL_HELPERS}
+  void main() {
+    vec2 uv = vUv - vec2(0.5);
+    float d = length(uv);
+    if (d > 0.5) discard;
+    float ang = vSeed * 0.6283185;
+    float ca = cos(ang);
+    float sa = sin(ang);
+    vec2 p = mat2(ca, -sa, sa, ca) * uv * 3.8 + vec2(vSeed * 1.7, vSeed * 0.9);
+    float n1 = fbm4(p);
+    float n2 = fbm4(p * 1.75 + vec2(n1 * 1.3, -n1 * 0.8));
+    float wisp = smoothstep(0.32, 0.72, n1 * 0.55 + n2 * 0.45);
+    float falloff = pow(max(0.0, 1.0 - d * 2.0), 1.8);
+    float alpha = clamp(wisp * falloff * uOpacity, 0.0, 0.22);
+    if (alpha < 0.004) discard;
+    gl_FragColor = vec4(vColor, alpha);
+  }
+`;
+
 export function createGasCloudMaterial(opacity = 0.22): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     vertexShader: CLOUD_BILLBOARD_VERT_SHADER,
@@ -148,6 +176,18 @@ export function createGasCloudMaterial(opacity = 0.22): THREE.ShaderMaterial {
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+}
+
+export function createSectorNebulaMaterial(opacity = 0.18): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    vertexShader: CLOUD_BILLBOARD_VERT_SHADER,
+    fragmentShader: SECTOR_NEBULA_FRAG_SHADER,
+    uniforms: { uOpacity: { value: opacity } },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.NormalBlending,
     side: THREE.DoubleSide,
   });
 }

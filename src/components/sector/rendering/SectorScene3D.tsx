@@ -27,7 +27,7 @@ import {
 import {
   createCloudBillboardGeometry,
   createDustCloudMaterial,
-  createGasCloudMaterial,
+  createSectorNebulaMaterial,
 } from '../../../core/rendering/cloudBillboard3D';
 import { useOrbitKeyboardNav } from '../../../core/rendering/useOrbitKeyboardNav';
 import type {
@@ -1239,8 +1239,8 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       depthWrite: false,
       blending: THREE.NormalBlending,
     });
-    const gasMat = createGasCloudMaterial(0.28);
-    const dustMat = createDustCloudMaterial(0.26);
+    const gasMat = createSectorNebulaMaterial(0.18);
+    const dustMat = createDustCloudMaterial(0.14);
     const hitMat = new THREE.MeshBasicMaterial({
       transparent: true,
       opacity: 0,
@@ -1254,7 +1254,7 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
-    const adjGasMat = createGasCloudMaterial(0.11);
+    const adjGasMat = createSectorNebulaMaterial(0.08);
     const empireBubbleMat = new THREE.ShaderMaterial({
       vertexShader: EMPIRE_BUBBLE_VERT,
       fragmentShader: EMPIRE_BUBBLE_FRAG,
@@ -1360,7 +1360,7 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
 
   useEffect(() => {
     materials.gasMat.uniforms.uOpacity.value = gasOpacity;
-    materials.dustMat.uniforms.uOpacity.value = dustOpacity;
+    materials.dustMat.uniforms.uOpacity.value = Math.min(0.18, dustOpacity);
   }, [materials, gasOpacity, dustOpacity]);
 
   const selectedNode = selectedSystem ? nodeById.get(selectedSystem.id) ?? null : null;
@@ -1439,11 +1439,19 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
         </group>
       )}
 
-      {/* Volumetric 3D nebula gas clouds */}
+      {/* Volumetric 3D nebula gas clouds & subtle dust lanes strictly behind stars */}
       {showNebulae && sceneData.gasCount > 0 && gasOpacity > 0.005 && (
         <mesh
           geometry={geometries.gasGeo}
           material={materials.gasMat}
+          renderOrder={1}
+          frustumCulled={false}
+        />
+      )}
+      {showNebulae && sceneData.dustCount > 0 && dustOpacity > 0.005 && (
+        <mesh
+          geometry={geometries.dustGeo}
+          material={materials.dustMat}
           renderOrder={1}
           frustumCulled={false}
         />
@@ -1537,16 +1545,6 @@ const SectorSceneContent: React.FC<SectorScene3DProps> = ({
       {/* Hero giant / O-B diffraction spikes */}
       {sceneData.giantSystemIndices.length > 0 && (
         <points geometry={geometries.giantGeo} material={materials.giantMat} renderOrder={5} />
-      )}
-
-      {/* Subtle dark dust lanes rendered above stars for realistic dimming */}
-      {showNebulae && sceneData.dustCount > 0 && dustOpacity > 0.005 && (
-        <mesh
-          geometry={geometries.dustGeo}
-          material={materials.dustMat}
-          renderOrder={6}
-          frustumCulled={false}
-        />
       )}
 
       {/* Dedicated Black Holes & SMBHs with real black event horizon silhouettes */}

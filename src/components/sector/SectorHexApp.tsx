@@ -1936,12 +1936,12 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
               showHabitableRings={showHabitableRings}
               showSectorLabels={showSectorLabels}
               gasOpacity={
-                (gridData.hasNebula ? 0.44 : 0.14) *
-                Math.max(gridData.hasNebula ? 0.65 : 0.45, sectorCloudOpacity)
+                (gridData.hasNebula ? 0.24 : 0.11) *
+                Math.max(gridData.hasNebula ? 0.6 : 0.45, sectorCloudOpacity)
               }
               dustOpacity={
-                (gridData.hasNebula ? 0.38 : 0.11) *
-                Math.max(gridData.hasNebula ? 0.65 : 0.45, sectorCloudOpacity)
+                (gridData.hasNebula ? 0.14 : 0.06) *
+                Math.max(gridData.hasNebula ? 0.6 : 0.45, sectorCloudOpacity)
               }
               autoRotate={autoRotate3D}
               cameraPreset={cameraPreset}
