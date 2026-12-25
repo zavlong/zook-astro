@@ -90,6 +90,45 @@ func NewPool(ctx context.Context, databaseURL string, opts ...PoolOptions) (*pgx
 	return pool, nil
 }
 
+// NewPoolWithRetry initializes a pgxpool.Pool with bounded retry/backoff for
+// transient VPC or cold-boot PostgreSQL startup failures. Empty or malformed
+// DSNs and canceled contexts return immediately without sleeping.
+func NewPoolWithRetry(ctx context.Context, databaseURL string, maxAttempts int, backoff time.Duration, opts ...PoolOptions) (*pgxpool.Pool, error) {
+	dsn := strings.TrimSpace(databaseURL)
+	if dsn == "" {
+		return nil, errors.New("db: empty DATABASE_URL")
+	}
+	if _, err := pgxpool.ParseConfig(dsn); err != nil {
+		return nil, fmt.Errorf("db: parse database URL: %w", err)
+	}
+	if maxAttempts <= 1 {
+		maxAttempts = 1
+	}
+	if backoff <= 0 {
+		backoff = time.Second
+	}
+
+	var lastErr error
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		pool, err := NewPool(ctx, dsn, opts...)
+		if err == nil {
+			return pool, nil
+		}
+		lastErr = err
+		if attempt < maxAttempts {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(backoff):
+			}
+		}
+	}
+	return nil, lastErr
+}
+
 // HealthStatus summarizes PostgreSQL pool readiness and RLS runtime diagnostics.
 type HealthStatus struct {
 	OK              bool    `json:"ok"`

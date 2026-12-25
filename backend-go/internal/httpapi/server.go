@@ -116,7 +116,11 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (*Server, error
 	ownsPool := false
 	if pool == nil && strings.TrimSpace(cfg.DatabaseURL) != "" {
 		var err error
-		pool, err = db.NewPool(ctx, cfg.DatabaseURL)
+		pool, err = db.NewPoolWithRetry(ctx, cfg.DatabaseURL, 5, time.Second, db.PoolOptions{
+			MaxConns:       cfg.DBMaxConns,
+			MinConns:       cfg.DBMinConns,
+			ConnectTimeout: 5 * time.Second,
+		})
 		if err != nil {
 			return nil, fmt.Errorf("httpapi: connect postgres pool: %w", err)
 		}

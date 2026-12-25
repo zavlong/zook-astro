@@ -1,0 +1,184 @@
+name: Verify & Deploy Zook Astro (Stage & Prod)
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches:
+      - main
+      - stage
+      - 'feat/**'
+      - 'fix/**'
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target deployment environment'
+        required: true
+        default: 'stage'
+        type: choice
+        options:
+          - stage
+          - prod
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: ci-deploy-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    name: Go Race Tests, Distroless Build & Frontend Verification
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go 1.24
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache-dependency-path: backend-go/go.sum
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Go vet, race tests & static Cloud Run build
+        working-directory: backend-go
+        run: |
+          go vet ./...
+          go test -race -count=1 ./...
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /tmp/zookastro-server ./cmd/server
+
+      - name: Frontend install, typecheck, unit tests & production build
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
+          npm test
+          npm run build
+
+  deploy:
+    name: Deploy Backend (Cloud Run) & Frontend (Firebase Hosting)
+    needs: verify
+    # Skip automatic production deploy on push/merge to main until a prod environment is provisioned;
+    # merges to main run `verify` only (manual workflow_dispatch can still target stage or prod).
+    if: (github.event_name == 'push' && github.ref != 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: ${{ (github.event_name == 'workflow_dispatch' && inputs.environment == 'prod') || (github.event_name != 'workflow_dispatch' && github.ref == 'refs/heads/main') && 'production' || 'staging' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve target environment
+        id: target
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            ENV_NAME="${{ inputs.environment }}"
+          elif [[ "${{ github.ref }}" == "refs/heads/main" ]]; then
+            ENV_NAME="prod"
+          else
+            ENV_NAME="stage"
+          fi
+          if [[ "$ENV_NAME" == "prod" ]]; then
+            RUNTIME_APP_ENV="production"
+          else
+            RUNTIME_APP_ENV="staging"
+          fi
+          echo "env=$ENV_NAME" >> "$GITHUB_OUTPUT"
+          echo "runtime_app_env=$RUNTIME_APP_ENV" >> "$GITHUB_OUTPUT"
+
+      - name: Check Cloud / Firebase deployment configuration
+        id: config
+        env:
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          GCP_REGION: ${{ vars.GCP_REGION || 'us-east1' }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID }}
+          WIF_PROVIDER: ${{ secrets.WIF_PROVIDER }}
+          WIF_SERVICE_ACCOUNT: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+        run: |
+          if [[ -z "$GCP_PROJECT_ID" || -z "$WIF_PROVIDER" || -z "$WIF_SERVICE_ACCOUNT" ]]; then
+            echo "::notice::Skipping cloud deploy for ${{ steps.target.outputs.env }}: configure GCP_PROJECT_ID, WIF_PROVIDER, WIF_SERVICE_ACCOUNT, and FIREBASE_PROJECT_ID in GitHub Environment '${{ (steps.target.outputs.env == 'prod') && 'production' || 'staging' }}'."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation
+        if: steps.config.outputs.ready == 'true'
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.WIF_PROVIDER }}
+          service_account: ${{ secrets.WIF_SERVICE_ACCOUNT }}
+
+      - name: Setup Cloud SDK
+        if: steps.config.outputs.ready == 'true'
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Deploy Go Backend to Cloud Run (Direct VPC Egress -> Always-Free e2-micro PG16 VM)
+        if: steps.config.outputs.ready == 'true'
+        env:
+          TARGET_ENV: ${{ steps.target.outputs.env }}
+          RUNTIME_APP_ENV: ${{ steps.target.outputs.runtime_app_env }}
+          GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID || secrets.GCP_PROJECT_ID }}
+          GCP_REGION: ${{ vars.GCP_REGION || 'us-east1' }}
+          APP_DOMAIN: ${{ vars.APP_DOMAIN || 'zook.astro' }}
+          ALLOWED_ORIGINS: ${{ vars.ALLOWED_ORIGINS }}
+          ADMIN_BOOTSTRAP_EMAIL: ${{ vars.ADMIN_BOOTSTRAP_EMAIL || 'calongusa@gmail.com' }}
+          ADMIN_BOOTSTRAP_NAME: ${{ vars.ADMIN_BOOTSTRAP_NAME || 'Zook Astro Admin' }}
+        run: |
+          SERVICE_NAME="zookastro-api-${TARGET_ENV}"
+          ORIGINS="${ALLOWED_ORIGINS:-https://${FIREBASE_PROJECT_ID}.web.app,https://${FIREBASE_PROJECT_ID}.firebaseapp.com}"
+          gcloud run deploy "$SERVICE_NAME" \
+            --project="$GCP_PROJECT_ID" \
+            --region="$GCP_REGION" \
+            --source=./backend-go \
+            --service-account="zookastro-runtime@${GCP_PROJECT_ID}.iam.gserviceaccount.com" \
+            --network=default \
+            --subnet=default \
+            --vpc-egress=private-ranges-only \
+            --min-instances=0 \
+            --max-instances=3 \
+            --memory=512Mi \
+            --timeout=300 \
+            --allow-unauthenticated \
+            --set-secrets="SESSION_SECRET=zookastro-session-secret:latest,INTEGRATION_MASTER_KEY=zookastro-vault-master-key:latest,DATABASE_URL=zookastro-${TARGET_ENV}-database-url:latest,MIGRATION_DATABASE_URL=zookastro-${TARGET_ENV}-migration-database-url:latest,ADMIN_BOOTSTRAP_PASSWORD=zookastro-admin-bootstrap-password:latest" \
+            --set-env-vars="^|^APP_ENV=${RUNTIME_APP_ENV}|AUTH_MODE=session|DB_MAX_CONNS=8|DB_MIN_CONNS=1|GCP_PROJECT_ID=${GCP_PROJECT_ID}|GCP_REGION=${GCP_REGION}|APP_DOMAIN=${APP_DOMAIN}|ALLOWED_ORIGINS=${ORIGINS}|ADMIN_BOOTSTRAP_EMAIL=${ADMIN_BOOTSTRAP_EMAIL}|ADMIN_BOOTSTRAP_NAME=${ADMIN_BOOTSTRAP_NAME}|GOOGLE_OAUTH_REDIRECT_URL=https://${FIREBASE_PROJECT_ID}.web.app/api/auth/google/callback" \
+            --quiet
+
+      - name: Build & Deploy Frontend to Firebase Hosting
+        if: steps.config.outputs.ready == 'true'
+        env:
+          TARGET_ENV: ${{ steps.target.outputs.env }}
+          FIREBASE_PROJECT_ID: ${{ secrets.FIREBASE_PROJECT_ID || secrets.GCP_PROJECT_ID }}
+          GCP_REGION: ${{ vars.GCP_REGION || 'us-east1' }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          service_id = f"zookastro-api-{os.environ['TARGET_ENV']}"
+          region = os.environ['GCP_REGION']
+          with open("firebase.json", "r") as f:
+              cfg = json.load(f)
+          for rw in cfg.get("hosting", {}).get("rewrites", []):
+              if rw.get("source") == "/api/**" and "run" in rw:
+                  rw["run"]["serviceId"] = service_id
+                  rw["run"]["region"] = region
+          with open("firebase.json", "w") as f:
+              json.dump(cfg, f, indent=2)
+              f.write("\n")
+          PY
+          cd frontend
+          npm ci --no-audit --no-fund
+          npm run build
+          cd ..
+          npx -y firebase-tools@latest deploy \
+            --only hosting \
+            --project "$FIREBASE_PROJECT_ID" \
+            --non-interactive

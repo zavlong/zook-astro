@@ -57,6 +57,10 @@ type Config struct {
 	SessionTTL             time.Duration
 	DatabaseURL            string
 	MigrationDatabaseURL   string
+	DBMaxConns             int32
+	DBMinConns             int32
+	GCPProjectID           string
+	GCPRegion              string
 	AllowedOrigins         []string
 	BaseDomain             string
 	AdminBootstrapEmail    string
@@ -115,6 +119,26 @@ func LoadFromLookup(getenv func(string) string) (Config, error) {
 		origins = append([]string(nil), DefaultAllowedOrigins...)
 	}
 
+	defaultMaxConns := int32(20)
+	defaultMinConns := int32(2)
+	if appEnv != EnvDevelopment {
+		defaultMaxConns = 8
+		defaultMinConns = 1
+	}
+	dbMaxConns := parseInt32WithDefault(get("DB_MAX_CONNS", ""), defaultMaxConns)
+	if dbMaxConns < 1 {
+		dbMaxConns = 1
+	} else if dbMaxConns > 100 {
+		dbMaxConns = 100
+	}
+	dbMinConns := parseInt32WithDefault(get("DB_MIN_CONNS", ""), defaultMinConns)
+	if dbMinConns < 0 {
+		dbMinConns = 0
+	}
+	if dbMinConns > dbMaxConns {
+		dbMinConns = dbMaxConns
+	}
+
 	sandbox := strings.EqualFold(get("STRIPE_SANDBOX_MODE", ""), "true")
 	if get("STRIPE_SANDBOX_MODE", "") == "" && appEnv == EnvDevelopment {
 		sandbox = true
@@ -130,8 +154,12 @@ func LoadFromLookup(getenv func(string) string) (Config, error) {
 		SessionTTL:              sessionTTL,
 		DatabaseURL:             get("DATABASE_URL", ""),
 		MigrationDatabaseURL:    get("MIGRATION_DATABASE_URL", ""),
+		DBMaxConns:              dbMaxConns,
+		DBMinConns:              dbMinConns,
+		GCPProjectID:            get("GCP_PROJECT_ID", ""),
+		GCPRegion:               get("GCP_REGION", "us-east1"),
 		AllowedOrigins:          origins,
-		BaseDomain:              get("BASE_DOMAIN", ""),
+		BaseDomain:              get("BASE_DOMAIN", get("APP_DOMAIN", "")),
 		AdminBootstrapEmail:     get("ADMIN_BOOTSTRAP_EMAIL", ""),
 		AdminBootstrapPassword:  get("ADMIN_BOOTSTRAP_PASSWORD", ""),
 		AdminBootstrapName:      get("ADMIN_BOOTSTRAP_NAME", "Zook Astro Admin"),
@@ -214,6 +242,18 @@ func validateStrongSecret(name, value string) error {
 		return fmt.Errorf("config: %s must be at least %d characters outside development", name, minProductionSecretLen)
 	}
 	return nil
+}
+
+func parseInt32WithDefault(raw string, fallback int32) int32 {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return fallback
+	}
+	v, err := strconv.Atoi(trimmed)
+	if err != nil {
+		return fallback
+	}
+	return int32(v)
 }
 
 func parseCSV(raw string) []string {

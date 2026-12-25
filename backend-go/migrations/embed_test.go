@@ -22,6 +22,7 @@ func TestListFilesOrderAndPresence(t *testing.T) {
 		"0007_architect_ai_media.sql",
 		"0008_stargen_overrides.sql",
 		"0009_surface_discoveries.sql",
+		"0010_ensure_zook_app_grants.sql",
 	}
 	if len(files) != len(expected) {
 		t.Fatalf("expected %d migration files, got %d: %v", len(expected), len(files), files)
@@ -133,6 +134,51 @@ func TestSecurityInvariantsAcrossMigrations(t *testing.T) {
 		if !strings.Contains(sql, forceStmt) {
 			t.Errorf("table %q missing %q", tbl, forceStmt)
 		}
+	}
+}
+
+func TestStagingMigrationsGrantBaseTablesWithoutPassword(t *testing.T) {
+	files, err := ListFiles()
+	if err != nil {
+		t.Fatalf("ListFiles failed: %v", err)
+	}
+
+	var combined strings.Builder
+	for _, f := range files {
+		if f == "0002_zook_app_role.sql" {
+			continue
+		}
+		raw, err := FS.ReadFile(f)
+		if err != nil {
+			t.Fatalf("read %s: %v", f, err)
+		}
+		for _, line := range strings.Split(string(raw), "\n") {
+			if idx := strings.Index(line, "--"); idx >= 0 {
+				line = line[:idx]
+			}
+			combined.WriteString(line)
+			combined.WriteByte('\n')
+		}
+	}
+	sql := combined.String()
+
+	passwordRe := regexp.MustCompile(`(?i)\bPASSWORD\b`)
+	if passwordRe.MatchString(sql) {
+		t.Fatalf("staging/production migrations (excluding 0002) must not contain PASSWORD statements")
+	}
+
+	grantRaw, err := FS.ReadFile("0010_ensure_zook_app_grants.sql")
+	if err != nil {
+		t.Fatalf("read 0010_ensure_zook_app_grants.sql: %v", err)
+	}
+	grantSQL := string(grantRaw)
+	for _, required := range []string{"users", "orgs", "org_members", "guest_shares", "TO zook_app"} {
+		if !strings.Contains(grantSQL, required) {
+			t.Errorf("0010_ensure_zook_app_grants.sql missing %q", required)
+		}
+	}
+	if !strings.Contains(grantSQL, "REVOKE UPDATE, DELETE, TRUNCATE ON admin_audit_logs FROM zook_app;") {
+		t.Errorf("0010_ensure_zook_app_grants.sql must preserve append-only admin_audit_logs invariant")
 	}
 }
 

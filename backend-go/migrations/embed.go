@@ -8,6 +8,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -42,9 +43,46 @@ func ApplyMigrations(ctx context.Context, databaseURL string) error {
 		return fmt.Errorf("migrations: empty database URL")
 	}
 
-	pool, err := pgxpool.New(ctx, dsn)
+	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
-		return fmt.Errorf("migrations: connect pool: %w", err)
+		return fmt.Errorf("migrations: parse database URL: %w", err)
+	}
+	cfg.MaxConns = 2
+	cfg.MinConns = 0
+	if cfg.ConnConfig.ConnectTimeout == 0 {
+		cfg.ConnConfig.ConnectTimeout = 5 * time.Second
+	}
+
+	var pool *pgxpool.Pool
+	var lastErr error
+	const maxAttempts = 5
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		p, err := pgxpool.NewWithConfig(ctx, cfg)
+		if err == nil {
+			pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			pingErr := p.Ping(pingCtx)
+			cancel()
+			if pingErr == nil {
+				pool = p
+				break
+			}
+			p.Close()
+			err = pingErr
+		}
+		lastErr = err
+		if attempt < maxAttempts {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Second):
+			}
+		}
+	}
+	if pool == nil {
+		return fmt.Errorf("migrations: connect pool after %d attempts: %w", maxAttempts, lastErr)
 	}
 	defer pool.Close()
 

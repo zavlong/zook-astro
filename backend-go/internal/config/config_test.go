@@ -126,3 +126,58 @@ func TestAllowedOriginsParsing(t *testing.T) {
 		t.Fatalf("unexpected AllowedOrigins: %#v", cfg.AllowedOrigins)
 	}
 }
+
+func TestAppDomainFallbackAndDBPoolDefaults(t *testing.T) {
+	devCfg, err := LoadFromLookup(envMap(map[string]string{
+		"APP_DOMAIN": "zook.localhost",
+	}))
+	if err != nil {
+		t.Fatalf("unexpected dev error: %v", err)
+	}
+	if devCfg.BaseDomain != "zook.localhost" {
+		t.Errorf("BaseDomain = %q, want %q", devCfg.BaseDomain, "zook.localhost")
+	}
+	if devCfg.DBMaxConns != 20 || devCfg.DBMinConns != 2 {
+		t.Errorf("dev pool = (%d, %d), want (20, 2)", devCfg.DBMaxConns, devCfg.DBMinConns)
+	}
+	if devCfg.GCPRegion != "us-east1" {
+		t.Errorf("GCPRegion = %q, want %q", devCfg.GCPRegion, "us-east1")
+	}
+
+	precedenceCfg, err := LoadFromLookup(envMap(map[string]string{
+		"BASE_DOMAIN": "primary.zook.astro",
+		"APP_DOMAIN":  "fallback.zook.astro",
+	}))
+	if err != nil {
+		t.Fatalf("unexpected precedence error: %v", err)
+	}
+	if precedenceCfg.BaseDomain != "primary.zook.astro" {
+		t.Errorf("BaseDomain = %q, want %q", precedenceCfg.BaseDomain, "primary.zook.astro")
+	}
+
+	for _, env := range []string{"staging", "production"} {
+		cfg, err := LoadFromLookup(envMap(map[string]string{
+			"APP_ENV":                env,
+			"SESSION_SECRET":         "cloud-ultra-strong-secret-key-at-least-32-bytes-01",
+			"INTEGRATION_MASTER_KEY": "cloud-vault-master-key-at-least-32-bytes-02",
+			"DATABASE_URL":           "postgres://zook_app:secret@10.142.0.2:5432/zookastro?sslmode=require",
+		}))
+		if err != nil {
+			t.Fatalf("unexpected %s error: %v", env, err)
+		}
+		if cfg.DBMaxConns != 8 || cfg.DBMinConns != 1 {
+			t.Errorf("%s pool = (%d, %d), want (8, 1)", env, cfg.DBMaxConns, cfg.DBMinConns)
+		}
+	}
+
+	overrideCfg, err := LoadFromLookup(envMap(map[string]string{
+		"DB_MAX_CONNS": "5",
+		"DB_MIN_CONNS": "12",
+	}))
+	if err != nil {
+		t.Fatalf("unexpected override error: %v", err)
+	}
+	if overrideCfg.DBMaxConns != 5 || overrideCfg.DBMinConns != 5 {
+		t.Errorf("override pool = (%d, %d), want (5, 5)", overrideCfg.DBMaxConns, overrideCfg.DBMinConns)
+	}
+}
