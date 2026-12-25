@@ -1,11 +1,17 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { OrbitKeyboardNav } from '../../core/rendering/useOrbitKeyboardNav';
 import { FilterCategory, StarSystem } from '../../types/astrophysics';
 import { SectorControlsOverlay, SectorTooltip } from './sector';
+import {
+  WebGPUCanvas,
+  createInstancedStarfield,
+  createTSLReticleSphereMaterial,
+} from '../../core/rendering/webgpu';
+import { GpuBackendBadge } from '../ui/inspector/GpuBackendBadge';
 
 interface SectorView3DProps {
   stars: StarSystem[];
@@ -13,6 +19,7 @@ interface SectorView3DProps {
   onSelectStar: (star: StarSystem) => void;
   activeFilter: FilterCategory;
   radiusLy: number;
+  showUI?: boolean;
 }
 
 // Concentric Metric Range Rings (Light-Years Metric)
@@ -27,10 +34,19 @@ const RangeRings: React.FC<{ radiusLy: number }> = ({ radiusLy }) => {
         pts.push(new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r));
       }
       const geom = new THREE.BufferGeometry().setFromPoints(pts);
-      const mat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.18 });
+      const mat = new THREE.LineBasicMaterial({ color: 0x8db7dc, transparent: true, opacity: 0.16 });
       return new THREE.Line(geom, mat);
     });
   }, [radiusLy]);
+
+  useEffect(() => {
+    return () => {
+      for (const l of lineObjects) {
+        l.geometry.dispose();
+        (l.material as THREE.Material).dispose();
+      }
+    };
+  }, [lineObjects]);
 
   return (
     <group>
@@ -41,108 +57,146 @@ const RangeRings: React.FC<{ radiusLy: number }> = ({ radiusLy }) => {
   );
 };
 
-// Selection Indicator Ring facing camera
+// Selection Indicator Reticle
 const SelectionMarker: React.FC<{ selectedStar: StarSystem | null }> = ({ selectedStar }) => {
-  const meshRef = useRef<THREE.Mesh>(null);
-  const { camera } = useThree();
-
-  useFrame(() => {
-    if (meshRef.current && selectedStar) {
-      meshRef.current.quaternion.copy(camera.quaternion);
-    }
-  });
+  const reticleHandle = useMemo(() => createTSLReticleSphereMaterial('#e3a849'), []);
+  useEffect(() => () => reticleHandle.dispose(), [reticleHandle]);
 
   if (!selectedStar) return null;
 
   return (
     <mesh
-      ref={meshRef}
       position={[selectedStar.x, selectedStar.z, selectedStar.y]}
+      material={reticleHandle.material}
+      raycast={() => null}
     >
-      <ringGeometry args={[2.5, 3.2, 32]} />
-      <meshBasicMaterial color={0x38bdf8} side={THREE.DoubleSide} transparent opacity={0.85} />
+      <sphereGeometry args={[3.1, 20, 14]} />
     </mesh>
   );
 };
 
-// Procedural star texture for points
-function createStarTexture() {
-  const canvas = document.createElement('canvas');
-  canvas.width = 64;
-  canvas.height = 64;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-    grad.addColorStop(0, 'rgba(255, 255, 255, 1)');
-    grad.addColorStop(0.3, 'rgba(255, 255, 255, 0.8)');
-    grad.addColorStop(0.7, 'rgba(255, 255, 255, 0.25)');
-    grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 64, 64);
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.needsUpdate = true;
-  return texture;
+function starMatchesFilter(star: StarSystem, activeFilter: FilterCategory): boolean {
+  if (activeFilter === 'ob') return star.colorData.cat === 'ob';
+  if (activeFilter === 'g') return star.colorData.cat === 'g';
+  if (activeFilter === 'km') return star.colorData.cat === 'km';
+  if (activeFilter === 'remnant') return star.starState.isRemnant;
+  if (activeFilter === 'hz') return star.hasHZPlanet;
+  return true;
 }
 
-// Starfield Points in R3F with Native Raycasting
+// WebGPU-native Instanced Starfield + O(1) GPU-friendly sphere picking
 const StarPoints: React.FC<{
   stars: StarSystem[];
   activeFilter: FilterCategory;
-  onHoverStar: (star: StarSystem | null, event?: any) => void;
+  onHoverStar: (star: StarSystem | null, event?: ThreeEvent<PointerEvent>) => void;
   onSelectStar: (star: StarSystem) => void;
 }> = ({ stars, activeFilter, onHoverStar, onSelectStar }) => {
-  const { geometry, starTexture } = useMemo(() => {
-    const positions: number[] = [];
-    const colors: number[] = [];
+  const { gl } = useThree();
+  const pixelRatio = Math.min(2, gl.getPixelRatio() || 1);
+  const hitMeshRef = useRef<THREE.InstancedMesh | null>(null);
 
-    stars.forEach((star) => {
-      let matches = true;
-      if (activeFilter === 'ob') matches = star.colorData.cat === 'ob';
-      else if (activeFilter === 'g') matches = star.colorData.cat === 'g';
-      else if (activeFilter === 'km') matches = star.colorData.cat === 'km';
-      else if (activeFilter === 'remnant') matches = star.starState.isRemnant;
-      else if (activeFilter === 'hz') matches = star.hasHZPlanet;
+  const starfield = useMemo(() => {
+    const count = stars.length;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    const sizes = new Float32Array(count);
+    const alphas = new Float32Array(count);
 
-      positions.push(star.x, star.z, star.y);
+    for (let i = 0; i < count; i++) {
+      const star = stars[i];
+      positions[i * 3] = star.x;
+      positions[i * 3 + 1] = star.z;
+      positions[i * 3 + 2] = star.y;
 
-      if (!matches) {
-        colors.push(0.2, 0.25, 0.35);
-      } else {
-        colors.push(star.colorData.r / 255, star.colorData.g / 255, star.colorData.b / 255);
-      }
+      colors[i * 3] = star.colorData.r / 255;
+      colors[i * 3 + 1] = star.colorData.g / 255;
+      colors[i * 3 + 2] = star.colorData.b / 255;
+
+      sizes[i] = star.starState.isRemnant ? 5.2 : star.colorData.cat === 'ob' ? 7.5 : 5.8;
+      alphas[i] = starMatchesFilter(star, activeFilter) ? 1.0 : 0.16;
+    }
+
+    return createInstancedStarfield({
+      positions,
+      colors,
+      sizes,
+      alphas,
+      count,
+      style: 'soft-glow',
+      distanceScale: 340,
+      minDistance: 14,
+      minPixelSize: 2.5,
+      maxPixelSize: 26,
+      pixelRatio,
     });
+  }, [stars, pixelRatio]);
 
-    const geom = new THREE.BufferGeometry();
-    geom.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    geom.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    return { geometry: geom, starTexture: createStarTexture() };
-  }, [stars, activeFilter]);
+  useEffect(() => () => starfield.dispose(), [starfield]);
+
+  useEffect(() => {
+    const next = new Float32Array(stars.length);
+    for (let i = 0; i < stars.length; i++) {
+      next[i] = starMatchesFilter(stars[i], activeFilter) ? 1.0 : 0.16;
+    }
+    starfield.updateAlphas(next);
+  }, [stars, activeFilter, starfield]);
+
+  useFrame(() => {
+    starfield.uniforms.pixelRatio.value = Math.min(2, gl.getPixelRatio() || 1);
+  });
+
+  const hitSphereGeo = useMemo(() => new THREE.SphereGeometry(1, 8, 6), []);
+  const hitMat = useMemo(
+    () => new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+    []
+  );
+  useEffect(() => {
+    return () => {
+      hitSphereGeo.dispose();
+      hitMat.dispose();
+    };
+  }, [hitSphereGeo, hitMat]);
+
+  useEffect(() => {
+    const mesh = hitMeshRef.current;
+    if (!mesh || stars.length === 0) return;
+    const dummy = new THREE.Object3D();
+    for (let i = 0; i < stars.length; i++) {
+      const s = stars[i];
+      dummy.position.set(s.x, s.z, s.y);
+      dummy.scale.setScalar(2.4);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(i, dummy.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.computeBoundingSphere();
+  }, [stars]);
 
   return (
-    <points
-      geometry={geometry}
-      onPointerMove={(e) => {
-        if (e.index !== undefined && stars[e.index]) {
-          onHoverStar(stars[e.index], e);
-        }
-      }}
-      onPointerOut={() => onHoverStar(null)}
-      onClick={(e) => {
-        if (e.index !== undefined && stars[e.index]) {
-          onSelectStar(stars[e.index]);
-        }
-      }}
-    >
-      <pointsMaterial
-        size={8}
-        vertexColors
-        map={starTexture}
-        transparent
-        blending={THREE.AdditiveBlending}
-        depthWrite={false}
-      />
-    </points>
+    <group>
+      {stars.length > 0 && <primitive object={starfield.sprite} renderOrder={2} />}
+      {stars.length > 0 && (
+        <instancedMesh
+          key={`sector3d-hit-${stars.length}`}
+          ref={hitMeshRef}
+          args={[hitSphereGeo, hitMat, stars.length]}
+          onPointerMove={(e) => {
+            e.stopPropagation();
+            if (e.instanceId !== undefined && stars[e.instanceId]) {
+              onHoverStar(stars[e.instanceId], e);
+            }
+          }}
+          onPointerOut={() => onHoverStar(null)}
+          onClick={(e) => {
+            if (e.delta > 4) return;
+            e.stopPropagation();
+            if (e.instanceId !== undefined && stars[e.instanceId]) {
+              onSelectStar(stars[e.instanceId]);
+            }
+          }}
+        />
+      )}
+    </group>
   );
 };
 
@@ -152,13 +206,14 @@ export const SectorView3D: React.FC<SectorView3DProps> = ({
   onSelectStar,
   activeFilter,
   radiusLy,
+  showUI = true,
 }) => {
   const [hoveredStar, setHoveredStar] = useState<StarSystem | null>(null);
   const [tooltipPos, setTooltipPos] = useState<{ x: number; y: number } | null>(null);
   const controlsRef = useRef<OrbitControlsImpl>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const handleHover = (star: StarSystem | null, e?: any) => {
+  const handleHover = (star: StarSystem | null, e?: ThreeEvent<PointerEvent>) => {
     setHoveredStar(star);
     if (star && e && containerRef.current) {
       const rect = containerRef.current.getBoundingClientRect();
@@ -196,17 +251,18 @@ export const SectorView3D: React.FC<SectorView3DProps> = ({
       ref={containerRef}
       id="section-03-galactic-sector-3d"
       data-section="3D Galactic Sector Viewport"
-      className="w-full h-full relative overflow-hidden"
+      className="w-full h-full relative overflow-hidden bg-canvas"
     >
-      <Canvas
+      <WebGPUCanvas
         camera={{
           fov: 45,
           near: 0.1,
           far: radiusLy * 25,
           position: [radiusLy * 1.5, radiusLy * 1.8, radiusLy * 1.5],
         }}
-        gl={{ antialias: true, alpha: false }}
-        style={{ background: '#02040b' }}
+        antialias
+        alpha={false}
+        style={{ background: '#08090b' }}
       >
         <OrbitControls
           ref={controlsRef}
@@ -225,15 +281,17 @@ export const SectorView3D: React.FC<SectorView3DProps> = ({
           onHoverStar={handleHover}
           onSelectStar={onSelectStar}
         />
-      </Canvas>
+      </WebGPUCanvas>
 
       {/* 3D Navigation Controls HUD */}
-      <SectorControlsOverlay
-        radiusLy={radiusLy}
-        onZoomIn={() => handleZoom(0.8)}
-        onZoomOut={() => handleZoom(1.25)}
-        onResetCamera={handleResetCamera}
-      />
+      {showUI && (
+        <SectorControlsOverlay
+          radiusLy={radiusLy}
+          onZoomIn={() => handleZoom(0.8)}
+          onZoomOut={() => handleZoom(1.25)}
+          onResetCamera={handleResetCamera}
+        />
+      )}
 
       {/* Hover Tooltip */}
       {hoveredStar && tooltipPos && (
@@ -243,11 +301,16 @@ export const SectorView3D: React.FC<SectorView3DProps> = ({
         />
       )}
 
-      {/* Bottom Footer Info */}
-      <div className="absolute bottom-0 left-0 right-0 px-3 py-1.5 bg-slate-950/90 border-t border-slate-800 flex items-center justify-between text-[10px] font-mono text-slate-400 pointer-events-none">
-        <span className="text-slate-500">Left-Drag: Rotate 3D &bull; Right-Drag: Pan &bull; Wheel: Zoom</span>
-        <span className="text-slate-400">Click Star to Inspect</span>
-      </div>
+      {/* Bottom HUD: Navigation Hint + GPU Backend Badge */}
+      {showUI && (
+        <div className="absolute bottom-[var(--zk-hud-inset)] left-[var(--zk-hud-inset)] right-[var(--zk-hud-inset)] flex items-center justify-between gap-2 pointer-events-none z-20">
+          <div className="zk-overlay-panel px-2.5 h-6 flex items-center gap-2 text-[11px] font-mono text-ink-3">
+            <span className="hidden sm:inline">Drag: Rotate · Right-Drag: Pan · Wheel: Zoom</span>
+            <span className="sm:hidden">Drag to orbit · Scroll to zoom</span>
+          </div>
+          <GpuBackendBadge />
+        </div>
+      )}
     </div>
   );
 };

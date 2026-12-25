@@ -1,0 +1,455 @@
+import React, { useEffect, useMemo, useRef } from 'react';
+import { ThreeEvent, useFrame, useThree } from '@react-three/fiber';
+import { OrbitControls } from '@react-three/drei';
+import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
+import * as THREE from 'three';
+import type { GalaxyGridData, GalaxySectorHex } from '../../../core/data/galaxyData';
+import {
+  GALAXY_3D_HEX_RADIUS,
+  type Galaxy3DPointCloudData,
+  buildHexRingPositions,
+  sectorToWorldXZ,
+  worldXZToSectorCoord,
+} from '../generation/galaxy3DPointCloudGen';
+import {
+  createInstancedStarfield,
+  createTSLCloudBillboardGeometry,
+  createTSLDustCloudMaterial,
+  createTSLGasCloudMaterial,
+  createTSLGlowSpriteMaterial,
+} from '../../../core/rendering/webgpu';
+import { useOrbitKeyboardNav } from '../../../core/rendering/useOrbitKeyboardNav';
+
+export type Galaxy3DCameraPreset = 'oblique' | 'top' | 'edge';
+
+export const GALAXY_PRESET_POSITIONS: Record<Galaxy3DCameraPreset, [number, number, number]> = {
+  oblique: [0, 125, 165],
+  top: [0, 225, 0.01],
+  edge: [0, 18, 215],
+};
+
+export interface GalaxyScene3DProps {
+  galaxyData: GalaxyGridData;
+  pointCloud: Galaxy3DPointCloudData;
+  sectorByCoordMap: Map<string, GalaxySectorHex>;
+  selectedSector: GalaxySectorHex | null;
+  hoveredSector: GalaxySectorHex | null;
+  showHexBoundaries: boolean;
+  showGasAndDust?: boolean;
+  sectorOpacity: number;
+  glowOpacity: number;
+  autoRotate: boolean;
+  cameraPreset: Galaxy3DCameraPreset;
+  presetNonce: number;
+  onHoverSector: (sector: GalaxySectorHex | null) => void;
+  onSelectSector: (sector: GalaxySectorHex) => void;
+  onEnterSector: (sector: GalaxySectorHex) => void;
+}
+
+const CameraPresetController: React.FC<{
+  cameraPreset: Galaxy3DCameraPreset;
+  presetNonce: number;
+  autoRotate: boolean;
+}> = ({ cameraPreset, presetNonce, autoRotate }) => {
+  const controlsRef = useRef<OrbitControlsImpl | null>(null);
+  const { camera } = useThree();
+  const targetCamPos = useRef<THREE.Vector3 | null>(null);
+  const targetLookAt = useRef<THREE.Vector3>(new THREE.Vector3(0, 0, 0));
+
+  useOrbitKeyboardNav(controlsRef, {
+    onUserMove: () => {
+      targetCamPos.current = null;
+    },
+  });
+
+  useEffect(() => {
+    if (presetNonce === 0) return;
+    const p = GALAXY_PRESET_POSITIONS[cameraPreset];
+    targetCamPos.current = new THREE.Vector3(p[0], p[1], p[2]);
+  }, [cameraPreset, presetNonce]);
+
+  useFrame((_, delta) => {
+    const ctrl = controlsRef.current;
+    if (!ctrl || !targetCamPos.current) return;
+    const k = 1 - Math.exp(-delta * 6.5);
+    camera.position.lerp(targetCamPos.current, k);
+    ctrl.target.lerp(targetLookAt.current, k);
+    ctrl.update();
+    if (camera.position.distanceTo(targetCamPos.current) < 0.8) {
+      camera.position.copy(targetCamPos.current);
+      ctrl.target.copy(targetLookAt.current);
+      targetCamPos.current = null;
+      ctrl.update();
+    }
+  });
+
+  return (
+    <OrbitControls
+      ref={controlsRef}
+      enableDamping
+      dampingFactor={0.07}
+      autoRotate={autoRotate}
+      autoRotateSpeed={0.38}
+      minDistance={24}
+      maxDistance={420}
+      onStart={() => {
+        targetCamPos.current = null;
+      }}
+    />
+  );
+};
+
+const SectorReticle: React.FC<{
+  sector: GalaxySectorHex;
+  columns: number;
+  rows: number;
+  color: string;
+  y: number;
+  showBeacon?: boolean;
+}> = ({ sector, columns, rows, color, y, showBeacon = false }) => {
+  const { center, geo } = useMemo(() => {
+    const c = sectorToWorldXZ(sector.col, sector.row, columns, rows);
+    const pos = buildHexRingPositions(c.x, c.z, GALAXY_3D_HEX_RADIUS * 1.04, y);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    return { center: c, geo: g };
+  }, [sector.col, sector.row, columns, rows, y]);
+
+  const beaconGlow = useMemo(
+    () =>
+      showBeacon
+        ? createTSLGlowSpriteMaterial({
+            colorHex: color,
+            opacity: 0.45,
+            falloffPower: 2.2,
+            coreBoost: 0.5,
+          })
+        : null,
+    [showBeacon, color]
+  );
+
+  useEffect(() => () => geo.dispose(), [geo]);
+  useEffect(() => () => beaconGlow?.dispose(), [beaconGlow]);
+
+  return (
+    <group>
+      <lineSegments geometry={geo}>
+        <lineBasicMaterial color={color} transparent opacity={0.95} />
+      </lineSegments>
+      {showBeacon && (
+        <>
+          <mesh position={[center.x, 12, center.z]}>
+            <cylinderGeometry args={[0.14, 0.35, 24, 12, 1, true]} />
+            <meshBasicMaterial
+              color={color}
+              transparent
+              opacity={0.22}
+              blending={THREE.AdditiveBlending}
+              depthWrite={false}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+          {beaconGlow && (
+            <sprite
+              position={[center.x, 1.5, center.z]}
+              material={beaconGlow.material}
+              scale={[8, 8, 1]}
+            />
+          )}
+        </>
+      )}
+    </group>
+  );
+};
+
+export const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
+  galaxyData,
+  pointCloud,
+  sectorByCoordMap,
+  selectedSector,
+  hoveredSector,
+  showHexBoundaries,
+  showGasAndDust = true,
+  sectorOpacity,
+  glowOpacity,
+  autoRotate,
+  cameraPreset,
+  presetNonce,
+  onHoverSector,
+  onSelectSector,
+  onEnterSector,
+}) => {
+  const { gl } = useThree();
+  const pixelRatio = Math.min(2, gl.getPixelRatio() || 1);
+
+  // Cloud billboard & hex line geometries
+  const geometries = useMemo(() => {
+    const gasGeo = createTSLCloudBillboardGeometry(
+      pointCloud.gasPositions,
+      pointCloud.gasColors,
+      pointCloud.gasSizes,
+      pointCloud.gasSeeds,
+      pointCloud.gasCount
+    );
+    const dustGeo = createTSLCloudBillboardGeometry(
+      pointCloud.dustPositions,
+      pointCloud.dustColors,
+      pointCloud.dustSizes,
+      pointCloud.dustSeeds,
+      pointCloud.dustCount
+    );
+    const hexGeo = new THREE.BufferGeometry();
+    hexGeo.setAttribute('position', new THREE.BufferAttribute(pointCloud.hexLinePositions, 3));
+    return { gasGeo, dustGeo, hexGeo };
+  }, [pointCloud]);
+
+  useEffect(() => {
+    return () => {
+      geometries.gasGeo.dispose();
+      geometries.dustGeo.dispose();
+      geometries.hexGeo.dispose();
+    };
+  }, [geometries]);
+
+  // Distant background starfield (WebGPU instanced billboard sprites)
+  const bgStarfield = useMemo(() => {
+    const count = 1600;
+    const pos = new Float32Array(count * 3);
+    const col = new Float32Array(count * 3);
+    const sizes = new Float32Array(count);
+    let s = 0x517cc1b7;
+    const rand = () => {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+    for (let i = 0; i < count; i++) {
+      const u = rand() * 2 - 1;
+      const th = rand() * Math.PI * 2;
+      const r = 820 + rand() * 140;
+      const sq = Math.sqrt(Math.max(0, 1 - u * u));
+      pos[i * 3] = r * sq * Math.cos(th);
+      pos[i * 3 + 1] = r * u;
+      pos[i * 3 + 2] = r * sq * Math.sin(th);
+      const b = 0.35 + rand() * 0.5;
+      col[i * 3] = b * (0.85 + rand() * 0.15);
+      col[i * 3 + 1] = b * 0.9;
+      col[i * 3 + 2] = b * (0.9 + rand() * 0.1);
+      sizes[i] = 1.6 + rand() * 1.4;
+    }
+    return createInstancedStarfield({
+      positions: pos,
+      colors: col,
+      sizes,
+      count,
+      style: 'soft-glow',
+      opacity: 0.72,
+      distanceScale: 240,
+      minDistance: 50,
+      minPixelSize: 1.2,
+      maxPixelSize: 3.6,
+      pixelRatio,
+    });
+  }, [pixelRatio]);
+
+  useEffect(() => () => bgStarfield.dispose(), [bgStarfield]);
+
+  // WebGPU instanced starfields (stars, disk glow, H-II nebula knots, hero giants)
+  const starfields = useMemo(() => {
+    const stars = createInstancedStarfield({
+      positions: pointCloud.starPositions,
+      colors: pointCloud.starColors,
+      sizes: pointCloud.starSizes,
+      count: pointCloud.starCount,
+      style: 'soft-glow',
+      distanceScale: 340,
+      minDistance: 12,
+      minPixelSize: 1.4,
+      maxPixelSize: 28,
+      pixelRatio,
+    });
+    const glows = createInstancedStarfield({
+      positions: pointCloud.glowPositions,
+      colors: pointCloud.glowColors,
+      sizes: pointCloud.glowSizes,
+      count: pointCloud.glowCount,
+      style: 'galaxy-glow',
+      distanceScale: 380,
+      minDistance: 20,
+      minPixelSize: 6,
+      maxPixelSize: 260,
+      pixelRatio,
+    });
+    const nebulae = createInstancedStarfield({
+      positions: pointCloud.nebulaPositions,
+      colors: pointCloud.nebulaColors,
+      sizes: pointCloud.nebulaSizes,
+      count: pointCloud.nebulaCount,
+      style: 'nebula-wisp',
+      distanceScale: 390,
+      minDistance: 20,
+      minPixelSize: 8,
+      maxPixelSize: 220,
+      pixelRatio,
+    });
+    const giants = createInstancedStarfield({
+      positions: pointCloud.giantPositions,
+      colors: pointCloud.giantColors,
+      sizes: pointCloud.giantSizes,
+      count: pointCloud.giantCount,
+      style: 'diffraction-giant',
+      distanceScale: 340,
+      minDistance: 12,
+      minPixelSize: 1.4,
+      maxPixelSize: 28,
+      pixelRatio,
+    });
+    return { stars, glows, nebulae, giants };
+  }, [pointCloud, pixelRatio]);
+
+  useEffect(() => {
+    return () => {
+      starfields.stars.dispose();
+      starfields.glows.dispose();
+      starfields.nebulae.dispose();
+      starfields.giants.dispose();
+    };
+  }, [starfields]);
+
+  const cloudMats = useMemo(() => {
+    const gasMat = createTSLGasCloudMaterial(0.05);
+    const dustMat = createTSLDustCloudMaterial(0.09);
+    return { gasMat, dustMat };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      cloudMats.gasMat.dispose();
+      cloudMats.dustMat.dispose();
+    };
+  }, [cloudMats]);
+
+  useEffect(() => {
+    starfields.stars.uniforms.opacity.value = Math.max(0.15, Math.min(1.0, sectorOpacity));
+    starfields.giants.uniforms.opacity.value = Math.max(0.25, Math.min(1.0, sectorOpacity));
+    starfields.glows.uniforms.opacity.value = Math.max(0, Math.min(0.85, glowOpacity * 0.72));
+    starfields.nebulae.uniforms.opacity.value =
+      glowOpacity <= 0.01 ? 0 : Math.max(0.35, Math.min(1.0, glowOpacity * 1.35));
+    cloudMats.gasMat.setOpacity(Math.max(0, Math.min(0.22, glowOpacity * 0.14)));
+    cloudMats.dustMat.setOpacity(Math.max(0.04, Math.min(0.28, glowOpacity * 0.24)));
+  }, [starfields, cloudMats, sectorOpacity, glowOpacity]);
+
+  const { columns, rows } = galaxyData.config;
+  const pickSector = (e: ThreeEvent<PointerEvent | MouseEvent>): GalaxySectorHex | null => {
+    const coord = worldXZToSectorCoord(e.point.x, e.point.z, columns, rows);
+    return coord ? sectorByCoordMap.get(coord) ?? null : null;
+  };
+
+  const planeSpan = pointCloud.worldRadius * 2.4;
+
+  return (
+    <>
+      <color attach="background" args={['#08090b']} />
+
+      {/* Distant background starfield */}
+      <primitive object={bgStarfield.sprite} renderOrder={0} />
+
+      {/* Volumetric galactic disk & nebula glow layer */}
+      {pointCloud.glowCount > 0 && glowOpacity > 0.01 && (
+        <primitive object={starfields.glows.sprite} renderOrder={1} />
+      )}
+
+      {/* High-contrast sector-color + magenta H-II nebula emission knots */}
+      {pointCloud.nebulaCount > 0 && glowOpacity > 0.01 && (
+        <primitive object={starfields.nebulae.sprite} renderOrder={2} />
+      )}
+
+      {/* Wispy 3D luminous emission gas clouds along spiral arms & H-II regions */}
+      {showGasAndDust && pointCloud.gasCount > 0 && glowOpacity > 0.01 && (
+        <mesh
+          geometry={geometries.gasGeo}
+          material={cloudMats.gasMat.material}
+          renderOrder={2}
+          frustumCulled={false}
+        />
+      )}
+
+      {/* Main 2.5D/3D procedural star disk & central bulge */}
+      {pointCloud.starCount > 0 && (
+        <primitive object={starfields.stars.sprite} renderOrder={3} />
+      )}
+
+      {/* Hero O/B supergiant stars with diffraction spikes */}
+      {pointCloud.giantCount > 0 && (
+        <primitive object={starfields.giants.sprite} renderOrder={4} />
+      )}
+
+      {/* Subtle dark interstellar dust tendrils rendered above stars */}
+      {showGasAndDust && pointCloud.dustCount > 0 && glowOpacity > 0.01 && (
+        <mesh
+          geometry={geometries.dustGeo}
+          material={cloudMats.dustMat.material}
+          renderOrder={5}
+          frustumCulled={false}
+        />
+      )}
+
+      {/* Optional 3D hex boundary lattice on y = 0.05 */}
+      {showHexBoundaries && (
+        <lineSegments geometry={geometries.hexGeo} renderOrder={6}>
+          <lineBasicMaterial color="#8db7dc" transparent opacity={0.22} />
+        </lineSegments>
+      )}
+
+      {/* Selected sector reticle + vertical beacon */}
+      {selectedSector && (
+        <SectorReticle
+          sector={selectedSector}
+          columns={columns}
+          rows={rows}
+          color="#e3a849"
+          y={0.25}
+          showBeacon
+        />
+      )}
+
+      {/* Hovered sector reticle */}
+      {hoveredSector && hoveredSector.coord !== selectedSector?.coord && (
+        <SectorReticle
+          sector={hoveredSector}
+          columns={columns}
+          rows={rows}
+          color="#8db7dc"
+          y={0.35}
+        />
+      )}
+
+      {/* Invisible horizontal picking plane at y = 0 */}
+      <mesh
+        rotation={[-Math.PI / 2, 0, 0]}
+        position={[0, 0, 0]}
+        onPointerMove={(e) => {
+          onHoverSector(pickSector(e));
+        }}
+        onPointerOut={() => onHoverSector(null)}
+        onClick={(e) => {
+          if (e.delta > 4) return;
+          const hit = pickSector(e);
+          if (hit) onSelectSector(hit);
+        }}
+        onDoubleClick={(e) => {
+          const hit = pickSector(e);
+          if (hit) onEnterSector(hit);
+        }}
+      >
+        <planeGeometry args={[planeSpan, planeSpan]} />
+        <meshBasicMaterial transparent opacity={0} depthWrite={false} side={THREE.DoubleSide} />
+      </mesh>
+
+      <CameraPresetController
+        cameraPreset={cameraPreset}
+        presetNonce={presetNonce}
+        autoRotate={autoRotate}
+      />
+    </>
+  );
+};

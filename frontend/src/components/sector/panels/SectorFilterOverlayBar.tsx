@@ -2,7 +2,6 @@ import React from 'react';
 import {
   Filter,
   ChevronDown,
-  Sliders,
   X,
   ZoomIn,
   ZoomOut,
@@ -11,80 +10,69 @@ import {
   Hexagon,
   Tag,
   Cloud,
+  RotateCw,
+  CircleDot,
 } from 'lucide-react';
 import {
   SectorFilterCategory,
   LifeFilterLogic,
   MassFilterBracket,
 } from '../../../core/generation/sectorFilters';
+import type { PresenceEntry } from '../../../core/api/realtimeClient';
+import { Badge, Button, Popover } from '../../ui';
+import { GpuBackendBadge } from '../../ui/inspector/GpuBackendBadge';
+import { MultiplayerPresenceBadge } from '../../ui/inspector/MultiplayerPresenceBadge';
 import { LifeFilterGroup } from '../ui/LifeFilterGroup';
+import type { Sector3DCameraPreset } from '../rendering/SectorScene3D';
 
 export const SECTOR_FILTER_OPTIONS: Array<{
   id: SectorFilterCategory;
   label: string;
-  color: string;
   title?: string;
 }> = [
-  { id: 'all', label: 'All', color: 'text-slate-200' },
-  { id: 'ob', label: 'O/B', color: 'text-blue-400' },
-  { id: 'af', label: 'A/F', color: 'text-cyan-300' },
-  { id: 'g', label: 'G (Sol)', color: 'text-amber-300' },
-  { id: 'km', label: 'K/M', color: 'text-red-400' },
-  { id: 'remnant', label: 'Remnants', color: 'text-purple-400' },
-  {
-    id: 'non-ms',
-    label: 'Non-MS (≠ V)',
-    color: 'text-amber-400',
-    title:
-      'Non-Main Sequence Stars (Luminosity Class NOT V: Giants, Supergiants, Subgiants, Remnants)',
-  },
-  {
-    id: 'water-world',
-    label: 'Water Worlds',
-    color: 'text-sky-400',
-    title: 'Systems with liquid-water (H2O / aqueous brine) worlds or moons',
-  },
-  {
-    id: 'ammonia-world',
-    label: 'Ammonia Worlds',
-    color: 'text-teal-300',
-    title: 'Systems with Cryo-Ammonia (NH3-H2O) worlds or moons',
-  },
-  {
-    id: 'multicellular',
-    label: 'Multicellular Life',
-    color: 'text-emerald-400',
-    title: 'Systems harboring worlds or moons with active multicellular biospheres',
-  },
-  {
-    id: 'terrestrial-life',
-    label: 'Terrestrial Life',
-    color: 'text-lime-400',
-    title:
-      'Systems harboring worlds or moons with active land-based terrestrial life and non-frozen land (majority rocky composition; excludes ocean worlds)',
-  },
+  { id: 'all', label: 'All' },
+  { id: 'ob', label: 'O/B' },
+  { id: 'af', label: 'A/F' },
+  { id: 'g', label: 'G' },
+  { id: 'km', label: 'K/M' },
+  { id: 'remnant', label: 'Remnants' },
+  { id: 'non-ms', label: 'Non-MS' },
+  { id: 'water-world', label: 'Water Worlds' },
+  { id: 'ammonia-world', label: 'Ammonia Worlds' },
+  { id: 'multicellular', label: 'Multicellular Life' },
+  { id: 'terrestrial-life', label: 'Terrestrial Life' },
 ];
 
-const SPECTRAL_FILTER_OPTIONS = SECTOR_FILTER_OPTIONS.filter(
-  (f) =>
-    f.id !== 'water-world' &&
-    f.id !== 'ammonia-world' &&
-    f.id !== 'multicellular' &&
-    f.id !== 'terrestrial-life'
-);
+const COMPACT_SPECTRAL_OPTIONS: Array<{ id: SectorFilterCategory; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'ob', label: 'O/B' },
+  { id: 'af', label: 'A/F' },
+  { id: 'g', label: 'G' },
+  { id: 'km', label: 'K/M' },
+  { id: 'remnant', label: 'Rem' },
+];
 
 const MASS_PRESETS: Array<{ id: MassFilterBracket; label: string; sub: string }> = [
   { id: 'all', label: 'All Masses', sub: 'Reset mass filter' },
   { id: 'low', label: '< 0.8 M☉', sub: 'Low Mass / Red Dwarfs' },
-  { id: 'solar', label: '0.8 – 2.0 M☉', sub: 'Solar & Intermediate' },
-  { id: 'intermediate', label: '2.0 – 8.0 M☉', sub: 'Intermediate Stars' },
+  { id: 'solar', label: '0.8–2.0 M☉', sub: 'Solar & Intermediate' },
+  { id: 'intermediate', label: '2.0–8.0 M☉', sub: 'Intermediate Stars' },
   { id: 'massive', label: '> 8.0 M☉', sub: 'Massive Stars' },
-  { id: 'giant', label: '10 – 50 M☉', sub: 'Giant Star Systems' },
+  { id: 'giant', label: '10–50 M☉', sub: 'Giant Star Systems' },
   { id: 'supermassive', label: '> 999k M☉', sub: 'Sagittarius A* SMBH' },
 ];
 
 export interface SectorFilterOverlayBarProps {
   showUI?: boolean;
+  viewMode: '2d' | '3d';
+  cameraPreset: Sector3DCameraPreset;
+  onSelectCameraPreset: (p: Sector3DCameraPreset) => void;
+  autoRotate3D: boolean;
+  onToggleAutoRotate3D: () => void;
+  showHabitableRings: boolean;
+  onToggleHabitableRings: () => void;
+  showSectorLabels: boolean;
+  onToggleSectorLabels: () => void;
   hasActiveFilters: boolean;
   activeFilterCats: Set<SectorFilterCategory>;
   onToggleFilterCat: (id: SectorFilterCategory) => void;
@@ -102,7 +90,6 @@ export interface SectorFilterOverlayBarProps {
   onResetFilters: () => void;
   matchingStarsCount: number;
   totalSystemsCount: number;
-  // Canvas Zoom & Reset Controls
   zoom: number;
   onZoomIn: () => void;
   onZoomOut: () => void;
@@ -117,11 +104,29 @@ export interface SectorFilterOverlayBarProps {
   showNebulae: boolean;
   onToggleNebulae: () => void;
   sectorCachedCount: number;
+  hyperlaneCount3D?: number;
+  activeCloudGalaxyId?: string | null;
+  presence?: PresenceEntry[];
+  connectionState?: string;
 }
 
+/**
+ * Non-colliding single-row bottom HUD strip for Sector Map (DESIGN_SYSTEM.md §7).
+ * Uses flex justify-between across the bottom edge so Filter, Camera/Zoom, and GPU Badge
+ * never collide or wrap awkwardly.
+ */
 export const SectorFilterOverlayBar: React.FC<SectorFilterOverlayBarProps> = React.memo(
   ({
     showUI = true,
+    viewMode,
+    cameraPreset,
+    onSelectCameraPreset,
+    autoRotate3D,
+    onToggleAutoRotate3D,
+    showHabitableRings,
+    onToggleHabitableRings,
+    showSectorLabels,
+    onToggleSectorLabels,
     hasActiveFilters,
     activeFilterCats,
     onToggleFilterCat,
@@ -133,8 +138,6 @@ export const SectorFilterOverlayBar: React.FC<SectorFilterOverlayBarProps> = Rea
     onChangeCustomMinMass,
     customMaxMass,
     onChangeCustomMaxMass,
-    showMassMenu,
-    setShowMassMenu,
     massFilterButtonLabel,
     onResetFilters,
     matchingStarsCount,
@@ -153,317 +156,298 @@ export const SectorFilterOverlayBar: React.FC<SectorFilterOverlayBarProps> = Rea
     showNebulae,
     onToggleNebulae,
     sectorCachedCount,
+    activeCloudGalaxyId = null,
+    presence = [],
+    connectionState = 'idle',
   }) => {
     if (!showUI) return null;
 
-    const buttonLabel =
+    const massLabel =
       massFilterButtonLabel ||
-      (() => {
-        if (massBracket === 'low') return 'Mass: <0.8M☉';
-        if (massBracket === 'solar') return 'Mass: 0.8-2M☉';
-        if (massBracket === 'intermediate') return 'Mass: 2-8M☉';
-        if (massBracket === 'massive') return 'Mass: >8M☉';
-        if (massBracket === 'giant') return 'Mass: 10-50M☉';
-        if (massBracket === 'supermassive') return 'Mass: >999k M☉';
-        if (massBracket === 'custom')
-          return `Mass: ${customMinMass || '0'}–${customMaxMass || '∞'}M☉`;
-        return 'Mass ▾';
-      })();
+      (massBracket === 'all' ? 'Mass' : massBracket === 'custom' ? `${customMinMass}–${customMaxMass}M☉` : massBracket);
 
     return (
-      <div className="absolute bottom-4 left-4 flex flex-col gap-2 z-10 pointer-events-auto">
-        {/* Spectral Filter Chips Bar */}
-        <div className="flex flex-wrap items-center gap-1 bg-slate-950/90 backdrop-blur-md px-2.5 py-1.5 rounded-xl border border-slate-800 shadow-xl text-xs font-mono">
-          <span className="text-[10px] text-slate-500 uppercase mr-1 flex items-center gap-1">
-            <Filter className="w-3 h-3 text-cyan-400" /> Filter:
+      <div className="absolute bottom-[var(--zk-hud-inset)] left-[var(--zk-hud-inset)] right-[var(--zk-hud-inset)] z-20 flex items-center justify-between gap-2 pointer-events-none">
+        {/* BOTTOM-LEFT: Non-wrapping Filter Capsule */}
+        <div className="zk-overlay-panel p-1 flex items-center gap-0.5 flex-nowrap pointer-events-auto">
+          <span className="zk-label px-1.5 inline-flex items-center gap-1 shrink-0 whitespace-nowrap">
+            <Filter className="size-3 text-accent" aria-hidden />
+            <span className="hidden xl:inline">Filter</span>
           </span>
-          {SPECTRAL_FILTER_OPTIONS.map((f) => {
+
+          {COMPACT_SPECTRAL_OPTIONS.map((f) => {
             const isSelected = f.id === 'all' ? !hasActiveFilters : activeFilterCats.has(f.id);
             return (
-              <button
+              <Button
                 key={f.id}
-                type="button"
-                onClick={() => {
-                  onToggleFilterCat(f.id);
-                  setShowMassMenu(false);
-                }}
-                title={f.title}
-                className={`px-2 py-0.5 rounded text-[10px] transition cursor-pointer flex items-center gap-1 ${
-                  isSelected
-                    ? 'bg-cyan-600 text-white font-bold shadow'
-                    : 'text-slate-400 hover:text-white hover:bg-slate-800'
-                }`}
+                variant="ghost"
+                size="xs"
+                aria-pressed={isSelected}
+                onClick={() => onToggleFilterCat(f.id)}
               >
-                <span className={isSelected ? 'text-white' : f.color}>{f.label}</span>
-                {f.id !== 'all' && isSelected && (
-                  <span className="text-[9px] opacity-75 leading-none">&times;</span>
-                )}
-              </button>
+                {f.label}
+              </Button>
             );
           })}
 
-          <LifeFilterGroup
-            activeFilterCats={activeFilterCats}
-            lifeFilterLogic={lifeFilterLogic}
-            onToggleFilterCat={(id) => {
-              onToggleFilterCat(id);
-              setShowMassMenu(false);
-            }}
-            onChangeLifeFilterLogic={onChangeLifeFilterLogic}
-          />
-
-          {/* Mass Filter Button with Interactive Popover */}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setShowMassMenu((prev) => !prev)}
-              className={`px-2 py-0.5 rounded text-[10px] transition cursor-pointer flex items-center gap-1 ${
-                massBracket !== 'all'
-                  ? 'bg-indigo-600 text-white font-bold shadow'
-                  : 'text-slate-400 hover:text-white hover:bg-slate-800'
-              }`}
-              title="Filter systems by Stellar Mass (Combines with other filters)"
-            >
-              <span
-                className={massBracket !== 'all' ? 'text-white' : 'text-indigo-400 font-semibold'}
+          {/* Life & Non-MS Popover */}
+          <Popover
+            label="Life and biosphere filters"
+            align="start"
+            width={340}
+            panelClassName="top-auto bottom-full mb-2 mt-0"
+            trigger={({ toggle, open, triggerProps }) => (
+              <Button
+                variant="ghost"
+                size="xs"
+                aria-pressed={
+                  open ||
+                  activeFilterCats.has('non-ms') ||
+                  activeFilterCats.has('water-world') ||
+                  activeFilterCats.has('ammonia-world') ||
+                  activeFilterCats.has('multicellular') ||
+                  activeFilterCats.has('terrestrial-life')
+                }
+                onClick={toggle}
+                {...triggerProps}
               >
-                {buttonLabel}
-              </span>
-              <ChevronDown className="w-2.5 h-2.5 opacity-70" />
-            </button>
-
-            {/* Mass Filter Popover Dropdown */}
-            {showMassMenu && (
-              <div
-                className="absolute bottom-full left-0 mb-2 w-72 bg-slate-950/98 backdrop-blur-xl border border-slate-700/80 rounded-xl p-3 shadow-2xl z-50 font-mono text-xs flex flex-col gap-2.5 animate-fade-in"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div className="flex items-center justify-between border-b border-slate-800 pb-1.5">
-                  <span className="text-[11px] font-bold text-slate-200 uppercase tracking-wide flex items-center gap-1.5">
-                    <Sliders className="w-3 h-3 text-indigo-400" />
-                    <span>Filter by Stellar Mass</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setShowMassMenu(false)}
-                    className="text-slate-400 hover:text-white transition p-0.5 cursor-pointer"
+                Life
+              </Button>
+            )}
+          >
+            {() => (
+              <div className="p-3 flex flex-col gap-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="zk-label">Biosphere &amp; Evolution</span>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    aria-pressed={activeFilterCats.has('non-ms')}
+                    onClick={() => onToggleFilterCat('non-ms')}
                   >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
+                    Non-MS (≠ V)
+                  </Button>
                 </div>
+                <LifeFilterGroup
+                  activeFilterCats={activeFilterCats}
+                  lifeFilterLogic={lifeFilterLogic}
+                  onToggleFilterCat={onToggleFilterCat}
+                  onChangeLifeFilterLogic={onChangeLifeFilterLogic}
+                />
+              </div>
+            )}
+          </Popover>
 
-                {/* Quick Mass Presets */}
-                <div className="flex flex-col gap-1">
-                  <span className="text-[9.5px] uppercase text-slate-500 font-semibold">
-                    Mass Presets
-                  </span>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {MASS_PRESETS.map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => {
-                          onSelectMassBracket(p.id);
-                        }}
-                        className={`p-1.5 rounded-lg border text-left transition cursor-pointer ${
-                          massBracket === p.id
-                            ? 'bg-indigo-950/90 border-indigo-500 text-white shadow-sm'
-                            : 'bg-slate-900/80 border-slate-800 text-slate-300 hover:bg-slate-800'
-                        }`}
-                      >
-                        <div className="text-[10.5px] font-bold">{p.label}</div>
-                        <div className="text-[8.5px] text-slate-400 truncate">{p.sub}</div>
-                      </button>
-                    ))}
-                  </div>
+          {/* Mass Popover (never wraps!) */}
+          <Popover
+            label="Filter by stellar mass"
+            align="start"
+            width={280}
+            panelClassName="top-auto bottom-full mb-2 mt-0"
+            trigger={({ toggle, open, triggerProps }) => (
+              <Button
+                variant="ghost"
+                size="xs"
+                iconRight={<ChevronDown />}
+                aria-pressed={open || massBracket !== 'all'}
+                onClick={toggle}
+                className="whitespace-nowrap shrink-0"
+                {...triggerProps}
+              >
+                {massLabel}
+              </Button>
+            )}
+          >
+            {(close) => (
+              <div className="p-3 flex flex-col gap-3 font-mono text-xs">
+                <div className="flex items-center justify-between border-b border-line pb-1.5">
+                  <span className="zk-label">Stellar Mass (M☉)</span>
+                  <Button variant="ghost" size="xs" onClick={onResetFilters}>
+                    Reset
+                  </Button>
                 </div>
-
-                {/* Custom Min / Max Inputs */}
-                <div className="border-t border-slate-800 pt-2 flex flex-col gap-1.5">
-                  <span className="text-[9.5px] uppercase text-slate-500 font-semibold">
-                    Custom Mass Range (M☉)
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <div className="flex-1">
-                      <span className="text-[9px] text-slate-500 block">Min</span>
-                      <input
-                        type="number"
-                        step="0.1"
-                        min="0.08"
-                        value={customMinMass}
-                        onChange={(e) => {
-                          onChangeCustomMinMass(e.target.value);
-                          onSelectMassBracket('custom');
-                        }}
-                        className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-200 text-xs font-mono focus:outline-none focus:border-indigo-500"
-                      />
-                    </div>
-                    <span className="text-slate-600 mt-3">&mdash;</span>
-                    <div className="flex-1">
-                      <span className="text-[9px] text-slate-500 block">Max</span>
-                      <input
-                        type="number"
-                        step="0.5"
-                        min="0.1"
-                        value={customMaxMass}
-                        onChange={(e) => {
-                          onChangeCustomMaxMass(e.target.value);
-                          onSelectMassBracket('custom');
-                        }}
-                        className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-slate-200 text-xs font-mono focus:outline-none focus:border-indigo-500"
-                      />
-                    </div>
-                  </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {MASS_PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => onSelectMassBracket(p.id)}
+                      aria-pressed={massBracket === p.id}
+                      className="p-1.5 rounded-sm border border-line bg-surface-2 hover:bg-surface-3 aria-pressed:border-accent aria-pressed:bg-accent-soft text-left cursor-pointer"
+                    >
+                      <div className="text-[11px] font-medium text-ink">{p.label}</div>
+                      <div className="text-[9px] text-ink-3 truncate">{p.sub}</div>
+                    </button>
+                  ))}
                 </div>
-
-                <div className="flex items-center justify-between pt-1 border-t border-slate-800 text-[10px]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onResetFilters();
-                      setShowMassMenu(false);
+                <div className="pt-2 border-t border-line flex items-center gap-2">
+                  <input
+                    type="number"
+                    step="0.1"
+                    min="0.08"
+                    value={customMinMass}
+                    onChange={(e) => {
+                      onChangeCustomMinMass(e.target.value);
+                      onSelectMassBracket('custom');
                     }}
-                    className="text-slate-400 hover:text-white transition cursor-pointer"
-                  >
-                    Reset All
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowMassMenu(false)}
-                    className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 text-white font-bold cursor-pointer"
-                  >
+                    className="h-7 w-full bg-surface-2 border border-line-strong rounded-sm px-2 text-ink text-xs zk-num"
+                    placeholder="Min"
+                  />
+                  <span className="text-ink-3">–</span>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0.1"
+                    value={customMaxMass}
+                    onChange={(e) => {
+                      onChangeCustomMaxMass(e.target.value);
+                      onSelectMassBracket('custom');
+                    }}
+                    className="h-7 w-full bg-surface-2 border border-line-strong rounded-sm px-2 text-ink text-xs zk-num"
+                    placeholder="Max"
+                  />
+                  <Button variant="primary" size="xs" onClick={close}>
                     Done
-                  </button>
+                  </Button>
                 </div>
               </div>
             )}
-          </div>
+          </Popover>
 
-          {/* Active matching count badge & Clear Button */}
           {hasActiveFilters && (
-            <div className="flex items-center gap-1.5 ml-1">
-              <span className="text-[9.5px] text-cyan-300 bg-cyan-950/70 border border-cyan-800/80 px-1.5 py-0.5 rounded font-bold">
-                {matchingStarsCount} / {totalSystemsCount}
-              </span>
-              <button
-                type="button"
+            <div className="flex items-center gap-1 pl-1 border-l border-line shrink-0">
+              <Badge tone="accent" variant="soft" className="zk-num">
+                {matchingStarsCount}/{totalSystemsCount}
+              </Badge>
+              <Button
+                variant="ghost"
+                size="xs"
+                iconOnly
+                icon={<X />}
                 onClick={onResetFilters}
-                className="text-[9px] text-slate-400 hover:text-rose-300 bg-slate-900 hover:bg-slate-800 border border-slate-700/80 px-1.5 py-0.5 rounded transition flex items-center gap-0.5 cursor-pointer"
-                title="Clear all active filters"
-              >
-                <X className="w-2.5 h-2.5" />
-                <span>Clear</span>
-              </button>
+                aria-label="Clear filters"
+              />
             </div>
           )}
         </div>
 
-        {/* Canvas Zoom & Reset Controls */}
-        <div className="flex items-center gap-1.5 bg-slate-950/90 backdrop-blur-md px-2 py-1.5 rounded-xl border border-slate-800 shadow-xl text-xs font-mono w-fit">
-          <button
-            type="button"
-            onClick={onZoomIn}
-            className="p-1 hover:bg-slate-800 rounded text-slate-300 hover:text-white transition cursor-pointer"
-            title="Zoom In (+)"
-          >
-            <ZoomIn className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={onZoomOut}
-            className="p-1 hover:bg-slate-800 rounded text-slate-300 hover:text-white transition cursor-pointer"
-            title="Zoom Out (-)"
-          >
-            <ZoomOut className="w-4 h-4" />
-          </button>
-          <div className="w-[1px] h-3.5 bg-slate-800 mx-0.5" />
-          <button
-            type="button"
-            onClick={onFitToScreen}
-            className="px-2 py-1 hover:bg-slate-800 rounded text-[10.5px] text-cyan-400 hover:text-cyan-300 transition flex items-center gap-1 cursor-pointer"
-            title="Fit Grid to Screen"
-          >
-            <Maximize2 className="w-3.5 h-3.5" />
-            <span>Fit Sector</span>
-          </button>
-          <div className="w-[1px] h-3.5 bg-slate-800 mx-0.5" />
-          <button
-            type="button"
-            onClick={onToggleHyperlanes}
-            className={`px-2 py-1 hover:bg-slate-800 rounded text-[10.5px] transition flex items-center gap-1 cursor-pointer ${
-              showHyperlanes
-                ? 'text-cyan-400 bg-cyan-950/40 border border-cyan-800/60'
-                : 'text-slate-500 hover:text-slate-300'
-            }`}
-            title="Toggle Procedural Hyperlanes"
-          >
-            <Route className="w-3.5 h-3.5" />
-            <span>Lanes {showHyperlanes ? 'ON' : 'OFF'}</span>
-          </button>
-          <div className="w-[1px] h-3.5 bg-slate-800 mx-0.5" />
-          <button
-            type="button"
-            onClick={onToggleHexBoundaries}
-            className={`px-2 py-1 hover:bg-slate-800 rounded text-[10.5px] transition flex items-center gap-1 cursor-pointer ${
-              showHexBoundaries
-                ? 'text-cyan-400 bg-cyan-950/40 border border-cyan-800/60'
-                : 'text-slate-500 hover:text-slate-300'
-            }`}
-            title="Toggle System Influence Boundaries"
-          >
-            <Hexagon className="w-3.5 h-3.5" />
-            <span>Boundaries</span>
-          </button>
-          <button
-            type="button"
-            onClick={onToggleLabels}
-            className={`px-2 py-1 hover:bg-slate-800 rounded text-[10.5px] transition flex items-center gap-1 cursor-pointer ${
-              showLabels
-                ? 'text-cyan-400 bg-cyan-950/40 border border-cyan-800/60'
-                : 'text-slate-500 hover:text-slate-300'
-            }`}
-            title="Toggle Star System & Coordinate Labels"
-          >
-            <Tag className="w-3.5 h-3.5" />
-            <span>Labels</span>
-          </button>
-          <button
-            type="button"
-            onClick={onToggleNebulae}
-            className={`px-2 py-1 hover:bg-slate-800 rounded text-[10.5px] transition flex items-center gap-1 cursor-pointer ${
-              hasNebula && showNebulae
-                ? 'text-fuchsia-400 bg-fuchsia-950/40 border border-fuchsia-800/60'
-                : 'text-slate-500 hover:text-slate-300'
-            }`}
-            title={
-              hasNebula
-                ? showNebulae
-                  ? 'Toggle Noise Clouds Off'
-                  : 'Toggle Noise Clouds On'
-                : 'Plain Black Background (Click to enable Noise Clouds)'
-            }
-          >
-            <Cloud className="w-3.5 h-3.5" />
-            <span>
-              {hasNebula
-                ? showNebulae
-                  ? 'Noise Clouds'
-                  : 'Clouds Hidden'
-                : 'Plain Black'}
-            </span>
-          </button>
-          <span className="text-[10px] text-slate-500 pl-1">{Math.round(zoom * 100)}%</span>
-          {sectorCachedCount > 0 && (
-            <div
-              className="px-2 py-0.5 rounded-full text-[10px] font-mono flex items-center gap-1.5 text-emerald-400 bg-emerald-950/70 border border-emerald-800/80 ml-1"
-              title={`${sectorCachedCount} star system${
-                sectorCachedCount === 1 ? '' : 's'
-              } in this sector explored and cached in universe storage`}
-            >
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              <span>{sectorCachedCount} Cached</span>
-            </div>
+        {/* BOTTOM-CENTER: Separated Camera / Zoom / Layer Controls */}
+        <div className="zk-overlay-panel p-1 flex items-center gap-0.5 flex-nowrap pointer-events-auto">
+          {viewMode === '3d' ? (
+            <>
+              {(['oblique', 'top', 'edge'] as const).map((preset) => (
+                <Button
+                  key={preset}
+                  variant="ghost"
+                  size="xs"
+                  aria-pressed={cameraPreset === preset}
+                  onClick={() => onSelectCameraPreset(preset)}
+                >
+                  {preset === 'oblique' ? 'Oblique' : preset === 'top' ? 'Top' : 'Edge'}
+                </Button>
+              ))}
+              <Button
+                variant="ghost"
+                size="xs"
+                icon={<RotateCw />}
+                aria-pressed={autoRotate3D}
+                onClick={onToggleAutoRotate3D}
+                title="Auto-rotate 3D Sector"
+              >
+                <span className="hidden xl:inline">Spin</span>
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                icon={<CircleDot />}
+                aria-pressed={showHabitableRings}
+                onClick={onToggleHabitableRings}
+                title="Toggle Habitable & Explored Rings"
+              >
+                <span className="hidden xl:inline">Habitable</span>
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                icon={<Tag />}
+                aria-pressed={showSectorLabels}
+                onClick={onToggleSectorLabels}
+                title="Toggle Sector Coordinate Watermark"
+              >
+                <span className="hidden 2xl:inline">Coords</span>
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button variant="ghost" size="xs" iconOnly icon={<ZoomIn />} onClick={onZoomIn} aria-label="Zoom in" />
+              <Button variant="ghost" size="xs" iconOnly icon={<ZoomOut />} onClick={onZoomOut} aria-label="Zoom out" />
+              <Button variant="ghost" size="xs" icon={<Maximize2 />} onClick={onFitToScreen}>
+                <span className="hidden lg:inline">Fit</span>
+              </Button>
+              <span className="zk-num text-[11px] text-ink-2 px-1 whitespace-nowrap">
+                {Math.round(zoom * 100)}%
+              </span>
+              <Button
+                variant="ghost"
+                size="xs"
+                icon={<Tag />}
+                aria-pressed={showLabels}
+                onClick={onToggleLabels}
+                title="Toggle Star Labels"
+              >
+                <span className="hidden xl:inline">Labels</span>
+              </Button>
+            </>
           )}
+
+          <div className="h-4 w-px bg-line shrink-0 mx-0.5" />
+
+          <Button
+            variant="ghost"
+            size="xs"
+            icon={<Route />}
+            aria-pressed={showHyperlanes}
+            onClick={onToggleHyperlanes}
+            title="Toggle Hyperlanes"
+          >
+            <span className="hidden lg:inline">Lanes</span>
+          </Button>
+          <Button
+            variant="ghost"
+            size="xs"
+            icon={<Hexagon />}
+            aria-pressed={showHexBoundaries}
+            onClick={onToggleHexBoundaries}
+            title="Toggle Boundaries"
+          >
+            <span className="hidden xl:inline">Grid</span>
+          </Button>
+          <Button
+            variant="ghost"
+            size="xs"
+            icon={<Cloud />}
+            aria-pressed={showNebulae}
+            onClick={onToggleNebulae}
+            title={hasNebula ? 'Toggle Nebula Clouds' : 'Toggle Ambient ISM Clouds'}
+          >
+            <span className="hidden xl:inline">{hasNebula ? 'Nebula' : 'Clouds'}</span>
+          </Button>
+
+          {sectorCachedCount > 0 && (
+            <Badge tone="ok" variant="soft" className="ml-1 hidden 2xl:inline-flex zk-num">
+              {sectorCachedCount} cached
+            </Badge>
+          )}
+        </div>
+
+        {/* BOTTOM-RIGHT: Multiplayer Presence & GPU Backend Badge */}
+        <div className="flex items-center gap-1.5 pointer-events-auto shrink-0">
+          <MultiplayerPresenceBadge
+            galaxyId={activeCloudGalaxyId}
+            presence={presence}
+            connectionState={connectionState}
+          />
+          <GpuBackendBadge />
         </div>
       </div>
     );

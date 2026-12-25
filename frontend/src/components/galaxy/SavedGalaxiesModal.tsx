@@ -1,20 +1,17 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  X,
   Save,
-  FolderOpen,
   Download,
   Upload,
   Trash2,
   Check,
-  Disc,
   Copy,
   Clock,
-  Sparkles,
   Search,
 } from 'lucide-react';
 import { GalaxyConfig } from '../../core/data/galaxyData';
 import { SavedGalaxy, universeCache } from '../../core/storage/universeCache';
+import { Badge, Button, Dialog, EmptyState, TextField } from '../ui';
 
 interface SavedGalaxiesModalProps {
   isOpen: boolean;
@@ -45,7 +42,6 @@ export const SavedGalaxiesModal: React.FC<SavedGalaxiesModalProps> = ({
   const [searchQuery, setSearchQuery] = useState<string>('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Sync saved list from universeCache & Go cloud catalog on open
   useEffect(() => {
     if (isOpen) {
       setSavedList(universeCache.getSavedGalaxies());
@@ -58,9 +54,6 @@ export const SavedGalaxiesModal: React.FC<SavedGalaxiesModalProps> = ({
     }
   }, [isOpen, currentConfig]);
 
-  if (!isOpen) return null;
-
-  // Save current galaxy with all seeds and cached sectors/systems
   const handleSaveCurrent = async (e: React.FormEvent) => {
     e.preventDefault();
     const finalName = draftName.trim() || `Galaxy Seed #${currentConfig.seed}`;
@@ -75,7 +68,6 @@ export const SavedGalaxiesModal: React.FC<SavedGalaxiesModalProps> = ({
     setTimeout(() => setSaveSuccess(false), 2400);
   };
 
-  // Delete saved galaxy
   const handleDelete = async (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     if (window.confirm('Delete this saved galaxy from your catalog?')) {
@@ -84,13 +76,11 @@ export const SavedGalaxiesModal: React.FC<SavedGalaxiesModalProps> = ({
     }
   };
 
-  // Export JSON
   const handleExport = (saved: SavedGalaxy, e: React.MouseEvent) => {
     e.stopPropagation();
     universeCache.exportGalaxyJson(saved);
   };
 
-  // Import JSON file
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -105,7 +95,7 @@ export const SavedGalaxiesModal: React.FC<SavedGalaxiesModalProps> = ({
           setSavedList(universeCache.getSavedGalaxies());
           onLoadGalaxy(parsed);
         } else {
-          alert('Could not parse galaxy JSON file. Please check file format.');
+          alert('Could not parse galaxy JSON file.');
         }
       }
     };
@@ -113,7 +103,6 @@ export const SavedGalaxiesModal: React.FC<SavedGalaxiesModalProps> = ({
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  // Copy seed
   const handleCopySeed = (seed: number, id: string, e: React.MouseEvent) => {
     e.stopPropagation();
     navigator.clipboard.writeText(seed.toString());
@@ -121,7 +110,6 @@ export const SavedGalaxiesModal: React.FC<SavedGalaxiesModalProps> = ({
     setTimeout(() => setCopiedId(null), 1800);
   };
 
-  // Filtered saved galaxies
   const filteredGalaxies = savedList.filter((g) => {
     const q = searchQuery.toLowerCase().trim();
     if (!q) return true;
@@ -134,260 +122,217 @@ export const SavedGalaxiesModal: React.FC<SavedGalaxiesModalProps> = ({
   });
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="w-full max-w-2xl bg-slate-950 border border-slate-800 rounded-2xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden text-slate-100 animate-in fade-in zoom-in-95 duration-200">
-        {/* Modal Header */}
-        <div className="p-4 px-6 border-b border-slate-800 flex items-center justify-between bg-slate-900/60">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-blue-950 border border-blue-700/80 flex items-center justify-center text-blue-400">
-              <FolderOpen className="w-4 h-4" />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold text-white tracking-wide">
-                GALAXY CATALOG &amp; SAVED STATES
-              </h3>
-              <p className="text-[11px] text-slate-400">
-                Save, load, and manage seeded galactic architectures.
-              </p>
+    <Dialog
+      open={isOpen}
+      onClose={onClose}
+      width={680}
+      title="Galaxy Catalog"
+      description="Save, load, and export seeded galactic architectures and cached sectors."
+      footer={
+        <Button variant="secondary" size="md" onClick={onClose}>
+          Close
+        </Button>
+      }
+    >
+      <div className="space-y-5 text-xs">
+        {/* Save Active Galaxy */}
+        <section className="p-3.5 rounded-md bg-surface-2 border border-line space-y-3">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="zk-label">Save Active Galaxy</span>
+            <div className="flex items-center gap-1.5">
+              <Badge tone="signal">
+                Seed #{currentConfig.seed} · {currentConfig.morphology}
+              </Badge>
+              <Badge tone="ok" variant="soft">
+                {universeCache.getLoadedSectorCount()} sec · {universeCache.getLoadedSystemCount()} sys
+              </Badge>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="p-1.5 hover:bg-slate-800 rounded-lg text-slate-400 hover:text-white transition"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
 
-        {/* Modal Body */}
-        <div className="p-6 overflow-y-auto space-y-6 text-xs font-mono">
-          {/* Section 1: Save Current Active Galaxy */}
-          <div className="p-4 rounded-xl bg-slate-900/50 border border-slate-800/90 space-y-3">
+          <form onSubmit={handleSaveCurrent} className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <TextField
+                label="Galaxy Name"
+                size="sm"
+                value={draftName}
+                onChange={(e) => setDraftName(e.target.value)}
+                placeholder="Enter galaxy name…"
+              />
+              <TextField
+                label="Notes (Optional)"
+                size="sm"
+                value={draftNotes}
+                onChange={(e) => setDraftNotes(e.target.value)}
+                placeholder="e.g. Spiral arms with dense core"
+              />
+            </div>
+
             <div className="flex items-center justify-between">
-              <span className="font-bold text-slate-200 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
-                <Save className="w-3.5 h-3.5 text-blue-400" />
-                <span>Save Active Galaxy</span>
-              </span>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-[10.5px] px-2 py-0.5 rounded bg-blue-950/80 text-blue-300 border border-blue-800 font-bold">
-                  Seed #{currentConfig.seed} &bull; {currentConfig.morphology}
-                </span>
-                <span className="text-[10px] px-2 py-0.5 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-800 font-mono">
-                  💾 {universeCache.getLoadedSectorCount()} sectors &bull; ⭐ {universeCache.getLoadedSystemCount()} systems cached
-                </span>
+              <div>
+                {saveSuccess && (
+                  <Badge tone="ok" variant="soft">
+                    <Check className="size-3" /> Saved to catalog
+                  </Badge>
+                )}
               </div>
+              <Button type="submit" variant="primary" size="sm" icon={<Save />}>
+                Save Galaxy
+              </Button>
             </div>
+          </form>
+        </section>
 
-            <form onSubmit={handleSaveCurrent} className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="text-[10.5px] text-slate-400 block mb-1">Galaxy Name:</label>
-                  <input
-                    type="text"
-                    value={draftName}
-                    onChange={(e) => setDraftName(e.target.value)}
-                    placeholder="Enter galaxy name..."
-                    className="w-full px-3 py-1.5 bg-slate-950 border border-slate-800 rounded-lg text-slate-200 focus:outline-none focus:border-blue-500 font-bold"
-                  />
-                </div>
-                <div>
-                  <label className="text-[10.5px] text-slate-400 block mb-1">Notes / Description (Optional):</label>
-                  <input
-                    type="text"
-                    value={draftNotes}
-                    onChange={(e) => setDraftNotes(e.target.value)}
-                    placeholder="e.g. Spiral arms with dense core cluster"
-                    className="w-full px-3 py-1.5 bg-slate-950 border border-slate-800 rounded-lg text-slate-300 focus:outline-none focus:border-blue-500"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between pt-1">
-                <div className="text-[10.5px] text-slate-400">
-                  {saveSuccess && (
-                    <span className="text-emerald-400 font-bold flex items-center gap-1 animate-pulse">
-                      <Check className="w-3.5 h-3.5" /> Galaxy saved to catalog!
-                    </span>
-                  )}
-                </div>
-                <button
-                  type="submit"
-                  className="px-4 py-1.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold transition shadow-lg shadow-blue-500/20 cursor-pointer flex items-center gap-1.5"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>Save Galaxy</span>
-                </button>
-              </div>
-            </form>
+        {/* Saved Galaxies List */}
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="zk-label">Saved Galaxies ({savedList.length})</span>
+            <div>
+              <input
+                type="file"
+                ref={fileInputRef}
+                onChange={handleFileChange}
+                accept=".json,application/json"
+                className="hidden"
+              />
+              <Button
+                variant="secondary"
+                size="xs"
+                icon={<Upload />}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                Import JSON
+              </Button>
+            </div>
           </div>
 
-          {/* Section 2: Saved Galaxies Catalog */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <span className="font-bold text-slate-200 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
-                <Disc className="w-3.5 h-3.5 text-indigo-400" />
-                <span>Saved Galaxies ({savedList.length})</span>
-              </span>
-
-              {/* Import / Export Controls */}
-              <div className="flex items-center gap-2">
-                <input
-                  type="file"
-                  ref={fileInputRef}
-                  onChange={handleFileChange}
-                  accept=".json,application/json"
-                  className="hidden"
-                />
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-purple-300 border border-purple-800/80 hover:border-purple-600 text-[10.5px] flex items-center gap-1 transition cursor-pointer"
-                  title="Import a saved galaxy from a JSON file"
-                >
-                  <Upload className="w-3 h-3" />
-                  <span>Import JSON</span>
-                </button>
-              </div>
+          {savedList.length > 3 && (
+            <div className="relative">
+              <Search className="size-3.5 text-ink-3 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                placeholder="Filter by name, seed, or morphology…"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="h-8 w-full pl-8 pr-3 bg-surface-2 border border-line-strong rounded-sm text-ink text-xs focus:outline-none focus:border-accent"
+              />
             </div>
+          )}
 
-            {/* Search Filter */}
-            {savedList.length > 3 && (
-              <div className="relative">
-                <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  placeholder="Filter saved galaxies by name, seed, morphology..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full pl-8 pr-3 py-1.5 bg-slate-900/60 border border-slate-800 rounded-lg text-slate-200 text-xs focus:outline-none focus:border-blue-500"
-                />
-              </div>
-            )}
-
-            {/* List Cards */}
-            {filteredGalaxies.length === 0 ? (
-              <div className="p-8 text-center rounded-xl bg-slate-900/30 border border-slate-800/60 text-slate-500">
-                {savedList.length === 0
-                  ? 'No saved galaxies yet. Use the form above to save your first galaxy state!'
-                  : 'No saved galaxies match your search filter.'}
-              </div>
-            ) : (
-              <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-                {filteredGalaxies.map((item) => (
-                  <div
-                    key={item.id}
-                    onClick={() => {
-                      universeCache.loadGalaxy(item);
-                      onLoadGalaxy(item);
-                    }}
-                    className="p-3 rounded-xl bg-slate-900/60 hover:bg-slate-800/80 border border-slate-800/80 hover:border-blue-500/60 transition cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3 group"
-                  >
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-0.5 flex-wrap">
-                        <span className="font-bold text-white group-hover:text-cyan-300 transition-colors text-sm truncate">
-                          {item.name}
-                        </span>
-                        <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-blue-950/80 text-blue-300 border border-blue-800/80 flex items-center gap-1 flex-shrink-0">
-                          <span>Seed #{item.seed}</span>
-                          <button
-                            type="button"
-                            onClick={(e) => handleCopySeed(item.seed, item.id, e)}
-                            className="hover:text-white"
-                            title="Copy Seed"
-                          >
-                            {copiedId === item.id ? <Check className="w-2.5 h-2.5 text-emerald-400" /> : <Copy className="w-2.5 h-2.5" />}
-                          </button>
-                        </span>
-                        {item.cachedSectorCount !== undefined && item.cachedSectorCount > 0 && (
-                          <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-800/80 flex items-center gap-1 shadow-sm">
-                            <span>💾</span>
-                            <span>{item.cachedSectorCount} sectors</span>
-                          </span>
-                        )}
-                        {item.cachedSystemCount !== undefined && item.cachedSystemCount > 0 && (
-                          <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-teal-950/80 text-teal-300 border border-teal-800/80 flex items-center gap-1 shadow-sm">
-                            <span>⭐</span>
-                            <span>{item.cachedSystemCount} systems</span>
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="text-[10px] text-slate-400 flex items-center gap-2 flex-wrap">
-                        <span className="text-slate-300 capitalize">{item.config.morphology}</span>
-                        <span>&bull;</span>
-                        <span>{item.config.radiusKpc} kpc radius</span>
-                        <span>&bull;</span>
-                        <span>{item.config.armCount} arms</span>
-                        {item.stats && (
-                          <>
-                            <span>&bull;</span>
-                            <span className="text-emerald-400">~{Math.round((item.stats.totalEstimatedStars || 0) / 1000)}k stars</span>
-                          </>
-                        )}
-                        <span>&bull;</span>
-                        <span className="text-slate-500 flex items-center gap-0.5">
-                          <Clock className="w-2.5 h-2.5" />
-                          <span>{new Date(item.savedAt).toLocaleDateString()}</span>
-                        </span>
-                      </div>
-
-                      {item.notes && (
-                        <p className="text-[10px] text-slate-400 italic mt-1 line-clamp-1">
-                          &ldquo;{item.notes}&rdquo;
-                        </p>
+          {filteredGalaxies.length === 0 ? (
+            <EmptyState
+              size="inline"
+              title={savedList.length === 0 ? 'No saved galaxies yet' : 'No matching galaxies'}
+              description={
+                savedList.length === 0
+                  ? 'Use the form above to save your active galaxy configuration.'
+                  : 'Try adjusting your search query.'
+              }
+            />
+          ) : (
+            <div className="divide-y divide-line border border-line rounded-md max-h-72 overflow-y-auto">
+              {filteredGalaxies.map((item) => (
+                <div
+                  key={item.id}
+                  onClick={() => {
+                    universeCache.loadGalaxy(item);
+                    onLoadGalaxy(item);
+                  }}
+                  className="p-3 bg-surface-1 hover:bg-surface-3 transition cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="font-medium text-ink text-[13px] truncate">
+                        {item.name}
+                      </span>
+                      <Badge tone="neutral" className="gap-1">
+                        <span>#{item.seed}</span>
+                        <button
+                          type="button"
+                          onClick={(e) => handleCopySeed(item.seed, item.id, e)}
+                          className="hover:text-ink cursor-pointer"
+                          title="Copy Seed"
+                        >
+                          {copiedId === item.id ? (
+                            <Check className="size-2.5 text-ok" />
+                          ) : (
+                            <Copy className="size-2.5" />
+                          )}
+                        </button>
+                      </Badge>
+                      {(item.cachedSectorCount ?? 0) > 0 && (
+                        <Badge tone="ok" variant="soft">
+                          {item.cachedSectorCount} sec
+                        </Badge>
+                      )}
+                      {(item.cachedSystemCount ?? 0) > 0 && (
+                        <Badge tone="signal" variant="soft">
+                          {item.cachedSystemCount} sys
+                        </Badge>
                       )}
                     </div>
 
-                    {/* Actions */}
-                    <div className="flex items-center gap-1.5 self-end sm:self-center flex-shrink-0">
-                      <button
-                        type="button"
-                        onClick={(e) => handleExport(item, e)}
-                        className="p-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-800 transition"
-                        title="Export JSON with All Seeds & Cached Systems"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => handleDelete(item.id, e)}
-                        className="p-1.5 rounded-lg bg-slate-950 hover:bg-red-950 text-slate-400 hover:text-red-400 border border-slate-800 hover:border-red-800 transition"
-                        title="Delete Galaxy"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          universeCache.loadGalaxy(item);
-                          onLoadGalaxy(item);
-                        }}
-                        className="px-3 py-1.5 rounded-lg bg-blue-600 group-hover:bg-blue-500 text-white font-bold text-[10.5px] transition shadow cursor-pointer"
-                      >
-                        Load
-                      </button>
+                    <div className="text-[11px] font-mono text-ink-2 flex items-center gap-2 flex-wrap mt-1 zk-num">
+                      <span className="capitalize">{item.config.morphology}</span>
+                      <span className="text-ink-3">·</span>
+                      <span>{item.config.radiusKpc} kpc</span>
+                      <span className="text-ink-3">·</span>
+                      <span>{item.config.armCount} arms</span>
+                      {item.stats && (
+                        <>
+                          <span className="text-ink-3">·</span>
+                          <span>~{Math.round((item.stats.totalEstimatedStars || 0) / 1000)}k ★</span>
+                        </>
+                      )}
+                      <span className="text-ink-3 flex items-center gap-1">
+                        <Clock className="size-3" />
+                        {new Date(item.savedAt).toLocaleDateString()}
+                      </span>
                     </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
 
-        {/* Modal Footer */}
-        <div className="p-4 px-6 border-t border-slate-800/80 bg-slate-900/60 flex items-center justify-between text-[11px] text-slate-400">
-          <span className="flex items-center gap-1 text-slate-500">
-            <Sparkles className="w-3.5 h-3.5 text-blue-400" />
-            <span>Galaxy configurations and loaded sectors are cached automatically.</span>
-          </span>
-          <button
-            onClick={onClose}
-            className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 transition font-bold"
-          >
-            Close
-          </button>
-        </div>
+                    {item.notes && (
+                      <p className="text-[11px] text-ink-3 italic mt-1 line-clamp-1">
+                        “{item.notes}”
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      iconOnly
+                      icon={<Download />}
+                      onClick={(e) => handleExport(item, e)}
+                      aria-label="Export JSON"
+                      title="Export JSON"
+                    />
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      iconOnly
+                      icon={<Trash2 />}
+                      onClick={(e) => handleDelete(item.id, e)}
+                      aria-label="Delete galaxy"
+                      title="Delete Galaxy"
+                    />
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        universeCache.loadGalaxy(item);
+                        onLoadGalaxy(item);
+                      }}
+                    >
+                      Load
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
-    </div>
+    </Dialog>
   );
 };

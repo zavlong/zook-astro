@@ -1,18 +1,22 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { Canvas, useFrame } from '@react-three/fiber';
+import { useFrame } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { StarSystem, PlanetArchetype } from '../../types/astrophysics';
 import { computePlanetPhysics } from '../../core/astrophysics/planetEvolution';
-import { createPlanetShaderMaterial } from './PlanetShaderMaterial';
-import { createStarShaderMaterial } from './StarShaderMaterial';
+import {
+  WebGPUCanvas,
+  createTSLStarMaterial,
+  createTSLPlanetMaterial,
+  createTSLGlowSpriteMaterial,
+} from '../../core/rendering/webgpu';
 import { generateProceduralPlanetTextures } from '../../core/rendering/planetTextureRenderer';
 import {
   CircumstellarControlsOverlay,
   CircumstellarCameraPresets,
-  createCoronaTexture,
 } from './circumstellar';
+import { GpuBackendBadge } from '../ui/inspector/GpuBackendBadge';
 
 interface CircumstellarView3DProps {
   selectedStar: StarSystem | null;
@@ -22,7 +26,9 @@ interface CircumstellarView3DProps {
   onToggleExpand?: () => void;
 }
 
-// 1. Central Host Star with Shader Photosphere, Granulation & Glowing Corona
+const SUN_ORIGIN = new THREE.Vector3(0, 0, 0);
+
+// 1. Central Host Star with TSL Photosphere, Granulation & Glowing Corona
 const CentralStar: React.FC<{
   selectedStar: StarSystem;
   scaleAU: number;
@@ -36,14 +42,12 @@ const CentralStar: React.FC<{
   const timeRef = useRef(0);
 
   const starVisualRadius = useMemo(() => {
-    let r = Math.max(0.65, state.radiusAU * scaleAU);
+    const r = Math.max(0.65, state.radiusAU * scaleAU);
     return Math.min(8.0, r);
   }, [state.radiusAU, scaleAU]);
 
-  const starColor = useMemo(() => new THREE.Color(selectedStar.colorData.hex), [selectedStar.colorData.hex]);
-
-  const starMaterial = useMemo(() => {
-    return createStarShaderMaterial({
+  const starHandle = useMemo(() => {
+    return createTSLStarMaterial({
       teff: state.Teff,
       phase: state.phase,
       spectralCat: selectedStar.colorData.cat,
@@ -52,7 +56,18 @@ const CentralStar: React.FC<{
     });
   }, [state.Teff, state.phase, selectedStar.colorData.cat, state.spectralMK, selectedStar.colorData.hex]);
 
-  const coronaTexture = useMemo(() => createCoronaTexture(starColor), [starColor]);
+  useEffect(() => () => starHandle.dispose(), [starHandle]);
+
+  const coronaHandle = useMemo(() => {
+    return createTSLGlowSpriteMaterial({
+      colorHex: selectedStar.colorData.hex,
+      opacity: 0.78,
+      falloffPower: 2.1,
+      coreBoost: 0.6,
+    });
+  }, [selectedStar.colorData.hex]);
+
+  useEffect(() => () => coronaHandle.dispose(), [coronaHandle]);
 
   useFrame((_, delta) => {
     if (!isPlaying) return;
@@ -60,9 +75,7 @@ const CentralStar: React.FC<{
     const curTime = timeRef.current;
 
     if (meshRef.current) {
-      if (starMaterial.uniforms?.uTime) {
-        starMaterial.uniforms.uTime.value = curTime * 0.025;
-      }
+      starHandle.updateTime(curTime * 0.025);
       meshRef.current.rotation.y += 0.002 * speed;
 
       if (state.isPulsating) {
@@ -81,18 +94,14 @@ const CentralStar: React.FC<{
 
   return (
     <group onClick={(e) => { e.stopPropagation(); onSelectSun(); }}>
-      <mesh ref={meshRef} material={starMaterial}>
+      <mesh ref={meshRef} material={starHandle.material}>
         <sphereGeometry args={[starVisualRadius, 48, 48]} />
       </mesh>
-      <sprite ref={glowRef} scale={[starVisualRadius * 3.8, starVisualRadius * 3.8, 1]}>
-        <spriteMaterial
-          map={coronaTexture}
-          color={starColor}
-          transparent
-          blending={THREE.AdditiveBlending}
-          depthWrite={false}
-        />
-      </sprite>
+      <sprite
+        ref={glowRef}
+        material={coronaHandle.material}
+        scale={[starVisualRadius * 3.8, starVisualRadius * 3.8, 1]}
+      />
     </group>
   );
 };
@@ -109,6 +118,8 @@ const HabitableZoneAnnulus: React.FC<{
     const outerR = Math.max(innerR + 0.25, state.rOutHZ * scaleAU);
     return new THREE.RingGeometry(innerR, outerR, 64);
   }, [state.isSupernova, state.rInHZ, state.rOutHZ, scaleAU]);
+
+  useEffect(() => () => geom?.dispose(), [geom]);
 
   if (!geom) return null;
 
@@ -146,17 +157,24 @@ const OrbitRing: React.FC<{
     }
     const geom = new THREE.BufferGeometry().setFromPoints(pts);
     const mat = new THREE.LineBasicMaterial({
-      color: isEngulfed ? 0xef4444 : isSelected ? 0x38bdf8 : 0x334155,
+      color: isEngulfed ? 0xef4444 : isSelected ? 0xe3a849 : 0x334155,
       transparent: true,
       opacity: isSelected ? 0.85 : 0.35,
     });
     return new THREE.Line(geom, mat);
   }, [r, incRad, isEngulfed, isSelected]);
 
+  useEffect(() => {
+    return () => {
+      lineObj.geometry.dispose();
+      (lineObj.material as THREE.Material).dispose();
+    };
+  }, [lineObj]);
+
   return <primitive object={lineObj} />;
 };
 
-// 4. Individual Planet with Procedural Textures & Orbital Motion
+// 4. Individual Planet with Procedural Textures, Raytraced Solar Shadows & Orbital Motion
 const PlanetBody: React.FC<{
   planet: PlanetArchetype;
   index: number;
@@ -202,16 +220,19 @@ const PlanetBody: React.FC<{
     );
   }, [planet.id, selectedStar.id, planet.type, phys.currentA, state.rInHZ, state.rOutHZ]);
 
-  const material = useMemo(() => {
-    return createPlanetShaderMaterial({
+  const planetHandle = useMemo(() => {
+    return createTSLPlanetMaterial({
       diffuseTexture: texturePack.diffuseTexture,
       specularTexture: texturePack.specularTexture,
       nightTexture: texturePack.nightTexture,
       starColorHex: selectedStar.colorData.hex,
       planetType: planet.type,
       isEngulfed: phys.isEngulfed,
+      sunPosition: SUN_ORIGIN,
     });
   }, [texturePack, selectedStar.colorData.hex, planet.type, phys.isEngulfed]);
+
+  useEffect(() => () => planetHandle.dispose(), [planetHandle]);
 
   useFrame((_, delta) => {
     if (!meshRef.current) return;
@@ -222,7 +243,6 @@ const PlanetBody: React.FC<{
     meshRef.current.visible = true;
 
     if (isPlaying) {
-      // Keplerian velocity
       planet.angle +=
         0.015 *
         speed *
@@ -240,6 +260,7 @@ const PlanetBody: React.FC<{
       } else {
         meshRef.current.rotation.y += 0.018 * speed * (delta * 60);
       }
+      planetHandle.updateSunPosition(SUN_ORIGIN);
     }
 
     onPositionUpdate(index, meshRef.current.position);
@@ -250,7 +271,7 @@ const PlanetBody: React.FC<{
       <OrbitRing r={r} incRad={incRad} isEngulfed={phys.isEngulfed} isSelected={isSelected} />
       <mesh
         ref={meshRef}
-        material={material}
+        material={planetHandle.material}
         onClick={(e) => {
           e.stopPropagation();
           onSelect();
@@ -298,7 +319,6 @@ export const CircumstellarView3D: React.FC<CircumstellarView3DProps> = ({
 
   const togglePlay = () => setIsPlaying((p: boolean) => !p);
 
-  // Keyboard shortcut: Space toggles play/pause
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'Space' && (e.target as HTMLElement).tagName !== 'INPUT') {
@@ -352,7 +372,7 @@ export const CircumstellarView3D: React.FC<CircumstellarView3DProps> = ({
 
   if (!selectedStar) {
     return (
-      <div className="w-full h-full flex items-center justify-center bg-[#02040b] text-slate-500 font-mono text-xs">
+      <div className="w-full h-full flex items-center justify-center bg-canvas text-ink-3 font-mono text-xs">
         No star selected
       </div>
     );
@@ -366,17 +386,20 @@ export const CircumstellarView3D: React.FC<CircumstellarView3DProps> = ({
     <div
       id="section-06-circumstellar-view-3d"
       data-section="3D Circumstellar Habitable Zone & Solar System"
-      className="w-full h-full relative overflow-hidden select-none"
+      className="w-full h-full relative overflow-hidden select-none bg-canvas"
     >
-      <Canvas
+      <WebGPUCanvas
         camera={{
           fov: 45,
           near: 0.01,
           far: 3000,
           position: [defaultRadius * 0.7, defaultRadius * 0.8, defaultRadius * 0.7],
         }}
-        gl={{ antialias: true, alpha: false, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.15 }}
-        style={{ background: '#02040b' }}
+        antialias
+        alpha={false}
+        toneMapping={THREE.ACESFilmicToneMapping}
+        toneMappingExposure={1.15}
+        style={{ background: '#08090b' }}
       >
         <OrbitControls
           ref={controlsRef}
@@ -386,8 +409,6 @@ export const CircumstellarView3D: React.FC<CircumstellarView3DProps> = ({
           minDistance={1.2}
           maxDistance={defaultRadius * 4}
         />
-        <ambientLight intensity={0.04} />
-        <pointLight position={[0, 0, 0]} intensity={4.0} color={selectedStar.colorData.hex} />
 
         <CentralStar
           selectedStar={selectedStar}
@@ -420,19 +441,9 @@ export const CircumstellarView3D: React.FC<CircumstellarView3DProps> = ({
           selectedPlanetIndex={selectedPlanetIndex}
           planetPositionsRef={planetPositionsRef}
         />
-      </Canvas>
+      </WebGPUCanvas>
 
-      {/* Floating Controls Overlay: Play/Pause, Speed Slider, Expand */}
-      <CircumstellarControlsOverlay
-        isPlaying={isPlaying}
-        onTogglePlay={togglePlay}
-        speed={speed}
-        onSpeedChange={setSpeed}
-        isExpanded={isExpanded}
-        onToggleExpand={onToggleExpand}
-      />
-
-      {/* 3D Camera Angles Bar */}
+      {/* Camera Presets Bar */}
       <CircumstellarCameraPresets
         onSetCameraPreset={setCameraPreset}
         onFocusSun={focusOnSun}
@@ -445,7 +456,24 @@ export const CircumstellarView3D: React.FC<CircumstellarView3DProps> = ({
         }}
         focusedPlanet={selectedPlanetIndex}
         selectedStar={selectedStar}
+        isExpanded={isExpanded}
       />
+
+      {/* Playback & Speed Controls Overlay */}
+      <CircumstellarControlsOverlay
+        isPlaying={isPlaying}
+        onTogglePlay={togglePlay}
+        speed={speed}
+        onSpeedChange={setSpeed}
+        isExpanded={isExpanded}
+        onToggleExpand={onToggleExpand}
+      />
+
+      {isExpanded && (
+        <div className="absolute bottom-2 right-2 z-20 pointer-events-none">
+          <GpuBackendBadge />
+        </div>
+      )}
     </div>
   );
 };
