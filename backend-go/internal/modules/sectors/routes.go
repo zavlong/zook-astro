@@ -12,6 +12,8 @@ import (
 
 // RegisterRoutes mounts sector config, sparse delta, and 3D preset HTTP routes onto mux.
 func RegisterRoutes(mux *http.ServeMux, svc *Service, auth contracts.AuthContext) {
+	RegisterGenerateRoutes(mux)
+
 	requireAuth := func(fn func(http.ResponseWriter, *http.Request, contracts.Principal)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			p, ok := contracts.ResolvePrincipal(r.Context(), auth)
