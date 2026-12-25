@@ -1,418 +1,278 @@
-import React, { useMemo } from 'react';
+/**
+ * Observatory Top-Center Single-Row Floating HUD Toolbar for StarGen Lab.
+ */
+
+import React from 'react';
 import {
-  Sparkles,
+  Box,
+  Compass,
+  Dices,
+  FileCode,
+  Globe,
+  Layers,
+  MoreHorizontal,
   RefreshCw,
-  Code,
-  Rocket,
-  Wrench,
-  Star,
-  Lock,
-  Edit3,
+  Settings2,
+  Sliders,
+  SlidersHorizontal,
+  Tag,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import type {
   CustomStellarConfig,
   RealisticStarSystemResult,
 } from '../../../core/data/starSystemData';
-import {
-  STARGEN_BENCHMARK_PRESETS,
-  convertRealisticToArchitectSystem,
-  convertRealisticToSectorStarSystem,
-} from '../../../core/data/starSystemHelpers';
-import { ArchitectSystem } from '../../../types/architect';
-import { StarSystem } from '../../../types/astrophysics';
-import { SectorEmpire } from '../../../core/data/empireData';
+import type { SectorEmpire } from '../../../core/data/empireSession';
+import type { StarSystem } from '../../../types/astrophysics';
+import { Badge, Button, Popover, PopoverItem, Tabs } from '../../ui';
+import { clamp } from '../types';
 
 export interface StarGenHeaderControlsProps {
-  showUI?: boolean;
-  currentEmpire?: SectorEmpire | null;
-  currentSysId?: string;
-  systemResult?: RealisticStarSystemResult | null;
-  isFromCache?: boolean;
-  onBackToSectorHex?: () => void;
-  onBackToSectorWithTransition?: () => void;
+  showUI: boolean;
+  mapMode: 'orrery3d' | 'schematic' | 'orrery2d';
+  setMapMode: React.Dispatch<React.SetStateAction<'orrery3d' | 'schematic' | 'orrery2d'>>;
+  mapZoom: number;
+  setMapZoom: React.Dispatch<React.SetStateAction<number>>;
+  showLabels: boolean;
+  setShowLabels: React.Dispatch<React.SetStateAction<boolean>>;
+  showParamsDrawer: boolean;
+  setShowParamsDrawer: React.Dispatch<React.SetStateAction<boolean>>;
+  showPreProgramModal: boolean;
+  currentEmpire: SectorEmpire | null;
+  systemResult: RealisticStarSystemResult | null;
+  isFromCache: boolean;
+  customStellarConfig: CustomStellarConfig | undefined;
   onRollPureIMF: () => void;
   onRerollKeepSliders: () => void;
   onRerollPlanetsOnly: () => void;
   onOpenSystemEditor: () => void;
   onOpenPreProgramModal: () => void;
-  customStellarConfig?: CustomStellarConfig | null;
   onInspectInSector3D?: (starSystem: StarSystem) => void;
-  onSendZoneToArchitect?: (zoneIdx: number) => void;
-  onOpenInArchitect?: (archSystem: ArchitectSystem) => void;
+  onSendZoneToArchitect: (zoneIdx: number) => void;
   onOpenJsonModal: () => void;
-  // Param controls & sliders
-  logMass: number;
-  age: number;
-  feh: number;
-  forcedMult: 'auto' | '1' | '2' | '3' | '4';
-  presetKey: string;
-  onParamChange: (
-    newLogMass: number,
-    newAge: number,
-    newFeh: number,
-    newMult: 'auto' | '1' | '2' | '3' | '4',
-    clearPreset?: boolean
-  ) => void;
-  onSelectPreset: (presetKey: string) => void;
 }
 
-export const StarGenHeaderControls: React.FC<StarGenHeaderControlsProps> = React.memo(({
-  showUI = true,
+export const StarGenHeaderControls: React.FC<StarGenHeaderControlsProps> = ({
+  showUI,
+  mapMode,
+  setMapMode,
+  mapZoom,
+  setMapZoom,
+  showLabels,
+  setShowLabels,
+  showParamsDrawer,
+  setShowParamsDrawer,
+  showPreProgramModal,
   currentEmpire,
-  currentSysId,
   systemResult,
-  isFromCache = false,
-  onBackToSectorHex,
-  onBackToSectorWithTransition,
+  isFromCache,
+  customStellarConfig,
   onRollPureIMF,
   onRerollKeepSliders,
   onRerollPlanetsOnly,
   onOpenSystemEditor,
   onOpenPreProgramModal,
-  customStellarConfig,
   onInspectInSector3D,
   onSendZoneToArchitect,
-  onOpenInArchitect,
   onOpenJsonModal,
-  logMass,
-  age,
-  feh,
-  forcedMult,
-  presetKey,
-  onParamChange,
-  onSelectPreset,
 }) => {
-  const sysMass = useMemo(() => +Math.pow(10, logMass).toFixed(3), [logMass]);
-  const handleBack = onBackToSectorWithTransition || onBackToSectorHex;
+  if (!showUI) return null;
 
-  if (!showUI) {
-    return null;
-  }
+  const isCustomStars = Boolean(customStellarConfig?.enabled);
 
   return (
-    <>
-      {/* Imperial Sovereignty & Realm Banner */}
-      {currentEmpire && (
-        <div
-          className="rounded-xl p-3 border font-mono text-xs flex flex-wrap items-center justify-between gap-3 shadow-lg relative overflow-hidden"
-          style={{
-            backgroundColor: `${currentEmpire.color}15`,
-            borderColor: `${currentEmpire.color}60`,
-          }}
-        >
-          <div className="flex items-center gap-3">
-            <span className="text-2xl">{currentEmpire.phenotype.icon}</span>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-white text-sm tracking-wide">
-                  {currentEmpire.name}
-                </span>
-                <span
-                  className="px-2 py-0.5 rounded text-[10px] font-bold border"
-                  style={{
-                    color: currentEmpire.color,
-                    borderColor: `${currentEmpire.color}60`,
-                    backgroundColor: `${currentEmpire.color}25`,
-                  }}
-                >
-                  {currentEmpire.homeworldSystemId === currentSysId
-                    ? '👑 Imperial Capital System'
-                    : '🚩 Imperial Sovereign Territory'}
-                </span>
-              </div>
-              <div className="text-[11px] text-slate-300 flex items-center gap-2 mt-0.5 flex-wrap">
-                <span>
-                  {currentEmpire.government?.icon} {currentEmpire.government?.name || 'Empire'}
-                </span>
-                <span className="text-slate-500">·</span>
-                <span className="text-slate-400">{currentEmpire.phenotype.name} Civilization</span>
-                <span className="text-slate-500">·</span>
-                <span className="text-slate-400">Homeworld: {currentEmpire.homeworldName}</span>
-              </div>
-            </div>
-          </div>
+    <div
+      data-tour="stargen-toolbar"
+      className="pointer-events-auto absolute top-[var(--zk-hud-inset)] left-1/2 -translate-x-1/2 z-30 flex items-center gap-1 zk-overlay-panel p-1 max-w-[calc(100vw-24px)]"
+    >
+      <div data-tour="stargen-views" className="shrink-0">
+        <Tabs
+          aria-label="Star system view mode"
+          variant="segmented"
+          size="sm"
+          value={mapMode}
+          onChange={(next) => setMapMode(next)}
+          items={[
+            { id: 'orrery3d', label: '3D', icon: <Box className="size-3.5" /> },
+            { id: 'orrery2d', label: '2D', icon: <Compass className="size-3.5" /> },
+            { id: 'schematic', label: 'Schematic', icon: <Layers className="size-3.5" /> },
+          ]}
+        />
+      </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
-            {currentEmpire.ethics && (
-              <div className="flex flex-wrap gap-1">
-                {currentEmpire.ethics.map((eth) => (
-                  <span
-                    key={eth.id}
-                    className="px-2 py-0.5 rounded bg-slate-900/90 border border-slate-700/80 text-[10px] text-slate-300 flex items-center gap-1 shadow-sm"
-                    title={eth.description}
-                  >
-                    <span>{eth.icon}</span>
-                    <span>{eth.name}</span>
-                  </span>
-                ))}
-              </div>
-            )}
-            {(() => {
-              const claimedPlanetsInSys = (currentEmpire.claimedPlanetKeys || []).filter((k) =>
-                currentSysId ? k.startsWith(`${currentSysId}_`) : false
-              ).length;
-              return (
-                <div
-                  className="px-2.5 py-1 rounded-lg border text-[11px] font-bold"
-                  style={{
-                    color: currentEmpire.color,
-                    borderColor: `${currentEmpire.color}50`,
-                    backgroundColor: `${currentEmpire.color}20`,
-                  }}
-                >
-                  🏛️ {claimedPlanetsInSys} Planetary Colonies
-                </div>
-              );
-            })()}
-          </div>
+      <div className="h-4 w-px bg-line mx-0.5 shrink-0" />
+
+      <Button
+        variant="secondary"
+        size="sm"
+        onClick={onRollPureIMF}
+        icon={<Dices className="size-3.5 text-accent" />}
+        title="Roll random system from Kroupa/Chabrier IMF"
+      >
+        Roll
+      </Button>
+
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={onRerollKeepSliders}
+        icon={<RefreshCw className="size-3.5 text-signal" />}
+        title="Re-roll with current mass, age & metallicity"
+      >
+        Re-Roll
+      </Button>
+
+      <Button
+        variant={isCustomStars || showPreProgramModal ? 'accent' : 'ghost'}
+        size="sm"
+        aria-pressed={isCustomStars || showPreProgramModal}
+        onClick={onOpenPreProgramModal}
+        icon={<Sliders className="size-3.5" />}
+        title="Open live Custom Star Programming drawer"
+      >
+        Stars
+      </Button>
+
+      <div data-tour="stargen-params" className="shrink-0">
+        <Button
+          variant={showParamsDrawer ? 'accent' : 'ghost'}
+          size="sm"
+          aria-pressed={showParamsDrawer}
+          onClick={() => setShowParamsDrawer((v) => !v)}
+          icon={<SlidersHorizontal className="size-3.5" />}
+          title="Toggle system physical parameters drawer"
+        >
+          Params
+        </Button>
+      </div>
+
+      {mapMode === 'orrery2d' && (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => setShowLabels((v) => !v)}
+          aria-pressed={showLabels}
+          aria-keyshortcuts="l"
+          icon={<Tag className="size-3.5" />}
+          title="Toggle planet & star labels (L)"
+        >
+          Labels
+        </Button>
+      )}
+
+      {mapMode === 'schematic' && (
+        <div className="flex items-center gap-0.5 px-1 border-l border-line">
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            onClick={() => setMapZoom((z) => clamp(+(z - 0.2).toFixed(1), 1.0, 2.4))}
+            title="Zoom out schematic"
+            aria-label="Zoom out schematic"
+            icon={<ZoomOut className="size-3.5" />}
+          />
+          <span className="zk-num text-[11px] text-ink-2 px-1">
+            {Math.round(mapZoom * 100)}%
+          </span>
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            onClick={() => setMapZoom((z) => clamp(+(z + 0.2).toFixed(1), 1.0, 2.4))}
+            title="Zoom in schematic"
+            aria-label="Zoom in schematic"
+            icon={<ZoomIn className="size-3.5" />}
+          />
         </div>
       )}
 
-      {/* Compact Top Control & Slider Deck */}
-      <div className="bg-[#0e131d] border border-[#2a3852] rounded-xl p-3.5 flex flex-col gap-3 shadow-lg">
-        <div className="flex flex-wrap justify-between items-center gap-2 border-b border-slate-800 pb-2.5">
-          <div className="flex items-center gap-2.5 flex-wrap">
-            {handleBack && (
-              <button
-                type="button"
-                onClick={handleBack}
-                className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-indigo-950/80 hover:bg-indigo-900 text-indigo-200 border border-indigo-700 flex items-center gap-1.5 cursor-pointer transition shadow"
-                title="Return to Sector Map (Hotkey: Page Up)"
+      {currentEmpire && (
+        <Badge tone="accent" variant="outline" className="hidden lg:inline-flex shrink-0">
+          <span
+            className="size-1.5 rounded-full"
+            style={{ backgroundColor: currentEmpire.color }}
+          />
+          <span className="truncate max-w-[110px]">{currentEmpire.name}</span>
+        </Badge>
+      )}
+
+      <Popover
+        label="System tools and export"
+        align="end"
+        width={230}
+        trigger={({ toggle, triggerProps }) => (
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            onClick={toggle}
+            title="More system actions"
+            aria-label="More system actions"
+            icon={<MoreHorizontal className="size-3.5" />}
+            {...triggerProps}
+          />
+        )}
+      >
+        {(close) => (
+          <div className="py-1">
+            <PopoverItem
+              icon={<RefreshCw className="size-3.5 text-signal" />}
+              onClick={() => {
+                close();
+                onRerollPlanetsOnly();
+              }}
+            >
+              Re-roll Planets Only
+            </PopoverItem>
+            <PopoverItem
+              icon={<Settings2 className="size-3.5 text-accent" />}
+              onClick={() => {
+                close();
+                onOpenSystemEditor();
+              }}
+            >
+              Edit System
+            </PopoverItem>
+            <PopoverItem
+              icon={<FileCode className="size-3.5 text-ink-2" />}
+              onClick={() => {
+                close();
+                onOpenJsonModal();
+              }}
+            >
+              Import / Export JSON &amp; Script
+            </PopoverItem>
+            {onInspectInSector3D && systemResult && (
+              <PopoverItem
+                icon={<Globe className="size-3.5 text-ok" />}
+                onClick={() => {
+                  close();
+                  onInspectInSector3D(systemResult as unknown as StarSystem);
+                }}
               >
-                <span>&larr; Sector</span>
-                <kbd className="px-1.5 py-0.5 text-[9px] bg-slate-900/90 border border-indigo-500/50 rounded text-indigo-300 font-sans font-normal ml-0.5">
-                  PgUp
-                </kbd>
-              </button>
+                Open in Sector 3D
+              </PopoverItem>
             )}
-            <h1 className="text-sm md:text-base font-bold text-white flex items-center gap-2">
-              <span>Star System</span>
-              {systemResult?.step1?.id && (
-                <span className="text-[10.5px] font-mono px-2 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-800">
-                  {systemResult.step1.name || systemResult.step1.id}
-                </span>
-              )}
-              {isFromCache && (
-                <span
-                  className="text-[10.5px] font-mono px-2 py-0.5 rounded bg-emerald-950/80 text-emerald-400 border border-emerald-800 flex items-center gap-1 shadow-sm"
-                  title="System state restored from persistent universe cache"
-                >
-                  <span>💾</span>
-                  <span>Cached</span>
-                </span>
-              )}
-            </h1>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={onRollPureIMF}
-              className="px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-gradient-to-r from-sky-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 border border-sky-400 shadow flex items-center gap-1.5 cursor-pointer transition"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              Roll New
-            </button>
-            <button
-              type="button"
-              onClick={onRerollKeepSliders}
-              className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#151d2c] hover:bg-[#1e293b] text-slate-100 border border-[#2a3852] hover:border-sky-400 flex items-center gap-1.5 cursor-pointer transition"
-              title="Re-roll system using current parameters"
-            >
-              <RefreshCw className="w-3.5 h-3.5 text-sky-400" />
-              Re-Roll
-            </button>
-            <button
-              type="button"
-              onClick={onRerollPlanetsOnly}
-              className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#151d2c] hover:bg-[#1e293b] text-sky-200 border border-[#2a3852] hover:border-sky-400 flex items-center gap-1.5 cursor-pointer transition"
-              title="Keep current star(s) fixed and re-roll only the planets and moons"
-            >
-              <RefreshCw className="w-3.5 h-3.5 text-amber-400" />
-              Reroll Planets
-            </button>
-            {/* Universal Star & Planet Architect Button */}
-            <button
-              type="button"
-              onClick={onOpenSystemEditor}
-              className="px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition bg-gradient-to-r from-cyan-600 to-blue-600 hover:from-cyan-500 hover:to-blue-500 text-white shadow-md shadow-cyan-600/25 border border-cyan-400/40"
-              title="Edit all stars, planetary zones, orbits, physical parameters, atmospheres, oceans, biospheres, and moons in this system"
-            >
-              <Edit3 className="w-3.5 h-3.5" />
-              <span>Edit System</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenPreProgramModal}
-              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition ${
-                customStellarConfig?.enabled
-                  ? 'bg-amber-600 hover:bg-amber-500 text-white border border-amber-400 shadow'
-                  : 'bg-[#151d2c] hover:bg-[#1e293b] text-amber-200 border border-[#2a3852] hover:border-amber-400'
-              }`}
-              title="Pre-program custom star data (mass, luminosity, radius, Teff, spectral type, binary orbits) and generate planets only"
-            >
-              {customStellarConfig?.enabled ? (
-                <Lock className="w-3.5 h-3.5 text-white" />
-              ) : (
-                <Star className="w-3.5 h-3.5 text-amber-400" />
-              )}
-              {customStellarConfig?.enabled
-                ? `Custom Stars (${customStellarConfig.nStars}★)`
-                : 'Custom Stars'}
-            </button>
             {systemResult && systemResult.zones.length > 0 && (
-              <>
-                {onInspectInSector3D && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onInspectInSector3D(
-                        convertRealisticToSectorStarSystem(systemResult, 0)
-                      )
-                    }
-                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-950/80 hover:bg-emerald-900 text-emerald-200 border border-emerald-700 flex items-center gap-1.5 cursor-pointer transition"
-                  >
-                    <Rocket className="w-3.5 h-3.5 text-emerald-400" />
-                    Send to Sector Sim
-                  </button>
-                )}
-                {(onSendZoneToArchitect || onOpenInArchitect) && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (onSendZoneToArchitect) {
-                        onSendZoneToArchitect(0);
-                      } else if (onOpenInArchitect && systemResult) {
-                        onOpenInArchitect(convertRealisticToArchitectSystem(systemResult, 0));
-                      }
-                    }}
-                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-amber-950/80 hover:bg-amber-900 text-amber-200 border border-amber-700 flex items-center gap-1.5 cursor-pointer transition"
-                  >
-                    <Wrench className="w-3.5 h-3.5 text-amber-400" />
-                    3D Architect
-                  </button>
-                )}
-              </>
+              <PopoverItem
+                icon={<Layers className="size-3.5 text-signal" />}
+                onClick={() => {
+                  close();
+                  onSendZoneToArchitect(0);
+                }}
+              >
+                Send to 3D Architect
+              </PopoverItem>
             )}
-            <button
-              type="button"
-              onClick={onOpenJsonModal}
-              className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-[#151d2c] hover:bg-[#1e293b] text-slate-100 border border-[#2a3852] flex items-center gap-1.5 cursor-pointer transition"
-              title="Import or Export System JSON"
-            >
-              <Code className="w-3.5 h-3.5 text-emerald-400" />
-              Import / Export
-            </button>
+            {isFromCache && (
+              <div className="px-3 py-1.5 border-t border-line text-[10px] text-ink-3 font-mono">
+                Loaded from local cache
+              </div>
+            )}
           </div>
-        </div>
-
-        {/* Sliders Row */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
-          <div className="flex flex-col gap-1">
-            <div className="flex justify-between text-[11px] font-semibold text-slate-300 uppercase">
-              <span>System Mass</span>
-              <span className="text-sky-400 font-mono">
-                {sysMass >= 100000 ? `${sysMass.toLocaleString()} M☉` : `${sysMass} M☉`}
-              </span>
-            </div>
-            <input
-              type="range"
-              min={-1.05}
-              max={Math.max(1.7, logMass)}
-              step={0.01}
-              value={logMass}
-              onChange={(e) =>
-                onParamChange(parseFloat(e.target.value), age, feh, forcedMult)
-              }
-              className="w-full accent-sky-400 cursor-pointer"
-            />
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <div className="flex justify-between text-[11px] font-semibold text-slate-300 uppercase">
-              <span>System Age</span>
-              <span className="text-sky-400 font-mono">{age.toFixed(2)} Gyr</span>
-            </div>
-            <input
-              type="range"
-              min={0.02}
-              max={13.2}
-              step={0.05}
-              value={age}
-              onChange={(e) =>
-                onParamChange(logMass, parseFloat(e.target.value), feh, forcedMult)
-              }
-              className="w-full accent-sky-400 cursor-pointer"
-            />
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <div className="flex justify-between text-[11px] font-semibold text-slate-300 uppercase">
-              <span>Metallicity [Fe/H]</span>
-              <span className="text-sky-400 font-mono">
-                {feh >= 0 ? `+${feh.toFixed(2)}` : feh.toFixed(2)} dex
-              </span>
-            </div>
-            <input
-              type="range"
-              min={-2.0}
-              max={0.5}
-              step={0.02}
-              value={feh}
-              onChange={(e) =>
-                onParamChange(logMass, age, parseFloat(e.target.value), forcedMult)
-              }
-              className="w-full accent-sky-400 cursor-pointer"
-            />
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <div className="text-[11px] font-semibold text-slate-300 uppercase">
-              Number of Stars
-            </div>
-            <select
-              value={forcedMult}
-              onChange={(e) =>
-                onParamChange(
-                  logMass,
-                  age,
-                  feh,
-                  e.target.value as 'auto' | '1' | '2' | '3' | '4',
-                  false
-                )
-              }
-              className="bg-[#151d2c] text-slate-100 border border-[#2a3852] rounded-lg px-2.5 py-1.5 text-xs font-semibold cursor-pointer hover:border-sky-400 focus:outline-none"
-            >
-              <option value="auto">Auto</option>
-              <option value="1">1</option>
-              <option value="2">2</option>
-              <option value="3">3</option>
-              <option value="4">4</option>
-            </select>
-          </div>
-
-          <div className="flex flex-col gap-1">
-            <div className="text-[11px] font-semibold text-slate-300 uppercase">
-              Benchmark Presets
-            </div>
-            <select
-              value={presetKey}
-              onChange={(e) => onSelectPreset(e.target.value)}
-              className="bg-[#151d2c] text-slate-100 border border-[#2a3852] rounded-lg px-2.5 py-1.5 text-xs font-semibold cursor-pointer hover:border-sky-400 focus:outline-none"
-            >
-              <option value="">-- Choose Preset --</option>
-              {Object.entries(STARGEN_BENCHMARK_PRESETS).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v.label}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-      </div>
-    </>
+        )}
+      </Popover>
+    </div>
   );
-});
-
-StarGenHeaderControls.displayName = 'StarGenHeaderControls';
+};
