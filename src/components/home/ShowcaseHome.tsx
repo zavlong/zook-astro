@@ -6,6 +6,7 @@ import {
   applyScreenSpriteVertexNode,
   createInstancedBillboardGeo,
 } from '../../core/rendering/billboardSpriteTSL';
+import { patchWebGPURendererGuards } from '../../core/rendering/webgpuRenderer';
 import { ActiveAppMode } from '../../types/astrophysics';
 import {
   Activity,
@@ -493,6 +494,7 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
       .init()
       .then(() => {
         initialized = true;
+        patchWebGPURendererGuards(renderer);
         if (!disposed) animate();
       })
       .catch(() => {
@@ -505,18 +507,7 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
       window.removeEventListener('mousemove', onMouseMove);
       window.removeEventListener('resize', onResize);
 
-      // Guard Three.js 0.174 _nodes.delete() before any scene/material disposal
-      const rAny = renderer as unknown as { _nodes?: { delete?: (o: unknown) => void } };
-      if (rAny._nodes && typeof rAny._nodes.delete === 'function') {
-        const origDelete = rAny._nodes.delete.bind(rAny._nodes);
-        rAny._nodes.delete = (obj: unknown) => {
-          try {
-            origDelete(obj);
-          } catch {
-            // Ignore Three.js 0.174 WeakMap 'usedTimes' teardown race
-          }
-        };
-      }
+      patchWebGPURendererGuards(renderer);
 
       // Dispose all geometries, materials & textures BEFORE renderer.dispose()
       const safeDispose = (obj?: { dispose?: () => void } | null) => {

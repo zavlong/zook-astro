@@ -367,14 +367,10 @@ const GlobeSceneContent: React.FC<SurfaceGlobeWebGLProps> = ({
     }
   });
 
-  useEffect(() => {
-    return () => {
-      starFieldGeo.dispose();
-      globeMat.dispose();
-      atmoMat.dispose();
-      ringMat?.dispose();
-    };
-  }, [starFieldGeo, globeMat, atmoMat, ringMat]);
+  useEffect(() => () => starFieldGeo.dispose(), [starFieldGeo]);
+  useEffect(() => () => globeMat.dispose(), [globeMat]);
+  useEffect(() => () => atmoMat.dispose(), [atmoMat]);
+  useEffect(() => () => ringMat?.dispose(), [ringMat]);
 
   const handleMove = (e: ThreeEvent<PointerEvent>) => {
     if (e.uv) onHoverCoords(uvToCoords(e.uv));

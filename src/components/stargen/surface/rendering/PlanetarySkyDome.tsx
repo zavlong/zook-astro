@@ -128,13 +128,9 @@ export const PlanetarySkyDome: React.FC<PlanetarySkyDomeProps> = ({
     return m;
   }, [skyLighting.horizonHex]);
 
-  useEffect(() => {
-    return () => {
-      starGeo.dispose();
-      skyMat.dispose();
-      limbMat.dispose();
-    };
-  }, [starGeo, skyMat, limbMat]);
+  useEffect(() => () => starGeo.dispose(), [starGeo]);
+  useEffect(() => () => skyMat.dispose(), [skyMat]);
+  useEffect(() => () => limbMat.dispose(), [limbMat]);
 
   if (mode === 'planet') {
     const showLimb = pressureBar > 0.015 || surfaceModel.isNoSurface;

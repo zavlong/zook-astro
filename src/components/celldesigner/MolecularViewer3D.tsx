@@ -10,6 +10,7 @@ import {
 } from '../../core/celldesigner/genetics';
 import { COFACTOR_INFO, ProteinConfig } from '../../core/celldesigner/proteins';
 import { clamp } from '../../core/math/mathUtils';
+import { patchWebGPURendererGuards } from '../../core/rendering/webgpuRenderer';
 import {
   buildCustomMoleculeGroup,
   buildDnaHelixGroup,
@@ -106,6 +107,7 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
       .init()
       .then(() => {
         initialized = true;
+        patchWebGPURendererGuards(renderer);
         if (!disposed) {
           rafId = requestAnimationFrame(animate);
         }
@@ -182,18 +184,7 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
       window.removeEventListener('pointerup', onUp);
       dom.removeEventListener('wheel', onWheel);
 
-      // Guard Three.js 0.174 _nodes.delete() before disposing scene objects
-      const rAny = renderer as unknown as { _nodes?: { delete?: (o: unknown) => void } };
-      if (rAny._nodes && typeof rAny._nodes.delete === 'function') {
-        const origDelete = rAny._nodes.delete.bind(rAny._nodes);
-        rAny._nodes.delete = (obj: unknown) => {
-          try {
-            origDelete(obj);
-          } catch {
-            // Ignore Three.js 0.174 WeakMap 'usedTimes' teardown race
-          }
-        };
-      }
+      patchWebGPURendererGuards(renderer);
 
       if (modelGroupRef.current) {
         modelGroupRef.current.traverse((obj) => {

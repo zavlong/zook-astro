@@ -121,9 +121,9 @@ export const StarSurfaceScene3D: React.FC<StarSurfaceScene3DProps> = ({
     return () => {
       textures.surfaceMap.dispose();
       textures.bumpMap.dispose();
-      chunkGeo.dispose();
     };
-  }, [textures, chunkGeo]);
+  }, [textures]);
+  useEffect(() => () => chunkGeo.dispose(), [chunkGeo]);
 
   const coronaHex = photosphereData.coronaHex;
 

@@ -271,12 +271,8 @@ const TileSkyDome: React.FC<{
     return m;
   }, [surfaceModel.skyColorHex, surfaceModel.skyHorizonHex, hasAtmosphere, isNight, isSunset, sunColor, sunDir]);
 
-  useEffect(() => {
-    return () => {
-      starGeo.dispose();
-      skyMat.dispose();
-    };
-  }, [starGeo, skyMat]);
+  useEffect(() => () => starGeo.dispose(), [starGeo]);
+  useEffect(() => () => skyMat.dispose(), [skyMat]);
 
   const starOpacity = !hasAtmosphere ? 0.92 : isNight ? 0.78 : 0.0;
 
@@ -797,15 +793,23 @@ const TileTerrainSceneContent: React.FC<TileTerrainScene3DProps> = ({
     return () => {
       albedoTex.dispose();
       materialTex.dispose();
-      terrainGeo.dispose();
-      horizonGeo.dispose();
+    };
+  }, [albedoTex, materialTex]);
+  useEffect(() => () => terrainGeo.dispose(), [terrainGeo]);
+  useEffect(() => () => horizonGeo.dispose(), [horizonGeo]);
+  useEffect(() => {
+    return () => {
       borderLineObj.geometry.dispose();
       (borderLineObj.material as THREE.Material).dispose();
+    };
+  }, [borderLineObj]);
+  useEffect(() => {
+    return () => {
       terrainMat.dispose();
       horizonMat.dispose();
-      gasFloorMat.dispose();
     };
-  }, [albedoTex, materialTex, terrainGeo, horizonGeo, borderLineObj, terrainMat, horizonMat, gasFloorMat]);
+  }, [terrainMat, horizonMat]);
+  useEffect(() => () => gasFloorMat.dispose(), [gasFloorMat]);
 
   return (
     <>
