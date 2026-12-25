@@ -1,16 +1,16 @@
 import type { LucideIcon } from 'lucide-react';
 import {
-  Gauge,
-  Users,
-  Building2,
-  Globe2,
-  LifeBuoy,
-  CreditCard,
-  Sparkles,
   Activity,
+  Building2,
+  CreditCard,
+  Gauge,
+  Globe2,
   KeyRound,
+  LifeBuoy,
   ScrollText,
   SlidersHorizontal,
+  Sparkles,
+  Users,
 } from 'lucide-react';
 import type { PlatformRole } from '../../core/api';
 
@@ -33,7 +33,7 @@ export interface AdminRoom {
   group: 'Operations' | 'People' | 'Universe' | 'Business' | 'Platform';
   icon: LucideIcon;
   summary: string;
-  /** Go backend endpoints this room is built on (Stage 4B wiring checklist). */
+  /** Go backend endpoints this room is built on. */
   endpoints: string[];
   /** Roles allowed to open the room (super_admin always allowed). */
   roles: PlatformRole[];
@@ -48,7 +48,7 @@ export const ADMIN_ROOMS: AdminRoom[] = [
     label: 'Overview',
     group: 'Operations',
     icon: Gauge,
-    summary: 'Platform pulse: active explorers, live lobbies, open tickets, AI spend and error budget.',
+    summary: 'Platform pulse: active explorers, live lobbies, open tickets, AI spend and capability budget.',
     endpoints: ['GET /api/admin/overview'],
     roles: ALL_STAFF,
   },
@@ -57,26 +57,26 @@ export const ADMIN_ROOMS: AdminRoom[] = [
     label: 'System Health',
     group: 'Operations',
     icon: Activity,
-    summary: 'Service latency, Postgres & realtime status, queue depth and recent incidents.',
+    summary: 'HTTP latency windows, Go 1.24 runtime and PostgreSQL 16 pool/cache/table diagnostics.',
     endpoints: ['GET /api/admin/system-health'],
     roles: ['super_admin', 'ops_support'],
   },
   {
     id: 'audit-logs',
-    label: 'Audit Logs',
+    label: 'Security & Audit Logs',
     group: 'Operations',
     icon: ScrollText,
-    summary: 'Immutable record of privileged actions, filterable by actor, target and time.',
+    summary: 'Security posture and immutable record of privileged admin_audit_logs actions.',
     endpoints: ['GET /api/admin/audit-logs'],
     roles: ['super_admin', 'ops_support'],
   },
   {
     id: 'users',
-    label: 'Users & Team',
+    label: 'Users & Team RBAC',
     group: 'People',
     icon: Users,
-    summary: 'Search accounts, manage platform roles, suspend, force sign-out and review MFA state.',
-    endpoints: ['GET /api/admin/users', 'GET /api/admin/team'],
+    summary: 'Search explorers, grant VIP comps, manage SysAdmin 4-tier RBAC roster and run QA cleanup.',
+    endpoints: ['GET /api/admin/users', 'POST /api/admin/users/comp', 'GET /api/admin/team', 'POST /api/admin/qa-cleanup'],
     roles: ['super_admin', 'ops_support', 'support_readonly'],
   },
   {
@@ -84,8 +84,8 @@ export const ADMIN_ROOMS: AdminRoom[] = [
     label: 'Organizations',
     group: 'People',
     icon: Building2,
-    summary: 'Schools, clubs and studios: seats, plans and member rosters.',
-    endpoints: ['GET /api/admin/orgs'],
+    summary: 'Schools, clubs and studios: seat counts, plan tiers and quota/budget boosts.',
+    endpoints: ['GET /api/admin/orgs', 'POST /api/admin/lobbies/{id}/budget'],
     roles: ALL_STAFF,
   },
   {
@@ -93,8 +93,8 @@ export const ADMIN_ROOMS: AdminRoom[] = [
     label: 'Support Tickets',
     group: 'People',
     icon: LifeBuoy,
-    summary: 'Triage queue for “Need help?” tickets with attached scene context.',
-    endpoints: ['GET /api/admin/tickets'],
+    summary: '5-column Kanban triage queue with internal staff notes, canned macros and scene context.',
+    endpoints: ['GET /api/admin/tickets', 'PATCH /api/admin/tickets/{id}', 'POST /api/admin/tickets/{id}/messages'],
     roles: ['super_admin', 'ops_support', 'support_readonly'],
   },
   {
@@ -102,8 +102,8 @@ export const ADMIN_ROOMS: AdminRoom[] = [
     label: 'Lobbies & Galaxies',
     group: 'Universe',
     icon: Globe2,
-    summary: 'Multiplayer galaxies: members, rulesets, invite codes and moderation.',
-    endpoints: ['GET /api/admin/lobbies'],
+    summary: 'Multiplayer galaxies: player capacity, USD spend caps and quota unit boosts.',
+    endpoints: ['GET /api/admin/lobbies', 'POST /api/admin/lobbies/{id}/budget'],
     roles: ['super_admin', 'ops_support'],
   },
   {
@@ -111,7 +111,7 @@ export const ADMIN_ROOMS: AdminRoom[] = [
     label: 'AI Telemetry',
     group: 'Universe',
     icon: Sparkles,
-    summary: 'AI media generations, model mix, latency and cost per org.',
+    summary: '3-tier AI model spend breakdown, daily call volume and per-subject circuit breakers.',
     endpoints: ['GET /api/admin/ai-telemetry'],
     roles: ['super_admin', 'ops_support', 'finance_analytics'],
   },
@@ -120,8 +120,8 @@ export const ADMIN_ROOMS: AdminRoom[] = [
     label: 'Billing & Plans',
     group: 'Business',
     icon: CreditCard,
-    summary: 'Revenue, subscriptions, plan catalogue and promo codes.',
-    endpoints: ['GET /api/admin/billing', 'GET /api/admin/plans', 'GET /api/admin/promos'],
+    summary: 'Live billing plans & pricing catalog CRUD alongside promotional discount codes.',
+    endpoints: ['GET /api/admin/billing/catalog', 'POST /api/admin/billing/plans', 'GET /api/admin/promos'],
     roles: ['super_admin', 'finance_analytics'],
   },
   {
@@ -129,27 +129,39 @@ export const ADMIN_ROOMS: AdminRoom[] = [
     label: 'Integrations & Vault',
     group: 'Platform',
     icon: KeyRound,
-    summary: 'Third-party connections and encrypted secrets with rotation history.',
-    endpoints: ['GET /api/admin/integrations', 'GET /api/admin/vault'],
+    summary: 'Super-admin AES-256-GCM API key vault with masked hints and live connectivity probes.',
+    endpoints: ['GET /api/admin/integrations', 'PUT /api/admin/integrations/{key}', 'POST /api/admin/integrations/{key}/probe'],
     roles: ['super_admin'],
   },
   {
     id: 'platform',
-    label: 'Platform Config',
+    label: 'Platform & Theme',
     group: 'Platform',
     icon: SlidersHorizontal,
-    summary: 'Capability flags, theme defaults, demo data seeding and QA cleanup.',
-    endpoints: [
-      'GET /api/admin/capabilities',
-      'GET /api/admin/theme-defaults',
-      'POST /api/admin/demo-data',
-      'POST /api/admin/qa-cleanup',
-    ],
+    summary: 'Live capability kill-switches (GA / BETA / DISABLED), default accessibility theme studio and QA cleanup.',
+    endpoints: ['GET /api/admin/capabilities', 'GET /api/admin/theme-defaults', 'PUT /api/admin/theme-defaults', 'POST /api/admin/qa-cleanup'],
     roles: ['super_admin'],
   },
 ];
 
 export const ADMIN_GROUPS = ['Operations', 'People', 'Universe', 'Business', 'Platform'] as const;
+
+const HASH_ALIASES: Record<string, AdminRoomId> = {
+  ai_telemetry: 'ai-telemetry',
+  plans_pricing: 'billing',
+  system_health: 'system-health',
+  vault: 'integrations',
+  modules: 'platform',
+  team: 'users',
+  security_audit: 'audit-logs',
+  theme_accessibility: 'platform',
+};
+
+export function resolveAdminRoomId(rawHash: string): AdminRoomId {
+  const clean = rawHash.replace(/^#/, '');
+  const mapped = HASH_ALIASES[clean] ?? (clean as AdminRoomId);
+  return ADMIN_ROOMS.some((r) => r.id === mapped) ? mapped : 'overview';
+}
 
 export function canOpenRoom(room: AdminRoom, role: PlatformRole | undefined): boolean {
   if (!role) return false;

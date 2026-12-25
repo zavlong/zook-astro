@@ -10,6 +10,12 @@ import {
 import { COFACTOR_INFO, ProteinConfig } from '../../core/celldesigner/proteins';
 import { clamp } from '../../core/math/mathUtils';
 import {
+  createWebGPURenderer,
+  useGpuBackend,
+  type ManagedWebGPURenderer,
+} from '../../core/rendering/webgpu';
+import { Badge } from '../ui';
+import {
   buildCustomMoleculeGroup,
   buildDnaHelixGroup,
   buildProteinRibbonGroup,
@@ -25,6 +31,7 @@ interface MolecularViewer3DProps {
   geneSequenceIds?: string[];
   selectedAtomId: number | null;
   onClickAtom?: (atomId: number) => void;
+  showUI?: boolean;
 }
 
 export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
@@ -37,6 +44,7 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
   geneSequenceIds = [],
   selectedAtomId,
   onClickAtom,
+  showUI = true,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
@@ -56,8 +64,9 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
     lastX: 0,
     lastY: 0,
   });
+  const { backend } = useGpuBackend();
 
-  // 1. Initialize persistent WebGLRenderer, Scene, Camera, Lights & Orbit Controls once
+  // 1. Initialize persistent WebGPU renderer, Scene, Camera, Lights & Orbit Controls once
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
@@ -72,11 +81,6 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
     camera.position.set(0, 0, 11.2);
     cameraRef.current = camera;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    container.appendChild(renderer.domElement);
-
     const ambient = new THREE.AmbientLight(0xffffff, 0.72);
     const dir1 = new THREE.DirectionalLight(0xffffff, 1.35);
     dir1.position.set(6, 8, 9);
@@ -84,33 +88,18 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
     dir2.position.set(-7, -5, -4);
     scene.add(ambient, dir1, dir2);
 
+    let disposed = false;
+    let managed: ManagedWebGPURenderer | null = null;
     let rafId = 0;
-    const animate = () => {
-      const r = rotRef.current;
-      if (!r.dragging && modeRef.current !== 'custom') {
-        r.y += 0.0055;
-      }
-      if (modelGroupRef.current) {
-        modelGroupRef.current.rotation.x = r.x;
-        modelGroupRef.current.rotation.y = r.y;
-      }
-      camera.position.z = clamp(11.2 / r.zoom, 5.2, 19);
-      renderer.render(scene, camera);
-      rafId = requestAnimationFrame(animate);
-    };
-    rafId = requestAnimationFrame(animate);
+    const raycaster = new THREE.Raycaster();
 
     const onResize = () => {
+      if (!managed || disposed) return;
       const w = container.clientWidth || 640;
       const h = container.clientHeight || 480;
-      camera.aspect = w / h;
-      camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+      managed.resize(w, h, camera);
     };
-    window.addEventListener('resize', onResize);
 
-    const dom = renderer.domElement;
-    const raycaster = new THREE.Raycaster();
     const onDown = (e: PointerEvent) => {
       rotRef.current.dragging = true;
       rotRef.current.downX = e.clientX;
@@ -118,6 +107,7 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
       rotRef.current.lastX = e.clientX;
       rotRef.current.lastY = e.clientY;
     };
+
     const onMove = (e: PointerEvent) => {
       if (!rotRef.current.dragging) return;
       const dx = e.clientX - rotRef.current.lastX;
@@ -127,10 +117,12 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
       rotRef.current.y += dx * 0.01;
       rotRef.current.x = clamp(rotRef.current.x + dy * 0.01, -1.4, 1.4);
     };
+
     const onUp = (e: PointerEvent) => {
       const wasDragging = rotRef.current.dragging;
       rotRef.current.dragging = false;
-      if (!wasDragging) return;
+      if (!wasDragging || !managed) return;
+      const dom = managed.renderer.domElement;
       const moved = Math.hypot(e.clientX - rotRef.current.downX, e.clientY - rotRef.current.downY);
       if (moved < 6 && modeRef.current === 'custom' && modelGroupRef.current && cameraRef.current) {
         const rect = dom.getBoundingClientRect();
@@ -149,27 +141,72 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
         }
       }
     };
+
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       rotRef.current.zoom = clamp(rotRef.current.zoom * (e.deltaY > 0 ? 0.92 : 1.08), 0.6, 2.2);
     };
 
-    dom.addEventListener('pointerdown', onDown);
+    window.addEventListener('resize', onResize);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
-    dom.addEventListener('wheel', onWheel, { passive: false });
+
+    let dom: HTMLCanvasElement | null = null;
+
+    void createWebGPURenderer({
+      antialias: true,
+      alpha: true,
+      width,
+      height,
+    })
+      .then((res) => {
+        if (disposed) {
+          res.dispose();
+          return;
+        }
+        managed = res;
+        dom = res.renderer.domElement;
+        dom.style.width = '100%';
+        dom.style.height = '100%';
+        dom.style.display = 'block';
+        container.appendChild(dom);
+        dom.addEventListener('pointerdown', onDown);
+        dom.addEventListener('wheel', onWheel, { passive: false });
+        onResize();
+
+        const animate = () => {
+          if (disposed || !managed) return;
+          const r = rotRef.current;
+          if (!r.dragging && modeRef.current !== 'custom') {
+            r.y += 0.0055;
+          }
+          if (modelGroupRef.current) {
+            modelGroupRef.current.rotation.x = r.x;
+            modelGroupRef.current.rotation.y = r.y;
+          }
+          camera.position.z = clamp(11.2 / r.zoom, 5.2, 19);
+          managed.renderer.render(scene, camera);
+          rafId = requestAnimationFrame(animate);
+        };
+        rafId = requestAnimationFrame(animate);
+      })
+      .catch(() => {});
 
     return () => {
+      disposed = true;
       cancelAnimationFrame(rafId);
       window.removeEventListener('resize', onResize);
-      dom.removeEventListener('pointerdown', onDown);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
-      dom.removeEventListener('wheel', onWheel);
-      renderer.dispose();
-      if (dom.parentElement === container) {
-        container.removeChild(dom);
+      if (dom) {
+        dom.removeEventListener('pointerdown', onDown);
+        dom.removeEventListener('wheel', onWheel);
+        if (dom.parentElement === container) {
+          container.removeChild(dom);
+        }
       }
+      managed?.dispose();
+      managed = null;
       sceneRef.current = null;
       modelGroupRef.current = null;
     };
@@ -212,62 +249,87 @@ export const MolecularViewer3D: React.FC<MolecularViewer3DProps> = ({
   const abInfo = ALPHABET_INFO[genetics.baseAlphabet];
 
   return (
-    <div className="w-full h-full relative bg-gradient-to-br from-slate-950 via-[#070d1f] to-slate-950 overflow-hidden select-none">
+    <div className="w-full h-full relative bg-canvas overflow-hidden select-none">
       <div ref={containerRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
 
-      {/* CPK / Protein Legend Overlay */}
-      <div className="pointer-events-none absolute top-4 left-4 bg-slate-950/82 backdrop-blur-md border border-slate-800 rounded-xl p-3 text-[11px] font-mono space-y-1.5">
-        {mode === 'dna' ? (
-          <>
-            <div className="text-white font-bold uppercase tracking-wider text-[10px] mb-1">
-              3D Ball-and-Stick Helix (CPK)
-            </div>
-            <div className="flex items-center gap-2"><span className="w-2.5 h-2.5 rounded-full bg-slate-50 inline-block" /> Hydrogen (H)</div>
-            <div className="flex items-center gap-2"><span className="w-2.5 h-2.5 rounded-full bg-red-500 inline-block" /> Oxygen (O)</div>
-            <div className="flex items-center gap-2"><span className="w-2.5 h-2.5 rounded-full bg-blue-500 inline-block" /> Nitrogen (N)</div>
-            <div className="flex items-center gap-2"><span className="w-2.5 h-2.5 rounded-full bg-slate-700 border border-slate-500 inline-block" /> Carbon (C)</div>
-            {genetics.backbone === 'phosphorothioate' && (
-              <div className="flex items-center gap-2"><span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block" /> Sulfur (S)</div>
-            )}
-            {genetics.backbone === 'borate_ester' && (
-              <div className="flex items-center gap-2"><span className="w-2.5 h-2.5 rounded-full bg-rose-400 inline-block" /> Boron (B)</div>
-            )}
-            {(genetics.backbone === 'phosphodiester' || genetics.backbone === 'phosphorothioate') && (
-              <div className="flex items-center gap-2"><span className="w-2.5 h-2.5 rounded-full bg-yellow-500 inline-block" /> Phosphorus (P)</div>
-            )}
-            {genetics.baseAlphabet === 'metal_pair_4' && (
-              <div className="flex items-center gap-2"><span className="w-2.5 h-2.5 rounded-full bg-cyan-400 inline-block" /> Metallo-Bridge (Cu²⁺)</div>
-            )}
-            <div className="pt-1 border-t border-slate-800 text-[10px] text-cyan-300">
-              {bbInfo.short} &bull; {sgInfo.ringLabel} &bull; {abInfo.pairs.join(' / ')}
-            </div>
-          </>
-        ) : (
-          <>
-            <div className="text-white font-bold uppercase tracking-wider text-[10px] mb-1">
-              {mode === 'protein' ? protein.name : customMolecule.name}
-            </div>
-            {mode === 'protein' ? (
+      {showUI && (
+        <>
+          <div className="pointer-events-none absolute top-4 left-4 zk-overlay-panel p-3 text-[11px] font-mono space-y-1.5 max-w-[260px]">
+            {mode === 'dna' ? (
               <>
-                <div className="text-cyan-300 text-[10px]">
-                  Cofactor: {COFACTOR_INFO[protein.cofactor].label}
+                <div className="zk-label mb-1">3D Ball-and-Stick Helix (CPK)</div>
+                <div className="flex items-center gap-2 text-ink-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#f8fafc] inline-block" /> Hydrogen (H)
                 </div>
-                <div className="text-slate-400 text-[10px]">
-                  Disulfide Bridges: {protein.disulfideBridges} &bull; α-Helix: {Math.round(protein.helixRatio * 100)}%
+                <div className="flex items-center gap-2 text-ink-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#ef4444] inline-block" /> Oxygen (O)
+                </div>
+                <div className="flex items-center gap-2 text-ink-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#3b82f6] inline-block" /> Nitrogen (N)
+                </div>
+                <div className="flex items-center gap-2 text-ink-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#334155] border border-line-strong inline-block" /> Carbon (C)
+                </div>
+                {genetics.backbone === 'phosphorothioate' && (
+                  <div className="flex items-center gap-2 text-ink-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#f59e0b] inline-block" /> Sulfur (S)
+                  </div>
+                )}
+                {genetics.backbone === 'borate_ester' && (
+                  <div className="flex items-center gap-2 text-ink-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#fb7185] inline-block" /> Boron (B)
+                  </div>
+                )}
+                {(genetics.backbone === 'phosphodiester' || genetics.backbone === 'phosphorothioate') && (
+                  <div className="flex items-center gap-2 text-ink-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#eab308] inline-block" /> Phosphorus (P)
+                  </div>
+                )}
+                {genetics.baseAlphabet === 'metal_pair_4' && (
+                  <div className="flex items-center gap-2 text-ink-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#22d3ee] inline-block" /> Metallo-Bridge (Cu²⁺)
+                  </div>
+                )}
+                <div className="pt-1 border-t border-line text-[10px] text-accent">
+                  {bbInfo.short} · {sgInfo.ringLabel} · {abInfo.pairs.join(' / ')}
                 </div>
               </>
             ) : (
-              <div className="text-emerald-300 text-[10px]">
-                Click any atom to apply tool &bull; Atoms: {customMolecule.atoms.length} &bull; Bonds: {customMolecule.bonds.length}
-              </div>
+              <>
+                <div className="zk-label mb-1">
+                  {mode === 'protein' ? protein.name : customMolecule.name}
+                </div>
+                {mode === 'protein' ? (
+                  <>
+                    <div className="text-accent text-[10px]">
+                      Cofactor: {COFACTOR_INFO[protein.cofactor].label}
+                    </div>
+                    <div className="text-ink-2 text-[10px]">
+                      Disulfide Bridges: <span className="zk-num">{protein.disulfideBridges}</span> · α-Helix:{' '}
+                      <span className="zk-num">{Math.round(protein.helixRatio * 100)}%</span>
+                    </div>
+                  </>
+                ) : (
+                  <div className="text-ok text-[10px]">
+                    Click atom to apply tool · Atoms: <span className="zk-num">{customMolecule.atoms.length}</span> · Bonds:{' '}
+                    <span className="zk-num">{customMolecule.bonds.length}</span>
+                  </div>
+                )}
+              </>
             )}
-          </>
-        )}
-      </div>
+          </div>
 
-      <div className="pointer-events-none absolute bottom-3 left-3 px-3 py-1.5 rounded-lg bg-slate-950/75 backdrop-blur-md border border-slate-800/80 text-[10px] font-mono text-slate-400">
-        <span className="text-cyan-300">Drag</span> to rotate 3D molecule &bull; <span className="text-cyan-300">Scroll</span> to zoom
-      </div>
+          <div className="pointer-events-none absolute bottom-3 left-3 zk-overlay-panel px-2.5 py-1 text-[10px] font-mono text-ink-2">
+            Drag rotate · Scroll zoom
+          </div>
+
+          <div className="pointer-events-none absolute bottom-3 right-3">
+            <Badge tone={backend === 'webgpu' ? 'ok' : 'warn'} dot>
+              {backend === 'webgpu' ? 'WebGPU' : backend === 'webgl2' ? 'WebGL2' : 'GPU Init'}
+            </Badge>
+          </div>
+        </>
+      )}
     </div>
   );
 };
