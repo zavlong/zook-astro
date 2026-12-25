@@ -41,6 +41,7 @@ import type { SelectedMapEntity } from '../types';
 import { OrbitalStation3D, type PlanetClaimInfo } from './OrbitalStation3D';
 import { RelativisticJetCones3D } from './RelativisticJetCones3D';
 import { getColonyCityLightConfig } from './cityLightsTextureGen';
+import { foldEffectiveObliquityDeg } from '../surface/generation/obliquityClimate';
 
 export type System3DCameraPreset = 'oblique' | 'top' | 'edge';
 
@@ -295,6 +296,7 @@ const PLANET_FRAG = `
   uniform float uTime;
   uniform float uColonyIntensity;
   uniform vec3 uCityColor;
+  uniform float uEffectiveTiltDeg;
   varying vec2 vUv;
   varying vec3 vLocalPos;
   varying vec3 vViewNormal;
@@ -398,7 +400,13 @@ const PLANET_FRAG = `
         float land = smoothstep(landThresh - 0.04, landThresh + 0.04, h);
         vec3 landCol = mix(uBaseColor, uSecondColor, smoothstep(landThresh, min(1.0, landThresh + 0.28), h));
         albedo = mix(uOceanColor, landCol, land);
-        float iceMask = smoothstep(0.72, 0.90, abs(p.y) + (n - 0.5) * 0.2);
+        float polarFade = 1.0 - smoothstep(38.0, 54.0, uEffectiveTiltDeg);
+        float polarEdge = mix(0.62, 0.86, clamp(uEffectiveTiltDeg / 45.0, 0.0, 1.0));
+        float polarIce = smoothstep(polarEdge, polarEdge + 0.16, abs(p.y) + (n - 0.5) * 0.18) * polarFade;
+        float eqStrength = smoothstep(56.0, 78.0, uEffectiveTiltDeg);
+        float eqBand = mix(0.10, 0.34, clamp((uEffectiveTiltDeg - 56.0) / 34.0, 0.0, 1.0));
+        float eqIce = (1.0 - smoothstep(eqBand * 0.55, eqBand + 0.12, abs(p.y) + (n - 0.5) * 0.16)) * eqStrength;
+        float iceMask = max(polarIce, eqIce);
         albedo = mix(albedo, uIceCapColor, iceMask * 0.86);
         vec3 H = normalize(L + V);
         spec = (1.0 - land) * pow(max(0.0, dot(N, H)), 28.0) * 0.62 * ndl;
@@ -423,7 +431,7 @@ const PLANET_FRAG = `
       if (uHasTexture > 0.5) {
         rawCity = texture2D(uDataMap, vUv).a;
       } else {
-        float latMask = 1.0 - smoothstep(0.66, 0.88, abs(p.y));
+        float latMask = mix(1.0 - smoothstep(0.66, 0.88, abs(p.y)), 1.0, smoothstep(42.0, 58.0, uEffectiveTiltDeg));
         float landMask = 1.0;
         if (uHasOcean > 0.5) {
           float nh = fbm3(p * 3.6 + vec3(uSeed, uSeed * 0.37, 0.0)) * 0.72 + fbm3(p * 8.2 - vec3(uSeed * 0.5)) * 0.28;
@@ -1018,6 +1026,7 @@ const MoonNode: React.FC<{
           uTime: { value: 0 },
           uColonyIntensity: { value: 0.0 },
           uCityColor: { value: new THREE.Color('#ffbe5c') },
+          uEffectiveTiltDeg: { value: foldEffectiveObliquityDeg(m.moon.axialTiltDeg) },
         },
       }),
     [m]
@@ -1293,6 +1302,7 @@ const PlanetNode: React.FC<{
           uTime: { value: 0 },
           uColonyIntensity: { value: 0.0 },
           uCityColor: { value: new THREE.Color('#ffbe5c') },
+          uEffectiveTiltDeg: { value: foldEffectiveObliquityDeg(spec.planet.axialTiltDeg) },
         },
       }),
     [spec]

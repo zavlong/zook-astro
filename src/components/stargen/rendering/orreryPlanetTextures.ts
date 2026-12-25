@@ -172,6 +172,9 @@ export function getOrCreateOrreryBodyTexturePack(
           const spec =
             !isMolten && hasLiquid && h < seaLvl ? clampByte((1 - cl * cloudOp) * 255) : 0;
           const emis = (isMolten && h <= seaLvl + 0.025) || vc > 1.0 ? 255 : 0;
+          const bId =
+            model.biomeGrid[(Math.min(SRC_HEIGHT - 1, Math.floor(mapY)) * SRC_WIDTH) + (Math.floor(mapX) % SRC_WIDTH)];
+          const isGlacialIce = bId === 8 || bId === 13;
           const city = sampleCityLightValue(
             lonRad,
             latRad,
@@ -180,7 +183,9 @@ export function getOrCreateOrreryBodyTexturePack(
             hasLiquid,
             isMolten,
             cl * cloudOp,
-            model.seed
+            model.seed,
+            model.isInvertedInsolation,
+            isGlacialIce
           );
 
           dataBuf[pIdx] = clampByte(bump * 255);
@@ -222,6 +227,8 @@ export function getOrCreateOrreryBodyTexturePack(
               : 0;
           const emis =
             (isMolten && h <= seaLvl + 0.025) || model.volcanoGrid[idx] > 1.0 ? 255 : 0;
+          const bId = model.biomeGrid[idx];
+          const isGlacialIce = bId === 8 || bId === 13;
           const city = sampleCityLightValue(
             lonRad,
             latRad,
@@ -230,7 +237,9 @@ export function getOrCreateOrreryBodyTexturePack(
             hasLiquid,
             isMolten,
             cl * cloudOp,
-            model.seed
+            model.seed,
+            model.isInvertedInsolation,
+            isGlacialIce
           );
 
           dataBuf[pIdx] = clampByte(bump * 255);

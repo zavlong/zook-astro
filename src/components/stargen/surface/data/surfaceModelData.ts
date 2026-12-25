@@ -112,6 +112,10 @@ export interface PlanetarySurfaceModel {
   cloudGrid: Float32Array; // Cloud & atmospheric swirl density [0, 1]
   cloudOpacity: number; // Overall cloud/atmosphere layer opacity [0, 1] proportional to atmospheric density
   weatherRegime: string; // Physical atmospheric circulation & storm regime summary
+  axialTiltDeg: number; // Raw axial tilt (obliquity) in degrees [0..180]
+  effectiveObliquityDeg: number; // Retrograde-folded climatic obliquity [0..90]
+  climateRegime: string; // Obliquity-driven climate regime label
+  isInvertedInsolation: boolean; // True when annual-mean insolation peaks at the poles (>= ~54°)
   atmospherePalette: AtmosphereCloudPalette;
   tectonicPlateGrid: Uint8Array; // Plate IDs
   platesCount: number;
@@ -210,9 +214,10 @@ export function computeSurfaceModelCacheKey(
   const isMoon = Boolean(moon);
   const resolved = resolveHostStarForBody(planet, zone, stars);
   const starTeff = resolved.star?.Teff ?? resolved.starTeff;
+  const tiltKey = Math.round(((isMoon ? moon?.axialTiltDeg : planet.axialTiltDeg) ?? 0) * 10);
   return isMoon
-    ? `moon_${moon?.id || moon?.name}_${moon?.moonClass}_${moon?.radiusKm}_${moon?.gravityG}_${moon?.rockFrac}_${moon?.iceFrac}_${moon?.densityGcm3}_${moon?.surfaceTempK}_${moon?.pressureBar}_${moon?.hydrosphere?.coveragePct}_${starTeff}`
-    : `planet_${planet.a}_${planet.massEarth}_${planet.radiusEarth}_${planet.gravityG}_${planet.planetClass}_${planet.rockFrac}_${planet.iceFrac}_${planet.densityGcm3}_${planet.surfaceTempK}_${planet.pressureBar}_${planet.hydrosphere?.coveragePct}_${starTeff}`;
+    ? `moon_${moon?.id || moon?.name}_${moon?.moonClass}_${moon?.radiusKm}_${moon?.gravityG}_${moon?.rockFrac}_${moon?.iceFrac}_${moon?.densityGcm3}_${moon?.surfaceTempK}_${moon?.pressureBar}_${moon?.hydrosphere?.coveragePct}_${starTeff}_tilt${tiltKey}`
+    : `planet_${planet.a}_${planet.massEarth}_${planet.radiusEarth}_${planet.gravityG}_${planet.planetClass}_${planet.rockFrac}_${planet.iceFrac}_${planet.densityGcm3}_${planet.surfaceTempK}_${planet.pressureBar}_${planet.hydrosphere?.coveragePct}_${starTeff}_tilt${tiltKey}`;
 }
 
 export function getCachedPlanetarySurfaceModel(

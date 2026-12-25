@@ -131,16 +131,18 @@ export function sampleCityLightValue(
   hasLiquid: boolean,
   isMolten: boolean,
   cloudCover: number,
-  seed: number
+  seed: number,
+  isInvertedInsolation = false,
+  isGlacialIce = false
 ): number {
   if (isMolten) return 0;
   if (hasLiquid && h < seaLvl) return 0;
 
   const sinLat = Math.sin(latRad);
   const absSinLat = Math.abs(sinLat);
-  if (absSinLat > 0.89) return 0;
+  if (!isInvertedInsolation && absSinLat > 0.89) return 0;
 
-  const polarFade = 1 - smoothstep(0.68, 0.88, absSinLat);
+  const polarFade = isInvertedInsolation ? 1 : 1 - smoothstep(0.68, 0.88, absSinLat);
   const altAboveSea = Math.max(0, h - seaLvl);
   const alpineFade = 1 - smoothstep(0.24, 0.42, altAboveSea);
   if (polarFade <= 0.001 || alpineFade <= 0.001) return 0;
@@ -174,6 +176,7 @@ export function sampleCityLightValue(
 
   const urban = Math.max(metro * 1.15, corridor * 0.9) * (0.35 + 0.65 * region) + towns;
   const cloudDim = 1 - Math.max(0, Math.min(1, cloudCover)) * 0.62;
+  const iceFade = isGlacialIce && hasLiquid ? 0.08 : 1.0;
 
-  return Math.max(0, Math.min(1, urban * suitability * polarFade * alpineFade * cloudDim));
+  return Math.max(0, Math.min(1, urban * suitability * polarFade * alpineFade * cloudDim * iceFade));
 }

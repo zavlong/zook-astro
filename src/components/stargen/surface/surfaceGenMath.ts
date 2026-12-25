@@ -19,6 +19,12 @@ import type {
   SurfaceMapLayerType,
   SurfacePointTelemetry,
 } from './data/surfaceModelData';
+import {
+  computeObliquityCirculationMoisture,
+  computeObliquityClimateProfile,
+  computeObliquityCloudEnvelope,
+  sampleObliquityInsolation,
+} from './generation/obliquityClimate';
 
 export {
   BIOMES,
@@ -2193,6 +2199,12 @@ export function generatePlanetarySurfaceModel(
     });
   }
 
+  // Tidal locking to the star only applies to planets (!isMoon); moons are tidally locked to their host planet and rotate relative to the star!
+  const isTidallyLocked =
+    !isMoon && (planet.spinState?.toLowerCase().includes('locked') || planet.spinState?.includes('1:1'));
+  const rawAxialTiltDeg = activeBody.axialTiltDeg ?? 0;
+  const obliquityProfile = computeObliquityClimateProfile(rawAxialTiltDeg, isTidallyLocked);
+
   // Pass 1: Generate continuous base terrain, tectonic plate interactions, craters, cracks, volcanoes, & clouds
   let rawBaseMin = Infinity;
   let rawBaseMax = -Infinity;
@@ -2314,11 +2326,18 @@ export function generatePlanetarySurfaceModel(
           }
         }
 
-        const jetWave = Math.sin(deflectedLatRad * bandFreq + ggBandPhase + (swirl - 0.5) * 3.6) * 0.5 + 0.5;
-        const fineBands = Math.cos(deflectedLatRad * bandFreq * 2.1 - ggBandPhase * 0.6 - swirl * 2.4) * 0.22;
+        const ggTiltDamp = 1.0 - 0.35 * obliquityProfile.inversionBlend;
+        const rawJetWave = Math.sin(deflectedLatRad * bandFreq + ggBandPhase + (swirl - 0.5) * 3.6) * 0.5 + 0.5;
+        const jetWave = 0.5 + (rawJetWave - 0.5) * ggTiltDamp;
+        const fineBands =
+          Math.cos(deflectedLatRad * bandFreq * 2.1 - ggBandPhase * 0.6 - swirl * 2.4) * 0.22 * ggTiltDamp;
+        const polarHoodBoost =
+          obliquityProfile.inversionBlend > 0.01
+            ? Math.max(0, (absLat - 48) / 42) * 0.14 * obliquityProfile.inversionBlend
+            : 0;
         cloudGrid[idx] = Math.max(
           0,
-          Math.min(1, jetWave * 0.72 + fineBands + swirl * 0.28 + stormCloudMod)
+          Math.min(1, jetWave * 0.72 + fineBands + swirl * 0.28 + stormCloudMod + polarHoodBoost)
         );
         fractureGrid[idx] = bestStormInt;
         craterGrid[idx] = bestStormCode;
@@ -2697,10 +2716,6 @@ export function generatePlanetarySurfaceModel(
     seaLevelNormalized = allElevations[splitIndex];
   }
 
-  // Tidal locking to the star only applies to planets (!isMoon); moons are tidally locked to their host planet and rotate relative to the star!
-  const isTidallyLocked =
-    !isMoon && (planet.spinState?.toLowerCase().includes('locked') || planet.spinState?.includes('1:1'));
-
   // Compute thermal and biome grid
   const pBarAtmo = activeBody.pressureBar ?? 0;
   const baseScaleHeightKm = Math.max(2, (8.314 * Tbase) / (0.029 * Math.max(0.05, activeBody.gravityG) * 9.81 * 1000));
@@ -2736,10 +2751,14 @@ export function generatePlanetarySurfaceModel(
   let meltwaterPatchCount = 0;
 
   // Check if a deep water/ice shell world has any frozen ice on the globe (if Tmin <= freezingPointK)
+  const minInsolAnomaly = (obliquityProfile.minInsol - 1.0) * 1.05;
+  const maxInsolAnomaly = (obliquityProfile.maxInsol - 1.0) * 1.05;
   const approxTminOnGlobe =
-    Tbase * (1.0 - (isTidallyLocked ? 0.82 * lockedThermalFactor : 0.69 * thermalDiffFactor)) - 4 * waveAtmoScale;
+    Tbase * (1.0 + (isTidallyLocked ? -0.82 * lockedThermalFactor : minInsolAnomaly * thermalDiffFactor)) -
+    4 * waveAtmoScale;
   const approxTmaxOnGlobe =
-    Tbase * (1.0 + (isTidallyLocked ? 0.50 * lockedThermalFactor : 0.31 * thermalDiffFactor)) + 4 * waveAtmoScale;
+    Tbase * (1.0 + (isTidallyLocked ? 0.50 * lockedThermalFactor : maxInsolAnomaly * thermalDiffFactor)) +
+    4 * waveAtmoScale;
   const hasIceBoundaryOnDeepWaterWorld = isDeepWaterOrIceShell && hasLiquid && approxTminOnGlobe <= freezingPointK;
   // On saturated NH3-H2O worlds with coverageFrac < 0.96, lower-density H2O Ice I (0.917 g/cm^3) and ammonia hydrates
   // precipitate/condense out of saturated solution along the NH3-H2O liquidus to form continent-sized floating H2O icebergs!
@@ -2763,9 +2782,19 @@ export function generatePlanetarySurfaceModel(
       ? 'Tidally Locked Dayside Eyeball Megastorm & Equatorial Kelvin-Rossby Jet'
       : 'Tidally Locked Dayside Convective Updraft & Nightside Cold-Trap Subsidence'
     : rotHours < 16
-    ? 'Rapid-Rotator Multi-Cell Zonal Jet Streams & Baroclinic Cyclone Tracks'
+    ? obliquityProfile.isInvertedInsolation
+      ? 'Rapid-Rotator Inverted-Insolation Jets & Polar Convergence'
+      : 'Rapid-Rotator Multi-Cell Zonal Jet Streams & Baroclinic Cyclone Tracks'
     : rotHours > 96
-    ? 'Slow-Rotator Global Hadley Cell & Superrotating Equatorial Cloud Chevrons'
+    ? obliquityProfile.isInvertedInsolation
+      ? 'Slow-Rotator Inverted Pole-to-Pole Hadley Cell & Equatorial Clearing'
+      : 'Slow-Rotator Global Hadley Cell & Superrotating Equatorial Cloud Chevrons'
+    : obliquityProfile.isInvertedInsolation
+    ? 'Inverted-Insolation Pole-to-Pole Monsoon & Equatorial Subsidence'
+    : obliquityProfile.effectiveObliquityDeg >= 36
+    ? 'High-Obliquity Broadened Monsoon & Weakened Subtropical Belts'
+    : obliquityProfile.effectiveObliquityDeg < 8
+    ? 'Low-Obliquity Steep-Gradient Three-Cell Circulation & Permanent Polar Caps'
     : hasLiquid
     ? 'Three-Cell Hadley/Ferrel Circulation, ITCZ Squall Belt & Mid-Latitude Cyclones'
     : 'Three-Cell Baroclinic Frontal Waves & Subtropical Subsidence Belts';
@@ -2775,11 +2804,12 @@ export function generatePlanetarySurfaceModel(
   const subStormLon = 7 + (seed % 9);
 
   // Deterministic synoptic mid-latitude baroclinic cyclones for rotating worlds (16h <= rotHours <= 96h)
+  const cycBaseLat = Math.max(36, Math.min(68, 46 + (obliquityProfile.effectiveObliquityDeg - 23.4) * 0.25));
   const midCyclones = [
-    { lat: 46 + (seed % 11), lon: ((seed * 37) % 360) - 180, radius: 18 + (seed % 7), spin: 1 },
-    { lat: 51 + ((seed >> 3) % 10), lon: (((seed * 37) + 165) % 360) - 180, radius: 16 + ((seed >> 2) % 6), spin: 1 },
-    { lat: -(46 + ((seed >> 4) % 11)), lon: (((seed * 53) + 80) % 360) - 180, radius: 18 + ((seed >> 3) % 7), spin: -1 },
-    { lat: -(51 + ((seed >> 5) % 9)), lon: (((seed * 53) + 255) % 360) - 180, radius: 17 + ((seed >> 4) % 6), spin: -1 },
+    { lat: cycBaseLat + (seed % 11), lon: ((seed * 37) % 360) - 180, radius: 18 + (seed % 7), spin: 1 },
+    { lat: Math.min(78, cycBaseLat + 5) + ((seed >> 3) % 8), lon: (((seed * 37) + 165) % 360) - 180, radius: 16 + ((seed >> 2) % 6), spin: 1 },
+    { lat: -(cycBaseLat + ((seed >> 4) % 11)), lon: (((seed * 53) + 80) % 360) - 180, radius: 18 + ((seed >> 3) % 7), spin: -1 },
+    { lat: -(Math.min(78, cycBaseLat + 5) + ((seed >> 5) % 8)), lon: (((seed * 53) + 255) % 360) - 180, radius: 17 + ((seed >> 4) % 6), spin: -1 },
   ];
 
   // In iconFastMode, pre-evaluate smooth climate & moisture FBM fields on the 4x4 grid and bilinearly interpolate
@@ -2866,7 +2896,7 @@ export function generatePlanetarySurfaceModel(
     const lat = 90 - y;
     const absLat = Math.abs(lat);
     const latRad = (lat * Math.PI) / 180;
-    const latCos = Math.cos((absLat * Math.PI) / 180);
+    const insolAtLat = sampleObliquityInsolation(obliquityProfile, absLat);
     const isAnchorRow = !iconFastMode || y % pass1Step === 0 || y === height - 1;
 
     for (let x = 0; x < width; x++) {
@@ -2889,8 +2919,8 @@ export function generatePlanetarySurfaceModel(
         : (sphericalFbm(lat * 1.15 + 37, lon * 1.15 - 53, seed + 419, 4) - 0.5) * 44.0;
       const effLat = Math.max(-90, Math.min(90, lat + warpLat));
       const effAbsLat = Math.abs(effLat);
-      const effLatCos = Math.cos((effAbsLat * Math.PI) / 180);
-      const blendedLatCos = latCos * 0.62 + effLatCos * 0.38;
+      const insolAtEffLat = sampleObliquityInsolation(obliquityProfile, effAbsLat);
+      const blendedInsol = insolAtLat * 0.62 + insolAtEffLat * 0.38;
 
       // Solar insolation & atmospheric heat transport gradient + pressure-damped climatic wave
       const climateWave = fastClimateWaveGrid
@@ -2916,8 +2946,9 @@ export function generatePlanetarySurfaceModel(
             : -0.16 - 0.66 * Math.pow((distFromSubstellar - 0.5) * 2.0, 0.85);
         Tlocal = Tbase * (1.0 + lockedAnomaly * lockedThermalFactor) + climateWave;
       } else {
-        // Spherical mean of cos^1.15(lat) is ~0.69 -> +0.31 at equator, -0.69 at poles (yielding ~220 K to 320 K at 1 bar, 288 K)
-        Tlocal = Tbase * (1.0 + (Math.pow(blendedLatCos, 1.15) - 0.69) * thermalDiffFactor) + climateWave;
+        // Exact orbital annual-mean insolation normalized so global spherical mean = 1.0
+        // (naturally transitions from steep polar cooling at 0° to inverted warm poles / cool equator at >= 54°)
+        Tlocal = Tbase * (1.0 + (blendedInsol - 1.0) * 1.05 * thermalDiffFactor) + climateWave;
       }
       const Tclimate = Tlocal;
 
@@ -2959,20 +2990,8 @@ export function generatePlanetarySurfaceModel(
         const nightSubsidenceDry =
           distFromSubstellar > 0.48 ? Math.min(0.46, (distFromSubstellar - 0.48) * 0.92) : 0;
         circulationMoistTerm = substellarConv + eastJetPlume - nightSubsidenceDry;
-      } else if (rotHours < 16) {
-        // Rapid rotator: 5-7 alternating zonal Coriolis convergence/divergence bands
-        circulationMoistTerm = Math.cos(((effAbsLat * Math.PI) / 180) * 5.5) * 0.22;
-      } else if (rotHours > 96) {
-        // Slow rotator: global equator-to-pole Hadley cell (broad tropical convergence, polar subsidence)
-        circulationMoistTerm =
-          Math.exp(-Math.pow(effAbsLat / 38.0, 2)) * 0.24 -
-          Math.exp(-Math.pow((effAbsLat - 72.0) / 18.0, 2)) * 0.26;
       } else {
-        // Earth-like 3-cell circulation: ITCZ equatorial belt, subtropical high-pressure desert belt (~25Â°), Ferrel storm track (~52Â°)
-        const itczBoost = Math.exp(-Math.pow(effAbsLat / 14.5, 2)) * 0.26;
-        const hadleyDip = Math.exp(-Math.pow((effAbsLat - 25.0) / 11.5, 2)) * 0.34;
-        const ferrelBoost = Math.exp(-Math.pow((effAbsLat - 52.0) / 14.0, 2)) * 0.18;
-        circulationMoistTerm = itczBoost - hadleyDip + ferrelBoost;
+        circulationMoistTerm = computeObliquityCirculationMoisture(effAbsLat, rotHours, obliquityProfile);
       }
       const coastalBoost = hasLiquid ? Math.max(0, (0.22 - altRatio) * 0.82) : 0;
       const continentalDry = Math.max(0, (altRatio - 0.18) * 0.45);
@@ -3450,24 +3469,17 @@ export function generatePlanetarySurfaceModel(
             // Slow rotator (> 96h, e.g. Venus/Titan-like): global Hadley cell with planetary superrotating chevron waves
             const chevronShift = lon * 1.15 - absLat * 1.65 + (atmoSwirl - 0.5) * 32;
             const globalHadleyWave = sphericalFbm(lat * 1.45 + warpLat * 0.25, chevronShift, seed + 991, fbmOct(5));
-            const eqAndPolarHood =
-              0.82 + 0.22 * Math.exp(-Math.pow(absLat / 28.0, 2)) + 0.18 * Math.exp(-Math.pow((absLat - 78.0) / 14.0, 2));
+            const eqAndPolarHood = computeObliquityCloudEnvelope(effAbsLat, rotHours, obliquityProfile);
             rawRotCloud = Math.max(0, (globalHadleyWave * eqAndPolarHood * evapBoost - 0.32) / 0.68);
           } else {
-            // Earth-like 3-Cell Circulation (16h <= rotHours <= 96h):
-            // - Equatorial ITCZ convective thunderstorm belt (~0-12 deg)
-            // - Subtropical high-pressure Hadley subsidence clearings (~20-32 deg)
-            // - Mid-latitude Ferrel baroclinic storm tracks (~42-64 deg) with spiral comma cyclones
+            // Earth-like 3-Cell Circulation (16h <= rotHours <= 96h) modulated by obliquity:
             const shearedCloud = sphericalFbm(
               lat * 2.1 + (atmoSwirl - 0.5) * 28,
               lon * 1.65 + Math.cos(latRad * 3) * 26,
               seed + 991,
               fbmOct(5)
             );
-            const itczSquall = Math.exp(-Math.pow(effAbsLat / 11.5, 2)) * 0.34;
-            const subtropClear = Math.exp(-Math.pow((effAbsLat - 25.5) / 10.5, 2)) * 0.26;
-            const ferrelTrack = Math.exp(-Math.pow((effAbsLat - 52.0) / 14.5, 2)) * 0.26;
-            const threeCellEnv = 0.76 + itczSquall - subtropClear + ferrelTrack;
+            const threeCellEnv = computeObliquityCloudEnvelope(effAbsLat, rotHours, obliquityProfile);
 
             // Synoptic mid-latitude baroclinic comma cyclones
             let cycloneBoost = 0;
@@ -3815,6 +3827,10 @@ export function generatePlanetarySurfaceModel(
     cloudGrid,
     cloudOpacity,
     weatherRegime,
+    axialTiltDeg: rawAxialTiltDeg,
+    effectiveObliquityDeg: obliquityProfile.effectiveObliquityDeg,
+    climateRegime: obliquityProfile.climateRegime,
+    isInvertedInsolation: obliquityProfile.isInvertedInsolation,
     atmospherePalette,
     tectonicPlateGrid,
     platesCount,
@@ -4778,17 +4794,30 @@ export function sampleSurfacePoint(
       model.seaPalette.solventKey === 'NH3-H2O' ||
       model.seaPalette.solventKey === 'CH4-C2H6' ||
       model.compositionPalette.compositionLabel.includes('Tholin');
+    const isEquatorialIceBelt = model.isInvertedInsolation && Math.abs(clampedLat) < 40;
     if (isFrozenSea) {
-      biomeName = isTholinIce ? 'Tholin-Coated Sea Ice' : 'Frozen Sea Ice';
+      biomeName = isEquatorialIceBelt
+        ? isTholinIce
+          ? 'Equatorial Tholin Sea Ice Belt'
+          : 'Equatorial Sea Ice Belt'
+        : isTholinIce
+        ? 'Tholin-Coated Sea Ice'
+        : 'Frozen Sea Ice';
     } else if (model.hasLiquid && !model.isIcyWorld) {
       biomeName =
         biomeId === 13
           ? isTholinIce
             ? 'Tholin-Coated Glacial Peaks'
             : 'Alpine Glacial Peaks'
+          : isEquatorialIceBelt
+          ? isTholinIce
+            ? 'Equatorial Tholin Ice Belt'
+            : 'Equatorial Glacial Ice Belt'
           : isTholinIce
           ? 'Tholin-Coated Ice Sheet'
           : 'Glacial Ice Sheet';
+    } else if (biomeId === 8 && isEquatorialIceBelt) {
+      biomeName = isTholinIce ? 'Equatorial Tholin Ice Belt' : 'Equatorial Glacial Ice Belt';
     } else {
       biomeName = biomeDef.name;
     }
@@ -4814,8 +4843,11 @@ export function sampleSurfacePoint(
           : (isAmmoniaLife ? 'Cryo-Ammonia Forest' : 'Forest');
         biomeColor = fp.woodlandHex;
       } else {
+        const isEqCool = model.isInvertedInsolation && Math.abs(clampedLat) < 40;
         biomeName = isUnicellular
-          ? (isAmmoniaLife ? 'Cryo-Ammonia Sub-Polar Algal Plains' : 'Sub-Polar Algal Plains')
+          ? (isAmmoniaLife
+              ? (isEqCool ? 'Cryo-Ammonia Equatorial Cool Algal Plains' : 'Cryo-Ammonia Sub-Polar Algal Plains')
+              : (isEqCool ? 'Equatorial Cool Algal Plains' : 'Sub-Polar Algal Plains'))
           : (isAmmoniaLife ? 'Cryo-Ammonia Boreal Forest' : 'Boreal Forest');
         biomeColor = fp.taigaHex;
       }

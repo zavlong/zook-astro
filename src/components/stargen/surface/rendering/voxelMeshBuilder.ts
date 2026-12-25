@@ -237,6 +237,8 @@ export function build2DGlobeTextures(
 
       if (cityData) {
         const lonRad = (x / 360) * Math.PI * 2 - Math.PI;
+        const bId = surfaceModel.biomeGrid[sIdx];
+        const isGlacialIce = bId === 8 || bId === 13;
         const city = sampleCityLightValue(
           lonRad,
           latRad,
@@ -245,7 +247,9 @@ export function build2DGlobeTextures(
           surfaceModel.hasLiquid,
           surfaceModel.isMoltenWorld,
           clVal,
-          surfaceModel.seed
+          surfaceModel.seed,
+          surfaceModel.isInvertedInsolation,
+          isGlacialIce
         );
         const cityByte = Math.max(0, Math.min(255, Math.round(city * 255)));
         cityData[dIdx] = cityByte;

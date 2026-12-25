@@ -856,7 +856,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
                     : `Pixel-Encoded Biomes • Crust: ${surfaceModel.compositionPalette.compositionLabel}`}
                 </span>
                 <span>
-                  Weather: {surfaceModel.weatherRegime}
+                  Tilt: {surfaceModel.axialTiltDeg.toFixed(1)}° ({surfaceModel.climateRegime}) • Weather: {surfaceModel.weatherRegime}
                   {surfaceModel.hasActiveGeology ? ` • Active Geology (${surfaceModel.volcanoCount} Cones)` : ''}
                 </span>
               </div>
@@ -1008,7 +1008,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
                   • Drag to rotate
                 </span>
                 <span>
-                  {surfaceModel.weatherRegime} • {surfaceModel.atmospherePalette.classLabel} ({Math.round(surfaceModel.cloudOpacity * 100)}%)
+                  Tilt: {surfaceModel.axialTiltDeg.toFixed(1)}° ({surfaceModel.climateRegime}) • {surfaceModel.weatherRegime} • {surfaceModel.atmospherePalette.classLabel} ({Math.round(surfaceModel.cloudOpacity * 100)}%)
                 </span>
               </div>
             )}
