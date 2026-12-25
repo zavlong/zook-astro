@@ -361,7 +361,7 @@ export function createEtherealPlasmaNodeMaterial(params: {
   const V = positionViewDirection.normalize();
   const ndv = max(0.0, dot(N, V));
   const rim = pow(max(1e-4, float(1.0).sub(ndv)), 1.9);
-  const swirl = tslFbm3(positionLocal.mul(3.2).add(vec3(uPulseTime.mul(0.35), -uPulseTime.mul(0.22), 0.0)), 3);
+  const swirl = tslFbm3(positionLocal.mul(3.2).add(vec3(uPulseTime.mul(0.35), uPulseTime.mul(-0.22), 0.0)), 3);
   const pulse = sin(uPulseTime.mul(3.0).add(swirl.mul(6.0))).mul(0.25).add(0.75);
   const alpha = clamp(rim.mul(0.78).add(swirl.mul(0.28)).mul(pulse), 0.08, 0.92);
 
