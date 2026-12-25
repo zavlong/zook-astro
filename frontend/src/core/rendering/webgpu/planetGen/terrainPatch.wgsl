@@ -244,11 +244,12 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   landCol = mix(landCol, u.ice.rgb, landSnowMask * (1.0 - cliffMask * 0.65));
 
   // Landform albedo tinting: alpine ridges, crater ejecta/bowls & smooth thermal fissures/ice lineae
+  let airlessK = 1.0 - smootherstep(0.01, 0.25, u.cameraMeta.z);
   landCol = mix(landCol, u.landHigh.rgb * 0.90, mtnRidge * 0.45 * (1.0 - landSnowMask * 0.5));
   let rimDust = max(0.0, ejecta);
   let bowlDark = min(0.0, ejecta);
-  landCol = mix(landCol, mix(landCol * 1.32, u.ice.rgb, 0.22), rimDust * 0.55);
-  landCol = landCol * (1.0 + bowlDark * 0.28);
+  landCol = mix(landCol, mix(landCol * 1.32, u.ice.rgb, 0.22), rimDust * mix(0.55, 0.78, airlessK));
+  landCol = landCol * (1.0 + bowlDark * mix(0.28, 0.42, airlessK));
   if (fissure > 0.005) {
     let cryoFissureW = (1.0 - smootherstep(freezingK - 12.0, freezingK + 4.0, tempK)) * hasFreeze;
     let fissureRockCol = landCol * (1.0 - fissure * 0.46);
@@ -328,6 +329,60 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       let gz = noise3DPeriodic(mp + nDir * 0.25, 1023, seed + 7103u) - 0.5 - n1;
       gX = gX - gx * 0.95 * fade1;
       gZ = gZ + gz * 0.95 * fade1;
+
+      // Analytical 8 m periodic micro-crater dimples (1.4–3.2 m radius) on airless/thin worlds
+      if (airlessK > 0.05 && oceanMask < 0.2 && isMolten < 0.5) {
+        let q8 = mp * 0.125;
+        let b8 = floor(q8);
+        let bx8 = i32(b8.x);
+        let by8 = i32(b8.y);
+        let bz8 = i32(b8.z);
+        let m8 = 127;
+        let microSpawn = mix(0.0, 0.46, airlessK);
+        var microAlb: f32 = 0.0;
+        for (var dz: i32 = -1; dz <= 1; dz = dz + 1) {
+          for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
+            for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
+              let ix = bx8 + dx;
+              let iy = by8 + dy;
+              let iz = bz8 + dz;
+              let wx = ix & m8;
+              let wy = iy & m8;
+              let wz = iz & m8;
+              if (hash3f(wx, wy, wz, seed + 14009u) > microSpawn) {
+                continue;
+              }
+              let jit = hash3vec(wx, wy, wz, seed + 14207u) * 0.60 + vec3<f32>(0.20);
+              let site = vec3<f32>(f32(ix), f32(iy), f32(iz)) + jit;
+              let sizeH = hash3f(wx, wy, wz, seed + 14519u);
+              let r8 = 0.175 + 0.225 * sizeH;
+              let diff = q8 - site;
+              let dist8 = length(diff);
+              let uc = dist8 / r8;
+              if (uc < 1.35) {
+                // Exact derivatives of smooth quintic bowl & raised rim profile
+                let tB = clamp(uc / 0.82, 0.0, 1.0);
+                let dBowl = (30.0 * tB * tB * (1.0 - tB) * (1.0 - tB)) / 0.82;
+                let tR1 = clamp((uc - 0.54) / 0.32, 0.0, 1.0);
+                let sR1 = tR1 * tR1 * tR1 * (tR1 * (tR1 * 6.0 - 15.0) + 10.0);
+                let dR1 = (30.0 * tR1 * tR1 * (1.0 - tR1) * (1.0 - tR1)) / 0.32;
+                let tR2 = clamp((uc - 0.86) / 0.49, 0.0, 1.0);
+                let sR2 = 1.0 - tR2 * tR2 * tR2 * (tR2 * (tR2 * 6.0 - 15.0) + 10.0);
+                let dR2 = -(30.0 * tR2 * tR2 * (1.0 - tR2) * (1.0 - tR2)) / 0.49;
+                let dHdu = (dBowl + 0.34 * (dR1 * sR2 + sR1 * dR2)) / r8;
+                let radDir = diff / max(dist8, 1e-4);
+                let gain8 = 0.14 * fade1 * airlessK * (0.6 + 0.7 * sizeH);
+                gX = gX - dot(radDir, eDir) * dHdu * gain8;
+                gZ = gZ + dot(radDir, nDir) * dHdu * gain8;
+                let rim8 = sR1 * sR2;
+                let bowl8 = 1.0 - tB * tB * tB * (tB * (tB * 6.0 - 15.0) + 10.0);
+                microAlb = microAlb + (rim8 * 0.22 - bowl8 * 0.14) * fade1 * airlessK;
+              }
+            }
+          }
+        }
+        biomeCol = biomeCol * clamp(1.0 + microAlb, 0.72, 1.28);
+      }
     }
     N = normalize(N + vec3<f32>(gX, 0.0, gZ) * landW);
   }

@@ -138,6 +138,13 @@ fn smootherstep(lo: f32, hi: f32, x: f32) -> f32 {
   return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
 }
 
+fn sampleAtlasElev(d: vec3<f32>, lod: f32) -> f32 {
+  let f = dirToCubeFaceUV(normalize(d));
+  let uv = (f.xy * 128.0 + vec2<f32>(1.0)) / 130.0;
+  let lyr = getLayer(u32(f.z));
+  return textureSampleLevel(atlasTex, atlasSampler, uv, lyr, lod).r;
+}
+
 fn evaluateLayerColor(raw: vec4<f32>, dir: vec3<f32>) -> vec3<f32> {
   let elev = clamp(raw.r, 0.0, 1.0);
   let tempK = raw.g;
@@ -293,6 +300,22 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   var col = evaluateLayerColor(raw, dir);
 
   if (u.viewMode == 1u) {
+    // Seam-free spherical NW hillshade on solid terrain (highlights planetary craters & ridges)
+    if ((u.displayLayer == 0u || u.displayLayer == 2u) && u.isNoSurface < 0.5) {
+      let hasOceanNow = u.hasLiquid * step(0.001, u.seaLevel);
+      let oceanMaskHS = (1.0 - smootherstep(u.seaLevel - 0.004, u.seaLevel + 0.004, raw.r)) * hasOceanNow;
+      let landW = 1.0 - oceanMaskHS;
+      let eastDir = vec3<f32>(cos(lon), 0.0, -sin(lon));
+      let northDir = vec3<f32>(-sin(lat) * sin(lon), cos(lat), -sin(lat) * cos(lon));
+      let eps = 0.011;
+      let hE = sampleAtlasElev(mapDir + eastDir * eps, lod);
+      let hN = sampleAtlasElev(mapDir + northDir * eps, lod);
+      let slopeGrad = ((raw.r - hE) * 0.72 + (hN - raw.r) * 0.69) * 26.0 * landW;
+      let loShade = select(0.86, 0.78, u.displayLayer == 0u);
+      let hiShade = select(1.14, 1.24, u.displayLayer == 0u);
+      col = col * clamp(1.0 + slopeGrad, loShade, hiShade);
+    }
+
     // 2D Equirectangular Map overlays
     if ((u.overlayFlags & 1u) != 0u && u.isNoSurface < 0.5) {
       let edge = hexEdgeMask(dir);
@@ -332,7 +355,25 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     return vec4<f32>(bg, 1.0);
   }
 
-  let ndl = max(0.0, dot(camN, L));
+  var shadeN = camN;
+  if (u.displayLayer == 0u && u.isNoSurface < 0.5) {
+    let hasOceanNow = u.hasLiquid * step(0.001, u.seaLevel);
+    let oceanMaskB = (1.0 - smootherstep(u.seaLevel - 0.004, u.seaLevel + 0.004, raw.r)) * hasOceanNow;
+    let landW = 1.0 - oceanMaskB;
+    let upRef = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(camN.y) > 0.96);
+    let camT = normalize(cross(upRef, camN));
+    let camB = normalize(cross(camN, camT));
+    let pT = vec3<f32>(camT.x, camT.y * cp - camT.z * sp, camT.y * sp + camT.z * cp);
+    let dirT = vec3<f32>(pT.x * cy + pT.z * sy, pT.y, -pT.x * sy + pT.z * cy);
+    let pB = vec3<f32>(camB.x, camB.y * cp - camB.z * sp, camB.y * sp + camB.z * cp);
+    let dirB = vec3<f32>(pB.x * cy + pB.z * sy, pB.y, -pB.x * sy + pB.z * cy);
+    let epsG = 0.011;
+    let hT = sampleAtlasElev(globeDir + dirT * epsG, lod);
+    let hB = sampleAtlasElev(globeDir + dirB * epsG, lod);
+    shadeN = normalize(camN - (camT * (hT - raw.r) + camB * (hB - raw.r)) * (22.0 * landW));
+  }
+
+  let ndl = max(0.0, dot(shadeN, L));
   let dayShade = 0.09 + ndl * 1.12;
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.32);
   var lit = col * dayShade * starTint;

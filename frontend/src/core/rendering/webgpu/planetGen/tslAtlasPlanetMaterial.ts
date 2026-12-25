@@ -312,7 +312,7 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
           const det = dot(dPx, r1);
           const gradLocal = r1.mul(dHx).add(r2.mul(dHy));
           const landBumpWeight = float(1.0).sub(oceanMask);
-          const gain = uBumpScale.mul(0.022).mul(landBumpWeight.mul(landBumpWeight));
+          const gain = uBumpScale.mul(0.030).mul(landBumpWeight.mul(landBumpWeight));
           If(det.mul(det).greaterThan(1e-12), () => {
             const rawPert = gradLocal.mul(gain.div(det));
             const pLen = length(rawPert);

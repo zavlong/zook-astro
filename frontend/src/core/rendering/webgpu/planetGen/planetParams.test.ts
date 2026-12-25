@@ -33,7 +33,7 @@ describe('PlanetParams 64-byte uniform layout & packer', () => {
       ridgeStrength: 44,
       moistureBias: 48,
       lapseRate: 52,
-      _pad0: 56,
+      craterDensity: 56,
       _pad1: 60,
     });
   });
@@ -55,6 +55,7 @@ describe('PlanetParams 64-byte uniform layout & packer', () => {
         ridgeStrength: 0.78,
         moistureBias: -0.15,
         lapseRate: 61.25,
+        craterDensity: 0.72,
       },
       out
     );
@@ -85,8 +86,15 @@ describe('PlanetParams 64-byte uniform layout & packer', () => {
     // Block 3 (48..63)
     expect(dv.getFloat32(48, true)).toBeCloseTo(-0.15, 6);
     expect(dv.getFloat32(52, true)).toBeCloseTo(61.25, 6);
-    expect(dv.getFloat32(56, true)).toBe(0);
+    expect(dv.getFloat32(56, true)).toBeCloseTo(0.72, 6);
     expect(dv.getFloat32(60, true)).toBe(0);
+
+    // Defaults craterDensity to 0 when omitted
+    const omitted = packPlanetParams({
+      ...EARTH_LIKE_PLANET_PARAMS,
+      craterDensity: undefined,
+    });
+    expect(new DataView(omitted).getFloat32(56, true)).toBe(0);
   });
 
   it('reuses default shared 64-byte buffer and normalizes degenerate spinAxis to [0, 1, 0]', () => {
@@ -133,7 +141,7 @@ describe('PlanetParams 64-byte uniform layout & packer', () => {
       'ridgeStrength:f32',
       'moistureBias:f32',
       'lapseRate:f32',
-      '_pad0:f32',
+      'craterDensity:f32',
       '_pad1:f32',
     ]);
 

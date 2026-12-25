@@ -152,6 +152,56 @@ fn smax(a: f32, b: f32, k: f32) -> f32 {
   return max(a, b) + h * h * h * k * (1.0 / 6.0);
 }
 
+// Overlap-safe 3x3x3 periodic crater tier (zero Voronoi border clipping, craters nest cleanly).
+// Returns vec2<f32>(deltaHeightM, ejectaSignal).
+fn evalPeriodicCraters3D(
+  p: vec3<f32>,
+  mask: i32,
+  seed: u32,
+  spawnProb: f32,
+  depthMin: f32,
+  depthMax: f32,
+  allowPeak: bool
+) -> vec2<f32> {
+  let base = floor(p);
+  let bx = i32(base.x);
+  let by = i32(base.y);
+  let bz = i32(base.z);
+
+  var dh: f32 = 0.0;
+  var ej: f32 = 0.0;
+  for (var dz: i32 = -1; dz <= 1; dz = dz + 1) {
+    for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
+      for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
+        let ix = bx + dx;
+        let iy = by + dy;
+        let iz = bz + dz;
+        let wx = ix & mask;
+        let wy = iy & mask;
+        let wz = iz & mask;
+        if (hash3f(wx, wy, wz, seed + 409u) > spawnProb) {
+          continue;
+        }
+        let jitter = hash3vec(wx, wy, wz, seed) * 0.60 + vec3<f32>(0.20);
+        let site = vec3<f32>(f32(ix), f32(iy), f32(iz)) + jitter;
+        let sizeH = hash3f(wx, wy, wz, seed + 827u);
+        let rad = 0.16 + 0.24 * sizeH;
+        let dist = length(p - site);
+        let uc = dist / rad;
+        if (uc < 1.38) {
+          let cDepth = mix(depthMin, depthMax, sizeH);
+          let bowl = 1.0 - smootherstep(0.0, 0.84, uc);
+          let rim = smootherstep(0.54, 0.88, uc) * (1.0 - smootherstep(0.88, 1.38, uc));
+          let peak = select(0.0, (1.0 - smootherstep(0.0, 0.28, uc)) * cDepth * 0.34, allowPeak && sizeH > 0.48);
+          dh = dh - bowl * cDepth + peak + rim * cDepth * 0.38;
+          ej = ej + (rim * 0.85 - bowl * 0.55);
+        }
+      }
+    }
+  }
+  return vec2<f32>(dh, ej);
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let stride = u32(bake.east.w + 0.5);
@@ -358,37 +408,43 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
       }
     }
 
-    // 4. Pressure-Scaled Impact Craters (raised rims, bowls & central peaks, smooth coastal fade)
+    // 4. Multi-Scale Overlap-Safe Impact Craters (4 Nyquist-safe periodic tiers: 2048/512/128/32 m)
     let craterCoastalFade = select(1.0, smootherstep(seaLevel, seaLevel + 0.045, elevRefined), hasSea);
     let craterProm =
-      mix(0.85, 0.10, smootherstep(0.01, 0.55, pressureBar)) *
+      max(bake.planet.craterDensity, mix(0.92, 0.10, smootherstep(0.01, 0.55, pressureBar))) *
       craterCoastalFade *
       (1.0 - isMolten);
     if (craterProm > 0.01) {
-      // Hero craters (non-volcano Grid A cells)
-      if (!isVolcCell && vorA.y > 1.0 - craterProm * 0.55 && wHill > 0.01) {
-        let cRad = 0.20 + vorA.z * 0.16;
-        let uc = vorA.x / cRad;
-        if (uc < 1.38) {
-          let cDepth = (140.0 + vorA.z * 200.0) * wHill * edgeFadeA * craterCoastalFade;
-          let bowl = 1.0 - smootherstep(0.0, 0.82, uc);
-          let peak = select(0.0, (1.0 - smootherstep(0.0, 0.28, uc)) * cDepth * 0.48, vorA.z > 0.45);
-          let rim = smootherstep(0.58, 0.88, uc) * (1.0 - smootherstep(0.88, 1.38, uc));
-          landH = landH - bowl * cDepth + peak + rim * cDepth * 0.42;
-          craterEjecta = clamp(craterEjecta + (rim * 0.92 - bowl * 0.58) * edgeFadeA * craterCoastalFade, -1.0, 1.0);
-        }
+      let wCraterA = 1.0 - smootherstep(4500.0, 28000.0, r);
+      let wCraterB = 1.0 - smootherstep(900.0, 7000.0, r);
+      let wCraterC = 1.0 - smootherstep(240.0, 2000.0, r);
+      if (wCraterA > 0.01) {
+        let cA = evalPeriodicCraters3D(
+          metricP * (1.0 / 2048.0), 7, seed + 10111u, craterProm * 0.52, 150.0, 380.0, true
+        );
+        landH = landH + cA.x * wCraterA * craterCoastalFade;
+        craterEjecta = clamp(craterEjecta + cA.y * wCraterA * craterCoastalFade, -1.0, 1.0);
       }
-      // Secondary craters (Grid B)
-      if (wCrag > 0.01 && craterProm > 0.12 && vorB.y > 1.0 - craterProm * 0.45) {
-        let sRad = 0.16 + vorB.z * 0.16;
-        let us = vorB.x / sRad;
-        if (us < 1.38) {
-          let sDepth = (28.0 + vorB.z * 48.0) * wCrag * edgeFadeB * craterCoastalFade;
-          let sBowl = 1.0 - smootherstep(0.0, 0.82, us);
-          let sRim = smootherstep(0.58, 0.88, us) * (1.0 - smootherstep(0.88, 1.38, us));
-          landH = landH - sBowl * sDepth + sRim * sDepth * 0.40;
-          craterEjecta = clamp(craterEjecta + (sRim * 0.72 - sBowl * 0.42) * edgeFadeB * craterCoastalFade, -1.0, 1.0);
-        }
+      if (wCraterB > 0.01) {
+        let cB = evalPeriodicCraters3D(
+          metricP * (1.0 / 512.0), 31, seed + 10427u, craterProm * 0.55, 34.0, 92.0, true
+        );
+        landH = landH + cB.x * wCraterB * craterCoastalFade;
+        craterEjecta = clamp(craterEjecta + cB.y * wCraterB * craterCoastalFade * 0.90, -1.0, 1.0);
+      }
+      if (wCraterC > 0.01) {
+        let cC = evalPeriodicCraters3D(
+          metricP * (1.0 / 128.0), 127, seed + 10753u, craterProm * 0.58, 5.5, 17.0, false
+        );
+        landH = landH + cC.x * wCraterC * craterCoastalFade;
+        craterEjecta = clamp(craterEjecta + cC.y * wCraterC * craterCoastalFade * 0.80, -1.0, 1.0);
+      }
+      if (wMicro > 0.01 && craterProm > 0.18) {
+        let cD = evalPeriodicCraters3D(
+          metricP * (1.0 / 32.0), 511, seed + 11119u, craterProm * 0.50, 1.1, 3.2, false
+        );
+        landH = landH + cD.x * wMicro * craterCoastalFade;
+        craterEjecta = clamp(craterEjecta + cD.y * wMicro * craterCoastalFade * 0.65, -1.0, 1.0);
       }
     }
 

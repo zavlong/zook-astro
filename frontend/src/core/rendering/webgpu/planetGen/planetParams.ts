@@ -8,7 +8,7 @@
  *   Block 0 (bytes  0–15): spinAxis: vec3<f32>, gravity: f32
  *   Block 1 (bytes 16–31): seaLevel: f32, obliquity: f32, rotationBands: f32, eqTemp: f32
  *   Block 2 (bytes 32–47): planetSeed: u32, tectonicMode: u32, continentScale: f32, ridgeStrength: f32
- *   Block 3 (bytes 48–63): moistureBias: f32, lapseRate: f32, _pad0: f32, _pad1: f32
+ *   Block 3 (bytes 48–63): moistureBias: f32, lapseRate: f32, craterDensity: f32, _pad1: f32
  */
 
 export const PLANET_PARAMS_BYTE_LENGTH = 64;
@@ -29,7 +29,7 @@ export const PLANET_PARAMS_OFFSETS = {
   ridgeStrength: 44,
   moistureBias: 48,
   lapseRate: 52,
-  _pad0: 56,
+  craterDensity: 56,
   _pad1: 60,
 } as const;
 
@@ -69,6 +69,8 @@ export interface PlanetParams {
   moistureBias: number;
   /** Temperature lapse drop (K) across `[seaLevel .. 1.0]` elevation span. */
   lapseRate: number;
+  /** Atmospheric/tectonic impact cratering prominence in `[0, 1]` (defaults to `0`). */
+  craterDensity?: number;
 }
 
 export interface PlanetParamsBuffer {
@@ -173,7 +175,7 @@ export function packPlanetParams(
   // Block 3 (bytes 48–63)
   f32[12] = p.moistureBias;
   f32[13] = p.lapseRate;
-  f32[14] = 0;
+  f32[14] = Math.max(0, Math.min(1, p.craterDensity ?? 0));
   f32[15] = 0;
 
   return targetBuf;
@@ -207,4 +209,5 @@ export const EARTH_LIKE_PLANET_PARAMS: PlanetParams = {
   ridgeStrength: 0.42,
   moistureBias: 0.0,
   lapseRate: 52.0,
+  craterDensity: 0.08,
 };

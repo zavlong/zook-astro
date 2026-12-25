@@ -22,7 +22,7 @@ struct PlanetParams {
   // Block 3 (bytes 48-63)
   moistureBias: f32,
   lapseRate: f32,
-  _pad0: f32,
+  craterDensity: f32,
   _pad1: f32,
 };
 
@@ -180,6 +180,56 @@ fn evalTectonicPlates3D(d: vec3<f32>, scale: f32, seed: u32) -> vec3<f32> {
   return vec3<f32>(blendedBuoy, boundaryProximity, convergence);
 }
 
+// Named `quinticStep` to avoid colliding with `smootherstep` in concatenated terrain shaders.
+fn quinticStep(lo: f32, hi: f32, x: f32) -> f32 {
+  let t = clamp((x - lo) / max(1e-5, hi - lo), 0.0, 1.0);
+  return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+}
+
+// Overlap-safe 3D spherical crater layer (3x3x3 cell neighborhood, zero Voronoi clipping, zero seams).
+fn evalSphericalCraterLayer(
+  d: vec3<f32>,
+  freq: f32,
+  seed: u32,
+  spawnChance: f32,
+  depthScale: f32,
+  allowPeak: bool
+) -> f32 {
+  let q = d * freq;
+  let base = floor(q);
+  let bx = i32(base.x);
+  let by = i32(base.y);
+  let bz = i32(base.z);
+
+  var delta: f32 = 0.0;
+  for (var dz: i32 = -1; dz <= 1; dz = dz + 1) {
+    for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
+      for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
+        let cx = bx + dx;
+        let cy = by + dy;
+        let cz = bz + dz;
+        if (hash3f(cx, cy, cz, seed + 409u) > spawnChance) {
+          continue;
+        }
+        let jitter = hash3vec(cx, cy, cz, seed) * 0.64 + vec3<f32>(0.18);
+        let site = vec3<f32>(f32(cx), f32(cy), f32(cz)) + jitter;
+        let sizeH = hash3f(cx, cy, cz, seed + 827u);
+        let r = 0.18 + 0.24 * sizeH;
+        let diff = q - site;
+        let dist = length(diff);
+        let u = dist / r;
+        if (u < 1.38) {
+          let bowl = 1.0 - quinticStep(0.0, 0.86, u);
+          let rim = quinticStep(0.54, 0.88, u) * (1.0 - quinticStep(0.88, 1.38, u));
+          let peak = select(0.0, (1.0 - quinticStep(0.0, 0.28, u)) * 0.30, allowPeak && sizeH > 0.48);
+          delta = delta + depthScale * (0.65 + 0.70 * sizeH) * (-bowl + rim * 0.36 + peak);
+        }
+      }
+    }
+  }
+  return delta;
+}
+
 // Obliquity-coupled circulation moisture anomaly mirroring `obliquityClimate.ts`.
 fn evalCirculationMoisture(effAbsLat: f32, rotationBands: f32, tiltDeg: f32, inv: f32) -> f32 {
   if (rotationBands >= 4.5) {
@@ -319,6 +369,22 @@ fn samplePlanet(dir: vec3<f32>, p: PlanetParams) -> vec4<f32> {
         0.0,
         1.0
       );
+    }
+  }
+
+  // Seamless 3-tier planetary impact craters (giant basins, regional craters, highland pockmarks)
+  if (p.tectonicMode != 4u && p.craterDensity > 0.01) {
+    let landCraterFade = select(
+      1.0,
+      quinticStep(p.seaLevel - 0.04, p.seaLevel + 0.06, elevation),
+      p.seaLevel > 0.001
+    );
+    let cd = clamp(p.craterDensity, 0.0, 1.0) * landCraterFade;
+    if (cd > 0.01) {
+      let c1 = evalSphericalCraterLayer(d, 2.6, p.planetSeed + 6007u, cd * 0.14, 0.15, true);
+      let c2 = evalSphericalCraterLayer(d, 6.2, p.planetSeed + 6311u, cd * 0.28, 0.095, true);
+      let c3 = evalSphericalCraterLayer(d, 13.5, p.planetSeed + 6709u, cd * 0.42, 0.055, false);
+      elevation = clamp(elevation + (c1 + c2 + c3) * (0.55 + 0.45 * cd), 0.0, 1.0);
     }
   }
 

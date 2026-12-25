@@ -42,7 +42,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     echoU32[11] = bitcast<u32>(params.ridgeStrength);
     echoU32[12] = bitcast<u32>(params.moistureBias);
     echoU32[13] = bitcast<u32>(params.lapseRate);
-    echoU32[14] = bitcast<u32>(params._pad0);
+    echoU32[14] = bitcast<u32>(params.craterDensity);
     echoU32[15] = bitcast<u32>(params._pad1);
   }
   if (idx < arrayLength(&probeDirs)) {

@@ -256,6 +256,27 @@ export function buildPlanetParamsForBody(
       ? 0.0
       : clamp(42.0 * atmoLapseFactor * (0.65 + 0.35 * Math.min(2.2, info.gravityG)), 8.0, 88.0);
 
+  // Physically-grounded impact crater density [0..1] scaled by atmosphere, age/gravity & volcanic resurfacing
+  let craterDensity = 0.0;
+  if (info.isNoSurface) {
+    craterDensity = 0.0;
+  } else if (info.isMolten) {
+    craterDensity = 0.08;
+  } else if (info.pressureBar < 0.005) {
+    craterDensity = 0.95;
+  } else if (info.pressureBar < 0.05) {
+    const t = (info.pressureBar - 0.005) / 0.045;
+    craterDensity = 0.85 + t * (0.55 - 0.85);
+  } else if (info.pressureBar < 0.35) {
+    const t = (info.pressureBar - 0.05) / 0.3;
+    craterDensity = 0.55 + t * (0.22 - 0.55);
+  } else {
+    craterDensity = clamp(0.18 - info.pressureBar * 0.03, 0.06, 0.18);
+  }
+  if (!info.isNoSurface && !info.isMolten && (info.isMoon || info.gravityG < 0.35)) {
+    craterDensity = clamp(craterDensity + 0.08, 0.0, 1.0);
+  }
+
   return {
     spinAxis: [0, 1, 0],
     gravity: info.gravityG,
@@ -269,6 +290,7 @@ export function buildPlanetParamsForBody(
     ridgeStrength,
     moistureBias,
     lapseRate,
+    craterDensity,
   };
 }
 
