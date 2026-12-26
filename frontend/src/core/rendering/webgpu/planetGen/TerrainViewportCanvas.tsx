@@ -116,6 +116,8 @@ interface SharedTerrainResources {
   centerGridCoords: Float32Array;
   solidIndexCount: number;
   hollowIndexCount: number;
+  solidSurfaceIndexCount: number;
+  hollowSurfaceIndexCount: number;
 }
 
 let cachedResourcesPromise: Promise<SharedTerrainResources | null> | null = null;
@@ -275,6 +277,8 @@ function getOrCreateSharedTerrainResources(
       centerGridCoords: mesh.centerGridCoords,
       solidIndexCount: mesh.solidIndexCount,
       hollowIndexCount: mesh.hollowIndexCount,
+      solidSurfaceIndexCount: mesh.solidSurfaceIndexCount,
+      hollowSurfaceIndexCount: mesh.hollowSurfaceIndexCount,
     };
   })().catch((err) => {
     console.error('[Stage 5] Failed to compile terrain pipelines:', err);
@@ -1224,18 +1228,18 @@ export const TerrainViewportCanvas = React.forwardRef<
           drawIcebergs,
         });
 
-        // Draw translucent 3D liquid water layer over nested clipmap rings (smooth fragment shorelines)
+        // Draw translucent 3D liquid water layer over nested clipmap rings (surface indices only — zero skirts)
         if (drawWater) {
           pass.setPipeline(g.res.waterPipeline);
           pass.setBindGroup(0, g.waterBG);
           if (visibleRings[0]) {
             pass.setIndexBuffer(g.res.solidIndexBuf, 'uint32');
-            pass.drawIndexed(g.res.solidIndexCount, 1, 0, 0, 0);
+            pass.drawIndexed(g.res.solidSurfaceIndexCount, 1, 0, 0, 0);
           }
           pass.setIndexBuffer(g.res.hollowIndexBuf, 'uint32');
           for (let L = 1; L < CLIPMAP_RING_COUNT; L++) {
             if (visibleRings[L]) {
-              pass.drawIndexed(g.res.hollowIndexCount, 1, 0, 0, L);
+              pass.drawIndexed(g.res.hollowSurfaceIndexCount, 1, 0, 0, L);
             }
           }
         }

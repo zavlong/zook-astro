@@ -45,6 +45,8 @@ export interface ClipmapRingMeshData {
   vertexCount: number;
   solidIndexCount: number;
   hollowIndexCount: number;
+  solidSurfaceIndexCount: number;
+  hollowSurfaceIndexCount: number;
 }
 
 export interface ClipmapRingState {
@@ -176,6 +178,8 @@ export function createClipmapRingMesh(): ClipmapRingMeshData {
       }
     }
   }
+  const solidSurfaceIndexCount = solidArr.length;
+  const hollowSurfaceIndexCount = hollowArr.length;
   pushSkirtQuads(solidArr);
   pushSkirtQuads(hollowArr);
 
@@ -192,6 +196,8 @@ export function createClipmapRingMesh(): ClipmapRingMeshData {
     vertexCount,
     solidIndexCount: solidArr.length,
     hollowIndexCount: hollowArr.length,
+    solidSurfaceIndexCount,
+    hollowSurfaceIndexCount,
   };
 }
 
