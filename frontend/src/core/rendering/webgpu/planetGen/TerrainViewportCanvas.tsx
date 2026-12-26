@@ -28,10 +28,15 @@ import terrainWaterWgsl from './terrainWater.wgsl?raw';
 import type { ColonyDesignation } from '../../../data/empireData';
 import { getColonyCityLightConfig } from '../../../../components/stargen/rendering/cityLightsTextureGen';
 import {
+  FLOATING_CLOUD_DECK_ALT_M,
+  FLOATING_OCEAN_DECK_ALT_M,
   applyCityBiomeToTelemetry,
+  cityPlacementModeToFloat,
   colonyDesignationToTypeIndex,
   computeColonyPressurizedMode,
   packCitySitesFloat32,
+  resolveColonyCityPlacementMode,
+  sampleColonyCitySitesCpu,
   type ColonyCitySite,
 } from './planetCityField';
 import {
@@ -180,7 +185,7 @@ function getOrCreateSharedTerrainResources(
       compileShaderOrThrow(
         ctx.device,
         'terrainWaterModule',
-        `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainWaterWgsl}`
+        `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainWaterWgsl}`
       ),
       createSharedPropResources(ctx, compileShaderOrThrow),
     ]);
@@ -1073,19 +1078,32 @@ export const TerrainViewportCanvas = React.forwardRef<
           s.fpDiveDepthM = 0;
           s.overviewDiveM = 0;
         }
+        const cityMode = resolveColonyCityPlacementMode(p.params, p.palette);
+        const onFloatingCity =
+          (cityMode === 'floating-ocean' || cityMode === 'floating-cloud') &&
+          Boolean(p.citySites && p.citySites.length > 0) &&
+          sampleColonyCitySitesCpu(s.frame.anchorDir, p.citySites!, p.params.planetSeed).cityDensity >= 0.16;
+
         let surfaceFloorM = s.groundHeightM;
         let effectiveEyeM = p.eyeHeightM;
-        if (hasOceanSurface && s.groundHeightM < 0) {
+        if (cityMode === 'floating-cloud' && onFloatingCity) {
+          surfaceFloorM = FLOATING_CLOUD_DECK_ALT_M;
+        } else if (hasOceanSurface && s.groundHeightM < 0) {
           if (p.cameraMode === 'first-person') {
             if (s.fpDiveDepthM > 0.01) {
               const targetCamY = Math.max(s.groundHeightM + 1.5, -s.fpDiveDepthM);
               surfaceFloorM = targetCamY;
               effectiveEyeM = 0;
             } else {
-              surfaceFloorM = 0.0;
+              surfaceFloorM = onFloatingCity ? FLOATING_OCEAN_DECK_ALT_M : 0.0;
             }
           } else {
-            surfaceFloorM = s.overviewDiveM > 0.5 ? Math.max(s.groundHeightM + 8.0, -s.overviewDiveM) : 0.0;
+            surfaceFloorM =
+              s.overviewDiveM > 0.5
+                ? Math.max(s.groundHeightM + 8.0, -s.overviewDiveM)
+                : onFloatingCity
+                  ? FLOATING_OCEAN_DECK_ALT_M
+                  : 0.0;
           }
         }
 
@@ -1218,12 +1236,13 @@ export const TerrainViewportCanvas = React.forwardRef<
         const pressurizedMode = colonyCfg
           ? computeColonyPressurizedMode(p.palette, localPressureBar, siteTempK)
           : false;
+        const floatingModeF = cityPlacementModeToFloat(cityMode);
         tf[108] = colonyCfg ? colonyCfg.intensity : 0.0;
         tf[109] = colonyType;
         tf[110] = pressurizedMode ? 1.0 : 0.0;
         const citySiteCount = colonyCfg ? packCitySitesFloat32(p.citySites, tf, 116) : packCitySitesFloat32(undefined, tf, 116);
         tf[111] = citySiteCount;
-        writeHex4(tf, 112, colonyCfg ? colonyCfg.colorHex : '#ffbe5c', 1.0);
+        writeHex4(tf, 112, colonyCfg ? colonyCfg.colorHex : '#ffbe5c', floatingModeF);
         g.ctx.device.queue.writeBuffer(g.terrainBuf, 0, g.terrainStaging);
 
         const firstCity = p.citySites && p.citySites[0] ? `${p.citySites[0].lat},${p.citySites[0].lon}` : '';
@@ -1266,8 +1285,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           p.params.seaLevel > 0.001;
         const drawCities =
           Boolean(colonyCfg && colonyCfg.intensity > 0.01 && citySiteCount > 0) &&
-          !p.palette.isNoSurface &&
-          !p.palette.isMolten;
+          !p.palette.isMolten &&
+          (!p.palette.isNoSurface || cityMode === 'floating-cloud');
         const drawWater = p.palette.hasLiquid && !p.palette.isNoSurface && p.params.seaLevel > 0.001;
         const enc = g.ctx.device.createCommandEncoder();
         const needsFullRebake = bakeKey !== g.lastBakeKey;

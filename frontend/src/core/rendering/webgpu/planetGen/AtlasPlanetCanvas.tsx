@@ -16,8 +16,9 @@ import terrainCityFieldWgsl from './terrainCityField.wgsl?raw';
 import type { ColonyDesignation } from '../../../data/empireData';
 import { getColonyCityLightConfig } from '../../../../components/stargen/rendering/cityLightsTextureGen';
 import {
-  colonyDesignationToTypeIndex,
+  cityPlacementModeToFloat,
   packCitySitesFloat32,
+  resolveColonyCityPlacementMode,
   type ColonyCitySite,
 } from './planetCityField';
 import type { PlanetParams } from './planetParams';
@@ -259,7 +260,7 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
         f32[65] = cfg.rgb[1];
         f32[66] = cfg.rgb[2];
         f32[67] = cfg.intensity;
-        f32[68] = colonyDesignationToTypeIndex(colonyDesignation);
+        f32[68] = cityPlacementModeToFloat(resolveColonyCityPlacementMode(params, palette));
         f32[69] = params.planetSeed & 0xffff;
         f32[70] = (params.planetSeed >>> 16) & 0xffff;
         f32[71] = packCitySitesFloat32(citySites, f32, 72);

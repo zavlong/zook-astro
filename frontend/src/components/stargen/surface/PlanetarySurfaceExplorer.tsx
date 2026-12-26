@@ -23,6 +23,7 @@ import {
   latLonDegToDir3D,
   queryPlanetPointGpu,
   queryPlanetPointsBatchGpu,
+  resolveColonyCityPlacementMode,
   resolveColonyCitySitesGpu,
 } from '../../../core/rendering/webgpu/planetGen';
 import { SurfaceCloseupView } from './SurfaceCloseupView';
@@ -114,6 +115,11 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
       setCloudCoverage(visualPalette.defaultCloudCoverage);
     }
   }, [planetParams.planetSeed, visualPalette.defaultCloudCoverage]);
+
+  const cityMode = useMemo(
+    () => resolveColonyCityPlacementMode(planetParams, visualPalette),
+    [planetParams, visualPalette]
+  );
 
   // Resolve discrete random flat non-ice city sites (1 per billion pop, min 1)
   useEffect(() => {
@@ -472,6 +478,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
               ecosystem={ecosystem} fungiEcosystem={fungiEcosystem}
               colonyDesignation={colonyDesignation} empireColor={empireColor}
               cityCount={citySitesResolved ? citySites.length : undefined}
+              cityMode={cityMode}
               onLandInColonyCity={colonyDesignation && citySites.length > 0 ? handleLandInColonyCity : undefined}
               worldOptions={worldOptions} selectedBodyId={selectedBodyId} onSelectBodyId={onSelectBodyId}
               onRandomExoplanet={onRandomExoplanet} isLoadingWorld={isLoadingWorld}

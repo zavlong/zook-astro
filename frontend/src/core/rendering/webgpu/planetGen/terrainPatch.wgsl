@@ -51,7 +51,7 @@ struct TerrainUniforms {
   tileRelCam: vec4<f32>,
   // 432..447 (.x = intensity, .y = colonyType, .z = pressurizedMode, .w = cityCount)
   colonyMeta: vec4<f32>,
-  // 448..463 (.rgb = city accent / night-light color, .w = 1)
+  // 448..463 (.rgb = city accent / night-light color, .w = floatingMode [0=land,1=ocean,2=cloud])
   colonyColor: vec4<f32>,
   // 464..975 discrete random flat non-ice city sites (.xyz = unit dir, .w = radiusRad)
   citySites: array<vec4<f32>, 32>,
@@ -139,18 +139,38 @@ fn vs_main(
   let horizOffset = u.east.xyz * xz.x + u.north.xyz * xz.y;
   let dir3D = normalize(u.anchorDir.xyz + horizOffset * invR);
 
+  // Floating stratospheric aerostat cloud-city deck on gas/ice giants (`flags.w > 0.5 && colonyColor.w >= 1.5`)
+  var vertY = s4.w;
+  var vertN = n4.xyz;
+  let cityCountV = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
+  if (cityCountV > 0u && u.flags.w > 0.5 && u.colonyColor.w >= 1.5) {
+    var cDenV: f32 = 0.0;
+    for (var ci: u32 = 0u; ci < cityCountV; ci = ci + 1u) {
+      let csmp = evalSingleCitySite(dir3D, u.citySites[ci], ci, u.planet.planetSeed);
+      if (csmp.x > cDenV) {
+        cDenV = csmp.x;
+      }
+    }
+    if (cDenV > 0.14) {
+      let liftT = smoothstep(0.14, 0.24, cDenV);
+      let deckY = 240.0 - (xz.x * xz.x + xz.y * xz.y) * (0.5 * invR);
+      vertY = mix(vertY, deckY, liftT);
+      vertN = normalize(mix(vertN, vec3<f32>(0.0, 1.0, 0.0), liftT));
+    }
+  }
+
   // Camera-relative render offset computed on CPU in f64 (`u.tileRelCam.xyz`)
-  let relPos = vec3<f32>(xz.x, s4.w - skirtDrop, -xz.y) + u.tileRelCam.xyz;
+  let relPos = vec3<f32>(xz.x, vertY - skirtDrop, -xz.y) + u.tileRelCam.xyz;
 
   var out: VSOut;
   out.pos = u.viewProj * vec4<f32>(relPos, 1.0);
   out.relPos = relPos;
-  out.normalLocal = n4.xyz;
+  out.normalLocal = vertN;
   out.sampleXYZ = s4.xyz;
   out.dir3D = dir3D;
-  out.localOffsetM = horizOffset + u.anchorDir.xyz * s4.w;
+  out.localOffsetM = horizOffset + u.anchorDir.xyz * vertY;
   out.landform = lf;
-  out.groundHeightM = s4.w + (xz.x * xz.x + xz.y * xz.y) * (0.5 * invR);
+  out.groundHeightM = vertY + (xz.x * xz.x + xz.y * xz.y) * (0.5 * invR);
   out.surfaceSlope = n4.w;
   out.patchXZ = xz;
   out.innerBounds = rMeta.innerBounds;
@@ -339,15 +359,18 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   var cityBiomeMask: f32 = 0.0;
   var cityIsRoad: bool = false;
   let cityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
+  let isCloudCityMode = u.colonyColor.w >= 1.5 && isNoSurface > 0.5;
+  let isLandCityMode = u.colonyColor.w < 0.5 && isNoSurface < 0.5;
   if (
     cityCount > 0u &&
     u.colonyMeta.x > 0.01 &&
-    submergedMask < 0.05 &&
-    landSnowMask < 0.08 &&
-    seaIceMask < 0.08 &&
-    in.surfaceSlope < 0.14 &&
-    isMolten < 0.5 &&
-    isNoSurface < 0.5
+    (isCloudCityMode ||
+      (isLandCityMode &&
+        submergedMask < 0.05 &&
+        landSnowMask < 0.08 &&
+        seaIceMask < 0.08 &&
+        in.surfaceSlope < 0.14 &&
+        isMolten < 0.5))
   ) {
     let dCity = normalize(in.dir3D);
     var cDen: f32 = 0.0;
@@ -358,7 +381,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       }
     }
     if (cDen > 0.16) {
-      let flatFade = 1.0 - smoothstep(0.09, 0.14, in.surfaceSlope);
+      let flatFade = select(1.0 - smoothstep(0.09, 0.14, in.surfaceSlope), 1.0, isCloudCityMode);
       let cMask = smoothstep(0.16, 0.46, cDen) * flatFade;
       cityBiomeMask = cMask;
       let cP = splitPlanetCell(aCell, aFrac, lp, 0u);
@@ -377,16 +400,27 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       }
       let isRoad = (bA < 26.0 || bB < 26.0);
       let roadCenter = (abs(bA - 13.0) < 0.55 && bB >= 26.0) || (abs(bB - 13.0) < 0.55 && bA >= 26.0);
-      let plazaCol = vec3<f32>(0.36, 0.38, 0.40);
-      let asphaltCol = vec3<f32>(0.15, 0.16, 0.18);
+      let plazaCol = select(vec3<f32>(0.36, 0.38, 0.40), vec3<f32>(0.56, 0.54, 0.48), isCloudCityMode);
+      let asphaltCol = select(vec3<f32>(0.15, 0.16, 0.18), vec3<f32>(0.19, 0.21, 0.25), isCloudCityMode);
+      let laneCol = select(vec3<f32>(0.78, 0.72, 0.38), vec3<f32>(0.92, 0.78, 0.44), isCloudCityMode);
+      let isRimThruster = isCloudCityMode && cDen < 0.25;
       cityIsRoad = isRoad;
-      cityUrbCol = select(plazaCol, mix(asphaltCol, vec3<f32>(0.78, 0.72, 0.38), select(0.0, 0.65, roadCenter)), isRoad);
-      cityGroundMask = cMask * select(0.90, 0.96, isRoad);
+      cityUrbCol = select(
+        select(plazaCol, mix(asphaltCol, laneCol, select(0.0, 0.65, roadCenter)), isRoad),
+        vec3<f32>(0.24, 0.26, 0.30),
+        isRimThruster
+      );
+      cityGroundMask = cMask * select(0.90, 0.96, isRoad || isRimThruster);
       landCol = mix(landCol, cityUrbCol, cityGroundMask);
-      if (isRoad) {
+      if (isRoad || isRimThruster) {
         let nightW = 1.0 - smoothstep(-0.12, 0.22, normalize(u.sunDir.xyz).y);
         let lampBand = step(0.88, fract(max(bA, bB) / 28.0));
-        cityRoadGlow = mix(vec3<f32>(1.0, 0.80, 0.45), u.colonyColor.rgb, 0.32) * (0.12 + 0.72 * lampBand) * nightW * cMask * 0.48;
+        let glowBase = select(
+          mix(vec3<f32>(1.0, 0.80, 0.45), u.colonyColor.rgb, 0.32),
+          mix(vec3<f32>(0.58, 0.86, 1.0), u.colonyColor.rgb, 0.42),
+          isRimThruster
+        );
+        cityRoadGlow = glowBase * select((0.12 + 0.72 * lampBand) * nightW * 0.48, 0.85, isRimThruster) * cMask;
       }
     }
   }
@@ -425,6 +459,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   if (isNoSurface > 0.5) {
     let bandT = smoothstep(0.28, 0.72, sin(in.dir3D.y * 18.0 + elev * 6.0) * 0.5 + 0.5);
     biomeCol = mix(u.oceanDeep.rgb, u.landLow.rgb, bandT);
+    if (isCloudCityMode && cityGroundMask > 0.01) {
+      biomeCol = mix(biomeCol, cityUrbCol, cityGroundMask);
+    }
   }
 
   let L = normalize(u.sunDir.xyz);
@@ -549,7 +586,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 
   // Diagnostic surface layer views matching planetAtlasSurface.wgsl (1=Biomes, 2=Topo, 3=Temp, 4=Moisture)
   if (displayLayer == 1u && cityBiomeMask > 0.01) {
-    let cityBiomeTint = mix(vec3<f32>(0.48, 0.52, 0.60), u.colonyColor.rgb, 0.42);
+    let baseSw = select(vec3<f32>(0.48, 0.52, 0.60), vec3<f32>(0.85, 0.71, 0.41), isCloudCityMode);
+    let cityBiomeTint = mix(baseSw, u.colonyColor.rgb, 0.42);
     biomeCol = mix(biomeCol, cityBiomeTint, cityBiomeMask * 0.88);
   } else if (displayLayer == 2u) {
     let oceanMid = mix(vec3<f32>(0.14, 0.56, 0.80), vec3<f32>(0.05, 0.24, 0.52), smootherstep(0.0, 0.52, depthNorm));
@@ -579,6 +617,10 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 
   // Material-driven Blinn-Phong specular + velvety grass/snow grazing sheen + crystal sparkle
   let isSatLayer = select(0.0, 1.0, displayLayer == 0u);
+  if (isCloudCityMode && cityGroundMask > 0.01) {
+    matRough = mix(matRough, select(0.68, 0.84, cityIsRoad), cityGroundMask);
+    matSpec = mix(matSpec, select(0.22, 0.10, cityIsRoad), cityGroundMask);
+  }
   let specPow = mix(112.0, 12.0, matRough);
   let specTerm = pow(max(0.0, dot(N, H)), specPow) * matSpec * dayFactor * isSatLayer;
   let grazingSheen = pow(1.0 - max(0.0, dot(N, V)), 4.0) * (wGrass * 0.16 + wSnow * 0.14) * (1.0 - submergedMask) * dayFactor * isSatLayer;

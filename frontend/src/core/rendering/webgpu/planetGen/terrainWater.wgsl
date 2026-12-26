@@ -53,6 +53,7 @@ struct WaterVSOut {
   @location(5) patchXZ: vec2<f32>,
   @location(6) @interpolate(flat) innerBounds: vec4<f32>,
   @location(7) skirtFlag: f32,
+  @location(8) cityDen: f32,
 };
 
 @vertex
@@ -101,9 +102,28 @@ fn vs_water(
 
   let depthDamp = clamp(max(0.0, waterDepthM) / 6.0, 0.0, 1.0);
   let maxAmp = select(0.45, 0.18, isMolten > 0.5);
-  let waveAmp = depthDamp * (1.0 - seaIceMask) * maxAmp;
 
   let localOffsetM = u.east.xyz * xz.x + u.north.xyz * xz.y;
+  var cityDen: f32 = 0.0;
+  let cityCountW = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
+  if (
+    cityCountW > 0u &&
+    u.colonyColor.w > 0.5 &&
+    u.colonyColor.w < 1.5 &&
+    seaIceMask < 0.08 &&
+    isMolten < 0.5
+  ) {
+    let dir3DW = normalize(u.anchorDir.xyz + localOffsetM * invR);
+    for (var ci: u32 = 0u; ci < cityCountW; ci = ci + 1u) {
+      let csmp = evalSingleCitySite(dir3DW, u.citySites[ci], ci, u.planet.planetSeed);
+      if (csmp.x > cityDen) {
+        cityDen = csmp.x;
+      }
+    }
+  }
+  let deckLiftT = smoothstep(0.14, 0.24, cityDen);
+  let waveAmp = depthDamp * (1.0 - seaIceMask) * (1.0 - deckLiftT) * maxAmp;
+
   let c7 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, localOffsetM, 7u);
   let t = u.cameraMeta.w * select(1.0, 0.25, isMolten > 0.5);
   let w1 = sin(planetWavePhase(c7, vec3<f32>(2.0, 0.0, 1.0)) + t * 1.45);
@@ -112,7 +132,8 @@ fn vs_water(
   let waveDisp = (w1 * 0.48 + w2 * 0.34 + w3 * 0.18) * waveAmp;
   // Tiny shore-feather lift prevents hard triangle Z-clipping inside the smooth [0, 2 m] fade band
   let shoreLift = smoothstep(2.0, -1.0, waterDepthM) * 0.06 * step(-3.0, waterDepthM);
-  let relPos = vec3<f32>(xz.x, seaY + waveDisp + shoreLift, -xz.y) + u.tileRelCam.xyz;
+  let deckLiftM = deckLiftT * 2.8;
+  let relPos = vec3<f32>(xz.x, seaY + waveDisp + shoreLift + deckLiftM, -xz.y) + u.tileRelCam.xyz;
 
   var out: WaterVSOut;
   out.pos = u.viewProj * vec4<f32>(relPos, 1.0);
@@ -124,6 +145,7 @@ fn vs_water(
   out.patchXZ = xz;
   out.innerBounds = rMeta.innerBounds;
   out.skirtFlag = select(0.0, 1.0, isSkirt);
+  out.cityDen = cityDen;
   return out;
 }
 
@@ -185,6 +207,55 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let edgeFade = smoothstep(max(78000.0, u.extra.x * 1.05), max(128000.0, u.extra.x * 1.48), dist);
   let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
   let horizonFallback = mix(vec3<f32>(0.012, 0.018, 0.036), atmoFogColor, clamp(atmo, 0.0, 1.0));
+
+  // Buoyant pelagic floating-city megaplatform deck on unfrozen ocean worlds
+  if (
+    u.colonyColor.w > 0.5 &&
+    u.colonyColor.w < 1.5 &&
+    in.cityDen > 0.16 &&
+    seaIceMask < 0.08 &&
+    isMolten < 0.5
+  ) {
+    let cP = splitPlanetCell(aCell, aFrac, lp, 0u);
+    let absA = abs(u.anchorDir.xyz);
+    var bA: f32 = 0.0;
+    var bB: f32 = 0.0;
+    if (absA.y >= absA.x && absA.y >= absA.z) {
+      bA = f32(((cP.cell.x % 140) + 140) % 140) + cP.frac.x;
+      bB = f32(((cP.cell.z % 140) + 140) % 140) + cP.frac.z;
+    } else if (absA.x >= absA.z) {
+      bA = f32(((cP.cell.y % 140) + 140) % 140) + cP.frac.y;
+      bB = f32(((cP.cell.z % 140) + 140) % 140) + cP.frac.z;
+    } else {
+      bA = f32(((cP.cell.x % 140) + 140) % 140) + cP.frac.x;
+      bB = f32(((cP.cell.y % 140) + 140) % 140) + cP.frac.y;
+    }
+    let isRoad = (bA < 26.0 || bB < 26.0);
+    let roadCenter = (abs(bA - 13.0) < 0.55 && bB >= 26.0) || (abs(bB - 13.0) < 0.55 && bA >= 26.0);
+    let isRim = in.cityDen < 0.25;
+    let deckTile = select(
+      vec3<f32>(0.42, 0.47, 0.53),
+      mix(vec3<f32>(0.15, 0.18, 0.22), vec3<f32>(0.46, 0.82, 0.94), select(0.0, 0.65, roadCenter)),
+      isRoad
+    );
+    var deckBase = select(deckTile, vec3<f32>(0.22, 0.26, 0.30), isRim);
+    if (u.extra.y > 0.5 && u.extra.y < 1.5) {
+      deckBase = mix(vec3<f32>(0.48, 0.78, 0.91), u.colonyColor.rgb, 0.36);
+    }
+    let deckNdl = max(0.0, L.y);
+    let nightW = 1.0 - smoothstep(-0.12, 0.22, L.y);
+    let lampBand = step(0.88, fract(max(bA, bB) / 28.0));
+    let deckGlow = select(
+      vec3<f32>(0.0),
+      mix(vec3<f32>(0.68, 0.92, 1.0), u.colonyColor.rgb, 0.36) * (0.14 + 0.72 * lampBand) * nightW * 0.55,
+      isRoad
+    );
+    var dLit = deckBase * (skyReflectCol * 0.36 + starTint * deckNdl * 1.15) + deckGlow;
+    dLit = dLit / (vec3<f32>(0.88) + dLit * 0.32);
+    dLit = mix(dLit, atmoFogColor, fogBlend);
+    dLit = mix(dLit, horizonFallback, edgeFade);
+    return vec4<f32>(dLit, 1.0);
+  }
 
   // Molten silicate magma seas: dark viscous crust plates + glowing convection cracks
   if (isMolten > 0.5) {

@@ -14,11 +14,13 @@ import * as THREE from 'three';
 import {
   UNIT_CUBESPHERE_HIGH,
   buildPlanetParamsForBody,
+  cityPlacementModeToFloat,
   createTSLAtlasPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
   createTSLPlanetRingMaterial,
   derivePlanetVisualPalette,
   queryPlanetPointsBatchGpu,
+  resolveColonyCityPlacementMode,
   resolveColonyCitySitesGpu,
 } from '../../../core/rendering/webgpu';
 import { useRendererPlanetAtlas } from './orrerySurfaceSource';
@@ -209,7 +211,12 @@ export const PlanetNode3D: React.FC<{
       queryPlanetPointsBatchGpu
     )
       .then((sites) => {
-        if (!cancelled) atlasHandle.applyCitySites(sites);
+        if (!cancelled) {
+          atlasHandle.applyCitySites(
+            sites,
+            cityPlacementModeToFloat(resolveColonyCityPlacementMode(pParams, pPal))
+          );
+        }
       })
       .catch(() => {});
     return () => {

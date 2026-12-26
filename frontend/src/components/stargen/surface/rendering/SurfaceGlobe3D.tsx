@@ -21,10 +21,12 @@ import { getColonyCityLightConfig } from '../../rendering/cityLightsTextureGen';
 import {
   UNIT_CUBESPHERE_HIGH,
   WebGPUCanvas,
+  cityPlacementModeToFloat,
   createInstancedStarfield,
   createTSLAtlasPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
   createTSLPlanetRingMaterial,
+  resolveColonyCityPlacementMode,
   type ColonyCitySite,
   type PlanetParams,
   type PlanetVisualPalette,
@@ -225,12 +227,15 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       const cfg = getColonyCityLightConfig(colonyDesignation, empireColor);
       atlasHandle.uniforms.colonyIntensity.value = cfg.intensity;
       atlasHandle.uniforms.cityColor.value.setRGB(cfg.rgb[0], cfg.rgb[1], cfg.rgb[2]);
-      atlasHandle.applyCitySites(citySites ?? []);
+      const fMode = cityPlacementModeToFloat(
+        resolveColonyCityPlacementMode(planetParams, visualPalette)
+      );
+      atlasHandle.applyCitySites(citySites ?? [], fMode);
     } else {
       atlasHandle.uniforms.colonyIntensity.value = 0.0;
-      atlasHandle.applyCitySites([]);
+      atlasHandle.applyCitySites([], 0);
     }
-  }, [atlasHandle, colonyDesignation, empireColor, citySites]);
+  }, [atlasHandle, colonyDesignation, empireColor, citySites, planetParams, visualPalette]);
 
   useEffect(() => {
     if (isTidallyLocked && spinGroupRef.current) {

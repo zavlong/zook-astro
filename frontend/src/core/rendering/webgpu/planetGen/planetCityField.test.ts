@@ -6,6 +6,7 @@ import {
   computeColonyPressurizedMode,
   computeTargetCityCount,
   evalSingleCitySiteCpu,
+  resolveColonyCityPlacementMode,
   sampleColonyCitySitesCpu,
   selectFlatNonIceCitySites,
   type CityCandidateTaps,
@@ -170,5 +171,122 @@ describe('planetCityField (discrete flat non-ice city sites)', () => {
     expect(computeColonyPressurizedMode(BASE_PALETTE, 1.0, 292)).toBe(false);
     expect(computeColonyPressurizedMode(BASE_PALETTE, 0.05, 292)).toBe(true);
     expect(computeColonyPressurizedMode({ ...BASE_PALETTE, hasBiosphere: false }, 1.0, 292)).toBe(true);
+  });
+
+  it('supports floating pelagic cities on global ocean worlds and rejects frozen sea ice', () => {
+    const oceanParams = { ...BASE_PARAMS, seaLevel: 1.25 };
+    expect(resolveColonyCityPlacementMode(oceanParams, BASE_PALETTE)).toBe('floating-ocean');
+    expect(
+      resolveColonyCityPlacementMode(BASE_PARAMS, { ...BASE_PALETTE, isNoSurface: true })
+    ).toBe('floating-cloud');
+    expect(
+      resolveColonyCityPlacementMode(
+        { ...BASE_PARAMS, tectonicMode: PLANET_TECTONIC_MODE.OCEAN_ICE_SHELL },
+        BASE_PALETTE
+      )
+    ).toBe('none');
+    expect(resolveColonyCityPlacementMode(BASE_PARAMS, { ...BASE_PALETTE, isMolten: true })).toBe(
+      'none'
+    );
+    expect(resolveColonyCityPlacementMode(BASE_PARAMS, BASE_PALETTE)).toBe('land');
+
+    const oceanCands: CityCandidateTaps[] = [
+      // Frozen sea ice -> rejected
+      makeFlatCand([0, 1, 0], 0.5, 270),
+      // Warm unfrozen ocean -> allowed
+      makeFlatCand([1, 0, 0], 0.5, 298),
+    ];
+    const oceanSites = selectFlatNonIceCitySites(
+      oceanCands,
+      oceanParams,
+      BASE_PALETTE,
+      637_100,
+      2,
+      'Capital'
+    );
+    expect(oceanSites).toHaveLength(1);
+    expect(oceanSites[0].dir[0]).toBe(1);
+
+    const oceanTel = {
+      lat: 0,
+      lon: 90,
+      elevationKm: -1.2,
+      elevationMeters: -1200,
+      temperatureK: 298,
+      temperatureC: 25,
+      pressureBar: 1.2,
+      biome: 'Deep Ocean',
+      biomeColor: '#004488',
+      isOcean: true,
+      featureName: 'Oceanic Basin',
+    };
+    const overOceanCity = applyCityBiomeToTelemetry(
+      oceanTel,
+      [1, 0, 0],
+      makeTap(0.5, 298),
+      oceanParams,
+      BASE_PALETTE,
+      oceanSites,
+      'Capital'
+    );
+    expect(overOceanCity.biome).toBe('Floating Metropolis');
+    expect(overOceanCity.isOcean).toBe(false);
+    expect(overOceanCity.elevationMeters).toBe(3);
+
+    const overFrozenOcean = applyCityBiomeToTelemetry(
+      oceanTel,
+      [1, 0, 0],
+      makeTap(0.5, 270),
+      oceanParams,
+      BASE_PALETTE,
+      oceanSites,
+      'Capital'
+    );
+    expect(overFrozenOcean.biome).toBe('Deep Ocean');
+  });
+
+  it('supports floating aerostat cloud cities on gas/ice giants within mid-latitudes', () => {
+    const gasPal = { ...BASE_PALETTE, isNoSurface: true, hasLiquid: false };
+    const cloudCands: CityCandidateTaps[] = [
+      // Polar vortex -> skipped
+      makeFlatCand([0, 0.92, 0.39], 0.5, 160),
+      // Equatorial cloud deck -> allowed
+      makeFlatCand([0, 0.2, Math.sqrt(0.96)], 0.5, 160),
+    ];
+    const cloudSites = selectFlatNonIceCitySites(
+      cloudCands,
+      BASE_PARAMS,
+      gasPal,
+      700_000,
+      2,
+      'Capital'
+    );
+    expect(cloudSites).toHaveLength(1);
+    expect(Math.abs(cloudSites[0].dir[1])).toBeLessThanOrEqual(0.76);
+
+    const gasTel = {
+      lat: 11.5,
+      lon: 0,
+      elevationKm: 0,
+      elevationMeters: 0,
+      temperatureK: 160,
+      temperatureC: -113,
+      pressureBar: 1.5,
+      biome: 'Atmospheric Cloud Deck',
+      biomeColor: '#ddddff',
+      isOcean: false,
+      featureName: 'Upper Troposphere',
+    };
+    const overCloudCity = applyCityBiomeToTelemetry(
+      gasTel,
+      cloudSites[0].dir,
+      makeTap(0.5, 160),
+      BASE_PARAMS,
+      gasPal,
+      cloudSites,
+      'Capital'
+    );
+    expect(overCloudCity.biome).toBe('Cloud Metropolis');
+    expect(overCloudCity.featureName).toBe('Aerostat Spire Deck');
   });
 });

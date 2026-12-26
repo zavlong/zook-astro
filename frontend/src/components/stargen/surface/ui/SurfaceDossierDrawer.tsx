@@ -9,6 +9,7 @@ import type {
   SpecimenSpecies,
 } from '../../../../core/data/botanicalSpecimenData';
 import { getStationArchetypeLabel, type ColonyDesignation } from '../../../../core/data/empireData';
+import type { ColonyCityPlacementMode } from '../../../../core/rendering/webgpu/planetGen';
 import type { PlanetarySurfaceModel, SurfacePointTelemetry } from '../surfaceGenMath';
 import type { GoldbergPlanetaryTile } from '../goldbergTileGrid';
 import { PlanetaryChemistrySection } from '../PlanetaryChemistrySection';
@@ -31,6 +32,7 @@ export interface SurfaceDossierDrawerProps {
   colonyDesignation?: ColonyDesignation;
   empireColor?: string;
   cityCount?: number;
+  cityMode?: ColonyCityPlacementMode;
   onLandInColonyCity?: () => void;
   worldOptions?: SelectOption<string>[];
   selectedBodyId?: string;
@@ -55,6 +57,7 @@ export const SurfaceDossierDrawer: React.FC<SurfaceDossierDrawerProps> = ({
   colonyDesignation,
   empireColor,
   cityCount,
+  cityMode = 'land',
   onLandInColonyCity,
   worldOptions,
   selectedBodyId,
@@ -271,9 +274,19 @@ export const SurfaceDossierDrawer: React.FC<SurfaceDossierDrawerProps> = ({
                         Designated {colonyDesignation}
                         {cityCount !== undefined
                           ? cityCount > 0
-                            ? ` · ${cityCount} ${cityCount === 1 ? 'City' : 'Cities'}`
-                            : ' · No buildable flat ice-free sites'
-                          : ' · Locating flat ice-free sites…'}
+                            ? cityMode === 'floating-ocean'
+                              ? ` · ${cityCount} Floating ${cityCount === 1 ? 'City' : 'Cities'}`
+                              : cityMode === 'floating-cloud'
+                                ? ` · ${cityCount} Cloud ${cityCount === 1 ? 'City' : 'Cities'}`
+                                : ` · ${cityCount} ${cityCount === 1 ? 'City' : 'Cities'}`
+                            : cityMode === 'floating-ocean'
+                              ? ' · No ice-free ocean sites'
+                              : ' · No buildable flat ice-free sites'
+                          : cityMode === 'floating-ocean'
+                            ? ' · Locating ice-free ocean sites…'
+                            : cityMode === 'floating-cloud'
+                              ? ' · Locating cloud-deck sites…'
+                              : ' · Locating flat ice-free sites…'}
                       </div>
                     </div>
                     {empireColor && (
@@ -291,7 +304,11 @@ export const SurfaceDossierDrawer: React.FC<SurfaceDossierDrawerProps> = ({
                       onClick={onLandInColonyCity}
                       className="w-full justify-center"
                     >
-                      Land in Colony City
+                      {cityMode === 'floating-ocean'
+                        ? 'Land in Floating City'
+                        : cityMode === 'floating-cloud'
+                          ? 'Land in Cloud City'
+                          : 'Land in Colony City'}
                     </Button>
                   )}
                 </section>

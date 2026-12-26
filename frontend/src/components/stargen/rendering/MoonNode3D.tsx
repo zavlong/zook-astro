@@ -13,10 +13,12 @@ import * as THREE from 'three';
 import {
   UNIT_CUBESPHERE_MED,
   buildPlanetParamsForBody,
+  cityPlacementModeToFloat,
   createTSLAtlasPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
   derivePlanetVisualPalette,
   queryPlanetPointsBatchGpu,
+  resolveColonyCityPlacementMode,
   resolveColonyCitySitesGpu,
 } from '../../../core/rendering/webgpu';
 import { useRendererPlanetAtlas } from './orrerySurfaceSource';
@@ -191,7 +193,12 @@ export const MoonNode3D: React.FC<{
       queryPlanetPointsBatchGpu
     )
       .then((sites) => {
-        if (!cancelled) atlasHandle.applyCitySites(sites);
+        if (!cancelled) {
+          atlasHandle.applyCitySites(
+            sites,
+            cityPlacementModeToFloat(resolveColonyCityPlacementMode(pParams, pPal))
+          );
+        }
       })
       .catch(() => {});
     return () => {

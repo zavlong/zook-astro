@@ -56,7 +56,7 @@ struct SurfaceViewUniforms {
   starColor: vec4<f32>,
   // 256..271 (.rgb = colony city accent color, .w = colonyIntensity)
   colonyColorIntensity: vec4<f32>,
-  // 272..287 (.x = colonyType, .y = planetSeedLow, .z = planetSeedHigh, .w = cityCount)
+  // 272..287 (.x = floatingMode [0=land,1=ocean,2=cloud], .y = planetSeedLow, .z = planetSeedHigh, .w = cityCount)
   colonyParams: vec4<f32>,
   // 288..799 discrete random flat non-ice city sites (.xyz = unit dir, .w = radiusRad)
   citySites: array<vec4<f32>, 32>,
@@ -256,16 +256,34 @@ fn evaluateLayerColor(raw: vec4<f32>, dir: vec3<f32>, fissureCurv: f32) -> vec3<
   landCol = mix(landCol, fissureCol, iceFissureMask * 0.88);
   var biomeCol = mix(landCol, waterCol, oceanMask);
 
-  // Discrete flat non-ice Colony City Biome on dry land (Sat + Biomes)
+  if (u.isNoSurface > 0.5) {
+    let bandT = smootherstep(0.28, 0.72, sin(dir.y * 18.0 + raw.r * 6.0) * 0.5 + 0.5);
+    biomeCol = mix(u.oceanDeep.rgb, u.landLow.rgb, bandT);
+    biomeCol = mix(biomeCol, u.cloud.rgb, cloudD * 0.45);
+  }
+
+  // Discrete Colony City Biome: land (0), floating ocean (1), or floating cloud aerostat (2)
   let cityCount = min(u32(max(0.0, u.colonyParams.w) + 0.5), MAX_COLONY_CITIES);
-  if (
-    cityCount > 0u &&
-    u.colonyColorIntensity.w > 0.01 &&
+  let floatingMode = u.colonyParams.x;
+  let isLandCityOk =
+    floatingMode < 0.5 &&
     u.isNoSurface < 0.5 &&
     u.isMolten < 0.5 &&
     oceanMask < 0.08 &&
     landSnowMask < 0.08 &&
-    seaIceMask < 0.08
+    seaIceMask < 0.08;
+  let isOceanCityOk =
+    floatingMode >= 0.5 &&
+    floatingMode < 1.5 &&
+    u.isNoSurface < 0.5 &&
+    u.isMolten < 0.5 &&
+    landSnowMask < 0.08 &&
+    seaIceMask < 0.08;
+  let isCloudCityOk = floatingMode >= 1.5 && u.isNoSurface > 0.5;
+  if (
+    cityCount > 0u &&
+    u.colonyColorIntensity.w > 0.01 &&
+    (isLandCityOk || isOceanCityOk || isCloudCityOk)
   ) {
     let seedLow = u32(max(0.0, u.colonyParams.y) + 0.5);
     let seedHigh = u32(max(0.0, u.colonyParams.z) + 0.5);
@@ -281,23 +299,21 @@ fn evaluateLayerColor(raw: vec4<f32>, dir: vec3<f32>, fissureCurv: f32) -> vec3<
     if (cDen > 0.14) {
       let cMask = smoothstep(0.14, 0.45, cDen);
       let coreDot = smoothstep(0.55, 0.85, cDen);
-      let urbanSlate = vec3<f32>(0.50, 0.55, 0.62);
+      var baseBiome = vec3<f32>(0.50, 0.55, 0.62); // land slate
+      if (isOceanCityOk) {
+        baseBiome = vec3<f32>(0.48, 0.78, 0.91); // pelagic cyan-steel
+      } else if (isCloudCityOk) {
+        baseBiome = vec3<f32>(0.85, 0.71, 0.41); // aerostat gold-titanium
+      }
       if (u.displayLayer == 1u) {
-        // Distinct City Biome swatch on Biomes layer
-        let cityBiomeCol = mix(urbanSlate, u.colonyColorIntensity.rgb, 0.36);
+        let cityBiomeCol = mix(baseBiome, u.colonyColorIntensity.rgb, 0.36);
         biomeCol = mix(biomeCol, cityBiomeCol, clamp(cMask * 0.90 + coreDot * 0.10, 0.0, 1.0));
         biomeCol = mix(biomeCol, u.colonyColorIntensity.rgb, coreDot * 0.55);
       } else {
-        biomeCol = mix(biomeCol, urbanSlate * 0.86, cMask * 0.72);
+        biomeCol = mix(biomeCol, baseBiome * 0.88, cMask * 0.78);
         biomeCol = mix(biomeCol, u.colonyColorIntensity.rgb, clamp(cMask * 0.35 + coreDot * 0.82, 0.0, 0.95));
       }
     }
-  }
-
-  if (u.isNoSurface > 0.5) {
-    let bandT = smootherstep(0.28, 0.72, sin(dir.y * 18.0 + raw.r * 6.0) * 0.5 + 0.5);
-    biomeCol = mix(u.oceanDeep.rgb, u.landLow.rgb, bandT);
-    biomeCol = mix(biomeCol, u.cloud.rgb, cloudD * 0.45);
   }
 
   if (u.displayLayer == 0u) {

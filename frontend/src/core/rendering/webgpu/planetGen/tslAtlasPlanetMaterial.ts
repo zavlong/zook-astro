@@ -111,7 +111,7 @@ export interface TSLAtlasPlanetHandle {
     params: PlanetParams,
     palette: PlanetVisualPalette
   ) => void;
-  applyCitySites: (sites: readonly ColonyCitySite[]) => void;
+  applyCitySites: (sites: readonly ColonyCitySite[], floatingMode?: number) => void;
   dispose: () => void;
 }
 
@@ -162,6 +162,7 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
     const uColonyIntensity = materialReference('userData.colonyIntensity', 'float');
     const uCityColor = materialReference('userData.cityColor', 'color');
     const uCityCount = materialReference('userData.cityCount', 'float');
+    const uCityFloatingMode = materialReference('userData.cityFloatingMode', 'float');
     const uCitySites = Array.from({ length: MAX_COLONY_CITIES }, (_, i) =>
       materialReference(`userData.citySite${i}`, 'vec4')
     );
@@ -347,17 +348,37 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
       landCol.assign(mix(landCol, fissureCol, iceFissureMask.mul(0.88)));
       const biomeCol = mix(landCol, waterCol, oceanMask).toVar();
 
-      // Discrete flat non-ice Colony City Biome (branchless max across 32 city slots)
+      // Gas/ice giant banded continuous envelope override (runs BEFORE cloud cities so cities sit on top!)
+      If(uIsNoSurface.greaterThan(0.5), () => {
+        const bandT = smootherstep(0.28, 0.72, sin(p.y.mul(18.0).add(raw.r.mul(6.0))).mul(0.5).add(0.5));
+        biomeCol.assign(mix(uOceanDeep, uLandLow, bandT));
+        biomeCol.assign(mix(biomeCol, uCloud, cloudD.mul(0.45)));
+      });
+
+      // Discrete Colony City Biome: land (0), floating ocean (1), or floating cloud aerostat (2)
+      const isLandCityOk = uCityFloatingMode
+        .lessThan(0.5)
+        .and(uIsNoSurface.lessThan(0.5))
+        .and(uIsMolten.lessThan(0.5))
+        .and(oceanMask.lessThan(0.08))
+        .and(landSnowMask.lessThan(0.08))
+        .and(seaIceMask.lessThan(0.08));
+      const isOceanCityOk = uCityFloatingMode
+        .greaterThanEqual(0.5)
+        .and(uCityFloatingMode.lessThan(1.5))
+        .and(uIsNoSurface.lessThan(0.5))
+        .and(uIsMolten.lessThan(0.5))
+        .and(landSnowMask.lessThan(0.08))
+        .and(seaIceMask.lessThan(0.08));
+      const isCloudCityOk = uCityFloatingMode
+        .greaterThanEqual(1.5)
+        .and(uIsNoSurface.greaterThan(0.5));
       const cityDensity = float(0.0).toVar();
       If(
         uCityCount
           .greaterThan(0.5)
           .and(uColonyIntensity.greaterThan(0.01))
-          .and(uIsNoSurface.lessThan(0.5))
-          .and(uIsMolten.lessThan(0.5))
-          .and(oceanMask.lessThan(0.08))
-          .and(landSnowMask.lessThan(0.08))
-          .and(seaIceMask.lessThan(0.08)),
+          .and(isLandCityOk.or(isOceanCityOk).or(isCloudCityOk)),
         () => {
           for (let i = 0; i < MAX_COLONY_CITIES; i++) {
             const s = uCitySites[i];
@@ -369,24 +390,22 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
           }
           const cMask = smoothstep(0.14, 0.45, cityDensity);
           const coreDot = smoothstep(0.55, 0.85, cityDensity);
-          const urbanSlate = vec3(0.50, 0.55, 0.62);
+          const baseSlate = mix(
+            vec3(0.50, 0.55, 0.62),
+            vec3(0.48, 0.78, 0.91),
+            step(0.5, uCityFloatingMode)
+          );
+          const baseBiome = mix(baseSlate, vec3(0.85, 0.71, 0.41), step(1.5, uCityFloatingMode));
           const citySatCol = mix(
-            urbanSlate.mul(0.86),
+            baseBiome.mul(0.88),
             vec3(uCityColor),
             clamp(coreDot.mul(0.75).add(0.20), 0.0, 0.92)
           );
-          const cityBiomeCol = mix(urbanSlate, vec3(uCityColor), 0.36);
+          const cityBiomeCol = mix(baseBiome, vec3(uCityColor), 0.36);
           const activeCityCol = mix(citySatCol, cityBiomeCol, step(0.5, float(uDisplayLayer)));
           biomeCol.assign(mix(biomeCol, activeCityCol, cMask.mul(0.90)));
         }
       );
-
-      // Gas/ice giant banded continuous envelope override
-      If(uIsNoSurface.greaterThan(0.5), () => {
-        const bandT = smootherstep(0.28, 0.72, sin(p.y.mul(18.0).add(raw.r.mul(6.0))).mul(0.5).add(0.5));
-        biomeCol.assign(mix(uOceanDeep, uLandLow, bandT));
-        biomeCol.assign(mix(biomeCol, uCloud, cloudD.mul(0.45)));
-      });
 
       If(isSat, () => {
         // Bump normal relief on solid terrain
@@ -566,6 +585,7 @@ export function createTSLAtlasPlanetMaterial(
   ud.colonyIntensity = options.colonyIntensity ?? 0.0;
   ud.cityColor = new THREE.Color(options.cityColorHex || '#ffbe5c');
   ud.cityCount = 0.0;
+  ud.cityFloatingMode = 0.0;
   for (let i = 0; i < MAX_COLONY_CITIES; i++) {
     ud[`citySite${i}`] = new THREE.Vector4(0, 0, 0, 0);
   }
@@ -601,9 +621,10 @@ export function createTSLAtlasPlanetMaterial(
     ud.hasAtlas = 1.0;
   };
 
-  const applyCitySites: TSLAtlasPlanetHandle['applyCitySites'] = (sites) => {
+  const applyCitySites: TSLAtlasPlanetHandle['applyCitySites'] = (sites, floatingMode = 0) => {
     const count = Math.min(sites.length, MAX_COLONY_CITIES);
     ud.cityCount = count;
+    ud.cityFloatingMode = floatingMode;
     for (let i = 0; i < MAX_COLONY_CITIES; i++) {
       const target = ud[`citySite${i}`] as THREE.Vector4;
       if (i < count) {

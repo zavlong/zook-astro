@@ -31,7 +31,7 @@ struct TerrainUniforms {
   anchorFrac: vec4<f32>,
   tileRelCam: vec4<f32>,
   colonyMeta: vec4<f32>,  // (.x = intensity, .y = colonyType, .z = pressurizedMode, .w = cityCount)
-  colonyColor: vec4<f32>, // (.rgb = city accent / night-light color, .w = 1)
+  colonyColor: vec4<f32>, // (.rgb = city accent / night-light color, .w = floatingMode [0=land,1=ocean,2=cloud])
   citySites: array<vec4<f32>, 32>,
 };
 
@@ -75,13 +75,14 @@ fn posModI32(a: i32, m: i32) -> i32 {
 @compute @workgroup_size(8, 8, 1)
 fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   let cityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
+  let floatingMode = u.colonyColor.w;
   if (
     gid.x >= 96u ||
     gid.y >= 96u ||
     cityCount == 0u ||
     u.colonyMeta.x <= 0.01 ||
     u.flags.z >= 0.5 ||
-    u.flags.w >= 0.5
+    (u.flags.w >= 0.5 && floatingMode < 1.5)
   ) {
     return;
   }
@@ -203,15 +204,30 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   let curDrop = (posE * posE + posN * posN) * (0.5 * invR);
   let trueGroundM = heightM + curDrop;
   let hasOcean = u.flags.y > 0.5 && u.planet.seaLevel > 0.001;
-  // Strictly dry, strictly flat land (`slope < 0.14`), non-lava
-  if ((hasOcean && trueGroundM <= 1.5) || slope >= 0.14 || lf.x >= 0.08) {
-    return;
-  }
-  // Strictly never spawn on ice or snowpacks
   let hasFreeze = step(1.0, u.sunDir.w) * (1.0 - u.flags.z);
   let altNorm = clamp((smp.x - u.planet.seaLevel) / max(0.01, 1.0 - u.planet.seaLevel), 0.0, 1.0);
-  if (hasFreeze > 0.5 && (smp.y <= u.sunDir.w + 8.0 || (altNorm > 0.48 && smp.y <= u.sunDir.w + 18.0))) {
-    return;
+  var baseY = heightM;
+  var sinkM = slope * 12.0;
+
+  if (floatingMode >= 1.5) {
+    // Stratospheric aerostat cloud-city deck at +240 m
+    baseY = 240.0 - curDrop;
+    sinkM = 0.0;
+  } else if (floatingMode >= 0.5) {
+    // Floating pelagic ocean city on unfrozen liquid ocean ONLY (never on ice!)
+    if (hasFreeze > 0.5 && smp.y <= u.sunDir.w + 8.0) {
+      return;
+    }
+    baseY = 3.0 - curDrop;
+    sinkM = 0.0;
+  } else {
+    // Strictly dry, strictly flat land (`slope < 0.14`), non-lava, never on ice
+    if ((hasOcean && trueGroundM <= 1.5) || slope >= 0.14 || lf.x >= 0.08) {
+      return;
+    }
+    if (hasFreeze > 0.5 && (smp.y <= u.sunDir.w + 8.0 || (altNorm > 0.48 && smp.y <= u.sunDir.w + 18.0))) {
+      return;
+    }
   }
 
   let h = hash3vec(ce, cn, faceId, seed + 55103u);
@@ -299,11 +315,13 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   atomicAdd(&cityIndirectArgs[(CITY_VARIANT_COUNT + variantId) * 5u + 1u], 1u);
 
-  // Discrete 90-degree street-aligned yaw + slope-aware foundation sink
+  // Discrete 90-degree street-aligned yaw + slope-aware foundation sink (floating decks use flat sinkM = 0)
   let yaw = f32(u32(h.y * 4.0) & 3u) * 1.5707963;
-  let sinkM = slope * footprintM * 0.45;
+  if (floatingMode < 0.5) {
+    sinkM = slope * footprintM * 0.45;
+  }
   var inst: CityInstance;
-  inst.posAndHeight = vec4<f32>(posE, heightM - sinkM, posN, bldgH);
+  inst.posAndHeight = vec4<f32>(posE, baseY - sinkM, posN, bldgH);
   inst.scaleYawSeedVar = vec4<f32>(footprintM, yaw, h.z, f32(variantId) + 1.0);
   cityPlaceOut[variantId * CITY_MAX_PER_VAR + slot] = inst;
 }
