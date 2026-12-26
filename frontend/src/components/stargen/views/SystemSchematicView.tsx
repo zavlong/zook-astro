@@ -22,6 +22,8 @@ import {
 import { SchematicStationsBar, type SchematicStationEntry } from './SchematicStationsBar';
 import { SchematicBinaryConnectors, SchematicRowLeftNode } from './SchematicLeftColumn';
 import { SchematicZoneBodies } from './SchematicZoneBodies';
+import { clamp } from '../types';
+import { normalizeWheelDeltaY } from '../../../core/rendering/TrackpadOrbitControls';
 
 export type { PlanetClaimInfo, SystemSchematicViewProps };
 
@@ -29,6 +31,7 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
   ({
     systemResult,
     mapZoom = 1,
+    setMapZoom,
     selectedEntity = null,
     setSelectedEntity,
     onSelectEntity,
@@ -41,6 +44,24 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
     const selectEntity = setSelectedEntity || onSelectEntity || (() => {});
     const changeMapMode = setMapMode || onSetMapMode || (() => {});
     const trackBody = handleTrackBody || onTrackBody || (() => {});
+    const containerRef = React.useRef<HTMLDivElement | null>(null);
+    const setMapZoomRef = React.useRef(setMapZoom);
+    setMapZoomRef.current = setMapZoom;
+
+    React.useEffect(() => {
+      const el = containerRef.current;
+      if (!el) return;
+      const onNativeWheel = (e: WheelEvent) => {
+        if (e.shiftKey || !setMapZoomRef.current) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const dy = clamp(normalizeWheelDeltaY(e), -300, 300);
+        if (dy === 0) return;
+        setMapZoomRef.current((z) => clamp(+(z * Math.exp(-dy * 0.0014)).toFixed(3), 1.0, 2.4));
+      };
+      el.addEventListener('wheel', onNativeWheel, { passive: false });
+      return () => el.removeEventListener('wheel', onNativeWheel);
+    }, []);
 
     const zones = systemResult?.zones || [];
 
@@ -161,7 +182,7 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
     }
 
     return (
-      <div className="w-full h-full overflow-auto bg-canvas">
+      <div ref={containerRef} className="w-full h-full overflow-auto overscroll-none bg-canvas">
         <SchematicStationsBar
           stations={systemStations}
           selectedEntity={selectedEntity}

@@ -16,7 +16,6 @@ interface GalaxyViewportStageProps {
   handleMouseDown: (e: React.MouseEvent) => void;
   handleMouseMove: (e: React.MouseEvent) => void;
   handleMouseUp: () => void;
-  handleWheel: (e: React.WheelEvent) => void;
   config: GalaxyConfig;
   galaxyData: GalaxyGridData;
   sectorByCoordMap: Map<string, GalaxySectorHex>;
@@ -74,7 +73,6 @@ export const GalaxyViewportStage: React.FC<GalaxyViewportStageProps> = ({
   handleMouseDown,
   handleMouseMove,
   handleMouseUp,
-  handleWheel,
   config,
   galaxyData,
   sectorByCoordMap,
@@ -130,9 +128,10 @@ export const GalaxyViewportStage: React.FC<GalaxyViewportStageProps> = ({
     onMouseMove={viewMode === '2d' ? handleMouseMove : undefined}
     onMouseUp={viewMode === '2d' ? handleMouseUp : undefined}
     onMouseLeave={viewMode === '2d' ? handleMouseUp : undefined}
-    onWheel={viewMode === '2d' ? handleWheel : undefined}
     className={`w-full h-full absolute inset-0 overflow-hidden bg-canvas ${
-      viewMode === '2d' ? (isDragging ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-default'
+      viewMode === '2d'
+        ? `overscroll-none touch-none ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`
+        : 'cursor-default'
     }`}
   >
     {galaxyMode === 'compact' && viewMode === '3d' && compactGalaxy ? (

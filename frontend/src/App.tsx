@@ -320,7 +320,7 @@ export const App: React.FC = () => {
                 />
               </div>
               {activeApp === 'surface-gen' && (
-                <div className="absolute inset-0 overflow-y-auto">
+                <div className="absolute inset-0 overflow-hidden">
                   <PlanetarySurfaceApp initialTarget={surfaceInitialTarget} onBackToStarGen={handleBackToStarGen} />
                 </div>
               )}

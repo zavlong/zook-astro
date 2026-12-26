@@ -87,6 +87,7 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
     setCachedSystemCount: st.setCachedSystemCount,
     onLaunchStarGen,
     onBackToGalaxy,
+    isActive2D: viewMode === '2d',
   });
 
   const h = useSectorAppHandlers({
@@ -194,7 +195,6 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
         handleMouseDown={cam.handleMouseDown}
         handleMouseMove={cam.handleMouseMove}
         handleMouseUp={cam.handleMouseUp}
-        handleWheel={cam.handleWheel}
         gridData={st.gridData}
         sector3DData={sector3DData}
         selectedSystem={st.selectedSystem}

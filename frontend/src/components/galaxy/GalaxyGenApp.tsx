@@ -94,6 +94,7 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
     bgImageUrl: state.bgImageUrl,
     customSectorNames: state.customSectorNames,
     onSelectSector,
+    isActive2D: viewMode === '2d',
   });
 
   const galaxy3DPointCloud = useMemo(
@@ -145,7 +146,6 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
         handleMouseDown={cam2D.handleMouseDown}
         handleMouseMove={cam2D.handleMouseMove}
         handleMouseUp={cam2D.handleMouseUp}
-        handleWheel={cam2D.handleWheel}
         config={state.config}
         galaxyData={state.galaxyData}
         sectorByCoordMap={state.sectorByCoordMap}

@@ -22,6 +22,7 @@ import { getSharedPlanetGpu, type SharedPlanetGpuContext } from './sharedPlanetG
 
 export interface AtlasPlanetCanvasHandle {
   capturePngDataUrl: () => string | null;
+  zoomByWheelDelta: (deltaY: number, deltaMode?: number) => void;
 }
 
 export interface AtlasPlanetCanvasProps {
@@ -146,6 +147,15 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
 
     const drawRef = useRef<() => void>(() => {});
 
+    const applyWheelZoom = (deltaY: number, deltaMode = 0) => {
+      if (modeRef.current !== 'globe') return;
+      const normalized =
+        deltaMode === 1 ? deltaY * 24 : deltaMode === 2 ? deltaY * 240 : deltaY;
+      const dy = Math.max(-300, Math.min(300, normalized));
+      zoomRef.current = Math.max(0.7, Math.min(4.5, zoomRef.current * Math.exp(-dy * 0.0012)));
+      if (gpuReadyRef.current) drawRef.current();
+    };
+
     useImperativeHandle(ref, () => ({
       capturePngDataUrl: () => {
         const c = canvasRef.current;
@@ -157,6 +167,7 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
           return null;
         }
       },
+      zoomByWheelDelta: applyWheelZoom,
     }));
 
     drawRef.current = () => {
@@ -361,10 +372,7 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       const onNativeWheel = (e: WheelEvent) => {
         e.preventDefault();
         e.stopPropagation();
-        if (modeRef.current !== 'globe') return;
-        const dy = Math.max(-300, Math.min(300, e.deltaY));
-        zoomRef.current = Math.max(0.7, Math.min(4.5, zoomRef.current * Math.exp(-dy * 0.0012)));
-        if (gpuReadyRef.current) drawRef.current();
+        applyWheelZoom(e.deltaY, e.deltaMode);
       };
       canvas.addEventListener('wheel', onNativeWheel, { passive: false });
       return () => canvas.removeEventListener('wheel', onNativeWheel);

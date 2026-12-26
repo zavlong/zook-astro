@@ -10,6 +10,7 @@ import { RealisticMoon, RealisticStarNode } from '../../types/astrophysics';
 import { formatSolventName } from '../../core/astrophysics/classifier';
 import {
   AtlasPlanetCanvas,
+  type AtlasPlanetCanvasHandle,
   buildPlanetParamsForBody,
   derivePlanetVisualPalette,
 } from '../../core/rendering/webgpu/planetGen';
@@ -40,6 +41,8 @@ export const ProceduralPlanetPortrait: React.FC<ProceduralPlanetPortraitProps> =
   onOpenSurfaceGen,
 }) => {
   const interiorCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const globeContainerRef = useRef<HTMLDivElement | null>(null);
+  const globeAtlasRef = useRef<AtlasPlanetCanvasHandle | null>(null);
   const [expandedMode, setExpandedMode] = useState<'split' | 'globe' | 'interior'>('split');
   const [isSurfaceReady, setIsSurfaceReady] = useState<boolean>(false);
   const [rotYaw, setRotYaw] = useState<number>(0);
@@ -79,7 +82,19 @@ export const ProceduralPlanetPortrait: React.FC<ProceduralPlanetPortraitProps> =
       rafId = requestAnimationFrame(step);
     };
     rafId = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(rafId);
+    useEffect(() => {
+    const el = globeContainerRef.current;
+    if (!el) return;
+    const onNativeWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      globeAtlasRef.current?.zoomByWheelDelta(e.deltaY, e.deltaMode);
+    };
+    el.addEventListener('wheel', onNativeWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onNativeWheel);
+  }, [expandedMode]);
+
+  return () => cancelAnimationFrame(rafId);
   }, [autoSpin, isDraggingGlobe]);
 
   useEffect(() => {
@@ -91,6 +106,18 @@ export const ProceduralPlanetPortrait: React.FC<ProceduralPlanetPortraitProps> =
       renderInteriorComposition(iCanvas, rockF, iceF, gasF, hydro, isGG, isSC);
     }
   }, [planet, moon, isMoon, pClass, hydro, iceF, gasF, expandedMode]);
+
+  useEffect(() => {
+    const el = globeContainerRef.current;
+    if (!el) return;
+    const onNativeWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      globeAtlasRef.current?.zoomByWheelDelta(e.deltaY, e.deltaMode);
+    };
+    el.addEventListener('wheel', onNativeWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onNativeWheel);
+  }, [expandedMode]);
 
   return (
     <div className="bg-[#111826] border border-[#2a3852] rounded-xl p-3 flex flex-col gap-2.5">
@@ -161,6 +188,7 @@ export const ProceduralPlanetPortrait: React.FC<ProceduralPlanetPortraitProps> =
         {/* Left: Interactive 3D-Rotatable Procedural Orbital Globe */}
         {(expandedMode === 'split' || expandedMode === 'globe') && (
           <div
+            ref={globeContainerRef}
             onDoubleClick={(e) => {
               e.stopPropagation();
               onOpenSurfaceGen?.();
@@ -308,6 +336,7 @@ export const ProceduralPlanetPortrait: React.FC<ProceduralPlanetPortraitProps> =
             </div>
 
             <AtlasPlanetCanvas
+              ref={globeAtlasRef}
               mode="globe"
               params={planetParams}
               palette={visualPalette}
@@ -320,7 +349,7 @@ export const ProceduralPlanetPortrait: React.FC<ProceduralPlanetPortraitProps> =
               onReady={() => setIsSurfaceReady(true)}
               className={`${
                 expandedMode === 'globe' ? 'h-64' : 'h-40'
-              } aspect-[4/3] w-auto rounded pointer-events-none`}
+              } aspect-[4/3] w-auto rounded`}
             />
           </div>
         )}

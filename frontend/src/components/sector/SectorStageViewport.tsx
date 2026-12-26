@@ -15,7 +15,6 @@ interface SectorStageViewportProps {
   handleMouseDown: (e: React.MouseEvent) => void;
   handleMouseMove: (e: React.MouseEvent) => void;
   handleMouseUp: (e: React.MouseEvent) => void;
-  handleWheel: (e: React.WheelEvent) => void;
   gridData: SectorHexGridData;
   sector3DData: Sector3DSceneData | null;
   selectedSystem: SectorHexSystem | null;
@@ -59,7 +58,6 @@ export const SectorStageViewport: React.FC<SectorStageViewportProps> = ({
   handleMouseDown,
   handleMouseMove,
   handleMouseUp,
-  handleWheel,
   gridData,
   sector3DData,
   selectedSystem,
@@ -102,9 +100,10 @@ export const SectorStageViewport: React.FC<SectorStageViewportProps> = ({
       onMouseMove={viewMode === '2d' ? handleMouseMove : undefined}
       onMouseUp={viewMode === '2d' ? handleMouseUp : undefined}
       onMouseLeave={viewMode === '2d' ? handleMouseUp : undefined}
-      onWheel={viewMode === '2d' ? handleWheel : undefined}
       className={`w-full h-full absolute inset-0 overflow-hidden bg-canvas ${
-        viewMode === '2d' ? (isDragging ? 'cursor-grabbing' : 'cursor-grab') : 'cursor-default'
+        viewMode === '2d'
+          ? `overscroll-none touch-none ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`
+          : 'cursor-default'
       }`}
     >
       {viewMode === '3d' && sector3DData && sector3DData.systems3D.length > 0 ? (

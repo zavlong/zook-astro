@@ -5,6 +5,7 @@ import type { StarGenParams } from '../../core/data/starSystemData';
 import type { SectorEmpire } from '../../core/data/empireData';
 import { universeCache } from '../../core/storage/universeCache';
 import { stargenApi } from '../../core/api/stargenApi';
+import { normalizeWheelDeltaY } from '../../core/rendering/TrackpadOrbitControls';
 import { toast } from '../ui';
 
 export interface UseSectorHexCameraOptions {
@@ -27,6 +28,7 @@ export interface UseSectorHexCameraOptions {
   setCachedSystemCount: React.Dispatch<React.SetStateAction<number>>;
   onLaunchStarGen: (params: StarGenParams, coord?: string) => void;
   onBackToGalaxy?: (targetCoord?: string) => void;
+  isActive2D?: boolean;
 }
 
 export function useSectorHexCamera({
@@ -49,6 +51,7 @@ export function useSectorHexCamera({
   setCachedSystemCount,
   onLaunchStarGen,
   onBackToGalaxy,
+  isActive2D = true,
 }: UseSectorHexCameraOptions) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerSize, setContainerSize] = useState({ width: 1200, height: 800 });
@@ -277,14 +280,18 @@ export function useSectorHexCamera({
     }
   };
 
-  const handleWheel = (e: React.WheelEvent) => {
+  const wheelHandlerRef = useRef<(e: WheelEvent) => void>(() => {});
+  wheelHandlerRef.current = (e: WheelEvent) => {
     e.preventDefault();
+    e.stopPropagation();
     if (isExitingToGalaxy || isEnteringSystem) return;
-    if (e.deltaY > 0 && zoom <= 0.085 && onBackToGalaxy) {
+    const dy = normalizeWheelDeltaY(e);
+    if (dy === 0) return;
+    if (dy > 0 && zoom <= 0.085 && onBackToGalaxy) {
       handleBackToGalaxyWithTransition();
       return;
     }
-    if (e.deltaY < 0 && zoom >= 2.0 && containerRef.current) {
+    if (dy < 0 && zoom >= 2.0 && containerRef.current) {
       const rect = containerRef.current.getBoundingClientRect();
       const wx = (e.clientX - rect.left - pan.x) / zoom;
       const wy = (e.clientY - rect.top - pan.y) / zoom;
@@ -301,7 +308,7 @@ export function useSectorHexCamera({
         return;
       }
     }
-    const factor = e.deltaY < 0 ? 1.15 : 0.87;
+    const factor = dy < 0 ? 1.15 : 0.87;
     if (containerRef.current) {
       const rect = containerRef.current.getBoundingClientRect();
       zoomAtScreenPoint(e.clientX - rect.left, e.clientY - rect.top, factor);
@@ -309,6 +316,15 @@ export function useSectorHexCamera({
       setZoom((p) => Math.max(0.06, Math.min(2.8, p * factor)));
     }
   };
+
+  useEffect(() => {
+    if (!isActive2D) return;
+    const el = containerRef.current;
+    if (!el) return;
+    const onNativeWheel = (e: WheelEvent) => wheelHandlerRef.current(e);
+    el.addEventListener('wheel', onNativeWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onNativeWheel);
+  }, [isActive2D]);
 
   const visibleSystems = useMemo(() => {
     if (isEnteringSystem && transitionSystem) {
@@ -343,6 +359,6 @@ export function useSectorHexCamera({
     containerRef, dragStartRef, zoom, pan, setZoom, setPan, isDragging,
     isEnteringSystem, transitionSystem, isReturningFromSystem, isExitingToGalaxy,
     visibleSystems, visibleHyperlanes, handleFitToScreen, handleBackToGalaxyWithTransition,
-    handleLaunchSystemGenerator, zoomAtScreenPoint, handleMouseDown, handleMouseMove, handleMouseUp, handleWheel,
+    handleLaunchSystemGenerator, zoomAtScreenPoint, handleMouseDown, handleMouseMove, handleMouseUp,
   };
 }

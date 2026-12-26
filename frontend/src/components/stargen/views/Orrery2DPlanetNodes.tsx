@@ -213,6 +213,8 @@ export function buildPlanetDepthNode(params: {
                       moon: m,
                       zone: systemResult.zones[zIdx],
                       stars: systemResult.hierarchy.stars,
+                      colonyDesignation: moonClaimInfo?.designation,
+                      empireColor: moonClaimInfo?.empire.color,
                       planetaryNebula: systemResult.planetaryNebula ?? null,
                     });
                   } else {
@@ -344,6 +346,8 @@ export function buildPlanetDepthNode(params: {
                   moon: null,
                   zone: systemResult.zones[zIdx],
                   stars: systemResult.hierarchy.stars,
+                  colonyDesignation: claimInfo?.designation,
+                  empireColor: claimInfo?.empire.color,
                   planetaryNebula: systemResult.planetaryNebula ?? null,
                 });
               } else {

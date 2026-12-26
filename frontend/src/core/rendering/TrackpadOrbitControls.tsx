@@ -6,11 +6,11 @@
  * - Intercepts `wheel` on `gl.domElement` in capture phase (`passive: false`) so
  *   OrbitControls never fights trackpad gestures and browser overscroll/zoom never fires.
  * - `e.ctrlKey === true` (macOS trackpad pinch): smooth multiplicative dolly zoom.
- * - Trackpad two-finger swipe (`deltaMode === 0 && !ctrlKey && (deltaX !== 0 || |deltaY| < 90)`):
+ * - Trackpad horizontal/diagonal two-finger swipe (`|deltaX| > 0.5` or brief latch):
  *   smooth view-plane pan scaled cleanly to camera distance & FOV (like Apple Maps / Figma).
- *   Hold `Shift` or `Alt` during two-finger swipe to orbit yaw/pitch instead.
- * - Discrete mouse wheel (`deltaMode !== 0` or integer notch `|deltaY| >= 90` with `deltaX === 0`):
- *   crisp multiplicative dolly zoom.
+ *   Hold `Shift` or `Alt` during wheel/swipe to orbit yaw/pitch instead.
+ * - Vertical mouse wheel (`deltaMode !== 0` or pure vertical `|deltaX| <= 0.5`, including
+ *   Windows high-DPI fractional `deltaY` and smooth-scroll wheels): crisp multiplicative dolly zoom.
  * - Preserves Left-drag orbit, Right-drag / Shift+Left-drag pan, and `useOrbitKeyboardNav`.
  */
 
@@ -40,8 +40,8 @@ export interface WheelLikeEvent {
   deltaY: number;
 }
 
-const TRACKPAD_LATCH_MS = 140;
-const DISCRETE_WHEEL_THRESHOLD_PX = 90;
+const TRACKPAD_LATCH_MS = 120;
+const HORIZONTAL_SWIPE_THRESHOLD_PX = 0.5;
 
 export function createWheelGestureClassifier(): WheelGestureClassifierState {
   return { lastTrackpadTs: -Infinity };
@@ -55,7 +55,8 @@ export function normalizeWheelDeltaY(e: Pick<WheelLikeEvent, 'deltaMode' | 'delt
 
 /**
  * Classifies a wheel event into Apple Magic Trackpad pinch, trackpad two-finger pan/orbit,
- * or discrete mouse wheel zoom.
+ * or mouse wheel zoom. Pure vertical pixel-mode deltas (including Windows high-DPI fractional
+ * wheel steps like 80 / 66.67 / 53.33 and smooth-scroll wheels) always classify as wheel-zoom.
  */
 export function classifyWheelGesture(
   e: WheelLikeEvent,
@@ -65,19 +66,21 @@ export function classifyWheelGesture(
   if (e.ctrlKey) {
     return 'pinch-zoom';
   }
+  if (e.shiftKey || e.altKey) {
+    if (e.deltaX !== 0 || e.deltaY !== 0) {
+      return 'trackpad-orbit';
+    }
+  }
   if (e.deltaMode !== 0) {
     return 'wheel-zoom';
   }
 
   const now = nowMs ?? performance.now();
-  const isTrackpadSignal =
-    e.deltaX !== 0 ||
-    Math.abs(e.deltaY) < DISCRETE_WHEEL_THRESHOLD_PX ||
-    !Number.isInteger(e.deltaY);
+  const hasHorizontalSignal = Math.abs(e.deltaX) > HORIZONTAL_SWIPE_THRESHOLD_PX;
   const withinLatch = state !== undefined && now - state.lastTrackpadTs <= TRACKPAD_LATCH_MS;
 
-  if (isTrackpadSignal || withinLatch) {
-    if (state) state.lastTrackpadTs = now;
+  if (hasHorizontalSignal || withinLatch) {
+    if (state && hasHorizontalSignal) state.lastTrackpadTs = now;
     return e.shiftKey || e.altKey ? 'trackpad-orbit' : 'trackpad-pan';
   }
 
@@ -112,6 +115,8 @@ export const TrackpadOrbitControls = React.forwardRef<
 
   const onInteractRef = useRef(onInteract);
   onInteractRef.current = onInteract;
+  const enabledPropRef = useRef(orbitProps.enabled !== false);
+  enabledPropRef.current = orbitProps.enabled !== false;
   const panMultRef = useRef(panSpeedMultiplier);
   panMultRef.current = panSpeedMultiplier;
   const zoomMultRef = useRef(zoomSpeedMultiplier);
@@ -174,11 +179,13 @@ export const TrackpadOrbitControls = React.forwardRef<
     };
 
     const handleWheel = (e: WheelEvent) => {
-      const ctrl = internalRef.current;
-      if (!ctrl || !ctrl.enabled) return;
+      if (!enabledPropRef.current) return;
 
       e.preventDefault();
       e.stopPropagation();
+
+      const ctrl = internalRef.current;
+      if (!ctrl || !ctrl.enabled) return;
 
       const kind = classifyWheelGesture(e, classifierStateRef.current);
       onInteractRef.current?.();
@@ -219,8 +226,13 @@ export const TrackpadOrbitControls = React.forwardRef<
         return;
       }
 
-      // Trackpad two-finger swipe -> smooth view-plane pan
-      if (!ctrl.enablePan) return;
+      // Trackpad two-finger swipe -> smooth view-plane pan (fall back to zoom when panning is disabled)
+      if (!ctrl.enablePan) {
+        const dy = clamp(normalizeWheelDeltaY(e), -300, 300);
+        const zoomScale = Math.exp(dy * 0.0014 * zoomMultRef.current * (ctrl.zoomSpeed || 1));
+        applyDollyZoom(ctrl, zoomScale);
+        return;
+      }
       const dx = clamp(e.deltaX, -180, 180);
       const dy = clamp(e.deltaY, -180, 180);
       const viewportH = Math.max(1, dom.clientHeight || window.innerHeight || 800);

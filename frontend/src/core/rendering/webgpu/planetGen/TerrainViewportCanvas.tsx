@@ -1477,7 +1477,9 @@ export const TerrainViewportCanvas = React.forwardRef<
         e.stopPropagation();
         const s = stateRef.current;
         const p = latestPropsRef.current;
-        const dy = clamp(e.deltaY, -300, 300);
+        const normalized =
+          e.deltaMode === 1 ? e.deltaY * 24 : e.deltaMode === 2 ? e.deltaY * 240 : e.deltaY;
+        const dy = clamp(normalized, -300, 300);
         if (p.cameraMode === 'overview') {
           const wb = computeTerrainReliefBounds(
             p.params.maxElevationMeters ?? DEFAULT_MAX_ELEVATION_METERS,

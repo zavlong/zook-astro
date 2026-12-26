@@ -3,6 +3,7 @@ import type { GalaxyConfig, GalaxyGridData, GalaxySectorHex } from '../../core/d
 import { getHexGridOverlayUrl } from '../../core/rendering/hexGridOverlayRenderer';
 import { generateBlurredGalaxyBackground } from '../../core/rendering/galaxyBackdropRenderer';
 import { getAdjacentHexCoords } from '../sector/generation/adjacentSectorsGen';
+import { normalizeWheelDeltaY } from '../../core/rendering/TrackpadOrbitControls';
 
 export interface UseGalaxyCamera2DOptions {
   config: GalaxyConfig;
@@ -16,6 +17,7 @@ export interface UseGalaxyCamera2DOptions {
   bgImageUrl: string | null;
   customSectorNames: Record<string, string>;
   onSelectSector: (sector: GalaxySectorHex, adjacentSectors?: GalaxySectorHex[]) => void;
+  isActive2D?: boolean;
 }
 
 export function useGalaxyCamera2D({
@@ -30,6 +32,7 @@ export function useGalaxyCamera2D({
   bgImageUrl,
   customSectorNames,
   onSelectSector,
+  isActive2D = true,
 }: UseGalaxyCamera2DOptions) {
   const hexRadius = 26;
   const hexWidth = Math.sqrt(3) * hexRadius;
@@ -275,10 +278,14 @@ export function useGalaxyCamera2D({
 
   const handleMouseUp = () => setIsDragging(false);
 
-  const handleWheel = (e: React.WheelEvent) => {
+  const wheelHandlerRef = useRef<(e: WheelEvent) => void>(() => {});
+  wheelHandlerRef.current = (e: WheelEvent) => {
     e.preventDefault();
+    e.stopPropagation();
     if (isEnteringSector) return;
-    if (e.deltaY < 0 && zoom >= 2.05) {
+    const dy = normalizeWheelDeltaY(e);
+    if (dy === 0) return;
+    if (dy < 0 && zoom >= 2.05) {
       let candidate = hoveredSector;
       if (!candidate && containerRef.current) {
         const rect = containerRef.current.getBoundingClientRect();
@@ -298,7 +305,7 @@ export function useGalaxyCamera2D({
         return;
       }
     }
-    const factor = e.deltaY < 0 ? 1.15 : 0.87;
+    const factor = dy < 0 ? 1.15 : 0.87;
     if (containerRef.current) {
       const rect = containerRef.current.getBoundingClientRect();
       zoomAtScreenPoint(e.clientX - rect.left, e.clientY - rect.top, factor);
@@ -306,6 +313,15 @@ export function useGalaxyCamera2D({
       setZoom((prev) => Math.max(0.08, Math.min(2.5, prev * factor)));
     }
   };
+
+  useEffect(() => {
+    if (!isActive2D) return;
+    const el = containerRef.current;
+    if (!el) return;
+    const onNativeWheel = (e: WheelEvent) => wheelHandlerRef.current(e);
+    el.addEventListener('wheel', onNativeWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onNativeWheel);
+  }, [isActive2D]);
 
   const visibleSectors = useMemo(() => {
     if (isEnteringSector && transitionSector) {
@@ -357,6 +373,5 @@ export function useGalaxyCamera2D({
     handleMouseDown,
     handleMouseMove,
     handleMouseUp,
-    handleWheel,
   };
 }

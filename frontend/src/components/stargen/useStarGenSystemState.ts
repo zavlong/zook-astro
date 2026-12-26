@@ -19,6 +19,7 @@ import {
   getBodyWorldPosAU,
 } from './math/kepler';
 import { useStarGenSystemOps } from './useStarGenSystemOps';
+import { normalizeWheelDeltaY } from '../../core/rendering/TrackpadOrbitControls';
 
 export interface UseStarGenSystemStateArgs {
   initialParams?: StarGenParams | null;
@@ -314,8 +315,10 @@ export function useStarGenSystemState({
     (e: WheelEvent) => {
       e.preventDefault();
       e.stopPropagation();
+      const dy = normalizeWheelDeltaY(e);
+      if (dy === 0) return;
       const { pxPerAU, pitch, yaw } = orreryStateRef.current;
-      const newPxPerAU = clamp(pxPerAU * (e.deltaY < 0 ? 1.22 : 0.82), 0.05, 5000000);
+      const newPxPerAU = clamp(pxPerAU * (dy < 0 ? 1.22 : 0.82), 0.05, 5000000);
       if (newPxPerAU === pxPerAU) return;
       const svgEl = orrerySvgRef.current;
       if (svgEl) {
@@ -338,22 +341,36 @@ export function useStarGenSystemState({
           z: prev.z ?? 0,
         }));
       }
-      if (e.deltaY < 0 && newPxPerAU >= 160000 && onOpenSurfaceGen && systemResult) {
+      if (dy < 0 && newPxPerAU >= 160000 && onOpenSurfaceGen && systemResult) {
         const active = trackedTarget || selectedEntity;
         if (active && (active.kind === 'planet' || active.kind === 'moon')) {
           const z = systemResult.zones[active.zoneIdx];
           const pb = z?.bodies[active.bodyIdx];
           if (pb && pb.kind === 'planet') {
             const m = active.kind === 'moon' ? pb.moons[active.moonIdx] : null;
+            const claim = ops.getPlanetClaimInfo(
+              pb,
+              active.zoneIdx,
+              active.bodyIdx,
+              active.kind === 'moon' ? active.moonIdx : undefined
+            );
             setOrreryPxPerAU(Math.min(pxPerAU, 65000));
-            onOpenSurfaceGen({ planet: pb, moon: m, zone: z, stars: systemResult.hierarchy.stars, planetaryNebula: systemResult.planetaryNebula ?? null });
+            onOpenSurfaceGen({
+              planet: pb,
+              moon: m,
+              zone: z,
+              stars: systemResult.hierarchy.stars,
+              colonyDesignation: claim?.designation,
+              empireColor: claim?.empire.color,
+              planetaryNebula: systemResult.planetaryNebula ?? null,
+            });
             return;
           }
         }
       }
       setOrreryPxPerAU(newPxPerAU);
     },
-    [onOpenSurfaceGen, systemResult, trackedTarget, selectedEntity]
+    [onOpenSurfaceGen, systemResult, trackedTarget, selectedEntity, ops.getPlanetClaimInfo]
   );
 
   const setOrreryContainer = useCallback(

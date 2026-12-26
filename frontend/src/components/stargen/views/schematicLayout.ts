@@ -21,6 +21,7 @@ export interface PlanetClaimInfo {
 export interface SystemSchematicViewProps {
   systemResult: RealisticStarSystemResult;
   mapZoom?: number;
+  setMapZoom?: React.Dispatch<React.SetStateAction<number>>;
   selectedEntity?: SelectedMapEntity | null;
   setSelectedEntity?: (entity: SelectedMapEntity | null) => void;
   onSelectEntity?: (entity: SelectedMapEntity | null) => void;

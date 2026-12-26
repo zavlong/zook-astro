@@ -146,6 +146,7 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
               <SystemSchematicView
                 systemResult={s.systemResult}
                 mapZoom={s.mapZoom}
+                setMapZoom={s.setMapZoom}
                 selectedEntity={s.selectedEntity}
                 setSelectedEntity={s.setSelectedEntity}
                 setMapMode={(m) => {
