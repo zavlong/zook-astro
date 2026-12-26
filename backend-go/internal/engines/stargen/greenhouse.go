@@ -78,6 +78,10 @@ type planetAtmoState struct {
 	rE       float64
 	dens     float64
 	grav     float64
+	sEff     float64
+	t0       float64
+	tInt     float64
+	albedo   float64
 	teq      float64
 	tatm     float64
 	tsurf    float64

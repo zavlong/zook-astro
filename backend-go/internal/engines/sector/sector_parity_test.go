@@ -206,14 +206,9 @@ func TestAutoCivilizationParity(t *testing.T) {
 	oceanBio := "Multicellular Deep-Water Pelagic Ecosystem"
 	covLand := 65.0
 	covOcean := 100.0
-	// Note: empires_auto.json does not embed full stargen planet temperatures; these 4 hot/desert terrestrial
-	// homeworlds in the elevated case had T > 325 K in stargen (selecting the desert/arid phenotype pool).
-	hotDesertSystems := map[string]bool{
-		"SYS-0804-BEA":  true,
-		"SYS-0411-2567": true,
-		"SYS-1107-72A":  true,
-		"SYS-1311-1DAD": true,
-	}
+	// Note: empires_auto.json does not embed full stargen planet temperatures; no elevated terrestrial
+	// homeworlds exceed 325 K after the runaway greenhouse fix.
+	hotDesertSystems := map[string]bool{}
 	for _, h := range fx.HabitableSystemIDs {
 		hasMulti, hasTerr := false, false
 		for _, ht := range h.HabitableTypes {

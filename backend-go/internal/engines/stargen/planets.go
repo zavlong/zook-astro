@@ -187,7 +187,7 @@ func GenerateZoneSystem(z ZoneInput, rng *PRNG) PlanetaryZone {
 		muMin := jsToFixed(((0.028*teq*(1+1.6*math.Pow(math.Max(0.01, xuv), 0.25)))/math.Max(1e-4, b.massEarth/rE))*windStripPenalty, 1)
 
 		st := planetAtmoState{
-			rE: rE, dens: dens, grav: grav, teq: teq, tatm: tatm, tsurf: tatm,
+			rE: rE, dens: dens, grav: grav, sEff: sEff, t0: t0, tInt: tInt, albedo: alb, teq: teq, tatm: tatm, tsurf: tatm,
 			ghK: 0, muMin: muMin, pBar: nil, pClass: pClass, atmoType: "",
 			gases: make(map[string]float64), hydro: nil, isChth: isChth, spinSt: spinSt,
 		}
@@ -231,7 +231,7 @@ func GenerateZoneSystem(z ZoneInput, rng *PRNG) PlanetaryZone {
 			SurfaceTempK:         st.tsurf,
 			GreenhouseK:          st.ghK,
 			MuMin:                st.muMin,
-			Albedo:               jsToFixed(alb, 2),
+			Albedo:               jsToFixed(st.albedo, 2),
 			PressureBar:          st.pBar,
 			SudarskyClass:        sud,
 			PlanetClass:          st.pClass,

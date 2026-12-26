@@ -3,6 +3,7 @@ package stargen
 import (
 	"fmt"
 	"math"
+	"strings"
 )
 
 func synthesizePlanetAtmosphereAndHydrosphere(
@@ -104,6 +105,26 @@ func synthesizePlanetAtmosphereAndHydrosphere(
 	synthesizeVolatilePlanetAtmo(ctx, b, st, magField, h)
 }
 
+func applyVenusianRunaway(b *midBody, st *planetAtmoState, avCO2, mSc2 float64, h rngHelpers) (pC, pW, pS float64) {
+	if b.iceFrac > 0 {
+		b.iceFrac = 0
+		b.rockFrac = jsToFixed(1-b.gasFrac, 4)
+		st.rE = math.Max(0.08, math.Pow(b.coreMassEarth, 0.279)*0.98)
+		st.dens = (5.514 * b.massEarth) / math.Pow(st.rE, 3)
+		st.grav = b.massEarth / (st.rE * st.rE)
+	}
+	st.albedo = h.rand(0.62, 0.78)
+	st.teq = jsToFixed(st.t0*math.Pow(1-st.albedo, 0.25), 1)
+	st.tatm = jsToFixed(math.Pow(math.Pow(st.teq, 4)+math.Pow(st.tInt, 4), 0.25), 1)
+	rawPC := math.Max(avCO2, math.Pow(b.massEarth, 0.85)*st.grav*mSc2*h.rand(35, 95))
+	pC = clamp(rawPC, 28, 125)
+	pW = 0.001
+	pS = jsToFixed(h.rand(0.08, 0.55)*math.Pow(b.massEarth, 0.85)*mSc2, 3)
+	st.atmoType = "Venusian Desiccated CO2-SO2 Runaway Greenhouse"
+	st.pClass = "Venusian World"
+	return pC, pW, pS
+}
+
 func synthesizeVolatilePlanetAtmo(
 	ctx *zoneContext,
 	b *midBody,
@@ -168,40 +189,94 @@ func synthesizeVolatilePlanetAtmo(
 		biosphereDesc        *string
 	)
 
-	isUnbufferedOceanGreenhouse := !hasCont && (st.teq > 282 || rH2 >= 1.5 || (st.teq >= 242 && h.random() < 0.42))
+	isSlowOrLocked := strings.Contains(st.spinSt, "1:1") || strings.Contains(st.spinSt, "Slow")
+	gravRunaway := math.Pow(clamp(st.grav, 0.25, 3.5), 0.04)
+	runawayTeq := 284.0 * gravRunaway
+	if isSlowOrLocked {
+		runawayTeq += 12.0
+	}
+	tStarRaw := 5778.0
+	if ctx.z.StarTeff != nil {
+		tStarRaw = float64(*ctx.z.StarTeff)
+	}
+	tStar := clamp(tStarRaw, 2600, 7200)
+	sRunaway := clamp(1.12+0.000055*(tStar-5778.0), 0.90, 1.28) * math.Pow(clamp(st.grav, 0.25, 3.5), 0.08)
+	if isSlowOrLocked {
+		sRunaway *= 1.22
+	}
+	isPastOceanRunaway := st.teq > runawayTeq || st.sEff > sRunaway*1.25
+	isBoneDrySurvivor := hasCont && b.iceFrac < 0.004 && st.teq <= 325 && st.sEff <= 1.85
+	isUnbufferedOceanGreenhouse := !hasCont && (st.teq > 272 || rH2 >= 1.5 || (st.teq >= 242 && h.random() < 0.48))
 
-	if st.teq > 325 || (!hasCont && st.teq >= 310) || (tPot >= 340 && (rH2 >= 1.5 || isUnbufferedOceanGreenhouse)) {
+	if (isPastOceanRunaway && !isBoneDrySurvivor) || (!hasCont && st.teq >= 278) || (tPot >= 335 && (rH2 >= 1.5 || isUnbufferedOceanGreenhouse)) {
 		pC = avCO2
-		if hasCont && st.teq > 325 {
-			if st.teq <= 520 && h.random() < 0.24 {
+		if hasCont {
+			drySurvive := (b.iceFrac < 0.004 && st.teq <= 325 && st.sEff <= 1.85 && h.random() < 0.55) ||
+				(b.iceFrac < 0.006 && st.teq <= 480 && h.random() < 0.26)
+			youngSteamRunaway := !drySurvive && b.iceFrac >= 0.002 && ctx.z.Age < 0.35 && st.teq < 315 && h.random() < 0.65
+			if drySurvive {
+				if b.iceFrac > 0 {
+					b.iceFrac = 0
+					b.rockFrac = jsToFixed(1-b.gasFrac, 4)
+					st.rE = math.Max(0.08, math.Pow(b.coreMassEarth, 0.279)*0.98)
+					st.dens = (5.514 * b.massEarth) / math.Pow(st.rE, 3)
+					st.grav = b.massEarth / (st.rE * st.rE)
+				}
 				pN = clamp(math.Pow(b.massEarth, 0.65)*h.rand(0.28, 1.25), 0.20, 1.55)
 				pC = clamp(h.rand(0.08, 1.10)*math.Pow(b.massEarth, 0.5), 0.05, 1.35)
 				pS = jsToFixed(h.rand(0.0, 0.012), 4)
+				pW = 0
 				st.atmoType = "Dry Warm N2-CO2 Desert Sky"
 				if b.massEarth > 2.0 {
 					st.pClass = "Arid Super-Earth"
 				} else {
 					st.pClass = "Arid Terrestrial"
 				}
-			} else {
-				sulfateBuffered := st.teq <= 435 && h.random() < 0.36
-				if sulfateBuffered {
-					pC = clamp(avCO2*h.rand(0.04, 0.32), 0.8, 24)
-				}
-				pS = jsToFixed(h.rand(0.08, 0.65)*math.Pow(b.massEarth, 0.85)*mSc2, 3)
-				tTest := st.teq + ghDelta(pC, pN, pH, 0, 0.005, 0, pS, st.teq, st.grav)
-				tBoilH2SO4 := 610 + 18*math.Log(1+pC+pN+pS)
-				if tTest >= 275 && tTest <= tBoilH2SO4 {
-					pH2SO4 = jsToFixed(clamp(h.rand(0.008, 0.065)*(pS+0.2), 0.002, 0.18), 4)
-					st.atmoType = "Dense CO2-SO2 Sky w/ Surface H2SO4 Acid Rain"
-					if h.random() < 0.78 {
-						st.pClass = "Sulfuric Acid Marine World"
+			} else if youngSteamRunaway {
+				pC = clamp(avCO2*h.rand(0.04, 0.18), 0.12, 6.0)
+				pN = clamp(pN, 0.25, 2.8)
+				tIt := math.Max(345, st.teq+ghDelta(pC, pN, pH, 0, 0.25, 0, 0, st.teq, st.grav))
+				for s := 0; s < 10; s++ {
+					var pSatW float64
+					if tIt >= 647.1 {
+						pSatW = 220.6
 					} else {
-						st.pClass = "Sulfuric Acid Ocean World"
+						pSatW = 1.013 * math.Exp(13.7*(1-373.15/tIt))
+					}
+					pW = clamp(math.Max(pSatW, (pC+pN+pH)*0.12), 0.5, 220.6)
+					tIt = 0.35*tIt + 0.65*(st.teq+ghDelta(pC, pN, pH, 0, pW, 0, 0, st.teq, st.grav))
+				}
+				st.atmoType = "Greenhouse Water World (Water-Saturated Ocean Sky)"
+				st.pClass = "Greenhouse Water World"
+			} else {
+				// Mature runaway greenhouse: oceans boiled & photolyzed away
+				sulfateBuffered := st.teq <= 380 && h.random() < 0.14
+				if sulfateBuffered {
+					if b.iceFrac > 0 {
+						b.iceFrac = 0
+						b.rockFrac = jsToFixed(1-b.gasFrac, 4)
+						st.rE = math.Max(0.08, math.Pow(b.coreMassEarth, 0.279)*0.98)
+						st.dens = (5.514 * b.massEarth) / math.Pow(st.rE, 3)
+						st.grav = b.massEarth / (st.rE * st.rE)
+					}
+					pW = 0
+					pC = clamp(avCO2*h.rand(0.04, 0.32), 0.8, 24)
+					pS = jsToFixed(h.rand(0.08, 0.65)*math.Pow(b.massEarth, 0.85)*mSc2, 3)
+					tTest := st.teq + ghDelta(pC, pN, pH, 0, 0.005, 0, pS, st.teq, st.grav)
+					tDecompH2SO4 := 545 + 10*math.Log(1+pC+pN+pS)
+					if tTest >= 275 && tTest <= tDecompH2SO4 {
+						pH2SO4 = jsToFixed(clamp(h.rand(0.008, 0.065)*(pS+0.2), 0.002, 0.18), 4)
+						st.atmoType = "Dense CO2-SO2 Sky w/ Surface H2SO4 Acid Rain"
+						if h.random() < 0.78 {
+							st.pClass = "Sulfuric Acid Marine World"
+						} else {
+							st.pClass = "Sulfuric Acid Ocean World"
+						}
+					} else {
+						pC, pW, pS = applyVenusianRunaway(b, st, avCO2, mSc2, h)
 					}
 				} else {
-					st.atmoType = "Venusian Desiccated CO2-SO2 Runaway Greenhouse"
-					st.pClass = "Venusian World"
+					pC, pW, pS = applyVenusianRunaway(b, st, avCO2, mSc2, h)
 				}
 			}
 		} else {
@@ -220,7 +295,7 @@ func synthesizeVolatilePlanetAtmo(
 				pW = math.Max(pSatW, (pC+pN+pH)*0.08)
 				tIt = 0.35*tIt + 0.65*(st.teq+ghDelta(pC, pN, pH, 0, pW, 0, 0, st.teq, st.grav))
 			}
-			if tIt >= 647.1 || pW >= 220.6 || (st.teq >= 310 && b.iceFrac >= 0.03 && b.massEarth >= 0.25) {
+			if tIt >= 647.1 || pW >= 220.6 || (st.teq >= 286 && b.iceFrac >= 0.03 && b.massEarth >= 0.25) {
 				pW = 220.6
 				isSupercriticalWater = true
 				st.atmoType = "Continuous Supercritical Steam-Fluid Envelope (No Surface)"
@@ -307,9 +382,11 @@ func synthesizeTemperateAtmo(
 			sulfurChance = 0.04
 		}
 		isDesiccatedSulfur := b.iceFrac < 0.003 && st.teq >= 220 && h.random() < sulfurChance
-		isHighPressureCO2 := !isDesiccatedSulfur && canBeLiquidCO2 && h.random() < 0.18
+		isHighPressureCO2 := !isDesiccatedSulfur && canBeLiquidCO2 && h.random() < 0.10
 		aridChance := 0.18
-		if ctx.isGKStar && st.teq < 295 {
+		if ctx.isGKStar && st.teq < 280 {
+			aridChance = 0.12
+		} else if ctx.isGKStar && st.teq < 295 {
 			aridChance = 0.15
 		} else if st.teq >= 295 || !ctx.isGKStar {
 			aridChance = 0.22
@@ -385,9 +462,31 @@ func synthesizeTemperateAtmo(
 			}
 		} else {
 			*pN = math.Max(*pN, clamp(math.Pow(b.massEarth, 0.65)*h.rand(0.75, 1.8), 0.65, 6.0))
-			*pW = h.rand(0.012, 0.032)
+			rh := h.rand(0.48, 0.72)
 			targetT := h.rand(280, 306)
-			*pC = solveCO2ForTargetTemp(targetT, st.teq, *pN, pH, 0.001, *pW, 0, 0, st.grav, 0.0002, avCO2)
+			tIter := targetT
+			for iter := 0; iter < 4; iter++ {
+				pSatW := 1.013 * math.Exp(13.7*(1-373.15/math.Max(220.0, tIter)))
+				*pW = clamp(pSatW*rh, 0.005, 12.0)
+				*pC = solveCO2ForTargetTemp(targetT, st.teq, *pN, pH, 0.001, *pW, 0, 0, st.grav, 0.0002, avCO2)
+				tIter = st.teq + ghDelta(*pC, *pN, pH, 0.001, *pW, 0, 0, st.teq, st.grav)
+			}
+			pSatFinal := 1.013 * math.Exp(13.7*(1-373.15/math.Max(220.0, tIter)))
+			*pW = clamp(pSatFinal*rh, 0.005, 12.0)
+			tFinal := st.teq + ghDelta(*pC, *pN, pH, 0.001, *pW, 0, 0, st.teq, st.grav)
+			if tFinal >= 342.0 {
+				*pO = 0
+				*pM = 0
+				*biosphereDesc = nil
+				if ctx.z.Age >= 0.5 {
+					*pC, *pW, *pS = applyVenusianRunaway(b, st, avCO2, mSc2, h)
+				} else {
+					*pW = clamp(pSatFinal, 0.5, 45.0)
+					st.atmoType = "Greenhouse Water World (Water-Saturated Ocean Sky)"
+					st.pClass = "Greenhouse Water World"
+				}
+				return
+			}
 			bioChance := 0.76
 			if ctx.isNeutronOrBH {
 				bioChance = 0

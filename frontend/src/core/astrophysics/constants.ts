@@ -13,5 +13,5 @@ export const SOLAR_FLUX_EARTH = 1361; // Solar Constant in W/m^2
 /**
  * Kopparapu et al. (2013, 2014) empirical stellar flux limits for liquid water habitable zones
  */
-export const S_EFF_INNER = 1.25; // Moist / Runaway Greenhouse Limit
+export const S_EFF_INNER = 1.12; // Moist / Runaway Greenhouse Limit
 export const S_EFF_OUTER = 0.38; // Maximum Greenhouse Limit

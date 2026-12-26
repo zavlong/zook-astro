@@ -12,7 +12,7 @@ const (
 	SolarFluxEarth = 1361.0
 
 	// Kopparapu et al. (2013, 2014) empirical stellar flux limits for liquid water HZ.
-	SEffInner = 1.25 // Moist / Runaway Greenhouse Limit
+	SEffInner = 1.12 // Moist / Runaway Greenhouse Limit
 	SEffOuter = 0.38 // Maximum Greenhouse Limit
 
 	// Realistic StarGen exact constants matching realisticStarGen.ts.

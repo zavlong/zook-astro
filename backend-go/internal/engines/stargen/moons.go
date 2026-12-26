@@ -226,7 +226,7 @@ func buildSingleMoon(
 		mc = "Methane Moon"
 		mGases["N2"] = jsToFixed(pN/pv, 3)
 		mGases["CH4"] = jsToFixed(pM/pv, 3)
-	} else if strings.Contains(mc, "Habitable") || (mE >= 0.06 && mTeq >= 195 && mTeq <= 325 && mMuMin <= 28) {
+	} else if strings.Contains(mc, "Habitable") || (mE >= 0.06 && mTeq >= 195 && mTeq <= 286 && mMuMin <= 28) {
 		pNM := jsToFixed(clamp(h.rand(0.4, 2.0), 0.2, 3.0), 2)
 		tAtMinCO2 := mTatm + ghDelta(5.2, pNM, 0, 0, 0, 0, 0, mTatm, mGrav)
 		tAtMaxCO2 := mTatm + ghDelta(22.0, pNM, 0, 0, 0, 0, 0, mTatm, mGrav)
@@ -300,7 +300,7 @@ func buildSingleMoon(
 			mGases["CO2"] = jsToFixed(pC/pv, 3)
 			mGases["H2O"] = jsToFixed(pW/pv, 3)
 		}
-	} else if mE >= 0.03 && mTeq > 325 && mTeq <= 470 && mMuMin <= 44 {
+	} else if mE >= 0.03 && mTeq > 286 && mTeq <= 470 && mMuMin <= 44 {
 		pCM := jsToFixed(clamp(h.rand(1.2, 6.5), 1.0, 9.0), 2)
 		pSM := jsToFixed(clamp(h.rand(0.12, 0.85), 0.08, 1.4), 2)
 		pAcidM := jsToFixed(clamp(h.rand(0.01, 0.05), 0.005, 0.08), 3)
@@ -308,8 +308,8 @@ func buildSingleMoon(
 		mPBar = &pv
 		mGhK = jsToFixed(ghDelta(pCM, 0, 0, 0, 0, 0, pSM, mTatm, mGrav), 1)
 		mTsurf = jsToFixed(mTatm+mGhK, 1)
-		tBoilH2SO4 := 610 + 18*math.Log(1+pv)
-		if mTsurf >= 275 && mTsurf <= tBoilH2SO4 {
+		tDecompH2SO4 := 545 + 10*math.Log(1+pv)
+		if mTsurf >= 275 && mTsurf <= tDecompH2SO4 {
 			mAtmoType = "Dense CO2-SO2-H2SO4 Acidic Exomoon Sky"
 			mc = "Sulfuric Acid Sea Moon"
 		} else {

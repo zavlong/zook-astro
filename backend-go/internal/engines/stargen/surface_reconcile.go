@@ -51,7 +51,7 @@ func reconcileSurfaceAndSafeguards(b *midBody, st *planetAtmoState, hasEnv bool,
 		surfTmin, surfTmax := getSurfTempBounds(st.tsurf, *st.pBar)
 
 		if b.iceFrac >= 0.015 && surfTmax >= 230 && *st.pBar < 0.05 {
-			if b.massEarth >= 0.25 && b.iceFrac >= 0.04 && (st.teq >= 310 || st.tsurf >= 350) {
+			if b.massEarth >= 0.25 && b.iceFrac >= 0.04 && (st.teq >= 286 || st.tsurf >= 350) {
 				st.pBar = nil
 				st.ghK = 0
 				st.tsurf = st.tatm
@@ -234,7 +234,7 @@ func reconcileSurfaceAndSafeguards(b *midBody, st *planetAtmoState, hasEnv bool,
 
 	hasSubcriticalOcean := st.hydro != nil && st.hydro.CoveragePct != nil && *st.hydro.CoveragePct > 0 && st.hydro.Solvent != "Supercritical H2O"
 	if !hasEnv && b.massEarth >= 0.25 && b.iceFrac >= 0.04 &&
-		(st.teq >= 310 || st.tsurf >= 647.1 || (st.tsurf >= 273.15 && !hasSubcriticalOcean)) {
+		(st.teq >= 286 || st.tsurf >= 647.1 || (st.tsurf >= 273.15 && !hasSubcriticalOcean)) {
 		st.pBar = nil
 		st.ghK = 0
 		st.tsurf = st.tatm

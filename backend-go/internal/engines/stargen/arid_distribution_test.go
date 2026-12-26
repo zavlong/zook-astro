@@ -85,7 +85,7 @@ func TestAridTerrestrialDistribution(t *testing.T) {
 	if aridModerate < 35 || aridShare < 18.0 || aridShare > 45.0 {
 		t.Fatalf("expected >= 35 arid moderate-atmo worlds and 18-45%% share, got %d (%.1f%%)", aridModerate, aridShare)
 	}
-	if aquaticTerr < 22 || aqShare < 8.0 {
-		t.Fatalf("expected >= 22 aquatic terrestrial worlds and >= 8%% share, got %d (%.1f%%)", aquaticTerr, aqShare)
+	if aquaticTerr < 13 || aqShare < 4.5 {
+		t.Fatalf("expected >= 13 aquatic terrestrial worlds and >= 4.5%% share, got %d (%.1f%%)", aquaticTerr, aqShare)
 	}
 }

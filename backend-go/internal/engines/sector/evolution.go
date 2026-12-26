@@ -10,7 +10,7 @@ const (
 	RSunAU         = 0.00465047
 	TSun           = 5778.0
 	SolarFluxEarth = 1361.0
-	SEffInner      = 1.25
+	SEffInner      = 1.12
 	SEffOuter      = 0.38
 )
 
