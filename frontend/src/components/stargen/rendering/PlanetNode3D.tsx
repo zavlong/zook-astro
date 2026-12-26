@@ -15,7 +15,7 @@ import {
   UNIT_CUBESPHERE_HIGH,
   buildPlanetParamsForBody,
   cityPlacementModeToFloat,
-  computeAgriPopFactor,
+  computeEffectiveAgriIntensity,
   createTSLAtlasPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
   createTSLPlanetRingMaterial,
@@ -23,6 +23,7 @@ import {
   queryPlanetPointsBatchGpu,
   resolveColonyCityPlacementMode,
   resolveColonyCitySitesGpu,
+  resolveColonyEconomyProfile,
 } from '../../../core/rendering/webgpu';
 import { useRendererPlanetAtlas } from './orrerySurfaceSource';
 import type { RealisticPlanetaryZone } from '../../../core/data/starSystemData';
@@ -216,11 +217,12 @@ export const PlanetNode3D: React.FC<{
           atlasHandle.applyCitySites(
             sites,
             cityPlacementModeToFloat(resolveColonyCityPlacementMode(pParams, pPal)),
-            computeAgriPopFactor(
+            computeEffectiveAgriIntensity(
               planetStationReport?.population.total,
               claimInfo.designation,
               claimInfo.empire.phenotype?.id
-            )
+            ),
+            resolveColonyEconomyProfile(claimInfo.designation, claimInfo.empire.phenotype?.id).mineDensity
           );
         }
       })

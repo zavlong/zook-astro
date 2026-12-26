@@ -10,7 +10,7 @@ import type { ColonyDesignation } from '../../../data/empireData';
 import type { PlanetParams } from './planetParams';
 import type { GpuPlanetPointSample, PlanetVisualPalette } from './planetParamsBuilder';
 import { elevationToSignedMeters } from './terrainFloatingOrigin';
-import { cityHash01, type CityPoint } from './planetCityField';
+import { cityHash01, resolveColonyEconomyProfile, type CityPoint } from './planetCityField';
 import type { BatchQueryPointsFn } from './planetCityResolver';
 
 export function normalize3(x: number, y: number, z: number): [number, number, number] {
@@ -70,13 +70,14 @@ export function computeSpaceportCount(
   designation?: ColonyDesignation
 ): number {
   if (cityCount <= 0) return 0;
+  const bonus = resolveColonyEconomyProfile(designation).spaceportBonus;
   if (typeof populationTotal === 'number' && Number.isFinite(populationTotal) && populationTotal > 0) {
     const k = populationTotal >= 8e9 ? 3 : populationTotal >= 2e9 ? 2 : 1;
-    return Math.min(cityCount, k);
+    return Math.min(cityCount, k + bonus);
   }
-  if (designation === 'Capital' || cityCount >= 8) return Math.min(cityCount, 3);
-  if (cityCount >= 3) return Math.min(cityCount, 2);
-  return 1;
+  if (designation === 'Capital' || cityCount >= 8) return Math.min(cityCount, 3 + bonus);
+  if (cityCount >= 3) return Math.min(cityCount, 2 + bonus);
+  return Math.min(cityCount, 1 + bonus);
 }
 
 const SP_ANGLES = 12;

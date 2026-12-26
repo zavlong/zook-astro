@@ -37,6 +37,7 @@ struct TerrainUniforms {
   tileRelCam: vec4<f32>,
   colonyMeta: vec4<f32>,
   colonyColor: vec4<f32>,
+  colonyStyle: vec4<f32>,
 };
 
 struct ShrubInstance {
@@ -208,39 +209,47 @@ fn cs_place_shrubs(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  // Clear shrubs in Spaceport/OceanPort zones & Downtown cores; thin in Suburbs; suppress in Rural Agriculture
+  // Shrub suppression: Downtown 0%, Suburbs ~30-50%, Mine ~0-5%, Agri ~10-15%
   var suburbShrubThin: f32 = 1.0;
   let shrubCityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
-  if (u.colonyMeta.x > 0.01 && slope < 0.14) {
+  if (u.colonyMeta.x > 0.01) {
     let invRShrub = 1.0 / max(u.anchorDir.w, 1000.0);
     let shrubDir = normalize(u.anchorDir.xyz + (posE * u.east.xyz + posN * u.north.xyz) * invRShrub);
     let isIceShrub = freezingK > 1.0 && tempK <= freezingK + 8.0;
     var inSuburbShrub = false;
-    for (var ci: u32 = 0u; ci < shrubCityCount; ci = ci + 1u) {
-      let cp = cityPoints[ci];
-      let cDomed = (cityPointFlags(cp) & CITY_FLAG_DOMED) != 0u;
-      if (isIceShrub && !cDomed) { continue; }
-      let dOut = evalCityDistricts(shrubDir, cp);
-      if (dOut.y > 0.15 || dOut.z > 0.22) {
-        return;
-      }
-      let csmp = evalCityPoint(shrubDir, cp, ci, seed);
-      if (csmp.y > 0.30) {
-        return;
-      }
-      if (csmp.z > 0.16) {
-        inSuburbShrub = true;
-        suburbShrubThin = min(suburbShrubThin, 1.0 - csmp.z * 0.65);
+    if (slope < 0.14) {
+      for (var ci: u32 = 0u; ci < shrubCityCount; ci = ci + 1u) {
+        let cp = cityPoints[ci];
+        let cDomed = (cityPointFlags(cp) & CITY_FLAG_DOMED) != 0u;
+        if (isIceShrub && !cDomed) { continue; }
+        let dOut = evalCityDistricts(shrubDir, cp);
+        if (dOut.y > 0.15 || dOut.z > 0.22) {
+          return;
+        }
+        let csmp = evalCityPoint(shrubDir, cp, ci, seed);
+        if (csmp.y > 0.30) {
+          return;
+        }
+        if (csmp.z > 0.16) {
+          inSuburbShrub = true;
+          suburbShrubThin = min(suburbShrubThin, mix(0.50, 0.30, csmp.z));
+        }
       }
     }
-    if (!inSuburbShrub && !isIceShrub && u.colonyColor.w < 0.5 && u.tileRelCam.w > 0.01 && altNorm <= 0.48) {
-      let agriSc = evalAgriSuitability(shrubDir, tempK, freezingK, moist, u.tileRelCam.w, seed);
-      if (agriSc > 0.34) {
-        let vFreq = clamp(u.anchorDir.w / 260.0, 600.0, 4800.0);
-        let vor = evalAgriVoronoi3D(shrubDir, vFreq, seed);
-        let hedgerow = 1.0 - smoothstep(0.0, 0.11, vor.y);
-        let agriW = smoothstep(0.34, 0.62, agriSc);
-        suburbShrubThin = min(suburbShrubThin, mix(1.0, mix(0.04, 0.35, hedgerow), agriW));
+    if (!inSuburbShrub && u.colonyColor.w < 0.5) {
+      let mineSc = evalMineSuitability(shrubDir, altNorm, slope, u.colonyStyle.z, seed);
+      if (mineSc > 0.34) {
+        suburbShrubThin = min(suburbShrubThin, mix(1.0, 0.02, smoothstep(0.34, 0.58, mineSc)));
+      }
+      if (!isIceShrub && slope < 0.14 && u.tileRelCam.w > 0.01 && altNorm <= 0.48) {
+        let agriSc = evalAgriSuitability(shrubDir, tempK, freezingK, moist, u.tileRelCam.w, seed);
+        if (agriSc > 0.34) {
+          let vFreq = clamp(u.anchorDir.w / 260.0, 600.0, 4800.0);
+          let vor = evalAgriVoronoi3D(shrubDir, vFreq, seed);
+          let hedgerow = 1.0 - smoothstep(0.0, 0.11, vor.y);
+          let agriW = smoothstep(0.34, 0.62, agriSc);
+          suburbShrubThin = min(suburbShrubThin, mix(1.0, mix(0.04, 0.35, hedgerow), agriW));
+        }
       }
     }
   }

@@ -13,6 +13,7 @@ const CITY_BIOME_SUBURBS: u32 = 2u;
 const CITY_BIOME_AGRICULTURE: u32 = 3u;
 const CITY_BIOME_SPACEPORT: u32 = 4u;
 const CITY_BIOME_OCEANPORT: u32 = 5u;
+const CITY_BIOME_MINE: u32 = 6u;
 
 const CITY_FLAG_FLOATING: u32 = 1u;
 const CITY_FLAG_DOMED: u32 = 2u;
@@ -260,4 +261,44 @@ fn agriRuralPinpricks(dNorm: vec3<f32>, seed: u32) -> f32 {
   let n2 = cityNoise3D(dNorm * 320.0, seed ^ 0x9b05688cu);
   let p = smoothstep(0.74, 0.94, n1 * 0.55 + n2 * 0.45);
   return p * p * sqrt(max(p, 0.0));
+}
+
+// Parallel Rural Extraction / Mine mask — intentionally ignores temp & moisture limits.
+fn evalMineSuitability(
+  dNorm: vec3<f32>,
+  altNorm: f32,
+  slope: f32,
+  mineDensity: f32,
+  seed: u32
+) -> f32 {
+  if (mineDensity <= 0.001) {
+    return 0.0;
+  }
+  let altBand = citySmooth01(0.02, 0.14, altNorm) * (1.0 - citySmooth01(0.76, 0.94, altNorm));
+  let slopeBand = 1.0 - citySmooth01(0.24, 0.42, slope);
+  let veinFbm = cityFbm3D(dNorm * 9.5 + vec3<f32>(6.1, 2.3, 4.7), seed ^ 0x7a1c9b3du, 3);
+  let veinMask = citySmooth01(0.36, 0.68, veinFbm);
+  return clamp(altBand * slopeBand * veinMask * mineDensity, 0.0, 1.0);
+}
+
+// Terraced open-pit quarry bench rings via 3D Worley/Voronoi (zero UV seams).
+fn evalMineQuarryAlbedo(dNorm: vec3<f32>, freq: f32, detailFade: f32, seed: u32) -> vec3<f32> {
+  let vor = evalAgriVoronoi3D(dNorm, freq, seed ^ 0x85ebca77u);
+  let terr = abs(fract(vor.y * 5.0) - 0.5) * 2.0;
+  let rust = vec3<f32>(0.54, 0.34, 0.22);
+  let slate = vec3<f32>(0.30, 0.28, 0.27);
+  let gravel = vec3<f32>(0.44, 0.37, 0.30);
+  let pitDark = vec3<f32>(0.21, 0.17, 0.15);
+  var col = mix(slate, rust, smoothstep(0.18, 0.85, vor.x));
+  col = mix(col, gravel, smoothstep(0.55, 0.95, vor.z) * 0.45);
+  let bench = mix(pitDark, col * 1.12, smoothstep(0.25, 0.78, terr));
+  return mix(col, bench, detailFade * 0.85);
+}
+
+// Warm sparse sodium/halogen floodlights on rural mining & extraction sites.
+fn mineFloodlights(dNorm: vec3<f32>, seed: u32) -> f32 {
+  let n1 = cityNoise3D(dNorm * 165.0, seed ^ 0xc2b2ae39u);
+  let n2 = cityNoise3D(dNorm * 350.0, seed ^ 0x27d4eb4fu);
+  let p = smoothstep(0.68, 0.90, n1 * 0.52 + n2 * 0.48);
+  return p * p;
 }

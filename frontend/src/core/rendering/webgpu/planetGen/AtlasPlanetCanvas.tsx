@@ -20,9 +20,10 @@ import {
   MAX_COLONY_CITIES,
   CITY_POINT_FLOATS,
   cityPlacementModeToFloat,
-  computeAgriPopFactor,
+  computeEffectiveAgriIntensity,
   packCityPointsStorage,
   resolveColonyCityPlacementMode,
+  resolveColonyEconomyProfile,
   type CityPoint,
 } from './planetCityField';
 import type { PlanetParams } from './planetParams';
@@ -237,8 +238,9 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       u32[11] = layers[3] >>> 0;
       u32[12] = layers[4] >>> 0;
       u32[13] = layers[5] >>> 0;
-      u32[14] = Math.round(computeAgriPopFactor(colonyPopulation, colonyDesignation, colonyPhenotypeId) * 10000) >>> 0;
-      u32[15] = 0;
+      const ecoProf = resolveColonyEconomyProfile(colonyDesignation, colonyPhenotypeId);
+      u32[14] = Math.round(computeEffectiveAgriIntensity(colonyPopulation, colonyDesignation, colonyPhenotypeId) * 10000) >>> 0;
+      u32[15] = Math.round(ecoProf.mineDensity * 10000) >>> 0;
       // 64..95: physical thresholds
       f32[16] = params.seaLevel;
       f32[17] = palette.freezingPointK;

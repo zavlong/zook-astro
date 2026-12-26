@@ -42,6 +42,9 @@ export interface SurfaceCloseupViewProps {
   colonyDesignation?: ColonyDesignation;
   colonyPopulation?: number;
   colonyPhenotypeId?: AlienPhenotypeId;
+  colonyTechLevel?: number;
+  colonyIsHivemind?: boolean;
+  colonyEmpireSeed?: number;
   empireColor?: string;
   citySites?: readonly ColonyCitySite[];
   isFullBleed?: boolean;
@@ -77,6 +80,9 @@ export const SurfaceCloseupView: React.FC<SurfaceCloseupViewProps> = ({
   colonyDesignation,
   colonyPopulation,
   colonyPhenotypeId,
+  colonyTechLevel,
+  colonyIsHivemind,
+  colonyEmpireSeed,
   empireColor,
   citySites,
   isFullBleed = false,
@@ -114,6 +120,9 @@ export const SurfaceCloseupView: React.FC<SurfaceCloseupViewProps> = ({
         colonyDesignation={colonyDesignation}
         colonyPopulation={colonyPopulation}
         colonyPhenotypeId={colonyPhenotypeId}
+        colonyTechLevel={colonyTechLevel}
+        colonyIsHivemind={colonyIsHivemind}
+        colonyEmpireSeed={colonyEmpireSeed}
         empireColor={empireColor}
         citySites={citySites}
         onCoordsChange={onCoordsChange}

@@ -53,6 +53,8 @@ struct TerrainUniforms {
   colonyMeta: vec4<f32>,
   // 448..463 (.rgb = city accent / night-light color, .w = floatingMode [0=land,1=ocean,2=cloud])
   colonyColor: vec4<f32>,
+  // 464..479 (.x = archStyleId [0..9], .y = techLevel [0..1], .z = mineDensity [0..1], .w = industrialCityBias [0..1])
+  colonyStyle: vec4<f32>,
 };
 
 struct ClipmapRingMeta {
@@ -477,17 +479,35 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       landCol = mix(landCol, cityUrbCol, cityGroundMask);
     }
   }
-  // Widespread Rural Agriculture (3u): pure 3D Voronoi polygons, zero global grids
+  // Rural Extraction / Mine (6u) & Rural Agriculture (3u)
   if (
     cityBiomeId == CITY_BIOME_NONE &&
-    isLandCityMode &&
-    isFlatLandGuard &&
-    !isIceGuard &&
+    isNoSurface < 0.5 &&
+    isMolten < 0.5 &&
+    submergedMask < 0.02 &&
     u.colonyMeta.x > 0.01 &&
-    popFactor > 0.01
+    u.colonyColor.w < 0.5
   ) {
-    let agriScore = evalAgriSuitability(dCity, tempK, freezingK, moist, popFactor, seed);
-    if (agriScore > 0.32) {
+    let mineScore = evalMineSuitability(dCity, altNorm, in.surfaceSlope, u.colonyStyle.z, seed);
+    let agriScore = select(
+      0.0,
+      evalAgriSuitability(dCity, tempK, freezingK, moist, popFactor, seed),
+      isFlatLandGuard && !isIceGuard && popFactor > 0.01
+    );
+    if (mineScore > 0.32 && (mineScore >= agriScore || isIceGuard || !isFlatLandGuard)) {
+      agriMask = smoothstep(0.32, 0.64, mineScore);
+      if (mineScore > 0.36) {
+        cityBiomeId = CITY_BIOME_MINE;
+      }
+      let camAltPos = max(0.0, u.cameraMeta.x);
+      let qFade = (1.0 - smoothstep(2800.0, 18000.0, dist)) * (1.0 - smoothstep(3200.0, 16000.0, camAltPos));
+      let vFreq = clamp(u.anchorDir.w / 280.0, 500.0, 4200.0);
+      cityUrbCol = evalMineQuarryAlbedo(dCity, vFreq, qFade, seed);
+      cityGroundMask = agriMask * 0.88;
+      landCol = mix(landCol, cityUrbCol, cityGroundMask);
+      let mf = mineFloodlights(dCity, seed);
+      cityNightGlow = vec3<f32>(1.0, 0.68, 0.34) * mf * 0.38 * agriMask * u.colonyMeta.x * nightW;
+    } else if (agriScore > 0.32) {
       agriMask = smoothstep(0.32, 0.64, agriScore);
       if (agriScore > 0.36) {
         cityBiomeId = CITY_BIOME_AGRICULTURE;
@@ -681,6 +701,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     } else if (cityBiomeId == CITY_BIOME_OCEANPORT) {
       let opT = smoothstep(0.32, 0.72, bestOceanPort);
       biomeCol = mix(biomeCol, vec3<f32>(0.08, 0.72, 0.65), max(opT, 0.90));
+    } else if (cityBiomeId == CITY_BIOME_MINE) {
+      biomeCol = mix(biomeCol, vec3<f32>(0.61, 0.40, 0.27), agriMask * 0.88);
     } else if (cityBiomeId == CITY_BIOME_AGRICULTURE) {
       biomeCol = mix(biomeCol, vec3<f32>(0.72, 0.66, 0.29), agriMask * 0.88);
     } else {

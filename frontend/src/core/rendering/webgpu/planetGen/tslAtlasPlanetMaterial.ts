@@ -204,7 +204,12 @@ export interface TSLAtlasPlanetHandle {
     params: PlanetParams,
     palette: PlanetVisualPalette
   ) => void;
-  applyCitySites: (sites: readonly CityPoint[], floatingMode?: number, popFactor?: number) => void;
+  applyCitySites: (
+    sites: readonly CityPoint[],
+    floatingMode?: number,
+    popFactor?: number,
+    mineDensity?: number
+  ) => void;
   dispose: () => void;
 }
 
@@ -259,6 +264,7 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
     const uCityFloatingMode = materialReference('userData.cityFloatingMode', 'float');
     const uPlanetSeedF = materialReference('userData.planetSeedF', 'float');
     const uPopFactor = materialReference('userData.popFactor', 'float');
+    const uMineDensity = materialReference('userData.mineDensity', 'float');
     const uBumpScale = materialReference('userData.bumpScale', 'float');
     const uIsWorldLight = materialReference('userData.isWorldLight', 'float');
 
@@ -468,6 +474,7 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
       const bestDome = float(0.0).toVar();
       const bestDomeRing = float(0.0).toVar();
       const agriMask = float(0.0).toVar();
+      const mineMask = float(0.0).toVar();
       If(
         uCityCount
           .greaterThan(uint(0))
@@ -619,27 +626,51 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
         }
       );
 
-      // Widespread Rural Agriculture (3): strictly below Spaceport/OceanPort/Downtown/Suburbs
+      // Rural Extraction / Mine (6) & Rural Agriculture (3): strictly below city districts
       If(
         bestSpaceport
           .lessThanEqual(0.35)
           .and(bestOceanPort.lessThanEqual(0.35))
           .and(bestCore.lessThanEqual(0.35))
           .and(bestSuburb.lessThanEqual(0.14))
-          .and(isLandCityOk)
-          .and(uColonyIntensity.greaterThan(0.01))
-          .and(uPopFactor.greaterThan(0.01)),
+          .and(uIsNoSurface.lessThan(0.5))
+          .and(uIsMolten.lessThan(0.5))
+          .and(oceanMask.lessThan(0.04))
+          .and(uCityFloatingMode.lessThan(0.5))
+          .and(uColonyIntensity.greaterThan(0.01)),
         () => {
+          const altBandM = smoothstep(0.02, 0.14, altNorm).mul(float(1.0).sub(smoothstep(0.76, 0.94, altNorm)));
+          const slopeBandM = float(1.0).sub(smoothstep(0.24, 0.42, atlasSlope.mul(2.2)));
+          const veinN = tslFbm3D(p.mul(9.5).add(vec3(6.1, 2.3, uPlanetSeedF.mul(0.023).add(4.7))));
+          const mineScore = clamp(altBandM.mul(slopeBandM).mul(smoothstep(0.36, 0.68, veinN)).mul(uMineDensity), 0.0, 1.0);
+
           const tempBand = smoothstep(3.0, 13.0, dT).mul(float(1.0).sub(smoothstep(36.0, 54.0, dT)));
           const moistBand = smoothstep(0.15, 0.30, moist).mul(float(1.0).sub(smoothstep(0.76, 0.94, moist)));
           const patchN = tslFbm3D(p.mul(7.5).add(vec3(3.7, 1.9, uPlanetSeedF.mul(0.031).add(5.3))));
           const patchMask = smoothstep(0.30, 0.66, patchN);
+          const isLandCityOkF = float(0.0).toVar();
+          If(isLandCityOk, () => { isLandCityOkF.assign(1.0); });
           const agriScore = clamp(
             tempBand.mul(moistBand).mul(float(0.28).add(patchMask.mul(0.72))).mul(uPopFactor),
             0.0,
             1.0
-          );
-          If(agriScore.greaterThan(0.32), () => {
+          ).mul(isLandCityOkF);
+
+          const isMine = mineScore.greaterThan(0.32).and(mineScore.greaterThanEqual(agriScore).or(isLandCityOk.not()));
+          If(isMine, () => {
+            mineMask.assign(smoothstep(0.32, 0.64, mineScore));
+            If(uDisplayLayer.equal(uint(1)), () => {
+              biomeCol.assign(mix(biomeCol, vec3(0.61, 0.40, 0.27), mineMask.mul(0.88)));
+            }).ElseIf(isSat, () => {
+              const pxFootprint = max(length(dPx), length(dPy));
+              const vorFade = float(1.0).sub(smoothstep(0.005, 0.025, pxFootprint));
+              const vor = tslAgriVoronoi3D(p.mul(85.0).add(vec3(uPlanetSeedF.mul(0.029), 1.3, 0.0)));
+              const terr = abs(fract(vor.y.mul(5.0)).sub(0.5)).mul(2.0);
+              const qBase = mix(vec3(0.30, 0.28, 0.27), vec3(0.54, 0.34, 0.22), smoothstep(0.18, 0.85, vor.x));
+              const qCol = mix(qBase, mix(vec3(0.21, 0.17, 0.15), qBase.mul(1.12), smoothstep(0.25, 0.78, terr)), vorFade.mul(0.85));
+              biomeCol.assign(mix(biomeCol, qCol, mineMask.mul(0.88)));
+            });
+          }).ElseIf(agriScore.greaterThan(0.32).and(isLandCityOk).and(uPopFactor.greaterThan(0.01)), () => {
             agriMask.assign(smoothstep(0.32, 0.64, agriScore));
             If(uDisplayLayer.equal(uint(1)), () => {
               biomeCol.assign(mix(biomeCol, vec3(0.72, 0.66, 0.29), agriMask.mul(0.88)));
@@ -730,6 +761,11 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
             const speckle = smoothstep(0.42, 0.82, spA.mul(0.55).add(spB.mul(0.45)));
             const subGlow = smoothstep(0.14, 0.82, bestSuburb).mul(speckle).mul(0.38);
             emissive.addAssign(uCityColor.mul(subGlow).mul(uColonyIntensity).mul(nightMask));
+          }).ElseIf(mineMask.greaterThan(0.05), () => {
+            const m1 = tslNoise3D(p.mul(165.0).add(vec3(uPlanetSeedF.mul(0.13), 4.1, 2.3)));
+            const m2 = tslNoise3D(p.mul(350.0).add(vec3(3.1, uPlanetSeedF.mul(0.21), 6.5)));
+            const mp = smoothstep(0.68, 0.90, m1.mul(0.52).add(m2.mul(0.48)));
+            emissive.addAssign(vec3(1.0, 0.68, 0.34).mul(mp.mul(mp).mul(0.42)).mul(mineMask).mul(uColonyIntensity).mul(nightMask));
           }).ElseIf(agriMask.greaterThan(0.05), () => {
             const r1 = tslNoise3D(p.mul(145.0).add(vec3(uPlanetSeedF.mul(0.11), 2.7, 5.1)));
             const r2 = tslNoise3D(p.mul(320.0).add(vec3(4.3, uPlanetSeedF.mul(0.19), 8.2)));
@@ -867,6 +903,7 @@ export function createTSLAtlasPlanetMaterial(
   ud.cityOffset = cityPoolSlot * CITY_VEC4S_PER_SLOT;
   ud.cityFloatingMode = 0.0;
   ud.popFactor = 0.0;
+  ud.mineDensity = 0.0;
   ud.planetSeedF = ((params?.planetSeed ?? 0) & 0xfff) * 1.0;
   ud.bumpScale = options.bumpScale ?? 2.2;
   ud.isWorldLight = options.isWorldLight ? 1.0 : 0.0;
@@ -904,13 +941,15 @@ export function createTSLAtlasPlanetMaterial(
   const applyCitySites: TSLAtlasPlanetHandle['applyCitySites'] = (
     sites,
     floatingMode = 0,
-    popFactor = 0
+    popFactor = 0,
+    mineDensity = 0
   ) => {
     const floatOff = cityPoolSlot * MAX_COLONY_CITIES * CITY_POINT_FLOATS;
     const count = packCityPointsStorage(sites, cityPoolData, floatOff);
     ud.cityCount = count;
     ud.cityFloatingMode = floatingMode;
     ud.popFactor = popFactor;
+    ud.mineDensity = mineDensity;
     cityPoolAttr.needsUpdate = true;
   };
 

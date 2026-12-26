@@ -37,10 +37,13 @@ import {
   applyCityBiomeToTelemetry,
   cityPlacementModeToFloat,
   colonyDesignationToTypeIndex,
-  computeAgriPopFactor,
+  computeEffectiveAgriIntensity,
   computeColonyPressurizedMode,
+  normalizeColonyTechLevel,
   packCityPointsStorage,
+  resolveArchStyleId,
   resolveColonyCityPlacementMode,
+  resolveColonyEconomyProfile,
   sampleColonyCitySitesCpu,
   type CityPoint,
 } from './planetCityField';
@@ -49,6 +52,7 @@ import {
   createSharedPropResources,
   destroyCanvasPropState,
   dispatchPropPlacement,
+  encodeCityDomeDraws,
   encodePropDraws,
   type CanvasPropState,
   type SharedPropResources,
@@ -124,6 +128,9 @@ export interface TerrainViewportCanvasProps {
   colonyDesignation?: ColonyDesignation;
   colonyPopulation?: number;
   colonyPhenotypeId?: AlienPhenotypeId;
+  colonyTechLevel?: number;
+  colonyIsHivemind?: boolean;
+  colonyEmpireSeed?: number;
   empireColor?: string;
   citySites?: readonly CityPoint[];
   onCoordsChange?: (coords: { lat: number; lon: number }) => void;
@@ -362,6 +369,9 @@ export const TerrainViewportCanvas = React.forwardRef<
       colonyDesignation,
       colonyPopulation,
       colonyPhenotypeId,
+      colonyTechLevel,
+      colonyIsHivemind,
+      colonyEmpireSeed,
       empireColor,
       citySites,
       onCoordsChange,
@@ -479,6 +489,9 @@ export const TerrainViewportCanvas = React.forwardRef<
       colonyDesignation,
       colonyPopulation,
       colonyPhenotypeId,
+      colonyTechLevel,
+      colonyIsHivemind,
+      colonyEmpireSeed,
       empireColor,
       citySites,
       onCoordsChange,
@@ -504,6 +517,9 @@ export const TerrainViewportCanvas = React.forwardRef<
       colonyDesignation,
       colonyPopulation,
       colonyPhenotypeId,
+      colonyTechLevel,
+      colonyIsHivemind,
+      colonyEmpireSeed,
       empireColor,
       citySites,
       onCoordsChange,
@@ -771,7 +787,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
         });
         const terrainBuf = ctx.device.createBuffer({
-          size: 464,
+          size: 480,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const cityPointsBuf = ctx.device.createBuffer({
@@ -846,7 +862,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         const skyStaging = new ArrayBuffer(352);
         const bakeStaging = new ArrayBuffer(176);
         const ringMetaStaging = new ArrayBuffer(CLIPMAP_RING_META_BYTE_LENGTH);
-        const terrainStaging = new ArrayBuffer(464);
+        const terrainStaging = new ArrayBuffer(480);
 
         gpuRef.current = {
           ctx,
@@ -1266,12 +1282,19 @@ export const TerrainViewportCanvas = React.forwardRef<
         tf[95] = reliefBounds.skirtDropM;
         ti[96] = cellOrigin.cell[0]; ti[97] = cellOrigin.cell[1]; ti[98] = cellOrigin.cell[2]; ti[99] = 0;
         tf[100] = cellOrigin.frac[0]; tf[101] = cellOrigin.frac[1]; tf[102] = cellOrigin.frac[2]; tf[103] = 0;
-        const agriPopFactor = computeAgriPopFactor(
+        const profile = resolveColonyEconomyProfile(p.colonyDesignation, p.colonyPhenotypeId);
+        const agriIntensity = computeEffectiveAgriIntensity(
           p.colonyPopulation,
           p.colonyDesignation,
           p.colonyPhenotypeId
         );
-        tf[104] = camState.tileRelCam[0]; tf[105] = camState.tileRelCam[1]; tf[106] = camState.tileRelCam[2]; tf[107] = agriPopFactor;
+        const archStyleId = resolveArchStyleId(
+          p.colonyPhenotypeId,
+          Boolean(p.colonyIsHivemind),
+          p.colonyEmpireSeed ?? p.params.planetSeed
+        );
+        const techLevel = normalizeColonyTechLevel(p.colonyTechLevel, p.colonyDesignation);
+        tf[104] = camState.tileRelCam[0]; tf[105] = camState.tileRelCam[1]; tf[106] = camState.tileRelCam[2]; tf[107] = agriIntensity;
         const colonyCfg = p.colonyDesignation
           ? getColonyCityLightConfig(p.colonyDesignation, p.empireColor)
           : null;
@@ -1292,6 +1315,10 @@ export const TerrainViewportCanvas = React.forwardRef<
           : packCityPointsStorage(undefined, g.cityPointsStaging, 0);
         tf[111] = citySiteCount;
         writeHex4(tf, 112, colonyCfg ? colonyCfg.colorHex : '#ffbe5c', floatingModeF);
+        tf[116] = archStyleId;
+        tf[117] = techLevel;
+        tf[118] = profile.mineDensity;
+        tf[119] = profile.industrialCityBias;
         g.ctx.device.queue.writeBuffer(
           g.cityPointsBuf,
           0,
@@ -1321,6 +1348,9 @@ export const TerrainViewportCanvas = React.forwardRef<
           p.pressureBar.toFixed(3),
           Math.round(p.resolvedRadiusM),
           p.colonyDesignation ?? '',
+          archStyleId,
+          techLevel.toFixed(2),
+          profile.mineDensity.toFixed(2),
           citySiteCount,
           firstCity,
           s.frame.anchorDir[0].toFixed(7),
@@ -1342,8 +1372,11 @@ export const TerrainViewportCanvas = React.forwardRef<
           p.palette.hasBiosphere &&
           p.palette.hasLiquid &&
           p.params.seaLevel > 0.001;
-        // Step 1: Biome-only Downtown & Suburbs (no roads, buildings, agriculture, or ports yet)
-        const drawCities = false;
+        const drawCities = Boolean(
+          p.colonyDesignation &&
+            !p.palette.isMolten &&
+            (citySiteCount > 0 || profile.agriMultiplier > 0 || profile.mineDensity > 0)
+        );
         const drawWater = p.palette.hasLiquid && !p.palette.isNoSurface && p.params.seaLevel > 0.001;
         const enc = g.ctx.device.createCommandEncoder();
         const needsFullRebake = bakeKey !== g.lastBakeKey;
@@ -1526,6 +1559,9 @@ export const TerrainViewportCanvas = React.forwardRef<
             }
           }
         }
+
+        // Translucent geodesic dome shells composited over terrain, buildings, and floating decks
+        encodeCityDomeDraws(pass, g.res.props, g.propState, drawCities);
 
         pass.end();
         g.ctx.device.queue.submit([enc.finish()]);

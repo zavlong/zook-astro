@@ -300,7 +300,8 @@ fn evaluateLayerColor(
   var bestDome: f32 = 0.0;
   var bestDomeRing: f32 = 0.0;
   var agriMask: f32 = 0.0;
-  let popFactor = f32(u.layers1.z) * 0.0001;
+  let agriIntensity = f32(u.layers1.z) * 0.0001;
+  let mineDensity = f32(u.layers1.w) * 0.0001;
   let seedLow = u32(max(0.0, u.colonyParams.y) + 0.5);
   let seedHigh = u32(max(0.0, u.colonyParams.z) + 0.5);
   let citySeed = seedLow | (seedHigh << 16u);
@@ -406,15 +407,34 @@ fn evaluateLayerColor(
     }
   }
 
-  // Widespread Rural Agriculture (3u): strictly below Spaceport/OceanPort/Downtown/Suburbs
+  // Rural Extraction / Mine (6u) & Rural Agriculture (3u): strictly below city districts
   if (
     cityBiomeId == CITY_BIOME_NONE &&
-    isLandAgriOk &&
+    u.isNoSurface < 0.5 &&
+    u.isMolten < 0.5 &&
+    oceanMask < 0.04 &&
     u.colonyColorIntensity.w > 0.01 &&
-    popFactor > 0.01
+    floatingMode < 0.5
   ) {
-    let agriScore = evalAgriSuitability(dCity, tempK, u.freezingK, moist, popFactor, citySeed);
-    if (agriScore > 0.32) {
+    let mineScore = evalMineSuitability(dCity, altNorm, atlasSlope * 2.2, mineDensity, citySeed);
+    let agriScore = select(
+      0.0,
+      evalAgriSuitability(dCity, tempK, u.freezingK, moist, agriIntensity, citySeed),
+      isLandAgriOk && agriIntensity > 0.01
+    );
+    if (mineScore > 0.32 && (mineScore >= agriScore || isIce || !isLandAgriOk)) {
+      agriMask = smoothstep(0.32, 0.64, mineScore);
+      if (mineScore > 0.36) {
+        cityBiomeId = CITY_BIOME_MINE;
+      }
+      if (u.displayLayer == 1u) {
+        biomeCol = mix(biomeCol, vec3<f32>(0.61, 0.40, 0.27), agriMask * 0.88);
+      } else if (u.displayLayer == 0u) {
+        let vorFade = 1.0 - smoothstep(1.0, 3.8, lod);
+        let mineCol = evalMineQuarryAlbedo(dCity, 85.0, vorFade, citySeed);
+        biomeCol = mix(biomeCol, mineCol, agriMask * 0.88);
+      }
+    } else if (agriScore > 0.32) {
       agriMask = smoothstep(0.32, 0.64, agriScore);
       if (agriScore > 0.36) {
         cityBiomeId = CITY_BIOME_AGRICULTURE;
@@ -612,6 +632,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         let speckle = citySuburbSpeckle(normalize(globeDir), citySeed);
         let subGlow = 0.38 * smoothstep(0.14, 0.82, evalOut.citySuburbMask) * speckle * u.colonyColorIntensity.w;
         lit = lit + u.colonyColorIntensity.rgb * subGlow * nightMask;
+      } else if (evalOut.cityBiomeId == CITY_BIOME_MINE) {
+        let mf = mineFloodlights(normalize(globeDir), citySeed);
+        lit = lit + vec3<f32>(1.0, 0.68, 0.34) * mf * 0.42 * evalOut.agriMask * u.colonyColorIntensity.w * nightMask;
       } else {
         let rural = agriRuralPinpricks(normalize(globeDir), citySeed);
         let agriColGlow = mix(vec3<f32>(1.0, 0.84, 0.52), u.colonyColorIntensity.rgb, 0.35);

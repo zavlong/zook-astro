@@ -46,6 +46,9 @@ export interface PlanetarySurfaceTarget {
   empireColor?: string;
   colonyPopulation?: number;
   colonyPhenotypeId?: AlienPhenotypeId;
+  colonyTechLevel?: number;
+  colonyIsHivemind?: boolean;
+  colonyEmpireSeed?: number;
   planetaryNebula?: PlanetaryNebulaData | null;
 }
 
@@ -235,6 +238,9 @@ export const PlanetarySurfaceApp: React.FC<PlanetarySurfaceAppProps> = ({
         empireColor={currentTarget.empireColor}
         colonyPopulation={currentTarget.colonyPopulation}
         colonyPhenotypeId={currentTarget.colonyPhenotypeId}
+        colonyTechLevel={currentTarget.colonyTechLevel}
+        colonyIsHivemind={currentTarget.colonyIsHivemind}
+        colonyEmpireSeed={currentTarget.colonyEmpireSeed}
         planetaryNebula={currentTarget.planetaryNebula ?? null}
         layoutMode="full-bleed"
         showUI={showUI}

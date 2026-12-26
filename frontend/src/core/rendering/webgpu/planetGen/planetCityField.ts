@@ -12,6 +12,7 @@ import type { AlienPhenotypeId, ColonyDesignation } from '../../../data/empireDa
 import { PRNG, seedFromId } from '../../../generation/prng';
 import { PLANET_TECTONIC_MODE, type PlanetParams } from './planetParams';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
+import { resolveColonyEconomyProfile } from './planetColonyProfiles';
 
 export const MAX_COLONY_CITIES = 64;
 export const CITY_POINT_FLOATS = 16; // 64 bytes = 4 × vec4<f32>
@@ -23,13 +24,15 @@ export const CITY_BIOME_SUBURBS = 2 as const;
 export const CITY_BIOME_AGRICULTURE = 3 as const;
 export const CITY_BIOME_SPACEPORT = 4 as const;
 export const CITY_BIOME_OCEANPORT = 5 as const;
+export const CITY_BIOME_MINE = 6 as const;
 export type CityBiomeId =
   | typeof CITY_BIOME_NONE
   | typeof CITY_BIOME_DOWNTOWN
   | typeof CITY_BIOME_SUBURBS
   | typeof CITY_BIOME_AGRICULTURE
   | typeof CITY_BIOME_SPACEPORT
-  | typeof CITY_BIOME_OCEANPORT;
+  | typeof CITY_BIOME_OCEANPORT
+  | typeof CITY_BIOME_MINE;
 
 export const CITY_FLAG_FLOATING = 1; // 1 << 0
 export const CITY_FLAG_DOMED = 2; // 1 << 1
@@ -39,6 +42,7 @@ export const CITY_FLAG_OCEANPORT = 8; // 1 << 3
 export const DOWNTOWN_BIOME_COLOR = '#e09f3e';
 export const SUBURBS_BIOME_COLOR = '#7d8ca3';
 export const AGRICULTURE_BIOME_COLOR = '#b8a84a';
+export const MINE_BIOME_COLOR = '#9c6644';
 export const SPACEPORT_BIOME_COLOR = '#38bdf8';
 export const OCEANPORT_BIOME_COLOR = '#14b8a6';
 export const CITY_BIOME_COLOR = DOWNTOWN_BIOME_COLOR;
@@ -242,6 +246,17 @@ export function computeAgriPopFactor(
     case 'Research Station': return 0.20;
     default: return 0;
   }
+}
+
+export function computeEffectiveAgriIntensity(
+  populationTotal?: number,
+  designation?: ColonyDesignation,
+  phenotypeId?: AlienPhenotypeId
+): number {
+  const popF = computeAgriPopFactor(populationTotal, designation, phenotypeId);
+  if (popF <= 0) return 0;
+  const prof = resolveColonyEconomyProfile(designation, phenotypeId);
+  return Math.max(0, Math.min(3.0, popF * prof.agriMultiplier));
 }
 
 export function evalAgriSuitabilityCpu(
@@ -529,7 +544,8 @@ export function cityRadiiForSite(
     coreRadius *= 1.25;
     suburbRadius *= 1.22;
   }
-  return { coreRadius, suburbRadius };
+  const radScale = resolveColonyEconomyProfile(designation).cityRadiusScale || 1.0;
+  return { coreRadius: coreRadius * radScale, suburbRadius: suburbRadius * radScale };
 }
 
 export {
@@ -544,3 +560,13 @@ export {
   assignCityDistrictsGpu,
   assignCityDistrictsFromSamples,
 } from './planetCityDistricts';
+export {
+  ARCH_STYLE_NAMES,
+  resolveColonyEconomyProfile,
+  resolveArchStyleId,
+  normalizeColonyTechLevel,
+  evalMineSuitabilityCpu,
+  type ColonyType,
+  type ColonyEconomyProfile,
+  type ArchStyleId,
+} from './planetColonyProfiles';

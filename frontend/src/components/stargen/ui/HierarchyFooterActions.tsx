@@ -118,6 +118,11 @@ export const HierarchyFooterActions: React.FC<{
                 empireColor: activeClaim?.empire.color,
                 colonyPopulation: activeReport?.population.total,
                 colonyPhenotypeId: activeClaim?.empire.phenotype?.id,
+                colonyTechLevel: activeReport?.tech.techLevel,
+                colonyIsHivemind:
+                  activeClaim?.empire.government?.id === 'hivemind' ||
+                  Boolean(activeClaim?.empire.ethics?.some((e) => e.id === 'gestalt')),
+                colonyEmpireSeed: activeClaim ? activeClaim.empire.id.length * 1337 + activeClaim.empire.id.charCodeAt(0) : undefined,
                 planetaryNebula: systemResult.planetaryNebula ?? null,
               });
             } else {

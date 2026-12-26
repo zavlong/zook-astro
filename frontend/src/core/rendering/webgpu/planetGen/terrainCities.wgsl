@@ -1,12 +1,17 @@
-// Zook Astro — Stage 5 GPU-Driven Procedural Colony Cities (WGSL)
+// Zook Astro — Stage 5 GPU-Driven Colony Buildings, Rural Props & Translucent Geodesic Domes (WGSL)
 //
-// Concatenated after `samplePlanet.wgsl`, `planetCellNoise.wgsl`, and `terrainCityField.wgsl`.
-// Zero external baked textures — 100% procedural compute placement & architectural shading:
-//   - Planet-anchored 28 m snapped street-block lattice (`96×96` = `12×12` workgroups)
-//   - Reserves clear avenues where `ce % 5 == 0 || cn % 5 == 0`
-//   - Filters strictly to dry buildable land (`trueGroundM > 1.5`, `slope < 0.26`, non-lava)
-//   - 8 procedural archetypes × 2 LODs (`LOD0` 0–280 m, `LOD1` 280–1280 m)
-//   - Dual-increment indirect draw counters (zero CPU readbacks)
+// 24 procedural archetypes across 2 LODs (`CITY_VARIANT_COUNT = 24`, `CITY_MAX_PER_VAR = 1024`):
+//   0..9  : Species & general architecture (`Hivemind`, `Synthetic`, `Plantoid`, `Fungoid`,
+//           `Aquatic`, `BrutalistBlock`, `TerracedStepped`, `GlassSpire`, `ModularHex`,
+//           `NeoclassicalColonnade`)
+//   10..14: Rural Agriculture props (barns, silos, greenhouses, agro-towers, row-crops)
+//   15..18: Rural Extraction / Mine props (headframes, conveyors, spoil heaps, ore silos)
+//   19..20: Spaceport (un-domed launch pad + gantry, cryo-tanks + terminal)
+//   21..22: OceanPort (inland warehouse, narrow pier + crane extending past seaLevel)
+//   23    : Floating city wide octagonal buoyant platform skirt
+//
+// Plus translucent geodesic dome shells (`cs_place_domes`, `vs_dome`, `fs_dome`) wrapping
+// domed Downtown & Suburb clusters (never covering Spaceport pads).
 
 struct TerrainUniforms {
   viewProj: mat4x4<f32>,
@@ -32,6 +37,7 @@ struct TerrainUniforms {
   tileRelCam: vec4<f32>,
   colonyMeta: vec4<f32>,  // (.x = intensity, .y = colonyType, .z = pressurizedMode, .w = cityCount)
   colonyColor: vec4<f32>, // (.rgb = city accent / night-light color, .w = floatingMode [0=land,1=ocean,2=cloud])
+  colonyStyle: vec4<f32>, // (.x = archStyleId [0..9], .y = techLevel [0..1], .z = mineDensity, .w = industrialCityBias)
 };
 
 struct CityInstance {
@@ -41,6 +47,13 @@ struct CityInstance {
   scaleYawSeedVar: vec4<f32>,
 };
 
+struct DomeInstance {
+  // .x = dxEastM, .y = baseHeightM, .z = dzNorthM, .w = domeHeightM
+  posAndHeight: vec4<f32>,
+  // .x = domeRadiusM, .y = isMainCore (1 or 0), .z = seedJitter, .w = alive (1 or 0)
+  radMeta: vec4<f32>,
+};
+
 struct ClipmapRingMeta {
   originCellSkirt: vec4<f32>,
   innerBounds: vec4<f32>,
@@ -48,9 +61,10 @@ struct ClipmapRingMeta {
   flags: vec4<u32>,
 };
 
-const CITY_VARIANT_COUNT: u32 = 8u;
-const CITY_MAX_PER_VAR: u32 = 2048u;
-const CITY_SCATTER_RADIUS_M: f32 = 1280.0;
+const CITY_VARIANT_COUNT: u32 = 24u;
+const CITY_MAX_PER_VAR: u32 = 1024u;
+const DOME_MAX_INSTANCES: u32 = 128u;
+const CITY_SCATTER_RADIUS_M: f32 = 1260.0;
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
 @group(0) @binding(1) var<storage, read> ringMeta: array<ClipmapRingMeta>;
@@ -62,6 +76,10 @@ const CITY_SCATTER_RADIUS_M: f32 = 1280.0;
 @group(0) @binding(7) var<storage, read> cityInstances: array<CityInstance>;
 @group(0) @binding(8) var<storage, read> cityPoints: array<CityPoint>;
 
+@group(0) @binding(9) var<storage, read_write> domePlaceOut: array<DomeInstance>;
+@group(0) @binding(10) var<storage, read_write> domeIndirectArgs: array<atomic<u32>>;
+@group(0) @binding(11) var<storage, read> domeInstances: array<DomeInstance>;
+
 fn floorDivI32(a: i32, b: i32) -> i32 {
   let q = a / b;
   let r = a % b;
@@ -72,14 +90,39 @@ fn posModI32(a: i32, m: i32) -> i32 {
   return ((a % m) + m) % m;
 }
 
+fn findClipmapRing(posE: f32, posN: f32) -> vec3<f32> {
+  for (var L: u32 = 0u; L < 7u; L = L + 1u) {
+    let rMeta = ringMeta[L];
+    let cs = rMeta.originCellSkirt.z;
+    let dx = posE - rMeta.originCellSkirt.x;
+    let dz = posN - rMeta.originCellSkirt.y;
+    let half = 31.0 * cs;
+    if (abs(dx) <= half && abs(dz) <= half) {
+      return vec3<f32>(f32(L), dx / cs + 33.0, dz / cs + 33.0);
+    }
+  }
+  return vec3<f32>(-1.0, 0.0, 0.0);
+}
+
+fn emitCityInst(variantId: u32, posE: f32, baseY: f32, posN: f32, bldgH: f32, footM: f32, yaw: f32, seedJ: f32) {
+  let slot = atomicAdd(&cityIndirectArgs[variantId * 5u + 1u], 1u);
+  if (slot >= CITY_MAX_PER_VAR) {
+    return;
+  }
+  atomicAdd(&cityIndirectArgs[(CITY_VARIANT_COUNT + variantId) * 5u + 1u], 1u);
+  var inst: CityInstance;
+  inst.posAndHeight = vec4<f32>(posE, baseY, posN, bldgH);
+  inst.scaleYawSeedVar = vec4<f32>(footM, yaw, seedJ, f32(variantId) + 1.0);
+  cityPlaceOut[variantId * CITY_MAX_PER_VAR + slot] = inst;
+}
+
 @compute @workgroup_size(8, 8, 1)
 fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   let cityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
   let floatingMode = u.colonyColor.w;
   if (
-    gid.x >= 96u ||
-    gid.y >= 96u ||
-    cityCount == 0u ||
+    gid.x >= 128u ||
+    gid.y >= 128u ||
     u.colonyMeta.x <= 0.01 ||
     u.flags.z >= 0.5 ||
     (u.flags.w >= 0.5 && floatingMode < 1.5)
@@ -87,8 +130,7 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  // Planet-anchored 28 m street-block lattice centered around camera
-  let CELL_M: f32 = 28.0;
+  let CELL_M: f32 = 20.0;
   let ad = u.anchorDir.xyz;
   let absA = abs(ad);
   let camE0 = ringMeta[0].originCellSkirt.x;
@@ -115,20 +157,18 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
     faceId = select(4, 5, ad.z < 0.0);
   }
 
-  let blockA0 = floorDivI32(cellAInt, 28);
-  let blockB0 = floorDivI32(cellBInt, 28);
-  let fracA0 = (f32(posModI32(cellAInt, 28)) + rawA) / CELL_M;
-  let fracB0 = (f32(posModI32(cellBInt, 28)) + rawB) / CELL_M;
+  let blockA0 = floorDivI32(cellAInt, 20);
+  let blockB0 = floorDivI32(cellBInt, 20);
+  let fracA0 = (f32(posModI32(cellAInt, 20)) + rawA) / CELL_M;
+  let fracB0 = (f32(posModI32(cellBInt, 20)) + rawB) / CELL_M;
 
-  let relA = i32(gid.x) - 48;
-  let relB = i32(gid.y) - 48;
+  let relA = i32(gid.x) - 64;
+  let relB = i32(gid.y) - 64;
   let ce = blockA0 + relA;
   let cn = blockB0 + relB;
-
-  // Reserve clear navigable street avenues every 5th cell
-  if (posModI32(ce, 5) == 0 || posModI32(cn, 5) == 0) {
-    return;
-  }
+  let seed = u.planet.planetSeed;
+  let h = hash3vec(ce, cn, faceId, seed + 55103u);
+  let hExtra = hash3f(ce, cn, faceId + 9, seed + 56207u);
 
   let offA = (f32(relA) + 0.5 - fracA0) * CELL_M;
   let offB = (f32(relB) + 0.5 - fracB0) * CELL_M;
@@ -150,58 +190,16 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   let posE = camE0 + localOffE;
   let posN = camN0 + localOffN;
-
-  // Evaluate discrete colony city sites with per-city floating/domed flags & district clearing
-  let invR = 1.0 / max(u.anchorDir.w, 1000.0);
-  let dir3D = normalize(ad + (u.east.xyz * posE + u.north.xyz * posN) * invR);
-  let seed = u.planet.planetSeed;
-  var cityDensity: f32 = 0.0;
-  var hitFloatCity = false;
-  var hitDomedCity = false;
-  for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
-    let cp = cityPoints[ci];
-    let cFlags = cityPointFlags(cp);
-    let dOut = evalCityDistricts(dir3D, cp);
-    if (dOut.y > 0.15 || dOut.z > 0.22) {
-      return;
-    }
-    let csmp = evalCityPoint(dir3D, cp, ci, seed);
-    let d = max(csmp.y, csmp.z * 0.65);
-    if (d > cityDensity) {
-      cityDensity = d;
-      hitFloatCity = (cFlags & CITY_FLAG_FLOATING) != 0u;
-      hitDomedCity = (cFlags & CITY_FLAG_DOMED) != 0u;
-    }
-  }
-  if (cityDensity <= 0.16) {
+  let ringRes = findClipmapRing(posE, posN);
+  if (ringRes.x < 0.0) {
     return;
   }
 
-  // O(1) lookup of finest nested clipmap ring containing (posE, posN)
-  var foundRing: i32 = -1;
-  var fuv = vec2<f32>(0.0);
-  for (var L: u32 = 0u; L < 7u; L = L + 1u) {
-    let rMeta = ringMeta[L];
-    let cs = rMeta.originCellSkirt.z;
-    let dx = posE - rMeta.originCellSkirt.x;
-    let dz = posN - rMeta.originCellSkirt.y;
-    let half = 31.0 * cs;
-    if (abs(dx) <= half && abs(dz) <= half) {
-      foundRing = i32(L);
-      fuv = vec2<f32>(dx / cs + 33.0, dz / cs + 33.0);
-      break;
-    }
-  }
-  if (foundRing < 0) {
-    return;
-  }
-
-  let ringBase = u32(foundRing) * 4489u;
-  let ix0 = clamp(u32(floor(fuv.x)), 0u, 65u);
-  let iz0 = clamp(u32(floor(fuv.y)), 0u, 65u);
-  let fx = fract(fuv.x);
-  let fz = fract(fuv.y);
-
+  let ringBase = u32(ringRes.x) * 4489u;
+  let ix0 = clamp(u32(floor(ringRes.y)), 0u, 65u);
+  let iz0 = clamp(u32(floor(ringRes.z)), 0u, 65u);
+  let fx = fract(ringRes.y);
+  let fz = fract(ringRes.z);
   let i00 = ringBase + iz0 * 67u + ix0;
   let i10 = i00 + 1u;
   let i01 = i00 + 67u;
@@ -211,130 +209,269 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   let lf = mix(mix(bakedLandforms[i00], bakedLandforms[i10], fx), mix(bakedLandforms[i01], bakedLandforms[i11], fx), fz);
   let slope = mix(mix(bakedNormals[i00].w, bakedNormals[i10].w, fx), mix(bakedNormals[i01].w, bakedNormals[i11].w, fx), fz);
 
+  let invR = 1.0 / max(u.anchorDir.w, 1000.0);
+  let dir3D = normalize(ad + (u.east.xyz * posE + u.north.xyz * posN) * invR);
   let heightM = smp.w;
   let curDrop = (posE * posE + posN * posN) * (0.5 * invR);
   let trueGroundM = heightM + curDrop;
   let hasOcean = u.flags.y > 0.5 && u.planet.seaLevel > 0.001;
   let hasFreeze = step(1.0, u.sunDir.w) * (1.0 - u.flags.z);
+  let isIce = (hasFreeze > 0.5) && (smp.y <= u.sunDir.w + 8.0);
   let altNorm = clamp((smp.x - u.planet.seaLevel) / max(0.01, 1.0 - u.planet.seaLevel), 0.0, 1.0);
-  var baseY = heightM;
-  var sinkM = slope * 12.0;
+  let techLevel = clamp(u.colonyStyle.y, 0.0, 1.0);
+  let archStyleId = min(9u, u32(max(0.0, u.colonyStyle.x) + 0.5));
+  let mineDensity = clamp(u.colonyStyle.z, 0.0, 1.0);
+  let indBias = clamp(u.colonyStyle.w, 0.0, 1.0);
 
-  if (floatingMode >= 1.5) {
-    // Stratospheric aerostat cloud-city deck at +240 m
-    baseY = 240.0 - curDrop;
-    sinkM = 0.0;
-  } else if (hitFloatCity) {
-    // Floating pelagic ocean city on unfrozen liquid ocean ONLY (never on ice!)
-    if (hasFreeze > 0.5 && smp.y <= u.sunDir.w + 8.0) {
-      return;
+  // Evaluate city districts & urban masks
+  var bestCore: f32 = 0.0;
+  var bestSuburb: f32 = 0.0;
+  var bestSp: f32 = 0.0;
+  var bestSpClr: f32 = 0.0;
+  var bestOp: f32 = 0.0;
+  var hitFloat = false;
+  var hitDomed = false;
+  for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
+    let cp = cityPoints[ci];
+    let cFlags = cityPointFlags(cp);
+    let cFloat = (cFlags & CITY_FLAG_FLOATING) != 0u;
+    let cDomed = (cFlags & CITY_FLAG_DOMED) != 0u;
+    let dOut = evalCityDistricts(dir3D, cp);
+    if (dOut.x > bestSp) {
+      bestSp = dOut.x;
+      hitFloat = cFloat;
+      hitDomed = cDomed;
     }
-    baseY = 3.0 - curDrop;
-    sinkM = 0.0;
-  } else {
-    // Strictly dry, strictly flat land (`slope < 0.14`), non-lava, non-ice unless domed
-    if ((hasOcean && trueGroundM <= 1.5) || slope >= 0.14 || lf.x >= 0.08) {
-      return;
+    bestSpClr = max(bestSpClr, dOut.y);
+    if (dOut.z > bestOp) {
+      bestOp = dOut.z;
+      hitFloat = cFloat;
     }
-    if (!hitDomedCity && hasFreeze > 0.5 && (smp.y <= u.sunDir.w + 8.0 || (altNorm > 0.48 && smp.y <= u.sunDir.w + 18.0))) {
-      return;
+    let csmp = evalCityPoint(dir3D, cp, ci, seed);
+    if (csmp.y > bestCore) {
+      bestCore = csmp.y;
+      hitFloat = cFloat;
+      hitDomed = cDomed;
+    }
+    if (csmp.z > bestSuburb) {
+      bestSuburb = csmp.z;
+      if (bestCore <= 0.35) {
+        hitFloat = cFloat;
+        hitDomed = cDomed;
+      }
     }
   }
+  bestSuburb = bestSuburb * (1.0 - bestSpClr * 0.92);
 
-  let h = hash3vec(ce, cn, faceId, seed + 55103u);
-  let hExtra = hash3f(ce, cn, faceId + 9, seed + 56207u);
+  let isStreetAvenue = (posModI32(ce, 6) == 0) || (posModI32(cn, 6) == 0);
+  let baseYaw = f32(u32(h.y * 4.0) & 3u) * 1.5707963;
 
-  // Thin out outskirts organically for parks/plazas
-  let keepProb = mix(0.45, 0.96, smoothstep(0.16, 0.72, cityDensity));
-  if (hExtra > keepProb) {
+  // 1) SPACEPORT (always clears standard buildings, un-domed pad + gantry / cryo-tanks + terminal)
+  if (bestSp > 0.35) {
+    if (lf.x >= 0.08 || (isIce && !hitDomed && !hitFloat)) { return; }
+    let baseY = select(heightM, select(3.0 - curDrop, 240.0 - curDrop, floatingMode >= 1.5), hitFloat);
+    let isCenterPad = bestSp > 0.68 && (posModI32(ce, 2) == 0) && (posModI32(cn, 2) == 0);
+    if (isCenterPad) {
+      emitCityInst(19u, posE, baseY - max(0.5, slope * 12.0), posN, mix(36.0, 58.0, techLevel), 30.0, baseYaw, h.z);
+    } else if (hExtra < 0.28 && !isStreetAvenue) {
+      emitCityInst(20u, posE, baseY - max(0.6, slope * 10.0), posN, mix(14.0, 22.0, techLevel), 22.0, baseYaw, h.z);
+    }
+    return;
+  }
+  if (bestSpClr > 0.18) {
     return;
   }
 
-  let colonyType = u32(max(0.0, u.colonyMeta.y) + 0.5);
-  let pressurized = u.colonyMeta.z > 0.5;
-  var variantId: u32 = 2u;
+  // 2) OCEAN PORT (inland warehouses + narrow piers extending past seaLevel with thin crane silhouettes)
+  if (bestOp > 0.35) {
+    if (isIce || lf.x >= 0.08) { return; }
+    if (hasOcean && trueGroundM <= 1.0 && trueGroundM >= -45.0) {
+      if (hExtra < 0.34) {
+        emitCityInst(22u, posE, -curDrop + 0.8, posN, mix(22.0, 34.0, h.z), 20.0, baseYaw, h.z);
+      }
+    } else if (trueGroundM > 0.5 && hExtra < 0.42 && !isStreetAvenue) {
+      let sink = max(0.8, slope * 12.0);
+      emitCityInst(21u, posE, heightM - sink, posN, mix(12.0, 20.0, h.z), 20.0, baseYaw, h.z);
+    }
+    return;
+  }
 
-  // Deterministic Spaceport pad placed near outer edge of major cores
-  if (cityDensity > 0.30 && cityDensity < 0.56 && h.x < 0.06) {
-    variantId = 7u;
-  } else if (pressurized && h.x < 0.38) {
-    variantId = 4u; // Pressurized Geodesic Bio-Dome
-  } else if (colonyType == 2u) {
-    // Industrial Hub
-    if (h.x < 0.42) { variantId = 5u; }
-    else if (cityDensity > 0.65 && h.x < 0.72) { variantId = 1u; }
-    else if (h.x < 0.88) { variantId = 2u; }
-    else { variantId = 3u; }
-  } else if (colonyType == 5u) {
-    // Research Station
-    if (h.x < 0.44) { variantId = 6u; }
-    else if (h.x < 0.72) { variantId = 4u; }
-    else { variantId = 3u; }
-  } else if (colonyType == 4u) {
-    // Mining Outpost
-    if (h.x < 0.40) { variantId = 5u; }
-    else if (h.x < 0.70) { variantId = 4u; }
-    else { variantId = 3u; }
-  } else if (colonyType == 3u) {
-    // Agri-World
-    if (h.x < 0.46) { variantId = 4u; }
-    else if (h.x < 0.78) { variantId = 3u; }
-    else { variantId = 2u; }
-  } else {
-    // Capital (0) or Standard Colony (1)
-    if (cityDensity > 0.72) {
-      if (h.x < 0.38) { variantId = 0u; }      // Arcology Spire
-      else if (h.x < 0.82) { variantId = 1u; } // Glass Skyscraper
-      else { variantId = 2u; }
-    } else if (cityDensity > 0.44) {
-      if (h.x < 0.24) { variantId = 1u; }
-      else if (h.x < 0.68) { variantId = 2u; }
-      else if (h.x < 0.88) { variantId = 3u; }
-      else { variantId = 4u; }
+  // 3) DOWNTOWN & SUBURBS
+  if (bestCore > 0.35 || bestSuburb > 0.14) {
+    if (isStreetAvenue) { return; }
+    if (lf.x >= 0.08) { return; }
+
+    let isDt = bestCore > 0.35;
+    var baseY = heightM;
+    var sinkM = max(0.8, slope * 12.0);
+    if (floatingMode >= 1.5) {
+      baseY = 240.0 - curDrop;
+      sinkM = 0.0;
+    } else if (hitFloat) {
+      if (isIce) { return; }
+      baseY = 3.0 - curDrop;
+      sinkM = 0.0;
     } else {
-      if (h.x < 0.48) { variantId = 3u; }
-      else if (h.x < 0.78) { variantId = 2u; }
-      else { variantId = 4u; }
+      if (hasOcean && trueGroundM <= 1.5) { return; }
+      if (!hitDomed && isIce) { return; }
+      if (isDt && slope >= 0.085) { return; }
+      if (!isDt && slope >= 0.14) { return; }
     }
-  }
 
-  let footprintM = mix(20.0, 26.0, h.y);
-  var bldgH: f32 = 24.0;
-  let capMul = select(1.0, 1.38, colonyType == 0u);
-  if (variantId == 0u) {
-    bldgH = mix(105.0, 175.0, h.z) * capMul * mix(0.85, 1.15, cityDensity);
-  } else if (variantId == 1u) {
-    bldgH = mix(65.0, 130.0, h.z) * capMul * mix(0.75, 1.12, cityDensity);
-  } else if (variantId == 2u) {
-    bldgH = mix(24.0, 52.0, h.z) * mix(0.8, 1.2, cityDensity);
-  } else if (variantId == 3u) {
-    bldgH = mix(13.0, 26.0, h.z);
-  } else if (variantId == 4u) {
-    // Sleek spherical geodesic bio-dome matching footprint proportion (never stretched into eggs)
-    bldgH = footprintM * mix(0.62, 0.88, h.z);
-  } else if (variantId == 5u) {
-    bldgH = mix(24.0, 48.0, h.z);
-  } else if (variantId == 6u) {
-    bldgH = mix(22.0, 44.0, h.z);
-  } else {
-    bldgH = mix(18.0, 30.0, h.z);
-  }
+    // Floating buoyant octagonal platform skirts beneath clusters
+    if (hitFloat && (posModI32(ce, 3) == 1) && (posModI32(cn, 3) == 1)) {
+      emitCityInst(23u, posE, baseY - 0.8, posN, 8.0, 44.0, 0.0, h.z);
+    }
 
-  let slot = atomicAdd(&cityIndirectArgs[variantId * 5u + 1u], 1u);
-  if (slot >= CITY_MAX_PER_VAR) {
+    let keepProb = select(0.42, 0.88, isDt);
+    if (hExtra > keepProb) { return; }
+
+    let isIndPick = h.x < indBias * select(0.45, 0.32, isDt);
+    var varId: u32 = archStyleId;
+    if (isIndPick) {
+      varId = select(16u, 18u, h.y > 0.5);
+    } else if (!isDt && h.x > 0.84) {
+      varId = select(12u, 21u, h.y > 0.5);
+    }
+
+    let techScale = mix(1.0, select(1.35, 2.20, isDt), techLevel);
+    let footM = select(mix(13.0, 17.5, h.y), mix(15.5, 19.5, h.y), isDt);
+    var bldgH: f32 = 14.0;
+    if (isDt) {
+      // Taper skyline peak smoothly at city.pos into Suburbs
+      let taper = pow(clamp(bestCore, 0.35, 1.0), 1.5);
+      bldgH = mix(36.0, 118.0, h.z) * taper * techScale;
+    } else {
+      bldgH = mix(9.5, 22.0, h.z) * techScale;
+    }
+    if (varId == 21u || varId == 16u || varId == 18u) {
+      bldgH = min(bldgH, select(26.0, 32.0, varId == 18u) * mix(1.0, 1.25, techLevel));
+    }
+    if (!hitFloat && floatingMode < 1.5) {
+      sinkM = max(0.85, slope * footM * 0.55);
+    }
+    emitCityInst(varId, posE, baseY - sinkM, posN, bldgH, footM, baseYaw, h.z);
     return;
   }
-  atomicAdd(&cityIndirectArgs[(CITY_VARIANT_COUNT + variantId) * 5u + 1u], 1u);
 
-  // Discrete 90-degree street-aligned yaw + slope-aware foundation sink (floating decks use flat sinkM = 0)
-  let yaw = f32(u32(h.y * 4.0) & 3u) * 1.5707963;
-  if (!hitFloatCity && floatingMode < 1.5) {
-    sinkM = slope * footprintM * 0.45;
+  // Rural areas require dry non-lava land
+  if (floatingMode >= 0.5 || (hasOcean && trueGroundM <= 1.2) || lf.x >= 0.08) {
+    return;
   }
-  var inst: CityInstance;
-  inst.posAndHeight = vec4<f32>(posE, baseY - sinkM, posN, bldgH);
-  inst.scaleYawSeedVar = vec4<f32>(footprintM, yaw, h.z, f32(variantId) + 1.0);
-  cityPlaceOut[variantId * CITY_MAX_PER_VAR + slot] = inst;
+
+  // 4) RURAL EXTRACTION / MINE (ignores temp & moisture!)
+  let mineSc = evalMineSuitability(dir3D, altNorm, slope, mineDensity, seed);
+  if (mineSc > 0.34 && slope < 0.28) {
+    let keepM = mix(0.06, 0.24, smoothstep(0.34, 0.68, mineSc));
+    if (hExtra > keepM) { return; }
+    var mVar: u32 = 15u + min(3u, u32(h.x * 4.0));
+    let footM = mix(14.0, 22.0, h.y);
+    var mH = mix(11.0, 28.0, h.z);
+    if (mVar == 15u) { mH = mix(22.0, 38.0, h.z); }
+    else if (mVar == 17u) { mH = mix(8.0, 16.0, h.z); }
+    let sinkM = max(1.0, slope * footM * 0.60);
+    emitCityInst(mVar, posE, heightM - sinkM, posN, mH, footM, h.z * 6.2831853, h.z);
+    return;
+  }
+
+  // 5) RURAL AGRICULTURE (barns, silos, greenhouses, agro-towers, row-crops near Voronoi borders)
+  let agriIntensity = u.tileRelCam.w;
+  if (!isIce && slope < 0.16 && altNorm <= 0.48 && agriIntensity > 0.01) {
+    let agriSc = evalAgriSuitability(dir3D, smp.y, u.sunDir.w, smp.z, agriIntensity, seed);
+    if (agriSc > 0.34) {
+      let vFreq = clamp(u.anchorDir.w / 260.0, 600.0, 4800.0);
+      let vor = evalAgriVoronoi3D(dir3D, vFreq, seed);
+      let borderBias = 1.0 - smoothstep(0.0, 0.24, vor.y);
+      let keepA = mix(0.025, 0.18, borderBias) * smoothstep(0.34, 0.62, agriSc);
+      if (hExtra > keepA) { return; }
+      var aVar: u32 = 10u;
+      if (techLevel >= 0.55) {
+        // High-tech shifts rural props toward automated hydroponic domes & vertical agro-towers
+        aVar = select(12u, 13u, h.x < 0.52);
+        if (h.x > 0.85) { aVar = 11u; }
+      } else {
+        if (h.x < 0.28) { aVar = 10u; }      // barn + hay bales
+        else if (h.x < 0.52) { aVar = 11u; } // silos + water tank
+        else if (h.x < 0.72) { aVar = 14u; } // row-crop ridges & bales
+        else if (h.x < 0.90) { aVar = 12u; } // poly-tunnel greenhouse
+        else { aVar = 13u; }                 // harvester shed / agro-tower
+      }
+      let footM = mix(12.0, 20.0, h.y);
+      let aH = select(mix(8.5, 17.0, h.z), mix(20.0, 38.0, h.z) * mix(1.0, 1.35, techLevel), aVar == 13u);
+      let sinkM = max(0.85, slope * footM * 0.55);
+      emitCityInst(aVar, posE, heightM - sinkM, posN, aH, footM, h.z * 6.2831853, h.z);
+    }
+  }
+}
+
+// ── Translucent Geodesic Dome Shell Compute Placement ───────────────────────
+fn emitDome(posE: f32, baseY: f32, posN: f32, domeH: f32, domeR: f32, isMain: f32, seedJ: f32) {
+  let slot = atomicAdd(&domeIndirectArgs[1u], 1u);
+  if (slot >= DOME_MAX_INSTANCES) { return; }
+  atomicAdd(&domeIndirectArgs[6u], 1u);
+  var d: DomeInstance;
+  d.posAndHeight = vec4<f32>(posE, baseY, posN, domeH);
+  d.radMeta = vec4<f32>(domeR, isMain, seedJ, 1.0);
+  domePlaceOut[slot] = d;
+}
+
+@compute @workgroup_size(64, 1, 1)
+fn cs_place_domes(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let ci = gid.x;
+  let cityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
+  if (ci >= cityCount || u.colonyMeta.x <= 0.01) { return; }
+  let cp = cityPoints[ci];
+  if ((cityPointFlags(cp) & CITY_FLAG_DOMED) == 0u) { return; }
+
+  let R = max(u.anchorDir.w, 1000.0);
+  let diffDir = cp.dirAndCore.xyz - u.anchorDir.xyz;
+  let camE = ringMeta[0].originCellSkirt.x;
+  let camN = ringMeta[0].originCellSkirt.y;
+  let posE = dot(diffDir, u.east.xyz) * R;
+  let posN = dot(diffDir, u.north.xyz) * R;
+  if (length(vec2<f32>(posE - camE, posN - camN)) > 1650.0) { return; }
+
+  let ringRes = findClipmapRing(posE, posN);
+  var baseY: f32 = 0.0;
+  let curDrop = (posE * posE + posN * posN) * (0.5 / R);
+  if (u.colonyColor.w >= 1.5 && u.flags.w > 0.5) {
+    baseY = 240.0 - curDrop;
+  } else if ((cityPointFlags(cp) & CITY_FLAG_FLOATING) != 0u) {
+    baseY = 3.0 - curDrop;
+  } else if (ringRes.x >= 0.0) {
+    let rb = u32(ringRes.x) * 4489u;
+    let ix = clamp(u32(floor(ringRes.y)), 0u, 65u);
+    let iz = clamp(u32(floor(ringRes.z)), 0u, 65u);
+    baseY = bakedSamples[rb + iz * 67u + ix].w;
+  } else {
+    return;
+  }
+
+  let techLevel = clamp(u.colonyStyle.y, 0.0, 1.0);
+  let coreRM = cp.dirAndCore.w * R;
+  let domeR = clamp(coreRM * 1.15, 110.0, 280.0);
+  let domeH = max(95.0, 145.0 * mix(1.0, 2.2, techLevel));
+  emitDome(posE, baseY - 2.5, posN, domeH, domeR, 1.0, cp.radiiAndMeta.y);
+
+  // Two smaller suburban cluster domes, strictly avoiding any Spaceport launch pad!
+  let subR = clamp(domeR * 0.44, 34.0, 96.0);
+  let spPos = cp.spaceport.xyz;
+  let spR = cp.spaceport.w;
+  for (var k: u32 = 0u; k < 2u; k = k + 1u) {
+    let ang = cp.radiiAndMeta.y * 6.2831853 + f32(k) * 2.399963 + 0.7;
+    let sE = posE + cos(ang) * domeR * 1.48;
+    let sN = posN + sin(ang) * domeR * 1.48;
+    let sDir = normalize(u.anchorDir.xyz + (u.east.xyz * sE + u.north.xyz * sN) / R);
+    if (spR > 0.0001 && length(sDir - spPos) < spR * 1.65) { continue; }
+    let sr = findClipmapRing(sE, sN);
+    if (sr.x < 0.0) { continue; }
+    var sY = baseY;
+    if ((cityPointFlags(cp) & CITY_FLAG_FLOATING) == 0u && u.colonyColor.w < 1.5) {
+      let srb = u32(sr.x) * 4489u;
+      sY = bakedSamples[srb + clamp(u32(floor(sr.z)), 0u, 65u) * 67u + clamp(u32(floor(sr.y)), 0u, 65u)].w;
+    }
+    emitDome(sE, sY - 2.0, sN, domeH * 0.46, subR, 0.0, fract(cp.radiiAndMeta.y + f32(k) * 0.37));
+  }
 }
 
 struct CityVSIn {
@@ -360,14 +497,20 @@ fn evalCityVS(in: CityVSIn, iid: u32, isLod1: bool) -> CityVSOut {
     return out;
   }
 
-  let baseRel = vec3<f32>(inst.posAndHeight.x, inst.posAndHeight.y, -inst.posAndHeight.z) + u.tileRelCam.xyz;
-  let camDist = length(baseRel);
-  if ((!isLod1 && camDist >= 280.0) || (isLod1 && (camDist < 280.0 || camDist >= CITY_SCATTER_RADIUS_M))) {
+  let altFade = 1.0 - smoothstep(2600.0, 7200.0, max(0.0, u.cameraMeta.x));
+  if (altFade <= 0.005) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;
   }
 
-  let distFade = 1.0 - smoothstep(1020.0, CITY_SCATTER_RADIUS_M, camDist);
+  let baseRel = vec3<f32>(inst.posAndHeight.x, inst.posAndHeight.y, -inst.posAndHeight.z) + u.tileRelCam.xyz;
+  let camDist = length(baseRel);
+  if ((!isLod1 && camDist >= 290.0) || (isLod1 && (camDist < 290.0 || camDist >= CITY_SCATTER_RADIUS_M))) {
+    out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
+    return out;
+  }
+
+  let distFade = (1.0 - smoothstep(1000.0, CITY_SCATTER_RADIUS_M, camDist)) * altFade;
   if (distFade <= 0.005) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;
@@ -393,21 +536,16 @@ fn evalCityVS(in: CityVSIn, iid: u32, isLod1: bool) -> CityVSOut {
   return out;
 }
 
-@vertex
-fn vs_city_lod0(in: CityVSIn, @builtin(instance_index) iid: u32) -> CityVSOut {
-  return evalCityVS(in, iid, false);
-}
-
-@vertex
-fn vs_city_lod1(in: CityVSIn, @builtin(instance_index) iid: u32) -> CityVSOut {
-  return evalCityVS(in, iid, true);
-}
+@vertex fn vs_city_lod0(in: CityVSIn, @builtin(instance_index) iid: u32) -> CityVSOut { return evalCityVS(in, iid, false); }
+@vertex fn vs_city_lod1(in: CityVSIn, @builtin(instance_index) iid: u32) -> CityVSOut { return evalCityVS(in, iid, true); }
 
 @fragment
 fn fs_city(in: CityVSOut) -> @location(0) vec4<f32> {
   let matTag = in.uv.x;
   let seedJ = in.cMeta.x;
   let camDist = in.cMeta.z;
+  let techLevel = clamp(u.colonyStyle.y, 0.0, 1.0);
+  let archStyleId = min(9u, u32(max(0.0, u.colonyStyle.x) + 0.5));
   let L = normalize(u.sunDir.xyz);
   let N = normalize(in.normalLocal);
   let V = normalize(-in.relPos);
@@ -421,86 +559,169 @@ fn fs_city(in: CityVSOut) -> @location(0) vec4<f32> {
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.30);
   let cityAccent = u.colonyColor.rgb;
   let detailFade = 1.0 - smoothstep(140.0, 720.0, camDist);
+  let warmSodium = vec3<f32>(1.0, 0.72, 0.36);
+  let crispLed = mix(vec3<f32>(0.55, 0.90, 1.0), cityAccent, 0.38);
+  let techGlowCol = mix(warmSodium, crispLed, techLevel);
 
   var albedo = vec3<f32>(0.52, 0.54, 0.57);
-  var specPower: f32 = 16.0;
-  var specGain: f32 = 0.08;
+  var specPower: f32 = mix(14.0, 56.0, techLevel);
+  var specGain: f32 = mix(0.08, 0.38, techLevel);
   var emissive = vec3<f32>(0.0);
 
-  if (matTag < 0.12) {
-    // Architectural concrete plinth with panel joints & strong ground-contact AO
-    let px = fract((in.localPosM.x + in.localPosM.z) * 0.25);
-    let py = fract(in.localPosM.y * 0.35);
-    let seam = mix(1.0, select(0.84, 1.0, px > 0.04 && py > 0.05), detailFade);
+  if (matTag < 0.06) {
+    // Concrete / matte foundation plinth transitioning toward sleek composite at high tech
     let baseAO = mix(0.55, 1.0, smoothstep(0.0, 0.22, in.uv.y));
-    albedo = vec3<f32>(0.42, 0.44, 0.47) * mix(0.9, 1.08, seedJ) * seam * baseAO;
-  } else if (matTag < 0.38) {
-    // Curtain-wall facade with crisp floor-by-floor procedural window grid
+    albedo = mix(vec3<f32>(0.42, 0.43, 0.44), vec3<f32>(0.58, 0.62, 0.66), techLevel * 0.65) * mix(0.9, 1.08, seedJ) * baseAO;
+  } else if (matTag < 0.18) {
+    // Species organic shell (Hivemind chitin, Plantoid canopy/wood, Fungoid stalk)
+    var orgCol = vec3<f32>(0.46, 0.36, 0.24);
+    if (archStyleId == 0u) { orgCol = vec3<f32>(0.48, 0.37, 0.22); }      // Hivemind amber-chitin
+    else if (archStyleId == 2u) { orgCol = mix(vec3<f32>(0.24, 0.50, 0.28), u.flora.rgb, 0.45); } // Plantoid
+    else if (archStyleId == 3u) { orgCol = vec3<f32>(0.48, 0.32, 0.52); } // Fungoid violet-mycelium
+    albedo = orgCol * mix(0.84, 1.14, seedJ) * mix(0.65, 1.0, smoothstep(0.0, 0.24, in.uv.y));
+    specGain = mix(0.08, 0.26, techLevel);
+  } else if (matTag < 0.31) {
+    // Facade with procedural window grid
     let floorIdx = floor(max(0.0, in.localPosM.y) / 3.8);
     let fy = fract(max(0.0, in.localPosM.y) / 3.8);
     let horiz = select(in.localPosM.x, in.localPosM.z, abs(N.x) > abs(N.z));
     let colIdx = floor((horiz + 100.0) / 2.8);
     let fx = fract((horiz + 100.0) / 2.8);
     let isWindow = (fx > 0.14 && fx < 0.86 && fy > 0.24 && fy < 0.86);
-    let wallTint = mix(vec3<f32>(0.50, 0.53, 0.57), mix(vec3<f32>(0.68, 0.64, 0.58), cityAccent * 0.65, 0.22), seedJ * 0.65);
+    var wallTint = mix(vec3<f32>(0.48, 0.49, 0.51), vec3<f32>(0.68, 0.72, 0.78), techLevel * 0.65);
+    if (archStyleId == 1u) { wallTint = mix(vec3<f32>(0.16, 0.18, 0.22), vec3<f32>(0.28, 0.32, 0.38), techLevel); }
+    else if (archStyleId == 3u) { wallTint = vec3<f32>(0.58, 0.38, 0.54); }
+    else if (archStyleId == 4u) { wallTint = vec3<f32>(0.28, 0.46, 0.56); }
+    wallTint = mix(wallTint, cityAccent * 0.65, 0.14 * seedJ);
 
     if (isWindow && abs(N.y) < 0.55) {
       let winH = hash3f(i32(colIdx), i32(floorIdx), i32(seedJ * 997.0), u.planet.planetSeed + 61211u);
-      let litChance = mix(0.10, 0.42, nightFactor);
-      let isLit = winH < litChance;
+      let isLit = winH < mix(0.10, 0.46, nightFactor);
       let glassRefl = mix(vec3<f32>(0.10, 0.16, 0.24), skyAmbient * 1.15, 0.68);
       albedo = mix(wallTint, glassRefl, mix(0.65, 1.0, detailFade));
-      specPower = 64.0;
+      specPower = 68.0;
       specGain = 0.72;
       if (isLit) {
-        let warmWin = mix(vec3<f32>(1.0, 0.82, 0.52), cityAccent, 0.28 + 0.28 * fract(winH * 17.3));
-        emissive = warmWin * mix(0.14, 0.78, nightFactor) * (0.65 + 0.45 * detailFade) * (0.55 + 0.45 * fract(winH * 31.7));
+        emissive = techGlowCol * mix(0.14, 0.82, nightFactor) * (0.65 + 0.45 * detailFade);
       }
     } else {
-      albedo = wallTint * mix(0.92, 1.04, clamp(in.uv.y, 0.0, 1.0));
-      specGain = 0.12;
+      albedo = wallTint * mix(0.90, 1.06, clamp(in.uv.y, 0.0, 1.0));
     }
-  } else if (matTag < 0.62) {
-    // Pressurized geodesic glass dome: hex/lat-lon strut ribs + warm interior bio-glow
-    let latGrid = abs(fract(in.uv.y * 8.0) - 0.5);
-    let ang = atan2(in.localPosM.z, in.localPosM.x);
-    let lonGrid = abs(fract(ang * 2.228) - 0.5);
-    let isStrut = min(latGrid, lonGrid) < 0.055;
-    if (isStrut) {
-      albedo = vec3<f32>(0.68, 0.72, 0.77);
-      specPower = 48.0;
-      specGain = 0.55;
-    } else {
-      let bioTint = select(vec3<f32>(0.24, 0.56, 0.42), vec3<f32>(0.32, 0.62, 0.78), seedJ > 0.55);
-      albedo = mix(bioTint * 0.65, skyAmbient * 1.1, 0.48);
-      specPower = 96.0;
-      specGain = 0.85;
-      emissive = mix(vec3<f32>(0.92, 0.82, 0.54), cityAccent, 0.22) * mix(0.08, 0.36, nightFactor);
-    }
-  } else if (matTag < 0.88) {
-    // Brushed alloy / titanium industrial trim & roofs
-    let stripe = step(0.82, fract(in.uv.y * 6.0));
-    albedo = mix(vec3<f32>(0.48, 0.51, 0.55), vec3<f32>(0.62, 0.56, 0.36), stripe * 0.35 * detailFade);
+  } else if (matTag < 0.43) {
+    // Rural barn / hay / row-crop wood
+    albedo = mix(vec3<f32>(0.58, 0.26, 0.19), vec3<f32>(0.72, 0.62, 0.30), step(0.5, seedJ)) * mix(0.84, 1.12, in.uv.y);
+    specGain = 0.06;
+  } else if (matTag < 0.56) {
+    // Glass dome / greenhouse / hydroponic tower
+    albedo = mix(vec3<f32>(0.26, 0.54, 0.48), skyAmbient * 1.12, 0.45);
+    specPower = 96.0;
+    specGain = 0.84;
+    emissive = mix(vec3<f32>(0.88, 0.96, 0.62), crispLed, techLevel) * mix(0.10, 0.38, nightFactor);
+  } else if (matTag < 0.68) {
+    // Spoil heaps / ore stockpiles / excavated earth
+    albedo = mix(vec3<f32>(0.36, 0.26, 0.20), vec3<f32>(0.52, 0.36, 0.24), seedJ) * mix(0.75, 1.10, in.uv.y);
+    specGain = 0.05;
+  } else if (matTag < 0.81) {
+    // Brushed alloy / silos / cranes / gantries
+    albedo = mix(vec3<f32>(0.48, 0.51, 0.55), vec3<f32>(0.70, 0.74, 0.78), techLevel * 0.65);
+    specPower = 48.0;
+    specGain = 0.50;
+  } else if (matTag < 0.93) {
+    // Floating hull skirts / maritime piers / drydocks
+    albedo = vec3<f32>(0.24, 0.38, 0.44) * mix(0.88, 1.12, seedJ);
     specPower = 40.0;
-    specGain = 0.42;
+    specGain = 0.40;
   } else {
-    // Emissive aviation / empire-tinted beacon lights
-    let pulse = 0.55 + 0.45 * sin(u.cameraMeta.w * 3.2 + seedJ * 12.566);
-    let beaconCol = mix(vec3<f32>(1.0, 0.28, 0.16), cityAccent, step(0.45, seedJ));
-    albedo = beaconCol;
-    emissive = beaconCol * (1.2 + 0.8 * pulse);
+    // Emissive aviation / LED strips / bioluminescent accents
+    var bCol = techGlowCol;
+    if (archStyleId == 1u) { bCol = mix(vec3<f32>(0.18, 0.88, 1.0), vec3<f32>(1.0, 0.65, 0.16), step(0.55, seedJ)); }
+    else if (archStyleId == 3u) { bCol = vec3<f32>(0.28, 0.96, 0.76); }
+    let pulse = 0.65 + 0.35 * sin(u.cameraMeta.w * 2.8 + seedJ * 12.566);
+    albedo = bCol;
+    emissive = bCol * (1.1 + 0.7 * pulse);
   }
 
   let spec = pow(max(0.0, dot(N, H)), specPower) * specGain * dayFactor;
   var lit = albedo * (skyAmbient * (0.34 + 0.26 * max(0.0, N.y)) + starTint * ndl * 1.18) + starTint * spec + emissive;
   lit = lit / (vec3<f32>(0.88) + lit * 0.32);
 
-  // Local barometric aerial perspective fog matching `terrainPatch.wgsl`
   let pressureBar = max(0.0, u.cameraMeta.z);
   let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);
   let expFogT = clamp((1.0 - exp(-camDist * (2.6 / max(u.extra.x, 1200.0)))) * fogDensity, 0.0, 0.96);
   let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
   lit = mix(lit, atmoFogColor, expFogT);
-
   return vec4<f32>(lit, 1.0);
+}
+
+// ── Translucent Geodesic Dome Shell Render Shaders ───────────────────────────
+struct DomeVSOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) relPos: vec3<f32>,
+  @location(1) normalLocal: vec3<f32>,
+  @location(2) uv: vec2<f32>,
+  @location(3) objPos: vec3<f32>,
+  @location(4) dMeta: vec2<f32>, // .x = alphaFade, .y = isMain
+};
+
+fn evalDomeVS(in: CityVSIn, iid: u32, isLod1: bool) -> DomeVSOut {
+  let inst = domeInstances[iid];
+  var out: DomeVSOut;
+  if (inst.radMeta.w < 0.5) {
+    out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
+    return out;
+  }
+  let altFade = 1.0 - smoothstep(2800.0, 7600.0, max(0.0, u.cameraMeta.x));
+  if (altFade <= 0.005) {
+    out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
+    return out;
+  }
+  let baseRel = vec3<f32>(inst.posAndHeight.x, inst.posAndHeight.y, -inst.posAndHeight.z) + u.tileRelCam.xyz;
+  let camDist = length(baseRel);
+  if ((!isLod1 && camDist >= 620.0) || (isLod1 && (camDist < 620.0 || camDist >= 2400.0))) {
+    out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
+    return out;
+  }
+  let r = inst.radMeta.x;
+  let h = inst.posAndHeight.w;
+  let lp = vec3<f32>(in.pos.x * r, in.pos.y * h, in.pos.z * r);
+  let relPos = baseRel + lp;
+  out.pos = u.viewProj * vec4<f32>(relPos, 1.0);
+  out.relPos = relPos;
+  out.normalLocal = normalize(vec3<f32>(in.normal.x * h, in.normal.y * r, in.normal.z * h));
+  out.uv = in.uv;
+  out.objPos = in.pos;
+  out.dMeta = vec2<f32>(altFade, inst.radMeta.y);
+  return out;
+}
+
+@vertex fn vs_dome_lod0(in: CityVSIn, @builtin(instance_index) iid: u32) -> DomeVSOut { return evalDomeVS(in, iid, false); }
+@vertex fn vs_dome_lod1(in: CityVSIn, @builtin(instance_index) iid: u32) -> DomeVSOut { return evalDomeVS(in, iid, true); }
+
+@fragment
+fn fs_dome(in: DomeVSOut) -> @location(0) vec4<f32> {
+  let techLevel = clamp(u.colonyStyle.y, 0.0, 1.0);
+  let N = normalize(in.normalLocal);
+  let V = normalize(-in.relPos);
+  let L = normalize(u.sunDir.xyz);
+  let H = normalize(L + V);
+  let fresnel = pow(1.0 - max(0.0, dot(N, V)), 2.2);
+  let dayFactor = smoothstep(-0.16, 0.28, L.y);
+  let nightFactor = 1.0 - smoothstep(-0.10, 0.22, L.y);
+
+  // Heavy geodesic frame ribbing at 2050s (tech=0) fading to near-seamless canopy at high tech (tech=1)
+  let latGrid = abs(fract(in.uv.y * 8.0) - 0.5);
+  let ang = atan2(in.objPos.z, in.objPos.x);
+  let lonGrid = abs(fract(ang * 2.546) - 0.5);
+  let poleFade = smoothstep(0.08, 0.26, length(in.objPos.xz));
+  let ribWidth = mix(0.064, 0.014, techLevel);
+  let gridDist = min(latGrid, mix(1.0, lonGrid, poleFade));
+  let ribStrength = (1.0 - smoothstep(ribWidth * 0.5, ribWidth, gridDist)) * mix(0.92, 0.14, techLevel);
+
+  let glassCol = mix(vec3<f32>(0.38, 0.78, 0.94), u.atmo.rgb, 0.30);
+  let ribCol = mix(vec3<f32>(0.58, 0.64, 0.70), vec3<f32>(0.76, 0.90, 0.98), techLevel);
+  let spec = pow(max(0.0, dot(N, H)), 72.0) * 0.85 * dayFactor;
+  let nightGlow = mix(vec3<f32>(0.95, 0.80, 0.48), vec3<f32>(0.42, 0.88, 1.0), techLevel) * nightFactor * 0.28;
+  let col = mix(glassCol * (0.35 + 0.65 * dayFactor) + vec3<f32>(spec) + nightGlow, ribCol, ribStrength);
+  let alpha = clamp((0.10 + fresnel * 0.38 + ribStrength * 0.52) * in.dMeta.x, 0.0, 0.78);
+  return vec4<f32>(col, alpha);
 }

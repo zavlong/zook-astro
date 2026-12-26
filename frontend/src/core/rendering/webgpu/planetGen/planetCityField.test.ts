@@ -18,13 +18,18 @@ import {
   colonyDesignationToTypeIndex,
   computeAgriPopFactor,
   computeColonyPressurizedMode,
+  computeEffectiveAgriIntensity,
   computeSpaceportCount,
   computeTargetCityCount,
   evalAgriSuitabilityCpu,
+  evalMineSuitabilityCpu,
   evalSingleCitySiteCpu,
   generateRandomCityCandidateDirs,
+  normalizeColonyTechLevel,
   packCityPointsStorage,
+  resolveArchStyleId,
   resolveColonyCityPlacementMode,
+  resolveColonyEconomyProfile,
   sampleColonyCitySitesCpu,
   selectFlatNonIceCitySites,
   type CityCandidateTaps,
@@ -423,10 +428,11 @@ describe('planetCityField (Step 1: CityPoint seeds, Downtown & Suburbs)', () => 
     );
     expect(domedTel.biome).toBe('Domed Downtown');
 
-    // Top-K Spaceport count scaling by population
+    // Top-K Spaceport count scaling by population (Homeworld/Capital adds +1 spaceport bonus)
     expect(computeSpaceportCount(5, 800_000_000, 'Colony')).toBe(1);
     expect(computeSpaceportCount(5, 4_000_000_000, 'Colony')).toBe(2);
-    expect(computeSpaceportCount(5, 12_000_000_000, 'Capital')).toBe(3);
+    expect(computeSpaceportCount(5, 12_000_000_000, 'Colony')).toBe(3);
+    expect(computeSpaceportCount(5, 12_000_000_000, 'Capital')).toBe(4);
 
     // District assignment: floating gets Spaceport + OceanPort; coastal land gets Spaceport + OceanPort; inland gets NO OceanPort
     const floatingCity: CityPoint = {
@@ -443,8 +449,8 @@ describe('planetCityField (Step 1: CityPoint seeds, Downtown & Suburbs)', () => 
       BASE_PARAMS,
       BASE_PALETTE,
       637_100,
-      4_000_000_000, // K = 2 largest cities (floating + coastal)
-      'Capital',
+      4_000_000_000, // K = 2 largest cities (floating + coastal) on Generic Colony
+      'Colony',
       async (dirs) =>
         dirs.map((d) => {
           // Coastal city crosses seaLevel on +X side; inland city is always high dry land
@@ -472,5 +478,89 @@ describe('planetCityField (Step 1: CityPoint seeds, Downtown & Suburbs)', () => 
         expect(dist).toBeLessThanOrEqual(c.suburbRadius * 0.86);
       }
     }
+  });
+
+  it('Step 4 & Step 5: colony economy profiles, species architecture, tech level, and mining sites', () => {
+    const agri = resolveColonyEconomyProfile('Agri-World', 'humanoid');
+    const mine = resolveColonyEconomyProfile('Mining Outpost', 'humanoid');
+    const ind = resolveColonyEconomyProfile('Industrial Hub', 'humanoid');
+    const res = resolveColonyEconomyProfile('Research Station', 'humanoid');
+    const home = resolveColonyEconomyProfile('Capital', 'humanoid');
+    const synthAgri = resolveColonyEconomyProfile('Agri-World', 'synthetic');
+
+    expect(agri.agriMultiplier).toBeCloseTo(2.4, 2);
+    expect(agri.cityRadiusScale).toBeLessThan(1.0);
+    expect(synthAgri.agriMultiplier).toBe(0);
+    expect(mine.mineDensity).toBeCloseTo(1.0, 2);
+    expect(mine.industrialCityBias).toBeGreaterThan(0.75);
+    expect(ind.cityRadiusScale).toBeCloseTo(1.4, 2);
+    expect(ind.spaceportBonus).toBe(2);
+    expect(home.spaceportBonus).toBe(1);
+    expect(res.cityRadiusScale).toBeCloseTo(0.6, 2);
+    expect(res.domedSpawnBias).toBeGreaterThan(0.9);
+
+    // Radii scale visibly by colony type on the exact same planet seed
+    expect(cityRadiiForSite('Industrial Hub', 0, 123).suburbRadius).toBeGreaterThan(
+      cityRadiiForSite('Research Station', 0, 123).suburbRadius * 1.8
+    );
+
+    // Spaceport bonus applies to Industrial Hub (+2) & Homeworld (+1)
+    expect(computeSpaceportCount(6, 1_000_000_000, 'Industrial Hub')).toBe(3);
+    expect(computeSpaceportCount(6, 1_000_000_000, 'Capital')).toBe(2);
+    expect(computeSpaceportCount(6, 1_000_000_000, 'Colony')).toBe(1);
+
+    // Species architecture deterministic resolution
+    expect(resolveArchStyleId('humanoid', true, 42)).toBe(0);
+    expect(resolveArchStyleId('synthetic', false, 42)).toBe(1);
+    expect(resolveArchStyleId('plantoid', false, 42)).toBe(2);
+    expect(resolveArchStyleId('fungoid', false, 42)).toBe(3);
+    expect(resolveArchStyleId('aquatic', false, 42)).toBe(4);
+    const g1 = resolveArchStyleId('humanoid', false, 12345);
+    expect(g1).toBeGreaterThanOrEqual(5);
+    expect(g1).toBeLessThanOrEqual(9);
+    expect(resolveArchStyleId('humanoid', false, 12345)).toBe(g1);
+
+    // Tech level normalization (0..1 and 1..10 scales)
+    expect(normalizeColonyTechLevel(0.0)).toBe(0);
+    expect(normalizeColonyTechLevel(1.0)).toBe(1);
+    expect(normalizeColonyTechLevel(5.5)).toBeCloseTo(0.5, 2);
+    expect(normalizeColonyTechLevel(10)).toBe(1);
+    expect(normalizeColonyTechLevel(undefined, 'Research Station')).toBeGreaterThan(
+      normalizeColonyTechLevel(undefined, 'Mining Outpost')
+    );
+
+    // Effective agri intensity reflects AgriWorld 2.4× boost and synthetic 0
+    expect(computeEffectiveAgriIntensity(3e9, 'Agri-World', 'humanoid')).toBeGreaterThan(
+      computeEffectiveAgriIntensity(3e9, 'Colony', 'humanoid') * 1.8
+    );
+    expect(computeEffectiveAgriIntensity(3e9, 'Agri-World', 'synthetic')).toBe(0);
+
+    // Mine suitability ignores temp & moisture and triggers Rural Extraction / Mine on cold rocky ground
+    let bestMineDir: [number, number, number] = [1, 0, 0];
+    let bestMineSc = -1;
+    for (let i = 0; i < 64; i++) {
+      const a = i * 0.27;
+      const len = Math.hypot(Math.cos(a), 0.25 * Math.sin(a), Math.sin(a));
+      const d: [number, number, number] = [Math.cos(a) / len, (0.25 * Math.sin(a)) / len, Math.sin(a) / len];
+      const sc = evalMineSuitabilityCpu(d, 0.35, 0.08, 1.0, 424242);
+      if (sc > bestMineSc) { bestMineSc = sc; bestMineDir = d; }
+    }
+    expect(bestMineSc).toBeGreaterThan(0.36);
+
+    const mineTel = applyCityBiomeToTelemetry(
+      {
+        lat: 0, lon: 0, elevationKm: 1.2, elevationMeters: 1200, temperatureK: 220, temperatureC: -53,
+        pressureBar: 0.4, biome: 'Frozen Rock', biomeColor: '#8899aa', isOcean: false, featureName: 'Highlands',
+      },
+      bestMineDir,
+      { elevation: 0.65, temperatureK: 220, moisture: 0.02, cloudDensity: 0.0 },
+      BASE_PARAMS,
+      BASE_PALETTE,
+      [],
+      'Mining Outpost',
+      0.08,
+      2_000_000_000
+    );
+    expect(mineTel.biome).toBe('Rural Extraction / Mine');
   });
 });

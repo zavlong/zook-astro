@@ -14,13 +14,14 @@ import {
   UNIT_CUBESPHERE_MED,
   buildPlanetParamsForBody,
   cityPlacementModeToFloat,
-  computeAgriPopFactor,
+  computeEffectiveAgriIntensity,
   createTSLAtlasPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
   derivePlanetVisualPalette,
   queryPlanetPointsBatchGpu,
   resolveColonyCityPlacementMode,
   resolveColonyCitySitesGpu,
+  resolveColonyEconomyProfile,
 } from '../../../core/rendering/webgpu';
 import { useRendererPlanetAtlas } from './orrerySurfaceSource';
 import type { RealisticPlanetBody, RealisticPlanetaryZone } from '../../../core/data/starSystemData';
@@ -198,11 +199,12 @@ export const MoonNode3D: React.FC<{
           atlasHandle.applyCitySites(
             sites,
             cityPlacementModeToFloat(resolveColonyCityPlacementMode(pParams, pPal)),
-            computeAgriPopFactor(
+            computeEffectiveAgriIntensity(
               moonStationReport?.population.total,
               claimInfo.designation,
               claimInfo.empire.phenotype?.id
-            )
+            ),
+            resolveColonyEconomyProfile(claimInfo.designation, claimInfo.empire.phenotype?.id).mineDensity
           );
         }
       })

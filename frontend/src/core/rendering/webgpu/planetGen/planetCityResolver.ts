@@ -24,17 +24,20 @@ import {
   FLOATING_OCEAN_CITY_BIOME_COLOR,
   FLOATING_OCEAN_COVERAGE_THRESHOLD,
   FLOATING_OCEAN_DECK_ALT_M,
+  MINE_BIOME_COLOR,
   OCEANPORT_BIOME_COLOR,
   SPACEPORT_BIOME_COLOR,
   SUBURBS_BIOME_COLOR,
   cityHash01,
   cityRadiiForSite,
-  computeAgriPopFactor,
   computeColonyPressurizedMode,
+  computeEffectiveAgriIntensity,
   computeTargetCityCount,
   evalAgriSuitabilityCpu,
+  evalMineSuitabilityCpu,
   generateRandomCityCandidateDirs,
   resolveColonyCityPlacementMode,
+  resolveColonyEconomyProfile,
   sampleColonyCitySitesCpu,
   type CityPoint,
 } from './planetCityField';
@@ -258,15 +261,25 @@ export function selectFlatNonIceCitySites(
   if (picked.length < targetCount) pushFromList(validGentleLand, targetCount);
 
   if (picked.length < targetCount && validDomedIce.length > 0) {
+    const profile = resolveColonyEconomyProfile(designation);
+    const domeBias = profile.domedSpawnBias;
     if (picked.length === 0) {
-      const cap = nonBreathable ? targetCount : Math.max(2, Math.ceil(targetCount * 0.35));
+      const cap = nonBreathable ? targetCount : Math.max(2, Math.ceil(targetCount * Math.max(0.35, domeBias)));
       pushFromList(validDomedIce, Math.min(targetCount, cap));
     } else {
+      const highDomeBias = domeBias >= 0.5;
       const iceCap = nonBreathable
-        ? Math.max(1, Math.floor(targetCount * 0.25))
-        : Math.floor(targetCount / 6);
+        ? Math.max(1, Math.floor(targetCount * Math.max(0.25, domeBias)))
+        : highDomeBias
+          ? Math.max(1, Math.ceil(targetCount * domeBias * 0.65))
+          : Math.floor(targetCount / 6);
+      const maxHash = nonBreathable
+        ? Math.max(0.28, domeBias)
+        : highDomeBias
+          ? Math.min(0.98, domeBias)
+          : 0.14;
       if (iceCap > 0) {
-        pushFromList(validDomedIce, iceCap, nonBreathable ? 0.28 : 0.14);
+        pushFromList(validDomedIce, iceCap, maxHash);
       }
     }
   }
@@ -508,41 +521,58 @@ export function applyCityBiomeToTelemetry(
     }
   }
 
-  // Rural Agriculture (strictly flat non-ice non-ocean land; zero for synthetic colonies)
+  // Rural Extraction / Mine (ignores temp/moisture/ice) & Rural Agriculture (flat non-ice land)
   if (
     mode === 'land' &&
     raw &&
     !telemetry.isOcean &&
-    !isIcePoint &&
-    !(palette.hasLiquid && params.seaLevel > 0.001 && raw.elevation <= params.seaLevel + 0.004) &&
-    (slope === undefined || slope < 0.14)
+    !(palette.hasLiquid && params.seaLevel > 0.001 && raw.elevation <= params.seaLevel + 0.004)
   ) {
     const altNorm =
       params.seaLevel > 0.001
         ? Math.max(0, Math.min(1, (raw.elevation - params.seaLevel) / Math.max(0.01, 1 - params.seaLevel)))
         : raw.elevation;
-    if (altNorm <= 0.48) {
-      const popFactor = computeAgriPopFactor(
-        colonyPopulation,
-        colonyDesignation,
-        colonyPhenotypeId
-      );
-      const agriScore = evalAgriSuitabilityCpu(
-        dir3D,
-        raw.temperatureK,
-        palette.freezingPointK,
-        raw.moisture,
-        popFactor,
-        params.planetSeed
-      );
-      if (agriScore > 0.36) {
-        return {
-          ...telemetry,
-          biome: 'Rural Agriculture',
-          biomeColor: AGRICULTURE_BIOME_COLOR,
-          featureName: 'Cultivated Farmland',
-        };
-      }
+    const profile = resolveColonyEconomyProfile(colonyDesignation, colonyPhenotypeId);
+    const effSlope = slope ?? 0.04;
+    const mineScore =
+      effSlope < 0.30
+        ? evalMineSuitabilityCpu(dir3D, altNorm, effSlope, profile.mineDensity, params.planetSeed)
+        : 0;
+    const agriIntensity = computeEffectiveAgriIntensity(
+      colonyPopulation,
+      colonyDesignation,
+      colonyPhenotypeId
+    );
+    const agriScore =
+      !isIcePoint && altNorm <= 0.48 && (slope === undefined || slope < 0.14)
+        ? evalAgriSuitabilityCpu(
+            dir3D,
+            raw.temperatureK,
+            palette.freezingPointK,
+            raw.moisture,
+            agriIntensity,
+            params.planetSeed
+          )
+        : 0;
+
+    if (
+      mineScore > 0.36 &&
+      (mineScore >= agriScore || isIcePoint || (slope !== undefined && slope >= 0.14))
+    ) {
+      return {
+        ...telemetry,
+        biome: 'Rural Extraction / Mine',
+        biomeColor: MINE_BIOME_COLOR,
+        featureName: 'Open-Pit Extraction Complex',
+      };
+    }
+    if (agriScore > 0.36) {
+      return {
+        ...telemetry,
+        biome: 'Rural Agriculture',
+        biomeColor: AGRICULTURE_BIOME_COLOR,
+        featureName: 'Cultivated Farmland',
+      };
     }
   }
   return telemetry;

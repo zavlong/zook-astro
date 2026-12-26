@@ -46,6 +46,9 @@ interface PlanetarySurfaceExplorerProps {
   empireColor?: string;
   colonyPopulation?: number;
   colonyPhenotypeId?: AlienPhenotypeId;
+  colonyTechLevel?: number;
+  colonyIsHivemind?: boolean;
+  colonyEmpireSeed?: number;
   planetaryNebula?: PlanetaryNebulaData | null;
   layoutMode?: 'full-bleed' | 'embedded';
   showUI?: boolean;
@@ -65,6 +68,9 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
   empireColor,
   colonyPopulation,
   colonyPhenotypeId,
+  colonyTechLevel,
+  colonyIsHivemind,
+  colonyEmpireSeed,
   planetaryNebula = null,
   layoutMode = 'embedded',
   showUI = true,
@@ -453,6 +459,9 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
             colonyDesignation={colonyDesignation}
             colonyPopulation={colonyPopulation}
             colonyPhenotypeId={colonyPhenotypeId}
+            colonyTechLevel={colonyTechLevel}
+            colonyIsHivemind={colonyIsHivemind}
+            colonyEmpireSeed={colonyEmpireSeed}
             empireColor={empireColor}
             citySites={citySites}
             isFullBleed={isFullBleed || isFullscreen}

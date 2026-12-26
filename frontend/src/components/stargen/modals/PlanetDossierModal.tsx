@@ -325,6 +325,11 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
                     empireColor: planetClaimInfo?.empire.color,
                     colonyPopulation: d.stationReport?.population.total,
                     colonyPhenotypeId: planetClaimInfo?.empire.phenotype?.id,
+                    colonyTechLevel: d.stationReport?.tech.techLevel,
+                    colonyIsHivemind:
+                      planetClaimInfo?.empire.government?.id === 'hivemind' ||
+                      Boolean(planetClaimInfo?.empire.ethics?.some((e) => e.id === 'gestalt')),
+                    colonyEmpireSeed: planetClaimInfo ? planetClaimInfo.empire.id.length * 1337 + planetClaimInfo.empire.id.charCodeAt(0) : undefined,
                     planetaryNebula: systemResult.planetaryNebula ?? null,
                   });
                 } else {
@@ -382,6 +387,12 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
             empireColor={planetClaimInfo?.empire.color}
             colonyPopulation={d.stationReport?.population.total}
             colonyPhenotypeId={planetClaimInfo?.empire.phenotype?.id}
+            colonyTechLevel={d.stationReport?.tech.techLevel}
+            colonyIsHivemind={
+              planetClaimInfo?.empire.government?.id === 'hivemind' ||
+              Boolean(planetClaimInfo?.empire.ethics?.some((e) => e.id === 'gestalt'))
+            }
+            colonyEmpireSeed={planetClaimInfo ? planetClaimInfo.empire.id.length * 1337 + planetClaimInfo.empire.id.charCodeAt(0) : undefined}
             planetaryNebula={systemResult.planetaryNebula ?? null}
           />
         ) : (
@@ -405,6 +416,11 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
                     empireColor: planetClaimInfo?.empire.color,
                     colonyPopulation: d.stationReport?.population.total,
                     colonyPhenotypeId: planetClaimInfo?.empire.phenotype?.id,
+                    colonyTechLevel: d.stationReport?.tech.techLevel,
+                    colonyIsHivemind:
+                      planetClaimInfo?.empire.government?.id === 'hivemind' ||
+                      Boolean(planetClaimInfo?.empire.ethics?.some((e) => e.id === 'gestalt')),
+                    colonyEmpireSeed: planetClaimInfo ? planetClaimInfo.empire.id.length * 1337 + planetClaimInfo.empire.id.charCodeAt(0) : undefined,
                     planetaryNebula: systemResult.planetaryNebula ?? null,
                   });
                 } else {

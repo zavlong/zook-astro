@@ -37,6 +37,7 @@ struct TerrainUniforms {
   tileRelCam: vec4<f32>,
   colonyMeta: vec4<f32>,
   colonyColor: vec4<f32>,
+  colonyStyle: vec4<f32>,
 };
 
 struct RockInstance {
@@ -229,11 +230,17 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
         suburbRockThin = min(suburbRockThin, 1.0 - csmp.z * 0.65);
       }
     }
-    if (!inSuburbRock && !isIceRock && u.colonyColor.w < 0.5 && u.tileRelCam.w > 0.01 && altNorm <= 0.48) {
-      let agriSc = evalAgriSuitability(rockDir, tempK, freezingK, moist, u.tileRelCam.w, seed);
-      if (agriSc > 0.34) {
-        let agriW = smoothstep(0.34, 0.62, agriSc);
-        suburbRockThin = min(suburbRockThin, mix(1.0, 0.10, agriW));
+    if (!inSuburbRock && u.colonyColor.w < 0.5) {
+      let mineSc = evalMineSuitability(rockDir, altNorm, slope, u.colonyStyle.z, seed);
+      if (mineSc > 0.34) {
+        suburbRockThin = min(suburbRockThin, mix(1.0, 0.12, smoothstep(0.34, 0.58, mineSc)));
+      }
+      if (!isIceRock && u.tileRelCam.w > 0.01 && altNorm <= 0.48) {
+        let agriSc = evalAgriSuitability(rockDir, tempK, freezingK, moist, u.tileRelCam.w, seed);
+        if (agriSc > 0.34) {
+          let agriW = smoothstep(0.34, 0.62, agriSc);
+          suburbRockThin = min(suburbRockThin, mix(1.0, 0.10, agriW));
+        }
       }
     }
   }

@@ -3,12 +3,13 @@ import {
   CITY_VARIANT_COUNT,
   CITY_VERTEX_STRIDE,
   createProceduralCityAtlasMeshes,
+  createTranslucentDomeShellMeshes,
   type CityAtlasMeshData,
 } from './terrainCityMesh';
 
-function validateCityAtlas(label: string, atlas: CityAtlasMeshData) {
+function validateCityAtlas(label: string, atlas: CityAtlasMeshData, expectedVariants: number) {
   const fpb = CITY_VERTEX_STRIDE / 4;
-  expect(atlas.variantRanges.length, `${label} variantRanges length`).toBe(CITY_VARIANT_COUNT);
+  expect(atlas.variantRanges.length, `${label} variantRanges length`).toBe(expectedVariants);
   expect(atlas.vertexCount, `${label} vertexCount`).toBeGreaterThan(0);
 
   for (const range of atlas.variantRanges) {
@@ -30,16 +31,25 @@ function validateCityAtlas(label: string, atlas: CityAtlasMeshData) {
       if (y < minY) minY = y;
       if (y > maxY) maxY = y;
     }
+    expect(minY, `${label} var ${range.variantId} minY`).toBeLessThanOrEqual(-0.15);
     expect(minY, `${label} var ${range.variantId} minY`).toBeGreaterThanOrEqual(-0.35);
     expect(maxY, `${label} var ${range.variantId} maxY`).toBeLessThanOrEqual(1.05);
   }
 }
 
 describe('createProceduralCityAtlasMeshes', () => {
-  it('builds 8 valid colony building archetypes across LOD0 and LOD1 with foundation plinths', () => {
+  it('builds 24 valid species/building/rural/port/floating archetypes across LOD0 and LOD1 with foundation plinths', () => {
     const { lod0, lod1 } = createProceduralCityAtlasMeshes();
-    validateCityAtlas('LOD0', lod0);
-    validateCityAtlas('LOD1', lod1);
+    expect(CITY_VARIANT_COUNT).toBe(24);
+    validateCityAtlas('LOD0', lod0, 24);
+    validateCityAtlas('LOD1', lod1, 24);
     expect(lod0.indexCount).toBeGreaterThan(lod1.indexCount);
+  });
+
+  it('builds valid translucent geodesic dome shells across LOD0 and LOD1 with sunk anchor collars', () => {
+    const domes = createTranslucentDomeShellMeshes();
+    validateCityAtlas('DomeLOD0', domes.lod0, 1);
+    validateCityAtlas('DomeLOD1', domes.lod1, 1);
+    expect(domes.lod0.indexCount).toBeGreaterThan(domes.lod1.indexCount);
   });
 });
