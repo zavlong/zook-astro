@@ -275,6 +275,44 @@ export function elevationToSignedMeters(
   return elevationToGroundMeters(elevation, seaLevel, hasLiquid, isNoSurface, maxElevationMeters);
 }
 
+export function computeAtmosphericScaleHeightKm(gravityG: number): number {
+  const g = Number.isFinite(gravityG) && gravityG > 0 ? gravityG : 1.0;
+  return 8.4 / Math.max(0.2, g);
+}
+
+/**
+ * Barometric local atmospheric pressure (bar) at a given surface/camera altitude.
+ * Matches HUD telemetry (`H = 8.4 / max(0.2, g)` km) and clamps below sea level on
+ * liquid-covered worlds (`0 m`) or deep dry basins (`-8 km`).
+ */
+export function computeLocalPressureBar(
+  seaLevelPressureBar: number,
+  altitudeMeters: number,
+  gravityG: number,
+  hasLiquidSurface: boolean = false
+): number {
+  if (!Number.isFinite(seaLevelPressureBar) || seaLevelPressureBar <= 0) return 0;
+  const minAltKm = hasLiquidSurface ? 0 : -8.0;
+  const effAltKm = Math.max(minAltKm, altitudeMeters * 0.001);
+  const scaleHeightKm = computeAtmosphericScaleHeightKm(gravityG);
+  return Math.max(0, seaLevelPressureBar * Math.exp(-effAltKm / scaleHeightKm));
+}
+
+/**
+ * Continuous Rayleigh-style sky/atmosphere opacity [0..1] derived from local barometric
+ * pressure (bar). Near-vacuum altitudes darken smoothly toward starry space while
+ * dense sea-level or Venusian atmospheres reach full sky opacity.
+ */
+export function computeLocalSkyOpacity(
+  localPressureBar: number,
+  isNoSurface: boolean = false
+): number {
+  if (isNoSurface) return 0.78;
+  if (!Number.isFinite(localPressureBar) || localPressureBar <= 0.0005) return 0.0;
+  const raw = 1.0 - Math.exp(-Math.pow(localPressureBar / 0.28, 0.62));
+  return Math.max(0, Math.min(1, raw));
+}
+
 /**
  * Maps atmospheric surface pressure (bar) to a fog distance multiplier.
  * Vacuum worlds (`< 0.005 bar`) return `0` (zero fog); dense atmospheres

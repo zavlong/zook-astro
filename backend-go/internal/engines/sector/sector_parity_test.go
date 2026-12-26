@@ -209,7 +209,7 @@ func TestAutoCivilizationParity(t *testing.T) {
 	// Note: empires_auto.json does not embed full stargen planet temperatures; these 4 hot/desert terrestrial
 	// homeworlds in the elevated case had T > 325 K in stargen (selecting the desert/arid phenotype pool).
 	hotDesertSystems := map[string]bool{
-		"SYS-0611-AD7":  true,
+		"SYS-0804-BEA":  true,
 		"SYS-0411-2567": true,
 		"SYS-1107-72A":  true,
 		"SYS-1311-1DAD": true,
@@ -229,10 +229,14 @@ func TestAutoCivilizationParity(t *testing.T) {
 		}
 		idx := sysIdxByID[h.ID]
 		planetSlot := 1
+		zoneSlot := 0
 		if hk, ok := homeworldKeyBySys[h.ID]; ok {
 			_, role, _ := ParsePlanetKey(hk)
 			var zi, pi int
 			_, _ = parseZonePlanetIdx(role, &zi, &pi)
+			if zi > 0 {
+				zoneSlot = zi
+			}
 			if pi > 0 {
 				planetSlot = pi
 			}
@@ -260,7 +264,9 @@ func TestAutoCivilizationParity(t *testing.T) {
 				Hydrosphere: &Hydrosphere{State: "Global Surface Liquid Ocean (100% Coverage)", Solvent: "H2O", CoveragePct: &covOcean, Biosphere: &oceanBio},
 			}
 		}
-		grid.Systems[idx].SysResult.Zones = []PlanetaryZone{{Title: "Primary", Bodies: bodies}}
+		zones := make([]PlanetaryZone, zoneSlot+1)
+		zones[zoneSlot] = PlanetaryZone{Title: "Primary", Bodies: bodies}
+		grid.Systems[idx].SysResult.Zones = zones
 	}
 
 	// Verify both spawn-rate cases produce exact IDs, names, colors, homeworlds, phenotypes, ethics, governments, and createdAt!

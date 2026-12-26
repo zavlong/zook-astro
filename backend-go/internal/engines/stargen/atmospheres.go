@@ -173,24 +173,36 @@ func synthesizeVolatilePlanetAtmo(
 	if st.teq > 325 || (!hasCont && st.teq >= 310) || (tPot >= 340 && (rH2 >= 1.5 || isUnbufferedOceanGreenhouse)) {
 		pC = avCO2
 		if hasCont && st.teq > 325 {
-			sulfateBuffered := st.teq <= 435 && h.random() < 0.36
-			if sulfateBuffered {
-				pC = clamp(avCO2*h.rand(0.04, 0.32), 0.8, 24)
-			}
-			pS = jsToFixed(h.rand(0.08, 0.65)*math.Pow(b.massEarth, 0.85)*mSc2, 3)
-			tTest := st.teq + ghDelta(pC, pN, pH, 0, 0.005, 0, pS, st.teq, st.grav)
-			tBoilH2SO4 := 610 + 18*math.Log(1+pC+pN+pS)
-			if tTest >= 275 && tTest <= tBoilH2SO4 {
-				pH2SO4 = jsToFixed(clamp(h.rand(0.008, 0.065)*(pS+0.2), 0.002, 0.18), 4)
-				st.atmoType = "Dense CO2-SO2 Sky w/ Surface H2SO4 Acid Rain"
-				if h.random() < 0.78 {
-					st.pClass = "Sulfuric Acid Marine World"
+			if st.teq <= 520 && h.random() < 0.24 {
+				pN = clamp(math.Pow(b.massEarth, 0.65)*h.rand(0.28, 1.25), 0.20, 1.55)
+				pC = clamp(h.rand(0.08, 1.10)*math.Pow(b.massEarth, 0.5), 0.05, 1.35)
+				pS = jsToFixed(h.rand(0.0, 0.012), 4)
+				st.atmoType = "Dry Warm N2-CO2 Desert Sky"
+				if b.massEarth > 2.0 {
+					st.pClass = "Arid Super-Earth"
 				} else {
-					st.pClass = "Sulfuric Acid Ocean World"
+					st.pClass = "Arid Terrestrial"
 				}
 			} else {
-				st.atmoType = "Venusian Desiccated CO2-SO2 Runaway Greenhouse"
-				st.pClass = "Venusian World"
+				sulfateBuffered := st.teq <= 435 && h.random() < 0.36
+				if sulfateBuffered {
+					pC = clamp(avCO2*h.rand(0.04, 0.32), 0.8, 24)
+				}
+				pS = jsToFixed(h.rand(0.08, 0.65)*math.Pow(b.massEarth, 0.85)*mSc2, 3)
+				tTest := st.teq + ghDelta(pC, pN, pH, 0, 0.005, 0, pS, st.teq, st.grav)
+				tBoilH2SO4 := 610 + 18*math.Log(1+pC+pN+pS)
+				if tTest >= 275 && tTest <= tBoilH2SO4 {
+					pH2SO4 = jsToFixed(clamp(h.rand(0.008, 0.065)*(pS+0.2), 0.002, 0.18), 4)
+					st.atmoType = "Dense CO2-SO2 Sky w/ Surface H2SO4 Acid Rain"
+					if h.random() < 0.78 {
+						st.pClass = "Sulfuric Acid Marine World"
+					} else {
+						st.pClass = "Sulfuric Acid Ocean World"
+					}
+				} else {
+					st.atmoType = "Venusian Desiccated CO2-SO2 Runaway Greenhouse"
+					st.pClass = "Venusian World"
+				}
 			}
 		} else {
 			pC = clamp(avCO2*h.rand(0.04, 0.16), 0.12, 5.5)
@@ -223,42 +235,50 @@ func synthesizeVolatilePlanetAtmo(
 			}
 		}
 	} else if effMuMin > 28 && effMuMin <= 64 {
-		if effMuMin <= 44 {
-			pC = avCO2
-		}
-		if st.teq >= 150 && b.iceFrac < 0.08 {
-			pS = jsToFixed(math.Pow(b.massEarth, 0.9)*st.grav*mSc2*h.rand(0.18, 3.8), 3)
+		if effMuMin <= 44 && b.iceFrac < 0.05 && st.teq >= 180 && st.teq <= 460 && h.random() < 0.28 {
+			pC = clamp(h.rand(0.22, 1.45)*math.Pow(b.massEarth, 0.45), 0.18, 1.75)
+			pN = clamp(h.rand(0.06, 0.38), 0.05, 0.42)
+			pS = jsToFixed(h.rand(0.0, 0.008), 4)
+			st.atmoType = "Moderate Dry CO2-N2 Desert Sky"
+			st.pClass = "Arid Terrestrial"
 		} else {
-			pS = jsToFixed(h.rand(0.002, 0.04)*b.massEarth, 4)
-		}
-		tTest := st.teq + ghDelta(pC, 0, 0, 0, 0, 0, pS, st.teq, st.grav)
-		if tTest >= 245 && b.iceFrac > 0 {
-			b.iceFrac = 0
-			b.rockFrac = jsToFixed(1-b.gasFrac, 4)
-		}
-		pTotHeavy := pC + pS
-		tBoilSO2 := math.Min(428, 263.15/math.Max(0.5, 1-math.Log(math.Max(0.05, pTotHeavy))/10.5))
-		pSatSO2 := 1e9
-		if tTest >= 197.7 && tTest <= 430.8 {
-			pSatSO2 = 1.013 * math.Exp(10.5*(1-263.15/tTest))
-		}
-		if tTest >= 197.7 && tTest <= tBoilSO2 && pTotHeavy >= math.Max(0.04, pSatSO2*0.5) {
-			st.atmoType = "Heavy Volcanic SO2-CO2 Equilibrium Sky"
-			if h.random() < 0.78 {
-				st.pClass = "Volcanic SO2 Marine World"
-			} else {
-				st.pClass = "Volcanic SO2 Ocean World"
+			if effMuMin <= 44 {
+				pC = avCO2
 			}
-		} else {
-			if pC+pS >= 0.05 {
-				st.atmoType = "Thin Volcanic CO2-SO2 Sky"
+			if st.teq >= 150 && b.iceFrac < 0.08 {
+				pS = jsToFixed(math.Pow(b.massEarth, 0.9)*st.grav*mSc2*h.rand(0.18, 3.8), 3)
 			} else {
-				st.atmoType = "Tenuous Heavy-Gas Exosphere"
+				pS = jsToFixed(h.rand(0.002, 0.04)*b.massEarth, 4)
 			}
-			if b.iceFrac >= 0.15 {
-				st.pClass = "Frozen World"
+			tTest := st.teq + ghDelta(pC, 0, 0, 0, 0, 0, pS, st.teq, st.grav)
+			if tTest >= 245 && b.iceFrac > 0 {
+				b.iceFrac = 0
+				b.rockFrac = jsToFixed(1-b.gasFrac, 4)
+			}
+			pTotHeavy := pC + pS
+			tBoilSO2 := math.Min(428, 263.15/math.Max(0.5, 1-math.Log(math.Max(0.05, pTotHeavy))/10.5))
+			pSatSO2 := 1e9
+			if tTest >= 197.7 && tTest <= 430.8 {
+				pSatSO2 = 1.013 * math.Exp(10.5*(1-263.15/tTest))
+			}
+			if tTest >= 197.7 && tTest <= tBoilSO2 && pTotHeavy >= math.Max(0.04, pSatSO2*0.5) {
+				st.atmoType = "Heavy Volcanic SO2-CO2 Equilibrium Sky"
+				if h.random() < 0.78 {
+					st.pClass = "Volcanic SO2 Marine World"
+				} else {
+					st.pClass = "Volcanic SO2 Ocean World"
+				}
 			} else {
-				st.pClass = "Martian World"
+				if pC+pS >= 0.05 {
+					st.atmoType = "Thin Volcanic CO2-SO2 Sky"
+				} else {
+					st.atmoType = "Tenuous Heavy-Gas Exosphere"
+				}
+				if b.iceFrac >= 0.15 {
+					st.pClass = "Frozen World"
+				} else {
+					st.pClass = "Martian World"
+				}
 			}
 		}
 	} else if tPot >= 274 && effMuMin <= 28 {
@@ -282,12 +302,19 @@ func synthesizeTemperateAtmo(
 		tAtMaxCO2 := st.teq + ghDelta(math.Min(55, math.Max(5.2, avCO2)), *pN, pH, 0, 0.001, 0, 0, st.teq, st.grav)
 		canBeLiquidCO2 := b.iceFrac < 0.005 && avCO2 >= 5.5 && tAtMinCO2 <= 301.0 && tAtMaxCO2 >= 220.0
 
-		sulfurChance := 0.11
+		sulfurChance := 0.08
 		if ctx.isGKStar {
-			sulfurChance = 0.06
+			sulfurChance = 0.04
 		}
 		isDesiccatedSulfur := b.iceFrac < 0.003 && st.teq >= 220 && h.random() < sulfurChance
 		isHighPressureCO2 := !isDesiccatedSulfur && canBeLiquidCO2 && h.random() < 0.18
+		aridChance := 0.18
+		if ctx.isGKStar && st.teq < 295 {
+			aridChance = 0.15
+		} else if st.teq >= 295 || !ctx.isGKStar {
+			aridChance = 0.22
+		}
+		isAridDesert := !isDesiccatedSulfur && !isHighPressureCO2 && b.iceFrac < 0.008 && h.random() < aridChance
 
 		if isDesiccatedSulfur {
 			*pC = clamp(avCO2*h.rand(0.05, 0.25), 0.4, 14)
@@ -325,6 +352,36 @@ func synthesizeTemperateAtmo(
 				st.pClass = "Liquid CO2 Marine World"
 			} else {
 				st.pClass = "High-Pressure Liquid CO2 Ocean World"
+			}
+		} else if isAridDesert {
+			*pN = clamp(math.Pow(b.massEarth, 0.65)*h.rand(0.32, 1.35), 0.22, 1.65)
+			*pW = h.rand(0.0004, 0.0032)
+			targetT := h.rand(276, 342)
+			*pC = solveCO2ForTargetTemp(targetT, st.teq, *pN, pH, 0.0005, *pW, 0, 0, st.grav, 0.001, math.Min(1.65, avCO2))
+			bioAridChance := 0.12
+			if ctx.isNeutronOrBH {
+				bioAridChance = 0
+			} else if ctx.isWhiteDwarf {
+				bioAridChance = 0.01
+			} else if ctx.isGKStar {
+				bioAridChance = 0.20
+			}
+			bioArid := ctx.z.Age >= 2.0 && *pC < 1.5 && h.random() < bioAridChance
+			if bioArid {
+				*pO = *pN * h.rand(0.08, 0.22)
+				*pM = 0.0001
+				desc := "Active Xerophytic & Endolithic Arid-Continent Biosphere"
+				*biosphereDesc = &desc
+				st.atmoType = "Arid N2-O2 Steppe-Desert Biosphere Sky"
+			} else {
+				*pO = 0
+				*pM = h.rand(0.0005, 0.004)
+				st.atmoType = "Dry N2-CO2 Arid Continental Sky"
+			}
+			if b.massEarth > 2.0 {
+				st.pClass = "Arid Super-Earth"
+			} else {
+				st.pClass = "Arid Terrestrial"
 			}
 		} else {
 			*pN = math.Max(*pN, clamp(math.Pow(b.massEarth, 0.65)*h.rand(0.75, 1.8), 0.65, 6.0))

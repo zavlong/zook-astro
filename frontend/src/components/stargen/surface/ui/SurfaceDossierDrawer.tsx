@@ -196,7 +196,19 @@ export const SurfaceDossierDrawer: React.FC<SurfaceDossierDrawerProps> = ({
                   <TelemetryStat
                     size="sm"
                     label="Cloud Deck"
-                    value={Math.round((surfaceModel?.cloudOpacity ?? 0) * 100)}
+                    value={
+                      surfaceModel?.isGasGiant || currentTelemetry.cloudDensity === undefined
+                        ? Math.round((surfaceModel?.cloudOpacity ?? 0) * 100)
+                        : Math.round(
+                            Math.min(
+                              1,
+                              Math.max(
+                                0,
+                                currentTelemetry.cloudDensity * (surfaceModel?.cloudOpacity ?? 0) * 1.65
+                              )
+                            ) * 100
+                          )
+                    }
                     unit="%"
                   />
                 </div>

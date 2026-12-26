@@ -17,6 +17,8 @@ import {
   compressSurfaceRadiusM,
   computeAnchorMetricMod,
   computeAtmoFogDistanceScale,
+  computeLocalPressureBar,
+  computeLocalSkyOpacity,
   computePlanetCameraState,
   computePlanetCellOrigin,
   computeSunDirLocal,
@@ -433,5 +435,30 @@ describe('Stage 5 floating-origin tangent frame & terrain patch mesh', () => {
     expect(len(b1.north)).toBeCloseTo(1, 6);
     expect(dot(b1.up, b1.east)).toBeCloseTo(0, 6);
     expect(dot(b1.up, b1.north)).toBeCloseTo(0, 6);
+  });
+
+  it('computes barometric local pressure and couples fog visibility to altitude', () => {
+    expect(computeLocalPressureBar(1.0, 0, 1.0, true)).toBeCloseTo(1.0, 6);
+    expect(computeLocalPressureBar(1.0, 8400, 1.0, true)).toBeCloseTo(1 / Math.E, 5);
+    expect(computeLocalPressureBar(0, 2000, 1.0, false)).toBe(0);
+
+    // Dry basin (-4 km) increases local pressure; liquid ocean clamps at sea level (0 m)
+    expect(computeLocalPressureBar(1.0, -4000, 1.0, false)).toBeGreaterThan(1.4);
+    expect(computeLocalPressureBar(1.0, -4000, 1.0, true)).toBeCloseTo(1.0, 6);
+
+    // Higher peak (10 km, ~0.30 bar) yields noticeably longer fog visibility than sea level (1.0 bar)
+    const seaBounds = computeTerrainReliefBounds(10500, DEFAULT_PATCH_OUTER_SPAN_M, computeLocalPressureBar(1.0, 0, 1.0, true));
+    const peakBounds = computeTerrainReliefBounds(10500, DEFAULT_PATCH_OUTER_SPAN_M, computeLocalPressureBar(1.0, 10000, 1.0, true));
+    expect(peakBounds.fogMaxDistFpM).toBeGreaterThan(seaBounds.fogMaxDistFpM * 1.2);
+
+    // Local-pressure sky opacity darkens monotonically with altitude toward starry space
+    expect(computeLocalSkyOpacity(0, false)).toBe(0);
+    expect(computeLocalSkyOpacity(1.0, false)).toBeGreaterThan(0.85);
+    expect(computeLocalSkyOpacity(computeLocalPressureBar(1.0, 10000, 1.0, true), false)).toBeLessThan(0.70);
+    expect(computeLocalSkyOpacity(computeLocalPressureBar(1.0, 28000, 1.0, true), false)).toBeLessThan(0.30);
+    expect(computeLocalSkyOpacity(0.01, false)).toBeLessThan(computeLocalSkyOpacity(0.1, false));
+    expect(computeLocalSkyOpacity(0.1, false)).toBeLessThan(computeLocalSkyOpacity(0.3, false));
+    expect(computeLocalSkyOpacity(0.3, false)).toBeLessThan(computeLocalSkyOpacity(1.0, false));
+    expect(computeLocalSkyOpacity(1.0, false)).toBeLessThan(computeLocalSkyOpacity(10.0, false));
   });
 });

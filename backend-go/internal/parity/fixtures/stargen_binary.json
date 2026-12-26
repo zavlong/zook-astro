@@ -9,19 +9,19 @@
         "sysMass": 1.85,
         "age": 4.6,
         "feh": 0.05,
+        "forcedMult": "2",
         "id": "PARITY-BIN-ALPHA",
-        "name": "Alpha Centauri Analog",
-        "forcedMult": "2"
+        "name": "Alpha Centauri Analog"
       },
       "output": {
-        "roll": 111,
+        "roll": 9,
         "step1": {
           "sysMass": 1.85,
           "age": 4.6,
           "feh": 0.05,
+          "forcedMult": "2",
           "id": "PARITY-BIN-ALPHA",
-          "name": "Alpha Centauri Analog",
-          "forcedMult": "2"
+          "name": "Alpha Centauri Analog"
         },
         "hierarchy": {
           "archName": "Binary — Mixed (Truncated S + P)",
@@ -31,7 +31,7 @@
               "category": "Main Sequence",
               "mass": 1.265,
               "lum": 2.221,
-              "lumNum": 2.2212139198683536,
+              "lumNum": 2.221213919868353,
               "radius": 1.228,
               "Teff": 6365,
               "logg": 4.36,
@@ -68,7 +68,7 @@
             {
               "title": "Star A (F7V)",
               "mass": 1.265,
-              "lum": 2.2212139198683536,
+              "lum": 2.221213919868353,
               "age": 4.6,
               "feh": 0.05,
               "a_in": 0.082,
@@ -105,7 +105,7 @@
           {
             "title": "Star A (F7V)",
             "mass": 1.265,
-            "lum": 2.2212139198683536,
+            "lum": 2.221213919868353,
             "a_in": 0.082,
             "a_out": 10.1,
             "a_snow": 4.024,
@@ -182,12 +182,12 @@
                     "pressureBar": 0.0026,
                     "atmosphereType": "Thin SO2 Atmosphere",
                     "gases": {
-                      "SO2": 0.88,
+                      "Na_K": 0.05,
                       "SO": 0.07,
-                      "Na_K": 0.05
+                      "SO2": 0.88
                     },
                     "hydrosphere": {
-                      "state": "Surface Silicate Lava Seas & Volcanic Crust (8% Coverage)",
+                      "state": "Surface Silicate Lava Seas \u0026 Volcanic Crust (8% Coverage)",
                       "solvent": "Silicate Magma",
                       "coveragePct": 8,
                       "biosphere": null,
@@ -282,9 +282,9 @@
                 "planetClass": "Gas Dwarf",
                 "atmosphereType": "Primary Neptunian Envelope",
                 "gases": {
+                  "CH4_NH3_H2O": 0.043,
                   "H2": 0.727,
-                  "He": 0.23,
-                  "CH4_NH3_H2O": 0.043
+                  "He": 0.23
                 },
                 "hydrosphere": null,
                 "rings": null,
@@ -533,12 +533,12 @@
                     "pressureBar": 0.0028,
                     "atmosphereType": "Thin SO2 Atmosphere",
                     "gases": {
-                      "SO2": 0.88,
+                      "Na_K": 0.05,
                       "SO": 0.07,
-                      "Na_K": 0.05
+                      "SO2": 0.88
                     },
                     "hydrosphere": {
-                      "state": "Surface Silicate Lava Seas & Volcanic Crust (8% Coverage)",
+                      "state": "Surface Silicate Lava Seas \u0026 Volcanic Crust (8% Coverage)",
                       "solvent": "Silicate Magma",
                       "coveragePct": 8,
                       "biosphere": null,
@@ -693,9 +693,9 @@
                 "atmosphereType": "Supercritical H2-CO2 Atmosphere",
                 "gases": {
                   "CO2": 0.4142,
-                  "N2": 0.1182,
                   "H2": 0.4245,
-                  "H2O": 0.0431
+                  "H2O": 0.0431,
+                  "N2": 0.1182
                 },
                 "hydrosphere": {
                   "state": "Global Surface Liquid H2O Ocean (15122 bar floor) over Ice VI/VII (100% Coverage)",
@@ -765,9 +765,9 @@
                 "planetClass": "Ice Giant",
                 "atmosphereType": "Primary Neptunian Envelope",
                 "gases": {
+                  "CH4_NH3_H2O": 0.043,
                   "H2": 0.727,
-                  "He": 0.23,
-                  "CH4_NH3_H2O": 0.043
+                  "He": 0.23
                 },
                 "hydrosphere": null,
                 "rings": null,
@@ -830,19 +830,19 @@
         "sysMass": 0.42,
         "age": 8.2,
         "feh": -0.35,
+        "forcedMult": "2",
         "id": "PARITY-BIN-RED",
-        "name": "Luyten Binary",
-        "forcedMult": "2"
+        "name": "Luyten Binary"
       },
       "output": {
-        "roll": 112,
+        "roll": 10,
         "step1": {
           "sysMass": 0.42,
           "age": 8.2,
           "feh": -0.35,
+          "forcedMult": "2",
           "id": "PARITY-BIN-RED",
-          "name": "Luyten Binary",
-          "forcedMult": "2"
+          "name": "Luyten Binary"
         },
         "hierarchy": {
           "archName": "Binary — Mixed (Truncated S + P)",
@@ -934,8 +934,8 @@
             "probs": {
               "A": 0.7607541313475026,
               "B": 2.1886589166199209e-7,
-              "C": 0.01810830794499537,
-              "D": 0.2211373418416104
+              "C": 0.018108307944995357,
+              "D": 0.22113734184161044
             },
             "diskMassEarth": 114,
             "bodies": [
@@ -1381,19 +1381,19 @@
         "sysMass": 14.5,
         "age": 0.015,
         "feh": 0.2,
+        "forcedMult": "2",
         "id": "PARITY-BIN-OB",
-        "name": "Carina OB Binary",
-        "forcedMult": "2"
+        "name": "Carina OB Binary"
       },
       "output": {
-        "roll": 113,
+        "roll": 11,
         "step1": {
           "sysMass": 14.5,
           "age": 0.015,
           "feh": 0.2,
+          "forcedMult": "2",
           "id": "PARITY-BIN-OB",
-          "name": "Carina OB Binary",
-          "forcedMult": "2"
+          "name": "Carina OB Binary"
         },
         "hierarchy": {
           "archName": "Binary — Mixed (Truncated S + P)",
@@ -1403,7 +1403,7 @@
               "category": "Main Sequence",
               "mass": 9.636,
               "lum": 3223.517,
-              "lumNum": 3223.5172089222547,
+              "lumNum": 3223.517208922254,
               "radius": 3.876,
               "Teff": 22115,
               "logg": 4.25,
@@ -1440,7 +1440,7 @@
             {
               "title": "Circumbinary AB",
               "mass": 14.5,
-              "lum": 3514.347844696114,
+              "lum": 3514.3478446961135,
               "age": 0.015,
               "feh": 0.2,
               "a_in": 34.6059,
@@ -1460,7 +1460,7 @@
           {
             "title": "Circumbinary AB",
             "mass": 14.5,
-            "lum": 3514.347844696114,
+            "lum": 3514.3478446961135,
             "a_in": 34.6059,
             "a_out": 217.63,
             "a_snow": 160.061,
@@ -1504,19 +1504,19 @@
         "sysMass": 3.2,
         "age": 2.9,
         "feh": -0.1,
+        "forcedMult": "2",
         "id": "PARITY-BIN-WD",
-        "name": "Sirius Analog Binary",
-        "forcedMult": "2"
+        "name": "Sirius Analog Binary"
       },
       "output": {
-        "roll": 114,
+        "roll": 12,
         "step1": {
           "sysMass": 3.2,
           "age": 2.9,
           "feh": -0.1,
+          "forcedMult": "2",
           "id": "PARITY-BIN-WD",
-          "name": "Sirius Analog Binary",
-          "forcedMult": "2"
+          "name": "Sirius Analog Binary"
         },
         "hierarchy": {
           "archName": "Binary — Mixed (Truncated S + P)",
@@ -1539,7 +1539,7 @@
               "category": "Main Sequence",
               "mass": 0.98,
               "lum": 0.74,
-              "lumNum": 0.7402817412695005,
+              "lumNum": 0.7402817412695007,
               "radius": 0.909,
               "Teff": 5622,
               "logg": 4.51,
@@ -1580,7 +1580,7 @@
             {
               "title": "Star B (G4V)",
               "mass": 0.98,
-              "lum": 0.7402817412695005,
+              "lum": 0.7402817412695007,
               "age": 2.9,
               "feh": -0.1,
               "a_in": 0.0473,
@@ -1653,9 +1653,9 @@
                 "planetClass": "Class III Gas Giant",
                 "atmosphereType": "Primary Neptunian Envelope",
                 "gases": {
+                  "CH4_NH3_H2O": 0.007,
                   "H2": 0.755,
-                  "He": 0.238,
-                  "CH4_NH3_H2O": 0.007
+                  "He": 0.238
                 },
                 "hydrosphere": null,
                 "rings": null,
@@ -1692,12 +1692,12 @@
                     "pressureBar": 0.0022,
                     "atmosphereType": "Thin SO2 Atmosphere",
                     "gases": {
-                      "SO2": 0.88,
+                      "Na_K": 0.05,
                       "SO": 0.07,
-                      "Na_K": 0.05
+                      "SO2": 0.88
                     },
                     "hydrosphere": {
-                      "state": "Surface Silicate Lava Seas & Volcanic Crust (8% Coverage)",
+                      "state": "Surface Silicate Lava Seas \u0026 Volcanic Crust (8% Coverage)",
                       "solvent": "Silicate Magma",
                       "coveragePct": 8,
                       "biosphere": null,
@@ -1756,12 +1756,12 @@
                     "pressureBar": 0.0002,
                     "atmosphereType": "Thin SO2 Atmosphere",
                     "gases": {
-                      "SO2": 0.88,
+                      "Na_K": 0.05,
                       "SO": 0.07,
-                      "Na_K": 0.05
+                      "SO2": 0.88
                     },
                     "hydrosphere": {
-                      "state": "Surface Silicate Lava Seas & Volcanic Crust (8% Coverage)",
+                      "state": "Surface Silicate Lava Seas \u0026 Volcanic Crust (8% Coverage)",
                       "solvent": "Silicate Magma",
                       "coveragePct": 8,
                       "biosphere": null,
@@ -1820,12 +1820,12 @@
                     "pressureBar": 3.793,
                     "atmosphereType": "Moderate N2 Atmosphere",
                     "gases": {
+                      "CH4": 0.035,
                       "N2": 0.922,
-                      "NH3": 0.043,
-                      "CH4": 0.035
+                      "NH3": 0.043
                     },
                     "hydrosphere": {
-                      "state": "Saturated Liquid NH3-H2O Seas & Continent-Sized Precipitated H2O Icebergs over Ice VI (41% Liquid Coverage)",
+                      "state": "Saturated Liquid NH3-H2O Seas \u0026 Continent-Sized Precipitated H2O Icebergs over Ice VI (41% Liquid Coverage)",
                       "solvent": "NH3-H2O",
                       "coveragePct": 41,
                       "biosphere": null,
@@ -1884,12 +1884,12 @@
                     "pressureBar": 2.758,
                     "atmosphereType": "Moderate N2 Atmosphere",
                     "gases": {
+                      "CH4": 0.021,
                       "N2": 0.91,
-                      "NH3": 0.069,
-                      "CH4": 0.021
+                      "NH3": 0.069
                     },
                     "hydrosphere": {
-                      "state": "Saturated Liquid NH3-H2O Seas & Continent-Sized Precipitated H2O Icebergs over Ice VI (40% Liquid Coverage)",
+                      "state": "Saturated Liquid NH3-H2O Seas \u0026 Continent-Sized Precipitated H2O Icebergs over Ice VI (40% Liquid Coverage)",
                       "solvent": "NH3-H2O",
                       "coveragePct": 40,
                       "biosphere": "Active Unicellular Exomoon Ammoniated Cryo-Microbial Biosphere",
@@ -1948,12 +1948,12 @@
                     "pressureBar": 4.918,
                     "atmosphereType": "Moderate N2 Atmosphere",
                     "gases": {
+                      "CH4": 0.029,
                       "N2": 0.915,
-                      "NH3": 0.056,
-                      "CH4": 0.029
+                      "NH3": 0.056
                     },
                     "hydrosphere": {
-                      "state": "Saturated Liquid NH3-H2O Seas & Continent-Sized Precipitated H2O Icebergs over Ice VI (50% Liquid Coverage)",
+                      "state": "Saturated Liquid NH3-H2O Seas \u0026 Continent-Sized Precipitated H2O Icebergs over Ice VI (50% Liquid Coverage)",
                       "solvent": "NH3-H2O",
                       "coveragePct": 50,
                       "biosphere": "Active Unicellular Exomoon Ammoniated Cryo-Microbial Biosphere",
@@ -2088,9 +2088,9 @@
                 "planetClass": "Class III Gas Giant",
                 "atmosphereType": "Primary Neptunian Envelope",
                 "gases": {
+                  "CH4_NH3_H2O": 0.007,
                   "H2": 0.755,
-                  "He": 0.238,
-                  "CH4_NH3_H2O": 0.007
+                  "He": 0.238
                 },
                 "hydrosphere": null,
                 "rings": null,
@@ -2127,12 +2127,12 @@
                     "pressureBar": 0.001,
                     "atmosphereType": "Thin SO2 Atmosphere",
                     "gases": {
-                      "SO2": 0.88,
+                      "Na_K": 0.05,
                       "SO": 0.07,
-                      "Na_K": 0.05
+                      "SO2": 0.88
                     },
                     "hydrosphere": {
-                      "state": "Surface Silicate Lava Seas & Volcanic Crust (8% Coverage)",
+                      "state": "Surface Silicate Lava Seas \u0026 Volcanic Crust (8% Coverage)",
                       "solvent": "Silicate Magma",
                       "coveragePct": 8,
                       "biosphere": null,
@@ -2191,12 +2191,12 @@
                     "pressureBar": 0.0019,
                     "atmosphereType": "Thin SO2 Atmosphere",
                     "gases": {
-                      "SO2": 0.88,
+                      "Na_K": 0.05,
                       "SO": 0.07,
-                      "Na_K": 0.05
+                      "SO2": 0.88
                     },
                     "hydrosphere": {
-                      "state": "Surface Silicate Lava Seas & Volcanic Crust (8% Coverage)",
+                      "state": "Surface Silicate Lava Seas \u0026 Volcanic Crust (8% Coverage)",
                       "solvent": "Silicate Magma",
                       "coveragePct": 8,
                       "biosphere": null,
@@ -2255,19 +2255,19 @@
                     "pressureBar": 6.927,
                     "atmosphereType": "Thick N2 Atmosphere",
                     "gases": {
-                      "N2": 0.938,
-                      "CH4": 0.062
+                      "CH4": 0.062,
+                      "N2": 0.938
                     },
                     "hydrosphere": {
-                      "state": "Surface CH4/C2H6 Hydrocarbon Seas & Cryo-Bedrock (20% Coverage) + Subsurface H2O-NH3 Ocean",
+                      "state": "Surface CH4/C2H6 Hydrocarbon Seas \u0026 Cryo-Bedrock (20% Coverage) + Subsurface H2O-NH3 Ocean",
                       "solvent": "CH4-C2H6",
                       "coveragePct": 20,
                       "biosphere": null,
-                      "crustKm": 45,
                       "liqKm": 273,
                       "scKm": 0,
                       "iceKm": 227,
-                      "siKm": 0
+                      "siKm": 0,
+                      "crustKm": 45
                     },
                     "retrograde": false,
                     "rotationHours": 188.5,
@@ -2377,7 +2377,7 @@
           {
             "title": "Star B (G4V)",
             "mass": 0.98,
-            "lum": 0.7402817412695005,
+            "lum": 0.7402817412695007,
             "a_in": 0.0473,
             "a_out": 0.12,
             "a_snow": 2.323,
@@ -2419,13 +2419,13 @@
                 "planetClass": "Molten World",
                 "atmosphereType": "Thin SO2-Na_K Atmosphere",
                 "gases": {
-                  "SO2": 0.56,
                   "Na_K": 0.24,
-                  "SiO": 0.12,
-                  "O2": 0.08
+                  "O2": 0.08,
+                  "SO2": 0.56,
+                  "SiO": 0.12
                 },
                 "hydrosphere": {
-                  "state": "Surface Liquid Silicate Lava Seas & Volcanic Continents (34% Liquid Coverage)",
+                  "state": "Surface Liquid Silicate Lava Seas \u0026 Volcanic Continents (34% Liquid Coverage)",
                   "solvent": "Silicate Magma",
                   "coveragePct": 34,
                   "biosphere": null,
@@ -2494,19 +2494,19 @@
         "sysMass": 1.35,
         "age": 11.4,
         "feh": -1.3,
+        "forcedMult": "2",
         "id": "PARITY-BIN-HALO",
-        "name": "Halo Binary",
-        "forcedMult": "2"
+        "name": "Halo Binary"
       },
       "output": {
-        "roll": 115,
+        "roll": 13,
         "step1": {
           "sysMass": 1.35,
           "age": 11.4,
           "feh": -1.3,
+          "forcedMult": "2",
           "id": "PARITY-BIN-HALO",
-          "name": "Halo Binary",
-          "forcedMult": "2"
+          "name": "Halo Binary"
         },
         "hierarchy": {
           "archName": "Binary — S-Type (Wide)",
@@ -2516,7 +2516,7 @@
               "category": "White Dwarf (Init 0.97 M☉)",
               "mass": 0.567,
               "lum": "5.62e-2",
-              "lumNum": 0.05621605649734354,
+              "lumNum": 0.056216056497343535,
               "radius": 0.0122,
               "Teff": 25442,
               "logg": 8.02,
@@ -2529,7 +2529,7 @@
               "category": "Main Sequence",
               "mass": 0.385,
               "lum": 0.038,
-              "lumNum": 0.0380555440541094,
+              "lumNum": 0.03805554405410941,
               "radius": 0.405,
               "Teff": 4009,
               "logg": 4.81,
@@ -2553,7 +2553,7 @@
             {
               "title": "Star A (DA2)",
               "mass": 0.567,
-              "lum": 0.05621605649734354,
+              "lum": 0.056216056497343535,
               "age": 11.4,
               "feh": -1.3,
               "a_in": 0.015,
@@ -2570,7 +2570,7 @@
             {
               "title": "Star B (K8VI)",
               "mass": 0.385,
-              "lum": 0.0380555440541094,
+              "lum": 0.03805554405410941,
               "age": 11.4,
               "feh": -1.3,
               "a_in": 0.015,
@@ -2590,7 +2590,7 @@
           {
             "title": "Star A (DA2)",
             "mass": 0.567,
-            "lum": 0.05621605649734354,
+            "lum": 0.056216056497343535,
             "a_in": 0.015,
             "a_out": 62.21,
             "a_snow": 0.64,
@@ -2599,7 +2599,7 @@
               "A": 0.6554249187294893,
               "B": 1.4726161685382342e-14,
               "C": 0.000013117503218025926,
-              "D": 0.344561963767278
+              "D": 0.34456196376727805
             },
             "diskMassEarth": 4234,
             "bodies": [
@@ -2625,15 +2625,15 @@
           {
             "title": "Star B (K8VI)",
             "mass": 0.385,
-            "lum": 0.0380555440541094,
+            "lum": 0.03805554405410941,
             "a_in": 0.015,
             "a_out": 29.58,
             "a_snow": 0.527,
             "archetype": "D",
             "probs": {
               "A": 0.6146082987946107,
-              "B": 7.889729000168172e-21,
-              "C": 1.5926667794264797e-8,
+              "B": 7.88972900016806e-21,
+              "C": 1.592666779426474e-8,
               "D": 0.38539168527872164
             },
             "diskMassEarth": 2078,

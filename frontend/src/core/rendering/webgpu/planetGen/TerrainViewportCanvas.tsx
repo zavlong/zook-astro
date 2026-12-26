@@ -64,6 +64,8 @@ import {
   buildLookAtMatrix,
   buildReverseZInfinitePerspectiveMatrix,
   compressSurfaceRadiusM,
+  computeLocalPressureBar,
+  computeLocalSkyOpacity,
   computePlanetCameraState,
   computePlanetCellOrigin,
   computeSunDirLocal,
@@ -498,6 +500,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       depthH: number;
       skyStaging: ArrayBuffer;
       skyF32: Float32Array;
+      skyU32: Uint32Array;
       bakeStaging: ArrayBuffer;
       bakeF32: Float32Array;
       bakeU32: Uint32Array;
@@ -643,7 +646,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         canvasCtx.configure({ device: ctx.device, format: ctx.format, alphaMode: 'opaque' });
 
         const skyBuf = ctx.device.createBuffer({
-          size: 272,
+          size: 352,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const bakeBuf = ctx.device.createBuffer({
@@ -759,7 +762,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             { binding: 3, resource: { buffer: ringMetaBuf } },
           ],
         });
-        const skyStaging = new ArrayBuffer(272);
+        const skyStaging = new ArrayBuffer(352);
         const bakeStaging = new ArrayBuffer(176);
         const ringMetaStaging = new ArrayBuffer(CLIPMAP_RING_META_BYTE_LENGTH);
         const terrainStaging = new ArrayBuffer(432);
@@ -795,6 +798,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           depthH: 0,
           skyStaging,
           skyF32: new Float32Array(skyStaging),
+          skyU32: new Uint32Array(skyStaging),
           bakeStaging,
           bakeF32: new Float32Array(bakeStaging),
           bakeU32: new Uint32Array(bakeStaging),
@@ -1041,11 +1045,6 @@ export const TerrainViewportCanvas = React.forwardRef<
 
         // Authoritative f64 planet-centered camera & CPU-side f32(tileOrigin_f64 - camPos_f64)
         const maxElevM = p.params.maxElevationMeters ?? DEFAULT_MAX_ELEVATION_METERS;
-        const reliefBounds = computeTerrainReliefBounds(
-          maxElevM,
-          DEFAULT_PATCH_OUTER_SPAN_M,
-          p.pressureBar
-        );
         const camState = computePlanetCameraState(
           s.frame,
           p.resolvedRadiusM,
@@ -1058,6 +1057,20 @@ export const TerrainViewportCanvas = React.forwardRef<
           s.fpPitch,
           effectiveEyeM,
           maxElevM
+        );
+        // Barometric local pressure: camera height in First-Person, inspected site ground height in Overview
+        const localRefAltM = p.cameraMode === 'first-person' ? camState.camHeightM : s.groundHeightM;
+        const localPressureBar = computeLocalPressureBar(
+          p.pressureBar,
+          localRefAltM,
+          p.params.gravity,
+          p.palette.hasLiquid
+        );
+        const localSkyOpacity = computeLocalSkyOpacity(localPressureBar, p.palette.isNoSurface);
+        const reliefBounds = computeTerrainReliefBounds(
+          maxElevM,
+          DEFAULT_PATCH_OUTER_SPAN_M,
+          localPressureBar
         );
         buildLookAtMatrix([0, 0, 0], camState.lookDirLocal, camState.upLocal, g.viewMat);
 
@@ -1080,15 +1093,18 @@ export const TerrainViewportCanvas = React.forwardRef<
         const sunLocal = computeSunDirLocal(p.timeOfDayDeg);
         const cellOrigin = computePlanetCellOrigin(s.frame.anchorDir, p.resolvedRadiusM);
 
-        // Pack Sky Dome Uniforms (272 bytes)
+        // Pack PlanetParams once per frame for both SkyDome (cloud field) and Terrain Patch
+        packPlanetParams(p.params, g.paramsStaging);
+
+        // Pack Sky Dome Uniforms (352 bytes)
         const sf = g.skyF32;
         sf.set(g.invVpMat, 0);
         sf[16] = sunLocal[0]; sf[17] = sunLocal[1]; sf[18] = sunLocal[2]; sf[19] = s.timeSec;
-        writeHex4(sf, 20, p.palette.atmoHex, p.palette.atmosphereOpacity);
+        writeHex4(sf, 20, p.palette.atmoHex, localSkyOpacity);
         const sunAngRad = clamp(((p.starAngularDiameterDeg || 0.6) * Math.PI) / 360, 0.015, 0.085);
         writeHex4(sf, 24, p.palette.starColorHex, sunAngRad);
         writeHex4(sf, 28, p.palette.cloudHex, p.palette.isNoSurface ? 0.85 : p.cloudCoverage);
-        writeHex4(sf, 32, p.skyZenithHex, p.pressureBar);
+        writeHex4(sf, 32, p.skyZenithHex, localPressureBar);
         writeHex4(sf, 36, p.skyHorizonHex, p.params.eqTemp);
         sf[40] = s.frame.anchorDir[0]; sf[41] = s.frame.anchorDir[1]; sf[42] = s.frame.anchorDir[2]; sf[43] = p.params.planetSeed & 0xffff;
         const cloudOrigEKm = (((s.frame.worldOriginEastM + s.frame.camOffsetEastM) * 0.001) % 512 + 512) % 512;
@@ -1107,6 +1123,11 @@ export const TerrainViewportCanvas = React.forwardRef<
         }
         const underwaterDepthM = hasOceanSurface && camState.camHeightM < 0 ? -camState.camHeightM : 0;
         writeHex4(sf, 64, p.palette.oceanDeepHex, underwaterDepthM);
+        sf[68] = p.resolvedRadiusM * 0.001;
+        sf[69] = p.palette.isNoSurface ? 1 : 0;
+        sf[70] = 0;
+        sf[71] = 0;
+        g.skyU32.set(g.paramsStaging.u32, 72); // bytes 288..351
         g.ctx.device.queue.writeBuffer(g.skyBuf, 0, g.skyStaging);
 
         // Pack Terrain Patch Uniforms (432 bytes)
@@ -1114,12 +1135,11 @@ export const TerrainViewportCanvas = React.forwardRef<
         const tu = g.terrainU32;
         const ti = g.terrainI32;
         tf.set(g.vpMat, 0);
-        packPlanetParams(p.params, g.paramsStaging);
         tu.set(g.paramsStaging.u32, 16); // bytes 64..127
         tf[32] = s.frame.anchorDir[0]; tf[33] = s.frame.anchorDir[1]; tf[34] = s.frame.anchorDir[2]; tf[35] = p.resolvedRadiusM;
-        tf[36] = s.frame.east[0]; tf[37] = s.frame.east[1]; tf[38] = s.frame.east[2]; tf[39] = 0;
+        tf[36] = s.frame.east[0]; tf[37] = s.frame.east[1]; tf[38] = s.frame.east[2]; tf[39] = localRefAltM;
         tf[40] = s.frame.north[0]; tf[41] = s.frame.north[1]; tf[42] = s.frame.north[2]; tf[43] = 0;
-        tf[44] = camState.camHeightM; tf[45] = p.palette.atmosphereOpacity; tf[46] = p.pressureBar; tf[47] = s.timeSec;
+        tf[44] = camState.camHeightM; tf[45] = localSkyOpacity; tf[46] = localPressureBar; tf[47] = s.timeSec;
         tf[48] = sunLocal[0]; tf[49] = sunLocal[1]; tf[50] = sunLocal[2]; tf[51] = p.palette.freezingPointK;
         tf[52] = p.palette.hasBiosphere ? 1.0 : 0.0;
         tf[53] = p.palette.hasLiquid ? 1.0 : 0.0;

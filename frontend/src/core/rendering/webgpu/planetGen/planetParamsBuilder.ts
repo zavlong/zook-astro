@@ -272,7 +272,7 @@ export function buildPlanetParamsForBody(
       ? 0.0
       : info.isGlobalOcean
         ? 1.25
-        : clamp(0.22 + info.coverageFrac * 0.6, 0.22, 0.82);
+        : clamp(0.24 + info.coverageFrac * 0.52, 0.24, 0.76);
 
   const effObliqDeg = foldEffectiveObliquityDeg(info.activeBody.axialTiltDeg);
   const obliquity = (effObliqDeg * Math.PI) / 180;

@@ -280,9 +280,10 @@ func finalizePlanetHydrosphere(
 				LiqKm: lKm, IceKm: rem - siK2, SiKm: siK2,
 			}
 		}
-	} else if strings.Contains(st.pClass, "Temperate Terrestrial") ||
-		strings.Contains(st.pClass, "Temperate Super-Earth") ||
-		(b.iceFrac < 0.015 && *st.pBar > 0.35 && st.tsurf >= 245 && st.tsurf < 647.1 && pW > 0) {
+	} else if !strings.Contains(st.pClass, "Arid") &&
+		(strings.Contains(st.pClass, "Temperate Terrestrial") ||
+			strings.Contains(st.pClass, "Temperate Super-Earth") ||
+			(b.iceFrac < 0.015 && *st.pBar > 0.35 && st.tsurf >= 245 && st.tsurf < 647.1 && pW >= 0.008)) {
 		covPct := h.randInt(22, 74)
 		marineDepthKm := clampInt(jsRoundInt(st.rE*6371*math.Max(0.00055, b.iceFrac*0.45)), 2, 14)
 		isColdBrine := st.tsurf < 278

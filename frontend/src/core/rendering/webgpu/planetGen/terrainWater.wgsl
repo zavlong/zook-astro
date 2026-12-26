@@ -171,8 +171,13 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   );
 
   let isUnderwater = u.flags.y > 0.5 && u.planet.seaLevel > 0.001 && u.cameraMeta.x < 0.0;
-  let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);
-  let fogSigma = 2.6 / max(u.extra.x, 1200.0);
+  let scaleHM = 8400.0 / max(0.2, u.planet.gravity);
+  let refAltM = max(0.0, min(u.east.w, 22000.0));
+  let dH = -refAltM / scaleHM;
+  let baroRatio = select(1.0 - 0.5 * dH, (1.0 - exp(-dH)) / dH, abs(dH) > 0.02);
+  let localFogP = clamp(pressureBar * clamp(baroRatio, 0.08, 4.5), 0.0, 200.0);
+  let fogDensity = smoothstep(0.005, 0.12, localFogP) * clamp(atmo * 0.92 + clamp(log2(1.0 + localFogP) * 0.22, 0.0, 0.55), 0.0, 0.98);
+  let fogSigma = (2.6 / max(u.extra.x, 1200.0)) * clamp(baroRatio, 0.18, 3.2);
   let fogBlend = clamp((1.0 - exp(-dist * fogSigma)) * fogDensity, 0.0, 0.96);
   let edgeFade = smoothstep(max(78000.0, u.extra.x * 1.05), max(128000.0, u.extra.x * 1.48), dist);
   let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);

@@ -225,7 +225,7 @@ fn evalMidLevelElevation3D(
     let convFoothill = quinticStep(0.02, 0.36, plate.y) * (1.0 - 0.45 * convCore);
     let divShoulder = quinticStep(0.06, 0.46, plate.z) * (1.0 - quinticStep(0.46, 0.88, plate.z));
     let divRift = quinticStep(0.36, 0.90, plate.z);
-    let rangeLift = convCore * (0.085 + 0.185 * midRidges * (0.45 + 0.55 * foldPeak)) * rK;
+    let rangeLift = convCore * (0.105 + 0.22 * midRidges * (0.45 + 0.55 * foldPeak)) * (0.65 + 0.55 * rK);
     let convValley = -convCore * (0.018 * foldTrough + 0.016 * valleyCarve) * rK;
     let hillLift = (0.014 + 0.026 * hillRegion + 0.034 * convFoothill + 0.024 * divShoulder) * hillSwell * (0.65 + 0.45 * rK)
       + convFoothill * (0.018 * midRidges - 0.007 * valleyCarve) * rK;
@@ -456,22 +456,26 @@ fn samplePlanetWithPlate(dir: vec3<f32>, plateIn: vec3<f32>, p: PlanetParams) ->
     let macroCont = fbm3D(d * cScale, p.planetSeed, 5);
     let mesoHills = fbm3D(d * cScale * 2.4, p.planetSeed + 73u, 4);
     let ridges = ridgedFbm3D(d * cScale * 1.9, p.planetSeed + 499u, 4);
+    let macroC = clamp((macroCont - 0.5) * 1.92 + 0.5, 0.0, 1.0);
+    let mesoC = clamp((mesoHills - 0.5) * 1.80 + 0.5, 0.0, 1.0);
+    let ridgeGain = 0.55 + 0.65 * max(0.25, p.ridgeStrength);
     var baseElev: f32 = 0.5;
 
     if (p.tectonicMode == 0u) {
       plate = plateIn;
       midRelief = evalMidLevelElevation3D(d, cScale, p.planetSeed, plate, p.ridgeStrength, p.tectonicMode);
-      let buoyancy = plate.x * 0.14;
-      baseElev = macroCont * 0.62 + mesoHills * 0.16 + ridges * 0.08 * p.ridgeStrength + buoyancy;
+      let buoyancy = plate.x * 0.21;
+      let ridgeLift = (ridges - 0.38) * 0.24 * ridgeGain;
+      baseElev = macroC * 0.68 + mesoC * 0.20 + 0.06 + buoyancy + ridgeLift;
     } else if (p.tectonicMode == 3u) {
       // Tidal volcanic world with prominent calderas & lava plains
       let shield = ridgedFbm3D(d * cScale * 2.7, p.planetSeed + 773u, 4);
       midRelief = evalMidLevelElevation3D(d, cScale, p.planetSeed, plate, p.ridgeStrength, p.tectonicMode);
-      baseElev = macroCont * 0.42 + mesoHills * 0.22 + (ridges * 0.45 + shield * 0.55) * p.ridgeStrength * 0.48;
+      baseElev = macroC * 0.50 + mesoC * 0.24 + 0.13 + ((ridges * 0.45 + shield * 0.55) - 0.32) * 0.42 * ridgeGain;
     } else {
       // Stagnant-lid terrestrial world
       midRelief = evalMidLevelElevation3D(d, cScale, p.planetSeed, plate, p.ridgeStrength, p.tectonicMode);
-      baseElev = macroCont * 0.64 + mesoHills * 0.24 + ridges * 0.12 * max(0.2, p.ridgeStrength);
+      baseElev = macroC * 0.66 + mesoC * 0.24 + 0.05 + (ridges - 0.34) * 0.26 * ridgeGain;
     }
     let aboveSea = baseElev - p.seaLevel;
     let negGate = select(1.0, max(quinticStep(0.02, 0.14, aboveSea), 1.0 - quinticStep(-0.06, 0.0, aboveSea)), p.seaLevel > 0.001);
@@ -614,4 +618,60 @@ fn samplePlanetDetailed(dir: vec3<f32>, p: PlanetParams) -> PlanetSampleDetail {
 
 fn samplePlanet(dir: vec3<f32>, p: PlanetParams) -> vec4<f32> {
   return samplePlanetDetailed(dir, p).sample;
+}
+
+// Fast pure cloud-field query matching `samplePlanetWithPlate`'s cloud channel without
+// running tectonic plate Voronoi or mid-level relief noise (used per-pixel in sky raymarch).
+fn samplePlanetCloudField(dir: vec3<f32>, p: PlanetParams) -> f32 {
+  let d = normalize(dir);
+  let rawAxisLen = length(p.spinAxis);
+  let axis = select(vec3<f32>(0.0, 1.0, 0.0), p.spinAxis / rawAxisLen, rawAxisLen > 0.001);
+  let sinLat = clamp(dot(d, axis), -1.0, 1.0);
+  let absLatRad = abs(asin(sinLat));
+  let absLatDeg = absLatRad * 57.2957795;
+
+  let warpLatDeg = (fbm3D(d * 2.1, p.planetSeed + 401u, 3) - 0.5) * 28.0;
+  let effAbsLatDeg = clamp(absLatDeg + warpLatDeg, 0.0, 90.0);
+
+  let tiltDeg = clamp(p.obliquity * 57.2957795, 0.0, 90.0);
+  let inv = smoothstep(42.0, 66.0, tiltDeg);
+  let isTidallyLocked = p.rotationBands <= 0.25;
+
+  var distFromSubstellar: f32 = 0.5;
+  if (isTidallyLocked) {
+    var refAxis = vec3<f32>(1.0, 0.0, 0.0);
+    if (abs(axis.x) > 0.9) {
+      refAxis = vec3<f32>(0.0, 0.0, 1.0);
+    }
+    let subAxis = normalize(cross(refAxis, axis));
+    let cosPsi = clamp(dot(d, subAxis), -1.0, 1.0);
+    distFromSubstellar = acos(cosPsi) * 0.318309886;
+  }
+
+  let hasSurfaceSea = p.tectonicMode != 4u && p.seaLevel > 0.001;
+  let swirl = fbm3D(d * 2.8, p.planetSeed + 887u, 3);
+  let swirlPos = d * 3.1 + vec3<f32>(swirl - 0.5, (swirl - 0.5) * 0.45, -(swirl - 0.5)) * 1.1;
+  let cloudNoise = fbm3D(swirlPos, p.planetSeed + 991u, 4);
+
+  var evapBoost: f32 = 0.88;
+  if (hasSurfaceSea) {
+    var circM: f32 = 0.0;
+    if (isTidallyLocked) {
+      let sConv = distFromSubstellar / 0.34;
+      let nightDry = max(0.0, min(0.46, (distFromSubstellar - 0.48) * 0.92));
+      circM = exp(-(sConv * sConv)) * 0.42 - nightDry;
+    } else {
+      circM = evalCirculationMoisture(effAbsLatDeg, p.rotationBands, tiltDeg, inv);
+    }
+    evapBoost = clamp(0.98 + circM * 0.22 + p.moistureBias * 0.28, 0.76, 1.18);
+  }
+
+  var cloudEnv: f32 = 1.0;
+  if (isTidallyLocked) {
+    let sAnv = distFromSubstellar / 0.28;
+    cloudEnv = exp(-(sAnv * sAnv)) * 0.95 + 0.28;
+  } else {
+    cloudEnv = evalCloudEnvelope(effAbsLatDeg, p.rotationBands, tiltDeg, inv);
+  }
+  return clamp((cloudNoise * cloudEnv * evapBoost - 0.30) / 0.70, 0.0, 1.0);
 }

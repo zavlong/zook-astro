@@ -535,9 +535,16 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let depthDim = mix(1.0, 0.28, smoothstep(0.15, 0.95, subDepth));
     lit = mix(lit * max(0.16, depthDim), waterFogCol, clamp(uFogT, 0.0, 0.96));
   } else {
-    // Pressure-coupled exponential aerial perspective + distance fog (airless worlds stay razor-sharp)
-    let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);
-    let fogSigma = 2.6 / max(u.extra.x, 1200.0);
+    // Local barometric path-integrated aerial perspective + distance fog (airless worlds stay razor-sharp)
+    let scaleHM = 8400.0 / max(0.2, u.planet.gravity);
+    let altFloorM = select(-8000.0, 0.0, u.flags.y > 0.5);
+    let refAltM = max(altFloorM, min(u.east.w, 22000.0));
+    let fragAltM = max(altFloorM, in.groundHeightM);
+    let dH = (fragAltM - refAltM) / scaleHM;
+    let baroRatio = select(1.0 - 0.5 * dH, (1.0 - exp(-dH)) / dH, abs(dH) > 0.02);
+    let localFogP = clamp(pressureBar * clamp(baroRatio, 0.08, 4.5), 0.0, 200.0);
+    let fogDensity = smoothstep(0.005, 0.12, localFogP) * clamp(atmo * 0.92 + clamp(log2(1.0 + localFogP) * 0.22, 0.0, 0.55), 0.0, 0.98);
+    let fogSigma = (2.6 / max(u.extra.x, 1200.0)) * clamp(baroRatio, 0.18, 3.2);
     let expFogT = (1.0 - exp(-dist * fogSigma)) * fogDensity;
     let edgeFade = smoothstep(max(78000.0, u.extra.x * 1.05), max(128000.0, u.extra.x * 1.48), dist);
     let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);

@@ -109,6 +109,14 @@ func synthesizeCoolAtmo(
 	}
 
 	if b.iceFrac < 0.025 && effMuMin <= 44 {
+		if h.random() < 0.26 {
+			*pN = clamp(math.Max(*pN*0.5, math.Pow(b.massEarth, 0.65)*h.rand(0.24, 1.10)), 0.20, 1.45)
+			*pC = clamp(h.rand(0.12, 1.35)*math.Pow(b.massEarth, 0.55), 0.10, 1.60)
+			*pS = 0
+			st.atmoType = "Moderate Cold Dry N2-CO2 Sky"
+			st.pClass = "Arid Terrestrial"
+			return
+		}
 		tAtMinCO2 := st.teq + ghDelta(5.2, *pN, pH, 0, 0, 0, 0, st.teq, st.grav)
 		tAtMaxCO2 := st.teq + ghDelta(math.Max(5.2, avCO2), *pN, pH, 0, 0, 0, 0, st.teq, st.grav)
 		if avCO2 >= 5.2 && tAtMinCO2 <= 302.0 && tAtMaxCO2 >= 218.0 {

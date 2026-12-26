@@ -23,6 +23,7 @@ export interface SurfacePointTelemetry {
   biome: string;
   biomeColor: string;
   featureName: string;
+  cloudDensity?: number;
 }
 
 export interface SolventSeaPalette {

@@ -36,6 +36,10 @@ struct SkyDomeUniforms {
   nebulaAccent: vec4<f32>,
   // 256..271 (.rgb = oceanDeep, .w = underwaterDepthM)
   underwaterColor: vec4<f32>,
+  // 272..287 (.x = planetRadiusKm, .y = isNoSurface, .z = 0, .w = 0)
+  cloudShellParams: vec4<f32>,
+  // 288..351 (64 bytes, 16-byte aligned)
+  planet: PlanetParams,
 };
 
 @group(0) @binding(0) var<uniform> s: SkyDomeUniforms;
@@ -206,11 +210,12 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
   let horizonVis = smoothstep(-0.06, 0.02, elev);
   sky = sky + (starSoft * 2.2 * disc + starSoft * corona * 0.9) * horizonVis;
 
-  // Two-layer curved spherical-shell volumetric cloud canopy (visible billows + cirrus wisps)
+  // Two-layer curved spherical-shell volumetric cloud canopy driven by `samplePlanetCloudField`
   let cloudCov = clamp(s.cloudColor.w, 0.0, 1.0);
   if (cloudCov > 0.01 && atmo > 0.02 && elev > 0.012) {
     let seed = u32(s.anchorDir.w) + 991u;
-    let rShellKm: f32 = 637.0;
+    let rShellKm = max(120.0, s.cloudShellParams.x);
+    let isNoSurf = s.cloudShellParams.y > 0.5;
     let windKm = s.sunDir.w * 0.14;
     let camOff = vec3<f32>(s.east.w * 0.15 + windKm, 0.0, s.north.w * 0.15 + windKm * 0.45);
     let mu = max(0.0, dot(ray, L));
@@ -232,42 +237,59 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
     let tEnter = intersectCloudShell(elev, rShellKm, 2.6);
     let tExit = intersectCloudShell(elev, rShellKm, 4.8);
     let marchLen = min(42.0, tExit - tEnter);
-    let steps: i32 = 6;
-    let dt = marchLen / f32(steps);
+    let dMid = tEnter + 0.5 * marchLen;
+    let pMid = ray * dMid;
+    let cloudDir = normalize(s.anchorDir.xyz * rShellKm + s.east.xyz * pMid.x - s.north.xyz * pMid.z);
+    let fieldVal = samplePlanetCloudField(cloudDir, s.planet);
+    let fieldMod = select(fieldVal * 1.65, mix(0.45, 1.0, fieldVal), isNoSurf);
+    let localCov = clamp(fieldMod * cloudCov, 0.0, 1.0);
+    let covFade = smoothstep(0.012, 0.16, localCov);
+
     var trans: f32 = 1.0;
     var accLight = vec3<f32>(0.0);
 
-    for (var i: i32 = 0; i < steps; i = i + 1) {
-      if (trans < 0.03) {
-        break;
-      }
-      let frac = (f32(i) + 0.5) / f32(steps);
-      let dKm = tEnter + frac * marchLen;
-      let samplePos = ray * dKm + camOff;
-      let dens = sampleCumulusDensity(samplePos, frac, cloudCov, seed);
-      if (dens > 0.005) {
-        // Single directional Beer-Lambert shadow tap toward the host star
-        let shDens = sampleCumulusDensity(samplePos + L * 1.6, clamp(frac + 0.28, 0.0, 1.0), cloudCov, seed);
-        let lightT = exp(-shDens * 1.9);
-        let stepAlpha = 1.0 - exp(-dens * dt * 0.42 * (0.55 + cloudCov * 0.65));
-        let topLift = mix(0.62, 1.18, frac);
-        let cCol = mix(shadowTint, s.cloudColor.rgb * sunLitBase * topLift, clamp(lightT * 0.88 + 0.12, 0.0, 1.0));
-        let litCol = cCol + starSoft * silverLining * (1.0 - lightT * 0.4) * 0.48;
-        accLight = accLight + litCol * trans * stepAlpha;
-        trans = trans * (1.0 - stepAlpha);
+    if (localCov > 0.012) {
+      let steps: i32 = 6;
+      let dt = marchLen / f32(steps);
+      for (var i: i32 = 0; i < steps; i = i + 1) {
+        if (trans < 0.03) {
+          break;
+        }
+        let frac = (f32(i) + 0.5) / f32(steps);
+        let dKm = tEnter + frac * marchLen;
+        let samplePos = ray * dKm + camOff;
+        let dens = sampleCumulusDensity(samplePos, frac, localCov, seed);
+        if (dens > 0.005) {
+          // Single directional Beer-Lambert shadow tap toward the host star
+          let shDens = sampleCumulusDensity(samplePos + L * 1.6, clamp(frac + 0.28, 0.0, 1.0), localCov, seed);
+          let lightT = exp(-shDens * 1.9);
+          let stepAlpha = 1.0 - exp(-dens * dt * 0.42 * (0.55 + localCov * 0.65) * covFade);
+          let topLift = mix(0.62, 1.18, frac);
+          let cCol = mix(shadowTint, s.cloudColor.rgb * sunLitBase * topLift, clamp(lightT * 0.88 + 0.12, 0.0, 1.0));
+          let litCol = cCol + starSoft * silverLining * (1.0 - lightT * 0.4) * 0.48;
+          accLight = accLight + litCol * trans * stepAlpha;
+          trans = trans * (1.0 - stepAlpha);
+        }
       }
     }
 
-    // Layer 2: High-altitude wispy cirrus shell (9.2 km)
+    // Layer 2: High-altitude wispy cirrus shell (9.2 km) coupled to cloud field at cirrus intercept
     let tCirrus = intersectCloudShell(elev, rShellKm, 9.2);
-    let cirPos = ray * tCirrus + camOff * 0.45 + vec3<f32>(windKm * 0.8, 0.0, 0.0);
-    let cWarp = fbm3D(cirPos * vec3<f32>(0.06, 0.06, 0.12), seed + 4409u, 2);
-    let cirRaw = fbm3D(cirPos * vec3<f32>(0.14, 0.08, 0.05) + vec3<f32>(cWarp * 1.6, 0.0, 0.0), seed + 4729u, 3);
-    let cirThresh = mix(0.72, 0.34, cloudCov);
-    let cirAlpha = smoothstep(cirThresh, cirThresh + 0.22, cirRaw) * (0.28 + 0.28 * cloudCov) * trans;
-    let cirCol = mix(s.cloudColor.rgb * 0.88, sunLitBase * s.cloudColor.rgb, 0.72);
-    accLight = accLight + cirCol * cirAlpha;
-    trans = trans * (1.0 - cirAlpha);
+    let pCir = ray * tCirrus;
+    let cirDir = normalize(s.anchorDir.xyz * rShellKm + s.east.xyz * pCir.x - s.north.xyz * pCir.z);
+    let cirField = samplePlanetCloudField(cirDir, s.planet);
+    let cirMod = select(cirField * 1.45, mix(0.45, 1.0, cirField), isNoSurf);
+    let cirCov = clamp(cirMod * cloudCov, 0.0, 1.0);
+    if (cirCov > 0.015) {
+      let cirPos = pCir + camOff * 0.45 + vec3<f32>(windKm * 0.8, 0.0, 0.0);
+      let cWarp = fbm3D(cirPos * vec3<f32>(0.06, 0.06, 0.12), seed + 4409u, 2);
+      let cirRaw = fbm3D(cirPos * vec3<f32>(0.14, 0.08, 0.05) + vec3<f32>(cWarp * 1.6, 0.0, 0.0), seed + 4729u, 3);
+      let cirThresh = mix(0.72, 0.34, cirCov);
+      let cirAlpha = smoothstep(cirThresh, cirThresh + 0.22, cirRaw) * (0.28 + 0.28 * cirCov) * smoothstep(0.015, 0.18, cirCov) * trans;
+      let cirCol = mix(s.cloudColor.rgb * 0.88, sunLitBase * s.cloudColor.rgb, 0.72);
+      accLight = accLight + cirCol * cirAlpha;
+      trans = trans * (1.0 - cirAlpha);
+    }
 
     let horizonCloudFade = smoothstep(0.012, 0.16, elev);
     let finalCloudAlpha = clamp((1.0 - trans) * horizonCloudFade, 0.0, 0.96);

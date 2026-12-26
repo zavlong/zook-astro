@@ -41,7 +41,7 @@ import {
   type GpuPlanetPointSample,
   type PlanetVisualPalette,
 } from './planetParamsBuilder';
-import { elevationToSignedMeters } from './terrainFloatingOrigin';
+import { computeLocalPressureBar, elevationToSignedMeters } from './terrainFloatingOrigin';
 
 const POINT_QUERY_WGSL = `${samplePlanetWgsl}
 
@@ -480,11 +480,14 @@ export function queryPlanetPointGpu(
     );
     const elevationKm = +(elevationMeters / 1000).toFixed(2);
     const basePressure = activeBody.pressureBar ?? 0;
-    const scaleHeightKm = 8.4 / Math.max(0.2, activeBody.gravityG || 1);
-    const localPressure =
-      elevationKm > 0 && basePressure > 0
-        ? Math.max(0, Number((basePressure * Math.exp(-elevationKm / scaleHeightKm)).toFixed(3)))
-        : basePressure;
+    const localPressure = Number(
+      computeLocalPressureBar(
+        basePressure,
+        elevationMeters,
+        activeBody.gravityG || 1,
+        palette.hasLiquid
+      ).toFixed(3)
+    );
 
     const telemetry: SurfacePointTelemetry = {
       lat: latDeg,
@@ -498,6 +501,7 @@ export function queryPlanetPointGpu(
       biomeColor: cls.biomeColor,
       isOcean: cls.isOcean,
       featureName: cls.featureName,
+      cloudDensity: raw.cloudDensity,
     };
 
     return { raw, telemetry };
