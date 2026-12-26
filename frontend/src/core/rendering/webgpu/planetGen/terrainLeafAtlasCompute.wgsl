@@ -1,17 +1,17 @@
-// Zook Astro — Procedural 512×512 Botanical Leaf-Cluster Atlas Compute Shader
+// Zook Astro — Procedural 1024×1024 Botanical Leaf-Cluster Atlas Compute Shader
 //
-// Dispatched ONCE at WebGPU startup (64×64×1 workgroups of 8×8 threads).
-// Zero external image assets — packs 4 crisp botanical foliage cluster cards
-// into 2×2 quadrants (256×256 each) with zero opaque border bleed:
-//   Q0 (0,0): Subarctic Conifer Needle Spray
-//   Q1 (1,0): Temperate Broadleaf Lobed Cluster
-//   Q2 (0,1): Tropical Rainforest Frond / Glossy Leaflet Spray
-//   Q3 (1,1): Savanna Acacia / Shrubland Fine Compound Leaflets
+// Dispatched ONCE at WebGPU startup (128×128×1 workgroups of 8×8 threads).
+// Zero external image assets — packs 4 crisp, multi-sprig botanical foliage
+// clusters into 2×2 quadrants (512×512 each) with zero opaque border bleed:
+//   Q0 (0,0): Subarctic Conifer Multi-Shoot Needle Spray (32+ pairs)
+//   Q1 (1,0): Temperate Broadleaf Twig Bouquet (18 overlapping lobed leaves)
+//   Q2 (0,1): Tropical Rainforest Multi-Branching Drip-Tip Rosette (~28 leaflets)
+//   Q3 (1,1): Savanna Acacia / Shrubland Fine Compound Spray + blossom/berry tint
 //
 // Output RGBA (`rgba8unorm`):
 //   .r = leaf luminance & intra-cluster micro-AO (0.22..1.0)
 //   .g = vein / edge rim highlight (0.0..1.0)
-//   .b = subtle intra-cluster hue shift (0.0..1.0)
+//   .b = subtle intra-cluster hue shift (0.0..0.72) or blossom/berry mask (>0.75)
 //   .a = crisp alpha coverage mask (0.0..1.0)
 
 @group(0) @binding(0) var outTex: texture_storage_2d<rgba8unorm, write>;
@@ -64,32 +64,33 @@ fn evalLeaf(
     return vec4<f32>(0.0);
   }
   let tc = clamp(t, 0.0, 1.0);
-  // Classic lanceolate/ovate silhouette with optional lobing + serration
-  var halfW = wid * sin(pow(tc, 0.72) * 3.14159265) * (1.0 - 0.18 * tc);
+  // Classic lanceolate/ovate silhouette with optional lobing + serration + drip-tip taper
+  var halfW = wid * sin(pow(tc, 0.68) * 3.14159265) * (1.0 - 0.16 * tc);
   if (lobes > 0.5) {
-    halfW = halfW * (0.76 + 0.28 * cos(tc * lobes * 6.2831853 + seedVal * 2.0));
+    halfW = halfW * (0.74 + 0.30 * cos(tc * lobes * 6.2831853 + seedVal * 2.0));
   }
   if (serrate > 0.01) {
-    halfW = halfW * (1.0 - serrate * abs(sin(tc * 28.0 + seedVal * 5.0)) * smoothstep(0.08, 0.85, tc));
+    halfW = halfW * (1.0 - serrate * abs(sin(tc * 32.0 + seedVal * 5.0)) * smoothstep(0.08, 0.86, tc));
   }
   let dEdge = abs(q.y) - halfW;
   let endFade = step(0.0, t) * step(t, 1.0);
-  let inside = smoothstep(0.012, -0.008, dEdge) * endFade;
+  let inside = smoothstep(0.010, -0.006, dEdge) * endFade;
   if (inside <= 0.001) {
     return vec4<f32>(0.0);
   }
-  let midrib = smoothstep(0.018 * wid / 0.16, 0.0, abs(q.y));
-  let latPhase = sin((tc * 9.0 - abs(q.y) * 5.5) * 3.14159265);
+  let midrib = smoothstep(0.016 * wid / 0.14, 0.0, abs(q.y));
+  let latPhase = sin((tc * 11.0 - abs(q.y) * 6.2) * 3.14159265);
   let latVein = smoothstep(0.84, 0.99, latPhase) * (1.0 - smoothstep(0.0, halfW * 0.95, abs(q.y)) * 0.35);
-  let edgeRim = smoothstep(-0.04, 0.0, dEdge);
-  let shade = clamp(0.46 + 0.34 * tc + 0.20 * (1.0 - abs(q.y) / max(1e-3, halfW)) + (seedVal - 0.5) * 0.18, 0.22, 1.0);
-  let vein = clamp(midrib * 0.82 + latVein * 0.36 + edgeRim * 0.22, 0.0, 1.0);
-  let hue = clamp(0.32 + 0.36 * seedVal + 0.18 * tc, 0.0, 1.0);
+  let edgeRim = smoothstep(-0.032, 0.0, dEdge);
+  let shade = clamp(0.44 + 0.34 * tc + 0.22 * (1.0 - abs(q.y) / max(1e-3, halfW)) + (seedVal - 0.5) * 0.22, 0.22, 1.0);
+  let vein = clamp(midrib * 0.80 + latVein * 0.42 + edgeRim * 0.24, 0.0, 1.0);
+  // Keep normal foliage hue in [0.10, 0.68] so >0.75 cleanly encodes blossom/berry highlights
+  let hue = clamp(0.14 + 0.42 * seedVal + 0.12 * tc, 0.08, 0.68);
   return vec4<f32>(inside, vein, shade, hue);
 }
 
 fn compositeOver(acc: vec4<f32>, layer: vec4<f32>, depthTint: f32) -> vec4<f32> {
-  if (layer.x <= acc.a * 0.0 + 0.001) {
+  if (layer.x <= 0.001) {
     return acc;
   }
   let cov = layer.x;
@@ -100,138 +101,195 @@ fn compositeOver(acc: vec4<f32>, layer: vec4<f32>, depthTint: f32) -> vec4<f32> 
   return vec4<f32>(r, g, b, a);
 }
 
+fn evalBlossom(p: vec2<f32>, center: vec2<f32>, rad: f32, seedVal: f32) -> vec4<f32> {
+  let d = length(p - center);
+  if (d > rad * 1.4) {
+    return vec4<f32>(0.0);
+  }
+  let ang = atan2(p.y - center.y, p.x - center.x) + seedVal * 6.28318;
+  let petalR = rad * (0.72 + 0.30 * cos(ang * 5.0));
+  let cov = smoothstep(petalR + 0.008, petalR - 0.008, d);
+  if (cov <= 0.001) {
+    return vec4<f32>(0.0);
+  }
+  let rim = smoothstep(0.0, petalR, d);
+  let shade = clamp(0.76 + 0.24 * rim, 0.65, 1.0);
+  return vec4<f32>(cov, 0.65 * rim, shade, 0.88 + 0.10 * seedVal);
+}
+
+// Q0 (0,0): Subarctic Conifer Needle Spray — main stem + 4 branching shoots (32+ pairs)
 fn sampleQ0Conifer(uv: vec2<f32>) -> vec4<f32> {
   var acc = vec4<f32>(0.0);
   let p = uv * 2.0 - 1.0;
 
-  // Woody central twigs
-  let dMain = sdSegment(p, vec2<f32>(-0.78, -0.02), vec2<f32>(0.68, 0.04));
-  let dSubA = sdSegment(p, vec2<f32>(-0.34, 0.0), vec2<f32>(0.24, 0.56));
-  let dSubB = sdSegment(p, vec2<f32>(-0.28, -0.01), vec2<f32>(0.28, -0.54));
-  let dTwig = min(dMain, min(dSubA, dSubB));
-  if (dTwig < 0.026) {
-    acc = vec4<f32>(0.28, 0.14, 0.12, smoothstep(0.026, 0.012, dTwig));
+  let dMain = sdSegment(p, vec2<f32>(-0.82, -0.02), vec2<f32>(0.76, 0.03));
+  let dS0 = sdSegment(p, vec2<f32>(-0.50, -0.01), vec2<f32>(0.04, 0.56));
+  let dS1 = sdSegment(p, vec2<f32>(-0.46, -0.02), vec2<f32>(0.08, -0.58));
+  let dS2 = sdSegment(p, vec2<f32>(-0.10, 0.01), vec2<f32>(0.42, 0.44));
+  let dS3 = sdSegment(p, vec2<f32>(-0.08, 0.00), vec2<f32>(0.44, -0.44));
+  let dTwig = min(dMain, min(min(dS0, dS1), min(dS2, dS3)));
+  if (dTwig < 0.020) {
+    acc = vec4<f32>(0.26, 0.12, 0.10, smoothstep(0.020, 0.008, dTwig));
   }
 
-  // Dense radiating pine/spruce needle tufts along main + side shoots
-  for (var i: u32 = 0u; i < 24u; i = i + 1u) {
-    let fi = f32(i) / 23.0;
-    let stemX = mix(-0.70, 0.60, fi);
-    let stemY = mix(-0.02, 0.04, fi);
-    let h = hash21(vec2<f32>(f32(i) * 3.1, 1.7));
-    let spread = mix(0.68, 0.42, fi) * (0.85 + h * 0.30);
-    let len = mix(0.32, 0.18, fi * 0.7) * (0.88 + h * 0.25);
+  for (var i: u32 = 0u; i < 32u; i = i + 1u) {
+    let fi = f32(i) / 31.0;
+    let stemX = mix(-0.74, 0.68, fi);
+    let stemY = mix(-0.02, 0.03, fi);
+    let h = hash21(vec2<f32>(f32(i) * 3.17, 1.7));
+    let spread = mix(0.62, 0.34, fi) * (0.86 + h * 0.28);
+    let len = mix(0.28, 0.14, fi * 0.72) * (0.88 + h * 0.26);
 
-    let lUp = evalLeaf(p, vec2<f32>(stemX, stemY), 0.72 + (h - 0.5) * 0.35 + spread * 0.18, len, 0.036, 0.0, 0.0, h);
-    let lDn = evalLeaf(p, vec2<f32>(stemX, stemY), -0.72 - (h - 0.5) * 0.35 - spread * 0.18, len, 0.036, 0.0, 0.0, fract(h + 0.37));
-    acc = compositeOver(acc, lUp, mix(0.66, 1.04, fi));
-    acc = compositeOver(acc, lDn, mix(0.60, 0.98, fi));
+    let lUp = evalLeaf(p, vec2<f32>(stemX, stemY), 0.74 + (h - 0.5) * 0.32 + spread * 0.16, len, 0.027, 0.0, 0.0, h);
+    let lDn = evalLeaf(p, vec2<f32>(stemX, stemY), -0.74 - (h - 0.5) * 0.32 - spread * 0.16, len, 0.027, 0.0, 0.0, fract(h + 0.37));
+    acc = compositeOver(acc, lUp, mix(0.62, 1.06, fi));
+    acc = compositeOver(acc, lDn, mix(0.58, 1.00, fi));
   }
-  for (var j: u32 = 0u; j < 14u; j = j + 1u) {
-    let fj = f32(j) / 13.0;
-    let hj = hash21(vec2<f32>(f32(j) * 5.3, 8.9));
-    let pa = mix(vec2<f32>(-0.30, 0.02), vec2<f32>(0.24, 0.54), fj);
-    let pb = mix(vec2<f32>(-0.24, -0.02), vec2<f32>(0.28, -0.52), fj);
-    let la1 = evalLeaf(p, pa, 1.38 + (hj - 0.5) * 0.38, 0.25, 0.034, 0.0, 0.0, hj);
-    let la2 = evalLeaf(p, pa, 0.18 + (hj - 0.5) * 0.35, 0.24, 0.034, 0.0, 0.0, fract(hj + 0.41));
-    let lb1 = evalLeaf(p, pb, -1.38 + (hj - 0.5) * 0.38, 0.25, 0.034, 0.0, 0.0, fract(hj + 0.19));
-    let lb2 = evalLeaf(p, pb, -0.18 + (hj - 0.5) * 0.35, 0.24, 0.034, 0.0, 0.0, fract(hj + 0.67));
-    acc = compositeOver(acc, la1, mix(0.72, 1.08, fj));
-    acc = compositeOver(acc, la2, mix(0.70, 1.04, fj));
-    acc = compositeOver(acc, lb1, mix(0.68, 1.02, fj));
-    acc = compositeOver(acc, lb2, mix(0.68, 1.00, fj));
+
+  let shootRoots = array<vec2<f32>, 4>(
+    vec2<f32>(-0.46, 0.01),
+    vec2<f32>(-0.42, -0.02),
+    vec2<f32>(-0.08, 0.02),
+    vec2<f32>(-0.06, -0.01)
+  );
+  let shootTips = array<vec2<f32>, 4>(
+    vec2<f32>(0.06, 0.56),
+    vec2<f32>(0.10, -0.58),
+    vec2<f32>(0.42, 0.44),
+    vec2<f32>(0.44, -0.44)
+  );
+  let shootAngs = array<f32, 4>(0.80, -0.78, 0.70, -0.70);
+
+  for (var s: u32 = 0u; s < 4u; s = s + 1u) {
+    for (var j: u32 = 0u; j < 12u; j = j + 1u) {
+      let fj = f32(j) / 11.0;
+      let hj = hash21(vec2<f32>(f32(s) * 9.3 + f32(j) * 5.3, 8.9));
+      let pt = mix(shootRoots[s], shootTips[s], mix(0.14, 0.98, fj));
+      let len = mix(0.21, 0.13, fj) * (0.9 + hj * 0.2);
+      let l1 = evalLeaf(p, pt, shootAngs[s] + 0.62 + (hj - 0.5) * 0.28, len, 0.025, 0.0, 0.0, hj);
+      let l2 = evalLeaf(p, pt, shootAngs[s] - 0.62 + (hj - 0.5) * 0.28, len, 0.025, 0.0, 0.0, fract(hj + 0.41));
+      acc = compositeOver(acc, l1, mix(0.68, 1.08, fj));
+      acc = compositeOver(acc, l2, mix(0.64, 1.04, fj));
+    }
   }
   return acc;
 }
 
+// Q1 (1,0): Temperate Broadleaf Twig Bouquet — 18 overlapping lobed oak/maple leaves
 fn sampleQ1Broadleaf(uv: vec2<f32>) -> vec4<f32> {
   var acc = vec4<f32>(0.0);
   let p = uv * 2.0 - 1.0;
 
   let dStem = min(
-    sdSegment(p, vec2<f32>(0.0, -0.45), vec2<f32>(0.0, 0.18)),
-    min(
-      sdSegment(p, vec2<f32>(0.0, -0.22), vec2<f32>(-0.42, 0.16)),
-      sdSegment(p, vec2<f32>(0.0, -0.14), vec2<f32>(0.42, 0.18))
-    )
+    min(sdSegment(p, vec2<f32>(0.0, -0.78), vec2<f32>(0.02, 0.28)),
+        sdSegment(p, vec2<f32>(0.0, -0.44), vec2<f32>(-0.54, -0.02))),
+    min(sdSegment(p, vec2<f32>(0.0, -0.34), vec2<f32>(0.54, 0.04)),
+        min(sdSegment(p, vec2<f32>(0.01, -0.06), vec2<f32>(-0.42, 0.46)),
+            sdSegment(p, vec2<f32>(0.01, -0.02), vec2<f32>(0.42, 0.46))))
   );
-  if (dStem < 0.024) {
-    acc = vec4<f32>(0.30, 0.16, 0.14, smoothstep(0.024, 0.010, dStem));
+  if (dStem < 0.019) {
+    acc = vec4<f32>(0.28, 0.14, 0.12, smoothstep(0.019, 0.008, dStem));
   }
 
-  // 9 overlapping lobed oak/maple leaves forming a dense botanical rosette
-  let origins = array<vec2<f32>, 9>(
-    vec2<f32>(-0.34, -0.26),
-    vec2<f32>(0.34, -0.22),
-    vec2<f32>(-0.48, 0.12),
-    vec2<f32>(0.46, 0.14),
-    vec2<f32>(-0.18, 0.02),
-    vec2<f32>(0.22, -0.02),
-    vec2<f32>(-0.24, 0.34),
-    vec2<f32>(0.24, 0.36),
-    vec2<f32>(0.00, 0.18)
-  );
-  let angles = array<f32, 9>(-2.45, -0.68, 2.75, 0.36, 2.15, 0.92, 1.98, 1.12, 1.57);
-  let lens = array<f32, 9>(0.50, 0.48, 0.48, 0.46, 0.52, 0.50, 0.50, 0.48, 0.56);
-  let wids = array<f32, 9>(0.24, 0.23, 0.23, 0.22, 0.26, 0.25, 0.24, 0.23, 0.27);
-  let depths = array<f32, 9>(0.68, 0.72, 0.78, 0.80, 0.86, 0.88, 0.94, 0.96, 1.04);
-
-  for (var i: u32 = 0u; i < 9u; i = i + 1u) {
-    let h = hash21(vec2<f32>(f32(i) * 4.7, 2.3));
-    let leaf = evalLeaf(p, origins[i], angles[i], lens[i], wids[i], 3.0, 0.11, h);
-    acc = compositeOver(acc, leaf, depths[i]);
+  for (var i: u32 = 0u; i < 18u; i = i + 1u) {
+    let fi = f32(i) / 17.0;
+    let hi = hash21(vec2<f32>(f32(i) * 4.71, 2.31));
+    let hj = hash21(vec2<f32>(f32(i) * 7.13, 5.83));
+    // Arrange leaves in 3 layered botanical rings along the branching twigs
+    var origin: vec2<f32>;
+    var ang: f32;
+    var depth: f32;
+    if (i < 6u) {
+      let a = mix(0.28, 2.86, f32(i) / 5.0);
+      origin = vec2<f32>(cos(a) * 0.44, -0.20 + sin(a) * 0.26);
+      ang = a + (hi - 0.5) * 0.55;
+      depth = 0.62 + 0.05 * f32(i);
+    } else if (i < 13u) {
+      let a = mix(0.18, 2.96, f32(i - 6u) / 6.0);
+      origin = vec2<f32>(cos(a) * 0.30, 0.08 + sin(a) * 0.24);
+      ang = a + (hi - 0.5) * 0.65;
+      depth = 0.78 + 0.04 * f32(i - 6u);
+    } else {
+      let a = mix(0.55, 2.59, f32(i - 13u) / 4.0);
+      origin = vec2<f32>(cos(a) * 0.16, 0.28 + sin(a) * 0.18);
+      ang = a + (hi - 0.5) * 0.45;
+      depth = 0.94 + 0.03 * f32(i - 13u);
+    }
+    let len = 0.34 + hj * 0.14;
+    let wid = 0.15 + hi * 0.055;
+    let leaf = evalLeaf(p, origin, ang, len, wid, 3.0, 0.14, hi);
+    acc = compositeOver(acc, leaf, depth);
   }
   return acc;
 }
 
+// Q2 (0,1): Tropical Multi-Branching Drip-Tip Rosette — 4 divergent sprays (~28 leaflets)
+// Breaks up the stiff single-feather silhouette into dappled layered rainforest foliage.
 fn sampleQ2Tropical(uv: vec2<f32>) -> vec4<f32> {
   var acc = vec4<f32>(0.0);
   let p = uv * 2.0 - 1.0;
 
-  let dRachis = sdSegment(p, vec2<f32>(0.0, -0.82), vec2<f32>(0.02, 0.76));
-  if (dRachis < 0.022) {
-    acc = vec4<f32>(0.34, 0.22, 0.18, smoothstep(0.022, 0.008, dRachis));
-  }
+  let root = vec2<f32>(0.0, -0.78);
+  let sprayAngles = array<f32, 4>(2.36, 1.84, 1.28, 0.78);
+  let sprayLens = array<f32, 4>(0.88, 1.18, 1.22, 0.90);
+  let sprayDepths = array<f32, 4>(0.68, 0.96, 1.04, 0.74);
 
-  // Symmetrical glossy elliptical rainforest leaflets with drip-tips
-  for (var i: u32 = 0u; i < 7u; i = i + 1u) {
-    let fi = f32(i) / 6.0;
-    let y = mix(-0.56, 0.52, fi);
-    let len = mix(0.68, 0.34, abs(fi - 0.38) * 1.15);
-    let wid = mix(0.14, 0.09, fi * 0.55);
-    let h = hash21(vec2<f32>(f32(i) * 2.9, 6.1));
-    let lL = evalLeaf(p, vec2<f32>(-0.02, y), 2.52 + fi * 0.24, len, wid, 0.0, 0.02, h);
-    let lR = evalLeaf(p, vec2<f32>(0.02, y), 0.62 - fi * 0.24, len, wid, 0.0, 0.02, fract(h + 0.45));
-    acc = compositeOver(acc, lL, mix(0.70, 1.04, fi));
-    acc = compositeOver(acc, lR, mix(0.72, 1.06, fi));
+  for (var s: u32 = 0u; s < 4u; s = s + 1u) {
+    let ang = sprayAngles[s];
+    let dir = vec2<f32>(cos(ang), sin(ang));
+    let tip = root + dir * sprayLens[s];
+    let dStem = sdSegment(p, root, tip);
+    if (dStem < 0.015) {
+      acc = compositeOver(acc, vec4<f32>(smoothstep(0.015, 0.006, dStem), 0.18, 0.30, 0.18), 0.85);
+    }
+    for (var i: u32 = 0u; i < 3u; i = i + 1u) {
+      let fi = f32(i) / 2.0;
+      let pt = mix(root, tip, mix(0.28, 0.82, fi));
+      let h = hash21(vec2<f32>(f32(s) * 5.7 + f32(i) * 3.1, 6.13));
+      let len = mix(0.38, 0.25, fi) * (0.90 + h * 0.22);
+      let wid = mix(0.095, 0.072, fi);
+      let lL = evalLeaf(p, pt, ang + 0.82 + (h - 0.5) * 0.18, len, wid, 0.0, 0.03, h);
+      let lR = evalLeaf(p, pt, ang - 0.82 + (h - 0.5) * 0.18, len, wid, 0.0, 0.03, fract(h + 0.45));
+      let dt = sprayDepths[s] * mix(0.84, 1.06, fi);
+      acc = compositeOver(acc, lL, dt);
+      acc = compositeOver(acc, lR, dt * 1.02);
+    }
+    let term = evalLeaf(p, tip - dir * 0.08, ang, 0.34, 0.085, 0.0, 0.02, 0.55 + f32(s) * 0.1);
+    acc = compositeOver(acc, term, sprayDepths[s] * 1.08);
   }
-  let tip = evalLeaf(p, vec2<f32>(0.01, 0.50), 1.54, 0.38, 0.11, 0.0, 0.0, 0.62);
-  acc = compositeOver(acc, tip, 1.06);
   return acc;
 }
 
+// Q3 (1,1): Savanna Acacia / Shrubland Fine Compound Spray (6 twigs, ~48 leaflets + blossoms)
 fn sampleQ3AcaciaShrub(uv: vec2<f32>) -> vec4<f32> {
   var acc = vec4<f32>(0.0);
   let p = uv * 2.0 - 1.0;
+  let root = vec2<f32>(0.0, -0.58);
 
-  // Airy umbrella spray of fine bipinnate leaflets & chaparral leaves
-  for (var b: u32 = 0u; b < 5u; b = b + 1u) {
-    let fb = f32(b) / 4.0;
-    let ang = mix(0.45, 2.69, fb);
-    let tip = vec2<f32>(cos(ang) * 0.66, -0.34 + sin(ang) * 0.86);
-    let root = vec2<f32>(0.0, -0.46);
+  for (var b: u32 = 0u; b < 6u; b = b + 1u) {
+    let fb = f32(b) / 5.0;
+    let ang = mix(0.36, 2.78, fb);
+    let tip = vec2<f32>(cos(ang) * 0.72, -0.34 + sin(ang) * 0.96);
     let dB = sdSegment(p, root, tip);
-    if (dB < 0.014) {
-      acc = compositeOver(acc, vec4<f32>(smoothstep(0.014, 0.006, dB), 0.15, 0.34, 0.12), 0.9);
+    if (dB < 0.012) {
+      acc = compositeOver(acc, vec4<f32>(smoothstep(0.012, 0.005, dB), 0.15, 0.32, 0.16), 0.88);
     }
-    for (var k: u32 = 0u; k < 6u; k = k + 1u) {
-      let fk = f32(k) / 5.0;
-      let pt = mix(root, tip, mix(0.24, 0.96, fk));
-      let hk = hash21(vec2<f32>(f32(b) * 7.1 + f32(k), 3.7));
-      let la = evalLeaf(p, pt, ang + 0.92 + (hk - 0.5) * 0.28, 0.22 + (1.0 - fk) * 0.08, 0.085, 0.0, 0.05, hk);
-      let lb = evalLeaf(p, pt, ang - 0.92 + (hk - 0.5) * 0.28, 0.22 + (1.0 - fk) * 0.08, 0.085, 0.0, 0.05, fract(hk + 0.52));
+    for (var k: u32 = 0u; k < 4u; k = k + 1u) {
+      let fk = f32(k) / 3.0;
+      let pt = mix(root, tip, mix(0.24, 0.95, fk));
+      let hk = hash21(vec2<f32>(f32(b) * 7.1 + f32(k) * 2.3, 3.71));
+      let lLen = 0.21 + (1.0 - fk) * 0.08;
+      let la = evalLeaf(p, pt, ang + 0.90 + (hk - 0.5) * 0.26, lLen, 0.072, 0.0, 0.06, hk);
+      let lb = evalLeaf(p, pt, ang - 0.90 + (hk - 0.5) * 0.26, lLen, 0.072, 0.0, 0.06, fract(hk + 0.52));
       acc = compositeOver(acc, la, mix(0.66, 1.05, fk));
       acc = compositeOver(acc, lb, mix(0.64, 1.02, fk));
+    }
+    // Delicate blossom/berry cluster encoded in `.b > 0.75` for flowering shrubs
+    if (b == 1u || b == 3u || b == 4u) {
+      let bh = hash21(vec2<f32>(f32(b) * 11.3, 9.1));
+      let blPos = mix(root, tip, 0.80) + vec2<f32>((bh - 0.5) * 0.08, 0.04);
+      let bl = evalBlossom(p, blPos, 0.055 + bh * 0.015, bh);
+      acc = compositeOver(acc, bl, 1.08);
     }
   }
   return acc;
@@ -239,14 +297,14 @@ fn sampleQ3AcaciaShrub(uv: vec2<f32>) -> vec4<f32> {
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_gen_leaf_atlas(@builtin(global_invocation_id) gid: vec3<u32>) {
-  if (gid.x >= 512u || gid.y >= 512u) {
+  if (gid.x >= 1024u || gid.y >= 1024u) {
     return;
   }
-  let qx = gid.x / 256u;
-  let qy = gid.y / 256u;
-  let lx = f32(gid.x % 256u) + 0.5;
-  let ly = f32(gid.y % 256u) + 0.5;
-  let uv = vec2<f32>(lx / 256.0, ly / 256.0);
+  let qx = gid.x / 512u;
+  let qy = gid.y / 512u;
+  let lx = f32(gid.x % 512u) + 0.5;
+  let ly = f32(gid.y % 512u) + 0.5;
+  let uv = vec2<f32>(lx / 512.0, ly / 512.0);
 
   var col: vec4<f32>;
   if (qx == 0u && qy == 0u) {
@@ -261,9 +319,9 @@ fn cs_gen_leaf_atlas(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   // Soft quadrant border guard so linear filtering never leaks across quadrants
   let edgeDist = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
-  let borderMask = smoothstep(0.02, 0.065, edgeDist);
-  let microNoise = valueNoise2(vec2<f32>(f32(gid.x), f32(gid.y)) * 0.14);
-  col.r = clamp(col.r * (0.90 + 0.18 * microNoise), 0.22, 1.0);
+  let borderMask = smoothstep(0.018, 0.055, edgeDist);
+  let microNoise = valueNoise2(vec2<f32>(f32(gid.x), f32(gid.y)) * 0.08);
+  col.r = clamp(col.r * (0.88 + 0.22 * microNoise), 0.22, 1.0);
   col.a = col.a * borderMask;
 
   textureStore(outTex, vec2<i32>(i32(gid.x), i32(gid.y)), col);

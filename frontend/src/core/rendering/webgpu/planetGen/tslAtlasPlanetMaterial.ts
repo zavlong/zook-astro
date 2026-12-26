@@ -259,22 +259,30 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
       );
 
       // C² 5-biome vegetated shading: Shrubland, Grassland/Savanna, Subarctic Boreal, Temperate Broadleaf, Tropical Rainforest
-      const dT = mix(float(20.0), tempK.sub(uFreezingK), step(0.5, hasFreeze));
-      const aridMask = float(1.0)
-        .sub(smootherstep(0.10, 0.28, moist))
-        .mul(smootherstep(-4.0, 22.0, dT));
+      const dT = mix(tempK.sub(273.15), tempK.sub(uFreezingK), step(0.5, hasFreeze));
+      const heatBioW = float(1.0).sub(smootherstep(52.0, 74.0, dT));
+      const scorchedMask = smootherstep(58.0, 88.0, dT)
+        .mul(float(1.0).sub(landSnowMask))
+        .mul(float(1.0).sub(uIsMolten));
+      const aridMask = max(
+        float(1.0).sub(smootherstep(0.10, 0.28, moist)).mul(smootherstep(-4.0, 22.0, dT)),
+        scorchedMask.mul(0.65)
+      );
       const shrubMask = smootherstep(0.14, 0.24, moist)
         .mul(float(1.0).sub(smootherstep(0.28, 0.38, moist)))
         .mul(float(1.0).sub(smootherstep(0.32, 0.64, altNorm)))
-        .mul(uHasBiosphere);
+        .mul(uHasBiosphere)
+        .mul(heatBioW);
       const grassMask = smootherstep(0.26, 0.36, moist)
         .mul(float(1.0).sub(smootherstep(0.46, 0.56, moist)))
         .mul(smootherstep(6.0, 14.0, dT))
         .mul(float(1.0).sub(smootherstep(0.32, 0.66, altNorm)))
-        .mul(uHasBiosphere);
+        .mul(uHasBiosphere)
+        .mul(heatBioW);
       const forestMask = smootherstep(0.40, 0.54, moist)
         .mul(float(1.0).sub(smootherstep(0.36, 0.74, altNorm)))
-        .mul(uHasBiosphere);
+        .mul(uHasBiosphere)
+        .mul(heatBioW);
       const borealCol = uFlora.mul(vec3(0.62, 0.80, 0.88));
       const tropCol = uFlora.mul(vec3(0.76, 1.12, 0.78));
       const forestCol = mix(
@@ -287,6 +295,11 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
         uLandLow.mul(vec3(1.06, 1.04, 0.74)),
         uFlora.mul(vec3(1.14, 1.08, 0.68)),
         0.58
+      );
+      const scorchedCol = mix(
+        uLandLow.mul(vec3(1.18, 0.92, 0.68)),
+        uLandHigh.mul(vec3(1.08, 0.84, 0.62)),
+        0.35
       );
       const tundraMask = float(1.0)
         .sub(smootherstep(-8.0, 6.0, dT))
@@ -309,6 +322,7 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
       landCol.assign(mix(landCol, grassCol, grassMask.mul(float(1.0).sub(landSnowMask))));
       landCol.assign(mix(landCol, forestCol, forestMask.mul(float(1.0).sub(landSnowMask))));
       landCol.assign(mix(landCol, sandTint, beachMask.mul(0.72)));
+      landCol.assign(mix(landCol, scorchedCol, scorchedMask.mul(0.75)));
       landCol.assign(mix(landCol, mix(uLandHigh.mul(0.82), uIce.mul(0.76), 0.42), tundraMask.mul(0.60)));
       landCol.assign(mix(landCol, uIce, landSnowMask));
       // Stain large planetary-scale cryotectonic ice fissures deep sapphire-cyan (visible from Orrery!)

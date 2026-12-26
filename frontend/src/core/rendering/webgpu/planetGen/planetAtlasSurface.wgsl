@@ -181,25 +181,32 @@ fn evaluateLayerColor(raw: vec4<f32>, dir: vec3<f32>, fissureCurv: f32) -> vec3<
   );
 
   // C² 5-biome vegetated shading: Shrubland, Grassland/Savanna, Subarctic Boreal, Temperate Broadleaf, Tropical Rainforest
-  let dT = select(20.0, tempK - u.freezingK, hasFreeze > 0.5);
+  let dT = select(tempK - 273.15, tempK - u.freezingK, hasFreeze > 0.5);
+  let heatBioW = 1.0 - smootherstep(52.0, 74.0, dT);
+  let scorchedMask = smootherstep(58.0, 88.0, dT) * (1.0 - landSnowMask) * (1.0 - u.isMolten);
   let aridMask =
-    (1.0 - smootherstep(0.10, 0.28, moist)) *
-    smootherstep(-4.0, 22.0, dT);
+    max(
+      (1.0 - smootherstep(0.10, 0.28, moist)) * smootherstep(-4.0, 22.0, dT),
+      scorchedMask * 0.65
+    );
   let shrubMask =
     smootherstep(0.14, 0.24, moist) *
     (1.0 - smootherstep(0.28, 0.38, moist)) *
     (1.0 - smootherstep(0.32, 0.64, altNorm)) *
-    u.hasBiosphere;
+    u.hasBiosphere *
+    heatBioW;
   let grassMask =
     smootherstep(0.26, 0.36, moist) *
     (1.0 - smootherstep(0.46, 0.56, moist)) *
     smootherstep(6.0, 14.0, dT) *
     (1.0 - smootherstep(0.32, 0.66, altNorm)) *
-    u.hasBiosphere;
+    u.hasBiosphere *
+    heatBioW;
   let forestMask =
     smootherstep(0.40, 0.54, moist) *
     (1.0 - smootherstep(0.36, 0.74, altNorm)) *
-    u.hasBiosphere;
+    u.hasBiosphere *
+    heatBioW;
   let borealCol = u.flora.rgb * vec3<f32>(0.62, 0.80, 0.88);
   let tropCol = u.flora.rgb * vec3<f32>(0.76, 1.12, 0.78);
   let forestCol = mix(
@@ -209,6 +216,7 @@ fn evaluateLayerColor(raw: vec4<f32>, dir: vec3<f32>, fissureCurv: f32) -> vec3<
   );
   let shrubCol = mix(u.landLow.rgb * 1.02, u.flora.rgb * 0.76, 0.34);
   let grassCol = mix(u.landLow.rgb * vec3<f32>(1.06, 1.04, 0.74), u.flora.rgb * vec3<f32>(1.14, 1.08, 0.68), 0.58);
+  let scorchedCol = mix(u.landLow.rgb * vec3<f32>(1.18, 0.92, 0.68), u.landHigh.rgb * vec3<f32>(1.08, 0.84, 0.62), 0.35);
   let tundraMask = (1.0 - smootherstep(-8.0, 6.0, dT)) * hasFreeze;
   let beachMask =
     (1.0 - smootherstep(0.0, 0.065, altNorm)) *
@@ -228,6 +236,7 @@ fn evaluateLayerColor(raw: vec4<f32>, dir: vec3<f32>, fissureCurv: f32) -> vec3<
   landCol = mix(landCol, grassCol, grassMask * (1.0 - landSnowMask));
   landCol = mix(landCol, forestCol, forestMask * (1.0 - landSnowMask));
   landCol = mix(landCol, sandTint, beachMask * 0.72);
+  landCol = mix(landCol, scorchedCol, scorchedMask * 0.75);
   landCol = mix(landCol, mix(u.landHigh.rgb * 0.82, u.ice.rgb * 0.76, 0.42), tundraMask * 0.60);
   landCol = mix(landCol, u.ice.rgb, landSnowMask);
   // Stain large planetary-scale cryotectonic ice fissures deep sapphire-cyan (matches Orrery 3D)

@@ -630,7 +630,7 @@ export function classifyBiomeFromGpuSample(
     };
   }
 
-  const dT = palette.freezingPointK > 1 ? sample.temperatureK - palette.freezingPointK : 20;
+  const dT = palette.freezingPointK > 1 ? sample.temperatureK - palette.freezingPointK : sample.temperatureK - 273.15;
 
   if (palette.freezingPointK > 1 && dT <= 2) {
     return {
@@ -659,7 +659,41 @@ export function classifyBiomeFromGpuSample(
     };
   }
 
+  if (dT >= 115) {
+    return {
+      biome: sample.moisture < 0.28 ? 'Scorched Dunes / Desert' : 'Scorched Barren Badlands',
+      biomeColor: alt > 0.45 ? palette.landHighHex : palette.landLowHex,
+      isOcean: false,
+      featureName: 'Hyper-Thermal Crust',
+    };
+  }
+
+  if (dT >= 74) {
+    return {
+      biome: sample.moisture < 0.35 ? 'Parched Thermal Desert' : 'Scorched Barren Plains',
+      biomeColor: alt > 0.45 ? palette.landHighHex : palette.landLowHex,
+      isOcean: false,
+      featureName: 'Thermal Badlands',
+    };
+  }
+
   if (palette.hasBiosphere && alt < 0.72) {
+    if (dT >= 58) {
+      if (sample.moisture >= 0.15 && alt < 0.62) {
+        return {
+          biome: 'Heat-Stressed Scrub',
+          biomeColor: palette.landLowHex,
+          isOcean: false,
+          featureName: 'Arid Scrub Basin',
+        };
+      }
+      return {
+        biome: sample.moisture < 0.26 ? 'Arid Dunes / Desert' : 'Silicate Regolith Plains',
+        biomeColor: palette.landLowHex,
+        isOcean: false,
+        featureName: 'Thermal Basin',
+      };
+    }
     if (dT >= 26 && sample.moisture >= 0.52) {
       return {
         biome: 'Tropical Rainforest',

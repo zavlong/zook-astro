@@ -193,6 +193,36 @@ describe('Stage 3 unified planet params builder, cube-sphere & TSL atlas materia
       pal
     );
     expect(ice.biome).toContain('Ice');
+
+    // Upper thermal barrenness thresholds on a living H2O world (freezingPointK = 273.15)
+    expect(
+      classifyBiomeFromGpuSample(
+        { elevation: params.seaLevel + 0.08, temperatureK: 438, moisture: 0.85, cloudDensity: 0.81 },
+        params,
+        pal
+      ).biome
+    ).toBe('Scorched Barren Badlands');
+    expect(
+      classifyBiomeFromGpuSample(
+        { elevation: params.seaLevel + 0.08, temperatureK: 360, moisture: 0.85, cloudDensity: 0.6 },
+        params,
+        pal
+      ).biome
+    ).toBe('Scorched Barren Plains');
+    expect(
+      classifyBiomeFromGpuSample(
+        { elevation: params.seaLevel + 0.08, temperatureK: 338, moisture: 0.85, cloudDensity: 0.5 },
+        params,
+        pal
+      ).biome
+    ).toBe('Heat-Stressed Scrub');
+    expect(
+      classifyBiomeFromGpuSample(
+        { elevation: params.seaLevel + 0.08, temperatureK: 305, moisture: 0.85, cloudDensity: 0.5 },
+        params,
+        pal
+      ).biome
+    ).toBe('Tropical Rainforest');
   });
 
   it('aligns H2SO4, SO2, Brine, and Perchlorate solvent palettes and M-dwarf flora hexes', () => {

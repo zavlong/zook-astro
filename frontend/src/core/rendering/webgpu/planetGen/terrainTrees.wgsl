@@ -194,7 +194,9 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
   let coastW = select(1.0, smootherstep(0.012, 0.075, altNorm), hasOcean);
   let timberW = 1.0 - smootherstep(0.32, 0.68, altNorm);
   let moistW = smootherstep(0.14, 0.24, moist);
-  let tempW = select(1.0, smootherstep(freezingK - 8.0, freezingK + 4.0, tempK), freezingK > 1.0);
+  let dTHeat = select(tempK - 273.15, tempK - freezingK, freezingK > 1.0);
+  let heatW = 1.0 - smootherstep(50.0, 72.0, dTHeat);
+  let tempW = select(1.0, smootherstep(freezingK - 8.0, freezingK + 4.0, tempK), freezingK > 1.0) * heatW;
   let slopeW = 1.0 - smootherstep(0.20, 0.42, slope);
   let lavaFissureW = (1.0 - smootherstep(0.04, 0.14, lf.x)) * (1.0 - smootherstep(0.35, 0.58, lf.y));
   let baseSuit = coastW * timberW * moistW * tempW * slopeW * lavaFissureW;
@@ -443,15 +445,22 @@ fn shadeTreeSurface(in: TreeVSOut, atlasSample: vec4<f32>, useAtlas: bool) -> ve
   let rootAO = mix(0.42, 1.0, smoothstep(0.0, 0.24, localH));
   let barkCol = u.landLow.rgb * barkScale * (0.72 + bN * 0.52) * rootAO;
 
-  // Foliage hue variation + atlas vein/depth shading + fake crown AO
-  let hueShift = mix(vec3<f32>(0.92, 1.04, 0.92), vec3<f32>(1.10, 0.98, 0.84), tint);
-  let atlasShade = select(1.0, mix(1.0, 0.70 + atlasSample.r * 0.58, detailFade), useAtlas);
-  let veinLift = select(0.0, atlasSample.g * 0.16 * detailFade, useAtlas);
-  let leafCol = leafTint * hueShift * atlasShade * (0.86 + in.partAO.y * 0.28) + vec3<f32>(veinLift) * leafTint;
+  // Foliage hue variation (per-instance + intra-cluster `.b` shift) + atlas vein/depth shading
+  let hueShift = mix(vec3<f32>(0.90, 1.05, 0.90), vec3<f32>(1.12, 0.97, 0.80), tint);
+  let clusterShift = select(1.0, atlasSample.b, useAtlas);
+  let intraHue = mix(vec3<f32>(0.88, 1.04, 0.90), vec3<f32>(1.14, 1.06, 0.78), clamp((clusterShift - 0.12) * 1.45, 0.0, 1.0));
+  let atlasShade = select(1.0, mix(1.0, 0.66 + atlasSample.r * 0.64, detailFade), useAtlas);
+  let veinLift = select(0.0, atlasSample.g * 0.18 * detailFade, useAtlas);
+  let leafCol = leafTint * hueShift * mix(vec3<f32>(1.0), intraHue, detailFade * 0.85) * atlasShade * (0.86 + in.partAO.y * 0.28) + vec3<f32>(veinLift) * leafTint;
+
+  // Warm backlit subsurface leaf translucency when looking toward the star through canopy cards
+  let V = normalize(-in.relPos);
+  let sss = pow(max(0.0, dot(V, -L)), 3.0) * isLeaf * (0.28 + 0.52 * select(0.4, atlasSample.g, useAtlas)) * dayFactor;
+  let sssTint = leafTint * starTint * vec3<f32>(1.28, 1.38, 0.68) * sss * 0.52;
 
   let baseCol = mix(barkCol, leafCol, isLeaf) * in.partAO.y;
-  let wrap = max(0.0, (dot(N, L) + 0.38) / 1.38) * isLeaf * 0.38;
-  var lit = baseCol * (skyAmbient * (0.36 + 0.28 * max(0.0, N.y)) + starTint * (ndl * 1.18 + wrap));
+  let wrap = max(0.0, (dot(N, L) + 0.42) / 1.42) * isLeaf * 0.42;
+  var lit = baseCol * (skyAmbient * (0.38 + 0.30 * max(0.0, N.y)) + starTint * (ndl * 1.16 + wrap)) + sssTint;
   lit = lit / (vec3<f32>(0.88) + lit * 0.32);
 
   let pressureBar = max(0.0, u.cameraMeta.z);

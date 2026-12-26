@@ -225,25 +225,32 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   );
 
   // C² 5-biome vegetated shading
-  let dT = select(20.0, tempK - freezingK, hasFreeze > 0.5);
+  let dT = select(tempK - 273.15, tempK - freezingK, hasFreeze > 0.5);
+  let heatBioW = 1.0 - smootherstep(52.0, 74.0, dT);
+  let scorchedMask = smootherstep(58.0, 88.0, dT) * (1.0 - landSnowMask) * (1.0 - isMolten);
   let aridMask =
-    (1.0 - smootherstep(0.10, 0.28, moist)) *
-    smootherstep(-4.0, 22.0, dT);
+    max(
+      (1.0 - smootherstep(0.10, 0.28, moist)) * smootherstep(-4.0, 22.0, dT),
+      scorchedMask * 0.65
+    );
   let shrubMask =
     smootherstep(0.14, 0.24, moist) *
     (1.0 - smootherstep(0.28, 0.38, moist)) *
     (1.0 - smootherstep(0.32, 0.64, altNorm)) *
-    hasBiosphere;
+    hasBiosphere *
+    heatBioW;
   let grassMask =
     smootherstep(0.26, 0.36, moist) *
     (1.0 - smootherstep(0.46, 0.56, moist)) *
     smootherstep(6.0, 14.0, dT) *
     (1.0 - smootherstep(0.32, 0.66, altNorm)) *
-    hasBiosphere;
+    hasBiosphere *
+    heatBioW;
   let forestMask =
     smootherstep(0.40, 0.54, moist) *
     (1.0 - smootherstep(0.36, 0.74, altNorm)) *
-    hasBiosphere;
+    hasBiosphere *
+    heatBioW;
   let borealCol = u.flora.rgb * vec3<f32>(0.62, 0.80, 0.88);
   let tropCol = u.flora.rgb * vec3<f32>(0.76, 1.12, 0.78);
   let forestCol = mix(
@@ -253,6 +260,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   );
   let shrubCol = mix(u.landLow.rgb * 1.02, u.flora.rgb * 0.76, 0.34);
   let grassCol = mix(u.landLow.rgb * vec3<f32>(1.06, 1.04, 0.74), u.flora.rgb * vec3<f32>(1.14, 1.08, 0.68), 0.58);
+  let scorchedCol = mix(u.landLow.rgb * vec3<f32>(1.18, 0.92, 0.68), u.landHigh.rgb * vec3<f32>(1.08, 0.84, 0.62), 0.35);
   let tundraMask = (1.0 - smootherstep(-8.0, 6.0, dT)) * hasFreeze;
   let beachMask =
     (1.0 - smootherstep(0.0, 0.065, altNorm)) *
@@ -278,6 +286,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   landCol = mix(landCol, grassCol, grassMask * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.8));
   landCol = mix(landCol, forestCol, forestMask * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.85));
   landCol = mix(landCol, sandTint, beachMask * 0.72);
+  landCol = mix(landCol, scorchedCol, scorchedMask * 0.75 * (1.0 - cliffMask * 0.5));
   landCol = landCol * (1.0 - wetShoreMask * 0.28);
   landCol = mix(landCol, mix(u.landHigh.rgb * 0.82, u.ice.rgb * 0.76, 0.42), tundraMask * 0.60);
   landCol = mix(landCol, u.ice.rgb, landSnowMask * (1.0 - cliffMask * 0.65));
@@ -311,10 +320,10 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let wIce = glacialIceW;
   let wGrass = clamp((grassMask + shrubMask * 0.5) * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.85), 0.0, 1.0);
   let wForest = clamp(forestMask * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.88), 0.0, 1.0);
-  let wSand = clamp(max(aridMask * (1.0 - airlessK), beachMask * 0.92) * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.8), 0.0, 1.0);
+  let wSand = clamp(max(aridMask * (1.0 - airlessK), max(beachMask * 0.92, scorchedMask * 0.55)) * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.8), 0.0, 1.0);
   let wTundra = clamp(tundraMask * 0.75 * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.8), 0.0, 1.0);
   let coveredW = clamp(wSnow + wIce + wGrass + wForest + wSand + wTundra, 0.0, 1.0);
-  let wRock = max(cliffMask * (1.0 - wIce), max(0.0, 1.0 - coveredW));
+  let wRock = max(max(cliffMask * (1.0 - wIce), scorchedMask * 0.45 * (1.0 - wIce)), max(0.0, 1.0 - coveredW));
 
   // Submerged seabed material OR elevated polar ice-shelf cliff wall / snow plateau
   var biomeCol = landCol;

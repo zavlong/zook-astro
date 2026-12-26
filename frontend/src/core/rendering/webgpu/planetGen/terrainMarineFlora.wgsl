@@ -168,6 +168,10 @@ fn cs_place_marine_flora(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (tempK <= u.sunDir.w - 2.0) {
     return;
   }
+  let dTMarine = select(tempK - 273.15, tempK - u.sunDir.w, u.sunDir.w > 1.0);
+  if (dTMarine >= 85.0) {
+    return;
+  }
   if (nrm.y <= 0.45) {
     return;
   }
@@ -184,7 +188,8 @@ fn cs_place_marine_flora(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (reefMask < minMask) {
     return;
   }
-  let spawnProb = select(0.58, 0.38, isAbyssal) * smoothstep(minMask, minMask + 0.25, reefMask);
+  let heatMarineW = 1.0 - smootherstep(58.0, 85.0, dTMarine);
+  let spawnProb = select(0.58, 0.38, isAbyssal) * smoothstep(minMask, minMask + 0.25, reefMask) * heatMarineW;
   if (hJit.z > spawnProb) {
     return;
   }

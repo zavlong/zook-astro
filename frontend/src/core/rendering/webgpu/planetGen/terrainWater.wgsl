@@ -243,18 +243,20 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   var matMask: f32 = 0.0;
   var matDetail: f32 = 0.5;
   if (hasBio && seaIceMask < 0.95) {
+    let dTWater = select(in.tempK - 273.15, in.tempK - freezingK, freezingK > 1.0);
+    let heatAlgaeW = 1.0 - smootherstep(58.0, 88.0, dTWater);
     let aDrift = vec3<f32>(u.cameraMeta.w * 0.64, 0.0, -u.cameraMeta.w * 0.42);
     let bloom1 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + aDrift, 8u), seed + 31121u);
     let bloom2 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + aDrift * 0.65, 7u), seed + 31799u);
     let shelfBoost = 0.38 + 0.62 * exp(-depthM * 0.012);
-    bloomMask = smoothstep(0.46, 0.78, bloom1 * 0.60 + bloom2 * 0.40) * shelfBoost * (1.0 - seaIceMask);
+    bloomMask = smoothstep(0.46, 0.78, bloom1 * 0.60 + bloom2 * 0.40) * shelfBoost * (1.0 - seaIceMask) * heatAlgaeW;
 
     let matFade = 1.0 - smootherstep(1200.0, 2800.0, dist);
     if (matFade > 0.005) {
       let mCoarse = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + aDrift * 1.1, 5u), seed + 32413u);
       matDetail = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + aDrift * 1.35, 3u), seed + 32993u);
       let matGate = smoothstep(0.48, 0.72, bloom1 * 0.55 + mCoarse * 0.45);
-      matMask = smoothstep(0.42, 0.74, mCoarse * 0.62 + matDetail * 0.38) * matGate * matFade * (1.0 - seaIceMask);
+      matMask = smoothstep(0.42, 0.74, mCoarse * 0.62 + matDetail * 0.38) * matGate * matFade * (1.0 - seaIceMask) * heatAlgaeW;
     }
   }
 

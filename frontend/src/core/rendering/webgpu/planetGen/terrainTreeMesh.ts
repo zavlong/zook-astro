@@ -10,12 +10,13 @@
  *   Biome 4 Shrubland (12..14, atlas Q3): Chaparral Bush, Juniper Scrub, Flowering Heath
  *
  * 3-Tier LODs:
- *   - LOD0 (0–45 m): Tapered trunks/boughs (`partId=0`) + tightly trimmed 8-vertex
- *     octagonal polygonal leaf-cluster cards (`partId=1`) mapped into the `512×512`
+ *   - LOD0 (0–110 m): Smooth-normal curved trunks, flared root collars, arched tropical
+ *     buttress roots, multi-tier branching (`partId=0`) + tightly trimmed 8-vertex
+ *     octagonal polygonal leaf-cluster cards (`partId=1`) mapped into the `1024×1024`
  *     procedural leaf atlas. Alpha-masked (`discard`), never alpha-blended.
- *   - LOD1 (45–160 m): Simplified trunks/stems + larger 4-vertex simplified leaf-cluster
+ *   - LOD1 (110–360 m): Simplified trunks/stems + larger 4-vertex simplified leaf-cluster
  *     cards (`partId=1`) mapped into the same leaf atlas (intermediate leafy stage!).
- *   - LOD2 (160 m+): Ultra-light opaque grounded biome impostors (NO `discard`, Early-Z intact).
+ *   - LOD2 (360 m+): Ultra-light opaque grounded biome impostors (NO `discard`, Early-Z intact).
  *
  * Vertex layout (`TREE_VERTEX_STRIDE = 40` bytes / 10 floats):
  *   pos.xyz (12 B) | normal.xyz (12 B) | partId (4 B) | crownAO (4 B) | uv.xy (8 B)
@@ -109,7 +110,7 @@ function pushFaceTriUV(
   inds.push(ia, ib, ic);
 }
 
-/** Builds a tapered faceted limb/trunk with cylindrical bark UVs (`u ∈ [0,1]`, `v ∈ [0,1]`). */
+/** Builds a tapered limb/trunk with smooth radial cylindrical normals and UVs. */
 function pushTaperedLimb(
   verts: number[],
   inds: number[],
@@ -119,7 +120,8 @@ function pushTaperedLimb(
   r1: number,
   sides: number,
   ao0: number,
-  ao1: number
+  ao1: number,
+  flareBase = 1.0
 ): void {
   const axis = norm3(sub3(p1, p0));
   const ref: V3 = Math.abs(axis[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
@@ -127,6 +129,7 @@ function pushTaperedLimb(
   const v = norm3(cross3(axis, u));
   const v0 = clamp01(p0[1]);
   const v1 = clamp01(p1[1]);
+  const slopeBias = (r0 * flareBase - r1) / Math.max(0.05, Math.hypot(p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]));
 
   for (let i = 0; i < sides; i++) {
     const u0 = i / sides;
@@ -137,14 +140,60 @@ function pushTaperedLimb(
     const c1 = Math.cos(a1), s1 = Math.sin(a1);
     const dir0: V3 = [u[0] * c0 + v[0] * s0, u[1] * c0 + v[1] * s0, u[2] * c0 + v[2] * s0];
     const dir1: V3 = [u[0] * c1 + v[0] * s1, u[1] * c1 + v[1] * s1, u[2] * c1 + v[2] * s1];
+    // Smooth radial normal blended slightly upward along taper for rounded bark shading
+    const n0 = norm3([dir0[0] + axis[0] * slopeBias * 0.45, dir0[1] + axis[1] * slopeBias * 0.45, dir0[2] + axis[2] * slopeBias * 0.45]);
+    const n1 = norm3([dir1[0] + axis[0] * slopeBias * 0.45, dir1[1] + axis[1] * slopeBias * 0.45, dir1[2] + axis[2] * slopeBias * 0.45]);
+    const rb0 = r0 * flareBase;
 
-    const b0: V3 = [p0[0] + dir0[0] * r0, p0[1] + dir0[1] * r0, p0[2] + dir0[2] * r0];
-    const b1: V3 = [p0[0] + dir1[0] * r0, p0[1] + dir1[1] * r0, p0[2] + dir1[2] * r0];
-    const t0: V3 = [p1[0] + dir0[0] * r1, p1[1] + dir0[1] * r1, p1[2] + dir0[2] * r1];
-    const t1: V3 = [p1[0] + dir1[0] * r1, p1[1] + dir1[1] * r1, p1[2] + dir1[2] * r1];
-    pushFaceTriUV(verts, inds, b0, t1, t0, 0.0, ao0, ao1, ao1, [u0, v0], [u1, v1], [u0, v1]);
-    pushFaceTriUV(verts, inds, b0, b1, t1, 0.0, ao0, ao0, ao1, [u0, v0], [u1, v0], [u1, v1]);
+    const b0: V3 = [p0[0] + dir0[0] * rb0, clamp01(p0[1] + dir0[1] * rb0), p0[2] + dir0[2] * rb0];
+    const b1: V3 = [p0[0] + dir1[0] * rb0, clamp01(p0[1] + dir1[1] * rb0), p0[2] + dir1[2] * rb0];
+    const t0: V3 = [p1[0] + dir0[0] * r1, clamp01(p1[1] + dir0[1] * r1), p1[2] + dir0[2] * r1];
+    const t1: V3 = [p1[0] + dir1[0] * r1, clamp01(p1[1] + dir1[1] * r1), p1[2] + dir1[2] * r1];
+
+    const ib0 = pushVert(verts, b0, n0, 0.0, ao0, [u0, v0]);
+    const ib1 = pushVert(verts, b1, n1, 0.0, ao0, [u1, v0]);
+    const it0 = pushVert(verts, t0, n0, 0.0, ao1, [u0, v1]);
+    const it1 = pushVert(verts, t1, n1, 0.0, ao1, [u1, v1]);
+    inds.push(ib0, it1, it0, ib0, ib1, it1);
   }
+}
+
+/** Builds a smooth multi-segment curving trunk with organic lean and flared root collar. */
+function pushCurvedTrunk(
+  verts: number[],
+  inds: number[],
+  points: ReadonlyArray<V3>,
+  radii: ReadonlyArray<number>,
+  sides: number,
+  ao0: number,
+  ao1: number
+): void {
+  const segs = points.length - 1;
+  for (let s = 0; s < segs; s++) {
+    const t0 = s / segs;
+    const t1 = (s + 1) / segs;
+    const a0 = ao0 + (ao1 - ao0) * t0;
+    const a1 = ao0 + (ao1 - ao0) * t1;
+    pushTaperedLimb(verts, inds, points[s], points[s + 1], radii[s], radii[s + 1], sides, a0, a1);
+  }
+}
+
+/** Builds an arched organic flaring buttress root sweeping smoothly into the ground. */
+function pushArchedButtress(
+  verts: number[],
+  inds: number[],
+  angle: number,
+  topY: number,
+  reach: number,
+  rTop: number,
+  rBase: number
+): void {
+  const ca = Math.cos(angle), sa = Math.sin(angle);
+  const p0: V3 = [ca * reach, 0.0, sa * reach];
+  const p1: V3 = [ca * reach * 0.62, topY * 0.34, sa * reach * 0.62];
+  const p2: V3 = [ca * reach * 0.30, topY * 0.72, sa * reach * 0.30];
+  const p3: V3 = [ca * 0.025, topY, sa * 0.025];
+  pushCurvedTrunk(verts, inds, [p0, p1, p2, p3], [rBase, rBase * 0.80, rTop * 1.15, rTop], 6, 0.36, 0.72);
 }
 
 /**
@@ -419,75 +468,208 @@ function buildArchetypeLod0(verts: number[], inds: number[], archId: number): vo
   const rot = v * 0.72;
 
   if (biome === 0) {
-    // Subarctic conifers (atlas Q0: 0, 0)
-    const lean = v === 2 ? 0.08 : 0.0;
-    const widthMul = v === 1 ? 1.24 : v === 2 ? 0.92 : 1.0;
-    pushTaperedLimb(verts, inds, [0, 0, 0], [lean, 0.92, 0], 0.044, 0.012, 6, 0.40, 0.82);
+    // Subarctic conifers (atlas Q0: 0, 0) — curved smooth trunk + 6 lush drooping needle whorls
+    const lean = v === 2 ? 0.08 : v === 1 ? -0.04 : 0.02;
+    const widthMul = v === 1 ? 1.24 : v === 2 ? 0.90 : 1.02;
+    pushCurvedTrunk(
+      verts,
+      inds,
+      [
+        [0, 0, 0],
+        [lean * 0.16, 0.18, lean * 0.06],
+        [lean * 0.52, 0.48, -lean * 0.04],
+        [lean * 0.84, 0.74, lean * 0.03],
+        [lean, 0.94, 0],
+      ],
+      [0.056, 0.041, 0.030, 0.020, 0.009],
+      8,
+      0.38,
+      0.86
+    );
     const tiers = [
-      { y: 0.28, r: 0.21 * widthMul, w: 0.20 * widthMul, h: 0.16, n: 6, ao: 0.56 },
-      { y: 0.47, r: 0.16 * widthMul, w: 0.18 * widthMul, h: 0.15, n: 5, ao: 0.68 },
-      { y: 0.65, r: 0.11 * widthMul, w: 0.15 * widthMul, h: 0.14, n: 4, ao: 0.80 },
-      { y: 0.82, r: 0.05 * widthMul, w: 0.12 * widthMul, h: 0.14, n: 3, ao: 0.92 },
+      { y: 0.22, r: 0.18 * widthMul, w: 0.16 * widthMul, h: 0.12, n: 7, ao: 0.52, p: -0.48 },
+      { y: 0.36, r: 0.16 * widthMul, w: 0.15 * widthMul, h: 0.12, n: 7, ao: 0.60, p: -0.44 },
+      { y: 0.50, r: 0.13 * widthMul, w: 0.14 * widthMul, h: 0.11, n: 6, ao: 0.69, p: -0.42 },
+      { y: 0.63, r: 0.10 * widthMul, w: 0.12 * widthMul, h: 0.11, n: 5, ao: 0.78, p: -0.38 },
+      { y: 0.75, r: 0.07 * widthMul, w: 0.10 * widthMul, h: 0.10, n: 4, ao: 0.86, p: -0.30 },
+      { y: 0.87, r: 0.035 * widthMul, w: 0.085 * widthMul, h: 0.095, n: 3, ao: 0.94, p: -0.18 },
     ];
     for (let t = 0; t < tiers.length; t++) {
       const tr = tiers[t];
-      pushLeafRosette(verts, inds, [lean * tr.y, tr.y, 0], tr.r, tr.w, tr.h, tr.n, -0.45, rot + t * 0.55, [lean * 0.5, 0.54, 0], tr.ao, 0, 0);
+      const cx = lean * tr.y;
+      if (t <= 2) {
+        // Short radiating pine boughs beneath lower whorls
+        for (let b = 0; b < 3; b++) {
+          const ba = rot + t * 0.55 + (b / 3) * Math.PI * 2;
+          pushTaperedLimb(verts, inds, [cx, tr.y + 0.03, 0], [cx + Math.cos(ba) * tr.r * 0.88, tr.y - 0.01, Math.sin(ba) * tr.r * 0.88], 0.016, 0.006, 5, 0.54, 0.74);
+        }
+      }
+      pushLeafRosette(verts, inds, [cx, tr.y, 0], tr.r, tr.w, tr.h, tr.n, tr.p, rot + t * 0.48, [lean * 0.5, 0.52, 0], tr.ao, 0, 0);
     }
   } else if (biome === 1) {
-    // Temperate broadleaf (atlas Q1: 1, 0)
-    const forkH = v === 2 ? 0.36 : 0.46;
-    const r0 = v === 0 ? 0.068 : v === 1 ? 0.056 : 0.048;
-    pushTaperedLimb(verts, inds, [0, 0, 0], [0, forkH, 0], r0, r0 * 0.52, 6, 0.42, 0.82);
-    const spread = v === 0 ? 0.26 : v === 1 ? 0.19 : 0.23;
-    const crownY = v === 1 ? 0.72 : 0.68;
-    for (let i = 0; i < 3; i++) {
-      const a = rot + (i / 3) * Math.PI * 2;
-      const tip: V3 = [Math.cos(a) * spread, crownY - 0.08, Math.sin(a) * spread];
-      pushTaperedLimb(verts, inds, [0, forkH * 0.82, 0], tip, r0 * 0.42, r0 * 0.18, 4, 0.66, 0.84);
-      pushLeafRosette(verts, inds, tip, 0.10, 0.23, 0.21, 3, 0.35, a, [0, crownY, 0], 0.74, 1, 0);
+    // Temperate broadleaf (atlas Q1: 1, 0) — flared curved trunk, primary + secondary boughs, layered sprigs
+    const forkH = v === 2 ? 0.34 : 0.44;
+    const r0 = v === 0 ? 0.076 : v === 1 ? 0.064 : 0.056;
+    const swayX = v === 1 ? 0.04 : v === 2 ? -0.05 : 0.02;
+    pushCurvedTrunk(
+      verts,
+      inds,
+      [
+        [0, 0, 0],
+        [swayX * 0.3, forkH * 0.24, 0.01],
+        [swayX * 0.8, forkH * 0.62, -0.015],
+        [swayX, forkH, 0.0],
+      ],
+      [r0 * 1.28, r0 * 0.82, r0 * 0.66, r0 * 0.50],
+      8,
+      0.38,
+      0.82
+    );
+    // Short flared root buttresses at trunk collar
+    for (let i = 0; i < 4; i++) {
+      const a = rot + (i / 4) * Math.PI * 2 + 0.3;
+      pushArchedButtress(verts, inds, a, 0.14, r0 * 1.9, r0 * 0.24, r0 * 0.36);
     }
-    pushLeafRosette(verts, inds, [0, crownY + 0.08, 0], 0.12, 0.26, 0.22, 4, 0.55, rot + 0.4, [0, crownY, 0], 0.88, 1, 0);
-    pushLeafCard(verts, inds, [0, crownY + 0.22, 0], [1, 0, 0], [0, 0.35, 1], 0.22, 0.20, [0, crownY, 0], 0.96, 1, 0);
+    const limbCount = v === 0 ? 5 : 4;
+    const spread = v === 0 ? 0.28 : v === 1 ? 0.21 : 0.24;
+    const crownY = v === 1 ? 0.72 : 0.68;
+    for (let i = 0; i < limbCount; i++) {
+      const a = rot + (i / limbCount) * Math.PI * 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const mid: V3 = [swayX + ca * spread * 0.54, forkH + (crownY - forkH) * 0.48, sa * spread * 0.54];
+      const tip: V3 = [swayX + ca * spread, crownY - 0.08 + (i % 2) * 0.06, sa * spread];
+      pushCurvedTrunk(verts, inds, [[swayX, forkH * 0.88, 0], mid, tip], [r0 * 0.40, r0 * 0.27, r0 * 0.16], 6, 0.64, 0.84);
+      // Secondary fork twig off each primary bough
+      const a2 = a + (i % 2 === 0 ? 0.58 : -0.58);
+      const subTip: V3 = [mid[0] + Math.cos(a2) * 0.13, mid[1] + 0.14, mid[2] + Math.sin(a2) * 0.13];
+      pushTaperedLimb(verts, inds, mid, subTip, r0 * 0.19, r0 * 0.09, 5, 0.74, 0.88);
+
+      pushLeafRosette(verts, inds, tip, 0.09, 0.155, 0.145, 5, 0.28, a, [swayX, crownY, 0], 0.72, 1, 0);
+      pushLeafRosette(verts, inds, subTip, 0.065, 0.14, 0.13, 3, 0.55, a2, [swayX, crownY, 0], 0.84, 1, 0);
+    }
+    pushLeafRosette(verts, inds, [swayX, crownY + 0.08, 0], 0.14, 0.17, 0.15, 6, 0.42, rot + 0.35, [swayX, crownY, 0], 0.86, 1, 0);
+    pushLeafRosette(verts, inds, [swayX, crownY + 0.19, 0], 0.075, 0.16, 0.14, 4, 0.72, rot + 0.7, [swayX, crownY, 0], 0.94, 1, 0);
   } else if (biome === 2) {
     // Tropical rainforest (atlas Q2: 0, 1)
-    const leanX = v === 1 ? 0.14 : 0.0;
-    const topY = v === 1 ? 0.80 : 0.74;
-    pushTaperedLimb(verts, inds, [0, 0, 0], [leanX * 0.5, topY * 0.5, 0], 0.056, 0.036, 6, 0.38, 0.74);
-    pushTaperedLimb(verts, inds, [leanX * 0.5, topY * 0.5, 0], [leanX, topY, 0], 0.036, 0.022, 5, 0.74, 0.88);
-    if (v !== 1) {
-      for (let i = 0; i < 3; i++) {
-        const a = (i / 3) * Math.PI * 2 + rot;
-        pushTaperedLimb(verts, inds, [Math.cos(a) * 0.13, 0.0, Math.sin(a) * 0.13], [Math.cos(a) * 0.02, 0.24, Math.sin(a) * 0.02], 0.028, 0.015, 4, 0.38, 0.70);
+    if (v === 1) {
+      // Curved Fan-Crown Palm: 8-segment leaning ringed trunk + 10 arched 2-segment drooping fronds
+      const pts: V3[] = [];
+      const rads: number[] = [];
+      for (let s = 0; s <= 8; s++) {
+        const t = s / 8;
+        pts.push([Math.sin(t * 1.45) * 0.13, t * 0.80, Math.cos(t * 2.2) * 0.025 - 0.025]);
+        rads.push(0.056 * (1.0 - t * 0.52) + (s === 0 ? 0.018 : 0));
       }
+      pushCurvedTrunk(verts, inds, pts, rads, 8, 0.40, 0.88);
+      const top = pts[8];
+      for (let f = 0; f < 10; f++) {
+        const a = rot + (f / 10) * Math.PI * 2;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        const rise = f % 2 === 0 ? 0.09 : 0.04;
+        const right: V3 = [-sa, 0, ca];
+        const seg1C: V3 = [top[0] + ca * 0.14, top[1] + rise, top[2] + sa * 0.14];
+        const seg1Up: V3 = [ca * 0.88, 0.46, sa * 0.88];
+        const seg2C: V3 = [top[0] + ca * 0.30, top[1] + rise - 0.08, top[2] + sa * 0.30];
+        const seg2Up: V3 = [ca * 0.78, -0.62, sa * 0.78];
+        pushLeafCard(verts, inds, seg1C, right, seg1Up, 0.13, 0.17, top, 0.82, 0, 1);
+        pushLeafCard(verts, inds, seg2C, right, seg2Up, 0.11, 0.16, top, 0.92, 0, 1);
+      }
+      pushLeafRosette(verts, inds, [top[0], top[1] + 0.09, top[2]], 0.08, 0.14, 0.13, 4, 0.55, rot + 0.3, top, 0.96, 0, 1);
+    } else {
+      // Buttressed Kapok / Multi-Tier Giant: smooth curved trunk + 5–6 arched flaring buttresses + multi-tier boughs
+      const leanX = v === 2 ? -0.04 : 0.03;
+      const topY = v === 2 ? 0.74 : 0.70;
+      const r0 = v === 2 ? 0.068 : 0.062;
+      pushCurvedTrunk(
+        verts,
+        inds,
+        [
+          [0, 0, 0],
+          [leanX * 0.25, topY * 0.22, 0.015],
+          [leanX * 0.65, topY * 0.52, -0.012],
+          [leanX, topY * 0.84, 0.008],
+          [leanX, topY, 0.0],
+        ],
+        [r0 * 1.32, r0 * 0.84, r0 * 0.64, r0 * 0.50, r0 * 0.36],
+        9,
+        0.36,
+        0.86
+      );
+      const buttCount = v === 2 ? 6 : 5;
+      for (let i = 0; i < buttCount; i++) {
+        const a = (i / buttCount) * Math.PI * 2 + rot;
+        const reach = 0.15 + (i % 2) * 0.035;
+        const bTop = 0.24 + (i % 2) * 0.05;
+        pushArchedButtress(verts, inds, a, bTop, reach, r0 * 0.34, r0 * 0.54);
+      }
+      // Mid-story understory boughs on Multi-Tier Giant
+      if (v === 2) {
+        for (let i = 0; i < 4; i++) {
+          const a = rot + 0.4 + (i / 4) * Math.PI * 2;
+          const ca = Math.cos(a), sa = Math.sin(a);
+          const uTip: V3 = [leanX * 0.7 + ca * 0.22, 0.52 + (i % 2) * 0.04, sa * 0.22];
+          pushTaperedLimb(verts, inds, [leanX * 0.65, 0.44, 0], uTip, r0 * 0.28, r0 * 0.11, 5, 0.58, 0.78);
+          pushLeafRosette(verts, inds, uTip, 0.08, 0.15, 0.125, 4, -0.25, a, [leanX, 0.62, 0], 0.66, 0, 1);
+        }
+      }
+      // 5 wide spreading primary crown boughs + smaller multi-angle spray cards
+      const boughN = 5;
+      for (let i = 0; i < boughN; i++) {
+        const a = rot + (i / boughN) * Math.PI * 2;
+        const ca = Math.cos(a), sa = Math.sin(a);
+        const reach = 0.27 + (i % 2) * 0.04;
+        const mid: V3 = [leanX + ca * reach * 0.52, topY - 0.04, sa * reach * 0.52];
+        const tip: V3 = [leanX + ca * reach, topY + 0.04 + (i % 2) * 0.04, sa * reach];
+        pushCurvedTrunk(verts, inds, [[leanX, topY - 0.12, 0], mid, tip], [r0 * 0.34, r0 * 0.22, r0 * 0.12], 6, 0.68, 0.86);
+        pushLeafRosette(verts, inds, tip, 0.095, 0.165, 0.135, 5, -0.18, a, [leanX, topY + 0.02, 0], 0.80, 0, 1);
+        pushLeafRosette(verts, inds, [mid[0], mid[1] + 0.09, mid[2]], 0.065, 0.14, 0.12, 3, 0.35, a + 0.5, [leanX, topY + 0.02, 0], 0.74, 0, 1);
+      }
+      pushLeafRosette(verts, inds, [leanX, topY + 0.13, 0], 0.14, 0.18, 0.14, 6, 0.48, rot + 0.25, [leanX, topY + 0.02, 0], 0.90, 0, 1);
+      pushLeafRosette(verts, inds, [leanX, topY + 0.21, 0], 0.075, 0.16, 0.13, 4, 0.78, rot + 0.65, [leanX, topY + 0.02, 0], 0.96, 0, 1);
     }
-    const frondCount = v === 1 ? 7 : 6;
-    pushLeafRosette(verts, inds, [leanX, topY + 0.04, 0], 0.25, 0.32, 0.24, frondCount, -0.35, rot, [leanX, topY, 0], 0.82, 0, 1);
-    if (v === 2) {
-      pushLeafRosette(verts, inds, [0, 0.56, 0], 0.20, 0.25, 0.18, 5, -0.4, rot + 0.6, [0, 0.62, 0], 0.64, 0, 1);
-    }
-    pushLeafRosette(verts, inds, [leanX, topY + 0.14, 0], 0.12, 0.24, 0.18, 4, 0.65, rot + 0.5, [leanX, topY, 0], 0.94, 0, 1);
   } else if (biome === 3) {
-    // Grassland / Savanna Acacia & Baobab (atlas Q3: 1, 1)
-    const r0 = v === 1 ? 0.105 : 0.044;
+    // Grassland / Savanna Acacia & Baobab (atlas Q3: 1, 1) — curved flared trunk + 5 wide crooked limbs
+    const r0 = v === 1 ? 0.112 : 0.050;
     const forkH = v === 1 ? 0.54 : 0.44;
-    pushTaperedLimb(verts, inds, [0, 0, 0], [0, forkH, 0], r0, r0 * 0.58, 6, 0.44, 0.82);
-    for (let i = 0; i < 3; i++) {
-      const a = rot + (i / 3) * Math.PI * 2;
-      const tip: V3 = [Math.cos(a) * (v === 0 ? 0.28 : 0.22), v === 2 && i === 0 ? 0.82 : 0.68, Math.sin(a) * (v === 0 ? 0.28 : 0.22)];
-      pushTaperedLimb(verts, inds, [0, forkH * 0.9, 0], tip, r0 * 0.34, 0.014, 4, 0.70, 0.86);
-      pushLeafRosette(verts, inds, [tip[0], tip[1] + 0.04, tip[2]], 0.14, 0.24, 0.16, 3, 0.82, a, [0, 0.72, 0], 0.86, 1, 1);
+    const leanX = v === 2 ? 0.06 : -0.03;
+    pushCurvedTrunk(
+      verts,
+      inds,
+      [
+        [0, 0, 0],
+        [leanX * 0.4, forkH * 0.35, 0.015],
+        [leanX, forkH, 0.0],
+      ],
+      [r0 * 1.24, r0 * 0.82, r0 * 0.56],
+      8,
+      0.42,
+      0.82
+    );
+    const limbN = 5;
+    for (let i = 0; i < limbN; i++) {
+      const a = rot + (i / limbN) * Math.PI * 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const rOut = v === 0 ? 0.30 : 0.25;
+      const hOut = v === 2 && i === 0 ? 0.82 : 0.68 + (i % 2) * 0.05;
+      const mid: V3 = [leanX + ca * rOut * 0.55, forkH + (hOut - forkH) * 0.58, sa * rOut * 0.55];
+      const tip: V3 = [leanX + ca * rOut, hOut, sa * rOut];
+      pushCurvedTrunk(verts, inds, [[leanX, forkH * 0.90, 0], mid, tip], [r0 * 0.32, r0 * 0.20, 0.012], 5, 0.68, 0.86);
+      pushLeafRosette(verts, inds, [tip[0], tip[1] + 0.035, tip[2]], 0.11, 0.175, 0.12, 5, 0.82, a, [leanX, 0.72, 0], 0.86, 1, 1);
     }
-    pushLeafRosette(verts, inds, [0, 0.78, 0], 0.18, 0.26, 0.15, 4, 1.15, rot + 0.35, [0, 0.74, 0], 0.94, 1, 1);
+    pushLeafRosette(verts, inds, [leanX, 0.79, 0], 0.15, 0.19, 0.125, 6, 1.05, rot + 0.35, [leanX, 0.74, 0], 0.94, 1, 1);
   } else {
-    // Shrubland / Chaparral & Tundra Scrub (atlas Q3: 1, 1)
-    const stemN = 3;
+    // Shrubland / Chaparral & Tundra Scrub (atlas Q3: 1, 1) — 5 gnarled curved stems + low dense sprays
+    const stemN = v === 1 ? 6 : 5;
     for (let i = 0; i < stemN; i++) {
       const a = rot + (i / stemN) * Math.PI * 2;
-      const tip: V3 = [Math.cos(a) * 0.16, 0.24 + v * 0.04, Math.sin(a) * 0.16];
-      pushTaperedLimb(verts, inds, [0, 0, 0], tip, 0.030, 0.014, 4, 0.42, 0.74);
-      pushLeafRosette(verts, inds, [tip[0], tip[1] + 0.12, tip[2]], 0.09, 0.22, 0.20, 3, 0.35, a, [0, 0.38, 0], 0.76, 1, 1);
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const mid: V3 = [ca * 0.10, 0.13 + (i % 2) * 0.03, sa * 0.10];
+      const tip: V3 = [ca * 0.20, 0.27 + v * 0.035 + (i % 2) * 0.04, sa * 0.20];
+      pushCurvedTrunk(verts, inds, [[0, 0, 0], mid, tip], [0.030, 0.020, 0.011], 5, 0.40, 0.76);
+      pushLeafRosette(verts, inds, [tip[0], tip[1] + 0.09, tip[2]], 0.075, 0.16, 0.145, 4, 0.34, a, [0, 0.36, 0], 0.74, 1, 1);
     }
-    pushLeafRosette(verts, inds, [0, 0.46, 0], 0.11, 0.24, 0.22, 4, 0.48, rot + 0.4, [0, 0.40, 0], 0.92, 1, 1);
+    pushLeafRosette(verts, inds, [0, 0.42, 0], 0.10, 0.18, 0.16, 5, 0.52, rot + 0.4, [0, 0.38, 0], 0.90, 1, 1);
+    pushLeafRosette(verts, inds, [0, 0.54, 0], 0.045, 0.15, 0.14, 3, 0.85, rot + 0.8, [0, 0.38, 0], 0.96, 1, 1);
   }
 }
 

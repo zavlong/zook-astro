@@ -21,6 +21,7 @@ import terrainLeafAtlasComputeWgsl from './terrainLeafAtlasCompute.wgsl?raw';
 import terrainTreesWgsl from './terrainTrees.wgsl?raw';
 import terrainRocksIceWgsl from './terrainRocksIce.wgsl?raw';
 import terrainMarineFloraWgsl from './terrainMarineFlora.wgsl?raw';
+import terrainShrubsWgsl from './terrainShrubs.wgsl?raw';
 import terrainWaterWgsl from './terrainWater.wgsl?raw';
 import { EARTH_LIKE_PLANET_PARAMS, createPlanetParamsBuffer, packPlanetParams } from './planetParams';
 import { getSharedPlanetGpu, latLonDegToDir3D } from './sharedPlanetGpu';
@@ -87,6 +88,7 @@ export async function runStage5TerrainParityTest(): Promise<Stage5TerrainParityR
     checkMod('stage5TreesCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainTreesWgsl}`),
     checkMod('stage5RocksIceCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainRocksIceWgsl}`),
     checkMod('stage5MarineFloraCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainMarineFloraWgsl}`),
+    checkMod('stage5ShrubsCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainShrubsWgsl}`),
     checkMod('stage5WaterCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainWaterWgsl}`),
   ]);
 
