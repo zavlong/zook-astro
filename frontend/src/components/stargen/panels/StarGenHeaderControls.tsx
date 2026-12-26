@@ -8,7 +8,6 @@ import {
   Compass,
   Dices,
   FileCode,
-  Globe,
   Layers,
   MoreHorizontal,
   RefreshCw,
@@ -24,7 +23,6 @@ import type {
   RealisticStarSystemResult,
 } from '../../../core/data/starSystemData';
 import type { SectorEmpire } from '../../../core/data/empireSession';
-import type { StarSystem } from '../../../types/astrophysics';
 import { Badge, Button, Popover, PopoverItem, Tabs } from '../../ui';
 import { clamp } from '../types';
 
@@ -48,8 +46,6 @@ export interface StarGenHeaderControlsProps {
   onRerollPlanetsOnly: () => void;
   onOpenSystemEditor: () => void;
   onOpenPreProgramModal: () => void;
-  onInspectInSector3D?: (starSystem: StarSystem) => void;
-  onSendZoneToArchitect: (zoneIdx: number) => void;
   onOpenJsonModal: () => void;
 }
 
@@ -65,7 +61,7 @@ export const StarGenHeaderControls: React.FC<StarGenHeaderControlsProps> = ({
   setShowParamsDrawer,
   showPreProgramModal,
   currentEmpire,
-  systemResult,
+  systemResult: _systemResult,
   isFromCache,
   customStellarConfig,
   onRollPureIMF,
@@ -73,8 +69,6 @@ export const StarGenHeaderControls: React.FC<StarGenHeaderControlsProps> = ({
   onRerollPlanetsOnly,
   onOpenSystemEditor,
   onOpenPreProgramModal,
-  onInspectInSector3D,
-  onSendZoneToArchitect,
   onOpenJsonModal,
 }) => {
   if (!showUI) return null;
@@ -243,28 +237,6 @@ export const StarGenHeaderControls: React.FC<StarGenHeaderControlsProps> = ({
             >
               Import / Export JSON &amp; Script
             </PopoverItem>
-            {onInspectInSector3D && systemResult && (
-              <PopoverItem
-                icon={<Globe className="size-3.5 text-ok" />}
-                onClick={() => {
-                  close();
-                  onInspectInSector3D(systemResult as unknown as StarSystem);
-                }}
-              >
-                Open in Sector 3D
-              </PopoverItem>
-            )}
-            {systemResult && systemResult.zones.length > 0 && (
-              <PopoverItem
-                icon={<Layers className="size-3.5 text-signal" />}
-                onClick={() => {
-                  close();
-                  onSendZoneToArchitect(0);
-                }}
-              >
-                Send to 3D Architect
-              </PopoverItem>
-            )}
             {isFromCache && (
               <div className="px-3 py-1.5 border-t border-line text-[10px] text-ink-3 font-mono">
                 Loaded from local cache

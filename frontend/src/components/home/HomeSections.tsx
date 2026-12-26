@@ -1,24 +1,15 @@
-import React from 'react';
-import { ArrowRight, ArrowUpRight, ChevronRight, Orbit, Waypoints, Dna } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, ChevronRight, Dna } from 'lucide-react';
 import type { ActiveAppMode } from '../../types/astrophysics';
 import { PIPELINE_STAGES, SANDBOXES } from '../shell/navigation';
 import { cx } from '../../core/utils/cx';
 
-/** Short instrument taglines for the dock portals (full blurbs live in the title tooltip). */
+/** Short taglines for the dock portals. */
 const TAGLINE: Partial<Record<ActiveAppMode, string>> = {
-  'galaxy-gen': 'Spiral · 2,500 sectors',
-  'sector-hex': 'Hex atlas of systems',
-  'stargen-lab': 'Stars, disks & worlds',
-  'surface-gen': 'Tectonics · biomes',
-  'sector-3d': '~1,000 evolving stars',
-  'astro-architect': 'Clusters · hyperlanes',
-  'cell-designer': 'Membranes · metabolism',
-};
-
-const SANDBOX_ICON: Partial<Record<ActiveAppMode, React.ReactNode>> = {
-  'sector-3d': <Orbit />,
-  'astro-architect': <Waypoints />,
-  'cell-designer': <Dna />,
+  'galaxy-gen': 'Spiral map · 2,500 sectors',
+  'sector-hex': 'Hex map of star systems',
+  'stargen-lab': 'Stars, planets & moons',
+  'surface-gen': 'Terrain, oceans & biomes',
+  'cell-designer': 'Membranes & ocean life',
 };
 
 /** Log-scale meter width per pipeline depth (galaxy → surface). */
@@ -73,7 +64,7 @@ export function PipelineSection({ onSelect }: { onSelect: (mode: ActiveAppMode) 
       <span id="home-pipeline" className="sr-only">
         The universe pipeline
       </span>
-      <DockHead label="Universe pipeline" meta="10⁵ ly → 10³ km · 4 stages" tone="solar" />
+      <DockHead label="Explore" meta="4 scales" tone="solar" />
       <ol className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
         {PIPELINE_STAGES.map((s, i) => (
           <li key={s.mode} className="relative min-w-0">
@@ -111,7 +102,7 @@ export function PipelineSection({ onSelect }: { onSelect: (mode: ActiveAppMode) 
               </h3>
               <p className="mt-1.5 text-[11.5px] leading-snug text-ink-2 truncate">{TAGLINE[s.mode]}</p>
               <span className="mt-auto pt-2.5 inline-flex items-center gap-1.5 zk-label !text-[9.5px] group-hover:!text-accent transition-colors">
-                Enter stage
+                Open
                 <ArrowRight className="size-3 transition-transform duration-300 group-hover:translate-x-1" aria-hidden />
               </span>
             </button>
@@ -142,24 +133,11 @@ function CellGlyph() {
   );
 }
 
-export interface SandboxSectionProps {
-  onSelect: (mode: ActiveAppMode) => void;
-  sectorPreviewRef: React.RefObject<HTMLDivElement | null>;
-  architectPreviewRef: React.RefObject<HTMLDivElement | null>;
-}
-
-/** Bottom-dock portals for the three sandboxes, each with a live preview viewport. */
-export function SandboxSection({ onSelect, sectorPreviewRef, architectPreviewRef }: SandboxSectionProps) {
-  const previews: Partial<Record<ActiveAppMode, React.ReactNode>> = {
-    'sector-3d': <div ref={sectorPreviewRef} className="size-full" />,
-    'astro-architect': <div ref={architectPreviewRef} className="size-full" />,
-    'cell-designer': <CellGlyph />,
-  };
-
+export function SandboxSection({ onSelect }: { onSelect: (mode: ActiveAppMode) => void }) {
   return (
-    <section aria-label="Specialised sandboxes" className="min-w-0">
-      <DockHead label="Sandboxes" meta="Outside the pipeline" tone="ice" />
-      <div className="grid grid-cols-3 gap-2.5">
+    <section aria-label="Standalone lab" className="min-w-0">
+      <DockHead label="Lab" meta="Standalone" tone="ice" />
+      <div className="grid grid-cols-1 gap-2.5">
         {SANDBOXES.map((s) => (
           <button
             key={s.mode}
@@ -173,11 +151,7 @@ export function SandboxSection({ onSelect, sectorPreviewRef, architectPreviewRef
             )}
           >
             <div className="relative h-[62px] w-full overflow-hidden border-b border-line bg-[radial-gradient(ellipse_at_50%_60%,rgb(20_40_72/0.5),transparent_70%)]">
-              {previews[s.mode]}
-              <span className="absolute left-2 top-1.5 inline-flex items-center gap-1 zk-label !text-[9px] !text-signal/90">
-                <span aria-hidden className="size-1 rounded-full bg-signal zk-beacon" />
-                {s.mode === 'cell-designer' ? 'Schematic' : 'Live'}
-              </span>
+              <CellGlyph />
               <ArrowUpRight
                 className="absolute right-2 top-1.5 size-3.5 text-ink-3 transition-transform duration-300 group-hover:text-signal group-hover:-translate-y-0.5 group-hover:translate-x-0.5"
                 aria-hidden
@@ -185,7 +159,7 @@ export function SandboxSection({ onSelect, sectorPreviewRef, architectPreviewRef
             </div>
             <div className="flex-1 flex flex-col p-3">
               <div className="flex items-center gap-1.5 text-signal [&_svg]:size-3.5">
-                {SANDBOX_ICON[s.mode]}
+                <Dna />
                 <h3 className="flex-1 min-w-0 truncate font-display text-[12px] font-semibold uppercase tracking-[0.045em] text-ink">
                   {s.label}
                 </h3>

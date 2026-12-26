@@ -35,7 +35,6 @@ export interface SystemSchematicViewProps {
     moonIdx?: number
   ) => PlanetClaimInfo | null;
   currentEmpire?: SectorEmpire | null;
-  sendZoneToArchitect?: (zoneIdx: number) => void;
   getEmpireColonizationReadiness?: (b: RealisticPlanetBody) => unknown;
 }
 

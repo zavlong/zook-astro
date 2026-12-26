@@ -239,8 +239,6 @@ export type ActiveAppMode =
   | 'galaxy-gen'
   | 'sector-hex'
   | 'stargen-lab'
-  | 'astro-architect'
-  | 'sector-3d'
   | 'surface-gen'
   | 'cell-designer';
 

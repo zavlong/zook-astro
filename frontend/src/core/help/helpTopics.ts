@@ -14,10 +14,10 @@ const PAGE_KEYS = [
 export const HELP_TOPICS: Record<ActiveAppMode, HelpTopic> = {
   home: {
     mode: 'home',
-    title: 'Observatory home',
+    title: 'Home',
     stage: null,
     summary:
-      'Start at the Galaxy and zoom down the 4-stage pipeline — Galaxy, Sector, Star System, Surface — or jump into a specialised sandbox.',
+      'Start at the Galaxy and zoom through Sector, Star System, and Surface — or open the Cell Designer.',
     shortcuts: [
       { keys: ['PgUp'], label: 'Open the Galaxy map' },
       PAGE_KEYS[2],
@@ -26,84 +26,59 @@ export const HELP_TOPICS: Record<ActiveAppMode, HelpTopic> = {
   },
   'galaxy-gen': {
     mode: 'galaxy-gen',
-    title: 'Stage 1 · Galaxy',
+    title: 'Galaxy',
     stage: 1,
     summary:
-      'A 50×50 sector survey of a procedurally generated spiral galaxy. Tune morphology and metallicity, inspect any sector, then descend into its starfield.',
+      'A 50×50 grid of sectors across a spiral galaxy. Adjust shape and star mix, click any sector, and open it.',
     shortcuts: [
       ...PAGE_KEYS,
-      { keys: ['Click'], label: 'Select a galactic sector' },
+      { keys: ['Click'], label: 'Select a sector' },
     ],
     tourId: 'galaxy-gen',
   },
   'sector-hex': {
     mode: 'sector-hex',
-    title: 'Stage 2 · Sector',
+    title: 'Sector',
     stage: 2,
     summary:
-      'A 50×50 hex survey of individual star systems, nebulae and empire borders inside one galactic sector. Pick any star to synthesize its planetary hierarchy.',
+      'A hex map of star systems, nebulae, and borders inside one sector. Click any star to open its system.',
     shortcuts: [
       ...PAGE_KEYS,
-      { keys: ['Click'], label: 'Inspect a hex or star system' },
+      { keys: ['Click'], label: 'Select a star system' },
     ],
     tourId: 'sector-hex',
   },
   'stargen-lab': {
     mode: 'stargen-lab',
-    title: 'Stage 3 · Star System',
+    title: 'Star System',
     stage: 3,
     summary:
-      'Physically derived star system: IMF multiplicity, protoplanetary disk partitioning, migration, planets and moons. Open any rocky world on its surface.',
+      'Browse a star system’s stars, orbits, planets, and moons in 2D or 3D. Open any world to visit its surface.',
     shortcuts: [
       ...PAGE_KEYS,
-      { keys: ['Click'], label: 'Inspect planet, moon or orbital ring' },
+      { keys: ['Click'], label: 'Inspect a planet, moon, or ring' },
     ],
     tourId: 'stargen-lab',
   },
   'surface-gen': {
     mode: 'surface-gen',
-    title: 'Stage 4 · Surface',
+    title: 'Surface',
     stage: 4,
     summary:
-      'Full-bleed planetary surface: plate tectonics, radiative-convective climate, biomes, and xenobiology on a Goldberg tile globe.',
+      'Explore a planet’s map, globe, terrain, oceans, weather, and life up close in overview or first-person.',
     shortcuts: [
       PAGE_KEYS[0],
       PAGE_KEYS[2],
-      { keys: ['Drag'], label: 'Orbit the planetary globe' },
+      { keys: ['Drag'], label: 'Orbit or look around' },
     ],
     tourId: 'surface-gen',
-  },
-  'sector-3d': {
-    mode: 'sector-3d',
-    title: '3D Sector Sim',
-    stage: null,
-    summary:
-      'Sandbox: a free-flying 3D volume of evolving stars. Filter spectral classes, scrub stellar evolution and inspect circumstellar habitable zones.',
-    shortcuts: [
-      ...PAGE_KEYS,
-      { keys: ['Drag'], label: 'Orbit 3D star cluster' },
-    ],
-    tourId: 'sector-3d',
-  },
-  'astro-architect': {
-    mode: 'astro-architect',
-    title: 'Astro-Architect',
-    stage: null,
-    summary:
-      'Sandbox: hand-build star clusters, hyperlane networks and 4-tier celestial hierarchies, synthesize systems with StarGen and compile Stellaris initializers.',
-    shortcuts: [
-      PAGE_KEYS[0],
-      PAGE_KEYS[2],
-      { keys: ['Shift', 'Drag'], label: 'Pan 3D galaxy or orrery camera' },
-    ],
-    tourId: 'astro-architect',
   },
   'cell-designer': {
     mode: 'cell-designer',
     title: 'Cell Designer',
     stage: null,
     summary:
-      'Sandbox: tune membrane chemistry, genetic helices, custom 3D molecules and organelle layouts in water or cryogenic ammonia oceans.',
+      'Design a cell’s membrane, genetics, and organelles and test it in water or ammonia oceans.',
     shortcuts: [
       { keys: ['W', 'A', 'S', 'D'], label: 'Swim horizontally' },
       { keys: ['R', 'F'], label: 'Ascend or dive in ocean depth' },
@@ -116,24 +91,24 @@ export const HELP_TOPICS: Record<ActiveAppMode, HelpTopic> = {
 
 export const SHELL_TOUR: HelpTour = {
   id: 'shell',
-  title: 'Observatory orientation',
+  title: 'Quick tour',
   steps: [
     {
       id: 'welcome',
-      title: 'Welcome to the observatory',
-      body: 'Zook Astro models a universe at four nested scales. This 30-second tour shows where everything lives.',
+      title: 'Welcome to Zook Astro',
+      body: 'Explore a galaxy down to individual worlds. This quick tour shows where everything lives.',
     },
     {
       id: 'pipeline',
       target: '[data-tour="pipeline"]',
-      title: 'The universe pipeline',
-      body: 'Galaxy › Sector › Star System › Surface. Each stage zooms into the selection of the previous one.',
+      title: 'Four scales',
+      body: 'Galaxy › Sector › Star System › Surface. Each view zooms into what you pick in the previous one.',
     },
     {
       id: 'sandboxes',
       target: '[data-tour="sandboxes"]',
-      title: 'Specialised sandboxes',
-      body: 'Free-form tools outside the pipeline: the 3D Sector Sim, Astro-Architect and Cell Designer.',
+      title: 'Cell Designer',
+      body: 'A standalone lab for building and testing simple ocean cells.',
     },
     {
       id: 'workspace',
@@ -232,61 +207,19 @@ const BUILTIN_TOURS: HelpTour[] = [
   },
   {
     id: 'surface-gen',
-    title: 'Stage 4 · Planetary Surface',
+    title: 'Surface',
     steps: [
       {
         id: 'surface-canvas',
         target: '[data-tour="surface-canvas"]',
-        title: 'Full-bleed planetary globe',
-        body: 'Drag to orbit the Goldberg tile sphere and inspect continents, oceans, ice caps and biomes.',
+        title: 'Planet surface',
+        body: 'Switch between map, globe, overview, and first-person views to explore terrain, oceans, weather, and biomes.',
       },
       {
         id: 'surface-inspector',
         target: '[data-tour="surface-inspector"]',
-        title: 'Climate & xenobiology explorer',
-        body: 'Review radiative-convective climate telemetry, native xenoflora, and first-person horizon views.',
-      },
-    ],
-  },
-  {
-    id: 'sector-3d',
-    title: '3D Sector Sim',
-    steps: [
-      {
-        id: 'sector3d-canvas',
-        target: '[data-tour="sector3d-canvas"]',
-        title: 'Free-flying 3D starfield',
-        body: 'Orbit and zoom through ~1,000 evolving stars with live habitable-zone shells.',
-      },
-      {
-        id: 'sector3d-controls',
-        target: '[data-tour="sector3d-controls"]',
-        title: 'Spectral filters & time scrubber',
-        body: 'Filter OBAFGKM spectral classes or scrub stellar evolution forward across gigayears.',
-      },
-    ],
-  },
-  {
-    id: 'astro-architect',
-    title: 'Astro-Architect',
-    steps: [
-      {
-        id: 'architect-params',
-        target: '[data-tour="architect-params"]',
-        title: 'Hierarchy & StarGen bridge',
-        body: 'Edit 4-tier stars, planets, moons and sub-moons, or synthesize a physical system directly from StarGen.',
-      },
-      {
-        id: 'architect-toolbar',
-        target: '[data-tour="architect-toolbar"]',
-        title: 'Galaxy map, orrery & hyperlanes',
-        body: 'Switch between Galaxy Cartographer, System Orrery and Linear Track, and place or link star nodes.',
-      },
-      {
-        id: 'architect-canvas',
-        target: '[data-tour="architect-canvas"]',
-        title: 'Interactive 3D viewport',
-        body: 'Click any galaxy node to enter its orrery, or click planets to focus the camera.',
+        title: 'World details',
+        body: 'Inspect local temperature, pressure, elevation, cloud cover, and life across the planet.',
       },
     ],
   },

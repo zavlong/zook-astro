@@ -6,8 +6,6 @@ import React from 'react';
 import type { StarGenParams } from '../../core/data/starSystemData';
 import { registerHelpTour } from '../../core/help/helpTopics';
 import { universeCache } from '../../core/storage/universeCache';
-import type { ArchitectSystem } from '../../types/architect';
-import type { StarSystem } from '../../types/astrophysics';
 import type { PlanetarySurfaceTarget } from '../surface/PlanetarySurfaceApp';
 import { GenerationLoadingOverlay, GpuBackendBadge } from '../ui';
 import { EntityDossierRouterModal } from './modals/EntityDossierRouterModal';
@@ -55,8 +53,6 @@ registerHelpTour({
 });
 
 export interface RealisticStarGenAppProps {
-  onOpenInArchitect: (archSystem: ArchitectSystem) => void;
-  onInspectInSector3D?: (starSystem: StarSystem) => void;
   initialParams?: StarGenParams | null;
   onBackToSectorHex?: () => void;
   showUI?: boolean;
@@ -65,8 +61,6 @@ export interface RealisticStarGenAppProps {
 }
 
 export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
-  onOpenInArchitect,
-  onInspectInSector3D,
   initialParams,
   onBackToSectorHex,
   showUI = false,
@@ -76,7 +70,6 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
   const s = useStarGenSystemState({
     initialParams,
     isActive,
-    onOpenInArchitect,
     onBackToSectorHex,
     onOpenSurfaceGen,
   });
@@ -124,8 +117,6 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
         onRerollPlanetsOnly={s.handleRerollPlanetsOnly}
         onOpenSystemEditor={() => s.setShowSystemEditorModal(true)}
         onOpenPreProgramModal={openPreProgramDrawer}
-        onInspectInSector3D={onInspectInSector3D}
-        onSendZoneToArchitect={s.sendZoneToArchitect}
         onOpenJsonModal={() => s.setShowJsonModal(true)}
       />
 
@@ -163,7 +154,6 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
                 handleTrackBody={s.handleTrackBody}
                 getPlanetClaimInfo={s.getPlanetClaimInfo}
                 currentEmpire={s.currentEmpire}
-                sendZoneToArchitect={s.sendZoneToArchitect}
               />
             </div>
           ) : (

@@ -11,7 +11,6 @@ import type {
   StarGenParams,
 } from '../../core/data/starSystemData';
 import { surfaceApi } from '../../core/api/surfaceApi';
-import type { ArchitectSystem } from '../../types/architect';
 import type { PlanetarySurfaceTarget } from '../surface/PlanetarySurfaceApp';
 import { type SelectedMapEntity, type Vec2AU, clamp } from './types';
 import {
@@ -24,7 +23,6 @@ import { useStarGenSystemOps } from './useStarGenSystemOps';
 export interface UseStarGenSystemStateArgs {
   initialParams?: StarGenParams | null;
   isActive: boolean;
-  onOpenInArchitect: (archSystem: ArchitectSystem) => void;
   onBackToSectorHex?: () => void;
   onOpenSurfaceGen?: (target: PlanetarySurfaceTarget) => void;
 }
@@ -32,7 +30,6 @@ export interface UseStarGenSystemStateArgs {
 export function useStarGenSystemState({
   initialParams,
   isActive,
-  onOpenInArchitect,
   onBackToSectorHex,
   onOpenSurfaceGen,
 }: UseStarGenSystemStateArgs) {
@@ -122,7 +119,6 @@ export function useStarGenSystemState({
     orreryTimeYr,
     setSelectedEntity,
     setTrackedTarget,
-    onOpenInArchitect,
   });
 
   useEffect(() => {

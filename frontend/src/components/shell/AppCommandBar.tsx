@@ -1,30 +1,21 @@
 import React from 'react';
-import { Orbit, Waypoints, Dna, LifeBuoy, Maximize2, LayoutGrid, Compass } from 'lucide-react';
+import { Dna, LifeBuoy, Maximize2, Compass } from 'lucide-react';
 import {
   CommandBar,
   CommandBarDivider,
-  CommandBarLabel,
   BreadcrumbTrail,
   Button,
   HelpPopover,
-  Popover,
-  PopoverItem,
   SyncStatusPill,
   type BreadcrumbItem,
   type SyncStatus,
 } from '../ui';
 import type { ActiveAppMode } from '../../types/astrophysics';
 import { getHelpTopic } from '../../core/help';
-import { PIPELINE_STAGES, SANDBOXES, pipelineIndexOf } from './navigation';
+import { PIPELINE_STAGES, pipelineIndexOf } from './navigation';
 import { LobbySwitcher, type Workspace } from './LobbySwitcher';
 import { AppearanceToggle } from './AppearanceToggle';
 import { AccountMenu } from './AccountMenu';
-
-const SANDBOX_ICON: Partial<Record<ActiveAppMode, React.ReactNode>> = {
-  'sector-3d': <Orbit />,
-  'astro-architect': <Waypoints />,
-  'cell-designer': <Dna />,
-};
 
 export interface AppCommandBarProps {
   activeApp: ActiveAppMode;
@@ -70,7 +61,7 @@ export function BrandMark({ onClick }: { onClick?: () => void }) {
           Zook<span className="text-accent">·</span>Astro
         </span>
         <span className="zk-num mt-1 text-[8.5px] uppercase tracking-[0.24em] text-ink-3 group-hover:text-signal transition-colors">
-          Astrogation
+          Universe Sim
         </span>
       </span>
     </button>
@@ -117,51 +108,16 @@ export function AppCommandBar({
           </div>
           <CommandBarDivider />
           <div data-tour="sandboxes" className="flex items-center gap-1">
-            <CommandBarLabel className="hidden 2xl:inline mr-1">Sandboxes</CommandBarLabel>
-            <div className="hidden min-[1400px]:flex items-center gap-0.5 p-0.5 rounded-sm border border-rim bg-fill-1 shadow-[inset_0_1px_2px_rgb(0_0_0/0.25)]">
-              {SANDBOXES.map((s) => (
-                <Button
-                  key={s.mode}
-                  variant="ghost"
-                  size="sm"
-                  icon={SANDBOX_ICON[s.mode]}
-                  aria-pressed={activeApp === s.mode}
-                  onClick={() => onNavigate(s.mode)}
-                  title={s.label}
-                >
-                  {s.short}
-                </Button>
-              ))}
-            </div>
-            <Popover
-              label="Sandboxes"
-              align="start"
-              width={240}
-              className="min-[1400px]:hidden"
-              trigger={({ toggle, open, triggerProps }) => (
-                <Button variant="ghost" size="sm" icon={<LayoutGrid />} aria-pressed={open} onClick={toggle} {...triggerProps}>
-                  Sandboxes
-                </Button>
-              )}
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={<Dna />}
+              aria-pressed={activeApp === 'cell-designer'}
+              onClick={() => onNavigate('cell-designer')}
+              title="Cell Designer"
             >
-              {(close) => (
-                <div className="py-1.5">
-                  {SANDBOXES.map((s) => (
-                    <PopoverItem
-                      key={s.mode}
-                      icon={SANDBOX_ICON[s.mode]}
-                      active={activeApp === s.mode}
-                      onClick={() => {
-                        close();
-                        onNavigate(s.mode);
-                      }}
-                    >
-                      {s.label}
-                    </PopoverItem>
-                  ))}
-                </div>
-              )}
-            </Popover>
+              Cell
+            </Button>
           </div>
         </>
       }

@@ -1,6 +1,5 @@
 import React, { useState, useEffect, Suspense } from 'react';
 import type { ActiveAppMode } from './types/astrophysics';
-import type { ArchitectSystem } from './types/architect';
 import { ShowcaseHome } from './components/home/ShowcaseHome';
 import type { StarGenParams } from './core/data/starSystemData';
 import type { GalaxySectorHex } from './core/data/galaxyData';
@@ -9,8 +8,6 @@ import type { PlanetarySurfaceTarget } from './components/surface/PlanetarySurfa
 import { GenerationLoadingOverlay } from './components/ui/GenerationLoadingOverlay';
 import { AppErrorBoundary, lazyWithRetry, tryRecoverFromChunkError } from './components/ui/AppErrorBoundary';
 import { AppShell } from './components/shell/AppShell';
-import { Sector3DStage } from './components/shell/Sector3DStage';
-import { useSector3D } from './hooks/useSector3D';
 import { usePathname, isAdminPath } from './hooks/usePathname';
 
 function runViewTransition(cb: () => void): void {
@@ -30,10 +27,6 @@ const isTypingTarget = (t: EventTarget | null) => {
   return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
 };
 
-const AstroArchitectApp = lazyWithRetry(
-  () => import('./components/architect/AstroArchitectApp').then((m) => ({ default: m.AstroArchitectApp })),
-  'AstroArchitectApp'
-);
 const RealisticStarGenApp = lazyWithRetry(
   () => import('./components/stargen/RealisticStarGenApp').then((m) => ({ default: m.RealisticStarGenApp })),
   'RealisticStarGenApp'
@@ -89,9 +82,8 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('vite:preloadError', handlePreloadError);
   }, []);
 
-  // Application mode starts at the observatory home
+  // Application mode starts at the home screen
   const [activeApp, setActiveApp] = useState<ActiveAppMode>('home');
-  const [architectInitialSystem, setArchitectInitialSystem] = useState<ArchitectSystem | null>(null);
   const [starGenInitialParams, setStarGenInitialParams] = useState<StarGenParams | null>(null);
   const [sectorInitialConfig, setSectorInitialConfig] = useState<Partial<SectorHexConfig> | null>(null);
   const [sectorInitialNeighbors, setSectorInitialNeighbors] = useState<GalaxySectorHex[] | null>(null);
@@ -105,8 +97,6 @@ export const App: React.FC = () => {
   const [starGenReturnTarget, setStarGenReturnTarget] = useState<'sector-hex' | 'galaxy-gen'>('sector-hex');
 
   const [surfaceInitialTarget, setSurfaceInitialTarget] = useState<PlanetarySurfaceTarget | null>(null);
-
-  const sector3D = useSector3D(activeApp);
 
   const handleLaunchSurfaceGen = (target: PlanetarySurfaceTarget) => {
     setSurfaceInitialTarget(target);
@@ -228,8 +218,7 @@ export const App: React.FC = () => {
     runViewTransition(() => setActiveApp(mode));
   };
 
-  // View level hotkeys: Page Up = zoom out (System -> Sector -> Galaxy), Page Down = zoom in
-  const { selectedStar } = sector3D;
+  // View level hotkeys: Page Up = zoom out (Surface -> System -> Sector -> Galaxy), Page Down = zoom in
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (isTypingTarget(e.target)) return;
@@ -240,31 +229,12 @@ export const App: React.FC = () => {
         } else if (activeApp === 'stargen-lab') {
           e.preventDefault();
           handleBackFromStarGen();
-        } else if (activeApp === 'sector-3d') {
-          e.preventDefault();
-          handleBackToGalaxy();
-        } else if (activeApp === 'astro-architect') {
-          e.preventDefault();
-          setActiveApp('sector-hex');
         } else if (activeApp === 'home') {
           e.preventDefault();
           setActiveApp('galaxy-gen');
         }
       } else if (e.key === 'PageDown' || e.code === 'PageDown') {
-        if (activeApp === 'sector-3d') {
-          e.preventDefault();
-          if (selectedStar) {
-            setStarGenInitialParams({
-              sysMass: selectedStar.progenitorMass,
-              age: selectedStar.starState.ageGyr,
-              feh: selectedStar.metallicityDex ?? 0.0,
-              id: String(selectedStar.id),
-              name: selectedStar.name,
-              forcedMult: 'auto',
-            });
-            setActiveApp('stargen-lab');
-          }
-        } else if (activeApp === 'home') {
+        if (activeApp === 'home') {
           e.preventDefault();
           setActiveApp('galaxy-gen');
         }
@@ -272,14 +242,14 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeApp, selectedStar]);
+  }, [activeApp]);
 
   const loadingFallback = (
     <main className={VIEW}>
       <GenerationLoadingOverlay
-        title="Loading Simulation Module..."
-        subtitle="Initializing Astrophysics & Rendering Pipeline"
-        detail="Preparing interactive viewport..."
+        title="Loading Module..."
+        subtitle="Preparing interactive view"
+        detail="Almost ready..."
         accentColor="#e3a849"
       />
     </main>
@@ -335,8 +305,6 @@ export const App: React.FC = () => {
                 showUI={showUI}
               />
             </main>
-          ) : activeApp === 'sector-3d' ? (
-            <Sector3DStage sector={sector3D} showUI={showUI} />
           ) : activeApp === 'stargen-lab' || activeApp === 'surface-gen' ? (
             <main className={VIEW}>
               <div
@@ -346,14 +314,6 @@ export const App: React.FC = () => {
                 <RealisticStarGenApp
                   initialParams={starGenInitialParams}
                   onBackToSectorHex={handleBackFromStarGen}
-                  onOpenInArchitect={(archSys) => {
-                    setArchitectInitialSystem(archSys);
-                    setActiveApp('astro-architect');
-                  }}
-                  onInspectInSector3D={(starSys) => {
-                    sector3D.injectStar(starSys);
-                    setActiveApp('sector-3d');
-                  }}
                   showUI={showUI}
                   onOpenSurfaceGen={handleLaunchSurfaceGen}
                   isActive={activeApp === 'stargen-lab'}
@@ -365,19 +325,9 @@ export const App: React.FC = () => {
                 </div>
               )}
             </main>
-          ) : activeApp === 'cell-designer' ? (
-            <main className={VIEW}>
-              <CellDesignerApp onGoHome={() => setActiveApp('home')} />
-            </main>
           ) : (
             <main className={VIEW}>
-              <AstroArchitectApp
-                onBackToSectorSim={() => setActiveApp('sector-3d')}
-                onGoHome={() => setActiveApp('home')}
-                initialSystem={architectInitialSystem}
-                onOpenStarGenLab={() => setActiveApp('stargen-lab')}
-                showUI={showUI}
-              />
+              <CellDesignerApp onGoHome={() => setActiveApp('home')} />
             </main>
           )}
         </Suspense>

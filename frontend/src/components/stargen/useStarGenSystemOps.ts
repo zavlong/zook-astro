@@ -10,12 +10,8 @@ import type {
   RealisticStarSystemResult,
   StarGenParams,
 } from '../../core/data/starSystemData';
-import {
-  STARGEN_BENCHMARK_PRESETS,
-  convertRealisticToArchitectSystem,
-} from '../../core/data/starSystemHelpers';
+import { STARGEN_BENCHMARK_PRESETS } from '../../core/data/starSystemHelpers';
 import { stargenApi } from '../../core/api/stargenApi';
-import type { ArchitectSystem } from '../../types/architect';
 import {
   type ColonyDesignation,
   type SectorEmpire,
@@ -53,7 +49,6 @@ export interface UseStarGenSystemOpsArgs {
   orreryTimeYr: number;
   setSelectedEntity: React.Dispatch<React.SetStateAction<SelectedMapEntity | null>>;
   setTrackedTarget: React.Dispatch<React.SetStateAction<SelectedMapEntity | null>>;
-  onOpenInArchitect: (archSystem: ArchitectSystem) => void;
 }
 
 export function useStarGenSystemOps({
@@ -80,7 +75,6 @@ export function useStarGenSystemOps({
   orreryTimeYr,
   setSelectedEntity,
   setTrackedTarget,
-  onOpenInArchitect,
 }: UseStarGenSystemOpsArgs) {
   const [isFromCache, setIsFromCache] = useState<boolean>(false);
   const [isGeneratingSystem, setIsGeneratingSystem] = useState<boolean>(false);
@@ -458,11 +452,6 @@ export function useStarGenSystemOps({
     handleParamChange(+log10(p.sysMass).toFixed(2), p.age, p.feh, p.forcedMult, false);
   };
 
-  const sendZoneToArchitect = (zoneIdx: number) => {
-    if (!systemResult) return;
-    onOpenInArchitect(convertRealisticToArchitectSystem(systemResult, zoneIdx));
-  };
-
   return {
     sysMass,
     isFromCache,
@@ -482,6 +471,5 @@ export function useStarGenSystemOps({
     handleApplyCustomStars,
     handleRerollPlanetsOnly,
     handleSelectPreset,
-    sendZoneToArchitect,
   };
 }
