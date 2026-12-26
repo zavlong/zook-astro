@@ -40,7 +40,7 @@ import {
 } from './terrainCityRuralMeshes';
 
 export const CITY_VARIANT_COUNT = 28;
-export const CITY_MAX_PER_VARIANT = 1024;
+export const CITY_MAX_PER_VARIANT = 4096;
 export const CITY_INSTANCE_STRIDE = 32; // 2 × vec4<f32>
 export const CITY_VERTEX_STRIDE = 32;   // pos(3) + nrm(3) + uv(2)
 

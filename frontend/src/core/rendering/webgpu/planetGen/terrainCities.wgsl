@@ -62,9 +62,9 @@ struct ClipmapRingMeta {
 };
 
 const CITY_VARIANT_COUNT: u32 = 28u;
-const CITY_MAX_PER_VAR: u32 = 1024u;
+const CITY_MAX_PER_VAR: u32 = 4096u;
 const DOME_MAX_INSTANCES: u32 = 128u;
-const CITY_SCATTER_RADIUS_M: f32 = 1260.0;
+const CITY_SCATTER_RADIUS_M: f32 = 1580.0;
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
 @group(0) @binding(1) var<storage, read> ringMeta: array<ClipmapRingMeta>;
@@ -127,6 +127,33 @@ fn findClipmapRing(posE: f32, posN: f32) -> vec3<f32> {
   return vec3<f32>(-1.0, 0.0, 0.0);
 }
 
+// Camera-invariant macro slope sampled from a fixed coarse clipmap ring (Ring 3 or 4),
+// eliminating building pop-in/out when moving across fine clipmap ring boundaries.
+fn sampleCoarseRingSlope(posE: f32, posN: f32, fallbackSlope: f32) -> f32 {
+  for (var L: u32 = 3u; L <= 4u; L = L + 1u) {
+    let rMeta = ringMeta[L];
+    let cs = rMeta.originCellSkirt.z;
+    let dx = posE - rMeta.originCellSkirt.x;
+    let dz = posN - rMeta.originCellSkirt.y;
+    let half = 31.0 * cs;
+    if (abs(dx) <= half && abs(dz) <= half) {
+      let fuv = vec2<f32>(dx / cs + 33.0, dz / cs + 33.0);
+      let rb = L * 4489u;
+      let ix0 = clamp(u32(floor(fuv.x)), 0u, 65u);
+      let iz0 = clamp(u32(floor(fuv.y)), 0u, 65u);
+      let fx = fract(fuv.x);
+      let fz = fract(fuv.y);
+      let i00 = rb + iz0 * 67u + ix0;
+      return mix(
+        mix(bakedNormals[i00].w, bakedNormals[i00 + 1u].w, fx),
+        mix(bakedNormals[i00 + 67u].w, bakedNormals[i00 + 68u].w, fx),
+        fz
+      );
+    }
+  }
+  return fallbackSlope;
+}
+
 fn emitCityInst(variantId: u32, posE: f32, baseY: f32, posN: f32, bldgH: f32, footM: f32, yaw: f32, seedJ: f32) {
   let slot = atomicAdd(&cityIndirectArgs[variantId * 5u + 1u], 1u);
   if (slot >= CITY_MAX_PER_VAR) {
@@ -147,10 +174,10 @@ fn emitCityInst(variantId: u32, posE: f32, baseY: f32, posN: f32, bldgH: f32, fo
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
-  if (gid.x >= 128u || gid.y >= 128u) {
+  if (gid.x >= 160u || gid.y >= 160u) {
     return;
   }
-  g_cityGridIdx = gid.y * 128u + gid.x;
+  g_cityGridIdx = gid.y * 160u + gid.x;
   cityFootprintGrid[g_cityGridIdx] = vec4<f32>(0.0);
 
   let cityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
@@ -195,8 +222,8 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   let fracA0 = (f32(cityPosModI32(cellAInt, 20)) + rawA) / CELL_M;
   let fracB0 = (f32(cityPosModI32(cellBInt, 20)) + rawB) / CELL_M;
 
-  let relA = i32(gid.x) - 64;
-  let relB = i32(gid.y) - 64;
+  let relA = i32(gid.x) - 80;
+  let relB = i32(gid.y) - 80;
   let ce = blockA0 + relA;
   let cn = blockB0 + relB;
   let seed = u.planet.planetSeed;
@@ -241,6 +268,8 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   let smp = mix(mix(bakedSamples[i00], bakedSamples[i10], fx), mix(bakedSamples[i01], bakedSamples[i11], fx), fz);
   let lf = mix(mix(bakedLandforms[i00], bakedLandforms[i10], fx), mix(bakedLandforms[i01], bakedLandforms[i11], fx), fz);
   let slope = mix(mix(bakedNormals[i00].w, bakedNormals[i10].w, fx), mix(bakedNormals[i01].w, bakedNormals[i11].w, fx), fz);
+  let coarseSlope = sampleCoarseRingSlope(posE, posN, slope);
+  let sinkSlope = max(slope, coarseSlope);
 
   let invR = 1.0 / max(u.anchorDir.w, 1000.0);
   let dir3D = normalize(ad + (u.east.xyz * posE + u.north.xyz * posN) * invR);
@@ -305,9 +334,9 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
     let baseY = select(heightM, select(3.0 - curDrop, 240.0 - curDrop, floatingMode >= 1.5), hitFloat);
     let isCenterPad = bestSp > 0.68 && (cityPosModI32(ce, 2) == 0) && (cityPosModI32(cn, 2) == 0);
     if (isCenterPad) {
-      emitCityInst(19u, posE, baseY - max(0.5, slope * 12.0), posN, mix(36.0, 58.0, techLevel), 30.0, baseYaw, h.z);
+      emitCityInst(19u, posE, baseY - max(1.0, sinkSlope * 14.0), posN, mix(36.0, 58.0, techLevel), 30.0, baseYaw, h.z);
     } else if (hExtra < 0.28 && !roadBlocked) {
-      emitCityInst(20u, posE, baseY - max(0.6, slope * 10.0), posN, mix(14.0, 22.0, techLevel), 22.0, baseYaw, h.z);
+      emitCityInst(20u, posE, baseY - max(1.0, sinkSlope * 12.0), posN, mix(14.0, 22.0, techLevel), 22.0, baseYaw, h.z);
     }
     return;
   }
@@ -323,7 +352,7 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
         emitCityInst(22u, posE, -curDrop + 0.8, posN, mix(22.0, 34.0, h.z), 20.0, baseYaw, h.z);
       }
     } else if (trueGroundM > 0.5 && hExtra < 0.42 && !roadBlocked) {
-      let sink = max(0.8, slope * 12.0);
+      let sink = max(1.0, sinkSlope * 14.0);
       emitCityInst(21u, posE, heightM - sink, posN, mix(12.0, 20.0, h.z), 20.0, baseYaw, h.z);
     }
     return;
@@ -336,7 +365,7 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     let isDt = bestCore > 0.35;
     var baseY = heightM;
-    var sinkM = max(0.8, slope * 12.0);
+    var sinkM = max(1.0, sinkSlope * 14.0);
     if (floatingMode >= 1.5) {
       baseY = 240.0 - curDrop;
       sinkM = 0.0;
@@ -347,8 +376,8 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
     } else {
       if (hasOcean && trueGroundM <= 1.5) { return; }
       if (!hitDomed && isIce) { return; }
-      if (isDt && slope >= 0.085) { return; }
-      if (!isDt && slope >= 0.14) { return; }
+      if (isDt && coarseSlope >= 0.18) { return; }
+      if (!isDt && coarseSlope >= 0.24) { return; }
     }
 
     // Floating buoyant octagonal platform skirts beneath clusters
@@ -381,7 +410,7 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       bldgH = min(bldgH, select(26.0, 32.0, varId == 18u) * mix(1.0, 1.25, techLevel));
     }
     if (!hitFloat && floatingMode < 1.5) {
-      sinkM = max(0.85, slope * footM * 0.55);
+      sinkM = max(1.0, sinkSlope * footM * 0.72);
     }
     emitCityInst(varId, posE, baseY - sinkM, posN, bldgH, footM, baseYaw, h.z);
     return;
@@ -393,8 +422,8 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 
   // 4) RURAL EXTRACTION / MINE (ignores temp & moisture!)
-  let mineSc = evalMineSuitability(dir3D, altNorm, slope, mineDensity, seed);
-  if (mineSc > 0.34 && slope < 0.28) {
+  let mineSc = evalMineSuitability(dir3D, altNorm, coarseSlope, mineDensity, seed);
+  if (mineSc > 0.34 && coarseSlope < 0.30) {
     let keepM = mix(0.06, 0.24, smoothstep(0.34, 0.68, mineSc));
     if (hExtra > keepM) { return; }
     var mVar: u32 = 15u + min(3u, u32(h.x * 4.0));
@@ -402,7 +431,7 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
     var mH = mix(11.0, 28.0, h.z);
     if (mVar == 15u) { mH = mix(22.0, 38.0, h.z); }
     else if (mVar == 17u) { mH = mix(8.0, 16.0, h.z); }
-    let sinkM = max(1.0, slope * footM * 0.60);
+    let sinkM = max(1.0, sinkSlope * footM * 0.72);
     emitCityInst(mVar, posE, heightM - sinkM, posN, mH, footM, h.z * 6.2831853, h.z);
     return;
   }
@@ -410,7 +439,7 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 5) RURAL SOLAR ARRAYS (synthetic/cybernetic) OR RURAL AGRICULTURE (organic)
   let agriIntensity = max(0.0, u.tileRelCam.w);
   let solarIntensity = max(0.0, -u.tileRelCam.w);
-  if (!isIce && slope < 0.16 && altNorm <= 0.48 && solarIntensity > 0.01) {
+  if (!isIce && coarseSlope < 0.20 && altNorm <= 0.48 && solarIntensity > 0.01) {
     let solarSc = evalSolarSuitability(dir3D, smp.y, u.sunDir.w, smp.z, solarIntensity, seed);
     if (solarSc > 0.34) {
       let keepS = mix(0.12, 0.38, smoothstep(0.34, 0.68, solarSc));
@@ -437,10 +466,10 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
         sH = mix(7.0, 11.0, h.z);
         sYaw = baseYaw;
       }
-      let sinkM = max(0.85, slope * footM * 0.55);
+      let sinkM = max(1.0, sinkSlope * footM * 0.72);
       emitCityInst(sVar, posE, heightM - sinkM, posN, sH, footM, sYaw, h.z);
     }
-  } else if (!isIce && slope < 0.16 && altNorm <= 0.48 && agriIntensity > 0.01) {
+  } else if (!isIce && coarseSlope < 0.20 && altNorm <= 0.48 && agriIntensity > 0.01) {
     let agriSc = evalAgriSuitability(dir3D, smp.y, u.sunDir.w, smp.z, agriIntensity, seed);
     if (agriSc > 0.34) {
       let vFreq = clamp(u.anchorDir.w / 260.0, 600.0, 4800.0);
@@ -561,7 +590,7 @@ fn evalCityVS(in: CityVSIn, iid: u32, isLod1: bool) -> CityVSOut {
     return out;
   }
 
-  let altFade = 1.0 - smoothstep(2600.0, 7200.0, max(0.0, u.cameraMeta.x));
+  let altFade = 1.0 - smoothstep(3400.0, 8800.0, max(0.0, u.cameraMeta.x));
   if (altFade <= 0.005) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;
@@ -569,12 +598,12 @@ fn evalCityVS(in: CityVSIn, iid: u32, isLod1: bool) -> CityVSOut {
 
   let baseRel = vec3<f32>(inst.posAndHeight.x, inst.posAndHeight.y, -inst.posAndHeight.z) + u.tileRelCam.xyz;
   let camDist = length(baseRel);
-  if ((!isLod1 && camDist >= 290.0) || (isLod1 && (camDist < 290.0 || camDist >= CITY_SCATTER_RADIUS_M))) {
+  if ((!isLod1 && camDist >= 720.0) || (isLod1 && (camDist < 720.0 || camDist >= CITY_SCATTER_RADIUS_M))) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;
   }
 
-  let distFade = (1.0 - smoothstep(1000.0, CITY_SCATTER_RADIUS_M, camDist)) * altFade;
+  let distFade = (1.0 - smoothstep(1260.0, CITY_SCATTER_RADIUS_M, camDist)) * altFade;
   if (distFade <= 0.005) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;

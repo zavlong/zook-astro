@@ -560,6 +560,14 @@ export const TerrainViewportCanvas = React.forwardRef<
       terrainBuf: GPUBuffer;
       cityPointsBuf: GPUBuffer;
       cityPointsStaging: Float32Array;
+      lastPackedCityCount: number;
+      lastSettlementKey: {
+        hasColony: boolean;
+        citySites: readonly CityPoint[] | undefined;
+        roadSegments: readonly RoadSegment[] | undefined;
+        interCityRoadCount: number;
+        resolvedRadiusM: number;
+      } | null;
       skyBG: GPUBindGroup;
       bakeBG: GPUBindGroup;
       bakeNormalsBG: GPUBindGroup;
@@ -897,6 +905,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           terrainBuf,
           cityPointsBuf,
           cityPointsStaging,
+          lastPackedCityCount: 0,
+          lastSettlementKey: null,
           skyBG,
           bakeBG,
           bakeNormalsBG,
@@ -1321,33 +1331,56 @@ export const TerrainViewportCanvas = React.forwardRef<
         tf[108] = colonyCfg ? colonyCfg.intensity : 0.0;
         tf[109] = colonyType;
         tf[110] = pressurizedMode ? 1.0 : 0.0;
-        const citySiteCount = colonyCfg
-          ? packCityPointsStorage(p.citySites as readonly CityPoint[] | undefined, g.cityPointsStaging, 0)
-          : packCityPointsStorage(undefined, g.cityPointsStaging, 0);
-        if (colonyCfg) {
-          packRoadSegmentsStorage(
-            p.roadSegments,
-            p.interCityRoadCount ?? 0,
-            p.resolvedRadiusM,
-            g.cityPointsStaging,
-            MAX_COLONY_CITIES * CITY_POINT_FLOATS
+        const hasColonyNow = Boolean(colonyCfg);
+        const curInterCnt = p.interCityRoadCount ?? 0;
+        const prevSk = g.lastSettlementKey;
+        const settlementChanged =
+          !prevSk ||
+          prevSk.hasColony !== hasColonyNow ||
+          prevSk.citySites !== p.citySites ||
+          prevSk.roadSegments !== p.roadSegments ||
+          prevSk.interCityRoadCount !== curInterCnt ||
+          prevSk.resolvedRadiusM !== p.resolvedRadiusM;
+        if (settlementChanged) {
+          const packedCityCount = hasColonyNow
+            ? packCityPointsStorage(p.citySites as readonly CityPoint[] | undefined, g.cityPointsStaging, 0)
+            : packCityPointsStorage(undefined, g.cityPointsStaging, 0);
+          let packedRoadCount = 0;
+          if (hasColonyNow) {
+            packedRoadCount = packRoadSegmentsStorage(
+              p.roadSegments,
+              curInterCnt,
+              p.resolvedRadiusM,
+              g.cityPointsStaging,
+              MAX_COLONY_CITIES * CITY_POINT_FLOATS
+            );
+          } else {
+            g.cityPointsStaging.fill(0, MAX_COLONY_CITIES * CITY_POINT_FLOATS, MAX_COLONY_CITIES * CITY_POINT_FLOATS + 8);
+          }
+          g.lastPackedCityCount = packedCityCount;
+          g.lastSettlementKey = {
+            hasColony: hasColonyNow,
+            citySites: p.citySites,
+            roadSegments: p.roadSegments,
+            interCityRoadCount: curInterCnt,
+            resolvedRadiusM: p.resolvedRadiusM,
+          };
+          const uploadBytes =
+            (MAX_COLONY_CITIES * CITY_POINT_FLOATS + (1 + packedRoadCount) * 8) * 4;
+          g.ctx.device.queue.writeBuffer(
+            g.cityPointsBuf,
+            0,
+            g.cityPointsStaging.buffer,
+            g.cityPointsStaging.byteOffset,
+            Math.min(g.cityPointsStaging.byteLength, uploadBytes)
           );
-        } else {
-          g.cityPointsStaging.fill(0, MAX_COLONY_CITIES * CITY_POINT_FLOATS);
         }
-        tf[111] = citySiteCount;
+        tf[111] = g.lastPackedCityCount;
         writeHex4(tf, 112, colonyCfg ? colonyCfg.colorHex : '#ffbe5c', floatingModeF);
         tf[116] = archStyleId;
         tf[117] = techLevel;
         tf[118] = profile.mineDensity;
         tf[119] = profile.industrialCityBias;
-        g.ctx.device.queue.writeBuffer(
-          g.cityPointsBuf,
-          0,
-          g.cityPointsStaging.buffer,
-          g.cityPointsStaging.byteOffset,
-          g.cityPointsStaging.byteLength
-        );
         g.ctx.device.queue.writeBuffer(g.terrainBuf, 0, g.terrainStaging);
 
         const firstCity =
@@ -1373,7 +1406,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           archStyleId,
           techLevel.toFixed(2),
           profile.mineDensity.toFixed(2),
-          citySiteCount,
+          g.lastPackedCityCount,
           p.roadSegments?.length ?? 0,
           p.interCityRoadCount ?? 0,
           firstCity,
@@ -1399,7 +1432,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         const drawCities = Boolean(
           p.colonyDesignation &&
             !p.palette.isMolten &&
-            (citySiteCount > 0 || profile.agriMultiplier > 0 || profile.solarMultiplier > 0 || profile.mineDensity > 0)
+            (g.lastPackedCityCount > 0 || profile.agriMultiplier > 0 || profile.solarMultiplier > 0 || profile.mineDensity > 0)
         );
         const drawWater = p.palette.hasLiquid && !p.palette.isNoSurface && p.params.seaLevel > 0.001;
         const enc = g.ctx.device.createCommandEncoder();

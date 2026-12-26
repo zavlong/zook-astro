@@ -386,9 +386,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   var bestDomeRing: f32 = 0.0;
   var agriMask: f32 = 0.0;
   var roadMask: f32 = 0.0;
-  var roadCenterMask: f32 = 0.0;
   var roadTypeOut: u32 = 0u;
   var roadDistEdge: f32 = 1.0;
+  var roadAlongM: f32 = 0.0;
   var solarGlintCell: f32 = 0.0;
   let agriIntensity = max(0.0, u.tileRelCam.w);
   let solarIntensity = max(0.0, -u.tileRelCam.w);
@@ -418,12 +418,14 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       let mid = (a + b) * 0.5;
       if (length(dCity - mid) > length(b - a) * 0.5 + effW * 1.6) { continue; }
       if (!roadSegmentMatchesSurface(rType, isFlatLandGuard, isIceGuard, isOceanRoadT)) { continue; }
-      let dSeg = distToRoadSegment(dCity, a, b);
-      let m = 1.0 - smoothstep(effW * 0.72, effW * 1.15, dSeg);
+      let dAndA = distToRoadSegmentWithAlong(dCity, a, b);
+      let dSeg = dAndA.x;
+      let m = 1.0 - smoothstep(effW * 0.92, effW * 1.10, dSeg);
       if (m > roadMask) {
         roadMask = m;
         roadTypeOut = rType;
         roadDistEdge = dSeg / max(effW, 1e-6);
+        roadAlongM = dAndA.y * u.anchorDir.w;
       }
     }
     for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
@@ -475,19 +477,17 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
           let b = seg.bAndType.xyz;
           if (length(dCity - (a + b) * 0.5) > length(b - a) * 0.5 + effW * 1.6) { continue; }
           if (!roadSegmentMatchesSurface(rType, isFlatLandGuard, isIceGuard, isOceanRoadT)) { continue; }
-          let dSeg = distToRoadSegment(dCity, a, b);
-          let m = 1.0 - smoothstep(effW * 0.70, effW * 1.12, dSeg);
+          let dAndA = distToRoadSegmentWithAlong(dCity, a, b);
+          let dSeg = dAndA.x;
+          let m = 1.0 - smoothstep(effW * 0.92, effW * 1.10, dSeg);
           if (m > roadMask) {
             roadMask = m;
             roadTypeOut = rType;
             roadDistEdge = dSeg / max(effW, 1e-6);
+            roadAlongM = dAndA.y * u.anchorDir.w;
           }
         }
       }
-    }
-    if (roadMask > 0.02) {
-      let lineFade = 1.0 - smoothstep(140.0, 750.0, dist);
-      roadCenterMask = (1.0 - smoothstep(0.06, 0.14, roadDistEdge)) * lineFade;
     }
     bestSuburb = bestSuburb * (1.0 - bestSpClear * 0.92);
     if (bestSpaceport > 0.35) {
@@ -541,17 +541,18 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     u.colonyMeta.x > 0.01 &&
     u.colonyColor.w < 0.5
   ) {
-    let mineScore = evalMineSuitability(dCity, altNorm, in.surfaceSlope, u.colonyStyle.z, seed);
-    let solarScore = select(
-      0.0,
-      evalSolarSuitability(dCity, tempK, freezingK, moist, solarIntensity, seed),
-      isFlatLandGuard && !isIceGuard && solarIntensity > 0.01
-    );
-    let agriScore = select(
-      0.0,
-      evalAgriSuitability(dCity, tempK, freezingK, moist, agriIntensity, seed),
-      isFlatLandGuard && !isIceGuard && agriIntensity > 0.01
-    );
+    var mineScore: f32 = 0.0;
+    if (u.colonyStyle.z > 0.001) {
+      mineScore = evalMineSuitability(dCity, altNorm, in.surfaceSlope, u.colonyStyle.z, seed);
+    }
+    var solarScore: f32 = 0.0;
+    if (isFlatLandGuard && !isIceGuard && solarIntensity > 0.01) {
+      solarScore = evalSolarSuitability(dCity, tempK, freezingK, moist, solarIntensity, seed);
+    }
+    var agriScore: f32 = 0.0;
+    if (isFlatLandGuard && !isIceGuard && agriIntensity > 0.01) {
+      agriScore = evalAgriSuitability(dCity, tempK, freezingK, moist, agriIntensity, seed);
+    }
     if (solarScore > 0.32 && solarScore >= mineScore) {
       agriMask = smoothstep(0.32, 0.64, solarScore);
       if (solarScore > 0.36) {
@@ -561,8 +562,15 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       let fineFade = (1.0 - smoothstep(1800.0, 12000.0, dist)) * (1.0 - smoothstep(2200.0, 11000.0, camAltPos));
       let macroFade = (1.0 - smoothstep(8000.0, 48000.0, dist)) * (1.0 - smoothstep(9000.0, 38000.0, camAltPos));
       let vFreq = clamp(u.anchorDir.w / 260.0, 600.0, 4800.0);
-      let sFine = evalSolarArrayAlbedo(dCity, vFreq, fineFade, seed);
-      let sMacro = evalSolarArrayAlbedo(dCity, vFreq * 0.22, macroFade, seed ^ 0x243f6a88u);
+      let sMean = vec4<f32>(0.07, 0.14, 0.25, 0.72);
+      var sFine = sMean;
+      if (fineFade > 0.01) {
+        sFine = evalSolarArrayAlbedo(dCity, vFreq, fineFade, seed);
+      }
+      var sMacro = sMean;
+      if (macroFade > 0.01) {
+        sMacro = evalSolarArrayAlbedo(dCity, vFreq * 0.22, macroFade, seed ^ 0x243f6a88u);
+      }
       cityUrbCol = mix(sMacro.rgb, sFine.rgb, 0.55 + 0.30 * fineFade);
       solarGlintCell = mix(sMacro.w, sFine.w, 0.55 + 0.30 * fineFade);
       cityGroundMask = agriMask * 0.92;
@@ -577,7 +585,10 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       let camAltPos = max(0.0, u.cameraMeta.x);
       let qFade = (1.0 - smoothstep(2800.0, 18000.0, dist)) * (1.0 - smoothstep(3200.0, 16000.0, camAltPos));
       let vFreq = clamp(u.anchorDir.w / 280.0, 500.0, 4200.0);
-      cityUrbCol = evalMineQuarryAlbedo(dCity, vFreq, qFade, seed);
+      cityUrbCol = vec3<f32>(0.42, 0.31, 0.25);
+      if (qFade > 0.01) {
+        cityUrbCol = evalMineQuarryAlbedo(dCity, vFreq, qFade, seed);
+      }
       cityGroundMask = agriMask * 0.88;
       landCol = mix(landCol, cityUrbCol, cityGroundMask);
       let mf = mineFloodlights(dCity, seed);
@@ -591,10 +602,17 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       let fineFade = (1.0 - smoothstep(1800.0, 12000.0, dist)) * (1.0 - smoothstep(2200.0, 11000.0, camAltPos));
       let macroFade = (1.0 - smoothstep(8000.0, 48000.0, dist)) * (1.0 - smoothstep(9000.0, 38000.0, camAltPos));
       let vFreq = clamp(u.anchorDir.w / 260.0, 600.0, 4800.0);
-      let vFine = evalAgriVoronoi3D(dCity, vFreq, seed);
-      let vMacro = evalAgriVoronoi3D(dCity, vFreq * 0.22, seed ^ 0x243f6a88u);
-      let cFine = evalAgriAlbedo(vFine.x, vFine.y, vFine.z, fineFade);
-      let cMacro = evalAgriAlbedo(vMacro.x, vMacro.y, vMacro.z, macroFade);
+      let agriMean = vec3<f32>(0.55, 0.52, 0.26);
+      var cFine = agriMean;
+      if (fineFade > 0.01) {
+        let vFine = evalAgriVoronoi3D(dCity, vFreq, seed);
+        cFine = evalAgriAlbedo(vFine.x, vFine.y, vFine.z, fineFade);
+      }
+      var cMacro = agriMean;
+      if (macroFade > 0.01) {
+        let vMacro = evalAgriVoronoi3D(dCity, vFreq * 0.22, seed ^ 0x243f6a88u);
+        cMacro = evalAgriAlbedo(vMacro.x, vMacro.y, vMacro.z, macroFade);
+      }
       cityUrbCol = mix(cMacro, cFine, 0.55 + 0.30 * fineFade);
       cityGroundMask = agriMask * 0.86;
       landCol = mix(landCol, cityUrbCol, cityGroundMask);
@@ -694,33 +712,132 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     matSpark = matOut.sparkle * (1.0 - cityGroundMask);
   }
 
-  // Blend road surface (asphalt/composite, subtle curb shoulders, centerlines, night guide glow)
+  // Multi-layer procedural road material: aggregate asphalt, wheel ruts, raised concrete curb,
+  // graded gravel verge, crisp painted lane markings, normal grit, PBR roughness, & strict nightW glow.
   if (roadMask > 0.02 && isNoSurface < 0.5) {
     let techL = clamp(u.colonyStyle.y, 0.0, 1.0);
-    var roadAlb = mix(vec3<f32>(0.16, 0.17, 0.19), vec3<f32>(0.28, 0.31, 0.36), techL);
-    var lineCol = mix(vec3<f32>(0.90, 0.78, 0.38), vec3<f32>(0.48, 0.90, 1.0), techL);
+    let markFade = 1.0 - smoothstep(180.0, 560.0, dist);
+    let gritFade = 1.0 - smoothstep(45.0, 340.0, dist);
+
+    // Planet-anchored multi-scale asphalt aggregate & weathering
+    let nAsph1 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 0u), seed + 31337u) - 0.5;
+    let nAsphFine = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp * 2.5, 0u), seed + 32411u) - 0.5;
+    let nTarPatch = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 2u), seed + 33503u);
+    let aggGrain = (nAsph1 * 0.55 + nAsphFine * 0.45) * gritFade;
+    let tarMask = smoothstep(0.68, 0.80, nTarPatch) * 0.25;
+    let wearFade = 1.0 - smoothstep(0.60, 0.92, abs(aggGrain) * 2.2);
+
+    // Base tarmac / deck albedo & PBR values
+    var roadAlb = mix(vec3<f32>(0.075, 0.080, 0.092), vec3<f32>(0.11, 0.125, 0.15), techL);
+    roadAlb = roadAlb * (1.0 + aggGrain * 0.42 - tarMask);
+    var rRough = mix(0.84, 0.34, techL);
+    var rSpec = mix(0.14, 0.44, techL);
     var rGlowCol = mix(vec3<f32>(1.0, 0.78, 0.42), u.colonyColor.rgb, 0.35);
-    if (roadTypeOut == ROAD_TYPE_CAUSEWAY) {
-      roadAlb = vec3<f32>(0.28, 0.44, 0.50);
-      lineCol = vec3<f32>(0.38, 0.92, 0.96);
-      rGlowCol = vec3<f32>(0.24, 0.90, 0.96);
-    } else if (roadTypeOut == ROAD_TYPE_DOMED_CORRIDOR) {
-      roadAlb = vec3<f32>(0.44, 0.58, 0.68);
-      lineCol = vec3<f32>(0.62, 0.94, 1.0);
-      rGlowCol = vec3<f32>(0.55, 0.92, 1.0);
-    } else if (roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE) {
-      roadAlb = vec3<f32>(0.16, 0.54, 0.68);
-      lineCol = vec3<f32>(0.36, 0.94, 1.0);
-      rGlowCol = vec3<f32>(0.24, 0.90, 0.96);
+    var paintMask: f32 = 0.0;
+    var paintCol = vec3<f32>(0.90, 0.88, 0.82);
+
+    // Darker polished tire-wear tracks around lane centers
+    let rutDist = abs(roadDistEdge - 0.36);
+    let rutMask = 1.0 - smoothstep(0.06, 0.18, rutDist);
+    if (roadTypeOut <= ROAD_TYPE_STREET) {
+      roadAlb = roadAlb * (1.0 - rutMask * 0.22);
+      rRough = mix(rRough, 0.60, rutMask);
+      rSpec = mix(rSpec, 0.26, rutMask);
     }
-    let curbMask = smoothstep(0.66, 0.88, roadDistEdge) * (1.0 - smoothstep(0.92, 1.15, roadDistEdge));
-    roadAlb = mix(roadAlb, roadAlb * 1.38 + vec3<f32>(0.08), curbMask * 0.65);
-    roadAlb = mix(roadAlb, lineCol, roadCenterMask * 0.72);
-    let rBlend = select(roadMask * 0.94, roadMask * 0.52, roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE);
+
+    let joint4 = step(0.46, abs(fract(roadAlongM * 0.25) - 0.5)) * gritFade;
+    let joint12 = (1.0 - step(0.07, fract(roadAlongM / 12.0))) * markFade;
+    let isCurbBand = roadDistEdge >= 0.74 && roadDistEdge < 0.88;
+    let isVergeBand = roadDistEdge >= 0.88;
+
+    if (roadTypeOut == ROAD_TYPE_HIGHWAY) {
+      // Double solid amber/gold center divider + solid white shoulder lines + dashed lane dividers
+      let centerDbl = smoothstep(0.020, 0.032, roadDistEdge) * (1.0 - smoothstep(0.068, 0.082, roadDistEdge));
+      let shoulderW = smoothstep(0.67, 0.685, roadDistEdge) * (1.0 - smoothstep(0.725, 0.74, roadDistEdge));
+      let dashLane = smoothstep(0.34, 0.355, roadDistEdge) * (1.0 - smoothstep(0.385, 0.40, roadDistEdge))
+        * (1.0 - step(0.42, fract(roadAlongM / 12.0)));
+      if (centerDbl > 0.01) {
+        paintMask = centerDbl;
+        paintCol = mix(vec3<f32>(0.92, 0.74, 0.26), vec3<f32>(0.42, 0.90, 1.0), techL);
+      } else {
+        paintMask = max(shoulderW, dashLane);
+        paintCol = vec3<f32>(0.90, 0.89, 0.85);
+      }
+      paintMask = paintMask * markFade * (0.76 + 0.24 * wearFade);
+    } else if (roadTypeOut == ROAD_TYPE_ARTERIAL) {
+      let cDash = (1.0 - smoothstep(0.042, 0.060, roadDistEdge)) * (1.0 - step(0.45, fract(roadAlongM / 10.0)));
+      let shoulderW = smoothstep(0.68, 0.695, roadDistEdge) * (1.0 - smoothstep(0.73, 0.745, roadDistEdge));
+      if (cDash > shoulderW) {
+        paintMask = cDash * markFade * (0.76 + 0.24 * wearFade);
+        paintCol = mix(vec3<f32>(0.90, 0.72, 0.26), vec3<f32>(0.42, 0.90, 1.0), techL);
+      } else {
+        paintMask = shoulderW * markFade * (0.76 + 0.24 * wearFade);
+        paintCol = vec3<f32>(0.88, 0.88, 0.84);
+      }
+    } else if (roadTypeOut == ROAD_TYPE_STREET) {
+      roadAlb = mix(vec3<f32>(0.13, 0.138, 0.15), vec3<f32>(0.18, 0.195, 0.22), techL) * (1.0 + aggGrain * 0.36);
+      let slabJoint = (step(0.47, abs(fract(roadAlongM * 0.18) - 0.5)) * 0.14) * gritFade;
+      roadAlb = roadAlb * (1.0 - slabJoint);
+      let cTick = (1.0 - smoothstep(0.025, 0.042, roadDistEdge)) * (1.0 - step(0.32, fract(roadAlongM / 8.0)));
+      paintMask = cTick * markFade * 0.55;
+      paintCol = vec3<f32>(0.82, 0.82, 0.78);
+    } else if (roadTypeOut == ROAD_TYPE_CAUSEWAY) {
+      roadAlb = vec3<f32>(0.24, 0.30, 0.35) * (1.0 + aggGrain * 0.22 - joint12 * 0.36);
+      rRough = 0.30;
+      rSpec = 0.50;
+      rGlowCol = vec3<f32>(0.24, 0.90, 0.96);
+      let rail = smoothstep(0.76, 0.82, roadDistEdge) * (1.0 - smoothstep(0.88, 0.94, roadDistEdge));
+      roadAlb = mix(roadAlb, vec3<f32>(0.54, 0.60, 0.66), rail * 0.82);
+      paintMask = (1.0 - smoothstep(0.03, 0.06, roadDistEdge)) * markFade;
+      paintCol = vec3<f32>(0.38, 0.92, 0.96);
+    } else if (roadTypeOut == ROAD_TYPE_DOMED_CORRIDOR) {
+      let ribShadow = (1.0 - step(0.11, fract(roadAlongM / 14.0))) * markFade;
+      roadAlb = vec3<f32>(0.30, 0.38, 0.46) * (1.0 - ribShadow * 0.32 + aggGrain * 0.14);
+      rRough = 0.28;
+      rSpec = 0.56;
+      rGlowCol = vec3<f32>(0.55, 0.92, 1.0);
+      paintMask = smoothstep(0.64, 0.69, roadDistEdge) * (1.0 - smoothstep(0.72, 0.76, roadDistEdge)) * markFade;
+      paintCol = vec3<f32>(0.62, 0.94, 1.0);
+    } else if (roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE) {
+      let ringJ = (1.0 - step(0.10, fract(roadAlongM / 10.0))) * markFade;
+      roadAlb = mix(vec3<f32>(0.14, 0.48, 0.62), vec3<f32>(0.42, 0.52, 0.58), ringJ * 0.85);
+      rRough = 0.22;
+      rSpec = 0.62;
+      rGlowCol = vec3<f32>(0.24, 0.90, 0.96);
+      paintMask = (1.0 - smoothstep(0.04, 0.08, roadDistEdge)) * markFade * 0.65;
+      paintCol = vec3<f32>(0.36, 0.94, 1.0);
+    }
+
+    // Apply crisp painted markings on carriageway
+    roadAlb = mix(roadAlb, paintCol, paintMask * 0.86);
+
+    // Raised concrete curb / sidewalk + expansion joints, then graded gravel verge
+    if (roadTypeOut <= ROAD_TYPE_STREET) {
+      if (isCurbBand) {
+        let curbCol = vec3<f32>(0.34, 0.35, 0.36) * (1.0 + aggGrain * 0.26 - joint4 * 0.28);
+        roadAlb = mix(roadAlb, curbCol, smoothstep(0.73, 0.77, roadDistEdge));
+        rRough = 0.88;
+        rSpec = 0.12;
+      } else if (isVergeBand) {
+        let gravelCol = mix(biomeCol * 0.78, vec3<f32>(0.36, 0.34, 0.30) * (1.0 + aggGrain * 0.48), 0.72);
+        roadAlb = mix(gravelCol, biomeCol, smoothstep(0.92, 1.09, roadDistEdge));
+        rRough = 0.92;
+        rSpec = 0.08;
+      }
+    }
+
+    // Fine asphalt grit normal perturbation + subtle curb lip tilt
+    let curbLip = smoothstep(0.72, 0.76, roadDistEdge) * (1.0 - smoothstep(0.76, 0.80, roadDistEdge)) * select(0.0, 1.0, roadTypeOut <= ROAD_TYPE_STREET);
+    N = normalize(N + vec3<f32>(aggGrain * 0.18 + curbLip * 0.16, 0.0, nAsphFine * gritFade * 0.14));
+
+    let rBlend = select(roadMask * 0.96, roadMask * 0.56, roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE);
     biomeCol = mix(biomeCol, roadAlb, rBlend);
-    matRough = mix(matRough, mix(0.68, 0.34, techL), rBlend);
-    matSpec = mix(matSpec, mix(0.18, 0.48, techL), rBlend);
-    cityNightGlow = max(cityNightGlow, rGlowCol * (roadMask * 0.32 + roadCenterMask * 0.58) * u.colonyMeta.x * max(0.18, nightW));
+    matRough = mix(matRough, rRough, rBlend);
+    matSpec = mix(matSpec, rSpec, rBlend);
+    // Strict nightW gating: crisp dark asphalt in daylight, illuminated guides only at dusk/night!
+    if (nightW > 0.01) {
+      cityNightGlow = max(cityNightGlow, rGlowCol * (roadMask * 0.28 + paintMask * 0.62) * u.colonyMeta.x * nightW);
+    }
     cityGroundMask = max(cityGroundMask, rBlend);
   }
 

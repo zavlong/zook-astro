@@ -74,6 +74,14 @@ interface SharedPipelineEntry {
   uniformBuf: GPUBuffer;
   settlementBuf: GPUBuffer;
   settlementStaging: Float32Array;
+  lastCityCount: number;
+  lastSettlementKey: {
+    hasColony: boolean;
+    citySites: readonly CityPoint[] | undefined;
+    roadSegments: readonly RoadSegment[] | undefined;
+    interCityRoadCount: number;
+    planetRadiusM: number;
+  } | null;
   // Weak-free single staging buffer updated strictly right before draw
   staging: ArrayBuffer;
   f32: Float32Array;
@@ -281,6 +289,47 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       writeColorVec4(f32, 56, palette.atmoHex);
       writeColorVec4(f32, 60, palette.starColorHex);
       // 256..287: colony city accent color, intensity, floatingMode, split 32-bit planetSeed, cityCount
+      const hasColonyNow = Boolean(colonyDesignation);
+      const prevSk = entry.lastSettlementKey;
+      const settlementChanged =
+        !prevSk ||
+        prevSk.hasColony !== hasColonyNow ||
+        prevSk.citySites !== citySites ||
+        prevSk.roadSegments !== roadSegments ||
+        prevSk.interCityRoadCount !== interCityRoadCount ||
+        prevSk.planetRadiusM !== planetRadiusM;
+      if (settlementChanged) {
+        let packedCityCount = 0;
+        let packedRoadCount = 0;
+        if (hasColonyNow) {
+          packedCityCount = packCityPointsStorage(citySites, entry.settlementStaging, 0);
+          packedRoadCount = packRoadSegmentsStorage(
+            roadSegments,
+            interCityRoadCount,
+            planetRadiusM,
+            entry.settlementStaging,
+            MAX_COLONY_CITIES * CITY_POINT_FLOATS
+          );
+        } else {
+          entry.settlementStaging.fill(0, 0, MAX_COLONY_CITIES * CITY_POINT_FLOATS + 8);
+        }
+        entry.lastCityCount = packedCityCount;
+        entry.lastSettlementKey = {
+          hasColony: hasColonyNow,
+          citySites,
+          roadSegments,
+          interCityRoadCount,
+          planetRadiusM,
+        };
+        const uploadBytes = (MAX_COLONY_CITIES * CITY_POINT_FLOATS + (1 + packedRoadCount) * 8) * 4;
+        ctx.device.queue.writeBuffer(
+          entry.settlementBuf,
+          0,
+          entry.settlementStaging.buffer,
+          entry.settlementStaging.byteOffset,
+          Math.min(entry.settlementStaging.byteLength, uploadBytes)
+        );
+      }
       if (colonyDesignation) {
         const cfg = getColonyCityLightConfig(colonyDesignation, empireColor);
         f32[64] = cfg.rgb[0];
@@ -290,26 +339,11 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
         f32[68] = cityPlacementModeToFloat(resolveColonyCityPlacementMode(params, palette));
         f32[69] = params.planetSeed & 0xffff;
         f32[70] = (params.planetSeed >>> 16) & 0xffff;
-        f32[71] = packCityPointsStorage(citySites, entry.settlementStaging, 0);
-        packRoadSegmentsStorage(
-          roadSegments,
-          interCityRoadCount,
-          planetRadiusM,
-          entry.settlementStaging,
-          MAX_COLONY_CITIES * CITY_POINT_FLOATS
-        );
+        f32[71] = entry.lastCityCount;
       } else {
         f32.fill(0, 64, 72);
-        entry.settlementStaging.fill(0);
       }
 
-      ctx.device.queue.writeBuffer(
-        entry.settlementBuf,
-        0,
-        entry.settlementStaging.buffer,
-        entry.settlementStaging.byteOffset,
-        entry.settlementStaging.byteLength
-      );
       ctx.device.queue.writeBuffer(entry.uniformBuf, 0, entry.staging);
 
       const enc = ctx.device.createCommandEncoder();
@@ -379,6 +413,8 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
             uniformBuf,
             settlementBuf,
             settlementStaging,
+            lastCityCount: 0,
+            lastSettlementKey: null,
             staging,
             f32: new Float32Array(staging),
             u32: new Uint32Array(staging),

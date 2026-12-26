@@ -118,7 +118,36 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
   const lastCloudSeedRef = useRef<number>(planetParams.planetSeed);
   const lastColonyLandKeyRef = useRef<string>('');
   const cityCycleIdxRef = useRef<number>(0);
+  const hoverThrottleTimerRef = useRef<number | null>(null);
+  const pendingHoverRef = useRef<{ lat: number; lon: number } | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+
+  useEffect(() => () => {
+    if (hoverThrottleTimerRef.current !== null) {
+      window.clearTimeout(hoverThrottleTimerRef.current);
+      hoverThrottleTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleHoverCoords = useCallback((coords: { lat: number; lon: number }) => {
+    pendingHoverRef.current = coords;
+    if (hoverThrottleTimerRef.current !== null) return;
+    hoverThrottleTimerRef.current = window.setTimeout(() => {
+      hoverThrottleTimerRef.current = null;
+      const next = pendingHoverRef.current;
+      pendingHoverRef.current = null;
+      if (next) setHoverCoords(next);
+    }, 50);
+  }, []);
+
+  const clearHoverCoords = useCallback(() => {
+    if (hoverThrottleTimerRef.current !== null) {
+      window.clearTimeout(hoverThrottleTimerRef.current);
+      hoverThrottleTimerRef.current = null;
+    }
+    pendingHoverRef.current = null;
+    setHoverCoords(null);
+  }, []);
 
   // Sync default cloudCoverage when switching bodies
   useEffect(() => {
@@ -203,6 +232,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
 
   // Stage 3: 1-thread (16-byte) async GPU compute readback for landing-site stats
   const activeQueryCoords = hoverCoords || selectedCoords;
+  const isHoverQuery = hoverCoords !== null;
   useEffect(() => {
     let cancelled = false;
     queryPlanetPointGpu(
@@ -211,7 +241,8 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
       planetParams,
       visualPalette,
       planet,
-      moon
+      moon,
+      isHoverQuery ? 'surface-hover' : undefined
     )
       .then((res) => {
         if (!cancelled && res?.telemetry) {
@@ -223,7 +254,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
     return () => {
       cancelled = true;
     };
-  }, [activeQueryCoords.lat, activeQueryCoords.lon, planetParams, visualPalette, planet, moon]);
+  }, [activeQueryCoords.lat, activeQueryCoords.lon, isHoverQuery, planetParams, visualPalette, planet, moon]);
 
   const toggleFullscreen = () => {
     if (!isFullscreen) {
@@ -444,8 +475,8 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
             planetRadiusM={resolvedPlanetRadiusM}
             onClick={(e) => setSelectedCoords(mapEventToCoords(e))}
             onDoubleClick={(e) => { setSelectedCoords(mapEventToCoords(e)); setDisplayMode('overview'); }}
-            onMouseMove={(e) => setHoverCoords(mapEventToCoords(e))}
-            onMouseLeave={() => setHoverCoords(null)}
+            onMouseMove={(e) => scheduleHoverCoords(mapEventToCoords(e))}
+            onMouseLeave={clearHoverCoords}
             className={
               isFullBleed || isFullscreen
                 ? 'w-[min(100%,calc((100vh-var(--zk-commandbar-h)-120px)*2))] aspect-[2/1] h-auto max-h-full block rounded-sm border border-rim shadow-zk-2 cursor-crosshair'

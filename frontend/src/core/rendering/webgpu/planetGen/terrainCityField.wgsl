@@ -78,6 +78,18 @@ fn distToRoadSegment(dNorm: vec3<f32>, a: vec3<f32>, b: vec3<f32>) -> f32 {
   return length(dNorm - normalize(proj));
 }
 
+// Returns `vec2(chordDistRad, alongDistRad)` for crisp along-road dashes, expansion joints & curbs.
+fn distToRoadSegmentWithAlong(dNorm: vec3<f32>, a: vec3<f32>, b: vec3<f32>) -> vec2<f32> {
+  let ab = b - a;
+  let ab2 = dot(ab, ab);
+  if (ab2 < 1e-12) {
+    return vec2<f32>(length(dNorm - a), 0.0);
+  }
+  let t = clamp(dot(dNorm - a, ab) / ab2, 0.0, 1.0);
+  let proj = a + ab * t;
+  return vec2<f32>(length(dNorm - normalize(proj)), t * sqrt(ab2));
+}
+
 fn roadSegmentMatchesSurface(rType: u32, isFlatLand: bool, isIce: bool, isOcean: bool) -> bool {
   if (rType == ROAD_TYPE_CAUSEWAY) {
     return !isIce;

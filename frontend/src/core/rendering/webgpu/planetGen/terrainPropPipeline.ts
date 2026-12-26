@@ -701,7 +701,7 @@ export function createCanvasPropState(
 
   const cityFootprintGridBuf = device.createBuffer({
     label: 'terrainCityFootprintGridBuf',
-    size: 128 * 128 * 16,
+    size: 160 * 160 * 16,
     usage: GPUBufferUsage.STORAGE,
   });
 
@@ -1041,7 +1041,7 @@ export function dispatchPropPlacement(
     const pass = enc.beginComputePass();
     pass.setPipeline(res.cityPlacePipeline);
     pass.setBindGroup(0, state.cityPlaceBG);
-    pass.dispatchWorkgroups(16, 16, 1);
+    pass.dispatchWorkgroups(20, 20, 1);
     pass.end();
 
     device.queue.writeBuffer(state.domeIndirectBuf, 0, state.domeIndirectResetU32.buffer);
@@ -1072,7 +1072,7 @@ export function dispatchPropPlacement(
     const pass = enc.beginComputePass();
     pass.setPipeline(res.icePlacePipeline);
     pass.setBindGroup(0, state.icePlaceBG);
-    pass.dispatchWorkgroups(16, 16, 1);
+    pass.dispatchWorkgroups(20, 20, 1);
     pass.end();
   }
   if (opts.drawMarineFlora && opts.rocksDirty) {

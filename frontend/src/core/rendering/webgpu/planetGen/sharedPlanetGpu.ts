@@ -82,7 +82,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 `;
 
-const MAX_BATCH_POINT_COUNT = 256;
+const MAX_BATCH_POINT_COUNT = 4096;
 
 export interface EnsuredBodyAtlasResult {
   layers: [number, number, number, number, number, number];
@@ -282,6 +282,7 @@ export interface SharedPlanetGpuContext {
 
 let sharedGpuPromise: Promise<SharedPlanetGpuContext | null> | null = null;
 let pointQueryChain: Promise<unknown> = Promise.resolve();
+const latestCoalesceToken = new Map<string, number>();
 
 /**
  * Returns the singleton shared WebGPU context (single `GPUDevice`, single `PlanetTileAtlas`,
@@ -432,11 +433,22 @@ export function queryPlanetPointGpu(
   params: PlanetParams,
   palette: PlanetVisualPalette,
   planet: RealisticPlanetBody,
-  moon?: RealisticMoon | null
+  moon?: RealisticMoon | null,
+  coalesceKey?: string
 ): Promise<{ raw: GpuPlanetPointSample; telemetry: SurfacePointTelemetry } | null> {
+  const myToken = coalesceKey ? (latestCoalesceToken.get(coalesceKey) ?? 0) + 1 : 0;
+  if (coalesceKey) {
+    latestCoalesceToken.set(coalesceKey, myToken);
+  }
   const job = pointQueryChain.then(async () => {
+    if (coalesceKey && latestCoalesceToken.get(coalesceKey) !== myToken) {
+      return null;
+    }
     const ctx = await getSharedPlanetGpu();
     if (!ctx) return null;
+    if (coalesceKey && latestCoalesceToken.get(coalesceKey) !== myToken) {
+      return null;
+    }
 
     const [dx, dy, dz] = latLonDegToDir3D(latDeg, lonDeg);
     packPlanetParams(params, ctx.paramsStaging);

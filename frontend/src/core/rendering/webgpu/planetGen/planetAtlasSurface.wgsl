@@ -315,7 +315,8 @@ fn evaluateLayerColor(
   let citySeed = seedLow | (seedHigh << 16u);
   let dCity = normalize(dir);
   let isOceanRoad = oceanMask >= 0.04;
-  if (cityCount > 0u && u.colonyColorIntensity.w > 0.01 && u.isMolten < 0.5) {
+  let isSatOrBiome = u.displayLayer == 0u || u.displayLayer == 1u;
+  if (isSatOrBiome && cityCount > 0u && u.colonyColorIntensity.w > 0.01 && u.isMolten < 0.5) {
     let hdrInter = min(u32(max(0.0, settlement.roads[0].aAndWidth.x) + 0.5), MAX_ROAD_SEGMENTS - 1u);
     let hdrTotal = min(u32(max(0.0, settlement.roads[0].aAndWidth.y) + 0.5), MAX_ROAD_SEGMENTS - 1u);
     let hwWidthMin = clamp(pxFootprint * 1.15, 0.00025, 0.0055);
@@ -462,6 +463,7 @@ fn evaluateLayerColor(
 
   // Rural Solar Array (7u), Extraction / Mine (6u) & Rural Agriculture (3u): strictly below city districts
   if (
+    isSatOrBiome &&
     cityBiomeId == CITY_BIOME_NONE &&
     u.isNoSurface < 0.5 &&
     u.isMolten < 0.5 &&
@@ -469,17 +471,18 @@ fn evaluateLayerColor(
     u.colonyColorIntensity.w > 0.01 &&
     floatingMode < 0.5
   ) {
-    let mineScore = evalMineSuitability(dCity, altNorm, atlasSlope * 2.2, mineDensity, citySeed);
-    let solarScore = select(
-      0.0,
-      evalSolarSuitability(dCity, tempK, u.freezingK, moist, solarIntensity, citySeed),
-      isLandAgriOk && solarIntensity > 0.01
-    );
-    let agriScore = select(
-      0.0,
-      evalAgriSuitability(dCity, tempK, u.freezingK, moist, agriIntensity, citySeed),
-      isLandAgriOk && agriIntensity > 0.01
-    );
+    var mineScore: f32 = 0.0;
+    if (mineDensity > 0.001) {
+      mineScore = evalMineSuitability(dCity, altNorm, atlasSlope * 2.2, mineDensity, citySeed);
+    }
+    var solarScore: f32 = 0.0;
+    if (isLandAgriOk && solarIntensity > 0.01) {
+      solarScore = evalSolarSuitability(dCity, tempK, u.freezingK, moist, solarIntensity, citySeed);
+    }
+    var agriScore: f32 = 0.0;
+    if (isLandAgriOk && agriIntensity > 0.01) {
+      agriScore = evalAgriSuitability(dCity, tempK, u.freezingK, moist, agriIntensity, citySeed);
+    }
     if (solarScore > 0.32 && solarScore >= mineScore) {
       agriMask = smoothstep(0.32, 0.64, solarScore);
       if (solarScore > 0.36) {

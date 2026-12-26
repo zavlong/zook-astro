@@ -130,16 +130,16 @@ fn rockBlockedByRoadOrBuilding(posE: f32, posN: f32, rockDir: vec3<f32>, cityCou
     bA0 = cityFloorDivI32(p0.cell.x, 20); bB0 = cityFloorDivI32(p0.cell.y, 20);
     bAR = cityFloorDivI32(pR.cell.x, 20); bBR = cityFloorDivI32(pR.cell.y, 20);
   }
-  let gX = (bAR - bA0) + 64;
-  let gY = (bBR - bB0) + 64;
-  if (gX >= 0 && gX < 128 && gY >= 0 && gY < 128) {
+  let gX = (bAR - bA0) + 80;
+  let gY = (bBR - bB0) + 80;
+  if (gX >= 0 && gX < 160 && gY >= 0 && gY < 160) {
     for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
       let ny = gY + dy;
-      if (ny < 0 || ny >= 128) { continue; }
+      if (ny < 0 || ny >= 160) { continue; }
       for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
         let nx = gX + dx;
-        if (nx < 0 || nx >= 128) { continue; }
-        let occ = cityFootprintGrid[u32(ny) * 128u + u32(nx)];
+        if (nx < 0 || nx >= 160) { continue; }
+        let occ = cityFootprintGrid[u32(ny) * 160u + u32(nx)];
         if (occ.w > 0.5 && length(vec2<f32>(posE - occ.x, posN - occ.y)) < occ.z + 2.5) {
           return true;
         }

@@ -229,8 +229,73 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
     if (atlasHandle) atlasHandle.uniforms.overlayFlags.value = overlayFlags >>> 0;
   }, [atlasHandle, overlayFlags]);
 
+  const lastSettlementRef = useRef<{
+    atlasHandle: ReturnType<typeof createTSLAtlasPlanetMaterial> | null;
+    colonyDesignation?: ColonyDesignation;
+    colonyPopulation?: number;
+    colonyPhenotypeId?: AlienPhenotypeId;
+    empireColor?: string;
+    citySites?: readonly ColonyCitySite[];
+    roadSegments?: readonly RoadSegment[];
+    interCityRoadCount: number;
+    planetRadiusM: number;
+    seaLevel: number;
+    hasLiquid: boolean;
+    isNoSurface: boolean;
+  } | null>(null);
+
   useEffect(() => {
     if (!atlasHandle) return;
+    const prev = lastSettlementRef.current;
+    if (
+      prev &&
+      prev.atlasHandle === atlasHandle &&
+      prev.colonyDesignation === colonyDesignation &&
+      prev.colonyPopulation === colonyPopulation &&
+      prev.colonyPhenotypeId === colonyPhenotypeId &&
+      prev.empireColor === empireColor &&
+      prev.citySites === citySites &&
+      prev.roadSegments === roadSegments &&
+      prev.interCityRoadCount === interCityRoadCount &&
+      prev.planetRadiusM === planetRadiusM &&
+      prev.seaLevel === planetParams.seaLevel &&
+      prev.hasLiquid === visualPalette.hasLiquid &&
+      prev.isNoSurface === visualPalette.isNoSurface
+    ) {
+      return;
+    }
+    if (!colonyDesignation && (!prev || prev.atlasHandle !== atlasHandle || !prev.colonyDesignation)) {
+      lastSettlementRef.current = {
+        atlasHandle,
+        colonyDesignation,
+        colonyPopulation,
+        colonyPhenotypeId,
+        empireColor,
+        citySites,
+        roadSegments,
+        interCityRoadCount,
+        planetRadiusM,
+        seaLevel: planetParams.seaLevel,
+        hasLiquid: visualPalette.hasLiquid,
+        isNoSurface: visualPalette.isNoSurface,
+      };
+      atlasHandle.uniforms.colonyIntensity.value = 0.0;
+      return;
+    }
+    lastSettlementRef.current = {
+      atlasHandle,
+      colonyDesignation,
+      colonyPopulation,
+      colonyPhenotypeId,
+      empireColor,
+      citySites,
+      roadSegments,
+      interCityRoadCount,
+      planetRadiusM,
+      seaLevel: planetParams.seaLevel,
+      hasLiquid: visualPalette.hasLiquid,
+      isNoSurface: visualPalette.isNoSurface,
+    };
     if (colonyDesignation) {
       const cfg = getColonyCityLightConfig(colonyDesignation, empireColor);
       atlasHandle.uniforms.colonyIntensity.value = cfg.intensity;
