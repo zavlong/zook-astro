@@ -183,3 +183,23 @@ export {
   type PropVariantRange,
   type PropAtlasMeshData,
 } from './terrainRockIceMesh';
+
+export {
+  colonyDesignationToTypeIndex,
+  computeColonyPressurizedMode,
+  sampleColonyCityDensityCpu,
+  generateFibonacciCityCandidates,
+  findColonyCityLandingCoords,
+  type ColonyCitySample,
+  type ColonyCityLandingResult,
+  type CityQueryPointFn,
+} from './planetCityField';
+
+export {
+  CITY_VARIANT_COUNT,
+  CITY_MAX_PER_VARIANT,
+  CITY_INSTANCE_STRIDE,
+  CITY_VERTEX_STRIDE,
+  createProceduralCityAtlasMeshes,
+  type CityAtlasMeshData,
+} from './terrainCityMesh';

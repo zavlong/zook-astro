@@ -30,6 +30,8 @@ struct TerrainUniforms {
   anchorCell: vec4<i32>,
   anchorFrac: vec4<f32>,
   tileRelCam: vec4<f32>,
+  colonyMeta: vec4<f32>,
+  colonyColor: vec4<f32>,
 };
 
 struct MarineInstance {

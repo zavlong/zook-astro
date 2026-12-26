@@ -13,7 +13,15 @@ import terrainTreesWgsl from './terrainTrees.wgsl?raw';
 import terrainRocksIceWgsl from './terrainRocksIce.wgsl?raw';
 import terrainMarineFloraWgsl from './terrainMarineFlora.wgsl?raw';
 import terrainShrubsWgsl from './terrainShrubs.wgsl?raw';
+import terrainCityFieldWgsl from './terrainCityField.wgsl?raw';
+import terrainCitiesWgsl from './terrainCities.wgsl?raw';
 import type { SharedPlanetGpuContext } from './sharedPlanetGpu';
+import {
+  CITY_INSTANCE_STRIDE,
+  CITY_MAX_PER_VARIANT,
+  CITY_VARIANT_COUNT,
+  createProceduralCityAtlasMeshes,
+} from './terrainCityMesh';
 import {
   SHRUB_INSTANCE_STRIDE,
   SHRUB_MAX_PER_VARIANT,
@@ -65,6 +73,9 @@ export interface SharedPropResources {
   shrubPlacePipeline: GPUComputePipeline;
   shrubLod0Pipeline: GPURenderPipeline;
   shrubLod1Pipeline: GPURenderPipeline;
+  cityPlacePipeline: GPUComputePipeline;
+  cityLod0Pipeline: GPURenderPipeline;
+  cityLod1Pipeline: GPURenderPipeline;
 
   treeLod0VBuf: GPUBuffer;
   treeLod0IBuf: GPUBuffer;
@@ -103,6 +114,13 @@ export interface SharedPropResources {
   shrubLod1VBuf: GPUBuffer;
   shrubLod1IBuf: GPUBuffer;
   shrubLod1Ranges: ReadonlyArray<PropVariantRange>;
+
+  cityLod0VBuf: GPUBuffer;
+  cityLod0IBuf: GPUBuffer;
+  cityLod0Ranges: ReadonlyArray<PropVariantRange>;
+  cityLod1VBuf: GPUBuffer;
+  cityLod1IBuf: GPUBuffer;
+  cityLod1Ranges: ReadonlyArray<PropVariantRange>;
 }
 
 export interface CanvasPropState {
@@ -121,6 +139,9 @@ export interface CanvasPropState {
   shrubInstancesBuf: GPUBuffer;
   shrubIndirectBuf: GPUBuffer;
   shrubIndirectResetU32: Uint32Array;
+  cityInstancesBuf: GPUBuffer;
+  cityIndirectBuf: GPUBuffer;
+  cityIndirectResetU32: Uint32Array;
 
   treePlaceBG: GPUBindGroup;
   treeLod0BGs: GPUBindGroup[];
@@ -138,6 +159,9 @@ export interface CanvasPropState {
   shrubPlaceBG: GPUBindGroup;
   shrubLod0BGs: GPUBindGroup[];
   shrubLod1BGs: GPUBindGroup[];
+  cityPlaceBG: GPUBindGroup;
+  cityLod0BGs: GPUBindGroup[];
+  cityLod1BGs: GPUBindGroup[];
 }
 
 function makeBuf(device: GPUDevice, label: string, data: ArrayBufferView, usage: GPUBufferUsageFlags): GPUBuffer {
@@ -166,12 +190,12 @@ export async function createSharedPropResources(
   compileShaderOrThrow: (device: GPUDevice, label: string, code: string) => Promise<GPUShaderModule>
 ): Promise<SharedPropResources> {
   const device = ctx.device;
-  const [leafMod, treeMod, rockIceMod, marineMod, shrubMod] = await Promise.all([
+  const [leafMod, treeMod, rockIceMod, marineMod, shrubMod, cityMod] = await Promise.all([
     compileShaderOrThrow(device, 'terrainLeafAtlasComputeModule', terrainLeafAtlasComputeWgsl),
     compileShaderOrThrow(
       device,
       'terrainTreesModule',
-      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainTreesWgsl}`
+      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainTreesWgsl}`
     ),
     compileShaderOrThrow(
       device,
@@ -186,7 +210,12 @@ export async function createSharedPropResources(
     compileShaderOrThrow(
       device,
       'terrainShrubsModule',
-      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainShrubsWgsl}`
+      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainShrubsWgsl}`
+    ),
+    compileShaderOrThrow(
+      device,
+      'terrainCitiesModule',
+      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainCitiesWgsl}`
     ),
   ]);
 
@@ -233,6 +262,9 @@ export async function createSharedPropResources(
     shrubPlacePipeline,
     shrubLod0Pipeline,
     shrubLod1Pipeline,
+    cityPlacePipeline,
+    cityLod0Pipeline,
+    cityLod1Pipeline,
   ] = await Promise.all([
     device.createComputePipelineAsync({
       label: 'terrainLeafAtlasGenPipeline',
@@ -355,6 +387,27 @@ export async function createSharedPropResources(
       primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: revZDepth,
     }),
+    device.createComputePipelineAsync({
+      label: 'terrainCityPlacePipeline',
+      layout: 'auto',
+      compute: { module: cityMod, entryPoint: 'cs_place_cities' },
+    }),
+    device.createRenderPipelineAsync({
+      label: 'terrainCityLod0Pipeline',
+      layout: 'auto',
+      vertex: { module: cityMod, entryPoint: 'vs_city_lod0', buffers: [propVertexLayout] },
+      fragment: { module: cityMod, entryPoint: 'fs_city', targets: [{ format: ctx.format }] },
+      primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
+      depthStencil: revZDepth,
+    }),
+    device.createRenderPipelineAsync({
+      label: 'terrainCityLod1Pipeline',
+      layout: 'auto',
+      vertex: { module: cityMod, entryPoint: 'vs_city_lod1', buffers: [propVertexLayout] },
+      fragment: { module: cityMod, entryPoint: 'fs_city', targets: [{ format: ctx.format }] },
+      primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
+      depthStencil: revZDepth,
+    }),
   ]);
 
   // Generate 1024×1024 procedural leaf-cluster atlas ONCE at startup
@@ -387,6 +440,7 @@ export async function createSharedPropResources(
   const ice = createProceduralIcebergAtlasMeshes();
   const marine = createProceduralMarineFloraAtlasMeshes();
   const shrubs = createProceduralShrubAtlasMeshes();
+  const cities = createProceduralCityAtlasMeshes();
 
   return {
     leafAtlasTex,
@@ -407,6 +461,9 @@ export async function createSharedPropResources(
     shrubPlacePipeline,
     shrubLod0Pipeline,
     shrubLod1Pipeline,
+    cityPlacePipeline,
+    cityLod0Pipeline,
+    cityLod1Pipeline,
 
     treeLod0VBuf: makeBuf(device, 'treeLod0V', trees.lod0.vertices, GPUBufferUsage.VERTEX),
     treeLod0IBuf: makeBuf(device, 'treeLod0I', trees.lod0.indices, GPUBufferUsage.INDEX),
@@ -445,6 +502,13 @@ export async function createSharedPropResources(
     shrubLod1VBuf: makeBuf(device, 'shrubLod1V', shrubs.lod1.vertices, GPUBufferUsage.VERTEX),
     shrubLod1IBuf: makeBuf(device, 'shrubLod1I', shrubs.lod1.indices, GPUBufferUsage.INDEX),
     shrubLod1Ranges: shrubs.lod1.variantRanges,
+
+    cityLod0VBuf: makeBuf(device, 'cityLod0V', cities.lod0.vertices, GPUBufferUsage.VERTEX),
+    cityLod0IBuf: makeBuf(device, 'cityLod0I', cities.lod0.indices, GPUBufferUsage.INDEX),
+    cityLod0Ranges: cities.lod0.variantRanges,
+    cityLod1VBuf: makeBuf(device, 'cityLod1V', cities.lod1.vertices, GPUBufferUsage.VERTEX),
+    cityLod1IBuf: makeBuf(device, 'cityLod1I', cities.lod1.indices, GPUBufferUsage.INDEX),
+    cityLod1Ranges: cities.lod1.variantRanges,
   };
 }
 
@@ -530,6 +594,21 @@ export function createCanvasPropState(
   const shrubIndirectBuf = device.createBuffer({
     label: 'terrainShrubIndirectBuf',
     size: shrubIndirectResetU32.byteLength,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST,
+  });
+
+  const CITY_SLICE = CITY_MAX_PER_VARIANT * CITY_INSTANCE_STRIDE; // 65,536 B (256-aligned)
+  const cityInstancesBuf = device.createBuffer({
+    label: 'terrainCityInstancesBuf',
+    size: CITY_VARIANT_COUNT * CITY_SLICE,
+    usage: GPUBufferUsage.STORAGE,
+  });
+  const cityIndirectResetU32 = new Uint32Array(CITY_VARIANT_COUNT * 2 * 5);
+  fillIndirectArgs(cityIndirectResetU32, 0, res.cityLod0Ranges);
+  fillIndirectArgs(cityIndirectResetU32, CITY_VARIANT_COUNT, res.cityLod1Ranges);
+  const cityIndirectBuf = device.createBuffer({
+    label: 'terrainCityIndirectBuf',
+    size: cityIndirectResetU32.byteLength,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST,
   });
 
@@ -730,6 +809,42 @@ export function createCanvasPropState(
     );
   }
 
+  const cityPlaceBG = device.createBindGroup({
+    layout: res.cityPlacePipeline.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: terrainBuf } },
+      { binding: 1, resource: { buffer: ringMetaBuf } },
+      { binding: 2, resource: { buffer: bakedSamplesBuf } },
+      { binding: 3, resource: { buffer: bakedLandformsBuf } },
+      { binding: 4, resource: { buffer: bakedNormalsBuf } },
+      { binding: 5, resource: { buffer: cityInstancesBuf } },
+      { binding: 6, resource: { buffer: cityIndirectBuf } },
+    ],
+  });
+  const cityLod0BGs: GPUBindGroup[] = [];
+  const cityLod1BGs: GPUBindGroup[] = [];
+  for (let v = 0; v < CITY_VARIANT_COUNT; v++) {
+    const sliceRes = { buffer: cityInstancesBuf, offset: v * CITY_SLICE, size: CITY_SLICE };
+    cityLod0BGs.push(
+      device.createBindGroup({
+        layout: res.cityLod0Pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: terrainBuf } },
+          { binding: 7, resource: sliceRes },
+        ],
+      })
+    );
+    cityLod1BGs.push(
+      device.createBindGroup({
+        layout: res.cityLod1Pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: terrainBuf } },
+          { binding: 7, resource: sliceRes },
+        ],
+      })
+    );
+  }
+
   return {
     treeInstancesBuf,
     treeIndirectBuf,
@@ -746,6 +861,9 @@ export function createCanvasPropState(
     shrubInstancesBuf,
     shrubIndirectBuf,
     shrubIndirectResetU32,
+    cityInstancesBuf,
+    cityIndirectBuf,
+    cityIndirectResetU32,
     treePlaceBG,
     treeLod0BGs,
     treeLod1BGs,
@@ -762,6 +880,9 @@ export function createCanvasPropState(
     shrubPlaceBG,
     shrubLod0BGs,
     shrubLod1BGs,
+    cityPlaceBG,
+    cityLod0BGs,
+    cityLod1BGs,
   };
 }
 
@@ -775,6 +896,7 @@ export function dispatchPropPlacement(
     drawRocks: boolean;
     drawIcebergs: boolean;
     drawMarineFlora: boolean;
+    drawCities?: boolean;
     treesDirty: boolean;
     rocksDirty: boolean;
   }
@@ -819,13 +941,21 @@ export function dispatchPropPlacement(
     pass.dispatchWorkgroups(20, 20, 1);
     pass.end();
   }
+  if (opts.drawCities && opts.treesDirty) {
+    device.queue.writeBuffer(state.cityIndirectBuf, 0, state.cityIndirectResetU32.buffer);
+    const pass = enc.beginComputePass();
+    pass.setPipeline(res.cityPlacePipeline);
+    pass.setBindGroup(0, state.cityPlaceBG);
+    pass.dispatchWorkgroups(12, 12, 1);
+    pass.end();
+  }
 }
 
 export function encodePropDraws(
   pass: GPURenderPassEncoder,
   res: SharedPropResources,
   state: CanvasPropState,
-  opts: { drawTrees: boolean; drawRocks: boolean; drawIcebergs: boolean; drawMarineFlora: boolean }
+  opts: { drawTrees: boolean; drawRocks: boolean; drawIcebergs: boolean; drawMarineFlora: boolean; drawCities?: boolean }
 ): void {
   if (opts.drawRocks) {
     pass.setPipeline(res.rockLod0Pipeline);
@@ -919,6 +1049,24 @@ export function encodePropDraws(
       pass.drawIndexedIndirect(state.shrubIndirectBuf, (SHRUB_VARIANT_COUNT + v) * 20);
     }
   }
+
+  // Procedural colony cities (28 m street-block lattice, 8 architectural archetypes)
+  if (opts.drawCities) {
+    pass.setPipeline(res.cityLod0Pipeline);
+    pass.setVertexBuffer(0, res.cityLod0VBuf);
+    pass.setIndexBuffer(res.cityLod0IBuf, 'uint32');
+    for (let v = 0; v < CITY_VARIANT_COUNT; v++) {
+      pass.setBindGroup(0, state.cityLod0BGs[v]);
+      pass.drawIndexedIndirect(state.cityIndirectBuf, v * 20);
+    }
+    pass.setPipeline(res.cityLod1Pipeline);
+    pass.setVertexBuffer(0, res.cityLod1VBuf);
+    pass.setIndexBuffer(res.cityLod1IBuf, 'uint32');
+    for (let v = 0; v < CITY_VARIANT_COUNT; v++) {
+      pass.setBindGroup(0, state.cityLod1BGs[v]);
+      pass.drawIndexedIndirect(state.cityIndirectBuf, (CITY_VARIANT_COUNT + v) * 20);
+    }
+  }
 }
 
 export function destroyCanvasPropState(state: CanvasPropState): void {
@@ -932,4 +1080,6 @@ export function destroyCanvasPropState(state: CanvasPropState): void {
   state.marineIndirectBuf.destroy();
   state.shrubInstancesBuf.destroy();
   state.shrubIndirectBuf.destroy();
+  state.cityInstancesBuf.destroy();
+  state.cityIndirectBuf.destroy();
 }

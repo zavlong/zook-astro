@@ -35,6 +35,8 @@ struct TerrainUniforms {
   anchorCell: vec4<i32>,
   anchorFrac: vec4<f32>,
   tileRelCam: vec4<f32>,
+  colonyMeta: vec4<f32>,
+  colonyColor: vec4<f32>,
 };
 
 struct ShrubInstance {
@@ -203,6 +205,15 @@ fn cs_place_shrubs(@builtin(global_invocation_id) gid: vec3<u32>) {
   let baseSuit = coastW * timberW * moistW * tempW * slopeW * lavaW;
   if (!dryOk || baseSuit <= 0.01) {
     return;
+  }
+
+  // Clear downtown urban cores so shrubs do not clip through plazas and buildings
+  if (u.colonyMeta.x > 0.01) {
+    let invRShrub = 1.0 / max(u.anchorDir.w, 1000.0);
+    let shrubDir = normalize(u.anchorDir.xyz + (posE * u.east.xyz + posN * u.north.xyz) * invRShrub);
+    if (sampleColonyCityDensity(shrubDir, seed, u.colonyMeta.x, u.colonyMeta.y).x > 0.52) {
+      return;
+    }
   }
 
   let clumpDelta = posE * u.east.xyz + posN * u.north.xyz;

@@ -16,6 +16,8 @@ import { TrackpadOrbitControls } from '../../../../core/rendering/TrackpadOrbitC
 import type { RealisticPlanetBody, RealisticPlanetaryZone } from '../../../../core/data/starSystemData';
 import type { RealisticMoon, RealisticStarNode } from '../../../../types/astrophysics';
 import type { SurfaceDisplayLayer } from '../data/surfaceModelData';
+import type { ColonyDesignation } from '../../../../core/data/empireData';
+import { getColonyCityLightConfig } from '../../rendering/cityLightsTextureGen';
 import {
   UNIT_CUBESPHERE_HIGH,
   WebGPUCanvas,
@@ -43,6 +45,8 @@ export interface SurfaceGlobe3DProps {
   selectedCoords: { lat: number; lon: number };
   lightingPreset: SurfaceGlobeLightingPreset;
   autoSpin: boolean;
+  colonyDesignation?: ColonyDesignation;
+  empireColor?: string;
   active?: boolean;
   onSelectCoords: (coords: { lat: number; lon: number }) => void;
   onDoubleClickCoords: (coords: { lat: number; lon: number }) => void;
@@ -161,7 +165,7 @@ interface GlobeSceneProps extends Omit<SurfaceGlobe3DProps, 'className'> {
 const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   planet, moon, zone, stars, planetParams, visualPalette,
   displayLayer, cloudCoverage, overlayFlags,
-  selectedCoords, lightingPreset, autoSpin, active,
+  selectedCoords, lightingPreset, autoSpin, colonyDesignation, empireColor, active,
   onSelectCoords, onDoubleClickCoords, onUserInteract,
 }) => {
   const spinGroupRef = useRef<THREE.Group | null>(null);
@@ -212,6 +216,17 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   useEffect(() => {
     if (atlasHandle) atlasHandle.uniforms.overlayFlags.value = overlayFlags >>> 0;
   }, [atlasHandle, overlayFlags]);
+
+  useEffect(() => {
+    if (!atlasHandle) return;
+    if (colonyDesignation) {
+      const cfg = getColonyCityLightConfig(colonyDesignation, empireColor);
+      atlasHandle.uniforms.colonyIntensity.value = cfg.intensity;
+      atlasHandle.uniforms.cityColor.value.setRGB(cfg.rgb[0], cfg.rgb[1], cfg.rgb[2]);
+    } else {
+      atlasHandle.uniforms.colonyIntensity.value = 0.0;
+    }
+  }, [atlasHandle, colonyDesignation, empireColor]);
 
   useEffect(() => {
     if (isTidallyLocked && spinGroupRef.current) {

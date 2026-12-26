@@ -30,6 +30,7 @@ export interface SurfaceDossierDrawerProps {
   fungiEcosystem: PlanetaryFungiSummary;
   colonyDesignation?: ColonyDesignation;
   empireColor?: string;
+  onLandInColonyCity?: () => void;
   worldOptions?: SelectOption<string>[];
   selectedBodyId?: string;
   onSelectBodyId?: (id: string) => void;
@@ -52,6 +53,7 @@ export const SurfaceDossierDrawer: React.FC<SurfaceDossierDrawerProps> = ({
   fungiEcosystem,
   colonyDesignation,
   empireColor,
+  onLandInColonyCity,
   worldOptions,
   selectedBodyId,
   onSelectBodyId,
@@ -274,6 +276,17 @@ export const SurfaceDossierDrawer: React.FC<SurfaceDossierDrawerProps> = ({
                       />
                     )}
                   </div>
+                  {onLandInColonyCity && (
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      icon={<Building2 />}
+                      onClick={onLandInColonyCity}
+                      className="w-full justify-center"
+                    >
+                      Land in Colony City
+                    </Button>
+                  )}
                 </section>
               )}
             </div>

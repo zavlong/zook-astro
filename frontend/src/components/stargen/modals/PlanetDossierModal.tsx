@@ -376,6 +376,8 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
             moon={d.activeMoon}
             zone={d.zone}
             stars={systemResult.hierarchy.stars}
+            colonyDesignation={planetClaimInfo?.designation}
+            empireColor={planetClaimInfo?.empire.color}
             planetaryNebula={systemResult.planetaryNebula ?? null}
           />
         ) : (

@@ -20,10 +20,17 @@ import type { SurfacePointTelemetry } from '../../../../components/stargen/surfa
 import samplePlanetWgsl from './samplePlanet.wgsl?raw';
 import planetCellNoiseWgsl from './planetCellNoise.wgsl?raw';
 import terrainGroundMaterialsWgsl from './terrainGroundMaterials.wgsl?raw';
+import terrainCityFieldWgsl from './terrainCityField.wgsl?raw';
 import terrainPatchComputeWgsl from './terrainPatchCompute.wgsl?raw';
 import terrainPatchWgsl from './terrainPatch.wgsl?raw';
 import terrainSkyDomeWgsl from './terrainSkyDome.wgsl?raw';
 import terrainWaterWgsl from './terrainWater.wgsl?raw';
+import type { ColonyDesignation } from '../../../data/empireData';
+import { getColonyCityLightConfig } from '../../../../components/stargen/rendering/cityLightsTextureGen';
+import {
+  colonyDesignationToTypeIndex,
+  computeColonyPressurizedMode,
+} from './planetCityField';
 import {
   createCanvasPropState,
   createSharedPropResources,
@@ -101,6 +108,8 @@ export interface TerrainViewportCanvasProps {
   pressureBar?: number;
   planetaryNebula?: PlanetaryNebulaData | null;
   displayLayer?: number;
+  colonyDesignation?: ColonyDesignation;
+  empireColor?: string;
   onCoordsChange?: (coords: { lat: number; lon: number }) => void;
   onGroundTelemetry?: (telemetry: SurfacePointTelemetry) => void;
   onHeadingChange?: (headingDeg: number) => void;
@@ -162,7 +171,7 @@ function getOrCreateSharedTerrainResources(
       compileShaderOrThrow(
         ctx.device,
         'terrainPatchModule',
-        `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainGroundMaterialsWgsl}\n${terrainPatchWgsl}`
+        `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainGroundMaterialsWgsl}\n${terrainCityFieldWgsl}\n${terrainPatchWgsl}`
       ),
       compileShaderOrThrow(
         ctx.device,
@@ -334,6 +343,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       pressureBar = 1.0,
       planetaryNebula = null,
       displayLayer = 0,
+      colonyDesignation,
+      empireColor,
       onCoordsChange,
       onGroundTelemetry,
       onHeadingChange,
@@ -444,6 +455,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       pressureBar,
       planetaryNebula,
       displayLayer,
+      colonyDesignation,
+      empireColor,
       onCoordsChange,
       onGroundTelemetry,
       onHeadingChange,
@@ -464,6 +477,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       pressureBar,
       planetaryNebula,
       displayLayer,
+      colonyDesignation,
+      empireColor,
       onCoordsChange,
       onGroundTelemetry,
       onHeadingChange,
@@ -699,7 +714,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
         });
         const terrainBuf = ctx.device.createBuffer({
-          size: 432,
+          size: 464,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const skyBG = ctx.device.createBindGroup({
@@ -765,7 +780,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         const skyStaging = new ArrayBuffer(352);
         const bakeStaging = new ArrayBuffer(176);
         const ringMetaStaging = new ArrayBuffer(CLIPMAP_RING_META_BYTE_LENGTH);
-        const terrainStaging = new ArrayBuffer(432);
+        const terrainStaging = new ArrayBuffer(464);
 
         gpuRef.current = {
           ctx,
@@ -1161,6 +1176,22 @@ export const TerrainViewportCanvas = React.forwardRef<
         ti[96] = cellOrigin.cell[0]; ti[97] = cellOrigin.cell[1]; ti[98] = cellOrigin.cell[2]; ti[99] = 0;
         tf[100] = cellOrigin.frac[0]; tf[101] = cellOrigin.frac[1]; tf[102] = cellOrigin.frac[2]; tf[103] = 0;
         tf[104] = camState.tileRelCam[0]; tf[105] = camState.tileRelCam[1]; tf[106] = camState.tileRelCam[2]; tf[107] = 0;
+        const colonyCfg = p.colonyDesignation
+          ? getColonyCityLightConfig(p.colonyDesignation, p.empireColor)
+          : null;
+        const colonyType = colonyDesignationToTypeIndex(p.colonyDesignation);
+        const siteTempK =
+          s.lastTelemetry?.temperatureK ??
+          (p.moon ? p.moon.surfaceTempK : p.planet.surfaceTempK) ??
+          p.params.eqTemp;
+        const pressurizedMode = colonyCfg
+          ? computeColonyPressurizedMode(p.palette, localPressureBar, siteTempK)
+          : false;
+        tf[108] = colonyCfg ? colonyCfg.intensity : 0.0;
+        tf[109] = colonyType;
+        tf[110] = pressurizedMode ? 1.0 : 0.0;
+        tf[111] = 0.0;
+        writeHex4(tf, 112, colonyCfg ? colonyCfg.colorHex : '#ffbe5c', 1.0);
         g.ctx.device.queue.writeBuffer(g.terrainBuf, 0, g.terrainStaging);
 
         const bakeKey = [
@@ -1178,6 +1209,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           p.palette.hasBiosphere ? 1 : 0,
           p.pressureBar.toFixed(3),
           Math.round(p.resolvedRadiusM),
+          p.colonyDesignation ?? '',
           s.frame.anchorDir[0].toFixed(7),
           s.frame.anchorDir[1].toFixed(7),
           s.frame.anchorDir[2].toFixed(7),
@@ -1197,6 +1229,10 @@ export const TerrainViewportCanvas = React.forwardRef<
           p.palette.hasBiosphere &&
           p.palette.hasLiquid &&
           p.params.seaLevel > 0.001;
+        const drawCities =
+          Boolean(colonyCfg && colonyCfg.intensity > 0.01) &&
+          !p.palette.isNoSurface &&
+          !p.palette.isMolten;
         const drawWater = p.palette.hasLiquid && !p.palette.isNoSurface && p.params.seaLevel > 0.001;
         const enc = g.ctx.device.createCommandEncoder();
         const needsFullRebake = bakeKey !== g.lastBakeKey;
@@ -1275,6 +1311,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             drawRocks,
             drawIcebergs,
             drawMarineFlora,
+            drawCities,
             treesDirty: clipUpdate.treesDirty,
             rocksDirty,
           });
@@ -1360,6 +1397,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           drawRocks,
           drawIcebergs,
           drawMarineFlora,
+          drawCities,
         });
 
         // Draw translucent 3D liquid water layer over nested clipmap rings (surface indices only — zero skirts)

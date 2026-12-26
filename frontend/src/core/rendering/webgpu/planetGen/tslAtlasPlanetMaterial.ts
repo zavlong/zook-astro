@@ -396,12 +396,18 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
           emissive.addAssign(uAtmo.mul(rim).mul(uAtmoOpacity).mul(0.62).mul(dayLimb));
         });
 
-        // Nightside colony lights
+        // Nightside clustered procedural metropolitan light webs
         const nightMask = smoothstep(0.12, -0.22, geomNdl);
         If(uColonyIntensity.greaterThan(0.01).and(nightMask.greaterThan(0.01)), () => {
-          const eqBand = float(1.0).sub(smoothstep(0.42, 0.86, abs(p.y)));
-          const landOnly = float(1.0).sub(oceanMask.mul(0.92));
-          emissive.addAssign(uCityColor.mul(eqBand).mul(landOnly).mul(uColonyIntensity).mul(0.24).mul(nightMask));
+          const latBand = float(1.0).sub(smoothstep(0.55, 0.92, abs(p.y)));
+          const landOnly = float(1.0).sub(oceanMask.mul(0.95));
+          const cWave1 = sin(p.x.mul(18.0).add(p.z.mul(11.0))).mul(sin(p.y.mul(15.0).sub(p.z.mul(13.0))));
+          const cWave2 = sin(p.x.mul(41.0).sub(p.y.mul(29.0))).mul(sin(p.z.mul(37.0).add(p.x.mul(23.0))));
+          const cWave3 = sin(p.x.mul(89.0).add(p.y.mul(73.0))).mul(sin(p.z.mul(83.0)));
+          const metroHubs = smoothstep(0.18, 0.68, cWave1.mul(0.55).add(cWave2.mul(0.45)));
+          const microGrid = smoothstep(-0.1, 0.72, cWave3).mul(0.65).add(0.35);
+          const webMask = metroHubs.mul(microGrid).mul(latBand).mul(landOnly);
+          emissive.addAssign(uCityColor.mul(webMask).mul(uColonyIntensity).mul(0.92).mul(nightMask));
         });
 
         outRgb.assign(surfCol.mul(float(0.03).add(ndl.mul(1.26))).mul(starTint).add(vec3(spec)).add(emissive));

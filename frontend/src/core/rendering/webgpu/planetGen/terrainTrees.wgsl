@@ -34,6 +34,8 @@ struct TerrainUniforms {
   anchorCell: vec4<i32>,
   anchorFrac: vec4<f32>,
   tileRelCam: vec4<f32>,
+  colonyMeta: vec4<f32>,
+  colonyColor: vec4<f32>,
 };
 
 struct TreeInstance {
@@ -203,6 +205,15 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   if (!dryOk || baseSuit <= 0.005) {
     return;
+  }
+
+  // Clear downtown urban cores so trees do not clip through skyscrapers (keep park/suburban outskirts)
+  if (u.colonyMeta.x > 0.01) {
+    let invRTree = 1.0 / max(u.anchorDir.w, 1000.0);
+    let treeDir = normalize(u.anchorDir.xyz + (treeEastM * u.east.xyz + treeNorthM * u.north.xyz) * invRTree);
+    if (sampleColonyCityDensity(treeDir, seed, u.colonyMeta.x, u.colonyMeta.y).x > 0.52) {
+      return;
+    }
   }
 
   // Low-frequency 3D planet-anchored fBm clumping mask for organic groves & clearings

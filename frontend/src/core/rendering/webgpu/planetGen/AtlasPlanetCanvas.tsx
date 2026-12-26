@@ -12,6 +12,10 @@
 
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import surfaceWgsl from './planetAtlasSurface.wgsl?raw';
+import terrainCityFieldWgsl from './terrainCityField.wgsl?raw';
+import type { ColonyDesignation } from '../../../data/empireData';
+import { getColonyCityLightConfig } from '../../../../components/stargen/rendering/cityLightsTextureGen';
+import { colonyDesignationToTypeIndex } from './planetCityField';
 import type { PlanetParams } from './planetParams';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
 import { getSharedPlanetGpu, type SharedPlanetGpuContext } from './sharedPlanetGpu';
@@ -32,6 +36,8 @@ export interface AtlasPlanetCanvasProps {
   selectedCoords?: { lat: number; lon: number };
   hasRings?: boolean;
   axialTiltDeg?: number;
+  colonyDesignation?: ColonyDesignation;
+  empireColor?: string;
   className?: string;
   onClick?: React.MouseEventHandler<HTMLCanvasElement>;
   onDoubleClick?: React.MouseEventHandler<HTMLCanvasElement>;
@@ -59,7 +65,7 @@ function getOrCreateSurfaceRenderPipeline(
   cachedRenderPipelinePromise = (async () => {
     const module = ctx.device.createShaderModule({
       label: 'planetAtlasSurfaceModule',
-      code: surfaceWgsl,
+      code: `${terrainCityFieldWgsl}\n${surfaceWgsl}`,
     });
     const info = await module.getCompilationInfo();
     const errs = info.messages.filter((m) => m.type === 'error');
@@ -112,6 +118,8 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       selectedCoords = { lat: 0, lon: 0 },
       hasRings = false,
       axialTiltDeg = 0,
+      colonyDesignation,
+      empireColor,
       className,
       onClick,
       onDoubleClick,
@@ -227,6 +235,20 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       writeColorVec4(f32, 52, palette.cloudHex);
       writeColorVec4(f32, 56, palette.atmoHex);
       writeColorVec4(f32, 60, palette.starColorHex);
+      // 256..287: colony city accent color, intensity, type, and split 32-bit planetSeed
+      if (colonyDesignation) {
+        const cfg = getColonyCityLightConfig(colonyDesignation, empireColor);
+        f32[64] = cfg.rgb[0];
+        f32[65] = cfg.rgb[1];
+        f32[66] = cfg.rgb[2];
+        f32[67] = cfg.intensity;
+        f32[68] = colonyDesignationToTypeIndex(colonyDesignation);
+        f32[69] = params.planetSeed & 0xffff;
+        f32[70] = (params.planetSeed >>> 16) & 0xffff;
+        f32[71] = 0;
+      } else {
+        f32.fill(0, 64, 72);
+      }
 
       ctx.device.queue.writeBuffer(entry.uniformBuf, 0, entry.staging);
 
@@ -268,7 +290,7 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
         });
 
         const uniformBuf = ctx.device.createBuffer({
-          size: 256,
+          size: 288,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const bindGroup = ctx.device.createBindGroup({
@@ -279,7 +301,7 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
             { binding: 2, resource: ctx.atlas.linearSampler },
           ],
         });
-        const staging = new ArrayBuffer(256);
+        const staging = new ArrayBuffer(288);
 
         gpuRef.current = {
           ctx,
@@ -323,6 +345,8 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       selectedCoords.lon,
       hasRings,
       axialTiltDeg,
+      colonyDesignation,
+      empireColor,
     ]);
 
     // Reset globe zoom when switching between map & globe modes

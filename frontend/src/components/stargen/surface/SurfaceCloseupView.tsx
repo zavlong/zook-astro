@@ -19,6 +19,7 @@ import {
   type TerrainViewportCanvasHandle,
 } from '../../../core/rendering/webgpu/planetGen';
 import type { PlanetarySurfaceModel, SurfacePointTelemetry } from './data/surfaceModelData';
+import type { ColonyDesignation } from '../../../core/data/empireData';
 import { Button } from '../../ui';
 
 export interface SurfaceCloseupViewProps {
@@ -37,6 +38,8 @@ export interface SurfaceCloseupViewProps {
   onChangeTimeOfDay: (deg: number) => void;
   displayLayer?: number;
   planetaryNebula?: PlanetaryNebulaData | null;
+  colonyDesignation?: ColonyDesignation;
+  empireColor?: string;
   isFullBleed?: boolean;
 }
 
@@ -67,6 +70,8 @@ export const SurfaceCloseupView: React.FC<SurfaceCloseupViewProps> = ({
   onChangeTimeOfDay,
   displayLayer = 0,
   planetaryNebula = null,
+  colonyDesignation,
+  empireColor,
   isFullBleed = false,
 }) => {
   const canvasHandleRef = useRef<TerrainViewportCanvasHandle | null>(null);
@@ -99,6 +104,8 @@ export const SurfaceCloseupView: React.FC<SurfaceCloseupViewProps> = ({
         pressureBar={activeBody.pressureBar ?? 0}
         planetaryNebula={planetaryNebula}
         displayLayer={displayLayer}
+        colonyDesignation={colonyDesignation}
+        empireColor={empireColor}
         onCoordsChange={onCoordsChange}
         onGroundTelemetry={onGroundTelemetry}
         onHeadingChange={setHeadingDeg}

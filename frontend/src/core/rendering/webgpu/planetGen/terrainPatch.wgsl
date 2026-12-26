@@ -49,6 +49,10 @@ struct TerrainUniforms {
   anchorFrac: vec4<f32>,
   // 416..431 (.xyz = CPU f64-subtracted f32(tileOrigin_f64 - camPos_f64) in local render basis, .w = 0.0)
   tileRelCam: vec4<f32>,
+  // 432..447 (.x = intensity, .y = colonyType, .z = pressurizedMode, .w = 0)
+  colonyMeta: vec4<f32>,
+  // 448..463 (.rgb = city accent / night-light color, .w = 1)
+  colonyColor: vec4<f32>,
 };
 
 struct ClipmapRingMeta {
@@ -325,6 +329,46 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let coveredW = clamp(wSnow + wIce + wGrass + wForest + wSand + wTundra, 0.0, 1.0);
   let wRock = max(max(cliffMask * (1.0 - wIce), scorchedMask * 0.45 * (1.0 - wIce)), max(0.0, 1.0 - coveredW));
 
+  // Urban concrete plazas, crisp 28 m grid avenue lanes & warm night streetlamps on colony worlds
+  var cityRoadGlow = vec3<f32>(0.0);
+  var cityGroundMask: f32 = 0.0;
+  var cityUrbCol = vec3<f32>(0.36, 0.38, 0.40);
+  var cityIsRoad: bool = false;
+  if (u.colonyMeta.x > 0.01 && submergedMask < 0.2 && isMolten < 0.5 && isNoSurface < 0.5) {
+    let cityInfo = sampleColonyCityDensity(in.dir3D, seed, u.colonyMeta.x, u.colonyMeta.y);
+    let cDen = cityInfo.x;
+    if (cDen > 0.14) {
+      let cMask = smoothstep(0.14, 0.46, cDen) * (1.0 - cliffMask * 0.85);
+      let cP = splitPlanetCell(aCell, aFrac, lp, 0u);
+      let absA = abs(u.anchorDir.xyz);
+      var bA: f32 = 0.0;
+      var bB: f32 = 0.0;
+      if (absA.y >= absA.x && absA.y >= absA.z) {
+        bA = f32(((cP.cell.x % 140) + 140) % 140) + cP.frac.x;
+        bB = f32(((cP.cell.z % 140) + 140) % 140) + cP.frac.z;
+      } else if (absA.x >= absA.z) {
+        bA = f32(((cP.cell.y % 140) + 140) % 140) + cP.frac.y;
+        bB = f32(((cP.cell.z % 140) + 140) % 140) + cP.frac.z;
+      } else {
+        bA = f32(((cP.cell.x % 140) + 140) % 140) + cP.frac.x;
+        bB = f32(((cP.cell.y % 140) + 140) % 140) + cP.frac.y;
+      }
+      let isRoad = (bA < 26.0 || bB < 26.0);
+      let roadCenter = (abs(bA - 13.0) < 0.55 && bB >= 26.0) || (abs(bB - 13.0) < 0.55 && bA >= 26.0);
+      let plazaCol = vec3<f32>(0.36, 0.38, 0.40);
+      let asphaltCol = vec3<f32>(0.15, 0.16, 0.18);
+      cityIsRoad = isRoad;
+      cityUrbCol = select(plazaCol, mix(asphaltCol, vec3<f32>(0.78, 0.72, 0.38), select(0.0, 0.65, roadCenter)), isRoad);
+      cityGroundMask = cMask * select(0.88, 0.96, isRoad);
+      landCol = mix(landCol, cityUrbCol, cityGroundMask);
+      if (isRoad) {
+        let nightW = 1.0 - smoothstep(-0.12, 0.22, normalize(u.sunDir.xyz).y);
+        let lampBand = step(0.88, fract(max(bA, bB) / 28.0));
+        cityRoadGlow = mix(vec3<f32>(1.0, 0.80, 0.45), u.colonyColor.rgb, 0.32) * (0.12 + 0.72 * lampBand) * nightW * cMask * 0.48;
+      }
+    }
+  }
+
   // Submerged seabed material OR elevated polar ice-shelf cliff wall / snow plateau
   var biomeCol = landCol;
   var shelfIceMask: f32 = 0.0;
@@ -372,7 +416,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 
   // Evaluate distinct procedural surface textures only in Satellite mode (`displayLayer == 0`)
   if (isNoSurface < 0.5 && displayLayer == 0u) {
-    let dryScale = 1.0 - submergedMask;
+    let dryScale = (1.0 - submergedMask) * (1.0 - cityGroundMask);
     let matOut = evalGroundMaterials(
       wGrass * dryScale,
       wForest * dryScale,
@@ -394,15 +438,16 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       seed,
       H
     );
-    biomeCol = clamp(biomeCol * matOut.albedoMul + matOut.albedoAdd, vec3<f32>(0.0), vec3<f32>(1.5));
-    N = normalize(N + vec3<f32>(matOut.normalGrad.x, 0.0, matOut.normalGrad.y));
-    matRough = matOut.roughness;
-    matSpec = matOut.specGain;
-    matSpark = matOut.sparkle;
+    biomeCol = clamp(biomeCol * mix(vec3<f32>(1.0), matOut.albedoMul, 1.0 - cityGroundMask) + matOut.albedoAdd * (1.0 - cityGroundMask), vec3<f32>(0.0), vec3<f32>(1.5));
+    biomeCol = mix(biomeCol, cityUrbCol, cityGroundMask * 0.65);
+    N = normalize(N + vec3<f32>(matOut.normalGrad.x, 0.0, matOut.normalGrad.y) * (1.0 - cityGroundMask));
+    matRough = mix(matOut.roughness, select(0.72, 0.86, cityIsRoad), cityGroundMask);
+    matSpec = mix(matOut.specGain, select(0.16, 0.08, cityIsRoad), cityGroundMask);
+    matSpark = matOut.sparkle * (1.0 - cityGroundMask);
   }
 
   // Symmetric central-difference fragment micro-normals on solid land & submerged seabed
-  if (isNoSurface < 0.5 && fade16 > 0.005) {
+  if (isNoSurface < 0.5 && fade16 > 0.005 && cityGroundMask < 0.85) {
     let landW = mix(0.65, 0.45, submergedMask);
     let eDir = u.east.xyz;
     let nDir = u.north.xyz;
@@ -513,7 +558,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let specTerm = pow(max(0.0, dot(N, H)), specPow) * matSpec * dayFactor * isSatLayer;
   let grazingSheen = pow(1.0 - max(0.0, dot(N, V)), 4.0) * (wGrass * 0.16 + wSnow * 0.14) * (1.0 - submergedMask) * dayFactor * isSatLayer;
 
-  var lit = biomeCol * (skyAmbient * (0.28 + 0.32 * max(0.0, N.y)) + starTint * ndl * 1.24) + starTint * (specTerm + matSpark * dayFactor + grazingSheen);
+  var lit = biomeCol * (skyAmbient * (0.28 + 0.32 * max(0.0, N.y)) + starTint * ndl * 1.24) + starTint * (specTerm + matSpark * dayFactor + grazingSheen) + cityRoadGlow;
 
   // Subtle underwater sunlight caustics across shallow ocean floors
   let isUnderwater = hasOceanNow > 0.5 && u.cameraMeta.x < 0.0;
