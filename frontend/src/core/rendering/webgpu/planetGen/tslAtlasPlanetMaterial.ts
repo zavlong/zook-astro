@@ -14,12 +14,15 @@
  */
 
 import * as THREE from 'three';
-import { MeshBasicNodeMaterial } from 'three/webgpu';
+import { MeshBasicNodeMaterial, StorageBufferAttribute } from 'three/webgpu';
 import {
   Fn,
   If,
+  Loop,
+  Break,
   attribute,
   materialReference,
+  storage,
   texture,
   uv,
   int,
@@ -38,6 +41,7 @@ import {
   sin,
   dot,
   cross,
+  floor,
   min,
   max,
   length,
@@ -54,7 +58,61 @@ import {
 } from 'three/tsl';
 import type { PlanetParams } from './planetParams';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
-import { MAX_COLONY_CITIES, type ColonyCitySite } from './planetCityField';
+import {
+  CITY_POINT_FLOATS,
+  MAX_COLONY_CITIES,
+  packCityPointsStorage,
+  type CityPoint,
+} from './planetCityField';
+
+const CITY_POOL_SLOTS = 64;
+const CITY_VEC4S_PER_SLOT = MAX_COLONY_CITIES * 2; // 128 vec4s = 2048 B per planet
+const CITY_POOL_TOTAL_VEC4S = CITY_POOL_SLOTS * CITY_VEC4S_PER_SLOT;
+const cityPoolData = new Float32Array(CITY_POOL_SLOTS * MAX_COLONY_CITIES * CITY_POINT_FLOATS);
+const cityPoolAttr = new StorageBufferAttribute(cityPoolData, 4);
+const cityPoolFreeSlots: number[] = Array.from({ length: CITY_POOL_SLOTS }, (_, i) => CITY_POOL_SLOTS - 1 - i);
+const cityPoolStorageNode = storage(cityPoolAttr, 'vec4', CITY_POOL_TOTAL_VEC4S).toReadOnly();
+
+function allocateCityPoolSlot(): number {
+  return cityPoolFreeSlots.length > 0 ? cityPoolFreeSlots.pop()! : 0;
+}
+
+function releaseCityPoolSlot(slot: number): void {
+  if (slot >= 0 && slot < CITY_POOL_SLOTS && !cityPoolFreeSlots.includes(slot)) {
+    cityPoolFreeSlots.push(slot);
+  }
+}
+
+// Smooth 3D value noise for organic TSL Suburbs tendrils & speckled night-lights
+function tslHash31(p: ReturnType<typeof vec3>) {
+  return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))).mul(43758.5453123));
+}
+
+function tslNoise3D(p: ReturnType<typeof vec3>) {
+  const i = floor(p);
+  const f = fract(p);
+  const u = f.mul(f).mul(float(3.0).sub(f.mul(2.0)));
+  const n000 = tslHash31(i);
+  const n100 = tslHash31(i.add(vec3(1.0, 0.0, 0.0)));
+  const n010 = tslHash31(i.add(vec3(0.0, 1.0, 0.0)));
+  const n110 = tslHash31(i.add(vec3(1.0, 1.0, 0.0)));
+  const n001 = tslHash31(i.add(vec3(0.0, 0.0, 1.0)));
+  const n101 = tslHash31(i.add(vec3(1.0, 0.0, 1.0)));
+  const n011 = tslHash31(i.add(vec3(0.0, 1.0, 1.0)));
+  const n111 = tslHash31(i.add(vec3(1.0, 1.0, 1.0)));
+  const nx00 = mix(n000, n100, u.x);
+  const nx10 = mix(n010, n110, u.x);
+  const nx01 = mix(n001, n101, u.x);
+  const nx11 = mix(n011, n111, u.x);
+  return mix(mix(nx00, nx10, u.y), mix(nx01, nx11, u.y), u.z);
+}
+
+function tslFbm3D(p: ReturnType<typeof vec3>) {
+  const o0 = tslNoise3D(p).mul(0.5);
+  const o1 = tslNoise3D(p.mul(2.03).add(vec3(5.3, 1.7, 9.2))).mul(0.25);
+  const o2 = tslNoise3D(p.mul(4.12).add(vec3(11.1, 7.4, 3.8))).mul(0.125);
+  return o0.add(o1).add(o2).div(0.875);
+}
 
 export interface ValueRef<T> {
   value: T;
@@ -111,7 +169,7 @@ export interface TSLAtlasPlanetHandle {
     params: PlanetParams,
     palette: PlanetVisualPalette
   ) => void;
-  applyCitySites: (sites: readonly ColonyCitySite[], floatingMode?: number) => void;
+  applyCitySites: (sites: readonly CityPoint[], floatingMode?: number) => void;
   dispose: () => void;
 }
 
@@ -161,11 +219,10 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
     const uIsNoSurface = materialReference('userData.isNoSurface', 'float');
     const uColonyIntensity = materialReference('userData.colonyIntensity', 'float');
     const uCityColor = materialReference('userData.cityColor', 'color');
-    const uCityCount = materialReference('userData.cityCount', 'float');
+    const uCityCount = materialReference('userData.cityCount', 'uint');
+    const uCityOffset = materialReference('userData.cityOffset', 'uint');
     const uCityFloatingMode = materialReference('userData.cityFloatingMode', 'float');
-    const uCitySites = Array.from({ length: MAX_COLONY_CITIES }, (_, i) =>
-      materialReference(`userData.citySite${i}`, 'vec4')
-    );
+    const uPlanetSeedF = materialReference('userData.planetSeedF', 'float');
     const uBumpScale = materialReference('userData.bumpScale', 'float');
     const uIsWorldLight = materialReference('userData.isWorldLight', 'float');
 
@@ -355,55 +412,94 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
         biomeCol.assign(mix(biomeCol, uCloud, cloudD.mul(0.45)));
       });
 
-      // Discrete Colony City Biome: land (0), floating ocean (1), or floating cloud aerostat (2)
-      const isLandCityOk = uCityFloatingMode
+      // Discrete CityPoint Storage-Buffer Biomes: Downtown (1) & Suburbs (2)
+      const atlasSlope = length(vec2(hR.sub(hL), hU.sub(hD)));
+      const isIce = landSnowMask.greaterThanEqual(0.08).or(seaIceMask.greaterThanEqual(0.08));
+      const isFlatLand = uIsNoSurface
         .lessThan(0.5)
-        .and(uIsNoSurface.lessThan(0.5))
         .and(uIsMolten.lessThan(0.5))
-        .and(oceanMask.lessThan(0.08))
-        .and(landSnowMask.lessThan(0.08))
-        .and(seaIceMask.lessThan(0.08));
+        .and(oceanMask.lessThan(0.04))
+        .and(altNorm.lessThanEqual(0.48))
+        .and(atlasSlope.lessThan(0.075));
+      const isLandCityOk = uCityFloatingMode.lessThan(0.5).and(isFlatLand).and(isIce.not());
       const isOceanCityOk = uCityFloatingMode
         .greaterThanEqual(0.5)
         .and(uCityFloatingMode.lessThan(1.5))
         .and(uIsNoSurface.lessThan(0.5))
         .and(uIsMolten.lessThan(0.5))
-        .and(landSnowMask.lessThan(0.08))
-        .and(seaIceMask.lessThan(0.08));
+        .and(isIce.not());
       const isCloudCityOk = uCityFloatingMode
         .greaterThanEqual(1.5)
         .and(uIsNoSurface.greaterThan(0.5));
-      const cityDensity = float(0.0).toVar();
+      const bestCore = float(0.0).toVar();
+      const bestSuburb = float(0.0).toVar();
       If(
         uCityCount
-          .greaterThan(0.5)
+          .greaterThan(uint(0))
           .and(uColonyIntensity.greaterThan(0.01))
           .and(isLandCityOk.or(isOceanCityOk).or(isCloudCityOk)),
         () => {
-          for (let i = 0; i < MAX_COLONY_CITIES; i++) {
-            const s = uCitySites[i];
-            const activeW = step(0.0001, s.w);
-            const effR = max(float(0.001), s.w);
-            const d = length(p.sub(s.xyz));
-            const dens = float(1.0).sub(smoothstep(effR.mul(0.08), effR.mul(1.05), d)).mul(activeW);
-            cityDensity.assign(max(cityDensity, dens));
-          }
-          const cMask = smoothstep(0.14, 0.45, cityDensity);
-          const coreDot = smoothstep(0.55, 0.85, cityDensity);
-          const baseSlate = mix(
-            vec3(0.50, 0.55, 0.62),
-            vec3(0.48, 0.78, 0.91),
-            step(0.5, uCityFloatingMode)
-          );
-          const baseBiome = mix(baseSlate, vec3(0.85, 0.71, 0.41), step(1.5, uCityFloatingMode));
-          const citySatCol = mix(
-            baseBiome.mul(0.88),
-            vec3(uCityColor),
-            clamp(coreDot.mul(0.75).add(0.20), 0.0, 0.92)
-          );
-          const cityBiomeCol = mix(baseBiome, vec3(uCityColor), 0.36);
-          const activeCityCol = mix(citySatCol, cityBiomeCol, step(0.5, float(uDisplayLayer)));
-          biomeCol.assign(mix(biomeCol, activeCityCol, cMask.mul(0.90)));
+          Loop({ start: uint(0), end: uint(MAX_COLONY_CITIES), type: 'uint', condition: '<' }, ({ i }) => {
+            If(uint(i).greaterThanEqual(uCityCount), () => {
+              Break();
+            });
+            const baseIdx = uCityOffset.add(uint(i).mul(uint(2)));
+            const dirAndCore = cityPoolStorageNode.element(baseIdx);
+            const radiiAndMeta = cityPoolStorageNode.element(baseIdx.add(uint(1)));
+            const coreR = dirAndCore.w;
+            const suburbR = radiiAndMeta.x;
+            const sSeed = radiiAndMeta.y;
+            const d = length(p.sub(dirAndCore.xyz));
+            If(suburbR.greaterThan(0.0001).and(d.lessThan(suburbR.mul(1.90))), () => {
+              const siteOff = vec3(
+                sSeed.mul(17.3).add(uPlanetSeedF.mul(0.013)),
+                sSeed.mul(19.7),
+                sSeed.mul(23.1)
+              );
+              const f1 = tslFbm3D(p.mul(28.0).add(siteOff));
+              const f2 = tslFbm3D(p.mul(72.0).sub(siteOff.mul(1.7)));
+              const t1 = clamp(f1.sub(0.5).mul(3.0).add(0.5), 0.0, 1.0);
+              const t2 = clamp(f2.sub(0.5).mul(3.4).add(0.5), 0.0, 1.0);
+              const effCoreR = max(float(0.0005), coreR.mul(float(0.72).add(t1.mul(0.56))));
+              const effSuburbR = max(
+                effCoreR.mul(1.25),
+                suburbR.mul(float(0.42).add(t1.mul(0.68)).add(t2.mul(0.72)))
+              );
+              const cMask = float(1.0).sub(smoothstep(effCoreR.mul(0.55), effCoreR.mul(1.05), d));
+              const sMask = float(1.0).sub(smoothstep(effCoreR.mul(0.85), effSuburbR, d));
+              bestCore.assign(max(bestCore, cMask));
+              bestSuburb.assign(max(bestSuburb, sMask));
+            });
+          });
+          const isDowntown = bestCore.greaterThan(0.35);
+          const isSuburb = bestSuburb.greaterThan(0.14);
+          const subT = smoothstep(0.14, 0.82, bestSuburb);
+          const coreT = smoothstep(0.32, 0.78, bestCore);
+          If(isDowntown.or(isSuburb), () => {
+            If(uDisplayLayer.equal(uint(1)), () => {
+              const dtBase = mix(
+                mix(vec3(0.88, 0.62, 0.24), vec3(0.48, 0.78, 0.91), step(0.5, uCityFloatingMode)),
+                vec3(0.85, 0.71, 0.41),
+                step(1.5, uCityFloatingMode)
+              );
+              const subBase = mix(
+                mix(vec3(0.49, 0.55, 0.64), vec3(0.36, 0.56, 0.68), step(0.5, uCityFloatingMode)),
+                vec3(0.62, 0.56, 0.42),
+                step(1.5, uCityFloatingMode)
+              );
+              biomeCol.assign(mix(biomeCol, subBase, subT.mul(0.85)));
+              If(isDowntown, () => {
+                biomeCol.assign(mix(biomeCol, mix(dtBase, vec3(uCityColor), 0.28), max(coreT, float(0.88))));
+              });
+            }).ElseIf(isSat, () => {
+              const subAlb = mix(vec3(0.46, 0.45, 0.43), vec3(uCityColor), 0.08);
+              const dtAlb = mix(vec3(0.24, 0.26, 0.31), vec3(uCityColor), 0.14);
+              biomeCol.assign(mix(biomeCol, subAlb, subT.mul(0.52)));
+              If(isDowntown, () => {
+                biomeCol.assign(mix(biomeCol, dtAlb, max(coreT, float(0.82)).mul(0.92)));
+              });
+            });
+          });
         }
       );
 
@@ -455,11 +551,19 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
           emissive.addAssign(uAtmo.mul(rim).mul(uAtmoOpacity).mul(0.62).mul(dayLimb));
         });
 
-        // Nightside city illumination anchored strictly to discrete flat non-ice city sites
+        // Nightside city lights: bright concentrated Downtown + dimmer speckled Suburbs
         const nightMask = smoothstep(0.12, -0.22, geomNdl);
-        If(uColonyIntensity.greaterThan(0.01).and(nightMask.greaterThan(0.01)).and(cityDensity.greaterThan(0.08)), () => {
-          const glow = smoothstep(0.08, 0.72, cityDensity).mul(0.85).add(smoothstep(0.55, 0.95, cityDensity).mul(0.45));
-          emissive.addAssign(uCityColor.mul(glow).mul(uColonyIntensity).mul(1.15).mul(nightMask));
+        If(uColonyIntensity.greaterThan(0.01).and(nightMask.greaterThan(0.01)), () => {
+          If(bestCore.greaterThan(0.35), () => {
+            const dtGlow = float(0.85).add(bestCore.mul(0.70));
+            emissive.addAssign(uCityColor.mul(dtGlow).mul(uColonyIntensity).mul(nightMask));
+          }).ElseIf(bestSuburb.greaterThan(0.14), () => {
+            const spA = tslNoise3D(p.mul(210.0).add(vec3(uPlanetSeedF.mul(0.17), 3.1, 7.3)));
+            const spB = tslNoise3D(p.mul(460.0).add(vec3(1.9, uPlanetSeedF.mul(0.23), 4.7)));
+            const speckle = smoothstep(0.42, 0.82, spA.mul(0.55).add(spB.mul(0.45)));
+            const subGlow = smoothstep(0.14, 0.82, bestSuburb).mul(speckle).mul(0.38);
+            emissive.addAssign(uCityColor.mul(subGlow).mul(uColonyIntensity).mul(nightMask));
+          });
         });
 
         outRgb.assign(surfCol.mul(float(0.03).add(ndl.mul(1.26))).mul(starTint).add(vec3(spec)).add(emissive));
@@ -582,13 +686,13 @@ export function createTSLAtlasPlanetMaterial(
   ud.hasLiquid = pal?.hasLiquid ? 1.0 : 0.0;
   ud.isMolten = pal?.isMolten ? 1.0 : 0.0;
   ud.isNoSurface = pal?.isNoSurface ? 1.0 : 0.0;
+  const cityPoolSlot = allocateCityPoolSlot();
   ud.colonyIntensity = options.colonyIntensity ?? 0.0;
   ud.cityColor = new THREE.Color(options.cityColorHex || '#ffbe5c');
-  ud.cityCount = 0.0;
+  ud.cityCount = 0;
+  ud.cityOffset = cityPoolSlot * CITY_VEC4S_PER_SLOT;
   ud.cityFloatingMode = 0.0;
-  for (let i = 0; i < MAX_COLONY_CITIES; i++) {
-    ud[`citySite${i}`] = new THREE.Vector4(0, 0, 0, 0);
-  }
+  ud.planetSeedF = ((params?.planetSeed ?? 0) & 0xfff) * 1.0;
   ud.bumpScale = options.bumpScale ?? 2.2;
   ud.isWorldLight = options.isWorldLight ? 1.0 : 0.0;
   ud.time = 0.0;
@@ -618,22 +722,16 @@ export function createTSLAtlasPlanetMaterial(
     ud.hasLiquid = nextPal.hasLiquid ? 1.0 : 0.0;
     ud.isMolten = nextPal.isMolten ? 1.0 : 0.0;
     ud.isNoSurface = nextPal.isNoSurface ? 1.0 : 0.0;
+    ud.planetSeedF = (nextParams.planetSeed & 0xfff) * 1.0;
     ud.hasAtlas = 1.0;
   };
 
   const applyCitySites: TSLAtlasPlanetHandle['applyCitySites'] = (sites, floatingMode = 0) => {
-    const count = Math.min(sites.length, MAX_COLONY_CITIES);
+    const floatOff = cityPoolSlot * MAX_COLONY_CITIES * CITY_POINT_FLOATS;
+    const count = packCityPointsStorage(sites, cityPoolData, floatOff);
     ud.cityCount = count;
     ud.cityFloatingMode = floatingMode;
-    for (let i = 0; i < MAX_COLONY_CITIES; i++) {
-      const target = ud[`citySite${i}`] as THREE.Vector4;
-      if (i < count) {
-        const s = sites[i];
-        target.set(s.dir[0], s.dir[1], s.dir[2], s.radiusRad);
-      } else {
-        target.set(0, 0, 0, 0);
-      }
-    }
+    cityPoolAttr.needsUpdate = true;
   };
 
   return {
@@ -654,7 +752,10 @@ export function createTSLAtlasPlanetMaterial(
     },
     applyAtlasLayers,
     applyCitySites,
-    dispose: () => material.dispose(),
+    dispose: () => {
+      releaseCityPoolSlot(cityPoolSlot);
+      material.dispose();
+    },
   };
 }
 

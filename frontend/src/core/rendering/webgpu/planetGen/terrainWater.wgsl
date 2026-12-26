@@ -28,7 +28,6 @@ struct TerrainUniforms {
   tileRelCam: vec4<f32>,
   colonyMeta: vec4<f32>,
   colonyColor: vec4<f32>,
-  citySites: array<vec4<f32>, 32>,
 };
 
 struct ClipmapRingMeta {
@@ -42,6 +41,7 @@ struct ClipmapRingMeta {
 @group(0) @binding(1) var<storage, read> ringVerts: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> bakedSamples: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> ringMeta: array<ClipmapRingMeta>;
+@group(0) @binding(4) var<storage, read> cityPoints: array<CityPoint>;
 
 struct WaterVSOut {
   @builtin(position) pos: vec4<f32>,
@@ -115,10 +115,8 @@ fn vs_water(
   ) {
     let dir3DW = normalize(u.anchorDir.xyz + localOffsetM * invR);
     for (var ci: u32 = 0u; ci < cityCountW; ci = ci + 1u) {
-      let csmp = evalSingleCitySite(dir3DW, u.citySites[ci], ci, u.planet.planetSeed);
-      if (csmp.x > cityDen) {
-        cityDen = csmp.x;
-      }
+      let csmp = evalCityPoint(dir3DW, cityPoints[ci], ci, u.planet.planetSeed);
+      cityDen = max(cityDen, max(csmp.y, csmp.z));
     }
   }
   let deckLiftT = smoothstep(0.14, 0.24, cityDen);
@@ -208,7 +206,7 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
   let horizonFallback = mix(vec3<f32>(0.012, 0.018, 0.036), atmoFogColor, clamp(atmo, 0.0, 1.0));
 
-  // Buoyant pelagic floating-city megaplatform deck on unfrozen ocean worlds
+  // Buoyant pelagic floating-city megaplatform biome on unfrozen ocean worlds (no roads)
   if (
     u.colonyColor.w > 0.5 &&
     u.colonyColor.w < 1.5 &&
@@ -216,39 +214,21 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
     seaIceMask < 0.08 &&
     isMolten < 0.5
   ) {
-    let cP = splitPlanetCell(aCell, aFrac, lp, 0u);
-    let absA = abs(u.anchorDir.xyz);
-    var bA: f32 = 0.0;
-    var bB: f32 = 0.0;
-    if (absA.y >= absA.x && absA.y >= absA.z) {
-      bA = f32(((cP.cell.x % 140) + 140) % 140) + cP.frac.x;
-      bB = f32(((cP.cell.z % 140) + 140) % 140) + cP.frac.z;
-    } else if (absA.x >= absA.z) {
-      bA = f32(((cP.cell.y % 140) + 140) % 140) + cP.frac.y;
-      bB = f32(((cP.cell.z % 140) + 140) % 140) + cP.frac.z;
-    } else {
-      bA = f32(((cP.cell.x % 140) + 140) % 140) + cP.frac.x;
-      bB = f32(((cP.cell.y % 140) + 140) % 140) + cP.frac.y;
-    }
-    let isRoad = (bA < 26.0 || bB < 26.0);
-    let roadCenter = (abs(bA - 13.0) < 0.55 && bB >= 26.0) || (abs(bB - 13.0) < 0.55 && bA >= 26.0);
-    let isRim = in.cityDen < 0.25;
-    let deckTile = select(
-      vec3<f32>(0.42, 0.47, 0.53),
-      mix(vec3<f32>(0.15, 0.18, 0.22), vec3<f32>(0.46, 0.82, 0.94), select(0.0, 0.65, roadCenter)),
-      isRoad
-    );
-    var deckBase = select(deckTile, vec3<f32>(0.22, 0.26, 0.30), isRim);
+    let isCore = in.cityDen > 0.52;
+    var deckBase = select(vec3<f32>(0.36, 0.50, 0.58), vec3<f32>(0.42, 0.47, 0.53), isCore);
     if (u.extra.y > 0.5 && u.extra.y < 1.5) {
-      deckBase = mix(vec3<f32>(0.48, 0.78, 0.91), u.colonyColor.rgb, 0.36);
+      deckBase = select(
+        vec3<f32>(0.36, 0.56, 0.68),
+        mix(vec3<f32>(0.48, 0.78, 0.91), u.colonyColor.rgb, 0.28),
+        isCore
+      );
     }
     let deckNdl = max(0.0, L.y);
     let nightW = 1.0 - smoothstep(-0.12, 0.22, L.y);
-    let lampBand = step(0.88, fract(max(bA, bB) / 28.0));
     let deckGlow = select(
-      vec3<f32>(0.0),
-      mix(vec3<f32>(0.68, 0.92, 1.0), u.colonyColor.rgb, 0.36) * (0.14 + 0.72 * lampBand) * nightW * 0.55,
-      isRoad
+      u.colonyColor.rgb * u.colonyMeta.x * 0.22 * nightW,
+      u.colonyColor.rgb * u.colonyMeta.x * 0.72 * nightW,
+      isCore
     );
     var dLit = deckBase * (skyReflectCol * 0.36 + starTint * deckNdl * 1.15) + deckGlow;
     dLit = dLit / (vec3<f32>(0.88) + dLit * 0.32);

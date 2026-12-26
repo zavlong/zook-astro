@@ -1,24 +1,33 @@
 /**
- * Zook Astro — Pure CPU Mirror of `terrainCityField.wgsl` & Discrete Flat Non-Ice City Placement
+ * Zook Astro — Pure CPU Mirror of `terrainCityField.wgsl` (`CityPoint` + 3D FBM Tendrils)
  *
- * Replaces the continuous Voronoi density field with discrete random colony city sites:
- *   - Count = `max(1, min(32, round(population / 1e9)))` (1 per billion people, minimum 1)
- *   - Strictly dry land (`elevation > seaLevel + 0.015` across 5-tap footprint)
- *   - Strictly never on ice (`temperatureK > freezingPointK + 8.0` and non-alpine across 5 taps)
- *   - Strictly flat land (`macroSlope <= 0.055`, fallback pass `<= 0.10`, `altNorm <= 0.46`)
- *   - Zero React/DOM dependencies; bit-exact parity with WGSL `evalSingleCitySite()`.
+ * Step 1: Discrete point-based cities with tiny Downtown cores and wide sprawling Suburbs.
+ *   - Count = `min(64, max(1, Math.floor(population / 5e8)))`
+ *   - 32-byte `CityPoint` GPU storage layout (`2 × vec4<f32>` per city, 2048 B total)
+ *   - Distinct biome IDs: `0 = None`, `1 = Downtown`, `2 = Suburbs`
+ *   - Zero React/DOM dependencies; bit-exact parity with WGSL `evalCityPoint()`.
  */
 
 import type { ColonyDesignation } from '../../../data/empireData';
-import type { RealisticPlanetBody } from '../../../data/starSystemData';
-import type { RealisticMoon } from '../../../../types/astrophysics';
-import type { SurfacePointTelemetry } from '../../../../components/stargen/surface/data/surfaceModelData';
+import { PRNG, seedFromId } from '../../../generation/prng';
 import { PLANET_TECTONIC_MODE, type PlanetParams } from './planetParams';
-import type { GpuPlanetPointSample, PlanetVisualPalette } from './planetParamsBuilder';
-import { compressSurfaceRadiusM, elevationToSignedMeters } from './terrainFloatingOrigin';
+import type { PlanetVisualPalette } from './planetParamsBuilder';
 
-export const MAX_COLONY_CITIES = 32;
-export const CITY_BIOME_COLOR = '#8d99ae';
+export const MAX_COLONY_CITIES = 64;
+export const CITY_POINT_FLOATS = 8; // 32 bytes = 2 × vec4<f32>
+export const CITY_POINTS_BYTE_LENGTH = MAX_COLONY_CITIES * CITY_POINT_FLOATS * 4; // 2048 bytes
+
+export const CITY_BIOME_NONE = 0 as const;
+export const CITY_BIOME_DOWNTOWN = 1 as const;
+export const CITY_BIOME_SUBURBS = 2 as const;
+export type CityBiomeId =
+  | typeof CITY_BIOME_NONE
+  | typeof CITY_BIOME_DOWNTOWN
+  | typeof CITY_BIOME_SUBURBS;
+
+export const DOWNTOWN_BIOME_COLOR = '#e09f3e';
+export const SUBURBS_BIOME_COLOR = '#7d8ca3';
+export const CITY_BIOME_COLOR = DOWNTOWN_BIOME_COLOR;
 export const FLOATING_OCEAN_CITY_BIOME_COLOR = '#7cc6e8';
 export const FLOATING_CLOUD_CITY_BIOME_COLOR = '#d8b468';
 export const FLOATING_OCEAN_DECK_ALT_M = 3.0;
@@ -46,28 +55,25 @@ export function cityPlacementModeToFloat(mode: ColonyCityPlacementMode): number 
   return 0.0;
 }
 
-export interface ColonyCitySite {
+export interface CityPoint {
   dir: [number, number, number];
   lat: number;
   lon: number;
+  coreRadius: number;
+  suburbRadius: number;
+  /** Convenience alias matching `suburbRadius` for UI/bounding callers. */
   radiusRad: number;
   seed: number;
 }
 
+export type ColonyCitySite = CityPoint;
+
 export interface ColonyCitySample {
+  biomeId: CityBiomeId;
+  coreMask: number;
+  suburbMask: number;
   cityDensity: number;
   cellSeed: number;
-}
-
-export interface CityCandidateTaps {
-  dir: [number, number, number];
-  samples: readonly [
-    GpuPlanetPointSample, // center
-    GpuPlanetPointSample, // +east
-    GpuPlanetPointSample, // -east
-    GpuPlanetPointSample, // +north
-    GpuPlanetPointSample, // -north
-  ];
 }
 
 export function colonyDesignationToTypeIndex(designation?: ColonyDesignation): number {
@@ -104,7 +110,7 @@ export function computeColonyPressurizedMode(
   return false;
 }
 
-function cityHashU32(x: number): number {
+export function cityHashU32(x: number): number {
   let h = x >>> 0;
   h = (h ^ (h >>> 16)) >>> 0;
   h = Math.imul(h, 0x85ebca6b) >>> 0;
@@ -114,8 +120,16 @@ function cityHashU32(x: number): number {
   return h >>> 0;
 }
 
-function cityHash01(x: number): number {
+export function cityHash01(x: number): number {
   return (cityHashU32(x) & 0xffffff) / 16777216;
+}
+
+function cityHash3f(ix: number, iy: number, iz: number, seed: number): number {
+  const ux = Math.imul(ix | 0, 0x27d4eb2d) >>> 0;
+  const uy = Math.imul(iy | 0, 0x165667b1) >>> 0;
+  const uz = Math.imul(iz | 0, 0xd3a2646c) >>> 0;
+  const s = Math.imul(seed >>> 0, 0x9e3779b9) >>> 0;
+  return cityHash01((ux ^ uy ^ uz ^ s) >>> 0);
 }
 
 function citySmooth01(lo: number, hi: number, x: number): number {
@@ -123,10 +137,59 @@ function citySmooth01(lo: number, hi: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
+export function cityNoise3DCpu(px: number, py: number, pz: number, seed: number): number {
+  const ix = Math.floor(px);
+  const iy = Math.floor(py);
+  const iz = Math.floor(pz);
+  const fx = px - ix;
+  const fy = py - iy;
+  const fz = pz - iz;
+  const ux = fx * fx * fx * (fx * (fx * 6 - 15) + 10);
+  const uy = fy * fy * fy * (fy * (fy * 6 - 15) + 10);
+  const uz = fz * fz * fz * (fz * (fz * 6 - 15) + 10);
+
+  const n000 = cityHash3f(ix, iy, iz, seed);
+  const n100 = cityHash3f(ix + 1, iy, iz, seed);
+  const n010 = cityHash3f(ix, iy + 1, iz, seed);
+  const n110 = cityHash3f(ix + 1, iy + 1, iz, seed);
+  const n001 = cityHash3f(ix, iy, iz + 1, seed);
+  const n101 = cityHash3f(ix + 1, iy, iz + 1, seed);
+  const n011 = cityHash3f(ix, iy + 1, iz + 1, seed);
+  const n111 = cityHash3f(ix + 1, iy + 1, iz + 1, seed);
+
+  const nx00 = n000 + (n100 - n000) * ux;
+  const nx10 = n010 + (n110 - n010) * ux;
+  const nx01 = n001 + (n101 - n001) * ux;
+  const nx11 = n011 + (n111 - n011) * ux;
+  const nxy0 = nx00 + (nx10 - nx00) * uy;
+  const nxy1 = nx01 + (nx11 - nx01) * uy;
+  return nxy0 + (nxy1 - nxy0) * uz;
+}
+
+export function cityFbm3DCpu(
+  px: number,
+  py: number,
+  pz: number,
+  seed: number,
+  octaves = 3
+): number {
+  let value = 0;
+  let amp = 0.5;
+  let freq = 1.0;
+  let norm = 0;
+  for (let i = 0; i < octaves; i++) {
+    const octSeed = (seed + Math.imul(i, 7919)) >>> 0;
+    value += amp * cityNoise3DCpu(px * freq, py * freq, pz * freq, octSeed);
+    norm += amp;
+    freq *= 2.03;
+    amp *= 0.5;
+  }
+  return value / Math.max(norm, 1e-5);
+}
+
 /**
- * Target discrete city count: 1 per billion people (rounded, clamped to `[1, 32]`).
- * When population has not loaded yet, falls back to a deterministic count matching
- * `backend-go/internal/engines/sector/colony_stats.go`.
+ * Target discrete city count: `min(64, max(1, Math.floor(population / 5e8)))`.
+ * When population has not loaded yet, falls back to a deterministic count per designation.
  */
 export function computeTargetCityCount(
   populationTotal?: number,
@@ -138,18 +201,18 @@ export function computeTargetCityCount(
     Number.isFinite(populationTotal) &&
     populationTotal > 0
   ) {
-    return Math.max(1, Math.min(MAX_COLONY_CITIES, Math.round(populationTotal / 1_000_000_000)));
+    return Math.min(MAX_COLONY_CITIES, Math.max(1, Math.floor(populationTotal / 5e8)));
   }
   const r = cityHash01((seed ^ 0x51f15e3d) >>> 0);
   switch (designation) {
     case 'Capital':
-      return 6 + Math.floor(r * 9); // 6..14
+      return 8 + Math.floor(r * 9); // 8..16
     case 'Industrial Hub':
-      return 2 + Math.floor(r * 4); // 2..5
+      return 3 + Math.floor(r * 4); // 3..6
     case 'Agri-World':
-      return 1 + Math.floor(r * 3); // 1..3
+      return 2 + Math.floor(r * 3); // 2..4
     case 'Colony':
-      return 1 + Math.floor(r * 2); // 1..2
+      return 1 + Math.floor(r * 3); // 1..3
     case 'Mining Outpost':
     case 'Research Station':
       return 1;
@@ -159,508 +222,196 @@ export function computeTargetCityCount(
 }
 
 /**
- * Bit-exact CPU mirror of WGSL `evalSingleCitySite(dNorm, site, siteIndex, seed)`.
+ * Bit-exact CPU mirror of WGSL `evalCityPoint(dNorm, cp, siteIndex, seed)`.
  */
 export function evalSingleCitySiteCpu(
   dir3D: readonly [number, number, number],
-  site: Pick<ColonyCitySite, 'dir' | 'radiusRad'>,
+  site: Pick<CityPoint, 'dir' | 'coreRadius' | 'suburbRadius' | 'seed'>,
   siteIndex: number,
   seed: number
 ): ColonyCitySample {
-  const rad = site.radiusRad;
-  if (rad <= 0.0001) {
-    return { cityDensity: 0, cellSeed: 0 };
+  const coreR = site.coreRadius;
+  const suburbR = site.suburbRadius;
+  if (suburbR <= 0.0001) {
+    return { biomeId: CITY_BIOME_NONE, coreMask: 0, suburbMask: 0, cityDensity: 0, cellSeed: 0 };
   }
   const len = Math.hypot(dir3D[0], dir3D[1], dir3D[2]) || 1;
-  const dx = dir3D[0] / len - site.dir[0];
-  const dy = dir3D[1] / len - site.dir[1];
-  const dz = dir3D[2] / len - site.dir[2];
-  const dist = Math.hypot(dx, dy, dz);
-  if (dist >= rad * 1.32) {
-    return { cityDensity: 0, cellSeed: 0 };
+  const ndx = dir3D[0] / len;
+  const ndy = dir3D[1] / len;
+  const ndz = dir3D[2] / len;
+  const dist = Math.hypot(ndx - site.dir[0], ndy - site.dir[1], ndz - site.dir[2]);
+  if (dist >= suburbR * 1.90) {
+    return { biomeId: CITY_BIOME_NONE, coreMask: 0, suburbMask: 0, cityDensity: 0, cellSeed: 0 };
   }
 
   const sU = ((seed >>> 0) ^ Math.imul((siteIndex + 1) >>> 0, 0x9e3779b1)) >>> 0;
   const h1 = cityHash01((sU ^ 0x165667b1) >>> 0);
   const h2 = cityHash01((sU ^ 0x94d049bb) >>> 0);
-  const invD = 1 / Math.max(dist, 1e-4);
-  const ndx = dx * invD;
-  const ndy = dy * invD;
-  const ndz = dz * invD;
-  const lobe =
-    0.85 +
-    0.14 * Math.sin(ndx * 7.0 + ndz * 5.0 + h2 * 6.2831853) +
-    0.10 * Math.cos(ndy * 6.0 - ndx * 4.0 + h1 * 6.2831853);
-  const effDist = dist / Math.max(0.001, rad * lobe);
-  const density = 1.0 - citySmooth01(0.08, 1.02, effDist);
+  const h3 = cityHash01((sU ^ 0x27d4eb2f) >>> 0);
+  const ox = h1 * 17.3;
+  const oy = h2 * 19.7;
+  const oz = h3 * 23.1;
+
+  const f1 = cityFbm3DCpu(ndx * 28.0 + ox, ndy * 28.0 + oy, ndz * 28.0 + oz, sU, 3);
+  const f2 = cityFbm3DCpu(
+    ndx * 72.0 - ox * 1.7,
+    ndy * 72.0 - oy * 1.7,
+    ndz * 72.0 - oz * 1.7,
+    (sU ^ 0x517cc1b7) >>> 0,
+    3
+  );
+  const t1 = Math.max(0, Math.min(1, (f1 - 0.5) * 3.0 + 0.5));
+  const t2 = Math.max(0, Math.min(1, (f2 - 0.5) * 3.4 + 0.5));
+
+  const effCoreR = Math.max(0.0005, coreR * (0.72 + 0.56 * t1));
+  const effSuburbR = Math.max(effCoreR * 1.25, suburbR * (0.42 + 0.68 * t1 + 0.72 * t2));
+
+  const coreMask = Math.max(0, Math.min(1, 1.0 - citySmooth01(effCoreR * 0.55, effCoreR * 1.05, dist)));
+  const suburbMask = Math.max(0, Math.min(1, 1.0 - citySmooth01(effCoreR * 0.85, effSuburbR, dist)));
+
+  let biomeId: CityBiomeId = CITY_BIOME_NONE;
+  if (coreMask > 0.35) {
+    biomeId = CITY_BIOME_DOWNTOWN;
+  } else if (suburbMask > 0.14) {
+    biomeId = CITY_BIOME_SUBURBS;
+  }
   return {
-    cityDensity: Math.max(0, Math.min(1, density)),
-    cellSeed: h2,
+    biomeId,
+    coreMask,
+    suburbMask,
+    cityDensity: Math.max(coreMask, suburbMask * 0.65),
+    cellSeed: site.seed,
   };
 }
 
 export function sampleColonyCitySitesCpu(
   dir3D: readonly [number, number, number],
-  sites: readonly ColonyCitySite[],
+  sites: readonly CityPoint[],
   seed: number
 ): ColonyCitySample {
-  let bestDensity = 0;
+  let bestCore = 0;
+  let bestSuburb = 0;
   let bestSeed = 0;
   const count = Math.min(sites.length, MAX_COLONY_CITIES);
   for (let i = 0; i < count; i++) {
     const smp = evalSingleCitySiteCpu(dir3D, sites[i], i, seed);
-    if (smp.cityDensity > bestDensity) {
-      bestDensity = smp.cityDensity;
+    if (smp.coreMask > bestCore) {
+      bestCore = smp.coreMask;
       bestSeed = smp.cellSeed;
     }
+    if (smp.suburbMask > bestSuburb) {
+      bestSuburb = smp.suburbMask;
+      if (bestCore <= 0.01) bestSeed = smp.cellSeed;
+    }
   }
-  return { cityDensity: bestDensity, cellSeed: bestSeed };
+  const biomeId: CityBiomeId =
+    bestCore > 0.35
+      ? CITY_BIOME_DOWNTOWN
+      : bestSuburb > 0.14
+        ? CITY_BIOME_SUBURBS
+        : CITY_BIOME_NONE;
+  return {
+    biomeId,
+    coreMask: bestCore,
+    suburbMask: bestSuburb,
+    cityDensity: Math.max(bestCore, bestSuburb * 0.65),
+    cellSeed: bestSeed,
+  };
 }
 
 /**
- * Packs up to `MAX_COLONY_CITIES` sites as `vec4(dir.x, dir.y, dir.z, radiusRad)`
- * into `target` starting at `floatOffset`. Zero-pads unused slots. Returns count.
+ * Packs up to `MAX_COLONY_CITIES` `CityPoint` entries into a 2048-byte storage buffer
+ * (`2 × vec4<f32>` = 8 floats per city):
+ *   - `dirAndCore`   = `(dir.x, dir.y, dir.z, coreRadius)`
+ *   - `radiiAndMeta` = `(suburbRadius, seed, 0, 0)`
  */
-export function packCitySitesFloat32(
-  sites: readonly ColonyCitySite[] | undefined,
+export function packCityPointsStorage(
+  sites: readonly CityPoint[] | undefined,
   target: Float32Array,
-  floatOffset: number
+  floatOffset = 0
 ): number {
   const count = sites ? Math.min(sites.length, MAX_COLONY_CITIES) : 0;
   for (let i = 0; i < MAX_COLONY_CITIES; i++) {
-    const base = floatOffset + i * 4;
+    const base = floatOffset + i * CITY_POINT_FLOATS;
     if (i < count && sites) {
       const s = sites[i];
       target[base + 0] = s.dir[0];
       target[base + 1] = s.dir[1];
       target[base + 2] = s.dir[2];
-      target[base + 3] = s.radiusRad;
+      target[base + 3] = s.coreRadius;
+      target[base + 4] = s.suburbRadius;
+      target[base + 5] = s.seed;
+      target[base + 6] = 0;
+      target[base + 7] = 0;
     } else {
       target[base + 0] = 0;
       target[base + 1] = 0;
       target[base + 2] = 0;
       target[base + 3] = 0;
+      target[base + 4] = 0;
+      target[base + 5] = 0;
+      target[base + 6] = 0;
+      target[base + 7] = 0;
     }
   }
   return count;
 }
 
-function buildTangentBasis(dir: readonly [number, number, number]): {
-  east: [number, number, number];
-  north: [number, number, number];
-} {
-  const upRef: [number, number, number] = Math.abs(dir[1]) > 0.92 ? [1, 0, 0] : [0, 1, 0];
-  let ex = upRef[1] * dir[2] - upRef[2] * dir[1];
-  let ey = upRef[2] * dir[0] - upRef[0] * dir[2];
-  let ez = upRef[0] * dir[1] - upRef[1] * dir[0];
-  const el = Math.hypot(ex, ey, ez) || 1;
-  ex /= el;
-  ey /= el;
-  ez /= el;
-  const nx = dir[1] * ez - dir[2] * ey;
-  const ny = dir[2] * ex - dir[0] * ez;
-  const nz = dir[0] * ey - dir[1] * ex;
-  const nl = Math.hypot(nx, ny, nz) || 1;
-  return { east: [ex, ey, ez], north: [nx / nl, ny / nl, nz / nl] };
-}
-
-function normalize3(x: number, y: number, z: number): [number, number, number] {
-  const l = Math.hypot(x, y, z) || 1;
-  return [x / l, y / l, z / l];
-}
-
+/**
+ * Deterministic uniform spherical sampling driven by the existing `PRNG` (`planetSeed`).
+ */
 export function generateRandomCityCandidateDirs(
   seed: number,
-  candidateCount = 180
+  candidateCount = 240,
+  batchIndex = 0
 ): [number, number, number][] {
+  const batchSeed = seedFromId(((seed >>> 0) ^ Math.imul(batchIndex + 1, 0x9e3779b1)) >>> 0);
+  const rng = new PRNG(batchSeed);
   const dirs: [number, number, number][] = [];
   for (let i = 0; i < candidateCount; i++) {
-    const h0 = cityHash01(((seed >>> 0) ^ Math.imul(i + 1, 0x9e3779b1) ^ 0x27d4eb2f) >>> 0);
-    const h1 = cityHash01(((seed >>> 0) ^ Math.imul(i + 1, 0x85ebca77) ^ 0x165667b1) >>> 0);
-    // Uniform area distribution on unit sphere, slightly trimmed away from extreme poles
-    const y = (h0 * 2 - 1) * 0.92;
+    const y = rng.next() * 2 - 1;
     const rad = Math.sqrt(Math.max(0, 1 - y * y));
-    const phi = h1 * Math.PI * 2;
+    const phi = rng.next() * Math.PI * 2;
     dirs.push([Math.cos(phi) * rad, y, Math.sin(phi) * rad]);
   }
   return dirs;
 }
 
-function cityRadiusForSite(
+export function cityRadiiForSite(
   designation: ColonyDesignation | undefined,
   siteIndex: number,
   seed: number
-): number {
+): { coreRadius: number; suburbRadius: number } {
   const h = cityHash01(((seed >>> 0) ^ Math.imul(siteIndex + 11, 0xc2b2ae35)) >>> 0);
-  let r: number;
+  let coreRadius: number;
+  let suburbRadius: number;
   switch (designation) {
     case 'Capital':
-      r = 0.024 + h * 0.010;
+      coreRadius = 0.0050 + h * 0.0028;
+      suburbRadius = 0.040 + h * 0.022;
       break;
     case 'Industrial Hub':
     case 'Colony':
     case 'Agri-World':
-      r = 0.018 + h * 0.008;
+      coreRadius = 0.0038 + h * 0.0022;
+      suburbRadius = 0.030 + h * 0.018;
       break;
     default:
-      r = 0.014 + h * 0.005;
+      coreRadius = 0.0030 + h * 0.0016;
+      suburbRadius = 0.020 + h * 0.012;
       break;
   }
-  return siteIndex === 0 ? r * 1.18 : r;
+  if (siteIndex === 0) {
+    coreRadius *= 1.25;
+    suburbRadius *= 1.22;
+  }
+  return { coreRadius, suburbRadius };
 }
 
-/**
- * Pure selector enforcing:
- *   - No gas giants, molten worlds, or global ocean-ice shells
- *   - Dry land across all 5 taps (`elevation > seaLevel + 0.015`)
- *   - Never on ice across all 5 taps (`temperatureK > freezingPointK + 8.0` and non-alpine)
- *   - Flat land (`altNorm <= 0.46`, `macroSlope <= 0.055` primary, `<= 0.10` fallback)
- *   - Non-overlapping spacing (`dot(a, b) <= cos(rA + rB + 0.045)`)
- */
-export function selectFlatNonIceCitySites(
-  candidates: readonly CityCandidateTaps[],
-  params: PlanetParams,
-  palette: Pick<
-    PlanetVisualPalette,
-    'isNoSurface' | 'isMolten' | 'hasLiquid' | 'freezingPointK'
-  >,
-  resolvedRadiusM: number,
-  targetCount: number,
-  designation?: ColonyDesignation,
-  epsRad = 0.0075
-): ColonyCitySite[] {
-  const mode = resolveColonyCityPlacementMode(params, palette);
-  if (targetCount <= 0 || mode === 'none') {
-    return [];
-  }
-
-  if (mode === 'floating-cloud') {
-    const picked: ColonyCitySite[] = [];
-    for (const cand of candidates) {
-      if (picked.length >= targetCount) break;
-      // Keep cloud cities within equatorial / mid-latitude bands away from polar vortices
-      if (Math.abs(cand.dir[1]) > 0.76) continue;
-      const rad = cityRadiusForSite(designation, picked.length, params.planetSeed);
-      let tooClose = false;
-      for (const existing of picked) {
-        const dot =
-          cand.dir[0] * existing.dir[0] +
-          cand.dir[1] * existing.dir[1] +
-          cand.dir[2] * existing.dir[2];
-        const minCos = Math.cos(Math.min(Math.PI, rad + existing.radiusRad + 0.06));
-        if (dot > minCos) {
-          tooClose = true;
-          break;
-        }
-      }
-      if (tooClose) continue;
-      const lat = +(Math.asin(Math.max(-1, Math.min(1, cand.dir[1]))) * (180 / Math.PI)).toFixed(2);
-      const lon = +(Math.atan2(cand.dir[0], cand.dir[2]) * (180 / Math.PI)).toFixed(2);
-      const siteSeed = cityHash01(
-        ((params.planetSeed >>> 0) ^ Math.imul(picked.length + 1, 0x9e3779b1)) >>> 0
-      );
-      picked.push({
-        dir: [cand.dir[0], cand.dir[1], cand.dir[2]],
-        lat,
-        lon,
-        radiusRad: rad,
-        seed: siteSeed,
-      });
-    }
-    return picked;
-  }
-
-  const hasOcean = palette.hasLiquid && params.seaLevel > 0.001;
-  const hasFreeze = palette.freezingPointK > 1;
-  const denom = Math.max(1e-3, 2 * epsRad * Math.max(1000, resolvedRadiusM));
-
-  const valid: Array<{ dir: [number, number, number]; slope: number }> = [];
-
-  for (const cand of candidates) {
-    let ok = true;
-    const heightsM: number[] = [];
-    for (let t = 0; t < 5; t++) {
-      const s = cand.samples[t];
-      if (!s) {
-        ok = false;
-        break;
-      }
-      if (hasFreeze && s.temperatureK <= palette.freezingPointK + 8.0) {
-        ok = false;
-        break;
-      }
-      if (mode === 'floating-ocean') {
-        heightsM.push(FLOATING_OCEAN_DECK_ALT_M);
-        continue;
-      }
-      if (hasOcean && s.elevation <= params.seaLevel + 0.015) {
-        ok = false;
-        break;
-      }
-      const altNorm =
-        params.seaLevel > 0.001
-          ? Math.max(0, Math.min(1, (s.elevation - params.seaLevel) / Math.max(0.01, 1 - params.seaLevel)))
-          : s.elevation;
-      if (altNorm > 0.46) {
-        ok = false;
-        break;
-      }
-      if (hasFreeze && altNorm > 0.45 && s.temperatureK < palette.freezingPointK + 18.0) {
-        ok = false;
-        break;
-      }
-      heightsM.push(
-        elevationToSignedMeters(
-          s.elevation,
-          params.seaLevel,
-          palette.hasLiquid,
-          palette.isNoSurface,
-          params.maxElevationMeters
-        )
-      );
-    }
-    if (!ok || heightsM.length < 5) continue;
-
-    if (mode === 'floating-ocean') {
-      valid.push({ dir: cand.dir, slope: 0 });
-      continue;
-    }
-
-    const dE = Math.abs(heightsM[1] - heightsM[2]);
-    const dN = Math.abs(heightsM[3] - heightsM[4]);
-    const macroSlope = Math.hypot(dE, dN) / denom;
-    if (macroSlope <= 0.10) {
-      valid.push({ dir: cand.dir, slope: macroSlope });
-    }
-  }
-
-  const picked: ColonyCitySite[] = [];
-  const tryPick = (maxSlope: number) => {
-    for (const v of valid) {
-      if (picked.length >= targetCount) break;
-      if (v.slope > maxSlope) continue;
-      const rad = cityRadiusForSite(designation, picked.length, params.planetSeed);
-      let tooClose = false;
-      for (const existing of picked) {
-        const dot =
-          v.dir[0] * existing.dir[0] +
-          v.dir[1] * existing.dir[1] +
-          v.dir[2] * existing.dir[2];
-        const minCos = Math.cos(Math.min(Math.PI, rad + existing.radiusRad + 0.045));
-        if (dot > minCos) {
-          tooClose = true;
-          break;
-        }
-      }
-      if (tooClose) continue;
-      const lat = +(Math.asin(Math.max(-1, Math.min(1, v.dir[1]))) * (180 / Math.PI)).toFixed(2);
-      const lon = +(Math.atan2(v.dir[0], v.dir[2]) * (180 / Math.PI)).toFixed(2);
-      const siteSeed = cityHash01(
-        ((params.planetSeed >>> 0) ^ Math.imul(picked.length + 1, 0x9e3779b1)) >>> 0
-      );
-      picked.push({
-        dir: [v.dir[0], v.dir[1], v.dir[2]],
-        lat,
-        lon,
-        radiusRad: rad,
-        seed: siteSeed,
-      });
-    }
-  };
-
-  // Pass 1: strictly flat plains; Pass 2: gently rolling fallback if fewer than targetCount found
-  tryPick(0.055);
-  if (picked.length < targetCount) {
-    tryPick(0.10);
-  }
-  return picked;
-}
-
-export type BatchQueryPointsFn = (
-  dirs: ReadonlyArray<readonly [number, number, number]>,
-  params: PlanetParams
-) => Promise<GpuPlanetPointSample[] | null>;
-
-const resolvedCityCache = new Map<string, ColonyCitySite[]>();
-const MAX_CITY_CACHE_ENTRIES = 64;
-
-/**
- * Resolves and caches discrete random flat non-ice city sites using a single batched GPU
- * 5-tap elevation/temperature query (180 candidates × 5 taps = 900 samples).
- */
-export async function resolveColonyCitySitesGpu(
-  params: PlanetParams,
-  palette: PlanetVisualPalette,
-  planet: RealisticPlanetBody,
-  moon: RealisticMoon | null | undefined,
-  colonyDesignation: ColonyDesignation | undefined,
-  colonyPopulation: number | undefined,
-  batchQueryFn: BatchQueryPointsFn
-): Promise<ColonyCitySite[]> {
-  const mode = resolveColonyCityPlacementMode(params, palette);
-  if (!colonyDesignation || mode === 'none') {
-    return [];
-  }
-
-  const targetCount = computeTargetCityCount(colonyPopulation, colonyDesignation, params.planetSeed);
-  if (targetCount <= 0) return [];
-
-  const rawRadiusM = moon
-    ? Math.max(150_000, (moon.radiusKm || 1737) * 1000)
-    : Math.max(1_000_000, (planet.radiusEarth || 1.0) * 6_371_000);
-  const resolvedRadiusM = compressSurfaceRadiusM(rawRadiusM);
-  const key = `${params.planetSeed}|${mode}|${colonyDesignation}|${targetCount}|${Math.round(resolvedRadiusM)}`;
-  const cached = resolvedCityCache.get(key);
-  if (cached) return cached;
-
-  const epsRad = 0.0075;
-  const candidateDirs = generateRandomCityCandidateDirs(params.planetSeed, 180);
-
-  let sites: ColonyCitySite[];
-  if (mode === 'floating-cloud') {
-    const dummyTap: GpuPlanetPointSample = {
-      elevation: 0.5,
-      temperatureK: params.eqTemp,
-      moisture: 0,
-      cloudDensity: 0.5,
-    };
-    const packed: CityCandidateTaps[] = candidateDirs.map((dir) => ({
-      dir,
-      samples: [dummyTap, dummyTap, dummyTap, dummyTap, dummyTap],
-    }));
-    sites = selectFlatNonIceCitySites(
-      packed,
-      params,
-      palette,
-      resolvedRadiusM,
-      targetCount,
-      colonyDesignation,
-      epsRad
-    );
-  } else {
-    const allDirs: [number, number, number][] = [];
-    for (const d of candidateDirs) {
-      const { east, north } = buildTangentBasis(d);
-      allDirs.push(
-        d,
-        normalize3(d[0] + east[0] * epsRad, d[1] + east[1] * epsRad, d[2] + east[2] * epsRad),
-        normalize3(d[0] - east[0] * epsRad, d[1] - east[1] * epsRad, d[2] - east[2] * epsRad),
-        normalize3(d[0] + north[0] * epsRad, d[1] + north[1] * epsRad, d[2] + north[2] * epsRad),
-        normalize3(d[0] - north[0] * epsRad, d[1] - north[1] * epsRad, d[2] - north[2] * epsRad)
-      );
-    }
-
-    const samples = await batchQueryFn(allDirs, params);
-    if (!samples || samples.length < allDirs.length) return [];
-
-    const packed: CityCandidateTaps[] = candidateDirs.map((dir, i) => {
-      const b = i * 5;
-      return {
-        dir,
-        samples: [samples[b], samples[b + 1], samples[b + 2], samples[b + 3], samples[b + 4]],
-      };
-    });
-
-    sites = selectFlatNonIceCitySites(
-      packed,
-      params,
-      palette,
-      resolvedRadiusM,
-      targetCount,
-      colonyDesignation,
-      epsRad
-    );
-  }
-
-  if (resolvedCityCache.size >= MAX_CITY_CACHE_ENTRIES) {
-    const firstKey = resolvedCityCache.keys().next().value;
-    if (firstKey !== undefined) resolvedCityCache.delete(firstKey);
-  }
-  resolvedCityCache.set(key, sites);
-  return sites;
-}
-
-/**
- * Overrides telemetry biome to `Colony Metropolis` / `Colony City` when hovering or
- * standing inside a discrete flat non-ice city site.
- */
-export function applyCityBiomeToTelemetry(
-  telemetry: SurfacePointTelemetry,
-  dir3D: readonly [number, number, number],
-  raw: GpuPlanetPointSample | null | undefined,
-  params: PlanetParams,
-  palette: Pick<PlanetVisualPalette, 'isNoSurface' | 'isMolten' | 'hasLiquid' | 'freezingPointK'>,
-  sites: readonly ColonyCitySite[] | undefined,
-  colonyDesignation?: ColonyDesignation,
-  slope?: number
-): SurfacePointTelemetry {
-  if (!sites || sites.length === 0) {
-    return telemetry;
-  }
-  const mode = resolveColonyCityPlacementMode(params, palette);
-  if (mode === 'none') {
-    return telemetry;
-  }
-  if (mode !== 'floating-cloud' && !raw) {
-    return telemetry;
-  }
-  if (mode === 'land') {
-    if (telemetry.isOcean) return telemetry;
-    if (palette.hasLiquid && params.seaLevel > 0.001 && raw!.elevation <= params.seaLevel + 0.004) {
-      return telemetry;
-    }
-    if (slope !== undefined && slope >= 0.14) return telemetry;
-  }
-  if (
-    mode !== 'floating-cloud' &&
-    palette.freezingPointK > 1 &&
-    raw!.temperatureK <= palette.freezingPointK + 8.0
-  ) {
-    return telemetry;
-  }
-
-  const smp = sampleColonyCitySitesCpu(dir3D, sites, params.planetSeed);
-  if (smp.cityDensity < 0.16) {
-    return telemetry;
-  }
-
-  if (mode === 'floating-ocean') {
-    const deckElevM = Math.max(telemetry.elevationMeters, Math.round(FLOATING_OCEAN_DECK_ALT_M));
-    return {
-      ...telemetry,
-      isOcean: false,
-      elevationMeters: deckElevM,
-      elevationKm: +(deckElevM / 1000).toFixed(2),
-      biome:
-        colonyDesignation === 'Capital' && smp.cityDensity >= 0.52
-          ? 'Floating Metropolis'
-          : 'Floating City',
-      biomeColor: FLOATING_OCEAN_CITY_BIOME_COLOR,
-      featureName: smp.cityDensity >= 0.58 ? 'Pelagic Arcology Deck' : 'Buoyant Habitat Platform',
-    };
-  }
-
-  if (mode === 'floating-cloud') {
-    return {
-      ...telemetry,
-      isOcean: false,
-      biome:
-        colonyDesignation === 'Capital' && smp.cityDensity >= 0.52
-          ? 'Cloud Metropolis'
-          : 'Floating Cloud City',
-      biomeColor: FLOATING_CLOUD_CITY_BIOME_COLOR,
-      featureName:
-        smp.cityDensity >= 0.58 ? 'Aerostat Spire Deck' : 'Stratospheric Float Platform',
-    };
-  }
-
-  return {
-    ...telemetry,
-    biome:
-      colonyDesignation === 'Capital' && smp.cityDensity >= 0.52
-        ? 'Colony Metropolis'
-        : 'Colony City',
-    biomeColor: CITY_BIOME_COLOR,
-    featureName: smp.cityDensity >= 0.58 ? 'Metropolitan Core' : 'Urban District',
-  };
-}
+export {
+  selectFlatNonIceCitySites,
+  resolveColonyCitySitesGpu,
+  applyCityBiomeToTelemetry,
+  type CityCandidateTaps,
+  type BatchQueryPointsFn,
+} from './planetCityResolver';

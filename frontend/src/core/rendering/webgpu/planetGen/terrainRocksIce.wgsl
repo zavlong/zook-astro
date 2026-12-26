@@ -37,7 +37,6 @@ struct TerrainUniforms {
   tileRelCam: vec4<f32>,
   colonyMeta: vec4<f32>,
   colonyColor: vec4<f32>,
-  citySites: array<vec4<f32>, 32>,
 };
 
 struct RockInstance {
@@ -82,6 +81,7 @@ const ICE_SCATTER_RADIUS_M: f32 = 2016.0;
 @group(0) @binding(8) var<storage, read_write> iceIndirectArgs: array<atomic<u32>>;
 @group(0) @binding(9) var<storage, read> rockInstances: array<RockInstance>;
 @group(0) @binding(10) var<storage, read> iceInstances: array<IcebergInstance>;
+@group(0) @binding(11) var<storage, read> cityPoints: array<CityPoint>;
 
 fn sampleClipmapAt(eastM: f32, northM: f32, maxRing: u32) -> i32 {
   for (var L: u32 = 0u; L <= maxRing; L = L + 1u) {
@@ -204,14 +204,19 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
   }
 
-  // Clear random boulders inside flat non-ice Colony City biome streets and plazas
+  // Clear rocks in Downtown cores; thin smoothly in Suburbs tendrils
+  var suburbRockThin: f32 = 1.0;
   let rockCityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
   if (rockCityCount > 0u && u.colonyMeta.x > 0.01 && slope < 0.14 && (freezingK <= 1.0 || tempK > freezingK + 8.0)) {
     let invRRock = 1.0 / max(u.anchorDir.w, 1000.0);
     let rockDir = normalize(u.anchorDir.xyz + (rockEastM * u.east.xyz + rockNorthM * u.north.xyz) * invRRock);
     for (var ci: u32 = 0u; ci < rockCityCount; ci = ci + 1u) {
-      if (evalSingleCitySite(rockDir, u.citySites[ci], ci, seed).x > 0.22) {
+      let csmp = evalCityPoint(rockDir, cityPoints[ci], ci, seed);
+      if (csmp.y > 0.30) {
         return;
+      }
+      if (csmp.z > 0.16) {
+        suburbRockThin = min(suburbRockThin, 1.0 - csmp.z * 0.65);
       }
     }
   }
@@ -223,7 +228,7 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
     0.04 + smoothstep(0.06, 0.50, slope) * 0.28 + lf.w * 0.20 + max(0.0, lf.z) * 0.18 + airlessBoost,
     0.0,
     0.48
-  );
+  ) * suburbRockThin;
   if (hKeep > rockSuit) {
     return;
   }

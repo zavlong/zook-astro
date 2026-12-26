@@ -53,8 +53,6 @@ struct TerrainUniforms {
   colonyMeta: vec4<f32>,
   // 448..463 (.rgb = city accent / night-light color, .w = floatingMode [0=land,1=ocean,2=cloud])
   colonyColor: vec4<f32>,
-  // 464..975 discrete random flat non-ice city sites (.xyz = unit dir, .w = radiusRad)
-  citySites: array<vec4<f32>, 32>,
 };
 
 struct ClipmapRingMeta {
@@ -74,6 +72,7 @@ struct ClipmapRingMeta {
 @group(0) @binding(3) var<storage, read> bakedLandforms: array<vec4<f32>>;
 @group(0) @binding(4) var<storage, read> bakedNormals: array<vec4<f32>>;
 @group(0) @binding(5) var<storage, read> ringMeta: array<ClipmapRingMeta>;
+@group(0) @binding(6) var<storage, read> cityPoints: array<CityPoint>;
 
 struct VSOut {
   @builtin(position) pos: vec4<f32>,
@@ -146,10 +145,8 @@ fn vs_main(
   if (cityCountV > 0u && u.flags.w > 0.5 && u.colonyColor.w >= 1.5) {
     var cDenV: f32 = 0.0;
     for (var ci: u32 = 0u; ci < cityCountV; ci = ci + 1u) {
-      let csmp = evalSingleCitySite(dir3D, u.citySites[ci], ci, u.planet.planetSeed);
-      if (csmp.x > cDenV) {
-        cDenV = csmp.x;
-      }
+      let csmp = evalCityPoint(dir3D, cityPoints[ci], ci, u.planet.planetSeed);
+      cDenV = max(cDenV, max(csmp.y, csmp.z));
     }
     if (cDenV > 0.14) {
       let liftT = smoothstep(0.14, 0.24, cDenV);
@@ -351,77 +348,57 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let coveredW = clamp(wSnow + wIce + wGrass + wForest + wSand + wTundra, 0.0, 1.0);
   let wRock = max(max(cliffMask * (1.0 - wIce), scorchedMask * 0.45 * (1.0 - wIce)), max(0.0, 1.0 - coveredW));
 
-  // Urban City Biome: concrete plazas, 28 m grid avenue lanes & warm night streetlamps
-  // Strictly flat, dry, and never on ice/snow.
-  var cityRoadGlow = vec3<f32>(0.0);
+  // Discrete CityPoint Biomes: Downtown (1u) & Suburbs (2u) — NO roads or buildings (Step 1)
+  var cityNightGlow = vec3<f32>(0.0);
   var cityGroundMask: f32 = 0.0;
-  var cityUrbCol = vec3<f32>(0.36, 0.38, 0.40);
-  var cityBiomeMask: f32 = 0.0;
-  var cityIsRoad: bool = false;
+  var cityUrbCol = vec3<f32>(0.32, 0.34, 0.39);
+  var cityBiomeId: u32 = CITY_BIOME_NONE;
+  var bestCore: f32 = 0.0;
+  var bestSuburb: f32 = 0.0;
   let cityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
   let isCloudCityMode = u.colonyColor.w >= 1.5 && isNoSurface > 0.5;
   let isLandCityMode = u.colonyColor.w < 0.5 && isNoSurface < 0.5;
+  let isIceGuard = (landSnowMask >= 0.08) || (seaIceMask >= 0.08);
+  let isFlatLandGuard =
+    (isNoSurface < 0.5) &&
+    (isMolten < 0.5) &&
+    (submergedMask < 0.02) &&
+    (altNorm <= 0.48) &&
+    (in.surfaceSlope < 0.14);
   if (
     cityCount > 0u &&
     u.colonyMeta.x > 0.01 &&
-    (isCloudCityMode ||
-      (isLandCityMode &&
-        submergedMask < 0.05 &&
-        landSnowMask < 0.08 &&
-        seaIceMask < 0.08 &&
-        in.surfaceSlope < 0.14 &&
-        isMolten < 0.5))
+    (isCloudCityMode || (isLandCityMode && isFlatLandGuard && !isIceGuard))
   ) {
     let dCity = normalize(in.dir3D);
-    var cDen: f32 = 0.0;
     for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
-      let csmp = evalSingleCitySite(dCity, u.citySites[ci], ci, seed);
-      if (csmp.x > cDen) {
-        cDen = csmp.x;
-      }
+      let csmp = evalCityPoint(dCity, cityPoints[ci], ci, seed);
+      if (csmp.y > bestCore) { bestCore = csmp.y; }
+      if (csmp.z > bestSuburb) { bestSuburb = csmp.z; }
     }
-    if (cDen > 0.16) {
-      let flatFade = select(1.0 - smoothstep(0.09, 0.14, in.surfaceSlope), 1.0, isCloudCityMode);
-      let cMask = smoothstep(0.16, 0.46, cDen) * flatFade;
-      cityBiomeMask = cMask;
-      let cP = splitPlanetCell(aCell, aFrac, lp, 0u);
-      let absA = abs(u.anchorDir.xyz);
-      var bA: f32 = 0.0;
-      var bB: f32 = 0.0;
-      if (absA.y >= absA.x && absA.y >= absA.z) {
-        bA = f32(((cP.cell.x % 140) + 140) % 140) + cP.frac.x;
-        bB = f32(((cP.cell.z % 140) + 140) % 140) + cP.frac.z;
-      } else if (absA.x >= absA.z) {
-        bA = f32(((cP.cell.y % 140) + 140) % 140) + cP.frac.y;
-        bB = f32(((cP.cell.z % 140) + 140) % 140) + cP.frac.z;
+    if (bestCore > 0.35) {
+      cityBiomeId = CITY_BIOME_DOWNTOWN;
+    } else if (bestSuburb > 0.14) {
+      cityBiomeId = CITY_BIOME_SUBURBS;
+    }
+    if (cityBiomeId != CITY_BIOME_NONE) {
+      let subT = smoothstep(0.14, 0.82, bestSuburb);
+      let coreT = smoothstep(0.32, 0.78, bestCore);
+      let lotNoise = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 3u), seed + 29173u);
+      let nightW = 1.0 - smoothstep(-0.12, 0.22, normalize(u.sunDir.xyz).y);
+      if (cityBiomeId == CITY_BIOME_DOWNTOWN) {
+        let dtBase = select(vec3<f32>(0.24, 0.26, 0.31), vec3<f32>(0.54, 0.50, 0.40), isCloudCityMode);
+        cityUrbCol = mix(dtBase * (0.86 + 0.28 * lotNoise), u.colonyColor.rgb, 0.12);
+        cityGroundMask = max(coreT, 0.82) * 0.92;
+        cityNightGlow = u.colonyColor.rgb * u.colonyMeta.x * (0.75 + 0.65 * bestCore) * nightW * 0.72;
       } else {
-        bA = f32(((cP.cell.x % 140) + 140) % 140) + cP.frac.x;
-        bB = f32(((cP.cell.y % 140) + 140) % 140) + cP.frac.y;
+        let subBase = select(vec3<f32>(0.45, 0.44, 0.42), vec3<f32>(0.44, 0.43, 0.39), isCloudCityMode);
+        cityUrbCol = mix(subBase * (0.88 + 0.24 * lotNoise), u.colonyColor.rgb, 0.06);
+        cityGroundMask = subT * select(0.50, 0.82, isCloudCityMode);
+        let speckle = citySuburbSpeckle(dCity, seed);
+        cityNightGlow = u.colonyColor.rgb * u.colonyMeta.x * 0.32 * subT * speckle * nightW;
       }
-      let isRoad = (bA < 26.0 || bB < 26.0);
-      let roadCenter = (abs(bA - 13.0) < 0.55 && bB >= 26.0) || (abs(bB - 13.0) < 0.55 && bA >= 26.0);
-      let plazaCol = select(vec3<f32>(0.36, 0.38, 0.40), vec3<f32>(0.56, 0.54, 0.48), isCloudCityMode);
-      let asphaltCol = select(vec3<f32>(0.15, 0.16, 0.18), vec3<f32>(0.19, 0.21, 0.25), isCloudCityMode);
-      let laneCol = select(vec3<f32>(0.78, 0.72, 0.38), vec3<f32>(0.92, 0.78, 0.44), isCloudCityMode);
-      let isRimThruster = isCloudCityMode && cDen < 0.25;
-      cityIsRoad = isRoad;
-      cityUrbCol = select(
-        select(plazaCol, mix(asphaltCol, laneCol, select(0.0, 0.65, roadCenter)), isRoad),
-        vec3<f32>(0.24, 0.26, 0.30),
-        isRimThruster
-      );
-      cityGroundMask = cMask * select(0.90, 0.96, isRoad || isRimThruster);
       landCol = mix(landCol, cityUrbCol, cityGroundMask);
-      if (isRoad || isRimThruster) {
-        let nightW = 1.0 - smoothstep(-0.12, 0.22, normalize(u.sunDir.xyz).y);
-        let lampBand = step(0.88, fract(max(bA, bB) / 28.0));
-        let glowBase = select(
-          mix(vec3<f32>(1.0, 0.80, 0.45), u.colonyColor.rgb, 0.32),
-          mix(vec3<f32>(0.58, 0.86, 1.0), u.colonyColor.rgb, 0.42),
-          isRimThruster
-        );
-        cityRoadGlow = glowBase * select((0.12 + 0.72 * lampBand) * nightW * 0.48, 0.85, isRimThruster) * cMask;
-      }
     }
   }
 
@@ -500,8 +477,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     biomeCol = clamp(biomeCol * mix(vec3<f32>(1.0), matOut.albedoMul, 1.0 - cityGroundMask) + matOut.albedoAdd * (1.0 - cityGroundMask), vec3<f32>(0.0), vec3<f32>(1.5));
     biomeCol = mix(biomeCol, cityUrbCol, cityGroundMask * 0.65);
     N = normalize(N + vec3<f32>(matOut.normalGrad.x, 0.0, matOut.normalGrad.y) * (1.0 - cityGroundMask));
-    matRough = mix(matOut.roughness, select(0.72, 0.86, cityIsRoad), cityGroundMask);
-    matSpec = mix(matOut.specGain, select(0.16, 0.08, cityIsRoad), cityGroundMask);
+    matRough = mix(matOut.roughness, select(0.76, 0.84, cityBiomeId == CITY_BIOME_DOWNTOWN), cityGroundMask);
+    matSpec = mix(matOut.specGain, select(0.14, 0.10, cityBiomeId == CITY_BIOME_DOWNTOWN), cityGroundMask);
     matSpark = matOut.sparkle * (1.0 - cityGroundMask);
   }
 
@@ -585,10 +562,15 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   }
 
   // Diagnostic surface layer views matching planetAtlasSurface.wgsl (1=Biomes, 2=Topo, 3=Temp, 4=Moisture)
-  if (displayLayer == 1u && cityBiomeMask > 0.01) {
-    let baseSw = select(vec3<f32>(0.48, 0.52, 0.60), vec3<f32>(0.85, 0.71, 0.41), isCloudCityMode);
-    let cityBiomeTint = mix(baseSw, u.colonyColor.rgb, 0.42);
-    biomeCol = mix(biomeCol, cityBiomeTint, cityBiomeMask * 0.88);
+  if (displayLayer == 1u && cityBiomeId != CITY_BIOME_NONE) {
+    let dtSw = select(vec3<f32>(0.88, 0.62, 0.24), vec3<f32>(0.85, 0.71, 0.41), isCloudCityMode);
+    let subSw = select(vec3<f32>(0.49, 0.55, 0.64), vec3<f32>(0.62, 0.56, 0.42), isCloudCityMode);
+    let subT = smoothstep(0.14, 0.82, bestSuburb);
+    let coreT = smoothstep(0.32, 0.78, bestCore);
+    biomeCol = mix(biomeCol, subSw, subT * 0.85);
+    if (cityBiomeId == CITY_BIOME_DOWNTOWN) {
+      biomeCol = mix(biomeCol, mix(dtSw, u.colonyColor.rgb, 0.28), max(coreT, 0.88));
+    }
   } else if (displayLayer == 2u) {
     let oceanMid = mix(vec3<f32>(0.14, 0.56, 0.80), vec3<f32>(0.05, 0.24, 0.52), smootherstep(0.0, 0.52, depthNorm));
     let oceanRamp = mix(oceanMid, vec3<f32>(0.02, 0.06, 0.20), smootherstep(0.38, 1.0, depthNorm));
@@ -618,14 +600,14 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   // Material-driven Blinn-Phong specular + velvety grass/snow grazing sheen + crystal sparkle
   let isSatLayer = select(0.0, 1.0, displayLayer == 0u);
   if (isCloudCityMode && cityGroundMask > 0.01) {
-    matRough = mix(matRough, select(0.68, 0.84, cityIsRoad), cityGroundMask);
-    matSpec = mix(matSpec, select(0.22, 0.10, cityIsRoad), cityGroundMask);
+    matRough = mix(matRough, 0.76, cityGroundMask);
+    matSpec = mix(matSpec, 0.16, cityGroundMask);
   }
   let specPow = mix(112.0, 12.0, matRough);
   let specTerm = pow(max(0.0, dot(N, H)), specPow) * matSpec * dayFactor * isSatLayer;
   let grazingSheen = pow(1.0 - max(0.0, dot(N, V)), 4.0) * (wGrass * 0.16 + wSnow * 0.14) * (1.0 - submergedMask) * dayFactor * isSatLayer;
 
-  var lit = biomeCol * (skyAmbient * (0.28 + 0.32 * max(0.0, N.y)) + starTint * ndl * 1.24) + starTint * (specTerm + matSpark * dayFactor + grazingSheen) + cityRoadGlow;
+  var lit = biomeCol * (skyAmbient * (0.28 + 0.32 * max(0.0, N.y)) + starTint * ndl * 1.24) + starTint * (specTerm + matSpark * dayFactor + grazingSheen) + cityNightGlow;
 
   // Subtle underwater sunlight caustics across shallow ocean floors
   let isUnderwater = hasOceanNow > 0.5 && u.cameraMeta.x < 0.0;

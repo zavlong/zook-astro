@@ -32,7 +32,6 @@ struct TerrainUniforms {
   tileRelCam: vec4<f32>,
   colonyMeta: vec4<f32>,  // (.x = intensity, .y = colonyType, .z = pressurizedMode, .w = cityCount)
   colonyColor: vec4<f32>, // (.rgb = city accent / night-light color, .w = floatingMode [0=land,1=ocean,2=cloud])
-  citySites: array<vec4<f32>, 32>,
 };
 
 struct CityInstance {
@@ -61,6 +60,7 @@ const CITY_SCATTER_RADIUS_M: f32 = 1280.0;
 @group(0) @binding(5) var<storage, read_write> cityPlaceOut: array<CityInstance>;
 @group(0) @binding(6) var<storage, read_write> cityIndirectArgs: array<atomic<u32>>;
 @group(0) @binding(7) var<storage, read> cityInstances: array<CityInstance>;
+@group(0) @binding(8) var<storage, read> cityPoints: array<CityPoint>;
 
 fn floorDivI32(a: i32, b: i32) -> i32 {
   let q = a / b;
@@ -157,10 +157,8 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   let seed = u.planet.planetSeed;
   var cityDensity: f32 = 0.0;
   for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
-    let csmp = evalSingleCitySite(dir3D, u.citySites[ci], ci, seed);
-    if (csmp.x > cityDensity) {
-      cityDensity = csmp.x;
-    }
+    let csmp = evalCityPoint(dir3D, cityPoints[ci], ci, seed);
+    cityDensity = max(cityDensity, max(csmp.y, csmp.z * 0.65));
   }
   if (cityDensity <= 0.16) {
     return;

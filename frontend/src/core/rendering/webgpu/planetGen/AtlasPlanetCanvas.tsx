@@ -16,10 +16,13 @@ import terrainCityFieldWgsl from './terrainCityField.wgsl?raw';
 import type { ColonyDesignation } from '../../../data/empireData';
 import { getColonyCityLightConfig } from '../../../../components/stargen/rendering/cityLightsTextureGen';
 import {
+  CITY_POINTS_BYTE_LENGTH,
+  MAX_COLONY_CITIES,
+  CITY_POINT_FLOATS,
   cityPlacementModeToFloat,
-  packCitySitesFloat32,
+  packCityPointsStorage,
   resolveColonyCityPlacementMode,
-  type ColonyCitySite,
+  type CityPoint,
 } from './planetCityField';
 import type { PlanetParams } from './planetParams';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
@@ -44,7 +47,7 @@ export interface AtlasPlanetCanvasProps {
   axialTiltDeg?: number;
   colonyDesignation?: ColonyDesignation;
   empireColor?: string;
-  citySites?: readonly ColonyCitySite[];
+  citySites?: readonly CityPoint[];
   className?: string;
   onClick?: React.MouseEventHandler<HTMLCanvasElement>;
   onDoubleClick?: React.MouseEventHandler<HTMLCanvasElement>;
@@ -57,6 +60,8 @@ interface SharedPipelineEntry {
   pipeline: GPURenderPipeline;
   bindGroup: GPUBindGroup;
   uniformBuf: GPUBuffer;
+  cityPointsBuf: GPUBuffer;
+  cityPointsStaging: Float32Array;
   // Weak-free single staging buffer updated strictly right before draw
   staging: ArrayBuffer;
   f32: Float32Array;
@@ -253,7 +258,7 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       writeColorVec4(f32, 52, palette.cloudHex);
       writeColorVec4(f32, 56, palette.atmoHex);
       writeColorVec4(f32, 60, palette.starColorHex);
-      // 256..799: colony city accent color, intensity, type, split 32-bit planetSeed, cityCount, and 32 city sites
+      // 256..287: colony city accent color, intensity, floatingMode, split 32-bit planetSeed, cityCount
       if (colonyDesignation) {
         const cfg = getColonyCityLightConfig(colonyDesignation, empireColor);
         f32[64] = cfg.rgb[0];
@@ -263,11 +268,13 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
         f32[68] = cityPlacementModeToFloat(resolveColonyCityPlacementMode(params, palette));
         f32[69] = params.planetSeed & 0xffff;
         f32[70] = (params.planetSeed >>> 16) & 0xffff;
-        f32[71] = packCitySitesFloat32(citySites, f32, 72);
+        f32[71] = packCityPointsStorage(citySites, entry.cityPointsStaging, 0);
       } else {
-        f32.fill(0, 64, 200);
+        f32.fill(0, 64, 72);
+        entry.cityPointsStaging.fill(0);
       }
 
+      ctx.device.queue.writeBuffer(entry.cityPointsBuf, 0, entry.cityPointsStaging.buffer, entry.cityPointsStaging.byteOffset, entry.cityPointsStaging.byteLength);
       ctx.device.queue.writeBuffer(entry.uniformBuf, 0, entry.staging);
 
       const enc = ctx.device.createCommandEncoder();
@@ -308,8 +315,13 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
         });
 
         const uniformBuf = ctx.device.createBuffer({
-          size: 800,
+          size: 288,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+        });
+        const cityPointsBuf = ctx.device.createBuffer({
+          label: 'atlasCityPointsBuf',
+          size: CITY_POINTS_BYTE_LENGTH,
+          usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
         });
         const bindGroup = ctx.device.createBindGroup({
           layout: pipeline.getBindGroupLayout(0),
@@ -317,9 +329,11 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
             { binding: 0, resource: { buffer: uniformBuf } },
             { binding: 1, resource: ctx.atlas.sampleView },
             { binding: 2, resource: ctx.atlas.linearSampler },
+            { binding: 3, resource: { buffer: cityPointsBuf } },
           ],
         });
-        const staging = new ArrayBuffer(800);
+        const staging = new ArrayBuffer(288);
+        const cityPointsStaging = new Float32Array(MAX_COLONY_CITIES * CITY_POINT_FLOATS);
 
         gpuRef.current = {
           ctx,
@@ -328,6 +342,8 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
             pipeline,
             bindGroup,
             uniformBuf,
+            cityPointsBuf,
+            cityPointsStaging,
             staging,
             f32: new Float32Array(staging),
             u32: new Uint32Array(staging),
@@ -343,6 +359,7 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
         const state = gpuRef.current;
         gpuRef.current = null;
         state?.entry.uniformBuf.destroy();
+        state?.entry.cityPointsBuf.destroy();
       };
     }, []);
 

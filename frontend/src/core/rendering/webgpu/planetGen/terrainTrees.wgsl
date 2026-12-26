@@ -36,7 +36,6 @@ struct TerrainUniforms {
   tileRelCam: vec4<f32>,
   colonyMeta: vec4<f32>,
   colonyColor: vec4<f32>,
-  citySites: array<vec4<f32>, 32>,
 };
 
 struct TreeInstance {
@@ -64,6 +63,7 @@ const TREE_SCATTER_RADIUS_M: f32 = 1510.0;
 @group(0) @binding(4) var<storage, read_write> treePlaceOut: array<TreeInstance>;
 @group(0) @binding(5) var<storage, read_write> treeIndirectArgs: array<atomic<u32>>;
 @group(0) @binding(6) var<storage, read> bakedNormals: array<vec4<f32>>;
+@group(0) @binding(7) var<storage, read> cityPoints: array<CityPoint>;
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -208,14 +208,19 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  // Clear wild trees inside the Colony City biome (flat, non-ice ground)
+  // Clear trees in Downtown cores; thin smoothly in Suburbs tendrils
+  var suburbTreeThin: f32 = 1.0;
   let treeCityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
   if (treeCityCount > 0u && u.colonyMeta.x > 0.01 && slope < 0.14 && (freezingK <= 1.0 || tempK > freezingK + 8.0)) {
     let invRTree = 1.0 / max(u.anchorDir.w, 1000.0);
     let treeDir = normalize(u.anchorDir.xyz + (treeEastM * u.east.xyz + treeNorthM * u.north.xyz) * invRTree);
     for (var ci: u32 = 0u; ci < treeCityCount; ci = ci + 1u) {
-      if (evalSingleCitySite(treeDir, u.citySites[ci], ci, seed).x > 0.22) {
+      let csmp = evalCityPoint(treeDir, cityPoints[ci], ci, seed);
+      if (csmp.y > 0.30) {
         return;
+      }
+      if (csmp.z > 0.16) {
+        suburbTreeThin = min(suburbTreeThin, 1.0 - csmp.z * 0.65);
       }
     }
   }
@@ -272,7 +277,7 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
     maxH = 26.0;
   }
 
-  if (hKeep > treeSuit * speciesDensity) {
+  if (hKeep > treeSuit * speciesDensity * suburbTreeThin) {
     return;
   }
 

@@ -519,7 +519,8 @@ export function createCanvasPropState(
   ringMetaBuf: GPUBuffer,
   bakedSamplesBuf: GPUBuffer,
   bakedLandformsBuf: GPUBuffer,
-  bakedNormalsBuf: GPUBuffer
+  bakedNormalsBuf: GPUBuffer,
+  cityPointsBuf: GPUBuffer
 ): CanvasPropState {
   const TREE_SLICE = TREE_MAX_PER_ARCHETYPE * 32; // 131,072 B (256-aligned)
   const treeInstancesBuf = device.createBuffer({
@@ -622,6 +623,7 @@ export function createCanvasPropState(
       { binding: 4, resource: { buffer: treeInstancesBuf } },
       { binding: 5, resource: { buffer: treeIndirectBuf } },
       { binding: 6, resource: { buffer: bakedNormalsBuf } },
+      { binding: 7, resource: { buffer: cityPointsBuf } },
     ],
   });
 
@@ -674,6 +676,7 @@ export function createCanvasPropState(
       { binding: 4, resource: { buffer: bakedNormalsBuf } },
       { binding: 5, resource: { buffer: rockInstancesBuf } },
       { binding: 6, resource: { buffer: rockIndirectBuf } },
+      { binding: 11, resource: { buffer: cityPointsBuf } },
     ],
   });
   const rockLod0BGs: GPUBindGroup[] = [];
@@ -779,6 +782,7 @@ export function createCanvasPropState(
       { binding: 4, resource: { buffer: shrubInstancesBuf } },
       { binding: 5, resource: { buffer: shrubIndirectBuf } },
       { binding: 6, resource: { buffer: bakedNormalsBuf } },
+      { binding: 7, resource: { buffer: cityPointsBuf } },
     ],
   });
   const shrubLod0BGs: GPUBindGroup[] = [];
@@ -819,6 +823,7 @@ export function createCanvasPropState(
       { binding: 4, resource: { buffer: bakedNormalsBuf } },
       { binding: 5, resource: { buffer: cityInstancesBuf } },
       { binding: 6, resource: { buffer: cityIndirectBuf } },
+      { binding: 8, resource: { buffer: cityPointsBuf } },
     ],
   });
   const cityLod0BGs: GPUBindGroup[] = [];

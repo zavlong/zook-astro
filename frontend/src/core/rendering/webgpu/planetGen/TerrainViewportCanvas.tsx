@@ -28,16 +28,19 @@ import terrainWaterWgsl from './terrainWater.wgsl?raw';
 import type { ColonyDesignation } from '../../../data/empireData';
 import { getColonyCityLightConfig } from '../../../../components/stargen/rendering/cityLightsTextureGen';
 import {
+  CITY_POINT_FLOATS,
+  CITY_POINTS_BYTE_LENGTH,
   FLOATING_CLOUD_DECK_ALT_M,
   FLOATING_OCEAN_DECK_ALT_M,
+  MAX_COLONY_CITIES,
   applyCityBiomeToTelemetry,
   cityPlacementModeToFloat,
   colonyDesignationToTypeIndex,
   computeColonyPressurizedMode,
-  packCitySitesFloat32,
+  packCityPointsStorage,
   resolveColonyCityPlacementMode,
   sampleColonyCitySitesCpu,
-  type ColonyCitySite,
+  type CityPoint,
 } from './planetCityField';
 import {
   createCanvasPropState,
@@ -118,7 +121,7 @@ export interface TerrainViewportCanvasProps {
   displayLayer?: number;
   colonyDesignation?: ColonyDesignation;
   empireColor?: string;
-  citySites?: readonly ColonyCitySite[];
+  citySites?: readonly CityPoint[];
   onCoordsChange?: (coords: { lat: number; lon: number }) => void;
   onGroundTelemetry?: (telemetry: SurfacePointTelemetry) => void;
   onHeadingChange?: (headingDeg: number) => void;
@@ -518,6 +521,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       centerReadInFlight: boolean;
       destroyed: boolean;
       terrainBuf: GPUBuffer;
+      cityPointsBuf: GPUBuffer;
+      cityPointsStaging: Float32Array;
       skyBG: GPUBindGroup;
       bakeBG: GPUBindGroup;
       bakeNormalsBG: GPUBindGroup;
@@ -750,9 +755,15 @@ export const TerrainViewportCanvas = React.forwardRef<
           usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
         });
         const terrainBuf = ctx.device.createBuffer({
-          size: 976,
+          size: 464,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
+        const cityPointsBuf = ctx.device.createBuffer({
+          label: 'terrainCityPointsBuf',
+          size: CITY_POINTS_BYTE_LENGTH,
+          usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+        });
+        const cityPointsStaging = new Float32Array(MAX_COLONY_CITIES * CITY_POINT_FLOATS);
         const skyBG = ctx.device.createBindGroup({
           layout: res.skyPipeline.getBindGroupLayout(0),
           entries: [{ binding: 0, resource: { buffer: skyBuf } }],
@@ -793,6 +804,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             { binding: 3, resource: { buffer: bakedLandformsBuf } },
             { binding: 4, resource: { buffer: bakedNormalsBuf } },
             { binding: 5, resource: { buffer: ringMetaBuf } },
+            { binding: 6, resource: { buffer: cityPointsBuf } },
           ],
         });
         const propState = createCanvasPropState(
@@ -802,7 +814,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           ringMetaBuf,
           bakedSamplesBuf,
           bakedLandformsBuf,
-          bakedNormalsBuf
+          bakedNormalsBuf,
+          cityPointsBuf
         );
         const waterBG = ctx.device.createBindGroup({
           layout: res.waterPipeline.getBindGroupLayout(0),
@@ -811,12 +824,13 @@ export const TerrainViewportCanvas = React.forwardRef<
             { binding: 1, resource: { buffer: res.ringVertsBuf } },
             { binding: 2, resource: { buffer: bakedSamplesBuf } },
             { binding: 3, resource: { buffer: ringMetaBuf } },
+            { binding: 4, resource: { buffer: cityPointsBuf } },
           ],
         });
         const skyStaging = new ArrayBuffer(352);
         const bakeStaging = new ArrayBuffer(176);
         const ringMetaStaging = new ArrayBuffer(CLIPMAP_RING_META_BYTE_LENGTH);
-        const terrainStaging = new ArrayBuffer(976);
+        const terrainStaging = new ArrayBuffer(464);
 
         gpuRef.current = {
           ctx,
@@ -838,6 +852,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           centerReadInFlight: false,
           destroyed: false,
           terrainBuf,
+          cityPointsBuf,
+          cityPointsStaging,
           skyBG,
           bakeBG,
           bakeNormalsBG,
@@ -894,6 +910,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           g.centerHeightsGpuBuf.destroy();
           g.centerHeightsReadBuf.destroy();
           g.terrainBuf.destroy();
+          g.cityPointsBuf.destroy();
         }
       };
     }, []);
@@ -1240,9 +1257,18 @@ export const TerrainViewportCanvas = React.forwardRef<
         tf[108] = colonyCfg ? colonyCfg.intensity : 0.0;
         tf[109] = colonyType;
         tf[110] = pressurizedMode ? 1.0 : 0.0;
-        const citySiteCount = colonyCfg ? packCitySitesFloat32(p.citySites, tf, 116) : packCitySitesFloat32(undefined, tf, 116);
+        const citySiteCount = colonyCfg
+          ? packCityPointsStorage(p.citySites as readonly CityPoint[] | undefined, g.cityPointsStaging, 0)
+          : packCityPointsStorage(undefined, g.cityPointsStaging, 0);
         tf[111] = citySiteCount;
         writeHex4(tf, 112, colonyCfg ? colonyCfg.colorHex : '#ffbe5c', floatingModeF);
+        g.ctx.device.queue.writeBuffer(
+          g.cityPointsBuf,
+          0,
+          g.cityPointsStaging.buffer,
+          g.cityPointsStaging.byteOffset,
+          g.cityPointsStaging.byteLength
+        );
         g.ctx.device.queue.writeBuffer(g.terrainBuf, 0, g.terrainStaging);
 
         const firstCity = p.citySites && p.citySites[0] ? `${p.citySites[0].lat},${p.citySites[0].lon}` : '';
@@ -1283,10 +1309,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           p.palette.hasBiosphere &&
           p.palette.hasLiquid &&
           p.params.seaLevel > 0.001;
-        const drawCities =
-          Boolean(colonyCfg && colonyCfg.intensity > 0.01 && citySiteCount > 0) &&
-          !p.palette.isMolten &&
-          (!p.palette.isNoSurface || cityMode === 'floating-cloud');
+        // Step 1: Biome-only Downtown & Suburbs (no roads, buildings, agriculture, or ports yet)
+        const drawCities = false;
         const drawWater = p.palette.hasLiquid && !p.palette.isNoSurface && p.params.seaLevel > 0.001;
         const enc = g.ctx.device.createCommandEncoder();
         const needsFullRebake = bakeKey !== g.lastBakeKey;

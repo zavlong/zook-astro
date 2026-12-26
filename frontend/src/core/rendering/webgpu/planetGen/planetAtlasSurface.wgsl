@@ -58,13 +58,19 @@ struct SurfaceViewUniforms {
   colonyColorIntensity: vec4<f32>,
   // 272..287 (.x = floatingMode [0=land,1=ocean,2=cloud], .y = planetSeedLow, .z = planetSeedHigh, .w = cityCount)
   colonyParams: vec4<f32>,
-  // 288..799 discrete random flat non-ice city sites (.xyz = unit dir, .w = radiusRad)
-  citySites: array<vec4<f32>, 32>,
 };
 
 @group(0) @binding(0) var<uniform> u: SurfaceViewUniforms;
 @group(0) @binding(1) var atlasTex: texture_2d_array<f32>;
 @group(0) @binding(2) var atlasSampler: sampler;
+@group(0) @binding(3) var<storage, read> cityPoints: array<CityPoint>;
+
+struct LayerEvalOut {
+  color: vec3<f32>,
+  cityBiomeId: u32,
+  cityCoreMask: f32,
+  citySuburbMask: f32,
+};
 
 struct VSOut {
   @builtin(position) pos: vec4<f32>,
@@ -151,7 +157,12 @@ fn sampleAtlasElev(d: vec3<f32>, lod: f32) -> f32 {
   return textureSampleLevel(atlasTex, atlasSampler, uv, lyr, lod).r;
 }
 
-fn evaluateLayerColor(raw: vec4<f32>, dir: vec3<f32>, fissureCurv: f32) -> vec3<f32> {
+fn evaluateLayerColor(
+  raw: vec4<f32>,
+  dir: vec3<f32>,
+  fissureCurv: f32,
+  atlasSlope: f32
+) -> LayerEvalOut {
   let elev = clamp(raw.r, 0.0, 1.0);
   let tempK = raw.g;
   let moist = clamp(raw.b, 0.0, 1.0);
@@ -262,24 +273,28 @@ fn evaluateLayerColor(raw: vec4<f32>, dir: vec3<f32>, fissureCurv: f32) -> vec3<
     biomeCol = mix(biomeCol, u.cloud.rgb, cloudD * 0.45);
   }
 
-  // Discrete Colony City Biome: land (0), floating ocean (1), or floating cloud aerostat (2)
+  // Discrete CityPoint Biomes: Downtown (1u) & Suburbs (2u)
   let cityCount = min(u32(max(0.0, u.colonyParams.w) + 0.5), MAX_COLONY_CITIES);
   let floatingMode = u.colonyParams.x;
-  let isLandCityOk =
-    floatingMode < 0.5 &&
-    u.isNoSurface < 0.5 &&
-    u.isMolten < 0.5 &&
-    oceanMask < 0.08 &&
-    landSnowMask < 0.08 &&
-    seaIceMask < 0.08;
+  let isIce = (landSnowMask >= 0.08) || (seaIceMask >= 0.08);
+  let isFlatLand =
+    (u.isNoSurface < 0.5) &&
+    (u.isMolten < 0.5) &&
+    (oceanMask < 0.04) &&
+    (altNorm <= 0.48) &&
+    (atlasSlope < 0.075);
+  let isLandCityOk = floatingMode < 0.5 && isFlatLand && !isIce;
   let isOceanCityOk =
     floatingMode >= 0.5 &&
     floatingMode < 1.5 &&
     u.isNoSurface < 0.5 &&
     u.isMolten < 0.5 &&
-    landSnowMask < 0.08 &&
-    seaIceMask < 0.08;
+    !isIce;
   let isCloudCityOk = floatingMode >= 1.5 && u.isNoSurface > 0.5;
+
+  var cityBiomeId: u32 = CITY_BIOME_NONE;
+  var bestCore: f32 = 0.0;
+  var bestSuburb: f32 = 0.0;
   if (
     cityCount > 0u &&
     u.colonyColorIntensity.w > 0.01 &&
@@ -289,41 +304,52 @@ fn evaluateLayerColor(raw: vec4<f32>, dir: vec3<f32>, fissureCurv: f32) -> vec3<
     let seedHigh = u32(max(0.0, u.colonyParams.z) + 0.5);
     let citySeed = seedLow | (seedHigh << 16u);
     let dCity = normalize(dir);
-    var cDen: f32 = 0.0;
     for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
-      let csmp = evalSingleCitySite(dCity, u.citySites[ci], ci, citySeed);
-      if (csmp.x > cDen) {
-        cDen = csmp.x;
-      }
+      let csmp = evalCityPoint(dCity, cityPoints[ci], ci, citySeed);
+      if (csmp.y > bestCore) { bestCore = csmp.y; }
+      if (csmp.z > bestSuburb) { bestSuburb = csmp.z; }
     }
-    if (cDen > 0.14) {
-      let cMask = smoothstep(0.14, 0.45, cDen);
-      let coreDot = smoothstep(0.55, 0.85, cDen);
-      var baseBiome = vec3<f32>(0.50, 0.55, 0.62); // land slate
-      if (isOceanCityOk) {
-        baseBiome = vec3<f32>(0.48, 0.78, 0.91); // pelagic cyan-steel
-      } else if (isCloudCityOk) {
-        baseBiome = vec3<f32>(0.85, 0.71, 0.41); // aerostat gold-titanium
-      }
+    if (bestCore > 0.35) {
+      cityBiomeId = CITY_BIOME_DOWNTOWN;
+    } else if (bestSuburb > 0.14) {
+      cityBiomeId = CITY_BIOME_SUBURBS;
+    }
+    if (cityBiomeId != CITY_BIOME_NONE) {
+      let subT = smoothstep(0.14, 0.82, bestSuburb);
+      let coreT = smoothstep(0.32, 0.78, bestCore);
       if (u.displayLayer == 1u) {
-        let cityBiomeCol = mix(baseBiome, u.colonyColorIntensity.rgb, 0.36);
-        biomeCol = mix(biomeCol, cityBiomeCol, clamp(cMask * 0.90 + coreDot * 0.10, 0.0, 1.0));
-        biomeCol = mix(biomeCol, u.colonyColorIntensity.rgb, coreDot * 0.55);
-      } else {
-        biomeCol = mix(biomeCol, baseBiome * 0.88, cMask * 0.78);
-        biomeCol = mix(biomeCol, u.colonyColorIntensity.rgb, clamp(cMask * 0.35 + coreDot * 0.82, 0.0, 0.95));
+        var dtCol = vec3<f32>(0.88, 0.62, 0.24); // Downtown amber
+        var subCol = vec3<f32>(0.49, 0.55, 0.64); // Suburbs muted slate
+        if (isOceanCityOk) {
+          dtCol = vec3<f32>(0.48, 0.78, 0.91);
+          subCol = vec3<f32>(0.36, 0.56, 0.68);
+        } else if (isCloudCityOk) {
+          dtCol = vec3<f32>(0.85, 0.71, 0.41);
+          subCol = vec3<f32>(0.62, 0.56, 0.42);
+        }
+        biomeCol = mix(biomeCol, subCol, subT * 0.85);
+        if (cityBiomeId == CITY_BIOME_DOWNTOWN) {
+          biomeCol = mix(biomeCol, mix(dtCol, u.colonyColorIntensity.rgb, 0.28), max(coreT, 0.88));
+        }
+      } else if (u.displayLayer == 0u) {
+        // Suburbs blend smoothly over underlying natural biome; Downtown uses dense urban albedo
+        let subAlb = mix(vec3<f32>(0.46, 0.45, 0.43), u.colonyColorIntensity.rgb, 0.08);
+        let dtAlb = mix(vec3<f32>(0.24, 0.26, 0.31), u.colonyColorIntensity.rgb, 0.14);
+        biomeCol = mix(biomeCol, subAlb, subT * 0.52);
+        if (cityBiomeId == CITY_BIOME_DOWNTOWN) {
+          biomeCol = mix(biomeCol, dtAlb, max(coreT, 0.82) * 0.92);
+        }
       }
     }
   }
 
+  var outCol: vec3<f32>;
   if (u.displayLayer == 0u) {
     let cAlpha = clamp(cloudD * u.cloudCoverage * (1.0 - u.isNoSurface), 0.0, 0.92);
-    return mix(biomeCol, u.cloud.rgb, cAlpha);
-  }
-  if (u.displayLayer == 1u) {
-    return biomeCol;
-  }
-  if (u.displayLayer == 2u) {
+    outCol = mix(biomeCol, u.cloud.rgb, cAlpha);
+  } else if (u.displayLayer == 1u) {
+    outCol = biomeCol;
+  } else if (u.displayLayer == 2u) {
     // Smooth 6-stop hypsometric bathymetry + elevation ramp (C² quintic blending)
     let oceanMid = mix(
       vec3<f32>(0.14, 0.56, 0.80),
@@ -344,17 +370,18 @@ fn evaluateLayerColor(raw: vec4<f32>, dir: vec3<f32>, fissureCurv: f32) -> vec3<
     landRamp = mix(landRamp, vec3<f32>(0.62, 0.42, 0.28), smootherstep(0.46, 0.78, altNorm));
     landRamp = mix(landRamp, vec3<f32>(0.95, 0.97, 0.99), smootherstep(0.70, 1.0, altNorm));
     let oceanMaskTopo = (1.0 - smootherstep(u.seaLevel - 0.008, u.seaLevel + 0.008, elev)) * hasOceanNow;
-    return mix(landRamp, oceanRamp, oceanMaskTopo);
-  }
-  if (u.displayLayer == 3u) {
+    outCol = mix(landRamp, oceanRamp, oceanMaskTopo);
+  } else if (u.displayLayer == 3u) {
     let t = clamp((tempK - 200.0) / 140.0, 0.0, 1.0);
     let cold = mix(vec3<f32>(0.08, 0.14, 0.56), vec3<f32>(0.18, 0.62, 0.92), smoothstep(0.0, 0.33, t));
     let mid = mix(cold, vec3<f32>(0.96, 0.80, 0.24), smoothstep(0.33, 0.66, t));
-    return mix(mid, vec3<f32>(0.92, 0.18, 0.12), smoothstep(0.66, 1.0, t));
+    outCol = mix(mid, vec3<f32>(0.92, 0.18, 0.12), smoothstep(0.66, 1.0, t));
+  } else {
+    let mLow = mix(vec3<f32>(0.78, 0.58, 0.30), vec3<f32>(0.58, 0.52, 0.38), smoothstep(0.0, 0.35, moist));
+    let mMid = mix(mLow, vec3<f32>(0.18, 0.66, 0.54), smoothstep(0.35, 0.70, moist));
+    outCol = mix(mMid, vec3<f32>(0.08, 0.36, 0.78), smoothstep(0.70, 1.0, moist));
   }
-  let mLow = mix(vec3<f32>(0.78, 0.58, 0.30), vec3<f32>(0.58, 0.52, 0.38), smoothstep(0.0, 0.35, moist));
-  let mMid = mix(mLow, vec3<f32>(0.18, 0.66, 0.54), smoothstep(0.35, 0.70, moist));
-  return mix(mMid, vec3<f32>(0.08, 0.36, 0.78), smoothstep(0.70, 1.0, moist));
+  return LayerEvalOut(outCol, cityBiomeId, bestCore, bestSuburb);
 }
 
 @fragment
@@ -396,7 +423,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let fD = textureSampleLevel(atlasTex, atlasSampler, atlasUV + vec2<f32>(0.0, -tStep), layer, lod).r;
   let fU = textureSampleLevel(atlasTex, atlasSampler, atlasUV + vec2<f32>(0.0, tStep), layer, lod).r;
   let fissureCurv = max(0.0, (fL + fR + fD + fU) * 0.25 - clamp(raw.r, 0.0, 1.0));
-  var col = evaluateLayerColor(raw, dir, fissureCurv);
+  let atlasSlope = length(vec2<f32>(fR - fL, fU - fD));
+  let evalOut = evaluateLayerColor(raw, dir, fissureCurv, atlasSlope);
+  var col = evalOut.color;
 
   if (u.viewMode == 1u) {
     // Seam-free spherical NW hillshade on solid terrain (highlights planetary craters & ridges)
@@ -476,6 +505,22 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let dayShade = 0.09 + ndl * 1.12;
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.32);
   var lit = col * dayShade * starTint;
+  if (u.displayLayer == 0u && u.colonyColorIntensity.w > 0.01 && evalOut.cityBiomeId != CITY_BIOME_NONE) {
+    let nightMask = smoothstep(0.12, -0.22, dot(camN, L));
+    if (nightMask > 0.01) {
+      let seedLow = u32(max(0.0, u.colonyParams.y) + 0.5);
+      let seedHigh = u32(max(0.0, u.colonyParams.z) + 0.5);
+      let citySeed = seedLow | (seedHigh << 16u);
+      if (evalOut.cityBiomeId == CITY_BIOME_DOWNTOWN) {
+        let dtGlow = (0.85 + 0.70 * evalOut.cityCoreMask) * u.colonyColorIntensity.w;
+        lit = lit + u.colonyColorIntensity.rgb * dtGlow * nightMask;
+      } else {
+        let speckle = citySuburbSpeckle(normalize(globeDir), citySeed);
+        let subGlow = 0.38 * smoothstep(0.14, 0.82, evalOut.citySuburbMask) * speckle * u.colonyColorIntensity.w;
+        lit = lit + u.colonyColorIntensity.rgb * subGlow * nightMask;
+      }
+    }
+  }
   if (u.displayLayer == 0u && u.isMolten > 0.5 && u.hasLiquid > 0.5) {
     let glowMask = 1.0 - smoothstep(u.seaLevel - 0.015, u.seaLevel + 0.01, raw.r);
     lit = max(lit, col * glowMask * 1.15);

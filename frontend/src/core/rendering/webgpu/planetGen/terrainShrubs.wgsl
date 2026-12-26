@@ -37,7 +37,6 @@ struct TerrainUniforms {
   tileRelCam: vec4<f32>,
   colonyMeta: vec4<f32>,
   colonyColor: vec4<f32>,
-  citySites: array<vec4<f32>, 32>,
 };
 
 struct ShrubInstance {
@@ -65,6 +64,7 @@ const SHRUB_SCATTER_RADIUS_M: f32 = 280.0;
 @group(0) @binding(4) var<storage, read_write> shrubPlaceOut: array<ShrubInstance>;
 @group(0) @binding(5) var<storage, read_write> shrubIndirectArgs: array<atomic<u32>>;
 @group(0) @binding(6) var<storage, read> bakedNormals: array<vec4<f32>>;
+@group(0) @binding(7) var<storage, read> cityPoints: array<CityPoint>;
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_place_shrubs(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -208,14 +208,19 @@ fn cs_place_shrubs(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  // Clear wild shrubs inside the Colony City biome (flat, non-ice ground)
+  // Clear shrubs in Downtown cores; thin smoothly in Suburbs tendrils
+  var suburbShrubThin: f32 = 1.0;
   let shrubCityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
   if (shrubCityCount > 0u && u.colonyMeta.x > 0.01 && slope < 0.14 && (freezingK <= 1.0 || tempK > freezingK + 8.0)) {
     let invRShrub = 1.0 / max(u.anchorDir.w, 1000.0);
     let shrubDir = normalize(u.anchorDir.xyz + (posE * u.east.xyz + posN * u.north.xyz) * invRShrub);
     for (var ci: u32 = 0u; ci < shrubCityCount; ci = ci + 1u) {
-      if (evalSingleCitySite(shrubDir, u.citySites[ci], ci, seed).x > 0.22) {
+      let csmp = evalCityPoint(shrubDir, cityPoints[ci], ci, seed);
+      if (csmp.y > 0.30) {
         return;
+      }
+      if (csmp.z > 0.16) {
+        suburbShrubThin = min(suburbShrubThin, 1.0 - csmp.z * 0.65);
       }
     }
   }
@@ -292,7 +297,7 @@ fn cs_place_shrubs(@builtin(global_invocation_id) gid: vec3<u32>) {
     density = 0.38;
   }
 
-  let suit = baseSuit * mix(0.28, 1.35, clumpMask);
+  let suit = baseSuit * mix(0.28, 1.35, clumpMask) * suburbShrubThin;
   if (hKeep > suit * density) {
     return;
   }
