@@ -37,42 +37,20 @@ struct TreeInstance {
   scaleYawTintAlive: vec4<f32>,
 };
 
+struct ClipmapRingMeta {
+  originCellSkirt: vec4<f32>,
+  innerBounds: vec4<f32>,
+  morphMeta: vec4<u32>,
+  flags: vec4<u32>,
+};
+
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
-@group(0) @binding(1) var<storage, read> patchXZ: array<vec2<f32>>;
+@group(0) @binding(1) var<storage, read> ringMeta: array<ClipmapRingMeta>;
 @group(0) @binding(2) var<storage, read> bakedSamples: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> bakedLandforms: array<vec4<f32>>;
 @group(0) @binding(4) var<storage, read_write> treePlaceOut: array<TreeInstance>;
 @group(0) @binding(5) var<storage, read_write> treeIndirectArgs: array<atomic<u32>>;
 @group(0) @binding(6) var<storage, read> bakedNormals: array<vec4<f32>>;
-
-// Exact inverse of `createTerrainPatchMesh` elliptical disc-to-square + radial warp.
-fn metersToPatchGridUV(xzM: vec2<f32>, stride: u32) -> vec2<f32> {
-  let maxIdx = f32(stride - 1u);
-  let r = length(xzM);
-  if (r <= 1e-3) {
-    return vec2<f32>(maxIdx * 0.5, maxIdx * 0.5);
-  }
-  if (r >= 159990.0) {
-    return vec2<f32>(-10.0, -10.0);
-  }
-  var s = clamp(pow(r / 160000.0, 1.0 / 3.2), 1e-4, 1.0);
-  for (var i: i32 = 0; i < 6; i = i + 1) {
-    let sp = max(s, 1e-4);
-    let f = 640.0 * sp + 159360.0 * pow(sp, 3.2) - r;
-    let df = 640.0 + 509952.0 * pow(sp, 2.2);
-    s = clamp(sp - f / max(df, 1.0), 1e-4, 1.0);
-  }
-  let uu = xzM.x * (s / r);
-  let vv = xzM.y * (s / r);
-  let u2 = uu * uu;
-  let v2 = vv * vv;
-  let twoSq2 = 2.82842712;
-  let termA = 2.0 + u2 - v2;
-  let termB = 2.0 - u2 + v2;
-  let tx = 0.5 * (sqrt(max(0.0, termA + uu * twoSq2)) - sqrt(max(0.0, termA - uu * twoSq2)));
-  let tz = 0.5 * (sqrt(max(0.0, termB + vv * twoSq2)) - sqrt(max(0.0, termB - vv * twoSq2)));
-  return (vec2<f32>(tx, tz) * 0.5 + vec2<f32>(0.5, 0.5)) * maxIdx;
-}
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -83,9 +61,6 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
   var inst: TreeInstance;
   inst.posAndHeight = vec4<f32>(0.0);
   inst.scaleYawTintAlive = vec4<f32>(0.0);
-
-  let stride = max(4u, u32(u.extra.z + 0.5));
-  let maxGrid = f32(stride - 2u);
 
   // Pure planet-anchored dominant-axis global i32 32 m lattice (path-independent, zero wrap).
   let CELL_M: f32 = 32.0;
@@ -144,20 +119,35 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  let fuv = metersToPatchGridUV(vec2<f32>(treeEastM, treeNorthM), stride);
-  if (fuv.x < 1.0 || fuv.x > maxGrid || fuv.y < 1.0 || fuv.y > maxGrid) {
+  // O(1) lookup of finest nested clipmap ring containing (treeEastM, treeNorthM)
+  var foundRing: i32 = -1;
+  var fuv = vec2<f32>(0.0);
+  for (var L: u32 = 0u; L < 12u; L = L + 1u) {
+    let m = ringMeta[L];
+    let cs = m.originCellSkirt.z;
+    let dx = treeEastM - m.originCellSkirt.x;
+    let dz = treeNorthM - m.originCellSkirt.y;
+    let half = 31.0 * cs;
+    if (abs(dx) <= half && abs(dz) <= half) {
+      foundRing = i32(L);
+      fuv = vec2<f32>(dx / cs + 33.0, dz / cs + 33.0);
+      break;
+    }
+  }
+  if (foundRing < 0) {
     treePlaceOut[instIdx] = inst;
     return;
   }
 
-  let ix0 = clamp(u32(floor(fuv.x)), 0u, stride - 2u);
-  let iz0 = clamp(u32(floor(fuv.y)), 0u, stride - 2u);
+  let ringBase = u32(foundRing) * 4489u;
+  let ix0 = clamp(u32(floor(fuv.x)), 0u, 65u);
+  let iz0 = clamp(u32(floor(fuv.y)), 0u, 65u);
   let fx = fract(fuv.x);
   let fz = fract(fuv.y);
 
-  let i00 = iz0 * stride + ix0;
+  let i00 = ringBase + iz0 * 67u + ix0;
   let i10 = i00 + 1u;
-  let i01 = i00 + stride;
+  let i01 = i00 + 67u;
   let i11 = i01 + 1u;
 
   let s4 = mix(
@@ -314,7 +304,7 @@ fn evalTreeVertex(in: TreeVSIn, instanceIdx: u32, isLod1: bool) -> TreeVSOut {
   let inst = treeInstances[instanceIdx];
   var out: TreeVSOut;
   if (inst.scaleYawTintAlive.w < 0.5) {
-    out.pos = vec4<f32>(0.0, 0.0, -2.0, 1.0);
+    out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     out.relPos = vec3<f32>(0.0);
     out.normalLocal = vec3<f32>(0.0, 1.0, 0.0);
     out.partAO = vec2<f32>(0.0);
@@ -329,7 +319,7 @@ fn evalTreeVertex(in: TreeVSIn, instanceIdx: u32, isLod1: bool) -> TreeVSOut {
   let camDist = length(baseRel);
 
   if ((!isLod1 && camDist >= 435.0) || (isLod1 && camDist < 435.0)) {
-    out.pos = vec4<f32>(0.0, 0.0, -2.0, 1.0);
+    out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     out.relPos = baseRel;
     out.normalLocal = vec3<f32>(0.0, 1.0, 0.0);
     out.partAO = vec2<f32>(0.0);
@@ -345,7 +335,7 @@ fn evalTreeVertex(in: TreeVSIn, instanceIdx: u32, isLod1: bool) -> TreeVSOut {
   );
   let distFade = (1.0 - smoothstep(3800.0, 6200.0, camDist)) * rimFade;
   if (distFade <= 0.005) {
-    out.pos = vec4<f32>(0.0, 0.0, -2.0, 1.0);
+    out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     out.relPos = baseRel;
     out.normalLocal = vec3<f32>(0.0, 1.0, 0.0);
     out.partAO = vec2<f32>(0.0);

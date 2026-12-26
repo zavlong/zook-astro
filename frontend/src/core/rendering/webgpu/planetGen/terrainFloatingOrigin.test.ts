@@ -13,6 +13,7 @@ import {
   advanceAndRecenterTangentFrame,
   buildLookAtMatrix,
   buildPerspectiveMatrix,
+  buildReverseZInfinitePerspectiveMatrix,
   compressSurfaceRadiusM,
   computeAnchorMetricMod,
   computePlanetCameraState,
@@ -27,6 +28,7 @@ import {
   invertMat4,
   isBoxInsideFrustum,
   multiplyMat4,
+  parallelTransportTangentBasis,
   sampleCenterHeightBilinear,
   tangentFrameToLatLonDeg,
 } from './terrainFloatingOrigin';
@@ -378,5 +380,40 @@ describe('Stage 5 floating-origin tangent frame & terrain patch mesh', () => {
     expect(fp.tileRelCam[1]).toBeCloseTo(-(120 + 1.7), 4);
     expect(fp.tileRelCam[2]).toBeCloseTo(frame.camOffsetNorthM, 4);
     expect(len(fp.camPosPlanetF64)).toBeCloseTo(R + 121.7, 2);
+  });
+
+  it('builds a valid Reverse-Z infinite-far perspective matrix and parallel-transports smoothly across the pole', () => {
+    const near = 0.25;
+    const revProj = buildReverseZInfinitePerspectiveMatrix((52 * Math.PI) / 180, 16 / 9, near);
+    const view = buildLookAtMatrix([0, 0, 0], [0, 0, -1], [0, 1, 0]);
+    const vp = multiplyMat4(revProj, view);
+    const inv = invertMat4(vp);
+    const id = multiplyMat4(vp, inv);
+    for (let r = 0; r < 4; r++) {
+      for (let c = 0; c < 4; c++) {
+        expect(id[c * 4 + r]).toBeCloseTo(r === c ? 1 : 0, 4);
+      }
+    }
+
+    const projectZ = (vz: number) => {
+      const zc = vp[10] * vz + vp[14];
+      const wc = vp[11] * vz + vp[15];
+      return zc / wc;
+    };
+    expect(projectZ(-near)).toBeCloseTo(1.0, 5);
+    expect(projectZ(-100000)).toBeCloseTo(near / 100000, 7);
+    expect(projectZ(-100000)).toBeGreaterThan(0);
+
+    // 40 km tall peak at 200 km ahead stays inside Reverse-Z infinite frustum; behind camera culls
+    expect(isBoxInsideFrustum([-5000, 0, -205000], [5000, 40000, -195000], vp)).toBe(true);
+    expect(isBoxInsideFrustum([-5000, 0, 5000], [5000, 40000, 15000], vp)).toBe(false);
+
+    // Parallel-transport cleanly across the North Pole without 180° gimbal flip
+    const b0 = parallelTransportTangentBasis([0, 1, 0], [1, 0, 0], [0.002, 0.999998, 0]);
+    const b1 = parallelTransportTangentBasis(b0.up, b0.east, [-0.002, 0.999998, 0]);
+    expect(dot(b0.east, b1.east)).toBeGreaterThan(0.999);
+    expect(len(b1.north)).toBeCloseTo(1, 6);
+    expect(dot(b1.up, b1.east)).toBeCloseTo(0, 6);
+    expect(dot(b1.up, b1.north)).toBeCloseTo(0, 6);
   });
 });

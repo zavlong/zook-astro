@@ -3,12 +3,12 @@
  *
  * Lazily invoked via `window.__runStage5TerrainParityTest()` in headless Chrome.
  * Verifies:
- *   1. All Stage 5 WGSL shaders compile cleanly with zero WGSL errors.
+ *   1. All Stage 5 WGSL shaders (Reverse-Z + 12-ring Geo-Clipmap) compile with zero errors.
  *   2. `samplePlanet(anchorDir, params)` via `createTangentFrameFromLatLon(12.5, 42.0)`
  *      matches `queryPlanetPointGpu(12.5, 42.0, ...)` within `< 1e-5`.
  *   3. Two neighboring tangent-frame anchors (`frameA` and `frameB = advance(+64 m, 0)`)
- *      evaluating the exact same planet point agree in height and continuous central-difference
- *      slope via `terrainPatchCompute.wgsl`.
+ *      evaluating the exact same planet point via `terrainPatchCompute.wgsl` agree in
+ *      height and continuous central-difference slope to sub-centimeter precision.
  */
 
 import samplePlanetWgsl from './samplePlanet.wgsl?raw';
@@ -20,6 +20,12 @@ import terrainTreesWgsl from './terrainTrees.wgsl?raw';
 import terrainWaterWgsl from './terrainWater.wgsl?raw';
 import { EARTH_LIKE_PLANET_PARAMS, createPlanetParamsBuffer, packPlanetParams } from './planetParams';
 import { getSharedPlanetGpu, latLonDegToDir3D } from './sharedPlanetGpu';
+import {
+  CLIPMAP_BAKE_STRIDE,
+  CLIPMAP_BAKE_VERTS_PER_RING,
+  CLIPMAP_RING_META_BYTE_LENGTH,
+  CLIPMAP_RING_META_FLOATS,
+} from './terrainClipmap';
 import {
   advanceAndRecenterTangentFrame,
   computePlanetCellOrigin,
@@ -121,7 +127,7 @@ export async function runStage5TerrainParityTest(): Promise<Stage5TerrainParityR
     Math.abs(sAtlas[3] - sTerrain[3])
   );
 
-  // Neighboring-tile continuity check via real terrainPatchCompute.wgsl dispatch
+  // Neighboring-tile continuity check via real clipmap terrainPatchCompute.wgsl dispatch
   let tileContinuityHeightDeltaM = Infinity;
   let tileContinuitySlopeDelta = Infinity;
   if (compilationErrors.length === 0) {
@@ -149,7 +155,7 @@ export async function runStage5TerrainParityTest(): Promise<Stage5TerrainParityR
       tPos[0] * frameB.north[0] + tPos[1] * frameB.north[1] + tPos[2] * frameB.north[2],
     ];
 
-    const [pipe, normalsPipe] = await Promise.all([
+    const [pipe, normalsPipe, probePipe] = await Promise.all([
       ctx.device.createComputePipelineAsync({
         label: 'stage5ContinuityCheckPipe',
         layout: 'auto',
@@ -160,17 +166,23 @@ export async function runStage5TerrainParityTest(): Promise<Stage5TerrainParityR
         layout: 'auto',
         compute: { module: bakeMod, entryPoint: 'cs_normals' },
       }),
+      ctx.device.createComputePipelineAsync({
+        label: 'stage5GroundProbeCheckPipe',
+        layout: 'auto',
+        compute: { module: bakeMod, entryPoint: 'cs_ground_probe' },
+      }),
     ]);
+
     const bakeBuf = ctx.device.createBuffer({
-      size: 160,
+      size: 176,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
-    const xzBuf = ctx.device.createBuffer({
-      size: 8,
+    const ringMetaBuf = ctx.device.createBuffer({
+      size: CLIPMAP_RING_META_BYTE_LENGTH,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
     const samplesBuf = ctx.device.createBuffer({
-      size: 16,
+      size: CLIPMAP_BAKE_VERTS_PER_RING * 16,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
     });
     const centerBuf = ctx.device.createBuffer({
@@ -178,91 +190,125 @@ export async function runStage5TerrainParityTest(): Promise<Stage5TerrainParityR
       usage: GPUBufferUsage.STORAGE,
     });
     const landformsBuf = ctx.device.createBuffer({
-      size: 16,
+      size: CLIPMAP_BAKE_VERTS_PER_RING * 16,
       usage: GPUBufferUsage.STORAGE,
     });
     const normalsBuf = ctx.device.createBuffer({
-      size: 16,
+      size: CLIPMAP_BAKE_VERTS_PER_RING * 16,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
     });
     const tapHeightsBuf = ctx.device.createBuffer({
-      size: 16,
+      size: CLIPMAP_BAKE_VERTS_PER_RING * 16,
       usage: GPUBufferUsage.STORAGE,
     });
+    const probeOutBuf = ctx.device.createBuffer({
+      size: 16,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+    });
     const readBuf = ctx.device.createBuffer({
-      size: 32,
+      size: 48,
       usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
     });
-    const bg = ctx.device.createBindGroup({
+
+    const bakeBG = ctx.device.createBindGroup({
       layout: pipe.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: { buffer: bakeBuf } },
-        { binding: 1, resource: { buffer: xzBuf } },
+        { binding: 1, resource: { buffer: ringMetaBuf } },
         { binding: 2, resource: { buffer: samplesBuf } },
         { binding: 3, resource: { buffer: centerBuf } },
         { binding: 4, resource: { buffer: landformsBuf } },
         { binding: 6, resource: { buffer: tapHeightsBuf } },
       ],
     });
-    const normalsBg = ctx.device.createBindGroup({
+    const normalsBG = ctx.device.createBindGroup({
       layout: normalsPipe.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: { buffer: bakeBuf } },
-        { binding: 1, resource: { buffer: xzBuf } },
+        { binding: 1, resource: { buffer: ringMetaBuf } },
         { binding: 5, resource: { buffer: normalsBuf } },
         { binding: 6, resource: { buffer: tapHeightsBuf } },
       ],
     });
+    const probeBG = ctx.device.createBindGroup({
+      layout: probePipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: bakeBuf } },
+        { binding: 7, resource: { buffer: probeOutBuf } },
+      ],
+    });
 
-    const runTap = async (f: TangentFrame, xz: [number, number]): Promise<{ heightM: number; pureSlope: number }> => {
-      const staging = new ArrayBuffer(160);
+    const centerVertByteOffset = (33 * CLIPMAP_BAKE_STRIDE + 33) * 16;
+
+    const runTap = async (f: TangentFrame, xz: [number, number]): Promise<{ heightM: number; pureSlope: number; probeH: number }> => {
+      const staging = new ArrayBuffer(176);
       const bf = new Float32Array(staging);
       const bu = new Uint32Array(staging);
       const bi = new Int32Array(staging);
       const orig = computePlanetCellOrigin(f.anchorDir, R);
       bu.set(ps.u32, 0);
       bf[16] = f.anchorDir[0]; bf[17] = f.anchorDir[1]; bf[18] = f.anchorDir[2]; bf[19] = R;
-      bf[20] = f.east[0]; bf[21] = f.east[1]; bf[22] = f.east[2]; bf[23] = 1.0;
+      bf[20] = f.east[0]; bf[21] = f.east[1]; bf[22] = f.east[2]; bf[23] = CLIPMAP_BAKE_STRIDE;
       bf[24] = f.north[0]; bf[25] = f.north[1]; bf[26] = f.north[2]; bf[27] = 273.15;
       bf[28] = 1.0; bf[29] = 0.0; bf[30] = 1.0; bf[31] = 0.0;
       bi[32] = orig.cell[0]; bi[33] = orig.cell[1]; bi[34] = orig.cell[2]; bi[35] = 0;
       bf[36] = orig.frac[0]; bf[37] = orig.frac[1]; bf[38] = orig.frac[2]; bf[39] = 0;
+      bf[40] = xz[0]; bf[41] = xz[1]; bf[42] = 0; bf[43] = 0;
       ctx.device.queue.writeBuffer(bakeBuf, 0, staging);
-      ctx.device.queue.writeBuffer(xzBuf, 0, new Float32Array(xz));
+
+      // Mark only Ring 0 dirty centered on exact `xz` with cellSize = 4.0 m
+      const metaArr = new ArrayBuffer(CLIPMAP_RING_META_BYTE_LENGTH);
+      const mf = new Float32Array(metaArr);
+      const mu = new Uint32Array(metaArr);
+      mf[0] = xz[0]; mf[1] = xz[1]; mf[2] = 4.0; mf[3] = 12.0;
+      mf[4] = 1e9; mf[5] = 1e9; mf[6] = -1e9; mf[7] = -1e9;
+      mu[12] = 1;
+      for (let r = 1; r < 12; r++) mu[r * CLIPMAP_RING_META_FLOATS + 12] = 0;
+      ctx.device.queue.writeBuffer(ringMetaBuf, 0, metaArr);
 
       const enc = ctx.device.createCommandEncoder();
       const pass1 = enc.beginComputePass();
       pass1.setPipeline(pipe);
-      pass1.setBindGroup(0, bg);
-      pass1.dispatchWorkgroups(1, 1, 5);
+      pass1.setBindGroup(0, bakeBG);
+      pass1.dispatchWorkgroups(9, 9, 5);
       pass1.end();
       const pass2 = enc.beginComputePass();
       pass2.setPipeline(normalsPipe);
-      pass2.setBindGroup(0, normalsBg);
-      pass2.dispatchWorkgroups(1, 1, 1);
+      pass2.setBindGroup(0, normalsBG);
+      pass2.dispatchWorkgroups(9, 9, 1);
       pass2.end();
-      enc.copyBufferToBuffer(samplesBuf, 0, readBuf, 0, 16);
-      enc.copyBufferToBuffer(normalsBuf, 0, readBuf, 16, 16);
+      const pass3 = enc.beginComputePass();
+      pass3.setPipeline(probePipe);
+      pass3.setBindGroup(0, probeBG);
+      pass3.dispatchWorkgroups(1);
+      pass3.end();
+      enc.copyBufferToBuffer(samplesBuf, centerVertByteOffset, readBuf, 0, 16);
+      enc.copyBufferToBuffer(normalsBuf, centerVertByteOffset, readBuf, 16, 16);
+      enc.copyBufferToBuffer(probeOutBuf, 0, readBuf, 32, 16);
       ctx.device.queue.submit([enc.finish()]);
       await readBuf.mapAsync(GPUMapMode.READ);
       const out = new Float32Array(readBuf.getMappedRange().slice(0));
       readBuf.unmap();
       const curDrop = (xz[0] * xz[0] + xz[1] * xz[1]) * (0.5 / R);
-      return { heightM: out[3] + curDrop, pureSlope: out[7] };
+      return { heightM: out[3] + curDrop, pureSlope: out[7], probeH: out[11] + curDrop };
     };
 
     const resA = await runTap(frameA, xzA);
     const resB = await runTap(frameB, xzB);
-    tileContinuityHeightDeltaM = Math.abs(resA.heightM - resB.heightM);
+    tileContinuityHeightDeltaM = Math.max(
+      Math.abs(resA.heightM - resB.heightM),
+      Math.abs(resA.heightM - resA.probeH)
+    );
     tileContinuitySlopeDelta = Math.abs(resA.pureSlope - resB.pureSlope);
 
     bakeBuf.destroy();
-    xzBuf.destroy();
+    ringMetaBuf.destroy();
     samplesBuf.destroy();
     centerBuf.destroy();
     landformsBuf.destroy();
     normalsBuf.destroy();
     tapHeightsBuf.destroy();
+    probeOutBuf.destroy();
     readBuf.destroy();
   }
 

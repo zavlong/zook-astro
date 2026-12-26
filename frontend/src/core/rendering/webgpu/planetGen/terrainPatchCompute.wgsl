@@ -23,17 +23,33 @@ struct TerrainBakeUniforms {
   anchorCell: vec4<i32>,
   // 144..159 (.xyz = anchorDir * R - anchorCell in [0, 1), .w = 0.0)
   anchorFrac: vec4<f32>,
+  // 160..175 (.x = camOffsetEastM, .y = camOffsetNorthM, .z = 0.0, .w = 0.0)
+  camProbeXZ: vec4<f32>,
+};
+
+struct ClipmapRingMeta {
+  // (.x = snapEastM, .y = snapNorthM, .z = cellSizeM, .w = skirtDropM)
+  originCellSkirt: vec4<f32>,
+  // (.x = minE, .y = minN, .z = maxE, .w = maxN) of inner ring L-1
+  innerBounds: vec4<f32>,
+  // (.x = parityX, .y = parityZ, .z = isOutermost, .w = ringIndex)
+  morphMeta: vec4<u32>,
+  // (.x = dirtyFlag)
+  flags: vec4<u32>,
 };
 
 @group(0) @binding(0) var<uniform> bake: TerrainBakeUniforms;
-@group(0) @binding(1) var<storage, read> patchXZ: array<vec2<f32>>;
+@group(0) @binding(1) var<storage, read> ringMeta: array<ClipmapRingMeta>;
 @group(0) @binding(2) var<storage, read_write> bakedSamples: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read_write> centerHeights: array<f32>;
 @group(0) @binding(4) var<storage, read_write> bakedLandforms: array<vec4<f32>>;
 @group(0) @binding(5) var<storage, read_write> bakedNormals: array<vec4<f32>>;
 @group(0) @binding(6) var<storage, read_write> bakedTapHeights: array<f32>;
+@group(0) @binding(7) var<storage, read_write> groundProbeOut: array<vec4<f32>>;
 
-const NORMAL_EPS_M: f32 = 4.0;
+const CLIPMAP_BAKE_STRIDE: u32 = 67u;
+const CLIPMAP_BAKE_VERTS_PER_RING: u32 = 4489u;
+const CLIPMAP_RING_COUNT: u32 = 12u;
 
 struct PureTerrainEval {
   elevRefined: f32,
@@ -377,24 +393,31 @@ fn evalTerrainFromDetail(
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
-  let stride = u32(bake.east.w + 0.5);
-  if (gid.x >= stride || gid.y >= stride || gid.z >= 5u) {
+  let ringIdx = gid.z / 5u;
+  let tap = gid.z % 5u;
+  if (gid.x >= CLIPMAP_BAKE_STRIDE || gid.y >= CLIPMAP_BAKE_STRIDE || ringIdx >= CLIPMAP_RING_COUNT) {
     return;
   }
-  let idx = gid.y * stride + gid.x;
-  let xz = patchXZ[idx];
+  let rMeta = ringMeta[ringIdx];
+  if (rMeta.flags.x == 0u) {
+    return;
+  }
+  let cellSize = rMeta.originCellSkirt.z;
+  let eps = max(2.0, cellSize * 0.5);
+  let xz = vec2<f32>(f32(gid.x) - 33.0, f32(gid.y) - 33.0) * cellSize + rMeta.originCellSkirt.xy;
+  let idx = ringIdx * CLIPMAP_BAKE_VERTS_PER_RING + gid.y * CLIPMAP_BAKE_STRIDE + gid.x;
   let R = max(bake.anchorDir.w, 1000.0);
   let invR = 1.0 / R;
 
   var tapOffset = vec3<f32>(0.0);
-  if (gid.z == 1u) {
-    tapOffset = bake.east.xyz * NORMAL_EPS_M;
-  } else if (gid.z == 2u) {
-    tapOffset = -bake.east.xyz * NORMAL_EPS_M;
-  } else if (gid.z == 3u) {
-    tapOffset = bake.north.xyz * NORMAL_EPS_M;
-  } else if (gid.z == 4u) {
-    tapOffset = -bake.north.xyz * NORMAL_EPS_M;
+  if (tap == 1u) {
+    tapOffset = bake.east.xyz * eps;
+  } else if (tap == 2u) {
+    tapOffset = -bake.east.xyz * eps;
+  } else if (tap == 3u) {
+    tapOffset = bake.north.xyz * eps;
+  } else if (tap == 4u) {
+    tapOffset = -bake.north.xyz * eps;
   }
 
   let localOffsetM = bake.east.xyz * xz.x + bake.north.xyz * xz.y + tapOffset;
@@ -402,36 +425,42 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let det = samplePlanetDetailed(dir3D, bake.planet);
   let res = evalTerrainFromDetail(det, dir3D, localOffsetM, R);
 
-  if (gid.z == 0u) {
+  if (tap == 0u) {
     let curDrop = (xz.x * xz.x + xz.y * xz.y) * (0.5 * invR);
     let finalH = res.heightM - curDrop;
     bakedSamples[idx] = vec4<f32>(res.elevRefined, res.tempRefined, res.moistRefined, finalH);
     bakedLandforms[idx] = res.landform;
 
-    let centerIdx = stride / 2u;
     if (
-      gid.x + 5u >= centerIdx &&
-      gid.x <= centerIdx + 5u &&
-      gid.y + 5u >= centerIdx &&
-      gid.y <= centerIdx + 5u
+      ringIdx == 0u &&
+      gid.x >= 28u &&
+      gid.x <= 38u &&
+      gid.y >= 28u &&
+      gid.y <= 38u
     ) {
-      let cx = gid.x + 5u - centerIdx;
-      let cz = gid.y + 5u - centerIdx;
+      let cx = gid.x - 28u;
+      let cz = gid.y - 28u;
       centerHeights[cz * 11u + cx] = finalH;
     }
   } else {
-    bakedTapHeights[idx * 4u + (gid.z - 1u)] = res.heightM;
+    bakedTapHeights[idx * 4u + (tap - 1u)] = res.heightM;
   }
 }
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_normals(@builtin(global_invocation_id) gid: vec3<u32>) {
-  let stride = u32(bake.east.w + 0.5);
-  if (gid.x >= stride || gid.y >= stride) {
+  let ringIdx = gid.z;
+  if (gid.x >= CLIPMAP_BAKE_STRIDE || gid.y >= CLIPMAP_BAKE_STRIDE || ringIdx >= CLIPMAP_RING_COUNT) {
     return;
   }
-  let idx = gid.y * stride + gid.x;
-  let xz = patchXZ[idx];
+  let rMeta = ringMeta[ringIdx];
+  if (rMeta.flags.x == 0u) {
+    return;
+  }
+  let cellSize = rMeta.originCellSkirt.z;
+  let eps = max(2.0, cellSize * 0.5);
+  let xz = vec2<f32>(f32(gid.x) - 33.0, f32(gid.y) - 33.0) * cellSize + rMeta.originCellSkirt.xy;
+  let idx = ringIdx * CLIPMAP_BAKE_VERTS_PER_RING + gid.y * CLIPMAP_BAKE_STRIDE + gid.x;
   let invR = 1.0 / max(bake.anchorDir.w, 1000.0);
 
   let base = idx * 4u;
@@ -440,7 +469,7 @@ fn cs_normals(@builtin(global_invocation_id) gid: vec3<u32>) {
   let hNPos = bakedTapHeights[base + 2u];
   let hNNeg = bakedTapHeights[base + 3u];
 
-  let invTwoEps = 1.0 / (2.0 * NORMAL_EPS_M);
+  let invTwoEps = 1.0 / (2.0 * eps);
   let dhdxPure = (hEPos - hENeg) * invTwoEps;
   let dhdyPure = (hNPos - hNNeg) * invTwoEps;
   let nPure = normalize(vec3<f32>(-dhdxPure, 1.0, dhdyPure));
@@ -451,4 +480,18 @@ fn cs_normals(@builtin(global_invocation_id) gid: vec3<u32>) {
   let dhdyRender = dhdyPure - xz.y * invR;
   let nRender = normalize(vec3<f32>(-dhdxRender, 1.0, dhdyRender));
   bakedNormals[idx] = vec4<f32>(nRender, pureSlope);
+}
+
+// 1-thread continuous analytic ground probe for First-Person camera clamping
+@compute @workgroup_size(1)
+fn cs_ground_probe() {
+  let xz = bake.camProbeXZ.xy;
+  let R = max(bake.anchorDir.w, 1000.0);
+  let invR = 1.0 / R;
+  let localOffsetM = bake.east.xyz * xz.x + bake.north.xyz * xz.y;
+  let dir3D = normalize(bake.anchorDir.xyz + localOffsetM * invR);
+  let det = samplePlanetDetailed(dir3D, bake.planet);
+  let res = evalTerrainFromDetail(det, dir3D, localOffsetM, R);
+  let curDrop = (xz.x * xz.x + xz.y * xz.y) * (0.5 * invR);
+  groundProbeOut[0] = vec4<f32>(res.elevRefined, res.tempRefined, res.moistRefined, res.heightM - curDrop);
 }

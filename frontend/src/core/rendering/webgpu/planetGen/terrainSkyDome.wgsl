@@ -47,18 +47,18 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> SkyVSOut {
     vec2<f32>(-1.0,  3.0)
   );
   var out: SkyVSOut;
-  // Place at far plane (z = 1.0) in WebGPU [0, 1] NDC depth
-  out.pos = vec4<f32>(p[vid], 1.0, 1.0);
+  // Place at Reverse-Z infinite far plane (z = 0.0) in WebGPU [1, 0] NDC depth
+  out.pos = vec4<f32>(p[vid], 0.0, 1.0);
   out.ndc = p[vid];
   return out;
 }
 
 @fragment
 fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
-  // Unproject NDC near & far points to reconstruct camera ray direction in local frame
-  let pNear = s.invViewProj * vec4<f32>(in.ndc, 0.0, 1.0);
-  let pFar = s.invViewProj * vec4<f32>(in.ndc, 1.0, 1.0);
-  let ray = normalize((pFar.xyz / max(abs(pFar.w), 1e-6)) - (pNear.xyz / max(abs(pNear.w), 1e-6)));
+  // Singularity-free Reverse-Z infinite-far ray unprojection (z=1 near, z=0.5 mid)
+  let pNear = s.invViewProj * vec4<f32>(in.ndc, 1.0, 1.0);
+  let pMid = s.invViewProj * vec4<f32>(in.ndc, 0.5, 1.0);
+  let ray = normalize((pMid.xyz / pMid.w) - (pNear.xyz / pNear.w));
 
   let L = normalize(s.sunDir.xyz);
   let elev = ray.y;

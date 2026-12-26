@@ -51,11 +51,23 @@ struct TerrainUniforms {
   tileRelCam: vec4<f32>,
 };
 
+struct ClipmapRingMeta {
+  // (.x = snapEastM, .y = snapNorthM, .z = cellSizeM, .w = skirtDropM)
+  originCellSkirt: vec4<f32>,
+  // (.x = minE, .y = minN, .z = maxE, .w = maxN) of inner ring L-1 (inverted on Ring 0)
+  innerBounds: vec4<f32>,
+  // (.x = parityX, .y = parityZ, .z = isOutermost, .w = ringIndex)
+  morphMeta: vec4<u32>,
+  // (.x = dirtyFlag)
+  flags: vec4<u32>,
+};
+
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
-@group(0) @binding(1) var<storage, read> patchXZ: array<vec2<f32>>;
+@group(0) @binding(1) var<storage, read> ringVerts: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> bakedSamples: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> bakedLandforms: array<vec4<f32>>;
 @group(0) @binding(4) var<storage, read> bakedNormals: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read> ringMeta: array<ClipmapRingMeta>;
 
 struct VSOut {
   @builtin(position) pos: vec4<f32>,
@@ -67,20 +79,56 @@ struct VSOut {
   @location(5) landform: vec4<f32>, // (lavaGlow, fissureDepth, craterEjecta, mountainRidge)
   @location(6) groundHeightM: f32,
   @location(7) surfaceSlope: f32,
+  @location(8) patchXZ: vec2<f32>,
+  @location(9) @interpolate(flat) innerBounds: vec4<f32>,
 };
 
 @vertex
-fn vs_main(@builtin(vertex_index) vid: u32) -> VSOut {
-  let xz = patchXZ[vid];
-  let s4 = bakedSamples[vid];
-  let n4 = bakedNormals[vid];
+fn vs_main(
+  @builtin(vertex_index) vid: u32,
+  @builtin(instance_index) ringIdx: u32
+) -> VSOut {
+  let v = ringVerts[vid];
+  let rMeta = ringMeta[ringIdx];
+  let cellSize = rMeta.originCellSkirt.z;
+  let xz = vec2<f32>(v.x, v.y) * cellSize + rMeta.originCellSkirt.xy;
+  let bakeIdx = u32(v.z + 0.5);
+  let ringBase = ringIdx * 4489u;
+  let idx0 = ringBase + bakeIdx;
+  let isSkirt = v.w > 0.5;
 
-  let stride = max(2u, u32(u.extra.z + 0.5));
-  let ix = vid % stride;
-  let iz = vid / stride;
-  let isSkirt = (ix == 0u || ix == stride - 1u || iz == 0u || iz == stride - 1u);
-  let skirtDrop = select(0.0, u.extra.w, isSkirt);
+  var s4 = bakedSamples[idx0];
+  var n4 = bakedNormals[idx0];
+  var lf = bakedLandforms[idx0];
 
+  // Parity-exact vertex morphing toward coarser neighbor heights along outer ring band [0.7..1.0]
+  let edgeDist = max(abs(v.x), abs(v.y)) / 32.0;
+  let morphT = select(smoothstep(0.7, 1.0, edgeDist), 0.0, rMeta.morphMeta.z == 1u);
+  if (morphT > 0.001) {
+    let gx = u32(i32(round(v.x)) + 32);
+    let gz = u32(i32(round(v.y)) + 32);
+    let oddX = (gx + rMeta.morphMeta.x) & 1u;
+    let oddZ = (gz + rMeta.morphMeta.y) & 1u;
+    if (oddX == 1u || oddZ == 1u) {
+      var off: u32 = 1u;
+      if (oddX == 0u && oddZ == 1u) {
+        off = 67u;
+      } else if (oddX == 1u && oddZ == 1u) {
+        off = 68u;
+      }
+      let idxA = ringBase + bakeIdx - off;
+      let idxB = ringBase + bakeIdx + off;
+      let sCoarse = 0.5 * (bakedSamples[idxA] + bakedSamples[idxB]);
+      let nCoarse = 0.5 * (bakedNormals[idxA] + bakedNormals[idxB]);
+      let lfCoarse = 0.5 * (bakedLandforms[idxA] + bakedLandforms[idxB]);
+      s4 = mix(s4, sCoarse, morphT);
+      let nMix = mix(n4.xyz, nCoarse.xyz, morphT);
+      n4 = vec4<f32>(normalize(nMix), mix(n4.w, nCoarse.w, morphT));
+      lf = mix(lf, lfCoarse, morphT);
+    }
+  }
+
+  let skirtDrop = select(0.0, rMeta.originCellSkirt.w, isSkirt);
   let invR = 1.0 / max(u.anchorDir.w, 1000.0);
   let horizOffset = u.east.xyz * xz.x + u.north.xyz * xz.y;
   let dir3D = normalize(u.anchorDir.xyz + horizOffset * invR);
@@ -95,14 +143,26 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VSOut {
   out.sampleXYZ = s4.xyz;
   out.dir3D = dir3D;
   out.localOffsetM = horizOffset + u.anchorDir.xyz * s4.w;
-  out.landform = bakedLandforms[vid];
+  out.landform = lf;
   out.groundHeightM = s4.w + (xz.x * xz.x + xz.y * xz.y) * (0.5 * invR);
   out.surfaceSlope = n4.w;
+  out.patchXZ = xz;
+  out.innerBounds = rMeta.innerBounds;
   return out;
 }
 
 @fragment
 fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
+  // Hollow-ring overlap discard: cut outer ring strictly at Ring L-1's exact footprint
+  if (
+    in.patchXZ.x > in.innerBounds.x &&
+    in.patchXZ.x < in.innerBounds.z &&
+    in.patchXZ.y > in.innerBounds.y &&
+    in.patchXZ.y < in.innerBounds.w
+  ) {
+    discard;
+  }
+
   let elev = clamp(in.sampleXYZ.x, 0.0, 1.0);
   let tempK = in.sampleXYZ.y;
   let moist = clamp(in.sampleXYZ.z, 0.0, 1.0);
@@ -124,13 +184,33 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let ejecta = in.landform.z;
   let mtnRidge = clamp(in.landform.w, 0.0, 1.0);
 
-  // Solid terrain + submerged seabed (liquid surface renders on dedicated `terrainWater.wgsl` pass!)
+  let aCell = u.anchorCell.xyz;
+  let aFrac = u.anchorFrac.xyz;
+  let lp = in.localOffsetM;
+  let seed = u.planet.planetSeed;
+  let fade16 = 1.0 - smoothstep(4500.0, 18000.0, dist);
+  let fade4 = 1.0 - smoothstep(320.0, 3200.0, dist);
+  let fade1 = 1.0 - smoothstep(20.0, 420.0, dist);
+
+  let n16 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 4u), seed + 5101u) - 0.5;
+  var n4: f32 = 0.0;
+  var n1: f32 = 0.0;
+  if (fade4 > 0.005) {
+    n4 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 2u), seed + 6101u) - 0.5;
+  }
+  if (fade1 > 0.005) {
+    n1 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 0u), seed + 7103u) - 0.5;
+  }
+
+  // Smooth continuous fragment-shader shoreline (zero sawtooth grid intersections)
   let hasOceanNow = hasLiquid * step(0.001, seaLevel);
   let hasFreeze = step(1.0, freezingK) * (1.0 - isMolten);
   let seaIceMask = (1.0 - smootherstep(freezingK - 18.0, freezingK + 4.0, tempK)) * hasFreeze;
   let altNorm = clamp((elev - seaLevel) / max(0.01, 1.0 - seaLevel), 0.0, 1.0);
   let depthNorm = clamp((seaLevel - elev) / max(0.01, seaLevel), 0.0, 1.0);
-  let submergedMask = (1.0 - smootherstep(seaLevel - 0.002, seaLevel + 0.002, elev)) * hasOceanNow;
+  let microCoastM = n16 * 0.55 * fade16;
+  let waterDepth = -(in.groundHeightM + microCoastM);
+  let submergedMask = smoothstep(0.0, 2.0, waterDepth) * hasOceanNow;
 
   // Moisture- & altitude-coupled snowpack / glacier (no ruler-straight white walls)
   let snowBase = (1.0 - smootherstep(freezingK - 22.0, freezingK + 6.0, tempK)) * hasFreeze;
@@ -179,7 +259,12 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     hasOceanNow *
     (1.0 - isMolten) *
     (1.0 - landSnowMask * 0.7);
-  let wetShoreMask = (1.0 - smootherstep(0.0, 0.015, altNorm)) * hasOceanNow * (1.0 - isMolten) * (1.0 - seaIceMask);
+  let wetShoreMask =
+    smoothstep(-1.4, 0.35, waterDepth) *
+    (1.0 - smoothstep(0.35, 2.2, waterDepth)) *
+    hasOceanNow *
+    (1.0 - isMolten) *
+    (1.0 - seaIceMask);
 
   let desertCol = u.landLow.rgb * vec3<f32>(1.16, 1.06, 0.86);
   let sandTint = mix(u.landLow.rgb * 1.18, vec3<f32>(0.78, 0.73, 0.59), 0.45);
@@ -209,25 +294,6 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let fissureRockCol = landCol * (1.0 - fissure * 0.46);
     let fissureIceCol = mix(landCol, vec3<f32>(0.18, 0.54, 0.78), fissure * 0.72);
     landCol = mix(fissureRockCol, fissureIceCol, cryoFissureW);
-  }
-
-  // Exact planet-space integer-cell micro-detail (16 m, 4 m, 1 m) locked to planetary surface
-  let aCell = u.anchorCell.xyz;
-  let aFrac = u.anchorFrac.xyz;
-  let lp = in.localOffsetM;
-  let seed = u.planet.planetSeed;
-  let fade16 = 1.0 - smoothstep(4500.0, 18000.0, dist);
-  let fade4 = 1.0 - smoothstep(320.0, 3200.0, dist);
-  let fade1 = 1.0 - smoothstep(20.0, 420.0, dist);
-
-  let n16 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 4u), seed + 5101u) - 0.5;
-  var n4: f32 = 0.0;
-  var n1: f32 = 0.0;
-  if (fade4 > 0.005) {
-    n4 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 2u), seed + 6101u) - 0.5;
-  }
-  if (fade1 > 0.005) {
-    n1 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 0u), seed + 7103u) - 0.5;
   }
 
   // Exposed bedrock strata on steep slopes (pure radial groundHeightM; glacial cyan-blue on frozen cliffs)

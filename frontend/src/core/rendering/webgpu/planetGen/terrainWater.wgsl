@@ -28,9 +28,17 @@ struct TerrainUniforms {
   tileRelCam: vec4<f32>,
 };
 
+struct ClipmapRingMeta {
+  originCellSkirt: vec4<f32>,
+  innerBounds: vec4<f32>,
+  morphMeta: vec4<u32>,
+  flags: vec4<u32>,
+};
+
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
-@group(0) @binding(1) var<storage, read> patchXZ: array<vec2<f32>>;
+@group(0) @binding(1) var<storage, read> ringVerts: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> bakedSamples: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> ringMeta: array<ClipmapRingMeta>;
 
 struct WaterVSOut {
   @builtin(position) pos: vec4<f32>,
@@ -39,23 +47,55 @@ struct WaterVSOut {
   @location(2) tempK: f32,
   @location(3) localOffsetM: vec3<f32>,
   @location(4) seaY: f32,
+  @location(5) patchXZ: vec2<f32>,
+  @location(6) @interpolate(flat) innerBounds: vec4<f32>,
 };
 
 @vertex
-fn vs_water(@builtin(vertex_index) vid: u32) -> WaterVSOut {
-  let xz = patchXZ[vid];
-  let s4 = bakedSamples[vid];
+fn vs_water(
+  @builtin(vertex_index) vid: u32,
+  @builtin(instance_index) ringIdx: u32
+) -> WaterVSOut {
+  let v = ringVerts[vid];
+  let rMeta = ringMeta[ringIdx];
+  let cellSize = rMeta.originCellSkirt.z;
+  let xz = vec2<f32>(v.x, v.y) * cellSize + rMeta.originCellSkirt.xy;
+  let bakeIdx = u32(v.z + 0.5);
+  let ringBase = ringIdx * 4489u;
+  let idx0 = ringBase + bakeIdx;
+  let isSkirt = v.w > 0.5;
+
+  var s4 = bakedSamples[idx0];
+  let edgeDist = max(abs(v.x), abs(v.y)) / 32.0;
+  let morphT = select(smoothstep(0.7, 1.0, edgeDist), 0.0, rMeta.morphMeta.z == 1u);
+  if (morphT > 0.001) {
+    let gx = u32(i32(round(v.x)) + 32);
+    let gz = u32(i32(round(v.y)) + 32);
+    let oddX = (gx + rMeta.morphMeta.x) & 1u;
+    let oddZ = (gz + rMeta.morphMeta.y) & 1u;
+    if (oddX == 1u || oddZ == 1u) {
+      var off: u32 = 1u;
+      if (oddX == 0u && oddZ == 1u) {
+        off = 67u;
+      } else if (oddX == 1u && oddZ == 1u) {
+        off = 68u;
+      }
+      let sCoarse = 0.5 * (bakedSamples[ringBase + bakeIdx - off] + bakedSamples[ringBase + bakeIdx + off]);
+      s4 = mix(s4, sCoarse, morphT);
+    }
+  }
+
   let invR = 1.0 / max(u.anchorDir.w, 1000.0);
   let curDrop = (xz.x * xz.x + xz.y * xz.y) * (0.5 * invR);
   let seaY = -curDrop;
-  let waterDepthM = seaY - s4.w;
+  let waterDepthM = select(seaY - s4.w, -10.0, isSkirt);
 
   let freezingK = u.sunDir.w;
   let isMolten = u.flags.z;
   let hasFreeze = step(1.0, freezingK) * (1.0 - isMolten);
   let seaIceMask = (1.0 - smootherstep(freezingK - 9.5, freezingK - 5.5, s4.y)) * hasFreeze;
 
-  let depthDamp = clamp(waterDepthM / 6.0, 0.0, 1.0);
+  let depthDamp = clamp(max(0.0, waterDepthM) / 6.0, 0.0, 1.0);
   let maxAmp = select(0.45, 0.18, isMolten > 0.5);
   let waveAmp = depthDamp * (1.0 - seaIceMask) * maxAmp;
 
@@ -66,8 +106,11 @@ fn vs_water(@builtin(vertex_index) vid: u32) -> WaterVSOut {
   let w2 = sin(planetWavePhase(c7, vec3<f32>(-1.0, 0.0, 2.0)) + t * 1.15 + 1.3);
   let w3 = sin(planetWavePhase(c7, vec3<f32>(3.0, 1.0, -2.0)) - t * 1.95 + 2.7);
   let waveDisp = (w1 * 0.48 + w2 * 0.34 + w3 * 0.18) * waveAmp;
+  // Tiny shore-feather lift prevents hard triangle Z-clipping inside the smooth [0, 2 m] fade band
+  let shoreLift = smoothstep(2.0, -1.0, waterDepthM) * 0.06 * step(-3.0, waterDepthM);
+  let skirtSink = select(0.0, -1000.0, isSkirt);
 
-  let relPos = vec3<f32>(xz.x, seaY + waveDisp, -xz.y) + u.tileRelCam.xyz;
+  let relPos = vec3<f32>(xz.x, seaY + waveDisp + shoreLift + skirtSink, -xz.y) + u.tileRelCam.xyz;
 
   var out: WaterVSOut;
   out.pos = u.viewProj * vec4<f32>(relPos, 1.0);
@@ -76,21 +119,36 @@ fn vs_water(@builtin(vertex_index) vid: u32) -> WaterVSOut {
   out.tempK = s4.y;
   out.localOffsetM = localOffsetM;
   out.seaY = seaY;
+  out.patchXZ = xz;
+  out.innerBounds = rMeta.innerBounds;
   return out;
 }
 
 @fragment
 fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
-  if (in.waterDepthM <= 0.0) {
+  // Hollow-ring overlap discard: zero water flicker across nested clipmap rings
+  if (
+    in.patchXZ.x > in.innerBounds.x &&
+    in.patchXZ.x < in.innerBounds.z &&
+    in.patchXZ.y > in.innerBounds.y &&
+    in.patchXZ.y < in.innerBounds.w
+  ) {
     discard;
   }
 
-  let depthM = max(0.0, in.waterDepthM);
   let dist = length(in.relPos);
   let seed = u.planet.planetSeed;
   let aCell = u.anchorCell.xyz;
   let aFrac = u.anchorFrac.xyz;
   let lp = in.localOffsetM;
+  let fade16 = 1.0 - smoothstep(4500.0, 18000.0, dist);
+  let microCoastM = (noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 4u), seed + 5101u) - 0.5) * 0.55 * fade16;
+  let waterDepth = in.waterDepthM - microCoastM;
+  if (waterDepth <= 0.0) {
+    discard;
+  }
+
+  let depthM = max(0.0, waterDepth);
   let freezingK = u.sunDir.w;
   let isMolten = u.flags.z;
   let hasFreeze = step(1.0, freezingK) * (1.0 - isMolten);
@@ -186,8 +244,8 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let foamPhase = planetWavePhase(splitPlanetCell(aCell, aFrac, lp, 6u), vec3<f32>(1.0, 0.0, 1.0));
   let foamOsc = 0.65 + 0.35 * sin(depthM * 3.8 - u.cameraMeta.w * 2.1 + foamPhase);
   let foamBand =
-    (1.0 - smootherstep(0.25, 2.4, depthM)) *
-    smootherstep(0.0, 0.22, depthM) *
+    (1.0 - smoothstep(0.35, 2.0, depthM)) *
+    smoothstep(0.0, 0.35, depthM) *
     foamOsc *
     foamFade *
     (1.0 - seaIceMask);
@@ -199,7 +257,7 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let iceLit = seaIceCol * (ambient * 0.45 + starTint * max(0.0, dot(vec3<f32>(0.0, 1.0, 0.0), L)) * 1.15);
   var outCol = mix(waterLit, iceLit, smootherstep(0.05, 0.65, seaIceMask));
 
-  let shoreFeather = smootherstep(0.0, 0.45, depthM);
+  let shoreFeather = smoothstep(0.0, 2.0, depthM);
   let liquidAlpha = clamp(1.0 - trans * 0.84, 0.18, 0.985);
   let outAlpha = mix(max(liquidAlpha, fresnel * 0.78), 1.0, smootherstep(0.25, 0.80, seaIceMask)) * shoreFeather;
   let finalAlpha = max(outAlpha, foamBand * 0.58);

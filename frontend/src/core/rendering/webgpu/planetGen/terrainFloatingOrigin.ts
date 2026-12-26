@@ -129,8 +129,37 @@ export function createTangentFrameFromLatLon(latDeg: number, lonDeg: number): Ta
 }
 
 /**
+ * Parallel-transports `(prevEast, prevUp)` along the minimal geodesic rotation taking
+ * `prevUp` to `nextUp`, avoiding pole/gimbal singularities across cube-face seams.
+ */
+export function parallelTransportTangentBasis(
+  prevUp: Vec3,
+  prevEast: Vec3,
+  nextUp: Vec3
+): { east: Vec3; north: Vec3; up: Vec3 } {
+  const u0 = normalize3(prevUp);
+  const u1 = normalize3(nextUp);
+  const c = dot3(u0, u1);
+  if (c > 1 - 1e-12) {
+    return orthonormalizeTangentBasis(u1, prevEast);
+  }
+  if (c < -1 + 1e-6) {
+    return orthonormalizeTangentBasis(u1, prevEast);
+  }
+  const d = dot3(prevEast, u1) / (1 + c);
+  const east = normalize3([
+    prevEast[0] - d * (u0[0] + u1[0]),
+    prevEast[1] - d * (u0[1] + u1[1]),
+    prevEast[2] - d * (u0[2] + u1[2]),
+  ]);
+  const north = normalize3(cross3(u1, east));
+  return { east, north, up: u1 };
+}
+
+/**
  * Advances the camera horizontally in meters along local `(east, north)` and snaps
- * `anchorDir` in `f64` whenever residual offset exceeds `snapThresholdM`.
+ * `anchorDir` in `f64` whenever residual offset exceeds `snapThresholdM`, using
+ * minimal-rotation parallel transport so crossing seams never snaps or flips.
  */
 export function advanceAndRecenterTangentFrame(
   frame: TangentFrame,
@@ -157,7 +186,7 @@ export function advanceAndRecenterTangentFrame(
     frame.anchorDir[2] + (frame.east[2] * nextEast + frame.north[2] * nextNorth) * invR,
   ]);
 
-  const basis = orthonormalizeTangentBasis(movedUp, frame.east);
+  const basis = parallelTransportTangentBasis(frame.up, frame.east, movedUp);
   return {
     frame: {
       anchorDir: basis.up,
@@ -464,6 +493,8 @@ export interface PlanetCameraState {
   tileRelCam: Vec3;
   /** Unit look direction in local render frame `(+X=east, +Y=up, -Z=north)`. */
   lookDirLocal: Vec3;
+  /** Unit camera up vector in local render frame (continuous spherical up in First-Person). */
+  upLocal: Vec3;
   /** Camera height above `y = 0` datum in local tangent frame (meters). */
   camHeightM: number;
   nearM: number;
@@ -523,6 +554,7 @@ export function computePlanetCameraState(
   let camLocalN: number;
   let camLocalUp: number;
   let lookDirLocal: Vec3;
+  let upLocal: Vec3;
   let nearM: number;
   let farM: number;
   let headingRad: number;
@@ -538,7 +570,9 @@ export function computePlanetCameraState(
       -sp,
       -Math.cos(orbitYaw) * cp,
     ]);
-    nearM = Math.max(2.0, Math.min(200.0, orbitDistM * 0.015));
+    upLocal = [0, 1, 0];
+    const altApprox = Math.max(20, sp * orbitDistM);
+    nearM = Math.max(1.0, Math.min(250.0, Math.min(orbitDistM, altApprox) * 0.02));
     farM = reliefBounds.overviewFarM;
     headingRad = orbitYaw;
   } else {
@@ -551,7 +585,8 @@ export function computePlanetCameraState(
       Math.sin(fpPitch),
       -Math.cos(fpYaw) * cp,
     ]);
-    nearM = 0.5;
+    upLocal = [0, 1, 0];
+    nearM = Math.max(0.25, Math.min(25.0, Math.max(0.5, eyeHeightM) * 0.15));
     farM = reliefBounds.fpFarM;
     headingRad = fpYaw;
   }
@@ -561,6 +596,31 @@ export function computePlanetCameraState(
     tileOriginPlanetF64[1] + frame.east[1] * camLocalE + frame.north[1] * camLocalN + frame.up[1] * camLocalUp,
     tileOriginPlanetF64[2] + frame.east[2] * camLocalE + frame.north[2] * camLocalN + frame.up[2] * camLocalUp,
   ];
+
+  if (cameraMode === 'first-person') {
+    // Orient First-Person camera smoothly to continuous spherical up = normalize(camPos_f64)
+    const camUpPlanetF64 = normalize3(camPosPlanetF64);
+    const camUpLocal = normalize3([
+      dot3(camUpPlanetF64, frame.east),
+      dot3(camUpPlanetF64, frame.up),
+      -dot3(camUpPlanetF64, frame.north),
+    ]);
+    const basis = parallelTransportTangentBasis([0, 1, 0], [1, 0, 0], camUpLocal);
+    const cp = Math.cos(fpPitch);
+    const sp = Math.sin(fpPitch);
+    const sy = Math.sin(fpYaw);
+    const cy = Math.cos(fpYaw);
+    // basis.north is +Z (south) in right-handed local frame (+east, +up, -north)
+    const fwdX = basis.east[0] * sy + basis.north[0] * cy;
+    const fwdY = basis.east[1] * sy + basis.north[1] * cy;
+    const fwdZ = basis.east[2] * sy + basis.north[2] * cy;
+    lookDirLocal = normalize3([
+      fwdX * cp + basis.up[0] * sp,
+      fwdY * cp + basis.up[1] * sp,
+      fwdZ * cp + basis.up[2] * sp,
+    ]);
+    upLocal = basis.up;
+  }
 
   const deltaPlanetF64: Vec3 = [
     tileOriginPlanetF64[0] - camPosPlanetF64[0],
@@ -579,6 +639,7 @@ export function computePlanetCameraState(
     camPosPlanetF64,
     tileRelCam,
     lookDirLocal,
+    upLocal,
     camHeightM: camLocalUp,
     nearM,
     farM,
@@ -597,6 +658,28 @@ export function computeAnchorMetricMod(
 ): Vec3 {
   const modPos = (v: number): number => (((v * planetRadiusM) % periodM) + periodM) % periodM;
   return [modPos(anchorDir[0]), modPos(anchorDir[1]), modPos(anchorDir[2])];
+}
+
+/**
+ * Column-major WebGPU Reverse-Z infinite-far perspective matrix:
+ * maps `z_view = -near -> 1.0`, `z_view = -infinity -> 0.0` for uniform
+ * floating-point depth precision from eye height (0.25 m) to planetary orbit.
+ */
+export function buildReverseZInfinitePerspectiveMatrix(
+  fovYRad: number,
+  aspect: number,
+  near: number,
+  out: Float32Array = new Float32Array(16)
+): Float32Array {
+  const f = 1.0 / Math.tan(fovYRad * 0.5);
+  const safeAspect = Math.max(0.1, aspect);
+  out.fill(0);
+  out[0] = f / safeAspect;
+  out[5] = f;
+  out[10] = 0;
+  out[11] = -1;
+  out[14] = Math.max(1e-3, near);
+  return out;
 }
 
 /** Column-major WebGPU perspective matrix mapping depth strictly to `[0, 1]`. */
