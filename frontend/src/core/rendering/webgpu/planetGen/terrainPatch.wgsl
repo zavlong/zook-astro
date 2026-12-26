@@ -74,7 +74,7 @@ struct ClipmapRingMeta {
 @group(0) @binding(3) var<storage, read> bakedLandforms: array<vec4<f32>>;
 @group(0) @binding(4) var<storage, read> bakedNormals: array<vec4<f32>>;
 @group(0) @binding(5) var<storage, read> ringMeta: array<ClipmapRingMeta>;
-@group(0) @binding(6) var<storage, read> cityPoints: array<CityPoint>;
+@group(0) @binding(6) var<storage, read> settlement: SettlementBuffer;
 
 struct VSOut {
   @builtin(position) pos: vec4<f32>,
@@ -149,7 +149,7 @@ fn vs_main(
     if (u.flags.w > 0.5 && u.colonyColor.w >= 1.5) {
       var cDenV: f32 = 0.0;
       for (var ci: u32 = 0u; ci < cityCountV; ci = ci + 1u) {
-        let csmp = evalCityPoint(dir3D, cityPoints[ci], ci, u.planet.planetSeed);
+        let csmp = evalCityPoint(dir3D, settlement.cities[ci], ci, u.planet.planetSeed);
         cDenV = max(cDenV, max(csmp.y, csmp.z));
       }
       if (cDenV > 0.14) {
@@ -162,7 +162,7 @@ fn vs_main(
       if (unfrozenV) {
         var fDenV: f32 = 0.0;
         for (var ci: u32 = 0u; ci < cityCountV; ci = ci + 1u) {
-          let cp = cityPoints[ci];
+          let cp = settlement.cities[ci];
           if ((cityPointFlags(cp) & CITY_FLAG_FLOATING) != 0u) {
             let csmp = evalCityPoint(dir3D, cp, ci, u.planet.planetSeed);
             let dOut = evalCityDistricts(dir3D, cp);
@@ -385,6 +385,10 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   var bestDome: f32 = 0.0;
   var bestDomeRing: f32 = 0.0;
   var agriMask: f32 = 0.0;
+  var roadMask: f32 = 0.0;
+  var roadCenterMask: f32 = 0.0;
+  var roadTypeOut: u32 = 0u;
+  var roadDistEdge: f32 = 1.0;
   let popFactor = u.tileRelCam.w;
   let cityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
   let isCloudCityMode = u.colonyColor.w >= 1.5 && isNoSurface > 0.5;
@@ -398,9 +402,30 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     (in.surfaceSlope < 0.14);
   let dCity = normalize(in.dir3D);
   let nightW = 1.0 - smoothstep(-0.12, 0.22, normalize(u.sunDir.xyz).y);
+  let isOceanRoadT = submergedMask >= 0.02;
   if (cityCount > 0u && u.colonyMeta.x > 0.01 && isMolten < 0.5) {
+    let hdrInter = min(u32(max(0.0, settlement.roads[0].aAndWidth.x) + 0.5), MAX_ROAD_SEGMENTS - 1u);
+    let hdrTotal = min(u32(max(0.0, settlement.roads[0].aAndWidth.y) + 0.5), MAX_ROAD_SEGMENTS - 1u);
+    let minVisW = (0.35 / max(u.anchorDir.w, 1000.0)) + dist * 0.0000025;
+    for (var ri: u32 = 1u; ri <= hdrInter; ri = ri + 1u) {
+      let seg = settlement.roads[ri];
+      let a = seg.aAndWidth.xyz;
+      let b = seg.bAndType.xyz;
+      let rType = roadSegmentType(seg);
+      let effW = max(seg.aAndWidth.w, minVisW);
+      let mid = (a + b) * 0.5;
+      if (length(dCity - mid) > length(b - a) * 0.5 + effW * 1.6) { continue; }
+      if (!roadSegmentMatchesSurface(rType, isFlatLandGuard, isIceGuard, isOceanRoadT)) { continue; }
+      let dSeg = distToRoadSegment(dCity, a, b);
+      let m = 1.0 - smoothstep(effW * 0.72, effW * 1.15, dSeg);
+      if (m > roadMask) {
+        roadMask = m;
+        roadTypeOut = rType;
+        roadDistEdge = dSeg / max(effW, 1e-6);
+      }
+    }
     for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
-      let cp = cityPoints[ci];
+      let cp = settlement.cities[ci];
       let cFlags = cityPointFlags(cp);
       let cFloat = (cFlags & CITY_FLAG_FLOATING) != 0u;
       let cDomed = (cFlags & CITY_FLAG_DOMED) != 0u;
@@ -435,6 +460,32 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
           if (cDomed) { bestDome = max(bestDome, csmp.z * 0.45); }
         }
       }
+      // Local intra-urban road segments strictly inside suburbRadius
+      let rOff = cityRoadOffset(cp);
+      let rCnt = cityRoadCount(cp);
+      if (rCnt > 0u && length(dCity - cp.dirAndCore.xyz) < cp.radiiAndMeta.x * 1.45) {
+        let rEnd = min(rOff + rCnt, hdrTotal + 1u);
+        for (var lri: u32 = rOff; lri < rEnd; lri = lri + 1u) {
+          let seg = settlement.roads[lri];
+          let rType = roadSegmentType(seg);
+          let effW = max(seg.aAndWidth.w, minVisW * 0.72);
+          let a = seg.aAndWidth.xyz;
+          let b = seg.bAndType.xyz;
+          if (length(dCity - (a + b) * 0.5) > length(b - a) * 0.5 + effW * 1.6) { continue; }
+          if (!roadSegmentMatchesSurface(rType, isFlatLandGuard, isIceGuard, isOceanRoadT)) { continue; }
+          let dSeg = distToRoadSegment(dCity, a, b);
+          let m = 1.0 - smoothstep(effW * 0.70, effW * 1.12, dSeg);
+          if (m > roadMask) {
+            roadMask = m;
+            roadTypeOut = rType;
+            roadDistEdge = dSeg / max(effW, 1e-6);
+          }
+        }
+      }
+    }
+    if (roadMask > 0.02) {
+      let lineFade = 1.0 - smoothstep(140.0, 750.0, dist);
+      roadCenterMask = (1.0 - smoothstep(0.06, 0.14, roadDistEdge)) * lineFade;
     }
     bestSuburb = bestSuburb * (1.0 - bestSpClear * 0.92);
     if (bestSpaceport > 0.35) {
@@ -613,6 +664,36 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     matSpark = matOut.sparkle * (1.0 - cityGroundMask);
   }
 
+  // Blend road surface (asphalt/composite, subtle curb shoulders, centerlines, night guide glow)
+  if (roadMask > 0.02 && isNoSurface < 0.5) {
+    let techL = clamp(u.colonyStyle.y, 0.0, 1.0);
+    var roadAlb = mix(vec3<f32>(0.16, 0.17, 0.19), vec3<f32>(0.28, 0.31, 0.36), techL);
+    var lineCol = mix(vec3<f32>(0.90, 0.78, 0.38), vec3<f32>(0.48, 0.90, 1.0), techL);
+    var rGlowCol = mix(vec3<f32>(1.0, 0.78, 0.42), u.colonyColor.rgb, 0.35);
+    if (roadTypeOut == ROAD_TYPE_CAUSEWAY) {
+      roadAlb = vec3<f32>(0.28, 0.44, 0.50);
+      lineCol = vec3<f32>(0.38, 0.92, 0.96);
+      rGlowCol = vec3<f32>(0.24, 0.90, 0.96);
+    } else if (roadTypeOut == ROAD_TYPE_DOMED_CORRIDOR) {
+      roadAlb = vec3<f32>(0.44, 0.58, 0.68);
+      lineCol = vec3<f32>(0.62, 0.94, 1.0);
+      rGlowCol = vec3<f32>(0.55, 0.92, 1.0);
+    } else if (roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE) {
+      roadAlb = vec3<f32>(0.16, 0.54, 0.68);
+      lineCol = vec3<f32>(0.36, 0.94, 1.0);
+      rGlowCol = vec3<f32>(0.24, 0.90, 0.96);
+    }
+    let curbMask = smoothstep(0.66, 0.88, roadDistEdge) * (1.0 - smoothstep(0.92, 1.15, roadDistEdge));
+    roadAlb = mix(roadAlb, roadAlb * 1.38 + vec3<f32>(0.08), curbMask * 0.65);
+    roadAlb = mix(roadAlb, lineCol, roadCenterMask * 0.72);
+    let rBlend = select(roadMask * 0.94, roadMask * 0.52, roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE);
+    biomeCol = mix(biomeCol, roadAlb, rBlend);
+    matRough = mix(matRough, mix(0.68, 0.34, techL), rBlend);
+    matSpec = mix(matSpec, mix(0.18, 0.48, techL), rBlend);
+    cityNightGlow = max(cityNightGlow, rGlowCol * (roadMask * 0.32 + roadCenterMask * 0.58) * u.colonyMeta.x * max(0.18, nightW));
+    cityGroundMask = max(cityGroundMask, rBlend);
+  }
+
   // Symmetric central-difference fragment micro-normals on solid land & submerged seabed
   if (isNoSurface < 0.5 && fade16 > 0.005 && cityGroundMask < 0.85) {
     let landW = mix(0.65, 0.45, submergedMask);
@@ -693,8 +774,15 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   }
 
   // Diagnostic surface layer views matching planetAtlasSurface.wgsl (1=Biomes, 2=Topo, 3=Temp, 4=Moisture)
-  if (displayLayer == 1u && cityBiomeId != CITY_BIOME_NONE) {
-    if (cityBiomeId == CITY_BIOME_SPACEPORT) {
+  if (displayLayer == 1u && (cityBiomeId != CITY_BIOME_NONE || roadMask > 0.04)) {
+    if (roadMask > 0.04) {
+      var rBio = vec3<f32>(0.92, 0.80, 0.44);
+      if (roadTypeOut == ROAD_TYPE_CAUSEWAY) { rBio = vec3<f32>(0.28, 0.86, 0.90); }
+      else if (roadTypeOut == ROAD_TYPE_DOMED_CORRIDOR) { rBio = vec3<f32>(0.68, 0.90, 1.0); }
+      else if (roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE) { rBio = vec3<f32>(0.18, 0.68, 0.84); }
+      else if (roadTypeOut == ROAD_TYPE_STREET) { rBio = vec3<f32>(0.64, 0.68, 0.74); }
+      biomeCol = mix(biomeCol, rBio, roadMask * 0.90);
+    } else if (cityBiomeId == CITY_BIOME_SPACEPORT) {
       let spT = smoothstep(0.32, 0.72, bestSpaceport);
       biomeCol = mix(biomeCol, vec3<f32>(0.22, 0.74, 0.97), max(spT, 0.92));
       biomeCol = mix(biomeCol, vec3<f32>(0.88, 0.97, 1.0), bestSpRing * 0.75);

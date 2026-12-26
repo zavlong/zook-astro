@@ -15,6 +15,7 @@ import {
   UNIT_CUBESPHERE_HIGH,
   buildPlanetParamsForBody,
   cityPlacementModeToFloat,
+  compressSurfaceRadiusM,
   computeEffectiveAgriIntensity,
   createTSLAtlasPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
@@ -22,8 +23,8 @@ import {
   derivePlanetVisualPalette,
   queryPlanetPointsBatchGpu,
   resolveColonyCityPlacementMode,
-  resolveColonyCitySitesGpu,
   resolveColonyEconomyProfile,
+  resolveColonySettlementGpu,
 } from '../../../core/rendering/webgpu';
 import { useRendererPlanetAtlas } from './orrerySurfaceSource';
 import type { RealisticPlanetaryZone } from '../../../core/data/starSystemData';
@@ -203,26 +204,31 @@ export const PlanetNode3D: React.FC<{
     let cancelled = false;
     const pParams = buildPlanetParamsForBody(spec.planet, null, zone, stars);
     const pPal = derivePlanetVisualPalette(spec.planet, null, zone, stars);
-    resolveColonyCitySitesGpu(
+    const rM = compressSurfaceRadiusM(Math.max(1_000_000, (spec.planet.radiusEarth || 1.0) * 6_371_000));
+    resolveColonySettlementGpu(
       pParams,
       pPal,
       spec.planet,
       null,
       claimInfo.designation,
       planetStationReport?.population.total,
-      queryPlanetPointsBatchGpu
+      queryPlanetPointsBatchGpu,
+      { phenotypeId: claimInfo.empire.phenotype?.id }
     )
-      .then((sites) => {
+      .then((net) => {
         if (!cancelled) {
           atlasHandle.applyCitySites(
-            sites,
+            net.sites,
             cityPlacementModeToFloat(resolveColonyCityPlacementMode(pParams, pPal)),
             computeEffectiveAgriIntensity(
               planetStationReport?.population.total,
               claimInfo.designation,
               claimInfo.empire.phenotype?.id
             ),
-            resolveColonyEconomyProfile(claimInfo.designation, claimInfo.empire.phenotype?.id).mineDensity
+            resolveColonyEconomyProfile(claimInfo.designation, claimInfo.empire.phenotype?.id).mineDensity,
+            net.roads,
+            net.interCityCount,
+            rM
           );
         }
       })

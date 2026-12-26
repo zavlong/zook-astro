@@ -61,8 +61,13 @@ import type { PlanetVisualPalette } from './planetParamsBuilder';
 import {
   CITY_POINT_FLOATS,
   MAX_COLONY_CITIES,
+  MAX_INTER_CITY_ROADS,
+  MAX_ROAD_SEGMENTS,
+  ROAD_SEGMENT_FLOATS,
   packCityPointsStorage,
+  packRoadSegmentsStorage,
   type CityPoint,
+  type RoadSegment,
 } from './planetCityField';
 
 const CITY_POOL_SLOTS = 64;
@@ -72,6 +77,28 @@ const cityPoolData = new Float32Array(CITY_POOL_SLOTS * MAX_COLONY_CITIES * CITY
 const cityPoolAttr = new StorageBufferAttribute(cityPoolData, 4);
 const cityPoolFreeSlots: number[] = Array.from({ length: CITY_POOL_SLOTS }, (_, i) => CITY_POOL_SLOTS - 1 - i);
 const cityPoolStorageNode = storage(cityPoolAttr, 'vec4', CITY_POOL_TOTAL_VEC4S).toReadOnly();
+
+// Lazy-allocated road segment pool: slot 0 is permanently zeroed, slots 1..16 allocated on demand.
+const ROAD_POOL_SLOTS = 17;
+const ROAD_VEC4S_PER_SLOT = MAX_ROAD_SEGMENTS * 2; // 8192 vec4s = 131072 B per colony
+const ROAD_POOL_TOTAL_VEC4S = ROAD_POOL_SLOTS * ROAD_VEC4S_PER_SLOT;
+const roadPoolData = new Float32Array(ROAD_POOL_SLOTS * MAX_ROAD_SEGMENTS * ROAD_SEGMENT_FLOATS);
+const roadPoolAttr = new StorageBufferAttribute(roadPoolData, 4);
+const roadPoolFreeSlots: number[] = Array.from({ length: ROAD_POOL_SLOTS - 1 }, (_, i) => ROAD_POOL_SLOTS - 1 - i);
+const roadPoolStorageNode = storage(roadPoolAttr, 'vec4', ROAD_POOL_TOTAL_VEC4S).toReadOnly();
+
+function allocateRoadPoolSlot(): number {
+  return roadPoolFreeSlots.length > 0 ? roadPoolFreeSlots.pop()! : 0;
+}
+
+function releaseRoadPoolSlot(slot: number): void {
+  if (slot > 0 && slot < ROAD_POOL_SLOTS && !roadPoolFreeSlots.includes(slot)) {
+    const floatOff = slot * MAX_ROAD_SEGMENTS * ROAD_SEGMENT_FLOATS;
+    roadPoolData.fill(0, floatOff, floatOff + MAX_ROAD_SEGMENTS * ROAD_SEGMENT_FLOATS);
+    roadPoolAttr.needsUpdate = true;
+    roadPoolFreeSlots.push(slot);
+  }
+}
 
 function allocateCityPoolSlot(): number {
   return cityPoolFreeSlots.length > 0 ? cityPoolFreeSlots.pop()! : 0;
@@ -208,7 +235,10 @@ export interface TSLAtlasPlanetHandle {
     sites: readonly CityPoint[],
     floatingMode?: number,
     popFactor?: number,
-    mineDensity?: number
+    mineDensity?: number,
+    roads?: readonly RoadSegment[],
+    interCityCount?: number,
+    resolvedRadiusM?: number
   ) => void;
   dispose: () => void;
 }
@@ -261,6 +291,7 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
     const uCityColor = materialReference('userData.cityColor', 'color');
     const uCityCount = materialReference('userData.cityCount', 'uint');
     const uCityOffset = materialReference('userData.cityOffset', 'uint');
+    const uRoadPoolOffset = materialReference('userData.roadPoolOffset', 'uint');
     const uCityFloatingMode = materialReference('userData.cityFloatingMode', 'float');
     const uPlanetSeedF = materialReference('userData.planetSeedF', 'float');
     const uPopFactor = materialReference('userData.popFactor', 'float');
@@ -475,12 +506,51 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
       const bestDomeRing = float(0.0).toVar();
       const agriMask = float(0.0).toVar();
       const mineMask = float(0.0).toVar();
+      const roadMask = float(0.0).toVar();
+      const roadTypeF = float(0.0).toVar();
+      const tslPxFoot = max(length(dPx), length(dPy));
       If(
         uCityCount
           .greaterThan(uint(0))
           .and(uColonyIntensity.greaterThan(0.01))
           .and(uIsMolten.lessThan(0.5)),
         () => {
+          const isOceanRoadF = oceanMask.greaterThanEqual(0.04);
+          const roadHdr = roadPoolStorageNode.element(uRoadPoolOffset);
+          const interCnt = min(uint(max(float(0.0), roadHdr.x).add(0.5)), uint(MAX_INTER_CITY_ROADS));
+          const totalCnt = min(uint(max(float(0.0), roadHdr.y).add(0.5)), uint(MAX_ROAD_SEGMENTS - 1));
+          const hwMinW = clamp(tslPxFoot.mul(1.15), 0.00025, 0.0055);
+          const stMinW = clamp(tslPxFoot.mul(0.72), 0.00016, 0.0032);
+          If(uRoadPoolOffset.greaterThan(uint(0)).and(interCnt.greaterThan(uint(0))), () => {
+            Loop({ start: uint(1), end: uint(MAX_INTER_CITY_ROADS + 1), type: 'uint', condition: '<' }, ({ i }) => {
+              If(uint(i).greaterThan(interCnt), () => { Break(); });
+              const segIdx = uRoadPoolOffset.add(uint(i).mul(uint(2)));
+              const aW = roadPoolStorageNode.element(segIdx);
+              const bT = roadPoolStorageNode.element(segIdx.add(uint(1)));
+              const effW = max(aW.w, hwMinW);
+              const mid = aW.xyz.add(bT.xyz).mul(0.5);
+              const ab = bT.xyz.sub(aW.xyz);
+              const halfL = length(ab).mul(0.5);
+              const nearSeg = length(p.sub(mid)).lessThan(halfL.add(effW.mul(1.6)));
+              const rT = floor(max(float(0.0), bT.w).add(0.5));
+              const isCauseway = rT.greaterThan(2.5).and(rT.lessThan(3.5));
+              const isDomeCor = rT.greaterThan(3.5).and(rT.lessThan(4.5));
+              const isSubTube = rT.greaterThan(4.5);
+              const surfOk = isCauseway.and(isIce.not())
+                .or(isDomeCor.and(isOceanRoadF.not()))
+                .or(isSubTube.and(isIce.not()).and(isOceanRoadF))
+                .or(isCauseway.not().and(isDomeCor.not()).and(isSubTube.not()).and(isFlatLand).and(isIce.not()));
+              If(nearSeg.and(surfOk), () => {
+                const tP = clamp(dot(p.sub(aW.xyz), ab).div(max(float(1e-12), dot(ab, ab))), 0.0, 1.0);
+                const dSeg = length(p.sub(normalize(aW.xyz.add(ab.mul(tP)))));
+                const m = float(1.0).sub(smoothstep(effW.mul(0.35), effW.mul(1.15), dSeg));
+                If(m.greaterThan(roadMask), () => {
+                  roadMask.assign(m);
+                  roadTypeF.assign(rT);
+                });
+              });
+            });
+          });
           Loop({ start: uint(0), end: uint(MAX_COLONY_CITIES), type: 'uint', condition: '<' }, ({ i }) => {
             If(uint(i).greaterThanEqual(uCityCount), () => {
               Break();
@@ -534,6 +604,50 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
 
             // Downtown & Suburbs footprint
             const d = length(p.sub(dirAndCore.xyz));
+            // Local intra-urban roads inside this city's suburbRadius (pure float decode — NO bitAnd in Loop!)
+            const packedRoad = floor(max(float(0.0), radiiAndMeta.w).add(0.5));
+            const rOffF = floor(packedRoad.div(256.0));
+            const rCntF = mod(packedRoad, float(256.0));
+            If(
+              uRoadPoolOffset
+                .greaterThan(uint(0))
+                .and(rCntF.greaterThan(0.5))
+                .and(tslPxFoot.lessThan(0.008))
+                .and(d.lessThan(suburbR.mul(1.45))),
+              () => {
+                const rOffU = uint(rOffF.add(0.5));
+                const rCntU = min(uint(rCntF.add(0.5)), uint(128));
+                Loop({ start: uint(0), end: uint(128), type: 'uint', condition: '<' }, ({ i: li }) => {
+                  const localIdx = uint(li);
+                  const segRel = rOffU.add(localIdx);
+                  If(localIdx.greaterThanEqual(rCntU).or(segRel.greaterThan(totalCnt)), () => { Break(); });
+                  const segIdx = uRoadPoolOffset.add(segRel.mul(uint(2)));
+                  const aW = roadPoolStorageNode.element(segIdx);
+                  const bT = roadPoolStorageNode.element(segIdx.add(uint(1)));
+                  const effW = max(aW.w, stMinW);
+                  const ab = bT.xyz.sub(aW.xyz);
+                  const mid = aW.xyz.add(bT.xyz).mul(0.5);
+                  const nearSeg = length(p.sub(mid)).lessThan(length(ab).mul(0.5).add(effW.mul(1.5)));
+                  const rT = floor(max(float(0.0), bT.w).add(0.5));
+                  const isCauseway = rT.greaterThan(2.5).and(rT.lessThan(3.5));
+                  const isDomeCor = rT.greaterThan(3.5).and(rT.lessThan(4.5));
+                  const isSubTube = rT.greaterThan(4.5);
+                  const surfOk = isCauseway.and(isIce.not())
+                    .or(isDomeCor.and(isOceanRoadF.not()))
+                    .or(isSubTube.and(isIce.not()).and(isOceanRoadF))
+                    .or(isCauseway.not().and(isDomeCor.not()).and(isSubTube.not()).and(isFlatLand).and(isIce.not()));
+                  If(nearSeg.and(surfOk), () => {
+                    const tP = clamp(dot(p.sub(aW.xyz), ab).div(max(float(1e-12), dot(ab, ab))), 0.0, 1.0);
+                    const dSeg = length(p.sub(normalize(aW.xyz.add(ab.mul(tP)))));
+                    const m = float(1.0).sub(smoothstep(effW.mul(0.32), effW.mul(1.10), dSeg));
+                    If(m.greaterThan(roadMask), () => {
+                      roadMask.assign(m);
+                      roadTypeF.assign(rT);
+                    });
+                  });
+                });
+              }
+            );
             If(cityOk.and(suburbR.greaterThan(0.0001)).and(d.lessThan(suburbR.mul(1.90))), () => {
               const siteOff = vec3(
                 sSeed.mul(17.3).add(uPlanetSeedF.mul(0.013)),
@@ -695,6 +809,28 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
         }
       );
 
+      // Blend road albedo cleanly across Satellite & Biomes
+      If(roadMask.greaterThan(0.02).and(isSat.or(uDisplayLayer.equal(uint(1)))), () => {
+        const isCw = roadTypeF.greaterThan(2.5).and(roadTypeF.lessThan(3.5));
+        const isDc = roadTypeF.greaterThan(3.5).and(roadTypeF.lessThan(4.5));
+        const isUt = roadTypeF.greaterThan(4.5);
+        const rBioCol = mix(
+          mix(vec3(0.92, 0.80, 0.44), vec3(0.28, 0.86, 0.90), step(2.5, roadTypeF)),
+          vec3(0.68, 0.90, 1.0),
+          step(3.5, roadTypeF).mul(float(1.0).sub(step(4.5, roadTypeF)))
+        );
+        const rSatCol = mix(
+          vec3(0.76, 0.68, 0.46),
+          mix(vec3(0.34, 0.56, 0.62), vec3(0.56, 0.78, 0.90), step(3.5, roadTypeF).mul(float(1.0).sub(step(4.5, roadTypeF)))),
+          step(2.5, roadTypeF)
+        );
+        const rCol = mix(rSatCol, rBioCol, step(0.5, float(uDisplayLayer)));
+        const rBlend = roadMask.mul(mix(float(0.84), float(0.45), step(4.5, roadTypeF)));
+        If(isCw.or(isDc).or(isUt).or(uDisplayLayer.equal(uint(1))).or(isSat), () => {
+          biomeCol.assign(mix(biomeCol, rCol, rBlend));
+        });
+      });
+
       If(isSat, () => {
         // Bump normal relief on solid terrain
         If(uBumpScale.greaterThan(0.001).and(uIsNoSurface.lessThan(0.5)), () => {
@@ -743,9 +879,16 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
           emissive.addAssign(uAtmo.mul(rim).mul(uAtmoOpacity).mul(0.62).mul(dayLimb));
         });
 
-        // Nightside city lights: Spaceport cyan, OceanPort teal, Downtown warm + dome rim, Suburbs speckle
+        // Nightside city lights: Spaceport cyan, OceanPort teal, Downtown warm + dome rim, Suburbs speckle, Roads
         const nightMask = smoothstep(0.12, -0.22, geomNdl);
         If(uColonyIntensity.greaterThan(0.01).and(nightMask.greaterThan(0.01)), () => {
+          If(roadMask.greaterThan(0.04), () => {
+            const isWaterRoadG = roadTypeF.greaterThan(2.5);
+            const rGlowCol = mix(mix(vec3(1.0, 0.78, 0.42), vec3(uCityColor), 0.35), vec3(0.24, 0.90, 0.96), step(2.5, roadTypeF));
+            const rGlowGain = mix(float(0.52), float(0.30), step(4.5, roadTypeF));
+            emissive.addAssign(rGlowCol.mul(roadMask).mul(rGlowGain).mul(uColonyIntensity).mul(nightMask));
+            If(isWaterRoadG.not(), () => {});
+          });
           If(bestSpaceport.greaterThan(0.35), () => {
             const spGlow = float(0.95).add(bestSpRing.mul(0.85));
             emissive.addAssign(vec3(0.55, 0.92, 1.0).mul(spGlow).mul(uColonyIntensity).mul(nightMask));
@@ -897,10 +1040,12 @@ export function createTSLAtlasPlanetMaterial(
   ud.isMolten = pal?.isMolten ? 1.0 : 0.0;
   ud.isNoSurface = pal?.isNoSurface ? 1.0 : 0.0;
   const cityPoolSlot = allocateCityPoolSlot();
+  let roadPoolSlot = 0;
   ud.colonyIntensity = options.colonyIntensity ?? 0.0;
   ud.cityColor = new THREE.Color(options.cityColorHex || '#ffbe5c');
   ud.cityCount = 0;
   ud.cityOffset = cityPoolSlot * CITY_VEC4S_PER_SLOT;
+  ud.roadPoolOffset = 0;
   ud.cityFloatingMode = 0.0;
   ud.popFactor = 0.0;
   ud.mineDensity = 0.0;
@@ -942,7 +1087,10 @@ export function createTSLAtlasPlanetMaterial(
     sites,
     floatingMode = 0,
     popFactor = 0,
-    mineDensity = 0
+    mineDensity = 0,
+    roads,
+    interCityCount = 0,
+    resolvedRadiusM = 637_100
   ) => {
     const floatOff = cityPoolSlot * MAX_COLONY_CITIES * CITY_POINT_FLOATS;
     const count = packCityPointsStorage(sites, cityPoolData, floatOff);
@@ -951,6 +1099,25 @@ export function createTSLAtlasPlanetMaterial(
     ud.popFactor = popFactor;
     ud.mineDensity = mineDensity;
     cityPoolAttr.needsUpdate = true;
+
+    if (roads && roads.length > 0) {
+      if (roadPoolSlot === 0) roadPoolSlot = allocateRoadPoolSlot();
+      if (roadPoolSlot > 0) {
+        packRoadSegmentsStorage(
+          roads,
+          interCityCount,
+          resolvedRadiusM,
+          roadPoolData,
+          roadPoolSlot * MAX_ROAD_SEGMENTS * ROAD_SEGMENT_FLOATS
+        );
+        roadPoolAttr.needsUpdate = true;
+      }
+      ud.roadPoolOffset = roadPoolSlot * ROAD_VEC4S_PER_SLOT;
+    } else if (roadPoolSlot > 0) {
+      releaseRoadPoolSlot(roadPoolSlot);
+      roadPoolSlot = 0;
+      ud.roadPoolOffset = 0;
+    }
   };
 
   return {
@@ -973,6 +1140,7 @@ export function createTSLAtlasPlanetMaterial(
     applyCitySites,
     dispose: () => {
       releaseCityPoolSlot(cityPoolSlot);
+      if (roadPoolSlot > 0) releaseRoadPoolSlot(roadPoolSlot);
       material.dispose();
     },
   };

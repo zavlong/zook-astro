@@ -23,13 +23,82 @@ const CITY_FLAG_OCEANPORT: u32 = 8u;
 // 64 bytes (4 × vec4<f32>) per discrete city seed in a read-only storage buffer.
 struct CityPoint {
   dirAndCore: vec4<f32>,   // .xyz = unit sphere dir, .w = coreRadius (rad)
-  radiiAndMeta: vec4<f32>, // .x = suburbRadius (rad), .y = siteSeed [0..1], .z = flagsBitmask (f32 of u32), .w = 0
+  radiiAndMeta: vec4<f32>, // .x = suburbRadius (rad), .y = siteSeed [0..1], .z = flagsBitmask, .w = (roadOffset<<8)|roadCount
   spaceport: vec4<f32>,    // .xyz = spaceportPos (unit dir), .w = spaceportRadius (rad, 0 if !hasSpaceport)
   oceanPort: vec4<f32>,    // .xyz = oceanPortPos (unit dir), .w = oceanPortRadius (rad, 0 if !hasOceanPort)
 };
 
+const MAX_ROAD_SEGMENTS: u32 = 4096u;
+const ROAD_TYPE_HIGHWAY: u32 = 0u;
+const ROAD_TYPE_ARTERIAL: u32 = 1u;
+const ROAD_TYPE_STREET: u32 = 2u;
+const ROAD_TYPE_CAUSEWAY: u32 = 3u;
+const ROAD_TYPE_DOMED_CORRIDOR: u32 = 4u;
+const ROAD_TYPE_UNDERWATER_TUBE: u32 = 5u;
+
+// 32 bytes (2 × vec4<f32>) per road segment. Element 0 is the metadata header:
+//   roads[0].aAndWidth = (interCityCount, totalSegCount, resolvedRadiusM, 0)
+struct RoadSegment {
+  aAndWidth: vec4<f32>, // .xyz = unit dir a, .w = halfWidthRad
+  bAndType: vec4<f32>,  // .xyz = unit dir b, .w = f32(roadType)
+};
+
+// Combined read-only storage buffer keeping every compute stage <= 8 storage buffers.
+struct SettlementBuffer {
+  cities: array<CityPoint, 64>,
+  roads: array<RoadSegment, 4096>,
+};
+
 fn cityPointFlags(cp: CityPoint) -> u32 {
   return u32(max(0.0, cp.radiiAndMeta.z) + 0.5);
+}
+
+fn cityRoadOffset(cp: CityPoint) -> u32 {
+  return u32(max(0.0, cp.radiiAndMeta.w) + 0.5) >> 8u;
+}
+
+fn cityRoadCount(cp: CityPoint) -> u32 {
+  return u32(max(0.0, cp.radiiAndMeta.w) + 0.5) & 255u;
+}
+
+fn roadSegmentType(seg: RoadSegment) -> u32 {
+  return u32(max(0.0, seg.bAndType.w) + 0.5);
+}
+
+// Fast exact unit-sphere chord distance to great-circle segment (a, b) — zero acos precision loss.
+fn distToRoadSegment(dNorm: vec3<f32>, a: vec3<f32>, b: vec3<f32>) -> f32 {
+  let ab = b - a;
+  let ab2 = dot(ab, ab);
+  if (ab2 < 1e-12) {
+    return length(dNorm - a);
+  }
+  let t = clamp(dot(dNorm - a, ab) / ab2, 0.0, 1.0);
+  let proj = a + ab * t;
+  return length(dNorm - normalize(proj));
+}
+
+fn roadSegmentMatchesSurface(rType: u32, isFlatLand: bool, isIce: bool, isOcean: bool) -> bool {
+  if (rType == ROAD_TYPE_CAUSEWAY) {
+    return !isIce;
+  }
+  if (rType == ROAD_TYPE_DOMED_CORRIDOR) {
+    return !isOcean;
+  }
+  if (rType == ROAD_TYPE_UNDERWATER_TUBE) {
+    return !isIce && isOcean;
+  }
+  // Standard highway / arterial / street strictly clip at ocean, cliffs, and ice.
+  return isFlatLand && !isIce;
+}
+
+fn cityFloorDivI32(a: i32, b: i32) -> i32 {
+  let q = a / b;
+  let r = a % b;
+  return select(q, q - 1, (r != 0) && ((r < 0) != (b < 0)));
+}
+
+fn cityPosModI32(a: i32, m: i32) -> i32 {
+  return ((a % m) + m) % m;
 }
 
 fn cityHashU32(x: u32) -> u32 {

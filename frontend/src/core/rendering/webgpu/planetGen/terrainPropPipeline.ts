@@ -153,6 +153,7 @@ export interface CanvasPropState {
   cityInstancesBuf: GPUBuffer;
   cityIndirectBuf: GPUBuffer;
   cityIndirectResetU32: Uint32Array;
+  cityFootprintGridBuf: GPUBuffer;
 
   treePlaceBG: GPUBindGroup;
   treeLod0BGs: GPUBindGroup[];
@@ -698,6 +699,12 @@ export function createCanvasPropState(
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST,
   });
 
+  const cityFootprintGridBuf = device.createBuffer({
+    label: 'terrainCityFootprintGridBuf',
+    size: 128 * 128 * 16,
+    usage: GPUBufferUsage.STORAGE,
+  });
+
   const treePlaceBG = device.createBindGroup({
     layout: res.treePlacePipeline.getBindGroupLayout(0),
     entries: [
@@ -709,6 +716,7 @@ export function createCanvasPropState(
       { binding: 5, resource: { buffer: treeIndirectBuf } },
       { binding: 6, resource: { buffer: bakedNormalsBuf } },
       { binding: 7, resource: { buffer: cityPointsBuf } },
+      { binding: 8, resource: { buffer: cityFootprintGridBuf } },
     ],
   });
 
@@ -762,6 +770,7 @@ export function createCanvasPropState(
       { binding: 5, resource: { buffer: rockInstancesBuf } },
       { binding: 6, resource: { buffer: rockIndirectBuf } },
       { binding: 11, resource: { buffer: cityPointsBuf } },
+      { binding: 12, resource: { buffer: cityFootprintGridBuf } },
     ],
   });
   const rockLod0BGs: GPUBindGroup[] = [];
@@ -868,6 +877,7 @@ export function createCanvasPropState(
       { binding: 5, resource: { buffer: shrubIndirectBuf } },
       { binding: 6, resource: { buffer: bakedNormalsBuf } },
       { binding: 7, resource: { buffer: cityPointsBuf } },
+      { binding: 8, resource: { buffer: cityFootprintGridBuf } },
     ],
   });
   const shrubLod0BGs: GPUBindGroup[] = [];
@@ -909,6 +919,7 @@ export function createCanvasPropState(
       { binding: 5, resource: { buffer: cityInstancesBuf } },
       { binding: 6, resource: { buffer: cityIndirectBuf } },
       { binding: 8, resource: { buffer: cityPointsBuf } },
+      { binding: 12, resource: { buffer: cityFootprintGridBuf } },
     ],
   });
   const cityLod0BGs: GPUBindGroup[] = [];
@@ -980,6 +991,7 @@ export function createCanvasPropState(
     cityInstancesBuf,
     cityIndirectBuf,
     cityIndirectResetU32,
+    cityFootprintGridBuf,
     treePlaceBG,
     treeLod0BGs,
     treeLod1BGs,
@@ -1023,6 +1035,22 @@ export function dispatchPropPlacement(
     rocksDirty: boolean;
   }
 ): void {
+  // Dispatch city/rural placement FIRST so cityFootprintGrid is exact before trees, shrubs & rocks read it
+  if (opts.drawCities && (opts.treesDirty || opts.rocksDirty)) {
+    device.queue.writeBuffer(state.cityIndirectBuf, 0, state.cityIndirectResetU32.buffer);
+    const pass = enc.beginComputePass();
+    pass.setPipeline(res.cityPlacePipeline);
+    pass.setBindGroup(0, state.cityPlaceBG);
+    pass.dispatchWorkgroups(16, 16, 1);
+    pass.end();
+
+    device.queue.writeBuffer(state.domeIndirectBuf, 0, state.domeIndirectResetU32.buffer);
+    const dPass = enc.beginComputePass();
+    dPass.setPipeline(res.domePlacePipeline);
+    dPass.setBindGroup(0, state.domePlaceBG);
+    dPass.dispatchWorkgroups(1, 1, 1);
+    dPass.end();
+  }
   if (opts.drawTrees && opts.treesDirty) {
     device.queue.writeBuffer(state.treeIndirectBuf, 0, state.treeIndirectResetU32.buffer);
     const pass = enc.beginComputePass();
@@ -1062,21 +1090,6 @@ export function dispatchPropPlacement(
     pass.setBindGroup(0, state.shrubPlaceBG);
     pass.dispatchWorkgroups(20, 20, 1);
     pass.end();
-  }
-  if (opts.drawCities && opts.treesDirty) {
-    device.queue.writeBuffer(state.cityIndirectBuf, 0, state.cityIndirectResetU32.buffer);
-    const pass = enc.beginComputePass();
-    pass.setPipeline(res.cityPlacePipeline);
-    pass.setBindGroup(0, state.cityPlaceBG);
-    pass.dispatchWorkgroups(16, 16, 1);
-    pass.end();
-
-    device.queue.writeBuffer(state.domeIndirectBuf, 0, state.domeIndirectResetU32.buffer);
-    const dPass = enc.beginComputePass();
-    dPass.setPipeline(res.domePlacePipeline);
-    dPass.setBindGroup(0, state.domePlaceBG);
-    dPass.dispatchWorkgroups(1, 1, 1);
-    dPass.end();
   }
 }
 
@@ -1231,6 +1244,7 @@ export function destroyCanvasPropState(state: CanvasPropState): void {
   state.shrubIndirectBuf.destroy();
   state.cityInstancesBuf.destroy();
   state.cityIndirectBuf.destroy();
+  state.cityFootprintGridBuf.destroy();
   state.domeInstancesBuf.destroy();
   state.domeIndirectBuf.destroy();
 }

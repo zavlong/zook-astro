@@ -38,9 +38,14 @@ import {
   generateRandomCityCandidateDirs,
   resolveColonyCityPlacementMode,
   resolveColonyEconomyProfile,
+  resolveArchStyleId,
   sampleColonyCitySitesCpu,
   type CityPoint,
 } from './planetCityField';
+import {
+  buildPlanetRoadNetworkGpu,
+  type ColonyRoadNetwork,
+} from './planetCityRoads';
 import {
   assignCityDistrictsGpu,
   buildTangentBasis,
@@ -397,6 +402,66 @@ export async function resolveColonyCitySitesGpu(
   }
   resolvedCityCache.set(key, sites);
   return sites;
+}
+
+const resolvedSettlementCache = new Map<string, ColonyRoadNetwork>();
+
+export async function resolveColonySettlementGpu(
+  params: PlanetParams,
+  palette: PlanetVisualPalette,
+  planet: RealisticPlanetBody,
+  moon: RealisticMoon | null | undefined,
+  colonyDesignation: ColonyDesignation | undefined,
+  colonyPopulation: number | undefined,
+  batchQueryFn: BatchQueryPointsFn,
+  opts?: {
+    phenotypeId?: AlienPhenotypeId;
+    isHivemind?: boolean;
+    empireSeed?: number;
+  }
+): Promise<ColonyRoadNetwork> {
+  const mode = resolveColonyCityPlacementMode(params, palette);
+  if (!colonyDesignation || mode === 'none') {
+    return { sites: [], roads: [], interCityCount: 0 };
+  }
+  const archStyleId = resolveArchStyleId(
+    opts?.phenotypeId,
+    Boolean(opts?.isHivemind),
+    opts?.empireSeed ?? params.planetSeed
+  );
+  const targetCount = computeTargetCityCount(colonyPopulation, colonyDesignation, params.planetSeed);
+  const rawRadiusM = moon
+    ? Math.max(150_000, (moon.radiusKm || 1737) * 1000)
+    : Math.max(1_000_000, (planet.radiusEarth || 1.0) * 6_371_000);
+  const resolvedRadiusM = compressSurfaceRadiusM(rawRadiusM);
+  const pressureBar = (moon ? moon.pressureBar : planet.pressureBar) ?? 1.0;
+  const key = `${params.planetSeed}|${mode}|${colonyDesignation}|${targetCount}|${colonyPopulation ?? 0}|${archStyleId}|${Math.round(pressureBar * 100)}|${Math.round(resolvedRadiusM)}`;
+  const cached = resolvedSettlementCache.get(key);
+  if (cached) return cached;
+
+  const baseSites = await resolveColonyCitySitesGpu(
+    params,
+    palette,
+    planet,
+    moon,
+    colonyDesignation,
+    colonyPopulation,
+    batchQueryFn
+  );
+  const net = await buildPlanetRoadNetworkGpu(
+    baseSites,
+    params,
+    palette,
+    resolvedRadiusM,
+    archStyleId,
+    batchQueryFn
+  );
+  if (resolvedSettlementCache.size >= MAX_CITY_CACHE_ENTRIES) {
+    const firstKey = resolvedSettlementCache.keys().next().value;
+    if (firstKey !== undefined) resolvedSettlementCache.delete(firstKey);
+  }
+  resolvedSettlementCache.set(key, net);
+  return net;
 }
 
 /**

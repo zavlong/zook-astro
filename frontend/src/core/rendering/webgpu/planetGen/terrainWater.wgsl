@@ -42,7 +42,7 @@ struct ClipmapRingMeta {
 @group(0) @binding(1) var<storage, read> ringVerts: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> bakedSamples: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> ringMeta: array<ClipmapRingMeta>;
-@group(0) @binding(4) var<storage, read> cityPoints: array<CityPoint>;
+@group(0) @binding(4) var<storage, read> settlement: SettlementBuffer;
 
 struct WaterVSOut {
   @builtin(position) pos: vec4<f32>,
@@ -56,6 +56,7 @@ struct WaterVSOut {
   @location(7) skirtFlag: f32,
   @location(8) cityMasks: vec4<f32>, // (core, suburb, spaceport, oceanPort)
   @location(9) districtRings: vec2<f32>, // (spRing, domeRing)
+  @location(10) dir3D: vec3<f32>,
 };
 
 @vertex
@@ -106,6 +107,7 @@ fn vs_water(
   let maxAmp = select(0.45, 0.18, isMolten > 0.5);
 
   let localOffsetM = u.east.xyz * xz.x + u.north.xyz * xz.y;
+  let dir3DW = normalize(u.anchorDir.xyz + localOffsetM * invR);
   var bestCoreW: f32 = 0.0;
   var bestSubW: f32 = 0.0;
   var bestSpW: f32 = 0.0;
@@ -115,9 +117,8 @@ fn vs_water(
   var bestDomeRingW: f32 = 0.0;
   let cityCountW = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
   if (cityCountW > 0u && u.colonyMeta.x > 0.01 && seaIceMask < 0.08 && isMolten < 0.5) {
-    let dir3DW = normalize(u.anchorDir.xyz + localOffsetM * invR);
     for (var ci: u32 = 0u; ci < cityCountW; ci = ci + 1u) {
-      let cp = cityPoints[ci];
+      let cp = settlement.cities[ci];
       let cFlags = cityPointFlags(cp);
       let cFloat = (cFlags & CITY_FLAG_FLOATING) != 0u;
       let cDomed = (cFlags & CITY_FLAG_DOMED) != 0u;
@@ -167,6 +168,7 @@ fn vs_water(
   out.skirtFlag = select(0.0, 1.0, isSkirt);
   out.cityMasks = vec4<f32>(bestCoreW, bestSubW, bestSpW, bestOpW);
   out.districtRings = vec2<f32>(bestSpRingW, bestDomeRingW);
+  out.dir3D = dir3DW;
   return out;
 }
 
@@ -271,6 +273,58 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
     dLit = mix(dLit, atmoFogColor, fogBlend);
     dLit = mix(dLit, horizonFallback, edgeFade);
     return vec4<f32>(dLit, 1.0);
+  }
+
+  // Aquatic / floating causeway decks & faint underwater transit tubes across unfrozen ocean
+  let wCityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
+  if (wCityCount > 0u && u.colonyMeta.x > 0.01 && seaIceMask < 0.08 && isMolten < 0.5) {
+    let dW = normalize(in.dir3D);
+    let hdrInter = min(u32(max(0.0, settlement.roads[0].aAndWidth.x) + 0.5), MAX_ROAD_SEGMENTS - 1u);
+    let hdrTotal = min(u32(max(0.0, settlement.roads[0].aAndWidth.y) + 0.5), MAX_ROAD_SEGMENTS - 1u);
+    let minVisW = (0.35 / max(u.anchorDir.w, 1000.0)) + dist * 0.0000025;
+    var wRoadM: f32 = 0.0;
+    var wRoadT: u32 = 0u;
+    for (var ri: u32 = 1u; ri <= hdrInter; ri = ri + 1u) {
+      let seg = settlement.roads[ri];
+      let rt = roadSegmentType(seg);
+      if (rt != ROAD_TYPE_CAUSEWAY && rt != ROAD_TYPE_UNDERWATER_TUBE) { continue; }
+      let effW = max(seg.aAndWidth.w, minVisW);
+      let a = seg.aAndWidth.xyz;
+      let b = seg.bAndType.xyz;
+      if (length(dW - (a + b) * 0.5) > length(b - a) * 0.5 + effW * 1.6) { continue; }
+      let m = 1.0 - smoothstep(effW * 0.72, effW * 1.15, distToRoadSegment(dW, a, b));
+      if (m > wRoadM) { wRoadM = m; wRoadT = rt; }
+    }
+    for (var ci: u32 = 0u; ci < wCityCount; ci = ci + 1u) {
+      let cp = settlement.cities[ci];
+      let rOff = cityRoadOffset(cp);
+      let rCnt = cityRoadCount(cp);
+      if (rCnt > 0u && length(dW - cp.dirAndCore.xyz) < cp.radiiAndMeta.x * 1.45) {
+        let rEnd = min(rOff + rCnt, hdrTotal + 1u);
+        for (var lri: u32 = rOff; lri < rEnd; lri = lri + 1u) {
+          let seg = settlement.roads[lri];
+          let rt = roadSegmentType(seg);
+          if (rt != ROAD_TYPE_CAUSEWAY && rt != ROAD_TYPE_UNDERWATER_TUBE) { continue; }
+          let effW = max(seg.aAndWidth.w, minVisW * 0.75);
+          let a = seg.aAndWidth.xyz;
+          let b = seg.bAndType.xyz;
+          if (length(dW - (a + b) * 0.5) > length(b - a) * 0.5 + effW * 1.6) { continue; }
+          let m = 1.0 - smoothstep(effW * 0.70, effW * 1.12, distToRoadSegment(dW, a, b));
+          if (m > wRoadM) { wRoadM = m; wRoadT = rt; }
+        }
+      }
+    }
+    if (wRoadM > 0.04) {
+      let nightW = 1.0 - smoothstep(-0.12, 0.22, L.y);
+      let isTube = wRoadT == ROAD_TYPE_UNDERWATER_TUBE;
+      var rc = select(vec3<f32>(0.32, 0.52, 0.58), vec3<f32>(0.18, 0.62, 0.76), isTube);
+      let rg = vec3<f32>(0.24, 0.90, 0.96) * select(0.55, 0.35, isTube) * max(0.22, nightW) * u.colonyMeta.x;
+      var rLit = rc * (skyReflectCol * 0.36 + starTint * max(0.0, L.y) * 1.15) + rg;
+      rLit = rLit / (vec3<f32>(0.88) + rLit * 0.32);
+      rLit = mix(rLit, atmoFogColor, fogBlend);
+      rLit = mix(rLit, horizonFallback, edgeFade);
+      return vec4<f32>(rLit, select(clamp(wRoadM, 0.0, 1.0), clamp(wRoadM * 0.42, 0.0, 0.55), isTube));
+    }
   }
 
   // Molten silicate magma seas: dark viscous crust plates + glowing convection cracks

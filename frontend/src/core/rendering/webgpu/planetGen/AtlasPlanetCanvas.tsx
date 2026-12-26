@@ -16,15 +16,18 @@ import terrainCityFieldWgsl from './terrainCityField.wgsl?raw';
 import type { AlienPhenotypeId, ColonyDesignation } from '../../../data/empireData';
 import { getColonyCityLightConfig } from '../../../../components/stargen/rendering/cityLightsTextureGen';
 import {
-  CITY_POINTS_BYTE_LENGTH,
-  MAX_COLONY_CITIES,
   CITY_POINT_FLOATS,
+  MAX_COLONY_CITIES,
+  SETTLEMENT_BUFFER_BYTE_LENGTH,
+  SETTLEMENT_BUFFER_FLOATS,
   cityPlacementModeToFloat,
   computeEffectiveAgriIntensity,
   packCityPointsStorage,
+  packRoadSegmentsStorage,
   resolveColonyCityPlacementMode,
   resolveColonyEconomyProfile,
   type CityPoint,
+  type RoadSegment,
 } from './planetCityField';
 import type { PlanetParams } from './planetParams';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
@@ -52,6 +55,9 @@ export interface AtlasPlanetCanvasProps {
   colonyPhenotypeId?: AlienPhenotypeId;
   empireColor?: string;
   citySites?: readonly CityPoint[];
+  roadSegments?: readonly RoadSegment[];
+  interCityRoadCount?: number;
+  planetRadiusM?: number;
   className?: string;
   onClick?: React.MouseEventHandler<HTMLCanvasElement>;
   onDoubleClick?: React.MouseEventHandler<HTMLCanvasElement>;
@@ -64,8 +70,8 @@ interface SharedPipelineEntry {
   pipeline: GPURenderPipeline;
   bindGroup: GPUBindGroup;
   uniformBuf: GPUBuffer;
-  cityPointsBuf: GPUBuffer;
-  cityPointsStaging: Float32Array;
+  settlementBuf: GPUBuffer;
+  settlementStaging: Float32Array;
   // Weak-free single staging buffer updated strictly right before draw
   staging: ArrayBuffer;
   f32: Float32Array;
@@ -139,6 +145,9 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       colonyPhenotypeId,
       empireColor,
       citySites,
+      roadSegments,
+      interCityRoadCount = 0,
+      planetRadiusM = 637_100,
       className,
       onClick,
       onDoubleClick,
@@ -275,13 +284,26 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
         f32[68] = cityPlacementModeToFloat(resolveColonyCityPlacementMode(params, palette));
         f32[69] = params.planetSeed & 0xffff;
         f32[70] = (params.planetSeed >>> 16) & 0xffff;
-        f32[71] = packCityPointsStorage(citySites, entry.cityPointsStaging, 0);
+        f32[71] = packCityPointsStorage(citySites, entry.settlementStaging, 0);
+        packRoadSegmentsStorage(
+          roadSegments,
+          interCityRoadCount,
+          planetRadiusM,
+          entry.settlementStaging,
+          MAX_COLONY_CITIES * CITY_POINT_FLOATS
+        );
       } else {
         f32.fill(0, 64, 72);
-        entry.cityPointsStaging.fill(0);
+        entry.settlementStaging.fill(0);
       }
 
-      ctx.device.queue.writeBuffer(entry.cityPointsBuf, 0, entry.cityPointsStaging.buffer, entry.cityPointsStaging.byteOffset, entry.cityPointsStaging.byteLength);
+      ctx.device.queue.writeBuffer(
+        entry.settlementBuf,
+        0,
+        entry.settlementStaging.buffer,
+        entry.settlementStaging.byteOffset,
+        entry.settlementStaging.byteLength
+      );
       ctx.device.queue.writeBuffer(entry.uniformBuf, 0, entry.staging);
 
       const enc = ctx.device.createCommandEncoder();
@@ -325,9 +347,9 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
           size: 288,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
-        const cityPointsBuf = ctx.device.createBuffer({
-          label: 'atlasCityPointsBuf',
-          size: CITY_POINTS_BYTE_LENGTH,
+        const settlementBuf = ctx.device.createBuffer({
+          label: 'atlasSettlementBuf',
+          size: SETTLEMENT_BUFFER_BYTE_LENGTH,
           usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
         });
         const bindGroup = ctx.device.createBindGroup({
@@ -336,11 +358,11 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
             { binding: 0, resource: { buffer: uniformBuf } },
             { binding: 1, resource: ctx.atlas.sampleView },
             { binding: 2, resource: ctx.atlas.linearSampler },
-            { binding: 3, resource: { buffer: cityPointsBuf } },
+            { binding: 3, resource: { buffer: settlementBuf } },
           ],
         });
         const staging = new ArrayBuffer(288);
-        const cityPointsStaging = new Float32Array(MAX_COLONY_CITIES * CITY_POINT_FLOATS);
+        const settlementStaging = new Float32Array(SETTLEMENT_BUFFER_FLOATS);
 
         gpuRef.current = {
           ctx,
@@ -349,8 +371,8 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
             pipeline,
             bindGroup,
             uniformBuf,
-            cityPointsBuf,
-            cityPointsStaging,
+            settlementBuf,
+            settlementStaging,
             staging,
             f32: new Float32Array(staging),
             u32: new Uint32Array(staging),
@@ -366,7 +388,7 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
         const state = gpuRef.current;
         gpuRef.current = null;
         state?.entry.uniformBuf.destroy();
-        state?.entry.cityPointsBuf.destroy();
+        state?.entry.settlementBuf.destroy();
       };
     }, []);
 
@@ -392,6 +414,9 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       colonyPhenotypeId,
       empireColor,
       citySites,
+      roadSegments,
+      interCityRoadCount,
+      planetRadiusM,
     ]);
 
     // Reset globe zoom when switching between map & globe modes

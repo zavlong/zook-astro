@@ -74,20 +74,43 @@ const CITY_SCATTER_RADIUS_M: f32 = 1260.0;
 @group(0) @binding(5) var<storage, read_write> cityPlaceOut: array<CityInstance>;
 @group(0) @binding(6) var<storage, read_write> cityIndirectArgs: array<atomic<u32>>;
 @group(0) @binding(7) var<storage, read> cityInstances: array<CityInstance>;
-@group(0) @binding(8) var<storage, read> cityPoints: array<CityPoint>;
+@group(0) @binding(8) var<storage, read> settlement: SettlementBuffer;
 
 @group(0) @binding(9) var<storage, read_write> domePlaceOut: array<DomeInstance>;
 @group(0) @binding(10) var<storage, read_write> domeIndirectArgs: array<atomic<u32>>;
 @group(0) @binding(11) var<storage, read> domeInstances: array<DomeInstance>;
+@group(0) @binding(12) var<storage, read_write> cityFootprintGrid: array<vec4<f32>>;
 
-fn floorDivI32(a: i32, b: i32) -> i32 {
-  let q = a / b;
-  let r = a % b;
-  return select(q, q - 1, (r != 0) && ((r < 0) != (b < 0)));
-}
+var<private> g_cityGridIdx: u32 = 0u;
 
-fn posModI32(a: i32, m: i32) -> i32 {
-  return ((a % m) + m) % m;
+fn isNearActiveRoad(dir3D: vec3<f32>, padRad: f32, cityCount: u32) -> bool {
+  let hdrInter = min(u32(max(0.0, settlement.roads[0].aAndWidth.x) + 0.5), MAX_ROAD_SEGMENTS - 1u);
+  let hdrTotal = min(u32(max(0.0, settlement.roads[0].aAndWidth.y) + 0.5), MAX_ROAD_SEGMENTS - 1u);
+  for (var ri: u32 = 1u; ri <= hdrInter; ri = ri + 1u) {
+    let seg = settlement.roads[ri];
+    let a = seg.aAndWidth.xyz;
+    let b = seg.bAndType.xyz;
+    let clearance = seg.aAndWidth.w + padRad;
+    if (length(dir3D - (a + b) * 0.5) > length(b - a) * 0.5 + clearance) { continue; }
+    if (distToRoadSegment(dir3D, a, b) < clearance) { return true; }
+  }
+  for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
+    let cp = settlement.cities[ci];
+    let rOff = cityRoadOffset(cp);
+    let rCnt = cityRoadCount(cp);
+    if (rCnt > 0u && length(dir3D - cp.dirAndCore.xyz) < cp.radiiAndMeta.x * 1.45) {
+      let rEnd = min(rOff + rCnt, hdrTotal + 1u);
+      for (var lri: u32 = rOff; lri < rEnd; lri = lri + 1u) {
+        let seg = settlement.roads[lri];
+        let a = seg.aAndWidth.xyz;
+        let b = seg.bAndType.xyz;
+        let clearance = seg.aAndWidth.w + padRad;
+        if (length(dir3D - (a + b) * 0.5) > length(b - a) * 0.5 + clearance) { continue; }
+        if (distToRoadSegment(dir3D, a, b) < clearance) { return true; }
+      }
+    }
+  }
+  return false;
 }
 
 fn findClipmapRing(posE: f32, posN: f32) -> vec3<f32> {
@@ -114,15 +137,25 @@ fn emitCityInst(variantId: u32, posE: f32, baseY: f32, posN: f32, bldgH: f32, fo
   inst.posAndHeight = vec4<f32>(posE, baseY, posN, bldgH);
   inst.scaleYawSeedVar = vec4<f32>(footM, yaw, seedJ, f32(variantId) + 1.0);
   cityPlaceOut[variantId * CITY_MAX_PER_VAR + slot] = inst;
+  // Record building/rural-prop occupancy for exact tree/shrub/rock clearance (skip giant skirts)
+  if (variantId != 23u) {
+    let prev = cityFootprintGrid[g_cityGridIdx];
+    let radM = footM * 0.65 + 4.0;
+    cityFootprintGrid[g_cityGridIdx] = vec4<f32>(posE, posN, max(prev.z, radM), 1.0);
+  }
 }
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x >= 128u || gid.y >= 128u) {
+    return;
+  }
+  g_cityGridIdx = gid.y * 128u + gid.x;
+  cityFootprintGrid[g_cityGridIdx] = vec4<f32>(0.0);
+
   let cityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
   let floatingMode = u.colonyColor.w;
   if (
-    gid.x >= 128u ||
-    gid.y >= 128u ||
     u.colonyMeta.x <= 0.01 ||
     u.flags.z >= 0.5 ||
     (u.flags.w >= 0.5 && floatingMode < 1.5)
@@ -157,10 +190,10 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
     faceId = select(4, 5, ad.z < 0.0);
   }
 
-  let blockA0 = floorDivI32(cellAInt, 20);
-  let blockB0 = floorDivI32(cellBInt, 20);
-  let fracA0 = (f32(posModI32(cellAInt, 20)) + rawA) / CELL_M;
-  let fracB0 = (f32(posModI32(cellBInt, 20)) + rawB) / CELL_M;
+  let blockA0 = cityFloorDivI32(cellAInt, 20);
+  let blockB0 = cityFloorDivI32(cellBInt, 20);
+  let fracA0 = (f32(cityPosModI32(cellAInt, 20)) + rawA) / CELL_M;
+  let fracB0 = (f32(cityPosModI32(cellBInt, 20)) + rawB) / CELL_M;
 
   let relA = i32(gid.x) - 64;
   let relB = i32(gid.y) - 64;
@@ -232,7 +265,7 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   var hitFloat = false;
   var hitDomed = false;
   for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
-    let cp = cityPoints[ci];
+    let cp = settlement.cities[ci];
     let cFlags = cityPointFlags(cp);
     let cFloat = (cFlags & CITY_FLAG_FLOATING) != 0u;
     let cDomed = (cFlags & CITY_FLAG_DOMED) != 0u;
@@ -263,17 +296,17 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   bestSuburb = bestSuburb * (1.0 - bestSpClr * 0.92);
 
-  let isStreetAvenue = (posModI32(ce, 6) == 0) || (posModI32(cn, 6) == 0);
+  let roadBlocked = isNearActiveRoad(dir3D, 8.5 * invR, cityCount);
   let baseYaw = f32(u32(h.y * 4.0) & 3u) * 1.5707963;
 
   // 1) SPACEPORT (always clears standard buildings, un-domed pad + gantry / cryo-tanks + terminal)
   if (bestSp > 0.35) {
     if (lf.x >= 0.08 || (isIce && !hitDomed && !hitFloat)) { return; }
     let baseY = select(heightM, select(3.0 - curDrop, 240.0 - curDrop, floatingMode >= 1.5), hitFloat);
-    let isCenterPad = bestSp > 0.68 && (posModI32(ce, 2) == 0) && (posModI32(cn, 2) == 0);
+    let isCenterPad = bestSp > 0.68 && (cityPosModI32(ce, 2) == 0) && (cityPosModI32(cn, 2) == 0);
     if (isCenterPad) {
       emitCityInst(19u, posE, baseY - max(0.5, slope * 12.0), posN, mix(36.0, 58.0, techLevel), 30.0, baseYaw, h.z);
-    } else if (hExtra < 0.28 && !isStreetAvenue) {
+    } else if (hExtra < 0.28 && !roadBlocked) {
       emitCityInst(20u, posE, baseY - max(0.6, slope * 10.0), posN, mix(14.0, 22.0, techLevel), 22.0, baseYaw, h.z);
     }
     return;
@@ -289,7 +322,7 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (hExtra < 0.34) {
         emitCityInst(22u, posE, -curDrop + 0.8, posN, mix(22.0, 34.0, h.z), 20.0, baseYaw, h.z);
       }
-    } else if (trueGroundM > 0.5 && hExtra < 0.42 && !isStreetAvenue) {
+    } else if (trueGroundM > 0.5 && hExtra < 0.42 && !roadBlocked) {
       let sink = max(0.8, slope * 12.0);
       emitCityInst(21u, posE, heightM - sink, posN, mix(12.0, 20.0, h.z), 20.0, baseYaw, h.z);
     }
@@ -298,7 +331,7 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   // 3) DOWNTOWN & SUBURBS
   if (bestCore > 0.35 || bestSuburb > 0.14) {
-    if (isStreetAvenue) { return; }
+    if (roadBlocked) { return; }
     if (lf.x >= 0.08) { return; }
 
     let isDt = bestCore > 0.35;
@@ -319,7 +352,7 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     // Floating buoyant octagonal platform skirts beneath clusters
-    if (hitFloat && (posModI32(ce, 3) == 1) && (posModI32(cn, 3) == 1)) {
+    if (hitFloat && (cityPosModI32(ce, 3) == 1) && (cityPosModI32(cn, 3) == 1)) {
       emitCityInst(23u, posE, baseY - 0.8, posN, 8.0, 44.0, 0.0, h.z);
     }
 
@@ -354,8 +387,8 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  // Rural areas require dry non-lava land
-  if (floatingMode >= 0.5 || (hasOcean && trueGroundM <= 1.2) || lf.x >= 0.08) {
+  // Rural areas require dry non-lava land clear of inter-city highways
+  if (floatingMode >= 0.5 || (hasOcean && trueGroundM <= 1.2) || lf.x >= 0.08 || roadBlocked) {
     return;
   }
 
@@ -420,7 +453,7 @@ fn cs_place_domes(@builtin(global_invocation_id) gid: vec3<u32>) {
   let ci = gid.x;
   let cityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
   if (ci >= cityCount || u.colonyMeta.x <= 0.01) { return; }
-  let cp = cityPoints[ci];
+  let cp = settlement.cities[ci];
   if ((cityPointFlags(cp) & CITY_FLAG_DOMED) == 0u) { return; }
 
   let R = max(u.anchorDir.w, 1000.0);

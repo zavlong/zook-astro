@@ -17,14 +17,16 @@ import {
   type AtlasPlanetCanvasHandle,
   type ColonyCitySite,
   type GpuPlanetPointSample,
+  type RoadSegment,
   applyCityBiomeToTelemetry,
   buildPlanetParamsForBody,
+  compressSurfaceRadiusM,
   derivePlanetVisualPalette,
   latLonDegToDir3D,
   queryPlanetPointGpu,
   queryPlanetPointsBatchGpu,
   resolveColonyCityPlacementMode,
-  resolveColonyCitySitesGpu,
+  resolveColonySettlementGpu,
 } from '../../../core/rendering/webgpu/planetGen';
 import { SurfaceCloseupView } from './SurfaceCloseupView';
 import { SurfaceGlobe3D, type SurfaceGlobeLightingPreset } from './rendering/SurfaceGlobe3D';
@@ -105,6 +107,8 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
   const [gpuPointTelemetry, setGpuPointTelemetry] = useState<SurfacePointTelemetry | null>(null);
   const [gpuPointRaw, setGpuPointRaw] = useState<GpuPlanetPointSample | null>(null);
   const [citySites, setCitySites] = useState<ColonyCitySite[]>([]);
+  const [roadSegments, setRoadSegments] = useState<RoadSegment[]>([]);
+  const [interCityRoadCount, setInterCityRoadCount] = useState<number>(0);
   const [citySitesResolved, setCitySitesResolved] = useState<boolean>(false);
 
   const [lightingPreset, setLightingPreset] = useState<SurfaceGlobeLightingPreset>('dayside');
@@ -129,45 +133,63 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
     [planetParams, visualPalette]
   );
 
-  // Resolve discrete random flat non-ice city sites (1 per billion pop, min 1)
+  const resolvedPlanetRadiusM = useMemo(() => {
+    const rawM = moon
+      ? Math.max(150_000, (moon.radiusKm || 1737) * 1000)
+      : Math.max(1_000_000, (planet.radiusEarth || 1.0) * 6_371_000);
+    return compressSurfaceRadiusM(rawM);
+  }, [moon, planet.radiusEarth]);
+
+  // Resolve discrete random flat non-ice city sites + hyperlane & intra-urban road graphs
   useEffect(() => {
     if (!colonyDesignation) {
       setCitySites([]);
+      setRoadSegments([]);
+      setInterCityRoadCount(0);
       setCitySitesResolved(true);
       return;
     }
     let cancelled = false;
     setCitySitesResolved(false);
-    resolveColonyCitySitesGpu(
+    resolveColonySettlementGpu(
       planetParams,
       visualPalette,
       planet,
       moon,
       colonyDesignation,
       colonyPopulation,
-      queryPlanetPointsBatchGpu
+      queryPlanetPointsBatchGpu,
+      {
+        phenotypeId: colonyPhenotypeId,
+        isHivemind: colonyIsHivemind,
+        empireSeed: colonyEmpireSeed,
+      }
     )
-      .then((sites) => {
+      .then((net) => {
         if (cancelled) return;
-        setCitySites(sites);
+        setCitySites(net.sites);
+        setRoadSegments(net.roads);
+        setInterCityRoadCount(net.interCityCount);
         setCitySitesResolved(true);
-        const key = `${planetParams.planetSeed}:${colonyDesignation}:${sites.length}`;
-        if (sites.length > 0 && lastColonyLandKeyRef.current !== key) {
+        const key = `${planetParams.planetSeed}:${colonyDesignation}:${net.sites.length}`;
+        if (net.sites.length > 0 && lastColonyLandKeyRef.current !== key) {
           lastColonyLandKeyRef.current = key;
           cityCycleIdxRef.current = 0;
-          setSelectedCoords({ lat: sites[0].lat, lon: sites[0].lon });
+          setSelectedCoords({ lat: net.sites[0].lat, lon: net.sites[0].lon });
         }
       })
       .catch(() => {
         if (!cancelled) {
           setCitySites([]);
+          setRoadSegments([]);
+          setInterCityRoadCount(0);
           setCitySitesResolved(true);
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [colonyDesignation, colonyPopulation, planetParams, visualPalette, planet, moon]);
+  }, [colonyDesignation, colonyPopulation, colonyPhenotypeId, colonyIsHivemind, colonyEmpireSeed, planetParams, visualPalette, planet, moon]);
 
   const handleLandInColonyCity = useCallback(() => {
     if (citySites.length === 0) return;
@@ -366,6 +388,9 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
           colonyPhenotypeId={colonyPhenotypeId}
           empireColor={empireColor}
           citySites={citySites}
+          roadSegments={roadSegments}
+          interCityRoadCount={interCityRoadCount}
+          planetRadiusM={resolvedPlanetRadiusM}
           active={isGlobeActive}
           onSelectCoords={setSelectedCoords}
           onDoubleClickCoords={(c) => { setSelectedCoords(c); setDisplayMode('overview'); }}
@@ -414,6 +439,9 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
             colonyPhenotypeId={colonyPhenotypeId}
             empireColor={empireColor}
             citySites={citySites}
+            roadSegments={roadSegments}
+            interCityRoadCount={interCityRoadCount}
+            planetRadiusM={resolvedPlanetRadiusM}
             onClick={(e) => setSelectedCoords(mapEventToCoords(e))}
             onDoubleClick={(e) => { setSelectedCoords(mapEventToCoords(e)); setDisplayMode('overview'); }}
             onMouseMove={(e) => setHoverCoords(mapEventToCoords(e))}
@@ -464,6 +492,8 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
             colonyEmpireSeed={colonyEmpireSeed}
             empireColor={empireColor}
             citySites={citySites}
+            roadSegments={roadSegments}
+            interCityRoadCount={interCityRoadCount}
             isFullBleed={isFullBleed || isFullscreen}
           />
         </div>

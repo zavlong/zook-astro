@@ -32,6 +32,7 @@ import {
   type ColonyCitySite,
   type PlanetParams,
   type PlanetVisualPalette,
+  type RoadSegment,
 } from '../../../../core/rendering/webgpu';
 import { useRendererPlanetAtlas } from '../../rendering/orrerySurfaceSource';
 
@@ -55,6 +56,9 @@ export interface SurfaceGlobe3DProps {
   colonyPhenotypeId?: AlienPhenotypeId;
   empireColor?: string;
   citySites?: readonly ColonyCitySite[];
+  roadSegments?: readonly RoadSegment[];
+  interCityRoadCount?: number;
+  planetRadiusM?: number;
   active?: boolean;
   onSelectCoords: (coords: { lat: number; lon: number }) => void;
   onDoubleClickCoords: (coords: { lat: number; lon: number }) => void;
@@ -173,7 +177,7 @@ interface GlobeSceneProps extends Omit<SurfaceGlobe3DProps, 'className'> {
 const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   planet, moon, zone, stars, planetParams, visualPalette,
   displayLayer, cloudCoverage, overlayFlags,
-  selectedCoords, lightingPreset, autoSpin, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, active,
+  selectedCoords, lightingPreset, autoSpin, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, roadSegments, interCityRoadCount = 0, planetRadiusM = 637_100, active,
   onSelectCoords, onDoubleClickCoords, onUserInteract,
 }) => {
   const spinGroupRef = useRef<THREE.Group | null>(null);
@@ -236,12 +240,12 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       );
       const popF = computeEffectiveAgriIntensity(colonyPopulation, colonyDesignation, colonyPhenotypeId);
       const mineD = resolveColonyEconomyProfile(colonyDesignation, colonyPhenotypeId).mineDensity;
-      atlasHandle.applyCitySites(citySites ?? [], fMode, popF, mineD);
+      atlasHandle.applyCitySites(citySites ?? [], fMode, popF, mineD, roadSegments, interCityRoadCount, planetRadiusM);
     } else {
       atlasHandle.uniforms.colonyIntensity.value = 0.0;
       atlasHandle.applyCitySites([], 0, 0);
     }
-  }, [atlasHandle, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, planetParams, visualPalette]);
+  }, [atlasHandle, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, roadSegments, interCityRoadCount, planetRadiusM, planetParams, visualPalette]);
 
   useEffect(() => {
     if (isTidallyLocked && spinGroupRef.current) {

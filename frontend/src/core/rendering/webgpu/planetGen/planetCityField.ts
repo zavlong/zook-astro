@@ -91,6 +91,10 @@ export interface CityPoint {
   hasOceanPort?: boolean;
   oceanPortPos?: [number, number, number];
   oceanPortRadius?: number;
+  /** 1-based offset into `SettlementBuffer.roads` (element 0 is metadata header). */
+  roadOffset?: number;
+  /** Number of local intra-urban road segments (`40..120`). */
+  roadCount?: number;
 }
 
 export type ColonyCitySite = CityPoint;
@@ -483,7 +487,9 @@ export function packCityPointsStorage(
       target[base + 4] = s.suburbRadius;
       target[base + 5] = s.seed;
       target[base + 6] = flags;
-      target[base + 7] = 0;
+      const roadOff = Math.max(0, Math.min(8191, (s.roadOffset ?? 0) | 0));
+      const roadCnt = Math.max(0, Math.min(255, (s.roadCount ?? 0) | 0));
+      target[base + 7] = (roadOff << 8) | roadCnt;
       target[base + 8] = hasSp ? s.spaceportPos![0] : 0;
       target[base + 9] = hasSp ? s.spaceportPos![1] : 0;
       target[base + 10] = hasSp ? s.spaceportPos![2] : 0;
@@ -551,10 +557,34 @@ export function cityRadiiForSite(
 export {
   selectFlatNonIceCitySites,
   resolveColonyCitySitesGpu,
+  resolveColonySettlementGpu,
   applyCityBiomeToTelemetry,
   type CityCandidateTaps,
   type BatchQueryPointsFn,
 } from './planetCityResolver';
+export {
+  MAX_ROAD_SEGMENTS,
+  MAX_INTER_CITY_ROADS,
+  ROAD_SEGMENT_FLOATS,
+  ROAD_SEGMENTS_BYTE_LENGTH,
+  SETTLEMENT_BUFFER_FLOATS,
+  SETTLEMENT_BUFFER_BYTE_LENGTH,
+  ROAD_TYPE_HIGHWAY,
+  ROAD_TYPE_ARTERIAL,
+  ROAD_TYPE_STREET,
+  ROAD_TYPE_CAUSEWAY,
+  ROAD_TYPE_DOMED_CORRIDOR,
+  ROAD_TYPE_UNDERWATER_TUBE,
+  packRoadSegmentsStorage,
+  buildInterCityCandidatePlan,
+  selectInterCityEdgesFromSamples,
+  generateLocalCityRoads,
+  buildPlanetRoadNetworkGpu,
+  type RoadTypeId,
+  type RoadSegment,
+  type ColonyRoadNetwork,
+  type InterCityCandidateEdge,
+} from './planetCityRoads';
 export {
   computeSpaceportCount,
   assignCityDistrictsGpu,

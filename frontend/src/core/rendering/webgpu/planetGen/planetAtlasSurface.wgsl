@@ -63,7 +63,7 @@ struct SurfaceViewUniforms {
 @group(0) @binding(0) var<uniform> u: SurfaceViewUniforms;
 @group(0) @binding(1) var atlasTex: texture_2d_array<f32>;
 @group(0) @binding(2) var atlasSampler: sampler;
-@group(0) @binding(3) var<storage, read> cityPoints: array<CityPoint>;
+@group(0) @binding(3) var<storage, read> settlement: SettlementBuffer;
 
 struct LayerEvalOut {
   color: vec3<f32>,
@@ -73,6 +73,8 @@ struct LayerEvalOut {
   agriMask: f32,
   domeMask: f32,
   portRingMask: f32,
+  roadMask: f32,
+  roadType: u32,
 };
 
 struct VSOut {
@@ -165,7 +167,8 @@ fn evaluateLayerColor(
   dir: vec3<f32>,
   fissureCurv: f32,
   atlasSlope: f32,
-  lod: f32
+  lod: f32,
+  pxFootprint: f32
 ) -> LayerEvalOut {
   let elev = clamp(raw.r, 0.0, 1.0);
   let tempK = raw.g;
@@ -300,15 +303,39 @@ fn evaluateLayerColor(
   var bestDome: f32 = 0.0;
   var bestDomeRing: f32 = 0.0;
   var agriMask: f32 = 0.0;
+  var roadMask: f32 = 0.0;
+  var roadTypeOut: u32 = 0u;
   let agriIntensity = f32(u.layers1.z) * 0.0001;
   let mineDensity = f32(u.layers1.w) * 0.0001;
   let seedLow = u32(max(0.0, u.colonyParams.y) + 0.5);
   let seedHigh = u32(max(0.0, u.colonyParams.z) + 0.5);
   let citySeed = seedLow | (seedHigh << 16u);
   let dCity = normalize(dir);
+  let isOceanRoad = oceanMask >= 0.04;
   if (cityCount > 0u && u.colonyColorIntensity.w > 0.01 && u.isMolten < 0.5) {
+    let hdrInter = min(u32(max(0.0, settlement.roads[0].aAndWidth.x) + 0.5), MAX_ROAD_SEGMENTS - 1u);
+    let hdrTotal = min(u32(max(0.0, settlement.roads[0].aAndWidth.y) + 0.5), MAX_ROAD_SEGMENTS - 1u);
+    let hwWidthMin = clamp(pxFootprint * 1.15, 0.00025, 0.0055);
+    let stWidthMin = clamp(pxFootprint * 0.72, 0.00016, 0.0032);
+    for (var ri: u32 = 1u; ri <= hdrInter; ri = ri + 1u) {
+      let seg = settlement.roads[ri];
+      let a = seg.aAndWidth.xyz;
+      let b = seg.bAndType.xyz;
+      let rType = roadSegmentType(seg);
+      let effW = max(seg.aAndWidth.w, hwWidthMin);
+      let mid = (a + b) * 0.5;
+      let halfL = length(b - a) * 0.5;
+      if (length(dCity - mid) > halfL + effW * 1.6) { continue; }
+      if (!roadSegmentMatchesSurface(rType, isFlatLand, isIce, isOceanRoad)) { continue; }
+      let dSeg = distToRoadSegment(dCity, a, b);
+      let m = 1.0 - smoothstep(effW * 0.35, effW * 1.15, dSeg);
+      if (m > roadMask) {
+        roadMask = m;
+        roadTypeOut = rType;
+      }
+    }
     for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
-      let cp = cityPoints[ci];
+      let cp = settlement.cities[ci];
       let cFlags = cityPointFlags(cp);
       let cFloat = (cFlags & CITY_FLAG_FLOATING) != 0u;
       let cDomed = (cFlags & CITY_FLAG_DOMED) != 0u;
@@ -341,6 +368,29 @@ fn evaluateLayerColor(
           bestSuburb = csmp.z;
           if (bestCore <= 0.35) { bestFloat = select(bestFloat, 1.0, cFloat); }
           if (cDomed) { bestDome = max(bestDome, csmp.z * 0.45); }
+        }
+      }
+      // Local intra-urban roads: evaluated ONLY inside this city's suburbRadius when zoomed in
+      let rOff = cityRoadOffset(cp);
+      let rCnt = cityRoadCount(cp);
+      if (rCnt > 0u && pxFootprint < 0.008 && length(dCity - cp.dirAndCore.xyz) < cp.radiiAndMeta.x * 1.45) {
+        let rEnd = min(rOff + rCnt, hdrTotal + 1u);
+        for (var lri: u32 = rOff; lri < rEnd; lri = lri + 1u) {
+          let seg = settlement.roads[lri];
+          let rType = roadSegmentType(seg);
+          let effW = max(seg.aAndWidth.w, stWidthMin);
+          let a = seg.aAndWidth.xyz;
+          let b = seg.bAndType.xyz;
+          let mid = (a + b) * 0.5;
+          let halfL = length(b - a) * 0.5;
+          if (length(dCity - mid) > halfL + effW * 1.5) { continue; }
+          if (!roadSegmentMatchesSurface(rType, isFlatLand, isIce, isOceanRoad)) { continue; }
+          let dSeg = distToRoadSegment(dCity, a, b);
+          let m = 1.0 - smoothstep(effW * 0.32, effW * 1.10, dSeg);
+          if (m > roadMask) {
+            roadMask = m;
+            roadTypeOut = rType;
+          }
         }
       }
     }
@@ -450,6 +500,25 @@ fn evaluateLayerColor(
     }
   }
 
+  // Blend inter-city highways & intra-urban road networks cleanly across Satellite & Biomes
+  if (roadMask > 0.02 && (u.displayLayer == 0u || u.displayLayer == 1u)) {
+    var rCol = vec3<f32>(0.24, 0.25, 0.28);
+    if (u.displayLayer == 1u) {
+      rCol = vec3<f32>(0.92, 0.80, 0.44);
+      if (roadTypeOut == ROAD_TYPE_CAUSEWAY) { rCol = vec3<f32>(0.28, 0.86, 0.90); }
+      else if (roadTypeOut == ROAD_TYPE_DOMED_CORRIDOR) { rCol = vec3<f32>(0.68, 0.90, 1.0); }
+      else if (roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE) { rCol = vec3<f32>(0.18, 0.68, 0.84); }
+      else if (roadTypeOut == ROAD_TYPE_STREET) { rCol = vec3<f32>(0.64, 0.68, 0.74); }
+    } else {
+      if (roadTypeOut == ROAD_TYPE_CAUSEWAY) { rCol = vec3<f32>(0.34, 0.56, 0.62); }
+      else if (roadTypeOut == ROAD_TYPE_DOMED_CORRIDOR) { rCol = vec3<f32>(0.56, 0.78, 0.90); }
+      else if (roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE) { rCol = vec3<f32>(0.16, 0.48, 0.62); }
+      else if (roadTypeOut == ROAD_TYPE_HIGHWAY) { rCol = vec3<f32>(0.76, 0.68, 0.46); }
+    }
+    let rBlend = select(roadMask * 0.86, roadMask * 0.46, roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE);
+    biomeCol = mix(biomeCol, rCol, rBlend);
+  }
+
   var outCol: vec3<f32>;
   if (u.displayLayer == 0u) {
     let cAlpha = clamp(cloudD * u.cloudCoverage * (1.0 - u.isNoSurface), 0.0, 0.92);
@@ -488,7 +557,7 @@ fn evaluateLayerColor(
     let mMid = mix(mLow, vec3<f32>(0.18, 0.66, 0.54), smoothstep(0.35, 0.70, moist));
     outCol = mix(mMid, vec3<f32>(0.08, 0.36, 0.78), smoothstep(0.70, 1.0, moist));
   }
-  return LayerEvalOut(outCol, cityBiomeId, bestCore, bestSuburb, agriMask, bestDomeRing, bestSpRing);
+  return LayerEvalOut(outCol, cityBiomeId, bestCore, bestSuburb, agriMask, bestDomeRing, bestSpRing, roadMask, roadTypeOut);
 }
 
 @fragment
@@ -531,7 +600,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let fU = textureSampleLevel(atlasTex, atlasSampler, atlasUV + vec2<f32>(0.0, tStep), layer, lod).r;
   let fissureCurv = max(0.0, (fL + fR + fD + fU) * 0.25 - clamp(raw.r, 0.0, 1.0));
   let atlasSlope = length(vec2<f32>(fR - fL, fU - fD));
-  let evalOut = evaluateLayerColor(raw, dir, fissureCurv, atlasSlope, lod);
+  let pxFootprint = max(length(ddx), length(ddy));
+  let evalOut = evaluateLayerColor(raw, dir, fissureCurv, atlasSlope, lod, pxFootprint);
   var col = evalOut.color;
 
   if (u.viewMode == 1u) {
@@ -612,9 +682,20 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let dayShade = 0.09 + ndl * 1.12;
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.32);
   var lit = col * dayShade * starTint;
-  if (u.displayLayer == 0u && u.colonyColorIntensity.w > 0.01 && evalOut.cityBiomeId != CITY_BIOME_NONE) {
+  if (u.displayLayer == 0u && u.colonyColorIntensity.w > 0.01 && (evalOut.cityBiomeId != CITY_BIOME_NONE || evalOut.roadMask > 0.04)) {
     let nightMask = smoothstep(0.12, -0.22, dot(camN, L));
     if (nightMask > 0.01) {
+      if (evalOut.roadMask > 0.04) {
+        var rGlowCol = mix(vec3<f32>(1.0, 0.78, 0.42), u.colonyColorIntensity.rgb, 0.35);
+        if (evalOut.roadType == ROAD_TYPE_CAUSEWAY || evalOut.roadType == ROAD_TYPE_UNDERWATER_TUBE) {
+          rGlowCol = vec3<f32>(0.24, 0.90, 0.96);
+        } else if (evalOut.roadType == ROAD_TYPE_DOMED_CORRIDOR) {
+          rGlowCol = vec3<f32>(0.55, 0.92, 1.0);
+        }
+        let rGain = select(0.55, 0.28, evalOut.roadType == ROAD_TYPE_UNDERWATER_TUBE);
+        lit = lit + rGlowCol * evalOut.roadMask * rGain * u.colonyColorIntensity.w * nightMask;
+      }
+      if (evalOut.cityBiomeId != CITY_BIOME_NONE) {
       let seedLow = u32(max(0.0, u.colonyParams.y) + 0.5);
       let seedHigh = u32(max(0.0, u.colonyParams.z) + 0.5);
       let citySeed = seedLow | (seedHigh << 16u);
@@ -639,6 +720,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         let rural = agriRuralPinpricks(normalize(globeDir), citySeed);
         let agriColGlow = mix(vec3<f32>(1.0, 0.84, 0.52), u.colonyColorIntensity.rgb, 0.35);
         lit = lit + agriColGlow * rural * 0.22 * evalOut.agriMask * u.colonyColorIntensity.w * nightMask;
+      }
       }
     }
   }

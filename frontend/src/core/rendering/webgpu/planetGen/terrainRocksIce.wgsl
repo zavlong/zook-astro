@@ -82,7 +82,72 @@ const ICE_SCATTER_RADIUS_M: f32 = 2016.0;
 @group(0) @binding(8) var<storage, read_write> iceIndirectArgs: array<atomic<u32>>;
 @group(0) @binding(9) var<storage, read> rockInstances: array<RockInstance>;
 @group(0) @binding(10) var<storage, read> iceInstances: array<IcebergInstance>;
-@group(0) @binding(11) var<storage, read> cityPoints: array<CityPoint>;
+@group(0) @binding(11) var<storage, read> settlement: SettlementBuffer;
+@group(0) @binding(12) var<storage, read> cityFootprintGrid: array<vec4<f32>>;
+
+fn rockBlockedByRoadOrBuilding(posE: f32, posN: f32, rockDir: vec3<f32>, cityCount: u32) -> bool {
+  let padRad = 2.5 / max(u.anchorDir.w, 1000.0);
+  let hdrInter = min(u32(max(0.0, settlement.roads[0].aAndWidth.x) + 0.5), MAX_ROAD_SEGMENTS - 1u);
+  let hdrTotal = min(u32(max(0.0, settlement.roads[0].aAndWidth.y) + 0.5), MAX_ROAD_SEGMENTS - 1u);
+  for (var ri: u32 = 1u; ri <= hdrInter; ri = ri + 1u) {
+    let seg = settlement.roads[ri];
+    let a = seg.aAndWidth.xyz;
+    let b = seg.bAndType.xyz;
+    let clr = seg.aAndWidth.w + padRad;
+    if (length(rockDir - (a + b) * 0.5) > length(b - a) * 0.5 + clr) { continue; }
+    if (distToRoadSegment(rockDir, a, b) < clr) { return true; }
+  }
+  for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
+    let cp = settlement.cities[ci];
+    let rOff = cityRoadOffset(cp);
+    let rCnt = cityRoadCount(cp);
+    if (rCnt > 0u && length(rockDir - cp.dirAndCore.xyz) < cp.radiiAndMeta.x * 1.45) {
+      let rEnd = min(rOff + rCnt, hdrTotal + 1u);
+      for (var lri: u32 = rOff; lri < rEnd; lri = lri + 1u) {
+        let seg = settlement.roads[lri];
+        let a = seg.aAndWidth.xyz;
+        let b = seg.bAndType.xyz;
+        let clr = seg.aAndWidth.w + padRad;
+        if (length(rockDir - (a + b) * 0.5) > length(b - a) * 0.5 + clr) { continue; }
+        if (distToRoadSegment(rockDir, a, b) < clr) { return true; }
+      }
+    }
+  }
+  let ad = u.anchorDir.xyz;
+  let absA = abs(ad);
+  let camE0 = ringMeta[0].originCellSkirt.x;
+  let camN0 = ringMeta[0].originCellSkirt.y;
+  let p0 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, camE0 * u.east.xyz + camN0 * u.north.xyz, 0u);
+  let pR = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, posE * u.east.xyz + posN * u.north.xyz, 0u);
+  var bA0: i32 = 0; var bB0: i32 = 0; var bAR: i32 = 0; var bBR: i32 = 0;
+  if (absA.y >= absA.x && absA.y >= absA.z) {
+    bA0 = cityFloorDivI32(p0.cell.x, 20); bB0 = cityFloorDivI32(p0.cell.z, 20);
+    bAR = cityFloorDivI32(pR.cell.x, 20); bBR = cityFloorDivI32(pR.cell.z, 20);
+  } else if (absA.x >= absA.z) {
+    bA0 = cityFloorDivI32(p0.cell.y, 20); bB0 = cityFloorDivI32(p0.cell.z, 20);
+    bAR = cityFloorDivI32(pR.cell.y, 20); bBR = cityFloorDivI32(pR.cell.z, 20);
+  } else {
+    bA0 = cityFloorDivI32(p0.cell.x, 20); bB0 = cityFloorDivI32(p0.cell.y, 20);
+    bAR = cityFloorDivI32(pR.cell.x, 20); bBR = cityFloorDivI32(pR.cell.y, 20);
+  }
+  let gX = (bAR - bA0) + 64;
+  let gY = (bBR - bB0) + 64;
+  if (gX >= 0 && gX < 128 && gY >= 0 && gY < 128) {
+    for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
+      let ny = gY + dy;
+      if (ny < 0 || ny >= 128) { continue; }
+      for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
+        let nx = gX + dx;
+        if (nx < 0 || nx >= 128) { continue; }
+        let occ = cityFootprintGrid[u32(ny) * 128u + u32(nx)];
+        if (occ.w > 0.5 && length(vec2<f32>(posE - occ.x, posN - occ.y)) < occ.z + 2.5) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
 
 fn sampleClipmapAt(eastM: f32, northM: f32, maxRing: u32) -> i32 {
   for (var L: u32 = 0u; L <= maxRing; L = L + 1u) {
@@ -212,9 +277,12 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
     let invRRock = 1.0 / max(u.anchorDir.w, 1000.0);
     let rockDir = normalize(u.anchorDir.xyz + (rockEastM * u.east.xyz + rockNorthM * u.north.xyz) * invRRock);
     let isIceRock = freezingK > 1.0 && tempK <= freezingK + 8.0;
+    if (rockBlockedByRoadOrBuilding(rockEastM, rockNorthM, rockDir, rockCityCount)) {
+      return;
+    }
     var inSuburbRock = false;
     for (var ci: u32 = 0u; ci < rockCityCount; ci = ci + 1u) {
-      let cp = cityPoints[ci];
+      let cp = settlement.cities[ci];
       let cDomed = (cityPointFlags(cp) & CITY_FLAG_DOMED) != 0u;
       if (isIceRock && !cDomed) { continue; }
       let dOut = evalCityDistricts(rockDir, cp);

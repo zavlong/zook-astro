@@ -14,14 +14,15 @@ import {
   UNIT_CUBESPHERE_MED,
   buildPlanetParamsForBody,
   cityPlacementModeToFloat,
+  compressSurfaceRadiusM,
   computeEffectiveAgriIntensity,
   createTSLAtlasPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
   derivePlanetVisualPalette,
   queryPlanetPointsBatchGpu,
   resolveColonyCityPlacementMode,
-  resolveColonyCitySitesGpu,
   resolveColonyEconomyProfile,
+  resolveColonySettlementGpu,
 } from '../../../core/rendering/webgpu';
 import { useRendererPlanetAtlas } from './orrerySurfaceSource';
 import type { RealisticPlanetBody, RealisticPlanetaryZone } from '../../../core/data/starSystemData';
@@ -185,26 +186,31 @@ export const MoonNode3D: React.FC<{
     let cancelled = false;
     const pParams = buildPlanetParamsForBody(parentPlanet, m.moon, zone, stars);
     const pPal = derivePlanetVisualPalette(parentPlanet, m.moon, zone, stars);
-    resolveColonyCitySitesGpu(
+    const rM = compressSurfaceRadiusM(Math.max(150_000, (m.moon.radiusKm || 1737) * 1000));
+    resolveColonySettlementGpu(
       pParams,
       pPal,
       parentPlanet,
       m.moon,
       claimInfo.designation,
       moonStationReport?.population.total,
-      queryPlanetPointsBatchGpu
+      queryPlanetPointsBatchGpu,
+      { phenotypeId: claimInfo.empire.phenotype?.id }
     )
-      .then((sites) => {
+      .then((net) => {
         if (!cancelled) {
           atlasHandle.applyCitySites(
-            sites,
+            net.sites,
             cityPlacementModeToFloat(resolveColonyCityPlacementMode(pParams, pPal)),
             computeEffectiveAgriIntensity(
               moonStationReport?.population.total,
               claimInfo.designation,
               claimInfo.empire.phenotype?.id
             ),
-            resolveColonyEconomyProfile(claimInfo.designation, claimInfo.empire.phenotype?.id).mineDensity
+            resolveColonyEconomyProfile(claimInfo.designation, claimInfo.empire.phenotype?.id).mineDensity,
+            net.roads,
+            net.interCityCount,
+            rM
           );
         }
       })

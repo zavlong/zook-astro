@@ -16,6 +16,7 @@ import {
   type ColonyCitySite,
   type PlanetParams,
   type PlanetVisualPalette,
+  type RoadSegment,
   type TerrainCameraMode,
   type TerrainViewportCanvasHandle,
 } from '../../../core/rendering/webgpu/planetGen';
@@ -47,6 +48,8 @@ export interface SurfaceCloseupViewProps {
   colonyEmpireSeed?: number;
   empireColor?: string;
   citySites?: readonly ColonyCitySite[];
+  roadSegments?: readonly RoadSegment[];
+  interCityRoadCount?: number;
   isFullBleed?: boolean;
 }
 
@@ -85,6 +88,8 @@ export const SurfaceCloseupView: React.FC<SurfaceCloseupViewProps> = ({
   colonyEmpireSeed,
   empireColor,
   citySites,
+  roadSegments,
+  interCityRoadCount = 0,
   isFullBleed = false,
 }) => {
   const canvasHandleRef = useRef<TerrainViewportCanvasHandle | null>(null);
@@ -125,6 +130,8 @@ export const SurfaceCloseupView: React.FC<SurfaceCloseupViewProps> = ({
         colonyEmpireSeed={colonyEmpireSeed}
         empireColor={empireColor}
         citySites={citySites}
+        roadSegments={roadSegments}
+        interCityRoadCount={interCityRoadCount}
         onCoordsChange={onCoordsChange}
         onGroundTelemetry={onGroundTelemetry}
         onHeadingChange={setHeadingDeg}

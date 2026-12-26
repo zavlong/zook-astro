@@ -30,10 +30,11 @@ import { getColonyCityLightConfig } from '../../../../components/stargen/renderi
 import {
   CITY_BIOME_OCEANPORT,
   CITY_POINT_FLOATS,
-  CITY_POINTS_BYTE_LENGTH,
   FLOATING_CLOUD_DECK_ALT_M,
   FLOATING_OCEAN_DECK_ALT_M,
   MAX_COLONY_CITIES,
+  SETTLEMENT_BUFFER_BYTE_LENGTH,
+  SETTLEMENT_BUFFER_FLOATS,
   applyCityBiomeToTelemetry,
   cityPlacementModeToFloat,
   colonyDesignationToTypeIndex,
@@ -41,11 +42,13 @@ import {
   computeColonyPressurizedMode,
   normalizeColonyTechLevel,
   packCityPointsStorage,
+  packRoadSegmentsStorage,
   resolveArchStyleId,
   resolveColonyCityPlacementMode,
   resolveColonyEconomyProfile,
   sampleColonyCitySitesCpu,
   type CityPoint,
+  type RoadSegment,
 } from './planetCityField';
 import {
   createCanvasPropState,
@@ -133,6 +136,8 @@ export interface TerrainViewportCanvasProps {
   colonyEmpireSeed?: number;
   empireColor?: string;
   citySites?: readonly CityPoint[];
+  roadSegments?: readonly RoadSegment[];
+  interCityRoadCount?: number;
   onCoordsChange?: (coords: { lat: number; lon: number }) => void;
   onGroundTelemetry?: (telemetry: SurfacePointTelemetry) => void;
   onHeadingChange?: (headingDeg: number) => void;
@@ -374,6 +379,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       colonyEmpireSeed,
       empireColor,
       citySites,
+      roadSegments,
+      interCityRoadCount = 0,
       onCoordsChange,
       onGroundTelemetry,
       onHeadingChange,
@@ -494,6 +501,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       colonyEmpireSeed,
       empireColor,
       citySites,
+      roadSegments,
+      interCityRoadCount,
       onCoordsChange,
       onGroundTelemetry,
       onHeadingChange,
@@ -522,6 +531,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       colonyEmpireSeed,
       empireColor,
       citySites,
+      roadSegments,
+      interCityRoadCount,
       onCoordsChange,
       onGroundTelemetry,
       onHeadingChange,
@@ -791,11 +802,11 @@ export const TerrainViewportCanvas = React.forwardRef<
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const cityPointsBuf = ctx.device.createBuffer({
-          label: 'terrainCityPointsBuf',
-          size: CITY_POINTS_BYTE_LENGTH,
+          label: 'terrainSettlementBuf',
+          size: SETTLEMENT_BUFFER_BYTE_LENGTH,
           usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
         });
-        const cityPointsStaging = new Float32Array(MAX_COLONY_CITIES * CITY_POINT_FLOATS);
+        const cityPointsStaging = new Float32Array(SETTLEMENT_BUFFER_FLOATS);
         const skyBG = ctx.device.createBindGroup({
           layout: res.skyPipeline.getBindGroupLayout(0),
           entries: [{ binding: 0, resource: { buffer: skyBuf } }],
@@ -1313,6 +1324,17 @@ export const TerrainViewportCanvas = React.forwardRef<
         const citySiteCount = colonyCfg
           ? packCityPointsStorage(p.citySites as readonly CityPoint[] | undefined, g.cityPointsStaging, 0)
           : packCityPointsStorage(undefined, g.cityPointsStaging, 0);
+        if (colonyCfg) {
+          packRoadSegmentsStorage(
+            p.roadSegments,
+            p.interCityRoadCount ?? 0,
+            p.resolvedRadiusM,
+            g.cityPointsStaging,
+            MAX_COLONY_CITIES * CITY_POINT_FLOATS
+          );
+        } else {
+          g.cityPointsStaging.fill(0, MAX_COLONY_CITIES * CITY_POINT_FLOATS);
+        }
         tf[111] = citySiteCount;
         writeHex4(tf, 112, colonyCfg ? colonyCfg.colorHex : '#ffbe5c', floatingModeF);
         tf[116] = archStyleId;
@@ -1352,6 +1374,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           techLevel.toFixed(2),
           profile.mineDensity.toFixed(2),
           citySiteCount,
+          p.roadSegments?.length ?? 0,
+          p.interCityRoadCount ?? 0,
           firstCity,
           s.frame.anchorDir[0].toFixed(7),
           s.frame.anchorDir[1].toFixed(7),
