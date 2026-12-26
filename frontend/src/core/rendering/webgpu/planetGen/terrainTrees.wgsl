@@ -1,10 +1,16 @@
-// Zook Astro — Stage 5 GPU-Instanced Procedural Trees / Xenoflora (WGSL)
+// Zook Astro — Stage 5 GPU-Driven 15-Archetype, 3-Tier Foliage LOD Trees (WGSL)
 //
-// Concatenated after `samplePlanet.wgsl` and `planetCellNoise.wgsl` at compile time.
-// Reuses the 432-byte `TerrainUniforms` (`terrainBuf`) for BOTH placement
-// (`cs_place_trees`) and rendering (`vs_tree` / `fs_tree`). Props live on a pure
-// planet-anchored dominant-axis global `i32` 32 m lattice (100% path-independent),
-// read continuous slopes from `bakedNormals`, and use CPU `f64`-subtracted `tileRelCam`.
+// Concatenated after `samplePlanet.wgsl` and `planetCellNoise.wgsl`.
+// Features:
+//   - Planet-anchored 16 m snapped cell scatter (128×128 = ±1024 m, circular cutoff 1008 m)
+//   - Low-frequency 3D planet-anchored fBm clumping mask for organic groves & clearings
+//   - 5 biomes × 3 procedural archetypes = 15 indirect draw slots per LOD (zero CPU readback)
+//   - 3-tier distance LODs:
+//       LOD0 (0–30 m):    alpha-masked octagonal leaf-cluster cards (`discard`, NO blending)
+//       LOD1 (30–120 m):  opaque solid low-poly canopy puffs (NO `discard`, Early-Z intact)
+//       LOD2 (120 m+):    opaque ultra-light impostors fading smoothly to zero
+//   - Cylindrical procedural bark noise, ground-contact AO, per-instance hue/scale/wind sway,
+//     fake crown AO, and distance bump/detail fade `1.0 - smoothstep(20.0, 150.0, distToCam)`.
 
 struct TerrainUniforms {
   viewProj: mat4x4<f32>,
@@ -33,7 +39,7 @@ struct TerrainUniforms {
 struct TreeInstance {
   // .x = dxEastM, .y = heightM, .z = dzNorthM, .w = treeHeightM
   posAndHeight: vec4<f32>,
-  // .x = widthScale, .y = yawRad, .z = tintJitter [0..1], .w = alive (0 or 1)
+  // .x = widthScale, .y = yawRad, .z = tintJitter [0..1], .w = archId + 1 (0 = dead)
   scaleYawTintAlive: vec4<f32>,
 };
 
@@ -43,6 +49,10 @@ struct ClipmapRingMeta {
   morphMeta: vec4<u32>,
   flags: vec4<u32>,
 };
+
+const TREE_ARCHETYPE_COUNT: u32 = 15u;
+const TREE_MAX_PER_ARCH: u32 = 4096u;
+const TREE_SCATTER_RADIUS_M: f32 = 1008.0;
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
 @group(0) @binding(1) var<storage, read> ringMeta: array<ClipmapRingMeta>;
@@ -57,16 +67,20 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= 128u || gid.y >= 128u) {
     return;
   }
-  let instIdx = gid.y * 128u + gid.x;
-  var inst: TreeInstance;
-  inst.posAndHeight = vec4<f32>(0.0);
-  inst.scaleYawTintAlive = vec4<f32>(0.0);
 
-  // Pure planet-anchored dominant-axis global i32 32 m lattice (path-independent, zero wrap).
-  let CELL_M: f32 = 32.0;
+  let hasBio = u.flags.x > 0.5 && u.flags.z < 0.5 && u.flags.w < 0.5;
+  if (!hasBio) {
+    return;
+  }
+
+  // Camera-centered planet-anchored dominant-axis global i32 16 m lattice
+  let CELL_M: f32 = 16.0;
   let ad = u.anchorDir.xyz;
   let absA = abs(ad);
-  let c5 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, vec3<f32>(0.0), 5u);
+  let camE0 = ringMeta[0].originCellSkirt.x;
+  let camN0 = ringMeta[0].originCellSkirt.y;
+  let camAnchorDelta = camE0 * u.east.xyz + camN0 * u.north.xyz;
+  let c4 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, camAnchorDelta, 4u);
 
   let relA = i32(gid.x) - 64;
   let relB = i32(gid.y) - 64;
@@ -77,16 +91,16 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
   var fracB0: f32 = 0.0;
   var faceId: i32 = 0;
   if (absA.y >= absA.x && absA.y >= absA.z) {
-    cellA0 = c5.cell.x; cellB0 = c5.cell.z;
-    fracA0 = c5.frac.x; fracB0 = c5.frac.z;
+    cellA0 = c4.cell.x; cellB0 = c4.cell.z;
+    fracA0 = c4.frac.x; fracB0 = c4.frac.z;
     faceId = select(0, 1, ad.y < 0.0);
   } else if (absA.x >= absA.z) {
-    cellA0 = c5.cell.y; cellB0 = c5.cell.z;
-    fracA0 = c5.frac.y; fracB0 = c5.frac.z;
+    cellA0 = c4.cell.y; cellB0 = c4.cell.z;
+    fracA0 = c4.frac.y; fracB0 = c4.frac.z;
     faceId = select(2, 3, ad.x < 0.0);
   } else {
-    cellA0 = c5.cell.x; cellB0 = c5.cell.y;
-    fracA0 = c5.frac.x; fracB0 = c5.frac.y;
+    cellA0 = c4.cell.x; cellB0 = c4.cell.y;
+    fracA0 = c4.frac.x; fracB0 = c4.frac.y;
     faceId = select(4, 5, ad.z < 0.0);
   }
 
@@ -110,23 +124,23 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
     offsetVec = vec3<f32>(offA, offB, offD);
   }
 
-  let treeEastM = dot(offsetVec, u.east.xyz);
-  let treeNorthM = dot(offsetVec, u.north.xyz);
-
-  // Circular horizon boundary (eliminates harsh square forest edge in Overview)
-  if (length(vec2<f32>(treeEastM, treeNorthM)) > 2016.0) {
-    treePlaceOut[instIdx] = inst;
+  let localOffE = dot(offsetVec, u.east.xyz);
+  let localOffN = dot(offsetVec, u.north.xyz);
+  if (length(vec2<f32>(localOffE, localOffN)) > TREE_SCATTER_RADIUS_M) {
     return;
   }
+
+  let treeEastM = camE0 + localOffE;
+  let treeNorthM = camN0 + localOffN;
 
   // O(1) lookup of finest nested clipmap ring containing (treeEastM, treeNorthM)
   var foundRing: i32 = -1;
   var fuv = vec2<f32>(0.0);
-  for (var L: u32 = 0u; L < 12u; L = L + 1u) {
-    let m = ringMeta[L];
-    let cs = m.originCellSkirt.z;
-    let dx = treeEastM - m.originCellSkirt.x;
-    let dz = treeNorthM - m.originCellSkirt.y;
+  for (var L: u32 = 0u; L < 7u; L = L + 1u) {
+    let rMeta = ringMeta[L];
+    let cs = rMeta.originCellSkirt.z;
+    let dx = treeEastM - rMeta.originCellSkirt.x;
+    let dz = treeNorthM - rMeta.originCellSkirt.y;
     let half = 31.0 * cs;
     if (abs(dx) <= half && abs(dz) <= half) {
       foundRing = i32(L);
@@ -135,7 +149,6 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
   }
   if (foundRing < 0) {
-    treePlaceOut[instIdx] = inst;
     return;
   }
 
@@ -160,7 +173,6 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
     mix(bakedLandforms[i01], bakedLandforms[i11], fx),
     fz
   );
-  // Pure continuous central-difference slope from `bakedNormals.w`
   let slope = mix(
     mix(bakedNormals[i00].w, bakedNormals[i10].w, fx),
     mix(bakedNormals[i01].w, bakedNormals[i11].w, fx),
@@ -177,40 +189,7 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
   let curDrop = (treeEastM * treeEastM + treeNorthM * treeNorthM) * (0.5 / max(u.anchorDir.w, 1000.0));
   let trueGroundM = heightM + curDrop;
 
-  let hasBio = u.flags.x > 0.5 && u.flags.z < 0.5 && u.flags.w < 0.5;
   let hasOcean = u.flags.y > 0.5 && seaLevel > 0.001;
-  let hSpecA = hash3f(ce, cn, faceId + 6, seed + 12703u);
-  let hSpecB = hash3f(ce, cn, faceId + 12, seed + 12829u);
-  let hKeep = hash3f(ce, cn, faceId, seed + 12007u);
-  let yaw = hJit.z * 6.2831853;
-  let tint = hash3f(ce, cn, faceId, seed + 13001u);
-
-  // Branch A: Polar ocean calving icebergs (5 = Tabular, 6 = Pinnacle Spire)
-  if (hasOcean && freezingK > 1.0 && u.flags.z < 0.5 && u.flags.w < 0.5 && trueGroundM < -1.5) {
-    let bergBand =
-      smootherstep(freezingK - 4.5, freezingK - 2.2, tempK) *
-      (1.0 - smootherstep(freezingK + 2.5, freezingK + 13.5, tempK));
-    if (bergBand > 0.02 && hKeep <= bergBand * 0.085) {
-      let bergSp = select(6u, 5u, hSpecA < 0.55);
-      let bergScale = mix(0.45, 1.0, bergBand);
-      let bergH = select(
-        clamp((12.0 + hJit.x * 20.0) * bergScale, 6.0, 34.0),
-        clamp((10.0 + hJit.x * 16.0) * bergScale, 5.0, 28.0),
-        bergSp == 5u
-      );
-      let bergW = select(1.00 + hJit.y * 0.75, 1.55 + hJit.y * 1.15, bergSp == 5u);
-      let bSlot = atomicAdd(&treeIndirectArgs[bergSp * 5u + 1u], 1u);
-      if (bSlot >= 16384u) {
-        return;
-      }
-      atomicAdd(&treeIndirectArgs[(7u + bergSp) * 5u + 1u], 1u);
-      inst.posAndHeight = vec4<f32>(treeEastM, -curDrop, treeNorthM, bergH);
-      inst.scaleYawTintAlive = vec4<f32>(bergW, yaw, tint, f32(bergSp) + 1.0);
-      treePlaceOut[bergSp * 16384u + bSlot] = inst;
-    }
-    return;
-  }
-
   let dryOk = !hasOcean || (trueGroundM > 0.8 && altNorm > 0.012);
   let coastW = select(1.0, smootherstep(0.012, 0.075, altNorm), hasOcean);
   let timberW = 1.0 - smootherstep(0.32, 0.68, altNorm);
@@ -218,77 +197,97 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
   let tempW = select(1.0, smootherstep(freezingK - 8.0, freezingK + 4.0, tempK), freezingK > 1.0);
   let slopeW = 1.0 - smootherstep(0.20, 0.42, slope);
   let lavaFissureW = (1.0 - smootherstep(0.04, 0.14, lf.x)) * (1.0 - smootherstep(0.35, 0.58, lf.y));
-  let treeSuit = coastW * timberW * moistW * tempW * slopeW * lavaFissureW;
+  let baseSuit = coastW * timberW * moistW * tempW * slopeW * lavaFissureW;
 
-  if (!hasBio || !dryOk || treeSuit <= 0.005) {
+  if (!dryOk || baseSuit <= 0.005) {
     return;
   }
+
+  // Low-frequency 3D planet-anchored fBm clumping mask for organic groves & clearings
+  let propWorldDelta = treeEastM * u.east.xyz + treeNorthM * u.north.xyz;
+  let clumpN = fbm3DPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, propWorldDelta, 8u, seed + 19013u, 3u);
+  let clumpMask = smoothstep(0.24, 0.76, clumpN);
+  let treeSuit = baseSuit * mix(0.18, 1.25, clumpMask);
+
+  let hSpecA = hash3f(ce, cn, faceId + 6, seed + 12703u);
+  let hSpecB = hash3f(ce, cn, faceId + 12, seed + 12829u);
+  let hKeep = hash3f(ce, cn, faceId, seed + 12007u);
+  let hArch = hash3f(ce, cn, faceId + 19, seed + 13513u);
 
   let dT = select(20.0, tempK - freezingK, freezingK > 1.0) + (hSpecA - 0.5) * 7.0;
   let mJit = moist + (hSpecB - 0.5) * 0.08;
 
-  var speciesId: u32 = 1u;
-  var speciesDensity: f32 = 0.84;
-  var baseH: f32 = 17.0 + hJit.x * 17.0;
-  var widthScale: f32 = 0.95 + hJit.y * 0.33;
-  var minH: f32 = 10.0;
-  var maxH: f32 = 64.0;
+  var biomeId: u32 = 1u;
+  var speciesDensity: f32 = 0.72;
+  var baseH: f32 = 16.0 + hJit.x * 16.0;
+  var widthScale: f32 = 0.92 + hJit.y * 0.34;
+  var minH: f32 = 9.0;
+  var maxH: f32 = 58.0;
 
   if (mJit < 0.30 || dT < 3.0) {
-    speciesId = 4u;
-    speciesDensity = 0.44;
-    baseH = 3.2 + hJit.x * 4.6;
+    biomeId = 4u;
+    speciesDensity = 0.42;
+    baseH = 3.2 + hJit.x * 4.4;
     widthScale = 1.15 + hJit.y * 0.45;
     minH = 2.4;
-    maxH = 10.0;
+    maxH = 9.5;
   } else if (dT < 14.0 && mJit >= 0.38) {
-    speciesId = 0u;
-    speciesDensity = 0.82;
-    baseH = 16.0 + hJit.x * 20.0;
-    widthScale = 0.72 + hJit.y * 0.22;
+    biomeId = 0u;
+    speciesDensity = 0.74;
+    baseH = 15.0 + hJit.x * 18.0;
+    widthScale = 0.74 + hJit.y * 0.24;
   } else if (dT >= 26.0 && mJit >= 0.52) {
-    speciesId = 2u;
-    speciesDensity = 0.92;
-    baseH = 24.0 + hJit.x * 24.0;
-    widthScale = 1.05 + hJit.y * 0.33;
-  } else if (mJit >= 0.48) {
-    speciesId = 1u;
+    biomeId = 2u;
     speciesDensity = 0.84;
-    baseH = 17.0 + hJit.x * 17.0;
-    widthScale = 0.95 + hJit.y * 0.33;
+    baseH = 22.0 + hJit.x * 22.0;
+    widthScale = 1.02 + hJit.y * 0.34;
+  } else if (mJit >= 0.48) {
+    biomeId = 1u;
+    speciesDensity = 0.74;
+    baseH = 16.0 + hJit.x * 16.0;
+    widthScale = 0.92 + hJit.y * 0.34;
   } else {
-    speciesId = 3u;
+    biomeId = 3u;
     speciesDensity = 0.26;
-    baseH = 10.0 + hJit.x * 11.0;
-    widthScale = 1.15 + hJit.y * 0.35;
+    baseH = 10.0 + hJit.x * 10.0;
+    widthScale = 1.12 + hJit.y * 0.36;
     minH = 7.0;
-    maxH = 28.0;
+    maxH = 26.0;
   }
 
   if (hKeep > treeSuit * speciesDensity) {
     return;
   }
 
+  let variantId = min(2u, u32(hArch * 3.0));
+  let archId = biomeId * 3u + variantId;
   let gravScale = clamp(1.0 / pow(max(0.25, u.planet.gravity), 0.45), 0.55, 1.85);
-  let edgeScale = mix(0.55, 1.0, smootherstep(0.0, 0.42, treeSuit));
+  let edgeScale = mix(0.55, 1.0, smootherstep(0.0, 0.42, baseSuit));
   let treeH = clamp(baseH * gravScale * edgeScale, minH, maxH);
 
-  let slot = atomicAdd(&treeIndirectArgs[speciesId * 5u + 1u], 1u);
-  if (slot >= 16384u) {
+  let slot = atomicAdd(&treeIndirectArgs[archId * 5u + 1u], 1u);
+  if (slot >= TREE_MAX_PER_ARCH) {
     return;
   }
-  atomicAdd(&treeIndirectArgs[(7u + speciesId) * 5u + 1u], 1u);
-  inst.posAndHeight = vec4<f32>(treeEastM, heightM - 0.45, treeNorthM, treeH);
-  inst.scaleYawTintAlive = vec4<f32>(widthScale, yaw, tint, f32(speciesId) + 1.0);
-  treePlaceOut[speciesId * 16384u + slot] = inst;
+  atomicAdd(&treeIndirectArgs[(TREE_ARCHETYPE_COUNT + archId) * 5u + 1u], 1u);
+  atomicAdd(&treeIndirectArgs[(TREE_ARCHETYPE_COUNT * 2u + archId) * 5u + 1u], 1u);
+
+  var inst: TreeInstance;
+  inst.posAndHeight = vec4<f32>(treeEastM, heightM - 0.35, treeNorthM, treeH);
+  inst.scaleYawTintAlive = vec4<f32>(widthScale, hJit.z * 6.2831853, hash3f(ce, cn, faceId, seed + 13001u), f32(archId) + 1.0);
+  treePlaceOut[archId * TREE_MAX_PER_ARCH + slot] = inst;
 }
 
+// ── Render Bindings ──────────────────────────────────────────────────────────
 @group(0) @binding(1) var<storage, read> treeInstances: array<TreeInstance>;
+@group(0) @binding(2) var leafAtlasTex: texture_2d<f32>;
+@group(0) @binding(3) var leafAtlasSampler: sampler;
 
 struct TreeVSIn {
   @location(0) pos: vec3<f32>,
   @location(1) normal: vec3<f32>,
   @location(2) partAndAO: vec2<f32>,
+  @location(3) uv: vec2<f32>,
 };
 
 struct TreeVSOut {
@@ -296,11 +295,11 @@ struct TreeVSOut {
   @location(0) relPos: vec3<f32>,
   @location(1) normalLocal: vec3<f32>,
   @location(2) partAO: vec2<f32>,
-  @location(3) tint: f32,
-  @location(4) speciesId: f32,
+  @location(3) uv: vec2<f32>,
+  @location(4) metaPacked: vec4<f32>, // .x = tint, .y = biomeId, .z = camDist, .w = localHeight
 };
 
-fn evalTreeVertex(in: TreeVSIn, instanceIdx: u32, isLod1: bool) -> TreeVSOut {
+fn evalTreeVertex(in: TreeVSIn, instanceIdx: u32, lodTier: u32) -> TreeVSOut {
   let inst = treeInstances[instanceIdx];
   var out: TreeVSOut;
   if (inst.scaleYawTintAlive.w < 0.5) {
@@ -308,39 +307,43 @@ fn evalTreeVertex(in: TreeVSIn, instanceIdx: u32, isLod1: bool) -> TreeVSOut {
     out.relPos = vec3<f32>(0.0);
     out.normalLocal = vec3<f32>(0.0, 1.0, 0.0);
     out.partAO = vec2<f32>(0.0);
-    out.tint = 0.0;
-    out.speciesId = 0.0;
+    out.uv = vec2<f32>(0.0);
+    out.metaPacked = vec4<f32>(0.0);
     return out;
   }
 
-  let speciesF = max(0.0, inst.scaleYawTintAlive.w - 1.0);
+  let archF = max(0.0, inst.scaleYawTintAlive.w - 1.0);
+  let biomeF = floor(archF / 3.0 + 0.001);
   // Camera-relative render offset computed on CPU in f64 (`u.tileRelCam.xyz`)
   let baseRel = vec3<f32>(inst.posAndHeight.x, inst.posAndHeight.y, -inst.posAndHeight.z) + u.tileRelCam.xyz;
   let camDist = length(baseRel);
 
-  if ((!isLod1 && camDist >= 435.0) || (isLod1 && camDist < 435.0)) {
+  // 3-tier strict non-overlapping distance bands: LOD0 (0-30m), LOD1 (30-120m), LOD2 (120m+)
+  let inBand =
+    (lodTier == 0u && camDist < 30.0) ||
+    (lodTier == 1u && camDist >= 30.0 && camDist < 120.0) ||
+    (lodTier == 2u && camDist >= 120.0);
+  if (!inBand) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     out.relPos = baseRel;
     out.normalLocal = vec3<f32>(0.0, 1.0, 0.0);
     out.partAO = vec2<f32>(0.0);
-    out.tint = 0.0;
-    out.speciesId = speciesF;
+    out.uv = vec2<f32>(0.0);
+    out.metaPacked = vec4<f32>(0.0, biomeF, camDist, 0.0);
     return out;
   }
 
-  let rimFade = select(
-    1.0,
-    1.0 - smootherstep(1720.0, 2016.0, length(inst.posAndHeight.xz)),
-    isLod1
-  );
-  let distFade = (1.0 - smoothstep(3800.0, 6200.0, camDist)) * rimFade;
+  // Smooth circular rim fade around camera-centered scatter footprint
+  let horizFromCam = length(baseRel.xz);
+  let rimFade = 1.0 - smootherstep(780.0, TREE_SCATTER_RADIUS_M, horizFromCam);
+  let distFade = (1.0 - smoothstep(1400.0, 2200.0, camDist)) * rimFade;
   if (distFade <= 0.005) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     out.relPos = baseRel;
     out.normalLocal = vec3<f32>(0.0, 1.0, 0.0);
     out.partAO = vec2<f32>(0.0);
-    out.tint = 0.0;
-    out.speciesId = speciesF;
+    out.uv = vec2<f32>(0.0);
+    out.metaPacked = vec4<f32>(0.0, biomeF, camDist, 0.0);
     return out;
   }
 
@@ -351,13 +354,13 @@ fn evalTreeVertex(in: TreeVSIn, instanceIdx: u32, isLod1: bool) -> TreeVSOut {
   let sy = sin(yaw);
 
   var lp = vec3<f32>(in.pos.x * treeW, in.pos.y * treeH, in.pos.z * treeW);
-  if (speciesF > 4.5) {
-    lp.y = lp.y + sin(u.cameraMeta.w * 0.75 + inst.scaleYawTintAlive.z * 12.56) * 0.22;
-  } else if (!isLod1) {
-    let shrubDamp = select(1.0, 0.25, speciesF > 3.5);
-    let swayAmp = clamp(u.cameraMeta.y, 0.0, 1.0) * 0.045 * in.partAndAO.x * shrubDamp;
-    let sway = sin(u.cameraMeta.w * 1.4 + inst.scaleYawTintAlive.z * 12.56) * swayAmp * lp.y;
-    lp.x = lp.x + sway;
+  if (lodTier <= 1u) {
+    let shrubDamp = select(1.0, 0.28, biomeF > 3.5);
+    let swayAmp = clamp(u.cameraMeta.y, 0.0, 1.0) * 0.042 * in.partAndAO.x * shrubDamp;
+    let ph = inst.scaleYawTintAlive.z * 12.56637;
+    let gust = sin(u.cameraMeta.w * 1.35 + ph) + 0.38 * cos(u.cameraMeta.w * 2.65 + ph * 1.7);
+    lp.x = lp.x + gust * swayAmp * lp.y;
+    lp.z = lp.z + cos(u.cameraMeta.w * 1.10 + ph * 0.8) * swayAmp * 0.45 * lp.y;
   }
 
   let rotPos = vec3<f32>(lp.x * cy - lp.z * sy, lp.y, lp.x * sy + lp.z * cy);
@@ -368,24 +371,43 @@ fn evalTreeVertex(in: TreeVSIn, instanceIdx: u32, isLod1: bool) -> TreeVSOut {
   out.relPos = relPos;
   out.normalLocal = rotN;
   out.partAO = in.partAndAO;
-  out.tint = inst.scaleYawTintAlive.z;
-  out.speciesId = speciesF;
+  out.uv = in.uv;
+  out.metaPacked = vec4<f32>(inst.scaleYawTintAlive.z, biomeF, camDist, in.pos.y);
   return out;
 }
 
 @vertex
 fn vs_tree_lod0(in: TreeVSIn, @builtin(instance_index) instanceIdx: u32) -> TreeVSOut {
-  return evalTreeVertex(in, instanceIdx, false);
+  return evalTreeVertex(in, instanceIdx, 0u);
 }
 
 @vertex
 fn vs_tree_lod1(in: TreeVSIn, @builtin(instance_index) instanceIdx: u32) -> TreeVSOut {
-  return evalTreeVertex(in, instanceIdx, true);
+  return evalTreeVertex(in, instanceIdx, 1u);
 }
 
-@fragment
-fn fs_tree(in: TreeVSOut) -> @location(0) vec4<f32> {
-  let sp = u32(in.speciesId + 0.5);
+@vertex
+fn vs_tree_lod2(in: TreeVSIn, @builtin(instance_index) instanceIdx: u32) -> TreeVSOut {
+  return evalTreeVertex(in, instanceIdx, 2u);
+}
+
+fn barkNoise(uv: vec2<f32>) -> f32 {
+  let ang = uv.x * 6.2831853;
+  let cx = cos(ang) * 4.5;
+  let cz = sin(ang) * 4.5;
+  let ridge = abs(sin(cx * 3.8 + sin(uv.y * 14.0 + cz * 1.7) * 0.65));
+  let grain = sin(uv.y * 46.0 + cx * 7.2) * 0.5 + 0.5;
+  return clamp(mix(ridge, grain, 0.28), 0.0, 1.0);
+}
+
+fn shadeTreeSurface(in: TreeVSOut, atlasSample: vec4<f32>, useAtlas: bool) -> vec4<f32> {
+  let tint = in.metaPacked.x;
+  let biome = u32(in.metaPacked.y + 0.5);
+  let camDist = in.metaPacked.z;
+  let localH = in.metaPacked.w;
+  // Fade all high-frequency procedural bump/noise detail with distance to eliminate shimmering
+  let detailFade = 1.0 - smoothstep(20.0, 150.0, camDist);
+
   let L = normalize(u.sunDir.xyz);
   let N = normalize(in.normalLocal);
   let ndl = max(0.0, dot(N, L));
@@ -394,49 +416,61 @@ fn fs_tree(in: TreeVSOut) -> @location(0) vec4<f32> {
   let skyAmbient = mix(vec3<f32>(0.09, 0.10, 0.14), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.35), dayFactor * atmo);
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.32);
 
-  var lit = vec3<f32>(0.0);
-  if (sp >= 5u) {
-    let iceWall = mix(vec3<f32>(0.42, 0.74, 0.92), u.ice.rgb * vec3<f32>(0.84, 0.96, 1.08), 0.55);
-    let snowTop = mix(u.ice.rgb, vec3<f32>(0.97, 0.99, 1.0), 0.65);
-    let iceBase = mix(iceWall, snowTop, step(0.5, in.partAO.x)) * (0.92 + in.tint * 0.12) * in.partAO.y;
-    let iceWrap = max(0.0, (dot(N, L) + 0.55) / 1.55);
-    let V = normalize(-in.relPos);
-    let H = normalize(L + V);
-    let iceSpec = pow(max(0.0, dot(N, H)), 36.0) * 0.40 * dayFactor;
-    lit = iceBase * (skyAmbient * (0.58 + 0.36 * max(0.0, N.y)) + starTint * (ndl * 0.95 + iceWrap * 0.42)) + starTint * iceSpec;
+  var barkScale: f32 = 0.44;
+  var leafTint = u.flora.rgb;
+  if (biome == 0u) {
+    leafTint = u.flora.rgb * vec3<f32>(0.58, 0.78, 0.86);
+    barkScale = 0.38;
+  } else if (biome == 1u) {
+    leafTint = u.flora.rgb * mix(vec3<f32>(0.94, 1.06, 0.84), vec3<f32>(1.16, 1.00, 0.68), tint * 0.45);
+    barkScale = 0.46;
+  } else if (biome == 2u) {
+    leafTint = u.flora.rgb * vec3<f32>(0.72, 1.18, 0.74);
+    barkScale = 0.34;
+  } else if (biome == 3u) {
+    leafTint = mix(u.flora.rgb * vec3<f32>(1.06, 1.02, 0.66), u.landLow.rgb * vec3<f32>(0.95, 1.02, 0.56), 0.28);
+    barkScale = 0.52;
   } else {
-    var barkScale: f32 = 0.44;
-    var leafTint = u.flora.rgb;
-    if (sp == 0u) {
-      leafTint = u.flora.rgb * vec3<f32>(0.60, 0.80, 0.88);
-      barkScale = 0.38;
-    } else if (sp == 1u) {
-      leafTint = u.flora.rgb * mix(vec3<f32>(0.96, 1.06, 0.86), vec3<f32>(1.14, 1.02, 0.72), in.tint * 0.45);
-      barkScale = 0.46;
-    } else if (sp == 2u) {
-      leafTint = u.flora.rgb * vec3<f32>(0.74, 1.18, 0.76);
-      barkScale = 0.35;
-    } else if (sp == 3u) {
-      leafTint = mix(u.flora.rgb * vec3<f32>(1.06, 1.02, 0.68), u.landLow.rgb * vec3<f32>(0.95, 1.02, 0.56), 0.28);
-      barkScale = 0.52;
-    } else {
-      leafTint = mix(u.flora.rgb * 0.78, u.landLow.rgb * 0.96, 0.42);
-      barkScale = 0.50;
-    }
-
-    let barkCol = u.landLow.rgb * barkScale;
-    let leafVar = 0.82 + in.tint * 0.36;
-    let leafCol = leafTint * leafVar * mix(0.88, 1.12, in.partAO.y);
-    let baseCol = mix(barkCol, leafCol, step(0.5, in.partAO.x)) * in.partAO.y;
-    let wrap = max(0.0, (dot(N, L) + 0.35) / 1.35) * in.partAO.x * 0.35;
-    lit = baseCol * (skyAmbient * (0.34 + 0.28 * max(0.0, N.y)) + starTint * (ndl * 1.18 + wrap));
+    leafTint = mix(u.flora.rgb * 0.78, u.landLow.rgb * 0.96, 0.42);
+    barkScale = 0.50;
   }
+
+  let isLeaf = step(0.5, in.partAO.x);
+  // Cylindrical bark noise + strong ground-contact AO at trunk base
+  let bN = mix(0.72, barkNoise(in.uv), detailFade);
+  let rootAO = mix(0.42, 1.0, smoothstep(0.0, 0.24, localH));
+  let barkCol = u.landLow.rgb * barkScale * (0.72 + bN * 0.52) * rootAO;
+
+  // Foliage hue variation + atlas vein/depth shading + fake crown AO
+  let hueShift = mix(vec3<f32>(0.92, 1.04, 0.92), vec3<f32>(1.10, 0.98, 0.84), tint);
+  let atlasShade = select(1.0, mix(1.0, 0.70 + atlasSample.r * 0.58, detailFade), useAtlas);
+  let veinLift = select(0.0, atlasSample.g * 0.16 * detailFade, useAtlas);
+  let leafCol = leafTint * hueShift * atlasShade * (0.86 + in.partAO.y * 0.28) + vec3<f32>(veinLift) * leafTint;
+
+  let baseCol = mix(barkCol, leafCol, isLeaf) * in.partAO.y;
+  let wrap = max(0.0, (dot(N, L) + 0.38) / 1.38) * isLeaf * 0.38;
+  var lit = baseCol * (skyAmbient * (0.36 + 0.28 * max(0.0, N.y)) + starTint * (ndl * 1.18 + wrap));
   lit = lit / (vec3<f32>(0.88) + lit * 0.32);
 
-  let dist = length(in.relPos);
-  let fogT = smoothstep(u.extra.x * 0.14, u.extra.x, dist);
+  let fogT = smoothstep(u.extra.x * 0.14, u.extra.x, camDist);
   let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
   lit = mix(lit, atmoFogColor, fogT * clamp(atmo * 0.92, 0.0, 0.92));
 
   return vec4<f32>(lit, 1.0);
+}
+
+// LOD0 fragment shader: crisp alpha masking (`discard`), NEVER alpha blending.
+@fragment
+fn fs_tree_lod0(in: TreeVSOut) -> @location(0) vec4<f32> {
+  let atlasSample = textureSample(leafAtlasTex, leafAtlasSampler, in.uv);
+  if (in.partAO.x > 0.5 && atlasSample.a < 0.48) {
+    discard;
+  }
+  return shadeTreeSurface(in, atlasSample, true);
+}
+
+// LOD1 & LOD2 fragment shader: pure opaque, zero `discard` -> hardware Early-Z intact!
+@fragment
+fn fs_tree_opaque(in: TreeVSOut) -> @location(0) vec4<f32> {
+  return shadeTreeSurface(in, vec4<f32>(1.0), false);
 }

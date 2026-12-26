@@ -1,30 +1,39 @@
 /**
- * Zook Astro — Procedural Low-Poly 5-Species Biome Flora Mesh Atlas
+ * Zook Astro — Procedural 15-Archetype, 3-Tier Foliage LOD Tree Atlas
  *
- * Pure CPU geometry builder emitting 5 distinct unit-height (`y ∈ [0, 1]`)
- * stylized faceted flora assets for GPU-instanced `drawIndexedIndirect` rendering:
- *   0 = Subarctic / Boreal Conifer (narrow 4-tier spruce)
- *   1 = Temperate Broadleaf (sturdy oak/maple with boughs & multi-lobe crown)
- *   2 = Tropical Rainforest Emergent (buttressed tall trunk + wide umbrella crown)
- *   3 = Grassland / Savanna Acacia (Y-branching slender trunk + flat parasol)
- *   4 = Shrubland / Chaparral & Tundra Scrub (low multi-stem bush mounds)
+ * Pure CPU geometry builder emitting 5 biomes × 3 archetypes = 15 unit-height
+ * (`y ∈ [0, 1]`) botanical archetypes for GPU-instanced `drawIndexedIndirect`:
+ *   Biome 0 Subarctic (0..2, atlas Q0): Tall Spire Spruce, Broad Alpine Pine, Taiga Fir
+ *   Biome 1 Temperate (3..5, atlas Q1): Spreading Oak, Tall Oval Maple, Twin-Fork Birch
+ *   Biome 2 Tropical  (6..8, atlas Q2): Buttressed Kapok, Fan-Crown Palm, Multi-Tier Giant
+ *   Biome 3 Grassland (9..11, atlas Q3): Umbrella Acacia, Baobab Savanna, Dual-Parasol Thorn
+ *   Biome 4 Shrubland (12..14, atlas Q3): Chaparral Bush, Juniper Scrub, Flowering Heath
  *
- * Vertex layout (stride = 32 bytes / 8 floats):
- *   pos.xyz (12 B) | normal.xyz (12 B) | partId (4 B: 0=bark, 1=foliage) | crownAO (4 B)
+ * 3-Tier LODs:
+ *   - LOD0 (0–30 m): Tapered trunks/boughs (`partId=0`) + tightly trimmed 8-vertex
+ *     octagonal polygonal leaf-cluster cards (`partId=1`) mapped into the `512×512`
+ *     procedural leaf atlas. Alpha-masked (`discard`), never alpha-blended.
+ *   - LOD1 (30–120 m): Tapered trunks + solid low-poly opaque canopy puffs (NO `discard`).
+ *   - LOD2 (120 m+): Ultra-light opaque biome-matched impostors (NO `discard`).
+ *
+ * Vertex layout (`TREE_VERTEX_STRIDE = 40` bytes / 10 floats):
+ *   pos.xyz (12 B) | normal.xyz (12 B) | partId (4 B) | crownAO (4 B) | uv.xy (8 B)
  */
 
 export const TREE_GRID_SIDE = 128;
-export const TREE_MAX_INSTANCES = TREE_GRID_SIDE * TREE_GRID_SIDE; // 16,384
-export const TREE_VERTEX_STRIDE = 32; // 8 floats
+export const TREE_BIOME_COUNT = 5;
+export const TREE_ARCHETYPES_PER_BIOME = 3;
+export const TREE_ARCHETYPE_COUNT = TREE_BIOME_COUNT * TREE_ARCHETYPES_PER_BIOME; // 15
+export const TREE_MAX_PER_ARCHETYPE = 4096;
+export const TREE_MAX_INSTANCES = TREE_GRID_SIDE * TREE_GRID_SIDE; // 16,384 (legacy alias)
+export const TREE_VERTEX_STRIDE = 40; // 10 floats
 
 export const TREE_SPECIES_SUBARCTIC = 0;
 export const TREE_SPECIES_TEMPERATE = 1;
 export const TREE_SPECIES_TROPICAL = 2;
 export const TREE_SPECIES_GRASSLAND = 3;
 export const TREE_SPECIES_SHRUBLAND = 4;
-export const TREE_SPECIES_ICEBERG_TABULAR = 5;
-export const TREE_SPECIES_ICEBERG_SPIRE = 6;
-export const TREE_SPECIES_COUNT = 7;
+export const TREE_SPECIES_COUNT = TREE_ARCHETYPE_COUNT; // 15
 
 export interface ProceduralTreeMeshData {
   vertices: Float32Array;
@@ -44,10 +53,9 @@ export interface BiomeTreeAtlasMeshData extends ProceduralTreeMeshData {
 }
 
 type V3 = readonly [number, number, number];
+type V2 = readonly [number, number];
 
-function add3(a: V3, b: V3): V3 {
-  return [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-}
+const FLOATS_PER_VERT = 10;
 
 function sub3(a: V3, b: V3): V3 {
   return [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -62,7 +70,24 @@ function norm3(v: V3): V3 {
   return [v[0] / l, v[1] / l, v[2] / l];
 }
 
-function pushFaceTri(
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function pushVert(
+  verts: number[],
+  p: V3,
+  n: V3,
+  partId: number,
+  ao: number,
+  uv: V2
+): number {
+  const idx = verts.length / FLOATS_PER_VERT;
+  verts.push(p[0], p[1], p[2], n[0], n[1], n[2], partId, ao, clamp01(uv[0]), clamp01(uv[1]));
+  return idx;
+}
+
+function pushFaceTriUV(
   verts: number[],
   inds: number[],
   a: V3,
@@ -71,19 +96,19 @@ function pushFaceTri(
   partId: number,
   aoA: number,
   aoB: number,
-  aoC: number
+  aoC: number,
+  uvA: V2,
+  uvB: V2,
+  uvC: V2
 ): void {
   const n = norm3(cross3(sub3(b, a), sub3(c, a)));
-  const base = verts.length / 8;
-  verts.push(
-    a[0], a[1], a[2], n[0], n[1], n[2], partId, aoA,
-    b[0], b[1], b[2], n[0], n[1], n[2], partId, aoB,
-    c[0], c[1], c[2], n[0], n[1], n[2], partId, aoC
-  );
-  inds.push(base, base + 1, base + 2);
+  const ia = pushVert(verts, a, n, partId, aoA, uvA);
+  const ib = pushVert(verts, b, n, partId, aoB, uvB);
+  const ic = pushVert(verts, c, n, partId, aoC, uvC);
+  inds.push(ia, ib, ic);
 }
 
-/** Builds a tapered faceted limb/trunk between arbitrary 3D endpoints `p0 -> p1`. */
+/** Builds a tapered faceted limb/trunk with cylindrical bark UVs (`u ∈ [0,1]`, `v ∈ [0,1]`). */
 function pushTaperedLimb(
   verts: number[],
   inds: number[],
@@ -92,7 +117,6 @@ function pushTaperedLimb(
   r0: number,
   r1: number,
   sides: number,
-  partId: number,
   ao0: number,
   ao1: number
 ): void {
@@ -100,10 +124,14 @@ function pushTaperedLimb(
   const ref: V3 = Math.abs(axis[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
   const u = norm3(cross3(ref, axis));
   const v = norm3(cross3(axis, u));
+  const v0 = clamp01(p0[1]);
+  const v1 = clamp01(p1[1]);
 
   for (let i = 0; i < sides; i++) {
-    const a0 = (i / sides) * Math.PI * 2;
-    const a1 = ((i + 1) / sides) * Math.PI * 2;
+    const u0 = i / sides;
+    const u1 = (i + 1) / sides;
+    const a0 = u0 * Math.PI * 2;
+    const a1 = u1 * Math.PI * 2;
     const c0 = Math.cos(a0), s0 = Math.sin(a0);
     const c1 = Math.cos(a1), s1 = Math.sin(a1);
     const dir0: V3 = [u[0] * c0 + v[0] * s0, u[1] * c0 + v[1] * s0, u[2] * c0 + v[2] * s0];
@@ -113,12 +141,105 @@ function pushTaperedLimb(
     const b1: V3 = [p0[0] + dir1[0] * r0, p0[1] + dir1[1] * r0, p0[2] + dir1[2] * r0];
     const t0: V3 = [p1[0] + dir0[0] * r1, p1[1] + dir0[1] * r1, p1[2] + dir0[2] * r1];
     const t1: V3 = [p1[0] + dir1[0] * r1, p1[1] + dir1[1] * r1, p1[2] + dir1[2] * r1];
-    pushFaceTri(verts, inds, b0, t1, t0, partId, ao0, ao1, ao1);
-    pushFaceTri(verts, inds, b0, b1, t1, partId, ao0, ao0, ao1);
+    pushFaceTriUV(verts, inds, b0, t1, t0, 0.0, ao0, ao1, ao1, [u0, v0], [u1, v1], [u0, v1]);
+    pushFaceTriUV(verts, inds, b0, b1, t1, 0.0, ao0, ao0, ao1, [u0, v0], [u1, v0], [u1, v1]);
   }
 }
 
-/** Builds a vertical faceted cone tier with optional underside cap (outward CCW). */
+/**
+ * Emits a tightly trimmed 8-vertex octagonal polygonal leaf-cluster card hugging
+ * its atlas quadrant (`qx, qy ∈ {0, 1}`) with outward-biased volumetric normals.
+ */
+function pushLeafCard(
+  verts: number[],
+  inds: number[],
+  center: V3,
+  right: V3,
+  up: V3,
+  halfW: number,
+  halfH: number,
+  crownCenter: V3,
+  aoBase: number,
+  qx: number,
+  qy: number
+): void {
+  const octPts: ReadonlyArray<readonly [number, number]> = [
+    [0.0, -1.0],
+    [0.72, -0.68],
+    [1.0, 0.0],
+    [0.72, 0.68],
+    [0.0, 1.0],
+    [-0.72, 0.68],
+    [-1.0, 0.0],
+    [-0.72, -0.68],
+  ];
+  const uvMinX = qx * 0.5 + 0.015;
+  const uvMinY = qy * 0.5 + 0.015;
+  const uvSpan = 0.47;
+
+  const rN = norm3(right);
+  const uN = norm3(up);
+  const cardNormal = norm3(cross3(rN, uN));
+
+  const ringIdx: number[] = [];
+  for (let i = 0; i < octPts.length; i++) {
+    const [ox, oy] = octPts[i];
+    const px = center[0] + rN[0] * ox * halfW + uN[0] * oy * halfH;
+    const py = clamp01(center[1] + rN[1] * ox * halfW + uN[1] * oy * halfH);
+    const pz = center[2] + rN[2] * ox * halfW + uN[2] * oy * halfH;
+    const outVec = norm3([px - crownCenter[0], py - crownCenter[1] + 0.14, pz - crownCenter[2]]);
+    const n = norm3([
+      outVec[0] * 0.78 + cardNormal[0] * 0.22,
+      outVec[1] * 0.78 + cardNormal[1] * 0.22,
+      outVec[2] * 0.78 + cardNormal[2] * 0.22,
+    ]);
+    const ao = clamp01(aoBase + (oy * 0.08 + 0.04));
+    const u = uvMinX + (ox * 0.46 + 0.5) * uvSpan;
+    const v = uvMinY + (oy * 0.46 + 0.5) * uvSpan;
+    ringIdx.push(pushVert(verts, [px, py, pz], n, 1.0, ao, [u, v]));
+  }
+  const cOut = norm3([center[0] - crownCenter[0], center[1] - crownCenter[1] + 0.16, center[2] - crownCenter[2]]);
+  const cIdx = pushVert(
+    verts,
+    [center[0], clamp01(center[1]), center[2]],
+    cOut,
+    1.0,
+    clamp01(aoBase - 0.06),
+    [uvMinX + 0.5 * uvSpan, uvMinY + 0.5 * uvSpan]
+  );
+  for (let i = 0; i < 8; i++) {
+    inds.push(cIdx, ringIdx[i], ringIdx[(i + 1) % 8]);
+  }
+}
+
+/** Builds a vertical ring of angled octagonal leaf cards around `center`. */
+function pushLeafRosette(
+  verts: number[],
+  inds: number[],
+  center: V3,
+  radius: number,
+  cardW: number,
+  cardH: number,
+  count: number,
+  pitchRad: number,
+  rotOffset: number,
+  crownCenter: V3,
+  ao: number,
+  qx: number,
+  qy: number
+): void {
+  const cp = Math.cos(pitchRad), sp = Math.sin(pitchRad);
+  for (let i = 0; i < count; i++) {
+    const a = rotOffset + (i / count) * Math.PI * 2;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const pos: V3 = [center[0] + ca * radius, center[1], center[2] + sa * radius];
+    const right: V3 = [-sa, 0, ca];
+    const up: V3 = [ca * sp, cp, sa * sp];
+    pushLeafCard(verts, inds, pos, right, up, cardW, cardH, crownCenter, ao, qx, qy);
+  }
+}
+
+/** Solid outward-CCW cone tier for opaque LOD1/LOD2 canopies (zero `discard`). */
 function pushConeTier(
   verts: number[],
   inds: number[],
@@ -132,20 +253,20 @@ function pushConeTier(
   withCap: boolean
 ): void {
   const apex: V3 = [0, y1, 0];
-  const centerBot: V3 = [0, y0, 0];
+  const botC: V3 = [0, y0, 0];
   for (let i = 0; i < sides; i++) {
     const a0 = rot + (i / sides) * Math.PI * 2;
     const a1 = rot + ((i + 1) / sides) * Math.PI * 2;
     const p0: V3 = [Math.cos(a0) * r, y0, Math.sin(a0) * r];
     const p1: V3 = [Math.cos(a1) * r, y0, Math.sin(a1) * r];
-    pushFaceTri(verts, inds, p0, apex, p1, 1.0, ao0, ao1, ao0);
+    pushFaceTriUV(verts, inds, p0, apex, p1, 1.0, ao0, ao1, ao0, [i / sides, 0.2], [0.5, 0.9], [(i + 1) / sides, 0.2]);
     if (withCap) {
-      pushFaceTri(verts, inds, p0, p1, centerBot, 1.0, ao0 * 0.82, ao0 * 0.82, ao0 * 0.68);
+      pushFaceTriUV(verts, inds, p0, p1, botC, 1.0, ao0 * 0.82, ao0 * 0.82, ao0 * 0.66, [0.5, 0.5], [0.6, 0.5], [0.5, 0.6]);
     }
   }
 }
 
-/** Builds a stylized faceted dome (bipyramid-equator) centered at `center` with `(rx, ry)`. */
+/** Solid outward-CCW faceted dome for opaque LOD1/LOD2 canopies. */
 function pushFacetedDome(
   verts: number[],
   inds: number[],
@@ -158,26 +279,27 @@ function pushFacetedDome(
   aoMid: number,
   aoTop: number
 ): void {
-  const top: V3 = [center[0], center[1] + ry, center[2]];
-  const bot: V3 = [center[0], center[1] - ry * 0.72, center[2]];
+  const top: V3 = [center[0], clamp01(center[1] + ry), center[2]];
+  const bot: V3 = [center[0], Math.max(0.02, center[1] - ry * 0.72), center[2]];
   const ringTop: V3[] = [];
   const ringBot: V3[] = [];
   for (let i = 0; i < sides; i++) {
     const a = rot + (i / sides) * Math.PI * 2;
     const ca = Math.cos(a), sa = Math.sin(a);
-    ringTop.push([center[0] + ca * rx * 0.78, center[1] + ry * 0.36, center[2] + sa * rx * 0.78]);
-    ringBot.push([center[0] + ca * rx, center[1] - ry * 0.16, center[2] + sa * rx]);
+    ringTop.push([center[0] + ca * rx * 0.78, clamp01(center[1] + ry * 0.36), center[2] + sa * rx * 0.78]);
+    ringBot.push([center[0] + ca * rx, Math.max(0.02, center[1] - ry * 0.16), center[2] + sa * rx]);
   }
   for (let i = 0; i < sides; i++) {
     const j = (i + 1) % sides;
-    pushFaceTri(verts, inds, ringTop[i], top, ringTop[j], 1.0, aoMid, aoTop, aoMid);
-    pushFaceTri(verts, inds, ringBot[i], ringTop[i], ringTop[j], 1.0, aoBot, aoMid, aoMid);
-    pushFaceTri(verts, inds, ringBot[i], ringTop[j], ringBot[j], 1.0, aoBot, aoMid, aoBot);
-    pushFaceTri(verts, inds, ringBot[i], ringBot[j], bot, 1.0, aoBot * 0.85, aoBot * 0.85, aoBot * 0.65);
+    const u0 = i / sides, u1 = (i + 1) / sides;
+    pushFaceTriUV(verts, inds, ringTop[i], top, ringTop[j], 1.0, aoMid, aoTop, aoMid, [u0, 0.7], [0.5, 0.95], [u1, 0.7]);
+    pushFaceTriUV(verts, inds, ringBot[i], ringTop[i], ringTop[j], 1.0, aoBot, aoMid, aoMid, [u0, 0.3], [u0, 0.7], [u1, 0.7]);
+    pushFaceTriUV(verts, inds, ringBot[i], ringTop[j], ringBot[j], 1.0, aoBot, aoMid, aoBot, [u0, 0.3], [u1, 0.7], [u1, 0.3]);
+    pushFaceTriUV(verts, inds, ringBot[i], ringBot[j], bot, 1.0, aoBot * 0.85, aoBot * 0.85, aoBot * 0.65, [u0, 0.3], [u1, 0.3], [0.5, 0.1]);
   }
 }
 
-/** Builds a wide flat-topped parasol/umbrella crown between `y0..y1` centered at `(ox, 0, oz)`. */
+/** Solid outward-CCW wide parasol crown for Tropical/Grassland LOD1/LOD2. */
 function pushFlatCrown(
   verts: number[],
   inds: number[],
@@ -205,228 +327,145 @@ function pushFlatCrown(
   }
   for (let i = 0; i < sides; i++) {
     const j = (i + 1) % sides;
-    pushFaceTri(verts, inds, rUp[i], topC, rUp[j], 1.0, aoTop * 0.94, aoTop, aoTop * 0.94);
-    pushFaceTri(verts, inds, rMid[i], rUp[i], rUp[j], 1.0, aoBot * 1.08, aoTop * 0.94, aoTop * 0.94);
-    pushFaceTri(verts, inds, rMid[i], rUp[j], rMid[j], 1.0, aoBot * 1.08, aoTop * 0.94, aoBot * 1.08);
-    pushFaceTri(verts, inds, rMid[i], rMid[j], botC, 1.0, aoBot * 0.84, aoBot * 0.84, aoBot * 0.66);
+    pushFaceTriUV(verts, inds, rUp[i], topC, rUp[j], 1.0, aoTop * 0.94, aoTop, aoTop * 0.94, [0.2, 0.8], [0.5, 0.95], [0.8, 0.8]);
+    pushFaceTriUV(verts, inds, rMid[i], rUp[i], rUp[j], 1.0, aoBot * 1.05, aoTop * 0.94, aoTop * 0.94, [0.2, 0.4], [0.2, 0.8], [0.8, 0.8]);
+    pushFaceTriUV(verts, inds, rMid[i], rUp[j], rMid[j], 1.0, aoBot * 1.05, aoTop * 0.94, aoBot * 1.05, [0.2, 0.4], [0.8, 0.8], [0.8, 0.4]);
+    pushFaceTriUV(verts, inds, rMid[i], rMid[j], botC, 1.0, aoBot * 0.82, aoBot * 0.82, aoBot * 0.65, [0.2, 0.4], [0.8, 0.4], [0.5, 0.15]);
   }
 }
 
-// ── Species 0: Subarctic / Boreal Conifer (Spruce) ────────────────────────────
-function buildSubarcticLod0(verts: number[], inds: number[]): void {
-  pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.46, 0], 0.044, 0.016, 6, 0.0, 0.62, 0.84);
-  pushConeTier(verts, inds, 0.20, 0.52, 0.31, 7, 0.0, 0.54, 0.78, true);
-  pushConeTier(verts, inds, 0.38, 0.68, 0.25, 7, 0.35, 0.66, 0.86, true);
-  pushConeTier(verts, inds, 0.55, 0.84, 0.19, 7, 0.7, 0.76, 0.94, true);
-  pushConeTier(verts, inds, 0.72, 1.00, 0.12, 6, 0.25, 0.86, 1.00, true);
-}
+function buildArchetypeLod0(verts: number[], inds: number[], archId: number): void {
+  const biome = Math.floor(archId / 3);
+  const v = archId % 3;
+  const rot = v * 0.72;
 
-function buildSubarcticLod1(verts: number[], inds: number[]): void {
-  pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.38, 0], 0.044, 0.020, 3, 0.0, 0.64, 0.84);
-  pushConeTier(verts, inds, 0.20, 1.00, 0.30, 4, 0.0, 0.60, 0.96, true);
-}
-
-// ── Species 1: Temperate Broadleaf (Oak / Maple) ─────────────────────────────
-function buildTemperateLod0(verts: number[], inds: number[]): void {
-  pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.48, 0], 0.062, 0.030, 6, 0.0, 0.64, 0.86);
-  for (let i = 0; i < 3; i++) {
-    const a = (i / 3) * Math.PI * 2 + 0.35;
-    const tip: V3 = [Math.cos(a) * 0.21, 0.58, Math.sin(a) * 0.21];
-    pushTaperedLimb(verts, inds, [0, 0.36, 0], tip, 0.028, 0.014, 4, 0.0, 0.72, 0.86);
-    pushFacetedDome(verts, inds, [Math.cos(a) * 0.22, 0.64, Math.sin(a) * 0.22], 0.28, 0.21, 6, a, 0.62, 0.84, 0.96);
-  }
-  pushFacetedDome(verts, inds, [0, 0.74, 0], 0.36, 0.26, 7, 0.2, 0.66, 0.88, 1.00);
-}
-
-function buildTemperateLod1(verts: number[], inds: number[]): void {
-  pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.48, 0], 0.060, 0.030, 3, 0.0, 0.64, 0.86);
-  pushFacetedDome(verts, inds, [0, 0.70, 0], 0.44, 0.30, 6, 0.0, 0.64, 0.88, 0.98);
-}
-
-// ── Species 2: Tropical Rainforest Emergent (Buttressed Umbrella) ────────────
-function buildTropicalLod0(verts: number[], inds: number[]): void {
-  pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.74, 0], 0.052, 0.024, 6, 0.0, 0.58, 0.84);
-  for (let i = 0; i < 3; i++) {
-    const a = (i / 3) * Math.PI * 2;
-    const pFoot: V3 = [Math.cos(a) * 0.14, 0.0, Math.sin(a) * 0.14];
-    const pJoin: V3 = [Math.cos(a) * 0.03, 0.24, Math.sin(a) * 0.03];
-    const pIn: V3 = [0, 0.0, 0];
-    pushFaceTri(verts, inds, pIn, pFoot, pJoin, 0.0, 0.52, 0.60, 0.78);
-    pushFaceTri(verts, inds, pIn, pJoin, pFoot, 0.0, 0.52, 0.78, 0.60);
-  }
-  // Mid-story spreading frond whorl
-  pushFlatCrown(verts, inds, 0, 0, 0.54, 0.65, 0.36, 0.24, 6, 0.5, 0.56, 0.80);
-  // Wide layered umbrella canopy + emergent dome
-  pushFlatCrown(verts, inds, 0, 0, 0.68, 0.88, 0.56, 0.44, 7, 0.1, 0.64, 0.92);
-  pushFacetedDome(verts, inds, [0, 0.88, 0], 0.40, 0.12, 6, 0.4, 0.80, 0.94, 1.00);
-}
-
-function buildTropicalLod1(verts: number[], inds: number[]): void {
-  pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.72, 0], 0.054, 0.026, 3, 0.0, 0.60, 0.82);
-  pushFlatCrown(verts, inds, 0, 0, 0.66, 1.00, 0.55, 0.42, 6, 0.0, 0.62, 0.98);
-}
-
-// ── Species 3: Grassland / Savanna Acacia (Flat-Topped Parasol) ──────────────
-function buildGrasslandLod0(verts: number[], inds: number[]): void {
-  pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.44, 0], 0.044, 0.024, 5, 0.0, 0.66, 0.84);
-  for (let i = 0; i < 3; i++) {
-    const a = (i / 3) * Math.PI * 2 + 0.15;
-    pushTaperedLimb(
-      verts,
-      inds,
-      [0, 0.40, 0],
-      [Math.cos(a) * 0.26, 0.68, Math.sin(a) * 0.26],
-      0.022,
-      0.012,
-      4,
-      0.0,
-      0.74,
-      0.86
-    );
-  }
-  pushFlatCrown(verts, inds, 0, 0, 0.66, 0.84, 0.62, 0.52, 7, 0.0, 0.68, 0.96);
-  pushFlatCrown(verts, inds, 0.14, -0.09, 0.76, 0.92, 0.36, 0.28, 6, 0.3, 0.78, 1.00);
-}
-
-function buildGrasslandLod1(verts: number[], inds: number[]): void {
-  pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.66, 0], 0.044, 0.024, 3, 0.0, 0.66, 0.86);
-  pushFlatCrown(verts, inds, 0, 0, 0.64, 0.88, 0.60, 0.50, 6, 0.0, 0.66, 0.96);
-}
-
-// ── Species 4: Shrubland / Chaparral & Tundra Scrub (Multi-Stem Bush) ────────
-function buildShrublandLod0(verts: number[], inds: number[]): void {
-  const stems: Array<[V3, V3, number, number]> = [
-    [[0.00, 0.00, 0.00], [0.16, 0.24, 0.08], 0.28, 0.20],
-    [[0.00, 0.00, 0.00], [-0.17, 0.22, 0.11], 0.26, 0.18],
-    [[0.00, 0.00, 0.00], [-0.02, 0.26, -0.18], 0.27, 0.21],
-  ];
-  for (let i = 0; i < stems.length; i++) {
-    const [p0, p1, rx, ry] = stems[i];
-    pushTaperedLimb(verts, inds, p0, p1, 0.032, 0.015, 4, 0.0, 0.60, 0.76);
-    pushFacetedDome(verts, inds, add3(p1, [0, ry * 0.52, 0]), rx, ry, 5, i * 0.7, 0.60, 0.82, 0.94);
-  }
-  pushFacetedDome(verts, inds, [0, 0.44, 0], 0.34, 0.30, 6, 0.3, 0.64, 0.88, 1.00);
-}
-
-function buildShrublandLod1(verts: number[], inds: number[]): void {
-  pushFacetedDome(verts, inds, [0.12, 0.34, 0.04], 0.40, 0.28, 5, 0.0, 0.62, 0.84, 0.96);
-  pushFacetedDome(verts, inds, [-0.12, 0.38, -0.06], 0.36, 0.30, 5, 0.6, 0.64, 0.86, 0.98);
-}
-
-// ── Species 5: Tabular Calved Iceberg (Sheared Cliff Walls + Snow Plateau) ───
-function buildIcebergSlab(
-  verts: number[],
-  inds: number[],
-  ox: number,
-  oz: number,
-  yBot: number,
-  yTop: number,
-  rx: number,
-  rz: number,
-  sides: number,
-  rot: number,
-  tiltX: number,
-  tiltZ: number
-): void {
-  const botRing: V3[] = [];
-  const topRing: V3[] = [];
-  for (let i = 0; i < sides; i++) {
-    const a = rot + (i / sides) * Math.PI * 2;
-    const jit = 0.84 + 0.18 * Math.sin(a * 2.0 + rot * 1.7);
-    const x = ox + Math.cos(a) * rx * jit;
-    const z = oz + Math.sin(a) * rz * jit;
-    const yT = yTop + Math.cos(a) * tiltX + Math.sin(a) * tiltZ;
-    botRing.push([x * 0.96, yBot, z * 0.96]);
-    topRing.push([x, yT, z]);
-  }
-  const topC: V3 = [ox, yTop + 0.03, oz];
-  const botC: V3 = [ox, yBot, oz];
-  for (let i = 0; i < sides; i++) {
-    const j = (i + 1) % sides;
-    // Vertical sheared glacial blue cliff wall (outward CCW, partId = 0)
-    pushFaceTri(verts, inds, botRing[i], topRing[i], topRing[j], 0.0, 0.62, 0.94, 0.94);
-    pushFaceTri(verts, inds, botRing[i], topRing[j], botRing[j], 0.0, 0.62, 0.94, 0.62);
-    // Flat snow plateau cap (outward +Y CCW, partId = 1)
-    pushFaceTri(verts, inds, topRing[i], topC, topRing[j], 1.0, 0.94, 1.00, 0.94);
-    // Submerged keel bottom cap (outward -Y CCW, partId = 0)
-    pushFaceTri(verts, inds, botRing[i], botRing[j], botC, 0.0, 0.45, 0.45, 0.40);
+  if (biome === 0) {
+    // Subarctic conifers (atlas Q0: 0, 0)
+    const lean = v === 2 ? 0.08 : 0.0;
+    const widthMul = v === 1 ? 1.24 : v === 2 ? 0.92 : 1.0;
+    pushTaperedLimb(verts, inds, [0, 0, 0], [lean, 0.92, 0], 0.044, 0.012, 6, 0.40, 0.82);
+    const tiers = [
+      { y: 0.28, r: 0.21 * widthMul, w: 0.20 * widthMul, h: 0.16, n: 6, ao: 0.56 },
+      { y: 0.47, r: 0.16 * widthMul, w: 0.18 * widthMul, h: 0.15, n: 5, ao: 0.68 },
+      { y: 0.65, r: 0.11 * widthMul, w: 0.15 * widthMul, h: 0.14, n: 4, ao: 0.80 },
+      { y: 0.82, r: 0.05 * widthMul, w: 0.12 * widthMul, h: 0.14, n: 3, ao: 0.92 },
+    ];
+    for (let t = 0; t < tiers.length; t++) {
+      const tr = tiers[t];
+      pushLeafRosette(verts, inds, [lean * tr.y, tr.y, 0], tr.r, tr.w, tr.h, tr.n, -0.45, rot + t * 0.55, [lean * 0.5, 0.54, 0], tr.ao, 0, 0);
+    }
+  } else if (biome === 1) {
+    // Temperate broadleaf (atlas Q1: 1, 0)
+    const forkH = v === 2 ? 0.36 : 0.46;
+    const r0 = v === 0 ? 0.068 : v === 1 ? 0.056 : 0.048;
+    pushTaperedLimb(verts, inds, [0, 0, 0], [0, forkH, 0], r0, r0 * 0.52, 6, 0.42, 0.82);
+    const spread = v === 0 ? 0.26 : v === 1 ? 0.19 : 0.23;
+    const crownY = v === 1 ? 0.72 : 0.68;
+    for (let i = 0; i < 3; i++) {
+      const a = rot + (i / 3) * Math.PI * 2;
+      const tip: V3 = [Math.cos(a) * spread, crownY - 0.08, Math.sin(a) * spread];
+      pushTaperedLimb(verts, inds, [0, forkH * 0.82, 0], tip, r0 * 0.42, r0 * 0.18, 4, 0.66, 0.84);
+      pushLeafRosette(verts, inds, tip, 0.10, 0.23, 0.21, 3, 0.35, a, [0, crownY, 0], 0.74, 1, 0);
+    }
+    pushLeafRosette(verts, inds, [0, crownY + 0.08, 0], 0.12, 0.26, 0.22, 4, 0.55, rot + 0.4, [0, crownY, 0], 0.88, 1, 0);
+    pushLeafCard(verts, inds, [0, crownY + 0.22, 0], [1, 0, 0], [0, 0.35, 1], 0.22, 0.20, [0, crownY, 0], 0.96, 1, 0);
+  } else if (biome === 2) {
+    // Tropical rainforest (atlas Q2: 0, 1)
+    const leanX = v === 1 ? 0.14 : 0.0;
+    const topY = v === 1 ? 0.80 : 0.74;
+    pushTaperedLimb(verts, inds, [0, 0, 0], [leanX * 0.5, topY * 0.5, 0], 0.056, 0.036, 6, 0.38, 0.74);
+    pushTaperedLimb(verts, inds, [leanX * 0.5, topY * 0.5, 0], [leanX, topY, 0], 0.036, 0.022, 5, 0.74, 0.88);
+    if (v !== 1) {
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2 + rot;
+        pushTaperedLimb(verts, inds, [Math.cos(a) * 0.13, 0.0, Math.sin(a) * 0.13], [Math.cos(a) * 0.02, 0.24, Math.sin(a) * 0.02], 0.028, 0.015, 4, 0.38, 0.70);
+      }
+    }
+    const frondCount = v === 1 ? 7 : 6;
+    pushLeafRosette(verts, inds, [leanX, topY + 0.04, 0], 0.25, 0.32, 0.24, frondCount, -0.35, rot, [leanX, topY, 0], 0.82, 0, 1);
+    if (v === 2) {
+      pushLeafRosette(verts, inds, [0, 0.56, 0], 0.20, 0.25, 0.18, 5, -0.4, rot + 0.6, [0, 0.62, 0], 0.64, 0, 1);
+    }
+    pushLeafRosette(verts, inds, [leanX, topY + 0.14, 0], 0.12, 0.24, 0.18, 4, 0.65, rot + 0.5, [leanX, topY, 0], 0.94, 0, 1);
+  } else if (biome === 3) {
+    // Grassland / Savanna Acacia & Baobab (atlas Q3: 1, 1)
+    const r0 = v === 1 ? 0.105 : 0.044;
+    const forkH = v === 1 ? 0.54 : 0.44;
+    pushTaperedLimb(verts, inds, [0, 0, 0], [0, forkH, 0], r0, r0 * 0.58, 6, 0.44, 0.82);
+    for (let i = 0; i < 3; i++) {
+      const a = rot + (i / 3) * Math.PI * 2;
+      const tip: V3 = [Math.cos(a) * (v === 0 ? 0.28 : 0.22), v === 2 && i === 0 ? 0.82 : 0.68, Math.sin(a) * (v === 0 ? 0.28 : 0.22)];
+      pushTaperedLimb(verts, inds, [0, forkH * 0.9, 0], tip, r0 * 0.34, 0.014, 4, 0.70, 0.86);
+      pushLeafRosette(verts, inds, [tip[0], tip[1] + 0.04, tip[2]], 0.14, 0.24, 0.16, 3, 0.82, a, [0, 0.72, 0], 0.86, 1, 1);
+    }
+    pushLeafRosette(verts, inds, [0, 0.78, 0], 0.18, 0.26, 0.15, 4, 1.15, rot + 0.35, [0, 0.74, 0], 0.94, 1, 1);
+  } else {
+    // Shrubland / Chaparral & Tundra Scrub (atlas Q3: 1, 1)
+    const stemN = 3;
+    for (let i = 0; i < stemN; i++) {
+      const a = rot + (i / stemN) * Math.PI * 2;
+      const tip: V3 = [Math.cos(a) * 0.16, 0.24 + v * 0.04, Math.sin(a) * 0.16];
+      pushTaperedLimb(verts, inds, [0, 0, 0], tip, 0.030, 0.014, 4, 0.42, 0.74);
+      pushLeafRosette(verts, inds, [tip[0], tip[1] + 0.12, tip[2]], 0.09, 0.22, 0.20, 3, 0.35, a, [0, 0.38, 0], 0.76, 1, 1);
+    }
+    pushLeafRosette(verts, inds, [0, 0.46, 0], 0.11, 0.24, 0.22, 4, 0.48, rot + 0.4, [0, 0.40, 0], 0.92, 1, 1);
   }
 }
 
-function buildIcebergTabularLod0(verts: number[], inds: number[]): void {
-  buildIcebergSlab(verts, inds, 0, 0, -0.26, 0.78, 0.62, 0.52, 7, 0.25, 0.04, -0.02);
-  // Asymmetric stepped ice terrace shelf on one side
-  buildIcebergSlab(verts, inds, 0.36, 0.14, -0.22, 0.44, 0.34, 0.28, 5, 0.9, -0.02, 0.03);
-}
-
-function buildIcebergTabularLod1(verts: number[], inds: number[]): void {
-  buildIcebergSlab(verts, inds, 0, 0, -0.22, 0.80, 0.60, 0.50, 6, 0.25, 0.03, -0.02);
-}
-
-// ── Species 6: Pinnacle / Spire Iceberg (Jagged Glacial Twin Peaks) ──────────
-function buildGlacialSpire(
-  verts: number[],
-  inds: number[],
-  ox: number,
-  oz: number,
-  yBot: number,
-  yMid: number,
-  yTop: number,
-  rBase: number,
-  sides: number,
-  rot: number,
-  leanX: number,
-  leanZ: number
-): void {
-  const botRing: V3[] = [];
-  const midRing: V3[] = [];
-  for (let i = 0; i < sides; i++) {
-    const a = rot + (i / sides) * Math.PI * 2;
-    const jit = 0.78 + 0.28 * Math.cos(a * 2.0 + rot);
-    botRing.push([ox + Math.cos(a) * rBase * jit, yBot, oz + Math.sin(a) * rBase * jit]);
-    midRing.push([ox + Math.cos(a) * rBase * 0.82 * jit, yMid, oz + Math.sin(a) * rBase * 0.82 * jit]);
-  }
-  const apex: V3 = [ox + leanX, yTop, oz + leanZ];
-  const botC: V3 = [ox, yBot, oz];
-  for (let i = 0; i < sides; i++) {
-    const j = (i + 1) % sides;
-    // Lower cyan-blue ice wall (outward CCW, partId = 0)
-    pushFaceTri(verts, inds, botRing[i], midRing[i], midRing[j], 0.0, 0.58, 0.90, 0.90);
-    pushFaceTri(verts, inds, botRing[i], midRing[j], botRing[j], 0.0, 0.58, 0.90, 0.58);
-    // Upper faceted glacial spire (snow-dusted upper ridge partId = 1 on sunny facets)
-    pushFaceTri(verts, inds, midRing[i], apex, midRing[j], i % 2 === 0 ? 1.0 : 0.0, 0.80, 1.00, 0.80);
-    // Closed submerged keel bottom cap (outward -Y CCW, partId = 0)
-    pushFaceTri(verts, inds, botRing[i], botRing[j], botC, 0.0, 0.45, 0.45, 0.40);
+function buildArchetypeLod1(verts: number[], inds: number[], archId: number): void {
+  const biome = Math.floor(archId / 3);
+  const v = archId % 3;
+  const rot = v * 0.65;
+  if (biome === 0) {
+    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.38, 0], 0.044, 0.020, 3, 0.44, 0.80);
+    pushConeTier(verts, inds, 0.20, 1.00, v === 1 ? 0.35 : 0.30, 4, rot, 0.58, 0.96, true);
+  } else if (biome === 1) {
+    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.48, 0], v === 0 ? 0.064 : 0.052, 0.028, 3, 0.44, 0.82);
+    pushFacetedDome(verts, inds, [0, 0.70, 0], v === 0 ? 0.46 : 0.40, v === 1 ? 0.32 : 0.28, 6, rot, 0.62, 0.86, 0.98);
+  } else if (biome === 2) {
+    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.72, 0], 0.054, 0.026, 3, 0.42, 0.80);
+    pushFlatCrown(verts, inds, 0, 0, 0.64, 0.98, v === 1 ? 0.48 : 0.56, v === 1 ? 0.34 : 0.42, 6, rot, 0.62, 0.96);
+  } else if (biome === 3) {
+    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.64, 0], v === 1 ? 0.095 : 0.044, 0.024, 3, 0.46, 0.82);
+    pushFlatCrown(verts, inds, 0, 0, 0.62, 0.88, 0.58, 0.48, 6, rot, 0.66, 0.96);
+  } else {
+    pushFacetedDome(verts, inds, [0, 0.36, 0], 0.40, 0.32, 5, rot, 0.60, 0.84, 0.96);
   }
 }
 
-function buildIcebergSpireLod0(verts: number[], inds: number[]): void {
-  buildGlacialSpire(verts, inds, -0.06, 0.02, -0.26, 0.36, 1.00, 0.52, 6, 0.1, 0.10, -0.06);
-  buildGlacialSpire(verts, inds, 0.26, -0.10, -0.22, 0.24, 0.68, 0.30, 5, 0.8, 0.05, 0.04);
+function buildArchetypeLod2(verts: number[], inds: number[], archId: number): void {
+  const biome = Math.floor(archId / 3);
+  const v = archId % 3;
+  const rot = v * 0.5;
+  if (biome === 0) {
+    pushConeTier(verts, inds, 0.14, 1.00, v === 1 ? 0.34 : 0.29, 3, rot, 0.60, 0.96, true);
+  } else if (biome === 1) {
+    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.45, 0], 0.05, 0.03, 3, 0.48, 0.78);
+    pushFacetedDome(verts, inds, [0, 0.68, 0], 0.42, 0.30, 4, rot, 0.62, 0.84, 0.96);
+  } else if (biome === 2) {
+    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.68, 0], 0.05, 0.03, 3, 0.48, 0.78);
+    pushFlatCrown(verts, inds, 0, 0, 0.64, 0.98, 0.52, 0.38, 4, rot, 0.64, 0.96);
+  } else if (biome === 3) {
+    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.62, 0], 0.05, 0.03, 3, 0.48, 0.78);
+    pushFlatCrown(verts, inds, 0, 0, 0.62, 0.86, 0.56, 0.46, 4, rot, 0.66, 0.96);
+  } else {
+    pushConeTier(verts, inds, 0.0, 0.68, 0.42, 3, rot, 0.62, 0.94, true);
+  }
 }
 
-function buildIcebergSpireLod1(verts: number[], inds: number[]): void {
-  buildGlacialSpire(verts, inds, -0.04, 0.0, -0.22, 0.34, 1.00, 0.50, 5, 0.1, 0.08, -0.05);
-  buildGlacialSpire(verts, inds, 0.22, -0.08, -0.20, 0.22, 0.66, 0.26, 4, 0.7, 0.04, 0.03);
-}
-
-function buildAtlas(builders: ReadonlyArray<(v: number[], i: number[]) => void>): BiomeTreeAtlasMeshData {
+function buildAtlas(builder: (v: number[], i: number[], archId: number) => void): BiomeTreeAtlasMeshData {
   const verts: number[] = [];
   const inds: number[] = [];
   const speciesRanges: BiomeTreeSpeciesRange[] = [];
-  for (let sp = 0; sp < builders.length; sp++) {
+  for (let archId = 0; archId < TREE_ARCHETYPE_COUNT; archId++) {
     const firstIndex = inds.length;
-    builders[sp](verts, inds);
-    speciesRanges.push({
-      speciesId: sp,
-      firstIndex,
-      indexCount: inds.length - firstIndex,
-    });
+    builder(verts, inds, archId);
+    speciesRanges.push({ speciesId: archId, firstIndex, indexCount: inds.length - firstIndex });
   }
   return {
     vertices: new Float32Array(verts),
     indices: new Uint32Array(inds),
-    vertexCount: verts.length / 8,
+    vertexCount: verts.length / FLOATS_PER_VERT,
     indexCount: inds.length,
     speciesRanges,
   };
@@ -435,51 +474,37 @@ function buildAtlas(builders: ReadonlyArray<(v: number[], i: number[]) => void>)
 export function createBiomeTreeAtlasMeshes(): {
   lod0: BiomeTreeAtlasMeshData;
   lod1: BiomeTreeAtlasMeshData;
+  lod2: BiomeTreeAtlasMeshData;
 } {
   return {
-    lod0: buildAtlas([
-      buildSubarcticLod0,
-      buildTemperateLod0,
-      buildTropicalLod0,
-      buildGrasslandLod0,
-      buildShrublandLod0,
-      buildIcebergTabularLod0,
-      buildIcebergSpireLod0,
-    ]),
-    lod1: buildAtlas([
-      buildSubarcticLod1,
-      buildTemperateLod1,
-      buildTropicalLod1,
-      buildGrasslandLod1,
-      buildShrublandLod1,
-      buildIcebergTabularLod1,
-      buildIcebergSpireLod1,
-    ]),
+    lod0: buildAtlas(buildArchetypeLod0),
+    lod1: buildAtlas(buildArchetypeLod1),
+    lod2: buildAtlas(buildArchetypeLod2),
   };
 }
 
-/** Compatibility wrapper returning the Subarctic Conifer LOD0 mesh. */
+/** Compatibility wrapper returning Subarctic archetype 0 LOD0 mesh. */
 export function createProceduralTreeMesh(): ProceduralTreeMeshData {
   const verts: number[] = [];
   const inds: number[] = [];
-  buildSubarcticLod0(verts, inds);
+  buildArchetypeLod0(verts, inds, 0);
   return {
     vertices: new Float32Array(verts),
     indices: new Uint32Array(inds),
-    vertexCount: verts.length / 8,
+    vertexCount: verts.length / FLOATS_PER_VERT,
     indexCount: inds.length,
   };
 }
 
-/** Compatibility wrapper returning the Subarctic Conifer LOD1 mesh. */
+/** Compatibility wrapper returning Subarctic archetype 0 LOD1 mesh. */
 export function createProceduralTreeLod1Mesh(): ProceduralTreeMeshData {
   const verts: number[] = [];
   const inds: number[] = [];
-  buildSubarcticLod1(verts, inds);
+  buildArchetypeLod1(verts, inds, 0);
   return {
     vertices: new Float32Array(verts),
     indices: new Uint32Array(inds),
-    vertexCount: verts.length / 8,
+    vertexCount: verts.length / FLOATS_PER_VERT,
     indexCount: inds.length,
   };
 }

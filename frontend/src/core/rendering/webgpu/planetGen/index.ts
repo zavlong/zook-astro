@@ -148,6 +148,10 @@ export {
 
 export {
   TREE_GRID_SIDE,
+  TREE_BIOME_COUNT,
+  TREE_ARCHETYPES_PER_BIOME,
+  TREE_ARCHETYPE_COUNT,
+  TREE_MAX_PER_ARCHETYPE,
   TREE_MAX_INSTANCES,
   TREE_VERTEX_STRIDE,
   TREE_SPECIES_SUBARCTIC,
@@ -155,8 +159,6 @@ export {
   TREE_SPECIES_TROPICAL,
   TREE_SPECIES_GRASSLAND,
   TREE_SPECIES_SHRUBLAND,
-  TREE_SPECIES_ICEBERG_TABULAR,
-  TREE_SPECIES_ICEBERG_SPIRE,
   TREE_SPECIES_COUNT,
   createBiomeTreeAtlasMeshes,
   createProceduralTreeMesh,
@@ -165,3 +167,19 @@ export {
   type BiomeTreeAtlasMeshData,
   type ProceduralTreeMeshData,
 } from './terrainTreeMesh';
+
+export {
+  PROP_VERTEX_STRIDE,
+  ROCK_GRID_SIDE,
+  ROCK_VARIANT_COUNT,
+  ROCK_MAX_PER_VARIANT,
+  ROCK_INSTANCE_STRIDE,
+  ICEBERG_GRID_SIDE,
+  ICEBERG_VARIANT_COUNT,
+  ICEBERG_MAX_PER_VARIANT,
+  ICEBERG_INSTANCE_STRIDE,
+  createProceduralRockAtlasMeshes,
+  createProceduralIcebergAtlasMeshes,
+  type PropVariantRange,
+  type PropAtlasMeshData,
+} from './terrainRockIceMesh';

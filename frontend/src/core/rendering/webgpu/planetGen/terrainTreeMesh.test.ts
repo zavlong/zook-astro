@@ -1,19 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import {
-  TREE_SPECIES_COUNT,
+  TREE_ARCHETYPE_COUNT,
+  TREE_VERTEX_STRIDE,
   createBiomeTreeAtlasMeshes,
+  type BiomeTreeAtlasMeshData,
 } from './terrainTreeMesh';
 
-function validateAtlas(label: string, atlas: ReturnType<typeof createBiomeTreeAtlasMeshes>['lod0']) {
-  expect(atlas.speciesRanges.length, `${label} speciesRanges length`).toBe(TREE_SPECIES_COUNT);
+function validateAtlas(label: string, atlas: BiomeTreeAtlasMeshData, checkVolume: boolean) {
+  const fpb = TREE_VERTEX_STRIDE / 4;
+  expect(atlas.speciesRanges.length, `${label} speciesRanges length`).toBe(TREE_ARCHETYPE_COUNT);
   expect(atlas.vertexCount, `${label} vertexCount`).toBeGreaterThan(0);
 
   for (const range of atlas.speciesRanges) {
-    expect(range.indexCount, `${label} species ${range.speciesId} indexCount`).toBeGreaterThan(0);
-    expect(range.indexCount % 3, `${label} species ${range.speciesId} triangles`).toBe(0);
+    expect(range.indexCount, `${label} arch ${range.speciesId} indexCount`).toBeGreaterThan(0);
+    expect(range.indexCount % 3, `${label} arch ${range.speciesId} triangles`).toBe(0);
     expect(
       range.firstIndex + range.indexCount,
-      `${label} species ${range.speciesId} index bounds`
+      `${label} arch ${range.speciesId} index bounds`
     ).toBeLessThanOrEqual(atlas.indices.length);
 
     let minY = Infinity;
@@ -26,37 +29,48 @@ function validateAtlas(label: string, atlas: ReturnType<typeof createBiomeTreeAt
       for (const vi of [i0, i1, i2]) {
         expect(vi).toBeGreaterThanOrEqual(0);
         expect(vi).toBeLessThan(atlas.vertexCount);
-        const base = vi * 8;
+        const base = vi * fpb;
         const y = atlas.vertices[base + 1];
         const nx = atlas.vertices[base + 3];
         const ny = atlas.vertices[base + 4];
         const nz = atlas.vertices[base + 5];
+        const u = atlas.vertices[base + 8];
+        const v = atlas.vertices[base + 9];
         const nLen = Math.hypot(nx, ny, nz);
         expect(Number.isFinite(y)).toBe(true);
-        expect(Number.isFinite(nLen)).toBe(true);
         expect(nLen).toBeCloseTo(1, 3);
+        expect(u).toBeGreaterThanOrEqual(0);
+        expect(u).toBeLessThanOrEqual(1);
+        expect(v).toBeGreaterThanOrEqual(0);
+        expect(v).toBeLessThanOrEqual(1);
         if (y < minY) minY = y;
         if (y > maxY) maxY = y;
       }
-      const b0 = i0 * 8, b1 = i1 * 8, b2 = i2 * 8;
-      const ax = atlas.vertices[b0], ay = atlas.vertices[b0 + 1], az = atlas.vertices[b0 + 2];
-      const bx = atlas.vertices[b1], by = atlas.vertices[b1 + 1], bz = atlas.vertices[b1 + 2];
-      const cx = atlas.vertices[b2], cy = atlas.vertices[b2 + 1], cz = atlas.vertices[b2 + 2];
-      signedVol +=
-        (ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx)) / 6;
+      if (checkVolume) {
+        const b0 = i0 * fpb, b1 = i1 * fpb, b2 = i2 * fpb;
+        const ax = atlas.vertices[b0], ay = atlas.vertices[b0 + 1], az = atlas.vertices[b0 + 2];
+        const bx = atlas.vertices[b1], by = atlas.vertices[b1 + 1], bz = atlas.vertices[b1 + 2];
+        const cx = atlas.vertices[b2], cy = atlas.vertices[b2 + 1], cz = atlas.vertices[b2 + 2];
+        signedVol +=
+          (ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx)) / 6;
+      }
     }
 
-    const minAllowedY = range.speciesId >= 5 ? -0.32 : -0.04;
-    expect(minY, `${label} species ${range.speciesId} minY`).toBeGreaterThanOrEqual(minAllowedY);
-    expect(maxY, `${label} species ${range.speciesId} maxY`).toBeLessThanOrEqual(1.05);
-    expect(signedVol, `${label} species ${range.speciesId} outward signedVolume`).toBeGreaterThan(0);
+    expect(minY, `${label} arch ${range.speciesId} minY`).toBeGreaterThanOrEqual(-0.04);
+    expect(maxY, `${label} arch ${range.speciesId} maxY`).toBeLessThanOrEqual(1.05);
+    if (checkVolume) {
+      expect(signedVol, `${label} arch ${range.speciesId} outward signedVolume`).toBeGreaterThan(0);
+    }
   }
 }
 
 describe('createBiomeTreeAtlasMeshes', () => {
-  it('builds 7 valid distinct LOD0 and LOD1 biome flora & iceberg meshes', () => {
-    const { lod0, lod1 } = createBiomeTreeAtlasMeshes();
-    validateAtlas('LOD0', lod0);
-    validateAtlas('LOD1', lod1);
+  it('builds 15 valid biome tree archetypes across LOD0 (leaf cards), LOD1 (opaque), and LOD2 (impostors)', () => {
+    const { lod0, lod1, lod2 } = createBiomeTreeAtlasMeshes();
+    validateAtlas('LOD0', lod0, false);
+    validateAtlas('LOD1', lod1, true);
+    validateAtlas('LOD2', lod2, true);
+    expect(lod0.indexCount).toBeGreaterThan(lod1.indexCount);
+    expect(lod1.indexCount).toBeGreaterThan(lod2.indexCount);
   });
 });

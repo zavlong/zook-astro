@@ -1,0 +1,634 @@
+/**
+ * Zook Astro — Stage 5 GPU-Driven Prop Pipeline (Trees, Rocks, Icebergs)
+ *
+ * Encapsulates cached startup resources (1-shot 512×512 procedural leaf atlas,
+ * 10 Reverse-Z compute/render pipelines, static mesh atlases) and per-canvas
+ * GPU-indirect buffers (zero CPU readbacks).
+ */
+
+import samplePlanetWgsl from './samplePlanet.wgsl?raw';
+import planetCellNoiseWgsl from './planetCellNoise.wgsl?raw';
+import terrainLeafAtlasComputeWgsl from './terrainLeafAtlasCompute.wgsl?raw';
+import terrainTreesWgsl from './terrainTrees.wgsl?raw';
+import terrainRocksIceWgsl from './terrainRocksIce.wgsl?raw';
+import type { SharedPlanetGpuContext } from './sharedPlanetGpu';
+import {
+  TREE_ARCHETYPE_COUNT,
+  TREE_MAX_PER_ARCHETYPE,
+  TREE_VERTEX_STRIDE,
+  createBiomeTreeAtlasMeshes,
+  type BiomeTreeSpeciesRange,
+} from './terrainTreeMesh';
+import {
+  ICEBERG_INSTANCE_STRIDE,
+  ICEBERG_MAX_PER_VARIANT,
+  ICEBERG_VARIANT_COUNT,
+  PROP_VERTEX_STRIDE,
+  ROCK_INSTANCE_STRIDE,
+  ROCK_MAX_PER_VARIANT,
+  ROCK_VARIANT_COUNT,
+  createProceduralIcebergAtlasMeshes,
+  createProceduralRockAtlasMeshes,
+  type PropVariantRange,
+} from './terrainRockIceMesh';
+
+export interface SharedPropResources {
+  leafAtlasTex: GPUTexture;
+  leafAtlasSampler: GPUSampler;
+  treePlacePipeline: GPUComputePipeline;
+  treeLod0Pipeline: GPURenderPipeline;
+  treeLod1Pipeline: GPURenderPipeline;
+  treeLod2Pipeline: GPURenderPipeline;
+  rockPlacePipeline: GPUComputePipeline;
+  rockLod0Pipeline: GPURenderPipeline;
+  rockLod1Pipeline: GPURenderPipeline;
+  icePlacePipeline: GPUComputePipeline;
+  iceLod0Pipeline: GPURenderPipeline;
+  iceLod1Pipeline: GPURenderPipeline;
+
+  treeLod0VBuf: GPUBuffer;
+  treeLod0IBuf: GPUBuffer;
+  treeLod0Ranges: ReadonlyArray<BiomeTreeSpeciesRange>;
+  treeLod1VBuf: GPUBuffer;
+  treeLod1IBuf: GPUBuffer;
+  treeLod1Ranges: ReadonlyArray<BiomeTreeSpeciesRange>;
+  treeLod2VBuf: GPUBuffer;
+  treeLod2IBuf: GPUBuffer;
+  treeLod2Ranges: ReadonlyArray<BiomeTreeSpeciesRange>;
+
+  rockLod0VBuf: GPUBuffer;
+  rockLod0IBuf: GPUBuffer;
+  rockLod0Ranges: ReadonlyArray<PropVariantRange>;
+  rockLod1VBuf: GPUBuffer;
+  rockLod1IBuf: GPUBuffer;
+  rockLod1Ranges: ReadonlyArray<PropVariantRange>;
+
+  iceLod0VBuf: GPUBuffer;
+  iceLod0IBuf: GPUBuffer;
+  iceLod0Ranges: ReadonlyArray<PropVariantRange>;
+  iceLod1VBuf: GPUBuffer;
+  iceLod1IBuf: GPUBuffer;
+  iceLod1Ranges: ReadonlyArray<PropVariantRange>;
+}
+
+export interface CanvasPropState {
+  treeInstancesBuf: GPUBuffer;
+  treeIndirectBuf: GPUBuffer;
+  treeIndirectResetU32: Uint32Array;
+  rockInstancesBuf: GPUBuffer;
+  rockIndirectBuf: GPUBuffer;
+  rockIndirectResetU32: Uint32Array;
+  iceInstancesBuf: GPUBuffer;
+  iceIndirectBuf: GPUBuffer;
+  iceIndirectResetU32: Uint32Array;
+
+  treePlaceBG: GPUBindGroup;
+  treeLod0BGs: GPUBindGroup[];
+  treeLod1BGs: GPUBindGroup[];
+  treeLod2BGs: GPUBindGroup[];
+  rockPlaceBG: GPUBindGroup;
+  rockLod0BGs: GPUBindGroup[];
+  rockLod1BGs: GPUBindGroup[];
+  icePlaceBG: GPUBindGroup;
+  iceLod0BGs: GPUBindGroup[];
+  iceLod1BGs: GPUBindGroup[];
+}
+
+function makeBuf(device: GPUDevice, label: string, data: ArrayBufferView, usage: GPUBufferUsageFlags): GPUBuffer {
+  const buf = device.createBuffer({ label, size: data.byteLength, usage: usage | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(buf, 0, data.buffer, data.byteOffset, data.byteLength);
+  return buf;
+}
+
+function fillIndirectArgs(
+  out: Uint32Array,
+  slotOffset: number,
+  ranges: ReadonlyArray<{ firstIndex: number; indexCount: number }>
+): void {
+  for (let i = 0; i < ranges.length; i++) {
+    const b = (slotOffset + i) * 5;
+    out[b + 0] = ranges[i].indexCount;
+    out[b + 1] = 0;
+    out[b + 2] = ranges[i].firstIndex;
+    out[b + 3] = 0;
+    out[b + 4] = 0;
+  }
+}
+
+export async function createSharedPropResources(
+  ctx: SharedPlanetGpuContext,
+  compileShaderOrThrow: (device: GPUDevice, label: string, code: string) => Promise<GPUShaderModule>
+): Promise<SharedPropResources> {
+  const device = ctx.device;
+  const [leafMod, treeMod, rockIceMod] = await Promise.all([
+    compileShaderOrThrow(device, 'terrainLeafAtlasComputeModule', terrainLeafAtlasComputeWgsl),
+    compileShaderOrThrow(
+      device,
+      'terrainTreesModule',
+      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainTreesWgsl}`
+    ),
+    compileShaderOrThrow(
+      device,
+      'terrainRocksIceModule',
+      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainRocksIceWgsl}`
+    ),
+  ]);
+
+  const treeVertexLayout: GPUVertexBufferLayout = {
+    arrayStride: TREE_VERTEX_STRIDE,
+    attributes: [
+      { shaderLocation: 0, offset: 0, format: 'float32x3' },
+      { shaderLocation: 1, offset: 12, format: 'float32x3' },
+      { shaderLocation: 2, offset: 24, format: 'float32x2' },
+      { shaderLocation: 3, offset: 32, format: 'float32x2' },
+    ],
+  };
+
+  const propVertexLayout: GPUVertexBufferLayout = {
+    arrayStride: PROP_VERTEX_STRIDE,
+    attributes: [
+      { shaderLocation: 0, offset: 0, format: 'float32x3' },
+      { shaderLocation: 1, offset: 12, format: 'float32x3' },
+      { shaderLocation: 2, offset: 24, format: 'float32x2' },
+    ],
+  };
+
+  const revZDepth: GPUDepthStencilState = {
+    format: 'depth32float',
+    depthWriteEnabled: true,
+    depthCompare: 'greater',
+  };
+
+  const [
+    leafGenPipeline,
+    treePlacePipeline,
+    treeLod0Pipeline,
+    treeLod1Pipeline,
+    treeLod2Pipeline,
+    rockPlacePipeline,
+    rockLod0Pipeline,
+    rockLod1Pipeline,
+    icePlacePipeline,
+    iceLod0Pipeline,
+    iceLod1Pipeline,
+  ] = await Promise.all([
+    device.createComputePipelineAsync({
+      label: 'terrainLeafAtlasGenPipeline',
+      layout: 'auto',
+      compute: { module: leafMod, entryPoint: 'cs_gen_leaf_atlas' },
+    }),
+    device.createComputePipelineAsync({
+      label: 'terrainTreePlacePipeline',
+      layout: 'auto',
+      compute: { module: treeMod, entryPoint: 'cs_place_trees' },
+    }),
+    // LOD0 alpha-masked leaf cards: cullMode 'none', NEVER alpha-blended
+    device.createRenderPipelineAsync({
+      label: 'terrainTreeLod0Pipeline',
+      layout: 'auto',
+      vertex: { module: treeMod, entryPoint: 'vs_tree_lod0', buffers: [treeVertexLayout] },
+      fragment: { module: treeMod, entryPoint: 'fs_tree_lod0', targets: [{ format: ctx.format }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: revZDepth,
+    }),
+    // LOD1 & LOD2 pure opaque solid canopies (zero `discard` -> Early-Z enabled!)
+    device.createRenderPipelineAsync({
+      label: 'terrainTreeLod1Pipeline',
+      layout: 'auto',
+      vertex: { module: treeMod, entryPoint: 'vs_tree_lod1', buffers: [treeVertexLayout] },
+      fragment: { module: treeMod, entryPoint: 'fs_tree_opaque', targets: [{ format: ctx.format }] },
+      primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
+      depthStencil: revZDepth,
+    }),
+    device.createRenderPipelineAsync({
+      label: 'terrainTreeLod2Pipeline',
+      layout: 'auto',
+      vertex: { module: treeMod, entryPoint: 'vs_tree_lod2', buffers: [treeVertexLayout] },
+      fragment: { module: treeMod, entryPoint: 'fs_tree_opaque', targets: [{ format: ctx.format }] },
+      primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
+      depthStencil: revZDepth,
+    }),
+    device.createComputePipelineAsync({
+      label: 'terrainRockPlacePipeline',
+      layout: 'auto',
+      compute: { module: rockIceMod, entryPoint: 'cs_place_rocks' },
+    }),
+    device.createRenderPipelineAsync({
+      label: 'terrainRockLod0Pipeline',
+      layout: 'auto',
+      vertex: { module: rockIceMod, entryPoint: 'vs_rock_lod0', buffers: [propVertexLayout] },
+      fragment: { module: rockIceMod, entryPoint: 'fs_rock', targets: [{ format: ctx.format }] },
+      primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
+      depthStencil: revZDepth,
+    }),
+    device.createRenderPipelineAsync({
+      label: 'terrainRockLod1Pipeline',
+      layout: 'auto',
+      vertex: { module: rockIceMod, entryPoint: 'vs_rock_lod1', buffers: [propVertexLayout] },
+      fragment: { module: rockIceMod, entryPoint: 'fs_rock', targets: [{ format: ctx.format }] },
+      primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
+      depthStencil: revZDepth,
+    }),
+    device.createComputePipelineAsync({
+      label: 'terrainIcePlacePipeline',
+      layout: 'auto',
+      compute: { module: rockIceMod, entryPoint: 'cs_place_icebergs' },
+    }),
+    device.createRenderPipelineAsync({
+      label: 'terrainIceLod0Pipeline',
+      layout: 'auto',
+      vertex: { module: rockIceMod, entryPoint: 'vs_iceberg_lod0', buffers: [propVertexLayout] },
+      fragment: { module: rockIceMod, entryPoint: 'fs_iceberg', targets: [{ format: ctx.format }] },
+      primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
+      depthStencil: revZDepth,
+    }),
+    device.createRenderPipelineAsync({
+      label: 'terrainIceLod1Pipeline',
+      layout: 'auto',
+      vertex: { module: rockIceMod, entryPoint: 'vs_iceberg_lod1', buffers: [propVertexLayout] },
+      fragment: { module: rockIceMod, entryPoint: 'fs_iceberg', targets: [{ format: ctx.format }] },
+      primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
+      depthStencil: revZDepth,
+    }),
+  ]);
+
+  // Generate 512×512 procedural leaf-cluster atlas ONCE at startup
+  const leafAtlasTex = device.createTexture({
+    label: 'terrainLeafAtlas512',
+    size: [512, 512],
+    format: 'rgba8unorm',
+    usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+  });
+  const leafAtlasSampler = device.createSampler({
+    magFilter: 'linear',
+    minFilter: 'linear',
+    addressModeU: 'clamp-to-edge',
+    addressModeV: 'clamp-to-edge',
+  });
+  const leafGenBG = device.createBindGroup({
+    layout: leafGenPipeline.getBindGroupLayout(0),
+    entries: [{ binding: 0, resource: leafAtlasTex.createView() }],
+  });
+  const enc = device.createCommandEncoder();
+  const cPass = enc.beginComputePass();
+  cPass.setPipeline(leafGenPipeline);
+  cPass.setBindGroup(0, leafGenBG);
+  cPass.dispatchWorkgroups(64, 64, 1);
+  cPass.end();
+  device.queue.submit([enc.finish()]);
+
+  const trees = createBiomeTreeAtlasMeshes();
+  const rocks = createProceduralRockAtlasMeshes();
+  const ice = createProceduralIcebergAtlasMeshes();
+
+  return {
+    leafAtlasTex,
+    leafAtlasSampler,
+    treePlacePipeline,
+    treeLod0Pipeline,
+    treeLod1Pipeline,
+    treeLod2Pipeline,
+    rockPlacePipeline,
+    rockLod0Pipeline,
+    rockLod1Pipeline,
+    icePlacePipeline,
+    iceLod0Pipeline,
+    iceLod1Pipeline,
+
+    treeLod0VBuf: makeBuf(device, 'treeLod0V', trees.lod0.vertices, GPUBufferUsage.VERTEX),
+    treeLod0IBuf: makeBuf(device, 'treeLod0I', trees.lod0.indices, GPUBufferUsage.INDEX),
+    treeLod0Ranges: trees.lod0.speciesRanges,
+    treeLod1VBuf: makeBuf(device, 'treeLod1V', trees.lod1.vertices, GPUBufferUsage.VERTEX),
+    treeLod1IBuf: makeBuf(device, 'treeLod1I', trees.lod1.indices, GPUBufferUsage.INDEX),
+    treeLod1Ranges: trees.lod1.speciesRanges,
+    treeLod2VBuf: makeBuf(device, 'treeLod2V', trees.lod2.vertices, GPUBufferUsage.VERTEX),
+    treeLod2IBuf: makeBuf(device, 'treeLod2I', trees.lod2.indices, GPUBufferUsage.INDEX),
+    treeLod2Ranges: trees.lod2.speciesRanges,
+
+    rockLod0VBuf: makeBuf(device, 'rockLod0V', rocks.lod0.vertices, GPUBufferUsage.VERTEX),
+    rockLod0IBuf: makeBuf(device, 'rockLod0I', rocks.lod0.indices, GPUBufferUsage.INDEX),
+    rockLod0Ranges: rocks.lod0.variantRanges,
+    rockLod1VBuf: makeBuf(device, 'rockLod1V', rocks.lod1.vertices, GPUBufferUsage.VERTEX),
+    rockLod1IBuf: makeBuf(device, 'rockLod1I', rocks.lod1.indices, GPUBufferUsage.INDEX),
+    rockLod1Ranges: rocks.lod1.variantRanges,
+
+    iceLod0VBuf: makeBuf(device, 'iceLod0V', ice.lod0.vertices, GPUBufferUsage.VERTEX),
+    iceLod0IBuf: makeBuf(device, 'iceLod0I', ice.lod0.indices, GPUBufferUsage.INDEX),
+    iceLod0Ranges: ice.lod0.variantRanges,
+    iceLod1VBuf: makeBuf(device, 'iceLod1V', ice.lod1.vertices, GPUBufferUsage.VERTEX),
+    iceLod1IBuf: makeBuf(device, 'iceLod1I', ice.lod1.indices, GPUBufferUsage.INDEX),
+    iceLod1Ranges: ice.lod1.variantRanges,
+  };
+}
+
+export function createCanvasPropState(
+  device: GPUDevice,
+  res: SharedPropResources,
+  terrainBuf: GPUBuffer,
+  ringMetaBuf: GPUBuffer,
+  bakedSamplesBuf: GPUBuffer,
+  bakedLandformsBuf: GPUBuffer,
+  bakedNormalsBuf: GPUBuffer
+): CanvasPropState {
+  const TREE_SLICE = TREE_MAX_PER_ARCHETYPE * 32; // 131,072 B (256-aligned)
+  const treeInstancesBuf = device.createBuffer({
+    label: 'terrainTreeInstancesBuf',
+    size: TREE_ARCHETYPE_COUNT * TREE_SLICE,
+    usage: GPUBufferUsage.STORAGE,
+  });
+  const treeIndirectResetU32 = new Uint32Array(TREE_ARCHETYPE_COUNT * 3 * 5);
+  fillIndirectArgs(treeIndirectResetU32, 0, res.treeLod0Ranges);
+  fillIndirectArgs(treeIndirectResetU32, TREE_ARCHETYPE_COUNT, res.treeLod1Ranges);
+  fillIndirectArgs(treeIndirectResetU32, TREE_ARCHETYPE_COUNT * 2, res.treeLod2Ranges);
+  const treeIndirectBuf = device.createBuffer({
+    label: 'terrainTreeIndirectBuf',
+    size: treeIndirectResetU32.byteLength,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST,
+  });
+
+  const ROCK_SLICE = ROCK_MAX_PER_VARIANT * ROCK_INSTANCE_STRIDE; // 98,304 B (256-aligned)
+  const rockInstancesBuf = device.createBuffer({
+    label: 'terrainRockInstancesBuf',
+    size: ROCK_VARIANT_COUNT * ROCK_SLICE,
+    usage: GPUBufferUsage.STORAGE,
+  });
+  const rockIndirectResetU32 = new Uint32Array(ROCK_VARIANT_COUNT * 2 * 5);
+  fillIndirectArgs(rockIndirectResetU32, 0, res.rockLod0Ranges);
+  fillIndirectArgs(rockIndirectResetU32, ROCK_VARIANT_COUNT, res.rockLod1Ranges);
+  const rockIndirectBuf = device.createBuffer({
+    label: 'terrainRockIndirectBuf',
+    size: rockIndirectResetU32.byteLength,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST,
+  });
+
+  const ICE_SLICE = ICEBERG_MAX_PER_VARIANT * ICEBERG_INSTANCE_STRIDE; // 65,536 B (256-aligned)
+  const iceInstancesBuf = device.createBuffer({
+    label: 'terrainIceInstancesBuf',
+    size: ICEBERG_VARIANT_COUNT * ICE_SLICE,
+    usage: GPUBufferUsage.STORAGE,
+  });
+  const iceIndirectResetU32 = new Uint32Array(ICEBERG_VARIANT_COUNT * 2 * 5);
+  fillIndirectArgs(iceIndirectResetU32, 0, res.iceLod0Ranges);
+  fillIndirectArgs(iceIndirectResetU32, ICEBERG_VARIANT_COUNT, res.iceLod1Ranges);
+  const iceIndirectBuf = device.createBuffer({
+    label: 'terrainIceIndirectBuf',
+    size: iceIndirectResetU32.byteLength,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST,
+  });
+
+  const treePlaceBG = device.createBindGroup({
+    layout: res.treePlacePipeline.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: terrainBuf } },
+      { binding: 1, resource: { buffer: ringMetaBuf } },
+      { binding: 2, resource: { buffer: bakedSamplesBuf } },
+      { binding: 3, resource: { buffer: bakedLandformsBuf } },
+      { binding: 4, resource: { buffer: treeInstancesBuf } },
+      { binding: 5, resource: { buffer: treeIndirectBuf } },
+      { binding: 6, resource: { buffer: bakedNormalsBuf } },
+    ],
+  });
+
+  const leafView = res.leafAtlasTex.createView();
+  const treeLod0BGs: GPUBindGroup[] = [];
+  const treeLod1BGs: GPUBindGroup[] = [];
+  const treeLod2BGs: GPUBindGroup[] = [];
+  for (let a = 0; a < TREE_ARCHETYPE_COUNT; a++) {
+    const sliceRes = { buffer: treeInstancesBuf, offset: a * TREE_SLICE, size: TREE_SLICE };
+    treeLod0BGs.push(
+      device.createBindGroup({
+        layout: res.treeLod0Pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: terrainBuf } },
+          { binding: 1, resource: sliceRes },
+          { binding: 2, resource: leafView },
+          { binding: 3, resource: res.leafAtlasSampler },
+        ],
+      })
+    );
+    treeLod1BGs.push(
+      device.createBindGroup({
+        layout: res.treeLod1Pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: terrainBuf } },
+          { binding: 1, resource: sliceRes },
+        ],
+      })
+    );
+    treeLod2BGs.push(
+      device.createBindGroup({
+        layout: res.treeLod2Pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: terrainBuf } },
+          { binding: 1, resource: sliceRes },
+        ],
+      })
+    );
+  }
+
+  const rockPlaceBG = device.createBindGroup({
+    layout: res.rockPlacePipeline.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: terrainBuf } },
+      { binding: 1, resource: { buffer: ringMetaBuf } },
+      { binding: 2, resource: { buffer: bakedSamplesBuf } },
+      { binding: 3, resource: { buffer: bakedLandformsBuf } },
+      { binding: 4, resource: { buffer: bakedNormalsBuf } },
+      { binding: 5, resource: { buffer: rockInstancesBuf } },
+      { binding: 6, resource: { buffer: rockIndirectBuf } },
+    ],
+  });
+  const rockLod0BGs: GPUBindGroup[] = [];
+  const rockLod1BGs: GPUBindGroup[] = [];
+  for (let v = 0; v < ROCK_VARIANT_COUNT; v++) {
+    const sliceRes = { buffer: rockInstancesBuf, offset: v * ROCK_SLICE, size: ROCK_SLICE };
+    rockLod0BGs.push(
+      device.createBindGroup({
+        layout: res.rockLod0Pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: terrainBuf } },
+          { binding: 9, resource: sliceRes },
+        ],
+      })
+    );
+    rockLod1BGs.push(
+      device.createBindGroup({
+        layout: res.rockLod1Pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: terrainBuf } },
+          { binding: 9, resource: sliceRes },
+        ],
+      })
+    );
+  }
+
+  const icePlaceBG = device.createBindGroup({
+    layout: res.icePlacePipeline.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: terrainBuf } },
+      { binding: 1, resource: { buffer: ringMetaBuf } },
+      { binding: 2, resource: { buffer: bakedSamplesBuf } },
+      { binding: 7, resource: { buffer: iceInstancesBuf } },
+      { binding: 8, resource: { buffer: iceIndirectBuf } },
+    ],
+  });
+  const iceLod0BGs: GPUBindGroup[] = [];
+  const iceLod1BGs: GPUBindGroup[] = [];
+  for (let v = 0; v < ICEBERG_VARIANT_COUNT; v++) {
+    const sliceRes = { buffer: iceInstancesBuf, offset: v * ICE_SLICE, size: ICE_SLICE };
+    iceLod0BGs.push(
+      device.createBindGroup({
+        layout: res.iceLod0Pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: terrainBuf } },
+          { binding: 10, resource: sliceRes },
+        ],
+      })
+    );
+    iceLod1BGs.push(
+      device.createBindGroup({
+        layout: res.iceLod1Pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: terrainBuf } },
+          { binding: 10, resource: sliceRes },
+        ],
+      })
+    );
+  }
+
+  return {
+    treeInstancesBuf,
+    treeIndirectBuf,
+    treeIndirectResetU32,
+    rockInstancesBuf,
+    rockIndirectBuf,
+    rockIndirectResetU32,
+    iceInstancesBuf,
+    iceIndirectBuf,
+    iceIndirectResetU32,
+    treePlaceBG,
+    treeLod0BGs,
+    treeLod1BGs,
+    treeLod2BGs,
+    rockPlaceBG,
+    rockLod0BGs,
+    rockLod1BGs,
+    icePlaceBG,
+    iceLod0BGs,
+    iceLod1BGs,
+  };
+}
+
+export function dispatchPropPlacement(
+  device: GPUDevice,
+  enc: GPUCommandEncoder,
+  res: SharedPropResources,
+  state: CanvasPropState,
+  opts: {
+    drawTrees: boolean;
+    drawRocks: boolean;
+    drawIcebergs: boolean;
+    treesDirty: boolean;
+    rocksDirty: boolean;
+  }
+): void {
+  if (opts.drawTrees && opts.treesDirty) {
+    device.queue.writeBuffer(state.treeIndirectBuf, 0, state.treeIndirectResetU32.buffer);
+    const pass = enc.beginComputePass();
+    pass.setPipeline(res.treePlacePipeline);
+    pass.setBindGroup(0, state.treePlaceBG);
+    pass.dispatchWorkgroups(16, 16, 1);
+    pass.end();
+  }
+  if (opts.drawRocks && opts.rocksDirty) {
+    device.queue.writeBuffer(state.rockIndirectBuf, 0, state.rockIndirectResetU32.buffer);
+    const pass = enc.beginComputePass();
+    pass.setPipeline(res.rockPlacePipeline);
+    pass.setBindGroup(0, state.rockPlaceBG);
+    pass.dispatchWorkgroups(12, 12, 1);
+    pass.end();
+  }
+  if (opts.drawIcebergs && opts.treesDirty) {
+    device.queue.writeBuffer(state.iceIndirectBuf, 0, state.iceIndirectResetU32.buffer);
+    const pass = enc.beginComputePass();
+    pass.setPipeline(res.icePlacePipeline);
+    pass.setBindGroup(0, state.icePlaceBG);
+    pass.dispatchWorkgroups(12, 12, 1);
+    pass.end();
+  }
+}
+
+export function encodePropDraws(
+  pass: GPURenderPassEncoder,
+  res: SharedPropResources,
+  state: CanvasPropState,
+  opts: { drawTrees: boolean; drawRocks: boolean; drawIcebergs: boolean }
+): void {
+  if (opts.drawRocks) {
+    pass.setPipeline(res.rockLod0Pipeline);
+    pass.setVertexBuffer(0, res.rockLod0VBuf);
+    pass.setIndexBuffer(res.rockLod0IBuf, 'uint32');
+    for (let v = 0; v < ROCK_VARIANT_COUNT; v++) {
+      pass.setBindGroup(0, state.rockLod0BGs[v]);
+      pass.drawIndexedIndirect(state.rockIndirectBuf, v * 20);
+    }
+    pass.setPipeline(res.rockLod1Pipeline);
+    pass.setVertexBuffer(0, res.rockLod1VBuf);
+    pass.setIndexBuffer(res.rockLod1IBuf, 'uint32');
+    for (let v = 0; v < ROCK_VARIANT_COUNT; v++) {
+      pass.setBindGroup(0, state.rockLod1BGs[v]);
+      pass.drawIndexedIndirect(state.rockIndirectBuf, (ROCK_VARIANT_COUNT + v) * 20);
+    }
+  }
+
+  // Drawn BEFORE translucent water so the deep tapered underwater keel appears naturally submerged
+  if (opts.drawIcebergs) {
+    pass.setPipeline(res.iceLod0Pipeline);
+    pass.setVertexBuffer(0, res.iceLod0VBuf);
+    pass.setIndexBuffer(res.iceLod0IBuf, 'uint32');
+    for (let v = 0; v < ICEBERG_VARIANT_COUNT; v++) {
+      pass.setBindGroup(0, state.iceLod0BGs[v]);
+      pass.drawIndexedIndirect(state.iceIndirectBuf, v * 20);
+    }
+    pass.setPipeline(res.iceLod1Pipeline);
+    pass.setVertexBuffer(0, res.iceLod1VBuf);
+    pass.setIndexBuffer(res.iceLod1IBuf, 'uint32');
+    for (let v = 0; v < ICEBERG_VARIANT_COUNT; v++) {
+      pass.setBindGroup(0, state.iceLod1BGs[v]);
+      pass.drawIndexedIndirect(state.iceIndirectBuf, (ICEBERG_VARIANT_COUNT + v) * 20);
+    }
+  }
+
+  if (opts.drawTrees) {
+    pass.setPipeline(res.treeLod0Pipeline);
+    pass.setVertexBuffer(0, res.treeLod0VBuf);
+    pass.setIndexBuffer(res.treeLod0IBuf, 'uint32');
+    for (let a = 0; a < TREE_ARCHETYPE_COUNT; a++) {
+      pass.setBindGroup(0, state.treeLod0BGs[a]);
+      pass.drawIndexedIndirect(state.treeIndirectBuf, a * 20);
+    }
+    pass.setPipeline(res.treeLod1Pipeline);
+    pass.setVertexBuffer(0, res.treeLod1VBuf);
+    pass.setIndexBuffer(res.treeLod1IBuf, 'uint32');
+    for (let a = 0; a < TREE_ARCHETYPE_COUNT; a++) {
+      pass.setBindGroup(0, state.treeLod1BGs[a]);
+      pass.drawIndexedIndirect(state.treeIndirectBuf, (TREE_ARCHETYPE_COUNT + a) * 20);
+    }
+    pass.setPipeline(res.treeLod2Pipeline);
+    pass.setVertexBuffer(0, res.treeLod2VBuf);
+    pass.setIndexBuffer(res.treeLod2IBuf, 'uint32');
+    for (let a = 0; a < TREE_ARCHETYPE_COUNT; a++) {
+      pass.setBindGroup(0, state.treeLod2BGs[a]);
+      pass.drawIndexedIndirect(state.treeIndirectBuf, (TREE_ARCHETYPE_COUNT * 2 + a) * 20);
+    }
+  }
+}
+
+export function destroyCanvasPropState(state: CanvasPropState): void {
+  state.treeInstancesBuf.destroy();
+  state.treeIndirectBuf.destroy();
+  state.rockInstancesBuf.destroy();
+  state.rockIndirectBuf.destroy();
+  state.iceInstancesBuf.destroy();
+  state.iceIndirectBuf.destroy();
+}

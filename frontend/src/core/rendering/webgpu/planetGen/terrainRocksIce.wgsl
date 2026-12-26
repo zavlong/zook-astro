@@ -1,0 +1,669 @@
+// Zook Astro — Stage 5 GPU-Driven Procedural Rocks & Fractured Icebergs (WGSL)
+//
+// Concatenated after `samplePlanet.wgsl` and `planetCellNoise.wgsl`.
+// Zero external baked textures — 100% procedural WGSL/compute:
+//   - Rocks (`cs_place_rocks`): 4 m planet-anchored snapped cells (96×96 = ±192 m),
+//     biased toward steeper slopes, ridges, crater rims & scree; sunk 15–25% below ground;
+//     partially blends up-vector toward terrain normal; 4 deformed icosphere variants × 2 LODs.
+//     Fragment shader: object-space 3D triplanar fBm/strata, Voronoi micro-normal bump faded
+//     by `1 - smoothstep(20, 150, dist)`, and upward-facing biome dust/snow/moss cap
+//     (`smoothstep(0.55, 0.85, worldNormal.y)`).
+//   - Icebergs (`cs_place_icebergs`): 32 m planet-anchored snapped cells (96×96 = ±1536 m),
+//     strictly where `elevation < seaLevel` and near/below freezing; 2 fractured deep-keel
+//     variants × 2 LODs. Slow per-instance bob/tilt, snow top, glacial blue vertical faces,
+//     view-dependent fake subsurface glow, and dark wet glossy rim above waterline.
+
+struct TerrainUniforms {
+  viewProj: mat4x4<f32>,
+  planet: PlanetParams,
+  anchorDir: vec4<f32>,
+  east: vec4<f32>,
+  north: vec4<f32>,
+  cameraMeta: vec4<f32>,
+  sunDir: vec4<f32>,
+  flags: vec4<f32>,
+  oceanDeep: vec4<f32>,
+  oceanShallow: vec4<f32>,
+  landLow: vec4<f32>,
+  landHigh: vec4<f32>,
+  flora: vec4<f32>,
+  ice: vec4<f32>,
+  atmo: vec4<f32>,
+  starColor: vec4<f32>,
+  skyHorizon: vec4<f32>,
+  extra: vec4<f32>,
+  anchorCell: vec4<i32>,
+  anchorFrac: vec4<f32>,
+  tileRelCam: vec4<f32>,
+};
+
+struct RockInstance {
+  // .x = dxEastM, .y = heightM - sinkM, .z = dzNorthM, .w = radiusM
+  posAndScale: vec4<f32>,
+  // .x = yawRad, .y = tintJitter, .z = capBiomeType (0=dust,1=moss,2=snow), .w = variantId+1
+  yawTintCapVar: vec4<f32>,
+  // .xyz = terrain normal in render frame, .w = up-vector blend weight [0.35..0.65]
+  terrainNormalBlend: vec4<f32>,
+};
+
+struct IcebergInstance {
+  // .x = dxEastM, .y = -curDrop (seaLevel), .z = dzNorthM, .w = bergHeightM
+  posAndHeight: vec4<f32>,
+  // .x = widthScale, .y = yawRad, .z = bobPhase, .w = variantId+1
+  scaleYawPhaseVar: vec4<f32>,
+};
+
+struct ClipmapRingMeta {
+  originCellSkirt: vec4<f32>,
+  innerBounds: vec4<f32>,
+  morphMeta: vec4<u32>,
+  flags: vec4<u32>,
+};
+
+const ROCK_VARIANT_COUNT: u32 = 4u;
+const ROCK_MAX_PER_VAR: u32 = 2048u;
+const ROCK_SCATTER_RADIUS_M: f32 = 186.0;
+
+const ICE_VARIANT_COUNT: u32 = 2u;
+const ICE_MAX_PER_VAR: u32 = 2048u;
+const ICE_SCATTER_RADIUS_M: f32 = 1480.0;
+
+@group(0) @binding(0) var<uniform> u: TerrainUniforms;
+@group(0) @binding(1) var<storage, read> ringMeta: array<ClipmapRingMeta>;
+@group(0) @binding(2) var<storage, read> bakedSamples: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> bakedLandforms: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read> bakedNormals: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read_write> rockPlaceOut: array<RockInstance>;
+@group(0) @binding(6) var<storage, read_write> rockIndirectArgs: array<atomic<u32>>;
+@group(0) @binding(7) var<storage, read_write> icePlaceOut: array<IcebergInstance>;
+@group(0) @binding(8) var<storage, read_write> iceIndirectArgs: array<atomic<u32>>;
+@group(0) @binding(9) var<storage, read> rockInstances: array<RockInstance>;
+@group(0) @binding(10) var<storage, read> iceInstances: array<IcebergInstance>;
+
+fn sampleClipmapAt(eastM: f32, northM: f32, maxRing: u32) -> i32 {
+  for (var L: u32 = 0u; L <= maxRing; L = L + 1u) {
+    let rMeta = ringMeta[L];
+    let cs = rMeta.originCellSkirt.z;
+    let half = 31.0 * cs;
+    if (abs(eastM - rMeta.originCellSkirt.x) <= half && abs(northM - rMeta.originCellSkirt.y) <= half) {
+      return i32(L);
+    }
+  }
+  return -1;
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x >= 96u || gid.y >= 96u || u.flags.w >= 0.5) {
+    return;
+  }
+
+  // Camera-centered planet-anchored 4 m lattice (shift = 2)
+  let CELL_M: f32 = 4.0;
+  let ad = u.anchorDir.xyz;
+  let absA = abs(ad);
+  let camE0 = ringMeta[0].originCellSkirt.x;
+  let camN0 = ringMeta[0].originCellSkirt.y;
+  let camDelta = camE0 * u.east.xyz + camN0 * u.north.xyz;
+  let c2 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, camDelta, 2u);
+
+  let relA = i32(gid.x) - 48;
+  let relB = i32(gid.y) - 48;
+
+  var cellA0: i32 = 0; var cellB0: i32 = 0;
+  var fracA0: f32 = 0.0; var fracB0: f32 = 0.0;
+  var faceId: i32 = 0;
+  if (absA.y >= absA.x && absA.y >= absA.z) {
+    cellA0 = c2.cell.x; cellB0 = c2.cell.z; fracA0 = c2.frac.x; fracB0 = c2.frac.z;
+    faceId = select(0, 1, ad.y < 0.0);
+  } else if (absA.x >= absA.z) {
+    cellA0 = c2.cell.y; cellB0 = c2.cell.z; fracA0 = c2.frac.y; fracB0 = c2.frac.z;
+    faceId = select(2, 3, ad.x < 0.0);
+  } else {
+    cellA0 = c2.cell.x; cellB0 = c2.cell.y; fracA0 = c2.frac.x; fracB0 = c2.frac.y;
+    faceId = select(4, 5, ad.z < 0.0);
+  }
+
+  let ce = cellA0 + relA;
+  let cn = cellB0 + relB;
+  let seed = u.planet.planetSeed;
+
+  let hJit = hash3vec(ce, cn, faceId, seed + 22111u);
+  let offA = (f32(relA) + 0.14 + hJit.x * 0.72 - fracA0) * CELL_M;
+  let offB = (f32(relB) + 0.14 + hJit.y * 0.72 - fracB0) * CELL_M;
+
+  var offsetVec: vec3<f32>;
+  if (faceId <= 1) {
+    offsetVec = vec3<f32>(offA, -(offA * ad.x + offB * ad.z) / ad.y, offB);
+  } else if (faceId <= 3) {
+    offsetVec = vec3<f32>(-(offA * ad.y + offB * ad.z) / ad.x, offA, offB);
+  } else {
+    offsetVec = vec3<f32>(offA, offB, -(offA * ad.x + offB * ad.y) / ad.z);
+  }
+
+  let localOffE = dot(offsetVec, u.east.xyz);
+  let localOffN = dot(offsetVec, u.north.xyz);
+  if (length(vec2<f32>(localOffE, localOffN)) > ROCK_SCATTER_RADIUS_M) {
+    return;
+  }
+
+  let rockEastM = camE0 + localOffE;
+  let rockNorthM = camN0 + localOffN;
+  let foundRing = sampleClipmapAt(rockEastM, rockNorthM, 4u);
+  if (foundRing < 0) {
+    return;
+  }
+
+  let rMeta = ringMeta[u32(foundRing)];
+  let cs = rMeta.originCellSkirt.z;
+  let fuv = vec2<f32>((rockEastM - rMeta.originCellSkirt.x) / cs + 33.0, (rockNorthM - rMeta.originCellSkirt.y) / cs + 33.0);
+  let ringBase = u32(foundRing) * 4489u;
+  let ix0 = clamp(u32(floor(fuv.x)), 0u, 65u);
+  let iz0 = clamp(u32(floor(fuv.y)), 0u, 65u);
+  let fx = fract(fuv.x);
+  let fz = fract(fuv.y);
+
+  let i00 = ringBase + iz0 * 67u + ix0;
+  let i10 = i00 + 1u;
+  let i01 = i00 + 67u;
+  let i11 = i01 + 1u;
+
+  let s4 = mix(mix(bakedSamples[i00], bakedSamples[i10], fx), mix(bakedSamples[i01], bakedSamples[i11], fx), fz);
+  let lf = mix(mix(bakedLandforms[i00], bakedLandforms[i10], fx), mix(bakedLandforms[i01], bakedLandforms[i11], fx), fz);
+  let n4 = mix(mix(bakedNormals[i00], bakedNormals[i10], fx), mix(bakedNormals[i01], bakedNormals[i11], fx), fz);
+
+  let tempK = s4.y;
+  let moist = s4.z;
+  let heightM = s4.w;
+  let slope = n4.w;
+  let seaLevel = u.planet.seaLevel;
+  let freezingK = u.sunDir.w;
+  let hasOcean = u.flags.y > 0.5 && seaLevel > 0.001;
+  let curDrop = (rockEastM * rockEastM + rockNorthM * rockNorthM) * (0.5 / max(u.anchorDir.w, 1000.0));
+  let trueGroundM = heightM + curDrop;
+
+  if (hasOcean && trueGroundM < -0.25) {
+    return;
+  }
+
+  let hKeep = hash3f(ce, cn, faceId + 3, seed + 22481u);
+  let airlessBoost = select(0.0, 0.14, u.cameraMeta.y < 0.08);
+  // Biased toward steeper slopes, ridges (`lf.w`), crater rims (`max(0, lf.z)`), and scree
+  let rockSuit = clamp(
+    0.04 + smoothstep(0.06, 0.50, slope) * 0.28 + lf.w * 0.20 + max(0.0, lf.z) * 0.18 + airlessBoost,
+    0.0,
+    0.48
+  );
+  if (hKeep > rockSuit) {
+    return;
+  }
+
+  let hSize = hash3f(ce, cn, faceId + 9, seed + 22741u);
+  let hSink = hash3f(ce, cn, faceId + 15, seed + 22993u);
+  let hVar = hash3f(ce, cn, faceId + 21, seed + 23173u);
+  let hTilt = hash3f(ce, cn, faceId + 27, seed + 23311u);
+
+  let variantId = min(3u, u32(hVar * 4.0));
+  let radiusM = mix(0.35, 2.8, pow(hSize, 1.8));
+  // Sink 15–25% below groundHeight for rock-solid grounding
+  let sinkM = radiusM * (0.15 + hSink * 0.10);
+
+  let hasBio = u.flags.x > 0.5 && u.flags.z < 0.5;
+  var capBiome: f32 = 0.0; // 0 = dust/regolith
+  if (freezingK > 1.0 && tempK < freezingK + 3.0) {
+    capBiome = 2.0; // snow
+  } else if (hasBio && moist > 0.26) {
+    capBiome = 1.0; // moss/lichen
+  }
+
+  let slot = atomicAdd(&rockIndirectArgs[variantId * 5u + 1u], 1u);
+  if (slot >= ROCK_MAX_PER_VAR) {
+    return;
+  }
+  atomicAdd(&rockIndirectArgs[(ROCK_VARIANT_COUNT + variantId) * 5u + 1u], 1u);
+
+  var inst: RockInstance;
+  inst.posAndScale = vec4<f32>(rockEastM, heightM - sinkM, rockNorthM, radiusM);
+  inst.yawTintCapVar = vec4<f32>(hJit.z * 6.2831853, hash3f(ce, cn, faceId, seed + 23603u), capBiome, f32(variantId) + 1.0);
+  inst.terrainNormalBlend = vec4<f32>(normalize(n4.xyz), 0.35 + hTilt * 0.30);
+  rockPlaceOut[variantId * ROCK_MAX_PER_VAR + slot] = inst;
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn cs_place_icebergs(@builtin(global_invocation_id) gid: vec3<u32>) {
+  if (gid.x >= 96u || gid.y >= 96u) {
+    return;
+  }
+  let seaLevel = u.planet.seaLevel;
+  let freezingK = u.sunDir.w;
+  let hasOcean = u.flags.y > 0.5 && seaLevel > 0.001 && u.flags.z < 0.5 && u.flags.w < 0.5;
+  if (!hasOcean || freezingK <= 1.0) {
+    return;
+  }
+
+  // Camera-centered planet-anchored 32 m lattice (shift = 5)
+  let CELL_M: f32 = 32.0;
+  let ad = u.anchorDir.xyz;
+  let absA = abs(ad);
+  let camE0 = ringMeta[0].originCellSkirt.x;
+  let camN0 = ringMeta[0].originCellSkirt.y;
+  let camDelta = camE0 * u.east.xyz + camN0 * u.north.xyz;
+  let c5 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, camDelta, 5u);
+
+  let relA = i32(gid.x) - 48;
+  let relB = i32(gid.y) - 48;
+
+  var cellA0: i32 = 0; var cellB0: i32 = 0;
+  var fracA0: f32 = 0.0; var fracB0: f32 = 0.0;
+  var faceId: i32 = 0;
+  if (absA.y >= absA.x && absA.y >= absA.z) {
+    cellA0 = c5.cell.x; cellB0 = c5.cell.z; fracA0 = c5.frac.x; fracB0 = c5.frac.z;
+    faceId = select(0, 1, ad.y < 0.0);
+  } else if (absA.x >= absA.z) {
+    cellA0 = c5.cell.y; cellB0 = c5.cell.z; fracA0 = c5.frac.y; fracB0 = c5.frac.z;
+    faceId = select(2, 3, ad.x < 0.0);
+  } else {
+    cellA0 = c5.cell.x; cellB0 = c5.cell.y; fracA0 = c5.frac.x; fracB0 = c5.frac.y;
+    faceId = select(4, 5, ad.z < 0.0);
+  }
+
+  let ce = cellA0 + relA;
+  let cn = cellB0 + relB;
+  let seed = u.planet.planetSeed;
+
+  let hJit = hash3vec(ce, cn, faceId, seed + 31121u);
+  let offA = (f32(relA) + 0.14 + hJit.x * 0.72 - fracA0) * CELL_M;
+  let offB = (f32(relB) + 0.14 + hJit.y * 0.72 - fracB0) * CELL_M;
+
+  var offsetVec: vec3<f32>;
+  if (faceId <= 1) {
+    offsetVec = vec3<f32>(offA, -(offA * ad.x + offB * ad.z) / ad.y, offB);
+  } else if (faceId <= 3) {
+    offsetVec = vec3<f32>(-(offA * ad.y + offB * ad.z) / ad.x, offA, offB);
+  } else {
+    offsetVec = vec3<f32>(offA, offB, -(offA * ad.x + offB * ad.y) / ad.z);
+  }
+
+  let localOffE = dot(offsetVec, u.east.xyz);
+  let localOffN = dot(offsetVec, u.north.xyz);
+  if (length(vec2<f32>(localOffE, localOffN)) > ICE_SCATTER_RADIUS_M) {
+    return;
+  }
+
+  let bergEastM = camE0 + localOffE;
+  let bergNorthM = camN0 + localOffN;
+  let foundRing = sampleClipmapAt(bergEastM, bergNorthM, 7u);
+  if (foundRing < 0) {
+    return;
+  }
+
+  let rMeta = ringMeta[u32(foundRing)];
+  let cs = rMeta.originCellSkirt.z;
+  let fuv = vec2<f32>((bergEastM - rMeta.originCellSkirt.x) / cs + 33.0, (bergNorthM - rMeta.originCellSkirt.y) / cs + 33.0);
+  let ringBase = u32(foundRing) * 4489u;
+  let ix0 = clamp(u32(floor(fuv.x)), 0u, 65u);
+  let iz0 = clamp(u32(floor(fuv.y)), 0u, 65u);
+  let fx = fract(fuv.x);
+  let fz = fract(fuv.y);
+
+  let i00 = ringBase + iz0 * 67u + ix0;
+  let i10 = i00 + 1u;
+  let i01 = i00 + 67u;
+  let i11 = i01 + 1u;
+  let s4 = mix(mix(bakedSamples[i00], bakedSamples[i10], fx), mix(bakedSamples[i01], bakedSamples[i11], fx), fz);
+
+  let tempK = s4.y;
+  let heightM = s4.w;
+  let curDrop = (bergEastM * bergEastM + bergNorthM * bergNorthM) * (0.5 / max(u.anchorDir.w, 1000.0));
+  let trueGroundM = heightM + curDrop;
+
+  // Strictly over open ocean (`elevation < seaLevel`) and near/below freezing
+  if (trueGroundM >= -2.0 || tempK > freezingK + 12.0 || tempK < freezingK - 7.5) {
+    return;
+  }
+
+  let bergBand =
+    smootherstep(freezingK - 7.5, freezingK - 2.0, tempK) *
+    (1.0 - smootherstep(freezingK + 2.5, freezingK + 12.0, tempK));
+  let hKeep = hash3f(ce, cn, faceId, seed + 31489u);
+  if (bergBand <= 0.02 || hKeep > bergBand * 0.095) {
+    return;
+  }
+
+  let hVar = hash3f(ce, cn, faceId + 7, seed + 31687u);
+  let variantId = select(1u, 0u, hVar < 0.58);
+  let bergScale = mix(0.50, 1.0, bergBand);
+  let bergH = clamp((8.0 + hJit.x * 20.0) * bergScale, 6.0, 30.0);
+  let bergW = select(1.15 + hJit.y * 0.85, 1.45 + hJit.y * 0.95, variantId == 0u);
+
+  let slot = atomicAdd(&iceIndirectArgs[variantId * 5u + 1u], 1u);
+  if (slot >= ICE_MAX_PER_VAR) {
+    return;
+  }
+  atomicAdd(&iceIndirectArgs[(ICE_VARIANT_COUNT + variantId) * 5u + 1u], 1u);
+
+  var inst: IcebergInstance;
+  inst.posAndHeight = vec4<f32>(bergEastM, -curDrop, bergNorthM, bergH);
+  inst.scaleYawPhaseVar = vec4<f32>(bergW, hJit.z * 6.2831853, hash3f(ce, cn, faceId, seed + 31991u) * 6.2831853, f32(variantId) + 1.0);
+  icePlaceOut[variantId * ICE_MAX_PER_VAR + slot] = inst;
+}
+
+// ── Procedural Object-Space 3D Noise Helpers (Rock & Ice Shading) ────────────
+fn hash31p(p: vec3<f32>) -> f32 {
+  var q = fract(p * 0.1031);
+  q = q + dot(q, q.yzx + 33.33);
+  return fract((q.x + q.y) * q.z);
+}
+
+fn vnoise3p(p: vec3<f32>) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let u3 = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(
+      mix(hash31p(i), hash31p(i + vec3<f32>(1.0, 0.0, 0.0)), u3.x),
+      mix(hash31p(i + vec3<f32>(0.0, 1.0, 0.0)), hash31p(i + vec3<f32>(1.0, 1.0, 0.0)), u3.x),
+      u3.y
+    ),
+    mix(
+      mix(hash31p(i + vec3<f32>(0.0, 0.0, 1.0)), hash31p(i + vec3<f32>(1.0, 0.0, 1.0)), u3.x),
+      mix(hash31p(i + vec3<f32>(0.0, 1.0, 1.0)), hash31p(i + vec3<f32>(1.0, 1.0, 1.0)), u3.x),
+      u3.y
+    ),
+    u3.z
+  );
+}
+
+fn fbm3p(p: vec3<f32>) -> f32 {
+  var sum: f32 = 0.0;
+  var amp: f32 = 0.5;
+  var q = p;
+  for (var i: u32 = 0u; i < 3u; i = i + 1u) {
+    sum = sum + vnoise3p(q) * amp;
+    q = q * 2.05;
+    amp = amp * 0.5;
+  }
+  return sum;
+}
+
+fn voronoi3p(p: vec3<f32>) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  var md: f32 = 4.0;
+  for (var dz: i32 = -1; dz <= 1; dz = dz + 1) {
+    for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
+      for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
+        let g = vec3<f32>(f32(dx), f32(dy), f32(dz));
+        let o = vec3<f32>(
+          hash31p(i + g),
+          hash31p(i + g + vec3<f32>(17.3, 4.1, 9.2)),
+          hash31p(i + g + vec3<f32>(3.7, 29.5, 11.8))
+        );
+        let d = length(g + o - f);
+        md = min(md, d);
+      }
+    }
+  }
+  return md;
+}
+
+struct PropVSIn {
+  @location(0) pos: vec3<f32>,
+  @location(1) normal: vec3<f32>,
+  @location(2) aux: vec2<f32>,
+};
+
+// ── Rock Render Pipeline ─────────────────────────────────────────────────────
+struct RockVSOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) relPos: vec3<f32>,
+  @location(1) worldNormal: vec3<f32>,
+  @location(2) objPos: vec3<f32>,
+  @location(3) objNormal: vec3<f32>,
+  @location(4) aux: vec2<f32>,
+  @location(5) instMeta: vec3<f32>, // .x = tint, .y = capBiome, .z = camDist
+};
+
+fn evalRockVertex(in: PropVSIn, instanceIdx: u32, isLod1: bool) -> RockVSOut {
+  let inst = rockInstances[instanceIdx];
+  var out: RockVSOut;
+  if (inst.yawTintCapVar.w < 0.5) {
+    out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
+    return out;
+  }
+
+  let baseRel = vec3<f32>(inst.posAndScale.x, inst.posAndScale.y, -inst.posAndScale.z) + u.tileRelCam.xyz;
+  let camDist = length(baseRel);
+  if ((!isLod1 && camDist >= 45.0) || (isLod1 && camDist < 45.0)) {
+    out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
+    return out;
+  }
+
+  let distFade = 1.0 - smoothstep(150.0, ROCK_SCATTER_RADIUS_M, length(baseRel.xz));
+  if (distFade <= 0.005) {
+    out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
+    return out;
+  }
+
+  // Blend rock up-vector partially toward the underlying terrain normal (strictly right-handed det = +1)
+  let upDir = normalize(mix(vec3<f32>(0.0, 1.0, 0.0), normalize(inst.terrainNormalBlend.xyz), inst.terrainNormalBlend.w));
+  let refV = select(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(1.0, 0.0, 0.0), abs(upDir.x) < 0.85);
+  let bitangent = normalize(cross(refV, upDir));
+  let tangent = normalize(cross(upDir, bitangent));
+
+  let yaw = inst.yawTintCapVar.x;
+  let cy = cos(yaw);
+  let sy = sin(yaw);
+  let scale = inst.posAndScale.w * distFade;
+  let rp = vec3<f32>(in.pos.x * cy - in.pos.z * sy, in.pos.y, in.pos.x * sy + in.pos.z * cy) * scale;
+  let rn = normalize(vec3<f32>(in.normal.x * cy - in.normal.z * sy, in.normal.y, in.normal.x * sy + in.normal.z * cy));
+
+  let relPos = baseRel + tangent * rp.x + upDir * rp.y + bitangent * rp.z;
+  let worldN = normalize(tangent * rn.x + upDir * rn.y + bitangent * rn.z);
+
+  out.pos = u.viewProj * vec4<f32>(relPos, 1.0);
+  out.relPos = relPos;
+  out.worldNormal = worldN;
+  out.objPos = in.pos;
+  out.objNormal = normalize(in.normal);
+  out.aux = in.aux;
+  out.instMeta = vec3<f32>(inst.yawTintCapVar.y, inst.yawTintCapVar.z, camDist);
+  return out;
+}
+
+@vertex fn vs_rock_lod0(in: PropVSIn, @builtin(instance_index) idx: u32) -> RockVSOut {
+  return evalRockVertex(in, idx, false);
+}
+@vertex fn vs_rock_lod1(in: PropVSIn, @builtin(instance_index) idx: u32) -> RockVSOut {
+  return evalRockVertex(in, idx, true);
+}
+
+@fragment
+fn fs_rock(in: RockVSOut) -> @location(0) vec4<f32> {
+  let tint = in.instMeta.x;
+  let capBiome = in.instMeta.y;
+  let camDist = in.instMeta.z;
+  let detailFade = 1.0 - smoothstep(20.0, 150.0, camDist);
+
+  // Object-space 3D triplanar fBm & horizontal strata bands
+  let w3 = pow(abs(in.objNormal), vec3<f32>(4.0));
+  let triW = w3 / max(1e-4, w3.x + w3.y + w3.z);
+  let pS = in.objPos * 3.8 + vec3<f32>(tint * 11.3, 0.0, tint * 5.7);
+  let fXY = fbm3p(vec3<f32>(pS.xy, 0.5));
+  let fYZ = fbm3p(vec3<f32>(pS.yz, 1.7));
+  let fXZ = fbm3p(vec3<f32>(pS.xz, 3.1));
+  let triFbm = fXY * triW.z + fYZ * triW.x + fXZ * triW.y;
+  let strata = sin(in.objPos.y * 14.0 + triFbm * 4.5) * 0.5 + 0.5;
+
+  var N = normalize(in.worldNormal);
+  // 3D Voronoi micro-normal bump faded with distance
+  if (detailFade > 0.01) {
+    let vp = in.objPos * 5.6 + vec3<f32>(tint * 7.0);
+    let e = 0.08;
+    let vc = voronoi3p(vp);
+    let gx = voronoi3p(vp + vec3<f32>(e, 0.0, 0.0)) - vc;
+    let gy = voronoi3p(vp + vec3<f32>(0.0, e, 0.0)) - vc;
+    let gz = voronoi3p(vp + vec3<f32>(0.0, 0.0, e)) - vc;
+    N = normalize(N + vec3<f32>(gx, gy, gz) * (0.42 * detailFade));
+  }
+
+  let rockBase = mix(u.landHigh.rgb * 0.72, u.landLow.rgb * 0.68, strata * 0.55 + triFbm * 0.45);
+  let rockVar = rockBase * (0.82 + tint * 0.34);
+
+  // Upward-facing biome dust / snow / moss cap
+  let capMask = smoothstep(0.55, 0.85, N.y) * (0.72 + 0.28 * triFbm);
+  var capColor = mix(u.landHigh.rgb, u.landLow.rgb, 0.45);
+  if (capBiome > 1.5) {
+    capColor = mix(u.ice.rgb, vec3<f32>(0.96, 0.98, 1.0), 0.58);
+  } else if (capBiome > 0.5) {
+    capColor = mix(u.flora.rgb * 0.72, u.landLow.rgb * 0.68, 0.32);
+  }
+  let groundAO = mix(0.52, 1.0, smoothstep(0.0, 0.40, in.aux.x));
+  let albedo = mix(rockVar, capColor, capMask) * in.aux.y * groundAO;
+
+  let L = normalize(u.sunDir.xyz);
+  let ndl = max(0.0, dot(N, L));
+  let dayFactor = smoothstep(-0.14, 0.28, L.y);
+  let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
+  let skyAmbient = mix(vec3<f32>(0.08, 0.09, 0.13), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.32), dayFactor * atmo);
+  let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.30);
+
+  var lit = albedo * (skyAmbient * (0.36 + 0.28 * max(0.0, N.y)) + starTint * ndl * 1.24);
+  lit = lit / (vec3<f32>(0.88) + lit * 0.30);
+
+  let fogT = smoothstep(u.extra.x * 0.14, u.extra.x, camDist);
+  let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
+  lit = mix(lit, atmoFogColor, fogT * clamp(atmo * 0.92, 0.0, 0.92));
+
+  return vec4<f32>(lit, 1.0);
+}
+
+// ── Iceberg Render Pipeline ──────────────────────────────────────────────────
+struct IceVSOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) relPos: vec3<f32>,
+  @location(1) worldNormal: vec3<f32>,
+  @location(2) objPos: vec3<f32>,
+  @location(3) aux: vec2<f32>,
+  @location(4) waterMeta: vec3<f32>, // .x = waterHeightM, .y = phase, .z = camDist
+};
+
+fn evalIcebergVertex(in: PropVSIn, instanceIdx: u32, isLod1: bool) -> IceVSOut {
+  let inst = iceInstances[instanceIdx];
+  var out: IceVSOut;
+  if (inst.scaleYawPhaseVar.w < 0.5) {
+    out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
+    return out;
+  }
+
+  let baseRel = vec3<f32>(inst.posAndHeight.x, inst.posAndHeight.y, -inst.posAndHeight.z) + u.tileRelCam.xyz;
+  let camDist = length(baseRel);
+  if ((!isLod1 && camDist >= 220.0) || (isLod1 && camDist < 220.0)) {
+    out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
+    return out;
+  }
+
+  let distFade = 1.0 - smoothstep(1200.0, ICE_SCATTER_RADIUS_M, length(baseRel.xz));
+  if (distFade <= 0.005) {
+    out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
+    return out;
+  }
+
+  let bergH = inst.posAndHeight.w * distFade;
+  let bergW = bergH * inst.scaleYawPhaseVar.x;
+  let yaw = inst.scaleYawPhaseVar.y;
+  let phase = inst.scaleYawPhaseVar.z;
+  let t = u.cameraMeta.w;
+
+  // Slow per-instance bob + gentle pitch/roll tilt motion
+  let bob = sin(t * 0.55 + phase) * 0.35;
+  let pitch = sin(t * 0.38 + phase * 1.7) * 0.032;
+  let roll = cos(t * 0.31 + phase * 2.3) * 0.028;
+
+  var lp = vec3<f32>(in.pos.x * bergW, in.pos.y * bergH, in.pos.z * bergW);
+  var ln = normalize(in.normal);
+  // Apply small pitch around X then roll around Z
+  let cp = cos(pitch); let sp = sin(pitch);
+  lp = vec3<f32>(lp.x, lp.y * cp - lp.z * sp, lp.y * sp + lp.z * cp);
+  ln = vec3<f32>(ln.x, ln.y * cp - ln.z * sp, ln.y * sp + ln.z * cp);
+  let cr = cos(roll); let sr = sin(roll);
+  lp = vec3<f32>(lp.x * cr - lp.y * sr, lp.x * sr + lp.y * cr, lp.z);
+  ln = vec3<f32>(ln.x * cr - ln.y * sr, ln.x * sr + ln.y * cr, ln.z);
+  lp.y = lp.y + bob;
+
+  let cy = cos(yaw); let sy = sin(yaw);
+  let rotP = vec3<f32>(lp.x * cy - lp.z * sy, lp.y, lp.x * sy + lp.z * cy);
+  let rotN = normalize(vec3<f32>(ln.x * cy - ln.z * sy, ln.y, ln.x * sy + ln.z * cy));
+  let relPos = baseRel + rotP;
+
+  out.pos = u.viewProj * vec4<f32>(relPos, 1.0);
+  out.relPos = relPos;
+  out.worldNormal = rotN;
+  out.objPos = in.pos;
+  out.aux = in.aux;
+  out.waterMeta = vec3<f32>(rotP.y, phase, camDist);
+  return out;
+}
+
+@vertex fn vs_iceberg_lod0(in: PropVSIn, @builtin(instance_index) idx: u32) -> IceVSOut {
+  return evalIcebergVertex(in, idx, false);
+}
+@vertex fn vs_iceberg_lod1(in: PropVSIn, @builtin(instance_index) idx: u32) -> IceVSOut {
+  return evalIcebergVertex(in, idx, true);
+}
+
+@fragment
+fn fs_iceberg(in: IceVSOut) -> @location(0) vec4<f32> {
+  let waterH = in.waterMeta.x;
+  let camDist = in.waterMeta.z;
+  let detailFade = 1.0 - smoothstep(20.0, 150.0, camDist);
+
+  var N = normalize(in.worldNormal);
+  if (detailFade > 0.01) {
+    let frac = fbm3p(in.objPos * vec3<f32>(4.2, 11.5, 4.2) + vec3<f32>(in.waterMeta.y));
+    let fracX = fbm3p(in.objPos * vec3<f32>(4.2, 11.5, 4.2) + vec3<f32>(in.waterMeta.y + 0.08, 0.0, 0.0));
+    N = normalize(N + vec3<f32>(fracX - frac, (frac - 0.5) * 0.4, 0.0) * (0.36 * detailFade));
+  }
+
+  let L = normalize(u.sunDir.xyz);
+  let V = normalize(-in.relPos);
+  let H = normalize(L + V);
+  let ndl = max(0.0, dot(N, L));
+  let dayFactor = smoothstep(-0.14, 0.28, L.y);
+  let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
+  let skyAmbient = mix(vec3<f32>(0.09, 0.11, 0.15), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.36), dayFactor * atmo);
+  let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.30);
+
+  // Snow top vs glacial cyan-blue vertical faces
+  let snowMask = clamp(smoothstep(0.55, 0.85, N.y) * 0.78 + in.aux.x * 0.52, 0.0, 1.0) * smoothstep(0.35, 2.1, waterH);
+  let glacialBlue = mix(vec3<f32>(0.24, 0.62, 0.86), u.ice.rgb * vec3<f32>(0.76, 0.94, 1.12), 0.48);
+  let snowTop = mix(u.ice.rgb, vec3<f32>(0.97, 0.99, 1.0), 0.68);
+  var baseCol = mix(glacialBlue, snowTop, snowMask) * in.aux.y;
+
+  // Dark wet glossy rim right above the waterline (0..1.8 m)
+  let wetRim = (1.0 - smoothstep(0.0, 1.8, max(0.0, waterH))) * smoothstep(-0.6, 0.05, waterH);
+  baseCol = baseCol * (1.0 - 0.44 * wetRim);
+
+  // Subtle submerged keel attenuation under water surface
+  let subMask = smoothstep(0.2, -4.5, waterH);
+  baseCol = mix(baseCol, u.oceanDeep.rgb * vec3<f32>(0.65, 1.05, 1.25), subMask * 0.58);
+
+  // View-dependent fake subsurface scattering glow through glacial faces
+  let sssDir = normalize(-L + N * 0.45);
+  let sss = pow(clamp(dot(V, sssDir), 0.0, 1.0), 3.0) * (1.0 - snowMask * 0.72) * dayFactor * smoothstep(-3.0, 1.0, waterH);
+  let sssGlow = vec3<f32>(0.18, 0.68, 0.92) * sss * 0.85;
+
+  let specPower = mix(34.0, 96.0, wetRim);
+  let specGain = mix(0.36, 0.88, wetRim);
+  let spec = pow(max(0.0, dot(N, H)), specPower) * specGain * dayFactor;
+  let wrap = max(0.0, (dot(N, L) + 0.52) / 1.52);
+
+  var lit = baseCol * (skyAmbient * (0.56 + 0.34 * max(0.0, N.y)) + starTint * (ndl * 0.92 + wrap * 0.40)) + sssGlow + starTint * spec;
+  lit = lit / (vec3<f32>(0.88) + lit * 0.30);
+
+  let fogT = smoothstep(u.extra.x * 0.14, u.extra.x, camDist);
+  let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
+  lit = mix(lit, atmoFogColor, fogT * clamp(atmo * 0.92, 0.0, 0.92));
+
+  return vec4<f32>(lit, 1.0);
+}

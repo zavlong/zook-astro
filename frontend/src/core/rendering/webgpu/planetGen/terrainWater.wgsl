@@ -49,6 +49,7 @@ struct WaterVSOut {
   @location(4) seaY: f32,
   @location(5) patchXZ: vec2<f32>,
   @location(6) @interpolate(flat) innerBounds: vec4<f32>,
+  @location(7) skirtFlag: f32,
 };
 
 @vertex
@@ -108,9 +109,7 @@ fn vs_water(
   let waveDisp = (w1 * 0.48 + w2 * 0.34 + w3 * 0.18) * waveAmp;
   // Tiny shore-feather lift prevents hard triangle Z-clipping inside the smooth [0, 2 m] fade band
   let shoreLift = smoothstep(2.0, -1.0, waterDepthM) * 0.06 * step(-3.0, waterDepthM);
-  let skirtSink = select(0.0, -1000.0, isSkirt);
-
-  let relPos = vec3<f32>(xz.x, seaY + waveDisp + shoreLift + skirtSink, -xz.y) + u.tileRelCam.xyz;
+  let relPos = vec3<f32>(xz.x, seaY + waveDisp + shoreLift, -xz.y) + u.tileRelCam.xyz;
 
   var out: WaterVSOut;
   out.pos = u.viewProj * vec4<f32>(relPos, 1.0);
@@ -121,11 +120,16 @@ fn vs_water(
   out.seaY = seaY;
   out.patchXZ = xz;
   out.innerBounds = rMeta.innerBounds;
+  out.skirtFlag = select(0.0, 1.0, isSkirt);
   return out;
 }
 
 @fragment
 fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
+  // Discard perimeter skirt quads so translucent water never draws vertical ocean curtains
+  if (in.skirtFlag > 0.0001) {
+    discard;
+  }
   // Hollow-ring overlap discard: zero water flicker across nested clipmap rings
   if (
     in.patchXZ.x > in.innerBounds.x &&

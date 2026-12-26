@@ -22,15 +22,16 @@ import planetCellNoiseWgsl from './planetCellNoise.wgsl?raw';
 import terrainPatchComputeWgsl from './terrainPatchCompute.wgsl?raw';
 import terrainPatchWgsl from './terrainPatch.wgsl?raw';
 import terrainSkyDomeWgsl from './terrainSkyDome.wgsl?raw';
-import terrainTreesWgsl from './terrainTrees.wgsl?raw';
 import terrainWaterWgsl from './terrainWater.wgsl?raw';
 import {
-  TREE_MAX_INSTANCES,
-  TREE_SPECIES_COUNT,
-  TREE_VERTEX_STRIDE,
-  createBiomeTreeAtlasMeshes,
-  type BiomeTreeSpeciesRange,
-} from './terrainTreeMesh';
+  createCanvasPropState,
+  createSharedPropResources,
+  destroyCanvasPropState,
+  dispatchPropPlacement,
+  encodePropDraws,
+  type CanvasPropState,
+  type SharedPropResources,
+} from './terrainPropPipeline';
 import {
   DEFAULT_MAX_ELEVATION_METERS,
   packPlanetParams,
@@ -107,19 +108,11 @@ interface SharedTerrainResources {
   bakeNormalsPipeline: GPUComputePipeline;
   groundProbePipeline: GPUComputePipeline;
   terrainPipeline: GPURenderPipeline;
-  treePlacePipeline: GPUComputePipeline;
-  treeRenderLod0Pipeline: GPURenderPipeline;
-  treeRenderLod1Pipeline: GPURenderPipeline;
   waterPipeline: GPURenderPipeline;
+  props: SharedPropResources;
   ringVertsBuf: GPUBuffer;
   solidIndexBuf: GPUBuffer;
   hollowIndexBuf: GPUBuffer;
-  treeVertexBuf: GPUBuffer;
-  treeIndexBuf: GPUBuffer;
-  treeLod0Ranges: ReadonlyArray<BiomeTreeSpeciesRange>;
-  treeLod1VertexBuf: GPUBuffer;
-  treeLod1IndexBuf: GPUBuffer;
-  treeLod1Ranges: ReadonlyArray<BiomeTreeSpeciesRange>;
   centerGridCoords: Float32Array;
   solidIndexCount: number;
   hollowIndexCount: number;
@@ -148,7 +141,7 @@ function getOrCreateSharedTerrainResources(
 ): Promise<SharedTerrainResources | null> {
   if (cachedResourcesPromise) return cachedResourcesPromise;
   cachedResourcesPromise = (async () => {
-    const [skyMod, bakeMod, terrainMod, treeMod, waterMod] = await Promise.all([
+    const [skyMod, bakeMod, terrainMod, waterMod, props] = await Promise.all([
       compileShaderOrThrow(
         ctx.device,
         'terrainSkyDomeModule',
@@ -166,17 +159,13 @@ function getOrCreateSharedTerrainResources(
       ),
       compileShaderOrThrow(
         ctx.device,
-        'terrainTreesModule',
-        `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainTreesWgsl}`
-      ),
-      compileShaderOrThrow(
-        ctx.device,
         'terrainWaterModule',
         `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainWaterWgsl}`
       ),
+      createSharedPropResources(ctx, compileShaderOrThrow),
     ]);
 
-    const [skyPipeline, bakePipeline, bakeNormalsPipeline, groundProbePipeline, terrainPipeline, treePlacePipeline, treeRenderLod0Pipeline, treeRenderLod1Pipeline, waterPipeline] = await Promise.all([
+    const [skyPipeline, bakePipeline, bakeNormalsPipeline, groundProbePipeline, terrainPipeline, waterPipeline] = await Promise.all([
       ctx.device.createRenderPipelineAsync({
         label: 'terrainSkyDomePipeline',
         layout: 'auto',
@@ -209,61 +198,6 @@ function getOrCreateSharedTerrainResources(
         layout: 'auto',
         vertex: { module: terrainMod, entryPoint: 'vs_main' },
         fragment: { module: terrainMod, entryPoint: 'fs_main', targets: [{ format: ctx.format }] },
-        primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
-        depthStencil: {
-          format: 'depth32float',
-          depthWriteEnabled: true,
-          depthCompare: 'greater',
-        },
-      }),
-      ctx.device.createComputePipelineAsync({
-        label: 'terrainTreePlacePipeline',
-        layout: 'auto',
-        compute: { module: treeMod, entryPoint: 'cs_place_trees' },
-      }),
-      ctx.device.createRenderPipelineAsync({
-        label: 'terrainTreeRenderLod0Pipeline',
-        layout: 'auto',
-        vertex: {
-          module: treeMod,
-          entryPoint: 'vs_tree_lod0',
-          buffers: [
-            {
-              arrayStride: TREE_VERTEX_STRIDE,
-              attributes: [
-                { shaderLocation: 0, offset: 0, format: 'float32x3' },
-                { shaderLocation: 1, offset: 12, format: 'float32x3' },
-                { shaderLocation: 2, offset: 24, format: 'float32x2' },
-              ],
-            },
-          ],
-        },
-        fragment: { module: treeMod, entryPoint: 'fs_tree', targets: [{ format: ctx.format }] },
-        primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
-        depthStencil: {
-          format: 'depth32float',
-          depthWriteEnabled: true,
-          depthCompare: 'greater',
-        },
-      }),
-      ctx.device.createRenderPipelineAsync({
-        label: 'terrainTreeRenderLod1Pipeline',
-        layout: 'auto',
-        vertex: {
-          module: treeMod,
-          entryPoint: 'vs_tree_lod1',
-          buffers: [
-            {
-              arrayStride: TREE_VERTEX_STRIDE,
-              attributes: [
-                { shaderLocation: 0, offset: 0, format: 'float32x3' },
-                { shaderLocation: 1, offset: 12, format: 'float32x3' },
-                { shaderLocation: 2, offset: 24, format: 'float32x2' },
-              ],
-            },
-          ],
-        },
-        fragment: { module: treeMod, entryPoint: 'fs_tree', targets: [{ format: ctx.format }] },
         primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
         depthStencil: {
           format: 'depth32float',
@@ -327,54 +261,17 @@ function getOrCreateSharedTerrainResources(
     });
     ctx.device.queue.writeBuffer(hollowIndexBuf, 0, mesh.hollowIndices.buffer);
 
-    const treeAtlas = createBiomeTreeAtlasMeshes();
-    const treeVertexBuf = ctx.device.createBuffer({
-      label: 'terrainTreeVertexBuf',
-      size: treeAtlas.lod0.vertices.byteLength,
-      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-    });
-    ctx.device.queue.writeBuffer(treeVertexBuf, 0, treeAtlas.lod0.vertices.buffer);
-
-    const treeIndexBuf = ctx.device.createBuffer({
-      label: 'terrainTreeIndexBuf',
-      size: treeAtlas.lod0.indices.byteLength,
-      usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
-    });
-    ctx.device.queue.writeBuffer(treeIndexBuf, 0, treeAtlas.lod0.indices.buffer);
-
-    const treeLod1VertexBuf = ctx.device.createBuffer({
-      label: 'terrainTreeLod1VertexBuf',
-      size: treeAtlas.lod1.vertices.byteLength,
-      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-    });
-    ctx.device.queue.writeBuffer(treeLod1VertexBuf, 0, treeAtlas.lod1.vertices.buffer);
-
-    const treeLod1IndexBuf = ctx.device.createBuffer({
-      label: 'terrainTreeLod1IndexBuf',
-      size: treeAtlas.lod1.indices.byteLength,
-      usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST,
-    });
-    ctx.device.queue.writeBuffer(treeLod1IndexBuf, 0, treeAtlas.lod1.indices.buffer);
-
     return {
       skyPipeline,
       bakePipeline,
       bakeNormalsPipeline,
       groundProbePipeline,
       terrainPipeline,
-      treePlacePipeline,
-      treeRenderLod0Pipeline,
-      treeRenderLod1Pipeline,
       waterPipeline,
+      props,
       ringVertsBuf,
       solidIndexBuf,
       hollowIndexBuf,
-      treeVertexBuf,
-      treeIndexBuf,
-      treeLod0Ranges: treeAtlas.lod0.speciesRanges,
-      treeLod1VertexBuf,
-      treeLod1IndexBuf,
-      treeLod1Ranges: treeAtlas.lod1.speciesRanges,
       centerGridCoords: mesh.centerGridCoords,
       solidIndexCount: mesh.solidIndexCount,
       hollowIndexCount: mesh.hollowIndexCount,
@@ -567,9 +464,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       groundProbeGpuBuf: GPUBuffer;
       groundProbeReadBuf: GPUBuffer;
       probeReadInFlight: boolean;
-      treeInstancesBuf: GPUBuffer;
-      treeIndirectBuf: GPUBuffer;
-      treeIndirectResetU32: Uint32Array;
+      propState: CanvasPropState;
       centerHeightsGpuBuf: GPUBuffer;
       centerHeightsReadBuf: GPUBuffer;
       centerReadInFlight: boolean;
@@ -580,9 +475,6 @@ export const TerrainViewportCanvas = React.forwardRef<
       bakeNormalsBG: GPUBindGroup;
       groundProbeBG: GPUBindGroup;
       terrainBG: GPUBindGroup;
-      treePlaceBG: GPUBindGroup;
-      treeRenderLod0BGs: GPUBindGroup[];
-      treeRenderLod1BGs: GPUBindGroup[];
       waterBG: GPUBindGroup;
       depthTex: GPUTexture | null;
       depthW: number;
@@ -772,35 +664,6 @@ export const TerrainViewportCanvas = React.forwardRef<
           size: 16,
           usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
         });
-        const TREE_SPECIES_BYTE_SLICE = TREE_MAX_INSTANCES * 32;
-        const treeInstancesBuf = ctx.device.createBuffer({
-          label: 'terrainTreeInstancesBuf',
-          size: TREE_SPECIES_COUNT * TREE_SPECIES_BYTE_SLICE,
-          usage: GPUBufferUsage.STORAGE,
-        });
-        const treeIndirectResetU32 = new Uint32Array(TREE_SPECIES_COUNT * 2 * 5);
-        for (let sp = 0; sp < TREE_SPECIES_COUNT; sp++) {
-          const r0 = res.treeLod0Ranges[sp];
-          const b0 = sp * 5;
-          treeIndirectResetU32[b0 + 0] = r0.indexCount;
-          treeIndirectResetU32[b0 + 1] = 0;
-          treeIndirectResetU32[b0 + 2] = r0.firstIndex;
-          treeIndirectResetU32[b0 + 3] = 0;
-          treeIndirectResetU32[b0 + 4] = 0;
-
-          const r1 = res.treeLod1Ranges[sp];
-          const b1 = (TREE_SPECIES_COUNT + sp) * 5;
-          treeIndirectResetU32[b1 + 0] = r1.indexCount;
-          treeIndirectResetU32[b1 + 1] = 0;
-          treeIndirectResetU32[b1 + 2] = r1.firstIndex;
-          treeIndirectResetU32[b1 + 3] = 0;
-          treeIndirectResetU32[b1 + 4] = 0;
-        }
-        const treeIndirectBuf = ctx.device.createBuffer({
-          label: 'terrainTreeIndirectBuf',
-          size: treeIndirectResetU32.byteLength,
-          usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST,
-        });
         const centerHeightsGpuBuf = ctx.device.createBuffer({
           label: 'terrainCenterHeightsGpuBuf',
           size: 512, // 11×11 f32 (484 bytes) rounded up to 512 bytes
@@ -857,45 +720,15 @@ export const TerrainViewportCanvas = React.forwardRef<
             { binding: 5, resource: { buffer: ringMetaBuf } },
           ],
         });
-        const treePlaceBG = ctx.device.createBindGroup({
-          layout: res.treePlacePipeline.getBindGroupLayout(0),
-          entries: [
-            { binding: 0, resource: { buffer: terrainBuf } },
-            { binding: 1, resource: { buffer: ringMetaBuf } },
-            { binding: 2, resource: { buffer: bakedSamplesBuf } },
-            { binding: 3, resource: { buffer: bakedLandformsBuf } },
-            { binding: 4, resource: { buffer: treeInstancesBuf } },
-            { binding: 5, resource: { buffer: treeIndirectBuf } },
-            { binding: 6, resource: { buffer: bakedNormalsBuf } },
-          ],
-        });
-        const treeRenderLod0BGs: GPUBindGroup[] = [];
-        const treeRenderLod1BGs: GPUBindGroup[] = [];
-        for (let sp = 0; sp < TREE_SPECIES_COUNT; sp++) {
-          const slice = {
-            buffer: treeInstancesBuf,
-            offset: sp * TREE_SPECIES_BYTE_SLICE,
-            size: TREE_SPECIES_BYTE_SLICE,
-          };
-          treeRenderLod0BGs.push(
-            ctx.device.createBindGroup({
-              layout: res.treeRenderLod0Pipeline.getBindGroupLayout(0),
-              entries: [
-                { binding: 0, resource: { buffer: terrainBuf } },
-                { binding: 1, resource: slice },
-              ],
-            })
-          );
-          treeRenderLod1BGs.push(
-            ctx.device.createBindGroup({
-              layout: res.treeRenderLod1Pipeline.getBindGroupLayout(0),
-              entries: [
-                { binding: 0, resource: { buffer: terrainBuf } },
-                { binding: 1, resource: slice },
-              ],
-            })
-          );
-        }
+        const propState = createCanvasPropState(
+          ctx.device,
+          res.props,
+          terrainBuf,
+          ringMetaBuf,
+          bakedSamplesBuf,
+          bakedLandformsBuf,
+          bakedNormalsBuf
+        );
         const waterBG = ctx.device.createBindGroup({
           layout: res.waterPipeline.getBindGroupLayout(0),
           entries: [
@@ -924,9 +757,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           groundProbeGpuBuf,
           groundProbeReadBuf,
           probeReadInFlight: false,
-          treeInstancesBuf,
-          treeIndirectBuf,
-          treeIndirectResetU32,
+          propState,
           centerHeightsGpuBuf,
           centerHeightsReadBuf,
           centerReadInFlight: false,
@@ -937,9 +768,6 @@ export const TerrainViewportCanvas = React.forwardRef<
           bakeNormalsBG,
           groundProbeBG,
           terrainBG,
-          treePlaceBG,
-          treeRenderLod0BGs,
-          treeRenderLod1BGs,
           waterBG,
           depthTex: null,
           depthW: 0,
@@ -986,8 +814,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           g.bakedTapHeightsBuf.destroy();
           g.groundProbeGpuBuf.destroy();
           g.groundProbeReadBuf.destroy();
-          g.treeInstancesBuf.destroy();
-          g.treeIndirectBuf.destroy();
+          destroyCanvasPropState(g.propState);
           g.centerHeightsGpuBuf.destroy();
           g.centerHeightsReadBuf.destroy();
           g.terrainBuf.destroy();
@@ -1227,11 +1054,14 @@ export const TerrainViewportCanvas = React.forwardRef<
           s.frame.anchorDir[2].toFixed(7),
         ].join('|');
 
-        const drawTrees =
+        const drawTrees = !p.palette.isNoSurface && !p.palette.isMolten && p.palette.hasBiosphere;
+        const drawRocks = !p.palette.isNoSurface;
+        const drawIcebergs =
           !p.palette.isNoSurface &&
           !p.palette.isMolten &&
-          (p.palette.hasBiosphere ||
-            (p.palette.hasLiquid && p.params.seaLevel > 0.001 && p.palette.freezingPointK > 1));
+          p.palette.hasLiquid &&
+          p.params.seaLevel > 0.001 &&
+          p.palette.freezingPointK > 1;
         const drawWater = p.palette.hasLiquid && !p.palette.isNoSurface && p.params.seaLevel > 0.001;
         const enc = g.ctx.device.createCommandEncoder();
         const needsFullRebake = bakeKey !== g.lastBakeKey;
@@ -1298,15 +1128,19 @@ export const TerrainViewportCanvas = React.forwardRef<
           cPass2.dispatchWorkgroups(wg, wg, CLIPMAP_RING_COUNT);
           cPass2.end();
 
-          // Pass 3: Re-place GPU-instanced biome flora when rings 0..5 update
-          if (drawTrees && clipUpdate.treesDirty) {
-            g.ctx.device.queue.writeBuffer(g.treeIndirectBuf, 0, g.treeIndirectResetU32.buffer);
-            const cPass3 = enc.beginComputePass();
-            cPass3.setPipeline(g.res.treePlacePipeline);
-            cPass3.setBindGroup(0, g.treePlaceBG);
-            cPass3.dispatchWorkgroups(16, 16, 1);
-            cPass3.end();
-          }
+          // Pass 3: GPU-driven placement of biome trees (16m), rocks (4m), and icebergs (32m)
+          const rocksDirty =
+            needsFullRebake ||
+            clipUpdate.rings[0].dirty ||
+            clipUpdate.rings[1].dirty ||
+            clipUpdate.rings[2].dirty;
+          dispatchPropPlacement(g.ctx.device, enc, g.res.props, g.propState, {
+            drawTrees,
+            drawRocks,
+            drawIcebergs,
+            treesDirty: clipUpdate.treesDirty,
+            rocksDirty,
+          });
 
           if (clipUpdate.rings[0].dirty && !g.centerReadInFlight) {
             enc.copyBufferToBuffer(g.centerHeightsGpuBuf, 0, g.centerHeightsReadBuf, 0, 512);
@@ -1383,24 +1217,12 @@ export const TerrainViewportCanvas = React.forwardRef<
           }
         }
 
-        // Draw GPU-instanced 5-species dual-LOD biome flora via core WebGPU drawIndexedIndirect
-        if (drawTrees) {
-          pass.setPipeline(g.res.treeRenderLod0Pipeline);
-          pass.setVertexBuffer(0, g.res.treeVertexBuf);
-          pass.setIndexBuffer(g.res.treeIndexBuf, 'uint32');
-          for (let sp = 0; sp < TREE_SPECIES_COUNT; sp++) {
-            pass.setBindGroup(0, g.treeRenderLod0BGs[sp]);
-            pass.drawIndexedIndirect(g.treeIndirectBuf, sp * 20);
-          }
-
-          pass.setPipeline(g.res.treeRenderLod1Pipeline);
-          pass.setVertexBuffer(0, g.res.treeLod1VertexBuf);
-          pass.setIndexBuffer(g.res.treeLod1IndexBuf, 'uint32');
-          for (let sp = 0; sp < TREE_SPECIES_COUNT; sp++) {
-            pass.setBindGroup(0, g.treeRenderLod1BGs[sp]);
-            pass.drawIndexedIndirect(g.treeIndirectBuf, (TREE_SPECIES_COUNT + sp) * 20);
-          }
-        }
+        // Draw GPU-driven rocks, fractured icebergs (before water!), and 3-tier LOD biome trees
+        encodePropDraws(pass, g.res.props, g.propState, {
+          drawTrees,
+          drawRocks,
+          drawIcebergs,
+        });
 
         // Draw translucent 3D liquid water layer over nested clipmap rings (smooth fragment shorelines)
         if (drawWater) {
