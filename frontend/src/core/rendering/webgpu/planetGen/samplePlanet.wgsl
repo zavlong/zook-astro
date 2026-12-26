@@ -23,7 +23,7 @@ struct PlanetParams {
   moistureBias: f32,
   lapseRate: f32,
   craterDensity: f32,
-  _pad1: f32,
+  maxElevationMeters: f32,
 };
 
 fn pcgMixU32(v_in: u32) -> u32 {
@@ -382,6 +382,39 @@ fn evalCloudEnvelope(effAbsLat: f32, rotationBands: f32, tiltDeg: f32, inv: f32)
   return mix(stdEnv, invEnv, inv);
 }
 
+// C¹-smooth upper-tail hypsometric elevation curve:
+// Keeps normal continents/plains gently sloped (<= 4 km) while mountain ranges
+// and shield volcanoes shoot up to `maxElevM` (8.5 km Earth up to 25–40 km low-g).
+fn evalMacroElevationMeters(hIn: f32, maxElevMIn: f32, hasSea: bool) -> f32 {
+  let h = clamp(hIn, 0.0, 1.0);
+  let maxElevM = clamp(maxElevMIn, 0.0, 45000.0);
+  if (maxElevM <= 0.0 || h <= 0.0) {
+    return 0.0;
+  }
+  let baseCap = min(4000.0, maxElevM * 0.55);
+  let extraRelief = max(0.0, maxElevM - baseCap);
+  let shelfRamp = select(1.0, quinticStep(0.0, 0.18, h), hasSea);
+  let baseLand = h * baseCap * mix(0.28, 1.0, shelfRamp);
+  let peakMask = smoothstep(0.45, 1.0, h);
+  return baseLand + pow(peakMask, 2.2) * extraRelief;
+}
+
+// Tropospheric adiabatic cooling smoothly saturated at the tropopause/exosphere floor.
+// Never cools airless worlds (`lapseRate <= 0.001`) and never warms cold polar/night regions.
+fn applyClampedLapseRate(tClimate: f32, altKm: f32, p: PlanetParams) -> f32 {
+  if (p.lapseRate <= 0.001 || altKm <= 0.0) {
+    return max(15.0, tClimate);
+  }
+  let gravityScale = clamp(p.gravity, 0.25, 3.0);
+  let lapseKPerKm = (p.lapseRate / 8.0) * (0.65 + 0.35 * gravityScale);
+  let tropoKm = clamp(14.0 / gravityScale, 6.0, 28.0);
+  let effAltKm = tropoKm * (1.0 - exp(-altKm / tropoKm));
+  let exosphereFloorK = max(35.0, p.eqTemp * 0.68);
+  let maxDropK = max(0.0, tClimate - exosphereFloorK);
+  let dropK = min(effAltKm * lapseKPerKm, maxDropK);
+  return max(15.0, tClimate - dropK);
+}
+
 // Pure continuous planetary surface sampler with pre-evaluated plate attributes
 // (lets central-difference normal taps reuse the center point's expensive tectonic plate lookup).
 // Output: vec4<f32>(elevation [0..1], temperature [K], moisture [0..1], cloudDensity [0..1]).
@@ -509,8 +542,9 @@ fn samplePlanetWithPlate(dir: vec3<f32>, plateIn: vec3<f32>, p: PlanetParams) ->
   if (p.tectonicMode != 4u) {
     altNorm = max(0.0, (elevation - p.seaLevel) / max(0.01, 1.0 - p.seaLevel)) * landMask;
   }
-  let gravityScale = clamp(p.gravity, 0.25, 3.0);
-  let temperature = max(15.0, tClimate - altNorm * p.lapseRate * (0.65 + 0.35 * gravityScale));
+  let maxElevM = select(8850.0, p.maxElevationMeters, p.maxElevationMeters > 0.0);
+  let altKm = evalMacroElevationMeters(altNorm, maxElevM, hasSurfaceSea) * 0.001;
+  let temperature = applyClampedLapseRate(tClimate, altKm, p);
 
   // 4. Moisture [0..1] (smoothly blended across coastline to avoid 1-texel stair-stepping)
   var moisture: f32 = 1.0;

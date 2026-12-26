@@ -474,7 +474,8 @@ export function queryPlanetPointGpu(
         raw.elevation,
         params.seaLevel,
         palette.hasLiquid,
-        palette.isNoSurface
+        palette.isNoSurface,
+        params.maxElevationMeters
       )
     );
     const elevationKm = +(elevationMeters / 1000).toFixed(2);

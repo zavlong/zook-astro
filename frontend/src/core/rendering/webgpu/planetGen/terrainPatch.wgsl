@@ -41,7 +41,7 @@ struct TerrainUniforms {
   starColor: vec4<f32>,
   // 352..367
   skyHorizon: vec4<f32>,
-  // 368..383 (fogMaxDistM, 0, gridStride, 0)
+  // 368..383 (fogMaxDistM, 0, gridStride, skirtDropM)
   extra: vec4<f32>,
   // 384..399 (.xyz = floor(anchorDir * R) in signed i32 meters, .w = 0)
   anchorCell: vec4<i32>,
@@ -75,12 +75,18 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> VSOut {
   let s4 = bakedSamples[vid];
   let n4 = bakedNormals[vid];
 
+  let stride = max(2u, u32(u.extra.z + 0.5));
+  let ix = vid % stride;
+  let iz = vid / stride;
+  let isSkirt = (ix == 0u || ix == stride - 1u || iz == 0u || iz == stride - 1u);
+  let skirtDrop = select(0.0, u.extra.w, isSkirt);
+
   let invR = 1.0 / max(u.anchorDir.w, 1000.0);
   let horizOffset = u.east.xyz * xz.x + u.north.xyz * xz.y;
   let dir3D = normalize(u.anchorDir.xyz + horizOffset * invR);
 
   // Camera-relative render offset computed on CPU in f64 (`u.tileRelCam.xyz`)
-  let relPos = vec3<f32>(xz.x, s4.w, -xz.y) + u.tileRelCam.xyz;
+  let relPos = vec3<f32>(xz.x, s4.w - skirtDrop, -xz.y) + u.tileRelCam.xyz;
 
   var out: VSOut;
   out.pos = u.viewProj * vec4<f32>(relPos, 1.0);
@@ -370,7 +376,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   lit = lit / (vec3<f32>(0.88) + lit * 0.32);
 
   let fogT = smoothstep(u.extra.x * 0.14, u.extra.x, dist);
-  let edgeFade = smoothstep(78000.0, 128000.0, dist);
+  let edgeFade = smoothstep(max(78000.0, u.extra.x * 1.05), max(128000.0, u.extra.x * 1.48), dist);
   let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
   let horizonFallback = mix(vec3<f32>(0.012, 0.018, 0.036), atmoFogColor, clamp(atmo, 0.0, 1.0));
   lit = mix(lit, atmoFogColor, fogT * clamp(atmo * 0.92, 0.0, 0.92));

@@ -108,7 +108,7 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   );
 
   let fogT = smoothstep(u.extra.x * 0.14, u.extra.x, dist);
-  let edgeFade = smoothstep(78000.0, 128000.0, dist);
+  let edgeFade = smoothstep(max(78000.0, u.extra.x * 1.05), max(128000.0, u.extra.x * 1.48), dist);
   let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
   let horizonFallback = mix(vec3<f32>(0.012, 0.018, 0.036), atmoFogColor, clamp(atmo, 0.0, 1.0));
   let fogBlend = clamp(fogT * clamp(atmo * 0.92, 0.0, 0.92), 0.0, 1.0);

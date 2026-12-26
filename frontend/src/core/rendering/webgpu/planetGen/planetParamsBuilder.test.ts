@@ -65,7 +65,39 @@ describe('Stage 3 unified planet params builder, cube-sphere & TSL atlas materia
     const gg = buildPlanetParamsForBody(GAS_GIANT_BODY);
     expect(gg.tectonicMode).toBe(PLANET_TECTONIC_MODE.GAS_ENVELOPE);
     expect(gg.seaLevel).toBe(0);
+    expect(gg.maxElevationMeters).toBe(0);
     expect(gg.planetSeed).not.toBe(p1.planetSeed);
+
+    // Relief scaling across Earth, Mars-like, very low-g moon, and high-g super-Earth
+    expect(p1.maxElevationMeters).toBeGreaterThanOrEqual(8000);
+    expect(p1.maxElevationMeters).toBeLessThanOrEqual(10500);
+
+    const marsLike = buildPlanetParamsForBody({
+      ...EARTH_LIKE_BODY,
+      gravityG: 0.38,
+      pressureBar: 0.006,
+      surfaceTempK: 210,
+      hydrosphere: null,
+    } as unknown as RealisticPlanetBody);
+    expect(marsLike.maxElevationMeters).toBeGreaterThanOrEqual(20000);
+    expect(marsLike.maxElevationMeters).toBeLessThanOrEqual(34000);
+
+    const lowGMoon = buildPlanetParamsForBody({
+      ...EARTH_LIKE_BODY,
+      gravityG: 0.16,
+      pressureBar: 0,
+      surfaceTempK: 180,
+      hydrosphere: null,
+    } as unknown as RealisticPlanetBody);
+    expect(lowGMoon.maxElevationMeters).toBeLessThanOrEqual(40000);
+    expect(lowGMoon.maxElevationMeters).toBeGreaterThanOrEqual(32000);
+
+    const superEarth = buildPlanetParamsForBody({
+      ...EARTH_LIKE_BODY,
+      gravityG: 2.2,
+    } as unknown as RealisticPlanetBody);
+    expect(superEarth.maxElevationMeters).toBeLessThan(6000);
+    expect(superEarth.maxElevationMeters).toBeGreaterThanOrEqual(3500);
   });
 
   it('derives visual palettes and classifies 16-byte GPU samples consistently', () => {

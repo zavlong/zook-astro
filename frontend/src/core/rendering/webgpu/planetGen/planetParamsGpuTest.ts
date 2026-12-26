@@ -43,7 +43,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     echoU32[12] = bitcast<u32>(params.moistureBias);
     echoU32[13] = bitcast<u32>(params.lapseRate);
     echoU32[14] = bitcast<u32>(params.craterDensity);
-    echoU32[15] = bitcast<u32>(params._pad1);
+    echoU32[15] = bitcast<u32>(params.maxElevationMeters);
   }
   if (idx < arrayLength(&probeDirs)) {
     probeOut[idx] = samplePlanet(probeDirs[idx].xyz, params);
@@ -102,6 +102,7 @@ export interface PlanetParamsGpuVerificationResult {
   poleMaxDelta: number;
   earthTempGradientOk: boolean;
   highObliquityInversionOk: boolean;
+  exosphereLapseFloorOk: boolean;
   earthEquatorTempK: number;
   earthPoleTempK: number;
   highObliquityEquatorTempK: number;
@@ -211,6 +212,7 @@ export async function runPlanetParamsGpuSelfTest(
       poleMaxDelta: Number.POSITIVE_INFINITY,
       earthTempGradientOk: false,
       highObliquityInversionOk: false,
+      exosphereLapseFloorOk: false,
       earthEquatorTempK: 0,
       earthPoleTempK: 0,
       highObliquityEquatorTempK: 0,
@@ -349,6 +351,31 @@ export async function runPlanetParamsGpuSelfTest(
     const highObliquityPoleTempK = run3.probes[6 * 4 + 1];
     const highObliquityInversionOk = highObliquityPoleTempK > highObliquityEquatorTempK;
 
+    // Verify exosphere lapse-rate floor on a 35 km high-relief world with lapseRate = 60
+    const highReliefParams: PlanetParams = {
+      ...EARTH_LIKE_PLANET_PARAMS,
+      planetSeed: 0xdeadbeef,
+      eqTemp: 280.0,
+      seaLevel: 0.0,
+      gravity: 0.38,
+      lapseRate: 60.0,
+      maxElevationMeters: 35000.0,
+    };
+    const run4 = await runOnce(highReliefParams);
+    const exosphereFloor = Math.max(35.0, highReliefParams.eqTemp * 0.68);
+    let exosphereLapseFloorOk = true;
+    const zeroLapseHighRelief = await runOnce({ ...highReliefParams, lapseRate: 0.0 });
+    for (let i = 0; i < dirs.length; i++) {
+      const tZero = zeroLapseHighRelief.probes[i * 4 + 1];
+      const tLapse = run4.probes[i * 4 + 1];
+      if (tZero >= exosphereFloor && tLapse < exosphereFloor - 1e-2) {
+        exosphereLapseFloorOk = false;
+      }
+      if (tLapse > tZero + 1e-2) {
+        exosphereLapseFloorOk = false;
+      }
+    }
+
     const byteOffsetCheck: ByteOffsetCheckResult = {
       passed: mismatches.length === 0,
       expectedU32,
@@ -364,7 +391,8 @@ export async function runPlanetParamsGpuSelfTest(
       seamMaxDelta < 0.05 &&
       poleMaxDelta < 0.05 &&
       earthTempGradientOk &&
-      highObliquityInversionOk;
+      highObliquityInversionOk &&
+      exosphereLapseFloorOk;
 
     return {
       ok,
@@ -377,6 +405,7 @@ export async function runPlanetParamsGpuSelfTest(
       poleMaxDelta,
       earthTempGradientOk,
       highObliquityInversionOk,
+      exosphereLapseFloorOk,
       earthEquatorTempK,
       earthPoleTempK,
       highObliquityEquatorTempK,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import samplePlanetWgsl from './samplePlanet.wgsl?raw';
 import {
+  DEFAULT_MAX_ELEVATION_METERS,
   EARTH_LIKE_PLANET_PARAMS,
   PLANET_PARAMS_BYTE_LENGTH,
   PLANET_PARAMS_OFFSETS,
@@ -34,7 +35,7 @@ describe('PlanetParams 64-byte uniform layout & packer', () => {
       moistureBias: 48,
       lapseRate: 52,
       craterDensity: 56,
-      _pad1: 60,
+      maxElevationMeters: 60,
     });
   });
 
@@ -56,6 +57,7 @@ describe('PlanetParams 64-byte uniform layout & packer', () => {
         moistureBias: -0.15,
         lapseRate: 61.25,
         craterDensity: 0.72,
+        maxElevationMeters: 26500,
       },
       out
     );
@@ -87,14 +89,16 @@ describe('PlanetParams 64-byte uniform layout & packer', () => {
     expect(dv.getFloat32(48, true)).toBeCloseTo(-0.15, 6);
     expect(dv.getFloat32(52, true)).toBeCloseTo(61.25, 6);
     expect(dv.getFloat32(56, true)).toBeCloseTo(0.72, 6);
-    expect(dv.getFloat32(60, true)).toBe(0);
+    expect(dv.getFloat32(60, true)).toBeCloseTo(26500, 3);
 
-    // Defaults craterDensity to 0 when omitted
+    // Defaults craterDensity to 0 and maxElevationMeters to DEFAULT_MAX_ELEVATION_METERS when omitted
     const omitted = packPlanetParams({
       ...EARTH_LIKE_PLANET_PARAMS,
       craterDensity: undefined,
+      maxElevationMeters: undefined,
     });
     expect(new DataView(omitted).getFloat32(56, true)).toBe(0);
+    expect(new DataView(omitted).getFloat32(60, true)).toBeCloseTo(DEFAULT_MAX_ELEVATION_METERS, 3);
   });
 
   it('reuses default shared 64-byte buffer and normalizes degenerate spinAxis to [0, 1, 0]', () => {
@@ -142,7 +146,7 @@ describe('PlanetParams 64-byte uniform layout & packer', () => {
       'moistureBias:f32',
       'lapseRate:f32',
       'craterDensity:f32',
-      '_pad1:f32',
+      'maxElevationMeters:f32',
     ]);
 
     expect(samplePlanetWgsl).toMatch(

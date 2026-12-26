@@ -31,7 +31,12 @@ import {
   createBiomeTreeAtlasMeshes,
   type BiomeTreeSpeciesRange,
 } from './terrainTreeMesh';
-import { packPlanetParams, createPlanetParamsBuffer, type PlanetParams } from './planetParams';
+import {
+  DEFAULT_MAX_ELEVATION_METERS,
+  packPlanetParams,
+  createPlanetParamsBuffer,
+  type PlanetParams,
+} from './planetParams';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
 import {
   getSharedPlanetGpu,
@@ -39,6 +44,7 @@ import {
   type SharedPlanetGpuContext,
 } from './sharedPlanetGpu';
 import {
+  DEFAULT_PATCH_OUTER_SPAN_M,
   DEFAULT_SNAP_THRESHOLD_M,
   MIN_COMPRESSED_SURFACE_RADIUS_M,
   type TangentFrame,
@@ -50,10 +56,12 @@ import {
   computePlanetCameraState,
   computePlanetCellOrigin,
   computeSunDirLocal,
+  computeTerrainReliefBounds,
   createTangentFrameFromLatLon,
   createTerrainPatchMesh,
   elevationToGroundMeters,
   invertMat4,
+  isBoxInsideFrustum,
   multiplyMat4,
   sampleCenterHeightBilinear,
   tangentFrameToLatLonDeg,
@@ -605,7 +613,8 @@ export const TerrainViewportCanvas = React.forwardRef<
               res.raw.elevation,
               p.params.seaLevel,
               p.palette.hasLiquid,
-              p.palette.isNoSurface
+              p.palette.isNoSurface,
+              p.params.maxElevationMeters
             );
             p.onGroundTelemetry?.(res.telemetry);
           } else {
@@ -1017,6 +1026,8 @@ export const TerrainViewportCanvas = React.forwardRef<
             : s.groundHeightM;
 
         // Authoritative f64 planet-centered camera & CPU-side f32(tileOrigin_f64 - camPos_f64)
+        const maxElevM = p.params.maxElevationMeters ?? DEFAULT_MAX_ELEVATION_METERS;
+        const reliefBounds = computeTerrainReliefBounds(maxElevM, DEFAULT_PATCH_OUTER_SPAN_M);
         const camState = computePlanetCameraState(
           s.frame,
           p.resolvedRadiusM,
@@ -1027,7 +1038,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           s.orbitDistM,
           s.fpYaw,
           s.fpPitch,
-          p.eyeHeightM
+          p.eyeHeightM,
+          maxElevM
         );
         buildLookAtMatrix([0, 0, 0], camState.lookDirLocal, [0, 1, 0], g.viewMat);
 
@@ -1090,10 +1102,10 @@ export const TerrainViewportCanvas = React.forwardRef<
         writeHex4(tf, 80, p.palette.atmoHex);
         writeHex4(tf, 84, p.palette.starColorHex);
         writeHex4(tf, 88, p.skyHorizonHex);
-        tf[92] = p.cameraMode === 'overview' ? 78000.0 : 58000.0;
+        tf[92] = p.cameraMode === 'overview' ? reliefBounds.fogMaxDistOverviewM : reliefBounds.fogMaxDistFpM;
         tf[93] = 0;
         tf[94] = g.res.gridStride;
-        tf[95] = 0;
+        tf[95] = reliefBounds.skirtDropM;
         ti[96] = cellOrigin.cell[0]; ti[97] = cellOrigin.cell[1]; ti[98] = cellOrigin.cell[2]; ti[99] = 0;
         tf[100] = cellOrigin.frac[0]; tf[101] = cellOrigin.frac[1]; tf[102] = cellOrigin.frac[2]; tf[103] = 0;
         tf[104] = camState.tileRelCam[0]; tf[105] = camState.tileRelCam[1]; tf[106] = camState.tileRelCam[2]; tf[107] = 0;
@@ -1106,6 +1118,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           p.params.continentScale.toFixed(4),
           p.params.ridgeStrength.toFixed(4),
           (p.params.craterDensity ?? 0).toFixed(4),
+          maxElevM.toFixed(1),
           p.palette.freezingPointK.toFixed(2),
           p.palette.hasLiquid ? 1 : 0,
           p.palette.isNoSurface ? 1 : 0,
@@ -1199,11 +1212,28 @@ export const TerrainViewportCanvas = React.forwardRef<
         pass.setBindGroup(0, g.skyBG);
         pass.draw(3);
 
+        // Conservative relief-scaled frustum culling (tall 25–40 km peaks never cull prematurely)
+        const patchVisible = isBoxInsideFrustum(
+          [
+            -DEFAULT_PATCH_OUTER_SPAN_M + camState.tileRelCam[0],
+            reliefBounds.minHeightM - reliefBounds.skirtDropM + camState.tileRelCam[1],
+            -DEFAULT_PATCH_OUTER_SPAN_M + camState.tileRelCam[2],
+          ],
+          [
+            DEFAULT_PATCH_OUTER_SPAN_M + camState.tileRelCam[0],
+            reliefBounds.maxHeightM + camState.tileRelCam[1],
+            DEFAULT_PATCH_OUTER_SPAN_M + camState.tileRelCam[2],
+          ],
+          g.vpMat
+        );
+
         // Draw Floating-Origin Terrain Patch (same baked mesh & shader in both camera modes)
-        pass.setPipeline(g.res.terrainPipeline);
-        pass.setBindGroup(0, g.terrainBG);
-        pass.setIndexBuffer(g.res.indexBuf, 'uint32');
-        pass.drawIndexed(g.res.indexCount);
+        if (patchVisible) {
+          pass.setPipeline(g.res.terrainPipeline);
+          pass.setBindGroup(0, g.terrainBG);
+          pass.setIndexBuffer(g.res.indexBuf, 'uint32');
+          pass.drawIndexed(g.res.indexCount);
+        }
 
         // Draw GPU-instanced 5-species dual-LOD biome flora via core WebGPU drawIndexedIndirect
         if (drawTrees) {
@@ -1225,7 +1255,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         }
 
         // Draw translucent 3D liquid water layer over the submerged seabed mesh
-        if (drawWater) {
+        if (drawWater && patchVisible) {
           pass.setPipeline(g.res.waterPipeline);
           pass.setBindGroup(0, g.waterBG);
           pass.setIndexBuffer(g.res.indexBuf, 'uint32');
@@ -1277,7 +1307,8 @@ export const TerrainViewportCanvas = React.forwardRef<
         const p = latestPropsRef.current;
         const dy = clamp(e.deltaY, -300, 300);
         if (p.cameraMode === 'overview') {
-          s.orbitDistM = clamp(s.orbitDistM * Math.exp(dy * 0.0014), 120, 55000);
+          const wb = computeTerrainReliefBounds(p.params.maxElevationMeters ?? DEFAULT_MAX_ELEVATION_METERS);
+          s.orbitDistM = clamp(s.orbitDistM * Math.exp(dy * 0.0014), 120, wb.maxOrbitDistM);
         } else {
           s.fpFovDeg = clamp(s.fpFovDeg * Math.exp(dy * 0.001), 22, 72);
         }

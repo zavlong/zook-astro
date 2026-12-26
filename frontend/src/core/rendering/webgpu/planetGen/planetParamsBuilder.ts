@@ -277,6 +277,26 @@ export function buildPlanetParamsForBody(
     craterDensity = clamp(craterDensity + 0.08, 0.0, 1.0);
   }
 
+  // Relief scale / max macro elevation in meters (~8.5–9.5 km Earth, up to 25–40 km low-g/Mars-like)
+  const reliefJitter = 0.94 + hashUnit(planetSeed, 37) * 0.16;
+  const volcanicBoost =
+    info.isMolten || tectonicMode === PLANET_TECTONIC_MODE.STAGNANT_LID ? 1.22 : 1.0;
+  let maxElevationMeters = 0;
+  if (info.isNoSurface) {
+    maxElevationMeters = 0;
+  } else if (tectonicMode === PLANET_TECTONIC_MODE.OCEAN_ICE_SHELL) {
+    maxElevationMeters = clamp((3200 / Math.pow(info.gravityG, 0.55)) * reliefJitter, 1800, 9500);
+  } else if (info.isIcy) {
+    maxElevationMeters = clamp((5400 / Math.pow(info.gravityG, 0.65)) * reliefJitter, 2800, 16000);
+  } else {
+    maxElevationMeters = clamp(
+      (8850 / Math.pow(info.gravityG, 0.88)) * volcanicBoost * reliefJitter,
+      3500,
+      40000
+    );
+  }
+  maxElevationMeters = Math.round(maxElevationMeters);
+
   return {
     spinAxis: [0, 1, 0],
     gravity: info.gravityG,
@@ -291,6 +311,7 @@ export function buildPlanetParamsForBody(
     moistureBias,
     lapseRate,
     craterDensity,
+    maxElevationMeters,
   };
 }
 

@@ -10,7 +10,6 @@ import {
   DEFAULT_PATCH_OUTER_SPAN_M,
   DEFAULT_SNAP_THRESHOLD_M,
   MIN_COMPRESSED_SURFACE_RADIUS_M,
-  TERRAIN_ELEVATION_SCALE_M,
   advanceAndRecenterTangentFrame,
   buildLookAtMatrix,
   buildPerspectiveMatrix,
@@ -19,11 +18,14 @@ import {
   computePlanetCameraState,
   computePlanetCellOrigin,
   computeSunDirLocal,
+  computeTerrainReliefBounds,
+  createClipmapRingBounds,
   createTangentFrameFromLatLon,
   createTerrainPatchMesh,
   elevationToGroundMeters,
   elevationToSignedMeters,
   invertMat4,
+  isBoxInsideFrustum,
   multiplyMat4,
   sampleCenterHeightBilinear,
   tangentFrameToLatLonDeg,
@@ -82,45 +84,71 @@ describe('Stage 5 floating-origin tangent frame & terrain patch mesh', () => {
     expect(ll.lon).toBeCloseTo((10_000 / radiusM) * (180 / Math.PI), 4);
   });
 
-  it('applies C²-smooth multi-zone hypsometric coastal shelves on liquid worlds and continuous power scaling on dry worlds', () => {
+  it('applies upper-tail power elevation scaling across Earth (8.85 km), Mars (25 km), and low-g (40 km) worlds', () => {
     expect(elevationToGroundMeters(0.25, 0.5, true, false)).toBe(0);
     expect(elevationToGroundMeters(0.5, 0.5, true, false)).toBe(0);
-    expect(elevationToGroundMeters(1.0, 0.5, true, false)).toBeCloseTo(TERRAIN_ELEVATION_SCALE_M, 5);
-    // Gentle C² coastal shelf: altNorm = 0.05 stays under 100 m
-    const beachH = elevationToGroundMeters(0.525, 0.5, true, false);
+    expect(elevationToGroundMeters(1.0, 0.5, true, false, 8850)).toBeCloseTo(8850, 3);
+    expect(elevationToGroundMeters(1.0, 0.0, false, false, 25000)).toBeCloseTo(25000, 3);
+    expect(elevationToGroundMeters(1.0, 0.0, false, false, 40000)).toBeCloseTo(40000, 3);
+
+    // Gentle plains below h=0.45 stay <= 4 km even on a 25 km Mars-like world
+    expect(elevationToGroundMeters(0.30, 0.0, false, false, 25000)).toBeCloseTo(1200, 2);
+    // Upper-tail mountain ranges / shield volcanoes shoot past 15 km at h=0.85 on 25 km Mars
+    expect(elevationToGroundMeters(0.85, 0.0, false, false, 25000)).toBeGreaterThan(15000);
+    // Gentle C² coastal shelf on liquid worlds: altNorm = 0.05 stays under 100 m
+    const beachH = elevationToGroundMeters(0.525, 0.5, true, false, 8850);
     expect(beachH).toBeGreaterThan(0);
     expect(beachH).toBeLessThan(100);
+
     // Strictly monotonic with smooth bounded second differences across 50 uniform steps
     const steps = 50;
     const samples: number[] = [];
     for (let i = 0; i <= steps; i++) {
-      samples.push(elevationToGroundMeters(0.5 + (i / steps) * 0.5, 0.5, true, false));
+      samples.push(elevationToGroundMeters(0.5 + (i / steps) * 0.5, 0.5, true, false, 8850));
     }
     for (let i = 1; i <= steps; i++) {
       expect(samples[i]).toBeGreaterThan(samples[i - 1]);
     }
     for (let i = 1; i < steps; i++) {
       const d2 = Math.abs(samples[i + 1] - 2 * samples[i] + samples[i - 1]);
-      expect(d2).toBeLessThan(40);
+      expect(d2).toBeLessThan(80);
     }
-    // Dry/airless worlds use continuous pow(altNorm, 1.2)
-    expect(elevationToGroundMeters(0.75, 0.5, false, false)).toBeCloseTo(
-      Math.pow(0.5, 1.2) * TERRAIN_ELEVATION_SCALE_M,
-      5
-    );
+
     expect(elevationToGroundMeters(0.8, 0.5, false, true)).toBe(0);
-    // Signed field elevation: positive land, 0 shoreline, smooth negative bathymetry
-    expect(elevationToSignedMeters(0.5, 0.5, true, false)).toBe(0);
-    expect(elevationToSignedMeters(0.75, 0.5, true, false)).toBeCloseTo(
-      elevationToGroundMeters(0.75, 0.5, true, false),
+    // Signed field elevation: positive land, 0 shoreline, relief-scaled negative bathymetry
+    expect(elevationToSignedMeters(0.5, 0.5, true, false, 8850)).toBe(0);
+    expect(elevationToSignedMeters(0.75, 0.5, true, false, 8850)).toBeCloseTo(
+      elevationToGroundMeters(0.75, 0.5, true, false, 8850),
       5
     );
-    const shallowBed = elevationToSignedMeters(0.45, 0.5, true, false);
-    const deepBed = elevationToSignedMeters(0.0, 0.5, true, false);
+    const shallowBed = elevationToSignedMeters(0.45, 0.5, true, false, 8850);
+    const deepBed = elevationToSignedMeters(0.0, 0.5, true, false, 8850);
     expect(shallowBed).toBeLessThan(0);
     expect(deepBed).toBeCloseTo(-10500, 3);
     expect(deepBed).toBeLessThan(shallowBed);
     expect(elevationToSignedMeters(0.3, 0.5, false, true)).toBe(0);
+  });
+
+  it('scales clipmap ring bounds, skirts, far planes, and frustum culling to reliefScale', () => {
+    const earthBounds = computeTerrainReliefBounds(8850);
+    const marsBounds = computeTerrainReliefBounds(30000);
+    expect(marsBounds.reliefScale).toBeGreaterThan(3.0);
+    expect(marsBounds.maxHeightM).toBeGreaterThan(35000);
+    expect(marsBounds.skirtDropM).toBeGreaterThan(earthBounds.skirtDropM);
+    expect(marsBounds.overviewFarM).toBeGreaterThanOrEqual(earthBounds.overviewFarM);
+    expect(marsBounds.maxOrbitDistM).toBeGreaterThan(earthBounds.maxOrbitDistM);
+
+    const rings = createClipmapRingBounds([500, 2000, 10000], 35000);
+    expect(rings).toHaveLength(3);
+    expect(rings[2].max[1]).toBe(computeTerrainReliefBounds(35000).maxHeightM);
+    expect(rings[2].min[1]).toBeLessThan(-10000);
+
+    // 40 km tall peak ahead of camera stays inside frustum; behind-camera box culls
+    const proj = buildPerspectiveMatrix((52 * Math.PI) / 180, 16 / 9, 0.5, 320000);
+    const view = buildLookAtMatrix([0, 0, 0], [0, 0, -1], [0, 1, 0]);
+    const vp = multiplyMat4(proj, view);
+    expect(isBoxInsideFrustum([-5000, 0, -80000], [5000, 40000, -70000], vp)).toBe(true);
+    expect(isBoxInsideFrustum([-5000, 0, 5000], [5000, 40000, 15000], vp)).toBe(false);
   });
 
   it('tracks cumulative worldOriginEastM/worldOriginNorthM across anchor snaps', () => {
@@ -201,6 +229,10 @@ describe('Stage 5 floating-origin tangent frame & terrain patch mesh', () => {
         mesh.vertices[(izFar * stride + ixCenter) * 2]
     );
     expect(farDx).toBeGreaterThan(200.0);
+
+    // Outer perimeter ring (0 / n) shares exact rim XZ with its inner neighbor (1 / n-1) for vertical skirts
+    expect(mesh.vertices[0]).toBeCloseTo(mesh.vertices[(stride + 1) * 2], 4);
+    expect(mesh.vertices[1]).toBeCloseTo(mesh.vertices[(stride + 1) * 2 + 1], 4);
 
     const proj = buildPerspectiveMatrix((52 * Math.PI) / 180, 16 / 9, 0.5, 220000);
     const view = buildLookAtMatrix([0, 0, 0], [0, 0, -1], [0, 1, 0]);

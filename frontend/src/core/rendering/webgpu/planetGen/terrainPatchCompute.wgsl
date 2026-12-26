@@ -146,17 +146,12 @@ fn evalTerrainFromDetail(
     }
 
     let altNorm = clamp((elevRefined - seaLevel) / max(0.01, 1.0 - seaLevel), 0.0, 1.0);
+    let maxElevM = select(8850.0, bake.planet.maxElevationMeters, bake.planet.maxElevationMeters > 0.0);
+    let reliefScale = clamp(maxElevM / 8850.0, 0.35, 4.5);
+    let peakReliefGain = mix(1.0, reliefScale, smootherstep(0.35, 0.85, altNorm));
 
-    // C²-smooth 4-zone hypsometric coastal shelf on liquid worlds; continuous power curve on dry worlds
-    let zLow = smootherstep(0.0, 0.24, altNorm);
-    let zMid = smootherstep(0.18, 0.62, altNorm);
-    let zHigh = smootherstep(0.52, 1.00, altNorm);
-    let macroShelf =
-      (altNorm * 0.12 * zLow +
-        pow(altNorm, 1.65) * 0.43 * (0.25 + 0.75 * zMid) +
-        pow(altNorm, 2.15) * 0.45 * (0.30 + 0.70 * zHigh)) * 12000.0;
-    let macroDry = pow(altNorm, 1.2) * 12000.0;
-    let macroH = select(macroDry, macroShelf, hasSea);
+    // Shared C¹ upper-tail hypsometric curve: gentle plains, tall peaks past 15–25+ km on low-g worlds
+    let macroH = evalMacroElevationMeters(altNorm, maxElevM, hasSea);
 
     let coastalRamp = select(1.0, smootherstep(0.0, 0.18, altNorm), hasSea);
     let reliefGain = (coastalRamp * coastalRamp) * (0.22 + 0.58 * midRelief.w + 0.65 * altNorm) * (0.55 + 0.55 * ridgeK);
@@ -172,7 +167,7 @@ fn evalTerrainFromDetail(
     // 1. Mid-Level Hills, Plate-Boundary Cordillera Ranges, Valleys & Surface Landforms
     let hillMidM = hillSwell * (55.0 + 175.0 * midRelief.w) * coastalRamp * (0.50 + 0.50 * ridgeK);
     let rangeAmp = clamp(midRelief.y * 1.15 + smootherstep(0.18, 0.72, altNorm) * 0.42, 0.0, 1.35) * ridgeK * coastalRamp;
-    let rangeMidM = (pow(max(0.0, rangeSpine), 1.45) * 760.0 + max(0.0, spurRidge + 0.14) * 240.0) * rangeAmp;
+    let rangeMidM = (pow(max(0.0, rangeSpine), 1.45) * 760.0 + max(0.0, spurRidge + 0.14) * 240.0) * rangeAmp * peakReliefGain;
     let valleyUpland = select(1.0, smootherstep(0.10, 0.36, altNorm), hasSea);
     let valleyMidM = (valleyClose * valleyClose * valleyUpland) * (45.0 + 210.0 * midRelief.y + 115.0 * midRelief.z) * coastalRamp * (0.55 + 0.40 * ridgeK);
     let midReliefMeters = hillMidM + rangeMidM - valleyMidM;
@@ -181,7 +176,7 @@ fn evalTerrainFromDetail(
     let mtnGate = smootherstep(0.14, 0.68, altNorm) * ridgeK * coastalRamp;
     let mtnMeso = pow(clamp(mesoRidge + 0.42, 0.0, 1.0), 1.65) * 340.0;
     let mtnCrag = pow(clamp(cragRidge + 0.40, 0.0, 1.0), 1.5) * 45.0;
-    landH = landH + (mtnMeso + mtnCrag) * mtnGate;
+    landH = landH + (mtnMeso + mtnCrag) * mtnGate * peakReliefGain;
     mountainRidge = clamp(
       max(((mtnMeso / 360.0) + (mtnCrag / 45.0)) * mtnGate, rangeAmp * (0.45 * rangeSpine + 0.35 * max(0.0, spurRidge + 0.14))),
       0.0,
@@ -254,7 +249,8 @@ fn evalTerrainFromDetail(
       let vRad = 0.24 + vorA.z * 0.12;
       let uv = vorA.x / vRad;
       if (uv < 1.15) {
-        let vH = (260.0 + vorA.z * 360.0) * edgeFadeA * volcDepthFade;
+        let volcReliefGain = mix(1.0, reliefScale * 1.45, smootherstep(0.20, 0.75, altNorm));
+        let vH = (260.0 + vorA.z * 360.0) * edgeFadeA * volcDepthFade * volcReliefGain;
         let cone = pow(max(0.0, 1.0 - uv / 1.15), 2.15) * vH;
         let calderaDip = (1.0 - smootherstep(0.0, 0.24, uv)) * vH * 0.38;
         landH = landH + cone - calderaDip;
@@ -311,7 +307,7 @@ fn evalTerrainFromDetail(
     let finalIsSea = hasSea && elevRefined <= seaLevel;
     let depthNorm = clamp((seaLevel - elevRefined) / max(0.01, seaLevel), 0.0, 1.0);
     let bLow = smootherstep(0.0, 0.20, depthNorm);
-    let bedMacro = -(depthNorm * 0.14 * bLow + pow(depthNorm, 1.45) * 0.86) * 10500.0;
+    let bedMacro = -(depthNorm * 0.14 * bLow + pow(depthNorm, 1.45) * 0.86) * 10500.0 * clamp(reliefScale, 0.45, 1.8);
     let bedDetail = detailMeters * 0.35 * smootherstep(0.0, 0.12, depthNorm);
     let bedH = min(-0.05, bedMacro + bedDetail + islandLiftM * 0.45);
 
@@ -343,11 +339,18 @@ fn evalTerrainFromDetail(
     let seaFinalH = select(bedH, max(bedH, shelfWallH), hasActiveShelf);
     heightM = select(landFinalH, seaFinalH, finalIsSea);
 
-    let dElev = elevRefined - s.r;
-    tempRefined = max(
-      15.0,
-      s.g - dElev * bake.planet.lapseRate * 1.4 - ((detailMeters + midReliefMeters) / 1000.0) * 5.8 + localHill * 2.4
+    // Exosphere-clamped incremental atmospheric lapse cooling (no cooling on airless worlds)
+    let gravityScale = clamp(bake.planet.gravity, 0.25, 3.0);
+    let lapseKPerKm = (bake.planet.lapseRate / 8.0) * (0.65 + 0.35 * gravityScale);
+    let extraAltKm = max(0.0, heightM - macroH) * 0.001;
+    let tropoKm = clamp(14.0 / gravityScale, 6.0, 28.0);
+    let extraDropK = select(
+      0.0,
+      tropoKm * (1.0 - exp(-extraAltKm / tropoKm)) * lapseKPerKm * 0.65,
+      bake.planet.lapseRate > 0.001
     );
+    let exosphereFloorK = min(s.g, max(35.0, bake.planet.eqTemp * 0.68));
+    tempRefined = max(15.0, max(exosphereFloorK, s.g - extraDropK + localHill * 2.4));
     let moistLocal =
       ((fbm3D(dir3D * (metricR / 1400.0), seed + 4099u, 3) - 0.5) * 0.18) +
       (valleyClose * valleyClose * (0.06 + 0.10 * midRelief.z)) -

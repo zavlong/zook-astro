@@ -13,7 +13,7 @@
 export type Vec3 = [number, number, number];
 export type TerrainCameraMode = 'overview' | 'first-person';
 
-export const TERRAIN_ELEVATION_SCALE_M = 12000.0;
+export const TERRAIN_ELEVATION_SCALE_M = 8850.0;
 export const SURFACE_SCALE_COMPRESSION = 10.0;
 export const MIN_COMPRESSED_SURFACE_RADIUS_M = 240_000;
 export const DEFAULT_SNAP_THRESHOLD_M = 16.0;
@@ -194,53 +194,153 @@ function smootherstep01(lo: number, hi: number, x: number): number {
   return t * t * t * (t * (t * 6 - 15) + 10);
 }
 
+function smoothstep01(lo: number, hi: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - lo) / Math.max(1e-5, hi - lo)));
+  return t * t * (3 - 2 * t);
+}
+
 /**
- * Exact elevation-to-meters contract matching `terrainPatchCompute.wgsl` (`elevScaleKm = 12.0`).
- * Liquid worlds use a C²-smooth 4-zone hypsometric coastal shelf curve (`0` slope and
- * curvature at `seaLevel`, gentle beaches `< 100 m` at `altNorm = 0.05`, rising smoothly
- * to `12,000 m` peaks); dry/airless worlds use a continuous `pow(altNorm, 1.2)` curve.
+ * Exact elevation-to-meters contract matching `evalMacroElevationMeters` in `samplePlanet.wgsl`.
+ * Keeps normal continents/plains gently sloped (`<= 4 km`) while mountain ranges and shield
+ * volcanoes shoot up to `maxElevationMeters` (8.5 km Earth up to 25–40 km low-g worlds).
  */
 export function elevationToGroundMeters(
   elevation: number,
   seaLevel: number,
   hasLiquid: boolean,
-  isNoSurface: boolean
+  isNoSurface: boolean,
+  maxElevationMeters: number = TERRAIN_ELEVATION_SCALE_M
 ): number {
   if (isNoSurface) return 0;
+  const maxElevM = Math.max(0, Math.min(45000, maxElevationMeters));
+  if (maxElevM <= 0) return 0;
   const altNorm = Math.max(0, Math.min(1, (elevation - seaLevel) / Math.max(0.01, 1 - seaLevel)));
-  if (hasLiquid && seaLevel > 0.001) {
-    if (elevation <= seaLevel) return 0;
-    const zLow = smootherstep01(0.0, 0.24, altNorm);
-    const zMid = smootherstep01(0.18, 0.62, altNorm);
-    const zHigh = smootherstep01(0.52, 1.0, altNorm);
-    return (
-      (altNorm * 0.12 * zLow +
-        Math.pow(altNorm, 1.65) * 0.43 * (0.25 + 0.75 * zMid) +
-        Math.pow(altNorm, 2.15) * 0.45 * (0.30 + 0.70 * zHigh)) *
-      TERRAIN_ELEVATION_SCALE_M
-    );
-  }
-  return Math.pow(altNorm, 1.2) * TERRAIN_ELEVATION_SCALE_M;
+  if (altNorm <= 0) return 0;
+  const baseCap = Math.min(4000.0, maxElevM * 0.55);
+  const extraRelief = Math.max(0.0, maxElevM - baseCap);
+  const shelfRamp = hasLiquid && seaLevel > 0.001 ? smootherstep01(0.0, 0.18, altNorm) : 1.0;
+  const baseLand = altNorm * baseCap * (0.28 + 0.72 * shelfRamp);
+  const peakMask = smoothstep01(0.45, 1.0, altNorm);
+  return baseLand + Math.pow(peakMask, 2.2) * extraRelief;
 }
 
 /**
  * Signed elevation in meters matching `terrainPatchCompute.wgsl` 1:1 (including
- * continuous negative bathymetry below `seaLevel` on liquid worlds).
+ * relief-scaled negative bathymetry below `seaLevel` on liquid worlds).
  */
 export function elevationToSignedMeters(
   elevation: number,
   seaLevel: number,
   hasLiquid: boolean,
-  isNoSurface: boolean
+  isNoSurface: boolean,
+  maxElevationMeters: number = TERRAIN_ELEVATION_SCALE_M
 ): number {
   if (isNoSurface) return 0;
   if (hasLiquid && seaLevel > 0.001 && elevation <= seaLevel) {
     const depthNorm = Math.max(0, Math.min(1, (seaLevel - elevation) / Math.max(0.01, seaLevel)));
     if (depthNorm === 0) return 0;
+    const reliefScale = Math.max(0.45, Math.min(1.8, maxElevationMeters / 8850.0));
     const bLow = smootherstep01(0.0, 0.20, depthNorm);
-    return -(depthNorm * 0.14 * bLow + Math.pow(depthNorm, 1.45) * 0.86) * 10500.0;
+    return -(depthNorm * 0.14 * bLow + Math.pow(depthNorm, 1.45) * 0.86) * 10500.0 * reliefScale;
   }
-  return elevationToGroundMeters(elevation, seaLevel, hasLiquid, isNoSurface);
+  return elevationToGroundMeters(elevation, seaLevel, hasLiquid, isNoSurface, maxElevationMeters);
+}
+
+export interface TerrainReliefBounds {
+  maxElevationMeters: number;
+  reliefScale: number;
+  minHeightM: number;
+  maxHeightM: number;
+  skirtDropM: number;
+  overviewFarM: number;
+  fpFarM: number;
+  maxOrbitDistM: number;
+  fogMaxDistOverviewM: number;
+  fogMaxDistFpM: number;
+}
+
+export interface ClipmapRingBounds {
+  ringSpanM: number;
+  skirtDropM: number;
+  min: Vec3;
+  max: Vec3;
+}
+
+/**
+ * Derives relief-scaled vertical bounds, camera far planes, fog distances, orbit
+ * zoom limits, and vertical perimeter skirt depths so 25–40 km peaks never clip or cull.
+ */
+export function computeTerrainReliefBounds(
+  maxElevationMeters: number = TERRAIN_ELEVATION_SCALE_M,
+  outerSpanM: number = DEFAULT_PATCH_OUTER_SPAN_M
+): TerrainReliefBounds {
+  const maxElevM = Math.max(0, Math.min(45000, maxElevationMeters));
+  const reliefScale = Math.max(0.35, Math.min(4.5, maxElevM / 8850.0));
+  const bathyScale = Math.max(0.45, Math.min(1.8, reliefScale));
+  const minHeightM = -10500 * bathyScale - 2000;
+  const maxHeightM = maxElevM + Math.max(1500, 3500 * reliefScale);
+  const skirtDropM = Math.max(1500, maxElevM * 0.25 + 1500);
+  const spanPad = Math.max(outerSpanM * 0.75, maxHeightM * 4.0);
+  return {
+    maxElevationMeters: maxElevM,
+    reliefScale,
+    minHeightM,
+    maxHeightM,
+    skirtDropM,
+    overviewFarM: Math.max(280000, outerSpanM + spanPad),
+    fpFarM: Math.max(220000, outerSpanM + spanPad * 0.75),
+    maxOrbitDistM: Math.max(55000, maxElevM * 3.2 + 25000),
+    fogMaxDistOverviewM: Math.max(78000, 78000 + Math.max(0, maxElevM - 8850) * 1.4),
+    fogMaxDistFpM: Math.max(58000, 58000 + Math.max(0, maxElevM - 8850) * 1.1),
+  };
+}
+
+/** Builds conservative relief-scaled local AABBs and skirt depths for nested clipmap rings. */
+export function createClipmapRingBounds(
+  ringSpansM: ReadonlyArray<number>,
+  maxElevationMeters: number = TERRAIN_ELEVATION_SCALE_M
+): ClipmapRingBounds[] {
+  const b = computeTerrainReliefBounds(maxElevationMeters);
+  return ringSpansM.map((span) => ({
+    ringSpanM: span,
+    skirtDropM: b.skirtDropM,
+    min: [-span, b.minHeightM - b.skirtDropM, -span],
+    max: [span, b.maxHeightM, span],
+  }));
+}
+
+/**
+ * Conservative Gribb-Hartmann AABB frustum test for column-major WebGPU `[0, 1]` NDC matrices.
+ */
+export function isBoxInsideFrustum(
+  min: Vec3,
+  max: Vec3,
+  m: Float32Array
+): boolean {
+  const r0x = m[0], r0y = m[4], r0z = m[8], r0w = m[12];
+  const r1x = m[1], r1y = m[5], r1z = m[9], r1w = m[13];
+  const r2x = m[2], r2y = m[6], r2z = m[10], r2w = m[14];
+  const r3x = m[3], r3y = m[7], r3z = m[11], r3w = m[15];
+
+  const planes: Array<[number, number, number, number]> = [
+    [r3x + r0x, r3y + r0y, r3z + r0z, r3w + r0w], // Left
+    [r3x - r0x, r3y - r0y, r3z - r0z, r3w - r0w], // Right
+    [r3x + r1x, r3y + r1y, r3z + r1z, r3w + r1w], // Bottom
+    [r3x - r1x, r3y - r1y, r3z - r1z, r3w - r1w], // Top
+    [r2x, r2y, r2z, r2w],                         // Near (z >= 0)
+    [r3x - r2x, r3y - r2y, r3z - r2z, r3w - r2w], // Far (z <= w)
+  ];
+
+  for (let i = 0; i < 6; i++) {
+    const [a, b, c, d] = planes[i];
+    const px = a >= 0 ? max[0] : min[0];
+    const py = b >= 0 ? max[1] : min[1];
+    const pz = c >= 0 ? max[2] : min[2];
+    if (a * px + b * py + c * pz + d < 0) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -265,13 +365,14 @@ export function createTerrainPatchMesh(
   const warpMag = (s: number): number => innerSpanM * s + outerTerm * Math.pow(s, 3.2);
   const warp = (t: number): number => Math.sign(t) * warpMag(Math.abs(t));
 
+  const tOf = (i: number): number => Math.max(-1, Math.min(1, ((i - 1) / Math.max(1, n - 2)) * 2 - 1));
   let vIdx = 0;
   for (let iz = 0; iz <= n; iz++) {
-    const tz = (iz / n) * 2 - 1;
+    const tz = tOf(iz);
     for (let ix = 0; ix <= n; ix++) {
-      const tx = (ix / n) * 2 - 1;
-      // C∞ smooth elliptical square-to-disc radial mapping: zero axis needle
-      // slivers, zero diagonal corners, and smooth circular horizon matching fog.
+      const tx = tOf(ix);
+      // C∞ smooth elliptical square-to-disc radial mapping; outer ring (0 / n) shares
+      // exact rim XZ with its inner neighbor and drops vertically by skirtDropM in vs_main.
       const ux = tx * Math.sqrt(Math.max(0, 1 - 0.5 * tz * tz));
       const uz = tz * Math.sqrt(Math.max(0, 1 - 0.5 * tx * tx));
       const s = Math.hypot(ux, uz);
@@ -283,7 +384,7 @@ export function createTerrainPatchMesh(
 
   const centerIdx = Math.floor(n / 2);
   for (let i = 0; i < CENTER_HEIGHT_SIDE; i++) {
-    const t = ((centerIdx - CENTER_HEIGHT_HALF + i) / n) * 2 - 1;
+    const t = tOf(centerIdx - CENTER_HEIGHT_HALF + i);
     centerGridCoords[i] = warp(t);
   }
 
@@ -407,8 +508,10 @@ export function computePlanetCameraState(
   orbitDistM: number,
   fpYaw: number,
   fpPitch: number,
-  eyeHeightM: number
+  eyeHeightM: number,
+  maxElevationMeters: number = TERRAIN_ELEVATION_SCALE_M
 ): PlanetCameraState {
+  const reliefBounds = computeTerrainReliefBounds(maxElevationMeters);
   const R = Math.max(planetRadiusM, 1000);
   const tileOriginPlanetF64: Vec3 = [
     frame.anchorDir[0] * R,
@@ -436,7 +539,7 @@ export function computePlanetCameraState(
       -Math.cos(orbitYaw) * cp,
     ]);
     nearM = Math.max(2.0, Math.min(200.0, orbitDistM * 0.015));
-    farM = 280000;
+    farM = reliefBounds.overviewFarM;
     headingRad = orbitYaw;
   } else {
     camLocalE = frame.camOffsetEastM;
@@ -449,7 +552,7 @@ export function computePlanetCameraState(
       -Math.cos(fpYaw) * cp,
     ]);
     nearM = 0.5;
-    farM = 220000;
+    farM = reliefBounds.fpFarM;
     headingRad = fpYaw;
   }
 

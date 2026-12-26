@@ -8,11 +8,13 @@
  *   Block 0 (bytes  0–15): spinAxis: vec3<f32>, gravity: f32
  *   Block 1 (bytes 16–31): seaLevel: f32, obliquity: f32, rotationBands: f32, eqTemp: f32
  *   Block 2 (bytes 32–47): planetSeed: u32, tectonicMode: u32, continentScale: f32, ridgeStrength: f32
- *   Block 3 (bytes 48–63): moistureBias: f32, lapseRate: f32, craterDensity: f32, _pad1: f32
+ *   Block 3 (bytes 48–63): moistureBias: f32, lapseRate: f32, craterDensity: f32, maxElevationMeters: f32
  */
 
 export const PLANET_PARAMS_BYTE_LENGTH = 64;
 export const PLANET_PARAMS_WORD_COUNT = 16;
+export const DEFAULT_MAX_ELEVATION_METERS = 8850.0;
+export const MAX_PLANET_ELEVATION_METERS = 45000.0;
 
 export const PLANET_PARAMS_OFFSETS = {
   spinAxisX: 0,
@@ -30,7 +32,7 @@ export const PLANET_PARAMS_OFFSETS = {
   moistureBias: 48,
   lapseRate: 52,
   craterDensity: 56,
-  _pad1: 60,
+  maxElevationMeters: 60,
 } as const;
 
 export const PLANET_TECTONIC_MODE = {
@@ -71,6 +73,8 @@ export interface PlanetParams {
   lapseRate: number;
   /** Atmospheric/tectonic impact cratering prominence in `[0, 1]` (defaults to `0`). */
   craterDensity?: number;
+  /** Max macro terrain elevation in meters (~8,850 m Earth up to 25–40 km low-g/Mars; defaults to `8850`). */
+  maxElevationMeters?: number;
 }
 
 export interface PlanetParamsBuffer {
@@ -176,7 +180,7 @@ export function packPlanetParams(
   f32[12] = p.moistureBias;
   f32[13] = p.lapseRate;
   f32[14] = Math.max(0, Math.min(1, p.craterDensity ?? 0));
-  f32[15] = 0;
+  f32[15] = Math.max(0, Math.min(MAX_PLANET_ELEVATION_METERS, p.maxElevationMeters ?? DEFAULT_MAX_ELEVATION_METERS));
 
   return targetBuf;
 }
@@ -210,4 +214,5 @@ export const EARTH_LIKE_PLANET_PARAMS: PlanetParams = {
   moistureBias: 0.0,
   lapseRate: 52.0,
   craterDensity: 0.08,
+  maxElevationMeters: 8850.0,
 };
