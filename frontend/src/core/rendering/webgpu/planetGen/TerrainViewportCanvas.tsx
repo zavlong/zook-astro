@@ -18,6 +18,7 @@ import type { RealisticPlanetBody } from '../../../../core/data/starSystemData';
 import type { RealisticMoon } from '../../../../types/astrophysics';
 import type { SurfacePointTelemetry } from '../../../../components/stargen/surface/data/surfaceModelData';
 import samplePlanetWgsl from './samplePlanet.wgsl?raw';
+import planetCellNoiseWgsl from './planetCellNoise.wgsl?raw';
 import terrainPatchComputeWgsl from './terrainPatchCompute.wgsl?raw';
 import terrainPatchWgsl from './terrainPatch.wgsl?raw';
 import terrainSkyDomeWgsl from './terrainSkyDome.wgsl?raw';
@@ -46,7 +47,8 @@ import {
   buildLookAtMatrix,
   buildPerspectiveMatrix,
   compressSurfaceRadiusM,
-  computeAnchorMetricMod,
+  computePlanetCameraState,
+  computePlanetCellOrigin,
   computeSunDirLocal,
   createTangentFrameFromLatLon,
   createTerrainPatchMesh,
@@ -55,7 +57,6 @@ import {
   multiplyMat4,
   sampleCenterHeightBilinear,
   tangentFrameToLatLonDeg,
-  type Vec3,
 } from './terrainFloatingOrigin';
 
 export interface TerrainViewportCanvasHandle {
@@ -87,6 +88,7 @@ export interface TerrainViewportCanvasProps {
 interface SharedTerrainResources {
   skyPipeline: GPURenderPipeline;
   bakePipeline: GPUComputePipeline;
+  bakeNormalsPipeline: GPUComputePipeline;
   terrainPipeline: GPURenderPipeline;
   treePlacePipeline: GPUComputePipeline;
   treeRenderLod0Pipeline: GPURenderPipeline;
@@ -138,26 +140,26 @@ function getOrCreateSharedTerrainResources(
       compileShaderOrThrow(
         ctx.device,
         'terrainPatchComputeModule',
-        `${samplePlanetWgsl}\n${terrainPatchComputeWgsl}`
+        `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainPatchComputeWgsl}`
       ),
       compileShaderOrThrow(
         ctx.device,
         'terrainPatchModule',
-        `${samplePlanetWgsl}\n${terrainPatchWgsl}`
+        `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainPatchWgsl}`
       ),
       compileShaderOrThrow(
         ctx.device,
         'terrainTreesModule',
-        `${samplePlanetWgsl}\n${terrainTreesWgsl}`
+        `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainTreesWgsl}`
       ),
       compileShaderOrThrow(
         ctx.device,
         'terrainWaterModule',
-        `${samplePlanetWgsl}\n${terrainWaterWgsl}`
+        `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainWaterWgsl}`
       ),
     ]);
 
-    const [skyPipeline, bakePipeline, terrainPipeline, treePlacePipeline, treeRenderLod0Pipeline, treeRenderLod1Pipeline, waterPipeline] = await Promise.all([
+    const [skyPipeline, bakePipeline, bakeNormalsPipeline, terrainPipeline, treePlacePipeline, treeRenderLod0Pipeline, treeRenderLod1Pipeline, waterPipeline] = await Promise.all([
       ctx.device.createRenderPipelineAsync({
         label: 'terrainSkyDomePipeline',
         layout: 'auto',
@@ -174,6 +176,11 @@ function getOrCreateSharedTerrainResources(
         label: 'terrainPatchBakePipeline',
         layout: 'auto',
         compute: { module: bakeMod, entryPoint: 'cs_main' },
+      }),
+      ctx.device.createComputePipelineAsync({
+        label: 'terrainPatchNormalsPipeline',
+        layout: 'auto',
+        compute: { module: bakeMod, entryPoint: 'cs_normals' },
       }),
       ctx.device.createRenderPipelineAsync({
         label: 'terrainPatchPipeline',
@@ -324,6 +331,7 @@ function getOrCreateSharedTerrainResources(
     return {
       skyPipeline,
       bakePipeline,
+      bakeNormalsPipeline,
       terrainPipeline,
       treePlacePipeline,
       treeRenderLod0Pipeline,
@@ -508,6 +516,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       bakeBuf: GPUBuffer;
       bakedSamplesBuf: GPUBuffer;
       bakedLandformsBuf: GPUBuffer;
+      bakedNormalsBuf: GPUBuffer;
+      bakedTapHeightsBuf: GPUBuffer;
       treeInstancesBuf: GPUBuffer;
       treeIndirectBuf: GPUBuffer;
       treeIndirectResetU32: Uint32Array;
@@ -518,6 +528,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       terrainBuf: GPUBuffer;
       skyBG: GPUBindGroup;
       bakeBG: GPUBindGroup;
+      bakeNormalsBG: GPUBindGroup;
       terrainBG: GPUBindGroup;
       treePlaceBG: GPUBindGroup;
       treeRenderLod0BGs: GPUBindGroup[];
@@ -531,10 +542,12 @@ export const TerrainViewportCanvas = React.forwardRef<
       bakeStaging: ArrayBuffer;
       bakeF32: Float32Array;
       bakeU32: Uint32Array;
+      bakeI32: Int32Array;
       lastBakeKey: string;
       terrainStaging: ArrayBuffer;
       terrainF32: Float32Array;
       terrainU32: Uint32Array;
+      terrainI32: Int32Array;
       paramsStaging: ReturnType<typeof createPlanetParamsBuffer>;
       projMat: Float32Array;
       viewMat: Float32Array;
@@ -664,7 +677,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const bakeBuf = ctx.device.createBuffer({
-          size: 144,
+          size: 160,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const bakedSamplesBuf = ctx.device.createBuffer({
@@ -674,6 +687,16 @@ export const TerrainViewportCanvas = React.forwardRef<
         });
         const bakedLandformsBuf = ctx.device.createBuffer({
           label: 'terrainBakedLandformsBuf',
+          size: res.vertexCount * 16,
+          usage: GPUBufferUsage.STORAGE,
+        });
+        const bakedNormalsBuf = ctx.device.createBuffer({
+          label: 'terrainBakedNormalsBuf',
+          size: res.vertexCount * 16,
+          usage: GPUBufferUsage.STORAGE,
+        });
+        const bakedTapHeightsBuf = ctx.device.createBuffer({
+          label: 'terrainBakedTapHeightsBuf',
           size: res.vertexCount * 16,
           usage: GPUBufferUsage.STORAGE,
         });
@@ -717,7 +740,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
         });
         const terrainBuf = ctx.device.createBuffer({
-          size: 400,
+          size: 432,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const skyBG = ctx.device.createBindGroup({
@@ -732,6 +755,16 @@ export const TerrainViewportCanvas = React.forwardRef<
             { binding: 2, resource: { buffer: bakedSamplesBuf } },
             { binding: 3, resource: { buffer: centerHeightsGpuBuf } },
             { binding: 4, resource: { buffer: bakedLandformsBuf } },
+            { binding: 6, resource: { buffer: bakedTapHeightsBuf } },
+          ],
+        });
+        const bakeNormalsBG = ctx.device.createBindGroup({
+          layout: res.bakeNormalsPipeline.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: bakeBuf } },
+            { binding: 1, resource: { buffer: res.patchXZBuf } },
+            { binding: 5, resource: { buffer: bakedNormalsBuf } },
+            { binding: 6, resource: { buffer: bakedTapHeightsBuf } },
           ],
         });
         const terrainBG = ctx.device.createBindGroup({
@@ -741,6 +774,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             { binding: 1, resource: { buffer: res.patchXZBuf } },
             { binding: 2, resource: { buffer: bakedSamplesBuf } },
             { binding: 3, resource: { buffer: bakedLandformsBuf } },
+            { binding: 4, resource: { buffer: bakedNormalsBuf } },
           ],
         });
         const treePlaceBG = ctx.device.createBindGroup({
@@ -752,6 +786,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             { binding: 3, resource: { buffer: bakedLandformsBuf } },
             { binding: 4, resource: { buffer: treeInstancesBuf } },
             { binding: 5, resource: { buffer: treeIndirectBuf } },
+            { binding: 6, resource: { buffer: bakedNormalsBuf } },
           ],
         });
         const treeRenderLod0BGs: GPUBindGroup[] = [];
@@ -790,8 +825,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           ],
         });
         const skyStaging = new ArrayBuffer(256);
-        const bakeStaging = new ArrayBuffer(144);
-        const terrainStaging = new ArrayBuffer(400);
+        const bakeStaging = new ArrayBuffer(160);
+        const terrainStaging = new ArrayBuffer(432);
 
         gpuRef.current = {
           ctx,
@@ -801,6 +836,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           bakeBuf,
           bakedSamplesBuf,
           bakedLandformsBuf,
+          bakedNormalsBuf,
+          bakedTapHeightsBuf,
           treeInstancesBuf,
           treeIndirectBuf,
           treeIndirectResetU32,
@@ -811,6 +848,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           terrainBuf,
           skyBG,
           bakeBG,
+          bakeNormalsBG,
           terrainBG,
           treePlaceBG,
           treeRenderLod0BGs,
@@ -824,10 +862,12 @@ export const TerrainViewportCanvas = React.forwardRef<
           bakeStaging,
           bakeF32: new Float32Array(bakeStaging),
           bakeU32: new Uint32Array(bakeStaging),
+          bakeI32: new Int32Array(bakeStaging),
           lastBakeKey: '',
           terrainStaging,
           terrainF32: new Float32Array(terrainStaging),
           terrainU32: new Uint32Array(terrainStaging),
+          terrainI32: new Int32Array(terrainStaging),
           paramsStaging: createPlanetParamsBuffer(),
           projMat: new Float32Array(16),
           viewMat: new Float32Array(16),
@@ -850,6 +890,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           g.bakeBuf.destroy();
           g.bakedSamplesBuf.destroy();
           g.bakedLandformsBuf.destroy();
+          g.bakedNormalsBuf.destroy();
+          g.bakedTapHeightsBuf.destroy();
           g.treeInstancesBuf.destroy();
           g.treeIndirectBuf.destroy();
           g.centerHeightsGpuBuf.destroy();
@@ -974,49 +1016,22 @@ export const TerrainViewportCanvas = React.forwardRef<
             ? Math.max(0.0, s.groundHeightM)
             : s.groundHeightM;
 
-        // Compute camera eye & look target in right-handed local render frame (+X=east, +Y=up, -Z=north)
-        const baseX = s.frame.camOffsetEastM;
-        const baseZ = -s.frame.camOffsetNorthM;
-        let eye: Vec3;
-        let target: Vec3;
-        let camHeightM: number;
-        let nearM: number;
-        let farM: number;
-        let headingRad: number;
+        // Authoritative f64 planet-centered camera & CPU-side f32(tileOrigin_f64 - camPos_f64)
+        const camState = computePlanetCameraState(
+          s.frame,
+          p.resolvedRadiusM,
+          surfaceFloorM,
+          p.cameraMode,
+          s.orbitYaw,
+          s.orbitPitch,
+          s.orbitDistM,
+          s.fpYaw,
+          s.fpPitch,
+          p.eyeHeightM
+        );
+        buildLookAtMatrix([0, 0, 0], camState.lookDirLocal, [0, 1, 0], g.viewMat);
 
-        if (p.cameraMode === 'overview') {
-          const cp = Math.cos(s.orbitPitch);
-          const sp = Math.sin(s.orbitPitch);
-          const d = s.orbitDistM;
-          eye = [
-            baseX - Math.sin(s.orbitYaw) * cp * d,
-            surfaceFloorM + sp * d,
-            baseZ + Math.cos(s.orbitYaw) * cp * d,
-          ];
-          target = [baseX, surfaceFloorM, baseZ];
-          // Shift vertex origin relative to eye.y = eye[1] while baseX/baseZ stay in tangent frame
-          camHeightM = eye[1];
-          // Camera-relative view matrix sits at (0, 0, 0) for maximum f32 precision!
-          buildLookAtMatrix([0, 0, 0], [target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]], [0, 1, 0], g.viewMat);
-          nearM = clamp(d * 0.015, 2.0, 200.0);
-          farM = 280000;
-          headingRad = s.orbitYaw;
-        } else {
-          const eyeY = surfaceFloorM + p.eyeHeightM;
-          camHeightM = eyeY;
-          const cp = Math.cos(s.fpPitch);
-          const look: Vec3 = [
-            Math.sin(s.fpYaw) * cp,
-            Math.sin(s.fpPitch),
-            -Math.cos(s.fpYaw) * cp,
-          ];
-          buildLookAtMatrix([0, 0, 0], look, [0, 1, 0], g.viewMat);
-          nearM = 0.5;
-          farM = 220000;
-          headingRad = s.fpYaw;
-        }
-
-        const headingDeg = Math.round(((headingRad * 180) / Math.PI + 360) % 360);
+        const headingDeg = Math.round(((camState.headingRad * 180) / Math.PI + 360) % 360);
         if (headingDeg !== s.lastHeadingDeg) {
           s.lastHeadingDeg = headingDeg;
           p.onHeadingChange?.(headingDeg);
@@ -1025,22 +1040,15 @@ export const TerrainViewportCanvas = React.forwardRef<
         buildPerspectiveMatrix(
           ((p.cameraMode === 'overview' ? 52 : s.fpFovDeg) * Math.PI) / 180,
           w / h,
-          nearM,
-          farM,
+          camState.nearM,
+          camState.farM,
           g.projMat
         );
         multiplyMat4(g.projMat, g.viewMat, g.vpMat);
         invertMat4(g.vpMat, g.invVpMat);
 
         const sunLocal = computeSunDirLocal(p.timeOfDayDeg);
-        const effEastOffset =
-          p.cameraMode === 'overview'
-            ? s.frame.camOffsetEastM - Math.sin(s.orbitYaw) * Math.cos(s.orbitPitch) * s.orbitDistM
-            : s.frame.camOffsetEastM;
-        const effNorthOffset =
-          p.cameraMode === 'overview'
-            ? s.frame.camOffsetNorthM - Math.cos(s.orbitYaw) * Math.cos(s.orbitPitch) * s.orbitDistM
-            : s.frame.camOffsetNorthM;
+        const cellOrigin = computePlanetCellOrigin(s.frame.anchorDir, p.resolvedRadiusM);
 
         // Pack Sky Dome Uniforms (256 bytes)
         const sf = g.skyF32;
@@ -1057,16 +1065,17 @@ export const TerrainViewportCanvas = React.forwardRef<
         sf[48] = s.frame.north[0]; sf[49] = s.frame.north[1]; sf[50] = s.frame.north[2]; sf[51] = 0;
         g.ctx.device.queue.writeBuffer(g.skyBuf, 0, g.skyStaging);
 
-        // Pack Terrain Patch Uniforms (384 bytes)
+        // Pack Terrain Patch Uniforms (432 bytes)
         const tf = g.terrainF32;
         const tu = g.terrainU32;
+        const ti = g.terrainI32;
         tf.set(g.vpMat, 0);
         packPlanetParams(p.params, g.paramsStaging);
         tu.set(g.paramsStaging.u32, 16); // bytes 64..127
         tf[32] = s.frame.anchorDir[0]; tf[33] = s.frame.anchorDir[1]; tf[34] = s.frame.anchorDir[2]; tf[35] = p.resolvedRadiusM;
-        tf[36] = s.frame.east[0]; tf[37] = s.frame.east[1]; tf[38] = s.frame.east[2]; tf[39] = effEastOffset;
-        tf[40] = s.frame.north[0]; tf[41] = s.frame.north[1]; tf[42] = s.frame.north[2]; tf[43] = effNorthOffset;
-        tf[44] = camHeightM; tf[45] = p.palette.atmosphereOpacity; tf[46] = p.pressureBar; tf[47] = s.timeSec;
+        tf[36] = s.frame.east[0]; tf[37] = s.frame.east[1]; tf[38] = s.frame.east[2]; tf[39] = 0;
+        tf[40] = s.frame.north[0]; tf[41] = s.frame.north[1]; tf[42] = s.frame.north[2]; tf[43] = 0;
+        tf[44] = camState.camHeightM; tf[45] = p.palette.atmosphereOpacity; tf[46] = p.pressureBar; tf[47] = s.timeSec;
         tf[48] = sunLocal[0]; tf[49] = sunLocal[1]; tf[50] = sunLocal[2]; tf[51] = p.palette.freezingPointK;
         tf[52] = p.palette.hasBiosphere ? 1.0 : 0.0;
         tf[53] = p.palette.hasLiquid ? 1.0 : 0.0;
@@ -1081,16 +1090,13 @@ export const TerrainViewportCanvas = React.forwardRef<
         writeHex4(tf, 80, p.palette.atmoHex);
         writeHex4(tf, 84, p.palette.starColorHex);
         writeHex4(tf, 88, p.skyHorizonHex);
-        const TREE_WRAP_M = 65536.0;
         tf[92] = p.cameraMode === 'overview' ? 78000.0 : 58000.0;
-        tf[93] = ((s.frame.worldOriginEastM % TREE_WRAP_M) + TREE_WRAP_M) % TREE_WRAP_M;
+        tf[93] = 0;
         tf[94] = g.res.gridStride;
-        tf[95] = ((s.frame.worldOriginNorthM % TREE_WRAP_M) + TREE_WRAP_M) % TREE_WRAP_M;
-        const metricMod = computeAnchorMetricMod(s.frame.anchorDir, p.resolvedRadiusM, 1024);
-        tf[96] = metricMod[0];
-        tf[97] = metricMod[1];
-        tf[98] = metricMod[2];
-        tf[99] = 1024.0;
+        tf[95] = 0;
+        ti[96] = cellOrigin.cell[0]; ti[97] = cellOrigin.cell[1]; ti[98] = cellOrigin.cell[2]; ti[99] = 0;
+        tf[100] = cellOrigin.frac[0]; tf[101] = cellOrigin.frac[1]; tf[102] = cellOrigin.frac[2]; tf[103] = 0;
+        tf[104] = camState.tileRelCam[0]; tf[105] = camState.tileRelCam[1]; tf[106] = camState.tileRelCam[2]; tf[107] = 0;
         g.ctx.device.queue.writeBuffer(g.terrainBuf, 0, g.terrainStaging);
 
         const bakeKey = [
@@ -1099,6 +1105,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           p.params.tectonicMode,
           p.params.continentScale.toFixed(4),
           p.params.ridgeStrength.toFixed(4),
+          (p.params.craterDensity ?? 0).toFixed(4),
+          p.palette.freezingPointK.toFixed(2),
           p.palette.hasLiquid ? 1 : 0,
           p.palette.isNoSurface ? 1 : 0,
           p.palette.isMolten ? 1 : 0,
@@ -1108,8 +1116,6 @@ export const TerrainViewportCanvas = React.forwardRef<
           s.frame.anchorDir[0].toFixed(7),
           s.frame.anchorDir[1].toFixed(7),
           s.frame.anchorDir[2].toFixed(7),
-          Math.round(s.frame.worldOriginEastM),
-          Math.round(s.frame.worldOriginNorthM),
         ].join('|');
 
         const drawTrees =
@@ -1124,6 +1130,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           g.lastBakeKey = bakeKey;
           const bf = g.bakeF32;
           const bu = g.bakeU32;
+          const bi = g.bakeI32;
           bu.set(g.paramsStaging.u32, 0); // bytes 0..63
           bf[16] = s.frame.anchorDir[0]; bf[17] = s.frame.anchorDir[1]; bf[18] = s.frame.anchorDir[2]; bf[19] = p.resolvedRadiusM;
           bf[20] = s.frame.east[0]; bf[21] = s.frame.east[1]; bf[22] = s.frame.east[2]; bf[23] = g.res.gridStride;
@@ -1132,27 +1139,36 @@ export const TerrainViewportCanvas = React.forwardRef<
           bf[29] = p.palette.isNoSurface ? 1.0 : 0.0;
           bf[30] = p.pressureBar;
           bf[31] = p.palette.isMolten ? 1.0 : 0.0;
-          const bakeMetricMod = computeAnchorMetricMod(s.frame.anchorDir, p.resolvedRadiusM, 16384);
-          bf[32] = bakeMetricMod[0];
-          bf[33] = bakeMetricMod[1];
-          bf[34] = bakeMetricMod[2];
-          bf[35] = 16384.0;
+          bi[32] = cellOrigin.cell[0]; bi[33] = cellOrigin.cell[1]; bi[34] = cellOrigin.cell[2]; bi[35] = 0;
+          bf[36] = cellOrigin.frac[0]; bf[37] = cellOrigin.frac[1]; bf[38] = cellOrigin.frac[2]; bf[39] = 0;
           g.ctx.device.queue.writeBuffer(g.bakeBuf, 0, g.bakeStaging);
           if (drawTrees) {
             g.ctx.device.queue.writeBuffer(g.treeIndirectBuf, 0, g.treeIndirectResetU32.buffer);
           }
 
-          const cPass = enc.beginComputePass();
-          cPass.setPipeline(g.res.bakePipeline);
-          cPass.setBindGroup(0, g.bakeBG);
           const wg = Math.ceil(g.res.gridStride / 8);
-          cPass.dispatchWorkgroups(wg, wg, 1);
+          // Pass 1: 1-tap-per-thread 3D dispatch (gid.z = 0 center, 1..4 central-diff taps)
+          const cPass1 = enc.beginComputePass();
+          cPass1.setPipeline(g.res.bakePipeline);
+          cPass1.setBindGroup(0, g.bakeBG);
+          cPass1.dispatchWorkgroups(wg, wg, 5);
+          cPass1.end();
+
+          // Pass 2: Lightweight central-difference normal assembly (strict pass barrier)
+          const cPass2 = enc.beginComputePass();
+          cPass2.setPipeline(g.res.bakeNormalsPipeline);
+          cPass2.setBindGroup(0, g.bakeNormalsBG);
+          cPass2.dispatchWorkgroups(wg, wg, 1);
+          cPass2.end();
+
+          // Pass 3: GPU-instanced biome flora placement reading bakedNormals
           if (drawTrees) {
-            cPass.setPipeline(g.res.treePlacePipeline);
-            cPass.setBindGroup(0, g.treePlaceBG);
-            cPass.dispatchWorkgroups(16, 16, 1); // 128×128 = 16,384 uniform world-locked candidates
+            const cPass3 = enc.beginComputePass();
+            cPass3.setPipeline(g.res.treePlacePipeline);
+            cPass3.setBindGroup(0, g.treePlaceBG);
+            cPass3.dispatchWorkgroups(16, 16, 1);
+            cPass3.end();
           }
-          cPass.end();
 
           if (!g.centerReadInFlight) {
             enc.copyBufferToBuffer(g.centerHeightsGpuBuf, 0, g.centerHeightsReadBuf, 0, 512);

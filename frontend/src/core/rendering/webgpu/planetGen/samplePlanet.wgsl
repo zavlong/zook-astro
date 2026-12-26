@@ -382,10 +382,10 @@ fn evalCloudEnvelope(effAbsLat: f32, rotationBands: f32, tiltDeg: f32, inv: f32)
   return mix(stdEnv, invEnv, inv);
 }
 
-// Pure continuous planetary surface sampler.
-// Input: normalized unit sphere direction `dir` and 64-byte `PlanetParams`.
+// Pure continuous planetary surface sampler with pre-evaluated plate attributes
+// (lets central-difference normal taps reuse the center point's expensive tectonic plate lookup).
 // Output: vec4<f32>(elevation [0..1], temperature [K], moisture [0..1], cloudDensity [0..1]).
-fn samplePlanetDetailed(dir: vec3<f32>, p: PlanetParams) -> PlanetSampleDetail {
+fn samplePlanetWithPlate(dir: vec3<f32>, plateIn: vec3<f32>, p: PlanetParams) -> PlanetSampleDetail {
   let d = normalize(dir);
   let axis = normalize(p.spinAxis);
   let cScale = max(p.continentScale, 0.25);
@@ -417,7 +417,7 @@ fn samplePlanetDetailed(dir: vec3<f32>, p: PlanetParams) -> PlanetSampleDetail {
     var baseElev: f32 = 0.5;
 
     if (p.tectonicMode == 0u) {
-      plate = evalTectonicPlates3D(d, cScale, p.planetSeed);
+      plate = plateIn;
       midRelief = evalMidLevelElevation3D(d, cScale, p.planetSeed, plate, p.ridgeStrength, p.tectonicMode);
       let buoyancy = plate.x * 0.14;
       baseElev = macroCont * 0.62 + mesoHills * 0.16 + ridges * 0.08 * p.ridgeStrength + buoyancy;
@@ -557,6 +557,16 @@ fn samplePlanetDetailed(dir: vec3<f32>, p: PlanetParams) -> PlanetSampleDetail {
   let cloudDensity = clamp((cloudNoise * cloudEnv * evapBoost - 0.30) / 0.70, 0.0, 1.0);
 
   return PlanetSampleDetail(vec4<f32>(elevation, temperature, moisture, cloudDensity), plate, midRelief);
+}
+
+fn samplePlanetDetailed(dir: vec3<f32>, p: PlanetParams) -> PlanetSampleDetail {
+  let d = normalize(dir);
+  let cScale = max(p.continentScale, 0.25);
+  var plate = vec3<f32>(0.0);
+  if (p.tectonicMode == 0u) {
+    plate = evalTectonicPlates3D(d, cScale, p.planetSeed);
+  }
+  return samplePlanetWithPlate(d, plate, p);
 }
 
 fn samplePlanet(dir: vec3<f32>, p: PlanetParams) -> vec4<f32> {

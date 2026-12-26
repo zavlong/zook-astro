@@ -1,10 +1,10 @@
 // Zook Astro — Stage 5 GPU-Instanced Procedural Trees / Xenoflora (WGSL)
 //
-// Concatenated after `samplePlanet.wgsl` at compile time to reuse `hash3f`.
-// Reuses the exact 400-byte `TerrainUniforms` (`terrainBuf`) for BOTH placement
-// (`cs_place_trees`) and rendering (`vs_tree` / `fs_tree`) — zero extra uniform
-// buffers, zero CPU placement loops, gravity-scaled morphology, star-adapted
-// flora coloring, atmospheric wind sway, and smooth distance fade.
+// Concatenated after `samplePlanet.wgsl` and `planetCellNoise.wgsl` at compile time.
+// Reuses the 432-byte `TerrainUniforms` (`terrainBuf`) for BOTH placement
+// (`cs_place_trees`) and rendering (`vs_tree` / `fs_tree`). Props live on a pure
+// planet-anchored dominant-axis global `i32` 32 m lattice (100% path-independent),
+// read continuous slopes from `bakedNormals`, and use CPU `f64`-subtracted `tileRelCam`.
 
 struct TerrainUniforms {
   viewProj: mat4x4<f32>,
@@ -25,7 +25,9 @@ struct TerrainUniforms {
   starColor: vec4<f32>,
   skyHorizon: vec4<f32>,
   extra: vec4<f32>,
-  anchorMetricMod: vec4<f32>,
+  anchorCell: vec4<i32>,
+  anchorFrac: vec4<f32>,
+  tileRelCam: vec4<f32>,
 };
 
 struct TreeInstance {
@@ -41,14 +43,9 @@ struct TreeInstance {
 @group(0) @binding(3) var<storage, read> bakedLandforms: array<vec4<f32>>;
 @group(0) @binding(4) var<storage, read_write> treePlaceOut: array<TreeInstance>;
 @group(0) @binding(5) var<storage, read_write> treeIndirectArgs: array<atomic<u32>>;
-
-fn smootherstep(lo: f32, hi: f32, x: f32) -> f32 {
-  let t = clamp((x - lo) / max(1e-5, hi - lo), 0.0, 1.0);
-  return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
-}
+@group(0) @binding(6) var<storage, read> bakedNormals: array<vec4<f32>>;
 
 // Exact inverse of `createTerrainPatchMesh` elliptical disc-to-square + radial warp.
-// Maps patch-local (dxEastM, dzNorthM) back into fractional grid indices (fx, fz).
 fn metersToPatchGridUV(xzM: vec2<f32>, stride: u32) -> vec2<f32> {
   let maxIdx = f32(stride - 1u);
   let r = length(xzM);
@@ -58,7 +55,6 @@ fn metersToPatchGridUV(xzM: vec2<f32>, stride: u32) -> vec2<f32> {
   if (r >= 159990.0) {
     return vec2<f32>(-10.0, -10.0);
   }
-  // Solve 640 * s + 159360 * s^3.2 = r for s in [0, 1] via 6 Newton steps (guarded against pow(0)).
   var s = clamp(pow(r / 160000.0, 1.0 / 3.2), 1e-4, 1.0);
   for (var i: i32 = 0; i < 6; i = i + 1) {
     let sp = max(s, 1e-4);
@@ -66,16 +62,15 @@ fn metersToPatchGridUV(xzM: vec2<f32>, stride: u32) -> vec2<f32> {
     let df = 640.0 + 509952.0 * pow(sp, 2.2);
     s = clamp(sp - f / max(df, 1.0), 1e-4, 1.0);
   }
-  let u = xzM.x * (s / r);
-  let v = xzM.y * (s / r);
-  // Closed-form Fong/Shirley inverse elliptical disc-to-square mapping
-  let u2 = u * u;
-  let v2 = v * v;
+  let uu = xzM.x * (s / r);
+  let vv = xzM.y * (s / r);
+  let u2 = uu * uu;
+  let v2 = vv * vv;
   let twoSq2 = 2.82842712;
   let termA = 2.0 + u2 - v2;
   let termB = 2.0 - u2 + v2;
-  let tx = 0.5 * (sqrt(max(0.0, termA + u * twoSq2)) - sqrt(max(0.0, termA - u * twoSq2)));
-  let tz = 0.5 * (sqrt(max(0.0, termB + v * twoSq2)) - sqrt(max(0.0, termB - v * twoSq2)));
+  let tx = 0.5 * (sqrt(max(0.0, termA + uu * twoSq2)) - sqrt(max(0.0, termA - uu * twoSq2)));
+  let tz = 0.5 * (sqrt(max(0.0, termB + vv * twoSq2)) - sqrt(max(0.0, termB - vv * twoSq2)));
   return (vec2<f32>(tx, tz) * 0.5 + vec2<f32>(0.5, 0.5)) * maxIdx;
 }
 
@@ -92,25 +87,56 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
   let stride = max(4u, u32(u.extra.z + 0.5));
   let maxGrid = f32(stride - 2u);
 
-  // World-locked 32 m x 32 m tree grid across 4,096 m x 4,096 m (128x128), wrapped at 65,536 m.
-  // Uniform density everywhere — only per-tree polygon resolution changes with distance!
+  // Pure planet-anchored dominant-axis global i32 32 m lattice (path-independent, zero wrap).
   let CELL_M: f32 = 32.0;
-  let wE = u.extra.y;
-  let wN = u.extra.w;
-  let baseCellE = i32(floor(wE / CELL_M));
-  let baseCellN = i32(floor(wN / CELL_M));
-  let fracE = wE - f32(baseCellE) * CELL_M;
-  let fracN = wN - f32(baseCellN) * CELL_M;
+  let ad = u.anchorDir.xyz;
+  let absA = abs(ad);
+  let c5 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, vec3<f32>(0.0), 5u);
 
-  let relE = i32(gid.x) - 64;
-  let relN = i32(gid.y) - 64;
-  let ce = (baseCellE + relE) & 2047;
-  let cn = (baseCellN + relN) & 2047;
+  let relA = i32(gid.x) - 64;
+  let relB = i32(gid.y) - 64;
+
+  var cellA0: i32 = 0;
+  var cellB0: i32 = 0;
+  var fracA0: f32 = 0.0;
+  var fracB0: f32 = 0.0;
+  var faceId: i32 = 0;
+  if (absA.y >= absA.x && absA.y >= absA.z) {
+    cellA0 = c5.cell.x; cellB0 = c5.cell.z;
+    fracA0 = c5.frac.x; fracB0 = c5.frac.z;
+    faceId = select(0, 1, ad.y < 0.0);
+  } else if (absA.x >= absA.z) {
+    cellA0 = c5.cell.y; cellB0 = c5.cell.z;
+    fracA0 = c5.frac.y; fracB0 = c5.frac.z;
+    faceId = select(2, 3, ad.x < 0.0);
+  } else {
+    cellA0 = c5.cell.x; cellB0 = c5.cell.y;
+    fracA0 = c5.frac.x; fracB0 = c5.frac.y;
+    faceId = select(4, 5, ad.z < 0.0);
+  }
+
+  let ce = cellA0 + relA;
+  let cn = cellB0 + relB;
   let seed = u.planet.planetSeed;
 
-  let hJit = hash3vec(ce, cn, 0, seed + 12497u);
-  let treeEastM = (f32(relE) + 0.12 + hJit.x * 0.76) * CELL_M - fracE;
-  let treeNorthM = (f32(relN) + 0.12 + hJit.y * 0.76) * CELL_M - fracN;
+  let hJit = hash3vec(ce, cn, faceId, seed + 12497u);
+  let offA = (f32(relA) + 0.12 + hJit.x * 0.76 - fracA0) * CELL_M;
+  let offB = (f32(relB) + 0.12 + hJit.y * 0.76 - fracB0) * CELL_M;
+
+  var offsetVec: vec3<f32>;
+  if (faceId <= 1) {
+    let offD = -(offA * ad.x + offB * ad.z) / ad.y;
+    offsetVec = vec3<f32>(offA, offD, offB);
+  } else if (faceId <= 3) {
+    let offD = -(offA * ad.y + offB * ad.z) / ad.x;
+    offsetVec = vec3<f32>(offD, offA, offB);
+  } else {
+    let offD = -(offA * ad.x + offB * ad.y) / ad.z;
+    offsetVec = vec3<f32>(offA, offB, offD);
+  }
+
+  let treeEastM = dot(offsetVec, u.east.xyz);
+  let treeNorthM = dot(offsetVec, u.north.xyz);
 
   // Circular horizon boundary (eliminates harsh square forest edge in Overview)
   if (length(vec2<f32>(treeEastM, treeNorthM)) > 2016.0) {
@@ -144,6 +170,12 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
     mix(bakedLandforms[i01], bakedLandforms[i11], fx),
     fz
   );
+  // Pure continuous central-difference slope from `bakedNormals.w`
+  let slope = mix(
+    mix(bakedNormals[i00].w, bakedNormals[i10].w, fx),
+    mix(bakedNormals[i01].w, bakedNormals[i11].w, fx),
+    fz
+  );
 
   let elev = s4.x;
   let tempK = s4.y;
@@ -155,32 +187,15 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
   let curDrop = (treeEastM * treeEastM + treeNorthM * treeNorthM) * (0.5 / max(u.anchorDir.w, 1000.0));
   let trueGroundM = heightM + curDrop;
 
-  // Local slope from surrounding grid vertices
-  let ixL = select(ix0 - 1u, 0u, ix0 == 0u);
-  let ixR = min(ix0 + 1u, stride - 1u);
-  let izD = select(iz0 - 1u, 0u, iz0 == 0u);
-  let izU = min(iz0 + 1u, stride - 1u);
-  let idxL = iz0 * stride + ixL;
-  let idxR = iz0 * stride + ixR;
-  let idxD = izD * stride + ix0;
-  let idxU = izU * stride + ix0;
-  let dxSpan = max(1.0, patchXZ[idxR].x - patchXZ[idxL].x);
-  let dzSpan = max(1.0, patchXZ[idxU].y - patchXZ[idxD].y);
-  let dhdx = (bakedSamples[idxR].w - bakedSamples[idxL].w) / dxSpan;
-  let dhdz = (bakedSamples[idxU].w - bakedSamples[idxD].w) / dzSpan;
-  let slope = clamp(1.0 - (1.0 / sqrt(1.0 + dhdx * dhdx + dhdz * dhdz)), 0.0, 1.0);
-
-  // C²-smooth ecological placement suitability (strictly above liquid surface)
   let hasBio = u.flags.x > 0.5 && u.flags.z < 0.5 && u.flags.w < 0.5;
   let hasOcean = u.flags.y > 0.5 && seaLevel > 0.001;
-  let hSpecA = hash3f(ce, cn, 1, seed + 12703u);
-  let hSpecB = hash3f(ce, cn, 2, seed + 12829u);
-  let hKeep = hash3f(ce, cn, 0, seed + 12007u);
+  let hSpecA = hash3f(ce, cn, faceId + 6, seed + 12703u);
+  let hSpecB = hash3f(ce, cn, faceId + 12, seed + 12829u);
+  let hKeep = hash3f(ce, cn, faceId, seed + 12007u);
   let yaw = hJit.z * 6.2831853;
-  let tint = hash3f(ce, cn, 0, seed + 13001u);
+  let tint = hash3f(ce, cn, faceId, seed + 13001u);
 
   // Branch A: Polar ocean calving icebergs (5 = Tabular, 6 = Pinnacle Spire)
-  // Spawns strictly in open frigid liquid water outside the +26 m ice-shelf cliff.
   if (hasOcean && freezingK > 1.0 && u.flags.z < 0.5 && u.flags.w < 0.5 && trueGroundM < -1.5) {
     let bergBand =
       smootherstep(freezingK - 4.5, freezingK - 2.2, tempK) *
@@ -194,13 +209,12 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
         bergSp == 5u
       );
       let bergW = select(1.00 + hJit.y * 0.75, 1.55 + hJit.y * 1.15, bergSp == 5u);
-      let curDropSea = (treeEastM * treeEastM + treeNorthM * treeNorthM) * (0.5 / max(u.anchorDir.w, 1000.0));
       let bSlot = atomicAdd(&treeIndirectArgs[bergSp * 5u + 1u], 1u);
       if (bSlot >= 16384u) {
         return;
       }
       atomicAdd(&treeIndirectArgs[(7u + bergSp) * 5u + 1u], 1u);
-      inst.posAndHeight = vec4<f32>(treeEastM, -curDropSea, treeNorthM, bergH);
+      inst.posAndHeight = vec4<f32>(treeEastM, -curDrop, treeNorthM, bergH);
       inst.scaleYawTintAlive = vec4<f32>(bergW, yaw, tint, f32(bergSp) + 1.0);
       treePlaceOut[bergSp * 16384u + bSlot] = inst;
     }
@@ -220,9 +234,6 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  // Ecotone-jittered 5-biome flora species classifier:
-  //   0 = Subarctic Conifer, 1 = Temperate Broadleaf, 2 = Tropical Rainforest,
-  //   3 = Grassland Acacia,  4 = Shrubland Bush
   let dT = select(20.0, tempK - freezingK, freezingK > 1.0) + (hSpecA - 0.5) * 7.0;
   let mJit = moist + (hSpecB - 0.5) * 0.08;
 
@@ -234,29 +245,29 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
   var maxH: f32 = 64.0;
 
   if (mJit < 0.30 || dT < 3.0) {
-    speciesId = 4u; // Shrubland / tundra scrub
+    speciesId = 4u;
     speciesDensity = 0.44;
     baseH = 3.2 + hJit.x * 4.6;
     widthScale = 1.15 + hJit.y * 0.45;
     minH = 2.4;
     maxH = 10.0;
   } else if (dT < 14.0 && mJit >= 0.38) {
-    speciesId = 0u; // Subarctic boreal conifer
+    speciesId = 0u;
     speciesDensity = 0.82;
     baseH = 16.0 + hJit.x * 20.0;
     widthScale = 0.72 + hJit.y * 0.22;
   } else if (dT >= 26.0 && mJit >= 0.52) {
-    speciesId = 2u; // Tropical rainforest emergent umbrella
+    speciesId = 2u;
     speciesDensity = 0.92;
     baseH = 24.0 + hJit.x * 24.0;
     widthScale = 1.05 + hJit.y * 0.33;
   } else if (mJit >= 0.48) {
-    speciesId = 1u; // Temperate broadleaf oak/maple
+    speciesId = 1u;
     speciesDensity = 0.84;
     baseH = 17.0 + hJit.x * 17.0;
     widthScale = 0.95 + hJit.y * 0.33;
   } else {
-    speciesId = 3u; // Grassland / savanna acacia
+    speciesId = 3u;
     speciesDensity = 0.26;
     baseH = 10.0 + hJit.x * 11.0;
     widthScale = 1.15 + hJit.y * 0.35;
@@ -287,7 +298,7 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
 struct TreeVSIn {
   @location(0) pos: vec3<f32>,
   @location(1) normal: vec3<f32>,
-  @location(2) partAndAO: vec2<f32>, // (.x = 0 trunk / 1 canopy, .y = crownAO)
+  @location(2) partAndAO: vec2<f32>,
 };
 
 struct TreeVSOut {
@@ -313,15 +324,10 @@ fn evalTreeVertex(in: TreeVSIn, instanceIdx: u32, isLod1: bool) -> TreeVSOut {
   }
 
   let speciesF = max(0.0, inst.scaleYawTintAlive.w - 1.0);
-  let baseRel = vec3<f32>(
-    inst.posAndHeight.x - u.east.w,
-    inst.posAndHeight.y - u.cameraMeta.x,
-    -(inst.posAndHeight.z - u.north.w)
-  );
+  // Camera-relative render offset computed on CPU in f64 (`u.tileRelCam.xyz`)
+  let baseRel = vec3<f32>(inst.posAndHeight.x, inst.posAndHeight.y, -inst.posAndHeight.z) + u.tileRelCam.xyz;
   let camDist = length(baseRel);
 
-  // Crisp non-overlapping per-tree geometry LOD handoff at 435 m:
-  // ZERO density drop — every tree stays visible, only triangle resolution swaps!
   if ((!isLod1 && camDist >= 435.0) || (isLod1 && camDist < 435.0)) {
     out.pos = vec4<f32>(0.0, 0.0, -2.0, 1.0);
     out.relPos = baseRel;
@@ -356,10 +362,8 @@ fn evalTreeVertex(in: TreeVSIn, instanceIdx: u32, isLod1: bool) -> TreeVSOut {
 
   var lp = vec3<f32>(in.pos.x * treeW, in.pos.y * treeH, in.pos.z * treeW);
   if (speciesF > 4.5) {
-    // Gentle vertical ocean swell bobbing for floating polar icebergs
     lp.y = lp.y + sin(u.cameraMeta.w * 0.75 + inst.scaleYawTintAlive.z * 12.56) * 0.22;
   } else if (!isLod1) {
-    // Subtle atmospheric wind sway on upper canopy (minimal sway on low shrubs)
     let shrubDamp = select(1.0, 0.25, speciesF > 3.5);
     let swayAmp = clamp(u.cameraMeta.y, 0.0, 1.0) * 0.045 * in.partAndAO.x * shrubDamp;
     let sway = sin(u.cameraMeta.w * 1.4 + inst.scaleYawTintAlive.z * 12.56) * swayAmp * lp.y;
@@ -402,7 +406,6 @@ fn fs_tree(in: TreeVSOut) -> @location(0) vec4<f32> {
 
   var lit = vec3<f32>(0.0);
   if (sp >= 5u) {
-    // Polar icebergs: luminous glacial cyan-blue walls (partId=0) & gleaming polar snow tops (partId=1)
     let iceWall = mix(vec3<f32>(0.42, 0.74, 0.92), u.ice.rgb * vec3<f32>(0.84, 0.96, 1.08), 0.55);
     let snowTop = mix(u.ice.rgb, vec3<f32>(0.97, 0.99, 1.0), 0.65);
     let iceBase = mix(iceWall, snowTop, step(0.5, in.partAO.x)) * (0.92 + in.tint * 0.12) * in.partAO.y;

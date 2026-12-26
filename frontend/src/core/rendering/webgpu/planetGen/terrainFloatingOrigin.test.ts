@@ -16,6 +16,8 @@ import {
   buildPerspectiveMatrix,
   compressSurfaceRadiusM,
   computeAnchorMetricMod,
+  computePlanetCameraState,
+  computePlanetCellOrigin,
   computeSunDirLocal,
   createTangentFrameFromLatLon,
   createTerrainPatchMesh,
@@ -241,5 +243,108 @@ describe('Stage 5 floating-origin tangent frame & terrain patch mesh', () => {
       expect(v).toBeGreaterThanOrEqual(0);
       expect(v).toBeLessThan(1024);
     }
+  });
+
+  it('computes exact planet-space integer cell origins and sub-mm agreement across neighboring tiles', () => {
+    const radii = [240_000, 6_371_000, 30_000_000];
+    const dirs: Array<[number, number, number]> = [
+      [0.577350269, 0.577350269, 0.577350269],
+      [-0.577350269, -0.577350269, 0.577350269],
+      [-0.123456789, 0.87654321, -0.465123456],
+    ];
+    for (const R of radii) {
+      for (const d of dirs) {
+        const l = Math.hypot(d[0], d[1], d[2]);
+        const unit: [number, number, number] = [d[0] / l, d[1] / l, d[2] / l];
+        const origin = computePlanetCellOrigin(unit, R);
+        for (let i = 0; i < 3; i++) {
+          expect(Number.isInteger(origin.cell[i])).toBe(true);
+          expect(origin.frac[i]).toBeGreaterThanOrEqual(0);
+          expect(origin.frac[i]).toBeLessThan(1);
+          expect(origin.cell[i] + origin.frac[i]).toBeCloseTo(unit[i] * R, 6);
+        }
+      }
+    }
+
+    // Mirror WGSL splitPlanetCell in TS and confirm two anchors 64 m apart agree to sub-mm across shifts 0..11
+    const splitCell = (
+      anchorCell: [number, number, number],
+      anchorFrac: [number, number, number],
+      localOffset: [number, number, number],
+      shift: number
+    ) => {
+      const cell: [number, number, number] = [0, 0, 0];
+      const frac: [number, number, number] = [0, 0, 0];
+      const scale = 1 << shift;
+      const mask = scale - 1;
+      for (let i = 0; i < 3; i++) {
+        const locFloor = Math.floor(localOffset[i]);
+        const locFrac = localOffset[i] - locFloor;
+        const sumFrac = Math.fround(anchorFrac[i]) + Math.fround(locFrac);
+        const carry = Math.floor(sumFrac);
+        const mCell = anchorCell[i] + locFloor + carry;
+        const mFrac = sumFrac - carry;
+        cell[i] = mCell >> shift;
+        frac[i] = ((mCell & mask) + mFrac) / scale;
+      }
+      return { cell, frac };
+    };
+
+    const R = 6_371_000;
+    const frameA = createTangentFrameFromLatLon(12.5, 42.0);
+    const frameB = advanceAndRecenterTangentFrame(frameA, 64, 0, R, 16).frame;
+    const origA = computePlanetCellOrigin(frameA.anchorDir, R);
+    const origB = computePlanetCellOrigin(frameB.anchorDir, R);
+    const offsetA: [number, number, number] = [
+      frameA.east[0] * 32,
+      frameA.east[1] * 32,
+      frameA.east[2] * 32,
+    ];
+    const targetF64: [number, number, number] = [
+      origA.planetPosF64[0] + offsetA[0],
+      origA.planetPosF64[1] + offsetA[1],
+      origA.planetPosF64[2] + offsetA[2],
+    ];
+    const offsetB: [number, number, number] = [
+      targetF64[0] - origB.planetPosF64[0],
+      targetF64[1] - origB.planetPosF64[1],
+      targetF64[2] - origB.planetPosF64[2],
+    ];
+    for (let shift = 0; shift <= 11; shift++) {
+      const a = splitCell(origA.cell, origA.frac, offsetA, shift);
+      const b = splitCell(origB.cell, origB.frac, offsetB, shift);
+      const scale = 1 << shift;
+      for (let i = 0; i < 3; i++) {
+        const diffM = ((a.cell[i] - b.cell[i]) + (a.frac[i] - b.frac[i])) * scale;
+        expect(Math.abs(diffM)).toBeLessThan(1e-4);
+      }
+    }
+  });
+
+  it('subtracts camera origin in f64 before casting tileRelCam to f32 in overview and first-person', () => {
+    const R = 30_000_000;
+    const frame = advanceAndRecenterTangentFrame(
+      createTangentFrameFromLatLon(34.2, -118.4),
+      7.25,
+      -5.5,
+      R,
+      64
+    ).frame;
+
+    const ov = computePlanetCameraState(frame, R, 120, 'overview', 0.65, 0.56, 7500, 0, 0, 1.7);
+    const cp = Math.cos(0.56);
+    const sp = Math.sin(0.56);
+    const expOvE = frame.camOffsetEastM - Math.sin(0.65) * cp * 7500;
+    const expOvN = frame.camOffsetNorthM - Math.cos(0.65) * cp * 7500;
+    const expOvUp = 120 + sp * 7500;
+    expect(ov.tileRelCam[0]).toBeCloseTo(-expOvE, 3);
+    expect(ov.tileRelCam[1]).toBeCloseTo(-expOvUp, 3);
+    expect(ov.tileRelCam[2]).toBeCloseTo(expOvN, 3);
+
+    const fp = computePlanetCameraState(frame, R, 120, 'first-person', 0, 0, 0, 0.3, -0.05, 1.7);
+    expect(fp.tileRelCam[0]).toBeCloseTo(-frame.camOffsetEastM, 4);
+    expect(fp.tileRelCam[1]).toBeCloseTo(-(120 + 1.7), 4);
+    expect(fp.tileRelCam[2]).toBeCloseTo(frame.camOffsetNorthM, 4);
+    expect(len(fp.camPosPlanetF64)).toBeCloseTo(R + 121.7, 2);
   });
 });

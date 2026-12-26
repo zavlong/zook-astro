@@ -345,6 +345,144 @@ export function sampleCenterHeightBilinear(
   return h0 + (h1 - h0) * tz;
 }
 
+export interface PlanetCellOrigin {
+  /** Authoritative `f64` planet-centered position of `anchorDir * R` (meters). */
+  planetPosF64: Vec3;
+  /** Snapped 1-meter signed `i32`-compatible planet-space cell ID (`floor(planetPosF64)`). */
+  cell: [number, number, number];
+  /** Residual offset inside `[0, 1)` meters (~60 nm precision when cast to `f32`). */
+  frac: [number, number, number];
+}
+
+export interface PlanetCameraState {
+  /** Authoritative `f64` planet-centered tile origin (`anchorDir * R`). */
+  tileOriginPlanetF64: Vec3;
+  /** Authoritative `f64` planet-centered camera position. */
+  camPosPlanetF64: Vec3;
+  /** CPU `f64`-subtracted `f32(tileOriginPlanetF64 - camPosPlanetF64)` in local render frame `(+X=east, +Y=up, -Z=north)`. */
+  tileRelCam: Vec3;
+  /** Unit look direction in local render frame `(+X=east, +Y=up, -Z=north)`. */
+  lookDirLocal: Vec3;
+  /** Camera height above `y = 0` datum in local tangent frame (meters). */
+  camHeightM: number;
+  nearM: number;
+  farM: number;
+  headingRad: number;
+}
+
+/**
+ * Computes exact `f64` planet-space integer 1-meter cell ID + `[0, 1)` fractional offset
+ * for `anchorDir * planetRadiusM` (clamped safely within signed `i32` range).
+ */
+export function computePlanetCellOrigin(
+  anchorDir: Vec3,
+  planetRadiusM: number
+): PlanetCellOrigin {
+  const R = Math.min(Math.max(planetRadiusM, 1000), 2_000_000_000);
+  const px = anchorDir[0] * R;
+  const py = anchorDir[1] * R;
+  const pz = anchorDir[2] * R;
+  const cx = Math.floor(px);
+  const cy = Math.floor(py);
+  const cz = Math.floor(pz);
+  return {
+    planetPosF64: [px, py, pz],
+    cell: [cx, cy, cz],
+    frac: [px - cx, py - cy, pz - cz],
+  };
+}
+
+/**
+ * Keeps authoritative tile origin and camera positions in `f64` planet-centered
+ * coordinates, subtracting `tileOriginPlanetF64 - camPosPlanetF64` on the CPU
+ * before casting to `f32` (`tileRelCam`) for GPU draw calls.
+ */
+export function computePlanetCameraState(
+  frame: TangentFrame,
+  planetRadiusM: number,
+  surfaceFloorM: number,
+  cameraMode: TerrainCameraMode,
+  orbitYaw: number,
+  orbitPitch: number,
+  orbitDistM: number,
+  fpYaw: number,
+  fpPitch: number,
+  eyeHeightM: number
+): PlanetCameraState {
+  const R = Math.max(planetRadiusM, 1000);
+  const tileOriginPlanetF64: Vec3 = [
+    frame.anchorDir[0] * R,
+    frame.anchorDir[1] * R,
+    frame.anchorDir[2] * R,
+  ];
+
+  let camLocalE: number;
+  let camLocalN: number;
+  let camLocalUp: number;
+  let lookDirLocal: Vec3;
+  let nearM: number;
+  let farM: number;
+  let headingRad: number;
+
+  if (cameraMode === 'overview') {
+    const cp = Math.cos(orbitPitch);
+    const sp = Math.sin(orbitPitch);
+    camLocalE = frame.camOffsetEastM - Math.sin(orbitYaw) * cp * orbitDistM;
+    camLocalN = frame.camOffsetNorthM - Math.cos(orbitYaw) * cp * orbitDistM;
+    camLocalUp = surfaceFloorM + sp * orbitDistM;
+    lookDirLocal = normalize3([
+      Math.sin(orbitYaw) * cp,
+      -sp,
+      -Math.cos(orbitYaw) * cp,
+    ]);
+    nearM = Math.max(2.0, Math.min(200.0, orbitDistM * 0.015));
+    farM = 280000;
+    headingRad = orbitYaw;
+  } else {
+    camLocalE = frame.camOffsetEastM;
+    camLocalN = frame.camOffsetNorthM;
+    camLocalUp = surfaceFloorM + eyeHeightM;
+    const cp = Math.cos(fpPitch);
+    lookDirLocal = normalize3([
+      Math.sin(fpYaw) * cp,
+      Math.sin(fpPitch),
+      -Math.cos(fpYaw) * cp,
+    ]);
+    nearM = 0.5;
+    farM = 220000;
+    headingRad = fpYaw;
+  }
+
+  const camPosPlanetF64: Vec3 = [
+    tileOriginPlanetF64[0] + frame.east[0] * camLocalE + frame.north[0] * camLocalN + frame.up[0] * camLocalUp,
+    tileOriginPlanetF64[1] + frame.east[1] * camLocalE + frame.north[1] * camLocalN + frame.up[1] * camLocalUp,
+    tileOriginPlanetF64[2] + frame.east[2] * camLocalE + frame.north[2] * camLocalN + frame.up[2] * camLocalUp,
+  ];
+
+  const deltaPlanetF64: Vec3 = [
+    tileOriginPlanetF64[0] - camPosPlanetF64[0],
+    tileOriginPlanetF64[1] - camPosPlanetF64[1],
+    tileOriginPlanetF64[2] - camPosPlanetF64[2],
+  ];
+
+  const tileRelCam: Vec3 = [
+    Math.fround(dot3(deltaPlanetF64, frame.east)),
+    Math.fround(dot3(deltaPlanetF64, frame.up)),
+    Math.fround(-dot3(deltaPlanetF64, frame.north)),
+  ];
+
+  return {
+    tileOriginPlanetF64,
+    camPosPlanetF64,
+    tileRelCam,
+    lookDirLocal,
+    camHeightM: camLocalUp,
+    nearM,
+    farM,
+    headingRad,
+  };
+}
+
 /**
  * Computes exact `f64` `(anchorDir * planetRadiusM) mod periodM` wrapped into `[0, periodM)`
  * so snap-invariant periodic fragment noise never swims or loses `f32` precision at any radius.

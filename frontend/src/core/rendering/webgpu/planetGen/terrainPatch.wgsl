@@ -1,11 +1,10 @@
 // Zook Astro — Stage 5 Unified Close-Up Terrain Patch Shader (WGSL)
 //
-// Concatenated after `samplePlanet.wgsl` at shader compile time so `hash3f` /
-// `noise3D` are reused directly (`samplePlanet` itself runs in the 1× compute
-// bake pass `terrainPatchCompute.wgsl` and is dead-code-eliminated here).
-//
+// Concatenated after `samplePlanet.wgsl` and `planetCellNoise.wgsl` at shader compile time.
 // Floating-origin right-handed local frame: +X = east, +Y = up (anchorDir), -Z = north.
-// Ground terrain strictly ignores `.w` (`cloudDensity`); clouds live on `terrainSkyDome.wgsl`.
+// Vertex positions use CPU `f64`-subtracted `tileRelCam`; normals come directly from
+// the continuous central-difference `bakedNormals` buffer; fragment micro-noise &
+// micro-craters use exact planet-space integer cell IDs + local `f32` offsets.
 
 struct TerrainUniforms {
   // 0..63
@@ -14,9 +13,9 @@ struct TerrainUniforms {
   planet: PlanetParams,
   // 128..143 (.xyz = up/anchorDir, .w = planetRadiusM)
   anchorDir: vec4<f32>,
-  // 144..159 (.xyz = east, .w = camOffsetEastM)
+  // 144..159 (.xyz = east, .w = 0)
   east: vec4<f32>,
-  // 160..175 (.xyz = north, .w = camOffsetNorthM)
+  // 160..175 (.xyz = north, .w = 0)
   north: vec4<f32>,
   // 176..191 (camHeightM, atmoOpacity, pressureBar, timeSec)
   cameraMeta: vec4<f32>,
@@ -42,51 +41,21 @@ struct TerrainUniforms {
   starColor: vec4<f32>,
   // 352..367
   skyHorizon: vec4<f32>,
-  // 368..383 (fogMaxDistM, microReliefScaleM, gridStride, pad)
+  // 368..383 (fogMaxDistM, 0, gridStride, 0)
   extra: vec4<f32>,
-  // 384..399 (.xyz = f64 (anchorDir * R) mod 1024, .w = 1024.0)
-  anchorMetricMod: vec4<f32>,
+  // 384..399 (.xyz = floor(anchorDir * R) in signed i32 meters, .w = 0)
+  anchorCell: vec4<i32>,
+  // 400..415 (.xyz = anchorDir * R - anchorCell in [0, 1), .w = 0.0)
+  anchorFrac: vec4<f32>,
+  // 416..431 (.xyz = CPU f64-subtracted f32(tileOrigin_f64 - camPos_f64) in local render basis, .w = 0.0)
+  tileRelCam: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
 @group(0) @binding(1) var<storage, read> patchXZ: array<vec2<f32>>;
 @group(0) @binding(2) var<storage, read> bakedSamples: array<vec4<f32>>;
 @group(0) @binding(3) var<storage, read> bakedLandforms: array<vec4<f32>>;
-
-// Seamless power-of-two periodic 3D value noise using bitwise wrap (`& mask`).
-// Eliminates negative-modulo edge cases and stays 100% locked across 16 m anchor snaps.
-fn noise3DPeriodic(p: vec3<f32>, mask: i32, seed: u32) -> f32 {
-  let i = floor(p);
-  let f = p - i;
-  let uq = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
-
-  let ix0 = i32(i.x) & mask;
-  let iy0 = i32(i.y) & mask;
-  let iz0 = i32(i.z) & mask;
-  let ix1 = (ix0 + 1) & mask;
-  let iy1 = (iy0 + 1) & mask;
-  let iz1 = (iz0 + 1) & mask;
-
-  let n000 = hash3f(ix0, iy0, iz0, seed);
-  let n100 = hash3f(ix1, iy0, iz0, seed);
-  let n010 = hash3f(ix0, iy1, iz0, seed);
-  let n110 = hash3f(ix1, iy1, iz0, seed);
-  let n001 = hash3f(ix0, iy0, iz1, seed);
-  let n101 = hash3f(ix1, iy0, iz1, seed);
-  let n011 = hash3f(ix0, iy1, iz1, seed);
-  let n111 = hash3f(ix1, iy1, iz1, seed);
-
-  let nx00 = mix(n000, n100, uq.x);
-  let nx10 = mix(n010, n110, uq.x);
-  let nx01 = mix(n001, n101, uq.x);
-  let nx11 = mix(n011, n111, uq.x);
-  return mix(mix(nx00, nx10, uq.y), mix(nx01, nx11, uq.y), uq.z);
-}
-
-fn smootherstep(lo: f32, hi: f32, x: f32) -> f32 {
-  let t = clamp((x - lo) / max(1e-5, hi - lo), 0.0, 1.0);
-  return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
-}
+@group(0) @binding(4) var<storage, read> bakedNormals: array<vec4<f32>>;
 
 struct VSOut {
   @builtin(position) pos: vec4<f32>,
@@ -94,64 +63,35 @@ struct VSOut {
   @location(1) normalLocal: vec3<f32>,
   @location(2) sampleXYZ: vec3<f32>, // (elevation, temperatureK, moisture) — NO cloud .w
   @location(3) dir3D: vec3<f32>,
-  @location(4) metricPos: vec3<f32>,
+  @location(4) localOffsetM: vec3<f32>,
   @location(5) landform: vec4<f32>, // (lavaGlow, fissureDepth, craterEjecta, mountainRidge)
   @location(6) groundHeightM: f32,
+  @location(7) surfaceSlope: f32,
 };
 
 @vertex
 fn vs_main(@builtin(vertex_index) vid: u32) -> VSOut {
-  let stride = max(2u, u32(u.extra.z + 0.5));
-  let ix = vid % stride;
-  let iz = vid / stride;
-  let ixL = select(ix - 1u, 0u, ix == 0u);
-  let ixR = min(ix + 1u, stride - 1u);
-  let izD = select(iz - 1u, 0u, iz == 0u);
-  let izU = min(iz + 1u, stride - 1u);
-
-  let idxL = iz * stride + ixL;
-  let idxR = iz * stride + ixR;
-  let idxD = izD * stride + ix;
-  let idxU = izU * stride + ix;
-
   let xz = patchXZ[vid];
   let s4 = bakedSamples[vid];
-
-  // Exact 3D tangent cross-product normals (handles concentric-square diagonals identically)
-  let pL = patchXZ[idxL];
-  let pR = patchXZ[idxR];
-  let pD = patchXZ[idxD];
-  let pU = patchXZ[idxU];
-  let hL = bakedSamples[idxL].w;
-  let hR = bakedSamples[idxR].w;
-  let hD = bakedSamples[idxD].w;
-  let hU = bakedSamples[idxU].w;
-  let tX = vec3<f32>(pR.x - pL.x, hR - hL, -(pR.y - pL.y));
-  let tZ = vec3<f32>(pU.x - pD.x, hU - hD, -(pU.y - pD.y));
-  let rawN = cross(tX, tZ);
-  let nLocal = select(vec3<f32>(0.0, 1.0, 0.0), normalize(rawN), length(rawN) > 1e-5);
+  let n4 = bakedNormals[vid];
 
   let invR = 1.0 / max(u.anchorDir.w, 1000.0);
-  let dir3D = normalize(
-    u.anchorDir.xyz + (u.east.xyz * xz.x + u.north.xyz * xz.y) * invR
-  );
+  let horizOffset = u.east.xyz * xz.x + u.north.xyz * xz.y;
+  let dir3D = normalize(u.anchorDir.xyz + horizOffset * invR);
 
-  let relPos = vec3<f32>(
-    xz.x - u.east.w,
-    s4.w - u.cameraMeta.x,
-    -(xz.y - u.north.w)
-  );
+  // Camera-relative render offset computed on CPU in f64 (`u.tileRelCam.xyz`)
+  let relPos = vec3<f32>(xz.x, s4.w, -xz.y) + u.tileRelCam.xyz;
 
   var out: VSOut;
   out.pos = u.viewProj * vec4<f32>(relPos, 1.0);
   out.relPos = relPos;
-  out.normalLocal = nLocal;
+  out.normalLocal = n4.xyz;
   out.sampleXYZ = s4.xyz;
   out.dir3D = dir3D;
-  out.metricPos =
-    u.anchorMetricMod.xyz + u.east.xyz * xz.x + u.north.xyz * xz.y + u.anchorDir.xyz * s4.w;
+  out.localOffsetM = horizOffset + u.anchorDir.xyz * s4.w;
   out.landform = bakedLandforms[vid];
   out.groundHeightM = s4.w + (xz.x * xz.x + xz.y * xz.y) * (0.5 * invR);
+  out.surfaceSlope = n4.w;
   return out;
 }
 
@@ -170,7 +110,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 
   let dist = length(in.relPos);
   var N = normalize(in.normalLocal);
-  let slope = clamp(1.0 - max(0.0, N.y), 0.0, 1.0);
+  // Pure planet-space terrain slope from central differences (zero curvature bias)
+  let slope = clamp(in.surfaceSlope, 0.0, 1.0);
   let cliffMask = smootherstep(0.14, 0.52, slope);
   let lavaGlow = clamp(in.landform.x, 0.0, 1.0);
   let fissure = clamp(in.landform.y, 0.0, 1.0);
@@ -197,7 +138,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     1.0
   );
 
-  // C² 5-biome vegetated shading: Shrubland, Grassland/Savanna, Subarctic Boreal, Temperate Broadleaf, Tropical Rainforest
+  // C² 5-biome vegetated shading
   let dT = select(20.0, tempK - freezingK, hasFreeze > 0.5);
   let aridMask =
     (1.0 - smootherstep(0.10, 0.28, moist)) *
@@ -264,26 +205,28 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     landCol = mix(fissureRockCol, fissureIceCol, cryoFissureW);
   }
 
-  // Snap-invariant periodic metric detail (16 m, 4 m, 1 m) locked to planetary surface
-  let mp = in.metricPos;
+  // Exact planet-space integer-cell micro-detail (16 m, 4 m, 1 m) locked to planetary surface
+  let aCell = u.anchorCell.xyz;
+  let aFrac = u.anchorFrac.xyz;
+  let lp = in.localOffsetM;
   let seed = u.planet.planetSeed;
   let fade16 = 1.0 - smoothstep(4500.0, 18000.0, dist);
   let fade4 = 1.0 - smoothstep(320.0, 3200.0, dist);
   let fade1 = 1.0 - smoothstep(20.0, 420.0, dist);
 
-  let n16 = noise3DPeriodic(mp * 0.0625, 63, seed + 5101u) - 0.5;
+  let n16 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 4u), seed + 5101u) - 0.5;
   var n4: f32 = 0.0;
   var n1: f32 = 0.0;
   if (fade4 > 0.005) {
-    n4 = noise3DPeriodic(mp * 0.25, 255, seed + 6101u) - 0.5;
+    n4 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 2u), seed + 6101u) - 0.5;
   }
   if (fade1 > 0.005) {
-    n1 = noise3DPeriodic(mp, 1023, seed + 7103u) - 0.5;
+    n1 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 0u), seed + 7103u) - 0.5;
   }
 
-  // Exposed bedrock strata on steep slopes (glacial cyan-blue ice on frozen cliffs)
+  // Exposed bedrock strata on steep slopes (pure radial groundHeightM; glacial cyan-blue on frozen cliffs)
   if (cliffMask > 0.01 && isNoSurface < 0.5) {
-    let strataBand = sin(mp.y * 0.14 + n16 * 5.0 + n4 * 1.8) * 0.5 + 0.5;
+    let strataBand = sin(in.groundHeightM * 0.14 + n16 * 5.0 + n4 * 1.8) * 0.5 + 0.5;
     let bedrock = mix(u.landLow.rgb * 0.72, u.landHigh.rgb * 0.85, strataBand);
     let glacialWall = mix(vec3<f32>(0.24, 0.58, 0.82), u.ice.rgb * vec3<f32>(0.78, 0.95, 1.08), strataBand);
     let wallMat = mix(bedrock, glacialWall, clamp(landSnowMask * 0.92, 0.0, 1.0));
@@ -304,8 +247,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     } else if (depthNorm < 0.05 && seaIceMask < 0.5) {
       let cFade = (1.0 - smootherstep(0.0, 0.05, depthNorm)) * (1.0 - smoothstep(180.0, 1600.0, dist));
       let ct = u.cameraMeta.w * 0.9;
-      let c1 = noise3DPeriodic(mp * 0.125 + vec3<f32>(ct * 0.25, 0.0, -ct * 0.18), 127, seed + 17011u);
-      let c2 = noise3DPeriodic(mp * 0.25 + vec3<f32>(-ct * 0.20, ct * 0.15, ct * 0.22), 255, seed + 17327u);
+      let c1 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + vec3<f32>(ct * 2.0, 0.0, -ct * 1.44), 3u), seed + 17011u);
+      let c2 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + vec3<f32>(-ct * 0.8, ct * 0.6, ct * 0.88), 2u), seed + 17327u);
       let caustic = smoothstep(0.56, 0.85, (c1 * 0.55 + c2 * 0.45)) * cFade * 0.42;
       seabedCol = seabedCol + vec3<f32>(caustic * 0.9, caustic * 1.0, caustic * 1.05);
     }
@@ -314,7 +257,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let deepShelfSkirt = smootherstep(-16.0, -0.5, in.groundHeightM) * smootherstep(0.008, 0.03, depthNorm);
     let shelfVis = max(aboveSeaIce, deepShelfSkirt) * shelfTempOk;
     if (shelfVis > 0.01) {
-      let iceStrata = sin(mp.y * 0.28 + n16 * 4.5 + n4 * 1.6) * 0.5 + 0.5;
+      let iceStrata = sin(in.groundHeightM * 0.28 + n16 * 4.5 + n4 * 1.6) * 0.5 + 0.5;
       let iceCliffCol = mix(vec3<f32>(0.24, 0.58, 0.82), u.ice.rgb * vec3<f32>(0.78, 0.95, 1.08), iceStrata);
       let iceTopCol = mix(u.ice.rgb, vec3<f32>(0.95, 0.98, 1.0), 0.45) * clamp(1.0 + n16 * 0.12 * fade16, 0.88, 1.12);
       let shelfCol = mix(iceTopCol, iceCliffCol, cliffMask);
@@ -327,7 +270,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     biomeCol = mix(u.oceanDeep.rgb, u.landLow.rgb, bandT);
   }
 
-  // Close-up fragment micro-normal relief on solid land & submerged seabed
+  // Symmetric central-difference fragment micro-normals on solid land & submerged seabed
   if (isNoSurface < 0.5 && fade16 > 0.005) {
     let landW = mix(1.0, 0.55, submergedMask);
     let eDir = u.east.xyz;
@@ -336,56 +279,50 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     var gZ: f32 = 0.0;
 
     if (fade16 > 0.005) {
-      let s16 = 0.0625;
-      let gx = noise3DPeriodic((mp + eDir * 2.0) * s16, 63, seed + 5101u) - 0.5 - n16;
-      let gz = noise3DPeriodic((mp + nDir * 2.0) * s16, 63, seed + 5101u) - 0.5 - n16;
-      gX = gX - gx * 0.95 * fade16;
-      gZ = gZ + gz * 0.95 * fade16;
+      let gxP = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + eDir * 2.0, 4u), seed + 5101u);
+      let gxN = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp - eDir * 2.0, 4u), seed + 5101u);
+      let gzP = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + nDir * 2.0, 4u), seed + 5101u);
+      let gzN = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp - nDir * 2.0, 4u), seed + 5101u);
+      gX = gX - (gxP - gxN) * 0.475 * fade16;
+      gZ = gZ + (gzP - gzN) * 0.475 * fade16;
     }
     if (fade4 > 0.005) {
-      let s4f = 0.25;
-      let gx = noise3DPeriodic((mp + eDir * 0.75) * s4f, 255, seed + 6101u) - 0.5 - n4;
-      let gz = noise3DPeriodic((mp + nDir * 0.75) * s4f, 255, seed + 6101u) - 0.5 - n4;
-      gX = gX - gx * 1.15 * fade4;
-      gZ = gZ + gz * 1.15 * fade4;
+      let gxP = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + eDir * 0.75, 2u), seed + 6101u);
+      let gxN = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp - eDir * 0.75, 2u), seed + 6101u);
+      let gzP = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + nDir * 0.75, 2u), seed + 6101u);
+      let gzN = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp - nDir * 0.75, 2u), seed + 6101u);
+      gX = gX - (gxP - gxN) * 0.575 * fade4;
+      gZ = gZ + (gzP - gzN) * 0.575 * fade4;
     }
     if (fade1 > 0.005) {
-      let gx = noise3DPeriodic(mp + eDir * 0.25, 1023, seed + 7103u) - 0.5 - n1;
-      let gz = noise3DPeriodic(mp + nDir * 0.25, 1023, seed + 7103u) - 0.5 - n1;
-      gX = gX - gx * 0.95 * fade1;
-      gZ = gZ + gz * 0.95 * fade1;
+      let gxP = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + eDir * 0.25, 0u), seed + 7103u);
+      let gxN = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp - eDir * 0.25, 0u), seed + 7103u);
+      let gzP = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + nDir * 0.25, 0u), seed + 7103u);
+      let gzN = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp - nDir * 0.25, 0u), seed + 7103u);
+      gX = gX - (gxP - gxN) * 0.475 * fade1;
+      gZ = gZ + (gzP - gzN) * 0.475 * fade1;
 
-      // Analytical 8 m periodic micro-crater dimples (1.4–3.2 m radius) on airless/thin worlds
+      // Analytical 8 m non-periodic planet-cell micro-crater dimples (1.4–3.2 m radius) on airless/thin worlds
       if (airlessK > 0.05 && submergedMask < 0.2 && isMolten < 0.5) {
-        let q8 = mp * 0.125;
-        let b8 = floor(q8);
-        let bx8 = i32(b8.x);
-        let by8 = i32(b8.y);
-        let bz8 = i32(b8.z);
-        let m8 = 127;
+        let c8 = splitPlanetCell(aCell, aFrac, lp, 3u);
         let microSpawn = mix(0.0, 0.46, airlessK);
         var microAlb: f32 = 0.0;
         for (var dz: i32 = -1; dz <= 1; dz = dz + 1) {
           for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
             for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
-              let ix = bx8 + dx;
-              let iy = by8 + dy;
-              let iz = bz8 + dz;
-              let wx = ix & m8;
-              let wy = iy & m8;
-              let wz = iz & m8;
-              if (hash3f(wx, wy, wz, seed + 14009u) > microSpawn) {
+              let ix = c8.cell.x + dx;
+              let iy = c8.cell.y + dy;
+              let iz = c8.cell.z + dz;
+              if (hash3f(ix, iy, iz, seed + 14009u) > microSpawn) {
                 continue;
               }
-              let jit = hash3vec(wx, wy, wz, seed + 14207u) * 0.60 + vec3<f32>(0.20);
-              let site = vec3<f32>(f32(ix), f32(iy), f32(iz)) + jit;
-              let sizeH = hash3f(wx, wy, wz, seed + 14519u);
+              let jit = hash3vec(ix, iy, iz, seed + 14207u) * 0.60 + vec3<f32>(0.20);
+              let diff = c8.frac - (vec3<f32>(f32(dx), f32(dy), f32(dz)) + jit);
+              let sizeH = hash3f(ix, iy, iz, seed + 14519u);
               let r8 = 0.175 + 0.225 * sizeH;
-              let diff = q8 - site;
               let dist8 = length(diff);
               let uc = dist8 / r8;
               if (uc < 1.35) {
-                // Exact derivatives of smooth quintic bowl & raised rim profile
                 let tB = clamp(uc / 0.82, 0.0, 1.0);
                 let dBowl = (30.0 * tB * tB * (1.0 - tB) * (1.0 - tB)) / 0.82;
                 let tR1 = clamp((uc - 0.54) / 0.32, 0.0, 1.0);
@@ -421,7 +358,6 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 
   var lit = biomeCol * (skyAmbient * (0.28 + 0.32 * max(0.0, N.y)) + starTint * ndl * 1.24);
 
-  // Volcanic caldera/channel/fissure lava (ocean molten surface lives on `terrainWater.wgsl`)
   if (lavaGlow > 0.01) {
     let magmaCol = mix(
       vec3<f32>(1.45, 0.34, 0.04),
@@ -431,10 +367,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     lit = max(lit, magmaCol * lavaGlow);
   }
 
-  // Gentle highlight roll-off so sunlit glacial ice slopes keep crisp shading detail
   lit = lit / (vec3<f32>(0.88) + lit * 0.32);
 
-  // Aerial perspective distance fog + seamless far-edge horizon blend
   let fogT = smoothstep(u.extra.x * 0.14, u.extra.x, dist);
   let edgeFade = smoothstep(78000.0, 128000.0, dist);
   let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
