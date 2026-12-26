@@ -10,11 +10,12 @@
  *   Biome 4 Shrubland (12..14, atlas Q3): Chaparral Bush, Juniper Scrub, Flowering Heath
  *
  * 3-Tier LODs:
- *   - LOD0 (0–30 m): Tapered trunks/boughs (`partId=0`) + tightly trimmed 8-vertex
+ *   - LOD0 (0–45 m): Tapered trunks/boughs (`partId=0`) + tightly trimmed 8-vertex
  *     octagonal polygonal leaf-cluster cards (`partId=1`) mapped into the `512×512`
  *     procedural leaf atlas. Alpha-masked (`discard`), never alpha-blended.
- *   - LOD1 (30–120 m): Tapered trunks + solid low-poly opaque canopy puffs (NO `discard`).
- *   - LOD2 (120 m+): Ultra-light opaque biome-matched impostors (NO `discard`).
+ *   - LOD1 (45–160 m): Simplified trunks/stems + larger 4-vertex simplified leaf-cluster
+ *     cards (`partId=1`) mapped into the same leaf atlas (intermediate leafy stage!).
+ *   - LOD2 (160 m+): Ultra-light opaque grounded biome impostors (NO `discard`, Early-Z intact).
  *
  * Vertex layout (`TREE_VERTEX_STRIDE = 40` bytes / 10 floats):
  *   pos.xyz (12 B) | normal.xyz (12 B) | partId (4 B) | crownAO (4 B) | uv.xy (8 B)
@@ -239,6 +240,84 @@ function pushLeafRosette(
   }
 }
 
+/**
+ * Emits a compact 4-vertex (2 triangles = 6 indices) simplified leaf-cluster card
+ * mapped into its atlas quadrant (`qx, qy ∈ {0, 1}`) with volumetric crown normals.
+ */
+function pushSimpleLeafCard(
+  verts: number[],
+  inds: number[],
+  center: V3,
+  right: V3,
+  up: V3,
+  halfW: number,
+  halfH: number,
+  crownCenter: V3,
+  aoBase: number,
+  qx: number,
+  qy: number
+): void {
+  const quadPts: ReadonlyArray<readonly [number, number]> = [
+    [-1.0, -1.0],
+    [1.0, -1.0],
+    [1.0, 1.0],
+    [-1.0, 1.0],
+  ];
+  const uvMinX = qx * 0.5 + 0.015;
+  const uvMinY = qy * 0.5 + 0.015;
+  const uvSpan = 0.47;
+
+  const rN = norm3(right);
+  const uN = norm3(up);
+  const cardNormal = norm3(cross3(rN, uN));
+
+  const qIdx: number[] = [];
+  for (let i = 0; i < 4; i++) {
+    const [ox, oy] = quadPts[i];
+    const px = center[0] + rN[0] * ox * halfW + uN[0] * oy * halfH;
+    const py = clamp01(center[1] + rN[1] * ox * halfW + uN[1] * oy * halfH);
+    const pz = center[2] + rN[2] * ox * halfW + uN[2] * oy * halfH;
+    const outVec = norm3([px - crownCenter[0], py - crownCenter[1] + 0.14, pz - crownCenter[2]]);
+    const n = norm3([
+      outVec[0] * 0.78 + cardNormal[0] * 0.22,
+      outVec[1] * 0.78 + cardNormal[1] * 0.22,
+      outVec[2] * 0.78 + cardNormal[2] * 0.22,
+    ]);
+    const ao = clamp01(aoBase + (oy * 0.08 + 0.04));
+    const u = uvMinX + (ox * 0.46 + 0.5) * uvSpan;
+    const v = uvMinY + (oy * 0.46 + 0.5) * uvSpan;
+    qIdx.push(pushVert(verts, [px, py, pz], n, 1.0, ao, [u, v]));
+  }
+  inds.push(qIdx[0], qIdx[1], qIdx[2], qIdx[0], qIdx[2], qIdx[3]);
+}
+
+/** Builds a simplified ring of angled 4-vertex leaf cards around `center` for LOD1. */
+function pushSimpleLeafRosette(
+  verts: number[],
+  inds: number[],
+  center: V3,
+  radius: number,
+  cardW: number,
+  cardH: number,
+  count: number,
+  pitchRad: number,
+  rotOffset: number,
+  crownCenter: V3,
+  ao: number,
+  qx: number,
+  qy: number
+): void {
+  const cp = Math.cos(pitchRad), sp = Math.sin(pitchRad);
+  for (let i = 0; i < count; i++) {
+    const a = rotOffset + (i / count) * Math.PI * 2;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const pos: V3 = [center[0] + ca * radius, center[1], center[2] + sa * radius];
+    const right: V3 = [-sa, 0, ca];
+    const up: V3 = [ca * sp, cp, sa * sp];
+    pushSimpleLeafCard(verts, inds, pos, right, up, cardW, cardH, crownCenter, ao, qx, qy);
+  }
+}
+
 /** Solid outward-CCW cone tier for opaque LOD1/LOD2 canopies (zero `discard`). */
 function pushConeTier(
   verts: number[],
@@ -417,19 +496,48 @@ function buildArchetypeLod1(verts: number[], inds: number[], archId: number): vo
   const v = archId % 3;
   const rot = v * 0.65;
   if (biome === 0) {
-    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.38, 0], 0.044, 0.020, 3, 0.44, 0.80);
-    pushConeTier(verts, inds, 0.20, 1.00, v === 1 ? 0.35 : 0.30, 4, rot, 0.58, 0.96, true);
+    // Subarctic conifer: 3-sided trunk + 6 angled needle cards + 2 crown cross cards (66 indices)
+    const lean = v === 2 ? 0.06 : 0.0;
+    const wMul = v === 1 ? 1.2 : 1.0;
+    pushTaperedLimb(verts, inds, [0, 0, 0], [lean, 0.88, 0], 0.044, 0.016, 3, 0.42, 0.80);
+    pushSimpleLeafRosette(verts, inds, [lean * 0.34, 0.34, 0], 0.16 * wMul, 0.25 * wMul, 0.22, 3, -0.45, rot, [lean * 0.5, 0.52, 0], 0.60, 0, 0);
+    pushSimpleLeafRosette(verts, inds, [lean * 0.60, 0.60, 0], 0.10 * wMul, 0.21 * wMul, 0.20, 3, -0.42, rot + 0.52, [lean * 0.5, 0.56, 0], 0.78, 0, 0);
+    pushSimpleLeafCard(verts, inds, [lean * 0.82, 0.82, 0], [1, 0, 0], [0, 1, 0], 0.16 * wMul, 0.18, [lean * 0.5, 0.62, 0], 0.92, 0, 0);
+    pushSimpleLeafCard(verts, inds, [lean * 0.82, 0.82, 0], [0, 0, 1], [0, 1, 0], 0.16 * wMul, 0.18, [lean * 0.5, 0.62, 0], 0.92, 0, 0);
   } else if (biome === 1) {
-    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.48, 0], v === 0 ? 0.064 : 0.052, 0.028, 3, 0.44, 0.82);
-    pushFacetedDome(verts, inds, [0, 0.70, 0], v === 0 ? 0.46 : 0.40, v === 1 ? 0.32 : 0.28, 6, rot, 0.62, 0.86, 0.98);
+    // Temperate broadleaf: 4-sided trunk + 7 larger rounded broadleaf cluster cards (Q1)
+    const crownY = v === 1 ? 0.72 : 0.68;
+    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.52, 0], v === 0 ? 0.064 : 0.052, 0.026, 4, 0.44, 0.82);
+    pushSimpleLeafRosette(verts, inds, [0, crownY - 0.06, 0], 0.22, 0.30, 0.26, 4, 0.30, rot, [0, crownY, 0], 0.72, 1, 0);
+    pushSimpleLeafRosette(verts, inds, [0, crownY + 0.12, 0], 0.10, 0.28, 0.24, 3, 0.62, rot + 0.55, [0, crownY, 0], 0.88, 1, 0);
   } else if (biome === 2) {
-    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.72, 0], 0.054, 0.026, 3, 0.42, 0.80);
-    pushFlatCrown(verts, inds, 0, 0, 0.64, 0.98, v === 1 ? 0.48 : 0.56, v === 1 ? 0.34 : 0.42, 6, rot, 0.62, 0.96);
+    // Tropical rainforest: 4-sided tall trunk + 6 spreading frond cards + 2 crown cards (Q2)
+    const leanX = v === 1 ? 0.10 : 0.0;
+    const topY = v === 1 ? 0.78 : 0.72;
+    pushTaperedLimb(verts, inds, [0, 0, 0], [leanX, topY, 0], 0.054, 0.024, 4, 0.40, 0.82);
+    pushSimpleLeafRosette(verts, inds, [leanX, topY + 0.02, 0], 0.24, 0.36, 0.26, 6, -0.32, rot, [leanX, topY, 0], 0.80, 0, 1);
+    pushSimpleLeafCard(verts, inds, [leanX, topY + 0.16, 0], [1, 0, 0], [0, 0.45, 0.9], 0.28, 0.22, [leanX, topY, 0], 0.94, 0, 1);
+    pushSimpleLeafCard(verts, inds, [leanX, topY + 0.16, 0], [0, 0, 1], [0.9, 0.45, 0], 0.28, 0.22, [leanX, topY, 0], 0.94, 0, 1);
   } else if (biome === 3) {
-    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.64, 0], v === 1 ? 0.095 : 0.044, 0.024, 3, 0.46, 0.82);
-    pushFlatCrown(verts, inds, 0, 0, 0.62, 0.88, 0.58, 0.48, 6, rot, 0.66, 0.96);
+    // Grassland / Savanna: 4-sided trunk + 3 short forks + 6 flat-angled acacia leaflet cards (Q3)
+    const r0 = v === 1 ? 0.095 : 0.044;
+    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.52, 0], r0, r0 * 0.54, 4, 0.46, 0.82);
+    for (let i = 0; i < 3; i++) {
+      const a = rot + (i / 3) * Math.PI * 2;
+      pushTaperedLimb(verts, inds, [0, 0.44, 0], [Math.cos(a) * 0.24, 0.68, Math.sin(a) * 0.24], r0 * 0.35, 0.015, 3, 0.68, 0.84);
+    }
+    pushSimpleLeafRosette(verts, inds, [0, 0.72, 0], 0.24, 0.32, 0.20, 4, 0.88, rot, [0, 0.70, 0], 0.84, 1, 1);
+    pushSimpleLeafCard(verts, inds, [0, 0.82, 0], [1, 0, 0], [0, 0.22, 1], 0.34, 0.22, [0, 0.72, 0], 0.94, 1, 1);
+    pushSimpleLeafCard(verts, inds, [0, 0.82, 0], [0, 0, 1], [1, 0.22, 0], 0.34, 0.22, [0, 0.72, 0], 0.94, 1, 1);
   } else {
-    pushFacetedDome(verts, inds, [0, 0.36, 0], 0.40, 0.32, 5, rot, 0.60, 0.84, 0.96);
+    // Shrubland: 3 short grounded stems + 6 low bushy leaf cards hugging y = 0.05..0.64 (zero floating UFOs!)
+    for (let i = 0; i < 3; i++) {
+      const a = rot + (i / 3) * Math.PI * 2;
+      pushTaperedLimb(verts, inds, [0, 0, 0], [Math.cos(a) * 0.14, 0.24, Math.sin(a) * 0.14], 0.032, 0.016, 3, 0.40, 0.74);
+    }
+    pushSimpleLeafRosette(verts, inds, [0, 0.28, 0], 0.18, 0.28, 0.24, 4, 0.28, rot, [0, 0.30, 0], 0.72, 1, 1);
+    pushSimpleLeafCard(verts, inds, [0, 0.42, 0], [1, 0, 0], [0, 0.55, 0.84], 0.28, 0.22, [0, 0.32, 0], 0.90, 1, 1);
+    pushSimpleLeafCard(verts, inds, [0, 0.42, 0], [0, 0, 1], [0.84, 0.55, 0], 0.28, 0.22, [0, 0.32, 0], 0.90, 1, 1);
   }
 }
 
@@ -438,18 +546,21 @@ function buildArchetypeLod2(verts: number[], inds: number[], archId: number): vo
   const v = archId % 3;
   const rot = v * 0.5;
   if (biome === 0) {
-    pushConeTier(verts, inds, 0.14, 1.00, v === 1 ? 0.34 : 0.29, 3, rot, 0.60, 0.96, true);
+    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.24, 0], 0.044, 0.028, 3, 0.44, 0.72);
+    pushConeTier(verts, inds, 0.12, 1.00, v === 1 ? 0.34 : 0.29, 4, rot, 0.60, 0.96, true);
   } else if (biome === 1) {
-    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.45, 0], 0.05, 0.03, 3, 0.48, 0.78);
-    pushFacetedDome(verts, inds, [0, 0.68, 0], 0.42, 0.30, 4, rot, 0.62, 0.84, 0.96);
+    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.48, 0], 0.056, 0.030, 3, 0.46, 0.80);
+    pushFacetedDome(verts, inds, [0, 0.69, 0], v === 0 ? 0.44 : 0.40, 0.30, 5, rot, 0.62, 0.86, 0.96);
   } else if (biome === 2) {
-    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.68, 0], 0.05, 0.03, 3, 0.48, 0.78);
-    pushFlatCrown(verts, inds, 0, 0, 0.64, 0.98, 0.52, 0.38, 4, rot, 0.64, 0.96);
+    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.68, 0], 0.052, 0.028, 3, 0.44, 0.78);
+    pushFlatCrown(verts, inds, 0, 0, 0.62, 0.98, 0.54, 0.40, 5, rot, 0.64, 0.96);
   } else if (biome === 3) {
-    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.62, 0], 0.05, 0.03, 3, 0.48, 0.78);
-    pushFlatCrown(verts, inds, 0, 0, 0.62, 0.86, 0.56, 0.46, 4, rot, 0.66, 0.96);
+    pushTaperedLimb(verts, inds, [0, 0, 0], [0, 0.64, 0], 0.050, 0.028, 3, 0.46, 0.80);
+    pushFlatCrown(verts, inds, 0, 0, 0.62, 0.86, 0.56, 0.46, 5, rot, 0.66, 0.96);
   } else {
-    pushConeTier(verts, inds, 0.0, 0.68, 0.42, 3, rot, 0.62, 0.94, true);
+    // Two overlapping low shrub domes anchored solidly down to y = 0.0 (never floating)
+    pushFacetedDome(verts, inds, [0.10, 0.22, 0.04], 0.34, 0.28, 5, rot, 0.58, 0.84, 0.96);
+    pushFacetedDome(verts, inds, [-0.10, 0.20, -0.06], 0.30, 0.26, 5, rot + 0.6, 0.56, 0.82, 0.94);
   }
 }
 

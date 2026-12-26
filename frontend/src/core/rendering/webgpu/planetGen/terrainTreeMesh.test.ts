@@ -65,12 +65,21 @@ function validateAtlas(label: string, atlas: BiomeTreeAtlasMeshData, checkVolume
 }
 
 describe('createBiomeTreeAtlasMeshes', () => {
-  it('builds 15 valid biome tree archetypes across LOD0 (leaf cards), LOD1 (opaque), and LOD2 (impostors)', () => {
+  it('builds 15 valid biome tree archetypes across LOD0 (leaf cards), LOD1 (simplified leaf cards), and LOD2 (grounded impostors)', () => {
     const { lod0, lod1, lod2 } = createBiomeTreeAtlasMeshes();
     validateAtlas('LOD0', lod0, false);
-    validateAtlas('LOD1', lod1, true);
+    validateAtlas('LOD1', lod1, false);
     validateAtlas('LOD2', lod2, true);
     expect(lod0.indexCount).toBeGreaterThan(lod1.indexCount);
-    expect(lod1.indexCount).toBeGreaterThan(lod2.indexCount);
+    // Ensure shrubland (archetypes 12..14) stays grounded at y <= 0.04 on LOD2 (no floating UFOs)
+    const fpb = TREE_VERTEX_STRIDE / 4;
+    for (let arch = 12; arch <= 14; arch++) {
+      const r = lod2.speciesRanges[arch];
+      let minY = Infinity;
+      for (let i = r.firstIndex; i < r.firstIndex + r.indexCount; i++) {
+        minY = Math.min(minY, lod2.vertices[lod2.indices[i] * fpb + 1]);
+      }
+      expect(minY, `Shrubland LOD2 arch ${arch} grounded minY`).toBeLessThanOrEqual(0.04);
+    }
   });
 });

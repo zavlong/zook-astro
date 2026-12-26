@@ -6,9 +6,9 @@
 //   - Low-frequency 3D planet-anchored fBm clumping mask for organic groves & clearings
 //   - 5 biomes × 3 procedural archetypes = 15 indirect draw slots per LOD (zero CPU readback)
 //   - 3-tier distance LODs:
-//       LOD0 (0–30 m):    alpha-masked octagonal leaf-cluster cards (`discard`, NO blending)
-//       LOD1 (30–120 m):  opaque solid low-poly canopy puffs (NO `discard`, Early-Z intact)
-//       LOD2 (120 m+):    opaque ultra-light impostors fading smoothly to zero
+//       LOD0 (0–45 m):    alpha-masked 8-vertex leaf-cluster cards (`discard`, NO blending)
+//       LOD1 (45–160 m):  simplified 4-vertex alpha-masked leaf cards (intermediate leafy stage)
+//       LOD2 (160 m+):    opaque grounded impostors (NO `discard`, Early-Z intact)
 //   - Cylindrical procedural bark noise, ground-contact AO, per-instance hue/scale/wind sway,
 //     fake crown AO, and distance bump/detail fade `1.0 - smoothstep(20.0, 150.0, distToCam)`.
 
@@ -272,8 +272,10 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
   atomicAdd(&treeIndirectArgs[(TREE_ARCHETYPE_COUNT + archId) * 5u + 1u], 1u);
   atomicAdd(&treeIndirectArgs[(TREE_ARCHETYPE_COUNT * 2u + archId) * 5u + 1u], 1u);
 
+  // Slope-aware root sink keeps wide shrubs & trees grounded even on steep hillsides
+  let sinkM = 0.45 + slope * treeH * widthScale * 0.34;
   var inst: TreeInstance;
-  inst.posAndHeight = vec4<f32>(treeEastM, heightM - 0.35, treeNorthM, treeH);
+  inst.posAndHeight = vec4<f32>(treeEastM, heightM - sinkM, treeNorthM, treeH);
   inst.scaleYawTintAlive = vec4<f32>(widthScale, hJit.z * 6.2831853, hash3f(ce, cn, faceId, seed + 13001u), f32(archId) + 1.0);
   treePlaceOut[archId * TREE_MAX_PER_ARCH + slot] = inst;
 }
@@ -318,11 +320,11 @@ fn evalTreeVertex(in: TreeVSIn, instanceIdx: u32, lodTier: u32) -> TreeVSOut {
   let baseRel = vec3<f32>(inst.posAndHeight.x, inst.posAndHeight.y, -inst.posAndHeight.z) + u.tileRelCam.xyz;
   let camDist = length(baseRel);
 
-  // 3-tier strict non-overlapping distance bands: LOD0 (0-30m), LOD1 (30-120m), LOD2 (120m+)
+  // 3-tier strict non-overlapping distance bands: LOD0 (0-45m), LOD1 (45-160m), LOD2 (160m+)
   let inBand =
-    (lodTier == 0u && camDist < 30.0) ||
-    (lodTier == 1u && camDist >= 30.0 && camDist < 120.0) ||
-    (lodTier == 2u && camDist >= 120.0);
+    (lodTier == 0u && camDist < 45.0) ||
+    (lodTier == 1u && camDist >= 45.0 && camDist < 160.0) ||
+    (lodTier == 2u && camDist >= 160.0);
   if (!inBand) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     out.relPos = baseRel;
@@ -469,7 +471,17 @@ fn fs_tree_lod0(in: TreeVSOut) -> @location(0) vec4<f32> {
   return shadeTreeSurface(in, atlasSample, true);
 }
 
-// LOD1 & LOD2 fragment shader: pure opaque, zero `discard` -> hardware Early-Z intact!
+// LOD1 intermediate simplified leaf-cluster shader: fuller mask threshold keeps mid-distance crowns lush.
+@fragment
+fn fs_tree_lod1(in: TreeVSOut) -> @location(0) vec4<f32> {
+  let atlasSample = textureSample(leafAtlasTex, leafAtlasSampler, in.uv);
+  if (in.partAO.x > 0.5 && atlasSample.a < 0.36) {
+    discard;
+  }
+  return shadeTreeSurface(in, atlasSample, true);
+}
+
+// LOD2 fragment shader: pure opaque grounded impostors, zero `discard` -> hardware Early-Z intact!
 @fragment
 fn fs_tree_opaque(in: TreeVSOut) -> @location(0) vec4<f32> {
   return shadeTreeSurface(in, vec4<f32>(1.0), false);

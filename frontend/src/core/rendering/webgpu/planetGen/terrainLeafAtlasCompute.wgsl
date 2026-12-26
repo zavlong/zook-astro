@@ -149,7 +149,7 @@ fn sampleQ1Broadleaf(uv: vec2<f32>) -> vec4<f32> {
   let p = uv * 2.0 - 1.0;
 
   let dStem = min(
-    sdSegment(p, vec2<f32>(0.0, -0.78), vec2<f32>(0.0, 0.22)),
+    sdSegment(p, vec2<f32>(0.0, -0.45), vec2<f32>(0.0, 0.18)),
     min(
       sdSegment(p, vec2<f32>(0.0, -0.22), vec2<f32>(-0.42, 0.16)),
       sdSegment(p, vec2<f32>(0.0, -0.14), vec2<f32>(0.42, 0.18))

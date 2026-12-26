@@ -191,15 +191,16 @@ export async function createSharedPropResources(
       primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: revZDepth,
     }),
-    // LOD1 & LOD2 pure opaque solid canopies (zero `discard` -> Early-Z enabled!)
+    // LOD1 intermediate simplified leaf cards: double-sided alpha-masked, NEVER alpha-blended
     device.createRenderPipelineAsync({
       label: 'terrainTreeLod1Pipeline',
       layout: 'auto',
       vertex: { module: treeMod, entryPoint: 'vs_tree_lod1', buffers: [treeVertexLayout] },
-      fragment: { module: treeMod, entryPoint: 'fs_tree_opaque', targets: [{ format: ctx.format }] },
-      primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
+      fragment: { module: treeMod, entryPoint: 'fs_tree_lod1', targets: [{ format: ctx.format }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: revZDepth,
     }),
+    // LOD2 pure opaque grounded impostors (zero `discard` -> Early-Z enabled!)
     device.createRenderPipelineAsync({
       label: 'terrainTreeLod2Pipeline',
       layout: 'auto',
@@ -412,6 +413,8 @@ export function createCanvasPropState(
         entries: [
           { binding: 0, resource: { buffer: terrainBuf } },
           { binding: 1, resource: sliceRes },
+          { binding: 2, resource: leafView },
+          { binding: 3, resource: res.leafAtlasSampler },
         ],
       })
     );
