@@ -20,7 +20,7 @@ import {
   type TerrainViewportCanvasHandle,
 } from '../../../core/rendering/webgpu/planetGen';
 import type { PlanetarySurfaceModel, SurfacePointTelemetry } from './data/surfaceModelData';
-import type { ColonyDesignation } from '../../../core/data/empireData';
+import type { AlienPhenotypeId, ColonyDesignation } from '../../../core/data/empireData';
 import { Button } from '../../ui';
 
 export interface SurfaceCloseupViewProps {
@@ -40,6 +40,8 @@ export interface SurfaceCloseupViewProps {
   displayLayer?: number;
   planetaryNebula?: PlanetaryNebulaData | null;
   colonyDesignation?: ColonyDesignation;
+  colonyPopulation?: number;
+  colonyPhenotypeId?: AlienPhenotypeId;
   empireColor?: string;
   citySites?: readonly ColonyCitySite[];
   isFullBleed?: boolean;
@@ -73,6 +75,8 @@ export const SurfaceCloseupView: React.FC<SurfaceCloseupViewProps> = ({
   displayLayer = 0,
   planetaryNebula = null,
   colonyDesignation,
+  colonyPopulation,
+  colonyPhenotypeId,
   empireColor,
   citySites,
   isFullBleed = false,
@@ -108,6 +112,8 @@ export const SurfaceCloseupView: React.FC<SurfaceCloseupViewProps> = ({
         planetaryNebula={planetaryNebula}
         displayLayer={displayLayer}
         colonyDesignation={colonyDesignation}
+        colonyPopulation={colonyPopulation}
+        colonyPhenotypeId={colonyPhenotypeId}
         empireColor={empireColor}
         citySites={citySites}
         onCoordsChange={onCoordsChange}

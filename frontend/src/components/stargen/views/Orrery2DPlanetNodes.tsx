@@ -217,6 +217,7 @@ export function buildPlanetDepthNode(params: {
                       colonyDesignation: moonClaimInfo?.designation,
                       empireColor: moonClaimInfo?.empire.color,
                       colonyPopulation: mRep?.population.total,
+                      colonyPhenotypeId: moonClaimInfo?.empire.phenotype?.id,
                       planetaryNebula: systemResult.planetaryNebula ?? null,
                     });
                   } else {
@@ -352,6 +353,7 @@ export function buildPlanetDepthNode(params: {
                   colonyDesignation: claimInfo?.designation,
                   empireColor: claimInfo?.empire.color,
                   colonyPopulation: pRep?.population.total,
+                  colonyPhenotypeId: claimInfo?.empire.phenotype?.id,
                   planetaryNebula: systemResult.planetaryNebula ?? null,
                 });
               } else {

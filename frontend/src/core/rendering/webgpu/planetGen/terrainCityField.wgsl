@@ -6,15 +6,17 @@
 //
 // All identifiers are `city`-prefixed so there are zero collisions with `samplePlanet.wgsl`.
 //
-// Biome IDs:
-//   0u = CITY_BIOME_NONE     (natural terrain / water / ice)
-//   1u = CITY_BIOME_DOWNTOWN (tiny dense urban core + bright concentrated night-lights)
-//   2u = CITY_BIOME_SUBURBS  (sprawling organic tendrils + dimmed speckled night-lights)
+// Biome IDs (strict precedence: Downtown > Suburbs > Rural Agriculture > Natural):
+//   0u = CITY_BIOME_NONE        (natural terrain / water / ice)
+//   1u = CITY_BIOME_DOWNTOWN    (tiny dense urban core + bright concentrated night-lights)
+//   2u = CITY_BIOME_SUBURBS     (sprawling organic tendrils + dimmed speckled night-lights)
+//   3u = CITY_BIOME_AGRICULTURE (widespread Voronoi farmland + sparse rural pinpricks)
 
 const MAX_COLONY_CITIES: u32 = 64u;
 const CITY_BIOME_NONE: u32 = 0u;
 const CITY_BIOME_DOWNTOWN: u32 = 1u;
 const CITY_BIOME_SUBURBS: u32 = 2u;
+const CITY_BIOME_AGRICULTURE: u32 = 3u;
 
 // 32 bytes (2 × vec4<f32>) per discrete city seed in a read-only storage buffer.
 struct CityPoint {
@@ -138,4 +140,93 @@ fn citySuburbSpeckle(dNorm: vec3<f32>, seed: u32) -> f32 {
   let nA = cityNoise3D(dNorm * 210.0, seed ^ 0x6a09e667u);
   let nB = cityNoise3D(dNorm * 460.0, seed ^ 0xbb67ae85u);
   return smoothstep(0.42, 0.82, nA * 0.55 + nB * 0.45);
+}
+
+// Continuous agricultural suitability on flat non-ice land (zero global grids).
+fn evalAgriSuitability(
+  dNorm: vec3<f32>,
+  tempK: f32,
+  freezingK: f32,
+  moist: f32,
+  popFactor: f32,
+  seed: u32
+) -> f32 {
+  if (popFactor <= 0.001) {
+    return 0.0;
+  }
+  let dT = select(tempK - 273.15, tempK - freezingK, freezingK > 1.0);
+  let tempBand = citySmooth01(3.0, 13.0, dT) * (1.0 - citySmooth01(36.0, 54.0, dT));
+  let moistBand = citySmooth01(0.15, 0.30, moist) * (1.0 - citySmooth01(0.76, 0.94, moist));
+  let fbmPatch = cityFbm3D(dNorm * 7.5 + vec3<f32>(3.7, 1.9, 5.3), seed ^ 0x3c6ef372u, 3);
+  let patchMask = citySmooth01(0.30, 0.66, fbmPatch);
+  return clamp(tempBand * moistBand * (0.28 + 0.72 * patchMask) * popFactor, 0.0, 1.0);
+}
+
+// 3D Worley/Voronoi cellular noise directly on unit sphere direction.
+// Returns `vec3<f32>(cellId, edgeDist, cellId2)` — zero UV seams or orthogonal grids.
+fn evalAgriVoronoi3D(dNorm: vec3<f32>, freq: f32, seed: u32) -> vec3<f32> {
+  let p = dNorm * freq;
+  let ip = floor(p);
+  let fp = p - ip;
+  let bx = i32(ip.x);
+  let by = i32(ip.y);
+  let bz = i32(ip.z);
+
+  var d1: f32 = 1e9;
+  var d2: f32 = 1e9;
+  var id1: f32 = 0.0;
+  var id2: f32 = 0.0;
+
+  for (var dz: i32 = -1; dz <= 1; dz = dz + 1) {
+    for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
+      for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
+        let cx = bx + dx;
+        let cy = by + dy;
+        let cz = bz + dz;
+        let jx = 0.12 + 0.76 * cityHash3f(cx, cy, cz, seed ^ 0x13198a2eu);
+        let jy = 0.12 + 0.76 * cityHash3f(cx, cy, cz, seed ^ 0x03707344u);
+        let jz = 0.12 + 0.76 * cityHash3f(cx, cy, cz, seed ^ 0xa4093822u);
+        let diff = vec3<f32>(f32(dx) + jx, f32(dy) + jy, f32(dz) + jz) - fp;
+        let dist = length(diff);
+        let cid = cityHash3f(cx, cy, cz, seed ^ 0x299f31d0u);
+        if (dist < d1) {
+          d2 = d1;
+          id2 = id1;
+          d1 = dist;
+          id1 = cid;
+        } else if (dist < d2) {
+          d2 = dist;
+          id2 = cid;
+        }
+      }
+    }
+  }
+  return vec3<f32>(id1, clamp(d2 - d1, 0.0, 1.0), id2);
+}
+
+// Warmer olive/gold farmland palette with soft irregular polygon shifts & altitude fade.
+fn evalAgriAlbedo(cellId: f32, edgeDist: f32, cellId2: f32, detailFade: f32) -> vec3<f32> {
+  let cOlive = vec3<f32>(0.54, 0.53, 0.24);
+  let cGold = vec3<f32>(0.68, 0.59, 0.27);
+  let cPasture = vec3<f32>(0.44, 0.50, 0.24);
+  let cFallow = vec3<f32>(0.55, 0.47, 0.30);
+  let meanCol = vec3<f32>(0.55, 0.52, 0.26);
+
+  var fieldCol = mix(cOlive, cGold, smoothstep(0.15, 0.85, cellId));
+  fieldCol = mix(fieldCol, cPasture, smoothstep(0.62, 0.92, cellId2) * 0.55);
+  fieldCol = mix(fieldCol, cFallow, (1.0 - smoothstep(0.05, 0.26, cellId)) * 0.55);
+  fieldCol = mix(meanCol, fieldCol, detailFade);
+
+  // Soft organic hedgerow tint along Voronoi polygon boundaries (never crisp wireframe lines)
+  let softBorder = 1.0 - smoothstep(0.0, 0.14, edgeDist);
+  let hedgeCol = vec3<f32>(0.29, 0.35, 0.19);
+  return mix(fieldCol, hedgeCol, softBorder * 0.22 * detailFade);
+}
+
+// Very sparse isolated rural farmstead night-light pinpricks.
+fn agriRuralPinpricks(dNorm: vec3<f32>, seed: u32) -> f32 {
+  let n1 = cityNoise3D(dNorm * 145.0, seed ^ 0x510e527fu);
+  let n2 = cityNoise3D(dNorm * 320.0, seed ^ 0x9b05688cu);
+  let p = smoothstep(0.74, 0.94, n1 * 0.55 + n2 * 0.45);
+  return p * p * sqrt(max(p, 0.0));
 }

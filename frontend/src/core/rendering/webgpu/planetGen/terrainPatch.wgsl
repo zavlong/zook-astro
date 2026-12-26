@@ -348,13 +348,16 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let coveredW = clamp(wSnow + wIce + wGrass + wForest + wSand + wTundra, 0.0, 1.0);
   let wRock = max(max(cliffMask * (1.0 - wIce), scorchedMask * 0.45 * (1.0 - wIce)), max(0.0, 1.0 - coveredW));
 
-  // Discrete CityPoint Biomes: Downtown (1u) & Suburbs (2u) — NO roads or buildings (Step 1)
+  // Discrete CityPoint Biomes: Downtown (1u), Suburbs (2u), & Rural Agriculture (3u)
+  // Strict precedence: Downtown > Suburbs > Rural Agriculture > Natural (NO roads/buildings/global grids)
   var cityNightGlow = vec3<f32>(0.0);
   var cityGroundMask: f32 = 0.0;
   var cityUrbCol = vec3<f32>(0.32, 0.34, 0.39);
   var cityBiomeId: u32 = CITY_BIOME_NONE;
   var bestCore: f32 = 0.0;
   var bestSuburb: f32 = 0.0;
+  var agriMask: f32 = 0.0;
+  let popFactor = u.tileRelCam.w;
   let cityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
   let isCloudCityMode = u.colonyColor.w >= 1.5 && isNoSurface > 0.5;
   let isLandCityMode = u.colonyColor.w < 0.5 && isNoSurface < 0.5;
@@ -365,12 +368,13 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     (submergedMask < 0.02) &&
     (altNorm <= 0.48) &&
     (in.surfaceSlope < 0.14);
+  let dCity = normalize(in.dir3D);
+  let nightW = 1.0 - smoothstep(-0.12, 0.22, normalize(u.sunDir.xyz).y);
   if (
     cityCount > 0u &&
     u.colonyMeta.x > 0.01 &&
     (isCloudCityMode || (isLandCityMode && isFlatLandGuard && !isIceGuard))
   ) {
-    let dCity = normalize(in.dir3D);
     for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
       let csmp = evalCityPoint(dCity, cityPoints[ci], ci, seed);
       if (csmp.y > bestCore) { bestCore = csmp.y; }
@@ -385,7 +389,6 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       let subT = smoothstep(0.14, 0.82, bestSuburb);
       let coreT = smoothstep(0.32, 0.78, bestCore);
       let lotNoise = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 3u), seed + 29173u);
-      let nightW = 1.0 - smoothstep(-0.12, 0.22, normalize(u.sunDir.xyz).y);
       if (cityBiomeId == CITY_BIOME_DOWNTOWN) {
         let dtBase = select(vec3<f32>(0.24, 0.26, 0.31), vec3<f32>(0.54, 0.50, 0.40), isCloudCityMode);
         cityUrbCol = mix(dtBase * (0.86 + 0.28 * lotNoise), u.colonyColor.rgb, 0.12);
@@ -399,6 +402,37 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         cityNightGlow = u.colonyColor.rgb * u.colonyMeta.x * 0.32 * subT * speckle * nightW;
       }
       landCol = mix(landCol, cityUrbCol, cityGroundMask);
+    }
+  }
+  // Widespread Rural Agriculture (3u): pure 3D Voronoi polygons, zero global grids
+  if (
+    cityBiomeId == CITY_BIOME_NONE &&
+    isLandCityMode &&
+    isFlatLandGuard &&
+    !isIceGuard &&
+    u.colonyMeta.x > 0.01 &&
+    popFactor > 0.01
+  ) {
+    let agriScore = evalAgriSuitability(dCity, tempK, freezingK, moist, popFactor, seed);
+    if (agriScore > 0.32) {
+      agriMask = smoothstep(0.32, 0.64, agriScore);
+      if (agriScore > 0.36) {
+        cityBiomeId = CITY_BIOME_AGRICULTURE;
+      }
+      let camAltPos = max(0.0, u.cameraMeta.x);
+      let fineFade = (1.0 - smoothstep(1800.0, 12000.0, dist)) * (1.0 - smoothstep(2200.0, 11000.0, camAltPos));
+      let macroFade = (1.0 - smoothstep(8000.0, 48000.0, dist)) * (1.0 - smoothstep(9000.0, 38000.0, camAltPos));
+      let vFreq = clamp(u.anchorDir.w / 260.0, 600.0, 4800.0);
+      let vFine = evalAgriVoronoi3D(dCity, vFreq, seed);
+      let vMacro = evalAgriVoronoi3D(dCity, vFreq * 0.22, seed ^ 0x243f6a88u);
+      let cFine = evalAgriAlbedo(vFine.x, vFine.y, vFine.z, fineFade);
+      let cMacro = evalAgriAlbedo(vMacro.x, vMacro.y, vMacro.z, macroFade);
+      cityUrbCol = mix(cMacro, cFine, 0.55 + 0.30 * fineFade);
+      cityGroundMask = agriMask * 0.86;
+      landCol = mix(landCol, cityUrbCol, cityGroundMask);
+      let rural = agriRuralPinpricks(dCity, seed);
+      let agriGlowCol = mix(vec3<f32>(1.0, 0.84, 0.52), u.colonyColor.rgb, 0.35);
+      cityNightGlow = agriGlowCol * rural * 0.20 * agriMask * u.colonyMeta.x * nightW;
     }
   }
 
@@ -563,13 +597,17 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 
   // Diagnostic surface layer views matching planetAtlasSurface.wgsl (1=Biomes, 2=Topo, 3=Temp, 4=Moisture)
   if (displayLayer == 1u && cityBiomeId != CITY_BIOME_NONE) {
-    let dtSw = select(vec3<f32>(0.88, 0.62, 0.24), vec3<f32>(0.85, 0.71, 0.41), isCloudCityMode);
-    let subSw = select(vec3<f32>(0.49, 0.55, 0.64), vec3<f32>(0.62, 0.56, 0.42), isCloudCityMode);
-    let subT = smoothstep(0.14, 0.82, bestSuburb);
-    let coreT = smoothstep(0.32, 0.78, bestCore);
-    biomeCol = mix(biomeCol, subSw, subT * 0.85);
-    if (cityBiomeId == CITY_BIOME_DOWNTOWN) {
-      biomeCol = mix(biomeCol, mix(dtSw, u.colonyColor.rgb, 0.28), max(coreT, 0.88));
+    if (cityBiomeId == CITY_BIOME_AGRICULTURE) {
+      biomeCol = mix(biomeCol, vec3<f32>(0.72, 0.66, 0.29), agriMask * 0.88);
+    } else {
+      let dtSw = select(vec3<f32>(0.88, 0.62, 0.24), vec3<f32>(0.85, 0.71, 0.41), isCloudCityMode);
+      let subSw = select(vec3<f32>(0.49, 0.55, 0.64), vec3<f32>(0.62, 0.56, 0.42), isCloudCityMode);
+      let subT = smoothstep(0.14, 0.82, bestSuburb);
+      let coreT = smoothstep(0.32, 0.78, bestCore);
+      biomeCol = mix(biomeCol, subSw, subT * 0.85);
+      if (cityBiomeId == CITY_BIOME_DOWNTOWN) {
+        biomeCol = mix(biomeCol, mix(dtSw, u.colonyColor.rgb, 0.28), max(coreT, 0.88));
+      }
     }
   } else if (displayLayer == 2u) {
     let oceanMid = mix(vec3<f32>(0.14, 0.56, 0.80), vec3<f32>(0.05, 0.24, 0.52), smootherstep(0.0, 0.52, depthNorm));

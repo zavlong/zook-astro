@@ -114,6 +114,41 @@ function tslFbm3D(p: ReturnType<typeof vec3>) {
   return o0.add(o1).add(o2).div(0.875);
 }
 
+// Pure 3D Worley/Voronoi on unit sphere (27-neighbor constant-bound flat Loop, zero global grids)
+function tslAgriVoronoi3D(p: ReturnType<typeof vec3>) {
+  const ip = floor(p);
+  const fp = fract(p);
+  const d1 = float(1e9).toVar();
+  const d2 = float(1e9).toVar();
+  const id1 = float(0.0).toVar();
+  const id2 = float(0.0).toVar();
+
+  Loop({ start: uint(0), end: uint(27), type: 'uint', condition: '<' }, ({ i }) => {
+    const fi = float(i);
+    const dx = mod(fi, float(3.0)).sub(1.0);
+    const dy = mod(floor(fi.div(3.0)), float(3.0)).sub(1.0);
+    const dz = floor(fi.div(9.0)).sub(1.0);
+    const off = vec3(dx, dy, dz);
+    const cell = ip.add(off);
+    const jx = float(0.12).add(tslHash31(cell.add(vec3(1.1, 2.3, 3.7))).mul(0.76));
+    const jy = float(0.12).add(tslHash31(cell.add(vec3(5.9, 1.7, 4.3))).mul(0.76));
+    const jz = float(0.12).add(tslHash31(cell.add(vec3(2.9, 7.1, 6.1))).mul(0.76));
+    const diff = off.add(vec3(jx, jy, jz)).sub(fp);
+    const dist = length(diff);
+    const cid = tslHash31(cell.add(vec3(13.7, 9.2, 4.1)));
+    If(dist.lessThan(d1), () => {
+      d2.assign(d1);
+      id2.assign(id1);
+      d1.assign(dist);
+      id1.assign(cid);
+    }).ElseIf(dist.lessThan(d2), () => {
+      d2.assign(dist);
+      id2.assign(cid);
+    });
+  });
+  return vec3(id1, clamp(d2.sub(d1), 0.0, 1.0), id2);
+}
+
 export interface ValueRef<T> {
   value: T;
 }
@@ -169,7 +204,7 @@ export interface TSLAtlasPlanetHandle {
     params: PlanetParams,
     palette: PlanetVisualPalette
   ) => void;
-  applyCitySites: (sites: readonly CityPoint[], floatingMode?: number) => void;
+  applyCitySites: (sites: readonly CityPoint[], floatingMode?: number, popFactor?: number) => void;
   dispose: () => void;
 }
 
@@ -223,6 +258,7 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
     const uCityOffset = materialReference('userData.cityOffset', 'uint');
     const uCityFloatingMode = materialReference('userData.cityFloatingMode', 'float');
     const uPlanetSeedF = materialReference('userData.planetSeedF', 'float');
+    const uPopFactor = materialReference('userData.popFactor', 'float');
     const uBumpScale = materialReference('userData.bumpScale', 'float');
     const uIsWorldLight = materialReference('userData.isWorldLight', 'float');
 
@@ -433,6 +469,7 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
         .and(uIsNoSurface.greaterThan(0.5));
       const bestCore = float(0.0).toVar();
       const bestSuburb = float(0.0).toVar();
+      const agriMask = float(0.0).toVar();
       If(
         uCityCount
           .greaterThan(uint(0))
@@ -503,6 +540,49 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
         }
       );
 
+      // Widespread Rural Agriculture (3): strictly below Downtown & Suburbs, pure 3D Voronoi
+      If(
+        bestCore
+          .lessThanEqual(0.35)
+          .and(bestSuburb.lessThanEqual(0.14))
+          .and(isLandCityOk)
+          .and(uColonyIntensity.greaterThan(0.01))
+          .and(uPopFactor.greaterThan(0.01)),
+        () => {
+          const tempBand = smoothstep(3.0, 13.0, dT).mul(float(1.0).sub(smoothstep(36.0, 54.0, dT)));
+          const moistBand = smoothstep(0.15, 0.30, moist).mul(float(1.0).sub(smoothstep(0.76, 0.94, moist)));
+          const patchN = tslFbm3D(p.mul(7.5).add(vec3(3.7, 1.9, uPlanetSeedF.mul(0.031).add(5.3))));
+          const patchMask = smoothstep(0.30, 0.66, patchN);
+          const agriScore = clamp(
+            tempBand.mul(moistBand).mul(float(0.28).add(patchMask.mul(0.72))).mul(uPopFactor),
+            0.0,
+            1.0
+          );
+          If(agriScore.greaterThan(0.32), () => {
+            agriMask.assign(smoothstep(0.32, 0.64, agriScore));
+            If(uDisplayLayer.equal(uint(1)), () => {
+              biomeCol.assign(mix(biomeCol, vec3(0.72, 0.66, 0.29), agriMask.mul(0.88)));
+            }).ElseIf(isSat, () => {
+              const pxFootprint = max(length(dPx), length(dPy));
+              const vorFade = float(1.0).sub(smoothstep(0.005, 0.025, pxFootprint));
+              const vor = tslAgriVoronoi3D(p.mul(95.0).add(vec3(uPlanetSeedF.mul(0.017), 0.0, 0.0)));
+              const cOlive = vec3(0.54, 0.53, 0.24);
+              const cGold = vec3(0.68, 0.59, 0.27);
+              const cPasture = vec3(0.44, 0.50, 0.24);
+              const cFallow = vec3(0.55, 0.47, 0.30);
+              const meanCol = vec3(0.55, 0.52, 0.26);
+              const fieldBase = mix(cOlive, cGold, smoothstep(0.15, 0.85, vor.x)).toVar();
+              fieldBase.assign(mix(fieldBase, cPasture, smoothstep(0.62, 0.92, vor.z).mul(0.55)));
+              fieldBase.assign(mix(fieldBase, cFallow, float(1.0).sub(smoothstep(0.05, 0.26, vor.x)).mul(0.55)));
+              fieldBase.assign(mix(meanCol, fieldBase, vorFade));
+              const softBorder = float(1.0).sub(smoothstep(0.0, 0.14, vor.y));
+              fieldBase.assign(mix(fieldBase, vec3(0.29, 0.35, 0.19), softBorder.mul(0.22).mul(vorFade)));
+              biomeCol.assign(mix(biomeCol, fieldBase, agriMask.mul(0.86)));
+            });
+          });
+        }
+      );
+
       If(isSat, () => {
         // Bump normal relief on solid terrain
         If(uBumpScale.greaterThan(0.001).and(uIsNoSurface.lessThan(0.5)), () => {
@@ -563,6 +643,13 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
             const speckle = smoothstep(0.42, 0.82, spA.mul(0.55).add(spB.mul(0.45)));
             const subGlow = smoothstep(0.14, 0.82, bestSuburb).mul(speckle).mul(0.38);
             emissive.addAssign(uCityColor.mul(subGlow).mul(uColonyIntensity).mul(nightMask));
+          }).ElseIf(agriMask.greaterThan(0.05), () => {
+            const r1 = tslNoise3D(p.mul(145.0).add(vec3(uPlanetSeedF.mul(0.11), 2.7, 5.1)));
+            const r2 = tslNoise3D(p.mul(320.0).add(vec3(4.3, uPlanetSeedF.mul(0.19), 8.2)));
+            const rp = smoothstep(0.74, 0.94, r1.mul(0.55).add(r2.mul(0.45)));
+            const pin = rp.mul(rp).mul(0.22);
+            const rCol = mix(vec3(1.0, 0.84, 0.52), vec3(uCityColor), 0.35);
+            emissive.addAssign(rCol.mul(pin).mul(agriMask).mul(uColonyIntensity).mul(nightMask));
           });
         });
 
@@ -692,6 +779,7 @@ export function createTSLAtlasPlanetMaterial(
   ud.cityCount = 0;
   ud.cityOffset = cityPoolSlot * CITY_VEC4S_PER_SLOT;
   ud.cityFloatingMode = 0.0;
+  ud.popFactor = 0.0;
   ud.planetSeedF = ((params?.planetSeed ?? 0) & 0xfff) * 1.0;
   ud.bumpScale = options.bumpScale ?? 2.2;
   ud.isWorldLight = options.isWorldLight ? 1.0 : 0.0;
@@ -726,11 +814,16 @@ export function createTSLAtlasPlanetMaterial(
     ud.hasAtlas = 1.0;
   };
 
-  const applyCitySites: TSLAtlasPlanetHandle['applyCitySites'] = (sites, floatingMode = 0) => {
+  const applyCitySites: TSLAtlasPlanetHandle['applyCitySites'] = (
+    sites,
+    floatingMode = 0,
+    popFactor = 0
+  ) => {
     const floatOff = cityPoolSlot * MAX_COLONY_CITIES * CITY_POINT_FLOATS;
     const count = packCityPointsStorage(sites, cityPoolData, floatOff);
     ud.cityCount = count;
     ud.cityFloatingMode = floatingMode;
+    ud.popFactor = popFactor;
     cityPoolAttr.needsUpdate = true;
   };
 

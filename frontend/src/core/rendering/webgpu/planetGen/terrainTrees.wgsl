@@ -208,19 +208,32 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  // Clear trees in Downtown cores; thin smoothly in Suburbs tendrils
+  // Clear trees in Downtown cores; thin in Suburbs; suppress heavily in Rural Agriculture
+  // (keeping ~3% inside fields, ~38% windbreak hedgerows along Voronoi borders -> ~10-15% overall)
   var suburbTreeThin: f32 = 1.0;
   let treeCityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
-  if (treeCityCount > 0u && u.colonyMeta.x > 0.01 && slope < 0.14 && (freezingK <= 1.0 || tempK > freezingK + 8.0)) {
+  if (u.colonyMeta.x > 0.01 && slope < 0.14 && (freezingK <= 1.0 || tempK > freezingK + 8.0)) {
     let invRTree = 1.0 / max(u.anchorDir.w, 1000.0);
     let treeDir = normalize(u.anchorDir.xyz + (treeEastM * u.east.xyz + treeNorthM * u.north.xyz) * invRTree);
+    var inSuburbTree = false;
     for (var ci: u32 = 0u; ci < treeCityCount; ci = ci + 1u) {
       let csmp = evalCityPoint(treeDir, cityPoints[ci], ci, seed);
       if (csmp.y > 0.30) {
         return;
       }
       if (csmp.z > 0.16) {
+        inSuburbTree = true;
         suburbTreeThin = min(suburbTreeThin, 1.0 - csmp.z * 0.65);
+      }
+    }
+    if (!inSuburbTree && u.colonyColor.w < 0.5 && u.tileRelCam.w > 0.01 && altNorm <= 0.48) {
+      let agriSc = evalAgriSuitability(treeDir, tempK, freezingK, moist, u.tileRelCam.w, seed);
+      if (agriSc > 0.34) {
+        let vFreq = clamp(u.anchorDir.w / 260.0, 600.0, 4800.0);
+        let vor = evalAgriVoronoi3D(treeDir, vFreq, seed);
+        let hedgerow = 1.0 - smoothstep(0.0, 0.11, vor.y);
+        let agriW = smoothstep(0.34, 0.62, agriSc);
+        suburbTreeThin = min(suburbTreeThin, mix(1.0, mix(0.03, 0.38, hedgerow), agriW));
       }
     }
   }

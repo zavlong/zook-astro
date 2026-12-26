@@ -8,8 +8,10 @@ import {
   applyCityBiomeToTelemetry,
   cityRadiiForSite,
   colonyDesignationToTypeIndex,
+  computeAgriPopFactor,
   computeColonyPressurizedMode,
   computeTargetCityCount,
+  evalAgriSuitabilityCpu,
   evalSingleCitySiteCpu,
   generateRandomCityCandidateDirs,
   packCityPointsStorage,
@@ -268,5 +270,92 @@ describe('planetCityField (Step 1: CityPoint seeds, Downtown & Suburbs)', () => 
       'Capital'
     );
     expect(overCloud.biome).toBe('Cloud Downtown');
+  });
+
+  it('computes popFactor curve, agri suitability, and enforces Downtown > Suburbs > Rural Agriculture > Natural', () => {
+    expect(computeAgriPopFactor(1e9, undefined)).toBe(0);
+    expect(computeAgriPopFactor(100_000_000, 'Colony')).toBeGreaterThan(0);
+    expect(computeAgriPopFactor(8_000_000_000, 'Capital')).toBeGreaterThan(
+      computeAgriPopFactor(200_000_000, 'Colony')
+    );
+    expect(computeAgriPopFactor(100_000_000, 'Agri-World')).toBeGreaterThanOrEqual(0.82);
+    expect(computeAgriPopFactor(20_000_000_000, 'Mining Outpost')).toBeLessThanOrEqual(0.28);
+
+    // Search a fertile point where patch mask is strong
+    const fertileScore = evalAgriSuitabilityCpu([0.6, 0.2, 0.77], 294, 273.15, 0.52, 0.96, 424242);
+    expect(fertileScore).toBeGreaterThan(0.20);
+    expect(evalAgriSuitabilityCpu([0.6, 0.2, 0.77], 265, 273.15, 0.52, 0.96, 424242)).toBe(0); // freezing
+    expect(evalAgriSuitabilityCpu([0.6, 0.2, 0.77], 360, 273.15, 0.52, 0.96, 424242)).toBe(0); // scorching
+    expect(evalAgriSuitabilityCpu([0.6, 0.2, 0.77], 294, 273.15, 0.05, 0.96, 424242)).toBe(0); // hyper-arid
+
+    // Pick a unit direction with high suitability (> 0.36) for telemetry precedence checks
+    let bestDir: [number, number, number] = [1, 0, 0];
+    let bestScore = -1;
+    for (let i = 0; i < 64; i++) {
+      const a = i * 0.25;
+      const d: [number, number, number] = [Math.cos(a), 0.15 * Math.sin(a * 1.7), Math.sin(a)];
+      const len = Math.hypot(d[0], d[1], d[2]);
+      const nd: [number, number, number] = [d[0] / len, d[1] / len, d[2] / len];
+      const sc = evalAgriSuitabilityCpu(nd, 294, 273.15, 0.50, 0.96, 424242);
+      if (sc > bestScore) { bestScore = sc; bestDir = nd; }
+    }
+    expect(bestScore).toBeGreaterThan(0.36);
+
+    const baseTel = {
+      lat: 5, lon: 10, elevationKm: 0.4, elevationMeters: 400, temperatureK: 294, temperatureC: 21,
+      pressureBar: 1.0, biome: 'Temperate Broadleaf Forest', biomeColor: '#2f6e3c', isOcean: false, featureName: 'Lowland',
+    };
+    const agriTel = applyCityBiomeToTelemetry(
+      baseTel, bestDir, { elevation: 0.51, temperatureK: 294, moisture: 0.50, cloudDensity: 0.2 },
+      BASE_PARAMS, BASE_PALETTE, [], 'Agri-World', 0.02, 5_000_000_000
+    );
+    expect(agriTel.biome).toBe('Rural Agriculture');
+
+    // Downtown/Suburbs strictly beat Rural Agriculture at the same fertile point
+    const site: CityPoint = {
+      dir: bestDir, lat: 5, lon: 10, coreRadius: 0.008, suburbRadius: 0.045, radiusRad: 0.045, seed: 0.5,
+    };
+    const dtOverAgri = applyCityBiomeToTelemetry(
+      baseTel, bestDir, { elevation: 0.51, temperatureK: 294, moisture: 0.50, cloudDensity: 0.2 },
+      BASE_PARAMS, BASE_PALETTE, [site], 'Agri-World', 0.02, 5_000_000_000
+    );
+    expect(dtOverAgri.biome).toBe('Downtown');
+
+    // Ice, ocean, and steep slopes block Rural Agriculture
+    expect(
+      applyCityBiomeToTelemetry(
+        baseTel, bestDir, { elevation: 0.51, temperatureK: 270, moisture: 0.50, cloudDensity: 0.2 },
+        BASE_PARAMS, BASE_PALETTE, [], 'Agri-World', 0.02, 5_000_000_000
+      ).biome
+    ).toBe('Temperate Broadleaf Forest');
+    expect(
+      applyCityBiomeToTelemetry(
+        baseTel, bestDir, { elevation: 0.51, temperatureK: 294, moisture: 0.50, cloudDensity: 0.2 },
+        BASE_PARAMS, BASE_PALETTE, [], 'Agri-World', 0.25, 5_000_000_000
+      ).biome
+    ).toBe('Temperate Broadleaf Forest');
+    expect(
+      applyCityBiomeToTelemetry(
+        { ...baseTel, isOcean: true }, bestDir, { elevation: 0.30, temperatureK: 294, moisture: 0.50, cloudDensity: 0.2 },
+        BASE_PARAMS, BASE_PALETTE, [], 'Agri-World', 0.01, 5_000_000_000
+      ).biome
+    ).toBe('Temperate Broadleaf Forest');
+
+    // Synthetic / Cybernetic colonies have ZERO agriculture (even on Agri-Worlds), while keeping Downtown/Suburbs
+    expect(computeAgriPopFactor(5_000_000_000, 'Agri-World', 'synthetic')).toBe(0);
+    expect(computeAgriPopFactor(20_000_000_000, 'Capital', 'synthetic')).toBe(0);
+    expect(computeAgriPopFactor(5_000_000_000, 'Agri-World', 'humanoid')).toBeGreaterThanOrEqual(0.82);
+    expect(
+      applyCityBiomeToTelemetry(
+        baseTel, bestDir, { elevation: 0.51, temperatureK: 294, moisture: 0.50, cloudDensity: 0.2 },
+        BASE_PARAMS, BASE_PALETTE, [], 'Agri-World', 0.02, 5_000_000_000, 'synthetic'
+      ).biome
+    ).toBe('Temperate Broadleaf Forest');
+    expect(
+      applyCityBiomeToTelemetry(
+        baseTel, bestDir, { elevation: 0.51, temperatureK: 294, moisture: 0.50, cloudDensity: 0.2 },
+        BASE_PARAMS, BASE_PALETTE, [site], 'Agri-World', 0.02, 5_000_000_000, 'synthetic'
+      ).biome
+    ).toBe('Downtown');
   });
 });

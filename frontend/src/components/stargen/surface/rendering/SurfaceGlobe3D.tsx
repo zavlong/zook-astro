@@ -16,12 +16,13 @@ import { TrackpadOrbitControls } from '../../../../core/rendering/TrackpadOrbitC
 import type { RealisticPlanetBody, RealisticPlanetaryZone } from '../../../../core/data/starSystemData';
 import type { RealisticMoon, RealisticStarNode } from '../../../../types/astrophysics';
 import type { SurfaceDisplayLayer } from '../data/surfaceModelData';
-import type { ColonyDesignation } from '../../../../core/data/empireData';
+import type { AlienPhenotypeId, ColonyDesignation } from '../../../../core/data/empireData';
 import { getColonyCityLightConfig } from '../../rendering/cityLightsTextureGen';
 import {
   UNIT_CUBESPHERE_HIGH,
   WebGPUCanvas,
   cityPlacementModeToFloat,
+  computeAgriPopFactor,
   createInstancedStarfield,
   createTSLAtlasPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
@@ -49,6 +50,8 @@ export interface SurfaceGlobe3DProps {
   lightingPreset: SurfaceGlobeLightingPreset;
   autoSpin: boolean;
   colonyDesignation?: ColonyDesignation;
+  colonyPopulation?: number;
+  colonyPhenotypeId?: AlienPhenotypeId;
   empireColor?: string;
   citySites?: readonly ColonyCitySite[];
   active?: boolean;
@@ -169,7 +172,7 @@ interface GlobeSceneProps extends Omit<SurfaceGlobe3DProps, 'className'> {
 const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   planet, moon, zone, stars, planetParams, visualPalette,
   displayLayer, cloudCoverage, overlayFlags,
-  selectedCoords, lightingPreset, autoSpin, colonyDesignation, empireColor, citySites, active,
+  selectedCoords, lightingPreset, autoSpin, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, active,
   onSelectCoords, onDoubleClickCoords, onUserInteract,
 }) => {
   const spinGroupRef = useRef<THREE.Group | null>(null);
@@ -230,12 +233,13 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       const fMode = cityPlacementModeToFloat(
         resolveColonyCityPlacementMode(planetParams, visualPalette)
       );
-      atlasHandle.applyCitySites(citySites ?? [], fMode);
+      const popF = computeAgriPopFactor(colonyPopulation, colonyDesignation, colonyPhenotypeId);
+      atlasHandle.applyCitySites(citySites ?? [], fMode, popF);
     } else {
       atlasHandle.uniforms.colonyIntensity.value = 0.0;
-      atlasHandle.applyCitySites([], 0);
+      atlasHandle.applyCitySites([], 0, 0);
     }
-  }, [atlasHandle, colonyDesignation, empireColor, citySites, planetParams, visualPalette]);
+  }, [atlasHandle, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, planetParams, visualPalette]);
 
   useEffect(() => {
     if (isTidallyLocked && spinGroupRef.current) {

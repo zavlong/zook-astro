@@ -117,6 +117,7 @@ export const HierarchyFooterActions: React.FC<{
                 colonyDesignation: activeClaim?.designation,
                 empireColor: activeClaim?.empire.color,
                 colonyPopulation: activeReport?.population.total,
+                colonyPhenotypeId: activeClaim?.empire.phenotype?.id,
                 planetaryNebula: systemResult.planetaryNebula ?? null,
               });
             } else {

@@ -70,6 +70,7 @@ struct LayerEvalOut {
   cityBiomeId: u32,
   cityCoreMask: f32,
   citySuburbMask: f32,
+  agriMask: f32,
 };
 
 struct VSOut {
@@ -161,7 +162,8 @@ fn evaluateLayerColor(
   raw: vec4<f32>,
   dir: vec3<f32>,
   fissureCurv: f32,
-  atlasSlope: f32
+  atlasSlope: f32,
+  lod: f32
 ) -> LayerEvalOut {
   let elev = clamp(raw.r, 0.0, 1.0);
   let tempK = raw.g;
@@ -295,15 +297,17 @@ fn evaluateLayerColor(
   var cityBiomeId: u32 = CITY_BIOME_NONE;
   var bestCore: f32 = 0.0;
   var bestSuburb: f32 = 0.0;
+  var agriMask: f32 = 0.0;
+  let popFactor = f32(u.layers1.z) * 0.0001;
+  let seedLow = u32(max(0.0, u.colonyParams.y) + 0.5);
+  let seedHigh = u32(max(0.0, u.colonyParams.z) + 0.5);
+  let citySeed = seedLow | (seedHigh << 16u);
+  let dCity = normalize(dir);
   if (
     cityCount > 0u &&
     u.colonyColorIntensity.w > 0.01 &&
     (isLandCityOk || isOceanCityOk || isCloudCityOk)
   ) {
-    let seedLow = u32(max(0.0, u.colonyParams.y) + 0.5);
-    let seedHigh = u32(max(0.0, u.colonyParams.z) + 0.5);
-    let citySeed = seedLow | (seedHigh << 16u);
-    let dCity = normalize(dir);
     for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
       let csmp = evalCityPoint(dCity, cityPoints[ci], ci, citySeed);
       if (csmp.y > bestCore) { bestCore = csmp.y; }
@@ -339,6 +343,30 @@ fn evaluateLayerColor(
         if (cityBiomeId == CITY_BIOME_DOWNTOWN) {
           biomeCol = mix(biomeCol, dtAlb, max(coreT, 0.82) * 0.92);
         }
+      }
+    }
+  }
+
+  // Widespread Rural Agriculture (3u): strictly below Downtown (1u) & Suburbs (2u), zero global grids
+  if (
+    cityBiomeId == CITY_BIOME_NONE &&
+    isLandCityOk &&
+    u.colonyColorIntensity.w > 0.01 &&
+    popFactor > 0.01
+  ) {
+    let agriScore = evalAgriSuitability(dCity, tempK, u.freezingK, moist, popFactor, citySeed);
+    if (agriScore > 0.32) {
+      agriMask = smoothstep(0.32, 0.64, agriScore);
+      if (agriScore > 0.36) {
+        cityBiomeId = CITY_BIOME_AGRICULTURE;
+      }
+      if (u.displayLayer == 1u) {
+        biomeCol = mix(biomeCol, vec3<f32>(0.72, 0.66, 0.29), agriMask * 0.88);
+      } else if (u.displayLayer == 0u) {
+        let vorFade = 1.0 - smoothstep(1.0, 3.8, lod);
+        let vor = evalAgriVoronoi3D(dCity, 95.0, citySeed);
+        let agriCol = evalAgriAlbedo(vor.x, vor.y, vor.z, vorFade);
+        biomeCol = mix(biomeCol, agriCol, agriMask * 0.86);
       }
     }
   }
@@ -381,7 +409,7 @@ fn evaluateLayerColor(
     let mMid = mix(mLow, vec3<f32>(0.18, 0.66, 0.54), smoothstep(0.35, 0.70, moist));
     outCol = mix(mMid, vec3<f32>(0.08, 0.36, 0.78), smoothstep(0.70, 1.0, moist));
   }
-  return LayerEvalOut(outCol, cityBiomeId, bestCore, bestSuburb);
+  return LayerEvalOut(outCol, cityBiomeId, bestCore, bestSuburb, agriMask);
 }
 
 @fragment
@@ -424,7 +452,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let fU = textureSampleLevel(atlasTex, atlasSampler, atlasUV + vec2<f32>(0.0, tStep), layer, lod).r;
   let fissureCurv = max(0.0, (fL + fR + fD + fU) * 0.25 - clamp(raw.r, 0.0, 1.0));
   let atlasSlope = length(vec2<f32>(fR - fL, fU - fD));
-  let evalOut = evaluateLayerColor(raw, dir, fissureCurv, atlasSlope);
+  let evalOut = evaluateLayerColor(raw, dir, fissureCurv, atlasSlope, lod);
   var col = evalOut.color;
 
   if (u.viewMode == 1u) {
@@ -514,10 +542,14 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       if (evalOut.cityBiomeId == CITY_BIOME_DOWNTOWN) {
         let dtGlow = (0.85 + 0.70 * evalOut.cityCoreMask) * u.colonyColorIntensity.w;
         lit = lit + u.colonyColorIntensity.rgb * dtGlow * nightMask;
-      } else {
+      } else if (evalOut.cityBiomeId == CITY_BIOME_SUBURBS) {
         let speckle = citySuburbSpeckle(normalize(globeDir), citySeed);
         let subGlow = 0.38 * smoothstep(0.14, 0.82, evalOut.citySuburbMask) * speckle * u.colonyColorIntensity.w;
         lit = lit + u.colonyColorIntensity.rgb * subGlow * nightMask;
+      } else {
+        let rural = agriRuralPinpricks(normalize(globeDir), citySeed);
+        let agriColGlow = mix(vec3<f32>(1.0, 0.84, 0.52), u.colonyColorIntensity.rgb, 0.35);
+        lit = lit + agriColGlow * rural * 0.22 * evalOut.agriMask * u.colonyColorIntensity.w * nightMask;
       }
     }
   }

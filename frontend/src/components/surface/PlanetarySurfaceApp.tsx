@@ -7,7 +7,7 @@ import type {
 } from '../../core/data/starSystemData';
 import { stargenApi } from '../../core/api/stargenApi';
 import type { RealisticMoon, RealisticStarNode } from '../../types/astrophysics';
-import type { ColonyDesignation } from '../../core/data/empireData';
+import type { AlienPhenotypeId, ColonyDesignation } from '../../core/data/empireData';
 import { registerHelpTour } from '../../core/help';
 import { PlanetarySurfaceExplorer } from '../stargen/surface/PlanetarySurfaceExplorer';
 import { EmptyState, GenerationLoadingOverlay, type SelectOption } from '../ui';
@@ -45,6 +45,7 @@ export interface PlanetarySurfaceTarget {
   colonyDesignation?: ColonyDesignation;
   empireColor?: string;
   colonyPopulation?: number;
+  colonyPhenotypeId?: AlienPhenotypeId;
   planetaryNebula?: PlanetaryNebulaData | null;
 }
 
@@ -233,6 +234,7 @@ export const PlanetarySurfaceApp: React.FC<PlanetarySurfaceAppProps> = ({
         colonyDesignation={currentTarget.colonyDesignation}
         empireColor={currentTarget.empireColor}
         colonyPopulation={currentTarget.colonyPopulation}
+        colonyPhenotypeId={currentTarget.colonyPhenotypeId}
         planetaryNebula={currentTarget.planetaryNebula ?? null}
         layoutMode="full-bleed"
         showUI={showUI}

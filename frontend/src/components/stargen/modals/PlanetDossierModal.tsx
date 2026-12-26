@@ -324,6 +324,7 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
                     colonyDesignation: planetClaimInfo?.designation,
                     empireColor: planetClaimInfo?.empire.color,
                     colonyPopulation: d.stationReport?.population.total,
+                    colonyPhenotypeId: planetClaimInfo?.empire.phenotype?.id,
                     planetaryNebula: systemResult.planetaryNebula ?? null,
                   });
                 } else {
@@ -380,6 +381,7 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
             colonyDesignation={planetClaimInfo?.designation}
             empireColor={planetClaimInfo?.empire.color}
             colonyPopulation={d.stationReport?.population.total}
+            colonyPhenotypeId={planetClaimInfo?.empire.phenotype?.id}
             planetaryNebula={systemResult.planetaryNebula ?? null}
           />
         ) : (
@@ -402,6 +404,7 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
                     colonyDesignation: planetClaimInfo?.designation,
                     empireColor: planetClaimInfo?.empire.color,
                     colonyPopulation: d.stationReport?.population.total,
+                    colonyPhenotypeId: planetClaimInfo?.empire.phenotype?.id,
                     planetaryNebula: systemResult.planetaryNebula ?? null,
                   });
                 } else {

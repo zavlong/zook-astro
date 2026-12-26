@@ -30,7 +30,7 @@ import { SurfaceCloseupView } from './SurfaceCloseupView';
 import { SurfaceGlobe3D, type SurfaceGlobeLightingPreset } from './rendering/SurfaceGlobe3D';
 import { AiImageGenModal, AiImageTarget } from '../modals/AiImageGenModal';
 import type { SpecimenSpecies } from '../../../core/data/botanicalSpecimenData';
-import type { ColonyDesignation } from '../../../core/data/empireData';
+import type { AlienPhenotypeId, ColonyDesignation } from '../../../core/data/empireData';
 import { Button, GpuBackendBadge, type SelectOption } from '../../ui';
 import { SurfaceTopToolbar, type SurfaceDisplayMode } from './ui/SurfaceTopToolbar';
 import { SurfaceDossierDrawer } from './ui/SurfaceDossierDrawer';
@@ -45,6 +45,7 @@ interface PlanetarySurfaceExplorerProps {
   colonyDesignation?: ColonyDesignation;
   empireColor?: string;
   colonyPopulation?: number;
+  colonyPhenotypeId?: AlienPhenotypeId;
   planetaryNebula?: PlanetaryNebulaData | null;
   layoutMode?: 'full-bleed' | 'embedded';
   showUI?: boolean;
@@ -63,6 +64,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
   colonyDesignation,
   empireColor,
   colonyPopulation,
+  colonyPhenotypeId,
   planetaryNebula = null,
   layoutMode = 'embedded',
   showUI = true,
@@ -254,7 +256,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
 
   const currentTelemetry = useMemo<SurfacePointTelemetry>(() => {
     if (gpuPointTelemetry) {
-      if (citySites.length > 0 && gpuPointRaw) {
+      if (gpuPointRaw && colonyDesignation) {
         const dir = latLonDegToDir3D(gpuPointTelemetry.lat, gpuPointTelemetry.lon);
         return applyCityBiomeToTelemetry(
           gpuPointTelemetry,
@@ -263,7 +265,10 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
           planetParams,
           visualPalette,
           citySites,
-          colonyDesignation
+          colonyDesignation,
+          undefined,
+          colonyPopulation,
+          colonyPhenotypeId
         );
       }
       return gpuPointTelemetry;
@@ -282,7 +287,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
       isOcean: false,
       featureName: 'Planetary Surface',
     };
-  }, [gpuPointTelemetry, gpuPointRaw, citySites, planetParams, colonyDesignation, activeQueryCoords, moon, planet, visualPalette]);
+  }, [gpuPointTelemetry, gpuPointRaw, citySites, planetParams, colonyDesignation, colonyPopulation, colonyPhenotypeId, activeQueryCoords, moon, planet, visualPalette]);
 
   const handleOpenSpeciesAiGen = (species: SpecimenSpecies) => {
     setAiGenTarget({
@@ -351,6 +356,8 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
           lightingPreset={lightingPreset}
           autoSpin={autoSpinGlobe}
           colonyDesignation={colonyDesignation}
+          colonyPopulation={colonyPopulation}
+          colonyPhenotypeId={colonyPhenotypeId}
           empireColor={empireColor}
           citySites={citySites}
           active={isGlobeActive}
@@ -397,6 +404,8 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
             overlayFlags={overlayFlags}
             selectedCoords={selectedCoords}
             colonyDesignation={colonyDesignation}
+            colonyPopulation={colonyPopulation}
+            colonyPhenotypeId={colonyPhenotypeId}
             empireColor={empireColor}
             citySites={citySites}
             onClick={(e) => setSelectedCoords(mapEventToCoords(e))}
@@ -442,6 +451,8 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
             displayLayer={displayLayer}
             planetaryNebula={planetaryNebula}
             colonyDesignation={colonyDesignation}
+            colonyPopulation={colonyPopulation}
+            colonyPhenotypeId={colonyPhenotypeId}
             empireColor={empireColor}
             citySites={citySites}
             isFullBleed={isFullBleed || isFullscreen}

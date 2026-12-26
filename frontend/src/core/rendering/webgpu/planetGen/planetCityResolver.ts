@@ -4,7 +4,7 @@
  * Extracted from `planetCityField.ts` so both modules stay crisp and under 500 lines.
  */
 
-import type { ColonyDesignation } from '../../../data/empireData';
+import type { AlienPhenotypeId, ColonyDesignation } from '../../../data/empireData';
 import type { RealisticPlanetBody } from '../../../data/starSystemData';
 import type { RealisticMoon } from '../../../../types/astrophysics';
 import type { SurfacePointTelemetry } from '../../../../components/stargen/surface/data/surfaceModelData';
@@ -12,6 +12,7 @@ import type { PlanetParams } from './planetParams';
 import type { GpuPlanetPointSample, PlanetVisualPalette } from './planetParamsBuilder';
 import { compressSurfaceRadiusM, elevationToSignedMeters } from './terrainFloatingOrigin';
 import {
+  AGRICULTURE_BIOME_COLOR,
   CITY_BIOME_DOWNTOWN,
   CITY_BIOME_NONE,
   DOWNTOWN_BIOME_COLOR,
@@ -21,7 +22,9 @@ import {
   SUBURBS_BIOME_COLOR,
   cityHash01,
   cityRadiiForSite,
+  computeAgriPopFactor,
   computeTargetCityCount,
+  evalAgriSuitabilityCpu,
   generateRandomCityCandidateDirs,
   resolveColonyCityPlacementMode,
   sampleColonyCitySitesCpu,
@@ -330,8 +333,8 @@ export async function resolveColonyCitySitesGpu(
 }
 
 /**
- * Overrides telemetry biome to `Downtown` or `Suburbs` when hovering or standing
- * inside a discrete city seed footprint (strictly clipped against water, cliffs, and ice).
+ * Overrides telemetry biome adhering strictly to:
+ * `Downtown > Suburbs > Rural Agriculture > Natural`.
  */
 export function applyCityBiomeToTelemetry(
   telemetry: SurfacePointTelemetry,
@@ -340,10 +343,12 @@ export function applyCityBiomeToTelemetry(
   params: PlanetParams,
   palette: Pick<PlanetVisualPalette, 'isNoSurface' | 'isMolten' | 'hasLiquid' | 'freezingPointK'>,
   sites: readonly CityPoint[] | undefined,
-  _colonyDesignation?: ColonyDesignation,
-  slope?: number
+  colonyDesignation?: ColonyDesignation,
+  slope?: number,
+  colonyPopulation?: number,
+  colonyPhenotypeId?: AlienPhenotypeId
 ): SurfacePointTelemetry {
-  if (!sites || sites.length === 0) {
+  if (!colonyDesignation) {
     return telemetry;
   }
   const mode = resolveColonyCityPlacementMode(params, palette);
@@ -368,8 +373,40 @@ export function applyCityBiomeToTelemetry(
     return telemetry;
   }
 
-  const smp = sampleColonyCitySitesCpu(dir3D, sites, params.planetSeed);
+  const smp = sites && sites.length > 0
+    ? sampleColonyCitySitesCpu(dir3D, sites, params.planetSeed)
+    : { biomeId: CITY_BIOME_NONE, coreMask: 0, suburbMask: 0, cityDensity: 0, cellSeed: 0 };
+
   if (smp.biomeId === CITY_BIOME_NONE) {
+    if (mode === 'land' && raw) {
+      const altNorm =
+        params.seaLevel > 0.001
+          ? Math.max(0, Math.min(1, (raw.elevation - params.seaLevel) / Math.max(0.01, 1 - params.seaLevel)))
+          : raw.elevation;
+      if (altNorm <= 0.48) {
+        const popFactor = computeAgriPopFactor(
+          colonyPopulation,
+          colonyDesignation,
+          colonyPhenotypeId
+        );
+        const agriScore = evalAgriSuitabilityCpu(
+          dir3D,
+          raw.temperatureK,
+          palette.freezingPointK,
+          raw.moisture,
+          popFactor,
+          params.planetSeed
+        );
+        if (agriScore > 0.36) {
+          return {
+            ...telemetry,
+            biome: 'Rural Agriculture',
+            biomeColor: AGRICULTURE_BIOME_COLOR,
+            featureName: 'Cultivated Farmland',
+          };
+        }
+      }
+    }
     return telemetry;
   }
   const isDowntown = smp.biomeId === CITY_BIOME_DOWNTOWN;

@@ -15,6 +15,7 @@ import {
   UNIT_CUBESPHERE_HIGH,
   buildPlanetParamsForBody,
   cityPlacementModeToFloat,
+  computeAgriPopFactor,
   createTSLAtlasPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
   createTSLPlanetRingMaterial,
@@ -214,7 +215,12 @@ export const PlanetNode3D: React.FC<{
         if (!cancelled) {
           atlasHandle.applyCitySites(
             sites,
-            cityPlacementModeToFloat(resolveColonyCityPlacementMode(pParams, pPal))
+            cityPlacementModeToFloat(resolveColonyCityPlacementMode(pParams, pPal)),
+            computeAgriPopFactor(
+              planetStationReport?.population.total,
+              claimInfo.designation,
+              claimInfo.empire.phenotype?.id
+            )
           );
         }
       })

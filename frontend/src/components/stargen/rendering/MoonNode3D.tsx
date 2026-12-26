@@ -14,6 +14,7 @@ import {
   UNIT_CUBESPHERE_MED,
   buildPlanetParamsForBody,
   cityPlacementModeToFloat,
+  computeAgriPopFactor,
   createTSLAtlasPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
   derivePlanetVisualPalette,
@@ -196,7 +197,12 @@ export const MoonNode3D: React.FC<{
         if (!cancelled) {
           atlasHandle.applyCitySites(
             sites,
-            cityPlacementModeToFloat(resolveColonyCityPlacementMode(pParams, pPal))
+            cityPlacementModeToFloat(resolveColonyCityPlacementMode(pParams, pPal)),
+            computeAgriPopFactor(
+              moonStationReport?.population.total,
+              claimInfo.designation,
+              claimInfo.empire.phenotype?.id
+            )
           );
         }
       })

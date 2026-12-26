@@ -8,7 +8,7 @@
  *   - Zero React/DOM dependencies; bit-exact parity with WGSL `evalCityPoint()`.
  */
 
-import type { ColonyDesignation } from '../../../data/empireData';
+import type { AlienPhenotypeId, ColonyDesignation } from '../../../data/empireData';
 import { PRNG, seedFromId } from '../../../generation/prng';
 import { PLANET_TECTONIC_MODE, type PlanetParams } from './planetParams';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
@@ -20,13 +20,16 @@ export const CITY_POINTS_BYTE_LENGTH = MAX_COLONY_CITIES * CITY_POINT_FLOATS * 4
 export const CITY_BIOME_NONE = 0 as const;
 export const CITY_BIOME_DOWNTOWN = 1 as const;
 export const CITY_BIOME_SUBURBS = 2 as const;
+export const CITY_BIOME_AGRICULTURE = 3 as const;
 export type CityBiomeId =
   | typeof CITY_BIOME_NONE
   | typeof CITY_BIOME_DOWNTOWN
-  | typeof CITY_BIOME_SUBURBS;
+  | typeof CITY_BIOME_SUBURBS
+  | typeof CITY_BIOME_AGRICULTURE;
 
 export const DOWNTOWN_BIOME_COLOR = '#e09f3e';
 export const SUBURBS_BIOME_COLOR = '#7d8ca3';
+export const AGRICULTURE_BIOME_COLOR = '#b8a84a';
 export const CITY_BIOME_COLOR = DOWNTOWN_BIOME_COLOR;
 export const FLOATING_OCEAN_CITY_BIOME_COLOR = '#7cc6e8';
 export const FLOATING_CLOUD_CITY_BIOME_COLOR = '#d8b468';
@@ -185,6 +188,78 @@ export function cityFbm3DCpu(
     amp *= 0.5;
   }
   return value / Math.max(norm, 1e-5);
+}
+
+/**
+ * Population-driven rural agriculture intensity curve in `[0, 1]`.
+ * Zero for uncolonized worlds and `synthetic` (Synthetic / Cybernetic) colonies;
+ * boosted on Agri-Worlds; capped on outposts.
+ */
+export function computeAgriPopFactor(
+  populationTotal?: number,
+  designation?: ColonyDesignation,
+  phenotypeId?: AlienPhenotypeId
+): number {
+  if (!designation || phenotypeId === 'synthetic') return 0;
+  if (
+    typeof populationTotal === 'number' &&
+    Number.isFinite(populationTotal) &&
+    populationTotal > 0
+  ) {
+    const popB = populationTotal / 1e9;
+    let pf = Math.min(1.0, Math.pow(popB / (popB + 0.55), 0.70));
+    if (designation === 'Agri-World') {
+      pf = Math.min(1.0, Math.max(0.82, pf * 1.35));
+    } else if (designation === 'Mining Outpost' || designation === 'Research Station') {
+      pf = Math.min(pf, 0.28);
+    }
+    return pf;
+  }
+  switch (designation) {
+    case 'Agri-World':
+      return 0.96;
+    case 'Capital':
+      return 0.88;
+    case 'Colony':
+      return 0.72;
+    case 'Industrial Hub':
+      return 0.64;
+    case 'Mining Outpost':
+    case 'Research Station':
+      return 0.20;
+    default:
+      return 0;
+  }
+}
+
+/**
+ * Bit-exact CPU mirror of WGSL `evalAgriSuitability(dNorm, tempK, freezingK, moist, popFactor, seed)`.
+ */
+export function evalAgriSuitabilityCpu(
+  dir3D: readonly [number, number, number],
+  tempK: number,
+  freezingK: number,
+  moist: number,
+  popFactor: number,
+  seed: number
+): number {
+  if (popFactor <= 0.001) return 0;
+  const len = Math.hypot(dir3D[0], dir3D[1], dir3D[2]) || 1;
+  const ndx = dir3D[0] / len;
+  const ndy = dir3D[1] / len;
+  const ndz = dir3D[2] / len;
+  const dT = freezingK > 1 ? tempK - freezingK : tempK - 273.15;
+  const tempBand = citySmooth01(3.0, 13.0, dT) * (1.0 - citySmooth01(36.0, 54.0, dT));
+  const moistBand = citySmooth01(0.15, 0.30, moist) * (1.0 - citySmooth01(0.76, 0.94, moist));
+  const fbmPatch = cityFbm3DCpu(
+    ndx * 7.5 + 3.7,
+    ndy * 7.5 + 1.9,
+    ndz * 7.5 + 5.3,
+    ((seed >>> 0) ^ 0x3c6ef372) >>> 0,
+    3
+  );
+  const patchMask = citySmooth01(0.30, 0.66, fbmPatch);
+  return Math.max(0, Math.min(1, tempBand * moistBand * (0.28 + 0.72 * patchMask) * popFactor));
 }
 
 /**

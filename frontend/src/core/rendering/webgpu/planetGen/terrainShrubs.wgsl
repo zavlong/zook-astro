@@ -208,19 +208,31 @@ fn cs_place_shrubs(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  // Clear shrubs in Downtown cores; thin smoothly in Suburbs tendrils
+  // Clear shrubs in Downtown cores; thin in Suburbs; suppress heavily in Rural Agriculture
   var suburbShrubThin: f32 = 1.0;
   let shrubCityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
-  if (shrubCityCount > 0u && u.colonyMeta.x > 0.01 && slope < 0.14 && (freezingK <= 1.0 || tempK > freezingK + 8.0)) {
+  if (u.colonyMeta.x > 0.01 && slope < 0.14 && (freezingK <= 1.0 || tempK > freezingK + 8.0)) {
     let invRShrub = 1.0 / max(u.anchorDir.w, 1000.0);
     let shrubDir = normalize(u.anchorDir.xyz + (posE * u.east.xyz + posN * u.north.xyz) * invRShrub);
+    var inSuburbShrub = false;
     for (var ci: u32 = 0u; ci < shrubCityCount; ci = ci + 1u) {
       let csmp = evalCityPoint(shrubDir, cityPoints[ci], ci, seed);
       if (csmp.y > 0.30) {
         return;
       }
       if (csmp.z > 0.16) {
+        inSuburbShrub = true;
         suburbShrubThin = min(suburbShrubThin, 1.0 - csmp.z * 0.65);
+      }
+    }
+    if (!inSuburbShrub && u.colonyColor.w < 0.5 && u.tileRelCam.w > 0.01 && altNorm <= 0.48) {
+      let agriSc = evalAgriSuitability(shrubDir, tempK, freezingK, moist, u.tileRelCam.w, seed);
+      if (agriSc > 0.34) {
+        let vFreq = clamp(u.anchorDir.w / 260.0, 600.0, 4800.0);
+        let vor = evalAgriVoronoi3D(shrubDir, vFreq, seed);
+        let hedgerow = 1.0 - smoothstep(0.0, 0.11, vor.y);
+        let agriW = smoothstep(0.34, 0.62, agriSc);
+        suburbShrubThin = min(suburbShrubThin, mix(1.0, mix(0.04, 0.35, hedgerow), agriW));
       }
     }
   }

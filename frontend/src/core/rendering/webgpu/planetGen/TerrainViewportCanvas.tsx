@@ -25,7 +25,7 @@ import terrainPatchComputeWgsl from './terrainPatchCompute.wgsl?raw';
 import terrainPatchWgsl from './terrainPatch.wgsl?raw';
 import terrainSkyDomeWgsl from './terrainSkyDome.wgsl?raw';
 import terrainWaterWgsl from './terrainWater.wgsl?raw';
-import type { ColonyDesignation } from '../../../data/empireData';
+import type { AlienPhenotypeId, ColonyDesignation } from '../../../data/empireData';
 import { getColonyCityLightConfig } from '../../../../components/stargen/rendering/cityLightsTextureGen';
 import {
   CITY_POINT_FLOATS,
@@ -36,6 +36,7 @@ import {
   applyCityBiomeToTelemetry,
   cityPlacementModeToFloat,
   colonyDesignationToTypeIndex,
+  computeAgriPopFactor,
   computeColonyPressurizedMode,
   packCityPointsStorage,
   resolveColonyCityPlacementMode,
@@ -120,6 +121,8 @@ export interface TerrainViewportCanvasProps {
   planetaryNebula?: PlanetaryNebulaData | null;
   displayLayer?: number;
   colonyDesignation?: ColonyDesignation;
+  colonyPopulation?: number;
+  colonyPhenotypeId?: AlienPhenotypeId;
   empireColor?: string;
   citySites?: readonly CityPoint[];
   onCoordsChange?: (coords: { lat: number; lon: number }) => void;
@@ -356,6 +359,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       planetaryNebula = null,
       displayLayer = 0,
       colonyDesignation,
+      colonyPopulation,
+      colonyPhenotypeId,
       empireColor,
       citySites,
       onCoordsChange,
@@ -471,6 +476,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       planetaryNebula,
       displayLayer,
       colonyDesignation,
+      colonyPopulation,
+      colonyPhenotypeId,
       empireColor,
       citySites,
       onCoordsChange,
@@ -494,6 +501,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       planetaryNebula,
       displayLayer,
       colonyDesignation,
+      colonyPopulation,
+      colonyPhenotypeId,
       empireColor,
       citySites,
       onCoordsChange,
@@ -586,7 +595,10 @@ export const TerrainViewportCanvas = React.forwardRef<
           p.params,
           p.palette,
           p.citySites,
-          p.colonyDesignation
+          p.colonyDesignation,
+          undefined,
+          p.colonyPopulation,
+          p.colonyPhenotypeId
         )
       );
     };
@@ -627,7 +639,10 @@ export const TerrainViewportCanvas = React.forwardRef<
                 p.params,
                 p.palette,
                 p.citySites,
-                p.colonyDesignation
+                p.colonyDesignation,
+                undefined,
+                p.colonyPopulation,
+                p.colonyPhenotypeId
               )
             );
           } else {
@@ -1241,7 +1256,12 @@ export const TerrainViewportCanvas = React.forwardRef<
         tf[95] = reliefBounds.skirtDropM;
         ti[96] = cellOrigin.cell[0]; ti[97] = cellOrigin.cell[1]; ti[98] = cellOrigin.cell[2]; ti[99] = 0;
         tf[100] = cellOrigin.frac[0]; tf[101] = cellOrigin.frac[1]; tf[102] = cellOrigin.frac[2]; tf[103] = 0;
-        tf[104] = camState.tileRelCam[0]; tf[105] = camState.tileRelCam[1]; tf[106] = camState.tileRelCam[2]; tf[107] = 0;
+        const agriPopFactor = computeAgriPopFactor(
+          p.colonyPopulation,
+          p.colonyDesignation,
+          p.colonyPhenotypeId
+        );
+        tf[104] = camState.tileRelCam[0]; tf[105] = camState.tileRelCam[1]; tf[106] = camState.tileRelCam[2]; tf[107] = agriPopFactor;
         const colonyCfg = p.colonyDesignation
           ? getColonyCityLightConfig(p.colonyDesignation, p.empireColor)
           : null;

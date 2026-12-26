@@ -13,13 +13,14 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import surfaceWgsl from './planetAtlasSurface.wgsl?raw';
 import terrainCityFieldWgsl from './terrainCityField.wgsl?raw';
-import type { ColonyDesignation } from '../../../data/empireData';
+import type { AlienPhenotypeId, ColonyDesignation } from '../../../data/empireData';
 import { getColonyCityLightConfig } from '../../../../components/stargen/rendering/cityLightsTextureGen';
 import {
   CITY_POINTS_BYTE_LENGTH,
   MAX_COLONY_CITIES,
   CITY_POINT_FLOATS,
   cityPlacementModeToFloat,
+  computeAgriPopFactor,
   packCityPointsStorage,
   resolveColonyCityPlacementMode,
   type CityPoint,
@@ -46,6 +47,8 @@ export interface AtlasPlanetCanvasProps {
   hasRings?: boolean;
   axialTiltDeg?: number;
   colonyDesignation?: ColonyDesignation;
+  colonyPopulation?: number;
+  colonyPhenotypeId?: AlienPhenotypeId;
   empireColor?: string;
   citySites?: readonly CityPoint[];
   className?: string;
@@ -131,6 +134,8 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       hasRings = false,
       axialTiltDeg = 0,
       colonyDesignation,
+      colonyPopulation,
+      colonyPhenotypeId,
       empireColor,
       citySites,
       className,
@@ -232,7 +237,7 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       u32[11] = layers[3] >>> 0;
       u32[12] = layers[4] >>> 0;
       u32[13] = layers[5] >>> 0;
-      u32[14] = 0;
+      u32[14] = Math.round(computeAgriPopFactor(colonyPopulation, colonyDesignation, colonyPhenotypeId) * 10000) >>> 0;
       u32[15] = 0;
       // 64..95: physical thresholds
       f32[16] = params.seaLevel;
@@ -381,6 +386,8 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       hasRings,
       axialTiltDeg,
       colonyDesignation,
+      colonyPopulation,
+      colonyPhenotypeId,
       empireColor,
       citySites,
     ]);
