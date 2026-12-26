@@ -24,6 +24,7 @@ import {
   cityPlacementModeToFloat,
   createInstancedStarfield,
   createTSLAtlasPlanetMaterial,
+  createTSLFallbackPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
   createTSLPlanetRingMaterial,
   encodeRuralIntensity,
@@ -35,6 +36,14 @@ import {
   type RoadSegment,
 } from '../../../../core/rendering/webgpu';
 import { useRendererPlanetAtlas } from '../../rendering/orrerySurfaceSource';
+import {
+  SurfaceGlobeCityOverlay,
+  buildGlobeCityMarkerSpecs,
+  createGlobeMarkerDomRefs,
+  projectGlobeCityMarkers,
+  type GlobeCityMarkerSpec,
+  type GlobeMarkerDomRefs,
+} from './SurfaceGlobeCityOverlay';
 
 export type SurfaceGlobeLightingPreset = 'dayside' | 'term' | 'night';
 
@@ -172,12 +181,15 @@ const CoordPinBeacon: React.FC<{ coords: { lat: number; lon: number } }> = ({ co
 
 interface GlobeSceneProps extends Omit<SurfaceGlobe3DProps, 'className'> {
   active: boolean;
+  markerSpecs: readonly GlobeCityMarkerSpec[];
+  markerDomRefs: React.MutableRefObject<GlobeMarkerDomRefs>;
 }
 
 const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   planet, moon, zone, stars, planetParams, visualPalette,
   displayLayer, cloudCoverage, overlayFlags,
   selectedCoords, lightingPreset, autoSpin, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, roadSegments, interCityRoadCount = 0, planetRadiusM = 637_100, active,
+  markerSpecs, markerDomRefs,
   onSelectCoords, onDoubleClickCoords, onUserInteract,
 }) => {
   const spinGroupRef = useRef<THREE.Group | null>(null);
@@ -185,11 +197,29 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
   const lastTapRef = useRef<number>(0);
 
-  const rendererAtlas = useRendererPlanetAtlas();
+  const rendererAtlas = useRendererPlanetAtlas(36);
   const sunPos = LIGHTING_SUN_POSITIONS[lightingPreset];
   const isTidallyLocked = planetParams.rotationBands <= 0.25;
   const lockedBaseRotY =
     lightingPreset === 'term' ? 0.20 + Math.PI / 2 : lightingPreset === 'night' ? 0.20 + Math.PI : 0.20;
+
+  // Lightweight pure-TSL fallback so planets render on WebGL2 and before atlas init finishes.
+  const fallbackHandle = useMemo(
+    () =>
+      createTSLFallbackPlanetMaterial({
+        params: planetParams,
+        palette: visualPalette,
+        cloudCoverage,
+        isWorldLight: true,
+        lightDir: LIGHTING_SUN_POSITIONS.dayside,
+      }),
+    []
+  );
+  useEffect(() => () => fallbackHandle.dispose(), [fallbackHandle]);
+
+  useEffect(() => {
+    fallbackHandle.applyBody(planetParams, visualPalette);
+  }, [fallbackHandle, planetParams, visualPalette]);
 
   // Persistent shared-pipeline atlas material — created ONCE per renderer atlas.
   const atlasHandle = useMemo(() => {
@@ -222,8 +252,10 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   }, [atlasHandle, displayLayer]);
 
   useEffect(() => {
-    if (atlasHandle) atlasHandle.uniforms.cloudCoverage.value = visualPalette.isNoSurface ? 0 : cloudCoverage;
-  }, [atlasHandle, visualPalette.isNoSurface, cloudCoverage]);
+    const cov = visualPalette.isNoSurface ? 0 : cloudCoverage;
+    if (atlasHandle) atlasHandle.uniforms.cloudCoverage.value = cov;
+    fallbackHandle.uniforms.cloudCoverage.value = cov;
+  }, [atlasHandle, fallbackHandle, visualPalette.isNoSurface, cloudCoverage]);
 
   useEffect(() => {
     if (atlasHandle) atlasHandle.uniforms.overlayFlags.value = overlayFlags >>> 0;
@@ -317,14 +349,14 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       spinGroupRef.current.rotation.y = lockedBaseRotY;
     }
     const rotY = isTidallyLocked ? lockedBaseRotY : 0;
-    if (atlasHandle) {
-      if (isTidallyLocked) {
-        atlasHandle.uniforms.lightDir.value.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
-      } else {
-        atlasHandle.uniforms.lightDir.value.copy(sunPos);
-      }
+    if (isTidallyLocked) {
+      if (atlasHandle) atlasHandle.uniforms.lightDir.value.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
+      fallbackHandle.uniforms.lightDir.value.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
+    } else {
+      if (atlasHandle) atlasHandle.uniforms.lightDir.value.copy(sunPos);
+      fallbackHandle.uniforms.lightDir.value.copy(sunPos);
     }
-  }, [atlasHandle, sunPos, isTidallyLocked, lockedBaseRotY, planetParams.planetSeed]);
+  }, [atlasHandle, fallbackHandle, sunPos, isTidallyLocked, lockedBaseRotY, planetParams.planetSeed]);
 
   // Persistent Rayleigh atmosphere shell — updated in-place.
   const atmoHandle = useMemo(
@@ -371,7 +403,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
     return (clamped * Math.PI) / 180;
   }, [planet.axialTiltDeg, moon, hasRings]);
 
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
     if (!active) return;
     const dt = Math.min(delta, 0.05);
     if (autoSpin && spinGroupRef.current) spinGroupRef.current.rotation.y += dt * 0.14;
@@ -380,7 +412,18 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       const sx = Math.sin(rotY);
       const sz = Math.cos(rotY);
       if (atlasHandle) atlasHandle.uniforms.lightDir.value.set(sx * 30, 0, sz * 30);
+      fallbackHandle.uniforms.lightDir.value.set(sx * 30, 0, sz * 30);
       atmoHandle.uniforms.lightDir.value.set(sx, 0, sz);
+    }
+    if (planetMeshRef.current && markerSpecs.length > 0) {
+      projectGlobeCityMarkers(
+        planetMeshRef.current,
+        state.camera,
+        state.size,
+        markerSpecs,
+        markerDomRefs.current,
+        PLANET_RADIUS * 1.007
+      );
     }
   });
 
@@ -418,8 +461,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
           <mesh
             ref={planetMeshRef}
             geometry={UNIT_CUBESPHERE_HIGH}
-            material={atlasHandle?.material}
-            visible={Boolean(atlasHandle)}
+            material={atlasHandle ? atlasHandle.material : fallbackHandle.material}
             onPointerDown={handlePointerDown}
             onClick={handleClick}
           >
@@ -451,15 +493,38 @@ export const SurfaceGlobe3D: React.FC<SurfaceGlobe3DProps> = ({
   active = true,
   className,
   ...rest
-}) => (
-  <div className={className ? `w-full h-full ${className}` : 'w-full h-full'}>
-    <WebGPUCanvas
-      frameloop={active ? 'always' : 'never'}
-      dpr={[1, 1.5]}
-      antialias
-      camera={{ position: [0.65, 0.75, 3.25], fov: 38, near: 0.05, far: 1500 }}
-    >
-      <SurfaceGlobeScene {...rest} active={active} />
-    </WebGPUCanvas>
-  </div>
-);
+}) => {
+  const markerDomRefs = useRef<GlobeMarkerDomRefs>(createGlobeMarkerDomRefs());
+  const showCityMarkers = Boolean(rest.colonyDesignation && rest.citySites && rest.citySites.length > 0);
+  const markerSpecs = useMemo(
+    () => (showCityMarkers ? buildGlobeCityMarkerSpecs(rest.citySites) : []),
+    [showCityMarkers, rest.citySites]
+  );
+
+  return (
+    <div className={className ? `relative w-full h-full ${className}` : 'relative w-full h-full'}>
+      <WebGPUCanvas
+        frameloop={active ? 'always' : 'never'}
+        dpr={[1, 2]}
+        antialias
+        camera={{ position: [0.65, 0.75, 3.25], fov: 38, near: 0.05, far: 1500 }}
+      >
+        <SurfaceGlobeScene
+          {...rest}
+          active={active}
+          markerSpecs={markerSpecs}
+          markerDomRefs={markerDomRefs}
+        />
+      </WebGPUCanvas>
+      {showCityMarkers && (
+        <SurfaceGlobeCityOverlay
+          specs={markerSpecs}
+          domRefs={markerDomRefs}
+          empireColor={rest.empireColor}
+          onSelectCoords={rest.onSelectCoords}
+          onDoubleClickCoords={rest.onDoubleClickCoords}
+        />
+      )}
+    </div>
+  );
+};

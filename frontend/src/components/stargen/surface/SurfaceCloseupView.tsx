@@ -50,6 +50,7 @@ export interface SurfaceCloseupViewProps {
   citySites?: readonly ColonyCitySite[];
   roadSegments?: readonly RoadSegment[];
   interCityRoadCount?: number;
+  active?: boolean;
   isFullBleed?: boolean;
 }
 
@@ -90,6 +91,7 @@ export const SurfaceCloseupView: React.FC<SurfaceCloseupViewProps> = ({
   citySites,
   roadSegments,
   interCityRoadCount = 0,
+  active = true,
   isFullBleed = false,
 }) => {
   const canvasHandleRef = useRef<TerrainViewportCanvasHandle | null>(null);
@@ -135,6 +137,7 @@ export const SurfaceCloseupView: React.FC<SurfaceCloseupViewProps> = ({
         onCoordsChange={onCoordsChange}
         onGroundTelemetry={onGroundTelemetry}
         onHeadingChange={setHeadingDeg}
+        active={active}
         className="w-full h-full block"
       />
 

@@ -166,6 +166,7 @@ export const GalaxyViewportStage: React.FC<GalaxyViewportStageProps> = ({
         sectorByCoordMap={sectorByCoordMap}
         selectedSector={selectedSector}
         hoveredSector={hoveredSector}
+        cachedSectorCoords={cachedSectorCoords}
         showHexBoundaries={showHexBoundaries}
         showGasAndDust={showGasAndDust}
         sectorOpacity={sectorOpacity}

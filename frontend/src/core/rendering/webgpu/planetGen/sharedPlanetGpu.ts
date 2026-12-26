@@ -43,22 +43,6 @@ import {
 } from './planetParamsBuilder';
 import { computeLocalPressureBar, elevationToSignedMeters } from './terrainFloatingOrigin';
 
-const POINT_QUERY_WGSL = `${samplePlanetWgsl}
-
-struct PointQueryParams {
-  planet: PlanetParams,
-  dir: vec4<f32>,
-};
-
-@group(0) @binding(0) var<uniform> q: PointQueryParams;
-@group(0) @binding(1) var<storage, read_write> outSample: array<vec4<f32>, 1>;
-
-@compute @workgroup_size(1)
-fn main() {
-  outSample[0] = samplePlanet(q.dir.xyz, q.planet);
-}
-`;
-
 const BATCH_POINT_QUERY_WGSL = `${samplePlanetWgsl}
 
 struct BatchQueryParams {
@@ -161,29 +145,32 @@ function registerExternalGpuTextureInThree(
 }
 
 /**
- * Attaches a single shared `PlanetTileAtlas` (`RGBA16F`, `130×130×192`, `8` mips)
+ * Attaches a single shared `PlanetTileAtlas` (`RGBA16F`, `386×386`, `9` mips)
  * to a Three.js `WebGPURenderer` and exposes it as a native `THREE.DataArrayTexture`.
  */
 export function getOrCreateRendererPlanetAtlas(
-  renderer: unknown
+  renderer: unknown,
+  options?: { capacity?: number }
 ): Promise<RendererPlanetAtlas | null> {
   if (!renderer || typeof renderer !== 'object') {
+    return Promise.resolve(null);
+  }
+  const r = renderer as {
+    backend?: { isWebGPUBackend?: boolean; device?: GPUDevice };
+    dispose?: () => void;
+    __zookAtlasCleanupPatched?: boolean;
+  };
+  const backend = r.backend;
+  if (!backend?.isWebGPUBackend || !backend.device) {
     return Promise.resolve(null);
   }
   const existing = rendererAtlasMap.get(renderer);
   if (existing) return existing;
 
-  const promise = (async (): Promise<RendererPlanetAtlas | null> => {
-    const r = renderer as {
-      backend?: { isWebGPUBackend?: boolean; device?: GPUDevice };
-    };
-    const backend = r.backend;
-    if (!backend?.isWebGPUBackend || !backend.device) {
-      return null;
-    }
+  const device = backend.device;
+  const capacity = options?.capacity ?? DEFAULT_ATLAS_CAPACITY;
 
-    const device = backend.device;
-    const capacity = DEFAULT_ATLAS_CAPACITY;
+  const promise = (async (): Promise<RendererPlanetAtlas | null> => {
     const atlas = await PlanetTileAtlas.create(device, {
       capacity,
       maxBatchSize: DEFAULT_MAX_BATCH_SIZE,
@@ -215,18 +202,46 @@ export function getOrCreateRendererPlanetAtlas(
       capacity
     );
 
+    let cleanedUp = false;
+    const cleanup = () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
+      rendererAtlasMap.delete(renderer);
+      try {
+        threeTexture.dispose();
+      } catch {
+        // Ignore teardown errors
+      }
+      try {
+        atlas.destroy();
+      } catch {
+        // Ignore teardown errors
+      }
+    };
+
+    device.lost?.then(cleanup).catch(() => {});
+
+    if (typeof r.dispose === 'function' && !r.__zookAtlasCleanupPatched) {
+      const origDispose = r.dispose.bind(r);
+      r.dispose = () => {
+        cleanup();
+        origDispose();
+      };
+      r.__zookAtlasCleanupPatched = true;
+    }
+
     const ensureBodyRootTiles: RendererPlanetAtlas['ensureBodyRootTiles'] = (
       planet,
       moon,
       zone,
       stars,
-      options
+      ensureOpts
     ) => {
       const params = buildPlanetParamsForBody(planet, moon, zone, stars);
       const palette = derivePlanetVisualPalette(planet, moon, zone, stars);
       const res = atlas.ensurePlanetRootTiles(params, {
-        pin: options?.pin ?? false,
-        force: options?.force ?? false,
+        pin: ensureOpts?.pin ?? false,
+        force: ensureOpts?.force ?? false,
       });
       const layers: [number, number, number, number, number, number] = [
         res.layers[0] ?? 0,
@@ -256,88 +271,64 @@ export function getOrCreateRendererPlanetAtlas(
   return promise;
 }
 
-export interface SharedPlanetGpuContext {
+export interface SharedPlanetGpuDevice {
   device: GPUDevice;
   format: GPUTextureFormat;
-  atlas: PlanetTileAtlas;
-  pointPipeline: GPUComputePipeline;
-  pointBindGroup: GPUBindGroup;
-  pointUniformBuf: GPUBuffer;
-  pointOutBuf: GPUBuffer;
-  pointReadBuf: GPUBuffer;
+}
+
+export interface SharedBatchQueryContext {
+  device: GPUDevice;
+  format: GPUTextureFormat;
   batchPipeline: GPUComputePipeline;
   batchBindGroup: GPUBindGroup;
   batchUniformBuf: GPUBuffer;
   batchDirsBuf: GPUBuffer;
   batchOutBuf: GPUBuffer;
   batchReadBuf: GPUBuffer;
-  stagingQueryBuf: ArrayBuffer;
-  stagingQueryF32: Float32Array;
-  stagingQueryU32: Uint32Array;
   batchHeaderBuf: ArrayBuffer;
   batchHeaderU32: Uint32Array;
   batchDirsStaging: Float32Array;
   paramsStaging: ReturnType<typeof createPlanetParamsBuffer>;
 }
 
+export interface SharedPlanetGpuContext extends SharedBatchQueryContext {
+  atlas: PlanetTileAtlas;
+}
+
+let sharedDevicePromise: Promise<SharedPlanetGpuDevice | null> | null = null;
+let sharedBatchQueryPromise: Promise<SharedBatchQueryContext | null> | null = null;
+let sharedAtlasPromise: Promise<PlanetTileAtlas | null> | null = null;
 let sharedGpuPromise: Promise<SharedPlanetGpuContext | null> | null = null;
 let pointQueryChain: Promise<unknown> = Promise.resolve();
 const latestCoalesceToken = new Map<string, number>();
 
 /**
- * Returns the singleton shared WebGPU context (single `GPUDevice`, single `PlanetTileAtlas`,
- * single 1-thread point-query compute pipeline) used by Modal `Surface Live` & Surface 2D `Map`.
+ * Resolves the singleton WebGPU device/format immediately (~100 ms) so
+ * terrain/prop shader compilation can start in parallel with tile-atlas & batch pipelines.
  */
-export function getSharedPlanetGpu(): Promise<SharedPlanetGpuContext | null> {
-  if (sharedGpuPromise) return sharedGpuPromise;
-  sharedGpuPromise = (async (): Promise<SharedPlanetGpuContext | null> => {
+export function getSharedPlanetGpuDevice(): Promise<SharedPlanetGpuDevice | null> {
+  if (sharedDevicePromise) return sharedDevicePromise;
+  sharedDevicePromise = (async (): Promise<SharedPlanetGpuDevice | null> => {
     if (typeof navigator === 'undefined' || !navigator.gpu) return null;
     const adapter = await navigator.gpu.requestAdapter();
     if (!adapter) return null;
     const device = await adapter.requestDevice();
     const format = navigator.gpu.getPreferredCanvasFormat();
-    const atlas = await PlanetTileAtlas.create(device, {
-      capacity: DEFAULT_ATLAS_CAPACITY,
-      maxBatchSize: DEFAULT_MAX_BATCH_SIZE,
-    });
+    return { device, format };
+  })().catch((err) => {
+    console.error('[Stage 3] Failed to acquire shared planet WebGPU device:', err);
+    sharedDevicePromise = null;
+    return null;
+  });
+  return sharedDevicePromise;
+}
 
-    const pointModule = device.createShaderModule({
-      label: 'planetPointQueryModule',
-      code: POINT_QUERY_WGSL,
-    });
-    const info = await pointModule.getCompilationInfo();
-    const errors = info.messages.filter((m) => m.type === 'error');
-    if (errors.length > 0) {
-      throw new Error(
-        `planetPointQuery WGSL failed:\n${errors.map((m) => `L${m.lineNum}:${m.linePos} ${m.message}`).join('\n')}`
-      );
-    }
-    const pointPipeline = await device.createComputePipelineAsync({
-      label: 'planetPointQueryPipeline',
-      layout: 'auto',
-      compute: { module: pointModule, entryPoint: 'main' },
-    });
-
-    const pointUniformBuf = device.createBuffer({
-      size: PLANET_PARAMS_BYTE_LENGTH + 16, // 80 bytes
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
-    const pointOutBuf = device.createBuffer({
-      size: 16,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
-    });
-    const pointReadBuf = device.createBuffer({
-      size: 16,
-      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
-    });
-
-    const pointBindGroup = device.createBindGroup({
-      layout: pointPipeline.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: pointUniformBuf } },
-        { binding: 1, resource: { buffer: pointOutBuf } },
-      ],
-    });
+function getSharedBatchQueryContext(): Promise<SharedBatchQueryContext | null> {
+  if (sharedBatchQueryPromise) return sharedBatchQueryPromise;
+  sharedBatchQueryPromise = (async (): Promise<SharedBatchQueryContext | null> => {
+    const dev = await getSharedPlanetGpuDevice();
+    if (!dev) return null;
+    const { device, format } = dev;
 
     const batchModule = device.createShaderModule({
       label: 'planetBatchPointQueryModule',
@@ -382,31 +373,60 @@ export function getSharedPlanetGpu(): Promise<SharedPlanetGpuContext | null> {
       ],
     });
 
-    const stagingQueryBuf = new ArrayBuffer(PLANET_PARAMS_BYTE_LENGTH + 16);
     const batchHeaderBuf = new ArrayBuffer(PLANET_PARAMS_BYTE_LENGTH + 16);
     return {
       device,
       format,
-      atlas,
-      pointPipeline,
-      pointBindGroup,
-      pointUniformBuf,
-      pointOutBuf,
-      pointReadBuf,
       batchPipeline,
       batchBindGroup,
       batchUniformBuf,
       batchDirsBuf,
       batchOutBuf,
       batchReadBuf,
-      stagingQueryBuf,
-      stagingQueryF32: new Float32Array(stagingQueryBuf),
-      stagingQueryU32: new Uint32Array(stagingQueryBuf),
       batchHeaderBuf,
       batchHeaderU32: new Uint32Array(batchHeaderBuf),
       batchDirsStaging: new Float32Array(MAX_BATCH_POINT_COUNT * 4),
       paramsStaging: createPlanetParamsBuffer(),
     };
+  })().catch((err) => {
+    console.error('[Stage 3] Failed to initialize shared batch point query pipeline:', err);
+    sharedBatchQueryPromise = null;
+    return null;
+  });
+  return sharedBatchQueryPromise;
+}
+
+function getSharedPlanetAtlas(): Promise<PlanetTileAtlas | null> {
+  if (sharedAtlasPromise) return sharedAtlasPromise;
+  sharedAtlasPromise = (async (): Promise<PlanetTileAtlas | null> => {
+    const dev = await getSharedPlanetGpuDevice();
+    if (!dev) return null;
+    return PlanetTileAtlas.create(dev.device, {
+      capacity: 48,
+      maxBatchSize: DEFAULT_MAX_BATCH_SIZE,
+    });
+  })().catch((err) => {
+    console.error('[Stage 3] Failed to initialize shared PlanetTileAtlas:', err);
+    sharedAtlasPromise = null;
+    return null;
+  });
+  return sharedAtlasPromise;
+}
+
+/**
+ * Returns the singleton shared WebGPU context (single `GPUDevice`, single `PlanetTileAtlas`,
+ * single unified batch point-query compute pipeline) used by Modal `Surface Live` & Surface 2D `Map`.
+ * Compiles `PlanetTileAtlas` and `batchPipeline` in parallel.
+ */
+export function getSharedPlanetGpu(): Promise<SharedPlanetGpuContext | null> {
+  if (sharedGpuPromise) return sharedGpuPromise;
+  sharedGpuPromise = (async (): Promise<SharedPlanetGpuContext | null> => {
+    const [batchCtx, atlas] = await Promise.all([
+      getSharedBatchQueryContext(),
+      getSharedPlanetAtlas(),
+    ]);
+    if (!batchCtx || !atlas) return null;
+    return { ...batchCtx, atlas };
   })().catch((err) => {
     console.error('[Stage 3] Failed to initialize shared planet WebGPU context:', err);
     sharedGpuPromise = null;
@@ -425,7 +445,7 @@ export function latLonDegToDir3D(latDeg: number, lonDeg: number): [number, numbe
 
 /**
  * 1-thread async GPU compute readback (16 bytes) evaluating `samplePlanet(dir3D, params)`
- * directly on the GPU. Serialized so rapid hovers never double-map the staging buffer.
+ * by reusing the unified `batchPipeline` with `count = 1` (eliminates duplicate pipeline compile).
  */
 export function queryPlanetPointGpu(
   latDeg: number,
@@ -444,7 +464,7 @@ export function queryPlanetPointGpu(
     if (coalesceKey && latestCoalesceToken.get(coalesceKey) !== myToken) {
       return null;
     }
-    const ctx = await getSharedPlanetGpu();
+    const ctx = await getSharedBatchQueryContext();
     if (!ctx) return null;
     if (coalesceKey && latestCoalesceToken.get(coalesceKey) !== myToken) {
       return null;
@@ -452,25 +472,30 @@ export function queryPlanetPointGpu(
 
     const [dx, dy, dz] = latLonDegToDir3D(latDeg, lonDeg);
     packPlanetParams(params, ctx.paramsStaging);
-    ctx.stagingQueryU32.set(ctx.paramsStaging.u32, 0);
-    ctx.stagingQueryF32[16] = dx;
-    ctx.stagingQueryF32[17] = dy;
-    ctx.stagingQueryF32[18] = dz;
-    ctx.stagingQueryF32[19] = 0;
+    ctx.batchHeaderU32.set(ctx.paramsStaging.u32, 0);
+    ctx.batchHeaderU32[16] = 1;
+    ctx.batchHeaderU32[17] = 0;
+    ctx.batchHeaderU32[18] = 0;
+    ctx.batchHeaderU32[19] = 0;
+    ctx.batchDirsStaging[0] = dx;
+    ctx.batchDirsStaging[1] = dy;
+    ctx.batchDirsStaging[2] = dz;
+    ctx.batchDirsStaging[3] = 0;
 
-    ctx.device.queue.writeBuffer(ctx.pointUniformBuf, 0, ctx.stagingQueryBuf);
+    ctx.device.queue.writeBuffer(ctx.batchUniformBuf, 0, ctx.batchHeaderBuf);
+    ctx.device.queue.writeBuffer(ctx.batchDirsBuf, 0, ctx.batchDirsStaging.buffer, 0, 16);
     const enc = ctx.device.createCommandEncoder();
     const pass = enc.beginComputePass();
-    pass.setPipeline(ctx.pointPipeline);
-    pass.setBindGroup(0, ctx.pointBindGroup);
+    pass.setPipeline(ctx.batchPipeline);
+    pass.setBindGroup(0, ctx.batchBindGroup);
     pass.dispatchWorkgroups(1);
     pass.end();
-    enc.copyBufferToBuffer(ctx.pointOutBuf, 0, ctx.pointReadBuf, 0, 16);
+    enc.copyBufferToBuffer(ctx.batchOutBuf, 0, ctx.batchReadBuf, 0, 16);
     ctx.device.queue.submit([enc.finish()]);
 
-    await ctx.pointReadBuf.mapAsync(GPUMapMode.READ);
-    const out = new Float32Array(ctx.pointReadBuf.getMappedRange().slice(0));
-    ctx.pointReadBuf.unmap();
+    await ctx.batchReadBuf.mapAsync(GPUMapMode.READ, 0, 16);
+    const out = new Float32Array(ctx.batchReadBuf.getMappedRange(0, 16).slice(0));
+    ctx.batchReadBuf.unmap();
 
     const raw: GpuPlanetPointSample = {
       elevation: out[0],
@@ -525,7 +550,7 @@ export function queryPlanetPointGpu(
 
 /**
  * Batch async GPU compute readback evaluating `samplePlanet(dir3D, params)` across
- * an arbitrary list of unit direction vectors (chunked to 256 vectors per dispatch).
+ * an arbitrary list of unit direction vectors. Awaits only `batchPipeline` (never `PlanetTileAtlas`).
  */
 export function queryPlanetPointsBatchGpu(
   dirs: ReadonlyArray<readonly [number, number, number]>,
@@ -533,7 +558,7 @@ export function queryPlanetPointsBatchGpu(
 ): Promise<GpuPlanetPointSample[] | null> {
   if (dirs.length === 0) return Promise.resolve([]);
   const job = pointQueryChain.then(async () => {
-    const ctx = await getSharedPlanetGpu();
+    const ctx = await getSharedBatchQueryContext();
     if (!ctx) return null;
 
     packPlanetParams(params, ctx.paramsStaging);

@@ -35,7 +35,8 @@ function validateCityAtlas(label: string, atlas: CityAtlasMeshData, expectedVari
       if (y > maxY) maxY = y;
     }
     expect(minY, `${label} var ${range.variantId} minY`).toBeLessThanOrEqual(-0.15);
-    expect(minY, `${label} var ${range.variantId} minY`).toBeGreaterThanOrEqual(-0.35);
+    const minFloor = range.variantId === 19 ? -0.86 : -0.35;
+    expect(minY, `${label} var ${range.variantId} minY`).toBeGreaterThanOrEqual(minFloor);
     expect(maxY, `${label} var ${range.variantId} maxY`).toBeLessThanOrEqual(1.05);
   }
 }

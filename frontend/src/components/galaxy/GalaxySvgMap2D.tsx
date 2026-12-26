@@ -249,11 +249,10 @@ export const GalaxySvgMap2D: React.FC<GalaxySvgMap2DProps> = React.memo(({
                   {cachedSectorCoords.has(sector.coord) && (
                     <polygon
                       points={hexPoints}
-                      fill="rgba(95, 191, 146, 0.12)"
-                      stroke="#5fbf92"
-                      strokeWidth={isSelected ? 1.8 : 1.2}
-                      strokeOpacity={0.9}
-                      strokeDasharray={isSelected ? undefined : '3,2'}
+                      fill="rgba(34, 197, 94, 0.30)"
+                      stroke="#34d399"
+                      strokeWidth={isSelected ? 2.0 : 1.5}
+                      strokeOpacity={0.95}
                       className="pointer-events-none"
                     />
                   )}

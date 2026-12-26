@@ -145,6 +145,9 @@ export function useSectorHexState(
       .fetchSectorFastCached(config)
       .then((fastGrid) => {
         if (cancelled) return;
+        if (!universeCache.hasCachedSector(sectorCacheKey)) {
+          universeCache.cacheLoadedSector(sectorCacheKey, fastGrid);
+        }
         setIsFromCache(false);
         setGridData((prev) => (!prev.isFastSkeleton && prev.systems.length > 0 && doesCachedSectorMatchConfig(prev, config) && prev.config.seed === config.seed ? prev : fastGrid));
         setIsGeneratingSector(false);

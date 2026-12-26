@@ -281,3 +281,199 @@ export function pushTiltedPanel(
   pushQuad(verts, inds, b2, b3, t3, t2, backMat);
   pushQuad(verts, inds, b3, b0, t0, t3, backMat);
 }
+
+/**
+ * Emits a rectangular box connecting any two 3D points `p0 -> p1` with half-width `r`
+ * (used for truss braces, pipelines, skybridges, and crane jibs).
+ */
+export function pushStrut(
+  verts: number[],
+  inds: number[],
+  p0: V3,
+  p1: V3,
+  r: number,
+  matTag: number
+): void {
+  const dx = p1[0] - p0[0], dy = p1[1] - p0[1], dz = p1[2] - p0[2];
+  const len = Math.hypot(dx, dy, dz);
+  if (len < 1e-4) return;
+  const fwd: V3 = [dx / len, dy / len, dz / len];
+  const upRef: V3 = Math.abs(fwd[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
+  const right = norm3(cross3(fwd, upRef));
+  const up = norm3(cross3(right, fwd));
+  const mk = (base: V3, sx: number, sy: number): V3 => [
+    base[0] + right[0] * sx + up[0] * sy,
+    base[1] + right[1] * sx + up[1] * sy,
+    base[2] + right[2] * sx + up[2] * sy,
+  ];
+  const a0 = mk(p0, -r, -r), a1 = mk(p0, r, -r), a2 = mk(p0, r, r), a3 = mk(p0, -r, r);
+  const b0 = mk(p1, -r, -r), b1 = mk(p1, r, -r), b2 = mk(p1, r, r), b3 = mk(p1, -r, r);
+  pushQuad(verts, inds, a0, b0, b1, a1, matTag);
+  pushQuad(verts, inds, a1, b1, b2, a2, matTag);
+  pushQuad(verts, inds, a2, b2, b3, a3, matTag);
+  pushQuad(verts, inds, a3, b3, b0, a0, matTag);
+}
+
+/**
+ * Recessed parapet roof rim + deck + small rooftop mechanical unit so Overview angles look grounded.
+ */
+export function pushSteppedRoofCap(
+  verts: number[],
+  inds: number[],
+  cx: number,
+  cz: number,
+  yTop: number,
+  hx: number,
+  hz: number,
+  hParapet: number,
+  wallMat: number,
+  roofMat: number = MAT_CONCRETE,
+  addMech = true
+): void {
+  const t = Math.min(hx, hz) * 0.14;
+  const y1 = yTop + hParapet;
+  // Recessed roof slab
+  pushQuad(verts, inds, [cx - hx + t, yTop + 0.002, cz + hz - t], [cx + hx - t, yTop + 0.002, cz + hz - t], [cx + hx - t, yTop + 0.002, cz - hz + t], [cx - hx + t, yTop + 0.002, cz - hz + t], roofMat);
+  // 4 thin perimeter parapet walls
+  pushBox(verts, inds, cx, cz + hz - t * 0.5, yTop, y1, hx, t * 0.5, wallMat, wallMat);
+  pushBox(verts, inds, cx, cz - hz + t * 0.5, yTop, y1, hx, t * 0.5, wallMat, wallMat);
+  pushBox(verts, inds, cx - hx + t * 0.5, cz, yTop, y1, t * 0.5, Math.max(0.01, hz - t), wallMat, wallMat);
+  pushBox(verts, inds, cx + hx - t * 0.5, cz, yTop, y1, t * 0.5, Math.max(0.01, hz - t), wallMat, wallMat);
+  if (addMech && hx > 0.12 && hz > 0.12) {
+    pushBox(verts, inds, cx - hx * 0.22, cz - hz * 0.16, yTop, yTop + hParapet * 1.9, hx * 0.28, hz * 0.26, MAT_METAL, MAT_METAL);
+  }
+}
+
+/**
+ * Articulated 4-legged lattice-truss tower (corner columns, horizontal decks & diagonal X-braces).
+ */
+export function pushLatticeTower(
+  verts: number[],
+  inds: number[],
+  cx: number,
+  cz: number,
+  y0: number,
+  y1: number,
+  r0: number,
+  r1: number,
+  tiers: number,
+  matTag: number = MAT_METAL,
+  legRadius?: number
+): void {
+  const legR = legRadius ?? Math.max(0.008, r0 * 0.14);
+  const braceR = legR * 0.55;
+  const cornerAt = (t: number, i: number): V3 => {
+    const y = y0 + (y1 - y0) * t;
+    const r = r0 + (r1 - r0) * t;
+    const sx = i === 0 || i === 3 ? -r : r;
+    const sz = i === 0 || i === 1 ? r : -r;
+    return [cx + sx, y, cz + sz];
+  };
+  for (let c = 0; c < 4; c++) {
+    pushStrut(verts, inds, cornerAt(0, c), cornerAt(1, c), legR, matTag);
+  }
+  for (let k = 0; k < tiers; k++) {
+    const t0 = k / tiers;
+    const t1 = (k + 1) / tiers;
+    for (let f = 0; f < 4; f++) {
+      const fN = (f + 1) & 3;
+      const a0 = cornerAt(t0, f);
+      const a1 = cornerAt(t0, fN);
+      const b0 = cornerAt(t1, f);
+      const b1 = cornerAt(t1, fN);
+      pushStrut(verts, inds, b0, b1, braceR * 1.1, matTag);
+      pushStrut(verts, inds, a0, b1, braceR, matTag);
+      if (tiers <= 4) pushStrut(verts, inds, a1, b0, braceR, matTag);
+    }
+  }
+}
+
+/**
+ * Slender tapered comms/lightning mast capped with a realistic pinpoint strobe light.
+ */
+export function pushSpireMast(
+  verts: number[],
+  inds: number[],
+  cx: number,
+  cz: number,
+  y0: number,
+  y1: number,
+  baseR: number,
+  matMetal: number = MAT_METAL,
+  matBeacon: number = MAT_BEACON
+): void {
+  const tipH = Math.min(0.022, Math.max(0.010, (y1 - y0) * 0.14));
+  const yShaft = Math.max(y0 + 0.01, y1 - tipH);
+  pushPrism(verts, inds, cx, cz, y0, yShaft, baseR, baseR * 0.35, 6, 0, matMetal, matMetal, true);
+  const br = Math.max(0.008, Math.min(0.016, baseR * 0.72));
+  pushBox(verts, inds, cx, cz, yShaft, y1, br, br, matBeacon, matBeacon);
+}
+
+/**
+ * Smooth vertical industrial tank with base skirt, equatorial weld rings & domed cap.
+ */
+export function pushRibbedTank(
+  verts: number[],
+  inds: number[],
+  cx: number,
+  cz: number,
+  y0: number,
+  y1: number,
+  r: number,
+  sides: number,
+  matWall: number = MAT_METAL,
+  matTrim: number = MAT_CONCRETE,
+  simple = false
+): void {
+  const domeH = Math.min(r * 0.85, (y1 - y0) * 0.28);
+  const yCylTop = y1 - domeH;
+  if (!simple) {
+    pushPrism(verts, inds, cx, cz, y0, y0 + 0.025, r * 1.07, r * 1.03, sides, 0, matTrim, matTrim, true);
+  }
+  pushPrism(verts, inds, cx, cz, y0, yCylTop, r, r, sides, 0, matWall, matWall, true);
+  pushDome(verts, inds, cx, cz, yCylTop, r, domeH, sides, simple ? 2 : 3, matWall);
+  if (!simple) {
+    const midY = (y0 + yCylTop) * 0.5;
+    pushPrism(verts, inds, cx, cz, midY - 0.008, midY + 0.008, r * 1.045, r * 1.045, sides, 0, matTrim, matTrim, true);
+    pushPrism(verts, inds, cx, cz, yCylTop - 0.012, yCylTop + 0.004, r * 1.045, r * 1.045, sides, 0, matTrim, matTrim, true);
+  }
+}
+
+/**
+ * Curtain-wall box framed by projecting corner/bay pilasters and cornice ledges
+ * so skyscrapers catch raking sunlight cleanly instead of reading as flat cubes.
+ */
+export function pushPilasterBox(
+  verts: number[],
+  inds: number[],
+  cx: number,
+  cz: number,
+  y0: number,
+  y1: number,
+  hx: number,
+  hz: number,
+  baysX: number,
+  baysZ: number,
+  wallMat: number,
+  trimMat: number,
+  roofMat: number = MAT_CONCRETE
+): void {
+  pushBox(verts, inds, cx, cz, y0, y1, hx, hz, wallMat, roofMat);
+  const pOut = Math.min(hx, hz) * 0.09 + 0.006;
+  const pThick = Math.min(hx, hz) * 0.11 + 0.006;
+  // Horizontal cornice band at top & base collar
+  const cH = Math.min(0.022, (y1 - y0) * 0.09);
+  pushBox(verts, inds, cx, cz, y1 - cH, y1, hx + pOut * 0.65, hz + pOut * 0.65, trimMat, roofMat);
+  // Vertical pilasters along ±Z faces
+  for (let i = 0; i <= baysX; i++) {
+    const px = cx - hx + (i / Math.max(1, baysX)) * hx * 2;
+    pushBox(verts, inds, px, cz + hz, y0, y1, pThick * 0.5, pOut, trimMat, trimMat);
+    pushBox(verts, inds, px, cz - hz, y0, y1, pThick * 0.5, pOut, trimMat, trimMat);
+  }
+  // Vertical pilasters along ±X faces (skip corners already placed)
+  for (let j = 1; j < baysZ; j++) {
+    const pz = cz - hz + (j / Math.max(1, baysZ)) * hz * 2;
+    pushBox(verts, inds, cx + hx, pz, y0, y1, pOut, pThick * 0.5, trimMat, trimMat);
+    pushBox(verts, inds, cx - hx, pz, y0, y1, pOut, pThick * 0.5, trimMat, trimMat);
+  }
+}

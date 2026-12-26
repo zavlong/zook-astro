@@ -396,37 +396,58 @@ fn evalTerrainFromDetail(
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  // Unified single call-site for both clipmap bake and 1-thread ground probe
+  // (`camProbeXZ.z > 0.5` probe-only, or appended Z-slice `gid.z == 60u`).
+  // Prevents D3D11/FXC from inlining `samplePlanetDetailed` + `evalTerrainFromDetail` 3×.
+  let isProbeOnly = bake.camProbeXZ.z > 0.5;
+  let isProbeSlice = !isProbeOnly && (gid.z == CLIPMAP_RING_COUNT * 5u);
+  let isProbe = isProbeOnly || isProbeSlice;
   let ringIdx = gid.z / 5u;
   let tap = gid.z % 5u;
-  if (gid.x >= CLIPMAP_BAKE_STRIDE || gid.y >= CLIPMAP_BAKE_STRIDE || ringIdx >= CLIPMAP_RING_COUNT) {
-    return;
+
+  var xz = bake.camProbeXZ.xy;
+  var idx: u32 = 0u;
+  var tapOffset = vec3<f32>(0.0);
+
+  if (isProbe) {
+    if (gid.x != 0u || gid.y != 0u || (isProbeOnly && gid.z != 0u)) {
+      return;
+    }
+  } else {
+    if (gid.x >= CLIPMAP_BAKE_STRIDE || gid.y >= CLIPMAP_BAKE_STRIDE || ringIdx >= CLIPMAP_RING_COUNT) {
+      return;
+    }
+    let rMeta = ringMeta[ringIdx];
+    if (rMeta.flags.x == 0u) {
+      return;
+    }
+    let cellSize = rMeta.originCellSkirt.z;
+    let eps = max(2.0, cellSize * 0.5);
+    xz = vec2<f32>(f32(gid.x) - 33.0, f32(gid.y) - 33.0) * cellSize + rMeta.originCellSkirt.xy;
+    idx = ringIdx * CLIPMAP_BAKE_VERTS_PER_RING + gid.y * CLIPMAP_BAKE_STRIDE + gid.x;
+    if (tap == 1u) {
+      tapOffset = bake.east.xyz * eps;
+    } else if (tap == 2u) {
+      tapOffset = -bake.east.xyz * eps;
+    } else if (tap == 3u) {
+      tapOffset = bake.north.xyz * eps;
+    } else if (tap == 4u) {
+      tapOffset = -bake.north.xyz * eps;
+    }
   }
-  let rMeta = ringMeta[ringIdx];
-  if (rMeta.flags.x == 0u) {
-    return;
-  }
-  let cellSize = rMeta.originCellSkirt.z;
-  let eps = max(2.0, cellSize * 0.5);
-  let xz = vec2<f32>(f32(gid.x) - 33.0, f32(gid.y) - 33.0) * cellSize + rMeta.originCellSkirt.xy;
-  let idx = ringIdx * CLIPMAP_BAKE_VERTS_PER_RING + gid.y * CLIPMAP_BAKE_STRIDE + gid.x;
+
   let R = max(bake.anchorDir.w, 1000.0);
   let invR = 1.0 / R;
-
-  var tapOffset = vec3<f32>(0.0);
-  if (tap == 1u) {
-    tapOffset = bake.east.xyz * eps;
-  } else if (tap == 2u) {
-    tapOffset = -bake.east.xyz * eps;
-  } else if (tap == 3u) {
-    tapOffset = bake.north.xyz * eps;
-  } else if (tap == 4u) {
-    tapOffset = -bake.north.xyz * eps;
-  }
-
   let localOffsetM = bake.east.xyz * xz.x + bake.north.xyz * xz.y + tapOffset;
   let dir3D = normalize(bake.anchorDir.xyz + localOffsetM * invR);
   let det = samplePlanetDetailed(dir3D, bake.planet);
   let res = evalTerrainFromDetail(det, dir3D, localOffsetM, R);
+
+  if (isProbe) {
+    let curDrop = (xz.x * xz.x + xz.y * xz.y) * (0.5 * invR);
+    groundProbeOut[0] = vec4<f32>(res.elevRefined, res.tempRefined, res.moistRefined, res.heightM - curDrop);
+    return;
+  }
 
   if (tap == 0u) {
     let curDrop = (xz.x * xz.x + xz.y * xz.y) * (0.5 * invR);
@@ -483,18 +504,4 @@ fn cs_normals(@builtin(global_invocation_id) gid: vec3<u32>) {
   let dhdyRender = dhdyPure - xz.y * invR;
   let nRender = normalize(vec3<f32>(-dhdxRender, 1.0, dhdyRender));
   bakedNormals[idx] = vec4<f32>(nRender, pureSlope);
-}
-
-// 1-thread continuous analytic ground probe for First-Person camera clamping
-@compute @workgroup_size(1)
-fn cs_ground_probe() {
-  let xz = bake.camProbeXZ.xy;
-  let R = max(bake.anchorDir.w, 1000.0);
-  let invR = 1.0 / R;
-  let localOffsetM = bake.east.xyz * xz.x + bake.north.xyz * xz.y;
-  let dir3D = normalize(bake.anchorDir.xyz + localOffsetM * invR);
-  let det = samplePlanetDetailed(dir3D, bake.planet);
-  let res = evalTerrainFromDetail(det, dir3D, localOffsetM, R);
-  let curDrop = (xz.x * xz.x + xz.y * xz.y) * (0.5 * invR);
-  groundProbeOut[0] = vec4<f32>(res.elevRefined, res.tempRefined, res.moistRefined, res.heightM - curDrop);
 }

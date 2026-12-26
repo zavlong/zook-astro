@@ -157,7 +157,7 @@ fn smootherstep(lo: f32, hi: f32, x: f32) -> f32 {
 
 fn sampleAtlasElev(d: vec3<f32>, lod: f32) -> f32 {
   let f = dirToCubeFaceUV(normalize(d));
-  let uv = (f.xy * 128.0 + vec2<f32>(1.0)) / 130.0;
+  let uv = (f.xy * 384.0 + vec2<f32>(1.0)) / 386.0;
   let lyr = getLayer(u32(f.z));
   return textureSampleLevel(atlasTex, atlasSampler, uv, lyr, lod).r;
 }
@@ -589,19 +589,20 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let dir = select(globeDir, mapDir, u.viewMode == 1u);
   let ddx = dpdx(dir);
   let ddy = dpdy(dir);
-  let lod = clamp(log2(max(max(length(ddx), length(ddy)) * 64.0, 1e-5)), 0.0, 7.0);
+  let lod = clamp(log2(max(max(length(ddx), length(ddy)) * 192.0, 1e-5)), 0.0, 8.0);
 
   let faceUV = dirToCubeFaceUV(dir);
-  let atlasUV = (faceUV.xy * 128.0 + vec2<f32>(1.0)) / 130.0;
+  let atlasUV = (faceUV.xy * 384.0 + vec2<f32>(1.0)) / 386.0;
   let layer = getLayer(u32(faceUV.z));
   let raw = textureSampleLevel(atlasTex, atlasSampler, atlasUV, layer, lod);
-  let tStep = 1.0 / 130.0;
+  let tStep = 1.0 / 386.0;
+  let resScale = 384.0 / 128.0;
   let fL = textureSampleLevel(atlasTex, atlasSampler, atlasUV + vec2<f32>(-tStep, 0.0), layer, lod).r;
   let fR = textureSampleLevel(atlasTex, atlasSampler, atlasUV + vec2<f32>(tStep, 0.0), layer, lod).r;
   let fD = textureSampleLevel(atlasTex, atlasSampler, atlasUV + vec2<f32>(0.0, -tStep), layer, lod).r;
   let fU = textureSampleLevel(atlasTex, atlasSampler, atlasUV + vec2<f32>(0.0, tStep), layer, lod).r;
-  let fissureCurv = max(0.0, (fL + fR + fD + fU) * 0.25 - clamp(raw.r, 0.0, 1.0));
-  let atlasSlope = length(vec2<f32>(fR - fL, fU - fD));
+  let fissureCurv = max(0.0, (fL + fR + fD + fU) * 0.25 - clamp(raw.r, 0.0, 1.0)) * (resScale * 1.45);
+  let atlasSlope = length(vec2<f32>(fR - fL, fU - fD)) * resScale;
   let pxFootprint = max(length(ddx), length(ddy));
   let evalOut = evaluateLayerColor(raw, dir, fissureCurv, atlasSlope, lod, pxFootprint);
   var col = evalOut.color;

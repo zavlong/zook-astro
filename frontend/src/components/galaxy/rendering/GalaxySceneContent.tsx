@@ -35,6 +35,7 @@ export interface GalaxyScene3DProps {
   sectorByCoordMap: Map<string, GalaxySectorHex>;
   selectedSector: GalaxySectorHex | null;
   hoveredSector: GalaxySectorHex | null;
+  cachedSectorCoords?: Set<string>;
   showHexBoundaries: boolean;
   showGasAndDust?: boolean;
   sectorOpacity: number;
@@ -173,6 +174,7 @@ export const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
   sectorByCoordMap,
   selectedSector,
   hoveredSector,
+  cachedSectorCoords,
   showHexBoundaries,
   showGasAndDust = true,
   sectorOpacity,
@@ -332,6 +334,56 @@ export const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
   }, [starfields, cloudMats, sectorOpacity, glowOpacity]);
 
   const { columns, rows } = galaxyData.config;
+
+  // Green filled hex tiles + crisp emerald outlines for explored (cached) sectors
+  const exploredGeo = useMemo(() => {
+    if (!cachedSectorCoords || cachedSectorCoords.size === 0) {
+      return { fillGeo: null, ringGeo: null, count: 0 };
+    }
+    const matched = galaxyData.sectors.filter((s) => cachedSectorCoords.has(s.coord));
+    if (matched.length === 0) {
+      return { fillGeo: null, ringGeo: null, count: 0 };
+    }
+    const fillVerts = new Float32Array(matched.length * 6 * 3 * 3);
+    const ringVerts = new Float32Array(matched.length * 12 * 3);
+    const fillR = GALAXY_3D_HEX_RADIUS * 0.96;
+    const ringR = GALAXY_3D_HEX_RADIUS * 1.0;
+    let fPtr = 0;
+    let rPtr = 0;
+    for (let sIdx = 0; sIdx < matched.length; sIdx++) {
+      const s = matched[sIdx];
+      const c = sectorToWorldXZ(s.col, s.row, columns, rows);
+      for (let i = 0; i < 6; i++) {
+        const a0 = ((60 * i - 30) * Math.PI) / 180;
+        const a1 = ((60 * (i + 1) - 30) * Math.PI) / 180;
+        fillVerts[fPtr++] = c.x;
+        fillVerts[fPtr++] = 0.08;
+        fillVerts[fPtr++] = c.z;
+        fillVerts[fPtr++] = c.x + fillR * Math.cos(a0);
+        fillVerts[fPtr++] = 0.08;
+        fillVerts[fPtr++] = c.z + fillR * Math.sin(a0);
+        fillVerts[fPtr++] = c.x + fillR * Math.cos(a1);
+        fillVerts[fPtr++] = 0.08;
+        fillVerts[fPtr++] = c.z + fillR * Math.sin(a1);
+      }
+      const ring = buildHexRingPositions(c.x, c.z, ringR, 0.14);
+      ringVerts.set(ring, rPtr);
+      rPtr += ring.length;
+    }
+    const fillGeo = new THREE.BufferGeometry();
+    fillGeo.setAttribute('position', new THREE.BufferAttribute(fillVerts, 3));
+    const ringGeo = new THREE.BufferGeometry();
+    ringGeo.setAttribute('position', new THREE.BufferAttribute(ringVerts, 3));
+    return { fillGeo, ringGeo, count: matched.length };
+  }, [cachedSectorCoords, galaxyData.sectors, columns, rows]);
+
+  useEffect(() => {
+    return () => {
+      exploredGeo.fillGeo?.dispose();
+      exploredGeo.ringGeo?.dispose();
+    };
+  }, [exploredGeo]);
+
   const pickSector = (e: ThreeEvent<PointerEvent | MouseEvent>): GalaxySectorHex | null => {
     const coord = worldXZToSectorCoord(e.point.x, e.point.z, columns, rows);
     return coord ? sectorByCoordMap.get(coord) ?? null : null;
@@ -395,6 +447,23 @@ export const GalaxySceneContent: React.FC<GalaxyScene3DProps> = ({
         <lineSegments geometry={geometries.hexGeo} renderOrder={6} raycast={NOOP_RAYCAST}>
           <lineBasicMaterial color="#8db7dc" transparent opacity={0.22} />
         </lineSegments>
+      )}
+      {exploredGeo.count > 0 && exploredGeo.fillGeo && exploredGeo.ringGeo && (
+        <>
+          <mesh geometry={exploredGeo.fillGeo} renderOrder={8} raycast={NOOP_RAYCAST}>
+            <meshBasicMaterial
+              color="#22c55e"
+              transparent
+              opacity={0.34}
+              depthWrite={false}
+              depthTest={false}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+          <lineSegments geometry={exploredGeo.ringGeo} renderOrder={9} raycast={NOOP_RAYCAST}>
+            <lineBasicMaterial color="#4ade80" transparent opacity={0.96} depthTest={false} />
+          </lineSegments>
+        </>
       )}
       {selectedSector && (
         <SectorReticle

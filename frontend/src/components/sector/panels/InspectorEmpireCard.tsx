@@ -4,11 +4,17 @@ import type { SectorHexSystem } from '../../../core/data/sectorData';
 import type { SectorEmpire } from '../../../core/data/empireData';
 import { parsePlanetKey } from '../../../core/data/empireSession';
 import { Badge, Button, TelemetryStat } from '../../ui';
+import type {
+  ColonyPopulationEntry,
+  SystemPopulationSummary,
+} from './useSystemColonyPopulations';
 
 export interface InspectorEmpireCardProps {
   selectedSystem: SectorHexSystem;
   systemEmpire: SectorEmpire | undefined;
   activeEmpire: SectorEmpire | null;
+  populationSummary?: SystemPopulationSummary;
+  colonyPopulations?: Map<string, ColonyPopulationEntry>;
   onClaimToggle: (sys: SectorHexSystem) => void;
   onOpenSpawnEmpireModal: (sys: SectorHexSystem) => void;
 }
@@ -17,6 +23,8 @@ export const InspectorEmpireCard: React.FC<InspectorEmpireCardProps> = ({
   selectedSystem,
   systemEmpire,
   activeEmpire,
+  populationSummary,
+  colonyPopulations,
   onClaimToggle,
   onOpenSpawnEmpireModal,
 }) => {
@@ -48,7 +56,9 @@ export const InspectorEmpireCard: React.FC<InspectorEmpireCardProps> = ({
           </Badge>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 p-2 rounded-sm bg-surface-2 border border-line">
+        <div
+          className={`grid ${populationSummary?.hasColonies ? 'grid-cols-3' : 'grid-cols-2'} gap-2 p-2 rounded-sm bg-surface-2 border border-line`}
+        >
           <TelemetryStat
             size="sm"
             label="Realm Size"
@@ -60,6 +70,18 @@ export const InspectorEmpireCard: React.FC<InspectorEmpireCardProps> = ({
             label="Homeworld"
             value={systemEmpire.homeworldName}
           />
+          {populationSummary?.hasColonies && (
+            <TelemetryStat
+              size="sm"
+              label="System Pop"
+              tone="accent"
+              value={
+                populationSummary.isLoading && populationSummary.total === 0
+                  ? '…'
+                  : populationSummary.formatted
+              }
+            />
+          )}
         </div>
 
         {systemEmpire.government && (
@@ -85,17 +107,25 @@ export const InspectorEmpireCard: React.FC<InspectorEmpireCardProps> = ({
             {systemPlanetKeys.map((k) => {
               const parsed = parsePlanetKey(k);
               const des = systemEmpire.planetDesignations?.[k] || 'Colony';
+              const popEntry = colonyPopulations?.get(k);
               return (
                 <div
                   key={k}
-                  className="flex items-center justify-between text-[11px] py-0.5"
+                  className="flex items-center justify-between gap-2 text-[11px] py-0.5"
                 >
                   <span className="text-ink truncate">
                     {parsed.label || parsed.planetRole.toUpperCase()}
                   </span>
-                  <Badge tone="signal" variant="soft">
-                    {des}
-                  </Badge>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {popEntry && (
+                      <span className="zk-num text-[10px] text-ink-2">
+                        {popEntry.formatted}
+                      </span>
+                    )}
+                    <Badge tone="signal" variant="soft">
+                      {des}
+                    </Badge>
+                  </div>
                 </div>
               );
             })}

@@ -50,6 +50,7 @@ import {
   cameraViewMatrix,
   modelNormalMatrix,
 } from 'three/tsl';
+import { TILE_ALLOC_SIZE, TILE_INTERIOR_SIZE } from './tileAtlasAllocator';
 import type { PlanetParams } from './planetParams';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
 import {
@@ -255,17 +256,18 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
 
     // Gutter-safe atlas sampling (uniform top-level for Tint)
     const baseUv = uv();
-    const atlasUV = baseUv.mul(128.0).add(1.0).div(130.0);
+    const atlasUV = baseUv.mul(TILE_INTERIOR_SIZE).add(1.0).div(TILE_ALLOC_SIZE);
     const raw = texture(atlasTexture, atlasUV).depth(layerIdx).toVar();
-    const tStep = float(1.0 / 130.0);
+    const tStep = float(1.0 / TILE_ALLOC_SIZE);
+    const resScale = TILE_INTERIOR_SIZE / 128.0;
     const hL = texture(atlasTexture, atlasUV.add(vec2(tStep.negate(), 0.0))).depth(layerIdx).r.toVar();
     const hR = texture(atlasTexture, atlasUV.add(vec2(tStep, 0.0))).depth(layerIdx).r.toVar();
     const hD = texture(atlasTexture, atlasUV.add(vec2(0.0, tStep.negate()))).depth(layerIdx).r.toVar();
     const hU = texture(atlasTexture, atlasUV.add(vec2(0.0, tStep))).depth(layerIdx).r.toVar();
     const dUvX = dFdx(atlasUV);
     const dUvY = dFdy(atlasUV);
-    const dHdu = hR.sub(hL).mul(65.0);
-    const dHdv = hU.sub(hD).mul(65.0);
+    const dHdu = hR.sub(hL).mul(TILE_ALLOC_SIZE * 0.5);
+    const dHdv = hU.sub(hD).mul(TILE_ALLOC_SIZE * 0.5);
     const dHx = dHdu.mul(dUvX.x).add(dHdv.mul(dUvX.y));
     const dHy = dHdu.mul(dUvY.x).add(dHdv.mul(dUvY.y));
     const p = normalize(positionLocal).toVar();
@@ -288,7 +290,7 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
 
     If(uHasAtlas.greaterThan(0.5).and(uSimplified.lessThanEqual(0.5)), () => {
       const elev = clamp(raw.r, 0.0, 1.0);
-      const valleyCurv = max(float(0.0), hL.add(hR).add(hD).add(hU).mul(0.25).sub(elev));
+      const valleyCurv = max(float(0.0), hL.add(hR).add(hD).add(hU).mul(0.25).sub(elev)).mul(resScale * 1.45);
       const physA = vec4(uSeaLevel, uFreezingK, uHasBiosphere, uHasLiquid).toVar();
       const physB = vec4(uIsMolten, uIsNoSurface, valleyCurv, 0.0).toVar();
       const masks = wgslEvalSurfaceMasks({ raw, physA, physB }).toVar();
@@ -300,7 +302,7 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
       const hasFreeze = step(1.0, uFreezingK).mul(float(1.0).sub(uIsMolten));
       const dT = mix(raw.g.sub(273.15), raw.g.sub(uFreezingK), step(0.5, hasFreeze)).toVar();
       const depthNorm = clamp(uSeaLevel.sub(elev).div(max(float(0.01), uSeaLevel)), 0.0, 1.0);
-      const atlasSlope = length(vec2(hR.sub(hL), hU.sub(hD))).toVar();
+      const atlasSlope = length(vec2(hR.sub(hL), hU.sub(hD))).mul(resScale).toVar();
       const pxFoot = max(length(dPx), length(dPy)).toVar();
       const isSat = uDisplayLayer.equal(uint(0));
       const isSatOrBiome = isSat.or(uDisplayLayer.equal(uint(1)));

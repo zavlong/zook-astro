@@ -17,6 +17,7 @@ import {
   cityPlacementModeToFloat,
   compressSurfaceRadiusM,
   createTSLAtlasPlanetMaterial,
+  createTSLFallbackPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
   createTSLPlanetRingMaterial,
   derivePlanetVisualPalette,
@@ -123,6 +124,30 @@ export const PlanetNode3D: React.FC<{
   }, [spec.orbitPositions]);
 
   const rendererAtlas = useRendererPlanetAtlas();
+
+  const bodyParamsAndPalette = useMemo(
+    () => ({
+      params: buildPlanetParamsForBody(spec.planet, null, zone, stars),
+      palette: derivePlanetVisualPalette(spec.planet, null, zone, stars),
+    }),
+    [spec.planet, zone, stars]
+  );
+
+  const fallbackHandle = useMemo(
+    () =>
+      createTSLFallbackPlanetMaterial({
+        params: bodyParamsAndPalette.params,
+        palette: bodyParamsAndPalette.palette,
+        baseColorHex: spec.baseColorHex,
+        lightDir: new THREE.Vector3(1, 0.2, 0),
+        opacity: 1.0,
+      }),
+    [spec.baseColorHex]
+  );
+  useEffect(() => {
+    fallbackHandle.applyBody(bodyParamsAndPalette.params, bodyParamsAndPalette.palette);
+  }, [fallbackHandle, bodyParamsAndPalette]);
+  useEffect(() => () => fallbackHandle.dispose(), [fallbackHandle]);
 
   const atlasHandle = useMemo(() => {
     if (!rendererAtlas) return null;
@@ -301,10 +326,10 @@ export const PlanetNode3D: React.FC<{
     const lod = classifyBodyLOD(pixelDiameter, tmpLod.current);
 
     if (spinRef.current) {
-      spinRef.current.visible = Boolean(atlasHandle) && lod.renderMesh;
+      spinRef.current.visible = lod.renderMesh;
     }
     if (atmoRef.current) {
-      atmoRef.current.visible = Boolean(atlasHandle) && lod.enableAtmosphere;
+      atmoRef.current.visible = lod.enableAtmosphere;
     }
     if (ringRef.current) {
       ringRef.current.visible = lod.enableRings;
@@ -314,12 +339,15 @@ export const PlanetNode3D: React.FC<{
     }
     stationVisibleRef.current = lod.tier === 'full-3d';
 
-    if (lod.renderMesh && atlasHandle) {
-      atlasHandle.uniforms.opacity.value = lod.meshOpacity;
-      atlasHandle.uniforms.simplified.value = lod.simplified ? 1.0 : 0.0;
+    if (lod.renderMesh) {
+      const activeMat = atlasHandle ?? fallbackHandle;
+      activeMat.uniforms.opacity.value = lod.meshOpacity;
+      if (atlasHandle) {
+        atlasHandle.uniforms.simplified.value = lod.simplified ? 1.0 : 0.0;
+      }
 
-      if (zoneWorld && computeUnitLightDirF64(planetWorld, zoneWorld, atlasHandle.uniforms.lightDir.value)) {
-        const lDir = atlasHandle.uniforms.lightDir.value;
+      if (zoneWorld && computeUnitLightDirF64(planetWorld, zoneWorld, activeMat.uniforms.lightDir.value)) {
+        const lDir = activeMat.uniforms.lightDir.value;
         if (atmoHandle) {
           atmoHandle.uniforms.lightDir.value.copy(lDir);
         }
@@ -332,7 +360,7 @@ export const PlanetNode3D: React.FC<{
       if (!spec.isTidallyLocked && isPlaying && spinRef.current) {
         spinRef.current.rotation.y += Math.min(delta, 0.05) * spec.rotationSpeedRadPerSec;
       }
-      if (isPlaying) {
+      if (isPlaying && atlasHandle) {
         atlasHandle.uniforms.time.value += Math.min(delta, 0.05);
       }
 
@@ -419,8 +447,7 @@ export const PlanetNode3D: React.FC<{
             ref={spinRef}
             geometry={UNIT_CUBESPHERE_HIGH}
             scale={spec.visualRadius}
-            material={atlasHandle?.material}
-            visible={Boolean(atlasHandle)}
+            material={atlasHandle ? atlasHandle.material : fallbackHandle.material}
             {...pickHandlers}
           />
           <mesh

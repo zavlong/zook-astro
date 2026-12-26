@@ -16,6 +16,7 @@ import {
   cityPlacementModeToFloat,
   compressSurfaceRadiusM,
   createTSLAtlasPlanetMaterial,
+  createTSLFallbackPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
   derivePlanetVisualPalette,
   encodeRuralIntensity,
@@ -123,6 +124,30 @@ export const MoonNode3D: React.FC<{
   const skyRgb = useMemo(() => hexToRgbTuple(m.baseColorHex, 0.72), [m.baseColorHex]);
 
   const rendererAtlas = useRendererPlanetAtlas();
+
+  const bodyParamsAndPalette = useMemo(
+    () => ({
+      params: buildPlanetParamsForBody(parentPlanet, m.moon, zone, stars),
+      palette: derivePlanetVisualPalette(parentPlanet, m.moon, zone, stars),
+    }),
+    [parentPlanet, m.moon, zone, stars]
+  );
+
+  const fallbackHandle = useMemo(
+    () =>
+      createTSLFallbackPlanetMaterial({
+        params: bodyParamsAndPalette.params,
+        palette: bodyParamsAndPalette.palette,
+        baseColorHex: m.baseColorHex,
+        lightDir: new THREE.Vector3(1, 0.2, 0),
+        opacity: 1.0,
+      }),
+    [m.baseColorHex]
+  );
+  useEffect(() => {
+    fallbackHandle.applyBody(bodyParamsAndPalette.params, bodyParamsAndPalette.palette);
+  }, [fallbackHandle, bodyParamsAndPalette]);
+  useEffect(() => () => fallbackHandle.dispose(), [fallbackHandle]);
 
   const atlasHandle = useMemo(() => {
     if (!rendererAtlas) return null;
@@ -284,24 +309,27 @@ export const MoonNode3D: React.FC<{
     const lod = classifyBodyLOD(pixelDiameter, tmpLod.current);
 
     if (spinRef.current) {
-      spinRef.current.visible = Boolean(atlasHandle) && lod.renderMesh;
+      spinRef.current.visible = lod.renderMesh;
     }
     if (atmoRef.current) {
-      atmoRef.current.visible = Boolean(atlasHandle) && lod.enableAtmosphere;
+      atmoRef.current.visible = lod.enableAtmosphere;
     }
     if (pickRef.current) {
       pickRef.current.visible = !lod.renderMesh || m.visualRadius < 0.06;
     }
     stationVisibleRef.current = lod.tier === 'full-3d';
 
-    if (lod.renderMesh && atlasHandle) {
-      atlasHandle.uniforms.opacity.value = lod.meshOpacity;
-      atlasHandle.uniforms.simplified.value = lod.simplified ? 1.0 : 0.0;
+    if (lod.renderMesh) {
+      const activeMat = atlasHandle ?? fallbackHandle;
+      activeMat.uniforms.opacity.value = lod.meshOpacity;
+      if (atlasHandle) {
+        atlasHandle.uniforms.simplified.value = lod.simplified ? 1.0 : 0.0;
+      }
 
       const starWorld = originStore.getBodyWorldPos(hostZoneKey);
-      if (starWorld && computeUnitLightDirF64(moonWorld, starWorld, atlasHandle.uniforms.lightDir.value)) {
+      if (starWorld && computeUnitLightDirF64(moonWorld, starWorld, activeMat.uniforms.lightDir.value)) {
         if (moonAtmoHandle) {
-          moonAtmoHandle.uniforms.lightDir.value.copy(atlasHandle.uniforms.lightDir.value);
+          moonAtmoHandle.uniforms.lightDir.value.copy(activeMat.uniforms.lightDir.value);
         }
       }
 
@@ -312,7 +340,7 @@ export const MoonNode3D: React.FC<{
           -localOrbitOffset.current.z
         );
       }
-      if (isPlaying) {
+      if (isPlaying && atlasHandle) {
         atlasHandle.uniforms.time.value += Math.min(delta, 0.05);
       }
 
@@ -383,8 +411,7 @@ export const MoonNode3D: React.FC<{
           ref={spinRef}
           geometry={UNIT_CUBESPHERE_MED}
           scale={m.visualRadius}
-          material={atlasHandle?.material}
-          visible={Boolean(atlasHandle)}
+          material={atlasHandle ? atlasHandle.material : fallbackHandle.material}
           onPointerOver={(e) => {
             e.stopPropagation();
             hoverMoon();

@@ -16,18 +16,18 @@ import {
 } from './tileAtlasAllocator';
 
 describe('TileAtlasAllocator & TileJob packer (Stage 2)', () => {
-  it('defines 130x130 guttered tiles with 8 mip levels and 96-byte TileJob stride', () => {
-    expect(TILE_INTERIOR_SIZE).toBe(128);
+  it('defines 386x386 guttered tiles with 9 mip levels and 96-byte TileJob stride', () => {
+    expect(TILE_INTERIOR_SIZE).toBe(384);
     expect(TILE_GUTTER).toBe(1);
-    expect(TILE_ALLOC_SIZE).toBe(130);
-    expect(TILE_MIP_LEVEL_COUNT).toBe(8);
+    expect(TILE_ALLOC_SIZE).toBe(386);
+    expect(TILE_MIP_LEVEL_COUNT).toBe(9);
     expect(TILE_JOB_WORD_COUNT).toBe(24);
     expect(TILE_JOB_BYTE_LENGTH).toBe(96);
 
     const dims = Array.from({ length: TILE_MIP_LEVEL_COUNT }, (_, m) =>
       getMipDimension(TILE_ALLOC_SIZE, m)
     );
-    expect(dims).toEqual([130, 65, 32, 16, 8, 4, 2, 1]);
+    expect(dims).toEqual([386, 193, 96, 48, 24, 12, 6, 3, 1]);
   });
 
   it('performs LRU eviction, protects pinned slots, and releases planets cleanly', () => {
@@ -96,12 +96,12 @@ describe('TileAtlasAllocator & TileJob packer (Stage 2)', () => {
     expect(dv.getUint32(96 + 32 + 36, true)).toBe(PLANET_TECTONIC_MODE.TIDAL_VOLCANIC);
   });
 
-  it('keeps fused WGSL tile & mip kernels aligned with rgba16float 130x130 layout', () => {
+  it('keeps fused WGSL tile & mip kernels aligned with rgba16float 386x386 layout', () => {
     expect(generateTileWgsl).toMatch(/struct\s+TileJob/);
     expect(generateTileWgsl).toMatch(/texture_storage_2d_array<rgba16float,\s*write>/);
     expect(generateTileWgsl).toMatch(/textureStore\(/);
-    expect(generateTileWgsl).toMatch(/130u/);
-    expect(generateTileWgsl).toMatch(/128\.0/);
+    expect(generateTileWgsl).toMatch(/386u/);
+    expect(generateTileWgsl).toMatch(/384\.0/);
     expect(generateTileMipWgsl).toMatch(/texture_2d_array<f32>/);
     expect(generateTileMipWgsl).toMatch(/texture_storage_2d_array<rgba16float,\s*write>/);
     expect(generateTileMipWgsl).toMatch(/textureLoad\(/);

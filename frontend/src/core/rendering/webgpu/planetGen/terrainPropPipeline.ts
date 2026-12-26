@@ -15,7 +15,7 @@ import terrainMarineFloraWgsl from './terrainMarineFlora.wgsl?raw';
 import terrainShrubsWgsl from './terrainShrubs.wgsl?raw';
 import terrainCityFieldWgsl from './terrainCityField.wgsl?raw';
 import terrainCitiesWgsl from './terrainCities.wgsl?raw';
-import type { SharedPlanetGpuContext } from './sharedPlanetGpu';
+import type { SharedPlanetGpuDevice } from './sharedPlanetGpu';
 import {
   CITY_INSTANCE_STRIDE,
   CITY_MAX_PER_VARIANT,
@@ -204,7 +204,7 @@ function fillIndirectArgs(
 }
 
 export async function createSharedPropResources(
-  ctx: SharedPlanetGpuContext,
+  ctx: SharedPlanetGpuDevice,
   compileShaderOrThrow: (device: GPUDevice, label: string, code: string) => Promise<GPUShaderModule>
 ): Promise<SharedPropResources> {
   const device = ctx.device;

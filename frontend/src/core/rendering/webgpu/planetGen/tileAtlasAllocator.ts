@@ -13,10 +13,10 @@ import {
   type PlanetParams,
 } from './planetParams';
 
-export const TILE_INTERIOR_SIZE = 128;
+export const TILE_INTERIOR_SIZE = 384;
 export const TILE_GUTTER = 1;
-export const TILE_ALLOC_SIZE = TILE_INTERIOR_SIZE + TILE_GUTTER * 2; // 130
-export const TILE_MIP_LEVEL_COUNT = Math.floor(Math.log2(TILE_ALLOC_SIZE)) + 1; // 8 (130->65->32->16->8->4->2->1)
+export const TILE_ALLOC_SIZE = TILE_INTERIOR_SIZE + TILE_GUTTER * 2; // 386
+export const TILE_MIP_LEVEL_COUNT = Math.floor(Math.log2(TILE_ALLOC_SIZE)) + 1; // 9 (386->193->96->48->24->12->6->3->1)
 export const CUBE_FACE_COUNT = 6;
 
 /** `TileJob` storage struct size: 32-byte header (8 words) + 64-byte `PlanetParams` (16 words) = 96 bytes. */
@@ -24,7 +24,7 @@ export const TILE_JOB_HEADER_WORDS = 8;
 export const TILE_JOB_WORD_COUNT = TILE_JOB_HEADER_WORDS + PLANET_PARAMS_WORD_COUNT; // 24
 export const TILE_JOB_BYTE_LENGTH = TILE_JOB_WORD_COUNT * 4; // 96
 
-export const DEFAULT_ATLAS_CAPACITY = 192;
+export const DEFAULT_ATLAS_CAPACITY = 144;
 export const DEFAULT_MAX_BATCH_SIZE = 32;
 
 /** Cube-sphere face index: 0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z. */

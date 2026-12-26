@@ -23,12 +23,16 @@ import {
   computeEffectiveSolarIntensity,
   computeSpaceportCount,
   computeTargetCityCount,
+  distributeCityPopulations,
   encodeRuralIntensity,
   evalAgriSuitabilityCpu,
   evalMineSuitabilityCpu,
   evalSolarSuitabilityCpu,
   evalSingleCitySiteCpu,
+  formatCityPopulation,
+  generateCityName,
   generateRandomCityCandidateDirs,
+  generateSpaceportName,
   isSyntheticOrCybernetic,
   normalizeColonyTechLevel,
   packCityPointsStorage,
@@ -624,5 +628,43 @@ describe('planetCityField (Step 1: CityPoint seeds, Downtown & Suburbs)', () => 
       'synthetic'
     );
     expect(desertTel.biome).toBe('Solar Array');
+  });
+
+  it('generates deterministic unique city & spaceport names and bounded Zipf populations', () => {
+    const usedA = new Set<string>();
+    const namesA = Array.from({ length: 12 }, (_, i) =>
+      generateCityName(424242, i, { isFloating: i % 3 === 0, isDomed: i % 4 === 1, usedNames: usedA })
+    );
+    const usedB = new Set<string>();
+    const namesB = Array.from({ length: 12 }, (_, i) =>
+      generateCityName(424242, i, { isFloating: i % 3 === 0, isDomed: i % 4 === 1, usedNames: usedB })
+    );
+    expect(namesA).toEqual(namesB);
+    expect(new Set(namesA).size).toBe(12);
+    expect(generateSpaceportName(namesA[0], 424242, 0)).toBe(generateSpaceportName(namesA[0], 424242, 0));
+    expect(generateSpaceportName(namesA[0], 424242, 0).length).toBeGreaterThan(5);
+
+    const mockSites: CityPoint[] = namesA.map((name, i) => ({
+      dir: [1, 0, 0],
+      lat: i,
+      lon: i * 5,
+      coreRadius: 0.004,
+      suburbRadius: 0.015 - i * 0.0005,
+      radiusRad: 0.015 - i * 0.0005,
+      seed: i / 12,
+      name,
+    }));
+    const pops = distributeCityPopulations(mockSites, 6_000_000_000, 'Capital', 424242);
+    expect(pops).toHaveLength(12);
+    expect(pops[0]).toBeGreaterThan(pops[5]);
+    const total = pops.reduce((a, b) => a + b, 0);
+    expect(total).toBeGreaterThan(0);
+    expect(total).toBeLessThanOrEqual(6_000_000_000);
+
+    expect(formatCityPopulation(2_410_000_000)).toBe('2.41B');
+    expect(formatCityPopulation(482_000_000)).toBe('482M');
+    expect(formatCityPopulation(12_600_000)).toBe('12.6M');
+    expect(formatCityPopulation(840_000)).toBe('840K');
+    expect(formatCityPopulation(42_500)).toBe('42.5K');
   });
 });

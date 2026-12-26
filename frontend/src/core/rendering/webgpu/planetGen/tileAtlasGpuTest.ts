@@ -35,7 +35,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
   let req = probes[idx];
-  let atlasUV = (req.uv * 128.0 + vec2<f32>(1.0)) / 130.0;
+  let atlasUV = (req.uv * 384.0 + vec2<f32>(1.0)) / 386.0;
   results[idx] = textureSampleLevel(atlasTex, atlasSampler, atlasUV, i32(req.layer), req.mip);
 }
 `;

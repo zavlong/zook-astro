@@ -1,8 +1,11 @@
 /**
  * Zook Astro — Procedural Rural Farming, Mining, Port, Spaceport & Translucent Dome Meshes
  *
- * Variants `10..23` of the unified 24-archetype city/prop atlas plus translucent
+ * Variants `10..27` of the unified 28-archetype city/prop atlas plus translucent
  * geodesic dome shell geometry (`DOME_MAX_INSTANCES = 128`).
+ * Hero Spaceport (Variant `19`) features a deep `-0.82` armored retaining skirt,
+ * real 4-legged lattice gantry towers, blast-deflector pads, ribbed cryo tanks
+ * with pipeline manifolds, ATC observation cab, and restrained pinpoint beacons.
  */
 
 import type { PropVariantRange } from './terrainRockIceMesh';
@@ -22,7 +25,11 @@ import {
   pushConeHeap,
   pushDome,
   pushGableBox,
+  pushLatticeTower,
   pushPrism,
+  pushRibbedTank,
+  pushSpireMast,
+  pushStrut,
   pushTiltedPanel,
 } from './terrainCityPrimitives';
 
@@ -36,47 +43,57 @@ export function buildRuralAndInfrastructureVariant(
 ): void {
   switch (v) {
     case 10: {
-      // Barn + hay bales / yard
+      // Barn + hay bales / fenced yard
       pushBox(verts, inds, 0, 0, PLINTH_Y, 0.06, 0.56, 0.48, MAT_CONCRETE, MAT_CONCRETE);
       pushGableBox(verts, inds, -0.08, 0.0, 0.06, 0.46, 0.78, 0.34, 0.24, MAT_CROP_WOOD, MAT_METAL);
       if (!simple) {
-        pushPrism(verts, inds, 0.36, 0.16, 0.06, 0.20, 0.10, 0.10, 6, 0, MAT_CROP_WOOD, MAT_CROP_WOOD);
-        pushPrism(verts, inds, 0.38, -0.10, 0.06, 0.20, 0.10, 0.10, 6, 0.4, MAT_CROP_WOOD, MAT_CROP_WOOD);
+        pushBox(verts, inds, -0.08, 0.245, 0.08, 0.34, 0.11, 0.012, MAT_METAL, MAT_METAL);
+        pushBox(verts, inds, -0.08, 0.0, 0.76, 0.84, 0.06, 0.06, MAT_METAL, MAT_METAL);
+        pushPrism(verts, inds, 0.36, 0.16, 0.06, 0.20, 0.10, 0.10, 10, 0, MAT_CROP_WOOD, MAT_CROP_WOOD, true);
+        pushPrism(verts, inds, 0.38, -0.10, 0.06, 0.20, 0.10, 0.10, 10, 0.4, MAT_CROP_WOOD, MAT_CROP_WOOD, true);
         pushBox(verts, inds, 0.36, -0.30, 0.06, 0.18, 0.12, 0.08, MAT_CROP_WOOD, MAT_METAL);
       }
       break;
     }
     case 11: {
-      // Twin cylindrical grain silos + elevated water tank
+      // Twin ribbed cylindrical grain silos + elevated water tower
       pushBox(verts, inds, 0, 0, PLINTH_Y, 0.06, 0.52, 0.46, MAT_CONCRETE, MAT_CONCRETE);
-      const sides = simple ? 6 : 10;
-      pushPrism(verts, inds, -0.22, 0.04, 0.06, 0.80, 0.16, 0.16, sides, 0, MAT_METAL, MAT_METAL, true);
-      pushDome(verts, inds, -0.22, 0.04, 0.80, 0.16, 0.14, sides, simple ? 2 : 3, MAT_METAL);
-      pushPrism(verts, inds, 0.10, 0.04, 0.06, 0.72, 0.14, 0.14, sides, 0, MAT_METAL, MAT_METAL, true);
-      pushDome(verts, inds, 0.10, 0.04, 0.72, 0.14, 0.12, sides, simple ? 2 : 3, MAT_METAL);
-      // Water tank on slender legs
-      pushPrism(verts, inds, 0.34, -0.20, 0.06, 0.48, 0.04, 0.04, 4, 0, MAT_METAL, MAT_METAL);
+      const sides = simple ? 8 : 14;
+      pushRibbedTank(verts, inds, -0.22, 0.04, 0.06, 0.94, 0.16, sides, MAT_METAL, MAT_CONCRETE, simple);
+      pushRibbedTank(verts, inds, 0.10, 0.04, 0.06, 0.84, 0.14, sides, MAT_METAL, MAT_CONCRETE, simple);
+      // Water tank on lattice frame legs
+      pushLatticeTower(verts, inds, 0.34, -0.20, 0.06, 0.48, 0.10, 0.085, 2, MAT_METAL, 0.014);
       pushPrism(verts, inds, 0.34, -0.20, 0.48, 0.68, 0.13, 0.13, sides, 0, MAT_WATER_HULL, MAT_METAL, true);
+      if (!simple) {
+        pushDome(verts, inds, 0.34, -0.20, 0.68, 0.13, 0.07, sides, 2, MAT_METAL);
+        pushStrut(verts, inds, [-0.22, 0.62, 0.04], [0.10, 0.62, 0.04], 0.022, MAT_METAL);
+      }
       break;
     }
     case 12: {
-      // Arched greenhouse / poly-tunnel / hydroponic bay
+      // Ribbed arched greenhouse / hydroponic bay
       pushBox(verts, inds, 0, 0, PLINTH_Y, 0.06, 0.54, 0.46, MAT_CONCRETE, MAT_CONCRETE);
-      pushDome(verts, inds, 0, 0.16, 0.06, 0.36, 0.42, simple ? 8 : 12, simple ? 2 : 4, MAT_DOME);
+      pushDome(verts, inds, 0, 0.14, 0.06, 0.36, 0.42, simple ? 8 : 14, simple ? 2 : 5, MAT_DOME);
       if (!simple) {
+        for (let k = 0; k < 4; k++) {
+          const a = (k / 4) * Math.PI * 2;
+          pushStrut(verts, inds, [Math.cos(a) * 0.36, 0.06, 0.14 - Math.sin(a) * 0.36], [0, 0.48, 0.14], 0.014, MAT_METAL);
+        }
         pushBox(verts, inds, 0.0, -0.24, 0.06, 0.28, 0.40, 0.10, MAT_DOME, MAT_METAL);
-        pushBox(verts, inds, 0.40, -0.24, 0.06, 0.30, 0.08, 0.08, MAT_METAL, MAT_METAL);
+        pushBox(verts, inds, 0.40, -0.24, 0.06, 0.32, 0.08, 0.08, MAT_METAL, MAT_METAL);
       }
       break;
     }
     case 13: {
-      // High-tech vertical hydroponic agro-tower / parked harvester shed
-      pushPrism(verts, inds, 0, 0, PLINTH_Y, 0.08, 0.48, 0.44, 6, 0, MAT_CONCRETE, MAT_CONCRETE);
-      pushPrism(verts, inds, 0, 0, 0.08, 0.86, 0.30, 0.24, simple ? 6 : 8, 0, MAT_DOME, MAT_METAL);
-      pushPrism(verts, inds, 0, 0, 0.32, 0.38, 0.34, 0.34, 6, 0, MAT_METAL, MAT_METAL);
-      pushPrism(verts, inds, 0, 0, 0.60, 0.66, 0.30, 0.30, 6, 0, MAT_METAL, MAT_METAL);
+      // High-tech vertical hydroponic agro-tower
+      const sides = simple ? 6 : 12;
+      pushPrism(verts, inds, 0, 0, PLINTH_Y, 0.08, 0.48, 0.44, sides, 0, MAT_CONCRETE, MAT_CONCRETE);
+      pushPrism(verts, inds, 0, 0, 0.08, 0.86, 0.30, 0.24, sides, 0, MAT_DOME, MAT_METAL, true);
+      pushPrism(verts, inds, 0, 0, 0.32, 0.37, 0.34, 0.34, sides, 0, MAT_METAL, MAT_METAL, true);
+      pushPrism(verts, inds, 0, 0, 0.60, 0.65, 0.30, 0.30, sides, 0, MAT_METAL, MAT_METAL, true);
       if (!simple) {
-        pushBox(verts, inds, 0, 0, 0.86, 0.96, 0.08, 0.08, MAT_BEACON, MAT_BEACON);
+        pushDome(verts, inds, 0, 0, 0.86, 0.24, 0.08, sides, 2, MAT_DOME);
+        pushSpireMast(verts, inds, 0, 0, 0.94, 1.00, 0.014, MAT_METAL, MAT_BEACON);
         pushBox(verts, inds, 0.36, 0.22, 0.08, 0.22, 0.12, 0.08, MAT_CROP_WOOD, MAT_METAL);
       }
       break;
@@ -89,16 +106,16 @@ export function buildRuralAndInfrastructureVariant(
         const z = -0.34 + i * (0.68 / Math.max(1, count - 1));
         pushBox(verts, inds, 0, z, 0.04, 0.16, 0.48, 0.06, MAT_CROP_WOOD, MAT_CROP_WOOD);
       }
-      pushPrism(verts, inds, 0.28, 0.22, 0.04, 0.26, 0.12, 0.12, 6, 0.3, MAT_CROP_WOOD, MAT_CROP_WOOD);
+      pushPrism(verts, inds, 0.28, 0.22, 0.04, 0.26, 0.12, 0.12, 10, 0.3, MAT_CROP_WOOD, MAT_CROP_WOOD, true);
       break;
     }
     case 15: {
-      // Mining headframe & lattice drill rig
+      // Articulated lattice mining headframe & drill rig
       pushBox(verts, inds, 0, 0, PLINTH_Y, 0.08, 0.48, 0.48, MAT_CONCRETE, MAT_CONCRETE);
-      pushPrism(verts, inds, 0, 0, 0.08, 0.88, 0.28, 0.10, 4, Math.PI * 0.25, MAT_METAL, MAT_METAL);
-      pushBox(verts, inds, 0, 0, 0.88, 0.95, 0.16, 0.10, MAT_METAL, MAT_METAL);
+      pushLatticeTower(verts, inds, 0, 0, 0.08, 0.88, 0.24, 0.09, simple ? 2 : 4, MAT_METAL, 0.020);
+      pushBox(verts, inds, 0, 0, 0.88, 0.93, 0.14, 0.09, MAT_METAL, MAT_METAL);
       if (!simple) {
-        pushBox(verts, inds, 0, 0, 0.95, 1.00, 0.05, 0.05, MAT_BEACON, MAT_BEACON);
+        pushSpireMast(verts, inds, 0, 0, 0.93, 1.00, 0.015, MAT_METAL, MAT_BEACON);
         pushBox(verts, inds, 0.30, 0.0, 0.08, 0.34, 0.14, 0.20, MAT_FACADE, MAT_METAL);
       }
       break;
@@ -107,74 +124,111 @@ export function buildRuralAndInfrastructureVariant(
       // Inclined conveyor truss & crusher processing shed
       pushBox(verts, inds, 0, 0, PLINTH_Y, 0.08, 0.54, 0.44, MAT_CONCRETE, MAT_CONCRETE);
       pushBox(verts, inds, -0.22, 0, 0.08, 0.52, 0.26, 0.28, MAT_FACADE, MAT_METAL);
-      pushBox(verts, inds, 0.16, 0, 0.22, 0.44, 0.32, 0.08, MAT_METAL, MAT_METAL);
+      pushStrut(verts, inds, [-0.08, 0.20, 0], [0.40, 0.44, 0], 0.055, MAT_METAL);
       pushBox(verts, inds, 0.38, 0, 0.08, 0.42, 0.10, 0.10, MAT_METAL, MAT_METAL);
       if (!simple) {
-        pushBox(verts, inds, -0.22, 0.16, 0.52, 0.68, 0.10, 0.10, MAT_METAL, MAT_BEACON);
+        pushPrism(verts, inds, -0.22, 0.16, 0.52, 0.72, 0.075, 0.065, 10, 0, MAT_METAL, MAT_METAL, true);
+        pushSpireMast(verts, inds, -0.22, 0.16, 0.72, 0.82, 0.012, MAT_METAL, MAT_BEACON);
       }
       break;
     }
     case 17: {
       // Spoil heap & ore stockpile mounds
       pushBox(verts, inds, 0, 0, PLINTH_Y, 0.05, 0.56, 0.52, MAT_ORE_SOIL, MAT_ORE_SOIL);
-      pushConeHeap(verts, inds, -0.14, 0.08, 0.05, 0.58, 0.38, 0.34, simple ? 5 : 8, MAT_ORE_SOIL);
-      pushConeHeap(verts, inds, 0.26, -0.18, 0.05, 0.38, 0.26, 0.24, simple ? 5 : 7, MAT_ORE_SOIL);
+      pushConeHeap(verts, inds, -0.14, 0.08, 0.05, 0.58, 0.38, 0.34, simple ? 6 : 10, MAT_ORE_SOIL);
+      pushConeHeap(verts, inds, 0.26, -0.18, 0.05, 0.38, 0.26, 0.24, simple ? 6 : 9, MAT_ORE_SOIL);
       if (!simple) {
         pushBox(verts, inds, 0.26, 0.24, 0.05, 0.18, 0.16, 0.10, MAT_METAL, MAT_METAL);
       }
       break;
     }
     case 18: {
-      // Heavy ore storage silos & terraced pit collar
-      pushPrism(verts, inds, 0, 0, PLINTH_Y, 0.10, 0.54, 0.50, 8, 0, MAT_ORE_SOIL, MAT_CONCRETE);
-      pushPrism(verts, inds, 0, 0, 0.10, 0.20, 0.42, 0.38, 8, 0, MAT_CONCRETE, MAT_CONCRETE);
-      const sides = simple ? 6 : 10;
-      pushPrism(verts, inds, -0.18, -0.06, 0.20, 0.80, 0.16, 0.16, sides, 0, MAT_METAL, MAT_METAL, true);
-      pushPrism(verts, inds, 0.18, 0.08, 0.20, 0.68, 0.15, 0.15, sides, 0, MAT_METAL, MAT_METAL, true);
+      // Heavy ribbed ore storage silos & terraced pit collar
+      const sides = simple ? 8 : 14;
+      pushPrism(verts, inds, 0, 0, PLINTH_Y, 0.10, 0.54, 0.50, 10, 0, MAT_ORE_SOIL, MAT_CONCRETE);
+      pushPrism(verts, inds, 0, 0, 0.10, 0.20, 0.44, 0.40, 10, 0, MAT_CONCRETE, MAT_CONCRETE);
+      pushRibbedTank(verts, inds, -0.18, -0.06, 0.20, 0.84, 0.16, sides, MAT_METAL, MAT_CONCRETE, simple);
+      pushRibbedTank(verts, inds, 0.18, 0.08, 0.20, 0.72, 0.15, sides, MAT_METAL, MAT_CONCRETE, simple);
       if (!simple) {
-        pushBox(verts, inds, 0, 0.01, 0.62, 0.68, 0.22, 0.06, MAT_METAL, MAT_BEACON);
+        pushStrut(verts, inds, [-0.18, 0.62, -0.06], [0.18, 0.62, 0.08], 0.025, MAT_METAL);
+        pushSpireMast(verts, inds, -0.18, -0.06, 0.84, 0.94, 0.014, MAT_METAL, MAT_BEACON);
       }
       break;
     }
     case 19: {
       // Single Massive Hero Spaceport Megastructure Complex:
-      // Wide octagonal reinforced deck apron + grand central terminal concourse & control spire +
-      // dual heavy launch pads with tall lattice umbilical gantries + radial cryo-propellant tank farm.
+      // Deep armored retaining foundation (`y = -0.82`) so it NEVER floats on slopes!
+      // Dual blast-deflector launch pads + real lattice umbilical gantries + glazed terminal
+      // concourse + ribbed ATC control tower + 5 ribbed cryo tanks & fuel manifolds + crisp strobes.
       const padSides = simple ? 8 : 12;
-      pushPrism(verts, inds, 0, 0, PLINTH_Y, 0.08, 0.72, 0.70, padSides, Math.PI * 0.125, MAT_CONCRETE, MAT_CONCRETE);
-      pushPrism(verts, inds, 0, 0, 0.08, 0.12, 0.60, 0.58, padSides, Math.PI * 0.125, MAT_FACADE, MAT_CONCRETE);
+      const apronY = 0.08;
+      // Deep retaining foundation skirt down to y = -0.82
+      pushPrism(verts, inds, 0, 0, -0.82, apronY, 0.76, 0.72, padSides, Math.PI * 0.125, MAT_CONCRETE, MAT_CONCRETE);
+      if (!simple) {
+        // Sloped armored retaining buttresses around perimeter
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2;
+          pushStrut(verts, inds, [Math.cos(a) * 0.80, -0.78, -Math.sin(a) * 0.80], [Math.cos(a) * 0.70, apronY - 0.01, -Math.sin(a) * 0.70], 0.036, MAT_CONCRETE);
+        }
+      }
+      // Upper reinforced concrete deck apron
+      pushPrism(verts, inds, 0, 0, apronY, 0.115, 0.62, 0.60, padSides, Math.PI * 0.125, MAT_METAL, MAT_CONCRETE);
 
-      // Grand central terminal concourse & soaring control spire
-      pushBox(verts, inds, 0, 0, 0.12, 0.24, 0.26, 0.18, MAT_FACADE, MAT_METAL);
-      pushBox(verts, inds, 0, 0, 0.24, 0.30, 0.20, 0.14, MAT_DOME, MAT_METAL);
-      pushPrism(verts, inds, 0, 0, 0.30, 0.78, 0.075, 0.048, simple ? 6 : 8, 0, MAT_METAL, MAT_METAL, true);
-      pushPrism(verts, inds, 0, 0, 0.78, 0.86, 0.10, 0.12, simple ? 6 : 8, 0, MAT_DOME, MAT_METAL, true);
-      pushBox(verts, inds, 0, 0, 0.86, 1.00, 0.025, 0.025, MAT_BEACON, MAT_BEACON);
+      // Grand central passenger terminal concourse & glazed departure hall
+      pushBox(verts, inds, 0, 0, 0.115, 0.22, 0.25, 0.18, MAT_FACADE, MAT_CONCRETE);
+      pushBox(verts, inds, 0, 0, 0.22, 0.265, 0.27, 0.19, MAT_METAL, MAT_CONCRETE);
+      pushDome(verts, inds, 0, 0, 0.24, 0.19, 0.075, simple ? 8 : 12, simple ? 2 : 3, MAT_DOME);
 
-      // Dual heavy launch pads with tall umbilical gantry towers & swing arms
-      const pads: ReadonlyArray<readonly [number, number, number]> = [[-0.40, 0.0, 1], [0.40, 0.0, -1]];
+      // Ribbed cylindrical ATC control tower with flared panoramic observation cab & radar spire
+      const atcSides = simple ? 8 : 14;
+      pushPrism(verts, inds, 0, -0.02, 0.265, 0.72, 0.070, 0.048, atcSides, 0, MAT_CONCRETE, MAT_METAL, true);
+      if (!simple) {
+        pushPrism(verts, inds, 0, -0.02, 0.44, 0.46, 0.068, 0.068, atcSides, 0, MAT_METAL, MAT_METAL, true);
+      }
+      pushPrism(verts, inds, 0, -0.02, 0.72, 0.77, 0.062, 0.115, atcSides, 0, MAT_METAL, MAT_METAL, true);
+      pushPrism(verts, inds, 0, -0.02, 0.77, 0.84, 0.115, 0.125, atcSides, 0, MAT_DOME, MAT_METAL, true);
+      pushPrism(verts, inds, 0, -0.02, 0.84, 0.87, 0.130, 0.090, atcSides, 0, MAT_METAL, MAT_METAL, true);
+      pushSpireMast(verts, inds, 0, -0.02, 0.87, 1.00, 0.018, MAT_METAL, MAT_BEACON);
+
+      // Dual recessed blast-deflector launch pads + real 4-legged lattice umbilical gantry towers
+      const pads: ReadonlyArray<readonly [number, number, number]> = [[-0.41, 0.0, 1], [0.41, 0.0, -1]];
       for (const [px, pz, side] of pads) {
-        pushPrism(verts, inds, px, pz, 0.08, 0.15, 0.24, 0.21, 8, Math.PI * 0.125, MAT_METAL, MAT_CONCRETE);
-        pushPrism(verts, inds, px + side * 0.12, pz - 0.12, 0.15, 0.90, 0.055, 0.038, 4, Math.PI * 0.25, MAT_METAL, MAT_METAL);
-        pushBox(verts, inds, px + side * 0.02, pz - 0.06, 0.56, 0.61, 0.12, 0.03, MAT_METAL, MAT_METAL);
-        pushBox(verts, inds, px + side * 0.02, pz - 0.06, 0.74, 0.78, 0.10, 0.025, MAT_METAL, MAT_METAL);
-        pushBox(verts, inds, px + side * 0.12, pz - 0.12, 0.90, 0.97, 0.028, 0.028, MAT_BEACON, MAT_BEACON);
+        pushPrism(verts, inds, px, pz, apronY, 0.15, 0.23, 0.20, 10, Math.PI * 0.1, MAT_METAL, MAT_CONCRETE);
+        // Flame trench collar & raised blast-deflector wall
+        pushBox(verts, inds, px - side * 0.15, pz, 0.15, 0.23, 0.025, 0.14, MAT_CONCRETE, MAT_METAL);
+        // Articulated lattice gantry tower (replaces dark flat slab!)
+        const gx = px + side * 0.11;
+        const gz = pz - 0.11;
+        pushLatticeTower(verts, inds, gx, gz, 0.15, 0.86, 0.056, 0.036, simple ? 3 : 6, MAT_METAL, 0.010);
+        // Service bridge swing arms
+        pushStrut(verts, inds, [gx, 0.44, gz], [px - side * 0.04, 0.44, pz], 0.014, MAT_METAL);
+        pushStrut(verts, inds, [gx, 0.62, gz], [px - side * 0.03, 0.62, pz], 0.013, MAT_METAL);
+        pushStrut(verts, inds, [gx, 0.78, gz], [px - side * 0.02, 0.78, pz], 0.011, MAT_METAL);
+        // Slender lightning arrestor mast + tiny pinpoint aviation strobe
+        pushSpireMast(verts, inds, gx, gz, 0.86, 0.96, 0.014, MAT_METAL, MAT_BEACON);
       }
 
-      // Radial cryo-propellant tank farm & blast-deflector perimeter
-      const tankSides = simple ? 6 : 10;
+      // 5 high-res ribbed cryo-propellant tanks + elevated pipeline manifolds
+      const tankSides = simple ? 8 : 14;
       const tanks: ReadonlyArray<readonly [number, number]> = [
         [-0.22, 0.42], [0.0, 0.46], [0.22, 0.42],
         [-0.22, -0.42], [0.22, -0.42],
       ];
       for (const [tx, tz] of tanks) {
-        pushPrism(verts, inds, tx, tz, 0.08, 0.34, 0.085, 0.085, tankSides, 0, MAT_METAL, MAT_METAL, true);
-        pushDome(verts, inds, tx, tz, 0.34, 0.085, 0.065, tankSides, simple ? 2 : 3, MAT_METAL);
+        pushRibbedTank(verts, inds, tx, tz, apronY, 0.39, 0.084, tankSides, MAT_METAL, MAT_CONCRETE, simple);
       }
       if (!simple) {
+        // Horizontal cryo manifolds connecting tanks toward launch pads
+        pushStrut(verts, inds, [-0.22, 0.16, 0.42], [0.22, 0.16, 0.42], 0.016, MAT_METAL);
+        pushStrut(verts, inds, [-0.22, 0.16, 0.42], [-0.41, 0.16, 0.14], 0.015, MAT_METAL);
+        pushStrut(verts, inds, [0.22, 0.16, 0.42], [0.41, 0.16, 0.14], 0.015, MAT_METAL);
+        // Slender perimeter floodlight stanchions with tiny crisp marker lights (NO giant white cubes!)
         for (let i = 0; i < 8; i++) {
           const a = (i / 8) * Math.PI * 2 + Math.PI * 0.125;
-          pushBox(verts, inds, Math.cos(a) * 0.64, Math.sin(a) * 0.64, 0.08, 0.18, 0.028, 0.028, MAT_BEACON, MAT_BEACON);
+          const sx = Math.cos(a) * 0.65;
+          const sz = Math.sin(a) * 0.65;
+          pushPrism(verts, inds, sx, sz, apronY, apronY + 0.08, 0.012, 0.008, 6, 0, MAT_METAL, MAT_METAL, true);
+          pushBox(verts, inds, sx, sz, apronY + 0.08, apronY + 0.098, 0.010, 0.010, MAT_BEACON, MAT_BEACON);
         }
       }
       break;
@@ -184,96 +238,98 @@ export function buildRuralAndInfrastructureVariant(
       pushBox(verts, inds, 0, 0, PLINTH_Y, 0.08, 0.56, 0.46, MAT_CONCRETE, MAT_CONCRETE);
       pushBox(verts, inds, -0.18, -0.10, 0.08, 0.40, 0.28, 0.22, MAT_FACADE, MAT_METAL);
       pushBox(verts, inds, -0.18, -0.10, 0.40, 0.46, 0.20, 0.14, MAT_DOME, MAT_METAL);
-      const sides = simple ? 6 : 10;
-      pushPrism(verts, inds, 0.26, 0.16, 0.08, 0.66, 0.12, 0.12, sides, 0, MAT_METAL, MAT_METAL, true);
-      pushDome(verts, inds, 0.26, 0.16, 0.66, 0.12, 0.10, sides, 2, MAT_METAL);
-      pushPrism(verts, inds, 0.26, -0.18, 0.08, 0.62, 0.12, 0.12, sides, 0, MAT_METAL, MAT_METAL, true);
+      const sides = simple ? 8 : 14;
+      pushRibbedTank(verts, inds, 0.26, 0.16, 0.08, 0.74, 0.12, sides, MAT_METAL, MAT_CONCRETE, simple);
+      pushRibbedTank(verts, inds, 0.26, -0.18, 0.08, 0.68, 0.12, sides, MAT_METAL, MAT_CONCRETE, simple);
       if (!simple) {
-        pushBox(verts, inds, -0.18, -0.10, 0.46, 0.52, 0.05, 0.05, MAT_BEACON, MAT_BEACON);
+        pushSpireMast(verts, inds, -0.18, -0.10, 0.46, 0.58, 0.012, MAT_METAL, MAT_BEACON);
       }
       break;
     }
     case 21: {
-      // OceanPort inland warehouse & cargo quay
+      // OceanPort inland warehouse, shipping containers & cargo quay
       pushBox(verts, inds, 0, 0, PLINTH_Y, 0.08, 0.58, 0.48, MAT_CONCRETE, MAT_CONCRETE);
       pushGableBox(verts, inds, -0.14, 0.0, 0.08, 0.36, 0.48, 0.32, 0.34, MAT_FACADE, MAT_METAL);
       if (!simple) {
-        pushBox(verts, inds, 0.34, 0.18, 0.08, 0.24, 0.12, 0.20, MAT_CROP_WOOD, MAT_CROP_WOOD);
-        pushBox(verts, inds, 0.34, -0.18, 0.08, 0.30, 0.12, 0.12, MAT_WATER_HULL, MAT_METAL);
+        pushBox(verts, inds, 0.34, 0.18, 0.08, 0.22, 0.12, 0.20, MAT_CROP_WOOD, MAT_METAL);
+        pushBox(verts, inds, 0.34, 0.18, 0.22, 0.34, 0.11, 0.18, MAT_WATER_HULL, MAT_METAL);
+        pushBox(verts, inds, 0.34, -0.18, 0.08, 0.28, 0.12, 0.12, MAT_WATER_HULL, MAT_METAL);
       }
       break;
     }
     case 22: {
-      // OceanPort narrow pier & thin maritime crane silhouette
+      // OceanPort narrow pier & articulated lattice maritime gantry crane
       pushBox(verts, inds, 0, 0, PLINTH_Y, 0.16, 0.22, 0.64, MAT_WATER_HULL, MAT_CONCRETE);
-      pushBox(verts, inds, -0.06, 0.12, 0.16, 0.78, 0.05, 0.05, MAT_METAL, MAT_METAL);
-      pushBox(verts, inds, 0.18, 0.12, 0.72, 0.78, 0.30, 0.04, MAT_METAL, MAT_METAL);
+      pushLatticeTower(verts, inds, -0.05, 0.12, 0.16, 0.78, 0.065, 0.042, simple ? 2 : 4, MAT_METAL, 0.012);
+      pushStrut(verts, inds, [-0.14, 0.74, 0.12], [0.46, 0.78, 0.12], 0.024, MAT_METAL);
       if (!simple) {
-        pushBox(verts, inds, -0.06, 0.12, 0.78, 0.86, 0.04, 0.04, MAT_BEACON, MAT_BEACON);
-        pushBox(verts, inds, 0.0, -0.48, 0.16, 0.24, 0.06, 0.06, MAT_BEACON, MAT_BEACON);
+        pushStrut(verts, inds, [-0.05, 0.88, 0.12], [0.42, 0.78, 0.12], 0.008, MAT_METAL);
+        pushSpireMast(verts, inds, -0.05, 0.78, 0.78, 0.90, 0.012, MAT_METAL, MAT_BEACON);
+        // Mooring bollard marker
+        pushPrism(verts, inds, 0.0, -0.50, 0.16, 0.24, 0.032, 0.028, 8, 0, MAT_METAL, MAT_BEACON, true);
       }
       break;
     }
     case 23: {
-      // Variant 23: Floating city wide octagonal/hexagonal buoyant platform skirt
-      pushPrism(verts, inds, 0, 0, PLINTH_Y, 0.16, 0.78, 0.72, 8, Math.PI * 0.125, MAT_WATER_HULL, MAT_CONCRETE);
-      pushPrism(verts, inds, 0, 0, 0.16, 0.24, 0.64, 0.60, 6, 0, MAT_METAL, MAT_CONCRETE);
+      // Floating city wide beveled octagonal buoyant platform skirt
+      pushPrism(verts, inds, 0, 0, PLINTH_Y, 0.16, 0.78, 0.72, 12, Math.PI * 0.083, MAT_WATER_HULL, MAT_CONCRETE);
+      pushPrism(verts, inds, 0, 0, 0.16, 0.24, 0.64, 0.60, 8, 0, MAT_METAL, MAT_CONCRETE);
       if (!simple) {
         for (let i = 0; i < 4; i++) {
           const a = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
-          pushBox(verts, inds, Math.cos(a) * 0.56, Math.sin(a) * 0.56, 0.16, 0.28, 0.05, 0.05, MAT_BEACON, MAT_BEACON);
+          pushPrism(verts, inds, Math.cos(a) * 0.56, Math.sin(a) * 0.56, 0.16, 0.26, 0.018, 0.012, 6, 0, MAT_METAL, MAT_METAL, true);
+          pushBox(verts, inds, Math.cos(a) * 0.56, Math.sin(a) * 0.56, 0.26, 0.285, 0.014, 0.014, MAT_BEACON, MAT_BEACON);
         }
       }
       break;
     }
     case 24: {
-      // Variant 24: Tilted photovoltaic panel rack array (2-3 rows on steel struts)
+      // Tilted photovoltaic panel rack array (2-3 rows on steel struts)
       pushBox(verts, inds, 0, 0, PLINTH_Y, 0.05, 0.56, 0.52, MAT_CONCRETE, MAT_CONCRETE);
       const rows = simple ? 2 : 3;
       const zStep = simple ? 0.46 : 0.34;
       const zStart = -((rows - 1) * zStep) * 0.5;
       for (let r = 0; r < rows; r++) {
         const rz = zStart + r * zStep;
-        pushBox(verts, inds, -0.34, rz, 0.05, 0.34, 0.03, 0.03, MAT_METAL, MAT_METAL);
-        pushBox(verts, inds, 0.34, rz, 0.05, 0.34, 0.03, 0.03, MAT_METAL, MAT_METAL);
+        pushBox(verts, inds, -0.34, rz, 0.05, 0.34, 0.025, 0.025, MAT_METAL, MAT_METAL);
+        pushBox(verts, inds, 0.34, rz, 0.05, 0.34, 0.025, 0.025, MAT_METAL, MAT_METAL);
         pushTiltedPanel(verts, inds, 0, rz, 0.40, 0.48, 0.14, 0.03, 0.48, MAT_SOLAR_PANEL, MAT_METAL);
       }
       if (!simple) {
-        pushBox(verts, inds, 0.48, 0.42, 0.05, 0.24, 0.04, 0.04, MAT_BEACON, MAT_BEACON);
+        pushSpireMast(verts, inds, 0.48, 0.42, 0.05, 0.24, 0.012, MAT_METAL, MAT_BEACON);
       }
       break;
     }
     case 25: {
-      // Variant 25: Heliostat ring & central thermal solar power tower
-      pushPrism(verts, inds, 0, 0, PLINTH_Y, 0.08, 0.62, 0.58, 8, Math.PI * 0.125, MAT_CONCRETE, MAT_CONCRETE);
-      const towerSides = simple ? 6 : 8;
+      // Heliostat ring & central thermal solar power tower
+      pushPrism(verts, inds, 0, 0, PLINTH_Y, 0.08, 0.62, 0.58, 12, Math.PI * 0.083, MAT_CONCRETE, MAT_CONCRETE);
+      const towerSides = simple ? 8 : 14;
       pushPrism(verts, inds, 0, 0, 0.08, 0.88, 0.13, 0.09, towerSides, 0, MAT_METAL, MAT_METAL, true);
-      pushPrism(verts, inds, 0, 0, 0.88, 1.00, 0.10, 0.10, towerSides, 0, MAT_BEACON, MAT_BEACON, true);
-      const mirrors = simple ? 4 : 6;
+      pushPrism(verts, inds, 0, 0, 0.88, 1.00, 0.095, 0.095, towerSides, 0, MAT_BEACON, MAT_BEACON, true);
+      const mirrors = simple ? 4 : 8;
       for (let i = 0; i < mirrors; i++) {
         const a = (i / mirrors) * Math.PI * 2;
         const mx = Math.cos(a) * 0.42;
         const mz = Math.sin(a) * 0.42;
-        pushBox(verts, inds, mx, mz, 0.08, 0.22, 0.03, 0.03, MAT_METAL, MAT_METAL);
-        pushTiltedPanel(verts, inds, mx, mz, 0.25, 0.13, 0.10, 0.025, 0.62, MAT_SOLAR_PANEL, MAT_METAL, -a + Math.PI * 0.5);
+        pushBox(verts, inds, mx, mz, 0.08, 0.22, 0.024, 0.024, MAT_METAL, MAT_METAL);
+        pushTiltedPanel(verts, inds, mx, mz, 0.25, 0.12, 0.095, 0.022, 0.62, MAT_SOLAR_PANEL, MAT_METAL, -a + Math.PI * 0.5);
       }
       break;
     }
     case 26: {
-      // Variant 26: High-voltage substation box & transformer yard
+      // High-voltage substation box & transformer yard
       pushBox(verts, inds, 0, 0, PLINTH_Y, 0.06, 0.54, 0.48, MAT_CONCRETE, MAT_CONCRETE);
       pushBox(verts, inds, -0.14, 0.0, 0.06, 0.48, 0.26, 0.30, MAT_METAL, MAT_FACADE);
       if (!simple) {
-        pushBox(verts, inds, -0.44, 0.0, 0.12, 0.42, 0.04, 0.24, MAT_FACADE, MAT_METAL);
-        pushBox(verts, inds, 0.18, 0.18, 0.06, 0.36, 0.05, 0.05, MAT_CONCRETE, MAT_CONCRETE);
-        pushBox(verts, inds, 0.18, -0.18, 0.06, 0.36, 0.05, 0.05, MAT_CONCRETE, MAT_CONCRETE);
-        pushBox(verts, inds, 0.36, 0.0, 0.06, 0.66, 0.05, 0.05, MAT_METAL, MAT_BEACON);
+        pushBox(verts, inds, -0.44, 0.0, 0.12, 0.42, 0.035, 0.24, MAT_FACADE, MAT_METAL);
+        pushPrism(verts, inds, 0.18, 0.18, 0.06, 0.36, 0.045, 0.035, 8, 0, MAT_CONCRETE, MAT_CONCRETE, true);
+        pushPrism(verts, inds, 0.18, -0.18, 0.06, 0.36, 0.045, 0.035, 8, 0, MAT_CONCRETE, MAT_CONCRETE, true);
+        pushSpireMast(verts, inds, 0.36, 0.0, 0.06, 0.66, 0.015, MAT_METAL, MAT_BEACON);
       }
-      pushBox(verts, inds, -0.14, 0.0, 0.48, 0.54, 0.10, 0.10, MAT_BEACON, MAT_BEACON);
       break;
     }
     default: {
-      // Variant 27: Modular grid battery bank
+      // Modular grid battery bank
       pushBox(verts, inds, 0, 0, PLINTH_Y, 0.06, 0.56, 0.50, MAT_CONCRETE, MAT_CONCRETE);
       const units = simple ? 2 : 3;
       const zStep = simple ? 0.44 : 0.30;
@@ -282,7 +338,7 @@ export function buildRuralAndInfrastructureVariant(
         const uz = zStart + i * zStep;
         pushBox(verts, inds, 0, uz, 0.06, 0.40, 0.44, 0.09, MAT_FACADE, MAT_METAL);
         if (!simple) {
-          pushBox(verts, inds, 0.45, uz, 0.12, 0.36, 0.02, 0.04, MAT_BEACON, MAT_BEACON);
+          pushBox(verts, inds, 0.45, uz, 0.14, 0.34, 0.012, 0.02, MAT_BEACON, MAT_BEACON);
         }
       }
       break;
@@ -318,7 +374,7 @@ export function createTranslucentDomeShellMeshes(): {
   lod1: DomeShellMeshData;
 } {
   return {
-    lod0: buildDomeShell(20, 8),
+    lod0: buildDomeShell(24, 10),
     lod1: buildDomeShell(12, 4),
   };
 }

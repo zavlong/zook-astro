@@ -77,9 +77,9 @@ import {
 } from './terrainClipmap';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
 import {
-  getSharedPlanetGpu,
+  getSharedPlanetGpuDevice,
   queryPlanetPointGpu,
-  type SharedPlanetGpuContext,
+  type SharedPlanetGpuDevice,
 } from './sharedPlanetGpu';
 import {
   DEFAULT_PATCH_OUTER_SPAN_M,
@@ -140,17 +140,16 @@ export interface TerrainViewportCanvasProps {
   onCoordsChange?: (coords: { lat: number; lon: number }) => void;
   onGroundTelemetry?: (telemetry: SurfacePointTelemetry) => void;
   onHeadingChange?: (headingDeg: number) => void;
+  active?: boolean;
   className?: string;
 }
 
-interface SharedTerrainResources {
+interface SharedTerrainCoreResources {
   skyPipeline: GPURenderPipeline;
   bakePipeline: GPUComputePipeline;
   bakeNormalsPipeline: GPUComputePipeline;
-  groundProbePipeline: GPUComputePipeline;
   terrainPipeline: GPURenderPipeline;
   waterPipeline: GPURenderPipeline;
-  props: SharedPropResources;
   ringVertsBuf: GPUBuffer;
   solidIndexBuf: GPUBuffer;
   hollowIndexBuf: GPUBuffer;
@@ -161,7 +160,8 @@ interface SharedTerrainResources {
   hollowSurfaceIndexCount: number;
 }
 
-let cachedResourcesPromise: Promise<SharedTerrainResources | null> | null = null;
+let cachedCoreResourcesPromise: Promise<SharedTerrainCoreResources | null> | null = null;
+let cachedPropResourcesPromise: Promise<SharedPropResources | null> | null = null;
 
 async function compileShaderOrThrow(
   device: GPUDevice,
@@ -179,12 +179,24 @@ async function compileShaderOrThrow(
   return mod;
 }
 
-function getOrCreateSharedTerrainResources(
-  ctx: SharedPlanetGpuContext
-): Promise<SharedTerrainResources | null> {
-  if (cachedResourcesPromise) return cachedResourcesPromise;
-  cachedResourcesPromise = (async () => {
-    const [skyMod, bakeMod, terrainMod, waterMod, props] = await Promise.all([
+function getOrCreateSharedPropResources(
+  ctx: SharedPlanetGpuDevice
+): Promise<SharedPropResources | null> {
+  if (cachedPropResourcesPromise) return cachedPropResourcesPromise;
+  cachedPropResourcesPromise = createSharedPropResources(ctx, compileShaderOrThrow).catch((err) => {
+    console.error('[Stage 5] Failed to compile terrain prop pipelines:', err);
+    cachedPropResourcesPromise = null;
+    return null;
+  });
+  return cachedPropResourcesPromise;
+}
+
+function getOrCreateSharedTerrainCoreResources(
+  ctx: SharedPlanetGpuDevice
+): Promise<SharedTerrainCoreResources | null> {
+  if (cachedCoreResourcesPromise) return cachedCoreResourcesPromise;
+  cachedCoreResourcesPromise = (async () => {
+    const [skyMod, bakeMod, terrainMod, waterMod] = await Promise.all([
       compileShaderOrThrow(
         ctx.device,
         'terrainSkyDomeModule',
@@ -205,10 +217,9 @@ function getOrCreateSharedTerrainResources(
         'terrainWaterModule',
         `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainWaterWgsl}`
       ),
-      createSharedPropResources(ctx, compileShaderOrThrow),
     ]);
 
-    const [skyPipeline, bakePipeline, bakeNormalsPipeline, groundProbePipeline, terrainPipeline, waterPipeline] = await Promise.all([
+    const [skyPipeline, bakePipeline, bakeNormalsPipeline, terrainPipeline, waterPipeline] = await Promise.all([
       ctx.device.createRenderPipelineAsync({
         label: 'terrainSkyDomePipeline',
         layout: 'auto',
@@ -230,11 +241,6 @@ function getOrCreateSharedTerrainResources(
         label: 'terrainPatchNormalsPipeline',
         layout: 'auto',
         compute: { module: bakeMod, entryPoint: 'cs_normals' },
-      }),
-      ctx.device.createComputePipelineAsync({
-        label: 'terrainGroundProbePipeline',
-        layout: 'auto',
-        compute: { module: bakeMod, entryPoint: 'cs_ground_probe' },
       }),
       ctx.device.createRenderPipelineAsync({
         label: 'terrainPatchPipeline',
@@ -308,10 +314,8 @@ function getOrCreateSharedTerrainResources(
       skyPipeline,
       bakePipeline,
       bakeNormalsPipeline,
-      groundProbePipeline,
       terrainPipeline,
       waterPipeline,
-      props,
       ringVertsBuf,
       solidIndexBuf,
       hollowIndexBuf,
@@ -322,11 +326,25 @@ function getOrCreateSharedTerrainResources(
       hollowSurfaceIndexCount: mesh.hollowSurfaceIndexCount,
     };
   })().catch((err) => {
-    console.error('[Stage 5] Failed to compile terrain pipelines:', err);
-    cachedResourcesPromise = null;
+    console.error('[Stage 5] Failed to compile terrain core pipelines:', err);
+    cachedCoreResourcesPromise = null;
     return null;
   });
-  return cachedResourcesPromise;
+  return cachedCoreResourcesPromise;
+}
+
+/**
+ * Warms up WebGPU terrain core and prop pipelines in the background while the
+ * user is inspecting the Globe/Map so switching to Overview/First-Person is instant.
+ */
+export function prewarmTerrainResources(): void {
+  void getSharedPlanetGpuDevice()
+    .then((dev) => {
+      if (!dev) return;
+      void getOrCreateSharedTerrainCoreResources(dev);
+      void getOrCreateSharedPropResources(dev);
+    })
+    .catch(() => {});
 }
 
 function hexToRgb01(hex: string): [number, number, number] {
@@ -383,6 +401,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       onCoordsChange,
       onGroundTelemetry,
       onHeadingChange,
+      active = true,
       className,
     },
     ref
@@ -538,9 +557,10 @@ export const TerrainViewportCanvas = React.forwardRef<
     };
 
     const gpuRef = useRef<{
-      ctx: SharedPlanetGpuContext;
+      ctx: SharedPlanetGpuDevice;
       canvasCtx: GPUCanvasContext;
-      res: SharedTerrainResources;
+      res: SharedTerrainCoreResources;
+      propRes: SharedPropResources | null;
       skyBuf: GPUBuffer;
       bakeBuf: GPUBuffer;
       ringMetaBuf: GPUBuffer;
@@ -551,7 +571,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       groundProbeGpuBuf: GPUBuffer;
       groundProbeReadBuf: GPUBuffer;
       probeReadInFlight: boolean;
-      propState: CanvasPropState;
+      propState: CanvasPropState | null;
       centerHeightsGpuBuf: GPUBuffer;
       centerHeightsReadBuf: GPUBuffer;
       centerReadInFlight: boolean;
@@ -570,7 +590,6 @@ export const TerrainViewportCanvas = React.forwardRef<
       skyBG: GPUBindGroup;
       bakeBG: GPUBindGroup;
       bakeNormalsBG: GPUBindGroup;
-      groundProbeBG: GPUBindGroup;
       terrainBG: GPUBindGroup;
       waterBG: GPUBindGroup;
       depthTex: GPUTexture | null;
@@ -742,9 +761,11 @@ export const TerrainViewportCanvas = React.forwardRef<
       if (!canvas) return;
 
       (async () => {
-        const ctx = await getSharedPlanetGpu();
+        const ctx = await getSharedPlanetGpuDevice();
         if (!ctx || cancelled) return;
-        const res = await getOrCreateSharedTerrainResources(ctx);
+        // Start core terrain AND prop pipeline compilation in parallel immediately
+        const propsPromise = getOrCreateSharedPropResources(ctx);
+        const res = await getOrCreateSharedTerrainCoreResources(ctx);
         if (!res || cancelled) return;
 
         const canvasCtx = canvas.getContext('webgpu');
@@ -827,6 +848,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             { binding: 3, resource: { buffer: centerHeightsGpuBuf } },
             { binding: 4, resource: { buffer: bakedLandformsBuf } },
             { binding: 6, resource: { buffer: bakedTapHeightsBuf } },
+            { binding: 7, resource: { buffer: groundProbeGpuBuf } },
           ],
         });
         const bakeNormalsBG = ctx.device.createBindGroup({
@@ -836,13 +858,6 @@ export const TerrainViewportCanvas = React.forwardRef<
             { binding: 1, resource: { buffer: ringMetaBuf } },
             { binding: 5, resource: { buffer: bakedNormalsBuf } },
             { binding: 6, resource: { buffer: bakedTapHeightsBuf } },
-          ],
-        });
-        const groundProbeBG = ctx.device.createBindGroup({
-          layout: res.groundProbePipeline.getBindGroupLayout(0),
-          entries: [
-            { binding: 0, resource: { buffer: bakeBuf } },
-            { binding: 7, resource: { buffer: groundProbeGpuBuf } },
           ],
         });
         const terrainBG = ctx.device.createBindGroup({
@@ -857,16 +872,6 @@ export const TerrainViewportCanvas = React.forwardRef<
             { binding: 6, resource: { buffer: cityPointsBuf } },
           ],
         });
-        const propState = createCanvasPropState(
-          ctx.device,
-          res.props,
-          terrainBuf,
-          ringMetaBuf,
-          bakedSamplesBuf,
-          bakedLandformsBuf,
-          bakedNormalsBuf,
-          cityPointsBuf
-        );
         const waterBG = ctx.device.createBindGroup({
           layout: res.waterPipeline.getBindGroupLayout(0),
           entries: [
@@ -882,10 +887,11 @@ export const TerrainViewportCanvas = React.forwardRef<
         const ringMetaStaging = new ArrayBuffer(CLIPMAP_RING_META_BYTE_LENGTH);
         const terrainStaging = new ArrayBuffer(480);
 
-        gpuRef.current = {
+        const curGpu = {
           ctx,
           canvasCtx,
           res,
+          propRes: null as SharedPropResources | null,
           skyBuf,
           bakeBuf,
           ringMetaBuf,
@@ -896,7 +902,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           groundProbeGpuBuf,
           groundProbeReadBuf,
           probeReadInFlight: false,
-          propState,
+          propState: null as CanvasPropState | null,
           centerHeightsGpuBuf,
           centerHeightsReadBuf,
           centerReadInFlight: false,
@@ -909,7 +915,6 @@ export const TerrainViewportCanvas = React.forwardRef<
           skyBG,
           bakeBG,
           bakeNormalsBG,
-          groundProbeBG,
           terrainBG,
           waterBG,
           depthTex: null,
@@ -936,8 +941,27 @@ export const TerrainViewportCanvas = React.forwardRef<
           vpMat: new Float32Array(16),
           invVpMat: new Float32Array(16),
         };
+        gpuRef.current = curGpu;
         setGpuReady(true);
         sampleGroundHeight(true);
+
+        // Attach props asynchronously as soon as they finish compiling — zero delay to first terrain frame
+        void propsPromise.then((propRes) => {
+          if (!propRes || cancelled || curGpu.destroyed) return;
+          curGpu.propRes = propRes;
+          curGpu.propState = createCanvasPropState(
+            ctx.device,
+            propRes,
+            terrainBuf,
+            ringMetaBuf,
+            bakedSamplesBuf,
+            bakedLandformsBuf,
+            bakedNormalsBuf,
+            cityPointsBuf
+          );
+          // Force clean prop placement pass on next frame
+          curGpu.lastBakeKey = '';
+        });
       })();
 
       return () => {
@@ -958,7 +982,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           g.bakedTapHeightsBuf.destroy();
           g.groundProbeGpuBuf.destroy();
           g.groundProbeReadBuf.destroy();
-          destroyCanvasPropState(g.propState);
+          if (g.propState) destroyCanvasPropState(g.propState);
           g.centerHeightsGpuBuf.destroy();
           g.centerHeightsReadBuf.destroy();
           g.terrainBuf.destroy();
@@ -967,9 +991,9 @@ export const TerrainViewportCanvas = React.forwardRef<
       };
     }, []);
 
-    // Animation, input movement & render loop (ZERO React re-renders per frame)
+    // Animation, input movement & render loop (ZERO React re-renders per frame; paused when hidden)
     useEffect(() => {
-      if (!gpuReady) return;
+      if (!gpuReady || !active) return;
       let rafId = 0;
       let prevTime = performance.now();
 
@@ -1473,7 +1497,9 @@ export const TerrainViewportCanvas = React.forwardRef<
           bf[31] = p.palette.isMolten ? 1.0 : 0.0;
           bi[32] = cellOrigin.cell[0]; bi[33] = cellOrigin.cell[1]; bi[34] = cellOrigin.cell[2]; bi[35] = 0;
           bf[36] = cellOrigin.frac[0]; bf[37] = cellOrigin.frac[1]; bf[38] = cellOrigin.frac[2]; bf[39] = 0;
-          bf[40] = s.frame.camOffsetEastM; bf[41] = s.frame.camOffsetNorthM; bf[42] = 0; bf[43] = 0;
+          bf[40] = s.frame.camOffsetEastM; bf[41] = s.frame.camOffsetNorthM;
+          bf[42] = !clipUpdate.anyDirty && shouldProbe ? 1.0 : 0.0;
+          bf[43] = 0;
           g.ctx.device.queue.writeBuffer(g.bakeBuf, 0, g.bakeStaging);
         }
 
@@ -1485,12 +1511,19 @@ export const TerrainViewportCanvas = React.forwardRef<
           g.ctx.device.queue.writeBuffer(g.ringMetaBuf, 0, g.ringMetaStaging);
 
           const wg = Math.ceil(CLIPMAP_BAKE_STRIDE / 8); // 9
-          // Pass 1: 1-tap-per-thread across dirty clipmap rings (12 rings × 5 taps)
+          // Pass 1: 1-tap-per-thread across dirty clipmap rings (12 rings × 5 taps, +1 probe slice if needed)
           const cPass1 = enc.beginComputePass();
           cPass1.setPipeline(g.res.bakePipeline);
           cPass1.setBindGroup(0, g.bakeBG);
-          cPass1.dispatchWorkgroups(wg, wg, CLIPMAP_RING_COUNT * 5);
+          cPass1.dispatchWorkgroups(wg, wg, CLIPMAP_RING_COUNT * 5 + (shouldProbe ? 1 : 0));
           cPass1.end();
+          if (shouldProbe) {
+            s.lastProbeReqE = s.frame.camOffsetEastM;
+            s.lastProbeReqN = s.frame.camOffsetNorthM;
+            enc.copyBufferToBuffer(g.groundProbeGpuBuf, 0, g.groundProbeReadBuf, 0, 16);
+            shouldMapProbe = true;
+            g.probeReadInFlight = true;
+          }
 
           // Pass 2: Central-difference normal assembly across dirty rings
           const cPass2 = enc.beginComputePass();
@@ -1500,36 +1533,36 @@ export const TerrainViewportCanvas = React.forwardRef<
           cPass2.end();
 
           // Pass 3: GPU-driven placement of biome trees (16m), rocks (4m), and icebergs (32m)
-          const rocksDirty =
-            needsFullRebake ||
-            clipUpdate.rings[0].dirty ||
-            clipUpdate.rings[1].dirty ||
-            clipUpdate.rings[2].dirty ||
-            clipUpdate.rings[3].dirty;
-          dispatchPropPlacement(g.ctx.device, enc, g.res.props, g.propState, {
-            drawTrees,
-            drawRocks,
-            drawIcebergs,
-            drawMarineFlora,
-            drawCities,
-            treesDirty: clipUpdate.treesDirty,
-            rocksDirty,
-          });
+          if (g.propRes && g.propState) {
+            const rocksDirty =
+              needsFullRebake ||
+              clipUpdate.rings[0].dirty ||
+              clipUpdate.rings[1].dirty ||
+              clipUpdate.rings[2].dirty ||
+              clipUpdate.rings[3].dirty;
+            dispatchPropPlacement(g.ctx.device, enc, g.propRes, g.propState, {
+              drawTrees,
+              drawRocks,
+              drawIcebergs,
+              drawMarineFlora,
+              drawCities,
+              treesDirty: clipUpdate.treesDirty,
+              rocksDirty,
+            });
+          }
 
           if (clipUpdate.rings[0].dirty && !g.centerReadInFlight) {
             enc.copyBufferToBuffer(g.centerHeightsGpuBuf, 0, g.centerHeightsReadBuf, 0, 512);
             shouldMapCenter = true;
             g.centerReadInFlight = true;
           }
-        }
-
-        if (shouldProbe) {
+        } else if (shouldProbe) {
           s.lastProbeReqE = s.frame.camOffsetEastM;
           s.lastProbeReqN = s.frame.camOffsetNorthM;
           const pPass = enc.beginComputePass();
-          pPass.setPipeline(g.res.groundProbePipeline);
-          pPass.setBindGroup(0, g.groundProbeBG);
-          pPass.dispatchWorkgroups(1);
+          pPass.setPipeline(g.res.bakePipeline);
+          pPass.setBindGroup(0, g.bakeBG);
+          pPass.dispatchWorkgroups(1, 1, 1);
           pPass.end();
           enc.copyBufferToBuffer(g.groundProbeGpuBuf, 0, g.groundProbeReadBuf, 0, 16);
           shouldMapProbe = true;
@@ -1592,13 +1625,15 @@ export const TerrainViewportCanvas = React.forwardRef<
         }
 
         // Draw GPU-driven rocks, fractured icebergs (before water!), and 3-tier LOD biome trees
-        encodePropDraws(pass, g.res.props, g.propState, {
-          drawTrees,
-          drawRocks,
-          drawIcebergs,
-          drawMarineFlora,
-          drawCities,
-        });
+        if (g.propRes && g.propState) {
+          encodePropDraws(pass, g.propRes, g.propState, {
+            drawTrees,
+            drawRocks,
+            drawIcebergs,
+            drawMarineFlora,
+            drawCities,
+          });
+        }
 
         // Draw translucent 3D liquid water layer over nested clipmap rings (surface indices only — zero skirts)
         if (drawWater) {
@@ -1617,7 +1652,9 @@ export const TerrainViewportCanvas = React.forwardRef<
         }
 
         // Translucent geodesic dome shells composited over terrain, buildings, and floating decks
-        encodeCityDomeDraws(pass, g.res.props, g.propState, drawCities);
+        if (g.propRes && g.propState) {
+          encodeCityDomeDraws(pass, g.propRes, g.propState, drawCities);
+        }
 
         pass.end();
         g.ctx.device.queue.submit([enc.finish()]);
@@ -1669,7 +1706,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         window.removeEventListener('keydown', onKeyDown);
         window.removeEventListener('keyup', onKeyUp);
       };
-    }, [gpuReady]);
+    }, [gpuReady, active]);
 
     // Non-passive native wheel listener so scrolling zooms instead of scrolling the window
     useEffect(() => {

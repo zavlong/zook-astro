@@ -46,21 +46,21 @@ fn cubeFaceToDir3D(face: u32, u: f32, v: f32) -> vec3<f32> {
 
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
-  if (gid.x >= 130u || gid.y >= 130u || gid.z >= arrayLength(&tileJobs)) {
+  if (gid.x >= 386u || gid.y >= 386u || gid.z >= arrayLength(&tileJobs)) {
     return;
   }
 
   let job = tileJobs[gid.z];
 
   // Gutter-aware mapping:
-  //   texel 0   center -> -0.5 / 128.0 (outer gutter)
-  //   texel 1   center -> +0.5 / 128.0 (first interior texel)
-  //   texel 128 center -> 127.5 / 128.0 (last interior texel)
-  //   texel 129 center -> 128.5 / 128.0 (outer gutter)
-  // Therefore face edge u=0 sits exactly halfway between texels 0 and 1 (UV = 1/130)
-  // and edge u=1 sits exactly halfway between texels 128 and 129 (UV = 129/130).
-  let localU = (f32(gid.x) - 0.5) / 128.0;
-  let localV = (f32(gid.y) - 0.5) / 128.0;
+  //   texel 0   center -> -0.5 / 384.0 (outer gutter)
+  //   texel 1   center -> +0.5 / 384.0 (first interior texel)
+  //   texel 384 center -> 383.5 / 384.0 (last interior texel)
+  //   texel 385 center -> 384.5 / 384.0 (outer gutter)
+  // Therefore face edge u=0 sits exactly halfway between texels 0 and 1 (UV = 1/386)
+  // and edge u=1 sits exactly halfway between texels 384 and 385 (UV = 385/386).
+  let localU = (f32(gid.x) - 0.5) / 384.0;
+  let localV = (f32(gid.y) - 0.5) / 384.0;
   let tilesPerSide = f32(1u << job.level);
   let faceU = ((f32(job.tileX) + localU) / tilesPerSide) * 2.0 - 1.0;
   let faceV = ((f32(job.tileY) + localV) / tilesPerSide) * 2.0 - 1.0;

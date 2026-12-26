@@ -303,7 +303,7 @@ describe('Stage 3 unified planet params builder, cube-sphere & TSL atlas materia
   });
 
   it('shares a single cached TSL colorNode across instances bound to the same DataArrayTexture', () => {
-    const arr = new THREE.DataArrayTexture(null, 130, 130, 16);
+    const arr = new THREE.DataArrayTexture(null, 386, 386, 16);
     arr.format = THREE.RGBAFormat;
     arr.type = THREE.HalfFloatType;
 

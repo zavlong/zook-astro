@@ -55,21 +55,38 @@ export async function getOrrerySurfaceSource(
  * React Three Fiber hook returning the shared `RendererPlanetAtlas` attached
  * to the current `<WebGPUCanvas>` renderer (or `null` on WebGL2 fallback).
  */
-export function useRendererPlanetAtlas(): RendererPlanetAtlas | null {
+export function useRendererPlanetAtlas(capacity?: number): RendererPlanetAtlas | null {
   const gl = useThree((state) => state.gl);
   const [atlas, setAtlas] = useState<RendererPlanetAtlas | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    getOrCreateRendererPlanetAtlas(gl).then((resolved) => {
-      if (!cancelled && resolved) {
-        setAtlas(resolved);
-      }
-    });
+    let attempts = 0;
+    let retryTimer: number | null = null;
+
+    const tryAcquire = () => {
+      getOrCreateRendererPlanetAtlas(gl, capacity ? { capacity } : undefined).then((resolved) => {
+        if (cancelled) return;
+        if (resolved) {
+          setAtlas(resolved);
+          return;
+        }
+        const backend = (gl as { backend?: { isWebGPUBackend?: boolean } })?.backend;
+        if (backend?.isWebGPUBackend && attempts < 4) {
+          attempts += 1;
+          retryTimer = window.setTimeout(tryAcquire, 150);
+        }
+      });
+    };
+
+    tryAcquire();
     return () => {
       cancelled = true;
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+      }
     };
-  }, [gl]);
+  }, [gl, capacity]);
 
   return atlas;
 }

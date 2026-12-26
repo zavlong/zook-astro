@@ -9,11 +9,12 @@ import type {
   SpecimenSpecies,
 } from '../../../../core/data/botanicalSpecimenData';
 import { getStationArchetypeLabel, type ColonyDesignation } from '../../../../core/data/empireData';
-import type { ColonyCityPlacementMode } from '../../../../core/rendering/webgpu/planetGen';
+import type { ColonyCityPlacementMode, ColonyCitySite } from '../../../../core/rendering/webgpu/planetGen';
 import type { PlanetarySurfaceModel, SurfacePointTelemetry } from '../surfaceGenMath';
 import type { GoldbergPlanetaryTile } from '../goldbergTileGrid';
 import { PlanetaryChemistrySection } from '../PlanetaryChemistrySection';
 import { SurfaceEcosystemPanel } from '../SurfaceEcosystemPanel';
+import { SurfaceCityRoster } from './SurfaceCityRoster';
 import { Badge, Button, GlassDrawer, Select, Tabs, TelemetryStat, type SelectOption } from '../../../ui';
 import type { SurfaceDisplayMode } from './SurfaceTopToolbar';
 
@@ -33,6 +34,10 @@ export interface SurfaceDossierDrawerProps {
   empireColor?: string;
   cityCount?: number;
   cityMode?: ColonyCityPlacementMode;
+  citySites?: readonly ColonyCitySite[];
+  selectedCoords?: { lat: number; lon: number };
+  onSelectCityCoords?: (coords: { lat: number; lon: number }) => void;
+  onLandAtCoords?: (coords: { lat: number; lon: number }) => void;
   onLandInColonyCity?: () => void;
   worldOptions?: SelectOption<string>[];
   selectedBodyId?: string;
@@ -58,6 +63,10 @@ export const SurfaceDossierDrawer: React.FC<SurfaceDossierDrawerProps> = ({
   empireColor,
   cityCount,
   cityMode = 'land',
+  citySites,
+  selectedCoords,
+  onSelectCityCoords,
+  onLandAtCoords,
   onLandInColonyCity,
   worldOptions,
   selectedBodyId,
@@ -310,6 +319,15 @@ export const SurfaceDossierDrawer: React.FC<SurfaceDossierDrawerProps> = ({
                           ? 'Land in Cloud City'
                           : 'Land in Colony City'}
                     </Button>
+                  )}
+                  {citySites && citySites.length > 0 && (
+                    <SurfaceCityRoster
+                      citySites={citySites}
+                      selectedCoords={selectedCoords}
+                      empireColor={empireColor}
+                      onSelectCityCoords={onSelectCityCoords}
+                      onLandAtCoords={onLandAtCoords}
+                    />
                   )}
                 </section>
               )}

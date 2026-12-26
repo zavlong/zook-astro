@@ -101,6 +101,12 @@ export interface CityPoint {
   roadOffset?: number;
   /** Number of local intra-urban road segments (`40..120`). */
   roadCount?: number;
+  /** Deterministic city display name (CPU metadata only — never changes 64 B GPU layout). */
+  name?: string;
+  /** Deterministic spaceport name when `hasSpaceport` is true. */
+  spaceportName?: string;
+  /** Estimated urban headcount assigned via Zipf distribution. */
+  population?: number;
 }
 
 export type ColonyCitySite = CityPoint;
@@ -650,6 +656,13 @@ export {
   assignCityDistrictsGpu,
   assignCityDistrictsFromSamples,
 } from './planetCityDistricts';
+export {
+  generateCityName,
+  generateSpaceportName,
+  distributeCityPopulations,
+  formatCityPopulation,
+  type CityNameOptions,
+} from './planetCityNames';
 export {
   ARCH_STYLE_NAMES,
   CITY_BIOME_SOLAR_ARRAY,

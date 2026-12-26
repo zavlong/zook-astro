@@ -83,12 +83,15 @@ export {
 export {
   getOrCreateRendererPlanetAtlas,
   getSharedPlanetGpu,
+  getSharedPlanetGpuDevice,
   latLonDegToDir3D,
   queryPlanetPointGpu,
   queryPlanetPointsBatchGpu,
   type EnsuredBodyAtlasResult,
   type RendererPlanetAtlas,
   type SharedPlanetGpuContext,
+  type SharedPlanetGpuDevice,
+  type SharedBatchQueryContext,
 } from './sharedPlanetGpu';
 
 export {
@@ -96,6 +99,12 @@ export {
   type TSLAtlasPlanetOptions,
   type TSLAtlasPlanetHandle,
 } from './tslAtlasPlanetMaterial';
+
+export {
+  createTSLFallbackPlanetMaterial,
+  type TSLFallbackPlanetOptions,
+  type TSLFallbackPlanetHandle,
+} from './tslFallbackPlanetMaterial';
 
 export {
   AtlasPlanetCanvas,
@@ -137,6 +146,7 @@ export {
 
 export {
   TerrainViewportCanvas,
+  prewarmTerrainResources,
   type TerrainViewportCanvasHandle,
   type TerrainViewportCanvasProps,
 } from './TerrainViewportCanvas';
@@ -241,6 +251,11 @@ export {
   assignCityDistrictsGpu,
   assignCityDistrictsFromSamples,
   applyCityBiomeToTelemetry,
+  generateCityName,
+  generateSpaceportName,
+  distributeCityPopulations,
+  formatCityPopulation,
+  type CityNameOptions,
   MAX_ROAD_SEGMENTS,
   MAX_INTER_CITY_ROADS,
   ROAD_SEGMENT_FLOATS,

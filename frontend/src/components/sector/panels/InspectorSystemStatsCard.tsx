@@ -6,11 +6,13 @@ import { isNonMainSequenceSystem } from '../../../core/generation/sectorFilters'
 import { getProceduralStarSpriteDataUrl } from '../../../core/rendering/starPortraitRenderer';
 import { Badge, Button, TelemetryStat } from '../../ui';
 import { BlackHoleIcon } from '../../ui/BlackHoleIcon';
+import type { SystemPopulationSummary } from './useSystemColonyPopulations';
 
 export interface InspectorSystemStatsCardProps {
   selectedSystem: SectorHexSystem;
   copiedId: boolean;
   biosphereDisplay: string;
+  populationSummary?: SystemPopulationSummary;
   onCopyId: (id: string) => void;
   onLaunchSystemGenerator: (sys: SectorHexSystem) => void;
   onOpenSystemEditor: (sys: SectorHexSystem) => void;
@@ -21,6 +23,7 @@ export const InspectorSystemStatsCard: React.FC<InspectorSystemStatsCardProps> =
   selectedSystem,
   copiedId,
   biosphereDisplay,
+  populationSummary,
   onCopyId,
   onLaunchSystemGenerator,
   onOpenSystemEditor,
@@ -216,10 +219,25 @@ export const InspectorSystemStatsCard: React.FC<InspectorSystemStatsCardProps> =
           </span>
         </div>
 
-        <div className="flex items-center justify-between py-1">
+        <div className="flex items-center justify-between py-1 border-b border-line">
           <span className="text-ink-3">Biospheres</span>
           <span className={biosphereDisplay !== '<none>' ? 'text-ok font-medium' : 'text-ink-3'}>
             {biosphereDisplay}
+          </span>
+        </div>
+
+        <div className="flex items-center justify-between py-1">
+          <span className="text-ink-3">Population</span>
+          <span
+            className={
+              populationSummary?.hasColonies ? 'zk-num text-accent font-medium' : 'text-ink-3'
+            }
+          >
+            {populationSummary?.hasColonies
+              ? populationSummary.isLoading && populationSummary.total === 0
+                ? 'Calculating…'
+                : populationSummary.formatted
+              : 'Uninhabited'}
           </span>
         </div>
       </section>

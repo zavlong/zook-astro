@@ -162,14 +162,14 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   // Uniform top-level derivative LOD so cube-face transitions never jump mips
   let ddx = dpdx(dir3D);
   let ddy = dpdy(dir3D);
-  let texelsPerPx = max(length(ddx), length(ddy)) * 64.0;
-  var lod = clamp(log2(max(texelsPerPx, 1e-5)), 0.0, 7.0);
+  let texelsPerPx = max(length(ddx), length(ddy)) * 192.0;
+  var lod = clamp(log2(max(texelsPerPx, 1e-5)), 0.0, 8.0);
   if (u.forcedMip >= 0.0) {
-    lod = clamp(u.forcedMip, 0.0, 7.0);
+    lod = clamp(u.forcedMip, 0.0, 8.0);
   }
 
   let faceUV = dirToCubeFaceUV(dir3D);
-  let atlasUV = (faceUV.xy * 128.0 + vec2<f32>(1.0)) / 130.0;
+  let atlasUV = (faceUV.xy * 384.0 + vec2<f32>(1.0)) / 386.0;
   let layer = getLayer(u32(faceUV.z));
   let rawSample = textureSampleLevel(atlasTex, atlasSampler, atlasUV, layer, lod);
 
@@ -196,9 +196,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let mN = normalize(vec3<f32>(miniDelta.x, -miniDelta.y, sqrt(max(0.0, 1.0 - mr2))));
   let mDir = rotY(mN, u.angle * 1.4);
   let mFaceUV = dirToCubeFaceUV(mDir);
-  let mAtlasUV = (mFaceUV.xy * 128.0 + vec2<f32>(1.0)) / 130.0;
+  let mAtlasUV = (mFaceUV.xy * 384.0 + vec2<f32>(1.0)) / 386.0;
   let mLayer = getLayer(u32(mFaceUV.z));
-  let mLod = select(clamp(u.forcedMip, 0.0, 7.0), 4.5, u.forcedMip < 0.0);
+  let mLod = select(clamp(u.forcedMip, 0.0, 8.0), 4.5, u.forcedMip < 0.0);
   let mSample = textureSampleLevel(atlasTex, atlasSampler, mAtlasUV, mLayer, mLod);
   if (mr2 <= 1.0) {
     let mShade = 0.28 + 0.82 * max(0.0, dot(mN, normalize(vec3<f32>(0.7, 0.35, 0.65))));

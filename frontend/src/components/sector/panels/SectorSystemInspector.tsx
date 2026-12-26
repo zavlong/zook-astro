@@ -18,6 +18,7 @@ import { Badge, Button, EmptyState, GlassDrawer } from '../../ui';
 import { InspectorSystemStatsCard } from './InspectorSystemStatsCard';
 import { InspectorEmpireCard } from './InspectorEmpireCard';
 import { InspectorSectorSummaryCard } from './InspectorSectorSummaryCard';
+import { useSystemColonyPopulations } from './useSystemColonyPopulations';
 
 export const getBiosphereDisplay = (sys: SectorHexSystem): string => {
   if (typeof sys.biosphereDisplay === 'string' && sys.biosphereDisplay.length > 0) {
@@ -174,6 +175,8 @@ export const SectorSystemInspector: React.FC<SectorSystemInspectorProps> = React
       ? systemTraitsMap?.get(selectedSystem.id)?.biosphereDisplay ??
         getBiosphereDisplay(selectedSystem)
       : '<none>';
+    const systemEmpire = selectedSystem ? empireMap.get(selectedSystem.id) : undefined;
+    const popStats = useSystemColonyPopulations(selectedSystem, systemEmpire);
 
     return (
       <GlassDrawer
@@ -270,6 +273,7 @@ export const SectorSystemInspector: React.FC<SectorSystemInspectorProps> = React
                 selectedSystem={selectedSystem}
                 copiedId={copiedId}
                 biosphereDisplay={bioDisplay}
+                populationSummary={popStats.summary}
                 onCopyId={handleCopyId}
                 onLaunchSystemGenerator={onLaunchSystemGenerator}
                 onOpenSystemEditor={onOpenSystemEditor}
@@ -278,8 +282,10 @@ export const SectorSystemInspector: React.FC<SectorSystemInspectorProps> = React
 
               <InspectorEmpireCard
                 selectedSystem={selectedSystem}
-                systemEmpire={empireMap.get(selectedSystem.id)}
+                systemEmpire={systemEmpire}
                 activeEmpire={activeEmpire}
+                populationSummary={popStats.summary}
+                colonyPopulations={popStats.colonyPopulations}
                 onClaimToggle={onClaimToggle}
                 onOpenSpawnEmpireModal={onOpenSpawnEmpireModal}
               />

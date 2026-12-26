@@ -492,10 +492,17 @@ fn samplePlanetWithPlate(dir: vec3<f32>, plateIn: vec3<f32>, p: PlanetParams) ->
     );
     let cd = clamp(p.craterDensity, 0.0, 1.0) * landCraterFade;
     if (cd > 0.01) {
-      let c1 = evalSphericalCraterLayer(d, 2.6, p.planetSeed + 6007u, cd * 0.14, 0.15, true);
-      let c2 = evalSphericalCraterLayer(d, 6.2, p.planetSeed + 6311u, cd * 0.28, 0.095, true);
-      let c3 = evalSphericalCraterLayer(d, 13.5, p.planetSeed + 6709u, cd * 0.42, 0.055, false);
-      elevation = clamp(elevation + (c1 + c2 + c3) * (0.55 + 0.45 * cd), 0.0, 1.0);
+      let cFreqs = array<f32, 3>(2.6, 6.2, 13.5);
+      let cSeeds = array<u32, 3>(6007u, 6311u, 6709u);
+      let cProbs = array<f32, 3>(0.14, 0.28, 0.42);
+      let cDepths = array<f32, 3>(0.15, 0.095, 0.055);
+      var cSum: f32 = 0.0;
+      for (var ci: u32 = 0u; ci < 3u; ci = ci + 1u) {
+        cSum = cSum + evalSphericalCraterLayer(
+          d, cFreqs[ci], p.planetSeed + cSeeds[ci], cd * cProbs[ci], cDepths[ci], ci < 2u
+        );
+      }
+      elevation = clamp(elevation + cSum * (0.55 + 0.45 * cd), 0.0, 1.0);
     }
   }
 

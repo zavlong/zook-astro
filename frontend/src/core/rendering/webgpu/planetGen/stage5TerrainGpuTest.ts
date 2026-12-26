@@ -110,23 +110,28 @@ export async function runStage5TerrainParityTest(): Promise<Stage5TerrainParityR
   packPlanetParams(params, ps);
 
   const evalDir = async (dir: readonly [number, number, number]): Promise<Float32Array> => {
-    ctx.stagingQueryU32.set(ps.u32, 0);
-    ctx.stagingQueryF32[16] = dir[0];
-    ctx.stagingQueryF32[17] = dir[1];
-    ctx.stagingQueryF32[18] = dir[2];
-    ctx.stagingQueryF32[19] = 0;
-    ctx.device.queue.writeBuffer(ctx.pointUniformBuf, 0, ctx.stagingQueryBuf);
+    ctx.batchHeaderU32.set(ps.u32, 0);
+    ctx.batchHeaderU32[16] = 1;
+    ctx.batchHeaderU32[17] = 0;
+    ctx.batchHeaderU32[18] = 0;
+    ctx.batchHeaderU32[19] = 0;
+    ctx.batchDirsStaging[0] = dir[0];
+    ctx.batchDirsStaging[1] = dir[1];
+    ctx.batchDirsStaging[2] = dir[2];
+    ctx.batchDirsStaging[3] = 0;
+    ctx.device.queue.writeBuffer(ctx.batchUniformBuf, 0, ctx.batchHeaderBuf);
+    ctx.device.queue.writeBuffer(ctx.batchDirsBuf, 0, ctx.batchDirsStaging.buffer, 0, 16);
     const enc = ctx.device.createCommandEncoder();
     const pass = enc.beginComputePass();
-    pass.setPipeline(ctx.pointPipeline);
-    pass.setBindGroup(0, ctx.pointBindGroup);
+    pass.setPipeline(ctx.batchPipeline);
+    pass.setBindGroup(0, ctx.batchBindGroup);
     pass.dispatchWorkgroups(1);
     pass.end();
-    enc.copyBufferToBuffer(ctx.pointOutBuf, 0, ctx.pointReadBuf, 0, 16);
+    enc.copyBufferToBuffer(ctx.batchOutBuf, 0, ctx.batchReadBuf, 0, 16);
     ctx.device.queue.submit([enc.finish()]);
-    await ctx.pointReadBuf.mapAsync(GPUMapMode.READ);
-    const out = new Float32Array(ctx.pointReadBuf.getMappedRange().slice(0));
-    ctx.pointReadBuf.unmap();
+    await ctx.batchReadBuf.mapAsync(GPUMapMode.READ, 0, 16);
+    const out = new Float32Array(ctx.batchReadBuf.getMappedRange(0, 16).slice(0));
+    ctx.batchReadBuf.unmap();
     return out;
   };
 

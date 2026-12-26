@@ -46,6 +46,11 @@ import {
   type ColonyRoadNetwork,
 } from './planetCityRoads';
 import {
+  distributeCityPopulations,
+  generateCityName,
+  generateSpaceportName,
+} from './planetCityNames';
+import {
   assignCityDistrictsGpu,
   buildTangentBasis,
   normalize3,
@@ -462,12 +467,31 @@ export async function resolveColonySettlementGpu(
     archStyleId,
     batchQueryFn
   );
+  const pops = distributeCityPopulations(net.sites, colonyPopulation, colonyDesignation, params.planetSeed);
+  const usedNames = new Set<string>();
+  const namedSites: CityPoint[] = net.sites.map((site, idx) => {
+    const name = generateCityName(params.planetSeed, idx, {
+      isFloating: site.isFloating,
+      isDomed: site.isDomed,
+      hasOceanPort: site.hasOceanPort,
+      archStyleId,
+      usedNames,
+    });
+    return {
+      ...site,
+      name,
+      spaceportName: site.hasSpaceport ? generateSpaceportName(name, params.planetSeed, idx) : undefined,
+      population: pops[idx] ?? 0,
+    };
+  });
+  const enrichedNet: ColonyRoadNetwork = { ...net, sites: namedSites };
+
   if (resolvedSettlementCache.size >= MAX_CITY_CACHE_ENTRIES) {
     const firstKey = resolvedSettlementCache.keys().next().value;
     if (firstKey !== undefined) resolvedSettlementCache.delete(firstKey);
   }
-  resolvedSettlementCache.set(key, net);
-  return net;
+  resolvedSettlementCache.set(key, enrichedNet);
+  return enrichedNet;
 }
 
 /**
@@ -501,14 +525,29 @@ export function applyCityBiomeToTelemetry(
       ? sampleColonyCitySitesCpu(dir3D, sites, params.planetSeed)
       : null;
 
+  let nearestSite: CityPoint | null = null;
+  if (sites && sites.length > 0) {
+    let bestDot = -2;
+    for (let i = 0; i < sites.length; i++) {
+      const d = sites[i].dir;
+      const dot = dir3D[0] * d[0] + dir3D[1] * d[1] + dir3D[2] * d[2];
+      if (dot > bestDot) {
+        bestDot = dot;
+        nearestSite = sites[i];
+      }
+    }
+  }
+  const cityLabel = nearestSite?.name;
+  const spLabel = nearestSite?.spaceportName;
+
   if (smp && smp.biomeId !== CITY_BIOME_NONE) {
     const deckElevM = Math.max(telemetry.elevationMeters, Math.round(FLOATING_OCEAN_DECK_ALT_M));
     const isDowntown = smp.biomeId === CITY_BIOME_DOWNTOWN;
     const portSuffix =
       smp.spaceportMask > 0.35
-        ? 'Orbital Spaceport Complex'
+        ? spLabel ? `${spLabel} · Spaceport` : 'Orbital Spaceport Complex'
         : smp.oceanPortMask > 0.35 && !isIcePoint
-          ? 'Maritime Harbor Quay'
+          ? cityLabel ? `${cityLabel} · Harbor Quay` : 'Maritime Harbor Quay'
           : null;
     if (mode === 'floating-cloud') {
       return {
@@ -516,7 +555,7 @@ export function applyCityBiomeToTelemetry(
         isOcean: false,
         biome: isDowntown ? 'Cloud Downtown' : 'Cloud Suburbs',
         biomeColor: isDowntown ? FLOATING_CLOUD_CITY_BIOME_COLOR : SUBURBS_BIOME_COLOR,
-        featureName: portSuffix ?? (isDowntown ? 'Aerostat Core Hub' : 'Outer Float Ring'),
+        featureName: portSuffix ?? (cityLabel ? `${cityLabel} · ${isDowntown ? 'Aerostat Core' : 'Float Ring'}` : isDowntown ? 'Aerostat Core Hub' : 'Outer Float Ring'),
       };
     }
     if (smp.isFloating && !isIcePoint) {
@@ -533,7 +572,7 @@ export function applyCityBiomeToTelemetry(
             ? 'Floating Downtown'
             : 'Floating Suburbs',
         biomeColor: isDowntown ? FLOATING_OCEAN_CITY_BIOME_COLOR : SUBURBS_BIOME_COLOR,
-        featureName: portSuffix ?? (isDowntown ? 'Pelagic Core Hub' : 'Outer Buoyant Ring'),
+        featureName: portSuffix ?? (cityLabel ? `${cityLabel} · ${isDowntown ? 'Pelagic Core' : 'Buoyant Ring'}` : isDowntown ? 'Pelagic Core Hub' : 'Outer Buoyant Ring'),
       };
     }
     if (
@@ -555,13 +594,15 @@ export function applyCityBiomeToTelemetry(
         biomeColor: isDowntown ? DOWNTOWN_BIOME_COLOR : SUBURBS_BIOME_COLOR,
         featureName:
           portSuffix ??
-          (smp.isDomed
-            ? isDowntown
-              ? 'Pressurized Urban Core'
-              : 'Pressurized Outskirts'
-            : isDowntown
-              ? 'Dense Urban Core'
-              : 'Suburban Sprawl'),
+          (cityLabel
+            ? `${cityLabel} · ${isDowntown ? (smp.isDomed ? 'Pressurized Core' : 'Urban Core') : 'Suburbs'}`
+            : smp.isDomed
+              ? isDowntown
+                ? 'Pressurized Urban Core'
+                : 'Pressurized Outskirts'
+              : isDowntown
+                ? 'Dense Urban Core'
+                : 'Suburban Sprawl'),
       };
     }
     if (portSuffix) {
@@ -570,10 +611,10 @@ export function applyCityBiomeToTelemetry(
   } else if (smp && (smp.spaceportMask > 0.35 || smp.oceanPortMask > 0.35)) {
     // Spaceports and Ocean Ports are buildings/harbors, not painted biomes — preserve natural biome!
     if (smp.spaceportMask > 0.35) {
-      return { ...telemetry, featureName: 'Orbital Spaceport Complex' };
+      return { ...telemetry, featureName: spLabel ? `${spLabel} · Spaceport` : 'Orbital Spaceport Complex' };
     }
     if (smp.oceanPortMask > 0.35 && mode !== 'floating-cloud' && !isIcePoint) {
-      return { ...telemetry, featureName: 'Maritime Harbor Quay' };
+      return { ...telemetry, featureName: cityLabel ? `${cityLabel} · Harbor Quay` : 'Maritime Harbor Quay' };
     }
   }
 
