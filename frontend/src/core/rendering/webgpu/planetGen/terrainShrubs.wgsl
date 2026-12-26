@@ -69,14 +69,14 @@ const SHRUB_SCATTER_RADIUS_M: f32 = 280.0;
 @group(0) @binding(8) var<storage, read> cityFootprintGrid: array<vec4<f32>>;
 
 fn shrubBlockedByRoadOrBuilding(posE: f32, posN: f32, shrubDir: vec3<f32>, cityCount: u32) -> bool {
-  let padRad = 3.0 / max(u.anchorDir.w, 1000.0);
+  let padRad = 4.5 / max(u.anchorDir.w, 1000.0);
   let hdrInter = min(u32(max(0.0, settlement.roads[0].aAndWidth.x) + 0.5), MAX_ROAD_SEGMENTS - 1u);
   let hdrTotal = min(u32(max(0.0, settlement.roads[0].aAndWidth.y) + 0.5), MAX_ROAD_SEGMENTS - 1u);
   for (var ri: u32 = 1u; ri <= hdrInter; ri = ri + 1u) {
     let seg = settlement.roads[ri];
     let a = seg.aAndWidth.xyz;
     let b = seg.bAndType.xyz;
-    let clr = seg.aAndWidth.w + padRad;
+    let clr = seg.aAndWidth.w * 1.15 + padRad;
     if (length(shrubDir - (a + b) * 0.5) > length(b - a) * 0.5 + clr) { continue; }
     if (distToRoadSegment(shrubDir, a, b) < clr) { return true; }
   }
@@ -90,7 +90,7 @@ fn shrubBlockedByRoadOrBuilding(posE: f32, posN: f32, shrubDir: vec3<f32>, cityC
         let seg = settlement.roads[lri];
         let a = seg.aAndWidth.xyz;
         let b = seg.bAndType.xyz;
-        let clr = seg.aAndWidth.w + padRad;
+        let clr = seg.aAndWidth.w * 1.15 + padRad;
         if (length(shrubDir - (a + b) * 0.5) > length(b - a) * 0.5 + clr) { continue; }
         if (distToRoadSegment(shrubDir, a, b) < clr) { return true; }
       }

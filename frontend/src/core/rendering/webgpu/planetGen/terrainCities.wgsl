@@ -90,7 +90,7 @@ fn isNearActiveRoad(dir3D: vec3<f32>, padRad: f32, cityCount: u32) -> bool {
     let seg = settlement.roads[ri];
     let a = seg.aAndWidth.xyz;
     let b = seg.bAndType.xyz;
-    let clearance = seg.aAndWidth.w + padRad;
+    let clearance = seg.aAndWidth.w * 1.15 + padRad;
     if (length(dir3D - (a + b) * 0.5) > length(b - a) * 0.5 + clearance) { continue; }
     if (distToRoadSegment(dir3D, a, b) < clearance) { return true; }
   }
@@ -104,7 +104,7 @@ fn isNearActiveRoad(dir3D: vec3<f32>, padRad: f32, cityCount: u32) -> bool {
         let seg = settlement.roads[lri];
         let a = seg.aAndWidth.xyz;
         let b = seg.bAndType.xyz;
-        let clearance = seg.aAndWidth.w + padRad;
+        let clearance = seg.aAndWidth.w * 1.15 + padRad;
         if (length(dir3D - (a + b) * 0.5) > length(b - a) * 0.5 + clearance) { continue; }
         if (distToRoadSegment(dir3D, a, b) < clearance) { return true; }
       }
@@ -325,7 +325,7 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   bestSuburb = bestSuburb * (1.0 - bestSpClr * 0.92);
 
-  let roadBlocked = isNearActiveRoad(dir3D, 8.5 * invR, cityCount);
+  let roadBlocked = isNearActiveRoad(dir3D, 16.0 * invR, cityCount);
   let baseYaw = f32(u32(h.y * 4.0) & 3u) * 1.5707963;
 
   // 1) SPACEPORT (always clears standard buildings, un-domed pad + gantry / cryo-tanks + terminal)

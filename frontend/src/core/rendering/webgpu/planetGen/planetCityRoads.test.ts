@@ -85,6 +85,11 @@ describe('planetCityRoads (Step 6: Hyperlane Inter-City & Local Intra-Urban Road
     const roads = selectInterCityEdgesFromSamples(cities, plan.edges, samples, BASE_PARAMS, BASE_PALETTE, 637_100, 5);
     expect(roads.length).toBeGreaterThanOrEqual(8); // >= 2 MST edges × 4 sub-segments
     expect(roads.every((r) => r.roadType === ROAD_TYPE_HIGHWAY)).toBe(true);
+    // Highway half-width on a 637,100 m planet should be ~8.5 m (17 m total, strictly within 10–20 m)
+    const hwHalfM = roads[0].widthRad * 637_100;
+    expect(hwHalfM).toBeCloseTo(8.5, 2);
+    expect(hwHalfM * 2).toBeGreaterThanOrEqual(10);
+    expect(hwHalfM * 2).toBeLessThanOrEqual(20);
     // No highway segment should ever touch the city across the ocean (x < 0.7)
     for (const seg of roads) {
       expect(seg.a[0]).toBeGreaterThan(0.75);

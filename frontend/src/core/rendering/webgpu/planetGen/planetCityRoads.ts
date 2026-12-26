@@ -465,10 +465,10 @@ export function selectInterCityEdgesFromSamples(
   for (const se of chosenEdges) {
     const wRad =
       se.roadType === ROAD_TYPE_HIGHWAY
-        ? roadWidthRad(13, resolvedRadiusM, 1.4e-5, 5.5e-5)
+        ? roadWidthRad(8.5, resolvedRadiusM, 1e-6, 5.5e-5)
         : se.roadType === ROAD_TYPE_CAUSEWAY || se.roadType === ROAD_TYPE_UNDERWATER_TUBE
-          ? roadWidthRad(11, resolvedRadiusM, 1.2e-5, 5.0e-5)
-          : roadWidthRad(9, resolvedRadiusM, 1.0e-5, 4.5e-5);
+          ? roadWidthRad(7.5, resolvedRadiusM, 1e-6, 5.0e-5)
+          : roadWidthRad(7.0, resolvedRadiusM, 1e-6, 4.5e-5);
     for (let k = 0; k < 4; k++) {
       if (out.length >= MAX_INTER_CITY_ROADS) break;
       out.push({ a: se.waypoints[k], b: se.waypoints[k + 1], widthRad: wRad, roadType: se.roadType });
@@ -495,9 +495,9 @@ export function generateLocalCityRoads(
   const sBase = ((planetSeed >>> 0) ^ Math.imul(cityIndex + 53, 0x9e3779b1)) >>> 0;
   const rng = (k: number) => cityHash01((sBase ^ Math.imul(k + 1, 0x85ebca6b)) >>> 0);
 
-  const wArt = roadWidthRad(9.5, resolvedRadiusM, 1.1e-5, 4.0e-5);
-  const wSt = roadWidthRad(6.0, resolvedRadiusM, 0.7e-5, 2.6e-5);
-  const wLink = roadWidthRad(8.5, resolvedRadiusM, 1.0e-5, 3.8e-5);
+  const wArt = roadWidthRad(6.5, resolvedRadiusM, 1e-6, 4.0e-5);
+  const wSt = roadWidthRad(5.0, resolvedRadiusM, 1e-6, 2.6e-5);
+  const wLink = roadWidthRad(6.5, resolvedRadiusM, 1e-6, 3.8e-5);
   const coreR = Math.max(0.002, city.coreRadius);
   const subR = Math.max(coreR * 2.2, city.suburbRadius);
 

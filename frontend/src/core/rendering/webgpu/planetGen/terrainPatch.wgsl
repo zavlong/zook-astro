@@ -388,6 +388,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   var roadMask: f32 = 0.0;
   var roadTypeOut: u32 = 0u;
   var roadDistEdge: f32 = 1.0;
+  var roadDistM: f32 = 1e6;
+  var roadHalfM: f32 = 6.0;
   var roadAlongM: f32 = 0.0;
   var solarGlintCell: f32 = 0.0;
   let agriIntensity = max(0.0, u.tileRelCam.w);
@@ -408,7 +410,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   if (cityCount > 0u && u.colonyMeta.x > 0.01 && isMolten < 0.5) {
     let hdrInter = min(u32(max(0.0, settlement.roads[0].aAndWidth.x) + 0.5), MAX_ROAD_SEGMENTS - 1u);
     let hdrTotal = min(u32(max(0.0, settlement.roads[0].aAndWidth.y) + 0.5), MAX_ROAD_SEGMENTS - 1u);
-    let minVisW = (0.35 / max(u.anchorDir.w, 1000.0)) + dist * 0.0000025;
+    let minVisW = (0.35 + dist * 0.0014) / max(u.anchorDir.w, 1000.0);
     for (var ri: u32 = 1u; ri <= hdrInter; ri = ri + 1u) {
       let seg = settlement.roads[ri];
       let a = seg.aAndWidth.xyz;
@@ -420,11 +422,13 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       if (!roadSegmentMatchesSurface(rType, isFlatLandGuard, isIceGuard, isOceanRoadT)) { continue; }
       let dAndA = distToRoadSegmentWithAlong(dCity, a, b);
       let dSeg = dAndA.x;
-      let m = 1.0 - smoothstep(effW * 0.92, effW * 1.10, dSeg);
+      let m = 1.0 - smoothstep(effW * 0.92, effW * 1.04, dSeg);
       if (m > roadMask) {
         roadMask = m;
         roadTypeOut = rType;
         roadDistEdge = dSeg / max(effW, 1e-6);
+        roadDistM = dSeg * u.anchorDir.w;
+        roadHalfM = effW * u.anchorDir.w;
         roadAlongM = dAndA.y * u.anchorDir.w;
       }
     }
@@ -479,11 +483,13 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
           if (!roadSegmentMatchesSurface(rType, isFlatLandGuard, isIceGuard, isOceanRoadT)) { continue; }
           let dAndA = distToRoadSegmentWithAlong(dCity, a, b);
           let dSeg = dAndA.x;
-          let m = 1.0 - smoothstep(effW * 0.92, effW * 1.10, dSeg);
+          let m = 1.0 - smoothstep(effW * 0.92, effW * 1.04, dSeg);
           if (m > roadMask) {
             roadMask = m;
             roadTypeOut = rType;
             roadDistEdge = dSeg / max(effW, 1e-6);
+            roadDistM = dSeg * u.anchorDir.w;
+            roadHalfM = effW * u.anchorDir.w;
             roadAlongM = dAndA.y * u.anchorDir.w;
           }
         }
@@ -712,131 +718,160 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     matSpark = matOut.sparkle * (1.0 - cityGroundMask);
   }
 
-  // Multi-layer procedural road material: aggregate asphalt, wheel ruts, raised concrete curb,
-  // graded gravel verge, crisp painted lane markings, normal grit, PBR roughness, & strict nightW glow.
-  if (roadMask > 0.02 && isNoSurface < 0.5) {
+  // Multi-layer procedural road material authored in TRUE physical meters (`roadDistM`, `roadHalfM`):
+  // dark slate asphalt aggregate, subtle tire tracks, raised concrete curb + embankment lip,
+  // graded gravel verge, narrow muted realistic lane markings, PBR roughness, & strict nightW glow.
+  if (roadMask > 0.02 && isNoSurface < 0.5 && cityBiomeId != CITY_BIOME_SPACEPORT) {
     let techL = clamp(u.colonyStyle.y, 0.0, 1.0);
-    let markFade = 1.0 - smoothstep(180.0, 560.0, dist);
-    let gritFade = 1.0 - smoothstep(45.0, 340.0, dist);
+    let markFade = 1.0 - smoothstep(120.0, 420.0, dist);
+    let gritFade = 1.0 - smoothstep(45.0, 300.0, dist);
 
-    // Planet-anchored multi-scale asphalt aggregate & weathering
-    let nAsph1 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 0u), seed + 31337u) - 0.5;
-    let nAsphFine = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp * 2.5, 0u), seed + 32411u) - 0.5;
+    // 100% anchor-shift-invariant planet-anchored asphalt aggregate (1 m & 2 m cells)
+    let pCell0 = splitPlanetCell(aCell, aFrac, lp, 0u);
+    let pCell1 = splitPlanetCell(aCell, aFrac, lp, 1u);
+    let nAsph0 = noise3DPlanetCell(pCell0, seed + 31337u) - 0.5;
+    let nAsph1 = noise3DPlanetCell(pCell1, seed + 32411u) - 0.5;
     let nTarPatch = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 2u), seed + 33503u);
-    let aggGrain = (nAsph1 * 0.55 + nAsphFine * 0.45) * gritFade;
-    let tarMask = smoothstep(0.68, 0.80, nTarPatch) * 0.25;
-    let wearFade = 1.0 - smoothstep(0.60, 0.92, abs(aggGrain) * 2.2);
+    let aggGrain = (nAsph0 * 0.60 + nAsph1 * 0.40) * gritFade;
+    let tarMask = smoothstep(0.68, 0.80, nTarPatch) * 0.24;
+    let wearFade = 1.0 - smoothstep(0.55, 0.90, abs(aggGrain) * 2.2);
+
+    // True-meter cross-section: carriageway | 0.75 m curb | 0.60 m graded verge
+    let carriageHalfM = max(2.2, roadHalfM - 1.35);
+    let curbOuterM = carriageHalfM + 0.75;
+    let isSurfaceRoad = roadTypeOut <= ROAD_TYPE_STREET;
+    let inCurb = isSurfaceRoad && (roadDistM >= carriageHalfM) && (roadDistM < curbOuterM);
+    let inVerge = isSurfaceRoad && (roadDistM >= curbOuterM);
 
     // Base tarmac / deck albedo & PBR values
-    var roadAlb = mix(vec3<f32>(0.075, 0.080, 0.092), vec3<f32>(0.11, 0.125, 0.15), techL);
-    roadAlb = roadAlb * (1.0 + aggGrain * 0.42 - tarMask);
-    var rRough = mix(0.84, 0.34, techL);
-    var rSpec = mix(0.14, 0.44, techL);
-    var rGlowCol = mix(vec3<f32>(1.0, 0.78, 0.42), u.colonyColor.rgb, 0.35);
+    var roadAlb = mix(vec3<f32>(0.085, 0.090, 0.100), vec3<f32>(0.115, 0.125, 0.142), techL);
+    roadAlb = roadAlb * (1.0 + aggGrain * 0.44 - tarMask);
+    var rRough = mix(0.86, 0.42, techL);
+    var rSpec = mix(0.12, 0.34, techL);
+    var rGlowCol = mix(vec3<f32>(1.0, 0.78, 0.42), u.colonyColor.rgb, 0.30);
     var paintMask: f32 = 0.0;
-    var paintCol = vec3<f32>(0.90, 0.88, 0.82);
+    var paintCol = vec3<f32>(0.84, 0.83, 0.79);
 
-    // Darker polished tire-wear tracks around lane centers
-    let rutDist = abs(roadDistEdge - 0.36);
-    let rutMask = 1.0 - smoothstep(0.06, 0.18, rutDist);
-    if (roadTypeOut <= ROAD_TYPE_STREET) {
+    // Darker polished tire-wear tracks + subtle gutter AO right against the curb
+    if (isSurfaceRoad) {
+      let rut1 = 1.0 - smoothstep(0.22, 0.62, abs(roadDistM - carriageHalfM * 0.35));
+      let rut2 = 1.0 - smoothstep(0.22, 0.62, abs(roadDistM - carriageHalfM * 0.68));
+      let rutMask = max(rut1, rut2);
       roadAlb = roadAlb * (1.0 - rutMask * 0.22);
-      rRough = mix(rRough, 0.60, rutMask);
-      rSpec = mix(rSpec, 0.26, rutMask);
+      rRough = mix(rRough, 0.62, rutMask);
+      rSpec = mix(rSpec, 0.24, rutMask);
+      // Gutter AO darkening within 0.35 m inside the curb
+      let gutterAO = 1.0 - smoothstep(0.0, 0.35, carriageHalfM - roadDistM);
+      if (roadDistM < carriageHalfM) {
+        roadAlb = roadAlb * mix(1.0, 0.72, gutterAO);
+      }
     }
 
     let joint4 = step(0.46, abs(fract(roadAlongM * 0.25) - 0.5)) * gritFade;
-    let joint12 = (1.0 - step(0.07, fract(roadAlongM / 12.0))) * markFade;
-    let isCurbBand = roadDistEdge >= 0.74 && roadDistEdge < 0.88;
-    let isVergeBand = roadDistEdge >= 0.88;
+    let joint10 = (1.0 - step(0.05, fract(roadAlongM / 10.0))) * markFade;
+    let warmAmber = vec3<f32>(0.84, 0.66, 0.22);
+    let mutedWhite = vec3<f32>(0.84, 0.83, 0.79);
 
     if (roadTypeOut == ROAD_TYPE_HIGHWAY) {
-      // Double solid amber/gold center divider + solid white shoulder lines + dashed lane dividers
-      let centerDbl = smoothstep(0.020, 0.032, roadDistEdge) * (1.0 - smoothstep(0.068, 0.082, roadDistEdge));
-      let shoulderW = smoothstep(0.67, 0.685, roadDistEdge) * (1.0 - smoothstep(0.725, 0.74, roadDistEdge));
-      let dashLane = smoothstep(0.34, 0.355, roadDistEdge) * (1.0 - smoothstep(0.385, 0.40, roadDistEdge))
-        * (1.0 - step(0.42, fract(roadAlongM / 12.0)));
+      // Narrow double amber centerline (0.14 m wide each, centered at 0.20 m)
+      let centerDbl = smoothstep(0.11, 0.14, roadDistM) * (1.0 - smoothstep(0.26, 0.29, roadDistM));
+      // Dashed 0.15 m white lane dividers (3 m dash / 9 m gap) at carriageHalfM * 0.50
+      let laneDash = (1.0 - smoothstep(0.055, 0.085, abs(roadDistM - carriageHalfM * 0.50)))
+        * (1.0 - step(0.25, fract(roadAlongM / 12.0)));
+      // Solid 0.16 m white edge lines at carriageHalfM - 0.35
+      let edgeLine = 1.0 - smoothstep(0.06, 0.09, abs(roadDistM - (carriageHalfM - 0.35)));
       if (centerDbl > 0.01) {
         paintMask = centerDbl;
-        paintCol = mix(vec3<f32>(0.92, 0.74, 0.26), vec3<f32>(0.42, 0.90, 1.0), techL);
+        paintCol = warmAmber;
       } else {
-        paintMask = max(shoulderW, dashLane);
-        paintCol = vec3<f32>(0.90, 0.89, 0.85);
+        paintMask = max(laneDash, edgeLine);
+        paintCol = mutedWhite;
       }
       paintMask = paintMask * markFade * (0.76 + 0.24 * wearFade);
     } else if (roadTypeOut == ROAD_TYPE_ARTERIAL) {
-      let cDash = (1.0 - smoothstep(0.042, 0.060, roadDistEdge)) * (1.0 - step(0.45, fract(roadAlongM / 10.0)));
-      let shoulderW = smoothstep(0.68, 0.695, roadDistEdge) * (1.0 - smoothstep(0.73, 0.745, roadDistEdge));
-      if (cDash > shoulderW) {
+      // Single 0.15 m dashed amber centerline (3 m dash / 7 m gap) + solid 0.14 m white shoulder lines
+      let cDash = (1.0 - smoothstep(0.055, 0.085, roadDistM)) * (1.0 - step(0.30, fract(roadAlongM / 10.0)));
+      let edgeLine = 1.0 - smoothstep(0.05, 0.08, abs(roadDistM - (carriageHalfM - 0.32)));
+      if (cDash > edgeLine) {
         paintMask = cDash * markFade * (0.76 + 0.24 * wearFade);
-        paintCol = mix(vec3<f32>(0.90, 0.72, 0.26), vec3<f32>(0.42, 0.90, 1.0), techL);
+        paintCol = warmAmber;
       } else {
-        paintMask = shoulderW * markFade * (0.76 + 0.24 * wearFade);
-        paintCol = vec3<f32>(0.88, 0.88, 0.84);
+        paintMask = edgeLine * markFade * (0.76 + 0.24 * wearFade);
+        paintCol = mutedWhite;
       }
     } else if (roadTypeOut == ROAD_TYPE_STREET) {
-      roadAlb = mix(vec3<f32>(0.13, 0.138, 0.15), vec3<f32>(0.18, 0.195, 0.22), techL) * (1.0 + aggGrain * 0.36);
-      let slabJoint = (step(0.47, abs(fract(roadAlongM * 0.18) - 0.5)) * 0.14) * gritFade;
+      // Subtle 5 m transverse slab joints + faint 0.12 m dashed pale centerline (2.5 m dash / 6.5 m gap)
+      roadAlb = mix(vec3<f32>(0.105, 0.112, 0.122), vec3<f32>(0.145, 0.155, 0.172), techL) * (1.0 + aggGrain * 0.38);
+      let slabJoint = step(0.47, abs(fract(roadAlongM / 5.0) - 0.5)) * 0.14 * gritFade;
       roadAlb = roadAlb * (1.0 - slabJoint);
-      let cTick = (1.0 - smoothstep(0.025, 0.042, roadDistEdge)) * (1.0 - step(0.32, fract(roadAlongM / 8.0)));
-      paintMask = cTick * markFade * 0.55;
-      paintCol = vec3<f32>(0.82, 0.82, 0.78);
+      let cTick = (1.0 - smoothstep(0.045, 0.07, roadDistM)) * (1.0 - step(2.5 / 9.0, fract(roadAlongM / 9.0)));
+      paintMask = cTick * markFade * 0.58;
+      paintCol = vec3<f32>(0.78, 0.78, 0.74);
     } else if (roadTypeOut == ROAD_TYPE_CAUSEWAY) {
-      roadAlb = vec3<f32>(0.24, 0.30, 0.35) * (1.0 + aggGrain * 0.22 - joint12 * 0.36);
-      rRough = 0.30;
-      rSpec = 0.50;
-      rGlowCol = vec3<f32>(0.24, 0.90, 0.96);
-      let rail = smoothstep(0.76, 0.82, roadDistEdge) * (1.0 - smoothstep(0.88, 0.94, roadDistEdge));
-      roadAlb = mix(roadAlb, vec3<f32>(0.54, 0.60, 0.66), rail * 0.82);
-      paintMask = (1.0 - smoothstep(0.03, 0.06, roadDistEdge)) * markFade;
-      paintCol = vec3<f32>(0.38, 0.92, 0.96);
+      roadAlb = vec3<f32>(0.22, 0.26, 0.30) * (1.0 + aggGrain * 0.22 - joint10 * 0.32);
+      rRough = 0.34;
+      rSpec = 0.44;
+      rGlowCol = vec3<f32>(0.24, 0.88, 0.94);
+      let rail = 1.0 - smoothstep(0.18, 0.28, abs(roadDistM - (roadHalfM - 0.55)));
+      roadAlb = mix(roadAlb, vec3<f32>(0.50, 0.54, 0.58), rail * 0.84);
+      paintMask = (1.0 - smoothstep(0.09, 0.13, roadDistM)) * markFade * 0.78;
+      paintCol = mutedWhite;
     } else if (roadTypeOut == ROAD_TYPE_DOMED_CORRIDOR) {
-      let ribShadow = (1.0 - step(0.11, fract(roadAlongM / 14.0))) * markFade;
-      roadAlb = vec3<f32>(0.30, 0.38, 0.46) * (1.0 - ribShadow * 0.32 + aggGrain * 0.14);
-      rRough = 0.28;
-      rSpec = 0.56;
-      rGlowCol = vec3<f32>(0.55, 0.92, 1.0);
-      paintMask = smoothstep(0.64, 0.69, roadDistEdge) * (1.0 - smoothstep(0.72, 0.76, roadDistEdge)) * markFade;
-      paintCol = vec3<f32>(0.62, 0.94, 1.0);
+      let ribShadow = (1.0 - step(0.08, fract(roadAlongM / 12.0))) * markFade;
+      roadAlb = vec3<f32>(0.28, 0.34, 0.40) * (1.0 - ribShadow * 0.28 + aggGrain * 0.14);
+      rRough = 0.32;
+      rSpec = 0.48;
+      rGlowCol = vec3<f32>(0.55, 0.90, 1.0);
+      let rail = 1.0 - smoothstep(0.18, 0.28, abs(roadDistM - (roadHalfM - 0.55)));
+      roadAlb = mix(roadAlb, vec3<f32>(0.52, 0.58, 0.64), rail * 0.80);
+      paintMask = (1.0 - smoothstep(0.09, 0.13, roadDistM)) * markFade * 0.76;
+      paintCol = vec3<f32>(0.76, 0.86, 0.92);
     } else if (roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE) {
-      let ringJ = (1.0 - step(0.10, fract(roadAlongM / 10.0))) * markFade;
-      roadAlb = mix(vec3<f32>(0.14, 0.48, 0.62), vec3<f32>(0.42, 0.52, 0.58), ringJ * 0.85);
-      rRough = 0.22;
-      rSpec = 0.62;
-      rGlowCol = vec3<f32>(0.24, 0.90, 0.96);
-      paintMask = (1.0 - smoothstep(0.04, 0.08, roadDistEdge)) * markFade * 0.65;
-      paintCol = vec3<f32>(0.36, 0.94, 1.0);
+      let ringJ = (1.0 - step(0.08, fract(roadAlongM / 10.0))) * markFade;
+      roadAlb = mix(vec3<f32>(0.14, 0.42, 0.54), vec3<f32>(0.38, 0.46, 0.52), ringJ * 0.82);
+      rRough = 0.24;
+      rSpec = 0.56;
+      rGlowCol = vec3<f32>(0.24, 0.88, 0.94);
+      let rail = 1.0 - smoothstep(0.18, 0.28, abs(roadDistM - (roadHalfM - 0.55)));
+      roadAlb = mix(roadAlb, vec3<f32>(0.42, 0.50, 0.56), rail * 0.78);
+      paintMask = (1.0 - smoothstep(0.09, 0.13, roadDistM)) * markFade * 0.62;
+      paintCol = vec3<f32>(0.68, 0.86, 0.92);
     }
 
-    // Apply crisp painted markings on carriageway
-    roadAlb = mix(roadAlb, paintCol, paintMask * 0.86);
+    // Apply crisp muted markings strictly on the carriageway
+    if (roadDistM < carriageHalfM) {
+      roadAlb = mix(roadAlb, paintCol, paintMask * 0.84);
+    }
 
-    // Raised concrete curb / sidewalk + expansion joints, then graded gravel verge
-    if (roadTypeOut <= ROAD_TYPE_STREET) {
-      if (isCurbBand) {
-        let curbCol = vec3<f32>(0.34, 0.35, 0.36) * (1.0 + aggGrain * 0.26 - joint4 * 0.28);
-        roadAlb = mix(roadAlb, curbCol, smoothstep(0.73, 0.77, roadDistEdge));
+    // Raised concrete curb (0.75 m) with 4 m joints + outer drop-off bevel shadow, then graded verge (0.60 m)
+    if (isSurfaceRoad) {
+      if (inCurb) {
+        let curbCol = vec3<f32>(0.38, 0.39, 0.40) * (1.0 + aggGrain * 0.24 - joint4 * 0.26);
+        let outerBevel = 1.0 - smoothstep(0.0, 0.18, curbOuterM - roadDistM);
+        roadAlb = mix(curbCol, curbCol * 0.66, outerBevel * 0.78);
         rRough = 0.88;
-        rSpec = 0.12;
-      } else if (isVergeBand) {
-        let gravelCol = mix(biomeCol * 0.78, vec3<f32>(0.36, 0.34, 0.30) * (1.0 + aggGrain * 0.48), 0.72);
-        roadAlb = mix(gravelCol, biomeCol, smoothstep(0.92, 1.09, roadDistEdge));
+        rSpec = 0.11;
+      } else if (inVerge) {
+        let gravelCol = mix(biomeCol * 0.76, vec3<f32>(0.34, 0.32, 0.28) * (1.0 + aggGrain * 0.46), 0.70);
+        let embShadow = 1.0 - smoothstep(0.0, 0.20, roadDistM - curbOuterM);
+        roadAlb = mix(gravelCol * mix(1.0, 0.68, embShadow), biomeCol, smoothstep(curbOuterM + 0.15, roadHalfM, roadDistM));
         rRough = 0.92;
         rSpec = 0.08;
       }
     }
 
-    // Fine asphalt grit normal perturbation + subtle curb lip tilt
-    let curbLip = smoothstep(0.72, 0.76, roadDistEdge) * (1.0 - smoothstep(0.76, 0.80, roadDistEdge)) * select(0.0, 1.0, roadTypeOut <= ROAD_TYPE_STREET);
-    N = normalize(N + vec3<f32>(aggGrain * 0.18 + curbLip * 0.16, 0.0, nAsphFine * gritFade * 0.14));
+    // Fine asphalt grit normal perturbation + crisp inner/outer curb lip tilt
+    let innerLip = (1.0 - smoothstep(0.0, 0.16, abs(roadDistM - carriageHalfM))) * select(0.0, 1.0, isSurfaceRoad);
+    let outerLip = (1.0 - smoothstep(0.0, 0.16, abs(roadDistM - curbOuterM))) * select(0.0, 1.0, isSurfaceRoad);
+    N = normalize(N + vec3<f32>(aggGrain * 0.16 + innerLip * 0.22 - outerLip * 0.18, 0.0, nAsph1 * gritFade * 0.12));
 
-    let rBlend = select(roadMask * 0.96, roadMask * 0.56, roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE);
+    let rBlend = select(roadMask * 0.97, roadMask * 0.56, roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE);
     biomeCol = mix(biomeCol, roadAlb, rBlend);
     matRough = mix(matRough, rRough, rBlend);
     matSpec = mix(matSpec, rSpec, rBlend);
-    // Strict nightW gating: crisp dark asphalt in daylight, illuminated guides only at dusk/night!
+    // Strict nightW gating: crisp dark asphalt in daylight, subtle guides only at dusk/night!
     if (nightW > 0.01) {
-      cityNightGlow = max(cityNightGlow, rGlowCol * (roadMask * 0.28 + paintMask * 0.62) * u.colonyMeta.x * nightW);
+      cityNightGlow = max(cityNightGlow, rGlowCol * (roadMask * 0.18 + paintMask * 0.48) * u.colonyMeta.x * nightW);
     }
     cityGroundMask = max(cityGroundMask, rBlend);
   }

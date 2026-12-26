@@ -281,7 +281,7 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
     let dW = normalize(in.dir3D);
     let hdrInter = min(u32(max(0.0, settlement.roads[0].aAndWidth.x) + 0.5), MAX_ROAD_SEGMENTS - 1u);
     let hdrTotal = min(u32(max(0.0, settlement.roads[0].aAndWidth.y) + 0.5), MAX_ROAD_SEGMENTS - 1u);
-    let minVisW = (0.35 / max(u.anchorDir.w, 1000.0)) + dist * 0.0000025;
+    let minVisW = (0.35 + dist * 0.0014) / max(u.anchorDir.w, 1000.0);
     var wRoadM: f32 = 0.0;
     var wRoadT: u32 = 0u;
     for (var ri: u32 = 1u; ri <= hdrInter; ri = ri + 1u) {
@@ -318,7 +318,7 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
       let nightW = 1.0 - smoothstep(-0.12, 0.22, L.y);
       let isTube = wRoadT == ROAD_TYPE_UNDERWATER_TUBE;
       var rc = select(vec3<f32>(0.32, 0.52, 0.58), vec3<f32>(0.18, 0.62, 0.76), isTube);
-      let rg = vec3<f32>(0.24, 0.90, 0.96) * select(0.55, 0.35, isTube) * max(0.22, nightW) * u.colonyMeta.x;
+      let rg = vec3<f32>(0.24, 0.90, 0.96) * select(0.55, 0.35, isTube) * nightW * u.colonyMeta.x;
       var rLit = rc * (skyReflectCol * 0.36 + starTint * max(0.0, L.y) * 1.15) + rg;
       rLit = rLit / (vec3<f32>(0.88) + rLit * 0.32);
       rLit = mix(rLit, atmoFogColor, fogBlend);

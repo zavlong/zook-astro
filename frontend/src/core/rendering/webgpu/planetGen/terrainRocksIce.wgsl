@@ -86,14 +86,14 @@ const ICE_SCATTER_RADIUS_M: f32 = 2016.0;
 @group(0) @binding(12) var<storage, read> cityFootprintGrid: array<vec4<f32>>;
 
 fn rockBlockedByRoadOrBuilding(posE: f32, posN: f32, rockDir: vec3<f32>, cityCount: u32) -> bool {
-  let padRad = 2.5 / max(u.anchorDir.w, 1000.0);
+  let padRad = 4.0 / max(u.anchorDir.w, 1000.0);
   let hdrInter = min(u32(max(0.0, settlement.roads[0].aAndWidth.x) + 0.5), MAX_ROAD_SEGMENTS - 1u);
   let hdrTotal = min(u32(max(0.0, settlement.roads[0].aAndWidth.y) + 0.5), MAX_ROAD_SEGMENTS - 1u);
   for (var ri: u32 = 1u; ri <= hdrInter; ri = ri + 1u) {
     let seg = settlement.roads[ri];
     let a = seg.aAndWidth.xyz;
     let b = seg.bAndType.xyz;
-    let clr = seg.aAndWidth.w + padRad;
+    let clr = seg.aAndWidth.w * 1.15 + padRad;
     if (length(rockDir - (a + b) * 0.5) > length(b - a) * 0.5 + clr) { continue; }
     if (distToRoadSegment(rockDir, a, b) < clr) { return true; }
   }
@@ -107,7 +107,7 @@ fn rockBlockedByRoadOrBuilding(posE: f32, posN: f32, rockDir: vec3<f32>, cityCou
         let seg = settlement.roads[lri];
         let a = seg.aAndWidth.xyz;
         let b = seg.bAndType.xyz;
-        let clr = seg.aAndWidth.w + padRad;
+        let clr = seg.aAndWidth.w * 1.15 + padRad;
         if (length(rockDir - (a + b) * 0.5) > length(b - a) * 0.5 + clr) { continue; }
         if (distToRoadSegment(rockDir, a, b) < clr) { return true; }
       }
@@ -270,52 +270,54 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
   }
 
-  // Clear rocks in Spaceport/OceanPort zones & Downtown cores; thin in Suburbs; clear in Rural Agriculture
+  // Always clear rocks on active roads (even on steeper road cuts), then apply city/rural masks
   var suburbRockThin: f32 = 1.0;
   let rockCityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
-  if (u.colonyMeta.x > 0.01 && slope < 0.14) {
+  if (u.colonyMeta.x > 0.01) {
     let invRRock = 1.0 / max(u.anchorDir.w, 1000.0);
     let rockDir = normalize(u.anchorDir.xyz + (rockEastM * u.east.xyz + rockNorthM * u.north.xyz) * invRRock);
-    let isIceRock = freezingK > 1.0 && tempK <= freezingK + 8.0;
     if (rockBlockedByRoadOrBuilding(rockEastM, rockNorthM, rockDir, rockCityCount)) {
       return;
     }
-    var inSuburbRock = false;
-    for (var ci: u32 = 0u; ci < rockCityCount; ci = ci + 1u) {
-      let cp = settlement.cities[ci];
-      let cDomed = (cityPointFlags(cp) & CITY_FLAG_DOMED) != 0u;
-      if (isIceRock && !cDomed) { continue; }
-      let dOut = evalCityDistricts(rockDir, cp);
-      if (dOut.y > 0.15 || dOut.z > 0.22) {
-        return;
-      }
-      let csmp = evalCityPoint(rockDir, cp, ci, seed);
-      if (csmp.y > 0.30) {
-        return;
-      }
-      if (csmp.z > 0.16) {
-        inSuburbRock = true;
-        suburbRockThin = min(suburbRockThin, 1.0 - csmp.z * 0.65);
-      }
-    }
-    if (!inSuburbRock && u.colonyColor.w < 0.5) {
-      let mineSc = evalMineSuitability(rockDir, altNorm, slope, u.colonyStyle.z, seed);
-      if (mineSc > 0.34) {
-        suburbRockThin = min(suburbRockThin, mix(1.0, 0.12, smoothstep(0.34, 0.58, mineSc)));
-      }
-      let agriIntR = max(0.0, u.tileRelCam.w);
-      let solarIntR = max(0.0, -u.tileRelCam.w);
-      if (!isIceRock && solarIntR > 0.01 && altNorm <= 0.48) {
-        let solarSc = evalSolarSuitability(rockDir, tempK, freezingK, moist, solarIntR, seed);
-        if (solarSc > 0.34) {
-          suburbRockThin = min(suburbRockThin, mix(1.0, 0.05, smoothstep(0.34, 0.58, solarSc)));
+    if (slope < 0.14) {
+      let isIceRock = freezingK > 1.0 && tempK <= freezingK + 8.0;
+      var inSuburbRock = false;
+      for (var ci: u32 = 0u; ci < rockCityCount; ci = ci + 1u) {
+        let cp = settlement.cities[ci];
+        let cDomed = (cityPointFlags(cp) & CITY_FLAG_DOMED) != 0u;
+        if (isIceRock && !cDomed) { continue; }
+        let dOut = evalCityDistricts(rockDir, cp);
+        if (dOut.y > 0.15 || dOut.z > 0.22) {
+          return;
+        }
+        let csmp = evalCityPoint(rockDir, cp, ci, seed);
+        if (csmp.y > 0.30) {
+          return;
+        }
+        if (csmp.z > 0.16) {
+          inSuburbRock = true;
+          suburbRockThin = min(suburbRockThin, 1.0 - csmp.z * 0.65);
         }
       }
-      if (!isIceRock && agriIntR > 0.01 && altNorm <= 0.48) {
-        let agriSc = evalAgriSuitability(rockDir, tempK, freezingK, moist, agriIntR, seed);
-        if (agriSc > 0.34) {
-          let agriW = smoothstep(0.34, 0.62, agriSc);
-          suburbRockThin = min(suburbRockThin, mix(1.0, 0.10, agriW));
+      if (!inSuburbRock && u.colonyColor.w < 0.5) {
+        let mineSc = evalMineSuitability(rockDir, altNorm, slope, u.colonyStyle.z, seed);
+        if (mineSc > 0.34) {
+          suburbRockThin = min(suburbRockThin, mix(1.0, 0.12, smoothstep(0.34, 0.58, mineSc)));
+        }
+        let agriIntR = max(0.0, u.tileRelCam.w);
+        let solarIntR = max(0.0, -u.tileRelCam.w);
+        if (!isIceRock && solarIntR > 0.01 && altNorm <= 0.48) {
+          let solarSc = evalSolarSuitability(rockDir, tempK, freezingK, moist, solarIntR, seed);
+          if (solarSc > 0.34) {
+            suburbRockThin = min(suburbRockThin, mix(1.0, 0.05, smoothstep(0.34, 0.58, solarSc)));
+          }
+        }
+        if (!isIceRock && agriIntR > 0.01 && altNorm <= 0.48) {
+          let agriSc = evalAgriSuitability(rockDir, tempK, freezingK, moist, agriIntR, seed);
+          if (agriSc > 0.34) {
+            let agriW = smoothstep(0.34, 0.62, agriSc);
+            suburbRockThin = min(suburbRockThin, mix(1.0, 0.10, agriW));
+          }
         }
       }
     }
