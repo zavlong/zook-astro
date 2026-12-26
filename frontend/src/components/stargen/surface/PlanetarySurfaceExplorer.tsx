@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState, useMemo, useCallback } from 'react';
 import { Play, Pause, RotateCcw } from 'lucide-react';
-import type { RealisticPlanetBody, RealisticPlanetaryZone } from '../../../core/data/starSystemData';
+import type { PlanetaryNebulaData, RealisticPlanetBody, RealisticPlanetaryZone } from '../../../core/data/starSystemData';
 import type { RealisticMoon, RealisticStarNode } from '../../../types/astrophysics';
 import {
   SURFACE_DISPLAY_LAYER,
@@ -37,6 +37,7 @@ interface PlanetarySurfaceExplorerProps {
   stars: RealisticStarNode[];
   colonyDesignation?: ColonyDesignation;
   empireColor?: string;
+  planetaryNebula?: PlanetaryNebulaData | null;
   layoutMode?: 'full-bleed' | 'embedded';
   showUI?: boolean;
   worldOptions?: SelectOption<string>[];
@@ -53,6 +54,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
   stars,
   colonyDesignation,
   empireColor,
+  planetaryNebula = null,
   layoutMode = 'embedded',
   showUI = true,
   worldOptions,
@@ -347,6 +349,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
             onGroundTelemetry={(t) => setGpuPointTelemetry(t)}
             timeOfDayDeg={timeOfDayDeg}
             onChangeTimeOfDay={setTimeOfDayDeg}
+            planetaryNebula={planetaryNebula}
             isFullBleed={isFullBleed || isFullscreen}
           />
         </div>

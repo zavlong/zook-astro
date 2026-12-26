@@ -114,6 +114,7 @@ export const HierarchyFooterActions: React.FC<{
                 moon: resolvedActivePlanet.moon ?? null,
                 zone: resolvedActivePlanet.zone,
                 stars: systemResult.hierarchy.stars,
+                planetaryNebula: systemResult.planetaryNebula ?? null,
               });
             } else {
               setSelectedEntity(activeEnt);

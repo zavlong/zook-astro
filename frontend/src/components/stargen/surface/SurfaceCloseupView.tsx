@@ -8,7 +8,7 @@
 
 import React, { useRef, useState } from 'react';
 import { Compass, Eye, Footprints, Mountain, Plane, RotateCcw, Sun } from 'lucide-react';
-import type { RealisticPlanetBody } from '../../../core/data/starSystemData';
+import type { PlanetaryNebulaData, RealisticPlanetBody } from '../../../core/data/starSystemData';
 import type { RealisticMoon } from '../../../types/astrophysics';
 import {
   TerrainViewportCanvas,
@@ -35,6 +35,7 @@ export interface SurfaceCloseupViewProps {
   onGroundTelemetry?: (telemetry: SurfacePointTelemetry) => void;
   timeOfDayDeg: number;
   onChangeTimeOfDay: (deg: number) => void;
+  planetaryNebula?: PlanetaryNebulaData | null;
   isFullBleed?: boolean;
 }
 
@@ -63,6 +64,7 @@ export const SurfaceCloseupView: React.FC<SurfaceCloseupViewProps> = ({
   onGroundTelemetry,
   timeOfDayDeg,
   onChangeTimeOfDay,
+  planetaryNebula = null,
   isFullBleed = false,
 }) => {
   const canvasHandleRef = useRef<TerrainViewportCanvasHandle | null>(null);
@@ -93,6 +95,7 @@ export const SurfaceCloseupView: React.FC<SurfaceCloseupViewProps> = ({
         timeOfDayDeg={timeOfDayDeg}
         planetRadiusM={planetRadiusM}
         pressureBar={activeBody.pressureBar ?? 0}
+        planetaryNebula={planetaryNebula}
         onCoordsChange={onCoordsChange}
         onGroundTelemetry={onGroundTelemetry}
         onHeadingChange={setHeadingDeg}

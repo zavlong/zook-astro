@@ -26,10 +26,12 @@ struct SkyDomeUniforms {
   east: vec4<f32>,
   // 192..207 (.xyz = north, .w = 0)
   north: vec4<f32>,
-  // 208..255 padding to 256 bytes
-  _pad0: vec4<f32>,
-  _pad1: vec4<f32>,
-  _pad2: vec4<f32>,
+  // 208..223 (.rgb = nebulaInner, .w = nebulaIntensity [0 = off])
+  nebulaInner: vec4<f32>,
+  // 224..239 (.rgb = nebulaOuter, .w = nebulaSeed)
+  nebulaOuter: vec4<f32>,
+  // 240..255 (.rgb = nebulaAccent, .w = morphIdx 0..3)
+  nebulaAccent: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> s: SkyDomeUniforms;
@@ -86,6 +88,55 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
       let starBright = (1.0 - smoothstep(0.0, radius, d)) * (0.5 + 1.35 * mag);
       let starTint = mix(vec3<f32>(0.76, 0.86, 1.0), vec3<f32>(1.0, 0.92, 0.78), fract(h * 37.1));
       sky = sky + starTint * starBright * starFade;
+    }
+  }
+
+  // Enveloping system planetary nebula / supernova remnant backdrop (dim & atmospheric)
+  if (s.nebulaInner.w > 0.005) {
+    let nebVis = (1.0 - clamp(atmo * dayFactor * 1.05, 0.0, 0.92)) * smoothstep(-0.10, 0.08, elev);
+    if (nebVis > 0.005) {
+      let nebSeed = u32(s.nebulaOuter.w) + 3313u;
+      let morph = u32(s.nebulaAccent.w + 0.5);
+      let n1 = fbm3D(worldRay * 2.1 + vec3<f32>(0.0, 0.0, 1.3), nebSeed, 4);
+      let n2 = fbm3D(worldRay * 3.8 + vec3<f32>(n1 * 0.45, 2.7, -n1 * 0.35), nebSeed + 719u, 3);
+      let filaments = smoothstep(0.24, 0.80, n1 * 0.58 + n2 * 0.42);
+      let tendrils = pow(max(0.0, 1.0 - abs(n2 - 0.5) * 2.6), 2.0);
+      let ay = abs(worldRay.y);
+
+      var structMask: f32 = 0.0;
+      var colorMix: f32 = 0.5;
+      var accentMask: f32 = 0.0;
+      if (morph == 0u) {
+        let band = abs(ay - 0.10 + (n1 - 0.5) * 0.18);
+        let torus = exp(band * band * -7.5);
+        let rim = exp((band - 0.26) * (band - 0.26) * -16.0) * 0.72;
+        structMask = torus * (0.58 + filaments * 0.72) + rim * (0.48 + tendrils * 0.65);
+        colorMix = clamp(torus * 0.52 + rim * 0.68 + n2 * 0.25, 0.0, 1.0);
+        accentMask = clamp(rim * 0.6 + tendrils * torus * 0.55, 0.0, 0.82);
+      } else if (morph == 1u) {
+        let waist = exp(ay * ay * -8.5) * 0.85;
+        let lobes = smoothstep(0.14, 0.86, ay + (n1 - 0.5) * 0.2) * (0.5 + filaments * 0.85);
+        structMask = lobes * 0.82 + waist * (0.48 + n2 * 0.55);
+        colorMix = clamp(ay * 0.88 + (n1 - 0.5) * 0.28, 0.0, 1.0);
+        accentMask = clamp(waist * 0.7 + tendrils * 0.42, 0.0, 0.85);
+      } else if (morph == 2u) {
+        let shells = sin(ay * 10.5 + n1 * 3.2) * 0.48 + 0.52;
+        let ridges = smoothstep(0.56, 0.95, shells);
+        structMask = shells * 0.62 + ridges * (0.48 + tendrils * 0.65);
+        colorMix = clamp(shells * 0.58 + n1 * 0.42, 0.0, 1.0);
+        accentMask = clamp(ridges * 0.68 + tendrils * 0.42, 0.0, 0.82);
+      } else {
+        let web = pow(max(0.0, 1.0 - abs(n1 - 0.52) * 2.5), 1.65);
+        let shock = smoothstep(0.28, 0.84, n2) * 0.72;
+        structMask = web * 0.85 + shock * 0.65;
+        colorMix = clamp(shock * 0.7 + web * 0.36, 0.0, 1.0);
+        accentMask = clamp(web * 0.62 + tendrils * 0.52, 0.0, 0.85);
+      }
+
+      var nebCol = mix(s.nebulaInner.rgb, s.nebulaOuter.rgb, colorMix);
+      nebCol = mix(nebCol, s.nebulaAccent.rgb, accentMask * 0.68);
+      let nebWeight = pow(clamp(structMask, 0.0, 1.4), 1.45) * s.nebulaInner.w * nebVis;
+      sky = sky + nebCol * clamp(nebWeight, 0.0, 0.42);
     }
   }
 

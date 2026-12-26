@@ -38,12 +38,12 @@ export const PlanetaryNebulaShell3D: React.FC<PlanetaryNebulaShell3DProps> = Rea
         outerHandle: createTSLPlanetaryNebulaMaterial({
           ...common,
           layer: 0,
-          opacity: 0.62,
+          opacity: 0.24,
         }),
         innerHandle: createTSLPlanetaryNebulaMaterial({
           ...common,
           layer: 1,
-          opacity: 0.42,
+          opacity: 0.18,
         }),
       };
     }, [

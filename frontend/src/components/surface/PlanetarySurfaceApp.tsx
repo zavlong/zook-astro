@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import type {
+  PlanetaryNebulaData,
   RealisticPlanetBody,
   RealisticPlanetaryZone,
   RealisticPlanetOrBelt,
@@ -43,6 +44,7 @@ export interface PlanetarySurfaceTarget {
   stars: RealisticStarNode[];
   colonyDesignation?: ColonyDesignation;
   empireColor?: string;
+  planetaryNebula?: PlanetaryNebulaData | null;
 }
 
 interface PlanetarySurfaceAppProps {
@@ -96,6 +98,7 @@ export const PlanetarySurfaceApp: React.FC<PlanetarySurfaceAppProps> = ({
             moon: null,
             zone: defaultZone,
             stars: defaultSystem.hierarchy.stars,
+            planetaryNebula: defaultSystem.planetaryNebula ?? null,
           });
         }
         setIsLoadingWorld(false);
@@ -190,6 +193,7 @@ export const PlanetarySurfaceApp: React.FC<PlanetarySurfaceAppProps> = ({
           moon: null,
           zone: z,
           stars: sys.hierarchy.stars,
+          planetaryNebula: sys.planetaryNebula ?? null,
         });
       }
     } finally {
@@ -227,6 +231,7 @@ export const PlanetarySurfaceApp: React.FC<PlanetarySurfaceAppProps> = ({
         stars={currentTarget.stars}
         colonyDesignation={currentTarget.colonyDesignation}
         empireColor={currentTarget.empireColor}
+        planetaryNebula={currentTarget.planetaryNebula ?? null}
         layoutMode="full-bleed"
         showUI={showUI}
         worldOptions={worldOptions}

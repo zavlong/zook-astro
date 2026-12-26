@@ -21,12 +21,12 @@
  *   pos.xyz (12 B) | normal.xyz (12 B) | partId (4 B) | crownAO (4 B) | uv.xy (8 B)
  */
 
-export const TREE_GRID_SIDE = 128;
+export const TREE_GRID_SIDE = 192;
 export const TREE_BIOME_COUNT = 5;
 export const TREE_ARCHETYPES_PER_BIOME = 3;
 export const TREE_ARCHETYPE_COUNT = TREE_BIOME_COUNT * TREE_ARCHETYPES_PER_BIOME; // 15
-export const TREE_MAX_PER_ARCHETYPE = 4096;
-export const TREE_MAX_INSTANCES = TREE_GRID_SIDE * TREE_GRID_SIDE; // 16,384 (legacy alias)
+export const TREE_MAX_PER_ARCHETYPE = 8192;
+export const TREE_MAX_INSTANCES = TREE_GRID_SIDE * TREE_GRID_SIDE; // 36,864 (legacy alias)
 export const TREE_VERTEX_STRIDE = 40; // 10 floats
 
 export const TREE_SPECIES_SUBARCTIC = 0;

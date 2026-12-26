@@ -15,12 +15,12 @@
 
 export const PROP_VERTEX_STRIDE = 32; // 8 floats
 
-export const ROCK_GRID_SIDE = 96;
+export const ROCK_GRID_SIDE = 160;
 export const ROCK_VARIANT_COUNT = 4;
-export const ROCK_MAX_PER_VARIANT = 2048;
+export const ROCK_MAX_PER_VARIANT = 4096;
 export const ROCK_INSTANCE_STRIDE = 48; // 3 × vec4<f32>
 
-export const ICEBERG_GRID_SIDE = 96;
+export const ICEBERG_GRID_SIDE = 128;
 export const ICEBERG_VARIANT_COUNT = 2;
 export const ICEBERG_MAX_PER_VARIANT = 2048;
 export const ICEBERG_INSTANCE_STRIDE = 32; // 2 × vec4<f32>

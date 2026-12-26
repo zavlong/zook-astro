@@ -159,6 +159,30 @@ describe('Stage 3 unified planet params builder, cube-sphere & TSL atlas materia
       { label: 'A', spectralType: 'M4V', Teff: 3200, colorHex: '#ff6644' } as never,
     ]);
     expect(mDwarf.floraHex).toBe('#5a2666');
+
+    const ammonia = derivePlanetVisualPalette({
+      ...EARTH_LIKE_BODY,
+      planetClass: 'Cold Ammonia Terrestrial World',
+      surfaceTempK: 205,
+      iceFrac: 0.3,
+      hydrosphere: {
+        solvent: 'NH3-H2O',
+        coveragePct: 55,
+        liqKm: 3,
+        crustKm: 0,
+        biosphere: 'Cryo-Chemolithotrophs',
+      },
+    } as unknown as RealisticPlanetBody);
+    expect(ammonia.solventKey).toBe('NH3-H2O');
+    expect(ammonia.oceanDeepHex).toBe('#2c150e');
+    expect(ammonia.oceanShallowHex).toBe('#6d3a24');
+    expect(ammonia.floraHex).toBe('#1c1b1d');
+    expect(ammonia.landLowHex).toBe('#4b3a30');
+    expect(ammonia.landHighHex).toBe('#806756');
+    expect(ammonia.iceHex).toBe('#e4e7ec');
+    expect(ammonia.cloudHex).toBe('#dcd6cf');
+    expect(ammonia.atmoHex).toBe('#b67352');
+    expect(ammonia.freezingPointK).toBe(195);
   });
 
   it('builds seamless 6-face cube-sphere geometry with unit normals and aFace in 0..5', () => {

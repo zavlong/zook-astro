@@ -51,8 +51,8 @@ struct ClipmapRingMeta {
 };
 
 const TREE_ARCHETYPE_COUNT: u32 = 15u;
-const TREE_MAX_PER_ARCH: u32 = 4096u;
-const TREE_SCATTER_RADIUS_M: f32 = 1008.0;
+const TREE_MAX_PER_ARCH: u32 = 8192u;
+const TREE_SCATTER_RADIUS_M: f32 = 1510.0;
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
 @group(0) @binding(1) var<storage, read> ringMeta: array<ClipmapRingMeta>;
@@ -64,7 +64,7 @@ const TREE_SCATTER_RADIUS_M: f32 = 1008.0;
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
-  if (gid.x >= 128u || gid.y >= 128u) {
+  if (gid.x >= 192u || gid.y >= 192u) {
     return;
   }
 
@@ -82,8 +82,8 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
   let camAnchorDelta = camE0 * u.east.xyz + camN0 * u.north.xyz;
   let c4 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, camAnchorDelta, 4u);
 
-  let relA = i32(gid.x) - 64;
-  let relB = i32(gid.y) - 64;
+  let relA = i32(gid.x) - 96;
+  let relB = i32(gid.y) - 96;
 
   var cellA0: i32 = 0;
   var cellB0: i32 = 0;
@@ -320,11 +320,11 @@ fn evalTreeVertex(in: TreeVSIn, instanceIdx: u32, lodTier: u32) -> TreeVSOut {
   let baseRel = vec3<f32>(inst.posAndHeight.x, inst.posAndHeight.y, -inst.posAndHeight.z) + u.tileRelCam.xyz;
   let camDist = length(baseRel);
 
-  // 3-tier strict non-overlapping distance bands: LOD0 (0-45m), LOD1 (45-160m), LOD2 (160m+)
+  // 3-tier relaxed distance bands: LOD0 (0-110m), LOD1 (110-360m), LOD2 (360m+)
   let inBand =
-    (lodTier == 0u && camDist < 45.0) ||
-    (lodTier == 1u && camDist >= 45.0 && camDist < 160.0) ||
-    (lodTier == 2u && camDist >= 160.0);
+    (lodTier == 0u && camDist < 110.0) ||
+    (lodTier == 1u && camDist >= 110.0 && camDist < 360.0) ||
+    (lodTier == 2u && camDist >= 360.0);
   if (!inBand) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     out.relPos = baseRel;
@@ -335,10 +335,10 @@ fn evalTreeVertex(in: TreeVSIn, instanceIdx: u32, lodTier: u32) -> TreeVSOut {
     return out;
   }
 
-  // Smooth circular rim fade around camera-centered scatter footprint
+  // Smooth circular rim fade around expanded camera-centered scatter footprint
   let horizFromCam = length(baseRel.xz);
-  let rimFade = 1.0 - smootherstep(780.0, TREE_SCATTER_RADIUS_M, horizFromCam);
-  let distFade = (1.0 - smoothstep(1400.0, 2200.0, camDist)) * rimFade;
+  let rimFade = 1.0 - smootherstep(1220.0, TREE_SCATTER_RADIUS_M, horizFromCam);
+  let distFade = (1.0 - smoothstep(2400.0, 3600.0, camDist)) * rimFade;
   if (distFade <= 0.005) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     out.relPos = baseRel;

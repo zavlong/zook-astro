@@ -350,7 +350,7 @@ export function useStarGenSystemState({
           if (pb && pb.kind === 'planet') {
             const m = active.kind === 'moon' ? pb.moons[active.moonIdx] : null;
             setOrreryPxPerAU(Math.min(pxPerAU, 65000));
-            onOpenSurfaceGen({ planet: pb, moon: m, zone: z, stars: systemResult.hierarchy.stars });
+            onOpenSurfaceGen({ planet: pb, moon: m, zone: z, stars: systemResult.hierarchy.stars, planetaryNebula: systemResult.planetaryNebula ?? null });
             return;
           }
         }

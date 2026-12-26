@@ -14,7 +14,7 @@
  */
 
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
-import type { RealisticPlanetBody } from '../../../../core/data/starSystemData';
+import type { PlanetaryNebulaData, RealisticPlanetBody } from '../../../../core/data/starSystemData';
 import type { RealisticMoon } from '../../../../types/astrophysics';
 import type { SurfacePointTelemetry } from '../../../../components/stargen/surface/data/surfaceModelData';
 import samplePlanetWgsl from './samplePlanet.wgsl?raw';
@@ -96,6 +96,7 @@ export interface TerrainViewportCanvasProps {
   timeOfDayDeg?: number;
   planetRadiusM?: number;
   pressureBar?: number;
+  planetaryNebula?: PlanetaryNebulaData | null;
   onCoordsChange?: (coords: { lat: number; lon: number }) => void;
   onGroundTelemetry?: (telemetry: SurfacePointTelemetry) => void;
   onHeadingChange?: (headingDeg: number) => void;
@@ -327,6 +328,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       timeOfDayDeg = 52,
       planetRadiusM,
       pressureBar = 1.0,
+      planetaryNebula = null,
       onCoordsChange,
       onGroundTelemetry,
       onHeadingChange,
@@ -431,6 +433,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       timeOfDayDeg,
       resolvedRadiusM,
       pressureBar,
+      planetaryNebula,
       onCoordsChange,
       onGroundTelemetry,
       onHeadingChange,
@@ -449,6 +452,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       timeOfDayDeg,
       resolvedRadiusM,
       pressureBar,
+      planetaryNebula,
       onCoordsChange,
       onGroundTelemetry,
       onHeadingChange,
@@ -1002,6 +1006,16 @@ export const TerrainViewportCanvas = React.forwardRef<
         sf[40] = s.frame.anchorDir[0]; sf[41] = s.frame.anchorDir[1]; sf[42] = s.frame.anchorDir[2]; sf[43] = p.params.planetSeed & 0xffff;
         sf[44] = s.frame.east[0]; sf[45] = s.frame.east[1]; sf[46] = s.frame.east[2]; sf[47] = 0;
         sf[48] = s.frame.north[0]; sf[49] = s.frame.north[1]; sf[50] = s.frame.north[2]; sf[51] = 0;
+        const neb = p.planetaryNebula;
+        if (neb) {
+          const morphIdx =
+            neb.morphology === 'ring' ? 0 : neb.morphology === 'bipolar' ? 1 : neb.morphology === 'cats-eye' ? 2 : 3;
+          writeHex4(sf, 52, neb.innerColorHex, 0.34);
+          writeHex4(sf, 56, neb.outerColorHex, neb.seed & 0xffff);
+          writeHex4(sf, 60, neb.accentColorHex, morphIdx);
+        } else {
+          sf.fill(0, 52, 64);
+        }
         g.ctx.device.queue.writeBuffer(g.skyBuf, 0, g.skyStaging);
 
         // Pack Terrain Patch Uniforms (432 bytes)
@@ -1137,7 +1151,8 @@ export const TerrainViewportCanvas = React.forwardRef<
             needsFullRebake ||
             clipUpdate.rings[0].dirty ||
             clipUpdate.rings[1].dirty ||
-            clipUpdate.rings[2].dirty;
+            clipUpdate.rings[2].dirty ||
+            clipUpdate.rings[3].dirty;
           dispatchPropPlacement(g.ctx.device, enc, g.res.props, g.propState, {
             drawTrees,
             drawRocks,

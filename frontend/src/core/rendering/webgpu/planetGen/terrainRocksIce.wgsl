@@ -61,12 +61,12 @@ struct ClipmapRingMeta {
 };
 
 const ROCK_VARIANT_COUNT: u32 = 4u;
-const ROCK_MAX_PER_VAR: u32 = 2048u;
-const ROCK_SCATTER_RADIUS_M: f32 = 186.0;
+const ROCK_MAX_PER_VAR: u32 = 4096u;
+const ROCK_SCATTER_RADIUS_M: f32 = 312.0;
 
 const ICE_VARIANT_COUNT: u32 = 2u;
 const ICE_MAX_PER_VAR: u32 = 2048u;
-const ICE_SCATTER_RADIUS_M: f32 = 1480.0;
+const ICE_SCATTER_RADIUS_M: f32 = 2016.0;
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
 @group(0) @binding(1) var<storage, read> ringMeta: array<ClipmapRingMeta>;
@@ -94,7 +94,7 @@ fn sampleClipmapAt(eastM: f32, northM: f32, maxRing: u32) -> i32 {
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
-  if (gid.x >= 96u || gid.y >= 96u || u.flags.w >= 0.5) {
+  if (gid.x >= 160u || gid.y >= 160u || u.flags.w >= 0.5) {
     return;
   }
 
@@ -107,8 +107,8 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
   let camDelta = camE0 * u.east.xyz + camN0 * u.north.xyz;
   let c2 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, camDelta, 2u);
 
-  let relA = i32(gid.x) - 48;
-  let relB = i32(gid.y) - 48;
+  let relA = i32(gid.x) - 80;
+  let relB = i32(gid.y) - 80;
 
   var cellA0: i32 = 0; var cellB0: i32 = 0;
   var fracA0: f32 = 0.0; var fracB0: f32 = 0.0;
@@ -186,6 +186,21 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
+  // Suppress surface rocks in glacial ice sheets, snowpacks, and frozen sea-ice shelves
+  let elev = s4.x;
+  let altNorm = clamp((elev - seaLevel) / max(0.01, 1.0 - seaLevel), 0.0, 1.0);
+  if (freezingK > 1.0 && u.flags.z < 0.5) {
+    if (hasOcean && elev <= seaLevel + 0.008 && tempK <= freezingK + 2.5) {
+      return;
+    }
+    let snowBase = 1.0 - smootherstep(freezingK - 22.0, freezingK + 6.0, tempK);
+    let alpineSnow = smootherstep(0.50, 0.90, altNorm) * (1.0 - smootherstep(freezingK - 6.0, freezingK + 18.0, tempK));
+    let landSnowMask = clamp(snowBase * (0.42 + 0.68 * smootherstep(0.08, 0.55, moist)) + alpineSnow * 0.72, 0.0, 1.0);
+    if (landSnowMask > 0.42 || tempK <= freezingK - 4.0) {
+      return;
+    }
+  }
+
   let hKeep = hash3f(ce, cn, faceId + 3, seed + 22481u);
   let airlessBoost = select(0.0, 0.14, u.cameraMeta.y < 0.08);
   // Biased toward steeper slopes, ridges (`lf.w`), crater rims (`max(0, lf.z)`), and scree
@@ -231,7 +246,7 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_place_icebergs(@builtin(global_invocation_id) gid: vec3<u32>) {
-  if (gid.x >= 96u || gid.y >= 96u) {
+  if (gid.x >= 128u || gid.y >= 128u) {
     return;
   }
   let seaLevel = u.planet.seaLevel;
@@ -250,8 +265,8 @@ fn cs_place_icebergs(@builtin(global_invocation_id) gid: vec3<u32>) {
   let camDelta = camE0 * u.east.xyz + camN0 * u.north.xyz;
   let c5 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, camDelta, 5u);
 
-  let relA = i32(gid.x) - 48;
-  let relB = i32(gid.y) - 48;
+  let relA = i32(gid.x) - 64;
+  let relB = i32(gid.y) - 64;
 
   var cellA0: i32 = 0; var cellB0: i32 = 0;
   var fracA0: f32 = 0.0; var fracB0: f32 = 0.0;
@@ -434,12 +449,12 @@ fn evalRockVertex(in: PropVSIn, instanceIdx: u32, isLod1: bool) -> RockVSOut {
 
   let baseRel = vec3<f32>(inst.posAndScale.x, inst.posAndScale.y, -inst.posAndScale.z) + u.tileRelCam.xyz;
   let camDist = length(baseRel);
-  if ((!isLod1 && camDist >= 45.0) || (isLod1 && camDist < 45.0)) {
+  if ((!isLod1 && camDist >= 110.0) || (isLod1 && camDist < 110.0)) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;
   }
 
-  let distFade = 1.0 - smoothstep(150.0, ROCK_SCATTER_RADIUS_M, length(baseRel.xz));
+  let distFade = 1.0 - smoothstep(260.0, ROCK_SCATTER_RADIUS_M, length(baseRel.xz));
   if (distFade <= 0.005) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;
@@ -558,12 +573,12 @@ fn evalIcebergVertex(in: PropVSIn, instanceIdx: u32, isLod1: bool) -> IceVSOut {
 
   let baseRel = vec3<f32>(inst.posAndHeight.x, inst.posAndHeight.y, -inst.posAndHeight.z) + u.tileRelCam.xyz;
   let camDist = length(baseRel);
-  if ((!isLod1 && camDist >= 220.0) || (isLod1 && camDist < 220.0)) {
+  if ((!isLod1 && camDist >= 480.0) || (isLod1 && camDist < 480.0)) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;
   }
 
-  let distFade = 1.0 - smoothstep(1200.0, ICE_SCATTER_RADIUS_M, length(baseRel.xz));
+  let distFade = 1.0 - smoothstep(1680.0, ICE_SCATTER_RADIUS_M, length(baseRel.xz));
   if (distFade <= 0.005) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;

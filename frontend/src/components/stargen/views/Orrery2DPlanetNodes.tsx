@@ -213,6 +213,7 @@ export function buildPlanetDepthNode(params: {
                       moon: m,
                       zone: systemResult.zones[zIdx],
                       stars: systemResult.hierarchy.stars,
+                      planetaryNebula: systemResult.planetaryNebula ?? null,
                     });
                   } else {
                     setSelectedEntity({ kind: 'moon', zoneIdx: zIdx, bodyIdx: bIdx, moonIdx: mIdx });
@@ -343,6 +344,7 @@ export function buildPlanetDepthNode(params: {
                   moon: null,
                   zone: systemResult.zones[zIdx],
                   stars: systemResult.hierarchy.stars,
+                  planetaryNebula: systemResult.planetaryNebula ?? null,
                 });
               } else {
                 setSelectedEntity({ kind: 'planet', zoneIdx: zIdx, bodyIdx: bIdx });

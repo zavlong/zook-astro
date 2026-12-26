@@ -206,9 +206,10 @@ const SHARED_PLANETARY_NEBULA_COLOR_NODE = Fn(() => {
 
   const col = mix(uInnerColor, uOuterColor, colorMix).toVar();
   col.assign(mix(col, uAccentColor, accentMask.mul(0.72)));
-  col.assign(mix(col, vec3(1.0, 1.0, 1.0), clamp(highlight.mul(0.28), 0.0, 0.42)));
+  col.assign(mix(col, vec3(1.0, 1.0, 1.0), clamp(highlight.mul(0.14), 0.0, 0.22)));
 
-  const alpha = clamp(structMask.mul(uOpacity), 0.0, 0.88);
+  const contrastMask = pow(clamp(structMask, 0.0, 1.4), 1.35);
+  const alpha = clamp(contrastMask.mul(uOpacity), 0.0, 0.46);
   return vec4(col, alpha);
 })();
 
@@ -233,7 +234,7 @@ export function createTSLPlanetaryNebulaMaterial(
   ud.morph = morphologyToIndex(options.morphology);
   ud.time = 0.0;
   ud.seed = options.seed;
-  ud.opacity = options.opacity ?? (options.layer === 1 ? 0.42 : 0.62);
+  ud.opacity = options.opacity ?? (options.layer === 1 ? 0.18 : 0.24);
   ud.layer = options.layer;
   material.colorNode = SHARED_PLANETARY_NEBULA_COLOR_NODE;
 

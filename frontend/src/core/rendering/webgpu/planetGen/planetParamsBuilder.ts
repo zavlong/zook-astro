@@ -338,15 +338,18 @@ export function derivePlanetVisualPalette(
     solventKey === 'H2O + CO2' ||
     solventKey === 'Brine' ||
     solventKey === 'Perchlorate';
-  const floraHex = !isWaterSolvent
-    ? '#6d328f' // Cryo-ammonia / exotic polyphenols (violet-teal)
-    : starTeff < 3900
-      ? '#5a2666' // M-dwarf IR-absorbing purple
-      : starTeff < 5100
-        ? '#b87b28' // K-dwarf amber-gold
-        : starTeff <= 6800
-          ? '#3d7a42' // F/G-star chlorophyll green
-          : '#2a8c91'; // A-star cyan-teal
+  const floraHex =
+    solventKey === 'NH3-H2O'
+      ? '#1c1b1d' // Dark obsidian-charcoal ammonia-solvent vegetation
+      : !isWaterSolvent
+        ? '#6d328f' // Other exotic solvents (polyphenols)
+        : starTeff < 3900
+          ? '#5a2666' // M-dwarf IR-absorbing purple
+          : starTeff < 5100
+            ? '#b87b28' // K-dwarf amber-gold
+            : starTeff <= 6800
+              ? '#3d7a42' // F/G-star chlorophyll green
+              : '#2a8c91'; // A-star cyan-teal
 
   let oceanDeepHex = '#072452';
   let oceanShallowHex = '#1d7db8';
@@ -368,8 +371,8 @@ export function derivePlanetVisualPalette(
     oceanShallowHex = '#8c531e';
     freezingPointK = 90.7;
   } else if (solventKey === 'NH3-H2O') {
-    oceanDeepHex = '#13284f';
-    oceanShallowHex = '#3b82b8';
+    oceanDeepHex = '#2c150e';
+    oceanShallowHex = '#6d3a24';
     freezingPointK = 195;
   } else if (solventKey === 'H2O + CO2') {
     oceanDeepHex = '#0c415f';
@@ -442,6 +445,13 @@ export function derivePlanetVisualPalette(
     landHighHex = '#4b3124';
     cloudHex = '#fb923c';
     atmoHex = '#f97316';
+  } else if (solventKey === 'NH3-H2O') {
+    // Distinct warm brownish/basalt-umber ammonia world (not overridden by isIcy blue tint)
+    landLowHex = '#4b3a30';
+    landHighHex = '#806756';
+    iceHex = '#e4e7ec';
+    cloudHex = '#dcd6cf';
+    atmoHex = '#b67352';
   } else if (info.isIcy) {
     landLowHex = '#8fa9c2';
     landHighHex = '#b8d1e6';
