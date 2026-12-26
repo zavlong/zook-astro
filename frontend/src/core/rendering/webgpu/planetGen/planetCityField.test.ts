@@ -3,6 +3,7 @@ import {
   CITY_BIOME_DOWNTOWN,
   CITY_BIOME_NONE,
   CITY_BIOME_OCEANPORT,
+  CITY_BIOME_SOLAR_ARRAY,
   CITY_BIOME_SPACEPORT,
   CITY_BIOME_SUBURBS,
   CITY_FLAG_DOMED,
@@ -19,12 +20,16 @@ import {
   computeAgriPopFactor,
   computeColonyPressurizedMode,
   computeEffectiveAgriIntensity,
+  computeEffectiveSolarIntensity,
   computeSpaceportCount,
   computeTargetCityCount,
+  encodeRuralIntensity,
   evalAgriSuitabilityCpu,
   evalMineSuitabilityCpu,
+  evalSolarSuitabilityCpu,
   evalSingleCitySiteCpu,
   generateRandomCityCandidateDirs,
+  isSyntheticOrCybernetic,
   normalizeColonyTechLevel,
   packCityPointsStorage,
   resolveArchStyleId,
@@ -364,7 +369,7 @@ describe('planetCityField (Step 1: CityPoint seeds, Downtown & Suburbs)', () => 
       ).biome
     ).toBe('Temperate Broadleaf Forest');
 
-    // Synthetic / Cybernetic colonies have ZERO agriculture (even on Agri-Worlds), while keeping Downtown/Suburbs
+    // Synthetic / Cybernetic colonies disable Rural Agriculture and replace it with Solar Arrays
     expect(computeAgriPopFactor(5_000_000_000, 'Agri-World', 'synthetic')).toBe(0);
     expect(computeAgriPopFactor(20_000_000_000, 'Capital', 'synthetic')).toBe(0);
     expect(computeAgriPopFactor(5_000_000_000, 'Agri-World', 'humanoid')).toBeGreaterThanOrEqual(0.82);
@@ -373,7 +378,7 @@ describe('planetCityField (Step 1: CityPoint seeds, Downtown & Suburbs)', () => 
         baseTel, bestDir, { elevation: 0.51, temperatureK: 294, moisture: 0.50, cloudDensity: 0.2 },
         BASE_PARAMS, BASE_PALETTE, [], 'Agri-World', 0.02, 5_000_000_000, 'synthetic'
       ).biome
-    ).toBe('Temperate Broadleaf Forest');
+    ).toBe('Solar Array');
     expect(
       applyCityBiomeToTelemetry(
         baseTel, bestDir, { elevation: 0.51, temperatureK: 294, moisture: 0.50, cloudDensity: 0.2 },
@@ -562,5 +567,51 @@ describe('planetCityField (Step 1: CityPoint seeds, Downtown & Suburbs)', () => 
       2_000_000_000
     );
     expect(mineTel.biome).toBe('Rural Extraction / Mine');
+  });
+
+  it('replaces Rural Agriculture with Solar Arrays (biomeId=7) for synthetic and cybernetic colonies', () => {
+    expect(CITY_BIOME_SOLAR_ARRAY).toBe(7);
+    expect(isSyntheticOrCybernetic('synthetic')).toBe(true);
+    expect(isSyntheticOrCybernetic('humanoid', { isCybernetic: true })).toBe(true);
+    expect(isSyntheticOrCybernetic('humanoid', { isSynthetic: true })).toBe(true);
+    expect(isSyntheticOrCybernetic('humanoid')).toBe(false);
+
+    const synthAgri = resolveColonyEconomyProfile('Agri-World', 'synthetic');
+    const cyberCol = resolveColonyEconomyProfile('Colony', 'humanoid', { isCybernetic: true });
+    expect(synthAgri.agriMultiplier).toBe(0);
+    expect(synthAgri.solarMultiplier).toBeCloseTo(2.4, 2);
+    expect(cyberCol.agriMultiplier).toBe(0);
+    expect(cyberCol.solarMultiplier).toBeGreaterThan(1.0);
+
+    // Signed rural intensity encoding: positive = agri, negative = solar
+    expect(encodeRuralIntensity(3e9, 'Agri-World', 'humanoid')).toBeGreaterThan(0);
+    expect(encodeRuralIntensity(3e9, 'Agri-World', 'synthetic')).toBeLessThan(0);
+    expect(encodeRuralIntensity(3e9, 'Agri-World', 'humanoid', { isCybernetic: true })).toBeLessThan(0);
+    expect(computeEffectiveSolarIntensity(3e9, 'Agri-World', 'humanoid')).toBe(0);
+    expect(computeEffectiveSolarIntensity(3e9, 'Agri-World', 'synthetic')).toBeGreaterThan(1.8);
+
+    // Solar suitability favors hot, dry, non-ice land and rejects freezing terrain
+    const hotDry = evalSolarSuitabilityCpu([0.6, 0.1, 0.79], 335, 273.15, 0.08, 2.2, 424242);
+    const coolWet = evalSolarSuitabilityCpu([0.6, 0.1, 0.79], 282, 273.15, 0.85, 2.2, 424242);
+    const frozen = evalSolarSuitabilityCpu([0.6, 0.1, 0.79], 260, 273.15, 0.08, 2.2, 424242);
+    expect(hotDry).toBeGreaterThan(coolWet * 2.0);
+    expect(frozen).toBe(0);
+
+    const desertTel = applyCityBiomeToTelemetry(
+      {
+        lat: 5, lon: 10, elevationKm: 0.4, elevationMeters: 400, temperatureK: 335, temperatureC: 62,
+        pressureBar: 1.0, biome: 'Arid Desert', biomeColor: '#c2a266', isOcean: false, featureName: 'Substellar Basin',
+      },
+      [0.6, 0.1, 0.79],
+      { elevation: 0.51, temperatureK: 335, moisture: 0.08, cloudDensity: 0.05 },
+      BASE_PARAMS,
+      BASE_PALETTE,
+      [],
+      'Agri-World',
+      0.02,
+      5_000_000_000,
+      'synthetic'
+    );
+    expect(desertTel.biome).toBe('Solar Array');
   });
 });

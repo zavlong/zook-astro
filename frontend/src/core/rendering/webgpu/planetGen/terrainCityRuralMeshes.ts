@@ -15,6 +15,7 @@ import {
   MAT_FACADE,
   MAT_METAL,
   MAT_ORE_SOIL,
+  MAT_SOLAR_PANEL,
   MAT_WATER_HULL,
   PLINTH_Y,
   pushBox,
@@ -22,6 +23,7 @@ import {
   pushDome,
   pushGableBox,
   pushPrism,
+  pushTiltedPanel,
 } from './terrainCityPrimitives';
 
 export const DOME_MAX_INSTANCES = 128;
@@ -182,7 +184,7 @@ export function buildRuralAndInfrastructureVariant(
       }
       break;
     }
-    default: {
+    case 23: {
       // Variant 23: Floating city wide octagonal/hexagonal buoyant platform skirt
       pushPrism(verts, inds, 0, 0, PLINTH_Y, 0.16, 0.78, 0.72, 8, Math.PI * 0.125, MAT_WATER_HULL, MAT_CONCRETE);
       pushPrism(verts, inds, 0, 0, 0.16, 0.24, 0.64, 0.60, 6, 0, MAT_METAL, MAT_CONCRETE);
@@ -190,6 +192,67 @@ export function buildRuralAndInfrastructureVariant(
         for (let i = 0; i < 4; i++) {
           const a = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
           pushBox(verts, inds, Math.cos(a) * 0.56, Math.sin(a) * 0.56, 0.16, 0.28, 0.05, 0.05, MAT_BEACON, MAT_BEACON);
+        }
+      }
+      break;
+    }
+    case 24: {
+      // Variant 24: Tilted photovoltaic panel rack array (2-3 rows on steel struts)
+      pushBox(verts, inds, 0, 0, PLINTH_Y, 0.05, 0.56, 0.52, MAT_CONCRETE, MAT_CONCRETE);
+      const rows = simple ? 2 : 3;
+      const zStep = simple ? 0.46 : 0.34;
+      const zStart = -((rows - 1) * zStep) * 0.5;
+      for (let r = 0; r < rows; r++) {
+        const rz = zStart + r * zStep;
+        pushBox(verts, inds, -0.34, rz, 0.05, 0.34, 0.03, 0.03, MAT_METAL, MAT_METAL);
+        pushBox(verts, inds, 0.34, rz, 0.05, 0.34, 0.03, 0.03, MAT_METAL, MAT_METAL);
+        pushTiltedPanel(verts, inds, 0, rz, 0.40, 0.48, 0.14, 0.03, 0.48, MAT_SOLAR_PANEL, MAT_METAL);
+      }
+      if (!simple) {
+        pushBox(verts, inds, 0.48, 0.42, 0.05, 0.24, 0.04, 0.04, MAT_BEACON, MAT_BEACON);
+      }
+      break;
+    }
+    case 25: {
+      // Variant 25: Heliostat ring & central thermal solar power tower
+      pushPrism(verts, inds, 0, 0, PLINTH_Y, 0.08, 0.62, 0.58, 8, Math.PI * 0.125, MAT_CONCRETE, MAT_CONCRETE);
+      const towerSides = simple ? 6 : 8;
+      pushPrism(verts, inds, 0, 0, 0.08, 0.88, 0.13, 0.09, towerSides, 0, MAT_METAL, MAT_METAL, true);
+      pushPrism(verts, inds, 0, 0, 0.88, 1.00, 0.10, 0.10, towerSides, 0, MAT_BEACON, MAT_BEACON, true);
+      const mirrors = simple ? 4 : 6;
+      for (let i = 0; i < mirrors; i++) {
+        const a = (i / mirrors) * Math.PI * 2;
+        const mx = Math.cos(a) * 0.42;
+        const mz = Math.sin(a) * 0.42;
+        pushBox(verts, inds, mx, mz, 0.08, 0.22, 0.03, 0.03, MAT_METAL, MAT_METAL);
+        pushTiltedPanel(verts, inds, mx, mz, 0.25, 0.13, 0.10, 0.025, 0.62, MAT_SOLAR_PANEL, MAT_METAL, -a + Math.PI * 0.5);
+      }
+      break;
+    }
+    case 26: {
+      // Variant 26: High-voltage substation box & transformer yard
+      pushBox(verts, inds, 0, 0, PLINTH_Y, 0.06, 0.54, 0.48, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, -0.14, 0.0, 0.06, 0.48, 0.26, 0.30, MAT_METAL, MAT_FACADE);
+      if (!simple) {
+        pushBox(verts, inds, -0.44, 0.0, 0.12, 0.42, 0.04, 0.24, MAT_FACADE, MAT_METAL);
+        pushBox(verts, inds, 0.18, 0.18, 0.06, 0.36, 0.05, 0.05, MAT_CONCRETE, MAT_CONCRETE);
+        pushBox(verts, inds, 0.18, -0.18, 0.06, 0.36, 0.05, 0.05, MAT_CONCRETE, MAT_CONCRETE);
+        pushBox(verts, inds, 0.36, 0.0, 0.06, 0.66, 0.05, 0.05, MAT_METAL, MAT_BEACON);
+      }
+      pushBox(verts, inds, -0.14, 0.0, 0.48, 0.54, 0.10, 0.10, MAT_BEACON, MAT_BEACON);
+      break;
+    }
+    default: {
+      // Variant 27: Modular grid battery bank
+      pushBox(verts, inds, 0, 0, PLINTH_Y, 0.06, 0.56, 0.50, MAT_CONCRETE, MAT_CONCRETE);
+      const units = simple ? 2 : 3;
+      const zStep = simple ? 0.44 : 0.30;
+      const zStart = -((units - 1) * zStep) * 0.5;
+      for (let i = 0; i < units; i++) {
+        const uz = zStart + i * zStep;
+        pushBox(verts, inds, 0, uz, 0.06, 0.40, 0.44, 0.09, MAT_FACADE, MAT_METAL);
+        if (!simple) {
+          pushBox(verts, inds, 0.45, uz, 0.12, 0.36, 0.02, 0.04, MAT_BEACON, MAT_BEACON);
         }
       }
       break;

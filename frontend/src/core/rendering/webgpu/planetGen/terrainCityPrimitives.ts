@@ -16,7 +16,8 @@ export const MAT_CROP_WOOD = 0.37;
 export const MAT_DOME = 0.50;
 export const MAT_ORE_SOIL = 0.62;
 export const MAT_METAL = 0.75;
-export const MAT_WATER_HULL = 0.87;
+export const MAT_WATER_HULL = 0.84;
+export const MAT_SOLAR_PANEL = 0.90;
 export const MAT_BEACON = 1.00;
 
 export function sub3(a: V3, b: V3): V3 {
@@ -233,4 +234,50 @@ export function pushConeHeap(
     const p1: V3 = [cx + Math.cos(a1) * rx, y0, cz - Math.sin(a1) * rz];
     pushTri(verts, inds, p0, p1, apex, matTag);
   }
+}
+
+/**
+ * Emits a thin tilted photovoltaic panel or heliostat mirror slab rotated around local X
+ * (plus optional yaw around Y) with outward-CCW normals.
+ */
+export function pushTiltedPanel(
+  verts: number[],
+  inds: number[],
+  cx: number,
+  cz: number,
+  yCenter: number,
+  hx: number,
+  hz: number,
+  thickness: number,
+  tiltRad: number,
+  topMat: number = MAT_SOLAR_PANEL,
+  backMat: number = MAT_METAL,
+  yawRad = 0
+): void {
+  const ct = Math.cos(tiltRad);
+  const st = Math.sin(tiltRad);
+  const cy = Math.cos(yawRad);
+  const sy = Math.sin(yawRad);
+  const hy = thickness * 0.5;
+  const xform = (lx: number, ly: number, lz: number): V3 => {
+    const ty = ly * ct - lz * st;
+    const tz = ly * st + lz * ct;
+    return [cx + lx * cy - tz * sy, yCenter + ty, cz + lx * sy + tz * cy];
+  };
+  const t0 = xform(-hx, hy, hz);
+  const t1 = xform(hx, hy, hz);
+  const t2 = xform(hx, hy, -hz);
+  const t3 = xform(-hx, hy, -hz);
+  const b0 = xform(-hx, -hy, hz);
+  const b1 = xform(hx, -hy, hz);
+  const b2 = xform(hx, -hy, -hz);
+  const b3 = xform(-hx, -hy, -hz);
+  // Active top photovoltaic/mirror face (+Y rotated)
+  pushQuad(verts, inds, t0, t1, t2, t3, topMat);
+  // Underside & perimeter rim
+  pushQuad(verts, inds, b3, b2, b1, b0, backMat);
+  pushQuad(verts, inds, b0, b1, t1, t0, backMat);
+  pushQuad(verts, inds, b1, b2, t2, t1, backMat);
+  pushQuad(verts, inds, b2, b3, t3, t2, backMat);
+  pushQuad(verts, inds, b3, b0, t0, t3, backMat);
 }

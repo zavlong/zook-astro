@@ -26,15 +26,18 @@ import {
   FLOATING_OCEAN_DECK_ALT_M,
   MINE_BIOME_COLOR,
   OCEANPORT_BIOME_COLOR,
+  SOLAR_ARRAY_BIOME_COLOR,
   SPACEPORT_BIOME_COLOR,
   SUBURBS_BIOME_COLOR,
   cityHash01,
   cityRadiiForSite,
   computeColonyPressurizedMode,
   computeEffectiveAgriIntensity,
+  computeEffectiveSolarIntensity,
   computeTargetCityCount,
   evalAgriSuitabilityCpu,
   evalMineSuitabilityCpu,
+  evalSolarSuitabilityCpu,
   generateRandomCityCandidateDirs,
   resolveColonyCityPlacementMode,
   resolveColonyEconomyProfile,
@@ -603,13 +606,29 @@ export function applyCityBiomeToTelemetry(
       effSlope < 0.30
         ? evalMineSuitabilityCpu(dir3D, altNorm, effSlope, profile.mineDensity, params.planetSeed)
         : 0;
+    const solarIntensity = computeEffectiveSolarIntensity(
+      colonyPopulation,
+      colonyDesignation,
+      colonyPhenotypeId
+    );
+    const solarScore =
+      !isIcePoint && altNorm <= 0.48 && (slope === undefined || slope < 0.14) && solarIntensity > 0.01
+        ? evalSolarSuitabilityCpu(
+            dir3D,
+            raw.temperatureK,
+            palette.freezingPointK,
+            raw.moisture,
+            solarIntensity,
+            params.planetSeed
+          )
+        : 0;
     const agriIntensity = computeEffectiveAgriIntensity(
       colonyPopulation,
       colonyDesignation,
       colonyPhenotypeId
     );
     const agriScore =
-      !isIcePoint && altNorm <= 0.48 && (slope === undefined || slope < 0.14)
+      !isIcePoint && altNorm <= 0.48 && (slope === undefined || slope < 0.14) && agriIntensity > 0.01
         ? evalAgriSuitabilityCpu(
             dir3D,
             raw.temperatureK,
@@ -620,6 +639,14 @@ export function applyCityBiomeToTelemetry(
           )
         : 0;
 
+    if (solarScore > 0.36 && solarScore >= mineScore) {
+      return {
+        ...telemetry,
+        biome: 'Solar Array',
+        biomeColor: SOLAR_ARRAY_BIOME_COLOR,
+        featureName: 'Photovoltaic & Heliostat Complex',
+      };
+    }
     if (
       mineScore > 0.36 &&
       (mineScore >= agriScore || isIcePoint || (slope !== undefined && slope >= 0.14))

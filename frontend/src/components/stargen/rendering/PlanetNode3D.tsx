@@ -16,11 +16,11 @@ import {
   buildPlanetParamsForBody,
   cityPlacementModeToFloat,
   compressSurfaceRadiusM,
-  computeEffectiveAgriIntensity,
   createTSLAtlasPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
   createTSLPlanetRingMaterial,
   derivePlanetVisualPalette,
+  encodeRuralIntensity,
   queryPlanetPointsBatchGpu,
   resolveColonyCityPlacementMode,
   resolveColonyEconomyProfile,
@@ -220,7 +220,7 @@ export const PlanetNode3D: React.FC<{
           atlasHandle.applyCitySites(
             net.sites,
             cityPlacementModeToFloat(resolveColonyCityPlacementMode(pParams, pPal)),
-            computeEffectiveAgriIntensity(
+            encodeRuralIntensity(
               planetStationReport?.population.total,
               claimInfo.designation,
               claimInfo.empire.phenotype?.id

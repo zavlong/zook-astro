@@ -311,8 +311,16 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (mineSc > 0.34) {
         suburbTreeThin = min(suburbTreeThin, mix(1.0, 0.02, smoothstep(0.34, 0.58, mineSc)));
       }
-      if (!isIceTree && slope < 0.14 && u.tileRelCam.w > 0.01 && altNorm <= 0.48) {
-        let agriSc = evalAgriSuitability(treeDir, tempK, freezingK, moist, u.tileRelCam.w, seed);
+      let agriIntT = max(0.0, u.tileRelCam.w);
+      let solarIntT = max(0.0, -u.tileRelCam.w);
+      if (!isIceTree && slope < 0.14 && solarIntT > 0.01 && altNorm <= 0.48) {
+        let solarSc = evalSolarSuitability(treeDir, tempK, freezingK, moist, solarIntT, seed);
+        if (solarSc > 0.34) {
+          suburbTreeThin = min(suburbTreeThin, mix(1.0, 0.025, smoothstep(0.34, 0.58, solarSc)));
+        }
+      }
+      if (!isIceTree && slope < 0.14 && agriIntT > 0.01 && altNorm <= 0.48) {
+        let agriSc = evalAgriSuitability(treeDir, tempK, freezingK, moist, agriIntT, seed);
         if (agriSc > 0.34) {
           let vFreq = clamp(u.anchorDir.w / 260.0, 600.0, 4800.0);
           let vor = evalAgriVoronoi3D(treeDir, vFreq, seed);

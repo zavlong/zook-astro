@@ -18,6 +18,7 @@ export type ColonyType =
 export interface ColonyEconomyProfile {
   colonyType: ColonyType;
   agriMultiplier: number;
+  solarMultiplier: number;
   mineDensity: number;
   industrialCityBias: number;
   domedSpawnBias: number;
@@ -27,6 +28,20 @@ export interface ColonyEconomyProfile {
 
 export const CITY_BIOME_MINE = 6 as const;
 export const MINE_BIOME_COLOR = '#9c6644';
+export const CITY_BIOME_SOLAR_ARRAY = 7 as const;
+export const SOLAR_ARRAY_BIOME_COLOR = '#1e3a5f';
+
+export interface SyntheticCheckOpts {
+  isSynthetic?: boolean;
+  isCybernetic?: boolean;
+}
+
+export function isSyntheticOrCybernetic(
+  phenotypeId?: AlienPhenotypeId,
+  opts?: SyntheticCheckOpts
+): boolean {
+  return phenotypeId === 'synthetic' || Boolean(opts?.isSynthetic) || Boolean(opts?.isCybernetic);
+}
 
 export type ArchStyleId = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
@@ -46,6 +61,7 @@ export const ARCH_STYLE_NAMES: Record<ArchStyleId, string> = {
 const EMPTY_PROFILE: ColonyEconomyProfile = {
   colonyType: 'Generic',
   agriMultiplier: 0,
+  solarMultiplier: 0,
   mineDensity: 0,
   industrialCityBias: 0,
   domedSpawnBias: 0,
@@ -53,10 +69,20 @@ const EMPTY_PROFILE: ColonyEconomyProfile = {
   spaceportBonus: 0,
 };
 
+const SOLAR_MULTIPLIER_BY_DESIGNATION: Record<ColonyDesignation, number> = {
+  'Agri-World': 2.40,
+  Capital: 1.45,
+  'Industrial Hub': 1.35,
+  Colony: 1.15,
+  'Mining Outpost': 0.75,
+  'Research Station': 0.65,
+};
+
 const PROFILES_BY_DESIGNATION: Record<ColonyDesignation, ColonyEconomyProfile> = {
   Colony: {
     colonyType: 'Generic',
     agriMultiplier: 1.0,
+    solarMultiplier: 0,
     mineDensity: 0.25,
     industrialCityBias: 0.25,
     domedSpawnBias: 0.14,
@@ -66,6 +92,7 @@ const PROFILES_BY_DESIGNATION: Record<ColonyDesignation, ColonyEconomyProfile> =
   Capital: {
     colonyType: 'Homeworld',
     agriMultiplier: 1.35,
+    solarMultiplier: 0,
     mineDensity: 0.30,
     industrialCityBias: 0.32,
     domedSpawnBias: 0.16,
@@ -75,6 +102,7 @@ const PROFILES_BY_DESIGNATION: Record<ColonyDesignation, ColonyEconomyProfile> =
   'Agri-World': {
     colonyType: 'AgriWorld',
     agriMultiplier: 2.40,
+    solarMultiplier: 0,
     mineDensity: 0.12,
     industrialCityBias: 0.10,
     domedSpawnBias: 0.10,
@@ -84,6 +112,7 @@ const PROFILES_BY_DESIGNATION: Record<ColonyDesignation, ColonyEconomyProfile> =
   'Mining Outpost': {
     colonyType: 'MiningWorld',
     agriMultiplier: 0.35,
+    solarMultiplier: 0,
     mineDensity: 1.00,
     industrialCityBias: 0.85,
     domedSpawnBias: 0.55,
@@ -93,6 +122,7 @@ const PROFILES_BY_DESIGNATION: Record<ColonyDesignation, ColonyEconomyProfile> =
   'Industrial Hub': {
     colonyType: 'IndustrialHub',
     agriMultiplier: 0.25,
+    solarMultiplier: 0,
     mineDensity: 0.65,
     industrialCityBias: 0.90,
     domedSpawnBias: 0.30,
@@ -102,6 +132,7 @@ const PROFILES_BY_DESIGNATION: Record<ColonyDesignation, ColonyEconomyProfile> =
   'Research Station': {
     colonyType: 'ResearchColony',
     agriMultiplier: 0.20,
+    solarMultiplier: 0,
     mineDensity: 0.18,
     industrialCityBias: 0.15,
     domedSpawnBias: 0.95,
@@ -112,12 +143,17 @@ const PROFILES_BY_DESIGNATION: Record<ColonyDesignation, ColonyEconomyProfile> =
 
 export function resolveColonyEconomyProfile(
   designation?: ColonyDesignation,
-  phenotypeId?: AlienPhenotypeId
+  phenotypeId?: AlienPhenotypeId,
+  opts?: SyntheticCheckOpts
 ): ColonyEconomyProfile {
   if (!designation) return EMPTY_PROFILE;
   const base = PROFILES_BY_DESIGNATION[designation] ?? PROFILES_BY_DESIGNATION.Colony;
-  if (phenotypeId === 'synthetic') {
-    return { ...base, agriMultiplier: 0 };
+  if (isSyntheticOrCybernetic(phenotypeId, opts)) {
+    return {
+      ...base,
+      agriMultiplier: 0,
+      solarMultiplier: SOLAR_MULTIPLIER_BY_DESIGNATION[designation] ?? 1.15,
+    };
   }
   return base;
 }
@@ -203,4 +239,35 @@ export function evalMineSuitabilityCpu(
   );
   const veinMask = smooth01(0.36, 0.68, veinFbm);
   return Math.max(0, Math.min(1, altBand * slopeBand * veinMask * mineDensity));
+}
+
+/**
+ * Bit-exact CPU mirror of WGSL `evalSolarSuitability(dNorm, tempK, freezingK, moist, solarIntensity, seed)`.
+ * Favors hot, dry, flat, non-ice land (deserts and substellar regions of tidally locked worlds).
+ */
+export function evalSolarSuitabilityCpu(
+  dir3D: readonly [number, number, number],
+  tempK: number,
+  freezingK: number,
+  moist: number,
+  solarIntensity: number,
+  seed: number
+): number {
+  if (solarIntensity <= 0.001) return 0;
+  const len = Math.hypot(dir3D[0], dir3D[1], dir3D[2]) || 1;
+  const ndx = dir3D[0] / len;
+  const ndy = dir3D[1] / len;
+  const ndz = dir3D[2] / len;
+  const dT = freezingK > 1 ? tempK - freezingK : tempK - 273.15;
+  const heatW = smooth01(2.0, 26.0, dT) * (0.65 + 0.35 * smooth01(24.0, 62.0, dT));
+  const dryW = 1.0 - 0.72 * smooth01(0.18, 0.72, moist);
+  const fbmPatch = cityFbm3DCpu(
+    ndx * 8.2 + 2.9,
+    ndy * 8.2 + 5.1,
+    ndz * 8.2 + 1.7,
+    ((seed >>> 0) ^ 0x5b8f2d41) >>> 0,
+    3
+  );
+  const patchMask = smooth01(0.28, 0.64, fbmPatch);
+  return Math.max(0, Math.min(1, heatW * dryW * (0.30 + 0.70 * patchMask) * solarIntensity));
 }

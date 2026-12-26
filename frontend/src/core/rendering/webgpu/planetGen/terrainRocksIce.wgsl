@@ -303,8 +303,16 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (mineSc > 0.34) {
         suburbRockThin = min(suburbRockThin, mix(1.0, 0.12, smoothstep(0.34, 0.58, mineSc)));
       }
-      if (!isIceRock && u.tileRelCam.w > 0.01 && altNorm <= 0.48) {
-        let agriSc = evalAgriSuitability(rockDir, tempK, freezingK, moist, u.tileRelCam.w, seed);
+      let agriIntR = max(0.0, u.tileRelCam.w);
+      let solarIntR = max(0.0, -u.tileRelCam.w);
+      if (!isIceRock && solarIntR > 0.01 && altNorm <= 0.48) {
+        let solarSc = evalSolarSuitability(rockDir, tempK, freezingK, moist, solarIntR, seed);
+        if (solarSc > 0.34) {
+          suburbRockThin = min(suburbRockThin, mix(1.0, 0.05, smoothstep(0.34, 0.58, solarSc)));
+        }
+      }
+      if (!isIceRock && agriIntR > 0.01 && altNorm <= 0.48) {
+        let agriSc = evalAgriSuitability(rockDir, tempK, freezingK, moist, agriIntR, seed);
         if (agriSc > 0.34) {
           let agriW = smoothstep(0.34, 0.62, agriSc);
           suburbRockThin = min(suburbRockThin, mix(1.0, 0.10, agriW));

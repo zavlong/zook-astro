@@ -305,7 +305,10 @@ fn evaluateLayerColor(
   var agriMask: f32 = 0.0;
   var roadMask: f32 = 0.0;
   var roadTypeOut: u32 = 0u;
-  let agriIntensity = f32(u.layers1.z) * 0.0001;
+  let isSolarMode = (u.layers1.z & 0x80000000u) != 0u;
+  let ruralMag = f32(u.layers1.z & 0x7fffffffu) * 0.0001;
+  let agriIntensity = select(ruralMag, 0.0, isSolarMode);
+  let solarIntensity = select(0.0, ruralMag, isSolarMode);
   let mineDensity = f32(u.layers1.w) * 0.0001;
   let seedLow = u32(max(0.0, u.colonyParams.y) + 0.5);
   let seedHigh = u32(max(0.0, u.colonyParams.z) + 0.5);
@@ -457,7 +460,7 @@ fn evaluateLayerColor(
     }
   }
 
-  // Rural Extraction / Mine (6u) & Rural Agriculture (3u): strictly below city districts
+  // Rural Solar Array (7u), Extraction / Mine (6u) & Rural Agriculture (3u): strictly below city districts
   if (
     cityBiomeId == CITY_BIOME_NONE &&
     u.isNoSurface < 0.5 &&
@@ -467,12 +470,29 @@ fn evaluateLayerColor(
     floatingMode < 0.5
   ) {
     let mineScore = evalMineSuitability(dCity, altNorm, atlasSlope * 2.2, mineDensity, citySeed);
+    let solarScore = select(
+      0.0,
+      evalSolarSuitability(dCity, tempK, u.freezingK, moist, solarIntensity, citySeed),
+      isLandAgriOk && solarIntensity > 0.01
+    );
     let agriScore = select(
       0.0,
       evalAgriSuitability(dCity, tempK, u.freezingK, moist, agriIntensity, citySeed),
       isLandAgriOk && agriIntensity > 0.01
     );
-    if (mineScore > 0.32 && (mineScore >= agriScore || isIce || !isLandAgriOk)) {
+    if (solarScore > 0.32 && solarScore >= mineScore) {
+      agriMask = smoothstep(0.32, 0.64, solarScore);
+      if (solarScore > 0.36) {
+        cityBiomeId = CITY_BIOME_SOLAR_ARRAY;
+      }
+      if (u.displayLayer == 1u) {
+        biomeCol = mix(biomeCol, vec3<f32>(0.12, 0.23, 0.38), agriMask * 0.90);
+      } else if (u.displayLayer == 0u) {
+        let vorFade = 1.0 - smoothstep(1.0, 3.8, lod);
+        let sAlb = evalSolarArrayAlbedo(dCity, 95.0, vorFade, citySeed);
+        biomeCol = mix(biomeCol, sAlb.rgb, agriMask * 0.92);
+      }
+    } else if (mineScore > 0.32 && (mineScore >= agriScore || isIce || !isLandAgriOk)) {
       agriMask = smoothstep(0.32, 0.64, mineScore);
       if (mineScore > 0.36) {
         cityBiomeId = CITY_BIOME_MINE;
@@ -682,6 +702,11 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let dayShade = 0.09 + ndl * 1.12;
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.32);
   var lit = col * dayShade * starTint;
+  if (u.displayLayer == 0u && evalOut.cityBiomeId == CITY_BIOME_SOLAR_ARRAY && ndl > 0.02) {
+    let H = normalize(L + vec3<f32>(0.0, 0.0, 1.0));
+    let sGlint = pow(max(0.0, dot(shadeN, H)), 56.0) * 0.85 * evalOut.agriMask * (1.0 - clamp(raw.a * u.cloudCoverage, 0.0, 1.0));
+    lit = lit + mix(vec3<f32>(0.45, 0.72, 1.0), starTint, 0.5) * sGlint;
+  }
   if (u.displayLayer == 0u && u.colonyColorIntensity.w > 0.01 && (evalOut.cityBiomeId != CITY_BIOME_NONE || evalOut.roadMask > 0.04)) {
     let nightMask = smoothstep(0.12, -0.22, dot(camN, L));
     if (nightMask > 0.01) {
@@ -716,6 +741,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       } else if (evalOut.cityBiomeId == CITY_BIOME_MINE) {
         let mf = mineFloodlights(normalize(globeDir), citySeed);
         lit = lit + vec3<f32>(1.0, 0.68, 0.34) * mf * 0.42 * evalOut.agriMask * u.colonyColorIntensity.w * nightMask;
+      } else if (evalOut.cityBiomeId == CITY_BIOME_SOLAR_ARRAY) {
+        let sf = solarSubstationLights(normalize(globeDir), citySeed);
+        lit = lit + mix(vec3<f32>(0.25, 0.82, 1.0), vec3<f32>(1.0, 0.78, 0.32), 0.25) * sf * 0.38 * evalOut.agriMask * u.colonyColorIntensity.w * nightMask;
       } else {
         let rural = agriRuralPinpricks(normalize(globeDir), citySeed);
         let agriColGlow = mix(vec3<f32>(1.0, 0.84, 0.52), u.colonyColorIntensity.rgb, 0.35);

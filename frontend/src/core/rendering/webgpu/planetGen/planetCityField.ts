@@ -12,7 +12,12 @@ import type { AlienPhenotypeId, ColonyDesignation } from '../../../data/empireDa
 import { PRNG, seedFromId } from '../../../generation/prng';
 import { PLANET_TECTONIC_MODE, type PlanetParams } from './planetParams';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
-import { resolveColonyEconomyProfile } from './planetColonyProfiles';
+import {
+  CITY_BIOME_SOLAR_ARRAY,
+  isSyntheticOrCybernetic,
+  resolveColonyEconomyProfile,
+  type SyntheticCheckOpts,
+} from './planetColonyProfiles';
 
 export const MAX_COLONY_CITIES = 64;
 export const CITY_POINT_FLOATS = 16; // 64 bytes = 4 × vec4<f32>
@@ -32,7 +37,8 @@ export type CityBiomeId =
   | typeof CITY_BIOME_AGRICULTURE
   | typeof CITY_BIOME_SPACEPORT
   | typeof CITY_BIOME_OCEANPORT
-  | typeof CITY_BIOME_MINE;
+  | typeof CITY_BIOME_MINE
+  | typeof CITY_BIOME_SOLAR_ARRAY;
 
 export const CITY_FLAG_FLOATING = 1; // 1 << 0
 export const CITY_FLAG_DOMED = 2; // 1 << 1
@@ -231,9 +237,10 @@ export function cityFbm3DCpu(
 export function computeAgriPopFactor(
   populationTotal?: number,
   designation?: ColonyDesignation,
-  phenotypeId?: AlienPhenotypeId
+  phenotypeId?: AlienPhenotypeId,
+  opts?: SyntheticCheckOpts
 ): number {
-  if (!designation || phenotypeId === 'synthetic') return 0;
+  if (!designation || isSyntheticOrCybernetic(phenotypeId, opts)) return 0;
   if (typeof populationTotal === 'number' && Number.isFinite(populationTotal) && populationTotal > 0) {
     const popB = populationTotal / 1e9;
     let pf = Math.min(1.0, Math.pow(popB / (popB + 0.55), 0.70));
@@ -255,12 +262,55 @@ export function computeAgriPopFactor(
 export function computeEffectiveAgriIntensity(
   populationTotal?: number,
   designation?: ColonyDesignation,
-  phenotypeId?: AlienPhenotypeId
+  phenotypeId?: AlienPhenotypeId,
+  opts?: SyntheticCheckOpts
 ): number {
-  const popF = computeAgriPopFactor(populationTotal, designation, phenotypeId);
+  const popF = computeAgriPopFactor(populationTotal, designation, phenotypeId, opts);
   if (popF <= 0) return 0;
-  const prof = resolveColonyEconomyProfile(designation, phenotypeId);
+  const prof = resolveColonyEconomyProfile(designation, phenotypeId, opts);
   return Math.max(0, Math.min(3.0, popF * prof.agriMultiplier));
+}
+
+export function computeEffectiveSolarIntensity(
+  populationTotal?: number,
+  designation?: ColonyDesignation,
+  phenotypeId?: AlienPhenotypeId,
+  opts?: SyntheticCheckOpts
+): number {
+  if (!designation || !isSyntheticOrCybernetic(phenotypeId, opts)) return 0;
+  let popF = 0.72;
+  if (typeof populationTotal === 'number' && Number.isFinite(populationTotal) && populationTotal > 0) {
+    const popB = populationTotal / 1e9;
+    popF = Math.min(1.0, Math.pow(popB / (popB + 0.55), 0.70));
+    if (designation === 'Agri-World') popF = Math.min(1.0, Math.max(0.82, popF * 1.35));
+  } else if (designation === 'Agri-World') {
+    popF = 0.96;
+  } else if (designation === 'Capital') {
+    popF = 0.88;
+  } else if (designation === 'Industrial Hub') {
+    popF = 0.82;
+  } else if (designation === 'Mining Outpost' || designation === 'Research Station') {
+    popF = 0.56;
+  }
+  const prof = resolveColonyEconomyProfile(designation, phenotypeId, opts);
+  return Math.max(0, Math.min(3.0, popF * prof.solarMultiplier));
+}
+
+/**
+ * Signed rural intensity encoding (zero uniform struct growth):
+ *   - `> 0`: Organic Rural Agriculture intensity
+ *   - `< 0`: Synthetic / Cybernetic Solar Array intensity
+ */
+export function encodeRuralIntensity(
+  populationTotal?: number,
+  designation?: ColonyDesignation,
+  phenotypeId?: AlienPhenotypeId,
+  opts?: SyntheticCheckOpts
+): number {
+  if (isSyntheticOrCybernetic(phenotypeId, opts)) {
+    return -computeEffectiveSolarIntensity(populationTotal, designation, phenotypeId, opts);
+  }
+  return computeEffectiveAgriIntensity(populationTotal, designation, phenotypeId, opts);
 }
 
 export function evalAgriSuitabilityCpu(
@@ -592,11 +642,16 @@ export {
 } from './planetCityDistricts';
 export {
   ARCH_STYLE_NAMES,
+  CITY_BIOME_SOLAR_ARRAY,
+  SOLAR_ARRAY_BIOME_COLOR,
+  isSyntheticOrCybernetic,
   resolveColonyEconomyProfile,
   resolveArchStyleId,
   normalizeColonyTechLevel,
   evalMineSuitabilityCpu,
+  evalSolarSuitabilityCpu,
   type ColonyType,
   type ColonyEconomyProfile,
   type ArchStyleId,
+  type SyntheticCheckOpts,
 } from './planetColonyProfiles';

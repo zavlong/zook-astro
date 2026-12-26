@@ -389,7 +389,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   var roadCenterMask: f32 = 0.0;
   var roadTypeOut: u32 = 0u;
   var roadDistEdge: f32 = 1.0;
-  let popFactor = u.tileRelCam.w;
+  var solarGlintCell: f32 = 0.0;
+  let agriIntensity = max(0.0, u.tileRelCam.w);
+  let solarIntensity = max(0.0, -u.tileRelCam.w);
   let cityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
   let isCloudCityMode = u.colonyColor.w >= 1.5 && isNoSurface > 0.5;
   let isLandCityMode = u.colonyColor.w < 0.5 && isNoSurface < 0.5;
@@ -530,7 +532,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       landCol = mix(landCol, cityUrbCol, cityGroundMask);
     }
   }
-  // Rural Extraction / Mine (6u) & Rural Agriculture (3u)
+  // Rural Solar Array (7u), Extraction / Mine (6u) & Rural Agriculture (3u)
   if (
     cityBiomeId == CITY_BIOME_NONE &&
     isNoSurface < 0.5 &&
@@ -540,12 +542,34 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     u.colonyColor.w < 0.5
   ) {
     let mineScore = evalMineSuitability(dCity, altNorm, in.surfaceSlope, u.colonyStyle.z, seed);
+    let solarScore = select(
+      0.0,
+      evalSolarSuitability(dCity, tempK, freezingK, moist, solarIntensity, seed),
+      isFlatLandGuard && !isIceGuard && solarIntensity > 0.01
+    );
     let agriScore = select(
       0.0,
-      evalAgriSuitability(dCity, tempK, freezingK, moist, popFactor, seed),
-      isFlatLandGuard && !isIceGuard && popFactor > 0.01
+      evalAgriSuitability(dCity, tempK, freezingK, moist, agriIntensity, seed),
+      isFlatLandGuard && !isIceGuard && agriIntensity > 0.01
     );
-    if (mineScore > 0.32 && (mineScore >= agriScore || isIceGuard || !isFlatLandGuard)) {
+    if (solarScore > 0.32 && solarScore >= mineScore) {
+      agriMask = smoothstep(0.32, 0.64, solarScore);
+      if (solarScore > 0.36) {
+        cityBiomeId = CITY_BIOME_SOLAR_ARRAY;
+      }
+      let camAltPos = max(0.0, u.cameraMeta.x);
+      let fineFade = (1.0 - smoothstep(1800.0, 12000.0, dist)) * (1.0 - smoothstep(2200.0, 11000.0, camAltPos));
+      let macroFade = (1.0 - smoothstep(8000.0, 48000.0, dist)) * (1.0 - smoothstep(9000.0, 38000.0, camAltPos));
+      let vFreq = clamp(u.anchorDir.w / 260.0, 600.0, 4800.0);
+      let sFine = evalSolarArrayAlbedo(dCity, vFreq, fineFade, seed);
+      let sMacro = evalSolarArrayAlbedo(dCity, vFreq * 0.22, macroFade, seed ^ 0x243f6a88u);
+      cityUrbCol = mix(sMacro.rgb, sFine.rgb, 0.55 + 0.30 * fineFade);
+      solarGlintCell = mix(sMacro.w, sFine.w, 0.55 + 0.30 * fineFade);
+      cityGroundMask = agriMask * 0.92;
+      landCol = mix(landCol, cityUrbCol, cityGroundMask);
+      let sf = solarSubstationLights(dCity, seed);
+      cityNightGlow = mix(vec3<f32>(0.25, 0.82, 1.0), vec3<f32>(1.0, 0.78, 0.32), 0.25) * sf * 0.36 * agriMask * u.colonyMeta.x * nightW;
+    } else if (mineScore > 0.32 && (mineScore >= agriScore || isIceGuard || !isFlatLandGuard)) {
       agriMask = smoothstep(0.32, 0.64, mineScore);
       if (mineScore > 0.36) {
         cityBiomeId = CITY_BIOME_MINE;
@@ -657,6 +681,12 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     N = normalize(N + vec3<f32>(matOut.normalGrad.x, 0.0, matOut.normalGrad.y) * (1.0 - cityGroundMask));
     matRough = mix(matOut.roughness, select(0.76, 0.84, cityBiomeId == CITY_BIOME_DOWNTOWN), cityGroundMask);
     matSpec = mix(matOut.specGain, select(0.14, 0.10, cityBiomeId == CITY_BIOME_DOWNTOWN), cityGroundMask);
+    if (cityBiomeId == CITY_BIOME_SOLAR_ARRAY) {
+      matRough = mix(matRough, 0.12, cityGroundMask);
+      matSpec = mix(matSpec, 0.95, cityGroundMask);
+      let pvGlint = pow(max(0.0, dot(N, H)), 64.0) * solarGlintCell * 0.55 * cityGroundMask;
+      matSpark = max(matSpark, pvGlint);
+    }
     if (bestDomeRing > 0.12) {
       matRough = mix(matRough, 0.22, bestDomeRing);
       matSpec = mix(matSpec, 0.55, bestDomeRing);
@@ -789,6 +819,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     } else if (cityBiomeId == CITY_BIOME_OCEANPORT) {
       let opT = smoothstep(0.32, 0.72, bestOceanPort);
       biomeCol = mix(biomeCol, vec3<f32>(0.08, 0.72, 0.65), max(opT, 0.90));
+    } else if (cityBiomeId == CITY_BIOME_SOLAR_ARRAY) {
+      biomeCol = mix(biomeCol, vec3<f32>(0.12, 0.23, 0.38), agriMask * 0.90);
     } else if (cityBiomeId == CITY_BIOME_MINE) {
       biomeCol = mix(biomeCol, vec3<f32>(0.61, 0.40, 0.27), agriMask * 0.88);
     } else if (cityBiomeId == CITY_BIOME_AGRICULTURE) {

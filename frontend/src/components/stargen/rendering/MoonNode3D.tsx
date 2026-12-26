@@ -15,10 +15,10 @@ import {
   buildPlanetParamsForBody,
   cityPlacementModeToFloat,
   compressSurfaceRadiusM,
-  computeEffectiveAgriIntensity,
   createTSLAtlasPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
   derivePlanetVisualPalette,
+  encodeRuralIntensity,
   queryPlanetPointsBatchGpu,
   resolveColonyCityPlacementMode,
   resolveColonyEconomyProfile,
@@ -202,7 +202,7 @@ export const MoonNode3D: React.FC<{
           atlasHandle.applyCitySites(
             net.sites,
             cityPlacementModeToFloat(resolveColonyCityPlacementMode(pParams, pPal)),
-            computeEffectiveAgriIntensity(
+            encodeRuralIntensity(
               moonStationReport?.population.total,
               claimInfo.designation,
               claimInfo.empire.phenotype?.id

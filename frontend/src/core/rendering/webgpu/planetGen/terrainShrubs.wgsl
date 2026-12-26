@@ -309,8 +309,16 @@ fn cs_place_shrubs(@builtin(global_invocation_id) gid: vec3<u32>) {
       if (mineSc > 0.34) {
         suburbShrubThin = min(suburbShrubThin, mix(1.0, 0.02, smoothstep(0.34, 0.58, mineSc)));
       }
-      if (!isIceShrub && slope < 0.14 && u.tileRelCam.w > 0.01 && altNorm <= 0.48) {
-        let agriSc = evalAgriSuitability(shrubDir, tempK, freezingK, moist, u.tileRelCam.w, seed);
+      let agriIntS = max(0.0, u.tileRelCam.w);
+      let solarIntS = max(0.0, -u.tileRelCam.w);
+      if (!isIceShrub && slope < 0.14 && solarIntS > 0.01 && altNorm <= 0.48) {
+        let solarSc = evalSolarSuitability(shrubDir, tempK, freezingK, moist, solarIntS, seed);
+        if (solarSc > 0.34) {
+          suburbShrubThin = min(suburbShrubThin, mix(1.0, 0.03, smoothstep(0.34, 0.58, solarSc)));
+        }
+      }
+      if (!isIceShrub && slope < 0.14 && agriIntS > 0.01 && altNorm <= 0.48) {
+        let agriSc = evalAgriSuitability(shrubDir, tempK, freezingK, moist, agriIntS, seed);
         if (agriSc > 0.34) {
           let vFreq = clamp(u.anchorDir.w / 260.0, 600.0, 4800.0);
           let vor = evalAgriVoronoi3D(shrubDir, vFreq, seed);

@@ -38,8 +38,8 @@ import {
   applyCityBiomeToTelemetry,
   cityPlacementModeToFloat,
   colonyDesignationToTypeIndex,
-  computeEffectiveAgriIntensity,
   computeColonyPressurizedMode,
+  encodeRuralIntensity,
   normalizeColonyTechLevel,
   packCityPointsStorage,
   packRoadSegmentsStorage,
@@ -1294,7 +1294,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         ti[96] = cellOrigin.cell[0]; ti[97] = cellOrigin.cell[1]; ti[98] = cellOrigin.cell[2]; ti[99] = 0;
         tf[100] = cellOrigin.frac[0]; tf[101] = cellOrigin.frac[1]; tf[102] = cellOrigin.frac[2]; tf[103] = 0;
         const profile = resolveColonyEconomyProfile(p.colonyDesignation, p.colonyPhenotypeId);
-        const agriIntensity = computeEffectiveAgriIntensity(
+        const ruralSigned = encodeRuralIntensity(
           p.colonyPopulation,
           p.colonyDesignation,
           p.colonyPhenotypeId
@@ -1305,7 +1305,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           p.colonyEmpireSeed ?? p.params.planetSeed
         );
         const techLevel = normalizeColonyTechLevel(p.colonyTechLevel, p.colonyDesignation);
-        tf[104] = camState.tileRelCam[0]; tf[105] = camState.tileRelCam[1]; tf[106] = camState.tileRelCam[2]; tf[107] = agriIntensity;
+        tf[104] = camState.tileRelCam[0]; tf[105] = camState.tileRelCam[1]; tf[106] = camState.tileRelCam[2]; tf[107] = ruralSigned;
         const colonyCfg = p.colonyDesignation
           ? getColonyCityLightConfig(p.colonyDesignation, p.empireColor)
           : null;
@@ -1399,7 +1399,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         const drawCities = Boolean(
           p.colonyDesignation &&
             !p.palette.isMolten &&
-            (citySiteCount > 0 || profile.agriMultiplier > 0 || profile.mineDensity > 0)
+            (citySiteCount > 0 || profile.agriMultiplier > 0 || profile.solarMultiplier > 0 || profile.mineDensity > 0)
         );
         const drawWater = p.palette.hasLiquid && !p.palette.isNoSurface && p.params.seaLevel > 0.001;
         const enc = g.ctx.device.createCommandEncoder();

@@ -22,11 +22,11 @@ import {
   UNIT_CUBESPHERE_HIGH,
   WebGPUCanvas,
   cityPlacementModeToFloat,
-  computeEffectiveAgriIntensity,
   createInstancedStarfield,
   createTSLAtlasPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
   createTSLPlanetRingMaterial,
+  encodeRuralIntensity,
   resolveColonyCityPlacementMode,
   resolveColonyEconomyProfile,
   type ColonyCitySite,
@@ -238,7 +238,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       const fMode = cityPlacementModeToFloat(
         resolveColonyCityPlacementMode(planetParams, visualPalette)
       );
-      const popF = computeEffectiveAgriIntensity(colonyPopulation, colonyDesignation, colonyPhenotypeId);
+      const popF = encodeRuralIntensity(colonyPopulation, colonyDesignation, colonyPhenotypeId);
       const mineD = resolveColonyEconomyProfile(colonyDesignation, colonyPhenotypeId).mineDensity;
       atlasHandle.applyCitySites(citySites ?? [], fMode, popF, mineD, roadSegments, interCityRoadCount, planetRadiusM);
     } else {

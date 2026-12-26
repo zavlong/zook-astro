@@ -14,6 +14,7 @@ const CITY_BIOME_AGRICULTURE: u32 = 3u;
 const CITY_BIOME_SPACEPORT: u32 = 4u;
 const CITY_BIOME_OCEANPORT: u32 = 5u;
 const CITY_BIOME_MINE: u32 = 6u;
+const CITY_BIOME_SOLAR_ARRAY: u32 = 7u;
 
 const CITY_FLAG_FLOATING: u32 = 1u;
 const CITY_FLAG_DOMED: u32 = 2u;
@@ -369,5 +370,52 @@ fn mineFloodlights(dNorm: vec3<f32>, seed: u32) -> f32 {
   let n1 = cityNoise3D(dNorm * 165.0, seed ^ 0xc2b2ae39u);
   let n2 = cityNoise3D(dNorm * 350.0, seed ^ 0x27d4eb4fu);
   let p = smoothstep(0.68, 0.90, n1 * 0.52 + n2 * 0.48);
+  return p * p;
+}
+
+// Synthetic / Cybernetic Solar Array suitability: favors hot, dry, flat, non-ice land.
+fn evalSolarSuitability(
+  dNorm: vec3<f32>,
+  tempK: f32,
+  freezingK: f32,
+  moist: f32,
+  solarIntensity: f32,
+  seed: u32
+) -> f32 {
+  if (solarIntensity <= 0.001) {
+    return 0.0;
+  }
+  let dT = select(tempK - 273.15, tempK - freezingK, freezingK > 1.0);
+  let heatW = citySmooth01(2.0, 26.0, dT) * (0.65 + 0.35 * citySmooth01(24.0, 62.0, dT));
+  let dryW = 1.0 - 0.72 * citySmooth01(0.18, 0.72, moist);
+  let fbmPatch = cityFbm3D(dNorm * 8.2 + vec3<f32>(2.9, 5.1, 1.7), seed ^ 0x5b8f2d41u, 3);
+  let patchMask = citySmooth01(0.28, 0.64, fbmPatch);
+  return clamp(heatW * dryW * (0.30 + 0.70 * patchMask) * solarIntensity, 0.0, 1.0);
+}
+
+// 3D Voronoi cellular dark metallic blue/obsidian photovoltaic patches (zero global wireframe grids).
+// Returns `.rgb` albedo and `.w` per-cell specular glint variance [0.45..1.0].
+fn evalSolarArrayAlbedo(dNorm: vec3<f32>, freq: f32, detailFade: f32, seed: u32) -> vec4<f32> {
+  let vor = evalAgriVoronoi3D(dNorm, freq, seed ^ 0x61c88647u);
+  let cObsidian = vec3<f32>(0.04, 0.07, 0.13);
+  let cCobalt = vec3<f32>(0.08, 0.16, 0.30);
+  let cSlate = vec3<f32>(0.11, 0.21, 0.36);
+  let meanCol = vec3<f32>(0.07, 0.14, 0.25);
+
+  var col = mix(cObsidian, cCobalt, smoothstep(0.12, 0.85, vor.x));
+  col = mix(col, cSlate, smoothstep(0.58, 0.94, vor.z) * 0.55);
+  col = mix(meanCol, col, detailFade);
+
+  let busBorder = 1.0 - smoothstep(0.0, 0.11, vor.y);
+  let frameCol = vec3<f32>(0.24, 0.28, 0.34);
+  col = mix(col, frameCol, busBorder * 0.38 * detailFade);
+  return vec4<f32>(col, 0.45 + 0.55 * vor.x);
+}
+
+// Sparse electric cyan-blue/amber substation telemetry lights on Solar Arrays at night.
+fn solarSubstationLights(dNorm: vec3<f32>, seed: u32) -> f32 {
+  let n1 = cityNoise3D(dNorm * 160.0, seed ^ 0x3f84d5b5u);
+  let n2 = cityNoise3D(dNorm * 340.0, seed ^ 0x94d049b7u);
+  let p = smoothstep(0.70, 0.92, n1 * 0.54 + n2 * 0.46);
   return p * p;
 }

@@ -38,11 +38,11 @@ function validateCityAtlas(label: string, atlas: CityAtlasMeshData, expectedVari
 }
 
 describe('createProceduralCityAtlasMeshes', () => {
-  it('builds 24 valid species/building/rural/port/floating archetypes across LOD0 and LOD1 with foundation plinths', () => {
+  it('builds 28 valid species/building/rural/port/floating/solar archetypes across LOD0 and LOD1 with foundation plinths', () => {
     const { lod0, lod1 } = createProceduralCityAtlasMeshes();
-    expect(CITY_VARIANT_COUNT).toBe(24);
-    validateCityAtlas('LOD0', lod0, 24);
-    validateCityAtlas('LOD1', lod1, 24);
+    expect(CITY_VARIANT_COUNT).toBe(28);
+    validateCityAtlas('LOD0', lod0, 28);
+    validateCityAtlas('LOD1', lod1, 28);
     expect(lod0.indexCount).toBeGreaterThan(lod1.indexCount);
   });
 

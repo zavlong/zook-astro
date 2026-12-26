@@ -22,6 +22,8 @@ import {
   SETTLEMENT_BUFFER_FLOATS,
   cityPlacementModeToFloat,
   computeEffectiveAgriIntensity,
+  computeEffectiveSolarIntensity,
+  isSyntheticOrCybernetic,
   packCityPointsStorage,
   packRoadSegmentsStorage,
   resolveColonyCityPlacementMode,
@@ -248,7 +250,11 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       u32[12] = layers[4] >>> 0;
       u32[13] = layers[5] >>> 0;
       const ecoProf = resolveColonyEconomyProfile(colonyDesignation, colonyPhenotypeId);
-      u32[14] = Math.round(computeEffectiveAgriIntensity(colonyPopulation, colonyDesignation, colonyPhenotypeId) * 10000) >>> 0;
+      const isSynth = isSyntheticOrCybernetic(colonyPhenotypeId);
+      const ruralMag = isSynth
+        ? computeEffectiveSolarIntensity(colonyPopulation, colonyDesignation, colonyPhenotypeId)
+        : computeEffectiveAgriIntensity(colonyPopulation, colonyDesignation, colonyPhenotypeId);
+      u32[14] = ((isSynth ? 0x80000000 : 0) | (Math.round(ruralMag * 10000) & 0x7fffffff)) >>> 0;
       u32[15] = Math.round(ecoProf.mineDensity * 10000) >>> 0;
       // 64..95: physical thresholds
       f32[16] = params.seaLevel;

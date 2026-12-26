@@ -506,6 +506,7 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
       const bestDomeRing = float(0.0).toVar();
       const agriMask = float(0.0).toVar();
       const mineMask = float(0.0).toVar();
+      const solarMask = float(0.0).toVar();
       const roadMask = float(0.0).toVar();
       const roadTypeF = float(0.0).toVar();
       const tslPxFoot = max(length(dPx), length(dPy));
@@ -740,7 +741,7 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
         }
       );
 
-      // Rural Extraction / Mine (6) & Rural Agriculture (3): strictly below city districts
+      // Rural Solar Array (7), Extraction / Mine (6) & Rural Agriculture (3): strictly below city districts
       If(
         bestSpaceport
           .lessThanEqual(0.35)
@@ -753,25 +754,53 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
           .and(uCityFloatingMode.lessThan(0.5))
           .and(uColonyIntensity.greaterThan(0.01)),
         () => {
+          const agriPopF = max(float(0.0), uPopFactor);
+          const solarPopF = max(float(0.0), uPopFactor.negate());
           const altBandM = smoothstep(0.02, 0.14, altNorm).mul(float(1.0).sub(smoothstep(0.76, 0.94, altNorm)));
           const slopeBandM = float(1.0).sub(smoothstep(0.24, 0.42, atlasSlope.mul(2.2)));
           const veinN = tslFbm3D(p.mul(9.5).add(vec3(6.1, 2.3, uPlanetSeedF.mul(0.023).add(4.7))));
           const mineScore = clamp(altBandM.mul(slopeBandM).mul(smoothstep(0.36, 0.68, veinN)).mul(uMineDensity), 0.0, 1.0);
 
-          const tempBand = smoothstep(3.0, 13.0, dT).mul(float(1.0).sub(smoothstep(36.0, 54.0, dT)));
-          const moistBand = smoothstep(0.15, 0.30, moist).mul(float(1.0).sub(smoothstep(0.76, 0.94, moist)));
-          const patchN = tslFbm3D(p.mul(7.5).add(vec3(3.7, 1.9, uPlanetSeedF.mul(0.031).add(5.3))));
-          const patchMask = smoothstep(0.30, 0.66, patchN);
           const isLandCityOkF = float(0.0).toVar();
           If(isLandCityOk, () => { isLandCityOkF.assign(1.0); });
-          const agriScore = clamp(
-            tempBand.mul(moistBand).mul(float(0.28).add(patchMask.mul(0.72))).mul(uPopFactor),
+
+          const sHeatW = smoothstep(2.0, 26.0, dT).mul(float(0.65).add(smoothstep(24.0, 62.0, dT).mul(0.35)));
+          const sDryW = float(1.0).sub(smoothstep(0.18, 0.72, moist).mul(0.72));
+          const sPatchN = tslFbm3D(p.mul(8.2).add(vec3(2.9, 5.1, uPlanetSeedF.mul(0.019).add(1.7))));
+          const sPatchMask = smoothstep(0.28, 0.64, sPatchN);
+          const solarScore = clamp(
+            sHeatW.mul(sDryW).mul(float(0.30).add(sPatchMask.mul(0.70))).mul(solarPopF),
             0.0,
             1.0
           ).mul(isLandCityOkF);
 
-          const isMine = mineScore.greaterThan(0.32).and(mineScore.greaterThanEqual(agriScore).or(isLandCityOk.not()));
-          If(isMine, () => {
+          const tempBand = smoothstep(3.0, 13.0, dT).mul(float(1.0).sub(smoothstep(36.0, 54.0, dT)));
+          const moistBand = smoothstep(0.15, 0.30, moist).mul(float(1.0).sub(smoothstep(0.76, 0.94, moist)));
+          const patchN = tslFbm3D(p.mul(7.5).add(vec3(3.7, 1.9, uPlanetSeedF.mul(0.031).add(5.3))));
+          const patchMask = smoothstep(0.30, 0.66, patchN);
+          const agriScore = clamp(
+            tempBand.mul(moistBand).mul(float(0.28).add(patchMask.mul(0.72))).mul(agriPopF),
+            0.0,
+            1.0
+          ).mul(isLandCityOkF);
+
+          const isSolar = solarScore.greaterThan(0.32).and(solarScore.greaterThanEqual(mineScore)).and(isLandCityOk).and(solarPopF.greaterThan(0.01));
+          const isMine = isSolar.not().and(mineScore.greaterThan(0.32)).and(mineScore.greaterThanEqual(agriScore).or(isLandCityOk.not()));
+          If(isSolar, () => {
+            solarMask.assign(smoothstep(0.32, 0.64, solarScore));
+            If(uDisplayLayer.equal(uint(1)), () => {
+              biomeCol.assign(mix(biomeCol, vec3(0.12, 0.23, 0.38), solarMask.mul(0.90)));
+            }).ElseIf(isSat, () => {
+              const pxFootprint = max(length(dPx), length(dPy));
+              const vorFade = float(1.0).sub(smoothstep(0.005, 0.025, pxFootprint));
+              const vor = tslAgriVoronoi3D(p.mul(95.0).add(vec3(uPlanetSeedF.mul(0.037), 2.1, 0.7)));
+              const sBase = mix(vec3(0.04, 0.07, 0.13), vec3(0.08, 0.16, 0.30), smoothstep(0.12, 0.85, vor.x));
+              const sSlate = mix(sBase, vec3(0.11, 0.21, 0.36), smoothstep(0.58, 0.94, vor.z).mul(0.55));
+              const sCell = mix(vec3(0.07, 0.14, 0.25), sSlate, vorFade);
+              const busBorder = float(1.0).sub(smoothstep(0.0, 0.11, vor.y));
+              biomeCol.assign(mix(biomeCol, mix(sCell, vec3(0.24, 0.28, 0.34), busBorder.mul(0.38).mul(vorFade)), solarMask.mul(0.92)));
+            });
+          }).ElseIf(isMine, () => {
             mineMask.assign(smoothstep(0.32, 0.64, mineScore));
             If(uDisplayLayer.equal(uint(1)), () => {
               biomeCol.assign(mix(biomeCol, vec3(0.61, 0.40, 0.27), mineMask.mul(0.88)));
@@ -784,7 +813,7 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
               const qCol = mix(qBase, mix(vec3(0.21, 0.17, 0.15), qBase.mul(1.12), smoothstep(0.25, 0.78, terr)), vorFade.mul(0.85));
               biomeCol.assign(mix(biomeCol, qCol, mineMask.mul(0.88)));
             });
-          }).ElseIf(agriScore.greaterThan(0.32).and(isLandCityOk).and(uPopFactor.greaterThan(0.01)), () => {
+          }).ElseIf(agriScore.greaterThan(0.32).and(isLandCityOk).and(agriPopF.greaterThan(0.01)), () => {
             agriMask.assign(smoothstep(0.32, 0.64, agriScore));
             If(uDisplayLayer.equal(uint(1)), () => {
               biomeCol.assign(mix(biomeCol, vec3(0.72, 0.66, 0.29), agriMask.mul(0.88)));
@@ -865,6 +894,14 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
             .mul(0.65)
             .mul(ndl)
             .mul(dayGate)
+            .add(
+              solarMask
+                .mul(float(1.0).sub(cloudAlpha))
+                .mul(pow(max(float(0.0), dot(N, H)), 56.0))
+                .mul(0.85)
+                .mul(ndl)
+                .mul(dayGate)
+            )
         );
 
         // Self-luminous molten magma seas
@@ -904,6 +941,12 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
             const speckle = smoothstep(0.42, 0.82, spA.mul(0.55).add(spB.mul(0.45)));
             const subGlow = smoothstep(0.14, 0.82, bestSuburb).mul(speckle).mul(0.38);
             emissive.addAssign(uCityColor.mul(subGlow).mul(uColonyIntensity).mul(nightMask));
+          }).ElseIf(solarMask.greaterThan(0.05), () => {
+            const s1 = tslNoise3D(p.mul(160.0).add(vec3(uPlanetSeedF.mul(0.15), 2.1, 6.7)));
+            const s2 = tslNoise3D(p.mul(340.0).add(vec3(5.3, uPlanetSeedF.mul(0.19), 1.9)));
+            const sp = smoothstep(0.70, 0.92, s1.mul(0.54).add(s2.mul(0.46)));
+            const sGlowCol = mix(vec3(0.25, 0.82, 1.0), vec3(1.0, 0.78, 0.32), 0.25);
+            emissive.addAssign(sGlowCol.mul(sp.mul(sp).mul(0.38)).mul(solarMask).mul(uColonyIntensity).mul(nightMask));
           }).ElseIf(mineMask.greaterThan(0.05), () => {
             const m1 = tslNoise3D(p.mul(165.0).add(vec3(uPlanetSeedF.mul(0.13), 4.1, 2.3)));
             const m2 = tslNoise3D(p.mul(350.0).add(vec3(3.1, uPlanetSeedF.mul(0.21), 6.5)));

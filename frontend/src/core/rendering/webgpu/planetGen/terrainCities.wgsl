@@ -61,7 +61,7 @@ struct ClipmapRingMeta {
   flags: vec4<u32>,
 };
 
-const CITY_VARIANT_COUNT: u32 = 24u;
+const CITY_VARIANT_COUNT: u32 = 28u;
 const CITY_MAX_PER_VAR: u32 = 1024u;
 const DOME_MAX_INSTANCES: u32 = 128u;
 const CITY_SCATTER_RADIUS_M: f32 = 1260.0;
@@ -407,9 +407,40 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  // 5) RURAL AGRICULTURE (barns, silos, greenhouses, agro-towers, row-crops near Voronoi borders)
-  let agriIntensity = u.tileRelCam.w;
-  if (!isIce && slope < 0.16 && altNorm <= 0.48 && agriIntensity > 0.01) {
+  // 5) RURAL SOLAR ARRAYS (synthetic/cybernetic) OR RURAL AGRICULTURE (organic)
+  let agriIntensity = max(0.0, u.tileRelCam.w);
+  let solarIntensity = max(0.0, -u.tileRelCam.w);
+  if (!isIce && slope < 0.16 && altNorm <= 0.48 && solarIntensity > 0.01) {
+    let solarSc = evalSolarSuitability(dir3D, smp.y, u.sunDir.w, smp.z, solarIntensity, seed);
+    if (solarSc > 0.34) {
+      let keepS = mix(0.12, 0.38, smoothstep(0.34, 0.68, solarSc));
+      if (hExtra > keepS) { return; }
+      var sVar: u32 = 24u;
+      var sYaw: f32 = 0.0; // aligned sun-tracking PV rows
+      var footM: f32 = mix(14.0, 18.0, h.y);
+      var sH: f32 = mix(5.5, 8.5, h.z);
+      if (h.x < 0.55) {
+        sVar = 24u; // tilted photovoltaic panel racks
+      } else if (h.x < 0.69) {
+        sVar = 25u; // heliostat ring + central thermal power tower
+        footM = mix(20.0, 26.0, h.y);
+        sH = mix(26.0, 44.0, h.z);
+        sYaw = h.z * 6.2831853;
+      } else if (h.x < 0.83) {
+        sVar = 26u; // substation box & transformer yard
+        footM = mix(13.0, 17.0, h.y);
+        sH = mix(8.0, 13.0, h.z);
+        sYaw = baseYaw;
+      } else {
+        sVar = 27u; // modular grid battery bank
+        footM = mix(14.0, 18.0, h.y);
+        sH = mix(7.0, 11.0, h.z);
+        sYaw = baseYaw;
+      }
+      let sinkM = max(0.85, slope * footM * 0.55);
+      emitCityInst(sVar, posE, heightM - sinkM, posN, sH, footM, sYaw, h.z);
+    }
+  } else if (!isIce && slope < 0.16 && altNorm <= 0.48 && agriIntensity > 0.01) {
     let agriSc = evalAgriSuitability(dir3D, smp.y, u.sunDir.w, smp.z, agriIntensity, seed);
     if (agriSc > 0.34) {
       let vFreq = clamp(u.anchorDir.w / 260.0, 600.0, 4800.0);
@@ -659,19 +690,29 @@ fn fs_city(in: CityVSOut) -> @location(0) vec4<f32> {
     albedo = mix(vec3<f32>(0.48, 0.51, 0.55), vec3<f32>(0.70, 0.74, 0.78), techLevel * 0.65);
     specPower = 48.0;
     specGain = 0.50;
-  } else if (matTag < 0.93) {
+  } else if (matTag < 0.87) {
     // Floating hull skirts / maritime piers / drydocks
     albedo = vec3<f32>(0.24, 0.38, 0.44) * mix(0.88, 1.12, seedJ);
     specPower = 40.0;
     specGain = 0.40;
+  } else if (matTag < 0.95) {
+    // Photovoltaic solar panels & heliostat mirrors: dark metallic cobalt/obsidian + high glint
+    let pvGrid = (abs(fract(in.localPosM.x * 1.4) - 0.5) < 0.06) || (abs(fract(in.localPosM.z * 1.4) - 0.5) < 0.06);
+    let pvBase = mix(vec3<f32>(0.04, 0.10, 0.22), vec3<f32>(0.07, 0.16, 0.32), seedJ);
+    albedo = select(pvBase, pvBase + vec3<f32>(0.12, 0.16, 0.20), pvGrid && detailFade > 0.2);
+    specPower = 128.0;
+    specGain = 0.96;
+    let fres = pow(1.0 - max(0.0, dot(N, V)), 3.0);
+    emissive = vec3<f32>(0.10, 0.28, 0.52) * fres * 0.22 * dayFactor;
   } else {
-    // Emissive aviation / LED strips / bioluminescent accents
-    var bCol = techGlowCol;
-    if (archStyleId == 1u) { bCol = mix(vec3<f32>(0.18, 0.88, 1.0), vec3<f32>(1.0, 0.65, 0.16), step(0.55, seedJ)); }
-    else if (archStyleId == 3u) { bCol = vec3<f32>(0.28, 0.96, 0.76); }
+    // Emissive aviation / LED strips / thermal power tower receivers / bioluminescent accents
+    let isSolarTower = abs(in.cMeta.y - 25.0) < 0.5;
+    var bCol = select(techGlowCol, vec3<f32>(1.0, 0.92, 0.62), isSolarTower);
+    if (!isSolarTower && archStyleId == 1u) { bCol = mix(vec3<f32>(0.18, 0.88, 1.0), vec3<f32>(1.0, 0.65, 0.16), step(0.55, seedJ)); }
+    else if (!isSolarTower && archStyleId == 3u) { bCol = vec3<f32>(0.28, 0.96, 0.76); }
     let pulse = 0.65 + 0.35 * sin(u.cameraMeta.w * 2.8 + seedJ * 12.566);
     albedo = bCol;
-    emissive = bCol * (1.1 + 0.7 * pulse);
+    emissive = bCol * select(1.1 + 0.7 * pulse, 2.2, isSolarTower);
   }
 
   let spec = pow(max(0.0, dot(N, H)), specPower) * specGain * dayFactor;
