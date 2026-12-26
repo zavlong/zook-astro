@@ -2,14 +2,23 @@ import { describe, expect, it } from 'vitest';
 import {
   CITY_BIOME_DOWNTOWN,
   CITY_BIOME_NONE,
+  CITY_BIOME_OCEANPORT,
+  CITY_BIOME_SPACEPORT,
   CITY_BIOME_SUBURBS,
+  CITY_FLAG_DOMED,
+  CITY_FLAG_FLOATING,
+  CITY_FLAG_OCEANPORT,
+  CITY_FLAG_SPACEPORT,
   CITY_POINT_FLOATS,
+  CITY_POINTS_BYTE_LENGTH,
   MAX_COLONY_CITIES,
   applyCityBiomeToTelemetry,
+  assignCityDistrictsGpu,
   cityRadiiForSite,
   colonyDesignationToTypeIndex,
   computeAgriPopFactor,
   computeColonyPressurizedMode,
+  computeSpaceportCount,
   computeTargetCityCount,
   evalAgriSuitabilityCpu,
   evalSingleCitySiteCpu,
@@ -115,7 +124,7 @@ describe('planetCityField (Step 1: CityPoint seeds, Downtown & Suburbs)', () => 
     expect(iceWorldSites).toHaveLength(0);
   });
 
-  it('classifies Downtown at center, Suburbs in mid-ring, None far away, and packs 32-byte layout', () => {
+  it('classifies Downtown at center, Suburbs in mid-ring, None far away, and packs 64-byte layout', () => {
     const site: CityPoint = {
       dir: [1, 0, 0],
       lat: 0,
@@ -124,29 +133,52 @@ describe('planetCityField (Step 1: CityPoint seeds, Downtown & Suburbs)', () => 
       suburbRadius: 0.045,
       radiusRad: 0.045,
       seed: 0.5,
+      isFloating: true,
+      isDomed: true,
+      hasSpaceport: true,
+      spaceportPos: [Math.cos(0.024), Math.sin(0.024), 0],
+      spaceportRadius: 0.005,
+      hasOceanPort: true,
+      oceanPortPos: [Math.cos(0.036), -Math.sin(0.036), 0],
+      oceanPortRadius: 0.0048,
     };
 
     const center = evalSingleCitySiteCpu([1, 0, 0], site, 0, 424242);
     expect(center.biomeId).toBe(CITY_BIOME_DOWNTOWN);
     expect(center.coreMask).toBeCloseTo(1.0, 5);
+    expect(center.isFloating).toBe(true);
+    expect(center.isDomed).toBe(true);
 
-    // Mid-ring point ~0.022 rad away should land cleanly in Suburbs
+    // Mid-ring point ~0.022 rad away (opposite side of spaceport) should land cleanly in Suburbs
     const ang = 0.022;
-    const mid = evalSingleCitySiteCpu([Math.cos(ang), Math.sin(ang), 0], site, 0, 424242);
+    const mid = evalSingleCitySiteCpu([Math.cos(ang), 0, Math.sin(ang)], site, 0, 424242);
     expect(mid.biomeId).toBe(CITY_BIOME_SUBURBS);
     expect(mid.suburbMask).toBeGreaterThan(0.14);
+
+    // Spaceport & OceanPort override Suburbs cleanly
+    expect(evalSingleCitySiteCpu(site.spaceportPos!, site, 0, 424242).biomeId).toBe(CITY_BIOME_SPACEPORT);
+    expect(evalSingleCitySiteCpu(site.oceanPortPos!, site, 0, 424242).biomeId).toBe(CITY_BIOME_OCEANPORT);
 
     const far = evalSingleCitySiteCpu([-1, 0, 0], site, 0, 424242);
     expect(far.biomeId).toBe(CITY_BIOME_NONE);
     expect(sampleColonyCitySitesCpu([1, 0, 0], [site], 424242).biomeId).toBe(CITY_BIOME_DOWNTOWN);
 
     const buf = new Float32Array(MAX_COLONY_CITIES * CITY_POINT_FLOATS);
+    expect(CITY_POINT_FLOATS).toBe(16);
+    expect(CITY_POINTS_BYTE_LENGTH).toBe(4096);
     expect(packCityPointsStorage([site], buf)).toBe(1);
     expect(buf[0]).toBe(1);
     expect(buf[3]).toBeCloseTo(0.008, 6);
     expect(buf[4]).toBeCloseTo(0.045, 6);
     expect(buf[5]).toBeCloseTo(0.5, 6);
-    expect(buf[8]).toBe(0);
+    expect(buf[6]).toBe(
+      CITY_FLAG_FLOATING | CITY_FLAG_DOMED | CITY_FLAG_SPACEPORT | CITY_FLAG_OCEANPORT
+    );
+    expect(buf[8]).toBeCloseTo(site.spaceportPos![0], 6);
+    expect(buf[11]).toBeCloseTo(0.005, 6);
+    expect(buf[12]).toBeCloseTo(site.oceanPortPos![0], 6);
+    expect(buf[15]).toBeCloseTo(0.0048, 6);
+    expect(buf[16]).toBe(0);
 
     const baseTel = {
       lat: 0,
@@ -161,52 +193,38 @@ describe('planetCityField (Step 1: CityPoint seeds, Downtown & Suburbs)', () => 
       isOcean: false,
       featureName: 'Savanna Plains',
     };
+    const landSite: CityPoint = { ...site, isFloating: false, isDomed: false };
 
     const dtTel = applyCityBiomeToTelemetry(
-      baseTel,
-      [1, 0, 0],
-      makeTap(0.52, 295),
-      BASE_PARAMS,
-      BASE_PALETTE,
-      [site],
-      'Capital',
-      0.02
+      baseTel, [1, 0, 0], makeTap(0.52, 295), BASE_PARAMS, BASE_PALETTE, [landSite], 'Capital', 0.02
     );
     expect(dtTel.biome).toBe('Downtown');
 
     const subTel = applyCityBiomeToTelemetry(
-      baseTel,
-      [Math.cos(ang), Math.sin(ang), 0],
-      makeTap(0.52, 295),
-      BASE_PARAMS,
-      BASE_PALETTE,
-      [site],
-      'Capital',
-      0.02
+      baseTel, [Math.cos(ang), 0, Math.sin(ang)], makeTap(0.52, 295), BASE_PARAMS, BASE_PALETTE, [landSite], 'Capital', 0.02
     );
     expect(subTel.biome).toBe('Suburbs');
 
+    const spTel = applyCityBiomeToTelemetry(
+      baseTel, site.spaceportPos!, makeTap(0.52, 295), BASE_PARAMS, BASE_PALETTE, [landSite], 'Capital', 0.02
+    );
+    expect(spTel.biome).toBe('Spaceport');
+
+    const opTel = applyCityBiomeToTelemetry(
+      { ...baseTel, isOcean: true, elevationMeters: -120, elevationKm: -0.12 },
+      site.oceanPortPos!, makeTap(0.42, 295), BASE_PARAMS, BASE_PALETTE, [landSite], 'Capital', 0.02
+    );
+    expect(opTel.biome).toBe('Ocean Port');
+    expect(opTel.isOcean).toBe(false);
+    expect(opTel.elevationMeters).toBeGreaterThanOrEqual(3);
+
     const frozenTel = applyCityBiomeToTelemetry(
-      baseTel,
-      [1, 0, 0],
-      makeTap(0.52, 270),
-      BASE_PARAMS,
-      BASE_PALETTE,
-      [site],
-      'Capital',
-      0.02
+      baseTel, [1, 0, 0], makeTap(0.52, 270), BASE_PARAMS, BASE_PALETTE, [landSite], 'Capital', 0.02
     );
     expect(frozenTel.biome).toBe('Grassland / Savanna');
 
     const steepTel = applyCityBiomeToTelemetry(
-      baseTel,
-      [1, 0, 0],
-      makeTap(0.52, 295),
-      BASE_PARAMS,
-      BASE_PALETTE,
-      [site],
-      'Capital',
-      0.28
+      baseTel, [1, 0, 0], makeTap(0.52, 295), BASE_PARAMS, BASE_PALETTE, [landSite], 'Capital', 0.28
     );
     expect(steepTel.biome).toBe('Grassland / Savanna');
   });
@@ -357,5 +375,102 @@ describe('planetCityField (Step 1: CityPoint seeds, Downtown & Suburbs)', () => 
         BASE_PARAMS, BASE_PALETTE, [site], 'Agri-World', 0.02, 5_000_000_000, 'synthetic'
       ).biome
     ).toBe('Downtown');
+  });
+
+  it('Step 3: supports floating cities on high-ocean worlds, domed ice outposts, top-K spaceports, and ocean ports', async () => {
+    // High-ocean world (`seaLevel >= 0.62`): mixes flat land & open unfrozen ocean floating cities, rejects sea ice
+    const highOceanParams = { ...BASE_PARAMS, seaLevel: 0.72 };
+    const mixCands: CityCandidateTaps[] = [
+      makeFlatCand([1, 0, 0], 0.50, 296), // Open unfrozen ocean -> floating
+      makeFlatCand([0, 1, 0], 0.50, 268), // Sea ice -> rejected
+      makeFlatCand([-1, 0, 0], 0.78, 296), // Flat warm land -> land
+    ];
+    const mixSites = selectFlatNonIceCitySites(mixCands, highOceanParams, BASE_PALETTE, 637_100, 4, 'Capital');
+    expect(mixSites).toHaveLength(2);
+    expect(mixSites[0].isFloating).toBe(true);
+    expect(mixSites[1].isFloating).toBe(false);
+
+    // Domed cities: non-breathable atmosphere flags isDomed=true and relaxes isIce strictly for domed land outposts
+    const thinPal = { ...BASE_PALETTE, hasBiosphere: false };
+    expect(computeColonyPressurizedMode(BASE_PALETTE, 0.05, 295)).toBe(true);
+    expect(computeColonyPressurizedMode(BASE_PALETTE, 1.0, 340)).toBe(true); // substellar heat
+    expect(computeColonyPressurizedMode(BASE_PALETTE, 1.0, 260)).toBe(true); // polar/nightside freeze
+    const domedIceSites = selectFlatNonIceCitySites(
+      [makeFlatCand([0, 0, 1], 0.55, 250)],
+      BASE_PARAMS,
+      thinPal,
+      637_100,
+      2,
+      'Research Station',
+      0.0075,
+      [],
+      0.05
+    );
+    expect(domedIceSites).toHaveLength(1);
+    expect(domedIceSites[0].isDomed).toBe(true);
+    const domedTel = applyCityBiomeToTelemetry(
+      {
+        lat: 0, lon: 0, elevationKm: 0.5, elevationMeters: 500, temperatureK: 250, temperatureC: -23,
+        pressureBar: 0.05, biome: 'Ice Sheet', biomeColor: '#dce9f7', isOcean: false, featureName: 'Glacier',
+      },
+      domedIceSites[0].dir,
+      makeTap(0.55, 250),
+      BASE_PARAMS,
+      thinPal,
+      domedIceSites,
+      'Research Station',
+      0.01
+    );
+    expect(domedTel.biome).toBe('Domed Downtown');
+
+    // Top-K Spaceport count scaling by population
+    expect(computeSpaceportCount(5, 800_000_000, 'Colony')).toBe(1);
+    expect(computeSpaceportCount(5, 4_000_000_000, 'Colony')).toBe(2);
+    expect(computeSpaceportCount(5, 12_000_000_000, 'Capital')).toBe(3);
+
+    // District assignment: floating gets Spaceport + OceanPort; coastal land gets Spaceport + OceanPort; inland gets NO OceanPort
+    const floatingCity: CityPoint = {
+      dir: [1, 0, 0], lat: 0, lon: 90, coreRadius: 0.006, suburbRadius: 0.05, radiusRad: 0.05, seed: 0.1, isFloating: true, isDomed: false,
+    };
+    const coastalCity: CityPoint = {
+      dir: [0, 0, 1], lat: 0, lon: 0, coreRadius: 0.006, suburbRadius: 0.048, radiusRad: 0.048, seed: 0.2, isFloating: false, isDomed: false,
+    };
+    const inlandCity: CityPoint = {
+      dir: [-1, 0, 0], lat: 0, lon: -90, coreRadius: 0.005, suburbRadius: 0.040, radiusRad: 0.040, seed: 0.3, isFloating: false, isDomed: false,
+    };
+    const withDistricts = await assignCityDistrictsGpu(
+      [floatingCity, coastalCity, inlandCity],
+      BASE_PARAMS,
+      BASE_PALETTE,
+      637_100,
+      4_000_000_000, // K = 2 largest cities (floating + coastal)
+      'Capital',
+      async (dirs) =>
+        dirs.map((d) => {
+          // Coastal city crosses seaLevel on +X side; inland city is always high dry land
+          if (d[2] > 0.8 && d[0] > 0.01) return makeTap(0.42, 296);
+          if (d[0] > 0.8) return makeTap(0.35, 296);
+          return makeTap(0.55, 296);
+        })
+    );
+    expect(withDistricts[0].hasSpaceport).toBe(true);
+    expect(withDistricts[0].hasOceanPort).toBe(true);
+    expect(withDistricts[1].hasSpaceport).toBe(true);
+    expect(withDistricts[1].hasOceanPort).toBe(true);
+    expect(withDistricts[2].hasSpaceport).toBe(false);
+    expect(withDistricts[2].hasOceanPort).toBe(false);
+
+    // Spaceport placement must strictly stay within [coreRadius * 1.1, suburbRadius * 0.85]
+    for (const c of withDistricts) {
+      if (c.hasSpaceport && c.spaceportPos) {
+        const dist = Math.hypot(
+          c.spaceportPos[0] - c.dir[0],
+          c.spaceportPos[1] - c.dir[1],
+          c.spaceportPos[2] - c.dir[2]
+        );
+        expect(dist).toBeGreaterThanOrEqual(c.coreRadius * 1.09);
+        expect(dist).toBeLessThanOrEqual(c.suburbRadius * 0.86);
+      }
+    }
   });
 });

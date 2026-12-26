@@ -151,14 +151,27 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   let posE = camE0 + localOffE;
   let posN = camN0 + localOffN;
 
-  // Evaluate discrete flat non-ice colony city sites
+  // Evaluate discrete colony city sites with per-city floating/domed flags & district clearing
   let invR = 1.0 / max(u.anchorDir.w, 1000.0);
   let dir3D = normalize(ad + (u.east.xyz * posE + u.north.xyz * posN) * invR);
   let seed = u.planet.planetSeed;
   var cityDensity: f32 = 0.0;
+  var hitFloatCity = false;
+  var hitDomedCity = false;
   for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
-    let csmp = evalCityPoint(dir3D, cityPoints[ci], ci, seed);
-    cityDensity = max(cityDensity, max(csmp.y, csmp.z * 0.65));
+    let cp = cityPoints[ci];
+    let cFlags = cityPointFlags(cp);
+    let dOut = evalCityDistricts(dir3D, cp);
+    if (dOut.y > 0.15 || dOut.z > 0.22) {
+      return;
+    }
+    let csmp = evalCityPoint(dir3D, cp, ci, seed);
+    let d = max(csmp.y, csmp.z * 0.65);
+    if (d > cityDensity) {
+      cityDensity = d;
+      hitFloatCity = (cFlags & CITY_FLAG_FLOATING) != 0u;
+      hitDomedCity = (cFlags & CITY_FLAG_DOMED) != 0u;
+    }
   }
   if (cityDensity <= 0.16) {
     return;
@@ -211,7 +224,7 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
     // Stratospheric aerostat cloud-city deck at +240 m
     baseY = 240.0 - curDrop;
     sinkM = 0.0;
-  } else if (floatingMode >= 0.5) {
+  } else if (hitFloatCity) {
     // Floating pelagic ocean city on unfrozen liquid ocean ONLY (never on ice!)
     if (hasFreeze > 0.5 && smp.y <= u.sunDir.w + 8.0) {
       return;
@@ -219,11 +232,11 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
     baseY = 3.0 - curDrop;
     sinkM = 0.0;
   } else {
-    // Strictly dry, strictly flat land (`slope < 0.14`), non-lava, never on ice
+    // Strictly dry, strictly flat land (`slope < 0.14`), non-lava, non-ice unless domed
     if ((hasOcean && trueGroundM <= 1.5) || slope >= 0.14 || lf.x >= 0.08) {
       return;
     }
-    if (hasFreeze > 0.5 && (smp.y <= u.sunDir.w + 8.0 || (altNorm > 0.48 && smp.y <= u.sunDir.w + 18.0))) {
+    if (!hitDomedCity && hasFreeze > 0.5 && (smp.y <= u.sunDir.w + 8.0 || (altNorm > 0.48 && smp.y <= u.sunDir.w + 18.0))) {
       return;
     }
   }
@@ -315,7 +328,7 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   // Discrete 90-degree street-aligned yaw + slope-aware foundation sink (floating decks use flat sinkM = 0)
   let yaw = f32(u32(h.y * 4.0) & 3u) * 1.5707963;
-  if (floatingMode < 0.5) {
+  if (!hitFloatCity && floatingMode < 1.5) {
     sinkM = slope * footprintM * 0.45;
   }
   var inst: CityInstance;

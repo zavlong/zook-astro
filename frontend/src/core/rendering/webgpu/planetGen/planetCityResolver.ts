@@ -1,7 +1,9 @@
 /**
  * Zook Astro — Discrete City Rejection-Sampling Resolver & Biome Telemetry Override
  *
- * Extracted from `planetCityField.ts` so both modules stay crisp and under 500 lines.
+ * Step 3: Supports floating cities (`isFloating`) on water-rich worlds (`seaLevel >= 0.62`),
+ * domed cities (`isDomed`) for non-breathable atmospheres or extreme local temperatures
+ * (relaxing `isIce` strictly for domed flat-land outposts), suburban Spaceports, and Ocean Ports.
  */
 
 import type { AlienPhenotypeId, ColonyDesignation } from '../../../data/empireData';
@@ -15,14 +17,20 @@ import {
   AGRICULTURE_BIOME_COLOR,
   CITY_BIOME_DOWNTOWN,
   CITY_BIOME_NONE,
+  CITY_BIOME_OCEANPORT,
+  CITY_BIOME_SPACEPORT,
   DOWNTOWN_BIOME_COLOR,
   FLOATING_CLOUD_CITY_BIOME_COLOR,
   FLOATING_OCEAN_CITY_BIOME_COLOR,
+  FLOATING_OCEAN_COVERAGE_THRESHOLD,
   FLOATING_OCEAN_DECK_ALT_M,
+  OCEANPORT_BIOME_COLOR,
+  SPACEPORT_BIOME_COLOR,
   SUBURBS_BIOME_COLOR,
   cityHash01,
   cityRadiiForSite,
   computeAgriPopFactor,
+  computeColonyPressurizedMode,
   computeTargetCityCount,
   evalAgriSuitabilityCpu,
   generateRandomCityCandidateDirs,
@@ -30,15 +38,20 @@ import {
   sampleColonyCitySitesCpu,
   type CityPoint,
 } from './planetCityField';
+import {
+  assignCityDistrictsGpu,
+  buildTangentBasis,
+  normalize3,
+} from './planetCityDistricts';
 
 export interface CityCandidateTaps {
   dir: [number, number, number];
   samples: readonly [
-    GpuPlanetPointSample, // center
-    GpuPlanetPointSample, // +east
-    GpuPlanetPointSample, // -east
-    GpuPlanetPointSample, // +north
-    GpuPlanetPointSample, // -north
+    GpuPlanetPointSample,
+    GpuPlanetPointSample,
+    GpuPlanetPointSample,
+    GpuPlanetPointSample,
+    GpuPlanetPointSample,
   ];
 }
 
@@ -47,35 +60,13 @@ export type BatchQueryPointsFn = (
   params: PlanetParams
 ) => Promise<GpuPlanetPointSample[] | null>;
 
-function buildTangentBasis(dir: readonly [number, number, number]): {
-  east: [number, number, number];
-  north: [number, number, number];
-} {
-  const upRef: [number, number, number] = Math.abs(dir[1]) > 0.92 ? [1, 0, 0] : [0, 1, 0];
-  let ex = upRef[1] * dir[2] - upRef[2] * dir[1];
-  let ey = upRef[2] * dir[0] - upRef[0] * dir[2];
-  let ez = upRef[0] * dir[1] - upRef[1] * dir[0];
-  const el = Math.hypot(ex, ey, ez) || 1;
-  ex /= el;
-  ey /= el;
-  ez /= el;
-  const nx = dir[1] * ez - dir[2] * ey;
-  const ny = dir[2] * ex - dir[0] * ez;
-  const nz = dir[0] * ey - dir[1] * ex;
-  const nl = Math.hypot(nx, ny, nz) || 1;
-  return { east: [ex, ey, ez], north: [nx / nl, ny / nl, nz / nl] };
-}
-
-function normalize3(x: number, y: number, z: number): [number, number, number] {
-  const l = Math.hypot(x, y, z) || 1;
-  return [x / l, y / l, z / l];
-}
-
 function buildCityPoint(
   dir: readonly [number, number, number],
   siteIndex: number,
   seed: number,
-  designation?: ColonyDesignation
+  designation?: ColonyDesignation,
+  isFloating = false,
+  isDomed = false
 ): CityPoint {
   const { coreRadius, suburbRadius } = cityRadiiForSite(designation, siteIndex, seed);
   const lat = +(Math.asin(Math.max(-1, Math.min(1, dir[1]))) * (180 / Math.PI)).toFixed(2);
@@ -89,6 +80,8 @@ function buildCityPoint(
     suburbRadius,
     radiusRad: suburbRadius,
     seed: siteSeed,
+    isFloating,
+    isDomed,
   };
 }
 
@@ -109,10 +102,10 @@ function isNonOverlapping(
 /**
  * Pure selector enforcing:
  *   - No gas giants (except floating-cloud), molten worlds, or global ocean-ice shells
- *   - Dry land across all 5 finite-difference taps (`elevation > seaLevel + 0.015`)
- *   - Never on ice across all 5 taps (`temperatureK > freezingPointK + 8.0` and non-alpine)
- *   - Flat land (`altNorm <= 0.46`, `macroSlope <= 0.055` primary, `<= 0.095` fallback)
- *   - Non-overlapping spacing (`dot(a, b) <= cos(coreA + coreB + 0.055)`)
+ *   - Floating cities allowed on open unfrozen ocean when `seaLevel >= 0.62` (never sea ice)
+ *   - Open-air land cities strictly flat, dry, and non-ice
+ *   - Domed cities flag non-breathable atmospheres or extreme local heat/cold;
+ *     `isIce` rejection is relaxed exclusively for rare domed flat-land outposts
  */
 export function selectFlatNonIceCitySites(
   candidates: readonly CityCandidateTaps[],
@@ -120,12 +113,13 @@ export function selectFlatNonIceCitySites(
   palette: Pick<
     PlanetVisualPalette,
     'isNoSurface' | 'isMolten' | 'hasLiquid' | 'freezingPointK'
-  >,
+  > & { hasBiosphere?: boolean },
   resolvedRadiusM: number,
   targetCount: number,
   designation?: ColonyDesignation,
   epsRad = 0.0075,
-  existingSites: readonly CityPoint[] = []
+  existingSites: readonly CityPoint[] = [],
+  pressureBar = 1.0
 ): CityPoint[] {
   const mode = resolveColonyCityPlacementMode(params, palette);
   if (targetCount <= 0 || mode === 'none') {
@@ -141,49 +135,73 @@ export function selectFlatNonIceCitySites(
       if (Math.abs(cand.dir[1]) > 0.76) continue;
       const { coreRadius } = cityRadiiForSite(designation, picked.length, params.planetSeed);
       if (!isNonOverlapping(cand.dir, coreRadius, picked, 0.06)) continue;
-      picked.push(buildCityPoint(cand.dir, picked.length, params.planetSeed, designation));
+      picked.push(buildCityPoint(cand.dir, picked.length, params.planetSeed, designation, true, true));
     }
     return picked;
   }
 
+  const hasBiosphere = palette.hasBiosphere ?? true;
+  const domePal = {
+    hasBiosphere,
+    freezingPointK: palette.freezingPointK,
+    isNoSurface: palette.isNoSurface,
+  };
+  const nonBreathable = !hasBiosphere || pressureBar < 0.25 || pressureBar > 8.0;
   const hasOcean = palette.hasLiquid && params.seaLevel > 0.001;
+  const allowFloatingOcean =
+    mode === 'floating-ocean' ||
+    (palette.hasLiquid &&
+      !palette.isNoSurface &&
+      !palette.isMolten &&
+      params.seaLevel >= FLOATING_OCEAN_COVERAGE_THRESHOLD);
   const hasFreeze = palette.freezingPointK > 1;
   const denom = Math.max(1e-3, 2 * epsRad * Math.max(1000, resolvedRadiusM));
 
-  const valid: Array<{ dir: [number, number, number]; slope: number }> = [];
+  interface ValidCand {
+    dir: [number, number, number];
+    slope: number;
+    isFloating: boolean;
+    isDomed: boolean;
+    candHash: number;
+  }
+  const validPrimary: ValidCand[] = [];
+  const validGentleLand: ValidCand[] = [];
+  const validDomedIce: ValidCand[] = [];
 
-  for (const cand of candidates) {
-    let ok = true;
+  for (let ci = 0; ci < candidates.length; ci++) {
+    const cand = candidates[ci];
+    const center = cand.samples[0];
+    if (!center) continue;
+    const isDomed = computeColonyPressurizedMode(domePal, pressureBar, center.temperatureK);
+    const candHash = cityHash01(((params.planetSeed >>> 0) ^ Math.imul(ci + 17, 0x85ebca6b)) >>> 0);
+
+    let allOcean = hasOcean;
+    let allDry = true;
+    let anyIce = false;
+    let anyMissing = false;
+    let maxAltNorm = 0;
     const heightsM: number[] = [];
+
     for (let t = 0; t < 5; t++) {
       const s = cand.samples[t];
       if (!s) {
-        ok = false;
+        anyMissing = true;
         break;
       }
       if (hasFreeze && s.temperatureK <= palette.freezingPointK + 8.0) {
-        ok = false;
-        break;
-      }
-      if (mode === 'floating-ocean') {
-        heightsM.push(FLOATING_OCEAN_DECK_ALT_M);
-        continue;
-      }
-      if (hasOcean && s.elevation <= params.seaLevel + 0.015) {
-        ok = false;
-        break;
+        anyIce = true;
       }
       const altNorm =
         params.seaLevel > 0.001
           ? Math.max(0, Math.min(1, (s.elevation - params.seaLevel) / Math.max(0.01, 1 - params.seaLevel)))
           : s.elevation;
-      if (altNorm > 0.46) {
-        ok = false;
-        break;
-      }
+      if (altNorm > maxAltNorm) maxAltNorm = altNorm;
       if (hasFreeze && altNorm > 0.45 && s.temperatureK < palette.freezingPointK + 18.0) {
-        ok = false;
-        break;
+        anyIce = true;
+      }
+      if (hasOcean) {
+        if (s.elevation > params.seaLevel - 0.004) allOcean = false;
+        if (s.elevation <= params.seaLevel + 0.015) allDry = false;
       }
       heightsM.push(
         elevationToSignedMeters(
@@ -195,34 +213,62 @@ export function selectFlatNonIceCitySites(
         )
       );
     }
-    if (!ok || heightsM.length < 5) continue;
+    if (anyMissing || heightsM.length < 5) continue;
 
-    if (mode === 'floating-ocean') {
-      valid.push({ dir: cand.dir, slope: 0 });
+    // Open unfrozen ocean floating city candidate (always rejects sea ice)
+    if (mode === 'floating-ocean' || (allowFloatingOcean && allOcean)) {
+      if (!anyIce) {
+        validPrimary.push({ dir: cand.dir, slope: 0, isFloating: true, isDomed, candHash });
+      }
       continue;
     }
 
-    const dE = Math.abs(heightsM[1] - heightsM[2]);
-    const dN = Math.abs(heightsM[3] - heightsM[4]);
-    const macroSlope = Math.hypot(dE, dN) / denom;
-    if (macroSlope <= 0.095) {
-      valid.push({ dir: cand.dir, slope: macroSlope });
+    if (!allDry || maxAltNorm > 0.46) continue;
+    const macroSlope =
+      Math.hypot(Math.abs(heightsM[1] - heightsM[2]), Math.abs(heightsM[3] - heightsM[4])) / denom;
+    if (macroSlope > 0.095) continue;
+
+    if (!anyIce) {
+      if (macroSlope <= 0.055) {
+        validPrimary.push({ dir: cand.dir, slope: macroSlope, isFloating: false, isDomed, candHash });
+      } else {
+        validGentleLand.push({ dir: cand.dir, slope: macroSlope, isFloating: false, isDomed, candHash });
+      }
+    } else if (isDomed) {
+      // Relax isIce EXCLUSIVELY for domed flat-land outposts
+      validDomedIce.push({ dir: cand.dir, slope: macroSlope, isFloating: false, isDomed: true, candHash });
     }
   }
 
-  const tryPick = (maxSlope: number) => {
-    for (const v of valid) {
-      if (picked.length >= targetCount) break;
-      if (v.slope > maxSlope) continue;
+  const pushFromList = (list: readonly ValidCand[], limitCount: number, maxHash = 1.0) => {
+    let added = 0;
+    for (const v of list) {
+      if (picked.length >= targetCount || added >= limitCount) break;
+      if (v.candHash > maxHash) continue;
       const { coreRadius } = cityRadiiForSite(designation, picked.length, params.planetSeed);
       if (!isNonOverlapping(v.dir, coreRadius, picked, 0.055)) continue;
-      picked.push(buildCityPoint(v.dir, picked.length, params.planetSeed, designation));
+      picked.push(
+        buildCityPoint(v.dir, picked.length, params.planetSeed, designation, v.isFloating, v.isDomed)
+      );
+      added++;
     }
   };
 
-  tryPick(0.055);
-  if (picked.length < targetCount) {
-    tryPick(0.095);
+  pushFromList(validPrimary, targetCount);
+  if (picked.length < targetCount) pushFromList(validGentleLand, targetCount);
+
+  if (picked.length < targetCount && validDomedIce.length > 0) {
+    if (picked.length === 0) {
+      const cap = nonBreathable ? targetCount : Math.max(2, Math.ceil(targetCount * 0.35));
+      pushFromList(validDomedIce, Math.min(targetCount, cap));
+    } else {
+      const iceCap = nonBreathable
+        ? Math.max(1, Math.floor(targetCount * 0.25))
+        : Math.floor(targetCount / 6);
+      if (iceCap > 0) {
+        pushFromList(validDomedIce, iceCap, nonBreathable ? 0.28 : 0.14);
+      }
+    }
   }
   return picked;
 }
@@ -230,12 +276,8 @@ export function selectFlatNonIceCitySites(
 const resolvedCityCache = new Map<string, CityPoint[]>();
 const MAX_CITY_CACHE_ENTRIES = 64;
 const BATCH_SIZE = 240;
-const MAX_REJECTION_BATCHES = 3; // 720 candidate safety cap
+const MAX_REJECTION_BATCHES = 3;
 
-/**
- * Resolves and caches discrete random flat non-ice `CityPoint` seeds using batched GPU
- * 5-tap elevation/temperature rejection sampling (up to 720 attempts cap).
- */
 export async function resolveColonyCitySitesGpu(
   params: PlanetParams,
   palette: PlanetVisualPalette,
@@ -246,9 +288,7 @@ export async function resolveColonyCitySitesGpu(
   batchQueryFn: BatchQueryPointsFn
 ): Promise<CityPoint[]> {
   const mode = resolveColonyCityPlacementMode(params, palette);
-  if (!colonyDesignation || mode === 'none') {
-    return [];
-  }
+  if (!colonyDesignation || mode === 'none') return [];
 
   const targetCount = computeTargetCityCount(colonyPopulation, colonyDesignation, params.planetSeed);
   if (targetCount <= 0) return [];
@@ -257,7 +297,8 @@ export async function resolveColonyCitySitesGpu(
     ? Math.max(150_000, (moon.radiusKm || 1737) * 1000)
     : Math.max(1_000_000, (planet.radiusEarth || 1.0) * 6_371_000);
   const resolvedRadiusM = compressSurfaceRadiusM(rawRadiusM);
-  const key = `${params.planetSeed}|${mode}|${colonyDesignation}|${targetCount}|${Math.round(resolvedRadiusM)}`;
+  const pressureBar = (moon ? moon.pressureBar : planet.pressureBar) ?? 1.0;
+  const key = `${params.planetSeed}|${mode}|${colonyDesignation}|${targetCount}|${colonyPopulation ?? 0}|${Math.round(pressureBar * 100)}|${Math.round(resolvedRadiusM)}`;
   const cached = resolvedCityCache.get(key);
   if (cached) return cached;
 
@@ -283,7 +324,9 @@ export async function resolveColonyCitySitesGpu(
       resolvedRadiusM,
       targetCount,
       colonyDesignation,
-      epsRad
+      epsRad,
+      [],
+      pressureBar
     );
   } else {
     for (let batch = 0; batch < MAX_REJECTION_BATCHES && sites.length < targetCount; batch++) {
@@ -319,10 +362,21 @@ export async function resolveColonyCitySitesGpu(
         targetCount,
         colonyDesignation,
         epsRad,
-        sites
+        sites,
+        pressureBar
       );
     }
   }
+
+  sites = await assignCityDistrictsGpu(
+    sites,
+    params,
+    palette,
+    resolvedRadiusM,
+    colonyPopulation,
+    colonyDesignation,
+    batchQueryFn
+  );
 
   if (resolvedCityCache.size >= MAX_CITY_CACHE_ENTRIES) {
     const firstKey = resolvedCityCache.keys().next().value;
@@ -334,7 +388,7 @@ export async function resolveColonyCitySitesGpu(
 
 /**
  * Overrides telemetry biome adhering strictly to:
- * `Downtown > Suburbs > Rural Agriculture > Natural`.
+ * `Spaceport & OceanPort > Downtown > Suburbs > Rural Agriculture > Natural`.
  */
 export function applyCityBiomeToTelemetry(
   telemetry: SurfacePointTelemetry,
@@ -348,96 +402,148 @@ export function applyCityBiomeToTelemetry(
   colonyPopulation?: number,
   colonyPhenotypeId?: AlienPhenotypeId
 ): SurfacePointTelemetry {
-  if (!colonyDesignation) {
-    return telemetry;
-  }
+  if (!colonyDesignation) return telemetry;
   const mode = resolveColonyCityPlacementMode(params, palette);
-  if (mode === 'none') {
-    return telemetry;
-  }
-  if (mode !== 'floating-cloud' && !raw) {
-    return telemetry;
-  }
-  if (mode === 'land') {
-    if (telemetry.isOcean) return telemetry;
-    if (palette.hasLiquid && params.seaLevel > 0.001 && raw!.elevation <= params.seaLevel + 0.004) {
-      return telemetry;
-    }
-    if (slope !== undefined && slope >= 0.14) return telemetry;
-  }
-  if (
+  if (mode === 'none') return telemetry;
+  if (mode !== 'floating-cloud' && !raw) return telemetry;
+
+  const isIcePoint =
     mode !== 'floating-cloud' &&
     palette.freezingPointK > 1 &&
-    raw!.temperatureK <= palette.freezingPointK + 8.0
-  ) {
-    return telemetry;
-  }
+    raw!.temperatureK <= palette.freezingPointK + 8.0;
 
-  const smp = sites && sites.length > 0
-    ? sampleColonyCitySitesCpu(dir3D, sites, params.planetSeed)
-    : { biomeId: CITY_BIOME_NONE, coreMask: 0, suburbMask: 0, cityDensity: 0, cellSeed: 0 };
+  const smp =
+    sites && sites.length > 0
+      ? sampleColonyCitySitesCpu(dir3D, sites, params.planetSeed)
+      : null;
 
-  if (smp.biomeId === CITY_BIOME_NONE) {
-    if (mode === 'land' && raw) {
-      const altNorm =
-        params.seaLevel > 0.001
-          ? Math.max(0, Math.min(1, (raw.elevation - params.seaLevel) / Math.max(0.01, 1 - params.seaLevel)))
-          : raw.elevation;
-      if (altNorm <= 0.48) {
-        const popFactor = computeAgriPopFactor(
-          colonyPopulation,
-          colonyDesignation,
-          colonyPhenotypeId
-        );
-        const agriScore = evalAgriSuitabilityCpu(
-          dir3D,
-          raw.temperatureK,
-          palette.freezingPointK,
-          raw.moisture,
-          popFactor,
-          params.planetSeed
-        );
-        if (agriScore > 0.36) {
-          return {
-            ...telemetry,
-            biome: 'Rural Agriculture',
-            biomeColor: AGRICULTURE_BIOME_COLOR,
-            featureName: 'Cultivated Farmland',
-          };
-        }
+  if (smp && smp.biomeId !== CITY_BIOME_NONE) {
+    const deckElevM = Math.max(telemetry.elevationMeters, Math.round(FLOATING_OCEAN_DECK_ALT_M));
+    if (smp.biomeId === CITY_BIOME_SPACEPORT) {
+      const spAllowed =
+        mode === 'floating-cloud' ||
+        (smp.isFloating && !isIcePoint) ||
+        (!smp.isFloating &&
+          !telemetry.isOcean &&
+          (slope === undefined || slope < 0.14) &&
+          (!isIcePoint || smp.isDomed));
+      if (spAllowed) {
+        return {
+          ...telemetry,
+          isOcean: false,
+          ...(smp.isFloating && mode !== 'floating-cloud'
+            ? { elevationMeters: deckElevM, elevationKm: +(deckElevM / 1000).toFixed(2) }
+            : {}),
+          biome: 'Spaceport',
+          biomeColor: SPACEPORT_BIOME_COLOR,
+          featureName: 'Orbital Launch Complex',
+        };
+      }
+    } else if (smp.biomeId === CITY_BIOME_OCEANPORT) {
+      if (mode !== 'floating-cloud' && !isIcePoint) {
+        return {
+          ...telemetry,
+          isOcean: false,
+          elevationMeters: deckElevM,
+          elevationKm: +(deckElevM / 1000).toFixed(2),
+          biome: 'Ocean Port',
+          biomeColor: OCEANPORT_BIOME_COLOR,
+          featureName: 'Maritime Harbor Quay',
+        };
+      }
+    } else {
+      const isDowntown = smp.biomeId === CITY_BIOME_DOWNTOWN;
+      if (mode === 'floating-cloud') {
+        return {
+          ...telemetry,
+          isOcean: false,
+          biome: isDowntown ? 'Cloud Downtown' : 'Cloud Suburbs',
+          biomeColor: isDowntown ? FLOATING_CLOUD_CITY_BIOME_COLOR : SUBURBS_BIOME_COLOR,
+          featureName: isDowntown ? 'Aerostat Core Hub' : 'Outer Float Ring',
+        };
+      }
+      if (smp.isFloating && !isIcePoint) {
+        return {
+          ...telemetry,
+          isOcean: false,
+          elevationMeters: deckElevM,
+          elevationKm: +(deckElevM / 1000).toFixed(2),
+          biome: smp.isDomed
+            ? isDowntown
+              ? 'Domed Floating Downtown'
+              : 'Domed Floating Suburbs'
+            : isDowntown
+              ? 'Floating Downtown'
+              : 'Floating Suburbs',
+          biomeColor: isDowntown ? FLOATING_OCEAN_CITY_BIOME_COLOR : SUBURBS_BIOME_COLOR,
+          featureName: isDowntown ? 'Pelagic Core Hub' : 'Outer Buoyant Ring',
+        };
+      }
+      if (
+        !smp.isFloating &&
+        !telemetry.isOcean &&
+        !(palette.hasLiquid && params.seaLevel > 0.001 && raw!.elevation <= params.seaLevel + 0.004) &&
+        (slope === undefined || slope < 0.14) &&
+        (!isIcePoint || smp.isDomed)
+      ) {
+        return {
+          ...telemetry,
+          biome: smp.isDomed
+            ? isDowntown
+              ? 'Domed Downtown'
+              : 'Domed Suburbs'
+            : isDowntown
+              ? 'Downtown'
+              : 'Suburbs',
+          biomeColor: isDowntown ? DOWNTOWN_BIOME_COLOR : SUBURBS_BIOME_COLOR,
+          featureName: smp.isDomed
+            ? isDowntown
+              ? 'Pressurized Urban Core'
+              : 'Pressurized Outskirts'
+            : isDowntown
+              ? 'Dense Urban Core'
+              : 'Suburban Sprawl',
+        };
       }
     }
-    return telemetry;
-  }
-  const isDowntown = smp.biomeId === CITY_BIOME_DOWNTOWN;
-
-  if (mode === 'floating-ocean') {
-    const deckElevM = Math.max(telemetry.elevationMeters, Math.round(FLOATING_OCEAN_DECK_ALT_M));
-    return {
-      ...telemetry,
-      isOcean: false,
-      elevationMeters: deckElevM,
-      elevationKm: +(deckElevM / 1000).toFixed(2),
-      biome: isDowntown ? 'Floating Downtown' : 'Floating Suburbs',
-      biomeColor: isDowntown ? FLOATING_OCEAN_CITY_BIOME_COLOR : SUBURBS_BIOME_COLOR,
-      featureName: isDowntown ? 'Pelagic Core Hub' : 'Outer Buoyant Ring',
-    };
   }
 
-  if (mode === 'floating-cloud') {
-    return {
-      ...telemetry,
-      isOcean: false,
-      biome: isDowntown ? 'Cloud Downtown' : 'Cloud Suburbs',
-      biomeColor: isDowntown ? FLOATING_CLOUD_CITY_BIOME_COLOR : SUBURBS_BIOME_COLOR,
-      featureName: isDowntown ? 'Aerostat Core Hub' : 'Outer Float Ring',
-    };
+  // Rural Agriculture (strictly flat non-ice non-ocean land; zero for synthetic colonies)
+  if (
+    mode === 'land' &&
+    raw &&
+    !telemetry.isOcean &&
+    !isIcePoint &&
+    !(palette.hasLiquid && params.seaLevel > 0.001 && raw.elevation <= params.seaLevel + 0.004) &&
+    (slope === undefined || slope < 0.14)
+  ) {
+    const altNorm =
+      params.seaLevel > 0.001
+        ? Math.max(0, Math.min(1, (raw.elevation - params.seaLevel) / Math.max(0.01, 1 - params.seaLevel)))
+        : raw.elevation;
+    if (altNorm <= 0.48) {
+      const popFactor = computeAgriPopFactor(
+        colonyPopulation,
+        colonyDesignation,
+        colonyPhenotypeId
+      );
+      const agriScore = evalAgriSuitabilityCpu(
+        dir3D,
+        raw.temperatureK,
+        palette.freezingPointK,
+        raw.moisture,
+        popFactor,
+        params.planetSeed
+      );
+      if (agriScore > 0.36) {
+        return {
+          ...telemetry,
+          biome: 'Rural Agriculture',
+          biomeColor: AGRICULTURE_BIOME_COLOR,
+          featureName: 'Cultivated Farmland',
+        };
+      }
+    }
   }
-
-  return {
-    ...telemetry,
-    biome: isDowntown ? 'Downtown' : 'Suburbs',
-    biomeColor: isDowntown ? DOWNTOWN_BIOME_COLOR : SUBURBS_BIOME_COLOR,
-    featureName: isDowntown ? 'Dense Urban Core' : 'Suburban Sprawl',
-  };
+  return telemetry;
 }

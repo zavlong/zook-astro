@@ -28,6 +28,7 @@ import terrainWaterWgsl from './terrainWater.wgsl?raw';
 import type { AlienPhenotypeId, ColonyDesignation } from '../../../data/empireData';
 import { getColonyCityLightConfig } from '../../../../components/stargen/rendering/cityLightsTextureGen';
 import {
+  CITY_BIOME_OCEANPORT,
   CITY_POINT_FLOATS,
   CITY_POINTS_BYTE_LENGTH,
   FLOATING_CLOUD_DECK_ALT_M,
@@ -1111,10 +1112,19 @@ export const TerrainViewportCanvas = React.forwardRef<
           s.overviewDiveM = 0;
         }
         const cityMode = resolveColonyCityPlacementMode(p.params, p.palette);
-        const onFloatingCity =
-          (cityMode === 'floating-ocean' || cityMode === 'floating-cloud') &&
-          Boolean(p.citySites && p.citySites.length > 0) &&
-          sampleColonyCitySitesCpu(s.frame.anchorDir, p.citySites!, p.params.planetSeed).cityDensity >= 0.16;
+        const siteSample =
+          p.citySites && p.citySites.length > 0
+            ? sampleColonyCitySitesCpu(s.frame.anchorDir, p.citySites, p.params.planetSeed)
+            : null;
+        const onFloatingCity = Boolean(
+          siteSample &&
+            (cityMode === 'floating-cloud' ||
+              siteSample.isFloating ||
+              siteSample.biomeId === CITY_BIOME_OCEANPORT) &&
+            (siteSample.cityDensity >= 0.16 ||
+              siteSample.spaceportMask >= 0.35 ||
+              siteSample.oceanPortMask >= 0.35)
+        );
 
         let surfaceFloorM = s.groundHeightM;
         let effectiveEyeM = p.eyeHeightM;
@@ -1291,7 +1301,10 @@ export const TerrainViewportCanvas = React.forwardRef<
         );
         g.ctx.device.queue.writeBuffer(g.terrainBuf, 0, g.terrainStaging);
 
-        const firstCity = p.citySites && p.citySites[0] ? `${p.citySites[0].lat},${p.citySites[0].lon}` : '';
+        const firstCity =
+          p.citySites && p.citySites[0]
+            ? `${p.citySites[0].lat},${p.citySites[0].lon},${p.citySites[0].hasSpaceport ? 1 : 0},${p.citySites[0].hasOceanPort ? 1 : 0}`
+            : '';
         const bakeKey = [
           p.params.planetSeed,
           p.params.seaLevel.toFixed(4),

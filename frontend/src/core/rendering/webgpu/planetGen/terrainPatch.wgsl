@@ -138,21 +138,41 @@ fn vs_main(
   let horizOffset = u.east.xyz * xz.x + u.north.xyz * xz.y;
   let dir3D = normalize(u.anchorDir.xyz + horizOffset * invR);
 
-  // Floating stratospheric aerostat cloud-city deck on gas/ice giants (`flags.w > 0.5 && colonyColor.w >= 1.5`)
+  // Floating cloud-city deck (+240 m) & per-city floating-ocean core clamping to sea level
   var vertY = s4.w;
   var vertN = n4.xyz;
   let cityCountV = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
-  if (cityCountV > 0u && u.flags.w > 0.5 && u.colonyColor.w >= 1.5) {
-    var cDenV: f32 = 0.0;
-    for (var ci: u32 = 0u; ci < cityCountV; ci = ci + 1u) {
-      let csmp = evalCityPoint(dir3D, cityPoints[ci], ci, u.planet.planetSeed);
-      cDenV = max(cDenV, max(csmp.y, csmp.z));
-    }
-    if (cDenV > 0.14) {
-      let liftT = smoothstep(0.14, 0.24, cDenV);
-      let deckY = 240.0 - (xz.x * xz.x + xz.y * xz.y) * (0.5 * invR);
-      vertY = mix(vertY, deckY, liftT);
-      vertN = normalize(mix(vertN, vec3<f32>(0.0, 1.0, 0.0), liftT));
+  if (cityCountV > 0u && u.colonyMeta.x > 0.01 && u.flags.z < 0.5) {
+    let curDropV = (xz.x * xz.x + xz.y * xz.y) * (0.5 * invR);
+    if (u.flags.w > 0.5 && u.colonyColor.w >= 1.5) {
+      var cDenV: f32 = 0.0;
+      for (var ci: u32 = 0u; ci < cityCountV; ci = ci + 1u) {
+        let csmp = evalCityPoint(dir3D, cityPoints[ci], ci, u.planet.planetSeed);
+        cDenV = max(cDenV, max(csmp.y, csmp.z));
+      }
+      if (cDenV > 0.14) {
+        let liftT = smoothstep(0.14, 0.24, cDenV);
+        vertY = mix(vertY, 240.0 - curDropV, liftT);
+        vertN = normalize(mix(vertN, vec3<f32>(0.0, 1.0, 0.0), liftT));
+      }
+    } else if (u.flags.w < 0.5 && u.flags.y > 0.5 && s4.w < -curDropV) {
+      let unfrozenV = (u.sunDir.w <= 1.0) || (s4.y > u.sunDir.w + 8.0);
+      if (unfrozenV) {
+        var fDenV: f32 = 0.0;
+        for (var ci: u32 = 0u; ci < cityCountV; ci = ci + 1u) {
+          let cp = cityPoints[ci];
+          if ((cityPointFlags(cp) & CITY_FLAG_FLOATING) != 0u) {
+            let csmp = evalCityPoint(dir3D, cp, ci, u.planet.planetSeed);
+            let dOut = evalCityDistricts(dir3D, cp);
+            fDenV = max(fDenV, max(max(csmp.y, csmp.z), max(dOut.x, dOut.z)));
+          }
+        }
+        if (fDenV > 0.18) {
+          let liftT = smoothstep(0.18, 0.36, fDenV);
+          vertY = mix(vertY, -curDropV, liftT);
+          vertN = normalize(mix(vertN, vec3<f32>(0.0, 1.0, 0.0), liftT));
+        }
+      }
     }
   }
 
@@ -348,14 +368,20 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let coveredW = clamp(wSnow + wIce + wGrass + wForest + wSand + wTundra, 0.0, 1.0);
   let wRock = max(max(cliffMask * (1.0 - wIce), scorchedMask * 0.45 * (1.0 - wIce)), max(0.0, 1.0 - coveredW));
 
-  // Discrete CityPoint Biomes: Downtown (1u), Suburbs (2u), & Rural Agriculture (3u)
-  // Strict precedence: Downtown > Suburbs > Rural Agriculture > Natural (NO roads/buildings/global grids)
+  // Discrete CityPoint Biomes & Districts: Spaceport (4u), OceanPort (5u), Downtown (1u), Suburbs (2u), Agri (3u)
   var cityNightGlow = vec3<f32>(0.0);
   var cityGroundMask: f32 = 0.0;
   var cityUrbCol = vec3<f32>(0.32, 0.34, 0.39);
   var cityBiomeId: u32 = CITY_BIOME_NONE;
   var bestCore: f32 = 0.0;
   var bestSuburb: f32 = 0.0;
+  var bestSpaceport: f32 = 0.0;
+  var bestSpClear: f32 = 0.0;
+  var bestSpRing: f32 = 0.0;
+  var bestOceanPort: f32 = 0.0;
+  var bestFloat: f32 = 0.0;
+  var bestDome: f32 = 0.0;
+  var bestDomeRing: f32 = 0.0;
   var agriMask: f32 = 0.0;
   let popFactor = u.tileRelCam.w;
   let cityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
@@ -370,17 +396,50 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     (in.surfaceSlope < 0.14);
   let dCity = normalize(in.dir3D);
   let nightW = 1.0 - smoothstep(-0.12, 0.22, normalize(u.sunDir.xyz).y);
-  if (
-    cityCount > 0u &&
-    u.colonyMeta.x > 0.01 &&
-    (isCloudCityMode || (isLandCityMode && isFlatLandGuard && !isIceGuard))
-  ) {
+  if (cityCount > 0u && u.colonyMeta.x > 0.01 && isMolten < 0.5) {
     for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
-      let csmp = evalCityPoint(dCity, cityPoints[ci], ci, seed);
-      if (csmp.y > bestCore) { bestCore = csmp.y; }
-      if (csmp.z > bestSuburb) { bestSuburb = csmp.z; }
+      let cp = cityPoints[ci];
+      let cFlags = cityPointFlags(cp);
+      let cFloat = (cFlags & CITY_FLAG_FLOATING) != 0u;
+      let cDomed = (cFlags & CITY_FLAG_DOMED) != 0u;
+      let cCityOk = select(
+        isFlatLandGuard && (!isIceGuard || cDomed),
+        select((isNoSurface < 0.5) && !isIceGuard, isCloudCityMode, isCloudCityMode),
+        cFloat
+      );
+      let cOpOk = (isNoSurface < 0.5) && !isIceGuard && (cFloat || depthNorm < 0.24);
+      if (cCityOk || cOpOk) {
+        let dOut = evalCityDistricts(dCity, cp);
+        if (cCityOk && dOut.x > bestSpaceport) {
+          bestSpaceport = dOut.x;
+          bestSpRing = max(bestSpRing, dOut.w);
+        }
+        if (cCityOk && dOut.y > bestSpClear) { bestSpClear = dOut.y; }
+        if (cOpOk && dOut.z > bestOceanPort) { bestOceanPort = dOut.z; }
+      }
+      if (cCityOk) {
+        let csmp = evalCityPoint(dCity, cp, ci, seed);
+        if (csmp.y > bestCore) {
+          bestCore = csmp.y;
+          bestFloat = select(bestFloat, 1.0, cFloat);
+          if (cDomed) {
+            bestDome = max(bestDome, csmp.y);
+            bestDomeRing = max(bestDomeRing, smoothstep(0.24, 0.42, csmp.y) * (1.0 - smoothstep(0.46, 0.68, csmp.y)));
+          }
+        }
+        if (csmp.z > bestSuburb) {
+          bestSuburb = csmp.z;
+          if (bestCore <= 0.35) { bestFloat = select(bestFloat, 1.0, cFloat); }
+          if (cDomed) { bestDome = max(bestDome, csmp.z * 0.45); }
+        }
+      }
     }
-    if (bestCore > 0.35) {
+    bestSuburb = bestSuburb * (1.0 - bestSpClear * 0.92);
+    if (bestSpaceport > 0.35) {
+      cityBiomeId = CITY_BIOME_SPACEPORT;
+    } else if (bestOceanPort > 0.35) {
+      cityBiomeId = CITY_BIOME_OCEANPORT;
+    } else if (bestCore > 0.35) {
       cityBiomeId = CITY_BIOME_DOWNTOWN;
     } else if (bestSuburb > 0.14) {
       cityBiomeId = CITY_BIOME_SUBURBS;
@@ -388,12 +447,26 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     if (cityBiomeId != CITY_BIOME_NONE) {
       let subT = smoothstep(0.14, 0.82, bestSuburb);
       let coreT = smoothstep(0.32, 0.78, bestCore);
+      let spT = smoothstep(0.32, 0.72, bestSpaceport);
+      let opT = smoothstep(0.32, 0.72, bestOceanPort);
       let lotNoise = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 3u), seed + 29173u);
-      if (cityBiomeId == CITY_BIOME_DOWNTOWN) {
+      if (cityBiomeId == CITY_BIOME_SPACEPORT) {
+        cityUrbCol = mix(vec3<f32>(0.15, 0.18, 0.23) * (0.88 + 0.24 * lotNoise), vec3<f32>(0.55, 0.92, 1.0), bestSpRing * 0.88);
+        cityGroundMask = max(spT, 0.92);
+        cityNightGlow = vec3<f32>(0.55, 0.92, 1.0) * u.colonyMeta.x * (0.65 + 0.85 * bestSpRing) * nightW;
+      } else if (cityBiomeId == CITY_BIOME_OCEANPORT) {
+        cityUrbCol = mix(vec3<f32>(0.17, 0.38, 0.40) * (0.88 + 0.22 * lotNoise), vec3<f32>(0.14, 0.78, 0.72), 0.34);
+        cityGroundMask = max(opT, 0.90);
+        cityNightGlow = vec3<f32>(0.28, 0.92, 0.82) * u.colonyMeta.x * 0.78 * nightW;
+      } else if (cityBiomeId == CITY_BIOME_DOWNTOWN) {
         let dtBase = select(vec3<f32>(0.24, 0.26, 0.31), vec3<f32>(0.54, 0.50, 0.40), isCloudCityMode);
         cityUrbCol = mix(dtBase * (0.86 + 0.28 * lotNoise), u.colonyColor.rgb, 0.12);
         cityGroundMask = max(coreT, 0.82) * 0.92;
         cityNightGlow = u.colonyColor.rgb * u.colonyMeta.x * (0.75 + 0.65 * bestCore) * nightW * 0.72;
+        if (bestDome > 0.08) {
+          cityUrbCol = mix(cityUrbCol, vec3<f32>(0.52, 0.90, 1.0), clamp(bestDome * 0.14 + bestDomeRing * 0.72, 0.0, 0.80));
+          cityNightGlow = cityNightGlow + vec3<f32>(0.35, 0.88, 1.0) * bestDomeRing * 0.42 * nightW;
+        }
       } else {
         let subBase = select(vec3<f32>(0.45, 0.44, 0.42), vec3<f32>(0.44, 0.43, 0.39), isCloudCityMode);
         cityUrbCol = mix(subBase * (0.88 + 0.24 * lotNoise), u.colonyColor.rgb, 0.06);
@@ -513,6 +586,10 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     N = normalize(N + vec3<f32>(matOut.normalGrad.x, 0.0, matOut.normalGrad.y) * (1.0 - cityGroundMask));
     matRough = mix(matOut.roughness, select(0.76, 0.84, cityBiomeId == CITY_BIOME_DOWNTOWN), cityGroundMask);
     matSpec = mix(matOut.specGain, select(0.14, 0.10, cityBiomeId == CITY_BIOME_DOWNTOWN), cityGroundMask);
+    if (bestDomeRing > 0.12) {
+      matRough = mix(matRough, 0.22, bestDomeRing);
+      matSpec = mix(matSpec, 0.55, bestDomeRing);
+    }
     matSpark = matOut.sparkle * (1.0 - cityGroundMask);
   }
 
@@ -597,16 +674,26 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 
   // Diagnostic surface layer views matching planetAtlasSurface.wgsl (1=Biomes, 2=Topo, 3=Temp, 4=Moisture)
   if (displayLayer == 1u && cityBiomeId != CITY_BIOME_NONE) {
-    if (cityBiomeId == CITY_BIOME_AGRICULTURE) {
+    if (cityBiomeId == CITY_BIOME_SPACEPORT) {
+      let spT = smoothstep(0.32, 0.72, bestSpaceport);
+      biomeCol = mix(biomeCol, vec3<f32>(0.22, 0.74, 0.97), max(spT, 0.92));
+      biomeCol = mix(biomeCol, vec3<f32>(0.88, 0.97, 1.0), bestSpRing * 0.75);
+    } else if (cityBiomeId == CITY_BIOME_OCEANPORT) {
+      let opT = smoothstep(0.32, 0.72, bestOceanPort);
+      biomeCol = mix(biomeCol, vec3<f32>(0.08, 0.72, 0.65), max(opT, 0.90));
+    } else if (cityBiomeId == CITY_BIOME_AGRICULTURE) {
       biomeCol = mix(biomeCol, vec3<f32>(0.72, 0.66, 0.29), agriMask * 0.88);
     } else {
-      let dtSw = select(vec3<f32>(0.88, 0.62, 0.24), vec3<f32>(0.85, 0.71, 0.41), isCloudCityMode);
-      let subSw = select(vec3<f32>(0.49, 0.55, 0.64), vec3<f32>(0.62, 0.56, 0.42), isCloudCityMode);
+      let dtSw = select(select(vec3<f32>(0.88, 0.62, 0.24), vec3<f32>(0.48, 0.78, 0.91), bestFloat > 0.5), vec3<f32>(0.85, 0.71, 0.41), isCloudCityMode);
+      let subSw = select(select(vec3<f32>(0.49, 0.55, 0.64), vec3<f32>(0.36, 0.56, 0.68), bestFloat > 0.5), vec3<f32>(0.62, 0.56, 0.42), isCloudCityMode);
       let subT = smoothstep(0.14, 0.82, bestSuburb);
       let coreT = smoothstep(0.32, 0.78, bestCore);
       biomeCol = mix(biomeCol, subSw, subT * 0.85);
       if (cityBiomeId == CITY_BIOME_DOWNTOWN) {
         biomeCol = mix(biomeCol, mix(dtSw, u.colonyColor.rgb, 0.28), max(coreT, 0.88));
+      }
+      if (bestDome > 0.08) {
+        biomeCol = mix(biomeCol, vec3<f32>(0.45, 0.92, 1.0), clamp(bestDomeRing * 0.85 + bestDome * 0.18, 0.0, 0.85));
       }
     }
   } else if (displayLayer == 2u) {

@@ -1,28 +1,35 @@
-// Zook Astro — Shared Planet-Anchored Discrete City Seeds, Downtown Cores & Suburbs Biomes (WGSL)
+// Zook Astro — Shared Planet-Anchored Discrete City Seeds & Districts (WGSL)
 //
 // Self-contained pure module concatenated into `planetAtlasSurface.wgsl`,
 // `terrainPatch.wgsl`, `terrainWater.wgsl`, `terrainTrees.wgsl`,
 // `terrainShrubs.wgsl`, `terrainRocksIce.wgsl`, and `terrainCities.wgsl`.
 //
-// All identifiers are `city`-prefixed so there are zero collisions with `samplePlanet.wgsl`.
-//
-// Biome IDs (strict precedence: Downtown > Suburbs > Rural Agriculture > Natural):
-//   0u = CITY_BIOME_NONE        (natural terrain / water / ice)
-//   1u = CITY_BIOME_DOWNTOWN    (tiny dense urban core + bright concentrated night-lights)
-//   2u = CITY_BIOME_SUBURBS     (sprawling organic tendrils + dimmed speckled night-lights)
-//   3u = CITY_BIOME_AGRICULTURE (widespread Voronoi farmland + sparse rural pinpricks)
+// Strict precedence: Spaceport (4u) & OceanPort (5u) > Downtown (1u) > Suburbs (2u) > Agri (3u) > Natural (0u).
 
 const MAX_COLONY_CITIES: u32 = 64u;
 const CITY_BIOME_NONE: u32 = 0u;
 const CITY_BIOME_DOWNTOWN: u32 = 1u;
 const CITY_BIOME_SUBURBS: u32 = 2u;
 const CITY_BIOME_AGRICULTURE: u32 = 3u;
+const CITY_BIOME_SPACEPORT: u32 = 4u;
+const CITY_BIOME_OCEANPORT: u32 = 5u;
 
-// 32 bytes (2 × vec4<f32>) per discrete city seed in a read-only storage buffer.
+const CITY_FLAG_FLOATING: u32 = 1u;
+const CITY_FLAG_DOMED: u32 = 2u;
+const CITY_FLAG_SPACEPORT: u32 = 4u;
+const CITY_FLAG_OCEANPORT: u32 = 8u;
+
+// 64 bytes (4 × vec4<f32>) per discrete city seed in a read-only storage buffer.
 struct CityPoint {
   dirAndCore: vec4<f32>,   // .xyz = unit sphere dir, .w = coreRadius (rad)
-  radiiAndMeta: vec4<f32>, // .x = suburbRadius (rad), .y = siteSeed [0..1], .z = 0, .w = 0
+  radiiAndMeta: vec4<f32>, // .x = suburbRadius (rad), .y = siteSeed [0..1], .z = flagsBitmask (f32 of u32), .w = 0
+  spaceport: vec4<f32>,    // .xyz = spaceportPos (unit dir), .w = spaceportRadius (rad, 0 if !hasSpaceport)
+  oceanPort: vec4<f32>,    // .xyz = oceanPortPos (unit dir), .w = oceanPortRadius (rad, 0 if !hasOceanPort)
 };
+
+fn cityPointFlags(cp: CityPoint) -> u32 {
+  return u32(max(0.0, cp.radiiAndMeta.z) + 0.5);
+}
 
 fn cityHashU32(x: u32) -> u32 {
   var h = x;
@@ -88,6 +95,34 @@ fn cityFbm3D(pIn: vec3<f32>, seed: u32, octaves: i32) -> f32 {
 fn citySmooth01(lo: f32, hi: f32, x: f32) -> f32 {
   let t = clamp((x - lo) / max(1e-5, hi - lo), 0.0, 1.0);
   return t * t * (3.0 - 2.0 * t);
+}
+
+// Evaluates Spaceport and OceanPort districts for a single CityPoint.
+// Returns `vec4<f32>(spaceportMask, spaceportClearMask, oceanPortMask, spaceportRing)`.
+fn evalCityDistricts(dNorm: vec3<f32>, cp: CityPoint) -> vec4<f32> {
+  var spMask: f32 = 0.0;
+  var spClear: f32 = 0.0;
+  var spRing: f32 = 0.0;
+  let spR = cp.spaceport.w;
+  if (spR > 0.0001) {
+    let spDist = length(dNorm - cp.spaceport.xyz);
+    if (spDist < spR * 1.60) {
+      spMask = 1.0 - citySmooth01(spR * 0.72, spR * 1.04, spDist);
+      spClear = 1.0 - citySmooth01(spR * 1.05, spR * 1.55, spDist);
+      let uR = spDist / spR;
+      spRing = smoothstep(0.50, 0.72, uR) * (1.0 - smoothstep(0.78, 0.96, uR));
+    }
+  }
+
+  var opMask: f32 = 0.0;
+  let opR = cp.oceanPort.w;
+  if (opR > 0.0001) {
+    let opDist = length(dNorm - cp.oceanPort.xyz);
+    if (opDist < opR * 1.20) {
+      opMask = 1.0 - citySmooth01(opR * 0.72, opR * 1.04, opDist);
+    }
+  }
+  return vec4<f32>(clamp(spMask, 0.0, 1.0), clamp(spClear, 0.0, 1.0), clamp(opMask, 0.0, 1.0), clamp(spRing, 0.0, 1.0));
 }
 
 // Evaluates a single discrete CityPoint using 3D FBM tendril perturbation on the unit sphere.
@@ -163,7 +198,6 @@ fn evalAgriSuitability(
 }
 
 // 3D Worley/Voronoi cellular noise directly on unit sphere direction.
-// Returns `vec3<f32>(cellId, edgeDist, cellId2)` — zero UV seams or orthogonal grids.
 fn evalAgriVoronoi3D(dNorm: vec3<f32>, freq: f32, seed: u32) -> vec3<f32> {
   let p = dNorm * freq;
   let ip = floor(p);
@@ -204,7 +238,6 @@ fn evalAgriVoronoi3D(dNorm: vec3<f32>, freq: f32, seed: u32) -> vec3<f32> {
   return vec3<f32>(id1, clamp(d2 - d1, 0.0, 1.0), id2);
 }
 
-// Warmer olive/gold farmland palette with soft irregular polygon shifts & altitude fade.
 fn evalAgriAlbedo(cellId: f32, edgeDist: f32, cellId2: f32, detailFade: f32) -> vec3<f32> {
   let cOlive = vec3<f32>(0.54, 0.53, 0.24);
   let cGold = vec3<f32>(0.68, 0.59, 0.27);
@@ -217,13 +250,11 @@ fn evalAgriAlbedo(cellId: f32, edgeDist: f32, cellId2: f32, detailFade: f32) -> 
   fieldCol = mix(fieldCol, cFallow, (1.0 - smoothstep(0.05, 0.26, cellId)) * 0.55);
   fieldCol = mix(meanCol, fieldCol, detailFade);
 
-  // Soft organic hedgerow tint along Voronoi polygon boundaries (never crisp wireframe lines)
   let softBorder = 1.0 - smoothstep(0.0, 0.14, edgeDist);
   let hedgeCol = vec3<f32>(0.29, 0.35, 0.19);
   return mix(fieldCol, hedgeCol, softBorder * 0.22 * detailFade);
 }
 
-// Very sparse isolated rural farmstead night-light pinpricks.
 fn agriRuralPinpricks(dNorm: vec3<f32>, seed: u32) -> f32 {
   let n1 = cityNoise3D(dNorm * 145.0, seed ^ 0x510e527fu);
   let n2 = cityNoise3D(dNorm * 320.0, seed ^ 0x9b05688cu);

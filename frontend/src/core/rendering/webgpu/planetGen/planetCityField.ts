@@ -1,11 +1,11 @@
 /**
- * Zook Astro — Pure CPU Mirror of `terrainCityField.wgsl` (`CityPoint` + 3D FBM Tendrils)
+ * Zook Astro — Pure CPU Mirror of `terrainCityField.wgsl` (`CityPoint` + Districts)
  *
- * Step 1: Discrete point-based cities with tiny Downtown cores and wide sprawling Suburbs.
+ * Step 3: Discrete point-based cities with Downtown cores, Suburbs, Rural Agriculture,
+ * Floating Cities (`isFloating`), Domed Cities (`isDomed`), Spaceports, and Ocean Ports.
  *   - Count = `min(64, max(1, Math.floor(population / 5e8)))`
- *   - 32-byte `CityPoint` GPU storage layout (`2 × vec4<f32>` per city, 2048 B total)
- *   - Distinct biome IDs: `0 = None`, `1 = Downtown`, `2 = Suburbs`
- *   - Zero React/DOM dependencies; bit-exact parity with WGSL `evalCityPoint()`.
+ *   - 64-byte `CityPoint` GPU storage layout (`4 × vec4<f32>` per city, 4096 B total)
+ *   - Strict precedence: `Spaceport (4) & OceanPort (5) > Downtown (1) > Suburbs (2) > Agri (3) > Natural (0)`
  */
 
 import type { AlienPhenotypeId, ColonyDesignation } from '../../../data/empireData';
@@ -14,27 +14,39 @@ import { PLANET_TECTONIC_MODE, type PlanetParams } from './planetParams';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
 
 export const MAX_COLONY_CITIES = 64;
-export const CITY_POINT_FLOATS = 8; // 32 bytes = 2 × vec4<f32>
-export const CITY_POINTS_BYTE_LENGTH = MAX_COLONY_CITIES * CITY_POINT_FLOATS * 4; // 2048 bytes
+export const CITY_POINT_FLOATS = 16; // 64 bytes = 4 × vec4<f32>
+export const CITY_POINTS_BYTE_LENGTH = MAX_COLONY_CITIES * CITY_POINT_FLOATS * 4; // 4096 bytes
 
 export const CITY_BIOME_NONE = 0 as const;
 export const CITY_BIOME_DOWNTOWN = 1 as const;
 export const CITY_BIOME_SUBURBS = 2 as const;
 export const CITY_BIOME_AGRICULTURE = 3 as const;
+export const CITY_BIOME_SPACEPORT = 4 as const;
+export const CITY_BIOME_OCEANPORT = 5 as const;
 export type CityBiomeId =
   | typeof CITY_BIOME_NONE
   | typeof CITY_BIOME_DOWNTOWN
   | typeof CITY_BIOME_SUBURBS
-  | typeof CITY_BIOME_AGRICULTURE;
+  | typeof CITY_BIOME_AGRICULTURE
+  | typeof CITY_BIOME_SPACEPORT
+  | typeof CITY_BIOME_OCEANPORT;
+
+export const CITY_FLAG_FLOATING = 1; // 1 << 0
+export const CITY_FLAG_DOMED = 2; // 1 << 1
+export const CITY_FLAG_SPACEPORT = 4; // 1 << 2
+export const CITY_FLAG_OCEANPORT = 8; // 1 << 3
 
 export const DOWNTOWN_BIOME_COLOR = '#e09f3e';
 export const SUBURBS_BIOME_COLOR = '#7d8ca3';
 export const AGRICULTURE_BIOME_COLOR = '#b8a84a';
+export const SPACEPORT_BIOME_COLOR = '#38bdf8';
+export const OCEANPORT_BIOME_COLOR = '#14b8a6';
 export const CITY_BIOME_COLOR = DOWNTOWN_BIOME_COLOR;
 export const FLOATING_OCEAN_CITY_BIOME_COLOR = '#7cc6e8';
 export const FLOATING_CLOUD_CITY_BIOME_COLOR = '#d8b468';
 export const FLOATING_OCEAN_DECK_ALT_M = 3.0;
 export const FLOATING_CLOUD_DECK_ALT_M = 240.0;
+export const FLOATING_OCEAN_COVERAGE_THRESHOLD = 0.62;
 
 export type ColonyCityPlacementMode = 'none' | 'land' | 'floating-ocean' | 'floating-cloud';
 
@@ -67,6 +79,14 @@ export interface CityPoint {
   /** Convenience alias matching `suburbRadius` for UI/bounding callers. */
   radiusRad: number;
   seed: number;
+  isFloating?: boolean;
+  isDomed?: boolean;
+  hasSpaceport?: boolean;
+  spaceportPos?: [number, number, number];
+  spaceportRadius?: number;
+  hasOceanPort?: boolean;
+  oceanPortPos?: [number, number, number];
+  oceanPortRadius?: number;
 }
 
 export type ColonyCitySite = CityPoint;
@@ -75,8 +95,12 @@ export interface ColonyCitySample {
   biomeId: CityBiomeId;
   coreMask: number;
   suburbMask: number;
+  spaceportMask: number;
+  oceanPortMask: number;
   cityDensity: number;
   cellSeed: number;
+  isFloating: boolean;
+  isDomed: boolean;
 }
 
 export function colonyDesignationToTypeIndex(designation?: ColonyDesignation): number {
@@ -99,16 +123,18 @@ export function colonyDesignationToTypeIndex(designation?: ColonyDesignation): n
 }
 
 export function computeColonyPressurizedMode(
-  palette: Pick<PlanetVisualPalette, 'hasBiosphere' | 'freezingPointK'>,
+  palette: Pick<PlanetVisualPalette, 'hasBiosphere' | 'freezingPointK'> & { isNoSurface?: boolean },
   pressureBar: number,
   tempK: number
 ): boolean {
-  if (!palette.hasBiosphere) return true;
+  if (!palette.hasBiosphere || palette.isNoSurface) return true;
   if (pressureBar < 0.25 || pressureBar > 8.0) return true;
   if (palette.freezingPointK > 1) {
-    if (tempK < palette.freezingPointK - 10 || tempK > palette.freezingPointK + 55) {
+    if (tempK <= palette.freezingPointK + 8.0 || tempK >= palette.freezingPointK + 52.0) {
       return true;
     }
+  } else if (tempK < 250 || tempK > 330) {
+    return true;
   }
   return false;
 }
@@ -192,8 +218,7 @@ export function cityFbm3DCpu(
 
 /**
  * Population-driven rural agriculture intensity curve in `[0, 1]`.
- * Zero for uncolonized worlds and `synthetic` (Synthetic / Cybernetic) colonies;
- * boosted on Agri-Worlds; capped on outposts.
+ * Zero for uncolonized worlds and `synthetic` (Synthetic / Cybernetic) colonies.
  */
 export function computeAgriPopFactor(
   populationTotal?: number,
@@ -201,40 +226,24 @@ export function computeAgriPopFactor(
   phenotypeId?: AlienPhenotypeId
 ): number {
   if (!designation || phenotypeId === 'synthetic') return 0;
-  if (
-    typeof populationTotal === 'number' &&
-    Number.isFinite(populationTotal) &&
-    populationTotal > 0
-  ) {
+  if (typeof populationTotal === 'number' && Number.isFinite(populationTotal) && populationTotal > 0) {
     const popB = populationTotal / 1e9;
     let pf = Math.min(1.0, Math.pow(popB / (popB + 0.55), 0.70));
-    if (designation === 'Agri-World') {
-      pf = Math.min(1.0, Math.max(0.82, pf * 1.35));
-    } else if (designation === 'Mining Outpost' || designation === 'Research Station') {
-      pf = Math.min(pf, 0.28);
-    }
+    if (designation === 'Agri-World') pf = Math.min(1.0, Math.max(0.82, pf * 1.35));
+    else if (designation === 'Mining Outpost' || designation === 'Research Station') pf = Math.min(pf, 0.28);
     return pf;
   }
   switch (designation) {
-    case 'Agri-World':
-      return 0.96;
-    case 'Capital':
-      return 0.88;
-    case 'Colony':
-      return 0.72;
-    case 'Industrial Hub':
-      return 0.64;
+    case 'Agri-World': return 0.96;
+    case 'Capital': return 0.88;
+    case 'Colony': return 0.72;
+    case 'Industrial Hub': return 0.64;
     case 'Mining Outpost':
-    case 'Research Station':
-      return 0.20;
-    default:
-      return 0;
+    case 'Research Station': return 0.20;
+    default: return 0;
   }
 }
 
-/**
- * Bit-exact CPU mirror of WGSL `evalAgriSuitability(dNorm, tempK, freezingK, moist, popFactor, seed)`.
- */
 export function evalAgriSuitabilityCpu(
   dir3D: readonly [number, number, number],
   tempK: number,
@@ -262,100 +271,116 @@ export function evalAgriSuitabilityCpu(
   return Math.max(0, Math.min(1, tempBand * moistBand * (0.28 + 0.72 * patchMask) * popFactor));
 }
 
-/**
- * Target discrete city count: `min(64, max(1, Math.floor(population / 5e8)))`.
- * When population has not loaded yet, falls back to a deterministic count per designation.
- */
 export function computeTargetCityCount(
   populationTotal?: number,
   designation?: ColonyDesignation,
   seed = 0
 ): number {
-  if (
-    typeof populationTotal === 'number' &&
-    Number.isFinite(populationTotal) &&
-    populationTotal > 0
-  ) {
+  if (typeof populationTotal === 'number' && Number.isFinite(populationTotal) && populationTotal > 0) {
     return Math.min(MAX_COLONY_CITIES, Math.max(1, Math.floor(populationTotal / 5e8)));
   }
   const r = cityHash01((seed ^ 0x51f15e3d) >>> 0);
   switch (designation) {
-    case 'Capital':
-      return 8 + Math.floor(r * 9); // 8..16
-    case 'Industrial Hub':
-      return 3 + Math.floor(r * 4); // 3..6
-    case 'Agri-World':
-      return 2 + Math.floor(r * 3); // 2..4
-    case 'Colony':
-      return 1 + Math.floor(r * 3); // 1..3
+    case 'Capital': return 8 + Math.floor(r * 9);
+    case 'Industrial Hub': return 3 + Math.floor(r * 4);
+    case 'Agri-World': return 2 + Math.floor(r * 3);
+    case 'Colony': return 1 + Math.floor(r * 3);
     case 'Mining Outpost':
-    case 'Research Station':
-      return 1;
-    default:
-      return 0;
+    case 'Research Station': return 1;
+    default: return 0;
   }
 }
 
+const EMPTY_SAMPLE: ColonyCitySample = {
+  biomeId: CITY_BIOME_NONE,
+  coreMask: 0,
+  suburbMask: 0,
+  spaceportMask: 0,
+  oceanPortMask: 0,
+  cityDensity: 0,
+  cellSeed: 0,
+  isFloating: false,
+  isDomed: false,
+};
+
 /**
- * Bit-exact CPU mirror of WGSL `evalCityPoint(dNorm, cp, siteIndex, seed)`.
+ * Bit-exact CPU mirror of WGSL `evalCityPoint()` + `evalCityDistricts()`.
  */
 export function evalSingleCitySiteCpu(
   dir3D: readonly [number, number, number],
-  site: Pick<CityPoint, 'dir' | 'coreRadius' | 'suburbRadius' | 'seed'>,
+  site: CityPoint,
   siteIndex: number,
   seed: number
 ): ColonyCitySample {
   const coreR = site.coreRadius;
   const suburbR = site.suburbRadius;
-  if (suburbR <= 0.0001) {
-    return { biomeId: CITY_BIOME_NONE, coreMask: 0, suburbMask: 0, cityDensity: 0, cellSeed: 0 };
-  }
+  if (suburbR <= 0.0001) return EMPTY_SAMPLE;
   const len = Math.hypot(dir3D[0], dir3D[1], dir3D[2]) || 1;
   const ndx = dir3D[0] / len;
   const ndy = dir3D[1] / len;
   const ndz = dir3D[2] / len;
-  const dist = Math.hypot(ndx - site.dir[0], ndy - site.dir[1], ndz - site.dir[2]);
-  if (dist >= suburbR * 1.90) {
-    return { biomeId: CITY_BIOME_NONE, coreMask: 0, suburbMask: 0, cityDensity: 0, cellSeed: 0 };
+
+  let spaceportMask = 0;
+  let spaceportClear = 0;
+  if (site.hasSpaceport && site.spaceportPos && (site.spaceportRadius ?? 0) > 0.0001) {
+    const spR = site.spaceportRadius!;
+    const spDist = Math.hypot(ndx - site.spaceportPos[0], ndy - site.spaceportPos[1], ndz - site.spaceportPos[2]);
+    if (spDist < spR * 1.6) {
+      spaceportMask = Math.max(0, Math.min(1, 1.0 - citySmooth01(spR * 0.72, spR * 1.04, spDist)));
+      spaceportClear = Math.max(0, Math.min(1, 1.0 - citySmooth01(spR * 1.05, spR * 1.55, spDist)));
+    }
   }
 
-  const sU = ((seed >>> 0) ^ Math.imul((siteIndex + 1) >>> 0, 0x9e3779b1)) >>> 0;
-  const h1 = cityHash01((sU ^ 0x165667b1) >>> 0);
-  const h2 = cityHash01((sU ^ 0x94d049bb) >>> 0);
-  const h3 = cityHash01((sU ^ 0x27d4eb2f) >>> 0);
-  const ox = h1 * 17.3;
-  const oy = h2 * 19.7;
-  const oz = h3 * 23.1;
+  let oceanPortMask = 0;
+  if (site.hasOceanPort && site.oceanPortPos && (site.oceanPortRadius ?? 0) > 0.0001) {
+    const opR = site.oceanPortRadius!;
+    const opDist = Math.hypot(ndx - site.oceanPortPos[0], ndy - site.oceanPortPos[1], ndz - site.oceanPortPos[2]);
+    if (opDist < opR * 1.2) {
+      oceanPortMask = Math.max(0, Math.min(1, 1.0 - citySmooth01(opR * 0.72, opR * 1.04, opDist)));
+    }
+  }
 
-  const f1 = cityFbm3DCpu(ndx * 28.0 + ox, ndy * 28.0 + oy, ndz * 28.0 + oz, sU, 3);
-  const f2 = cityFbm3DCpu(
-    ndx * 72.0 - ox * 1.7,
-    ndy * 72.0 - oy * 1.7,
-    ndz * 72.0 - oz * 1.7,
-    (sU ^ 0x517cc1b7) >>> 0,
-    3
-  );
-  const t1 = Math.max(0, Math.min(1, (f1 - 0.5) * 3.0 + 0.5));
-  const t2 = Math.max(0, Math.min(1, (f2 - 0.5) * 3.4 + 0.5));
-
-  const effCoreR = Math.max(0.0005, coreR * (0.72 + 0.56 * t1));
-  const effSuburbR = Math.max(effCoreR * 1.25, suburbR * (0.42 + 0.68 * t1 + 0.72 * t2));
-
-  const coreMask = Math.max(0, Math.min(1, 1.0 - citySmooth01(effCoreR * 0.55, effCoreR * 1.05, dist)));
-  const suburbMask = Math.max(0, Math.min(1, 1.0 - citySmooth01(effCoreR * 0.85, effSuburbR, dist)));
+  const dist = Math.hypot(ndx - site.dir[0], ndy - site.dir[1], ndz - site.dir[2]);
+  let coreMask = 0;
+  let suburbMask = 0;
+  if (dist < suburbR * 1.90) {
+    const sU = ((seed >>> 0) ^ Math.imul((siteIndex + 1) >>> 0, 0x9e3779b1)) >>> 0;
+    const ox = cityHash01((sU ^ 0x165667b1) >>> 0) * 17.3;
+    const oy = cityHash01((sU ^ 0x94d049bb) >>> 0) * 19.7;
+    const oz = cityHash01((sU ^ 0x27d4eb2f) >>> 0) * 23.1;
+    const f1 = cityFbm3DCpu(ndx * 28.0 + ox, ndy * 28.0 + oy, ndz * 28.0 + oz, sU, 3);
+    const f2 = cityFbm3DCpu(
+      ndx * 72.0 - ox * 1.7,
+      ndy * 72.0 - oy * 1.7,
+      ndz * 72.0 - oz * 1.7,
+      (sU ^ 0x517cc1b7) >>> 0,
+      3
+    );
+    const t1 = Math.max(0, Math.min(1, (f1 - 0.5) * 3.0 + 0.5));
+    const t2 = Math.max(0, Math.min(1, (f2 - 0.5) * 3.4 + 0.5));
+    const effCoreR = Math.max(0.0005, coreR * (0.72 + 0.56 * t1));
+    const effSuburbR = Math.max(effCoreR * 1.25, suburbR * (0.42 + 0.68 * t1 + 0.72 * t2));
+    coreMask = Math.max(0, Math.min(1, 1.0 - citySmooth01(effCoreR * 0.55, effCoreR * 1.05, dist)));
+    suburbMask = Math.max(0, Math.min(1, 1.0 - citySmooth01(effCoreR * 0.85, effSuburbR, dist)));
+    suburbMask *= 1.0 - spaceportClear * 0.92;
+  }
 
   let biomeId: CityBiomeId = CITY_BIOME_NONE;
-  if (coreMask > 0.35) {
-    biomeId = CITY_BIOME_DOWNTOWN;
-  } else if (suburbMask > 0.14) {
-    biomeId = CITY_BIOME_SUBURBS;
-  }
+  if (spaceportMask > 0.35) biomeId = CITY_BIOME_SPACEPORT;
+  else if (oceanPortMask > 0.35) biomeId = CITY_BIOME_OCEANPORT;
+  else if (coreMask > 0.35) biomeId = CITY_BIOME_DOWNTOWN;
+  else if (suburbMask > 0.14) biomeId = CITY_BIOME_SUBURBS;
+
   return {
     biomeId,
     coreMask,
     suburbMask,
-    cityDensity: Math.max(coreMask, suburbMask * 0.65),
+    spaceportMask,
+    oceanPortMask,
+    cityDensity: Math.max(spaceportMask, oceanPortMask, coreMask, suburbMask * 0.65),
     cellSeed: site.seed,
+    isFloating: Boolean(site.isFloating),
+    isDomed: Boolean(site.isDomed),
   };
 }
 
@@ -366,39 +391,58 @@ export function sampleColonyCitySitesCpu(
 ): ColonyCitySample {
   let bestCore = 0;
   let bestSuburb = 0;
+  let bestSpaceport = 0;
+  let bestOceanPort = 0;
   let bestSeed = 0;
+  let bestFloating = false;
+  let bestDomed = false;
+  let strongestStrength = 0;
   const count = Math.min(sites.length, MAX_COLONY_CITIES);
   for (let i = 0; i < count; i++) {
     const smp = evalSingleCitySiteCpu(dir3D, sites[i], i, seed);
-    if (smp.coreMask > bestCore) {
-      bestCore = smp.coreMask;
+    if (smp.spaceportMask > bestSpaceport) bestSpaceport = smp.spaceportMask;
+    if (smp.oceanPortMask > bestOceanPort) bestOceanPort = smp.oceanPortMask;
+    if (smp.coreMask > bestCore) bestCore = smp.coreMask;
+    if (smp.suburbMask > bestSuburb) bestSuburb = smp.suburbMask;
+    const strength = Math.max(
+      smp.spaceportMask > 0.35 ? 3 + smp.spaceportMask : 0,
+      smp.oceanPortMask > 0.35 ? 2.5 + smp.oceanPortMask : 0,
+      smp.coreMask > 0.35 ? 2 + smp.coreMask : 0,
+      smp.suburbMask > 0.14 ? smp.suburbMask : 0
+    );
+    if (strength > strongestStrength) {
+      strongestStrength = strength;
       bestSeed = smp.cellSeed;
-    }
-    if (smp.suburbMask > bestSuburb) {
-      bestSuburb = smp.suburbMask;
-      if (bestCore <= 0.01) bestSeed = smp.cellSeed;
+      bestFloating = smp.isFloating;
+      bestDomed = smp.isDomed;
     }
   }
   const biomeId: CityBiomeId =
-    bestCore > 0.35
-      ? CITY_BIOME_DOWNTOWN
-      : bestSuburb > 0.14
-        ? CITY_BIOME_SUBURBS
-        : CITY_BIOME_NONE;
+    bestSpaceport > 0.35
+      ? CITY_BIOME_SPACEPORT
+      : bestOceanPort > 0.35
+        ? CITY_BIOME_OCEANPORT
+        : bestCore > 0.35
+          ? CITY_BIOME_DOWNTOWN
+          : bestSuburb > 0.14
+            ? CITY_BIOME_SUBURBS
+            : CITY_BIOME_NONE;
   return {
     biomeId,
     coreMask: bestCore,
     suburbMask: bestSuburb,
-    cityDensity: Math.max(bestCore, bestSuburb * 0.65),
+    spaceportMask: bestSpaceport,
+    oceanPortMask: bestOceanPort,
+    cityDensity: Math.max(bestSpaceport, bestOceanPort, bestCore, bestSuburb * 0.65),
     cellSeed: bestSeed,
+    isFloating: bestFloating,
+    isDomed: bestDomed,
   };
 }
 
 /**
- * Packs up to `MAX_COLONY_CITIES` `CityPoint` entries into a 2048-byte storage buffer
- * (`2 × vec4<f32>` = 8 floats per city):
- *   - `dirAndCore`   = `(dir.x, dir.y, dir.z, coreRadius)`
- *   - `radiiAndMeta` = `(suburbRadius, seed, 0, 0)`
+ * Packs up to `MAX_COLONY_CITIES` `CityPoint` entries into a 4096-byte storage buffer
+ * (`4 × vec4<f32>` = 16 floats per city).
  */
 export function packCityPointsStorage(
   sites: readonly CityPoint[] | undefined,
@@ -410,31 +454,36 @@ export function packCityPointsStorage(
     const base = floatOffset + i * CITY_POINT_FLOATS;
     if (i < count && sites) {
       const s = sites[i];
+      const hasSp = Boolean(s.hasSpaceport && s.spaceportPos && (s.spaceportRadius ?? 0) > 0);
+      const hasOp = Boolean(s.hasOceanPort && s.oceanPortPos && (s.oceanPortRadius ?? 0) > 0);
+      const flags =
+        (s.isFloating ? CITY_FLAG_FLOATING : 0) |
+        (s.isDomed ? CITY_FLAG_DOMED : 0) |
+        (hasSp ? CITY_FLAG_SPACEPORT : 0) |
+        (hasOp ? CITY_FLAG_OCEANPORT : 0);
       target[base + 0] = s.dir[0];
       target[base + 1] = s.dir[1];
       target[base + 2] = s.dir[2];
       target[base + 3] = s.coreRadius;
       target[base + 4] = s.suburbRadius;
       target[base + 5] = s.seed;
-      target[base + 6] = 0;
+      target[base + 6] = flags;
       target[base + 7] = 0;
+      target[base + 8] = hasSp ? s.spaceportPos![0] : 0;
+      target[base + 9] = hasSp ? s.spaceportPos![1] : 0;
+      target[base + 10] = hasSp ? s.spaceportPos![2] : 0;
+      target[base + 11] = hasSp ? s.spaceportRadius! : 0;
+      target[base + 12] = hasOp ? s.oceanPortPos![0] : 0;
+      target[base + 13] = hasOp ? s.oceanPortPos![1] : 0;
+      target[base + 14] = hasOp ? s.oceanPortPos![2] : 0;
+      target[base + 15] = hasOp ? s.oceanPortRadius! : 0;
     } else {
-      target[base + 0] = 0;
-      target[base + 1] = 0;
-      target[base + 2] = 0;
-      target[base + 3] = 0;
-      target[base + 4] = 0;
-      target[base + 5] = 0;
-      target[base + 6] = 0;
-      target[base + 7] = 0;
+      target.fill(0, base, base + CITY_POINT_FLOATS);
     }
   }
   return count;
 }
 
-/**
- * Deterministic uniform spherical sampling driven by the existing `PRNG` (`planetSeed`).
- */
 export function generateRandomCityCandidateDirs(
   seed: number,
   candidateCount = 240,
@@ -490,3 +539,8 @@ export {
   type CityCandidateTaps,
   type BatchQueryPointsFn,
 } from './planetCityResolver';
+export {
+  computeSpaceportCount,
+  assignCityDistrictsGpu,
+  assignCityDistrictsFromSamples,
+} from './planetCityDistricts';

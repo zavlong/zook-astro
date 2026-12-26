@@ -204,15 +204,23 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
   }
 
-  // Clear rocks in Downtown cores; thin in Suburbs; clear boulders inside Rural Agriculture fields
+  // Clear rocks in Spaceport/OceanPort zones & Downtown cores; thin in Suburbs; clear in Rural Agriculture
   var suburbRockThin: f32 = 1.0;
   let rockCityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
-  if (u.colonyMeta.x > 0.01 && slope < 0.14 && (freezingK <= 1.0 || tempK > freezingK + 8.0)) {
+  if (u.colonyMeta.x > 0.01 && slope < 0.14) {
     let invRRock = 1.0 / max(u.anchorDir.w, 1000.0);
     let rockDir = normalize(u.anchorDir.xyz + (rockEastM * u.east.xyz + rockNorthM * u.north.xyz) * invRRock);
+    let isIceRock = freezingK > 1.0 && tempK <= freezingK + 8.0;
     var inSuburbRock = false;
     for (var ci: u32 = 0u; ci < rockCityCount; ci = ci + 1u) {
-      let csmp = evalCityPoint(rockDir, cityPoints[ci], ci, seed);
+      let cp = cityPoints[ci];
+      let cDomed = (cityPointFlags(cp) & CITY_FLAG_DOMED) != 0u;
+      if (isIceRock && !cDomed) { continue; }
+      let dOut = evalCityDistricts(rockDir, cp);
+      if (dOut.y > 0.15 || dOut.z > 0.22) {
+        return;
+      }
+      let csmp = evalCityPoint(rockDir, cp, ci, seed);
       if (csmp.y > 0.30) {
         return;
       }
@@ -221,7 +229,7 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
         suburbRockThin = min(suburbRockThin, 1.0 - csmp.z * 0.65);
       }
     }
-    if (!inSuburbRock && u.colonyColor.w < 0.5 && u.tileRelCam.w > 0.01 && altNorm <= 0.48) {
+    if (!inSuburbRock && !isIceRock && u.colonyColor.w < 0.5 && u.tileRelCam.w > 0.01 && altNorm <= 0.48) {
       let agriSc = evalAgriSuitability(rockDir, tempK, freezingK, moist, u.tileRelCam.w, seed);
       if (agriSc > 0.34) {
         let agriW = smoothstep(0.34, 0.62, agriSc);

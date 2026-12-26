@@ -53,7 +53,8 @@ struct WaterVSOut {
   @location(5) patchXZ: vec2<f32>,
   @location(6) @interpolate(flat) innerBounds: vec4<f32>,
   @location(7) skirtFlag: f32,
-  @location(8) cityDen: f32,
+  @location(8) cityMasks: vec4<f32>, // (core, suburb, spaceport, oceanPort)
+  @location(9) districtRings: vec2<f32>, // (spRing, domeRing)
 };
 
 @vertex
@@ -104,22 +105,42 @@ fn vs_water(
   let maxAmp = select(0.45, 0.18, isMolten > 0.5);
 
   let localOffsetM = u.east.xyz * xz.x + u.north.xyz * xz.y;
-  var cityDen: f32 = 0.0;
+  var bestCoreW: f32 = 0.0;
+  var bestSubW: f32 = 0.0;
+  var bestSpW: f32 = 0.0;
+  var bestSpClrW: f32 = 0.0;
+  var bestSpRingW: f32 = 0.0;
+  var bestOpW: f32 = 0.0;
+  var bestDomeRingW: f32 = 0.0;
   let cityCountW = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
-  if (
-    cityCountW > 0u &&
-    u.colonyColor.w > 0.5 &&
-    u.colonyColor.w < 1.5 &&
-    seaIceMask < 0.08 &&
-    isMolten < 0.5
-  ) {
+  if (cityCountW > 0u && u.colonyMeta.x > 0.01 && seaIceMask < 0.08 && isMolten < 0.5) {
     let dir3DW = normalize(u.anchorDir.xyz + localOffsetM * invR);
     for (var ci: u32 = 0u; ci < cityCountW; ci = ci + 1u) {
-      let csmp = evalCityPoint(dir3DW, cityPoints[ci], ci, u.planet.planetSeed);
-      cityDen = max(cityDen, max(csmp.y, csmp.z));
+      let cp = cityPoints[ci];
+      let cFlags = cityPointFlags(cp);
+      let cFloat = (cFlags & CITY_FLAG_FLOATING) != 0u;
+      let cDomed = (cFlags & CITY_FLAG_DOMED) != 0u;
+      if (cFloat) {
+        let csmp = evalCityPoint(dir3DW, cp, ci, u.planet.planetSeed);
+        let dOut = evalCityDistricts(dir3DW, cp);
+        bestCoreW = max(bestCoreW, csmp.y);
+        bestSubW = max(bestSubW, csmp.z);
+        bestSpW = max(bestSpW, dOut.x);
+        bestSpClrW = max(bestSpClrW, dOut.y);
+        bestSpRingW = max(bestSpRingW, dOut.w);
+        bestOpW = max(bestOpW, dOut.z);
+        if (cDomed) {
+          bestDomeRingW = max(bestDomeRingW, smoothstep(0.24, 0.42, csmp.y) * (1.0 - smoothstep(0.46, 0.68, csmp.y)));
+        }
+      } else if ((cFlags & CITY_FLAG_OCEANPORT) != 0u && waterDepthM < 180.0) {
+        let dOut = evalCityDistricts(dir3DW, cp);
+        bestOpW = max(bestOpW, dOut.z);
+      }
     }
   }
-  let deckLiftT = smoothstep(0.14, 0.24, cityDen);
+  bestSubW = bestSubW * (1.0 - bestSpClrW * 0.92);
+  let cityDen = max(max(bestCoreW, bestSubW), max(bestSpW, bestOpW));
+  let deckLiftT = max(smoothstep(0.14, 0.24, max(bestCoreW, bestSubW)), smoothstep(0.32, 0.55, max(bestSpW, bestOpW)));
   let waveAmp = depthDamp * (1.0 - seaIceMask) * (1.0 - deckLiftT) * maxAmp;
 
   let c7 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, localOffsetM, 7u);
@@ -130,7 +151,7 @@ fn vs_water(
   let waveDisp = (w1 * 0.48 + w2 * 0.34 + w3 * 0.18) * waveAmp;
   // Tiny shore-feather lift prevents hard triangle Z-clipping inside the smooth [0, 2 m] fade band
   let shoreLift = smoothstep(2.0, -1.0, waterDepthM) * 0.06 * step(-3.0, waterDepthM);
-  let deckLiftM = deckLiftT * 2.8;
+  let deckLiftM = deckLiftT * select(2.2, 2.8, max(bestCoreW, max(bestSubW, bestSpW)) > 0.14);
   let relPos = vec3<f32>(xz.x, seaY + waveDisp + shoreLift + deckLiftM, -xz.y) + u.tileRelCam.xyz;
 
   var out: WaterVSOut;
@@ -143,7 +164,8 @@ fn vs_water(
   out.patchXZ = xz;
   out.innerBounds = rMeta.innerBounds;
   out.skirtFlag = select(0.0, 1.0, isSkirt);
-  out.cityDen = cityDen;
+  out.cityMasks = vec4<f32>(bestCoreW, bestSubW, bestSpW, bestOpW);
+  out.districtRings = vec2<f32>(bestSpRingW, bestDomeRingW);
   return out;
 }
 
@@ -206,30 +228,43 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
   let horizonFallback = mix(vec3<f32>(0.012, 0.018, 0.036), atmoFogColor, clamp(atmo, 0.0, 1.0));
 
-  // Buoyant pelagic floating-city megaplatform biome on unfrozen ocean worlds (no roads)
+  // Buoyant floating-city megaplatforms, outer Spaceport decks & coastal OceanPort piers
+  let wCore = in.cityMasks.x;
+  let wSub = in.cityMasks.y;
+  let wSp = in.cityMasks.z;
+  let wOp = in.cityMasks.w;
   if (
-    u.colonyColor.w > 0.5 &&
-    u.colonyColor.w < 1.5 &&
-    in.cityDen > 0.16 &&
+    (wSp > 0.35 || wOp > 0.35 || wCore > 0.35 || wSub > 0.16) &&
     seaIceMask < 0.08 &&
     isMolten < 0.5
   ) {
-    let isCore = in.cityDen > 0.52;
-    var deckBase = select(vec3<f32>(0.36, 0.50, 0.58), vec3<f32>(0.42, 0.47, 0.53), isCore);
-    if (u.extra.y > 0.5 && u.extra.y < 1.5) {
+    let isBiomeLayer = u.extra.y > 0.5 && u.extra.y < 1.5;
+    let nightW = 1.0 - smoothstep(-0.12, 0.22, L.y);
+    var deckBase = vec3<f32>(0.36, 0.50, 0.58);
+    var deckGlow = vec3<f32>(0.0);
+    if (wSp > 0.35) {
       deckBase = select(
-        vec3<f32>(0.36, 0.56, 0.68),
-        mix(vec3<f32>(0.48, 0.78, 0.91), u.colonyColor.rgb, 0.28),
-        isCore
+        mix(vec3<f32>(0.15, 0.18, 0.23), vec3<f32>(0.55, 0.92, 1.0), in.districtRings.x * 0.88),
+        mix(vec3<f32>(0.22, 0.74, 0.97), vec3<f32>(0.88, 0.97, 1.0), in.districtRings.x * 0.75),
+        isBiomeLayer
       );
+      deckGlow = vec3<f32>(0.55, 0.92, 1.0) * u.colonyMeta.x * (0.65 + 0.85 * in.districtRings.x) * nightW;
+    } else if (wOp > 0.35) {
+      deckBase = select(vec3<f32>(0.17, 0.42, 0.44), vec3<f32>(0.08, 0.72, 0.65), isBiomeLayer);
+      deckGlow = vec3<f32>(0.28, 0.92, 0.82) * u.colonyMeta.x * 0.78 * nightW;
+    } else if (wCore > 0.35) {
+      deckBase = select(
+        vec3<f32>(0.42, 0.47, 0.53),
+        mix(vec3<f32>(0.48, 0.78, 0.91), u.colonyColor.rgb, 0.28),
+        isBiomeLayer
+      );
+      deckBase = mix(deckBase, vec3<f32>(0.50, 0.92, 1.0), in.districtRings.y * 0.80);
+      deckGlow = u.colonyColor.rgb * u.colonyMeta.x * 0.72 * nightW + vec3<f32>(0.35, 0.88, 1.0) * in.districtRings.y * 0.42 * nightW;
+    } else {
+      deckBase = select(vec3<f32>(0.36, 0.50, 0.58), vec3<f32>(0.36, 0.56, 0.68), isBiomeLayer);
+      deckGlow = u.colonyColor.rgb * u.colonyMeta.x * 0.22 * nightW;
     }
     let deckNdl = max(0.0, L.y);
-    let nightW = 1.0 - smoothstep(-0.12, 0.22, L.y);
-    let deckGlow = select(
-      u.colonyColor.rgb * u.colonyMeta.x * 0.22 * nightW,
-      u.colonyColor.rgb * u.colonyMeta.x * 0.72 * nightW,
-      isCore
-    );
     var dLit = deckBase * (skyReflectCol * 0.36 + starTint * deckNdl * 1.15) + deckGlow;
     dLit = dLit / (vec3<f32>(0.88) + dLit * 0.32);
     dLit = mix(dLit, atmoFogColor, fogBlend);

@@ -66,7 +66,7 @@ import {
 } from './planetCityField';
 
 const CITY_POOL_SLOTS = 64;
-const CITY_VEC4S_PER_SLOT = MAX_COLONY_CITIES * 2; // 128 vec4s = 2048 B per planet
+const CITY_VEC4S_PER_SLOT = MAX_COLONY_CITIES * 4; // 256 vec4s = 4096 B per planet
 const CITY_POOL_TOTAL_VEC4S = CITY_POOL_SLOTS * CITY_VEC4S_PER_SLOT;
 const cityPoolData = new Float32Array(CITY_POOL_SLOTS * MAX_COLONY_CITIES * CITY_POINT_FLOATS);
 const cityPoolAttr = new StorageBufferAttribute(cityPoolData, 4);
@@ -448,7 +448,7 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
         biomeCol.assign(mix(biomeCol, uCloud, cloudD.mul(0.45)));
       });
 
-      // Discrete CityPoint Storage-Buffer Biomes: Downtown (1) & Suburbs (2)
+      // Discrete CityPoint Storage-Buffer Biomes & Districts: Spaceport (4), OceanPort (5), Downtown (1), Suburbs (2)
       const atlasSlope = length(vec2(hR.sub(hL), hU.sub(hD)));
       const isIce = landSnowMask.greaterThanEqual(0.08).or(seaIceMask.greaterThanEqual(0.08));
       const isFlatLand = uIsNoSurface
@@ -458,36 +458,76 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
         .and(altNorm.lessThanEqual(0.48))
         .and(atlasSlope.lessThan(0.075));
       const isLandCityOk = uCityFloatingMode.lessThan(0.5).and(isFlatLand).and(isIce.not());
-      const isOceanCityOk = uCityFloatingMode
-        .greaterThanEqual(0.5)
-        .and(uCityFloatingMode.lessThan(1.5))
-        .and(uIsNoSurface.lessThan(0.5))
-        .and(uIsMolten.lessThan(0.5))
-        .and(isIce.not());
-      const isCloudCityOk = uCityFloatingMode
-        .greaterThanEqual(1.5)
-        .and(uIsNoSurface.greaterThan(0.5));
       const bestCore = float(0.0).toVar();
       const bestSuburb = float(0.0).toVar();
+      const bestSpaceport = float(0.0).toVar();
+      const bestSpClear = float(0.0).toVar();
+      const bestSpRing = float(0.0).toVar();
+      const bestOceanPort = float(0.0).toVar();
+      const bestFloat = float(0.0).toVar();
+      const bestDome = float(0.0).toVar();
+      const bestDomeRing = float(0.0).toVar();
       const agriMask = float(0.0).toVar();
       If(
         uCityCount
           .greaterThan(uint(0))
           .and(uColonyIntensity.greaterThan(0.01))
-          .and(isLandCityOk.or(isOceanCityOk).or(isCloudCityOk)),
+          .and(uIsMolten.lessThan(0.5)),
         () => {
           Loop({ start: uint(0), end: uint(MAX_COLONY_CITIES), type: 'uint', condition: '<' }, ({ i }) => {
             If(uint(i).greaterThanEqual(uCityCount), () => {
               Break();
             });
-            const baseIdx = uCityOffset.add(uint(i).mul(uint(2)));
+            const baseIdx = uCityOffset.add(uint(i).mul(uint(4)));
             const dirAndCore = cityPoolStorageNode.element(baseIdx);
             const radiiAndMeta = cityPoolStorageNode.element(baseIdx.add(uint(1)));
+            const spaceportVec = cityPoolStorageNode.element(baseIdx.add(uint(2)));
+            const oceanPortVec = cityPoolStorageNode.element(baseIdx.add(uint(3)));
             const coreR = dirAndCore.w;
             const suburbR = radiiAndMeta.x;
             const sSeed = radiiAndMeta.y;
+            const flagsF = floor(max(float(0.0), radiiAndMeta.z).add(0.5));
+            const cFloat = mod(flagsF, float(2.0)).greaterThan(0.5);
+            const cDomed = mod(floor(flagsF.mul(0.5)), float(2.0)).greaterThan(0.5);
+            const isCloudCity = uCityFloatingMode.greaterThanEqual(1.5).and(uIsNoSurface.greaterThan(0.5));
+            const isFloatOcean = uIsNoSurface.lessThan(0.5).and(isIce.not());
+            const cityOk = isFlatLand
+              .and(isIce.not().or(cDomed))
+              .and(cFloat.not())
+              .or(cFloat.and(isCloudCity.or(uCityFloatingMode.lessThan(1.5).and(isFloatOcean))));
+            const portOceanOk = uIsNoSurface
+              .lessThan(0.5)
+              .and(isIce.not())
+              .and(cFloat.or(depthNorm.lessThan(0.24)));
+
+            // Spaceport district
+            const spR = spaceportVec.w;
+            If(cityOk.and(spR.greaterThan(0.0001)), () => {
+              const spDist = length(p.sub(spaceportVec.xyz));
+              If(spDist.lessThan(spR.mul(1.60)), () => {
+                const spM = float(1.0).sub(smoothstep(spR.mul(0.72), spR.mul(1.04), spDist));
+                const spClr = float(1.0).sub(smoothstep(spR.mul(1.05), spR.mul(1.55), spDist));
+                const uR = spDist.div(spR);
+                const spRng = smoothstep(0.50, 0.72, uR).mul(float(1.0).sub(smoothstep(0.78, 0.96, uR)));
+                bestSpaceport.assign(max(bestSpaceport, spM));
+                bestSpClear.assign(max(bestSpClear, spClr));
+                bestSpRing.assign(max(bestSpRing, spRng));
+              });
+            });
+
+            // OceanPort district
+            const opR = oceanPortVec.w;
+            If(portOceanOk.and(opR.greaterThan(0.0001)), () => {
+              const opDist = length(p.sub(oceanPortVec.xyz));
+              If(opDist.lessThan(opR.mul(1.20)), () => {
+                const opM = float(1.0).sub(smoothstep(opR.mul(0.72), opR.mul(1.04), opDist));
+                bestOceanPort.assign(max(bestOceanPort, opM));
+              });
+            });
+
+            // Downtown & Suburbs footprint
             const d = length(p.sub(dirAndCore.xyz));
-            If(suburbR.greaterThan(0.0001).and(d.lessThan(suburbR.mul(1.90))), () => {
+            If(cityOk.and(suburbR.greaterThan(0.0001)).and(d.lessThan(suburbR.mul(1.90))), () => {
               const siteOff = vec3(
                 sSeed.mul(17.3).add(uPlanetSeedF.mul(0.013)),
                 sSeed.mul(19.7),
@@ -504,46 +544,87 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
               );
               const cMask = float(1.0).sub(smoothstep(effCoreR.mul(0.55), effCoreR.mul(1.05), d));
               const sMask = float(1.0).sub(smoothstep(effCoreR.mul(0.85), effSuburbR, d));
-              bestCore.assign(max(bestCore, cMask));
-              bestSuburb.assign(max(bestSuburb, sMask));
+              If(cMask.greaterThan(bestCore), () => {
+                bestCore.assign(cMask);
+                If(cFloat, () => { bestFloat.assign(1.0); });
+                If(cDomed, () => {
+                  bestDome.assign(max(bestDome, cMask));
+                  bestDomeRing.assign(
+                    max(bestDomeRing, smoothstep(0.24, 0.42, cMask).mul(float(1.0).sub(smoothstep(0.46, 0.68, cMask))))
+                  );
+                });
+              });
+              If(sMask.greaterThan(bestSuburb), () => {
+                bestSuburb.assign(sMask);
+                If(cFloat.and(bestCore.lessThanEqual(0.35)), () => { bestFloat.assign(1.0); });
+                If(cDomed, () => { bestDome.assign(max(bestDome, sMask.mul(0.45))); });
+              });
             });
           });
-          const isDowntown = bestCore.greaterThan(0.35);
-          const isSuburb = bestSuburb.greaterThan(0.14);
+          bestSuburb.assign(bestSuburb.mul(float(1.0).sub(bestSpClear.mul(0.92))));
+          const isSp = bestSpaceport.greaterThan(0.35);
+          const isOp = isSp.not().and(bestOceanPort.greaterThan(0.35));
+          const isDowntown = isSp.not().and(isOp.not()).and(bestCore.greaterThan(0.35));
+          const isSuburb = isSp.not().and(isOp.not()).and(isDowntown.not()).and(bestSuburb.greaterThan(0.14));
           const subT = smoothstep(0.14, 0.82, bestSuburb);
           const coreT = smoothstep(0.32, 0.78, bestCore);
-          If(isDowntown.or(isSuburb), () => {
+          const spT = smoothstep(0.32, 0.72, bestSpaceport);
+          const opT = smoothstep(0.32, 0.72, bestOceanPort);
+          If(isSp.or(isOp).or(isDowntown).or(isSuburb), () => {
             If(uDisplayLayer.equal(uint(1)), () => {
-              const dtBase = mix(
-                mix(vec3(0.88, 0.62, 0.24), vec3(0.48, 0.78, 0.91), step(0.5, uCityFloatingMode)),
-                vec3(0.85, 0.71, 0.41),
-                step(1.5, uCityFloatingMode)
-              );
-              const subBase = mix(
-                mix(vec3(0.49, 0.55, 0.64), vec3(0.36, 0.56, 0.68), step(0.5, uCityFloatingMode)),
-                vec3(0.62, 0.56, 0.42),
-                step(1.5, uCityFloatingMode)
-              );
-              biomeCol.assign(mix(biomeCol, subBase, subT.mul(0.85)));
-              If(isDowntown, () => {
-                biomeCol.assign(mix(biomeCol, mix(dtBase, vec3(uCityColor), 0.28), max(coreT, float(0.88))));
+              If(isSp, () => {
+                biomeCol.assign(mix(biomeCol, vec3(0.22, 0.74, 0.97), max(spT, float(0.92))));
+                biomeCol.assign(mix(biomeCol, vec3(0.88, 0.97, 1.0), bestSpRing.mul(0.75)));
+              }).ElseIf(isOp, () => {
+                biomeCol.assign(mix(biomeCol, vec3(0.08, 0.72, 0.65), max(opT, float(0.90))));
+              }).Else(() => {
+                const dtBase = mix(
+                  mix(vec3(0.88, 0.62, 0.24), vec3(0.48, 0.78, 0.91), bestFloat),
+                  vec3(0.85, 0.71, 0.41),
+                  step(1.5, uCityFloatingMode)
+                );
+                const subBase = mix(
+                  mix(vec3(0.49, 0.55, 0.64), vec3(0.36, 0.56, 0.68), bestFloat),
+                  vec3(0.62, 0.56, 0.42),
+                  step(1.5, uCityFloatingMode)
+                );
+                biomeCol.assign(mix(biomeCol, subBase, subT.mul(0.85)));
+                If(isDowntown, () => {
+                  biomeCol.assign(mix(biomeCol, mix(dtBase, vec3(uCityColor), 0.28), max(coreT, float(0.88))));
+                });
+                If(bestDome.greaterThan(0.08), () => {
+                  biomeCol.assign(mix(biomeCol, vec3(0.45, 0.92, 1.0), clamp(bestDomeRing.mul(0.85).add(bestDome.mul(0.18)), 0.0, 0.85)));
+                });
               });
             }).ElseIf(isSat, () => {
-              const subAlb = mix(vec3(0.46, 0.45, 0.43), vec3(uCityColor), 0.08);
-              const dtAlb = mix(vec3(0.24, 0.26, 0.31), vec3(uCityColor), 0.14);
-              biomeCol.assign(mix(biomeCol, subAlb, subT.mul(0.52)));
-              If(isDowntown, () => {
-                biomeCol.assign(mix(biomeCol, dtAlb, max(coreT, float(0.82)).mul(0.92)));
+              If(isSp, () => {
+                const spAlb = mix(vec3(0.15, 0.18, 0.23), vec3(0.55, 0.92, 1.0), bestSpRing.mul(0.85));
+                biomeCol.assign(mix(biomeCol, spAlb, max(spT, float(0.92))));
+              }).ElseIf(isOp, () => {
+                const opAlb = mix(vec3(0.17, 0.38, 0.40), vec3(0.18, 0.76, 0.70), 0.32);
+                biomeCol.assign(mix(biomeCol, opAlb, max(opT, float(0.88))));
+              }).Else(() => {
+                const subAlb = mix(vec3(0.46, 0.45, 0.43), vec3(uCityColor), 0.08);
+                const dtAlb = mix(vec3(0.24, 0.26, 0.31), vec3(uCityColor), 0.14);
+                biomeCol.assign(mix(biomeCol, subAlb, subT.mul(0.52)));
+                If(isDowntown, () => {
+                  biomeCol.assign(mix(biomeCol, dtAlb, max(coreT, float(0.82)).mul(0.92)));
+                });
+                If(bestDome.greaterThan(0.08), () => {
+                  biomeCol.assign(mix(biomeCol, vec3(0.52, 0.90, 1.0), clamp(bestDome.mul(0.22).add(bestDomeRing.mul(0.72)), 0.0, 0.80)));
+                });
               });
             });
           });
         }
       );
 
-      // Widespread Rural Agriculture (3): strictly below Downtown & Suburbs, pure 3D Voronoi
+      // Widespread Rural Agriculture (3): strictly below Spaceport/OceanPort/Downtown/Suburbs
       If(
-        bestCore
+        bestSpaceport
           .lessThanEqual(0.35)
+          .and(bestOceanPort.lessThanEqual(0.35))
+          .and(bestCore.lessThanEqual(0.35))
           .and(bestSuburb.lessThanEqual(0.14))
           .and(isLandCityOk)
           .and(uColonyIntensity.greaterThan(0.01))
@@ -631,12 +712,18 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
           emissive.addAssign(uAtmo.mul(rim).mul(uAtmoOpacity).mul(0.62).mul(dayLimb));
         });
 
-        // Nightside city lights: bright concentrated Downtown + dimmer speckled Suburbs
+        // Nightside city lights: Spaceport cyan, OceanPort teal, Downtown warm + dome rim, Suburbs speckle
         const nightMask = smoothstep(0.12, -0.22, geomNdl);
         If(uColonyIntensity.greaterThan(0.01).and(nightMask.greaterThan(0.01)), () => {
-          If(bestCore.greaterThan(0.35), () => {
+          If(bestSpaceport.greaterThan(0.35), () => {
+            const spGlow = float(0.95).add(bestSpRing.mul(0.85));
+            emissive.addAssign(vec3(0.55, 0.92, 1.0).mul(spGlow).mul(uColonyIntensity).mul(nightMask));
+          }).ElseIf(bestOceanPort.greaterThan(0.35), () => {
+            emissive.addAssign(vec3(0.28, 0.92, 0.82).mul(0.95).mul(uColonyIntensity).mul(nightMask));
+          }).ElseIf(bestCore.greaterThan(0.35), () => {
             const dtGlow = float(0.85).add(bestCore.mul(0.70));
             emissive.addAssign(uCityColor.mul(dtGlow).mul(uColonyIntensity).mul(nightMask));
+            emissive.addAssign(vec3(0.35, 0.88, 1.0).mul(bestDomeRing).mul(0.45).mul(nightMask));
           }).ElseIf(bestSuburb.greaterThan(0.14), () => {
             const spA = tslNoise3D(p.mul(210.0).add(vec3(uPlanetSeedF.mul(0.17), 3.1, 7.3)));
             const spB = tslNoise3D(p.mul(460.0).add(vec3(1.9, uPlanetSeedF.mul(0.23), 4.7)));
