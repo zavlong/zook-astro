@@ -15,13 +15,16 @@ import {
 import {
   AtlasPlanetCanvas,
   type AtlasPlanetCanvasHandle,
+  type ColonyCitySite,
+  type GpuPlanetPointSample,
+  applyCityBiomeToTelemetry,
   buildPlanetParamsForBody,
-  colonyDesignationToTypeIndex,
   derivePlanetVisualPalette,
-  findColonyCityLandingCoords,
+  latLonDegToDir3D,
   queryPlanetPointGpu,
+  queryPlanetPointsBatchGpu,
+  resolveColonyCitySitesGpu,
 } from '../../../core/rendering/webgpu/planetGen';
-import { getColonyCityLightConfig } from '../rendering/cityLightsTextureGen';
 import { SurfaceCloseupView } from './SurfaceCloseupView';
 import { SurfaceGlobe3D, type SurfaceGlobeLightingPreset } from './rendering/SurfaceGlobe3D';
 import { AiImageGenModal, AiImageTarget } from '../modals/AiImageGenModal';
@@ -40,6 +43,7 @@ interface PlanetarySurfaceExplorerProps {
   stars: RealisticStarNode[];
   colonyDesignation?: ColonyDesignation;
   empireColor?: string;
+  colonyPopulation?: number;
   planetaryNebula?: PlanetaryNebulaData | null;
   layoutMode?: 'full-bleed' | 'embedded';
   showUI?: boolean;
@@ -57,6 +61,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
   stars,
   colonyDesignation,
   empireColor,
+  colonyPopulation,
   planetaryNebula = null,
   layoutMode = 'embedded',
   showUI = true,
@@ -89,6 +94,9 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
   const [drawerOpen, setDrawerOpen] = useState<boolean>(true);
   const [aiGenTarget, setAiGenTarget] = useState<AiImageTarget | null>(null);
   const [gpuPointTelemetry, setGpuPointTelemetry] = useState<SurfacePointTelemetry | null>(null);
+  const [gpuPointRaw, setGpuPointRaw] = useState<GpuPlanetPointSample | null>(null);
+  const [citySites, setCitySites] = useState<ColonyCitySite[]>([]);
+  const [citySitesResolved, setCitySitesResolved] = useState<boolean>(false);
 
   const [lightingPreset, setLightingPreset] = useState<SurfaceGlobeLightingPreset>('dayside');
   const [autoSpinGlobe, setAutoSpinGlobe] = useState<boolean>(true);
@@ -96,16 +104,8 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
   const mapCanvasRef = useRef<AtlasPlanetCanvasHandle | null>(null);
   const lastCloudSeedRef = useRef<number>(planetParams.planetSeed);
   const lastColonyLandKeyRef = useRef<string>('');
+  const cityCycleIdxRef = useRef<number>(0);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
-
-  const colonyCfg = useMemo(
-    () => (colonyDesignation ? getColonyCityLightConfig(colonyDesignation, empireColor) : null),
-    [colonyDesignation, empireColor]
-  );
-  const colonyType = useMemo(
-    () => colonyDesignationToTypeIndex(colonyDesignation),
-    [colonyDesignation]
-  );
 
   // Sync default cloudCoverage when switching bodies
   useEffect(() => {
@@ -115,55 +115,55 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
     }
   }, [planetParams.planetSeed, visualPalette.defaultCloudCoverage]);
 
-  // Automatically pick a dry colony city core as the initial landing site on colony worlds
+  // Resolve discrete random flat non-ice city sites (1 per billion pop, min 1)
   useEffect(() => {
-    if (!colonyDesignation || !colonyCfg) return;
-    const key = `${planetParams.planetSeed}:${colonyDesignation}`;
-    if (lastColonyLandKeyRef.current === key) return;
-    lastColonyLandKeyRef.current = key;
+    if (!colonyDesignation) {
+      setCitySites([]);
+      setCitySitesResolved(true);
+      return;
+    }
     let cancelled = false;
-    findColonyCityLandingCoords(
+    setCitySitesResolved(false);
+    resolveColonyCitySitesGpu(
       planetParams,
       visualPalette,
       planet,
       moon,
-      colonyCfg.intensity,
-      colonyType,
-      queryPlanetPointGpu
+      colonyDesignation,
+      colonyPopulation,
+      queryPlanetPointsBatchGpu
     )
-      .then((res) => {
-        if (!cancelled && res.cityDensity > 0) {
-          setSelectedCoords({ lat: res.lat, lon: res.lon });
+      .then((sites) => {
+        if (cancelled) return;
+        setCitySites(sites);
+        setCitySitesResolved(true);
+        const key = `${planetParams.planetSeed}:${colonyDesignation}:${sites.length}`;
+        if (sites.length > 0 && lastColonyLandKeyRef.current !== key) {
+          lastColonyLandKeyRef.current = key;
+          cityCycleIdxRef.current = 0;
+          setSelectedCoords({ lat: sites[0].lat, lon: sites[0].lon });
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) {
+          setCitySites([]);
+          setCitySitesResolved(true);
+        }
+      });
     return () => {
       cancelled = true;
     };
-  }, [colonyDesignation, colonyCfg, colonyType, planetParams, visualPalette, planet, moon]);
+  }, [colonyDesignation, colonyPopulation, planetParams, visualPalette, planet, moon]);
 
   const handleLandInColonyCity = useCallback(() => {
-    if (!colonyDesignation || !colonyCfg) return;
-    findColonyCityLandingCoords(
-      planetParams,
-      visualPalette,
-      planet,
-      moon,
-      colonyCfg.intensity,
-      colonyType,
-      queryPlanetPointGpu
-    )
-      .then((res) => {
-        if (res.cityDensity > 0) {
-          setSelectedCoords({ lat: res.lat, lon: res.lon });
-          setHoverCoords(null);
-        }
-        setDisplayMode((prev) => (prev === 'first-person' ? 'first-person' : 'overview'));
-      })
-      .catch(() => {
-        setDisplayMode('overview');
-      });
-  }, [colonyDesignation, colonyCfg, colonyType, planetParams, visualPalette, planet, moon]);
+    if (citySites.length === 0) return;
+    const idx = cityCycleIdxRef.current % citySites.length;
+    cityCycleIdxRef.current = (idx + 1) % citySites.length;
+    const target = citySites[idx];
+    setSelectedCoords({ lat: target.lat, lon: target.lon });
+    setHoverCoords(null);
+    setDisplayMode((prev) => (prev === 'first-person' ? 'first-person' : 'overview'));
+  }, [citySites]);
 
   // Stage 3: 1-thread (16-byte) async GPU compute readback for landing-site stats
   const activeQueryCoords = hoverCoords || selectedCoords;
@@ -179,6 +179,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
     )
       .then((res) => {
         if (!cancelled && res?.telemetry) {
+          setGpuPointRaw(res.raw);
           setGpuPointTelemetry(res.telemetry);
         }
       })
@@ -246,7 +247,21 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
   const isCloseupActive = displayMode === 'overview' || displayMode === 'first-person';
 
   const currentTelemetry = useMemo<SurfacePointTelemetry>(() => {
-    if (gpuPointTelemetry) return gpuPointTelemetry;
+    if (gpuPointTelemetry) {
+      if (citySites.length > 0 && gpuPointRaw) {
+        const dir = latLonDegToDir3D(gpuPointTelemetry.lat, gpuPointTelemetry.lon);
+        return applyCityBiomeToTelemetry(
+          gpuPointTelemetry,
+          dir,
+          gpuPointRaw,
+          planetParams,
+          visualPalette,
+          citySites,
+          colonyDesignation
+        );
+      }
+      return gpuPointTelemetry;
+    }
     const defaultTemp = (moon ? moon.surfaceTempK : planet.surfaceTempK) ?? 288;
     return {
       lat: activeQueryCoords.lat,
@@ -261,7 +276,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
       isOcean: false,
       featureName: 'Planetary Surface',
     };
-  }, [gpuPointTelemetry, activeQueryCoords, moon, planet, visualPalette.landLowHex]);
+  }, [gpuPointTelemetry, gpuPointRaw, citySites, planetParams, colonyDesignation, activeQueryCoords, moon, planet, visualPalette]);
 
   const handleOpenSpeciesAiGen = (species: SpecimenSpecies) => {
     setAiGenTarget({
@@ -331,6 +346,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
           autoSpin={autoSpinGlobe}
           colonyDesignation={colonyDesignation}
           empireColor={empireColor}
+          citySites={citySites}
           active={isGlobeActive}
           onSelectCoords={setSelectedCoords}
           onDoubleClickCoords={(c) => { setSelectedCoords(c); setDisplayMode('overview'); }}
@@ -376,6 +392,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
             selectedCoords={selectedCoords}
             colonyDesignation={colonyDesignation}
             empireColor={empireColor}
+            citySites={citySites}
             onClick={(e) => setSelectedCoords(mapEventToCoords(e))}
             onDoubleClick={(e) => { setSelectedCoords(mapEventToCoords(e)); setDisplayMode('overview'); }}
             onMouseMove={(e) => setHoverCoords(mapEventToCoords(e))}
@@ -420,6 +437,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
             planetaryNebula={planetaryNebula}
             colonyDesignation={colonyDesignation}
             empireColor={empireColor}
+            citySites={citySites}
             isFullBleed={isFullBleed || isFullscreen}
           />
         </div>
@@ -453,7 +471,8 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
               selectedTile={null} displayMode={displayMode}
               ecosystem={ecosystem} fungiEcosystem={fungiEcosystem}
               colonyDesignation={colonyDesignation} empireColor={empireColor}
-              onLandInColonyCity={colonyDesignation ? handleLandInColonyCity : undefined}
+              cityCount={citySitesResolved ? citySites.length : undefined}
+              onLandInColonyCity={colonyDesignation && citySites.length > 0 ? handleLandInColonyCity : undefined}
               worldOptions={worldOptions} selectedBodyId={selectedBodyId} onSelectBodyId={onSelectBodyId}
               onRandomExoplanet={onRandomExoplanet} isLoadingWorld={isLoadingWorld}
               onGenerateAiImage={handleOpenSpeciesAiGen}

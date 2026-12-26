@@ -25,6 +25,7 @@ import {
   createTSLAtlasPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
   createTSLPlanetRingMaterial,
+  type ColonyCitySite,
   type PlanetParams,
   type PlanetVisualPalette,
 } from '../../../../core/rendering/webgpu';
@@ -47,6 +48,7 @@ export interface SurfaceGlobe3DProps {
   autoSpin: boolean;
   colonyDesignation?: ColonyDesignation;
   empireColor?: string;
+  citySites?: readonly ColonyCitySite[];
   active?: boolean;
   onSelectCoords: (coords: { lat: number; lon: number }) => void;
   onDoubleClickCoords: (coords: { lat: number; lon: number }) => void;
@@ -165,7 +167,7 @@ interface GlobeSceneProps extends Omit<SurfaceGlobe3DProps, 'className'> {
 const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   planet, moon, zone, stars, planetParams, visualPalette,
   displayLayer, cloudCoverage, overlayFlags,
-  selectedCoords, lightingPreset, autoSpin, colonyDesignation, empireColor, active,
+  selectedCoords, lightingPreset, autoSpin, colonyDesignation, empireColor, citySites, active,
   onSelectCoords, onDoubleClickCoords, onUserInteract,
 }) => {
   const spinGroupRef = useRef<THREE.Group | null>(null);
@@ -223,10 +225,12 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       const cfg = getColonyCityLightConfig(colonyDesignation, empireColor);
       atlasHandle.uniforms.colonyIntensity.value = cfg.intensity;
       atlasHandle.uniforms.cityColor.value.setRGB(cfg.rgb[0], cfg.rgb[1], cfg.rgb[2]);
+      atlasHandle.applyCitySites(citySites ?? []);
     } else {
       atlasHandle.uniforms.colonyIntensity.value = 0.0;
+      atlasHandle.applyCitySites([]);
     }
-  }, [atlasHandle, colonyDesignation, empireColor]);
+  }, [atlasHandle, colonyDesignation, empireColor, citySites]);
 
   useEffect(() => {
     if (isTidallyLocked && spinGroupRef.current) {

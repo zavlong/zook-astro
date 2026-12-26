@@ -30,6 +30,7 @@ export interface SurfaceDossierDrawerProps {
   fungiEcosystem: PlanetaryFungiSummary;
   colonyDesignation?: ColonyDesignation;
   empireColor?: string;
+  cityCount?: number;
   onLandInColonyCity?: () => void;
   worldOptions?: SelectOption<string>[];
   selectedBodyId?: string;
@@ -53,6 +54,7 @@ export const SurfaceDossierDrawer: React.FC<SurfaceDossierDrawerProps> = ({
   fungiEcosystem,
   colonyDesignation,
   empireColor,
+  cityCount,
   onLandInColonyCity,
   worldOptions,
   selectedBodyId,
@@ -267,6 +269,11 @@ export const SurfaceDossierDrawer: React.FC<SurfaceDossierDrawerProps> = ({
                       </div>
                       <div className="text-[11px] text-ink-3 truncate">
                         Designated {colonyDesignation}
+                        {cityCount !== undefined
+                          ? cityCount > 0
+                            ? ` · ${cityCount} ${cityCount === 1 ? 'City' : 'Cities'}`
+                            : ' · No buildable flat ice-free sites'
+                          : ' · Locating flat ice-free sites…'}
                       </div>
                     </div>
                     {empireColor && (

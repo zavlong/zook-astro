@@ -37,6 +37,7 @@ struct TerrainUniforms {
   tileRelCam: vec4<f32>,
   colonyMeta: vec4<f32>,
   colonyColor: vec4<f32>,
+  citySites: array<vec4<f32>, 32>,
 };
 
 struct RockInstance {
@@ -200,6 +201,18 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
     let landSnowMask = clamp(snowBase * (0.42 + 0.68 * smootherstep(0.08, 0.55, moist)) + alpineSnow * 0.72, 0.0, 1.0);
     if (landSnowMask > 0.42 || tempK <= freezingK - 4.0) {
       return;
+    }
+  }
+
+  // Clear random boulders inside flat non-ice Colony City biome streets and plazas
+  let rockCityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
+  if (rockCityCount > 0u && u.colonyMeta.x > 0.01 && slope < 0.14 && (freezingK <= 1.0 || tempK > freezingK + 8.0)) {
+    let invRRock = 1.0 / max(u.anchorDir.w, 1000.0);
+    let rockDir = normalize(u.anchorDir.xyz + (rockEastM * u.east.xyz + rockNorthM * u.north.xyz) * invRRock);
+    for (var ci: u32 = 0u; ci < rockCityCount; ci = ci + 1u) {
+      if (evalSingleCitySite(rockDir, u.citySites[ci], ci, seed).x > 0.22) {
+        return;
+      }
     }
   }
 

@@ -13,6 +13,7 @@ import type { RealisticMoon } from '../../../types/astrophysics';
 import {
   TerrainViewportCanvas,
   compressSurfaceRadiusM,
+  type ColonyCitySite,
   type PlanetParams,
   type PlanetVisualPalette,
   type TerrainCameraMode,
@@ -40,6 +41,7 @@ export interface SurfaceCloseupViewProps {
   planetaryNebula?: PlanetaryNebulaData | null;
   colonyDesignation?: ColonyDesignation;
   empireColor?: string;
+  citySites?: readonly ColonyCitySite[];
   isFullBleed?: boolean;
 }
 
@@ -72,6 +74,7 @@ export const SurfaceCloseupView: React.FC<SurfaceCloseupViewProps> = ({
   planetaryNebula = null,
   colonyDesignation,
   empireColor,
+  citySites,
   isFullBleed = false,
 }) => {
   const canvasHandleRef = useRef<TerrainViewportCanvasHandle | null>(null);
@@ -106,6 +109,7 @@ export const SurfaceCloseupView: React.FC<SurfaceCloseupViewProps> = ({
         displayLayer={displayLayer}
         colonyDesignation={colonyDesignation}
         empireColor={empireColor}
+        citySites={citySites}
         onCoordsChange={onCoordsChange}
         onGroundTelemetry={onGroundTelemetry}
         onHeadingChange={setHeadingDeg}

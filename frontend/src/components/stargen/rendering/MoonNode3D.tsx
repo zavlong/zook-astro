@@ -12,8 +12,12 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
   UNIT_CUBESPHERE_MED,
+  buildPlanetParamsForBody,
   createTSLAtlasPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
+  derivePlanetVisualPalette,
+  queryPlanetPointsBatchGpu,
+  resolveColonyCitySitesGpu,
 } from '../../../core/rendering/webgpu';
 import { useRendererPlanetAtlas } from './orrerySurfaceSource';
 import type { RealisticPlanetBody, RealisticPlanetaryZone } from '../../../core/data/starSystemData';
@@ -167,6 +171,33 @@ export const MoonNode3D: React.FC<{
     m.moon,
     m.moon.name || `Moon ${moonIndex + 1}`
   );
+
+  useEffect(() => {
+    if (!atlasHandle) return;
+    if (!claimInfo) {
+      atlasHandle.applyCitySites([]);
+      return;
+    }
+    let cancelled = false;
+    const pParams = buildPlanetParamsForBody(parentPlanet, m.moon, zone, stars);
+    const pPal = derivePlanetVisualPalette(parentPlanet, m.moon, zone, stars);
+    resolveColonyCitySitesGpu(
+      pParams,
+      pPal,
+      parentPlanet,
+      m.moon,
+      claimInfo.designation,
+      moonStationReport?.population.total,
+      queryPlanetPointsBatchGpu
+    )
+      .then((sites) => {
+        if (!cancelled) atlasHandle.applyCitySites(sites);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [atlasHandle, claimInfo?.designation, moonStationReport?.population.total, parentPlanet, m.moon, zone, stars]);
 
   const moonStationEnt: SelectedMapEntity = {
     kind: 'station',

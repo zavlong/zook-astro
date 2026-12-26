@@ -15,7 +15,11 @@ import surfaceWgsl from './planetAtlasSurface.wgsl?raw';
 import terrainCityFieldWgsl from './terrainCityField.wgsl?raw';
 import type { ColonyDesignation } from '../../../data/empireData';
 import { getColonyCityLightConfig } from '../../../../components/stargen/rendering/cityLightsTextureGen';
-import { colonyDesignationToTypeIndex } from './planetCityField';
+import {
+  colonyDesignationToTypeIndex,
+  packCitySitesFloat32,
+  type ColonyCitySite,
+} from './planetCityField';
 import type { PlanetParams } from './planetParams';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
 import { getSharedPlanetGpu, type SharedPlanetGpuContext } from './sharedPlanetGpu';
@@ -39,6 +43,7 @@ export interface AtlasPlanetCanvasProps {
   axialTiltDeg?: number;
   colonyDesignation?: ColonyDesignation;
   empireColor?: string;
+  citySites?: readonly ColonyCitySite[];
   className?: string;
   onClick?: React.MouseEventHandler<HTMLCanvasElement>;
   onDoubleClick?: React.MouseEventHandler<HTMLCanvasElement>;
@@ -121,6 +126,7 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       axialTiltDeg = 0,
       colonyDesignation,
       empireColor,
+      citySites,
       className,
       onClick,
       onDoubleClick,
@@ -246,7 +252,7 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       writeColorVec4(f32, 52, palette.cloudHex);
       writeColorVec4(f32, 56, palette.atmoHex);
       writeColorVec4(f32, 60, palette.starColorHex);
-      // 256..287: colony city accent color, intensity, type, and split 32-bit planetSeed
+      // 256..799: colony city accent color, intensity, type, split 32-bit planetSeed, cityCount, and 32 city sites
       if (colonyDesignation) {
         const cfg = getColonyCityLightConfig(colonyDesignation, empireColor);
         f32[64] = cfg.rgb[0];
@@ -256,9 +262,9 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
         f32[68] = colonyDesignationToTypeIndex(colonyDesignation);
         f32[69] = params.planetSeed & 0xffff;
         f32[70] = (params.planetSeed >>> 16) & 0xffff;
-        f32[71] = 0;
+        f32[71] = packCitySitesFloat32(citySites, f32, 72);
       } else {
-        f32.fill(0, 64, 72);
+        f32.fill(0, 64, 200);
       }
 
       ctx.device.queue.writeBuffer(entry.uniformBuf, 0, entry.staging);
@@ -301,7 +307,7 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
         });
 
         const uniformBuf = ctx.device.createBuffer({
-          size: 288,
+          size: 800,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const bindGroup = ctx.device.createBindGroup({
@@ -312,7 +318,7 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
             { binding: 2, resource: ctx.atlas.linearSampler },
           ],
         });
-        const staging = new ArrayBuffer(288);
+        const staging = new ArrayBuffer(800);
 
         gpuRef.current = {
           ctx,
@@ -358,6 +364,7 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       axialTiltDeg,
       colonyDesignation,
       empireColor,
+      citySites,
     ]);
 
     // Reset globe zoom when switching between map & globe modes

@@ -13,9 +13,13 @@ import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
   UNIT_CUBESPHERE_HIGH,
+  buildPlanetParamsForBody,
   createTSLAtlasPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
   createTSLPlanetRingMaterial,
+  derivePlanetVisualPalette,
+  queryPlanetPointsBatchGpu,
+  resolveColonyCitySitesGpu,
 } from '../../../core/rendering/webgpu';
 import { useRendererPlanetAtlas } from './orrerySurfaceSource';
 import type { RealisticPlanetaryZone } from '../../../core/data/starSystemData';
@@ -185,6 +189,33 @@ export const PlanetNode3D: React.FC<{
   );
 
   const planetStationReport = useColonyStatusReport(claimInfo, spec.planet, null, spec.label);
+
+  useEffect(() => {
+    if (!atlasHandle) return;
+    if (!claimInfo) {
+      atlasHandle.applyCitySites([]);
+      return;
+    }
+    let cancelled = false;
+    const pParams = buildPlanetParamsForBody(spec.planet, null, zone, stars);
+    const pPal = derivePlanetVisualPalette(spec.planet, null, zone, stars);
+    resolveColonyCitySitesGpu(
+      pParams,
+      pPal,
+      spec.planet,
+      null,
+      claimInfo.designation,
+      planetStationReport?.population.total,
+      queryPlanetPointsBatchGpu
+    )
+      .then((sites) => {
+        if (!cancelled) atlasHandle.applyCitySites(sites);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [atlasHandle, claimInfo?.designation, planetStationReport?.population.total, spec.planet, zone, stars]);
 
   const planetStationEnt: SelectedMapEntity = {
     kind: 'station',

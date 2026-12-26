@@ -49,10 +49,12 @@ struct TerrainUniforms {
   anchorFrac: vec4<f32>,
   // 416..431 (.xyz = CPU f64-subtracted f32(tileOrigin_f64 - camPos_f64) in local render basis, .w = 0.0)
   tileRelCam: vec4<f32>,
-  // 432..447 (.x = intensity, .y = colonyType, .z = pressurizedMode, .w = 0)
+  // 432..447 (.x = intensity, .y = colonyType, .z = pressurizedMode, .w = cityCount)
   colonyMeta: vec4<f32>,
   // 448..463 (.rgb = city accent / night-light color, .w = 1)
   colonyColor: vec4<f32>,
+  // 464..975 discrete random flat non-ice city sites (.xyz = unit dir, .w = radiusRad)
+  citySites: array<vec4<f32>, 32>,
 };
 
 struct ClipmapRingMeta {
@@ -329,16 +331,36 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let coveredW = clamp(wSnow + wIce + wGrass + wForest + wSand + wTundra, 0.0, 1.0);
   let wRock = max(max(cliffMask * (1.0 - wIce), scorchedMask * 0.45 * (1.0 - wIce)), max(0.0, 1.0 - coveredW));
 
-  // Urban concrete plazas, crisp 28 m grid avenue lanes & warm night streetlamps on colony worlds
+  // Urban City Biome: concrete plazas, 28 m grid avenue lanes & warm night streetlamps
+  // Strictly flat, dry, and never on ice/snow.
   var cityRoadGlow = vec3<f32>(0.0);
   var cityGroundMask: f32 = 0.0;
   var cityUrbCol = vec3<f32>(0.36, 0.38, 0.40);
+  var cityBiomeMask: f32 = 0.0;
   var cityIsRoad: bool = false;
-  if (u.colonyMeta.x > 0.01 && submergedMask < 0.2 && isMolten < 0.5 && isNoSurface < 0.5) {
-    let cityInfo = sampleColonyCityDensity(in.dir3D, seed, u.colonyMeta.x, u.colonyMeta.y);
-    let cDen = cityInfo.x;
-    if (cDen > 0.14) {
-      let cMask = smoothstep(0.14, 0.46, cDen) * (1.0 - cliffMask * 0.85);
+  let cityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
+  if (
+    cityCount > 0u &&
+    u.colonyMeta.x > 0.01 &&
+    submergedMask < 0.05 &&
+    landSnowMask < 0.08 &&
+    seaIceMask < 0.08 &&
+    in.surfaceSlope < 0.14 &&
+    isMolten < 0.5 &&
+    isNoSurface < 0.5
+  ) {
+    let dCity = normalize(in.dir3D);
+    var cDen: f32 = 0.0;
+    for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
+      let csmp = evalSingleCitySite(dCity, u.citySites[ci], ci, seed);
+      if (csmp.x > cDen) {
+        cDen = csmp.x;
+      }
+    }
+    if (cDen > 0.16) {
+      let flatFade = 1.0 - smoothstep(0.09, 0.14, in.surfaceSlope);
+      let cMask = smoothstep(0.16, 0.46, cDen) * flatFade;
+      cityBiomeMask = cMask;
       let cP = splitPlanetCell(aCell, aFrac, lp, 0u);
       let absA = abs(u.anchorDir.xyz);
       var bA: f32 = 0.0;
@@ -359,7 +381,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       let asphaltCol = vec3<f32>(0.15, 0.16, 0.18);
       cityIsRoad = isRoad;
       cityUrbCol = select(plazaCol, mix(asphaltCol, vec3<f32>(0.78, 0.72, 0.38), select(0.0, 0.65, roadCenter)), isRoad);
-      cityGroundMask = cMask * select(0.88, 0.96, isRoad);
+      cityGroundMask = cMask * select(0.90, 0.96, isRoad);
       landCol = mix(landCol, cityUrbCol, cityGroundMask);
       if (isRoad) {
         let nightW = 1.0 - smoothstep(-0.12, 0.22, normalize(u.sunDir.xyz).y);
@@ -526,7 +548,10 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   }
 
   // Diagnostic surface layer views matching planetAtlasSurface.wgsl (1=Biomes, 2=Topo, 3=Temp, 4=Moisture)
-  if (displayLayer == 2u) {
+  if (displayLayer == 1u && cityBiomeMask > 0.01) {
+    let cityBiomeTint = mix(vec3<f32>(0.48, 0.52, 0.60), u.colonyColor.rgb, 0.42);
+    biomeCol = mix(biomeCol, cityBiomeTint, cityBiomeMask * 0.88);
+  } else if (displayLayer == 2u) {
     let oceanMid = mix(vec3<f32>(0.14, 0.56, 0.80), vec3<f32>(0.05, 0.24, 0.52), smootherstep(0.0, 0.52, depthNorm));
     let oceanRamp = mix(oceanMid, vec3<f32>(0.02, 0.06, 0.20), smootherstep(0.38, 1.0, depthNorm));
     var landRamp = mix(vec3<f32>(0.18, 0.52, 0.30), vec3<f32>(0.44, 0.64, 0.32), smootherstep(0.0, 0.28, altNorm));

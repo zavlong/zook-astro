@@ -116,6 +116,7 @@ export const HierarchyFooterActions: React.FC<{
                 stars: systemResult.hierarchy.stars,
                 colonyDesignation: activeClaim?.designation,
                 empireColor: activeClaim?.empire.color,
+                colonyPopulation: activeReport?.population.total,
                 planetaryNebula: systemResult.planetaryNebula ?? null,
               });
             } else {

@@ -200,7 +200,7 @@ export async function createSharedPropResources(
     compileShaderOrThrow(
       device,
       'terrainRocksIceModule',
-      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainRocksIceWgsl}`
+      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainRocksIceWgsl}`
     ),
     compileShaderOrThrow(
       device,

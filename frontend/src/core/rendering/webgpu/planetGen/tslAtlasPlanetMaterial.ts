@@ -54,6 +54,7 @@ import {
 } from 'three/tsl';
 import type { PlanetParams } from './planetParams';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
+import { MAX_COLONY_CITIES, type ColonyCitySite } from './planetCityField';
 
 export interface ValueRef<T> {
   value: T;
@@ -110,6 +111,7 @@ export interface TSLAtlasPlanetHandle {
     params: PlanetParams,
     palette: PlanetVisualPalette
   ) => void;
+  applyCitySites: (sites: readonly ColonyCitySite[]) => void;
   dispose: () => void;
 }
 
@@ -159,6 +161,10 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
     const uIsNoSurface = materialReference('userData.isNoSurface', 'float');
     const uColonyIntensity = materialReference('userData.colonyIntensity', 'float');
     const uCityColor = materialReference('userData.cityColor', 'color');
+    const uCityCount = materialReference('userData.cityCount', 'float');
+    const uCitySites = Array.from({ length: MAX_COLONY_CITIES }, (_, i) =>
+      materialReference(`userData.citySite${i}`, 'vec4')
+    );
     const uBumpScale = materialReference('userData.bumpScale', 'float');
     const uIsWorldLight = materialReference('userData.isWorldLight', 'float');
 
@@ -341,6 +347,40 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
       landCol.assign(mix(landCol, fissureCol, iceFissureMask.mul(0.88)));
       const biomeCol = mix(landCol, waterCol, oceanMask).toVar();
 
+      // Discrete flat non-ice Colony City Biome (branchless max across 32 city slots)
+      const cityDensity = float(0.0).toVar();
+      If(
+        uCityCount
+          .greaterThan(0.5)
+          .and(uColonyIntensity.greaterThan(0.01))
+          .and(uIsNoSurface.lessThan(0.5))
+          .and(uIsMolten.lessThan(0.5))
+          .and(oceanMask.lessThan(0.08))
+          .and(landSnowMask.lessThan(0.08))
+          .and(seaIceMask.lessThan(0.08)),
+        () => {
+          for (let i = 0; i < MAX_COLONY_CITIES; i++) {
+            const s = uCitySites[i];
+            const activeW = step(0.0001, s.w);
+            const effR = max(float(0.001), s.w);
+            const d = length(p.sub(s.xyz));
+            const dens = float(1.0).sub(smoothstep(effR.mul(0.08), effR.mul(1.05), d)).mul(activeW);
+            cityDensity.assign(max(cityDensity, dens));
+          }
+          const cMask = smoothstep(0.14, 0.45, cityDensity);
+          const coreDot = smoothstep(0.55, 0.85, cityDensity);
+          const urbanSlate = vec3(0.50, 0.55, 0.62);
+          const citySatCol = mix(
+            urbanSlate.mul(0.86),
+            vec3(uCityColor),
+            clamp(coreDot.mul(0.75).add(0.20), 0.0, 0.92)
+          );
+          const cityBiomeCol = mix(urbanSlate, vec3(uCityColor), 0.36);
+          const activeCityCol = mix(citySatCol, cityBiomeCol, step(0.5, float(uDisplayLayer)));
+          biomeCol.assign(mix(biomeCol, activeCityCol, cMask.mul(0.90)));
+        }
+      );
+
       // Gas/ice giant banded continuous envelope override
       If(uIsNoSurface.greaterThan(0.5), () => {
         const bandT = smootherstep(0.28, 0.72, sin(p.y.mul(18.0).add(raw.r.mul(6.0))).mul(0.5).add(0.5));
@@ -396,18 +436,11 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
           emissive.addAssign(uAtmo.mul(rim).mul(uAtmoOpacity).mul(0.62).mul(dayLimb));
         });
 
-        // Nightside clustered procedural metropolitan light webs
+        // Nightside city illumination anchored strictly to discrete flat non-ice city sites
         const nightMask = smoothstep(0.12, -0.22, geomNdl);
-        If(uColonyIntensity.greaterThan(0.01).and(nightMask.greaterThan(0.01)), () => {
-          const latBand = float(1.0).sub(smoothstep(0.55, 0.92, abs(p.y)));
-          const landOnly = float(1.0).sub(oceanMask.mul(0.95));
-          const cWave1 = sin(p.x.mul(18.0).add(p.z.mul(11.0))).mul(sin(p.y.mul(15.0).sub(p.z.mul(13.0))));
-          const cWave2 = sin(p.x.mul(41.0).sub(p.y.mul(29.0))).mul(sin(p.z.mul(37.0).add(p.x.mul(23.0))));
-          const cWave3 = sin(p.x.mul(89.0).add(p.y.mul(73.0))).mul(sin(p.z.mul(83.0)));
-          const metroHubs = smoothstep(0.18, 0.68, cWave1.mul(0.55).add(cWave2.mul(0.45)));
-          const microGrid = smoothstep(-0.1, 0.72, cWave3).mul(0.65).add(0.35);
-          const webMask = metroHubs.mul(microGrid).mul(latBand).mul(landOnly);
-          emissive.addAssign(uCityColor.mul(webMask).mul(uColonyIntensity).mul(0.92).mul(nightMask));
+        If(uColonyIntensity.greaterThan(0.01).and(nightMask.greaterThan(0.01)).and(cityDensity.greaterThan(0.08)), () => {
+          const glow = smoothstep(0.08, 0.72, cityDensity).mul(0.85).add(smoothstep(0.55, 0.95, cityDensity).mul(0.45));
+          emissive.addAssign(uCityColor.mul(glow).mul(uColonyIntensity).mul(1.15).mul(nightMask));
         });
 
         outRgb.assign(surfCol.mul(float(0.03).add(ndl.mul(1.26))).mul(starTint).add(vec3(spec)).add(emissive));
@@ -532,6 +565,10 @@ export function createTSLAtlasPlanetMaterial(
   ud.isNoSurface = pal?.isNoSurface ? 1.0 : 0.0;
   ud.colonyIntensity = options.colonyIntensity ?? 0.0;
   ud.cityColor = new THREE.Color(options.cityColorHex || '#ffbe5c');
+  ud.cityCount = 0.0;
+  for (let i = 0; i < MAX_COLONY_CITIES; i++) {
+    ud[`citySite${i}`] = new THREE.Vector4(0, 0, 0, 0);
+  }
   ud.bumpScale = options.bumpScale ?? 2.2;
   ud.isWorldLight = options.isWorldLight ? 1.0 : 0.0;
   ud.time = 0.0;
@@ -564,6 +601,20 @@ export function createTSLAtlasPlanetMaterial(
     ud.hasAtlas = 1.0;
   };
 
+  const applyCitySites: TSLAtlasPlanetHandle['applyCitySites'] = (sites) => {
+    const count = Math.min(sites.length, MAX_COLONY_CITIES);
+    ud.cityCount = count;
+    for (let i = 0; i < MAX_COLONY_CITIES; i++) {
+      const target = ud[`citySite${i}`] as THREE.Vector4;
+      if (i < count) {
+        const s = sites[i];
+        target.set(s.dir[0], s.dir[1], s.dir[2], s.radiusRad);
+      } else {
+        target.set(0, 0, 0, 0);
+      }
+    }
+  };
+
   return {
     material,
     uniforms: {
@@ -581,6 +632,7 @@ export function createTSLAtlasPlanetMaterial(
       time: makePropRef<number>(ud, 'time'),
     },
     applyAtlasLayers,
+    applyCitySites,
     dispose: () => material.dispose(),
   };
 }

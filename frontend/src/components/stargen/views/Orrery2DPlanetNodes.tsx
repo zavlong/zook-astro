@@ -208,6 +208,7 @@ export function buildPlanetDepthNode(params: {
                 onDoubleClick={(e) => {
                   e.stopPropagation();
                   if (onOpenSurfaceGen) {
+                    const mRep = colonyReportMap.get(`m_${zIdx}_${bIdx}_${mIdx}`);
                     onOpenSurfaceGen({
                       planet: b,
                       moon: m,
@@ -215,6 +216,7 @@ export function buildPlanetDepthNode(params: {
                       stars: systemResult.hierarchy.stars,
                       colonyDesignation: moonClaimInfo?.designation,
                       empireColor: moonClaimInfo?.empire.color,
+                      colonyPopulation: mRep?.population.total,
                       planetaryNebula: systemResult.planetaryNebula ?? null,
                     });
                   } else {
@@ -341,6 +343,7 @@ export function buildPlanetDepthNode(params: {
             onDoubleClick={(e) => {
               e.stopPropagation();
               if (onOpenSurfaceGen) {
+                const pRep = colonyReportMap.get(`p_${zIdx}_${bIdx}`);
                 onOpenSurfaceGen({
                   planet: b,
                   moon: null,
@@ -348,6 +351,7 @@ export function buildPlanetDepthNode(params: {
                   stars: systemResult.hierarchy.stars,
                   colonyDesignation: claimInfo?.designation,
                   empireColor: claimInfo?.empire.color,
+                  colonyPopulation: pRep?.population.total,
                   planetaryNebula: systemResult.planetaryNebula ?? null,
                 });
               } else {

@@ -28,6 +28,7 @@ struct TerrainUniforms {
   tileRelCam: vec4<f32>,
   colonyMeta: vec4<f32>,
   colonyColor: vec4<f32>,
+  citySites: array<vec4<f32>, 32>,
 };
 
 struct ClipmapRingMeta {

@@ -37,6 +37,7 @@ struct TerrainUniforms {
   tileRelCam: vec4<f32>,
   colonyMeta: vec4<f32>,
   colonyColor: vec4<f32>,
+  citySites: array<vec4<f32>, 32>,
 };
 
 struct ShrubInstance {
@@ -207,12 +208,15 @@ fn cs_place_shrubs(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  // Clear downtown urban cores so shrubs do not clip through plazas and buildings
-  if (u.colonyMeta.x > 0.01) {
+  // Clear wild shrubs inside the Colony City biome (flat, non-ice ground)
+  let shrubCityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
+  if (shrubCityCount > 0u && u.colonyMeta.x > 0.01 && slope < 0.14 && (freezingK <= 1.0 || tempK > freezingK + 8.0)) {
     let invRShrub = 1.0 / max(u.anchorDir.w, 1000.0);
     let shrubDir = normalize(u.anchorDir.xyz + (posE * u.east.xyz + posN * u.north.xyz) * invRShrub);
-    if (sampleColonyCityDensity(shrubDir, seed, u.colonyMeta.x, u.colonyMeta.y).x > 0.52) {
-      return;
+    for (var ci: u32 = 0u; ci < shrubCityCount; ci = ci + 1u) {
+      if (evalSingleCitySite(shrubDir, u.citySites[ci], ci, seed).x > 0.22) {
+        return;
+      }
     }
   }
 

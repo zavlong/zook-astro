@@ -36,6 +36,7 @@ struct TerrainUniforms {
   tileRelCam: vec4<f32>,
   colonyMeta: vec4<f32>,
   colonyColor: vec4<f32>,
+  citySites: array<vec4<f32>, 32>,
 };
 
 struct TreeInstance {
@@ -207,12 +208,15 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  // Clear downtown urban cores so trees do not clip through skyscrapers (keep park/suburban outskirts)
-  if (u.colonyMeta.x > 0.01) {
+  // Clear wild trees inside the Colony City biome (flat, non-ice ground)
+  let treeCityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
+  if (treeCityCount > 0u && u.colonyMeta.x > 0.01 && slope < 0.14 && (freezingK <= 1.0 || tempK > freezingK + 8.0)) {
     let invRTree = 1.0 / max(u.anchorDir.w, 1000.0);
     let treeDir = normalize(u.anchorDir.xyz + (treeEastM * u.east.xyz + treeNorthM * u.north.xyz) * invRTree);
-    if (sampleColonyCityDensity(treeDir, seed, u.colonyMeta.x, u.colonyMeta.y).x > 0.52) {
-      return;
+    for (var ci: u32 = 0u; ci < treeCityCount; ci = ci + 1u) {
+      if (evalSingleCitySite(treeDir, u.citySites[ci], ci, seed).x > 0.22) {
+        return;
+      }
     }
   }
 

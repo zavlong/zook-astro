@@ -44,6 +44,7 @@ export interface PlanetarySurfaceTarget {
   stars: RealisticStarNode[];
   colonyDesignation?: ColonyDesignation;
   empireColor?: string;
+  colonyPopulation?: number;
   planetaryNebula?: PlanetaryNebulaData | null;
 }
 
@@ -231,6 +232,7 @@ export const PlanetarySurfaceApp: React.FC<PlanetarySurfaceAppProps> = ({
         stars={currentTarget.stars}
         colonyDesignation={currentTarget.colonyDesignation}
         empireColor={currentTarget.empireColor}
+        colonyPopulation={currentTarget.colonyPopulation}
         planetaryNebula={currentTarget.planetaryNebula ?? null}
         layoutMode="full-bleed"
         showUI={showUI}

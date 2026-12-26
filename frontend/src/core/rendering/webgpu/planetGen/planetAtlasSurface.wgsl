@@ -56,8 +56,10 @@ struct SurfaceViewUniforms {
   starColor: vec4<f32>,
   // 256..271 (.rgb = colony city accent color, .w = colonyIntensity)
   colonyColorIntensity: vec4<f32>,
-  // 272..287 (.x = colonyType, .y = planetSeedLow, .z = planetSeedHigh, .w = 0)
+  // 272..287 (.x = colonyType, .y = planetSeedLow, .z = planetSeedHigh, .w = cityCount)
   colonyParams: vec4<f32>,
+  // 288..799 discrete random flat non-ice city sites (.xyz = unit dir, .w = radiusRad)
+  citySites: array<vec4<f32>, 32>,
 };
 
 @group(0) @binding(0) var<uniform> u: SurfaceViewUniforms;
@@ -254,19 +256,41 @@ fn evaluateLayerColor(raw: vec4<f32>, dir: vec3<f32>, fissureCurv: f32) -> vec3<
   landCol = mix(landCol, fissureCol, iceFissureMask * 0.88);
   var biomeCol = mix(landCol, waterCol, oceanMask);
 
-  // Colony city urban footprints & luminous metropolitan markers on dry land (Sat + Biomes)
-  if (u.colonyColorIntensity.w > 0.01 && u.isNoSurface < 0.5 && u.isMolten < 0.5 && oceanMask < 0.5) {
+  // Discrete flat non-ice Colony City Biome on dry land (Sat + Biomes)
+  let cityCount = min(u32(max(0.0, u.colonyParams.w) + 0.5), MAX_COLONY_CITIES);
+  if (
+    cityCount > 0u &&
+    u.colonyColorIntensity.w > 0.01 &&
+    u.isNoSurface < 0.5 &&
+    u.isMolten < 0.5 &&
+    oceanMask < 0.08 &&
+    landSnowMask < 0.08 &&
+    seaIceMask < 0.08
+  ) {
     let seedLow = u32(max(0.0, u.colonyParams.y) + 0.5);
     let seedHigh = u32(max(0.0, u.colonyParams.z) + 0.5);
     let citySeed = seedLow | (seedHigh << 16u);
-    let cInfo = sampleColonyCityDensity(dir, citySeed, u.colonyColorIntensity.w, u.colonyParams.x);
-    let cDen = cInfo.x;
-    if (cDen > 0.16) {
-      let cMask = smoothstep(0.16, 0.55, cDen);
-      let coreDot = smoothstep(0.66, 0.88, cDen);
-      let urbanBase = vec3<f32>(0.42, 0.44, 0.48);
-      biomeCol = mix(biomeCol, urbanBase, cMask * 0.62);
-      biomeCol = mix(biomeCol, u.colonyColorIntensity.rgb, clamp(cMask * 0.34 + coreDot * 0.85, 0.0, 0.95));
+    let dCity = normalize(dir);
+    var cDen: f32 = 0.0;
+    for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
+      let csmp = evalSingleCitySite(dCity, u.citySites[ci], ci, citySeed);
+      if (csmp.x > cDen) {
+        cDen = csmp.x;
+      }
+    }
+    if (cDen > 0.14) {
+      let cMask = smoothstep(0.14, 0.45, cDen);
+      let coreDot = smoothstep(0.55, 0.85, cDen);
+      let urbanSlate = vec3<f32>(0.50, 0.55, 0.62);
+      if (u.displayLayer == 1u) {
+        // Distinct City Biome swatch on Biomes layer
+        let cityBiomeCol = mix(urbanSlate, u.colonyColorIntensity.rgb, 0.36);
+        biomeCol = mix(biomeCol, cityBiomeCol, clamp(cMask * 0.90 + coreDot * 0.10, 0.0, 1.0));
+        biomeCol = mix(biomeCol, u.colonyColorIntensity.rgb, coreDot * 0.55);
+      } else {
+        biomeCol = mix(biomeCol, urbanSlate * 0.86, cMask * 0.72);
+        biomeCol = mix(biomeCol, u.colonyColorIntensity.rgb, clamp(cMask * 0.35 + coreDot * 0.82, 0.0, 0.95));
+      }
     }
   }
 

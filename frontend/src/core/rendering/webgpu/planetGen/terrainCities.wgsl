@@ -30,8 +30,9 @@ struct TerrainUniforms {
   anchorCell: vec4<i32>,
   anchorFrac: vec4<f32>,
   tileRelCam: vec4<f32>,
-  colonyMeta: vec4<f32>,  // (.x = intensity, .y = colonyType, .z = pressurizedMode, .w = 0)
+  colonyMeta: vec4<f32>,  // (.x = intensity, .y = colonyType, .z = pressurizedMode, .w = cityCount)
   colonyColor: vec4<f32>, // (.rgb = city accent / night-light color, .w = 1)
+  citySites: array<vec4<f32>, 32>,
 };
 
 struct CityInstance {
@@ -73,9 +74,11 @@ fn posModI32(a: i32, m: i32) -> i32 {
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let cityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
   if (
     gid.x >= 96u ||
     gid.y >= 96u ||
+    cityCount == 0u ||
     u.colonyMeta.x <= 0.01 ||
     u.flags.z >= 0.5 ||
     u.flags.w >= 0.5
@@ -147,12 +150,17 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   let posE = camE0 + localOffE;
   let posN = camN0 + localOffN;
 
-  // Evaluate shared planet-anchored colony city density field
+  // Evaluate discrete flat non-ice colony city sites
   let invR = 1.0 / max(u.anchorDir.w, 1000.0);
   let dir3D = normalize(ad + (u.east.xyz * posE + u.north.xyz * posN) * invR);
   let seed = u.planet.planetSeed;
-  let cityInfo = sampleColonyCityDensity(dir3D, seed, u.colonyMeta.x, u.colonyMeta.y);
-  let cityDensity = cityInfo.x;
+  var cityDensity: f32 = 0.0;
+  for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
+    let csmp = evalSingleCitySite(dir3D, u.citySites[ci], ci, seed);
+    if (csmp.x > cityDensity) {
+      cityDensity = csmp.x;
+    }
+  }
   if (cityDensity <= 0.16) {
     return;
   }
@@ -195,7 +203,14 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   let curDrop = (posE * posE + posN * posN) * (0.5 * invR);
   let trueGroundM = heightM + curDrop;
   let hasOcean = u.flags.y > 0.5 && u.planet.seaLevel > 0.001;
-  if ((hasOcean && trueGroundM <= 1.5) || slope >= 0.26 || lf.x >= 0.08) {
+  // Strictly dry, strictly flat land (`slope < 0.14`), non-lava
+  if ((hasOcean && trueGroundM <= 1.5) || slope >= 0.14 || lf.x >= 0.08) {
+    return;
+  }
+  // Strictly never spawn on ice or snowpacks
+  let hasFreeze = step(1.0, u.sunDir.w) * (1.0 - u.flags.z);
+  let altNorm = clamp((smp.x - u.planet.seaLevel) / max(0.01, 1.0 - u.planet.seaLevel), 0.0, 1.0);
+  if (hasFreeze > 0.5 && (smp.y <= u.sunDir.w + 8.0 || (altNorm > 0.48 && smp.y <= u.sunDir.w + 18.0))) {
     return;
   }
 

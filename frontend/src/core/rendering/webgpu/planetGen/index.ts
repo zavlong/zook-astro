@@ -185,14 +185,22 @@ export {
 } from './terrainRockIceMesh';
 
 export {
+  MAX_COLONY_CITIES,
+  CITY_BIOME_COLOR,
   colonyDesignationToTypeIndex,
   computeColonyPressurizedMode,
-  sampleColonyCityDensityCpu,
-  generateFibonacciCityCandidates,
-  findColonyCityLandingCoords,
+  computeTargetCityCount,
+  evalSingleCitySiteCpu,
+  sampleColonyCitySitesCpu,
+  packCitySitesFloat32,
+  generateRandomCityCandidateDirs,
+  selectFlatNonIceCitySites,
+  resolveColonyCitySitesGpu,
+  applyCityBiomeToTelemetry,
+  type ColonyCitySite,
   type ColonyCitySample,
-  type ColonyCityLandingResult,
-  type CityQueryPointFn,
+  type CityCandidateTaps,
+  type BatchQueryPointsFn,
 } from './planetCityField';
 
 export {

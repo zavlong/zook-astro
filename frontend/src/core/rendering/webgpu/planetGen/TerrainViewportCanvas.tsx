@@ -28,8 +28,11 @@ import terrainWaterWgsl from './terrainWater.wgsl?raw';
 import type { ColonyDesignation } from '../../../data/empireData';
 import { getColonyCityLightConfig } from '../../../../components/stargen/rendering/cityLightsTextureGen';
 import {
+  applyCityBiomeToTelemetry,
   colonyDesignationToTypeIndex,
   computeColonyPressurizedMode,
+  packCitySitesFloat32,
+  type ColonyCitySite,
 } from './planetCityField';
 import {
   createCanvasPropState,
@@ -110,6 +113,7 @@ export interface TerrainViewportCanvasProps {
   displayLayer?: number;
   colonyDesignation?: ColonyDesignation;
   empireColor?: string;
+  citySites?: readonly ColonyCitySite[];
   onCoordsChange?: (coords: { lat: number; lon: number }) => void;
   onGroundTelemetry?: (telemetry: SurfacePointTelemetry) => void;
   onHeadingChange?: (headingDeg: number) => void;
@@ -345,6 +349,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       displayLayer = 0,
       colonyDesignation,
       empireColor,
+      citySites,
       onCoordsChange,
       onGroundTelemetry,
       onHeadingChange,
@@ -398,6 +403,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       lastReportMs: number;
       lastHeadingDeg: number;
       lastTelemetry: SurfacePointTelemetry | null;
+      lastRawSample: { elevation: number; temperatureK: number; moisture: number; cloudDensity: number } | null;
       lastReportedElevM: number;
       lastElevEmitMs: number;
     }>({
@@ -435,6 +441,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       lastReportMs: 0,
       lastHeadingDeg: -1,
       lastTelemetry: null,
+      lastRawSample: null,
       lastReportedElevM: NaN,
       lastElevEmitMs: 0,
     });
@@ -457,6 +464,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       displayLayer,
       colonyDesignation,
       empireColor,
+      citySites,
       onCoordsChange,
       onGroundTelemetry,
       onHeadingChange,
@@ -479,6 +487,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       displayLayer,
       colonyDesignation,
       empireColor,
+      citySites,
       onCoordsChange,
       onGroundTelemetry,
       onHeadingChange,
@@ -551,14 +560,25 @@ export const TerrainViewportCanvas = React.forwardRef<
           ? Math.max(0, Number((basePressure * Math.exp(-liveElevKm / scaleHeightKm)).toFixed(3)))
           : basePressure;
       const ll = tangentFrameToLatLonDeg(s.frame, p.resolvedRadiusM);
-      p.onGroundTelemetry({
+      const baseTel: SurfacePointTelemetry = {
         ...s.lastTelemetry,
         lat: +ll.lat.toFixed(2),
         lon: +ll.lon.toFixed(2),
         elevationMeters: liveElevM,
         elevationKm: liveElevKm,
         pressureBar: localPressure,
-      });
+      };
+      p.onGroundTelemetry(
+        applyCityBiomeToTelemetry(
+          baseTel,
+          s.frame.anchorDir,
+          s.lastRawSample,
+          p.params,
+          p.palette,
+          p.citySites,
+          p.colonyDesignation
+        )
+      );
     };
 
     const sampleGroundHeight = (force = false) => {
@@ -579,6 +599,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       queryPlanetPointGpu(cur.lat, cur.lon, p.params, p.palette, p.planet, p.moon)
         .then((res) => {
           if (!res) return;
+          s.lastRawSample = res.raw;
           s.lastTelemetry = res.telemetry;
           if (!s.centerHeights) {
             s.groundHeightM = elevationToGroundMeters(
@@ -588,7 +609,17 @@ export const TerrainViewportCanvas = React.forwardRef<
               p.palette.isNoSurface,
               p.params.maxElevationMeters
             );
-            p.onGroundTelemetry?.(res.telemetry);
+            p.onGroundTelemetry?.(
+              applyCityBiomeToTelemetry(
+                res.telemetry,
+                s.frame.anchorDir,
+                res.raw,
+                p.params,
+                p.palette,
+                p.citySites,
+                p.colonyDesignation
+              )
+            );
           } else {
             emitLiveGroundTelemetry(true);
           }
@@ -714,7 +745,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
         });
         const terrainBuf = ctx.device.createBuffer({
-          size: 464,
+          size: 976,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const skyBG = ctx.device.createBindGroup({
@@ -780,7 +811,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         const skyStaging = new ArrayBuffer(352);
         const bakeStaging = new ArrayBuffer(176);
         const ringMetaStaging = new ArrayBuffer(CLIPMAP_RING_META_BYTE_LENGTH);
-        const terrainStaging = new ArrayBuffer(464);
+        const terrainStaging = new ArrayBuffer(976);
 
         gpuRef.current = {
           ctx,
@@ -1190,10 +1221,12 @@ export const TerrainViewportCanvas = React.forwardRef<
         tf[108] = colonyCfg ? colonyCfg.intensity : 0.0;
         tf[109] = colonyType;
         tf[110] = pressurizedMode ? 1.0 : 0.0;
-        tf[111] = 0.0;
+        const citySiteCount = colonyCfg ? packCitySitesFloat32(p.citySites, tf, 116) : packCitySitesFloat32(undefined, tf, 116);
+        tf[111] = citySiteCount;
         writeHex4(tf, 112, colonyCfg ? colonyCfg.colorHex : '#ffbe5c', 1.0);
         g.ctx.device.queue.writeBuffer(g.terrainBuf, 0, g.terrainStaging);
 
+        const firstCity = p.citySites && p.citySites[0] ? `${p.citySites[0].lat},${p.citySites[0].lon}` : '';
         const bakeKey = [
           p.params.planetSeed,
           p.params.seaLevel.toFixed(4),
@@ -1210,6 +1243,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           p.pressureBar.toFixed(3),
           Math.round(p.resolvedRadiusM),
           p.colonyDesignation ?? '',
+          citySiteCount,
+          firstCity,
           s.frame.anchorDir[0].toFixed(7),
           s.frame.anchorDir[1].toFixed(7),
           s.frame.anchorDir[2].toFixed(7),
@@ -1230,7 +1265,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           p.palette.hasLiquid &&
           p.params.seaLevel > 0.001;
         const drawCities =
-          Boolean(colonyCfg && colonyCfg.intensity > 0.01) &&
+          Boolean(colonyCfg && colonyCfg.intensity > 0.01 && citySiteCount > 0) &&
           !p.palette.isNoSurface &&
           !p.palette.isMolten;
         const drawWater = p.palette.hasLiquid && !p.palette.isNoSurface && p.params.seaLevel > 0.001;
