@@ -1191,6 +1191,12 @@ export const TerrainViewportCanvas = React.forwardRef<
           p.palette.hasLiquid &&
           p.params.seaLevel > 0.001 &&
           p.palette.freezingPointK > 1;
+        const drawMarineFlora =
+          !p.palette.isNoSurface &&
+          !p.palette.isMolten &&
+          p.palette.hasBiosphere &&
+          p.palette.hasLiquid &&
+          p.params.seaLevel > 0.001;
         const drawWater = p.palette.hasLiquid && !p.palette.isNoSurface && p.params.seaLevel > 0.001;
         const enc = g.ctx.device.createCommandEncoder();
         const needsFullRebake = bakeKey !== g.lastBakeKey;
@@ -1268,6 +1274,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             drawTrees,
             drawRocks,
             drawIcebergs,
+            drawMarineFlora,
             treesDirty: clipUpdate.treesDirty,
             rocksDirty,
           });
@@ -1352,6 +1359,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           drawTrees,
           drawRocks,
           drawIcebergs,
+          drawMarineFlora,
         });
 
         // Draw translucent 3D liquid water layer over nested clipmap rings (surface indices only — zero skirts)

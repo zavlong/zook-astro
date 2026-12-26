@@ -237,6 +237,27 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   }
   let waveN = normalize(vec3<f32>(gX * (1.0 - seaIceMask), 1.0, gZ * (1.0 - seaIceMask)));
 
+  // Planet-anchored drifting surface algae blooms & floating Sargassum mats on living worlds
+  let hasBio = u.flags.x > 0.5 && isMolten < 0.5;
+  var bloomMask: f32 = 0.0;
+  var matMask: f32 = 0.0;
+  var matDetail: f32 = 0.5;
+  if (hasBio && seaIceMask < 0.95) {
+    let aDrift = vec3<f32>(u.cameraMeta.w * 0.64, 0.0, -u.cameraMeta.w * 0.42);
+    let bloom1 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + aDrift, 8u), seed + 31121u);
+    let bloom2 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + aDrift * 0.65, 7u), seed + 31799u);
+    let shelfBoost = 0.38 + 0.62 * exp(-depthM * 0.012);
+    bloomMask = smoothstep(0.46, 0.78, bloom1 * 0.60 + bloom2 * 0.40) * shelfBoost * (1.0 - seaIceMask);
+
+    let matFade = 1.0 - smootherstep(1200.0, 2800.0, dist);
+    if (matFade > 0.005) {
+      let mCoarse = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + aDrift * 1.1, 5u), seed + 32413u);
+      matDetail = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + aDrift * 1.35, 3u), seed + 32993u);
+      let matGate = smoothstep(0.48, 0.72, bloom1 * 0.55 + mCoarse * 0.45);
+      matMask = smoothstep(0.42, 0.74, mCoarse * 0.62 + matDetail * 0.38) * matGate * matFade * (1.0 - seaIceMask);
+    }
+  }
+
   // Underwater Snell's window + total internal reflection when looking UP from beneath sea level
   if (isUnderwater) {
     let underN = -waveN;
@@ -246,7 +267,12 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
     let waterFogCol = mix(u.oceanShallow.rgb, u.oceanDeep.rgb, smoothstep(0.0, 0.72, subDepth)) * (0.20 + 0.80 * dayFactor);
     let tirCol = mix(u.oceanDeep.rgb, u.oceanShallow.rgb * 0.65, ndvUnder * 0.55) * (0.28 + 0.72 * dayFactor);
     let sunGlint = pow(max(0.0, dot(reflect(-L, underN), -V)), 42.0) * dayFactor * 0.85;
-    let windowCol = mix(skyReflectCol * 1.25, starTint * 1.65, clamp(sunGlint, 0.0, 0.95));
+    var windowCol = mix(skyReflectCol * 1.25, starTint * 1.65, clamp(sunGlint, 0.0, 0.95));
+    // Backlit floating algae rafts cast organic canopy silhouettes over Snell's window
+    if (matMask > 0.01 || bloomMask > 0.05) {
+      let algaeTintU = mix(u.flora.rgb * 0.42, u.oceanShallow.rgb * vec3<f32>(0.45, 0.85, 0.48), 0.32) * (0.28 + 0.72 * dayFactor);
+      windowCol = mix(windowCol, algaeTintU, clamp(matMask * 0.72 + bloomMask * 0.22, 0.0, 0.82));
+    }
     var underCol = mix(tirCol, windowCol, snell);
     let iceCol = mix(u.oceanShallow.rgb, u.ice.rgb, 0.55) * (0.25 + 0.75 * dayFactor);
     underCol = mix(underCol, iceCol, smootherstep(0.10, 0.70, seaIceMask));
@@ -257,19 +283,29 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   }
 
   let trans = exp(-depthM * 0.075);
-  let bodyCol = mix(u.oceanDeep.rgb, u.oceanShallow.rgb * 1.08, exp(-depthM * 0.045));
+  var bodyCol = mix(u.oceanDeep.rgb, u.oceanShallow.rgb * 1.08, exp(-depthM * 0.045));
+  if (bloomMask > 0.005) {
+    let bloomCol = mix(u.oceanShallow.rgb * vec3<f32>(0.55, 1.15, 0.72), u.flora.rgb, 0.58);
+    bodyCol = mix(bodyCol, bloomCol, bloomMask * 0.62);
+  }
   let ndl = max(0.0, dot(waveN, L));
   let ambient = mix(vec3<f32>(0.08, 0.09, 0.13), skyReflectCol, 0.55);
   var waterLit = bodyCol * (ambient * 0.42 + starTint * ndl * 0.92);
 
   let ndv = max(0.0, dot(waveN, V));
   let fresnel = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
-  waterLit = mix(waterLit, skyReflectCol * 1.08, clamp(fresnel * 0.88, 0.0, 0.86));
+  waterLit = mix(waterLit, skyReflectCol * 1.08, clamp(fresnel * 0.88 * (1.0 - matMask * 0.72), 0.0, 0.86));
 
   let H = normalize(L + V);
   let ndh = max(0.0, dot(waveN, H));
-  let spec = (pow(ndh, 180.0) * 1.35 + pow(ndh, 28.0) * 0.25) * dayFactor * (1.0 - seaIceMask);
+  let spec = (pow(ndh, 180.0) * 1.35 + pow(ndh, 28.0) * 0.25) * dayFactor * (1.0 - seaIceMask) * (1.0 - matMask * 0.88);
   waterLit = waterLit + starTint * spec;
+
+  if (matMask > 0.005) {
+    let matBase = mix(u.flora.rgb * 0.85, u.flora.rgb * vec3<f32>(1.15, 1.10, 0.65), matDetail);
+    let matLit = matBase * (ambient * 0.48 + starTint * max(0.18, ndl) * 0.96);
+    waterLit = mix(waterLit, matLit, matMask * 0.92);
+  }
 
   let foamFade = 1.0 - smootherstep(1400.0, 4500.0, dist);
   let foamPhase = planetWavePhase(splitPlanetCell(aCell, aFrac, lp, 6u), vec3<f32>(1.0, 0.0, 1.0));
@@ -290,7 +326,8 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
 
   let shoreFeather = smoothstep(0.0, 2.0, depthM);
   let liquidAlpha = clamp(1.0 - trans * 0.84, 0.18, 0.985);
-  let outAlpha = mix(max(liquidAlpha, fresnel * 0.78), 1.0, smootherstep(0.25, 0.80, seaIceMask)) * shoreFeather;
+  var outAlpha = mix(max(liquidAlpha, fresnel * 0.78), 1.0, smootherstep(0.25, 0.80, seaIceMask)) * shoreFeather;
+  outAlpha = max(outAlpha, matMask * 0.92 * shoreFeather);
   let finalAlpha = max(outAlpha, foamBand * 0.58);
 
   outCol = outCol / (vec3<f32>(0.88) + outCol * 0.32);

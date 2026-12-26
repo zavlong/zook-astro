@@ -11,7 +11,14 @@ import planetCellNoiseWgsl from './planetCellNoise.wgsl?raw';
 import terrainLeafAtlasComputeWgsl from './terrainLeafAtlasCompute.wgsl?raw';
 import terrainTreesWgsl from './terrainTrees.wgsl?raw';
 import terrainRocksIceWgsl from './terrainRocksIce.wgsl?raw';
+import terrainMarineFloraWgsl from './terrainMarineFlora.wgsl?raw';
 import type { SharedPlanetGpuContext } from './sharedPlanetGpu';
+import {
+  MARINE_INSTANCE_STRIDE,
+  MARINE_MAX_PER_VARIANT,
+  MARINE_VARIANT_COUNT,
+  createProceduralMarineFloraAtlasMeshes,
+} from './terrainMarineFloraMesh';
 import {
   TREE_ARCHETYPE_COUNT,
   TREE_MAX_PER_ARCHETYPE,
@@ -45,6 +52,9 @@ export interface SharedPropResources {
   icePlacePipeline: GPUComputePipeline;
   iceLod0Pipeline: GPURenderPipeline;
   iceLod1Pipeline: GPURenderPipeline;
+  marinePlacePipeline: GPUComputePipeline;
+  marineLod0Pipeline: GPURenderPipeline;
+  marineLod1Pipeline: GPURenderPipeline;
 
   treeLod0VBuf: GPUBuffer;
   treeLod0IBuf: GPUBuffer;
@@ -69,6 +79,13 @@ export interface SharedPropResources {
   iceLod1VBuf: GPUBuffer;
   iceLod1IBuf: GPUBuffer;
   iceLod1Ranges: ReadonlyArray<PropVariantRange>;
+
+  marineLod0VBuf: GPUBuffer;
+  marineLod0IBuf: GPUBuffer;
+  marineLod0Ranges: ReadonlyArray<PropVariantRange>;
+  marineLod1VBuf: GPUBuffer;
+  marineLod1IBuf: GPUBuffer;
+  marineLod1Ranges: ReadonlyArray<PropVariantRange>;
 }
 
 export interface CanvasPropState {
@@ -81,6 +98,9 @@ export interface CanvasPropState {
   iceInstancesBuf: GPUBuffer;
   iceIndirectBuf: GPUBuffer;
   iceIndirectResetU32: Uint32Array;
+  marineInstancesBuf: GPUBuffer;
+  marineIndirectBuf: GPUBuffer;
+  marineIndirectResetU32: Uint32Array;
 
   treePlaceBG: GPUBindGroup;
   treeLod0BGs: GPUBindGroup[];
@@ -92,6 +112,9 @@ export interface CanvasPropState {
   icePlaceBG: GPUBindGroup;
   iceLod0BGs: GPUBindGroup[];
   iceLod1BGs: GPUBindGroup[];
+  marinePlaceBG: GPUBindGroup;
+  marineLod0BGs: GPUBindGroup[];
+  marineLod1BGs: GPUBindGroup[];
 }
 
 function makeBuf(device: GPUDevice, label: string, data: ArrayBufferView, usage: GPUBufferUsageFlags): GPUBuffer {
@@ -120,7 +143,7 @@ export async function createSharedPropResources(
   compileShaderOrThrow: (device: GPUDevice, label: string, code: string) => Promise<GPUShaderModule>
 ): Promise<SharedPropResources> {
   const device = ctx.device;
-  const [leafMod, treeMod, rockIceMod] = await Promise.all([
+  const [leafMod, treeMod, rockIceMod, marineMod] = await Promise.all([
     compileShaderOrThrow(device, 'terrainLeafAtlasComputeModule', terrainLeafAtlasComputeWgsl),
     compileShaderOrThrow(
       device,
@@ -131,6 +154,11 @@ export async function createSharedPropResources(
       device,
       'terrainRocksIceModule',
       `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainRocksIceWgsl}`
+    ),
+    compileShaderOrThrow(
+      device,
+      'terrainMarineFloraModule',
+      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainMarineFloraWgsl}`
     ),
   ]);
 
@@ -171,6 +199,9 @@ export async function createSharedPropResources(
     icePlacePipeline,
     iceLod0Pipeline,
     iceLod1Pipeline,
+    marinePlacePipeline,
+    marineLod0Pipeline,
+    marineLod1Pipeline,
   ] = await Promise.all([
     device.createComputePipelineAsync({
       label: 'terrainLeafAtlasGenPipeline',
@@ -251,6 +282,27 @@ export async function createSharedPropResources(
       primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
       depthStencil: revZDepth,
     }),
+    device.createComputePipelineAsync({
+      label: 'terrainMarinePlacePipeline',
+      layout: 'auto',
+      compute: { module: marineMod, entryPoint: 'cs_place_marine_flora' },
+    }),
+    device.createRenderPipelineAsync({
+      label: 'terrainMarineLod0Pipeline',
+      layout: 'auto',
+      vertex: { module: marineMod, entryPoint: 'vs_marine_lod0', buffers: [propVertexLayout] },
+      fragment: { module: marineMod, entryPoint: 'fs_marine', targets: [{ format: ctx.format }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: revZDepth,
+    }),
+    device.createRenderPipelineAsync({
+      label: 'terrainMarineLod1Pipeline',
+      layout: 'auto',
+      vertex: { module: marineMod, entryPoint: 'vs_marine_lod1', buffers: [propVertexLayout] },
+      fragment: { module: marineMod, entryPoint: 'fs_marine', targets: [{ format: ctx.format }] },
+      primitive: { topology: 'triangle-list', cullMode: 'none' },
+      depthStencil: revZDepth,
+    }),
   ]);
 
   // Generate 512×512 procedural leaf-cluster atlas ONCE at startup
@@ -281,6 +333,7 @@ export async function createSharedPropResources(
   const trees = createBiomeTreeAtlasMeshes();
   const rocks = createProceduralRockAtlasMeshes();
   const ice = createProceduralIcebergAtlasMeshes();
+  const marine = createProceduralMarineFloraAtlasMeshes();
 
   return {
     leafAtlasTex,
@@ -295,6 +348,9 @@ export async function createSharedPropResources(
     icePlacePipeline,
     iceLod0Pipeline,
     iceLod1Pipeline,
+    marinePlacePipeline,
+    marineLod0Pipeline,
+    marineLod1Pipeline,
 
     treeLod0VBuf: makeBuf(device, 'treeLod0V', trees.lod0.vertices, GPUBufferUsage.VERTEX),
     treeLod0IBuf: makeBuf(device, 'treeLod0I', trees.lod0.indices, GPUBufferUsage.INDEX),
@@ -319,6 +375,13 @@ export async function createSharedPropResources(
     iceLod1VBuf: makeBuf(device, 'iceLod1V', ice.lod1.vertices, GPUBufferUsage.VERTEX),
     iceLod1IBuf: makeBuf(device, 'iceLod1I', ice.lod1.indices, GPUBufferUsage.INDEX),
     iceLod1Ranges: ice.lod1.variantRanges,
+
+    marineLod0VBuf: makeBuf(device, 'marineLod0V', marine.lod0.vertices, GPUBufferUsage.VERTEX),
+    marineLod0IBuf: makeBuf(device, 'marineLod0I', marine.lod0.indices, GPUBufferUsage.INDEX),
+    marineLod0Ranges: marine.lod0.variantRanges,
+    marineLod1VBuf: makeBuf(device, 'marineLod1V', marine.lod1.vertices, GPUBufferUsage.VERTEX),
+    marineLod1IBuf: makeBuf(device, 'marineLod1I', marine.lod1.indices, GPUBufferUsage.INDEX),
+    marineLod1Ranges: marine.lod1.variantRanges,
   };
 }
 
@@ -374,6 +437,21 @@ export function createCanvasPropState(
   const iceIndirectBuf = device.createBuffer({
     label: 'terrainIceIndirectBuf',
     size: iceIndirectResetU32.byteLength,
+    usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST,
+  });
+
+  const MARINE_SLICE = MARINE_MAX_PER_VARIANT * MARINE_INSTANCE_STRIDE; // 98,304 B (256-aligned)
+  const marineInstancesBuf = device.createBuffer({
+    label: 'terrainMarineInstancesBuf',
+    size: MARINE_VARIANT_COUNT * MARINE_SLICE,
+    usage: GPUBufferUsage.STORAGE,
+  });
+  const marineIndirectResetU32 = new Uint32Array(MARINE_VARIANT_COUNT * 2 * 5);
+  fillIndirectArgs(marineIndirectResetU32, 0, res.marineLod0Ranges);
+  fillIndirectArgs(marineIndirectResetU32, MARINE_VARIANT_COUNT, res.marineLod1Ranges);
+  const marineIndirectBuf = device.createBuffer({
+    label: 'terrainMarineIndirectBuf',
+    size: marineIndirectResetU32.byteLength,
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST,
   });
 
@@ -499,6 +577,41 @@ export function createCanvasPropState(
     );
   }
 
+  const marinePlaceBG = device.createBindGroup({
+    layout: res.marinePlacePipeline.getBindGroupLayout(0),
+    entries: [
+      { binding: 0, resource: { buffer: terrainBuf } },
+      { binding: 1, resource: { buffer: ringMetaBuf } },
+      { binding: 2, resource: { buffer: bakedSamplesBuf } },
+      { binding: 3, resource: { buffer: bakedNormalsBuf } },
+      { binding: 4, resource: { buffer: marineInstancesBuf } },
+      { binding: 5, resource: { buffer: marineIndirectBuf } },
+    ],
+  });
+  const marineLod0BGs: GPUBindGroup[] = [];
+  const marineLod1BGs: GPUBindGroup[] = [];
+  for (let v = 0; v < MARINE_VARIANT_COUNT; v++) {
+    const sliceRes = { buffer: marineInstancesBuf, offset: v * MARINE_SLICE, size: MARINE_SLICE };
+    marineLod0BGs.push(
+      device.createBindGroup({
+        layout: res.marineLod0Pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: terrainBuf } },
+          { binding: 6, resource: sliceRes },
+        ],
+      })
+    );
+    marineLod1BGs.push(
+      device.createBindGroup({
+        layout: res.marineLod1Pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: terrainBuf } },
+          { binding: 6, resource: sliceRes },
+        ],
+      })
+    );
+  }
+
   return {
     treeInstancesBuf,
     treeIndirectBuf,
@@ -509,6 +622,9 @@ export function createCanvasPropState(
     iceInstancesBuf,
     iceIndirectBuf,
     iceIndirectResetU32,
+    marineInstancesBuf,
+    marineIndirectBuf,
+    marineIndirectResetU32,
     treePlaceBG,
     treeLod0BGs,
     treeLod1BGs,
@@ -519,6 +635,9 @@ export function createCanvasPropState(
     icePlaceBG,
     iceLod0BGs,
     iceLod1BGs,
+    marinePlaceBG,
+    marineLod0BGs,
+    marineLod1BGs,
   };
 }
 
@@ -531,6 +650,7 @@ export function dispatchPropPlacement(
     drawTrees: boolean;
     drawRocks: boolean;
     drawIcebergs: boolean;
+    drawMarineFlora: boolean;
     treesDirty: boolean;
     rocksDirty: boolean;
   }
@@ -559,13 +679,21 @@ export function dispatchPropPlacement(
     pass.dispatchWorkgroups(16, 16, 1);
     pass.end();
   }
+  if (opts.drawMarineFlora && opts.rocksDirty) {
+    device.queue.writeBuffer(state.marineIndirectBuf, 0, state.marineIndirectResetU32.buffer);
+    const pass = enc.beginComputePass();
+    pass.setPipeline(res.marinePlacePipeline);
+    pass.setBindGroup(0, state.marinePlaceBG);
+    pass.dispatchWorkgroups(20, 20, 1);
+    pass.end();
+  }
 }
 
 export function encodePropDraws(
   pass: GPURenderPassEncoder,
   res: SharedPropResources,
   state: CanvasPropState,
-  opts: { drawTrees: boolean; drawRocks: boolean; drawIcebergs: boolean }
+  opts: { drawTrees: boolean; drawRocks: boolean; drawIcebergs: boolean; drawMarineFlora: boolean }
 ): void {
   if (opts.drawRocks) {
     pass.setPipeline(res.rockLod0Pipeline);
@@ -602,6 +730,24 @@ export function encodePropDraws(
     }
   }
 
+  // Underwater seaweed & corals (drawn before translucent water so shallow reefs refract beneath waves)
+  if (opts.drawMarineFlora) {
+    pass.setPipeline(res.marineLod0Pipeline);
+    pass.setVertexBuffer(0, res.marineLod0VBuf);
+    pass.setIndexBuffer(res.marineLod0IBuf, 'uint32');
+    for (let v = 0; v < MARINE_VARIANT_COUNT; v++) {
+      pass.setBindGroup(0, state.marineLod0BGs[v]);
+      pass.drawIndexedIndirect(state.marineIndirectBuf, v * 20);
+    }
+    pass.setPipeline(res.marineLod1Pipeline);
+    pass.setVertexBuffer(0, res.marineLod1VBuf);
+    pass.setIndexBuffer(res.marineLod1IBuf, 'uint32');
+    for (let v = 0; v < MARINE_VARIANT_COUNT; v++) {
+      pass.setBindGroup(0, state.marineLod1BGs[v]);
+      pass.drawIndexedIndirect(state.marineIndirectBuf, (MARINE_VARIANT_COUNT + v) * 20);
+    }
+  }
+
   if (opts.drawTrees) {
     pass.setPipeline(res.treeLod0Pipeline);
     pass.setVertexBuffer(0, res.treeLod0VBuf);
@@ -634,4 +780,6 @@ export function destroyCanvasPropState(state: CanvasPropState): void {
   state.rockIndirectBuf.destroy();
   state.iceInstancesBuf.destroy();
   state.iceIndirectBuf.destroy();
+  state.marineInstancesBuf.destroy();
+  state.marineIndirectBuf.destroy();
 }
