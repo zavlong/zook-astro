@@ -40,7 +40,8 @@ import {
 } from './terrainCityRuralMeshes';
 
 export const CITY_VARIANT_COUNT = 28;
-export const CITY_MAX_PER_VARIANT = 4096;
+export const CITY_GRID_DIM = 160;
+export const CITY_MAX_PER_VARIANT = CITY_GRID_DIM * CITY_GRID_DIM; // 25,600 (full grid ceiling — zero building drops)
 export const CITY_INSTANCE_STRIDE = 32; // 2 × vec4<f32>
 export const CITY_VERTEX_STRIDE = 32;   // pos(3) + nrm(3) + uv(2)
 

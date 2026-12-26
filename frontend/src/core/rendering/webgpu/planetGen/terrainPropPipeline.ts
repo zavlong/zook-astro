@@ -670,7 +670,7 @@ export function createCanvasPropState(
     usage: GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST,
   });
 
-  const CITY_SLICE = CITY_MAX_PER_VARIANT * CITY_INSTANCE_STRIDE; // 65,536 B (256-aligned)
+  const CITY_SLICE = CITY_MAX_PER_VARIANT * CITY_INSTANCE_STRIDE; // 819,200 B (256-aligned, full 160×160 grid ceiling)
   const cityInstancesBuf = device.createBuffer({
     label: 'terrainCityInstancesBuf',
     size: CITY_VARIANT_COUNT * CITY_SLICE,

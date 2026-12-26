@@ -1,6 +1,6 @@
 // Zook Astro — Stage 5 GPU-Driven Colony Buildings, Rural Props & Translucent Geodesic Domes (WGSL)
 //
-// 24 procedural archetypes across 2 LODs (`CITY_VARIANT_COUNT = 24`, `CITY_MAX_PER_VAR = 1024`):
+// 28 procedural archetypes across 2 LODs (`CITY_VARIANT_COUNT = 28`, `CITY_MAX_PER_VAR = 25600` = full 160×160 grid ceiling):
 //   0..9  : Species & general architecture (`Hivemind`, `Synthetic`, `Plantoid`, `Fungoid`,
 //           `Aquatic`, `BrutalistBlock`, `TerracedStepped`, `GlassSpire`, `ModularHex`,
 //           `NeoclassicalColonnade`)
@@ -62,7 +62,7 @@ struct ClipmapRingMeta {
 };
 
 const CITY_VARIANT_COUNT: u32 = 28u;
-const CITY_MAX_PER_VAR: u32 = 4096u;
+const CITY_MAX_PER_VAR: u32 = 25600u;
 const DOME_MAX_INSTANCES: u32 = 128u;
 const CITY_SCATTER_RADIUS_M: f32 = 1580.0;
 

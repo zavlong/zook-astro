@@ -5,8 +5,8 @@
 //   - Only spawns on worlds with liquid oceans AND active biospheres
 //     (`u.flags.x >= 0.5 && u.flags.y >= 0.5 && u.flags.z < 0.5 && u.flags.w < 0.5`).
 //   - Planet-anchored 4 m lattice (160×160, radius 300 m) with reef/kelp-grove clumping.
-//   - Depth-aware: lush photic reefs/kelp forests in shallows (<160 m) plus sparser
-//     bioluminescent abyssal coral oases & deep kelp on Ocean World seabeds (≥160 m).
+//   - Photic shallow-shelf only: strictly excluded from abyssal deep (`depthM >= 160 m`)
+//     and iceberg / freezing waters (`tempK <= freezingK + 12 K`).
 
 struct TerrainUniforms {
   viewProj: mat4x4<f32>,
@@ -162,12 +162,16 @@ fn cs_place_marine_flora(@builtin(global_invocation_id) gid: vec3<u32>) {
   let curDrop = (posE * posE + posN * posN) * (0.5 / max(u.anchorDir.w, 1000.0));
   let trueGroundM = hM + curDrop;
 
-  // Strictly submerged beneath unfrozen liquid ocean, gentle/moderate seabed slope
+  // Strictly submerged beneath unfrozen, non-iceberg photic liquid ocean (<160 m), gentle/moderate seabed slope
   if (trueGroundM >= -1.2) {
     return;
   }
+  let depthM = -trueGroundM;
+  if (depthM >= 160.0) {
+    return;
+  }
   let tempK = smp.y;
-  if (tempK <= u.sunDir.w - 2.0) {
+  if (u.sunDir.w > 1.0 && tempK <= u.sunDir.w + 12.0) {
     return;
   }
   let dTMarine = select(tempK - 273.15, tempK - u.sunDir.w, u.sunDir.w > 1.0);
@@ -178,26 +182,26 @@ fn cs_place_marine_flora(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  let depthM = -trueGroundM;
   // Planet-anchored reef grove & kelp bed clumping (~64 m + ~32 m)
   let lp = posE * u.east.xyz + posN * u.north.xyz;
   let clumpMacro = noise3DPlanetCell(splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, lp, 6u), seed + 43103u);
   let clumpMid = noise3DPlanetCell(splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, lp, 5u), seed + 43781u);
   let reefMask = clumpMacro * 0.65 + clumpMid * 0.35;
 
-  let isAbyssal = depthM >= 160.0;
-  let minMask = select(0.42, 0.48, isAbyssal);
+  let minMask: f32 = 0.42;
   if (reefMask < minMask) {
     return;
   }
+  let photicW = 1.0 - smootherstep(110.0, 160.0, depthM);
+  let iceFreeW = select(1.0, smootherstep(u.sunDir.w + 12.0, u.sunDir.w + 17.0, tempK), u.sunDir.w > 1.0);
   let heatMarineW = 1.0 - smootherstep(58.0, 85.0, dTMarine);
-  let spawnProb = select(0.58, 0.38, isAbyssal) * smoothstep(minMask, minMask + 0.25, reefMask) * heatMarineW;
+  let spawnProb = 0.58 * smoothstep(minMask, minMask + 0.25, reefMask) * heatMarineW * photicW * iceFreeW;
   if (hJit.z > spawnProb) {
     return;
   }
 
-  // Species selection: kelp forests in cool/temperate & deep oases; rich coral reefs in warm shallows
-  let kelpBias = smoothstep(320.0, 270.0, tempK) * 0.25 + select(0.0, 0.14, isAbyssal);
+  // Species selection: kelp forests in cool/temperate shallows; rich coral reefs in warm shallows
+  let kelpBias = smoothstep(320.0, 270.0, tempK) * 0.25;
   let vRoll = hSel.x;
   var variant: u32 = 0u;
   if (vRoll < 0.20 + kelpBias * 0.5) {
@@ -232,9 +236,7 @@ fn cs_place_marine_flora(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  let deepGlow = smoothstep(140.0, 650.0, depthM) * (0.45 + 0.55 * hSel.z);
-  let shallowGlow = mix(0.08, 0.22, hSel.z);
-  let bioGlow = max(shallowGlow, deepGlow);
+  let bioGlow = mix(0.08, 0.22, hSel.z);
 
   let outIdx = atomicAdd(&marineIndirectArgs[variant * 5u + 1u], 1u);
   if (outIdx >= MARINE_MAX_PER_VAR) {
