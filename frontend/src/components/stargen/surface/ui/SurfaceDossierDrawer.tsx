@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
-import { Shuffle, FlaskConical, Sprout, Activity, Building2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Shuffle, FlaskConical, Sprout, Activity, Building2, Layers } from 'lucide-react';
+import { renderInteriorComposition } from '../../../../core/rendering/planetPortraitRenderer';
 import type { RealisticPlanetBody } from '../../../../core/data/starSystemData';
 import type { RealisticMoon } from '../../../../types/astrophysics';
 import type {
@@ -58,7 +59,25 @@ export const SurfaceDossierDrawer: React.FC<SurfaceDossierDrawerProps> = ({
   isLoadingWorld = false,
   onGenerateAiImage,
 }) => {
-  const [tab, setTab] = useState<'telemetry' | 'chemistry' | 'ecosystem'>('telemetry');
+  const [tab, setTab] = useState<'telemetry' | 'interior' | 'chemistry' | 'ecosystem'>('telemetry');
+  const interiorCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const isMoon = Boolean(moon);
+  const rockFrac = isMoon && moon ? moon.rockFrac : planet.rockFrac;
+  const iceFrac = isMoon && moon ? moon.iceFrac : planet.iceFrac;
+  const gasFrac = isMoon && moon ? moon.gasFrac : planet.gasFrac;
+  const activeHydro = isMoon && moon ? moon.hydrosphere : planet.hydrosphere;
+  const rPct = Math.round((rockFrac ?? 0) * 100);
+  const iPct = Math.round((iceFrac ?? 0) * 100);
+  const gPct = Math.round((gasFrac ?? 0) * 100);
+
+  useEffect(() => {
+    const canvas = interiorCanvasRef.current;
+    if (!canvas || tab !== 'interior') return;
+    const isGG = Boolean(surfaceModel?.isGasGiant || surfaceModel?.isIceGiant);
+    const isSC = Boolean(surfaceModel?.isSupercritical);
+    renderInteriorComposition(canvas, rockFrac, iceFrac, gasFrac, activeHydro, isGG, isSC);
+  }, [tab, rockFrac, iceFrac, gasFrac, activeHydro, surfaceModel?.isGasGiant, surfaceModel?.isIceGiant, surfaceModel?.isSupercritical]);
 
   const activeTitle = moon
     ? `${moon.name} (${moon.moonClass})`
@@ -123,6 +142,7 @@ export const SurfaceDossierDrawer: React.FC<SurfaceDossierDrawerProps> = ({
             onChange={setTab}
             items={[
               { id: 'telemetry', label: 'Telemetry', icon: <Activity /> },
+              { id: 'interior', label: 'Interior', icon: <Layers /> },
               { id: 'chemistry', label: 'Chemistry', icon: <FlaskConical /> },
               { id: 'ecosystem', label: 'Ecosystem', icon: <Sprout /> },
             ]}
@@ -245,6 +265,46 @@ export const SurfaceDossierDrawer: React.FC<SurfaceDossierDrawerProps> = ({
                 </section>
               )}
             </div>
+          )}
+
+          {tab === 'interior' && (
+            <section className="flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="zk-label">Interior Layers</h3>
+                <Badge tone="accent" variant="soft">
+                  Cutaway
+                </Badge>
+              </div>
+              <div className="bg-[#050810] border border-line rounded-md p-3 flex items-center justify-center">
+                <canvas
+                  ref={interiorCanvasRef}
+                  width={320}
+                  height={210}
+                  className="w-full max-w-[320px] h-auto object-contain rounded"
+                />
+              </div>
+              <div className={`grid ${gPct > 0 ? 'grid-cols-3' : 'grid-cols-2'} gap-3 pt-2 border-t border-line`}>
+                <TelemetryStat size="sm" label="Rock" value={`${rPct}%`} />
+                <TelemetryStat size="sm" label="Ice" tone="accent" value={`${iPct}%`} />
+                {gPct > 0 && <TelemetryStat size="sm" label="Gas" tone="accent" value={`${gPct}%`} />}
+              </div>
+              {activeHydro && (
+                <div className="grid grid-cols-2 gap-3 pt-2 border-t border-line">
+                  <TelemetryStat
+                    size="sm"
+                    label="Liquid Layer"
+                    value={activeHydro.liqKm ? `${activeHydro.liqKm.toFixed(1)}` : '0'}
+                    unit="km"
+                  />
+                  <TelemetryStat
+                    size="sm"
+                    label="Ice Crust"
+                    value={activeHydro.crustKm ? `${activeHydro.crustKm.toFixed(1)}` : '0'}
+                    unit="km"
+                  />
+                </div>
+              )}
+            </section>
           )}
 
           {tab === 'chemistry' && surfaceModel && (

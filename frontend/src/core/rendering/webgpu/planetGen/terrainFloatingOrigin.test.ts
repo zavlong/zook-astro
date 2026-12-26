@@ -16,6 +16,7 @@ import {
   buildReverseZInfinitePerspectiveMatrix,
   compressSurfaceRadiusM,
   computeAnchorMetricMod,
+  computeAtmoFogDistanceScale,
   computePlanetCameraState,
   computePlanetCellOrigin,
   computeSunDirLocal,
@@ -86,19 +87,20 @@ describe('Stage 5 floating-origin tangent frame & terrain patch mesh', () => {
     expect(ll.lon).toBeCloseTo((10_000 / radiusM) * (180 / Math.PI), 4);
   });
 
-  it('applies upper-tail power elevation scaling across Earth (8.85 km), Mars (25 km), and low-g (40 km) worlds', () => {
+  it('applies upper-tail power elevation scaling so average 1g planets reach ~10 km peaks and low-g worlds reach 25–42 km', () => {
     expect(elevationToGroundMeters(0.25, 0.5, true, false)).toBe(0);
     expect(elevationToGroundMeters(0.5, 0.5, true, false)).toBe(0);
-    expect(elevationToGroundMeters(1.0, 0.5, true, false, 8850)).toBeCloseTo(8850, 3);
+    expect(elevationToGroundMeters(1.0, 0.5, true, false, 10500)).toBeCloseTo(10500, 3);
     expect(elevationToGroundMeters(1.0, 0.0, false, false, 25000)).toBeCloseTo(25000, 3);
     expect(elevationToGroundMeters(1.0, 0.0, false, false, 40000)).toBeCloseTo(40000, 3);
 
-    // Gentle plains below h=0.45 stay <= 4 km even on a 25 km Mars-like world
-    expect(elevationToGroundMeters(0.30, 0.0, false, false, 25000)).toBeCloseTo(1200, 2);
-    // Upper-tail mountain ranges / shield volcanoes shoot past 15 km at h=0.85 on 25 km Mars
-    expect(elevationToGroundMeters(0.85, 0.0, false, false, 25000)).toBeGreaterThan(15000);
+    // Gentle plains stay modest while real mountain peaks (altNorm ≈ 0.82) hit ~9+ km on average 1g planets
+    expect(elevationToGroundMeters(0.25, 0.0, false, false, 10500)).toBeLessThan(1200);
+    expect(elevationToGroundMeters(0.82, 0.0, false, false, 10500)).toBeGreaterThan(8500);
+    expect(elevationToGroundMeters(0.30, 0.0, false, false, 25000)).toBeCloseTo(1140, 2);
+    expect(elevationToGroundMeters(0.85, 0.0, false, false, 25000)).toBeGreaterThan(20000);
     // Gentle C² coastal shelf on liquid worlds: altNorm = 0.05 stays under 100 m
-    const beachH = elevationToGroundMeters(0.525, 0.5, true, false, 8850);
+    const beachH = elevationToGroundMeters(0.525, 0.5, true, false, 10500);
     expect(beachH).toBeGreaterThan(0);
     expect(beachH).toBeLessThan(100);
 
@@ -106,35 +108,51 @@ describe('Stage 5 floating-origin tangent frame & terrain patch mesh', () => {
     const steps = 50;
     const samples: number[] = [];
     for (let i = 0; i <= steps; i++) {
-      samples.push(elevationToGroundMeters(0.5 + (i / steps) * 0.5, 0.5, true, false, 8850));
+      samples.push(elevationToGroundMeters(0.5 + (i / steps) * 0.5, 0.5, true, false, 10500));
     }
     for (let i = 1; i <= steps; i++) {
       expect(samples[i]).toBeGreaterThan(samples[i - 1]);
     }
     for (let i = 1; i < steps; i++) {
       const d2 = Math.abs(samples[i + 1] - 2 * samples[i] + samples[i - 1]);
-      expect(d2).toBeLessThan(80);
+      expect(d2).toBeLessThan(125);
     }
 
     expect(elevationToGroundMeters(0.8, 0.5, false, true)).toBe(0);
     // Signed field elevation: positive land, 0 shoreline, relief-scaled negative bathymetry
-    expect(elevationToSignedMeters(0.5, 0.5, true, false, 8850)).toBe(0);
-    expect(elevationToSignedMeters(0.75, 0.5, true, false, 8850)).toBeCloseTo(
-      elevationToGroundMeters(0.75, 0.5, true, false, 8850),
+    expect(elevationToSignedMeters(0.5, 0.5, true, false, 10500)).toBe(0);
+    expect(elevationToSignedMeters(0.75, 0.5, true, false, 10500)).toBeCloseTo(
+      elevationToGroundMeters(0.75, 0.5, true, false, 10500),
       5
     );
-    const shallowBed = elevationToSignedMeters(0.45, 0.5, true, false, 8850);
-    const deepBed = elevationToSignedMeters(0.0, 0.5, true, false, 8850);
+    const shallowBed = elevationToSignedMeters(0.45, 0.5, true, false, 10500);
+    const deepBed = elevationToSignedMeters(0.0, 0.5, true, false, 10500);
     expect(shallowBed).toBeLessThan(0);
     expect(deepBed).toBeCloseTo(-10500, 3);
     expect(deepBed).toBeLessThan(shallowBed);
     expect(elevationToSignedMeters(0.3, 0.5, false, true)).toBe(0);
   });
 
+  it('scales atmospheric fog distances monotonically from thin Mars-like air to dense Venusian skies', () => {
+    expect(computeAtmoFogDistanceScale(0)).toBe(0);
+    expect(computeAtmoFogDistanceScale(0.002)).toBe(0);
+    const thin = computeAtmoFogDistanceScale(0.05);
+    const earth = computeAtmoFogDistanceScale(1.0);
+    const thick = computeAtmoFogDistanceScale(6.0);
+    const venus = computeAtmoFogDistanceScale(60.0);
+    expect(thin).toBeGreaterThan(earth);
+    expect(earth).toBeGreaterThan(thick);
+    expect(thick).toBeGreaterThan(venus);
+    expect(venus).toBeLessThan(0.1);
+    const venusBounds = computeTerrainReliefBounds(10500, DEFAULT_PATCH_OUTER_SPAN_M, 60.0);
+    const earthBounds = computeTerrainReliefBounds(10500, DEFAULT_PATCH_OUTER_SPAN_M, 1.0);
+    expect(venusBounds.fogMaxDistFpM).toBeLessThan(earthBounds.fogMaxDistFpM * 0.15);
+  });
+
   it('scales clipmap ring bounds, skirts, far planes, and frustum culling to reliefScale', () => {
-    const earthBounds = computeTerrainReliefBounds(8850);
+    const earthBounds = computeTerrainReliefBounds(10500);
     const marsBounds = computeTerrainReliefBounds(30000);
-    expect(marsBounds.reliefScale).toBeGreaterThan(3.0);
+    expect(marsBounds.reliefScale).toBeGreaterThan(2.5);
     expect(marsBounds.maxHeightM).toBeGreaterThan(35000);
     expect(marsBounds.skirtDropM).toBeGreaterThan(earthBounds.skirtDropM);
     expect(marsBounds.overviewFarM).toBeGreaterThanOrEqual(earthBounds.overviewFarM);

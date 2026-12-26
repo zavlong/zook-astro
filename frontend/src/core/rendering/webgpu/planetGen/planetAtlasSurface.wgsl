@@ -145,7 +145,7 @@ fn sampleAtlasElev(d: vec3<f32>, lod: f32) -> f32 {
   return textureSampleLevel(atlasTex, atlasSampler, uv, lyr, lod).r;
 }
 
-fn evaluateLayerColor(raw: vec4<f32>, dir: vec3<f32>) -> vec3<f32> {
+fn evaluateLayerColor(raw: vec4<f32>, dir: vec3<f32>, fissureCurv: f32) -> vec3<f32> {
   let elev = clamp(raw.r, 0.0, 1.0);
   let tempK = raw.g;
   let moist = clamp(raw.b, 0.0, 1.0);
@@ -230,6 +230,15 @@ fn evaluateLayerColor(raw: vec4<f32>, dir: vec3<f32>) -> vec3<f32> {
   landCol = mix(landCol, sandTint, beachMask * 0.72);
   landCol = mix(landCol, mix(u.landHigh.rgb * 0.82, u.ice.rgb * 0.76, 0.42), tundraMask * 0.60);
   landCol = mix(landCol, u.ice.rgb, landSnowMask);
+  // Stain large planetary-scale cryotectonic ice fissures deep sapphire-cyan (matches Orrery 3D)
+  let dryIceTrough = (1.0 - smootherstep(0.08, 0.44, altNorm)) * (1.0 - hasOceanNow);
+  let iceFissureMask = clamp(
+    smootherstep(0.006, 0.040, fissureCurv) * 0.95 + dryIceTrough * 0.65,
+    0.0,
+    1.0
+  ) * landSnowMask * (1.0 - u.isMolten);
+  let fissureCol = mix(vec3<f32>(0.09, 0.34, 0.60), vec3<f32>(0.18, 0.56, 0.80), smootherstep(0.15, 0.85, fissureCurv * 22.0));
+  landCol = mix(landCol, fissureCol, iceFissureMask * 0.88);
   var biomeCol = mix(landCol, waterCol, oceanMask);
 
   if (u.isNoSurface > 0.5) {
@@ -312,7 +321,13 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let atlasUV = (faceUV.xy * 128.0 + vec2<f32>(1.0)) / 130.0;
   let layer = getLayer(u32(faceUV.z));
   let raw = textureSampleLevel(atlasTex, atlasSampler, atlasUV, layer, lod);
-  var col = evaluateLayerColor(raw, dir);
+  let tStep = 1.0 / 130.0;
+  let fL = textureSampleLevel(atlasTex, atlasSampler, atlasUV + vec2<f32>(-tStep, 0.0), layer, lod).r;
+  let fR = textureSampleLevel(atlasTex, atlasSampler, atlasUV + vec2<f32>(tStep, 0.0), layer, lod).r;
+  let fD = textureSampleLevel(atlasTex, atlasSampler, atlasUV + vec2<f32>(0.0, -tStep), layer, lod).r;
+  let fU = textureSampleLevel(atlasTex, atlasSampler, atlasUV + vec2<f32>(0.0, tStep), layer, lod).r;
+  let fissureCurv = max(0.0, (fL + fR + fD + fU) * 0.25 - clamp(raw.r, 0.0, 1.0));
+  var col = evaluateLayerColor(raw, dir, fissureCurv);
 
   if (u.viewMode == 1u) {
     // Seam-free spherical NW hillshade on solid terrain (highlights planetary craters & ridges)

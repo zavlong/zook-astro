@@ -35,6 +35,7 @@ export interface SurfaceCloseupViewProps {
   onGroundTelemetry?: (telemetry: SurfacePointTelemetry) => void;
   timeOfDayDeg: number;
   onChangeTimeOfDay: (deg: number) => void;
+  displayLayer?: number;
   planetaryNebula?: PlanetaryNebulaData | null;
   isFullBleed?: boolean;
 }
@@ -64,6 +65,7 @@ export const SurfaceCloseupView: React.FC<SurfaceCloseupViewProps> = ({
   onGroundTelemetry,
   timeOfDayDeg,
   onChangeTimeOfDay,
+  displayLayer = 0,
   planetaryNebula = null,
   isFullBleed = false,
 }) => {
@@ -96,6 +98,7 @@ export const SurfaceCloseupView: React.FC<SurfaceCloseupViewProps> = ({
         planetRadiusM={planetRadiusM}
         pressureBar={activeBody.pressureBar ?? 0}
         planetaryNebula={planetaryNebula}
+        displayLayer={displayLayer}
         onCoordsChange={onCoordsChange}
         onGroundTelemetry={onGroundTelemetry}
         onHeadingChange={setHeadingDeg}
@@ -194,8 +197,12 @@ export const SurfaceCloseupView: React.FC<SurfaceCloseupViewProps> = ({
         }`}
       >
         {cameraMode === 'overview'
-          ? 'Drag Orbit · Right-Drag / WASD Pan · Wheel Zoom'
-          : 'Drag Look · WASD Walk · Shift Sprint'}
+          ? visualPalette.hasLiquid && planetParams.seaLevel > 0.001
+            ? 'Drag Orbit · Right-Drag / WASD Pan · E/Q Dive · Wheel Zoom'
+            : 'Drag Orbit · Right-Drag / WASD Pan · Wheel Zoom'
+          : visualPalette.hasLiquid && planetParams.seaLevel > 0.001
+            ? 'Drag Look · WASD Walk · E/Q Swim/Dive · Shift Sprint'
+            : 'Drag Look · WASD Walk · Shift Sprint'}
       </div>
     </div>
   );

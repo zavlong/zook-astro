@@ -13,7 +13,7 @@
 export type Vec3 = [number, number, number];
 export type TerrainCameraMode = 'overview' | 'first-person';
 
-export const TERRAIN_ELEVATION_SCALE_M = 8850.0;
+export const TERRAIN_ELEVATION_SCALE_M = 10500.0;
 export const SURFACE_SCALE_COMPRESSION = 10.0;
 export const MIN_COMPRESSED_SURFACE_RADIUS_M = 240_000;
 export const DEFAULT_SNAP_THRESHOLD_M = 16.0;
@@ -230,8 +230,8 @@ function smoothstep01(lo: number, hi: number, x: number): number {
 
 /**
  * Exact elevation-to-meters contract matching `evalMacroElevationMeters` in `samplePlanet.wgsl`.
- * Keeps normal continents/plains gently sloped (`<= 4 km`) while mountain ranges and shield
- * volcanoes shoot up to `maxElevationMeters` (8.5 km Earth up to 25–40 km low-g worlds).
+ * Keeps normal continents/plains gently sloped (`<= 3.8 km`) while mountain ranges and shield
+ * volcanoes shoot up to `maxElevationMeters` (~10 km average Earth up to 25–42 km low-g worlds).
  */
 export function elevationToGroundMeters(
   elevation: number,
@@ -245,12 +245,12 @@ export function elevationToGroundMeters(
   if (maxElevM <= 0) return 0;
   const altNorm = Math.max(0, Math.min(1, (elevation - seaLevel) / Math.max(0.01, 1 - seaLevel)));
   if (altNorm <= 0) return 0;
-  const baseCap = Math.min(4000.0, maxElevM * 0.55);
+  const baseCap = Math.min(3800.0, maxElevM * 0.48);
   const extraRelief = Math.max(0.0, maxElevM - baseCap);
   const shelfRamp = hasLiquid && seaLevel > 0.001 ? smootherstep01(0.0, 0.18, altNorm) : 1.0;
   const baseLand = altNorm * baseCap * (0.28 + 0.72 * shelfRamp);
-  const peakMask = smoothstep01(0.45, 1.0, altNorm);
-  return baseLand + Math.pow(peakMask, 2.2) * extraRelief;
+  const peakMask = smoothstep01(0.38, 0.88, altNorm);
+  return baseLand + Math.pow(peakMask, 1.85) * extraRelief;
 }
 
 /**
@@ -268,11 +268,30 @@ export function elevationToSignedMeters(
   if (hasLiquid && seaLevel > 0.001 && elevation <= seaLevel) {
     const depthNorm = Math.max(0, Math.min(1, (seaLevel - elevation) / Math.max(0.01, seaLevel)));
     if (depthNorm === 0) return 0;
-    const reliefScale = Math.max(0.45, Math.min(1.8, maxElevationMeters / 8850.0));
+    const reliefScale = Math.max(0.45, Math.min(1.8, maxElevationMeters / 10500.0));
     const bLow = smootherstep01(0.0, 0.20, depthNorm);
     return -(depthNorm * 0.14 * bLow + Math.pow(depthNorm, 1.45) * 0.86) * 10500.0 * reliefScale;
   }
   return elevationToGroundMeters(elevation, seaLevel, hasLiquid, isNoSurface, maxElevationMeters);
+}
+
+/**
+ * Maps atmospheric surface pressure (bar) to a fog distance multiplier.
+ * Vacuum worlds (`< 0.005 bar`) return `0` (zero fog); dense atmospheres
+ * (`5–100+ bar`) collapse visibility down to moody, enveloping haze.
+ */
+export function computeAtmoFogDistanceScale(pressureBar: number): number {
+  if (!Number.isFinite(pressureBar) || pressureBar < 0.005) return 0;
+  if (pressureBar <= 0.3) {
+    const t = (pressureBar - 0.005) / 0.295;
+    return 1.65 - t * 0.35; // 1.65x -> 1.30x (thin Mars-like haze)
+  }
+  if (pressureBar <= 1.2) {
+    const t = (pressureBar - 0.3) / 0.9;
+    return 1.3 - t * 0.35; // 1.30x -> 0.95x (Earth-like aerial perspective)
+  }
+  // Thick/crushing atmospheres drop rapidly: 2.5 bar ≈ 0.42x, 10 bar ≈ 0.18x, 60 bar ≈ 0.055x
+  return Math.max(0.032, 0.95 / Math.pow(pressureBar / 1.0, 0.72));
 }
 
 export interface TerrainReliefBounds {
@@ -296,20 +315,25 @@ export interface ClipmapRingBounds {
 }
 
 /**
- * Derives relief-scaled vertical bounds, camera far planes, fog distances, orbit
- * zoom limits, and vertical perimeter skirt depths so 25–40 km peaks never clip or cull.
+ * Derives relief-scaled vertical bounds, camera far planes, pressure-coupled fog
+ * distances, orbit zoom limits, and vertical perimeter skirt depths so 25–42 km peaks
+ * never clip or cull and dense atmospheres look visibly foggier.
  */
 export function computeTerrainReliefBounds(
   maxElevationMeters: number = TERRAIN_ELEVATION_SCALE_M,
-  outerSpanM: number = DEFAULT_PATCH_OUTER_SPAN_M
+  outerSpanM: number = DEFAULT_PATCH_OUTER_SPAN_M,
+  pressureBar: number = 1.0
 ): TerrainReliefBounds {
   const maxElevM = Math.max(0, Math.min(45000, maxElevationMeters));
-  const reliefScale = Math.max(0.35, Math.min(4.5, maxElevM / 8850.0));
+  const reliefScale = Math.max(0.35, Math.min(4.5, maxElevM / 10500.0));
   const bathyScale = Math.max(0.45, Math.min(1.8, reliefScale));
   const minHeightM = -10500 * bathyScale - 2000;
   const maxHeightM = maxElevM + Math.max(1500, 3500 * reliefScale);
   const skirtDropM = Math.max(1500, maxElevM * 0.25 + 1500);
   const spanPad = Math.max(outerSpanM * 0.75, maxHeightM * 4.0);
+  const fogScale = computeAtmoFogDistanceScale(pressureBar);
+  const baseFogOverview = Math.max(72000, 72000 + Math.max(0, maxElevM - 10500) * 1.4);
+  const baseFogFp = Math.max(54000, 54000 + Math.max(0, maxElevM - 10500) * 1.1);
   return {
     maxElevationMeters: maxElevM,
     reliefScale,
@@ -319,8 +343,8 @@ export function computeTerrainReliefBounds(
     overviewFarM: Math.max(280000, outerSpanM + spanPad),
     fpFarM: Math.max(220000, outerSpanM + spanPad * 0.75),
     maxOrbitDistM: Math.max(55000, maxElevM * 3.2 + 25000),
-    fogMaxDistOverviewM: Math.max(78000, 78000 + Math.max(0, maxElevM - 8850) * 1.4),
-    fogMaxDistFpM: Math.max(58000, 58000 + Math.max(0, maxElevM - 8850) * 1.1),
+    fogMaxDistOverviewM: fogScale > 0 ? Math.max(1800, baseFogOverview * fogScale) : 140000,
+    fogMaxDistFpM: fogScale > 0 ? Math.max(1400, baseFogFp * fogScale) : 140000,
   };
 }
 
@@ -571,7 +595,7 @@ export function computePlanetCameraState(
       -Math.cos(orbitYaw) * cp,
     ]);
     upLocal = [0, 1, 0];
-    const altApprox = Math.max(20, sp * orbitDistM);
+    const altApprox = Math.max(20, Math.abs(sp * orbitDistM));
     nearM = Math.max(1.0, Math.min(250.0, Math.min(orbitDistM, altApprox) * 0.02));
     farM = reliefBounds.overviewFarM;
     headingRad = orbitYaw;

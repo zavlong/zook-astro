@@ -546,9 +546,19 @@ fn fs_rock(in: RockVSOut) -> @location(0) vec4<f32> {
   var lit = albedo * (skyAmbient * (0.36 + 0.28 * max(0.0, N.y)) + starTint * ndl * 1.24);
   lit = lit / (vec3<f32>(0.88) + lit * 0.30);
 
-  let fogT = smoothstep(u.extra.x * 0.14, u.extra.x, camDist);
-  let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
-  lit = mix(lit, atmoFogColor, fogT * clamp(atmo * 0.92, 0.0, 0.92));
+  let isUnderwater = u.flags.y > 0.5 && u.planet.seaLevel > 0.001 && u.cameraMeta.x < 0.0;
+  if (isUnderwater) {
+    let subDepth = clamp(-u.cameraMeta.x / 180.0, 0.0, 1.0);
+    let waterFogCol = mix(u.oceanShallow.rgb, u.oceanDeep.rgb, smoothstep(0.0, 0.72, subDepth)) * (0.20 + 0.80 * dayFactor);
+    let uFogT = 1.0 - exp(-camDist * mix(0.0085, 0.018, subDepth));
+    lit = mix(lit * max(0.22, mix(1.0, 0.32, subDepth)), waterFogCol, clamp(uFogT, 0.0, 0.96));
+  } else {
+    let pressureBar = max(0.0, u.cameraMeta.z);
+    let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);
+    let expFogT = clamp((1.0 - exp(-camDist * (2.6 / max(u.extra.x, 1200.0)))) * fogDensity, 0.0, 0.96);
+    let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
+    lit = mix(lit, atmoFogColor, expFogT);
+  }
 
   return vec4<f32>(lit, 1.0);
 }
@@ -676,9 +686,19 @@ fn fs_iceberg(in: IceVSOut) -> @location(0) vec4<f32> {
   var lit = baseCol * (skyAmbient * (0.56 + 0.34 * max(0.0, N.y)) + starTint * (ndl * 0.92 + wrap * 0.40)) + sssGlow + starTint * spec;
   lit = lit / (vec3<f32>(0.88) + lit * 0.30);
 
-  let fogT = smoothstep(u.extra.x * 0.14, u.extra.x, camDist);
-  let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
-  lit = mix(lit, atmoFogColor, fogT * clamp(atmo * 0.92, 0.0, 0.92));
+  let isUnderwater = u.flags.y > 0.5 && u.planet.seaLevel > 0.001 && u.cameraMeta.x < 0.0;
+  if (isUnderwater) {
+    let subDepth = clamp(-u.cameraMeta.x / 180.0, 0.0, 1.0);
+    let waterFogCol = mix(u.oceanShallow.rgb, u.oceanDeep.rgb, smoothstep(0.0, 0.72, subDepth)) * (0.20 + 0.80 * dayFactor);
+    let uFogT = 1.0 - exp(-camDist * mix(0.0085, 0.018, subDepth));
+    lit = mix(lit * max(0.24, mix(1.0, 0.36, subDepth)), waterFogCol, clamp(uFogT, 0.0, 0.96));
+  } else {
+    let pressureBar = max(0.0, u.cameraMeta.z);
+    let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);
+    let expFogT = clamp((1.0 - exp(-camDist * (2.6 / max(u.extra.x, 1200.0)))) * fogDensity, 0.0, 0.96);
+    let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
+    lit = mix(lit, atmoFogColor, expFogT);
+  }
 
   return vec4<f32>(lit, 1.0);
 }

@@ -311,6 +311,20 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
       landCol.assign(mix(landCol, sandTint, beachMask.mul(0.72)));
       landCol.assign(mix(landCol, mix(uLandHigh.mul(0.82), uIce.mul(0.76), 0.42), tundraMask.mul(0.60)));
       landCol.assign(mix(landCol, uIce, landSnowMask));
+      // Stain large planetary-scale cryotectonic ice fissures deep sapphire-cyan (visible from Orrery!)
+      const valleyCurv = max(float(0.0), hL.add(hR).add(hD).add(hU).mul(0.25).sub(elev));
+      const dryIceTrough = float(1.0)
+        .sub(smootherstep(0.08, 0.44, altNorm))
+        .mul(float(1.0).sub(hasOceanNow));
+      const iceFissureMask = clamp(
+        smootherstep(0.006, 0.040, valleyCurv).mul(0.95).add(dryIceTrough.mul(0.65)),
+        0.0,
+        1.0
+      )
+        .mul(landSnowMask)
+        .mul(float(1.0).sub(uIsMolten));
+      const fissureCol = mix(vec3(0.09, 0.34, 0.60), vec3(0.18, 0.56, 0.80), smootherstep(0.15, 0.85, valleyCurv.mul(22.0)));
+      landCol.assign(mix(landCol, fissureCol, iceFissureMask.mul(0.88)));
       const biomeCol = mix(landCol, waterCol, oceanMask).toVar();
 
       // Gas/ice giant banded continuous envelope override

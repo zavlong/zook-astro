@@ -162,8 +162,8 @@ fn evalTerrainFromDetail(
     }
 
     let altNorm = clamp((elevRefined - seaLevel) / max(0.01, 1.0 - seaLevel), 0.0, 1.0);
-    let maxElevM = select(8850.0, bake.planet.maxElevationMeters, bake.planet.maxElevationMeters > 0.0);
-    let reliefScale = clamp(maxElevM / 8850.0, 0.35, 4.5);
+    let maxElevM = select(10500.0, bake.planet.maxElevationMeters, bake.planet.maxElevationMeters > 0.0);
+    let reliefScale = clamp(maxElevM / 10500.0, 0.35, 4.5);
     let peakReliefGain = mix(1.0, reliefScale, smootherstep(0.35, 0.85, altNorm));
 
     // Shared C¹ upper-tail hypsometric curve: gentle plains, tall peaks past 15–25+ km on low-g worlds
@@ -183,18 +183,18 @@ fn evalTerrainFromDetail(
     // 1. Mid-Level Hills, Plate-Boundary Cordillera Ranges, Valleys & Surface Landforms
     let hillMidM = hillSwell * (55.0 + 175.0 * midRelief.w) * coastalRamp * (0.50 + 0.50 * ridgeK);
     let rangeAmp = clamp(midRelief.y * 1.15 + smootherstep(0.18, 0.72, altNorm) * 0.42, 0.0, 1.35) * ridgeK * coastalRamp;
-    let rangeMidM = (pow(max(0.0, rangeSpine), 1.45) * 760.0 + max(0.0, spurRidge + 0.14) * 240.0) * rangeAmp * peakReliefGain;
+    let rangeMidM = (pow(max(0.0, rangeSpine), 1.45) * 1100.0 + max(0.0, spurRidge + 0.14) * 320.0) * rangeAmp * peakReliefGain;
     let valleyUpland = select(1.0, smootherstep(0.10, 0.36, altNorm), hasSea);
     let valleyMidM = (valleyClose * valleyClose * valleyUpland) * (45.0 + 210.0 * midRelief.y + 115.0 * midRelief.z) * coastalRamp * (0.55 + 0.40 * ridgeK);
     let midReliefMeters = hillMidM + rangeMidM - valleyMidM;
     landH = landH + midReliefMeters;
 
     let mtnGate = smootherstep(0.14, 0.68, altNorm) * ridgeK * coastalRamp;
-    let mtnMeso = pow(clamp(mesoRidge + 0.42, 0.0, 1.0), 1.65) * 340.0;
+    let mtnMeso = pow(clamp(mesoRidge + 0.42, 0.0, 1.0), 1.65) * 460.0;
     let mtnCrag = pow(clamp(cragRidge + 0.40, 0.0, 1.0), 1.5) * 45.0;
     landH = landH + (mtnMeso + mtnCrag) * mtnGate * peakReliefGain;
     mountainRidge = clamp(
-      max(((mtnMeso / 360.0) + (mtnCrag / 45.0)) * mtnGate, rangeAmp * (0.45 * rangeSpine + 0.35 * max(0.0, spurRidge + 0.14))),
+      max(((mtnMeso / 460.0) + (mtnCrag / 45.0)) * mtnGate, rangeAmp * (0.45 * rangeSpine + 0.35 * max(0.0, spurRidge + 0.14))),
       0.0,
       1.0
     );
@@ -242,10 +242,13 @@ fn evalTerrainFromDetail(
         let fOuter = 1.0 - smootherstep(0.0, 0.072, fDist);
         let shoulder = smootherstep(0.032, 0.068, fDist) * (1.0 - smootherstep(0.068, 0.125, fDist));
         let envW = coastalRamp * fActiveW * fLandFade * zoneW;
+        let isIceShellMode = bake.planet.tectonicMode == 2u;
         let fCarve = fOuter * fOuter * envW;
-        let carveDepth = mix(110.0, 185.0, max(cryoW, isVolcOrMolten));
-        landH = landH - fCarve * carveDepth + shoulder * 26.0 * envW;
-        fissureDepth = clamp(fCarve, 0.0, 1.0);
+        let carveDepth = select(mix(110.0, 185.0, max(cryoW, isVolcOrMolten)), 420.0, isIceShellMode);
+        let shoulderH = select(26.0, 58.0, isIceShellMode);
+        landH = landH - fCarve * carveDepth + shoulder * shoulderH * envW;
+        let macroLineae = select(0.0, 1.0 - smootherstep(0.18, 0.46, s.r), isIceShellMode && !hasSea);
+        fissureDepth = clamp(max(fCarve, macroLineae * 0.92), 0.0, 1.0);
         if (isVolcOrMolten > 0.5) {
           lavaGlow = max(lavaGlow, smootherstep(0.55, 0.95, fCarve));
         }

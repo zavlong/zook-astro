@@ -349,6 +349,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
             onGroundTelemetry={(t) => setGpuPointTelemetry(t)}
             timeOfDayDeg={timeOfDayDeg}
             onChangeTimeOfDay={setTimeOfDayDeg}
+            displayLayer={displayLayer}
             planetaryNebula={planetaryNebula}
             isFullBleed={isFullBleed || isFullscreen}
           />

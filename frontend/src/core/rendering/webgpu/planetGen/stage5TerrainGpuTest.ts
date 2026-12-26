@@ -13,6 +13,7 @@
 
 import samplePlanetWgsl from './samplePlanet.wgsl?raw';
 import planetCellNoiseWgsl from './planetCellNoise.wgsl?raw';
+import terrainGroundMaterialsWgsl from './terrainGroundMaterials.wgsl?raw';
 import terrainPatchComputeWgsl from './terrainPatchCompute.wgsl?raw';
 import terrainPatchWgsl from './terrainPatch.wgsl?raw';
 import terrainSkyDomeWgsl from './terrainSkyDome.wgsl?raw';
@@ -80,7 +81,7 @@ export async function runStage5TerrainParityTest(): Promise<Stage5TerrainParityR
   const [, bakeMod] = await Promise.all([
     checkMod('stage5SkyDomeCheck', `${samplePlanetWgsl}\n${terrainSkyDomeWgsl}`),
     checkMod('stage5TerrainBakeCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainPatchComputeWgsl}`),
-    checkMod('stage5TerrainPatchCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainPatchWgsl}`),
+    checkMod('stage5TerrainPatchCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainGroundMaterialsWgsl}\n${terrainPatchWgsl}`),
     checkMod('stage5LeafAtlasCheck', terrainLeafAtlasComputeWgsl),
     checkMod('stage5TreesCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainTreesWgsl}`),
     checkMod('stage5RocksIceCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainRocksIceWgsl}`),

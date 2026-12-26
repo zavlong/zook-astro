@@ -225,7 +225,7 @@ fn evalMidLevelElevation3D(
     let convFoothill = quinticStep(0.02, 0.36, plate.y) * (1.0 - 0.45 * convCore);
     let divShoulder = quinticStep(0.06, 0.46, plate.z) * (1.0 - quinticStep(0.46, 0.88, plate.z));
     let divRift = quinticStep(0.36, 0.90, plate.z);
-    let rangeLift = convCore * (0.065 + 0.145 * midRidges * (0.45 + 0.55 * foldPeak)) * rK;
+    let rangeLift = convCore * (0.085 + 0.185 * midRidges * (0.45 + 0.55 * foldPeak)) * rK;
     let convValley = -convCore * (0.018 * foldTrough + 0.016 * valleyCarve) * rK;
     let hillLift = (0.014 + 0.026 * hillRegion + 0.034 * convFoothill + 0.024 * divShoulder) * hillSwell * (0.65 + 0.45 * rK)
       + convFoothill * (0.018 * midRidges - 0.007 * valleyCarve) * rK;
@@ -247,7 +247,7 @@ fn evalMidLevelElevation3D(
   if (tectonicMode == 2u) {
     return vec4<f32>(hillSwell * 0.014 + (midRidges - 0.45) * 0.045 * rK - valleyCarve * 0.014, clamp(midRidges * 0.35, 0.0, 1.0), clamp(valleyCarve * 0.65, 0.0, 1.0), 0.16 * (0.35 + 0.65 * hillRegion));
   }
-  return vec4<f32>(hillSwell * 0.026 + (midRidges - 0.42) * 0.060 * rK - valleyCarve * 0.012, clamp(midRidges * 0.50, 0.0, 1.0), clamp(valleyCarve * 0.55, 0.0, 1.0), 0.32 * (0.35 + 0.65 * hillRegion));
+  return vec4<f32>(hillSwell * 0.026 + (midRidges - 0.40) * 0.095 * rK - valleyCarve * 0.012, clamp(midRidges * 0.50, 0.0, 1.0), clamp(valleyCarve * 0.55, 0.0, 1.0), 0.32 * (0.35 + 0.65 * hillRegion));
 }
 
 // Overlap-safe 3D spherical crater layer (3x3x3 cell neighborhood, zero Voronoi clipping, zero seams).
@@ -383,20 +383,20 @@ fn evalCloudEnvelope(effAbsLat: f32, rotationBands: f32, tiltDeg: f32, inv: f32)
 }
 
 // C¹-smooth upper-tail hypsometric elevation curve:
-// Keeps normal continents/plains gently sloped (<= 4 km) while mountain ranges
-// and shield volcanoes shoot up to `maxElevM` (8.5 km Earth up to 25–40 km low-g).
+// Keeps normal continents/plains gently sloped (<= 3.8 km) while mountain ranges
+// and shield volcanoes shoot up to `maxElevM` (~10 km average Earth up to 25–42 km low-g).
 fn evalMacroElevationMeters(hIn: f32, maxElevMIn: f32, hasSea: bool) -> f32 {
   let h = clamp(hIn, 0.0, 1.0);
   let maxElevM = clamp(maxElevMIn, 0.0, 45000.0);
   if (maxElevM <= 0.0 || h <= 0.0) {
     return 0.0;
   }
-  let baseCap = min(4000.0, maxElevM * 0.55);
+  let baseCap = min(3800.0, maxElevM * 0.48);
   let extraRelief = max(0.0, maxElevM - baseCap);
   let shelfRamp = select(1.0, quinticStep(0.0, 0.18, h), hasSea);
   let baseLand = h * baseCap * mix(0.28, 1.0, shelfRamp);
-  let peakMask = smoothstep(0.45, 1.0, h);
-  return baseLand + pow(peakMask, 2.2) * extraRelief;
+  let peakMask = smoothstep(0.38, 0.88, h);
+  return baseLand + pow(peakMask, 1.85) * extraRelief;
 }
 
 // Tropospheric adiabatic cooling smoothly saturated at the tropopause/exosphere floor.
@@ -432,13 +432,22 @@ fn samplePlanetWithPlate(dir: vec3<f32>, plateIn: vec3<f32>, p: PlanetParams) ->
     let latBand = fbm3D(vec3<f32>(d.x * 0.8, d.y * 5.2, d.z * 0.8), p.planetSeed + 19u, 4);
     elevation = clamp(0.45 + (latBand - 0.5) * 0.18, 0.0, 1.0);
   } else if (p.tectonicMode == 2u) {
-    // Ocean / glacial ice shell
+    // Glacial / icy world shell with prominent planetary-scale Europa/Enceladus cryotectonic lineae
     let macroIce = fbm3D(d * cScale * 0.9, p.planetSeed + 19u, 4);
     let mesoIce = fbm3D(d * cScale * 2.1, p.planetSeed + 83u, 3);
-    let crack = abs(fbm3D(d * cScale * 2.8, p.planetSeed + 1319u, 3) - 0.5);
-    let crackDip = (1.0 - smoothstep(0.0, 0.045, crack)) * 0.12 * p.ridgeStrength;
+    let rGain = 0.72 + 0.55 * clamp(p.ridgeStrength, 0.25, 1.5);
+    let warp1 = (fbm3D(d * cScale * 1.15, p.planetSeed + 1277u, 3) - 0.5) * 0.22;
+    let warp2 = (fbm3D(d * cScale * 1.35 + vec3<f32>(4.1, -3.3, 2.7), p.planetSeed + 1297u, 3) - 0.5) * 0.18;
+    let crackA = abs(fbm3D(d * cScale * 1.55 + vec3<f32>(warp1, -warp1 * 0.6, warp1 * 0.8), p.planetSeed + 1319u, 3) - 0.5);
+    let dRot = vec3<f32>(d.z, -d.x, d.y);
+    let crackB = abs(fbm3D(dRot * cScale * 2.25 + vec3<f32>(-warp2, warp2 * 0.7, warp2 * 0.4), p.planetSeed + 1367u, 3) - 0.5);
+    let troughA = 1.0 - smoothstep(0.0, 0.068, crackA);
+    let ridgeA = smoothstep(0.048, 0.092, crackA) * (1.0 - smoothstep(0.092, 0.155, crackA));
+    let troughB = 1.0 - smoothstep(0.0, 0.052, crackB);
+    let ridgeB = smoothstep(0.036, 0.072, crackB) * (1.0 - smoothstep(0.072, 0.125, crackB));
+    let crackDelta = (-(troughA * 0.29 + troughB * 0.21) + (ridgeA * 0.075 + ridgeB * 0.050)) * rGain;
     midRelief = evalMidLevelElevation3D(d, cScale, p.planetSeed, plate, p.ridgeStrength, p.tectonicMode);
-    let baseElev = macroIce * 0.72 + mesoIce * 0.28 - crackDip;
+    let baseElev = macroIce * 0.58 + mesoIce * 0.22 + 0.18 + crackDelta;
     let aboveSea = baseElev - p.seaLevel;
     let negGate = select(1.0, max(quinticStep(0.02, 0.14, aboveSea), 1.0 - quinticStep(-0.06, 0.0, aboveSea)), p.seaLevel > 0.001);
     let midApplied = max(0.0, midRelief.x) + min(0.0, midRelief.x) * negGate;
@@ -542,7 +551,7 @@ fn samplePlanetWithPlate(dir: vec3<f32>, plateIn: vec3<f32>, p: PlanetParams) ->
   if (p.tectonicMode != 4u) {
     altNorm = max(0.0, (elevation - p.seaLevel) / max(0.01, 1.0 - p.seaLevel)) * landMask;
   }
-  let maxElevM = select(8850.0, p.maxElevationMeters, p.maxElevationMeters > 0.0);
+  let maxElevM = select(10500.0, p.maxElevationMeters, p.maxElevationMeters > 0.0);
   let altKm = evalMacroElevationMeters(altNorm, maxElevM, hasSurfaceSea) * 0.001;
   let temperature = applyClampedLapseRate(tClimate, altKm, p);
 

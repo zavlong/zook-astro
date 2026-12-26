@@ -131,20 +131,42 @@ function classifyBody(
       solventLower.includes('silicate'));
 
   const rawCov = hydro?.coveragePct ?? 0;
-  const coverageFrac = isNoSurface
+  const stateLower = hydro?.state?.toLowerCase() ?? '';
+  let coverageFrac = isNoSurface
     ? 0
     : isMolten && (rawCov <= 0 || solventLower.includes('magma'))
       ? clamp((1 + ((tempK - 800) / 700) * 99) / 100, 0.01, 1.0)
       : clamp(rawCov / 100, 0, 1);
 
-  const hasLiquid = !isNoSurface && coverageFrac > 0.005;
+  let hasLiquid = !isNoSurface && coverageFrac > 0.005;
+  const isOceanClass =
+    !isNoSurface &&
+    !isMolten &&
+    (lower.includes('ocean world') ||
+      lower.includes('ocean super-earth') ||
+      lower.includes('ocean moon') ||
+      lower.includes('pelagic') ||
+      lower.includes('water world') ||
+      lower.includes('hycean'));
+  const isGlobalOcean =
+    !isNoSurface &&
+    !isMolten &&
+    (isOceanClass ||
+      (hasLiquid &&
+        (coverageFrac >= 0.995 ||
+          stateLower.includes('100%') ||
+          stateLower.includes('global surface liquid'))));
+  if (isGlobalOcean) {
+    hasLiquid = true;
+    coverageFrac = 1.0;
+  }
+
   const isIcy =
     !isNoSurface &&
     (lower.includes('ice') ||
       lower.includes('frozen') ||
       lower.includes('cryo') ||
-      lower.includes('ocean world') ||
-      (activeBody.iceFrac ?? 0) >= 0.25 ||
+      (tempK < 250 && (activeBody.iceFrac ?? 0) >= 0.25) ||
       (tempK < 220 && hasLiquid));
 
   const pressureBar = activeBody.pressureBar ?? (isNoSurface ? 10 : 0);
@@ -152,6 +174,23 @@ function classifyBody(
   const isTidallyLocked = ((isMoon ? '' : planet.spinState) || '').includes('1:1');
   const rotHours = Math.abs(activeBody.rotationHours || 24);
   const hasBiosphere = Boolean(hydro?.biosphere && !isNoSurface);
+
+  const isVolcanicActive =
+    !isNoSurface &&
+    (isMolten ||
+      lower.includes('venusian') ||
+      lower.includes('sulfuric') ||
+      lower.includes('sulfurous') ||
+      lower.includes('sulfur') ||
+      lower.includes('so2') ||
+      lower.includes('h2so4') ||
+      lower.includes('volcanic') ||
+      solventLower.includes('sulfuric') ||
+      solventLower.includes('h2so4') ||
+      solventLower.includes('so2') ||
+      solventLower.includes('sulfur dioxide') ||
+      solventLower.includes('sulfurous') ||
+      (!hasLiquid && pressureBar >= 5.0 && (activeBody.gases?.CO2 ?? 0) >= 0.45 && tempK >= 500));
 
   return {
     isMoon,
@@ -167,6 +206,9 @@ function classifyBody(
     isNoSurface,
     tempK,
     isMolten,
+    isVolcanicActive,
+    isOceanClass,
+    isGlobalOcean,
     coverageFrac,
     hasLiquid,
     isIcy,
@@ -213,12 +255,13 @@ export function buildPlanetParamsForBody(
   const cacheKey = computeSurfaceModelCacheKey(planet, moon, zone, stars);
   const planetSeed = hashStringU32(cacheKey);
 
+  const isAmmoniaSolvent = info.solventLower.includes('ammonia') || info.solventLower.includes('nh3');
   let tectonicMode: PlanetTectonicMode = PLANET_TECTONIC_MODE.TERRESTRIAL_PLATES;
   if (info.isNoSurface) {
     tectonicMode = PLANET_TECTONIC_MODE.GAS_ENVELOPE;
-  } else if (info.isMolten) {
+  } else if (info.isVolcanicActive) {
     tectonicMode = PLANET_TECTONIC_MODE.TIDAL_VOLCANIC;
-  } else if (info.isIcy && info.coverageFrac >= 0.7) {
+  } else if (info.isIcy && !info.isGlobalOcean && !isAmmoniaSolvent) {
     tectonicMode = PLANET_TECTONIC_MODE.OCEAN_ICE_SHELL;
   } else if (info.pressureBar < 0.005 || info.gravityG < 0.28) {
     tectonicMode = PLANET_TECTONIC_MODE.STAGNANT_LID;
@@ -227,7 +270,9 @@ export function buildPlanetParamsForBody(
   const seaLevel =
     info.isNoSurface || !info.hasLiquid
       ? 0.0
-      : clamp(0.22 + info.coverageFrac * 0.6, 0.22, 0.82);
+      : info.isGlobalOcean
+        ? 1.25
+        : clamp(0.22 + info.coverageFrac * 0.6, 0.22, 0.82);
 
   const effObliqDeg = foldEffectiveObliquityDeg(info.activeBody.axialTiltDeg);
   const obliquity = (effObliqDeg * Math.PI) / 180;
@@ -240,7 +285,7 @@ export function buildPlanetParamsForBody(
   const continentScale = 1.35 + hashUnit(planetSeed, 11) * 0.8;
   const ridgeStrength = info.isNoSurface
     ? 0.2
-    : info.isMolten
+    : info.isVolcanicActive
       ? 0.58 + hashUnit(planetSeed, 23) * 0.16
       : clamp(0.32 + (1.2 / Math.max(0.45, info.gravityG)) * 0.14, 0.25, 0.72);
 
@@ -276,23 +321,26 @@ export function buildPlanetParamsForBody(
   if (!info.isNoSurface && !info.isMolten && (info.isMoon || info.gravityG < 0.35)) {
     craterDensity = clamp(craterDensity + 0.08, 0.0, 1.0);
   }
+  if (!info.isNoSurface && !info.isMolten && info.isVolcanicActive) {
+    craterDensity = Math.min(craterDensity, 0.14);
+  }
 
-  // Relief scale / max macro elevation in meters (~8.5–9.5 km Earth, up to 25–40 km low-g/Mars-like)
+  // Relief scale / max macro elevation in meters (~10.5 km average Earth, up to 27–42 km low-g/Mars-like)
   const reliefJitter = 0.94 + hashUnit(planetSeed, 37) * 0.16;
   const volcanicBoost =
-    info.isMolten || tectonicMode === PLANET_TECTONIC_MODE.STAGNANT_LID ? 1.22 : 1.0;
+    info.isVolcanicActive || tectonicMode === PLANET_TECTONIC_MODE.STAGNANT_LID ? 1.22 : 1.0;
   let maxElevationMeters = 0;
   if (info.isNoSurface) {
     maxElevationMeters = 0;
   } else if (tectonicMode === PLANET_TECTONIC_MODE.OCEAN_ICE_SHELL) {
-    maxElevationMeters = clamp((3200 / Math.pow(info.gravityG, 0.55)) * reliefJitter, 1800, 9500);
+    maxElevationMeters = clamp((4000 / Math.pow(info.gravityG, 0.55)) * reliefJitter, 2000, 11000);
   } else if (info.isIcy) {
-    maxElevationMeters = clamp((5400 / Math.pow(info.gravityG, 0.65)) * reliefJitter, 2800, 16000);
+    maxElevationMeters = clamp((6800 / Math.pow(info.gravityG, 0.65)) * reliefJitter, 3200, 18000);
   } else {
     maxElevationMeters = clamp(
-      (8850 / Math.pow(info.gravityG, 0.88)) * volcanicBoost * reliefJitter,
-      3500,
-      40000
+      (10500 / Math.pow(info.gravityG, 0.85)) * volcanicBoost * reliefJitter,
+      4200,
+      42000
     );
   }
   maxElevationMeters = Math.round(maxElevationMeters);

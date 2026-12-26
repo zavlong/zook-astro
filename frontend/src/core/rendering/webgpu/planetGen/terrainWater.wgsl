@@ -162,6 +162,7 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let V = normalize(-in.relPos);
   let dayFactor = smoothstep(-0.14, 0.28, L.y);
   let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
+  let pressureBar = max(0.0, u.cameraMeta.z);
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.32);
   let skyReflectCol = mix(
     vec3<f32>(0.04, 0.055, 0.095),
@@ -169,11 +170,13 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
     dayFactor * max(0.25, atmo)
   );
 
-  let fogT = smoothstep(u.extra.x * 0.14, u.extra.x, dist);
+  let isUnderwater = u.flags.y > 0.5 && u.planet.seaLevel > 0.001 && u.cameraMeta.x < 0.0;
+  let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);
+  let fogSigma = 2.6 / max(u.extra.x, 1200.0);
+  let fogBlend = clamp((1.0 - exp(-dist * fogSigma)) * fogDensity, 0.0, 0.96);
   let edgeFade = smoothstep(max(78000.0, u.extra.x * 1.05), max(128000.0, u.extra.x * 1.48), dist);
   let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
   let horizonFallback = mix(vec3<f32>(0.012, 0.018, 0.036), atmoFogColor, clamp(atmo, 0.0, 1.0));
-  let fogBlend = clamp(fogT * clamp(atmo * 0.92, 0.0, 0.92), 0.0, 1.0);
 
   // Molten silicate magma seas: dark viscous crust plates + glowing convection cracks
   if (isMolten > 0.5) {
@@ -228,6 +231,25 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
     gZ = gZ + (rNP - rNN) * 0.425 * rippleFade;
   }
   let waveN = normalize(vec3<f32>(gX * (1.0 - seaIceMask), 1.0, gZ * (1.0 - seaIceMask)));
+
+  // Underwater Snell's window + total internal reflection when looking UP from beneath sea level
+  if (isUnderwater) {
+    let underN = -waveN;
+    let ndvUnder = max(0.0, dot(underN, V));
+    let snell = smoothstep(0.56, 0.72, ndvUnder);
+    let subDepth = clamp(-u.cameraMeta.x / 180.0, 0.0, 1.0);
+    let waterFogCol = mix(u.oceanShallow.rgb, u.oceanDeep.rgb, smoothstep(0.0, 0.72, subDepth)) * (0.20 + 0.80 * dayFactor);
+    let tirCol = mix(u.oceanDeep.rgb, u.oceanShallow.rgb * 0.65, ndvUnder * 0.55) * (0.28 + 0.72 * dayFactor);
+    let sunGlint = pow(max(0.0, dot(reflect(-L, underN), -V)), 42.0) * dayFactor * 0.85;
+    let windowCol = mix(skyReflectCol * 1.25, starTint * 1.65, clamp(sunGlint, 0.0, 0.95));
+    var underCol = mix(tirCol, windowCol, snell);
+    let iceCol = mix(u.oceanShallow.rgb, u.ice.rgb, 0.55) * (0.25 + 0.75 * dayFactor);
+    underCol = mix(underCol, iceCol, smootherstep(0.10, 0.70, seaIceMask));
+    let uFogT = 1.0 - exp(-dist * mix(0.0085, 0.018, subDepth));
+    underCol = mix(underCol, waterFogCol, clamp(uFogT, 0.0, 0.96));
+    let uAlpha = mix(0.92, 0.42, snell * (1.0 - seaIceMask)) * smoothstep(0.0, 1.5, depthM);
+    return vec4<f32>(underCol, clamp(uAlpha, 0.0, 0.98));
+  }
 
   let trans = exp(-depthM * 0.075);
   let bodyCol = mix(u.oceanDeep.rgb, u.oceanShallow.rgb * 1.08, exp(-depthM * 0.045));

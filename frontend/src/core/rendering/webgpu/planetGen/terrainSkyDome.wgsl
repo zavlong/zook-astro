@@ -1,9 +1,11 @@
-// Zook Astro — Stage 5 Atmospheric Sky & High-Altitude Cloud Dome (WGSL)
+// Zook Astro — Stage 5 Atmospheric Sky, Volumetric Layered Clouds & Underwater Backdrop (WGSL)
 //
 // Concatenated after `samplePlanet.wgsl` at shader compile time so it reuses
 // `fbm3D` directly with zero duplicate noise math.
-// Ground terrain ignores `.w` (`cloudDensity`); clouds render exclusively up here
-// scaled by `cloudCoverage` and planet atmosphere density (`atmoOpacity` / `pressureBar`).
+// - Two-layer curved spherical-shell volumetric cloud canopy (6-step billowing cumulus deck
+//   with Beer-Lambert self-shadowing + Henyey-Greenstein silver lining + high cirrus wisps).
+// - Dense-atmosphere Mie aureole & horizon haze scaled by `pressureBar`.
+// - Deep solvent underwater backdrop when `underwaterColor.w > 0.0`.
 
 struct SkyDomeUniforms {
   // 0..63
@@ -22,9 +24,9 @@ struct SkyDomeUniforms {
   skyHorizon: vec4<f32>,
   // 160..175 (.xyz = anchorDir/up, .w = seedLow)
   anchorDir: vec4<f32>,
-  // 176..191 (.xyz = east, .w = 0)
+  // 176..191 (.xyz = east, .w = wrappedWorldOriginEastKm)
   east: vec4<f32>,
-  // 192..207 (.xyz = north, .w = 0)
+  // 192..207 (.xyz = north, .w = wrappedWorldOriginNorthKm)
   north: vec4<f32>,
   // 208..223 (.rgb = nebulaInner, .w = nebulaIntensity [0 = off])
   nebulaInner: vec4<f32>,
@@ -32,6 +34,8 @@ struct SkyDomeUniforms {
   nebulaOuter: vec4<f32>,
   // 240..255 (.rgb = nebulaAccent, .w = morphIdx 0..3)
   nebulaAccent: vec4<f32>,
+  // 256..271 (.rgb = oceanDeep, .w = underwaterDepthM)
+  underwaterColor: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> s: SkyDomeUniforms;
@@ -55,6 +59,30 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> SkyVSOut {
   return out;
 }
 
+// Positive ray intersection distance (km) from (0, R, 0) to curved shell of radius `R + hKm`.
+fn intersectCloudShell(rayY: f32, rKm: f32, hKm: f32) -> f32 {
+  let rShell = rKm + hKm;
+  let b = rKm * rayY;
+  let disc = max(0.0, b * b + rShell * rShell - rKm * rKm);
+  return max(0.0, -b + sqrt(disc));
+}
+
+fn sampleCumulusDensity(pKm: vec3<f32>, hFrac: f32, cov: f32, seed: u32) -> f32 {
+  let warp = vec3<f32>(
+    fbm3D(pKm * 0.095, seed + 17u, 2) - 0.5,
+    0.0,
+    fbm3D(pKm * 0.095 + vec3<f32>(3.7, 0.0, -5.1), seed + 53u, 2) - 0.5
+  ) * 2.2;
+  let q = pKm + warp;
+  let macroShape = fbm3D(q * vec3<f32>(0.11, 0.22, 0.11), seed, 4);
+  let billow = fbm3D(q * vec3<f32>(0.29, 0.35, 0.29) + vec3<f32>(1.7, 3.1, -2.3), seed + 293u, 3);
+  let shape = macroShape * 0.68 + billow * 0.32;
+  // Flat cloud base, rounded puffy cumulus tops
+  let profile = smoothstep(0.0, 0.22, hFrac) * (1.0 - smoothstep(0.45, 1.0, hFrac));
+  let thresh = mix(0.68, 0.24, cov);
+  return clamp((shape - thresh) / max(0.18, 1.0 - thresh), 0.0, 1.0) * profile * 1.65;
+}
+
 @fragment
 fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
   // Singularity-free Reverse-Z infinite-far ray unprojection (z=1 near, z=0.5 mid)
@@ -65,6 +93,8 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
   let L = normalize(s.sunDir.xyz);
   let elev = ray.y;
   let atmo = clamp(s.atmoColor.w, 0.0, 1.0);
+  let pressureBar = max(0.0, s.skyZenith.w);
+  let atmoDensity = smoothstep(0.04, 1.0, pressureBar) * 0.40 + clamp(log2(1.0 + pressureBar) / 5.0, 0.0, 1.0) * 0.60;
   let sunElev = L.y;
   let dayFactor = smoothstep(-0.18, 0.28, sunElev);
   let twilight = smoothstep(-0.22, 0.04, sunElev) * (1.0 - smoothstep(0.04, 0.34, sunElev));
@@ -140,12 +170,13 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
     }
   }
 
-  // Atmospheric Rayleigh zenith/horizon gradient + twilight Mie band
+  // Atmospheric Rayleigh zenith/horizon gradient scaled by density (`pressureBar`) + twilight Mie band
   if (atmo > 0.01) {
-    let hT = pow(clamp(1.0 - max(0.0, elev), 0.0, 1.0), 2.2);
-    let dayZenith = mix(s.skyZenith.rgb, s.atmoColor.rgb, 0.35);
-    let dayHorizon = mix(s.skyHorizon.rgb, s.atmoColor.rgb, 0.25);
-    let duskHorizon = vec3<f32>(0.92, 0.44, 0.22);
+    let hazePow = mix(2.6, 1.15, atmoDensity);
+    let hT = pow(clamp(1.0 - max(0.0, elev), 0.0, 1.0), hazePow);
+    let dayZenith = mix(s.skyZenith.rgb, s.atmoColor.rgb, 0.35 + 0.25 * atmoDensity);
+    let dayHorizon = mix(s.skyHorizon.rgb, s.atmoColor.rgb, 0.25 + 0.20 * atmoDensity);
+    let duskHorizon = mix(vec3<f32>(0.92, 0.44, 0.22), s.atmoColor.rgb * vec3<f32>(1.15, 0.72, 0.48), 0.35);
     let curZenith = mix(vec3<f32>(0.02, 0.032, 0.07), dayZenith, dayFactor);
     let curHorizon = mix(
       mix(vec3<f32>(0.045, 0.068, 0.12), duskHorizon, twilight * 0.78),
@@ -153,45 +184,115 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
       dayFactor
     );
     let atmoSky = mix(curZenith, curHorizon, hT);
-    let atmoBlend = clamp(atmo * (0.28 + 0.72 * max(dayFactor, twilight * 0.7)), 0.0, 0.98);
+    let atmoBlend = clamp(atmo * (0.28 + 0.72 * max(dayFactor, twilight * 0.7)), 0.0, 0.99);
     sky = mix(sky, atmoSky, atmoBlend);
 
-    // Subtle forward Mie scattering halo toward the host star
+    // Forward Mie aureole — broadens into a diffused glow on thick Venus/Titan skies
     let mu = max(0.0, dot(ray, L));
-    let mie = pow(mu, 8.0) * (0.25 + twilight * 0.55) * atmo * (0.4 + 0.6 * dayFactor);
+    let mieTight = pow(mu, mix(10.0, 3.2, atmoDensity));
+    let mie = mieTight * (0.25 + twilight * 0.55 + atmoDensity * 0.35) * atmo * (0.4 + 0.6 * dayFactor);
     let starSoft = mix(vec3<f32>(1.0), s.starColor.rgb, 0.38);
     sky = sky + starSoft * mie;
   }
 
-  // Host star disc + corona glow
+  // Host star disc + corona glow (veiled gently on thick high-pressure atmospheres)
   let cosAng = dot(ray, L);
   let sunAng = clamp(s.starColor.w, 0.012, 0.09);
   let discEdge = cos(sunAng);
   let starSoft = mix(vec3<f32>(1.0), s.starColor.rgb, 0.42);
-  let disc = smoothstep(discEdge - 0.0025, discEdge + 0.0005, cosAng);
-  let corona = pow(max(0.0, cosAng), 140.0) * (0.45 + 0.55 * (1.0 - atmo * 0.4));
+  let starVeil = 1.0 - smoothstep(1.5, 18.0, pressureBar) * 0.78;
+  let disc = smoothstep(discEdge - 0.0025, discEdge + 0.0005, cosAng) * starVeil;
+  let corona = pow(max(0.0, cosAng), mix(140.0, 26.0, atmoDensity)) * (0.45 + 0.55 * (1.0 - atmo * 0.35));
   let horizonVis = smoothstep(-0.06, 0.02, elev);
   sky = sky + (starSoft * 2.2 * disc + starSoft * corona * 0.9) * horizonVis;
 
-  // High-altitude cloud layer (never painted onto ground terrain)
+  // Two-layer curved spherical-shell volumetric cloud canopy (visible billows + cirrus wisps)
   let cloudCov = clamp(s.cloudColor.w, 0.0, 1.0);
-  if (cloudCov > 0.01 && atmo > 0.02 && elev > 0.015) {
-    let cloudAlt = 1.0 / (elev + 0.14);
-    let wind = s.sunDir.w * 0.032;
-    let cPos = vec3<f32>(ray.x * cloudAlt * 0.95 + wind, ray.z * cloudAlt * 0.95 + wind * 0.35, 1.7);
+  if (cloudCov > 0.01 && atmo > 0.02 && elev > 0.012) {
     let seed = u32(s.anchorDir.w) + 991u;
-    let n = fbm3D(cPos, seed, 4);
-    let thresh = mix(0.76, 0.24, cloudCov);
-    let cMask = smoothstep(thresh, thresh + 0.22, n) * smoothstep(0.015, 0.24, elev);
-    let sunLit = 0.24 + 0.76 * max(dayFactor, twilight * 0.65);
-    let cCol = mix(s.cloudColor.rgb * 0.72, s.cloudColor.rgb, smoothstep(0.3, 0.85, n)) * starSoft * sunLit;
-    sky = mix(sky, cCol, cMask * clamp(0.25 + cloudCov * 0.7, 0.0, 0.9));
+    let rShellKm: f32 = 637.0;
+    let windKm = s.sunDir.w * 0.14;
+    let camOff = vec3<f32>(s.east.w * 0.15 + windKm, 0.0, s.north.w * 0.15 + windKm * 0.45);
+    let mu = max(0.0, dot(ray, L));
+    // Henyey-Greenstein forward-scattering silver lining around host star
+    let hg = 0.42 / pow(1.0 + 0.36 - 1.2 * mu, 1.5);
+    let silverLining = clamp(hg * 0.22, 0.0, 0.95) * dayFactor;
+    let sunLitBase = mix(
+      vec3<f32>(0.22, 0.26, 0.34),
+      mix(vec3<f32>(1.0, 0.62, 0.42), starSoft * 1.15, dayFactor),
+      max(dayFactor, twilight * 0.85)
+    );
+    let shadowTint = mix(
+      vec3<f32>(0.08, 0.10, 0.16),
+      mix(s.skyZenith.rgb * 0.72, s.cloudColor.rgb * 0.56, 0.52),
+      max(dayFactor, twilight * 0.55)
+    );
+
+    // Layer 1: 6-step volumetric billowing cumulus shell (2.6 km .. 4.8 km)
+    let tEnter = intersectCloudShell(elev, rShellKm, 2.6);
+    let tExit = intersectCloudShell(elev, rShellKm, 4.8);
+    let marchLen = min(42.0, tExit - tEnter);
+    let steps: i32 = 6;
+    let dt = marchLen / f32(steps);
+    var trans: f32 = 1.0;
+    var accLight = vec3<f32>(0.0);
+
+    for (var i: i32 = 0; i < steps; i = i + 1) {
+      if (trans < 0.03) {
+        break;
+      }
+      let frac = (f32(i) + 0.5) / f32(steps);
+      let dKm = tEnter + frac * marchLen;
+      let samplePos = ray * dKm + camOff;
+      let dens = sampleCumulusDensity(samplePos, frac, cloudCov, seed);
+      if (dens > 0.005) {
+        // Single directional Beer-Lambert shadow tap toward the host star
+        let shDens = sampleCumulusDensity(samplePos + L * 1.6, clamp(frac + 0.28, 0.0, 1.0), cloudCov, seed);
+        let lightT = exp(-shDens * 1.9);
+        let stepAlpha = 1.0 - exp(-dens * dt * 0.42 * (0.55 + cloudCov * 0.65));
+        let topLift = mix(0.62, 1.18, frac);
+        let cCol = mix(shadowTint, s.cloudColor.rgb * sunLitBase * topLift, clamp(lightT * 0.88 + 0.12, 0.0, 1.0));
+        let litCol = cCol + starSoft * silverLining * (1.0 - lightT * 0.4) * 0.48;
+        accLight = accLight + litCol * trans * stepAlpha;
+        trans = trans * (1.0 - stepAlpha);
+      }
+    }
+
+    // Layer 2: High-altitude wispy cirrus shell (9.2 km)
+    let tCirrus = intersectCloudShell(elev, rShellKm, 9.2);
+    let cirPos = ray * tCirrus + camOff * 0.45 + vec3<f32>(windKm * 0.8, 0.0, 0.0);
+    let cWarp = fbm3D(cirPos * vec3<f32>(0.06, 0.06, 0.12), seed + 4409u, 2);
+    let cirRaw = fbm3D(cirPos * vec3<f32>(0.14, 0.08, 0.05) + vec3<f32>(cWarp * 1.6, 0.0, 0.0), seed + 4729u, 3);
+    let cirThresh = mix(0.72, 0.34, cloudCov);
+    let cirAlpha = smoothstep(cirThresh, cirThresh + 0.22, cirRaw) * (0.28 + 0.28 * cloudCov) * trans;
+    let cirCol = mix(s.cloudColor.rgb * 0.88, sunLitBase * s.cloudColor.rgb, 0.72);
+    accLight = accLight + cirCol * cirAlpha;
+    trans = trans * (1.0 - cirAlpha);
+
+    let horizonCloudFade = smoothstep(0.012, 0.16, elev);
+    let finalCloudAlpha = clamp((1.0 - trans) * horizonCloudFade, 0.0, 0.96);
+    if (finalCloudAlpha > 0.001) {
+      let cRgb = accLight / max(1.0 - trans, 1e-4);
+      // Softly blend distant cloud deck into horizon haze for dense atmospheres
+      let cloudHaze = pow(1.0 - clamp(elev, 0.0, 1.0), 3.0) * (0.25 + 0.55 * atmoDensity);
+      let hazyCloud = mix(cRgb, mix(s.skyHorizon.rgb, s.atmoColor.rgb, 0.3) * (0.25 + 0.75 * dayFactor), cloudHaze);
+      sky = mix(sky, hazyCloud, finalCloudAlpha);
+    }
   }
 
   // Ground-hemisphere subtle fallback tint if looking below horizon
   if (elev < 0.0) {
     let belowT = smoothstep(0.0, -0.25, elev);
     sky = mix(sky, s.skyHorizon.rgb * (0.14 + 0.36 * dayFactor), belowT * 0.85);
+  }
+
+  // Underwater deep solvent backdrop outside Snell's window (never shows dry sky below horizon)
+  if (s.underwaterColor.w > 0.0) {
+    let subDepth = clamp(s.underwaterColor.w / 180.0, 0.0, 1.0);
+    let deepCol = s.underwaterColor.rgb * (0.20 + 0.80 * dayFactor);
+    let skyThroughWindow = mix(sky, deepCol, smoothstep(0.0, 0.95, subDepth) * 0.65);
+    let outsideWindow = 1.0 - smoothstep(0.46, 0.66, elev);
+    sky = mix(skyThroughWindow, deepCol, outsideWindow);
   }
 
   return vec4<f32>(sky, 1.0);

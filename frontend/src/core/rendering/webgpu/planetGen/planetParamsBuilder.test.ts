@@ -68,9 +68,9 @@ describe('Stage 3 unified planet params builder, cube-sphere & TSL atlas materia
     expect(gg.maxElevationMeters).toBe(0);
     expect(gg.planetSeed).not.toBe(p1.planetSeed);
 
-    // Relief scaling across Earth, Mars-like, very low-g moon, and high-g super-Earth
-    expect(p1.maxElevationMeters).toBeGreaterThanOrEqual(8000);
-    expect(p1.maxElevationMeters).toBeLessThanOrEqual(10500);
+    // Relief scaling across Earth (10.5 km), Mars-like, very low-g moon, and high-g super-Earth
+    expect(p1.maxElevationMeters).toBeGreaterThanOrEqual(9500);
+    expect(p1.maxElevationMeters).toBeLessThanOrEqual(12000);
 
     const marsLike = buildPlanetParamsForBody({
       ...EARTH_LIKE_BODY,
@@ -79,8 +79,8 @@ describe('Stage 3 unified planet params builder, cube-sphere & TSL atlas materia
       surfaceTempK: 210,
       hydrosphere: null,
     } as unknown as RealisticPlanetBody);
-    expect(marsLike.maxElevationMeters).toBeGreaterThanOrEqual(20000);
-    expect(marsLike.maxElevationMeters).toBeLessThanOrEqual(34000);
+    expect(marsLike.maxElevationMeters).toBeGreaterThanOrEqual(24000);
+    expect(marsLike.maxElevationMeters).toBeLessThanOrEqual(42000);
 
     const lowGMoon = buildPlanetParamsForBody({
       ...EARTH_LIKE_BODY,
@@ -89,15 +89,80 @@ describe('Stage 3 unified planet params builder, cube-sphere & TSL atlas materia
       surfaceTempK: 180,
       hydrosphere: null,
     } as unknown as RealisticPlanetBody);
-    expect(lowGMoon.maxElevationMeters).toBeLessThanOrEqual(40000);
-    expect(lowGMoon.maxElevationMeters).toBeGreaterThanOrEqual(32000);
+    expect(lowGMoon.maxElevationMeters).toBeLessThanOrEqual(42000);
+    expect(lowGMoon.maxElevationMeters).toBeGreaterThanOrEqual(34000);
 
     const superEarth = buildPlanetParamsForBody({
       ...EARTH_LIKE_BODY,
       gravityG: 2.2,
     } as unknown as RealisticPlanetBody);
-    expect(superEarth.maxElevationMeters).toBeLessThan(6000);
-    expect(superEarth.maxElevationMeters).toBeGreaterThanOrEqual(3500);
+    expect(superEarth.maxElevationMeters).toBeLessThan(7000);
+    expect(superEarth.maxElevationMeters).toBeGreaterThanOrEqual(4200);
+  });
+
+  it('guarantees ocean worlds have seaLevel > 1.0, are not falsely icy when temperate, and never return land', () => {
+    const oceanWorld: RealisticPlanetBody = {
+      ...EARTH_LIKE_BODY,
+      planetClass: 'Temperate Aquatic Ocean World',
+      surfaceTempK: 303,
+      iceFrac: 0.05,
+      hydrosphere: { solvent: 'H2O', coveragePct: 98, liqKm: 24, crustKm: 0, biosphere: 'Pelagic Fauna' },
+    } as unknown as RealisticPlanetBody;
+    const p = buildPlanetParamsForBody(oceanWorld);
+    const pal = derivePlanetVisualPalette(oceanWorld);
+    expect(p.seaLevel).toBeGreaterThan(1.0);
+    expect(pal.isIcy).toBe(false);
+    expect(pal.hasLiquid).toBe(true);
+    const highest = classifyBiomeFromGpuSample(
+      { elevation: 1.0, temperatureK: 303, moisture: 1.0, cloudDensity: 0.4 },
+      p,
+      pal
+    );
+    expect(highest.isOcean).toBe(true);
+    expect(highest.biome).not.toContain('Shallow');
+  });
+
+  it('routes sulfuric, sulfurous (SO2), and Venusian worlds to TIDAL_VOLCANIC with isMolten=false and solid ice worlds to OCEAN_ICE_SHELL', () => {
+    const sulfuricBody = {
+      ...EARTH_LIKE_BODY,
+      planetClass: 'Hot Sulfuric Marine World',
+      surfaceTempK: 420,
+      pressureBar: 3.5,
+      hydrosphere: { solvent: 'H2SO4', coveragePct: 45, liqKm: 2, crustKm: 0 },
+    } as unknown as RealisticPlanetBody;
+    expect(buildPlanetParamsForBody(sulfuricBody).tectonicMode).toBe(PLANET_TECTONIC_MODE.TIDAL_VOLCANIC);
+    expect(derivePlanetVisualPalette(sulfuricBody).isMolten).toBe(false);
+
+    const so2Body = {
+      ...EARTH_LIKE_BODY,
+      planetClass: 'Volcanic SO2 Marine World',
+      surfaceTempK: 290,
+      pressureBar: 2.0,
+      hydrosphere: { solvent: 'SO2', coveragePct: 35, liqKm: 1.5, crustKm: 0 },
+    } as unknown as RealisticPlanetBody;
+    expect(buildPlanetParamsForBody(so2Body).tectonicMode).toBe(PLANET_TECTONIC_MODE.TIDAL_VOLCANIC);
+    expect(derivePlanetVisualPalette(so2Body).isMolten).toBe(false);
+
+    const venusianBody = {
+      ...EARTH_LIKE_BODY,
+      planetClass: 'Venusian World',
+      surfaceTempK: 735,
+      pressureBar: 92,
+      gases: { CO2: 0.96, N2: 0.035 },
+      hydrosphere: null,
+    } as unknown as RealisticPlanetBody;
+    expect(buildPlanetParamsForBody(venusianBody).tectonicMode).toBe(PLANET_TECTONIC_MODE.TIDAL_VOLCANIC);
+    expect(derivePlanetVisualPalette(venusianBody).isMolten).toBe(false);
+
+    const dryIceWorld = {
+      ...EARTH_LIKE_BODY,
+      planetClass: 'Frozen Icy World',
+      surfaceTempK: 120,
+      iceFrac: 0.65,
+      pressureBar: 0.001,
+      hydrosphere: null,
+    } as unknown as RealisticPlanetBody;
+    expect(buildPlanetParamsForBody(dryIceWorld).tectonicMode).toBe(PLANET_TECTONIC_MODE.OCEAN_ICE_SHELL);
   });
 
   it('derives visual palettes and classifies 16-byte GPU samples consistently', () => {

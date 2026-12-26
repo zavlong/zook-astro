@@ -19,6 +19,7 @@ import type { RealisticMoon } from '../../../../types/astrophysics';
 import type { SurfacePointTelemetry } from '../../../../components/stargen/surface/data/surfaceModelData';
 import samplePlanetWgsl from './samplePlanet.wgsl?raw';
 import planetCellNoiseWgsl from './planetCellNoise.wgsl?raw';
+import terrainGroundMaterialsWgsl from './terrainGroundMaterials.wgsl?raw';
 import terrainPatchComputeWgsl from './terrainPatchCompute.wgsl?raw';
 import terrainPatchWgsl from './terrainPatch.wgsl?raw';
 import terrainSkyDomeWgsl from './terrainSkyDome.wgsl?raw';
@@ -97,6 +98,7 @@ export interface TerrainViewportCanvasProps {
   planetRadiusM?: number;
   pressureBar?: number;
   planetaryNebula?: PlanetaryNebulaData | null;
+  displayLayer?: number;
   onCoordsChange?: (coords: { lat: number; lon: number }) => void;
   onGroundTelemetry?: (telemetry: SurfacePointTelemetry) => void;
   onHeadingChange?: (headingDeg: number) => void;
@@ -158,7 +160,7 @@ function getOrCreateSharedTerrainResources(
       compileShaderOrThrow(
         ctx.device,
         'terrainPatchModule',
-        `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainPatchWgsl}`
+        `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainGroundMaterialsWgsl}\n${terrainPatchWgsl}`
       ),
       compileShaderOrThrow(
         ctx.device,
@@ -329,6 +331,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       planetRadiusM,
       pressureBar = 1.0,
       planetaryNebula = null,
+      displayLayer = 0,
       onCoordsChange,
       onGroundTelemetry,
       onHeadingChange,
@@ -365,6 +368,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       fpYaw: number;
       fpPitch: number;
       fpFovDeg: number;
+      fpDiveDepthM: number;
+      overviewDiveM: number;
       lastSeed: number;
       lastInitLat: number;
       lastInitLon: number;
@@ -400,6 +405,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       fpYaw: 0.0,
       fpPitch: -0.05,
       fpFovDeg: 52,
+      fpDiveDepthM: 0,
+      overviewDiveM: 0,
       lastSeed: params.planetSeed,
       lastInitLat: initialCoords.lat,
       lastInitLon: initialCoords.lon,
@@ -434,6 +441,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       resolvedRadiusM,
       pressureBar,
       planetaryNebula,
+      displayLayer,
       onCoordsChange,
       onGroundTelemetry,
       onHeadingChange,
@@ -453,6 +461,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       resolvedRadiusM,
       pressureBar,
       planetaryNebula,
+      displayLayer,
       onCoordsChange,
       onGroundTelemetry,
       onHeadingChange,
@@ -580,6 +589,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       s.fpYaw = 0.0;
       s.fpPitch = -0.05;
       s.fpFovDeg = 52;
+      s.fpDiveDepthM = 0;
+      s.overviewDiveM = 0;
     };
 
     useImperativeHandle(ref, () => ({
@@ -608,6 +619,8 @@ export const TerrainViewportCanvas = React.forwardRef<
         s.prevRingSnaps = null;
         s.analyticProbeH = null;
         s.lastProbeReqE = NaN;
+        s.fpDiveDepthM = 0;
+        s.overviewDiveM = 0;
         s.frame = createTangentFrameFromLatLon(initialCoords.lat, initialCoords.lon);
         sampleGroundHeight(true);
       }
@@ -630,7 +643,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         canvasCtx.configure({ device: ctx.device, format: ctx.format, alphaMode: 'opaque' });
 
         const skyBuf = ctx.device.createBuffer({
-          size: 256,
+          size: 272,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const bakeBuf = ctx.device.createBuffer({
@@ -746,7 +759,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             { binding: 3, resource: { buffer: ringMetaBuf } },
           ],
         });
-        const skyStaging = new ArrayBuffer(256);
+        const skyStaging = new ArrayBuffer(272);
         const bakeStaging = new ArrayBuffer(176);
         const ringMetaStaging = new ArrayBuffer(CLIPMAP_RING_META_BYTE_LENGTH);
         const terrainStaging = new ArrayBuffer(432);
@@ -840,8 +853,25 @@ export const TerrainViewportCanvas = React.forwardRef<
         const tag = (e.target as HTMLElement | null)?.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
         if (
-          ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ShiftLeft', 'ShiftRight'].includes(e.code)
+          [
+            'KeyW',
+            'KeyA',
+            'KeyS',
+            'KeyD',
+            'KeyQ',
+            'KeyE',
+            'KeyC',
+            'Space',
+            'ControlLeft',
+            'ArrowUp',
+            'ArrowDown',
+            'ArrowLeft',
+            'ArrowRight',
+            'ShiftLeft',
+            'ShiftRight',
+          ].includes(e.code)
         ) {
+          if (e.code === 'Space') e.preventDefault();
           stateRef.current.keys.add(e.code);
         }
       };
@@ -872,44 +902,82 @@ export const TerrainViewportCanvas = React.forwardRef<
         if (s.keys.has('KeyD') || s.keys.has('ArrowRight')) moveRight += 1;
         if (s.keys.has('KeyA') || s.keys.has('ArrowLeft')) moveRight -= 1;
 
-        if (moveFwd !== 0 || moveRight !== 0) {
+        // Vertical swim / dive controls on liquid worlds (E/Space ascend, Q/C/Ctrl descend)
+        const hasOceanSurface =
+          p.palette.hasLiquid && !p.palette.isNoSurface && p.params.seaLevel > 0.001;
+        let moveVert = 0;
+        if (s.keys.has('KeyE') || s.keys.has('Space')) moveVert += 1;
+        if (s.keys.has('KeyQ') || s.keys.has('KeyC') || s.keys.has('ControlLeft')) moveVert -= 1;
+
+        if (moveFwd !== 0 || moveRight !== 0 || moveVert !== 0) {
           const boost = s.keys.has('ShiftLeft') || s.keys.has('ShiftRight') ? 5.0 : 1.0;
           const baseSpeed =
             p.cameraMode === 'overview'
               ? Math.max(120, s.orbitDistM * 0.65)
               : Math.max(18, p.eyeHeightM * 2.2);
-          const yaw = p.cameraMode === 'overview' ? s.orbitYaw : s.fpYaw;
-          // Forward direction in (east, north): (sin(yaw), cos(yaw))
-          const fx = Math.sin(yaw);
-          const fz = Math.cos(yaw);
-          const rx = Math.cos(yaw);
-          const rz = -Math.sin(yaw);
-          const len = Math.hypot(moveFwd, moveRight) || 1;
           const stepM = baseSpeed * boost * dt;
-          const dEast = ((fx * moveFwd + rx * moveRight) / len) * stepM;
-          const dNorth = ((fz * moveFwd + rz * moveRight) / len) * stepM;
-          const next = advanceAndRecenterTangentFrame(
-            s.frame,
-            dEast,
-            dNorth,
-            p.resolvedRadiusM,
-            CLIPMAP_REANCHOR_THRESHOLD_M
-          );
-          s.frame = next.frame;
-          if (next.recentered) {
-            s.prevRingSnaps = null;
-            s.analyticProbeH = null;
-            s.lastProbeReqE = NaN;
-            sampleGroundHeight(false);
+
+          if (hasOceanSurface) {
+            if (p.cameraMode === 'first-person') {
+              const maxDive = Math.max(0, -s.groundHeightM);
+              if (moveVert !== 0 && (s.groundHeightM < -0.5 || s.fpDiveDepthM > 0.01)) {
+                s.fpDiveDepthM = clamp(s.fpDiveDepthM - moveVert * stepM * 0.9, 0, maxDive);
+              }
+              if (
+                moveFwd !== 0 &&
+                s.groundHeightM < -0.5 &&
+                (s.fpDiveDepthM > 0.05 || (s.fpPitch < -0.18 && moveFwd > 0))
+              ) {
+                s.fpDiveDepthM = clamp(
+                  s.fpDiveDepthM - Math.sin(s.fpPitch) * moveFwd * stepM * 0.85,
+                  0,
+                  maxDive
+                );
+              }
+            } else {
+              const maxOvDive = Math.max(0, -s.groundHeightM - 15);
+              if (moveVert !== 0) {
+                s.overviewDiveM = clamp(s.overviewDiveM - moveVert * stepM * 0.45, 0, maxOvDive);
+              }
+            }
+          } else {
+            s.fpDiveDepthM = 0;
+            s.overviewDiveM = 0;
           }
 
-          if (now - s.lastReportMs > 180) {
-            s.lastReportMs = now;
-            const ll = tangentFrameToLatLonDeg(s.frame, p.resolvedRadiusM);
-            s.lastInitLat = ll.lat;
-            s.lastInitLon = ll.lon;
-            p.onCoordsChange?.({ lat: +ll.lat.toFixed(2), lon: +ll.lon.toFixed(2) });
-            sampleGroundHeight(false);
+          if (moveFwd !== 0 || moveRight !== 0) {
+            const yaw = p.cameraMode === 'overview' ? s.orbitYaw : s.fpYaw;
+            // Forward direction in (east, north): (sin(yaw), cos(yaw))
+            const fx = Math.sin(yaw);
+            const fz = Math.cos(yaw);
+            const rx = Math.cos(yaw);
+            const rz = -Math.sin(yaw);
+            const len = Math.hypot(moveFwd, moveRight) || 1;
+            const dEast = ((fx * moveFwd + rx * moveRight) / len) * stepM;
+            const dNorth = ((fz * moveFwd + rz * moveRight) / len) * stepM;
+            const next = advanceAndRecenterTangentFrame(
+              s.frame,
+              dEast,
+              dNorth,
+              p.resolvedRadiusM,
+              CLIPMAP_REANCHOR_THRESHOLD_M
+            );
+            s.frame = next.frame;
+            if (next.recentered) {
+              s.prevRingSnaps = null;
+              s.analyticProbeH = null;
+              s.lastProbeReqE = NaN;
+              sampleGroundHeight(false);
+            }
+
+            if (now - s.lastReportMs > 180) {
+              s.lastReportMs = now;
+              const ll = tangentFrameToLatLonDeg(s.frame, p.resolvedRadiusM);
+              s.lastInitLat = ll.lat;
+              s.lastInitLon = ll.lon;
+              p.onCoordsChange?.({ lat: +ll.lat.toFixed(2), lon: +ll.lon.toFixed(2) });
+              sampleGroundHeight(false);
+            }
           }
         }
 
@@ -951,14 +1019,33 @@ export const TerrainViewportCanvas = React.forwardRef<
           s.lastElevEmitMs = now;
           emitLiveGroundTelemetry(false);
         }
-        const surfaceFloorM =
-          p.palette.hasLiquid && !p.palette.isNoSurface && p.params.seaLevel > 0.001
-            ? Math.max(0.0, s.groundHeightM)
-            : s.groundHeightM;
+        if (s.groundHeightM >= 0) {
+          s.fpDiveDepthM = 0;
+          s.overviewDiveM = 0;
+        }
+        let surfaceFloorM = s.groundHeightM;
+        let effectiveEyeM = p.eyeHeightM;
+        if (hasOceanSurface && s.groundHeightM < 0) {
+          if (p.cameraMode === 'first-person') {
+            if (s.fpDiveDepthM > 0.01) {
+              const targetCamY = Math.max(s.groundHeightM + 1.5, -s.fpDiveDepthM);
+              surfaceFloorM = targetCamY;
+              effectiveEyeM = 0;
+            } else {
+              surfaceFloorM = 0.0;
+            }
+          } else {
+            surfaceFloorM = s.overviewDiveM > 0.5 ? Math.max(s.groundHeightM + 8.0, -s.overviewDiveM) : 0.0;
+          }
+        }
 
         // Authoritative f64 planet-centered camera & CPU-side f32(tileOrigin_f64 - camPos_f64)
         const maxElevM = p.params.maxElevationMeters ?? DEFAULT_MAX_ELEVATION_METERS;
-        const reliefBounds = computeTerrainReliefBounds(maxElevM, DEFAULT_PATCH_OUTER_SPAN_M);
+        const reliefBounds = computeTerrainReliefBounds(
+          maxElevM,
+          DEFAULT_PATCH_OUTER_SPAN_M,
+          p.pressureBar
+        );
         const camState = computePlanetCameraState(
           s.frame,
           p.resolvedRadiusM,
@@ -969,7 +1056,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           s.orbitDistM,
           s.fpYaw,
           s.fpPitch,
-          p.eyeHeightM,
+          effectiveEyeM,
           maxElevM
         );
         buildLookAtMatrix([0, 0, 0], camState.lookDirLocal, camState.upLocal, g.viewMat);
@@ -993,7 +1080,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         const sunLocal = computeSunDirLocal(p.timeOfDayDeg);
         const cellOrigin = computePlanetCellOrigin(s.frame.anchorDir, p.resolvedRadiusM);
 
-        // Pack Sky Dome Uniforms (256 bytes)
+        // Pack Sky Dome Uniforms (272 bytes)
         const sf = g.skyF32;
         sf.set(g.invVpMat, 0);
         sf[16] = sunLocal[0]; sf[17] = sunLocal[1]; sf[18] = sunLocal[2]; sf[19] = s.timeSec;
@@ -1004,8 +1091,10 @@ export const TerrainViewportCanvas = React.forwardRef<
         writeHex4(sf, 32, p.skyZenithHex, p.pressureBar);
         writeHex4(sf, 36, p.skyHorizonHex, p.params.eqTemp);
         sf[40] = s.frame.anchorDir[0]; sf[41] = s.frame.anchorDir[1]; sf[42] = s.frame.anchorDir[2]; sf[43] = p.params.planetSeed & 0xffff;
-        sf[44] = s.frame.east[0]; sf[45] = s.frame.east[1]; sf[46] = s.frame.east[2]; sf[47] = 0;
-        sf[48] = s.frame.north[0]; sf[49] = s.frame.north[1]; sf[50] = s.frame.north[2]; sf[51] = 0;
+        const cloudOrigEKm = (((s.frame.worldOriginEastM + s.frame.camOffsetEastM) * 0.001) % 512 + 512) % 512;
+        const cloudOrigNKm = (((s.frame.worldOriginNorthM + s.frame.camOffsetNorthM) * 0.001) % 512 + 512) % 512;
+        sf[44] = s.frame.east[0]; sf[45] = s.frame.east[1]; sf[46] = s.frame.east[2]; sf[47] = cloudOrigEKm;
+        sf[48] = s.frame.north[0]; sf[49] = s.frame.north[1]; sf[50] = s.frame.north[2]; sf[51] = cloudOrigNKm;
         const neb = p.planetaryNebula;
         if (neb) {
           const morphIdx =
@@ -1016,6 +1105,8 @@ export const TerrainViewportCanvas = React.forwardRef<
         } else {
           sf.fill(0, 52, 64);
         }
+        const underwaterDepthM = hasOceanSurface && camState.camHeightM < 0 ? -camState.camHeightM : 0;
+        writeHex4(sf, 64, p.palette.oceanDeepHex, underwaterDepthM);
         g.ctx.device.queue.writeBuffer(g.skyBuf, 0, g.skyStaging);
 
         // Pack Terrain Patch Uniforms (432 bytes)
@@ -1044,7 +1135,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         writeHex4(tf, 84, p.palette.starColorHex);
         writeHex4(tf, 88, p.skyHorizonHex);
         tf[92] = p.cameraMode === 'overview' ? reliefBounds.fogMaxDistOverviewM : reliefBounds.fogMaxDistFpM;
-        tf[93] = 0;
+        tf[93] = p.displayLayer ?? 0;
         tf[94] = CLIPMAP_BAKE_STRIDE;
         tf[95] = reliefBounds.skirtDropM;
         ti[96] = cellOrigin.cell[0]; ti[97] = cellOrigin.cell[1]; ti[98] = cellOrigin.cell[2]; ti[99] = 0;
@@ -1322,7 +1413,11 @@ export const TerrainViewportCanvas = React.forwardRef<
         const p = latestPropsRef.current;
         const dy = clamp(e.deltaY, -300, 300);
         if (p.cameraMode === 'overview') {
-          const wb = computeTerrainReliefBounds(p.params.maxElevationMeters ?? DEFAULT_MAX_ELEVATION_METERS);
+          const wb = computeTerrainReliefBounds(
+            p.params.maxElevationMeters ?? DEFAULT_MAX_ELEVATION_METERS,
+            DEFAULT_PATCH_OUTER_SPAN_M,
+            p.pressureBar
+          );
           s.orbitDistM = clamp(s.orbitDistM * Math.exp(dy * 0.0014), 120, wb.maxOrbitDistM);
         } else {
           s.fpFovDeg = clamp(s.fpFovDeg * Math.exp(dy * 0.001), 22, 72);
@@ -1373,7 +1468,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           }
         } else {
           s.orbitYaw += dx * 0.0065;
-          s.orbitPitch = clamp(s.orbitPitch + dy * 0.0055, 0.24, 1.42);
+          const minPitch = s.overviewDiveM > 1.0 ? -0.42 : 0.16;
+          s.orbitPitch = clamp(s.orbitPitch + dy * 0.0055, minPitch, 1.42);
         }
       } else {
         s.fpYaw += dx * 0.0045;

@@ -13,7 +13,7 @@
 
 export const PLANET_PARAMS_BYTE_LENGTH = 64;
 export const PLANET_PARAMS_WORD_COUNT = 16;
-export const DEFAULT_MAX_ELEVATION_METERS = 8850.0;
+export const DEFAULT_MAX_ELEVATION_METERS = 10500.0;
 export const MAX_PLANET_ELEVATION_METERS = 45000.0;
 
 export const PLANET_PARAMS_OFFSETS = {
@@ -73,7 +73,7 @@ export interface PlanetParams {
   lapseRate: number;
   /** Atmospheric/tectonic impact cratering prominence in `[0, 1]` (defaults to `0`). */
   craterDensity?: number;
-  /** Max macro terrain elevation in meters (~8,850 m Earth up to 25–40 km low-g/Mars; defaults to `8850`). */
+  /** Max macro terrain elevation in meters (~10.5 km Earth up to 25–42 km low-g/Mars; defaults to `10500`). */
   maxElevationMeters?: number;
 }
 
@@ -214,5 +214,5 @@ export const EARTH_LIKE_PLANET_PARAMS: PlanetParams = {
   moistureBias: 0.0,
   lapseRate: 52.0,
   craterDensity: 0.08,
-  maxElevationMeters: 8850.0,
+  maxElevationMeters: 10500.0,
 };

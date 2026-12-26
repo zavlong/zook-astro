@@ -41,7 +41,7 @@ struct TerrainUniforms {
   starColor: vec4<f32>,
   // 352..367
   skyHorizon: vec4<f32>,
-  // 368..383 (fogMaxDistM, 0, gridStride, skirtDropM)
+  // 368..383 (fogMaxDistM, displayLayer, gridStride, skirtDropM)
   extra: vec4<f32>,
   // 384..399 (.xyz = floor(anchorDir * R) in signed i32 meters, .w = 0)
   anchorCell: vec4<i32>,
@@ -305,23 +305,32 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     landCol = mix(landCol, wallMat, cliffMask * 0.88);
   }
 
-  let albedoDetail = n16 * 0.24 * fade16 + n4 * 0.18 * fade4 + n1 * 0.12 * fade1;
-  landCol = landCol * clamp(1.0 + albedoDetail, 0.70, 1.30);
+  // Distinct procedural ground material weights (grass, forest floor, sand, rock/cliff, snow, glacial ice, tundra)
+  let glacialIceW = clamp(landSnowMask * cliffMask * 1.15, 0.0, 1.0);
+  let wSnow = clamp(landSnowMask * (1.0 - cliffMask), 0.0, 1.0);
+  let wIce = glacialIceW;
+  let wGrass = clamp((grassMask + shrubMask * 0.5) * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.85), 0.0, 1.0);
+  let wForest = clamp(forestMask * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.88), 0.0, 1.0);
+  let wSand = clamp(max(aridMask * (1.0 - airlessK), beachMask * 0.92) * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.8), 0.0, 1.0);
+  let wTundra = clamp(tundraMask * 0.75 * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.8), 0.0, 1.0);
+  let coveredW = clamp(wSnow + wIce + wGrass + wForest + wSand + wTundra, 0.0, 1.0);
+  let wRock = max(cliffMask * (1.0 - wIce), max(0.0, 1.0 - coveredW));
 
   // Submerged seabed material OR elevated polar ice-shelf cliff wall / snow plateau
   var biomeCol = landCol;
+  var shelfIceMask: f32 = 0.0;
   if (submergedMask > 0.005) {
     let bedSand = sandTint * 0.78;
     let bedRock = mix(u.landHigh.rgb * 0.42, u.landLow.rgb * 0.36, 0.45);
     var seabedCol = mix(bedSand, bedRock, smootherstep(0.0, 0.22, depthNorm));
     if (isMolten > 0.5) {
       seabedCol = mix(u.landLow.rgb * 0.24, u.oceanDeep.rgb * 0.45, smootherstep(0.0, 0.35, depthNorm));
-    } else if (depthNorm < 0.05 && seaIceMask < 0.5) {
-      let cFade = (1.0 - smootherstep(0.0, 0.05, depthNorm)) * (1.0 - smoothstep(180.0, 1600.0, dist));
+    } else if (depthNorm < 0.08 && seaIceMask < 0.5) {
+      let cFade = (1.0 - smootherstep(0.0, 0.08, depthNorm)) * (1.0 - smoothstep(180.0, 1600.0, dist));
       let ct = u.cameraMeta.w * 0.9;
       let c1 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + vec3<f32>(ct * 2.0, 0.0, -ct * 1.44), 3u), seed + 17011u);
       let c2 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + vec3<f32>(-ct * 0.8, ct * 0.6, ct * 0.88), 2u), seed + 17327u);
-      let caustic = smoothstep(0.56, 0.85, (c1 * 0.55 + c2 * 0.45)) * cFade * 0.42;
+      let caustic = smoothstep(0.56, 0.85, (c1 * 0.55 + c2 * 0.45)) * cFade * 0.48;
       seabedCol = seabedCol + vec3<f32>(caustic * 0.9, caustic * 1.0, caustic * 1.05);
     }
     let shelfTempOk = (1.0 - smootherstep(freezingK + 1.5, freezingK + 4.5, tempK)) * hasFreeze * (1.0 - isMolten);
@@ -334,6 +343,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       let iceTopCol = mix(u.ice.rgb, vec3<f32>(0.95, 0.98, 1.0), 0.45) * clamp(1.0 + n16 * 0.12 * fade16, 0.88, 1.12);
       let shelfCol = mix(iceTopCol, iceCliffCol, cliffMask);
       seabedCol = mix(seabedCol, shelfCol, shelfVis);
+      shelfIceMask = shelfVis * submergedMask;
     }
     biomeCol = mix(landCol, seabedCol, submergedMask);
   }
@@ -342,9 +352,49 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     biomeCol = mix(u.oceanDeep.rgb, u.landLow.rgb, bandT);
   }
 
+  let L = normalize(u.sunDir.xyz);
+  let V = normalize(-in.relPos);
+  let H = normalize(L + V);
+  let displayLayer = u32(u.extra.y + 0.5);
+
+  var matRough: f32 = 0.78;
+  var matSpec: f32 = 0.10;
+  var matSpark: f32 = 0.0;
+
+  // Evaluate distinct procedural surface textures only in Satellite mode (`displayLayer == 0`)
+  if (isNoSurface < 0.5 && displayLayer == 0u) {
+    let dryScale = 1.0 - submergedMask;
+    let matOut = evalGroundMaterials(
+      wGrass * dryScale,
+      wForest * dryScale,
+      wSand * dryScale,
+      wRock * dryScale,
+      wSnow * dryScale,
+      clamp(wIce * dryScale + shelfIceMask, 0.0, 1.0),
+      wTundra * dryScale,
+      wetShoreMask,
+      max(0.0, submergedMask - shelfIceMask),
+      aCell,
+      aFrac,
+      lp,
+      u.east.xyz,
+      u.north.xyz,
+      in.groundHeightM,
+      depthNorm,
+      dist,
+      seed,
+      H
+    );
+    biomeCol = clamp(biomeCol * matOut.albedoMul + matOut.albedoAdd, vec3<f32>(0.0), vec3<f32>(1.5));
+    N = normalize(N + vec3<f32>(matOut.normalGrad.x, 0.0, matOut.normalGrad.y));
+    matRough = matOut.roughness;
+    matSpec = matOut.specGain;
+    matSpark = matOut.sparkle;
+  }
+
   // Symmetric central-difference fragment micro-normals on solid land & submerged seabed
   if (isNoSurface < 0.5 && fade16 > 0.005) {
-    let landW = mix(1.0, 0.55, submergedMask);
+    let landW = mix(0.65, 0.45, submergedMask);
     let eDir = u.east.xyz;
     let nDir = u.north.xyz;
     var gX: f32 = 0.0;
@@ -355,24 +405,24 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       let gxN = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp - eDir * 2.0, 4u), seed + 5101u);
       let gzP = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + nDir * 2.0, 4u), seed + 5101u);
       let gzN = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp - nDir * 2.0, 4u), seed + 5101u);
-      gX = gX - (gxP - gxN) * 0.475 * fade16;
-      gZ = gZ + (gzP - gzN) * 0.475 * fade16;
+      gX = gX - (gxP - gxN) * 0.42 * fade16;
+      gZ = gZ + (gzP - gzN) * 0.42 * fade16;
     }
     if (fade4 > 0.005) {
       let gxP = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + eDir * 0.75, 2u), seed + 6101u);
       let gxN = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp - eDir * 0.75, 2u), seed + 6101u);
       let gzP = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + nDir * 0.75, 2u), seed + 6101u);
       let gzN = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp - nDir * 0.75, 2u), seed + 6101u);
-      gX = gX - (gxP - gxN) * 0.575 * fade4;
-      gZ = gZ + (gzP - gzN) * 0.575 * fade4;
+      gX = gX - (gxP - gxN) * 0.45 * fade4;
+      gZ = gZ + (gzP - gzN) * 0.45 * fade4;
     }
     if (fade1 > 0.005) {
       let gxP = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + eDir * 0.25, 0u), seed + 7103u);
       let gxN = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp - eDir * 0.25, 0u), seed + 7103u);
       let gzP = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + nDir * 0.25, 0u), seed + 7103u);
       let gzN = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp - nDir * 0.25, 0u), seed + 7103u);
-      gX = gX - (gxP - gxN) * 0.475 * fade1;
-      gZ = gZ + (gzP - gzN) * 0.475 * fade1;
+      gX = gX - (gxP - gxN) * 0.34 * fade1;
+      gZ = gZ + (gzP - gzN) * 0.34 * fade1;
 
       // Analytical 8 m non-periodic planet-cell micro-crater dimples (1.4–3.2 m radius) on airless/thin worlds
       if (airlessK > 0.05 && submergedMask < 0.2 && isMolten < 0.5) {
@@ -421,14 +471,50 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     N = normalize(N + vec3<f32>(gX, 0.0, gZ) * landW);
   }
 
-  let L = normalize(u.sunDir.xyz);
+  // Diagnostic surface layer views matching planetAtlasSurface.wgsl (1=Biomes, 2=Topo, 3=Temp, 4=Moisture)
+  if (displayLayer == 2u) {
+    let oceanMid = mix(vec3<f32>(0.14, 0.56, 0.80), vec3<f32>(0.05, 0.24, 0.52), smootherstep(0.0, 0.52, depthNorm));
+    let oceanRamp = mix(oceanMid, vec3<f32>(0.02, 0.06, 0.20), smootherstep(0.38, 1.0, depthNorm));
+    var landRamp = mix(vec3<f32>(0.18, 0.52, 0.30), vec3<f32>(0.44, 0.64, 0.32), smootherstep(0.0, 0.28, altNorm));
+    landRamp = mix(landRamp, vec3<f32>(0.76, 0.66, 0.38), smootherstep(0.20, 0.54, altNorm));
+    landRamp = mix(landRamp, vec3<f32>(0.62, 0.42, 0.28), smootherstep(0.46, 0.78, altNorm));
+    landRamp = mix(landRamp, vec3<f32>(0.95, 0.97, 0.99), smootherstep(0.70, 1.0, altNorm));
+    biomeCol = mix(landRamp, oceanRamp, (1.0 - smootherstep(seaLevel - 0.008, seaLevel + 0.008, elev)) * hasOceanNow);
+  } else if (displayLayer == 3u) {
+    let tNorm = clamp((tempK - 200.0) / 140.0, 0.0, 1.0);
+    let cold = mix(vec3<f32>(0.08, 0.14, 0.56), vec3<f32>(0.18, 0.62, 0.92), smoothstep(0.0, 0.33, tNorm));
+    let mid = mix(cold, vec3<f32>(0.96, 0.80, 0.24), smoothstep(0.33, 0.66, tNorm));
+    biomeCol = mix(mid, vec3<f32>(0.92, 0.18, 0.12), smoothstep(0.66, 1.0, tNorm));
+  } else if (displayLayer == 4u) {
+    let mLow = mix(vec3<f32>(0.78, 0.58, 0.30), vec3<f32>(0.58, 0.52, 0.38), smoothstep(0.0, 0.35, moist));
+    let mMid = mix(mLow, vec3<f32>(0.18, 0.66, 0.54), smoothstep(0.35, 0.70, moist));
+    biomeCol = mix(mMid, vec3<f32>(0.08, 0.36, 0.78), smoothstep(0.70, 1.0, moist));
+  }
+
   let ndl = max(0.0, dot(N, L));
   let dayFactor = smoothstep(-0.14, 0.28, L.y);
   let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
+  let pressureBar = max(0.0, u.cameraMeta.z);
   let skyAmbient = mix(vec3<f32>(0.09, 0.10, 0.14), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.35), dayFactor * atmo);
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.32);
 
-  var lit = biomeCol * (skyAmbient * (0.28 + 0.32 * max(0.0, N.y)) + starTint * ndl * 1.24);
+  // Material-driven Blinn-Phong specular + velvety grass/snow grazing sheen + crystal sparkle
+  let isSatLayer = select(0.0, 1.0, displayLayer == 0u);
+  let specPow = mix(112.0, 12.0, matRough);
+  let specTerm = pow(max(0.0, dot(N, H)), specPow) * matSpec * dayFactor * isSatLayer;
+  let grazingSheen = pow(1.0 - max(0.0, dot(N, V)), 4.0) * (wGrass * 0.16 + wSnow * 0.14) * (1.0 - submergedMask) * dayFactor * isSatLayer;
+
+  var lit = biomeCol * (skyAmbient * (0.28 + 0.32 * max(0.0, N.y)) + starTint * ndl * 1.24) + starTint * (specTerm + matSpark * dayFactor + grazingSheen);
+
+  // Subtle underwater sunlight caustics across shallow ocean floors
+  let isUnderwater = hasOceanNow > 0.5 && u.cameraMeta.x < 0.0;
+  if (isUnderwater && in.groundHeightM < -0.1 && in.groundHeightM > -65.0 && isMolten < 0.5) {
+    let ct = u.cameraMeta.w * 0.9;
+    let cw1 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + vec3<f32>(ct * 2.0, 0.0, -ct * 1.44), 3u), seed + 17011u);
+    let cw2 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + vec3<f32>(-ct * 0.8, ct * 0.6, ct * 0.88), 2u), seed + 17327u);
+    let uCaustic = smoothstep(0.54, 0.84, cw1 * 0.55 + cw2 * 0.45) * (1.0 - smoothstep(-2.0, -65.0, in.groundHeightM)) * dayFactor * 0.45;
+    lit = lit + mix(vec3<f32>(0.85, 1.0, 1.05), u.oceanShallow.rgb * 1.8, 0.35) * uCaustic;
+  }
 
   if (lavaGlow > 0.01) {
     let magmaCol = mix(
@@ -441,12 +527,24 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 
   lit = lit / (vec3<f32>(0.88) + lit * 0.32);
 
-  let fogT = smoothstep(u.extra.x * 0.14, u.extra.x, dist);
-  let edgeFade = smoothstep(max(78000.0, u.extra.x * 1.05), max(128000.0, u.extra.x * 1.48), dist);
-  let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
-  let horizonFallback = mix(vec3<f32>(0.012, 0.018, 0.036), atmoFogColor, clamp(atmo, 0.0, 1.0));
-  lit = mix(lit, atmoFogColor, fogT * clamp(atmo * 0.92, 0.0, 0.92));
-  lit = mix(lit, horizonFallback, edgeFade);
+  if (isUnderwater) {
+    let subDepth = clamp(-u.cameraMeta.x / 180.0, 0.0, 1.0);
+    let waterFogCol = mix(u.oceanShallow.rgb, u.oceanDeep.rgb, smoothstep(0.0, 0.72, subDepth)) * (0.20 + 0.80 * dayFactor);
+    let fogSigma = mix(0.0085, 0.018, subDepth);
+    let uFogT = 1.0 - exp(-dist * fogSigma);
+    let depthDim = mix(1.0, 0.28, smoothstep(0.15, 0.95, subDepth));
+    lit = mix(lit * max(0.16, depthDim), waterFogCol, clamp(uFogT, 0.0, 0.96));
+  } else {
+    // Pressure-coupled exponential aerial perspective + distance fog (airless worlds stay razor-sharp)
+    let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);
+    let fogSigma = 2.6 / max(u.extra.x, 1200.0);
+    let expFogT = (1.0 - exp(-dist * fogSigma)) * fogDensity;
+    let edgeFade = smoothstep(max(78000.0, u.extra.x * 1.05), max(128000.0, u.extra.x * 1.48), dist);
+    let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
+    let horizonFallback = mix(vec3<f32>(0.012, 0.018, 0.036), atmoFogColor, clamp(atmo, 0.0, 1.0));
+    lit = mix(lit, atmoFogColor, clamp(expFogT, 0.0, 0.96));
+    lit = mix(lit, horizonFallback, edgeFade);
+  }
 
   return vec4<f32>(lit, 1.0);
 }
