@@ -36,6 +36,7 @@ const ROAD_TYPE_STREET: u32 = 2u;
 const ROAD_TYPE_CAUSEWAY: u32 = 3u;
 const ROAD_TYPE_DOMED_CORRIDOR: u32 = 4u;
 const ROAD_TYPE_UNDERWATER_TUBE: u32 = 5u;
+const ROAD_TYPE_CANAL: u32 = 6u;
 
 // 32 bytes (2 × vec4<f32>) per road segment. Element 0 is the metadata header:
 //   roads[0].aAndWidth = (interCityCount, totalSegCount, resolvedRadiusM, 0)
@@ -99,6 +100,9 @@ fn roadSegmentMatchesSurface(rType: u32, isFlatLand: bool, isIce: bool, isOcean:
   }
   if (rType == ROAD_TYPE_UNDERWATER_TUBE) {
     return !isIce && isOcean;
+  }
+  if (rType == ROAD_TYPE_CANAL) {
+    return isFlatLand && !isIce;
   }
   // Standard highway / arterial / street strictly clip at ocean, cliffs, and ice.
   return isFlatLand && !isIce;
@@ -187,7 +191,7 @@ fn evalCityDistricts(dNorm: vec3<f32>, cp: CityPoint) -> vec4<f32> {
   var spClear: f32 = 0.0;
   var spRing: f32 = 0.0;
   let spR = cp.spaceport.w;
-  if (spR > 0.0001) {
+  if (spR > 0.00005) {
     let spDist = length(dNorm - cp.spaceport.xyz);
     if (spDist < spR * 1.60) {
       spMask = 1.0 - citySmooth01(spR * 0.72, spR * 1.04, spDist);
@@ -199,7 +203,7 @@ fn evalCityDistricts(dNorm: vec3<f32>, cp: CityPoint) -> vec4<f32> {
 
   var opMask: f32 = 0.0;
   let opR = cp.oceanPort.w;
-  if (opR > 0.0001) {
+  if (opR > 0.00005) {
     let opDist = length(dNorm - cp.oceanPort.xyz);
     if (opDist < opR * 1.20) {
       opMask = 1.0 - citySmooth01(opR * 0.72, opR * 1.04, opDist);
@@ -233,12 +237,12 @@ fn evalCityPoint(
   let h3 = cityHash01(sU ^ 0x27d4eb2fu);
   let siteOff = vec3<f32>(h1 * 17.3, h2 * 19.7, h3 * 23.1);
 
-  let f1 = cityFbm3D(dNorm * 28.0 + siteOff, sU, 3);
-  let f2 = cityFbm3D(dNorm * 72.0 - siteOff * 1.7, sU ^ 0x517cc1b7u, 3);
+  let f1 = cityFbm3D(dNorm * 95.0 + siteOff, sU, 3);
+  let f2 = cityFbm3D(dNorm * 240.0 - siteOff * 1.7, sU ^ 0x517cc1b7u, 3);
   let t1 = clamp((f1 - 0.5) * 3.0 + 0.5, 0.0, 1.0);
   let t2 = clamp((f2 - 0.5) * 3.4 + 0.5, 0.0, 1.0);
 
-  let effCoreR = max(0.0005, coreR * (0.72 + 0.56 * t1));
+  let effCoreR = max(0.00022, coreR * (0.72 + 0.56 * t1));
   let effSuburbR = max(effCoreR * 1.25, suburbR * (0.42 + 0.68 * t1 + 0.72 * t2));
 
   let coreMask = 1.0 - citySmooth01(effCoreR * 0.55, effCoreR * 1.05, dist);

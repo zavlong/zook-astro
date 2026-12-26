@@ -53,12 +53,14 @@ function offsetDir(
   );
 }
 
-function clampSpRadius(coreRadius: number): number {
-  return Math.max(0.0028, Math.min(0.0065, coreRadius * 0.72));
+function clampSpRadius(resolvedRadiusM: number): number {
+  const R = Math.max(100_000, resolvedRadiusM);
+  return Math.max(0.00012, Math.min(0.0018, 145 / R));
 }
 
-function clampOpRadius(coreRadius: number): number {
-  return Math.max(0.0026, Math.min(0.0058, coreRadius * 0.68));
+function clampOpRadius(coreRadius: number, resolvedRadiusM: number): number {
+  const R = Math.max(100_000, resolvedRadiusM);
+  return Math.max(420 / R, Math.min(780 / R, coreRadius * 0.85));
 }
 
 /**
@@ -83,7 +85,7 @@ export function computeSpaceportCount(
 const SP_ANGLES = 12;
 const OP_ANGLES = 12;
 const OP_RADII_STEPS = 2;
-const SP_TAP_EPS_RAD = 0.0055;
+const SP_TAP_EPS_RAD = 0.0012;
 
 interface DistrictProbeDescriptor {
   spSlots: Array<{ cityIdx: number; dir: [number, number, number]; start: number; count: 1 | 5 }>;
@@ -209,7 +211,7 @@ export function assignCityDistrictsFromSamples(
       const rSp = Math.max(city.coreRadius * 1.1, Math.min(city.suburbRadius * 0.85, city.suburbRadius * 0.65));
       city.hasSpaceport = true;
       city.spaceportPos = offsetDir(city.dir, east, north, ang, rSp);
-      city.spaceportRadius = clampSpRadius(city.coreRadius);
+      city.spaceportRadius = clampSpRadius(resolvedRadiusM);
     }
     return out;
   }
@@ -268,10 +270,10 @@ export function assignCityDistrictsFromSamples(
     for (const [ci, best] of spBest) {
       out[ci].hasSpaceport = true;
       out[ci].spaceportPos = best.dir;
-      out[ci].spaceportRadius = clampSpRadius(out[ci].coreRadius);
+      out[ci].spaceportRadius = clampSpRadius(resolvedRadiusM);
     }
 
-    // Ocean Port selection across floating outer perimeters & coastal land rings
+    // Ocean Port selection across floating outer perimeters & true coastal shorelines
     if (hasOcean) {
       const opBest = new Map<number, { dir: [number, number, number]; score: number }>();
       for (const slot of plan.opSlots) {
@@ -286,8 +288,9 @@ export function assignCityDistrictsFromSamples(
           const dotSp = city.hasSpaceport && city.spaceportPos ? dot3(slot.dir, city.spaceportPos) : -1;
           score = dotSp; // lower is farther from spaceport
         } else {
-          if (s.elevation > params.seaLevel + 0.004) continue;
+          // Strictly require true seashore proximity (never far inland or deep abyssal ocean)
           const distFromSea = Math.abs(s.elevation - params.seaLevel);
+          if (distFromSea > 0.018) continue;
           const overlapPen =
             city.hasSpaceport && city.spaceportPos && dot3(slot.dir, city.spaceportPos) > Math.cos(city.coreRadius * 1.4)
               ? 1.0
@@ -303,7 +306,7 @@ export function assignCityDistrictsFromSamples(
       for (const [ci, best] of opBest) {
         out[ci].hasOceanPort = true;
         out[ci].oceanPortPos = best.dir;
-        out[ci].oceanPortRadius = clampOpRadius(out[ci].coreRadius);
+        out[ci].oceanPortRadius = clampOpRadius(out[ci].coreRadius, resolvedRadiusM);
       }
 
       // Always guarantee an Ocean Port on floating ocean cities (outer perimeter opposite Spaceport)
@@ -316,7 +319,7 @@ export function assignCityDistrictsFromSamples(
           cityHash01(((params.planetSeed >>> 0) ^ Math.imul(ci + 31, 0x9e3779b1)) >>> 0) * Math.PI * 2 + Math.PI;
         city.hasOceanPort = true;
         city.oceanPortPos = offsetDir(city.dir, east, north, baseAng, rOp);
-        city.oceanPortRadius = clampOpRadius(city.coreRadius);
+        city.oceanPortRadius = clampOpRadius(city.coreRadius, resolvedRadiusM);
       }
     }
   }

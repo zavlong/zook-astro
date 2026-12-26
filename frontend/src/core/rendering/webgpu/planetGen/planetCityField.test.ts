@@ -98,8 +98,15 @@ describe('planetCityField (Step 1: CityPoint seeds, Downtown & Suburbs)', () => 
       expect(Math.hypot(d[0], d[1], d[2])).toBeCloseTo(1.0, 6);
     }
 
-    const radii = cityRadiiForSite('Capital', 0, 424242);
+    const radii = cityRadiiForSite('Capital', 0, 424242, 637_100, false);
     expect(radii.suburbRadius).toBeGreaterThan(radii.coreRadius * 4);
+    expect(radii.coreRadius * 637_100 * 2).toBeLessThanOrEqual(4800);
+
+    // Domed downtowns are compact pressurized hubs ~1 km across (0.76–1.15 km diameter)
+    const domedRadii = cityRadiiForSite('Capital', 0, 424242, 637_100, true);
+    const domedDiamM = domedRadii.coreRadius * 637_100 * 2;
+    expect(domedDiamM).toBeGreaterThanOrEqual(760);
+    expect(domedDiamM).toBeLessThanOrEqual(1150);
   });
 
   it('rejects ice, ocean, steep slopes, and ocean-ice worlds during city selection', () => {
@@ -165,9 +172,13 @@ describe('planetCityField (Step 1: CityPoint seeds, Downtown & Suburbs)', () => 
     expect(mid.biomeId).toBe(CITY_BIOME_SUBURBS);
     expect(mid.suburbMask).toBeGreaterThan(0.14);
 
-    // Spaceport & OceanPort override Suburbs cleanly
-    expect(evalSingleCitySiteCpu(site.spaceportPos!, site, 0, 424242).biomeId).toBe(CITY_BIOME_SPACEPORT);
-    expect(evalSingleCitySiteCpu(site.oceanPortPos!, site, 0, 424242).biomeId).toBe(CITY_BIOME_OCEANPORT);
+    // Spaceport & OceanPort are buildings/harbors, NOT painted biomes: preserve urban/natural biomeId while exposing masks.
+    const spEval = evalSingleCitySiteCpu(site.spaceportPos!, site, 0, 424242);
+    expect(spEval.spaceportMask).toBeGreaterThan(0.35);
+    expect(spEval.biomeId).not.toBe(CITY_BIOME_SPACEPORT);
+    const opEval = evalSingleCitySiteCpu(site.oceanPortPos!, site, 0, 424242);
+    expect(opEval.oceanPortMask).toBeGreaterThan(0.35);
+    expect(opEval.biomeId).not.toBe(CITY_BIOME_OCEANPORT);
 
     const far = evalSingleCitySiteCpu([-1, 0, 0], site, 0, 424242);
     expect(far.biomeId).toBe(CITY_BIOME_NONE);
@@ -218,15 +229,15 @@ describe('planetCityField (Step 1: CityPoint seeds, Downtown & Suburbs)', () => 
     const spTel = applyCityBiomeToTelemetry(
       baseTel, site.spaceportPos!, makeTap(0.52, 295), BASE_PARAMS, BASE_PALETTE, [landSite], 'Capital', 0.02
     );
-    expect(spTel.biome).toBe('Spaceport');
+    expect(spTel.biome).not.toBe('Spaceport');
+    expect(spTel.featureName).toBe('Orbital Spaceport Complex');
 
     const opTel = applyCityBiomeToTelemetry(
       { ...baseTel, isOcean: true, elevationMeters: -120, elevationKm: -0.12 },
       site.oceanPortPos!, makeTap(0.42, 295), BASE_PARAMS, BASE_PALETTE, [landSite], 'Capital', 0.02
     );
-    expect(opTel.biome).toBe('Ocean Port');
-    expect(opTel.isOcean).toBe(false);
-    expect(opTel.elevationMeters).toBeGreaterThanOrEqual(3);
+    expect(opTel.biome).not.toBe('Ocean Port');
+    expect(opTel.featureName).toBe('Maritime Harbor Quay');
 
     const frozenTel = applyCityBiomeToTelemetry(
       baseTel, [1, 0, 0], makeTap(0.52, 270), BASE_PARAMS, BASE_PALETTE, [landSite], 'Capital', 0.02
@@ -458,8 +469,8 @@ describe('planetCityField (Step 1: CityPoint seeds, Downtown & Suburbs)', () => 
       'Colony',
       async (dirs) =>
         dirs.map((d) => {
-          // Coastal city crosses seaLevel on +X side; inland city is always high dry land
-          if (d[2] > 0.8 && d[0] > 0.01) return makeTap(0.42, 296);
+          // Coastal city crosses shoreline (elev 0.445 near seaLevel 0.45) on +X side; inland city is always high dry land
+          if (d[2] > 0.8 && d[0] > 0.01) return makeTap(0.445, 296);
           if (d[0] > 0.8) return makeTap(0.35, 296);
           return makeTap(0.55, 296);
         })

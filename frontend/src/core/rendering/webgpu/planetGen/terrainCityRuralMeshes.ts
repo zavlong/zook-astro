@@ -137,15 +137,45 @@ export function buildRuralAndInfrastructureVariant(
       break;
     }
     case 19: {
-      // Spaceport octagonal concrete launch pad & lattice gantry tower (always un-domed)
-      pushPrism(verts, inds, 0, 0, PLINTH_Y, 0.10, 0.62, 0.60, 8, Math.PI * 0.125, MAT_CONCRETE, MAT_CONCRETE);
-      pushPrism(verts, inds, 0, 0, 0.10, 0.14, 0.38, 0.36, 8, Math.PI * 0.125, MAT_METAL, MAT_CONCRETE);
-      pushPrism(verts, inds, 0.36, -0.20, 0.10, 0.94, 0.10, 0.07, 4, Math.PI * 0.25, MAT_METAL, MAT_METAL);
-      pushBox(verts, inds, 0.22, -0.12, 0.62, 0.68, 0.18, 0.05, MAT_METAL, MAT_METAL);
+      // Single Massive Hero Spaceport Megastructure Complex:
+      // Wide octagonal reinforced deck apron + grand central terminal concourse & control spire +
+      // dual heavy launch pads with tall lattice umbilical gantries + radial cryo-propellant tank farm.
+      const padSides = simple ? 8 : 12;
+      pushPrism(verts, inds, 0, 0, PLINTH_Y, 0.08, 0.72, 0.70, padSides, Math.PI * 0.125, MAT_CONCRETE, MAT_CONCRETE);
+      pushPrism(verts, inds, 0, 0, 0.08, 0.12, 0.60, 0.58, padSides, Math.PI * 0.125, MAT_FACADE, MAT_CONCRETE);
+
+      // Grand central terminal concourse & soaring control spire
+      pushBox(verts, inds, 0, 0, 0.12, 0.24, 0.26, 0.18, MAT_FACADE, MAT_METAL);
+      pushBox(verts, inds, 0, 0, 0.24, 0.30, 0.20, 0.14, MAT_DOME, MAT_METAL);
+      pushPrism(verts, inds, 0, 0, 0.30, 0.78, 0.075, 0.048, simple ? 6 : 8, 0, MAT_METAL, MAT_METAL, true);
+      pushPrism(verts, inds, 0, 0, 0.78, 0.86, 0.10, 0.12, simple ? 6 : 8, 0, MAT_DOME, MAT_METAL, true);
+      pushBox(verts, inds, 0, 0, 0.86, 1.00, 0.025, 0.025, MAT_BEACON, MAT_BEACON);
+
+      // Dual heavy launch pads with tall umbilical gantry towers & swing arms
+      const pads: ReadonlyArray<readonly [number, number, number]> = [[-0.40, 0.0, 1], [0.40, 0.0, -1]];
+      for (const [px, pz, side] of pads) {
+        pushPrism(verts, inds, px, pz, 0.08, 0.15, 0.24, 0.21, 8, Math.PI * 0.125, MAT_METAL, MAT_CONCRETE);
+        pushPrism(verts, inds, px + side * 0.12, pz - 0.12, 0.15, 0.90, 0.055, 0.038, 4, Math.PI * 0.25, MAT_METAL, MAT_METAL);
+        pushBox(verts, inds, px + side * 0.02, pz - 0.06, 0.56, 0.61, 0.12, 0.03, MAT_METAL, MAT_METAL);
+        pushBox(verts, inds, px + side * 0.02, pz - 0.06, 0.74, 0.78, 0.10, 0.025, MAT_METAL, MAT_METAL);
+        pushBox(verts, inds, px + side * 0.12, pz - 0.12, 0.90, 0.97, 0.028, 0.028, MAT_BEACON, MAT_BEACON);
+      }
+
+      // Radial cryo-propellant tank farm & blast-deflector perimeter
+      const tankSides = simple ? 6 : 10;
+      const tanks: ReadonlyArray<readonly [number, number]> = [
+        [-0.22, 0.42], [0.0, 0.46], [0.22, 0.42],
+        [-0.22, -0.42], [0.22, -0.42],
+      ];
+      for (const [tx, tz] of tanks) {
+        pushPrism(verts, inds, tx, tz, 0.08, 0.34, 0.085, 0.085, tankSides, 0, MAT_METAL, MAT_METAL, true);
+        pushDome(verts, inds, tx, tz, 0.34, 0.085, 0.065, tankSides, simple ? 2 : 3, MAT_METAL);
+      }
       if (!simple) {
-        pushBox(verts, inds, 0.36, -0.20, 0.94, 1.00, 0.04, 0.04, MAT_BEACON, MAT_BEACON);
-        const pts: ReadonlyArray<readonly [number, number]> = [[-0.42, 0.34], [0.32, 0.34], [-0.42, -0.34], [0.08, -0.40]];
-        for (const [bx, bz] of pts) pushBox(verts, inds, bx, bz, 0.10, 0.16, 0.032, 0.032, MAT_BEACON, MAT_BEACON);
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2 + Math.PI * 0.125;
+          pushBox(verts, inds, Math.cos(a) * 0.64, Math.sin(a) * 0.64, 0.08, 0.18, 0.028, 0.028, MAT_BEACON, MAT_BEACON);
+        }
       }
       break;
     }

@@ -28,7 +28,6 @@ import terrainWaterWgsl from './terrainWater.wgsl?raw';
 import type { AlienPhenotypeId, ColonyDesignation } from '../../../data/empireData';
 import { getColonyCityLightConfig } from '../../../../components/stargen/rendering/cityLightsTextureGen';
 import {
-  CITY_BIOME_OCEANPORT,
   CITY_POINT_FLOATS,
   FLOATING_CLOUD_DECK_ALT_M,
   FLOATING_OCEAN_DECK_ALT_M,
@@ -1157,7 +1156,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           siteSample &&
             (cityMode === 'floating-cloud' ||
               siteSample.isFloating ||
-              siteSample.biomeId === CITY_BIOME_OCEANPORT) &&
+              siteSample.oceanPortMask > 0.35) &&
             (siteSample.cityDensity >= 0.16 ||
               siteSample.spaceportMask >= 0.35 ||
               siteSample.oceanPortMask >= 0.35)

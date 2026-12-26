@@ -286,11 +286,13 @@ export const wgslEvalRoadSegment = wgslFn(`
     let isOcean = surfBits.z > 0.5;
     let isCauseway = rT > 2.5 && rT < 3.5;
     let isDomeCor = rT > 3.5 && rT < 4.5;
-    let isSubTube = rT > 4.5;
+    let isSubTube = rT > 4.5 && rT < 5.5;
+    let isCanal = rT > 5.5;
     let ok = (isCauseway && !isIce)
       || (isDomeCor && !isOcean)
       || (isSubTube && !isIce && isOcean)
-      || (!isCauseway && !isDomeCor && !isSubTube && isFlat && !isIce);
+      || (isCanal && isFlat && !isIce)
+      || (!isCauseway && !isDomeCor && !isSubTube && !isCanal && isFlat && !isIce);
     if (!ok) {
       return vec2<f32>(0.0, 0.0);
     }
@@ -319,7 +321,7 @@ export const wgslEvalCityDistricts = wgslFn(`
     var spClr: f32 = 0.0;
     var spRng: f32 = 0.0;
     var opM: f32 = 0.0;
-    if (flagsVec.x > 0.5 && spaceportVec.w > 0.0001) {
+    if (flagsVec.x > 0.5 && spaceportVec.w > 0.00005) {
       let spR = spaceportVec.w;
       let spDist = length(p - spaceportVec.xyz);
       if (spDist < spR * 1.60) {
@@ -329,7 +331,7 @@ export const wgslEvalCityDistricts = wgslFn(`
         spRng = smoothstep(0.50, 0.72, uR) * (1.0 - smoothstep(0.78, 0.96, uR));
       }
     }
-    if (flagsVec.y > 0.5 && oceanPortVec.w > 0.0001) {
+    if (flagsVec.y > 0.5 && oceanPortVec.w > 0.00005) {
       let opR = oceanPortVec.w;
       let opDist = length(p - oceanPortVec.xyz);
       if (opDist < opR * 1.20) {
@@ -363,11 +365,11 @@ export const wgslEvalCityCoreSuburb = wgslFn(
     }
     let sSeed = cityMeta.y;
     let siteOff = vec3<f32>(sSeed * 17.3 + cityMeta.z * 0.013, sSeed * 19.7, sSeed * 23.1);
-    let f1 = atlasFbm3D(p * 28.0 + siteOff);
-    let f2 = atlasFbm3D(p * 72.0 - siteOff * 1.7);
+    let f1 = atlasFbm3D(p * 95.0 + siteOff);
+    let f2 = atlasFbm3D(p * 240.0 - siteOff * 1.7);
     let t1 = clamp((f1 - 0.5) * 3.0 + 0.5, 0.0, 1.0);
     let t2 = clamp((f2 - 0.5) * 3.4 + 0.5, 0.0, 1.0);
-    let effCoreR = max(0.0005, coreR * (0.72 + t1 * 0.56));
+    let effCoreR = max(0.00022, coreR * (0.72 + t1 * 0.56));
     let effSuburbR = max(effCoreR * 1.25, suburbR * (0.42 + t1 * 0.68 + t2 * 0.72));
     let cMask = 1.0 - smoothstep(effCoreR * 0.55, effCoreR * 1.05, d);
     let sMask = 1.0 - smoothstep(effCoreR * 0.85, effSuburbR, d);
@@ -400,66 +402,48 @@ export const wgslBlendCityBiome = wgslFn(`
     let bestCore = masks4.x;
     let bestSuburb = masks4.y;
     let bestSp = masks4.z;
-    let bestOp = masks4.w;
-    let isSp = bestSp > 0.35;
-    let isOp = !isSp && bestOp > 0.35;
-    let isDt = !isSp && !isOp && bestCore > 0.35;
-    let isSub = !isSp && !isOp && !isDt && bestSuburb > 0.14;
-    if (!isSp && !isOp && !isDt && !isSub) {
+    let isDt = bestCore > 0.35;
+    let isSub = !isDt && bestSuburb > 0.14;
+    if (!isDt && !isSub) {
+      if (bestSp > 0.35 && cfg.x < 0.5) {
+        return mix(biomeCol, vec3<f32>(0.15, 0.17, 0.20), smoothstep(0.32, 0.72, bestSp) * 0.85);
+      }
       return biomeCol;
     }
     let subT = smoothstep(0.14, 0.82, bestSuburb);
     let coreT = smoothstep(0.32, 0.78, bestCore);
-    let spT = smoothstep(0.32, 0.72, bestSp);
-    let opT = smoothstep(0.32, 0.72, bestOp);
-    let bestSpRing = extra4.x;
     let bestFloat = extra4.y;
     let bestDome = extra4.z;
     let bestDomeRing = extra4.w;
     var outC = biomeCol;
 
     if (cfg.x > 0.5 && cfg.x < 1.5) {
-      if (isSp) {
-        outC = mix(outC, vec3<f32>(0.22, 0.74, 0.97), max(spT, 0.92));
-        outC = mix(outC, vec3<f32>(0.88, 0.97, 1.0), bestSpRing * 0.75);
-      } else if (isOp) {
-        outC = mix(outC, vec3<f32>(0.08, 0.72, 0.65), max(opT, 0.90));
-      } else {
-        let dtBase = mix(
-          mix(vec3<f32>(0.88, 0.62, 0.24), vec3<f32>(0.48, 0.78, 0.91), bestFloat),
-          vec3<f32>(0.85, 0.71, 0.41),
-          step(1.5, cfg.y)
-        );
-        let subBase = mix(
-          mix(vec3<f32>(0.49, 0.55, 0.64), vec3<f32>(0.36, 0.56, 0.68), bestFloat),
-          vec3<f32>(0.62, 0.56, 0.42),
-          step(1.5, cfg.y)
-        );
-        outC = mix(outC, subBase, subT * 0.85);
-        if (isDt) {
-          outC = mix(outC, mix(dtBase, cityColor, 0.28), max(coreT, 0.88));
-        }
-        if (bestDome > 0.08) {
-          outC = mix(outC, vec3<f32>(0.45, 0.92, 1.0), clamp(bestDomeRing * 0.85 + bestDome * 0.18, 0.0, 0.85));
-        }
+      let dtBase = mix(
+        mix(vec3<f32>(0.88, 0.62, 0.24), vec3<f32>(0.48, 0.78, 0.91), bestFloat),
+        vec3<f32>(0.85, 0.71, 0.41),
+        step(1.5, cfg.y)
+      );
+      let subBase = mix(
+        mix(vec3<f32>(0.49, 0.55, 0.64), vec3<f32>(0.36, 0.56, 0.68), bestFloat),
+        vec3<f32>(0.62, 0.56, 0.42),
+        step(1.5, cfg.y)
+      );
+      outC = mix(outC, subBase, subT * 0.85);
+      if (isDt) {
+        outC = mix(outC, mix(dtBase, cityColor, 0.28), max(coreT, 0.88));
+      }
+      if (bestDome > 0.08) {
+        outC = mix(outC, vec3<f32>(0.45, 0.92, 1.0), clamp(bestDomeRing * 0.85 + bestDome * 0.18, 0.0, 0.85));
       }
     } else if (cfg.x < 0.5) {
-      if (isSp) {
-        let spAlb = mix(vec3<f32>(0.15, 0.18, 0.23), vec3<f32>(0.55, 0.92, 1.0), bestSpRing * 0.85);
-        outC = mix(outC, spAlb, max(spT, 0.92));
-      } else if (isOp) {
-        let opAlb = mix(vec3<f32>(0.17, 0.38, 0.40), vec3<f32>(0.18, 0.76, 0.70), 0.32);
-        outC = mix(outC, opAlb, max(opT, 0.88));
-      } else {
-        let subAlb = mix(vec3<f32>(0.46, 0.45, 0.43), cityColor, 0.08);
-        let dtAlb = mix(vec3<f32>(0.24, 0.26, 0.31), cityColor, 0.14);
-        outC = mix(outC, subAlb, subT * 0.52);
-        if (isDt) {
-          outC = mix(outC, dtAlb, max(coreT, 0.82) * 0.92);
-        }
-        if (bestDome > 0.08) {
-          outC = mix(outC, vec3<f32>(0.52, 0.90, 1.0), clamp(bestDome * 0.22 + bestDomeRing * 0.72, 0.0, 0.80));
-        }
+      let subAlb = mix(vec3<f32>(0.46, 0.45, 0.43), cityColor, 0.08);
+      let dtAlb = mix(vec3<f32>(0.24, 0.26, 0.31), cityColor, 0.14);
+      outC = mix(outC, subAlb, subT * 0.52);
+      if (isDt) {
+        outC = mix(outC, dtAlb, max(coreT, 0.82) * 0.92);
+      }
+      if (bestDome > 0.08) {
+        outC = mix(outC, vec3<f32>(0.52, 0.90, 1.0), clamp(bestDome * 0.22 + bestDomeRing * 0.72, 0.0, 0.80));
       }
     }
     return outC;
@@ -595,22 +579,31 @@ export const wgslBlendRoadColor = wgslFn(`
     if (roadMask <= 0.02 || displayLayerF >= 1.5) {
       return biomeCol;
     }
+    let isCanal = step(5.5, roadTypeF);
     let rBioCol = mix(
-      mix(vec3<f32>(0.92, 0.80, 0.44), vec3<f32>(0.28, 0.86, 0.90), step(2.5, roadTypeF)),
-      vec3<f32>(0.68, 0.90, 1.0),
-      step(3.5, roadTypeF) * (1.0 - step(4.5, roadTypeF))
-    );
-    let rSatCol = mix(
-      vec3<f32>(0.76, 0.68, 0.46),
       mix(
-        vec3<f32>(0.34, 0.56, 0.62),
-        vec3<f32>(0.56, 0.78, 0.90),
+        mix(vec3<f32>(0.92, 0.80, 0.44), vec3<f32>(0.28, 0.86, 0.90), step(2.5, roadTypeF)),
+        vec3<f32>(0.68, 0.90, 1.0),
         step(3.5, roadTypeF) * (1.0 - step(4.5, roadTypeF))
       ),
-      step(2.5, roadTypeF)
+      vec3<f32>(0.10, 0.42, 0.72),
+      isCanal
+    );
+    let rSatCol = mix(
+      mix(
+        vec3<f32>(0.76, 0.68, 0.46),
+        mix(
+          vec3<f32>(0.34, 0.56, 0.62),
+          vec3<f32>(0.56, 0.78, 0.90),
+          step(3.5, roadTypeF) * (1.0 - step(4.5, roadTypeF))
+        ),
+        step(2.5, roadTypeF)
+      ),
+      vec3<f32>(0.10, 0.42, 0.72),
+      isCanal
     );
     let rCol = mix(rSatCol, rBioCol, step(0.5, displayLayerF));
-    let rBlend = roadMask * mix(0.84, 0.45, step(4.5, roadTypeF));
+    let rBlend = roadMask * mix(0.84, 0.45, step(4.5, roadTypeF) * (1.0 - isCanal));
     return mix(biomeCol, rCol, rBlend);
   }
 `);
@@ -639,7 +632,7 @@ export const wgslEvalNightLights = wgslFn(
     let ruralEnc = cfg4.w;
     var glow = vec3<f32>(0.0);
 
-    if (extra4.z > 0.04) {
+    if (extra4.z > 0.04 && extra4.w < 5.5) {
       let rGlowCol = mix(
         mix(vec3<f32>(1.0, 0.78, 0.42), cityColor, 0.35),
         vec3<f32>(0.24, 0.90, 0.96),
@@ -649,13 +642,12 @@ export const wgslEvalNightLights = wgslFn(
       glow = glow + rGlowCol * extra4.z * rGlowGain * intensity * nightMask;
     }
 
-    if (masks4.z > 0.35) {
-      glow = glow + vec3<f32>(0.55, 0.92, 1.0) * (0.95 + extra4.x * 0.85) * intensity * nightMask;
-    } else if (masks4.w > 0.35) {
-      glow = glow + vec3<f32>(0.28, 0.92, 0.82) * 0.95 * intensity * nightMask;
-    } else if (masks4.x > 0.35) {
+    if (masks4.x > 0.35) {
       glow = glow + cityColor * (0.85 + masks4.x * 0.70) * intensity * nightMask;
       glow = glow + vec3<f32>(0.35, 0.88, 1.0) * extra4.y * 0.45 * nightMask;
+    } else if (masks4.z > 0.35) {
+      // Pinpoint beacon accent at the single Spaceport megastructure (not a wide biome glow).
+      glow = glow + vec3<f32>(0.55, 0.92, 1.0) * extra4.x * 0.65 * intensity * nightMask;
     } else if (masks4.y > 0.14) {
       let spA = atlasNoise3D(p * 210.0 + vec3<f32>(seedF * 0.17, 3.1, 7.3));
       let spB = atlasNoise3D(p * 460.0 + vec3<f32>(1.9, seedF * 0.23, 4.7));

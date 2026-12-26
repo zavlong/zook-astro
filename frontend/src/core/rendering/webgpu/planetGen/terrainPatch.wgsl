@@ -481,6 +481,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
           let b = seg.bAndType.xyz;
           if (length(dCity - (a + b) * 0.5) > length(b - a) * 0.5 + effW * 1.6) { continue; }
           if (!roadSegmentMatchesSurface(rType, isFlatLandGuard, isIceGuard, isOceanRoadT)) { continue; }
+          if (rType == ROAD_TYPE_CANAL && altNorm >= 0.16) { continue; }
           let dAndA = distToRoadSegmentWithAlong(dCity, a, b);
           let dSeg = dAndA.x;
           let m = 1.0 - smoothstep(effW * 0.92, effW * 1.04, dSeg);
@@ -496,11 +497,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       }
     }
     bestSuburb = bestSuburb * (1.0 - bestSpClear * 0.92);
-    if (bestSpaceport > 0.35) {
-      cityBiomeId = CITY_BIOME_SPACEPORT;
-    } else if (bestOceanPort > 0.35) {
-      cityBiomeId = CITY_BIOME_OCEANPORT;
-    } else if (bestCore > 0.35) {
+    // Spaceport & OceanPort are buildings/harbors, NOT biomes: Downtown > Suburbs > None.
+    if (bestCore > 0.35) {
       cityBiomeId = CITY_BIOME_DOWNTOWN;
     } else if (bestSuburb > 0.14) {
       cityBiomeId = CITY_BIOME_SUBURBS;
@@ -508,18 +506,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     if (cityBiomeId != CITY_BIOME_NONE) {
       let subT = smoothstep(0.14, 0.82, bestSuburb);
       let coreT = smoothstep(0.32, 0.78, bestCore);
-      let spT = smoothstep(0.32, 0.72, bestSpaceport);
-      let opT = smoothstep(0.32, 0.72, bestOceanPort);
       let lotNoise = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 3u), seed + 29173u);
-      if (cityBiomeId == CITY_BIOME_SPACEPORT) {
-        cityUrbCol = mix(vec3<f32>(0.15, 0.18, 0.23) * (0.88 + 0.24 * lotNoise), vec3<f32>(0.55, 0.92, 1.0), bestSpRing * 0.88);
-        cityGroundMask = max(spT, 0.92);
-        cityNightGlow = vec3<f32>(0.55, 0.92, 1.0) * u.colonyMeta.x * (0.65 + 0.85 * bestSpRing) * nightW;
-      } else if (cityBiomeId == CITY_BIOME_OCEANPORT) {
-        cityUrbCol = mix(vec3<f32>(0.17, 0.38, 0.40) * (0.88 + 0.22 * lotNoise), vec3<f32>(0.14, 0.78, 0.72), 0.34);
-        cityGroundMask = max(opT, 0.90);
-        cityNightGlow = vec3<f32>(0.28, 0.92, 0.82) * u.colonyMeta.x * 0.78 * nightW;
-      } else if (cityBiomeId == CITY_BIOME_DOWNTOWN) {
+      if (cityBiomeId == CITY_BIOME_DOWNTOWN) {
         let dtBase = select(vec3<f32>(0.24, 0.26, 0.31), vec3<f32>(0.54, 0.50, 0.40), isCloudCityMode);
         cityUrbCol = mix(dtBase * (0.86 + 0.28 * lotNoise), u.colonyColor.rgb, 0.12);
         cityGroundMask = max(coreT, 0.82) * 0.92;
@@ -536,6 +524,12 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         cityNightGlow = u.colonyColor.rgb * u.colonyMeta.x * 0.32 * subT * speckle * nightW;
       }
       landCol = mix(landCol, cityUrbCol, cityGroundMask);
+    } else if (bestSpaceport > 0.35) {
+      // Subtle dark tarmac pad strictly beneath the massive Spaceport megastructure (not a biome swatch).
+      let spT = smoothstep(0.32, 0.72, bestSpaceport);
+      landCol = mix(landCol, vec3<f32>(0.15, 0.17, 0.20), spT * 0.85);
+      cityGroundMask = max(cityGroundMask, spT * 0.85);
+      cityNightGlow = max(cityNightGlow, vec3<f32>(0.55, 0.90, 1.0) * u.colonyMeta.x * bestSpRing * 0.55 * nightW);
     }
   }
   // Rural Solar Array (7u), Extraction / Mine (6u) & Rural Agriculture (3u)
@@ -721,7 +715,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   // Multi-layer procedural road material authored in TRUE physical meters (`roadDistM`, `roadHalfM`):
   // dark slate asphalt aggregate, subtle tire tracks, raised concrete curb + embankment lip,
   // graded gravel verge, narrow muted realistic lane markings, PBR roughness, & strict nightW glow.
-  if (roadMask > 0.02 && isNoSurface < 0.5 && cityBiomeId != CITY_BIOME_SPACEPORT) {
+  if (roadMask > 0.02 && isNoSurface < 0.5) {
     let techL = clamp(u.colonyStyle.y, 0.0, 1.0);
     let markFade = 1.0 - smoothstep(120.0, 420.0, dist);
     let gritFade = 1.0 - smoothstep(45.0, 300.0, dist);
@@ -836,6 +830,28 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       roadAlb = mix(roadAlb, vec3<f32>(0.42, 0.50, 0.56), rail * 0.78);
       paintMask = (1.0 - smoothstep(0.09, 0.13, roadDistM)) * markFade * 0.62;
       paintCol = vec3<f32>(0.68, 0.86, 0.92);
+    } else if (roadTypeOut == ROAD_TYPE_CANAL) {
+      let quayWallStart = max(3.0, roadHalfM - 2.4);
+      if (roadDistM < quayWallStart) {
+        // Deep reflective ocean-tinted canal water with animated planet-anchored wave ripples
+        let ct = u.cameraMeta.w * 0.85;
+        let w1 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + vec3<f32>(ct * 2.2, 0.0, -ct * 1.4), 1u), seed + 44017u) - 0.5;
+        let w2 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + vec3<f32>(-ct * 1.1, ct * 0.5, ct * 1.8), 0u), seed + 44909u) - 0.5;
+        let wEdge = 1.0 - smoothstep(0.0, 2.2, quayWallStart - roadDistM);
+        roadAlb = mix(u.oceanShallow.rgb, u.oceanDeep.rgb, 0.45 + 0.15 * w1) * mix(1.0, 0.58, wEdge);
+        rRough = 0.08;
+        rSpec = 0.86;
+        rGlowCol = vec3<f32>(0.0);
+        N = normalize(N + vec3<f32>(w1 * 0.18, 0.0, w2 * 0.18));
+      } else {
+        // Weathered concrete seawall / dock quay embankment with 4 m joints & water-side drop shadow
+        let dropShad = 1.0 - smoothstep(0.0, 0.45, roadDistM - quayWallStart);
+        roadAlb = vec3<f32>(0.36, 0.37, 0.38) * (1.0 + aggGrain * 0.24 - joint4 * 0.28) * mix(1.0, 0.58, dropShad);
+        rRough = 0.86;
+        rSpec = 0.14;
+        rGlowCol = vec3<f32>(0.95, 0.78, 0.46);
+      }
+      paintMask = 0.0;
     }
 
     // Apply crisp muted markings strictly on the carriageway
@@ -959,18 +975,12 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   if (displayLayer == 1u && (cityBiomeId != CITY_BIOME_NONE || roadMask > 0.04)) {
     if (roadMask > 0.04) {
       var rBio = vec3<f32>(0.92, 0.80, 0.44);
-      if (roadTypeOut == ROAD_TYPE_CAUSEWAY) { rBio = vec3<f32>(0.28, 0.86, 0.90); }
+      if (roadTypeOut == ROAD_TYPE_CANAL) { rBio = vec3<f32>(0.12, 0.48, 0.78); }
+      else if (roadTypeOut == ROAD_TYPE_CAUSEWAY) { rBio = vec3<f32>(0.28, 0.86, 0.90); }
       else if (roadTypeOut == ROAD_TYPE_DOMED_CORRIDOR) { rBio = vec3<f32>(0.68, 0.90, 1.0); }
       else if (roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE) { rBio = vec3<f32>(0.18, 0.68, 0.84); }
       else if (roadTypeOut == ROAD_TYPE_STREET) { rBio = vec3<f32>(0.64, 0.68, 0.74); }
       biomeCol = mix(biomeCol, rBio, roadMask * 0.90);
-    } else if (cityBiomeId == CITY_BIOME_SPACEPORT) {
-      let spT = smoothstep(0.32, 0.72, bestSpaceport);
-      biomeCol = mix(biomeCol, vec3<f32>(0.22, 0.74, 0.97), max(spT, 0.92));
-      biomeCol = mix(biomeCol, vec3<f32>(0.88, 0.97, 1.0), bestSpRing * 0.75);
-    } else if (cityBiomeId == CITY_BIOME_OCEANPORT) {
-      let opT = smoothstep(0.32, 0.72, bestOceanPort);
-      biomeCol = mix(biomeCol, vec3<f32>(0.08, 0.72, 0.65), max(opT, 0.90));
     } else if (cityBiomeId == CITY_BIOME_SOLAR_ARRAY) {
       biomeCol = mix(biomeCol, vec3<f32>(0.12, 0.23, 0.38), agriMask * 0.90);
     } else if (cityBiomeId == CITY_BIOME_MINE) {

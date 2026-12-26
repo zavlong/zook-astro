@@ -31,6 +31,7 @@ export const ROAD_TYPE_STREET = 2 as const;
 export const ROAD_TYPE_CAUSEWAY = 3 as const;
 export const ROAD_TYPE_DOMED_CORRIDOR = 4 as const;
 export const ROAD_TYPE_UNDERWATER_TUBE = 5 as const;
+export const ROAD_TYPE_CANAL = 6 as const;
 
 export type RoadTypeId =
   | typeof ROAD_TYPE_HIGHWAY
@@ -38,7 +39,8 @@ export type RoadTypeId =
   | typeof ROAD_TYPE_STREET
   | typeof ROAD_TYPE_CAUSEWAY
   | typeof ROAD_TYPE_DOMED_CORRIDOR
-  | typeof ROAD_TYPE_UNDERWATER_TUBE;
+  | typeof ROAD_TYPE_UNDERWATER_TUBE
+  | typeof ROAD_TYPE_CANAL;
 
 export interface RoadSegment {
   a: [number, number, number];
@@ -559,8 +561,12 @@ export function generateLocalCityRoads(
   }
 
   if (city.isDomed && !city.isFloating) {
-    // Domed cities: tight interior corridors inside domeR + 1–2 reinforced supply corridors to ports
-    const domeR = clampNum(coreR * 1.15, 110 / Math.max(1000, resolvedRadiusM), Math.min(subR * 0.9, 280 / Math.max(1000, resolvedRadiusM)));
+    // Domed cities: tight interior corridors strictly inside ~1 km domeR + reinforced supply links to ports
+    const domeR = clampNum(
+      coreR * 1.08,
+      220 / Math.max(1000, resolvedRadiusM),
+      580 / Math.max(1000, resolvedRadiusM)
+    );
     const spokes = 6 + Math.floor(rng(2) * 3);
     const rot = rng(3) * Math.PI * 2;
     for (let i = 0; i < spokes; i++) {
@@ -631,6 +637,48 @@ export function generateLocalCityRoads(
       const a1 = rot + ((i + 1) / arcSteps) * Math.PI * 2;
       pushSeg(ptAt(a0, r), ptAt(a1, r), ri === 0 ? wArt * 0.85 : wSt, ri === 0 ? ROAD_TYPE_ARTERIAL : ROAD_TYPE_STREET);
     }
+  }
+
+  const appendCoastalCanals = () => {
+    if (!hasOp || city.isFloating || !city.oceanPortPos) return;
+    const opPos = city.oceanPortPos;
+    const toCity = [
+      city.dir[0] - opPos[0],
+      city.dir[1] - opPos[1],
+      city.dir[2] - opPos[2],
+    ];
+    const distToCity = Math.hypot(toCity[0], toCity[1], toCity[2]);
+    if (distToCity < 1e-5) return;
+    const inDir = normalize3(toCity[0], toCity[1], toCity[2]);
+    const perpRaw = cross3(opPos, inDir);
+    const perpDir = normalize3(perpRaw[0], perpRaw[1], perpRaw[2]);
+    const R = Math.max(1000, resolvedRadiusM);
+    const mainLen = Math.min(distToCity * 0.45, 950 / R);
+    const slipLen = (240 + rng(901) * 180) / R;
+    const wMain = roadWidthRad(18, R, 1e-6, 6e-5);
+    const wSlip = roadWidthRad(13, R, 1e-6, 4.5e-5);
+
+    const pMid = normalize3(opPos[0] + inDir[0] * (mainLen * 0.5), opPos[1] + inDir[1] * (mainLen * 0.5), opPos[2] + inDir[2] * (mainLen * 0.5));
+    const pEnd = normalize3(opPos[0] + inDir[0] * mainLen, opPos[1] + inDir[1] * mainLen, opPos[2] + inDir[2] * mainLen);
+    // Main shipping canal (2 segments from shoreline inland toward city core)
+    pushSeg(opPos, pMid, wMain, ROAD_TYPE_CANAL);
+    pushSeg(pMid, pEnd, wMain, ROAD_TYPE_CANAL);
+
+    // 2–3 perpendicular dock basins / branch slips lining the harbor quay
+    const slipCount = rng(902) > 0.35 ? 3 : 2;
+    const slipFracs = slipCount === 3 ? [0.22, 0.55, 0.88] : [0.35, 0.80];
+    for (let si = 0; si < slipCount; si++) {
+      const f = slipFracs[si];
+      const base = normalize3(opPos[0] + inDir[0] * (mainLen * f), opPos[1] + inDir[1] * (mainLen * f), opPos[2] + inDir[2] * (mainLen * f));
+      const side = si % 2 === 0 ? 1 : -1;
+      const tip = normalize3(base[0] + perpDir[0] * slipLen * side, base[1] + perpDir[1] * slipLen * side, base[2] + perpDir[2] * slipLen * side);
+      pushSeg(base, tip, wSlip, ROAD_TYPE_CANAL);
+    }
+  };
+
+  // Emit generated harbor canals first so they are never dropped by the local segment cap.
+  if (hasOp && !city.isFloating && !city.isDomed) {
+    appendCoastalCanals();
   }
 
   // Random offset collector streets branching perpendicularly off radials/rings

@@ -287,7 +287,7 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
         let cDomed = (cityPointFlags(cp) & CITY_FLAG_DOMED) != 0u;
         if (isIceRock && !cDomed) { continue; }
         let dOut = evalCityDistricts(rockDir, cp);
-        if (dOut.y > 0.15 || dOut.z > 0.22) {
+        if (dOut.x > 0.20 || dOut.y > 0.25) {
           return;
         }
         let csmp = evalCityPoint(rockDir, cp, ci, seed);

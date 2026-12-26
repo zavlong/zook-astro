@@ -391,7 +391,7 @@ export function evalSingleCitySiteCpu(
 
   let spaceportMask = 0;
   let spaceportClear = 0;
-  if (site.hasSpaceport && site.spaceportPos && (site.spaceportRadius ?? 0) > 0.0001) {
+  if (site.hasSpaceport && site.spaceportPos && (site.spaceportRadius ?? 0) > 0.00005) {
     const spR = site.spaceportRadius!;
     const spDist = Math.hypot(ndx - site.spaceportPos[0], ndy - site.spaceportPos[1], ndz - site.spaceportPos[2]);
     if (spDist < spR * 1.6) {
@@ -401,7 +401,7 @@ export function evalSingleCitySiteCpu(
   }
 
   let oceanPortMask = 0;
-  if (site.hasOceanPort && site.oceanPortPos && (site.oceanPortRadius ?? 0) > 0.0001) {
+  if (site.hasOceanPort && site.oceanPortPos && (site.oceanPortRadius ?? 0) > 0.00005) {
     const opR = site.oceanPortRadius!;
     const opDist = Math.hypot(ndx - site.oceanPortPos[0], ndy - site.oceanPortPos[1], ndz - site.oceanPortPos[2]);
     if (opDist < opR * 1.2) {
@@ -417,27 +417,26 @@ export function evalSingleCitySiteCpu(
     const ox = cityHash01((sU ^ 0x165667b1) >>> 0) * 17.3;
     const oy = cityHash01((sU ^ 0x94d049bb) >>> 0) * 19.7;
     const oz = cityHash01((sU ^ 0x27d4eb2f) >>> 0) * 23.1;
-    const f1 = cityFbm3DCpu(ndx * 28.0 + ox, ndy * 28.0 + oy, ndz * 28.0 + oz, sU, 3);
+    const f1 = cityFbm3DCpu(ndx * 95.0 + ox, ndy * 95.0 + oy, ndz * 95.0 + oz, sU, 3);
     const f2 = cityFbm3DCpu(
-      ndx * 72.0 - ox * 1.7,
-      ndy * 72.0 - oy * 1.7,
-      ndz * 72.0 - oz * 1.7,
+      ndx * 240.0 - ox * 1.7,
+      ndy * 240.0 - oy * 1.7,
+      ndz * 240.0 - oz * 1.7,
       (sU ^ 0x517cc1b7) >>> 0,
       3
     );
     const t1 = Math.max(0, Math.min(1, (f1 - 0.5) * 3.0 + 0.5));
     const t2 = Math.max(0, Math.min(1, (f2 - 0.5) * 3.4 + 0.5));
-    const effCoreR = Math.max(0.0005, coreR * (0.72 + 0.56 * t1));
+    const effCoreR = Math.max(0.00022, coreR * (0.72 + 0.56 * t1));
     const effSuburbR = Math.max(effCoreR * 1.25, suburbR * (0.42 + 0.68 * t1 + 0.72 * t2));
     coreMask = Math.max(0, Math.min(1, 1.0 - citySmooth01(effCoreR * 0.55, effCoreR * 1.05, dist)));
     suburbMask = Math.max(0, Math.min(1, 1.0 - citySmooth01(effCoreR * 0.85, effSuburbR, dist)));
     suburbMask *= 1.0 - spaceportClear * 0.92;
   }
 
+  // Spaceport & OceanPort are structures/harbors, NOT painted biomes: Downtown > Suburbs > None.
   let biomeId: CityBiomeId = CITY_BIOME_NONE;
-  if (spaceportMask > 0.35) biomeId = CITY_BIOME_SPACEPORT;
-  else if (oceanPortMask > 0.35) biomeId = CITY_BIOME_OCEANPORT;
-  else if (coreMask > 0.35) biomeId = CITY_BIOME_DOWNTOWN;
+  if (coreMask > 0.35) biomeId = CITY_BIOME_DOWNTOWN;
   else if (suburbMask > 0.14) biomeId = CITY_BIOME_SUBURBS;
 
   return {
@@ -446,7 +445,7 @@ export function evalSingleCitySiteCpu(
     suburbMask,
     spaceportMask,
     oceanPortMask,
-    cityDensity: Math.max(spaceportMask, oceanPortMask, coreMask, suburbMask * 0.65),
+    cityDensity: Math.max(coreMask, suburbMask * 0.65),
     cellSeed: site.seed,
     isFloating: Boolean(site.isFloating),
     isDomed: Boolean(site.isDomed),
@@ -474,10 +473,10 @@ export function sampleColonyCitySitesCpu(
     if (smp.coreMask > bestCore) bestCore = smp.coreMask;
     if (smp.suburbMask > bestSuburb) bestSuburb = smp.suburbMask;
     const strength = Math.max(
-      smp.spaceportMask > 0.35 ? 3 + smp.spaceportMask : 0,
-      smp.oceanPortMask > 0.35 ? 2.5 + smp.oceanPortMask : 0,
       smp.coreMask > 0.35 ? 2 + smp.coreMask : 0,
-      smp.suburbMask > 0.14 ? smp.suburbMask : 0
+      smp.suburbMask > 0.14 ? smp.suburbMask : 0,
+      smp.spaceportMask > 0.35 ? 0.5 + smp.spaceportMask * 0.25 : 0,
+      smp.oceanPortMask > 0.35 ? 0.4 + smp.oceanPortMask * 0.25 : 0
     );
     if (strength > strongestStrength) {
       strongestStrength = strength;
@@ -487,22 +486,18 @@ export function sampleColonyCitySitesCpu(
     }
   }
   const biomeId: CityBiomeId =
-    bestSpaceport > 0.35
-      ? CITY_BIOME_SPACEPORT
-      : bestOceanPort > 0.35
-        ? CITY_BIOME_OCEANPORT
-        : bestCore > 0.35
-          ? CITY_BIOME_DOWNTOWN
-          : bestSuburb > 0.14
-            ? CITY_BIOME_SUBURBS
-            : CITY_BIOME_NONE;
+    bestCore > 0.35
+      ? CITY_BIOME_DOWNTOWN
+      : bestSuburb > 0.14
+        ? CITY_BIOME_SUBURBS
+        : CITY_BIOME_NONE;
   return {
     biomeId,
     coreMask: bestCore,
     suburbMask: bestSuburb,
     spaceportMask: bestSpaceport,
     oceanPortMask: bestOceanPort,
-    cityDensity: Math.max(bestSpaceport, bestOceanPort, bestCore, bestSuburb * 0.65),
+    cityDensity: Math.max(bestCore, bestSuburb * 0.65),
     cellSeed: bestSeed,
     isFloating: bestFloating,
     isDomed: bestDomed,
@@ -575,33 +570,47 @@ export function generateRandomCityCandidateDirs(
 export function cityRadiiForSite(
   designation: ColonyDesignation | undefined,
   siteIndex: number,
-  seed: number
+  seed: number,
+  resolvedRadiusM = 637_100,
+  isDomed = false
 ): { coreRadius: number; suburbRadius: number } {
+  const R = Math.max(100_000, resolvedRadiusM);
   const h = cityHash01(((seed >>> 0) ^ Math.imul(siteIndex + 11, 0xc2b2ae35)) >>> 0);
-  let coreRadius: number;
-  let suburbRadius: number;
+  const radScale = resolveColonyEconomyProfile(designation).cityRadiusScale || 1.0;
+
+  if (isDomed) {
+    // Domed downtowns are compact pressurized hubs ~1 km across (0.84–1.12 km diameter).
+    const coreRadiusM = Math.max(380, Math.min(560, (420 + h * 130) * Math.sqrt(radScale)));
+    const suburbRadiusM = coreRadiusM * (2.2 + h * 0.65);
+    return { coreRadius: coreRadiusM / R, suburbRadius: suburbRadiusM / R };
+  }
+
+  let coreRadiusM: number;
+  let suburbRadiusM: number;
   switch (designation) {
     case 'Capital':
-      coreRadius = 0.0050 + h * 0.0028;
-      suburbRadius = 0.040 + h * 0.022;
+      coreRadiusM = 1100 + h * 500;
+      suburbRadiusM = 5200 + h * 2800;
       break;
     case 'Industrial Hub':
     case 'Colony':
     case 'Agri-World':
-      coreRadius = 0.0038 + h * 0.0022;
-      suburbRadius = 0.030 + h * 0.018;
+      coreRadiusM = 800 + h * 400;
+      suburbRadiusM = 3800 + h * 2200;
       break;
     default:
-      coreRadius = 0.0030 + h * 0.0016;
-      suburbRadius = 0.020 + h * 0.012;
+      coreRadiusM = 520 + h * 280;
+      suburbRadiusM = 2400 + h * 1400;
       break;
   }
   if (siteIndex === 0) {
-    coreRadius *= 1.25;
-    suburbRadius *= 1.22;
+    coreRadiusM *= 1.18;
+    suburbRadiusM *= 1.15;
   }
-  const radScale = resolveColonyEconomyProfile(designation).cityRadiusScale || 1.0;
-  return { coreRadius: coreRadius * radScale, suburbRadius: suburbRadius * radScale };
+  return {
+    coreRadius: (coreRadiusM * radScale) / R,
+    suburbRadius: (suburbRadiusM * radScale) / R,
+  };
 }
 
 export {
@@ -625,6 +634,7 @@ export {
   ROAD_TYPE_CAUSEWAY,
   ROAD_TYPE_DOMED_CORRIDOR,
   ROAD_TYPE_UNDERWATER_TUBE,
+  ROAD_TYPE_CANAL,
   packRoadSegmentsStorage,
   buildInterCityCandidatePlan,
   selectInterCityEdgesFromSamples,

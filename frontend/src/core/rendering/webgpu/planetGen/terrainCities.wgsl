@@ -113,6 +113,35 @@ fn isNearActiveRoad(dir3D: vec3<f32>, padRad: f32, cityCount: u32) -> bool {
   return false;
 }
 
+// Returns vec2(nearestCanalDistM, nearestCanalHalfWidthM); distM = 1e6 if none nearby.
+fn nearestCanalInfo(dir3D: vec3<f32>, cityCount: u32) -> vec2<f32> {
+  let R = max(u.anchorDir.w, 1000.0);
+  let hdrTotal = min(u32(max(0.0, settlement.roads[0].aAndWidth.y) + 0.5), MAX_ROAD_SEGMENTS - 1u);
+  var bestD: f32 = 1e6;
+  var bestW: f32 = 0.0;
+  for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
+    let cp = settlement.cities[ci];
+    let rOff = cityRoadOffset(cp);
+    let rCnt = cityRoadCount(cp);
+    if (rCnt == 0u || length(dir3D - cp.dirAndCore.xyz) > cp.radiiAndMeta.x * 1.65) { continue; }
+    let rEnd = min(rOff + rCnt, hdrTotal + 1u);
+    for (var lri: u32 = rOff; lri < rEnd; lri = lri + 1u) {
+      let seg = settlement.roads[lri];
+      if (roadSegmentType(seg) != ROAD_TYPE_CANAL) { continue; }
+      let a = seg.aAndWidth.xyz;
+      let b = seg.bAndType.xyz;
+      let wRad = seg.aAndWidth.w;
+      if (length(dir3D - (a + b) * 0.5) > length(b - a) * 0.5 + wRad + 80.0 / R) { continue; }
+      let dM = distToRoadSegment(dir3D, a, b) * R;
+      if (dM < bestD) {
+        bestD = dM;
+        bestW = wRad * R;
+      }
+    }
+  }
+  return vec2<f32>(bestD, bestW);
+}
+
 fn findClipmapRing(posE: f32, posN: f32) -> vec3<f32> {
   for (var L: u32 = 0u; L < 7u; L = L + 1u) {
     let rMeta = ringMeta[L];
@@ -188,6 +217,38 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
     (u.flags.w >= 0.5 && floatingMode < 1.5)
   ) {
     return;
+  }
+
+  // Spawn ONE massive hero Spaceport megastructure building per city spaceport site (not a grid biome).
+  if (gid.x == 0u && gid.y == 0u) {
+    let Rsp = max(u.anchorDir.w, 1000.0);
+    let camE = ringMeta[0].originCellSkirt.x;
+    let camN = ringMeta[0].originCellSkirt.y;
+    let spTech = clamp(u.colonyStyle.y, 0.0, 1.0);
+    for (var sci: u32 = 0u; sci < cityCount; sci = sci + 1u) {
+      let scp = settlement.cities[sci];
+      if (scp.spaceport.w <= 0.00005) { continue; }
+      let sDiff = scp.spaceport.xyz - u.anchorDir.xyz;
+      let sPosE = dot(sDiff, u.east.xyz) * Rsp;
+      let sPosN = dot(sDiff, u.north.xyz) * Rsp;
+      if (length(vec2<f32>(sPosE - camE, sPosN - camN)) > CITY_SCATTER_RADIUS_M) { continue; }
+      let sRing = findClipmapRing(sPosE, sPosN);
+      if (sRing.x < 0.0) { continue; }
+      let srb = u32(sRing.x) * 4489u;
+      let six = clamp(u32(floor(sRing.y)), 0u, 65u);
+      let siz = clamp(u32(floor(sRing.z)), 0u, 65u);
+      let sCurDrop = (sPosE * sPosE + sPosN * sPosN) * (0.5 / Rsp);
+      let sFlags = cityPointFlags(scp);
+      let sFloat = (sFlags & CITY_FLAG_FLOATING) != 0u;
+      let sSample = bakedSamples[srb + siz * 67u + six];
+      let sSlope = bakedNormals[srb + siz * 67u + six].w;
+      let sBaseY = select(sSample.w, select(3.0 - sCurDrop, 240.0 - sCurDrop, floatingMode >= 1.5), sFloat);
+      let sFootM = mix(195.0, 260.0, spTech);
+      let sHeightM = mix(115.0, 195.0, spTech);
+      let sSinkM = select(max(4.0, sSlope * 65.0), 0.0, sFloat || floatingMode >= 1.5);
+      let sYaw = scp.radiiAndMeta.y * 6.2831853;
+      emitCityInst(19u, sPosE, sBaseY - sSinkM, sPosN, sHeightM, sFootM, sYaw, scp.radiiAndMeta.y);
+    }
   }
 
   let CELL_M: f32 = 20.0;
@@ -293,6 +354,7 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   var bestOp: f32 = 0.0;
   var hitFloat = false;
   var hitDomed = false;
+  var hitCityIdx: u32 = 0u;
   for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
     let cp = settlement.cities[ci];
     let cFlags = cityPointFlags(cp);
@@ -314,46 +376,55 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       bestCore = csmp.y;
       hitFloat = cFloat;
       hitDomed = cDomed;
+      hitCityIdx = ci;
     }
     if (csmp.z > bestSuburb) {
       bestSuburb = csmp.z;
       if (bestCore <= 0.35) {
         hitFloat = cFloat;
         hitDomed = cDomed;
+        hitCityIdx = ci;
       }
     }
   }
   bestSuburb = bestSuburb * (1.0 - bestSpClr * 0.92);
 
   let roadBlocked = isNearActiveRoad(dir3D, 16.0 * invR, cityCount);
+  let canalInfo = nearestCanalInfo(dir3D, cityCount);
+  let inCanalWater = canalInfo.x < canalInfo.y + 4.0;
+  let onCanalBank = (canalInfo.x >= canalInfo.y + 5.0) && (canalInfo.x <= canalInfo.y + 28.0);
   let baseYaw = f32(u32(h.y * 4.0) & 3u) * 1.5707963;
 
-  // 1) SPACEPORT (always clears standard buildings, un-domed pad + gantry / cryo-tanks + terminal)
-  if (bestSp > 0.35) {
-    if (lf.x >= 0.08 || (isIce && !hitDomed && !hitFloat)) { return; }
-    let baseY = select(heightM, select(3.0 - curDrop, 240.0 - curDrop, floatingMode >= 1.5), hitFloat);
-    let isCenterPad = bestSp > 0.68 && (cityPosModI32(ce, 2) == 0) && (cityPosModI32(cn, 2) == 0);
-    if (isCenterPad) {
-      emitCityInst(19u, posE, baseY - max(1.0, sinkSlope * 14.0), posN, mix(36.0, 58.0, techLevel), 30.0, baseYaw, h.z);
-    } else if (hExtra < 0.28 && !roadBlocked) {
-      emitCityInst(20u, posE, baseY - max(1.0, sinkSlope * 12.0), posN, mix(14.0, 22.0, techLevel), 22.0, baseYaw, h.z);
-    }
-    return;
-  }
-  if (bestSpClr > 0.18) {
+  // 1) SPACEPORT CLEARANCE (single massive Variant 19 megastructure spawned on gid == (0,0))
+  if (bestSp > 0.15 || bestSpClr > 0.25) {
     return;
   }
 
-  // 2) OCEAN PORT (inland warehouses + narrow piers extending past seaLevel with thin crane silhouettes)
-  if (bestOp > 0.35) {
-    if (isIce || lf.x >= 0.08) { return; }
-    if (hasOcean && trueGroundM <= 1.0 && trueGroundM >= -45.0) {
+  // Strictly keep all buildings & props out of generated canal water channels
+  if (inCanalWater) {
+    return;
+  }
+
+  // 2) OCEAN PORT BUILDINGS — strictly on coastal seashore OR generated canal banks (never a biome blob)
+  let onSeashorePort = bestOp > 0.20 && !isIce && lf.x < 0.08 && (hitFloat || (hasOcean && trueGroundM >= -16.0 && trueGroundM <= 12.0));
+  let onCanalPort = onCanalBank && !isIce && lf.x < 0.08 && hasOcean && trueGroundM > 0.4 && altNorm < 0.16 && coarseSlope < 0.14;
+  if (onSeashorePort) {
+    if (hitFloat || (hasOcean && trueGroundM <= 1.2 && trueGroundM >= -16.0)) {
       if (hExtra < 0.34) {
         emitCityInst(22u, posE, -curDrop + 0.8, posN, mix(22.0, 34.0, h.z), 20.0, baseYaw, h.z);
       }
-    } else if (trueGroundM > 0.5 && hExtra < 0.42 && !roadBlocked) {
+      return;
+    } else if (trueGroundM > 0.4 && trueGroundM <= 12.0 && coarseSlope < 0.14 && hExtra < 0.42 && !roadBlocked) {
       let sink = max(1.0, sinkSlope * 14.0);
       emitCityInst(21u, posE, heightM - sink, posN, mix(12.0, 20.0, h.z), 20.0, baseYaw, h.z);
+      return;
+    }
+  } else if (onCanalPort && !roadBlocked && hExtra < 0.46) {
+    let sink = max(1.0, sinkSlope * 14.0);
+    if (h.x < 0.58) {
+      emitCityInst(21u, posE, heightM - sink, posN, mix(12.0, 20.0, h.z), 18.0, baseYaw, h.z);
+    } else {
+      emitCityInst(22u, posE, heightM - sink * 0.5, posN, mix(20.0, 30.0, h.z), 16.0, baseYaw, h.z);
     }
     return;
   }
@@ -362,6 +433,30 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (bestCore > 0.35 || bestSuburb > 0.14) {
     if (roadBlocked) { return; }
     if (lf.x >= 0.08) { return; }
+
+    // Keep domed cities strictly enclosed inside their ~1 km main dome or 2 satellite domes
+    if (hitDomed && !hitFloat && floatingMode < 1.5) {
+      let dcp = settlement.cities[hitCityIdx];
+      let dR = 1.0 / invR;
+      let dCoreM = dcp.dirAndCore.w * dR;
+      let dMainR = clamp(dCoreM * 1.10, 220.0, 580.0);
+      let dSubR = clamp(dMainR * 0.36, 95.0, 190.0);
+      let cDiff = dcp.dirAndCore.xyz - u.anchorDir.xyz;
+      let cE = dot(cDiff, u.east.xyz) * dR;
+      let cN = dot(cDiff, u.north.xyz) * dR;
+      var inAnyDome = length(vec2<f32>(posE - cE, posN - cN)) < dMainR * 0.94;
+      if (!inAnyDome) {
+        for (var dk: u32 = 0u; dk < 2u; dk = dk + 1u) {
+          let sAng = dcp.radiiAndMeta.y * 6.2831853 + f32(dk) * 2.399963 + 0.7;
+          let sE = cE + cos(sAng) * dMainR * 1.48;
+          let sN = cN + sin(sAng) * dMainR * 1.48;
+          if (length(vec2<f32>(posE - sE, posN - sN)) < dSubR * 0.90) {
+            inAnyDome = true;
+          }
+        }
+      }
+      if (!inAnyDome) { return; }
+    }
 
     let isDt = bestCore > 0.35;
     var baseY = heightM;
@@ -540,14 +635,13 @@ fn cs_place_domes(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  let techLevel = clamp(u.colonyStyle.y, 0.0, 1.0);
   let coreRM = cp.dirAndCore.w * R;
-  let domeR = clamp(coreRM * 1.15, 110.0, 280.0);
-  let domeH = max(95.0, 145.0 * mix(1.0, 2.2, techLevel));
+  let domeR = clamp(coreRM * 1.10, 220.0, 580.0);
+  let domeH = max(135.0, domeR * 0.42);
   emitDome(posE, baseY - 2.5, posN, domeH, domeR, 1.0, cp.radiiAndMeta.y);
 
   // Two smaller suburban cluster domes, strictly avoiding any Spaceport launch pad!
-  let subR = clamp(domeR * 0.44, 34.0, 96.0);
+  let subR = clamp(domeR * 0.36, 95.0, 190.0);
   let spPos = cp.spaceport.xyz;
   let spR = cp.spaceport.w;
   for (var k: u32 = 0u; k < 2u; k = k + 1u) {

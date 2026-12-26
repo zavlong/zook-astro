@@ -399,11 +399,8 @@ fn evaluateLayerColor(
       }
     }
     bestSuburb = bestSuburb * (1.0 - bestSpClear * 0.92);
-    if (bestSpaceport > 0.35) {
-      cityBiomeId = CITY_BIOME_SPACEPORT;
-    } else if (bestOceanPort > 0.35) {
-      cityBiomeId = CITY_BIOME_OCEANPORT;
-    } else if (bestCore > 0.35) {
+    // Spaceport & OceanPort are buildings/harbors, not painted biomes: Downtown > Suburbs > None.
+    if (bestCore > 0.35) {
       cityBiomeId = CITY_BIOME_DOWNTOWN;
     } else if (bestSuburb > 0.14) {
       cityBiomeId = CITY_BIOME_SUBURBS;
@@ -411,8 +408,6 @@ fn evaluateLayerColor(
     if (cityBiomeId != CITY_BIOME_NONE) {
       let subT = smoothstep(0.14, 0.82, bestSuburb);
       let coreT = smoothstep(0.32, 0.78, bestCore);
-      let spT = smoothstep(0.32, 0.72, bestSpaceport);
-      let opT = smoothstep(0.32, 0.72, bestOceanPort);
       let isCloudHit = floatingMode >= 1.5 && u.isNoSurface > 0.5;
       if (u.displayLayer == 1u) {
         var dtCol = vec3<f32>(0.88, 0.62, 0.24);
@@ -424,38 +419,22 @@ fn evaluateLayerColor(
           dtCol = vec3<f32>(0.85, 0.71, 0.41);
           subCol = vec3<f32>(0.62, 0.56, 0.42);
         }
-        if (cityBiomeId == CITY_BIOME_SPACEPORT) {
-          biomeCol = mix(biomeCol, vec3<f32>(0.22, 0.74, 0.97), max(spT, 0.92));
-          biomeCol = mix(biomeCol, vec3<f32>(0.88, 0.97, 1.0), bestSpRing * 0.75);
-        } else if (cityBiomeId == CITY_BIOME_OCEANPORT) {
-          biomeCol = mix(biomeCol, vec3<f32>(0.08, 0.72, 0.65), max(opT, 0.90));
-        } else {
-          biomeCol = mix(biomeCol, subCol, subT * 0.85);
-          if (cityBiomeId == CITY_BIOME_DOWNTOWN) {
-            biomeCol = mix(biomeCol, mix(dtCol, u.colonyColorIntensity.rgb, 0.28), max(coreT, 0.88));
-          }
-          if (bestDome > 0.08) {
-            biomeCol = mix(biomeCol, vec3<f32>(0.45, 0.92, 1.0), clamp(bestDomeRing * 0.85 + bestDome * 0.18, 0.0, 0.85));
-          }
+        biomeCol = mix(biomeCol, subCol, subT * 0.85);
+        if (cityBiomeId == CITY_BIOME_DOWNTOWN) {
+          biomeCol = mix(biomeCol, mix(dtCol, u.colonyColorIntensity.rgb, 0.28), max(coreT, 0.88));
+        }
+        if (bestDome > 0.08) {
+          biomeCol = mix(biomeCol, vec3<f32>(0.45, 0.92, 1.0), clamp(bestDomeRing * 0.85 + bestDome * 0.18, 0.0, 0.85));
         }
       } else if (u.displayLayer == 0u) {
-        if (cityBiomeId == CITY_BIOME_SPACEPORT) {
-          var spAlb = vec3<f32>(0.15, 0.18, 0.23);
-          spAlb = mix(spAlb, vec3<f32>(0.55, 0.92, 1.0), bestSpRing * 0.85);
-          biomeCol = mix(biomeCol, spAlb, max(spT, 0.92));
-        } else if (cityBiomeId == CITY_BIOME_OCEANPORT) {
-          let opAlb = mix(vec3<f32>(0.17, 0.38, 0.40), vec3<f32>(0.18, 0.76, 0.70), 0.32);
-          biomeCol = mix(biomeCol, opAlb, max(opT, 0.88));
-        } else {
-          let subAlb = mix(vec3<f32>(0.46, 0.45, 0.43), u.colonyColorIntensity.rgb, 0.08);
-          let dtAlb = mix(vec3<f32>(0.24, 0.26, 0.31), u.colonyColorIntensity.rgb, 0.14);
-          biomeCol = mix(biomeCol, subAlb, subT * 0.52);
-          if (cityBiomeId == CITY_BIOME_DOWNTOWN) {
-            biomeCol = mix(biomeCol, dtAlb, max(coreT, 0.82) * 0.92);
-          }
-          if (bestDome > 0.08) {
-            biomeCol = mix(biomeCol, vec3<f32>(0.52, 0.90, 1.0), clamp(bestDome * 0.22 + bestDomeRing * 0.72, 0.0, 0.80));
-          }
+        let subAlb = mix(vec3<f32>(0.46, 0.45, 0.43), u.colonyColorIntensity.rgb, 0.08);
+        let dtAlb = mix(vec3<f32>(0.24, 0.26, 0.31), u.colonyColorIntensity.rgb, 0.14);
+        biomeCol = mix(biomeCol, subAlb, subT * 0.52);
+        if (cityBiomeId == CITY_BIOME_DOWNTOWN) {
+          biomeCol = mix(biomeCol, dtAlb, max(coreT, 0.82) * 0.92);
+        }
+        if (bestDome > 0.08) {
+          biomeCol = mix(biomeCol, vec3<f32>(0.52, 0.90, 1.0), clamp(bestDome * 0.22 + bestDomeRing * 0.72, 0.0, 0.80));
         }
       }
     }
@@ -727,13 +706,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       let seedLow = u32(max(0.0, u.colonyParams.y) + 0.5);
       let seedHigh = u32(max(0.0, u.colonyParams.z) + 0.5);
       let citySeed = seedLow | (seedHigh << 16u);
-      if (evalOut.cityBiomeId == CITY_BIOME_SPACEPORT) {
-        let spGlow = (0.95 + 0.85 * evalOut.portRingMask) * u.colonyColorIntensity.w;
-        lit = lit + vec3<f32>(0.55, 0.92, 1.0) * spGlow * nightMask;
-      } else if (evalOut.cityBiomeId == CITY_BIOME_OCEANPORT) {
-        let opGlow = 0.95 * u.colonyColorIntensity.w;
-        lit = lit + vec3<f32>(0.28, 0.92, 0.82) * opGlow * nightMask;
-      } else if (evalOut.cityBiomeId == CITY_BIOME_DOWNTOWN) {
+      if (evalOut.cityBiomeId == CITY_BIOME_DOWNTOWN) {
         let dtGlow = (0.85 + 0.70 * evalOut.cityCoreMask) * u.colonyColorIntensity.w;
         lit = lit + u.colonyColorIntensity.rgb * dtGlow * nightMask;
         lit = lit + vec3<f32>(0.35, 0.88, 1.0) * evalOut.domeMask * 0.45 * nightMask;

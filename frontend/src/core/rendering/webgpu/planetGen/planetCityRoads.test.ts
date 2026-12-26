@@ -6,6 +6,7 @@ import {
   ROAD_SEGMENTS_BYTE_LENGTH,
   ROAD_SEGMENT_FLOATS,
   ROAD_TYPE_ARTERIAL,
+  ROAD_TYPE_CANAL,
   ROAD_TYPE_CAUSEWAY,
   ROAD_TYPE_DOMED_CORRIDOR,
   ROAD_TYPE_HIGHWAY,
@@ -146,6 +147,7 @@ describe('planetCityRoads (Step 6: Hyperlane Inter-City & Local Intra-Urban Road
     expect(std.length).toBeLessThanOrEqual(120);
     expect(std.some((s) => s.roadType === ROAD_TYPE_ARTERIAL)).toBe(true);
     expect(std.some((s) => s.roadType === ROAD_TYPE_STREET)).toBe(true);
+    expect(std.some((s) => s.roadType === ROAD_TYPE_CANAL)).toBe(true);
 
     const hive = generateLocalCityRoads(base, 0, 12345, 0, 637_100, 104);
     expect(hive.length).toBeGreaterThanOrEqual(40);
