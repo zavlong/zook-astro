@@ -7,6 +7,15 @@ import {
   type ColonyReportJob,
 } from '../../../core/api/useColonyStatusReport';
 import type { SectorEmpire } from '../../../core/data/empireData';
+import {
+  computeSystemEconomyTotal,
+  extractPlanetEnvFromBody,
+  getOrSpawnColony,
+  mapDesignationToColonyRole,
+  resolveSpeciesHomeworldProfile,
+  type SpawnedColony,
+  type SystemEconomyTotal,
+} from '../../../core/economy';
 import { parsePlanetKey } from '../../../core/data/empireSession';
 import type { SectorHexSystem } from '../../../core/data/sectorData';
 import type { RealisticPlanetBody } from '../../../core/data/starSystemData';
@@ -32,6 +41,7 @@ export function useSystemColonyPopulations(
 ): {
   summary: SystemPopulationSummary;
   colonyPopulations: Map<string, ColonyPopulationEntry>;
+  systemEconomy: SystemEconomyTotal | null;
 } {
   const systemPlanetKeys = useMemo(() => {
     if (!selectedSystem || !systemEmpire) return [] as string[];
@@ -115,17 +125,32 @@ export function useSystemColonyPopulations(
 
   return useMemo(() => {
     const colonyPopulations = new Map<string, ColonyPopulationEntry>();
+    const spawnedColonies: SpawnedColony[] = [];
     let total = 0;
     for (const job of jobs) {
       const rep = reportMap.get(job.id);
-      if (!rep) continue;
-      const pop = rep.population?.total ?? 0;
+      const env = extractPlanetEnvFromBody(job.planet, job.moon);
+      const species = resolveSpeciesHomeworldProfile(job.claimInfo.empire);
+      const role = mapDesignationToColonyRole(job.claimInfo.designation, env);
+      const cacheKey = `${job.claimInfo.key}|${job.claimInfo.empire.id}|${job.claimInfo.designation}`;
+      const techLevel = rep?.tech?.techLevel !== undefined ? Math.min(1, rep.tech.techLevel / 10) : 0.35;
+      const spawned = getOrSpawnColony(cacheKey, {
+        id: cacheKey,
+        role,
+        planet: env,
+        speciesHomeworld: species,
+        techLevel,
+      });
+      spawnedColonies.push(spawned);
+      const pop = rep?.population?.total ?? spawned.population;
       total += pop;
       colonyPopulations.set(job.id, {
         total: pop,
-        formatted: rep.population?.totalFormatted || formatCityPopulation(pop),
+        formatted: rep?.population?.totalFormatted || formatCityPopulation(pop),
       });
     }
+    const systemEconomy =
+      spawnedColonies.length > 0 ? computeSystemEconomyTotal(spawnedColonies) : null;
     const hasColonies = systemPlanetKeys.length > 0;
     const isLoading =
       hasColonies && (isSysLoading || (jobs.length > 0 && reportMap.size < jobs.length));
@@ -137,6 +162,7 @@ export function useSystemColonyPopulations(
         isLoading,
       },
       colonyPopulations,
+      systemEconomy,
     };
   }, [jobs, reportMap, systemPlanetKeys.length, isSysLoading]);
 }

@@ -18,6 +18,7 @@ import { Badge, Button, EmptyState, GlassDrawer } from '../../ui';
 import { InspectorSystemStatsCard } from './InspectorSystemStatsCard';
 import { InspectorEmpireCard } from './InspectorEmpireCard';
 import { InspectorSectorSummaryCard } from './InspectorSectorSummaryCard';
+import { SystemEconomySummaryCard } from '../../stargen/ui/SystemEconomySummaryCard';
 import { useSystemColonyPopulations } from './useSystemColonyPopulations';
 
 export const getBiosphereDisplay = (sys: SectorHexSystem): string => {
@@ -289,6 +290,10 @@ export const SectorSystemInspector: React.FC<SectorSystemInspectorProps> = React
                 onClaimToggle={onClaimToggle}
                 onOpenSpawnEmpireModal={onOpenSpawnEmpireModal}
               />
+
+              {popStats.systemEconomy && popStats.systemEconomy.colonyCount > 0 && (
+                <SystemEconomySummaryCard economy={popStats.systemEconomy} />
+              )}
 
               <InspectorSectorSummaryCard
                 selectedSystem={selectedSystem}

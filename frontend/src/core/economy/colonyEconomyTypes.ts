@@ -1,0 +1,125 @@
+/**
+ * Zook Astro — Colony Habitability, Population & System Economy Types
+ *
+ * Pure data contracts for species-relative habitability (computed strictly once
+ * on colony spawn and cached), role-floored populations, semi-logarithmic colony
+ * economies, and star-system rollups.
+ */
+
+export type SpeciesBiology =
+  | 'standard'
+  | 'plantoid'
+  | 'fungoid'
+  | 'synthetic'
+  | 'cybernetic';
+
+export type SpeciesSolvent = 'water' | 'ammonia';
+
+export type NonAqueousLiquid = 'CH4' | 'SO2' | 'NH3' | 'H2O';
+
+export type ColonyRole =
+  | 'large_colony'
+  | 'small_colony'
+  | 'agri_world'
+  | 'industrial_hub'
+  | 'mining_station'
+  | 'research_station'
+  | 'energy_station';
+
+export type ResourceKey =
+  | 'energy'
+  | 'minerals'
+  | 'food'
+  | 'alloys'
+  | 'consumerGoods'
+  | 'research';
+
+export interface ResourceBundle {
+  energy: number;
+  minerals: number;
+  food: number;
+  alloys: number;
+  consumerGoods: number;
+  research: number;
+}
+
+export interface HabitabilityPlanetEnv {
+  tempK: number;
+  totalPressureAtm: number;
+  o2: number;
+  co2: number;
+  so2: number;
+  nh3: number;
+  h2o: number;
+  isGasGiant: boolean;
+  isBarren: boolean;
+  isMolten: boolean;
+  isFrozen: boolean;
+  /** Normalized planetary iron / heavy-metal fraction [0.0 .. 1.0]. */
+  ironContent: number;
+  isOceanWorld: boolean;
+  /** True when the colony orbits near or around a gas giant (moons / orbital hubs). */
+  nearGasGiant?: boolean;
+  nonAqueousLiquids: NonAqueousLiquid[];
+}
+
+export interface SpeciesHomeworldProfile {
+  tempK: number;
+  totalPressureAtm: number;
+  o2: number;
+  co2: number;
+  so2: number;
+  nh3: number;
+  h2o: number;
+  biology: SpeciesBiology;
+  solvent: SpeciesSolvent;
+}
+
+export interface HabitabilityOptions {
+  /** Optional counter hook used strictly in unit tests to verify spawn-only invocation. */
+  onEvaluated?: () => void;
+}
+
+export interface ColonyEconomyBreakdown {
+  effectivePop: number;
+  techMult: number;
+  prodMult: number;
+  habPenalty: number;
+  production: ResourceBundle;
+  upkeep: ResourceBundle;
+  net: ResourceBundle;
+  grossValue: number;
+  upkeepValue: number;
+  netValue: number;
+}
+
+export interface SpawnedColony {
+  readonly id: string;
+  readonly role: ColonyRole;
+  /** Cached species-relative habitability [0.0 .. 1.0], computed ONCE at spawn. */
+  readonly habitability: number;
+  /** Population in billions (e.g. 0.01 = 10M, 0.1 = 100M, 1.0 = 1B). */
+  readonly populationBillions: number;
+  readonly population: number;
+  readonly populationFormatted: string;
+  readonly techLevel: number;
+  readonly biology: SpeciesBiology;
+  readonly economy: ColonyEconomyBreakdown;
+}
+
+export type SystemBalanceLabel = 'Surplus' | 'Balanced' | 'Deficit';
+
+export interface SystemEconomyTotal {
+  colonyCount: number;
+  totalPopulationBillions: number;
+  totalPopulation: number;
+  totalPopulationFormatted: string;
+  production: ResourceBundle;
+  upkeep: ResourceBundle;
+  net: ResourceBundle;
+  totalGrossValue: number;
+  totalUpkeepValue: number;
+  totalNetValue: number;
+  balanceLabel: SystemBalanceLabel;
+  colonies: readonly SpawnedColony[];
+}

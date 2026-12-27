@@ -1,0 +1,428 @@
+/**
+ * Zook Astro — Colony Population, Environmental Productivity, Semi-Log Economy
+ *              & System Economy Rollup
+ *
+ * Habitability is evaluated strictly ONCE inside `spawnColony()` and cached on
+ * the returned `SpawnedColony` object. All downstream calculations (population,
+ * productivity, upkeep penalties, resource flows, and system rollups) consume
+ * only the cached `habitability` value.
+ */
+
+import type { ColonyDesignation } from '../data/empireData';
+import { PRNG, seedFromId } from '../generation/prng';
+import { clamp } from '../math/mathUtils';
+import { computeHabitability } from './habitability';
+import type {
+  ColonyEconomyBreakdown,
+  ColonyRole,
+  HabitabilityOptions,
+  HabitabilityPlanetEnv,
+  NonAqueousLiquid,
+  ResourceBundle,
+  ResourceKey,
+  SpawnedColony,
+  SpeciesBiology,
+  SpeciesHomeworldProfile,
+  SystemBalanceLabel,
+  SystemEconomyTotal,
+} from './colonyEconomyTypes';
+
+const RESOURCE_KEYS: readonly ResourceKey[] = [
+  'energy',
+  'minerals',
+  'food',
+  'alloys',
+  'consumerGoods',
+  'research',
+];
+
+const LOW_POP_STATIONS: ReadonlySet<ColonyRole> = new Set<ColonyRole>([
+  'mining_station',
+  'research_station',
+  'energy_station',
+]);
+
+/** Role labor shares driving semi-logarithmic production before tech/env multipliers. */
+const ROLE_LABOR_SHARES: Record<ColonyRole, ResourceBundle> = {
+  large_colony: { energy: 1.0, minerals: 0.65, food: 0.85, alloys: 0.55, consumerGoods: 0.85, research: 0.65 },
+  small_colony: { energy: 0.85, minerals: 0.60, food: 0.80, alloys: 0.35, consumerGoods: 0.55, research: 0.35 },
+  agri_world: { energy: 0.55, minerals: 0.25, food: 2.30, alloys: 0.15, consumerGoods: 0.35, research: 0.20 },
+  industrial_hub: { energy: 0.65, minerals: 0.45, food: 0.30, alloys: 1.95, consumerGoods: 1.35, research: 0.45 },
+  mining_station: { energy: 0.35, minerals: 2.40, food: 0.0, alloys: 0.65, consumerGoods: 0.0, research: 0.15 },
+  research_station: { energy: 0.30, minerals: 0.10, food: 0.0, alloys: 0.10, consumerGoods: 0.0, research: 2.60 },
+  energy_station: { energy: 2.85, minerals: 0.15, food: 0.0, alloys: 0.20, consumerGoods: 0.0, research: 0.20 },
+};
+
+/** Unit credit weights used to compute `grossValue`, `upkeepValue`, and `netValue`. */
+export const RESOURCE_CREDIT_VALUES: Readonly<ResourceBundle> = {
+  energy: 1.0,
+  minerals: 1.2,
+  food: 0.9,
+  alloys: 2.8,
+  consumerGoods: 1.6,
+  research: 3.2,
+};
+
+function zeroBundle(): ResourceBundle {
+  return { energy: 0, minerals: 0, food: 0, alloys: 0, consumerGoods: 0, research: 0 };
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function bundleValue(b: ResourceBundle): number {
+  let sum = 0;
+  for (const k of RESOURCE_KEYS) {
+    sum += b[k] * RESOURCE_CREDIT_VALUES[k];
+  }
+  return round2(sum);
+}
+
+export function formatEconomyPopulation(popCount: number): string {
+  if (popCount >= 1e9) return `${(popCount / 1e9).toFixed(2)}B`;
+  if (popCount >= 1e6) return `${(popCount / 1e6).toFixed(1)}M`;
+  if (popCount >= 1e3) return `${(popCount / 1e3).toFixed(1)}K`;
+  return `${Math.round(popCount)}`;
+}
+
+export function isLowPopStationRole(role: ColonyRole): boolean {
+  return LOW_POP_STATIONS.has(role);
+}
+
+/**
+ * Maps an empire `ColonyDesignation` string onto the authoritative economy `ColonyRole`.
+ */
+export function mapDesignationToColonyRole(
+  designation: ColonyDesignation,
+  env?: HabitabilityPlanetEnv
+): ColonyRole {
+  switch (designation) {
+    case 'Capital':
+      return 'large_colony';
+    case 'Agri-World':
+      return 'agri_world';
+    case 'Industrial Hub':
+      return 'industrial_hub';
+    case 'Research Station':
+      return 'research_station';
+    case 'Mining Outpost':
+      if (env && (env.isGasGiant || env.isMolten)) {
+        return 'energy_station';
+      }
+      return 'mining_station';
+    case 'Colony':
+    default:
+      return 'small_colony';
+  }
+}
+
+/**
+ * Computes colony population in **billions** from cached habitability and role floor.
+ */
+export function computeColonyPopulation(
+  role: ColonyRole,
+  cachedHabitability: number,
+  rng01: number
+): number {
+  const h = clamp(cachedHabitability, 0, 1);
+  const r = clamp(rng01, 0, 1);
+  switch (role) {
+    case 'large_colony':
+      return 2.0 + 4.0 * h + 2.0 * r;
+    case 'agri_world':
+      return 1.0 + 1.5 * h + 0.5 * r;
+    case 'industrial_hub':
+      return 0.5 + 1.0 * h + 0.5 * r;
+    case 'small_colony':
+      return 0.1 + 0.3 * h + 0.1 * r;
+    case 'mining_station':
+    case 'research_station':
+    case 'energy_station':
+      return 0.006 + 0.008 * r + 0.004 * h;
+  }
+}
+
+/**
+ * Computes environmental productivity multiplier for each colony role.
+ * Low-pop stations scale strongly with planet traits and stay largely decoupled from `h`.
+ */
+export function computeProductivityMultiplier(
+  role: ColonyRole,
+  planet: HabitabilityPlanetEnv,
+  species: SpeciesHomeworldProfile,
+  cachedHabitability: number
+): number {
+  const h = clamp(cachedHabitability, 0, 1);
+  const stationHabFactor = 0.90 + 0.10 * h;
+
+  switch (role) {
+    case 'mining_station': {
+      const iron = clamp(planet.ironContent, 0, 1);
+      return (3.5 + 8.5 * iron) * stationHabFactor;
+    }
+    case 'energy_station': {
+      const base =
+        4.0 + (planet.isGasGiant ? 5.0 : 0.0) + (planet.isMolten ? 4.5 : 0.0);
+      return base * stationHabFactor;
+    }
+    case 'research_station': {
+      const qualifying: NonAqueousLiquid[] =
+        species.solvent === 'ammonia' ? ['CH4', 'SO2', 'H2O'] : ['CH4', 'SO2', 'NH3'];
+      const present = new Set(planet.nonAqueousLiquids);
+      let count = 0;
+      for (const liq of qualifying) {
+        if (present.has(liq)) count += 1;
+      }
+      return (4.0 + 3.5 * count) * stationHabFactor;
+    }
+    case 'agri_world':
+      return 0.4 + 1.2 * h + (planet.isOceanWorld ? 0.5 : 0.0);
+    case 'industrial_hub':
+      return 0.45 + 1.1 * h + (planet.isGasGiant || planet.nearGasGiant ? 0.45 : 0.0);
+    case 'large_colony':
+    case 'small_colony':
+      return 0.35 + 1.15 * h;
+  }
+}
+
+export interface ComputeColonyEconomyParams {
+  role: ColonyRole;
+  /** Population in billions (0.01 = 10M, 0.1 = 100M, 1.0 = 1B, 10.0 = 10B). */
+  populationBillions: number;
+  cachedHabitability: number;
+  /** Normalized tech level `[0.0 .. 1.0]`. */
+  techLevel: number;
+  prodMult: number;
+  biology: SpeciesBiology;
+}
+
+/**
+ * Computes per-colony production, linear-pop upkeep with habitability penalty,
+ * net resource flows, and credit totals using semi-logarithmic population scaling.
+ */
+export function computeColonyEconomy(
+  params: ComputeColonyEconomyParams
+): ColonyEconomyBreakdown {
+  const pop = Math.max(0, params.populationBillions);
+  const h = clamp(params.cachedHabitability, 0, 1);
+  const techLevel = clamp(params.techLevel, 0, 1);
+  const isStation = isLowPopStationRole(params.role);
+  const isNonBioFood = params.biology === 'synthetic' || params.biology === 'cybernetic';
+
+  // Semi-logarithmic population scaling (diminishing returns across 10M -> 10B).
+  const effectivePop = Math.log10(1.0 + pop * 10.0) * 10.0;
+  const techMult = 1.0 + 1.5 * techLevel;
+  const prodScale = effectivePop * techMult * params.prodMult;
+
+  const baseShares = ROLE_LABOR_SHARES[params.role];
+  const energyShare = baseShares.energy + (isNonBioFood ? baseShares.food : 0);
+  const foodShare = isNonBioFood ? 0 : baseShares.food;
+
+  const production: ResourceBundle = {
+    energy: round2(energyShare * prodScale),
+    minerals: round2(baseShares.minerals * prodScale),
+    food: round2(foodShare * prodScale),
+    alloys: round2(baseShares.alloys * prodScale),
+    consumerGoods: round2(baseShares.consumerGoods * prodScale),
+    research: round2(baseShares.research * prodScale),
+  };
+
+  // Steeper habitability upkeep penalty for low-pop specialized stations.
+  const habPenalty = isStation
+    ? 1.0 + (1.0 - h) * 1.6
+    : 1.0 + (1.0 - h) * 0.6;
+
+  // Upkeep scales with real linear population (+ small fixed facility load on stations
+  // so harsh shielding/life-support overhead registers visibly at ~10M population).
+  const stationBase = isStation ? 0.45 : 0.0;
+  const popLinear = pop * 10.0;
+  const upkeep: ResourceBundle = {
+    energy: round2((popLinear * 0.36 + stationBase * 2.4) * habPenalty),
+    minerals: round2(
+      params.role === 'industrial_hub'
+        ? popLinear * 0.85
+        : params.role === 'large_colony'
+          ? popLinear * 0.25
+          : popLinear * 0.12 + stationBase * 0.2
+    ),
+    food: isNonBioFood ? 0 : round2(popLinear * 0.55),
+    alloys: round2((popLinear * 0.14 + stationBase * 1.1) * habPenalty),
+    consumerGoods: round2((popLinear * 0.32 + stationBase * 0.9) * habPenalty),
+    research: 0,
+  };
+
+  const net: ResourceBundle = {
+    energy: round2(production.energy - upkeep.energy),
+    minerals: round2(production.minerals - upkeep.minerals),
+    food: round2(production.food - upkeep.food),
+    alloys: round2(production.alloys - upkeep.alloys),
+    consumerGoods: round2(production.consumerGoods - upkeep.consumerGoods),
+    research: round2(production.research - upkeep.research),
+  };
+
+  const grossValue = bundleValue(production);
+  const upkeepValue = bundleValue(upkeep);
+  const netValue = round2(grossValue - upkeepValue);
+
+  return {
+    effectivePop,
+    techMult,
+    prodMult: params.prodMult,
+    habPenalty,
+    production,
+    upkeep,
+    net,
+    grossValue,
+    upkeepValue,
+    netValue,
+  };
+}
+
+export interface SpawnColonyParams {
+  id: string;
+  role: ColonyRole;
+  planet: HabitabilityPlanetEnv;
+  speciesHomeworld: SpeciesHomeworldProfile;
+  techLevel?: number;
+  /** Optional explicit RNG draw in `[0, 1]`; defaults to deterministic PRNG seeded from `id`. */
+  rngValue?: number;
+  habitabilityOptions?: HabitabilityOptions;
+}
+
+/**
+ * Single authoritative colony spawn site: evaluates `computeHabitability()` ONCE,
+ * caches the score on the colony object, and derives population, productivity,
+ * and economy solely from the cached value.
+ */
+export function spawnColony(params: SpawnColonyParams): SpawnedColony {
+  const habitability = computeHabitability(
+    params.planet,
+    params.speciesHomeworld,
+    params.habitabilityOptions
+  );
+  const rng01 =
+    typeof params.rngValue === 'number'
+      ? clamp(params.rngValue, 0, 1)
+      : new PRNG(seedFromId(params.id)).next();
+
+  const populationBillions = computeColonyPopulation(params.role, habitability, rng01);
+  const population = Math.round(populationBillions * 1e9);
+  const techLevel = clamp(params.techLevel ?? 0.35, 0, 1);
+  const prodMult = computeProductivityMultiplier(
+    params.role,
+    params.planet,
+    params.speciesHomeworld,
+    habitability
+  );
+  const economy = computeColonyEconomy({
+    role: params.role,
+    populationBillions,
+    cachedHabitability: habitability,
+    techLevel,
+    prodMult,
+    biology: params.speciesHomeworld.biology,
+  });
+
+  return {
+    id: params.id,
+    role: params.role,
+    habitability,
+    populationBillions,
+    population,
+    populationFormatted: formatEconomyPopulation(population),
+    techLevel,
+    biology: params.speciesHomeworld.biology,
+    economy,
+  };
+}
+
+const MAX_SPAWNED_CACHE = 512;
+const spawnedColonyCache = new Map<string, SpawnedColony>();
+
+/**
+ * Returns a cached `SpawnedColony` so UI panels never re-invoke `computeHabitability()`.
+ */
+export function getOrSpawnColony(
+  cacheKey: string,
+  params: SpawnColonyParams
+): SpawnedColony {
+  const existing = spawnedColonyCache.get(cacheKey);
+  if (existing) {
+    return existing;
+  }
+  const spawned = spawnColony(params);
+  if (spawnedColonyCache.size >= MAX_SPAWNED_CACHE) {
+    const oldestKey = spawnedColonyCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      spawnedColonyCache.delete(oldestKey);
+    }
+  }
+  spawnedColonyCache.set(cacheKey, spawned);
+  return spawned;
+}
+
+export function clearSpawnedColonyCache(): void {
+  spawnedColonyCache.clear();
+}
+
+/**
+ * Rolls up all spawned colonies in a star system into a `SystemEconomyTotal`.
+ */
+export function computeSystemEconomyTotal(
+  colonies: ReadonlyArray<SpawnedColony>
+): SystemEconomyTotal {
+  const production = zeroBundle();
+  const upkeep = zeroBundle();
+  const net = zeroBundle();
+  let totalPopulationBillions = 0;
+  let totalGrossValue = 0;
+  let totalUpkeepValue = 0;
+  let totalNetValue = 0;
+
+  for (const col of colonies) {
+    totalPopulationBillions += col.populationBillions;
+    totalGrossValue += col.economy.grossValue;
+    totalUpkeepValue += col.economy.upkeepValue;
+    totalNetValue += col.economy.netValue;
+    for (const k of RESOURCE_KEYS) {
+      production[k] += col.economy.production[k];
+      upkeep[k] += col.economy.upkeep[k];
+      net[k] += col.economy.net[k];
+    }
+  }
+
+  for (const k of RESOURCE_KEYS) {
+    production[k] = round2(production[k]);
+    upkeep[k] = round2(upkeep[k]);
+    net[k] = round2(net[k]);
+  }
+  totalGrossValue = round2(totalGrossValue);
+  totalUpkeepValue = round2(totalUpkeepValue);
+  totalNetValue = round2(totalNetValue);
+
+  const threshold = totalGrossValue * 0.05;
+  let balanceLabel: SystemBalanceLabel = 'Balanced';
+  if (totalNetValue > threshold) {
+    balanceLabel = 'Surplus';
+  } else if (totalNetValue < -threshold) {
+    balanceLabel = 'Deficit';
+  }
+
+  const totalPopulation = Math.round(totalPopulationBillions * 1e9);
+
+  return {
+    colonyCount: colonies.length,
+    totalPopulationBillions,
+    totalPopulation,
+    totalPopulationFormatted: formatEconomyPopulation(totalPopulation),
+    production,
+    upkeep,
+    net,
+    totalGrossValue,
+    totalUpkeepValue,
+    totalNetValue,
+    balanceLabel,
+    colonies,
+  };
+}

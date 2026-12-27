@@ -1,0 +1,322 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  clearSpawnedColonyCache,
+  computeColonyEconomy,
+  computeColonyPopulation,
+  computeHabitability,
+  computeProductivityMultiplier,
+  computeSystemEconomyTotal,
+  getOrSpawnColony,
+  spawnColony,
+  type HabitabilityPlanetEnv,
+  type SpeciesHomeworldProfile,
+} from './index';
+
+const EARTH_HOMEWORLD: SpeciesHomeworldProfile = {
+  tempK: 288,
+  totalPressureAtm: 1.0,
+  o2: 0.21,
+  co2: 0.0004,
+  so2: 0.0,
+  nh3: 0.0,
+  h2o: 0.015,
+  biology: 'standard',
+  solvent: 'water',
+};
+
+const EARTH_ENV: HabitabilityPlanetEnv = {
+  tempK: 288,
+  totalPressureAtm: 1.0,
+  o2: 0.21,
+  co2: 0.0004,
+  so2: 0.0,
+  nh3: 0.0,
+  h2o: 0.015,
+  isGasGiant: false,
+  isBarren: false,
+  isMolten: false,
+  isFrozen: false,
+  ironContent: 0.5,
+  isOceanWorld: false,
+  nonAqueousLiquids: ['H2O'],
+};
+
+describe('Species-relative habitability (spawn-time only)', () => {
+  beforeEach(() => {
+    clearSpawnedColonyCache();
+  });
+
+  it('matches all required anchor cases (100% / ~50% / 30% / 0%)', () => {
+    // 1. Exact homeworld = 1.00
+    expect(computeHabitability(EARTH_ENV, EARTH_HOMEWORLD)).toBeCloseTo(1.0, 5);
+
+    // 2. Temperate hypoxic N2/CO2 world (~50% anchor)
+    const hypoxicWorld: HabitabilityPlanetEnv = {
+      ...EARTH_ENV,
+      o2: 0.10,
+      co2: 0.0004,
+    };
+    const hypScore = computeHabitability(hypoxicWorld, EARTH_HOMEWORLD);
+    expect(hypScore).toBeGreaterThan(0.45);
+    expect(hypScore).toBeLessThan(0.55);
+
+    // Pure anoxic N2/CO2 world stays above dome floor (0.30) and well below 1.0
+    const anoxicWorld: HabitabilityPlanetEnv = {
+      ...EARTH_ENV,
+      o2: 0.0,
+      co2: 0.05,
+    };
+    expect(computeHabitability(anoxicWorld, EARTH_HOMEWORLD)).toBeGreaterThanOrEqual(0.30);
+    expect(computeHabitability(anoxicWorld, EARTH_HOMEWORLD)).toBeLessThan(0.45);
+
+    // 3. Temperate thick SO2, thick NH3, gas giant, and barren = 0.30 floor
+    const thickSO2: HabitabilityPlanetEnv = { ...EARTH_ENV, so2: 0.5 };
+    const thickNH3: HabitabilityPlanetEnv = { ...EARTH_ENV, nh3: 0.8 };
+    const gasGiant: HabitabilityPlanetEnv = { ...EARTH_ENV, isGasGiant: true, totalPressureAtm: 100 };
+    const barren: HabitabilityPlanetEnv = { ...EARTH_ENV, isBarren: true, totalPressureAtm: 0 };
+    expect(computeHabitability(thickSO2, EARTH_HOMEWORLD)).toBeCloseTo(0.30, 3);
+    expect(computeHabitability(thickNH3, EARTH_HOMEWORLD)).toBeCloseTo(0.30, 3);
+    expect(computeHabitability(gasGiant, EARTH_HOMEWORLD)).toBeCloseTo(0.30, 5);
+    expect(computeHabitability(barren, EARTH_HOMEWORLD)).toBeCloseTo(0.30, 5);
+
+    // 4. Molten and frozen extremes = 0.00
+    expect(computeHabitability({ ...EARTH_ENV, isMolten: true, tempK: 1100 }, EARTH_HOMEWORLD)).toBe(0);
+    expect(computeHabitability({ ...EARTH_ENV, isFrozen: true, tempK: 90 }, EARTH_HOMEWORLD)).toBe(0);
+    expect(computeHabitability({ ...EARTH_ENV, tempK: 288 + 120 }, EARTH_HOMEWORLD)).toBe(0);
+  });
+
+  it('applies asymmetric reactive gas penalties, solvent swap, synthetic override, and vacuum==2x pressure penalty', () => {
+    const plantoid: SpeciesHomeworldProfile = { ...EARTH_HOMEWORLD, biology: 'plantoid' };
+    const fungoid: SpeciesHomeworldProfile = { ...EARTH_HOMEWORLD, biology: 'fungoid' };
+    const highCO2: HabitabilityPlanetEnv = { ...EARTH_ENV, co2: 0.12 };
+    // Plantoids tolerate elevated CO2 much better than standard heterotrophs; fungoids are in between.
+    expect(computeHabitability(highCO2, plantoid)).toBeGreaterThan(
+      computeHabitability(highCO2, fungoid)
+    );
+    expect(computeHabitability(highCO2, fungoid)).toBeGreaterThan(
+      computeHabitability(highCO2, EARTH_HOMEWORLD)
+    );
+
+    // Ammonia-native solvent swap: NH3 is benign, H2O is toxic.
+    const nh3Species: SpeciesHomeworldProfile = {
+      tempK: 215,
+      totalPressureAtm: 1.0,
+      o2: 0,
+      co2: 0.002,
+      so2: 0,
+      nh3: 0.08,
+      h2o: 0,
+      biology: 'standard',
+      solvent: 'ammonia',
+    };
+    const nh3World: HabitabilityPlanetEnv = {
+      ...EARTH_ENV,
+      tempK: 215,
+      o2: 0,
+      co2: 0.002,
+      nh3: 0.08,
+      h2o: 0,
+    };
+    const wetWorldForNH3: HabitabilityPlanetEnv = { ...nh3World, h2o: 0.5 };
+    expect(computeHabitability(nh3World, nh3Species)).toBeCloseTo(1.0, 5);
+    expect(computeHabitability(wetWorldForNH3, nh3Species)).toBeCloseTo(0.30, 3);
+
+    // Synthetic override ignores toxic gases and keeps atmoScore >= 0.75
+    const synthSpecies: SpeciesHomeworldProfile = { ...EARTH_HOMEWORLD, biology: 'synthetic' };
+    const hellscape: HabitabilityPlanetEnv = {
+      ...EARTH_ENV,
+      totalPressureAtm: 20,
+      so2: 10,
+      nh3: 5,
+      o2: 0,
+    };
+    expect(computeHabitability(hellscape, synthSpecies)).toBeCloseTo(0.75, 5);
+
+    // Vacuum penalty (pRatio -> 0) equals raw pressure penalty of pRatio = 2.0
+    const nearVac: HabitabilityPlanetEnv = { ...EARTH_ENV, totalPressureAtm: 0.002 };
+    const doubleP: HabitabilityPlanetEnv = { ...EARTH_ENV, totalPressureAtm: 2.0 };
+    expect(computeHabitability(nearVac, EARTH_HOMEWORLD)).toBeCloseTo(
+      computeHabitability(doubleP, EARTH_HOMEWORLD),
+      3
+    );
+  });
+
+  it('evaluates habitability strictly ONCE on colony spawn and reads from cache thereafter', () => {
+    const onEvaluated = vi.fn();
+    const first = getOrSpawnColony('sys-1:p1', {
+      id: 'sys-1:p1',
+      role: 'large_colony',
+      planet: EARTH_ENV,
+      speciesHomeworld: EARTH_HOMEWORLD,
+      habitabilityOptions: { onEvaluated },
+    });
+    const second = getOrSpawnColony('sys-1:p1', {
+      id: 'sys-1:p1',
+      role: 'large_colony',
+      planet: EARTH_ENV,
+      speciesHomeworld: EARTH_HOMEWORLD,
+      habitabilityOptions: { onEvaluated },
+    });
+    expect(onEvaluated).toHaveBeenCalledTimes(1);
+    expect(second).toBe(first);
+    expect(first.habitability).toBeCloseTo(1.0, 5);
+
+    const total = computeSystemEconomyTotal([first]);
+    expect(total.colonyCount).toBe(1);
+    expect(onEvaluated).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Colony population, productivity, semi-log economy & system rollup', () => {
+  it('enforces population role floors across all 7 roles', () => {
+    expect(computeColonyPopulation('large_colony', 0, 0)).toBeCloseTo(2.0, 5);
+    expect(computeColonyPopulation('agri_world', 0, 0)).toBeCloseTo(1.0, 5);
+    expect(computeColonyPopulation('industrial_hub', 0, 0)).toBeCloseTo(0.5, 5);
+    expect(computeColonyPopulation('small_colony', 0, 0)).toBeCloseTo(0.1, 5);
+    expect(computeColonyPopulation('mining_station', 0.5, 0.5)).toBeCloseTo(0.012, 5);
+    expect(computeColonyPopulation('research_station', 0, 0)).toBeCloseTo(0.006, 5);
+    expect(computeColonyPopulation('energy_station', 1, 1)).toBeCloseTo(0.018, 5);
+  });
+
+  it('scales environmental productivity multipliers strongly for stations while decoupling from habitability', () => {
+    const richIron: HabitabilityPlanetEnv = { ...EARTH_ENV, ironContent: 1.0 };
+    const poorIron: HabitabilityPlanetEnv = { ...EARTH_ENV, ironContent: 0.0 };
+    expect(computeProductivityMultiplier('mining_station', richIron, EARTH_HOMEWORLD, 1.0)).toBeCloseTo(12.0, 4);
+    expect(computeProductivityMultiplier('mining_station', richIron, EARTH_HOMEWORLD, 0.0)).toBeCloseTo(10.8, 4);
+    expect(computeProductivityMultiplier('mining_station', poorIron, EARTH_HOMEWORLD, 1.0)).toBeCloseTo(3.5, 4);
+
+    const gasMolten: HabitabilityPlanetEnv = { ...EARTH_ENV, isGasGiant: true, isMolten: true };
+    expect(computeProductivityMultiplier('energy_station', gasMolten, EARTH_HOMEWORLD, 1.0)).toBeCloseTo(13.5, 4);
+
+    const exoticWorld: HabitabilityPlanetEnv = {
+      ...EARTH_ENV,
+      nonAqueousLiquids: ['CH4', 'SO2', 'NH3', 'H2O'],
+    };
+    // Water-native counts CH4, SO2, NH3 (3 liquids -> 4.0 + 10.5 = 14.5x)
+    expect(computeProductivityMultiplier('research_station', exoticWorld, EARTH_HOMEWORLD, 1.0)).toBeCloseTo(14.5, 4);
+    // Ammonia-native counts CH4, SO2, H2O (3 liquids -> 14.5x)
+    const nh3Species: SpeciesHomeworldProfile = { ...EARTH_HOMEWORLD, solvent: 'ammonia' };
+    const onlyH2O: HabitabilityPlanetEnv = { ...EARTH_ENV, nonAqueousLiquids: ['H2O'] };
+    expect(computeProductivityMultiplier('research_station', onlyH2O, EARTH_HOMEWORLD, 1.0)).toBeCloseTo(4.0, 4);
+    expect(computeProductivityMultiplier('research_station', onlyH2O, nh3Species, 1.0)).toBeCloseTo(7.5, 4);
+
+    const oceanWorld: HabitabilityPlanetEnv = { ...EARTH_ENV, isOceanWorld: true };
+    expect(computeProductivityMultiplier('agri_world', oceanWorld, EARTH_HOMEWORLD, 1.0)).toBeCloseTo(2.1, 4);
+    const gasMoon: HabitabilityPlanetEnv = { ...EARTH_ENV, nearGasGiant: true };
+    expect(computeProductivityMultiplier('industrial_hub', gasMoon, EARTH_HOMEWORLD, 1.0)).toBeCloseTo(2.0, 4);
+    expect(computeProductivityMultiplier('large_colony', EARTH_ENV, EARTH_HOMEWORLD, 1.0)).toBeCloseTo(1.5, 4);
+  });
+
+  it('uses semi-log population scaling, synthetic food diversion, and steeper upkeep penalty on harsh stations', () => {
+    const lowPop = computeColonyEconomy({
+      role: 'large_colony',
+      populationBillions: 0.1,
+      cachedHabitability: 1.0,
+      techLevel: 0.5,
+      prodMult: 1.0,
+      biology: 'standard',
+    });
+    const highPop = computeColonyEconomy({
+      role: 'large_colony',
+      populationBillions: 10.0,
+      cachedHabitability: 1.0,
+      techLevel: 0.5,
+      prodMult: 1.0,
+      biology: 'standard',
+    });
+    // 100x more real population produces much less than 100x more output (semi-log curve).
+    expect(highPop.effectivePop / lowPop.effectivePop).toBeGreaterThan(5);
+    expect(highPop.effectivePop / lowPop.effectivePop).toBeLessThan(10);
+
+    // Synthetic/cybernetic diverts food share to energy and zeroes food prod/upkeep.
+    const synthEco = computeColonyEconomy({
+      role: 'agri_world',
+      populationBillions: 1.5,
+      cachedHabitability: 1.0,
+      techLevel: 0.5,
+      prodMult: 1.0,
+      biology: 'synthetic',
+    });
+    const bioEco = computeColonyEconomy({
+      role: 'agri_world',
+      populationBillions: 1.5,
+      cachedHabitability: 1.0,
+      techLevel: 0.5,
+      prodMult: 1.0,
+      biology: 'standard',
+    });
+    expect(synthEco.production.food).toBe(0);
+    expect(synthEco.upkeep.food).toBe(0);
+    expect(synthEco.production.energy).toBeGreaterThan(bioEco.production.energy);
+
+    // Steeper habitability upkeep penalty on low-pop stations vs standard colonies (1.6 vs 0.6).
+    const harshColony = computeColonyEconomy({
+      role: 'small_colony',
+      populationBillions: 0.2,
+      cachedHabitability: 0.0,
+      techLevel: 0.4,
+      prodMult: 1.0,
+      biology: 'standard',
+    });
+    const harshStation = computeColonyEconomy({
+      role: 'mining_station',
+      populationBillions: 0.01,
+      cachedHabitability: 0.0,
+      techLevel: 0.4,
+      prodMult: 10.8,
+      biology: 'standard',
+    });
+    expect(harshColony.habPenalty).toBeCloseTo(1.6, 5);
+    expect(harshStation.habPenalty).toBeCloseTo(2.6, 5);
+
+    const benignStation = computeColonyEconomy({
+      role: 'mining_station',
+      populationBillions: 0.01,
+      cachedHabitability: 1.0,
+      techLevel: 0.4,
+      prodMult: 12.0,
+      biology: 'standard',
+    });
+    // Harsh mining station retains >= 88% of benign production while paying ~2.6x life-support upkeep.
+    expect(harshStation.production.minerals / benignStation.production.minerals).toBeGreaterThanOrEqual(0.88);
+    expect(harshStation.upkeep.energy / benignStation.upkeep.energy).toBeCloseTo(2.6, 1);
+  });
+
+  it('rolls up SystemEconomyTotal accurately with Surplus / Balanced / Deficit labels', () => {
+    const cap = spawnColony({
+      id: 'c1',
+      role: 'large_colony',
+      planet: EARTH_ENV,
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.6,
+      rngValue: 0.5,
+    });
+    const mine = spawnColony({
+      id: 'c2',
+      role: 'mining_station',
+      planet: { ...EARTH_ENV, isBarren: true, totalPressureAtm: 0, ironContent: 0.9 },
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.6,
+      rngValue: 0.5,
+    });
+    const total = computeSystemEconomyTotal([cap, mine]);
+    expect(total.colonyCount).toBe(2);
+    expect(total.totalPopulationBillions).toBeCloseTo(
+      cap.populationBillions + mine.populationBillions,
+      6
+    );
+    expect(total.production.minerals).toBeCloseTo(
+      cap.economy.production.minerals + mine.economy.production.minerals,
+      1
+    );
+    expect(total.totalGrossValue).toBeCloseTo(
+      cap.economy.grossValue + mine.economy.grossValue,
+      1
+    );
+    expect(total.totalNetValue).toBeCloseTo(
+      total.totalGrossValue - total.totalUpkeepValue,
+      1
+    );
+    expect(['Surplus', 'Balanced', 'Deficit']).toContain(total.balanceLabel);
+  });
+});

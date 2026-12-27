@@ -16,7 +16,15 @@ import {
   useColonyReportMap,
   type ColonyReportJob,
 } from '../../../core/api/useColonyStatusReport';
+import {
+  computeSystemEconomyTotal,
+  extractPlanetEnvFromBody,
+  getOrSpawnColony,
+  mapDesignationToColonyRole,
+  resolveSpeciesHomeworldProfile,
+} from '../../../core/economy';
 import { Button, GlassDrawer } from '../../ui';
+import { SystemEconomySummaryCard } from './SystemEconomySummaryCard';
 import type { SelectedMapEntity } from '../types';
 import type { PlanetarySurfaceTarget } from '../../surface/PlanetarySurfaceApp';
 import type { PlanetClaimInfo } from '../rendering/OrbitalStation3D';
@@ -106,6 +114,26 @@ export const SystemHierarchyPanel: React.FC<SystemHierarchyPanelProps> = React.m
       return jobs;
     }, [res.zones, getPlanetClaimInfo]);
     const colonyReportMap = useColonyReportMap(colonyJobs);
+    const systemEconomy = React.useMemo(() => {
+      if (colonyJobs.length === 0) return null;
+      const spawned = colonyJobs.map((job) => {
+        const rep = colonyReportMap.get(job.id);
+        const env = extractPlanetEnvFromBody(job.planet, job.moon);
+        const species = resolveSpeciesHomeworldProfile(job.claimInfo.empire);
+        const role = mapDesignationToColonyRole(job.claimInfo.designation, env);
+        const cacheKey = `${job.claimInfo.key}|${job.claimInfo.empire.id}|${job.claimInfo.designation}`;
+        const techLevel =
+          rep?.tech?.techLevel !== undefined ? Math.min(1, rep.tech.techLevel / 10) : 0.35;
+        return getOrSpawnColony(cacheKey, {
+          id: cacheKey,
+          role,
+          planet: env,
+          speciesHomeworld: species,
+          techLevel,
+        });
+      });
+      return computeSystemEconomyTotal(spawned);
+    }, [colonyJobs, colonyReportMap]);
 
     return (
       <GlassDrawer
@@ -243,6 +271,10 @@ export const SystemHierarchyPanel: React.FC<SystemHierarchyPanelProps> = React.m
             getPlanetClaimInfo={getPlanetClaimInfo}
             colonyReportMap={colonyReportMap}
           />
+
+          {systemEconomy && systemEconomy.colonyCount > 0 && (
+            <SystemEconomySummaryCard economy={systemEconomy} compact />
+          )}
         </div>
       </GlassDrawer>
     );
