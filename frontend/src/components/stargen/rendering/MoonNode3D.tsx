@@ -8,7 +8,7 @@
  */
 
 import React, { useEffect, useMemo, useRef } from 'react';
-import { useFrame } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import {
   UNIT_CUBESPHERE_MED,
@@ -123,7 +123,10 @@ export const MoonNode3D: React.FC<{
   const stationKey = `stm:${m.zoneIdx}:${m.bodyIdx}:${m.moonIdx}`;
   const skyRgb = useMemo(() => hexToRgbTuple(m.baseColorHex, 0.72), [m.baseColorHex]);
 
+  const gl = useThree((s) => s.gl);
+  const isWebGpu = (gl as { backend?: { isWebGPUBackend?: boolean } })?.backend?.isWebGPUBackend === true;
   const rendererAtlas = useRendererPlanetAtlas();
+  const tilesBakedKeyRef = useRef<string>('');
 
   const bodyParamsAndPalette = useMemo(
     () => ({
@@ -132,36 +135,36 @@ export const MoonNode3D: React.FC<{
     }),
     [parentPlanet, m.moon, zone, stars]
   );
+  const bodyTileKey = `${bodyParamsAndPalette.params.planetSeed}`;
 
   const fallbackHandle = useMemo(
     () =>
-      createTSLFallbackPlanetMaterial({
-        params: bodyParamsAndPalette.params,
-        palette: bodyParamsAndPalette.palette,
-        baseColorHex: m.baseColorHex,
-        lightDir: new THREE.Vector3(1, 0.2, 0),
-        opacity: 1.0,
-      }),
-    [m.baseColorHex]
+      isWebGpu
+        ? null
+        : createTSLFallbackPlanetMaterial({
+            params: bodyParamsAndPalette.params,
+            palette: bodyParamsAndPalette.palette,
+            baseColorHex: m.baseColorHex,
+            lightDir: new THREE.Vector3(1, 0.2, 0),
+            opacity: 1.0,
+          }),
+    [isWebGpu, m.baseColorHex]
   );
   useEffect(() => {
-    fallbackHandle.applyBody(bodyParamsAndPalette.params, bodyParamsAndPalette.palette);
+    fallbackHandle?.applyBody(bodyParamsAndPalette.params, bodyParamsAndPalette.palette);
   }, [fallbackHandle, bodyParamsAndPalette]);
-  useEffect(() => () => fallbackHandle.dispose(), [fallbackHandle]);
+  useEffect(() => () => fallbackHandle?.dispose(), [fallbackHandle]);
 
   const atlasHandle = useMemo(() => {
     if (!rendererAtlas) return null;
-    const ensured = rendererAtlas.ensureBodyRootTiles(parentPlanet, m.moon, zone, stars, {
-      pin: isTracked,
-    });
+    tilesBakedKeyRef.current = '';
     return createTSLAtlasPlanetMaterial({
       atlasTexture: rendererAtlas.threeTexture,
-      faceLayers: ensured.layers,
-      params: ensured.params,
-      palette: ensured.palette,
+      params: bodyParamsAndPalette.params,
+      palette: bodyParamsAndPalette.palette,
       displayLayer: 0,
       overlayFlags: 0,
-      hasAtlas: true,
+      hasAtlas: false,
       baseColorHex: m.baseColorHex,
       bumpScale: 2.4,
       lightDir: new THREE.Vector3(1, 0.2, 0),
@@ -308,19 +311,34 @@ export const MoonNode3D: React.FC<{
     );
     const lod = classifyBodyLOD(pixelDiameter, tmpLod.current);
 
+    const activeMat = atlasHandle ?? fallbackHandle;
     if (spinRef.current) {
-      spinRef.current.visible = lod.renderMesh;
+      spinRef.current.visible = Boolean(activeMat) && lod.renderMesh;
     }
     if (atmoRef.current) {
-      atmoRef.current.visible = lod.enableAtmosphere;
+      atmoRef.current.visible = Boolean(activeMat) && lod.enableAtmosphere;
     }
     if (pickRef.current) {
       pickRef.current.visible = !lod.renderMesh || m.visualRadius < 0.06;
     }
     stationVisibleRef.current = lod.tier === 'full-3d';
 
-    if (lod.renderMesh) {
-      const activeMat = atlasHandle ?? fallbackHandle;
+    // Lazy frame-budgeted GPU tile generation for moons
+    if (
+      atlasHandle &&
+      rendererAtlas &&
+      tilesBakedKeyRef.current !== bodyTileKey &&
+      (lod.renderMesh || isTracked) &&
+      rendererAtlas.tryConsumeTileBudget(isTracked)
+    ) {
+      const ensured = rendererAtlas.ensureBodyRootTiles(parentPlanet, m.moon, zone, stars, {
+        pin: isTracked,
+      });
+      atlasHandle.applyAtlasLayers(ensured.layers, ensured.params, ensured.palette);
+      tilesBakedKeyRef.current = bodyTileKey;
+    }
+
+    if (lod.renderMesh && activeMat) {
       activeMat.uniforms.opacity.value = lod.meshOpacity;
       if (atlasHandle) {
         atlasHandle.uniforms.simplified.value = lod.simplified ? 1.0 : 0.0;
@@ -411,7 +429,8 @@ export const MoonNode3D: React.FC<{
           ref={spinRef}
           geometry={UNIT_CUBESPHERE_MED}
           scale={m.visualRadius}
-          material={atlasHandle ? atlasHandle.material : fallbackHandle.material}
+          material={(atlasHandle ?? fallbackHandle)?.material}
+          visible={Boolean(atlasHandle ?? fallbackHandle)}
           onPointerOver={(e) => {
             e.stopPropagation();
             hoverMoon();

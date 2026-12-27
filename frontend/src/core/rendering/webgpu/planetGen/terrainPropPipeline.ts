@@ -262,30 +262,20 @@ export async function createSharedPropResources(
     depthCompare: 'greater',
   };
 
+  const yieldFrame = (): Promise<void> =>
+    new Promise((resolve) =>
+      typeof requestAnimationFrame === 'function'
+        ? requestAnimationFrame(() => resolve())
+        : setTimeout(resolve, 0)
+    );
+
+  // Batch 1: Leaf atlas & Trees
   const [
     leafGenPipeline,
     treePlacePipeline,
     treeLod0Pipeline,
     treeLod1Pipeline,
     treeLod2Pipeline,
-    rockPlacePipeline,
-    rockLod0Pipeline,
-    rockLod1Pipeline,
-    icePlacePipeline,
-    iceLod0Pipeline,
-    iceLod1Pipeline,
-    marinePlacePipeline,
-    marineLod0Pipeline,
-    marineLod1Pipeline,
-    shrubPlacePipeline,
-    shrubLod0Pipeline,
-    shrubLod1Pipeline,
-    cityPlacePipeline,
-    cityLod0Pipeline,
-    cityLod1Pipeline,
-    domePlacePipeline,
-    domeLod0Pipeline,
-    domeLod1Pipeline,
   ] = await Promise.all([
     device.createComputePipelineAsync({
       label: 'terrainLeafAtlasGenPipeline',
@@ -324,6 +314,18 @@ export async function createSharedPropResources(
       primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
       depthStencil: revZDepth,
     }),
+  ]);
+  await yieldFrame();
+
+  // Batch 2: Rocks & Icebergs
+  const [
+    rockPlacePipeline,
+    rockLod0Pipeline,
+    rockLod1Pipeline,
+    icePlacePipeline,
+    iceLod0Pipeline,
+    iceLod1Pipeline,
+  ] = await Promise.all([
     device.createComputePipelineAsync({
       label: 'terrainRockPlacePipeline',
       layout: 'auto',
@@ -366,6 +368,18 @@ export async function createSharedPropResources(
       primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
       depthStencil: revZDepth,
     }),
+  ]);
+  await yieldFrame();
+
+  // Batch 3: Marine Flora & Shrubs
+  const [
+    marinePlacePipeline,
+    marineLod0Pipeline,
+    marineLod1Pipeline,
+    shrubPlacePipeline,
+    shrubLod0Pipeline,
+    shrubLod1Pipeline,
+  ] = await Promise.all([
     device.createComputePipelineAsync({
       label: 'terrainMarinePlacePipeline',
       layout: 'auto',
@@ -408,6 +422,18 @@ export async function createSharedPropResources(
       primitive: { topology: 'triangle-list', cullMode: 'none' },
       depthStencil: revZDepth,
     }),
+  ]);
+  await yieldFrame();
+
+  // Batch 4: Cities & Domes
+  const [
+    cityPlacePipeline,
+    cityLod0Pipeline,
+    cityLod1Pipeline,
+    domePlacePipeline,
+    domeLod0Pipeline,
+    domeLod1Pipeline,
+  ] = await Promise.all([
     device.createComputePipelineAsync({
       label: 'terrainCityPlacePipeline',
       layout: 'auto',
@@ -498,11 +524,17 @@ export async function createSharedPropResources(
   device.queue.submit([enc.finish()]);
 
   const trees = createBiomeTreeAtlasMeshes();
+  await yieldFrame();
   const rocks = createProceduralRockAtlasMeshes();
+  await yieldFrame();
   const ice = createProceduralIcebergAtlasMeshes();
+  await yieldFrame();
   const marine = createProceduralMarineFloraAtlasMeshes();
+  await yieldFrame();
   const shrubs = createProceduralShrubAtlasMeshes();
+  await yieldFrame();
   const cities = createProceduralCityAtlasMeshes();
+  await yieldFrame();
   const domes = createTranslucentDomeShellMeshes();
 
   return {

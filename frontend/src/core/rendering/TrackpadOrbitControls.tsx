@@ -192,14 +192,14 @@ export const TrackpadOrbitControls = React.forwardRef<
 
       if (kind === 'pinch-zoom') {
         const dy = clamp(normalizeWheelDeltaY(e), -120, 120);
-        const zoomScale = Math.exp(dy * 0.0085 * zoomMultRef.current * (ctrl.zoomSpeed || 1));
+        const zoomScale = Math.exp(dy * 0.0105 * zoomMultRef.current * (ctrl.zoomSpeed || 1));
         applyDollyZoom(ctrl, zoomScale);
         return;
       }
 
       if (kind === 'wheel-zoom') {
         const dy = clamp(normalizeWheelDeltaY(e), -300, 300);
-        const zoomScale = Math.exp(dy * 0.0014 * zoomMultRef.current * (ctrl.zoomSpeed || 1));
+        const zoomScale = Math.exp(dy * 0.0018 * zoomMultRef.current * (ctrl.zoomSpeed || 1));
         applyDollyZoom(ctrl, zoomScale);
         return;
       }
@@ -229,7 +229,7 @@ export const TrackpadOrbitControls = React.forwardRef<
       // Trackpad two-finger swipe -> smooth view-plane pan (fall back to zoom when panning is disabled)
       if (!ctrl.enablePan) {
         const dy = clamp(normalizeWheelDeltaY(e), -300, 300);
-        const zoomScale = Math.exp(dy * 0.0014 * zoomMultRef.current * (ctrl.zoomSpeed || 1));
+        const zoomScale = Math.exp(dy * 0.0018 * zoomMultRef.current * (ctrl.zoomSpeed || 1));
         applyDollyZoom(ctrl, zoomScale);
         return;
       }

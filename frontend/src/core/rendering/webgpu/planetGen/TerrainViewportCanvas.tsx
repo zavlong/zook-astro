@@ -339,9 +339,9 @@ function getOrCreateSharedTerrainCoreResources(
  */
 export function prewarmTerrainResources(): void {
   void getSharedPlanetGpuDevice()
-    .then((dev) => {
+    .then(async (dev) => {
       if (!dev) return;
-      void getOrCreateSharedTerrainCoreResources(dev);
+      await getOrCreateSharedTerrainCoreResources(dev);
       void getOrCreateSharedPropResources(dev);
     })
     .catch(() => {});

@@ -87,6 +87,7 @@ export interface RendererPlanetAtlas {
     stars?: RealisticStarNode[] | null,
     options?: { pin?: boolean; force?: boolean }
   ) => EnsuredBodyAtlasResult;
+  tryConsumeTileBudget: (priority?: boolean) => boolean;
 }
 
 const rendererAtlasMap = new WeakMap<object, Promise<RendererPlanetAtlas | null>>();
@@ -260,7 +261,18 @@ export function getOrCreateRendererPlanetAtlas(
       };
     };
 
-    return { device, atlas, threeTexture, ensureBodyRootTiles };
+    let lastBudgetTs = -Infinity;
+    const tryConsumeTileBudget = (priority = false): boolean => {
+      if (priority) return true;
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (now - lastBudgetTs >= 12) {
+        lastBudgetTs = now;
+        return true;
+      }
+      return false;
+    };
+
+    return { device, atlas, threeTexture, ensureBodyRootTiles, tryConsumeTileBudget };
   })().catch((err) => {
     console.error('[Stage 3] Failed to initialize renderer PlanetTileAtlas:', err);
     rendererAtlasMap.delete(renderer);

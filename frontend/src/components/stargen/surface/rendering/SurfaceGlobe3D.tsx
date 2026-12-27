@@ -10,7 +10,7 @@
  */
 
 import React, { useEffect, useMemo, useRef } from 'react';
-import { type ThreeEvent, useFrame } from '@react-three/fiber';
+import { type ThreeEvent, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { TrackpadOrbitControls } from '../../../../core/rendering/TrackpadOrbitControls';
 import type { RealisticPlanetBody, RealisticPlanetaryZone } from '../../../../core/data/starSystemData';
@@ -197,28 +197,32 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
   const lastTapRef = useRef<number>(0);
 
+  const gl = useThree((s) => s.gl);
+  const isWebGpu = (gl as { backend?: { isWebGPUBackend?: boolean } })?.backend?.isWebGPUBackend === true;
   const rendererAtlas = useRendererPlanetAtlas(36);
   const sunPos = LIGHTING_SUN_POSITIONS[lightingPreset];
   const isTidallyLocked = planetParams.rotationBands <= 0.25;
   const lockedBaseRotY =
     lightingPreset === 'term' ? 0.20 + Math.PI / 2 : lightingPreset === 'night' ? 0.20 + Math.PI : 0.20;
 
-  // Lightweight pure-TSL fallback so planets render on WebGL2 and before atlas init finishes.
+  // Lightweight pure-TSL fallback compiled ONLY on WebGL2 so WebGPU avoids double shader build.
   const fallbackHandle = useMemo(
     () =>
-      createTSLFallbackPlanetMaterial({
-        params: planetParams,
-        palette: visualPalette,
-        cloudCoverage,
-        isWorldLight: true,
-        lightDir: LIGHTING_SUN_POSITIONS.dayside,
-      }),
-    []
+      isWebGpu
+        ? null
+        : createTSLFallbackPlanetMaterial({
+            params: planetParams,
+            palette: visualPalette,
+            cloudCoverage,
+            isWorldLight: true,
+            lightDir: LIGHTING_SUN_POSITIONS.dayside,
+          }),
+    [isWebGpu]
   );
-  useEffect(() => () => fallbackHandle.dispose(), [fallbackHandle]);
+  useEffect(() => () => fallbackHandle?.dispose(), [fallbackHandle]);
 
   useEffect(() => {
-    fallbackHandle.applyBody(planetParams, visualPalette);
+    fallbackHandle?.applyBody(planetParams, visualPalette);
   }, [fallbackHandle, planetParams, visualPalette]);
 
   // Persistent shared-pipeline atlas material — created ONCE per renderer atlas.
@@ -254,7 +258,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   useEffect(() => {
     const cov = visualPalette.isNoSurface ? 0 : cloudCoverage;
     if (atlasHandle) atlasHandle.uniforms.cloudCoverage.value = cov;
-    fallbackHandle.uniforms.cloudCoverage.value = cov;
+    if (fallbackHandle) fallbackHandle.uniforms.cloudCoverage.value = cov;
   }, [atlasHandle, fallbackHandle, visualPalette.isNoSurface, cloudCoverage]);
 
   useEffect(() => {
@@ -351,10 +355,10 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
     const rotY = isTidallyLocked ? lockedBaseRotY : 0;
     if (isTidallyLocked) {
       if (atlasHandle) atlasHandle.uniforms.lightDir.value.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
-      fallbackHandle.uniforms.lightDir.value.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
+      if (fallbackHandle) fallbackHandle.uniforms.lightDir.value.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
     } else {
       if (atlasHandle) atlasHandle.uniforms.lightDir.value.copy(sunPos);
-      fallbackHandle.uniforms.lightDir.value.copy(sunPos);
+      if (fallbackHandle) fallbackHandle.uniforms.lightDir.value.copy(sunPos);
     }
   }, [atlasHandle, fallbackHandle, sunPos, isTidallyLocked, lockedBaseRotY, planetParams.planetSeed]);
 
@@ -412,7 +416,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       const sx = Math.sin(rotY);
       const sz = Math.cos(rotY);
       if (atlasHandle) atlasHandle.uniforms.lightDir.value.set(sx * 30, 0, sz * 30);
-      fallbackHandle.uniforms.lightDir.value.set(sx * 30, 0, sz * 30);
+      if (fallbackHandle) fallbackHandle.uniforms.lightDir.value.set(sx * 30, 0, sz * 30);
       atmoHandle.uniforms.lightDir.value.set(sx, 0, sz);
     }
     if (planetMeshRef.current && markerSpecs.length > 0) {
@@ -461,7 +465,8 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
           <mesh
             ref={planetMeshRef}
             geometry={UNIT_CUBESPHERE_HIGH}
-            material={atlasHandle ? atlasHandle.material : fallbackHandle.material}
+            material={(atlasHandle ?? fallbackHandle)?.material}
+            visible={Boolean(atlasHandle ?? fallbackHandle)}
             onPointerDown={handlePointerDown}
             onClick={handleClick}
           >

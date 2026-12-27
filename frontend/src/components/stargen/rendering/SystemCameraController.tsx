@@ -227,7 +227,7 @@ export const SystemCameraController: React.FC<{
           const oz = camW.z - bodyPos.z;
           const curDist = Math.hypot(ox, oy, oz);
           const goalDist = trackZoomTargetDist.current;
-          if (curDist > goalDist * 1.4) {
+          if (curDist > goalDist * 1.06) {
             let nx = 0;
             let ny = 0.56;
             let nz = 0.85;
@@ -241,7 +241,9 @@ export const SystemCameraController: React.FC<{
               ny *= inv;
               nz *= inv;
             }
-            const nextDist = curDist + (goalDist - curDist) * (1 - Math.exp(-dt * 5.5));
+            const logCur = Math.log(Math.max(1e-5, curDist));
+            const logGoal = Math.log(Math.max(1e-5, goalDist));
+            const nextDist = Math.exp(logCur + (logGoal - logCur) * (1 - Math.exp(-dt * 8.5)));
             camW.x = bodyPos.x + nx * nextDist;
             camW.y = bodyPos.y + ny * nextDist;
             camW.z = bodyPos.z + nz * nextDist;
@@ -287,6 +289,7 @@ export const SystemCameraController: React.FC<{
       ref={controlsRef}
       enableDamping
       dampingFactor={0.07}
+      zoomSpeedMultiplier={2.4}
       minDistance={0.00025}
       maxDistance={Math.max(4500, defaultDistance * 4.5)}
       onStart={() => {

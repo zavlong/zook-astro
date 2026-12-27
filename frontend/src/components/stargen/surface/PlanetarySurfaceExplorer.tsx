@@ -119,7 +119,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
 
   // Background pre-warm 3D terrain & prop pipelines while user inspects Globe/Map
   useEffect(() => {
-    const id = window.setTimeout(() => prewarmTerrainResources(), 250);
+    const id = window.setTimeout(() => prewarmTerrainResources(), 650);
     return () => window.clearTimeout(id);
   }, []);
 
