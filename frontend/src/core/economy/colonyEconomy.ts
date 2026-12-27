@@ -198,6 +198,104 @@ const ENV_PROD_BOUNDS: Record<ColonyRole, readonly [number, number]> = {
   research_station: [3.60, 14.5],
 };
 
+const ROLE_PEAK_EFFECTIVE_POP: Record<ColonyRole, number> = {
+  large_colony: 19.0,
+  agri_world: 14.9,
+  industrial_hub: 13.2,
+  small_colony: 7.8,
+  mining_station: 0.72,
+  research_station: 0.72,
+  energy_station: 0.72,
+};
+
+/**
+ * Normalizes semi-logarithmic `effectivePop` relative to a colony role's expected peak scale.
+ */
+export function computePopulationScalePct(role: ColonyRole, effectivePop: number): number {
+  const peak = ROLE_PEAK_EFFECTIVE_POP[role] || 10.0;
+  return Math.round(clamp(effectivePop / peak, 0, 1) * 100);
+}
+
+/**
+ * Computes the causal planetary resource / site richness factor driving colony productivity.
+ */
+export function computeColonyResourceFactor(
+  role: ColonyRole,
+  planet: HabitabilityPlanetEnv,
+  species: SpeciesHomeworldProfile,
+  cachedHabitability: number
+): { resourcesPct: number; resourceLabel: string } {
+  const h = clamp(cachedHabitability, 0, 1);
+  const iron = clamp(planet.ironContent, 0, 1);
+  const ironPct = Math.round(iron * 100);
+
+  switch (role) {
+    case 'mining_station':
+      return {
+        resourcesPct: ironPct,
+        resourceLabel: `Iron ${ironPct}%`,
+      };
+    case 'energy_station': {
+      const score = ((planet.isGasGiant ? 5.0 : 0.0) + (planet.isMolten ? 4.5 : 0.0) + 2.0) / 10.0;
+      const label =
+        planet.isGasGiant && planet.isMolten
+          ? 'Gas + Molten'
+          : planet.isGasGiant
+            ? 'Gas Giant'
+            : planet.isMolten
+              ? 'Molten'
+              : 'Standard';
+      return {
+        resourcesPct: Math.round(clamp(score, 0, 1) * 100),
+        resourceLabel: label,
+      };
+    }
+    case 'research_station': {
+      const qualifying: NonAqueousLiquid[] =
+        species.solvent === 'ammonia' ? ['CH4', 'SO2', 'H2O'] : ['CH4', 'SO2', 'NH3'];
+      const present = new Set(planet.nonAqueousLiquids);
+      let count = 0;
+      for (const liq of qualifying) {
+        if (present.has(liq)) count += 1;
+      }
+      return {
+        resourcesPct: Math.round(clamp(0.25 + 0.25 * count, 0, 1) * 100),
+        resourceLabel: count > 0 ? `${count} exotic${count === 1 ? '' : 's'}` : 'Standard',
+      };
+    }
+    case 'agri_world': {
+      const hostile = planet.isBarren || planet.isMolten || planet.isFrozen || planet.isGasGiant;
+      const score = h * 0.65 + (planet.isOceanWorld ? 0.35 : hostile ? 0.0 : 0.20);
+      return {
+        resourcesPct: Math.round(clamp(score, 0, 1) * 100),
+        resourceLabel: planet.isOceanWorld ? 'Ocean +0.5×' : h >= 0.5 ? 'Fertile' : 'Harsh',
+      };
+    }
+    case 'industrial_hub': {
+      const hasGas = Boolean(planet.isGasGiant || planet.nearGasGiant);
+      const score = iron * 0.65 + (hasGas ? 0.35 : 0.12);
+      return {
+        resourcesPct: Math.round(clamp(score, 0, 1) * 100),
+        resourceLabel: hasGas ? 'Gas Feed' : `Iron ${ironPct}%`,
+      };
+    }
+    case 'large_colony':
+    case 'small_colony': {
+      const benign = !planet.isBarren && !planet.isMolten && !planet.isFrozen && !planet.isGasGiant;
+      const score = iron * 0.45 + (planet.isOceanWorld ? 0.25 : 0.15) + (benign ? 0.30 : 0.0);
+      const label = planet.isOceanWorld
+        ? 'Oceanic'
+        : planet.isBarren
+          ? 'Barren'
+          : `Iron ${ironPct}%`;
+      return {
+        resourcesPct: Math.round(clamp(score, 0, 1) * 100),
+        resourceLabel: label,
+      };
+    }
+  }
+}
+
 /**
  * Computes a composite `[0..100]` colony efficiency score from:
  *   - 50% role-normalized environmental productivity suitability (`prodMult`)
@@ -213,7 +311,6 @@ export function computeColonyEfficiency(
 ): {
   efficiencyPct: number;
   efficiencyRating: ColonyEfficiencyRating;
-  efficiencyFactors: ColonyEfficiencyFactors;
 } {
   const [lo, hi] = ENV_PROD_BOUNDS[role];
   const envScore = clamp((prodMult - lo) / Math.max(0.01, hi - lo), 0, 1);
@@ -231,11 +328,6 @@ export function computeColonyEfficiency(
   return {
     efficiencyPct,
     efficiencyRating,
-    efficiencyFactors: {
-      environmentPct: Math.round(envScore * 100),
-      upkeepPct: Math.round(upkeepScore * 100),
-      netMarginPct: Math.round(marginScore * 100),
-    },
   };
 }
 
@@ -248,6 +340,8 @@ export interface ComputeColonyEconomyParams {
   techLevel: number;
   prodMult: number;
   biology: SpeciesBiology;
+  /** Optional causal planetary resource richness factor (derived at spawn). */
+  resourceFactor?: { resourcesPct: number; resourceLabel: string };
 }
 
 /**
@@ -317,13 +411,26 @@ export function computeColonyEconomy(
   const grossValue = bundleValue(production);
   const upkeepValue = bundleValue(upkeep);
   const netValue = round2(grossValue - upkeepValue);
-  const { efficiencyPct, efficiencyRating, efficiencyFactors } = computeColonyEfficiency(
+  const { efficiencyPct, efficiencyRating } = computeColonyEfficiency(
     params.role,
     params.prodMult,
     habPenalty,
     grossValue,
     upkeepValue
   );
+  const [loProd, hiProd] = ENV_PROD_BOUNDS[params.role];
+  const fallbackResPct = Math.round(clamp((params.prodMult - loProd) / Math.max(0.01, hiProd - loProd), 0, 1) * 100);
+  const resFactor = params.resourceFactor ?? {
+    resourcesPct: fallbackResPct,
+    resourceLabel: `${params.prodMult.toFixed(1)}×`,
+  };
+  const efficiencyFactors: ColonyEfficiencyFactors = {
+    habitabilityPct: Math.round(h * 100),
+    resourcesPct: resFactor.resourcesPct,
+    resourceLabel: resFactor.resourceLabel,
+    populationPct: computePopulationScalePct(params.role, effectivePop),
+    technologyPct: Math.round(techLevel * 100),
+  };
 
   return {
     effectivePop,
@@ -378,6 +485,12 @@ export function spawnColony(params: SpawnColonyParams): SpawnedColony {
     params.speciesHomeworld,
     habitability
   );
+  const resourceFactor = computeColonyResourceFactor(
+    params.role,
+    params.planet,
+    params.speciesHomeworld,
+    habitability
+  );
   const economy = computeColonyEconomy({
     role: params.role,
     populationBillions,
@@ -385,6 +498,7 @@ export function spawnColony(params: SpawnColonyParams): SpawnedColony {
     techLevel,
     prodMult,
     biology: params.speciesHomeworld.biology,
+    resourceFactor,
   });
 
   return {

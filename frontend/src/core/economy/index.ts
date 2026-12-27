@@ -15,6 +15,7 @@ export {
   computeColonyEconomy,
   computeColonyEfficiency,
   computeColonyPopulation,
+  computeColonyResourceFactor,
   computeProductivityMultiplier,
   computeSystemEconomyTotal,
   formatEconomyPopulation,

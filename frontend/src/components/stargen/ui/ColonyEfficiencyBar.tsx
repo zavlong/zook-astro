@@ -1,10 +1,10 @@
 /**
- * Zook Astro — Shared Colony Efficiency & Factor Breakdown Stat Bars
+ * Zook Astro — Shared Colony Efficiency & Causal Factor Bars
  *
  * Renders the authoritative economy-derived `efficiencyPct` (`0..100`),
- * `efficiencyRating`, and the three underlying factor bars (Environment 50%,
- * Upkeep 25%, Net Return 25%) from a cached `SpawnedColony` across every
- * colony UI surface.
+ * `efficiencyRating`, and the four underlying causal input bars
+ * (Habitability, Resources, Population, Technology) from a cached
+ * `SpawnedColony` across every colony UI surface.
  */
 
 import React from 'react';
@@ -31,41 +31,51 @@ export const ColonyEfficiencyBar: React.FC<ColonyEfficiencyBarProps> = React.mem
   ({ colony, variant = 'full', className = '' }) => {
     const pct = clampPct(colony.economy.efficiencyPct);
     const rating = colony.economy.efficiencyRating;
-    const habPct = clampPct(colony.habitability * 100);
+    const f = colony.economy.efficiencyFactors;
+    const habPct = clampPct(f.habitabilityPct);
+    const resPct = clampPct(f.resourcesPct);
+    const popPct = clampPct(f.populationPct);
+    const techPct = clampPct(f.technologyPct);
     const prodMult = colony.economy.prodMult.toFixed(1);
     const habPenalty = colony.economy.habPenalty.toFixed(2);
+    const techMult = colony.economy.techMult.toFixed(2);
     const netSign = colony.economy.netValue >= 0 ? '+' : '';
     const netStr = `${netSign}${colony.economy.netValue.toFixed(1)} Cr`;
-    const tooltip = `Efficiency ${pct}% (${rating}) · Hab ${habPct}% · Prod ${prodMult}× · Upkeep ${habPenalty}× · Net ${netStr}`;
+    const tooltip = `Efficiency ${pct}% (${rating}) · Hab ${habPct}% · Res ${resPct}% (${f.resourceLabel}) · Pop ${colony.populationFormatted} · Tech ${techMult}× · Net ${netStr}`;
     const tone = getToneClasses(pct);
 
     const factors = [
       {
-        key: 'env',
-        label: 'Environment',
-        shortLabel: 'Env',
-        weight: '50%',
-        pct: clampPct(colony.economy.efficiencyFactors.environmentPct),
-        detail: `${prodMult}×`,
-        title: `Environment suitability (50% weight): ${clampPct(colony.economy.efficiencyFactors.environmentPct)}% · Prod ${prodMult}×`,
+        key: 'hab',
+        label: 'Habitability',
+        shortLabel: 'Hab',
+        pct: habPct,
+        detail: `${habPenalty}× upk`,
+        title: `Habitability: ${habPct}% · Upkeep penalty ${habPenalty}×`,
       },
       {
-        key: 'upkeep',
-        label: 'Upkeep',
-        shortLabel: 'Upk',
-        weight: '25%',
-        pct: clampPct(colony.economy.efficiencyFactors.upkeepPct),
-        detail: `${habPenalty}×`,
-        title: `Upkeep overhead efficiency (25% weight): ${clampPct(colony.economy.efficiencyFactors.upkeepPct)}% · Penalty ${habPenalty}× · Hab ${habPct}%`,
+        key: 'res',
+        label: 'Resources',
+        shortLabel: 'Res',
+        pct: resPct,
+        detail: f.resourceLabel,
+        title: `Planetary Resources: ${resPct}% (${f.resourceLabel}) · Prod ${prodMult}×`,
       },
       {
-        key: 'net',
-        label: 'Net Return',
-        shortLabel: 'Net',
-        weight: '25%',
-        pct: clampPct(colony.economy.efficiencyFactors.netMarginPct),
-        detail: netStr,
-        title: `Net credit margin (25% weight): ${clampPct(colony.economy.efficiencyFactors.netMarginPct)}% · Net ${netStr}`,
+        key: 'pop',
+        label: 'Population',
+        shortLabel: 'Pop',
+        pct: popPct,
+        detail: colony.populationFormatted,
+        title: `Population Workforce: ${colony.populationFormatted} (${popPct}% of role scale)`,
+      },
+      {
+        key: 'tech',
+        label: 'Technology',
+        shortLabel: 'Tech',
+        pct: techPct,
+        detail: `${techMult}×`,
+        title: `Technology Level: ${techPct}% · Output multiplier ${techMult}×`,
       },
     ];
 
@@ -92,21 +102,21 @@ export const ColonyEfficiencyBar: React.FC<ColonyEfficiencyBarProps> = React.mem
           </div>
 
           <div
-            className="grid grid-cols-3 gap-1.5 pl-1"
+            className="grid grid-cols-2 gap-x-2 gap-y-1 pl-1"
             data-testid="colony-efficiency-factors"
           >
-            {factors.map((f) => {
-              const ft = getToneClasses(f.pct);
+            {factors.map((item) => {
+              const ft = getToneClasses(item.pct);
               return (
-                <div key={f.key} className="space-y-0.5 min-w-0" title={f.title}>
+                <div key={item.key} className="space-y-0.5 min-w-0" title={item.title}>
                   <div className="flex items-center justify-between gap-0.5 text-[8.5px] font-mono leading-none">
-                    <span className="text-ink-3 uppercase truncate">{f.shortLabel}</span>
-                    <span className={`zk-num shrink-0 ${ft.text}`}>{f.pct}%</span>
+                    <span className="text-ink-3 uppercase truncate">{item.shortLabel}</span>
+                    <span className={`zk-num shrink-0 ${ft.text}`}>{item.pct}%</span>
                   </div>
                   <div className="h-1 w-full rounded-full bg-surface-3 overflow-hidden">
                     <div
                       className={`h-full rounded-full transition-all duration-300 ${ft.bar}`}
-                      style={{ width: `${f.pct}%` }}
+                      style={{ width: `${item.pct}%` }}
                     />
                   </div>
                 </div>
@@ -145,24 +155,21 @@ export const ColonyEfficiencyBar: React.FC<ColonyEfficiencyBarProps> = React.mem
           className="pl-2 border-l border-line/70 space-y-1.5 pt-0.5"
           data-testid="colony-efficiency-factors"
         >
-          {factors.map((f) => {
-            const ft = getToneClasses(f.pct);
+          {factors.map((item) => {
+            const ft = getToneClasses(item.pct);
             return (
-              <div key={f.key} className="space-y-0.5" title={f.title}>
+              <div key={item.key} className="space-y-0.5" title={item.title}>
                 <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
-                  <span className="text-ink-2 truncate">
-                    {f.label}{' '}
-                    <span className="text-ink-3">({f.weight})</span>
-                  </span>
+                  <span className="text-ink-2 truncate">{item.label}</span>
                   <div className="flex items-center gap-1.5 shrink-0 zk-num">
-                    <span className="text-ink-3">{f.detail}</span>
-                    <span className={`font-medium ${ft.text}`}>{f.pct}%</span>
+                    <span className="text-ink-3">{item.detail}</span>
+                    <span className={`font-medium ${ft.text}`}>{item.pct}%</span>
                   </div>
                 </div>
                 <div className="h-1 w-full rounded-full bg-surface-3 overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all duration-300 ${ft.bar}`}
-                    style={{ width: `${f.pct}%` }}
+                    style={{ width: `${item.pct}%` }}
                   />
                 </div>
               </div>

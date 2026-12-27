@@ -331,9 +331,10 @@ describe('Colony population, productivity, semi-log economy & system rollup', ()
     });
     expect(homeworldCap.economy.efficiencyPct).toBeGreaterThanOrEqual(85);
     expect(homeworldCap.economy.efficiencyRating).toBe('Optimal');
-    expect(homeworldCap.economy.efficiencyFactors.environmentPct).toBeGreaterThanOrEqual(95);
-    expect(homeworldCap.economy.efficiencyFactors.upkeepPct).toBeGreaterThanOrEqual(95);
-    expect(homeworldCap.economy.efficiencyFactors.netMarginPct).toBeGreaterThanOrEqual(70);
+    expect(homeworldCap.economy.efficiencyFactors.habitabilityPct).toBe(100);
+    expect(homeworldCap.economy.efficiencyFactors.resourcesPct).toBeGreaterThanOrEqual(60);
+    expect(homeworldCap.economy.efficiencyFactors.populationPct).toBeGreaterThanOrEqual(80);
+    expect(homeworldCap.economy.efficiencyFactors.technologyPct).toBe(60);
 
     const harshLarge = spawnColony({
       id: 'eff-harsh-large',
@@ -345,8 +346,8 @@ describe('Colony population, productivity, semi-log economy & system rollup', ()
     });
     expect(harshLarge.economy.efficiencyPct).toBeLessThanOrEqual(30);
     expect(['Low', 'Critical']).toContain(harshLarge.economy.efficiencyRating);
-    expect(harshLarge.economy.efficiencyFactors.environmentPct).toBe(0);
-    expect(harshLarge.economy.efficiencyFactors.netMarginPct).toBeLessThan(30);
+    expect(harshLarge.economy.efficiencyFactors.habitabilityPct).toBe(0);
+    expect(harshLarge.economy.efficiencyFactors.resourceLabel).toBe('Barren');
 
     const richMine = spawnColony({
       id: 'eff-rich-mine',
@@ -375,11 +376,10 @@ describe('Colony population, productivity, semi-log economy & system rollup', ()
     expect(richMine.economy.efficiencyPct).toBeGreaterThanOrEqual(65);
     expect(poorFrozenMine.economy.efficiencyPct).toBeLessThanOrEqual(35);
     expect(richMine.economy.efficiencyPct).toBeGreaterThan(poorFrozenMine.economy.efficiencyPct + 35);
-    expect(harshRichMine.economy.efficiencyFactors.environmentPct).toBeGreaterThan(75);
-    expect(harshRichMine.economy.efficiencyFactors.upkeepPct).toBeLessThan(45);
-    expect(harshRichMine.economy.efficiencyFactors.upkeepPct).toBeLessThan(
-      richMine.economy.efficiencyFactors.upkeepPct - 45
-    );
+    expect(harshRichMine.economy.efficiencyFactors.habitabilityPct).toBe(0);
+    expect(harshRichMine.economy.efficiencyFactors.resourcesPct).toBe(95);
+    expect(harshRichMine.economy.efficiencyFactors.resourceLabel).toBe('Iron 95%');
+    expect(poorFrozenMine.economy.efficiencyFactors.resourcesPct).toBe(5);
 
     const lowTech = spawnColony({
       id: 'eff-low-tech',
@@ -398,5 +398,7 @@ describe('Colony population, productivity, semi-log economy & system rollup', ()
       rngValue: 0.5,
     });
     expect(highTech.economy.efficiencyPct).toBeGreaterThanOrEqual(lowTech.economy.efficiencyPct);
+    expect(lowTech.economy.efficiencyFactors.technologyPct).toBe(0);
+    expect(highTech.economy.efficiencyFactors.technologyPct).toBe(100);
   });
 });

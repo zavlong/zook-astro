@@ -88,12 +88,16 @@ export type ColonyEfficiencyRating =
   | 'Critical';
 
 export interface ColonyEfficiencyFactors {
-  /** Role-normalized environmental productivity suitability `[0 .. 100]` (50% weight). */
-  environmentPct: number;
-  /** Upkeep-overhead efficiency derived from `1 / habPenalty` `[0 .. 100]` (25% weight). */
-  upkeepPct: number;
-  /** Net credit return margin score `[0 .. 100]` (25% weight). */
-  netMarginPct: number;
+  /** Species-relative habitability `[0 .. 100]` (drives productivity & upkeep penalty). */
+  habitabilityPct: number;
+  /** Planetary resource / site richness score for the colony's role `[0 .. 100]`. */
+  resourcesPct: number;
+  /** Short human-readable label for the planetary resource driver (e.g. "Iron 88%", "Ocean +0.5×", "2 exotics"). */
+  resourceLabel: string;
+  /** Workforce scale score from semi-log `effectivePop` relative to role capacity `[0 .. 100]`. */
+  populationPct: number;
+  /** Technology advancement score `[0 .. 100]` (drives `techMult` 1.0×..2.5×). */
+  technologyPct: number;
 }
 
 export interface ColonyEconomyBreakdown {
