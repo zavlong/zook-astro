@@ -87,6 +87,10 @@ export interface RendererPlanetAtlas {
     stars?: RealisticStarNode[] | null,
     options?: { pin?: boolean; force?: boolean }
   ) => EnsuredBodyAtlasResult;
+  areBodyRootTilesResident: (planetSeed: number, expectedLayers: readonly number[]) => boolean;
+  hasBodyRootTilesCached: (planetSeed: number) => boolean;
+  pinBodyRootTiles: (planetSeed: number) => boolean;
+  unpinBodyRootTiles: (planetSeed: number) => void;
   tryConsumeTileBudget: (priority?: boolean) => boolean;
 }
 
@@ -272,7 +276,18 @@ export function getOrCreateRendererPlanetAtlas(
       return false;
     };
 
-    return { device, atlas, threeTexture, ensureBodyRootTiles, tryConsumeTileBudget };
+    return {
+      device,
+      atlas,
+      threeTexture,
+      ensureBodyRootTiles,
+      areBodyRootTilesResident: (planetSeed, expectedLayers) =>
+        atlas.arePlanetRootTilesResident(planetSeed, expectedLayers),
+      hasBodyRootTilesCached: (planetSeed) => atlas.hasPlanetRootTilesCached(planetSeed),
+      pinBodyRootTiles: (planetSeed) => atlas.pinPlanetRootTiles(planetSeed),
+      unpinBodyRootTiles: (planetSeed) => atlas.unpinPlanetRootTiles(planetSeed),
+      tryConsumeTileBudget,
+    };
   })().catch((err) => {
     console.error('[Stage 3] Failed to initialize renderer PlanetTileAtlas:', err);
     rendererAtlasMap.delete(renderer);

@@ -23,7 +23,9 @@ import {
   WebGPUCanvas,
   cityPlacementModeToFloat,
   createInstancedStarfield,
+  createTSLAtlasCloudLayerMaterial,
   createTSLAtlasPlanetMaterial,
+  createTSLFallbackCloudLayerMaterial,
   createTSLFallbackPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
   createTSLPlanetRingMaterial,
@@ -194,6 +196,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
 }) => {
   const spinGroupRef = useRef<THREE.Group | null>(null);
   const planetMeshRef = useRef<THREE.Mesh | null>(null);
+  const cloudMeshRef = useRef<THREE.Mesh | null>(null);
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
   const lastTapRef = useRef<number>(0);
 
@@ -243,12 +246,49 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   }, [rendererAtlas]);
   useEffect(() => () => atlasHandle?.dispose(), [atlasHandle]);
 
+  const cloudFallbackHandle = useMemo(
+    () =>
+      isWebGpu
+        ? null
+        : createTSLFallbackCloudLayerMaterial({
+            params: planetParams,
+            palette: visualPalette,
+            cloudCoverage,
+            isWorldLight: true,
+            lightDir: LIGHTING_SUN_POSITIONS.dayside,
+          }),
+    [isWebGpu]
+  );
+  useEffect(() => () => cloudFallbackHandle?.dispose(), [cloudFallbackHandle]);
+
+  useEffect(() => {
+    cloudFallbackHandle?.applyBody?.(planetParams, visualPalette);
+  }, [cloudFallbackHandle, planetParams, visualPalette]);
+
+  const cloudAtlasHandle = useMemo(() => {
+    if (!rendererAtlas) return null;
+    return createTSLAtlasCloudLayerMaterial({
+      atlasTexture: rendererAtlas.threeTexture,
+      palette: visualPalette,
+      cloudCoverage,
+      hasAtlas: false,
+      isWorldLight: true,
+      lightDir: LIGHTING_SUN_POSITIONS.dayside,
+    });
+  }, [rendererAtlas]);
+  useEffect(() => () => cloudAtlasHandle?.dispose(), [cloudAtlasHandle]);
+
   // Populate/ensure root tiles in GPU atlas and update layer indices in-place.
   useEffect(() => {
     if (!rendererAtlas || !atlasHandle) return;
     const ensured = rendererAtlas.ensureBodyRootTiles(planet, moon, zone, stars, { pin: true });
     atlasHandle.applyAtlasLayers(ensured.layers, ensured.params, ensured.palette);
-  }, [rendererAtlas, atlasHandle, planet, moon, zone, stars, planetParams.planetSeed]);
+    cloudAtlasHandle?.applyAtlasLayers?.(ensured.layers, ensured.params, ensured.palette);
+    const seed = ensured.params.planetSeed;
+    return () => {
+      rendererAtlas.unpinBodyRootTiles(seed);
+    };
+  }, [rendererAtlas, atlasHandle, cloudAtlasHandle, planet, moon, zone, stars, planetParams.planetSeed]);
 
   // Instant <1 ms uniform-only switches (zero dispose, zero shader recompile).
   useEffect(() => {
@@ -259,7 +299,9 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
     const cov = visualPalette.isNoSurface ? 0 : cloudCoverage;
     if (atlasHandle) atlasHandle.uniforms.cloudCoverage.value = cov;
     if (fallbackHandle) fallbackHandle.uniforms.cloudCoverage.value = cov;
-  }, [atlasHandle, fallbackHandle, visualPalette.isNoSurface, cloudCoverage]);
+    if (cloudAtlasHandle) cloudAtlasHandle.uniforms.cloudCoverage.value = cov;
+    if (cloudFallbackHandle) cloudFallbackHandle.uniforms.cloudCoverage.value = cov;
+  }, [atlasHandle, fallbackHandle, cloudAtlasHandle, cloudFallbackHandle, visualPalette.isNoSurface, cloudCoverage]);
 
   useEffect(() => {
     if (atlasHandle) atlasHandle.uniforms.overlayFlags.value = overlayFlags >>> 0;
@@ -356,11 +398,16 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
     if (isTidallyLocked) {
       if (atlasHandle) atlasHandle.uniforms.lightDir.value.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
       if (fallbackHandle) fallbackHandle.uniforms.lightDir.value.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
+      if (cloudAtlasHandle) cloudAtlasHandle.uniforms.lightDir.value.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
+      if (cloudFallbackHandle) cloudFallbackHandle.uniforms.lightDir.value.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
+      if (cloudMeshRef.current) cloudMeshRef.current.rotation.y = 0;
     } else {
       if (atlasHandle) atlasHandle.uniforms.lightDir.value.copy(sunPos);
       if (fallbackHandle) fallbackHandle.uniforms.lightDir.value.copy(sunPos);
+      if (cloudAtlasHandle) cloudAtlasHandle.uniforms.lightDir.value.copy(sunPos);
+      if (cloudFallbackHandle) cloudFallbackHandle.uniforms.lightDir.value.copy(sunPos);
     }
-  }, [atlasHandle, fallbackHandle, sunPos, isTidallyLocked, lockedBaseRotY, planetParams.planetSeed]);
+  }, [atlasHandle, fallbackHandle, cloudAtlasHandle, cloudFallbackHandle, sunPos, isTidallyLocked, lockedBaseRotY, planetParams.planetSeed]);
 
   // Persistent Rayleigh atmosphere shell — updated in-place.
   const atmoHandle = useMemo(
@@ -410,13 +457,20 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   useFrame((state, delta) => {
     if (!active) return;
     const dt = Math.min(delta, 0.05);
-    if (autoSpin && spinGroupRef.current) spinGroupRef.current.rotation.y += dt * 0.14;
+    if (autoSpin && spinGroupRef.current) {
+      spinGroupRef.current.rotation.y += dt * 0.14;
+      if (!isTidallyLocked && cloudMeshRef.current) {
+        cloudMeshRef.current.rotation.y += dt * (cloudCoverage > 0.88 ? 0.11 : 0.045);
+      }
+    }
     if (isTidallyLocked && spinGroupRef.current) {
       const rotY = spinGroupRef.current.rotation.y;
       const sx = Math.sin(rotY);
       const sz = Math.cos(rotY);
       if (atlasHandle) atlasHandle.uniforms.lightDir.value.set(sx * 30, 0, sz * 30);
       if (fallbackHandle) fallbackHandle.uniforms.lightDir.value.set(sx * 30, 0, sz * 30);
+      if (cloudAtlasHandle) cloudAtlasHandle.uniforms.lightDir.value.set(sx * 30, 0, sz * 30);
+      if (cloudFallbackHandle) cloudFallbackHandle.uniforms.lightDir.value.set(sx * 30, 0, sz * 30);
       atmoHandle.uniforms.lightDir.value.set(sx, 0, sz);
     }
     if (planetMeshRef.current && markerSpecs.length > 0) {
@@ -472,6 +526,17 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
           >
             <CoordPinBeacon coords={selectedCoords} />
           </mesh>
+          {(cloudAtlasHandle ?? cloudFallbackHandle) && (
+            <mesh
+              ref={cloudMeshRef}
+              geometry={UNIT_CUBESPHERE_HIGH}
+              scale={PLANET_RADIUS * 1.016}
+              material={(cloudAtlasHandle ?? cloudFallbackHandle)?.material}
+              visible={displayLayer === 0 && !visualPalette.isNoSurface && cloudCoverage > 0.005}
+              renderOrder={1}
+              raycast={() => null}
+            />
+          )}
         </group>
         <mesh geometry={atmoGeo} material={atmoHandle.material} visible={hasAtmo} raycast={() => null} />
         {ringBundle && (

@@ -330,4 +330,48 @@ describe('Stage 3 unified planet params builder, cube-sphere & TSL atlas materia
     h2.dispose();
     arr.dispose();
   });
+
+  it('classifies Venusian worlds as shrouded global super-rotators and preserves tidal lock sign', () => {
+    const venusian: RealisticPlanetBody = {
+      ...EARTH_LIKE_BODY,
+      planetClass: 'Venusian World',
+      surfaceTempK: 560,
+      pressureBar: 50,
+      spinState: 'Retrograde',
+      rotationHours: 5832,
+      gases: { CO2: 0.96, N2: 0.035, SO2: 0.005 },
+      hydrosphere: null,
+    } as unknown as RealisticPlanetBody;
+    const vp = buildPlanetParamsForBody(venusian);
+    const vpal = derivePlanetVisualPalette(venusian);
+    expect(vpal.defaultCloudCoverage).toBeGreaterThanOrEqual(0.95);
+    expect(vpal.cloudHex).toBe('#efe2b8');
+    expect(vp.rotationBands).toBeGreaterThanOrEqual(7.0);
+
+    const lockedVenusian: RealisticPlanetBody = {
+      ...venusian,
+      spinState: '1:1 Tidally Locked',
+      rotationHours: 120,
+    } as unknown as RealisticPlanetBody;
+    const lvp = buildPlanetParamsForBody(lockedVenusian);
+    expect(lvp.rotationBands).toBeLessThanOrEqual(0.25);
+    expect(lvp.rotationBands).toBeLessThan(-0.5);
+
+    // Temperate liquid-water greenhouse worlds must NOT be shrouded as Venusian.
+    const greenhouseAquatic: RealisticPlanetBody = {
+      ...EARTH_LIKE_BODY,
+      planetClass: 'Temperate Greenhouse Aquatic Terrestrial World',
+      surfaceTempK: 384,
+      pressureBar: 6.16,
+      spinState: '1:1 Tidally Locked',
+      rotationHours: 240,
+      gases: { CO2: 0.65, N2: 0.30, H2O: 0.05 },
+      hydrosphere: { solvent: 'H2O', coveragePct: 67, liqKm: 14, crustKm: 0, biosphere: 'Pelagic Flora' },
+    } as unknown as RealisticPlanetBody;
+    const gap = buildPlanetParamsForBody(greenhouseAquatic);
+    const gapal = derivePlanetVisualPalette(greenhouseAquatic);
+    expect(gap.rotationBands).toBe(0.0);
+    expect(gapal.cloudHex).toBe('#f1f5f9');
+    expect(gapal.defaultCloudCoverage).toBeLessThanOrEqual(0.86);
+  });
 });

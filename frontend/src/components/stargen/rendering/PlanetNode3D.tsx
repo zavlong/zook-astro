@@ -16,7 +16,9 @@ import {
   buildPlanetParamsForBody,
   cityPlacementModeToFloat,
   compressSurfaceRadiusM,
+  createTSLAtlasCloudLayerMaterial,
   createTSLAtlasPlanetMaterial,
+  createTSLFallbackCloudLayerMaterial,
   createTSLFallbackPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
   createTSLPlanetRingMaterial,
@@ -103,6 +105,7 @@ export const PlanetNode3D: React.FC<{
   const orbitLineRef = useRef<THREE.LineSegments | null>(null);
   const groupRef = useRef<THREE.Group | null>(null);
   const spinRef = useRef<THREE.Mesh | null>(null);
+  const cloudRef = useRef<THREE.Mesh | null>(null);
   const atmoRef = useRef<THREE.Mesh | null>(null);
   const ringRef = useRef<THREE.Mesh | null>(null);
   const pickRef = useRef<THREE.Mesh | null>(null);
@@ -127,6 +130,7 @@ export const PlanetNode3D: React.FC<{
   const isWebGpu = (gl as { backend?: { isWebGPUBackend?: boolean } })?.backend?.isWebGPUBackend === true;
   const rendererAtlas = useRendererPlanetAtlas();
   const tilesBakedKeyRef = useRef<string>('');
+  const bakedLayersRef = useRef<[number, number, number, number, number, number] | null>(null);
 
   const bodyParamsAndPalette = useMemo(
     () => ({
@@ -158,6 +162,7 @@ export const PlanetNode3D: React.FC<{
   const atlasHandle = useMemo(() => {
     if (!rendererAtlas) return null;
     tilesBakedKeyRef.current = '';
+    bakedLayersRef.current = null;
     return createTSLAtlasPlanetMaterial({
       atlasTexture: rendererAtlas.threeTexture,
       params: bodyParamsAndPalette.params,
@@ -173,7 +178,69 @@ export const PlanetNode3D: React.FC<{
     });
   }, [rendererAtlas, spec.planet, spec.baseColorHex, zone, stars]);
 
+  const hasCloudShell =
+    !bodyParamsAndPalette.palette.isNoSurface &&
+    bodyParamsAndPalette.palette.defaultCloudCoverage > 0.01;
+
+  const cloudFallbackHandle = useMemo(
+    () =>
+      isWebGpu || !hasCloudShell
+        ? null
+        : createTSLFallbackCloudLayerMaterial({
+            params: bodyParamsAndPalette.params,
+            palette: bodyParamsAndPalette.palette,
+            lightDir: new THREE.Vector3(1, 0.2, 0),
+            opacity: 1.0,
+          }),
+    [isWebGpu, hasCloudShell]
+  );
+  useEffect(() => {
+    cloudFallbackHandle?.applyBody?.(bodyParamsAndPalette.params, bodyParamsAndPalette.palette);
+    if (cloudFallbackHandle) {
+      cloudFallbackHandle.uniforms.cloudCoverage.value = bodyParamsAndPalette.palette.defaultCloudCoverage;
+    }
+  }, [cloudFallbackHandle, bodyParamsAndPalette]);
+  useEffect(() => () => cloudFallbackHandle?.dispose(), [cloudFallbackHandle]);
+
+  const cloudAtlasHandle = useMemo(() => {
+    if (!rendererAtlas || !hasCloudShell) return null;
+    return createTSLAtlasCloudLayerMaterial({
+      atlasTexture: rendererAtlas.threeTexture,
+      palette: bodyParamsAndPalette.palette,
+      cloudCoverage: bodyParamsAndPalette.palette.defaultCloudCoverage,
+      lightDir: new THREE.Vector3(1, 0.2, 0),
+      opacity: 1.0,
+      hasAtlas: false,
+    });
+  }, [rendererAtlas, hasCloudShell, spec.planet, zone, stars]);
+  useEffect(() => () => cloudAtlasHandle?.dispose(), [cloudAtlasHandle]);
+
   useEffect(() => () => atlasHandle?.dispose(), [atlasHandle]);
+
+  useEffect(() => {
+    if (!rendererAtlas || !isTracked) return;
+    const seed = bodyParamsAndPalette.params.planetSeed;
+    let pinned = false;
+    if (rendererAtlas.hasBodyRootTilesCached(seed)) {
+      pinned = rendererAtlas.pinBodyRootTiles(seed);
+    } else {
+      const ensured = rendererAtlas.ensureBodyRootTiles(spec.planet, null, zone, stars, {
+        pin: false,
+      });
+      pinned = rendererAtlas.pinBodyRootTiles(ensured.params.planetSeed);
+      if (atlasHandle) {
+        atlasHandle.applyAtlasLayers(ensured.layers, ensured.params, ensured.palette);
+        cloudAtlasHandle?.applyAtlasLayers?.(ensured.layers, ensured.params, ensured.palette);
+        tilesBakedKeyRef.current = bodyTileKey;
+        bakedLayersRef.current = ensured.layers;
+      }
+    }
+    return () => {
+      if (pinned) {
+        rendererAtlas.unpinBodyRootTiles(seed);
+      }
+    };
+  }, [rendererAtlas, atlasHandle, cloudAtlasHandle, isTracked, bodyTileKey, bodyParamsAndPalette.params.planetSeed, spec.planet, zone, stars]);
 
   useEffect(() => {
     if (!atlasHandle) return;
@@ -329,8 +396,12 @@ export const PlanetNode3D: React.FC<{
     const lod = classifyBodyLOD(pixelDiameter, tmpLod.current);
 
     const activeMat = atlasHandle ?? fallbackHandle;
+    const activeCloudMat = cloudAtlasHandle ?? cloudFallbackHandle;
     if (spinRef.current) {
       spinRef.current.visible = Boolean(activeMat) && lod.renderMesh;
+    }
+    if (cloudRef.current) {
+      cloudRef.current.visible = Boolean(activeCloudMat) && lod.renderMesh && !lod.simplified;
     }
     if (atmoRef.current) {
       atmoRef.current.visible = Boolean(activeMat) && lod.enableAtmosphere;
@@ -343,40 +414,72 @@ export const PlanetNode3D: React.FC<{
     }
     stationVisibleRef.current = lod.tier === 'full-3d';
 
-    // Lazy frame-budgeted GPU tile generation (only when visible, selected, or tracked)
-    if (
-      atlasHandle &&
-      rendererAtlas &&
-      tilesBakedKeyRef.current !== bodyTileKey &&
-      (lod.renderMesh || isTracked || isSelected) &&
-      rendererAtlas.tryConsumeTileBudget(isTracked || isSelected)
-    ) {
-      const ensured = rendererAtlas.ensureBodyRootTiles(spec.planet, null, zone, stars, {
-        pin: isTracked,
-      });
-      atlasHandle.applyAtlasLayers(ensured.layers, ensured.params, ensured.palette);
-      tilesBakedKeyRef.current = bodyTileKey;
+    // Lazy frame-budgeted GPU tile generation (skip distant simplified dots to avoid LRU thrashing)
+    const needsAtlas = (lod.renderMesh && !lod.simplified) || isTracked || isSelected;
+    if (atlasHandle && rendererAtlas && needsAtlas) {
+      const seed = bodyParamsAndPalette.params.planetSeed;
+      const resident =
+        tilesBakedKeyRef.current === bodyTileKey &&
+        bakedLayersRef.current !== null &&
+        rendererAtlas.areBodyRootTilesResident(seed, bakedLayersRef.current);
+      if (!resident) {
+        if (
+          rendererAtlas.hasBodyRootTilesCached(seed) ||
+          rendererAtlas.tryConsumeTileBudget(isTracked || isSelected || lod.tier === 'full-3d')
+        ) {
+          const ensured = rendererAtlas.ensureBodyRootTiles(spec.planet, null, zone, stars, {
+            pin: false,
+          });
+          atlasHandle.applyAtlasLayers(ensured.layers, ensured.params, ensured.palette);
+          cloudAtlasHandle?.applyAtlasLayers?.(ensured.layers, ensured.params, ensured.palette);
+          tilesBakedKeyRef.current = bodyTileKey;
+          bakedLayersRef.current = ensured.layers;
+        } else {
+          // Never sample another body's evicted layer while waiting for the next tile budget slot.
+          atlasHandle.uniforms.hasAtlas.value = 0.0;
+          if (cloudAtlasHandle) {
+            cloudAtlasHandle.uniforms.hasAtlas.value = 0.0;
+          }
+        }
+      }
     }
 
     if (lod.renderMesh && activeMat) {
       activeMat.uniforms.opacity.value = lod.meshOpacity;
+      if (activeCloudMat) {
+        activeCloudMat.uniforms.opacity.value = lod.meshOpacity;
+      }
       if (atlasHandle) {
         atlasHandle.uniforms.simplified.value = lod.simplified ? 1.0 : 0.0;
       }
 
       if (zoneWorld && computeUnitLightDirF64(planetWorld, zoneWorld, activeMat.uniforms.lightDir.value)) {
         const lDir = activeMat.uniforms.lightDir.value;
+        if (activeCloudMat) {
+          activeCloudMat.uniforms.lightDir.value.copy(lDir);
+        }
         if (atmoHandle) {
           atmoHandle.uniforms.lightDir.value.copy(lDir);
         }
         if (spec.isTidallyLocked && spinRef.current) {
           // `samplePlanet.wgsl` places the substellar dayside at local +Z; under Three.js rotation.y = θ, +Z -> (sin θ, 0, cos θ).
-          spinRef.current.rotation.y = Math.atan2(lDir.x, lDir.z);
+          const lockAngle = Math.atan2(lDir.x, lDir.z);
+          spinRef.current.rotation.y = lockAngle;
+          if (cloudRef.current) {
+            cloudRef.current.rotation.y = lockAngle;
+          }
         }
       }
 
-      if (!spec.isTidallyLocked && isPlaying && spinRef.current) {
-        spinRef.current.rotation.y += Math.min(delta, 0.05) * spec.rotationSpeedRadPerSec;
+      if (!spec.isTidallyLocked && isPlaying) {
+        const dt = Math.min(delta, 0.05);
+        if (spinRef.current) {
+          spinRef.current.rotation.y += dt * spec.rotationSpeedRadPerSec;
+        }
+        if (cloudRef.current) {
+          const cloudMult = bodyParamsAndPalette.palette.defaultCloudCoverage > 0.88 ? 2.2 : 1.35;
+          cloudRef.current.rotation.y += dt * spec.rotationSpeedRadPerSec * cloudMult;
+        }
       }
       if (isPlaying && atlasHandle) {
         atlasHandle.uniforms.time.value += Math.min(delta, 0.05);
@@ -469,6 +572,16 @@ export const PlanetNode3D: React.FC<{
             visible={Boolean(atlasHandle ?? fallbackHandle)}
             {...pickHandlers}
           />
+          {(cloudAtlasHandle ?? cloudFallbackHandle) && (
+            <mesh
+              ref={cloudRef}
+              geometry={UNIT_CUBESPHERE_HIGH}
+              scale={spec.visualRadius * 1.016}
+              material={(cloudAtlasHandle ?? cloudFallbackHandle)?.material}
+              renderOrder={1}
+              raycast={NOOP_RAYCAST}
+            />
+          )}
           <mesh
             ref={pickRef}
             visible={spec.visualRadius < 0.22}

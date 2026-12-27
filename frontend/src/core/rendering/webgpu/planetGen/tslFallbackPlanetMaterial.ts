@@ -1,10 +1,11 @@
 /**
- * Zook Astro — Pure-TSL Fallback Planet Material (WebGL2 + WebGPU Init-Safe)
+ * Zook Astro — Pure-TSL Fallback Planet Surface Material (WebGL2 + WebGPU Init-Safe)
  *
  * Lightweight `MeshBasicNodeMaterial` using ONLY standard `three/tsl` nodes
- * (zero `wgslFn`, zero `storage`, zero `DataArrayTexture`). Compiles cleanly
- * to both GLSL (WebGL2 fallback) and WGSL (WebGPU) so planets in Orrery 3D and
- * Surface Globe 3D never vanish while the tile atlas initializes or on WebGL2.
+ * with seamless 3D lattice noise (zero `sampleSphereNoise`, zero `wgslFn`,
+ * zero `storage`, zero `DataArrayTexture`). Renders PURE PLANETARY SURFACE ONLY;
+ * clouds live on their own separate elevated 3D sphere layer
+ * (`createTSLFallbackCloudLayerMaterial`).
  */
 
 import * as THREE from 'three';
@@ -22,8 +23,11 @@ import {
   step,
   pow,
   sin,
+  cos,
   dot,
   max,
+  fract,
+  floor,
   normalize,
   positionLocal,
   positionWorld,
@@ -31,7 +35,6 @@ import {
   positionViewDirection,
   cameraViewMatrix,
 } from 'three/tsl';
-import { sampleSphereNoise } from '../tslProceduralNoiseTex';
 import type { PlanetParams } from './planetParams';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
 
@@ -75,6 +78,29 @@ function makePropRef<T>(ud: Record<string, unknown>, key: string): TSLFallbackPl
 
 let sharedFallbackColorNode: ReturnType<ReturnType<typeof Fn>> | null = null;
 
+function hash3(p: ReturnType<typeof vec3>) {
+  return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))).mul(43758.5453123));
+}
+
+function noise3(p: ReturnType<typeof vec3>) {
+  const i = floor(p);
+  const f = fract(p);
+  const u = f.mul(f).mul(vec3(3.0).sub(f.mul(2.0)));
+  const n000 = hash3(i);
+  const n100 = hash3(i.add(vec3(1.0, 0.0, 0.0)));
+  const n010 = hash3(i.add(vec3(0.0, 1.0, 0.0)));
+  const n110 = hash3(i.add(vec3(1.0, 1.0, 0.0)));
+  const n001 = hash3(i.add(vec3(0.0, 0.0, 1.0)));
+  const n101 = hash3(i.add(vec3(1.0, 0.0, 1.0)));
+  const n011 = hash3(i.add(vec3(0.0, 1.0, 1.0)));
+  const n111 = hash3(i.add(vec3(1.0, 1.0, 1.0)));
+  const nx00 = mix(n000, n100, u.x);
+  const nx10 = mix(n010, n110, u.x);
+  const nx01 = mix(n001, n101, u.x);
+  const nx11 = mix(n011, n111, u.x);
+  return mix(mix(nx00, nx10, u.y), mix(nx01, nx11, u.y), u.z);
+}
+
 function getSharedFallbackColorNode() {
   if (sharedFallbackColorNode) return sharedFallbackColorNode;
 
@@ -91,7 +117,6 @@ function getSharedFallbackColorNode() {
     const uAtmo = materialReference('userData.atmo', 'color');
     const uAtmoOpacity = materialReference('userData.atmoOpacity', 'float');
     const uSeaLevel = materialReference('userData.seaLevel', 'float');
-    const uCloudCoverage = materialReference('userData.cloudCoverage', 'float');
     const uHasLiquid = materialReference('userData.hasLiquid', 'float');
     const uHasBiosphere = materialReference('userData.hasBiosphere', 'float');
     const uIsMolten = materialReference('userData.isMolten', 'float');
@@ -109,43 +134,42 @@ function getSharedFallbackColorNode() {
       L.assign(normalize(cameraViewMatrix.mul(vec4(normalize(uLightDir.sub(positionWorld)), 0.0)).xyz));
     });
 
-    const seedPhase = uPlanetSeedF.mul(0.073);
-    const ns0 = sampleSphereNoise(p, 1.35, seedPhase);
-    const ns1 = sampleSphereNoise(p, 2.8, seedPhase.mul(1.7).add(0.31));
-    const elev = clamp(ns0.r.mul(0.62).add(ns0.g.mul(0.24)).add(ns1.b.mul(0.14)), 0.0, 1.0);
+    const seedOff = vec3(
+      sin(uPlanetSeedF.mul(0.37)).mul(11.3),
+      cos(uPlanetSeedF.mul(0.53)).mul(7.9),
+      sin(uPlanetSeedF.mul(0.71)).mul(13.1)
+    );
+    const sp = p.mul(2.4).add(seedOff);
+    const n0 = noise3(sp);
+    const n1 = noise3(sp.mul(2.15).add(vec3(4.3, 1.7, 9.2)));
+    const n2 = noise3(sp.mul(4.55).add(vec3(11.1, 6.4, 3.5)));
+    const elev = clamp(n0.mul(0.58).add(n1.mul(0.28)).add(n2.mul(0.14)), 0.0, 1.0);
 
     const hasOceanNow = uHasLiquid.mul(step(0.001, uSeaLevel));
-    const oceanMask = float(1.0).sub(smoothstep(uSeaLevel.sub(0.03), uSeaLevel.add(0.03), elev)).mul(hasOceanNow);
+    const oceanMask = float(1.0).sub(smoothstep(uSeaLevel.sub(0.025), uSeaLevel.add(0.025), elev)).mul(hasOceanNow);
     const altNorm = clamp(elev.sub(uSeaLevel).div(max(float(0.05), float(1.0).sub(uSeaLevel))), 0.0, 1.0);
     const depthNorm = clamp(uSeaLevel.sub(elev).div(max(float(0.05), uSeaLevel)), 0.0, 1.0);
 
-    // Continents, mountains, vegetation, and polar caps
+    // Pure surface: oceans, continents, flora, polar caps (clouds rendered on separate elevated layer)
     const oceanCol = mix(vec3(uOceanShallow), vec3(uOceanDeep), smoothstep(0.0, 0.85, depthNorm));
     const landCol = mix(vec3(uLandLow), vec3(uLandHigh), smoothstep(0.15, 0.85, altNorm)).toVar();
     const vegMask = uHasBiosphere
-      .mul(smoothstep(0.08, 0.42, ns0.g))
+      .mul(smoothstep(0.16, 0.48, n1))
       .mul(float(1.0).sub(smoothstep(0.55, 0.88, altNorm)))
       .mul(float(1.0).sub(smoothstep(0.68, 0.90, p.y.abs())));
     landCol.assign(mix(landCol, vec3(uFlora), vegMask.mul(0.75)));
 
-    const polarIce = smoothstep(0.72, 0.94, p.y.abs().add(ns0.g.sub(0.5).mul(0.18)))
+    const polarIce = smoothstep(0.72, 0.94, p.y.abs().add(n1.sub(0.5).mul(0.18)))
       .mul(uHasColdIce);
     const surfBase = mix(landCol, oceanCol, oceanMask).toVar();
     surfBase.assign(mix(surfBase, vec3(uIce), polarIce.mul(0.85)));
 
     // Banded gas/ice giant envelope when isNoSurface > 0.5
-    const bandCoord = p.y.mul(16.0).add(ns0.r.mul(3.4)).add(ns0.g.mul(1.2));
+    const bandCoord = p.y.mul(16.0).add(n0.mul(3.4)).add(n1.mul(1.2));
     const bandT = smoothstep(0.18, 0.82, sin(bandCoord).mul(0.5).add(0.5));
     const gasCol = mix(vec3(uOceanDeep), vec3(uLandLow), bandT);
-    const gasFinal = mix(gasCol, vec3(uCloud), smoothstep(0.42, 0.88, ns0.g).mul(0.42));
+    const gasFinal = mix(gasCol, vec3(uCloud), smoothstep(0.42, 0.88, n1).mul(0.42));
     surfBase.assign(mix(surfBase, gasFinal, uIsNoSurface));
-
-    // Clouds over solid planets
-    const cloudN = ns1.r.mul(0.65).add(ns1.a.mul(0.35));
-    const cloudAlpha = smoothstep(float(1.0).sub(uCloudCoverage.mul(0.95)).sub(0.18), float(1.0).sub(uCloudCoverage.mul(0.5)), cloudN)
-      .mul(uCloudCoverage)
-      .mul(float(1.0).sub(uIsNoSurface));
-    const litSurf = mix(surfBase, vec3(uCloud), clamp(cloudAlpha, 0.0, 0.88));
 
     const geomNdl = dot(geomN, L);
     const ndl = max(float(0.0), geomNdl);
@@ -163,7 +187,7 @@ function getSharedFallbackColorNode() {
       .mul(0.65)
       .mul(smoothstep(-0.22, 0.45, geomNdl));
 
-    const outRgb = litSurf
+    const outRgb = surfBase
       .mul(float(0.05).add(ndl.mul(1.22)))
       .mul(starTint)
       .add(magmaGlow)

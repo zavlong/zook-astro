@@ -22,6 +22,7 @@ import {
 } from '../../core/data/empireSession';
 import { empiresApi } from '../../core/api/empiresApi';
 import { galaxiesApi } from '../../core/api/galaxiesApi';
+import { appQueryClient, queryKeys } from '../../core/api/queryClient';
 import { sectorsApi } from '../../core/api/sectorsApi';
 import { stargenApi } from '../../core/api/stargenApi';
 import {
@@ -136,12 +137,45 @@ export function useSectorHexState(
       setIsEnrichingSector(false);
       return;
     }
+    const queryCached = appQueryClient.getQueryData<SectorHexGridData>(
+      queryKeys.sector(JSON.stringify(config))
+    );
+    if (queryCached && doesCachedSectorMatchConfig(queryCached, config) && !queryCached.isFastSkeleton) {
+      universeCache.cacheLoadedSector(sectorCacheKey, queryCached);
+      setIsFromCache(true);
+      setGridData(queryCached);
+      setIsGeneratingSector(false);
+      setIsEnrichingSector(false);
+      return;
+    }
     let cancelled = false;
     setIsGeneratingSector(true);
     setIsEnrichingSector(false);
 
-    // Stage 1: fast eager skeleton (stars, spectral types, colors, hyperlanes — skips planets/moons).
-    const fastPromise = sectorsApi
+    const runEnrichment = () => {
+      if (cancelled) return;
+      setIsEnrichingSector(true);
+      sectorsApi
+        .fetchSectorCached(config)
+        .then((fresh) => {
+          if (cancelled) return;
+          universeCache.cacheLoadedSector(sectorCacheKey, fresh);
+          setIsFromCache(false);
+          setGridData(fresh);
+          setIsGeneratingSector(false);
+          setIsEnrichingSector(false);
+          setCachedSystemCount((c) => c + 1);
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setIsGeneratingSector(false);
+            setIsEnrichingSector(false);
+          }
+        });
+    };
+
+    // Stage 1 FIRST, then Stage 2 sequentially so 1-vCPU Cloud Run never contends with itself.
+    sectorsApi
       .fetchSectorFastCached(config)
       .then((fastGrid) => {
         if (cancelled) return;
@@ -149,34 +183,19 @@ export function useSectorHexState(
           universeCache.cacheLoadedSector(sectorCacheKey, fastGrid);
         }
         setIsFromCache(false);
-        setGridData((prev) => (!prev.isFastSkeleton && prev.systems.length > 0 && doesCachedSectorMatchConfig(prev, config) && prev.config.seed === config.seed ? prev : fastGrid));
+        setGridData((prev) =>
+          !prev.isFastSkeleton &&
+          prev.systems.length > 0 &&
+          doesCachedSectorMatchConfig(prev, config) &&
+          prev.config.seed === config.seed
+            ? prev
+            : fastGrid
+        );
         setIsGeneratingSector(false);
+        runEnrichment();
       })
       .catch(() => {
-        // Stage 2 below will still clear loading state if fast path fails.
-      });
-
-    // Stage 2: background enrichment (full planet/moon stats, habitability, biospheres, empires).
-    setIsEnrichingSector(true);
-    sectorsApi
-      .fetchSectorCached(config)
-      .then((fresh) => {
-        if (cancelled) return;
-        universeCache.cacheLoadedSector(sectorCacheKey, fresh);
-        setIsFromCache(false);
-        setGridData(fresh);
-        setIsGeneratingSector(false);
-        setIsEnrichingSector(false);
-        setCachedSystemCount((c) => c + 1);
-      })
-      .catch(() => {
-        if (cancelled) return;
-        void fastPromise.finally(() => {
-          if (!cancelled) {
-            setIsGeneratingSector(false);
-            setIsEnrichingSector(false);
-          }
-        });
+        runEnrichment();
       });
 
     return () => {

@@ -101,6 +101,34 @@ func generateSectorHexGrid(config SectorHexConfig, starGen StarGenFunc, allowPar
 	hexHalfW := (hexRadius - 48) * (math.Sqrt(3) / 2)
 	hexHalfH := hexRadius - 48
 
+	// Incremental 2D spatial grid with cellSize == minSpacing guarantees any point
+	// closer than minDistSq sits inside the 3x3 neighborhood (100% exact parity).
+	pMinX := hexCenterX - hexHalfW - 1
+	pMinY := hexCenterY - hexHalfH - 1
+	pInvCell := 1.0 / minSpacing
+	pGridW := int(math.Floor((hexHalfW*2+2)*pInvCell)) + 2
+	pGridH := int(math.Floor((hexHalfH*2+2)*pInvCell)) + 2
+	pHeads := make([]int, pGridW*pGridH)
+	for i := range pHeads {
+		pHeads[i] = -1
+	}
+	pNext := make([]int, targetStarCount)
+	pCellOf := func(x, y float64) (int, int) {
+		cx := int(math.Floor((x - pMinX) * pInvCell))
+		if cx < 0 {
+			cx = 0
+		} else if cx >= pGridW {
+			cx = pGridW - 1
+		}
+		cy := int(math.Floor((y - pMinY) * pInvCell))
+		if cy < 0 {
+			cy = 0
+		} else if cy >= pGridH {
+			cy = pGridH - 1
+		}
+		return cx, cy
+	}
+
 	for i := 0; i < targetStarCount; i++ {
 		bestX := hexCenterX
 		bestY := hexCenterY
@@ -112,13 +140,35 @@ func generateSectorHexGrid(config SectorHexConfig, starGen StarGenFunc, allowPar
 			if !isInsideSectorHex(candX, candY, 48) {
 				continue
 			}
+			ccx, ccy := pCellOf(candX, candY)
+			cy0, cy1 := ccy-1, ccy+1
+			if cy0 < 0 {
+				cy0 = 0
+			}
+			if cy1 >= pGridH {
+				cy1 = pGridH - 1
+			}
+			cx0, cx1 := ccx-1, ccx+1
+			if cx0 < 0 {
+				cx0 = 0
+			}
+			if cx1 >= pGridW {
+				cx1 = pGridW - 1
+			}
+
 			nearestSq := math.Inf(1)
-			for _, p := range placedCoords {
-				dx := candX - p.X
-				dy := candY - p.Y
-				dSq := dx*dx + dy*dy
-				if dSq < nearestSq {
-					nearestSq = dSq
+			for cy := cy0; cy <= cy1; cy++ {
+				rowOff := cy * pGridW
+				for cx := cx0; cx <= cx1; cx++ {
+					for pIdx := pHeads[rowOff+cx]; pIdx >= 0; pIdx = pNext[pIdx] {
+						p := placedCoords[pIdx]
+						dx := candX - p.X
+						dy := candY - p.Y
+						dSq := dx*dx + dy*dy
+						if dSq < nearestSq {
+							nearestSq = dSq
+						}
+					}
 				}
 			}
 			if nearestSq >= minDistSq {
@@ -132,7 +182,14 @@ func generateSectorHexGrid(config SectorHexConfig, starGen StarGenFunc, allowPar
 				bestY = candY
 			}
 		}
-		placedCoords = append(placedCoords, Point2D{X: JSRound(bestX), Y: JSRound(bestY)})
+		px := JSRound(bestX)
+		py := JSRound(bestY)
+		pIdx := len(placedCoords)
+		placedCoords = append(placedCoords, Point2D{X: px, Y: py})
+		cx, cy := pCellOf(px, py)
+		ci := cy*pGridW + cx
+		pNext[pIdx] = pHeads[ci]
+		pHeads[ci] = pIdx
 	}
 
 	jobs := make([]sectorStarJob, len(placedCoords))

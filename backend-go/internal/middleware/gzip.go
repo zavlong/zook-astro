@@ -26,6 +26,7 @@ func (g *gzipResponseWriter) WriteHeader(code int) {
 		code != http.StatusNotModified &&
 		code != http.StatusSwitchingProtocols &&
 		!isSSE &&
+		g.Header().Get("Content-Encoding") == "" &&
 		(strings.Contains(ct, "application/json") || strings.Contains(ct, "text/")) {
 		g.shouldGzip = true
 		g.Header().Del("Content-Length")

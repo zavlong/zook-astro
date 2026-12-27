@@ -24,7 +24,7 @@ export const TILE_JOB_HEADER_WORDS = 8;
 export const TILE_JOB_WORD_COUNT = TILE_JOB_HEADER_WORDS + PLANET_PARAMS_WORD_COUNT; // 24
 export const TILE_JOB_BYTE_LENGTH = TILE_JOB_WORD_COUNT * 4; // 96
 
-export const DEFAULT_ATLAS_CAPACITY = 144;
+export const DEFAULT_ATLAS_CAPACITY = 192;
 export const DEFAULT_MAX_BATCH_SIZE = 32;
 
 /** Cube-sphere face index: 0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z. */

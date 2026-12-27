@@ -129,24 +129,27 @@ export function useGalaxyState(options: {
   }, [galaxyData, sectorByCoordMap, initialSelectedCoord]);
 
   useEffect(() => {
-    const target = hoveredSector || selectedSector;
-    if (!target || galaxyMode !== 'sectors') return;
-    void sectorsApi.prefetchSector({
-      seed: target.seed,
-      name: target.name,
-      coord: target.coord,
-      columns: 50,
-      rows: 50,
-      density: target.density,
-      meanAge: target.meanAge,
-      ageRange: target.ageRange,
-      ageDistribution: target.ageDistribution,
-      metallicityMean: target.metallicityMean,
-      hasNebula: target.hasNebula,
-      galaxyColorHex: target.colorHex,
-      galaxyOpacity: target.opacity,
-    });
-  }, [hoveredSector, selectedSector, galaxyMode]);
+    if (!selectedSector || galaxyMode !== 'sectors') return;
+    if (universeCache.isSectorCached(selectedSector.seed, selectedSector.coord)) return;
+    const timer = window.setTimeout(() => {
+      void sectorsApi.prefetchSector({
+        seed: selectedSector.seed,
+        name: selectedSector.name,
+        coord: selectedSector.coord,
+        columns: 50,
+        rows: 50,
+        density: selectedSector.density,
+        meanAge: selectedSector.meanAge,
+        ageRange: selectedSector.ageRange,
+        ageDistribution: selectedSector.ageDistribution,
+        metallicityMean: selectedSector.metallicityMean,
+        hasNebula: selectedSector.hasNebula,
+        galaxyColorHex: selectedSector.colorHex,
+        galaxyOpacity: selectedSector.opacity,
+      });
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [selectedSector, galaxyMode]);
 
   const [customSectorNames, setCustomSectorNames] = useState<Record<string, string>>(() =>
     universeCache.getSectorNamesForSeed(config.seed)

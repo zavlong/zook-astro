@@ -523,8 +523,15 @@ fn evaluateLayerColor(
 
   var outCol: vec3<f32>;
   if (u.displayLayer == 0u) {
-    let cAlpha = clamp(cloudD * u.cloudCoverage * (1.0 - u.isNoSurface), 0.0, 0.92);
-    outCol = mix(biomeCol, u.cloud.rgb, cAlpha);
+    let rawCloud = clamp(cloudD, 0.0, 1.0);
+    let shroudW = smoothstep(0.88, 0.96, u.cloudCoverage);
+    let cloudMaxAlpha = mix(0.94, 0.99, shroudW);
+    let cAlpha = clamp(rawCloud * u.cloudCoverage * (1.0 - u.isNoSurface), 0.0, cloudMaxAlpha);
+    let shroudTone = mix(vec3<f32>(0.76, 0.68, 0.54), vec3<f32>(1.06), smoothstep(0.74, 0.98, rawCloud));
+    let stormTopTone = vec3<f32>(mix(0.86, 1.05, smoothstep(0.35, 0.92, rawCloud)));
+    let cloudShadeCol = u.cloud.rgb * mix(stormTopTone, shroudTone, shroudW);
+    let shadowedBiome = biomeCol * (1.0 - cAlpha * (1.0 - shroudW) * 0.18);
+    outCol = mix(shadowedBiome, cloudShadeCol, cAlpha);
   } else if (u.displayLayer == 1u) {
     outCol = biomeCol;
   } else if (u.displayLayer == 2u) {
@@ -679,6 +686,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let hT = sampleAtlasElev(globeDir + dirT * epsG, lod);
     let hB = sampleAtlasElev(globeDir + dirB * epsG, lod);
     shadeN = normalize(camN - (camT * (hT - raw.r) + camB * (hB - raw.r)) * (22.0 * landW));
+    let cloudAlphaB = clamp(clamp(raw.a, 0.0, 1.0) * u.cloudCoverage * (1.0 - u.isNoSurface), 0.0, 0.99);
+    shadeN = normalize(mix(shadeN, camN, smoothstep(0.28, 0.78, cloudAlphaB)));
   }
 
   let ndl = max(0.0, dot(shadeN, L));

@@ -161,9 +161,13 @@ func jsRoundInt(x float64) int {
 	return int(jsRound(x))
 }
 
-// formatHalfAwayDecimal rounds the exact IEEE-754 float64 value half-away-from-zero
-// to match ECMA-262 Number.prototype.toFixed(digits).
-func jsToFixedStr(x float64, digits int) string {
+var (
+	pow10Float = [...]float64{1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9}
+	pow10Int   = [...]int64{1, 10, 100, 1000, 10000, 100000, 1000000}
+)
+
+// formatHalfAwayDecimalRef is the exact big.Rat reference matching ECMA-262 Number.prototype.toFixed(digits).
+func formatHalfAwayDecimalRef(x float64, digits int) string {
 	if math.IsNaN(x) || math.IsInf(x, 0) {
 		return strconv.FormatFloat(x, 'f', digits, 64)
 	}
@@ -207,9 +211,96 @@ func jsToFixedStr(x float64, digits int) string {
 	return intPart + "." + fracPart
 }
 
+// formatHalfAwayDecimal rounds the exact IEEE-754 float64 value half-away-from-zero
+// to match ECMA-262 Number.prototype.toFixed(digits).
+func jsToFixedStr(x float64, digits int) string {
+	if math.IsNaN(x) || math.IsInf(x, 0) {
+		return strconv.FormatFloat(x, 'f', digits, 64)
+	}
+	if x == 0 {
+		if digits <= 0 {
+			return "0"
+		}
+		if digits <= 6 {
+			return "0.000000"[:digits+2]
+		}
+		return "0." + strings.Repeat("0", digits)
+	}
+	if digits >= 0 && digits <= 6 {
+		ax := math.Abs(x)
+		if ax < 1e9 {
+			p := pow10Float[digits]
+			scaled := ax * p
+			if scaled < 4.5e15 {
+				fl := math.Floor(scaled)
+				frac := scaled - fl
+				if math.Abs(frac-0.5) > 1e-7 {
+					q := int64(math.Floor(scaled + 0.5))
+					if q == 0 {
+						if digits == 0 {
+							return "0"
+						}
+						return "0.000000"[:digits+2]
+					}
+					var buf [32]byte
+					b := buf[:0]
+					if x < 0 {
+						b = append(b, '-')
+					}
+					if digits == 0 {
+						b = strconv.AppendInt(b, q, 10)
+						return string(b)
+					}
+					pi := pow10Int[digits]
+					intPart := q / pi
+					fracPart := q % pi
+					b = strconv.AppendInt(b, intPart, 10)
+					b = append(b, '.')
+					var fbuf [8]byte
+					fb := strconv.AppendInt(fbuf[:0], fracPart, 10)
+					for k := len(fb); k < digits; k++ {
+						b = append(b, '0')
+					}
+					b = append(b, fb...)
+					return string(b)
+				}
+			}
+		}
+	}
+	return formatHalfAwayDecimalRef(x, digits)
+}
+
 // jsToFixed mirrors JS `+x.toFixed(digits)`.
 func jsToFixed(x float64, digits int) float64 {
-	s := jsToFixedStr(x, digits)
+	if math.IsNaN(x) || math.IsInf(x, 0) || x == 0 {
+		if x == 0 {
+			return 0
+		}
+		return x
+	}
+	if digits >= 0 && digits <= 6 {
+		ax := math.Abs(x)
+		if ax < 1e9 {
+			p := pow10Float[digits]
+			scaled := ax * p
+			if scaled < 4.5e15 {
+				fl := math.Floor(scaled)
+				frac := scaled - fl
+				if math.Abs(frac-0.5) > 1e-7 {
+					q := math.Floor(scaled + 0.5)
+					if q == 0 {
+						return 0
+					}
+					res := q / p
+					if x < 0 {
+						return -res
+					}
+					return res
+				}
+			}
+		}
+	}
+	s := formatHalfAwayDecimalRef(x, digits)
 	v, err := strconv.ParseFloat(s, 64)
 	if err != nil {
 		return x
@@ -220,9 +311,8 @@ func jsToFixed(x float64, digits int) float64 {
 	return v
 }
 
-// jsToExponential mirrors JS `x.toExponential(digits)` (no leading zero in 1-digit exponent,
-// half-away-from-zero rounding).
-func jsToExponential(x float64, digits int) string {
+// jsToExponentialRef is the exact big.Rat reference matching JS `x.toExponential(digits)`.
+func jsToExponentialRef(x float64, digits int) string {
 	if math.IsNaN(x) || math.IsInf(x, 0) {
 		return strconv.FormatFloat(x, 'e', digits, 64)
 	}
@@ -295,6 +385,63 @@ func jsToExponential(x float64, digits int) string {
 		exp = -exp
 	}
 	return fmt.Sprintf("%s%se%s%d", sign, mantissa, expSign, exp)
+}
+
+// jsToExponential mirrors JS `x.toExponential(digits)` (no leading zero in 1-digit exponent,
+// half-away-from-zero rounding).
+func jsToExponential(x float64, digits int) string {
+	if math.IsNaN(x) || math.IsInf(x, 0) {
+		return strconv.FormatFloat(x, 'e', digits, 64)
+	}
+	if x == 0 {
+		if digits <= 0 {
+			return "0e+0"
+		}
+		if digits <= 6 {
+			return "0.000000"[:digits+2] + "e+0"
+		}
+		return "0." + strings.Repeat("0", digits) + "e+0"
+	}
+	if digits >= 0 && digits <= 6 {
+		ax := math.Abs(x)
+		if ax >= 1e-100 && ax < 1e100 {
+			exp := int(math.Floor(math.Log10(ax)))
+			shift := digits - exp
+			scaled := ax * math.Pow10(shift)
+			fl := math.Floor(scaled)
+			frac := scaled - fl
+			low := pow10Int[digits]
+			limit := low * 10
+			if math.Abs(frac-0.5) > 1e-6 && scaled >= float64(low)+1e-4 && scaled < float64(limit)-1.0 {
+				q := int64(math.Floor(scaled + 0.5))
+				if q >= low && q < limit {
+					var buf [32]byte
+					b := buf[:0]
+					if x < 0 {
+						b = append(b, '-')
+					}
+					var dbuf [16]byte
+					ds := strconv.AppendInt(dbuf[:0], q, 10)
+					if digits == 0 {
+						b = append(b, ds...)
+					} else {
+						b = append(b, ds[0], '.')
+						b = append(b, ds[1:]...)
+					}
+					b = append(b, 'e')
+					if exp < 0 {
+						b = append(b, '-')
+						exp = -exp
+					} else {
+						b = append(b, '+')
+					}
+					b = strconv.AppendInt(b, int64(exp), 10)
+					return string(b)
+				}
+			}
+		}
+	}
+	return jsToExponentialRef(x, digits)
 }
 
 func normalizeJSExp(s string) string {

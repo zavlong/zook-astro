@@ -192,6 +192,31 @@ function classifyBody(
       solventLower.includes('sulfurous') ||
       (!hasLiquid && pressureBar >= 5.0 && (activeBody.gases?.CO2 ?? 0) >= 0.45 && tempK >= 500));
 
+  const isTitanHaze =
+    !isNoSurface &&
+    !isMolten &&
+    pressureBar >= 1.2 &&
+    tempK <= 165 &&
+    ((activeBody.gases?.CH4 ?? 0) >= 0.008 || (activeBody.gases?.N2 ?? 0) >= 0.45);
+  const isExplicitVenusian =
+    lower.includes('venusian') ||
+    lower.includes('sulfuric') ||
+    lower.includes('sulfurous') ||
+    solventLower.includes('sulfuric') ||
+    solventLower.includes('h2so4');
+  const isVenusianShroud =
+    !isNoSurface &&
+    !isMolten &&
+    pressureBar >= 0.5 &&
+    (isExplicitVenusian ||
+      (!hasLiquid &&
+        pressureBar >= 5.0 &&
+        ((activeBody.gases?.CO2 ?? 0) >= 0.35 ||
+          (activeBody.gases?.SO2 ?? 0) >= 0.005 ||
+          tempK >= 420)) ||
+      (pressureBar >= 10.0 && tempK >= 440));
+  const isCloudShrouded = isVenusianShroud || isTitanHaze;
+
   return {
     isMoon,
     activeBody,
@@ -207,6 +232,9 @@ function classifyBody(
     tempK,
     isMolten,
     isVolcanicActive,
+    isTitanHaze,
+    isVenusianShroud,
+    isCloudShrouded,
     isOceanClass,
     isGlobalOcean,
     coverageFrac,
@@ -278,7 +306,8 @@ export function buildPlanetParamsForBody(
   const obliquity = (effObliqDeg * Math.PI) / 180;
 
   let rotationBands = 3.0;
-  if (info.isTidallyLocked) rotationBands = 0.0;
+  if (info.isCloudShrouded) rotationBands = info.isTidallyLocked ? -1.0 : 8.0;
+  else if (info.isTidallyLocked) rotationBands = 0.0;
   else if (info.rotHours > 96) rotationBands = 1.0;
   else if (info.rotHours < 16) rotationBands = 5.5;
 
@@ -517,15 +546,27 @@ export function derivePlanetVisualPalette(
     atmoHex = '#e5a36a';
   }
 
+  if (info.isVenusianShroud) {
+    cloudHex = '#efe2b8';
+    atmoHex = '#e6c078';
+  } else if (info.isTitanHaze) {
+    cloudHex = '#dfb164';
+    atmoHex = '#d89b44';
+  }
+
   const defaultCloudCoverage = info.isNoSurface
     ? 0.85
     : info.pressureBar < 0.005
       ? 0.0
-      : clamp(
-          (info.hasLiquid ? 0.36 : 0.14) + Math.min(0.45, info.pressureBar * 0.16),
-          0.0,
-          0.88
-        );
+      : info.isCloudShrouded
+        ? clamp(0.95 + Math.min(0.05, Math.log10(1 + info.pressureBar) * 0.03), 0.95, 1.0)
+        : !info.hasLiquid && info.pressureBar < 0.15
+          ? clamp(0.08 + info.pressureBar * 0.9, 0.08, 0.24)
+          : clamp(
+              (info.hasLiquid ? 0.44 : 0.16) + Math.min(0.40, info.pressureBar * 0.15),
+              0.12,
+              0.86
+            );
 
   const atmosphereOpacity = info.isNoSurface
     ? 0.78

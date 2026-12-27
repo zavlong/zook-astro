@@ -1,12 +1,127 @@
 package sectors
 
 import (
+	"bytes"
+	"compress/gzip"
+	"container/list"
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
+	"sync"
 
 	"github.com/zookastro/backend-go/internal/engines/sector"
 )
+
+const sectorCacheMaxEntries = 32
+
+type sectorCachePayload struct {
+	jsonBytes []byte
+	gzipBytes []byte
+}
+
+type sectorCacheEntry struct {
+	key     string
+	payload sectorCachePayload
+}
+
+type sectorCacheCall struct {
+	done    chan struct{}
+	payload sectorCachePayload
+}
+
+// sectorResponseCache is a thread-safe bounded LRU cache with singleflight
+// deduplication storing both raw JSON and pre-compressed gzip bytes.
+type sectorResponseCache struct {
+	mu       sync.Mutex
+	max      int
+	ll       *list.List
+	entries  map[string]*list.Element
+	inflight map[string]*sectorCacheCall
+}
+
+func newSectorResponseCache(maxEntries int) *sectorResponseCache {
+	return &sectorResponseCache{
+		max:      maxEntries,
+		ll:       list.New(),
+		entries:  make(map[string]*list.Element, maxEntries),
+		inflight: make(map[string]*sectorCacheCall),
+	}
+}
+
+func (c *sectorResponseCache) getOrCompute(key string, compute func() sectorCachePayload) (sectorCachePayload, bool) {
+	c.mu.Lock()
+	if elem, ok := c.entries[key]; ok {
+		c.ll.MoveToFront(elem)
+		val := elem.Value.(sectorCacheEntry).payload
+		c.mu.Unlock()
+		return val, true
+	}
+	if call, ok := c.inflight[key]; ok {
+		c.mu.Unlock()
+		<-call.done
+		return call.payload, true
+	}
+	call := &sectorCacheCall{done: make(chan struct{})}
+	c.inflight[key] = call
+	c.mu.Unlock()
+
+	val := compute()
+
+	c.mu.Lock()
+	call.payload = val
+	delete(c.inflight, key)
+	if elem, ok := c.entries[key]; ok {
+		elem.Value = sectorCacheEntry{key: key, payload: val}
+		c.ll.MoveToFront(elem)
+	} else {
+		elem := c.ll.PushFront(sectorCacheEntry{key: key, payload: val})
+		c.entries[key] = elem
+		for c.ll.Len() > c.max {
+			back := c.ll.Back()
+			if back == nil {
+				break
+			}
+			c.ll.Remove(back)
+			delete(c.entries, back.Value.(sectorCacheEntry).key)
+		}
+	}
+	close(call.done)
+	c.mu.Unlock()
+	return val, false
+}
+
+func sectorCacheKey(cfg sector.SectorHexConfig, compact, fast, includeEmpires bool) string {
+	b, _ := json.Marshal(struct {
+		Config         sector.SectorHexConfig `json:"c"`
+		Compact        bool                   `json:"cmp"`
+		Fast           bool                   `json:"f"`
+		IncludeEmpires bool                   `json:"e"`
+	}{
+		Config:         cfg,
+		Compact:        compact,
+		Fast:           fast,
+		IncludeEmpires: includeEmpires,
+	})
+	return string(b)
+}
+
+func encodeSectorPayload(grid sector.SectorHexGridData) sectorCachePayload {
+	raw, err := json.Marshal(grid)
+	if err != nil {
+		raw = []byte(`{"error":{"code":"encode_failed","message":"failed to encode sector"}}`)
+	}
+	var gzBuf bytes.Buffer
+	gz, err := gzip.NewWriterLevel(&gzBuf, gzip.BestSpeed)
+	if err == nil {
+		_, _ = gz.Write(raw)
+		_ = gz.Close()
+	}
+	return sectorCachePayload{
+		jsonBytes: raw,
+		gzipBytes: gzBuf.Bytes(),
+	}
+}
 
 type generateSectorRequest struct {
 	Seed             *int64   `json:"seed,omitempty"`
@@ -181,6 +296,7 @@ func decodeOptionalJSON(r *http.Request, dst any) error {
 
 // RegisterGenerateRoutes mounts stateless, auth-friendly sector generation & physics endpoints.
 func RegisterGenerateRoutes(mux *http.ServeMux) {
+	cache := newSectorResponseCache(sectorCacheMaxEntries)
 	mux.HandleFunc("POST /api/sectors/generate", func(w http.ResponseWriter, r *http.Request) {
 		var req generateSectorRequest
 		if err := decodeOptionalJSON(r, &req); err != nil {
@@ -192,28 +308,46 @@ func RegisterGenerateRoutes(mux *http.ServeMux) {
 			writeErr(w, http.StatusBadRequest, "invalid_config", msg)
 			return
 		}
-		var grid sector.SectorHexGridData
-		if req.Fast {
-			grid = sector.GenerateSectorHexGridFast(cfg)
+		key := sectorCacheKey(cfg, req.Compact, req.Fast, req.IncludeEmpires)
+		payload, hit := cache.getOrCompute(key, func() sectorCachePayload {
+			var grid sector.SectorHexGridData
+			if req.Fast {
+				grid = sector.GenerateSectorHexGridFast(cfg)
+			} else {
+				grid = sector.GenerateSectorHexGrid(cfg)
+				if req.IncludeEmpires {
+					grid.AutoEmpires = sector.AutoGenerateCivilizationsForSector(
+						grid.Systems,
+						grid.Hyperlanes,
+						cfg.Seed,
+						sector.AutoCivTerrestrialSpawnChance,
+						sector.AutoCivOceanSpawnChance,
+					)
+				}
+			}
+			if req.Compact || req.Fast {
+				grid.Cells = []sector.SectorHexCell{}
+				for i := range grid.Systems {
+					grid.Systems[i].SysResult = nil
+				}
+			}
+			return encodeSectorPayload(grid)
+		})
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		if hit {
+			w.Header().Set("X-Sector-Cache", "HIT")
 		} else {
-			grid = sector.GenerateSectorHexGrid(cfg)
-			if req.IncludeEmpires {
-				grid.AutoEmpires = sector.AutoGenerateCivilizationsForSector(
-					grid.Systems,
-					grid.Hyperlanes,
-					cfg.Seed,
-					sector.AutoCivTerrestrialSpawnChance,
-					sector.AutoCivOceanSpawnChance,
-				)
-			}
+			w.Header().Set("X-Sector-Cache", "MISS")
 		}
-		if req.Compact || req.Fast {
-			grid.Cells = []sector.SectorHexCell{}
-			for i := range grid.Systems {
-				grid.Systems[i].SysResult = nil
-			}
+		if strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip") && len(payload.gzipBytes) > 0 {
+			w.Header().Set("Content-Encoding", "gzip")
+			w.Header().Add("Vary", "Accept-Encoding")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(payload.gzipBytes)
+			return
 		}
-		writeJSON(w, http.StatusOK, grid)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(payload.jsonBytes)
 	})
 
 	mux.HandleFunc("POST /api/sectors/generate-3d", func(w http.ResponseWriter, r *http.Request) {

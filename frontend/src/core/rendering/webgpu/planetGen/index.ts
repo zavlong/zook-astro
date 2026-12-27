@@ -107,6 +107,14 @@ export {
 } from './tslFallbackPlanetMaterial';
 
 export {
+  createTSLAtlasCloudLayerMaterial,
+  createTSLFallbackCloudLayerMaterial,
+  type TSLAtlasCloudLayerOptions,
+  type TSLFallbackCloudLayerOptions,
+  type TSLPlanetCloudLayerHandle,
+} from './tslPlanetCloudLayerMaterial';
+
+export {
   AtlasPlanetCanvas,
   type AtlasPlanetCanvasHandle,
   type AtlasPlanetCanvasProps,

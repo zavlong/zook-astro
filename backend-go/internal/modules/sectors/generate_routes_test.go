@@ -2,12 +2,16 @@ package sectors
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 
 	"github.com/zookastro/backend-go/internal/engines/sector"
+	"github.com/zookastro/backend-go/internal/middleware"
 )
 
 func TestGenerateSectorRoutes(t *testing.T) {
@@ -83,5 +87,93 @@ func TestGenerateSectorRoutes(t *testing.T) {
 	mux.ServeHTTP(badRec, badReq)
 	if badRec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid mode, got %d", badRec.Code)
+	}
+}
+
+func TestGenerateSectorCacheGzipAndSingleflight(t *testing.T) {
+	mux := http.NewServeMux()
+	svc := NewService(NewMemoryStore(), nil)
+	RegisterRoutes(mux, svc, nil)
+	handler := middleware.Gzip(mux)
+
+	body := `{"seed":4289,"columns":10,"rows":10,"density":0.38,"compact":true,"includeEmpires":true}`
+
+	// 1. First request (gzip) -> MISS, valid single-compressed gzip payload.
+	req1 := httptest.NewRequest(http.MethodPost, "/api/sectors/generate", bytes.NewBufferString(body))
+	req1.Header.Set("Accept-Encoding", "gzip")
+	rec1 := httptest.NewRecorder()
+	handler.ServeHTTP(rec1, req1)
+	if rec1.Code != http.StatusOK {
+		t.Fatalf("req1 status = %d", rec1.Code)
+	}
+	if got := rec1.Header().Get("X-Sector-Cache"); got != "MISS" {
+		t.Fatalf("req1 X-Sector-Cache = %q, want MISS", got)
+	}
+	if got := rec1.Header().Get("Content-Encoding"); got != "gzip" {
+		t.Fatalf("req1 Content-Encoding = %q, want gzip", got)
+	}
+	gzr, err := gzip.NewReader(bytes.NewReader(rec1.Body.Bytes()))
+	if err != nil {
+		t.Fatalf("gzip reader failed (possible double compression): %v", err)
+	}
+	unzipped, err := io.ReadAll(gzr)
+	_ = gzr.Close()
+	if err != nil {
+		t.Fatalf("read unzipped body: %v", err)
+	}
+	var grid1 sector.SectorHexGridData
+	if err := json.Unmarshal(unzipped, &grid1); err != nil {
+		t.Fatalf("unmarshal unzipped: %v", err)
+	}
+	if grid1.Stats.TotalStars != 19 {
+		t.Fatalf("unexpected stars: %d", grid1.Stats.TotalStars)
+	}
+
+	// 2. Second request (non-gzip) -> HIT, raw JSON matching unzipped payload.
+	req2 := httptest.NewRequest(http.MethodPost, "/api/sectors/generate", bytes.NewBufferString(body))
+	rec2 := httptest.NewRecorder()
+	handler.ServeHTTP(rec2, req2)
+	if got := rec2.Header().Get("X-Sector-Cache"); got != "HIT" {
+		t.Fatalf("req2 X-Sector-Cache = %q, want HIT", got)
+	}
+	if got := rec2.Header().Get("Content-Encoding"); got != "" {
+		t.Fatalf("req2 unexpected Content-Encoding = %q", got)
+	}
+	if !bytes.Equal(rec2.Body.Bytes(), unzipped) {
+		t.Fatalf("cached raw JSON does not match unzipped gzip payload")
+	}
+
+	// 3. Concurrent requests for a fresh key -> singleflight safe under -race.
+	coldBody := `{"seed":9042,"columns":10,"rows":10,"density":0.35,"compact":true,"fast":true}`
+	var wg sync.WaitGroup
+	errs := make(chan string, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r := httptest.NewRequest(http.MethodPost, "/api/sectors/generate", bytes.NewBufferString(coldBody))
+			r.Header.Set("Accept-Encoding", "gzip")
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, r)
+			if w.Code != http.StatusOK {
+				errs <- "bad status"
+				return
+			}
+			gr, err := gzip.NewReader(bytes.NewReader(w.Body.Bytes()))
+			if err != nil {
+				errs <- "bad gzip"
+				return
+			}
+			_, err = io.ReadAll(gr)
+			_ = gr.Close()
+			if err != nil {
+				errs <- "read err"
+			}
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for msg := range errs {
+		t.Fatalf("concurrent request failed: %s", msg)
 	}
 }

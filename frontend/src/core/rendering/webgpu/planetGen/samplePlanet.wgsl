@@ -592,25 +592,191 @@ fn samplePlanetWithPlate(dir: vec3<f32>, plateIn: vec3<f32>, p: PlanetParams) ->
     moisture = mix(1.0, landMoisture, landMask);
   }
 
-  // 5. Cloud Density [0..1]
-  let swirl = fbm3D(d * 2.8, p.planetSeed + 887u, 3);
-  let swirlPos = d * 3.1 + vec3<f32>(swirl - 0.5, (swirl - 0.5) * 0.45, -(swirl - 0.5)) * 1.1;
-  let cloudNoise = fbm3D(swirlPos, p.planetSeed + 991u, 4);
-  var evapBoost: f32 = 0.88;
-  if (hasSurfaceSea) {
-    evapBoost = mix(1.18, 0.74 + 0.38 * moisture, landMask);
-  }
-  var cloudEnv: f32 = 1.0;
-  if (isTidallyLocked) {
-    let sAnv = distFromSubstellar / 0.28;
-    let convEnv = exp(-(sAnv * sAnv)) * 0.95 + 0.28;
-    cloudEnv = convEnv;
-  } else {
-    cloudEnv = evalCloudEnvelope(effAbsLatDeg, p.rotationBands, tiltDeg, inv);
-  }
-  let cloudDensity = clamp((cloudNoise * cloudEnv * evapBoost - 0.30) / 0.70, 0.0, 1.0);
+  // 5. Meteorological Cloud Density [0..1]
+  let cloudDensity = evalMeteorologicalCloudDensity(
+    d,
+    axis,
+    sinLat,
+    effAbsLatDeg,
+    tiltDeg,
+    inv,
+    hasSurfaceSea,
+    landMask,
+    moisture,
+    p
+  );
 
   return PlanetSampleDetail(vec4<f32>(elevation, temperature, moisture, cloudDensity), plate, midRelief);
+}
+
+fn rotateAroundAxis3D(v: vec3<f32>, k: vec3<f32>, angle: f32) -> vec3<f32> {
+  let c = cos(angle);
+  let s = sin(angle);
+  return v * c + cross(k, v) * s + k * (dot(k, v) * (1.0 - c));
+}
+
+// Seamless 3D baroclinic cyclone vortex warp for mid-latitude comma storms.
+fn evalBaroclinicVortexWarp3D(d: vec3<f32>, axis: vec3<f32>, freq: f32, seed: u32) -> vec3<f32> {
+  let p = d * freq;
+  let ip = vec3<i32>(floor(p));
+  var bestDistSq: f32 = 1e9;
+  var bestCenter = d;
+  var bestSeed: f32 = 0.0;
+  for (var dz: i32 = -1; dz <= 1; dz = dz + 1) {
+    for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
+      for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
+        let ic = ip + vec3<i32>(dx, dy, dz);
+        let jitter = vec3<f32>(0.14) + hash3vec(ic.x, ic.y, ic.z, seed) * 0.72;
+        let center = vec3<f32>(f32(ic.x), f32(ic.y), f32(ic.z)) + jitter;
+        let diff = center - p;
+        let dSq = dot(diff, diff);
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestCenter = center;
+          bestSeed = hash3f(ic.x, ic.y, ic.z, seed + 53u);
+        }
+      }
+    }
+  }
+  let cLen = length(bestCenter);
+  if (cLen < 0.001) {
+    return d;
+  }
+  let cellDir = bestCenter / cLen;
+  let cellAbsLat = abs(dot(cellDir, axis));
+  // Baroclinic instability peaks in mid-latitudes (~30°–72°), quiet in subtropics.
+  let midLatGate = smoothstep(0.42, 0.62, cellAbsLat) * (1.0 - smoothstep(0.86, 0.97, cellAbsLat));
+  let activeStorm = smoothstep(0.32, 0.58, bestSeed);
+  let strength = 2.65 * midLatGate * activeStorm;
+  if (strength < 0.02) {
+    return d;
+  }
+  let angDist = acos(clamp(dot(d, cellDir), -1.0, 1.0)) * freq;
+  let spin = select(-1.0, 1.0, dot(cellDir, axis) >= 0.0);
+  let falloff = smoothstep(0.45, 0.0, angDist);
+  let twist = spin * strength * falloff * falloff;
+  return normalize(rotateAroundAxis3D(d, cellDir, twist));
+}
+
+fn evalMeteorologicalCloudDensity(
+  d: vec3<f32>,
+  axis: vec3<f32>,
+  sinLat: f32,
+  effAbsLatDeg: f32,
+  tiltDeg: f32,
+  inv: f32,
+  hasSurfaceSea: bool,
+  landMask: f32,
+  moisture: f32,
+  p: PlanetParams
+) -> f32 {
+  let isDenseShroud = p.rotationBands < -0.5 || p.rotationBands >= 7.0;
+  let isTidallyLocked = p.rotationBands <= 0.25;
+
+  var refAxis = vec3<f32>(1.0, 0.0, 0.0);
+  if (abs(axis.x) > 0.9) {
+    refAxis = vec3<f32>(0.0, 0.0, 1.0);
+  }
+  let subAxis = normalize(cross(refAxis, axis));
+  let eastAxis = normalize(cross(axis, subAxis));
+
+  // Regime 1: Dense super-rotating sulfuric/tholin global shroud (Venusian, Titan)
+  if (isDenseShroud) {
+    let fineWarp = (fbm3D(d * 2.2, p.planetSeed + 881u, 2) - 0.5) * 0.72;
+    let chevAng = -2.65 * (sinLat * sinLat) + 0.48 * sin(sinLat * 4.5) + fineWarp;
+    let dChev = rotateAroundAxis3D(d, axis, chevAng);
+    let bandPos = dChev * 2.4 + axis * (sinLat * 4.2);
+    let bMacro = fbm3D(bandPos, p.planetSeed + 991u, 4);
+    let bStreak = ridgedFbm3D(
+      dChev * 2.8 + axis * (sinLat * 4.2) + vec3<f32>(bMacro * 1.1, 0.0, -bMacro * 0.8),
+      p.planetSeed + 1091u,
+      3
+    );
+    let polarSwirl = rotateAroundAxis3D(d, axis, (1.0 - abs(sinLat)) * 5.0);
+    let polarCollar = smoothstep(0.66, 0.90, abs(sinLat));
+    let polarBand = fbm3D(polarSwirl * 4.6, p.planetSeed + 1187u, 3);
+    let zonalMod = 0.5 + 0.5 * sin(sinLat * 11.5 + (bMacro - 0.5) * 2.4);
+    var deck = mix(bMacro * 0.62 + bStreak * 0.38, polarBand * 0.70 + 0.30, polarCollar * 0.65);
+    deck = mix(deck, zonalMod * 0.78 + 0.22, 0.24);
+    if (isTidallyLocked) {
+      let psi = acos(clamp(dot(d, subAxis), -1.0, 1.0));
+      let sUp = psi / 0.58;
+      deck = deck + exp(-(sUp * sUp)) * 0.14;
+    }
+    return clamp(0.74 + clamp(deck, 0.0, 1.0) * 0.26, 0.74, 1.0);
+  }
+
+  var evapBoost: f32 = 0.88;
+  if (hasSurfaceSea) {
+    evapBoost = mix(1.16, 0.74 + 0.38 * moisture, landMask);
+  }
+
+  // Regime 2: Tidally locked substellar super-cyclone (eye + eyewall + spiral feeder arms)
+  if (isTidallyLocked) {
+    let cosPsi = clamp(dot(d, subAxis), -1.0, 1.0);
+    let psi = acos(cosPsi);
+    let rNorm = psi / 1.18;
+    let spiralAngle = 4.6 * exp(-rNorm * 1.35) + 1.35 * (1.0 - smoothstep(0.0, 1.45, rNorm));
+    let dTwist = rotateAroundAxis3D(d, subAxis, spiralAngle);
+    let w1 = fbm3D(dTwist * 3.4, p.planetSeed + 887u, 3);
+    let dCurl = normalize(
+      dTwist + (axis * (w1 - 0.5) + eastAxis * (0.5 - w1)) * 0.24
+    );
+
+    let eyeDip = mix(0.38, 1.0, smoothstep(0.025, 0.115, psi));
+    let eWall = (psi - 0.19) / 0.145;
+    let eyewall = exp(-(eWall * eWall)) * 0.68;
+
+    let perp = dCurl - subAxis * dot(dCurl, subAxis);
+    let pLen = length(perp);
+    let pUnit = select(axis, perp / max(pLen, 1e-4), pLen > 1e-4);
+    let theta = atan2(dot(pUnit, axis), dot(pUnit, eastAxis));
+    let armWave = 0.5 + 0.5 * sin(3.0 * theta + (w1 - 0.5) * 1.85);
+    let armWave2 = 0.5 + 0.5 * sin(2.0 * theta - 0.9 + (w1 - 0.5) * 1.3);
+    let armMask = smoothstep(0.035, 0.16, psi) * smoothstep(1.85, 0.45, psi);
+
+    let cloudA = fbm3D(dCurl * 4.0, p.planetSeed + 991u, 4);
+    let cloudB = ridgedFbm3D(dCurl * 8.2, p.planetSeed + 1097u, 3);
+    let arms = (cloudA * 0.58 + cloudB * 0.42) * mix(0.28, 1.18, armWave * 0.72 + armWave2 * 0.28) * armMask;
+
+    let radialOut = smoothstep(0.55, 1.05, psi) * smoothstep(1.92, 1.22, psi) * (cloudA * 0.75 + cloudB * 0.25) * 0.48;
+    let dayGate = smoothstep(2.08, 1.30, psi);
+    let rawStorm = (eyewall + arms * 0.95 + radialOut) * eyeDip * dayGate;
+    let seaScale = select(0.76, mix(1.08, 0.78 + 0.30 * moisture, landMask), hasSurfaceSea);
+    return clamp((rawStorm * seaScale - 0.14) / 0.78, 0.0, 1.0);
+  }
+
+  // Regime 4: Rapid rotator (strong zonal shear + jet-stream cloud streets + compact vortices)
+  if (p.rotationBands >= 4.5) {
+    let dVort = evalBaroclinicVortexWarp3D(d, axis, 4.6, p.planetSeed + 1291u);
+    let dShear = rotateAroundAxis3D(dVort, axis, sinLat * 6.5);
+    let swirl = fbm3D(dShear * 3.1, p.planetSeed + 887u, 3);
+    let streakPos = dShear * 3.1 + axis * (sinLat * 3.8) + vec3<f32>(swirl - 0.5, 0.0, -(swirl - 0.5)) * 0.9;
+    let cNoise = fbm3D(streakPos, p.planetSeed + 991u, 4);
+    let jetWave = 0.5 + 0.5 * sin(sinLat * 18.0 + (swirl - 0.5) * 1.4);
+    let env = evalCloudEnvelope(effAbsLatDeg, p.rotationBands, tiltDeg, inv) * mix(0.68, 1.22, jetWave);
+    return smoothstep(0.24, 0.76, cNoise * env * evapBoost);
+  }
+
+  // Regime 5: Slow rotator (broad Hadley bands & polar cloud hoods)
+  if (p.rotationBands <= 1.5) {
+    let dShear = rotateAroundAxis3D(d, axis, sinLat * 1.65);
+    let swirl = fbm3D(dShear * 2.4, p.planetSeed + 887u, 3);
+    let swirlPos = dShear * 2.7 + vec3<f32>(swirl - 0.5, (swirl - 0.5) * 0.4, -(swirl - 0.5)) * 1.25;
+    let cNoise = fbm3D(swirlPos, p.planetSeed + 991u, 4);
+    let env = evalCloudEnvelope(effAbsLatDeg, p.rotationBands, tiltDeg, inv);
+    return smoothstep(0.26, 0.78, cNoise * env * evapBoost);
+  }
+
+  // Regime 3: Baroclinic temperate rotator (ITCZ + Hadley dry belts + mid-latitude comma cyclones)
+  let dVort = evalBaroclinicVortexWarp3D(d, axis, 3.2, p.planetSeed + 1231u);
+  let swirl = fbm3D(dVort * 2.9, p.planetSeed + 887u, 3);
+  let swirlPos = dVort * 3.25 + vec3<f32>(swirl - 0.5, (swirl - 0.5) * 0.45, -(swirl - 0.5)) * 1.15;
+  let cloudNoise = fbm3D(swirlPos, p.planetSeed + 991u, 4);
+  let cloudDetail = ridgedFbm3D(dVort * 7.0, p.planetSeed + 1103u, 2);
+  let cloudEnv = evalCloudEnvelope(effAbsLatDeg, p.rotationBands, tiltDeg, inv);
+  let rawCloud = (cloudNoise * 0.80 + cloudDetail * 0.20) * cloudEnv * evapBoost;
+  return smoothstep(0.28, 0.78, rawCloud);
 }
 
 fn samplePlanetDetailed(dir: vec3<f32>, p: PlanetParams) -> PlanetSampleDetail {
@@ -643,42 +809,23 @@ fn samplePlanetCloudField(dir: vec3<f32>, p: PlanetParams) -> f32 {
   let tiltDeg = clamp(p.obliquity * 57.2957795, 0.0, 90.0);
   let inv = smoothstep(42.0, 66.0, tiltDeg);
   let isTidallyLocked = p.rotationBands <= 0.25;
-
-  var distFromSubstellar: f32 = 0.5;
-  if (isTidallyLocked) {
-    var refAxis = vec3<f32>(1.0, 0.0, 0.0);
-    if (abs(axis.x) > 0.9) {
-      refAxis = vec3<f32>(0.0, 0.0, 1.0);
-    }
-    let subAxis = normalize(cross(refAxis, axis));
-    let cosPsi = clamp(dot(d, subAxis), -1.0, 1.0);
-    distFromSubstellar = acos(cosPsi) * 0.318309886;
-  }
-
   let hasSurfaceSea = p.tectonicMode != 4u && p.seaLevel > 0.001;
-  let swirl = fbm3D(d * 2.8, p.planetSeed + 887u, 3);
-  let swirlPos = d * 3.1 + vec3<f32>(swirl - 0.5, (swirl - 0.5) * 0.45, -(swirl - 0.5)) * 1.1;
-  let cloudNoise = fbm3D(swirlPos, p.planetSeed + 991u, 4);
 
-  var evapBoost: f32 = 0.88;
-  if (hasSurfaceSea) {
-    var circM: f32 = 0.0;
-    if (isTidallyLocked) {
-      let sConv = distFromSubstellar / 0.34;
-      let nightDry = max(0.0, min(0.46, (distFromSubstellar - 0.48) * 0.92));
-      circM = exp(-(sConv * sConv)) * 0.42 - nightDry;
-    } else {
-      circM = evalCirculationMoisture(effAbsLatDeg, p.rotationBands, tiltDeg, inv);
-    }
-    evapBoost = clamp(0.98 + circM * 0.22 + p.moistureBias * 0.28, 0.76, 1.18);
+  var approxMoist: f32 = 0.6;
+  if (hasSurfaceSea && !isTidallyLocked) {
+    let circM = evalCirculationMoisture(effAbsLatDeg, p.rotationBands, tiltDeg, inv);
+    approxMoist = clamp(0.62 + circM * 0.55 + p.moistureBias * 0.75, 0.05, 0.98);
   }
-
-  var cloudEnv: f32 = 1.0;
-  if (isTidallyLocked) {
-    let sAnv = distFromSubstellar / 0.28;
-    cloudEnv = exp(-(sAnv * sAnv)) * 0.95 + 0.28;
-  } else {
-    cloudEnv = evalCloudEnvelope(effAbsLatDeg, p.rotationBands, tiltDeg, inv);
-  }
-  return clamp((cloudNoise * cloudEnv * evapBoost - 0.30) / 0.70, 0.0, 1.0);
+  return evalMeteorologicalCloudDensity(
+    d,
+    axis,
+    sinLat,
+    effAbsLatDeg,
+    tiltDeg,
+    inv,
+    hasSurfaceSea,
+    0.5,
+    approxMoist,
+    p
+  );
 }

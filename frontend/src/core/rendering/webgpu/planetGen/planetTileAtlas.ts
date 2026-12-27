@@ -331,6 +331,85 @@ export class PlanetTileAtlas {
     return this.dispatchBatch(reqs);
   }
 
+  /**
+   * Returns true iff all 6 LOD-0 cube-sphere root faces for `planetSeed` are still
+   * resident at `expectedLayers[0..5]`. Touches all 6 entries on hit so actively
+   * rendered bodies stay MRU and are never evicted by distant bodies.
+   */
+  arePlanetRootTilesResident(planetSeed: number, expectedLayers: readonly number[]): boolean {
+    if (expectedLayers.length < CUBE_FACE_COUNT) return false;
+    for (let f = 0; f < CUBE_FACE_COUNT; f++) {
+      const key = makeTileKey({
+        planetSeed,
+        face: f as CubeFaceIndex,
+        level: 0,
+        tileX: 0,
+        tileY: 0,
+      });
+      if (this.allocator.getLayer(key) !== expectedLayers[f]) {
+        return false;
+      }
+    }
+    for (let f = 0; f < CUBE_FACE_COUNT; f++) {
+      const key = makeTileKey({
+        planetSeed,
+        face: f as CubeFaceIndex,
+        level: 0,
+        tileX: 0,
+        tileY: 0,
+      });
+      this.allocator.touch(key);
+    }
+    return true;
+  }
+
+  /** Returns true iff all 6 LOD-0 root faces for `planetSeed` are currently cached. */
+  hasPlanetRootTilesCached(planetSeed: number): boolean {
+    for (let f = 0; f < CUBE_FACE_COUNT; f++) {
+      const key = makeTileKey({
+        planetSeed,
+        face: f as CubeFaceIndex,
+        level: 0,
+        tileX: 0,
+        tileY: 0,
+      });
+      if (!this.allocator.has(key)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Pins all 6 LOD-0 root faces iff all 6 are currently resident. */
+  pinPlanetRootTiles(planetSeed: number): boolean {
+    if (!this.hasPlanetRootTilesCached(planetSeed)) return false;
+    for (let f = 0; f < CUBE_FACE_COUNT; f++) {
+      const key = makeTileKey({
+        planetSeed,
+        face: f as CubeFaceIndex,
+        level: 0,
+        tileX: 0,
+        tileY: 0,
+      });
+      this.allocator.pin(key);
+    }
+    return true;
+  }
+
+  /** Safely unpins all 6 LOD-0 root faces for `planetSeed`. */
+  unpinPlanetRootTiles(planetSeed: number): void {
+    for (let f = 0; f < CUBE_FACE_COUNT; f++) {
+      const key = makeTileKey({
+        planetSeed,
+        face: f as CubeFaceIndex,
+        level: 0,
+        tileX: 0,
+        tileY: 0,
+      });
+      this.allocator.unpin(key);
+    }
+  }
+
   private submitChunk(chunk: ReadonlyArray<TileJobDescriptor>): void {
     const count = chunk.length;
     if (count === 0) return;

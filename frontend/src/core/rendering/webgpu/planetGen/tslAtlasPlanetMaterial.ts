@@ -157,6 +157,8 @@ export interface TSLAtlasPlanetOptions {
   opacity?: number;
   simplified?: boolean | number;
   isWorldLight?: boolean;
+  /** When false (default), surface shader stays cloud-free so a separate elevated 3D cloud shell owns clouds. */
+  renderSurfaceClouds?: boolean;
 }
 
 export interface TSLAtlasPlanetHandle {
@@ -243,6 +245,7 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
     const uMineDensity = materialReference('userData.mineDensity', 'float');
     const uBumpScale = materialReference('userData.bumpScale', 'float');
     const uIsWorldLight = materialReference('userData.isWorldLight', 'float');
+    const uSurfaceCloudMix = materialReference('userData.surfaceCloudMix', 'float');
 
     // Select cube-sphere atlas layer (0..5)
     const faceId = attribute('aFace', 'float');
@@ -516,8 +519,18 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
           });
         });
 
-        const cloudAlpha = clamp(clamp(raw.a, 0.0, 1.0).mul(uCloudCoverage).mul(float(1.0).sub(uIsNoSurface)), 0.0, 0.92);
-        const surfCol = mix(biomeCol, vec3(uCloud), cloudAlpha);
+        const rawCloud = clamp(raw.a, 0.0, 1.0);
+        const shroudW = smoothstep(0.88, 0.96, uCloudCoverage);
+        const cloudMaxAlpha = mix(float(0.94), float(0.99), shroudW);
+        const cloudAlpha = clamp(rawCloud.mul(uCloudCoverage).mul(float(1.0).sub(uIsNoSurface)), 0.0, cloudMaxAlpha)
+          .mul(uSurfaceCloudMix);
+        // Suppress rocky bump relief under opaque Venusian / cyclone cloud tops when composited on surface.
+        N.assign(normalize(mix(N, geomN, smoothstep(0.28, 0.78, cloudAlpha))));
+        const shroudTone = mix(vec3(0.76, 0.68, 0.54), vec3(1.06), smoothstep(0.74, 0.98, rawCloud));
+        const stormTopTone = vec3(mix(float(0.86), float(1.05), smoothstep(0.35, 0.92, rawCloud)));
+        const cloudShadeCol = vec3(uCloud).mul(mix(stormTopTone, shroudTone, shroudW));
+        const shadowedBiome = biomeCol.mul(float(1.0).sub(cloudAlpha.mul(float(1.0).sub(shroudW)).mul(0.18)));
+        const surfCol = mix(shadowedBiome, cloudShadeCol, cloudAlpha);
         ndl.assign(max(float(0.0), dot(N, L)));
         const dayGate = smoothstep(-0.04, 0.14, geomNdl);
         const H = normalize(L.add(V));
@@ -614,6 +627,7 @@ export function createTSLAtlasPlanetMaterial(
   ud.planetSeedF = ((params?.planetSeed ?? 0) & 0xfff) * 1.0;
   ud.bumpScale = options.bumpScale ?? 2.2;
   ud.isWorldLight = options.isWorldLight ? 1.0 : 0.0;
+  ud.surfaceCloudMix = options.renderSurfaceClouds ? 1.0 : 0.0;
   ud.time = 0.0;
 
   material.colorNode = getSharedAtlasColorNode(options.atlasTexture);
