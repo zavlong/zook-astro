@@ -17,6 +17,7 @@ import { PlanetaryChemistrySection } from '../PlanetaryChemistrySection';
 import { SurfaceEcosystemPanel } from '../SurfaceEcosystemPanel';
 import { SurfaceCityRoster } from './SurfaceCityRoster';
 import { ColonyEfficiencyBar } from '../../ui/ColonyEfficiencyBar';
+import { ResourceFlowTable } from '../../ui/ResourceFlowTable';
 import { Badge, Button, GlassDrawer, Select, Tabs, TelemetryStat, type SelectOption } from '../../../ui';
 import type { SurfaceDisplayMode } from './SurfaceTopToolbar';
 
@@ -310,8 +311,17 @@ export const SurfaceDossierDrawer: React.FC<SurfaceDossierDrawerProps> = ({
                     )}
                   </div>
                   {spawnedColony && (
-                    <div className="p-2.5 rounded-sm bg-fill-1 border border-line">
+                    <div className="p-2.5 rounded-sm bg-fill-1 border border-line space-y-2.5">
                       <ColonyEfficiencyBar colony={spawnedColony} variant="full" />
+                      <ResourceFlowTable
+                        production={spawnedColony.economy.production}
+                        upkeep={spawnedColony.economy.upkeep}
+                        net={spawnedColony.economy.net}
+                        grossValue={spawnedColony.economy.grossValue}
+                        upkeepValue={spawnedColony.economy.upkeepValue}
+                        netValue={spawnedColony.economy.netValue}
+                        compact
+                      />
                     </div>
                   )}
                   {onLandInColonyCity && (

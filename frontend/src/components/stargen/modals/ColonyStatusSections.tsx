@@ -19,6 +19,7 @@ import type { ColonyStatusReport } from '../../../core/data/empireData';
 import type { SpawnedColony } from '../../../core/economy';
 import { Badge, TelemetryStat } from '../../ui';
 import { ColonyEfficiencyBar } from '../ui/ColonyEfficiencyBar';
+import { ResourceFlowTable } from '../ui/ResourceFlowTable';
 
 function StatBar({
   label,
@@ -211,18 +212,30 @@ export const ColonyStatsGrid: React.FC<{
 
         {spawnedColony && <ColonyEfficiencyBar colony={spawnedColony} variant="full" />}
 
-        <div className="grid grid-cols-2 gap-1.5">
-          <FlowPill icon={<Zap className="size-3 text-accent" />} label="Energy" value={report.economy.flows.energy} />
-          <FlowPill icon={<Pickaxe className="size-3 text-ink-2" />} label="Minerals" value={report.economy.flows.minerals} />
-          <FlowPill icon={<Factory className="size-3 text-signal" />} label="Alloys" value={report.economy.flows.alloys} />
-          <FlowPill icon={<Wheat className="size-3 text-ok" />} label="Food" value={report.economy.flows.food} />
-          <FlowPill icon={<Package className="size-3 text-ink-2" />} label="Goods" value={report.economy.flows.consumerGoods} />
-          <FlowPill
-            icon={<Gem className="size-3 text-accent" />}
-            label={report.economy.flows.exoticLabel.split(' ')[0]}
-            value={report.economy.flows.exotics}
+        {spawnedColony ? (
+          <ResourceFlowTable
+            production={spawnedColony.economy.production}
+            upkeep={spawnedColony.economy.upkeep}
+            net={spawnedColony.economy.net}
+            grossValue={spawnedColony.economy.grossValue}
+            upkeepValue={spawnedColony.economy.upkeepValue}
+            netValue={spawnedColony.economy.netValue}
+            compact
           />
-        </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-1.5">
+            <FlowPill icon={<Zap className="size-3 text-accent" />} label="Energy" value={report.economy.flows.energy} />
+            <FlowPill icon={<Pickaxe className="size-3 text-ink-2" />} label="Minerals" value={report.economy.flows.minerals} />
+            <FlowPill icon={<Factory className="size-3 text-signal" />} label="Alloys" value={report.economy.flows.alloys} />
+            <FlowPill icon={<Wheat className="size-3 text-ok" />} label="Food" value={report.economy.flows.food} />
+            <FlowPill icon={<Package className="size-3 text-ink-2" />} label="Goods" value={report.economy.flows.consumerGoods} />
+            <FlowPill
+              icon={<Gem className="size-3 text-accent" />}
+              label={report.economy.flows.exoticLabel.split(' ')[0]}
+              value={report.economy.flows.exotics}
+            />
+          </div>
+        )}
 
         <div className="space-y-1.5 pt-0.5">
           <div className="zk-label">Primary Exports</div>

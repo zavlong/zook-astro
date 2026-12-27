@@ -8,6 +8,7 @@ import type { ColonyDesignation, SectorEmpire } from '../../../core/data/empireD
 import type { SpawnedColony } from '../../../core/economy';
 import { Badge, Button, Select } from '../../ui';
 import { ColonyEfficiencyBar } from '../ui/ColonyEfficiencyBar';
+import { ResourceFlowTable } from '../ui/ResourceFlowTable';
 import type { SelectedMapEntity } from '../types';
 import { COLONY_DESIGNATIONS } from './planetDossierHelpers';
 
@@ -110,8 +111,17 @@ export const PlanetDossierSovereignty: React.FC<{
           </div>
 
           {spawnedColony && (
-            <div className="p-2.5 rounded-sm bg-surface-2 border border-line">
+            <div className="p-2.5 rounded-sm bg-surface-2 border border-line space-y-2.5">
               <ColonyEfficiencyBar colony={spawnedColony} variant="full" />
+              <ResourceFlowTable
+                production={spawnedColony.economy.production}
+                upkeep={spawnedColony.economy.upkeep}
+                net={spawnedColony.economy.net}
+                grossValue={spawnedColony.economy.grossValue}
+                upkeepValue={spawnedColony.economy.upkeepValue}
+                netValue={spawnedColony.economy.netValue}
+                compact
+              />
             </div>
           )}
 
