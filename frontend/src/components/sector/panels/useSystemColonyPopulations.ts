@@ -33,6 +33,7 @@ export interface SystemPopulationSummary {
 export interface ColonyPopulationEntry {
   total: number;
   formatted: string;
+  colony: SpawnedColony;
 }
 
 export function useSystemColonyPopulations(
@@ -147,6 +148,7 @@ export function useSystemColonyPopulations(
       colonyPopulations.set(job.id, {
         total: pop,
         formatted: rep?.population?.totalFormatted || formatCityPopulation(pop),
+        colony: spawned,
       });
     }
     const systemEconomy =

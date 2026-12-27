@@ -34,6 +34,12 @@ import { SurfaceGlobe3D, type SurfaceGlobeLightingPreset } from './rendering/Sur
 import { AiImageGenModal, AiImageTarget } from '../modals/AiImageGenModal';
 import type { SpecimenSpecies } from '../../../core/data/botanicalSpecimenData';
 import type { AlienPhenotypeId, ColonyDesignation } from '../../../core/data/empireData';
+import {
+  extractPlanetEnvFromBody,
+  getOrSpawnColony,
+  mapDesignationToColonyRole,
+  resolveSpeciesHomeworldFromPhenotypeId,
+} from '../../../core/economy';
 import { Button, GpuBackendBadge, type SelectOption } from '../../ui';
 import { SurfaceTopToolbar, type SurfaceDisplayMode } from './ui/SurfaceTopToolbar';
 import { SurfaceDossierDrawer } from './ui/SurfaceDossierDrawer';
@@ -91,6 +97,27 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
     () => buildPlanetParamsForBody(planet, moon, zone, stars),
     [planet, moon, zone, stars]
   );
+  const spawnedColony = useMemo(() => {
+    if (!colonyDesignation) return null;
+    const env = extractPlanetEnvFromBody(planet, moon);
+    const species = resolveSpeciesHomeworldFromPhenotypeId(colonyPhenotypeId);
+    const role = mapDesignationToColonyRole(colonyDesignation, env);
+    const bodyKey = moon ? `${planetParams.planetSeed}_${moon.id || moon.name}` : `${planetParams.planetSeed}`;
+    const cacheKey = `surface:${bodyKey}|${colonyPhenotypeId || 'humanoid'}|${colonyDesignation}`;
+    const techLevel =
+      colonyTechLevel !== undefined
+        ? colonyTechLevel > 1
+          ? Math.min(1, colonyTechLevel / 10)
+          : Math.max(0, colonyTechLevel)
+        : 0.35;
+    return getOrSpawnColony(cacheKey, {
+      id: cacheKey,
+      role,
+      planet: env,
+      speciesHomeworld: species,
+      techLevel,
+    });
+  }, [colonyDesignation, colonyPhenotypeId, colonyTechLevel, planet, moon, planetParams.planetSeed]);
   const visualPalette = useMemo(
     () => derivePlanetVisualPalette(planet, moon, zone, stars),
     [planet, moon, zone, stars]
@@ -603,7 +630,9 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
               planet={planet} moon={moon} surfaceModel={surfaceModel} currentTelemetry={currentTelemetry}
               selectedTile={null} displayMode={displayMode}
               ecosystem={ecosystem} fungiEcosystem={fungiEcosystem}
-              colonyDesignation={colonyDesignation} empireColor={empireColor}
+              colonyDesignation={colonyDesignation}
+              spawnedColony={spawnedColony}
+              empireColor={empireColor}
               cityCount={citySitesResolved ? citySites.length : undefined}
               cityMode={cityMode}
               citySites={citySites}

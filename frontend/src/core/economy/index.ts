@@ -5,6 +5,7 @@
 export {
   computeHabitability,
   extractPlanetEnvFromBody,
+  resolveSpeciesHomeworldFromPhenotypeId,
   resolveSpeciesHomeworldProfile,
 } from './habitability';
 
@@ -12,6 +13,7 @@ export {
   RESOURCE_CREDIT_VALUES,
   clearSpawnedColonyCache,
   computeColonyEconomy,
+  computeColonyEfficiency,
   computeColonyPopulation,
   computeProductivityMultiplier,
   computeSystemEconomyTotal,
@@ -26,6 +28,7 @@ export {
 
 export type {
   ColonyEconomyBreakdown,
+  ColonyEfficiencyRating,
   ColonyRole,
   HabitabilityOptions,
   HabitabilityPlanetEnv,

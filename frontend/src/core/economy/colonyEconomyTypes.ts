@@ -80,11 +80,21 @@ export interface HabitabilityOptions {
   onEvaluated?: () => void;
 }
 
+export type ColonyEfficiencyRating =
+  | 'Optimal'
+  | 'High'
+  | 'Moderate'
+  | 'Low'
+  | 'Critical';
+
 export interface ColonyEconomyBreakdown {
   effectivePop: number;
   techMult: number;
   prodMult: number;
   habPenalty: number;
+  /** Composite colony efficiency score `[0 .. 100]` derived from env, upkeep, and net margin. */
+  efficiencyPct: number;
+  efficiencyRating: ColonyEfficiencyRating;
   production: ResourceBundle;
   upkeep: ResourceBundle;
   net: ResourceBundle;

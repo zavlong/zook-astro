@@ -7,6 +7,12 @@ import { Crosshair, Crown, Globe, Orbit } from 'lucide-react';
 import type { ColonyDesignation, SectorEmpire } from '../../../core/data/empireData';
 import { getPlanetVisualColor } from '../../../core/data/starSystemHelpers';
 import { useColonyStatusReport } from '../../../core/api/useColonyStatusReport';
+import {
+  extractPlanetEnvFromBody,
+  getOrSpawnColony,
+  mapDesignationToColonyRole,
+  resolveSpeciesHomeworldProfile,
+} from '../../../core/economy';
 import { Badge, Button, Dialog, Select } from '../../ui';
 import { StationPreview3D } from '../rendering/StationPreview3D';
 import { ColonyCityscapeView } from '../ui/ColonyCityscapeView';
@@ -51,6 +57,21 @@ export const ColonyStatusModal: React.FC<ColonyStatusModalProps> = React.memo(
     onClose,
   }) => {
     const report = useColonyStatusReport(claimInfo, planet, moon, hostName);
+    const spawnedColony = React.useMemo(() => {
+      if (!report) return null;
+      const env = extractPlanetEnvFromBody(planet, moon);
+      const species = resolveSpeciesHomeworldProfile(claimInfo.empire);
+      const role = mapDesignationToColonyRole(claimInfo.designation, env);
+      const cacheKey = `${claimInfo.key}|${claimInfo.empire.id}|${claimInfo.designation}`;
+      const techLevel = Math.min(1, report.tech.techLevel / 10);
+      return getOrSpawnColony(cacheKey, {
+        id: cacheKey,
+        role,
+        planet: env,
+        speciesHomeworld: species,
+        techLevel,
+      });
+    }, [report, planet, moon, claimInfo.key, claimInfo.empire, claimInfo.designation]);
 
     if (!report) {
       return (
@@ -182,7 +203,7 @@ export const ColonyStatusModal: React.FC<ColonyStatusModalProps> = React.memo(
             </div>
           </div>
 
-          <ColonyStatsGrid report={report} />
+          <ColonyStatsGrid report={report} spawnedColony={spawnedColony} />
         </div>
       </Dialog>
     );

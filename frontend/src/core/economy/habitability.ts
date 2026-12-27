@@ -272,11 +272,11 @@ export function extractPlanetEnvFromBody(
 /**
  * Resolves a species' reference homeworld atmosphere and biology from an empire.
  */
-export function resolveSpeciesHomeworldProfile(
-  empire: SectorEmpire,
+export function resolveSpeciesHomeworldFromPhenotypeId(
+  phenotypeId?: string,
   homeworldEnv?: HabitabilityPlanetEnv | null
 ): SpeciesHomeworldProfile {
-  const phenId = empire.phenotype?.id || 'humanoid';
+  const phenId = phenotypeId || 'humanoid';
   let biology: SpeciesBiology = 'standard';
   if (phenId === 'synthetic' || phenId === 'energy') {
     biology = 'synthetic';
@@ -330,4 +330,11 @@ export function resolveSpeciesHomeworldProfile(
     biology,
     solvent,
   };
+}
+
+export function resolveSpeciesHomeworldProfile(
+  empire: SectorEmpire,
+  homeworldEnv?: HabitabilityPlanetEnv | null
+): SpeciesHomeworldProfile {
+  return resolveSpeciesHomeworldFromPhenotypeId(empire.phenotype?.id, homeworldEnv);
 }

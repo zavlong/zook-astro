@@ -5,7 +5,9 @@
 import React from 'react';
 import { Crown, Flag, Orbit, Shield, Trash2 } from 'lucide-react';
 import type { ColonyDesignation, SectorEmpire } from '../../../core/data/empireData';
+import type { SpawnedColony } from '../../../core/economy';
 import { Badge, Button, Select } from '../../ui';
+import { ColonyEfficiencyBar } from '../ui/ColonyEfficiencyBar';
 import type { SelectedMapEntity } from '../types';
 import { COLONY_DESIGNATIONS } from './planetDossierHelpers';
 
@@ -17,6 +19,7 @@ export const PlanetDossierSovereignty: React.FC<{
     key: string;
     designation: ColonyDesignation;
   } | null;
+  spawnedColony?: SpawnedColony | null;
   sectorEmpires: SectorEmpire[];
   targetEmpireId: string;
   setTargetEmpireId: (id: string) => void;
@@ -28,6 +31,7 @@ export const PlanetDossierSovereignty: React.FC<{
   isMoon,
   selectedEntity,
   planetClaimInfo,
+  spawnedColony,
   sectorEmpires,
   targetEmpireId,
   setTargetEmpireId,
@@ -104,6 +108,12 @@ export const PlanetDossierSovereignty: React.FC<{
               </div>
             )}
           </div>
+
+          {spawnedColony && (
+            <div className="p-2.5 rounded-sm bg-surface-2 border border-line">
+              <ColonyEfficiencyBar colony={spawnedColony} variant="full" />
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-line items-end">
             <Select

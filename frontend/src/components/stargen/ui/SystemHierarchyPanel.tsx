@@ -22,6 +22,7 @@ import {
   getOrSpawnColony,
   mapDesignationToColonyRole,
   resolveSpeciesHomeworldProfile,
+  type SpawnedColony,
 } from '../../../core/economy';
 import { Button, GlassDrawer } from '../../ui';
 import { SystemEconomySummaryCard } from './SystemEconomySummaryCard';
@@ -114,8 +115,9 @@ export const SystemHierarchyPanel: React.FC<SystemHierarchyPanelProps> = React.m
       return jobs;
     }, [res.zones, getPlanetClaimInfo]);
     const colonyReportMap = useColonyReportMap(colonyJobs);
-    const systemEconomy = React.useMemo(() => {
-      if (colonyJobs.length === 0) return null;
+    const { systemEconomy, spawnedColonyMap } = React.useMemo(() => {
+      const map = new Map<string, SpawnedColony>();
+      if (colonyJobs.length === 0) return { systemEconomy: null, spawnedColonyMap: map };
       const spawned = colonyJobs.map((job) => {
         const rep = colonyReportMap.get(job.id);
         const env = extractPlanetEnvFromBody(job.planet, job.moon);
@@ -124,15 +126,17 @@ export const SystemHierarchyPanel: React.FC<SystemHierarchyPanelProps> = React.m
         const cacheKey = `${job.claimInfo.key}|${job.claimInfo.empire.id}|${job.claimInfo.designation}`;
         const techLevel =
           rep?.tech?.techLevel !== undefined ? Math.min(1, rep.tech.techLevel / 10) : 0.35;
-        return getOrSpawnColony(cacheKey, {
+        const col = getOrSpawnColony(cacheKey, {
           id: cacheKey,
           role,
           planet: env,
           speciesHomeworld: species,
           techLevel,
         });
+        map.set(job.id, col);
+        return col;
       });
-      return computeSystemEconomyTotal(spawned);
+      return { systemEconomy: computeSystemEconomyTotal(spawned), spawnedColonyMap: map };
     }, [colonyJobs, colonyReportMap]);
 
     return (
@@ -250,6 +254,7 @@ export const SystemHierarchyPanel: React.FC<SystemHierarchyPanelProps> = React.m
                           onTrackEntity={onTrackEntity}
                           getPlanetClaimInfo={getPlanetClaimInfo}
                           colonyReportMap={colonyReportMap}
+                          spawnedColonyMap={spawnedColonyMap}
                         />
                       )
                     )}
@@ -270,6 +275,7 @@ export const SystemHierarchyPanel: React.FC<SystemHierarchyPanelProps> = React.m
             onTrackEntity={onTrackEntity}
             getPlanetClaimInfo={getPlanetClaimInfo}
             colonyReportMap={colonyReportMap}
+            spawnedColonyMap={spawnedColonyMap}
           />
 
           {systemEconomy && systemEconomy.colonyCount > 0 && (

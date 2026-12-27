@@ -16,7 +16,9 @@ import {
   Zap,
 } from 'lucide-react';
 import type { ColonyStatusReport } from '../../../core/data/empireData';
+import type { SpawnedColony } from '../../../core/economy';
 import { Badge, TelemetryStat } from '../../ui';
+import { ColonyEfficiencyBar } from '../ui/ColonyEfficiencyBar';
 
 function StatBar({
   label,
@@ -68,7 +70,10 @@ function FlowPill({
   );
 }
 
-export const ColonyStatsGrid: React.FC<{ report: ColonyStatusReport }> = ({ report }) => {
+export const ColonyStatsGrid: React.FC<{
+  report: ColonyStatusReport;
+  spawnedColony?: SpawnedColony | null;
+}> = ({ report, spawnedColony }) => {
   return (
     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
       {/* 1. POPULATION & SOCIETY */}
@@ -203,6 +208,8 @@ export const ColonyStatsGrid: React.FC<{ report: ColonyStatusReport }> = ({ repo
             {report.economy.infrastructureClass}
           </span>
         </div>
+
+        {spawnedColony && <ColonyEfficiencyBar colony={spawnedColony} variant="full" />}
 
         <div className="grid grid-cols-2 gap-1.5">
           <FlowPill icon={<Zap className="size-3 text-accent" />} label="Energy" value={report.economy.flows.energy} />

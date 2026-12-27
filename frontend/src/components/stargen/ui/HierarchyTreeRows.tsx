@@ -12,9 +12,11 @@ import type {
 } from '../../../core/data/starSystemData';
 import { getPlanetVisualColor } from '../../../core/data/starSystemHelpers';
 import { getStationArchetypeLabel, type ColonyStatusReport } from '../../../core/data/empireData';
+import type { SpawnedColony } from '../../../core/economy';
 import type { RealisticMoon } from '../../../types/astrophysics';
 import type { PlanetClaimInfo } from '../rendering/OrbitalStation3D';
 import { formatDistanceKm, shortClassLabel, type SelectedMapEntity } from '../types';
+import { ColonyEfficiencyBar } from './ColonyEfficiencyBar';
 
 export interface ResolvedActivePlanet {
   kind: 'planet' | 'moon';
@@ -40,6 +42,7 @@ export const StationTreeRow: React.FC<{
   claimInfo: PlanetClaimInfo;
   hostLabel: string;
   report: ColonyStatusReport | undefined;
+  spawnedColony?: SpawnedColony;
   selectedEntity: SelectedMapEntity | null;
   trackedTarget: SelectedMapEntity | null;
   setSelectedEntity: React.Dispatch<React.SetStateAction<SelectedMapEntity | null>>;
@@ -51,6 +54,7 @@ export const StationTreeRow: React.FC<{
   claimInfo,
   hostLabel,
   report,
+  spawnedColony,
   selectedEntity,
   trackedTarget,
   setSelectedEntity,
@@ -77,7 +81,7 @@ export const StationTreeRow: React.FC<{
 
   return (
     <div
-      className={`flex items-center justify-between gap-1 px-1.5 py-0.5 rounded-sm text-[11px] border transition ${
+      className={`flex flex-col gap-1 px-1.5 py-1 rounded-sm text-[11px] border transition ${
         isStTracked || isStSel
           ? 'bg-surface-3 text-ink border-accent/60'
           : 'bg-surface-2/60 hover:bg-surface-3 text-ink-2 border-line'
@@ -89,43 +93,46 @@ export const StationTreeRow: React.FC<{
         setSelectedEntity(stationEnt);
       }}
     >
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          if (e.shiftKey) onTrackEntity(stationEnt);
-          else setSelectedEntity(stationEnt);
-        }}
-        onDoubleClick={(e) => {
-          e.stopPropagation();
-          setSelectedEntity(stationEnt);
-        }}
-        className="flex items-center gap-1.5 truncate flex-1 text-left cursor-pointer select-none"
-      >
-        <span className="text-ink-3 text-[10px]">&#8627;</span>
-        {isCap ? (
-          <Crown className="size-3 shrink-0" style={{ color: empColor }} />
-        ) : (
-          <Orbit className="size-3 shrink-0" style={{ color: empColor }} />
-        )}
-        <span className="truncate font-medium text-ink">{stationLabel}</span>
-      </button>
-      <div className="flex items-center gap-1 shrink-0">
-        <span className="text-[10px] text-ink-3 zk-num">
-          {report ? `${report.population.totalFormatted} · T${report.tech.tierRoman}` : '…'}
-        </span>
+      <div className="flex items-center justify-between gap-1">
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
-            onTrackEntity(stationEnt);
+            if (e.shiftKey) onTrackEntity(stationEnt);
+            else setSelectedEntity(stationEnt);
           }}
-          className="p-0.5 rounded-xs text-ink-3 hover:text-ink hover:bg-surface-2 cursor-pointer"
-          title="Track Orbital Station"
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            setSelectedEntity(stationEnt);
+          }}
+          className="flex items-center gap-1.5 truncate flex-1 text-left cursor-pointer select-none"
         >
-          <Crosshair className="size-3" />
+          <span className="text-ink-3 text-[10px]">&#8627;</span>
+          {isCap ? (
+            <Crown className="size-3 shrink-0" style={{ color: empColor }} />
+          ) : (
+            <Orbit className="size-3 shrink-0" style={{ color: empColor }} />
+          )}
+          <span className="truncate font-medium text-ink">{stationLabel}</span>
         </button>
+        <div className="flex items-center gap-1 shrink-0">
+          <span className="text-[10px] text-ink-3 zk-num">
+            {report ? `${report.population.totalFormatted} · T${report.tech.tierRoman}` : '…'}
+          </span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onTrackEntity(stationEnt);
+            }}
+            className="p-0.5 rounded-xs text-ink-3 hover:text-ink hover:bg-surface-2 cursor-pointer"
+            title="Track Orbital Station"
+          >
+            <Crosshair className="size-3" />
+          </button>
+        </div>
       </div>
+      {spawnedColony && <ColonyEfficiencyBar colony={spawnedColony} variant="compact" className="pl-3" />}
     </div>
   );
 };
@@ -148,6 +155,7 @@ export const PlanetTreeBranch: React.FC<{
     moonIdx?: number
   ) => PlanetClaimInfo | null;
   colonyReportMap: Map<string, ColonyStatusReport>;
+  spawnedColonyMap?: Map<string, SpawnedColony>;
 }> = ({
   b,
   zoneIdx,
@@ -161,6 +169,7 @@ export const PlanetTreeBranch: React.FC<{
   onTrackEntity,
   getPlanetClaimInfo,
   colonyReportMap,
+  spawnedColonyMap,
 }) => {
   const isTracked =
     trackedTarget?.kind === 'planet' &&
@@ -259,6 +268,7 @@ export const PlanetTreeBranch: React.FC<{
               claimInfo={planetClaim}
               hostLabel={`Planet #${bodyIdx + 1}`}
               report={colonyReportMap.get(`p_${zoneIdx}_${bodyIdx}`)}
+              spawnedColony={spawnedColonyMap?.get(`p_${zoneIdx}_${bodyIdx}`)}
               selectedEntity={selectedEntity}
               trackedTarget={trackedTarget}
               setSelectedEntity={setSelectedEntity}
@@ -351,6 +361,7 @@ export const PlanetTreeBranch: React.FC<{
                       claimInfo={moonClaim}
                       hostLabel={m.name || `Moon ${mIdx + 1}`}
                       report={colonyReportMap.get(`m_${zoneIdx}_${bodyIdx}_${mIdx}`)}
+                      spawnedColony={spawnedColonyMap?.get(`m_${zoneIdx}_${bodyIdx}_${mIdx}`)}
                       selectedEntity={selectedEntity}
                       trackedTarget={trackedTarget}
                       setSelectedEntity={setSelectedEntity}
@@ -383,6 +394,7 @@ export const CircumbinaryZonesSection: React.FC<{
     moonIdx?: number
   ) => PlanetClaimInfo | null;
   colonyReportMap: Map<string, ColonyStatusReport>;
+  spawnedColonyMap?: Map<string, SpawnedColony>;
 }> = ({
   systemResult,
   selectedEntity,
@@ -394,6 +406,7 @@ export const CircumbinaryZonesSection: React.FC<{
   onTrackEntity,
   getPlanetClaimInfo,
   colonyReportMap,
+  spawnedColonyMap,
 }) => {
   const cbZones = systemResult.zones
     .map((z, zIdx) => ({ z, zIdx }))
@@ -443,6 +456,7 @@ export const CircumbinaryZonesSection: React.FC<{
                   onTrackEntity={onTrackEntity}
                   getPlanetClaimInfo={getPlanetClaimInfo}
                   colonyReportMap={colonyReportMap}
+                  spawnedColonyMap={spawnedColonyMap}
                 />
               )
             )}

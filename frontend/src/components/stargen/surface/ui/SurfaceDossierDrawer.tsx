@@ -9,12 +9,14 @@ import type {
   SpecimenSpecies,
 } from '../../../../core/data/botanicalSpecimenData';
 import { getStationArchetypeLabel, type ColonyDesignation } from '../../../../core/data/empireData';
+import type { SpawnedColony } from '../../../../core/economy';
 import type { ColonyCityPlacementMode, ColonyCitySite } from '../../../../core/rendering/webgpu/planetGen';
 import type { PlanetarySurfaceModel, SurfacePointTelemetry } from '../surfaceGenMath';
 import type { GoldbergPlanetaryTile } from '../goldbergTileGrid';
 import { PlanetaryChemistrySection } from '../PlanetaryChemistrySection';
 import { SurfaceEcosystemPanel } from '../SurfaceEcosystemPanel';
 import { SurfaceCityRoster } from './SurfaceCityRoster';
+import { ColonyEfficiencyBar } from '../../ui/ColonyEfficiencyBar';
 import { Badge, Button, GlassDrawer, Select, Tabs, TelemetryStat, type SelectOption } from '../../../ui';
 import type { SurfaceDisplayMode } from './SurfaceTopToolbar';
 
@@ -31,6 +33,7 @@ export interface SurfaceDossierDrawerProps {
   ecosystem: PlanetaryEcosystemSummary;
   fungiEcosystem: PlanetaryFungiSummary;
   colonyDesignation?: ColonyDesignation;
+  spawnedColony?: SpawnedColony | null;
   empireColor?: string;
   cityCount?: number;
   cityMode?: ColonyCityPlacementMode;
@@ -60,6 +63,7 @@ export const SurfaceDossierDrawer: React.FC<SurfaceDossierDrawerProps> = ({
   ecosystem,
   fungiEcosystem,
   colonyDesignation,
+  spawnedColony,
   empireColor,
   cityCount,
   cityMode = 'land',
@@ -305,6 +309,11 @@ export const SurfaceDossierDrawer: React.FC<SurfaceDossierDrawerProps> = ({
                       />
                     )}
                   </div>
+                  {spawnedColony && (
+                    <div className="p-2.5 rounded-sm bg-fill-1 border border-line">
+                      <ColonyEfficiencyBar colony={spawnedColony} variant="full" />
+                    </div>
+                  )}
                   {onLandInColonyCity && (
                     <Button
                       variant="secondary"

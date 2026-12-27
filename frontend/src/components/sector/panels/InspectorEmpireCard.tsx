@@ -4,6 +4,7 @@ import type { SectorHexSystem } from '../../../core/data/sectorData';
 import type { SectorEmpire } from '../../../core/data/empireData';
 import { parsePlanetKey } from '../../../core/data/empireSession';
 import { Badge, Button, TelemetryStat } from '../../ui';
+import { ColonyEfficiencyBar } from '../../stargen/ui/ColonyEfficiencyBar';
 import type {
   ColonyPopulationEntry,
   SystemPopulationSummary,
@@ -102,30 +103,32 @@ export const InspectorEmpireCard: React.FC<InspectorEmpireCardProps> = ({
         )}
 
         {systemPlanetKeys.length > 0 && (
-          <div className="p-2 rounded-sm bg-surface-2 border border-line space-y-1">
+          <div className="p-2 rounded-sm bg-surface-2 border border-line space-y-1.5">
             <div className="zk-label">Imperial Colonies ({systemPlanetKeys.length})</div>
             {systemPlanetKeys.map((k) => {
               const parsed = parsePlanetKey(k);
               const des = systemEmpire.planetDesignations?.[k] || 'Colony';
               const popEntry = colonyPopulations?.get(k);
               return (
-                <div
-                  key={k}
-                  className="flex items-center justify-between gap-2 text-[11px] py-0.5"
-                >
-                  <span className="text-ink truncate">
-                    {parsed.label || parsed.planetRole.toUpperCase()}
-                  </span>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {popEntry && (
-                      <span className="zk-num text-[10px] text-ink-2">
-                        {popEntry.formatted}
-                      </span>
-                    )}
-                    <Badge tone="signal" variant="soft">
-                      {des}
-                    </Badge>
+                <div key={k} className="space-y-1 py-0.5">
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="text-ink truncate">
+                      {parsed.label || parsed.planetRole.toUpperCase()}
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {popEntry && (
+                        <span className="zk-num text-[10px] text-ink-2">
+                          {popEntry.formatted}
+                        </span>
+                      )}
+                      <Badge tone="signal" variant="soft">
+                        {des}
+                      </Badge>
+                    </div>
                   </div>
+                  {popEntry?.colony && (
+                    <ColonyEfficiencyBar colony={popEntry.colony} variant="compact" />
+                  )}
                 </div>
               );
             })}

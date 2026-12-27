@@ -14,6 +14,7 @@ import { clamp } from '../math/mathUtils';
 import { computeHabitability } from './habitability';
 import type {
   ColonyEconomyBreakdown,
+  ColonyEfficiencyRating,
   ColonyRole,
   HabitabilityOptions,
   HabitabilityPlanetEnv,
@@ -186,6 +187,45 @@ export function computeProductivityMultiplier(
   }
 }
 
+const ENV_PROD_BOUNDS: Record<ColonyRole, readonly [number, number]> = {
+  large_colony: [0.35, 1.50],
+  small_colony: [0.35, 1.50],
+  agri_world: [0.40, 2.10],
+  industrial_hub: [0.45, 2.00],
+  mining_station: [3.15, 12.0],
+  energy_station: [3.60, 13.5],
+  research_station: [3.60, 14.5],
+};
+
+/**
+ * Computes a composite `[0..100]` colony efficiency score from:
+ *   - 50% role-normalized environmental productivity suitability (`prodMult`)
+ *   - 25% upkeep-overhead efficiency (`1 / habPenalty`)
+ *   - 25% net credit return margin (`(gross - upkeep) / gross`)
+ */
+export function computeColonyEfficiency(
+  role: ColonyRole,
+  prodMult: number,
+  habPenalty: number,
+  grossValue: number,
+  upkeepValue: number
+): { efficiencyPct: number; efficiencyRating: ColonyEfficiencyRating } {
+  const [lo, hi] = ENV_PROD_BOUNDS[role];
+  const envScore = clamp((prodMult - lo) / Math.max(0.01, hi - lo), 0, 1);
+  const upkeepScore = clamp(1.0 / Math.max(1.0, habPenalty), 0, 1);
+  const netRatio = grossValue > 0 ? clamp((grossValue - upkeepValue) / grossValue, -0.5, 1.0) : -0.5;
+  const marginScore = clamp((netRatio + 0.5) / 1.5, 0, 1);
+  const efficiencyPct = Math.round(
+    clamp((envScore * 0.50 + upkeepScore * 0.25 + marginScore * 0.25) * 100, 0, 100)
+  );
+  let efficiencyRating: ColonyEfficiencyRating = 'Critical';
+  if (efficiencyPct >= 80) efficiencyRating = 'Optimal';
+  else if (efficiencyPct >= 60) efficiencyRating = 'High';
+  else if (efficiencyPct >= 40) efficiencyRating = 'Moderate';
+  else if (efficiencyPct >= 25) efficiencyRating = 'Low';
+  return { efficiencyPct, efficiencyRating };
+}
+
 export interface ComputeColonyEconomyParams {
   role: ColonyRole;
   /** Population in billions (0.01 = 10M, 0.1 = 100M, 1.0 = 1B, 10.0 = 10B). */
@@ -264,12 +304,21 @@ export function computeColonyEconomy(
   const grossValue = bundleValue(production);
   const upkeepValue = bundleValue(upkeep);
   const netValue = round2(grossValue - upkeepValue);
+  const { efficiencyPct, efficiencyRating } = computeColonyEfficiency(
+    params.role,
+    params.prodMult,
+    habPenalty,
+    grossValue,
+    upkeepValue
+  );
 
   return {
     effectivePop,
     techMult,
     prodMult: params.prodMult,
     habPenalty,
+    efficiencyPct,
+    efficiencyRating,
     production,
     upkeep,
     net,

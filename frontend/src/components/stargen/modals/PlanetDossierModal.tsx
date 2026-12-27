@@ -18,6 +18,12 @@ import {
 import type { ExportFormatType } from '../../../core/api/architectApi';
 import { downloadTextFile } from '../../../core/api/exportHelpers';
 import type { ColonyDesignation, SectorEmpire } from '../../../core/data/empireData';
+import {
+  extractPlanetEnvFromBody,
+  getOrSpawnColony,
+  mapDesignationToColonyRole,
+  resolveSpeciesHomeworldProfile,
+} from '../../../core/economy';
 import { getProceduralPlanetIconDataUrl } from '../ProceduralPlanetPortrait';
 import { ProceduralPlanetPortrait } from '../ProceduralPlanetPortrait';
 import { PlanetaryChemistrySection } from '../surface/PlanetaryChemistrySection';
@@ -98,6 +104,25 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
     showExportPanel,
     exportFormat,
   });
+
+  const spawnedColony = React.useMemo(() => {
+    if (!d || !planetClaimInfo) return null;
+    const env = extractPlanetEnvFromBody(d.hostPlanet, d.activeMoon);
+    const species = resolveSpeciesHomeworldProfile(planetClaimInfo.empire);
+    const role = mapDesignationToColonyRole(planetClaimInfo.designation, env);
+    const cacheKey = `${planetClaimInfo.key}|${planetClaimInfo.empire.id}|${planetClaimInfo.designation}`;
+    const techLevel =
+      d.stationReport?.tech?.techLevel !== undefined
+        ? Math.min(1, d.stationReport.tech.techLevel / 10)
+        : 0.35;
+    return getOrSpawnColony(cacheKey, {
+      id: cacheKey,
+      role,
+      planet: env,
+      speciesHomeworld: species,
+      techLevel,
+    });
+  }, [d, planetClaimInfo]);
 
   if (!d) return null;
 
@@ -475,6 +500,7 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
               isMoon={d.isMoon}
               selectedEntity={selectedEntity}
               planetClaimInfo={planetClaimInfo}
+              spawnedColony={spawnedColony}
               sectorEmpires={sectorEmpires}
               targetEmpireId={targetEmpireId}
               setTargetEmpireId={setTargetEmpireId}

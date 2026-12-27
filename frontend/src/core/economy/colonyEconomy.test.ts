@@ -319,4 +319,66 @@ describe('Colony population, productivity, semi-log economy & system rollup', ()
     );
     expect(['Surplus', 'Balanced', 'Deficit']).toContain(total.balanceLabel);
   });
+
+  it('computes colony efficiency ratings reflecting env suitability, upkeep, and tech level', () => {
+    const homeworldCap = spawnColony({
+      id: 'eff-home',
+      role: 'large_colony',
+      planet: EARTH_ENV,
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.6,
+      rngValue: 0.5,
+    });
+    expect(homeworldCap.economy.efficiencyPct).toBeGreaterThanOrEqual(85);
+    expect(homeworldCap.economy.efficiencyRating).toBe('Optimal');
+
+    const harshLarge = spawnColony({
+      id: 'eff-harsh-large',
+      role: 'large_colony',
+      planet: { ...EARTH_ENV, isBarren: true, totalPressureAtm: 0, tempK: 140, isFrozen: true },
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.35,
+      rngValue: 0.5,
+    });
+    expect(harshLarge.economy.efficiencyPct).toBeLessThanOrEqual(30);
+    expect(['Low', 'Critical']).toContain(harshLarge.economy.efficiencyRating);
+
+    const richMine = spawnColony({
+      id: 'eff-rich-mine',
+      role: 'mining_station',
+      planet: { ...EARTH_ENV, ironContent: 0.95 },
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.5,
+      rngValue: 0.5,
+    });
+    const poorFrozenMine = spawnColony({
+      id: 'eff-poor-mine',
+      role: 'mining_station',
+      planet: { ...EARTH_ENV, ironContent: 0.05, isFrozen: true, tempK: 100 },
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.5,
+      rngValue: 0.5,
+    });
+    expect(richMine.economy.efficiencyPct).toBeGreaterThanOrEqual(65);
+    expect(poorFrozenMine.economy.efficiencyPct).toBeLessThanOrEqual(35);
+    expect(richMine.economy.efficiencyPct).toBeGreaterThan(poorFrozenMine.economy.efficiencyPct + 35);
+
+    const lowTech = spawnColony({
+      id: 'eff-low-tech',
+      role: 'industrial_hub',
+      planet: EARTH_ENV,
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.0,
+      rngValue: 0.5,
+    });
+    const highTech = spawnColony({
+      id: 'eff-high-tech',
+      role: 'industrial_hub',
+      planet: EARTH_ENV,
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 1.0,
+      rngValue: 0.5,
+    });
+    expect(highTech.economy.efficiencyPct).toBeGreaterThanOrEqual(lowTech.economy.efficiencyPct);
+  });
 });
