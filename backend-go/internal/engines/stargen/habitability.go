@@ -15,8 +15,8 @@ func buildAmmoniaBiosphereDesc(
 	if !ctx.isWhiteDwarf {
 		ageCut := 3.5
 		prob := defaultComplexProb
-		if ctx.isGKStar {
-			ageCut = 3.0
+		if ctx.isFGKStar {
+			ageCut = 2.6
 			prob = gkComplexProb
 		}
 		if ctx.z.Age >= ageCut && h.random() < prob {
@@ -66,12 +66,12 @@ func synthesizeCoolAtmo(
 				bioNH3Chance = 0
 			} else if ctx.isWhiteDwarf {
 				bioNH3Chance = 0.008
-			} else if ctx.isGKStar {
-				bioNH3Chance = 0.35
+			} else if ctx.isFGKStar {
+				bioNH3Chance = 0.42
 			}
 			minAge := 2.0
-			if ctx.isGKStar {
-				minAge = 1.7
+			if ctx.isFGKStar {
+				minAge = 1.5
 			}
 			bioNH3 := ctx.z.Age >= minAge && h.random() < bioNH3Chance
 			if bioNH3 {
@@ -79,7 +79,7 @@ func synthesizeCoolAtmo(
 				if st.teq+ghDelta(*pC, *pN, pH, pMBio, 0, *pNH3, 0, st.teq, st.grav) <= 265 {
 					*pM = pMBio
 				}
-				desc := buildAmmoniaBiosphereDesc(ctx, isContinentalNH3, hasIcebergContinents, magField.ShieldingEfficiencyPct >= 50, 0.52, 0.45, h)
+				desc := buildAmmoniaBiosphereDesc(ctx, isContinentalNH3, hasIcebergContinents, magField.ShieldingEfficiencyPct >= 50, 0.58, 0.45, h)
 				*biosphereDesc = &desc
 				st.atmoType = "N2-NH3-CH4 Cryo-Biosphere Sky (Ammonia Life)"
 				if isContinentalNH3 || hasIcebergContinents {
@@ -191,16 +191,16 @@ func synthesizeCryogenicAtmo(
 			bioNH3OuterChance = 0
 		} else if ctx.isWhiteDwarf {
 			bioNH3OuterChance = 0.008
-		} else if ctx.isGKStar {
-			bioNH3OuterChance = 0.32
+		} else if ctx.isFGKStar {
+			bioNH3OuterChance = 0.38
 		}
 		minAge := 2.0
-		if ctx.isGKStar {
-			minAge = 1.7
+		if ctx.isFGKStar {
+			minAge = 1.5
 		}
 		bioNH3 := ctx.z.Age >= minAge && h.random() < bioNH3OuterChance
 		if bioNH3 {
-			desc := buildAmmoniaBiosphereDesc(ctx, isContinentalNH3, hasIcebergContinents, magField.ShieldingEfficiencyPct >= 50, 0.50, 0.42, h)
+			desc := buildAmmoniaBiosphereDesc(ctx, isContinentalNH3, hasIcebergContinents, magField.ShieldingEfficiencyPct >= 50, 0.55, 0.42, h)
 			*biosphereDesc = &desc
 			st.atmoType = "H2-N2-NH3 Cryo-Biosphere Sky (Ammonia Life)"
 			if isContinentalNH3 || hasIcebergContinents {

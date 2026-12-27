@@ -68,6 +68,10 @@ describe('Stage 3 unified planet params builder, cube-sphere & TSL atlas materia
     expect(gg.maxElevationMeters).toBe(0);
     expect(gg.planetSeed).not.toBe(p1.planetSeed);
 
+    const ggPal = derivePlanetVisualPalette(GAS_GIANT_BODY);
+    expect(ggPal.isNoSurface).toBe(true);
+    expect(ggPal.defaultCloudCoverage).toBe(0);
+
     // Relief scaling across Earth (10.5 km), Mars-like, very low-g moon, and high-g super-Earth
     expect(p1.maxElevationMeters).toBeGreaterThanOrEqual(9500);
     expect(p1.maxElevationMeters).toBeLessThanOrEqual(12000);

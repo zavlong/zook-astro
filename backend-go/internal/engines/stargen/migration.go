@@ -212,7 +212,11 @@ func partitionDiskAndMigrate(ctx *zoneContext, bodies []rawOrbitBody, h rngHelpe
 				g2 = gtsC[1]
 			}
 			brk := g2 != nil && g1.massEarth >= 110 && g2.massEarth/g1.massEarth >= 0.22 && g2.a/g1.a <= 2.15 && ctx.z.FeH < 0.15
-			if !brk && h.random() < 0.34 {
+			sweepProb := 0.34
+			if ctx.isFGKStar {
+				sweepProb = 0.30
+			}
+			if !brk && h.random() < sweepProb {
 				isHotJupiterPark := h.random() < 0.46
 				cCnt := 1
 				if !isHotJupiterPark && len(gtsC) >= 3 && ctx.z.FeH >= 0.08 && h.random() < 0.55 {

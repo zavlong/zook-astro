@@ -555,7 +555,7 @@ export function derivePlanetVisualPalette(
   }
 
   const defaultCloudCoverage = info.isNoSurface
-    ? 0.85
+    ? 0.0
     : info.pressureBar < 0.005
       ? 0.0
       : info.isCloudShrouded

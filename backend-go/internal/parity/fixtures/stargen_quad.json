@@ -1954,7 +1954,7 @@
                       "scKm": 0,
                       "siKm": 0,
                       "solvent": "Silicate Magma",
-                      "state": "Surface Silicate Lava Seas \u0026 Volcanic Crust (8% Coverage)"
+                      "state": "Surface Silicate Lava Seas & Volcanic Crust (8% Coverage)"
                     },
                     "iceFrac": 0,
                     "id": "m_6_1",
@@ -2702,7 +2702,7 @@
                   "scKm": 0,
                   "siKm": 0,
                   "solvent": "Silicate Magma",
-                  "state": "Surface Liquid Lava/Magma Seas \u0026 Volcanic Continents (49% Liquid Coverage)"
+                  "state": "Surface Liquid Lava/Magma Seas & Volcanic Continents (49% Liquid Coverage)"
                 },
                 "iceFrac": 0,
                 "incDeg": 5.14,
@@ -2874,10 +2874,10 @@
             "lum": 0.10620608026880149,
             "mass": 0.641,
             "probs": {
-              "A": 0.09891169908610943,
-              "B": 0.28006812179764623,
-              "C": 0.3588606997534755,
-              "D": 0.26215947936276884
+              "A": 0.09482809011319271,
+              "B": 0.2685053976126624,
+              "C": 0.3853303916460085,
+              "D": 0.2513361206281364
             },
             "remnantType": null,
             "starCategory": "Main Sequence",
@@ -2989,7 +2989,7 @@
                       "scKm": 0,
                       "siKm": 0,
                       "solvent": "Silicate Magma",
-                      "state": "Surface Silicate Lava Seas \u0026 Volcanic Crust (8% Coverage)"
+                      "state": "Surface Silicate Lava Seas & Volcanic Crust (8% Coverage)"
                     },
                     "iceFrac": 0,
                     "id": "m_1_1",
@@ -3053,7 +3053,7 @@
                       "scKm": 0,
                       "siKm": 0,
                       "solvent": "Silicate Magma",
-                      "state": "Surface Silicate Lava Seas \u0026 Volcanic Crust (8% Coverage)"
+                      "state": "Surface Silicate Lava Seas & Volcanic Crust (8% Coverage)"
                     },
                     "iceFrac": 0,
                     "id": "m_1_2",

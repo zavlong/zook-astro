@@ -206,7 +206,11 @@ func synthesizeVolatilePlanetAtmo(
 	}
 	isPastOceanRunaway := st.teq > runawayTeq || st.sEff > sRunaway*1.25
 	isBoneDrySurvivor := hasCont && b.iceFrac < 0.004 && st.teq <= 325 && st.sEff <= 1.85
-	isUnbufferedOceanGreenhouse := !hasCont && (st.teq > 272 || rH2 >= 1.5 || (st.teq >= 242 && h.random() < 0.48))
+	unbufProb := 0.48
+	if ctx.isFGKStar {
+		unbufProb = 0.40
+	}
+	isUnbufferedOceanGreenhouse := !hasCont && (st.teq > 272 || rH2 >= 1.5 || (st.teq >= 242 && h.random() < unbufProb))
 
 	if (isPastOceanRunaway && !isBoneDrySurvivor) || (!hasCont && st.teq >= 278) || (tPot >= 335 && (rH2 >= 1.5 || isUnbufferedOceanGreenhouse)) {
 		pC = avCO2
@@ -378,17 +382,19 @@ func synthesizeTemperateAtmo(
 		canBeLiquidCO2 := b.iceFrac < 0.005 && avCO2 >= 5.5 && tAtMinCO2 <= 301.0 && tAtMaxCO2 >= 220.0
 
 		sulfurChance := 0.08
-		if ctx.isGKStar {
-			sulfurChance = 0.04
+		co2SeaChance := 0.10
+		if ctx.isFGKStar {
+			sulfurChance = 0.03
+			co2SeaChance = 0.07
 		}
 		isDesiccatedSulfur := b.iceFrac < 0.003 && st.teq >= 220 && h.random() < sulfurChance
-		isHighPressureCO2 := !isDesiccatedSulfur && canBeLiquidCO2 && h.random() < 0.10
+		isHighPressureCO2 := !isDesiccatedSulfur && canBeLiquidCO2 && h.random() < co2SeaChance
 		aridChance := 0.18
-		if ctx.isGKStar && st.teq < 280 {
+		if ctx.isFGKStar && st.teq < 280 {
 			aridChance = 0.12
-		} else if ctx.isGKStar && st.teq < 295 {
+		} else if ctx.isFGKStar && st.teq < 295 {
 			aridChance = 0.15
-		} else if st.teq >= 295 || !ctx.isGKStar {
+		} else if st.teq >= 295 || !ctx.isFGKStar {
 			aridChance = 0.22
 		}
 		isAridDesert := !isDesiccatedSulfur && !isHighPressureCO2 && b.iceFrac < 0.008 && h.random() < aridChance
@@ -440,10 +446,14 @@ func synthesizeTemperateAtmo(
 				bioAridChance = 0
 			} else if ctx.isWhiteDwarf {
 				bioAridChance = 0.01
-			} else if ctx.isGKStar {
-				bioAridChance = 0.20
+			} else if ctx.isFGKStar {
+				bioAridChance = 0.24
 			}
-			bioArid := ctx.z.Age >= 2.0 && *pC < 1.5 && h.random() < bioAridChance
+			minAridAge := 2.0
+			if ctx.isFGKStar {
+				minAridAge = 1.6
+			}
+			bioArid := ctx.z.Age >= minAridAge && *pC < 1.5 && h.random() < bioAridChance
 			if bioArid {
 				*pO = *pN * h.rand(0.08, 0.22)
 				*pM = 0.0001
@@ -492,12 +502,12 @@ func synthesizeTemperateAtmo(
 				bioChance = 0
 			} else if ctx.isWhiteDwarf {
 				bioChance = 0.025
-			} else if ctx.isGKStar {
-				bioChance = 0.88
+			} else if ctx.isFGKStar {
+				bioChance = 0.91
 			}
 			minBioAge := 1.5
-			if ctx.isGKStar {
-				minBioAge = 1.2
+			if ctx.isFGKStar {
+				minBioAge = 1.0
 			}
 			bio := ctx.z.Age >= minBioAge && *pC < 4.5 && h.random() < bioChance
 			if bio {
@@ -506,8 +516,8 @@ func synthesizeTemperateAtmo(
 					desc = "Active Unicellular Radiotolerant Microbial Biosphere (White Dwarf Relic)"
 				} else if magField.ShieldingEfficiencyPct >= 35 {
 					ageCut := 2.6
-					if ctx.isGKStar {
-						ageCut = 2.2
+					if ctx.isFGKStar {
+						ageCut = 1.9
 					}
 					if ctx.z.Age >= ageCut {
 						desc = "Active Multicellular Aerobic (O2-N2) Continental & Marine Biosphere"
@@ -516,8 +526,8 @@ func synthesizeTemperateAtmo(
 					}
 				} else {
 					ageCut := 3.0
-					if ctx.isGKStar {
-						ageCut = 2.6
+					if ctx.isFGKStar {
+						ageCut = 2.3
 					}
 					if ctx.z.Age >= ageCut {
 						desc = "Active Multicellular Pelagic & Benthic Marine Biosphere (Radiotolerant Terrestrial Algal Mats)"
@@ -558,12 +568,12 @@ func synthesizeTemperateAtmo(
 			bioPelagicChance = 0
 		} else if ctx.isWhiteDwarf {
 			bioPelagicChance = 0.015
-		} else if ctx.isGKStar {
-			bioPelagicChance = 0.56
+		} else if ctx.isFGKStar {
+			bioPelagicChance = 0.64
 		}
 		minBioAge := 1.5
-		if ctx.isGKStar {
-			minBioAge = 1.2
+		if ctx.isFGKStar {
+			minBioAge = 1.0
 		}
 		bioPelagic := ctx.z.Age >= minBioAge && *pC < 6.0 && h.random() < bioPelagicChance
 		if bioPelagic {
@@ -574,8 +584,8 @@ func synthesizeTemperateAtmo(
 			} else {
 				isShielded := magField.ShieldingEfficiencyPct >= 50
 				ageCut := 3.0
-				if ctx.isGKStar {
-					ageCut = 2.6
+				if ctx.isFGKStar {
+					ageCut = 2.2
 				}
 				if ctx.z.Age >= ageCut {
 					if isShielded {

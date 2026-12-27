@@ -18,7 +18,7 @@ type zoneContext struct {
 	isNeutronOrBH      bool
 	isWhiteDwarf       bool
 	isDirectWhiteDwarf bool
-	isGKStar           bool
+	isFGKStar          bool
 	wdProgenitorMass   float64
 	wdProgenitorLum    float64
 	formMass           float64
@@ -105,10 +105,11 @@ func buildZoneContext(z ZoneInput, h rngHelpers) zoneContext {
 	}
 
 	specUpper := strings.ToUpper(strings.TrimSpace(z.StarSpectralType))
-	isGKStar := !isNeutronOrBH && !isWhiteDwarf && (strings.HasPrefix(specUpper, "G") ||
+	isFGKStar := !isNeutronOrBH && !isWhiteDwarf && (strings.HasPrefix(specUpper, "F") ||
+		strings.HasPrefix(specUpper, "G") ||
 		strings.HasPrefix(specUpper, "K") ||
-		strings.Contains(z.Title, "(G") || strings.Contains(z.Title, "(K") ||
-		(strings.Contains(specUpper, "CIRCUMBINARY") && z.StarTeff != nil && *z.StarTeff >= 3700 && *z.StarTeff <= 6050))
+		strings.Contains(z.Title, "(F") || strings.Contains(z.Title, "(G") || strings.Contains(z.Title, "(K") ||
+		(strings.Contains(specUpper, "CIRCUMBINARY") && z.StarTeff != nil && *z.StarTeff >= 3700 && *z.StarTeff <= 7400))
 
 	aSnow := math.Max(0.04, 2.7*math.Sqrt(z.Lum))
 	aSnowForm := math.Max(0.04, 2.7*math.Sqrt(formLum))
@@ -128,6 +129,9 @@ func buildZoneContext(z ZoneInput, h rngHelpers) zoneContext {
 	wC := 0.0
 	if inOk && outOk {
 		wC = 1.55 * math.Exp(-math.Pow(lnM+0.15, 2)/0.72)
+		if isFGKStar {
+			wC *= 1.12
+		}
 	}
 	wD := 0.08 + 1.4*math.Exp(-z.Age/0.35) + 0.25*math.Max(0, formMass-1.4) + 0.55*math.Exp(-mSol/0.12)
 	wT := wA + wB + wC + wD
@@ -149,7 +153,7 @@ func buildZoneContext(z ZoneInput, h rngHelpers) zoneContext {
 
 	return zoneContext{
 		z: z, isNeutronOrBH: isNeutronOrBH, isWhiteDwarf: isWhiteDwarf, isDirectWhiteDwarf: isDirectWD,
-		isGKStar: isGKStar, wdProgenitorMass: wdProgMass, wdProgenitorLum: wdProgLum,
+		isFGKStar: isFGKStar, wdProgenitorMass: wdProgMass, wdProgenitorLum: wdProgLum,
 		formMass: formMass, formLum: formLum, formAIn: formAIn, formAOut: formAOut,
 		aSnow: aSnow, aSnowForm: aSnowForm, mScale: math.Pow(10, z.FeH), arch: arch, probs: probs,
 	}
@@ -237,9 +241,13 @@ func generateBirthOrbits(ctx *zoneContext, h rngHelpers) []rawOrbitBody {
 
 	case "C":
 		nIn := h.randInt(3, 5)
+		maxInnerA := 0.64 * ctx.aSnowForm
+		if ctx.isFGKStar {
+			maxInnerA = 0.68 * ctx.aSnowForm
+		}
 		acC := math.Max(ctx.formAIn*h.rand(1.12, 2.1), ctx.aSnowForm*h.rand(0.032, 0.11))
 		var prC *rawOrbitBody
-		for iC := 0; iC < nIn && acC <= 0.64*ctx.aSnowForm && acC <= 0.5*ctx.formAOut; iC++ {
+		for iC := 0; iC < nIn && acC <= maxInnerA && acC <= 0.5*ctx.formAOut; iC++ {
 			ev := safeE(acC, h.rand(0.005, 0.075), prC, 1.18)
 			bodies = append(bodies, rawOrbitBody{kind: "planet", role: "terrestrial", a: jsToFixed(acC, 4), e: &ev})
 			prC = &bodies[len(bodies)-1]

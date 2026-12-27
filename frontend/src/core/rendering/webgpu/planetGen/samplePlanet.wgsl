@@ -592,19 +592,22 @@ fn samplePlanetWithPlate(dir: vec3<f32>, plateIn: vec3<f32>, p: PlanetParams) ->
     moisture = mix(1.0, landMoisture, landMask);
   }
 
-  // 5. Meteorological Cloud Density [0..1]
-  let cloudDensity = evalMeteorologicalCloudDensity(
-    d,
-    axis,
-    sinLat,
-    effAbsLatDeg,
-    tiltDeg,
-    inv,
-    hasSurfaceSea,
-    landMask,
-    moisture,
-    p
-  );
+  // 5. Meteorological Cloud Density [0..1] (disabled for gas/ice/supercritical envelopes)
+  var cloudDensity: f32 = 0.0;
+  if (p.tectonicMode != 4u) {
+    cloudDensity = evalMeteorologicalCloudDensity(
+      d,
+      axis,
+      sinLat,
+      effAbsLatDeg,
+      tiltDeg,
+      inv,
+      hasSurfaceSea,
+      landMask,
+      moisture,
+      p
+    );
+  }
 
   return PlanetSampleDetail(vec4<f32>(elevation, temperature, moisture, cloudDensity), plate, midRelief);
 }
@@ -796,6 +799,9 @@ fn samplePlanet(dir: vec3<f32>, p: PlanetParams) -> vec4<f32> {
 // Fast pure cloud-field query matching `samplePlanetWithPlate`'s cloud channel without
 // running tectonic plate Voronoi or mid-level relief noise (used per-pixel in sky raymarch).
 fn samplePlanetCloudField(dir: vec3<f32>, p: PlanetParams) -> f32 {
+  if (p.tectonicMode == 4u) {
+    return 0.0;
+  }
   let d = normalize(dir);
   let rawAxisLen = length(p.spinAxis);
   let axis = select(vec3<f32>(0.0, 1.0, 0.0), p.spinAxis / rawAxisLen, rawAxisLen > 0.001);

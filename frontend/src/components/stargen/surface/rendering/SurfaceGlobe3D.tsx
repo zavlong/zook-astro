@@ -248,7 +248,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
 
   const cloudFallbackHandle = useMemo(
     () =>
-      isWebGpu
+      isWebGpu || visualPalette.isNoSurface
         ? null
         : createTSLFallbackCloudLayerMaterial({
             params: planetParams,
@@ -257,7 +257,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
             isWorldLight: true,
             lightDir: LIGHTING_SUN_POSITIONS.dayside,
           }),
-    [isWebGpu]
+    [isWebGpu, visualPalette.isNoSurface]
   );
   useEffect(() => () => cloudFallbackHandle?.dispose(), [cloudFallbackHandle]);
 
@@ -266,7 +266,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   }, [cloudFallbackHandle, planetParams, visualPalette]);
 
   const cloudAtlasHandle = useMemo(() => {
-    if (!rendererAtlas) return null;
+    if (!rendererAtlas || visualPalette.isNoSurface) return null;
     return createTSLAtlasCloudLayerMaterial({
       atlasTexture: rendererAtlas.threeTexture,
       palette: visualPalette,
@@ -275,7 +275,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       isWorldLight: true,
       lightDir: LIGHTING_SUN_POSITIONS.dayside,
     });
-  }, [rendererAtlas]);
+  }, [rendererAtlas, visualPalette.isNoSurface]);
   useEffect(() => () => cloudAtlasHandle?.dispose(), [cloudAtlasHandle]);
 
   // Populate/ensure root tiles in GPU atlas and update layer indices in-place.

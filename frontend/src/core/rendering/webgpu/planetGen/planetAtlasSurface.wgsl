@@ -275,9 +275,10 @@ fn evaluateLayerColor(
   var biomeCol = mix(landCol, waterCol, oceanMask);
 
   if (u.isNoSurface > 0.5) {
-    let bandT = smootherstep(0.28, 0.72, sin(dir.y * 18.0 + raw.r * 6.0) * 0.5 + 0.5);
+    let bandT = smootherstep(0.24, 0.76, sin(dir.y * 18.0 + raw.r * 6.0) * 0.5 + 0.5);
+    let fineBelt = smootherstep(0.35, 0.85, sin(dir.y * 42.0 - raw.r * 4.5) * 0.5 + 0.5);
     biomeCol = mix(u.oceanDeep.rgb, u.landLow.rgb, bandT);
-    biomeCol = mix(biomeCol, u.cloud.rgb, cloudD * 0.45);
+    biomeCol = mix(biomeCol, mix(u.oceanShallow.rgb, u.landHigh.rgb, 0.5), fineBelt * 0.22);
   }
 
   // Discrete CityPoint Biomes & Districts: Spaceport (4u), OceanPort (5u), Downtown (1u), Suburbs (2u)

@@ -113,7 +113,6 @@ function getSharedFallbackColorNode() {
     const uLandHigh = materialReference('userData.landHigh', 'color');
     const uFlora = materialReference('userData.flora', 'color');
     const uIce = materialReference('userData.ice', 'color');
-    const uCloud = materialReference('userData.cloud', 'color');
     const uAtmo = materialReference('userData.atmo', 'color');
     const uAtmoOpacity = materialReference('userData.atmoOpacity', 'float');
     const uSeaLevel = materialReference('userData.seaLevel', 'float');
@@ -164,11 +163,12 @@ function getSharedFallbackColorNode() {
     const surfBase = mix(landCol, oceanCol, oceanMask).toVar();
     surfBase.assign(mix(surfBase, vec3(uIce), polarIce.mul(0.85)));
 
-    // Banded gas/ice giant envelope when isNoSurface > 0.5
+    // Banded gas/ice giant envelope when isNoSurface > 0.5 (no separate cloud blotches)
     const bandCoord = p.y.mul(16.0).add(n0.mul(3.4)).add(n1.mul(1.2));
-    const bandT = smoothstep(0.18, 0.82, sin(bandCoord).mul(0.5).add(0.5));
+    const bandT = smoothstep(0.24, 0.76, sin(bandCoord).mul(0.5).add(0.5));
+    const fineBelt = smoothstep(0.35, 0.85, sin(p.y.mul(38.0).sub(n0.mul(2.4)).add(n1.mul(0.9))).mul(0.5).add(0.5));
     const gasCol = mix(vec3(uOceanDeep), vec3(uLandLow), bandT);
-    const gasFinal = mix(gasCol, vec3(uCloud), smoothstep(0.42, 0.88, n1).mul(0.42));
+    const gasFinal = mix(gasCol, mix(vec3(uOceanShallow), vec3(uLandHigh), 0.5), fineBelt.mul(0.22));
     surfBase.assign(mix(surfBase, gasFinal, uIsNoSurface));
 
     const geomNdl = dot(geomN, L);

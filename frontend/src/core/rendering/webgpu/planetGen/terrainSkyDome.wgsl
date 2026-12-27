@@ -212,10 +212,10 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
 
   // Two-layer curved spherical-shell volumetric cloud canopy driven by `samplePlanetCloudField`
   let cloudCov = clamp(s.cloudColor.w, 0.0, 1.0);
-  if (cloudCov > 0.01 && atmo > 0.02 && elev > 0.012) {
+  let isNoSurf = s.cloudShellParams.y > 0.5;
+  if (!isNoSurf && cloudCov > 0.01 && atmo > 0.02 && elev > 0.012) {
     let seed = u32(s.anchorDir.w) + 991u;
     let rShellKm = max(120.0, s.cloudShellParams.x);
-    let isNoSurf = s.cloudShellParams.y > 0.5;
     let windKm = s.sunDir.w * 0.14;
     let camOff = vec3<f32>(s.east.w * 0.15 + windKm, 0.0, s.north.w * 0.15 + windKm * 0.45);
     let mu = max(0.0, dot(ray, L));

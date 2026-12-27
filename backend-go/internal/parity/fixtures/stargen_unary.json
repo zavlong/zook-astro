@@ -275,7 +275,7 @@
                   "scKm": 0,
                   "siKm": 0,
                   "solvent": "H2SO4",
-                  "state": "Surface Liquid H2SO4 Acid Seas \u0026 Sulfate-Basalt Continents (70% Liquid Coverage)"
+                  "state": "Surface Liquid H2SO4 Acid Seas & Sulfate-Basalt Continents (70% Liquid Coverage)"
                 },
                 "iceFrac": 0,
                 "incDeg": 1.09,
@@ -341,14 +341,14 @@
                 "hostStarSpectralType": "G5V",
                 "hostStarTeff": 5591,
                 "hydrosphere": {
-                  "biosphere": "Active Multicellular Aerobic (O2-N2) Continental \u0026 Marine Biosphere",
+                  "biosphere": "Active Multicellular Aerobic (O2-N2) Continental & Marine Biosphere",
                   "coveragePct": 32,
                   "iceKm": 0,
                   "liqKm": 4,
                   "scKm": 0,
                   "siKm": 0,
                   "solvent": "H2O",
-                  "state": "Surface Liquid H2O Marine Oceans \u0026 Continental Landmasses (32% Liquid Coverage)"
+                  "state": "Surface Liquid H2O Marine Oceans & Continental Landmasses (32% Liquid Coverage)"
                 },
                 "iceFrac": 0,
                 "incDeg": 1.17,
@@ -1226,10 +1226,10 @@
             "lum": 0.8178932159999999,
             "mass": 1,
             "probs": {
-              "A": 0.18335430450461418,
-              "B": 0.16567923098405166,
-              "C": 0.6180015812915409,
-              "D": 0.03296488321979334
+              "A": 0.17069549425997357,
+              "B": 0.15424071061676836,
+              "C": 0.6443748126658905,
+              "D": 0.030688982457367554
             },
             "remnantType": null,
             "starCategory": "Main Sequence",
@@ -1530,7 +1530,7 @@
                   "scKm": 0,
                   "siKm": 0,
                   "solvent": "NH3-H2O",
-                  "state": "Saturated Liquid NH3-H2O Seas \u0026 Continent-Sized Precipitated H2O Icebergs over Ice VI (36% Liquid Coverage)"
+                  "state": "Saturated Liquid NH3-H2O Seas & Continent-Sized Precipitated H2O Icebergs over Ice VI (36% Liquid Coverage)"
                 },
                 "iceFrac": 0.5556,
                 "incDeg": 0.3,
@@ -1602,7 +1602,7 @@
                   "scKm": 0,
                   "siKm": 0,
                   "solvent": "CH4-C2H6",
-                  "state": "Surface CH4/C2H6 Hydrocarbon Seas \u0026 Cryo-Bedrock Continents (31% Coverage) + Subsurface H2O-NH3 Ocean"
+                  "state": "Surface CH4/C2H6 Hydrocarbon Seas & Cryo-Bedrock Continents (31% Coverage) + Subsurface H2O-NH3 Ocean"
                 },
                 "iceFrac": 0.5556,
                 "incDeg": 1.18,
@@ -2112,7 +2112,7 @@
                   "scKm": 0,
                   "siKm": 0,
                   "solvent": "Silicate Magma",
-                  "state": "Surface Liquid Lava/Magma Seas \u0026 Volcanic Continents (32% Liquid Coverage)"
+                  "state": "Surface Liquid Lava/Magma Seas & Volcanic Continents (32% Liquid Coverage)"
                 },
                 "iceFrac": 0,
                 "incDeg": 1.22,
@@ -2247,7 +2247,7 @@
                   "scKm": 0,
                   "siKm": 0,
                   "solvent": "H2O",
-                  "state": "Surface Liquid H2O Marine Oceans \u0026 Continental Landmasses (47% Liquid Coverage)"
+                  "state": "Surface Liquid H2O Marine Oceans & Continental Landmasses (47% Liquid Coverage)"
                 },
                 "iceFrac": 0,
                 "incDeg": 0.96,
@@ -2355,10 +2355,10 @@
             "lum": 4.736798881996788,
             "mass": 1.65,
             "probs": {
-              "A": 0.04286671357435585,
-              "B": 0.3556409440217182,
-              "C": 0.08316764568636634,
-              "D": 0.5183246967175595
+              "A": 0.042443126188674074,
+              "B": 0.35212667840258577,
+              "C": 0.09222732364368234,
+              "D": 0.5132028717650576
             },
             "remnantType": null,
             "starCategory": "Main Sequence",
@@ -2612,7 +2612,7 @@
                       "scKm": 0,
                       "siKm": 0,
                       "solvent": "Silicate Magma",
-                      "state": "Surface Silicate Lava Seas \u0026 Volcanic Crust (8% Coverage)"
+                      "state": "Surface Silicate Lava Seas & Volcanic Crust (8% Coverage)"
                     },
                     "iceFrac": 0,
                     "id": "m_1_1",
@@ -2676,7 +2676,7 @@
                       "scKm": 0,
                       "siKm": 0,
                       "solvent": "Silicate Magma",
-                      "state": "Surface Silicate Lava Seas \u0026 Volcanic Crust (8% Coverage)"
+                      "state": "Surface Silicate Lava Seas & Volcanic Crust (8% Coverage)"
                     },
                     "iceFrac": 0,
                     "id": "m_1_2",
@@ -2740,7 +2740,7 @@
                       "scKm": 0,
                       "siKm": 0,
                       "solvent": "Silicate Magma",
-                      "state": "Surface Silicate Lava Seas \u0026 Volcanic Crust (8% Coverage)"
+                      "state": "Surface Silicate Lava Seas & Volcanic Crust (8% Coverage)"
                     },
                     "iceFrac": 0,
                     "id": "m_1_3",
@@ -3612,7 +3612,7 @@
       }
     },
     {
-      "description": "Supermassive Black Hole special branch (\u003e999,999 M_sun)",
+      "description": "Supermassive Black Hole special branch (>999,999 M_sun)",
       "id": "galactic_core_smbh",
       "output": {
         "hierarchy": {
@@ -3749,7 +3749,7 @@
                 "massEarth": 120,
                 "omegaNodeDeg": 298.8,
                 "rawSlotMassEarth": 180,
-                "role": "Innermost Silicate Dust \u0026 Planetesimal Belt"
+                "role": "Innermost Silicate Dust & Planetesimal Belt"
               },
               {
                 "a": 7.8,
@@ -3782,7 +3782,7 @@
                 "massEarth": 240,
                 "omegaNodeDeg": 300.3,
                 "rawSlotMassEarth": 360,
-                "role": "Dense Frozen Asteroid \u0026 Comet Belt"
+                "role": "Dense Frozen Asteroid & Comet Belt"
               },
               {
                 "a": 58,
@@ -3827,7 +3827,7 @@
               "C": 0,
               "D": 1
             },
-            "title": "Circumnuclear Debris Ring \u0026 Relativistic Torus (Star A)"
+            "title": "Circumnuclear Debris Ring & Relativistic Torus (Star A)"
           }
         ]
       },

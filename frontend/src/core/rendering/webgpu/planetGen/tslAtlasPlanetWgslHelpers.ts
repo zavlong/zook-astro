@@ -250,9 +250,10 @@ export const wgslEvalNaturalBiome = wgslFn(
     var biomeCol = mix(landCol, waterCol, oceanMask);
 
     if (isNoSurface > 0.5) {
-      let bandT = atlasSmootherstep(0.28, 0.72, sin(p.y * 18.0 + raw.r * 6.0) * 0.5 + 0.5);
+      let bandT = atlasSmootherstep(0.24, 0.76, sin(p.y * 18.0 + raw.r * 6.0) * 0.5 + 0.5);
+      let fineBelt = atlasSmootherstep(0.35, 0.85, sin(p.y * 42.0 - raw.r * 4.5) * 0.5 + 0.5);
       biomeCol = mix(oceanDeep, landLow, bandT);
-      biomeCol = mix(biomeCol, cloudCol, cloudD * 0.45);
+      biomeCol = mix(biomeCol, mix(oceanShallow, landHigh, 0.5), fineBelt * 0.22);
     }
     return biomeCol;
   }
