@@ -195,6 +195,7 @@ export function getOrCreateRendererPlanetAtlas(
     threeTexture.wrapT = THREE.ClampToEdgeWrapping;
     threeTexture.minFilter = THREE.LinearMipmapLinearFilter;
     threeTexture.magFilter = THREE.LinearFilter;
+    threeTexture.anisotropy = 8;
     threeTexture.generateMipmaps = true;
     // Leave version at 0 so Textures.updateTexture() treats our externally bound GPUTexture as current.
     threeTexture.version = 0;

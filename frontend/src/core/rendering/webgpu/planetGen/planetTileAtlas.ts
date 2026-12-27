@@ -174,6 +174,7 @@ export class PlanetTileAtlas {
       magFilter: 'linear',
       minFilter: 'linear',
       mipmapFilter: 'linear',
+      maxAnisotropy: 8,
       addressModeU: 'clamp-to-edge',
       addressModeV: 'clamp-to-edge',
     });

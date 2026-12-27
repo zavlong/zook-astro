@@ -740,11 +740,14 @@ fn evalMeteorologicalCloudDensity(
 
     let cloudA = fbm3D(dCurl * 4.0, p.planetSeed + 991u, 4);
     let cloudB = ridgedFbm3D(dCurl * 8.2, p.planetSeed + 1097u, 3);
-    let arms = (cloudA * 0.58 + cloudB * 0.42) * mix(0.28, 1.18, armWave * 0.72 + armWave2 * 0.28) * armMask;
+    let cloudC = ridgedFbm3D(dCurl * 16.5, p.planetSeed + 1151u, 2);
+    let eyewallTurb = mix(0.55, 1.25, cloudA * 0.50 + cloudB * 0.30 + cloudC * 0.20);
+    let eyewallMod = eyewall * eyewallTurb;
+    let arms = (cloudA * 0.44 + cloudB * 0.34 + cloudC * 0.22) * mix(0.26, 1.20, armWave * 0.72 + armWave2 * 0.28) * armMask;
 
-    let radialOut = smoothstep(0.55, 1.05, psi) * smoothstep(1.92, 1.22, psi) * (cloudA * 0.75 + cloudB * 0.25) * 0.48;
+    let radialOut = smoothstep(0.55, 1.05, psi) * smoothstep(1.92, 1.22, psi) * (cloudA * 0.65 + cloudB * 0.22 + cloudC * 0.13) * 0.48;
     let dayGate = smoothstep(2.08, 1.30, psi);
-    let rawStorm = (eyewall + arms * 0.95 + radialOut) * eyeDip * dayGate;
+    let rawStorm = (eyewallMod + arms * 0.95 + radialOut) * eyeDip * dayGate;
     let seaScale = select(0.76, mix(1.08, 0.78 + 0.30 * moisture, landMask), hasSurfaceSea);
     return clamp((rawStorm * seaScale - 0.14) / 0.78, 0.0, 1.0);
   }

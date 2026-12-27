@@ -279,45 +279,59 @@ function getSharedFallbackCloudNode() {
     const shroudW = smoothstep(0.88, 0.96, uCloudCoverage);
     const isLocked = step(uRotationBands, float(0.25));
 
-    // Normal / rotating seamless 3D clouds
-    const sp = p.mul(2.9).add(seedOff);
-    const cn0 = noise3(sp);
-    const cn1 = noise3(sp.mul(2.2).add(vec3(3.1, 7.2, 2.5)));
-    const cn2 = noise3(sp.mul(4.6).add(vec3(8.3, 1.9, 5.4)));
-    const fbmNorm = cn0.mul(0.55).add(cn1.mul(0.30)).add(cn2.mul(0.15));
+    // Normal / rotating seamless 5-octave domain-warped wispy clouds
+    const cw = vec3(
+      noise3(p.mul(2.4).add(seedOff.mul(0.8))).sub(0.5),
+      noise3(p.mul(2.4).add(seedOff.mul(0.8)).add(vec3(4.1, 2.3, 7.6))).sub(0.5),
+      noise3(p.mul(2.4).add(seedOff.mul(0.8)).add(vec3(1.9, 8.4, 3.2))).sub(0.5)
+    ).mul(0.35);
+    const cp = p.add(cw);
+    const cn0 = noise3(cp.mul(2.8).add(seedOff));
+    const cn1 = noise3(cp.mul(6.1).add(seedOff).add(vec3(3.1, 7.2, 2.5)));
+    const cn2 = noise3(cp.mul(13.5).add(seedOff).add(vec3(8.3, 1.9, 5.4)));
+    const cn3 = noise3(cp.mul(29.0).add(seedOff).add(vec3(12.7, 4.4, 9.8)));
+    const cn4 = noise3(cp.mul(62.0).add(seedOff).add(vec3(2.9, 15.1, 6.3)));
+    const fbmNorm = cn0.mul(0.38).add(cn1.mul(0.26)).add(cn2.mul(0.18)).add(cn3.mul(0.11)).add(cn4.mul(0.07));
     const latEnv = float(0.76)
       .add(exp(p.y.mul(p.y).div(-0.04)).mul(0.32))
       .sub(exp(p.y.abs().sub(0.38).mul(p.y.abs().sub(0.38)).div(-0.025)).mul(0.24))
       .add(exp(p.y.abs().sub(0.76).mul(p.y.abs().sub(0.76)).div(-0.04)).mul(0.24));
-    const normalDensity = smoothstep(0.30, 0.78, fbmNorm.mul(latEnv));
+    const normalDensity = smoothstep(0.32, 0.74, fbmNorm.mul(latEnv));
 
-    // Tidally locked substellar super-cyclone around +Z (eye + eyewall + 3-arm spiral)
+    // Tidally locked substellar super-cyclone around +Z (turbulent eyewall + 4-octave spiral filaments)
     const psi = acos(clamp(p.z, -1.0, 1.0));
     const rNorm = psi.div(1.18);
     const twistA = exp(rNorm.mul(-1.35)).mul(4.4).add(float(1.0).sub(smoothstep(0.0, 1.45, rNorm)).mul(1.2));
     const cT = cos(twistA);
     const sT = sin(twistA);
     const pTwist = vec3(p.x.mul(cT).sub(p.y.mul(sT)), p.x.mul(sT).add(p.y.mul(cT)), p.z);
-    const tc0 = noise3(pTwist.mul(3.6).add(seedOff));
-    const tc1 = noise3(pTwist.mul(7.4).add(seedOff.mul(1.3)));
+    const tc0 = noise3(pTwist.mul(3.8).add(seedOff));
+    const tc1 = noise3(pTwist.mul(8.4).add(seedOff.mul(1.3)));
+    const tc2 = noise3(pTwist.mul(18.5).add(seedOff.mul(1.7)).add(vec3(5.3, 2.7, 9.1)));
+    const tc3 = noise3(pTwist.mul(39.0).add(seedOff.mul(2.1)).add(vec3(8.1, 6.2, 1.4)));
+    const turb = tc0.mul(0.40).add(tc1.mul(0.28)).add(tc2.mul(0.20)).add(tc3.mul(0.12));
     const theta = atan(pTwist.y, pTwist.x);
-    const armWave = sin(theta.mul(3.0).add(tc0.sub(0.5).mul(1.7))).mul(0.5).add(0.5);
-    const eyeDip = mix(float(0.40), float(1.0), smoothstep(0.025, 0.11, psi));
-    const eyewall = exp(psi.sub(0.19).div(0.145).mul(psi.sub(0.19).div(0.145)).negate()).mul(0.68);
+    const armWave = sin(theta.mul(3.0).add(tc0.sub(0.5).mul(1.7)).add(tc1.sub(0.5).mul(0.6))).mul(0.5).add(0.5);
+    const eyeDip = mix(float(0.38), float(1.0), smoothstep(0.025, 0.11, psi));
+    const eyewallBase = exp(psi.sub(0.19).div(0.145).mul(psi.sub(0.19).div(0.145)).negate()).mul(0.68);
+    const eyewall = eyewallBase.mul(mix(float(0.50), float(1.28), turb));
     const armMask = smoothstep(0.04, 0.16, psi).mul(smoothstep(1.85, 0.45, psi));
-    const arms = tc0.mul(0.60).add(tc1.mul(0.40)).mul(mix(float(0.28), float(1.18), armWave)).mul(armMask);
+    const arms = turb.mul(mix(float(0.26), float(1.22), armWave)).mul(armMask);
     const dayGate = smoothstep(2.05, 1.25, psi);
-    const lockedDensity = smoothstep(0.16, 0.86, eyewall.add(arms.mul(0.95)).mul(eyeDip).mul(dayGate));
+    const lockedDensity = smoothstep(0.16, 0.80, eyewall.add(arms.mul(0.95)).mul(eyeDip).mul(dayGate));
 
-    // Venusian / Titan super-rotating global chevron shroud
+    // Venusian / Titan super-rotating global chevron shroud (4-octave sheared streaks)
     const chevAng = p.y.mul(p.y).mul(-2.5).add(sin(p.y.mul(4.5)).mul(0.45));
     const cC = cos(chevAng);
     const sC = sin(chevAng);
     const pChev = vec3(p.x.mul(cC).add(p.z.mul(sC)), p.y, p.z.mul(cC).sub(p.x.mul(sC)));
-    const sn0 = noise3(pChev.mul(2.4).add(vec3(0.0, p.y.mul(4.0), 0.0)).add(seedOff));
-    const sn1 = noise3(pChev.mul(5.2).add(vec3(sn0.mul(1.1), p.y.mul(4.5), 0.0)).add(seedOff));
+    const sn0 = noise3(pChev.mul(2.6).add(vec3(0.0, p.y.mul(4.0), 0.0)).add(seedOff));
+    const sn1 = noise3(pChev.mul(5.8).add(vec3(sn0.mul(1.1), p.y.mul(4.5), 0.0)).add(seedOff));
+    const sn2 = noise3(pChev.mul(13.0).add(vec3(sn1.mul(0.7), p.y.mul(6.0), 2.1)).add(seedOff));
+    const sn3 = noise3(pChev.mul(27.0).add(vec3(sn0.mul(0.5), p.y.mul(8.0), 4.7)).add(seedOff));
+    const snMix = sn0.mul(0.40).add(sn1.mul(0.28)).add(sn2.mul(0.20)).add(sn3.mul(0.12));
     const zWave = sin(p.y.mul(11.5).add(sn0.sub(0.5).mul(2.4))).mul(0.5).add(0.5);
-    const shroudDensity = clamp(float(0.74).add(mix(sn0.mul(0.60).add(sn1.mul(0.40)), zWave, 0.25).mul(0.26)), 0.74, 1.0);
+    const shroudDensity = clamp(float(0.74).add(mix(snMix, zWave, 0.25).mul(0.26)), 0.74, 1.0);
 
     const rawCloud = mix(mix(normalDensity, lockedDensity, isLocked), shroudDensity, shroudW);
     const maxAlpha = mix(float(0.94), float(0.99), shroudW);
