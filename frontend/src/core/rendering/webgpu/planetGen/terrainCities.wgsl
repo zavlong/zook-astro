@@ -38,6 +38,8 @@ struct TerrainUniforms {
   colonyMeta: vec4<f32>,  // (.x = intensity, .y = colonyType, .z = pressurizedMode, .w = cityCount)
   colonyColor: vec4<f32>, // (.rgb = city accent / night-light color, .w = floatingMode [0=land,1=ocean,2=cloud])
   colonyStyle: vec4<f32>, // (.x = archStyleId [0..9], .y = techLevel [0..1], .z = mineDensity, .w = industrialCityBias)
+  sdfParams: vec4<f32>,
+  camForwardMeta: vec4<f32>,
 };
 
 struct CityInstance {
@@ -54,12 +56,14 @@ struct DomeInstance {
   radMeta: vec4<f32>,
 };
 
-struct ClipmapRingMeta {
-  originCellSkirt: vec4<f32>,
-  innerBounds: vec4<f32>,
-  morphMeta: vec4<u32>,
-  flags: vec4<u32>,
+struct SdfAccelRingMeta {
+  originCell: vec4<f32>, // (snapEastM, snapNorthM, cellSizeM, halfSpanM)
+  flags: vec4<u32>,      // (dirtyFlag, ringIndex, 0, 0)
 };
+
+const SDF_ACCEL_RING_COUNT: u32 = 11u;
+const SDF_ACCEL_STRIDE: u32 = 65u;
+const SDF_ACCEL_VERTS_PER_RING: u32 = 4225u;
 
 const CITY_VARIANT_COUNT: u32 = 28u;
 const CITY_MAX_PER_VAR: u32 = 25600u;
@@ -67,10 +71,10 @@ const DOME_MAX_INSTANCES: u32 = 128u;
 const CITY_SCATTER_RADIUS_M: f32 = 1580.0;
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
-@group(0) @binding(1) var<storage, read> ringMeta: array<ClipmapRingMeta>;
-@group(0) @binding(2) var<storage, read> bakedSamples: array<vec4<f32>>;
-@group(0) @binding(3) var<storage, read> bakedLandforms: array<vec4<f32>>;
-@group(0) @binding(4) var<storage, read> bakedNormals: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read> sdfRingMeta: array<SdfAccelRingMeta>;
+@group(0) @binding(2) var<storage, read> sdfAccelBounds: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> sdfAccelClimate: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read> sdfAccelLandform: array<vec4<f32>>;
 @group(0) @binding(5) var<storage, read_write> cityPlaceOut: array<CityInstance>;
 @group(0) @binding(6) var<storage, read_write> cityIndirectArgs: array<atomic<u32>>;
 @group(0) @binding(7) var<storage, read> cityInstances: array<CityInstance>;
@@ -82,6 +86,105 @@ const CITY_SCATTER_RADIUS_M: f32 = 1580.0;
 @group(0) @binding(12) var<storage, read_write> cityFootprintGrid: array<vec4<f32>>;
 
 var<private> g_cityGridIdx: u32 = 0u;
+
+struct CitySdfSnap {
+  valid: bool,
+  surfAltM: f32,
+  normal: vec3<f32>,
+};
+
+fn cityRadialAltToLocalY(altM: f32, dx: f32, dn: f32, R: f32) -> f32 {
+  let rSafe = max(R, 1000.0);
+  let rHorizSq = dx * dx + dn * dn;
+  let rA = rSafe + altM;
+  let radSq = max(1.0, rA * rA - rHorizSq);
+  let denom = sqrt(radSq) + rSafe;
+  return (altM * (2.0 * rSafe + altM) - rHorizSq) / max(denom, 1.0);
+}
+
+fn cityBuildSdfCtx() -> SdfPlanetCtx {
+  var ctx: SdfPlanetCtx;
+  ctx.planet = u.planet;
+  ctx.anchorDir = u.anchorDir.xyz;
+  ctx.R = max(u.anchorDir.w, 1000.0);
+  ctx.east = u.east.xyz;
+  ctx.north = u.north.xyz;
+  ctx.anchorCell = u.anchorCell.xyz;
+  ctx.anchorFrac = u.anchorFrac.xyz;
+  ctx.freezingK = u.sunDir.w;
+  ctx.hasLiquid = u.flags.y;
+  ctx.isNoSurface = u.flags.w;
+  ctx.pressureBar = u.cameraMeta.z;
+  ctx.isMolten = u.flags.z;
+  ctx.colonyIntensity = u.colonyMeta.x;
+  ctx.cityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
+  ctx.floatingMode = u.colonyColor.w;
+  return ctx;
+}
+
+fn citySnapToSdfSurface(
+  posE: f32,
+  posN: f32,
+  baseHeightM: f32,
+  baseSlope: f32,
+  baseGradEN: vec2<f32>,
+  elev: f32,
+  tempK: f32,
+  moist: f32,
+  distFromCamM: f32,
+  settlementClear: f32,
+  minNormalY: f32
+) -> CitySdfSnap {
+  var out: CitySdfSnap;
+  out.valid = false;
+  out.surfAltM = baseHeightM;
+  let baseN = normalize(vec3<f32>(-baseGradEN.x, 1.0, baseGradEN.y));
+  out.normal = baseN;
+
+  let volDistM = select(u.sdfParams.y, 1800.0, u.sdfParams.y < 10.0);
+  let volW = 1.0 - smoothstep(volDistM * 0.65, volDistM, distFromCamM);
+  if (volW <= 0.01) {
+    out.valid = baseN.y >= minNormalY;
+    return out;
+  }
+
+  let ctx = cityBuildSdfCtx();
+  let R = ctx.R;
+  var surfAlt = baseHeightM;
+  var smp: SdfSampleOut;
+  // Single-site looped vertical refinement (prevents FXC/Tint multi-copy AST blowup)
+  for (var iter: u32 = 0u; iter < 4u; iter = iter + 1u) {
+    let dy = cityRadialAltToLocalY(surfAlt, posE, posN, R);
+    let off = u.east.xyz * posE + u.north.xyz * posN + u.anchorDir.xyz * dy;
+    smp = evalTerrainSdf3D(off, surfAlt, baseHeightM, baseSlope, elev, tempK, moist, volW, settlementClear, ctx);
+    if (smp.caveMask > 0.15 || smp.lavaTubeGlow > 0.15 || (iter == 0u && smp.dist > 2.5)) {
+      return out;
+    }
+    if (iter < 3u) {
+      if (abs(smp.dist) <= 0.08) {
+        break;
+      }
+      surfAlt = surfAlt - clamp(smp.dist, -12.0, 12.0);
+    }
+  }
+  if (abs(smp.dist) > 2.5 || abs(surfAlt - baseHeightM) > 18.0) {
+    return out;
+  }
+
+  let dyF = cityRadialAltToLocalY(surfAlt, posE, posN, R);
+  let offF = u.east.xyz * posE + u.north.xyz * posN + u.anchorDir.xyz * dyF;
+  let sdfN = evalTerrainSdfNormal(
+    offF, surfAlt, baseHeightM, baseSlope, baseGradEN, elev, tempK, moist, 0.35, volW, settlementClear, ctx
+  );
+  if (sdfN.y < minNormalY) {
+    return out;
+  }
+
+  out.valid = true;
+  out.surfAltM = surfAlt;
+  out.normal = sdfN;
+  return out;
+}
 
 fn isNearActiveRoad(dir3D: vec3<f32>, padRad: f32, cityCount: u32) -> bool {
   let hdrInter = min(u32(max(0.0, settlement.roads[0].aAndWidth.x) + 0.5), MAX_ROAD_SEGMENTS - 1u);
@@ -142,40 +245,40 @@ fn nearestCanalInfo(dir3D: vec3<f32>, cityCount: u32) -> vec2<f32> {
   return vec2<f32>(bestD, bestW);
 }
 
-fn findClipmapRing(posE: f32, posN: f32) -> vec3<f32> {
-  for (var L: u32 = 0u; L < 7u; L = L + 1u) {
-    let rMeta = ringMeta[L];
-    let cs = rMeta.originCellSkirt.z;
-    let dx = posE - rMeta.originCellSkirt.x;
-    let dz = posN - rMeta.originCellSkirt.y;
-    let half = 31.0 * cs;
+fn findSdfAccelRing(posE: f32, posN: f32) -> vec4<f32> {
+  for (var L: u32 = 0u; L < SDF_ACCEL_RING_COUNT; L = L + 1u) {
+    let rMeta = sdfRingMeta[L];
+    let cs = rMeta.originCell.z;
+    let dx = posE - rMeta.originCell.x;
+    let dz = posN - rMeta.originCell.y;
+    let half = max(0.0, rMeta.originCell.w - cs);
     if (abs(dx) <= half && abs(dz) <= half) {
-      return vec3<f32>(f32(L), dx / cs + 33.0, dz / cs + 33.0);
+      return vec4<f32>(f32(L), dx / cs + 32.0, dz / cs + 32.0, cs);
     }
   }
-  return vec3<f32>(-1.0, 0.0, 0.0);
+  return vec4<f32>(-1.0, 0.0, 0.0, 4.0);
 }
 
-// Camera-invariant macro slope sampled from a fixed coarse clipmap ring (Ring 3 or 4),
-// eliminating building pop-in/out when moving across fine clipmap ring boundaries.
+// Camera-invariant macro slope sampled from a fixed coarse SDF accel ring (Ring 3 or 4),
+// eliminating building pop-in/out when moving across fine ring boundaries.
 fn sampleCoarseRingSlope(posE: f32, posN: f32, fallbackSlope: f32) -> f32 {
   for (var L: u32 = 3u; L <= 4u; L = L + 1u) {
-    let rMeta = ringMeta[L];
-    let cs = rMeta.originCellSkirt.z;
-    let dx = posE - rMeta.originCellSkirt.x;
-    let dz = posN - rMeta.originCellSkirt.y;
-    let half = 31.0 * cs;
+    let rMeta = sdfRingMeta[L];
+    let cs = rMeta.originCell.z;
+    let dx = posE - rMeta.originCell.x;
+    let dz = posN - rMeta.originCell.y;
+    let half = max(0.0, rMeta.originCell.w - cs);
     if (abs(dx) <= half && abs(dz) <= half) {
-      let fuv = vec2<f32>(dx / cs + 33.0, dz / cs + 33.0);
-      let rb = L * 4489u;
-      let ix0 = clamp(u32(floor(fuv.x)), 0u, 65u);
-      let iz0 = clamp(u32(floor(fuv.y)), 0u, 65u);
-      let fx = fract(fuv.x);
-      let fz = fract(fuv.y);
-      let i00 = rb + iz0 * 67u + ix0;
+      let fuv = vec2<f32>(dx / cs + 32.0, dz / cs + 32.0);
+      let rb = L * SDF_ACCEL_VERTS_PER_RING;
+      let ix0 = clamp(u32(floor(fuv.x)), 0u, 63u);
+      let iz0 = clamp(u32(floor(fuv.y)), 0u, 63u);
+      let fx = clamp(fract(fuv.x), 0.0, 1.0);
+      let fz = clamp(fract(fuv.y), 0.0, 1.0);
+      let i00 = rb + iz0 * SDF_ACCEL_STRIDE + ix0;
       return mix(
-        mix(bakedNormals[i00].w, bakedNormals[i00 + 1u].w, fx),
-        mix(bakedNormals[i00 + 67u].w, bakedNormals[i00 + 68u].w, fx),
+        mix(sdfAccelBounds[i00].w, sdfAccelBounds[i00 + 1u].w, fx),
+        mix(sdfAccelBounds[i00 + SDF_ACCEL_STRIDE].w, sdfAccelBounds[i00 + SDF_ACCEL_STRIDE + 1u].w, fx),
         fz
       );
     }
@@ -222,8 +325,8 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   // Spawn ONE massive hero Spaceport megastructure building per city spaceport site (not a grid biome).
   if (gid.x == 0u && gid.y == 0u) {
     let Rsp = max(u.anchorDir.w, 1000.0);
-    let camE = ringMeta[0].originCellSkirt.x;
-    let camN = ringMeta[0].originCellSkirt.y;
+    let camE = sdfRingMeta[0].originCell.x;
+    let camN = sdfRingMeta[0].originCell.y;
     let spTech = clamp(u.colonyStyle.y, 0.0, 1.0);
     for (var sci: u32 = 0u; sci < cityCount; sci = sci + 1u) {
       let scp = settlement.cities[sci];
@@ -231,40 +334,43 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       let sDiff = scp.spaceport.xyz - u.anchorDir.xyz;
       let sPosE = dot(sDiff, u.east.xyz) * Rsp;
       let sPosN = dot(sDiff, u.north.xyz) * Rsp;
-      if (length(vec2<f32>(sPosE - camE, sPosN - camN)) > CITY_SCATTER_RADIUS_M) { continue; }
-      let sRing = findClipmapRing(sPosE, sPosN);
+      let sDistCam = length(vec2<f32>(sPosE - camE, sPosN - camN));
+      if (sDistCam > CITY_SCATTER_RADIUS_M) { continue; }
+      let sRing = findSdfAccelRing(sPosE, sPosN);
       if (sRing.x < 0.0) { continue; }
-      let srb = u32(sRing.x) * 4489u;
-      let six = clamp(u32(floor(sRing.y)), 0u, 65u);
-      let siz = clamp(u32(floor(sRing.z)), 0u, 65u);
-      let sCurDrop = (sPosE * sPosE + sPosN * sPosN) * (0.5 / Rsp);
+      let srb = u32(sRing.x) * SDF_ACCEL_VERTS_PER_RING;
+      let six = clamp(u32(floor(sRing.y)), 0u, 63u);
+      let siz = clamp(u32(floor(sRing.z)), 0u, 63u);
+      let sIdx = srb + siz * SDF_ACCEL_STRIDE + six;
       let sFlags = cityPointFlags(scp);
       let sFloat = (sFlags & CITY_FLAG_FLOATING) != 0u;
-      let sSample = bakedSamples[srb + siz * 67u + six];
-      let sSlope = bakedNormals[srb + siz * 67u + six].w;
+      let sBnd = sdfAccelBounds[sIdx];
+      let sSlope = sBnd.w;
       // Sample 4 cardinal perimeter corners (±90m) so the Spaceport retaining skirt seats solidly into slopes
-      var minCornerH = sSample.w;
-      var sumCornerH = sSample.w;
+      // (Spaceport footprint has settlementClear = 1.0 in SDF field, so caves/overhangs are cleared to baseHeightM)
+      var minCornerAlt = sBnd.z;
+      var sumCornerAlt = sBnd.z;
       var cornerCount: f32 = 1.0;
       let pOffs = array<vec2<f32>, 4>(
         vec2<f32>(90.0, 0.0), vec2<f32>(-90.0, 0.0),
         vec2<f32>(0.0, 90.0), vec2<f32>(0.0, -90.0)
       );
       for (var pk: u32 = 0u; pk < 4u; pk = pk + 1u) {
-        let pRing = findClipmapRing(sPosE + pOffs[pk].x, sPosN + pOffs[pk].y);
+        let pRing = findSdfAccelRing(sPosE + pOffs[pk].x, sPosN + pOffs[pk].y);
         if (pRing.x >= 0.0) {
-          let prb = u32(pRing.x) * 4489u;
-          let pix = clamp(u32(floor(pRing.y)), 0u, 65u);
-          let piz = clamp(u32(floor(pRing.z)), 0u, 65u);
-          let pH = bakedSamples[prb + piz * 67u + pix].w;
-          minCornerH = min(minCornerH, pH);
-          sumCornerH = sumCornerH + pH;
+          let prb = u32(pRing.x) * SDF_ACCEL_VERTS_PER_RING;
+          let pix = clamp(u32(floor(pRing.y)), 0u, 63u);
+          let piz = clamp(u32(floor(pRing.z)), 0u, 63u);
+          let pAlt = sdfAccelBounds[prb + piz * SDF_ACCEL_STRIDE + pix].z;
+          minCornerAlt = min(minCornerAlt, pAlt);
+          sumCornerAlt = sumCornerAlt + pAlt;
           cornerCount = cornerCount + 1.0;
         }
       }
-      let avgCornerH = sumCornerH / cornerCount;
-      let groundedH = min(sSample.w, mix(minCornerH, avgCornerH, 0.55) + 4.0);
-      let sBaseY = select(groundedH, select(3.0 - sCurDrop, 240.0 - sCurDrop, floatingMode >= 1.5), sFloat);
+      let avgCornerAlt = sumCornerAlt / cornerCount;
+      let groundedAlt = min(sBnd.z, mix(minCornerAlt, avgCornerAlt, 0.55) + 4.0);
+      let sRadialAlt = select(groundedAlt, select(3.0, 240.0, floatingMode >= 1.5), sFloat || floatingMode >= 1.5);
+      let sBaseY = cityRadialAltToLocalY(sRadialAlt, sPosE, sPosN, Rsp);
       let sFootM = mix(195.0, 260.0, spTech);
       let sHeightM = mix(115.0, 195.0, spTech);
       let sSinkM = select(max(3.0, sSlope * 28.0), 0.0, sFloat || floatingMode >= 1.5);
@@ -276,8 +382,8 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   let CELL_M: f32 = 20.0;
   let ad = u.anchorDir.xyz;
   let absA = abs(ad);
-  let camE0 = ringMeta[0].originCellSkirt.x;
-  let camN0 = ringMeta[0].originCellSkirt.y;
+  let camE0 = sdfRingMeta[0].originCell.x;
+  let camN0 = sdfRingMeta[0].originCell.y;
   let camDelta = camE0 * u.east.xyz + camN0 * u.north.xyz;
   let c0 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, camDelta, 0u);
 
@@ -327,42 +433,57 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   let localOffE = dot(offsetVec, u.east.xyz);
   let localOffN = dot(offsetVec, u.north.xyz);
-  if (length(vec2<f32>(localOffE, localOffN)) > CITY_SCATTER_RADIUS_M) {
+  let distFromCamM = length(vec2<f32>(localOffE, localOffN));
+  if (distFromCamM > CITY_SCATTER_RADIUS_M) {
     return;
   }
 
   let posE = camE0 + localOffE;
   let posN = camN0 + localOffN;
-  let ringRes = findClipmapRing(posE, posN);
+  let ringRes = findSdfAccelRing(posE, posN);
   if (ringRes.x < 0.0) {
     return;
   }
 
-  let ringBase = u32(ringRes.x) * 4489u;
-  let ix0 = clamp(u32(floor(ringRes.y)), 0u, 65u);
-  let iz0 = clamp(u32(floor(ringRes.z)), 0u, 65u);
-  let fx = fract(ringRes.y);
-  let fz = fract(ringRes.z);
-  let i00 = ringBase + iz0 * 67u + ix0;
+  let ringBase = u32(ringRes.x) * SDF_ACCEL_VERTS_PER_RING;
+  let ringCs = ringRes.w;
+  let ix0 = clamp(u32(floor(ringRes.y)), 0u, 63u);
+  let iz0 = clamp(u32(floor(ringRes.z)), 0u, 63u);
+  let fx = clamp(fract(ringRes.y), 0.0, 1.0);
+  let fz = clamp(fract(ringRes.z), 0.0, 1.0);
+  let i00 = ringBase + iz0 * SDF_ACCEL_STRIDE + ix0;
   let i10 = i00 + 1u;
-  let i01 = i00 + 67u;
+  let i01 = i00 + SDF_ACCEL_STRIDE;
   let i11 = i01 + 1u;
 
-  let smp = mix(mix(bakedSamples[i00], bakedSamples[i10], fx), mix(bakedSamples[i01], bakedSamples[i11], fx), fz);
-  let lf = mix(mix(bakedLandforms[i00], bakedLandforms[i10], fx), mix(bakedLandforms[i01], bakedLandforms[i11], fx), fz);
-  let slope = mix(mix(bakedNormals[i00].w, bakedNormals[i10].w, fx), mix(bakedNormals[i01].w, bakedNormals[i11].w, fx), fz);
+  let b00 = sdfAccelBounds[i00];
+  let b10 = sdfAccelBounds[i10];
+  let b01 = sdfAccelBounds[i01];
+  let b11 = sdfAccelBounds[i11];
+  let bnd = mix(mix(b00, b10, fx), mix(b01, b11, fx), fz);
+  let clm = mix(mix(sdfAccelClimate[i00], sdfAccelClimate[i10], fx), mix(sdfAccelClimate[i01], sdfAccelClimate[i11], fx), fz);
+  let lf = mix(mix(sdfAccelLandform[i00], sdfAccelLandform[i10], fx), mix(sdfAccelLandform[i01], sdfAccelLandform[i11], fx), fz);
+
+  let elev = clm.x;
+  let tempK = clm.y;
+  let moist = clm.z;
+  let baseHeightM = bnd.z; // pure radial altitude
+  let slope = bnd.w;
+  let baseGradEN = vec2<f32>(
+    mix(b10.z - b00.z, b11.z - b01.z, fz) / max(ringCs, 0.5),
+    mix(b01.z - b00.z, b11.z - b10.z, fx) / max(ringCs, 0.5)
+  );
   let coarseSlope = sampleCoarseRingSlope(posE, posN, slope);
   let sinkSlope = max(slope, coarseSlope);
 
-  let invR = 1.0 / max(u.anchorDir.w, 1000.0);
+  let R = max(u.anchorDir.w, 1000.0);
+  let invR = 1.0 / R;
   let dir3D = normalize(ad + (u.east.xyz * posE + u.north.xyz * posN) * invR);
-  let heightM = smp.w;
-  let curDrop = (posE * posE + posN * posN) * (0.5 * invR);
-  let trueGroundM = heightM + curDrop;
+  let trueGroundM = baseHeightM;
   let hasOcean = u.flags.y > 0.5 && u.planet.seaLevel > 0.001;
   let hasFreeze = step(1.0, u.sunDir.w) * (1.0 - u.flags.z);
-  let isIce = (hasFreeze > 0.5) && (smp.y <= u.sunDir.w + 8.0);
-  let altNorm = clamp((smp.x - u.planet.seaLevel) / max(0.01, 1.0 - u.planet.seaLevel), 0.0, 1.0);
+  let isIce = (hasFreeze > 0.5) && (tempK <= u.sunDir.w + 8.0);
+  let altNorm = clamp((elev - u.planet.seaLevel) / max(0.01, 1.0 - u.planet.seaLevel), 0.0, 1.0);
   let techLevel = clamp(u.colonyStyle.y, 0.0, 1.0);
   let archStyleId = min(9u, u32(max(0.0, u.colonyStyle.x) + 0.5));
   let mineDensity = clamp(u.colonyStyle.z, 0.0, 1.0);
@@ -427,32 +548,59 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
+  // Deferred single-site 3D SDF land snap candidate (keeps cs_place_cities to 1 citySnapToSdfSurface call site!)
+  var hasLandCand = false;
+  var candVarId: u32 = 0u;
+  var candH: f32 = 0.0;
+  var candFoot: f32 = 0.0;
+  var candYaw: f32 = 0.0;
+  var candSeed: f32 = 0.0;
+  var candSink: f32 = 0.0;
+  var candClear: f32 = 0.0;
+  var candMinNy: f32 = 0.78;
+  var candMinAlt: f32 = 1.2;
+  var candCheckOcean = hasOcean;
+
   // 2) OCEAN PORT BUILDINGS — strictly on coastal seashore OR generated canal banks (never a biome blob)
   let onSeashorePort = bestOp > 0.20 && !isIce && lf.x < 0.08 && (hitFloat || (hasOcean && trueGroundM >= -16.0 && trueGroundM <= 12.0));
   let onCanalPort = onCanalBank && !isIce && lf.x < 0.08 && hasOcean && trueGroundM > 0.4 && altNorm < 0.16 && coarseSlope < 0.14;
   if (onSeashorePort) {
     if (hitFloat || (hasOcean && trueGroundM <= 1.2 && trueGroundM >= -16.0)) {
       if (hExtra < 0.34) {
-        emitCityInst(22u, posE, -curDrop + 0.8, posN, mix(22.0, 34.0, h.z), 20.0, baseYaw, h.z);
+        let pierY = cityRadialAltToLocalY(0.8, posE, posN, R);
+        emitCityInst(22u, posE, pierY, posN, mix(22.0, 34.0, h.z), 20.0, baseYaw, h.z);
       }
       return;
     } else if (trueGroundM > 0.4 && trueGroundM <= 12.0 && coarseSlope < 0.14 && hExtra < 0.42 && !roadBlocked) {
-      let sink = max(1.0, sinkSlope * 14.0);
-      emitCityInst(21u, posE, heightM - sink, posN, mix(12.0, 20.0, h.z), 20.0, baseYaw, h.z);
+      hasLandCand = true;
+      candVarId = 21u;
+      candH = mix(12.0, 20.0, h.z);
+      candFoot = 20.0;
+      candYaw = baseYaw;
+      candSeed = h.z;
+      candSink = max(1.0, sinkSlope * 14.0);
+      candClear = 1.0;
+      candMinNy = 0.78;
+      candMinAlt = 0.4;
+      candCheckOcean = true;
+    } else {
       return;
     }
   } else if (onCanalPort && !roadBlocked && hExtra < 0.46) {
     let sink = max(1.0, sinkSlope * 14.0);
-    if (h.x < 0.58) {
-      emitCityInst(21u, posE, heightM - sink, posN, mix(12.0, 20.0, h.z), 18.0, baseYaw, h.z);
-    } else {
-      emitCityInst(22u, posE, heightM - sink * 0.5, posN, mix(20.0, 30.0, h.z), 16.0, baseYaw, h.z);
-    }
-    return;
-  }
-
-  // 3) DOWNTOWN & SUBURBS
-  if (bestCore > 0.35 || bestSuburb > 0.14) {
+    hasLandCand = true;
+    candVarId = select(22u, 21u, h.x < 0.58);
+    candH = select(mix(20.0, 30.0, h.z), mix(12.0, 20.0, h.z), h.x < 0.58);
+    candFoot = select(16.0, 18.0, h.x < 0.58);
+    candYaw = baseYaw;
+    candSeed = h.z;
+    candSink = select(sink * 0.5, sink, h.x < 0.58);
+    candClear = 1.0;
+    candMinNy = 0.78;
+    candMinAlt = 0.4;
+    candCheckOcean = true;
+  } else if (bestCore > 0.35 || bestSuburb > 0.14) {
+    // 3) DOWNTOWN & SUBURBS
     if (roadBlocked) { return; }
     if (lf.x >= 0.08) { return; }
 
@@ -481,15 +629,14 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     let isDt = bestCore > 0.35;
-    var baseY = heightM;
-    var sinkM = max(1.0, sinkSlope * 14.0);
+    let keepProb = select(0.42, 0.88, isDt);
+    let isFloatingDeck = floatingMode >= 1.5 || hitFloat;
+    var deckBaseY: f32 = 0.0;
     if (floatingMode >= 1.5) {
-      baseY = 240.0 - curDrop;
-      sinkM = 0.0;
+      deckBaseY = cityRadialAltToLocalY(240.0, posE, posN, R);
     } else if (hitFloat) {
       if (isIce) { return; }
-      baseY = 3.0 - curDrop;
-      sinkM = 0.0;
+      deckBaseY = cityRadialAltToLocalY(3.0, posE, posN, R);
     } else {
       if (hasOcean && trueGroundM <= 1.5) { return; }
       if (!hitDomed && isIce) { return; }
@@ -499,10 +646,9 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     // Floating buoyant octagonal platform skirts beneath clusters
     if (hitFloat && (cityPosModI32(ce, 3) == 1) && (cityPosModI32(cn, 3) == 1)) {
-      emitCityInst(23u, posE, baseY - 0.8, posN, 8.0, 44.0, 0.0, h.z);
+      emitCityInst(23u, posE, deckBaseY - 0.8, posN, 8.0, 44.0, 0.0, h.z);
     }
 
-    let keepProb = select(0.42, 0.88, isDt);
     if (hExtra > keepProb) { return; }
 
     let isIndPick = h.x < indBias * select(0.45, 0.32, isDt);
@@ -534,92 +680,138 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (varId == 21u || varId == 16u || varId == 18u) {
       bldgH = min(bldgH, select(26.0, 32.0, varId == 18u) * mix(1.0, 1.25, techLevel));
     }
-    if (!hitFloat && floatingMode < 1.5) {
-      sinkM = max(1.0, sinkSlope * footM * 0.72);
+    if (isFloatingDeck) {
+      emitCityInst(varId, posE, deckBaseY, posN, bldgH, footM, baseYaw, h.z);
+      return;
     }
-    emitCityInst(varId, posE, baseY - sinkM, posN, bldgH, footM, baseYaw, h.z);
-    return;
-  }
+    hasLandCand = true;
+    candVarId = varId;
+    candH = bldgH;
+    candFoot = footM;
+    candYaw = baseYaw;
+    candSeed = h.z;
+    candSink = max(1.0, sinkSlope * footM * 0.72);
+    candClear = 1.0;
+    candMinNy = 0.78;
+    candMinAlt = 1.5;
+    candCheckOcean = hasOcean;
+  } else {
+    // Rural areas require dry non-lava land clear of inter-city highways
+    if (floatingMode >= 0.5 || (hasOcean && trueGroundM <= 1.2) || lf.x >= 0.08 || roadBlocked) {
+      return;
+    }
 
-  // Rural areas require dry non-lava land clear of inter-city highways
-  if (floatingMode >= 0.5 || (hasOcean && trueGroundM <= 1.2) || lf.x >= 0.08 || roadBlocked) {
-    return;
-  }
-
-  // 4) RURAL EXTRACTION / MINE (ignores temp & moisture!)
-  let mineSc = evalMineSuitability(dir3D, altNorm, coarseSlope, mineDensity, seed);
-  if (mineSc > 0.34 && coarseSlope < 0.30) {
-    let keepM = mix(0.06, 0.24, smoothstep(0.34, 0.68, mineSc));
-    if (hExtra > keepM) { return; }
-    var mVar: u32 = 15u + min(3u, u32(h.x * 4.0));
-    let footM = mix(14.0, 22.0, h.y);
-    var mH = mix(11.0, 28.0, h.z);
-    if (mVar == 15u) { mH = mix(22.0, 38.0, h.z); }
-    else if (mVar == 17u) { mH = mix(8.0, 16.0, h.z); }
-    let sinkM = max(1.0, sinkSlope * footM * 0.72);
-    emitCityInst(mVar, posE, heightM - sinkM, posN, mH, footM, h.z * 6.2831853, h.z);
-    return;
-  }
-
-  // 5) RURAL SOLAR ARRAYS (synthetic/cybernetic) OR RURAL AGRICULTURE (organic)
-  let agriIntensity = max(0.0, u.tileRelCam.w);
-  let solarIntensity = max(0.0, -u.tileRelCam.w);
-  if (!isIce && coarseSlope < 0.20 && altNorm <= 0.48 && solarIntensity > 0.01) {
-    let solarSc = evalSolarSuitability(dir3D, smp.y, u.sunDir.w, smp.z, solarIntensity, seed);
-    if (solarSc > 0.34) {
-      let keepS = mix(0.12, 0.38, smoothstep(0.34, 0.68, solarSc));
-      if (hExtra > keepS) { return; }
-      var sVar: u32 = 24u;
-      var sYaw: f32 = 0.0; // aligned sun-tracking PV rows
-      var footM: f32 = mix(14.0, 18.0, h.y);
-      var sH: f32 = mix(5.5, 8.5, h.z);
-      if (h.x < 0.55) {
-        sVar = 24u; // tilted photovoltaic panel racks
-      } else if (h.x < 0.69) {
-        sVar = 25u; // heliostat ring + central thermal power tower
-        footM = mix(20.0, 26.0, h.y);
-        sH = mix(26.0, 44.0, h.z);
-        sYaw = h.z * 6.2831853;
-      } else if (h.x < 0.83) {
-        sVar = 26u; // substation box & transformer yard
-        footM = mix(13.0, 17.0, h.y);
-        sH = mix(8.0, 13.0, h.z);
-        sYaw = baseYaw;
-      } else {
-        sVar = 27u; // modular grid battery bank
-        footM = mix(14.0, 18.0, h.y);
-        sH = mix(7.0, 11.0, h.z);
-        sYaw = baseYaw;
+    // 4) RURAL EXTRACTION / MINE (ignores temp & moisture!)
+    let mineSc = evalMineSuitability(dir3D, altNorm, coarseSlope, mineDensity, seed);
+    if (mineSc > 0.34 && coarseSlope < 0.30) {
+      let keepM = mix(0.06, 0.24, smoothstep(0.34, 0.68, mineSc));
+      if (hExtra > keepM) { return; }
+      let mVar: u32 = 15u + min(3u, u32(h.x * 4.0));
+      let footM = mix(14.0, 22.0, h.y);
+      var mH = mix(11.0, 28.0, h.z);
+      if (mVar == 15u) { mH = mix(22.0, 38.0, h.z); }
+      else if (mVar == 17u) { mH = mix(8.0, 16.0, h.z); }
+      hasLandCand = true;
+      candVarId = mVar;
+      candH = mH;
+      candFoot = footM;
+      candYaw = h.z * 6.2831853;
+      candSeed = h.z;
+      candSink = max(1.0, sinkSlope * footM * 0.72);
+      candClear = 0.0;
+      candMinNy = 0.74;
+      candMinAlt = 1.2;
+    } else {
+      // 5) RURAL SOLAR ARRAYS (synthetic/cybernetic) OR RURAL AGRICULTURE (organic)
+      let agriIntensity = max(0.0, u.tileRelCam.w);
+      let solarIntensity = max(0.0, -u.tileRelCam.w);
+      if (!isIce && coarseSlope < 0.20 && altNorm <= 0.48 && solarIntensity > 0.01) {
+        let solarSc = evalSolarSuitability(dir3D, tempK, u.sunDir.w, moist, solarIntensity, seed);
+        if (solarSc > 0.34) {
+          let keepS = mix(0.12, 0.38, smoothstep(0.34, 0.68, solarSc));
+          if (hExtra > keepS) { return; }
+          var sVar: u32 = 24u;
+          var sYaw: f32 = 0.0; // aligned sun-tracking PV rows
+          var footM: f32 = mix(14.0, 18.0, h.y);
+          var sH: f32 = mix(5.5, 8.5, h.z);
+          if (h.x < 0.55) {
+            sVar = 24u; // tilted photovoltaic panel racks
+          } else if (h.x < 0.69) {
+            sVar = 25u; // heliostat ring + central thermal power tower
+            footM = mix(20.0, 26.0, h.y);
+            sH = mix(26.0, 44.0, h.z);
+            sYaw = h.z * 6.2831853;
+          } else if (h.x < 0.83) {
+            sVar = 26u; // substation box & transformer yard
+            footM = mix(13.0, 17.0, h.y);
+            sH = mix(8.0, 13.0, h.z);
+            sYaw = baseYaw;
+          } else {
+            sVar = 27u; // modular grid battery bank
+            footM = mix(14.0, 18.0, h.y);
+            sH = mix(7.0, 11.0, h.z);
+            sYaw = baseYaw;
+          }
+          hasLandCand = true;
+          candVarId = sVar;
+          candH = sH;
+          candFoot = footM;
+          candYaw = sYaw;
+          candSeed = h.z;
+          candSink = max(1.0, sinkSlope * footM * 0.72);
+          candClear = 0.0;
+          candMinNy = 0.78;
+          candMinAlt = 1.2;
+        }
+      } else if (!isIce && coarseSlope < 0.20 && altNorm <= 0.48 && agriIntensity > 0.01) {
+        let agriSc = evalAgriSuitability(dir3D, tempK, u.sunDir.w, moist, agriIntensity, seed);
+        if (agriSc > 0.34) {
+          let vFreq = clamp(u.anchorDir.w / 260.0, 600.0, 4800.0);
+          let vor = evalAgriVoronoi3D(dir3D, vFreq, seed);
+          let borderBias = 1.0 - smoothstep(0.0, 0.24, vor.y);
+          let keepA = mix(0.025, 0.18, borderBias) * smoothstep(0.34, 0.62, agriSc);
+          if (hExtra > keepA) { return; }
+          var aVar: u32 = 10u;
+          if (techLevel >= 0.55) {
+            // High-tech shifts rural props toward automated hydroponic domes & vertical agro-towers
+            aVar = select(12u, 13u, h.x < 0.52);
+            if (h.x > 0.85) { aVar = 11u; }
+          } else {
+            if (h.x < 0.28) { aVar = 10u; }      // barn + hay bales
+            else if (h.x < 0.52) { aVar = 11u; } // silos + water tank
+            else if (h.x < 0.72) { aVar = 14u; } // row-crop ridges & bales
+            else if (h.x < 0.90) { aVar = 12u; } // poly-tunnel greenhouse
+            else { aVar = 13u; }                 // harvester shed / agro-tower
+          }
+          let footM = mix(12.0, 20.0, h.y);
+          let aH = select(mix(8.5, 17.0, h.z), mix(20.0, 38.0, h.z) * mix(1.0, 1.35, techLevel), aVar == 13u);
+          hasLandCand = true;
+          candVarId = aVar;
+          candH = aH;
+          candFoot = footM;
+          candYaw = h.z * 6.2831853;
+          candSeed = h.z;
+          candSink = max(0.85, slope * footM * 0.55);
+          candClear = 0.0;
+          candMinNy = 0.78;
+          candMinAlt = 1.2;
+        }
       }
-      let sinkM = max(1.0, sinkSlope * footM * 0.72);
-      emitCityInst(sVar, posE, heightM - sinkM, posN, sH, footM, sYaw, h.z);
-    }
-  } else if (!isIce && coarseSlope < 0.20 && altNorm <= 0.48 && agriIntensity > 0.01) {
-    let agriSc = evalAgriSuitability(dir3D, smp.y, u.sunDir.w, smp.z, agriIntensity, seed);
-    if (agriSc > 0.34) {
-      let vFreq = clamp(u.anchorDir.w / 260.0, 600.0, 4800.0);
-      let vor = evalAgriVoronoi3D(dir3D, vFreq, seed);
-      let borderBias = 1.0 - smoothstep(0.0, 0.24, vor.y);
-      let keepA = mix(0.025, 0.18, borderBias) * smoothstep(0.34, 0.62, agriSc);
-      if (hExtra > keepA) { return; }
-      var aVar: u32 = 10u;
-      if (techLevel >= 0.55) {
-        // High-tech shifts rural props toward automated hydroponic domes & vertical agro-towers
-        aVar = select(12u, 13u, h.x < 0.52);
-        if (h.x > 0.85) { aVar = 11u; }
-      } else {
-        if (h.x < 0.28) { aVar = 10u; }      // barn + hay bales
-        else if (h.x < 0.52) { aVar = 11u; } // silos + water tank
-        else if (h.x < 0.72) { aVar = 14u; } // row-crop ridges & bales
-        else if (h.x < 0.90) { aVar = 12u; } // poly-tunnel greenhouse
-        else { aVar = 13u; }                 // harvester shed / agro-tower
-      }
-      let footM = mix(12.0, 20.0, h.y);
-      let aH = select(mix(8.5, 17.0, h.z), mix(20.0, 38.0, h.z) * mix(1.0, 1.35, techLevel), aVar == 13u);
-      let sinkM = max(0.85, slope * footM * 0.55);
-      emitCityInst(aVar, posE, heightM - sinkM, posN, aH, footM, h.z * 6.2831853, h.z);
     }
   }
+
+  if (!hasLandCand) {
+    return;
+  }
+
+  let snapLand = citySnapToSdfSurface(
+    posE, posN, baseHeightM, slope, baseGradEN, elev, tempK, moist, distFromCamM, candClear, candMinNy
+  );
+  if (!snapLand.valid || (candCheckOcean && snapLand.surfAltM <= candMinAlt)) {
+    return;
+  }
+  let localYLand = cityRadialAltToLocalY(snapLand.surfAltM, posE, posN, R);
+  emitCityInst(candVarId, posE, localYLand - candSink, posN, candH, candFoot, candYaw, candSeed);
 }
 
 // ── Translucent Geodesic Dome Shell Compute Placement ───────────────────────
@@ -643,27 +835,27 @@ fn cs_place_domes(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   let R = max(u.anchorDir.w, 1000.0);
   let diffDir = cp.dirAndCore.xyz - u.anchorDir.xyz;
-  let camE = ringMeta[0].originCellSkirt.x;
-  let camN = ringMeta[0].originCellSkirt.y;
+  let camE = sdfRingMeta[0].originCell.x;
+  let camN = sdfRingMeta[0].originCell.y;
   let posE = dot(diffDir, u.east.xyz) * R;
   let posN = dot(diffDir, u.north.xyz) * R;
   if (length(vec2<f32>(posE - camE, posN - camN)) > 1650.0) { return; }
 
-  let ringRes = findClipmapRing(posE, posN);
-  var baseY: f32 = 0.0;
-  let curDrop = (posE * posE + posN * posN) * (0.5 / R);
+  let ringRes = findSdfAccelRing(posE, posN);
+  var baseAltM: f32 = 0.0;
   if (u.colonyColor.w >= 1.5 && u.flags.w > 0.5) {
-    baseY = 240.0 - curDrop;
+    baseAltM = 240.0;
   } else if ((cityPointFlags(cp) & CITY_FLAG_FLOATING) != 0u) {
-    baseY = 3.0 - curDrop;
+    baseAltM = 3.0;
   } else if (ringRes.x >= 0.0) {
-    let rb = u32(ringRes.x) * 4489u;
-    let ix = clamp(u32(floor(ringRes.y)), 0u, 65u);
-    let iz = clamp(u32(floor(ringRes.z)), 0u, 65u);
-    baseY = bakedSamples[rb + iz * 67u + ix].w;
+    let rb = u32(ringRes.x) * SDF_ACCEL_VERTS_PER_RING;
+    let ix = clamp(u32(floor(ringRes.y)), 0u, 63u);
+    let iz = clamp(u32(floor(ringRes.z)), 0u, 63u);
+    baseAltM = sdfAccelBounds[rb + iz * SDF_ACCEL_STRIDE + ix].z;
   } else {
     return;
   }
+  let baseY = cityRadialAltToLocalY(baseAltM, posE, posN, R);
 
   let coreRM = cp.dirAndCore.w * R;
   let domeR = clamp(coreRM * 1.10, 220.0, 580.0);
@@ -680,13 +872,14 @@ fn cs_place_domes(@builtin(global_invocation_id) gid: vec3<u32>) {
     let sN = posN + sin(ang) * domeR * 1.48;
     let sDir = normalize(u.anchorDir.xyz + (u.east.xyz * sE + u.north.xyz * sN) / R);
     if (spR > 0.0001 && length(sDir - spPos) < spR * 1.65) { continue; }
-    let sr = findClipmapRing(sE, sN);
+    let sr = findSdfAccelRing(sE, sN);
     if (sr.x < 0.0) { continue; }
-    var sY = baseY;
+    var sAltM = baseAltM;
     if ((cityPointFlags(cp) & CITY_FLAG_FLOATING) == 0u && u.colonyColor.w < 1.5) {
-      let srb = u32(sr.x) * 4489u;
-      sY = bakedSamples[srb + clamp(u32(floor(sr.z)), 0u, 65u) * 67u + clamp(u32(floor(sr.y)), 0u, 65u)].w;
+      let srb = u32(sr.x) * SDF_ACCEL_VERTS_PER_RING;
+      sAltM = sdfAccelBounds[srb + clamp(u32(floor(sr.z)), 0u, 63u) * SDF_ACCEL_STRIDE + clamp(u32(floor(sr.y)), 0u, 63u)].z;
     }
+    let sY = cityRadialAltToLocalY(sAltM, sE, sN, R);
     emitDome(sE, sY - 2.0, sN, domeH * 0.46, subR, 0.0, fract(cp.radiiAndMeta.y + f32(k) * 0.37));
   }
 }

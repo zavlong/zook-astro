@@ -10,10 +10,14 @@ import {
   DEFAULT_PATCH_OUTER_SPAN_M,
   DEFAULT_SNAP_THRESHOLD_M,
   MIN_COMPRESSED_SURFACE_RADIUS_M,
+  SDF_PROBE_FLOAT_COUNT,
+  SDF_PROBE_GRID_SIDE,
   advanceAndRecenterTangentFrame,
+  applySdfWallPushOut,
   buildLookAtMatrix,
   buildPerspectiveMatrix,
   buildReverseZInfinitePerspectiveMatrix,
+  clampEyeUnderCeiling,
   compressSurfaceRadiusM,
   computeAnchorMetricMod,
   computeAtmoFogDistanceScale,
@@ -32,7 +36,9 @@ import {
   isBoxInsideFrustum,
   multiplyMat4,
   parallelTransportTangentBasis,
+  parseSdfProbeReadback,
   sampleCenterHeightBilinear,
+  sampleSdfFloorPatchBilinear,
   stepDampedVelocity,
   stepSmoothGroundFloor,
   tangentFrameToLatLonDeg,
@@ -526,5 +532,149 @@ describe('Stage 5 floating-origin tangent frame & terrain patch mesh', () => {
       10 + 0.25 * 23.0 - 0.15 * -23.0,
       5
     );
+  });
+
+  it('parses 36-float 3D SDF probe readback and bilinearly samples cave-safe 5×5 floor patch', () => {
+    expect(SDF_PROBE_GRID_SIDE).toBe(5);
+    expect(SDF_PROBE_FLOAT_COUNT).toBe(36);
+
+    const raw = new Float32Array(SDF_PROBE_FLOAT_COUNT);
+    // Linear cave floor ramp: h(e, n) = 142.0 + 0.4 * e - 0.25 * n at [-4, -2, 0, +2, +4]
+    for (let iz = 0; iz < 5; iz++) {
+      const nM = (iz - 2) * 2.0;
+      for (let ix = 0; ix < 5; ix++) {
+        const eM = (ix - 2) * 2.0;
+        raw[iz * 5 + ix] = 142.0 + 0.4 * eM - 0.25 * nM;
+      }
+    }
+    raw[25] = 142.0; // centerFloorAltM
+    raw[26] = 145.2; // ceilingAltM (cave arch 3.2 m above floor)
+    raw[27] = 0.65;  // camSdfDistM
+    raw[28] = 0.82;  // caveMask
+    raw[29] = 0.6;   // wallNx (unnormalized intentionally)
+    raw[30] = 0.0;   // wallNy
+    raw[31] = 0.8;   // wallNz (+Z = south -> outward normal points east + south)
+    raw[32] = 0.20;  // pushOutM
+
+    const parsed = parseSdfProbeReadback(raw);
+    expect(parsed.floorPatch25.length).toBe(25);
+    expect(parsed.centerFloorAltM).toBeCloseTo(142.0, 5);
+    expect(parsed.ceilingAltM).toBeCloseTo(145.2, 5);
+    expect(parsed.camSdfDistM).toBeCloseTo(0.65, 5);
+    expect(parsed.caveMask).toBeCloseTo(0.82, 5);
+    expect(len(parsed.wallNormal)).toBeCloseTo(1.0, 5);
+    expect(parsed.wallNormal[0]).toBeCloseTo(0.6, 5);
+    expect(parsed.wallNormal[2]).toBeCloseTo(0.8, 5);
+    expect(parsed.pushOutM).toBeCloseTo(0.20, 5);
+
+    // Exact bilinear interpolation inside [-4, +4] m and safe boundary clamping
+    expect(sampleSdfFloorPatchBilinear(parsed.floorPatch25, 0, 0)).toBeCloseTo(142.0, 4);
+    expect(sampleSdfFloorPatchBilinear(parsed.floorPatch25, 1.5, -2.5)).toBeCloseTo(
+      142.0 + 0.4 * 1.5 - 0.25 * -2.5,
+      4
+    );
+    expect(sampleSdfFloorPatchBilinear(parsed.floorPatch25, -12.0, 18.0)).toBeCloseTo(
+      142.0 + 0.4 * -4.0 - 0.25 * 4.0,
+      4
+    );
+
+    // Sanitizes NaN/Infinity values cleanly
+    const corrupt = new Float32Array(36);
+    corrupt.fill(Number.NaN);
+    corrupt[25] = 55.0;
+    const safe = parseSdfProbeReadback(corrupt);
+    expect(safe.centerFloorAltM).toBe(55.0);
+    expect(safe.floorPatch25[12]).toBe(55.0);
+    expect(safe.ceilingAltM).toBeGreaterThan(1e5);
+    expect(safe.caveMask).toBe(0);
+    expect(safe.wallNormal).toEqual([0, 1, 0]);
+  });
+
+  it('clamps First-Person eye height cleanly under cave ceilings and rock arches', () => {
+    // Open sky: preserves target eye height exactly
+    expect(clampEyeUnderCeiling(120, 1.7, 1e6, 0.45)).toBeCloseTo(1.7, 5);
+    expect(clampEyeUnderCeiling(120, 1.7, 130, 0.45)).toBeCloseTo(1.7, 5);
+
+    // Low arch / cave ceiling: crouches smoothly with exact headroom margin
+    expect(clampEyeUnderCeiling(120, 1.7, 121.6, 0.45)).toBeCloseTo(1.15, 5);
+    expect(clampEyeUnderCeiling(120, 1.7, 121.0, 0.45)).toBeCloseTo(0.55, 5);
+
+    // Very tight crawlspace: stays strictly between floor and ceiling
+    const tightEye = clampEyeUnderCeiling(120, 1.7, 120.5, 0.45);
+    expect(tightEye).toBeGreaterThan(0);
+    expect(tightEye).toBeLessThan(0.5);
+
+    // Invalid/below-feet ceiling sentinel is ignored safely
+    expect(clampEyeUnderCeiling(120, 1.7, 0, 0.45)).toBeCloseTo(1.7, 5);
+    expect(clampEyeUnderCeiling(120, 1.7, Number.NaN, 0.45)).toBeCloseTo(1.7, 5);
+  });
+
+  it('resolves 3D SDF wall push-out collision and slides smoothly along walls without floor jitter', () => {
+    // No collision when clear of walls
+    const clear = applySdfWallPushOut(5, 3, 2.5, [1, 0, 0], 0, 0.85);
+    expect(clear.collided).toBe(false);
+    expect(clear.velE).toBe(5);
+    expect(clear.velN).toBe(3);
+    expect(clear.pushE).toBe(0);
+    expect(clear.pushN).toBe(0);
+
+    // Wall to the North (-Z in render frame): outward normal points South (+Z => [0, 0, +1])
+    // Walking NE (+4 east, +6 north) into the north wall cancels northward component, slides east, pushes south
+    const hitNorthWall = applySdfWallPushOut(4, 6, 0.55, [0, 0, 1], 0.30, 0.85);
+    expect(hitNorthWall.collided).toBe(true);
+    expect(hitNorthWall.velE).toBeCloseTo(4, 5);
+    expect(hitNorthWall.velN).toBeCloseTo(0, 5);
+    expect(hitNorthWall.pushE).toBeCloseTo(0, 5);
+    expect(hitNorthWall.pushN).toBeCloseTo(-0.30, 5);
+
+    // Moving AWAY from the north wall (walking south, velN = -5) keeps velocity intact while still pushing clear
+    const leaveWall = applySdfWallPushOut(2, -5, 0.60, [0, 0, 1], 0.25, 0.85);
+    expect(leaveWall.collided).toBe(true);
+    expect(leaveWall.velE).toBeCloseTo(2, 5);
+    expect(leaveWall.velN).toBeCloseTo(-5, 5);
+    expect(leaveWall.pushN).toBeCloseTo(-0.25, 5);
+
+    // Diagonal cliff wall (outward normal pointing SE in render frame: +X=east, +Z=south)
+    const diagN: [number, number, number] = [Math.SQRT1_2, 0.1, Math.SQRT1_2];
+    const hitDiag = applySdfWallPushOut(-4, 4, 0.45, diagN, 0, 0.85);
+    expect(hitDiag.collided).toBe(true);
+    expect(hitDiag.pushE).toBeGreaterThan(0);
+    expect(hitDiag.pushN).toBeLessThan(0);
+    // Outward push magnitude equals minClearanceM - camSdfDistM = 0.40 m
+    expect(Math.hypot(hitDiag.pushE, hitDiag.pushN)).toBeCloseTo(0.40, 5);
+    // Remaining velocity has zero inward component
+    expect(hitDiag.velE * Math.SQRT1_2 + hitDiag.velN * -Math.SQRT1_2).toBeGreaterThanOrEqual(-1e-6);
+
+    // Flat floor/ceiling normal ([0, ±1, 0]) never causes bogus lateral shove
+    const flatFloor = applySdfWallPushOut(5, 5, 0.2, [0, 1, 0], 0.5, 0.85);
+    expect(flatFloor.collided).toBe(false);
+    expect(flatFloor.pushE).toBe(0);
+    expect(flatFloor.pushN).toBe(0);
+  });
+
+  it('guarantees zero-jitter convergence for stepDampedVelocity and stepSmoothGroundFloor across tiny and zero dt', () => {
+    // Zero and non-finite dt are exact no-ops
+    expect(stepDampedVelocity(3.5, -2.2, 10, 10, 0)).toEqual([3.5, -2.2]);
+    expect(stepDampedVelocity(3.5, -2.2, 10, 10, Number.NaN)).toEqual([3.5, -2.2]);
+    expect(stepSmoothGroundFloor(42.5, 50.0, 0, 1.7)).toBe(42.5);
+    expect(stepSmoothGroundFloor(42.5, 50.0, Number.NaN, 1.7)).toBe(42.5);
+
+    // Steady flat floor produces zero oscillation/jitter over 60 frames
+    let floor = 100.0;
+    for (let i = 0; i < 60; i++) {
+      floor = stepSmoothGroundFloor(floor, 100.0, 1 / 60, 1.7, 16.0);
+      expect(floor).toBe(100.0);
+    }
+
+    // Converging to a new floor altitude stays monotonic without overshoot
+    let f = 100.0;
+    let prev = f;
+    for (let i = 0; i < 120; i++) {
+      f = stepSmoothGroundFloor(f, 102.0, 1 / 60, 1.7, 16.0);
+      expect(f).toBeGreaterThanOrEqual(prev - 1e-9);
+      expect(f).toBeLessThanOrEqual(102.0 + 1e-9);
+      prev = f;
+    }
+    expect(f).toBeCloseTo(102.0, 4);
   });
 });

@@ -165,6 +165,83 @@ export {
 } from './stage5TerrainGpuTest';
 
 export {
+  SDF_ACCEL_RING_COUNT,
+  SDF_ACCEL_GRID_N,
+  SDF_ACCEL_HALF_CELLS,
+  SDF_ACCEL_STRIDE,
+  SDF_ACCEL_VERTS_PER_RING,
+  SDF_ACCEL_TOTAL_VERTS,
+  SDF_ACCEL_BASE_CELL_M,
+  SDF_REANCHOR_THRESHOLD_M,
+  SDF_RING_META_FLOATS,
+  SDF_RING_META_BYTE_LENGTH,
+  SDF_PROBE_FLOATS,
+  SDF_PROBE_BYTE_LENGTH,
+  SDF_BAKE_UNIFORMS_BYTE_LENGTH,
+  SDF_RAY_UNIFORMS_BYTE_LENGTH,
+  SDF_ACCEL_MAX_CAVE_PAD_M,
+  SDF_ACCEL_MAX_OVERHANG_PAD_M,
+  updateSdfAccelRings,
+  packSdfRingMeta,
+  computeSdfGlobalShellBoundsM,
+  packSdfBakeUniforms,
+  packSdfRayUniforms,
+  type SdfAccelRingState,
+  type SdfAccelRingUpdateResult,
+  type SdfBakeUniformInputs,
+  type SdfRayUniformInputs,
+} from './terrainSdfAccel';
+
+export {
+  createSharedTerrainSdfResources,
+  createCanvasTerrainSdfState,
+  ensureSdfOffscreenTargets,
+  writeSdfFrameUniforms,
+  encodeCompute,
+  encodeOffscreenPass,
+  encodeTerrainDraw,
+  encodeWaterPass,
+  destroyCanvasTerrainSdfState,
+  type SdfShaderCompiler,
+  type SharedTerrainSdfResources,
+  type CanvasTerrainSdfState,
+  type SdfComputeDispatchOpts,
+} from './terrainSdfPipeline';
+
+export {
+  CLOUD_UNIFORM_BYTE_LENGTH,
+  resolveCloudQualityConfig,
+  computeCloudShellBoundsCpu,
+  intersectCloudSlabCpu,
+  reconstructReverseZRayDistanceCpu,
+  createSharedCloudResources,
+  createCanvasCloudState,
+  destroyCanvasCloudState,
+  encodeCloudPasses,
+  type CloudQualityTier,
+  type CloudQualityConfig,
+  type CloudShellBounds,
+  type CloudSlabIntervals,
+  type CloudPassFrameInputs,
+  type CloudShaderCompilerFn,
+  type SharedCloudResources,
+  type CanvasCloudState,
+} from './terrainCloudPipeline';
+
+export {
+  SKY_DOME_UNIFORM_BYTE_LENGTH,
+  TERRAIN_UNIFORM_BYTE_LENGTH,
+  packSkyDomeUniforms,
+  packTerrainUniforms,
+  syncSettlementStaging,
+  type SkyDomePackInput,
+  type SettlementSyncKey,
+  type SettlementSyncResult,
+  type TerrainUniformPackInput,
+  type TerrainUniformPackMeta,
+} from './terrainUniformPack';
+
+export {
   TREE_GRID_SIDE,
   TREE_BIOME_COUNT,
   TREE_ARCHETYPES_PER_BIOME,

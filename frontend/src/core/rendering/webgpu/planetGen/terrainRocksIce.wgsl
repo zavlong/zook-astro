@@ -38,6 +38,8 @@ struct TerrainUniforms {
   colonyMeta: vec4<f32>,
   colonyColor: vec4<f32>,
   colonyStyle: vec4<f32>,
+  sdfParams: vec4<f32>,
+  camForwardMeta: vec4<f32>,
 };
 
 struct RockInstance {
@@ -50,18 +52,20 @@ struct RockInstance {
 };
 
 struct IcebergInstance {
-  // .x = dxEastM, .y = -curDrop (seaLevel), .z = dzNorthM, .w = bergHeightM
+  // .x = dxEastM, .y = seaLevelLocalY, .z = dzNorthM, .w = bergHeightM
   posAndHeight: vec4<f32>,
   // .x = widthScale, .y = yawRad, .z = bobPhase, .w = variantId+1
   scaleYawPhaseVar: vec4<f32>,
 };
 
-struct ClipmapRingMeta {
-  originCellSkirt: vec4<f32>,
-  innerBounds: vec4<f32>,
-  morphMeta: vec4<u32>,
-  flags: vec4<u32>,
+struct SdfAccelRingMeta {
+  originCell: vec4<f32>, // (snapEastM, snapNorthM, cellSizeM, halfSpanM)
+  flags: vec4<u32>,      // (dirtyFlag, ringIndex, 0, 0)
 };
+
+const SDF_ACCEL_RING_COUNT: u32 = 11u;
+const SDF_ACCEL_STRIDE: u32 = 65u;
+const SDF_ACCEL_VERTS_PER_RING: u32 = 4225u;
 
 const ROCK_VARIANT_COUNT: u32 = 4u;
 const ROCK_MAX_PER_VAR: u32 = 4096u;
@@ -72,10 +76,10 @@ const ICE_MAX_PER_VAR: u32 = 2048u;
 const ICE_SCATTER_RADIUS_M: f32 = 2016.0;
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
-@group(0) @binding(1) var<storage, read> ringMeta: array<ClipmapRingMeta>;
-@group(0) @binding(2) var<storage, read> bakedSamples: array<vec4<f32>>;
-@group(0) @binding(3) var<storage, read> bakedLandforms: array<vec4<f32>>;
-@group(0) @binding(4) var<storage, read> bakedNormals: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read> sdfRingMeta: array<SdfAccelRingMeta>;
+@group(0) @binding(2) var<storage, read> sdfAccelBounds: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> sdfAccelClimate: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read> sdfAccelLandform: array<vec4<f32>>;
 @group(0) @binding(5) var<storage, read_write> rockPlaceOut: array<RockInstance>;
 @group(0) @binding(6) var<storage, read_write> rockIndirectArgs: array<atomic<u32>>;
 @group(0) @binding(7) var<storage, read_write> icePlaceOut: array<IcebergInstance>;
@@ -84,6 +88,105 @@ const ICE_SCATTER_RADIUS_M: f32 = 2016.0;
 @group(0) @binding(10) var<storage, read> iceInstances: array<IcebergInstance>;
 @group(0) @binding(11) var<storage, read> settlement: SettlementBuffer;
 @group(0) @binding(12) var<storage, read> cityFootprintGrid: array<vec4<f32>>;
+
+struct RockSdfSnap {
+  valid: bool,
+  surfAltM: f32,
+  normal: vec3<f32>,
+};
+
+fn rockRadialAltToLocalY(altM: f32, dx: f32, dn: f32, R: f32) -> f32 {
+  let rSafe = max(R, 1000.0);
+  let rHorizSq = dx * dx + dn * dn;
+  let rA = rSafe + altM;
+  let radSq = max(1.0, rA * rA - rHorizSq);
+  let denom = sqrt(radSq) + rSafe;
+  return (altM * (2.0 * rSafe + altM) - rHorizSq) / max(denom, 1.0);
+}
+
+fn rockBuildSdfCtx() -> SdfPlanetCtx {
+  var ctx: SdfPlanetCtx;
+  ctx.planet = u.planet;
+  ctx.anchorDir = u.anchorDir.xyz;
+  ctx.R = max(u.anchorDir.w, 1000.0);
+  ctx.east = u.east.xyz;
+  ctx.north = u.north.xyz;
+  ctx.anchorCell = u.anchorCell.xyz;
+  ctx.anchorFrac = u.anchorFrac.xyz;
+  ctx.freezingK = u.sunDir.w;
+  ctx.hasLiquid = u.flags.y;
+  ctx.isNoSurface = u.flags.w;
+  ctx.pressureBar = u.cameraMeta.z;
+  ctx.isMolten = u.flags.z;
+  ctx.colonyIntensity = u.colonyMeta.x;
+  ctx.cityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
+  ctx.floatingMode = u.colonyColor.w;
+  return ctx;
+}
+
+fn rockSnapToSdfSurface(
+  posE: f32,
+  posN: f32,
+  baseHeightM: f32,
+  baseSlope: f32,
+  baseGradEN: vec2<f32>,
+  elev: f32,
+  tempK: f32,
+  moist: f32,
+  distFromCamM: f32,
+  settlementClear: f32,
+  minNormalY: f32
+) -> RockSdfSnap {
+  var out: RockSdfSnap;
+  out.valid = false;
+  out.surfAltM = baseHeightM;
+  let baseN = normalize(vec3<f32>(-baseGradEN.x, 1.0, baseGradEN.y));
+  out.normal = baseN;
+
+  let volDistM = select(u.sdfParams.y, 1800.0, u.sdfParams.y < 10.0);
+  let volW = 1.0 - smoothstep(volDistM * 0.65, volDistM, distFromCamM);
+  if (volW <= 0.01) {
+    out.valid = baseN.y >= minNormalY;
+    return out;
+  }
+
+  let ctx = rockBuildSdfCtx();
+  let R = ctx.R;
+  var surfAlt = baseHeightM;
+  var smp: SdfSampleOut;
+  // Single-site looped vertical refinement (prevents FXC/Tint multi-copy AST blowup)
+  for (var iter: u32 = 0u; iter < 4u; iter = iter + 1u) {
+    let dy = rockRadialAltToLocalY(surfAlt, posE, posN, R);
+    let off = u.east.xyz * posE + u.north.xyz * posN + u.anchorDir.xyz * dy;
+    smp = evalTerrainSdf3D(off, surfAlt, baseHeightM, baseSlope, elev, tempK, moist, volW, settlementClear, ctx);
+    if (smp.caveMask > 0.15 || smp.lavaTubeGlow > 0.15 || (iter == 0u && smp.dist > 2.5)) {
+      return out;
+    }
+    if (iter < 3u) {
+      if (abs(smp.dist) <= 0.08) {
+        break;
+      }
+      surfAlt = surfAlt - clamp(smp.dist, -12.0, 12.0);
+    }
+  }
+  if (abs(smp.dist) > 2.5 || abs(surfAlt - baseHeightM) > 18.0) {
+    return out;
+  }
+
+  let dyF = rockRadialAltToLocalY(surfAlt, posE, posN, R);
+  let offF = u.east.xyz * posE + u.north.xyz * posN + u.anchorDir.xyz * dyF;
+  let sdfN = evalTerrainSdfNormal(
+    offF, surfAlt, baseHeightM, baseSlope, baseGradEN, elev, tempK, moist, 0.30, volW, settlementClear, ctx
+  );
+  if (sdfN.y < minNormalY) {
+    return out;
+  }
+
+  out.valid = true;
+  out.surfAltM = surfAlt;
+  out.normal = sdfN;
+  return out;
+}
 
 fn rockBlockedByRoadOrBuilding(posE: f32, posN: f32, rockDir: vec3<f32>, cityCount: u32) -> bool {
   let padRad = 4.0 / max(u.anchorDir.w, 1000.0);
@@ -115,8 +218,8 @@ fn rockBlockedByRoadOrBuilding(posE: f32, posN: f32, rockDir: vec3<f32>, cityCou
   }
   let ad = u.anchorDir.xyz;
   let absA = abs(ad);
-  let camE0 = ringMeta[0].originCellSkirt.x;
-  let camN0 = ringMeta[0].originCellSkirt.y;
+  let camE0 = sdfRingMeta[0].originCell.x;
+  let camN0 = sdfRingMeta[0].originCell.y;
   let p0 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, camE0 * u.east.xyz + camN0 * u.north.xyz, 0u);
   let pR = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, posE * u.east.xyz + posN * u.north.xyz, 0u);
   var bA0: i32 = 0; var bB0: i32 = 0; var bAR: i32 = 0; var bBR: i32 = 0;
@@ -149,12 +252,13 @@ fn rockBlockedByRoadOrBuilding(posE: f32, posN: f32, rockDir: vec3<f32>, cityCou
   return false;
 }
 
-fn sampleClipmapAt(eastM: f32, northM: f32, maxRing: u32) -> i32 {
-  for (var L: u32 = 0u; L <= maxRing; L = L + 1u) {
-    let rMeta = ringMeta[L];
-    let cs = rMeta.originCellSkirt.z;
-    let half = 31.0 * cs;
-    if (abs(eastM - rMeta.originCellSkirt.x) <= half && abs(northM - rMeta.originCellSkirt.y) <= half) {
+fn sampleSdfRingAt(eastM: f32, northM: f32, maxRing: u32) -> i32 {
+  let limit = min(maxRing, SDF_ACCEL_RING_COUNT - 1u);
+  for (var L: u32 = 0u; L <= limit; L = L + 1u) {
+    let rMeta = sdfRingMeta[L];
+    let cs = rMeta.originCell.z;
+    let half = max(0.0, rMeta.originCell.w - cs);
+    if (abs(eastM - rMeta.originCell.x) <= half && abs(northM - rMeta.originCell.y) <= half) {
       return i32(L);
     }
   }
@@ -172,8 +276,8 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
   let CELL_M: f32 = 4.0;
   let ad = u.anchorDir.xyz;
   let absA = abs(ad);
-  let camE0 = ringMeta[0].originCellSkirt.x;
-  let camN0 = ringMeta[0].originCellSkirt.y;
+  let camE0 = sdfRingMeta[0].originCell.x;
+  let camN0 = sdfRingMeta[0].originCell.y;
   let camDelta = camE0 * u.east.xyz + camN0 * u.north.xyz;
   let c2 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, camDelta, 2u);
 
@@ -213,51 +317,59 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   let localOffE = dot(offsetVec, u.east.xyz);
   let localOffN = dot(offsetVec, u.north.xyz);
-  if (length(vec2<f32>(localOffE, localOffN)) > ROCK_SCATTER_RADIUS_M) {
+  let distFromCamM = length(vec2<f32>(localOffE, localOffN));
+  if (distFromCamM > ROCK_SCATTER_RADIUS_M) {
     return;
   }
 
   let rockEastM = camE0 + localOffE;
   let rockNorthM = camN0 + localOffN;
-  let foundRing = sampleClipmapAt(rockEastM, rockNorthM, 4u);
+  let foundRing = sampleSdfRingAt(rockEastM, rockNorthM, 5u);
   if (foundRing < 0) {
     return;
   }
 
-  let rMeta = ringMeta[u32(foundRing)];
-  let cs = rMeta.originCellSkirt.z;
-  let fuv = vec2<f32>((rockEastM - rMeta.originCellSkirt.x) / cs + 33.0, (rockNorthM - rMeta.originCellSkirt.y) / cs + 33.0);
-  let ringBase = u32(foundRing) * 4489u;
-  let ix0 = clamp(u32(floor(fuv.x)), 0u, 65u);
-  let iz0 = clamp(u32(floor(fuv.y)), 0u, 65u);
-  let fx = fract(fuv.x);
-  let fz = fract(fuv.y);
+  let rMeta = sdfRingMeta[u32(foundRing)];
+  let cs = rMeta.originCell.z;
+  let fuv = vec2<f32>((rockEastM - rMeta.originCell.x) / cs + 32.0, (rockNorthM - rMeta.originCell.y) / cs + 32.0);
+  let ringBase = u32(foundRing) * SDF_ACCEL_VERTS_PER_RING;
+  let ix0 = clamp(u32(floor(fuv.x)), 0u, 63u);
+  let iz0 = clamp(u32(floor(fuv.y)), 0u, 63u);
+  let fx = clamp(fract(fuv.x), 0.0, 1.0);
+  let fz = clamp(fract(fuv.y), 0.0, 1.0);
 
-  let i00 = ringBase + iz0 * 67u + ix0;
+  let i00 = ringBase + iz0 * SDF_ACCEL_STRIDE + ix0;
   let i10 = i00 + 1u;
-  let i01 = i00 + 67u;
+  let i01 = i00 + SDF_ACCEL_STRIDE;
   let i11 = i01 + 1u;
 
-  let s4 = mix(mix(bakedSamples[i00], bakedSamples[i10], fx), mix(bakedSamples[i01], bakedSamples[i11], fx), fz);
-  let lf = mix(mix(bakedLandforms[i00], bakedLandforms[i10], fx), mix(bakedLandforms[i01], bakedLandforms[i11], fx), fz);
-  let n4 = mix(mix(bakedNormals[i00], bakedNormals[i10], fx), mix(bakedNormals[i01], bakedNormals[i11], fx), fz);
+  let b00 = sdfAccelBounds[i00];
+  let b10 = sdfAccelBounds[i10];
+  let b01 = sdfAccelBounds[i01];
+  let b11 = sdfAccelBounds[i11];
+  let bnd = mix(mix(b00, b10, fx), mix(b01, b11, fx), fz);
+  let clm = mix(mix(sdfAccelClimate[i00], sdfAccelClimate[i10], fx), mix(sdfAccelClimate[i01], sdfAccelClimate[i11], fx), fz);
+  let lf = mix(mix(sdfAccelLandform[i00], sdfAccelLandform[i10], fx), mix(sdfAccelLandform[i01], sdfAccelLandform[i11], fx), fz);
 
-  let tempK = s4.y;
-  let moist = s4.z;
-  let heightM = s4.w;
-  let slope = n4.w;
+  let elev = clm.x;
+  let tempK = clm.y;
+  let moist = clm.z;
+  let baseHeightM = bnd.z; // pure radial altitude
+  let slope = bnd.w;
+  let baseGradEN = vec2<f32>(
+    mix(b10.z - b00.z, b11.z - b01.z, fz) / max(cs, 0.5),
+    mix(b01.z - b00.z, b11.z - b10.z, fx) / max(cs, 0.5)
+  );
   let seaLevel = u.planet.seaLevel;
   let freezingK = u.sunDir.w;
   let hasOcean = u.flags.y > 0.5 && seaLevel > 0.001;
-  let curDrop = (rockEastM * rockEastM + rockNorthM * rockNorthM) * (0.5 / max(u.anchorDir.w, 1000.0));
-  let trueGroundM = heightM + curDrop;
+  let trueGroundM = baseHeightM;
 
   if (hasOcean && trueGroundM < -0.25) {
     return;
   }
 
   // Suppress surface rocks in glacial ice sheets, snowpacks, and frozen sea-ice shelves
-  let elev = s4.x;
   let altNorm = clamp((elev - seaLevel) / max(0.01, 1.0 - seaLevel), 0.0, 1.0);
   if (freezingK > 1.0 && u.flags.z < 0.5) {
     if (hasOcean && elev <= seaLevel + 0.008 && tempK <= freezingK + 2.5) {
@@ -273,6 +385,7 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   // Always clear rocks on active roads (even on steeper road cuts), then apply city/rural masks
   var suburbRockThin: f32 = 1.0;
+  var settlementClear: f32 = 0.0;
   let rockCityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
   if (u.colonyMeta.x > 0.01) {
     let invRRock = 1.0 / max(u.anchorDir.w, 1000.0);
@@ -285,6 +398,7 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
       var inSuburbRock = false;
       for (var ci: u32 = 0u; ci < rockCityCount; ci = ci + 1u) {
         let cp = settlement.cities[ci];
+        settlementClear = max(settlementClear, evalCityClearanceForPoint(rockDir, cp, ci, seed));
         let cDomed = (cityPointFlags(cp) & CITY_FLAG_DOMED) != 0u;
         if (isIceRock && !cDomed) { continue; }
         let dOut = evalCityDistricts(rockDir, cp);
@@ -336,6 +450,15 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
+  // Query 3D SDF surface: allow steep rocky slopes, reject overhangs/undersides (`normal.y < 0.28`) & cave mouths
+  let snap = rockSnapToSdfSurface(
+    rockEastM, rockNorthM, baseHeightM, slope, baseGradEN, elev, tempK, moist, distFromCamM, settlementClear, 0.28
+  );
+  if (!snap.valid || (hasOcean && snap.surfAltM < -0.25)) {
+    return;
+  }
+  let localY = rockRadialAltToLocalY(snap.surfAltM, rockEastM, rockNorthM, max(u.anchorDir.w, 1000.0));
+
   let hSize = hash3f(ce, cn, faceId + 9, seed + 22741u);
   let hSink = hash3f(ce, cn, faceId + 15, seed + 22993u);
   let hVar = hash3f(ce, cn, faceId + 21, seed + 23173u);
@@ -361,9 +484,9 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
   atomicAdd(&rockIndirectArgs[(ROCK_VARIANT_COUNT + variantId) * 5u + 1u], 1u);
 
   var inst: RockInstance;
-  inst.posAndScale = vec4<f32>(rockEastM, heightM - sinkM, rockNorthM, radiusM);
+  inst.posAndScale = vec4<f32>(rockEastM, localY - sinkM, rockNorthM, radiusM);
   inst.yawTintCapVar = vec4<f32>(hJit.z * 6.2831853, hash3f(ce, cn, faceId, seed + 23603u), capBiome, f32(variantId) + 1.0);
-  inst.terrainNormalBlend = vec4<f32>(normalize(n4.xyz), 0.35 + hTilt * 0.30);
+  inst.terrainNormalBlend = vec4<f32>(snap.normal, 0.35 + hTilt * 0.30);
   rockPlaceOut[variantId * ROCK_MAX_PER_VAR + slot] = inst;
 }
 
@@ -384,8 +507,8 @@ fn cs_place_icebergs(@builtin(global_invocation_id) gid: vec3<u32>) {
   let CELL_M: f32 = 32.0;
   let ad = u.anchorDir.xyz;
   let absA = abs(ad);
-  let camE0 = ringMeta[0].originCellSkirt.x;
-  let camN0 = ringMeta[0].originCellSkirt.y;
+  let camE0 = sdfRingMeta[0].originCell.x;
+  let camN0 = sdfRingMeta[0].originCell.y;
   let camDelta = camE0 * u.east.xyz + camN0 * u.north.xyz;
   let c5 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, camDelta, 5u);
 
@@ -431,33 +554,33 @@ fn cs_place_icebergs(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   let bergEastM = camE0 + localOffE;
   let bergNorthM = camN0 + localOffN;
-  let foundRing = sampleClipmapAt(bergEastM, bergNorthM, 7u);
+  let foundRing = sampleSdfRingAt(bergEastM, bergNorthM, 7u);
   if (foundRing < 0) {
     return;
   }
 
-  let rMeta = ringMeta[u32(foundRing)];
-  let cs = rMeta.originCellSkirt.z;
-  let fuv = vec2<f32>((bergEastM - rMeta.originCellSkirt.x) / cs + 33.0, (bergNorthM - rMeta.originCellSkirt.y) / cs + 33.0);
-  let ringBase = u32(foundRing) * 4489u;
-  let ix0 = clamp(u32(floor(fuv.x)), 0u, 65u);
-  let iz0 = clamp(u32(floor(fuv.y)), 0u, 65u);
-  let fx = fract(fuv.x);
-  let fz = fract(fuv.y);
+  let rMeta = sdfRingMeta[u32(foundRing)];
+  let cs = rMeta.originCell.z;
+  let fuv = vec2<f32>((bergEastM - rMeta.originCell.x) / cs + 32.0, (bergNorthM - rMeta.originCell.y) / cs + 32.0);
+  let ringBase = u32(foundRing) * SDF_ACCEL_VERTS_PER_RING;
+  let ix0 = clamp(u32(floor(fuv.x)), 0u, 63u);
+  let iz0 = clamp(u32(floor(fuv.y)), 0u, 63u);
+  let fx = clamp(fract(fuv.x), 0.0, 1.0);
+  let fz = clamp(fract(fuv.y), 0.0, 1.0);
 
-  let i00 = ringBase + iz0 * 67u + ix0;
+  let i00 = ringBase + iz0 * SDF_ACCEL_STRIDE + ix0;
   let i10 = i00 + 1u;
-  let i01 = i00 + 67u;
+  let i01 = i00 + SDF_ACCEL_STRIDE;
   let i11 = i01 + 1u;
-  let s4 = mix(mix(bakedSamples[i00], bakedSamples[i10], fx), mix(bakedSamples[i01], bakedSamples[i11], fx), fz);
+  let bnd = mix(mix(sdfAccelBounds[i00], sdfAccelBounds[i10], fx), mix(sdfAccelBounds[i01], sdfAccelBounds[i11], fx), fz);
+  let clm = mix(mix(sdfAccelClimate[i00], sdfAccelClimate[i10], fx), mix(sdfAccelClimate[i01], sdfAccelClimate[i11], fx), fz);
 
-  let tempK = s4.y;
-  let heightM = s4.w;
-  let curDrop = (bergEastM * bergEastM + bergNorthM * bergNorthM) * (0.5 / max(u.anchorDir.w, 1000.0));
-  let trueGroundM = heightM + curDrop;
+  let tempK = clm.y;
+  let trueGroundM = bnd.z; // pure radial seabed altitude
+  let maxRockAltM = bnd.y; // conservative SDF upper bound (clears sea stacks / arches)
 
   // Strictly over open ocean (`elevation < seaLevel`) and near/below freezing
-  if (trueGroundM >= -2.0 || tempK > freezingK + 12.0 || tempK < freezingK - 7.5) {
+  if (trueGroundM >= -2.0 || maxRockAltM >= -0.8 || tempK > freezingK + 12.0 || tempK < freezingK - 7.5) {
     return;
   }
 
@@ -481,8 +604,9 @@ fn cs_place_icebergs(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   atomicAdd(&iceIndirectArgs[(ICE_VARIANT_COUNT + variantId) * 5u + 1u], 1u);
 
+  let seaLocalY = rockRadialAltToLocalY(0.0, bergEastM, bergNorthM, max(u.anchorDir.w, 1000.0));
   var inst: IcebergInstance;
-  inst.posAndHeight = vec4<f32>(bergEastM, -curDrop, bergNorthM, bergH);
+  inst.posAndHeight = vec4<f32>(bergEastM, seaLocalY, bergNorthM, bergH);
   inst.scaleYawPhaseVar = vec4<f32>(bergW, hJit.z * 6.2831853, hash3f(ce, cn, faceId, seed + 31991u) * 6.2831853, f32(variantId) + 1.0);
   icePlaceOut[variantId * ICE_MAX_PER_VAR + slot] = inst;
 }

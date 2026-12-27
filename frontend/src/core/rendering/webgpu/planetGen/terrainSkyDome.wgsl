@@ -1,11 +1,12 @@
-// Zook Astro — Stage 5 Atmospheric Sky, Volumetric Layered Clouds & Underwater Backdrop (WGSL)
+// Zook Astro — Stage 5 Atmospheric Sky, Stars, Nebula & Underwater Backdrop (WGSL)
 //
 // Concatenated after `samplePlanet.wgsl` at shader compile time so it reuses
-// `fbm3D` directly with zero duplicate noise math.
-// - Two-layer curved spherical-shell volumetric cloud canopy (6-step billowing cumulus deck
-//   with Beer-Lambert self-shadowing + Henyey-Greenstein silver lining + high cirrus wisps).
-// - Dense-atmosphere Mie aureole & horizon haze scaled by `pressureBar`.
-// - Deep solvent underwater backdrop when `underwaterColor.w > 0.0`.
+// `fbm3D`, `hash3f`, and `hash3vec` directly with zero duplicate noise math.
+// - Atmospheric Rayleigh/Mie sky scattering & horizon haze scaled by `pressureBar`.
+// - Deterministic starfield, host star disc/corona, and enveloping planetary nebula backdrop.
+// - Ground-hemisphere subtle fallback tint and deep solvent underwater backdrop.
+// - Volumetric 3D clouds are rendered separately in `terrainVolumetricClouds.wgsl`
+//   with full Reverse-Z terrain/ocean depth occlusion (never baked into the skybox).
 
 struct SkyDomeUniforms {
   // 0..63
@@ -61,30 +62,6 @@ fn vs_main(@builtin(vertex_index) vid: u32) -> SkyVSOut {
   out.pos = vec4<f32>(p[vid], 0.0, 1.0);
   out.ndc = p[vid];
   return out;
-}
-
-// Positive ray intersection distance (km) from (0, R, 0) to curved shell of radius `R + hKm`.
-fn intersectCloudShell(rayY: f32, rKm: f32, hKm: f32) -> f32 {
-  let rShell = rKm + hKm;
-  let b = rKm * rayY;
-  let disc = max(0.0, b * b + rShell * rShell - rKm * rKm);
-  return max(0.0, -b + sqrt(disc));
-}
-
-fn sampleCumulusDensity(pKm: vec3<f32>, hFrac: f32, cov: f32, seed: u32) -> f32 {
-  let warp = vec3<f32>(
-    fbm3D(pKm * 0.095, seed + 17u, 2) - 0.5,
-    0.0,
-    fbm3D(pKm * 0.095 + vec3<f32>(3.7, 0.0, -5.1), seed + 53u, 2) - 0.5
-  ) * 2.2;
-  let q = pKm + warp;
-  let macroShape = fbm3D(q * vec3<f32>(0.11, 0.22, 0.11), seed, 4);
-  let billow = fbm3D(q * vec3<f32>(0.29, 0.35, 0.29) + vec3<f32>(1.7, 3.1, -2.3), seed + 293u, 3);
-  let shape = macroShape * 0.68 + billow * 0.32;
-  // Flat cloud base, rounded puffy cumulus tops
-  let profile = smoothstep(0.0, 0.22, hFrac) * (1.0 - smoothstep(0.45, 1.0, hFrac));
-  let thresh = mix(0.68, 0.24, cov);
-  return clamp((shape - thresh) / max(0.18, 1.0 - thresh), 0.0, 1.0) * profile * 1.65;
 }
 
 @fragment
@@ -209,101 +186,6 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
   let corona = pow(max(0.0, cosAng), mix(140.0, 26.0, atmoDensity)) * (0.45 + 0.55 * (1.0 - atmo * 0.35));
   let horizonVis = smoothstep(-0.06, 0.02, elev);
   sky = sky + (starSoft * 2.2 * disc + starSoft * corona * 0.9) * horizonVis;
-
-  // Two-layer curved spherical-shell volumetric cloud canopy driven by `samplePlanetCloudField`
-  let cloudCov = clamp(s.cloudColor.w, 0.0, 1.0);
-  let isNoSurf = s.cloudShellParams.y > 0.5;
-  let cloudQual = s.cloudShellParams.z; // 0=off, 1=low (2-step), 2=high (6-step + cirrus)
-  if (!isNoSurf && cloudQual > 0.5 && cloudCov > 0.01 && atmo > 0.02 && elev > 0.012) {
-    let seed = u32(s.anchorDir.w) + 991u;
-    let rShellKm = max(120.0, s.cloudShellParams.x);
-    let windKm = s.sunDir.w * 0.14;
-    let camOff = vec3<f32>(s.east.w * 0.15 + windKm, 0.0, s.north.w * 0.15 + windKm * 0.45);
-    let mu = max(0.0, dot(ray, L));
-    // Henyey-Greenstein forward-scattering silver lining around host star
-    let hg = 0.42 / pow(1.0 + 0.36 - 1.2 * mu, 1.5);
-    let silverLining = clamp(hg * 0.22, 0.0, 0.95) * dayFactor;
-    let sunLitBase = mix(
-      vec3<f32>(0.22, 0.26, 0.34),
-      mix(vec3<f32>(1.0, 0.62, 0.42), starSoft * 1.15, dayFactor),
-      max(dayFactor, twilight * 0.85)
-    );
-    let shadowTint = mix(
-      vec3<f32>(0.08, 0.10, 0.16),
-      mix(s.skyZenith.rgb * 0.72, s.cloudColor.rgb * 0.56, 0.52),
-      max(dayFactor, twilight * 0.55)
-    );
-
-    // Layer 1: 6-step volumetric billowing cumulus shell (2.6 km .. 4.8 km)
-    let tEnter = intersectCloudShell(elev, rShellKm, 2.6);
-    let tExit = intersectCloudShell(elev, rShellKm, 4.8);
-    let marchLen = min(42.0, tExit - tEnter);
-    let dMid = tEnter + 0.5 * marchLen;
-    let pMid = ray * dMid;
-    let cloudDir = normalize(s.anchorDir.xyz * rShellKm + s.east.xyz * pMid.x - s.north.xyz * pMid.z);
-    let fieldVal = samplePlanetCloudField(cloudDir, s.planet);
-    let fieldMod = select(fieldVal * 1.65, mix(0.45, 1.0, fieldVal), isNoSurf);
-    let localCov = clamp(fieldMod * cloudCov, 0.0, 1.0);
-    let covFade = smoothstep(0.012, 0.16, localCov);
-
-    var trans: f32 = 1.0;
-    var accLight = vec3<f32>(0.0);
-
-    if (localCov > 0.012) {
-      let steps: i32 = select(2, 6, cloudQual >= 1.5);
-      let dt = marchLen / f32(steps);
-      for (var i: i32 = 0; i < steps; i = i + 1) {
-        if (trans < 0.03) {
-          break;
-        }
-        let frac = (f32(i) + 0.5) / f32(steps);
-        let dKm = tEnter + frac * marchLen;
-        let samplePos = ray * dKm + camOff;
-        let dens = sampleCumulusDensity(samplePos, frac, localCov, seed);
-        if (dens > 0.005) {
-          // Single directional Beer-Lambert shadow tap toward the host star
-          let shDens = sampleCumulusDensity(samplePos + L * 1.6, clamp(frac + 0.28, 0.0, 1.0), localCov, seed);
-          let lightT = exp(-shDens * 1.9);
-          let stepAlpha = 1.0 - exp(-dens * dt * 0.42 * (0.55 + localCov * 0.65) * covFade);
-          let topLift = mix(0.62, 1.18, frac);
-          let cCol = mix(shadowTint, s.cloudColor.rgb * sunLitBase * topLift, clamp(lightT * 0.88 + 0.12, 0.0, 1.0));
-          let litCol = cCol + starSoft * silverLining * (1.0 - lightT * 0.4) * 0.48;
-          accLight = accLight + litCol * trans * stepAlpha;
-          trans = trans * (1.0 - stepAlpha);
-        }
-      }
-    }
-
-    // Layer 2: High-altitude wispy cirrus shell (9.2 km) coupled to cloud field at cirrus intercept
-    if (cloudQual >= 1.5) {
-      let tCirrus = intersectCloudShell(elev, rShellKm, 9.2);
-      let pCir = ray * tCirrus;
-      let cirDir = normalize(s.anchorDir.xyz * rShellKm + s.east.xyz * pCir.x - s.north.xyz * pCir.z);
-      let cirField = samplePlanetCloudField(cirDir, s.planet);
-      let cirMod = select(cirField * 1.45, mix(0.45, 1.0, cirField), isNoSurf);
-      let cirCov = clamp(cirMod * cloudCov, 0.0, 1.0);
-      if (cirCov > 0.015) {
-        let cirPos = pCir + camOff * 0.45 + vec3<f32>(windKm * 0.8, 0.0, 0.0);
-        let cWarp = fbm3D(cirPos * vec3<f32>(0.06, 0.06, 0.12), seed + 4409u, 2);
-        let cirRaw = fbm3D(cirPos * vec3<f32>(0.14, 0.08, 0.05) + vec3<f32>(cWarp * 1.6, 0.0, 0.0), seed + 4729u, 3);
-        let cirThresh = mix(0.72, 0.34, cirCov);
-        let cirAlpha = smoothstep(cirThresh, cirThresh + 0.22, cirRaw) * (0.28 + 0.28 * cirCov) * smoothstep(0.015, 0.18, cirCov) * trans;
-        let cirCol = mix(s.cloudColor.rgb * 0.88, sunLitBase * s.cloudColor.rgb, 0.72);
-        accLight = accLight + cirCol * cirAlpha;
-        trans = trans * (1.0 - cirAlpha);
-      }
-    }
-
-    let horizonCloudFade = smoothstep(0.012, 0.16, elev);
-    let finalCloudAlpha = clamp((1.0 - trans) * horizonCloudFade, 0.0, 0.96);
-    if (finalCloudAlpha > 0.001) {
-      let cRgb = accLight / max(1.0 - trans, 1e-4);
-      // Softly blend distant cloud deck into horizon haze for dense atmospheres
-      let cloudHaze = pow(1.0 - clamp(elev, 0.0, 1.0), 3.0) * (0.25 + 0.55 * atmoDensity);
-      let hazyCloud = mix(cRgb, mix(s.skyHorizon.rgb, s.atmoColor.rgb, 0.3) * (0.25 + 0.75 * dayFactor), cloudHaze);
-      sky = mix(sky, hazyCloud, finalCloudAlpha);
-    }
-  }
 
   // Ground-hemisphere subtle fallback tint if looking below horizon
   if (elev < 0.0) {

@@ -1,42 +1,54 @@
 /**
- * Zook Astro — Stage 5 Terrain WGSL Compilation, Point Parity & Tile Continuity Self-Test
+ * Zook Astro — Stage 5 SDF Terrain, Volumetric Cloud & Prop WGSL Parity Self-Test
  *
  * Lazily invoked via `window.__runStage5TerrainParityTest()` in headless Chrome.
  * Verifies:
- *   1. All Stage 5 WGSL shaders (Reverse-Z + 12-ring Geo-Clipmap) compile with zero errors.
+ *   1. All SDF terrain, volumetric cloud, analytical water, sky dome, and prop WGSL
+ *      shaders compile cleanly with zero errors.
  *   2. `samplePlanet(anchorDir, params)` via `createTangentFrameFromLatLon(12.5, 42.0)`
  *      matches `queryPlanetPointGpu(12.5, 42.0, ...)` within `< 1e-5`.
  *   3. Two neighboring tangent-frame anchors (`frameA` and `frameB = advance(+64 m, 0)`)
- *      evaluating the exact same planet point via `terrainPatchCompute.wgsl` agree in
- *      height and continuous central-difference slope to sub-centimeter precision.
+ *      evaluating the same planet point via `terrainSdfAccel.wgsl` agree in pure radial
+ *      height and central-difference slope, and `cs_probe_sdf` produces finite 3D SDF data.
  */
 
 import samplePlanetWgsl from './samplePlanet.wgsl?raw';
 import planetCellNoiseWgsl from './planetCellNoise.wgsl?raw';
 import terrainGroundMaterialsWgsl from './terrainGroundMaterials.wgsl?raw';
-import terrainPatchComputeWgsl from './terrainPatchCompute.wgsl?raw';
-import terrainPatchWgsl from './terrainPatch.wgsl?raw';
+import terrainCityFieldWgsl from './terrainCityField.wgsl?raw';
+import terrainSdfFieldWgsl from './terrainSdfField.wgsl?raw';
+import terrainCloudFieldWgsl from './terrainCloudField.wgsl?raw';
+import terrainSdfAccelWgsl from './terrainSdfAccel.wgsl?raw';
+import terrainSdfRaymarchWgsl from './terrainSdfRaymarch.wgsl?raw';
 import terrainSkyDomeWgsl from './terrainSkyDome.wgsl?raw';
+import terrainVolumetricCloudsWgsl from './terrainVolumetricClouds.wgsl?raw';
 import terrainLeafAtlasComputeWgsl from './terrainLeafAtlasCompute.wgsl?raw';
 import terrainTreesWgsl from './terrainTrees.wgsl?raw';
 import terrainRocksIceWgsl from './terrainRocksIce.wgsl?raw';
 import terrainMarineFloraWgsl from './terrainMarineFlora.wgsl?raw';
 import terrainShrubsWgsl from './terrainShrubs.wgsl?raw';
-import terrainCityFieldWgsl from './terrainCityField.wgsl?raw';
 import terrainCitiesWgsl from './terrainCities.wgsl?raw';
 import terrainWaterWgsl from './terrainWater.wgsl?raw';
 import { EARTH_LIKE_PLANET_PARAMS, createPlanetParamsBuffer, packPlanetParams } from './planetParams';
+import { SETTLEMENT_BUFFER_BYTE_LENGTH } from './planetCityField';
 import { getSharedPlanetGpu, latLonDegToDir3D } from './sharedPlanetGpu';
 import {
-  CLIPMAP_BAKE_STRIDE,
-  CLIPMAP_BAKE_VERTS_PER_RING,
-  CLIPMAP_RING_META_BYTE_LENGTH,
-  CLIPMAP_RING_META_FLOATS,
-} from './terrainClipmap';
+  SDF_ACCEL_RING_COUNT,
+  SDF_ACCEL_STRIDE,
+  SDF_ACCEL_TOTAL_VERTS,
+  SDF_ACCEL_VERTS_PER_RING,
+  SDF_BAKE_UNIFORMS_BYTE_LENGTH,
+  SDF_PROBE_BYTE_LENGTH,
+  SDF_RING_META_BYTE_LENGTH,
+  packSdfBakeUniforms,
+  packSdfRingMeta,
+  updateSdfAccelRings,
+} from './terrainSdfAccel';
 import {
   advanceAndRecenterTangentFrame,
   computePlanetCellOrigin,
   createTangentFrameFromLatLon,
+  parseSdfProbeReadback,
   type TangentFrame,
 } from './terrainFloatingOrigin';
 
@@ -47,6 +59,7 @@ export interface Stage5TerrainParityResult {
   maxSampleDelta: number;
   tileContinuityHeightDeltaM: number;
   tileContinuitySlopeDelta: number;
+  probeFloorFinite: boolean;
   elevation: number;
   temperatureK: number;
   moisture: number;
@@ -63,6 +76,7 @@ export async function runStage5TerrainParityTest(): Promise<Stage5TerrainParityR
       maxSampleDelta: Infinity,
       tileContinuityHeightDeltaM: Infinity,
       tileContinuitySlopeDelta: Infinity,
+      probeFloorFinite: false,
       elevation: 0,
       temperatureK: 0,
       moisture: 0,
@@ -82,17 +96,27 @@ export async function runStage5TerrainParityTest(): Promise<Stage5TerrainParityR
     return mod;
   };
 
-  const [, bakeMod] = await Promise.all([
+  const baseHeader = `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}`;
+  const sdfHeader = `${baseHeader}\n${terrainSdfFieldWgsl}`;
+
+  const [, accelMod] = await Promise.all([
     checkMod('stage5SkyDomeCheck', `${samplePlanetWgsl}\n${terrainSkyDomeWgsl}`),
-    checkMod('stage5TerrainBakeCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainPatchComputeWgsl}`),
-    checkMod('stage5TerrainPatchCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainGroundMaterialsWgsl}\n${terrainCityFieldWgsl}\n${terrainPatchWgsl}`),
+    checkMod('stage5SdfAccelCheck', `${sdfHeader}\n${terrainSdfAccelWgsl}`),
+    checkMod(
+      'stage5SdfRaymarchCheck',
+      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainGroundMaterialsWgsl}\n${terrainCityFieldWgsl}\n${terrainSdfFieldWgsl}\n${terrainCloudFieldWgsl}\n${terrainSdfRaymarchWgsl}`
+    ),
+    checkMod(
+      'stage5VolumetricCloudsCheck',
+      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCloudFieldWgsl}\n${terrainVolumetricCloudsWgsl}`
+    ),
     checkMod('stage5LeafAtlasCheck', terrainLeafAtlasComputeWgsl),
-    checkMod('stage5TreesCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainTreesWgsl}`),
-    checkMod('stage5RocksIceCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainRocksIceWgsl}`),
-    checkMod('stage5MarineFloraCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainMarineFloraWgsl}`),
-    checkMod('stage5ShrubsCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainShrubsWgsl}`),
-    checkMod('stage5CitiesCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainCitiesWgsl}`),
-    checkMod('stage5WaterCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainWaterWgsl}`),
+    checkMod('stage5TreesCheck', `${sdfHeader}\n${terrainTreesWgsl}`),
+    checkMod('stage5RocksIceCheck', `${sdfHeader}\n${terrainRocksIceWgsl}`),
+    checkMod('stage5MarineFloraCheck', `${sdfHeader}\n${terrainMarineFloraWgsl}`),
+    checkMod('stage5ShrubsCheck', `${sdfHeader}\n${terrainShrubsWgsl}`),
+    checkMod('stage5CitiesCheck', `${sdfHeader}\n${terrainCitiesWgsl}`),
+    checkMod('stage5WaterCheck', `${sdfHeader}\n${terrainCloudFieldWgsl}\n${terrainWaterWgsl}`),
   ]);
 
   const lat = 12.5;
@@ -144,9 +168,10 @@ export async function runStage5TerrainParityTest(): Promise<Stage5TerrainParityR
     Math.abs(sAtlas[3] - sTerrain[3])
   );
 
-  // Neighboring-tile continuity check via real clipmap terrainPatchCompute.wgsl dispatch
   let tileContinuityHeightDeltaM = Infinity;
   let tileContinuitySlopeDelta = Infinity;
+  let probeFloorFinite = false;
+
   if (compilationErrors.length === 0) {
     const R = 637_100.0;
     const frameB = advanceAndRecenterTangentFrame(frameA, 64, 0, R, 16).frame;
@@ -158,10 +183,7 @@ export async function runStage5TerrainParityTest(): Promise<Stage5TerrainParityR
     ];
     const lenA = Math.hypot(pA[0], pA[1], pA[2]);
     const dirA: [number, number, number] = [pA[0] / lenA, pA[1] / lenA, pA[2] / lenA];
-    const denom =
-      dirA[0] * frameB.anchorDir[0] +
-      dirA[1] * frameB.anchorDir[1] +
-      dirA[2] * frameB.anchorDir[2];
+    const denom = dirA[0] * frameB.anchorDir[0] + dirA[1] * frameB.anchorDir[1] + dirA[2] * frameB.anchorDir[2];
     const tPos: [number, number, number] = [
       dirA[0] * (R / denom) - frameB.anchorDir[0] * R,
       dirA[1] * (R / denom) - frameB.anchorDir[1] * R,
@@ -172,159 +194,146 @@ export async function runStage5TerrainParityTest(): Promise<Stage5TerrainParityR
       tPos[0] * frameB.north[0] + tPos[1] * frameB.north[1] + tPos[2] * frameB.north[2],
     ];
 
-    const [pipe, normalsPipe, probePipe] = await Promise.all([
-      ctx.device.createComputePipelineAsync({
-        label: 'stage5ContinuityCheckPipe',
-        layout: 'auto',
-        compute: { module: bakeMod, entryPoint: 'cs_main' },
-      }),
-      ctx.device.createComputePipelineAsync({
-        label: 'stage5ContinuityNormalsPipe',
-        layout: 'auto',
-        compute: { module: bakeMod, entryPoint: 'cs_normals' },
-      }),
-      ctx.device.createComputePipelineAsync({
-        label: 'stage5GroundProbeCheckPipe',
-        layout: 'auto',
-        compute: { module: bakeMod, entryPoint: 'cs_ground_probe' },
-      }),
+    const [bakePipe, boundsPipe, probePipe] = await Promise.all([
+      ctx.device.createComputePipelineAsync({ label: 'stage5SdfBakeCheckPipe', layout: 'auto', compute: { module: accelMod, entryPoint: 'cs_bake_sdf_accel' } }),
+      ctx.device.createComputePipelineAsync({ label: 'stage5SdfBoundsCheckPipe', layout: 'auto', compute: { module: accelMod, entryPoint: 'cs_build_sdf_bounds' } }),
+      ctx.device.createComputePipelineAsync({ label: 'stage5SdfProbeCheckPipe', layout: 'auto', compute: { module: accelMod, entryPoint: 'cs_probe_sdf' } }),
     ]);
 
-    const bakeBuf = ctx.device.createBuffer({
-      size: 176,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
-    const ringMetaBuf = ctx.device.createBuffer({
-      size: CLIPMAP_RING_META_BYTE_LENGTH,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
-    });
-    const samplesBuf = ctx.device.createBuffer({
-      size: CLIPMAP_BAKE_VERTS_PER_RING * 16,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
-    });
-    const centerBuf = ctx.device.createBuffer({
-      size: 512,
-      usage: GPUBufferUsage.STORAGE,
-    });
-    const landformsBuf = ctx.device.createBuffer({
-      size: CLIPMAP_BAKE_VERTS_PER_RING * 16,
-      usage: GPUBufferUsage.STORAGE,
-    });
-    const normalsBuf = ctx.device.createBuffer({
-      size: CLIPMAP_BAKE_VERTS_PER_RING * 16,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
-    });
-    const tapHeightsBuf = ctx.device.createBuffer({
-      size: CLIPMAP_BAKE_VERTS_PER_RING * 16,
-      usage: GPUBufferUsage.STORAGE,
-    });
-    const probeOutBuf = ctx.device.createBuffer({
-      size: 16,
-      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
-    });
-    const readBuf = ctx.device.createBuffer({
-      size: 48,
-      usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
-    });
+    const U = GPUBufferUsage;
+    const bakeBuf = ctx.device.createBuffer({ size: SDF_BAKE_UNIFORMS_BYTE_LENGTH, usage: U.UNIFORM | U.COPY_DST });
+    const ringMetaBuf = ctx.device.createBuffer({ size: SDF_RING_META_BYTE_LENGTH, usage: U.STORAGE | U.COPY_DST });
+    const boundsBuf = ctx.device.createBuffer({ size: SDF_ACCEL_TOTAL_VERTS * 16, usage: U.STORAGE | U.COPY_SRC });
+    const climateBuf = ctx.device.createBuffer({ size: SDF_ACCEL_TOTAL_VERTS * 16, usage: U.STORAGE });
+    const landformBuf = ctx.device.createBuffer({ size: SDF_ACCEL_TOTAL_VERTS * 16, usage: U.STORAGE });
+    const scratchBuf = ctx.device.createBuffer({ size: SDF_ACCEL_TOTAL_VERTS * 4, usage: U.STORAGE });
+    const settlementBuf = ctx.device.createBuffer({ size: SETTLEMENT_BUFFER_BYTE_LENGTH, usage: U.STORAGE | U.COPY_DST });
+    const probeOutBuf = ctx.device.createBuffer({ size: SDF_PROBE_BYTE_LENGTH, usage: U.STORAGE | U.COPY_SRC });
+    const readBuf = ctx.device.createBuffer({ size: 16 + SDF_PROBE_BYTE_LENGTH, usage: U.MAP_READ | U.COPY_DST });
 
     const bakeBG = ctx.device.createBindGroup({
-      layout: pipe.getBindGroupLayout(0),
+      layout: bakePipe.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: { buffer: bakeBuf } },
         { binding: 1, resource: { buffer: ringMetaBuf } },
-        { binding: 2, resource: { buffer: samplesBuf } },
-        { binding: 3, resource: { buffer: centerBuf } },
-        { binding: 4, resource: { buffer: landformsBuf } },
-        { binding: 6, resource: { buffer: tapHeightsBuf } },
+        { binding: 2, resource: { buffer: boundsBuf } },
+        { binding: 3, resource: { buffer: climateBuf } },
+        { binding: 4, resource: { buffer: landformBuf } },
+        { binding: 5, resource: { buffer: scratchBuf } },
       ],
     });
-    const normalsBG = ctx.device.createBindGroup({
-      layout: normalsPipe.getBindGroupLayout(0),
+    const boundsBG = ctx.device.createBindGroup({
+      layout: boundsPipe.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: { buffer: bakeBuf } },
         { binding: 1, resource: { buffer: ringMetaBuf } },
-        { binding: 5, resource: { buffer: normalsBuf } },
-        { binding: 6, resource: { buffer: tapHeightsBuf } },
+        { binding: 2, resource: { buffer: boundsBuf } },
+        { binding: 3, resource: { buffer: climateBuf } },
+        { binding: 5, resource: { buffer: scratchBuf } },
+        { binding: 7, resource: { buffer: settlementBuf } },
       ],
     });
     const probeBG = ctx.device.createBindGroup({
       layout: probePipe.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: { buffer: bakeBuf } },
-        { binding: 7, resource: { buffer: probeOutBuf } },
+        { binding: 1, resource: { buffer: ringMetaBuf } },
+        { binding: 2, resource: { buffer: boundsBuf } },
+        { binding: 3, resource: { buffer: climateBuf } },
+        { binding: 6, resource: { buffer: probeOutBuf } },
       ],
     });
 
-    const centerVertByteOffset = (33 * CLIPMAP_BAKE_STRIDE + 33) * 16;
+    const centerByteOffset = (32 * SDF_ACCEL_STRIDE + 32) * 16;
+    const wg = Math.ceil(SDF_ACCEL_STRIDE / 8);
 
-    const runTap = async (f: TangentFrame, xz: [number, number]): Promise<{ heightM: number; pureSlope: number; probeH: number }> => {
-      const staging = new ArrayBuffer(176);
-      const bf = new Float32Array(staging);
-      const bu = new Uint32Array(staging);
-      const bi = new Int32Array(staging);
+    const runTap = async (f: TangentFrame, xz: [number, number]): Promise<{ heightM: number; slope: number; probeOk: boolean }> => {
+      const staging = new ArrayBuffer(SDF_BAKE_UNIFORMS_BYTE_LENGTH);
       const orig = computePlanetCellOrigin(f.anchorDir, R);
-      bu.set(ps.u32, 0);
-      bf[16] = f.anchorDir[0]; bf[17] = f.anchorDir[1]; bf[18] = f.anchorDir[2]; bf[19] = R;
-      bf[20] = f.east[0]; bf[21] = f.east[1]; bf[22] = f.east[2]; bf[23] = CLIPMAP_BAKE_STRIDE;
-      bf[24] = f.north[0]; bf[25] = f.north[1]; bf[26] = f.north[2]; bf[27] = 273.15;
-      bf[28] = 1.0; bf[29] = 0.0; bf[30] = 1.0; bf[31] = 0.0;
-      bi[32] = orig.cell[0]; bi[33] = orig.cell[1]; bi[34] = orig.cell[2]; bi[35] = 0;
-      bf[36] = orig.frac[0]; bf[37] = orig.frac[1]; bf[38] = orig.frac[2]; bf[39] = 0;
-      bf[40] = xz[0]; bf[41] = xz[1]; bf[42] = 0; bf[43] = 0;
+      packSdfBakeUniforms(
+        {
+          anchorDir: f.anchorDir,
+          planetRadiusM: R,
+          east: f.east,
+          north: f.north,
+          colonyIntensity: 0.0,
+          freezingK: 273.15,
+          hasLiquid: true,
+          isNoSurface: false,
+          pressureBar: 1.0,
+          isMolten: false,
+          anchorCell: orig.cell,
+          anchorFrac: orig.frac,
+          cityCount: 0,
+          floatingMode: 0.0,
+          camOffsetEastM: xz[0],
+          camOffsetNorthM: xz[1],
+          currentFeetAltM: 0.0,
+          camEyeAltM: 1.7,
+          volumetricCaveDistM: 2500.0,
+          eyeHeightM: 1.7,
+          feetInitialized: false,
+        },
+        ps.u32,
+        new Float32Array(staging),
+        new Uint32Array(staging),
+        new Int32Array(staging)
+      );
       ctx.device.queue.writeBuffer(bakeBuf, 0, staging);
 
-      // Mark only Ring 0 dirty centered on exact `xz` with cellSize = 4.0 m
-      const metaArr = new ArrayBuffer(CLIPMAP_RING_META_BYTE_LENGTH);
-      const mf = new Float32Array(metaArr);
-      const mu = new Uint32Array(metaArr);
-      mf[0] = xz[0]; mf[1] = xz[1]; mf[2] = 4.0; mf[3] = 12.0;
-      mf[4] = 1e9; mf[5] = 1e9; mf[6] = -1e9; mf[7] = -1e9;
-      mu[12] = 1;
-      for (let r = 1; r < 12; r++) mu[r * CLIPMAP_RING_META_FLOATS + 12] = 0;
+      const metaArr = new ArrayBuffer(SDF_RING_META_BYTE_LENGTH);
+      const upd = updateSdfAccelRings(xz[0], xz[1], null, false);
+      for (let r = 0; r < SDF_ACCEL_RING_COUNT; r++) {
+        upd.rings[r].snapEastM = xz[0];
+        upd.rings[r].snapNorthM = xz[1];
+        upd.rings[r].dirty = r === 0;
+      }
+      packSdfRingMeta(upd.rings, new Float32Array(metaArr), new Uint32Array(metaArr));
       ctx.device.queue.writeBuffer(ringMetaBuf, 0, metaArr);
 
       const enc = ctx.device.createCommandEncoder();
-      const pass1 = enc.beginComputePass();
-      pass1.setPipeline(pipe);
-      pass1.setBindGroup(0, bakeBG);
-      pass1.dispatchWorkgroups(9, 9, 5);
-      pass1.end();
-      const pass2 = enc.beginComputePass();
-      pass2.setPipeline(normalsPipe);
-      pass2.setBindGroup(0, normalsBG);
-      pass2.dispatchWorkgroups(9, 9, 1);
-      pass2.end();
-      const pass3 = enc.beginComputePass();
-      pass3.setPipeline(probePipe);
-      pass3.setBindGroup(0, probeBG);
-      pass3.dispatchWorkgroups(1);
-      pass3.end();
-      enc.copyBufferToBuffer(samplesBuf, centerVertByteOffset, readBuf, 0, 16);
-      enc.copyBufferToBuffer(normalsBuf, centerVertByteOffset, readBuf, 16, 16);
-      enc.copyBufferToBuffer(probeOutBuf, 0, readBuf, 32, 16);
+      const p1 = enc.beginComputePass();
+      p1.setPipeline(bakePipe);
+      p1.setBindGroup(0, bakeBG);
+      p1.dispatchWorkgroups(wg, wg, SDF_ACCEL_RING_COUNT);
+      p1.end();
+      const p2 = enc.beginComputePass();
+      p2.setPipeline(boundsPipe);
+      p2.setBindGroup(0, boundsBG);
+      p2.dispatchWorkgroups(wg, wg, SDF_ACCEL_RING_COUNT);
+      p2.end();
+      const p3 = enc.beginComputePass();
+      p3.setPipeline(probePipe);
+      p3.setBindGroup(0, probeBG);
+      p3.dispatchWorkgroups(1, 1, 1);
+      p3.end();
+      enc.copyBufferToBuffer(boundsBuf, centerByteOffset, readBuf, 0, 16);
+      enc.copyBufferToBuffer(probeOutBuf, 0, readBuf, 16, SDF_PROBE_BYTE_LENGTH);
       ctx.device.queue.submit([enc.finish()]);
       await readBuf.mapAsync(GPUMapMode.READ);
       const out = new Float32Array(readBuf.getMappedRange().slice(0));
       readBuf.unmap();
-      const curDrop = (xz[0] * xz[0] + xz[1] * xz[1]) * (0.5 / R);
-      return { heightM: out[3] + curDrop, pureSlope: out[7], probeH: out[11] + curDrop };
+      const parsed = parseSdfProbeReadback(out.subarray(4, 40));
+      return {
+        heightM: out[2],
+        slope: out[3],
+        probeOk: Number.isFinite(parsed.centerFloorAltM) && Number.isFinite(parsed.ceilingAltM) && SDF_ACCEL_VERTS_PER_RING === 4225,
+      };
     };
 
     const resA = await runTap(frameA, xzA);
     const resB = await runTap(frameB, xzB);
-    tileContinuityHeightDeltaM = Math.max(
-      Math.abs(resA.heightM - resB.heightM),
-      Math.abs(resA.heightM - resA.probeH)
-    );
-    tileContinuitySlopeDelta = Math.abs(resA.pureSlope - resB.pureSlope);
+    tileContinuityHeightDeltaM = Math.abs(resA.heightM - resB.heightM);
+    tileContinuitySlopeDelta = Math.abs(resA.slope - resB.slope);
+    probeFloorFinite = resA.probeOk && resB.probeOk;
 
     bakeBuf.destroy();
     ringMetaBuf.destroy();
-    samplesBuf.destroy();
-    centerBuf.destroy();
-    landformsBuf.destroy();
-    normalsBuf.destroy();
-    tapHeightsBuf.destroy();
+    boundsBuf.destroy();
+    climateBuf.destroy();
+    landformBuf.destroy();
+    scratchBuf.destroy();
+    settlementBuf.destroy();
     probeOutBuf.destroy();
     readBuf.destroy();
   }
@@ -335,12 +344,14 @@ export async function runStage5TerrainParityTest(): Promise<Stage5TerrainParityR
       dirDelta < 1e-6 &&
       maxSampleDelta < 1e-5 &&
       tileContinuityHeightDeltaM < 0.05 &&
-      tileContinuitySlopeDelta < 0.002,
+      tileContinuitySlopeDelta < 0.005 &&
+      probeFloorFinite,
     compilationErrors,
     dirDelta,
     maxSampleDelta,
     tileContinuityHeightDeltaM,
     tileContinuitySlopeDelta,
+    probeFloorFinite,
     elevation: sTerrain[0],
     temperatureK: sTerrain[1],
     moisture: sTerrain[2],

@@ -6,6 +6,8 @@ import {
   applyGraphicsPreset,
   cloudsQualityToInt,
   computeEffectivePixelRatio,
+  deriveCloudQualityConfig,
+  deriveSdfQualityConfig,
   getGraphicsSettings,
   packTerrainGraphicsFlags,
   resetGraphicsSettings,
@@ -75,12 +77,88 @@ describe('graphicsSettings store', () => {
     expect(ultraFlags & 3).toBe(3);
     expect((ultraFlags >> 4) & 3).toBe(1);
     expect((ultraFlags >> 8) & 1).toBe(1);
+    expect((ultraFlags >> 11) & 1).toBe(0);
+    expect((ultraFlags >> 12) & 1).toBe(1);
+
+    const highSdfFlags = packTerrainGraphicsFlags({
+      ...DEFAULT_GRAPHICS_SETTINGS,
+      textureResolution: 'high',
+      terrainDetail: 'ultra',
+      waterQuality: 'high',
+    });
+    expect((highSdfFlags >> 11) & 1).toBe(1);
+    expect((highSdfFlags >> 12) & 1).toBe(1);
 
     expect(textureResolutionToTier('medium')).toBe(1);
     expect(terrainDetailToTier('ultra')).toBe(3);
     expect(cloudsQualityToInt('off')).toBe(0);
     expect(cloudsQualityToInt('low')).toBe(1);
     expect(cloudsQualityToInt('high')).toBe(2);
+    expect(cloudsQualityToInt('ultra')).toBe(3);
+    expect(GRAPHICS_PRESETS.low.cloudsQuality).toBe('low');
+    expect(GRAPHICS_PRESETS.medium.cloudsQuality).toBe('low');
+    expect(GRAPHICS_PRESETS.high.cloudsQuality).toBe('high');
+    expect(GRAPHICS_PRESETS.ultra.cloudsQuality).toBe('ultra');
+  });
+
+  it('derives SDF raymarch and volumetric cloud configs per tier', () => {
+    expect(deriveSdfQualityConfig({ terrainDetail: 'low' })).toEqual({
+      maxSteps: 64,
+      resolutionScale: 0.65,
+      caveDetailDistM: 1000,
+      enableAo: false,
+      enableSoftShadows: false,
+    });
+    expect(deriveSdfQualityConfig({ terrainDetail: 'medium' })).toEqual({
+      maxSteps: 96,
+      resolutionScale: 0.85,
+      caveDetailDistM: 1800,
+      enableAo: true,
+      enableSoftShadows: false,
+    });
+    expect(deriveSdfQualityConfig({ terrainDetail: 'high' })).toEqual({
+      maxSteps: 128,
+      resolutionScale: 1.0,
+      caveDetailDistM: 2500,
+      enableAo: true,
+      enableSoftShadows: true,
+    });
+    expect(deriveSdfQualityConfig({ terrainDetail: 'ultra' })).toEqual({
+      maxSteps: 160,
+      resolutionScale: 1.0,
+      caveDetailDistM: 3500,
+      enableAo: true,
+      enableSoftShadows: true,
+    });
+
+    expect(deriveCloudQualityConfig({ cloudsQuality: 'off' })).toEqual({
+      enabled: false,
+      resolutionScale: 0.5,
+      marchSteps: 0,
+      lightSteps: 0,
+      enableCirrus: false,
+    });
+    expect(deriveCloudQualityConfig({ cloudsQuality: 'low' })).toEqual({
+      enabled: true,
+      resolutionScale: 0.5,
+      marchSteps: 24,
+      lightSteps: 3,
+      enableCirrus: false,
+    });
+    expect(deriveCloudQualityConfig({ cloudsQuality: 'high' })).toEqual({
+      enabled: true,
+      resolutionScale: 0.75,
+      marchSteps: 44,
+      lightSteps: 4,
+      enableCirrus: true,
+    });
+    expect(deriveCloudQualityConfig({ cloudsQuality: 'ultra' })).toEqual({
+      enabled: true,
+      resolutionScale: 1.0,
+      marchSteps: 64,
+      lightSteps: 6,
+      enableCirrus: true,
+    });
   });
 
   it('computes effective pixel ratio properly and notifies subscribers', () => {

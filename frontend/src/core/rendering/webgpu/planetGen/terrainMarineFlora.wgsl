@@ -32,6 +32,9 @@ struct TerrainUniforms {
   tileRelCam: vec4<f32>,
   colonyMeta: vec4<f32>,
   colonyColor: vec4<f32>,
+  colonyStyle: vec4<f32>,
+  sdfParams: vec4<f32>,
+  camForwardMeta: vec4<f32>,
 };
 
 struct MarineInstance {
@@ -41,31 +44,132 @@ struct MarineInstance {
   yawTintBioVar: vec4<f32>,
 };
 
-struct ClipmapRingMeta {
-  originCellSkirt: vec4<f32>,
-  innerBounds: vec4<f32>,
-  morphMeta: vec4<u32>,
-  flags: vec4<u32>,
+struct SdfAccelRingMeta {
+  originCell: vec4<f32>, // (snapEastM, snapNorthM, cellSizeM, halfSpanM)
+  flags: vec4<u32>,      // (dirtyFlag, ringIndex, 0, 0)
 };
+
+const SDF_ACCEL_RING_COUNT: u32 = 11u;
+const SDF_ACCEL_STRIDE: u32 = 65u;
+const SDF_ACCEL_VERTS_PER_RING: u32 = 4225u;
 
 const MARINE_VARIANT_COUNT: u32 = 6u;
 const MARINE_MAX_PER_VAR: u32 = 3072u;
 const MARINE_SCATTER_RADIUS_M: f32 = 300.0;
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
-@group(0) @binding(1) var<storage, read> ringMeta: array<ClipmapRingMeta>;
-@group(0) @binding(2) var<storage, read> bakedSamples: array<vec4<f32>>;
-@group(0) @binding(3) var<storage, read> bakedNormals: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read> sdfRingMeta: array<SdfAccelRingMeta>;
+@group(0) @binding(2) var<storage, read> sdfAccelBounds: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> sdfAccelClimate: array<vec4<f32>>;
 @group(0) @binding(4) var<storage, read_write> marinePlaceOut: array<MarineInstance>;
 @group(0) @binding(5) var<storage, read_write> marineIndirectArgs: array<atomic<u32>>;
 @group(0) @binding(6) var<storage, read> marineInstances: array<MarineInstance>;
 
+struct MarineSdfSnap {
+  valid: bool,
+  surfAltM: f32,
+  normal: vec3<f32>,
+};
+
+fn marineRadialAltToLocalY(altM: f32, dx: f32, dn: f32, R: f32) -> f32 {
+  let rSafe = max(R, 1000.0);
+  let rHorizSq = dx * dx + dn * dn;
+  let rA = rSafe + altM;
+  let radSq = max(1.0, rA * rA - rHorizSq);
+  let denom = sqrt(radSq) + rSafe;
+  return (altM * (2.0 * rSafe + altM) - rHorizSq) / max(denom, 1.0);
+}
+
+fn marineBuildSdfCtx() -> SdfPlanetCtx {
+  var ctx: SdfPlanetCtx;
+  ctx.planet = u.planet;
+  ctx.anchorDir = u.anchorDir.xyz;
+  ctx.R = max(u.anchorDir.w, 1000.0);
+  ctx.east = u.east.xyz;
+  ctx.north = u.north.xyz;
+  ctx.anchorCell = u.anchorCell.xyz;
+  ctx.anchorFrac = u.anchorFrac.xyz;
+  ctx.freezingK = u.sunDir.w;
+  ctx.hasLiquid = u.flags.y;
+  ctx.isNoSurface = u.flags.w;
+  ctx.pressureBar = u.cameraMeta.z;
+  ctx.isMolten = u.flags.z;
+  ctx.colonyIntensity = u.colonyMeta.x;
+  ctx.cityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
+  ctx.floatingMode = u.colonyColor.w;
+  return ctx;
+}
+
+fn marineSnapToSdfSurface(
+  posE: f32,
+  posN: f32,
+  baseHeightM: f32,
+  baseSlope: f32,
+  baseGradEN: vec2<f32>,
+  elev: f32,
+  tempK: f32,
+  moist: f32,
+  distFromCamM: f32,
+  minNormalY: f32
+) -> MarineSdfSnap {
+  var out: MarineSdfSnap;
+  out.valid = false;
+  out.surfAltM = baseHeightM;
+  let baseN = normalize(vec3<f32>(-baseGradEN.x, 1.0, baseGradEN.y));
+  out.normal = baseN;
+
+  let volDistM = select(u.sdfParams.y, 1800.0, u.sdfParams.y < 10.0);
+  let volW = 1.0 - smoothstep(volDistM * 0.65, volDistM, distFromCamM);
+  if (volW <= 0.01) {
+    out.valid = baseN.y >= minNormalY;
+    return out;
+  }
+
+  let ctx = marineBuildSdfCtx();
+  let R = ctx.R;
+  var surfAlt = baseHeightM;
+  var smp: SdfSampleOut;
+  // Single-site looped vertical refinement (prevents FXC/Tint multi-copy AST blowup)
+  for (var iter: u32 = 0u; iter < 4u; iter = iter + 1u) {
+    let dy = marineRadialAltToLocalY(surfAlt, posE, posN, R);
+    let off = u.east.xyz * posE + u.north.xyz * posN + u.anchorDir.xyz * dy;
+    smp = evalTerrainSdf3D(off, surfAlt, baseHeightM, baseSlope, elev, tempK, moist, volW, 0.0, ctx);
+    if (smp.caveMask > 0.15 || smp.lavaTubeGlow > 0.15 || (iter == 0u && smp.dist > 2.5)) {
+      return out;
+    }
+    if (iter < 3u) {
+      if (abs(smp.dist) <= 0.08) {
+        break;
+      }
+      surfAlt = surfAlt - clamp(smp.dist, -12.0, 12.0);
+    }
+  }
+  if (abs(smp.dist) > 2.5 || abs(surfAlt - baseHeightM) > 18.0) {
+    return out;
+  }
+
+  let dyF = marineRadialAltToLocalY(surfAlt, posE, posN, R);
+  let offF = u.east.xyz * posE + u.north.xyz * posN + u.anchorDir.xyz * dyF;
+  let sdfN = evalTerrainSdfNormal(
+    offF, surfAlt, baseHeightM, baseSlope, baseGradEN, elev, tempK, moist, 0.30, volW, 0.0, ctx
+  );
+  if (sdfN.y < minNormalY) {
+    return out;
+  }
+
+  out.valid = true;
+  out.surfAltM = surfAlt;
+  out.normal = sdfN;
+  return out;
+}
+
 fn sampleMarineRing(eastM: f32, northM: f32, maxRing: u32) -> i32 {
-  for (var L: u32 = 0u; L <= maxRing; L = L + 1u) {
-    let rMeta = ringMeta[L];
-    let cs = rMeta.originCellSkirt.z;
-    let half = 31.0 * cs;
-    if (abs(eastM - rMeta.originCellSkirt.x) <= half && abs(northM - rMeta.originCellSkirt.y) <= half) {
+  let limit = min(maxRing, SDF_ACCEL_RING_COUNT - 1u);
+  for (var L: u32 = 0u; L <= limit; L = L + 1u) {
+    let rMeta = sdfRingMeta[L];
+    let cs = rMeta.originCell.z;
+    let half = max(0.0, rMeta.originCell.w - cs);
+    if (abs(eastM - rMeta.originCell.x) <= half && abs(northM - rMeta.originCell.y) <= half) {
       return i32(L);
     }
   }
@@ -91,8 +195,8 @@ fn cs_place_marine_flora(@builtin(global_invocation_id) gid: vec3<u32>) {
   let CELL_M: f32 = 4.0;
   let ad = u.anchorDir.xyz;
   let absA = abs(ad);
-  let camE0 = ringMeta[0].originCellSkirt.x;
-  let camN0 = ringMeta[0].originCellSkirt.y;
+  let camE0 = sdfRingMeta[0].originCell.x;
+  let camN0 = sdfRingMeta[0].originCell.y;
   let camDelta = camE0 * u.east.xyz + camN0 * u.north.xyz;
   let c2 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, camDelta, 2u);
 
@@ -133,46 +237,59 @@ fn cs_place_marine_flora(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   let localOffE = dot(offsetVec, u.east.xyz);
   let localOffN = dot(offsetVec, u.north.xyz);
-  if (length(vec2<f32>(localOffE, localOffN)) > MARINE_SCATTER_RADIUS_M) {
+  let distFromCamM = length(vec2<f32>(localOffE, localOffN));
+  if (distFromCamM > MARINE_SCATTER_RADIUS_M) {
     return;
   }
 
   let posE = camE0 + localOffE;
   let posN = camN0 + localOffN;
-  let foundRing = sampleMarineRing(posE, posN, 4u);
+  let foundRing = sampleMarineRing(posE, posN, 5u);
   if (foundRing < 0) {
     return;
   }
 
-  let rMeta = ringMeta[u32(foundRing)];
-  let cs = rMeta.originCellSkirt.z;
-  let fuv = vec2<f32>((posE - rMeta.originCellSkirt.x) / cs + 33.0, (posN - rMeta.originCellSkirt.y) / cs + 33.0);
-  let ringBase = u32(foundRing) * 4489u;
-  let ix0 = clamp(u32(floor(fuv.x)), 0u, 65u);
-  let iz0 = clamp(u32(floor(fuv.y)), 0u, 65u);
-  let fx = fract(fuv.x);
-  let fz = fract(fuv.y);
+  let rMeta = sdfRingMeta[u32(foundRing)];
+  let cs = rMeta.originCell.z;
+  let fuv = vec2<f32>((posE - rMeta.originCell.x) / cs + 32.0, (posN - rMeta.originCell.y) / cs + 32.0);
+  let ringBase = u32(foundRing) * SDF_ACCEL_VERTS_PER_RING;
+  let ix0 = clamp(u32(floor(fuv.x)), 0u, 63u);
+  let iz0 = clamp(u32(floor(fuv.y)), 0u, 63u);
+  let fx = clamp(fract(fuv.x), 0.0, 1.0);
+  let fz = clamp(fract(fuv.y), 0.0, 1.0);
 
-  let i00 = ringBase + iz0 * 67u + ix0;
+  let i00 = ringBase + iz0 * SDF_ACCEL_STRIDE + ix0;
   let i10 = i00 + 1u;
-  let i01 = i00 + 67u;
+  let i01 = i00 + SDF_ACCEL_STRIDE;
   let i11 = i01 + 1u;
 
-  let smp = mix(mix(bakedSamples[i00], bakedSamples[i10], fx), mix(bakedSamples[i01], bakedSamples[i11], fx), fz);
-  let nrm = mix(mix(bakedNormals[i00], bakedNormals[i10], fx), mix(bakedNormals[i01], bakedNormals[i11], fx), fz);
-  let hM = smp.w;
-  let curDrop = (posE * posE + posN * posN) * (0.5 / max(u.anchorDir.w, 1000.0));
-  let trueGroundM = hM + curDrop;
+  let b00 = sdfAccelBounds[i00];
+  let b10 = sdfAccelBounds[i10];
+  let b01 = sdfAccelBounds[i01];
+  let b11 = sdfAccelBounds[i11];
+  let bnd = mix(mix(b00, b10, fx), mix(b01, b11, fx), fz);
+  let clm = mix(mix(sdfAccelClimate[i00], sdfAccelClimate[i10], fx), mix(sdfAccelClimate[i01], sdfAccelClimate[i11], fx), fz);
+
+  let elev = clm.x;
+  let tempK = clm.y;
+  let moist = clm.z;
+  let baseHeightM = bnd.z; // pure radial altitude
+  let baseSlope = bnd.w;
+  let baseGradEN = vec2<f32>(
+    mix(b10.z - b00.z, b11.z - b01.z, fz) / max(cs, 0.5),
+    mix(b01.z - b00.z, b11.z - b10.z, fx) / max(cs, 0.5)
+  );
+  let baseN = normalize(vec3<f32>(-baseGradEN.x, 1.0, baseGradEN.y));
+  let trueGroundM = baseHeightM;
 
   // Strictly submerged beneath unfrozen, non-iceberg photic liquid ocean (<160 m), gentle/moderate seabed slope
   if (trueGroundM >= -1.2) {
     return;
   }
-  let depthM = -trueGroundM;
+  var depthM = -trueGroundM;
   if (depthM >= 160.0) {
     return;
   }
-  let tempK = smp.y;
   if (u.sunDir.w > 1.0 && tempK <= u.sunDir.w + 12.0) {
     return;
   }
@@ -180,7 +297,7 @@ fn cs_place_marine_flora(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (dTMarine >= 85.0) {
     return;
   }
-  if (nrm.y <= 0.45) {
+  if (baseN.y <= 0.45) {
     return;
   }
 
@@ -201,6 +318,16 @@ fn cs_place_marine_flora(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (hJit.z > spawnProb) {
     return;
   }
+
+  // Query 3D SDF seabed surface: reject sea-cave mouths & underwater overhangs, snap Y cleanly
+  let snap = marineSnapToSdfSurface(
+    posE, posN, baseHeightM, baseSlope, baseGradEN, elev, tempK, moist, distFromCamM, 0.50
+  );
+  if (!snap.valid || snap.surfAltM >= -1.2 || -snap.surfAltM >= 160.0) {
+    return;
+  }
+  depthM = -snap.surfAltM;
+  let localY = marineRadialAltToLocalY(snap.surfAltM, posE, posN, max(u.anchorDir.w, 1000.0));
 
   // Species selection: kelp forests in cool/temperate shallows; rich coral reefs in warm shallows
   let kelpBias = smoothstep(320.0, 270.0, tempK) * 0.25;
@@ -247,7 +374,7 @@ fn cs_place_marine_flora(@builtin(global_invocation_id) gid: vec3<u32>) {
   atomicAdd(&marineIndirectArgs[(MARINE_VARIANT_COUNT + variant) * 5u + 1u], 1u);
 
   var inst: MarineInstance;
-  inst.posAndScale = vec4<f32>(posE, hM, posN, scaleM);
+  inst.posAndScale = vec4<f32>(posE, localY, posN, scaleM);
   inst.yawTintBioVar = vec4<f32>(hJit.x * 6.2831853, hSel.z, bioGlow, f32(variant) + 1.0);
   marinePlaceOut[variant * MARINE_MAX_PER_VAR + outIdx] = inst;
 }

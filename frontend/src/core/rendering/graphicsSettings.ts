@@ -13,8 +13,24 @@ export type GraphicsPresetId = 'low' | 'medium' | 'high' | 'ultra';
 export type GraphicsPresetOrCustom = GraphicsPresetId | 'custom';
 export type TextureResolutionTierName = 'low' | 'medium' | 'high' | 'ultra';
 export type TerrainDetailTierName = 'low' | 'medium' | 'high' | 'ultra';
-export type CloudsQualityName = 'off' | 'low' | 'high';
+export type CloudsQualityName = 'off' | 'low' | 'high' | 'ultra';
 export type WaterQualityName = 'low' | 'high';
+
+export interface SdfQualityConfig {
+  maxSteps: number;
+  resolutionScale: number;
+  caveDetailDistM: number;
+  enableAo: boolean;
+  enableSoftShadows: boolean;
+}
+
+export interface CloudQualityConfig {
+  enabled: boolean;
+  resolutionScale: number;
+  marchSteps: number;
+  lightSteps: number;
+  enableCirrus: boolean;
+}
 
 export interface GraphicsSettings {
   preset: GraphicsPresetOrCustom;
@@ -26,9 +42,9 @@ export interface GraphicsSettings {
   lodDistanceScale: number;
   /** Live density multiplier for trees, shrubs, rocks, icebergs & marine flora (`0.0`..`1.5`). */
   propDensity: number;
-  /** Controls fragment micro-normals & far clipmap ring draw cutoff. */
+  /** Controls SDF terrain raymarch steps, resolution scale, cave detail reach, AO & shadows. */
   terrainDetail: TerrainDetailTierName;
-  /** Controls volumetric cloud raymarch steps on sky dome & cloud visibility on globe/map. */
+  /** Controls 3D volumetric cloud march resolution, steps, light steps & cirrus layer. */
   cloudsQuality: CloudsQualityName;
   /** Controls multi-octave animated wave normals on water surface. */
   waterQuality: WaterQualityName;
@@ -87,7 +103,7 @@ export const GRAPHICS_PRESETS: Readonly<Record<GraphicsPresetId, GraphicsQuality
     lodDistanceScale: 1.6,
     propDensity: 1.35,
     terrainDetail: 'ultra',
-    cloudsQuality: 'high',
+    cloudsQuality: 'ultra',
     waterQuality: 'high',
   },
 };
@@ -102,7 +118,7 @@ export const DEFAULT_GRAPHICS_SETTINGS: GraphicsSettings = {
 
 const TEXTURE_TIERS: readonly TextureResolutionTierName[] = ['low', 'medium', 'high', 'ultra'];
 const TERRAIN_TIERS: readonly TerrainDetailTierName[] = ['low', 'medium', 'high', 'ultra'];
-const CLOUD_TIERS: readonly CloudsQualityName[] = ['off', 'low', 'high'];
+const CLOUD_TIERS: readonly CloudsQualityName[] = ['off', 'low', 'high', 'ultra'];
 const WATER_TIERS: readonly WaterQualityName[] = ['low', 'high'];
 const PRESET_IDS: readonly GraphicsPresetId[] = ['low', 'medium', 'high', 'ultra'];
 
@@ -247,26 +263,74 @@ export function terrainDetailToTier(d: TerrainDetailTierName): 0 | 1 | 2 | 3 {
   }
 }
 
-export function cloudsQualityToInt(q: CloudsQualityName): 0 | 1 | 2 {
+export function cloudsQualityToInt(q: CloudsQualityName): 0 | 1 | 2 | 3 {
   switch (q) {
     case 'off': return 0;
     case 'low': return 1;
     case 'high': return 2;
+    case 'ultra': return 3;
   }
 }
 
 /**
- * Packs terrain/water/texture quality tiers into a single `i32` uniform slot
+ * Pure SDF terrain raymarch quality derivation from `settings.terrainDetail`.
+ */
+export function deriveSdfQualityConfig(
+  settings: Pick<GraphicsSettings, 'terrainDetail'>
+): SdfQualityConfig {
+  switch (settings.terrainDetail) {
+    case 'low':
+      return { maxSteps: 64, resolutionScale: 0.65, caveDetailDistM: 1000, enableAo: false, enableSoftShadows: false };
+    case 'medium':
+      return { maxSteps: 96, resolutionScale: 0.85, caveDetailDistM: 1800, enableAo: true, enableSoftShadows: false };
+    case 'high':
+      return { maxSteps: 128, resolutionScale: 1.0, caveDetailDistM: 2500, enableAo: true, enableSoftShadows: true };
+    case 'ultra':
+      return { maxSteps: 160, resolutionScale: 1.0, caveDetailDistM: 3500, enableAo: true, enableSoftShadows: true };
+  }
+}
+
+/**
+ * Pure 3D volumetric cloud quality derivation from `settings.cloudsQuality`.
+ */
+export function deriveCloudQualityConfig(
+  settings: Pick<GraphicsSettings, 'cloudsQuality'>
+): CloudQualityConfig {
+  switch (settings.cloudsQuality) {
+    case 'off':
+      return { enabled: false, resolutionScale: 0.5, marchSteps: 0, lightSteps: 0, enableCirrus: false };
+    case 'low':
+      return { enabled: true, resolutionScale: 0.5, marchSteps: 24, lightSteps: 3, enableCirrus: false };
+    case 'high':
+      return { enabled: true, resolutionScale: 0.75, marchSteps: 44, lightSteps: 4, enableCirrus: true };
+    case 'ultra':
+      return { enabled: true, resolutionScale: 1.0, marchSteps: 64, lightSteps: 6, enableCirrus: true };
+  }
+}
+
+/**
+ * Packs terrain/water/texture/SDF quality tiers into a single `i32` uniform slot
  * (`u.anchorCell.w`):
  *   bits 0..1: `textureResolution` tier (`0..3`)
  *   bits 4..5: `terrainDetail` tier (`0..3`)
  *   bit  8   : `waterQuality === 'high'` (`0 | 1`)
+ *   bit  11  : `sdfShadowsEnabled` (`0` on low/medium, `1` on high/ultra)
+ *   bit  12  : `sdfAoEnabled` (`0` on low, `1` on medium/high/ultra)
  */
 export function packTerrainGraphicsFlags(settings: GraphicsSettings): number {
   const texTier = textureResolutionToTier(settings.textureResolution);
   const terrainTier = terrainDetailToTier(settings.terrainDetail);
   const waterHigh = settings.waterQuality === 'high' ? 1 : 0;
-  return (texTier & 3) | ((terrainTier & 3) << 4) | (waterHigh << 8);
+  const sdfCfg = deriveSdfQualityConfig(settings);
+  const sdfShadows = sdfCfg.enableSoftShadows ? 1 : 0;
+  const sdfAo = sdfCfg.enableAo ? 1 : 0;
+  return (
+    (texTier & 3) |
+    ((terrainTier & 3) << 4) |
+    (waterHigh << 8) |
+    (sdfShadows << 11) |
+    (sdfAo << 12)
+  );
 }
 
 /**

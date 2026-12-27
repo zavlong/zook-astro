@@ -23,6 +23,10 @@ export const DEFAULT_PATCH_MID_SPAN_M = 11000.0;
 export const DEFAULT_PATCH_OUTER_SPAN_M = 160000.0;
 export const CENTER_HEIGHT_HALF = 12;
 export const CENTER_HEIGHT_SIDE = CENTER_HEIGHT_HALF * 2 + 1;
+export const SDF_PROBE_GRID_SIDE = 5;
+export const SDF_PROBE_GRID_STEP_M = 2.0;
+export const SDF_PROBE_GRID_HALF_M = ((SDF_PROBE_GRID_SIDE - 1) * SDF_PROBE_GRID_STEP_M) * 0.5;
+export const SDF_PROBE_FLOAT_COUNT = 36;
 
 /**
  * Compresses close-up horizontal planetary surface radius 10:1 so continents,
@@ -903,4 +907,187 @@ export function computeSunDirLocal(timeOfDayDeg: number): Vec3 {
   const y = Math.sin(rad) * 0.86;
   const z = 0.36; // slight southward tilt for rich terrain relief shadows
   return normalize3([x, y, z]);
+}
+
+export interface SdfProbeReadback {
+  /** 5×5 local floor altitudes (m, radial) around feet at 2 m spacing (`[-4, -2, 0, +2, +4]`). */
+  floorPatch25: Float32Array;
+  /** Exact 3D SDF floor altitude at `(0, 0)` feet position (m). */
+  centerFloorAltM: number;
+  /** Overhead 3D SDF ceiling altitude (m), or large value when open sky. */
+  ceilingAltM: number;
+  /** Signed distance from camera eye to nearest 3D SDF solid surface (m). */
+  camSdfDistM: number;
+  /** Volumetric cave mask `[0..1]` at camera/feet location. */
+  caveMask: number;
+  /** Unit outward 3D SDF normal at camera/wall in local render frame `(+X=east, +Y=up, -Z=north)`. */
+  wallNormal: Vec3;
+  /** Recommended push-out distance (m) when penetrating or grazing a wall. */
+  pushOutM: number;
+}
+
+export interface SdfWallPushOutResult {
+  velE: number;
+  velN: number;
+  pushE: number;
+  pushN: number;
+  collided: boolean;
+}
+
+/**
+ * Unpacks the 144-byte (36-float) `sdfProbeOut` GPU readback buffer:
+ *   `[0..24]`  5×5 floor altitudes at 2 m spacing (`[-4, -2, 0, +2, +4]`), row-major `(iz * 5 + ix)`
+ *   `[25..28]` `(centerFloorAltM, ceilingAltM, camSdfDistM, caveMask)`
+ *   `[29..32]` `(wallNx, wallNy, wallNz, pushOutM)` in local render frame `(+X=east, +Y=up, -Z=north)`
+ *   `[33..35]` reserved
+ */
+export function parseSdfProbeReadback(floats36: ArrayLike<number>): SdfProbeReadback {
+  const safeFinite = (v: number | undefined, fallback: number): number =>
+    typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+
+  const centerFloorAltM = safeFinite(floats36[25], 0);
+  const floorPatch25 = new Float32Array(SDF_PROBE_GRID_SIDE * SDF_PROBE_GRID_SIDE);
+  for (let i = 0; i < 25; i++) {
+    floorPatch25[i] = safeFinite(floats36[i], centerFloorAltM);
+  }
+
+  const ceilingAltM = safeFinite(floats36[26], 1e6);
+  const camSdfDistM = safeFinite(floats36[27], 1e6);
+  const caveMask = Math.max(0, Math.min(1, safeFinite(floats36[28], 0)));
+
+  const rawNx = safeFinite(floats36[29], 0);
+  const rawNy = safeFinite(floats36[30], 1);
+  const rawNz = safeFinite(floats36[31], 0);
+  const nLen = Math.hypot(rawNx, rawNy, rawNz);
+  const wallNormal: Vec3 =
+    nLen > 1e-5 ? [rawNx / nLen, rawNy / nLen, rawNz / nLen] : [0, 1, 0];
+  const pushOutM = Math.max(0, safeFinite(floats36[32], 0));
+
+  return {
+    floorPatch25,
+    centerFloorAltM,
+    ceilingAltM,
+    camSdfDistM,
+    caveMask,
+    wallNormal,
+    pushOutM,
+  };
+}
+
+/**
+ * Bilinearly samples the 5×5 local 3D SDF floor patch (`[-4, -2, 0, +2, +4]` m at 2 m spacing,
+ * indexed `iz * 5 + ix` with `ix` = east, `iz` = north) at `(eastM, northM)`, clamped safely
+ * to `[-4, +4]` m so walking under overhangs or inside caves follows the floor without roof snaps.
+ */
+export function sampleSdfFloorPatchBilinear(
+  floor25: ArrayLike<number>,
+  eastM: number,
+  northM: number
+): number {
+  if (floor25.length < 25) return 0;
+  const e = Math.max(-SDF_PROBE_GRID_HALF_M, Math.min(SDF_PROBE_GRID_HALF_M, eastM));
+  const n = Math.max(-SDF_PROBE_GRID_HALF_M, Math.min(SDF_PROBE_GRID_HALF_M, northM));
+
+  const gx = (e + SDF_PROBE_GRID_HALF_M) / SDF_PROBE_GRID_STEP_M;
+  const gz = (n + SDF_PROBE_GRID_HALF_M) / SDF_PROBE_GRID_STEP_M;
+  const ix0 = Math.min(SDF_PROBE_GRID_SIDE - 2, Math.max(0, Math.floor(gx)));
+  const iz0 = Math.min(SDF_PROBE_GRID_SIDE - 2, Math.max(0, Math.floor(gz)));
+  const tx = Math.max(0, Math.min(1, gx - ix0));
+  const tz = Math.max(0, Math.min(1, gz - iz0));
+
+  const h00 = floor25[iz0 * SDF_PROBE_GRID_SIDE + ix0];
+  const h10 = floor25[iz0 * SDF_PROBE_GRID_SIDE + ix0 + 1];
+  const h01 = floor25[(iz0 + 1) * SDF_PROBE_GRID_SIDE + ix0];
+  const h11 = floor25[(iz0 + 1) * SDF_PROBE_GRID_SIDE + ix0 + 1];
+
+  const h0 = h00 + (h10 - h00) * tx;
+  const h1 = h01 + (h11 - h01) * tx;
+  return h0 + (h1 - h0) * tz;
+}
+
+/**
+ * Resolves 3D SDF wall/cliff/cave-side collision in First-Person mode by projecting out
+ * inward horizontal velocity along the wall normal and returning a smooth outward push
+ * displacement `(pushE, pushN)` when `camSdfDistM < minClearanceM` or `pushOutM > 0`.
+ *
+ * `wallNormal` is in local render frame `(+X=east, +Y=up, -Z=north)`, so horizontal
+ * outward direction in `(east, north)` is `(wallNormal[0], -wallNormal[2])`.
+ */
+export function applySdfWallPushOut(
+  velE: number,
+  velN: number,
+  camSdfDistM: number,
+  wallNormal: Vec3,
+  pushOutM: number,
+  minClearanceM: number = 0.85
+): SdfWallPushOutResult {
+  const safeClearance = Math.max(0.05, Number.isFinite(minClearanceM) ? minClearanceM : 0.85);
+  const penFromDist = Number.isFinite(camSdfDistM) ? Math.max(0, safeClearance - camSdfDistM) : 0;
+  const penFromProbe = Number.isFinite(pushOutM) ? Math.max(0, pushOutM) : 0;
+  const effPush = Math.min(2.5, Math.max(penFromDist, penFromProbe));
+
+  if (effPush <= 1e-5) {
+    return { velE, velN, pushE: 0, pushN: 0, collided: false };
+  }
+
+  // Convert render-frame outward normal (+X=east, +Y=up, -Z=north) into (east, north)
+  const nE = Number.isFinite(wallNormal[0]) ? wallNormal[0] : 0;
+  const nUp = Number.isFinite(wallNormal[1]) ? wallNormal[1] : 1;
+  const nN = Number.isFinite(wallNormal[2]) ? -wallNormal[2] : 0;
+  const horizLen = Math.hypot(nE, nN);
+
+  // Ignore nearly flat horizontal floors/ceilings so ceiling/floor contacts never shove laterally
+  if (horizLen <= 0.18 || Math.abs(nUp) >= 0.96) {
+    return { velE, velN, pushE: 0, pushN: 0, collided: false };
+  }
+
+  const hE = nE / horizLen;
+  const hN = nN / horizLen;
+  const inwardDot = velE * hE + velN * hN;
+  let outVelE = velE;
+  let outVelN = velN;
+  if (inwardDot < 0) {
+    outVelE -= inwardDot * hE;
+    outVelN -= inwardDot * hN;
+  }
+
+  return {
+    velE: outVelE,
+    velN: outVelN,
+    pushE: hE * effPush,
+    pushN: hN * effPush,
+    collided: true,
+  };
+}
+
+/**
+ * Clamps First-Person eye height above `feetAltM` beneath an overhead 3D SDF cave ceiling
+ * or rock arch (`ceilingAltM`) while preserving `headMarginM` clearance so the camera never
+ * clips into ceilings or snaps up onto the roof.
+ */
+export function clampEyeUnderCeiling(
+  feetAltM: number,
+  targetEyeM: number,
+  ceilingAltM: number,
+  headMarginM: number = 0.45
+): number {
+  const safeTarget = Math.max(0.15, Number.isFinite(targetEyeM) ? targetEyeM : 1.7);
+  const safeMargin = Math.max(0.05, Number.isFinite(headMarginM) ? headMarginM : 0.45);
+  if (!Number.isFinite(feetAltM) || !Number.isFinite(ceilingAltM)) {
+    return safeTarget;
+  }
+  const gapM = ceilingAltM - feetAltM;
+  // Ignore invalid/uninitialized ceilings at or below feet level
+  if (gapM <= 0.05) {
+    return safeTarget;
+  }
+  const availableEyeM = gapM - safeMargin;
+  if (availableEyeM >= safeTarget) {
+    return safeTarget;
+  }
+  if (availableEyeM >= 0.25) {
+    return availableEyeM;
+  }
+  // Very tight crawlspace: stay strictly between floor and ceiling
+  return Math.max(0.1, Math.min(safeTarget, gapM * 0.5));
 }

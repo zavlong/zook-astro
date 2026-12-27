@@ -1,8 +1,12 @@
-// Zook Astro — Stage 5 Translucent 3D Liquid Water Layer Shader (WGSL)
+// Zook Astro — Fullscreen Analytical Reverse-Z Liquid Water Shader (WGSL)
 //
-// Concatenated after `samplePlanet.wgsl` and `planetCellNoise.wgsl` at compile time.
-// Uses exact planet-space integer cell IDs (`anchorCell` + `anchorFrac` + `localOffsetM`),
-// CPU `f64`-subtracted `tileRelCam`, and symmetric central-difference wave normals.
+// Concatenated after `samplePlanet.wgsl`, `planetCellNoise.wgsl`,
+// `terrainCityField.wgsl`, `terrainSdfField.wgsl`, and `terrainCloudField.wgsl`.
+//
+// Runs in Pass 2 with NO depthStencilAttachment, reading Pass 1's Reverse-Z `depthTex`
+// (`texture_depth_2d`) for exact 3D occlusion against SDF terrain, sea arches, rocks,
+// icebergs, and floating colony structures.
+// Storage buffer count: 4 (`<= 8` WebGPU limit).
 
 struct TerrainUniforms {
   viewProj: mat4x4<f32>,
@@ -29,173 +33,179 @@ struct TerrainUniforms {
   colonyMeta: vec4<f32>,
   colonyColor: vec4<f32>,
   colonyStyle: vec4<f32>,
+  sdfParams: vec4<f32>,
+  camForwardMeta: vec4<f32>,
 };
 
-struct ClipmapRingMeta {
-  originCellSkirt: vec4<f32>,
-  innerBounds: vec4<f32>,
-  morphMeta: vec4<u32>,
+struct SdfRayUniforms {
+  invViewProj: mat4x4<f32>,
+  screenMeta: vec4<f32>,
+  shellBounds: vec4<f32>,
+};
+
+struct SdfAccelRingMeta {
+  originCell: vec4<f32>,
   flags: vec4<u32>,
 };
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
-@group(0) @binding(1) var<storage, read> ringVerts: array<vec4<f32>>;
-@group(0) @binding(2) var<storage, read> bakedSamples: array<vec4<f32>>;
-@group(0) @binding(3) var<storage, read> ringMeta: array<ClipmapRingMeta>;
-@group(0) @binding(4) var<storage, read> settlement: SettlementBuffer;
+@group(0) @binding(1) var<uniform> rayU: SdfRayUniforms;
+@group(0) @binding(2) var depthTex: texture_depth_2d;
+@group(0) @binding(3) var<storage, read> sdfRingMeta: array<SdfAccelRingMeta>;
+@group(0) @binding(4) var<storage, read> sdfAccelBounds: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read> sdfAccelClimate: array<vec4<f32>>;
+@group(0) @binding(6) var<storage, read> settlement: SettlementBuffer;
+
+const WATER_RING_COUNT_U: u32 = 11u;
+const WATER_STRIDE_U: u32 = 65u;
+const WATER_VERTS_PER_RING_U: u32 = 4225u;
 
 struct WaterVSOut {
   @builtin(position) pos: vec4<f32>,
-  @location(0) relPos: vec3<f32>,
-  @location(1) waterDepthM: f32,
-  @location(2) tempK: f32,
-  @location(3) localOffsetM: vec3<f32>,
-  @location(4) seaY: f32,
-  @location(5) patchXZ: vec2<f32>,
-  @location(6) @interpolate(flat) innerBounds: vec4<f32>,
-  @location(7) skirtFlag: f32,
-  @location(8) cityMasks: vec4<f32>, // (core, suburb, spaceport, oceanPort)
-  @location(9) districtRings: vec2<f32>, // (spRing, domeRing)
-  @location(10) dir3D: vec3<f32>,
+  @location(0) ndc: vec2<f32>,
 };
 
 @vertex
-fn vs_water(
-  @builtin(vertex_index) vid: u32,
-  @builtin(instance_index) ringIdx: u32
-) -> WaterVSOut {
-  let v = ringVerts[vid];
-  let rMeta = ringMeta[ringIdx];
-  let cellSize = rMeta.originCellSkirt.z;
-  let xz = vec2<f32>(v.x, v.y) * cellSize + rMeta.originCellSkirt.xy;
-  let bakeIdx = u32(v.z + 0.5);
-  let ringBase = ringIdx * 4489u;
-  let idx0 = ringBase + bakeIdx;
-  let isSkirt = v.w > 0.5;
-
-  var s4 = bakedSamples[idx0];
-  let edgeDist = max(abs(v.x), abs(v.y)) / 32.0;
-  let morphT = select(smoothstep(0.7, 1.0, edgeDist), 0.0, rMeta.morphMeta.z == 1u);
-  if (morphT > 0.001) {
-    let gx = u32(i32(round(v.x)) + 32);
-    let gz = u32(i32(round(v.y)) + 32);
-    let oddX = (gx + rMeta.morphMeta.x) & 1u;
-    let oddZ = (gz + rMeta.morphMeta.y) & 1u;
-    if (oddX == 1u || oddZ == 1u) {
-      var off: u32 = 1u;
-      if (oddX == 0u && oddZ == 1u) {
-        off = 67u;
-      } else if (oddX == 1u && oddZ == 1u) {
-        off = 68u;
-      }
-      let sCoarse = 0.5 * (bakedSamples[ringBase + bakeIdx - off] + bakedSamples[ringBase + bakeIdx + off]);
-      s4 = mix(s4, sCoarse, morphT);
-    }
-  }
-
-  let invR = 1.0 / max(u.anchorDir.w, 1000.0);
-  let curDrop = (xz.x * xz.x + xz.y * xz.y) * (0.5 * invR);
-  let seaY = -curDrop;
-  let waterDepthM = select(seaY - s4.w, -10.0, isSkirt);
-
-  let freezingK = u.sunDir.w;
-  let isMolten = u.flags.z;
-  let hasFreeze = step(1.0, freezingK) * (1.0 - isMolten);
-  let seaIceMask = (1.0 - smootherstep(freezingK - 9.5, freezingK - 5.5, s4.y)) * hasFreeze;
-
-  let depthDamp = clamp(max(0.0, waterDepthM) / 6.0, 0.0, 1.0);
-  let maxAmp = select(0.45, 0.18, isMolten > 0.5);
-
-  let localOffsetM = u.east.xyz * xz.x + u.north.xyz * xz.y;
-  let dir3DW = normalize(u.anchorDir.xyz + localOffsetM * invR);
-  var bestCoreW: f32 = 0.0;
-  var bestSubW: f32 = 0.0;
-  var bestSpW: f32 = 0.0;
-  var bestSpClrW: f32 = 0.0;
-  var bestSpRingW: f32 = 0.0;
-  var bestOpW: f32 = 0.0;
-  var bestDomeRingW: f32 = 0.0;
-  let cityCountW = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
-  if (cityCountW > 0u && u.colonyMeta.x > 0.01 && seaIceMask < 0.08 && isMolten < 0.5) {
-    for (var ci: u32 = 0u; ci < cityCountW; ci = ci + 1u) {
-      let cp = settlement.cities[ci];
-      let cFlags = cityPointFlags(cp);
-      let cFloat = (cFlags & CITY_FLAG_FLOATING) != 0u;
-      let cDomed = (cFlags & CITY_FLAG_DOMED) != 0u;
-      if (cFloat) {
-        let csmp = evalCityPoint(dir3DW, cp, ci, u.planet.planetSeed);
-        let dOut = evalCityDistricts(dir3DW, cp);
-        bestCoreW = max(bestCoreW, csmp.y);
-        bestSubW = max(bestSubW, csmp.z);
-        bestSpW = max(bestSpW, dOut.x);
-        bestSpClrW = max(bestSpClrW, dOut.y);
-        bestSpRingW = max(bestSpRingW, dOut.w);
-        bestOpW = max(bestOpW, dOut.z);
-        if (cDomed) {
-          bestDomeRingW = max(bestDomeRingW, smoothstep(0.24, 0.42, csmp.y) * (1.0 - smoothstep(0.46, 0.68, csmp.y)));
-        }
-      } else if ((cFlags & CITY_FLAG_OCEANPORT) != 0u && waterDepthM < 180.0) {
-        let dOut = evalCityDistricts(dir3DW, cp);
-        bestOpW = max(bestOpW, dOut.z);
-      }
-    }
-  }
-  bestSubW = bestSubW * (1.0 - bestSpClrW * 0.92);
-  let cityDen = max(max(bestCoreW, bestSubW), max(bestSpW, bestOpW));
-  let deckLiftT = max(smoothstep(0.14, 0.24, max(bestCoreW, bestSubW)), smoothstep(0.32, 0.55, max(bestSpW, bestOpW)));
-  let waveAmp = depthDamp * (1.0 - seaIceMask) * (1.0 - deckLiftT) * maxAmp;
-
-  let c7 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, localOffsetM, 7u);
-  let t = u.cameraMeta.w * select(1.0, 0.25, isMolten > 0.5);
-  let w1 = sin(planetWavePhase(c7, vec3<f32>(2.0, 0.0, 1.0)) + t * 1.45);
-  let w2 = sin(planetWavePhase(c7, vec3<f32>(-1.0, 0.0, 2.0)) + t * 1.15 + 1.3);
-  let w3 = sin(planetWavePhase(c7, vec3<f32>(3.0, 1.0, -2.0)) - t * 1.95 + 2.7);
-  let waveDisp = (w1 * 0.48 + w2 * 0.34 + w3 * 0.18) * waveAmp;
-  // Tiny shore-feather lift prevents hard triangle Z-clipping inside the smooth [0, 2 m] fade band
-  let shoreLift = smoothstep(2.0, -1.0, waterDepthM) * 0.06 * step(-3.0, waterDepthM);
-  let deckLiftM = deckLiftT * select(2.2, 2.8, max(bestCoreW, max(bestSubW, bestSpW)) > 0.14);
-  let relPos = vec3<f32>(xz.x, seaY + waveDisp + shoreLift + deckLiftM, -xz.y) + u.tileRelCam.xyz;
-
+fn vs_water(@builtin(vertex_index) vid: u32) -> WaterVSOut {
+  var p = array<vec2<f32>, 3>(
+    vec2<f32>(-1.0, -1.0),
+    vec2<f32>( 3.0, -1.0),
+    vec2<f32>(-1.0,  3.0)
+  );
   var out: WaterVSOut;
-  out.pos = u.viewProj * vec4<f32>(relPos, 1.0);
-  out.relPos = relPos;
-  out.waterDepthM = waterDepthM;
-  out.tempK = s4.y;
-  out.localOffsetM = localOffsetM;
-  out.seaY = seaY;
-  out.patchXZ = xz;
-  out.innerBounds = rMeta.innerBounds;
-  out.skirtFlag = select(0.0, 1.0, isSkirt);
-  out.cityMasks = vec4<f32>(bestCoreW, bestSubW, bestSpW, bestOpW);
-  out.districtRings = vec2<f32>(bestSpRingW, bestDomeRingW);
-  out.dir3D = dir3DW;
+  out.pos = vec4<f32>(p[vid], 0.0, 1.0);
+  out.ndc = p[vid];
   return out;
+}
+
+// Cancellation-free Citardauq ray vs sphere of radius `R + hM`.
+// Returns positive ray distance `t`, or `-1.0` on miss.
+fn intersectSphereAltM(
+  camAnchor: vec3<f32>,
+  rayDir: vec3<f32>,
+  R: f32,
+  camAlt: f32,
+  hM: f32
+) -> f32 {
+  let b = dot(camAnchor, rayDir) + R * rayDir.y;
+  let c = (camAlt - hM) * (2.0 * R + camAlt + hM);
+  let disc = b * b - c;
+  if (disc < 0.0) {
+    return -1.0;
+  }
+  let sq = sqrt(disc);
+  if (camAlt >= hM) {
+    // Camera outside sphere: front entry intersection
+    if (b >= 0.0) {
+      return -1.0;
+    }
+    return c / max(-b + sq, 1e-4);
+  }
+  // Camera inside sphere (underwater): upward exit intersection
+  if (b >= 0.0) {
+    return (-c) / max(b + sq, 1e-4);
+  }
+  return -b + sq;
+}
+
+fn sampleWaterAccelBaseAndTemp(dx: f32, dn: f32) -> vec2<f32> {
+  let r0 = sdfRingMeta[0];
+  let dist0 = max(abs(dx - r0.originCell.x), abs(dn - r0.originCell.y));
+  var L: u32 = u32(clamp(floor(log2(max(dist0 / 120.0, 1.0))), 0.0, 10.0));
+  for (var k: u32 = 0u; k < 4u; k = k + 1u) {
+    let rm = sdfRingMeta[L];
+    if (max(abs(dx - rm.originCell.x), abs(dn - rm.originCell.y)) <= rm.originCell.w * 0.995 || L == 10u) {
+      break;
+    }
+    L = L + 1u;
+  }
+  let rm = sdfRingMeta[L];
+  let cellSize = max(rm.originCell.z, 1.0);
+  let fx = clamp((dx - rm.originCell.x) / cellSize + 32.0, 0.0, 63.999);
+  let fz = clamp((dn - rm.originCell.y) / cellSize + 32.0, 0.0, 63.999);
+  let ix = u32(floor(fx));
+  let iz = u32(floor(fz));
+  let tx = fx - f32(ix);
+  let tz = fz - f32(iz);
+
+  let ringBase = L * WATER_VERTS_PER_RING_U;
+  let i00 = ringBase + iz * WATER_STRIDE_U + ix;
+  let i10 = i00 + 1u;
+  let i01 = i00 + WATER_STRIDE_U;
+  let i11 = i01 + 1u;
+
+  let baseH = mix(
+    mix(sdfAccelBounds[i00].z, sdfAccelBounds[i10].z, tx),
+    mix(sdfAccelBounds[i01].z, sdfAccelBounds[i11].z, tx),
+    tz
+  );
+  let tempK = mix(
+    mix(sdfAccelClimate[i00].y, sdfAccelClimate[i10].y, tx),
+    mix(sdfAccelClimate[i01].y, sdfAccelClimate[i11].y, tx),
+    tz
+  );
+  return vec2<f32>(baseH, tempK);
 }
 
 @fragment
 fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
-  // Discard perimeter skirt quads so translucent water never draws vertical ocean curtains
-  if (in.skirtFlag > 0.0001) {
-    discard;
-  }
-  // Hollow-ring overlap discard: zero water flicker across nested clipmap rings
-  if (
-    in.patchXZ.x > in.innerBounds.x &&
-    in.patchXZ.x < in.innerBounds.z &&
-    in.patchXZ.y > in.innerBounds.y &&
-    in.patchXZ.y < in.innerBounds.w
-  ) {
+  // Singularity-free Reverse-Z ray unprojection matching terrainSdfRaymarch.wgsl
+  let pNear = rayU.invViewProj * vec4<f32>(in.ndc, 1.0, 1.0);
+  let pMid = rayU.invViewProj * vec4<f32>(in.ndc, 0.5, 1.0);
+  let rayDir = normalize((pMid.xyz / pMid.w) - (pNear.xyz / pNear.w));
+
+  // Reconstruct linear scene distance from Pass 1 Reverse-Z depth texture
+  let dims = textureDimensions(depthTex);
+  let px = clamp(vec2<i32>(floor(in.pos.xy)), vec2<i32>(0), vec2<i32>(dims) - vec2<i32>(1));
+  let rawD = textureLoad(depthTex, px, 0);
+  let nearM = max(u.extra.z, 0.05);
+  let camFwd = normalize(u.camForwardMeta.xyz);
+  let cosView = max(dot(rayDir, camFwd), 1e-4);
+  let tScene = select((nearM / rawD) / cosView, 1e9, rawD <= 1e-7);
+
+  let R = max(u.anchorDir.w, 1000.0);
+  let camAnchor = -u.tileRelCam.xyz;
+  let camAlt = u.sdfParams.w;
+  let maxWaterDist = max(rayU.shellBounds.z, 132000.0);
+
+  let tWater = intersectSphereAltM(camAnchor, rayDir, R, camAlt, 0.0);
+  if (tWater <= 0.0 || tWater > maxWaterDist || tWater >= tScene) {
     discard;
   }
 
-  let dist = length(in.relPos);
+  let dist = tWater;
+  let relPos = rayDir * tWater;
+  let pWater = camAnchor + relPos;
+  let dx = pWater.x;
+  let dy = pWater.y;
+  let dn = -pWater.z;
+
+  let altDirW = computeExactSphereAltAndDir(dx, dy, dn, u.anchorDir.xyz, u.east.xyz, u.north.xyz, R);
+  let dir3DW = altDirW.xyz;
+  let lp = u.east.xyz * dx + u.north.xyz * dn + u.anchorDir.xyz * dy;
+
+  let accelHT = sampleWaterAccelBaseAndTemp(dx, dn);
+  let seabedBaseH = accelHT.x;
+  let tempK = accelHT.y;
+
+  let isUnderwater = u.flags.y > 0.5 && u.planet.seaLevel > 0.001 && camAlt < 0.0;
+
+  // Combine coarse seabed depth with exact Pass 1 Reverse-Z depth occlusion for crisp 3D shorelines
+  var rawDepthM = -seabedBaseH;
+  if (!isUnderwater && rawD > 1e-7 && tScene < tWater + 600.0) {
+    let pScene = camAnchor + rayDir * tScene;
+    let sceneAlt = computeExactSphereAltAndDir(pScene.x, pScene.y, -pScene.z, u.anchorDir.xyz, u.east.xyz, u.north.xyz, R).w;
+    let sceneDepthM = max(0.0, -sceneAlt);
+    let rayGapDepthM = max(0.0, (tScene - tWater) * max(0.15, abs(rayDir.y)));
+    rawDepthM = min(max(rawDepthM, 0.0), max(sceneDepthM, rayGapDepthM));
+  }
+
   let seed = u.planet.planetSeed;
   let aCell = u.anchorCell.xyz;
   let aFrac = u.anchorFrac.xyz;
-  let lp = in.localOffsetM;
   let fade16 = 1.0 - smoothstep(4500.0, 18000.0, dist);
   let microCoastM = (noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 4u), seed + 5101u) - 0.5) * 0.55 * fade16;
-  let waterDepth = in.waterDepthM - microCoastM;
+  let waterDepth = rawDepthM - microCoastM;
   if (waterDepth <= 0.0) {
     discard;
   }
@@ -204,10 +214,10 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let freezingK = u.sunDir.w;
   let isMolten = u.flags.z;
   let hasFreeze = step(1.0, freezingK) * (1.0 - isMolten);
-  let seaIceMask = (1.0 - smootherstep(freezingK - 9.5, freezingK - 5.5, in.tempK)) * hasFreeze;
+  let seaIceMask = (1.0 - smootherstep(freezingK - 9.5, freezingK - 5.5, tempK)) * hasFreeze;
 
   let L = normalize(u.sunDir.xyz);
-  let V = normalize(-in.relPos);
+  let V = -rayDir;
   let dayFactor = smoothstep(-0.14, 0.28, L.y);
   let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
   let pressureBar = max(0.0, u.cameraMeta.z);
@@ -218,7 +228,32 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
     dayFactor * max(0.25, atmo)
   );
 
-  let isUnderwater = u.flags.y > 0.5 && u.planet.seaLevel > 0.001 && u.cameraMeta.x < 0.0;
+  // Analytical volumetric cloud shadows across ocean surface
+  var cloudShadow: f32 = 1.0;
+  let cloudCov = u.extra.w;
+  if (cloudCov > 0.005 && L.y > 0.01 && pressureBar >= 0.02) {
+    let cloudBounds = computeCloudShellBoundsM(u.planet, pressureBar, u.flags.w);
+    if (cloudBounds.y > cloudBounds.x + 10.0) {
+      cloudShadow = evalCloudShadowTransmittance(
+        dir3DW,
+        0.0,
+        lp,
+        L,
+        cloudBounds,
+        cloudCov,
+        u.cameraMeta.w,
+        u.planet,
+        aCell,
+        aFrac,
+        u.east.xyz,
+        u.north.xyz,
+        u.anchorDir.xyz,
+        R,
+        u.flags.w
+      );
+    }
+  }
+
   let scaleHM = 8400.0 / max(0.2, u.planet.gravity);
   let refAltM = max(0.0, min(u.east.w, 22000.0));
   let dH = -refAltM / scaleHM;
@@ -231,57 +266,80 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let atmoFogColor = mix(vec3<f32>(0.02, 0.032, 0.064), u.skyHorizon.rgb, dayFactor) * (0.35 + 0.65 * dayFactor);
   let horizonFallback = mix(vec3<f32>(0.012, 0.018, 0.036), atmoFogColor, clamp(atmo, 0.0, 1.0));
 
-  // Buoyant floating-city megaplatforms, outer Spaceport decks & coastal OceanPort piers
-  let wCore = in.cityMasks.x;
-  let wSub = in.cityMasks.y;
-  let wSp = in.cityMasks.z;
-  let wOp = in.cityMasks.w;
-  if (
-    (wSp > 0.35 || wOp > 0.35 || wCore > 0.35 || wSub > 0.16) &&
-    seaIceMask < 0.08 &&
-    isMolten < 0.5
-  ) {
-    let isBiomeLayer = u.extra.y > 0.5 && u.extra.y < 1.5;
-    let nightW = 1.0 - smoothstep(-0.12, 0.22, L.y);
-    var deckBase = vec3<f32>(0.36, 0.50, 0.58);
-    var deckGlow = vec3<f32>(0.0);
-    if (wSp > 0.35) {
-      deckBase = select(
-        mix(vec3<f32>(0.15, 0.18, 0.23), vec3<f32>(0.55, 0.92, 1.0), in.districtRings.x * 0.88),
-        mix(vec3<f32>(0.22, 0.74, 0.97), vec3<f32>(0.88, 0.97, 1.0), in.districtRings.x * 0.75),
-        isBiomeLayer
-      );
-      deckGlow = vec3<f32>(0.55, 0.92, 1.0) * u.colonyMeta.x * (0.65 + 0.85 * in.districtRings.x) * nightW;
-    } else if (wOp > 0.35) {
-      deckBase = select(vec3<f32>(0.17, 0.42, 0.44), vec3<f32>(0.08, 0.72, 0.65), isBiomeLayer);
-      deckGlow = vec3<f32>(0.28, 0.92, 0.82) * u.colonyMeta.x * 0.78 * nightW;
-    } else if (wCore > 0.35) {
-      deckBase = select(
-        vec3<f32>(0.42, 0.47, 0.53),
-        mix(vec3<f32>(0.48, 0.78, 0.91), u.colonyColor.rgb, 0.28),
-        isBiomeLayer
-      );
-      deckBase = mix(deckBase, vec3<f32>(0.50, 0.92, 1.0), in.districtRings.y * 0.80);
-      deckGlow = u.colonyColor.rgb * u.colonyMeta.x * 0.72 * nightW + vec3<f32>(0.35, 0.88, 1.0) * in.districtRings.y * 0.42 * nightW;
-    } else {
-      deckBase = select(vec3<f32>(0.36, 0.50, 0.58), vec3<f32>(0.36, 0.56, 0.68), isBiomeLayer);
-      deckGlow = u.colonyColor.rgb * u.colonyMeta.x * 0.22 * nightW;
-    }
-    let deckNdl = max(0.0, L.y);
-    var dLit = deckBase * (skyReflectCol * 0.36 + starTint * deckNdl * 1.15) + deckGlow;
-    dLit = dLit / (vec3<f32>(0.88) + dLit * 0.32);
-    dLit = mix(dLit, atmoFogColor, fogBlend);
-    dLit = mix(dLit, horizonFallback, edgeFade);
-    return vec4<f32>(dLit, 1.0);
-  }
-
-  // Aquatic / floating causeway decks & faint underwater transit tubes across unfrozen ocean
+  // Buoyant floating-city megaplatforms, Spaceport decks & coastal OceanPort piers
   let wCityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
   if (wCityCount > 0u && u.colonyMeta.x > 0.01 && seaIceMask < 0.08 && isMolten < 0.5) {
-    let dW = normalize(in.dir3D);
+    var bestCoreW: f32 = 0.0;
+    var bestSubW: f32 = 0.0;
+    var bestSpW: f32 = 0.0;
+    var bestSpClrW: f32 = 0.0;
+    var bestSpRingW: f32 = 0.0;
+    var bestOpW: f32 = 0.0;
+    var bestDomeRingW: f32 = 0.0;
+
+    for (var ci: u32 = 0u; ci < wCityCount; ci = ci + 1u) {
+      let cp = settlement.cities[ci];
+      let cFlags = cityPointFlags(cp);
+      let cFloat = (cFlags & CITY_FLAG_FLOATING) != 0u;
+      let cDomed = (cFlags & CITY_FLAG_DOMED) != 0u;
+      if (cFloat) {
+        let csmp = evalCityPoint(dir3DW, cp, ci, seed);
+        let dOut = evalCityDistricts(dir3DW, cp);
+        bestCoreW = max(bestCoreW, csmp.y);
+        bestSubW = max(bestSubW, csmp.z);
+        bestSpW = max(bestSpW, dOut.x);
+        bestSpClrW = max(bestSpClrW, dOut.y);
+        bestSpRingW = max(bestSpRingW, dOut.w);
+        bestOpW = max(bestOpW, dOut.z);
+        if (cDomed) {
+          bestDomeRingW = max(bestDomeRingW, smoothstep(0.24, 0.42, csmp.y) * (1.0 - smoothstep(0.46, 0.68, csmp.y)));
+        }
+      } else if ((cFlags & CITY_FLAG_OCEANPORT) != 0u && depthM < 180.0) {
+        let dOut = evalCityDistricts(dir3DW, cp);
+        bestOpW = max(bestOpW, dOut.z);
+      }
+    }
+    bestSubW = bestSubW * (1.0 - bestSpClrW * 0.92);
+
+    if (bestSpW > 0.35 || bestOpW > 0.35 || bestCoreW > 0.35 || bestSubW > 0.16) {
+      let isBiomeLayer = u.extra.y > 0.5 && u.extra.y < 1.5;
+      let nightW = 1.0 - smoothstep(-0.12, 0.22, L.y);
+      var deckBase = vec3<f32>(0.36, 0.50, 0.58);
+      var deckGlow = vec3<f32>(0.0);
+      if (bestSpW > 0.35) {
+        deckBase = select(
+          mix(vec3<f32>(0.15, 0.18, 0.23), vec3<f32>(0.55, 0.92, 1.0), bestSpRingW * 0.88),
+          mix(vec3<f32>(0.22, 0.74, 0.97), vec3<f32>(0.88, 0.97, 1.0), bestSpRingW * 0.75),
+          isBiomeLayer
+        );
+        deckGlow = vec3<f32>(0.55, 0.92, 1.0) * u.colonyMeta.x * (0.65 + 0.85 * bestSpRingW) * nightW;
+      } else if (bestOpW > 0.35) {
+        deckBase = select(vec3<f32>(0.17, 0.42, 0.44), vec3<f32>(0.08, 0.72, 0.65), isBiomeLayer);
+        deckGlow = vec3<f32>(0.28, 0.92, 0.82) * u.colonyMeta.x * 0.78 * nightW;
+      } else if (bestCoreW > 0.35) {
+        deckBase = select(
+          vec3<f32>(0.42, 0.47, 0.53),
+          mix(vec3<f32>(0.48, 0.78, 0.91), u.colonyColor.rgb, 0.28),
+          isBiomeLayer
+        );
+        deckBase = mix(deckBase, vec3<f32>(0.50, 0.92, 1.0), bestDomeRingW * 0.80);
+        deckGlow = u.colonyColor.rgb * u.colonyMeta.x * 0.72 * nightW + vec3<f32>(0.35, 0.88, 1.0) * bestDomeRingW * 0.42 * nightW;
+      } else {
+        deckBase = select(vec3<f32>(0.36, 0.50, 0.58), vec3<f32>(0.36, 0.56, 0.68), isBiomeLayer);
+        deckGlow = u.colonyColor.rgb * u.colonyMeta.x * 0.22 * nightW;
+      }
+      let deckNdl = max(0.0, L.y) * cloudShadow;
+      var dLit = deckBase * (skyReflectCol * 0.36 + starTint * deckNdl * 1.15) + deckGlow;
+      dLit = dLit / (vec3<f32>(0.88) + dLit * 0.32);
+      dLit = mix(dLit, atmoFogColor, fogBlend);
+      dLit = mix(dLit, horizonFallback, edgeFade);
+      return vec4<f32>(dLit, 1.0);
+    }
+
+    // Aquatic / floating causeway decks & underwater transit tubes
     let hdrInter = min(u32(max(0.0, settlement.roads[0].aAndWidth.x) + 0.5), MAX_ROAD_SEGMENTS - 1u);
     let hdrTotal = min(u32(max(0.0, settlement.roads[0].aAndWidth.y) + 0.5), MAX_ROAD_SEGMENTS - 1u);
-    let minVisW = (0.35 + dist * 0.0014) / max(u.anchorDir.w, 1000.0);
+    let minVisW = (0.35 + dist * 0.0014) / R;
     var wRoadM: f32 = 0.0;
     var wRoadT: u32 = 0u;
     for (var ri: u32 = 1u; ri <= hdrInter; ri = ri + 1u) {
@@ -291,15 +349,15 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
       let effW = max(seg.aAndWidth.w, minVisW);
       let a = seg.aAndWidth.xyz;
       let b = seg.bAndType.xyz;
-      if (length(dW - (a + b) * 0.5) > length(b - a) * 0.5 + effW * 1.6) { continue; }
-      let m = 1.0 - smoothstep(effW * 0.72, effW * 1.15, distToRoadSegment(dW, a, b));
+      if (length(dir3DW - (a + b) * 0.5) > length(b - a) * 0.5 + effW * 1.6) { continue; }
+      let m = 1.0 - smoothstep(effW * 0.72, effW * 1.15, distToRoadSegment(dir3DW, a, b));
       if (m > wRoadM) { wRoadM = m; wRoadT = rt; }
     }
     for (var ci: u32 = 0u; ci < wCityCount; ci = ci + 1u) {
       let cp = settlement.cities[ci];
       let rOff = cityRoadOffset(cp);
       let rCnt = cityRoadCount(cp);
-      if (rCnt > 0u && length(dW - cp.dirAndCore.xyz) < cp.radiiAndMeta.x * 1.45) {
+      if (rCnt > 0u && length(dir3DW - cp.dirAndCore.xyz) < cp.radiiAndMeta.x * 1.45) {
         let rEnd = min(rOff + rCnt, hdrTotal + 1u);
         for (var lri: u32 = rOff; lri < rEnd; lri = lri + 1u) {
           let seg = settlement.roads[lri];
@@ -308,8 +366,8 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
           let effW = max(seg.aAndWidth.w, minVisW * 0.75);
           let a = seg.aAndWidth.xyz;
           let b = seg.bAndType.xyz;
-          if (length(dW - (a + b) * 0.5) > length(b - a) * 0.5 + effW * 1.6) { continue; }
-          let m = 1.0 - smoothstep(effW * 0.70, effW * 1.12, distToRoadSegment(dW, a, b));
+          if (length(dir3DW - (a + b) * 0.5) > length(b - a) * 0.5 + effW * 1.6) { continue; }
+          let m = 1.0 - smoothstep(effW * 0.70, effW * 1.12, distToRoadSegment(dir3DW, a, b));
           if (m > wRoadM) { wRoadM = m; wRoadT = rt; }
         }
       }
@@ -317,9 +375,9 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
     if (wRoadM > 0.04) {
       let nightW = 1.0 - smoothstep(-0.12, 0.22, L.y);
       let isTube = wRoadT == ROAD_TYPE_UNDERWATER_TUBE;
-      var rc = select(vec3<f32>(0.32, 0.52, 0.58), vec3<f32>(0.18, 0.62, 0.76), isTube);
+      let rc = select(vec3<f32>(0.32, 0.52, 0.58), vec3<f32>(0.18, 0.62, 0.76), isTube);
       let rg = vec3<f32>(0.24, 0.90, 0.96) * select(0.55, 0.35, isTube) * nightW * u.colonyMeta.x;
-      var rLit = rc * (skyReflectCol * 0.36 + starTint * max(0.0, L.y) * 1.15) + rg;
+      var rLit = rc * (skyReflectCol * 0.36 + starTint * max(0.0, L.y) * cloudShadow * 1.15) + rg;
       rLit = rLit / (vec3<f32>(0.88) + rLit * 0.32);
       rLit = mix(rLit, atmoFogColor, fogBlend);
       rLit = mix(rLit, horizonFallback, edgeFade);
@@ -345,7 +403,7 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
     return vec4<f32>(mCol, mAlpha);
   }
 
-  // Animated multi-scale traveling wave normals via symmetric central differences (gated by water quality)
+  // Animated multi-scale traveling wave normals (gated by graphicsFlags bit 8)
   let waterHigh = ((u.anchorCell.w >> 8) & 1) != 0;
   let t = u.cameraMeta.w * 0.72;
   let swellFade = select(0.0, 1.0 - smootherstep(2200.0, 26000.0, dist), waterHigh);
@@ -380,17 +438,18 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
     gX = gX - (rEP - rEN) * 0.425 * rippleFade;
     gZ = gZ + (rNP - rNN) * 0.425 * rippleFade;
   }
-  let waveN = normalize(vec3<f32>(gX * (1.0 - seaIceMask), 1.0, gZ * (1.0 - seaIceMask)));
+  // Curved sphere normal + wave normal
+  let waveN = normalize(vec3<f32>(dx / R + gX * (1.0 - seaIceMask), 1.0, -dn / R + gZ * (1.0 - seaIceMask)));
 
-  // Planet-anchored drifting surface algae blooms & floating Sargassum mats on living worlds
+  // Drifting surface algae blooms & floating Sargassum mats on living worlds
   let hasBio = u.flags.x > 0.5 && isMolten < 0.5;
   var bloomMask: f32 = 0.0;
   var matMask: f32 = 0.0;
   var matDetail: f32 = 0.5;
-  if (hasBio && seaIceMask < 0.95 && depthM < 160.0 && (freezingK <= 1.0 || in.tempK > freezingK + 12.0)) {
-    let dTWater = select(in.tempK - 273.15, in.tempK - freezingK, freezingK > 1.0);
+  if (hasBio && seaIceMask < 0.95 && depthM < 160.0 && (freezingK <= 1.0 || tempK > freezingK + 12.0)) {
+    let dTWater = select(tempK - 273.15, tempK - freezingK, freezingK > 1.0);
     let photicW = 1.0 - smootherstep(95.0, 160.0, depthM);
-    let iceFreeW = select(1.0, smootherstep(freezingK + 12.0, freezingK + 17.0, in.tempK), freezingK > 1.0);
+    let iceFreeW = select(1.0, smootherstep(freezingK + 12.0, freezingK + 17.0, tempK), freezingK > 1.0);
     let heatAlgaeW = 1.0 - smootherstep(58.0, 88.0, dTWater);
     let aDrift = vec3<f32>(u.cameraMeta.w * 0.64, 0.0, -u.cameraMeta.w * 0.42);
     let bloom1 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + aDrift, 8u), seed + 31121u);
@@ -412,12 +471,11 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
     let underN = -waveN;
     let ndvUnder = max(0.0, dot(underN, V));
     let snell = smoothstep(0.56, 0.72, ndvUnder);
-    let subDepth = clamp(-u.cameraMeta.x / 180.0, 0.0, 1.0);
+    let subDepth = clamp(-camAlt / 180.0, 0.0, 1.0);
     let waterFogCol = mix(u.oceanShallow.rgb, u.oceanDeep.rgb, smoothstep(0.0, 0.72, subDepth)) * (0.20 + 0.80 * dayFactor);
     let tirCol = mix(u.oceanDeep.rgb, u.oceanShallow.rgb * 0.65, ndvUnder * 0.55) * (0.28 + 0.72 * dayFactor);
-    let sunGlint = pow(max(0.0, dot(reflect(-L, underN), -V)), 42.0) * dayFactor * 0.85;
+    let sunGlint = pow(max(0.0, dot(reflect(-L, underN), -V)), 42.0) * dayFactor * cloudShadow * 0.85;
     var windowCol = mix(skyReflectCol * 1.25, starTint * 1.65, clamp(sunGlint, 0.0, 0.95));
-    // Backlit floating algae rafts cast organic canopy silhouettes over Snell's window
     if (matMask > 0.01 || bloomMask > 0.05) {
       let algaeTintU = mix(u.flora.rgb * 0.42, u.oceanShallow.rgb * vec3<f32>(0.45, 0.85, 0.48), 0.32) * (0.28 + 0.72 * dayFactor);
       windowCol = mix(windowCol, algaeTintU, clamp(matMask * 0.72 + bloomMask * 0.22, 0.0, 0.82));
@@ -439,7 +497,7 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   }
   let ndl = max(0.0, dot(waveN, L));
   let ambient = mix(vec3<f32>(0.08, 0.09, 0.13), skyReflectCol, 0.55);
-  var waterLit = bodyCol * (ambient * 0.42 + starTint * ndl * 0.92);
+  var waterLit = bodyCol * (ambient * 0.42 + starTint * ndl * cloudShadow * 0.92);
 
   let ndv = max(0.0, dot(waveN, V));
   let fresnel = 0.02 + 0.98 * pow(1.0 - ndv, 5.0);
@@ -447,12 +505,12 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
 
   let H = normalize(L + V);
   let ndh = max(0.0, dot(waveN, H));
-  let spec = (pow(ndh, 180.0) * 1.35 + pow(ndh, 28.0) * 0.25) * dayFactor * (1.0 - seaIceMask) * (1.0 - matMask * 0.88);
+  let spec = (pow(ndh, 180.0) * 1.35 + pow(ndh, 28.0) * 0.25) * dayFactor * cloudShadow * (1.0 - seaIceMask) * (1.0 - matMask * 0.88);
   waterLit = waterLit + starTint * spec;
 
   if (matMask > 0.005) {
     let matBase = mix(u.flora.rgb * 0.85, u.flora.rgb * vec3<f32>(1.15, 1.10, 0.65), matDetail);
-    let matLit = matBase * (ambient * 0.48 + starTint * max(0.18, ndl) * 0.96);
+    let matLit = matBase * (ambient * 0.48 + starTint * max(0.18, ndl) * cloudShadow * 0.96);
     waterLit = mix(waterLit, matLit, matMask * 0.92);
   }
 
@@ -470,7 +528,7 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
 
   let thinIceCol = mix(u.oceanShallow.rgb, u.ice.rgb, 0.58);
   let seaIceCol = mix(thinIceCol, u.ice.rgb, smootherstep(0.42, 1.0, seaIceMask));
-  let iceLit = seaIceCol * (ambient * 0.45 + starTint * max(0.0, dot(vec3<f32>(0.0, 1.0, 0.0), L)) * 1.15);
+  let iceLit = seaIceCol * (ambient * 0.45 + starTint * max(0.0, dot(vec3<f32>(0.0, 1.0, 0.0), L)) * cloudShadow * 1.15);
   var outCol = mix(waterLit, iceLit, smootherstep(0.05, 0.65, seaIceMask));
 
   let shoreFeather = smoothstep(0.0, 2.0, depthM);

@@ -1,10 +1,13 @@
-// Zook Astro — Stage 5 Unified Close-Up Terrain Patch Shader (WGSL)
+// Zook Astro — GPU-Driven Fullscreen 3D SDF Terrain Raymarcher (WGSL)
 //
-// Concatenated after `samplePlanet.wgsl` and `planetCellNoise.wgsl` at shader compile time.
+// Concatenated after `samplePlanet.wgsl`, `planetCellNoise.wgsl`,
+// `terrainGroundMaterials.wgsl`, `terrainCityField.wgsl`,
+// `terrainSdfField.wgsl`, and `terrainCloudField.wgsl`.
+//
 // Floating-origin right-handed local frame: +X = east, +Y = up (anchorDir), -Z = north.
-// Vertex positions use CPU `f64`-subtracted `tileRelCam`; normals come directly from
-// the continuous central-difference `bakedNormals` buffer; fragment micro-noise &
-// micro-craters use exact planet-space integer cell IDs + local `f32` offsets.
+// Writes exact Reverse-Z `@builtin(frag_depth)` (`depth32float`, clear 0.0, greater-equal)
+// so instanced props, cities, water, domes, and volumetric clouds intersect seamlessly.
+// Storage buffer count: 5 (`<= 8` WebGPU limit).
 
 struct TerrainUniforms {
   // 0..63
@@ -13,9 +16,9 @@ struct TerrainUniforms {
   planet: PlanetParams,
   // 128..143 (.xyz = up/anchorDir, .w = planetRadiusM)
   anchorDir: vec4<f32>,
-  // 144..159 (.xyz = east, .w = 0)
+  // 144..159 (.xyz = east, .w = localRefAltM)
   east: vec4<f32>,
-  // 160..175 (.xyz = north, .w = 0)
+  // 160..175 (.xyz = north, .w = lodDistanceScale)
   north: vec4<f32>,
   // 176..191 (camHeightM, atmoOpacity, pressureBar, timeSec)
   cameraMeta: vec4<f32>,
@@ -41,176 +44,634 @@ struct TerrainUniforms {
   starColor: vec4<f32>,
   // 352..367
   skyHorizon: vec4<f32>,
-  // 368..383 (fogMaxDistM, displayLayer, gridStride, skirtDropM)
+  // 368..383 (fogMaxDistM, displayLayer, nearM, cloudCoverage)
   extra: vec4<f32>,
-  // 384..399 (.xyz = floor(anchorDir * R) in signed i32 meters, .w = 0)
+  // 384..399 (.xyz = anchorCell, .w = graphicsFlags)
   anchorCell: vec4<i32>,
-  // 400..415 (.xyz = anchorDir * R - anchorCell in [0, 1), .w = 0.0)
+  // 400..415 (.xyz = anchorFrac, .w = propDensity)
   anchorFrac: vec4<f32>,
-  // 416..431 (.xyz = CPU f64-subtracted f32(tileOrigin_f64 - camPos_f64) in local render basis, .w = 0.0)
+  // 416..431 (.xyz = tileRelCam, .w = ruralSigned)
   tileRelCam: vec4<f32>,
   // 432..447 (.x = intensity, .y = colonyType, .z = pressurizedMode, .w = cityCount)
   colonyMeta: vec4<f32>,
-  // 448..463 (.rgb = city accent / night-light color, .w = floatingMode [0=land,1=ocean,2=cloud])
+  // 448..463 (.rgb = city accent, .w = floatingMode)
   colonyColor: vec4<f32>,
-  // 464..479 (.x = archStyleId [0..9], .y = techLevel [0..1], .z = mineDensity [0..1], .w = industrialCityBias [0..1])
+  // 464..479 (.x = archStyleId, .y = techLevel, .z = mineDensity, .w = industrialCityBias)
   colonyStyle: vec4<f32>,
+  // 480..495 (maxSdfSteps, volumetricCaveDistM, pixelConeAngle, camAltExactM)
+  sdfParams: vec4<f32>,
+  // 496..511 (.xyz = lookDirLocal, .w = cloudsQualityInt)
+  camForwardMeta: vec4<f32>,
 };
 
-struct ClipmapRingMeta {
-  // (.x = snapEastM, .y = snapNorthM, .z = cellSizeM, .w = skirtDropM)
-  originCellSkirt: vec4<f32>,
-  // (.x = minE, .y = minN, .z = maxE, .w = maxN) of inner ring L-1 (inverted on Ring 0)
-  innerBounds: vec4<f32>,
-  // (.x = parityX, .y = parityZ, .z = isOutermost, .w = ringIndex)
-  morphMeta: vec4<u32>,
-  // (.x = dirtyFlag)
+struct SdfRayUniforms {
+  // 0..63
+  invViewProj: mat4x4<f32>,
+  // 64..79 (renderW, renderH, invRenderW, invRenderH)
+  screenMeta: vec4<f32>,
+  // 80..95 (globalMinAltM, globalMaxAltM, maxTraceDistM, resolutionScale)
+  shellBounds: vec4<f32>,
+};
+
+struct SdfAccelRingMeta {
+  // (.x = snapEastM, .y = snapNorthM, .z = cellSizeM, .w = halfSpanM)
+  originCell: vec4<f32>,
+  // (.x = dirtyFlag, .y = ringIndex, .z = 0, .w = 0)
   flags: vec4<u32>,
 };
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
-@group(0) @binding(1) var<storage, read> ringVerts: array<vec4<f32>>;
-@group(0) @binding(2) var<storage, read> bakedSamples: array<vec4<f32>>;
-@group(0) @binding(3) var<storage, read> bakedLandforms: array<vec4<f32>>;
-@group(0) @binding(4) var<storage, read> bakedNormals: array<vec4<f32>>;
-@group(0) @binding(5) var<storage, read> ringMeta: array<ClipmapRingMeta>;
+@group(0) @binding(1) var<uniform> rayU: SdfRayUniforms;
+@group(0) @binding(2) var<storage, read> sdfRingMeta: array<SdfAccelRingMeta>;
+@group(0) @binding(3) var<storage, read> sdfAccelBounds: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read> sdfAccelClimate: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read> sdfAccelLandform: array<vec4<f32>>;
 @group(0) @binding(6) var<storage, read> settlement: SettlementBuffer;
 
-struct VSOut {
+const SDF_RING_COUNT_U: u32 = 11u;
+const SDF_STRIDE_U: u32 = 65u;
+const SDF_VERTS_PER_RING_U: u32 = 4225u;
+
+struct SdfVSOut {
   @builtin(position) pos: vec4<f32>,
-  @location(0) relPos: vec3<f32>,
-  @location(1) normalLocal: vec3<f32>,
-  @location(2) sampleXYZ: vec3<f32>, // (elevation, temperatureK, moisture) — NO cloud .w
-  @location(3) dir3D: vec3<f32>,
-  @location(4) localOffsetM: vec3<f32>,
-  @location(5) landform: vec4<f32>, // (lavaGlow, fissureDepth, craterEjecta, mountainRidge)
-  @location(6) groundHeightM: f32,
-  @location(7) surfaceSlope: f32,
-  @location(8) patchXZ: vec2<f32>,
-  @location(9) @interpolate(flat) innerBounds: vec4<f32>,
+  @location(0) ndc: vec2<f32>,
+};
+
+struct SdfMainFSOut {
+  @location(0) color: vec4<f32>,
+  @builtin(frag_depth) depth: f32,
+};
+
+struct SdfOffscreenFSOut {
+  @location(0) color: vec4<f32>,
+  @location(1) depthOut: f32,
 };
 
 @vertex
-fn vs_main(
-  @builtin(vertex_index) vid: u32,
-  @builtin(instance_index) ringIdx: u32
-) -> VSOut {
-  let v = ringVerts[vid];
-  let rMeta = ringMeta[ringIdx];
-  let cellSize = rMeta.originCellSkirt.z;
-  let xz = vec2<f32>(v.x, v.y) * cellSize + rMeta.originCellSkirt.xy;
-  let bakeIdx = u32(v.z + 0.5);
-  let ringBase = ringIdx * 4489u;
-  let idx0 = ringBase + bakeIdx;
-  let isSkirt = v.w > 0.5;
-
-  var s4 = bakedSamples[idx0];
-  var n4 = bakedNormals[idx0];
-  var lf = bakedLandforms[idx0];
-
-  // Parity-exact vertex morphing toward coarser neighbor heights along outer ring band [0.7..1.0]
-  let edgeDist = max(abs(v.x), abs(v.y)) / 32.0;
-  let morphT = select(smoothstep(0.7, 1.0, edgeDist), 0.0, rMeta.morphMeta.z == 1u);
-  if (morphT > 0.001) {
-    let gx = u32(i32(round(v.x)) + 32);
-    let gz = u32(i32(round(v.y)) + 32);
-    let oddX = (gx + rMeta.morphMeta.x) & 1u;
-    let oddZ = (gz + rMeta.morphMeta.y) & 1u;
-    if (oddX == 1u || oddZ == 1u) {
-      var off: u32 = 1u;
-      if (oddX == 0u && oddZ == 1u) {
-        off = 67u;
-      } else if (oddX == 1u && oddZ == 1u) {
-        off = 68u;
-      }
-      let idxA = ringBase + bakeIdx - off;
-      let idxB = ringBase + bakeIdx + off;
-      let sCoarse = 0.5 * (bakedSamples[idxA] + bakedSamples[idxB]);
-      let nCoarse = 0.5 * (bakedNormals[idxA] + bakedNormals[idxB]);
-      let lfCoarse = 0.5 * (bakedLandforms[idxA] + bakedLandforms[idxB]);
-      s4 = mix(s4, sCoarse, morphT);
-      let nMix = mix(n4.xyz, nCoarse.xyz, morphT);
-      n4 = vec4<f32>(normalize(nMix), mix(n4.w, nCoarse.w, morphT));
-      lf = mix(lf, lfCoarse, morphT);
-    }
-  }
-
-  let skirtDrop = select(0.0, rMeta.originCellSkirt.w, isSkirt);
-  let invR = 1.0 / max(u.anchorDir.w, 1000.0);
-  let horizOffset = u.east.xyz * xz.x + u.north.xyz * xz.y;
-  let dir3D = normalize(u.anchorDir.xyz + horizOffset * invR);
-
-  // Floating cloud-city deck (+240 m) & per-city floating-ocean core clamping to sea level
-  var vertY = s4.w;
-  var vertN = n4.xyz;
-  let cityCountV = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
-  if (cityCountV > 0u && u.colonyMeta.x > 0.01 && u.flags.z < 0.5) {
-    let curDropV = (xz.x * xz.x + xz.y * xz.y) * (0.5 * invR);
-    if (u.flags.w > 0.5 && u.colonyColor.w >= 1.5) {
-      var cDenV: f32 = 0.0;
-      for (var ci: u32 = 0u; ci < cityCountV; ci = ci + 1u) {
-        let csmp = evalCityPoint(dir3D, settlement.cities[ci], ci, u.planet.planetSeed);
-        cDenV = max(cDenV, max(csmp.y, csmp.z));
-      }
-      if (cDenV > 0.14) {
-        let liftT = smoothstep(0.14, 0.24, cDenV);
-        vertY = mix(vertY, 240.0 - curDropV, liftT);
-        vertN = normalize(mix(vertN, vec3<f32>(0.0, 1.0, 0.0), liftT));
-      }
-    } else if (u.flags.w < 0.5 && u.flags.y > 0.5 && s4.w < -curDropV) {
-      let unfrozenV = (u.sunDir.w <= 1.0) || (s4.y > u.sunDir.w + 8.0);
-      if (unfrozenV) {
-        var fDenV: f32 = 0.0;
-        for (var ci: u32 = 0u; ci < cityCountV; ci = ci + 1u) {
-          let cp = settlement.cities[ci];
-          if ((cityPointFlags(cp) & CITY_FLAG_FLOATING) != 0u) {
-            let csmp = evalCityPoint(dir3D, cp, ci, u.planet.planetSeed);
-            let dOut = evalCityDistricts(dir3D, cp);
-            fDenV = max(fDenV, max(max(csmp.y, csmp.z), max(dOut.x, dOut.z)));
-          }
-        }
-        if (fDenV > 0.18) {
-          let liftT = smoothstep(0.18, 0.36, fDenV);
-          vertY = mix(vertY, -curDropV, liftT);
-          vertN = normalize(mix(vertN, vec3<f32>(0.0, 1.0, 0.0), liftT));
-        }
-      }
-    }
-  }
-
-  // Camera-relative render offset computed on CPU in f64 (`u.tileRelCam.xyz`)
-  let relPos = vec3<f32>(xz.x, vertY - skirtDrop, -xz.y) + u.tileRelCam.xyz;
-
-  var out: VSOut;
-  out.pos = u.viewProj * vec4<f32>(relPos, 1.0);
-  out.relPos = relPos;
-  out.normalLocal = vertN;
-  out.sampleXYZ = s4.xyz;
-  out.dir3D = dir3D;
-  out.localOffsetM = horizOffset + u.anchorDir.xyz * vertY;
-  out.landform = lf;
-  out.groundHeightM = vertY + (xz.x * xz.x + xz.y * xz.y) * (0.5 * invR);
-  out.surfaceSlope = n4.w;
-  out.patchXZ = xz;
-  out.innerBounds = rMeta.innerBounds;
+fn vs_sdf(@builtin(vertex_index) vid: u32) -> SdfVSOut {
+  var p = array<vec2<f32>, 3>(
+    vec2<f32>(-1.0, -1.0),
+    vec2<f32>( 3.0, -1.0),
+    vec2<f32>(-1.0,  3.0)
+  );
+  var out: SdfVSOut;
+  out.pos = vec4<f32>(p[vid], 0.0, 1.0);
+  out.ndc = p[vid];
   return out;
 }
 
-@fragment
-fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
-  // Hollow-ring overlap discard: cut outer ring strictly at Ring L-1's exact footprint
-  if (
-    in.patchXZ.x > in.innerBounds.x &&
-    in.patchXZ.x < in.innerBounds.z &&
-    in.patchXZ.y > in.innerBounds.y &&
-    in.patchXZ.y < in.innerBounds.w
-  ) {
-    discard;
+fn buildRenderSdfCtx() -> SdfPlanetCtx {
+  return SdfPlanetCtx(
+    u.planet,
+    u.anchorDir.xyz,
+    max(u.anchorDir.w, 1000.0),
+    u.east.xyz,
+    u.north.xyz,
+    u.anchorCell.xyz,
+    u.anchorFrac.xyz,
+    u.sunDir.w,
+    u.flags.y,
+    u.flags.w,
+    max(0.0, u.cameraMeta.z),
+    u.flags.z,
+    u.colonyMeta.x,
+    min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES),
+    u.colonyColor.w
+  );
+}
+
+struct AccelBoundsQuery {
+  minAltM: f32,
+  maxAltM: f32,
+  baseH: f32,
+  baseSlope: f32,
+  cellSize: f32,
+  ringIdx: u32,
+  blendNext: f32,
+};
+
+fn sampleRingBoundsRaw(ringIdx: u32, dx: f32, dn: f32) -> vec4<f32> {
+  let rm = sdfRingMeta[ringIdx];
+  let cellSize = max(rm.originCell.z, 1.0);
+  let fx = clamp((dx - rm.originCell.x) / cellSize + 32.0, 0.0, 63.999);
+  let fz = clamp((dn - rm.originCell.y) / cellSize + 32.0, 0.0, 63.999);
+  let ix = u32(floor(fx));
+  let iz = u32(floor(fz));
+  let tx = fx - f32(ix);
+  let tz = fz - f32(iz);
+
+  let ringBase = ringIdx * SDF_VERTS_PER_RING_U;
+  let i00 = ringBase + iz * SDF_STRIDE_U + ix;
+  let i10 = i00 + 1u;
+  let i01 = i00 + SDF_STRIDE_U;
+  let i11 = i01 + 1u;
+
+  let b00 = sdfAccelBounds[i00];
+  let b10 = sdfAccelBounds[i10];
+  let b01 = sdfAccelBounds[i01];
+  let b11 = sdfAccelBounds[i11];
+
+  let minA = min(min(b00.x, b10.x), min(b01.x, b11.x));
+  let maxA = max(max(b00.y, b10.y), max(b01.y, b11.y));
+  let baseH = mix(mix(b00.z, b10.z, tx), mix(b01.z, b11.z, tx), tz);
+  let baseS = mix(mix(b00.w, b10.w, tx), mix(b01.w, b11.w, tx), tz);
+  return vec4<f32>(minA, maxA, baseH, baseS);
+}
+
+fn selectAccelRing(dx: f32, dn: f32) -> vec2<f32> {
+  // O(1) hint from Ring 0 center, verified against actual snapped halfSpans
+  let r0 = sdfRingMeta[0];
+  let dist0 = max(abs(dx - r0.originCell.x), abs(dn - r0.originCell.y));
+  var L: u32 = u32(clamp(floor(log2(max(dist0 / 120.0, 1.0))), 0.0, 10.0));
+  for (var k: u32 = 0u; k < 4u; k = k + 1u) {
+    let rm = sdfRingMeta[L];
+    let uNorm = max(abs(dx - rm.originCell.x), abs(dn - rm.originCell.y)) / max(rm.originCell.w, 1.0);
+    if (uNorm <= 0.995 || L == 10u) {
+      return vec2<f32>(f32(L), uNorm);
+    }
+    L = L + 1u;
+  }
+  let rmLast = sdfRingMeta[10];
+  let uLast = max(abs(dx - rmLast.originCell.x), abs(dn - rmLast.originCell.y)) / max(rmLast.originCell.w, 1.0);
+  return vec2<f32>(10.0, uLast);
+}
+
+fn queryAccelBounds(dx: f32, dn: f32) -> AccelBoundsQuery {
+  let sel = selectAccelRing(dx, dn);
+  let L = u32(sel.x + 0.5);
+  let uNorm = sel.y;
+  let bCur = sampleRingBoundsRaw(L, dx, dn);
+  let cellSize = sdfRingMeta[L].originCell.z;
+
+  if (L < 10u && uNorm > 0.82) {
+    let tBlend = smoothstep(0.82, 0.985, uNorm);
+    let bNext = sampleRingBoundsRaw(L + 1u, dx, dn);
+    return AccelBoundsQuery(
+      min(bCur.x, bNext.x),
+      max(bCur.y, bNext.y),
+      mix(bCur.z, bNext.z, tBlend),
+      mix(bCur.w, bNext.w, tBlend),
+      mix(cellSize, sdfRingMeta[L + 1u].originCell.z, tBlend),
+      L,
+      tBlend
+    );
+  }
+  return AccelBoundsQuery(bCur.x, bCur.y, bCur.z, bCur.w, cellSize, L, 0.0);
+}
+
+fn sampleRingClimateRaw(ringIdx: u32, dx: f32, dn: f32) -> vec4<f32> {
+  let rm = sdfRingMeta[ringIdx];
+  let cellSize = max(rm.originCell.z, 1.0);
+  let fx = clamp((dx - rm.originCell.x) / cellSize + 32.0, 0.0, 63.999);
+  let fz = clamp((dn - rm.originCell.y) / cellSize + 32.0, 0.0, 63.999);
+  let ix = u32(floor(fx));
+  let iz = u32(floor(fz));
+  let tx = fx - f32(ix);
+  let tz = fz - f32(iz);
+
+  let ringBase = ringIdx * SDF_VERTS_PER_RING_U;
+  let i00 = ringBase + iz * SDF_STRIDE_U + ix;
+  let i10 = i00 + 1u;
+  let i01 = i00 + SDF_STRIDE_U;
+  let i11 = i01 + 1u;
+  return mix(
+    mix(sdfAccelClimate[i00], sdfAccelClimate[i10], tx),
+    mix(sdfAccelClimate[i01], sdfAccelClimate[i11], tx),
+    tz
+  );
+}
+
+fn sampleRingLandformRaw(ringIdx: u32, dx: f32, dn: f32) -> vec4<f32> {
+  let rm = sdfRingMeta[ringIdx];
+  let cellSize = max(rm.originCell.z, 1.0);
+  let fx = clamp((dx - rm.originCell.x) / cellSize + 32.0, 0.0, 63.999);
+  let fz = clamp((dn - rm.originCell.y) / cellSize + 32.0, 0.0, 63.999);
+  let ix = u32(floor(fx));
+  let iz = u32(floor(fz));
+  let tx = fx - f32(ix);
+  let tz = fz - f32(iz);
+
+  let ringBase = ringIdx * SDF_VERTS_PER_RING_U;
+  let i00 = ringBase + iz * SDF_STRIDE_U + ix;
+  let i10 = i00 + 1u;
+  let i01 = i00 + SDF_STRIDE_U;
+  let i11 = i01 + 1u;
+  return mix(
+    mix(sdfAccelLandform[i00], sdfAccelLandform[i10], tx),
+    mix(sdfAccelLandform[i01], sdfAccelLandform[i11], tx),
+    tz
+  );
+}
+
+// C1-smooth Catmull-Rom interpolation of baseHeightM and its analytical (dh/de, dh/dn) gradient
+// evaluated ONCE per hit pixel to eliminate any grid-edge normal creases.
+fn catmullWeights(t: f32) -> vec4<f32> {
+  let t2 = t * t;
+  let t3 = t2 * t;
+  return vec4<f32>(
+    -0.5 * t3 + t2 - 0.5 * t,
+     1.5 * t3 - 2.5 * t2 + 1.0,
+    -1.5 * t3 + 2.0 * t2 + 0.5 * t,
+     0.5 * t3 - 0.5 * t2
+  );
+}
+
+fn catmullDerivWeights(t: f32) -> vec4<f32> {
+  let t2 = t * t;
+  return vec4<f32>(
+    -1.5 * t2 + 2.0 * t - 0.5,
+     4.5 * t2 - 5.0 * t,
+    -4.5 * t2 + 4.0 * t + 0.5,
+     1.5 * t2 - 1.0 * t
+  );
+}
+
+fn sampleRingBaseCatmull(ringIdx: u32, dx: f32, dn: f32) -> vec3<f32> {
+  let rm = sdfRingMeta[ringIdx];
+  let cellSize = max(rm.originCell.z, 1.0);
+  let fx = clamp((dx - rm.originCell.x) / cellSize + 32.0, 0.0, 63.999);
+  let fz = clamp((dn - rm.originCell.y) / cellSize + 32.0, 0.0, 63.999);
+  let ix = i32(floor(fx));
+  let iz = i32(floor(fz));
+  let tx = fx - f32(ix);
+  let tz = fz - f32(iz);
+
+  let wx = catmullWeights(tx);
+  let wz = catmullWeights(tz);
+  let dwx = catmullDerivWeights(tx);
+  let dwz = catmullDerivWeights(tz);
+
+  let ringBase = ringIdx * SDF_VERTS_PER_RING_U;
+  var hVal: f32 = 0.0;
+  var dhdx: f32 = 0.0;
+  var dhdz: f32 = 0.0;
+
+  for (var rz: i32 = 0; rz < 4; rz = rz + 1) {
+    let gz = u32(clamp(iz + rz - 1, 0, 64));
+    let rowBase = ringBase + gz * SDF_STRIDE_U;
+    let x0 = u32(clamp(ix - 1, 0, 64));
+    let x1 = u32(clamp(ix + 0, 0, 64));
+    let x2 = u32(clamp(ix + 1, 0, 64));
+    let x3 = u32(clamp(ix + 2, 0, 64));
+    let hRow = vec4<f32>(
+      sdfAccelBounds[rowBase + x0].z,
+      sdfAccelBounds[rowBase + x1].z,
+      sdfAccelBounds[rowBase + x2].z,
+      sdfAccelBounds[rowBase + x3].z
+    );
+    let rH = dot(wx, hRow);
+    let rDx = dot(dwx, hRow);
+    let wZ = wz[rz];
+    let dwZ = dwz[rz];
+    hVal = hVal + wZ * rH;
+    dhdx = dhdx + wZ * rDx;
+    dhdz = dhdz + dwZ * rH;
   }
 
-  let elev = clamp(in.sampleXYZ.x, 0.0, 1.0);
-  let tempK = in.sampleXYZ.y;
-  let moist = clamp(in.sampleXYZ.z, 0.0, 1.0);
+  return vec3<f32>(hVal, dhdx / cellSize, dhdz / cellSize);
+}
+
+fn evalFloatingCloudDeckLift(dir3D: vec3<f32>, baseH: f32, cityCount: u32) -> f32 {
+  if (u.flags.w < 0.5 || u.colonyColor.w < 1.5 || cityCount == 0u || u.colonyMeta.x <= 0.01) {
+    return baseH;
+  }
+  var cDen: f32 = 0.0;
+  for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
+    let csmp = evalCityPoint(dir3D, settlement.cities[ci], ci, u.planet.planetSeed);
+    cDen = max(cDen, max(csmp.y, csmp.z));
+  }
+  if (cDen > 0.14) {
+    return mix(baseH, 240.0, smoothstep(0.14, 0.24, cDen));
+  }
+  return baseH;
+}
+
+struct SdfTraceResult {
+  hit: bool,
+  color: vec3<f32>,
+  depth: f32,
+};
+
+fn traceAndShadeSdf(ndc: vec2<f32>) -> SdfTraceResult {
+  // Singularity-free Reverse-Z ray unprojection matching terrainSkyDome.wgsl
+  let pNear = rayU.invViewProj * vec4<f32>(ndc, 1.0, 1.0);
+  let pMid = rayU.invViewProj * vec4<f32>(ndc, 0.5, 1.0);
+  let rayDir = normalize((pMid.xyz / pMid.w) - (pNear.xyz / pNear.w));
+
+  let ctx = buildRenderSdfCtx();
+  let R = ctx.R;
+  let invR = 1.0 / R;
+  let camAnchor = -u.tileRelCam.xyz;
+  let camAlt = u.sdfParams.w;
+  let nearM = max(u.extra.z, 0.05);
+  let maxTraceDist = max(rayU.shellBounds.z, 132000.0);
+
+  // O(1) cancellation-free Citardauq ray vs global spherical altitude shell rejection
+  let hMax = rayU.shellBounds.y;
+  let hMin = rayU.shellBounds.x;
+  let bSphere = dot(camAnchor, rayDir) + R * rayDir.y;
+  let cOuter = (camAlt - hMax) * (2.0 * R + camAlt + hMax);
+  let discOuter = bSphere * bSphere - cOuter;
+
+  var tEnter = max(0.05, nearM * 0.5);
+  var tExit = maxTraceDist;
+  if (camAlt > hMax) {
+    if (bSphere >= 0.0 || discOuter < 0.0) {
+      return SdfTraceResult(false, vec3<f32>(0.0), 0.0);
+    }
+    let sqrtOut = sqrt(discOuter);
+    let denomOut = max(-bSphere + sqrtOut, 1e-4);
+    tEnter = max(tEnter, cOuter / denomOut);
+    tExit = min(tExit, denomOut);
+  } else if (discOuter >= 0.0) {
+    let sqrtOut = sqrt(discOuter);
+    let tLeaveOuter = select(-bSphere + sqrtOut, (-cOuter) / max(bSphere + sqrtOut, 1e-4), bSphere >= 0.0);
+    tExit = min(tExit, tLeaveOuter);
+  }
+
+  // Tighten far bound when ray enters the guaranteed-solid minimum altitude shell
+  if (camAlt > hMin) {
+    let cInner = (camAlt - hMin) * (2.0 * R + camAlt + hMin);
+    let discInner = bSphere * bSphere - cInner;
+    if (discInner > 0.0 && bSphere < 0.0) {
+      let tHitMin = cInner / max(-bSphere + sqrt(discInner), 1e-4);
+      if (tHitMin > tEnter) {
+        tExit = min(tExit, tHitMin + 128.0);
+      }
+    }
+  }
+  if (tEnter >= tExit) {
+    return SdfTraceResult(false, vec3<f32>(0.0), 0.0);
+  }
+
+  let maxSteps = i32(clamp(u.sdfParams.x, 32.0, 220.0));
+  let volDistM = max(0.0, u.sdfParams.y);
+  let pixelCone = max(u.sdfParams.z, 0.00035);
+
+  var t = tEnter;
+  var prevT = t;
+  var prevD: f32 = 1e6;
+  var hit = false;
+  var hitT = t;
+
+  // Non-constant uniform-derived bound `maxSteps` prevents DXC/FXC static unrolling.
+  // O(1) `clim.w` clearance lookup + 1-line secant refinement (zero nested loops in march).
+  for (var stepIdx: i32 = 0; stepIdx < maxSteps; stepIdx = stepIdx + 1) {
+    if (t > tExit) {
+      break;
+    }
+    let pAnchor = camAnchor + rayDir * t;
+    let dx = pAnchor.x;
+    let dy = pAnchor.y;
+    let dn = -pAnchor.z;
+
+    let altDir = computeExactSphereAltAndDir(dx, dy, dn, ctx.anchorDir, ctx.east, ctx.north, R);
+    let altM = altDir.w;
+    let dir3D = altDir.xyz;
+    let aq = queryAccelBounds(dx, dn);
+
+    // O(1) empty-air acceleration skip above local 3x3 conservative cell ceiling
+    if (altM > aq.maxAltM + 2.0) {
+      let dAir = altM - aq.maxAltM;
+      let airStep = min(max(dAir * 0.65, aq.cellSize * 0.35), max(aq.cellSize * 1.15, t * 0.08));
+      prevT = t;
+      prevD = dAir;
+      t = t + max(airStep, max(0.05, t * pixelCone));
+      continue;
+    }
+
+    let baseH = evalFloatingCloudDeckLift(dir3D, aq.baseH, ctx.cityCount);
+    let volW = select(0.0, 1.0 - smoothstep(volDistM * 0.65, volDistM, t), ctx.isNoSurface < 0.5);
+    var d: f32 = 0.0;
+    if (volW > 0.005) {
+      var clim = sampleRingClimateRaw(aq.ringIdx, dx, dn);
+      if (aq.blendNext > 0.001 && aq.ringIdx < 10u) {
+        clim = mix(clim, sampleRingClimateRaw(aq.ringIdx + 1u, dx, dn), aq.blendNext);
+      }
+      let lp = ctx.east * dx + ctx.north * dn + ctx.anchorDir * dy;
+      d = evalTerrainSdfDistOnly(lp, altM, baseH, aq.baseSlope, clim.x, clim.y, clim.z, volW, clamp(clim.w, 0.0, 1.0), ctx);
+    } else {
+      d = (altM - baseH) * max(0.32, 1.0 - aq.baseSlope);
+    }
+
+    let hitEps = max(0.015, t * pixelCone);
+    if (d <= hitEps) {
+      if (d < 0.0 && stepIdx > 0 && prevD > 0.0) {
+        hitT = mix(prevT, t, clamp(prevD / max(prevD - d, 1e-4), 0.0, 1.0));
+      } else {
+        hitT = t;
+      }
+      hit = true;
+      break;
+    }
+
+    prevT = t;
+    prevD = d;
+    var stepM = max(hitEps * 0.75, d * select(0.92, 0.86, volW > 0.005));
+    if (volW <= 0.005) {
+      stepM = min(stepM, max(aq.cellSize * 1.25, t * 0.065));
+    }
+    t = t + stepM;
+  }
+
+  if (!hit) {
+    return SdfTraceResult(false, vec3<f32>(0.0), 0.0);
+  }
+
+  // Exact Reverse-Z frag_depth in WebGPU [1..0] NDC depth
+  let relPos = rayDir * hitT;
+  let clipPos = u.viewProj * vec4<f32>(relPos, 1.0);
+  let fragDepth = clamp(clipPos.z / max(clipPos.w, 1e-6), 0.0, 1.0);
+
+  // High-precision surface attributes at hit point (C1 Catmull-Rom base height + gradient)
+  let pAnchorHit = camAnchor + relPos;
+  let dx = pAnchorHit.x;
+  let dy = pAnchorHit.y;
+  let dn = -pAnchorHit.z;
+  let altDir = computeExactSphereAltAndDir(dx, dy, dn, ctx.anchorDir, ctx.east, ctx.north, R);
+  let hitAltM = altDir.w;
+  let dir3D = altDir.xyz;
+  let lp = ctx.east * dx + ctx.north * dn + ctx.anchorDir * dy;
+
+  let aq = queryAccelBounds(dx, dn);
+  var cat = sampleRingBaseCatmull(aq.ringIdx, dx, dn);
+  var clim = sampleRingClimateRaw(aq.ringIdx, dx, dn);
+  var lf = sampleRingLandformRaw(aq.ringIdx, dx, dn);
+  if (aq.blendNext > 0.001 && aq.ringIdx < 10u) {
+    cat = mix(cat, sampleRingBaseCatmull(aq.ringIdx + 1u, dx, dn), aq.blendNext);
+    clim = mix(clim, sampleRingClimateRaw(aq.ringIdx + 1u, dx, dn), aq.blendNext);
+    lf = mix(lf, sampleRingLandformRaw(aq.ringIdx + 1u, dx, dn), aq.blendNext);
+  }
+
+  let elev = clamp(clim.x, 0.0, 1.0);
+  let tempK = clim.y;
+  let moist = clamp(clim.z, 0.0, 1.0);
+  let baseH = evalFloatingCloudDeckLift(dir3D, cat.x, ctx.cityCount);
+  let baseGradEN = cat.yz;
+  let volW = select(0.0, 1.0 - smoothstep(volDistM * 0.65, volDistM, hitT), ctx.isNoSurface < 0.5);
+  let settlementClear = clamp(clim.w, 0.0, 1.0);
+
+  let L = normalize(u.sunDir.xyz);
+  let sdfShadowsOn = ((u.anchorCell.w >> 11) & 1) != 0;
+  let sdfAoOn = ((u.anchorCell.w >> 12) & 1) != 0;
+  let normalEps = clamp(hitT * pixelCone * 1.4, 0.06, 6.0);
+
+  // Unified post-hit SDF loop: Hit 3D sample + 4-tap tetrahedron normal + 3-tap AO + 8-step soft shadow
+  // Uses ONE single `evalTerrainSdf3D` call site (eliminates 9x AST duplication in Windows DXC/FXC).
+  var sdfHit = SdfSampleOut(0.0, 0.0, 0.0, 0.0);
+  var nGrad = vec3<f32>(0.0);
+  var N = normalize(vec3<f32>(-baseGradEN.x + dx * invR, 1.0, baseGradEN.y - dn * invR));
+  var nWorld = u.anchorDir.xyz;
+  var sdfAo: f32 = 1.0;
+  var aoOcc: f32 = 0.0;
+  var sdfShadow: f32 = 1.0;
+  var resS: f32 = 1.0;
+  var tS: f32 = 0.6;
+  var shadOrigin = pAnchorHit;
+  var needAo = false;
+  var needShad = false;
+
+  var tetKArr = array<vec3<f32>, 4>(
+    vec3<f32>( 1.0, -1.0, -1.0),
+    vec3<f32>(-1.0, -1.0,  1.0),
+    vec3<f32>(-1.0,  1.0, -1.0),
+    vec3<f32>( 1.0,  1.0,  1.0)
+  );
+  var aoHArr = array<f32, 3>(0.8, 2.4, 6.0);
+  var aoWArr = array<f32, 3>(0.45, 0.22, 0.08);
+
+  // postStage: 0=hit, 1=normal(4), 2=AO(3), 3=shadow(8); non-constant bound blocks DXC/FXC unrolling
+  let maxPostIt = min(16, maxSteps);
+  var postStage: u32 = 0u;
+  var subIdx: i32 = 0;
+  for (var pIt: i32 = 0; pIt < maxPostIt; pIt = pIt + 1) {
+    var qLp = lp;
+    var qAlt = hitAltM;
+    var qBaseH = baseH;
+    var qSlope = aq.baseSlope;
+    var qElev = elev;
+    var qTemp = tempK;
+    var qMoist = moist;
+    var qVolW = volW;
+    var qClr = settlementClear;
+    var tetK = vec3<f32>(0.0);
+    var aoH: f32 = 0.0;
+    var aoW: f32 = 0.0;
+
+    if (postStage == 1u) {
+      tetK = tetKArr[clamp(subIdx, 0, 3)];
+      let dE = tetK.x * normalEps;
+      let dUp = tetK.y * normalEps;
+      let dN = -tetK.z * normalEps;
+      qLp = lp + u.east.xyz * dE + u.anchorDir.xyz * dUp + u.north.xyz * dN;
+      qAlt = hitAltM + dUp;
+      qBaseH = baseH + baseGradEN.x * dE + baseGradEN.y * dN;
+    } else if (postStage == 2u) {
+      let ai = clamp(subIdx, 0, 2);
+      aoH = aoHArr[ai];
+      aoW = aoWArr[ai];
+      qLp = lp + nWorld * aoH;
+      qAlt = hitAltM + N.y * aoH;
+      qBaseH = baseH + dot(baseGradEN, vec2<f32>(N.x, -N.z)) * aoH;
+    } else if (postStage == 3u) {
+      let pS = shadOrigin + L * tS;
+      let sdx = pS.x;
+      let sdy = pS.y;
+      let sdn = -pS.z;
+      let sAltDir = computeExactSphereAltAndDir(sdx, sdy, sdn, ctx.anchorDir, ctx.east, ctx.north, R);
+      let sAq = queryAccelBounds(sdx, sdn);
+      qLp = ctx.east * sdx + ctx.north * sdn + ctx.anchorDir * sdy;
+      qAlt = sAltDir.w;
+      qBaseH = sAq.baseH;
+      qSlope = sAq.baseSlope;
+      qVolW = select(0.0, volW, hitT < volDistM);
+      if (qVolW > 0.005) {
+        let sClim = sampleRingClimateRaw(sAq.ringIdx, sdx, sdn);
+        qElev = sClim.x;
+        qTemp = sClim.y;
+        qMoist = sClim.z;
+        qClr = clamp(sClim.w, 0.0, 1.0);
+      }
+    }
+
+    var sOut = SdfSampleOut(0.0, 0.0, 0.0, 0.0);
+    if (postStage == 3u && qVolW <= 0.005) {
+      sOut.dist = (qAlt - qBaseH) * max(0.32, 1.0 - qSlope);
+    } else {
+      sOut = evalTerrainSdf3D(qLp, qAlt, qBaseH, qSlope, qElev, qTemp, qMoist, qVolW, qClr, ctx);
+    }
+
+    if (postStage == 0u) {
+      sdfHit = sOut;
+      if (volW > 0.005) {
+        postStage = 1u;
+        subIdx = 0;
+      } else {
+        // Fast far-field path: C1 Catmull-Rom normal already computed above!
+        let ndlInit = max(0.0, dot(N, L));
+        needShad = sdfShadowsOn && ndlInit > 0.01 && L.y > 0.02 && hitT < 4500.0 && ctx.isNoSurface < 0.5;
+        if (needShad) {
+          shadOrigin = pAnchorHit + N * max(0.25, hitT * pixelCone * 3.0);
+          postStage = 3u;
+          subIdx = 0;
+        } else {
+          break;
+        }
+      }
+    } else if (postStage == 1u) {
+      nGrad = nGrad + tetK * sOut.dist;
+      subIdx = subIdx + 1;
+      if (subIdx >= 4) {
+        let gLen = length(nGrad);
+        if (gLen > 1e-5) {
+          let nPure = nGrad / gLen;
+          N = normalize(nPure + vec3<f32>(dx * invR, 0.0, -dn * invR) * max(0.0, nPure.y));
+        }
+        nWorld = u.east.xyz * N.x + u.anchorDir.xyz * N.y - u.north.xyz * N.z;
+        let ndlInit = max(0.0, dot(N, L));
+        needAo = sdfAoOn && volW > 0.01 && ctx.isNoSurface < 0.5;
+        needShad = sdfShadowsOn && ndlInit > 0.01 && L.y > 0.02 && hitT < 4500.0 && ctx.isNoSurface < 0.5;
+        shadOrigin = pAnchorHit + N * max(0.25, hitT * pixelCone * 3.0);
+        if (needAo) {
+          postStage = 2u;
+          subIdx = 0;
+        } else if (needShad) {
+          postStage = 3u;
+          subIdx = 0;
+        } else {
+          break;
+        }
+      }
+    } else if (postStage == 2u) {
+      aoOcc = aoOcc + (aoH - sOut.dist) * aoW;
+      subIdx = subIdx + 1;
+      if (subIdx >= 3) {
+        sdfAo = clamp(1.0 - clamp(aoOcc, 0.0, 0.85) * 0.88, 0.20, 1.0);
+        if (needShad) {
+          postStage = 3u;
+          subIdx = 0;
+        } else {
+          break;
+        }
+      }
+    } else {
+      if (sOut.dist < 0.02) {
+        resS = 0.14;
+        break;
+      }
+      resS = min(resS, 6.0 * sOut.dist / max(tS, 0.25));
+      tS = tS + clamp(sOut.dist * 0.85, 0.4, 38.0);
+      subIdx = subIdx + 1;
+      if (tS > 240.0 || subIdx >= 8) {
+        break;
+      }
+    }
+  }
+  if (needShad) {
+    let shadFade = 1.0 - smoothstep(2800.0, 4500.0, hitT);
+    sdfShadow = mix(1.0, clamp(resS, 0.14, 1.0), shadFade);
+  }
+  sdfAo = sdfAo * mix(1.0, 0.52, clamp(sdfHit.caveMask, 0.0, 1.0));
 
   let seaLevel = u.planet.seaLevel;
   let freezingK = u.sunDir.w;
@@ -219,22 +680,22 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let isMolten = u.flags.z;
   let isNoSurface = u.flags.w;
 
-  let dist = length(in.relPos);
-  var N = normalize(in.normalLocal);
-  // Pure planet-space terrain slope from central differences (zero curvature bias)
-  let slope = clamp(in.surfaceSlope, 0.0, 1.0);
+  let dist = hitT;
+  let slope = clamp(max(aq.baseSlope, 1.0 - max(0.0, N.y)), 0.0, 1.0);
   let cliffMask = smootherstep(0.14, 0.52, slope);
-  let lavaGlow = clamp(in.landform.x, 0.0, 1.0);
-  let fissure = clamp(in.landform.y, 0.0, 1.0);
-  let ejecta = in.landform.z;
-  let mtnRidge = clamp(in.landform.w, 0.0, 1.0);
+  let caveMask = clamp(sdfHit.caveMask, 0.0, 1.0);
+  let overhangMask = clamp(sdfHit.overhangMask, 0.0, 1.0);
+  let lavaGlow = clamp(max(lf.x, sdfHit.lavaTubeGlow), 0.0, 1.0);
+  let fissure = clamp(lf.y, 0.0, 1.0);
+  let ejecta = lf.z;
+  let mtnRidge = clamp(lf.w, 0.0, 1.0);
 
   let aCell = u.anchorCell.xyz;
   let aFrac = u.anchorFrac.xyz;
-  let lp = in.localOffsetM;
   let seed = u.planet.planetSeed;
   let texTier = u32(u.anchorCell.w & 3);
   let terrainTier = u32((u.anchorCell.w >> 4) & 3);
+
   var texScale: f32 = 1.0;
   if (texTier == 0u) {
     texScale = 0.35;
@@ -257,29 +718,30 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     n1 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 0u), seed + 7103u) - 0.5;
   }
 
-  // Smooth continuous fragment-shader shoreline (zero sawtooth grid intersections)
   let hasOceanNow = hasLiquid * step(0.001, seaLevel);
   let hasFreeze = step(1.0, freezingK) * (1.0 - isMolten);
   let seaIceMask = (1.0 - smootherstep(freezingK - 18.0, freezingK + 4.0, tempK)) * hasFreeze;
   let altNorm = clamp((elev - seaLevel) / max(0.01, 1.0 - seaLevel), 0.0, 1.0);
   let depthNorm = clamp((seaLevel - elev) / max(0.01, seaLevel), 0.0, 1.0);
   let microCoastM = n16 * 0.55 * fade16;
-  let waterDepth = -(in.groundHeightM + microCoastM);
+  let waterDepth = -(hitAltM + microCoastM);
   let submergedMask = smoothstep(0.0, 2.0, waterDepth) * hasOceanNow;
 
-  // Moisture- & altitude-coupled snowpack / glacier (no ruler-straight white walls)
+  // Suppress sky-exposed foliage/snow inside caves & under overhangs
+  let exposedSkyW = (1.0 - caveMask * 0.92) * (1.0 - overhangMask * 0.85) * smoothstep(-0.15, 0.35, N.y);
+
   let snowBase = (1.0 - smootherstep(freezingK - 22.0, freezingK + 6.0, tempK)) * hasFreeze;
   let alpineSnow =
     smootherstep(0.50, 0.90, altNorm) *
     (1.0 - smootherstep(freezingK - 6.0, freezingK + 18.0, tempK)) *
     hasFreeze;
   let landSnowMask = clamp(
-    snowBase * (0.42 + 0.68 * smootherstep(0.08, 0.55, moist)) + alpineSnow * 0.72,
+    (snowBase * (0.42 + 0.68 * smootherstep(0.08, 0.55, moist)) + alpineSnow * 0.72) * mix(0.25, 1.0, exposedSkyW),
     0.0,
     1.0
   );
 
-  // C² 5-biome vegetated shading
+  // C2 5-biome vegetated shading (parity with terrainPatch.wgsl)
   let dT = select(tempK - 273.15, tempK - freezingK, hasFreeze > 0.5);
   let heatBioW = 1.0 - smootherstep(52.0, 74.0, dT);
   let scorchedMask = smootherstep(58.0, 88.0, dT) * (1.0 - landSnowMask) * (1.0 - isMolten);
@@ -293,19 +755,23 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     (1.0 - smootherstep(0.28, 0.38, moist)) *
     (1.0 - smootherstep(0.32, 0.64, altNorm)) *
     hasBiosphere *
-    heatBioW;
+    heatBioW *
+    exposedSkyW;
   let grassMask =
     smootherstep(0.26, 0.36, moist) *
     (1.0 - smootherstep(0.46, 0.56, moist)) *
     smootherstep(6.0, 14.0, dT) *
     (1.0 - smootherstep(0.32, 0.66, altNorm)) *
     hasBiosphere *
-    heatBioW;
+    heatBioW *
+    exposedSkyW;
   let forestMask =
     smootherstep(0.40, 0.54, moist) *
     (1.0 - smootherstep(0.36, 0.74, altNorm)) *
     hasBiosphere *
-    heatBioW;
+    heatBioW *
+    exposedSkyW;
+
   let borealCol = u.flora.rgb * vec3<f32>(0.62, 0.80, 0.88);
   let tropCol = u.flora.rgb * vec3<f32>(0.76, 1.12, 0.78);
   let forestCol = mix(
@@ -316,12 +782,13 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let shrubCol = mix(u.landLow.rgb * 1.02, u.flora.rgb * 0.76, 0.34);
   let grassCol = mix(u.landLow.rgb * vec3<f32>(1.06, 1.04, 0.74), u.flora.rgb * vec3<f32>(1.14, 1.08, 0.68), 0.58);
   let scorchedCol = mix(u.landLow.rgb * vec3<f32>(1.18, 0.92, 0.68), u.landHigh.rgb * vec3<f32>(1.08, 0.84, 0.62), 0.35);
-  let tundraMask = (1.0 - smootherstep(-8.0, 6.0, dT)) * hasFreeze;
+  let tundraMask = (1.0 - smootherstep(-8.0, 6.0, dT)) * hasFreeze * exposedSkyW;
   let beachMask =
     (1.0 - smootherstep(0.0, 0.065, altNorm)) *
     hasOceanNow *
     (1.0 - isMolten) *
-    (1.0 - landSnowMask * 0.7);
+    (1.0 - landSnowMask * 0.7) *
+    exposedSkyW;
   let wetShoreMask =
     smoothstep(-1.4, 0.35, waterDepth) *
     (1.0 - smoothstep(0.35, 2.2, waterDepth)) *
@@ -333,6 +800,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let sandTint = mix(u.landLow.rgb * 1.18, vec3<f32>(0.78, 0.73, 0.59), 0.45);
   let midlandCol = mix(u.landLow.rgb, u.landHigh.rgb, 0.45) * vec3<f32>(1.03, 1.01, 0.97);
   let alpineRockCol = mix(u.landHigh.rgb, u.ice.rgb * 0.72 + vec3<f32>(0.22, 0.23, 0.25), 0.34);
+
   var landCol = mix(u.landLow.rgb, desertCol, aridMask * (1.0 - landSnowMask));
   landCol = mix(landCol, midlandCol, smootherstep(0.06, 0.42, altNorm));
   landCol = mix(landCol, u.landHigh.rgb, smootherstep(0.32, 0.74, altNorm));
@@ -346,7 +814,6 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   landCol = mix(landCol, mix(u.landHigh.rgb * 0.82, u.ice.rgb * 0.76, 0.42), tundraMask * 0.60);
   landCol = mix(landCol, u.ice.rgb, landSnowMask * (1.0 - cliffMask * 0.65));
 
-  // Landform albedo tinting: alpine ridges, crater ejecta/bowls & smooth thermal fissures/ice lineae
   let airlessK = 1.0 - smootherstep(0.01, 0.25, u.cameraMeta.z);
   landCol = mix(landCol, u.landHigh.rgb * 0.90, mtnRidge * 0.45 * (1.0 - landSnowMask * 0.5));
   let rimDust = max(0.0, ejecta);
@@ -360,27 +827,30 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     landCol = mix(fissureRockCol, fissureIceCol, cryoFissureW);
   }
 
-  // Exposed bedrock strata on steep slopes (pure radial groundHeightM; glacial cyan-blue on frozen cliffs)
-  if (cliffMask > 0.01 && isNoSurface < 0.5) {
-    let strataBand = sin(in.groundHeightM * 0.14 + n16 * 5.0 + n4 * 1.8) * 0.5 + 0.5;
-    let bedrock = mix(u.landLow.rgb * 0.72, u.landHigh.rgb * 0.85, strataBand);
-    let glacialWall = mix(vec3<f32>(0.24, 0.58, 0.82), u.ice.rgb * vec3<f32>(0.78, 0.95, 1.08), strataBand);
-    let wallMat = mix(bedrock, glacialWall, clamp(landSnowMask * 0.92, 0.0, 1.0));
-    landCol = mix(landCol, wallMat, cliffMask * 0.88);
+  // Exposed stratified bedrock on cliffs, overhangs, arches & cave interiors
+  let wallExpose = max(cliffMask, max(caveMask * 0.95, overhangMask * 0.85));
+  if (wallExpose > 0.01 && isNoSurface < 0.5) {
+    let strataBand = sin(hitAltM * 0.14 + n16 * 5.0 + n4 * 1.8) * 0.5 + 0.5;
+    let bedrock = mix(u.landLow.rgb * 0.64, u.landHigh.rgb * 0.82, strataBand);
+    let caveRock = bedrock * mix(1.0, 0.62, caveMask);
+    let isFrozenWall = clamp(max(landSnowMask, (1.0 - smootherstep(freezingK - 4.0, freezingK + 2.5, tempK)) * hasFreeze), 0.0, 1.0);
+    let glacialWall = mix(vec3<f32>(0.20, 0.54, 0.80), u.ice.rgb * vec3<f32>(0.76, 0.94, 1.08), strataBand);
+    let wallMat = mix(caveRock, glacialWall, clamp(isFrozenWall * 0.90, 0.0, 1.0));
+    landCol = mix(landCol, wallMat, wallExpose * 0.90);
   }
 
-  // Distinct procedural ground material weights (grass, forest floor, sand, rock/cliff, snow, glacial ice, tundra)
-  let glacialIceW = clamp(landSnowMask * cliffMask * 1.15, 0.0, 1.0);
-  let wSnow = clamp(landSnowMask * (1.0 - cliffMask), 0.0, 1.0);
+  // Procedural ground material weights
+  let glacialIceW = clamp(landSnowMask * max(cliffMask, caveMask) * 1.15, 0.0, 1.0);
+  let wSnow = clamp(landSnowMask * (1.0 - wallExpose), 0.0, 1.0);
   let wIce = glacialIceW;
-  let wGrass = clamp((grassMask + shrubMask * 0.5) * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.85), 0.0, 1.0);
-  let wForest = clamp(forestMask * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.88), 0.0, 1.0);
-  let wSand = clamp(max(aridMask * (1.0 - airlessK), max(beachMask * 0.92, scorchedMask * 0.55)) * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.8), 0.0, 1.0);
-  let wTundra = clamp(tundraMask * 0.75 * (1.0 - landSnowMask) * (1.0 - cliffMask * 0.8), 0.0, 1.0);
+  let wGrass = clamp((grassMask + shrubMask * 0.5) * (1.0 - landSnowMask) * (1.0 - wallExpose * 0.88), 0.0, 1.0);
+  let wForest = clamp(forestMask * (1.0 - landSnowMask) * (1.0 - wallExpose * 0.90), 0.0, 1.0);
+  let wSand = clamp(max(aridMask * (1.0 - airlessK), max(beachMask * 0.92, scorchedMask * 0.55)) * (1.0 - landSnowMask) * (1.0 - wallExpose * 0.82), 0.0, 1.0);
+  let wTundra = clamp(tundraMask * 0.75 * (1.0 - landSnowMask) * (1.0 - wallExpose * 0.82), 0.0, 1.0);
   let coveredW = clamp(wSnow + wIce + wGrass + wForest + wSand + wTundra, 0.0, 1.0);
-  let wRock = max(max(cliffMask * (1.0 - wIce), scorchedMask * 0.45 * (1.0 - wIce)), max(0.0, 1.0 - coveredW));
+  let wRock = max(max(wallExpose * (1.0 - wIce), scorchedMask * 0.45 * (1.0 - wIce)), max(0.0, 1.0 - coveredW));
 
-  // Discrete CityPoint Biomes & Districts: Spaceport (4u), OceanPort (5u), Downtown (1u), Suburbs (2u), Agri (3u)
+  // Full City / Road / District / Spaceport / OceanPort / Canal / Rural shading parity
   var cityNightGlow = vec3<f32>(0.0);
   var cityGroundMask: f32 = 0.0;
   var cityUrbCol = vec3<f32>(0.32, 0.34, 0.39);
@@ -397,30 +867,30 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   var agriMask: f32 = 0.0;
   var roadMask: f32 = 0.0;
   var roadTypeOut: u32 = 0u;
-  var roadDistEdge: f32 = 1.0;
   var roadDistM: f32 = 1e6;
   var roadHalfM: f32 = 6.0;
   var roadAlongM: f32 = 0.0;
   var solarGlintCell: f32 = 0.0;
   let agriIntensity = max(0.0, u.tileRelCam.w);
   let solarIntensity = max(0.0, -u.tileRelCam.w);
-  let cityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
+  let cityCount = ctx.cityCount;
   let isCloudCityMode = u.colonyColor.w >= 1.5 && isNoSurface > 0.5;
-  let isLandCityMode = u.colonyColor.w < 0.5 && isNoSurface < 0.5;
   let isIceGuard = (landSnowMask >= 0.08) || (seaIceMask >= 0.08);
   let isFlatLandGuard =
     (isNoSurface < 0.5) &&
     (isMolten < 0.5) &&
     (submergedMask < 0.02) &&
     (altNorm <= 0.48) &&
-    (in.surfaceSlope < 0.14);
-  let dCity = normalize(in.dir3D);
-  let nightW = 1.0 - smoothstep(-0.12, 0.22, normalize(u.sunDir.xyz).y);
+    (aq.baseSlope < 0.14) &&
+    (caveMask < 0.15);
+  let dCity = dir3D;
+  let nightW = 1.0 - smoothstep(-0.12, 0.22, L.y);
   let isOceanRoadT = submergedMask >= 0.02;
+
   if (cityCount > 0u && u.colonyMeta.x > 0.01 && isMolten < 0.5) {
     let hdrInter = min(u32(max(0.0, settlement.roads[0].aAndWidth.x) + 0.5), MAX_ROAD_SEGMENTS - 1u);
     let hdrTotal = min(u32(max(0.0, settlement.roads[0].aAndWidth.y) + 0.5), MAX_ROAD_SEGMENTS - 1u);
-    let minVisW = (0.35 + dist * 0.0014) / max(u.anchorDir.w, 1000.0);
+    let minVisW = (0.35 + dist * 0.0014) * invR;
     for (var ri: u32 = 1u; ri <= hdrInter; ri = ri + 1u) {
       let seg = settlement.roads[ri];
       let a = seg.aAndWidth.xyz;
@@ -436,10 +906,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       if (m > roadMask) {
         roadMask = m;
         roadTypeOut = rType;
-        roadDistEdge = dSeg / max(effW, 1e-6);
-        roadDistM = dSeg * u.anchorDir.w;
-        roadHalfM = effW * u.anchorDir.w;
-        roadAlongM = dAndA.y * u.anchorDir.w;
+        roadDistM = dSeg * R;
+        roadHalfM = effW * R;
+        roadAlongM = dAndA.y * R;
       }
     }
     for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
@@ -478,7 +947,6 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
           if (cDomed) { bestDome = max(bestDome, csmp.z * 0.45); }
         }
       }
-      // Local intra-urban road segments strictly inside suburbRadius
       let rOff = cityRoadOffset(cp);
       let rCnt = cityRoadCount(cp);
       if (rCnt > 0u && length(dCity - cp.dirAndCore.xyz) < cp.radiiAndMeta.x * 1.45) {
@@ -498,16 +966,14 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
           if (m > roadMask) {
             roadMask = m;
             roadTypeOut = rType;
-            roadDistEdge = dSeg / max(effW, 1e-6);
-            roadDistM = dSeg * u.anchorDir.w;
-            roadHalfM = effW * u.anchorDir.w;
-            roadAlongM = dAndA.y * u.anchorDir.w;
+            roadDistM = dSeg * R;
+            roadHalfM = effW * R;
+            roadAlongM = dAndA.y * R;
           }
         }
       }
     }
     bestSuburb = bestSuburb * (1.0 - bestSpClear * 0.92);
-    // Spaceport & OceanPort are buildings/harbors, NOT biomes: Downtown > Suburbs > None.
     if (bestCore > 0.35) {
       cityBiomeId = CITY_BIOME_DOWNTOWN;
     } else if (bestSuburb > 0.14) {
@@ -535,25 +1001,26 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       }
       landCol = mix(landCol, cityUrbCol, cityGroundMask);
     } else if (bestSpaceport > 0.35) {
-      // Subtle dark tarmac pad strictly beneath the massive Spaceport megastructure (not a biome swatch).
       let spT = smoothstep(0.32, 0.72, bestSpaceport);
       landCol = mix(landCol, vec3<f32>(0.15, 0.17, 0.20), spT * 0.85);
       cityGroundMask = max(cityGroundMask, spT * 0.85);
       cityNightGlow = max(cityNightGlow, vec3<f32>(0.55, 0.90, 1.0) * u.colonyMeta.x * bestSpRing * 0.55 * nightW);
     }
   }
-  // Rural Solar Array (7u), Extraction / Mine (6u) & Rural Agriculture (3u)
+
+  // Rural Solar Array, Extraction / Mine & Agriculture
   if (
     cityBiomeId == CITY_BIOME_NONE &&
     isNoSurface < 0.5 &&
     isMolten < 0.5 &&
     submergedMask < 0.02 &&
     u.colonyMeta.x > 0.01 &&
-    u.colonyColor.w < 0.5
+    u.colonyColor.w < 0.5 &&
+    caveMask < 0.15
   ) {
     var mineScore: f32 = 0.0;
     if (u.colonyStyle.z > 0.001) {
-      mineScore = evalMineSuitability(dCity, altNorm, in.surfaceSlope, u.colonyStyle.z, seed);
+      mineScore = evalMineSuitability(dCity, altNorm, aq.baseSlope, u.colonyStyle.z, seed);
     }
     var solarScore: f32 = 0.0;
     if (isFlatLandGuard && !isIceGuard && solarIntensity > 0.01) {
@@ -565,22 +1032,16 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     }
     if (solarScore > 0.32 && solarScore >= mineScore) {
       agriMask = smoothstep(0.32, 0.64, solarScore);
-      if (solarScore > 0.36) {
-        cityBiomeId = CITY_BIOME_SOLAR_ARRAY;
-      }
+      if (solarScore > 0.36) { cityBiomeId = CITY_BIOME_SOLAR_ARRAY; }
       let camAltPos = max(0.0, u.cameraMeta.x);
       let fineFade = (1.0 - smoothstep(1800.0, 12000.0, dist)) * (1.0 - smoothstep(2200.0, 11000.0, camAltPos));
       let macroFade = (1.0 - smoothstep(8000.0, 48000.0, dist)) * (1.0 - smoothstep(9000.0, 38000.0, camAltPos));
-      let vFreq = clamp(u.anchorDir.w / 260.0, 600.0, 4800.0);
+      let vFreq = clamp(R / 260.0, 600.0, 4800.0);
       let sMean = vec4<f32>(0.07, 0.14, 0.25, 0.72);
       var sFine = sMean;
-      if (fineFade > 0.01) {
-        sFine = evalSolarArrayAlbedo(dCity, vFreq, fineFade, seed);
-      }
+      if (fineFade > 0.01) { sFine = evalSolarArrayAlbedo(dCity, vFreq, fineFade, seed); }
       var sMacro = sMean;
-      if (macroFade > 0.01) {
-        sMacro = evalSolarArrayAlbedo(dCity, vFreq * 0.22, macroFade, seed ^ 0x243f6a88u);
-      }
+      if (macroFade > 0.01) { sMacro = evalSolarArrayAlbedo(dCity, vFreq * 0.22, macroFade, seed ^ 0x243f6a88u); }
       cityUrbCol = mix(sMacro.rgb, sFine.rgb, 0.55 + 0.30 * fineFade);
       solarGlintCell = mix(sMacro.w, sFine.w, 0.55 + 0.30 * fineFade);
       cityGroundMask = agriMask * 0.92;
@@ -589,29 +1050,23 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       cityNightGlow = mix(vec3<f32>(0.25, 0.82, 1.0), vec3<f32>(1.0, 0.78, 0.32), 0.25) * sf * 0.36 * agriMask * u.colonyMeta.x * nightW;
     } else if (mineScore > 0.32 && (mineScore >= agriScore || isIceGuard || !isFlatLandGuard)) {
       agriMask = smoothstep(0.32, 0.64, mineScore);
-      if (mineScore > 0.36) {
-        cityBiomeId = CITY_BIOME_MINE;
-      }
+      if (mineScore > 0.36) { cityBiomeId = CITY_BIOME_MINE; }
       let camAltPos = max(0.0, u.cameraMeta.x);
       let qFade = (1.0 - smoothstep(2800.0, 18000.0, dist)) * (1.0 - smoothstep(3200.0, 16000.0, camAltPos));
-      let vFreq = clamp(u.anchorDir.w / 280.0, 500.0, 4200.0);
+      let vFreq = clamp(R / 280.0, 500.0, 4200.0);
       cityUrbCol = vec3<f32>(0.42, 0.31, 0.25);
-      if (qFade > 0.01) {
-        cityUrbCol = evalMineQuarryAlbedo(dCity, vFreq, qFade, seed);
-      }
+      if (qFade > 0.01) { cityUrbCol = evalMineQuarryAlbedo(dCity, vFreq, qFade, seed); }
       cityGroundMask = agriMask * 0.88;
       landCol = mix(landCol, cityUrbCol, cityGroundMask);
       let mf = mineFloodlights(dCity, seed);
       cityNightGlow = vec3<f32>(1.0, 0.68, 0.34) * mf * 0.38 * agriMask * u.colonyMeta.x * nightW;
     } else if (agriScore > 0.32) {
       agriMask = smoothstep(0.32, 0.64, agriScore);
-      if (agriScore > 0.36) {
-        cityBiomeId = CITY_BIOME_AGRICULTURE;
-      }
+      if (agriScore > 0.36) { cityBiomeId = CITY_BIOME_AGRICULTURE; }
       let camAltPos = max(0.0, u.cameraMeta.x);
       let fineFade = (1.0 - smoothstep(1800.0, 12000.0, dist)) * (1.0 - smoothstep(2200.0, 11000.0, camAltPos));
       let macroFade = (1.0 - smoothstep(8000.0, 48000.0, dist)) * (1.0 - smoothstep(9000.0, 38000.0, camAltPos));
-      let vFreq = clamp(u.anchorDir.w / 260.0, 600.0, 4800.0);
+      let vFreq = clamp(R / 260.0, 600.0, 4800.0);
       let agriMean = vec3<f32>(0.55, 0.52, 0.26);
       var cFine = agriMean;
       if (fineFade > 0.01) {
@@ -632,7 +1087,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     }
   }
 
-  // Submerged seabed material OR elevated polar ice-shelf cliff wall / snow plateau
+  // Submerged seabed & polar ice-shelf cliffs
   var biomeCol = landCol;
   var shelfIceMask: f32 = 0.0;
   if (submergedMask > 0.005) {
@@ -650,11 +1105,11 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       seabedCol = seabedCol + vec3<f32>(caustic * 0.9, caustic * 1.0, caustic * 1.05);
     }
     let shelfTempOk = (1.0 - smootherstep(freezingK + 1.5, freezingK + 4.5, tempK)) * hasFreeze * (1.0 - isMolten);
-    let aboveSeaIce = smootherstep(-0.25, 0.35, in.groundHeightM);
-    let deepShelfSkirt = smootherstep(-16.0, -0.5, in.groundHeightM) * smootherstep(0.008, 0.03, depthNorm);
+    let aboveSeaIce = smootherstep(-0.25, 0.35, hitAltM);
+    let deepShelfSkirt = smootherstep(-16.0, -0.5, hitAltM) * smootherstep(0.008, 0.03, depthNorm);
     let shelfVis = max(aboveSeaIce, deepShelfSkirt) * shelfTempOk;
     if (shelfVis > 0.01) {
-      let iceStrata = sin(in.groundHeightM * 0.28 + n16 * 4.5 + n4 * 1.6) * 0.5 + 0.5;
+      let iceStrata = sin(hitAltM * 0.28 + n16 * 4.5 + n4 * 1.6) * 0.5 + 0.5;
       let iceCliffCol = mix(vec3<f32>(0.24, 0.58, 0.82), u.ice.rgb * vec3<f32>(0.78, 0.95, 1.08), iceStrata);
       let iceTopCol = mix(u.ice.rgb, vec3<f32>(0.95, 0.98, 1.0), 0.45) * clamp(1.0 + n16 * 0.12 * fade16, 0.88, 1.12);
       let shelfCol = mix(iceTopCol, iceCliffCol, cliffMask);
@@ -664,15 +1119,14 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     biomeCol = mix(landCol, seabedCol, submergedMask);
   }
   if (isNoSurface > 0.5) {
-    let bandT = smoothstep(0.28, 0.72, sin(in.dir3D.y * 18.0 + elev * 6.0) * 0.5 + 0.5);
+    let bandT = smoothstep(0.28, 0.72, sin(dir3D.y * 18.0 + elev * 6.0) * 0.5 + 0.5);
     biomeCol = mix(u.oceanDeep.rgb, u.landLow.rgb, bandT);
     if (isCloudCityMode && cityGroundMask > 0.01) {
       biomeCol = mix(biomeCol, cityUrbCol, cityGroundMask);
     }
   }
 
-  let L = normalize(u.sunDir.xyz);
-  let V = normalize(-in.relPos);
+  let V = -rayDir;
   let H = normalize(L + V);
   let displayLayer = u32(u.extra.y + 0.5);
 
@@ -680,7 +1134,6 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   var matSpec: f32 = 0.10;
   var matSpark: f32 = 0.0;
 
-  // Evaluate distinct procedural surface textures only in Satellite mode (`displayLayer == 0`)
   if (isNoSurface < 0.5 && displayLayer == 0u) {
     let dryScale = (1.0 - submergedMask) * (1.0 - cityGroundMask);
     let matOut = evalGroundMaterials(
@@ -698,7 +1151,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       lp,
       u.east.xyz,
       u.north.xyz,
-      in.groundHeightM,
+      hitAltM,
       depthNorm,
       dist,
       seed,
@@ -719,18 +1172,14 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       matRough = mix(matRough, 0.22, bestDomeRing);
       matSpec = mix(matSpec, 0.55, bestDomeRing);
     }
-    matSpark = matOut.sparkle * (1.0 - cityGroundMask);
+    matSpark = max(matSpark, matOut.sparkle * (1.0 - cityGroundMask));
   }
 
-  // Multi-layer procedural road material authored in TRUE physical meters (`roadDistM`, `roadHalfM`):
-  // dark slate asphalt aggregate, subtle tire tracks, raised concrete curb + embankment lip,
-  // graded gravel verge, narrow muted realistic lane markings, PBR roughness, & strict nightW glow.
+  // Multi-layer procedural roads & canals (exact parity with terrainPatch.wgsl)
   if (roadMask > 0.02 && isNoSurface < 0.5) {
     let techL = clamp(u.colonyStyle.y, 0.0, 1.0);
     let markFade = 1.0 - smoothstep(120.0, 420.0, dist);
     let gritFade = 1.0 - smoothstep(45.0, 300.0, dist);
-
-    // 100% anchor-shift-invariant planet-anchored asphalt aggregate (1 m & 2 m cells)
     let pCell0 = splitPlanetCell(aCell, aFrac, lp, 0u);
     let pCell1 = splitPlanetCell(aCell, aFrac, lp, 1u);
     let nAsph0 = noise3DPlanetCell(pCell0, seed + 31337u) - 0.5;
@@ -740,14 +1189,12 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let tarMask = smoothstep(0.68, 0.80, nTarPatch) * 0.24;
     let wearFade = 1.0 - smoothstep(0.55, 0.90, abs(aggGrain) * 2.2);
 
-    // True-meter cross-section: carriageway | 0.75 m curb | 0.60 m graded verge
     let carriageHalfM = max(2.2, roadHalfM - 1.35);
     let curbOuterM = carriageHalfM + 0.75;
     let isSurfaceRoad = roadTypeOut <= ROAD_TYPE_STREET;
     let inCurb = isSurfaceRoad && (roadDistM >= carriageHalfM) && (roadDistM < curbOuterM);
     let inVerge = isSurfaceRoad && (roadDistM >= curbOuterM);
 
-    // Base tarmac / deck albedo & PBR values
     var roadAlb = mix(vec3<f32>(0.085, 0.090, 0.100), vec3<f32>(0.115, 0.125, 0.142), techL);
     roadAlb = roadAlb * (1.0 + aggGrain * 0.44 - tarMask);
     var rRough = mix(0.86, 0.42, techL);
@@ -756,7 +1203,6 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     var paintMask: f32 = 0.0;
     var paintCol = vec3<f32>(0.84, 0.83, 0.79);
 
-    // Darker polished tire-wear tracks + subtle gutter AO right against the curb
     if (isSurfaceRoad) {
       let rut1 = 1.0 - smoothstep(0.22, 0.62, abs(roadDistM - carriageHalfM * 0.35));
       let rut2 = 1.0 - smoothstep(0.22, 0.62, abs(roadDistM - carriageHalfM * 0.68));
@@ -764,11 +1210,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       roadAlb = roadAlb * (1.0 - rutMask * 0.22);
       rRough = mix(rRough, 0.62, rutMask);
       rSpec = mix(rSpec, 0.24, rutMask);
-      // Gutter AO darkening within 0.35 m inside the curb
       let gutterAO = 1.0 - smoothstep(0.0, 0.35, carriageHalfM - roadDistM);
-      if (roadDistM < carriageHalfM) {
-        roadAlb = roadAlb * mix(1.0, 0.72, gutterAO);
-      }
+      if (roadDistM < carriageHalfM) { roadAlb = roadAlb * mix(1.0, 0.72, gutterAO); }
     }
 
     let joint4 = step(0.46, abs(fract(roadAlongM * 0.25) - 0.5)) * gritFade;
@@ -777,34 +1220,18 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let mutedWhite = vec3<f32>(0.84, 0.83, 0.79);
 
     if (roadTypeOut == ROAD_TYPE_HIGHWAY) {
-      // Narrow double amber centerline (0.14 m wide each, centered at 0.20 m)
       let centerDbl = smoothstep(0.11, 0.14, roadDistM) * (1.0 - smoothstep(0.26, 0.29, roadDistM));
-      // Dashed 0.15 m white lane dividers (3 m dash / 9 m gap) at carriageHalfM * 0.50
-      let laneDash = (1.0 - smoothstep(0.055, 0.085, abs(roadDistM - carriageHalfM * 0.50)))
-        * (1.0 - step(0.25, fract(roadAlongM / 12.0)));
-      // Solid 0.16 m white edge lines at carriageHalfM - 0.35
+      let laneDash = (1.0 - smoothstep(0.055, 0.085, abs(roadDistM - carriageHalfM * 0.50))) * (1.0 - step(0.25, fract(roadAlongM / 12.0)));
       let edgeLine = 1.0 - smoothstep(0.06, 0.09, abs(roadDistM - (carriageHalfM - 0.35)));
-      if (centerDbl > 0.01) {
-        paintMask = centerDbl;
-        paintCol = warmAmber;
-      } else {
-        paintMask = max(laneDash, edgeLine);
-        paintCol = mutedWhite;
-      }
+      if (centerDbl > 0.01) { paintMask = centerDbl; paintCol = warmAmber; }
+      else { paintMask = max(laneDash, edgeLine); paintCol = mutedWhite; }
       paintMask = paintMask * markFade * (0.76 + 0.24 * wearFade);
     } else if (roadTypeOut == ROAD_TYPE_ARTERIAL) {
-      // Single 0.15 m dashed amber centerline (3 m dash / 7 m gap) + solid 0.14 m white shoulder lines
       let cDash = (1.0 - smoothstep(0.055, 0.085, roadDistM)) * (1.0 - step(0.30, fract(roadAlongM / 10.0)));
       let edgeLine = 1.0 - smoothstep(0.05, 0.08, abs(roadDistM - (carriageHalfM - 0.32)));
-      if (cDash > edgeLine) {
-        paintMask = cDash * markFade * (0.76 + 0.24 * wearFade);
-        paintCol = warmAmber;
-      } else {
-        paintMask = edgeLine * markFade * (0.76 + 0.24 * wearFade);
-        paintCol = mutedWhite;
-      }
+      if (cDash > edgeLine) { paintMask = cDash * markFade * (0.76 + 0.24 * wearFade); paintCol = warmAmber; }
+      else { paintMask = edgeLine * markFade * (0.76 + 0.24 * wearFade); paintCol = mutedWhite; }
     } else if (roadTypeOut == ROAD_TYPE_STREET) {
-      // Subtle 5 m transverse slab joints + faint 0.12 m dashed pale centerline (2.5 m dash / 6.5 m gap)
       roadAlb = mix(vec3<f32>(0.105, 0.112, 0.122), vec3<f32>(0.145, 0.155, 0.172), techL) * (1.0 + aggGrain * 0.38);
       let slabJoint = step(0.47, abs(fract(roadAlongM / 5.0) - 0.5)) * 0.14 * gritFade;
       roadAlb = roadAlb * (1.0 - slabJoint);
@@ -813,9 +1240,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       paintCol = vec3<f32>(0.78, 0.78, 0.74);
     } else if (roadTypeOut == ROAD_TYPE_CAUSEWAY) {
       roadAlb = vec3<f32>(0.22, 0.26, 0.30) * (1.0 + aggGrain * 0.22 - joint10 * 0.32);
-      rRough = 0.34;
-      rSpec = 0.44;
-      rGlowCol = vec3<f32>(0.24, 0.88, 0.94);
+      rRough = 0.34; rSpec = 0.44; rGlowCol = vec3<f32>(0.24, 0.88, 0.94);
       let rail = 1.0 - smoothstep(0.18, 0.28, abs(roadDistM - (roadHalfM - 0.55)));
       roadAlb = mix(roadAlb, vec3<f32>(0.50, 0.54, 0.58), rail * 0.84);
       paintMask = (1.0 - smoothstep(0.09, 0.13, roadDistM)) * markFade * 0.78;
@@ -823,9 +1248,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     } else if (roadTypeOut == ROAD_TYPE_DOMED_CORRIDOR) {
       let ribShadow = (1.0 - step(0.08, fract(roadAlongM / 12.0))) * markFade;
       roadAlb = vec3<f32>(0.28, 0.34, 0.40) * (1.0 - ribShadow * 0.28 + aggGrain * 0.14);
-      rRough = 0.32;
-      rSpec = 0.48;
-      rGlowCol = vec3<f32>(0.55, 0.90, 1.0);
+      rRough = 0.32; rSpec = 0.48; rGlowCol = vec3<f32>(0.55, 0.90, 1.0);
       let rail = 1.0 - smoothstep(0.18, 0.28, abs(roadDistM - (roadHalfM - 0.55)));
       roadAlb = mix(roadAlb, vec3<f32>(0.52, 0.58, 0.64), rail * 0.80);
       paintMask = (1.0 - smoothstep(0.09, 0.13, roadDistM)) * markFade * 0.76;
@@ -833,9 +1256,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     } else if (roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE) {
       let ringJ = (1.0 - step(0.08, fract(roadAlongM / 10.0))) * markFade;
       roadAlb = mix(vec3<f32>(0.14, 0.42, 0.54), vec3<f32>(0.38, 0.46, 0.52), ringJ * 0.82);
-      rRough = 0.24;
-      rSpec = 0.56;
-      rGlowCol = vec3<f32>(0.24, 0.88, 0.94);
+      rRough = 0.24; rSpec = 0.56; rGlowCol = vec3<f32>(0.24, 0.88, 0.94);
       let rail = 1.0 - smoothstep(0.18, 0.28, abs(roadDistM - (roadHalfM - 0.55)));
       roadAlb = mix(roadAlb, vec3<f32>(0.42, 0.50, 0.56), rail * 0.78);
       paintMask = (1.0 - smoothstep(0.09, 0.13, roadDistM)) * markFade * 0.62;
@@ -843,50 +1264,36 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     } else if (roadTypeOut == ROAD_TYPE_CANAL) {
       let quayWallStart = max(3.0, roadHalfM - 2.4);
       if (roadDistM < quayWallStart) {
-        // Deep reflective ocean-tinted canal water with animated planet-anchored wave ripples
         let ct = u.cameraMeta.w * 0.85;
         let w1 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + vec3<f32>(ct * 2.2, 0.0, -ct * 1.4), 1u), seed + 44017u) - 0.5;
         let w2 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + vec3<f32>(-ct * 1.1, ct * 0.5, ct * 1.8), 0u), seed + 44909u) - 0.5;
         let wEdge = 1.0 - smoothstep(0.0, 2.2, quayWallStart - roadDistM);
         roadAlb = mix(u.oceanShallow.rgb, u.oceanDeep.rgb, 0.45 + 0.15 * w1) * mix(1.0, 0.58, wEdge);
-        rRough = 0.08;
-        rSpec = 0.86;
-        rGlowCol = vec3<f32>(0.0);
+        rRough = 0.08; rSpec = 0.86; rGlowCol = vec3<f32>(0.0);
         N = normalize(N + vec3<f32>(w1 * 0.18, 0.0, w2 * 0.18));
       } else {
-        // Weathered concrete seawall / dock quay embankment with 4 m joints & water-side drop shadow
         let dropShad = 1.0 - smoothstep(0.0, 0.45, roadDistM - quayWallStart);
         roadAlb = vec3<f32>(0.36, 0.37, 0.38) * (1.0 + aggGrain * 0.24 - joint4 * 0.28) * mix(1.0, 0.58, dropShad);
-        rRough = 0.86;
-        rSpec = 0.14;
-        rGlowCol = vec3<f32>(0.95, 0.78, 0.46);
+        rRough = 0.86; rSpec = 0.14; rGlowCol = vec3<f32>(0.95, 0.78, 0.46);
       }
       paintMask = 0.0;
     }
 
-    // Apply crisp muted markings strictly on the carriageway
-    if (roadDistM < carriageHalfM) {
-      roadAlb = mix(roadAlb, paintCol, paintMask * 0.84);
-    }
-
-    // Raised concrete curb (0.75 m) with 4 m joints + outer drop-off bevel shadow, then graded verge (0.60 m)
+    if (roadDistM < carriageHalfM) { roadAlb = mix(roadAlb, paintCol, paintMask * 0.84); }
     if (isSurfaceRoad) {
       if (inCurb) {
         let curbCol = vec3<f32>(0.38, 0.39, 0.40) * (1.0 + aggGrain * 0.24 - joint4 * 0.26);
         let outerBevel = 1.0 - smoothstep(0.0, 0.18, curbOuterM - roadDistM);
         roadAlb = mix(curbCol, curbCol * 0.66, outerBevel * 0.78);
-        rRough = 0.88;
-        rSpec = 0.11;
+        rRough = 0.88; rSpec = 0.11;
       } else if (inVerge) {
         let gravelCol = mix(biomeCol * 0.76, vec3<f32>(0.34, 0.32, 0.28) * (1.0 + aggGrain * 0.46), 0.70);
         let embShadow = 1.0 - smoothstep(0.0, 0.20, roadDistM - curbOuterM);
         roadAlb = mix(gravelCol * mix(1.0, 0.68, embShadow), biomeCol, smoothstep(curbOuterM + 0.15, roadHalfM, roadDistM));
-        rRough = 0.92;
-        rSpec = 0.08;
+        rRough = 0.92; rSpec = 0.08;
       }
     }
 
-    // Fine asphalt grit normal perturbation + crisp inner/outer curb lip tilt
     let innerLip = (1.0 - smoothstep(0.0, 0.16, abs(roadDistM - carriageHalfM))) * select(0.0, 1.0, isSurfaceRoad);
     let outerLip = (1.0 - smoothstep(0.0, 0.16, abs(roadDistM - curbOuterM))) * select(0.0, 1.0, isSurfaceRoad);
     N = normalize(N + vec3<f32>(aggGrain * 0.16 + innerLip * 0.22 - outerLip * 0.18, 0.0, nAsph1 * gritFade * 0.12));
@@ -895,14 +1302,13 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     biomeCol = mix(biomeCol, roadAlb, rBlend);
     matRough = mix(matRough, rRough, rBlend);
     matSpec = mix(matSpec, rSpec, rBlend);
-    // Strict nightW gating: crisp dark asphalt in daylight, subtle guides only at dusk/night!
     if (nightW > 0.01) {
       cityNightGlow = max(cityNightGlow, rGlowCol * (roadMask * 0.18 + paintMask * 0.48) * u.colonyMeta.x * nightW);
     }
     cityGroundMask = max(cityGroundMask, rBlend);
   }
 
-  // Symmetric central-difference fragment micro-normals on solid land & submerged seabed
+  // Micro-normals & micro-craters on solid land / seabed
   let microNormGain = select(0.0, mix(0.65, 1.25, f32(terrainTier) / 3.0), terrainTier > 0u);
   if (isNoSurface < 0.5 && microNormGain > 0.01 && fade16 > 0.005 && cityGroundMask < 0.85) {
     let landW = mix(0.65, 0.45, submergedMask) * microNormGain;
@@ -935,23 +1341,20 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       gX = gX - (gxP - gxN) * 0.34 * fade1;
       gZ = gZ + (gzP - gzN) * 0.34 * fade1;
 
-      // Analytical 8 m non-periodic planet-cell micro-crater dimples (1.4–3.2 m radius) on airless/thin worlds
-      if (airlessK > 0.05 && submergedMask < 0.2 && isMolten < 0.5) {
+      if (airlessK > 0.05 && submergedMask < 0.2 && isMolten < 0.5 && caveMask < 0.2) {
         let c8 = splitPlanetCell(aCell, aFrac, lp, 3u);
         let microSpawn = mix(0.0, 0.46, airlessK);
         var microAlb: f32 = 0.0;
-        for (var dz: i32 = -1; dz <= 1; dz = dz + 1) {
-          for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
-            for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
-              let ix = c8.cell.x + dx;
-              let iy = c8.cell.y + dy;
-              let iz = c8.cell.z + dz;
-              if (hash3f(ix, iy, iz, seed + 14009u) > microSpawn) {
-                continue;
-              }
-              let jit = hash3vec(ix, iy, iz, seed + 14207u) * 0.60 + vec3<f32>(0.20);
-              let diff = c8.frac - (vec3<f32>(f32(dx), f32(dy), f32(dz)) + jit);
-              let sizeH = hash3f(ix, iy, iz, seed + 14519u);
+        for (var dzC: i32 = -1; dzC <= 1; dzC = dzC + 1) {
+          for (var dyC: i32 = -1; dyC <= 1; dyC = dyC + 1) {
+            for (var dxC: i32 = -1; dxC <= 1; dxC = dxC + 1) {
+              let ixC = c8.cell.x + dxC;
+              let iyC = c8.cell.y + dyC;
+              let izC = c8.cell.z + dzC;
+              if (hash3f(ixC, iyC, izC, seed + 14009u) > microSpawn) { continue; }
+              let jit = hash3vec(ixC, iyC, izC, seed + 14207u) * 0.60 + vec3<f32>(0.20);
+              let diff = c8.frac - (vec3<f32>(f32(dxC), f32(dyC), f32(dzC)) + jit);
+              let sizeH = hash3f(ixC, iyC, izC, seed + 14519u);
               let r8 = 0.175 + 0.225 * sizeH;
               let dist8 = length(diff);
               let uc = dist8 / r8;
@@ -982,7 +1385,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     N = normalize(N + vec3<f32>(gX, 0.0, gZ) * landW);
   }
 
-  // Diagnostic surface layer views matching planetAtlasSurface.wgsl (1=Biomes, 2=Topo, 3=Temp, 4=Moisture)
+  // Diagnostic surface layer views (1=Biomes, 2=Topo, 3=Temp, 4=Moisture)
   if (displayLayer == 1u && (cityBiomeId != CITY_BIOME_NONE || roadMask > 0.04)) {
     if (roadMask > 0.04) {
       var rBio = vec3<f32>(0.92, 0.80, 0.44);
@@ -1031,31 +1434,60 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   }
 
   let ndl = max(0.0, dot(N, L));
+
+  // Analytical Volumetric Cloud Shadows on terrain
+  var cloudShadow: f32 = 1.0;
+  let cloudCov = u.extra.w;
+  if (cloudCov > 0.005 && L.y > 0.01 && (u.cameraMeta.z >= 0.02 || isNoSurface > 0.5)) {
+    let cloudBounds = computeCloudShellBoundsM(u.planet, max(0.0, u.cameraMeta.z), isNoSurface);
+    if (cloudBounds.y > cloudBounds.x + 10.0) {
+      cloudShadow = evalCloudShadowTransmittance(
+        dir3D,
+        hitAltM,
+        lp,
+        L,
+        cloudBounds,
+        cloudCov,
+        u.cameraMeta.w,
+        u.planet,
+        aCell,
+        aFrac,
+        u.east.xyz,
+        u.north.xyz,
+        u.anchorDir.xyz,
+        R,
+        isNoSurface
+      );
+    }
+  }
+  let sunVis = sdfShadow * cloudShadow;
+
   let dayFactor = smoothstep(-0.14, 0.28, L.y);
   let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
   let pressureBar = max(0.0, u.cameraMeta.z);
   let skyAmbient = mix(vec3<f32>(0.09, 0.10, 0.14), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.35), dayFactor * atmo);
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.32);
 
-  // Material-driven Blinn-Phong specular + velvety grass/snow grazing sheen + crystal sparkle
   let isSatLayer = select(0.0, 1.0, displayLayer == 0u);
   if (isCloudCityMode && cityGroundMask > 0.01) {
     matRough = mix(matRough, 0.76, cityGroundMask);
     matSpec = mix(matSpec, 0.16, cityGroundMask);
   }
   let specPow = mix(112.0, 12.0, matRough);
-  let specTerm = pow(max(0.0, dot(N, H)), specPow) * matSpec * dayFactor * isSatLayer;
-  let grazingSheen = pow(1.0 - max(0.0, dot(N, V)), 4.0) * (wGrass * 0.16 + wSnow * 0.14) * (1.0 - submergedMask) * dayFactor * isSatLayer;
+  let specTerm = pow(max(0.0, dot(N, H)), specPow) * matSpec * dayFactor * isSatLayer * sunVis;
+  let grazingSheen = pow(1.0 - max(0.0, dot(N, V)), 4.0) * (wGrass * 0.16 + wSnow * 0.14) * (1.0 - submergedMask) * dayFactor * isSatLayer * sdfAo;
 
-  var lit = biomeCol * (skyAmbient * (0.28 + 0.32 * max(0.0, N.y)) + starTint * ndl * 1.24) + starTint * (specTerm + matSpark * dayFactor + grazingSheen) + cityNightGlow;
+  var lit = biomeCol * (skyAmbient * (0.28 + 0.32 * max(0.0, N.y)) * sdfAo + starTint * ndl * 1.24 * sunVis)
+          + starTint * (specTerm + matSpark * dayFactor * sunVis + grazingSheen)
+          + cityNightGlow;
 
-  // Subtle underwater sunlight caustics across shallow ocean floors
+  // Underwater caustics on shallow seabed
   let isUnderwater = hasOceanNow > 0.5 && u.cameraMeta.x < 0.0;
-  if (isUnderwater && in.groundHeightM < -0.1 && in.groundHeightM > -65.0 && isMolten < 0.5) {
+  if (isUnderwater && hitAltM < -0.1 && hitAltM > -65.0 && isMolten < 0.5) {
     let ct = u.cameraMeta.w * 0.9;
     let cw1 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + vec3<f32>(ct * 2.0, 0.0, -ct * 1.44), 3u), seed + 17011u);
     let cw2 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp + vec3<f32>(-ct * 0.8, ct * 0.6, ct * 0.88), 2u), seed + 17327u);
-    let uCaustic = smoothstep(0.54, 0.84, cw1 * 0.55 + cw2 * 0.45) * (1.0 - smoothstep(-2.0, -65.0, in.groundHeightM)) * dayFactor * 0.45;
+    let uCaustic = smoothstep(0.54, 0.84, cw1 * 0.55 + cw2 * 0.45) * (1.0 - smoothstep(-2.0, -65.0, hitAltM)) * dayFactor * cloudShadow * 0.45;
     lit = lit + mix(vec3<f32>(0.85, 1.0, 1.05), u.oceanShallow.rgb * 1.8, 0.35) * uCaustic;
   }
 
@@ -1078,11 +1510,11 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let depthDim = mix(1.0, 0.28, smoothstep(0.15, 0.95, subDepth));
     lit = mix(lit * max(0.16, depthDim), waterFogCol, clamp(uFogT, 0.0, 0.96));
   } else {
-    // Local barometric path-integrated aerial perspective + distance fog (airless worlds stay razor-sharp)
+    // Local barometric path-integrated aerial perspective + distance fog
     let scaleHM = 8400.0 / max(0.2, u.planet.gravity);
     let altFloorM = select(-8000.0, 0.0, u.flags.y > 0.5);
     let refAltM = max(altFloorM, min(u.east.w, 22000.0));
-    let fragAltM = max(altFloorM, in.groundHeightM);
+    let fragAltM = max(altFloorM, hitAltM);
     let dH = (fragAltM - refAltM) / scaleHM;
     let baroRatio = select(1.0 - 0.5 * dH, (1.0 - exp(-dH)) / dH, abs(dH) > 0.02);
     let localFogP = clamp(pressureBar * clamp(baroRatio, 0.08, 4.5), 0.0, 200.0);
@@ -1096,5 +1528,23 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     lit = mix(lit, horizonFallback, edgeFade);
   }
 
-  return vec4<f32>(lit, 1.0);
+  return SdfTraceResult(true, lit, fragDepth);
+}
+
+@fragment
+fn fs_sdf_main(in: SdfVSOut) -> SdfMainFSOut {
+  let res = traceAndShadeSdf(in.ndc);
+  if (!res.hit) {
+    discard;
+  }
+  return SdfMainFSOut(vec4<f32>(res.color, 1.0), res.depth);
+}
+
+@fragment
+fn fs_sdf_offscreen(in: SdfVSOut) -> SdfOffscreenFSOut {
+  let res = traceAndShadeSdf(in.ndc);
+  if (!res.hit) {
+    return SdfOffscreenFSOut(vec4<f32>(0.0), 0.0);
+  }
+  return SdfOffscreenFSOut(vec4<f32>(res.color, 1.0), res.depth);
 }

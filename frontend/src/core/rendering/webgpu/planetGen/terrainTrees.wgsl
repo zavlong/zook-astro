@@ -37,6 +37,8 @@ struct TerrainUniforms {
   colonyMeta: vec4<f32>,
   colonyColor: vec4<f32>,
   colonyStyle: vec4<f32>,
+  sdfParams: vec4<f32>,
+  camForwardMeta: vec4<f32>,
 };
 
 struct TreeInstance {
@@ -46,26 +48,127 @@ struct TreeInstance {
   scaleYawTintAlive: vec4<f32>,
 };
 
-struct ClipmapRingMeta {
-  originCellSkirt: vec4<f32>,
-  innerBounds: vec4<f32>,
-  morphMeta: vec4<u32>,
-  flags: vec4<u32>,
+struct SdfAccelRingMeta {
+  originCell: vec4<f32>, // (snapEastM, snapNorthM, cellSizeM, halfSpanM)
+  flags: vec4<u32>,      // (dirtyFlag, ringIndex, 0, 0)
 };
+
+const SDF_ACCEL_RING_COUNT: u32 = 11u;
+const SDF_ACCEL_STRIDE: u32 = 65u;
+const SDF_ACCEL_VERTS_PER_RING: u32 = 4225u;
 
 const TREE_ARCHETYPE_COUNT: u32 = 15u;
 const TREE_MAX_PER_ARCH: u32 = 8192u;
 const TREE_SCATTER_RADIUS_M: f32 = 1510.0;
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
-@group(0) @binding(1) var<storage, read> ringMeta: array<ClipmapRingMeta>;
-@group(0) @binding(2) var<storage, read> bakedSamples: array<vec4<f32>>;
-@group(0) @binding(3) var<storage, read> bakedLandforms: array<vec4<f32>>;
-@group(0) @binding(4) var<storage, read_write> treePlaceOut: array<TreeInstance>;
-@group(0) @binding(5) var<storage, read_write> treeIndirectArgs: array<atomic<u32>>;
-@group(0) @binding(6) var<storage, read> bakedNormals: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read> sdfRingMeta: array<SdfAccelRingMeta>;
+@group(0) @binding(2) var<storage, read> sdfAccelBounds: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> sdfAccelClimate: array<vec4<f32>>;
+@group(0) @binding(4) var<storage, read> sdfAccelLandform: array<vec4<f32>>;
+@group(0) @binding(5) var<storage, read_write> treePlaceOut: array<TreeInstance>;
+@group(0) @binding(6) var<storage, read_write> treeIndirectArgs: array<atomic<u32>>;
 @group(0) @binding(7) var<storage, read> settlement: SettlementBuffer;
 @group(0) @binding(8) var<storage, read> cityFootprintGrid: array<vec4<f32>>;
+
+struct TreeSdfSnap {
+  valid: bool,
+  surfAltM: f32,
+  normal: vec3<f32>,
+};
+
+fn treeRadialAltToLocalY(altM: f32, dx: f32, dn: f32, R: f32) -> f32 {
+  let rSafe = max(R, 1000.0);
+  let rHorizSq = dx * dx + dn * dn;
+  let rA = rSafe + altM;
+  let radSq = max(1.0, rA * rA - rHorizSq);
+  let denom = sqrt(radSq) + rSafe;
+  return (altM * (2.0 * rSafe + altM) - rHorizSq) / max(denom, 1.0);
+}
+
+fn treeBuildSdfCtx() -> SdfPlanetCtx {
+  var ctx: SdfPlanetCtx;
+  ctx.planet = u.planet;
+  ctx.anchorDir = u.anchorDir.xyz;
+  ctx.R = max(u.anchorDir.w, 1000.0);
+  ctx.east = u.east.xyz;
+  ctx.north = u.north.xyz;
+  ctx.anchorCell = u.anchorCell.xyz;
+  ctx.anchorFrac = u.anchorFrac.xyz;
+  ctx.freezingK = u.sunDir.w;
+  ctx.hasLiquid = u.flags.y;
+  ctx.isNoSurface = u.flags.w;
+  ctx.pressureBar = u.cameraMeta.z;
+  ctx.isMolten = u.flags.z;
+  ctx.colonyIntensity = u.colonyMeta.x;
+  ctx.cityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
+  ctx.floatingMode = u.colonyColor.w;
+  return ctx;
+}
+
+fn treeSnapToSdfSurface(
+  posE: f32,
+  posN: f32,
+  baseHeightM: f32,
+  baseSlope: f32,
+  baseGradEN: vec2<f32>,
+  elev: f32,
+  tempK: f32,
+  moist: f32,
+  distFromCamM: f32,
+  settlementClear: f32,
+  minNormalY: f32
+) -> TreeSdfSnap {
+  var out: TreeSdfSnap;
+  out.valid = false;
+  out.surfAltM = baseHeightM;
+  let baseN = normalize(vec3<f32>(-baseGradEN.x, 1.0, baseGradEN.y));
+  out.normal = baseN;
+
+  let volDistM = select(u.sdfParams.y, 1800.0, u.sdfParams.y < 10.0);
+  let volW = 1.0 - smoothstep(volDistM * 0.65, volDistM, distFromCamM);
+  if (volW <= 0.01) {
+    out.valid = baseN.y >= minNormalY;
+    return out;
+  }
+
+  let ctx = treeBuildSdfCtx();
+  let R = ctx.R;
+  var surfAlt = baseHeightM;
+  var smp: SdfSampleOut;
+  // Single-site looped vertical refinement (prevents FXC/Tint multi-copy AST blowup)
+  for (var iter: u32 = 0u; iter < 4u; iter = iter + 1u) {
+    let dy = treeRadialAltToLocalY(surfAlt, posE, posN, R);
+    let off = u.east.xyz * posE + u.north.xyz * posN + u.anchorDir.xyz * dy;
+    smp = evalTerrainSdf3D(off, surfAlt, baseHeightM, baseSlope, elev, tempK, moist, volW, settlementClear, ctx);
+    if (smp.caveMask > 0.15 || smp.lavaTubeGlow > 0.15 || (iter == 0u && smp.dist > 2.5)) {
+      return out;
+    }
+    if (iter < 3u) {
+      if (abs(smp.dist) <= 0.08) {
+        break;
+      }
+      surfAlt = surfAlt - clamp(smp.dist, -12.0, 12.0);
+    }
+  }
+  if (abs(smp.dist) > 2.5 || abs(surfAlt - baseHeightM) > 18.0) {
+    return out;
+  }
+
+  let dyF = treeRadialAltToLocalY(surfAlt, posE, posN, R);
+  let offF = u.east.xyz * posE + u.north.xyz * posN + u.anchorDir.xyz * dyF;
+  let sdfN = evalTerrainSdfNormal(
+    offF, surfAlt, baseHeightM, baseSlope, baseGradEN, elev, tempK, moist, 0.35, volW, settlementClear, ctx
+  );
+  if (sdfN.y < minNormalY) {
+    return out;
+  }
+
+  out.valid = true;
+  out.surfAltM = surfAlt;
+  out.normal = sdfN;
+  return out;
+}
 
 fn treeBlockedByRoadOrBuilding(treeEastM: f32, treeNorthM: f32, treeDir: vec3<f32>, cityCount: u32) -> bool {
   let invR = 1.0 / max(u.anchorDir.w, 1000.0);
@@ -99,8 +202,8 @@ fn treeBlockedByRoadOrBuilding(treeEastM: f32, treeNorthM: f32, treeDir: vec3<f3
   // 3×3 building/rural-prop occupancy check on exact cs_place_cities 20 m dominant-axis grid
   let ad = u.anchorDir.xyz;
   let absA = abs(ad);
-  let camE0 = ringMeta[0].originCellSkirt.x;
-  let camN0 = ringMeta[0].originCellSkirt.y;
+  let camE0 = sdfRingMeta[0].originCell.x;
+  let camN0 = sdfRingMeta[0].originCell.y;
   let p0 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, camE0 * u.east.xyz + camN0 * u.north.xyz, 0u);
   let pT = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, treeEastM * u.east.xyz + treeNorthM * u.north.xyz, 0u);
   var bA0: i32 = 0; var bB0: i32 = 0; var bAT: i32 = 0; var bBT: i32 = 0;
@@ -152,8 +255,8 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
   let CELL_M: f32 = 16.0;
   let ad = u.anchorDir.xyz;
   let absA = abs(ad);
-  let camE0 = ringMeta[0].originCellSkirt.x;
-  let camN0 = ringMeta[0].originCellSkirt.y;
+  let camE0 = sdfRingMeta[0].originCell.x;
+  let camN0 = sdfRingMeta[0].originCell.y;
   let camAnchorDelta = camE0 * u.east.xyz + camN0 * u.north.xyz;
   let c4 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, camAnchorDelta, 4u);
 
@@ -201,25 +304,28 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   let localOffE = dot(offsetVec, u.east.xyz);
   let localOffN = dot(offsetVec, u.north.xyz);
-  if (length(vec2<f32>(localOffE, localOffN)) > TREE_SCATTER_RADIUS_M) {
+  let distFromCamM = length(vec2<f32>(localOffE, localOffN));
+  if (distFromCamM > TREE_SCATTER_RADIUS_M) {
     return;
   }
 
   let treeEastM = camE0 + localOffE;
   let treeNorthM = camN0 + localOffN;
 
-  // O(1) lookup of finest nested clipmap ring containing (treeEastM, treeNorthM)
+  // O(1) lookup of finest nested SDF acceleration ring containing (treeEastM, treeNorthM)
   var foundRing: i32 = -1;
   var fuv = vec2<f32>(0.0);
-  for (var L: u32 = 0u; L < 7u; L = L + 1u) {
-    let rMeta = ringMeta[L];
-    let cs = rMeta.originCellSkirt.z;
-    let dx = treeEastM - rMeta.originCellSkirt.x;
-    let dz = treeNorthM - rMeta.originCellSkirt.y;
-    let half = 31.0 * cs;
+  var ringCs: f32 = 4.0;
+  for (var L: u32 = 0u; L < SDF_ACCEL_RING_COUNT; L = L + 1u) {
+    let rMeta = sdfRingMeta[L];
+    let cs = rMeta.originCell.z;
+    let dx = treeEastM - rMeta.originCell.x;
+    let dz = treeNorthM - rMeta.originCell.y;
+    let half = max(0.0, rMeta.originCell.w - cs);
     if (abs(dx) <= half && abs(dz) <= half) {
       foundRing = i32(L);
-      fuv = vec2<f32>(dx / cs + 33.0, dz / cs + 33.0);
+      fuv = vec2<f32>(dx / cs + 32.0, dz / cs + 32.0);
+      ringCs = cs;
       break;
     }
   }
@@ -227,42 +333,46 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  let ringBase = u32(foundRing) * 4489u;
-  let ix0 = clamp(u32(floor(fuv.x)), 0u, 65u);
-  let iz0 = clamp(u32(floor(fuv.y)), 0u, 65u);
-  let fx = fract(fuv.x);
-  let fz = fract(fuv.y);
+  let ringBase = u32(foundRing) * SDF_ACCEL_VERTS_PER_RING;
+  let ix0 = clamp(u32(floor(fuv.x)), 0u, 63u);
+  let iz0 = clamp(u32(floor(fuv.y)), 0u, 63u);
+  let fx = clamp(fract(fuv.x), 0.0, 1.0);
+  let fz = clamp(fract(fuv.y), 0.0, 1.0);
 
-  let i00 = ringBase + iz0 * 67u + ix0;
+  let i00 = ringBase + iz0 * SDF_ACCEL_STRIDE + ix0;
   let i10 = i00 + 1u;
-  let i01 = i00 + 67u;
+  let i01 = i00 + SDF_ACCEL_STRIDE;
   let i11 = i01 + 1u;
 
-  let s4 = mix(
-    mix(bakedSamples[i00], bakedSamples[i10], fx),
-    mix(bakedSamples[i01], bakedSamples[i11], fx),
+  let b00 = sdfAccelBounds[i00];
+  let b10 = sdfAccelBounds[i10];
+  let b01 = sdfAccelBounds[i01];
+  let b11 = sdfAccelBounds[i11];
+  let bnd = mix(mix(b00, b10, fx), mix(b01, b11, fx), fz);
+  let clm = mix(
+    mix(sdfAccelClimate[i00], sdfAccelClimate[i10], fx),
+    mix(sdfAccelClimate[i01], sdfAccelClimate[i11], fx),
     fz
   );
   let lf = mix(
-    mix(bakedLandforms[i00], bakedLandforms[i10], fx),
-    mix(bakedLandforms[i01], bakedLandforms[i11], fx),
-    fz
-  );
-  let slope = mix(
-    mix(bakedNormals[i00].w, bakedNormals[i10].w, fx),
-    mix(bakedNormals[i01].w, bakedNormals[i11].w, fx),
+    mix(sdfAccelLandform[i00], sdfAccelLandform[i10], fx),
+    mix(sdfAccelLandform[i01], sdfAccelLandform[i11], fx),
     fz
   );
 
-  let elev = s4.x;
-  let tempK = s4.y;
-  let moist = s4.z;
-  let heightM = s4.w;
+  let elev = clm.x;
+  let tempK = clm.y;
+  let moist = clm.z;
+  let baseHeightM = bnd.z; // pure radial altitude
+  let slope = bnd.w;
+  let baseGradEN = vec2<f32>(
+    mix(b10.z - b00.z, b11.z - b01.z, fz) / max(ringCs, 0.5),
+    mix(b01.z - b00.z, b11.z - b10.z, fx) / max(ringCs, 0.5)
+  );
   let seaLevel = u.planet.seaLevel;
   let freezingK = u.sunDir.w;
   let altNorm = clamp((elev - seaLevel) / max(0.01, 1.0 - seaLevel), 0.0, 1.0);
-  let curDrop = (treeEastM * treeEastM + treeNorthM * treeNorthM) * (0.5 / max(u.anchorDir.w, 1000.0));
-  let trueGroundM = heightM + curDrop;
+  let trueGroundM = baseHeightM;
 
   let hasOcean = u.flags.y > 0.5 && seaLevel > 0.001;
   let dryOk = !hasOcean || (trueGroundM > 0.8 && altNorm > 0.012);
@@ -282,6 +392,7 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   // Tree suppression: Downtown 0%, Suburbs ~30-50%, Mine ~0-5%, Agri ~10-15%
   var suburbTreeThin: f32 = 1.0;
+  var settlementClear: f32 = 0.0;
   let treeCityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
   if (u.colonyMeta.x > 0.01) {
     let invRTree = 1.0 / max(u.anchorDir.w, 1000.0);
@@ -294,6 +405,7 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (slope < 0.14) {
       for (var ci: u32 = 0u; ci < treeCityCount; ci = ci + 1u) {
         let cp = settlement.cities[ci];
+        settlementClear = max(settlementClear, evalCityClearanceForPoint(treeDir, cp, ci, seed));
         let cDomed = (cityPointFlags(cp) & CITY_FLAG_DOMED) != 0u;
         if (isIceTree && !cDomed) { continue; }
         let dOut = evalCityDistricts(treeDir, cp);
@@ -392,6 +504,16 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
+  // Query 3D SDF surface: reject cave mouths/overhangs and snap Y cleanly onto refined 3D surface
+  let snap = treeSnapToSdfSurface(
+    treeEastM, treeNorthM, baseHeightM, slope, baseGradEN, elev, tempK, moist, distFromCamM, settlementClear, 0.75
+  );
+  if (!snap.valid || (hasOcean && snap.surfAltM <= 0.8)) {
+    return;
+  }
+  let localY = treeRadialAltToLocalY(snap.surfAltM, treeEastM, treeNorthM, max(u.anchorDir.w, 1000.0));
+  let sdfSlope = sqrt(max(0.0, 1.0 - snap.normal.y * snap.normal.y)) / max(snap.normal.y, 0.1);
+
   let variantId = min(2u, u32(hArch * 3.0));
   let archId = biomeId * 3u + variantId;
   let gravScale = clamp(1.0 / pow(max(0.25, u.planet.gravity), 0.45), 0.55, 1.85);
@@ -406,9 +528,9 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
   atomicAdd(&treeIndirectArgs[(TREE_ARCHETYPE_COUNT * 2u + archId) * 5u + 1u], 1u);
 
   // Slope-aware root sink keeps wide shrubs & trees grounded even on steep hillsides
-  let sinkM = 0.45 + slope * treeH * widthScale * 0.34;
+  let sinkM = 0.45 + max(slope, sdfSlope) * treeH * widthScale * 0.34;
   var inst: TreeInstance;
-  inst.posAndHeight = vec4<f32>(treeEastM, heightM - sinkM, treeNorthM, treeH);
+  inst.posAndHeight = vec4<f32>(treeEastM, localY - sinkM, treeNorthM, treeH);
   inst.scaleYawTintAlive = vec4<f32>(widthScale, hJit.z * 6.2831853, hash3f(ce, cn, faceId, seed + 13001u), f32(archId) + 1.0);
   treePlaceOut[archId * TREE_MAX_PER_ARCH + slot] = inst;
 }

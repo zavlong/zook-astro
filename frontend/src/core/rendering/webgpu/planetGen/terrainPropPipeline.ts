@@ -9,11 +9,12 @@
 import samplePlanetWgsl from './samplePlanet.wgsl?raw';
 import planetCellNoiseWgsl from './planetCellNoise.wgsl?raw';
 import terrainLeafAtlasComputeWgsl from './terrainLeafAtlasCompute.wgsl?raw';
+import terrainCityFieldWgsl from './terrainCityField.wgsl?raw';
+import terrainSdfFieldWgsl from './terrainSdfField.wgsl?raw';
 import terrainTreesWgsl from './terrainTrees.wgsl?raw';
 import terrainRocksIceWgsl from './terrainRocksIce.wgsl?raw';
 import terrainMarineFloraWgsl from './terrainMarineFlora.wgsl?raw';
 import terrainShrubsWgsl from './terrainShrubs.wgsl?raw';
-import terrainCityFieldWgsl from './terrainCityField.wgsl?raw';
 import terrainCitiesWgsl from './terrainCities.wgsl?raw';
 import type { SharedPlanetGpuDevice } from './sharedPlanetGpu';
 import {
@@ -213,27 +214,27 @@ export async function createSharedPropResources(
     compileShaderOrThrow(
       device,
       'terrainTreesModule',
-      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainTreesWgsl}`
+      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainSdfFieldWgsl}\n${terrainTreesWgsl}`
     ),
     compileShaderOrThrow(
       device,
       'terrainRocksIceModule',
-      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainRocksIceWgsl}`
+      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainSdfFieldWgsl}\n${terrainRocksIceWgsl}`
     ),
     compileShaderOrThrow(
       device,
       'terrainMarineFloraModule',
-      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainMarineFloraWgsl}`
+      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainSdfFieldWgsl}\n${terrainMarineFloraWgsl}`
     ),
     compileShaderOrThrow(
       device,
       'terrainShrubsModule',
-      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainShrubsWgsl}`
+      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainSdfFieldWgsl}\n${terrainShrubsWgsl}`
     ),
     compileShaderOrThrow(
       device,
       'terrainCitiesModule',
-      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainCitiesWgsl}`
+      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainSdfFieldWgsl}\n${terrainCitiesWgsl}`
     ),
   ]);
 
@@ -620,10 +621,10 @@ export function createCanvasPropState(
   device: GPUDevice,
   res: SharedPropResources,
   terrainBuf: GPUBuffer,
-  ringMetaBuf: GPUBuffer,
-  bakedSamplesBuf: GPUBuffer,
-  bakedLandformsBuf: GPUBuffer,
-  bakedNormalsBuf: GPUBuffer,
+  sdfRingMetaBuf: GPUBuffer,
+  sdfAccelBoundsBuf: GPUBuffer,
+  sdfAccelClimateBuf: GPUBuffer,
+  sdfAccelLandformBuf: GPUBuffer,
   cityPointsBuf: GPUBuffer
 ): CanvasPropState {
   const TREE_SLICE = TREE_MAX_PER_ARCHETYPE * 32; // 131,072 B (256-aligned)
@@ -741,12 +742,12 @@ export function createCanvasPropState(
     layout: res.treePlacePipeline.getBindGroupLayout(0),
     entries: [
       { binding: 0, resource: { buffer: terrainBuf } },
-      { binding: 1, resource: { buffer: ringMetaBuf } },
-      { binding: 2, resource: { buffer: bakedSamplesBuf } },
-      { binding: 3, resource: { buffer: bakedLandformsBuf } },
-      { binding: 4, resource: { buffer: treeInstancesBuf } },
-      { binding: 5, resource: { buffer: treeIndirectBuf } },
-      { binding: 6, resource: { buffer: bakedNormalsBuf } },
+      { binding: 1, resource: { buffer: sdfRingMetaBuf } },
+      { binding: 2, resource: { buffer: sdfAccelBoundsBuf } },
+      { binding: 3, resource: { buffer: sdfAccelClimateBuf } },
+      { binding: 4, resource: { buffer: sdfAccelLandformBuf } },
+      { binding: 5, resource: { buffer: treeInstancesBuf } },
+      { binding: 6, resource: { buffer: treeIndirectBuf } },
       { binding: 7, resource: { buffer: cityPointsBuf } },
       { binding: 8, resource: { buffer: cityFootprintGridBuf } },
     ],
@@ -795,10 +796,10 @@ export function createCanvasPropState(
     layout: res.rockPlacePipeline.getBindGroupLayout(0),
     entries: [
       { binding: 0, resource: { buffer: terrainBuf } },
-      { binding: 1, resource: { buffer: ringMetaBuf } },
-      { binding: 2, resource: { buffer: bakedSamplesBuf } },
-      { binding: 3, resource: { buffer: bakedLandformsBuf } },
-      { binding: 4, resource: { buffer: bakedNormalsBuf } },
+      { binding: 1, resource: { buffer: sdfRingMetaBuf } },
+      { binding: 2, resource: { buffer: sdfAccelBoundsBuf } },
+      { binding: 3, resource: { buffer: sdfAccelClimateBuf } },
+      { binding: 4, resource: { buffer: sdfAccelLandformBuf } },
       { binding: 5, resource: { buffer: rockInstancesBuf } },
       { binding: 6, resource: { buffer: rockIndirectBuf } },
       { binding: 11, resource: { buffer: cityPointsBuf } },
@@ -833,8 +834,9 @@ export function createCanvasPropState(
     layout: res.icePlacePipeline.getBindGroupLayout(0),
     entries: [
       { binding: 0, resource: { buffer: terrainBuf } },
-      { binding: 1, resource: { buffer: ringMetaBuf } },
-      { binding: 2, resource: { buffer: bakedSamplesBuf } },
+      { binding: 1, resource: { buffer: sdfRingMetaBuf } },
+      { binding: 2, resource: { buffer: sdfAccelBoundsBuf } },
+      { binding: 3, resource: { buffer: sdfAccelClimateBuf } },
       { binding: 7, resource: { buffer: iceInstancesBuf } },
       { binding: 8, resource: { buffer: iceIndirectBuf } },
     ],
@@ -867,9 +869,9 @@ export function createCanvasPropState(
     layout: res.marinePlacePipeline.getBindGroupLayout(0),
     entries: [
       { binding: 0, resource: { buffer: terrainBuf } },
-      { binding: 1, resource: { buffer: ringMetaBuf } },
-      { binding: 2, resource: { buffer: bakedSamplesBuf } },
-      { binding: 3, resource: { buffer: bakedNormalsBuf } },
+      { binding: 1, resource: { buffer: sdfRingMetaBuf } },
+      { binding: 2, resource: { buffer: sdfAccelBoundsBuf } },
+      { binding: 3, resource: { buffer: sdfAccelClimateBuf } },
       { binding: 4, resource: { buffer: marineInstancesBuf } },
       { binding: 5, resource: { buffer: marineIndirectBuf } },
     ],
@@ -902,12 +904,12 @@ export function createCanvasPropState(
     layout: res.shrubPlacePipeline.getBindGroupLayout(0),
     entries: [
       { binding: 0, resource: { buffer: terrainBuf } },
-      { binding: 1, resource: { buffer: ringMetaBuf } },
-      { binding: 2, resource: { buffer: bakedSamplesBuf } },
-      { binding: 3, resource: { buffer: bakedLandformsBuf } },
-      { binding: 4, resource: { buffer: shrubInstancesBuf } },
-      { binding: 5, resource: { buffer: shrubIndirectBuf } },
-      { binding: 6, resource: { buffer: bakedNormalsBuf } },
+      { binding: 1, resource: { buffer: sdfRingMetaBuf } },
+      { binding: 2, resource: { buffer: sdfAccelBoundsBuf } },
+      { binding: 3, resource: { buffer: sdfAccelClimateBuf } },
+      { binding: 4, resource: { buffer: sdfAccelLandformBuf } },
+      { binding: 5, resource: { buffer: shrubInstancesBuf } },
+      { binding: 6, resource: { buffer: shrubIndirectBuf } },
       { binding: 7, resource: { buffer: cityPointsBuf } },
       { binding: 8, resource: { buffer: cityFootprintGridBuf } },
     ],
@@ -944,10 +946,10 @@ export function createCanvasPropState(
     layout: res.cityPlacePipeline.getBindGroupLayout(0),
     entries: [
       { binding: 0, resource: { buffer: terrainBuf } },
-      { binding: 1, resource: { buffer: ringMetaBuf } },
-      { binding: 2, resource: { buffer: bakedSamplesBuf } },
-      { binding: 3, resource: { buffer: bakedLandformsBuf } },
-      { binding: 4, resource: { buffer: bakedNormalsBuf } },
+      { binding: 1, resource: { buffer: sdfRingMetaBuf } },
+      { binding: 2, resource: { buffer: sdfAccelBoundsBuf } },
+      { binding: 3, resource: { buffer: sdfAccelClimateBuf } },
+      { binding: 4, resource: { buffer: sdfAccelLandformBuf } },
       { binding: 5, resource: { buffer: cityInstancesBuf } },
       { binding: 6, resource: { buffer: cityIndirectBuf } },
       { binding: 8, resource: { buffer: cityPointsBuf } },
@@ -982,8 +984,8 @@ export function createCanvasPropState(
     layout: res.domePlacePipeline.getBindGroupLayout(0),
     entries: [
       { binding: 0, resource: { buffer: terrainBuf } },
-      { binding: 1, resource: { buffer: ringMetaBuf } },
-      { binding: 2, resource: { buffer: bakedSamplesBuf } },
+      { binding: 1, resource: { buffer: sdfRingMetaBuf } },
+      { binding: 2, resource: { buffer: sdfAccelBoundsBuf } },
       { binding: 8, resource: { buffer: cityPointsBuf } },
       { binding: 9, resource: { buffer: domeInstancesBuf } },
       { binding: 10, resource: { buffer: domeIndirectBuf } },

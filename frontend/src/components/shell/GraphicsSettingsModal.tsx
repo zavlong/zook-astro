@@ -12,6 +12,8 @@ import {
 import {
   GRAPHICS_PRESETS,
   applyGraphicsPreset,
+  deriveCloudQualityConfig,
+  deriveSdfQualityConfig,
   resetGraphicsSettings,
   updateGraphicsSettings,
   useGraphicsSettings,
@@ -42,17 +44,18 @@ const TEX_OPTIONS: readonly { value: TextureResolutionTierName; label: string }[
   { value: 'ultra', label: 'Ultra' },
 ];
 
-const TERRAIN_OPTIONS: readonly { value: TerrainDetailTierName; label: string }[] = [
-  { value: 'low', label: 'Low' },
-  { value: 'medium', label: 'Med' },
-  { value: 'high', label: 'High' },
-  { value: 'ultra', label: 'Ultra' },
+const TERRAIN_OPTIONS: readonly { value: TerrainDetailTierName; label: string; title: string }[] = [
+  { value: 'low', label: 'Low', title: 'SDF 64 steps · 65% res · 1.0 km caves · No AO/shadows' },
+  { value: 'medium', label: 'Med', title: 'SDF 96 steps · 85% res · 1.8 km caves · AO enabled' },
+  { value: 'high', label: 'High', title: 'SDF 128 steps · 100% res · 2.5 km caves · AO + soft shadows' },
+  { value: 'ultra', label: 'Ultra', title: 'SDF 160 steps · 100% res · 3.5 km caves · AO + soft shadows' },
 ];
 
-const CLOUD_OPTIONS: readonly { value: CloudsQualityName; label: string }[] = [
-  { value: 'off', label: 'Off' },
-  { value: 'low', label: 'Low' },
-  { value: 'high', label: 'High' },
+const CLOUD_OPTIONS: readonly { value: CloudsQualityName; label: string; title: string }[] = [
+  { value: 'off', label: 'Off', title: 'Disable 3D volumetric cloud passes' },
+  { value: 'low', label: 'Low', title: '50% res · 24 march / 3 light steps · No cirrus' },
+  { value: 'high', label: 'High', title: '75% res · 44 march / 4 light steps · Cirrus layer' },
+  { value: 'ultra', label: 'Ultra', title: '100% res · 64 march / 6 light steps · Full cirrus layer' },
 ];
 
 const WATER_OPTIONS: readonly { value: WaterQualityName; label: string }[] = [
@@ -62,17 +65,19 @@ const WATER_OPTIONS: readonly { value: WaterQualityName; label: string }[] = [
 
 function SegmentedRow<T extends string>({
   label,
+  title,
   value,
   options,
   onChange,
 }: {
   label: string;
+  title?: string;
   value: T;
-  options: readonly { value: T; label: string }[];
+  options: readonly { value: T; label: string; title?: string }[];
   onChange: (v: T) => void;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 py-1.5">
+    <div className="flex items-center justify-between gap-3 py-1.5" title={title}>
       <span className="text-[11.5px] text-ink-2">{label}</span>
       <div className="inline-flex rounded-sm border border-line bg-canvas/55 p-0.5 gap-0.5">
         {options.map((opt) => {
@@ -82,6 +87,7 @@ function SegmentedRow<T extends string>({
               key={opt.value}
               type="button"
               aria-pressed={active}
+              title={opt.title}
               onClick={() => onChange(opt.value)}
               className={`px-2 py-0.5 rounded-[3px] font-mono text-[10.5px] uppercase tracking-[0.06em] transition-colors cursor-pointer ${
                 active
@@ -184,6 +190,12 @@ export function GraphicsSettingsModal({ open, onClose }: GraphicsSettingsModalPr
     settings.resolutionScale <= 1.0
       ? settings.resolutionScale
       : Math.min(deviceDpr, settings.resolutionScale);
+  const sdfCfg = deriveSdfQualityConfig(settings);
+  const cloudCfg = deriveCloudQualityConfig(settings);
+  const sdfTooltip = `Raymarched 3D SDF: ${sdfCfg.maxSteps} steps · ${Math.round(sdfCfg.resolutionScale * 100)}% res · ${(sdfCfg.caveDetailDistM / 1000).toFixed(1)} km caves${sdfCfg.enableAo ? ' · AO' : ''}${sdfCfg.enableSoftShadows ? ' · Soft shadows' : ''}`;
+  const cloudTooltip = cloudCfg.enabled
+    ? `Depth-aware 3D volumetric clouds: ${Math.round(cloudCfg.resolutionScale * 100)}% res · ${cloudCfg.marchSteps} march / ${cloudCfg.lightSteps} light steps${cloudCfg.enableCirrus ? ' · Cirrus' : ''}`
+    : 'Volumetric clouds disabled';
 
   return (
     <div
@@ -312,7 +324,8 @@ export function GraphicsSettingsModal({ open, onClose }: GraphicsSettingsModalPr
               onChange={(v) => updateGraphicsSettings({ propDensity: v })}
             />
             <SegmentedRow
-              label="Terrain Surface Detail"
+              label="SDF Terrain Detail"
+              title={sdfTooltip}
               value={settings.terrainDetail}
               options={TERRAIN_OPTIONS}
               onChange={(v) => updateGraphicsSettings({ terrainDetail: v })}
@@ -324,6 +337,7 @@ export function GraphicsSettingsModal({ open, onClose }: GraphicsSettingsModalPr
             <SectionTitle icon={<Cloud className="size-3" />} title="Atmosphere & Environment" />
             <SegmentedRow
               label="Volumetric Clouds"
+              title={cloudTooltip}
               value={settings.cloudsQuality}
               options={CLOUD_OPTIONS}
               onChange={(v) => updateGraphicsSettings({ cloudsQuality: v })}
