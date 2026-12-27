@@ -163,7 +163,8 @@ fn sampleClipmapAt(eastM: f32, northM: f32, maxRing: u32) -> i32 {
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
-  if (gid.x >= 160u || gid.y >= 160u || u.flags.w >= 0.5) {
+  let propDensR = clamp(u.anchorFrac.w, 0.0, 2.0);
+  if (gid.x >= 160u || gid.y >= 160u || u.flags.w >= 0.5 || propDensR <= 0.001) {
     return;
   }
 
@@ -330,7 +331,7 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
     0.04 + smoothstep(0.06, 0.50, slope) * 0.28 + lf.w * 0.20 + max(0.0, lf.z) * 0.18 + airlessBoost,
     0.0,
     0.48
-  ) * suburbRockThin;
+  ) * suburbRockThin * propDensR;
   if (hKeep > rockSuit) {
     return;
   }
@@ -368,7 +369,8 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_place_icebergs(@builtin(global_invocation_id) gid: vec3<u32>) {
-  if (gid.x >= 128u || gid.y >= 128u) {
+  let propDensI = clamp(u.anchorFrac.w, 0.0, 2.0);
+  if (gid.x >= 128u || gid.y >= 128u || propDensI <= 0.001) {
     return;
   }
   let seaLevel = u.planet.seaLevel;
@@ -463,7 +465,7 @@ fn cs_place_icebergs(@builtin(global_invocation_id) gid: vec3<u32>) {
     smootherstep(freezingK - 7.5, freezingK - 2.0, tempK) *
     (1.0 - smootherstep(freezingK + 2.5, freezingK + 12.0, tempK));
   let hKeep = hash3f(ce, cn, faceId, seed + 31489u);
-  if (bergBand <= 0.02 || hKeep > bergBand * 0.095) {
+  if (bergBand <= 0.02 || hKeep > bergBand * 0.095 * propDensI) {
     return;
   }
 
@@ -571,12 +573,15 @@ fn evalRockVertex(in: PropVSIn, instanceIdx: u32, isLod1: bool) -> RockVSOut {
 
   let baseRel = vec3<f32>(inst.posAndScale.x, inst.posAndScale.y, -inst.posAndScale.z) + u.tileRelCam.xyz;
   let camDist = length(baseRel);
-  if ((!isLod1 && camDist >= 110.0) || (isLod1 && camDist < 110.0)) {
+  let lodScaleR = select(clamp(u.north.w, 0.35, 2.5), 1.0, u.north.w <= 0.001);
+  let rockLodCut = 110.0 * lodScaleR;
+  if ((!isLod1 && camDist >= rockLodCut) || (isLod1 && camDist < rockLodCut)) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;
   }
 
-  let distFade = 1.0 - smoothstep(260.0, ROCK_SCATTER_RADIUS_M, length(baseRel.xz));
+  let rockMaxR = min(ROCK_SCATTER_RADIUS_M, ROCK_SCATTER_RADIUS_M * max(0.55, lodScaleR));
+  let distFade = 1.0 - smoothstep(rockMaxR * 0.82, rockMaxR, length(baseRel.xz));
   if (distFade <= 0.005) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;
@@ -705,12 +710,15 @@ fn evalIcebergVertex(in: PropVSIn, instanceIdx: u32, isLod1: bool) -> IceVSOut {
 
   let baseRel = vec3<f32>(inst.posAndHeight.x, inst.posAndHeight.y, -inst.posAndHeight.z) + u.tileRelCam.xyz;
   let camDist = length(baseRel);
-  if ((!isLod1 && camDist >= 480.0) || (isLod1 && camDist < 480.0)) {
+  let lodScaleI = select(clamp(u.north.w, 0.35, 2.5), 1.0, u.north.w <= 0.001);
+  let iceLodCut = 480.0 * lodScaleI;
+  if ((!isLod1 && camDist >= iceLodCut) || (isLod1 && camDist < iceLodCut)) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;
   }
 
-  let distFade = 1.0 - smoothstep(1680.0, ICE_SCATTER_RADIUS_M, length(baseRel.xz));
+  let iceMaxR = min(ICE_SCATTER_RADIUS_M, ICE_SCATTER_RADIUS_M * max(0.55, lodScaleI));
+  let distFade = 1.0 - smoothstep(iceMaxR * 0.82, iceMaxR, length(baseRel.xz));
   if (distFade <= 0.005) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;

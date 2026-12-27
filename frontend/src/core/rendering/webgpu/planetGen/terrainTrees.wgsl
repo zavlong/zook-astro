@@ -139,6 +139,10 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
+  let propDensT = clamp(u.anchorFrac.w, 0.0, 2.0);
+  if (propDensT <= 0.001) {
+    return;
+  }
   let hasBio = u.flags.x > 0.5 && u.flags.z < 0.5 && u.flags.w < 0.5;
   if (!hasBio) {
     return;
@@ -384,7 +388,7 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
     maxH = 26.0;
   }
 
-  if (hKeep > treeSuit * speciesDensity * suburbTreeThin) {
+  if (hKeep > treeSuit * speciesDensity * suburbTreeThin * propDensT) {
     return;
   }
 
@@ -449,11 +453,14 @@ fn evalTreeVertex(in: TreeVSIn, instanceIdx: u32, lodTier: u32) -> TreeVSOut {
   let baseRel = vec3<f32>(inst.posAndHeight.x, inst.posAndHeight.y, -inst.posAndHeight.z) + u.tileRelCam.xyz;
   let camDist = length(baseRel);
 
-  // 3-tier relaxed distance bands: LOD0 (0-110m), LOD1 (110-360m), LOD2 (360m+)
+  // 3-tier distance bands scaled by graphics lodDistanceScale (`u.north.w`)
+  let lodScale = select(clamp(u.north.w, 0.35, 2.5), 1.0, u.north.w <= 0.001);
+  let lod0End = 110.0 * lodScale;
+  let lod1End = 360.0 * lodScale;
   let inBand =
-    (lodTier == 0u && camDist < 110.0) ||
-    (lodTier == 1u && camDist >= 110.0 && camDist < 360.0) ||
-    (lodTier == 2u && camDist >= 360.0);
+    (lodTier == 0u && camDist < lod0End) ||
+    (lodTier == 1u && camDist >= lod0End && camDist < lod1End) ||
+    (lodTier == 2u && camDist >= lod1End);
   if (!inBand) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     out.relPos = baseRel;
@@ -467,7 +474,7 @@ fn evalTreeVertex(in: TreeVSIn, instanceIdx: u32, lodTier: u32) -> TreeVSOut {
   // Smooth circular rim fade around expanded camera-centered scatter footprint
   let horizFromCam = length(baseRel.xz);
   let rimFade = 1.0 - smootherstep(1220.0, TREE_SCATTER_RADIUS_M, horizFromCam);
-  let distFade = (1.0 - smoothstep(2400.0, 3600.0, camDist)) * rimFade;
+  let distFade = (1.0 - smoothstep(2400.0 * lodScale, 3600.0 * lodScale, camDist)) * rimFade;
   if (distFade <= 0.005) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     out.relPos = baseRel;

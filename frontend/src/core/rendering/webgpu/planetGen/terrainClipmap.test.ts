@@ -20,9 +20,9 @@ describe('Stage 5 nested 12-ring geo-clipmaps', () => {
 
     expect(mesh.solidIndexCount).toBe((expectedSurfaceQuads + expectedSkirtQuads) * 6);
     expect(mesh.hollowIndexCount).toBe((expectedSurfaceQuads - expectedHoleQuads + expectedSkirtQuads) * 6);
-    expect(mesh.centerGridCoords.length).toBe(11);
-    expect(mesh.centerGridCoords[0]).toBe(-10);
-    expect(mesh.centerGridCoords[10]).toBe(10);
+    expect(mesh.centerGridCoords.length).toBe(25);
+    expect(mesh.centerGridCoords[0]).toBe(-24);
+    expect(mesh.centerGridCoords[24]).toBe(24);
 
     for (let i = 0; i < mesh.solidIndexCount; i++) {
       expect(mesh.solidIndices[i]).toBeLessThan(mesh.vertexCount);

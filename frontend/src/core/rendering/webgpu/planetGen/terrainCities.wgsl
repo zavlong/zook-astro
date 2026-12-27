@@ -722,12 +722,15 @@ fn evalCityVS(in: CityVSIn, iid: u32, isLod1: bool) -> CityVSOut {
 
   let baseRel = vec3<f32>(inst.posAndHeight.x, inst.posAndHeight.y, -inst.posAndHeight.z) + u.tileRelCam.xyz;
   let camDist = length(baseRel);
-  if ((!isLod1 && camDist >= 720.0) || (isLod1 && (camDist < 720.0 || camDist >= CITY_SCATTER_RADIUS_M))) {
+  let lodScaleC = select(clamp(u.north.w, 0.35, 2.5), 1.0, u.north.w <= 0.001);
+  let cityLodCut = 720.0 * lodScaleC;
+  let cityMaxR = min(CITY_SCATTER_RADIUS_M, CITY_SCATTER_RADIUS_M * max(0.55, lodScaleC));
+  if ((!isLod1 && camDist >= cityLodCut) || (isLod1 && (camDist < cityLodCut || camDist >= cityMaxR))) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;
   }
 
-  let distFade = (1.0 - smoothstep(1260.0, CITY_SCATTER_RADIUS_M, camDist)) * altFade;
+  let distFade = (1.0 - smoothstep(cityMaxR * 0.80, cityMaxR, camDist)) * altFade;
   if (distFade <= 0.005) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;

@@ -33,6 +33,8 @@ import {
   multiplyMat4,
   parallelTransportTangentBasis,
   sampleCenterHeightBilinear,
+  stepDampedVelocity,
+  stepSmoothGroundFloor,
   tangentFrameToLatLonDeg,
 } from './terrainFloatingOrigin';
 
@@ -238,7 +240,8 @@ describe('Stage 5 floating-origin tangent frame & terrain patch mesh', () => {
     expect(mesh.vertices[edgeMidIdx]).toBeCloseTo(-DEFAULT_PATCH_OUTER_SPAN_M, 1);
 
     expect(mesh.centerGridCoords.length).toBe(CENTER_HEIGHT_SIDE);
-    const innerCellSpacing = mesh.centerGridCoords[6] - mesh.centerGridCoords[5];
+    const midIdx = Math.floor(CENTER_HEIGHT_SIDE / 2);
+    const innerCellSpacing = mesh.centerGridCoords[midIdx + 1] - mesh.centerGridCoords[midIdx];
     expect(innerCellSpacing).toBeLessThan(5.0);
     expect(mesh.centerGridCoords[CENTER_HEIGHT_SIDE - 1]).toBeGreaterThan(DEFAULT_SNAP_THRESHOLD_M);
     expect(mesh.centerGridCoords[0]).toBeLessThan(-DEFAULT_SNAP_THRESHOLD_M);
@@ -460,5 +463,68 @@ describe('Stage 5 floating-origin tangent frame & terrain patch mesh', () => {
     expect(computeLocalSkyOpacity(0.1, false)).toBeLessThan(computeLocalSkyOpacity(0.3, false));
     expect(computeLocalSkyOpacity(0.3, false)).toBeLessThan(computeLocalSkyOpacity(1.0, false));
     expect(computeLocalSkyOpacity(1.0, false)).toBeLessThan(computeLocalSkyOpacity(10.0, false));
+  });
+
+  it('smooths First-Person velocity monotonically and frame-rate-independently', () => {
+    // 1 step of 0.1s vs 10 steps of 0.01s must produce the exact same velocity
+    const oneStep = stepDampedVelocity(0, 0, 10, -5, 0.1, 12);
+    let ve = 0;
+    let vn = 0;
+    let prevMag = 0;
+    for (let i = 0; i < 10; i++) {
+      [ve, vn] = stepDampedVelocity(ve, vn, 10, -5, 0.01, 12);
+      const mag = Math.hypot(ve, vn);
+      expect(mag).toBeGreaterThan(prevMag);
+      prevMag = mag;
+    }
+    expect(ve).toBeCloseTo(oneStep[0], 6);
+    expect(vn).toBeCloseTo(oneStep[1], 6);
+
+    // Smooth deceleration back toward zero
+    const [de, dn] = stepDampedVelocity(ve, vn, 0, 0, 0.1, 12);
+    expect(Math.hypot(de, dn)).toBeLessThan(Math.hypot(ve, vn));
+    expect(Math.hypot(de, dn)).toBeGreaterThan(0);
+  });
+
+  it('smooths First-Person ground floor with uphill anti-clip clamping', () => {
+    // Gentle slope rises smoothly and frame-rate-independently
+    const oneStep = stepSmoothGroundFloor(0, 0.5, 0.1, 1.7, 16);
+    let f = 0;
+    for (let i = 0; i < 10; i++) {
+      f = stepSmoothGroundFloor(f, 0.5, 0.01, 1.7, 16);
+    }
+    expect(f).toBeCloseTo(oneStep, 6);
+    expect(f).toBeGreaterThan(0);
+    expect(f).toBeLessThan(0.5);
+
+    // Steep sudden uphill cliff clamps so eye never clips deeply below terrain
+    const cliffClamped = stepSmoothGroundFloor(0, 5.0, 0.016, 1.7, 16);
+    expect(cliffClamped).toBeGreaterThanOrEqual(5.0 - Math.max(0.35, 1.7 * 0.35) - 1e-6);
+
+    // Downhill settles smoothly without snapping immediately
+    const downhill = stepSmoothGroundFloor(5.0, 0.0, 0.016, 1.7, 16);
+    expect(downhill).toBeLessThan(5.0);
+    expect(downhill).toBeGreaterThan(3.0);
+  });
+
+  it('samples widened 25×25 center height window smoothly across ±24 m', () => {
+    expect(CENTER_HEIGHT_SIDE).toBe(25);
+    const coords = new Float32Array(CENTER_HEIGHT_SIDE);
+    for (let i = 0; i < CENTER_HEIGHT_SIDE; i++) coords[i] = (i - 12) * 2.0;
+    const heights = new Float32Array(CENTER_HEIGHT_SIDE * CENTER_HEIGHT_SIDE);
+    for (let iz = 0; iz < CENTER_HEIGHT_SIDE; iz++) {
+      for (let ix = 0; ix < CENTER_HEIGHT_SIDE; ix++) {
+        // Linear ramp h = 0.25 * east - 0.15 * north + 10
+        heights[iz * CENTER_HEIGHT_SIDE + ix] = 10 + 0.25 * coords[ix] - 0.15 * coords[iz];
+      }
+    }
+    expect(sampleCenterHeightBilinear(heights, coords, -20.5, 15.25)).toBeCloseTo(
+      10 + 0.25 * -20.5 - 0.15 * 15.25,
+      5
+    );
+    expect(sampleCenterHeightBilinear(heights, coords, 23.0, -23.0)).toBeCloseTo(
+      10 + 0.25 * 23.0 - 0.15 * -23.0,
+      5
+    );
   });
 });

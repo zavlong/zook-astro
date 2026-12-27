@@ -102,8 +102,17 @@ import {
   isBoxInsideFrustum,
   multiplyMat4,
   sampleCenterHeightBilinear,
+  stepDampedVelocity,
+  stepSmoothGroundFloor,
   tangentFrameToLatLonDeg,
 } from './terrainFloatingOrigin';
+import {
+  cloudsQualityToInt,
+  computeEffectivePixelRatio,
+  getGraphicsSettings,
+  packTerrainGraphicsFlags,
+} from '../../graphicsSettings';
+import { recordGpuFrame } from '../createWebGPURenderer';
 
 export interface TerrainViewportCanvasHandle {
   capturePngDataUrl: () => string | null;
@@ -420,7 +429,13 @@ export const TerrainViewportCanvas = React.forwardRef<
     const stateRef = useRef<{
       frame: TangentFrame;
       groundHeightM: number;
+      smoothSurfaceFloorM: number;
+      smoothFloorInitialized: boolean;
+      lastCameraMode: TerrainCameraMode;
+      lastDivingActive: boolean;
       centerHeights: Float32Array | null;
+      centerHeightsOriginE: number;
+      centerHeightsOriginN: number;
       ring0OriginE: number;
       ring0OriginN: number;
       prevRingSnaps: Array<[number, number]> | null;
@@ -429,6 +444,16 @@ export const TerrainViewportCanvas = React.forwardRef<
       analyticProbeN: number;
       lastProbeReqE: number;
       lastProbeReqN: number;
+      velEastMps: number;
+      velNorthMps: number;
+      smoothDt: number;
+      lastPropScatterE: number;
+      lastPropScatterN: number;
+      lastPropDensity: number;
+      lastEmittedLat: number;
+      lastEmittedLon: number;
+      lastMovingCoordsFlush: boolean;
+      lastSampleQueryMs: number;
       orbitYaw: number;
       orbitPitch: number;
       orbitDistM: number;
@@ -458,7 +483,13 @@ export const TerrainViewportCanvas = React.forwardRef<
     }>({
       frame: createTangentFrameFromLatLon(initialCoords.lat, initialCoords.lon),
       groundHeightM: 0,
+      smoothSurfaceFloorM: 0,
+      smoothFloorInitialized: false,
+      lastCameraMode: cameraMode,
+      lastDivingActive: false,
       centerHeights: null,
+      centerHeightsOriginE: 0,
+      centerHeightsOriginN: 0,
       ring0OriginE: 0,
       ring0OriginN: 0,
       prevRingSnaps: null,
@@ -467,6 +498,16 @@ export const TerrainViewportCanvas = React.forwardRef<
       analyticProbeN: NaN,
       lastProbeReqE: NaN,
       lastProbeReqN: NaN,
+      velEastMps: 0,
+      velNorthMps: 0,
+      smoothDt: 0,
+      lastPropScatterE: NaN,
+      lastPropScatterN: NaN,
+      lastPropDensity: -1,
+      lastEmittedLat: NaN,
+      lastEmittedLon: NaN,
+      lastMovingCoordsFlush: false,
+      lastSampleQueryMs: 0,
       orbitYaw: 0.65,
       orbitPitch: 0.56,
       orbitDistM: 7500,
@@ -575,6 +616,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       centerHeightsGpuBuf: GPUBuffer;
       centerHeightsReadBuf: GPUBuffer;
       centerReadInFlight: boolean;
+      centerReadPending: boolean;
       destroyed: boolean;
       terrainBuf: GPUBuffer;
       cityPointsBuf: GPUBuffer;
@@ -744,6 +786,13 @@ export const TerrainViewportCanvas = React.forwardRef<
         s.lastInitLat = initialCoords.lat;
         s.lastInitLon = initialCoords.lon;
         s.centerHeights = null;
+        s.centerHeightsOriginE = 0;
+        s.centerHeightsOriginN = 0;
+        s.smoothFloorInitialized = false;
+        s.velEastMps = 0;
+        s.velNorthMps = 0;
+        s.lastPropScatterE = NaN;
+        s.lastPropScatterN = NaN;
         s.prevRingSnaps = null;
         s.analyticProbeH = null;
         s.lastProbeReqE = NaN;
@@ -817,12 +866,12 @@ export const TerrainViewportCanvas = React.forwardRef<
         });
         const centerHeightsGpuBuf = ctx.device.createBuffer({
           label: 'terrainCenterHeightsGpuBuf',
-          size: 512, // 11×11 f32 (484 bytes) rounded up to 512 bytes
+          size: 2560, // 25×25 f32 (2500 bytes) rounded up to 2560 bytes
           usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
         });
         const centerHeightsReadBuf = ctx.device.createBuffer({
           label: 'terrainCenterHeightsReadBuf',
-          size: 512,
+          size: 2560,
           usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
         });
         const terrainBuf = ctx.device.createBuffer({
@@ -906,6 +955,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           centerHeightsGpuBuf,
           centerHeightsReadBuf,
           centerReadInFlight: false,
+          centerReadPending: false,
           destroyed: false,
           terrainBuf,
           cityPointsBuf,
@@ -998,8 +1048,15 @@ export const TerrainViewportCanvas = React.forwardRef<
       let prevTime = performance.now();
 
       const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          stateRef.current.keys.clear();
+          return;
+        }
         const tag = (e.target as HTMLElement | null)?.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"]')) {
+          return;
+        }
         if (
           [
             'KeyW',
@@ -1026,20 +1083,29 @@ export const TerrainViewportCanvas = React.forwardRef<
       const onKeyUp = (e: KeyboardEvent) => {
         stateRef.current.keys.delete(e.code);
       };
+      const onWindowBlur = () => {
+        stateRef.current.keys.clear();
+        stateRef.current.dragging = false;
+      };
       window.addEventListener('keydown', onKeyDown);
       window.addEventListener('keyup', onKeyUp);
+      window.addEventListener('blur', onWindowBlur);
 
       const frameTick = (now: number) => {
         rafId = requestAnimationFrame(frameTick);
         const g = gpuRef.current;
         const canvas = canvasRef.current;
         if (!g || !canvas) return;
-
-        const dt = Math.min(0.05, Math.max(0.001, (now - prevTime) * 0.001));
-        prevTime = now;
+        recordGpuFrame(now);
 
         const s = stateRef.current;
         const p = latestPropsRef.current;
+        const gfx = getGraphicsSettings();
+
+        const rawDt = Math.min(0.05, Math.max(0.001, (now - prevTime) * 0.001));
+        prevTime = now;
+        s.smoothDt = s.smoothDt > 0 ? s.smoothDt + (rawDt - s.smoothDt) * 0.35 : rawDt;
+        const dt = s.smoothDt;
         s.timeSec += dt;
 
         // Horizontal movement in local (east, north) basis
@@ -1057,80 +1123,126 @@ export const TerrainViewportCanvas = React.forwardRef<
         if (s.keys.has('KeyE') || s.keys.has('Space')) moveVert += 1;
         if (s.keys.has('KeyQ') || s.keys.has('KeyC') || s.keys.has('ControlLeft')) moveVert -= 1;
 
-        if (moveFwd !== 0 || moveRight !== 0 || moveVert !== 0) {
-          const boost = s.keys.has('ShiftLeft') || s.keys.has('ShiftRight') ? 5.0 : 1.0;
-          const baseSpeed =
-            p.cameraMode === 'overview'
-              ? Math.max(120, s.orbitDistM * 0.65)
-              : Math.max(18, p.eyeHeightM * 2.2);
-          const stepM = baseSpeed * boost * dt;
+        const isFp = p.cameraMode === 'first-person';
+        const boost = s.keys.has('ShiftLeft') || s.keys.has('ShiftRight') ? (isFp ? 4.5 : 5.0) : 1.0;
+        const baseSpeed =
+          p.cameraMode === 'overview'
+            ? Math.max(120, s.orbitDistM * 0.65)
+            : (p.eyeHeightM <= 3 ? 9.0 : Math.max(14, p.eyeHeightM * 1.4)) * gfx.walkSpeedScale;
+        const stepM = baseSpeed * boost * dt;
 
-          if (hasOceanSurface) {
-            if (p.cameraMode === 'first-person') {
-              const maxDive = Math.max(0, -s.groundHeightM);
-              if (moveVert !== 0 && (s.groundHeightM < -0.5 || s.fpDiveDepthM > 0.01)) {
-                s.fpDiveDepthM = clamp(s.fpDiveDepthM - moveVert * stepM * 0.9, 0, maxDive);
-              }
-              if (
-                moveFwd !== 0 &&
-                s.groundHeightM < -0.5 &&
-                (s.fpDiveDepthM > 0.05 || (s.fpPitch < -0.18 && moveFwd > 0))
-              ) {
-                s.fpDiveDepthM = clamp(
-                  s.fpDiveDepthM - Math.sin(s.fpPitch) * moveFwd * stepM * 0.85,
-                  0,
-                  maxDive
-                );
-              }
-            } else {
-              const maxOvDive = Math.max(0, -s.groundHeightM - 15);
-              if (moveVert !== 0) {
-                s.overviewDiveM = clamp(s.overviewDiveM - moveVert * stepM * 0.45, 0, maxOvDive);
-              }
+        if (hasOceanSurface) {
+          if (isFp) {
+            const maxDive = Math.max(0, -s.groundHeightM);
+            if (moveVert !== 0 && (s.groundHeightM < -0.5 || s.fpDiveDepthM > 0.01)) {
+              s.fpDiveDepthM = clamp(s.fpDiveDepthM - moveVert * stepM * 0.9, 0, maxDive);
+            }
+            if (
+              moveFwd !== 0 &&
+              s.groundHeightM < -0.5 &&
+              (s.fpDiveDepthM > 0.05 || (s.fpPitch < -0.18 && moveFwd > 0))
+            ) {
+              s.fpDiveDepthM = clamp(
+                s.fpDiveDepthM - Math.sin(s.fpPitch) * moveFwd * stepM * 0.85,
+                0,
+                maxDive
+              );
             }
           } else {
-            s.fpDiveDepthM = 0;
-            s.overviewDiveM = 0;
+            const maxOvDive = Math.max(0, -s.groundHeightM - 15);
+            if (moveVert !== 0) {
+              s.overviewDiveM = clamp(s.overviewDiveM - moveVert * stepM * 0.45, 0, maxOvDive);
+            }
+          }
+        } else {
+          s.fpDiveDepthM = 0;
+          s.overviewDiveM = 0;
+        }
+
+        // Smooth damped horizontal velocity (zero instant stop/start jerks)
+        let targetVelE = 0;
+        let targetVelN = 0;
+        if (moveFwd !== 0 || moveRight !== 0) {
+          const yaw = p.cameraMode === 'overview' ? s.orbitYaw : s.fpYaw;
+          const fx = Math.sin(yaw);
+          const fz = Math.cos(yaw);
+          const rx = Math.cos(yaw);
+          const rz = -Math.sin(yaw);
+          const len = Math.hypot(moveFwd, moveRight) || 1;
+          const speedMps = baseSpeed * boost;
+          targetVelE = ((fx * moveFwd + rx * moveRight) / len) * speedMps;
+          targetVelN = ((fz * moveFwd + rz * moveRight) / len) * speedMps;
+        }
+        if (isFp) {
+          const [ve, vn] = stepDampedVelocity(s.velEastMps, s.velNorthMps, targetVelE, targetVelN, dt, 12.0);
+          s.velEastMps = Math.abs(ve) < 0.005 && targetVelE === 0 ? 0 : ve;
+          s.velNorthMps = Math.abs(vn) < 0.005 && targetVelN === 0 ? 0 : vn;
+        } else {
+          s.velEastMps = targetVelE;
+          s.velNorthMps = targetVelN;
+        }
+
+        const speedNow = Math.hypot(s.velEastMps, s.velNorthMps);
+        if (speedNow > 0.01) {
+          const dEast = s.velEastMps * dt;
+          const dNorth = s.velNorthMps * dt;
+          const next = advanceAndRecenterTangentFrame(
+            s.frame,
+            dEast,
+            dNorth,
+            p.resolvedRadiusM,
+            CLIPMAP_REANCHOR_THRESHOLD_M
+          );
+          s.frame = next.frame;
+          if (next.recentered) {
+            s.prevRingSnaps = null;
+            s.centerHeights = null;
+            s.smoothFloorInitialized = false;
+            s.lastPropScatterE = NaN;
+            s.lastPropScatterN = NaN;
+            s.analyticProbeH = null;
+            s.lastProbeReqE = NaN;
+            sampleGroundHeight(false);
           }
 
-          if (moveFwd !== 0 || moveRight !== 0) {
-            const yaw = p.cameraMode === 'overview' ? s.orbitYaw : s.fpYaw;
-            // Forward direction in (east, north): (sin(yaw), cos(yaw))
-            const fx = Math.sin(yaw);
-            const fz = Math.cos(yaw);
-            const rx = Math.cos(yaw);
-            const rz = -Math.sin(yaw);
-            const len = Math.hypot(moveFwd, moveRight) || 1;
-            const dEast = ((fx * moveFwd + rx * moveRight) / len) * stepM;
-            const dNorth = ((fz * moveFwd + rz * moveRight) / len) * stepM;
-            const next = advanceAndRecenterTangentFrame(
-              s.frame,
-              dEast,
-              dNorth,
-              p.resolvedRadiusM,
-              CLIPMAP_REANCHOR_THRESHOLD_M
-            );
-            s.frame = next.frame;
-            if (next.recentered) {
-              s.prevRingSnaps = null;
-              s.analyticProbeH = null;
-              s.lastProbeReqE = NaN;
+          s.lastMovingCoordsFlush = true;
+          if (now - s.lastReportMs > 600) {
+            s.lastReportMs = now;
+            const ll = tangentFrameToLatLonDeg(s.frame, p.resolvedRadiusM);
+            const rLat = +ll.lat.toFixed(2);
+            const rLon = +ll.lon.toFixed(2);
+            s.lastInitLat = ll.lat;
+            s.lastInitLon = ll.lon;
+            if (rLat !== s.lastEmittedLat || rLon !== s.lastEmittedLon) {
+              s.lastEmittedLat = rLat;
+              s.lastEmittedLon = rLon;
+              p.onCoordsChange?.({ lat: rLat, lon: rLon });
+            }
+            if (
+              now - s.lastSampleQueryMs > 1200 &&
+              (!Number.isFinite(s.lastQueryLat) ||
+                Math.hypot(ll.lat - s.lastQueryLat, ll.lon - s.lastQueryLon) >= 0.04)
+            ) {
+              s.lastSampleQueryMs = now;
               sampleGroundHeight(false);
             }
-
-            if (now - s.lastReportMs > 180) {
-              s.lastReportMs = now;
-              const ll = tangentFrameToLatLonDeg(s.frame, p.resolvedRadiusM);
-              s.lastInitLat = ll.lat;
-              s.lastInitLon = ll.lon;
-              p.onCoordsChange?.({ lat: +ll.lat.toFixed(2), lon: +ll.lon.toFixed(2) });
-              sampleGroundHeight(false);
-            }
+          }
+        } else if (s.lastMovingCoordsFlush) {
+          s.lastMovingCoordsFlush = false;
+          const ll = tangentFrameToLatLonDeg(s.frame, p.resolvedRadiusM);
+          const rLat = +ll.lat.toFixed(2);
+          const rLon = +ll.lon.toFixed(2);
+          s.lastInitLat = ll.lat;
+          s.lastInitLon = ll.lon;
+          if (rLat !== s.lastEmittedLat || rLon !== s.lastEmittedLon) {
+            s.lastEmittedLat = rLat;
+            s.lastEmittedLon = rLon;
+            p.onCoordsChange?.({ lat: rLat, lon: rLon });
           }
         }
 
-        // DPR-safe canvas & depth buffer resize
-        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        // DPR-safe canvas & depth buffer resize driven by live Graphics Settings
+        const dpr = computeEffectivePixelRatio(gfx, window.devicePixelRatio || 1);
         const w = Math.max(2, Math.round((canvas.clientWidth || 640) * dpr));
         const h = Math.max(2, Math.round((canvas.clientHeight || 360) * dpr));
         if (canvas.width !== w || canvas.height !== h) {
@@ -1148,22 +1260,18 @@ export const TerrainViewportCanvas = React.forwardRef<
           g.depthH = h;
         }
 
-        // First-Person camera height comes from the continuous analytic GPU probe (fallback: Ring 0 2 m window)
-        if (
-          p.cameraMode === 'first-person' &&
-          s.analyticProbeH !== null &&
-          Math.hypot(s.frame.camOffsetEastM - s.analyticProbeE, s.frame.camOffsetNorthM - s.analyticProbeN) < 1.5
-        ) {
-          s.groundHeightM = s.analyticProbeH;
-        } else if (s.centerHeights) {
+        // Zero-latency bilinear sampling from the widened 25×25 Ring 0 window (atomic origin!)
+        if (s.centerHeights) {
           s.groundHeightM = sampleCenterHeightBilinear(
             s.centerHeights,
             g.res.centerGridCoords,
-            s.frame.camOffsetEastM - s.ring0OriginE,
-            s.frame.camOffsetNorthM - s.ring0OriginN
+            s.frame.camOffsetEastM - s.centerHeightsOriginE,
+            s.frame.camOffsetNorthM - s.centerHeightsOriginN
           );
+        } else if (s.analyticProbeH !== null) {
+          s.groundHeightM = s.analyticProbeH;
         }
-        if (s.centerHeights && now - s.lastElevEmitMs > 120) {
+        if (s.centerHeights && now - s.lastElevEmitMs > 500) {
           s.lastElevEmitMs = now;
           emitLiveGroundTelemetry(false);
         }
@@ -1209,12 +1317,36 @@ export const TerrainViewportCanvas = React.forwardRef<
           }
         }
 
+        // Smooth First-Person vertical ground tracking with uphill anti-clip clamp
+        const divingNow = isFp ? s.fpDiveDepthM > 0.01 : s.overviewDiveM > 0.5;
+        if (p.cameraMode !== s.lastCameraMode || divingNow !== s.lastDivingActive) {
+          s.lastCameraMode = p.cameraMode;
+          s.lastDivingActive = divingNow;
+          s.smoothFloorInitialized = false;
+        }
+        let cameraFloorM = surfaceFloorM;
+        if (isFp) {
+          if (!s.smoothFloorInitialized) {
+            s.smoothSurfaceFloorM = surfaceFloorM;
+            s.smoothFloorInitialized = true;
+          } else {
+            s.smoothSurfaceFloorM = stepSmoothGroundFloor(
+              s.smoothSurfaceFloorM,
+              surfaceFloorM,
+              dt,
+              effectiveEyeM,
+              16.0
+            );
+          }
+          cameraFloorM = s.smoothSurfaceFloorM;
+        }
+
         // Authoritative f64 planet-centered camera & CPU-side f32(tileOrigin_f64 - camPos_f64)
         const maxElevM = p.params.maxElevationMeters ?? DEFAULT_MAX_ELEVATION_METERS;
         const camState = computePlanetCameraState(
           s.frame,
           p.resolvedRadiusM,
-          surfaceFloorM,
+          cameraFloorM,
           p.cameraMode,
           s.orbitYaw,
           s.orbitPitch,
@@ -1291,7 +1423,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         writeHex4(sf, 64, p.palette.oceanDeepHex, underwaterDepthM);
         sf[68] = p.resolvedRadiusM * 0.001;
         sf[69] = p.palette.isNoSurface ? 1 : 0;
-        sf[70] = 0;
+        sf[70] = cloudsQualityToInt(gfx.cloudsQuality);
         sf[71] = 0;
         g.skyU32.set(g.paramsStaging.u32, 72); // bytes 288..351
         g.ctx.device.queue.writeBuffer(g.skyBuf, 0, g.skyStaging);
@@ -1304,7 +1436,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         tu.set(g.paramsStaging.u32, 16); // bytes 64..127
         tf[32] = s.frame.anchorDir[0]; tf[33] = s.frame.anchorDir[1]; tf[34] = s.frame.anchorDir[2]; tf[35] = p.resolvedRadiusM;
         tf[36] = s.frame.east[0]; tf[37] = s.frame.east[1]; tf[38] = s.frame.east[2]; tf[39] = localRefAltM;
-        tf[40] = s.frame.north[0]; tf[41] = s.frame.north[1]; tf[42] = s.frame.north[2]; tf[43] = 0;
+        tf[40] = s.frame.north[0]; tf[41] = s.frame.north[1]; tf[42] = s.frame.north[2]; tf[43] = gfx.lodDistanceScale;
         tf[44] = camState.camHeightM; tf[45] = localSkyOpacity; tf[46] = localPressureBar; tf[47] = s.timeSec;
         tf[48] = sunLocal[0]; tf[49] = sunLocal[1]; tf[50] = sunLocal[2]; tf[51] = p.palette.freezingPointK;
         tf[52] = p.palette.hasBiosphere ? 1.0 : 0.0;
@@ -1324,8 +1456,8 @@ export const TerrainViewportCanvas = React.forwardRef<
         tf[93] = p.displayLayer ?? 0;
         tf[94] = CLIPMAP_BAKE_STRIDE;
         tf[95] = reliefBounds.skirtDropM;
-        ti[96] = cellOrigin.cell[0]; ti[97] = cellOrigin.cell[1]; ti[98] = cellOrigin.cell[2]; ti[99] = 0;
-        tf[100] = cellOrigin.frac[0]; tf[101] = cellOrigin.frac[1]; tf[102] = cellOrigin.frac[2]; tf[103] = 0;
+        ti[96] = cellOrigin.cell[0]; ti[97] = cellOrigin.cell[1]; ti[98] = cellOrigin.cell[2]; ti[99] = packTerrainGraphicsFlags(gfx);
+        tf[100] = cellOrigin.frac[0]; tf[101] = cellOrigin.frac[1]; tf[102] = cellOrigin.frac[2]; tf[103] = gfx.propDensity;
         const profile = resolveColonyEconomyProfile(p.colonyDesignation, p.colonyPhenotypeId);
         const ruralSigned = encodeRuralIntensity(
           p.colonyPopulation,
@@ -1438,15 +1570,18 @@ export const TerrainViewportCanvas = React.forwardRef<
           s.frame.anchorDir[2].toFixed(7),
         ].join('|');
 
-        const drawTrees = !p.palette.isNoSurface && !p.palette.isMolten && p.palette.hasBiosphere;
-        const drawRocks = !p.palette.isNoSurface;
+        const propsActive = gfx.propDensity > 0.001;
+        const drawTrees = propsActive && !p.palette.isNoSurface && !p.palette.isMolten && p.palette.hasBiosphere;
+        const drawRocks = propsActive && !p.palette.isNoSurface;
         const drawIcebergs =
+          propsActive &&
           !p.palette.isNoSurface &&
           !p.palette.isMolten &&
           p.palette.hasLiquid &&
           p.params.seaLevel > 0.001 &&
           p.palette.freezingPointK > 1;
         const drawMarineFlora =
+          propsActive &&
           !p.palette.isNoSurface &&
           !p.palette.isMolten &&
           p.palette.hasBiosphere &&
@@ -1474,15 +1609,27 @@ export const TerrainViewportCanvas = React.forwardRef<
           s.prevRingSnaps,
           needsFullRebake
         );
+        // Only run the initial 1-thread analytic probe before the widened 25×25 Ring 0 window arrives
         const shouldProbe =
           !g.probeReadInFlight &&
-          (needsFullRebake ||
-            (p.cameraMode === 'first-person' &&
-              (!Number.isFinite(s.lastProbeReqE) ||
-                Math.hypot(s.frame.camOffsetEastM - s.lastProbeReqE, s.frame.camOffsetNorthM - s.lastProbeReqN) > 0.25)));
+          !s.centerHeights &&
+          (needsFullRebake || !Number.isFinite(s.lastProbeReqE));
 
         let shouldMapCenter = false;
+        let centerCopySnapE = 0;
+        let centerCopySnapN = 0;
         let shouldMapProbe = false;
+        const propMovedM = Number.isFinite(s.lastPropScatterE)
+          ? Math.hypot(clipUpdate.rings[0].snapEastM - s.lastPropScatterE, clipUpdate.rings[0].snapNorthM - s.lastPropScatterN)
+          : Infinity;
+        const propsNeedScatter = Boolean(
+          g.propRes &&
+            g.propState &&
+            (needsFullRebake ||
+              !Number.isFinite(s.lastPropScatterE) ||
+              propMovedM >= 64.0 ||
+              Math.abs(gfx.propDensity - s.lastPropDensity) > 0.001)
+        );
         if (clipUpdate.anyDirty || shouldProbe) {
           const bf = g.bakeF32;
           const bu = g.bakeU32;
@@ -1532,29 +1679,23 @@ export const TerrainViewportCanvas = React.forwardRef<
           cPass2.dispatchWorkgroups(wg, wg, CLIPMAP_RING_COUNT);
           cPass2.end();
 
-          // Pass 3: GPU-driven placement of biome trees (16m), rocks (4m), and icebergs (32m)
-          if (g.propRes && g.propState) {
-            const rocksDirty =
-              needsFullRebake ||
-              clipUpdate.rings[0].dirty ||
-              clipUpdate.rings[1].dirty ||
-              clipUpdate.rings[2].dirty ||
-              clipUpdate.rings[3].dirty;
-            dispatchPropPlacement(g.ctx.device, enc, g.propRes, g.propState, {
-              drawTrees,
-              drawRocks,
-              drawIcebergs,
-              drawMarineFlora,
-              drawCities,
-              treesDirty: clipUpdate.treesDirty,
-              rocksDirty,
-            });
-          }
-
-          if (clipUpdate.rings[0].dirty && !g.centerReadInFlight) {
-            enc.copyBufferToBuffer(g.centerHeightsGpuBuf, 0, g.centerHeightsReadBuf, 0, 512);
-            shouldMapCenter = true;
-            g.centerReadInFlight = true;
+          const centerDistFromOrigin = Math.hypot(
+            clipUpdate.rings[0].snapEastM - s.centerHeightsOriginE,
+            clipUpdate.rings[0].snapNorthM - s.centerHeightsOriginN
+          );
+          const wantCenterRead =
+            needsFullRebake || !s.centerHeights || centerDistFromOrigin >= 12.0 || g.centerReadPending;
+          if (wantCenterRead) {
+            if (!g.centerReadInFlight) {
+              centerCopySnapE = clipUpdate.rings[0].snapEastM;
+              centerCopySnapN = clipUpdate.rings[0].snapNorthM;
+              enc.copyBufferToBuffer(g.centerHeightsGpuBuf, 0, g.centerHeightsReadBuf, 0, 2560);
+              shouldMapCenter = true;
+              g.centerReadInFlight = true;
+              g.centerReadPending = false;
+            } else if (centerDistFromOrigin >= 12.0) {
+              g.centerReadPending = true;
+            }
           }
         } else if (shouldProbe) {
           s.lastProbeReqE = s.frame.camOffsetEastM;
@@ -1567,6 +1708,22 @@ export const TerrainViewportCanvas = React.forwardRef<
           enc.copyBufferToBuffer(g.groundProbeGpuBuf, 0, g.groundProbeReadBuf, 0, 16);
           shouldMapProbe = true;
           g.probeReadInFlight = true;
+        }
+
+        // Pass 3: Decoupled GPU-driven prop scatter (re-runs every 64 m walked or on density change, keeping cityFootprintGrid synced)
+        if (propsNeedScatter && g.propRes && g.propState) {
+          dispatchPropPlacement(g.ctx.device, enc, g.propRes, g.propState, {
+            drawTrees,
+            drawRocks,
+            drawIcebergs,
+            drawMarineFlora,
+            drawCities,
+            treesDirty: true,
+            rocksDirty: true,
+          });
+          s.lastPropScatterE = clipUpdate.rings[0].snapEastM;
+          s.lastPropScatterN = clipUpdate.rings[0].snapNorthM;
+          s.lastPropDensity = gfx.propDensity;
         }
 
         const pass = enc.beginRenderPass({
@@ -1610,7 +1767,9 @@ export const TerrainViewportCanvas = React.forwardRef<
           );
         }
 
-        // Draw 12 nested geo-clipmap rings (Ring 0 solid, Rings 1..11 hollow donuts with skirts)
+        // Draw 12 nested geo-clipmap rings (skip farthest 2 rings in First-Person Low terrainDetail)
+        const maxActiveRing =
+          isFp && gfx.terrainDetail === 'low' ? CLIPMAP_RING_COUNT - 2 : CLIPMAP_RING_COUNT;
         pass.setPipeline(g.res.terrainPipeline);
         pass.setBindGroup(0, g.terrainBG);
         if (visibleRings[0]) {
@@ -1618,7 +1777,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           pass.drawIndexed(g.res.solidIndexCount, 1, 0, 0, 0);
         }
         pass.setIndexBuffer(g.res.hollowIndexBuf, 'uint32');
-        for (let L = 1; L < CLIPMAP_RING_COUNT; L++) {
+        for (let L = 1; L < maxActiveRing; L++) {
           if (visibleRings[L]) {
             pass.drawIndexed(g.res.hollowIndexCount, 1, 0, 0, L);
           }
@@ -1660,18 +1819,23 @@ export const TerrainViewportCanvas = React.forwardRef<
         g.ctx.device.queue.submit([enc.finish()]);
 
         if (shouldMapCenter) {
+          const snapE = centerCopySnapE;
+          const snapN = centerCopySnapN;
           g.centerHeightsReadBuf
             .mapAsync(GPUMapMode.READ)
             .then(() => {
               if (g.destroyed) return;
-              const copy = new Float32Array(g.centerHeightsReadBuf.getMappedRange(0, 121 * 4).slice(0));
+              const copy = new Float32Array(g.centerHeightsReadBuf.getMappedRange(0, 625 * 4).slice(0));
               g.centerHeightsReadBuf.unmap();
+              // Atomic swap of height grid AND its exact origin prevents sawtooth jumps on Ring 0 snap
               stateRef.current.centerHeights = copy;
+              stateRef.current.centerHeightsOriginE = snapE;
+              stateRef.current.centerHeightsOriginN = snapN;
               stateRef.current.groundHeightM = sampleCenterHeightBilinear(
                 copy,
                 g.res.centerGridCoords,
-                stateRef.current.frame.camOffsetEastM - stateRef.current.ring0OriginE,
-                stateRef.current.frame.camOffsetNorthM - stateRef.current.ring0OriginN
+                stateRef.current.frame.camOffsetEastM - snapE,
+                stateRef.current.frame.camOffsetNorthM - snapN
               );
               emitLiveGroundTelemetry(true);
               g.centerReadInFlight = false;
@@ -1705,6 +1869,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         cancelAnimationFrame(rafId);
         window.removeEventListener('keydown', onKeyDown);
         window.removeEventListener('keyup', onKeyUp);
+        window.removeEventListener('blur', onWindowBlur);
       };
     }, [gpuReady, active]);
 
@@ -1780,8 +1945,9 @@ export const TerrainViewportCanvas = React.forwardRef<
           s.orbitPitch = clamp(s.orbitPitch + dy * 0.0055, minPitch, 1.42);
         }
       } else {
-        s.fpYaw += dx * 0.0045;
-        s.fpPitch = clamp(s.fpPitch - dy * 0.0045, -1.36, 1.36);
+        const sens = getGraphicsSettings().mouseSensitivity;
+        s.fpYaw += dx * 0.0045 * sens;
+        s.fpPitch = clamp(s.fpPitch - dy * 0.0045 * sens, -1.36, 1.36);
       }
     };
 

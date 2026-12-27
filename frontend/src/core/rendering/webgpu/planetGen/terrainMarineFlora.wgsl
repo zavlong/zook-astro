@@ -74,7 +74,9 @@ fn sampleMarineRing(eastM: f32, northM: f32, maxRing: u32) -> i32 {
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_place_marine_flora(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let propDensM = clamp(u.anchorFrac.w, 0.0, 2.0);
   if (
+    propDensM <= 0.001 ||
     gid.x >= 160u ||
     gid.y >= 160u ||
     u.flags.x < 0.5 ||
@@ -195,7 +197,7 @@ fn cs_place_marine_flora(@builtin(global_invocation_id) gid: vec3<u32>) {
   let photicW = 1.0 - smootherstep(110.0, 160.0, depthM);
   let iceFreeW = select(1.0, smootherstep(u.sunDir.w + 12.0, u.sunDir.w + 17.0, tempK), u.sunDir.w > 1.0);
   let heatMarineW = 1.0 - smootherstep(58.0, 85.0, dTMarine);
-  let spawnProb = 0.58 * smoothstep(minMask, minMask + 0.25, reefMask) * heatMarineW * photicW * iceFreeW;
+  let spawnProb = 0.58 * smoothstep(minMask, minMask + 0.25, reefMask) * heatMarineW * photicW * iceFreeW * propDensM;
   if (hJit.z > spawnProb) {
     return;
   }
@@ -277,11 +279,14 @@ fn evalMarineVS(in: MarineVSIn, iid: u32, isLod1: bool) -> MarineVSOut {
   let p = inst.posAndScale.xyz;
   let baseRel = vec3<f32>(p.x, p.y, -p.z) + u.tileRelCam.xyz;
   let camDist = length(baseRel);
-  if ((!isLod1 && camDist >= 95.0) || (isLod1 && camDist < 95.0)) {
+  let lodScaleM = select(clamp(u.north.w, 0.35, 2.5), 1.0, u.north.w <= 0.001);
+  let marineLodCut = 95.0 * lodScaleM;
+  if ((!isLod1 && camDist >= marineLodCut) || (isLod1 && camDist < marineLodCut)) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;
   }
-  let distFade = 1.0 - smoothstep(240.0, MARINE_SCATTER_RADIUS_M, length(baseRel.xz));
+  let marineMaxR = min(MARINE_SCATTER_RADIUS_M, MARINE_SCATTER_RADIUS_M * max(0.55, lodScaleM));
+  let distFade = 1.0 - smoothstep(marineMaxR * 0.80, marineMaxR, length(baseRel.xz));
   if (distFade <= 0.005) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;

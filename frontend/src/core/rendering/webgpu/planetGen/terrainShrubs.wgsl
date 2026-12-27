@@ -134,7 +134,8 @@ fn shrubBlockedByRoadOrBuilding(posE: f32, posN: f32, shrubDir: vec3<f32>, cityC
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_place_shrubs(@builtin(global_invocation_id) gid: vec3<u32>) {
-  if (gid.x >= 160u || gid.y >= 160u) {
+  let propDensS = clamp(u.anchorFrac.w, 0.0, 2.0);
+  if (gid.x >= 160u || gid.y >= 160u || propDensS <= 0.001) {
     return;
   }
 
@@ -403,7 +404,7 @@ fn cs_place_shrubs(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 
   let suit = baseSuit * mix(0.28, 1.35, clumpMask) * suburbShrubThin;
-  if (hKeep > suit * density) {
+  if (hKeep > suit * density * propDensS) {
     return;
   }
 
@@ -462,9 +463,12 @@ fn evalShrubVertex(in: ShrubVSIn, instanceIdx: u32, lodTier: u32) -> ShrubVSOut 
   let baseRel = vec3<f32>(inst.posAndHeight.x, inst.posAndHeight.y, -inst.posAndHeight.z) + u.tileRelCam.xyz;
   let camDist = length(baseRel);
 
+  let lodScaleS = select(clamp(u.north.w, 0.35, 2.5), 1.0, u.north.w <= 0.001);
+  let shrubLodCut = 75.0 * lodScaleS;
+  let shrubMaxR = min(SHRUB_SCATTER_RADIUS_M, SHRUB_SCATTER_RADIUS_M * max(0.55, lodScaleS));
   let inBand =
-    (lodTier == 0u && camDist < 75.0) ||
-    (lodTier == 1u && camDist >= 75.0 && camDist < SHRUB_SCATTER_RADIUS_M);
+    (lodTier == 0u && camDist < shrubLodCut) ||
+    (lodTier == 1u && camDist >= shrubLodCut && camDist < shrubMaxR);
   if (!inBand) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     out.relPos = baseRel;
@@ -475,7 +479,7 @@ fn evalShrubVertex(in: ShrubVSIn, instanceIdx: u32, lodTier: u32) -> ShrubVSOut 
     return out;
   }
 
-  let fade = 1.0 - smoothstep(205.0, SHRUB_SCATTER_RADIUS_M, camDist);
+  let fade = 1.0 - smoothstep(shrubMaxR * 0.73, shrubMaxR, camDist);
   if (fade <= 0.005) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     out.relPos = baseRel;

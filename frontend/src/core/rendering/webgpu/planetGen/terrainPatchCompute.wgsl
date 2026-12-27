@@ -457,14 +457,14 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     if (
       ringIdx == 0u &&
-      gid.x >= 28u &&
-      gid.x <= 38u &&
-      gid.y >= 28u &&
-      gid.y <= 38u
+      gid.x >= 21u &&
+      gid.x <= 45u &&
+      gid.y >= 21u &&
+      gid.y <= 45u
     ) {
-      let cx = gid.x - 28u;
-      let cz = gid.y - 28u;
-      centerHeights[cz * 11u + cx] = finalH;
+      let cx = gid.x - 21u;
+      let cz = gid.y - 21u;
+      centerHeights[cz * 25u + cx] = finalH;
     }
   } else {
     bakedTapHeights[idx * 4u + (tap - 1u)] = res.heightM;

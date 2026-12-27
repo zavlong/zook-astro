@@ -597,7 +597,16 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let dir = select(globeDir, mapDir, u.viewMode == 1u);
   let ddx = dpdx(dir);
   let ddy = dpdy(dir);
-  let lod = clamp(log2(max(max(length(ddx), length(ddy)) * 192.0, 1e-5)), 0.0, 8.0);
+  let texTier = (u.overlayFlags >> 8u) & 3u;
+  var mipBias: f32 = 0.0;
+  if (texTier == 0u) {
+    mipBias = 1.8;
+  } else if (texTier == 1u) {
+    mipBias = 0.8;
+  } else if (texTier == 3u) {
+    mipBias = -0.5;
+  }
+  let lod = clamp(log2(max(max(length(ddx), length(ddy)) * 192.0, 1e-5)) + mipBias, 0.0, 8.0);
 
   let faceUV = dirToCubeFaceUV(dir);
   let atlasUV = (faceUV.xy * 384.0 + vec2<f32>(1.0)) / 386.0;

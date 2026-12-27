@@ -213,7 +213,8 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
   // Two-layer curved spherical-shell volumetric cloud canopy driven by `samplePlanetCloudField`
   let cloudCov = clamp(s.cloudColor.w, 0.0, 1.0);
   let isNoSurf = s.cloudShellParams.y > 0.5;
-  if (!isNoSurf && cloudCov > 0.01 && atmo > 0.02 && elev > 0.012) {
+  let cloudQual = s.cloudShellParams.z; // 0=off, 1=low (2-step), 2=high (6-step + cirrus)
+  if (!isNoSurf && cloudQual > 0.5 && cloudCov > 0.01 && atmo > 0.02 && elev > 0.012) {
     let seed = u32(s.anchorDir.w) + 991u;
     let rShellKm = max(120.0, s.cloudShellParams.x);
     let windKm = s.sunDir.w * 0.14;
@@ -249,7 +250,7 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
     var accLight = vec3<f32>(0.0);
 
     if (localCov > 0.012) {
-      let steps: i32 = 6;
+      let steps: i32 = select(2, 6, cloudQual >= 1.5);
       let dt = marchLen / f32(steps);
       for (var i: i32 = 0; i < steps; i = i + 1) {
         if (trans < 0.03) {
@@ -274,21 +275,23 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
     }
 
     // Layer 2: High-altitude wispy cirrus shell (9.2 km) coupled to cloud field at cirrus intercept
-    let tCirrus = intersectCloudShell(elev, rShellKm, 9.2);
-    let pCir = ray * tCirrus;
-    let cirDir = normalize(s.anchorDir.xyz * rShellKm + s.east.xyz * pCir.x - s.north.xyz * pCir.z);
-    let cirField = samplePlanetCloudField(cirDir, s.planet);
-    let cirMod = select(cirField * 1.45, mix(0.45, 1.0, cirField), isNoSurf);
-    let cirCov = clamp(cirMod * cloudCov, 0.0, 1.0);
-    if (cirCov > 0.015) {
-      let cirPos = pCir + camOff * 0.45 + vec3<f32>(windKm * 0.8, 0.0, 0.0);
-      let cWarp = fbm3D(cirPos * vec3<f32>(0.06, 0.06, 0.12), seed + 4409u, 2);
-      let cirRaw = fbm3D(cirPos * vec3<f32>(0.14, 0.08, 0.05) + vec3<f32>(cWarp * 1.6, 0.0, 0.0), seed + 4729u, 3);
-      let cirThresh = mix(0.72, 0.34, cirCov);
-      let cirAlpha = smoothstep(cirThresh, cirThresh + 0.22, cirRaw) * (0.28 + 0.28 * cirCov) * smoothstep(0.015, 0.18, cirCov) * trans;
-      let cirCol = mix(s.cloudColor.rgb * 0.88, sunLitBase * s.cloudColor.rgb, 0.72);
-      accLight = accLight + cirCol * cirAlpha;
-      trans = trans * (1.0 - cirAlpha);
+    if (cloudQual >= 1.5) {
+      let tCirrus = intersectCloudShell(elev, rShellKm, 9.2);
+      let pCir = ray * tCirrus;
+      let cirDir = normalize(s.anchorDir.xyz * rShellKm + s.east.xyz * pCir.x - s.north.xyz * pCir.z);
+      let cirField = samplePlanetCloudField(cirDir, s.planet);
+      let cirMod = select(cirField * 1.45, mix(0.45, 1.0, cirField), isNoSurf);
+      let cirCov = clamp(cirMod * cloudCov, 0.0, 1.0);
+      if (cirCov > 0.015) {
+        let cirPos = pCir + camOff * 0.45 + vec3<f32>(windKm * 0.8, 0.0, 0.0);
+        let cWarp = fbm3D(cirPos * vec3<f32>(0.06, 0.06, 0.12), seed + 4409u, 2);
+        let cirRaw = fbm3D(cirPos * vec3<f32>(0.14, 0.08, 0.05) + vec3<f32>(cWarp * 1.6, 0.0, 0.0), seed + 4729u, 3);
+        let cirThresh = mix(0.72, 0.34, cirCov);
+        let cirAlpha = smoothstep(cirThresh, cirThresh + 0.22, cirRaw) * (0.28 + 0.28 * cirCov) * smoothstep(0.015, 0.18, cirCov) * trans;
+        let cirCol = mix(s.cloudColor.rgb * 0.88, sunLitBase * s.cloudColor.rgb, 0.72);
+        accLight = accLight + cirCol * cirAlpha;
+        trans = trans * (1.0 - cirAlpha);
+      }
     }
 
     let horizonCloudFade = smoothstep(0.012, 0.16, elev);

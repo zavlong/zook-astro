@@ -7,6 +7,7 @@ import { useSession } from '../../core/api/useSession';
 import type { ActiveAppMode } from '../../types/astrophysics';
 import { AppCommandBar } from './AppCommandBar';
 import { AuthModal } from './AuthModal';
+import { FpsOverlayPill, GraphicsSettingsModal } from './GraphicsSettingsModal';
 import { SupportDrawer } from './SupportDrawer';
 import { LOCAL_WORKSPACE, type Workspace } from './LobbySwitcher';
 import { onShellCommand } from './shellEvents';
@@ -62,10 +63,44 @@ export function AppShell({ activeApp, onNavigate, showUI, onShowUIChange, onOpen
   const online = useOnline();
   const mutating = useIsMutating();
   const [authOpen, setAuthOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
   const [supportSubject, setSupportSubject] = useState<string | undefined>();
   const [tour, setTour] = useState<HelpTour | null>(null);
   const [workspace, setWorkspace] = useState<Workspace>(readWorkspace);
+
+  // Ordered global Escape handler:
+  //   1. Close GraphicsSettingsModal if open
+  //   2. Exit cinema mode if UI hidden
+  //   3. Defer to open AuthModal / SupportDrawer / SpotlightTour / any other modal dialog
+  //   4. Otherwise open GraphicsSettingsModal
+  useEffect(() => {
+    const isTyping = (t: EventTarget | null) => {
+      const el = t as HTMLElement | null;
+      return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (settingsOpen) {
+        e.preventDefault();
+        setSettingsOpen(false);
+        return;
+      }
+      if (!showUI) {
+        e.preventDefault();
+        onShowUIChange(true);
+        return;
+      }
+      if (isTyping(e.target) || authOpen || supportOpen || tour) return;
+      if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"]')) {
+        return;
+      }
+      e.preventDefault();
+      setSettingsOpen(true);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [settingsOpen, showUI, onShowUIChange, authOpen, supportOpen, tour]);
 
   const changeWorkspace = useCallback((ws: Workspace) => {
     setWorkspace(ws);
@@ -126,6 +161,7 @@ export function AppShell({ activeApp, onNavigate, showUI, onShowUIChange, onOpen
             setSupportSubject(undefined);
             setSupportOpen((v) => !v);
           }}
+          onOpenSettings={() => setSettingsOpen(true)}
           onStartTour={startTour}
           onEnterCinema={() => onShowUIChange(false)}
           onOpenAdmin={onOpenAdmin}
@@ -159,6 +195,8 @@ export function AppShell({ activeApp, onNavigate, showUI, onShowUIChange, onOpen
         </button>
       )}
 
+      <FpsOverlayPill />
+      <GraphicsSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
       <AuthModal open={authOpen} onClose={() => setAuthOpen(false)} />
       <SpotlightTour tour={tour} onClose={() => setTour(null)} />
       <ToastViewport />

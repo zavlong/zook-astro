@@ -233,9 +233,19 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let aFrac = u.anchorFrac.xyz;
   let lp = in.localOffsetM;
   let seed = u.planet.planetSeed;
-  let fade16 = 1.0 - smoothstep(4500.0, 18000.0, dist);
-  let fade4 = 1.0 - smoothstep(320.0, 3200.0, dist);
-  let fade1 = 1.0 - smoothstep(20.0, 420.0, dist);
+  let texTier = u32(u.anchorCell.w & 3);
+  let terrainTier = u32((u.anchorCell.w >> 4) & 3);
+  var texScale: f32 = 1.0;
+  if (texTier == 0u) {
+    texScale = 0.35;
+  } else if (texTier == 1u) {
+    texScale = 0.70;
+  } else if (texTier == 3u) {
+    texScale = 1.55;
+  }
+  let fade16 = 1.0 - smoothstep(4500.0 * texScale, 18000.0 * texScale, dist);
+  let fade4 = 1.0 - smoothstep(320.0 * texScale, 3200.0 * texScale, dist);
+  let fade1 = 1.0 - smoothstep(20.0 * texScale, 420.0 * texScale, dist);
 
   let n16 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 4u), seed + 5101u) - 0.5;
   var n4: f32 = 0.0;
@@ -893,8 +903,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   }
 
   // Symmetric central-difference fragment micro-normals on solid land & submerged seabed
-  if (isNoSurface < 0.5 && fade16 > 0.005 && cityGroundMask < 0.85) {
-    let landW = mix(0.65, 0.45, submergedMask);
+  let microNormGain = select(0.0, mix(0.65, 1.25, f32(terrainTier) / 3.0), terrainTier > 0u);
+  if (isNoSurface < 0.5 && microNormGain > 0.01 && fade16 > 0.005 && cityGroundMask < 0.85) {
+    let landW = mix(0.65, 0.45, submergedMask) * microNormGain;
     let eDir = u.east.xyz;
     let nDir = u.north.xyz;
     var gX: f32 = 0.0;

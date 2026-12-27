@@ -1,5 +1,5 @@
 import React from 'react';
-import { Dna, LifeBuoy, Maximize2, Compass } from 'lucide-react';
+import { Dna, LifeBuoy, Maximize2, Compass, Settings } from 'lucide-react';
 import {
   CommandBar,
   CommandBarDivider,
@@ -26,6 +26,7 @@ export interface AppCommandBarProps {
   syncStatus: SyncStatus;
   onSignIn: () => void;
   onOpenSupport: () => void;
+  onOpenSettings: () => void;
   onStartTour: (tourId: string) => void;
   onEnterCinema: () => void;
   onOpenAdmin?: () => void;
@@ -78,6 +79,7 @@ export function AppCommandBar({
   syncStatus,
   onSignIn,
   onOpenSupport,
+  onOpenSettings,
   onStartTour,
   onEnterCinema,
   onOpenAdmin,
@@ -187,6 +189,17 @@ export function AppCommandBar({
             </HelpPopover>
           </div>
           <AppearanceToggle />
+          <div data-tour="settings">
+            <Button
+              variant="ghost"
+              size="sm"
+              iconOnly
+              icon={<Settings />}
+              onClick={onOpenSettings}
+              aria-label="Graphics settings (Esc)"
+              title="Graphics & Display Settings · Esc"
+            />
+          </div>
           <div data-tour="cinema">
             <Button variant="ghost" size="sm" iconOnly icon={<Maximize2 />} onClick={onEnterCinema} aria-label="Cinema mode (U)" title="Cinema mode · U" />
           </div>

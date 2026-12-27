@@ -21,7 +21,7 @@ export const DEFAULT_PATCH_GRID_N = 320;
 export const DEFAULT_PATCH_INNER_SPAN_M = 640.0;
 export const DEFAULT_PATCH_MID_SPAN_M = 11000.0;
 export const DEFAULT_PATCH_OUTER_SPAN_M = 160000.0;
-export const CENTER_HEIGHT_HALF = 5;
+export const CENTER_HEIGHT_HALF = 12;
 export const CENTER_HEIGHT_SIDE = CENTER_HEIGHT_HALF * 2 + 1;
 
 /**
@@ -535,6 +535,44 @@ export function sampleCenterHeightBilinear(
   const h0 = h00 + (h10 - h00) * tx;
   const h1 = h01 + (h11 - h01) * tx;
   return h0 + (h1 - h0) * tz;
+}
+
+/**
+ * Frame-rate-independent exponential velocity smoothing for buttery-smooth
+ * First-Person WASD acceleration and deceleration.
+ */
+export function stepDampedVelocity(
+  curE: number,
+  curN: number,
+  targetE: number,
+  targetN: number,
+  dt: number,
+  rate: number = 12.0
+): [number, number] {
+  const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(0.25, dt) : 0;
+  if (safeDt === 0) return [curE, curN];
+  const alpha = 1.0 - Math.exp(-Math.max(0.1, rate) * safeDt);
+  return [curE + (targetE - curE) * alpha, curN + (targetN - curN) * alpha];
+}
+
+/**
+ * Frame-rate-independent exponential vertical ground-floor smoothing with an
+ * uphill anti-clip clamp so First-Person walking glides smoothly over hills
+ * without bouncing or clipping underground.
+ */
+export function stepSmoothGroundFloor(
+  curFloorM: number,
+  targetFloorM: number,
+  dt: number,
+  eyeHeightM: number,
+  rate: number = 16.0
+): number {
+  const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(0.25, dt) : 0;
+  if (safeDt === 0) return curFloorM;
+  const alpha = 1.0 - Math.exp(-Math.max(0.1, rate) * safeDt);
+  const smoothed = curFloorM + (targetFloorM - curFloorM) * alpha;
+  const maxLagDownM = Math.max(0.35, Math.max(0.1, eyeHeightM) * 0.35);
+  return Math.max(smoothed, targetFloorM - maxLagDownM);
 }
 
 export interface PlanetCellOrigin {

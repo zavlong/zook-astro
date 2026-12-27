@@ -34,6 +34,11 @@ import {
 import type { PlanetParams } from './planetParams';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
 import { getSharedPlanetGpu, type SharedPlanetGpuContext } from './sharedPlanetGpu';
+import {
+  computeEffectivePixelRatio,
+  textureResolutionToTier,
+  useGraphicsSettings,
+} from '../../graphicsSettings';
 
 export interface AtlasPlanetCanvasHandle {
   capturePngDataUrl: () => string | null;
@@ -181,6 +186,7 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
     const gpuReadyRef = useRef<boolean>(false);
     const [gpuReady, setGpuReady] = useState(false);
     gpuReadyRef.current = gpuReady;
+    const gfx = useGraphicsSettings();
 
     const drawRef = useRef<() => void>(() => {});
 
@@ -227,7 +233,7 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
         zoomRef.current = 1.0;
       }
 
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = computeEffectivePixelRatio(gfx, window.devicePixelRatio || 1);
       const rectW = canvas.clientWidth || canvas.width || 360;
       const rectH = canvas.clientHeight || canvas.height || 180;
       const w = Math.max(2, Math.round(rectW * dpr));
@@ -245,11 +251,13 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       f32[1] = h;
       f32[2] = rotYaw;
       f32[3] = rotPitch;
-      // 16..31: viewMode, displayLayer, overlayFlags, cloudCoverage
+      // 16..31: viewMode, displayLayer, overlayFlags (bits 8..9 = texTier), cloudCoverage
+      const texTier = textureResolutionToTier(gfx.textureResolution);
+      const baseCloud = cloudCoverage ?? palette.defaultCloudCoverage;
       u32[4] = mode === 'map' ? 1 : 0;
       u32[5] = displayLayer >>> 0;
-      u32[6] = overlayFlags >>> 0;
-      f32[7] = Math.max(0, Math.min(1, cloudCoverage ?? palette.defaultCloudCoverage));
+      u32[6] = ((overlayFlags & 0xff) | (texTier << 8)) >>> 0;
+      f32[7] = gfx.cloudsQuality === 'off' ? 0 : Math.max(0, Math.min(1, baseCloud));
       // 32..63: layers0, layers1
       u32[8] = layers[0] >>> 0;
       u32[9] = layers[1] >>> 0;
@@ -459,6 +467,9 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       roadSegments,
       interCityRoadCount,
       planetRadiusM,
+      gfx.resolutionScale,
+      gfx.textureResolution,
+      gfx.cloudsQuality,
     ]);
 
     // Reset globe zoom when switching between map & globe modes

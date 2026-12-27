@@ -64,8 +64,6 @@ export const App: React.FC = () => {
       if (isTypingTarget(e.target) || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === 'u' || e.key === 'U' || e.key === 'h' || e.key === 'H') {
         setShowUI((prev) => !prev);
-      } else if (e.key === 'Escape') {
-        setShowUI(true);
       }
     };
     window.addEventListener('keydown', handleKeyDown);

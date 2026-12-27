@@ -13,6 +13,11 @@ import { WebGPURenderer } from 'three/webgpu';
 import { highpModelNormalViewMatrix, highpModelViewMatrix } from 'three/tsl';
 import type { WebGPURendererParameters } from 'three/src/renderers/webgpu/WebGPURenderer.js';
 import type { GLProps, Renderer as R3FRenderer } from '@react-three/fiber';
+import {
+  computeEffectivePixelRatio,
+  getGraphicsSettings,
+  subscribeGraphicsSettings,
+} from '../graphicsSettings';
 
 type R3FAsyncGLFactory = Extract<GLProps, (defaultProps: never) => Promise<R3FRenderer>>;
 export type R3FDefaultGLProps = Parameters<R3FAsyncGLFactory>[0];
@@ -167,7 +172,7 @@ export const DEFAULT_MAX_DPR = 1.5;
 
 export function getDefaultPixelRatio(): number {
   if (typeof window === 'undefined') return 1;
-  return Math.min(window.devicePixelRatio || 1, DEFAULT_MAX_DPR);
+  return computeEffectivePixelRatio(getGraphicsSettings(), window.devicePixelRatio || 1);
 }
 
 /**
@@ -521,10 +526,22 @@ export async function createWebGPURenderer(
   };
 
   let disposed = false;
+  const unsubGraphics =
+    typeof options.pixelRatio === 'number' || typeof window === 'undefined'
+      ? null
+      : subscribeGraphicsSettings(() => {
+          if (disposed) return;
+          try {
+            renderer.setPixelRatio(getDefaultPixelRatio());
+          } catch {
+            // Ignore resize errors on teardown
+          }
+        });
   const origRendererDispose = renderer.dispose.bind(renderer);
   const dispose = () => {
     if (disposed) return;
     disposed = true;
+    unsubGraphics?.();
     try {
       renderer.setAnimationLoop(null);
     } catch {

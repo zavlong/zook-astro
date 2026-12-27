@@ -345,10 +345,11 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
     return vec4<f32>(mCol, mAlpha);
   }
 
-  // Animated multi-scale traveling wave normals via symmetric central differences
+  // Animated multi-scale traveling wave normals via symmetric central differences (gated by water quality)
+  let waterHigh = ((u.anchorCell.w >> 8) & 1) != 0;
   let t = u.cameraMeta.w * 0.72;
-  let swellFade = 1.0 - smootherstep(2200.0, 26000.0, dist);
-  let rippleFade = 1.0 - smootherstep(160.0, 2200.0, dist);
+  let swellFade = select(0.0, 1.0 - smootherstep(2200.0, 26000.0, dist), waterHigh);
+  let rippleFade = select(0.0, 1.0 - smootherstep(160.0, 2200.0, dist), waterHigh);
   let eDir = u.east.xyz;
   let nDir = u.north.xyz;
 
