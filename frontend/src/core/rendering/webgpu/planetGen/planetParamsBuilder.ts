@@ -40,12 +40,50 @@ export interface PlanetVisualPalette {
   defaultCloudCoverage: number;
   atmosphereOpacity: number;
   freezingPointK: number;
+  iceCapFrac?: number | null;
   hasBiosphere: boolean;
   hasLiquid: boolean;
   isMolten: boolean;
   isNoSurface: boolean;
   isIcy: boolean;
   solventKey: string;
+}
+
+const VALID_HEX6_RE = /^#[0-9a-fA-F]{6}$/;
+
+function pickHex(override: string | undefined, fallback: string): string {
+  return override && VALID_HEX6_RE.test(override) ? override : fallback;
+}
+
+/**
+ * Maps a normalized polar ice cap coverage override [0..1] to an effective
+ * `freezingPointK` compatible with `samplePlanet.wgsl`'s latitude temperature curve.
+ *   - 0.0 => 0 (disables `hasFreeze` in all WGSL shaders)
+ *   - 1.0 => guaranteed full snowball world
+ */
+export function computeFreezingPointForIceCapSize(
+  eqTemp: number,
+  iceCapSize: number,
+  isTidallyLocked: boolean,
+  effObliqDeg: number
+): number {
+  const c = clamp(iceCapSize, 0, 1);
+  const tEq = clamp(eqTemp, 20, 4200);
+  if (c <= 0.001) return 0;
+  if (c >= 0.999) return Math.max(tEq * 1.45 + 48, 350);
+
+  if (isTidallyLocked) {
+    const tAtEdge = tEq * (0.467 + (1.325 - 0.467) * c);
+    return clamp(tAtEdge + 8 + (c - 0.5) * 16, 15, 4500);
+  }
+  if (effObliqDeg >= 54) {
+    const tAtEdge = tEq * (0.917 + (1.094 - 0.917) * c);
+    return clamp(tAtEdge + 8 + (c - 0.5) * 16, 15, 4500);
+  }
+  const cosLat = Math.sin(c * Math.PI * 0.5);
+  const insol = 0.56 + (1.24 - 0.56) * cosLat;
+  const tAtEdge = tEq * (1 + (insol - 1) * 0.52);
+  return clamp(tAtEdge + 8 + (c * 20 - 10), 15, 4500);
 }
 
 export interface GpuPlanetPointSample {
@@ -415,7 +453,7 @@ export function derivePlanetVisualPalette(
     solventKey === 'H2O + CO2' ||
     solventKey === 'Brine' ||
     solventKey === 'Perchlorate';
-  const floraHex =
+  let floraHex =
     solventKey === 'NH3-H2O'
       ? '#1c1b1d' // Dark obsidian-charcoal ammonia-solvent vegetation
       : !isWaterSolvent
@@ -554,6 +592,30 @@ export function derivePlanetVisualPalette(
     atmoHex = '#d89b44';
   }
 
+  // User custom main palette overrides (never alters planetSeed / continents)
+  if (!moon && planet.customPalette) {
+    const cp = planet.customPalette;
+    landLowHex = pickHex(cp.landLowHex, landLowHex);
+    landHighHex = pickHex(cp.landHighHex, landHighHex);
+    oceanDeepHex = pickHex(cp.oceanDeepHex, oceanDeepHex);
+    oceanShallowHex = pickHex(cp.oceanShallowHex, oceanShallowHex);
+    floraHex = pickHex(cp.floraHex, floraHex);
+    iceHex = pickHex(cp.iceHex, iceHex);
+    cloudHex = pickHex(cp.cloudHex, cloudHex);
+    atmoHex = pickHex(cp.atmoHex, atmoHex);
+  }
+
+  let iceCapFrac: number | null = null;
+  if (!moon && !info.isNoSurface && typeof planet.iceCapSize === 'number' && Number.isFinite(planet.iceCapSize)) {
+    iceCapFrac = clamp(planet.iceCapSize, 0, 1);
+    freezingPointK = computeFreezingPointForIceCapSize(
+      info.tempK,
+      iceCapFrac,
+      info.isTidallyLocked,
+      foldEffectiveObliquityDeg(info.activeBody.axialTiltDeg)
+    );
+  }
+
   const defaultCloudCoverage = info.isNoSurface
     ? 0.0
     : info.pressureBar < 0.005
@@ -587,6 +649,7 @@ export function derivePlanetVisualPalette(
     defaultCloudCoverage,
     atmosphereOpacity,
     freezingPointK,
+    iceCapFrac,
     hasBiosphere: info.hasBiosphere,
     hasLiquid: info.hasLiquid,
     isMolten: info.isMolten,

@@ -433,11 +433,12 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   const hasRings = Boolean(!moon && (planet.rings || planet.ringSystem));
   const ringBundle = useMemo(() => {
     if (!hasRings) return null;
-    const innerR = Math.max(1.22, Math.min(1.65, planet.ringSystem?.innerRadiusRp ?? 1.28));
-    const outerR = Math.max(innerR + 0.35, Math.min(2.45, planet.ringSystem?.outerRadiusRp ?? 2.05));
+    const innerR = Math.max(1.15, Math.min(2.20, planet.ringSystem?.innerRadiusRp ?? 1.28));
+    const outerR = Math.max(innerR + 0.20, Math.min(3.10, planet.ringSystem?.outerRadiusRp ?? 2.05));
     const tau = planet.ringSystem?.opticalDepth ?? 0.55;
-    const opacity = Math.max(0.28, Math.min(0.82, 0.25 + Math.sqrt(Math.min(1.5, tau)) * 0.45));
-    const ringColor = planet.ringSystem?.compositionLabel?.includes('Ice') ? '#dbeafe' : '#d8c9b0';
+    const opacity = Math.max(0.14, Math.min(0.92, 0.14 + Math.sqrt(Math.min(2.2, tau)) * 0.52));
+    const ringIce = planet.ringSystem?.iceFrac ?? 0.6;
+    const ringColor = ringIce > 0.55 ? '#dbeafe' : ringIce > 0.25 ? '#d6c3a5' : '#94a3b8';
     return {
       geo: new THREE.RingGeometry(innerR, outerR, 128),
       handle: createTSLPlanetRingMaterial(ringColor, opacity, innerR, outerR),

@@ -182,9 +182,12 @@ export function buildZoneSpec(
     );
 
     const hasRings = Boolean(body.ringSystem || body.rings);
-    const ringInnerRp = body.ringSystem?.innerRadiusRp ?? 1.42;
-    const ringOuterRp = body.ringSystem?.outerRadiusRp ?? 2.35;
-    const ringOuterRadius = visualRadius * clamp3D(ringOuterRp, 1.95, 2.95);
+    const ringInnerRp = clamp3D(body.ringSystem?.innerRadiusRp ?? 1.42, 1.15, 2.20);
+    const ringOuterRp = Math.max(
+      ringInnerRp + 0.20,
+      clamp3D(body.ringSystem?.outerRadiusRp ?? 2.35, 1.40, 3.40)
+    );
+    const ringOuterRadius = visualRadius * ringOuterRp;
     const ringIce = body.ringSystem?.iceFrac ?? 0.6;
     const ringColorHex =
       ringIce > 0.55 ? '#cbd5e1' : ringIce > 0.25 ? '#d6c3a5' : '#94a3b8';
@@ -358,10 +361,14 @@ export function buildZoneSpec(
       atmosphereColorHex: palette.atmosphereColorHex,
       atmosphereOpacity: palette.atmosphereOpacity,
       hasRings,
-      ringInnerRadius: visualRadius * clamp3D(ringInnerRp, 1.32, 1.75),
+      ringInnerRadius: visualRadius * ringInnerRp,
       ringOuterRadius,
       ringColorHex,
-      ringOpacity: clamp3D((body.ringSystem?.opticalDepth ?? 0.55) * 0.9, 0.35, 0.85),
+      ringOpacity: clamp3D(
+        0.14 + Math.sqrt(Math.min(2.2, body.ringSystem?.opticalDepth ?? 0.55)) * 0.52,
+        0.14,
+        0.92
+      ),
       isHabitable,
       habitableKind,
       orbitPositions: buildOrbitLinePositions(

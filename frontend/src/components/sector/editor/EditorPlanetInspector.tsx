@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Activity, Disc, Plus, Sparkles } from 'lucide-react';
 import {
   RealisticBeltBody,
@@ -20,6 +20,7 @@ import { Badge, Button } from '../../ui';
 import { EditorMoonInspector } from './EditorMoonInspector';
 import { EditorPlanetOrbitalFields } from './EditorPlanetOrbitalFields';
 import { EditorPlanetAtmoBioFields } from './EditorPlanetAtmoBioFields';
+import { EditorPlanetRingsAppearance } from './EditorPlanetRingsAppearance';
 import { EditorBeltInspector } from './EditorBeltInspector';
 
 export interface EditorPlanetInspectorProps {
@@ -73,6 +74,18 @@ export const EditorPlanetInspector: React.FC<EditorPlanetInspectorProps> = ({
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [selectedGasToAdd, setSelectedGasToAdd] = useState<string>('CO2');
   const [customGasCode, setCustomGasCode] = useState<string>('');
+
+  useEffect(() => {
+    setDrafts({});
+  }, [selectedBodyIdx, planetBody?.a]);
+
+  const preserveAppearance = (next: RealisticPlanetBody, prev: RealisticPlanetBody): RealisticPlanetBody => ({
+    ...next,
+    customPalette: next.customPalette ?? prev.customPalette ?? null,
+    iceCapSize: next.iceCapSize !== undefined ? next.iceCapSize : prev.iceCapSize ?? null,
+    rings: next.rings ?? prev.rings ?? null,
+    ringSystem: next.ringSystem ?? prev.ringSystem ?? null,
+  });
 
   const getPlanetDraft = (field: keyof RealisticPlanetBody): string => {
     if (!planetBody) return '';
@@ -141,7 +154,7 @@ export const EditorPlanetInspector: React.FC<EditorPlanetInspectorProps> = ({
         planetBlankFlags: blankFlags,
       });
       if (res.planet) {
-        onReplacePlanet(res.planet);
+        onReplacePlanet(preserveAppearance(res.planet, planetBody));
         clearDraftsForBody();
       }
     } catch {
@@ -159,7 +172,7 @@ export const EditorPlanetInspector: React.FC<EditorPlanetInspectorProps> = ({
         hostStarLum,
       });
       if (res.planet) {
-        onReplacePlanet(res.planet);
+        onReplacePlanet(preserveAppearance(res.planet, planetBody));
         clearDraftsForBody();
       }
     } catch {
@@ -414,6 +427,12 @@ export const EditorPlanetInspector: React.FC<EditorPlanetInspectorProps> = ({
             }
             onRecalcGreenhouse={handleRecalcGreenhouse}
             onSolventChange={handleSolventChange}
+          />
+
+          <EditorPlanetRingsAppearance
+            planetBody={planetBody}
+            onUpdatePlanetField={onUpdatePlanetField}
+            onReplacePlanet={onReplacePlanet}
           />
 
           <div className="space-y-3 rounded-xl border border-line bg-panel p-4">

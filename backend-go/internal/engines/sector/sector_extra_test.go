@@ -1,6 +1,7 @@
 package sector
 
 import (
+	"encoding/json"
 	"math"
 	"testing"
 
@@ -188,5 +189,42 @@ func TestRoundFixedHalfTieParity(t *testing.T) {
 		if got := RoundFixed(tc.x, tc.digits); got != tc.want {
 			t.Fatalf("RoundFixed(%v, %d) = %v, want %v", tc.x, tc.digits, got, tc.want)
 		}
+	}
+}
+
+func TestZoneBodyCustomAppearanceJSONRoundTrip(t *testing.T) {
+	iceCap := 0.65
+	body := ZoneBody{
+		Kind: "planet",
+		Role: "Customia",
+		A:    1.2,
+		CustomPalette: &PlanetCustomPalette{
+			LandLowHex:      "#b85f3c",
+			LandHighHex:     "#733422",
+			OceanDeepHex:    "#0a2244",
+			OceanShallowHex: "#2288aa",
+			FloraHex:        "#7c3aed",
+			IceHex:          "#eef5ff",
+			CloudHex:        "#f5e6cc",
+			AtmoHex:         "#d98a5f",
+		},
+		IceCapSize: &iceCap,
+	}
+
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatalf("json.Marshal(ZoneBody) failed: %v", err)
+	}
+
+	var decoded ZoneBody
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal(ZoneBody) failed: %v", err)
+	}
+
+	if decoded.CustomPalette == nil || decoded.CustomPalette.LandLowHex != "#b85f3c" || decoded.CustomPalette.FloraHex != "#7c3aed" {
+		t.Fatalf("CustomPalette did not round-trip: %+v", decoded.CustomPalette)
+	}
+	if decoded.IceCapSize == nil || math.Abs(*decoded.IceCapSize-0.65) > 1e-6 {
+		t.Fatalf("IceCapSize did not round-trip: %v", decoded.IceCapSize)
 	}
 }

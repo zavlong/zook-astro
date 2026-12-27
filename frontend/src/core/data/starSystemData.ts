@@ -97,6 +97,17 @@ export interface RealisticRingSystem {
   opticalDepth: number;
 }
 
+export interface PlanetCustomPalette {
+  landLowHex?: string;
+  landHighHex?: string;
+  oceanDeepHex?: string;
+  oceanShallowHex?: string;
+  floraHex?: string;
+  iceHex?: string;
+  cloudHex?: string;
+  atmoHex?: string;
+}
+
 export interface RealisticPlanetBody {
   kind: 'planet';
   role?: string;
@@ -136,6 +147,8 @@ export interface RealisticPlanetBody {
   spinState: string;
   axialTiltDeg: number;
   magneticField: RealisticMagneticField;
+  customPalette?: PlanetCustomPalette | null;
+  iceCapSize?: number | null;
   hostStarTeff?: number;
   hostStarCategory?: string;
   hostStarSpectralType?: string;

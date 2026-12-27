@@ -315,6 +315,9 @@ export function derivePlanetarySurfaceVisualPalette(
   let baseColorHex = compositionPalette.lowlandHex;
   let secondColorHex = compositionPalette.plateauHex;
   let oceanColorHex = rgbToHex(lerpRgbTuple(seaPalette.deepRgb, seaPalette.shallowRgb, 0.35));
+  let iceCapColorHex = compositionPalette.iceHex;
+  let cloudColorHex = rgbToHex(atmospherePalette.cloudRgb);
+  let atmosphereColorHex = rgbToHex(atmospherePalette.atmoRgb);
 
   if (isNoSurface || isGasGiant || isIceGiant || isSupercritical) {
     baseColorHex = rgbToHex(atmospherePalette.bandLightRgb);
@@ -331,6 +334,18 @@ export function derivePlanetarySurfaceVisualPalette(
     secondColorHex = lerpHex(floraPalette.woodlandHex, compositionPalette.plateauHex, 0.35);
   }
 
+  if (!isMoon && planet.customPalette) {
+    const cp = planet.customPalette;
+    const isHex = (h: string | undefined): h is string => Boolean(h && /^#[0-9a-fA-F]{6}$/.test(h));
+    if (isHex(cp.landLowHex)) baseColorHex = cp.landLowHex;
+    if (isHex(cp.landHighHex)) secondColorHex = cp.landHighHex;
+    if (isHex(cp.oceanShallowHex)) oceanColorHex = cp.oceanShallowHex;
+    else if (isHex(cp.oceanDeepHex)) oceanColorHex = cp.oceanDeepHex;
+    if (isHex(cp.iceHex)) iceCapColorHex = cp.iceHex;
+    if (isHex(cp.cloudHex)) cloudColorHex = cp.cloudHex;
+    if (isHex(cp.atmoHex)) atmosphereColorHex = cp.atmoHex;
+  }
+
   const pBar = activeBody.pressureBar ?? 0;
   const atmosphereOpacity = isNoSurface
     ? 0.38
@@ -342,10 +357,10 @@ export function derivePlanetarySurfaceVisualPalette(
     baseColorHex,
     secondColorHex,
     oceanColorHex,
-    iceCapColorHex: compositionPalette.iceHex,
-    cloudColorHex: rgbToHex(atmospherePalette.cloudRgb),
+    iceCapColorHex,
+    cloudColorHex,
     cloudOpacity,
-    atmosphereColorHex: rgbToHex(atmospherePalette.atmoRgb),
+    atmosphereColorHex,
     atmosphereOpacity,
     oceanCoverage: coverageFrac,
     hasOcean: hasLiquid && !isMoltenWorld,

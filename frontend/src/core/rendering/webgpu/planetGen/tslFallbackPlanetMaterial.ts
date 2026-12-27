@@ -127,6 +127,7 @@ function getSharedFallbackColorNode() {
     const uHasBiosphere = materialReference('userData.hasBiosphere', 'float');
     const uIsMolten = materialReference('userData.isMolten', 'float');
     const uHasColdIce = materialReference('userData.hasColdIce', 'float');
+    const uIceCapThreshold = materialReference('userData.iceCapThreshold', 'float');
     const uIsNoSurface = materialReference('userData.isNoSurface', 'float');
     const uOpacity = materialReference('userData.opacity', 'float');
     const uPlanetSeedF = materialReference('userData.planetSeedF', 'float');
@@ -206,7 +207,7 @@ function getSharedFallbackColorNode() {
     landCol.assign(mix(landCol, mix(vec3(uLandLow).mul(1.18), vec3(0.80, 0.74, 0.58), 0.45), beachMask.mul(0.68)));
 
     const polarEdge = p.y.abs().add(n1.sub(0.5).mul(0.16)).add(n2.sub(0.5).mul(0.08)).add(n3.sub(0.5).mul(0.04));
-    const polarIce = smoothstep(0.72, 0.90, polarEdge).mul(uHasColdIce);
+    const polarIce = smoothstep(uIceCapThreshold, uIceCapThreshold.add(0.18), polarEdge).mul(uHasColdIce);
     const alpineSnow = smoothstep(0.68, 0.92, altNorm.add(n3.sub(0.5).mul(0.14))).mul(uHasColdIce);
     const surfBase = mix(landCol, oceanCol, oceanMask).toVar();
     surfBase.assign(mix(surfBase, vec3(uIce).mul(float(0.92).add(n4.mul(0.12))), max(polarIce, alpineSnow.mul(float(1.0).sub(oceanMask))).mul(0.88)));
@@ -282,6 +283,23 @@ function getSharedFallbackColorNode() {
   return sharedFallbackColorNode;
 }
 
+function resolveFallbackIceParams(
+  params?: PlanetParams,
+  pal?: PlanetVisualPalette
+): { hasColdIce: number; iceCapThreshold: number } {
+  if (pal?.iceCapFrac != null) {
+    return {
+      hasColdIce: !pal.isMolten && pal.iceCapFrac > 0.001 ? 1.0 : 0.0,
+      iceCapThreshold: pal.iceCapFrac >= 0.999 ? -0.35 : 0.92 - pal.iceCapFrac * 1.02,
+    };
+  }
+  const hasColdIce =
+    !pal?.isMolten && (pal?.freezingPointK ?? 0) > 1 && (params?.eqTemp ?? 288) < (pal?.freezingPointK ?? 273) + 55
+      ? 1.0
+      : 0.0;
+  return { hasColdIce, iceCapThreshold: 0.72 };
+}
+
 export function createTSLFallbackPlanetMaterial(
   options: TSLFallbackPlanetOptions
 ): TSLFallbackPlanetHandle {
@@ -309,10 +327,9 @@ export function createTSLFallbackPlanetMaterial(
   ud.hasLiquid = pal?.hasLiquid ? 1.0 : 0.0;
   ud.hasBiosphere = pal?.hasBiosphere ? 1.0 : 0.0;
   ud.isMolten = pal?.isMolten ? 1.0 : 0.0;
-  ud.hasColdIce =
-    !pal?.isMolten && (pal?.freezingPointK ?? 0) > 1 && (params?.eqTemp ?? 288) < (pal?.freezingPointK ?? 273) + 55
-      ? 1.0
-      : 0.0;
+  const initIce = resolveFallbackIceParams(params, pal);
+  ud.hasColdIce = initIce.hasColdIce;
+  ud.iceCapThreshold = initIce.iceCapThreshold;
   ud.isNoSurface = pal?.isNoSurface ? 1.0 : 0.0;
   ud.opacity = options.opacity ?? 1.0;
   ud.planetSeedF = ((params?.planetSeed ?? 0) & 0xfff) * 1.0;
@@ -335,10 +352,9 @@ export function createTSLFallbackPlanetMaterial(
     ud.hasLiquid = nextPal.hasLiquid ? 1.0 : 0.0;
     ud.hasBiosphere = nextPal.hasBiosphere ? 1.0 : 0.0;
     ud.isMolten = nextPal.isMolten ? 1.0 : 0.0;
-    ud.hasColdIce =
-      !nextPal.isMolten && nextPal.freezingPointK > 1 && nextParams.eqTemp < nextPal.freezingPointK + 55
-        ? 1.0
-        : 0.0;
+    const nextIce = resolveFallbackIceParams(nextParams, nextPal);
+    ud.hasColdIce = nextIce.hasColdIce;
+    ud.iceCapThreshold = nextIce.iceCapThreshold;
     ud.isNoSurface = nextPal.isNoSurface ? 1.0 : 0.0;
     ud.planetSeedF = (nextParams.planetSeed & 0xfff) * 1.0;
   };

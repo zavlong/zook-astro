@@ -311,6 +311,9 @@ export function sanitizeRealisticSystem(
 }
 
 export function getPlanetVisualColor(b: RealisticPlanetBody): string {
+  if (b.customPalette?.landLowHex && /^#[0-9a-fA-F]{6}$/.test(b.customPalette.landLowHex)) {
+    return b.customPalette.landLowHex;
+  }
   if (b.gasFrac >= 0.15) {
     if (b.sudarskyClass === 'I') return '#f59e0b';
     if (b.sudarskyClass === 'II') return '#93c5fd';

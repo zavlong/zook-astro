@@ -52,8 +52,10 @@ type zonePlanetJSON struct {
 	RotationHours        float64            `json:"rotationHours"`
 	SpinState            string             `json:"spinState"`
 	AxialTiltDeg         float64            `json:"axialTiltDeg"`
-	MagneticField        *MagneticField     `json:"magneticField,omitempty"`
-	HostStarTeff         float64            `json:"hostStarTeff,omitempty"`
+	MagneticField        *MagneticField       `json:"magneticField,omitempty"`
+	CustomPalette        *PlanetCustomPalette `json:"customPalette,omitempty"`
+	IceCapSize           *float64             `json:"iceCapSize,omitempty"`
+	HostStarTeff         float64              `json:"hostStarTeff,omitempty"`
 	HostStarCategory     string             `json:"hostStarCategory,omitempty"`
 	HostStarSpectralType string             `json:"hostStarSpectralType,omitempty"`
 	HostStarLabel        string             `json:"hostStarLabel,omitempty"`
@@ -126,6 +128,8 @@ func (b ZoneBody) MarshalJSON() ([]byte, error) {
 		SpinState:            b.SpinState,
 		AxialTiltDeg:         b.AxialTiltDeg,
 		MagneticField:        b.MagneticField,
+		CustomPalette:        b.CustomPalette,
+		IceCapSize:           b.IceCapSize,
 		HostStarTeff:         b.HostStarTeff,
 		HostStarCategory:     b.HostStarCategory,
 		HostStarSpectralType: b.HostStarSpectralType,

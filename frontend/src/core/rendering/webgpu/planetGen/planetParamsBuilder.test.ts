@@ -5,6 +5,7 @@ import { createCubeSphereGeometry } from './cubeSphereGeometry';
 import {
   buildPlanetParamsForBody,
   classifyBiomeFromGpuSample,
+  computeFreezingPointForIceCapSize,
   derivePlanetVisualPalette,
 } from './planetParamsBuilder';
 import { PLANET_TECTONIC_MODE } from './planetParams';
@@ -377,5 +378,61 @@ describe('Stage 3 unified planet params builder, cube-sphere & TSL atlas materia
     expect(gap.rotationBands).toBe(0.0);
     expect(gapal.cloudHex).toBe('#f1f5f9');
     expect(gapal.defaultCloudCoverage).toBeLessThanOrEqual(0.86);
+  });
+
+  it('applies customPalette overrides without changing planetSeed and maps iceCapSize monotonically', () => {
+    const baseParams = buildPlanetParamsForBody(EARTH_LIKE_BODY);
+    const customized: RealisticPlanetBody = {
+      ...EARTH_LIKE_BODY,
+      customPalette: {
+        landLowHex: '#b85f3c',
+        landHighHex: '#733422',
+        oceanDeepHex: '#102233',
+        oceanShallowHex: '#2288aa',
+        floraHex: '#7c3aed',
+        iceHex: '#faf5ff',
+        cloudHex: '#f5e6cc',
+        atmoHex: '#d98a5f',
+      },
+      iceCapSize: 0,
+    };
+    const customParams = buildPlanetParamsForBody(customized);
+    expect(customParams.planetSeed).toBe(baseParams.planetSeed);
+
+    const palNone = derivePlanetVisualPalette(customized);
+    expect(palNone.landLowHex).toBe('#b85f3c');
+    expect(palNone.landHighHex).toBe('#733422');
+    expect(palNone.oceanDeepHex).toBe('#102233');
+    expect(palNone.oceanShallowHex).toBe('#2288aa');
+    expect(palNone.floraHex).toBe('#7c3aed');
+    expect(palNone.iceHex).toBe('#faf5ff');
+    expect(palNone.cloudHex).toBe('#f5e6cc');
+    expect(palNone.atmoHex).toBe('#d98a5f');
+    expect(palNone.freezingPointK).toBe(0);
+    expect(palNone.iceCapFrac).toBe(0);
+
+    const palSnow = derivePlanetVisualPalette({ ...customized, iceCapSize: 1 });
+    expect(palSnow.iceCapFrac).toBe(1);
+    expect(palSnow.freezingPointK).toBeGreaterThan(288 * 1.4);
+
+    // Invalid hex falls back cleanly to physics default
+    const palBadHex = derivePlanetVisualPalette({
+      ...EARTH_LIKE_BODY,
+      customPalette: { landLowHex: 'not-a-hex' },
+    });
+    expect(palBadHex.landLowHex).toBe(derivePlanetVisualPalette(EARTH_LIKE_BODY).landLowHex);
+
+    // Monotonicity across rotating, tidally locked, and high-obliquity worlds
+    for (const [locked, obliq] of [
+      [false, 23.4],
+      [true, 0],
+      [false, 75],
+    ] as const) {
+      const f15 = computeFreezingPointForIceCapSize(288, 0.15, locked, obliq);
+      const f35 = computeFreezingPointForIceCapSize(288, 0.35, locked, obliq);
+      const f70 = computeFreezingPointForIceCapSize(288, 0.70, locked, obliq);
+      expect(f15).toBeLessThan(f35);
+      expect(f35).toBeLessThan(f70);
+    }
   });
 });

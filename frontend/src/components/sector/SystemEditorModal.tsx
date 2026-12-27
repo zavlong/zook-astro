@@ -37,7 +37,9 @@ import {
   createDefaultPlanet,
   finalizeSavedDraftSystem,
   removeStarFromCopy,
+  reorderZoneBodies,
   setStarCountOnCopy,
+  sortZoneBodiesByOrbit,
 } from './editor/systemEditorHelpers';
 
 export {
@@ -369,6 +371,32 @@ export const SystemEditorModal: React.FC<SystemEditorModalProps> = ({
                   if (!currentZone || currentZone.bodies.length <= 1) return;
                   cloneAndMutate((copy) => copy.zones[selectedZoneIdx].bodies.splice(idx, 1));
                   setSelectedBodyIdx(Math.max(0, idx - 1));
+                  setSelectedMoonIdx(-1);
+                }}
+                onMoveBody={(fromIdx, toIdx) => {
+                  if (!currentZone) return;
+                  if (fromIdx === toIdx || toIdx < 0 || toIdx >= currentZone.bodies.length) return;
+                  cloneAndMutate((copy) => {
+                    copy.zones[selectedZoneIdx].bodies = reorderZoneBodies(
+                      copy.zones[selectedZoneIdx].bodies,
+                      fromIdx,
+                      toIdx,
+                      hostStarMass
+                    );
+                  });
+                  setSelectedBodyIdx(toIdx);
+                  setSelectedMoonIdx(-1);
+                }}
+                onSortByOrbit={() => {
+                  if (!currentZone || currentZone.bodies.length <= 1) return;
+                  const { bodies: sorted, nextSelectedIdx } = sortZoneBodiesByOrbit(
+                    currentZone.bodies,
+                    selectedBodyIdx
+                  );
+                  cloneAndMutate((copy) => {
+                    copy.zones[selectedZoneIdx].bodies = sorted;
+                  });
+                  setSelectedBodyIdx(nextSelectedIdx);
                   setSelectedMoonIdx(-1);
                 }}
               />
