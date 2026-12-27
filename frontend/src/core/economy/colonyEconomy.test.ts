@@ -331,6 +331,9 @@ describe('Colony population, productivity, semi-log economy & system rollup', ()
     });
     expect(homeworldCap.economy.efficiencyPct).toBeGreaterThanOrEqual(85);
     expect(homeworldCap.economy.efficiencyRating).toBe('Optimal');
+    expect(homeworldCap.economy.efficiencyFactors.environmentPct).toBeGreaterThanOrEqual(95);
+    expect(homeworldCap.economy.efficiencyFactors.upkeepPct).toBeGreaterThanOrEqual(95);
+    expect(homeworldCap.economy.efficiencyFactors.netMarginPct).toBeGreaterThanOrEqual(70);
 
     const harshLarge = spawnColony({
       id: 'eff-harsh-large',
@@ -342,11 +345,21 @@ describe('Colony population, productivity, semi-log economy & system rollup', ()
     });
     expect(harshLarge.economy.efficiencyPct).toBeLessThanOrEqual(30);
     expect(['Low', 'Critical']).toContain(harshLarge.economy.efficiencyRating);
+    expect(harshLarge.economy.efficiencyFactors.environmentPct).toBe(0);
+    expect(harshLarge.economy.efficiencyFactors.netMarginPct).toBeLessThan(30);
 
     const richMine = spawnColony({
       id: 'eff-rich-mine',
       role: 'mining_station',
       planet: { ...EARTH_ENV, ironContent: 0.95 },
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.5,
+      rngValue: 0.5,
+    });
+    const harshRichMine = spawnColony({
+      id: 'eff-harsh-rich-mine',
+      role: 'mining_station',
+      planet: { ...EARTH_ENV, ironContent: 0.95, isBarren: true, totalPressureAtm: 0, tempK: 120, isFrozen: true },
       speciesHomeworld: EARTH_HOMEWORLD,
       techLevel: 0.5,
       rngValue: 0.5,
@@ -362,6 +375,11 @@ describe('Colony population, productivity, semi-log economy & system rollup', ()
     expect(richMine.economy.efficiencyPct).toBeGreaterThanOrEqual(65);
     expect(poorFrozenMine.economy.efficiencyPct).toBeLessThanOrEqual(35);
     expect(richMine.economy.efficiencyPct).toBeGreaterThan(poorFrozenMine.economy.efficiencyPct + 35);
+    expect(harshRichMine.economy.efficiencyFactors.environmentPct).toBeGreaterThan(75);
+    expect(harshRichMine.economy.efficiencyFactors.upkeepPct).toBeLessThan(45);
+    expect(harshRichMine.economy.efficiencyFactors.upkeepPct).toBeLessThan(
+      richMine.economy.efficiencyFactors.upkeepPct - 45
+    );
 
     const lowTech = spawnColony({
       id: 'eff-low-tech',

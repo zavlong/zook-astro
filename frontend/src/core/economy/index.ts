@@ -28,6 +28,7 @@ export {
 
 export type {
   ColonyEconomyBreakdown,
+  ColonyEfficiencyFactors,
   ColonyEfficiencyRating,
   ColonyRole,
   HabitabilityOptions,

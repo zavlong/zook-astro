@@ -14,6 +14,7 @@ import { clamp } from '../math/mathUtils';
 import { computeHabitability } from './habitability';
 import type {
   ColonyEconomyBreakdown,
+  ColonyEfficiencyFactors,
   ColonyEfficiencyRating,
   ColonyRole,
   HabitabilityOptions,
@@ -209,7 +210,11 @@ export function computeColonyEfficiency(
   habPenalty: number,
   grossValue: number,
   upkeepValue: number
-): { efficiencyPct: number; efficiencyRating: ColonyEfficiencyRating } {
+): {
+  efficiencyPct: number;
+  efficiencyRating: ColonyEfficiencyRating;
+  efficiencyFactors: ColonyEfficiencyFactors;
+} {
   const [lo, hi] = ENV_PROD_BOUNDS[role];
   const envScore = clamp((prodMult - lo) / Math.max(0.01, hi - lo), 0, 1);
   const upkeepScore = clamp(1.0 / Math.max(1.0, habPenalty), 0, 1);
@@ -223,7 +228,15 @@ export function computeColonyEfficiency(
   else if (efficiencyPct >= 60) efficiencyRating = 'High';
   else if (efficiencyPct >= 40) efficiencyRating = 'Moderate';
   else if (efficiencyPct >= 25) efficiencyRating = 'Low';
-  return { efficiencyPct, efficiencyRating };
+  return {
+    efficiencyPct,
+    efficiencyRating,
+    efficiencyFactors: {
+      environmentPct: Math.round(envScore * 100),
+      upkeepPct: Math.round(upkeepScore * 100),
+      netMarginPct: Math.round(marginScore * 100),
+    },
+  };
 }
 
 export interface ComputeColonyEconomyParams {
@@ -304,7 +317,7 @@ export function computeColonyEconomy(
   const grossValue = bundleValue(production);
   const upkeepValue = bundleValue(upkeep);
   const netValue = round2(grossValue - upkeepValue);
-  const { efficiencyPct, efficiencyRating } = computeColonyEfficiency(
+  const { efficiencyPct, efficiencyRating, efficiencyFactors } = computeColonyEfficiency(
     params.role,
     params.prodMult,
     habPenalty,
@@ -319,6 +332,7 @@ export function computeColonyEconomy(
     habPenalty,
     efficiencyPct,
     efficiencyRating,
+    efficiencyFactors,
     production,
     upkeep,
     net,

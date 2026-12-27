@@ -87,6 +87,15 @@ export type ColonyEfficiencyRating =
   | 'Low'
   | 'Critical';
 
+export interface ColonyEfficiencyFactors {
+  /** Role-normalized environmental productivity suitability `[0 .. 100]` (50% weight). */
+  environmentPct: number;
+  /** Upkeep-overhead efficiency derived from `1 / habPenalty` `[0 .. 100]` (25% weight). */
+  upkeepPct: number;
+  /** Net credit return margin score `[0 .. 100]` (25% weight). */
+  netMarginPct: number;
+}
+
 export interface ColonyEconomyBreakdown {
   effectivePop: number;
   techMult: number;
@@ -95,6 +104,7 @@ export interface ColonyEconomyBreakdown {
   /** Composite colony efficiency score `[0 .. 100]` derived from env, upkeep, and net margin. */
   efficiencyPct: number;
   efficiencyRating: ColonyEfficiencyRating;
+  efficiencyFactors: ColonyEfficiencyFactors;
   production: ResourceBundle;
   upkeep: ResourceBundle;
   net: ResourceBundle;
