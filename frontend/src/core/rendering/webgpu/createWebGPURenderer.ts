@@ -224,11 +224,104 @@ export interface ManagedWebGPURenderer {
   dispose: () => void;
 }
 
+const SAFE_OPTIONAL_FEATURES: readonly GPUFeatureName[] = [
+  'depth-clip-control',
+  'depth32float-stencil8',
+  'texture-compression-bc',
+  'texture-compression-etc2',
+  'texture-compression-astc',
+  'indirect-first-instance',
+  'shader-f16',
+  'rg11b10ufloat-renderable',
+  'bgra8unorm-storage',
+  'float32-filterable',
+];
+
+let sharedWebGPUDevicePromise: Promise<GPUDevice | null> | null = null;
+let sharedWebGPUDeviceError: string | null = null;
+
+/**
+ * Resets the singleton shared `GPUDevice` cache (for tests or manual recovery).
+ */
+export function resetSharedWebGPUDevice(): void {
+  sharedWebGPUDevicePromise = null;
+  sharedWebGPUDeviceError = null;
+}
+
+/**
+ * Acquires the single app-wide WebGPU `GPUDevice` shared across all `<WebGPUCanvas>`
+ * viewports and `sharedPlanetGpu.ts` compute pipelines, avoiding `three@0.174.0`'s
+ * `GPUDevice` leak on unmount. Automatically resets on `device.lost`.
+ */
+export function acquireSharedWebGPUDevice(
+  powerPreference: GPUPowerPreference = 'high-performance'
+): Promise<GPUDevice | null> {
+  if (sharedWebGPUDevicePromise) return sharedWebGPUDevicePromise;
+  if (!detectWebGPUSupport()) {
+    sharedWebGPUDeviceError = 'navigator.gpu is unavailable';
+    return Promise.resolve(null);
+  }
+
+  sharedWebGPUDevicePromise = (async (): Promise<GPUDevice | null> => {
+    const gpu = navigator.gpu;
+    let adapter = await gpu.requestAdapter({ powerPreference });
+    if (!adapter) {
+      adapter = await gpu.requestAdapter();
+    }
+    if (!adapter) {
+      sharedWebGPUDeviceError = 'WebGPU adapter unavailable';
+      console.warn('[WebGPU] Failed to acquire adapter.');
+      sharedWebGPUDevicePromise = null;
+      return null;
+    }
+
+    const requiredFeatures: GPUFeatureName[] = [];
+    for (const feat of SAFE_OPTIONAL_FEATURES) {
+      if (adapter.features.has(feat)) {
+        requiredFeatures.push(feat);
+      }
+    }
+
+    let device: GPUDevice;
+    try {
+      device = await adapter.requestDevice({ requiredFeatures });
+    } catch (featErr) {
+      console.warn(
+        '[WebGPU] requestDevice with optional features failed; retrying with defaults:',
+        featErr
+      );
+      device = await adapter.requestDevice();
+    }
+
+    sharedWebGPUDeviceError = null;
+    const thisPromise = sharedWebGPUDevicePromise;
+    void device.lost?.then((info) => {
+      console.warn(
+        `[WebGPU] Shared GPUDevice lost (reason=${info?.reason ?? 'unknown'}): ${info?.message || 'no message'}`
+      );
+      if (sharedWebGPUDevicePromise === thisPromise) {
+        sharedWebGPUDevicePromise = null;
+      }
+    });
+    return device;
+  })().catch((err) => {
+    const msg = err instanceof Error ? err.message : String(err);
+    sharedWebGPUDeviceError = msg;
+    console.warn('[WebGPU] Failed to acquire shared GPUDevice:', err);
+    sharedWebGPUDevicePromise = null;
+    return null;
+  });
+
+  return sharedWebGPUDevicePromise;
+}
+
 function buildRendererParams(
   options: CreateWebGPURendererOptions,
-  forceWebGLOverride?: boolean
+  forceWebGLOverride?: boolean,
+  sharedDevice?: GPUDevice | null
 ): WebGPURendererParameters {
-  return {
+  const forceWebGL = forceWebGLOverride ?? options.forceWebGL ?? false;
+  const params: WebGPURendererParameters = {
     canvas: options.canvas,
     antialias: options.antialias ?? true,
     alpha: options.alpha ?? false,
@@ -236,8 +329,12 @@ function buildRendererParams(
     stencil: options.stencil ?? false,
     logarithmicDepthBuffer: options.logarithmicDepthBuffer ?? false,
     powerPreference: options.powerPreference ?? 'high-performance',
-    forceWebGL: forceWebGLOverride ?? options.forceWebGL ?? false,
+    forceWebGL,
   };
+  if (!forceWebGL && sharedDevice) {
+    params.device = sharedDevice;
+  }
+  return params;
 }
 
 /**
@@ -345,17 +442,33 @@ export async function createWebGPURenderer(
       ? { canvas: canvasOrOptions }
       : (canvasOrOptions as CreateWebGPURendererOptions);
 
-  let renderer = new WebGPURenderer(buildRendererParams(options));
+  const wantsWebGPU = !options.forceWebGL;
+  let fallbackReason: string | undefined;
+  let sharedDevice: GPUDevice | null = null;
+  if (wantsWebGPU) {
+    sharedDevice = await acquireSharedWebGPUDevice(options.powerPreference);
+    if (!sharedDevice) {
+      fallbackReason = sharedWebGPUDeviceError || 'Shared WebGPU device unavailable';
+      console.warn('[WebGPU] Falling back to WebGL2:', fallbackReason);
+    }
+  }
+
+  let renderer = new WebGPURenderer(
+    buildRendererParams(options, wantsWebGPU && !sharedDevice ? true : undefined, sharedDevice)
+  );
   applyRendererDefaults(renderer, options);
 
   try {
     await renderer.init();
   } catch (primaryErr) {
-    if (options.forceWebGL) {
-      const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
-      setGpuBackendInfo({ backend: 'error', isFallback: true, error: msg });
+    const primaryMsg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+    if (options.forceWebGL || (wantsWebGPU && !sharedDevice)) {
+      setGpuBackendInfo({ backend: 'error', isFallback: true, error: primaryMsg });
       throw primaryErr;
     }
+
+    fallbackReason = primaryMsg;
+    console.warn('[WebGPU] Renderer init failed; falling back to WebGL2:', primaryErr);
 
     try {
       renderer.dispose();
@@ -386,9 +499,14 @@ export async function createWebGPURenderer(
   }) as typeof renderer.render;
 
   const backend = resolveRendererBackend(renderer);
+  if (wantsWebGPU && backend !== 'webgpu' && !fallbackReason) {
+    fallbackReason = 'Three.js WebGPURenderer fell back to WebGL2 backend';
+    console.warn('[WebGPU] Falling back to WebGL2:', fallbackReason);
+  }
   setGpuBackendInfo({
     backend,
-    isFallback: backend !== 'webgpu',
+    isFallback: wantsWebGPU && backend !== 'webgpu',
+    error: wantsWebGPU && backend !== 'webgpu' ? fallbackReason : undefined,
   });
   options.onBackendReady?.(backend);
 
@@ -411,6 +529,13 @@ export async function createWebGPURenderer(
       renderer.setAnimationLoop(null);
     } catch {
       // Safe no-op if animation loop wasn't started
+    }
+    // Release WebGPU canvas swapchain textures immediately without destroying the shared GPUDevice.
+    try {
+      const gpuCtx = (renderer.backend as { context?: { unconfigure?: () => void } })?.context;
+      gpuCtx?.unconfigure?.();
+    } catch {
+      // Ignore context unconfigure errors during teardown
     }
     try {
       origRendererDispose();

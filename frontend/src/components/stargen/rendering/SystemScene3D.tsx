@@ -396,6 +396,7 @@ export const SystemScene3D: React.FC<SystemScene3DProps> = (props) => {
       dpr={[1, 1.5]}
       antialias
       powerPreference="high-performance"
+      onBackendReady={props.onBackendReady}
     >
       <SystemSceneContent {...props} />
     </WebGPUCanvas>

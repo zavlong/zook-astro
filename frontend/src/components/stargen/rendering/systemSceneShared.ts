@@ -67,6 +67,7 @@ export interface SystemScene3DProps {
     moonIdx?: number
   ) => PlanetClaimInfo | null;
   onTimeDilationChange?: (state: BlackHoleTimeDilationState | null) => void;
+  onBackendReady?: (backend: 'webgpu' | 'webgl2') => void;
 }
 
 export const UNIT_SPHERE_PLANET = new THREE.SphereGeometry(1, 64, 48);

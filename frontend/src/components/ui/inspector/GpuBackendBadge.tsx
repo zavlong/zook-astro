@@ -5,6 +5,8 @@ import { cx } from '../../../core/utils/cx';
 
 export interface GpuBackendBadgeProps {
   className?: string;
+  /** Optional viewport-local backend override so secondary canvases cannot mask this view. */
+  backendOverride?: 'webgpu' | 'webgl2' | null;
 }
 
 /**
@@ -12,8 +14,11 @@ export interface GpuBackendBadgeProps {
  * Renders active WebGPU vs WebGL2 fallback status and live rolling FPS in the
  * bottom-right HUD slot.
  */
-export const GpuBackendBadge: React.FC<GpuBackendBadgeProps> = React.memo(({ className }) => {
-  const { backend, isFallback, error } = useGpuBackend();
+export const GpuBackendBadge: React.FC<GpuBackendBadgeProps> = React.memo(({ className, backendOverride }) => {
+  const globalInfo = useGpuBackend();
+  const backend = backendOverride ?? globalInfo.backend;
+  const isFallback = backendOverride ? backendOverride !== 'webgpu' : globalInfo.isFallback;
+  const error = globalInfo.error;
   const fpsSnap = useGpuFps(500);
   const showFps = fpsSnap.samples >= 5 && fpsSnap.fps > 0;
   const roundedFps = Math.round(fpsSnap.fps);
@@ -57,7 +62,7 @@ export const GpuBackendBadge: React.FC<GpuBackendBadgeProps> = React.memo(({ cla
         backend === 'webgpu'
           ? `Active renderer: WebGPU (WGSL)${showFps ? ` — ${fpsSnap.fps.toFixed(1)} FPS (${fpsSnap.frameMs.toFixed(1)} ms)` : ''}`
           : isFallback
-            ? `Active renderer: WebGL2 (automatic fallback)${showFps ? ` — ${fpsSnap.fps.toFixed(1)} FPS` : ''}`
+            ? `Active renderer: WebGL2 (automatic fallback)${error ? ` — ${error}` : ''}${showFps ? ` — ${fpsSnap.fps.toFixed(1)} FPS` : ''}`
             : `Active renderer: WebGL2${showFps ? ` — ${fpsSnap.fps.toFixed(1)} FPS` : ''}`
       }
       className={cx('zk-overlay-panel', className)}

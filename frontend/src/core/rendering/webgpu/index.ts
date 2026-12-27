@@ -15,6 +15,8 @@ export {
   createR3FWebGPUGLFactory,
   configureHighPrecisionModelView,
   patchWebGPUAttributeDisposal,
+  acquireSharedWebGPUDevice,
+  resetSharedWebGPUDevice,
   detectWebGPUSupport,
   resolveRendererBackend,
   useGpuBackend,

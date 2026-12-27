@@ -41,6 +41,7 @@ import {
   type GpuPlanetPointSample,
   type PlanetVisualPalette,
 } from './planetParamsBuilder';
+import { acquireSharedWebGPUDevice } from '../createWebGPURenderer';
 import { computeLocalPressureBar, elevationToSignedMeters } from './terrainFloatingOrigin';
 
 const BATCH_POINT_QUERY_WGSL = `${samplePlanetWgsl}
@@ -173,19 +174,26 @@ export function getOrCreateRendererPlanetAtlas(
   if (existing) return existing;
 
   const device = backend.device;
-  const capacity = options?.capacity ?? DEFAULT_ATLAS_CAPACITY;
+  const requestedCapacity = options?.capacity ?? DEFAULT_ATLAS_CAPACITY;
 
   const promise = (async (): Promise<RendererPlanetAtlas | null> => {
-    const atlas = await PlanetTileAtlas.create(device, {
-      capacity,
-      maxBatchSize: DEFAULT_MAX_BATCH_SIZE,
-    });
+    const sharedDev = await getSharedPlanetGpuDevice();
+    const usesSharedDevice = Boolean(sharedDev && sharedDev.device === device);
+    const sharedAtlas = usesSharedDevice ? await getSharedPlanetAtlas() : null;
+    const atlasOwnedByRenderer = !sharedAtlas;
+    const atlas =
+      sharedAtlas ??
+      (await PlanetTileAtlas.create(device, {
+        capacity: requestedCapacity,
+        maxBatchSize: DEFAULT_MAX_BATCH_SIZE,
+      }));
+    const actualCapacity = atlas.capacity;
 
     const threeTexture = new THREE.DataArrayTexture(
       null,
       TILE_ALLOC_SIZE,
       TILE_ALLOC_SIZE,
-      capacity
+      actualCapacity
     );
     threeTexture.name = 'planetTileAtlasRGBA16F';
     threeTexture.format = THREE.RGBAFormat;
@@ -205,7 +213,7 @@ export function getOrCreateRendererPlanetAtlas(
       threeTexture,
       atlas.texture,
       atlas.linearSampler,
-      capacity
+      actualCapacity
     );
 
     let cleanedUp = false;
@@ -218,10 +226,12 @@ export function getOrCreateRendererPlanetAtlas(
       } catch {
         // Ignore teardown errors
       }
-      try {
-        atlas.destroy();
-      } catch {
-        // Ignore teardown errors
+      if (atlasOwnedByRenderer) {
+        try {
+          atlas.destroy();
+        } catch {
+          // Ignore teardown errors
+        }
       }
     };
 
@@ -330,17 +340,27 @@ let sharedGpuPromise: Promise<SharedPlanetGpuContext | null> | null = null;
 let pointQueryChain: Promise<unknown> = Promise.resolve();
 const latestCoalesceToken = new Map<string, number>();
 
+const watchedLostDevices = new WeakSet<GPUDevice>();
+
 /**
- * Resolves the singleton WebGPU device/format immediately (~100 ms) so
- * terrain/prop shader compilation can start in parallel with tile-atlas & batch pipelines.
+ * Resolves the singleton WebGPU device/format shared with `<WebGPUCanvas>` so
+ * terrain/prop/compute pipelines and 3D renderers never duplicate `GPUDevice`s.
  */
 export function getSharedPlanetGpuDevice(): Promise<SharedPlanetGpuDevice | null> {
   if (sharedDevicePromise) return sharedDevicePromise;
   sharedDevicePromise = (async (): Promise<SharedPlanetGpuDevice | null> => {
-    if (typeof navigator === 'undefined' || !navigator.gpu) return null;
-    const adapter = await navigator.gpu.requestAdapter();
-    if (!adapter) return null;
-    const device = await adapter.requestDevice();
+    const device = await acquireSharedWebGPUDevice('high-performance');
+    if (!device) return null;
+    if (!watchedLostDevices.has(device)) {
+      watchedLostDevices.add(device);
+      void device.lost?.then(() => {
+        sharedDevicePromise = null;
+        sharedBatchQueryPromise = null;
+        sharedAtlasPromise?.then((a) => a?.destroy()).catch(() => {});
+        sharedAtlasPromise = null;
+        sharedGpuPromise = null;
+      });
+    }
     const format = navigator.gpu.getPreferredCanvasFormat();
     return { device, format };
   })().catch((err) => {
@@ -430,7 +450,7 @@ function getSharedPlanetAtlas(): Promise<PlanetTileAtlas | null> {
     const dev = await getSharedPlanetGpuDevice();
     if (!dev) return null;
     return PlanetTileAtlas.create(dev.device, {
-      capacity: 48,
+      capacity: DEFAULT_ATLAS_CAPACITY,
       maxBatchSize: DEFAULT_MAX_BATCH_SIZE,
     });
   })().catch((err) => {

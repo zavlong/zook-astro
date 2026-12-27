@@ -10,6 +10,8 @@ import {
   createR3FWebGPUGLFactory,
   configureHighPrecisionModelView,
   patchWebGPUAttributeDisposal,
+  acquireSharedWebGPUDevice,
+  resetSharedWebGPUDevice,
   detectWebGPUSupport,
   getGpuBackendInfo,
   setGpuBackendInfo,
@@ -102,6 +104,63 @@ describe('GPU Backend Telemetry Store', () => {
     expect(DEFAULT_MAX_DPR).toBe(1.5);
     expect(getDefaultPixelRatio()).toBeLessThanOrEqual(1.5);
     resetGpuFps();
+  });
+
+  it('shares a single GPUDevice, retries bare requestDevice, and resets on device.lost', async () => {
+    resetSharedWebGPUDevice();
+    const origNav = (globalThis as { navigator?: unknown }).navigator;
+    const makeFakeDevice = () => {
+      let resolveLost!: (info: { reason: string; message: string }) => void;
+      const lost = new Promise<{ reason: string; message: string }>((r) => {
+        resolveLost = r;
+      });
+      return { device: { lost } as unknown as GPUDevice, resolveLost };
+    };
+    const fake1 = makeFakeDevice();
+    const fake2 = makeFakeDevice();
+    const dev1 = fake1.device;
+    const dev2 = fake2.device;
+    const requestDevice = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('feature unsupported'))
+      .mockResolvedValueOnce(dev1)
+      .mockResolvedValueOnce(dev2);
+    const requestAdapter = vi.fn().mockResolvedValue({
+      features: new Set(['shader-f16']),
+      requestDevice,
+    });
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { gpu: { requestAdapter } },
+    });
+    try {
+      const [a, b] = await Promise.all([
+        acquireSharedWebGPUDevice('high-performance'),
+        acquireSharedWebGPUDevice('low-power'),
+      ]);
+      const c = await acquireSharedWebGPUDevice();
+      expect(a).toBe(dev1);
+      expect(b).toBe(dev1);
+      expect(c).toBe(dev1);
+      expect(requestAdapter).toHaveBeenCalledTimes(1);
+      expect(requestDevice).toHaveBeenCalledTimes(2);
+      expect(requestDevice).toHaveBeenNthCalledWith(1, { requiredFeatures: ['shader-f16'] });
+      expect(requestDevice).toHaveBeenNthCalledWith(2);
+
+      fake1.resolveLost({ reason: 'unknown', message: 'simulated loss' });
+      await new Promise((r) => setTimeout(r, 0));
+
+      const d = await acquireSharedWebGPUDevice();
+      expect(d).toBe(dev2);
+      expect(requestAdapter).toHaveBeenCalledTimes(2);
+    } finally {
+      resetSharedWebGPUDevice();
+      if (origNav === undefined) {
+        Reflect.deleteProperty(globalThis, 'navigator');
+      } else {
+        Object.defineProperty(globalThis, 'navigator', { configurable: true, value: origNav });
+      }
+    }
   });
 });
 

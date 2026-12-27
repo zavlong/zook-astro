@@ -107,6 +107,7 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
     useState<ActiveHierarchyPlanetTarget | null>(null);
   const [hoveredBody, setHoveredBody] = useState<HoveredSystemBody | null>(null);
   const [bhDilation, setBhDilation] = useState<BlackHoleTimeDilationState | null>(null);
+  const [orreryBackend, setOrreryBackend] = useState<'webgpu' | 'webgl2' | null>(null);
 
   const showQuickJump =
     propsShowQuickJump !== undefined ? propsShowQuickJump : localShowQuickJump;
@@ -204,6 +205,7 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
         onClearTrack={() => setTrackedTarget(null)}
         getPlanetClaimInfo={getPlanetClaimInfo}
         onTimeDilationChange={setBhDilation}
+        onBackendReady={setOrreryBackend}
       />
 
       <SystemBodyTooltip body={hoveredBody} containerRef={containerRef} />
@@ -445,7 +447,7 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
       {/* Bottom-Right GPU Backend Telemetry Badge */}
       {showUI && (
         <div className="pointer-events-none absolute bottom-[var(--zk-hud-inset)] right-[var(--zk-hud-inset)] z-20">
-          <GpuBackendBadge />
+          <GpuBackendBadge backendOverride={orreryBackend} />
         </div>
       )}
     </div>
