@@ -137,7 +137,11 @@ export const SystemHierarchyPanel: React.FC<SystemHierarchyPanelProps> = React.m
         map.set(job.id, col);
         return col;
       });
-      return { systemEconomy: computeSystemEconomyTotal(spawned), spawnedColonyMap: map };
+      const systemEconomy = computeSystemEconomyTotal(spawned);
+      colonyJobs.forEach((job, i) => {
+        map.set(job.id, systemEconomy.colonies[i]);
+      });
+      return { systemEconomy, spawnedColonyMap: map };
     }, [colonyJobs, colonyReportMap]);
     const isColonyEconomyLoading =
       colonyJobs.length > 0 && colonyReportMap.size < colonyJobs.length;

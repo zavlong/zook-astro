@@ -105,8 +105,14 @@ export interface ColonyEconomyBreakdown {
   techMult: number;
   prodMult: number;
   habPenalty: number;
-  /** Composite colony efficiency score `[0 .. 100]` derived from env, upkeep, and net margin. */
+  /** Composite colony efficiency score `[0 .. 100]` derived from env, upkeep, net margin, and system deficit penalty. */
   efficiencyPct: number;
+  /** Base pre-deficit efficiency score `[0 .. 100]` when a system deficit penalty is applied. */
+  baseEfficiencyPct?: number;
+  /** System-wide resource deficit penalty percentage (`0..60`) applied across all colonies in the system. */
+  systemDeficitPenaltyPct?: number;
+  /** Resources currently in net deficit across the star system. */
+  systemDeficitResources?: ResourceKey[];
   efficiencyRating: ColonyEfficiencyRating;
   efficiencyFactors: ColonyEfficiencyFactors;
   production: ResourceBundle;
@@ -133,6 +139,24 @@ export interface SpawnedColony {
 
 export type SystemBalanceLabel = 'Surplus' | 'Balanced' | 'Deficit';
 
+export interface SystemResourceDeficitItem {
+  resource: ResourceKey;
+  deficit: number;
+  upkeep: number;
+  shortfallPct: number;
+  penaltyPct: number;
+}
+
+export interface SystemResourceDeficitSummary {
+  hasDeficit: boolean;
+  deficitResources: ResourceKey[];
+  items: SystemResourceDeficitItem[];
+  /** Total capped efficiency penalty percentage `[0 .. 60]` applied to every colony in the system. */
+  penaltyPct: number;
+  /** Efficiency and production multiplier `[0.40 .. 1.00]`. */
+  efficiencyMultiplier: number;
+}
+
 export interface SystemEconomyTotal {
   colonyCount: number;
   totalPopulationBillions: number;
@@ -145,5 +169,6 @@ export interface SystemEconomyTotal {
   totalUpkeepValue: number;
   totalNetValue: number;
   balanceLabel: SystemBalanceLabel;
+  deficit: SystemResourceDeficitSummary;
   colonies: readonly SpawnedColony[];
 }

@@ -7,8 +7,11 @@
  */
 
 import React from 'react';
-import { TrendingUp } from 'lucide-react';
-import type { SystemEconomyTotal } from '../../../core/economy';
+import { AlertTriangle, TrendingUp } from 'lucide-react';
+import {
+  formatResourceDeficitNames,
+  type SystemEconomyTotal,
+} from '../../../core/economy';
 import { Badge, TelemetryStat } from '../../ui';
 import { ResourceFlowTable } from './ResourceFlowTable';
 
@@ -51,6 +54,19 @@ export const SystemEconomySummaryCard: React.FC<SystemEconomySummaryCardProps> =
             value={isLoading ? '…' : economy.totalPopulationFormatted}
           />
         </div>
+
+        {economy.deficit.hasDeficit && economy.deficit.penaltyPct > 0 && (
+          <div
+            data-testid="system-deficit-banner"
+            className="flex items-start gap-1.5 px-2 py-1.5 rounded-sm bg-danger/10 border border-danger/40 text-[10px] text-danger leading-snug"
+          >
+            <AlertTriangle className="size-3.5 shrink-0 mt-0.5" />
+            <span>
+              Resource Deficit &middot; <strong>-{economy.deficit.penaltyPct}%</strong> all colony efficiency (
+              {formatResourceDeficitNames(economy.deficit.deficitResources)})
+            </span>
+          </div>
+        )}
 
         <ResourceFlowTable
           production={economy.production}

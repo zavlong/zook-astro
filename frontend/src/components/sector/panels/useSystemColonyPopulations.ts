@@ -158,16 +158,20 @@ export function useSystemColonyPopulations(
         populationOverride: rep?.population?.total,
       });
       spawnedColonies.push(spawned);
-      const pop = spawned.population;
+    }
+    const systemEconomy =
+      spawnedColonies.length > 0 ? computeSystemEconomyTotal(spawnedColonies) : null;
+    jobs.forEach((job, i) => {
+      const adjusted = systemEconomy ? systemEconomy.colonies[i] : spawnedColonies[i];
+      const rep = reportMap.get(job.id);
+      const pop = adjusted.population;
       total += pop;
       colonyPopulations.set(job.id, {
         total: pop,
         formatted: rep?.population?.totalFormatted || formatEconomyPopulation(pop),
-        colony: spawned,
+        colony: adjusted,
       });
-    }
-    const systemEconomy =
-      spawnedColonies.length > 0 ? computeSystemEconomyTotal(spawnedColonies) : null;
+    });
     const hasColonies = systemPlanetKeys.length > 0;
     const isLoading =
       hasColonies && (isSysLoading || (jobs.length > 0 && reportMap.size < jobs.length));

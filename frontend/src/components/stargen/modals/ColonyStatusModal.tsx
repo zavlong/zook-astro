@@ -8,10 +8,12 @@ import type { ColonyDesignation, SectorEmpire } from '../../../core/data/empireD
 import { getPlanetVisualColor } from '../../../core/data/starSystemHelpers';
 import { useColonyStatusReport } from '../../../core/api/useColonyStatusReport';
 import {
+  applySystemDeficitToColony,
   extractPlanetEnvFromBody,
   getOrSpawnColony,
   mapDesignationToColonyRole,
   resolveSpeciesHomeworldProfile,
+  type SystemResourceDeficitSummary,
 } from '../../../core/economy';
 import { Badge, Button, Dialog, Select } from '../../ui';
 import { StationPreview3D } from '../rendering/StationPreview3D';
@@ -32,6 +34,7 @@ export interface ColonyStatusModalProps {
   onTrackStation?: () => void;
   onSelectHostWorld?: () => void;
   onChangeDesignation?: (newDesignation: ColonyDesignation) => void;
+  systemDeficit?: SystemResourceDeficitSummary | null;
   onClose: () => void;
 }
 
@@ -54,6 +57,7 @@ export const ColonyStatusModal: React.FC<ColonyStatusModalProps> = React.memo(
     onTrackStation,
     onSelectHostWorld,
     onChangeDesignation,
+    systemDeficit = null,
     onClose,
   }) => {
     const report = useColonyStatusReport(claimInfo, planet, moon, hostName);
@@ -64,7 +68,7 @@ export const ColonyStatusModal: React.FC<ColonyStatusModalProps> = React.memo(
       const role = mapDesignationToColonyRole(claimInfo.designation, env);
       const cacheKey = `${claimInfo.key}|${claimInfo.empire.id}|${claimInfo.designation}`;
       const techLevel = Math.min(1, report.tech.techLevel / 10);
-      return getOrSpawnColony(cacheKey, {
+      const col = getOrSpawnColony(cacheKey, {
         id: cacheKey,
         role,
         planet: env,
@@ -72,7 +76,8 @@ export const ColonyStatusModal: React.FC<ColonyStatusModalProps> = React.memo(
         techLevel,
         populationOverride: report.population.total,
       });
-    }, [report, planet, moon, claimInfo.key, claimInfo.empire, claimInfo.designation]);
+      return systemDeficit?.hasDeficit ? applySystemDeficitToColony(col, systemDeficit) : col;
+    }, [report, planet, moon, claimInfo.key, claimInfo.empire, claimInfo.designation, systemDeficit]);
 
     if (!report) {
       return (

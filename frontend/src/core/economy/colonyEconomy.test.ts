@@ -6,7 +6,9 @@ import {
   computeHabitability,
   computeProductivityMultiplier,
   computeSystemEconomyTotal,
+  computeSystemResourceDeficit,
   formatEconomyPopulation,
+  formatResourceDeficitNames,
   getOrSpawnColony,
   spawnColony,
   type HabitabilityPlanetEnv,
@@ -521,5 +523,125 @@ describe('Colony population, productivity, semi-log economy & system rollup', ()
     expect(formatEconomyPopulation(9_990_000_000)).toBe('9.99B');
     expect(formatEconomyPopulation(10_000_000_000)).toBe('10.0B');
     expect(formatEconomyPopulation(18_460_000_000)).toBe('18.5B');
+  });
+
+  it('applies zero system deficit penalty when system net resources are all non-negative', () => {
+    const cap = spawnColony({
+      id: 'def-ok-cap',
+      role: 'large_colony',
+      planet: EARTH_ENV,
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.7,
+      rngValue: 0.3,
+    });
+    const mine = spawnColony({
+      id: 'def-ok-mine',
+      role: 'mining_station',
+      planet: { ...EARTH_ENV, isBarren: true, totalPressureAtm: 0, ironContent: 0.95 },
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.7,
+      rngValue: 0.3,
+    });
+    const agri = spawnColony({
+      id: 'def-ok-agri',
+      role: 'agri_world',
+      planet: { ...EARTH_ENV, isOceanWorld: true },
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.7,
+      rngValue: 0.3,
+    });
+
+    const total = computeSystemEconomyTotal([cap, mine, agri]);
+    expect(total.deficit.hasDeficit).toBe(false);
+    expect(total.deficit.penaltyPct).toBe(0);
+    expect(total.deficit.efficiencyMultiplier).toBe(1.0);
+    expect(total.colonies[0]).toBe(cap);
+    expect(total.colonies[1]).toBe(mine);
+    expect(total.colonies[2]).toBe(agri);
+  });
+
+  it('decreases efficiency and production across EVERY colony when the system has resource deficits and caps penalty at 60%', () => {
+    const indHub = spawnColony({
+      id: 'def-ind',
+      role: 'industrial_hub',
+      planet: { ...EARTH_ENV, isBarren: true, totalPressureAtm: 0, tempK: 165 },
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.1,
+      populationOverride: 3_000_000_000,
+    });
+    const healthyMine = spawnColony({
+      id: 'def-mine',
+      role: 'mining_station',
+      planet: { ...EARTH_ENV, ironContent: 0.9 },
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.6,
+      populationOverride: 10_000_000,
+    });
+
+    const total = computeSystemEconomyTotal([indHub, healthyMine]);
+    expect(total.deficit.hasDeficit).toBe(true);
+    expect(total.deficit.penaltyPct).toBeGreaterThan(0);
+    expect(total.deficit.deficitResources.length).toBeGreaterThan(0);
+    expect(formatResourceDeficitNames(total.deficit.deficitResources).length).toBeGreaterThan(0);
+
+    // Both the deficit-causing hub AND the healthy mining station suffer the system-wide efficiency drop.
+    const adjHub = total.colonies[0];
+    const adjMine = total.colonies[1];
+    expect(adjHub.economy.efficiencyPct).toBeLessThan(indHub.economy.efficiencyPct);
+    expect(adjMine.economy.efficiencyPct).toBeLessThan(healthyMine.economy.efficiencyPct);
+    expect(adjMine.economy.baseEfficiencyPct).toBe(healthyMine.economy.efficiencyPct);
+    expect(adjMine.economy.systemDeficitPenaltyPct).toBe(total.deficit.penaltyPct);
+    expect(adjMine.economy.production.minerals).toBeLessThan(healthyMine.economy.production.minerals);
+
+    // Extreme multi-resource shortfall is cleanly capped at 60% penalty (0.40x multiplier).
+    const extreme = computeSystemResourceDeficit(
+      { energy: 100, minerals: 100, food: 100, alloys: 100, consumerGoods: 100, research: 0 },
+      { energy: -100, minerals: -100, food: -100, alloys: -100, consumerGoods: -100, research: 0 }
+    );
+    expect(extreme.penaltyPct).toBe(60);
+    expect(extreme.efficiencyMultiplier).toBeCloseTo(0.40, 5);
+  });
+
+  it('restores efficiency across all colonies when adding a surplus-producing colony resolves the deficit', () => {
+    const indHub = spawnColony({
+      id: 'res-ind',
+      role: 'industrial_hub',
+      planet: { ...EARTH_ENV, isBarren: true, totalPressureAtm: 0, tempK: 170 },
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.15,
+      populationOverride: 2_500_000_000,
+    });
+    const mine = spawnColony({
+      id: 'res-mine',
+      role: 'mining_station',
+      planet: { ...EARTH_ENV, ironContent: 0.85 },
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.5,
+      populationOverride: 10_000_000,
+    });
+    const before = computeSystemEconomyTotal([indHub, mine]);
+    expect(before.deficit.hasDeficit).toBe(true);
+
+    const agriSupport = spawnColony({
+      id: 'res-agri',
+      role: 'agri_world',
+      planet: { ...EARTH_ENV, isOceanWorld: true },
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.9,
+      populationOverride: 1_500_000_000,
+    });
+    const energySupport = spawnColony({
+      id: 'res-eng',
+      role: 'energy_station',
+      planet: { ...EARTH_ENV, isGasGiant: true, isMolten: true },
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.9,
+      populationOverride: 10_000_000,
+    });
+    const after = computeSystemEconomyTotal([indHub, mine, agriSupport, energySupport]);
+    expect(after.deficit.penaltyPct).toBeLessThan(before.deficit.penaltyPct);
+    expect(after.colonies[1].economy.efficiencyPct).toBeGreaterThan(
+      before.colonies[1].economy.efficiencyPct
+    );
   });
 });

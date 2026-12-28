@@ -19,10 +19,12 @@ import type { ExportFormatType } from '../../../core/api/architectApi';
 import { downloadTextFile } from '../../../core/api/exportHelpers';
 import type { ColonyDesignation, SectorEmpire } from '../../../core/data/empireData';
 import {
+  applySystemDeficitToColony,
   extractPlanetEnvFromBody,
   getOrSpawnColony,
   mapDesignationToColonyRole,
   resolveSpeciesHomeworldProfile,
+  type SystemResourceDeficitSummary,
 } from '../../../core/economy';
 import { getProceduralPlanetIconDataUrl } from '../ProceduralPlanetPortrait';
 import { ProceduralPlanetPortrait } from '../ProceduralPlanetPortrait';
@@ -58,6 +60,7 @@ interface PlanetDossierModalProps {
   } | null;
   onToggleClaimPlanet?: (designation?: ColonyDesignation, empireId?: string) => void;
   onOpenSurfaceGen?: (target: PlanetarySurfaceTarget) => void;
+  systemDeficit?: SystemResourceDeficitSummary | null;
 }
 
 export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
@@ -71,6 +74,7 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
   planetClaimInfo,
   onToggleClaimPlanet,
   onOpenSurfaceGen,
+  systemDeficit = null,
 }) => {
   const [selectedDesignation, setSelectedDesignation] = useState<ColonyDesignation>(
     planetClaimInfo?.designation || 'Colony'
@@ -115,7 +119,7 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
       d.stationReport?.tech?.techLevel !== undefined
         ? Math.min(1, d.stationReport.tech.techLevel / 10)
         : 0.35;
-    return getOrSpawnColony(cacheKey, {
+    const col = getOrSpawnColony(cacheKey, {
       id: cacheKey,
       role,
       planet: env,
@@ -123,7 +127,8 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
       techLevel,
       populationOverride: d.stationReport?.population?.total,
     });
-  }, [d, planetClaimInfo]);
+    return systemDeficit?.hasDeficit ? applySystemDeficitToColony(col, systemDeficit) : col;
+  }, [d, planetClaimInfo, systemDeficit]);
 
   if (!d) return null;
 

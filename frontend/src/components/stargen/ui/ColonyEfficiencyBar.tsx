@@ -8,7 +8,10 @@
  */
 
 import React from 'react';
-import type { SpawnedColony } from '../../../core/economy';
+import {
+  formatResourceDeficitNames,
+  type SpawnedColony,
+} from '../../../core/economy';
 
 export interface ColonyEfficiencyBarProps {
   colony: SpawnedColony;
@@ -41,7 +44,14 @@ export const ColonyEfficiencyBar: React.FC<ColonyEfficiencyBarProps> = React.mem
     const techMult = colony.economy.techMult.toFixed(2);
     const netSign = colony.economy.netValue >= 0 ? '+' : '';
     const netStr = `${netSign}${colony.economy.netValue.toFixed(1)} Cr`;
-    const tooltip = `Efficiency ${pct}% (${rating}) · Hab ${habPct}% · Res ${resPct}% (${f.resourceLabel}) · Pop ${colony.populationFormatted} · Tech ${techMult}× · Net ${netStr}`;
+    const deficitPct = colony.economy.systemDeficitPenaltyPct ?? 0;
+    const deficitRes = colony.economy.systemDeficitResources ?? [];
+    const baseEffPct = clampPct(colony.economy.baseEfficiencyPct ?? pct);
+    const deficitNote =
+      deficitPct > 0
+        ? ` · System Deficit -${deficitPct}% (${formatResourceDeficitNames(deficitRes)})`
+        : '';
+    const tooltip = `Efficiency ${pct}% (${rating})${deficitNote} · Hab ${habPct}% · Res ${resPct}% (${f.resourceLabel}) · Pop ${colony.populationFormatted} · Tech ${techMult}× · Net ${netStr}`;
     const tone = getToneClasses(pct);
 
     const factors = [
@@ -98,6 +108,9 @@ export const ColonyEfficiencyBar: React.FC<ColonyEfficiencyBarProps> = React.mem
             </div>
             <span className={`text-[9.5px] font-mono zk-num font-medium shrink-0 ${tone.text}`}>
               {pct}%
+              {deficitPct > 0 && (
+                <span className="text-danger ml-0.5">(-{deficitPct}%)</span>
+              )}
             </span>
           </div>
 
@@ -150,6 +163,20 @@ export const ColonyEfficiencyBar: React.FC<ColonyEfficiencyBarProps> = React.mem
             />
           </div>
         </div>
+
+        {deficitPct > 0 && (
+          <div
+            data-testid="colony-system-deficit-warning"
+            className="px-1.5 py-1 rounded-sm bg-danger/10 border border-danger/40 text-[10px] font-mono text-danger flex items-center justify-between gap-2"
+          >
+            <span className="truncate">
+              System Deficit &middot; -{deficitPct}% ({formatResourceDeficitNames(deficitRes)})
+            </span>
+            <span className="zk-num shrink-0">
+              {baseEffPct}% &rarr; {pct}%
+            </span>
+          </div>
+        )}
 
         <div
           className="pl-2 border-l border-line/70 space-y-1.5 pt-0.5"

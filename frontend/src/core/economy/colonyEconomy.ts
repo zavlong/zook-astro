@@ -27,6 +27,8 @@ import type {
   SpeciesHomeworldProfile,
   SystemBalanceLabel,
   SystemEconomyTotal,
+  SystemResourceDeficitItem,
+  SystemResourceDeficitSummary,
 } from './colonyEconomyTypes';
 
 const RESOURCE_KEYS: readonly ResourceKey[] = [
@@ -64,6 +66,39 @@ export const RESOURCE_CREDIT_VALUES: Readonly<ResourceBundle> = {
   consumerGoods: 1.6,
   research: 3.2,
 };
+
+/** Max system-wide colony efficiency penalty per upkeep resource at 100% shortfall. */
+export const RESOURCE_DEFICIT_MAX_PENALTY: Readonly<Record<ResourceKey, number>> = {
+  energy: 0.22,
+  food: 0.20,
+  alloys: 0.16,
+  minerals: 0.14,
+  consumerGoods: 0.14,
+  research: 0.0,
+};
+
+export const MAX_SYSTEM_DEFICIT_PENALTY = 0.60;
+
+const RESOURCE_SHORT_LABELS: Readonly<Record<ResourceKey, string>> = {
+  energy: 'Energy',
+  minerals: 'Minerals',
+  food: 'Food',
+  alloys: 'Alloys',
+  consumerGoods: 'Goods',
+  research: 'Research',
+};
+
+export function formatResourceDeficitNames(resources: readonly ResourceKey[]): string {
+  return resources.map((r) => RESOURCE_SHORT_LABELS[r] ?? r).join(', ');
+}
+
+function ratingFromEfficiencyPct(efficiencyPct: number): ColonyEfficiencyRating {
+  if (efficiencyPct >= 80) return 'Optimal';
+  if (efficiencyPct >= 60) return 'High';
+  if (efficiencyPct >= 40) return 'Moderate';
+  if (efficiencyPct >= 25) return 'Low';
+  return 'Critical';
+}
 
 function zeroBundle(): ResourceBundle {
   return { energy: 0, minerals: 0, food: 0, alloys: 0, consumerGoods: 0, research: 0 };
@@ -324,14 +359,9 @@ export function computeColonyEfficiency(
   const efficiencyPct = Math.round(
     clamp((envScore * 0.50 + upkeepScore * 0.25 + marginScore * 0.25) * 100, 0, 100)
   );
-  let efficiencyRating: ColonyEfficiencyRating = 'Critical';
-  if (efficiencyPct >= 80) efficiencyRating = 'Optimal';
-  else if (efficiencyPct >= 60) efficiencyRating = 'High';
-  else if (efficiencyPct >= 40) efficiencyRating = 'Moderate';
-  else if (efficiencyPct >= 25) efficiencyRating = 'Low';
   return {
     efficiencyPct,
-    efficiencyRating,
+    efficiencyRating: ratingFromEfficiencyPct(efficiencyPct),
   };
 }
 
@@ -621,11 +651,136 @@ export function clearSpawnedColonyCache(): void {
 }
 
 /**
+ * Computes the system-wide colony efficiency penalty induced by net shortfalls
+ * across upkeep resources (`energy`, `food`, `alloys`, `minerals`, `consumerGoods`).
+ */
+export function computeSystemResourceDeficit(
+  upkeep: ResourceBundle,
+  net: ResourceBundle
+): SystemResourceDeficitSummary {
+  const items: SystemResourceDeficitItem[] = [];
+  const deficitResources: ResourceKey[] = [];
+  let totalPenalty = 0;
+
+  for (const k of RESOURCE_KEYS) {
+    const maxPen = RESOURCE_DEFICIT_MAX_PENALTY[k];
+    if (maxPen <= 0) continue;
+    if (net[k] < -1e-6 && upkeep[k] > 1e-6) {
+      const deficitAmt = round2(-net[k]);
+      const shortfallRatio = clamp(-net[k] / upkeep[k], 0, 1);
+      const rawPen = shortfallRatio * maxPen;
+      totalPenalty += rawPen;
+      deficitResources.push(k);
+      items.push({
+        resource: k,
+        deficit: deficitAmt,
+        upkeep: round2(upkeep[k]),
+        shortfallPct: Math.round(shortfallRatio * 100),
+        penaltyPct: Math.round(rawPen * 100),
+      });
+    }
+  }
+
+  if (deficitResources.length === 0) {
+    return {
+      hasDeficit: false,
+      deficitResources: [],
+      items: [],
+      penaltyPct: 0,
+      efficiencyMultiplier: 1.0,
+    };
+  }
+
+  const cappedPenalty = clamp(totalPenalty, 0, MAX_SYSTEM_DEFICIT_PENALTY);
+  return {
+    hasDeficit: true,
+    deficitResources,
+    items,
+    penaltyPct: Math.round(cappedPenalty * 100),
+    efficiencyMultiplier: Math.max(1.0 - MAX_SYSTEM_DEFICIT_PENALTY, 1.0 - cappedPenalty),
+  };
+}
+
+/**
+ * Applies a system-wide resource deficit penalty (single-pass, non-recursive)
+ * to a colony's production, net balance, efficiency score, and rating.
+ */
+export function applySystemDeficitToColony(
+  colony: SpawnedColony,
+  deficit: SystemResourceDeficitSummary
+): SpawnedColony {
+  if (!deficit.hasDeficit || deficit.penaltyPct <= 0) {
+    return colony;
+  }
+  const mult = clamp(deficit.efficiencyMultiplier, 1.0 - MAX_SYSTEM_DEFICIT_PENALTY, 1.0);
+  const baseEco = colony.economy;
+  const production: ResourceBundle = {
+    energy: round2(baseEco.production.energy * mult),
+    minerals: round2(baseEco.production.minerals * mult),
+    food: round2(baseEco.production.food * mult),
+    alloys: round2(baseEco.production.alloys * mult),
+    consumerGoods: round2(baseEco.production.consumerGoods * mult),
+    research: round2(baseEco.production.research * mult),
+  };
+  const net: ResourceBundle = {
+    energy: round2(production.energy - baseEco.upkeep.energy),
+    minerals: round2(production.minerals - baseEco.upkeep.minerals),
+    food: round2(production.food - baseEco.upkeep.food),
+    alloys: round2(production.alloys - baseEco.upkeep.alloys),
+    consumerGoods: round2(production.consumerGoods - baseEco.upkeep.consumerGoods),
+    research: round2(production.research - baseEco.upkeep.research),
+  };
+  const grossValue = bundleValue(production);
+  const netValue = round2(grossValue - baseEco.upkeepValue);
+  const baseEfficiencyPct = baseEco.baseEfficiencyPct ?? baseEco.efficiencyPct;
+  const adjustedEffPct = Math.round(clamp(baseEfficiencyPct * mult, 0, 100));
+
+  return {
+    ...colony,
+    economy: {
+      ...baseEco,
+      efficiencyPct: adjustedEffPct,
+      baseEfficiencyPct,
+      systemDeficitPenaltyPct: deficit.penaltyPct,
+      systemDeficitResources: deficit.deficitResources,
+      efficiencyRating: ratingFromEfficiencyPct(adjustedEffPct),
+      production,
+      net,
+      grossValue,
+      netValue,
+    },
+  };
+}
+
+/**
  * Rolls up all spawned colonies in a star system into a `SystemEconomyTotal`.
+ * If the system runs a net deficit in any upkeep resource, applies the resulting
+ * system-wide efficiency penalty across EVERY colony in the system (single-pass).
  */
 export function computeSystemEconomyTotal(
   colonies: ReadonlyArray<SpawnedColony>
 ): SystemEconomyTotal {
+  const rawProduction = zeroBundle();
+  const rawUpkeep = zeroBundle();
+  const rawNet = zeroBundle();
+  for (const col of colonies) {
+    for (const k of RESOURCE_KEYS) {
+      rawProduction[k] += col.economy.production[k];
+      rawUpkeep[k] += col.economy.upkeep[k];
+      rawNet[k] += col.economy.net[k];
+    }
+  }
+  for (const k of RESOURCE_KEYS) {
+    rawProduction[k] = round2(rawProduction[k]);
+    rawUpkeep[k] = round2(rawUpkeep[k]);
+    rawNet[k] = round2(rawNet[k]);
+  }
+
+  const deficit = computeSystemResourceDeficit(rawUpkeep, rawNet);
+  const adjustedColonies = deficit.hasDeficit
+    ? colonies.map((col) => applySystemDeficitToColony(col, deficit))
+    : colonies;
+
   const production = zeroBundle();
   const upkeep = zeroBundle();
   const net = zeroBundle();
@@ -634,7 +789,7 @@ export function computeSystemEconomyTotal(
   let totalUpkeepValue = 0;
   let totalNetValue = 0;
 
-  for (const col of colonies) {
+  for (const col of adjustedColonies) {
     totalPopulationBillions += col.populationBillions;
     totalGrossValue += col.economy.grossValue;
     totalUpkeepValue += col.economy.upkeepValue;
@@ -666,7 +821,7 @@ export function computeSystemEconomyTotal(
   const totalPopulation = Math.round(totalPopulationBillions * 1e9);
 
   return {
-    colonyCount: colonies.length,
+    colonyCount: adjustedColonies.length,
     totalPopulationBillions,
     totalPopulation,
     totalPopulationFormatted: formatEconomyPopulation(totalPopulation),
@@ -677,6 +832,7 @@ export function computeSystemEconomyTotal(
     totalUpkeepValue,
     totalNetValue,
     balanceLabel,
-    colonies,
+    deficit,
+    colonies: adjustedColonies,
   };
 }

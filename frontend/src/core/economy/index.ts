@@ -10,7 +10,10 @@ export {
 } from './habitability';
 
 export {
+  MAX_SYSTEM_DEFICIT_PENALTY,
   RESOURCE_CREDIT_VALUES,
+  RESOURCE_DEFICIT_MAX_PENALTY,
+  applySystemDeficitToColony,
   clearSpawnedColonyCache,
   computeColonyEconomy,
   computeColonyEfficiency,
@@ -19,7 +22,9 @@ export {
   computeHabitabilityPenalty,
   computeProductivityMultiplier,
   computeSystemEconomyTotal,
+  computeSystemResourceDeficit,
   formatEconomyPopulation,
+  formatResourceDeficitNames,
   getOrSpawnColony,
   isLowPopStationRole,
   mapDesignationToColonyRole,
@@ -68,4 +73,6 @@ export type {
   SpeciesSolvent,
   SystemBalanceLabel,
   SystemEconomyTotal,
+  SystemResourceDeficitItem,
+  SystemResourceDeficitSummary,
 } from './colonyEconomyTypes';

@@ -14,6 +14,15 @@ import type {
   SectorEmpire,
   ColonyDesignation,
 } from '../../../core/data/empireData';
+import {
+  computeSystemEconomyTotal,
+  extractPlanetEnvFromBody,
+  getOrSpawnColony,
+  mapDesignationToColonyRole,
+  resolveSpeciesHomeworldProfile,
+  type SpawnedColony,
+  type SystemResourceDeficitSummary,
+} from '../../../core/economy';
 import { PlanetarySurfaceTarget } from '../../surface/PlanetarySurfaceApp';
 
 export interface EntityDossierRouterModalProps {
@@ -59,6 +68,45 @@ export const EntityDossierRouterModal: React.FC<EntityDossierRouterModalProps> =
   onToggleClaimPlanet,
   onOpenSurfaceGen,
 }) => {
+  const systemDeficit = React.useMemo<SystemResourceDeficitSummary | null>(() => {
+    if (
+      !systemResult ||
+      !getPlanetClaimInfo ||
+      !selectedEntity ||
+      (selectedEntity.kind !== 'planet' &&
+        selectedEntity.kind !== 'moon' &&
+        selectedEntity.kind !== 'station')
+    ) {
+      return null;
+    }
+    const cols: SpawnedColony[] = [];
+    systemResult.zones.forEach((z, zIdx) => {
+      z.bodies.forEach((b, bIdx) => {
+        if (b.kind !== 'planet') return;
+        const pClaim = getPlanetClaimInfo(b, zIdx, bIdx);
+        if (pClaim) {
+          const env = extractPlanetEnvFromBody(b, null);
+          const species = resolveSpeciesHomeworldProfile(pClaim.empire);
+          const role = mapDesignationToColonyRole(pClaim.designation, env);
+          const cacheKey = `${pClaim.key}|${pClaim.empire.id}|${pClaim.designation}`;
+          cols.push(getOrSpawnColony(cacheKey, { id: cacheKey, role, planet: env, speciesHomeworld: species }));
+        }
+        b.moons?.forEach((m, mIdx) => {
+          const mClaim = getPlanetClaimInfo(b, zIdx, bIdx, mIdx);
+          if (mClaim) {
+            const env = extractPlanetEnvFromBody(b, m);
+            const species = resolveSpeciesHomeworldProfile(mClaim.empire);
+            const role = mapDesignationToColonyRole(mClaim.designation, env);
+            const cacheKey = `${mClaim.key}|${mClaim.empire.id}|${mClaim.designation}`;
+            cols.push(getOrSpawnColony(cacheKey, { id: cacheKey, role, planet: env, speciesHomeworld: species }));
+          }
+        });
+      });
+    });
+    if (cols.length === 0) return null;
+    return computeSystemEconomyTotal(cols).deficit;
+  }, [selectedEntity, systemResult, getPlanetClaimInfo]);
+
   if (!selectedEntity || !systemResult) return null;
 
   // 1. Star Dossier Blow-Up
@@ -133,6 +181,7 @@ export const EntityDossierRouterModal: React.FC<EntityDossierRouterModalProps> =
           }
         }}
         onOpenSurfaceGen={onOpenSurfaceGen}
+        systemDeficit={systemDeficit}
       />
     );
   }
@@ -195,6 +244,7 @@ export const EntityDossierRouterModal: React.FC<EntityDossierRouterModalProps> =
             : undefined
         }
         onClose={onClose}
+        systemDeficit={systemDeficit}
       />
     );
   }
