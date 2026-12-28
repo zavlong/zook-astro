@@ -13,6 +13,7 @@ import type { ColonyDesignation } from '../data/empireData';
 import { clamp } from '../math/mathUtils';
 import {
   computeColonyEconomy,
+  computeHabitabilityPenalty,
   computeProductivityMultiplier,
   formatEconomyPopulation,
 } from './colonyEconomy';
@@ -79,7 +80,7 @@ export const SETTLEMENT_TIER_OPTIONS: readonly SettlementTierMeta[] = [
     nominalPopBillions: 0.01,
     prodTierMult: 1.0,
     isStationLike: true,
-    habPenaltyScale: 1.6,
+    habPenaltyScale: 0.65,
   },
   {
     id: 'colony',
@@ -88,7 +89,7 @@ export const SETTLEMENT_TIER_OPTIONS: readonly SettlementTierMeta[] = [
     nominalPopBillions: 0.75,
     prodTierMult: 1.0,
     isStationLike: false,
-    habPenaltyScale: 0.6,
+    habPenaltyScale: 1.45,
   },
   {
     id: 'hub',
@@ -97,9 +98,28 @@ export const SETTLEMENT_TIER_OPTIONS: readonly SettlementTierMeta[] = [
     nominalPopBillions: 4.5,
     prodTierMult: 1.15,
     isStationLike: false,
-    habPenaltyScale: 0.75,
+    habPenaltyScale: 2.35,
   },
 ];
+
+/**
+ * Projects settlement population (in billions) from both settlement tier and
+ * cached habitability, mirroring `computeColonyPopulation` scaling.
+ */
+export function computeProjectedTierPopulationBillions(
+  tier: SettlementTier,
+  cachedHabitability: number
+): number {
+  const h = clamp(cachedHabitability, 0, 1);
+  switch (tier) {
+    case 'station':
+      return 0.008 + 0.008 * h;
+    case 'colony':
+      return 0.10 + 1.40 * h + 0.25 * h * h;
+    case 'hub':
+      return 2.00 + 6.00 * h + 1.50 * h * h;
+  }
+}
 
 export const SUITABILITY_BAND_COLORS: Readonly<Record<SuitabilityBand, { hex: string; borderHex: string; bgRgba: string; label: string }>> = {
   ideal: { hex: '#10b981', borderHex: '#2dd4bf', bgRgba: 'rgba(16, 185, 129, 0.22)', label: 'Ideal' },
@@ -498,18 +518,23 @@ function computeSuitabilityCore(
     otherColonyCount
   );
 
+  // Population depends on both settlement tier and cached habitability.
+  const projectedPopBillions = computeProjectedTierPopulationBillions(tier, habitability);
+
   // Special Rule: Prison is exempt from the habitability upkeep/efficiency malus!
+  // All other roles pay a size-scaled habitability penalty (larger colonies pay strictly more when h < 1.0).
   const isNoHabMalus = focus === 'prison';
+  const baseHabPenalty = computeHabitabilityPenalty(projectedPopBillions, habitability);
   const rawHabPenalty = isNoHabMalus
     ? 1.0
     : focus === 'military'
-      ? 1.0 + (1.0 - habitability) * (tierMeta.habPenaltyScale * 0.45)
-      : 1.0 + (1.0 - habitability) * tierMeta.habPenaltyScale;
+      ? 1.0 + (baseHabPenalty - 1.0) * 0.55
+      : baseHabPenalty;
   const habPenalty = Math.round(rawHabPenalty * 100) / 100;
 
   const economy = computeColonyEconomy({
     role: mappedRole,
-    populationBillions: tierMeta.nominalPopBillions,
+    populationBillions: projectedPopBillions,
     cachedHabitability: habitability,
     techLevel,
     prodMult,
@@ -577,7 +602,7 @@ function computeSuitabilityCore(
     canSpawn: true,
     drivers,
     popRangeLabel: tierMeta.popRangeLabel,
-    projectedPopFormatted: formatEconomyPopulation(tierMeta.nominalPopBillions * 1e9),
+    projectedPopFormatted: formatEconomyPopulation(projectedPopBillions * 1e9),
     grossValue: economy.grossValue,
     upkeepValue: economy.upkeepValue,
     netValue: economy.netValue,

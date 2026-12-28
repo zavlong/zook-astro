@@ -351,6 +351,22 @@ export interface ComputeColonyEconomyParams {
 }
 
 /**
+ * Computes habitability upkeep penalty multiplier scaled by colony size.
+ * Larger populations pay a strictly higher penalty on harsh worlds (`h < 1.0`),
+ * while `h = 1.0` stays `1.00×` regardless of colony size.
+ */
+export function computeHabitabilityPenalty(
+  populationBillions: number,
+  cachedHabitability: number
+): number {
+  const pop = Math.max(0, populationBillions);
+  const h = clamp(cachedHabitability, 0, 1);
+  const popSizeFactor = Math.log10(1.0 + pop * 100.0);
+  const penaltySlope = 0.45 + 0.70 * popSizeFactor;
+  return 1.0 + (1.0 - h) * penaltySlope;
+}
+
+/**
  * Computes per-colony production, linear-pop upkeep with habitability penalty,
  * net resource flows, and credit totals using semi-logarithmic population scaling.
  */
@@ -381,10 +397,8 @@ export function computeColonyEconomy(
     research: round2(baseShares.research * prodScale),
   };
 
-  // Steeper habitability upkeep penalty for low-pop specialized stations.
-  const defaultHabPenalty = isStation
-    ? 1.0 + (1.0 - h) * 1.6
-    : 1.0 + (1.0 - h) * 0.6;
+  // Size-scaled habitability upkeep penalty: larger colonies pay strictly higher penalties when h < 1.0.
+  const defaultHabPenalty = computeHabitabilityPenalty(pop, h);
   const habPenalty =
     typeof params.habPenaltyOverride === 'number' && Number.isFinite(params.habPenaltyOverride)
       ? Math.max(1.0, params.habPenaltyOverride)

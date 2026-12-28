@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   clearSpawnedColonyCache,
+  computeProjectedTierPopulationBillions,
   createColonizationSuitabilityCache,
   evaluateBestFitSuitability,
   evaluatePlanetSuitability,
@@ -251,5 +252,49 @@ describe('Colonization Suitability & Efficiency Overlay Engine', () => {
     });
     expect(onEvaluated).toHaveBeenCalledTimes(0);
     expect(spawned.habitability).toBe(trade4.habitability);
+  });
+
+  it('scales projected population with habitability and imposes strictly higher habPenalty on larger tiers', () => {
+    for (const tier of ['station', 'colony', 'hub'] as const) {
+      const p0 = computeProjectedTierPopulationBillions(tier, 0.0);
+      const p5 = computeProjectedTierPopulationBillions(tier, 0.5);
+      const p1 = computeProjectedTierPopulationBillions(tier, 1.0);
+      expect(p0).toBeLessThan(p5);
+      expect(p5).toBeLessThan(p1);
+    }
+
+    const harshWorld: HabitabilityPlanetEnv = {
+      ...BASE_WORLD,
+      isBarren: true,
+      totalPressureAtm: 0.0,
+      nonAqueousLiquids: [],
+    };
+    const stInd = evaluatePlanetSuitability({
+      planetId: 'sz-1', planet: harshWorld, speciesId: 'h', speciesHomeworld: EARTH_SPECIES, focus: 'industrial', tier: 'station',
+    });
+    const colInd = evaluatePlanetSuitability({
+      planetId: 'sz-1', planet: harshWorld, speciesId: 'h', speciesHomeworld: EARTH_SPECIES, focus: 'industrial', tier: 'colony',
+    });
+    const hubInd = evaluatePlanetSuitability({
+      planetId: 'sz-1', planet: harshWorld, speciesId: 'h', speciesHomeworld: EARTH_SPECIES, focus: 'industrial', tier: 'hub',
+    });
+    expect(stInd.habPenalty).toBeLessThan(colInd.habPenalty);
+    expect(colInd.habPenalty).toBeLessThan(hubInd.habPenalty);
+
+    const stMil = evaluatePlanetSuitability({
+      planetId: 'sz-1', planet: harshWorld, speciesId: 'h', speciesHomeworld: EARTH_SPECIES, focus: 'military', tier: 'station',
+    });
+    const hubMil = evaluatePlanetSuitability({
+      planetId: 'sz-1', planet: harshWorld, speciesId: 'h', speciesHomeworld: EARTH_SPECIES, focus: 'military', tier: 'hub',
+    });
+    expect(stMil.habPenalty).toBeLessThan(hubMil.habPenalty);
+
+    // Prison stays strictly exempt across every settlement tier.
+    for (const tier of ['station', 'colony', 'hub'] as const) {
+      const pen = evaluatePlanetSuitability({
+        planetId: 'sz-1', planet: harshWorld, speciesId: 'h', speciesHomeworld: EARTH_SPECIES, focus: 'prison', tier,
+      });
+      expect(pen.habPenalty).toBe(1.0);
+    }
   });
 });

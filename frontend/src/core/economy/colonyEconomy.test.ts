@@ -250,15 +250,8 @@ describe('Colony population, productivity, semi-log economy & system rollup', ()
     expect(synthEco.upkeep.food).toBe(0);
     expect(synthEco.production.energy).toBeGreaterThan(bioEco.production.energy);
 
-    // Steeper habitability upkeep penalty on low-pop stations vs standard colonies (1.6 vs 0.6).
-    const harshColony = computeColonyEconomy({
-      role: 'small_colony',
-      populationBillions: 0.2,
-      cachedHabitability: 0.0,
-      techLevel: 0.4,
-      prodMult: 1.0,
-      biology: 'standard',
-    });
+    // Larger colonies incur strictly higher habitability upkeep penalties when h < 1.0;
+    // at h = 1.0, every colony size stays at 1.00x.
     const harshStation = computeColonyEconomy({
       role: 'mining_station',
       populationBillions: 0.01,
@@ -267,8 +260,24 @@ describe('Colony population, productivity, semi-log economy & system rollup', ()
       prodMult: 10.8,
       biology: 'standard',
     });
-    expect(harshColony.habPenalty).toBeCloseTo(1.6, 5);
-    expect(harshStation.habPenalty).toBeCloseTo(2.6, 5);
+    const harshColony = computeColonyEconomy({
+      role: 'small_colony',
+      populationBillions: 0.2,
+      cachedHabitability: 0.0,
+      techLevel: 0.4,
+      prodMult: 1.0,
+      biology: 'standard',
+    });
+    const harshLarge = computeColonyEconomy({
+      role: 'large_colony',
+      populationBillions: 4.5,
+      cachedHabitability: 0.0,
+      techLevel: 0.4,
+      prodMult: 1.0,
+      biology: 'standard',
+    });
+    expect(harshStation.habPenalty).toBeLessThan(harshColony.habPenalty);
+    expect(harshColony.habPenalty).toBeLessThan(harshLarge.habPenalty);
 
     const benignStation = computeColonyEconomy({
       role: 'mining_station',
@@ -278,9 +287,19 @@ describe('Colony population, productivity, semi-log economy & system rollup', ()
       prodMult: 12.0,
       biology: 'standard',
     });
-    // Harsh mining station retains >= 88% of benign production while paying ~2.6x life-support upkeep.
+    const benignLarge = computeColonyEconomy({
+      role: 'large_colony',
+      populationBillions: 4.5,
+      cachedHabitability: 1.0,
+      techLevel: 0.4,
+      prodMult: 1.0,
+      biology: 'standard',
+    });
+    expect(benignStation.habPenalty).toBeCloseTo(1.0, 5);
+    expect(benignLarge.habPenalty).toBeCloseTo(1.0, 5);
+    // Harsh mining station retains >= 88% of benign production while paying elevated life-support upkeep.
     expect(harshStation.production.minerals / benignStation.production.minerals).toBeGreaterThanOrEqual(0.88);
-    expect(harshStation.upkeep.energy / benignStation.upkeep.energy).toBeCloseTo(2.6, 1);
+    expect(harshStation.upkeep.energy / benignStation.upkeep.energy).toBeCloseTo(harshStation.habPenalty, 1);
   });
 
   it('rolls up SystemEconomyTotal accurately with Surplus / Balanced / Deficit labels', () => {
@@ -375,7 +394,7 @@ describe('Colony population, productivity, semi-log economy & system rollup', ()
       rngValue: 0.5,
     });
     expect(richMine.economy.efficiencyPct).toBeGreaterThanOrEqual(65);
-    expect(poorFrozenMine.economy.efficiencyPct).toBeLessThanOrEqual(35);
+    expect(poorFrozenMine.economy.efficiencyPct).toBeLessThanOrEqual(40);
     expect(richMine.economy.efficiencyPct).toBeGreaterThan(poorFrozenMine.economy.efficiencyPct + 35);
     expect(harshRichMine.economy.efficiencyFactors.habitabilityPct).toBe(0);
     expect(harshRichMine.economy.efficiencyFactors.resourcesPct).toBe(95);
