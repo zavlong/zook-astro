@@ -292,7 +292,10 @@ export const SectorSystemInspector: React.FC<SectorSystemInspectorProps> = React
               />
 
               {popStats.systemEconomy && popStats.systemEconomy.colonyCount > 0 && (
-                <SystemEconomySummaryCard economy={popStats.systemEconomy} />
+                <SystemEconomySummaryCard
+                  economy={popStats.systemEconomy}
+                  isLoading={popStats.summary.isLoading}
+                />
               )}
 
               <InspectorSectorSummaryCard

@@ -82,9 +82,13 @@ function bundleValue(b: ResourceBundle): number {
 }
 
 export function formatEconomyPopulation(popCount: number): string {
-  if (popCount >= 1e9) return `${(popCount / 1e9).toFixed(2)}B`;
-  if (popCount >= 1e6) return `${(popCount / 1e6).toFixed(1)}M`;
-  if (popCount >= 1e3) return `${(popCount / 1e3).toFixed(1)}K`;
+  if (!Number.isFinite(popCount) || popCount <= 0) return '0';
+  if (popCount >= 1e9) {
+    if (popCount >= 1e10) return `${(popCount / 1e9).toFixed(1)}B`;
+    return `${(popCount / 1e9).toFixed(2)}B`;
+  }
+  if (popCount >= 1e6) return `${(popCount / 1e6).toFixed(popCount >= 1e8 ? 0 : 1)}M`;
+  if (popCount >= 1e3) return `${(popCount / 1e3).toFixed(popCount >= 1e5 ? 0 : 1)}K`;
   return `${Math.round(popCount)}`;
 }
 
@@ -455,29 +459,47 @@ export interface SpawnColonyParams {
   planet: HabitabilityPlanetEnv;
   speciesHomeworld: SpeciesHomeworldProfile;
   techLevel?: number;
+  /** Optional authoritative colony headcount override (e.g. from `ColonyStatusReport.population.total`). */
+  populationOverride?: number;
   /** Optional explicit RNG draw in `[0, 1]`; defaults to deterministic PRNG seeded from `id`. */
   rngValue?: number;
   habitabilityOptions?: HabitabilityOptions;
 }
 
-/**
- * Single authoritative colony spawn site: evaluates `computeHabitability()` ONCE,
- * caches the score on the colony object, and derives population, productivity,
- * and economy solely from the cached value.
- */
-export function spawnColony(params: SpawnColonyParams): SpawnedColony {
-  const habitability = computeHabitability(
-    params.planet,
-    params.speciesHomeworld,
-    params.habitabilityOptions
-  );
-  const rng01 =
-    typeof params.rngValue === 'number'
-      ? clamp(params.rngValue, 0, 1)
-      : new PRNG(seedFromId(params.id)).next();
+function resolvePopulationOverride(populationOverride?: number): number | undefined {
+  if (
+    typeof populationOverride === 'number' &&
+    Number.isFinite(populationOverride) &&
+    populationOverride > 0
+  ) {
+    return Math.round(populationOverride);
+  }
+  return undefined;
+}
 
-  const populationBillions = computeColonyPopulation(params.role, habitability, rng01);
-  const population = Math.round(populationBillions * 1e9);
+function buildSpawnedColonyFromHabitability(
+  params: SpawnColonyParams,
+  habitability: number,
+  fallbackPopulationBillions?: number
+): SpawnedColony {
+  const overridePop = resolvePopulationOverride(params.populationOverride);
+  let populationBillions: number;
+  let population: number;
+  if (overridePop !== undefined) {
+    population = overridePop;
+    populationBillions = population / 1e9;
+  } else if (fallbackPopulationBillions !== undefined) {
+    populationBillions = fallbackPopulationBillions;
+    population = Math.round(populationBillions * 1e9);
+  } else {
+    const rng01 =
+      typeof params.rngValue === 'number'
+        ? clamp(params.rngValue, 0, 1)
+        : new PRNG(seedFromId(params.id)).next();
+    populationBillions = computeColonyPopulation(params.role, habitability, rng01);
+    population = Math.round(populationBillions * 1e9);
+  }
+
   const techLevel = clamp(params.techLevel ?? 0.35, 0, 1);
   const prodMult = computeProductivityMultiplier(
     params.role,
@@ -514,11 +536,27 @@ export function spawnColony(params: SpawnColonyParams): SpawnedColony {
   };
 }
 
+/**
+ * Single authoritative colony spawn site: evaluates `computeHabitability()` ONCE,
+ * caches the score on the colony object, and derives population, productivity,
+ * and economy solely from the cached value.
+ */
+export function spawnColony(params: SpawnColonyParams): SpawnedColony {
+  const habitability = computeHabitability(
+    params.planet,
+    params.speciesHomeworld,
+    params.habitabilityOptions
+  );
+  return buildSpawnedColonyFromHabitability(params, habitability);
+}
+
 const MAX_SPAWNED_CACHE = 512;
 const spawnedColonyCache = new Map<string, SpawnedColony>();
 
 /**
  * Returns a cached `SpawnedColony` so UI panels never re-invoke `computeHabitability()`.
+ * If an authoritative `populationOverride` or updated `techLevel` arrives later for the
+ * same `cacheKey`, rebuilds the economy from the cached `habitability` score.
  */
 export function getOrSpawnColony(
   cacheKey: string,
@@ -526,7 +564,21 @@ export function getOrSpawnColony(
 ): SpawnedColony {
   const existing = spawnedColonyCache.get(cacheKey);
   if (existing) {
-    return existing;
+    const nextTechLevel = clamp(params.techLevel ?? 0.35, 0, 1);
+    const overridePop = resolvePopulationOverride(params.populationOverride);
+    if (
+      (overridePop === undefined || existing.population === overridePop) &&
+      Math.abs(existing.techLevel - nextTechLevel) < 1e-6
+    ) {
+      return existing;
+    }
+    const updated = buildSpawnedColonyFromHabitability(
+      params,
+      existing.habitability,
+      existing.populationBillions
+    );
+    spawnedColonyCache.set(cacheKey, updated);
+    return updated;
   }
   const spawned = spawnColony(params);
   if (spawnedColonyCache.size >= MAX_SPAWNED_CACHE) {

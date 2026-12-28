@@ -10,6 +10,7 @@ import type { SectorEmpire } from '../../../core/data/empireData';
 import {
   computeSystemEconomyTotal,
   extractPlanetEnvFromBody,
+  formatEconomyPopulation,
   getOrSpawnColony,
   mapDesignationToColonyRole,
   resolveSpeciesHomeworldProfile,
@@ -19,7 +20,6 @@ import {
 import { parsePlanetKey } from '../../../core/data/empireSession';
 import type { SectorHexSystem } from '../../../core/data/sectorData';
 import type { RealisticPlanetBody } from '../../../core/data/starSystemData';
-import { formatCityPopulation } from '../../../core/rendering/webgpu/planetGen';
 import { universeCache } from '../../../core/storage/universeCache';
 import type { RealisticMoon } from '../../../types/astrophysics';
 
@@ -86,20 +86,34 @@ export function useSystemColonyPopulations(
     }
     const zones = resolvedSysResult.zones || [];
     const list: ColonyReportJob[] = [];
+    const prefix = `${selectedSystem.id}_`;
     for (const key of systemPlanetKeys) {
-      const parsed = parsePlanetKey(key);
-      const role = parsed.planetRole;
+      const role = key.startsWith(prefix) ? key.slice(prefix.length) : parsePlanetKey(key).planetRole;
       const mZone = role.match(/^z(\d+)_p(\d+)(?:_m(\d+))?$/i);
       const mSimple = !mZone ? role.match(/^p(\d+)$/i) : null;
       const zoneIdx = mZone ? parseInt(mZone[1], 10) : 0;
-      const bodyNum = mZone ? parseInt(mZone[2], 10) : mSimple ? parseInt(mSimple[1], 10) : -1;
+      let bodyNum = mZone ? parseInt(mZone[2], 10) : mSimple ? parseInt(mSimple[1], 10) : -1;
       const moonNum = mZone && mZone[3] ? parseInt(mZone[3], 10) : -1;
-      if (bodyNum < 1) continue;
 
-      const zone = zones[zoneIdx];
-      const body = zone?.bodies?.[bodyNum - 1];
-      if (!body || body.kind !== 'planet') continue;
-      const planet = body as RealisticPlanetBody;
+      let planet: RealisticPlanetBody | null = null;
+      if (bodyNum >= 1) {
+        const zone = zones[zoneIdx];
+        const body = zone?.bodies?.[bodyNum - 1];
+        if (body && body.kind === 'planet') {
+          planet = body as RealisticPlanetBody;
+        }
+      } else if (role) {
+        for (const z of zones) {
+          const bodies = z?.bodies || [];
+          const idx = bodies.findIndex((b: { kind?: string; role?: string }) => b.kind === 'planet' && b.role === role);
+          if (idx >= 0) {
+            planet = bodies[idx] as RealisticPlanetBody;
+            bodyNum = idx + 1;
+            break;
+          }
+        }
+      }
+      if (!planet) continue;
       let moon: RealisticMoon | null = null;
       let hostName = `Planet #${bodyNum}`;
       if (moonNum >= 1) {
@@ -141,13 +155,14 @@ export function useSystemColonyPopulations(
         planet: env,
         speciesHomeworld: species,
         techLevel,
+        populationOverride: rep?.population?.total,
       });
       spawnedColonies.push(spawned);
-      const pop = rep?.population?.total ?? spawned.population;
+      const pop = spawned.population;
       total += pop;
       colonyPopulations.set(job.id, {
         total: pop,
-        formatted: rep?.population?.totalFormatted || formatCityPopulation(pop),
+        formatted: rep?.population?.totalFormatted || formatEconomyPopulation(pop),
         colony: spawned,
       });
     }
@@ -160,7 +175,7 @@ export function useSystemColonyPopulations(
       summary: {
         hasColonies,
         total,
-        formatted: formatCityPopulation(total),
+        formatted: systemEconomy ? systemEconomy.totalPopulationFormatted : formatEconomyPopulation(total),
         isLoading,
       },
       colonyPopulations,

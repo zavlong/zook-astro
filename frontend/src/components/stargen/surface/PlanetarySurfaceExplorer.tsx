@@ -116,8 +116,9 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
       planet: env,
       speciesHomeworld: species,
       techLevel,
+      populationOverride: colonyPopulation,
     });
-  }, [colonyDesignation, colonyPhenotypeId, colonyTechLevel, planet, moon, planetParams.planetSeed]);
+  }, [colonyDesignation, colonyPhenotypeId, colonyTechLevel, colonyPopulation, planet, moon, planetParams.planetSeed]);
   const visualPalette = useMemo(
     () => derivePlanetVisualPalette(planet, moon, zone, stars),
     [planet, moon, zone, stars]

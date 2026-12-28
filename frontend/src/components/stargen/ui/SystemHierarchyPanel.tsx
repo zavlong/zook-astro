@@ -132,12 +132,15 @@ export const SystemHierarchyPanel: React.FC<SystemHierarchyPanelProps> = React.m
           planet: env,
           speciesHomeworld: species,
           techLevel,
+          populationOverride: rep?.population?.total,
         });
         map.set(job.id, col);
         return col;
       });
       return { systemEconomy: computeSystemEconomyTotal(spawned), spawnedColonyMap: map };
     }, [colonyJobs, colonyReportMap]);
+    const isColonyEconomyLoading =
+      colonyJobs.length > 0 && colonyReportMap.size < colonyJobs.length;
 
     return (
       <GlassDrawer
@@ -279,7 +282,11 @@ export const SystemHierarchyPanel: React.FC<SystemHierarchyPanelProps> = React.m
           />
 
           {systemEconomy && systemEconomy.colonyCount > 0 && (
-            <SystemEconomySummaryCard economy={systemEconomy} compact />
+            <SystemEconomySummaryCard
+              economy={systemEconomy}
+              isLoading={isColonyEconomyLoading}
+              compact
+            />
           )}
         </div>
       </GlassDrawer>

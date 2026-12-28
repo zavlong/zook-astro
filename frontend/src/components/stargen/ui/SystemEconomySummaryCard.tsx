@@ -15,10 +15,11 @@ import { ResourceFlowTable } from './ResourceFlowTable';
 export interface SystemEconomySummaryCardProps {
   economy: SystemEconomyTotal;
   compact?: boolean;
+  isLoading?: boolean;
 }
 
 export const SystemEconomySummaryCard: React.FC<SystemEconomySummaryCardProps> = React.memo(
-  ({ economy, compact = false }) => {
+  ({ economy, compact = false, isLoading = false }) => {
     if (economy.colonyCount <= 0) return null;
 
     const badgeTone =
@@ -47,7 +48,7 @@ export const SystemEconomySummaryCard: React.FC<SystemEconomySummaryCardProps> =
           <TelemetryStat
             size="sm"
             label={`Total Population (${economy.colonyCount} ${economy.colonyCount === 1 ? 'colony' : 'colonies'})`}
-            value={economy.totalPopulationFormatted}
+            value={isLoading ? '…' : economy.totalPopulationFormatted}
           />
         </div>
 

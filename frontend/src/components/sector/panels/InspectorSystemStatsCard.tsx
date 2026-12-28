@@ -234,8 +234,8 @@ export const InspectorSystemStatsCard: React.FC<InspectorSystemStatsCardProps> =
             }
           >
             {populationSummary?.hasColonies
-              ? populationSummary.isLoading && populationSummary.total === 0
-                ? 'Calculating…'
+              ? populationSummary.isLoading
+                ? '…'
                 : populationSummary.formatted
               : 'Uninhabited'}
           </span>

@@ -6,6 +6,7 @@ import {
   computeHabitability,
   computeProductivityMultiplier,
   computeSystemEconomyTotal,
+  formatEconomyPopulation,
   getOrSpawnColony,
   spawnColony,
   type HabitabilityPlanetEnv,
@@ -400,5 +401,106 @@ describe('Colony population, productivity, semi-log economy & system rollup', ()
     expect(highTech.economy.efficiencyPct).toBeGreaterThanOrEqual(lowTech.economy.efficiencyPct);
     expect(lowTech.economy.efficiencyFactors.technologyPct).toBe(0);
     expect(highTech.economy.efficiencyFactors.technologyPct).toBe(100);
+  });
+
+  it('honors populationOverride in spawnColony and rolls up identically in computeSystemEconomyTotal', () => {
+    const colA = spawnColony({
+      id: 'ovr-a',
+      role: 'large_colony',
+      planet: EARTH_ENV,
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.5,
+      populationOverride: 12_345_678_901,
+    });
+    const colB = spawnColony({
+      id: 'ovr-b',
+      role: 'mining_station',
+      planet: { ...EARTH_ENV, isBarren: true, totalPressureAtm: 0, ironContent: 0.8 },
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.5,
+      populationOverride: 450_000_000,
+    });
+
+    expect(colA.population).toBe(12_345_678_901);
+    expect(colA.populationBillions).toBeCloseTo(12.345678901, 9);
+    expect(colA.populationFormatted).toBe('12.3B');
+    expect(colB.population).toBe(450_000_000);
+    expect(colB.populationFormatted).toBe('450M');
+
+    const total = computeSystemEconomyTotal([colA, colB]);
+    expect(total.totalPopulation).toBe(12_345_678_901 + 450_000_000);
+    expect(total.totalPopulationFormatted).toBe('12.8B');
+  });
+
+  it('updates cached colony when populationOverride or techLevel arrives without re-evaluating habitability', () => {
+    clearSpawnedColonyCache();
+    const onEvaluated = vi.fn();
+
+    const initial = getOrSpawnColony('cache-sync:p1', {
+      id: 'cache-sync:p1',
+      role: 'large_colony',
+      planet: EARTH_ENV,
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.35,
+      habitabilityOptions: { onEvaluated },
+    });
+    expect(onEvaluated).toHaveBeenCalledTimes(1);
+
+    // Unchanged call returns the exact same reference.
+    const sameRef = getOrSpawnColony('cache-sync:p1', {
+      id: 'cache-sync:p1',
+      role: 'large_colony',
+      planet: EARTH_ENV,
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.35,
+      habitabilityOptions: { onEvaluated },
+    });
+    expect(sameRef).toBe(initial);
+    expect(onEvaluated).toHaveBeenCalledTimes(1);
+
+    // Report arrives later with authoritative population and tech level.
+    const updated = getOrSpawnColony('cache-sync:p1', {
+      id: 'cache-sync:p1',
+      role: 'large_colony',
+      planet: EARTH_ENV,
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.72,
+      populationOverride: 9_850_000_000,
+      habitabilityOptions: { onEvaluated },
+    });
+    expect(onEvaluated).toHaveBeenCalledTimes(1);
+    expect(updated).not.toBe(initial);
+    expect(updated.habitability).toBe(initial.habitability);
+    expect(updated.population).toBe(9_850_000_000);
+    expect(updated.populationFormatted).toBe('9.85B');
+    expect(updated.techLevel).toBeCloseTo(0.72, 6);
+
+    // Repeat call with same authoritative override returns the updated reference.
+    const updatedSameRef = getOrSpawnColony('cache-sync:p1', {
+      id: 'cache-sync:p1',
+      role: 'large_colony',
+      planet: EARTH_ENV,
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.72,
+      populationOverride: 9_850_000_000,
+      habitabilityOptions: { onEvaluated },
+    });
+    expect(updatedSameRef).toBe(updated);
+    expect(onEvaluated).toHaveBeenCalledTimes(1);
+  });
+
+  it('formats populations matching Go FormatColonyPop rules across all magnitudes', () => {
+    expect(formatEconomyPopulation(0)).toBe('0');
+    expect(formatEconomyPopulation(-50)).toBe('0');
+    expect(formatEconomyPopulation(842.4)).toBe('842');
+    expect(formatEconomyPopulation(12_450)).toBe('12.4K');
+    expect(formatEconomyPopulation(100_000)).toBe('100K');
+    expect(formatEconomyPopulation(999_400)).toBe('999K');
+    expect(formatEconomyPopulation(12_600_000)).toBe('12.6M');
+    expect(formatEconomyPopulation(482_000_000)).toBe('482M');
+    expect(formatEconomyPopulation(2_410_000_000)).toBe('2.41B');
+    expect(formatEconomyPopulation(9_990_000_000)).toBe('9.99B');
+    expect(formatEconomyPopulation(10_000_000_000)).toBe('10.0B');
+    expect(formatEconomyPopulation(18_460_000_000)).toBe('18.5B');
   });
 });

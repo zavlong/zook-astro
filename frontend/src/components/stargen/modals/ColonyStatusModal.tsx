@@ -70,6 +70,7 @@ export const ColonyStatusModal: React.FC<ColonyStatusModalProps> = React.memo(
         planet: env,
         speciesHomeworld: species,
         techLevel,
+        populationOverride: report.population.total,
       });
     }, [report, planet, moon, claimInfo.key, claimInfo.empire, claimInfo.designation]);
 

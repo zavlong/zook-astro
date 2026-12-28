@@ -121,6 +121,7 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
       planet: env,
       speciesHomeworld: species,
       techLevel,
+      populationOverride: d.stationReport?.population?.total,
     });
   }, [d, planetClaimInfo]);
 

@@ -77,7 +77,7 @@ export const InspectorEmpireCard: React.FC<InspectorEmpireCardProps> = ({
               label="System Pop"
               tone="accent"
               value={
-                populationSummary.isLoading && populationSummary.total === 0
+                populationSummary.isLoading
                   ? '…'
                   : populationSummary.formatted
               }
