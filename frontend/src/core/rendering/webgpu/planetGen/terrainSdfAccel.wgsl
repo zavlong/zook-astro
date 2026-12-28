@@ -182,9 +182,10 @@ fn cs_build_sdf_bounds(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 
   let isSolid = bake.flags.y < 0.5;
-  let cavePad = select(0.0, SDF_MAX_CAVE_CARVE_M + 8.0, isSolid);
-  let liftPad = select(0.0, SDF_MAX_OVERHANG_LIFT_M + 8.0, isSolid);
-  let interpPad = min(cellSize * 0.65, 340.0) + (maxH - minH) * 0.18;
+  let cavePad: f32 = 2.0;
+  let liftPad = select(0.0, SDF_MAX_OVERHANG_LIFT_M + 2.0, isSolid);
+  let relief = maxH - minH;
+  let interpPad = min(relief * 0.25 + baseSlope * cellSize * 0.35 + 2.0, 120.0);
 
   // Ensure coarse bounds never cull floating cloud-city decks (+240 m) or ocean ports
   let cityCount = min(u32(max(0, bake.anchorCell.w)), MAX_COLONY_CITIES);
@@ -304,111 +305,85 @@ fn cs_probe_sdf(@builtin(local_invocation_id) lid: vec3<u32>) {
   let curDrop = (probeE * probeE + probeN * probeN) * (0.5 * invR);
 
   var floorAlt: f32 = g.baseH;
-  var ceilingAlt: f32 = 1e6;
+  let ceilingAlt: f32 = 1e6;
   var camDist: f32 = 100.0;
-  var camCaveMask: f32 = 0.0;
-  var wallGrad = vec3<f32>(0.0, 1.0, 0.0);
+  let camCaveMask: f32 = 0.0;
+  var wallGrad = vec3<f32>(-g.baseGradEN.x, 1.0, g.baseGradEN.y);
 
   if (isSolid) {
-    var phase: u32 = select(1u, 0u, feetInit);
-    var curAlt: f32 = select(g.baseH + SDF_MAX_OVERHANG_LIFT_M + 10.0, bake.probeCamMeta.z + 2.2, feetInit);
-    var eyeAlt: f32 = curAlt;
-    var maxCeilAlt: f32 = curAlt + 56.0;
-    var subStep: i32 = 0;
-    let minAltLimit = g.baseH - SDF_MAX_CAVE_CARVE_M - 24.0;
-    let normEps: f32 = 0.35;
-    wallGrad = vec3<f32>(0.0);
+    let eyeFallback = select(floorAlt + max(bake.probeParams.y, 1.5), bake.probeCamMeta.w, feetInit);
+    camDist = max(0.0, eyeFallback - floorAlt);
 
-    var tetOffsets = array<vec3<f32>, 4>(
-      vec3<f32>( 1.0, -1.0, -1.0),
-      vec3<f32>(-1.0, -1.0,  1.0),
-      vec3<f32>(-1.0,  1.0, -1.0),
-      vec3<f32>( 1.0,  1.0,  1.0)
-    );
+    if (volW > 0.005 && g.baseSlope >= 0.22) {
+      // Caves are disabled: start strictly above maximum solid buttress lift and march down to solid ground.
+      var phase: u32 = 0u;
+      var curAlt: f32 = g.baseH + SDF_MAX_OVERHANG_LIFT_M + 2.0;
+      var eyeAlt: f32 = eyeFallback;
+      var subStep: i32 = 0;
+      let minAltLimit = g.baseH - 2.0;
+      let normEps: f32 = 0.35;
+      wallGrad = vec3<f32>(0.0);
 
-    // Non-constant uniform-derived bound prevents DXC/FXC from statically unrolling 62 SDF copies
-    let maxProbeIt = select(62, 64, bake.probeParams.w > 1e9);
-    for (var iter: i32 = 0; iter < maxProbeIt; iter = iter + 1) {
-      var evalAlt = curAlt;
-      var evalBaseH = g.baseH;
-      var evalLp = horizOffset + bake.anchorDir.xyz * (curAlt - curDrop);
-      var tetK = vec3<f32>(0.0);
+      var tetOffsets = array<vec3<f32>, 4>(
+        vec3<f32>( 1.0, -1.0, -1.0),
+        vec3<f32>(-1.0, -1.0,  1.0),
+        vec3<f32>(-1.0,  1.0, -1.0),
+        vec3<f32>( 1.0,  1.0,  1.0)
+      );
 
-      if (phase == 3u && subStep >= 1) {
-        tetK = tetOffsets[clamp(subStep - 1, 0, 3)];
-        let dE = tetK.x * normEps;
-        let dUp = tetK.y * normEps;
-        let dN = -tetK.z * normEps;
-        evalAlt = curAlt + dUp;
-        evalBaseH = g.baseH + g.baseGradEN.x * dE + g.baseGradEN.y * dN;
-        evalLp = horizOffset + bake.east.xyz * dE + bake.north.xyz * dN + bake.anchorDir.xyz * (evalAlt - curDrop);
-      }
+      // Non-constant uniform-derived bound prevents DXC/FXC static unrolling.
+      let maxProbeIt = select(28, 30, bake.probeParams.w > 1e9);
+      for (var iter: i32 = 0; iter < maxProbeIt; iter = iter + 1) {
+        var evalAlt = curAlt;
+        var evalBaseH = g.baseH;
+        var evalLp = horizOffset + bake.anchorDir.xyz * (curAlt - curDrop);
+        var tetK = vec3<f32>(0.0);
 
-      // Single `evalTerrainSdf3D` call site in `cs_probe_sdf` (prevents 9x FXC/DXC AST bloat).
-      let s = evalTerrainSdf3D(evalLp, evalAlt, evalBaseH, g.baseSlope, g.elev, g.tempK, g.moist, volW, settlementClear, ctx);
-
-      if (phase == 0u) {
-        if (s.dist > 0.05 || subStep >= 5) {
-          phase = 1u;
-          subStep = 0;
-        } else {
-          curAlt = curAlt + max(0.8, -s.dist * 1.25 + 0.5);
-          subStep = subStep + 1;
+        if (phase == 1u && subStep >= 1) {
+          tetK = tetOffsets[clamp(subStep - 1, 0, 3)];
+          let dE = tetK.x * normEps;
+          let dUp = tetK.y * normEps;
+          let dN = -tetK.z * normEps;
+          evalAlt = curAlt + dUp;
+          evalBaseH = g.baseH + g.baseGradEN.x * dE + g.baseGradEN.y * dN;
+          evalLp = horizOffset + bake.east.xyz * dE + bake.north.xyz * dN + bake.anchorDir.xyz * (evalAlt - curDrop);
         }
-      } else if (phase == 1u) {
-        var doneFloor = false;
-        if (s.dist <= 0.015) {
-          floorAlt = curAlt - s.dist;
-          doneFloor = true;
-        } else {
-          curAlt = curAlt - max(0.08, s.dist * 0.85);
-          subStep = subStep + 1;
-          if (curAlt < minAltLimit || subStep >= 28) {
-            floorAlt = g.baseH;
+
+        // Single `evalTerrainSdf3D` call site in `cs_probe_sdf` (prevents FXC/DXC AST bloat).
+        let s = evalTerrainSdf3D(evalLp, evalAlt, evalBaseH, g.baseSlope, g.elev, g.tempK, g.moist, volW, settlementClear, ctx);
+
+        if (phase == 0u) {
+          var doneFloor = false;
+          if (s.dist <= 0.015) {
+            floorAlt = max(g.baseH, curAlt - s.dist);
             doneFloor = true;
-          }
-        }
-        if (doneFloor) {
-          if (!isCenter) {
-            break;
-          }
-          eyeAlt = select(floorAlt + max(bake.probeParams.y, 1.5), bake.probeCamMeta.w, feetInit);
-          if (volW > 0.01) {
-            phase = 2u;
-            curAlt = max(floorAlt + 0.6, eyeAlt + 0.15);
-            maxCeilAlt = curAlt + 56.0;
-            subStep = 0;
           } else {
-            phase = 3u;
+            curAlt = curAlt - max(0.08, s.dist * 0.85);
+            subStep = subStep + 1;
+            if (curAlt <= minAltLimit || subStep >= 22) {
+              floorAlt = g.baseH;
+              doneFloor = true;
+            }
+          }
+          if (doneFloor) {
+            if (!isCenter) {
+              break;
+            }
+            eyeAlt = select(floorAlt + max(bake.probeParams.y, 1.5), bake.probeCamMeta.w, feetInit);
+            phase = 1u;
             curAlt = eyeAlt;
             subStep = 0;
           }
-        }
-      } else if (phase == 2u) {
-        if (s.dist <= 0.04) {
-          ceilingAlt = curAlt;
-          phase = 3u;
-          curAlt = eyeAlt;
-          subStep = 0;
         } else {
-          curAlt = curAlt + max(0.15, s.dist * 0.85);
-          subStep = subStep + 1;
-          if (curAlt >= maxCeilAlt || subStep >= 18) {
-            phase = 3u;
-            curAlt = eyeAlt;
-            subStep = 0;
-          }
-        }
-      } else {
-        if (subStep == 0) {
-          camDist = s.dist;
-          camCaveMask = s.caveMask;
-          subStep = 1;
-        } else {
-          wallGrad = wallGrad + tetK * s.dist;
-          subStep = subStep + 1;
-          if (subStep > 4) {
-            break;
+          if (subStep == 0) {
+            camDist = s.dist;
+            subStep = 1;
+          } else {
+            wallGrad = wallGrad + tetK * s.dist;
+            subStep = subStep + 1;
+            if (subStep > 4) {
+              break;
+            }
           }
         }
       }

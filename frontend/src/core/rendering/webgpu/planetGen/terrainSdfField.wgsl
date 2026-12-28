@@ -9,15 +9,15 @@
 //   localOffsetM = east * dx + north * dn + anchorDir * dy.
 //
 // Exports exact 1:1 base planetary elevation (`evalBaseTerrainHeight`) plus continuous
-// 3D volumetric CSG terrain (`evalTerrainSdf3D`) with steep cliff overhangs, stratified
-// ledges, spire outcrops, karst caves, coastal sea arches, volcanic lava tubes, and
-// glacial ice caverns, smoothly suppressed inside cities/ports/roads.
+// 3D solid exterior geology (`evalTerrainSdf3D`) with eroded stratified ledges and subtle
+// solid cliff buttress/caprock relief, smoothly suppressed inside cities/ports/roads.
+// Zero cave/void/hollow carving (`SDF_MAX_CAVE_CARVE_M = 0.0`, `altM < baseH` is always solid).
 
 // Conservative acceleration-grid padding margins (meters) and Lipschitz step scale.
-// Every additive overhang/spire stays strictly below `baseH + SDF_MAX_OVERHANG_LIFT_M`,
-// and every subtractive cave/arch/tube/cavern stays strictly above `baseH - SDF_MAX_CAVE_CARVE_M`.
-const SDF_MAX_CAVE_CARVE_M: f32 = 42.0;
-const SDF_MAX_OVERHANG_LIFT_M: f32 = 34.0;
+// Every solid buttress/ledge stays strictly below `baseH + SDF_MAX_OVERHANG_LIFT_M`,
+// and nothing carves below `baseH` (`SDF_MAX_CAVE_CARVE_M = 0.0`).
+const SDF_MAX_CAVE_CARVE_M: f32 = 0.0;
+const SDF_MAX_OVERHANG_LIFT_M: f32 = 8.0;
 const SDF_LIPSCHITZ_SCALE: f32 = 0.72;
 
 // C² cubic polynomial smooth minimum (Lipschitz-preserving convex gradient blend).
@@ -424,7 +424,7 @@ fn evalBaseTerrainHeight(
   );
 }
 
-// Pure 3D volumetric terrain signed distance field.
+// Pure 3D solid exterior terrain signed distance field (ZERO caves, voids, or hollow carving).
 // Convention: `dist > 0` = open air, `dist < 0` = solid terrain, `dist == 0` = surface.
 // Smoothly suppressed by `(1.0 - settlementClear)` inside cities, ports, and roads.
 fn evalTerrainSdf3D(
@@ -440,183 +440,68 @@ fn evalTerrainSdf3D(
   ctx: SdfPlanetCtx
 ) -> SdfSampleOut {
   let dBase = altM - baseH;
+  let cosSlope = max(0.38, 1.0 - clamp(baseSlope, 0.0, 0.85));
+  let dBaseEuclid = dBase * cosSlope;
   let clearW = clamp(1.0 - settlementClear, 0.0, 1.0);
   let effVol = select(clamp(volumetricWeight, 0.0, 1.0) * clearW, 0.0, ctx.isNoSurface > 0.5);
-  if (effVol <= 0.005) {
-    return SdfSampleOut(dBase, 0.0, 0.0, 0.0);
+
+  // Ultra-fast O(1) early-out (0 noise taps) for plains, rolling hills, open air, and bedrock.
+  if (effVol <= 0.005 || baseSlope < 0.22 || dBase > 10.0 || dBase < -12.0) {
+    return SdfSampleOut(dBaseEuclid, 0.0, 0.0, 0.0);
   }
 
-  let lipScale = mix(1.0, SDF_LIPSCHITZ_SCALE, smootherstep(0.005, 0.12, effVol));
-  // Above +105 m or below -150 m every bounded CSG feature has smoothly saturated to `dBase`.
-  // Zero-isosurface solid lift stays strictly <= +34 m and cave air stays strictly >= -42 m.
-  if (dBase > 105.0 || dBase < -150.0) {
-    return SdfSampleOut(dBase * lipScale, 0.0, 0.0, 0.0);
+  let ledgeInBand = abs(dBase) < 8.0;
+  let cliffInSlope = baseSlope > 0.30;
+  if (!ledgeInBand && !cliffInSlope) {
+    return SdfSampleOut(dBaseEuclid, 0.0, 0.0, 0.0);
   }
 
   let seed = ctx.planet.planetSeed;
   let aCell = ctx.anchorCell;
   let aFrac = ctx.anchorFrac;
-  let seaLevel = ctx.planet.seaLevel;
-  let hasSea = ctx.hasLiquid > 0.5 && seaLevel > 0.001;
 
-  var d: f32 = dBase;
-  var caveMask: f32 = 0.0;
+  var d: f32 = dBaseEuclid;
   var overhangMask: f32 = 0.0;
-  var lavaTubeGlow: f32 = 0.0;
 
-  // Shared planet-space 3D cell noise taps (5 core taps instead of 24+ FBM loops -> tiny FXC AST & 4x faster march)
-  let n256 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, localOffsetM, 8u), seed + 23017u);
   let w0 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, localOffsetM, 7u), seed + 22109u) - 0.5;
-  let pWarped = localOffsetM + vec3<f32>(w0, -w0 * 0.7, w0 * 0.85) * 18.0;
-  let n64A = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, pWarped, 6u), seed + 24509u);
-  let n64B = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, pWarped + vec3<f32>(37.0, -53.0, 29.0), 6u), seed + 24809u);
 
-  // 1. Eroded Stratified Geological Ledges on slopes (bounded |grad| <= 0.30)
-  let slopeLedge = smootherstep(0.12, 0.36, baseSlope) * (1.0 - 0.50 * clamp(moist, 0.0, 1.0));
-  let ledgeEnv = smootherstep(-18.0, -4.0, dBase) * (1.0 - smootherstep(6.0, 14.0, dBase));
-  if (slopeLedge * ledgeEnv > 0.005) {
-    let strataPhase = (altM + w0 * 6.0) * 0.24;
-    let strataBand = sin(strataPhase) * 0.65 + sin(strataPhase * 2.3 + 1.1) * 0.35;
-    d = d + strataBand * 0.85 * slopeLedge * ledgeEnv * effVol;
-  }
-
-  // 2. Steep Cliff Overhangs (caprock shelf union + basal undercut notch subtraction)
-  let slopeCliff = smootherstep(0.16, 0.42, baseSlope);
-  let cliffActive = slopeCliff * effVol;
-  if (cliffActive > 0.005 && dBase > -36.0 && dBase < 46.0) {
-    let cliffPenalty = (1.0 - cliffActive) * 48.0;
-
-    // Jutting caprock shelf (solid zero-isosurface strictly within dBase in [0.8, 9.0] m)
-    let shelfVert = max(1.36 * (dBase - 9.0), 0.8 - dBase);
-    let shelfHoriz = (0.56 - n64A) * 18.0;
-    let dShelf = max(shelfVert, shelfHoriz) + cliffPenalty;
-    let dBefore = d;
-    d = sminPoly(d, dShelf, 3.0);
-    overhangMask = max(overhangMask, smootherstep(0.05, 2.2, dBefore - d));
-
-    // Recessed basal undercut directly beneath the caprock (air strictly within [-6.5, +2.2] m)
-    let notchVert = min(2.2 - dBase, 1.36 * (dBase + 6.5));
-    let notchHoriz = (n64A - 0.50) * 18.0;
-    let dNotch = min(notchVert, notchHoriz) - cliffPenalty;
-    let dBeforeCut = d;
-    d = smaxPoly(d, dNotch, 2.4);
-    overhangMask = max(overhangMask, smootherstep(0.05, 1.8, d - dBeforeCut));
-  }
-
-  // 3. Sparse Spire Outcrops & Hoodoos on rugged highlands/ridges (solid lift strictly <= 24 m)
-  let spireLandGate = select(1.0, smootherstep(seaLevel + 0.015, seaLevel + 0.06, elev), hasSea);
-  let spireSlopeGate = smootherstep(0.06, 0.22, baseSlope) * (1.0 - smootherstep(0.52, 0.78, baseSlope));
-  let spireActive = spireLandGate * spireSlopeGate * effVol;
-  let needN32 = (spireActive > 0.005 && dBase > -12.0 && dBase < 102.0) ||
-    (ctx.freezingK > 1.0 && ctx.isMolten < 0.5 && tempK < ctx.freezingK + 2.0 && dBase < 10.0 && dBase > -136.0);
-  var n32A: f32 = 0.5;
-  if (needN32) {
-    n32A = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, localOffsetM, 5u), seed + 23459u);
-  }
-  if (spireActive > 0.005 && dBase > -12.0 && dBase < 102.0) {
-    let taper = clamp(dBase / 28.0, 0.0, 1.0);
-    let dSpireCol = (0.64 + taper * 0.14 - n32A) * 11.0;
-    let dSpireTop = 1.36 * (dBase - 24.0);
-    let dSpireReg = (0.60 - (1.0 - n256)) * 64.0;
-    let dSpire = max(max(dSpireCol, dSpireTop), dSpireReg) + (1.0 - spireActive) * 64.0;
-    let dBeforeSpire = d;
-    d = sminPoly(d, dSpire, 3.0);
-    overhangMask = max(overhangMask, smootherstep(0.1, 2.5, dBeforeSpire - d) * 0.75);
-  }
-
-  // 4. Natural Karst Caves (3D domain-warped tunnel intersection `abs(nA) + abs(nB)`)
-  let cA = n64A - 0.5;
-  let cB = n64B - 0.5;
-  if (dBase < 10.0 && dBase > -148.0) {
-    let dKarstReg = (n256 - 0.38) * 64.0;
-    let tunnelMetric = 0.75 * (abs(cA) + abs(cB)) + 0.25 * length(vec2<f32>(cA, cB));
-
-    let slopeMouth = smootherstep(0.14, 0.34, baseSlope);
-    let caveTopLimit = mix(-5.0, 2.5, slopeMouth);
-    let dCaveSea = select(1000.0, 1.36 * (altM + 8.0), hasSea);
-    let dCaveVert = min(min(caveTopLimit - dBase, 1.36 * (dBase + 36.0)), dCaveSea);
-    let tunnelRadius = mix(0.095, 0.155, slopeMouth);
-    let dTunnel = (tunnelRadius - tunnelMetric) * 16.0;
-    let dCaveVoid = min(min(dTunnel, dCaveVert), dKarstReg) - (1.0 - effVol) * 64.0;
-
-    let dBeforeCave = d;
-    d = smaxPoly(d, dCaveVoid, 2.6);
-    caveMask = max(caveMask, smootherstep(0.08, 1.8, d - dBeforeCave));
-  }
-
-  // 5. Coastal Sea Arches (near sea level on headlands & sea stacks)
-  if (hasSea && baseH > 6.0 && baseH < 42.0 && dBase < 16.0 && dBase > -142.0) {
-    let coastBand = 1.0 - smootherstep(0.005, 0.055, abs(elev - seaLevel));
-    let archGate =
-      coastBand *
-      smootherstep(8.0, 18.0, baseH) *
-      (1.0 - smootherstep(28.0, 40.0, baseH)) *
-      smootherstep(0.10, 0.28, baseSlope) *
-      effVol;
-    if (archGate > 0.005) {
-      let archVert = min(15.0 - altM, 1.36 * (altM + 2.5));
-      let dArchHoriz = (0.115 - abs(cB)) * 18.0;
-      let dArchFloor = 1.36 * (dBase + 34.0);
-      let dArchVoid = min(min(archVert, dArchHoriz), dArchFloor) - (1.0 - archGate) * 64.0;
-
-      let dBeforeArch = d;
-      d = smaxPoly(d, dArchVoid, 2.4);
-      let archHit = smootherstep(0.08, 1.6, d - dBeforeArch);
-      caveMask = max(caveMask, archHit * 0.85);
-      overhangMask = max(overhangMask, archHit);
+  // 1. Subtle eroded stratified geological ledges on steep slopes (`baseSlope > 0.22`, `abs(dBase) < 8.0`).
+  // Single low-frequency warped wave (`<= 0.14` amp) avoids washboard/zebra normals on airless worlds,
+  // and stays strictly additive (`d <= dBaseEuclid`) so `altM < baseH` is always solid rock.
+  if (ledgeInBand) {
+    let slopeLedge = smootherstep(0.22, 0.46, baseSlope) * (1.0 - 0.45 * clamp(moist, 0.0, 1.0));
+    let ledgeEnv = smootherstep(-8.0, -2.0, dBase) * (1.0 - smootherstep(2.0, 8.0, dBase));
+    if (slopeLedge * ledgeEnv > 0.005) {
+      let strataPhase = (altM + w0 * 14.0) * 0.06;
+      let strataOut = sin(strataPhase) * 0.5 + 0.5;
+      d = d - strataOut * (0.14 * SDF_LIPSCHITZ_SCALE) * slopeLedge * ledgeEnv * effVol;
     }
   }
 
-  // 6. Volcanic Lava Tubes (molten, volcanic, or dense Venusian worlds with glowing floors)
-  let isVolcWorld = ctx.isMolten > 0.5 || ctx.planet.tectonicMode == 3u || ctx.pressureBar > 12.0;
-  if (isVolcWorld && dBase < 10.0 && dBase > -142.0) {
-    let ltActive = select(0.65, 1.0, ctx.isMolten > 0.5 || ctx.planet.tectonicMode == 3u) * effVol;
-    if (ltActive > 0.005) {
-      let ltMetric = length(vec2<f32>(cA, cB));
-      let ltTop = mix(-3.5, 2.0, smootherstep(0.16, 0.36, baseSlope));
-      let dLtVert = min(ltTop - dBase, 1.36 * (dBase + 34.0));
-      let dLtTube = (0.135 - ltMetric) * 18.0;
-      let dLtVoid = min(dLtTube, dLtVert) - (1.0 - ltActive) * 64.0;
-
-      let dBeforeLt = d;
-      d = smaxPoly(d, dLtVoid, 2.4);
-      let ltHit = smootherstep(0.06, 1.6, d - dBeforeLt);
-      caveMask = max(caveMask, ltHit);
-
-      // Glowing magma floor inside active lava tubes
-      let nearTubeWall = 1.0 - smootherstep(0.0, 3.2, abs(dLtVoid));
-      let floorBias = 1.0 - smootherstep(-22.0, -6.0, dBase);
-      lavaTubeGlow = clamp(nearTubeWall * ltHit * (0.35 + 0.65 * floorBias) * ltActive, 0.0, 1.0);
-    }
-  }
-
-  // 7. Glacial Ice Caverns & Crevasse Overhangs (`tempK < freezingK + 2.0`)
-  if (ctx.freezingK > 1.0 && ctx.isMolten < 0.5 && tempK < ctx.freezingK + 2.0 && dBase < 10.0 && dBase > -136.0) {
-    let iceCold = 1.0 - smootherstep(ctx.freezingK - 6.0, ctx.freezingK + 2.0, tempK);
-    let icActive = iceCold * smootherstep(0.08, 0.28, baseSlope) * effVol;
-    if (icActive > 0.005) {
-      let icA = n32A - 0.5;
-      let icB = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, localOffsetM + vec3<f32>(-33.0, -17.0, 47.0), 5u), seed + 27407u) - 0.5;
-      let icMetric = abs(icA) * 0.85 + abs(icB) * 0.65;
-
-      let icTop = mix(-2.0, 3.0, smootherstep(0.10, 0.30, baseSlope));
-      let dIcVert = min(icTop - dBase, 1.36 * (dBase + 32.0));
-      let dIcCav = (0.125 - icMetric) * 11.0;
-      let dIcVoid = min(dIcCav, dIcVert) - (1.0 - icActive) * 64.0;
-
-      let dBeforeIc = d;
-      d = smaxPoly(d, dIcVoid, 2.2);
-      let icHit = smootherstep(0.06, 1.5, d - dBeforeIc);
-      caveMask = max(caveMask, icHit);
-      overhangMask = max(overhangMask, icHit * 0.80);
+  // 2. Subtle solid cliff buttress / caprock relief (`sminPoly` ONLY, <= 6 m lift, `baseSlope > 0.30`).
+  // C²-smoothly saturates to `dBaseEuclid` before `dBase = +10.0` and `-12.0` at 1-Lipschitz slope.
+  if (cliffInSlope) {
+    let slopeCliff = smootherstep(0.30, 0.54, baseSlope);
+    let cliffActive = slopeCliff * effVol;
+    if (cliffActive > 0.005) {
+      let pWarped = localOffsetM + vec3<f32>(w0, -w0 * 0.7, w0 * 0.85) * 18.0;
+      let n64A = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, pWarped, 6u), seed + 24509u);
+      let cliffPenalty = (1.0 - cliffActive) * 14.0;
+      let buttressTopH = clamp(10.0 * (1.0 - cosSlope) - 1.6, 0.0, 6.0);
+      let buttressVert = max(dBase - buttressTopH, 0.5 - dBase);
+      let buttressHoriz = (0.56 - n64A) * (18.0 * SDF_LIPSCHITZ_SCALE);
+      let dButtress = max(buttressVert, buttressHoriz) + cliffPenalty;
+      let dBefore = d;
+      d = sminPoly(d, dButtress, 1.6);
+      overhangMask = max(overhangMask, smootherstep(0.05, 1.5, dBefore - d));
     }
   }
 
   return SdfSampleOut(
-    d * lipScale,
-    clamp(caveMask, 0.0, 1.0),
+    d,
+    0.0,
     clamp(overhangMask, 0.0, 1.0),
-    clamp(lavaTubeGlow, 0.0, 1.0)
+    0.0
   );
 }
 

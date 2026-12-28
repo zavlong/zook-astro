@@ -103,30 +103,30 @@ describe('graphicsSettings store', () => {
 
   it('derives SDF raymarch and volumetric cloud configs per tier', () => {
     expect(deriveSdfQualityConfig({ terrainDetail: 'low' })).toEqual({
-      maxSteps: 64,
-      resolutionScale: 0.65,
-      caveDetailDistM: 1000,
+      maxSteps: 48,
+      resolutionScale: 0.60,
+      caveDetailDistM: 350,
       enableAo: false,
       enableSoftShadows: false,
     });
     expect(deriveSdfQualityConfig({ terrainDetail: 'medium' })).toEqual({
-      maxSteps: 96,
-      resolutionScale: 0.85,
-      caveDetailDistM: 1800,
+      maxSteps: 64,
+      resolutionScale: 0.75,
+      caveDetailDistM: 650,
       enableAo: true,
       enableSoftShadows: false,
     });
     expect(deriveSdfQualityConfig({ terrainDetail: 'high' })).toEqual({
-      maxSteps: 128,
+      maxSteps: 84,
       resolutionScale: 1.0,
-      caveDetailDistM: 2500,
+      caveDetailDistM: 1100,
       enableAo: true,
       enableSoftShadows: true,
     });
     expect(deriveSdfQualityConfig({ terrainDetail: 'ultra' })).toEqual({
-      maxSteps: 160,
+      maxSteps: 112,
       resolutionScale: 1.0,
-      caveDetailDistM: 3500,
+      caveDetailDistM: 1600,
       enableAo: true,
       enableSoftShadows: true,
     });
@@ -141,22 +141,22 @@ describe('graphicsSettings store', () => {
     expect(deriveCloudQualityConfig({ cloudsQuality: 'low' })).toEqual({
       enabled: true,
       resolutionScale: 0.5,
-      marchSteps: 24,
-      lightSteps: 3,
+      marchSteps: 18,
+      lightSteps: 2,
       enableCirrus: false,
     });
     expect(deriveCloudQualityConfig({ cloudsQuality: 'high' })).toEqual({
       enabled: true,
-      resolutionScale: 0.75,
-      marchSteps: 44,
-      lightSteps: 4,
+      resolutionScale: 0.5,
+      marchSteps: 28,
+      lightSteps: 3,
       enableCirrus: true,
     });
     expect(deriveCloudQualityConfig({ cloudsQuality: 'ultra' })).toEqual({
       enabled: true,
-      resolutionScale: 1.0,
-      marchSteps: 64,
-      lightSteps: 6,
+      resolutionScale: 0.75,
+      marchSteps: 44,
+      lightSteps: 4,
       enableCirrus: true,
     });
   });

@@ -280,13 +280,13 @@ export function deriveSdfQualityConfig(
 ): SdfQualityConfig {
   switch (settings.terrainDetail) {
     case 'low':
-      return { maxSteps: 64, resolutionScale: 0.65, caveDetailDistM: 1000, enableAo: false, enableSoftShadows: false };
+      return { maxSteps: 48, resolutionScale: 0.60, caveDetailDistM: 350, enableAo: false, enableSoftShadows: false };
     case 'medium':
-      return { maxSteps: 96, resolutionScale: 0.85, caveDetailDistM: 1800, enableAo: true, enableSoftShadows: false };
+      return { maxSteps: 64, resolutionScale: 0.75, caveDetailDistM: 650, enableAo: true, enableSoftShadows: false };
     case 'high':
-      return { maxSteps: 128, resolutionScale: 1.0, caveDetailDistM: 2500, enableAo: true, enableSoftShadows: true };
+      return { maxSteps: 84, resolutionScale: 1.0, caveDetailDistM: 1100, enableAo: true, enableSoftShadows: true };
     case 'ultra':
-      return { maxSteps: 160, resolutionScale: 1.0, caveDetailDistM: 3500, enableAo: true, enableSoftShadows: true };
+      return { maxSteps: 112, resolutionScale: 1.0, caveDetailDistM: 1600, enableAo: true, enableSoftShadows: true };
   }
 }
 
@@ -300,11 +300,11 @@ export function deriveCloudQualityConfig(
     case 'off':
       return { enabled: false, resolutionScale: 0.5, marchSteps: 0, lightSteps: 0, enableCirrus: false };
     case 'low':
-      return { enabled: true, resolutionScale: 0.5, marchSteps: 24, lightSteps: 3, enableCirrus: false };
+      return { enabled: true, resolutionScale: 0.5, marchSteps: 18, lightSteps: 2, enableCirrus: false };
     case 'high':
-      return { enabled: true, resolutionScale: 0.75, marchSteps: 44, lightSteps: 4, enableCirrus: true };
+      return { enabled: true, resolutionScale: 0.5, marchSteps: 28, lightSteps: 3, enableCirrus: true };
     case 'ultra':
-      return { enabled: true, resolutionScale: 1.0, marchSteps: 64, lightSteps: 6, enableCirrus: true };
+      return { enabled: true, resolutionScale: 0.75, marchSteps: 44, lightSteps: 4, enableCirrus: true };
   }
 }
 

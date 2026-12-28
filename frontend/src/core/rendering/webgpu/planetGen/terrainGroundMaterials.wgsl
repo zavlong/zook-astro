@@ -52,8 +52,8 @@ fn evalGroundMaterials(
   let fade16 = 1.0 - smoothstep(3200.0, 16000.0, dist);
   let fade4 = 1.0 - smoothstep(280.0, 2600.0, dist);
   let fade1 = 1.0 - smoothstep(22.0, 420.0, dist);
-  let fadeVor = 1.0 - smoothstep(18.0, 180.0, dist);
-  let fadeSub = 1.0 - smoothstep(6.0, 78.0, dist);
+  let fadeVor = 1.0 - smoothstep(12.0, 85.0, dist);
+  let fadeSub = 1.0 - smoothstep(4.0, 48.0, dist);
 
   var accMul = vec3<f32>(0.0);
   var accAdd = vec3<f32>(0.0);
@@ -143,18 +143,16 @@ fn evalGroundMaterials(
     var sMul = vec3<f32>(1.0 + n16 * 0.14 * fade16 + n4 * 0.12 * fade4);
     var sGrad = vec2<f32>(0.0);
     var sSpark: f32 = 0.0;
-    if (fade1 > 0.005) {
-      let warp = n4 * 1.45 + n1 * 0.55;
+    if (fadeSub > 0.005) {
+      let warp = n4 * 3.2 + n1 * 1.4;
       let ripPhase = planetWavePhase(c1, vec3<f32>(1.0, 0.0, 1.0)) + warp;
       let rip = sin(ripPhase);
       let ripSlope = cos(ripPhase);
-      let ripTint = mix(0.89, 1.11, rip * 0.5 + 0.5);
-      sMul = sMul * mix(1.0, ripTint, fade1 * 0.72);
-      sGrad = sGrad + vec2<f32>(-ripSlope * 0.58, -ripSlope * 0.58) * fade1;
-    }
-    if (fadeSub > 0.005) {
+      let ripTint = mix(0.95, 1.05, rip * 0.5 + 0.5);
+      sMul = sMul * mix(1.0, ripTint, fadeSub * 0.60);
+      sGrad = sGrad + vec2<f32>(-ripSlope * 0.14, -ripSlope * 0.14) * fadeSub;
       let grain = noise3DPlanetCell(subSplitPlanetCell(c1, 8), seed + 23017u);
-      sMul = sMul * (1.0 + (grain - 0.5) * 0.18 * fadeSub);
+      sMul = sMul * (1.0 + (grain - 0.5) * 0.16 * fadeSub);
       let qGlint = pow(max(0.0, grain - 0.72) / 0.28, 3.0) * pow(max(0.0, H.y), 14.0);
       sSpark = qGlint * fadeSub * 0.55;
     }
@@ -168,10 +166,10 @@ fn evalGroundMaterials(
     wSum = wSum + wSand;
   }
 
-  // 4. Rock / Cliff / Alpine Scree / Regolith — Voronoi fracture cracks + rock strata
+  // 4. Rock / Cliff / Alpine Scree / Regolith — Voronoi fracture cracks + organic rock strata
   if (wRock > 0.01) {
-    let strata = sin(groundHeightM * 0.52 + n16 * 5.2 + n4 * 2.6) * 0.5 + 0.5;
-    var rMul = vec3<f32>(mix(0.80, 1.16, strata) * (1.0 + n16 * 0.22 * fade16));
+    let strata = sin(groundHeightM * 0.08 + n16 * 7.5 + n4 * 2.8) * 0.5 + 0.5;
+    var rMul = vec3<f32>(mix(0.90, 1.08, strata) * (1.0 + n16 * 0.22 * fade16));
     var rGrad = vec2<f32>(0.0);
     if (fadeVor > 0.005) {
       let c2 = splitPlanetCell(aCell, aFrac, lp, 1u);
@@ -180,9 +178,9 @@ fn evalGroundMaterials(
       let crack = 1.0 - smoothstep(0.0, 0.11, max(0.0, v2.w + crackWarp));
       let slabVar = mix(0.86, 1.14, v2.y);
       rMul = rMul * mix(1.0, slabVar * (1.0 - crack * 0.30), fadeVor);
-      let v2X = evalPlanetCellVoronoi3D(splitPlanetCell(aCell, aFrac, lp + eDir * 0.28, 1u), seed + 24019u).w;
-      let v2Z = evalPlanetCellVoronoi3D(splitPlanetCell(aCell, aFrac, lp + nDir * 0.28, 1u), seed + 24019u).w;
-      rGrad = rGrad + vec2<f32>(-(v2X - v2.w), (v2Z - v2.w)) * (1.65 * fadeVor);
+      let slabTiltX = (v2.y - 0.5) * 0.55 + n1 * 0.65 - crack * (n4 * 1.15);
+      let slabTiltZ = (v2.w - 0.30) * 0.70 + n4 * 0.55 + crack * (n1 * 1.15);
+      rGrad = rGrad + vec2<f32>(slabTiltX, slabTiltZ) * (0.95 * fadeVor);
     } else if (fade4 > 0.005) {
       rMul = rMul * (1.0 + n4 * 0.24 * fade4);
     }
@@ -198,11 +196,11 @@ fn evalGroundMaterials(
     wSum = wSum + wRock;
   }
 
-  // 5. Snow — smooth sastrugi wind drifts + cool cyan troughs + crisp crystal sun sparkle
+  // 5. Snow — subtle wind drifts + cool troughs + crisp crystal sun sparkle
   if (wSnow > 0.01) {
-    let drift = sin(planetWavePhase(c16, vec3<f32>(1.0, 0.0, 1.0)) + n16 * 3.8) * 0.5 + 0.5;
-    let snowMul = mix(vec3<f32>(0.87, 0.93, 1.02), vec3<f32>(1.06, 1.07, 1.08), drift * fade16 + 0.5 * (1.0 - fade16));
-    var snGrad = vec2<f32>((drift - 0.5) * 0.24 * fade16, n4 * 0.20 * fade4);
+    let drift = sin(planetWavePhase(c16, vec3<f32>(1.0, 0.0, 1.0)) + n16 * 6.5 + n4 * 1.8) * 0.5 + 0.5;
+    let snowMul = mix(vec3<f32>(0.94, 0.96, 1.01), vec3<f32>(1.04, 1.05, 1.06), drift * fade16 + 0.5 * (1.0 - fade16));
+    var snGrad = vec2<f32>((drift - 0.5) * 0.08 * fade16, n4 * 0.10 * fade4);
     var snSpark: f32 = 0.0;
     if (fadeSub > 0.005) {
       let cSpark = subSplitPlanetCell(c1, 8);
@@ -228,9 +226,9 @@ fn evalGroundMaterials(
       let vIce = evalPlanetCellVoronoi3D(c1, seed + 26029u);
       let crack = 1.0 - smoothstep(0.015, 0.12, vIce.w);
       iMul = mix(iMul * mix(0.88, 1.14, vIce.y), vec3<f32>(0.36, 0.72, 0.96), crack * 0.78 * fadeVor);
-      let vIX = evalPlanetCellVoronoi3D(splitPlanetCell(aCell, aFrac, lp + eDir * 0.22, 0u), seed + 26029u).w;
-      let vIZ = evalPlanetCellVoronoi3D(splitPlanetCell(aCell, aFrac, lp + nDir * 0.22, 0u), seed + 26029u).w;
-      iGrad = iGrad + vec2<f32>(-(vIX - vIce.w), (vIZ - vIce.w)) * (2.2 * fadeVor);
+      let iceTiltX = (vIce.y - 0.5) * 0.50 + n1 * 0.45 - crack * (n4 * 1.10);
+      let iceTiltZ = (vIce.w - 0.28) * 0.65 - n4 * 0.40 + crack * (n1 * 1.10);
+      iGrad = iGrad + vec2<f32>(iceTiltX, iceTiltZ) * (0.85 * fadeVor);
     }
     accMul = accMul + iMul * wIce;
     accGrad = accGrad + iGrad * wIce;
@@ -263,11 +261,11 @@ fn evalGroundMaterials(
     var bGrad = vec2<f32>(0.0);
     let shallowW = 1.0 - smoothstep(0.02, 0.18, depthNorm);
     if (fade1 > 0.005) {
-      let subRip = sin(planetWavePhase(c1, vec3<f32>(1.0, 0.0, 1.0)) + n4 * 1.1);
-      let ripCol = mix(0.90, 1.10, subRip * 0.5 + 0.5);
+      let subRip = sin(planetWavePhase(c1, vec3<f32>(1.0, 0.0, 1.0)) + n4 * 2.4 + n1 * 1.1);
+      let ripCol = mix(0.95, 1.05, subRip * 0.5 + 0.5);
       let cobble = noise3DPlanetCell(subSplitPlanetCell(c1, 2), seed + 28019u);
-      bMul = bMul * mix(0.84 + cobble * 0.32, ripCol, shallowW * fade1);
-      bGrad = bGrad + vec2<f32>(cos(planetWavePhase(c1, vec3<f32>(1.0, 0.0, 1.0))) * 0.38 * shallowW, (cobble - 0.5) * 0.45 * (1.0 - shallowW)) * fade1;
+      bMul = bMul * mix(0.86 + cobble * 0.28, ripCol, shallowW * fadeSub);
+      bGrad = bGrad + vec2<f32>(cos(planetWavePhase(c1, vec3<f32>(1.0, 0.0, 1.0)) + n4 * 2.4) * 0.14 * shallowW * fadeSub, (cobble - 0.5) * 0.35 * (1.0 - shallowW) * fade1);
     }
     accMul = accMul + bMul * wSubmerged;
     accGrad = accGrad + bGrad * wSubmerged;

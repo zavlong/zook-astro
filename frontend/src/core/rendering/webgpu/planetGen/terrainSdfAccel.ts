@@ -33,8 +33,8 @@ export const SDF_BAKE_UNIFORMS_BYTE_LENGTH = 192; // 64B PlanetParams + 8 x vec4
 export const SDF_RAY_UNIFORMS_BYTE_LENGTH = 96; // 64B invViewProj + 2 x vec4
 
 /** Conservative CPU padding mirrors for SDF cave carve depth and overhang lift margin. */
-export const SDF_ACCEL_MAX_CAVE_PAD_M = 48.0;
-export const SDF_ACCEL_MAX_OVERHANG_PAD_M = 40.0;
+export const SDF_ACCEL_MAX_CAVE_PAD_M = 2.0;
+export const SDF_ACCEL_MAX_OVERHANG_PAD_M = 10.0;
 
 export interface SdfAccelRingState {
   level: number;

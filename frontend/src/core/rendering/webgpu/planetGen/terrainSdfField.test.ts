@@ -5,14 +5,15 @@ import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const sdfFieldWgsl = readFileSync(resolve(__dirname, 'terrainSdfField.wgsl'), 'utf8');
+const groundMaterialsWgsl = readFileSync(resolve(__dirname, 'terrainGroundMaterials.wgsl'), 'utf8');
 const cloudFieldWgsl = readFileSync(resolve(__dirname, 'terrainCloudField.wgsl'), 'utf8');
 const samplePlanetWgsl = readFileSync(resolve(__dirname, 'samplePlanet.wgsl'), 'utf8');
 const cellNoiseWgsl = readFileSync(resolve(__dirname, 'planetCellNoise.wgsl'), 'utf8');
 const cityFieldWgsl = readFileSync(resolve(__dirname, 'terrainCityField.wgsl'), 'utf8');
 
 type Vec3 = [number, number, number];
-const SDF_MAX_CAVE_CARVE_M = 42.0;
-const SDF_MAX_OVERHANG_LIFT_M = 34.0;
+const SDF_MAX_CAVE_CARVE_M = 0.0;
+const SDF_MAX_OVERHANG_LIFT_M = 8.0;
 const SDF_LIPSCHITZ_SCALE = 0.72;
 
 const clamp = (x: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, x));
@@ -110,103 +111,52 @@ interface SdfCtxCpu {
 }
 
 function evalTerrainSdf3DCpu(
-  localOffsetM: Vec3, altM: number, baseH: number, baseSlope: number, elev: number,
-  tempK: number, moist: number, volumetricWeight: number, settlementClear: number, ctx: SdfCtxCpu
+  localOffsetM: Vec3, altM: number, baseH: number, baseSlope: number, _elev: number,
+  _tempK: number, moist: number, volumetricWeight: number, settlementClear: number, ctx: SdfCtxCpu
 ) {
   const dBase = altM - baseH;
+  const cosSlope = Math.max(0.38, 1.0 - clamp(baseSlope, 0.0, 0.85));
+  const dBaseEuclid = dBase * cosSlope;
   const effVol = ctx.isNoSurface > 0.5 ? 0 : clamp(volumetricWeight, 0, 1) * clamp(1 - settlementClear, 0, 1);
-  if (effVol <= 0.005) return { dist: dBase, caveMask: 0, overhangMask: 0, lavaTubeGlow: 0 };
-  const lipScale = mix(1, SDF_LIPSCHITZ_SCALE, smootherstep(0.005, 0.12, effVol));
-  if (dBase > 105 || dBase < -150) return { dist: dBase * lipScale, caveMask: 0, overhangMask: 0, lavaTubeGlow: 0 };
+  if (effVol <= 0.005 || baseSlope < 0.22 || dBase > 10.0 || dBase < -12.0) {
+    return { dist: dBaseEuclid, caveMask: 0, overhangMask: 0, lavaTubeGlow: 0 };
+  }
 
-  const seed = ctx.planetSeed >>> 0, aCell = ctx.anchorCell, aFrac = ctx.anchorFrac, seaLevel = ctx.seaLevel;
-  const hasSea = ctx.hasLiquid > 0.5 && seaLevel > 0.001;
-  let d = dBase, caveMask = 0, overhangMask = 0, lavaTubeGlow = 0;
+  const ledgeInBand = Math.abs(dBase) < 8.0;
+  const cliffInSlope = baseSlope > 0.30;
+  if (!ledgeInBand && !cliffInSlope) {
+    return { dist: dBaseEuclid, caveMask: 0, overhangMask: 0, lavaTubeGlow: 0 };
+  }
 
-  const n256 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, localOffsetM, 8), seed + 23017);
+  const seed = ctx.planetSeed >>> 0, aCell = ctx.anchorCell, aFrac = ctx.anchorFrac;
+  let d = dBaseEuclid, overhangMask = 0;
+
   const w0 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, localOffsetM, 7), seed + 22109) - 0.5;
-  const pWarped: Vec3 = [localOffsetM[0] + w0 * 18, localOffsetM[1] - w0 * 12.6, localOffsetM[2] + w0 * 15.3];
-  const n64A = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, pWarped, 6), seed + 24509);
-  const n64B = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, [pWarped[0] + 37, pWarped[1] - 53, pWarped[2] + 29], 6), seed + 24809);
 
-  const slopeLedge = smootherstep(0.12, 0.36, baseSlope) * (1 - 0.5 * clamp(moist, 0, 1));
-  const ledgeEnv = smootherstep(-18, -4, dBase) * (1 - smootherstep(6, 14, dBase));
-  if (slopeLedge * ledgeEnv > 0.005) {
-    const strataPhase = (altM + w0 * 6) * 0.24;
-    d += (Math.sin(strataPhase) * 0.65 + Math.sin(strataPhase * 2.3 + 1.1) * 0.35) * 0.85 * slopeLedge * ledgeEnv * effVol;
-  }
-
-  const cliffActive = smootherstep(0.16, 0.42, baseSlope) * effVol;
-  if (cliffActive > 0.005 && dBase > -36 && dBase < 46) {
-    const pen = (1 - cliffActive) * 48;
-    const dShelf = Math.max(Math.max(1.36 * (dBase - 9), 0.8 - dBase), (0.56 - n64A) * 18) + pen;
-    const d0 = d; d = sminPoly(d, dShelf, 3.0);
-    overhangMask = Math.max(overhangMask, smootherstep(0.05, 2.2, d0 - d));
-    const dNotch = Math.min(Math.min(2.2 - dBase, 1.36 * (dBase + 6.5)), (n64A - 0.5) * 18) - pen;
-    const d1 = d; d = smaxPoly(d, dNotch, 2.4);
-    overhangMask = Math.max(overhangMask, smootherstep(0.05, 1.8, d - d1));
-  }
-
-  const spireActive = (hasSea ? smootherstep(seaLevel + 0.015, seaLevel + 0.06, elev) : 1) *
-    smootherstep(0.06, 0.22, baseSlope) * (1 - smootherstep(0.52, 0.78, baseSlope)) * effVol;
-  const needN32 = (spireActive > 0.005 && dBase > -12 && dBase < 102) ||
-    (ctx.freezingK > 1 && ctx.isMolten < 0.5 && tempK < ctx.freezingK + 2 && dBase < 10 && dBase > -136);
-  const n32A = needN32 ? noise3DPlanetCell(splitPlanetCell(aCell, aFrac, localOffsetM, 5), seed + 23459) : 0.5;
-  if (spireActive > 0.005 && dBase > -12 && dBase < 102) {
-    const dSpire = Math.max(Math.max((0.64 + clamp(dBase / 28, 0, 1) * 0.14 - n32A) * 11, 1.36 * (dBase - 24)), (0.6 - (1 - n256)) * 64) + (1 - spireActive) * 64;
-    const d0 = d; d = sminPoly(d, dSpire, 3.0);
-    overhangMask = Math.max(overhangMask, smootherstep(0.1, 2.5, d0 - d) * 0.75);
-  }
-
-  const cA = n64A - 0.5, cB = n64B - 0.5;
-  if (dBase < 10 && dBase > -148) {
-    const dKarstReg = (n256 - 0.38) * 64;
-    const tunnelMetric = 0.75 * (Math.abs(cA) + Math.abs(cB)) + 0.25 * Math.hypot(cA, cB);
-    const slopeMouth = smootherstep(0.14, 0.34, baseSlope);
-    const dCaveVert = Math.min(Math.min(mix(-5, 2.5, slopeMouth) - dBase, 1.36 * (dBase + 36)), hasSea ? 1.36 * (altM + 8) : 1000);
-    const dCaveVoid = Math.min(Math.min((mix(0.095, 0.155, slopeMouth) - tunnelMetric) * 16, dCaveVert), dKarstReg) - (1 - effVol) * 64;
-    const d0 = d; d = smaxPoly(d, dCaveVoid, 2.6);
-    caveMask = Math.max(caveMask, smootherstep(0.08, 1.8, d - d0));
-  }
-
-  if (hasSea && baseH > 6 && baseH < 42 && dBase < 16 && dBase > -142) {
-    const archGate = (1 - smootherstep(0.005, 0.055, Math.abs(elev - seaLevel))) * smootherstep(8, 18, baseH) *
-      (1 - smootherstep(28, 40, baseH)) * smootherstep(0.1, 0.28, baseSlope) * effVol;
-    if (archGate > 0.005) {
-      const archVert = Math.min(15 - altM, 1.36 * (altM + 2.5));
-      const dArchVoid = Math.min(Math.min(archVert, (0.115 - Math.abs(cB)) * 18), 1.36 * (dBase + 34)) - (1 - archGate) * 64;
-      const d0 = d; d = smaxPoly(d, dArchVoid, 2.4);
-      const hit = smootherstep(0.08, 1.6, d - d0);
-      caveMask = Math.max(caveMask, hit * 0.85); overhangMask = Math.max(overhangMask, hit);
+  if (ledgeInBand) {
+    const slopeLedge = smootherstep(0.22, 0.46, baseSlope) * (1 - 0.45 * clamp(moist, 0, 1));
+    const ledgeEnv = smootherstep(-8, -2, dBase) * (1 - smootherstep(2, 8, dBase));
+    if (slopeLedge * ledgeEnv > 0.005) {
+      const strataPhase = (altM + w0 * 14) * 0.06;
+      const strataOut = Math.sin(strataPhase) * 0.5 + 0.5;
+      d -= strataOut * (0.14 * SDF_LIPSCHITZ_SCALE) * slopeLedge * ledgeEnv * effVol;
     }
   }
 
-  if ((ctx.isMolten > 0.5 || ctx.tectonicMode === 3 || ctx.pressureBar > 12) && dBase < 10 && dBase > -142) {
-    const ltActive = (ctx.isMolten > 0.5 || ctx.tectonicMode === 3 ? 1 : 0.65) * effVol;
-    if (ltActive > 0.005) {
-      const dLtVert = Math.min(mix(-3.5, 2, smootherstep(0.16, 0.36, baseSlope)) - dBase, 1.36 * (dBase + 34));
-      const dLtVoid = Math.min((0.135 - Math.hypot(cA, cB)) * 18, dLtVert) - (1 - ltActive) * 64;
-      const d0 = d; d = smaxPoly(d, dLtVoid, 2.4);
-      const hit = smootherstep(0.06, 1.6, d - d0);
-      caveMask = Math.max(caveMask, hit);
-      lavaTubeGlow = clamp((1 - smootherstep(0, 3.2, Math.abs(dLtVoid))) * hit * (0.35 + 0.65 * (1 - smootherstep(-22, -6, dBase))) * ltActive, 0, 1);
+  if (cliffInSlope) {
+    const cliffActive = smootherstep(0.30, 0.54, baseSlope) * effVol;
+    if (cliffActive > 0.005) {
+      const pWarped: Vec3 = [localOffsetM[0] + w0 * 18, localOffsetM[1] - w0 * 12.6, localOffsetM[2] + w0 * 15.3];
+      const n64A = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, pWarped, 6), seed + 24509);
+      const pen = (1 - cliffActive) * 14.0;
+      const buttressTopH = clamp(10.0 * (1.0 - cosSlope) - 1.6, 0.0, 6.0);
+      const dButtress = Math.max(Math.max(dBase - buttressTopH, 0.5 - dBase), (0.56 - n64A) * (18.0 * SDF_LIPSCHITZ_SCALE)) + pen;
+      const d0 = d; d = sminPoly(d, dButtress, 1.6);
+      overhangMask = Math.max(overhangMask, smootherstep(0.05, 1.5, d0 - d));
     }
   }
 
-  if (ctx.freezingK > 1 && ctx.isMolten < 0.5 && tempK < ctx.freezingK + 2 && dBase < 10 && dBase > -136) {
-    const icActive = (1 - smootherstep(ctx.freezingK - 6, ctx.freezingK + 2, tempK)) * smootherstep(0.08, 0.28, baseSlope) * effVol;
-    if (icActive > 0.005) {
-      const icA = n32A - 0.5;
-      const icB = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, [localOffsetM[0] - 33, localOffsetM[1] - 17, localOffsetM[2] + 47], 5), seed + 27407) - 0.5;
-      const dIcVert = Math.min(mix(-2, 3, smootherstep(0.1, 0.3, baseSlope)) - dBase, 1.36 * (dBase + 32));
-      const dIcVoid = Math.min((0.125 - (Math.abs(icA) * 0.85 + Math.abs(icB) * 0.65)) * 11, dIcVert) - (1 - icActive) * 64;
-      const d0 = d; d = smaxPoly(d, dIcVoid, 2.2);
-      const hit = smootherstep(0.06, 1.5, d - d0);
-      caveMask = Math.max(caveMask, hit); overhangMask = Math.max(overhangMask, hit * 0.8);
-    }
-  }
-
-  return { dist: d * lipScale, caveMask: clamp(caveMask, 0, 1), overhangMask: clamp(overhangMask, 0, 1), lavaTubeGlow: clamp(lavaTubeGlow, 0, 1) };
+  return { dist: d, caveMask: 0, overhangMask: clamp(overhangMask, 0, 1), lavaTubeGlow: 0 };
 }
 
 function evalTerrainSdfNormalCpu(
@@ -293,10 +243,23 @@ describe('WGSL module purity, symbol contracts & FXC AST hygiene', () => {
     const sdf3dBody = sdfFieldWgsl.slice(sdfFieldWgsl.indexOf('fn evalTerrainSdf3D('), sdfFieldWgsl.indexOf('fn evalTerrainSdfDistOnly('));
     expect(sdf3dBody).not.toMatch(/\bfbm3DPlanetCell\s*\(/);
     expect(sdf3dBody).not.toMatch(/\bevalPlanetCellVoronoi3D\s*\(/);
+    expect(sdf3dBody).not.toMatch(/\bsmaxPoly\s*\(/);
+    expect(sdfFieldWgsl).toContain('const SDF_MAX_CAVE_CARVE_M: f32 = 0.0;');
+    expect(sdfFieldWgsl).toContain('const SDF_MAX_OVERHANG_LIFT_M: f32 = 8.0;');
 
     const shadowBody = cloudFieldWgsl.slice(cloudFieldWgsl.indexOf('fn evalCloudShadowTransmittance('));
+    expect((shadowBody.match(/\bevalCloudShadowTransmittance\s*\(/g) ?? []).length).toBeGreaterThanOrEqual(1);
     expect((shadowBody.match(/\bevalVolumetricCloudDensityFromBase\s*\(/g) ?? []).length).toBe(1);
     expect(shadowBody).not.toMatch(/\bevalVolumetricCloudDensity\s*\(/);
+
+    // Ground materials: at most 1 Voronoi 3x3x3 lookup per material (rock, ice, tundra = 3 total)
+    expect((groundMaterialsWgsl.match(/\bevalPlanetCellVoronoi3D\s*\(/g) ?? []).length).toBeLessThanOrEqual(3);
+    expect(groundMaterialsWgsl).toContain('smoothstep(12.0, 85.0, dist)');
+    expect(groundMaterialsWgsl).toContain('smoothstep(4.0, 48.0, dist)');
+    // No aggressive washboard/zebra-stripe harmonics on airless rock, sand, or glacial ice
+    expect(sdf3dBody).not.toContain('strataPhase * 2.3');
+    expect(groundMaterialsWgsl).toContain('groundHeightM * 0.08');
+    expect(groundMaterialsWgsl).not.toContain('-ripSlope * 0.58');
   });
 
   it('exports all required contract structs, functions, and padding constants without collisions', () => {
@@ -345,19 +308,19 @@ describe('Cancellation-free spherical altitude & smooth polynomial CSG', () => {
   });
 });
 
-describe('3D SDF Lipschitz bounds, normals, padding envelopes & feature fidelity', () => {
-  it('maintains Lipschitz-safe gradient |grad d| <= 1.05 across cliffs, caves, arches, lava tubes & ice caverns', () => {
+describe('3D SDF Lipschitz bounds, normals, padding envelopes & solid exterior geology', () => {
+  it('maintains Lipschitz-safe gradient |grad d| <= 1.05 across plains, hills, steep cliffs, ledges & caprock buttresses', () => {
     const regimes = [
+      { ctx: makeBaseCtx(), baseH: 220, slope: 0.15, elev: 0.62, tempK: 288 },
       { ctx: makeBaseCtx(), baseH: 220, slope: 0.42, elev: 0.62, tempK: 288 },
-      { ctx: makeBaseCtx(), baseH: 22, slope: 0.26, elev: 0.46, tempK: 290 },
-      { ctx: makeBaseCtx({ isMolten: 1, tectonicMode: 3, hasLiquid: 0 }), baseH: 480, slope: 0.34, elev: 0.72, tempK: 920 },
-      { ctx: makeBaseCtx({ freezingK: 273.15 }), baseH: 140, slope: 0.32, elev: 0.58, tempK: 255 },
+      { ctx: makeBaseCtx({ isMolten: 1, tectonicMode: 3, hasLiquid: 0 }), baseH: 480, slope: 0.60, elev: 0.72, tempK: 920 },
+      { ctx: makeBaseCtx({ freezingK: 273.15 }), baseH: 140, slope: 0.72, elev: 0.58, tempK: 255 },
     ];
     const eps = 0.25;
     let maxGrad = 0;
     for (const r of regimes) {
       for (let i = 0; i < 160; i++) {
-        const off: Vec3 = [((i * 37.3) % 180) - 90, r.baseH + ((i * 19.7) % 66) - 38, ((i * 53.1) % 180) - 90];
+        const off: Vec3 = [((i * 37.3) % 180) - 90, r.baseH + ((i * 19.7) % 30) - 15, ((i * 53.1) % 180) - 90];
         const altM = off[1];
         const dx = (evalTerrainSdf3DCpu([off[0] + eps, off[1], off[2]], altM, r.baseH, r.slope, r.elev, r.tempK, 0.35, 1, 0, r.ctx).dist -
           evalTerrainSdf3DCpu([off[0] - eps, off[1], off[2]], altM, r.baseH, r.slope, r.elev, r.tempK, 0.35, 1, 0, r.ctx).dist) / (2 * eps);
@@ -375,17 +338,45 @@ describe('3D SDF Lipschitz bounds, normals, padding envelopes & feature fidelity
     const ctx = makeBaseCtx({ isMolten: 1, tectonicMode: 3 });
     const baseH = 300;
     for (let i = 0; i < 60; i++) {
-      expect(evalTerrainSdf3DCpu([i * 11.3, baseH + SDF_MAX_OVERHANG_LIFT_M, -i * 7.9], baseH + SDF_MAX_OVERHANG_LIFT_M, baseH, 0.45, 0.7, 250, 0.2, 1, 0, ctx).dist).toBeGreaterThan(0);
-      expect(evalTerrainSdf3DCpu([i * 11.3, baseH - SDF_MAX_CAVE_CARVE_M, -i * 7.9], baseH - SDF_MAX_CAVE_CARVE_M, baseH, 0.45, 0.7, 250, 0.2, 1, 0, ctx).dist).toBeLessThan(0);
+      expect(evalTerrainSdf3DCpu([i * 11.3, baseH + SDF_MAX_OVERHANG_LIFT_M, -i * 7.9], baseH + SDF_MAX_OVERHANG_LIFT_M, baseH, 0.65, 0.7, 250, 0.2, 1, 0, ctx).dist).toBeGreaterThan(0);
+      expect(evalTerrainSdf3DCpu([i * 11.3, baseH - SDF_MAX_CAVE_CARVE_M - 0.01, -i * 7.9], baseH - SDF_MAX_CAVE_CARVE_M - 0.01, baseH, 0.65, 0.7, 250, 0.2, 1, 0, ctx).dist).toBeLessThan(0);
     }
-    for (const edge of [34, -42, 105, -150]) {
-      const a = evalTerrainSdf3DCpu([10, baseH + edge - 0.01, -10], baseH + edge - 0.01, baseH, 0.4, 0.65, 255, 0.3, 1, 0, ctx);
-      const b = evalTerrainSdf3DCpu([10, baseH + edge + 0.01, -10], baseH + edge + 0.01, baseH, 0.4, 0.65, 255, 0.3, 1, 0, ctx);
-      expect(Math.abs(b.dist - a.dist)).toBeLessThan(0.05);
+    for (const edge of [8, 10, -8, -12, 0]) {
+      for (const slope of [0.22, 0.30, 0.45, 0.65]) {
+        const a = evalTerrainSdf3DCpu([10, baseH + edge - 0.01, -10], baseH + edge - 0.01, baseH, slope, 0.65, 255, 0.3, 1, 0, ctx);
+        const b = evalTerrainSdf3DCpu([10, baseH + edge + 0.01, -10], baseH + edge + 0.01, baseH, slope, 0.65, 255, 0.3, 1, 0, ctx);
+        expect(Math.abs(b.dist - a.dist)).toBeLessThan(0.05);
+      }
     }
   });
 
-  it('evalTerrainSdfNormal matches analytical heightfield normal and emits unit outward normals including overhang ceilings', () => {
+  it('guarantees ZERO caves/holes anywhere and strictly solid ground for all altM < baseH across all slopes and worlds', () => {
+    const rockyCtx = makeBaseCtx({ hasLiquid: 0, pressureBar: 0.0, freezingK: 0.0 });
+    const volcCtx = makeBaseCtx({ isMolten: 1, tectonicMode: 3, hasLiquid: 0 });
+    const icyCtx = makeBaseCtx({ freezingK: 273.15, hasLiquid: 1 });
+    const baseH = 200;
+
+    for (const ctx of [rockyCtx, volcCtx, icyCtx]) {
+      for (const slope of [0.0, 0.14, 0.25, 0.45, 0.72]) {
+        for (let x = -240; x <= 240; x += 48) {
+          for (let z = -240; z <= 240; z += 48) {
+            for (const dy of [-20, -8, -2, -0.1, -0.001]) {
+              const s = evalTerrainSdf3DCpu([x, baseH + dy, z], baseH + dy, baseH, slope, 0.62, 240, 0.2, 1.0, 0.0, ctx);
+              expect(s.dist).toBeLessThan(0);
+              expect(s.caveMask).toBe(0);
+              expect(s.lavaTubeGlow).toBe(0);
+            }
+            const surf = evalTerrainSdf3DCpu([x, baseH, z], baseH, baseH, slope, 0.62, 240, 0.2, 1.0, 0.0, ctx);
+            expect(surf.dist).toBeLessThanOrEqual(0);
+            expect(surf.caveMask).toBe(0);
+            expect(surf.lavaTubeGlow).toBe(0);
+          }
+        }
+      }
+    }
+  });
+
+  it('evalTerrainSdfNormal matches analytical heightfield normal and emits unit outward normals including cliff buttress relief', () => {
     const ctx = makeBaseCtx();
     const nFlat = evalTerrainSdfNormalCpu([0, 200, 0], 200, 200, 0.2, [0.3, -0.4], 0.6, 288, 0.4, 0.25, 0, 0, ctx);
     const invLen = 1 / Math.hypot(-0.3, 1, -0.4);
@@ -393,48 +384,30 @@ describe('3D SDF Lipschitz bounds, normals, padding envelopes & feature fidelity
     expect(nFlat[1]).toBeCloseTo(1 * invLen, 5);
     expect(nFlat[2]).toBeCloseTo(-0.4 * invLen, 5);
 
+    let foundButtressRelief = false;
     let foundDownwardNormal = false;
-    for (let x = -80; x <= 80; x += 10) {
-      for (let z = -80; z <= 80; z += 10) {
-        const n = evalTerrainSdfNormalCpu([x, 201.5, z], 201.5, 200, 0.45, [0.1, 0], 0.65, 288, 0.2, 0.25, 1, 0, ctx);
+    for (let x = -80; x <= 80; x += 8) {
+      for (let z = -80; z <= 80; z += 8) {
+        const s = evalTerrainSdf3DCpu([x, 201.0, z], 201.0, 200, 0.56, 0.65, 288, 0.2, 1, 0, ctx);
+        if (s.overhangMask > 0.2) foundButtressRelief = true;
+        const n = evalTerrainSdfNormalCpu([x, 200.6, z], 200.6, 200, 0.56, [0.1, 0], 0.65, 288, 0.2, 0.25, 1, 0, ctx);
         expect(Math.hypot(n[0], n[1], n[2])).toBeCloseTo(1, 4);
         if (n[1] < -0.1) foundDownwardNormal = true;
       }
     }
+    expect(foundButtressRelief).toBe(true);
     expect(foundDownwardNormal).toBe(true);
-  });
-
-  it('produces volcanic lavaTubeGlow > 0 on volcanic worlds and glacial caverns only below freezingK + 2 K', () => {
-    const volcCtx = makeBaseCtx({ isMolten: 1, tectonicMode: 3, hasLiquid: 0 });
-    let maxGlow = 0;
-    for (let x = -120; x <= 120; x += 8) {
-      for (let z = -120; z <= 120; z += 8) {
-        for (let dy = -26; dy <= -6; dy += 4) {
-          maxGlow = Math.max(maxGlow, evalTerrainSdf3DCpu([x, 300 + dy, z], 300 + dy, 300, 0.38, 0.72, 950, 0.1, 1, 0, volcCtx).lavaTubeGlow);
-        }
-      }
-    }
-    expect(maxGlow).toBeGreaterThan(0.15);
-
-    const coldCtx = makeBaseCtx({ freezingK: 273.15 });
-    let coldDiff = 0;
-    for (let x = -80; x <= 80; x += 8) {
-      for (let z = -80; z <= 80; z += 8) {
-        const warm = evalTerrainSdf3DCpu([x, 190, z], 190, 200, 0.32, 0.6, 280, 0.4, 1, 0, coldCtx);
-        const cold = evalTerrainSdf3DCpu([x, 190, z], 190, 200, 0.32, 0.6, 255, 0.4, 1, 0, coldCtx);
-        coldDiff = Math.max(coldDiff, Math.abs(cold.dist - warm.dist));
-      }
-    }
-    expect(coldDiff).toBeGreaterThan(0.25);
   });
 });
 
 describe('Settlement cave clearance & cell-boundary continuity', () => {
   it('completely suppresses caves, overhangs, and lava glow when settlementClear === 1.0', () => {
     const ctx = makeBaseCtx({ isMolten: 1, tectonicMode: 3 });
+    const slope = 0.45;
+    const cosSlope = Math.max(0.38, 1.0 - slope);
     for (let dy = -30; dy <= 25; dy += 5) {
-      const out = evalTerrainSdf3DCpu([17, 250 + dy, -29], 250 + dy, 250, 0.45, 0.7, 900, 0.2, 1.0, 1.0, ctx);
-      expect(out.dist).toBeCloseTo(dy, 6);
+      const out = evalTerrainSdf3DCpu([17, 250 + dy, -29], 250 + dy, 250, slope, 0.7, 900, 0.2, 1.0, 1.0, ctx);
+      expect(out.dist).toBeCloseTo(dy * cosSlope, 6);
       expect(out.caveMask).toBe(0);
       expect(out.overhangMask).toBe(0);
       expect(out.lavaTubeGlow).toBe(0);
