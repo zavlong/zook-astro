@@ -108,10 +108,11 @@ export function updateSdfAccelRings(
   for (let L = 0; L < SDF_ACCEL_RING_COUNT; L++) {
     const cellSizeM = SDF_ACCEL_BASE_CELL_M * (1 << L);
     const halfSpanM = SDF_ACCEL_HALF_CELLS * cellSizeM;
-    const snapCellE = Math.floor(camOffsetEastM / cellSizeM);
-    const snapCellN = Math.floor(camOffsetNorthM / cellSizeM);
-    const snapEastM = snapCellE * cellSizeM;
-    const snapNorthM = snapCellN * cellSizeM;
+    const snapStepM = L < SDF_ACCEL_RING_COUNT - 1 ? cellSizeM * 2 : cellSizeM;
+    const snapCellE = Math.floor(camOffsetEastM / snapStepM);
+    const snapCellN = Math.floor(camOffsetNorthM / snapStepM);
+    const snapEastM = snapCellE * snapStepM;
+    const snapNorthM = snapCellN * snapStepM;
 
     const dirty =
       forceAllDirty ||

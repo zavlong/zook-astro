@@ -440,7 +440,11 @@ export function renderTerrainFrame(
     depthStencilAttachment: { view: depthTexView, depthClearValue: 0.0, depthLoadOp: 'clear', depthStoreOp: 'store' },
   });
   pass1.setPipeline(g.res.skyPipeline); pass1.setBindGroup(0, g.skyBG); pass1.draw(3);
-  encodeTerrainDraw(pass1, g.res.sdf, g.sdfState, sdfTargets.useOffscreen);
+  const enableLocalSdf =
+    !p.palette.isNoSurface &&
+    sdfCfg.caveDetailDistM > 1 &&
+    (isFp || s.orbitDistM <= sdfCfg.caveDetailDistM * 1.35);
+  encodeTerrainDraw(pass1, g.res.sdf, g.sdfState, enableLocalSdf);
   if (g.propRes && g.propState) encodePropDraws(pass1, g.propRes, g.propState, { drawTrees, drawRocks, drawIcebergs, drawMarineFlora, drawCities });
   pass1.end();
 

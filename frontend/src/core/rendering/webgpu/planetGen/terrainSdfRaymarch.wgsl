@@ -346,6 +346,93 @@ fn evalFloatingCloudDeckLift(dir3D: vec3<f32>, baseH: f32, cityCount: u32) -> f3
   return baseH;
 }
 
+fn sampleRingBaseHeightBilinear(ringIdx: u32, dx: f32, dn: f32) -> f32 {
+  let rm = sdfRingMeta[ringIdx];
+  let cellSize = max(rm.originCell.z, 1.0);
+  let fx = clamp((dx - rm.originCell.x) / cellSize + 32.0, 0.0, 63.999);
+  let fz = clamp((dn - rm.originCell.y) / cellSize + 32.0, 0.0, 63.999);
+  let ix = u32(floor(fx));
+  let iz = u32(floor(fz));
+  let tx = fx - f32(ix);
+  let tz = fz - f32(iz);
+
+  let ringBase = ringIdx * SDF_VERTS_PER_RING_U;
+  let i00 = ringBase + iz * SDF_STRIDE_U + ix;
+  let i10 = i00 + 1u;
+  let i01 = i00 + SDF_STRIDE_U;
+  let i11 = i01 + 1u;
+
+  return mix(
+    mix(sdfAccelBounds[i00].z, sdfAccelBounds[i10].z, tx),
+    mix(sdfAccelBounds[i01].z, sdfAccelBounds[i11].z, tx),
+    tz
+  );
+}
+
+struct PolyVSOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) relPos: vec3<f32>,
+  @location(1) anchorPos: vec3<f32>,
+};
+
+@vertex
+fn vs_poly_terrain(@builtin(vertex_index) vid: u32, @builtin(instance_index) ringIdx: u32) -> PolyVSOut {
+  let quadIdx = vid / 6u;
+  let cIdx = vid - quadIdx * 6u;
+  let qx = quadIdx & 63u;
+  let qz = quadIdx >> 6u;
+
+  let rm = sdfRingMeta[ringIdx];
+  let cellSize = max(rm.originCell.z, 1.0);
+
+  // Skip the 32x32 interior covered by ring `ringIdx - 1` (exact integer alignment).
+  if (ringIdx > 0u) {
+    let rmInner = sdfRingMeta[ringIdx - 1u];
+    let shiftE = i32(round((rmInner.originCell.x - rm.originCell.x) / cellSize));
+    let shiftN = i32(round((rmInner.originCell.y - rm.originCell.y) / cellSize));
+    let hMinX = u32(clamp(16 + shiftE, 0, 32));
+    let hMinZ = u32(clamp(16 + shiftN, 0, 32));
+    if (qx >= hMinX && qx < hMinX + 32u && qz >= hMinZ && qz < hMinZ + 32u) {
+      return PolyVSOut(vec4<f32>(0.0, 0.0, 2.0, 1.0), vec3<f32>(0.0), vec3<f32>(0.0));
+    }
+  }
+
+  var off = vec2<u32>(0u, 0u);
+  if (cIdx == 1u || cIdx == 2u || cIdx == 4u) { off.x = 1u; }
+  if (cIdx == 2u || cIdx == 4u || cIdx == 5u) { off.y = 1u; }
+
+  let gx = qx + off.x;
+  let gz = qz + off.y;
+  let dx = (f32(gx) - 32.0) * cellSize + rm.originCell.x;
+  let dn = (f32(gz) - 32.0) * cellSize + rm.originCell.y;
+
+  var hM = sdfAccelBounds[ringIdx * SDF_VERTS_PER_RING_U + gz * SDF_STRIDE_U + gx].z;
+  if (ringIdx < 10u) {
+    let edgeDist = max(abs(f32(gx) - 32.0), abs(f32(gz) - 32.0));
+    if (edgeDist > 26.0) {
+      let tMorph = smoothstep(26.0, 32.0, edgeDist);
+      hM = mix(hM, sampleRingBaseHeightBilinear(ringIdx + 1u, dx, dn), tMorph);
+    }
+  }
+
+  let R = max(u.anchorDir.w, 1000.0);
+  let invR = 1.0 / R;
+  let rHorizSq = dx * dx + dn * dn;
+  let uSph = rHorizSq * (invR * invR);
+  let sqrtOnePlusU = sqrt(1.0 + uSph);
+  let invLen = 1.0 / sqrtOnePlusU;
+  let dirE = (dx * invR) * invLen;
+  let dirN = (dn * invR) * invLen;
+  let dir3D = u.anchorDir.xyz * invLen + u.east.xyz * dirE + u.north.xyz * dirN;
+  let cityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
+  hM = evalFloatingCloudDeckLift(dir3D, hM, cityCount);
+  let rSurf = R + hM;
+  let dy = hM * invLen - (rHorizSq * invR) / (sqrtOnePlusU * (1.0 + sqrtOnePlusU));
+  let pAnchor = vec3<f32>(dirE * rSurf, dy, -dirN * rSurf);
+  let relPos = pAnchor + u.tileRelCam.xyz;
+  return PolyVSOut(u.viewProj * vec4<f32>(relPos, 1.0), relPos, pAnchor);
+}
+
 struct SdfTraceResult {
   hit: bool,
   color: vec3<f32>,
@@ -360,7 +447,12 @@ fn safeNormalize(v: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
   return fallback;
 }
 
-fn traceAndShadeSdf(ndc: vec2<f32>) -> SdfTraceResult {
+fn traceLocalSdfCliff(ndc: vec2<f32>) -> SdfTraceResult {
+  let volDistM = max(0.0, u.sdfParams.y);
+  if (u.flags.w > 0.5 || volDistM <= 1.0) {
+    return SdfTraceResult(false, vec3<f32>(0.0), 0.0);
+  }
+
   // Singularity-free Reverse-Z ray unprojection matching terrainSkyDome.wgsl
   let pNear = rayU.invViewProj * vec4<f32>(ndc, 1.0, 1.0);
   let pMid = rayU.invViewProj * vec4<f32>(ndc, 0.5, 1.0);
@@ -372,7 +464,6 @@ fn traceAndShadeSdf(ndc: vec2<f32>) -> SdfTraceResult {
   let camAnchor = -u.tileRelCam.xyz;
   let camAlt = u.sdfParams.w;
   let nearM = max(u.extra.z, 0.05);
-  let maxTraceDist = max(rayU.shellBounds.z, 132000.0);
 
   // O(1) cancellation-free Citardauq ray vs global spherical altitude shell rejection
   let hMax = rayU.shellBounds.y;
@@ -382,7 +473,7 @@ fn traceAndShadeSdf(ndc: vec2<f32>) -> SdfTraceResult {
   let discOuter = bSphere * bSphere - cOuter;
 
   var tEnter = max(0.05, nearM * 0.5);
-  var tExit = maxTraceDist;
+  var tExit = min(max(rayU.shellBounds.z, 132000.0), volDistM);
   if (camAlt > hMax) {
     if (bSphere >= 0.0 || discOuter < 0.0) {
       return SdfTraceResult(false, vec3<f32>(0.0), 0.0);
@@ -396,8 +487,6 @@ fn traceAndShadeSdf(ndc: vec2<f32>) -> SdfTraceResult {
     let tLeaveOuter = select(-bSphere + sqrtOut, (-cOuter) / max(bSphere + sqrtOut, 1e-4), bSphere >= 0.0);
     tExit = min(tExit, tLeaveOuter);
   }
-
-  // Tighten far bound when ray enters the guaranteed-solid minimum altitude shell
   if (camAlt > hMin) {
     let cInner = (camAlt - hMin) * (2.0 * R + camAlt + hMin);
     let discInner = bSphere * bSphere - cInner;
@@ -412,8 +501,8 @@ fn traceAndShadeSdf(ndc: vec2<f32>) -> SdfTraceResult {
     return SdfTraceResult(false, vec3<f32>(0.0), 0.0);
   }
 
-  let maxSteps = i32(clamp(u.sdfParams.x, 32.0, 220.0));
-  let volDistM = max(0.0, u.sdfParams.y);
+  // Non-constant uniform-derived bound prevents DXC/FXC static unrolling.
+  let maxLocalSteps = i32(clamp(u.sdfParams.x, 32.0, 72.0));
   let pixelCone = max(u.sdfParams.z, 0.00035);
   let rayHoriz = length(vec2<f32>(rayDir.x, rayDir.z));
 
@@ -421,18 +510,12 @@ fn traceAndShadeSdf(ndc: vec2<f32>) -> SdfTraceResult {
   var prevT = t;
   var prevD: f32 = 1e6;
   var prevWasSdf = false;
-  var prevMode: u32 = 0u;
   var pullbacks: i32 = 0;
   var bracketHiT: f32 = 1e9;
-  var bestHitT = t;
-  var bestDist: f32 = 1e6;
-  var crossedBelowBase = false;
   var hit = false;
   var hitT = t;
 
-  // Non-constant uniform-derived bound `maxSteps` prevents DXC/FXC static unrolling.
-  // O(1) `clim.w` clearance lookup + monotonic bisection on air-skip/steep crossings + secant refinement.
-  for (var stepIdx: i32 = 0; stepIdx < maxSteps; stepIdx = stepIdx + 1) {
+  for (var stepIdx: i32 = 0; stepIdx < maxLocalSteps; stepIdx = stepIdx + 1) {
     if (t > tExit) {
       break;
     }
@@ -443,24 +526,18 @@ fn traceAndShadeSdf(ndc: vec2<f32>) -> SdfTraceResult {
 
     let altDir = computeExactSphereAltAndDir(dx, dy, dn, ctx.anchorDir, ctx.east, ctx.north, R);
     let altM = altDir.w;
-    let dir3D = altDir.xyz;
     let aq = queryAccelBounds(dx, dn);
+    let localRayY = rayDir.y + (dx * rayDir.x - dn * rayDir.z) * invR;
+    let cellStep = aq.cellSize * 0.95 / max(rayHoriz, 0.05);
 
-    // O(1) empty-air acceleration skip above local 3x3 conservative cell ceiling.
-    // Never record `bestHitT`/`bestDist` here so open-air rays cannot snap to flat `maxAltM` boxes.
+    // Cell-crossing empty-air skip above local 3x3 conservative cell ceiling.
     if (altM > aq.maxAltM + 2.0) {
       let dAir = altM - aq.maxAltM;
-      let baseCap = select(
-        max(aq.cellSize * 2.0, t * 0.14),
-        max(aq.cellSize * 0.85, t * 0.08),
-        t < 150.0
-      );
-      let airMaxStep = max(baseCap, max(0.0, dAir - 16.0) * 0.45);
-      let airStep = clamp(dAir * 0.75, 0.25, airMaxStep);
+      let descendStep = select(cellStep, dAir / max(-localRayY, 0.01), localRayY < -0.01);
+      let airStep = clamp(max(dAir * 0.75, min(descendStep, cellStep)), 0.25, max(aq.cellSize * 2.0, t * 0.16));
       prevT = t;
       prevD = dAir;
       prevWasSdf = false;
-      prevMode = 0u;
       var nextT = t + max(airStep, max(0.05, t * pixelCone));
       if (bracketHiT < 1e8 && nextT >= bracketHiT) {
         nextT = t + (bracketHiT - t) * 0.5;
@@ -469,65 +546,55 @@ fn traceAndShadeSdf(ndc: vec2<f32>) -> SdfTraceResult {
       continue;
     }
 
-    let baseH = evalFloatingCloudDeckLift(dir3D, aq.baseH, ctx.cityCount);
+    let baseH = aq.baseH;
+    // Poly mesh already covers altM < baseH; bail immediately to avoid redundant work.
+    if (altM < baseH - 0.35) {
+      break;
+    }
+
     let altAboveBase = altM - baseH;
-    if (altM <= baseH) {
-      crossedBelowBase = true;
-    }
-
     let hitEps = max(0.02, t * pixelCone * 1.35);
-    let volW = select(0.0, 1.0 - smoothstep(volDistM * 0.65, volDistM, t), ctx.isNoSurface < 0.5);
-    let cosSlope = clamp(1.0 - aq.baseSlope, 0.12, 1.0);
-    let underGuaranteedSolid = altM < aq.minAltM;
-    let useFastHeightfield =
-      volW <= 0.005 ||
-      aq.baseSlope < 0.22 ||
-      altAboveBase > 10.0;
-    var curMode: u32 = 1u;
-    var d: f32 = 0.0;
-    if (underGuaranteedSolid) {
-      d = min(altAboveBase * cosSlope, -0.01);
-      crossedBelowBase = true;
-      curMode = 1u;
-    } else if (useFastHeightfield) {
-      d = altAboveBase * cosSlope;
-      curMode = 1u;
-    } else {
-      var clim = sampleRingClimateRaw(aq.ringIdx, dx, dn);
-      if (aq.blendNext > 0.001 && aq.ringIdx < 10u) {
-        clim = mix(clim, sampleRingClimateRaw(aq.ringIdx + 1u, dx, dn), aq.blendNext);
+
+    // Fast skip across flat ground or air well above the 8 m exterior buttress envelope.
+    if (aq.baseSlope < 0.20 || altAboveBase > SDF_MAX_OVERHANG_LIFT_M + 2.5) {
+      let closeRate = max(-localRayY + 0.22 * rayHoriz, 0.16);
+      let skipStep = min(cellStep, max(hitEps, (max(altAboveBase, 0.0) / closeRate) * 0.85));
+      prevT = t;
+      prevD = altAboveBase;
+      prevWasSdf = false;
+      var nextT = t + max(skipStep, 0.05);
+      if (bracketHiT < 1e8 && nextT >= bracketHiT) {
+        nextT = t + (bracketHiT - t) * 0.5;
       }
-      let lp = ctx.east * dx + ctx.north * dn + ctx.anchorDir * dy;
-      d = evalTerrainSdfDistOnly(lp, altM, baseH, aq.baseSlope, clim.x, clim.y, clim.z, volW, clamp(clim.w, 0.0, 1.0), ctx);
-      curMode = 2u;
+      t = nextT;
+      continue;
     }
 
-    let absD = abs(d);
-    if (d <= 0.0 || altM <= baseH) {
-      crossedBelowBase = true;
-      if (absD < bestDist) {
-        bestDist = absD;
-        bestHitT = max(tEnter, t);
-      }
+    let volW = 1.0 - smoothstep(volDistM * 0.65, volDistM, t);
+    if (volW <= 0.005) {
+      break;
     }
 
-    if (d <= hitEps || underGuaranteedSolid) {
+    var clim = sampleRingClimateRaw(aq.ringIdx, dx, dn);
+    if (aq.blendNext > 0.001 && aq.ringIdx < 10u) {
+      clim = mix(clim, sampleRingClimateRaw(aq.ringIdx + 1u, dx, dn), aq.blendNext);
+    }
+    let lp = ctx.east * dx + ctx.north * dn + ctx.anchorDir * dy;
+    let d = evalTerrainSdfDistOnly(lp, altM, baseH, aq.baseSlope, clim.x, clim.y, clim.z, volW, clamp(clim.w, 0.0, 1.0), ctx);
+
+    if (d <= hitEps) {
       if (d < 0.0 && stepIdx > 0) {
         let needBisect =
           !prevWasSdf ||
-          prevMode != curMode ||
-          underGuaranteedSolid ||
           d < -hitEps * 2.5 ||
           (t - prevT) > hitEps * 4.0;
-        if (needBisect && pullbacks < 10) {
+        if (needBisect && pullbacks < 8) {
           bracketHiT = min(bracketHiT, t);
           t = max(tEnter, prevT + (t - prevT) * 0.5);
-          bestHitT = t;
-          bestDist = min(bestDist, absD);
           pullbacks = pullbacks + 1;
           continue;
         }
-        if (prevWasSdf && prevD > 0.0 && prevMode == curMode) {
+        if (prevWasSdf && prevD > 0.0) {
           let frac = clamp(prevD / max(prevD - d, 1e-4), 0.0, 1.0);
           hitT = max(tEnter, mix(min(prevT, t), max(prevT, t), frac));
           hit = true;
@@ -542,41 +609,15 @@ fn traceAndShadeSdf(ndc: vec2<f32>) -> SdfTraceResult {
     prevT = t;
     prevD = d;
     prevWasSdf = true;
-    prevMode = curMode;
-    var stepM: f32 = 0.0;
-    if (useFastHeightfield) {
-      if (aq.baseSlope < 0.18 && (altAboveBase > 8.0 || volW <= 0.005)) {
-        let slopeRate = clamp(sqrt(max(0.0, aq.baseSlope * 2.2)), 0.14, 1.0);
-        let closeRate = clamp(-rayDir.y + slopeRate * rayHoriz, 0.14, 1.4);
-        stepM = min(
-          max(hitEps * 0.75, (max(altAboveBase, 0.0) / closeRate) * 0.85),
-          max(aq.cellSize * 2.0, t * 0.14)
-        );
-      } else {
-        stepM = max(hitEps * 0.75, d * 0.72);
-        if (aq.baseSlope >= 0.20) {
-          stepM = min(stepM, max(aq.cellSize * 0.45, t * 0.03));
-        }
-      }
-    } else {
-      let steepScale = min(0.78, (cosSlope / max(0.38, cosSlope)) * 0.80);
-      stepM = max(hitEps * 0.75, d * steepScale);
-      if (aq.baseSlope >= 0.20) {
-        stepM = min(stepM, max(aq.cellSize * 0.45, t * 0.03));
-      }
-    }
+    let cosSlope = clamp(1.0 - aq.baseSlope, 0.12, 1.0);
+    let steepScale = min(0.78, (cosSlope / max(0.38, cosSlope)) * 0.80);
+    var stepM = max(hitEps * 0.75, d * steepScale);
+    stepM = min(stepM, max(aq.cellSize * 0.45, t * 0.03));
     var nextT = t + stepM;
     if (bracketHiT < 1e8 && nextT >= bracketHiT) {
       nextT = t + (bracketHiT - t) * 0.5;
     }
     t = nextT;
-  }
-
-  // Watertight step-exhaustion fallback: ONLY commit a hit when the ray strictly entered
-  // solid ground (`crossedBelowBase`), never when skimming open air above accel cells.
-  if (!hit && t < tExit && crossedBelowBase) {
-    hit = true;
-    hitT = max(tEnter, select(bestHitT, t, bestDist >= 1e5));
   }
 
   if (!hit) {
@@ -588,7 +629,6 @@ fn traceAndShadeSdf(ndc: vec2<f32>) -> SdfTraceResult {
   let clipPos = u.viewProj * vec4<f32>(relPos, 1.0);
   let fragDepth = clamp(clipPos.z / max(clipPos.w, 1e-6), 0.0, 1.0);
 
-  // High-precision surface attributes at hit point (C1 Catmull-Rom base height + gradient)
   let pAnchorHit = camAnchor + relPos;
   let dx = pAnchorHit.x;
   let dy = pAnchorHit.y;
@@ -611,9 +651,9 @@ fn traceAndShadeSdf(ndc: vec2<f32>) -> SdfTraceResult {
   let elev = clamp(clim.x, 0.0, 1.0);
   let tempK = clim.y;
   let moist = clamp(clim.z, 0.0, 1.0);
-  let baseH = evalFloatingCloudDeckLift(dir3D, cat.x, ctx.cityCount);
+  let baseH = cat.x;
   let baseGradEN = cat.yz;
-  let volW = select(0.0, 1.0 - smoothstep(volDistM * 0.65, volDistM, hitT), ctx.isNoSurface < 0.5);
+  let volW = 1.0 - smoothstep(volDistM * 0.65, volDistM, hitT);
   let settlementClear = clamp(clim.w, 0.0, 1.0);
 
   let L = safeNormalize(u.sunDir.xyz, vec3<f32>(0.0, 1.0, 0.0));
@@ -621,8 +661,8 @@ fn traceAndShadeSdf(ndc: vec2<f32>) -> SdfTraceResult {
   let sdfAoOn = ((u.anchorCell.w >> 12) & 1) != 0;
   let normalEps = clamp(hitT * pixelCone * 1.4, 0.06, 6.0);
 
-  // Unified post-hit SDF loop: Hit 3D sample + optional 4-tap tetrahedron normal + gated 3-tap AO + 5-step soft shadow
-  // Uses ONE single `evalTerrainSdf3D` call site (eliminates AST duplication in Windows DXC/FXC).
+  // Unified post-hit SDF loop: Hit 3D sample + 4-tap tetrahedron normal + gated 3-tap AO + 5-step soft shadow
+  // Single `evalTerrainSdf3D` call site (eliminates AST duplication in Windows DXC/FXC).
   var sdfHit = SdfSampleOut(0.0, 0.0, 0.0, 0.0);
   var nGrad = vec3<f32>(0.0);
   var N = safeNormalize(vec3<f32>(-baseGradEN.x + dx * invR, 1.0, baseGradEN.y - dn * invR), vec3<f32>(0.0, 1.0, 0.0));
@@ -645,8 +685,7 @@ fn traceAndShadeSdf(ndc: vec2<f32>) -> SdfTraceResult {
   var aoHArr = array<f32, 3>(0.8, 2.4, 6.0);
   var aoWArr = array<f32, 3>(0.45, 0.22, 0.08);
 
-  // postStage: 0=hit, 1=normal(4), 2=AO(3), 3=shadow(5); non-constant bound blocks DXC/FXC unrolling
-  let maxPostIt = min(13, maxSteps);
+  let maxPostIt = min(13, maxLocalSteps);
   var postStage: u32 = 0u;
   var subIdx: i32 = 0;
   for (var pIt: i32 = 0; pIt < maxPostIt; pIt = pIt + 1) {
@@ -691,7 +730,7 @@ fn traceAndShadeSdf(ndc: vec2<f32>) -> SdfTraceResult {
     }
 
     var sOut = SdfSampleOut(0.0, 0.0, 0.0, 0.0);
-    if (postStage == 3u || (postStage == 0u && (qVolW <= 0.005 || qSlope < 0.22))) {
+    if (postStage == 3u || (postStage == 0u && (qVolW <= 0.005 || qSlope < 0.20))) {
       sOut.dist = (qAlt - qBaseH) * clamp(1.0 - qSlope, 0.12, 1.0);
     } else {
       sOut = evalTerrainSdf3D(qLp, qAlt, qBaseH, qSlope, qElev, qTemp, qMoist, qVolW, qClr, ctx);
@@ -699,34 +738,12 @@ fn traceAndShadeSdf(ndc: vec2<f32>) -> SdfTraceResult {
 
     if (postStage == 0u) {
       sdfHit = sOut;
-      let skipTetNormal =
-        volW <= 0.005 ||
-        aq.baseSlope < 0.22 ||
-        sdfHit.overhangMask < 0.01;
-      if (!skipTetNormal) {
-        postStage = 1u;
-        subIdx = 0;
-      } else {
-        // Fast path: keep C1 Catmull-Rom normal N already computed above (0 extra SDF calls)!
-        let ndlInit = max(0.0, dot(N, L));
-        needAo =
-          sdfAoOn &&
-          volW > 0.01 &&
-          hitT < 450.0 &&
-          ctx.isNoSurface < 0.5 &&
-          (aq.baseSlope >= 0.22 || sdfHit.overhangMask > 0.01);
-        needShad = sdfShadowsOn && ndlInit > 0.01 && L.y > 0.02 && hitT < 900.0 && ctx.isNoSurface < 0.5;
-        shadOrigin = pAnchorHit + N * max(0.25, hitT * pixelCone * 3.0);
-        if (needAo) {
-          postStage = 2u;
-          subIdx = 0;
-        } else if (needShad) {
-          postStage = 3u;
-          subIdx = 0;
-        } else {
-          break;
-        }
+      // Discard non-protruding hits so the polygonal base mesh renders cleanly underneath.
+      if (sdfHit.overhangMask <= 0.015 && hitAltM <= baseH + 0.04) {
+        return SdfTraceResult(false, vec3<f32>(0.0), 0.0);
       }
+      postStage = 1u;
+      subIdx = 0;
     } else if (postStage == 1u) {
       nGrad = nGrad + tetK * sOut.dist;
       subIdx = subIdx + 1;
@@ -740,13 +757,8 @@ fn traceAndShadeSdf(ndc: vec2<f32>) -> SdfTraceResult {
         }
         nWorld = u.east.xyz * N.x + u.anchorDir.xyz * N.y - u.north.xyz * N.z;
         let ndlInit = max(0.0, dot(N, L));
-        needAo =
-          sdfAoOn &&
-          volW > 0.01 &&
-          hitT < 450.0 &&
-          ctx.isNoSurface < 0.5 &&
-          (aq.baseSlope >= 0.22 || sdfHit.overhangMask > 0.01);
-        needShad = sdfShadowsOn && ndlInit > 0.01 && L.y > 0.02 && hitT < 900.0 && ctx.isNoSurface < 0.5;
+        needAo = sdfAoOn && volW > 0.01 && hitT < 450.0;
+        needShad = sdfShadowsOn && ndlInit > 0.01 && L.y > 0.02 && hitT < 900.0;
         shadOrigin = pAnchorHit + N * max(0.25, hitT * pixelCone * 3.0);
         if (needAo) {
           postStage = 2u;
@@ -790,6 +802,48 @@ fn traceAndShadeSdf(ndc: vec2<f32>) -> SdfTraceResult {
   }
   sdfAo = sdfAo * mix(1.0, 0.52, clamp(sdfHit.caveMask, 0.0, 1.0));
 
+  let lit = shadeTerrainSurface(
+    rayDir,
+    hitT,
+    hitAltM,
+    dir3D,
+    lp,
+    N,
+    aq.baseSlope,
+    elev,
+    tempK,
+    moist,
+    lf,
+    sdfHit,
+    sdfAo,
+    sdfShadow,
+    ctx,
+    L
+  );
+  return SdfTraceResult(true, lit, fragDepth);
+}
+
+fn shadeTerrainSurface(
+  rayDir: vec3<f32>,
+  hitT: f32,
+  hitAltM: f32,
+  dir3D: vec3<f32>,
+  lp: vec3<f32>,
+  nIn: vec3<f32>,
+  baseSlope: f32,
+  elev: f32,
+  tempK: f32,
+  moist: f32,
+  lf: vec4<f32>,
+  sdfHit: SdfSampleOut,
+  sdfAo: f32,
+  sdfShadow: f32,
+  ctx: SdfPlanetCtx,
+  L: vec3<f32>
+) -> vec3<f32> {
+  let R = ctx.R;
+  let invR = 1.0 / R;
+  var N = nIn;
   let seaLevel = u.planet.seaLevel;
   let freezingK = u.sunDir.w;
   let hasBiosphere = u.flags.x;
@@ -798,7 +852,7 @@ fn traceAndShadeSdf(ndc: vec2<f32>) -> SdfTraceResult {
   let isNoSurface = u.flags.w;
 
   let dist = hitT;
-  let slope = clamp(max(aq.baseSlope, 1.0 - max(0.0, N.y)), 0.0, 1.0);
+  let slope = clamp(max(baseSlope, 1.0 - max(0.0, N.y)), 0.0, 1.0);
   let cliffMask = smootherstep(0.14, 0.52, slope);
   let caveMask = clamp(sdfHit.caveMask, 0.0, 1.0);
   let overhangMask = clamp(sdfHit.overhangMask, 0.0, 1.0);
@@ -998,7 +1052,7 @@ fn traceAndShadeSdf(ndc: vec2<f32>) -> SdfTraceResult {
     (isMolten < 0.5) &&
     (submergedMask < 0.02) &&
     (altNorm <= 0.48) &&
-    (aq.baseSlope < 0.14) &&
+    (baseSlope < 0.14) &&
     (caveMask < 0.15);
   let dCity = dir3D;
   let nightW = 1.0 - smoothstep(-0.12, 0.22, L.y);
@@ -1137,7 +1191,7 @@ fn traceAndShadeSdf(ndc: vec2<f32>) -> SdfTraceResult {
   ) {
     var mineScore: f32 = 0.0;
     if (u.colonyStyle.z > 0.001) {
-      mineScore = evalMineSuitability(dCity, altNorm, aq.baseSlope, u.colonyStyle.z, seed);
+      mineScore = evalMineSuitability(dCity, altNorm, baseSlope, u.colonyStyle.z, seed);
     }
     var solarScore: f32 = 0.0;
     if (isFlatLandGuard && !isIceGuard && solarIntensity > 0.01) {
@@ -1648,23 +1702,100 @@ fn traceAndShadeSdf(ndc: vec2<f32>) -> SdfTraceResult {
   }
 
   lit = max(lit, vec3<f32>(0.0));
-  return SdfTraceResult(true, lit, fragDepth);
+  return lit;
 }
 
 @fragment
-fn fs_sdf_main(in: SdfVSOut) -> SdfMainFSOut {
-  let res = traceAndShadeSdf(in.ndc);
+fn fs_poly_terrain(in: PolyVSOut) -> @location(0) vec4<f32> {
+  let ctx = buildRenderSdfCtx();
+  let R = ctx.R;
+  let invR = 1.0 / R;
+  let pAnchorHit = in.anchorPos;
+  let relPos = in.relPos;
+  let hitT = length(relPos);
+  let rayDir = safeNormalize(relPos, vec3<f32>(0.0, -1.0, 0.0));
+  let dx = pAnchorHit.x;
+  let dy = pAnchorHit.y;
+  let dn = -pAnchorHit.z;
+
+  let altDir = computeExactSphereAltAndDir(dx, dy, dn, ctx.anchorDir, ctx.east, ctx.north, R);
+  let hitAltM = altDir.w;
+  let dir3D = altDir.xyz;
+  let lp = ctx.east * dx + ctx.north * dn + ctx.anchorDir * dy;
+
+  let aq = queryAccelBounds(dx, dn);
+  var cat = sampleRingBaseCatmull(aq.ringIdx, dx, dn);
+  var clim = sampleRingClimateRaw(aq.ringIdx, dx, dn);
+  var lf = sampleRingLandformRaw(aq.ringIdx, dx, dn);
+  if (aq.blendNext > 0.001 && aq.ringIdx < 10u) {
+    cat = mix(cat, sampleRingBaseCatmull(aq.ringIdx + 1u, dx, dn), aq.blendNext);
+    clim = mix(clim, sampleRingClimateRaw(aq.ringIdx + 1u, dx, dn), aq.blendNext);
+    lf = mix(lf, sampleRingLandformRaw(aq.ringIdx + 1u, dx, dn), aq.blendNext);
+  }
+
+  let elev = clamp(clim.x, 0.0, 1.0);
+  let tempK = clim.y;
+  let moist = clamp(clim.z, 0.0, 1.0);
+  let baseGradEN = cat.yz;
+  let N = safeNormalize(vec3<f32>(-baseGradEN.x + dx * invR, 1.0, baseGradEN.y - dn * invR), vec3<f32>(0.0, 1.0, 0.0));
+  let L = safeNormalize(u.sunDir.xyz, vec3<f32>(0.0, 1.0, 0.0));
+
+  let ndlInit = max(0.0, dot(N, L));
+  let sdfShadowsOn = ((u.anchorCell.w >> 11) & 1) != 0;
+  let pixelCone = max(u.sdfParams.z, 0.00035);
+  var sdfShadow: f32 = 1.0;
+  if (sdfShadowsOn && ndlInit > 0.01 && L.y > 0.02 && hitT < 900.0 && ctx.isNoSurface < 0.5) {
+    let shadOrigin = pAnchorHit + N * max(0.25, hitT * pixelCone * 3.0);
+    var resS: f32 = 1.0;
+    var tS: f32 = 0.6;
+    for (var sIdx: i32 = 0; sIdx < 5; sIdx = sIdx + 1) {
+      let pS = shadOrigin + L * tS;
+      let sdx = pS.x;
+      let sdy = pS.y;
+      let sdn = -pS.z;
+      let sAltDir = computeExactSphereAltAndDir(sdx, sdy, sdn, ctx.anchorDir, ctx.east, ctx.north, R);
+      let sAq = queryAccelBounds(sdx, sdn);
+      let sDist = (sAltDir.w - sAq.baseH) * clamp(1.0 - sAq.baseSlope, 0.12, 1.0);
+      if (sDist < 0.02) {
+        resS = 0.14;
+        break;
+      }
+      resS = min(resS, 6.0 * sDist / max(tS, 0.25));
+      tS = tS + clamp(sDist * 0.85, 0.5, 42.0);
+      if (tS > 160.0) {
+        break;
+      }
+    }
+    let shadFade = 1.0 - smoothstep(550.0, 900.0, hitT);
+    sdfShadow = mix(1.0, clamp(resS, 0.14, 1.0), shadFade);
+  }
+
+  let color = shadeTerrainSurface(
+    rayDir,
+    hitT,
+    hitAltM,
+    dir3D,
+    lp,
+    N,
+    aq.baseSlope,
+    elev,
+    tempK,
+    moist,
+    lf,
+    SdfSampleOut(0.0, 0.0, 0.0, 0.0),
+    1.0,
+    sdfShadow,
+    ctx,
+    L
+  );
+  return vec4<f32>(color, 1.0);
+}
+
+@fragment
+fn fs_sdf_local(in: SdfVSOut) -> SdfMainFSOut {
+  let res = traceLocalSdfCliff(in.ndc);
   if (!res.hit) {
     discard;
   }
   return SdfMainFSOut(vec4<f32>(res.color, 1.0), res.depth);
-}
-
-@fragment
-fn fs_sdf_offscreen(in: SdfVSOut) -> SdfOffscreenFSOut {
-  let res = traceAndShadeSdf(in.ndc);
-  if (!res.hit) {
-    return SdfOffscreenFSOut(vec4<f32>(0.0), 0.0);
-  }
-  return SdfOffscreenFSOut(vec4<f32>(res.color, 1.0), res.depth);
 }

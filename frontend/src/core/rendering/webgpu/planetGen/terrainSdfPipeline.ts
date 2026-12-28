@@ -1,12 +1,12 @@
 /**
- * Zook Astro — GPU-Driven SDF Terrain & Analytical Water Pipeline Manager
+ * Zook Astro — Hybrid 11-Ring Polygonal Clipmap + Local 3D SDF Terrain Pipeline Manager
  *
  * Manages shared WebGPU compute/render pipelines and per-canvas buffers for:
  *   1. 11-ring SDF acceleration grid (`cs_bake_sdf_accel`, `cs_build_sdf_bounds`)
  *   2. 5×5 local 3D SDF floor, ceiling & wall-collision probe (`cs_probe_sdf`)
- *   3. Fullscreen 3D SDF terrain raymarcher (full-res Reverse-Z OR scaled offscreen
- *      `rgba16float` + `r32float` with depth-aware bilateral resolve)
- *   4. Fullscreen Reverse-Z analytical sea-level water shader (Pass 2, reads `depthTex`)
+ *   3. Pass 1A: Watertight 11-ring hardware-rasterized polygonal clipmap (`vs_poly_terrain`/`fs_poly_terrain`)
+ *   4. Pass 1B: Local 3D SDF steep-cliff overlay (`vs_sdf`/`fs_sdf_local`)
+ *   5. Pass 2: Fullscreen Reverse-Z analytical sea-level water shader (reads `depthTex`)
  */
 
 import samplePlanetWgsl from './samplePlanet.wgsl?raw';
@@ -20,6 +20,7 @@ import terrainSdfRaymarchWgsl from './terrainSdfRaymarch.wgsl?raw';
 import terrainWaterWgsl from './terrainWater.wgsl?raw';
 import type { SharedPlanetGpuDevice } from './sharedPlanetGpu';
 import {
+  SDF_ACCEL_GRID_N,
   SDF_ACCEL_RING_COUNT,
   SDF_ACCEL_STRIDE,
   SDF_ACCEL_TOTAL_VERTS,
@@ -41,63 +42,17 @@ export type SdfShaderCompiler = (
   code: string
 ) => Promise<GPUShaderModule>;
 
-const SDF_RESOLVE_WGSL = /* wgsl */ `
-@group(0) @binding(0) var offColorTex: texture_2d<f32>;
-@group(0) @binding(1) var offDepthTex: texture_2d<f32>;
-struct ResolveVSOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
-struct ResolveFSOut { @location(0) color: vec4<f32>, @builtin(frag_depth) depth: f32 };
-@vertex fn vs_resolve(@builtin(vertex_index) vid: u32) -> ResolveVSOut {
-  var p = array<vec2<f32>, 3>(vec2<f32>(-1.0, -1.0), vec2<f32>(3.0, -1.0), vec2<f32>(-1.0, 3.0));
-  let ndc = p[vid];
-  return ResolveVSOut(vec4<f32>(ndc, 0.0, 1.0), vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5));
-}
-@fragment fn fs_resolve(in: ResolveVSOut) -> ResolveFSOut {
-  let dims = vec2<i32>(textureDimensions(offDepthTex));
-  let maxC = dims - vec2<i32>(1);
-  let nearestP = clamp(vec2<i32>(floor(in.uv * vec2<f32>(dims))), vec2<i32>(0), maxC);
-  let dCenter = textureLoad(offDepthTex, nearestP, 0).x;
-  if (dCenter <= 1e-7) { discard; }
-  let fCoord = in.uv * vec2<f32>(dims) - vec2<f32>(0.5);
-  let base = vec2<i32>(floor(fCoord));
-  let f = fract(fCoord);
-  let p00 = clamp(base, vec2<i32>(0), maxC);
-  let p10 = clamp(base + vec2<i32>(1, 0), vec2<i32>(0), maxC);
-  let p01 = clamp(base + vec2<i32>(0, 1), vec2<i32>(0), maxC);
-  let p11 = clamp(base + vec2<i32>(1, 1), vec2<i32>(0), maxC);
-  let d00 = textureLoad(offDepthTex, p00, 0).x;
-  let d10 = textureLoad(offDepthTex, p10, 0).x;
-  let d01 = textureLoad(offDepthTex, p01, 0).x;
-  let d11 = textureLoad(offDepthTex, p11, 0).x;
-  let tol = max(dCenter * 0.12, 1e-5);
-  let b00 = select(0.0, (1.0 - f.x) * (1.0 - f.y) * exp(-abs(d00 - dCenter) / tol), d00 > 1e-7);
-  let b10 = select(0.0, f.x * (1.0 - f.y) * exp(-abs(d10 - dCenter) / tol), d10 > 1e-7);
-  let b01 = select(0.0, (1.0 - f.x) * f.y * exp(-abs(d01 - dCenter) / tol), d01 > 1e-7);
-  let b11 = select(0.0, f.x * f.y * exp(-abs(d11 - dCenter) / tol), d11 > 1e-7);
-  let wSum = b00 + b10 + b01 + b11;
-  var outCol = textureLoad(offColorTex, nearestP, 0).rgb;
-  if (wSum > 1e-4) {
-    outCol = (
-      textureLoad(offColorTex, p00, 0).rgb * b00 + textureLoad(offColorTex, p10, 0).rgb * b10 +
-      textureLoad(offColorTex, p01, 0).rgb * b01 + textureLoad(offColorTex, p11, 0).rgb * b11
-    ) / wSum;
-  }
-  return ResolveFSOut(vec4<f32>(outCol, 1.0), clamp(dCenter, 0.0, 1.0));
-}
-`;
+const POLY_VERTS_PER_RING = SDF_ACCEL_GRID_N * SDF_ACCEL_GRID_N * 6; // 24,576
 
 export interface SharedTerrainSdfResources {
   device: GPUDevice;
   format: GPUTextureFormat;
-  raymarchMod: GPUShaderModule;
-  resolveMod: GPUShaderModule;
-  resolveLayout: GPUPipelineLayout;
+  terrainDrawBGL: GPUBindGroupLayout;
   bakeAccelPipeline: GPUComputePipeline;
   buildBoundsPipeline: GPUComputePipeline;
   probeSdfPipeline: GPUComputePipeline;
-  sdfFullResPipeline: GPURenderPipeline;
-  sdfOffscreenPipeline: GPURenderPipeline | null;
-  sdfResolvePipeline: GPURenderPipeline | null;
-  offscreenInitPromise: Promise<void> | null;
+  polyTerrainPipeline: GPURenderPipeline;
+  localSdfPipeline: GPURenderPipeline;
   waterPipeline: GPURenderPipeline;
 }
 
@@ -118,17 +73,9 @@ export interface CanvasTerrainSdfState {
   bakeAccelBG: GPUBindGroup;
   buildBoundsBG: GPUBindGroup;
   probeSdfBG: GPUBindGroup;
-  sdfRaymarchBG: GPUBindGroup;
-  sdfOffscreenBG: GPUBindGroup | null;
+  terrainDrawBG: GPUBindGroup;
   waterBG: GPUBindGroup | null;
   cachedWaterDepthView: GPUTextureView | null;
-  offscreenColorTex: GPUTexture | null;
-  offscreenColorView: GPUTextureView | null;
-  offscreenDepthTex: GPUTexture | null;
-  offscreenDepthView: GPUTextureView | null;
-  offscreenResolveBG: GPUBindGroup | null;
-  offscreenW: number;
-  offscreenH: number;
   bakeStaging: ArrayBuffer;
   bakeF32: Float32Array;
   bakeU32: Uint32Array;
@@ -169,45 +116,69 @@ export async function createSharedTerrainSdfResources(
 ): Promise<SharedTerrainSdfResources> {
   const { device, format } = ctx;
   const baseHeader = `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}`;
-  const [accelMod, raymarchMod, resolveMod, waterMod] = await Promise.all([
+  const [accelMod, terrainMod, waterMod] = await Promise.all([
     compileShader(device, 'terrainSdfAccelModule', `${baseHeader}\n${terrainSdfFieldWgsl}\n${terrainSdfAccelWgsl}`),
     compileShader(
-      device, 'terrainSdfRaymarchModule',
+      device,
+      'terrainHybridModule',
       `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainGroundMaterialsWgsl}\n${terrainCityFieldWgsl}\n${terrainSdfFieldWgsl}\n${terrainCloudFieldWgsl}\n${terrainSdfRaymarchWgsl}`
     ),
-    compileShader(device, 'terrainSdfResolveModule', SDF_RESOLVE_WGSL),
     compileShader(device, 'terrainWaterModule', `${baseHeader}\n${terrainSdfFieldWgsl}\n${terrainCloudFieldWgsl}\n${terrainWaterWgsl}`),
   ]);
 
-  const resolveLayout = device.createPipelineLayout({
-    label: 'terrainSdfResolvePipelineLayout',
-    bindGroupLayouts: [
-      device.createBindGroupLayout({
-        label: 'terrainSdfResolveBGL',
-        entries: [
-          { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
-          { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'unfilterable-float' } },
-        ],
-      }),
+  const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
+  const F = GPUShaderStage.FRAGMENT;
+  const terrainDrawBGL = device.createBindGroupLayout({
+    label: 'terrainHybridDrawBGL',
+    entries: [
+      { binding: 0, visibility: VF, buffer: { type: 'uniform' } },
+      { binding: 1, visibility: F, buffer: { type: 'uniform' } },
+      { binding: 2, visibility: VF, buffer: { type: 'read-only-storage' } },
+      { binding: 3, visibility: VF, buffer: { type: 'read-only-storage' } },
+      { binding: 4, visibility: F, buffer: { type: 'read-only-storage' } },
+      { binding: 5, visibility: F, buffer: { type: 'read-only-storage' } },
+      { binding: 6, visibility: VF, buffer: { type: 'read-only-storage' } },
     ],
   });
+  const terrainDrawLayout = device.createPipelineLayout({
+    label: 'terrainHybridDrawLayout',
+    bindGroupLayouts: [terrainDrawBGL],
+  });
 
-  // Defer offscreen/resolve compilation until resolutionScale < 0.99 to speed up cold load.
-  const [bakeAccelPipeline, buildBoundsPipeline, probeSdfPipeline, sdfFullResPipeline, waterPipeline] = await Promise.all([
+  const [
+    bakeAccelPipeline,
+    buildBoundsPipeline,
+    probeSdfPipeline,
+    polyTerrainPipeline,
+    localSdfPipeline,
+    waterPipeline,
+  ] = await Promise.all([
     device.createComputePipelineAsync({ label: 'terrainSdfBakeAccelPipeline', layout: 'auto', compute: { module: accelMod, entryPoint: 'cs_bake_sdf_accel' } }),
     device.createComputePipelineAsync({ label: 'terrainSdfBuildBoundsPipeline', layout: 'auto', compute: { module: accelMod, entryPoint: 'cs_build_sdf_bounds' } }),
     device.createComputePipelineAsync({ label: 'terrainSdfProbePipeline', layout: 'auto', compute: { module: accelMod, entryPoint: 'cs_probe_sdf' } }),
     device.createRenderPipelineAsync({
-      label: 'terrainSdfFullResPipeline', layout: 'auto',
-      vertex: { module: raymarchMod, entryPoint: 'vs_sdf' },
-      fragment: { module: raymarchMod, entryPoint: 'fs_sdf_main', targets: [{ format }] },
-      primitive: TRI_NONE, depthStencil: REV_Z_DEPTH,
+      label: 'terrainPolyClipmapPipeline',
+      layout: terrainDrawLayout,
+      vertex: { module: terrainMod, entryPoint: 'vs_poly_terrain' },
+      fragment: { module: terrainMod, entryPoint: 'fs_poly_terrain', targets: [{ format }] },
+      primitive: TRI_NONE,
+      depthStencil: REV_Z_DEPTH,
     }),
     device.createRenderPipelineAsync({
-      label: 'terrainWaterAnalyticalPipeline', layout: 'auto',
+      label: 'terrainLocalSdfPipeline',
+      layout: terrainDrawLayout,
+      vertex: { module: terrainMod, entryPoint: 'vs_sdf' },
+      fragment: { module: terrainMod, entryPoint: 'fs_sdf_local', targets: [{ format }] },
+      primitive: TRI_NONE,
+      depthStencil: REV_Z_DEPTH,
+    }),
+    device.createRenderPipelineAsync({
+      label: 'terrainWaterAnalyticalPipeline',
+      layout: 'auto',
       vertex: { module: waterMod, entryPoint: 'vs_water' },
       fragment: {
-        module: waterMod, entryPoint: 'fs_water',
+        module: waterMod,
+        entryPoint: 'fs_water',
         targets: [{
           format,
           blend: {
@@ -221,32 +192,16 @@ export async function createSharedTerrainSdfResources(
   ]);
 
   return {
-    device, format, raymarchMod, resolveMod, resolveLayout,
-    bakeAccelPipeline, buildBoundsPipeline, probeSdfPipeline,
-    sdfFullResPipeline, sdfOffscreenPipeline: null, sdfResolvePipeline: null,
-    offscreenInitPromise: null, waterPipeline,
+    device,
+    format,
+    terrainDrawBGL,
+    bakeAccelPipeline,
+    buildBoundsPipeline,
+    probeSdfPipeline,
+    polyTerrainPipeline,
+    localSdfPipeline,
+    waterPipeline,
   };
-}
-
-function kickOffLazyOffscreenPipelines(res: SharedTerrainSdfResources): void {
-  if (res.sdfOffscreenPipeline || res.offscreenInitPromise) return;
-  res.offscreenInitPromise = Promise.all([
-    res.device.createRenderPipelineAsync({
-      label: 'terrainSdfOffscreenPipeline', layout: 'auto',
-      vertex: { module: res.raymarchMod, entryPoint: 'vs_sdf' },
-      fragment: { module: res.raymarchMod, entryPoint: 'fs_sdf_offscreen', targets: [{ format: 'rgba16float' }, { format: 'r32float' }] },
-      primitive: TRI_NONE,
-    }),
-    res.device.createRenderPipelineAsync({
-      label: 'terrainSdfResolvePipeline', layout: res.resolveLayout,
-      vertex: { module: res.resolveMod, entryPoint: 'vs_resolve' },
-      fragment: { module: res.resolveMod, entryPoint: 'fs_resolve', targets: [{ format: res.format }] },
-      primitive: TRI_NONE, depthStencil: REV_Z_DEPTH,
-    }),
-  ]).then(([offPipe, resPipe]) => {
-    res.sdfOffscreenPipeline = offPipe;
-    res.sdfResolvePipeline = resPipe;
-  }).catch(() => { res.offscreenInitPromise = null; });
 }
 
 export function createCanvasTerrainSdfState(
@@ -288,87 +243,61 @@ export function createCanvasTerrainSdfState(
       [3, sdfAccelClimateBuf], [6, sdfProbeGpuBuf],
     ]),
   });
-  const rayEntries = bufEntries([
-    [0, terrainUniformBuf], [1, rayUniformBuf], [2, sdfRingMetaBuf],
-    [3, sdfAccelBoundsBuf], [4, sdfAccelClimateBuf], [5, sdfAccelLandformBuf], [6, settlementBuf],
-  ]);
-  const sdfRaymarchBG = device.createBindGroup({ layout: res.sdfFullResPipeline.getBindGroupLayout(0), entries: rayEntries });
-  const sdfOffscreenBG = res.sdfOffscreenPipeline
-    ? device.createBindGroup({ layout: res.sdfOffscreenPipeline.getBindGroupLayout(0), entries: rayEntries })
-    : null;
+  const terrainDrawBG = device.createBindGroup({
+    layout: res.terrainDrawBGL,
+    entries: bufEntries([
+      [0, terrainUniformBuf], [1, rayUniformBuf], [2, sdfRingMetaBuf],
+      [3, sdfAccelBoundsBuf], [4, sdfAccelClimateBuf], [5, sdfAccelLandformBuf], [6, settlementBuf],
+    ]),
+  });
 
   const bakeStaging = new ArrayBuffer(SDF_BAKE_UNIFORMS_BYTE_LENGTH);
   const ringMetaStaging = new ArrayBuffer(SDF_RING_META_BYTE_LENGTH);
   const rayStaging = new ArrayBuffer(SDF_RAY_UNIFORMS_BYTE_LENGTH);
 
   return {
-    device, format, terrainUniformBuf, settlementBuf,
-    bakeUniformBuf, rayUniformBuf, sdfRingMetaBuf,
-    sdfAccelBoundsBuf, sdfAccelClimateBuf, sdfAccelLandformBuf,
-    sdfBaseHeightScratchBuf, sdfProbeGpuBuf, sdfProbeReadBuf,
-    bakeAccelBG, buildBoundsBG, probeSdfBG, sdfRaymarchBG, sdfOffscreenBG,
-    waterBG: null, cachedWaterDepthView: null,
-    offscreenColorTex: null, offscreenColorView: null,
-    offscreenDepthTex: null, offscreenDepthView: null,
-    offscreenResolveBG: null, offscreenW: 0, offscreenH: 0,
-    bakeStaging, bakeF32: new Float32Array(bakeStaging), bakeU32: new Uint32Array(bakeStaging), bakeI32: new Int32Array(bakeStaging),
-    ringMetaStaging, ringMetaF32: new Float32Array(ringMetaStaging), ringMetaU32: new Uint32Array(ringMetaStaging),
-    rayStaging, rayF32: new Float32Array(rayStaging),
-    probeReadInFlight: false, destroyed: false,
+    device,
+    format,
+    terrainUniformBuf,
+    settlementBuf,
+    bakeUniformBuf,
+    rayUniformBuf,
+    sdfRingMetaBuf,
+    sdfAccelBoundsBuf,
+    sdfAccelClimateBuf,
+    sdfAccelLandformBuf,
+    sdfBaseHeightScratchBuf,
+    sdfProbeGpuBuf,
+    sdfProbeReadBuf,
+    bakeAccelBG,
+    buildBoundsBG,
+    probeSdfBG,
+    terrainDrawBG,
+    waterBG: null,
+    cachedWaterDepthView: null,
+    bakeStaging,
+    bakeF32: new Float32Array(bakeStaging),
+    bakeU32: new Uint32Array(bakeStaging),
+    bakeI32: new Int32Array(bakeStaging),
+    ringMetaStaging,
+    ringMetaF32: new Float32Array(ringMetaStaging),
+    ringMetaU32: new Uint32Array(ringMetaStaging),
+    rayStaging,
+    rayF32: new Float32Array(rayStaging),
+    probeReadInFlight: false,
+    destroyed: false,
   };
 }
 
+/** Retained as a lightweight pass-through since the hybrid renderer runs at native resolution. */
 export function ensureSdfOffscreenTargets(
-  state: CanvasTerrainSdfState,
-  res: SharedTerrainSdfResources,
+  _state: CanvasTerrainSdfState,
+  _res: SharedTerrainSdfResources,
   fullW: number,
   fullH: number,
-  resolutionScale: number
+  _resolutionScale: number
 ): { useOffscreen: boolean; renderW: number; renderH: number } {
-  if (resolutionScale >= 0.99) {
-    state.offscreenColorTex?.destroy();
-    state.offscreenDepthTex?.destroy();
-    state.offscreenColorTex = state.offscreenDepthTex = null;
-    state.offscreenColorView = state.offscreenDepthView = null;
-    state.offscreenResolveBG = null;
-    state.offscreenW = state.offscreenH = 0;
-    return { useOffscreen: false, renderW: fullW, renderH: fullH };
-  }
-  if (!res.sdfOffscreenPipeline || !res.sdfResolvePipeline) {
-    kickOffLazyOffscreenPipelines(res);
-    return { useOffscreen: false, renderW: fullW, renderH: fullH };
-  }
-  if (!state.sdfOffscreenBG) {
-    state.sdfOffscreenBG = state.device.createBindGroup({
-      layout: res.sdfOffscreenPipeline.getBindGroupLayout(0),
-      entries: bufEntries([
-        [0, state.terrainUniformBuf], [1, state.rayUniformBuf], [2, state.sdfRingMetaBuf],
-        [3, state.sdfAccelBoundsBuf], [4, state.sdfAccelClimateBuf], [5, state.sdfAccelLandformBuf], [6, state.settlementBuf],
-      ]),
-    });
-  }
-  const offW = Math.max(2, Math.round(fullW * Math.max(0.5, Math.min(0.98, resolutionScale))));
-  const offH = Math.max(2, Math.round(fullH * Math.max(0.5, Math.min(0.98, resolutionScale))));
-  if (state.offscreenColorTex && state.offscreenW === offW && state.offscreenH === offH) {
-    return { useOffscreen: true, renderW: offW, renderH: offH };
-  }
-  state.offscreenColorTex?.destroy();
-  state.offscreenDepthTex?.destroy();
-  const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
-  state.offscreenColorTex = state.device.createTexture({ label: 'terrainSdfOffscreenColorTex', size: [offW, offH], format: 'rgba16float', usage });
-  state.offscreenColorView = state.offscreenColorTex.createView();
-  state.offscreenDepthTex = state.device.createTexture({ label: 'terrainSdfOffscreenDepthTex', size: [offW, offH], format: 'r32float', usage });
-  state.offscreenDepthView = state.offscreenDepthTex.createView();
-  state.offscreenResolveBG = state.device.createBindGroup({
-    layout: res.sdfResolvePipeline.getBindGroupLayout(0),
-    entries: [
-      { binding: 0, resource: state.offscreenColorView },
-      { binding: 1, resource: state.offscreenDepthView },
-    ],
-  });
-  state.offscreenW = offW;
-  state.offscreenH = offH;
-  return { useOffscreen: true, renderW: offW, renderH: offH };
+  return { useOffscreen: false, renderW: fullW, renderH: fullH };
 }
 
 export function writeSdfFrameUniforms(
@@ -422,36 +351,30 @@ export function encodeCompute(
   }
 }
 
-export function encodeOffscreenPass(enc: GPUCommandEncoder, res: SharedTerrainSdfResources, state: CanvasTerrainSdfState): void {
-  if (!res.sdfOffscreenPipeline || !state.sdfOffscreenBG || !state.offscreenColorView || !state.offscreenDepthView) return;
-  const zero = { r: 0, g: 0, b: 0, a: 0 };
-  const pass = enc.beginRenderPass({
-    label: 'sdfOffscreenRaymarchPass',
-    colorAttachments: [
-      { view: state.offscreenColorView, loadOp: 'clear', storeOp: 'store', clearValue: zero },
-      { view: state.offscreenDepthView, loadOp: 'clear', storeOp: 'store', clearValue: zero },
-    ],
-  });
-  pass.setPipeline(res.sdfOffscreenPipeline);
-  pass.setBindGroup(0, state.sdfOffscreenBG);
-  pass.draw(3);
-  pass.end();
-}
+/** Retained as a no-op export for API compatibility. */
+export function encodeOffscreenPass(
+  _enc: GPUCommandEncoder,
+  _res: SharedTerrainSdfResources,
+  _state: CanvasTerrainSdfState
+): void {}
 
 export function encodeTerrainDraw(
   pass: GPURenderPassEncoder,
   res: SharedTerrainSdfResources,
   state: CanvasTerrainSdfState,
-  useOffscreen: boolean
+  enableLocalSdf: boolean
 ): void {
-  if (useOffscreen && res.sdfResolvePipeline && state.offscreenResolveBG) {
-    pass.setPipeline(res.sdfResolvePipeline);
-    pass.setBindGroup(0, state.offscreenResolveBG);
-  } else {
-    pass.setPipeline(res.sdfFullResPipeline);
-    pass.setBindGroup(0, state.sdfRaymarchBG);
+  // Pass 1A: Watertight 11-ring hardware-rasterized polygonal clipmap base (0..131 km)
+  pass.setPipeline(res.polyTerrainPipeline);
+  pass.setBindGroup(0, state.terrainDrawBG);
+  pass.draw(POLY_VERTS_PER_RING, SDF_ACCEL_RING_COUNT);
+
+  // Pass 1B: Optional near-field 3D SDF cliff buttress/ledge overlay
+  if (enableLocalSdf) {
+    pass.setPipeline(res.localSdfPipeline);
+    pass.setBindGroup(0, state.terrainDrawBG);
+    pass.draw(3);
   }
-  pass.draw(3);
 }
 
 export function encodeWaterPass(
@@ -490,7 +413,7 @@ export function destroyCanvasTerrainSdfState(state: CanvasTerrainSdfState): void
   state.destroyed = true;
   try { state.sdfProbeReadBuf.unmap(); } catch {}
   for (const r of [
-    state.offscreenColorTex, state.offscreenDepthTex, state.bakeUniformBuf, state.rayUniformBuf,
+    state.bakeUniformBuf, state.rayUniformBuf,
     state.sdfRingMetaBuf, state.sdfAccelBoundsBuf, state.sdfAccelClimateBuf,
     state.sdfAccelLandformBuf, state.sdfBaseHeightScratchBuf, state.sdfProbeGpuBuf, state.sdfProbeReadBuf,
   ]) {

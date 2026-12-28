@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SDF_ACCEL_RING_COUNT, updateSdfAccelRings } from './terrainSdfAccel';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const sdfFieldWgsl = readFileSync(resolve(__dirname, 'terrainSdfField.wgsl'), 'utf8');
@@ -472,5 +473,39 @@ describe('Cloud shell altitude scaling & volumetric profile', () => {
     expect(vert(b[0] - 1)).toBe(0);
     expect(vert(b[1] + 1)).toBe(0);
     expect(vert(mix(b[0], b[1], 0.3))).toBeGreaterThan(0.9);
+  });
+});
+
+describe('Hybrid clipmap 11-ring nested snapping alignment', () => {
+  it('snaps rings 0..9 to 2*cellSizeM and ring 10 to 4096 m with exact {0, 1} parent vertex shifts', () => {
+    const coords: Array<[number, number]> = [
+      [0, 0],
+      [13.7, -29.4],
+      [-4095.9, 4095.9],
+      [1234.5, 9876.2],
+      [-5120.3, -12345.6],
+      [3999.0, -3999.0],
+    ];
+    for (const [camE, camN] of coords) {
+      const { rings } = updateSdfAccelRings(camE, camN, null, true);
+      expect(rings.length).toBe(SDF_ACCEL_RING_COUNT);
+      for (let L = 0; L < SDF_ACCEL_RING_COUNT; L++) {
+        const expectedStep = L < SDF_ACCEL_RING_COUNT - 1 ? rings[L].cellSizeM * 2 : 4096.0;
+        expect(rings[L].snapEastM).toBe(Math.floor(camE / expectedStep) * expectedStep);
+        expect(rings[L].snapNorthM).toBe(Math.floor(camN / expectedStep) * expectedStep);
+        expect(Math.abs(rings[L].snapEastM % expectedStep)).toBe(0);
+        expect(Math.abs(rings[L].snapNorthM % expectedStep)).toBe(0);
+      }
+      for (let L = 0; L < SDF_ACCEL_RING_COUNT - 1; L++) {
+        const shiftE = (rings[L].snapEastM - rings[L + 1].snapEastM) / rings[L + 1].cellSizeM;
+        const shiftN = (rings[L].snapNorthM - rings[L + 1].snapNorthM) / rings[L + 1].cellSizeM;
+        expect([0, 1]).toContain(shiftE);
+        expect([0, 1]).toContain(shiftN);
+        if (L === SDF_ACCEL_RING_COUNT - 2) {
+          expect(shiftE).toBe(0);
+          expect(shiftN).toBe(0);
+        }
+      }
+    }
   });
 });
