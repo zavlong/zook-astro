@@ -15,6 +15,7 @@ import {
   Sliders,
   SlidersHorizontal,
   Tag,
+  Target,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -47,6 +48,8 @@ export interface StarGenHeaderControlsProps {
   onOpenSystemEditor: () => void;
   onOpenPreProgramModal: () => void;
   onOpenJsonModal: () => void;
+  showColonizationOverlay?: boolean;
+  onToggleColonizationOverlay?: () => void;
 }
 
 export const StarGenHeaderControls: React.FC<StarGenHeaderControlsProps> = ({
@@ -70,6 +73,8 @@ export const StarGenHeaderControls: React.FC<StarGenHeaderControlsProps> = ({
   onOpenSystemEditor,
   onOpenPreProgramModal,
   onOpenJsonModal,
+  showColonizationOverlay = false,
+  onToggleColonizationOverlay,
 }) => {
   if (!showUI) return null;
 
@@ -140,6 +145,19 @@ export const StarGenHeaderControls: React.FC<StarGenHeaderControlsProps> = ({
           Params
         </Button>
       </div>
+
+      {onToggleColonizationOverlay && (
+        <Button
+          variant={showColonizationOverlay ? 'accent' : 'ghost'}
+          size="sm"
+          aria-pressed={showColonizationOverlay}
+          onClick={onToggleColonizationOverlay}
+          icon={<Target className="size-3.5" />}
+          title="Toggle Colonization Suitability & Efficiency Overlay"
+        >
+          Colonize
+        </Button>
+      )}
 
       {mapMode === 'orrery2d' && (
         <Button

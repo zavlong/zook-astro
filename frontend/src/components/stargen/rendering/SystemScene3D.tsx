@@ -29,6 +29,8 @@ import {
 import { StarMesh3D } from './StarMesh3D';
 import { PlanetNode3D } from './PlanetNode3D';
 import { SystemCameraController } from './SystemCameraController';
+import { ColonizationBadgeProjector3D } from '../ui/ColonizationBadges3D';
+import { planetOverlayKey } from '../ui/useColonizationOverlay';
 import {
   type CameraRelativeResult,
   DEFAULT_SKY_SPHERE_RADIUS,
@@ -75,6 +77,8 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
   onClearTrack,
   getPlanetClaimInfo,
   onTimeDilationChange,
+  colonizationOverlay,
+  badgePositionsRef,
 }) => {
   const { gl, scene: localScene } = useThree();
 
@@ -129,6 +133,16 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
     () => blueprint.stars.filter((s) => s.isBlackHole || s.isSMBH),
     [blueprint.stars]
   );
+
+  const overlayPlanetKeys = useMemo(() => {
+    const out: Array<{ id: string; storeKey: string }> = [];
+    for (const z of blueprint.zones) {
+      for (const p of z.planets) {
+        out.push({ id: planetOverlayKey(p.zoneIdx, p.bodyIdx), storeKey: `p:${p.zoneIdx}:${p.bodyIdx}` });
+      }
+    }
+    return out;
+  }, [blueprint.zones]);
 
   // Keep Pass 2 Local Scene background strictly null so Pass 1 sky color is preserved
   useEffect(() => {
@@ -363,6 +377,11 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
                         getPlanetClaimInfo(p.planet, p.zoneIdx, p.bodyIdx, moonIdx)
                     : undefined
                 }
+                suitabilityResult={
+                  colonizationOverlay?.active
+                    ? colonizationOverlay.resultsMap.get(planetOverlayKey(p.zoneIdx, p.bodyIdx)) ?? null
+                    : null
+                }
               />
             ))}
           </React.Fragment>
@@ -379,6 +398,15 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
         frameBoundsRef={frameBoundsRef}
         onClearTrack={onClearTrack}
       />
+
+      {badgePositionsRef && (
+        <ColonizationBadgeProjector3D
+          active={Boolean(colonizationOverlay?.active)}
+          planetKeys={overlayPlanetKeys}
+          originStore={originStore}
+          positionsRef={badgePositionsRef}
+        />
+      )}
     </>
   );
 };

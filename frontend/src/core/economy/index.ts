@@ -27,6 +27,29 @@ export {
   type SpawnColonyParams,
 } from './colonyEconomy';
 
+export {
+  ECONOMY_FOCUS_OPTIONS,
+  SETTLEMENT_TIER_OPTIONS,
+  SUITABILITY_BAND_COLORS,
+  classifySuitabilityBand,
+  createColonizationSuitabilityCache,
+  describeHabitabilityNote,
+  evaluateBestFitSuitability,
+  evaluatePlanetSuitability,
+  hasBiologicalAgriLiquid,
+  isNonBioSpecies,
+  mapFocusTierToColonyRole,
+  mapFocusTierToDesignation,
+  type ColonizationSuitabilityCache,
+  type EconomyFocus,
+  type EconomyFocusMeta,
+  type PlanetSuitabilityResult,
+  type SettlementTier,
+  type SettlementTierMeta,
+  type SuitabilityBand,
+  type SuitabilityEvalInput,
+} from './colonizationOverlay';
+
 export type {
   ColonyEconomyBreakdown,
   ColonyEfficiencyFactors,

@@ -344,6 +344,8 @@ export interface ComputeColonyEconomyParams {
   techLevel: number;
   prodMult: number;
   biology: SpeciesBiology;
+  /** Optional explicit habitability upkeep penalty override (e.g. `1.0` for Prison focus). */
+  habPenaltyOverride?: number;
   /** Optional causal planetary resource richness factor (derived at spawn). */
   resourceFactor?: { resourcesPct: number; resourceLabel: string };
 }
@@ -380,9 +382,13 @@ export function computeColonyEconomy(
   };
 
   // Steeper habitability upkeep penalty for low-pop specialized stations.
-  const habPenalty = isStation
+  const defaultHabPenalty = isStation
     ? 1.0 + (1.0 - h) * 1.6
     : 1.0 + (1.0 - h) * 0.6;
+  const habPenalty =
+    typeof params.habPenaltyOverride === 'number' && Number.isFinite(params.habPenaltyOverride)
+      ? Math.max(1.0, params.habPenaltyOverride)
+      : defaultHabPenalty;
 
   // Upkeep scales with real linear population (+ small fixed facility load on stations
   // so harsh shielding/life-support overhead registers visibly at ~10M population).
@@ -459,6 +465,8 @@ export interface SpawnColonyParams {
   planet: HabitabilityPlanetEnv;
   speciesHomeworld: SpeciesHomeworldProfile;
   techLevel?: number;
+  /** Optional pre-computed habitability `[0.0 .. 1.0]` to skip re-running `computeHabitability()`. */
+  habitabilityOverride?: number;
   /** Optional authoritative colony headcount override (e.g. from `ColonyStatusReport.population.total`). */
   populationOverride?: number;
   /** Optional explicit RNG draw in `[0, 1]`; defaults to deterministic PRNG seeded from `id`. */
@@ -542,11 +550,14 @@ function buildSpawnedColonyFromHabitability(
  * and economy solely from the cached value.
  */
 export function spawnColony(params: SpawnColonyParams): SpawnedColony {
-  const habitability = computeHabitability(
-    params.planet,
-    params.speciesHomeworld,
-    params.habitabilityOptions
-  );
+  const habitability =
+    typeof params.habitabilityOverride === 'number' && Number.isFinite(params.habitabilityOverride)
+      ? clamp(params.habitabilityOverride, 0, 1)
+      : computeHabitability(
+          params.planet,
+          params.speciesHomeworld,
+          params.habitabilityOptions
+        );
   return buildSpawnedColonyFromHabitability(params, habitability);
 }
 

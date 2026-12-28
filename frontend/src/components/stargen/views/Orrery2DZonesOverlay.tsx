@@ -22,6 +22,10 @@ import { renderBelt2DNode } from './Orrery2DBeltsAndRings';
 import { renderLagrangeOverlay2D } from './Orrery2DLagrangeOverlay';
 import { type DepthNode, buildPlanetDepthNode } from './Orrery2DPlanetNodes';
 import { buildStarDepthNode } from './Orrery2DStarNodes';
+import {
+  planetOverlayKey,
+  type ColonizationOverlayController,
+} from '../ui/useColonizationOverlay';
 
 export function Orrery2DZonesOverlay(params: {
   res: RealisticStarSystemResult;
@@ -53,6 +57,7 @@ export function Orrery2DZonesOverlay(params: {
   handleZoomToEntity: (entity: SelectedMapEntity) => void;
   setSelectedEntity: React.Dispatch<React.SetStateAction<SelectedMapEntity | null>>;
   onOpenSurfaceGen?: (target: PlanetarySurfaceTarget) => void;
+  colonizationOverlay?: ColonizationOverlayController;
 }): React.ReactNode {
   const {
     res,
@@ -75,6 +80,7 @@ export function Orrery2DZonesOverlay(params: {
     handleZoomToEntity,
     setSelectedEntity,
     onOpenSurfaceGen,
+    colonizationOverlay,
   } = params;
 
   const depthNodes: DepthNode[] = [];
@@ -414,6 +420,10 @@ export function Orrery2DZonesOverlay(params: {
                 handleZoomToEntity,
                 setSelectedEntity,
                 onOpenSurfaceGen,
+                colonizationOverlay,
+                suitabilityResult: colonizationOverlay?.active
+                  ? colonizationOverlay.resultsMap.get(planetOverlayKey(zIdx, bIdx)) ?? null
+                  : null,
               });
               if (dn) depthNodes.push(dn);
 

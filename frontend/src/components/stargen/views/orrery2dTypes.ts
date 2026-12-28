@@ -15,6 +15,7 @@ import type { RealisticStarNode } from '../../../types/astrophysics';
 import type { PlanetarySurfaceTarget } from '../../surface/PlanetarySurfaceApp';
 import { type SelectedMapEntity, type Vec2AU, clamp, log10 } from '../types';
 import type { ResolvedActivePlanet } from '../ui/SystemHierarchyPanel';
+import type { ColonizationOverlayController } from '../ui/useColonizationOverlay';
 
 export interface SystemBriefingStats {
   sysName: string;
@@ -151,6 +152,7 @@ export interface SystemOrreryViewProps {
   onOpenSurfaceGen?: (target: PlanetarySurfaceTarget) => void;
   onBackToSectorHex?: () => void;
   handleBackToSectorWithTransition?: () => void;
+  colonizationOverlay?: ColonizationOverlayController;
 }
 
 export function createOrreryProjection(

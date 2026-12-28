@@ -12,6 +12,11 @@ import type { RealisticMoon, RealisticStarNode } from '../../../types/astrophysi
 import { getProceduralPlanetIconDataUrl } from '../ProceduralPlanetPortrait';
 import { type SelectedMapEntity, clamp, log10 } from '../types';
 import type { PlanetClaimInfo } from './schematicLayout';
+import { ECONOMY_FOCUS_OPTIONS } from '../../../core/economy';
+import {
+  planetOverlayKey,
+  type ColonizationOverlayController,
+} from '../ui/useColonizationOverlay';
 
 export const SchematicZoneBodies: React.FC<{
   z: RealisticPlanetaryZone;
@@ -38,6 +43,7 @@ export const SchematicZoneBodies: React.FC<{
     hostName: string,
     repKey?: string
   ) => ColonyStatusReport | null;
+  colonizationOverlay?: ColonizationOverlayController;
 }> = ({
   z,
   zIdx,
@@ -52,6 +58,7 @@ export const SchematicZoneBodies: React.FC<{
   trackBody,
   getPlanetClaimInfo,
   buildSafeStationReport,
+  colonizationOverlay,
 }) => {
   const zoneStar = stars.find((s) => z.title.includes(`Star ${s.label}`)) || stars[0];
 
@@ -369,6 +376,63 @@ export const SchematicZoneBodies: React.FC<{
               >
                 {b.a.toFixed(2)} AU
               </text>
+              {colonizationOverlay?.active && (() => {
+                const ovKey = planetOverlayKey(zIdx, bIdx);
+                const suit = colonizationOverlay.resultsMap.get(ovKey);
+                if (!suit) return null;
+                const focusMeta = ECONOMY_FOCUS_OPTIONS.find((f) => f.id === suit.focus);
+                const isPinned = colonizationOverlay.pinnedKey === ovKey;
+                const pillText = colonizationOverlay.bestFit
+                  ? `${focusMeta?.icon ?? ''} ${suit.isSolarArraySwap ? 'Solar' : focusMeta?.shortLabel ?? ''} · ${suit.disqualified ? 'N/A' : suit.score}`
+                  : suit.disqualified
+                    ? `Hab ${suit.habitabilityPct}% | N/A`
+                    : `${suit.habitabilityPct}% | ${suit.prodMult.toFixed(1)}× | ${suit.score}`;
+                const pillW = Math.max(58, pillText.length * 5.6 + 10);
+                const pillY = labelAbove ? labelY1 - 14 : labelY2 + 14;
+                return (
+                  <g
+                    className="cursor-pointer"
+                    onMouseEnter={() => colonizationOverlay.setHoveredKey(ovKey)}
+                    onMouseLeave={() => colonizationOverlay.setHoveredKey(null)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      colonizationOverlay.setPinnedKey(isPinned ? null : ovKey);
+                    }}
+                  >
+                    <circle
+                      cx={bx}
+                      cy={midY}
+                      r={rP + 7.5}
+                      fill="none"
+                      stroke={suit.colorHex}
+                      strokeWidth={isPinned ? 2.8 : 2.1}
+                      strokeDasharray={suit.disqualified ? '3,2' : undefined}
+                      opacity={suit.disqualified ? 0.72 : 0.95}
+                    />
+                    <rect
+                      x={bx - pillW / 2}
+                      y={pillY - 9}
+                      width={pillW}
+                      height={14}
+                      rx={7}
+                      fill="rgba(10,12,18,0.88)"
+                      stroke={isPinned ? '#ffffff' : suit.colorHex}
+                      strokeWidth={1}
+                    />
+                    <text
+                      x={bx}
+                      y={pillY + 1}
+                      fill={suit.borderHex}
+                      fontSize={8.5}
+                      fontWeight="bold"
+                      fontFamily="monospace"
+                      textAnchor="middle"
+                    >
+                      {pillText}
+                    </text>
+                  </g>
+                );
+              })()}
             </g>
           </g>
         );

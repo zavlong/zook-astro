@@ -15,6 +15,7 @@ import {
   Pause,
   Play,
   Sparkles,
+  Target,
   X,
 } from 'lucide-react';
 import {
@@ -48,6 +49,11 @@ import {
   type ResolvedActivePlanet,
   SystemHierarchyPanel,
 } from '../ui/SystemHierarchyPanel';
+import {
+  ColonizationBadgesOverlay,
+  type ProjectedBadgePos,
+} from '../ui/ColonizationBadges3D';
+import type { ColonizationOverlayController } from '../ui/useColonizationOverlay';
 import type { PlanetarySurfaceTarget } from '../../surface/PlanetarySurfaceApp';
 import { Badge, Button, GpuBackendBadge } from '../../ui';
 
@@ -75,6 +81,7 @@ export interface SystemOrrery3DViewProps {
     bIdx: number,
     moonIdx?: number
   ) => PlanetClaimInfo | null;
+  colonizationOverlay?: ColonizationOverlayController;
 }
 
 export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
@@ -94,8 +101,10 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
   resolvedActivePlanet: propsResolvedActivePlanet,
   onOpenSurfaceGen,
   getPlanetClaimInfo,
+  colonizationOverlay,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const badgePositionsRef = useRef<Map<string, ProjectedBadgePos>>(new Map());
   const [scaleMode, setScaleMode] = useState<System3DScaleMode>('true');
   const [cameraPreset, setCameraPreset] = useState<System3DCameraPreset>('oblique');
   const [presetNonce, setPresetNonce] = useState<number>(0);
@@ -206,7 +215,22 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
         getPlanetClaimInfo={getPlanetClaimInfo}
         onTimeDilationChange={setBhDilation}
         onBackendReady={setOrreryBackend}
+        colonizationOverlay={colonizationOverlay}
+        badgePositionsRef={badgePositionsRef}
       />
+
+      {colonizationOverlay && (
+        <ColonizationBadgesOverlay
+          active={colonizationOverlay.active}
+          bestFit={colonizationOverlay.bestFit}
+          resultsMap={colonizationOverlay.resultsMap}
+          targetsMap={colonizationOverlay.targetsMap}
+          positionsRef={badgePositionsRef}
+          pinnedKey={colonizationOverlay.pinnedKey}
+          onHoverKey={colonizationOverlay.setHoveredKey}
+          onPinKey={colonizationOverlay.setPinnedKey}
+        />
+      )}
 
       <SystemBodyTooltip body={hoveredBody} containerRef={containerRef} />
 
@@ -401,6 +425,18 @@ export const SystemOrrery3DView: React.FC<SystemOrrery3DViewProps> = ({
               <span className="size-1.5 rounded-full bg-signal" />
             </span>
           </Button>
+          {colonizationOverlay && (
+            <Button
+              variant={colonizationOverlay.active ? 'accent' : 'ghost'}
+              size="xs"
+              aria-pressed={colonizationOverlay.active}
+              onClick={() => colonizationOverlay.setActive((v) => !v)}
+              title="Toggle Colonization Suitability & Efficiency Overlay"
+              icon={<Target className="size-3" />}
+            >
+              Suitability
+            </Button>
+          )}
 
           <div className="flex items-center gap-0.5 bg-surface-2 p-0.5 rounded-sm border border-line">
             {(

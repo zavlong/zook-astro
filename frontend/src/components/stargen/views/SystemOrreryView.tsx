@@ -240,6 +240,7 @@ export const SystemOrreryView: React.FC<SystemOrreryViewProps> = React.memo((pro
           handleZoomToEntity={s.handleZoomToEntity}
           setSelectedEntity={setSelectedEntity}
           onOpenSurfaceGen={onOpenSurfaceGen}
+          colonizationOverlay={props.colonizationOverlay}
         />
 
         {showUI && (

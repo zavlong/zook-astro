@@ -19,6 +19,14 @@ import { getMoonAngularVelRadPerYr } from '../math/kepler';
 import { type SelectedMapEntity, clamp } from '../types';
 import type { OrreryProjection } from './orrery2dTypes';
 import { buildPlanetRings2D } from './Orrery2DBeltsAndRings';
+import {
+  ECONOMY_FOCUS_OPTIONS,
+  type PlanetSuitabilityResult,
+} from '../../../core/economy';
+import {
+  planetOverlayKey,
+  type ColonizationOverlayController,
+} from '../ui/useColonizationOverlay';
 
 export interface DepthNode {
   zCam: number;
@@ -66,6 +74,8 @@ export function buildPlanetDepthNode(params: {
   handleZoomToEntity: (entity: SelectedMapEntity) => void;
   setSelectedEntity: React.Dispatch<React.SetStateAction<SelectedMapEntity | null>>;
   onOpenSurfaceGen?: (target: PlanetarySurfaceTarget) => void;
+  colonizationOverlay?: ColonizationOverlayController;
+  suitabilityResult?: PlanetSuitabilityResult | null;
 }): DepthNode | null {
   const {
     b,
@@ -94,6 +104,8 @@ export function buildPlanetDepthNode(params: {
     handleZoomToEntity,
     setSelectedEntity,
     onOpenSurfaceGen,
+    colonizationOverlay,
+    suitabilityResult = null,
   } = params;
 
   const maxMoonDistPx =
@@ -446,6 +458,61 @@ export function buildPlanetDepthNode(params: {
               />
             </g>
             {ringFrontNodes}
+            {suitabilityResult && (() => {
+              const ovKey = planetOverlayKey(zIdx, bIdx);
+              const focusMeta = ECONOMY_FOCUS_OPTIONS.find((f) => f.id === suitabilityResult.focus);
+              const isPinned = colonizationOverlay?.pinnedKey === ovKey;
+              const pillText = colonizationOverlay?.bestFit
+                ? `${focusMeta?.icon ?? ''} ${suitabilityResult.isSolarArraySwap ? 'Solar' : focusMeta?.shortLabel ?? ''} · ${suitabilityResult.disqualified ? 'N/A' : suitabilityResult.score}`
+                : suitabilityResult.disqualified
+                  ? `Hab ${suitabilityResult.habitabilityPct}% | N/A`
+                  : `${suitabilityResult.habitabilityPct}% | ${suitabilityResult.prodMult.toFixed(1)}× | ${suitabilityResult.score}`;
+              const pillW = Math.max(58, pillText.length * 5.8 + 10);
+              const pillY = pProj.y + pRad + 12;
+              return (
+                <g
+                  className="cursor-pointer"
+                  onMouseEnter={() => colonizationOverlay?.setHoveredKey(ovKey)}
+                  onMouseLeave={() => colonizationOverlay?.setHoveredKey(null)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    colonizationOverlay?.setPinnedKey(isPinned ? null : ovKey);
+                  }}
+                >
+                  <circle
+                    cx={pProj.x}
+                    cy={pProj.y}
+                    r={pRad + 6}
+                    fill="none"
+                    stroke={suitabilityResult.colorHex}
+                    strokeWidth={isPinned ? 2.8 : 2.1}
+                    strokeDasharray={suitabilityResult.disqualified ? '3,2' : undefined}
+                    opacity={suitabilityResult.disqualified ? 0.7 : 0.95}
+                  />
+                  <rect
+                    x={pProj.x - pillW / 2}
+                    y={pillY - 9}
+                    width={pillW}
+                    height={14}
+                    rx={7}
+                    fill="rgba(10,12,18,0.88)"
+                    stroke={isPinned ? '#ffffff' : suitabilityResult.colorHex}
+                    strokeWidth={1}
+                  />
+                  <text
+                    x={pProj.x}
+                    y={pillY + 1}
+                    fill={suitabilityResult.borderHex}
+                    fontSize={8.5}
+                    fontWeight="bold"
+                    fontFamily="monospace"
+                    textAnchor="middle"
+                  >
+                    {pillText}
+                  </text>
+                </g>
+              );
+            })()}
             {showLabels && rOrbitPx > 24 && (
               <text
                 x={pProj.x}

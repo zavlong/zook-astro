@@ -10,6 +10,7 @@ import type {
 import type { ColonyDesignation, SectorEmpire } from '../../../core/data/empireData';
 import type { RealisticBinarySplit, RealisticStarNode } from '../../../types/astrophysics';
 import { type SelectedMapEntity, clamp, log10 } from '../types';
+import type { ColonizationOverlayController } from '../ui/useColonizationOverlay';
 
 export interface PlanetClaimInfo {
   empire: SectorEmpire | { name: string; color: string; [key: string]: unknown };
@@ -37,6 +38,7 @@ export interface SystemSchematicViewProps {
   ) => PlanetClaimInfo | null;
   currentEmpire?: SectorEmpire | null;
   getEmpireColonizationReadiness?: (b: RealisticPlanetBody) => unknown;
+  colonizationOverlay?: ColonizationOverlayController;
 }
 
 export type LinearRow =

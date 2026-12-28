@@ -14,6 +14,9 @@ import { SystemEditorModal } from './modals/SystemEditorModal';
 import { SystemJsonManagerModal } from './modals/SystemJsonManagerModal';
 import { StarGenHeaderControls } from './panels/StarGenHeaderControls';
 import { StarGenParamsDrawer } from './panels/StarGenParamsDrawer';
+import { ColonizationBreakdownCard } from './ui/ColonizationBreakdownCard';
+import { ColonizationOverlayBar } from './ui/ColonizationOverlayBar';
+import { useColonizationOverlay } from './ui/useColonizationOverlay';
 import { useStarGenSystemState } from './useStarGenSystemState';
 import { SystemOrrery3DView } from './views/SystemOrrery3DView';
 import { SystemOrreryView } from './views/SystemOrreryView';
@@ -86,6 +89,14 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
     s.setShowParamsDrawer((v) => !v);
   };
 
+  const colonizationOverlay = useColonizationOverlay({
+    systemResult: s.systemResult,
+    currentEmpire: s.currentEmpire,
+    sectorEmpires: s.sectorEmpires,
+    getPlanetClaimInfo: s.getPlanetClaimInfo,
+    onToggleClaimPlanet: s.handleToggleClaimPlanet,
+  });
+
   return (
     <div className="relative w-full h-full overflow-hidden bg-canvas text-ink select-none">
       {s.isGeneratingSystem && (
@@ -118,7 +129,40 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
         onOpenSystemEditor={() => s.setShowSystemEditorModal(true)}
         onOpenPreProgramModal={openPreProgramDrawer}
         onOpenJsonModal={() => s.setShowJsonModal(true)}
+        showColonizationOverlay={colonizationOverlay.active}
+        onToggleColonizationOverlay={() => colonizationOverlay.setActive((v) => !v)}
       />
+
+      {showUI && colonizationOverlay.active && s.systemResult && (
+        <ColonizationOverlayBar
+          bestFit={colonizationOverlay.bestFit}
+          setBestFit={colonizationOverlay.setBestFit}
+          focus={colonizationOverlay.focus}
+          setFocus={colonizationOverlay.setFocus}
+          tier={colonizationOverlay.tier}
+          setTier={colonizationOverlay.setTier}
+          speciesName={colonizationOverlay.speciesName}
+          onClose={() => {
+            colonizationOverlay.setActive(false);
+            colonizationOverlay.setPinnedKey(null);
+            colonizationOverlay.setHoveredKey(null);
+          }}
+        />
+      )}
+
+      {showUI &&
+        colonizationOverlay.active &&
+        colonizationOverlay.activeTooltipTarget &&
+        colonizationOverlay.activeTooltipResult && (
+          <ColonizationBreakdownCard
+            target={colonizationOverlay.activeTooltipTarget}
+            result={colonizationOverlay.activeTooltipResult}
+            pinned={colonizationOverlay.pinnedKey === colonizationOverlay.activeTooltipTarget.id}
+            canSpawnAnyEmpire={colonizationOverlay.canSpawnAnyEmpire}
+            onSpawnHere={colonizationOverlay.handleSpawnHere}
+            onClosePin={() => colonizationOverlay.setPinnedKey(null)}
+          />
+        )}
 
       {s.systemResult && (
         <div className="w-full h-full">
@@ -140,6 +184,7 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
               resolvedActivePlanet={s.resolvedActivePlanet}
               onOpenSurfaceGen={onOpenSurfaceGen}
               getPlanetClaimInfo={s.getPlanetClaimInfo}
+              colonizationOverlay={colonizationOverlay}
             />
           ) : s.mapMode === 'schematic' ? (
             <div className="w-full h-full overflow-auto pt-14 px-3 pb-3">
@@ -155,6 +200,7 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
                 handleTrackBody={s.handleTrackBody}
                 getPlanetClaimInfo={s.getPlanetClaimInfo}
                 currentEmpire={s.currentEmpire}
+                colonizationOverlay={colonizationOverlay}
               />
             </div>
           ) : (
@@ -225,6 +271,7 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
               handleRerollPlanetsOnly={s.handleRerollPlanetsOnly}
               onOpenSurfaceGen={onOpenSurfaceGen}
               onBackToSectorHex={onBackToSectorHex}
+              colonizationOverlay={colonizationOverlay}
             />
           )}
         </div>

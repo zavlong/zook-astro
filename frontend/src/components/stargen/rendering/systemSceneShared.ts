@@ -19,6 +19,8 @@ import type {
 import type { SelectedMapEntity } from '../types';
 import type { PlanetClaimInfo } from './OrbitalStation3D';
 import type { BlackHoleTimeDilationState } from '../math/blackHolePhysics';
+import type { ColonizationOverlayController } from '../ui/useColonizationOverlay';
+import type { BadgePositionMapRef } from '../ui/ColonizationBadges3D';
 
 export type System3DCameraPreset = 'oblique' | 'top' | 'edge';
 
@@ -68,6 +70,8 @@ export interface SystemScene3DProps {
   ) => PlanetClaimInfo | null;
   onTimeDilationChange?: (state: BlackHoleTimeDilationState | null) => void;
   onBackendReady?: (backend: 'webgpu' | 'webgl2') => void;
+  colonizationOverlay?: ColonizationOverlayController;
+  badgePositionsRef?: BadgePositionMapRef;
 }
 
 export const UNIT_SPHERE_PLANET = new THREE.SphereGeometry(1, 64, 48);

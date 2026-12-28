@@ -64,6 +64,7 @@ import {
   entityMatches,
 } from './systemSceneShared';
 import { NOOP_RAYCAST, useSpatialPicking } from '../../../core/rendering/useSpatialPicking';
+import type { PlanetSuitabilityResult } from '../../../core/economy';
 
 export const PlanetNode3D: React.FC<{
   spec: System3DPlanetSpec;
@@ -83,6 +84,7 @@ export const PlanetNode3D: React.FC<{
   onTrackEntity: (entity: SelectedMapEntity) => void;
   claimInfo?: PlanetClaimInfo | null;
   getMoonClaimInfo?: (moonIdx: number) => PlanetClaimInfo | null;
+  suitabilityResult?: PlanetSuitabilityResult | null;
 }> = ({
   spec,
   zone,
@@ -101,6 +103,7 @@ export const PlanetNode3D: React.FC<{
   onTrackEntity,
   claimInfo = null,
   getMoonClaimInfo,
+  suitabilityResult = null,
 }) => {
   const orbitLineRef = useRef<THREE.LineSegments | null>(null);
   const groupRef = useRef<THREE.Group | null>(null);
@@ -541,15 +544,17 @@ export const PlanetNode3D: React.FC<{
     onPointerUp: (e: { stopPropagation: () => void; clientX: number; clientY: number }) => { e.stopPropagation(); planetPicking.handlePointerUp(e as never, ent); },
     onDoubleClick: (e: { stopPropagation: () => void }) => { e.stopPropagation(); planetPicking.handleDoubleClick(e as never, ent); },
   };
-  const orbitColor = isSelected
-    ? '#e3a849'
-    : claimInfo
-      ? claimInfo.empire.color
-      : spec.habitableKind === 'water'
-        ? '#34d399'
-        : spec.habitableKind === 'ammonia'
-          ? '#60a5fa'
-          : '#64748b';
+  const orbitColor = suitabilityResult
+    ? suitabilityResult.colorHex
+    : isSelected
+      ? '#e3a849'
+      : claimInfo
+        ? claimInfo.empire.color
+        : spec.habitableKind === 'water'
+          ? '#34d399'
+          : spec.habitableKind === 'ammonia'
+            ? '#60a5fa'
+            : '#64748b';
 
   return (
     <>
@@ -608,6 +613,18 @@ export const PlanetNode3D: React.FC<{
               raycast={NOOP_RAYCAST}
             >
               <planeGeometry args={[spec.ringOuterRadius * 2, spec.ringOuterRadius * 2]} />
+            </mesh>
+          )}
+          {suitabilityResult && (
+            <mesh rotation={[-Math.PI * 0.5, 0, 0]} raycast={NOOP_RAYCAST}>
+              <ringGeometry args={[spec.visualRadius * 1.48, spec.visualRadius * 1.72, 48]} />
+              <meshBasicMaterial
+                color={suitabilityResult.colorHex}
+                side={THREE.DoubleSide}
+                transparent
+                opacity={suitabilityResult.disqualified ? 0.45 : 0.85}
+                depthWrite={false}
+              />
             </mesh>
           )}
         </group>

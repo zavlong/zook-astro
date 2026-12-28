@@ -40,6 +40,7 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
     handleTrackBody,
     onTrackBody,
     getPlanetClaimInfo,
+    colonizationOverlay,
   }) => {
     const selectEntity = setSelectedEntity || onSelectEntity || (() => {});
     const changeMapMode = setMapMode || onSetMapMode || (() => {});
@@ -450,6 +451,7 @@ export const SystemSchematicView: React.FC<SystemSchematicViewProps> = React.mem
                   trackBody={trackBody}
                   getPlanetClaimInfo={getPlanetClaimInfo}
                   buildSafeStationReport={buildSafeStationReport}
+                  colonizationOverlay={colonizationOverlay}
                 />
               </g>
             );
