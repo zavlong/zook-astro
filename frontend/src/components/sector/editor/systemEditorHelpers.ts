@@ -11,6 +11,7 @@ import { RealisticMoon, RealisticStarNode } from '../../../types/astrophysics';
 import { teffToHex } from '../../../core/astrophysics/colors';
 import { ensureNormalizedGasRecord } from '../../../core/data/systemEditorData';
 import { sectorsApi } from '../../../core/api/sectorsApi';
+import { clearSpawnedColonyCache } from '../../../core/economy';
 
 export const STAR_LABELS = ['A', 'B', 'C', 'D'] as const;
 
@@ -334,6 +335,7 @@ export async function finalizeSavedDraftSystem(
   copy.step1.sysMass = resolvedMass;
   copy.step1.feh = meta.sysFeh;
 
+  clearSpawnedColonyCache();
   return { copy, resolvedMass };
 }
 

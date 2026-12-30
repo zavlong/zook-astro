@@ -60,6 +60,8 @@ export interface HabitabilityPlanetEnv {
   isOceanWorld: boolean;
   /** True when the colony orbits near or around a gas giant (moons / orbital hubs). */
   nearGasGiant?: boolean;
+  /** True when the planet has a planetary ring system (boosts mining stations). */
+  hasRings?: boolean;
   nonAqueousLiquids: NonAqueousLiquid[];
 }
 

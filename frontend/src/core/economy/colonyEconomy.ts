@@ -92,6 +92,9 @@ export function isLowPopStationRole(role: ColonyRole): boolean {
   return LOW_POP_STATIONS.has(role);
 }
 
+/** Flat mining station productivity bonus from harvesting a planetary ring system. */
+export const RING_MINING_BONUS = 3.5;
+
 /**
  * Maps an empire `ColonyDesignation` string onto the authoritative economy `ColonyRole`.
  */
@@ -109,7 +112,7 @@ export function mapDesignationToColonyRole(
     case 'Research Station':
       return 'research_station';
     case 'Mining Outpost':
-      if (env && (env.isGasGiant || env.isMolten)) {
+      if (env && !env.hasRings && (env.isGasGiant || env.isMolten)) {
         return 'energy_station';
       }
       return 'mining_station';
@@ -161,7 +164,8 @@ export function computeProductivityMultiplier(
   switch (role) {
     case 'mining_station': {
       const iron = clamp(planet.ironContent, 0, 1);
-      return (3.5 + 8.5 * iron) * stationHabFactor;
+      const ringBonus = planet.hasRings ? RING_MINING_BONUS : 0.0;
+      return (3.5 + 8.5 * iron + ringBonus) * stationHabFactor;
     }
     case 'energy_station': {
       const base =
@@ -193,7 +197,7 @@ const ENV_PROD_BOUNDS: Record<ColonyRole, readonly [number, number]> = {
   small_colony: [0.35, 1.50],
   agri_world: [0.40, 2.10],
   industrial_hub: [0.45, 2.00],
-  mining_station: [3.15, 12.0],
+  mining_station: [3.15, 15.5],
   energy_station: [3.60, 13.5],
   research_station: [3.60, 14.5],
 };
@@ -231,6 +235,12 @@ export function computeColonyResourceFactor(
 
   switch (role) {
     case 'mining_station':
+      if (planet.hasRings) {
+        return {
+          resourcesPct: Math.min(100, ironPct + 30),
+          resourceLabel: `Iron ${ironPct}% + Rings`,
+        };
+      }
       return {
         resourcesPct: ironPct,
         resourceLabel: `Iron ${ironPct}%`,

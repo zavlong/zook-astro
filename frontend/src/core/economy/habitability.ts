@@ -265,6 +265,7 @@ export function extractPlanetEnvFromBody(
     ironContent,
     isOceanWorld,
     nearGasGiant: isMoon && parentIsGasGiant,
+    hasRings: !isMoon && Boolean(planet.ringSystem || planet.rings),
     nonAqueousLiquids: detectNonAqueousLiquids(solventRaw, clsLower, hasLiquid),
   };
 }

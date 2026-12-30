@@ -1,12 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { RealisticPlanetBody } from '../data/starSystemData';
+import type { RealisticMoon } from '../../types/astrophysics';
 import {
   clearSpawnedColonyCache,
   computeColonyEconomy,
   computeColonyPopulation,
+  computeColonyResourceFactor,
   computeHabitability,
   computeProductivityMultiplier,
   computeSystemEconomyTotal,
+  extractPlanetEnvFromBody,
   getOrSpawnColony,
+  mapDesignationToColonyRole,
   spawnColony,
   type HabitabilityPlanetEnv,
   type SpeciesHomeworldProfile,
@@ -400,5 +405,74 @@ describe('Colony population, productivity, semi-log economy & system rollup', ()
     expect(highTech.economy.efficiencyPct).toBeGreaterThanOrEqual(lowTech.economy.efficiencyPct);
     expect(lowTech.economy.efficiencyFactors.technologyPct).toBe(0);
     expect(highTech.economy.efficiencyFactors.technologyPct).toBe(100);
+  });
+
+  it('gives planetary rings a productivity, resource factor & efficiency bonus to mining stations', () => {
+    const richUnringed: HabitabilityPlanetEnv = { ...EARTH_ENV, ironContent: 1.0, hasRings: false };
+    const richRinged: HabitabilityPlanetEnv = { ...EARTH_ENV, ironContent: 1.0, hasRings: true };
+    const poorUnringed: HabitabilityPlanetEnv = { ...EARTH_ENV, ironContent: 0.0, hasRings: false };
+    const poorRinged: HabitabilityPlanetEnv = { ...EARTH_ENV, ironContent: 0.0, hasRings: true };
+
+    expect(computeProductivityMultiplier('mining_station', richRinged, EARTH_HOMEWORLD, 1.0)).toBeCloseTo(15.5, 4);
+    expect(computeProductivityMultiplier('mining_station', richUnringed, EARTH_HOMEWORLD, 1.0)).toBeCloseTo(12.0, 4);
+    expect(computeProductivityMultiplier('mining_station', poorRinged, EARTH_HOMEWORLD, 1.0)).toBeCloseTo(7.0, 4);
+    expect(computeProductivityMultiplier('mining_station', poorUnringed, EARTH_HOMEWORLD, 1.0)).toBeCloseTo(3.5, 4);
+
+    expect(computeColonyResourceFactor('mining_station', { ...EARTH_ENV, ironContent: 0.5, hasRings: true }, EARTH_HOMEWORLD, 1.0)).toEqual({
+      resourcesPct: 80,
+      resourceLabel: 'Iron 50% + Rings',
+    });
+    expect(computeColonyResourceFactor('mining_station', { ...EARTH_ENV, ironContent: 0.85, hasRings: true }, EARTH_HOMEWORLD, 1.0)).toEqual({
+      resourcesPct: 100,
+      resourceLabel: 'Iron 85% + Rings',
+    });
+
+    const unringedColony = spawnColony({
+      id: 'mine-no-rings',
+      role: 'mining_station',
+      planet: { ...EARTH_ENV, ironContent: 0.5, hasRings: false },
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.5,
+      rngValue: 0.5,
+    });
+    const ringedColony = spawnColony({
+      id: 'mine-rings',
+      role: 'mining_station',
+      planet: { ...EARTH_ENV, ironContent: 0.5, hasRings: true },
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.5,
+      rngValue: 0.5,
+    });
+    expect(ringedColony.economy.production.minerals).toBeGreaterThan(unringedColony.economy.production.minerals);
+    expect(ringedColony.economy.efficiencyPct).toBeGreaterThan(unringedColony.economy.efficiencyPct);
+    expect(ringedColony.economy.efficiencyFactors.resourceLabel).toBe('Iron 50% + Rings');
+
+    // Ringed gas giants harvest rings as mining_station; un-ringed gas giants stay energy_station.
+    expect(mapDesignationToColonyRole('Mining Outpost', { ...EARTH_ENV, isGasGiant: true, hasRings: true })).toBe('mining_station');
+    expect(mapDesignationToColonyRole('Mining Outpost', { ...EARTH_ENV, isGasGiant: true, hasRings: false })).toBe('energy_station');
+
+    // extractPlanetEnvFromBody exposes hasRings for ringed planets only (never moons).
+    const ringedBody = {
+      planetClass: 'Gas Giant',
+      massEarth: 95,
+      gasFrac: 0.8,
+      rockFrac: 0.1,
+      densityGcm3: 1.3,
+      surfaceTempK: 134,
+      pressureBar: 10,
+      rings: 'Major Icy Rings (Saturn-Class)',
+      ringSystem: { ringClass: 'Major Icy Rings (Saturn-Class)' },
+    } as unknown as RealisticPlanetBody;
+    const moonBody = {
+      moonClass: 'Icy Moon',
+      densityGcm3: 1.9,
+      rockFrac: 0.4,
+      surfaceTempK: 110,
+      pressureBar: 0,
+    } as unknown as RealisticMoon;
+
+    expect(extractPlanetEnvFromBody(ringedBody).hasRings).toBe(true);
+    expect(extractPlanetEnvFromBody(ringedBody, moonBody).hasRings).toBe(false);
+    expect(extractPlanetEnvFromBody({ ...ringedBody, rings: null, ringSystem: null } as unknown as RealisticPlanetBody).hasRings).toBe(false);
   });
 });
