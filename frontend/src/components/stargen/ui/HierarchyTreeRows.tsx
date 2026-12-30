@@ -117,7 +117,11 @@ export const StationTreeRow: React.FC<{
         </button>
         <div className="flex items-center gap-1 shrink-0">
           <span className="text-[10px] text-ink-3 zk-num">
-            {report ? `${report.population.totalFormatted} · T${report.tech.tierRoman}` : '…'}
+            {spawnedColony
+              ? `${spawnedColony.populationFormatted}${report ? ` · T${report.tech.tierRoman}` : ''}`
+              : report
+                ? `${report.population.totalFormatted} · T${report.tech.tierRoman}`
+                : '…'}
           </span>
           <button
             type="button"

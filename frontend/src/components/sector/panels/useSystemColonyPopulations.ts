@@ -10,6 +10,7 @@ import type { SectorEmpire } from '../../../core/data/empireData';
 import {
   computeSystemEconomyTotal,
   extractPlanetEnvFromBody,
+  formatEconomyPopulation,
   getOrSpawnColony,
   mapDesignationToColonyRole,
   resolveSpeciesHomeworldProfile,
@@ -19,7 +20,6 @@ import {
 import { parsePlanetKey } from '../../../core/data/empireSession';
 import type { SectorHexSystem } from '../../../core/data/sectorData';
 import type { RealisticPlanetBody } from '../../../core/data/starSystemData';
-import { formatCityPopulation } from '../../../core/rendering/webgpu/planetGen';
 import { universeCache } from '../../../core/storage/universeCache';
 import type { RealisticMoon } from '../../../types/astrophysics';
 
@@ -127,7 +127,6 @@ export function useSystemColonyPopulations(
   return useMemo(() => {
     const colonyPopulations = new Map<string, ColonyPopulationEntry>();
     const spawnedColonies: SpawnedColony[] = [];
-    let total = 0;
     for (const job of jobs) {
       const rep = reportMap.get(job.id);
       const env = extractPlanetEnvFromBody(job.planet, job.moon);
@@ -143,16 +142,15 @@ export function useSystemColonyPopulations(
         techLevel,
       });
       spawnedColonies.push(spawned);
-      const pop = rep?.population?.total ?? spawned.population;
-      total += pop;
       colonyPopulations.set(job.id, {
-        total: pop,
-        formatted: rep?.population?.totalFormatted || formatCityPopulation(pop),
+        total: spawned.population,
+        formatted: spawned.populationFormatted,
         colony: spawned,
       });
     }
     const systemEconomy =
       spawnedColonies.length > 0 ? computeSystemEconomyTotal(spawnedColonies) : null;
+    const total = systemEconomy?.totalPopulation ?? 0;
     const hasColonies = systemPlanetKeys.length > 0;
     const isLoading =
       hasColonies && (isSysLoading || (jobs.length > 0 && reportMap.size < jobs.length));
@@ -160,7 +158,7 @@ export function useSystemColonyPopulations(
       summary: {
         hasColonies,
         total,
-        formatted: formatCityPopulation(total),
+        formatted: systemEconomy?.totalPopulationFormatted ?? formatEconomyPopulation(0),
         isLoading,
       },
       colonyPopulations,

@@ -4,6 +4,13 @@ import { DETERMINISTIC_STALE_TIME_MS, queryKeys } from './queryClient';
 import type { ColonyDesignation, ColonyStatusReport, SectorEmpire } from '../data/empireData';
 import type { RealisticPlanetBody } from '../data/starSystemData';
 import type { RealisticMoon } from '../../types/astrophysics';
+import {
+  extractPlanetEnvFromBody,
+  formatEconomyPopulation,
+  getOrSpawnColony,
+  mapDesignationToColonyRole,
+  resolveSpeciesHomeworldProfile,
+} from '../economy';
 
 export interface ColonyClaimInput {
   empire: SectorEmpire;
@@ -17,6 +24,52 @@ export interface ColonyReportJob {
   planet: RealisticPlanetBody;
   moon?: RealisticMoon | null;
   hostName: string;
+}
+
+/**
+ * Reconciles a legacy Go backend `ColonyStatusReport` onto the authoritative
+ * `SpawnedColony` population & habitability so every UI surface matches
+ * `SystemEconomyTotal`.
+ */
+export function reconcileReportWithSpawnedColony(
+  report: ColonyStatusReport,
+  claimInfo: ColonyClaimInput,
+  planet: RealisticPlanetBody,
+  moon?: RealisticMoon | null
+): ColonyStatusReport {
+  const env = extractPlanetEnvFromBody(planet, moon);
+  const species = resolveSpeciesHomeworldProfile(claimInfo.empire);
+  const role = mapDesignationToColonyRole(claimInfo.designation, env);
+  const cacheKey = `${claimInfo.key}|${claimInfo.empire.id}|${claimInfo.designation}`;
+  const techLevel =
+    report.tech?.techLevel !== undefined ? Math.min(1, report.tech.techLevel / 10) : 0.35;
+  const spawned = getOrSpawnColony(cacheKey, {
+    id: cacheKey,
+    role,
+    planet: env,
+    speciesHomeworld: species,
+    techLevel,
+  });
+
+  const orbitalCrew =
+    report.population.orbitalCrew > spawned.population
+      ? Math.max(100, Math.round(spawned.population * 0.12))
+      : report.population.orbitalCrew;
+
+  return {
+    ...report,
+    population: {
+      ...report.population,
+      total: spawned.population,
+      totalFormatted: spawned.populationFormatted,
+      habitabilityPct: Math.round(spawned.habitability * 100),
+      orbitalCrew,
+      orbitalCrewFormatted:
+        orbitalCrew === report.population.orbitalCrew
+          ? report.population.orbitalCrewFormatted
+          : formatEconomyPopulation(orbitalCrew),
+    },
+  };
 }
 
 function buildColonyKey(job: ColonyReportJob): string {
@@ -37,7 +90,11 @@ export function fetchColonyStatusReport(params: {
       moon: params.moon ?? null,
       hostName: params.hostName,
     })
-    .then((res) => res.report ?? null)
+    .then((res) =>
+      res.report
+        ? reconcileReportWithSpawnedColony(res.report, params.claimInfo, params.planet, params.moon)
+        : null
+    )
     .catch(() => null);
 }
 
@@ -67,7 +124,9 @@ export function useColonyStatusReport(
         moon: moon ?? null,
         hostName,
       });
-      return res.report ?? null;
+      return res.report
+        ? reconcileReportWithSpawnedColony(res.report, claimInfo, planet, moon)
+        : null;
     },
   });
 
@@ -90,7 +149,9 @@ export function useColonyReportMap(jobs: ColonyReportJob[]): Map<string, ColonyS
           moon: job.moon ?? null,
           hostName: job.hostName,
         });
-        return res.report ?? null;
+        return res.report
+          ? reconcileReportWithSpawnedColony(res.report, job.claimInfo, job.planet, job.moon)
+          : null;
       },
     })),
   });
