@@ -266,6 +266,13 @@ export function extractPlanetEnvFromBody(
     isOceanWorld,
     nearGasGiant: isMoon && parentIsGasGiant,
     hasRings: !isMoon && Boolean(planet.ringSystem || planet.rings),
+    hasBiosphere: Boolean(
+      !isGasGiant &&
+        hydro?.biosphere &&
+        hydro.biosphere.toLowerCase() !== 'none' &&
+        !hydro.biosphere.toLowerCase().includes('barren') &&
+        !hydro.biosphere.toLowerCase().includes('sterile')
+    ),
     nonAqueousLiquids: detectNonAqueousLiquids(solventRaw, clsLower, hasLiquid),
   };
 }

@@ -128,8 +128,10 @@ export function colonyDesignationToTypeIndex(designation?: ColonyDesignation): n
     case 'Capital':
       return 0;
     case 'Colony':
+    case 'Tourism Station':
       return 1;
     case 'Industrial Hub':
+    case 'Trade Station':
       return 2;
     case 'Agri-World':
       return 3;

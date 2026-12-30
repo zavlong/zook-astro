@@ -87,6 +87,10 @@ function defaultPopForDesignation(designation: ColonyDesignation): number {
       return 9e8;
     case 'Colony':
       return 3e8;
+    case 'Trade Station':
+      return 2.0e7;
+    case 'Tourism Station':
+      return 1.6e7;
     case 'Research Station':
     case 'Mining Outpost':
     default:
@@ -115,7 +119,12 @@ export function deriveStationVisualProfile(params: {
   } else if (typeof techLevel === 'number' && Number.isFinite(techLevel)) {
     resolvedTier = Math.ceil(techLevel / 2);
   } else {
-    resolvedTier = designation === 'Capital' ? 4 : designation === 'Research Station' ? 4 : 2;
+    resolvedTier =
+      designation === 'Capital' || designation === 'Research Station'
+        ? 4
+        : designation === 'Tourism Station' || designation === 'Trade Station'
+          ? 3
+          : 2;
   }
   const tier = Math.max(1, Math.min(5, resolvedTier)) as StationTechTier;
   const pal = HULL_PALETTES[tier];

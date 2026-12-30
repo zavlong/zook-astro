@@ -270,7 +270,9 @@ export type ColonyDesignation =
   | 'Mining Outpost'
   | 'Research Station'
   | 'Industrial Hub'
-  | 'Agri-World';
+  | 'Agri-World'
+  | 'Tourism Station'
+  | 'Trade Station';
 
 export interface SectorEmpire {
   id: string;
@@ -382,6 +384,10 @@ export function getStationArchetypeLabel(designation: ColonyDesignation): string
       return 'Orbital Drydock Shipyard & Foundry';
     case 'Agri-World':
       return 'Orbital Hydroponic Bio-Dome Hub';
+    case 'Tourism Station':
+      return 'Orbital Panorama Resort & Vista Ring';
+    case 'Trade Station':
+      return 'Interstellar Free-Port & Cargo Exchange';
     default:
       return 'Orbital Colony Station';
   }

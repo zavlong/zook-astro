@@ -42,6 +42,8 @@ const LOW_POP_STATIONS: ReadonlySet<ColonyRole> = new Set<ColonyRole>([
   'mining_station',
   'research_station',
   'energy_station',
+  'tourism_station',
+  'trade_station',
 ]);
 
 /** Role labor shares driving semi-logarithmic production before tech/env multipliers. */
@@ -53,6 +55,8 @@ const ROLE_LABOR_SHARES: Record<ColonyRole, ResourceBundle> = {
   mining_station: { energy: 0.35, minerals: 2.40, food: 0.0, alloys: 0.65, consumerGoods: 0.0, research: 0.15 },
   research_station: { energy: 0.30, minerals: 0.10, food: 0.0, alloys: 0.10, consumerGoods: 0.0, research: 2.60 },
   energy_station: { energy: 2.85, minerals: 0.15, food: 0.0, alloys: 0.20, consumerGoods: 0.0, research: 0.20 },
+  tourism_station: { energy: 0.75, minerals: 0.10, food: 0.20, alloys: 0.10, consumerGoods: 2.35, research: 0.75 },
+  trade_station: { energy: 1.45, minerals: 0.55, food: 0.0, alloys: 0.85, consumerGoods: 1.95, research: 0.35 },
 };
 
 /** Unit credit weights used to compute `grossValue`, `upkeepValue`, and `netValue`. */
@@ -116,6 +120,10 @@ export function mapDesignationToColonyRole(
         return 'energy_station';
       }
       return 'mining_station';
+    case 'Tourism Station':
+      return 'tourism_station';
+    case 'Trade Station':
+      return 'trade_station';
     case 'Colony':
     default:
       return 'small_colony';
@@ -145,6 +153,10 @@ export function computeColonyPopulation(
     case 'research_station':
     case 'energy_station':
       return 0.006 + 0.008 * r + 0.004 * h;
+    case 'tourism_station':
+      return 0.008 + 0.012 * r + 0.010 * h;
+    case 'trade_station':
+      return 0.010 + 0.015 * r + 0.005 * h;
   }
 }
 
@@ -186,6 +198,24 @@ export function computeProductivityMultiplier(
       return 0.4 + 1.2 * h + (planet.isOceanWorld ? 0.5 : 0.0);
     case 'industrial_hub':
       return 0.45 + 1.1 * h + (planet.isGasGiant || planet.nearGasGiant ? 0.45 : 0.0);
+    case 'tourism_station': {
+      const scenic =
+        3.5 +
+        (planet.hasRings ? 3.0 : 0.0) +
+        (planet.isOceanWorld ? 2.5 : 0.0) +
+        (planet.hasBiosphere ? 2.5 : 0.0) +
+        (planet.isGasGiant || planet.nearGasGiant ? 2.0 : 0.0);
+      return scenic * (0.70 + 0.30 * h);
+    }
+    case 'trade_station': {
+      const hub =
+        4.5 +
+        (planet.isGasGiant || planet.nearGasGiant ? 2.5 : 0.0) +
+        (planet.hasRings ? 2.0 : 0.0) +
+        (h >= 0.45 || planet.isOceanWorld ? 2.0 : 0.0) +
+        (clamp(planet.ironContent, 0, 1) >= 0.6 ? 1.5 : 0.0);
+      return hub * stationHabFactor;
+    }
     case 'large_colony':
     case 'small_colony':
       return 0.35 + 1.15 * h;
@@ -200,6 +230,8 @@ const ENV_PROD_BOUNDS: Record<ColonyRole, readonly [number, number]> = {
   mining_station: [3.15, 15.5],
   energy_station: [3.60, 13.5],
   research_station: [3.60, 14.5],
+  tourism_station: [2.45, 13.5],
+  trade_station: [4.05, 12.5],
 };
 
 const ROLE_PEAK_EFFECTIVE_POP: Record<ColonyRole, number> = {
@@ -210,6 +242,8 @@ const ROLE_PEAK_EFFECTIVE_POP: Record<ColonyRole, number> = {
   mining_station: 0.72,
   research_station: 0.72,
   energy_station: 0.72,
+  tourism_station: 1.15,
+  trade_station: 1.15,
 };
 
 /**
@@ -287,6 +321,30 @@ export function computeColonyResourceFactor(
       return {
         resourcesPct: Math.round(clamp(score, 0, 1) * 100),
         resourceLabel: hasGas ? 'Gas Feed' : `Iron ${ironPct}%`,
+      };
+    }
+    case 'tourism_station': {
+      const tags: string[] = [];
+      let score = 0.20;
+      if (planet.hasRings) { tags.push('Rings'); score += 0.25; }
+      if (planet.hasBiosphere) { tags.push('Biosphere'); score += 0.23; }
+      if (planet.isOceanWorld) { tags.push('Ocean'); score += 0.22; }
+      if (planet.isGasGiant || planet.nearGasGiant) { tags.push('Vista'); score += 0.18; }
+      return {
+        resourcesPct: Math.round(clamp(score, 0, 1) * 100),
+        resourceLabel: tags.length > 0 ? tags.slice(0, 2).join(' + ') : 'Frontier',
+      };
+    }
+    case 'trade_station': {
+      const tags: string[] = [];
+      let score = 0.32;
+      if (planet.isGasGiant || planet.nearGasGiant) { tags.push('Gas Depot'); score += 0.24; }
+      if (planet.hasRings) { tags.push('Ring Port'); score += 0.18; }
+      if (h >= 0.45 || planet.isOceanWorld) { tags.push('Hab Hub'); score += 0.18; }
+      if (iron >= 0.6) { tags.push('Ore Route'); score += 0.14; }
+      return {
+        resourcesPct: Math.round(clamp(score, 0, 1) * 100),
+        resourceLabel: tags.length > 0 ? tags.slice(0, 2).join(' + ') : 'Standard Route',
       };
     }
     case 'large_colony':

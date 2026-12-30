@@ -76,6 +76,8 @@ const SOLAR_MULTIPLIER_BY_DESIGNATION: Record<ColonyDesignation, number> = {
   Colony: 1.15,
   'Mining Outpost': 0.75,
   'Research Station': 0.65,
+  'Tourism Station': 0.90,
+  'Trade Station': 1.25,
 };
 
 const PROFILES_BY_DESIGNATION: Record<ColonyDesignation, ColonyEconomyProfile> = {
@@ -138,6 +140,26 @@ const PROFILES_BY_DESIGNATION: Record<ColonyDesignation, ColonyEconomyProfile> =
     domedSpawnBias: 0.95,
     cityRadiusScale: 0.60,
     spaceportBonus: 0,
+  },
+  'Tourism Station': {
+    colonyType: 'Generic',
+    agriMultiplier: 0.55,
+    solarMultiplier: 0,
+    mineDensity: 0.05,
+    industrialCityBias: 0.10,
+    domedSpawnBias: 0.65,
+    cityRadiusScale: 0.72,
+    spaceportBonus: 1,
+  },
+  'Trade Station': {
+    colonyType: 'IndustrialHub',
+    agriMultiplier: 0.35,
+    solarMultiplier: 0,
+    mineDensity: 0.15,
+    industrialCityBias: 0.55,
+    domedSpawnBias: 0.45,
+    cityRadiusScale: 0.85,
+    spaceportBonus: 2,
   },
 };
 
@@ -202,6 +224,10 @@ export function normalizeColonyTechLevel(
       return 0.30;
     case 'Mining Outpost':
       return 0.28;
+    case 'Tourism Station':
+      return 0.50;
+    case 'Trade Station':
+      return 0.52;
     default:
       return 0.35;
   }

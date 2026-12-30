@@ -42,6 +42,8 @@ const DESIGNATION_OPTIONS: Array<{ value: ColonyDesignation; label: string }> = 
   { value: 'Research Station', label: 'Research Station' },
   { value: 'Mining Outpost', label: 'Mining Outpost' },
   { value: 'Agri-World', label: 'Agri-World' },
+  { value: 'Tourism Station', label: 'Tourism Station' },
+  { value: 'Trade Station', label: 'Trade Station' },
 ];
 
 export const ColonyStatusModal: React.FC<ColonyStatusModalProps> = React.memo(

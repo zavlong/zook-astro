@@ -59,7 +59,7 @@ func buildColonyEconomy(
 	ctx colonyBodyContext,
 	rng *prng.Mulberry32,
 ) ColonyEconomyStats {
-	perCapitaMap := map[string]float64{"Capital": 26000, "Research Station": 42000, "Industrial Hub": 22000, "Mining Outpost": 36000, "Agri-World": 14500}
+	perCapitaMap := map[string]float64{"Capital": 26000, "Research Station": 42000, "Industrial Hub": 22000, "Mining Outpost": 36000, "Agri-World": 14500, "Tourism Station": 38000, "Trade Station": 46000}
 	perCapitaBase := perCapitaMap[designation]
 	if perCapitaBase == 0 {
 		perCapitaBase = 16500
@@ -77,6 +77,10 @@ func buildColonyEconomy(
 		surplusRatio = 0.06 + rng.Next()*0.15
 	case "Agri-World":
 		surplusRatio = 0.04 + rng.Next()*0.12
+	case "Tourism Station":
+		surplusRatio = 0.10 + rng.Next()*0.18
+	case "Trade Station":
+		surplusRatio = 0.14 + rng.Next()*0.20
 	case "Capital":
 		surplusRatio = 0.02 + rng.Next()*0.12
 	}
@@ -86,7 +90,7 @@ func buildColonyEconomy(
 		netPrefix = "+"
 	}
 
-	infraMap := map[string]float64{"Capital": 9, "Industrial Hub": 8, "Research Station": 6, "Agri-World": 6, "Colony": 5}
+	infraMap := map[string]float64{"Capital": 9, "Industrial Hub": 8, "Research Station": 6, "Agri-World": 6, "Colony": 5, "Tourism Station": 7, "Trade Station": 8}
 	infraBase := infraMap[designation]
 	if infraBase == 0 {
 		infraBase = 4

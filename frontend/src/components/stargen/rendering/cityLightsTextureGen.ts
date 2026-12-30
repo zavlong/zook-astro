@@ -54,6 +54,10 @@ export function getColonyCityLightConfig(
       return { intensity: 0.3, colorHex: '#f59e0b', rgb: [0.961, 0.62, 0.043] };
     case 'Research Station':
       return { intensity: 0.24, colorHex: '#7dd3fc', rgb: [0.49, 0.827, 0.988] };
+    case 'Tourism Station':
+      return { intensity: 0.48, colorHex: '#f9a8d4', rgb: [0.976, 0.659, 0.831] };
+    case 'Trade Station':
+      return { intensity: 0.56, colorHex: '#38bdf8', rgb: [0.22, 0.741, 0.973] };
     default:
       return { intensity: 0.62, colorHex: '#ffbe5c', rgb: [1.0, 0.745, 0.361] };
   }

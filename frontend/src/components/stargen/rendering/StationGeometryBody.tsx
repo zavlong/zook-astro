@@ -377,6 +377,59 @@ export const StationGeometryBody: React.FC<{
     );
   }
 
+  if (designation === 'Tourism Station') {
+    return (
+      <>
+        <mesh geometry={CORE_SPINE_GEO} material={mats.hullMat} scale={[0.82, 0.9, 0.82]} raycast={() => null} />
+        <mesh geometry={DOME_BASE_GEO} material={mats.hullMat} position={[0, 0.12, 0]} scale={[1.18, 0.85, 1.18]} raycast={() => null} />
+        <mesh geometry={BIODOME_GEO} material={mats.biodomeMat} position={[0, 0.18, 0]} scale={[1.18, 1.12, 1.18]} raycast={() => null} />
+        <mesh geometry={STROBE_GEO} material={mats.strobeMat} position={[0, 0.56, 0]} raycast={() => null} />
+        <group ref={mainRingRef} position={[0, 0.04, 0]}>
+          <mesh geometry={HAB_RING_GEO} material={mats.ringHullMat} rotation={[Math.PI * 0.5, 0, 0]} scale={0.96} raycast={() => null} />
+          <mesh geometry={AGRI_RING_GEO} material={mats.accentGlowMat} rotation={[Math.PI * 0.5, 0, 0]} scale={0.86} raycast={() => null} />
+          <mesh geometry={SPOKE_GEO} material={mats.trussMat} scale={[0.94, 0.94, 0.94]} rotation={[0, 0, Math.PI * 0.5]} raycast={() => null} />
+          <mesh geometry={SPOKE_GEO} material={mats.trussMat} scale={[0.94, 0.94, 0.94]} rotation={[Math.PI * 0.5, 0, 0]} raycast={() => null} />
+        </group>
+        <group ref={upperRingRef} position={[0, -0.22, 0]}>
+          <mesh geometry={CAPITAL_RING_GEO} material={mats.cyanGlowMat} rotation={[Math.PI * 0.5, 0, 0]} scale={1.12} raycast={() => null} />
+        </group>
+        {TRI_ANGLES.map((a, idx) => (
+          <group key={`tpod-${idx}`} rotation={[0, a, 0]}>
+            <mesh geometry={LAB_POD_GEO} material={mats.hullMat} position={[0.78, 0.04, 0]} scale={0.58} raycast={() => null} />
+          </group>
+        ))}
+        <PowerArrayWings profile={profile} mats={mats} position={[0, -0.4, 0]} scale={[0.85, 0.9, 0.85]} />
+        {overlays}
+      </>
+    );
+  }
+
+  if (designation === 'Trade Station') {
+    return (
+      <>
+        <mesh geometry={CORE_SPINE_GEO} material={mats.hullMat} scale={[1.15, 0.95, 1.15]} raycast={() => null} />
+        <mesh geometry={DOCKING_COLLAR_GEO} material={mats.trussMat} scale={[1.45, 1.25, 1.45]} raycast={() => null} />
+        <mesh geometry={COMMAND_TOWER_GEO} material={mats.hullMat} position={[0, 0.44, 0]} raycast={() => null} />
+        <mesh geometry={STROBE_GEO} material={mats.strobeMat} position={[0, 0.62, 0]} raycast={() => null} />
+        {HEX_ANGLES.map((a, idx) => (
+          <group key={`tbay-${idx}`} rotation={[0, a, 0]}>
+            <mesh geometry={DOCK_BAY_GEO} material={mats.hullMat} position={[0.38, 0, 0]} rotation={[0, 0, Math.PI * 0.5]} scale={[1.15, 1.35, 1.15]} raycast={() => null} />
+            <mesh geometry={DOCK_ACCENT_GEO} material={mats.cyanGlowMat} position={[0.48, 0, 0]} rotation={[0, Math.PI * 0.5, 0]} scale={1.18} raycast={() => null} />
+          </group>
+        ))}
+        <group ref={mainRingRef} position={[0, 0.14, 0]}>
+          <mesh geometry={HAB_RING_GEO} material={mats.ringHullMat} rotation={[Math.PI * 0.5, 0, 0]} scale={1.06} raycast={() => null} />
+          <mesh geometry={SPOKE_GEO} material={mats.trussMat} scale={[1.05, 1.05, 1.05]} rotation={[0, 0, Math.PI * 0.5]} raycast={() => null} />
+        </group>
+        <group ref={upperRingRef} position={[0, -0.18, 0]}>
+          <mesh geometry={HAB_RING_GEO} material={mats.accentGlowMat} rotation={[Math.PI * 0.5, 0, 0]} scale={[0.92, 0.92, 0.45]} raycast={() => null} />
+        </group>
+        <PowerArrayWings profile={profile} mats={mats} position={[0, -0.44, 0]} scale={[0.95, 0.9, 0.95]} />
+        {overlays}
+      </>
+    );
+  }
+
   // Colony & Capital
   const dockAngles = profile.popClass === 0 ? OPP_ANGLES : DOCK_ANGLES;
   return (

@@ -228,3 +228,35 @@ func TestZoneBodyCustomAppearanceJSONRoundTrip(t *testing.T) {
 		t.Fatalf("IceCapSize did not round-trip: %v", decoded.IceCapSize)
 	}
 }
+
+func TestTourismAndTradeStationReports(t *testing.T) {
+	emp := SectorEmpire{
+		ID:         "civ-trade",
+		Name:       "Meridian League",
+		Color:      "#38bdf8",
+		Phenotype:  AlienPhenotypes["humanoid"],
+		Government: EmpireGovernments["democracy"],
+	}
+	pBar := 1.0
+	cov := 70.0
+	planet := ZoneBody{
+		Kind:         "planet",
+		PlanetClass:  "Ocean World",
+		MassEarth:    1.2,
+		RadiusEarth:  1.1,
+		GravityG:     1.0,
+		RockFrac:     0.6,
+		SurfaceTempK: 290,
+		PressureBar:  &pBar,
+		Hydrosphere:  &Hydrosphere{State: "Liquid Oceans", Solvent: "H2O", CoveragePct: &cov},
+	}
+
+	tour := GenerateColonyStatusReport(ColonyClaimInfo{Empire: emp, Key: "SYS-T1", Designation: "Tourism Station"}, planet, nil, "Solis III")
+	trade := GenerateColonyStatusReport(ColonyClaimInfo{Empire: emp, Key: "SYS-T2", Designation: "Trade Station"}, planet, nil, "Solis IV")
+	if tour.StationArchetype != "Orbital Panorama Resort & Vista Ring" || len(tour.Tech.Breakthroughs) < 3 {
+		t.Fatalf("unexpected Tourism Station report: %+v", tour)
+	}
+	if trade.StationArchetype != "Interstellar Free-Port & Cargo Exchange" || len(trade.Tech.Breakthroughs) < 3 {
+		t.Fatalf("unexpected Trade Station report: %+v", trade)
+	}
+}

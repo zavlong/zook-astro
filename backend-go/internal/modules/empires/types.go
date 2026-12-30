@@ -96,6 +96,10 @@ var ValidDesignations = map[string]string{
 	"ecumenopolis":     "Ecumenopolis",
 	"industrial hub":   "Industrial Hub",
 	"agri-world":       "Agri-World",
+	"tourism":          "Tourism Station",
+	"tourism station":  "Tourism Station",
+	"trade":            "Trade Station",
+	"trade station":    "Trade Station",
 }
 
 // NormalizeDesignation canonicalizes a colony designation string.

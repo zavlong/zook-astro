@@ -89,9 +89,11 @@ export function getDesignationScaleMult(designation: ColonyDesignation): number 
     case 'Capital':
       return 0.21;
     case 'Industrial Hub':
+    case 'Trade Station':
       return 0.17;
     case 'Research Station':
     case 'Agri-World':
+    case 'Tourism Station':
       return 0.16;
     case 'Mining Outpost':
     case 'Colony':

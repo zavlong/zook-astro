@@ -24,7 +24,9 @@ export type ColonyRole =
   | 'industrial_hub'
   | 'mining_station'
   | 'research_station'
-  | 'energy_station';
+  | 'energy_station'
+  | 'tourism_station'
+  | 'trade_station';
 
 export type ResourceKey =
   | 'energy'
@@ -62,6 +64,8 @@ export interface HabitabilityPlanetEnv {
   nearGasGiant?: boolean;
   /** True when the planet has a planetary ring system (boosts mining stations). */
   hasRings?: boolean;
+  /** True when the planet hosts an active biosphere (boosts tourism stations). */
+  hasBiosphere?: boolean;
   nonAqueousLiquids: NonAqueousLiquid[];
 }
 

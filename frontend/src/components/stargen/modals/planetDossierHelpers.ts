@@ -43,6 +43,8 @@ export const COLONY_DESIGNATIONS: { id: ColonyDesignation; label: string; desc: 
   { id: 'Research Station', label: 'Research Station', desc: 'Planetary science labs, observatories, and xenology' },
   { id: 'Industrial Hub', label: 'Industrial Hub', desc: 'Heavy manufacturing, orbital foundries, and shipyards' },
   { id: 'Agri-World', label: 'Agri-World', desc: 'Hydroponics, vast planetary farms, and biosphere harvests' },
+  { id: 'Tourism Station', label: 'Tourism Station', desc: 'Orbital vista resorts, scenic domes, and leisure promenades' },
+  { id: 'Trade Station', label: 'Trade Station', desc: 'Interstellar free-port, bulk freight hub, and market exchange' },
 ];
 
 export function usePlanetDossierData(params: {

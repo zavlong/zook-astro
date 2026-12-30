@@ -146,6 +146,10 @@ func GetStationArchetypeLabel(designation string) string {
 		return "Orbital Drydock Shipyard & Foundry"
 	case "Agri-World":
 		return "Orbital Hydroponic Bio-Dome Hub"
+	case "Tourism Station":
+		return "Orbital Panorama Resort & Vista Ring"
+	case "Trade Station":
+		return "Interstellar Free-Port & Cargo Exchange"
 	default:
 		return "Stanford Torus Ring Station"
 	}
@@ -158,6 +162,8 @@ var callsignNouns = map[string][]string{
 	"Research Station": {"Observatory", "Array", "Archive", "Prism", "Lens", "Nexus"},
 	"Industrial Hub":   {"Drydock", "Forge", "Gantry", "Works", "Anvil", "Yard"},
 	"Agri-World":       {"Arbor", "Canopy", "Verdant", "Bio-Ring", "Terrace", "Silo"},
+	"Tourism Station":  {"Vista", "Promenade", "Belvedere", "Solarium", "Resort", "Pavilion"},
+	"Trade Station":    {"Exchange", "Freeport", "Bazaar", "Concourse", "Hub", "Emporium"},
 }
 
 var callsignSuffixes = []string{"Prime", "Alpha", "I", "01", "Central", "Station", "High", "Beacon"}
@@ -169,6 +175,8 @@ var techPoolByDes = map[string][]string{
 	"Research Station": {"Gravitational Interferometry", "Xeno-Biosphere Containment", "Sub-Planck Sensor Array", "Cryo-Sample Sequencing", "Deep-Core Tomography", "Quantum Simulation Clusters"},
 	"Industrial Hub":   {"Orbital Keel Drydocks", "Zero-G Alloy Sintering", "Magnetic Crane Gantries", "Bulk Matter Replicators", "Automated Freight Rings", "High-Temp Foundry Shields"},
 	"Agri-World":       {"Photonic Hydroponic Domes", "Synthetic Nitrogen Fixing", "Algal Protein Bioreactors", "Orbital Climate Mirrors", "Pollinator Drone Swarms", "Cryo-Grain Preservation"},
+	"Tourism Station":  {"Zero-G Panorama Concourses", "Sub-Orbital Pleasure Shuttles", "Holographic Vista Domes", "Adaptive Gravity Suites", "Cryo-Spa Bio-Pavilions", "Orbital Aurora Viewing Arrays"},
+	"Trade Station":    {"Automated Bulk Cargo Berths", "Subspace Clearinghouse Ledgers", "Modular Freight Transfer Rings", "Zero-G Customs Scanners", "Deep-Space Fuel Depot Tethers", "High-Frequency Market Relays"},
 }
 
 func computeColonyHabitabilityPct(

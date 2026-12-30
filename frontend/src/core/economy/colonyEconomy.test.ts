@@ -475,4 +475,77 @@ describe('Colony population, productivity, semi-log economy & system rollup', ()
     expect(extractPlanetEnvFromBody(ringedBody, moonBody).hasRings).toBe(false);
     expect(extractPlanetEnvFromBody({ ...ringedBody, rings: null, ringSystem: null } as unknown as RealisticPlanetBody).hasRings).toBe(false);
   });
+
+  it('supports Tourism Station and Trade Station roles, population floors, scenic/hub multipliers & resource factors', () => {
+    expect(mapDesignationToColonyRole('Tourism Station')).toBe('tourism_station');
+    expect(mapDesignationToColonyRole('Trade Station')).toBe('trade_station');
+
+    expect(computeColonyPopulation('tourism_station', 0, 0)).toBeCloseTo(0.008, 5);
+    expect(computeColonyPopulation('tourism_station', 1, 1)).toBeCloseTo(0.030, 5);
+    expect(computeColonyPopulation('trade_station', 0, 0)).toBeCloseTo(0.010, 5);
+    expect(computeColonyPopulation('trade_station', 1, 1)).toBeCloseTo(0.030, 5);
+
+    const drabBarren: HabitabilityPlanetEnv = {
+      ...EARTH_ENV,
+      isBarren: true,
+      totalPressureAtm: 0,
+      hasRings: false,
+      hasBiosphere: false,
+      isOceanWorld: false,
+      isGasGiant: false,
+      ironContent: 0.2,
+    };
+    const scenicParadise: HabitabilityPlanetEnv = {
+      ...EARTH_ENV,
+      hasRings: true,
+      hasBiosphere: true,
+      isOceanWorld: true,
+      nearGasGiant: true,
+    };
+    const barrenTour = spawnColony({
+      id: 'tour-barren',
+      role: 'tourism_station',
+      planet: drabBarren,
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.5,
+      rngValue: 0.5,
+    });
+    const paradiseTour = spawnColony({
+      id: 'tour-paradise',
+      role: 'tourism_station',
+      planet: scenicParadise,
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.5,
+      rngValue: 0.5,
+    });
+    expect(paradiseTour.economy.prodMult).toBeGreaterThan(barrenTour.economy.prodMult * 3);
+    expect(paradiseTour.economy.efficiencyFactors.resourceLabel).toBe('Rings + Biosphere');
+    expect(barrenTour.economy.efficiencyFactors.resourceLabel).toBe('Frontier');
+
+    const tradeHubEnv: HabitabilityPlanetEnv = {
+      ...EARTH_ENV,
+      isGasGiant: true,
+      hasRings: true,
+      ironContent: 0.8,
+    };
+    const tradeStandard = spawnColony({
+      id: 'trade-std',
+      role: 'trade_station',
+      planet: drabBarren,
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.5,
+      rngValue: 0.5,
+    });
+    const tradeHub = spawnColony({
+      id: 'trade-hub',
+      role: 'trade_station',
+      planet: tradeHubEnv,
+      speciesHomeworld: EARTH_HOMEWORLD,
+      techLevel: 0.5,
+      rngValue: 0.5,
+    });
+    expect(tradeHub.economy.prodMult).toBeGreaterThan(tradeStandard.economy.prodMult * 1.8);
+    expect(tradeHub.economy.efficiencyFactors.resourceLabel).toBe('Gas Depot + Ring Port');
+    expect(tradeStandard.economy.efficiencyFactors.resourceLabel).toBe('Standard Route');
+  });
 });
