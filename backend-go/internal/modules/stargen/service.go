@@ -133,13 +133,14 @@ func (s *Service) CreateOverride(ctx context.Context, actor contracts.Principal,
 }
 
 // GetResolvedSystem loads a saved override, regenerates the base system from seed + params,
-// and deep-merges the saved override delta on top.
-func (s *Service) GetResolvedSystem(ctx context.Context, actor contracts.Principal, systemKey string) (ResolvedSystemResponse, error) {
+// and deep-merges the saved override delta on top. When galaxyID is non-empty, lookup
+// is strictly scoped to (galaxy_id, system_key).
+func (s *Service) GetResolvedSystem(ctx context.Context, actor contracts.Principal, systemKey, galaxyID string) (ResolvedSystemResponse, error) {
 	key := strings.TrimSpace(systemKey)
 	if key == "" {
 		return ResolvedSystemResponse{}, fmt.Errorf("%w: system key is required", ErrInvalidInput)
 	}
-	rec, found, err := s.store.GetByKey(ctx, actor, key)
+	rec, found, err := s.store.GetByKey(ctx, actor, key, strings.TrimSpace(galaxyID))
 	if err != nil {
 		return ResolvedSystemResponse{}, err
 	}
@@ -159,7 +160,7 @@ func (s *Service) GetResolvedSystem(ctx context.Context, actor contracts.Princip
 }
 
 // UpdateOverride applies an optimistic-concurrency update (409 Conflict on version mismatch).
-func (s *Service) UpdateOverride(ctx context.Context, actor contracts.Principal, systemKey string, in UpdateOverrideInput) (SystemOverride, error) {
+func (s *Service) UpdateOverride(ctx context.Context, actor contracts.Principal, systemKey, scopeGalaxyID string, in UpdateOverrideInput) (SystemOverride, error) {
 	if !actor.IsAuthenticated() && !actor.IsPlatformAdmin() {
 		return SystemOverride{}, ErrForbidden
 	}
@@ -200,7 +201,7 @@ func (s *Service) UpdateOverride(ctx context.Context, actor contracts.Principal,
 		patch.IsPublic = *in.IsPublic
 	}
 
-	updated, err := s.store.Update(ctx, actor, key, expVer, patch, updateGalaxy, updateSeed, updateParams, updateOverride, updatePublic)
+	updated, err := s.store.Update(ctx, actor, key, strings.TrimSpace(scopeGalaxyID), expVer, patch, updateGalaxy, updateSeed, updateParams, updateOverride, updatePublic)
 	if err != nil {
 		return SystemOverride{}, err
 	}
@@ -216,8 +217,8 @@ func (s *Service) UpdateOverride(ctx context.Context, actor contracts.Principal,
 	return updated, nil
 }
 
-// DeleteOverride removes a saved override, optionally enforcing expectedVersion.
-func (s *Service) DeleteOverride(ctx context.Context, actor contracts.Principal, systemKey string, expectedVersion *int) error {
+// DeleteOverride removes a saved override, optionally enforcing expectedVersion and galaxyId scope.
+func (s *Service) DeleteOverride(ctx context.Context, actor contracts.Principal, systemKey, galaxyID string, expectedVersion *int) error {
 	if !actor.IsAuthenticated() && !actor.IsPlatformAdmin() {
 		return ErrForbidden
 	}
@@ -225,7 +226,7 @@ func (s *Service) DeleteOverride(ctx context.Context, actor contracts.Principal,
 	if key == "" {
 		return fmt.Errorf("%w: system key is required", ErrInvalidInput)
 	}
-	deleted, err := s.store.Delete(ctx, actor, key, expectedVersion)
+	deleted, err := s.store.Delete(ctx, actor, key, strings.TrimSpace(galaxyID), expectedVersion)
 	if err != nil {
 		return err
 	}

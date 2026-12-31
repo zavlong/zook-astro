@@ -47,6 +47,29 @@ func (s *Service) CreateGalaxy(ctx context.Context, actor contracts.Principal, i
 	if !ok {
 		return Galaxy{}, fmt.Errorf("%w: invalid visibility", ErrInvalidInput)
 	}
+	stage, ok := NormalizeCampaignStage(in.CampaignStage)
+	if !ok {
+		return Galaxy{}, fmt.Errorf("%w: invalid campaignStage", ErrInvalidInput)
+	}
+	stardate := DefaultStardate
+	if in.CurrentStardate != nil {
+		if *in.CurrentStardate < 0 {
+			return Galaxy{}, fmt.Errorf("%w: currentStardate must be >= 0", ErrInvalidInput)
+		}
+		stardate = *in.CurrentStardate
+	}
+	turnCfg := DefaultTurnConfig()
+	if in.TurnConfig != nil {
+		var err error
+		turnCfg, err = NormalizeTurnConfig(*in.TurnConfig)
+		if err != nil {
+			return Galaxy{}, err
+		}
+	}
+	isMultiplayer := vis == VisibilityLobby
+	if in.IsMultiplayer != nil {
+		isMultiplayer = *in.IsMultiplayer
+	}
 	maxPlayers := in.MaxPlayers
 	if maxPlayers <= 0 {
 		maxPlayers = DefaultMaxPlayers
@@ -65,6 +88,8 @@ func (s *Service) CreateGalaxy(ctx context.Context, actor contracts.Principal, i
 	gal := Galaxy{
 		ID: uuid.NewString(), OwnerUserID: actor.UserID, OrgID: orgID,
 		Name: name, Seed: in.Seed, Mode: mode,
+		CampaignStage: stage, IsMultiplayer: isMultiplayer,
+		CurrentStardate: stardate, TurnConfig: turnCfg,
 		Config: cloneMap(in.Config), QuantizerMap: cloneMap(in.QuantizerMap),
 		IsPublic: in.IsPublic || vis == VisibilityPublic, Visibility: vis,
 		InviteCode: code, MaxPlayers: maxPlayers,
@@ -140,6 +165,29 @@ func (s *Service) UpdateGalaxy(ctx context.Context, actor contracts.Principal, g
 			return Galaxy{}, fmt.Errorf("%w: invalid mode", ErrInvalidInput)
 		}
 		existing.Mode = mode
+	}
+	if in.CampaignStage != nil {
+		stage, ok := NormalizeCampaignStage(*in.CampaignStage)
+		if !ok {
+			return Galaxy{}, fmt.Errorf("%w: invalid campaignStage", ErrInvalidInput)
+		}
+		existing.CampaignStage = stage
+	}
+	if in.IsMultiplayer != nil {
+		existing.IsMultiplayer = *in.IsMultiplayer
+	}
+	if in.CurrentStardate != nil {
+		if *in.CurrentStardate < 0 {
+			return Galaxy{}, fmt.Errorf("%w: currentStardate must be >= 0", ErrInvalidInput)
+		}
+		existing.CurrentStardate = *in.CurrentStardate
+	}
+	if in.TurnConfig != nil {
+		norm, err := NormalizeTurnConfig(*in.TurnConfig)
+		if err != nil {
+			return Galaxy{}, err
+		}
+		existing.TurnConfig = norm
 	}
 	if in.Config != nil {
 		existing.Config = cloneMap(in.Config)
