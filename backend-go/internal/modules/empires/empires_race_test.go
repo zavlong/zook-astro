@@ -417,3 +417,20 @@ func TestAlliancesDiplomacyExportImportAndEvents(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeDesignationIncludesStations(t *testing.T) {
+	cases := map[string]string{
+		"tourism":         "Tourism Station",
+		"Tourism Station": "Tourism Station",
+		"trade":           "Trade Station",
+		"Trade Station":   "Trade Station",
+		"energy":          "Energy Station",
+		"Energy Station":  "Energy Station",
+	}
+	for in, want := range cases {
+		got, ok := NormalizeDesignation(in)
+		if !ok || got != want {
+			t.Fatalf("NormalizeDesignation(%q) = (%q, %v), want (%q, true)", in, got, ok, want)
+		}
+	}
+}

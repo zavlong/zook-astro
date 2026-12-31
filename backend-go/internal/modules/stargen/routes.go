@@ -102,7 +102,8 @@ func RegisterRoutes(mux *http.ServeMux, svc *Service, auth contracts.AuthContext
 	// Load seed + regenerate + apply saved override (permits public read if is_public = true).
 	mux.HandleFunc("GET /api/stargen/systems/{key}", func(w http.ResponseWriter, r *http.Request) {
 		p, _ := contracts.ResolvePrincipal(r.Context(), auth)
-		resolved, err := svc.GetResolvedSystem(r.Context(), p, r.PathValue("key"))
+		galaxyID := strings.TrimSpace(r.URL.Query().Get("galaxyId"))
+		resolved, err := svc.GetResolvedSystem(r.Context(), p, r.PathValue("key"), galaxyID)
 		if err != nil {
 			writeDomainErr(w, err)
 			return
@@ -127,7 +128,8 @@ func RegisterRoutes(mux *http.ServeMux, svc *Service, auth contracts.AuthContext
 				in.ExpectedVersion = &parsed
 			}
 		}
-		updated, err := svc.UpdateOverride(r.Context(), p, r.PathValue("key"), in)
+		galaxyID := strings.TrimSpace(r.URL.Query().Get("galaxyId"))
+		updated, err := svc.UpdateOverride(r.Context(), p, r.PathValue("key"), galaxyID, in)
 		if err != nil {
 			writeDomainErr(w, err)
 			return
@@ -135,7 +137,7 @@ func RegisterRoutes(mux *http.ServeMux, svc *Service, auth contracts.AuthContext
 		writeJSON(w, http.StatusOK, map[string]any{"system": updated})
 	}))
 
-	// Delete override (supports optional expectedVersion query param or If-Match header).
+	// Delete override (supports optional galaxyId and expectedVersion query params or If-Match header).
 	mux.HandleFunc("DELETE /api/stargen/systems/{key}", requireAuth(func(w http.ResponseWriter, r *http.Request, p contracts.Principal) {
 		var expVer *int
 		rawVer := strings.TrimSpace(r.URL.Query().Get("expectedVersion"))
@@ -150,7 +152,8 @@ func RegisterRoutes(mux *http.ServeMux, svc *Service, auth contracts.AuthContext
 			}
 			expVer = &parsed
 		}
-		if err := svc.DeleteOverride(r.Context(), p, r.PathValue("key"), expVer); err != nil {
+		galaxyID := strings.TrimSpace(r.URL.Query().Get("galaxyId"))
+		if err := svc.DeleteOverride(r.Context(), p, r.PathValue("key"), galaxyID, expVer); err != nil {
 			writeDomainErr(w, err)
 			return
 		}

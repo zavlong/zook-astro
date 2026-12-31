@@ -13,10 +13,12 @@ import (
 
 // MemoryStore is a thread-safe in-memory Store mirroring PostgreSQL FORCE RLS rules.
 type MemoryStore struct {
-	mu           sync.RWMutex
-	galaxies     map[string]Galaxy
-	byInviteCode map[string]string
-	members      map[string]map[string]GalaxyMember // galaxyID -> userID -> member
+	mu             sync.RWMutex
+	galaxies       map[string]Galaxy
+	byInviteCode   map[string]string
+	members        map[string]map[string]GalaxyMember       // galaxyID -> userID -> member
+	checkpoints    map[string]map[string]CampaignCheckpoint // galaxyID -> cpID -> checkpoint
+	sandboxImports map[string]SandboxImportBundle           // galaxyID -> imported sandbox records
 }
 
 var _ Store = (*MemoryStore)(nil)
@@ -24,9 +26,11 @@ var _ Store = (*MemoryStore)(nil)
 // NewMemoryStore constructs an empty in-memory galaxies store.
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
-		galaxies:     make(map[string]Galaxy),
-		byInviteCode: make(map[string]string),
-		members:      make(map[string]map[string]GalaxyMember),
+		galaxies:       make(map[string]Galaxy),
+		byInviteCode:   make(map[string]string),
+		members:        make(map[string]map[string]GalaxyMember),
+		checkpoints:    make(map[string]map[string]CampaignCheckpoint),
+		sandboxImports: make(map[string]SandboxImportBundle),
 	}
 }
 
@@ -49,6 +53,15 @@ func (m *MemoryStore) CreateGalaxy(_ context.Context, _ contracts.Principal, g G
 		g.CreatedAt = now
 	}
 	g.UpdatedAt = now
+	if g.LastPlayedAt.IsZero() {
+		g.LastPlayedAt = now
+	}
+	if g.CampaignStage == "" {
+		g.CampaignStage = StageSpace
+	}
+	if g.TurnConfig.Mode == "" {
+		g.TurnConfig = DefaultTurnConfig()
+	}
 	g.Config = cloneMap(g.Config)
 	g.QuantizerMap = cloneMap(g.QuantizerMap)
 	g.Ruleset = cloneMap(g.Ruleset)
@@ -57,15 +70,7 @@ func (m *MemoryStore) CreateGalaxy(_ context.Context, _ contracts.Principal, g G
 	m.galaxies[g.ID] = g
 	m.byInviteCode[g.InviteCode] = g.ID
 
-	owner.GalaxyID = g.ID
-	if owner.UserID == "" {
-		owner.UserID = g.OwnerUserID
-	}
-	if owner.Role == "" {
-		owner.Role = RoleOwner
-	}
-	owner.JoinedAt = now
-	owner.LastSeenAt = now
+	owner = normalizeNewMember(g.ID, owner, g.OwnerUserID, RoleOwner, now)
 	m.members[g.ID] = map[string]GalaxyMember{owner.UserID: owner}
 
 	out := cloneGalaxy(g)
@@ -137,9 +142,25 @@ func (m *MemoryStore) UpdateGalaxy(_ context.Context, actor contracts.Principal,
 		updated.InviteCode = existing.InviteCode
 	}
 
+	now := time.Now().UTC()
 	updated.OwnerUserID = existing.OwnerUserID
 	updated.CreatedAt = existing.CreatedAt
-	updated.UpdatedAt = time.Now().UTC()
+	updated.UpdatedAt = now
+	if updated.LastPlayedAt.IsZero() {
+		updated.LastPlayedAt = existing.LastPlayedAt
+		if updated.LastPlayedAt.IsZero() {
+			updated.LastPlayedAt = now
+		}
+	}
+	if updated.CampaignStage == "" {
+		updated.CampaignStage = existing.CampaignStage
+	}
+	if updated.TurnConfig.Mode == "" {
+		updated.TurnConfig = existing.TurnConfig
+		if updated.TurnConfig.Mode == "" {
+			updated.TurnConfig = DefaultTurnConfig()
+		}
+	}
 	updated.Config = cloneMap(updated.Config)
 	updated.QuantizerMap = cloneMap(updated.QuantizerMap)
 	updated.Ruleset = cloneMap(updated.Ruleset)
@@ -165,6 +186,8 @@ func (m *MemoryStore) DeleteGalaxy(_ context.Context, actor contracts.Principal,
 	delete(m.byInviteCode, g.InviteCode)
 	delete(m.galaxies, g.ID)
 	delete(m.members, g.ID)
+	delete(m.checkpoints, g.ID)
+	delete(m.sandboxImports, g.ID)
 	return nil
 }
 
@@ -177,7 +200,10 @@ func (m *MemoryStore) GetMember(_ context.Context, actor contracts.Principal, ga
 		return GalaxyMember{}, false, nil
 	}
 	mem, exists := m.members[g.ID][strings.TrimSpace(userID)]
-	return mem, exists, nil
+	if !exists {
+		return GalaxyMember{}, false, nil
+	}
+	return cloneMember(mem), true, nil
 }
 
 func (m *MemoryStore) ListMembers(_ context.Context, actor contracts.Principal, galaxyID string) ([]GalaxyMember, error) {
@@ -193,7 +219,7 @@ func (m *MemoryStore) ListMembers(_ context.Context, actor contracts.Principal, 
 	}
 	list := make([]GalaxyMember, 0, len(m.members[g.ID]))
 	for _, mem := range m.members[g.ID] {
-		list = append(list, mem)
+		list = append(list, cloneMember(mem))
 	}
 	sort.Slice(list, func(i, j int) bool {
 		if list[i].JoinedAt.Equal(list[j].JoinedAt) {
@@ -232,26 +258,24 @@ func (m *MemoryStore) JoinByInviteCode(_ context.Context, actor contracts.Princi
 		memMap[actor.UserID] = existing
 		out := cloneGalaxy(g)
 		out.MemberCount = len(memMap)
-		return out, existing, false, nil
+		return out, cloneMember(existing), false, nil
 	}
 
 	if len(memMap) >= g.MaxPlayers {
 		return Galaxy{}, GalaxyMember{}, false, ErrLobbyFull
 	}
 
-	joined := GalaxyMember{
-		GalaxyID:   g.ID,
-		UserID:     actor.UserID,
-		Role:       role,
-		EmpireID:   strings.TrimSpace(empireID),
-		JoinedAt:   now,
-		LastSeenAt: now,
-	}
+	joined := normalizeNewMember(g.ID, GalaxyMember{
+		GalaxyID: g.ID,
+		UserID:   actor.UserID,
+		Role:     role,
+		EmpireID: strings.TrimSpace(empireID),
+	}, actor.UserID, role, now)
 	memMap[actor.UserID] = joined
 
 	out := cloneGalaxy(g)
 	out.MemberCount = len(memMap)
-	return out, joined, true, nil
+	return out, cloneMember(joined), true, nil
 }
 
 func (m *MemoryStore) RotateInviteCode(_ context.Context, actor contracts.Principal, galaxyID, newCode string) (Galaxy, error) {
@@ -300,7 +324,9 @@ func (m *MemoryStore) UpdateSnapshot(_ context.Context, actor contracts.Principa
 	if snapshotMeta != nil {
 		g.SnapshotMeta = cloneMap(snapshotMeta)
 	}
-	g.UpdatedAt = time.Now().UTC()
+	now := time.Now().UTC()
+	g.UpdatedAt = now
+	g.LastPlayedAt = now
 	m.galaxies[g.ID] = g
 
 	out := cloneGalaxy(g)
@@ -368,10 +394,35 @@ func (m *MemoryStore) canManageLocked(actor contracts.Principal, g Galaxy) bool 
 	return ok && (mem.Role == RoleOwner || mem.Role == RoleOfficer)
 }
 
+func normalizeNewMember(galaxyID string, mem GalaxyMember, fallbackUserID, fallbackRole string, now time.Time) GalaxyMember {
+	mem.GalaxyID = galaxyID
+	if mem.UserID == "" {
+		mem.UserID = fallbackUserID
+	}
+	if mem.Role == "" {
+		mem.Role = fallbackRole
+	}
+	if mem.LastScale == "" {
+		mem.LastScale = ScaleGalaxy
+	}
+	mem.LastSurfacePose = cloneMap(mem.LastSurfacePose)
+	mem.JoinedAt = now
+	mem.LastSeenAt = now
+	return mem
+}
+
 func cloneGalaxy(g Galaxy) Galaxy {
 	g.Config = cloneMap(g.Config)
 	g.QuantizerMap = cloneMap(g.QuantizerMap)
 	g.Ruleset = cloneMap(g.Ruleset)
 	g.SnapshotMeta = cloneMap(g.SnapshotMeta)
 	return g
+}
+
+func cloneMember(m GalaxyMember) GalaxyMember {
+	if m.LastScale == "" {
+		m.LastScale = ScaleGalaxy
+	}
+	m.LastSurfacePose = cloneMap(m.LastSurfacePose)
+	return m
 }

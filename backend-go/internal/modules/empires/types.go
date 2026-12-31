@@ -100,6 +100,8 @@ var ValidDesignations = map[string]string{
 	"tourism station":  "Tourism Station",
 	"trade":            "Trade Station",
 	"trade station":    "Trade Station",
+	"energy":           "Energy Station",
+	"energy station":   "Energy Station",
 }
 
 // NormalizeDesignation canonicalizes a colony designation string.
