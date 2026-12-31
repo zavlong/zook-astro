@@ -1,9 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   AU_METERS,
+  EARTH_ORBITAL_VELOCITY_MS,
+  advanceDummyPlanetCoord,
   computeBenchmarkEtas,
+  computeOrbitalTransitProfile,
   computeTransitProfile,
   deriveShipKinematics,
+  keplerAngularSpeedRadPerMonth,
+  keplerCircularVelocityMs,
+  predictDummyPlanetArrival,
   sampleTransitMotion,
   STANDARD_GRAVITY,
 } from './propulsion';
@@ -145,5 +151,79 @@ describe('Hard-sci-fi propulsion & minimum-time transit solver', () => {
     expect(braking.phase).toBe('brake');
     expect(braking.plumeOn).toBe(true);
     expect(braking.flipped).toBe(true);
+  });
+
+  it('computes Keplerian dummy-planet co-orbiting and circular orbital velocity at 1 AU', () => {
+    const omega1AU = keplerAngularSpeedRadPerMonth(1.0, 1.0);
+    expect(omega1AU).toBeCloseTo((Math.PI * 2) / 12, 8);
+
+    const start = { xAU: 1.0, zAU: 0.0 };
+    const halfOrbit = advanceDummyPlanetCoord(start, 6, 1.0);
+    expect(halfOrbit.xAU).toBeCloseTo(-1.0, 6);
+    expect(halfOrbit.zAU).toBeCloseTo(0.0, 6);
+
+    const fullOrbit = advanceDummyPlanetCoord(start, 12, 1.0);
+    expect(fullOrbit.xAU).toBeCloseTo(1.0, 6);
+    expect(fullOrbit.zAU).toBeCloseTo(0.0, 6);
+    expect(Math.hypot(fullOrbit.xAU, fullOrbit.zAU)).toBeCloseTo(1.0, 6);
+
+    const vel = keplerCircularVelocityMs(start, 1.0);
+    expect(vel.speedMs).toBeCloseTo(EARTH_ORBITAL_VELOCITY_MS, 2);
+    expect(vel.speedMs).toBeCloseTo(29_785, -1);
+    expect(vel.vx).toBeCloseTo(0, 4);
+    expect(vel.vz).toBeCloseTo(vel.speedMs, 4);
+
+    const pred = predictDummyPlanetArrival({ xAU: 0, zAU: 1 }, 3, 1.0);
+    expect(pred.predictedTargetAU.xAU).toBeCloseTo(-1, 6);
+    expect(pred.predictedTargetAU.zAU).toBeCloseTo(0, 6);
+    expect(pred.deltaAngleRad).toBeCloseTo(Math.PI / 2, 6);
+  });
+
+  it('matches arrival orbital velocity so braking uses strictly less delta-v and time', () => {
+    const d = 0.5 * AU_METERS;
+    const a = 0.04;
+    const dv = 120_000;
+    const vArr = 29_785;
+
+    const restStop = computeTransitProfile(d, a, dv, false, { arrivalVelocityMs: 0 });
+    const orbitMatch = computeTransitProfile(d, a, dv, false, { arrivalVelocityMs: vArr });
+
+    expect(orbitMatch.brakeTime).toBeLessThan(restStop.brakeTime);
+    expect(orbitMatch.etaSeconds).toBeLessThan(restStop.etaSeconds);
+    expect(orbitMatch.peakVelocity).toBeGreaterThan(restStop.peakVelocity);
+
+    // Continuity at brachistochrone crossover with vArr > 0
+    const vCross = Math.sqrt((2 * d * a * a + a * vArr * vArr) / (2 * a));
+    const dvCross = vCross + Math.max(0, vCross - vArr);
+    const below = computeTransitProfile(d, a, dvCross * 0.99999, false, { arrivalVelocityMs: vArr });
+    const exact = computeTransitProfile(d, a, dvCross, false, { arrivalVelocityMs: vArr });
+    expect(below.regime).toBe('burn_coast_brake');
+    expect(exact.regime).toBe('brachistochrone');
+    expect(Math.abs(below.etaSeconds - exact.etaSeconds) / exact.etaSeconds).toBeLessThan(1e-4);
+
+    // Continuity at dv === vArr (cannot yet reach vArr -> zero brake needed)
+    const atVArr = computeTransitProfile(d, a, vArr, false, { arrivalVelocityMs: vArr });
+    const aboveVArr = computeTransitProfile(d, a, vArr * 1.0001, false, { arrivalVelocityMs: vArr });
+    expect(atVArr.brakeTime).toBe(0);
+    expect(Math.abs(atVArr.etaSeconds - aboveVArr.etaSeconds) / atVArr.etaSeconds).toBeLessThan(1e-3);
+
+    // Sampled motion arrives at progressFrac ≈ 1 with final speed ≈ vArr
+    const end = sampleTransitMotion(orbitMatch, 1, d, a);
+    expect(end.progressFrac).toBeCloseTo(1, 4);
+    expect(end.velocityMs).toBeCloseTo(vArr, 0);
+
+    // Prograde orbital approach via computeOrbitalTransitProfile saves braking time & delta-v vs zero-stop
+    const prograde = computeOrbitalTransitProfile(
+      { xAU: 1.0, zAU: -0.25 },
+      { xAU: 1.0, zAU: 0.0 },
+      a,
+      300_000,
+      { starMassSolar: 1.0 }
+    );
+    const zeroStop = computeTransitProfile(prograde.distanceM, a, 300_000, false);
+    expect(prograde.arrivalVelocityProjectedMs).toBeCloseTo(EARTH_ORBITAL_VELOCITY_MS, 0);
+    expect(prograde.profile.brakeTime).toBeLessThan(zeroStop.brakeTime);
+    expect(prograde.profile.deltaVUsed).toBeLessThan(zeroStop.deltaVUsed);
+    expect(prograde.profile.arrivalOrbitalSpeedMs).toBeCloseTo(EARTH_ORBITAL_VELOCITY_MS, 0);
   });
 });

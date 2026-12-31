@@ -11,6 +11,131 @@ export const SECONDS_PER_DAY = 86_400;
 export const SECONDS_PER_MONTH = 30.4375 * SECONDS_PER_DAY;
 export const BENCHMARK_DISTANCES_AU = [0.1, 1.0, 10.0] as const;
 
+export const SOLAR_MU_M3_S2 = 1.3271244e20;
+export const SOLAR_MASS_TONNES = 1.98847e27;
+export const EARTH_ORBITAL_VELOCITY_MS = Math.sqrt(SOLAR_MU_M3_S2 / AU_METERS);
+
+export interface PlanarCoordAU {
+  xAU: number;
+  zAU: number;
+}
+
+export interface OrbitalVelocitySample {
+  vx: number;
+  vz: number;
+  speedMs: number;
+  radiusAU: number;
+}
+
+export interface DummyPlanetArrivalPrediction {
+  predictedTargetAU: PlanarCoordAU;
+  orbitalVelocityMs: number;
+  deltaAngleRad: number;
+  radiusAU: number;
+}
+
+export interface OrbitalTransitProfileResult {
+  profile: TransitProfile;
+  targetOrbitalVelocity: OrbitalVelocitySample;
+  arrivalVelocityProjectedMs: number;
+  effectiveArrivalVelocityMs: number;
+  distanceM: number;
+}
+
+/**
+ * Exact Keplerian circular orbital angular velocity (rad/month) matching +theta CCW
+ * rotation in ecliptic (xAU, zAU) coordinates where x = r cos θ, z = r sin θ.
+ */
+export function keplerAngularSpeedRadPerMonth(
+  radiusAU: number,
+  starMassSolar = 1,
+  shipMassT = 0
+): number {
+  const r = Math.max(0.02, radiusAU);
+  const mTot = Math.max(0.01, starMassSolar) + Math.max(0, shipMassT) / SOLAR_MASS_TONNES;
+  return ((Math.PI * 2) / 12) * Math.sqrt(mTot / (r * r * r));
+}
+
+/**
+ * Rotates an open-space heliocentric coordinate as a co-orbiting "dummy planet"
+ * advancing at its local Keplerian circular orbital angular speed.
+ */
+export function advanceDummyPlanetCoord(
+  posAU: PlanarCoordAU,
+  months: number,
+  starMassSolar = 1,
+  shipMassT = 0
+): PlanarCoordAU {
+  const r = Math.hypot(posAU.xAU, posAU.zAU);
+  if (r < 1e-6 || months === 0) {
+    return { xAU: posAU.xAU, zAU: posAU.zAU };
+  }
+  const dTheta = keplerAngularSpeedRadPerMonth(r, starMassSolar, shipMassT) * months;
+  const c = Math.cos(dTheta);
+  const s = Math.sin(dTheta);
+  return {
+    xAU: posAU.xAU * c - posAU.zAU * s,
+    zAU: posAU.xAU * s + posAU.zAU * c,
+  };
+}
+
+/**
+ * Computes the circular Keplerian orbital velocity vector (m/s) along the prograde
+ * tangent (-z/r, +x/r) for a body or dummy planet at `posAU`.
+ */
+export function keplerCircularVelocityMs(
+  posAU: PlanarCoordAU,
+  starMassSolar = 1,
+  shipMassT = 0
+): OrbitalVelocitySample {
+  const rawR = Math.hypot(posAU.xAU, posAU.zAU);
+  const r = Math.max(0.02, rawR);
+  const mTotSolar = Math.max(0.01, starMassSolar) + Math.max(0, shipMassT) / SOLAR_MASS_TONNES;
+  const speedMs = Math.sqrt((SOLAR_MU_M3_S2 * mTotSolar) / (r * AU_METERS));
+  if (rawR < 1e-6) {
+    return { vx: 0, vz: speedMs, speedMs, radiusAU: r };
+  }
+  return {
+    vx: (-posAU.zAU / rawR) * speedMs,
+    vz: (posAU.xAU / rawR) * speedMs,
+    speedMs,
+    radiusAU: rawR,
+  };
+}
+
+/**
+ * Predicts where a co-orbiting dummy planet will be after `etaMonths`.
+ */
+export function predictDummyPlanetArrival(
+  initialTargetAU: PlanarCoordAU,
+  etaMonths: number,
+  starMassSolar = 1,
+  shipMassT = 0
+): DummyPlanetArrivalPrediction {
+  const radiusAU = Math.hypot(initialTargetAU.xAU, initialTargetAU.zAU);
+  const deltaAngleRad =
+    radiusAU < 1e-6
+      ? 0
+      : keplerAngularSpeedRadPerMonth(radiusAU, starMassSolar, shipMassT) * etaMonths;
+  const predictedTargetAU = advanceDummyPlanetCoord(
+    initialTargetAU,
+    etaMonths,
+    starMassSolar,
+    shipMassT
+  );
+  const orbitalVelocityMs = keplerCircularVelocityMs(
+    initialTargetAU,
+    starMassSolar,
+    shipMassT
+  ).speedMs;
+  return {
+    predictedTargetAU,
+    orbitalVelocityMs,
+    deltaAngleRad,
+    radiusAU,
+  };
+}
+
 export interface ShipPropulsionSpec {
   /** Base hull + fitted component dry mass in metric tonnes. */
   dryMassT: number;
@@ -58,6 +183,9 @@ export interface TransitProfile {
   remainingDeltaV: number;
   oneWayNoBrake: boolean;
   asymmetricMass: boolean;
+  departureVelocityMs?: number;
+  arrivalVelocityMs?: number;
+  arrivalOrbitalSpeedMs?: number;
 }
 
 export interface SampledTransitMotion {
@@ -121,27 +249,32 @@ export function deriveShipKinematics(spec: ShipPropulsionSpec): DerivedKinematic
 /**
  * Minimum-time legal trajectory solver between two orbital nodes separated by `distance` (meters).
  *
- * - Symmetric mode (`brakeAccel` omitted): exact brachistochrone ↔ burn–coast–brake crossover
- *   at `deltaV === 2 * sqrt(accel * distance)` (or `sqrt(2 * accel * distance)` if `oneWayNoBrake`).
+ * - Symmetric mode (`brakeAccel` omitted, zero velocities): exact brachistochrone ↔
+ *   burn–coast–brake crossover at `deltaV === 2 * sqrt(accel * distance)` (or `sqrt(2 * accel * distance)`
+ *   if `oneWayNoBrake`).
  * - Optional asymmetric mass mode (`brakeAccel > 0` when `!oneWayNoBrake`): departure accelerates
  *   at `accel = F / m_wet` and arrival decelerates at `brakeAccel = F / m_dry`.
+ * - Optional boundary velocities (`departureVelocityMs`, `arrivalVelocityMs`): deceleration only
+ *   needs to brake down to `arrivalVelocityMs` instead of inertial zero.
  */
 export function computeTransitProfile(
   distance: number,
   accel: number,
   deltaV: number,
   oneWayNoBrake = false,
-  opts?: { brakeAccel?: number }
+  opts?: { brakeAccel?: number; departureVelocityMs?: number; arrivalVelocityMs?: number }
 ): TransitProfile {
   const d = Math.max(0, distance);
   const a1 = Math.max(1e-6, accel);
   const dv = Math.max(0, deltaV);
+  const vDep = opts?.departureVelocityMs ?? 0;
+  const vArr = oneWayNoBrake ? 0 : (opts?.arrivalVelocityMs ?? 0);
 
   if (d <= 0) {
     return {
       regime: 'brachistochrone',
       etaSeconds: 0,
-      peakVelocity: 0,
+      peakVelocity: Math.max(0, vDep, vArr),
       burnTime: 0,
       coastTime: 0,
       brakeTime: 0,
@@ -152,6 +285,8 @@ export function computeTransitProfile(
       remainingDeltaV: dv,
       oneWayNoBrake,
       asymmetricMass: false,
+      departureVelocityMs: vDep,
+      arrivalVelocityMs: vArr,
     };
   }
 
@@ -163,20 +298,20 @@ export function computeTransitProfile(
     Math.abs(opts.brakeAccel - a1) > 1e-9;
 
   const a2 = useAsym ? opts!.brakeAccel! : a1;
-  const vCap = oneWayNoBrake ? dv : 0.5 * dv;
 
-  // Crossover velocity where burn (+ brake) distance exactly equals `distance`
-  const vBrach = oneWayNoBrake
-    ? Math.sqrt(2 * a1 * d)
-    : useAsym
-      ? Math.sqrt((2 * d * a1 * a2) / (a1 + a2))
-      : Math.sqrt(a1 * d);
-  const maxBrachDV = oneWayNoBrake ? vBrach : 2 * vBrach;
+  // Crossover peak velocity where burn (+ brake) distance exactly equals `distance`
+  const rawVBrach = oneWayNoBrake
+    ? Math.sqrt(Math.max(0, 2 * a1 * d + vDep * vDep))
+    : Math.sqrt(Math.max(0, (2 * d * a1 * a2 + a2 * vDep * vDep + a1 * vArr * vArr) / (a1 + a2)));
+  const vBrach = oneWayNoBrake ? rawVBrach : Math.max(rawVBrach, Math.max(vDep, vArr));
+  const maxBrachDV = oneWayNoBrake
+    ? Math.max(0, vBrach - vDep)
+    : Math.max(0, vBrach - vDep) + Math.max(0, vBrach - vArr);
 
   // Case A: Thrust-limited continuous brachistochrone
   if (dv >= maxBrachDV) {
-    const burnTime = vBrach / a1;
-    const brakeTime = oneWayNoBrake ? 0 : vBrach / a2;
+    const burnTime = Math.max(0, vBrach - vDep) / a1;
+    const brakeTime = oneWayNoBrake ? 0 : Math.max(0, vBrach - vArr) / a2;
     const etaSeconds = burnTime + brakeTime;
     const safeEta = Math.max(1e-9, etaSeconds);
     return {
@@ -193,34 +328,59 @@ export function computeTransitProfile(
       remainingDeltaV: Math.max(0, dv - maxBrachDV),
       oneWayNoBrake,
       asymmetricMass: useAsym,
+      departureVelocityMs: vDep,
+      arrivalVelocityMs: vArr,
     };
   }
 
   // Case B: Δv-limited burn–coast–brake
-  if (vCap <= 1e-9) {
-    return {
-      regime: 'burn_coast_brake',
-      etaSeconds: Infinity,
-      peakVelocity: 0,
-      burnTime: 0,
-      coastTime: Infinity,
-      brakeTime: 0,
-      burnFrac: 0,
-      coastFrac: 1,
-      brakeFrac: 0,
-      deltaVUsed: 0,
-      remainingDeltaV: 0,
-      oneWayNoBrake,
-      asymmetricMass: useAsym,
-    };
+  let vCap: number;
+  let burnTime: number;
+  let brakeTime: number;
+
+  if (oneWayNoBrake) {
+    vCap = vDep + dv;
+    burnTime = dv / a1;
+    brakeTime = 0;
+  } else if (dv <= vArr - vDep) {
+    // Ship cannot even accelerate up to vArr; spend entire Δv accelerating, zero braking
+    vCap = vDep + dv;
+    burnTime = dv / a1;
+    brakeTime = 0;
+  } else if (vDep > vArr && dv <= vDep - vArr) {
+    // Ship starts faster than vArr; spend entire Δv braking, zero acceleration burn
+    vCap = vDep;
+    burnTime = 0;
+    brakeTime = dv / a2;
+  } else {
+    vCap = (dv + vDep + vArr) / 2;
+    if (vCap <= 1e-9) {
+      return {
+        regime: 'burn_coast_brake',
+        etaSeconds: Infinity,
+        peakVelocity: 0,
+        burnTime: 0,
+        coastTime: Infinity,
+        brakeTime: 0,
+        burnFrac: 0,
+        coastFrac: 1,
+        brakeFrac: 0,
+        deltaVUsed: 0,
+        remainingDeltaV: 0,
+        oneWayNoBrake,
+        asymmetricMass: useAsym,
+        departureVelocityMs: vDep,
+        arrivalVelocityMs: vArr,
+      };
+    }
+    burnTime = Math.max(0, vCap - vDep) / a1;
+    brakeTime = Math.max(0, vCap - vArr) / a2;
   }
 
-  const burnTime = vCap / a1;
-  const brakeTime = oneWayNoBrake ? 0 : vCap / a2;
-  const burnDist = 0.5 * a1 * burnTime * burnTime;
-  const brakeDist = oneWayNoBrake ? 0 : 0.5 * a2 * brakeTime * brakeTime;
+  const burnDist = vDep * burnTime + 0.5 * a1 * burnTime * burnTime;
+  const brakeDist = oneWayNoBrake ? 0 : vCap * brakeTime - 0.5 * a2 * brakeTime * brakeTime;
   const coastDist = Math.max(0, d - burnDist - brakeDist);
-  const coastTime = coastDist / vCap;
+  const coastTime = vCap > 1e-9 ? coastDist / vCap : Infinity;
   const etaSeconds = burnTime + coastTime + brakeTime;
   const safeEta = Math.max(1e-9, etaSeconds);
 
@@ -238,6 +398,61 @@ export function computeTransitProfile(
     remainingDeltaV: 0,
     oneWayNoBrake,
     asymmetricMass: useAsym,
+    departureVelocityMs: vDep,
+    arrivalVelocityMs: vArr,
+  };
+}
+
+/**
+ * Computes an orbital-velocity-matched transit profile between two ecliptic AU coordinates.
+ * Deceleration only needs to match the arrival (dummy or real) planet's circular orbital
+ * velocity projected along the approach axis.
+ */
+export function computeOrbitalTransitProfile(
+  originAU: PlanarCoordAU,
+  targetAU: PlanarCoordAU,
+  accel: number,
+  deltaV: number,
+  opts?: {
+    starMassSolar?: number;
+    shipMassT?: number;
+    oneWayNoBrake?: boolean;
+    brakeAccel?: number;
+  }
+): OrbitalTransitProfileResult {
+  const starMassSolar = opts?.starMassSolar ?? 1;
+  const shipMassT = opts?.shipMassT ?? 0;
+  const oneWayNoBrake = Boolean(opts?.oneWayNoBrake);
+
+  const dx = targetAU.xAU - originAU.xAU;
+  const dz = targetAU.zAU - originAU.zAU;
+  const distanceAU = Math.hypot(dx, dz);
+  const distanceM = distanceAU * AU_METERS;
+  const ux = distanceAU > 1e-9 ? dx / distanceAU : 0;
+  const uz = distanceAU > 1e-9 ? dz / distanceAU : 1;
+
+  const targetOrbitalVelocity = keplerCircularVelocityMs(targetAU, starMassSolar, shipMassT);
+  const arrivalVelocityProjectedMs =
+    targetOrbitalVelocity.vx * ux + targetOrbitalVelocity.vz * uz;
+
+  const effectiveArrivalVelocityMs = oneWayNoBrake
+    ? 0
+    : arrivalVelocityProjectedMs >= 0
+      ? arrivalVelocityProjectedMs
+      : Math.max(-0.4 * Math.max(0, deltaV), arrivalVelocityProjectedMs);
+
+  const profile = computeTransitProfile(distanceM, accel, deltaV, oneWayNoBrake, {
+    brakeAccel: opts?.brakeAccel,
+    arrivalVelocityMs: effectiveArrivalVelocityMs,
+  });
+  profile.arrivalOrbitalSpeedMs = targetOrbitalVelocity.speedMs;
+
+  return {
+    profile,
+    targetOrbitalVelocity,
+    arrivalVelocityProjectedMs,
+    effectiveArrivalVelocityMs,
+    distanceM,
   };
 }
 
@@ -260,15 +475,17 @@ export function sampleTransitMotion(
   const t = f * profile.etaSeconds;
   const a1 = Math.max(1e-6, accel);
   const a2 = brakeAccel && brakeAccel > 0 && !profile.oneWayNoBrake ? brakeAccel : a1;
-  const dBurn = 0.5 * a1 * profile.burnTime * profile.burnTime;
+  const vDep = profile.departureVelocityMs ?? 0;
+  const vArr = profile.arrivalVelocityMs ?? 0;
+  const dBurn = vDep * profile.burnTime + 0.5 * a1 * profile.burnTime * profile.burnTime;
   const dCoast = profile.peakVelocity * profile.coastTime;
 
   if (t <= profile.burnTime || profile.burnTime >= profile.etaSeconds) {
-    const s = 0.5 * a1 * t * t;
+    const s = vDep * t + 0.5 * a1 * t * t;
     return {
       progressFrac: Math.max(0, Math.min(1, s / distance)),
       phase: 'burn',
-      velocityMs: a1 * t,
+      velocityMs: vDep + a1 * t,
       plumeOn: true,
       flipped: false,
     };
@@ -291,7 +508,7 @@ export function sampleTransitMotion(
   return {
     progressFrac: Math.max(0, Math.min(1, s / distance)),
     phase: 'brake',
-    velocityMs: Math.max(0, profile.peakVelocity - a2 * tb),
+    velocityMs: Math.max(vArr, profile.peakVelocity - a2 * tb),
     plumeOn: true,
     flipped: true,
   };

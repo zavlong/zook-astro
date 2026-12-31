@@ -14,6 +14,7 @@
 
 import { PRNG, seedFromId } from '../../core/generation/prng';
 import { clamp } from '../../core/math/mathUtils';
+import { advanceDummyPlanetCoord } from '../../sim/propulsion';
 import { generateAiOrders } from './aiPlanner';
 import {
   AEROSTAT_MODULES,
@@ -28,6 +29,8 @@ import {
   formatSpaceCoordLabel,
   getBaseShipSpeedAU,
   getFleetPositionAU,
+  getFleetPropulsionSpec,
+  getPrimaryStarMassSolar,
   isFleetInTransit,
   roundAU,
   waypointsMatch,
@@ -953,9 +956,43 @@ export function advanceMonth(prev: GameState): GameState {
   advanceResearchAndAct(state, events);
   evaluateVictory(state, events);
 
-  // Smooth orbital progression
+  // Smooth orbital progression for planets AND co-orbiting open-space dummy planets
   for (const body of state.bodies) {
     body.orbitAngleRad = (body.orbitAngleRad + body.orbitSpeedRadPerMonth) % (Math.PI * 2);
+  }
+  const starMassSolar = getPrimaryStarMassSolar(state);
+  for (const fleet of state.fleets) {
+    const design = fleet.designId
+      ? state.shipDesigns.find((d) => d.id === fleet.designId)
+      : undefined;
+    const spec = getFleetPropulsionSpec(fleet, design);
+    const shipMassT = spec.dryMassT + spec.fuelMassT;
+    if (fleet.spacePos) {
+      const adv = advanceDummyPlanetCoord(fleet.spacePos, 1, starMassSolar, shipMassT);
+      fleet.spacePos = { xAU: roundAU(adv.xAU), zAU: roundAU(adv.zAU) };
+    }
+    if (fleet.targetSpacePos) {
+      const advT = advanceDummyPlanetCoord(fleet.targetSpacePos, 1, starMassSolar, shipMassT);
+      fleet.targetSpacePos = { xAU: roundAU(advT.xAU), zAU: roundAU(advT.zAU) };
+    }
+    for (let i = 0; i < fleet.waypoints.length; i++) {
+      const wp = fleet.waypoints[i];
+      if (wp.kind === 'space') {
+        const advW = advanceDummyPlanetCoord(
+          { xAU: wp.xAU, zAU: wp.zAU },
+          1,
+          starMassSolar,
+          shipMassT
+        );
+        const nextCoord = { xAU: roundAU(advW.xAU), zAU: roundAU(advW.zAU) };
+        fleet.waypoints[i] = {
+          kind: 'space',
+          xAU: nextCoord.xAU,
+          zAU: nextCoord.zAU,
+          label: formatSpaceCoordLabel(nextCoord),
+        };
+      }
+    }
   }
 
   state.month += 1;

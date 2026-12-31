@@ -8,8 +8,11 @@ import {
   computeDynamicShipSpeed,
   computeLiveRemainingEta,
   computePreviewEta,
+  getBodyCoordsAU,
+  getPrimaryStarMassSolar,
   isFleetInTransit,
 } from './fleetTransit';
+import { advanceDummyPlanetCoord } from '../../sim/propulsion';
 import { canBuildShipAtBody, canFleetMoveToBody, evaluateBodyAccess } from './habitabilityRules';
 import { createInitialGameState } from './initialState';
 import { advanceMonth } from './tickEngine';
@@ -353,8 +356,9 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     slowerLander.bodyId = savedLanderPos.bodyId;
     slowerLander.spacePos = savedLanderPos.spacePos;
 
-    // Per-turn vector advancement: step matches effectiveSpeedAU and live ETA shrinks each tick
+    // Per-turn vector advancement: radial step matches effectiveSpeedAU & co-orbits like a dummy planet
     let vecState = createInitialGameState();
+    const starMassSolar = getPrimaryStarMassSolar(vecState);
     const scout = vecState.fleets.find((f) => f.factionId === 'usa' && f.shipClass === 'shuttle')!;
     scout.bodyId = null;
     scout.spacePos = { xAU: 3.0, zAU: 0.0 };
@@ -372,9 +376,15 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     const scoutT1 = vecState.fleets.find((f) => f.id === scout.id)!;
     expect(isFleetInTransit(scoutT1)).toBe(true);
     expect(scoutT1.bodyId).toBeNull();
-    expect(scoutT1.spacePos!.xAU).toBeCloseTo(3.0 + speedBefore, 2);
+    const rT1 = Math.hypot(scoutT1.spacePos!.xAU, scoutT1.spacePos!.zAU);
+    expect(rT1).toBeCloseTo(3.0 + speedBefore, 2);
+    expect(scoutT1.spacePos!.zAU).toBeGreaterThan(0); // co-orbited CCW
     const etaT1 = computeLiveRemainingEta(scoutT1, vecState)!;
-    expect(etaT1.remainingDistanceAU).toBeCloseTo(6.0 - (3.0 + speedBefore), 2);
+    const expectedRemT1 = Math.hypot(
+      scoutT1.targetSpacePos!.xAU - scoutT1.spacePos!.xAU,
+      scoutT1.targetSpacePos!.zAU - scoutT1.spacePos!.zAU
+    );
+    expect(etaT1.remainingDistanceAU).toBeCloseTo(expectedRemT1, 2);
 
     // Mid-transit hull damage + fuel starvation dynamically slow the en-route ship
     const damagedState = structuredClone(vecState) as GameState;
@@ -387,10 +397,10 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     expect(etaDamaged.breakdown.supplyFactor).toBe(0.5);
     expect(etaDamaged.currentSpeedAU).toBeLessThan(etaT1.currentSpeedAU);
     expect(etaDamaged.etaMonths).toBeGreaterThan(etaT1.etaMonths);
-    const prevX = dmgShip.spacePos!.xAU;
+    const prevDmgR = Math.hypot(dmgShip.spacePos!.xAU, dmgShip.spacePos!.zAU);
     const afterDmgTick = advanceMonth(damagedState);
     const dmgAfter = afterDmgTick.fleets.find((f) => f.id === scout.id)!;
-    const actualDmgStep = (dmgAfter.spacePos!.xAU - prevX);
+    const actualDmgStep = Math.hypot(dmgAfter.spacePos!.xAU, dmgAfter.spacePos!.zAU) - prevDmgR;
     expect(actualDmgStep).toBeCloseTo(etaDamaged.currentSpeedAU, 2);
 
     // Mid-transit propulsion tech unlock dynamically speeds up the en-route ship
@@ -401,27 +411,40 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     const etaBoosted = computeLiveRemainingEta(techShip, techState)!;
     expect(etaBoosted.currentSpeedAU).toBeGreaterThan(etaT1.currentSpeedAU);
     expect(etaBoosted.etaMonths).toBeLessThanOrEqual(etaT1.etaMonths);
-    const preBoostX = techShip.spacePos!.xAU;
+    const preBoostR = Math.hypot(techShip.spacePos!.xAU, techShip.spacePos!.zAU);
     const afterBoostTick = advanceMonth(techState);
     const boostAfter = afterBoostTick.fleets.find((f) => f.id === scout.id)!;
-    expect(boostAfter.spacePos!.xAU - preBoostX).toBeCloseTo(etaBoosted.currentSpeedAU, 2);
+    expect(Math.hypot(boostAfter.spacePos!.xAU, boostAfter.spacePos!.zAU) - preBoostR).toBeCloseTo(
+      etaBoosted.currentSpeedAU,
+      2
+    );
 
-    // Free-space staging move arrives cleanly with bodyId === null & spacePos set
+    // Free-space staging move arrives at the co-orbited dummy planet coordinate (bodyId === null)
     let spaceState = createInitialGameState();
     const stager = spaceState.fleets.find((f) => f.factionId === 'usa')!;
+    const initialTarget = { xAU: 1.4, zAU: 0.2 };
     spaceState.pendingOrders.push({
       id: 'space-1',
       kind: 'move_fleet',
       factionId: 'usa',
       fleetId: stager.id,
-      targetSpacePos: { xAU: 1.4, zAU: 0.2 },
+      targetSpacePos: initialTarget,
     });
     for (let i = 0; i < 6; i++) spaceState = advanceMonth(spaceState);
     const staged = spaceState.fleets.find((f) => f.id === stager.id)!;
+    const expectedDummy = advanceDummyPlanetCoord(initialTarget, 6, starMassSolar);
     expect(staged.bodyId).toBeNull();
     expect(staged.spacePos).not.toBeNull();
-    expect(staged.spacePos!.xAU).toBeCloseTo(1.4, 2);
-    expect(staged.spacePos!.zAU).toBeCloseTo(0.2, 2);
+    expect(Math.hypot(staged.spacePos!.xAU, staged.spacePos!.zAU)).toBeCloseTo(
+      Math.hypot(initialTarget.xAU, initialTarget.zAU),
+      1
+    );
+    expect(
+      Math.hypot(
+        staged.spacePos!.xAU - expectedDummy.xAU,
+        staged.spacePos!.zAU - expectedDummy.zAU
+      )
+    ).toBeLessThan(0.025);
 
     // Mixed chained waypoints: Moon -> Deep Space -> Mars
     state.pendingOrders.push({
@@ -649,5 +672,69 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     const back = scenePointToAU(sx, sz, bp);
     expect(back.xAU).toBeCloseTo(3.5, 2);
     expect(back.zAU).toBeCloseTo(-2.1, 2);
+  });
+
+  it('keeps staged open-space ships co-orbiting at constant separation from Earth like a dummy planet', () => {
+    let state = createInitialGameState();
+    const earth0 = getBodyByName(state, 'Earth');
+    const offsetAngle = 0.12; // ~0.12 AU ahead along Earth's orbit
+    const startAngle = earth0.orbitAngleRad + offsetAngle;
+    const fleet = state.fleets.find((f) => f.factionId === 'usa')!;
+    fleet.bodyId = null;
+    fleet.spacePos = {
+      xAU: Math.cos(startAngle) * earth0.orbitAU,
+      zAU: Math.sin(startAngle) * earth0.orbitAU,
+    };
+    const e0 = getBodyCoordsAU(earth0, state.bodies);
+    const initialDist = Math.hypot(fleet.spacePos.xAU - e0.xAU, fleet.spacePos.zAU - e0.zAU);
+
+    for (let m = 0; m < 6; m++) state = advanceMonth(state);
+    const earth6 = getBodyByName(state, 'Earth');
+    const e6 = getBodyCoordsAU(earth6, state.bodies);
+    const f6 = state.fleets.find((f) => f.id === fleet.id)!;
+    const dist6 = Math.hypot(f6.spacePos!.xAU - e6.xAU, f6.spacePos!.zAU - e6.zAU);
+    expect(Math.abs(dist6 - initialDist)).toBeLessThan(0.015);
+    // Earth & dummy planet both progressed ~180 degrees around the Sun
+    expect(e6.xAU * e0.xAU + e6.zAU * e0.zAU).toBeLessThan(-0.9);
+
+    for (let m = 0; m < 6; m++) state = advanceMonth(state);
+    const earth12 = getBodyByName(state, 'Earth');
+    const e12 = getBodyCoordsAU(earth12, state.bodies);
+    const f12 = state.fleets.find((f) => f.id === fleet.id)!;
+    const dist12 = Math.hypot(f12.spacePos!.xAU - e12.xAU, f12.spacePos!.zAU - e12.zAU);
+    expect(Math.abs(dist12 - initialDist)).toBeLessThan(0.015);
+
+    // Ordering from Earth to a dummy planet 0.15 AU ahead arrives beside Earth's new orbital position
+    let moveState = createInitialGameState();
+    const mEarth0 = getBodyByName(moveState, 'Earth');
+    const leadAngle = mEarth0.orbitAngleRad + 0.15;
+    const targetDummy = {
+      xAU: Math.cos(leadAngle) * mEarth0.orbitAU,
+      zAU: Math.sin(leadAngle) * mEarth0.orbitAU,
+    };
+    const mFleet = moveState.fleets.find((f) => f.factionId === 'usa' && f.bodyId === mEarth0.id)!;
+    moveState.pendingOrders.push({
+      id: 'dummy-rdv',
+      kind: 'move_fleet',
+      factionId: 'usa',
+      fleetId: mFleet.id,
+      targetSpacePos: targetDummy,
+    });
+    for (let m = 0; m < 3; m++) moveState = advanceMonth(moveState);
+    const mEarth3 = getBodyByName(moveState, 'Earth');
+    const me3 = getBodyCoordsAU(mEarth3, moveState.bodies);
+    const mf3 = moveState.fleets.find((f) => f.id === mFleet.id)!;
+    expect(isFleetInTransit(mf3)).toBe(false);
+    expect(mf3.bodyId).toBeNull();
+    const dAtArrival = Math.hypot(mf3.spacePos!.xAU - me3.xAU, mf3.spacePos!.zAU - me3.zAU);
+    expect(dAtArrival).toBeCloseTo(2 * mEarth3.orbitAU * Math.sin(0.15 / 2), 1);
+
+    // Remains locked beside Earth after 3 more months
+    for (let m = 0; m < 3; m++) moveState = advanceMonth(moveState);
+    const mEarth6 = getBodyByName(moveState, 'Earth');
+    const me6 = getBodyCoordsAU(mEarth6, moveState.bodies);
+    const mf6 = moveState.fleets.find((f) => f.id === mFleet.id)!;
+    const dAfter3More = Math.hypot(mf6.spacePos!.xAU - me6.xAU, mf6.spacePos!.zAU - me6.zAU);
+    expect(Math.abs(dAfter3More - dAtArrival)).toBeLessThan(0.015);
   });
 });

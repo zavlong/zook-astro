@@ -35,6 +35,10 @@ import {
 } from '../../components/stargen/rendering/SystemScene3D';
 import type { SelectedMapEntity } from '../../components/stargen/types';
 import { SystemBodyTooltip } from '../../components/stargen/ui/SystemBodyTooltip';
+import {
+  advanceDummyPlanetCoord,
+  keplerAngularSpeedRadPerMonth,
+} from '../../sim/propulsion';
 import { SHIP_CLASSES } from '../sim/catalog';
 import {
   computeDynamicShipSpeed,
@@ -46,6 +50,7 @@ import {
   formatSpaceCoordLabel,
   getBodyCoordsAU,
   getFleetPositionAU,
+  getPrimaryStarMassSolar,
   isFleetInTransit,
 } from '../sim/fleetTransit';
 import { canFleetMoveToBody } from '../sim/habitabilityRules';
@@ -144,10 +149,38 @@ export function GameSystemOrrery3D({
   const didMarqueeRef = useRef(false);
 
   const player = useMemo(() => state.factions.find((f) => f.isPlayer)!, [state.factions]);
-  const blueprint = useMemo(
-    () => buildSystem3DBlueprint(state.starSystem, scaleMode),
-    [state.starSystem, scaleMode]
-  );
+  const starMassSolar = useMemo(() => getPrimaryStarMassSolar(state), [state.starSystem]);
+
+  // Capture each body's month-0 ecliptic angle once per star system so blueprint orbits stay
+  // in exact 1:1 Keplerian lockstep with GameState planets and co-orbiting dummy planets.
+  const month0Angles = useMemo(() => {
+    const map = new Map<string, { angle: number; speedPerMonth: number }>();
+    for (const b of state.bodies) {
+      if (b.sourceMoonIdx === undefined) {
+        map.set(`${b.sourceZoneIdx}:${b.sourceBodyIdx}`, {
+          angle: b.orbitAngleRad - state.month * b.orbitSpeedRadPerMonth,
+          speedPerMonth: b.orbitSpeedRadPerMonth,
+        });
+      }
+    }
+    return map;
+    // Intentionally keyed only on starSystem so the 3D blueprint never rebuilds every tick.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.starSystem]);
+
+  const blueprint = useMemo(() => {
+    const bp = buildSystem3DBlueprint(state.starSystem, scaleMode);
+    for (const z of bp.zones) {
+      for (const p of z.planets) {
+        const ref = month0Angles.get(`${p.zoneIdx}:${p.bodyIdx}`);
+        if (ref) {
+          p.initialMeanAnomaly = ref.angle - ((p.omegaNodeDeg + p.argPeriDeg) * Math.PI) / 180;
+          p.angularSpeedRadPerYr = ref.speedPerMonth * 12;
+        }
+      }
+    }
+    return bp;
+  }, [state.starSystem, scaleMode, month0Angles]);
 
   // Focus camera on requested body when user clicks a ship row in Fleets drawer
   useEffect(() => {
@@ -338,10 +371,25 @@ export function GameSystemOrrery3D({
       const idx = fl.bodyId ? slotCursor.get(fl.bodyId) ?? 0 : 0;
       if (fl.bodyId && !inTransit) slotCursor.set(fl.bodyId, idx + 1);
       const design = fl.designId ? state.shipDesigns.find((d) => d.id === fl.designId) : undefined;
+      const originAU = getFleetPositionAU(fl, state.bodies);
+      const renderedOriginSpaceAU = inTransit
+        ? originAU
+        : !originBody && fl.spacePos
+          ? advanceDummyPlanetCoord(fl.spacePos, tickProgress, starMassSolar)
+          : (fl.spacePos ?? null);
+      const renderedTargetSpaceAU = fl.targetSpacePos
+        ? advanceDummyPlanetCoord(fl.targetSpacePos, tickProgress, starMassSolar)
+        : null;
+      const targetAU = targetBody
+        ? getBodyCoordsAU(targetBody, state.bodies)
+        : fl.targetSpacePos ?? null;
       const transitProfile =
         inTransit && liveEta
           ? computeFleetTransitProfile(fl, liveEta.remainingDistanceAU, faction, state.bodies, {
               design,
+              originAU,
+              targetAU: targetAU ?? undefined,
+              starMassSolar,
             })
           : null;
       return {
@@ -353,10 +401,10 @@ export function GameSystemOrrery3D({
         shipClassId: fl.shipClass,
         isFtl: fl.isFtl,
         originBodyKey: inTransit ? null : originBody ? bodyKeyFor(originBody) : null,
-        originSpaceAU: inTransit ? getFleetPositionAU(fl, state.bodies) : (fl.spacePos ?? null),
+        originSpaceAU: renderedOriginSpaceAU,
         targetBodyKey: targetBody ? bodyKeyFor(targetBody) : null,
-        targetSpaceAU: fl.targetSpacePos ?? null,
-        nextStepSpaceAU: nextStep?.nextPosAU ?? null,
+        targetSpaceAU: renderedTargetSpaceAU,
+        nextStepSpaceAU: nextStep?.nextPosCoOrbitedAU ?? nextStep?.nextPosAU ?? null,
         tickProgress: inTransit ? tickProgress : 0,
         effectiveSpeedAU: speedInfo.effectiveSpeedAU,
         transitProfile,
@@ -415,8 +463,30 @@ export function GameSystemOrrery3D({
         const est = computePreviewEta(selectedPlayerFleets, targetAU, targetBody, state);
         return formatEtaBadge(est.etaMonths, est.distanceAU);
       },
+      computePreview: (targetAU: SpaceCoord, snapKey: string | null) => {
+        const targetBody = snapKey ? bodyByKey.get(snapKey) ?? null : null;
+        const est = computePreviewEta(selectedPlayerFleets, targetAU, targetBody, state);
+        const rAU = Math.hypot(targetAU.xAU, targetAU.zAU);
+        const predictedTargetAU = est.predictedArrivalAU ?? targetAU;
+        const deltaAngleRad = targetBody
+          ? targetBody.orbitSpeedRadPerMonth * est.etaMonths
+          : rAU < 1e-6
+            ? 0
+            : keplerAngularSpeedRadPerMonth(rAU, starMassSolar) * est.etaMonths;
+        const velSuffix =
+          !targetBody && est.arrivalOrbitalSpeedKms
+            ? ` · ${est.arrivalOrbitalSpeedKms.toFixed(1)} km/s`
+            : '';
+        return {
+          label: `${formatEtaBadge(est.etaMonths, est.distanceAU)}${velSuffix}`,
+          predictedTargetAU,
+          dummyOrbitRadiusAU: targetBody ? targetBody.orbitAU : rAU,
+          startAngleRad: targetBody ? targetBody.orbitAngleRad : Math.atan2(targetAU.zAU, targetAU.xAU),
+          deltaAngleRad,
+        };
+      },
     };
-  }, [state, selectedFleetIds, player.id, hoveredBodyKey, bodyKeyFor, bodyByKey]);
+  }, [state, selectedFleetIds, player.id, hoveredBodyKey, bodyKeyFor, bodyByKey, starMassSolar]);
 
   const enrichedHoveredBody = useMemo<HoveredSystemBody | null>(() => {
     if (!hoveredBody) return null;

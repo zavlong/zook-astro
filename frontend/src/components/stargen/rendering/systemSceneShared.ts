@@ -73,6 +73,14 @@ export interface System3DShipMarker {
   } | null;
 }
 
+export interface System3DOrderPreviewResult {
+  label: string;
+  predictedTargetAU: System3DSpaceCoord;
+  dummyOrbitRadiusAU: number;
+  startAngleRad: number;
+  deltaAngleRad: number;
+}
+
 export interface System3DOrderPreview {
   /** Starting anchor of the hovered order preview leg (fleet origin or last queued waypoint). */
   fromBodyKey: string | null;
@@ -80,7 +88,12 @@ export interface System3DOrderPreview {
   /** Optional body key under the cursor to snap preview arc onto a planet/moon. */
   hoveredBodyKey?: string | null;
   /** Returns live formatted ETA pill string (e.g. "4 mo · 1.2 AU") for the cursor destination. */
-  computeEtaLabel: (targetAU: System3DSpaceCoord, hoveredBodyKey: string | null) => string | null;
+  computeEtaLabel?: (targetAU: System3DSpaceCoord, hoveredBodyKey: string | null) => string | null;
+  /** Optional dummy-planet intercept preview returning predicted rendezvous + orbit arc. */
+  computePreview?: (
+    targetAU: System3DSpaceCoord,
+    hoveredBodyKey: string | null
+  ) => System3DOrderPreviewResult | null;
 }
 
 export interface HoveredSystemBody {

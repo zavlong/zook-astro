@@ -10,8 +10,11 @@
 import { clamp } from '../../core/math/mathUtils';
 import {
   AU_METERS,
+  advanceDummyPlanetCoord,
+  computeOrbitalTransitProfile,
   computeTransitProfile,
   deriveShipKinematics,
+  keplerCircularVelocityMs,
   type ShipPropulsionSpec,
   type TransitProfile,
 } from '../../sim/propulsion';
@@ -49,6 +52,8 @@ export interface LiveRemainingEta {
   etaMonths: number;
   breakdown: DynamicSpeedBreakdown;
   transitProfile?: TransitProfile;
+  predictedArrivalAU?: SpaceCoord;
+  arrivalOrbitalSpeedKms?: number;
 }
 
 export interface PreviewEtaResult {
@@ -58,6 +63,40 @@ export interface PreviewEtaResult {
   slowestFleetId: string | null;
   breakdown: DynamicSpeedBreakdown;
   transitProfile?: TransitProfile;
+  predictedArrivalAU?: SpaceCoord;
+  arrivalOrbitalSpeedKms?: number;
+}
+
+export function getPrimaryStarMassSolar(
+  state?: Partial<Pick<GameState, 'starSystem'>> | null
+): number {
+  return state?.starSystem?.hierarchy?.stars?.[0]?.mass || 1.0;
+}
+
+function predictBodyCoordsAU(
+  body: WorldBody,
+  bodies: readonly WorldBody[],
+  monthsAhead: number
+): SpaceCoord {
+  if (body.parentId) {
+    const parent = bodies.find((b) => b.id === body.parentId);
+    if (parent) {
+      const pAngle = parent.orbitAngleRad + parent.orbitSpeedRadPerMonth * monthsAhead;
+      const px = Math.cos(pAngle) * parent.orbitAU;
+      const pz = Math.sin(pAngle) * parent.orbitAU;
+      const moonR = Math.max(0.012, Math.min(0.06, body.orbitAU > 0 ? body.orbitAU : 0.025));
+      const mAngle = body.orbitAngleRad + body.orbitSpeedRadPerMonth * monthsAhead;
+      return {
+        xAU: px + Math.cos(mAngle) * moonR,
+        zAU: pz + Math.sin(mAngle) * moonR,
+      };
+    }
+  }
+  const angle = body.orbitAngleRad + body.orbitSpeedRadPerMonth * monthsAhead;
+  return {
+    xAU: Math.cos(angle) * body.orbitAU,
+    zAU: Math.sin(angle) * body.orbitAU,
+  };
 }
 
 export interface FleetTransitProfileData {
@@ -95,7 +134,14 @@ export function computeFleetTransitProfile(
   distanceAU: number,
   faction: Pick<FactionState, 'resources' | 'unlockedTechs' | 'traits'> | null | undefined,
   bodies: readonly WorldBody[],
-  opts?: { design?: Pick<ShipDesign, 'propulsion'>; oneWayNoBrake?: boolean; asymmetricMass?: boolean }
+  opts?: {
+    design?: Pick<ShipDesign, 'propulsion'>;
+    oneWayNoBrake?: boolean;
+    asymmetricMass?: boolean;
+    originAU?: SpaceCoord;
+    targetAU?: SpaceCoord;
+    starMassSolar?: number;
+  }
 ): FleetTransitProfileData {
   const spec = getFleetPropulsionSpec(fleet, opts?.design);
   const kin = deriveShipKinematics(spec);
@@ -104,6 +150,17 @@ export function computeFleetTransitProfile(
   const accelMs2 = Math.max(1e-5, kin.initialAccelMs2 * mod);
   const brakeAccelMs2 = opts?.asymmetricMass ? Math.max(accelMs2, kin.finalAccelMs2 * mod) : accelMs2;
   const deltaVMs = Math.max(100, kin.deltaVMs * Math.sqrt(Math.max(0.25, dyn.techTraitFactor)));
+
+  if (opts?.originAU && opts?.targetAU) {
+    const res = computeOrbitalTransitProfile(opts.originAU, opts.targetAU, accelMs2, deltaVMs, {
+      starMassSolar: opts.starMassSolar ?? 1.0,
+      shipMassT: kin.wetMassT,
+      oneWayNoBrake: Boolean(opts.oneWayNoBrake),
+      brakeAccel: opts.asymmetricMass ? brakeAccelMs2 : undefined,
+    });
+    return { profile: res.profile, distanceM: res.distanceM, accelMs2, brakeAccelMs2 };
+  }
+
   const distanceM = Math.max(1, distanceAU) * AU_METERS;
   const profile = computeTransitProfile(distanceM, accelMs2, deltaVMs, Boolean(opts?.oneWayNoBrake), {
     brakeAccel: opts?.asymmetricMass ? brakeAccelMs2 : undefined,
@@ -115,6 +172,7 @@ export interface NextTurnStepResult {
   originAU: SpaceCoord;
   targetAU: SpaceCoord;
   nextPosAU: SpaceCoord;
+  nextPosCoOrbitedAU: SpaceCoord;
   stepAU: number;
   remainingDistanceAU: number;
   willArrive: boolean;
@@ -345,7 +403,7 @@ export function computeFleetGroupSpeed(
  */
 export function computeLiveRemainingEta(
   fleet: FleetUnit,
-  state: Pick<GameState, 'bodies' | 'factions'>
+  state: Pick<GameState, 'bodies' | 'factions'> & Partial<Pick<GameState, 'starSystem'>>
 ): LiveRemainingEta | null {
   if (!isFleetInTransit(fleet)) return null;
   const targetBody = fleet.targetBodyId
@@ -363,12 +421,20 @@ export function computeLiveRemainingEta(
   const faction = state.factions.find((f) => f.id === fleet.factionId) ?? null;
   const breakdown = computeDynamicShipSpeed(fleet, faction, state.bodies, { targetBody });
   const etaMonths = Math.max(1, Math.ceil(remainingDistanceAU / breakdown.effectiveSpeedAU));
+  const starMassSolar = getPrimaryStarMassSolar(state);
+  const predictedArrivalAU = targetBody
+    ? predictBodyCoordsAU(targetBody, state.bodies, etaMonths)
+    : advanceDummyPlanetCoord(targetAU, etaMonths, starMassSolar);
+  const arrivalOrbitalSpeedKms =
+    keplerCircularVelocityMs(targetAU, starMassSolar).speedMs / 1000;
 
   return {
     remainingDistanceAU,
     currentSpeedAU: breakdown.effectiveSpeedAU,
     etaMonths,
     breakdown,
+    predictedArrivalAU,
+    arrivalOrbitalSpeedKms,
   };
 }
 
@@ -380,7 +446,7 @@ export function computePreviewEta(
   fleets: readonly FleetUnit[],
   targetAU: SpaceCoord,
   targetBody: WorldBody | null,
-  state: Pick<GameState, 'bodies' | 'factions'>,
+  state: Pick<GameState, 'bodies' | 'factions'> & Partial<Pick<GameState, 'starSystem'>>,
   arrivalMode?: 'orbit' | 'atmosphere'
 ): PreviewEtaResult {
   const lead = fleets[0];
@@ -391,6 +457,12 @@ export function computePreviewEta(
   const faction = lead ? state.factions.find((f) => f.id === lead.factionId) ?? null : null;
   const group = computeFleetGroupSpeed(fleets, faction, state.bodies, { targetBody, arrivalMode });
   const etaMonths = Math.max(1, Math.ceil(distanceAU / group.slowestSpeedAU));
+  const starMassSolar = getPrimaryStarMassSolar(state);
+  const predictedArrivalAU = targetBody
+    ? predictBodyCoordsAU(targetBody, state.bodies, etaMonths)
+    : advanceDummyPlanetCoord(targetAU, etaMonths, starMassSolar);
+  const arrivalOrbitalSpeedKms =
+    keplerCircularVelocityMs(targetAU, starMassSolar).speedMs / 1000;
 
   return {
     distanceAU,
@@ -398,6 +470,8 @@ export function computePreviewEta(
     etaMonths,
     slowestFleetId: group.slowestFleetId,
     breakdown: group.breakdown,
+    predictedArrivalAU,
+    arrivalOrbitalSpeedKms,
   };
 }
 
@@ -408,7 +482,7 @@ export function computePreviewEta(
  */
 export function computeNextTurnStepAU(
   fleet: FleetUnit,
-  state: Pick<GameState, 'bodies' | 'factions'>
+  state: Pick<GameState, 'bodies' | 'factions'> & Partial<Pick<GameState, 'starSystem'>>
 ): NextTurnStepResult | null {
   if (!isFleetInTransit(fleet)) return null;
   const targetBody = fleet.targetBodyId
@@ -428,12 +502,16 @@ export function computeNextTurnStepAU(
   const faction = state.factions.find((f) => f.id === fleet.factionId) ?? null;
   const breakdown = computeDynamicShipSpeed(fleet, faction, state.bodies, { targetBody });
   const stepAU = breakdown.effectiveSpeedAU;
+  const starMassSolar = getPrimaryStarMassSolar(state);
 
   if (rawDist <= stepAU + ARRIVAL_EPS_AU) {
+    const endPos = { xAU: roundAU(targetAU.xAU), zAU: roundAU(targetAU.zAU) };
+    const coOrbited = advanceDummyPlanetCoord(endPos, 1, starMassSolar);
     return {
       originAU,
-      targetAU: { xAU: roundAU(targetAU.xAU), zAU: roundAU(targetAU.zAU) },
-      nextPosAU: { xAU: roundAU(targetAU.xAU), zAU: roundAU(targetAU.zAU) },
+      targetAU: endPos,
+      nextPosAU: endPos,
+      nextPosCoOrbitedAU: { xAU: roundAU(coOrbited.xAU), zAU: roundAU(coOrbited.zAU) },
       stepAU,
       remainingDistanceAU,
       willArrive: true,
@@ -442,13 +520,16 @@ export function computeNextTurnStepAU(
   }
 
   const ratio = stepAU / rawDist;
+  const nextPosAU = {
+    xAU: roundAU(originAU.xAU + dx * ratio),
+    zAU: roundAU(originAU.zAU + dz * ratio),
+  };
+  const coOrbited = advanceDummyPlanetCoord(nextPosAU, 1, starMassSolar);
   return {
     originAU,
     targetAU: { xAU: roundAU(targetAU.xAU), zAU: roundAU(targetAU.zAU) },
-    nextPosAU: {
-      xAU: roundAU(originAU.xAU + dx * ratio),
-      zAU: roundAU(originAU.zAU + dz * ratio),
-    },
+    nextPosAU,
+    nextPosCoOrbitedAU: { xAU: roundAU(coOrbited.xAU), zAU: roundAU(coOrbited.zAU) },
     stepAU,
     remainingDistanceAU,
     willArrive: false,

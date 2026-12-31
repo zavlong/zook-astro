@@ -19,6 +19,7 @@ import {
 } from '../../core/economy/habitability';
 import { PRNG, seedFromId } from '../../core/generation/prng';
 import { clamp } from '../../core/math/mathUtils';
+import { keplerAngularSpeedRadPerMonth } from '../../sim/propulsion';
 import type { RealisticMoon } from '../../types/astrophysics';
 import type {
   AerostatSlot,
@@ -948,6 +949,7 @@ export function adaptStarSystemToGameWorld(
   const homeTempK = Math.round(homePlanet.surfaceTempK || 288);
   const homePressureBar = homePlanet.pressureBar ?? 1.013;
   const homeAU = homePlanet.a || 1.0;
+  const starMassSolar = sys.hierarchy?.stars?.[0]?.mass || 1.0;
 
   const bodies: WorldBody[] = [];
 
@@ -987,7 +989,7 @@ export function adaptStarSystemToGameWorld(
     );
     const env = extractPlanetEnvFromBody(p);
     const baseHabitability = Math.round(computeHabitability(env, speciesProfile) * 100) / 100;
-    const orbitSpeedRadPerMonth = clamp(0.18 / Math.pow(Math.max(0.25, p.a), 0.72), 0.008, 0.24);
+    const orbitSpeedRadPerMonth = keplerAngularSpeedRadPerMonth(p.a, starMassSolar);
     const orbitAngleRad = isHomeworld ? 0.65 : rng.next() * Math.PI * 2;
 
     const body: WorldBody = {
