@@ -300,11 +300,49 @@ func (s *Server) wireGamificationCrossLinks() {
 	}
 	if cdRaw, ok := s.Registry.Get(celldesigner.ModuleID); ok {
 		if cdMod, ok := cdRaw.(*celldesigner.Module); ok && cdMod != nil {
-			cdMod.Service().SetCodexSyncer(progSvc)
+			cdSvc := cdMod.Service()
+			cdSvc.SetCodexSyncer(progSvc)
+			cdSvc.SetPublicCodexProvider(buildPublicCodexShowcaseProvider(progSvc))
 		}
 	}
 	if s.Realtime != nil {
 		s.Realtime.SetFogFilter(progSvc.RealtimeFogFilter)
+	}
+}
+
+func buildPublicCodexShowcaseProvider(progSvc *progression.Service) celldesigner.PublicCodexShowcaseFunc {
+	return func(ctx context.Context, actor contracts.Principal, kind string, query string) ([]celldesigner.ShowcaseItem, error) {
+		entryType := ""
+		if kind == progression.EntryPlanet || kind == progression.EntryFlora || kind == progression.EntryFungi {
+			entryType = kind
+		}
+		entries, err := progSvc.ListCodex(ctx, actor, progression.CodexFilter{
+			EntryType: entryType,
+			Query:     query,
+			Scope:     "public",
+		})
+		if err != nil {
+			return nil, err
+		}
+		out := make([]celldesigner.ShowcaseItem, 0, len(entries))
+		for _, e := range entries {
+			if e.EntryType != progression.EntryPlanet && e.EntryType != progression.EntryFlora && e.EntryType != progression.EntryFungi {
+				continue
+			}
+			out = append(out, celldesigner.ShowcaseItem{
+				ID:                 e.ID,
+				ItemType:           e.EntryType,
+				Title:              e.Title,
+				Subtitle:           e.Subtitle,
+				CreatorDisplayName: progSvc.ResolveUserDisplayName(ctx, actor, e.OwnerUserID),
+				Rarity:             e.Rarity,
+				RemixCount:         0,
+				IsPublic:           true,
+				PublishedAt:        e.DiscoveredAt,
+				Summary:            e.Summary,
+			})
+		}
+		return out, nil
 	}
 }
 

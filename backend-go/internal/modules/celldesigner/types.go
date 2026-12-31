@@ -131,6 +131,7 @@ type LoadoutRecord struct {
 	Config      map[string]any   `json:"config"`
 	Organelles  []map[string]any `json:"organelles"`
 	IsPublic    bool             `json:"isPublic"`
+	RemixCount  int              `json:"remixCount"`
 	CreatedAt   time.Time        `json:"createdAt"`
 	UpdatedAt   time.Time        `json:"updatedAt"`
 }

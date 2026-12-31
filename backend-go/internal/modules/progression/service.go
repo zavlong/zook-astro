@@ -136,11 +136,45 @@ func (s *Service) GetProfile(ctx context.Context, actor contracts.Principal) (Pr
 	if achs == nil {
 		achs = []ExplorerAchievement{}
 	}
+	unlocks, err := s.store.ListUnlocks(ctx, scope, actor.UserID)
+	if err != nil {
+		return ProfileResponse{}, err
+	}
+	if unlocks == nil {
+		unlocks = []ExplorerUnlock{}
+	}
 	return ProfileResponse{
 		Profile:      prof,
 		Achievements: achs,
-		Unlocks:      []any{},
+		Unlocks:      unlocks,
 	}, nil
+}
+
+// ListUnlocks returns the caller's earned biochemical/cell unlocks plus the authoritative catalog.
+func (s *Service) ListUnlocks(ctx context.Context, actor contracts.Principal) (UnlocksResponse, error) {
+	if !actor.IsAuthenticated() {
+		return UnlocksResponse{}, ErrUnauthorized
+	}
+	unlocks, err := s.store.ListUnlocks(ctx, scopeFromPrincipal(actor), actor.UserID)
+	if err != nil {
+		return UnlocksResponse{}, err
+	}
+	if unlocks == nil {
+		unlocks = []ExplorerUnlock{}
+	}
+	return UnlocksResponse{
+		Unlocks: unlocks,
+		Catalog: UnlockCatalogSnapshot(),
+	}, nil
+}
+
+// ResolveUserDisplayName returns a safe, non-PII display name for userID (never email).
+func (s *Service) ResolveUserDisplayName(ctx context.Context, actor contracts.Principal, userID string) string {
+	name, err := s.store.GetUserDisplayName(ctx, scopeFromPrincipal(actor), userID)
+	if err != nil || strings.TrimSpace(name) == "" {
+		return "Explorer"
+	}
+	return name
 }
 
 // ListCodex returns Global Discovery Codex entries filtered by entryType, rarity, q, and scope.

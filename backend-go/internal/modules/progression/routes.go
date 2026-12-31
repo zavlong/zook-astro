@@ -31,6 +31,15 @@ func registerRoutes(mux *http.ServeMux, svc *Service, auth contracts.AuthContext
 		writeJSON(w, http.StatusOK, resp)
 	}))
 
+	mux.HandleFunc("GET /api/progression/unlocks", requireAuth(func(w http.ResponseWriter, r *http.Request, p contracts.Principal) {
+		resp, err := svc.ListUnlocks(r.Context(), p)
+		if err != nil {
+			writeDomainErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}))
+
 	mux.HandleFunc("GET /api/progression/codex", requireAuth(func(w http.ResponseWriter, r *http.Request, p contracts.Principal) {
 		q := r.URL.Query()
 		entries, err := svc.ListCodex(r.Context(), p, CodexFilter{

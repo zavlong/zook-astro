@@ -19,9 +19,10 @@ type displayInfo struct {
 // MemoryStore is a concurrency-safe in-memory Store for unit tests and offline mode.
 type MemoryStore struct {
 	mu           sync.RWMutex
-	profiles     map[string]ExplorerProfile                 // userID -> profile
-	achievements map[string]map[string]ExplorerAchievement  // userID -> achKey -> ach
-	codex        map[string]CodexEntry                      // userID|type|key -> entry
+	profiles     map[string]ExplorerProfile                // userID -> profile
+	achievements map[string]map[string]ExplorerAchievement // userID -> achKey -> ach
+	unlocks      map[string]map[string]ExplorerUnlock      // userID -> type:key -> unlock
+	codex        map[string]CodexEntry                     // userID|type|key -> entry
 	progress     map[string]ExplorationProgress             // galaxyID|userID|scopeType|scopeKey -> progress
 	firstDisc    map[string]FirstDiscoveryRecord            // galaxyID|scopeType|scopeKey -> first discovery
 	displays     map[string]displayInfo                     // userID -> non-PII display info
@@ -32,6 +33,7 @@ func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
 		profiles:     make(map[string]ExplorerProfile),
 		achievements: make(map[string]map[string]ExplorerAchievement),
+		unlocks:      make(map[string]map[string]ExplorerUnlock),
 		codex:        make(map[string]CodexEntry),
 		progress:     make(map[string]ExplorationProgress),
 		firstDisc:    make(map[string]FirstDiscoveryRecord),

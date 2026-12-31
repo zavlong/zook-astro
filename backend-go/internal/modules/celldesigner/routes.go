@@ -34,6 +34,9 @@ func registerRoutes(mux *http.ServeMux, svc *Service, auth contracts.AuthContext
 	mux.HandleFunc("PUT /api/celldesigner/loadouts/{id}", h.requireAuth(h.handleUpdateLoadout))
 	mux.HandleFunc("PATCH /api/celldesigner/loadouts/{id}", h.requireAuth(h.handleUpdateLoadout))
 	mux.HandleFunc("DELETE /api/celldesigner/loadouts/{id}", h.requireAuth(h.handleDeleteLoadout))
+
+	// Phase 1D: Cell Stage saves, Community Showcase & Loadout Remix
+	registerCellStageRoutes(mux, h)
 }
 
 func (h *routeHandler) requireAuth(fn func(http.ResponseWriter, *http.Request, contracts.Principal)) http.HandlerFunc {

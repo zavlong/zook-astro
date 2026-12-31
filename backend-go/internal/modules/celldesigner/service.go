@@ -15,10 +15,11 @@ import (
 // Service orchestrates cloud molecule library and biochemistry loadout CRUD,
 // chemical validation, community sharing, and EventBus publishing.
 type Service struct {
-	store       Store
-	mu          sync.RWMutex
-	publisher   contracts.EventPublisher
-	codexSyncer contracts.CodexSyncer
+	store         Store
+	mu            sync.RWMutex
+	publisher     contracts.EventPublisher
+	codexSyncer   contracts.CodexSyncer
+	publicCodexFn PublicCodexShowcaseFunc
 }
 
 // NewService constructs a celldesigner Service.
@@ -119,6 +120,7 @@ func (s *Service) CreateMolecule(ctx context.Context, actor contracts.Principal,
 	if !actor.IsAuthenticated() {
 		return MoleculeRecord{}, ErrUnauthorized
 	}
+	s.store.RememberUserDisplay(actor.UserID, actor.DisplayName)
 	norm, formula, mw, err := ValidateAndNormalizeMolecule(in)
 	if err != nil {
 		return MoleculeRecord{}, err
@@ -316,6 +318,7 @@ func (s *Service) CreateLoadout(ctx context.Context, actor contracts.Principal, 
 	if !actor.IsAuthenticated() {
 		return LoadoutRecord{}, ErrUnauthorized
 	}
+	s.store.RememberUserDisplay(actor.UserID, actor.DisplayName)
 	norm, err := ValidateAndNormalizeLoadout(in)
 	if err != nil {
 		return LoadoutRecord{}, err

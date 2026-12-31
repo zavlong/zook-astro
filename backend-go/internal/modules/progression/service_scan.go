@@ -157,8 +157,16 @@ func (s *Service) RecordScan(ctx context.Context, actor contracts.Principal, gal
 		return ScanResult{}, err
 	}
 
-	// 5. Evaluate and unlock any newly earned achievements.
+	// 5. Evaluate and unlock any newly earned achievements and biochemical unlocks.
 	newAchievements, err := s.unlockEligibleAchievements(ctx, scope, actor.UserID, galID, prof.Stats, rarity)
+	if err != nil {
+		return ScanResult{}, err
+	}
+	sourceCodexID := ""
+	if codexPtr != nil {
+		sourceCodexID = codexPtr.ID
+	}
+	newUnlocks, err := s.evaluateAndGrantUnlocks(ctx, scope, actor.UserID, galID, sourceCodexID, scopeType, rarity, in, prospected)
 	if err != nil {
 		return ScanResult{}, err
 	}
@@ -172,6 +180,7 @@ func (s *Service) RecordScan(ctx context.Context, actor contracts.Principal, gal
 		"empireId":          progress.EmpireID,
 		"isFirstDiscoverer": isFirst,
 		"xpAwarded":         xpAwarded,
+		"newUnlockCount":    len(newUnlocks),
 	})
 
 	return ScanResult{
@@ -180,7 +189,7 @@ func (s *Service) RecordScan(ctx context.Context, actor contracts.Principal, gal
 		XPAwarded:         xpAwarded,
 		Profile:           prof,
 		NewAchievements:   newAchievements,
-		NewUnlocks:        []any{},
+		NewUnlocks:        newUnlocks,
 		CodexEntry:        codexPtr,
 	}, nil
 }

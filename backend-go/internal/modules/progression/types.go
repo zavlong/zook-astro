@@ -107,7 +107,7 @@ type ExplorerAchievement struct {
 type ProfileResponse struct {
 	Profile      ExplorerProfile       `json:"profile"`
 	Achievements []ExplorerAchievement `json:"achievements"`
-	Unlocks      []any                 `json:"unlocks"`
+	Unlocks      []ExplorerUnlock      `json:"unlocks"`
 }
 
 // CodexEntry represents a discovered body, species, landmark, or custom cell design.
@@ -196,7 +196,7 @@ type ScanResult struct {
 	XPAwarded         int64                 `json:"xpAwarded"`
 	Profile           ExplorerProfile       `json:"profile"`
 	NewAchievements   []ExplorerAchievement `json:"newAchievements"`
-	NewUnlocks        []any                 `json:"newUnlocks"`
+	NewUnlocks        []ExplorerUnlock      `json:"newUnlocks"`
 	CodexEntry        *CodexEntry           `json:"codexEntry,omitempty"`
 }
 

@@ -16,11 +16,13 @@ type TenantScope struct {
 // Store defines the persistence contract for explorer profiles, achievements,
 // global codex entries, per-galaxy exploration progress, and atomic first-discoveries.
 type Store interface {
-	// Profile & Achievements
+	// Profile, Achievements & Unlocks
 	GetOrInitProfile(ctx context.Context, scope TenantScope, userID string) (ExplorerProfile, error)
 	SaveProfile(ctx context.Context, scope TenantScope, profile ExplorerProfile) (ExplorerProfile, error)
 	ListAchievements(ctx context.Context, scope TenantScope, userID string) ([]ExplorerAchievement, error)
 	UnlockAchievement(ctx context.Context, scope TenantScope, ach ExplorerAchievement) (ExplorerAchievement, bool, error)
+	ListUnlocks(ctx context.Context, scope TenantScope, userID string) ([]ExplorerUnlock, error)
+	GrantUnlock(ctx context.Context, scope TenantScope, unlock ExplorerUnlock) (ExplorerUnlock, bool, error)
 
 	// Global Discovery Codex
 	GetCodexEntry(ctx context.Context, scope TenantScope, ownerUserID, entryType, entryKey string) (CodexEntry, bool, error)

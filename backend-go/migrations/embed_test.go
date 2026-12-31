@@ -26,6 +26,7 @@ func TestListFilesOrderAndPresence(t *testing.T) {
 		"0011_campaign_saves_and_designations.sql",
 		"0012_explorer_profile_codex_fog.sql",
 		"0013_empire_economy_turns_intel.sql",
+		"0014_cell_stage_and_unlocks.sql",
 	}
 	if len(files) != len(expected) {
 		t.Fatalf("expected %d migration files, got %d: %v", len(expected), len(files), files)
@@ -136,6 +137,8 @@ func TestSecurityInvariantsAcrossMigrations(t *testing.T) {
 		"empire_treasuries",
 		"empire_colony_ledger",
 		"galaxy_turn_history",
+		"explorer_unlocks",
+		"cell_stage_saves",
 	}
 	for _, tbl := range tables {
 		enableStmt := "ALTER TABLE " + tbl + " ENABLE ROW LEVEL SECURITY;"

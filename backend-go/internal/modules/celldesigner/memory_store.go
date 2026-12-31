@@ -12,16 +12,20 @@ import (
 
 // MemoryStore is a thread-safe in-memory Store enforcing owner/org/public/admin visibility.
 type MemoryStore struct {
-	mu        sync.RWMutex
-	molecules map[string]MoleculeRecord
-	loadouts  map[string]LoadoutRecord
+	mu             sync.RWMutex
+	molecules      map[string]MoleculeRecord
+	loadouts       map[string]LoadoutRecord
+	cellStageSaves map[string]CellStageSaveRecord
+	displays       map[string]string // userID -> non-PII displayName
 }
 
 // NewMemoryStore constructs an empty MemoryStore.
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
-		molecules: make(map[string]MoleculeRecord),
-		loadouts:  make(map[string]LoadoutRecord),
+		molecules:      make(map[string]MoleculeRecord),
+		loadouts:       make(map[string]LoadoutRecord),
+		cellStageSaves: make(map[string]CellStageSaveRecord),
+		displays:       make(map[string]string),
 	}
 }
 
@@ -230,6 +234,7 @@ func (m *MemoryStore) UpdateLoadout(_ context.Context, _ TenantScope, loadout Lo
 		return LoadoutRecord{}, ErrNotFound
 	}
 	loadout.CreatedAt = cur.CreatedAt
+	loadout.RemixCount = cur.RemixCount
 	loadout.UpdatedAt = time.Now().UTC()
 	m.loadouts[loadout.ID] = cloneLoadout(loadout)
 	return cloneLoadout(loadout), nil
