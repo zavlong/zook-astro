@@ -20,6 +20,9 @@ import type { SelectedMapEntity } from '../types';
 import type { PlanetClaimInfo } from './OrbitalStation3D';
 import type { BlackHoleTimeDilationState } from '../math/blackHolePhysics';
 import type { TransitProfile } from '../../../sim/propulsion';
+import type { SynodicFrameStatus } from './synodicFrame';
+
+export type { SynodicFrameStatus };
 
 export type System3DCameraPreset = 'oblique' | 'top' | 'edge';
 
@@ -135,6 +138,7 @@ export interface SystemScene3DProps {
   onHoverBody: (body: HoveredSystemBody | null) => void;
   onSelectEntity: (entity: SelectedMapEntity) => void;
   onTrackEntity: (entity: SelectedMapEntity) => void;
+  onLockEntity?: (entity: SelectedMapEntity) => void;
   onClearTrack?: () => void;
   getPlanetClaimInfo?: (
     b: RealisticPlanetBody,
@@ -154,6 +158,7 @@ export interface SystemScene3DProps {
   onRightClickSpace?: (coord: System3DSpaceCoord, opts?: { shiftKey?: boolean }) => void;
   orderPreview?: System3DOrderPreview | null;
   rtsControlMode?: boolean;
+  onSynodicFrameChange?: (status: SynodicFrameStatus | null) => void;
 }
 
 export const UNIT_SPHERE_PLANET = new THREE.SphereGeometry(1, 64, 48);

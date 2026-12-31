@@ -56,6 +56,7 @@ import {
 } from './orreryRenderPasses';
 import {
   type HoveredSystemBody,
+  type SynodicFrameStatus,
   type System3DCameraPreset,
   type System3DOrderPreview,
   type System3DShipMarker,
@@ -69,6 +70,7 @@ import type { SelectedMapEntity } from '../types';
 export type {
   System3DCameraPreset,
   HoveredSystemBody,
+  SynodicFrameStatus,
   System3DShipMarker,
   System3DOrderPreview,
   System3DSpaceCoord,
@@ -95,6 +97,7 @@ const SystemSceneContent: React.FC<
   onHoverBody,
   onSelectEntity,
   onTrackEntity,
+  onLockEntity,
   onClearTrack,
   getPlanetClaimInfo,
   onTimeDilationChange,
@@ -107,13 +110,43 @@ const SystemSceneContent: React.FC<
   onRightClickSpace,
   orderPreview = null,
   rtsControlMode = false,
+  onSynodicFrameChange,
 }) => {
   const { gl, scene: localScene } = useThree();
   const lastEntityRightClickTsRef = useRef<number>(0);
+  const lastClickShiftRef = useRef<boolean>(false);
   const handleRightClickEntity = (ent: SelectedMapEntity, opts?: { shiftKey?: boolean }) => {
     lastEntityRightClickTsRef.current = performance.now();
     onRightClickEntity?.(ent, opts);
   };
+  const handleSelectEntity = (ent: SelectedMapEntity) => {
+    if (lastClickShiftRef.current) {
+      if (onLockEntity) {
+        onLockEntity(ent);
+      } else {
+        onSelectEntity(ent);
+        onTrackEntity(ent);
+      }
+      return;
+    }
+    onSelectEntity(ent);
+  };
+
+  useEffect(() => {
+    const dom = gl.domElement;
+    if (!dom) return;
+    const syncShift = (e: PointerEvent | MouseEvent) => {
+      lastClickShiftRef.current = e.shiftKey;
+    };
+    dom.addEventListener('pointerdown', syncShift, { capture: true, passive: true });
+    dom.addEventListener('pointerup', syncShift, { capture: true, passive: true });
+    dom.addEventListener('click', syncShift, { capture: true, passive: true });
+    return () => {
+      dom.removeEventListener('pointerdown', syncShift, { capture: true });
+      dom.removeEventListener('pointerup', syncShift, { capture: true });
+      dom.removeEventListener('click', syncShift, { capture: true });
+    };
+  }, [gl]);
 
   const simTimeRef = useRef<number>(0);
   const splitGroupRefs = useRef<Record<string, THREE.Group | null>>({});
@@ -333,7 +366,7 @@ const SystemSceneContent: React.FC<
           frameBoundsRef={frameBoundsRef}
           dilationFactorRef={dilationFactorRef}
           onHoverBody={onHoverBody}
-          onSelectEntity={onSelectEntity}
+          onSelectEntity={handleSelectEntity}
           onTrackEntity={onTrackEntity}
         />
       ))}
@@ -392,7 +425,7 @@ const SystemSceneContent: React.FC<
                 hostZoneKey={zoneKey}
                 frameBoundsRef={frameBoundsRef}
                 onHoverBody={onHoverBody}
-                onSelectEntity={onSelectEntity}
+                onSelectEntity={handleSelectEntity}
                 onTrackEntity={onTrackEntity}
                 onRightClickEntity={onRightClickEntity ? handleRightClickEntity : undefined}
                 claimInfo={
@@ -444,6 +477,7 @@ const SystemSceneContent: React.FC<
         frameBoundsRef={frameBoundsRef}
         rtsControlMode={rtsControlMode}
         onClearTrack={onClearTrack}
+        onSynodicFrameChange={onSynodicFrameChange}
       />
     </>
   );

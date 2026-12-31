@@ -21,7 +21,17 @@ import {
   getTrackedEntityKey,
   resetFrameBounds,
 } from './orreryRenderPasses';
+import {
+  type SynodicFrameStatus,
+  applySynodicCameraStep,
+  createSynodicFrameTracker,
+  resetSynodicFrameTracker,
+  resolveProximitySynodicAnchor,
+  resolveTrackedSynodicAnchor,
+} from './synodicFrame';
 import type { System3DCameraPreset } from './systemSceneShared';
+
+const ZERO_VEC: Vec3F64 = { x: 0, y: 0, z: 0 };
 
 export const SystemCameraController: React.FC<{
   blueprint: System3DBlueprint;
@@ -33,6 +43,7 @@ export const SystemCameraController: React.FC<{
   frameBoundsRef: React.MutableRefObject<OrreryFrameBounds>;
   rtsControlMode?: boolean;
   onClearTrack?: () => void;
+  onSynodicFrameChange?: (status: SynodicFrameStatus | null) => void;
 }> = ({
   blueprint,
   defaultDistance,
@@ -43,6 +54,7 @@ export const SystemCameraController: React.FC<{
   frameBoundsRef,
   rtsControlMode = false,
   onClearTrack,
+  onSynodicFrameChange,
 }) => {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const { camera, gl } = useThree();
@@ -90,9 +102,21 @@ export const SystemCameraController: React.FC<{
   const initializedRef = useRef<boolean>(false);
   const targetCamWorld = useRef<Vec3F64 | null>(null);
   const targetLookAtWorld = useRef<Vec3F64 | null>(null);
-  const lastTrackWorld = useRef<Vec3F64>({ x: 0, y: 0, z: 0 });
-  const trackInitialized = useRef<boolean>(false);
+  const synodicTrackerRef = useRef(createSynodicFrameTracker());
+  const proximityKeyRef = useRef<string | null>(null);
+  const lastReportedFrameRef = useRef<string>('');
+  const onSynodicFrameChangeRef = useRef(onSynodicFrameChange);
+  onSynodicFrameChangeRef.current = onSynodicFrameChange;
+  const lastStarTrackWorld = useRef<Vec3F64>({ x: 0, y: 0, z: 0 });
+  const starTrackInitialized = useRef<boolean>(false);
   const trackZoomTargetDist = useRef<number | null>(null);
+
+  const reportSynodicFrame = (status: SynodicFrameStatus | null) => {
+    const key = status ? `${status.mode}:${status.bodyKey}:${status.planetLabel}` : '';
+    if (key === lastReportedFrameRef.current) return;
+    lastReportedFrameRef.current = key;
+    onSynodicFrameChangeRef.current?.(status);
+  };
 
   useOrbitKeyboardNav(controlsRef, {
     minSpeed: 0.015,
@@ -113,9 +137,12 @@ export const SystemCameraController: React.FC<{
     originStore.setTargetWorldPos(0, 0, 0);
     targetCamWorld.current = null;
     targetLookAtWorld.current = null;
-    trackInitialized.current = false;
+    resetSynodicFrameTracker(synodicTrackerRef.current);
+    proximityKeyRef.current = null;
+    starTrackInitialized.current = false;
     trackZoomTargetDist.current = null;
     initializedRef.current = true;
+    reportSynodicFrame(null);
 
     camera.position.set(0, 0, 0);
     const ctrl = controlsRef.current;
@@ -147,8 +174,9 @@ export const SystemCameraController: React.FC<{
     targetLookAtWorld.current = { x: 0, y: 0, z: 0 };
   }, [cameraPreset, presetNonce, defaultDistance]);
 
+  const trackedEntityKey = trackedTarget ? getTrackedEntityKey(trackedTarget) : '';
   useEffect(() => {
-    trackInitialized.current = false;
+    starTrackInitialized.current = false;
     if (!trackedTarget) {
       trackZoomTargetDist.current = null;
       return;
@@ -178,7 +206,9 @@ export const SystemCameraController: React.FC<{
     }
     trackZoomTargetDist.current =
       trackedRadius !== null ? Math.max(0.005, trackedRadius * 6.0) : null;
-  }, [trackedTarget, blueprint]);
+    // Key on stable entity key so monthly state updates never re-trigger zoom snap.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [trackedEntityKey, blueprint]);
 
   // Priority 1: runs after simulation (-5/-4/-3), OrbitControls damping (-1), and WASD (0),
   // and before body floating-origin projection & LOD (2) and two-pass render (3).
@@ -245,6 +275,9 @@ export const SystemCameraController: React.FC<{
 
     // 2. Smooth f64 camera preset transitions
     if (targetCamWorld.current && targetLookAtWorld.current) {
+      resetSynodicFrameTracker(synodicTrackerRef.current);
+      proximityKeyRef.current = null;
+      reportSynodicFrame(null);
       const k = 1 - Math.exp(-dt * 6.5);
       const tc = targetCamWorld.current;
       const tl = targetLookAtWorld.current;
@@ -262,84 +295,195 @@ export const SystemCameraController: React.FC<{
         targetCamWorld.current = null;
         targetLookAtWorld.current = null;
       }
-    } else if (trackedTarget) {
-      // 3. Lockstep f64 target tracking directly from OrreryOriginStore (zero matrix lag)
-      const key = getTrackedEntityKey(trackedTarget);
-      const bodyPos = key ? originStore.getBodyWorldPos(key) : undefined;
-      if (bodyPos) {
-        if (!trackInitialized.current) {
-          trackInitialized.current = true;
-          lastTrackWorld.current.x = bodyPos.x;
-          lastTrackWorld.current.y = bodyPos.y;
-          lastTrackWorld.current.z = bodyPos.z;
-        } else {
-          const dtx = bodyPos.x - lastTrackWorld.current.x;
-          const dty = bodyPos.y - lastTrackWorld.current.y;
-          const dtz = bodyPos.z - lastTrackWorld.current.z;
-          camW.x += dtx;
-          camW.y += dty;
-          camW.z += dtz;
-          tgtW.x += dtx;
-          tgtW.y += dty;
-          tgtW.z += dtz;
-          lastTrackWorld.current.x = bodyPos.x;
-          lastTrackWorld.current.y = bodyPos.y;
-          lastTrackWorld.current.z = bodyPos.z;
-        }
+    } else {
+      // 3. Comoving Sun–Planet synodic reference frame (explicit lock or proximity auto-engage)
+      const anchor =
+        resolveTrackedSynodicAnchor(trackedTarget, blueprint) ??
+        (!trackedTarget
+          ? resolveProximitySynodicAnchor(
+              camW,
+              tgtW,
+              blueprint,
+              originStore,
+              proximityKeyRef.current
+            )
+          : null);
 
-        if (trackZoomTargetDist.current !== null) {
-          const ox = camW.x - bodyPos.x;
-          const oy = camW.y - bodyPos.y;
-          const oz = camW.z - bodyPos.z;
-          const curDist = Math.hypot(ox, oy, oz);
-          const goalDist = trackZoomTargetDist.current;
-          if (curDist > goalDist * 1.06) {
-            let nx = 0;
-            let ny = 0.56;
-            let nz = 0.85;
-            if (curDist > 1e-6) {
-              nx = ox / curDist;
-              ny = oy / curDist;
-              nz = oz / curDist;
-            } else {
-              const inv = 1 / Math.hypot(nx, ny, nz);
-              nx *= inv;
-              ny *= inv;
-              nz *= inv;
+      if (anchor) {
+        starTrackInitialized.current = false;
+        proximityKeyRef.current = anchor.mode === 'proximity' ? anchor.bodyKey : null;
+        const bodyPos = originStore.getBodyWorldPos(anchor.bodyKey);
+        const axisPos = originStore.getBodyWorldPos(anchor.axisPlanetKey);
+        const starPos =
+          originStore.getBodyWorldPos(anchor.starKey) ??
+          originStore.getBodyWorldPos('s:0') ??
+          ZERO_VEC;
+
+        if (bodyPos && axisPos) {
+          const tracker = synodicTrackerRef.current;
+          if (
+            tracker.initialized &&
+            tracker.bodyKey === anchor.bodyKey &&
+            tracker.axisPlanetKey === anchor.axisPlanetKey
+          ) {
+            applySynodicCameraStep(
+              camW,
+              tgtW,
+              tracker.lastBodyPos,
+              bodyPos,
+              tracker.lastAxisPos,
+              axisPos,
+              tracker.lastStarPos,
+              starPos
+            );
+          }
+          tracker.bodyKey = anchor.bodyKey;
+          tracker.axisPlanetKey = anchor.axisPlanetKey;
+          tracker.starKey = anchor.starKey;
+          tracker.lastBodyPos.x = bodyPos.x;
+          tracker.lastBodyPos.y = bodyPos.y;
+          tracker.lastBodyPos.z = bodyPos.z;
+          tracker.lastAxisPos.x = axisPos.x;
+          tracker.lastAxisPos.y = axisPos.y;
+          tracker.lastAxisPos.z = axisPos.z;
+          tracker.lastStarPos.x = starPos.x;
+          tracker.lastStarPos.y = starPos.y;
+          tracker.lastStarPos.z = starPos.z;
+          tracker.initialized = true;
+
+          if (trackedTarget) {
+            if (trackZoomTargetDist.current !== null) {
+              const ox = camW.x - bodyPos.x;
+              const oy = camW.y - bodyPos.y;
+              const oz = camW.z - bodyPos.z;
+              const curDist = Math.hypot(ox, oy, oz);
+              const goalDist = trackZoomTargetDist.current;
+              if (curDist > goalDist * 1.06) {
+                let nx = 0;
+                let ny = 0.56;
+                let nz = 0.85;
+                if (curDist > 1e-6) {
+                  nx = ox / curDist;
+                  ny = oy / curDist;
+                  nz = oz / curDist;
+                } else {
+                  const inv = 1 / Math.hypot(nx, ny, nz);
+                  nx *= inv;
+                  ny *= inv;
+                  nz *= inv;
+                }
+                const logCur = Math.log(Math.max(1e-5, curDist));
+                const logGoal = Math.log(Math.max(1e-5, goalDist));
+                const nextDist = Math.exp(
+                  logCur + (logGoal - logCur) * (1 - Math.exp(-dt * 8.5))
+                );
+                camW.x = bodyPos.x + nx * nextDist;
+                camW.y = bodyPos.y + ny * nextDist;
+                camW.z = bodyPos.z + nz * nextDist;
+              } else {
+                trackZoomTargetDist.current = null;
+              }
             }
-            const logCur = Math.log(Math.max(1e-5, curDist));
-            const logGoal = Math.log(Math.max(1e-5, goalDist));
-            const nextDist = Math.exp(logCur + (logGoal - logCur) * (1 - Math.exp(-dt * 8.5)));
-            camW.x = bodyPos.x + nx * nextDist;
-            camW.y = bodyPos.y + ny * nextDist;
-            camW.z = bodyPos.z + nz * nextDist;
-          } else {
-            trackZoomTargetDist.current = null;
+
+            const errX = bodyPos.x - tgtW.x;
+            const errY = bodyPos.y - tgtW.y;
+            const errZ = bodyPos.z - tgtW.z;
+            const errSq = errX * errX + errY * errY + errZ * errZ;
+            if (errSq > 1e-12) {
+              const k = 1 - Math.exp(-dt * 8);
+              tgtW.x += errX * k;
+              tgtW.y += errY * k;
+              tgtW.z += errZ * k;
+              const remX = bodyPos.x - tgtW.x;
+              const remY = bodyPos.y - tgtW.y;
+              const remZ = bodyPos.z - tgtW.z;
+              if (remX * remX + remY * remY + remZ * remZ <= 1e-12) {
+                tgtW.x = bodyPos.x;
+                tgtW.y = bodyPos.y;
+                tgtW.z = bodyPos.z;
+              }
+            } else {
+              tgtW.x = bodyPos.x;
+              tgtW.y = bodyPos.y;
+              tgtW.z = bodyPos.z;
+            }
           }
         }
+        reportSynodicFrame({
+          planetLabel: anchor.planetLabel,
+          mode: anchor.mode,
+          bodyKey: anchor.bodyKey,
+        });
+      } else if (trackedTarget?.kind === 'star') {
+        resetSynodicFrameTracker(synodicTrackerRef.current);
+        proximityKeyRef.current = null;
+        reportSynodicFrame(null);
+        const key = getTrackedEntityKey(trackedTarget);
+        const bodyPos = key ? originStore.getBodyWorldPos(key) : undefined;
+        if (bodyPos) {
+          if (!starTrackInitialized.current) {
+            starTrackInitialized.current = true;
+            lastStarTrackWorld.current.x = bodyPos.x;
+            lastStarTrackWorld.current.y = bodyPos.y;
+            lastStarTrackWorld.current.z = bodyPos.z;
+          } else {
+            const dtx = bodyPos.x - lastStarTrackWorld.current.x;
+            const dty = bodyPos.y - lastStarTrackWorld.current.y;
+            const dtz = bodyPos.z - lastStarTrackWorld.current.z;
+            camW.x += dtx;
+            camW.y += dty;
+            camW.z += dtz;
+            tgtW.x += dtx;
+            tgtW.y += dty;
+            tgtW.z += dtz;
+            lastStarTrackWorld.current.x = bodyPos.x;
+            lastStarTrackWorld.current.y = bodyPos.y;
+            lastStarTrackWorld.current.z = bodyPos.z;
+          }
 
-        const errX = bodyPos.x - tgtW.x;
-        const errY = bodyPos.y - tgtW.y;
-        const errZ = bodyPos.z - tgtW.z;
-        const errSq = errX * errX + errY * errY + errZ * errZ;
-        if (errSq > 1e-12) {
-          const k = 1 - Math.exp(-dt * 8);
-          tgtW.x += errX * k;
-          tgtW.y += errY * k;
-          tgtW.z += errZ * k;
-          const remX = bodyPos.x - tgtW.x;
-          const remY = bodyPos.y - tgtW.y;
-          const remZ = bodyPos.z - tgtW.z;
-          if (remX * remX + remY * remY + remZ * remZ <= 1e-12) {
+          if (trackZoomTargetDist.current !== null) {
+            const ox = camW.x - bodyPos.x;
+            const oy = camW.y - bodyPos.y;
+            const oz = camW.z - bodyPos.z;
+            const curDist = Math.hypot(ox, oy, oz);
+            const goalDist = trackZoomTargetDist.current;
+            if (curDist > goalDist * 1.06) {
+              const inv = curDist > 1e-6 ? 1 / curDist : 1;
+              const nx = curDist > 1e-6 ? ox * inv : 0;
+              const ny = curDist > 1e-6 ? oy * inv : 0.56;
+              const nz = curDist > 1e-6 ? oz * inv : 0.85;
+              const logCur = Math.log(Math.max(1e-5, curDist));
+              const logGoal = Math.log(Math.max(1e-5, goalDist));
+              const nextDist = Math.exp(
+                logCur + (logGoal - logCur) * (1 - Math.exp(-dt * 8.5))
+              );
+              camW.x = bodyPos.x + nx * nextDist;
+              camW.y = bodyPos.y + ny * nextDist;
+              camW.z = bodyPos.z + nz * nextDist;
+            } else {
+              trackZoomTargetDist.current = null;
+            }
+          }
+
+          const errX = bodyPos.x - tgtW.x;
+          const errY = bodyPos.y - tgtW.y;
+          const errZ = bodyPos.z - tgtW.z;
+          if (errX * errX + errY * errY + errZ * errZ > 1e-12) {
+            const k = 1 - Math.exp(-dt * 8);
+            tgtW.x += errX * k;
+            tgtW.y += errY * k;
+            tgtW.z += errZ * k;
+          } else {
             tgtW.x = bodyPos.x;
             tgtW.y = bodyPos.y;
             tgtW.z = bodyPos.z;
           }
-        } else {
-          tgtW.x = bodyPos.x;
-          tgtW.y = bodyPos.y;
-          tgtW.z = bodyPos.z;
         }
+      } else {
+        resetSynodicFrameTracker(synodicTrackerRef.current);
+        proximityKeyRef.current = null;
+        starTrackInitialized.current = false;
+        reportSynodicFrame(null);
       }
     }
 

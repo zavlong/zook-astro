@@ -482,6 +482,10 @@ export function GameApp() {
             onDismiss={() => setSelection(null)}
             onQueueOrder={handleQueueOrder}
             onClearFleetRoute={handleClearFleetRoute}
+            onLockCamera={() => {
+              setCenterView('orrery');
+              setFocusBodyNonce((n) => n + 1);
+            }}
             onOpenSurface={() => handleOpenSurface(selectedBody.id)}
           />
 

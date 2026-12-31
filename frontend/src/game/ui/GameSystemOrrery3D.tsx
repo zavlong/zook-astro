@@ -13,6 +13,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Lock, X } from 'lucide-react';
 import {
   ALIEN_PHENOTYPES,
   EMPIRE_GOVERNMENTS,
@@ -28,6 +29,7 @@ import type { PlanetClaimInfo } from '../../components/stargen/rendering/Orbital
 import {
   SystemScene3D,
   type HoveredSystemBody,
+  type SynodicFrameStatus,
   type System3DCameraPreset,
   type System3DOrderPreview,
   type System3DShipMarker,
@@ -144,6 +146,7 @@ export function GameSystemOrrery3D({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [hoveredBody, setHoveredBody] = useState<HoveredSystemBody | null>(null);
   const [trackedBodyId, setTrackedBodyId] = useState<string | null>(null);
+  const [synodicFrame, setSynodicFrame] = useState<SynodicFrameStatus | null>(null);
   const [marquee, setMarquee] = useState<MarqueeRect | null>(null);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const didMarqueeRef = useRef(false);
@@ -490,18 +493,23 @@ export function GameSystemOrrery3D({
 
   const enrichedHoveredBody = useMemo<HoveredSystemBody | null>(() => {
     if (!hoveredBody) return null;
-    if (selectedFleetIds.length === 0) return hoveredBody;
     if (hoveredBody.kind !== 'planet' && hoveredBody.kind !== 'moon') return hoveredBody;
-    const targetBody = state.bodies.find((b) => b.name === hoveredBody.name);
-    if (!targetBody) return hoveredBody;
-    const anyCanMove = selectedFleetIds.some((fid) => {
-      const fl = state.fleets.find((f) => f.id === fid && f.factionId === player.id);
-      return fl && canFleetMoveToBody(fl.shipClass, targetBody, 'orbit').allowed;
-    });
-    if (!anyCanMove) return hoveredBody;
+    const extraBadges: string[] = ['Shift+LMB Lock'];
+    if (selectedFleetIds.length > 0) {
+      const targetBody = state.bodies.find((b) => b.name === hoveredBody.name);
+      if (targetBody) {
+        const anyCanMove = selectedFleetIds.some((fid) => {
+          const fl = state.fleets.find((f) => f.id === fid && f.factionId === player.id);
+          return fl && canFleetMoveToBody(fl.shipClass, targetBody, 'orbit').allowed;
+        });
+        if (anyCanMove) {
+          extraBadges.push('RMB Move · Shift+RMB Waypoint');
+        }
+      }
+    }
     return {
       ...hoveredBody,
-      badges: [...(hoveredBody.badges ?? []), 'RMB Move · Shift+RMB Waypoint'],
+      badges: [...(hoveredBody.badges ?? []), ...extraBadges],
     };
   }, [hoveredBody, selectedFleetIds, state.bodies, state.fleets, player.id]);
 
@@ -631,9 +639,46 @@ export function GameSystemOrrery3D({
             }
           }
         }}
+        onLockEntity={(ent) => {
+          if (didMarqueeRef.current) {
+            didMarqueeRef.current = false;
+            return;
+          }
+          const hit = findBodyByEntity(ent);
+          if (hit) {
+            onSelectBody(hit.id);
+            setTrackedBodyId(hit.id);
+          }
+        }}
+        onSynodicFrameChange={setSynodicFrame}
         onClearTrack={() => setTrackedBodyId(null)}
         getPlanetClaimInfo={getPlanetClaimInfo}
       />
+
+      {synodicFrame && (
+        <div
+          data-testid="synodic-frame-pill"
+          className="fixed top-[88px] left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-2.5 py-1 rounded-full border border-line-strong bg-surface/85 backdrop-blur-md shadow-lg font-mono text-[10.5px] text-ink select-none"
+        >
+          <Lock className="size-3 text-accent shrink-0" />
+          <span className="whitespace-nowrap">
+            {(bodyByKey.get(synodicFrame.bodyKey)?.name ?? synodicFrame.planetLabel)}–Sun Frame
+          </span>
+          <span className="px-1.5 py-0.5 rounded-sm bg-fill-2 text-[9px] uppercase tracking-wider text-ink-3">
+            {synodicFrame.mode === 'locked' ? 'LOCKED' : 'AUTO'}
+          </span>
+          {synodicFrame.mode === 'locked' && (
+            <button
+              type="button"
+              aria-label="Unlock camera frame"
+              onClick={() => setTrackedBodyId(null)}
+              className="ml-0.5 p-0.5 rounded-sm text-ink-3 hover:text-ink hover:bg-fill-2 transition-colors"
+            >
+              <X className="size-3" />
+            </button>
+          )}
+        </div>
+      )}
 
       {marquee && (
         <div

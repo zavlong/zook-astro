@@ -69,6 +69,7 @@ export interface SelectionCardProps {
   onDismiss: () => void;
   onQueueOrder: (order: GameOrderDraft) => void;
   onClearFleetRoute?: (fleetId: string) => void;
+  onLockCamera?: () => void;
   onOpenSurface: () => void;
 }
 
@@ -79,6 +80,7 @@ export function SelectionCard({
   onDismiss,
   onQueueOrder,
   onClearFleetRoute,
+  onLockCamera,
   onOpenSurface,
 }: SelectionCardProps) {
   const [showLockedShips, setShowLockedShips] = useState(false);
@@ -276,15 +278,29 @@ export function SelectionCard({
                 ))}
             </div>
 
-            <Button
-              size="sm"
-              variant="primary"
-              icon={<Layers className="size-3.5" />}
-              className="w-full justify-center"
-              onClick={onOpenSurface}
-            >
-              Enter Surface
-            </Button>
+            <div className="flex gap-1.5">
+              {onLockCamera && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={<Lock className="size-3.5" />}
+                  title="Lock Sun–Planet camera frame (Shift+Left-click)"
+                  className="shrink-0 justify-center px-2.5 border border-line"
+                  onClick={onLockCamera}
+                >
+                  Lock
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="primary"
+                icon={<Layers className="size-3.5" />}
+                className="flex-1 justify-center"
+                onClick={onOpenSurface}
+              >
+                Enter Surface
+              </Button>
+            </div>
           </>
         )}
 
