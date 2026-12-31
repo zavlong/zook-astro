@@ -35,6 +35,7 @@ import {
   createFleetOverlayDomRefs,
 } from './SystemFleetIconsOverlay';
 import { SystemShips3D } from './SystemShips3D';
+import { SystemOrderPreview3D } from './SystemOrderPreview3D';
 import {
   type CameraRelativeResult,
   DEFAULT_SKY_SPHERE_RADIUS,
@@ -56,15 +57,22 @@ import {
 import {
   type HoveredSystemBody,
   type System3DCameraPreset,
+  type System3DOrderPreview,
   type System3DShipMarker,
+  type System3DSpaceCoord,
+  type System3DWaypointRef,
   type SystemScene3DProps,
   entityMatches,
 } from './systemSceneShared';
+import type { SelectedMapEntity } from '../types';
 
 export type {
   System3DCameraPreset,
   HoveredSystemBody,
   System3DShipMarker,
+  System3DOrderPreview,
+  System3DSpaceCoord,
+  System3DWaypointRef,
   SystemScene3DProps,
 };
 
@@ -95,9 +103,16 @@ const SystemSceneContent: React.FC<
   onSelectShip,
   onDoubleClickShip,
   onRightClickEntity,
+  onRightClickSpace,
+  orderPreview = null,
   rtsControlMode = false,
 }) => {
   const { gl, scene: localScene } = useThree();
+  const lastEntityRightClickTsRef = useRef<number>(0);
+  const handleRightClickEntity = (ent: SelectedMapEntity, opts?: { shiftKey?: boolean }) => {
+    lastEntityRightClickTsRef.current = performance.now();
+    onRightClickEntity?.(ent, opts);
+  };
 
   const simTimeRef = useRef<number>(0);
   const splitGroupRefs = useRef<Record<string, THREE.Group | null>>({});
@@ -377,7 +392,7 @@ const SystemSceneContent: React.FC<
                 onHoverBody={onHoverBody}
                 onSelectEntity={onSelectEntity}
                 onTrackEntity={onTrackEntity}
-                onRightClickEntity={onRightClickEntity}
+                onRightClickEntity={onRightClickEntity ? handleRightClickEntity : undefined}
                 claimInfo={
                   getPlanetClaimInfo ? getPlanetClaimInfo(p.planet, p.zoneIdx, p.bodyIdx) : null
                 }
@@ -403,6 +418,17 @@ const SystemSceneContent: React.FC<
           onHoverBody={onHoverBody}
           onSelectShip={onSelectShip}
           onDoubleClickShip={onDoubleClickShip}
+        />
+      )}
+
+      {(onRightClickSpace || orderPreview) && fleetDomRefs && (
+        <SystemOrderPreview3D
+          blueprint={blueprint}
+          originStore={originStore}
+          fleetDomRefs={fleetDomRefs}
+          orderPreview={orderPreview}
+          lastEntityRightClickTsRef={lastEntityRightClickTsRef}
+          onRightClickSpace={onRightClickSpace}
         />
       )}
 

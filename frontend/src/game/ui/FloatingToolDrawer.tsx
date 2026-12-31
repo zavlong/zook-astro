@@ -22,6 +22,7 @@ import { cx } from '../../core/utils/cx';
 import { SHIP_CLASSES, TECHS } from '../sim/catalog';
 import { getHullBadge } from '../sim/designerCatalog';
 import { canAfford } from '../sim/economyTick';
+import { formatEtaBadge, formatSpaceCoordLabel } from '../sim/fleetTransit';
 import type { CustomEmpireSetup } from '../sim/initialState';
 import { formatSimDate } from '../sim/tickEngine';
 import type {
@@ -279,14 +280,31 @@ export function FloatingToolDrawer({
               const faction = factionById[fl.factionId];
               const isPlayerFleet = fl.factionId === player.id;
               const isSelected = selectedFleetIds.includes(fl.id);
-              const bodyName = bodyById[fl.bodyId]?.name ?? fl.bodyId;
-              const targetName = fl.targetBodyId ? bodyById[fl.targetBodyId]?.name : null;
+              const bodyName = fl.bodyId
+                ? bodyById[fl.bodyId]?.name ?? fl.bodyId
+                : fl.spacePos
+                  ? formatSpaceCoordLabel(fl.spacePos)
+                  : 'Deep Space';
+              const targetName = fl.targetBodyId
+                ? bodyById[fl.targetBodyId]?.name
+                : fl.targetSpacePos
+                  ? 'Deep Space'
+                  : null;
               const queuedMove = state.pendingOrders.find(
                 (o) => o.kind === 'move_fleet' && o.fleetId === fl.id
               );
               const queuedName =
                 queuedMove && queuedMove.kind === 'move_fleet'
-                  ? bodyById[queuedMove.targetBodyId]?.name
+                  ? queuedMove.targetBodyId
+                    ? bodyById[queuedMove.targetBodyId]?.name
+                    : 'Deep Space'
+                  : null;
+              const remEta =
+                fl.targetBodyId || fl.targetSpacePos
+                  ? formatEtaBadge(
+                      fl.transitMonthsRemaining,
+                      Math.max(0.01, (fl.transitDistanceAU || 0.4) * (fl.transitMonthsRemaining / Math.max(1, fl.transitTotalMonths)))
+                    )
                   : null;
               const badge = getHullBadge(fl.shipClass);
 
@@ -331,10 +349,10 @@ export function FloatingToolDrawer({
                         <Gauge className="size-2.5" /> {SHIP_CLASSES[fl.shipClass]?.transitSpeedTiersPerMonth ?? 1}
                       </span>
                     </span>
-                    <span className="inline-flex items-center gap-1 text-ink-3 truncate max-w-[140px]">
+                    <span className="inline-flex items-center gap-1 text-ink-3 truncate max-w-[145px]">
                       <Crosshair className="size-2.5 shrink-0" />
                       {targetName
-                        ? `${targetName} (${fl.transitMonthsRemaining}m)`
+                        ? `${targetName} · ${remEta ?? `${fl.transitMonthsRemaining}m`}`
                         : queuedName
                           ? `⇢ ${queuedName}`
                           : bodyName}
@@ -342,12 +360,12 @@ export function FloatingToolDrawer({
                   </div>
                   {isPlayerFleet && fl.waypoints.length > 0 && (
                     <div className="flex flex-wrap gap-1 pt-0.5">
-                      {fl.waypoints.map((wpId, idx) => (
+                      {fl.waypoints.map((wp, idx) => (
                         <span
                           key={`${fl.id}-wp-${idx}`}
                           className="px-1.5 py-px rounded-full bg-accent/15 border border-accent/35 font-mono text-[8.5px] text-accent"
                         >
-                          {idx + 1}. {bodyById[wpId]?.name ?? wpId}
+                          {idx + 1}. {wp.kind === 'body' ? bodyById[wp.bodyId]?.name ?? wp.bodyId : `${wp.xAU.toFixed(1)}, ${wp.zAU.toFixed(1)} AU`}
                         </span>
                       ))}
                     </div>

@@ -34,6 +34,14 @@ import {
 } from '../sim/catalog';
 import { getHullBadge } from '../sim/designerCatalog';
 import { canAfford } from '../sim/economyTick';
+import {
+  computeTransitEstimate,
+  formatEtaBadge,
+  formatSpaceCoordLabel,
+  getBodyCoordsAU,
+  getEffectiveHullSpeedAU,
+  getFleetPositionAU,
+} from '../sim/fleetTransit';
 import { canBuildShipAtBody, evaluateBodyAccess } from '../sim/habitabilityRules';
 import type { DepositResourceKey, GameOrderDraft, GameState, WorldBody } from '../sim/types';
 import {
@@ -57,6 +65,7 @@ export interface SelectionCardProps {
   selection: ContextSelection | null;
   onDismiss: () => void;
   onQueueOrder: (order: GameOrderDraft) => void;
+  onClearFleetRoute?: (fleetId: string) => void;
   onOpenSurface: () => void;
 }
 
@@ -66,6 +75,7 @@ export function SelectionCard({
   selection,
   onDismiss,
   onQueueOrder,
+  onClearFleetRoute,
   onOpenSurface,
 }: SelectionCardProps) {
   const [showLockedShips, setShowLockedShips] = useState(false);
@@ -722,30 +732,108 @@ export function SelectionCard({
 
         {selection.kind === 'fleets' && (() => {
           const selected = state.fleets.filter((f) => selection.fleetIds.includes(f.id));
+          const speeds = selected.map((f) => ({
+            fleet: f,
+            speedAU: getEffectiveHullSpeedAU(f, state.shipDesigns),
+          }));
+          const slowest = speeds.reduce((min, cur) => (cur.speedAU < min.speedAU ? cur : min), speeds[0]);
           return (
             <div className="flex flex-col gap-1.5">
-              {selected.map((fl) => (
-                <div
-                  key={fl.id}
-                  className="rounded-sm border border-line bg-fill-1 px-2 py-1.5 flex items-center justify-between gap-2 text-[10.5px]"
-                >
-                  <div className="min-w-0">
-                    <div className="font-medium text-ink truncate">{fl.name}</div>
-                    <div className="font-mono text-[9.5px] text-ink-3">
-                      {fl.targetBodyId
-                        ? `→ ${bodyById[fl.targetBodyId]?.name} (${fl.transitMonthsRemaining}m)`
-                        : bodyById[fl.bodyId]?.name}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 font-mono text-[9.5px] shrink-0">
-                    <span className="inline-flex items-center gap-0.5 text-ok"><Heart className="size-2.5" />{fl.hull}</span>
-                    <span className="inline-flex items-center gap-0.5 text-danger"><Swords className="size-2.5" />{fl.attack}</span>
-                    <span className="inline-flex items-center gap-0.5 text-accent"><Gauge className="size-2.5" />{fl.waypoints.length}</span>
-                  </div>
+              {selected.length > 1 && slowest && (
+                <div className="flex items-center justify-between px-2 py-1 rounded-sm border border-signal/30 bg-signal/10 font-mono text-[9.5px] text-signal">
+                  <span>Slowest Hull: {slowest.fleet.name}</span>
+                  <span>{slowest.speedAU.toFixed(2)} AU/mo</span>
                 </div>
-              ))}
+              )}
+              {selected.map((fl) => {
+                const queuedMove = state.pendingOrders.find(
+                  (o) => o.kind === 'move_fleet' && o.fleetId === fl.id
+                );
+                let etaBadge: string | null = null;
+                let destLabel: string = fl.bodyId
+                  ? bodyById[fl.bodyId]?.name ?? fl.bodyId
+                  : fl.spacePos
+                    ? formatSpaceCoordLabel(fl.spacePos)
+                    : 'Deep Space';
+
+                if (fl.targetBodyId || fl.targetSpacePos) {
+                  const total = Math.max(1, fl.transitTotalMonths);
+                  const remDist = Math.max(0.01, (fl.transitDistanceAU || 0.4) * (fl.transitMonthsRemaining / total));
+                  etaBadge = formatEtaBadge(fl.transitMonthsRemaining, remDist);
+                  destLabel = `→ ${fl.targetBodyId ? bodyById[fl.targetBodyId]?.name ?? 'Body' : formatSpaceCoordLabel(fl.targetSpacePos!)}`;
+                } else if (queuedMove && queuedMove.kind === 'move_fleet') {
+                  const tBody = queuedMove.targetBodyId ? bodyById[queuedMove.targetBodyId] ?? null : null;
+                  const tSpace = !tBody ? queuedMove.targetSpacePos ?? null : null;
+                  if (tBody || tSpace) {
+                    const originAU = getFleetPositionAU(fl, state.bodies);
+                    const destAU = tBody ? getBodyCoordsAU(tBody, state.bodies) : tSpace!;
+                    const est = computeTransitEstimate({
+                      originAU,
+                      targetAU: destAU,
+                      originBody: fl.bodyId ? bodyById[fl.bodyId] ?? null : null,
+                      targetBody: tBody,
+                      fleets: [fl],
+                      shipDesigns: state.shipDesigns,
+                    });
+                    etaBadge = formatEtaBadge(est.months, est.distanceAU);
+                    destLabel = `⇢ ${tBody ? tBody.name : formatSpaceCoordLabel(tSpace!)}`;
+                  }
+                }
+                const hasRoute = Boolean(fl.waypoints.length > 0 || queuedMove);
+
+                return (
+                  <div
+                    key={fl.id}
+                    className="rounded-sm border border-line bg-fill-1 px-2 py-1.5 flex flex-col gap-1 text-[10.5px]"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-medium text-ink truncate">{fl.name}</div>
+                        <div className="font-mono text-[9.5px] text-ink-3 truncate">{destLabel}</div>
+                      </div>
+                      <div className="flex items-center gap-2 font-mono text-[9.5px] shrink-0">
+                        <span className="inline-flex items-center gap-0.5 text-ok"><Heart className="size-2.5" />{fl.hull}</span>
+                        <span className="inline-flex items-center gap-0.5 text-danger"><Swords className="size-2.5" />{fl.attack}</span>
+                        <span className="inline-flex items-center gap-0.5 text-accent"><Gauge className="size-2.5" />{fl.waypoints.length}</span>
+                      </div>
+                    </div>
+                    {(etaBadge || hasRoute) && (
+                      <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-line/60">
+                        {etaBadge ? (
+                          <span className="px-1.5 py-px rounded-[3px] bg-accent/15 border border-accent/40 font-mono text-[9px] text-accent">
+                            ETA {etaBadge}
+                          </span>
+                        ) : (
+                          <span />
+                        )}
+                        {onClearFleetRoute && hasRoute && (
+                          <button
+                            type="button"
+                            onClick={() => onClearFleetRoute(fl.id)}
+                            className="font-mono text-[9px] text-ink-3 hover:text-danger cursor-pointer"
+                          >
+                            Clear Route
+                          </button>
+                        )}
+                      </div>
+                    )}
+                    {fl.waypoints.length > 0 && (
+                      <div className="flex flex-wrap gap-1">
+                        {fl.waypoints.map((wp, idx) => (
+                          <span
+                            key={`${fl.id}-wp-${idx}`}
+                            className="px-1.5 py-px rounded-full bg-fill-2 border border-line font-mono text-[8.5px] text-ink-2"
+                          >
+                            {idx + 1}. {wp.kind === 'body' ? bodyById[wp.bodyId]?.name ?? wp.bodyId : `${wp.xAU.toFixed(1)}, ${wp.zAU.toFixed(1)} AU`}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
               <div className="font-mono text-[9.5px] text-ink-3 text-center pt-0.5">
-                RMB Move · Shift+RMB Chain Waypoint
+                RMB Move Anywhere · Shift+RMB Chain Waypoint
               </div>
             </div>
           );

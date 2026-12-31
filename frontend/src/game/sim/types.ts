@@ -169,16 +169,31 @@ export interface WorldBody {
   orbitalZone: OrbitalZoneState;
 }
 
+export interface SpaceCoord {
+  xAU: number;
+  zAU: number;
+}
+
+export type FleetWaypoint =
+  | { kind: 'body'; bodyId: string }
+  | { kind: 'space'; xAU: number; zAU: number; label?: string };
+
 export interface FleetUnit {
   id: string;
   name: string;
   factionId: string;
   shipClass: ShipClassId;
   designId?: string;
-  bodyId: string;
+  /** Orbiting body id, or null when stationed/staging in open space. */
+  bodyId: string | null;
+  /** Open-space AU coordinate when bodyId is null, or departure origin AU during transit. */
+  spacePos: SpaceCoord | null;
   targetBodyId: string | null;
-  /** Chained queued destinations (Shift + Right-click waypoints). */
-  waypoints: string[];
+  targetSpacePos: SpaceCoord | null;
+  /** Real transfer distance in AU for the active leg. */
+  transitDistanceAU: number;
+  /** Chained queued destinations (Shift + Right-click across bodies or open space). */
+  waypoints: FleetWaypoint[];
   transitMonthsRemaining: number;
   transitTotalMonths: number;
   hull: number;
@@ -387,9 +402,12 @@ export type GameOrder =
       kind: 'move_fleet';
       factionId: string;
       fleetId: string;
-      targetBodyId: string;
+      targetBodyId?: string | null;
+      targetSpacePos?: SpaceCoord | null;
       arrivalMode?: 'orbit' | 'atmosphere';
       appendWaypoint?: boolean;
+      originAU?: SpaceCoord;
+      distanceOverrideAU?: number;
     }
   | {
       id: string;

@@ -12,7 +12,7 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import type { System3DBlueprint } from '../generation/system3DLayoutGen';
+import { auPointToScene, type System3DBlueprint } from '../generation/system3DLayoutGen';
 import {
   type CameraRelativeResult,
   type OrreryOriginStore,
@@ -23,8 +23,29 @@ import { SHIP_PICK_GEO } from './shipGeometries';
 import { ShipGeometryBody } from './ShipGeometryBody';
 import { deriveStationVisualProfile, type StationVisualProfile } from './stationArchitectureProfile';
 import { useStationMaterials } from './stationMaterials';
-import { type FleetOverlayDomRefs, projectFleetIconToDom } from './SystemFleetIconsOverlay';
-import type { HoveredSystemBody, System3DShipMarker } from './systemSceneShared';
+import {
+  type FleetOverlayDomRefs,
+  projectFleetIconToDom,
+  projectRouteEtaToDom,
+} from './SystemFleetIconsOverlay';
+import type { HoveredSystemBody, System3DShipMarker, System3DSpaceCoord } from './systemSceneShared';
+
+function resolvePointWorld(
+  bodyKey: string | null | undefined,
+  spaceAU: System3DSpaceCoord | null | undefined,
+  originStore: OrreryOriginStore,
+  blueprint: System3DBlueprint
+): { x: number; y: number; z: number } | null {
+  if (bodyKey) {
+    return originStore.getBodyWorldPos(bodyKey) ?? null;
+  }
+  if (spaceAU) {
+    const starW = originStore.getBodyWorldPos('s:0') ?? { x: 0, y: 0, z: 0 };
+    const [sx, sz] = auPointToScene(spaceAU.xAU, spaceAU.zAU, blueprint);
+    return { x: starW.x + sx, y: starW.y, z: starW.z + sz };
+  }
+  return null;
+}
 
 export interface SystemShips3DProps {
   ships: readonly System3DShipMarker[];
@@ -85,6 +106,7 @@ const SELECT_RING_GEO = new THREE.RingGeometry(1.65, 2.05, 32);
 
 const ShipNode3D: React.FC<{
   ship: System3DShipMarker;
+  blueprint: System3DBlueprint;
   hostGeom: HostGeomInfo;
   originStore: OrreryOriginStore;
   frameBoundsRef: React.MutableRefObject<OrreryFrameBounds>;
@@ -92,7 +114,7 @@ const ShipNode3D: React.FC<{
   onHoverBody: (body: HoveredSystemBody | null) => void;
   onSelectShip?: (shipId: string) => void;
   onDoubleClickShip?: (shipId: string) => void;
-}> = ({ ship, hostGeom, originStore, frameBoundsRef, fleetDomRefs, onHoverBody, onSelectShip, onDoubleClickShip }) => {
+}> = ({ ship, blueprint, hostGeom, originStore, frameBoundsRef, fleetDomRefs, onHoverBody, onSelectShip, onDoubleClickShip }) => {
   const groupRef = useRef<THREE.Group | null>(null);
   const ringARef = useRef<THREE.Group | null>(null);
   const ringBRef = useRef<THREE.Group | null>(null);
@@ -176,11 +198,12 @@ const ShipNode3D: React.FC<{
     if (!grp) return;
     const dt = Math.min(delta, 0.05);
 
-    const originW = originStore.getBodyWorldPos(ship.originBodyKey);
+    const originW = resolvePointWorld(ship.originBodyKey, ship.originSpaceAU, originStore, blueprint);
     if (!originW) {
       grp.visible = false;
       arcLine.visible = false;
       queuedArcLine.visible = false;
+      if (fleetDomRefs) projectRouteEtaToDom(fleetDomRefs.current, ship.id, null, camera, size, false);
       return;
     }
 
@@ -190,9 +213,11 @@ const ShipNode3D: React.FC<{
     let shipWorldX = originW.x;
     let shipWorldY = originW.y;
     let shipWorldZ = originW.z;
+    let etaMidRel: THREE.Vector3 | null = null;
+    const inTransit = Boolean(ship.targetBodyKey || ship.targetSpaceAU);
 
-    if (ship.targetBodyKey) {
-      const targetW = originStore.getBodyWorldPos(ship.targetBodyKey);
+    if (inTransit) {
+      const targetW = resolvePointWorld(ship.targetBodyKey, ship.targetSpaceAU, originStore, blueprint);
       if (targetW) {
         const tRel = computeCameraRelativeF64(targetW, camW, tmpTargetRel.current);
         p0.current.set(oRel.dx, oRel.dy, oRel.dz);
@@ -234,6 +259,14 @@ const ShipNode3D: React.FC<{
         if (tangent.current.lengthSq() > 1e-8) {
           grp.lookAt(nextPos.current);
         }
+        // Remaining leg midpoint for ETA badge
+        const tm = Math.min(0.95, (t + 1.0) * 0.5);
+        const invM = 1 - tm;
+        etaMidRel = new THREE.Vector3(
+          invM * invM * p0.current.x + 2 * invM * tm * p1.current.x + tm * tm * p2.current.x,
+          invM * invM * p0.current.y + 2 * invM * tm * p1.current.y + tm * tm * p2.current.y,
+          invM * invM * p0.current.z + 2 * invM * tm * p1.current.z + tm * tm * p2.current.z
+        );
         shipWorldX = originW.x + (targetW.x - originW.x) * t;
         shipWorldY = originW.y + (targetW.y - originW.y) * t;
         shipWorldZ = originW.z + (targetW.z - originW.z) * t;
@@ -241,6 +274,12 @@ const ShipNode3D: React.FC<{
         arcLine.visible = false;
         grp.position.set(oRel.dx, oRel.dy, oRel.dz);
       }
+    } else if (!ship.originBodyKey) {
+      // Staged in open space
+      arcLine.visible = false;
+      grp.position.set(oRel.dx, oRel.dy, oRel.dz);
+      nextPos.current.set(oRel.dx + 1, oRel.dy, oRel.dz);
+      grp.lookAt(nextPos.current);
     } else {
       arcLine.visible = false;
       const slotFrac = ship.slotIndex / Math.max(1, ship.slotCount);
@@ -249,7 +288,6 @@ const ShipNode3D: React.FC<{
       const oz = Math.sin(angle) * shipOrbitR;
       const oy = Math.sin(angle) * shipOrbitR * Math.sin(ORBIT_TILT_RAD) * (ship.slotIndex % 2 === 0 ? 1 : -1);
       grp.position.set(oRel.dx + ox, oRel.dy + oy, oRel.dz + oz);
-      // Tangent heading along the inclined orbital ring
       nextPos.current.set(
         grp.position.x - Math.sin(angle),
         grp.position.y + Math.cos(angle) * Math.sin(ORBIT_TILT_RAD) * (ship.slotIndex % 2 === 0 ? 1 : -1),
@@ -261,30 +299,30 @@ const ShipNode3D: React.FC<{
       shipWorldZ = originW.z + oz;
     }
 
-    // Dashed preview trajectory chain for queued move orders & Shift+Right-click waypoints
-    const legTargets: Array<{ fromPos: THREE.Vector3; toKey: string }> = [];
-    const extraWps = ship.waypointBodyKeys ?? [];
+    // Dashed trajectory chain for queued orders & Shift+Right-click waypoints (bodies + open space)
+    const legTargets: Array<{ fromPos: THREE.Vector3; toW: { x: number; y: number; z: number } }> = [];
+    const extraWps = ship.waypointRefs ?? [];
     let prevLegStart: THREE.Vector3 | null = null;
-    if (!ship.targetBodyKey && ship.queuedTargetBodyKey) {
-      legTargets.push({ fromPos: grp.position.clone(), toKey: ship.queuedTargetBodyKey });
-      const firstW = originStore.getBodyWorldPos(ship.queuedTargetBodyKey);
+    if (!inTransit && (ship.queuedTargetBodyKey || ship.queuedTargetSpaceAU)) {
+      const firstW = resolvePointWorld(ship.queuedTargetBodyKey, ship.queuedTargetSpaceAU, originStore, blueprint);
       if (firstW) {
+        legTargets.push({ fromPos: grp.position.clone(), toW: firstW });
         const fRel = computeCameraRelativeF64(firstW, camW, tmpTargetRel.current);
         prevLegStart = new THREE.Vector3(fRel.dx, fRel.dy, fRel.dz);
       }
-    } else if (ship.targetBodyKey) {
-      const destW = originStore.getBodyWorldPos(ship.targetBodyKey);
+    } else if (inTransit) {
+      const destW = resolvePointWorld(ship.targetBodyKey, ship.targetSpaceAU, originStore, blueprint);
       if (destW) {
         const dRel = computeCameraRelativeF64(destW, camW, tmpTargetRel.current);
         prevLegStart = new THREE.Vector3(dRel.dx, dRel.dy, dRel.dz);
       }
     }
     if (prevLegStart && extraWps.length > 0) {
-      for (const wpKey of extraWps) {
+      for (const wp of extraWps) {
         if (legTargets.length >= MAX_CHAIN_LEGS) break;
-        const wpW = originStore.getBodyWorldPos(wpKey);
+        const wpW = resolvePointWorld(wp.bodyKey, wp.spaceAU, originStore, blueprint);
         if (!wpW) continue;
-        legTargets.push({ fromPos: prevLegStart, toKey: wpKey });
+        legTargets.push({ fromPos: prevLegStart, toW: wpW });
         const wpRel = computeCameraRelativeF64(wpW, camW, tmpTargetRel.current);
         prevLegStart = new THREE.Vector3(wpRel.dx, wpRel.dy, wpRel.dz);
       }
@@ -303,15 +341,18 @@ const ShipNode3D: React.FC<{
       let vertIdx = 0;
       const aPt = pos.current;
       const bPt = nextPos.current;
-      for (const leg of legTargets) {
-        const qTargetW = originStore.getBodyWorldPos(leg.toKey);
-        if (!qTargetW) continue;
-        const tRel = computeCameraRelativeF64(qTargetW, camW, tmpTargetRel.current);
+      for (let li = 0; li < legTargets.length; li++) {
+        const leg = legTargets[li];
+        const tRel = computeCameraRelativeF64(leg.toW, camW, tmpTargetRel.current);
         p0.current.copy(leg.fromPos);
         p2.current.set(tRel.dx, tRel.dy, tRel.dz);
         const span = p0.current.distanceTo(p2.current);
         p1.current.addVectors(p0.current, p2.current).multiplyScalar(0.5);
         p1.current.y += Math.max(0.8, span * 0.18);
+        if (!etaMidRel && li === 0) {
+          etaMidRel = new THREE.Vector3();
+          evalBez(0.5, etaMidRel);
+        }
         for (let i = 0; i < ARC_SAMPLES; i += 2) {
           const u0 = i / ARC_SAMPLES;
           const u1 = Math.min(1, (i + 1.15) / ARC_SAMPLES);
@@ -353,7 +394,15 @@ const ShipNode3D: React.FC<{
         size,
         ship.slotIndex,
         ship.slotCount,
-        Boolean(ship.targetBodyKey)
+        inTransit || !ship.originBodyKey
+      );
+      projectRouteEtaToDom(
+        fleetDomRefs.current,
+        ship.id,
+        etaMidRel,
+        camera,
+        size,
+        Boolean(ship.routeEtaLabel && etaMidRel)
       );
     }
 
@@ -473,7 +522,8 @@ export const SystemShips3D: React.FC<SystemShips3DProps> = ({
         <ShipNode3D
           key={ship.id}
           ship={ship}
-          hostGeom={bodyGeomMap.get(ship.originBodyKey) ?? fallbackGeom}
+          blueprint={blueprint}
+          hostGeom={(ship.originBodyKey ? bodyGeomMap.get(ship.originBodyKey) : undefined) ?? fallbackGeom}
           originStore={originStore}
           frameBoundsRef={frameBoundsRef}
           fleetDomRefs={fleetDomRefs}

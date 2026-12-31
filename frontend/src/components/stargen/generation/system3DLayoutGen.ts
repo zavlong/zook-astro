@@ -46,6 +46,9 @@ export type {
 
 export {
   auToSceneRadius,
+  sceneRadiusToAU,
+  scenePointToAU,
+  auPointToScene,
   solveKeplerE,
   sampleOrbitPoint3D,
   buildOrbitLinePositions,
@@ -437,5 +440,7 @@ export function buildSystem3DBlueprint(
     splitKinematics,
     defaultCameraDistance,
     maxExtentScene,
+    linearUnitsPerAU,
+    sqrtUnitsPerSqrtAU,
   };
 }

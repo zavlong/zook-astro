@@ -1,9 +1,9 @@
 /**
- * Zook Astro — High-Visibility Screen-Space Tactical Fleet Icons Overlay
+ * Zook Astro — High-Visibility Screen-Space Tactical Fleet Icons & Route ETA Badges
  *
- * Projects every fleet ship's camera-relative 3D position onto screen pixels inside
- * `useFrame` (zero React re-renders per frame) so ships remain unmistakable and
- * effortlessly clickable at system-wide zoom levels.
+ * Projects every fleet ship's 3D position, active/queued route midpoint ETA pill,
+ * and live cursor order-preview ETA badge directly inside `useFrame` (zero React
+ * re-renders per frame).
  */
 
 import React from 'react';
@@ -12,11 +12,15 @@ import type { HoveredSystemBody, System3DShipMarker } from './systemSceneShared'
 
 export interface FleetOverlayDomRefs {
   markers: Map<string, HTMLElement>;
+  etaBadges: Map<string, HTMLElement>;
+  previewBadge: HTMLElement | null;
 }
 
 export function createFleetOverlayDomRefs(): FleetOverlayDomRefs {
   return {
     markers: new Map(),
+    etaBadges: new Map(),
+    previewBadge: null,
   };
 }
 
@@ -51,7 +55,6 @@ export function projectFleetIconToDom(
   let sy = (-_ndc.y * 0.5 + 0.5) * size.height;
 
   if (!inTransit) {
-    // Fan stationed fleet pills outward horizontally/vertically around their host body.
     const angle = slotCount > 1
       ? (slotIndex / slotCount) * Math.PI * 2 - Math.PI * 0.65
       : -Math.PI * 0.35;
@@ -72,6 +75,66 @@ export function projectFleetIconToDom(
   el.style.opacity = '1';
   el.style.pointerEvents = 'auto';
   el.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -50%)`;
+}
+
+/** Projects a persistent remaining ETA badge to the midpoint of an active/queued route leg. */
+export function projectRouteEtaToDom(
+  domRefs: FleetOverlayDomRefs,
+  shipId: string,
+  relPos: THREE.Vector3 | null,
+  camera: THREE.Camera,
+  size: { width: number; height: number },
+  visible: boolean
+): void {
+  const el = domRefs.etaBadges.get(shipId);
+  if (!el) return;
+  if (!visible || !relPos) {
+    el.style.opacity = '0';
+    return;
+  }
+  _ndc.copy(relPos).project(camera);
+  if (!Number.isFinite(_ndc.x) || !Number.isFinite(_ndc.y) || _ndc.z < -1 || _ndc.z > 1) {
+    el.style.opacity = '0';
+    return;
+  }
+  const sx = (_ndc.x * 0.5 + 0.5) * size.width;
+  const sy = (-_ndc.y * 0.5 + 0.5) * size.height;
+  if (sx < -60 || sx > size.width + 60 || sy < -40 || sy > size.height + 40) {
+    el.style.opacity = '0';
+    return;
+  }
+  el.style.opacity = '1';
+  el.style.transform = `translate3d(${sx.toFixed(1)}px, ${(sy - 14).toFixed(1)}px, 0) translate(-50%, -50%)`;
+}
+
+/** Projects the live cursor-following order preview ETA pill with zero React re-renders. */
+export function projectPreviewEtaToDom(
+  domRefs: FleetOverlayDomRefs,
+  relPos: THREE.Vector3 | null,
+  camera: THREE.Camera,
+  size: { width: number; height: number },
+  label: string | null
+): void {
+  const el = domRefs.previewBadge;
+  if (!el) return;
+  if (!label || !relPos) {
+    el.style.opacity = '0';
+    return;
+  }
+  _ndc.copy(relPos).project(camera);
+  if (!Number.isFinite(_ndc.x) || !Number.isFinite(_ndc.y) || _ndc.z < -1 || _ndc.z > 1) {
+    el.style.opacity = '0';
+    return;
+  }
+  const sx = (_ndc.x * 0.5 + 0.5) * size.width;
+  const sy = (-_ndc.y * 0.5 + 0.5) * size.height;
+  if (sx < -80 || sx > size.width + 80 || sy < -40 || sy > size.height + 40) {
+    el.style.opacity = '0';
+    return;
+  }
+  el.textContent = label;
+  el.style.opacity = '1';
+  el.style.transform = `translate3d(${(sx + 14).toFixed(1)}px, ${(sy - 20).toFixed(1)}px, 0)`;
 }
 
 function ShipClassGlyph({ shipClassId, color }: { shipClassId: string; color: string }) {
@@ -125,7 +188,7 @@ function ShipClassGlyph({ shipClassId, color }: { shipClassId: string; color: st
           <circle cx="9" cy="9" r="2.2" fill="#ffffff" />
         </svg>
       );
-    default: // shuttle delta
+    default:
       return (
         <svg {...props} fill={color} stroke={color} strokeWidth="1.3">
           <path d="M15.5 9L4.5 4l2.2 5-2.2 5z" fillOpacity="0.45" />
@@ -151,6 +214,35 @@ export const SystemFleetIconsOverlay: React.FC<SystemFleetIconsOverlayProps> = (
 }) => {
   return (
     <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden select-none">
+      {/* Persistent remaining ETA badges anchored to route midpoints */}
+      {ships.map((ship) =>
+        ship.routeEtaLabel ? (
+          <div
+            key={`eta-${ship.id}`}
+            data-eta-ship-id={ship.id}
+            ref={(el) => {
+              if (el) domRefs.current.etaBadges.set(ship.id, el);
+              else domRefs.current.etaBadges.delete(ship.id);
+            }}
+            style={{ opacity: 0, willChange: 'transform' }}
+            className="pointer-events-none absolute left-0 top-0 px-1.5 py-0.5 rounded-[4px] bg-[#060b16]/88 border border-accent/55 font-mono text-[9px] font-medium text-accent whitespace-nowrap shadow-[0_2px_10px_rgba(0,0,0,0.65)] backdrop-blur-sm"
+          >
+            {ship.routeEtaLabel}
+          </div>
+        ) : null
+      )}
+
+      {/* Live cursor order-preview ETA badge */}
+      <div
+        data-testid="live-eta-badge"
+        ref={(el) => {
+          domRefs.current.previewBadge = el;
+        }}
+        style={{ opacity: 0, willChange: 'transform' }}
+        className="pointer-events-none absolute left-0 top-0 z-30 px-2 py-0.5 rounded-[4px] bg-[#061224]/92 border border-signal/80 font-mono text-[10px] font-semibold text-signal whitespace-nowrap shadow-[0_0_16px_rgba(88,196,255,0.28)] backdrop-blur-md"
+      />
+
+      {/* Fleet tactical pills */}
       {ships.map((ship) => {
         const isSel = Boolean(ship.isSelected);
         const shortClass =
@@ -172,7 +264,10 @@ export const SystemFleetIconsOverlay: React.FC<SystemFleetIconsOverlayProps> = (
                 ? `Transit → ${ship.transitTargetName} (${ship.transitMonthsRemaining ?? 1}m)`
                 : ship.queuedTargetName
                   ? `Queued → ${ship.queuedTargetName}`
-                  : 'In Orbit',
+                  : ship.originBodyKey
+                    ? 'In Orbit'
+                    : 'Deep Space',
+            ...(ship.routeEtaLabel ? [ship.routeEtaLabel] : []),
             `Hull ${Math.round(ship.hullPct)}%`,
             ...(ship.isPlayer ? ['RMB Move · Shift+RMB Waypoint'] : []),
           ],

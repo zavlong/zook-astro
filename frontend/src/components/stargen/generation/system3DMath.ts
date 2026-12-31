@@ -88,6 +88,69 @@ export function auToSceneRadius(
 }
 
 /**
+ * Exact inverse of `auToSceneRadius`: converts a 3D scene radial distance back to AU.
+ */
+export function sceneRadiusToAU(
+  rScene: number,
+  mode: System3DScaleMode,
+  linearUnitsPerAU = 14,
+  sqrtUnitsPerSqrtAU = 32
+): number {
+  const r = Math.max(0, rScene);
+  if (mode === 'true') {
+    return r / Math.max(1e-4, linearUnitsPerAU);
+  }
+  if (mode === 'sqrt') {
+    const s = r / Math.max(1e-4, sqrtUnitsPerSqrtAU);
+    return s * s;
+  }
+  return Math.max(0, (Math.exp(r / 19.5) - 1) / 6.0);
+}
+
+/**
+ * Converts a star-relative ecliptic 3D scene point (x, z) to physical AU coordinates (xAU, zAU).
+ */
+export function scenePointToAU(
+  x: number,
+  z: number,
+  blueprint: Pick<System3DBlueprint, 'scaleMode' | 'linearUnitsPerAU' | 'sqrtUnitsPerSqrtAU'>
+): { xAU: number; zAU: number } {
+  const rScene = Math.hypot(x, z);
+  if (rScene < 1e-6) return { xAU: 0, zAU: 0 };
+  const rAU = sceneRadiusToAU(
+    rScene,
+    blueprint.scaleMode,
+    blueprint.linearUnitsPerAU,
+    blueprint.sqrtUnitsPerSqrtAU
+  );
+  const scale = rAU / rScene;
+  return {
+    xAU: Math.round(x * scale * 1000) / 1000,
+    zAU: Math.round(z * scale * 1000) / 1000,
+  };
+}
+
+/**
+ * Converts physical ecliptic AU coordinates (xAU, zAU) into star-relative 3D scene coordinates [x, z].
+ */
+export function auPointToScene(
+  xAU: number,
+  zAU: number,
+  blueprint: Pick<System3DBlueprint, 'scaleMode' | 'linearUnitsPerAU' | 'sqrtUnitsPerSqrtAU'>
+): [number, number] {
+  const rAU = Math.hypot(xAU, zAU);
+  if (rAU < 1e-6) return [0, 0];
+  const rScene = auToSceneRadius(
+    rAU,
+    blueprint.scaleMode,
+    blueprint.linearUnitsPerAU,
+    blueprint.sqrtUnitsPerSqrtAU
+  );
+  const scale = rScene / rAU;
+  return [xAU * scale, zAU * scale];
+}
+
+/**
  * Solves Kepler's Equation M = E - e sin(E) with 5 Newton-Raphson iterations.
  */
 export function solveKeplerE(meanAnomaly: number, ecc: number): number {

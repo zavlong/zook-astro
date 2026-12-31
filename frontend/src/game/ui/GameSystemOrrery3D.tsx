@@ -27,13 +27,22 @@ import {
   SystemScene3D,
   type HoveredSystemBody,
   type System3DCameraPreset,
+  type System3DOrderPreview,
   type System3DShipMarker,
+  type System3DWaypointRef,
 } from '../../components/stargen/rendering/SystemScene3D';
 import type { SelectedMapEntity } from '../../components/stargen/types';
 import { SystemBodyTooltip } from '../../components/stargen/ui/SystemBodyTooltip';
 import { SHIP_CLASSES } from '../sim/catalog';
+import {
+  computeTransitEstimate,
+  formatEtaBadge,
+  formatSpaceCoordLabel,
+  getBodyCoordsAU,
+  getFleetPositionAU,
+} from '../sim/fleetTransit';
 import { canFleetMoveToBody } from '../sim/habitabilityRules';
-import type { GameState, WorldBody } from '../sim/types';
+import type { GameState, SpaceCoord, WorldBody } from '../sim/types';
 
 export interface GameSystemOrrery3DProps {
   state: GameState;
@@ -52,6 +61,7 @@ export interface GameSystemOrrery3DProps {
   onSelectBody: (bodyId: string) => void;
   onSelectFleets: (fleetIds: string[]) => void;
   onRightClickBody: (bodyId: string, opts?: { appendWaypoint?: boolean }) => void;
+  onRightClickSpace: (coord: SpaceCoord, opts?: { appendWaypoint?: boolean }) => void;
   onOpenBodySurface: (bodyId: string) => void;
 }
 
@@ -116,6 +126,7 @@ export function GameSystemOrrery3D({
   onSelectBody,
   onSelectFleets,
   onRightClickBody,
+  onRightClickSpace,
   onOpenBodySurface,
 }: GameSystemOrrery3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -244,13 +255,17 @@ export function GameSystemOrrery3D({
   }, []);
 
   const queuedMoveByFleetId = useMemo(() => {
-    const map = new Map<string, string[]>();
+    const map = new Map<string, Array<{ targetBodyId?: string | null; targetSpacePos?: SpaceCoord | null }>>();
     for (const o of state.pendingOrders) {
       if (o.kind === 'move_fleet') {
-        const arr = map.get(o.fleetId) ?? [];
-        if (o.appendWaypoint) arr.push(o.targetBodyId);
-        else map.set(o.fleetId, [o.targetBodyId]);
-        if (o.appendWaypoint) map.set(o.fleetId, arr);
+        const ref = { targetBodyId: o.targetBodyId ?? null, targetSpacePos: o.targetSpacePos ?? null };
+        if (o.appendWaypoint) {
+          const arr = map.get(o.fleetId) ?? [];
+          arr.push(ref);
+          map.set(o.fleetId, arr);
+        } else {
+          map.set(o.fleetId, [ref]);
+        }
       }
     }
     return map;
@@ -262,30 +277,68 @@ export function GameSystemOrrery3D({
     const stationedByBody = new Map<string, number>();
 
     for (const fl of state.fleets) {
-      if (!fl.targetBodyId) {
+      if (fl.bodyId && !fl.targetBodyId && !fl.targetSpacePos) {
         stationedByBody.set(fl.bodyId, (stationedByBody.get(fl.bodyId) ?? 0) + 1);
       }
     }
 
     const slotCursor = new Map<string, number>();
     return state.fleets.map((fl) => {
-      const originBody = bodyMap.get(fl.bodyId);
-      const targetBody = fl.targetBodyId ? bodyMap.get(fl.targetBodyId) : null;
-      const queuedIds = queuedMoveByFleetId.get(fl.id) ?? [];
-      const firstQueued = !targetBody && queuedIds.length > 0 ? bodyMap.get(queuedIds[0]) : null;
-      const extraIds = targetBody
-        ? [...(fl.waypoints ?? []), ...queuedIds]
-        : [...(fl.waypoints ?? []), ...queuedIds.slice(1)];
-      const waypointBodyKeys = extraIds
-        .map((id) => bodyMap.get(id))
-        .filter((b): b is WorldBody => Boolean(b))
-        .map(bodyKeyFor);
+      const originBody = fl.bodyId ? bodyMap.get(fl.bodyId) ?? null : null;
+      const targetBody = fl.targetBodyId ? bodyMap.get(fl.targetBodyId) ?? null : null;
+      const inTransit = Boolean(targetBody || fl.targetSpacePos);
+      const queuedLegs = queuedMoveByFleetId.get(fl.id) ?? [];
+      const firstQueued = !inTransit && queuedLegs.length > 0 ? queuedLegs[0] : null;
+      const firstQueuedBody = firstQueued?.targetBodyId ? bodyMap.get(firstQueued.targetBodyId) ?? null : null;
+      const firstQueuedSpace = !firstQueuedBody && firstQueued?.targetSpacePos ? firstQueued.targetSpacePos : null;
+
+      const waypointRefs: System3DWaypointRef[] = [];
+      for (const wp of fl.waypoints ?? []) {
+        if (wp.kind === 'body') {
+          const b = bodyMap.get(wp.bodyId);
+          if (b) waypointRefs.push({ bodyKey: bodyKeyFor(b), spaceAU: null });
+        } else {
+          waypointRefs.push({ bodyKey: null, spaceAU: { xAU: wp.xAU, zAU: wp.zAU } });
+        }
+      }
+      const queuedTail = inTransit ? queuedLegs : queuedLegs.slice(1);
+      for (const q of queuedTail) {
+        if (q.targetBodyId) {
+          const b = bodyMap.get(q.targetBodyId);
+          if (b) waypointRefs.push({ bodyKey: bodyKeyFor(b), spaceAU: null });
+        } else if (q.targetSpacePos) {
+          waypointRefs.push({ bodyKey: null, spaceAU: q.targetSpacePos });
+        }
+      }
+
+      // Compute persistent live remaining ETA badge text
+      let routeEtaLabel: string | null = null;
+      if (inTransit) {
+        const total = Math.max(1, fl.transitTotalMonths);
+        const remFrac = Math.max(0, fl.transitMonthsRemaining / total);
+        const remDist = Math.max(0.01, (fl.transitDistanceAU || 0.4) * remFrac);
+        routeEtaLabel = formatEtaBadge(fl.transitMonthsRemaining, remDist);
+      } else if (firstQueuedBody || firstQueuedSpace) {
+        const originAU = getFleetPositionAU(fl, state.bodies);
+        const destAU = firstQueuedBody
+          ? getBodyCoordsAU(firstQueuedBody, state.bodies)
+          : firstQueuedSpace!;
+        const est = computeTransitEstimate({
+          originAU,
+          targetAU: destAU,
+          originBody,
+          targetBody: firstQueuedBody,
+          fleets: [fl],
+          shipDesigns: state.shipDesigns,
+        });
+        routeEtaLabel = formatEtaBadge(est.months, est.distanceAU);
+      }
 
       const faction = factionMap.get(fl.factionId);
-      const idx = slotCursor.get(fl.bodyId) ?? 0;
-      if (!targetBody) slotCursor.set(fl.bodyId, idx + 1);
+      const idx = fl.bodyId ? slotCursor.get(fl.bodyId) ?? 0 : 0;
+      if (fl.bodyId && !inTransit) slotCursor.set(fl.bodyId, idx + 1);
       const total = Math.max(1, fl.transitTotalMonths);
-      const transitFraction = targetBody
+      const transitFraction = inTransit
         ? Math.min(1, Math.max(0, (total - fl.transitMonthsRemaining + tickProgress) / total))
         : 0;
       return {
@@ -296,22 +349,77 @@ export function GameSystemOrrery3D({
         shipClass: SHIP_CLASSES[fl.shipClass]?.label ?? fl.shipClass,
         shipClassId: fl.shipClass,
         isFtl: fl.isFtl,
-        originBodyKey: originBody ? bodyKeyFor(originBody) : 'p:0:2',
+        originBodyKey: inTransit && fl.spacePos ? null : originBody ? bodyKeyFor(originBody) : null,
+        originSpaceAU: fl.spacePos ?? null,
         targetBodyKey: targetBody ? bodyKeyFor(targetBody) : null,
+        targetSpaceAU: fl.targetSpacePos ?? null,
         transitFraction,
         slotIndex: idx,
-        slotCount: stationedByBody.get(fl.bodyId) ?? 1,
+        slotCount: fl.bodyId ? stationedByBody.get(fl.bodyId) ?? 1 : 1,
         hullPct: (fl.hull / Math.max(1, fl.maxHull)) * 100,
         isSelected: selectedFleetIds.includes(fl.id),
         isPlayer: fl.factionId === player.id,
-        queuedTargetBodyKey: firstQueued ? bodyKeyFor(firstQueued) : null,
-        queuedTargetName: firstQueued?.name ?? null,
-        waypointBodyKeys,
-        transitTargetName: targetBody?.name ?? null,
-        transitMonthsRemaining: targetBody ? fl.transitMonthsRemaining : undefined,
+        queuedTargetBodyKey: firstQueuedBody ? bodyKeyFor(firstQueuedBody) : null,
+        queuedTargetSpaceAU: firstQueuedSpace,
+        queuedTargetName: firstQueuedBody
+          ? firstQueuedBody.name
+          : firstQueuedSpace
+            ? formatSpaceCoordLabel(firstQueuedSpace)
+            : null,
+        waypointRefs,
+        routeEtaLabel,
+        transitTargetName: targetBody
+          ? targetBody.name
+          : fl.targetSpacePos
+            ? 'Deep Space'
+            : null,
+        transitMonthsRemaining: inTransit ? fl.transitMonthsRemaining : undefined,
       };
     });
-  }, [state.fleets, state.bodies, state.factions, tickProgress, bodyKeyFor, queuedMoveByFleetId, selectedFleetIds, player.id]);
+  }, [state.fleets, state.bodies, state.factions, state.shipDesigns, tickProgress, bodyKeyFor, queuedMoveByFleetId, selectedFleetIds, player.id]);
+
+  // Build live cursor WEGO order preview anchored to the selected player fleet(s)
+  const bodyByKey = useMemo(() => {
+    const map = new Map<string, WorldBody>();
+    for (const b of state.bodies) map.set(bodyKeyFor(b), b);
+    return map;
+  }, [state.bodies, bodyKeyFor]);
+
+  const hoveredBodyKey = useMemo(() => {
+    if (!hoveredBody || (hoveredBody.kind !== 'planet' && hoveredBody.kind !== 'moon')) return null;
+    const match = state.bodies.find((b) => b.name === hoveredBody.name);
+    return match ? bodyKeyFor(match) : null;
+  }, [hoveredBody, state.bodies, bodyKeyFor]);
+
+  const orderPreview = useMemo<System3DOrderPreview | null>(() => {
+    const selectedPlayerFleets = state.fleets.filter(
+      (f) => f.factionId === player.id && selectedFleetIds.includes(f.id)
+    );
+    if (selectedPlayerFleets.length === 0) return null;
+    const lead = selectedPlayerFleets[0];
+    const leadBody = lead.bodyId ? state.bodies.find((b) => b.id === lead.bodyId) ?? null : null;
+    const fromBodyKey = !lead.targetBodyId && !lead.targetSpacePos && leadBody ? bodyKeyFor(leadBody) : null;
+    const fromSpaceAU = fromBodyKey ? null : getFleetPositionAU(lead, state.bodies);
+
+    return {
+      fromBodyKey,
+      fromSpaceAU,
+      hoveredBodyKey,
+      computeEtaLabel: (targetAU: SpaceCoord, snapKey: string | null) => {
+        const targetBody = snapKey ? bodyByKey.get(snapKey) ?? null : null;
+        const originAU = getFleetPositionAU(lead, state.bodies);
+        const est = computeTransitEstimate({
+          originAU,
+          targetAU,
+          originBody: leadBody,
+          targetBody,
+          fleets: selectedPlayerFleets,
+          shipDesigns: state.shipDesigns,
+        });
+        return formatEtaBadge(est.months, est.distanceAU);
+      },
+    };
+  }, [state.fleets, state.bodies, state.shipDesigns, selectedFleetIds, player.id, hoveredBodyKey, bodyKeyFor, bodyByKey]);
 
   const enrichedHoveredBody = useMemo<HoveredSystemBody | null>(() => {
     if (!hoveredBody) return null;
@@ -416,7 +524,7 @@ export function GameSystemOrrery3D({
         onDoubleClickShip={(shipId) => {
           const fl = state.fleets.find((x) => x.id === shipId);
           onSelectFleets([shipId]);
-          if (fl) {
+          if (fl && fl.bodyId) {
             onSelectBody(fl.bodyId);
             setTrackedBodyId(fl.bodyId);
           }
@@ -425,6 +533,10 @@ export function GameSystemOrrery3D({
           const hit = findBodyByEntity(ent);
           if (hit) onRightClickBody(hit.id, { appendWaypoint: Boolean(opts?.shiftKey) });
         }}
+        onRightClickSpace={(coord, opts) => {
+          onRightClickSpace(coord, { appendWaypoint: Boolean(opts?.shiftKey) });
+        }}
+        orderPreview={orderPreview}
         showOrbits={showOrbits}
         showBelts={showBelts}
         showHZ={showHZ}

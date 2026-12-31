@@ -96,7 +96,7 @@ export function recalculateOrbitalControlShares(state: GameState): void {
     }
 
     for (const fleet of state.fleets) {
-      if (fleet.bodyId === body.id && fleet.transitMonthsRemaining === 0 && fleet.hull > 0) {
+      if (fleet.bodyId !== null && fleet.bodyId === body.id && fleet.transitMonthsRemaining === 0 && fleet.hull > 0) {
         const shipWeight = fleet.isFtl ? 3.0 : Math.max(0.4, fleet.attack * 0.08 + 0.35);
         weights[fleet.factionId] = (weights[fleet.factionId] ?? 0) + shipWeight;
       }

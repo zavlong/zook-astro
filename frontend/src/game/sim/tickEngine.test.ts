@@ -4,6 +4,7 @@ import { computeShipDesignStats, computeStationDesignStats } from './designerCat
 import { EARTH_ANCHOR_CITIES } from './earthAnchorCities';
 import { getEarthLandmassIdAtLatLon, isEarthLandAtLatLon } from './earthLandMask';
 import { recalculateOrbitalControlShares, runMonthlyEconomy, updateHomeworldDepletion } from './economyTick';
+import { computeTransitEstimate } from './fleetTransit';
 import { canBuildShipAtBody, canFleetMoveToBody, evaluateBodyAccess } from './habitabilityRules';
 import { createInitialGameState } from './initialState';
 import { advanceMonth } from './tickEngine';
@@ -241,18 +242,78 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     expect(skirmishEv).toBeDefined();
   });
 
-  it('advances chained Shift+Right-click waypoints automatically across ticks', () => {
+  it('advances chained Shift+Right-click waypoints across bodies and open space with slowest-hull ETAs', () => {
     let state = createInitialGameState();
+    const earth = getBodyByName(state, 'Earth');
     const moon = getBodyByName(state, 'Moon');
     const mars = getBodyByName(state, 'Mars');
-    const fleet = state.fleets.find((f) => f.factionId === 'usa')!;
+    const jupiter = getBodyByName(state, 'Jupiter');
+    const fleet = state.fleets.find((f) => f.factionId === 'usa' && f.shipClass === 'shuttle')!;
+    const slowerLander = state.fleets.find((f) => f.factionId === 'usa' && f.shipClass === 'lander')!;
 
+    // Slowest hull governs mixed-fleet ETA; gravity-well penalty makes Earth->point slower than open-space->point
+    const fastOnly = computeTransitEstimate({
+      originAU: { xAU: 1.0, zAU: 0.0 },
+      targetAU: { xAU: 2.2, zAU: 0.0 },
+      originBody: null,
+      targetBody: null,
+      fleets: [fleet],
+      shipDesigns: state.shipDesigns,
+    });
+    const mixedFleet = computeTransitEstimate({
+      originAU: { xAU: 1.0, zAU: 0.0 },
+      targetAU: { xAU: 2.2, zAU: 0.0 },
+      originBody: null,
+      targetBody: null,
+      fleets: [fleet, slowerLander],
+      shipDesigns: state.shipDesigns,
+    });
+    const fromJupiter = computeTransitEstimate({
+      originAU: { xAU: 1.0, zAU: 0.0 },
+      targetAU: { xAU: 2.2, zAU: 0.0 },
+      originBody: jupiter,
+      targetBody: earth,
+      fleets: [fleet],
+      shipDesigns: state.shipDesigns,
+    });
+    expect(mixedFleet.slowestSpeedAU).toBeLessThan(fastOnly.slowestSpeedAU);
+    expect(mixedFleet.months).toBeGreaterThanOrEqual(fastOnly.months);
+    expect(fromJupiter.gravityPenaltyMonths).toBeGreaterThan(fastOnly.gravityPenaltyMonths);
+    expect(fromJupiter.months).toBeGreaterThan(fastOnly.months);
+
+    // Free-space staging move -> arrives with bodyId === null & spacePos set
+    let spaceState = createInitialGameState();
+    const scout = spaceState.fleets.find((f) => f.factionId === 'usa')!;
+    spaceState.pendingOrders.push({
+      id: 'space-1',
+      kind: 'move_fleet',
+      factionId: 'usa',
+      fleetId: scout.id,
+      targetSpacePos: { xAU: 1.4, zAU: 0.2 },
+    });
+    for (let i = 0; i < 6; i++) spaceState = advanceMonth(spaceState);
+    const staged = spaceState.fleets.find((f) => f.id === scout.id)!;
+    expect(staged.bodyId).toBeNull();
+    expect(staged.spacePos).not.toBeNull();
+    expect(staged.spacePos!.xAU).toBeCloseTo(1.4, 2);
+    expect(staged.spacePos!.zAU).toBeCloseTo(0.2, 2);
+
+    // Mixed chained waypoints: Moon -> Deep Space -> Mars
     state.pendingOrders.push({
       id: 'wp-1',
       kind: 'move_fleet',
       factionId: 'usa',
       fleetId: fleet.id,
       targetBodyId: moon.id,
+      appendWaypoint: true,
+    });
+    state = advanceMonth(state);
+    state.pendingOrders.push({
+      id: 'wp-space',
+      kind: 'move_fleet',
+      factionId: 'usa',
+      fleetId: fleet.id,
+      targetSpacePos: { xAU: 1.25, zAU: 0.3 },
       appendWaypoint: true,
     });
     state = advanceMonth(state);
@@ -264,7 +325,7 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
       targetBodyId: mars.id,
       appendWaypoint: true,
     });
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 14; i++) {
       state = advanceMonth(state);
     }
     const updated = state.fleets.find((f) => f.id === fleet.id)!;

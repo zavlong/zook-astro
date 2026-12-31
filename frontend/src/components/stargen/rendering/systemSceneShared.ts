@@ -22,6 +22,16 @@ import type { BlackHoleTimeDilationState } from '../math/blackHolePhysics';
 
 export type System3DCameraPreset = 'oblique' | 'top' | 'edge';
 
+export interface System3DSpaceCoord {
+  xAU: number;
+  zAU: number;
+}
+
+export interface System3DWaypointRef {
+  bodyKey?: string | null;
+  spaceAU?: System3DSpaceCoord | null;
+}
+
 export interface System3DShipMarker {
   id: string;
   name: string;
@@ -30,8 +40,10 @@ export interface System3DShipMarker {
   shipClass: string;
   shipClassId: string;
   isFtl: boolean;
-  originBodyKey: string;
+  originBodyKey: string | null;
+  originSpaceAU?: System3DSpaceCoord | null;
   targetBodyKey: string | null;
+  targetSpaceAU?: System3DSpaceCoord | null;
   transitFraction: number;
   slotIndex: number;
   slotCount: number;
@@ -39,11 +51,24 @@ export interface System3DShipMarker {
   isSelected?: boolean;
   isPlayer?: boolean;
   queuedTargetBodyKey?: string | null;
+  queuedTargetSpaceAU?: System3DSpaceCoord | null;
   queuedTargetName?: string | null;
-  /** Chained future waypoint body keys (Shift+Right-click). */
-  waypointBodyKeys?: string[];
+  /** Chained future waypoint refs (Shift+Right-click across bodies or open space). */
+  waypointRefs?: System3DWaypointRef[];
+  /** Live remaining ETA + distance pill text rendered at route midpoint (e.g. "4 mo · 1.2 AU"). */
+  routeEtaLabel?: string | null;
   transitTargetName?: string | null;
   transitMonthsRemaining?: number;
+}
+
+export interface System3DOrderPreview {
+  /** Starting anchor of the hovered order preview leg (fleet origin or last queued waypoint). */
+  fromBodyKey: string | null;
+  fromSpaceAU: System3DSpaceCoord | null;
+  /** Optional body key under the cursor to snap preview arc onto a planet/moon. */
+  hoveredBodyKey?: string | null;
+  /** Returns live formatted ETA pill string (e.g. "4 mo · 1.2 AU") for the cursor destination. */
+  computeEtaLabel: (targetAU: System3DSpaceCoord, hoveredBodyKey: string | null) => string | null;
 }
 
 export interface HoveredSystemBody {
@@ -99,6 +124,8 @@ export interface SystemScene3DProps {
   onSelectShip?: (shipId: string) => void;
   onDoubleClickShip?: (shipId: string) => void;
   onRightClickEntity?: (entity: SelectedMapEntity, opts?: { shiftKey?: boolean }) => void;
+  onRightClickSpace?: (coord: System3DSpaceCoord, opts?: { shiftKey?: boolean }) => void;
+  orderPreview?: System3DOrderPreview | null;
   rtsControlMode?: boolean;
 }
 

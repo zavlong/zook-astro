@@ -157,4 +157,6 @@ export interface System3DBlueprint {
   splitKinematics: System3DSplitKinematic[];
   defaultCameraDistance: number;
   maxExtentScene: number;
+  linearUnitsPerAU: number;
+  sqrtUnitsPerSqrtAU: number;
 }

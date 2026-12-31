@@ -26,6 +26,7 @@ import type {
   GameOrderDraft,
   GameState,
   ShipDesign,
+  SpaceCoord,
   StationDesign,
   TickMode,
 } from './sim/types';
@@ -109,10 +110,12 @@ export function GameApp() {
       const fl = state.fleets.find((f) => f.id === fleetId);
       if (!fl) return;
       setSelectedFleetIds([fleetId]);
-      setSelectedBodyId(fl.bodyId);
+      if (fl.bodyId) {
+        setSelectedBodyId(fl.bodyId);
+        setFocusBodyNonce((n) => n + 1);
+      }
       setSelection({ kind: 'fleets', fleetIds: [fleetId] });
       setCenterView('orrery');
-      setFocusBodyNonce((n) => n + 1);
     },
     [state.fleets]
   );
@@ -172,7 +175,7 @@ export function GameApp() {
       for (const fleetId of selectedFleetIds) {
         const fleet = state.fleets.find((f) => f.id === fleetId);
         if (!fleet || fleet.factionId !== player.id) continue;
-        if (!opts?.appendWaypoint && bodyId === fleet.bodyId && !fleet.targetBodyId) {
+        if (!opts?.appendWaypoint && bodyId === fleet.bodyId && !fleet.targetBodyId && !fleet.targetSpacePos) {
           setState((prev) => ({
             ...prev,
             pendingOrders: prev.pendingOrders.filter(
@@ -193,6 +196,39 @@ export function GameApp() {
     },
     [selectedFleetIds, state.factions, state.bodies, state.fleets, handleQueueOrder]
   );
+
+  const handleRightClickSpace = useCallback(
+    (coord: SpaceCoord, opts?: { appendWaypoint?: boolean }) => {
+      if (selectedFleetIds.length === 0) return;
+      const player = state.factions.find((f) => f.isPlayer);
+      if (!player) return;
+      for (const fleetId of selectedFleetIds) {
+        const fleet = state.fleets.find((f) => f.id === fleetId);
+        if (!fleet || fleet.factionId !== player.id) continue;
+        handleQueueOrder({
+          kind: 'move_fleet',
+          fleetId: fleet.id,
+          targetBodyId: null,
+          targetSpacePos: coord,
+          arrivalMode: 'orbit',
+          appendWaypoint: Boolean(opts?.appendWaypoint),
+        });
+      }
+    },
+    [selectedFleetIds, state.factions, state.fleets, handleQueueOrder]
+  );
+
+  const handleClearFleetRoute = useCallback((fleetId: string) => {
+    setState((prev) => ({
+      ...prev,
+      pendingOrders: prev.pendingOrders.filter(
+        (o) => !(o.kind === 'move_fleet' && o.fleetId === fleetId)
+      ),
+      fleets: prev.fleets.map((f) =>
+        f.id === fleetId ? { ...f, waypoints: [] } : f
+      ),
+    }));
+  }, []);
 
   const handleCancelOrder = useCallback((orderId: string) => {
     setState((prev) => ({
@@ -370,6 +406,7 @@ export function GameApp() {
             onSelectBody={handleSelectBody}
             onSelectFleets={handleSelectFleets}
             onRightClickBody={handleRightClickBody}
+            onRightClickSpace={handleRightClickSpace}
             onOpenBodySurface={handleOpenSurface}
           />
         ) : (
@@ -443,6 +480,7 @@ export function GameApp() {
             selection={selection}
             onDismiss={() => setSelection(null)}
             onQueueOrder={handleQueueOrder}
+            onClearFleetRoute={handleClearFleetRoute}
             onOpenSurface={() => handleOpenSurface(selectedBody.id)}
           />
 
