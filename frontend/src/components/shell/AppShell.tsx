@@ -11,6 +11,7 @@ import { AuthModal, hasAuthCallbackParams } from './AuthModal';
 import { CampaignManagerHost } from './CampaignManagerHost';
 import { CodexModalHost, resolveCodexTab } from './CodexModalHost';
 import { FpsOverlayPill, GraphicsSettingsModal } from './GraphicsSettingsModal';
+import { NewGameLauncherHost } from './NewGameLauncherHost';
 import { SupportDrawer } from './SupportDrawer';
 import { type Workspace } from './LobbySwitcher';
 import { onShellCommand } from './shellEvents';
@@ -185,6 +186,7 @@ export function AppShell({ activeApp, onNavigate, showUI, onShowUIChange, onOpen
         tab={codexTab}
         onTabChange={setCodexTab}
       />
+      <NewGameLauncherHost onNavigate={onNavigate} />
       <AuthModal open={authOpen} onClose={() => setAuthOpen(false)} />
       <SpotlightTour tour={tour} onClose={() => setTour(null)} />
       <ToastViewport />

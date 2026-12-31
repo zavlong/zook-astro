@@ -13,7 +13,6 @@ import {
   DEFAULT_PROTEIN_CONFIG,
 } from '../../core/celldesigner/proteins';
 import {
-  attachAtomToTarget,
   ElementSymbol,
   persistSavedMolecules,
 } from '../../core/celldesigner/customMolecule';
@@ -45,6 +44,9 @@ import { BuilderToolMode } from './CustomMoleculePanel';
 import { MolecularViewer3D } from './MolecularViewer3D';
 import { OrganelleEvolutionPanel } from './OrganelleEvolutionPanel';
 import { useCellKeyboard } from './useCellKeyboard';
+import { applyAtomClickTool } from './atomClickTool';
+import { CellStageStatusBar } from './CellStageStatusBar';
+import { useCellStagePersistence } from './useCellStagePersistence';
 import { useOptionalCampaign, useSandboxSnapshotCollector } from '../../core/campaign';
 
 interface CellDesignerAppProps {
@@ -290,51 +292,35 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ showUI = true 
     }
   }, [draftConfig, draftOrganelles, forceHudUpdate]);
 
+  const handleSeedEnvironment = useCallback((seeded: BiochemistryConfig) => {
+    const fresh = createInitialWorld(seeded);
+    fresh.player.evoPoints = worldRef.current.player.evoPoints;
+    fresh.player.generation = worldRef.current.player.generation;
+    fresh.player.organelles = [...worldRef.current.player.organelles];
+    worldRef.current = fresh;
+    setDraftConfig(seeded);
+    setHudTick((t) => (t + 1) % 100000);
+  }, []);
+
+  const cellStage = useCellStagePersistence({
+    config: draftConfig,
+    generation: worldRef.current.player.generation,
+    fitnessScore: worldRef.current.player.biomass + worldRef.current.player.score * 0.1,
+    onSeedEnvironment: handleSeedEnvironment,
+  });
+
   const handleClickAtom = useCallback(
     (atomId: number) => {
-      const mol = draftConfig.customMolecule;
-      const updateMolAndLib = (nextMol: typeof mol) => {
-        const exists = draftConfig.moleculeLibrary.some((m) => m.id === nextMol.id);
-        const nextLib = exists
-          ? draftConfig.moleculeLibrary.map((m) => (m.id === nextMol.id ? nextMol : m))
-          : [...draftConfig.moleculeLibrary, nextMol];
-        handleChangeConfig({ ...draftConfig, customMolecule: nextMol, moleculeLibrary: nextLib });
-      };
-
-      if (toolMode === 'add') {
-        const nextMol = attachAtomToTarget(mol, atomId, selectedElement, bondOrder);
-        updateMolAndLib(nextMol);
-        setSelectedAtomId(nextMol.atoms[nextMol.atoms.length - 1]?.id ?? null);
-      } else if (toolMode === 'replace') {
-        updateMolAndLib({
-          ...mol,
-          atoms: mol.atoms.map((a) => (a.id === atomId ? { ...a, element: selectedElement } : a)),
-        });
-        setSelectedAtomId(atomId);
-      } else if (toolMode === 'delete') {
-        if (mol.atoms.length <= 1) return;
-        updateMolAndLib({
-          ...mol,
-          atoms: mol.atoms.filter((a) => a.id !== atomId),
-          bonds: mol.bonds.filter((b) => b.a !== atomId && b.b !== atomId),
-        });
-        if (selectedAtomId === atomId) setSelectedAtomId(null);
-      } else if (toolMode === 'bond') {
-        if (selectedAtomId === null || selectedAtomId === atomId) {
-          setSelectedAtomId(atomId);
-          return;
-        }
-        const existing = mol.bonds.find(
-          (b) => (b.a === selectedAtomId && b.b === atomId) || (b.a === atomId && b.b === selectedAtomId)
-        );
-        const nextBonds = existing
-          ? mol.bonds.map((b) =>
-              b.id === existing.id ? { ...b, order: ((existing.order % 3) + 1) as 1 | 2 | 3 } : b
-            )
-          : [...mol.bonds, { id: mol.nextId, a: selectedAtomId, b: atomId, order: bondOrder }];
-        updateMolAndLib({ ...mol, nextId: mol.nextId + 1, bonds: nextBonds });
-        setSelectedAtomId(null);
-      }
+      const { nextConfig, nextSelectedAtomId } = applyAtomClickTool({
+        config: draftConfig,
+        atomId,
+        toolMode,
+        selectedElement,
+        bondOrder,
+        selectedAtomId,
+      });
+      if (nextConfig) handleChangeConfig(nextConfig);
+      if (nextSelectedAtomId !== selectedAtomId) setSelectedAtomId(nextSelectedAtomId);
     },
     [draftConfig, toolMode, selectedElement, bondOrder, selectedAtomId, handleChangeConfig]
   );
@@ -434,6 +420,14 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ showUI = true 
         handleLabel="Biochem"
       >
         <div data-tour="cell-biochem">
+          <CellStageStatusBar
+            saveName={cellStage.saveName}
+            planetEnv={cellStage.planetEnv}
+            isPublic={cellStage.isPublic}
+            isSaving={cellStage.isSaving}
+            onSaveNow={() => void cellStage.saveNow()}
+            onTogglePublic={cellStage.togglePublic}
+          />
           <BiochemistryPanel
             activeTab={leftTab}
             onChangeTab={(tab) => {

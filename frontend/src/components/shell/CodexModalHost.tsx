@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { CodexModal, type CodexTab, type ShowcaseItemSummary } from '../progression';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { CodexModal, type CodexRarity, type CodexTab, type ShowcaseItemSummary, type ShowcaseItemType } from '../progression';
+import { cellDesignerApi, type ShowcaseItem, type ShowcaseKind } from '../../core/api/cellDesignerApi';
+import { isApiError } from '../../core/api/client';
 import { progressionApi, progressionQueryKeys } from '../../core/api/progressionApi';
 import { useSession } from '../../core/api/useSession';
 import { Button, EmptyState, toast } from '../ui';
@@ -11,6 +13,23 @@ import {
   mapLeaderboardToRows,
   mapProfileToSummary,
 } from './codexMappers';
+
+const VALID_SHOWCASE_RARITIES = new Set<CodexRarity>(['common', 'uncommon', 'rare', 'exotic', 'legendary']);
+
+function mapShowcaseItem(raw: ShowcaseItem): ShowcaseItemSummary {
+  const kind = (raw.kind || raw.itemType || 'cell_design') as ShowcaseItemType;
+  const rarity = raw.rarity && VALID_SHOWCASE_RARITIES.has(raw.rarity) ? raw.rarity : 'common';
+  return {
+    id: raw.id,
+    itemType: kind,
+    title: raw.title,
+    subtitle: raw.subtitle ?? (raw.solvent ? `${raw.solvent} solvent` : undefined),
+    creatorDisplayName: raw.creatorDisplayName || 'Explorer',
+    rarity,
+    remixCount: Number.isFinite(raw.remixCount) ? raw.remixCount : 0,
+    publishedAt: raw.publishedAt ?? raw.updatedAt,
+  };
+}
 
 export interface CodexModalHostProps {
   open: boolean;
@@ -45,11 +64,15 @@ export function CodexModalHost({
   onClose,
   tab,
   onTabChange,
-  showcaseItems = [],
+  showcaseItems,
   onRemixShowcaseItem,
 }: CodexModalHostProps) {
   const { user, isAuthenticated } = useSession();
+  const qc = useQueryClient();
   const [searchQuery, setSearchQuery] = useState('');
+  const [showcaseKind, setShowcaseKind] = useState<ShowcaseKind>('all');
+  const [showcaseQueryText, setShowcaseQueryText] = useState('');
+  const [remixingId, setRemixingId] = useState<string | null>(null);
 
   const profileQuery = useQuery({
     queryKey: progressionQueryKeys.profile(),
@@ -71,6 +94,43 @@ export function CodexModalHost({
     enabled: open && isAuthenticated && tab === 'leaderboard',
     staleTime: 60_000,
   });
+
+  const showcaseQuery = useQuery({
+    queryKey: ['celldesigner', 'showcase', showcaseKind, showcaseQueryText],
+    queryFn: () =>
+      cellDesignerApi.listShowcase({
+        kind: showcaseKind,
+        q: showcaseQueryText.trim() || undefined,
+      }),
+    enabled: open && isAuthenticated && tab === 'showcase' && !showcaseItems,
+    staleTime: 30_000,
+  });
+
+  const remixMutation = useMutation({
+    mutationFn: (id: string) => cellDesignerApi.remixLoadout(id),
+    onSuccess: (loadout) => {
+      void qc.invalidateQueries({ queryKey: ['celldesigner', 'showcase'] });
+      void qc.invalidateQueries({ queryKey: ['celldesigner', 'loadouts'] });
+      toast({
+        tone: 'ok',
+        title: `Remixed "${loadout.name}" into your lab`,
+        description: 'Open Cell Designer to customize and evolve it.',
+      });
+    },
+    onError: (err) => {
+      toast({
+        tone: 'danger',
+        title: 'Could not remix creation',
+        description: isApiError(err) ? err.message : undefined,
+      });
+    },
+    onSettled: () => setRemixingId(null),
+  });
+
+  const resolvedShowcaseItems = useMemo(
+    () => showcaseItems ?? (showcaseQuery.data?.items ?? []).map(mapShowcaseItem),
+    [showcaseItems, showcaseQuery.data]
+  );
 
   const profile = useMemo(
     () => mapProfileToSummary(profileQuery.data?.profile, user?.displayName, user?.avatarUrl),
@@ -128,18 +188,28 @@ export function CodexModalHost({
       entries={entries}
       leaderboard={leaderboard}
       showcase={{
-        items: showcaseItems,
-        isLoading: false,
+        items: resolvedShowcaseItems,
+        isLoading: showcaseQuery.isLoading,
+        remixingId,
+        onFiltersChange: ({ type, query }) => {
+          setShowcaseKind(type);
+          setShowcaseQueryText(query);
+        },
         onRemix: (item) => {
           if (onRemixShowcaseItem) {
             onRemixShowcaseItem(item);
-          } else {
+            return;
+          }
+          if (item.itemType !== 'cell_design') {
             toast({
               tone: 'neutral',
-              title: 'Community Showcase',
-              description: `Remix support for "${item.title}" connects via Cell Designer.`,
+              title: `"${item.title}" preview noted`,
+              description: 'Direct lab remix is currently available for cell designs.',
             });
+            return;
           }
+          setRemixingId(item.id);
+          remixMutation.mutate(item.id);
         },
       }}
       onEntryFiltersChange={({ query }) => setSearchQuery(query)}
