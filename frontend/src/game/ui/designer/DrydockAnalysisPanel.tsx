@@ -10,7 +10,6 @@ import { X } from 'lucide-react';
 import { Badge } from '../../../components/ui/Badge';
 import { cx } from '../../../core/utils/cx';
 import { SHIP_MODULES, STATION_BAY_BY_ID } from '../../sim/designerCatalog';
-import { getBaseShipSpeedAU } from '../../sim/fleetTransit';
 import type {
   ResourceMap,
   ShipDesign,
@@ -19,6 +18,7 @@ import type {
   StationDesign,
 } from '../../sim/types';
 import { ResourceCostStrip, ResourceFlowStrip, StationRoleIcon } from '../ResourceIcons';
+import { ShipMobilityReadout } from './ShipMobilityReadout';
 
 function SegmentedBar({
   label,
@@ -78,6 +78,12 @@ export interface DrydockAnalysisPanelProps {
   savedShipDesigns: readonly ShipDesign[];
   onLoadShipDesign: (design: ShipDesign) => void;
   onRemoveShipSlot: (cat: ShipSlotCategory) => void;
+  fuelMassT: number;
+  oneWayNoBrake: boolean;
+  asymmetricMass: boolean;
+  onChangeFuelMassT: (val: number) => void;
+  onToggleOneWay: () => void;
+  onToggleAsymMass: () => void;
   stationDesign: StationDesign | null;
   stationBays: Array<StationBayId | null>;
   savedStationDesigns: readonly StationDesign[];
@@ -93,6 +99,12 @@ export function DrydockAnalysisPanel({
   savedShipDesigns,
   onLoadShipDesign,
   onRemoveShipSlot,
+  fuelMassT,
+  oneWayNoBrake,
+  asymmetricMass,
+  onChangeFuelMassT,
+  onToggleOneWay,
+  onToggleAsymMass,
   stationDesign,
   stationBays,
   savedStationDesigns,
@@ -101,9 +113,7 @@ export function DrydockAnalysisPanel({
 }: DrydockAnalysisPanelProps) {
   if (mode === 'ship' && shipDesign) {
     const installedCount = SLOT_ORDER.filter((c) => Boolean(shipModules[c])).length;
-    const baseSpeedAU = getBaseShipSpeedAU(shipDesign.hullId, shipDesign);
-    const deltaV = Math.round(2800 + baseSpeedAU * 3400);
-    const massT = Math.round(48 + shipDesign.maxHull * 0.95);
+    const massT = Math.round(shipDesign.kinematics?.wetMassT ?? (48 + shipDesign.maxHull * 0.95));
     const powerGen = shipModules.power === 'fission_bus' ? 95 : shipModules.power === 'rtg_array' ? 52 : shipModules.power === 'pv_wing' ? 38 : 12;
     const powerDrain = 18 + installedCount * 7 + (shipModules.weapons === 'ciws_turret' ? 14 : 0);
     const heatPct = Math.min(100, Math.round(42 + installedCount * 8 + (shipModules.propulsion === 'ntr_core' ? 18 : 0)));
@@ -120,10 +130,21 @@ export function DrydockAnalysisPanel({
           </Badge>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto p-3 flex flex-col gap-3">
-          <div className="flex flex-col gap-2">
+        <div className="flex-1 min-h-0 overflow-y-auto p-3 flex flex-col gap-2.5">
+          {shipDesign.kinematics && (
+            <ShipMobilityReadout
+              kinematics={shipDesign.kinematics}
+              fuelMassT={fuelMassT}
+              oneWayNoBrake={oneWayNoBrake}
+              asymmetricMass={asymmetricMass}
+              onChangeFuelMassT={onChangeFuelMassT}
+              onToggleOneWay={onToggleOneWay}
+              onToggleAsymMass={onToggleAsymMass}
+            />
+          )}
+
+          <div className="flex flex-col gap-1.5">
             <SegmentedBar label="Mass / Hull" valueText={`${massT} t · ${shipDesign.maxHull} HP`} pct={Math.min(100, (shipDesign.maxHull / 480) * 100)} tone="ok" />
-            <SegmentedBar label="Speed / ΔV" valueText={`${baseSpeedAU.toFixed(2)} AU/m · ${deltaV.toLocaleString()} m/s`} pct={Math.min(100, (baseSpeedAU / 4.8) * 100)} tone="signal" />
             <SegmentedBar label="Power Net" valueText={`+${powerGen} / -${powerDrain} kW`} pct={Math.min(100, (powerGen / 100) * 100)} tone="accent" />
             <SegmentedBar label="Heat Dissipation" valueText={`${heatPct}%`} pct={heatPct} tone={heatPct > 84 ? 'warn' : 'ok'} />
             <SegmentedBar label="Slots Installed" valueText={`${installedCount}/5`} pct={(installedCount / 5) * 100} tone="ok" />

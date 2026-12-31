@@ -24,6 +24,7 @@ import {
   computeShipDesignStats,
   computeStationDesignStats,
   getHullBadge,
+  HULL_PROPULSION_DEFAULTS,
   SHIP_MODULES_BY_CATEGORY,
   SHIP_SLOT_CATEGORIES,
   STATION_BAYS,
@@ -89,6 +90,11 @@ export function DesignerDrydockModal({
   const [shipModules, setShipModules] = useState<Partial<Record<ShipSlotCategory, string>>>(
     () => ({ ...DEFAULT_SHIP_MODULES })
   );
+  const [fuelMassT, setFuelMassT] = useState<number>(
+    () => HULL_PROPULSION_DEFAULTS.shuttle.defaultFuelMassT + 15
+  );
+  const [oneWayNoBrake, setOneWayNoBrake] = useState(false);
+  const [asymmetricMass, setAsymmetricMass] = useState(false);
 
   // Station state (4 radial collars for Orbital, 3 suspended collars for Aerostat)
   const [stationChassis, setStationChassis] = useState<StationChassis>('orbital');
@@ -139,9 +145,10 @@ export function DesignerDrydockModal({
       hullId,
       filled,
       shipName,
-      `custom-${hullId}-${shipName.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 16) || 'v1'}`
+      `custom-${hullId}-${shipName.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 16) || 'v1'}`,
+      fuelMassT
     );
-  }, [hullId, shipModules, shipName]);
+  }, [hullId, shipModules, shipName, fuelMassT]);
 
   const stationDesign = useMemo(() => {
     const activeBays = stationBays.filter((b): b is StationBayId => b !== null);
@@ -573,8 +580,17 @@ export function DesignerDrydockModal({
             setHullId(d.hullId);
             setShipName(d.name);
             setShipModules({ ...d.modules });
+            setFuelMassT(
+              d.propulsion?.fuelMassT ?? HULL_PROPULSION_DEFAULTS[d.hullId].defaultFuelMassT
+            );
           }}
           onRemoveShipSlot={(cat) => handleRemoveHardpoint(cat)}
+          fuelMassT={fuelMassT}
+          oneWayNoBrake={oneWayNoBrake}
+          asymmetricMass={asymmetricMass}
+          onChangeFuelMassT={setFuelMassT}
+          onToggleOneWay={() => setOneWayNoBrake((v) => !v)}
+          onToggleAsymMass={() => setAsymmetricMass((v) => !v)}
           stationDesign={mode === 'station' ? stationDesign : null}
           stationBays={stationBays}
           savedStationDesigns={state.stationDesigns}
@@ -606,6 +622,7 @@ export function DesignerDrydockModal({
                   onClick={() => {
                     setHullId(hull.id);
                     setShipName(`${hull.label} Mk II`);
+                    setFuelMassT(HULL_PROPULSION_DEFAULTS[hull.id].defaultFuelMassT);
                   }}
                   title={`${hull.label} (${b})`}
                   className={cx(

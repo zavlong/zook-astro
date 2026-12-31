@@ -13,6 +13,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { auPointToScene, type System3DBlueprint } from '../generation/system3DLayoutGen';
+import { sampleTransitMotion } from '../../../sim/propulsion';
 import {
   type CameraRelativeResult,
   type OrreryOriginStore,
@@ -118,6 +119,7 @@ const ShipNode3D: React.FC<{
   const groupRef = useRef<THREE.Group | null>(null);
   const ringARef = useRef<THREE.Group | null>(null);
   const ringBRef = useRef<THREE.Group | null>(null);
+  const plumeGroupRef = useRef<THREE.Group | null>(null);
   const selRingRef = useRef<THREE.Mesh | null>(null);
 
   const tmpOriginRel = useRef<CameraRelativeResult>({ dx: 0, dy: 0, dz: 0, distance: 0 });
@@ -222,9 +224,17 @@ const ShipNode3D: React.FC<{
         const tRel = computeCameraRelativeF64(targetW, camW, tmpTargetRel.current);
         const stepW = resolvePointWorld(null, ship.nextStepSpaceAU, originStore, blueprint) ?? targetW;
         const sRel = computeCameraRelativeF64(stepW, camW, tmpOriginRel.current);
-        const uStep = Math.max(0, Math.min(1, ship.tickProgress ?? 0));
+        const rawU = Math.max(0, Math.min(1, ship.tickProgress ?? 0));
+        const tp = ship.transitProfile;
+        const motion = tp
+          ? sampleTransitMotion(tp.profile, rawU, tp.distanceM, tp.accelMs2, tp.brakeAccelMs2)
+          : null;
+        const uStep = motion ? motion.progressFrac : rawU;
+        if (plumeGroupRef.current) {
+          plumeGroupRef.current.visible = motion ? motion.plumeOn : true;
+        }
 
-        // Interpolate smoothly along the single-turn speed vector (origin -> nextStep)
+        // Interpolate along trajectory vector (accelerating during burn, steady in coast, braking at arrival)
         const shipRelX = oRel.dx + (sRel.dx - oRel.dx) * uStep;
         const shipRelY = oRel.dy + (sRel.dy - oRel.dy) * uStep;
         const shipRelZ = oRel.dz + (sRel.dz - oRel.dz) * uStep;
@@ -260,6 +270,10 @@ const ShipNode3D: React.FC<{
         );
         tangent.current.subVectors(nextPos.current, grp.position);
         if (tangent.current.lengthSq() > 1e-8) {
+          if (motion?.flipped) {
+            // Flip 180° nose-backward during deceleration brake phase
+            nextPos.current.copy(grp.position).sub(tangent.current);
+          }
           grp.lookAt(nextPos.current);
         }
         // Remaining leg midpoint (u = 0.5) for persistent dynamic ETA badge
@@ -454,6 +468,7 @@ const ShipNode3D: React.FC<{
           inTransit={Boolean(ship.targetBodyKey)}
           ringARef={ringARef}
           ringBRef={ringBRef}
+          plumeGroupRef={plumeGroupRef}
         />
         <mesh
           ref={selRingRef}

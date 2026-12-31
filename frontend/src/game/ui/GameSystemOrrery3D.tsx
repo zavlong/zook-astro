@@ -38,6 +38,7 @@ import { SystemBodyTooltip } from '../../components/stargen/ui/SystemBodyTooltip
 import { SHIP_CLASSES } from '../sim/catalog';
 import {
   computeDynamicShipSpeed,
+  computeFleetTransitProfile,
   computeLiveRemainingEta,
   computeNextTurnStepAU,
   computePreviewEta,
@@ -336,6 +337,13 @@ export function GameSystemOrrery3D({
 
       const idx = fl.bodyId ? slotCursor.get(fl.bodyId) ?? 0 : 0;
       if (fl.bodyId && !inTransit) slotCursor.set(fl.bodyId, idx + 1);
+      const design = fl.designId ? state.shipDesigns.find((d) => d.id === fl.designId) : undefined;
+      const transitProfile =
+        inTransit && liveEta
+          ? computeFleetTransitProfile(fl, liveEta.remainingDistanceAU, faction, state.bodies, {
+              design,
+            })
+          : null;
       return {
         id: fl.id,
         name: fl.name,
@@ -351,6 +359,7 @@ export function GameSystemOrrery3D({
         nextStepSpaceAU: nextStep?.nextPosAU ?? null,
         tickProgress: inTransit ? tickProgress : 0,
         effectiveSpeedAU: speedInfo.effectiveSpeedAU,
+        transitProfile,
         slotIndex: idx,
         slotCount: fl.bodyId ? stationedByBody.get(fl.bodyId) ?? 1 : 1,
         hullPct: (fl.hull / Math.max(1, fl.maxHull)) * 100,

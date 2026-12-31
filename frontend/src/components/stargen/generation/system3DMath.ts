@@ -85,7 +85,7 @@ export function auToSceneRadius(
 ): number {
   const a = Math.max(0, aAU);
   if (mode === 'game') {
-    return Math.min(2800, Math.sqrt(a) * sqrtUnitsPerSqrtAU);
+    return Math.min(8000, a * linearUnitsPerAU);
   }
   if (mode === 'true') {
     return Math.min(2800, a * linearUnitsPerAU);
@@ -106,10 +106,10 @@ export function sceneRadiusToAU(
   sqrtUnitsPerSqrtAU = 32
 ): number {
   const r = Math.max(0, rScene);
-  if (mode === 'true') {
+  if (mode === 'game' || mode === 'true') {
     return r / Math.max(1e-4, linearUnitsPerAU);
   }
-  if (mode === 'game' || mode === 'sqrt') {
+  if (mode === 'sqrt') {
     const s = r / Math.max(1e-4, sqrtUnitsPerSqrtAU);
     return s * s;
   }

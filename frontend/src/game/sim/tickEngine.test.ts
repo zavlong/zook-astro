@@ -614,7 +614,7 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     ).toBe(true);
   });
 
-  it('builds game scale with square-root brachistochrone distances (1 AU = 10 solar diameters) and log planet sizes (Jupiter = Sun)', () => {
+  it('builds game scale with linear distances (1 AU = 10 solar diameters) and log planet sizes (Jupiter = Sun)', () => {
     const state = createInitialGameState();
     const bp = buildSystem3DBlueprint(state.starSystem, 'game');
     const sun = bp.stars[0];
@@ -634,13 +634,13 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     // 1 AU = 10 visual solar diameters (20 visual solar radii)
     expect(Math.abs(earth.orbitRadiusScene - 20 * sun.visualRadius)).toBeLessThan(0.05);
 
-    // Orbital distances scale with sqrt(AU) (constant-thrust brachistochrone travel time)
+    // Orbital distances scale strictly linearly with AU
     expect(mars.orbitRadiusScene / earth.orbitRadiusScene).toBeCloseTo(
-      Math.sqrt(mars.planet.a / earth.planet.a),
+      mars.planet.a / earth.planet.a,
       3
     );
     expect(jupiter.orbitRadiusScene / earth.orbitRadiusScene).toBeCloseTo(
-      Math.sqrt(jupiter.planet.a / earth.planet.a),
+      jupiter.planet.a / earth.planet.a,
       3
     );
 

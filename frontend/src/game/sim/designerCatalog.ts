@@ -5,6 +5,7 @@
  * Pure headless data & formula module (zero React, zero DOM, zero Three.js).
  */
 
+import { deriveShipKinematics, type ShipPropulsionSpec } from '../../sim/propulsion';
 import { RESEARCH_FIELDS, SHIP_CLASSES } from './catalog';
 import type {
   AerostatModuleType,
@@ -132,27 +133,41 @@ export const SHIP_SLOT_CATEGORIES: readonly ShipSlotCategory[] = [
   'weapons',
 ];
 
+export const HULL_PROPULSION_DEFAULTS: Record<
+  ShipClassId,
+  { baseDryMassT: number; defaultFuelMassT: number; thrustScale: number }
+> = {
+  probe: { baseDryMassT: 12, defaultFuelMassT: 18, thrustScale: 0.45 },
+  lander: { baseDryMassT: 26, defaultFuelMassT: 32, thrustScale: 0.7 },
+  shuttle: { baseDryMassT: 48, defaultFuelMassT: 72, thrustScale: 1.0 },
+  freighter: { baseDryMassT: 165, defaultFuelMassT: 240, thrustScale: 1.6 },
+  colony_ark: { baseDryMassT: 420, defaultFuelMassT: 680, thrustScale: 2.8 },
+  corvette: { baseDryMassT: 110, defaultFuelMassT: 140, thrustScale: 1.5 },
+  frigate: { baseDryMassT: 260, defaultFuelMassT: 360, thrustScale: 2.4 },
+  ftl_vessel: { baseDryMassT: 850, defaultFuelMassT: 1100, thrustScale: 4.5 },
+};
+
 export const SHIP_MODULES: readonly ShipModuleDef[] = [
   // Propulsion
-  { id: 'chem_bell', category: 'propulsion', label: 'Methalox Bell', cost: { alloys: 4 }, upkeep: { water: 0.4 }, hullBonus: 0, attackBonus: 0, defenseBonus: 0, speedBonus: 0 },
-  { id: 'ion_hall', category: 'propulsion', label: 'Hall Ion Thruster', cost: { alloys: 6, electronics: 5 }, upkeep: { energy: 0.5 }, hullBonus: 0, attackBonus: 0, defenseBonus: 1, speedBonus: 0.3 },
-  { id: 'ntr_core', category: 'propulsion', label: 'Nuclear Thermal', cost: { alloys: 12, actinides: 4 }, upkeep: { water: 0.8, actinides: 0.2 }, hullBonus: 10, attackBonus: 2, defenseBonus: 0, speedBonus: 0.55 },
+  { id: 'chem_bell', category: 'propulsion', label: 'Methalox Bell', cost: { alloys: 4 }, upkeep: { water: 0.4 }, hullBonus: 0, attackBonus: 0, defenseBonus: 0, speedBonus: 0, dryMassT: 8, thrustN: 6_500_000, exhaustVelocityMs: 4_200, powerDrawKw: 5 },
+  { id: 'ion_hall', category: 'propulsion', label: 'Hall Ion Thruster', cost: { alloys: 6, electronics: 5 }, upkeep: { energy: 0.5 }, hullBonus: 0, attackBonus: 0, defenseBonus: 1, speedBonus: 0.3, dryMassT: 6, thrustN: 95_000, exhaustVelocityMs: 55_000, powerDrawKw: 35 },
+  { id: 'ntr_core', category: 'propulsion', label: 'Nuclear Thermal', cost: { alloys: 12, actinides: 4 }, upkeep: { water: 0.8, actinides: 0.2 }, hullBonus: 10, attackBonus: 2, defenseBonus: 0, speedBonus: 0.55, dryMassT: 16, thrustN: 2_200_000, exhaustVelocityMs: 14_500, powerDrawKw: 18 },
   // Power
-  { id: 'pv_wing', category: 'power', label: 'Solar Wings', cost: { silicates: 4, electronics: 2 }, upkeep: {}, hullBonus: 0, attackBonus: 0, defenseBonus: 0, speedBonus: 0 },
-  { id: 'rtg_array', category: 'power', label: 'RTG Core', cost: { alloys: 4, actinides: 2 }, upkeep: { actinides: 0.1 }, hullBonus: 5, attackBonus: 0, defenseBonus: 1, speedBonus: 0 },
-  { id: 'fission_bus', category: 'power', label: 'Compact Fission', cost: { alloys: 10, actinides: 5, electronics: 4 }, upkeep: { actinides: 0.25 }, hullBonus: 12, attackBonus: 4, defenseBonus: 2, speedBonus: 0.15 },
+  { id: 'pv_wing', category: 'power', label: 'Solar Wings', cost: { silicates: 4, electronics: 2 }, upkeep: {}, hullBonus: 0, attackBonus: 0, defenseBonus: 0, speedBonus: 0, dryMassT: 4, powerDrawKw: -38 },
+  { id: 'rtg_array', category: 'power', label: 'RTG Core', cost: { alloys: 4, actinides: 2 }, upkeep: { actinides: 0.1 }, hullBonus: 5, attackBonus: 0, defenseBonus: 1, speedBonus: 0, dryMassT: 6, powerDrawKw: -52 },
+  { id: 'fission_bus', category: 'power', label: 'Compact Fission', cost: { alloys: 10, actinides: 5, electronics: 4 }, upkeep: { actinides: 0.25 }, hullBonus: 12, attackBonus: 4, defenseBonus: 2, speedBonus: 0.15, dryMassT: 14, powerDrawKw: -95 },
   // Cargo / Habitat
-  { id: 'payload_pod', category: 'cargo', label: 'Light Payload', cost: { alloys: 3, polymers: 2 }, upkeep: {}, hullBonus: 5, attackBonus: 0, defenseBonus: 0, speedBonus: 0 },
-  { id: 'hab_ring', category: 'cargo', label: 'Crew Habitat', cost: { alloys: 8, polymers: 6, food: 4 }, upkeep: { food: 0.4 }, hullBonus: 20, attackBonus: 0, defenseBonus: 3, speedBonus: -0.05 },
-  { id: 'cryo_bay', category: 'cargo', label: 'Cryo Cargo Bay', cost: { alloys: 10, polymers: 5, water: 4 }, upkeep: { energy: 0.3 }, hullBonus: 18, attackBonus: 0, defenseBonus: 2, speedBonus: -0.05 },
+  { id: 'payload_pod', category: 'cargo', label: 'Light Payload', cost: { alloys: 3, polymers: 2 }, upkeep: {}, hullBonus: 5, attackBonus: 0, defenseBonus: 0, speedBonus: 0, dryMassT: 5, fuelMassT: 15 },
+  { id: 'hab_ring', category: 'cargo', label: 'Crew Habitat', cost: { alloys: 8, polymers: 6, food: 4 }, upkeep: { food: 0.4 }, hullBonus: 20, attackBonus: 0, defenseBonus: 3, speedBonus: -0.05, dryMassT: 22 },
+  { id: 'cryo_bay', category: 'cargo', label: 'Cryo Cargo Bay', cost: { alloys: 10, polymers: 5, water: 4 }, upkeep: { energy: 0.3 }, hullBonus: 18, attackBonus: 0, defenseBonus: 2, speedBonus: -0.05, dryMassT: 14, fuelMassT: 90 },
   // Sensors
-  { id: 'optical_mast', category: 'sensors', label: 'Optical Mast', cost: { electronics: 3 }, upkeep: {}, hullBonus: 0, attackBonus: 1, defenseBonus: 0, speedBonus: 0 },
-  { id: 'lidar_suite', category: 'sensors', label: 'LIDAR & SAR', cost: { electronics: 6, lanthanides: 2 }, upkeep: { energy: 0.2 }, hullBonus: 0, attackBonus: 3, defenseBonus: 2, speedBonus: 0 },
-  { id: 'deep_relay', category: 'sensors', label: 'Deep-Space Array', cost: { electronics: 10, lanthanides: 4 }, upkeep: { energy: 0.4 }, hullBonus: 0, attackBonus: 4, defenseBonus: 4, speedBonus: 0.1 },
+  { id: 'optical_mast', category: 'sensors', label: 'Optical Mast', cost: { electronics: 3 }, upkeep: {}, hullBonus: 0, attackBonus: 1, defenseBonus: 0, speedBonus: 0, dryMassT: 2, powerDrawKw: 4 },
+  { id: 'lidar_suite', category: 'sensors', label: 'LIDAR & SAR', cost: { electronics: 6, lanthanides: 2 }, upkeep: { energy: 0.2 }, hullBonus: 0, attackBonus: 3, defenseBonus: 2, speedBonus: 0, dryMassT: 4, powerDrawKw: 8 },
+  { id: 'deep_relay', category: 'sensors', label: 'Deep-Space Array', cost: { electronics: 10, lanthanides: 4 }, upkeep: { energy: 0.4 }, hullBonus: 0, attackBonus: 4, defenseBonus: 4, speedBonus: 0.1, dryMassT: 7, powerDrawKw: 12 },
   // Armor / Weapons
-  { id: 'whipple_plate', category: 'weapons', label: 'Whipple Shield', cost: { alloys: 4, polymers: 2 }, upkeep: {}, hullBonus: 12, attackBonus: 0, defenseBonus: 3, speedBonus: 0 },
-  { id: 'ciws_turret', category: 'weapons', label: 'Railgun CIWS', cost: { alloys: 8, electronics: 5 }, upkeep: { metals: 0.3 }, hullBonus: 6, attackBonus: 9, defenseBonus: 4, speedBonus: 0 },
-  { id: 'torpedo_rack', category: 'weapons', label: 'Kinetic Missiles', cost: { alloys: 12, electronics: 6, actinides: 3 }, upkeep: { metals: 0.5 }, hullBonus: 8, attackBonus: 18, defenseBonus: 3, speedBonus: -0.05 },
+  { id: 'whipple_plate', category: 'weapons', label: 'Whipple Shield', cost: { alloys: 4, polymers: 2 }, upkeep: {}, hullBonus: 12, attackBonus: 0, defenseBonus: 3, speedBonus: 0, dryMassT: 6 },
+  { id: 'ciws_turret', category: 'weapons', label: 'Railgun CIWS', cost: { alloys: 8, electronics: 5 }, upkeep: { metals: 0.3 }, hullBonus: 6, attackBonus: 9, defenseBonus: 4, speedBonus: 0, dryMassT: 9, powerDrawKw: 14 },
+  { id: 'torpedo_rack', category: 'weapons', label: 'Kinetic Missiles', cost: { alloys: 12, electronics: 6, actinides: 3 }, upkeep: { metals: 0.5 }, hullBonus: 8, attackBonus: 18, defenseBonus: 3, speedBonus: -0.05, dryMassT: 14, powerDrawKw: 6 },
 ];
 
 export const SHIP_MODULES_BY_CATEGORY: Record<ShipSlotCategory, ShipModuleDef[]> = {
@@ -255,9 +270,11 @@ export function computeShipDesignStats(
   hullId: ShipClassId,
   modules: Record<ShipSlotCategory, string>,
   name: string,
-  id = `ship-${hullId}`
+  id = `ship-${hullId}`,
+  fuelMassOverrideT?: number
 ): ShipDesign {
   const hull = SHIP_CLASSES[hullId];
+  const hullProp = HULL_PROPULSION_DEFAULTS[hullId];
   const cost: Partial<ResourceMap> = {};
   const upkeep: Partial<ResourceMap> = {};
   addCostMap(cost, hull.cost);
@@ -266,6 +283,11 @@ export function computeShipDesignStats(
   let attack = hull.attack;
   let defense = hull.defense;
   let speed = hull.transitSpeedTiersPerMonth;
+  let dryMassT = hullProp.baseDryMassT;
+  let bonusFuelT = 0;
+  let thrustN = 450_000 * hullProp.thrustScale;
+  let exhaustVelocityMs = 4_200;
+  let powerDrawKw = 0;
 
   for (const cat of SHIP_SLOT_CATEGORIES) {
     const mod = SHIP_MODULES.find((m) => m.id === modules[cat]);
@@ -276,7 +298,26 @@ export function computeShipDesignStats(
     attack += mod.attackBonus;
     defense += mod.defenseBonus;
     speed += mod.speedBonus;
+    dryMassT += mod.dryMassT ?? 0;
+    bonusFuelT += mod.fuelMassT ?? 0;
+    if (mod.thrustN) thrustN = mod.thrustN * hullProp.thrustScale;
+    if (mod.exhaustVelocityMs) exhaustVelocityMs = mod.exhaustVelocityMs;
+    if (mod.powerDrawKw && mod.powerDrawKw > 0) powerDrawKw += mod.powerDrawKw;
   }
+
+  const fuelMassT =
+    fuelMassOverrideT !== undefined && Number.isFinite(fuelMassOverrideT)
+      ? Math.max(1, fuelMassOverrideT)
+      : hullProp.defaultFuelMassT + bonusFuelT;
+
+  const propulsion: ShipPropulsionSpec = {
+    dryMassT,
+    fuelMassT,
+    thrustN,
+    exhaustVelocityMs,
+    powerDrawKw,
+  };
+  const kinematics = deriveShipKinematics(propulsion);
 
   return {
     id,
@@ -292,6 +333,8 @@ export function computeShipDesignStats(
     badge: getHullBadge(hullId),
     canEnterAtmosphere: hull.canEnterAtmosphere,
     isFtl: hull.isFtl,
+    propulsion,
+    kinematics,
   };
 }
 

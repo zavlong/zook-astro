@@ -149,16 +149,16 @@ export function buildSystem3DBlueprint(
   const maxStarVisualLinear = maxStarREarth * linearBodyScale;
   const maxStarAU = Math.max(0.003, maxStarREarth / 23454.8);
   const minStarSafeLinearAU = clamp3D((maxStarVisualLinear / maxStarAU) * 0.3, 14.0, 180.0);
-  const linearUnitsPerAU = Math.max(baseLinearAU, minStarSafeLinearAU);
-
-  const sqrtUnitsPerSqrtAU =
+  const linearUnitsPerAU =
     scaleMode === 'game'
       ? (stars[0]?.visualRadius || GAME_SUN_VISUAL_RADIUS) * 20
-      : clamp3D(
-          240 / Math.sqrt(Math.max(0.25, Math.min(50, maxBodyAU > 0 ? maxBodyAU : 10))),
-          32.0,
-          145.0
-        );
+      : Math.max(baseLinearAU, minStarSafeLinearAU);
+
+  const sqrtUnitsPerSqrtAU = clamp3D(
+    240 / Math.sqrt(Math.max(0.25, Math.min(50, maxBodyAU > 0 ? maxBodyAU : 10))),
+    32.0,
+    145.0
+  );
 
   const starMass = (lbl: string) =>
     Math.max(0.05, stars.find((s) => s.label.toUpperCase() === lbl)?.star.mass || 1.0);
@@ -438,7 +438,7 @@ export function buildSystem3DBlueprint(
   const zones = builtZones.filter((z): z is System3DZoneSpec => z !== null);
   const defaultCameraDistance =
     scaleMode === 'game'
-      ? clamp3D(Math.min(maxExtentScene * 1.15, sqrtUnitsPerSqrtAU * 4.5), 48, 250)
+      ? clamp3D(Math.min(maxExtentScene * 1.15, linearUnitsPerAU * 4.2), 48, 220)
       : clamp3D(maxExtentScene * 1.15, 36, 1400);
 
   return {

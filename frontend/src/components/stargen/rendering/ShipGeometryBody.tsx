@@ -65,6 +65,7 @@ export interface ShipGeometryBodyProps {
   inTransit: boolean;
   ringARef: React.MutableRefObject<THREE.Group | null>;
   ringBRef: React.MutableRefObject<THREE.Group | null>;
+  plumeGroupRef?: React.MutableRefObject<THREE.Group | null>;
 }
 
 const ThrusterCluster: React.FC<{
@@ -73,7 +74,8 @@ const ThrusterCluster: React.FC<{
   inTransit: boolean;
   cyan?: boolean;
   scale?: number;
-}> = ({ mats, offsets, inTransit, cyan = false, scale = 1 }) => {
+  plumeGroupRef?: React.MutableRefObject<THREE.Group | null>;
+}> = ({ mats, offsets, inTransit, cyan = false, scale = 1, plumeGroupRef }) => {
   const plumeScaleZ = inTransit ? 1.85 : 0.65;
   const plumeMat = cyan ? mats.cyanGlowMat : mats.amberGlowMat;
   return (
@@ -81,15 +83,21 @@ const ThrusterCluster: React.FC<{
       {offsets.map(([x, y, z], i) => (
         <group key={`eng-${i}`} position={[x, y, z]} scale={scale}>
           <mesh geometry={SHIP_NOZZLE_GEO} material={mats.trussMat} raycast={() => null} />
-          <mesh
-            geometry={SHIP_PLUME_GEO}
-            material={plumeMat}
-            position={[0, 0, -0.34 * plumeScaleZ]}
-            scale={[0.85, 0.85, plumeScaleZ]}
-            raycast={() => null}
-          />
         </group>
       ))}
+      <group ref={plumeGroupRef}>
+        {offsets.map(([x, y, z], i) => (
+          <group key={`plume-${i}`} position={[x, y, z]} scale={scale}>
+            <mesh
+              geometry={SHIP_PLUME_GEO}
+              material={plumeMat}
+              position={[0, 0, -0.34 * plumeScaleZ]}
+              scale={[0.85, 0.85, plumeScaleZ]}
+              raycast={() => null}
+            />
+          </group>
+        ))}
+      </group>
     </>
   );
 };
@@ -100,6 +108,7 @@ export const ShipGeometryBody: React.FC<ShipGeometryBodyProps> = ({
   inTransit,
   ringARef,
   ringBRef,
+  plumeGroupRef,
 }) => {
   if (shipClassId === 'probe') {
     return (
@@ -111,7 +120,7 @@ export const ShipGeometryBody: React.FC<ShipGeometryBodyProps> = ({
         <mesh geometry={SHIP_SOLAR_WING_GEO} material={mats.solarMat} position={[0.74, 0, -0.05]} raycast={() => null} />
         <mesh geometry={PROBE_BOOM_GEO} material={mats.trussMat} position={[0, 0.08, -0.82]} raycast={() => null} />
         <mesh geometry={SHIP_STROBE_GEO} material={mats.strobeMat} position={[0, 0.08, -1.5]} raycast={() => null} />
-        <ThrusterCluster mats={mats} offsets={[[0, 0, -0.32]]} inTransit={inTransit} cyan scale={0.7} />
+        <ThrusterCluster mats={mats} offsets={[[0, 0, -0.32]]} inTransit={inTransit} cyan scale={0.7} plumeGroupRef={plumeGroupRef} />
       </group>
     );
   }
@@ -130,7 +139,7 @@ export const ShipGeometryBody: React.FC<ShipGeometryBodyProps> = ({
           </group>
         ))}
         <mesh geometry={SHIP_STROBE_GEO} material={mats.strobeMat} position={[0, 0.56, 0]} raycast={() => null} />
-        <ThrusterCluster mats={mats} offsets={[[0, -0.44, 0]]} inTransit={inTransit} scale={0.95} />
+        <ThrusterCluster mats={mats} offsets={[[0, -0.44, 0]]} inTransit={inTransit} scale={0.95} plumeGroupRef={plumeGroupRef} />
       </group>
     );
   }
@@ -165,6 +174,7 @@ export const ShipGeometryBody: React.FC<ShipGeometryBodyProps> = ({
           ]}
           inTransit={inTransit}
           scale={0.95}
+          plumeGroupRef={plumeGroupRef}
         />
       </group>
     );
@@ -202,6 +212,7 @@ export const ShipGeometryBody: React.FC<ShipGeometryBodyProps> = ({
           inTransit={inTransit}
           cyan
           scale={1.15}
+          plumeGroupRef={plumeGroupRef}
         />
       </group>
     );
@@ -219,7 +230,7 @@ export const ShipGeometryBody: React.FC<ShipGeometryBodyProps> = ({
         <mesh geometry={SHIP_RADIATOR_FIN_GEO} material={mats.radiatorGlowMat} position={[-0.56, 0.14, -0.68]} rotation={[0, 0, 1.2]} scale={[1, 0.72, 0.75]} raycast={() => null} />
         <mesh geometry={SHIP_RADIATOR_FIN_GEO} material={mats.radiatorGlowMat} position={[0.56, 0.14, -0.68]} rotation={[0, 0, -1.2]} scale={[1, 0.72, 0.75]} raycast={() => null} />
         <mesh geometry={SHIP_STROBE_GEO} material={mats.strobeMat} position={[0, 0.56, -0.45]} raycast={() => null} />
-        <ThrusterCluster mats={mats} offsets={[[0, 0, -1.04]]} inTransit={inTransit} cyan scale={1.35} />
+        <ThrusterCluster mats={mats} offsets={[[0, 0, -1.04]]} inTransit={inTransit} cyan scale={1.35} plumeGroupRef={plumeGroupRef} />
       </group>
     );
   }
@@ -253,6 +264,7 @@ export const ShipGeometryBody: React.FC<ShipGeometryBodyProps> = ({
           inTransit={inTransit}
           cyan
           scale={1.2}
+          plumeGroupRef={plumeGroupRef}
         />
       </group>
     );
@@ -283,7 +295,7 @@ export const ShipGeometryBody: React.FC<ShipGeometryBodyProps> = ({
           />
         ))}
         <mesh geometry={FTL_AURA_GEO} material={mats.auraMat} scale={[1, 1, 1.25]} raycast={() => null} />
-        <ThrusterCluster mats={mats} offsets={[[0, 0, -1.52]]} inTransit={inTransit} cyan scale={1.45} />
+        <ThrusterCluster mats={mats} offsets={[[0, 0, -1.52]]} inTransit={inTransit} cyan scale={1.45} plumeGroupRef={plumeGroupRef} />
       </group>
     );
   }
@@ -312,6 +324,7 @@ export const ShipGeometryBody: React.FC<ShipGeometryBodyProps> = ({
         ]}
         inTransit={inTransit}
         scale={0.85}
+        plumeGroupRef={plumeGroupRef}
       />
     </group>
   );

@@ -8,7 +8,15 @@
  */
 
 import { clamp } from '../../core/math/mathUtils';
+import {
+  AU_METERS,
+  computeTransitProfile,
+  deriveShipKinematics,
+  type ShipPropulsionSpec,
+  type TransitProfile,
+} from '../../sim/propulsion';
 import { SHIP_CLASSES } from './catalog';
+import { HULL_PROPULSION_DEFAULTS } from './designerCatalog';
 import type {
   FactionState,
   FleetUnit,
@@ -40,6 +48,7 @@ export interface LiveRemainingEta {
   currentSpeedAU: number;
   etaMonths: number;
   breakdown: DynamicSpeedBreakdown;
+  transitProfile?: TransitProfile;
 }
 
 export interface PreviewEtaResult {
@@ -48,6 +57,58 @@ export interface PreviewEtaResult {
   etaMonths: number;
   slowestFleetId: string | null;
   breakdown: DynamicSpeedBreakdown;
+  transitProfile?: TransitProfile;
+}
+
+export interface FleetTransitProfileData {
+  profile: TransitProfile;
+  distanceM: number;
+  accelMs2: number;
+  brakeAccelMs2: number;
+}
+
+export function getFleetPropulsionSpec(
+  fleet: Pick<FleetUnit, 'shipClass' | 'isFtl'>,
+  design?: Pick<ShipDesign, 'propulsion'>
+): ShipPropulsionSpec {
+  if (design?.propulsion) return design.propulsion;
+  const h = HULL_PROPULSION_DEFAULTS[fleet.shipClass];
+  if (fleet.isFtl) {
+    return {
+      dryMassT: h.baseDryMassT,
+      fuelMassT: h.defaultFuelMassT,
+      thrustN: 2_200_000 * h.thrustScale,
+      exhaustVelocityMs: 38_000,
+    };
+  }
+  const useNtr = fleet.shipClass === 'frigate' || fleet.shipClass === 'colony_ark';
+  return {
+    dryMassT: h.baseDryMassT,
+    fuelMassT: h.defaultFuelMassT,
+    thrustN: (useNtr ? 2_200_000 : 6_500_000) * h.thrustScale,
+    exhaustVelocityMs: useNtr ? 14_500 : 4_200,
+  };
+}
+
+export function computeFleetTransitProfile(
+  fleet: Pick<FleetUnit, 'shipClass' | 'isFtl' | 'bodyId' | 'spacePos' | 'speedAUPerMonth' | 'hull' | 'maxHull'>,
+  distanceAU: number,
+  faction: Pick<FactionState, 'resources' | 'unlockedTechs' | 'traits'> | null | undefined,
+  bodies: readonly WorldBody[],
+  opts?: { design?: Pick<ShipDesign, 'propulsion'>; oneWayNoBrake?: boolean; asymmetricMass?: boolean }
+): FleetTransitProfileData {
+  const spec = getFleetPropulsionSpec(fleet, opts?.design);
+  const kin = deriveShipKinematics(spec);
+  const dyn = computeDynamicShipSpeed(fleet, faction, bodies);
+  const mod = dyn.hullDamageFactor * dyn.supplyFactor * dyn.techTraitFactor * dyn.gravityWellFactor;
+  const accelMs2 = Math.max(1e-5, kin.initialAccelMs2 * mod);
+  const brakeAccelMs2 = opts?.asymmetricMass ? Math.max(accelMs2, kin.finalAccelMs2 * mod) : accelMs2;
+  const deltaVMs = Math.max(100, kin.deltaVMs * Math.sqrt(Math.max(0.25, dyn.techTraitFactor)));
+  const distanceM = Math.max(1, distanceAU) * AU_METERS;
+  const profile = computeTransitProfile(distanceM, accelMs2, deltaVMs, Boolean(opts?.oneWayNoBrake), {
+    brakeAccel: opts?.asymmetricMass ? brakeAccelMs2 : undefined,
+  });
+  return { profile, distanceM, accelMs2, brakeAccelMs2 };
 }
 
 export interface NextTurnStepResult {

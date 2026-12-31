@@ -216,7 +216,11 @@ export function buildZoneSpec(
         mRad * 3.0,
         visualRadius * (isTrueScale ? 1.45 : 0.75) + (isTrueScale ? 0.02 : 0.14)
       );
-      const moonOrbitR = moonBaseR + moonIdx * moonStepR;
+      // Enforce a minimum visual orbit-radius floor for close moons so they clear inflated meshes
+      const moonFloorR = hasRings
+        ? ringOuterRadius + mRad * 1.6 + 0.12
+        : visualRadius * 2.1 + mRad * 1.6 + 0.15;
+      const moonOrbitR = Math.max(moonBaseR + moonIdx * moonStepR, moonFloorR + moonIdx * moonStepR);
       return {
         zoneIdx,
         bodyIdx,

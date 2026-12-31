@@ -19,6 +19,7 @@ import type {
 import type { SelectedMapEntity } from '../types';
 import type { PlanetClaimInfo } from './OrbitalStation3D';
 import type { BlackHoleTimeDilationState } from '../math/blackHolePhysics';
+import type { TransitProfile } from '../../../sim/propulsion';
 
 export type System3DCameraPreset = 'oblique' | 'top' | 'edge';
 
@@ -63,6 +64,13 @@ export interface System3DShipMarker {
   /** Live remaining ETA + distance pill text rendered at route midpoint (e.g. "4 mo · 1.2 AU"). */
   routeEtaLabel?: string | null;
   transitTargetName?: string | null;
+  /** Optional hard-sci-fi minimum-time transit profile driving burn -> coast (plume off) -> flip & brake. */
+  transitProfile?: {
+    profile: TransitProfile;
+    distanceM: number;
+    accelMs2: number;
+    brakeAccelMs2?: number;
+  } | null;
 }
 
 export interface System3DOrderPreview {

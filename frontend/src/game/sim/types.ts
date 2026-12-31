@@ -6,6 +6,7 @@
  */
 
 import type { RealisticStarSystemResult } from '../../core/data/starSystemData';
+import type { DerivedKinematics, ShipPropulsionSpec } from '../../sim/propulsion';
 
 export type PrimaryResource =
   | 'water'
@@ -292,6 +293,11 @@ export interface ShipModuleDef {
   attackBonus: number;
   defenseBonus: number;
   speedBonus: number;
+  dryMassT?: number;
+  fuelMassT?: number;
+  thrustN?: number;
+  exhaustVelocityMs?: number;
+  powerDrawKw?: number;
 }
 
 export interface ShipDesign {
@@ -308,6 +314,8 @@ export interface ShipDesign {
   badge: 'ATMO' | 'ORBITAL' | 'FTL ONLY';
   canEnterAtmosphere: boolean;
   isFtl: boolean;
+  propulsion?: ShipPropulsionSpec;
+  kinematics?: DerivedKinematics;
 }
 
 export type StationChassis = 'orbital' | 'aerostat';
