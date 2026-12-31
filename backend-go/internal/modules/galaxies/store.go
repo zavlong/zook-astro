@@ -29,6 +29,7 @@ type Store interface {
 	CreateCheckpoint(ctx context.Context, actor contracts.Principal, cp CampaignCheckpoint) (CampaignCheckpoint, error)
 	GetCheckpoint(ctx context.Context, actor contracts.Principal, galaxyID, checkpointID string) (CampaignCheckpoint, bool, error)
 	DeleteCheckpoint(ctx context.Context, actor contracts.Principal, galaxyID, checkpointID string) error
+	TruncateTurnHistoryAfter(ctx context.Context, actor contracts.Principal, galaxyID string, stardate int) error
 
 	ListEmpireHomeworldCoords(ctx context.Context, actor contracts.Principal, galaxyID string) ([]string, error)
 	ImportSandbox(ctx context.Context, actor contracts.Principal, galaxy Galaxy, owner GalaxyMember, bundle SandboxImportBundle) (Galaxy, ImportSandboxCounts, error)

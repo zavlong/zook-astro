@@ -199,6 +199,9 @@ func (s *Service) RestoreCheckpoint(ctx context.Context, actor contracts.Princip
 	if err != nil {
 		return Galaxy{}, CampaignCheckpoint{}, err
 	}
+	if err := s.store.TruncateTurnHistoryAfter(ctx, actor, restored.ID, restored.CurrentStardate); err != nil {
+		return Galaxy{}, CampaignCheckpoint{}, err
+	}
 
 	s.publish(ctx, contracts.Event{
 		Type:     EventCheckpointRestored,

@@ -113,7 +113,7 @@ func (s *Service) AdvanceTurn(ctx context.Context, actor contracts.Principal, ga
 		return TurnAdvanceResponse{}, err
 	}
 
-	treasuries := make([]EmpireTreasury, 0, len(empireList))
+	treasuriesToSave := make([]EmpireTreasury, 0, len(empireList))
 	scores := make([]EmpireScoreSnapshot, 0, len(empireList))
 
 	for _, emp := range empireList {
@@ -138,11 +138,7 @@ func (s *Service) AdvanceTurn(ctx context.Context, actor contracts.Principal, ga
 		score := computeEmpireScore(len(emp.ClaimedSystemIDs), len(econResp.Colonies), popBillions, econResp.TotalNetValue, t.TechLevel, t.Research)
 		t.ScoreTotal = score
 
-		savedT, err := es.UpsertTreasury(ctx, scope, t)
-		if err != nil {
-			return TurnAdvanceResponse{}, err
-		}
-		treasuries = append(treasuries, savedT)
+		treasuriesToSave = append(treasuriesToSave, t)
 		scores = append(scores, EmpireScoreSnapshot{
 			EmpireID:           emp.ID,
 			EmpireName:         emp.Name,
@@ -151,8 +147,8 @@ func (s *Service) AdvanceTurn(ctx context.Context, actor contracts.Principal, ga
 			ColonyCount:        len(econResp.Colonies),
 			PopulationBillions: economy.Round2(popBillions),
 			NetValue:           econResp.TotalNetValue,
-			TechLevel:          savedT.TechLevel,
-			ScoreTotal:         savedT.ScoreTotal,
+			TechLevel:          t.TechLevel,
+			ScoreTotal:         t.ScoreTotal,
 		})
 	}
 
@@ -163,10 +159,8 @@ func (s *Service) AdvanceTurn(ctx context.Context, actor contracts.Principal, ga
 		return scores[i].EmpireID < scores[j].EmpireID
 	})
 
-	if err := bridge.AdvanceStardate(ctx, galaxyID, newStardate); err != nil {
-		return TurnAdvanceResponse{}, err
-	}
-
+	// Insert the immutable turn history row first so a duplicate-stardate conflict
+	// never leaves treasuries or galaxies.current_stardate partially advanced.
 	historyEntry, err := es.InsertTurnHistory(ctx, scope, GalaxyTurnHistoryEntry{
 		ID:               uuid.NewString(),
 		GalaxyID:         galaxyID,
@@ -177,6 +171,19 @@ func (s *Service) AdvanceTurn(ctx context.Context, actor contracts.Principal, ga
 		CreatedAt:        time.Now().UTC(),
 	})
 	if err != nil {
+		return TurnAdvanceResponse{}, err
+	}
+
+	treasuries := make([]EmpireTreasury, 0, len(treasuriesToSave))
+	for _, t := range treasuriesToSave {
+		savedT, err := es.UpsertTreasury(ctx, scope, t)
+		if err != nil {
+			return TurnAdvanceResponse{}, err
+		}
+		treasuries = append(treasuries, savedT)
+	}
+
+	if err := bridge.AdvanceStardate(ctx, galaxyID, newStardate); err != nil {
 		return TurnAdvanceResponse{}, err
 	}
 

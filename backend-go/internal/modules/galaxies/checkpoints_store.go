@@ -143,6 +143,10 @@ func (m *MemoryStore) DeleteCheckpoint(_ context.Context, actor contracts.Princi
 	return nil
 }
 
+func (m *MemoryStore) TruncateTurnHistoryAfter(_ context.Context, _ contracts.Principal, _ string, _ int) error {
+	return nil
+}
+
 func (m *MemoryStore) ListEmpireHomeworldCoords(_ context.Context, _ contracts.Principal, galaxyID string) ([]string, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -288,6 +292,19 @@ func (p *PGStore) DeleteCheckpoint(ctx context.Context, actor contracts.Principa
 			return ErrNotFound
 		}
 		return nil
+	})
+}
+
+func (p *PGStore) TruncateTurnHistoryAfter(ctx context.Context, actor contracts.Principal, galaxyID string, stardate int) error {
+	return db.WithTenantContext(ctx, p.pool, actor.UserID, actor.OrgID, actor.IsPlatformAdmin(), func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.current_galaxy_id', $1, true)`, galaxyID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM galaxy_turn_history WHERE galaxy_id = $1::uuid AND stardate > $2`, galaxyID, stardate); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE empire_treasuries SET last_tick_stardate = $2 WHERE galaxy_id = $1 AND last_tick_stardate > $2`, galaxyID, stardate)
+		return err
 	})
 }
 
