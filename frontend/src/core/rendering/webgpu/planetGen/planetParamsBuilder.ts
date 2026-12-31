@@ -351,8 +351,12 @@ export function buildPlanetParamsForBody(
   stars?: RealisticStarNode[] | null
 ): PlanetParams {
   const info = classifyBody(planet, moon);
+  const customMaps = (moon ? moon.customSurfaceMaps : planet.customSurfaceMaps) ?? null;
   const cacheKey = computeSurfaceModelCacheKey(planet, moon, zone, stars);
-  const planetSeed = hashStringU32(cacheKey);
+  const baseSeed = hashStringU32(cacheKey);
+  const planetSeed = customMaps?.heightmapUrl
+    ? (baseSeed ^ hashStringU32(customMaps.heightmapUrl)) >>> 0
+    : baseSeed;
 
   const isAmmoniaSolvent = info.solventLower.includes('ammonia') || info.solventLower.includes('nh3');
   let tectonicMode: PlanetTectonicMode = PLANET_TECTONIC_MODE.TERRESTRIAL_PLATES;
@@ -369,9 +373,11 @@ export function buildPlanetParamsForBody(
   const seaLevel =
     info.isNoSurface || !info.hasLiquid
       ? 0.0
-      : info.isGlobalOcean
-        ? 1.25
-        : clamp(0.24 + info.coverageFrac * 0.52, 0.24, 0.76);
+      : customMaps?.seaLevel !== undefined
+        ? clamp(customMaps.seaLevel, 0.001, 0.99)
+        : info.isGlobalOcean
+          ? 1.25
+          : clamp(0.24 + info.coverageFrac * 0.52, 0.24, 0.76);
 
   const effObliqDeg = foldEffectiveObliquityDeg(info.activeBody.axialTiltDeg);
   const obliquity = (effObliqDeg * Math.PI) / 180;
@@ -465,6 +471,9 @@ export function buildPlanetParamsForBody(
     greenhouseDeltaK: info.greenhouseDeltaK,
     tauIR: info.tauIR,
     horizTempDamping: info.horizTempDamping,
+    customHeightmapUrl: customMaps?.heightmapUrl,
+    customAlbedoUrl: customMaps?.albedoUrl,
+    customLonOffsetDeg: customMaps?.lonOffsetDeg ?? 0,
   };
 }
 

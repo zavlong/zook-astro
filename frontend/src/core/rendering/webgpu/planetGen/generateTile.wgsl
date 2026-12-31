@@ -23,6 +23,17 @@ struct TileJob {
 @group(0) @binding(1) var atlasOut: texture_storage_2d_array<rgba16float, write>;
 @group(0) @binding(2) var climateCacheTex: texture_2d_array<f32>;
 @group(0) @binding(3) var climateSampler: sampler;
+@group(0) @binding(4) var customHeightmapTex: texture_2d<f32>;
+@group(0) @binding(5) var customHeightmapSamp: sampler;
+
+fn sampleEquirectHeightTile(d_in: vec3<f32>) -> f32 {
+  let d = normalize(d_in);
+  let lon = atan2(d.x, d.z);
+  let lat = asin(clamp(d.y, -1.0, 1.0));
+  let u = fract(lon / 6.283185307 + 0.5);
+  let v = clamp(0.5 - lat / 3.141592653, 0.0005, 0.9995);
+  return textureSampleLevel(customHeightmapTex, customHeightmapSamp, vec2<f32>(u, v), 0.0).r;
+}
 
 fn sampleClimateCacheTile(d_in: vec3<f32>, baseLayer: u32) -> vec4<f32> {
   let d = normalize(d_in);
@@ -95,6 +106,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let dir3D = cubeFaceToDir3D(job.face, faceU, faceV);
   let det = samplePlanetDetailed(dir3D, job.planet);
   var outSample = det.sample;
+
+  // Replace procedural elevation with pre-programmed equirectangular heightmap (e.g. Earth)
+  if (job._pad2 == 1u) {
+    outSample.x = clamp(sampleEquirectHeightTile(dir3D), 0.0, 1.0);
+  }
 
   // Fuse solved coupled ocean-atmosphere climate (currents, wind belts, rain shadows, Foehn warming)
   if (job._pad1 == 1u && job.planet.tectonicMode != 4u) {

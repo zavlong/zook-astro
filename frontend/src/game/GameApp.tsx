@@ -82,12 +82,14 @@ export function GameApp() {
     if (wegoSweepRef.current) return;
     wegoSweepRef.current = true;
     const start = performance.now();
-    const duration = 260;
+    const duration = 480;
 
     const step = (now: number) => {
-      const t = Math.min(1, (now - start) / duration);
-      setTickProgress(t);
-      if (t < 1) {
+      const raw = Math.min(1, (now - start) / duration);
+      // Cubic ease-out fast-forward to next turn's calculated orbital positions.
+      const eased = 1 - Math.pow(1 - raw, 3);
+      setTickProgress(eased);
+      if (raw < 1) {
         requestAnimationFrame(step);
       } else {
         setState((prev) => advanceMonth(prev));
@@ -256,6 +258,7 @@ export function GameApp() {
               state={state}
               isPlaying={isPlaying}
               speed={speed}
+              tickProgress={tickProgress}
               selectedBodyId={selectedBody.id}
               onSelectBody={handleSelectBody}
               onOpenBodySurface={handleOpenSurface}

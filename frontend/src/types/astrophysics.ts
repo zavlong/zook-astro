@@ -117,6 +117,13 @@ export interface RealisticMoon {
   axialTiltDeg: number;
   magneticField?: RealisticMagneticField;
   hostStarTeff?: number;
+  customSurfaceMaps?: {
+    heightmapUrl?: string;
+    seaLevel?: number;
+    albedoUrl?: string;
+    cloudsUrl?: string;
+    lonOffsetDeg?: number;
+  } | null;
 }
 
 export interface RealisticBinarySplit {

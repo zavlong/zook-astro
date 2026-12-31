@@ -79,6 +79,10 @@ export class PlanetClimateSim {
   private readonly atmoPipeline: GPUComputePipeline;
   private readonly packPipeline: GPUComputePipeline;
   private readonly topoBG: GPUBindGroup;
+  private readonly topoView: GPUTextureView;
+  private readonly dummyHeightmapTex: GPUTexture;
+  private readonly heightmapSampler: GPUSampler;
+  private readonly customTopoBGs = new Map<GPUTexture, GPUBindGroup>();
   private readonly flowBG: GPUBindGroup;
   private readonly oceanBGs: GPUBindGroup[];
   private readonly atmoBGs: GPUBindGroup[];
@@ -109,6 +113,9 @@ export class PlanetClimateSim {
     atmoPipeline: GPUComputePipeline;
     packPipeline: GPUComputePipeline;
     topoBG: GPUBindGroup;
+    topoView: GPUTextureView;
+    dummyHeightmapTex: GPUTexture;
+    heightmapSampler: GPUSampler;
     flowBG: GPUBindGroup;
     oceanBGs: GPUBindGroup[];
     atmoBGs: GPUBindGroup[];
@@ -130,6 +137,9 @@ export class PlanetClimateSim {
     this.atmoPipeline = init.atmoPipeline;
     this.packPipeline = init.packPipeline;
     this.topoBG = init.topoBG;
+    this.topoView = init.topoView;
+    this.dummyHeightmapTex = init.dummyHeightmapTex;
+    this.heightmapSampler = init.heightmapSampler;
     this.flowBG = init.flowBG;
     this.oceanBGs = init.oceanBGs;
     this.atmoBGs = init.atmoBGs;
@@ -226,6 +236,26 @@ export class PlanetClimateSim {
       addressModeV: 'clamp-to-edge',
     });
 
+    const dummyHeightmapTex = device.createTexture({
+      label: 'climateDummyHeightmap',
+      size: [1, 1, 1],
+      format: 'rgba8unorm',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
+    device.queue.writeTexture(
+      { texture: dummyHeightmapTex },
+      new Uint8Array([0, 0, 0, 255]),
+      { bytesPerRow: 4 },
+      [1, 1, 1]
+    );
+    const heightmapSampler = device.createSampler({
+      label: 'climateHeightmapSampler',
+      magFilter: 'linear',
+      minFilter: 'linear',
+      addressModeU: 'repeat',
+      addressModeV: 'clamp-to-edge',
+    });
+
     const baseUniformBuf = device.createBuffer({
       size: UNIFORM_BYTES,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
@@ -251,6 +281,8 @@ export class PlanetClimateSim {
       entries: [
         { binding: 0, resource: { buffer: baseUniformBuf } },
         { binding: 1, resource: topoV },
+        { binding: 2, resource: dummyHeightmapTex.createView() },
+        { binding: 3, resource: heightmapSampler },
       ],
     });
     const flowBG = device.createBindGroup({
@@ -335,6 +367,9 @@ export class PlanetClimateSim {
       atmoPipeline,
       packPipeline,
       topoBG,
+      topoView: topoV,
+      dummyHeightmapTex,
+      heightmapSampler,
       flowBG,
       oceanBGs,
       atmoBGs,
@@ -342,11 +377,31 @@ export class PlanetClimateSim {
     });
   }
 
+  private getTopoBindGroup(customHeightmapTex?: GPUTexture | null): GPUBindGroup {
+    if (!customHeightmapTex) return this.topoBG;
+    const cached = this.customTopoBGs.get(customHeightmapTex);
+    if (cached) return cached;
+    const bg = this.device.createBindGroup({
+      layout: this.topoPipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.baseUniformBuf } },
+        { binding: 1, resource: this.topoView },
+        { binding: 2, resource: customHeightmapTex.createView() },
+        { binding: 3, resource: this.heightmapSampler },
+      ],
+    });
+    this.customTopoBGs.set(customHeightmapTex, bg);
+    return bg;
+  }
+
   /**
    * Solves and caches the coupled ocean-atmosphere climate for `planet` on the GPU.
    * Returns `{ baseLayer, active: false }` immediately for gas/ice/supercritical envelopes.
    */
-  ensurePlanetClimate(planet: PlanetParams): ClimateCacheSlotResult {
+  ensurePlanetClimate(
+    planet: PlanetParams,
+    customHeightmapTex?: GPUTexture | null
+  ): ClimateCacheSlotResult {
     if (this.destroyed || planet.tectonicMode === 4) {
       return { baseLayer: 0, active: false };
     }
@@ -368,7 +423,8 @@ export class PlanetClimateSim {
         lightGasFrac: 0,
         oceanCoverageFrac: planet.seaLevel > 0.001 ? 0.65 : 0,
       });
-    const cacheKey = `${seed}_${Math.round(tEq * 10)}_${Math.round(deltaTGH * 10)}_${Math.round(damping * 1000)}`;
+    const mapTag = customHeightmapTex ? (planet.customHeightmapUrl || 'custom') : 'proc';
+    const cacheKey = `${seed}_${mapTag}_${Math.round(tEq * 10)}_${Math.round(deltaTGH * 10)}_${Math.round(damping * 1000)}`;
     const hit = this.cacheByKey.get(cacheKey);
     if (hit) {
       hit.tick = ++this.tick;
@@ -399,7 +455,7 @@ export class PlanetClimateSim {
     this.uniformF32[18] = hasSea;
     this.uniformF32[19] = pressureScale;
     this.uniformU32[20] = baseLayer >>> 0;
-    this.uniformU32[21] = 0;
+    this.uniformU32[21] = customHeightmapTex ? 1 : 0;
     this.uniformU32[22] = 0;
     this.uniformU32[23] = 0;
     this.uniformF32[24] = tEq;
@@ -422,7 +478,7 @@ export class PlanetClimateSim {
 
     const pTopo = enc.beginComputePass({ label: 'climBakeTopo' });
     pTopo.setPipeline(this.topoPipeline);
-    pTopo.setBindGroup(0, this.topoBG);
+    pTopo.setBindGroup(0, this.getTopoBindGroup(customHeightmapTex));
     pTopo.dispatchWorkgroups(WG_COUNT, WG_COUNT, 6);
     pTopo.end();
 
@@ -517,6 +573,8 @@ export class PlanetClimateSim {
     this.packUniformBuf.destroy();
     for (const t of this.scratchTextures) t.destroy();
     for (const b of this.stepUniformBuffers) b.destroy();
+    this.dummyHeightmapTex.destroy();
+    this.customTopoBGs.clear();
     this.cacheByKey.clear();
   }
 }

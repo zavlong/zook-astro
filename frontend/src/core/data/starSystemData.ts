@@ -108,6 +108,19 @@ export interface PlanetCustomPalette {
   atmoHex?: string;
 }
 
+export interface PlanetCustomSurfaceMaps {
+  /** URL to an equirectangular grayscale heightmap [0..1] replacing procedural elevation. */
+  heightmapUrl?: string;
+  /** Normalized sea level [0..1] inside the heightmap (e.g. 0.556 for Earth bathymetry+topo). */
+  seaLevel?: number;
+  /** Optional URL to an equirectangular color/albedo texture replacing satellite surface albedo. */
+  albedoUrl?: string;
+  /** Optional URL to an equirectangular cloud density texture. */
+  cloudsUrl?: string;
+  /** Optional longitude phase shift in degrees (default 0). */
+  lonOffsetDeg?: number;
+}
+
 export interface RealisticPlanetBody {
   kind: 'planet';
   role?: string;
@@ -148,6 +161,7 @@ export interface RealisticPlanetBody {
   axialTiltDeg: number;
   magneticField: RealisticMagneticField;
   customPalette?: PlanetCustomPalette | null;
+  customSurfaceMaps?: PlanetCustomSurfaceMaps | null;
   iceCapSize?: number | null;
   hostStarTeff?: number;
   hostStarCategory?: string;

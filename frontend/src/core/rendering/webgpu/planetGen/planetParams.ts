@@ -85,6 +85,12 @@ export interface PlanetParams {
   tauIR?: number;
   /** Horizontal heat-redistribution damping factor in `(0, 1]` (TS metadata). */
   horizTempDamping?: number;
+  /** Optional URL to a pre-programmed equirectangular grayscale heightmap (TS metadata). */
+  customHeightmapUrl?: string;
+  /** Optional URL to a pre-programmed equirectangular albedo texture (TS metadata). */
+  customAlbedoUrl?: string;
+  /** Optional longitude phase shift in degrees (TS metadata). */
+  customLonOffsetDeg?: number;
 }
 
 export interface PlanetParamsBuffer {

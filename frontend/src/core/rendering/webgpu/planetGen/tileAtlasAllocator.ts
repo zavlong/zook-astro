@@ -47,6 +47,7 @@ export interface TileJobDescriptor {
   planet: PlanetParams;
   climateBaseLayer?: number;
   hasClimate?: boolean;
+  hasCustomHeightmap?: boolean;
 }
 
 export interface TileSlotAcquisition {
@@ -253,7 +254,7 @@ export function packTileJobs(
     u32[base + 4] = job.atlasLayer >>> 0;
     u32[base + 5] = (job.climateBaseLayer ?? 0) >>> 0;
     u32[base + 6] = job.hasClimate ? 1 : 0;
-    u32[base + 7] = 0;
+    u32[base + 7] = job.hasCustomHeightmap ? 1 : 0;
 
     // Embedded 64-byte PlanetParams (words 8..23)
     packPlanetParams(job.planet, SHARED_PLANET_PARAMS_BUFFER);

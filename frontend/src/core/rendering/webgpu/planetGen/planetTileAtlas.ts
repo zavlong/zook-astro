@@ -13,6 +13,7 @@ import samplePlanetWgsl from './samplePlanet.wgsl?raw';
 import generateTileWgsl from './generateTile.wgsl?raw';
 import generateTileMipWgsl from './generateTileMip.wgsl?raw';
 import { PlanetClimateSim } from './planetClimateSim';
+import { getOrCreateGpuHeightmapTexture } from './customSurfaceMapCache';
 import type { PlanetParams } from './planetParams';
 import {
   CUBE_FACE_COUNT,
@@ -80,6 +81,10 @@ export class PlanetTileAtlas {
   private readonly tileJobsStaging: ArrayBuffer;
   private readonly mipLayersStaging: Uint32Array;
   private readonly tileGenBindGroup: GPUBindGroup;
+  private readonly mip0WriteView: GPUTextureView;
+  private readonly dummyHeightmapTex: GPUTexture;
+  private readonly heightmapSampler: GPUSampler;
+  private readonly customTileGenBGs = new Map<GPUTexture, GPUBindGroup>();
   private readonly mipBindGroups: GPUBindGroup[];
   private destroyed = false;
 
@@ -97,6 +102,9 @@ export class PlanetTileAtlas {
     tileJobsBuffer: GPUBuffer;
     mipLayersBuffer: GPUBuffer;
     tileGenBindGroup: GPUBindGroup;
+    mip0WriteView: GPUTextureView;
+    dummyHeightmapTex: GPUTexture;
+    heightmapSampler: GPUSampler;
     mipBindGroups: GPUBindGroup[];
   }) {
     this.device = params.device;
@@ -112,6 +120,9 @@ export class PlanetTileAtlas {
     this.tileJobsBuffer = params.tileJobsBuffer;
     this.mipLayersBuffer = params.mipLayersBuffer;
     this.tileGenBindGroup = params.tileGenBindGroup;
+    this.mip0WriteView = params.mip0WriteView;
+    this.dummyHeightmapTex = params.dummyHeightmapTex;
+    this.heightmapSampler = params.heightmapSampler;
     this.mipBindGroups = params.mipBindGroups;
     this.tileJobsStaging = new ArrayBuffer(params.maxBatchSize * TILE_JOB_BYTE_LENGTH);
     this.mipLayersStaging = new Uint32Array(params.maxBatchSize);
@@ -205,6 +216,26 @@ export class PlanetTileAtlas {
       arrayLayerCount: capacity,
     });
 
+    const dummyHeightmapTex = device.createTexture({
+      label: 'tileAtlasDummyHeightmap',
+      size: [1, 1, 1],
+      format: 'rgba8unorm',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
+    device.queue.writeTexture(
+      { texture: dummyHeightmapTex },
+      new Uint8Array([0, 0, 0, 255]),
+      { bytesPerRow: 4 },
+      [1, 1, 1]
+    );
+    const heightmapSampler = device.createSampler({
+      label: 'tileAtlasHeightmapSampler',
+      magFilter: 'linear',
+      minFilter: 'linear',
+      addressModeU: 'repeat',
+      addressModeV: 'clamp-to-edge',
+    });
+
     const tileGenBindGroup = device.createBindGroup({
       label: 'planetTileGenBindGroup',
       layout: tileGenPipeline.getBindGroupLayout(0),
@@ -213,6 +244,8 @@ export class PlanetTileAtlas {
         { binding: 1, resource: mip0WriteView },
         { binding: 2, resource: climateSim.climateCacheView },
         { binding: 3, resource: climateSim.linearSampler },
+        { binding: 4, resource: dummyHeightmapTex.createView() },
+        { binding: 5, resource: heightmapSampler },
       ],
     });
 
@@ -261,6 +294,9 @@ export class PlanetTileAtlas {
       tileJobsBuffer,
       mipLayersBuffer,
       tileGenBindGroup,
+      mip0WriteView,
+      dummyHeightmapTex,
+      heightmapSampler,
       mipBindGroups,
     });
   }
@@ -419,18 +455,63 @@ export class PlanetTileAtlas {
     }
   }
 
+  private getTileGenBindGroup(customHeightmapTex?: GPUTexture | null): GPUBindGroup {
+    if (!customHeightmapTex) return this.tileGenBindGroup;
+    const cached = this.customTileGenBGs.get(customHeightmapTex);
+    if (cached) return cached;
+    const bg = this.device.createBindGroup({
+      label: 'planetTileGenCustomHeightBG',
+      layout: this.tileGenPipeline.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.tileJobsBuffer } },
+        { binding: 1, resource: this.mip0WriteView },
+        { binding: 2, resource: this.climateSim.climateCacheView },
+        { binding: 3, resource: this.climateSim.linearSampler },
+        { binding: 4, resource: customHeightmapTex.createView() },
+        { binding: 5, resource: this.heightmapSampler },
+      ],
+    });
+    this.customTileGenBGs.set(customHeightmapTex, bg);
+    return bg;
+  }
+
   private submitChunk(chunk: ReadonlyArray<TileJobDescriptor>): void {
+    const count = chunk.length;
+    if (count === 0) return;
+
+    // Group jobs by resolved custom heightmap texture (usually 1 group for 6 faces of the same body).
+    const groups = new Map<GPUTexture | null, TileJobDescriptor[]>();
+    for (let i = 0; i < count; i++) {
+      const job = chunk[i];
+      const hTex = job.planet.customHeightmapUrl
+        ? getOrCreateGpuHeightmapTexture(this.device, job.planet.customHeightmapUrl)
+        : null;
+      const list = groups.get(hTex);
+      if (list) list.push(job);
+      else groups.set(hTex, [job]);
+    }
+
+    for (const [hTex, jobs] of groups.entries()) {
+      this.submitSubBatch(jobs, hTex);
+    }
+  }
+
+  private submitSubBatch(
+    chunk: ReadonlyArray<TileJobDescriptor>,
+    customHeightmapTex: GPUTexture | null
+  ): void {
     const count = chunk.length;
     if (count === 0) return;
 
     const prepared: TileJobDescriptor[] = new Array(count);
     for (let i = 0; i < count; i++) {
       const job = chunk[i];
-      const clim = this.climateSim.ensurePlanetClimate(job.planet);
+      const clim = this.climateSim.ensurePlanetClimate(job.planet, customHeightmapTex);
       prepared[i] = {
         ...job,
         climateBaseLayer: clim.baseLayer,
         hasClimate: clim.active,
+        hasCustomHeightmap: Boolean(customHeightmapTex),
       };
       this.mipLayersStaging[i] = job.atlasLayer >>> 0;
     }
@@ -459,7 +540,7 @@ export class PlanetTileAtlas {
     // Pass 0: Fused surface compute -> atlas mip 0
     const genPass = encoder.beginComputePass({ label: 'planetTileGenPass' });
     genPass.setPipeline(this.tileGenPipeline);
-    genPass.setBindGroup(0, this.tileGenBindGroup);
+    genPass.setBindGroup(0, this.getTileGenBindGroup(customHeightmapTex));
     genPass.dispatchWorkgroups(
       Math.ceil(TILE_ALLOC_SIZE / 8),
       Math.ceil(TILE_ALLOC_SIZE / 8),
@@ -490,6 +571,8 @@ export class PlanetTileAtlas {
     this.destroyed = true;
     this.climateSim.destroy();
     this.texture.destroy();
+    this.dummyHeightmapTex.destroy();
+    this.customTileGenBGs.clear();
     this.tileJobsBuffer.destroy();
     this.mipLayersBuffer.destroy();
   }

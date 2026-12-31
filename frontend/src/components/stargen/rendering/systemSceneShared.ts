@@ -22,8 +22,23 @@ import type { BlackHoleTimeDilationState } from '../math/blackHolePhysics';
 
 export type System3DCameraPreset = 'oblique' | 'top' | 'edge';
 
+export interface System3DShipMarker {
+  id: string;
+  name: string;
+  factionShortName: string;
+  colorHex: string;
+  shipClass: string;
+  isFtl: boolean;
+  originBodyKey: string;
+  targetBodyKey: string | null;
+  transitFraction: number;
+  slotIndex: number;
+  slotCount: number;
+  hullPct: number;
+}
+
 export interface HoveredSystemBody {
-  kind: 'star' | 'planet' | 'moon' | 'belt' | 'station';
+  kind: 'star' | 'planet' | 'moon' | 'belt' | 'station' | 'ship';
   name: string;
   sublabel: string;
   colorHex: string;
@@ -68,6 +83,11 @@ export interface SystemScene3DProps {
   ) => PlanetClaimInfo | null;
   onTimeDilationChange?: (state: BlackHoleTimeDilationState | null) => void;
   onBackendReady?: (backend: 'webgpu' | 'webgl2') => void;
+  /** Optional external simulation time in years (locks orbits in WEGO & fast-forwards on turn commit). */
+  externalSimTimeYears?: number;
+  /** Optional 3D fleet ship markers rendered in orbit or along transit arcs. */
+  ships?: readonly System3DShipMarker[];
+  onSelectShip?: (shipId: string) => void;
 }
 
 export const UNIT_SPHERE_PLANET = new THREE.SphereGeometry(1, 64, 48);

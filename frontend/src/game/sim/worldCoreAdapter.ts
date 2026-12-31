@@ -208,6 +208,20 @@ export function buildSolSystemModel(): RealisticStarSystemResult {
       spinState: 'Prograde',
       axialTiltDeg: 23.44,
       magneticField: makeEmptyMagneticField(),
+      customSurfaceMaps: {
+        heightmapUrl: '/assets/planets/earth_heightmap.jpg',
+        seaLevel: 0.556,
+      },
+      customPalette: {
+        oceanDeepHex: '#0a2b5c',
+        oceanShallowHex: '#1b78a8',
+        landLowHex: '#a38f68',
+        landHighHex: '#6c635c',
+        floraHex: '#2c6b38',
+        iceHex: '#eef4fa',
+        cloudHex: '#f5f8fc',
+        atmoHex: '#5aaeff',
+      },
     },
     {
       kind: 'planet',

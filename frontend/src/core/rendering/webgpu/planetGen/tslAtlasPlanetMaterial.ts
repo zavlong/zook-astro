@@ -36,6 +36,8 @@ import {
   pow,
   dot,
   cross,
+  atan2,
+  asin,
   floor,
   min,
   max,
@@ -159,6 +161,8 @@ export interface TSLAtlasPlanetOptions {
   isWorldLight?: boolean;
   /** When false (default), surface shader stays cloud-free so a separate elevated 3D cloud shell owns clouds. */
   renderSurfaceClouds?: boolean;
+  /** Optional pre-programmed equirectangular albedo texture replacing satellite biome color. */
+  customAlbedoTexture?: THREE.Texture | null;
 }
 
 export interface TSLAtlasPlanetHandle {
@@ -202,11 +206,37 @@ function makePropRef<T>(ud: Record<string, unknown>, key: string): ValueRef<T> {
 }
 
 const colorNodeCache = new WeakMap<THREE.DataArrayTexture, ReturnType<ReturnType<typeof Fn>>>();
+const albedoColorNodeCache = new WeakMap<
+  THREE.DataArrayTexture,
+  WeakMap<THREE.Texture, ReturnType<ReturnType<typeof Fn>>>
+>();
 
-function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
+function getSharedAtlasColorNode(
+  atlasTexture: THREE.DataArrayTexture,
+  customAlbedoTexture?: THREE.Texture | null
+) {
+  if (customAlbedoTexture) {
+    let perAtlas = albedoColorNodeCache.get(atlasTexture);
+    if (perAtlas?.has(customAlbedoTexture)) return perAtlas.get(customAlbedoTexture)!;
+    if (!perAtlas) {
+      perAtlas = new WeakMap();
+      albedoColorNodeCache.set(atlasTexture, perAtlas);
+    }
+    const albedoNode = buildAtlasColorNode(atlasTexture, customAlbedoTexture);
+    perAtlas.set(customAlbedoTexture, albedoNode);
+    return albedoNode;
+  }
   const cached = colorNodeCache.get(atlasTexture);
   if (cached) return cached;
+  const node = buildAtlasColorNode(atlasTexture, null);
+  colorNodeCache.set(atlasTexture, node);
+  return node;
+}
 
+function buildAtlasColorNode(
+  atlasTexture: THREE.DataArrayTexture,
+  customAlbedoTexture: THREE.Texture | null
+) {
   const node = Fn(() => {
     const uLayers0 = materialReference('userData.layers0', 'vec4');
     const uLayers1 = materialReference('userData.layers1', 'vec4');
@@ -337,6 +367,16 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
             cloudCol: vec3(uCloud),
           })
         );
+        if (customAlbedoTexture) {
+          const eqLon = atan2(p.x, p.z);
+          const eqLat = asin(clamp(p.y, -1.0, 1.0));
+          const eqU = eqLon.div(6.283185307).add(0.5);
+          const eqV = clamp(eqLat.div(3.141592653).add(0.5), 0.001, 0.999);
+          const albSample = texture(customAlbedoTexture, vec2(eqU, eqV)).rgb;
+          If(isSat, () => {
+            biomeCol.assign(albSample);
+          });
+        }
 
         const isIce = landSnowMask.greaterThanEqual(0.08).or(seaIceMask.greaterThanEqual(0.08));
         const isFlatLand = uIsNoSurface.lessThan(0.5)
@@ -571,7 +611,6 @@ function getSharedAtlasColorNode(atlasTexture: THREE.DataArrayTexture) {
     return vec4(finalRgb, clamp(uOpacity, 0.0, 1.0));
   })();
 
-  colorNodeCache.set(atlasTexture, node);
   return node;
 }
 
@@ -630,7 +669,7 @@ export function createTSLAtlasPlanetMaterial(
   ud.surfaceCloudMix = options.renderSurfaceClouds ? 1.0 : 0.0;
   ud.time = 0.0;
 
-  material.colorNode = getSharedAtlasColorNode(options.atlasTexture);
+  material.colorNode = getSharedAtlasColorNode(options.atlasTexture, options.customAlbedoTexture);
 
   const applyAtlasLayers: TSLAtlasPlanetHandle['applyAtlasLayers'] = (nextLayers, nextParams, nextPal) => {
     (ud.layers0 as THREE.Vector4).set(nextLayers[0], nextLayers[1], nextLayers[2], nextLayers[3]);

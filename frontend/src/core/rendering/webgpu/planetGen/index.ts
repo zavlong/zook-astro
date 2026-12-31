@@ -309,6 +309,16 @@ export {
 } from './planetCityField';
 
 export {
+  preloadCustomSurfaceMaps,
+  getLoadedCustomHeightmap,
+  getLoadedCustomAlbedoTexture,
+  getOrCreateGpuHeightmapTexture,
+  subscribeCustomSurfaceMaps,
+  useCustomSurfaceMapsVersion,
+  type LoadedHeightmapAsset,
+} from './customSurfaceMapCache';
+
+export {
   CITY_VARIANT_COUNT,
   CITY_MAX_PER_VARIANT,
   CITY_INSTANCE_STRIDE,

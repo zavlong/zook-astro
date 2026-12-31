@@ -32,8 +32,10 @@ import {
   createTSLPlanetAtmosphereMaterial,
   createTSLPlanetRingMaterial,
   encodeRuralIntensity,
+  getLoadedCustomAlbedoTexture,
   resolveColonyCityPlacementMode,
   resolveColonyEconomyProfile,
+  useCustomSurfaceMapsVersion,
   type ColonyCitySite,
   type PlanetParams,
   type PlanetVisualPalette,
@@ -206,6 +208,12 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   const gl = useThree((s) => s.gl);
   const isWebGpu = (gl as { backend?: { isWebGPUBackend?: boolean } })?.backend?.isWebGPUBackend === true;
   const rendererAtlas = useRendererPlanetAtlas(36);
+  const customMaps = (moon ? moon.customSurfaceMaps : planet.customSurfaceMaps) ?? null;
+  const customMapsVer = useCustomSurfaceMapsVersion(customMaps);
+  const customAlbedoTex = useMemo(
+    () => (customMaps?.albedoUrl ? getLoadedCustomAlbedoTexture(customMaps.albedoUrl) : null),
+    [customMaps?.albedoUrl, customMapsVer]
+  );
   const sunPos = LIGHTING_SUN_POSITIONS[lightingPreset];
   const isTidallyLocked = planetParams.rotationBands <= 0.25;
   const lockedBaseRotY =
@@ -245,8 +253,9 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       isWorldLight: true,
       lightDir: LIGHTING_SUN_POSITIONS.dayside,
       bumpScale: 2.2,
+      customAlbedoTexture: customAlbedoTex,
     });
-  }, [rendererAtlas]);
+  }, [rendererAtlas, customAlbedoTex]);
   useEffect(() => () => atlasHandle?.dispose(), [atlasHandle]);
 
   const cloudFallbackHandle = useMemo(
@@ -284,14 +293,18 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   // Populate/ensure root tiles in GPU atlas and update layer indices in-place.
   useEffect(() => {
     if (!rendererAtlas || !atlasHandle) return;
-    const ensured = rendererAtlas.ensureBodyRootTiles(planet, moon, zone, stars, { pin: true });
+    const force = Boolean(customMaps?.heightmapUrl && customMapsVer > 0);
+    const ensured = rendererAtlas.ensureBodyRootTiles(planet, moon, zone, stars, {
+      pin: true,
+      force,
+    });
     atlasHandle.applyAtlasLayers(ensured.layers, ensured.params, ensured.palette);
     cloudAtlasHandle?.applyAtlasLayers?.(ensured.layers, ensured.params, ensured.palette);
     const seed = ensured.params.planetSeed;
     return () => {
       rendererAtlas.unpinBodyRootTiles(seed);
     };
-  }, [rendererAtlas, atlasHandle, cloudAtlasHandle, planet, moon, zone, stars, planetParams.planetSeed]);
+  }, [rendererAtlas, atlasHandle, cloudAtlasHandle, planet, moon, zone, stars, planetParams.planetSeed, customMaps?.heightmapUrl, customMapsVer]);
 
   // Instant <1 ms uniform-only switches (zero dispose, zero shader recompile).
   useEffect(() => {

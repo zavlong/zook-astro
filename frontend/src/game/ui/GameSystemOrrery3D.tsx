@@ -33,9 +33,11 @@ import {
   SystemScene3D,
   type HoveredSystemBody,
   type System3DCameraPreset,
+  type System3DShipMarker,
 } from '../../components/stargen/rendering/SystemScene3D';
 import type { SelectedMapEntity } from '../../components/stargen/types';
 import { SystemBodyTooltip } from '../../components/stargen/ui/SystemBodyTooltip';
+import { SHIP_CLASSES } from '../sim/catalog';
 import { evaluateBodyAccess } from '../sim/habitabilityRules';
 import type { GameState, WorldBody } from '../sim/types';
 
@@ -43,6 +45,7 @@ export interface GameSystemOrrery3DProps {
   state: GameState;
   isPlaying: boolean;
   speed: 1 | 2 | 4;
+  tickProgress: number;
   selectedBodyId: string;
   onSelectBody: (bodyId: string) => void;
   onOpenBodySurface: (bodyId: string) => void;
@@ -92,6 +95,7 @@ export function GameSystemOrrery3D({
   state,
   isPlaying,
   speed,
+  tickProgress,
   selectedBodyId,
   onSelectBody,
   onOpenBodySurface,
@@ -240,7 +244,54 @@ export function GameSystemOrrery3D({
 
   const selectedBody = state.bodies.find((b) => b.id === selectedBodyId);
   const speedDaysPerSec = state.tickMode === 'rtwp' ? speed * 18 : 12;
-  const orreryPlaying = state.tickMode === 'rtwp' ? isPlaying : true;
+  // In WEGO mode planets stay locked at their calculated orbital position until turn commit fast-forwards them.
+  const orreryPlaying = state.tickMode === 'rtwp' ? isPlaying : tickProgress > 0.001;
+  const externalSimTimeYears = (state.month + tickProgress) / 12;
+
+  const bodyKeyFor = useCallback((b: WorldBody): string => {
+    return b.sourceMoonIdx !== undefined
+      ? `m:${b.sourceZoneIdx}:${b.sourceBodyIdx}:${b.sourceMoonIdx}`
+      : `p:${b.sourceZoneIdx}:${b.sourceBodyIdx}`;
+  }, []);
+
+  const shipMarkers = useMemo<System3DShipMarker[]>(() => {
+    const bodyMap = new Map(state.bodies.map((b) => [b.id, b]));
+    const factionMap = new Map(state.factions.map((f) => [f.id, f]));
+    const stationedByBody = new Map<string, number>();
+
+    for (const fl of state.fleets) {
+      if (!fl.targetBodyId) {
+        stationedByBody.set(fl.bodyId, (stationedByBody.get(fl.bodyId) ?? 0) + 1);
+      }
+    }
+
+    const slotCursor = new Map<string, number>();
+    return state.fleets.map((fl) => {
+      const originBody = bodyMap.get(fl.bodyId);
+      const targetBody = fl.targetBodyId ? bodyMap.get(fl.targetBodyId) : null;
+      const faction = factionMap.get(fl.factionId);
+      const idx = slotCursor.get(fl.bodyId) ?? 0;
+      if (!targetBody) slotCursor.set(fl.bodyId, idx + 1);
+      const total = Math.max(1, fl.transitTotalMonths);
+      const transitFraction = targetBody
+        ? Math.min(1, Math.max(0, (total - fl.transitMonthsRemaining + tickProgress) / total))
+        : 0;
+      return {
+        id: fl.id,
+        name: fl.name,
+        factionShortName: faction?.shortName ?? fl.factionId,
+        colorHex: faction?.colorHex ?? '#eaf1fb',
+        shipClass: SHIP_CLASSES[fl.shipClass]?.label ?? fl.shipClass,
+        isFtl: fl.isFtl,
+        originBodyKey: originBody ? bodyKeyFor(originBody) : 'p:0:2',
+        targetBodyKey: targetBody ? bodyKeyFor(targetBody) : null,
+        transitFraction,
+        slotIndex: idx,
+        slotCount: stationedByBody.get(fl.bodyId) ?? 1,
+        hullPct: (fl.hull / Math.max(1, fl.maxHull)) * 100,
+      };
+    });
+  }, [state.fleets, state.bodies, state.factions, tickProgress, bodyKeyFor]);
 
   // Compact quick-jump pills for key bodies so players can jump camera directly in 3D
   const quickBodies = useMemo(
@@ -261,6 +312,15 @@ export function GameSystemOrrery3D({
         scaleMode={scaleMode}
         isPlaying={orreryPlaying}
         speedDaysPerSec={speedDaysPerSec}
+        externalSimTimeYears={externalSimTimeYears}
+        ships={shipMarkers}
+        onSelectShip={(shipId) => {
+          const fl = state.fleets.find((x) => x.id === shipId);
+          if (fl) {
+            onSelectBody(fl.bodyId);
+            setTrackedBodyId(fl.bodyId);
+          }
+        }}
         showOrbits={showOrbits}
         showBelts={showBelts}
         showHZ={showHZ}

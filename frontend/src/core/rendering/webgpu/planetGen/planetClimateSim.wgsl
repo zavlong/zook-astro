@@ -143,6 +143,17 @@ fn evalRadiativeTempK(d: vec3<f32>, p: PlanetParams, tEq: f32, damping: f32, del
 // Pass 1: cs_bake_topo -> vec4(elevation, altKm, landMask, T_rad)
 // =============================================================================
 @group(0) @binding(1) var topoOut: texture_storage_2d_array<rgba16float, write>;
+@group(0) @binding(2) var customHeightmapTex_topo: texture_2d<f32>;
+@group(0) @binding(3) var customHeightmapSamp_topo: sampler;
+
+fn sampleEquirectHeightClim(d_in: vec3<f32>) -> f32 {
+  let d = normalize(d_in);
+  let lon = atan2(d.x, d.z);
+  let lat = asin(clamp(d.y, -1.0, 1.0));
+  let u = fract(lon / 6.283185307 + 0.5);
+  let v = clamp(0.5 - lat / 3.141592653, 0.0005, 0.9995);
+  return textureSampleLevel(customHeightmapTex_topo, customHeightmapSamp_topo, vec2<f32>(u, v), 0.0).r;
+}
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_bake_topo(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -151,7 +162,10 @@ fn cs_bake_topo(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
   let dir = climateGidDir(gid);
   let det = samplePlanetDetailed(dir, sim.planet);
-  let elev = clamp(det.sample.x, 0.0, 1.0);
+  var elev = clamp(det.sample.x, 0.0, 1.0);
+  if (sim.cacheMeta.y == 1u) {
+    elev = clamp(sampleEquirectHeightClim(dir), 0.0, 1.0);
+  }
   let hasSea = sim.simMeta.z > 0.5 && sim.planet.seaLevel > 0.001;
   let landMask = select(1.0, smoothstep(sim.planet.seaLevel - 0.03, sim.planet.seaLevel + 0.03, elev), hasSea);
   let altNorm = select(

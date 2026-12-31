@@ -24,10 +24,12 @@ import {
   createTSLPlanetRingMaterial,
   derivePlanetVisualPalette,
   encodeRuralIntensity,
+  getLoadedCustomAlbedoTexture,
   queryPlanetPointsBatchGpu,
   resolveColonyCityPlacementMode,
   resolveColonyEconomyProfile,
   resolveColonySettlementGpu,
+  useCustomSurfaceMapsVersion,
 } from '../../../core/rendering/webgpu';
 import { useRendererPlanetAtlas } from './orrerySurfaceSource';
 import type { RealisticPlanetaryZone } from '../../../core/data/starSystemData';
@@ -131,6 +133,12 @@ export const PlanetNode3D: React.FC<{
   const rendererAtlas = useRendererPlanetAtlas();
   const tilesBakedKeyRef = useRef<string>('');
   const bakedLayersRef = useRef<[number, number, number, number, number, number] | null>(null);
+  const customMaps = spec.planet.customSurfaceMaps ?? null;
+  const customMapsVer = useCustomSurfaceMapsVersion(customMaps);
+  const customAlbedoTex = useMemo(
+    () => (customMaps?.albedoUrl ? getLoadedCustomAlbedoTexture(customMaps.albedoUrl) : null),
+    [customMaps?.albedoUrl, customMapsVer]
+  );
 
   const bodyParamsAndPalette = useMemo(
     () => ({
@@ -175,8 +183,9 @@ export const PlanetNode3D: React.FC<{
       lightDir: new THREE.Vector3(1, 0.2, 0),
       opacity: 1.0,
       simplified: 0.0,
+      customAlbedoTexture: customAlbedoTex,
     });
-  }, [rendererAtlas, spec.planet, spec.baseColorHex, zone, stars]);
+  }, [rendererAtlas, spec.planet, spec.baseColorHex, zone, stars, customAlbedoTex]);
 
   const hasCloudShell =
     !bodyParamsAndPalette.palette.isNoSurface &&
@@ -216,6 +225,20 @@ export const PlanetNode3D: React.FC<{
   useEffect(() => () => cloudAtlasHandle?.dispose(), [cloudAtlasHandle]);
 
   useEffect(() => () => atlasHandle?.dispose(), [atlasHandle]);
+
+  useEffect(() => {
+    if (!rendererAtlas || !customMaps?.heightmapUrl || customMapsVer <= 0) return;
+    const ensured = rendererAtlas.ensureBodyRootTiles(spec.planet, null, zone, stars, {
+      pin: false,
+      force: true,
+    });
+    if (atlasHandle) {
+      atlasHandle.applyAtlasLayers(ensured.layers, ensured.params, ensured.palette);
+      cloudAtlasHandle?.applyAtlasLayers?.(ensured.layers, ensured.params, ensured.palette);
+      tilesBakedKeyRef.current = bodyTileKey;
+      bakedLayersRef.current = ensured.layers;
+    }
+  }, [rendererAtlas, atlasHandle, cloudAtlasHandle, customMaps?.heightmapUrl, customMapsVer, spec.planet, zone, stars, bodyTileKey]);
 
   useEffect(() => {
     if (!rendererAtlas || !isTracked) return;

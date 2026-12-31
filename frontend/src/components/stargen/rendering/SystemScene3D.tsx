@@ -29,6 +29,7 @@ import {
 import { StarMesh3D } from './StarMesh3D';
 import { PlanetNode3D } from './PlanetNode3D';
 import { SystemCameraController } from './SystemCameraController';
+import { SystemShips3D } from './SystemShips3D';
 import {
   type CameraRelativeResult,
   DEFAULT_SKY_SPHERE_RADIUS,
@@ -50,11 +51,17 @@ import {
 import {
   type HoveredSystemBody,
   type System3DCameraPreset,
+  type System3DShipMarker,
   type SystemScene3DProps,
   entityMatches,
 } from './systemSceneShared';
 
-export type { System3DCameraPreset, HoveredSystemBody, SystemScene3DProps };
+export type {
+  System3DCameraPreset,
+  HoveredSystemBody,
+  System3DShipMarker,
+  SystemScene3DProps,
+};
 
 const SystemSceneContent: React.FC<SystemScene3DProps> = ({
   systemResult,
@@ -75,6 +82,9 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
   onClearTrack,
   getPlanetClaimInfo,
   onTimeDilationChange,
+  externalSimTimeYears,
+  ships,
+  onSelectShip,
 }) => {
   const { gl, scene: localScene } = useThree();
 
@@ -190,7 +200,9 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
       }
     }
 
-    if (isPlaying) {
+    if (externalSimTimeYears !== undefined) {
+      simTimeRef.current = externalSimTimeYears;
+    } else if (isPlaying) {
       simTimeRef.current +=
         (Math.min(delta, 0.05) * speedDaysPerSec * dilationFactorRef.current) / DAYS_PER_YEAR;
     }
@@ -368,6 +380,16 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
           </React.Fragment>
         );
       })}
+
+      {ships && ships.length > 0 && (
+        <SystemShips3D
+          ships={ships}
+          originStore={originStore}
+          frameBoundsRef={frameBoundsRef}
+          onHoverBody={onHoverBody}
+          onSelectShip={onSelectShip}
+        />
+      )}
 
       <SystemCameraController
         blueprint={blueprint}

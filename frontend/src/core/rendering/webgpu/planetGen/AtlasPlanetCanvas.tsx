@@ -34,6 +34,7 @@ import {
 import type { PlanetParams } from './planetParams';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
 import { getSharedPlanetGpu, type SharedPlanetGpuContext } from './sharedPlanetGpu';
+import { useCustomSurfaceMapsVersion } from './customSurfaceMapCache';
 import {
   computeEffectivePixelRatio,
   textureResolutionToTier,
@@ -213,14 +214,25 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       zoomByWheelDelta: applyWheelZoom,
     }));
 
+    const customMapsVer = useCustomSurfaceMapsVersion(
+      params.customHeightmapUrl ? { heightmapUrl: params.customHeightmapUrl } : null
+    );
+    const lastCustomVerRef = useRef<number>(customMapsVer);
+
     drawRef.current = () => {
       const state = gpuRef.current;
       const canvas = canvasRef.current;
       if (!state || !canvas) return;
 
       const { ctx, canvasCtx, entry } = state;
-      if (lastSeedRef.current !== params.planetSeed) {
-        const res = ctx.atlas.ensurePlanetRootTiles(params, { pin: false });
+      const customChanged = Boolean(
+        params.customHeightmapUrl && customMapsVer !== lastCustomVerRef.current
+      );
+      if (lastSeedRef.current !== params.planetSeed || customChanged) {
+        const res = ctx.atlas.ensurePlanetRootTiles(params, {
+          pin: false,
+          force: customChanged,
+        });
         layersRef.current = [
           res.layers[0] ?? 0,
           res.layers[1] ?? 0,
@@ -230,7 +242,8 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
           res.layers[5] ?? 0,
         ];
         lastSeedRef.current = params.planetSeed;
-        zoomRef.current = 1.0;
+        lastCustomVerRef.current = customMapsVer;
+        if (!customChanged) zoomRef.current = 1.0;
       }
 
       const dpr = computeEffectivePixelRatio(gfx, window.devicePixelRatio || 1);
