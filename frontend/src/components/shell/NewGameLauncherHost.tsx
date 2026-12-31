@@ -12,7 +12,7 @@ import {
 import type { CodexRarity } from '../progression/types';
 import { toast } from '../ui';
 import { writeCellStageHandoff } from '../celldesigner/cellStageHandoff';
-import { onShellCommand } from './shellEvents';
+import { onShellCommand, shellCommands } from './shellEvents';
 
 export interface NewGameLauncherHostProps {
   onNavigate: (mode: ActiveAppMode) => void;
@@ -262,6 +262,10 @@ export function NewGameLauncherHost({ onNavigate }: NewGameLauncherHostProps) {
       isLaunching={isLaunching}
       launchingPlanetId={launchingPlanetId}
       isAuthenticated={isAuthenticated}
+      onRequestSignIn={() => {
+        setOpen(false);
+        shellCommands.openAuth();
+      }}
     />
   );
 }

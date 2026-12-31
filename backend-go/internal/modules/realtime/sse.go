@@ -23,7 +23,7 @@ func (m *Module) serveSSE(w http.ResponseWriter, r *http.Request, principal cont
 	flusher, canFlush := w.(http.Flusher)
 
 	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache, no-transform")
+	w.Header().Set("Cache-Control", "private, no-cache, no-store, no-transform")
 	w.Header().Set("Connection", "keep-alive")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)

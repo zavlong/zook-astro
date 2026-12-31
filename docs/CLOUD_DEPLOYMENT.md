@@ -25,6 +25,7 @@ Zook Astro mirrors the CompanySmith and TreeFarm Google Cloud architecture: **Fi
 2. **Standard disk (`<= 30 GB pd-standard`):** Do not use `pd-balanced` or `pd-ssd` if staying on the Always-Free tier.
 3. **Zero public IP charge:** After the startup script installs `postgresql-16`, delete the temporary `external-nat` access config so the VM uses only its private VPC IP (`10.142.0.x`). Admin SSH goes exclusively through Cloud IAP (`35.235.240.0/20`).
 4. **TLS + least-privilege RLS:** `pg_hba.conf` requires `hostssl` + `scram-sha-256` on the VPC subnet. `DATABASE_URL` authenticates as `zook_app` (`NOBYPASSRLS`), while `MIGRATION_DATABASE_URL` runs embedded migrations as `zookastro`.
+   - **Firebase Hosting `__session` cookie requirement:** Firebase Hosting strips every incoming cookie except `__session` on Cloud Run `/api/**` rewrites. `backend-go` therefore emits HttpOnly `__session` (with legacy `zook_session` read/clear fallback for local migration) and sets `Cache-Control: private, no-store, no-cache, must-revalidate` + `Vary: Cookie, Authorization` on every `/api/` response so user sessions and `401` responses are never stripped or cached at the CDN edge.
 5. **1 GB RAM connection budget:**
    - VM `max_connections = 50`, `shared_buffers = 256MB`, `1 GB` swapfile.
    - Cloud Run `--min-instances=0 --max-instances=3 --memory=512Mi`.

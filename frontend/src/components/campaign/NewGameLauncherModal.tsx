@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BookOpen, Map as MapIcon, Play, User, Users } from 'lucide-react';
 import { Button, Dialog, TextField } from '../ui';
 import { OptionCard, SectionHeader, SegmentedChoice } from './CampaignControls';
@@ -22,6 +22,7 @@ export interface NewGameLauncherModalProps {
   launchingPlanetId?: string | null;
   /** Multiplayer requires a signed-in account. */
   isAuthenticated?: boolean;
+  onRequestSignIn?: () => void;
   defaultMode?: CampaignStage;
 }
 
@@ -48,6 +49,7 @@ export function NewGameLauncherModal({
   isLaunching = false,
   launchingPlanetId = null,
   isAuthenticated = false,
+  onRequestSignIn,
   defaultMode = 'space',
 }: NewGameLauncherModalProps) {
   const [mode, setMode] = useState<CampaignStage>(defaultMode);
@@ -63,6 +65,15 @@ export function NewGameLauncherModal({
   useEffect(() => {
     if (!isAuthenticated) setMultiplayer(false);
   }, [isAuthenticated]);
+
+  const wasOpenRef = useRef(false);
+  useEffect(() => {
+    if (open && !wasOpenRef.current && !name.trim()) {
+      setName(DEFAULT_NAMES[mode]);
+      setNameTouched(false);
+    }
+    wasOpenRef.current = open;
+  }, [open, mode, name]);
 
   const trimmed = name.trim();
   const isCell = mode === 'cell';
@@ -201,7 +212,20 @@ export function NewGameLauncherModal({
               </div>
             )}
             {mode === 'space' && !isAuthenticated && (
-              <p className="sm:col-span-2 text-[11px] text-ink-3">Sign in to host a multiplayer lobby.</p>
+              <p className="sm:col-span-2 text-[11px] text-ink-3 flex items-center gap-1.5">
+                {onRequestSignIn ? (
+                  <button
+                    type="button"
+                    onClick={onRequestSignIn}
+                    className="text-signal underline underline-offset-2 hover:text-ink cursor-pointer"
+                  >
+                    Sign in
+                  </button>
+                ) : (
+                  <span>Sign in</span>
+                )}
+                <span>to host a multiplayer lobby.</span>
+              </p>
             )}
           </div>
         )}

@@ -344,7 +344,9 @@ func (s *Server) buildHandler() http.Handler {
 		ProtectedPrefix:  "/api/",
 		PublicExactPaths: domainPublicExactPaths,
 		AllowedOrigins:   s.Config.AllowedOrigins,
+		BaseDomain:       s.Config.BaseDomain,
 		SessionCookie:    auth.SessionCookieName,
+		SessionCookies:   []string{auth.LegacySessionCookieName},
 	}, h)
 
 	// Compression, credentialed CORS allowlist, security headers, and outermost RequestID + telemetry.

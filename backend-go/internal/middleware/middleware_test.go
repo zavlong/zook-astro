@@ -265,3 +265,47 @@ func TestGzipAndObservabilityUnwrapHijackAndSSEBypass(t *testing.T) {
 		t.Fatalf("unexpected SSE body: %q", sseRec.Body.String())
 	}
 }
+
+func TestCSRFMultiCookieBaseDomainAndAPICacheHeaders(t *testing.T) {
+	inner := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	guarded := SecurityHeaders(AuthPrefixGuard(AuthPrefixGuardConfig{
+		Authenticator: AuthenticatorFunc(func(_ context.Context, _ *http.Request) (Principal, error) {
+			return Principal{UserID: "u-1", PlatformRole: "user"}, nil
+		}),
+		AllowedOrigins: []string{"https://zook-astro.web.app"},
+		BaseDomain:     "zook.astro",
+		SessionCookie:  "__session",
+		SessionCookies: []string{"zook_session"},
+	}, inner))
+
+	// 1. Cross-origin cookie mutation is denied for both __session and legacy zook_session.
+	for _, name := range []string{"__session", "zook_session"} {
+		req := httptest.NewRequest(http.MethodPost, "/api/galaxies", nil)
+		req.AddCookie(&http.Cookie{Name: name, Value: "tok"})
+		req.Header.Set("Origin", "https://attacker.example")
+		rr := httptest.NewRecorder()
+		guarded.ServeHTTP(rr, req)
+		if rr.Code != http.StatusForbidden {
+			t.Fatalf("cookie %s cross-origin POST got %d, want 403", name, rr.Code)
+		}
+	}
+
+	// 2. BaseDomain allows apex https://zook.astro while preserving /api/ cache headers.
+	okReq := httptest.NewRequest(http.MethodPost, "/api/galaxies", nil)
+	okReq.AddCookie(&http.Cookie{Name: "__session", Value: "tok"})
+	okReq.Header.Set("Origin", "https://zook.astro")
+	okRR := httptest.NewRecorder()
+	guarded.ServeHTTP(okRR, okReq)
+	if okRR.Code != http.StatusOK {
+		t.Fatalf("baseDomain POST got %d, want 200", okRR.Code)
+	}
+	if cc := okRR.Header().Get("Cache-Control"); cc != "private, no-store, no-cache, must-revalidate" {
+		t.Fatalf("expected private no-store Cache-Control on /api/, got %q", cc)
+	}
+	varies := strings.Join(okRR.Header().Values("Vary"), ", ")
+	if !strings.Contains(varies, "Cookie") || !strings.Contains(varies, "Authorization") {
+		t.Fatalf("expected Vary to include Cookie and Authorization, got %q", varies)
+	}
+}

@@ -38,7 +38,9 @@ type AuthPrefixGuardConfig struct {
 	PublicExactPaths []string // exact paths exempt from authentication
 	PublicPrefixes   []string // path prefixes exempt from authentication (e.g. "/api/shares/")
 	AllowedOrigins   []string // allowed CSRF origins for cookie-authenticated mutating calls
-	SessionCookie    string   // defaults to "zook_session"
+	BaseDomain       string   // optional base domain for single-label subdomain CSRF origin matching
+	SessionCookie    string   // primary session cookie name (defaults to "__session" when unset alongside SessionCookies)
+	SessionCookies   []string // additional legacy/secondary session cookie names checked for CSRF protection
 }
 
 var defaultPublicExactPaths = []string{
@@ -74,10 +76,20 @@ func AuthPrefixGuard(cfg AuthPrefixGuardConfig, next http.Handler) http.Handler 
 	if prefix == "" {
 		prefix = "/api/"
 	}
-	cookieName := cfg.SessionCookie
-	if cookieName == "" {
-		cookieName = "zook_session"
+	var cookieNames []string
+	if strings.TrimSpace(cfg.SessionCookie) == "" && len(cfg.SessionCookies) == 0 {
+		cookieNames = []string{"__session", "zook_session"}
+	} else {
+		if c := strings.TrimSpace(cfg.SessionCookie); c != "" {
+			cookieNames = append(cookieNames, c)
+		}
+		for _, c := range cfg.SessionCookies {
+			if t := strings.TrimSpace(c); t != "" {
+				cookieNames = append(cookieNames, t)
+			}
+		}
 	}
+	normBase := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(cfg.BaseDomain), "."))
 
 	exactSet := make(map[string]struct{}, len(defaultPublicExactPaths)+len(cfg.PublicExactPaths))
 	for _, p := range defaultPublicExactPaths {
@@ -105,8 +117,8 @@ func AuthPrefixGuard(cfg AuthPrefixGuardConfig, next http.Handler) http.Handler 
 		}
 
 		// CSRF origin check for cookie-only mutating requests.
-		if len(originSet) > 0 && isMutating(r.Method) && hasCookieWithoutBearer(r, cookieName) {
-			if !isAllowedOriginOrReferer(r, originSet) {
+		if (len(originSet) > 0 || normBase != "") && isMutating(r.Method) && hasCookieWithoutBearer(r, cookieNames) {
+			if !isAllowedOriginOrReferer(r, originSet, normBase) {
 				WriteError(w, http.StatusForbidden, "csrf_origin_denied", "cross-origin cookie request rejected")
 				return
 			}
@@ -266,19 +278,25 @@ func isMutating(method string) bool {
 	}
 }
 
-func hasCookieWithoutBearer(r *http.Request, cookieName string) bool {
+func hasCookieWithoutBearer(r *http.Request, cookieNames []string) bool {
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(r.Header.Get("Authorization"))), "bearer ") {
 		return false
 	}
-	c, err := r.Cookie(cookieName)
-	return err == nil && strings.TrimSpace(c.Value) != ""
+	for _, name := range cookieNames {
+		if c, err := r.Cookie(name); err == nil && strings.TrimSpace(c.Value) != "" {
+			return true
+		}
+	}
+	return false
 }
 
-func isAllowedOriginOrReferer(r *http.Request, allowed map[string]struct{}) bool {
+func isAllowedOriginOrReferer(r *http.Request, allowed map[string]struct{}, normBase string) bool {
 	origin := strings.TrimRight(strings.TrimSpace(r.Header.Get("Origin")), "/")
 	if origin != "" {
-		_, ok := allowed[origin]
-		return ok
+		if _, ok := allowed[origin]; ok {
+			return true
+		}
+		return normBase != "" && matchesBaseDomainOrigin(origin, normBase)
 	}
 	ref := strings.TrimSpace(r.Header.Get("Referer"))
 	if ref == "" {
@@ -288,6 +306,9 @@ func isAllowedOriginOrReferer(r *http.Request, allowed map[string]struct{}) bool
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return false
 	}
-	_, ok := allowed[u.Scheme+"://"+u.Host]
-	return ok
+	refOrigin := u.Scheme + "://" + u.Host
+	if _, ok := allowed[refOrigin]; ok {
+		return true
+	}
+	return normBase != "" && matchesBaseDomainOrigin(refOrigin, normBase)
 }

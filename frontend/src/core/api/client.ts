@@ -2,7 +2,7 @@
  * Zook Astro — Credentialed HTTP API Client
  *
  * Uses relative `/api` base path by default so Vite dev proxy, Nginx/Traefik,
- * and Firebase Hosting rewrites route identically with HttpOnly `zook_session` cookies.
+ * and Firebase Hosting rewrites route identically with HttpOnly `__session` cookies.
  */
 
 export const API_BASE_URL: string =

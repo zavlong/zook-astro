@@ -317,3 +317,50 @@ func TestGoogleOAuthCallbackOffline(t *testing.T) {
 		t.Fatalf("unexpected oauth result: %+v next=%q", res, nextPath)
 	}
 }
+
+func TestSessionCookieNameLegacyFallbackAndLogoutClear(t *testing.T) {
+	now := time.Date(2026, 12, 31, 7, 0, 0, 0, time.UTC)
+	_, _, mux := newTestAuthService("development", func() time.Time { return now })
+
+	// 1. Signup emits a single HttpOnly __session cookie.
+	rr := doJSON(t, mux, "POST", "/api/auth/signup", map[string]string{
+		"email":       "firebase@zook.astro",
+		"password":    "StarlightPass#2026",
+		"displayName": "Commander Sol",
+	})
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("signup status = %d, body=%s", rr.Code, rr.Body.String())
+	}
+	cookies := rr.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Name != "__session" || !cookies[0].HttpOnly {
+		t.Fatalf("expected single HttpOnly __session cookie, got %+v", cookies)
+	}
+	primary := cookies[0]
+
+	// 2. Legacy zook_session cookie is still accepted for GET /api/auth/me.
+	legacy := &http.Cookie{Name: LegacySessionCookieName, Value: primary.Value}
+	if me := doJSON(t, mux, "GET", "/api/auth/me", nil, legacy); me.Code != http.StatusOK {
+		t.Fatalf("expected legacy %s cookie to authenticate /me, got %d (%s)", LegacySessionCookieName, me.Code, me.Body.String())
+	}
+
+	// 3. __session takes precedence over an invalid legacy zook_session cookie.
+	badLegacy := &http.Cookie{Name: LegacySessionCookieName, Value: "stale.invalid"}
+	if me := doJSON(t, mux, "GET", "/api/auth/me", nil, primary, badLegacy); me.Code != http.StatusOK {
+		t.Fatalf("expected __session to take precedence over invalid legacy cookie, got %d", me.Code)
+	}
+
+	// 4. Logout clears both __session and legacy zook_session.
+	logoutRR := doJSON(t, mux, "POST", "/api/auth/logout", nil, primary)
+	if logoutRR.Code != http.StatusOK {
+		t.Fatalf("logout status = %d", logoutRR.Code)
+	}
+	cleared := map[string]bool{}
+	for _, c := range logoutRR.Result().Cookies() {
+		if c.MaxAge < 0 && c.Value == "" {
+			cleared[c.Name] = true
+		}
+	}
+	if !cleared[SessionCookieName] || !cleared[LegacySessionCookieName] {
+		t.Fatalf("expected logout to clear both %s and %s, got %+v", SessionCookieName, LegacySessionCookieName, logoutRR.Result().Cookies())
+	}
+}
