@@ -8,6 +8,17 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Cpu,
+  FlaskConical,
+  Hexagon,
+  Layers,
+  Pickaxe,
+  Rocket,
+  Shield,
+  Sprout,
+  Zap,
+} from 'lucide-react';
 import { getLoadedCustomHeightmap, useCustomSurfaceMapsVersion } from '../../core/rendering/webgpu/planetGen/customSurfaceMapCache';
 import { DISTRICTS } from '../sim/catalog';
 import type { DistrictType, FactionState, GameOrder, WorldBody } from '../sim/types';
@@ -18,12 +29,37 @@ export interface VoronoiMap2DOverlayProps {
   body: WorldBody;
   factions: readonly FactionState[];
   selectedCellId: string | null;
+  hoveredCellId?: string | null;
   pendingOrders: readonly GameOrder[];
   heightmapUrl: string | null;
   seaLevel: number;
   showBorders: boolean;
   displayLayer: number;
   planetSeed: number;
+}
+
+function DistrictGlyph({ district, className }: { district: DistrictType | null; className?: string }) {
+  switch (district) {
+    case 'spaceport':
+      return <Rocket className={className} />;
+    case 'extraction':
+    case 'deep_mining':
+      return <Pickaxe className={className} />;
+    case 'energy':
+      return <Zap className={className} />;
+    case 'agriculture':
+      return <Sprout className={className} />;
+    case 'urban_research':
+      return <FlaskConical className={className} />;
+    case 'alloys':
+      return <Shield className={className} />;
+    case 'electronics':
+      return <Cpu className={className} />;
+    case 'polymers':
+      return <Hexagon className={className} />;
+    default:
+      return <Layers className={className} />;
+  }
 }
 
 function districtToRuralKind(d: DistrictType | null): 0 | 1 | 2 | 3 {
@@ -55,6 +91,7 @@ uniform vec4 uSiteDir[${MAX_SITES}];
 uniform vec4 uSiteCol[${MAX_SITES}];
 uniform int uSiteCount;
 uniform float uHasOcean;
+uniform float uUseEarthRegions;
 uniform float uHasHeightmap;
 uniform float uSeaLevel;
 uniform float uShowBorders;
@@ -125,12 +162,32 @@ vec3 rVoronoi3D(vec3 p) {
   return vec3(id1, clamp(d2 - d1, 0.0, 1.0), id2);
 }
 
+float evalEarthRegion(float latDeg, float lonDeg, float pixelIsOcean) {
+  if (pixelIsOcean > 0.5) return 1.0;
+  if (latDeg < -60.0) return 13.0;
+  if (latDeg >= 59.0 && lonDeg >= -74.0 && lonDeg <= -11.0) return 5.0;
+  if (latDeg >= 11.2 && latDeg <= 23.6 && lonDeg >= -85.2 && lonDeg <= -59.5 && !(latDeg < 18.0 && lonDeg < -82.5)) return 4.0;
+  if (lonDeg >= -83.0 && lonDeg <= -33.0 && latDeg >= -60.0 && (latDeg < 8.5 || (latDeg < 12.6 && lonDeg > -77.5))) return 3.0;
+  if (lonDeg >= -168.5 && lonDeg < -30.0 && latDeg >= 6.0) return 2.0;
+  if (latDeg >= 49.9 && latDeg <= 61.2 && lonDeg >= -11.0 && lonDeg <= 2.1 && (latDeg > 50.95 || lonDeg < -0.5)) return 7.0;
+  float medLat = lonDeg < 3.0 ? 35.95 : lonDeg < 12.2 ? 37.35 : lonDeg < 20.0 ? 35.2 : 33.2;
+  float redSeaLon = 32.55 + (30.0 - latDeg) * 0.618;
+  if (latDeg >= -36.0 && latDeg <= medLat && lonDeg >= -20.0 && lonDeg <= 52.0 && (latDeg <= 12.4 || lonDeg < redSeaLon)) return 8.0;
+  if (latDeg >= 24.0 && latDeg <= 45.6 && lonDeg >= 129.4 && lonDeg <= 146.5) return 9.0;
+  if (latDeg >= 5.5 && latDeg <= 21.5 && lonDeg >= 117.0 && lonDeg <= 127.5) return 10.0;
+  if (latDeg >= -11.5 && latDeg <= 5.5 && lonDeg >= 95.0 && lonDeg <= 141.0 && !(latDeg > 1.25 && lonDeg < 104.5)) return 11.0;
+  if (latDeg >= -60.0 && latDeg < -10.5 && lonDeg >= 110.0) return 12.0;
+  return 6.0;
+}
+
 void main() {
   // Match AtlasPlanetCanvas mode="map" equirectangular frame (v=0 north, v=1 south)
   float u = vUv.x;
   float v = 1.0 - vUv.y;
   float lon = (u - 0.5) * 2.0 * PI;
   float lat = (0.5 - v) * PI;
+  float lonDeg = lon * (180.0 / PI);
+  float latDeg = lat * (180.0 / PI);
   float cosLat = cos(lat);
   vec3 p = normalize(vec3(cosLat * sin(lon), sin(lat), cosLat * cos(lon)));
 
@@ -140,6 +197,7 @@ void main() {
     elev = texture(uHeightmap, vec2(u, clamp(v, 0.0005, 0.9995))).r;
     pixelIsOcean = elev < uSeaLevel ? 1.0 : 0.0;
   }
+  float pixelRegion = uUseEarthRegions > 0.5 ? evalEarthRegion(latDeg, lonDeg, pixelIsOcean) : pixelIsOcean;
 
   float bestDot = -2.0;
   float secondDot = -2.0;
@@ -151,7 +209,7 @@ void main() {
   for (int i = 0; i < ${MAX_SITES}; i++) {
     if (i >= uSiteCount) break;
     vec4 sDir = uSiteDir[i];
-    if (uHasOcean > 0.5 && abs(sDir.w - pixelIsOcean) > 0.5) continue;
+    if (uHasOcean > 0.5 && abs(sDir.w - pixelRegion) > 0.5) continue;
     float d = dot(p, sDir.xyz);
     if (d > bestDot) {
       secondDot = bestDot;
@@ -172,8 +230,8 @@ void main() {
     return;
   }
 
-  float ruralKind = floor((bestPacked + 0.25) / 4.0);
-  float bestState = bestPacked - ruralKind * 4.0;
+  float ruralKind = floor((bestPacked + 0.25) / 8.0);
+  float bestState = bestPacked - ruralKind * 8.0;
   float pxFoot = max(max(length(dFdx(p)), length(dFdy(p))), 0.00012);
   float edgeDist = secondDot > -1.5
     ? (bestDot - secondDot) / max(0.001, length(bestDir - secondDir))
@@ -244,23 +302,26 @@ void main() {
     }
   }
 
-  // Optional Voronoi borders & selection tint composited over rural zones
+  // Optional ultra-thin hairline Voronoi borders & hover/selection-only tint
   if (uShowBorders > 0.5) {
     float distPx = edgeDist / pxFoot;
-    bool isSelected = bestState > 2.5;
+    bool isHovered = bestState > 3.5;
+    bool isSelected = bestState > 2.5 && bestState <= 3.5;
     bool isQueued = bestState > 1.5 && bestState <= 2.5;
     bool isOwned = bestState > 0.5 && bestState <= 1.5;
 
-    float fillAlpha = isSelected ? 0.24 : isOwned ? 0.14 : isQueued ? 0.10 : 0.0;
-    float borderWidthPx = isSelected ? 2.6 : (isOwned || isQueued) ? 1.65 : (pixelIsOcean > 0.5 ? 0.95 : 1.15);
-    float borderMask = 1.0 - smoothstep(borderWidthPx - 0.55, borderWidthPx + 0.55, distPx);
+    float fillAlpha = isSelected ? 0.18 : isHovered ? 0.10 : isQueued ? 0.07 : 0.0;
+    float borderWidthPx = isSelected ? 2.1 : isHovered ? 1.65 : (isOwned || isQueued) ? 1.15 : (pixelIsOcean > 0.5 ? 0.55 : 0.72);
+    float borderMask = 1.0 - smoothstep(borderWidthPx - 0.45, borderWidthPx + 0.45, distPx);
 
-    float baseBorderAlpha = isSelected ? 0.98 : (isOwned || isQueued) ? 0.88 : (pixelIsOcean > 0.5 ? 0.22 : 0.36);
+    float baseBorderAlpha = isSelected ? 0.98 : isHovered ? 0.88 : isQueued ? 0.68 : isOwned ? 0.62 : (pixelIsOcean > 0.5 ? 0.14 : 0.26);
     vec3 borderRgb = isSelected
       ? mix(bestRgb, vec3(1.0, 0.96, 0.84), 0.45)
-      : (isOwned || isQueued)
-        ? bestRgb
-        : (pixelIsOcean > 0.5 ? vec3(0.45, 0.72, 0.95) : vec3(0.86, 0.93, 1.0));
+      : isHovered
+        ? mix(bestRgb, vec3(1.0), 0.35)
+        : (isOwned || isQueued)
+          ? bestRgb
+          : (pixelIsOcean > 0.5 ? vec3(0.55, 0.78, 0.96) : vec3(0.86, 0.92, 0.98));
 
     vec3 overlayRgb = mix(bestRgb, borderRgb, borderMask);
     float overlayAlpha = max(fillAlpha, borderMask * baseBorderAlpha);
@@ -268,10 +329,10 @@ void main() {
     if (uHasOcean > 0.5 && uHasHeightmap > 0.5) {
       float coastGrad = max(abs(dFdx(elev)) + abs(dFdy(elev)), 0.0008);
       float coastDistPx = abs(elev - uSeaLevel) / coastGrad;
-      float coastLine = 1.0 - smoothstep(0.4, 1.85, coastDistPx);
+      float coastLine = 1.0 - smoothstep(0.3, 1.25, coastDistPx);
       vec3 coastCol = isSelected ? vec3(1.0, 0.93, 0.72) : isOwned ? bestRgb : vec3(0.76, 0.91, 1.0);
-      float coastAlpha = isSelected ? 0.95 : isOwned ? 0.85 : 0.62;
-      overlayRgb = mix(overlayRgb, coastCol, coastLine * 0.9);
+      float coastAlpha = isSelected ? 0.90 : isOwned ? 0.65 : 0.34;
+      overlayRgb = mix(overlayRgb, coastCol, coastLine * 0.88);
       overlayAlpha = max(overlayAlpha, coastLine * coastAlpha);
     }
 
@@ -309,6 +370,7 @@ export function VoronoiMap2DOverlay({
   body,
   factions,
   selectedCellId,
+  hoveredCellId = null,
   pendingOrders,
   heightmapUrl,
   seaLevel,
@@ -325,6 +387,7 @@ export function VoronoiMap2DOverlay({
     uSiteCol: WebGLUniformLocation | null;
     uSiteCount: WebGLUniformLocation | null;
     uHasOcean: WebGLUniformLocation | null;
+    uUseEarthRegions: WebGLUniformLocation | null;
     uHasHeightmap: WebGLUniformLocation | null;
     uSeaLevel: WebGLUniformLocation | null;
     uShowBorders: WebGLUniformLocation | null;
@@ -389,6 +452,7 @@ export function VoronoiMap2DOverlay({
       uSiteCol: gl.getUniformLocation(program, 'uSiteCol[0]'),
       uSiteCount: gl.getUniformLocation(program, 'uSiteCount'),
       uHasOcean: gl.getUniformLocation(program, 'uHasOcean'),
+      uUseEarthRegions: gl.getUniformLocation(program, 'uUseEarthRegions'),
       uHasHeightmap: gl.getUniformLocation(program, 'uHasHeightmap'),
       uSeaLevel: gl.getUniformLocation(program, 'uSeaLevel'),
       uShowBorders: gl.getUniformLocation(program, 'uShowBorders'),
@@ -463,28 +527,33 @@ export function VoronoiMap2DOverlay({
         dirArr[i * 4] = c.dir[0];
         dirArr[i * 4 + 1] = c.dir[1];
         dirArr[i * 4 + 2] = c.dir[2];
-        dirArr[i * 4 + 3] = c.isOcean ? 1.0 : 0.0;
+        dirArr[i * 4 + 3] = c.landmassId !== undefined ? c.landmassId : c.isOcean ? 1.0 : 0.0;
 
         const isSelected = c.id === selectedCellId;
+        const isHovered = c.id === hoveredCellId && !isSelected;
         const isQueued = queuedCellIds.has(c.id);
         const owner = c.ownerFactionId ? factionById[c.ownerFactionId] : null;
         const colorHex = isSelected
           ? '#f5b84c'
-          : owner?.colorHex ?? (isQueued ? player?.colorHex ?? '#58c4ff' : c.isOcean ? '#3a7cb8' : '#d6e6f8');
+          : isHovered
+            ? owner?.colorHex ?? '#e2e8f0'
+            : owner?.colorHex ?? (isQueued ? player?.colorHex ?? '#58c4ff' : c.isOcean ? '#3a7cb8' : '#d6e6f8');
         const [r, g, b] = hexToRgb01(colorHex);
-        const state = isSelected ? 3.0 : isQueued ? 2.0 : owner ? 1.0 : 0.0;
+        const state = isSelected ? 3.0 : isHovered ? 4.0 : isQueued ? 2.0 : owner ? 1.0 : 0.0;
         const ruralKind = districtToRuralKind(c.district);
         colArr[i * 4] = r;
         colArr[i * 4 + 1] = g;
         colArr[i * 4 + 2] = b;
-        colArr[i * 4 + 3] = state + ruralKind * 4;
+        colArr[i * 4 + 3] = state + ruralKind * 8;
       }
 
+      const useEarthRegions = body.isHomeworld && body.name === 'Earth';
       gl.useProgram(program);
       gl.uniform4fv(st.uSiteDir, dirArr);
       gl.uniform4fv(st.uSiteCol, colArr);
       gl.uniform1i(st.uSiteCount, count);
       gl.uniform1f(st.uHasOcean, hasOcean ? 1.0 : 0.0);
+      gl.uniform1f(st.uUseEarthRegions, useEarthRegions ? 1.0 : 0.0);
       gl.uniform1f(st.uHasHeightmap, st.heightTex && heightmapUrl ? 1.0 : 0.0);
       gl.uniform1f(st.uSeaLevel, seaLevel);
       gl.uniform1f(st.uShowBorders, showBorders ? 1.0 : 0.0);
@@ -512,6 +581,7 @@ export function VoronoiMap2DOverlay({
     factions,
     factionById,
     selectedCellId,
+    hoveredCellId,
     queuedCellIds,
     heightmapUrl,
     seaLevel,
@@ -523,10 +593,11 @@ export function VoronoiMap2DOverlay({
     return body.voronoiCells.filter(
       (c) =>
         c.id === selectedCellId ||
+        c.id === hoveredCellId ||
         Boolean(c.ownerFactionId || c.district || c.construction) ||
         queuedCellIds.has(c.id)
     );
-  }, [showBorders, body, selectedCellId, queuedCellIds]);
+  }, [showBorders, body, selectedCellId, hoveredCellId, queuedCellIds]);
 
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden">
@@ -535,13 +606,11 @@ export function VoronoiMap2DOverlay({
         const leftPct = ((c.lon + 180) / 360) * 100;
         const topPct = ((90 - c.lat) / 180) * 100;
         const owner = c.ownerFactionId ? factionById[c.ownerFactionId] : null;
-        const tag = c.district
-          ? DISTRICTS[c.district].shortLabel
-          : c.construction
-            ? `${DISTRICTS[c.construction.item].shortLabel}…`
-            : queuedCellIds.has(c.id)
-              ? 'Q'
-              : '';
+        const isSel = c.id === selectedCellId;
+        const isHov = c.id === hoveredCellId;
+        const ringColor = isSel ? '#f5b84c' : owner?.colorHex ?? '#58c4ff';
+        const district = c.district ?? c.construction?.item ?? null;
+        const districtLabel = district ? DISTRICTS[district].label : null;
         return (
           <div
             key={c.id}
@@ -549,12 +618,14 @@ export function VoronoiMap2DOverlay({
             className="absolute -translate-x-1/2 -translate-y-1/2 flex flex-col items-center gap-0.5"
           >
             <span
-              className="size-2 rounded-full border border-black/80 shadow-[0_0_6px_rgba(0,0,0,0.9)]"
-              style={{ backgroundColor: c.id === selectedCellId ? '#f5b84c' : owner?.colorHex ?? '#58c4ff' }}
-            />
-            {(!compactLabels || c.id === selectedCellId) && (
-              <span className="px-1 py-px rounded-[3px] bg-black/75 border border-white/15 font-mono text-[8.5px] leading-none text-white/95 whitespace-nowrap backdrop-blur-sm">
-                {c.name}{tag ? ` [${tag}]` : ''}
+              className="size-[18px] rounded-full flex items-center justify-center bg-[#060b16]/88 border shadow-[0_1px_6px_rgba(0,0,0,0.85)] backdrop-blur-sm"
+              style={{ borderColor: ringColor, color: ringColor }}
+            >
+              <DistrictGlyph district={district} className="size-2.5" />
+            </span>
+            {((!compactLabels && (isSel || isHov)) || isSel) && (
+              <span className="px-1.5 py-0.5 rounded bg-[#050912]/88 border border-white/15 text-[9px] leading-none text-white/95 whitespace-nowrap shadow-sm">
+                {c.name}{districtLabel ? ` · ${districtLabel}` : ''}
               </span>
             )}
           </div>

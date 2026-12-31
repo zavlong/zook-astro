@@ -95,6 +95,7 @@ const SystemSceneContent: React.FC<
   onSelectShip,
   onDoubleClickShip,
   onRightClickEntity,
+  rtsControlMode = false,
 }) => {
   const { gl, scene: localScene } = useThree();
 
@@ -413,6 +414,7 @@ const SystemSceneContent: React.FC<
         trackedTarget={trackedTarget}
         originStore={originStore}
         frameBoundsRef={frameBoundsRef}
+        rtsControlMode={rtsControlMode}
         onClearTrack={onClearTrack}
       />
     </>

@@ -86,8 +86,10 @@ function cloneState(state: GameState): GameState {
       buyoutPressure: { ...f.buyoutPressure },
       ftlProject: f.ftlProject ? { ...f.ftlProject } : null,
     })),
-    fleets: state.fleets.map((fl) => ({ ...fl })),
+    fleets: state.fleets.map((fl) => ({ ...fl, waypoints: [...(fl.waypoints ?? [])] })),
     shipQueue: state.shipQueue.map((sq) => ({ ...sq })),
+    shipDesigns: (state.shipDesigns ?? []).map((d) => ({ ...d, modules: { ...d.modules }, cost: { ...d.cost }, upkeep: { ...d.upkeep } })),
+    stationDesigns: (state.stationDesigns ?? []).map((d) => ({ ...d, bays: [...d.bays], cost: { ...d.cost }, upkeep: { ...d.upkeep }, outputs: { ...d.outputs } })),
     pendingOrders: [],
     eventLog: [...state.eventLog],
     lastTickEvents: [],
@@ -251,6 +253,8 @@ function resolveAerostatAndOrbitalOrders(
 
     spendResources(faction.resources, def.cost);
     slot.ownerFactionId = faction.id;
+    slot.roleIcon = order.roleIcon;
+    slot.designName = order.designName;
     slot.construction = {
       item: order.module,
       factionId: faction.id,
@@ -280,6 +284,8 @@ function resolveAerostatAndOrbitalOrders(
     );
     spendResources(faction.resources, def.cost);
     slot.ownerFactionId = faction.id;
+    slot.roleIcon = order.roleIcon;
+    slot.designName = order.designName;
     slot.construction = {
       item: order.module,
       factionId: faction.id,
@@ -310,18 +316,24 @@ function resolveShipAndFtlOrders(
       const body = getBody(state, order.bodyId);
       const faction = getFactionById(state, order.factionId);
       if (!body || !faction) continue;
-      const def = SHIP_CLASSES[order.shipClass];
+      const customDesign = order.designId
+        ? state.shipDesigns.find((d) => d.id === order.designId)
+        : undefined;
+      const hullId = customDesign?.hullId ?? order.shipClass;
+      const def = SHIP_CLASSES[hullId];
+      const cost = customDesign?.cost ?? def.cost;
       if (def.requiresTech && !faction.unlockedTechs.includes(def.requiresTech)) continue;
-      const gate = canBuildShipAtBody(order.shipClass, body, faction.id);
+      const gate = canBuildShipAtBody(hullId, body, faction.id);
       if (!gate.allowed) continue;
-      if (!canAfford(faction.resources, def.cost)) continue;
+      if (!canAfford(faction.resources, cost)) continue;
 
-      spendResources(faction.resources, def.cost);
+      spendResources(faction.resources, cost);
       state.shipQueue.push({
         id: `sq-${state.nextEntitySeq++}`,
         factionId: faction.id,
         bodyId: body.id,
-        shipClass: order.shipClass,
+        shipClass: hullId,
+        designId: customDesign?.id,
         monthsRemaining: def.buildMonths,
         totalMonths: def.buildMonths,
       });
@@ -354,16 +366,37 @@ function resolveShipAndFtlOrders(
       const fleet = state.fleets.find((f) => f.id === order.fleetId && f.factionId === order.factionId);
       const target = getBody(state, order.targetBodyId);
       const origin = fleet ? getBody(state, fleet.bodyId) : undefined;
-      if (!fleet || !target || !origin || fleet.bodyId === target.id) continue;
+      if (!fleet || !target || !origin) continue;
       const moveGate = canFleetMoveToBody(fleet.shipClass, target, order.arrivalMode ?? 'orbit');
       if (!moveGate.allowed) continue;
 
-      const hop = Math.abs(ORBITAL_TIER_INDEX[target.orbitalTier] - ORBITAL_TIER_INDEX[origin.orbitalTier]);
-      const speed = SHIP_CLASSES[fleet.shipClass].transitSpeedTiersPerMonth;
-      const months = Math.max(1, Math.ceil((Math.max(1, hop) * 1.1) / speed));
-      fleet.targetBodyId = target.id;
-      fleet.transitMonthsRemaining = months;
-      fleet.transitTotalMonths = months;
+      if (order.appendWaypoint) {
+        const lastKnown = fleet.waypoints[fleet.waypoints.length - 1] ?? fleet.targetBodyId ?? fleet.bodyId;
+        if (lastKnown === target.id) continue;
+        if (!fleet.targetBodyId && fleet.bodyId !== target.id) {
+          const hop = Math.abs(ORBITAL_TIER_INDEX[target.orbitalTier] - ORBITAL_TIER_INDEX[origin.orbitalTier]);
+          const speed = SHIP_CLASSES[fleet.shipClass].transitSpeedTiersPerMonth;
+          const months = Math.max(1, Math.ceil((Math.max(1, hop) * 1.1) / speed));
+          fleet.targetBodyId = target.id;
+          fleet.transitMonthsRemaining = months;
+          fleet.transitTotalMonths = months;
+        } else {
+          fleet.waypoints.push(target.id);
+        }
+      } else {
+        if (fleet.bodyId === target.id && !fleet.targetBodyId) {
+          fleet.waypoints = [];
+          continue;
+        }
+        fleet.waypoints = [];
+        if (fleet.bodyId === target.id) continue;
+        const hop = Math.abs(ORBITAL_TIER_INDEX[target.orbitalTier] - ORBITAL_TIER_INDEX[origin.orbitalTier]);
+        const speed = SHIP_CLASSES[fleet.shipClass].transitSpeedTiersPerMonth;
+        const months = Math.max(1, Math.ceil((Math.max(1, hop) * 1.1) / speed));
+        fleet.targetBodyId = target.id;
+        fleet.transitMonthsRemaining = months;
+        fleet.transitTotalMonths = months;
+      }
     } else if (order.kind === 'research_tech') {
       const faction = getFactionById(state, order.factionId);
       if (!faction) continue;
@@ -447,22 +480,25 @@ function advanceConstructions(state: GameState, events: TickEvent[]): void {
     sq.monthsRemaining -= 1;
     if (sq.monthsRemaining <= 0) {
       const def = SHIP_CLASSES[sq.shipClass];
+      const design = sq.designId ? state.shipDesigns.find((d) => d.id === sq.designId) : undefined;
       const faction = getFactionById(state, sq.factionId);
       state.fleets.push({
         id: `fl-${state.nextEntitySeq++}`,
-        name: `${faction?.shortName ?? 'UNS'} ${def.label} ${state.nextEntitySeq}`,
+        name: `${faction?.shortName ?? 'UNS'} ${design?.name ?? def.label} ${state.nextEntitySeq}`,
         factionId: sq.factionId,
         shipClass: sq.shipClass,
+        designId: design?.id,
         bodyId: sq.bodyId,
         targetBodyId: null,
+        waypoints: [],
         transitMonthsRemaining: 0,
         transitTotalMonths: 0,
-        hull: def.maxHull,
-        maxHull: def.maxHull,
-        attack: def.attack,
-        defense: def.defense,
-        canEnterAtmosphere: def.canEnterAtmosphere,
-        isFtl: def.isFtl,
+        hull: design?.maxHull ?? def.maxHull,
+        maxHull: design?.maxHull ?? def.maxHull,
+        attack: design?.attack ?? def.attack,
+        defense: design?.defense ?? def.defense,
+        canEnterAtmosphere: design?.canEnterAtmosphere ?? def.canEnterAtmosphere,
+        isFtl: design?.isFtl ?? def.isFtl,
       });
       if (faction?.isPlayer) {
         const bName = getBody(state, sq.bodyId)?.name ?? sq.bodyId;
@@ -495,6 +531,7 @@ function advanceConstructions(state: GameState, events: TickEvent[]): void {
         shipClass: 'ftl_vessel',
         bodyId: faction.ftlProject.bodyId,
         targetBodyId: null,
+        waypoints: [],
         transitMonthsRemaining: 0,
         transitTotalMonths: 0,
         hull: def.maxHull,
@@ -525,6 +562,25 @@ function advanceFleetsAndSkirmishes(state: GameState, events: TickEvent[]): void
         fleet.bodyId = fleet.targetBodyId;
         fleet.targetBodyId = null;
         fleet.transitTotalMonths = 0;
+
+        // Auto-advance chained Shift+Right-click waypoints upon arrival
+        while (fleet.waypoints.length > 0) {
+          const nextId = fleet.waypoints.shift()!;
+          if (nextId === fleet.bodyId) continue;
+          const origin = getBody(state, fleet.bodyId);
+          const nextTarget = getBody(state, nextId);
+          if (!origin || !nextTarget) continue;
+          if (!canFleetMoveToBody(fleet.shipClass, nextTarget, 'orbit').allowed) continue;
+          const hop = Math.abs(
+            ORBITAL_TIER_INDEX[nextTarget.orbitalTier] - ORBITAL_TIER_INDEX[origin.orbitalTier]
+          );
+          const speed = SHIP_CLASSES[fleet.shipClass].transitSpeedTiersPerMonth;
+          const months = Math.max(1, Math.ceil((Math.max(1, hop) * 1.1) / speed));
+          fleet.targetBodyId = nextTarget.id;
+          fleet.transitMonthsRemaining = months;
+          fleet.transitTotalMonths = months;
+          break;
+        }
       }
     }
   }

@@ -1,0 +1,756 @@
+/**
+ * Zook Astro: Early Space Age — Bottom-Left Contextual Selection Card
+ *
+ * Hidden when nothing is selected. Zero rulebook lectures, zero dev-note italics,
+ * zero redundant card descriptions, and zero 3-letter resource ticker tags.
+ * On grounded spaceports, unbuildable zero-g ships collapse behind a compact toggle.
+ */
+
+import { useState } from 'react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Gauge,
+  Heart,
+  Layers,
+  Lock,
+  Navigation,
+  Swords,
+  X,
+} from 'lucide-react';
+import { Badge } from '../../components/ui/Badge';
+import { Button } from '../../components/ui/Button';
+import {
+  AEROSTAT_MODULE_LIST,
+  AEROSTAT_MODULES,
+  computeStaticShippingTax,
+  DISTRICT_LIST,
+  DISTRICTS,
+  ORBITAL_MODULE_LIST,
+  ORBITAL_MODULES,
+  ORBITAL_TIER_LABEL,
+  SHIP_CLASS_LIST,
+  SHIP_CLASSES,
+} from '../sim/catalog';
+import { getHullBadge } from '../sim/designerCatalog';
+import { canAfford } from '../sim/economyTick';
+import { canBuildShipAtBody, evaluateBodyAccess } from '../sim/habitabilityRules';
+import type { DepositResourceKey, GameOrderDraft, GameState, WorldBody } from '../sim/types';
+import {
+  DistrictIcon,
+  ResourceCostStrip,
+  ResourceFlowStrip,
+  ResourceIcon,
+  StationRoleIcon,
+} from './ResourceIcons';
+
+export type ContextSelection =
+  | { kind: 'body'; bodyId: string }
+  | { kind: 'cell'; bodyId: string; cellId: string }
+  | { kind: 'orbital'; bodyId: string; slotIndex: number }
+  | { kind: 'aerostat'; bodyId: string; slotIndex: number }
+  | { kind: 'fleets'; fleetIds: string[] };
+
+export interface SelectionCardProps {
+  state: GameState;
+  body: WorldBody;
+  selection: ContextSelection | null;
+  onDismiss: () => void;
+  onQueueOrder: (order: GameOrderDraft) => void;
+  onOpenSurface: () => void;
+}
+
+export function SelectionCard({
+  state,
+  body,
+  selection,
+  onDismiss,
+  onQueueOrder,
+  onOpenSurface,
+}: SelectionCardProps) {
+  const [showLockedShips, setShowLockedShips] = useState(false);
+
+  if (!selection) return null;
+
+  const player = state.factions.find((f) => f.isPlayer)!;
+  const factionById = Object.fromEntries(state.factions.map((f) => [f.id, f]));
+  const bodyById = Object.fromEntries(state.bodies.map((b) => [b.id, b]));
+  const homeBody = state.bodies.find((b) => b.id === state.homeworldId);
+  const access = evaluateBodyAccess(
+    body,
+    state.homeworldTempK,
+    state.homeworldPressureBar,
+    player.unlockedTechs
+  );
+  const tax = computeStaticShippingTax(
+    body,
+    homeBody?.orbitalTier ?? 'home',
+    player.unlockedTechs
+  );
+
+  // Header metadata derived from selection kind
+  let title = body.name;
+  let eyebrow = `${ORBITAL_TIER_LABEL[body.orbitalTier]} · ${body.surfaceTempK} K · ${body.pressureBar.toFixed(body.pressureBar < 1 ? 3 : 1)} bar`;
+  let headerBadge: React.ReactNode = (
+    <Badge tone={access.canGround ? 'ok' : access.canAerostat ? 'accent' : 'warn'} variant="soft">
+      {access.unlockActLabel}
+    </Badge>
+  );
+
+  if (selection.kind === 'cell') {
+    const cell = body.voronoiCells.find((c) => c.id === selection.cellId);
+    if (cell) {
+      title = cell.name;
+      eyebrow = `${body.name} · ${cell.biome} · ${cell.climateTempK} K`;
+      headerBadge = cell.isOcean ? (
+        <Badge tone="signal" variant="soft">Ocean</Badge>
+      ) : cell.ownerFactionId ? (
+        <Badge tone="accent" variant="soft">Occupied</Badge>
+      ) : cell.construction ? (
+        <Badge tone="signal" variant="soft">Queued</Badge>
+      ) : (
+        <Badge tone="ok" variant="soft">Open</Badge>
+      );
+    }
+  } else if (selection.kind === 'orbital') {
+    const slot = body.orbitalZone.slots[selection.slotIndex];
+    title = slot?.designName || (slot?.module ? ORBITAL_MODULES[slot.module].label : `Orbit Slot ${selection.slotIndex + 1}`);
+    eyebrow = `${body.name} · ORB ${selection.slotIndex + 1}`;
+    headerBadge = slot?.ownerFactionId ? (
+      <Badge tone="accent" variant="soft">
+        {factionById[slot.ownerFactionId]?.shortName ?? 'CLAIMED'}
+      </Badge>
+    ) : (
+      <Badge tone="ok" variant="soft">Open</Badge>
+    );
+  } else if (selection.kind === 'aerostat') {
+    const slot = body.aerostatSlots[selection.slotIndex];
+    title = slot?.designName || (slot?.module ? AEROSTAT_MODULES[slot.module].label : `Aerostat ${selection.slotIndex + 1}`);
+    eyebrow = `${body.name} · ~1 bar`;
+    headerBadge = slot?.ownerFactionId ? (
+      <Badge tone="signal" variant="soft">
+        {factionById[slot.ownerFactionId]?.shortName ?? 'CLAIMED'}
+      </Badge>
+    ) : access.canAerostat ? (
+      <Badge tone="ok" variant="soft">Open</Badge>
+    ) : (
+      <Badge tone="warn" variant="soft">Locked</Badge>
+    );
+  } else if (selection.kind === 'fleets') {
+    const selected = state.fleets.filter((f) => selection.fleetIds.includes(f.id));
+    if (selected.length === 0) return null;
+    title = selected.length === 1 ? selected[0].name : `${selected.length} Ships Selected`;
+    eyebrow = selected.length === 1 ? getHullBadge(selected[0].shipClass) : 'Task Force';
+    headerBadge = (
+      <Badge tone="accent" variant="soft">
+        <Navigation className="size-2.5 mr-1" />
+        RMB Move
+      </Badge>
+    );
+  }
+
+  return (
+    <section
+      aria-label="Selection inspector"
+      className="pointer-events-auto zk-glass fixed left-[60px] bottom-[68px] z-20 w-[316px] max-w-[calc(100vw-76px)] max-h-[50vh] rounded-md border border-rim/90 bg-[rgb(6_10_18/0.86)] backdrop-blur-md shadow-zk-2 flex flex-col overflow-hidden"
+    >
+      {/* Compact Header */}
+      <div className="shrink-0 px-3 py-2 flex items-center justify-between gap-2 border-b border-line">
+        <div className="min-w-0">
+          <div className="font-mono text-[9.5px] uppercase tracking-[0.06em] text-ink-3 truncate">
+            {eyebrow}
+          </div>
+          <div className="flex items-center gap-2 mt-0.5 min-w-0">
+            <span className="font-display text-[13.5px] font-semibold text-ink truncate">
+              {title}
+            </span>
+            {headerBadge}
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={onDismiss}
+          aria-label="Dismiss selection"
+          className="size-6 rounded-xs flex items-center justify-center text-ink-3 hover:text-ink hover:bg-fill-2 cursor-pointer shrink-0"
+        >
+          <X className="size-3.5" />
+        </button>
+      </div>
+
+      {/* Body */}
+      <div className="flex-1 min-h-0 overflow-y-auto p-2.5 flex flex-col gap-2">
+        {selection.kind === 'body' && (
+          <>
+            <div className="grid grid-cols-3 gap-1.5 text-center font-mono text-[10px]">
+              <div className="rounded-sm border border-line bg-fill-1 py-1.5">
+                <div className="text-[8.5px] text-ink-3 uppercase">Gravity</div>
+                <div className="text-ink mt-0.5">{body.gravityG.toFixed(2)} g</div>
+              </div>
+              <div className="rounded-sm border border-line bg-fill-1 py-1.5">
+                <div className="text-[8.5px] text-ink-3 uppercase">Habit</div>
+                <div className="text-ink mt-0.5">{Math.round(body.baseHabitability * 100)}%</div>
+              </div>
+              <div className="rounded-sm border border-line bg-fill-1 py-1.5">
+                <div className="text-[8.5px] text-ink-3 uppercase">Ship Tax</div>
+                <div className="flex items-center justify-center gap-1 mt-0.5">
+                  <ResourceCostStrip cost={{ ice: tax.ice, energy: tax.energy }} iconSize={10} />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {(Object.entries(body.depositRichness) as Array<[DepositResourceKey, number]>)
+                .filter(([, v]) => v > 0.25)
+                .map(([key, v]) => (
+                  <span
+                    key={key}
+                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm border border-line bg-fill-1 zk-num text-[10px] text-ink-2"
+                  >
+                    <ResourceIcon resource={key} size={11} />
+                    ×{v.toFixed(1)}
+                  </span>
+                ))}
+            </div>
+
+            <Button
+              size="sm"
+              variant="primary"
+              icon={<Layers className="size-3.5" />}
+              className="w-full justify-center"
+              onClick={onOpenSurface}
+            >
+              Enter Surface
+            </Button>
+          </>
+        )}
+
+        {selection.kind === 'cell' && (() => {
+          const cell = body.voronoiCells.find((c) => c.id === selection.cellId);
+          if (!cell) return null;
+          const queued = state.pendingOrders.some(
+            (o) => o.kind === 'build_district' && o.bodyId === body.id && o.cellId === cell.id
+          );
+          const owner = cell.ownerFactionId ? factionById[cell.ownerFactionId] : null;
+          const buildable = access.canGround && !cell.isOcean && !cell.ownerFactionId && !cell.construction && !queued;
+
+          return (
+            <>
+              {(cell.bonusResource || owner || cell.district || cell.construction) && (
+                <div className="flex items-center justify-between gap-2 text-[10.5px]">
+                  <span className="flex items-center gap-1.5 text-ink-2">
+                    {owner && (
+                      <span className="font-mono font-semibold" style={{ color: owner.colorHex }}>
+                        {owner.shortName}
+                      </span>
+                    )}
+                    {cell.district && (
+                      <span className="inline-flex items-center gap-1 text-ink">
+                        <DistrictIcon district={cell.district} size={12} />
+                        {DISTRICTS[cell.district].label}
+                      </span>
+                    )}
+                    {cell.construction && (
+                      <span className="text-accent font-mono">
+                        {DISTRICTS[cell.construction.item].label} ({cell.construction.monthsRemaining}m)
+                      </span>
+                    )}
+                  </span>
+                  {cell.bonusResource && (
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm border border-ok/35 bg-ok/10 zk-num text-[9.5px] text-ok">
+                      <ResourceIcon resource={cell.bonusResource} size={11} />
+                      +{Math.round((cell.bonusMultiplier - 1) * 100)}%
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {/* Build districts ONLY when cell is open */}
+              {buildable && (
+                <div className="flex flex-col gap-1">
+                  {DISTRICT_LIST.map((def) => {
+                    const techOk = !def.requiresTech || player.unlockedTechs.includes(def.requiresTech);
+                    const afford = canAfford(player.resources, def.cost);
+                    return (
+                      <div
+                        key={def.id}
+                        className="rounded-sm border border-line bg-fill-1 px-2 py-1.5 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0 flex flex-col gap-0.5">
+                          <div className="flex items-center gap-1.5">
+                            <DistrictIcon district={def.id} size={12} className="text-signal" />
+                            <span className="text-[11px] font-medium text-ink truncate">{def.label}</span>
+                          </div>
+                          <ResourceCostStrip cost={def.cost} resources={player.resources} iconSize={10} />
+                          <ResourceFlowStrip inputs={def.inputs} outputs={def.outputs} research={def.research} iconSize={10} />
+                        </div>
+                        <Button
+                          size="xs"
+                          variant={buildable && techOk && afford ? 'accent' : 'secondary'}
+                          disabled={!buildable || !techOk || !afford}
+                          onClick={() =>
+                            onQueueOrder({
+                              kind: 'build_district',
+                              bodyId: body.id,
+                              cellId: cell.id,
+                              district: def.id,
+                            })
+                          }
+                        >
+                          {queued ? 'Queued' : !techOk ? <Lock className="size-3" /> : `${def.buildMonths}m`}
+                        </Button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Spaceport Ship Launch Queue (collapse zero-g hulls!) */}
+              {cell.district === 'spaceport' && cell.ownerFactionId === player.id && (
+                <div className="pt-2 border-t border-line flex flex-col gap-1">
+                  <div className="zk-label">Launch Pad</div>
+                  {SHIP_CLASS_LIST.filter((s) => s.canEnterAtmosphere).map((ship) => {
+                    const afford = canAfford(player.resources, ship.cost);
+                    return (
+                      <div
+                        key={ship.id}
+                        className="rounded-sm border border-line bg-fill-1 px-2 py-1.5 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[11px] font-medium text-ink">{ship.label}</span>
+                            <Badge tone="ok" variant="soft">ATMO</Badge>
+                          </div>
+                          <ResourceCostStrip cost={ship.cost} resources={player.resources} iconSize={10} />
+                        </div>
+                        <Button
+                          size="xs"
+                          variant={afford ? 'primary' : 'secondary'}
+                          disabled={!afford}
+                          onClick={() =>
+                            onQueueOrder({
+                              kind: 'build_ship',
+                              bodyId: body.id,
+                              shipClass: ship.id,
+                            })
+                          }
+                        >
+                          {ship.buildMonths}m
+                        </Button>
+                      </div>
+                    );
+                  })}
+
+                  {/* Saved custom atmospheric ship designs */}
+                  {state.shipDesigns
+                    .filter((d) => d.canEnterAtmosphere)
+                    .map((d) => {
+                      const afford = canAfford(player.resources, d.cost);
+                      const buildMonths = SHIP_CLASSES[d.hullId].buildMonths;
+                      return (
+                        <div
+                          key={d.id}
+                          className="rounded-sm border border-ok/35 bg-ok/8 px-2 py-1.5 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[11px] font-medium text-ink truncate">{d.name}</span>
+                              <Badge tone="ok" variant="soft">{d.badge}</Badge>
+                            </div>
+                            <ResourceCostStrip cost={d.cost} resources={player.resources} iconSize={10} />
+                          </div>
+                          <Button
+                            size="xs"
+                            variant={afford ? 'primary' : 'secondary'}
+                            disabled={!afford}
+                            onClick={() =>
+                              onQueueOrder({
+                                kind: 'build_ship',
+                                bodyId: body.id,
+                                shipClass: d.hullId,
+                                designId: d.id,
+                              })
+                            }
+                          >
+                            {buildMonths}m
+                          </Button>
+                        </div>
+                      );
+                    })}
+
+                  <button
+                    type="button"
+                    onClick={() => setShowLockedShips((v) => !v)}
+                    className="flex items-center gap-1 text-[10px] font-mono text-ink-3 hover:text-ink py-1 cursor-pointer"
+                  >
+                    {showLockedShips ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+                    Requires Orbital Shipyard ({SHIP_CLASS_LIST.filter((s) => !s.canEnterAtmosphere).length})
+                  </button>
+                  {showLockedShips &&
+                    SHIP_CLASS_LIST.filter((s) => !s.canEnterAtmosphere).map((ship) => (
+                      <div
+                        key={ship.id}
+                        className="flex items-center justify-between px-2 py-1 rounded-sm border border-line/60 bg-fill-1/50 text-[10.5px] text-ink-3"
+                      >
+                        <span>{ship.label}</span>
+                        <Badge tone="signal" variant="soft">{getHullBadge(ship.id)}</Badge>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </>
+          );
+        })()}
+
+        {selection.kind === 'orbital' && (() => {
+          const slot = body.orbitalZone.slots[selection.slotIndex];
+          if (!slot) return null;
+          const isOpen = !slot.ownerFactionId && !slot.construction;
+          const hasShipyard = body.orbitalZone.slots.some(
+            (s) => s.ownerFactionId === player.id && s.module === 'orbital_shipyard'
+          );
+
+          return (
+            <>
+              {isOpen ? (
+                <div className="flex flex-col gap-1">
+                  {ORBITAL_MODULE_LIST.map((mod) => {
+                    const techOk = !mod.requiresTech || player.unlockedTechs.includes(mod.requiresTech);
+                    const afford = canAfford(player.resources, mod.cost);
+                    return (
+                      <div
+                        key={mod.id}
+                        className="rounded-sm border border-line bg-fill-1 px-2 py-1.5 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0 flex flex-col gap-0.5">
+                          <div className="flex items-center gap-1.5">
+                            <StationRoleIcon role={mod.id} size={12} className="text-accent" />
+                            <span className="text-[11px] font-medium text-ink truncate">{mod.label}</span>
+                          </div>
+                          <ResourceCostStrip cost={mod.cost} resources={player.resources} iconSize={10} />
+                          <ResourceFlowStrip inputs={mod.inputs} outputs={mod.outputs} research={mod.research} iconSize={10} />
+                        </div>
+                        <Button
+                          size="xs"
+                          variant={techOk && afford ? 'accent' : 'secondary'}
+                          disabled={!techOk || !afford}
+                          onClick={() =>
+                            onQueueOrder({
+                              kind: 'build_orbital',
+                              bodyId: body.id,
+                              slotIndex: slot.slotIndex,
+                              module: mod.id,
+                            })
+                          }
+                        >
+                          {!techOk ? <Lock className="size-3" /> : `${mod.buildMonths}m`}
+                        </Button>
+                      </div>
+                    );
+                  })}
+
+                  {/* Saved custom orbital station designs */}
+                  {state.stationDesigns.filter((d) => d.chassis === 'orbital').length > 0 && (
+                    <div className="pt-1.5 border-t border-line flex flex-col gap-1">
+                      <span className="zk-label">Custom Templates</span>
+                      {state.stationDesigns
+                        .filter((d) => d.chassis === 'orbital')
+                        .map((d) => {
+                          const modKey = d.mappedModule as typeof ORBITAL_MODULE_LIST[number]['id'];
+                          const afford = canAfford(player.resources, d.cost);
+                          return (
+                            <div
+                              key={d.id}
+                              className="rounded-sm border border-signal/35 bg-signal/8 px-2 py-1.5 flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <StationRoleIcon role={d.roleIcon} size={12} className="text-signal" />
+                                  <span className="text-[11px] font-medium text-ink truncate">{d.name}</span>
+                                </div>
+                                <ResourceCostStrip cost={d.cost} resources={player.resources} iconSize={10} />
+                              </div>
+                              <Button
+                                size="xs"
+                                variant={afford ? 'primary' : 'secondary'}
+                                disabled={!afford}
+                                onClick={() =>
+                                  onQueueOrder({
+                                    kind: 'build_orbital',
+                                    bodyId: body.id,
+                                    slotIndex: slot.slotIndex,
+                                    module: modKey,
+                                    roleIcon: d.roleIcon,
+                                    designName: d.name,
+                                  })
+                                }
+                              >
+                                Build
+                              </Button>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="flex flex-col gap-2">
+                  {slot.module && (
+                    <div className="flex items-center gap-2 p-2 rounded-sm border border-line bg-fill-1">
+                      <StationRoleIcon role={slot.roleIcon ?? slot.module} size={16} className="text-accent" />
+                      <ResourceFlowStrip
+                        inputs={ORBITAL_MODULES[slot.module].inputs}
+                        outputs={ORBITAL_MODULES[slot.module].outputs}
+                        research={ORBITAL_MODULES[slot.module].research}
+                      />
+                    </div>
+                  )}
+                  {hasShipyard && slot.module === 'orbital_shipyard' && slot.ownerFactionId === player.id && (
+                    <div className="flex flex-col gap-1">
+                      <span className="zk-label">Zero-G Shipyard</span>
+                      {SHIP_CLASS_LIST.filter((s) => !s.canEnterAtmosphere && !s.isFtl).map((ship) => {
+                        const gate = canBuildShipAtBody(ship.id, body, player.id);
+                        const afford = canAfford(player.resources, ship.cost);
+                        return (
+                          <div
+                            key={ship.id}
+                            className="rounded-sm border border-line bg-fill-1 px-2 py-1.5 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-[11px] font-medium text-ink">{ship.label}</span>
+                                <Badge tone="signal" variant="soft">{getHullBadge(ship.id)}</Badge>
+                              </div>
+                              <ResourceCostStrip cost={ship.cost} resources={player.resources} iconSize={10} />
+                            </div>
+                            <Button
+                              size="xs"
+                              variant={gate.allowed && afford ? 'primary' : 'secondary'}
+                              disabled={!gate.allowed || !afford}
+                              onClick={() =>
+                                onQueueOrder({
+                                  kind: 'build_ship',
+                                  bodyId: body.id,
+                                  shipClass: ship.id,
+                                })
+                              }
+                            >
+                              {ship.buildMonths}m
+                            </Button>
+                          </div>
+                        );
+                      })}
+                      {/* Saved custom orbital ship designs */}
+                      {state.shipDesigns
+                        .filter((d) => !d.canEnterAtmosphere && !d.isFtl)
+                        .map((d) => {
+                          const gate = canBuildShipAtBody(d.hullId, body, player.id);
+                          const afford = canAfford(player.resources, d.cost);
+                          const buildMonths = SHIP_CLASSES[d.hullId].buildMonths;
+                          return (
+                            <div
+                              key={d.id}
+                              className="rounded-sm border border-signal/35 bg-signal/8 px-2 py-1.5 flex items-center justify-between gap-2"
+                            >
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="text-[11px] font-medium text-ink truncate">{d.name}</span>
+                                  <Badge tone="signal" variant="soft">{d.badge}</Badge>
+                                </div>
+                                <ResourceCostStrip cost={d.cost} resources={player.resources} iconSize={10} />
+                              </div>
+                              <Button
+                                size="xs"
+                                variant={gate.allowed && afford ? 'primary' : 'secondary'}
+                                disabled={!gate.allowed || !afford}
+                                onClick={() =>
+                                  onQueueOrder({
+                                    kind: 'build_ship',
+                                    bodyId: body.id,
+                                    shipClass: d.hullId,
+                                    designId: d.id,
+                                  })
+                                }
+                              >
+                                {buildMonths}m
+                              </Button>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  )}
+                  {slot.module === 'ftl_drydock' && slot.ownerFactionId === player.id && (
+                    <div className="flex flex-col gap-1">
+                      <span className="zk-label">FTL Mega-Drydock</span>
+                      <div className="rounded-sm border border-accent/45 bg-accent/10 px-2 py-1.5 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[11px] font-medium text-ink">{SHIP_CLASSES.ftl_vessel.label}</span>
+                            <Badge tone="accent" variant="soft">FTL ONLY</Badge>
+                          </div>
+                          <ResourceCostStrip cost={SHIP_CLASSES.ftl_vessel.cost} resources={player.resources} iconSize={10} />
+                        </div>
+                        <Button
+                          size="xs"
+                          variant={
+                            !player.ftlProject && canAfford(player.resources, SHIP_CLASSES.ftl_vessel.cost)
+                              ? 'accent'
+                              : 'secondary'
+                          }
+                          disabled={
+                            Boolean(player.ftlProject) || !canAfford(player.resources, SHIP_CLASSES.ftl_vessel.cost)
+                          }
+                          onClick={() =>
+                            onQueueOrder({
+                              kind: 'start_ftl_vessel',
+                              bodyId: body.id,
+                            })
+                          }
+                        >
+                          {player.ftlProject
+                            ? `${player.ftlProject.monthsRemaining}m`
+                            : `${SHIP_CLASSES.ftl_vessel.buildMonths}m`}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          );
+        })()}
+
+        {selection.kind === 'aerostat' && (() => {
+          const slot = body.aerostatSlots[selection.slotIndex];
+          if (!slot) return null;
+          const isOpen = access.canAerostat && !slot.ownerFactionId && !slot.construction;
+          const customAeroDesigns = state.stationDesigns.filter((d) => d.chassis === 'aerostat');
+          return (
+            <div className="flex flex-col gap-1">
+              {isOpen ? (
+                <>
+                  {AEROSTAT_MODULE_LIST.map((mod) => {
+                    const afford = canAfford(player.resources, mod.cost);
+                    return (
+                      <div
+                        key={mod.id}
+                        className="rounded-sm border border-line bg-fill-1 px-2 py-1.5 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0 flex flex-col gap-0.5">
+                          <div className="flex items-center gap-1.5">
+                            <StationRoleIcon role={mod.id} size={12} className="text-signal" />
+                            <span className="text-[11px] font-medium text-ink truncate">{mod.label}</span>
+                          </div>
+                          <ResourceCostStrip cost={mod.cost} resources={player.resources} iconSize={10} />
+                          <ResourceFlowStrip inputs={mod.inputs} outputs={mod.outputs} research={mod.research} iconSize={10} />
+                        </div>
+                        <Button
+                          size="xs"
+                          variant={afford ? 'accent' : 'secondary'}
+                          disabled={!afford}
+                          onClick={() =>
+                            onQueueOrder({
+                              kind: 'build_aerostat',
+                              bodyId: body.id,
+                              slotIndex: slot.slotIndex,
+                              module: mod.id,
+                            })
+                          }
+                        >
+                          {mod.buildMonths}m
+                        </Button>
+                      </div>
+                    );
+                  })}
+                  {customAeroDesigns.length > 0 && (
+                    <div className="pt-1.5 border-t border-line flex flex-col gap-1">
+                      <span className="zk-label">Custom Templates</span>
+                      {customAeroDesigns.map((d) => {
+                        const modKey = d.mappedModule as typeof AEROSTAT_MODULE_LIST[number]['id'];
+                        const afford = canAfford(player.resources, d.cost);
+                        return (
+                          <div
+                            key={d.id}
+                            className="rounded-sm border border-signal/35 bg-signal/8 px-2 py-1.5 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <StationRoleIcon role={d.roleIcon} size={12} className="text-signal" />
+                                <span className="text-[11px] font-medium text-ink truncate">{d.name}</span>
+                              </div>
+                              <ResourceCostStrip cost={d.cost} resources={player.resources} iconSize={10} />
+                            </div>
+                            <Button
+                              size="xs"
+                              variant={afford ? 'primary' : 'secondary'}
+                              disabled={!afford}
+                              onClick={() =>
+                                onQueueOrder({
+                                  kind: 'build_aerostat',
+                                  bodyId: body.id,
+                                  slotIndex: slot.slotIndex,
+                                  module: modKey,
+                                  roleIcon: d.roleIcon,
+                                  designName: d.name,
+                                })
+                              }
+                            >
+                              Build
+                            </Button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              ) : slot.module ? (
+                <div className="flex items-center gap-2 p-2 rounded-sm border border-line bg-fill-1">
+                  <StationRoleIcon role={slot.roleIcon ?? slot.module} size={16} className="text-signal" />
+                  <ResourceFlowStrip
+                    inputs={AEROSTAT_MODULES[slot.module].inputs}
+                    outputs={AEROSTAT_MODULES[slot.module].outputs}
+                    research={AEROSTAT_MODULES[slot.module].research}
+                  />
+                </div>
+              ) : (
+                <div className="text-[11px] text-ink-3 font-mono py-2 text-center">
+                  {access.aerostatLockReason || 'Locked'}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
+        {selection.kind === 'fleets' && (() => {
+          const selected = state.fleets.filter((f) => selection.fleetIds.includes(f.id));
+          return (
+            <div className="flex flex-col gap-1.5">
+              {selected.map((fl) => (
+                <div
+                  key={fl.id}
+                  className="rounded-sm border border-line bg-fill-1 px-2 py-1.5 flex items-center justify-between gap-2 text-[10.5px]"
+                >
+                  <div className="min-w-0">
+                    <div className="font-medium text-ink truncate">{fl.name}</div>
+                    <div className="font-mono text-[9.5px] text-ink-3">
+                      {fl.targetBodyId
+                        ? `→ ${bodyById[fl.targetBodyId]?.name} (${fl.transitMonthsRemaining}m)`
+                        : bodyById[fl.bodyId]?.name}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 font-mono text-[9.5px] shrink-0">
+                    <span className="inline-flex items-center gap-0.5 text-ok"><Heart className="size-2.5" />{fl.hull}</span>
+                    <span className="inline-flex items-center gap-0.5 text-danger"><Swords className="size-2.5" />{fl.attack}</span>
+                    <span className="inline-flex items-center gap-0.5 text-accent"><Gauge className="size-2.5" />{fl.waypoints.length}</span>
+                  </div>
+                </div>
+              ))}
+              <div className="font-mono text-[9.5px] text-ink-3 text-center pt-0.5">
+                RMB Move · Shift+RMB Chain Waypoint
+              </div>
+            </div>
+          );
+        })()}
+      </div>
+    </section>
+  );
+}

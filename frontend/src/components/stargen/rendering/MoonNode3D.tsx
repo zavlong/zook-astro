@@ -79,7 +79,7 @@ export const MoonNode3D: React.FC<{
   onHoverBody: (body: HoveredSystemBody | null) => void;
   onSelectEntity: (entity: SelectedMapEntity) => void;
   onTrackEntity: (entity: SelectedMapEntity) => void;
-  onRightClickEntity?: (entity: SelectedMapEntity) => void;
+  onRightClickEntity?: (entity: SelectedMapEntity, opts?: { shiftKey?: boolean }) => void;
   claimInfo?: PlanetClaimInfo | null;
 }> = ({
   m,
@@ -569,7 +569,7 @@ export const MoonNode3D: React.FC<{
             if (!onRightClickEntity) return;
             e.stopPropagation();
             e.nativeEvent?.preventDefault?.();
-            if ((e.delta ?? 0) <= 10) onRightClickEntity(mEnt);
+            if ((e.delta ?? 0) <= 10) onRightClickEntity(mEnt, { shiftKey: Boolean(e.shiftKey) });
           }}
         />
         {(cloudAtlasHandle ?? cloudFallbackHandle) && (
@@ -608,7 +608,7 @@ export const MoonNode3D: React.FC<{
             if (!onRightClickEntity) return;
             e.stopPropagation();
             e.nativeEvent?.preventDefault?.();
-            if ((e.delta ?? 0) <= 10) onRightClickEntity(mEnt);
+            if ((e.delta ?? 0) <= 10) onRightClickEntity(mEnt, { shiftKey: Boolean(e.shiftKey) });
           }}
         >
           <meshBasicMaterial transparent opacity={0} colorWrite={false} depthWrite={false} />

@@ -131,10 +131,11 @@ const ShipNode3D: React.FC<{
   );
 
   // Use LineSegments of alternating dash pairs (LineDashedMaterial crashes r174 WebGPU).
+  // Supports up to 6 chained legs (active queued leg + 5 Shift+Right-click waypoints).
+  const MAX_CHAIN_LEGS = 6;
   const queuedArcLine = useMemo(() => {
     const geo = new THREE.BufferGeometry();
-    // ARC_SAMPLES segments -> every 2nd segment drawn (ARC_SAMPLES * 2 vertices max)
-    const positions = new Float32Array(ARC_SAMPLES * 2 * 3);
+    const positions = new Float32Array(MAX_CHAIN_LEGS * ARC_SAMPLES * 2 * 3);
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     return new THREE.LineSegments(geo, queuedArcMat);
   }, [queuedArcMat]);
@@ -260,28 +261,57 @@ const ShipNode3D: React.FC<{
       shipWorldZ = originW.z + oz;
     }
 
-    // Dashed preview trajectory arc for queued move orders (right-click destination)
+    // Dashed preview trajectory chain for queued move orders & Shift+Right-click waypoints
+    const legTargets: Array<{ fromPos: THREE.Vector3; toKey: string }> = [];
+    const extraWps = ship.waypointBodyKeys ?? [];
+    let prevLegStart: THREE.Vector3 | null = null;
     if (!ship.targetBodyKey && ship.queuedTargetBodyKey) {
-      const qTargetW = originStore.getBodyWorldPos(ship.queuedTargetBodyKey);
-      if (qTargetW) {
+      legTargets.push({ fromPos: grp.position.clone(), toKey: ship.queuedTargetBodyKey });
+      const firstW = originStore.getBodyWorldPos(ship.queuedTargetBodyKey);
+      if (firstW) {
+        const fRel = computeCameraRelativeF64(firstW, camW, tmpTargetRel.current);
+        prevLegStart = new THREE.Vector3(fRel.dx, fRel.dy, fRel.dz);
+      }
+    } else if (ship.targetBodyKey) {
+      const destW = originStore.getBodyWorldPos(ship.targetBodyKey);
+      if (destW) {
+        const dRel = computeCameraRelativeF64(destW, camW, tmpTargetRel.current);
+        prevLegStart = new THREE.Vector3(dRel.dx, dRel.dy, dRel.dz);
+      }
+    }
+    if (prevLegStart && extraWps.length > 0) {
+      for (const wpKey of extraWps) {
+        if (legTargets.length >= MAX_CHAIN_LEGS) break;
+        const wpW = originStore.getBodyWorldPos(wpKey);
+        if (!wpW) continue;
+        legTargets.push({ fromPos: prevLegStart, toKey: wpKey });
+        const wpRel = computeCameraRelativeF64(wpW, camW, tmpTargetRel.current);
+        prevLegStart = new THREE.Vector3(wpRel.dx, wpRel.dy, wpRel.dz);
+      }
+    }
+
+    if (legTargets.length > 0) {
+      const qAttr = queuedArcLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const evalBez = (u: number, out: THREE.Vector3) => {
+        const inv = 1 - u;
+        out.set(
+          inv * inv * p0.current.x + 2 * inv * u * p1.current.x + u * u * p2.current.x,
+          inv * inv * p0.current.y + 2 * inv * u * p1.current.y + u * u * p2.current.y,
+          inv * inv * p0.current.z + 2 * inv * u * p1.current.z + u * u * p2.current.z
+        );
+      };
+      let vertIdx = 0;
+      const aPt = pos.current;
+      const bPt = nextPos.current;
+      for (const leg of legTargets) {
+        const qTargetW = originStore.getBodyWorldPos(leg.toKey);
+        if (!qTargetW) continue;
         const tRel = computeCameraRelativeF64(qTargetW, camW, tmpTargetRel.current);
-        p0.current.copy(grp.position);
+        p0.current.copy(leg.fromPos);
         p2.current.set(tRel.dx, tRel.dy, tRel.dz);
         const span = p0.current.distanceTo(p2.current);
         p1.current.addVectors(p0.current, p2.current).multiplyScalar(0.5);
         p1.current.y += Math.max(0.8, span * 0.18);
-        const qAttr = queuedArcLine.geometry.getAttribute('position') as THREE.BufferAttribute;
-        const evalBez = (u: number, out: THREE.Vector3) => {
-          const inv = 1 - u;
-          out.set(
-            inv * inv * p0.current.x + 2 * inv * u * p1.current.x + u * u * p2.current.x,
-            inv * inv * p0.current.y + 2 * inv * u * p1.current.y + u * u * p2.current.y,
-            inv * inv * p0.current.z + 2 * inv * u * p1.current.z + u * u * p2.current.z
-          );
-        };
-        let vertIdx = 0;
-        const aPt = pos.current;
-        const bPt = nextPos.current;
         for (let i = 0; i < ARC_SAMPLES; i += 2) {
           const u0 = i / ARC_SAMPLES;
           const u1 = Math.min(1, (i + 1.15) / ARC_SAMPLES);
@@ -290,12 +320,10 @@ const ShipNode3D: React.FC<{
           qAttr.setXYZ(vertIdx++, aPt.x, aPt.y, aPt.z);
           qAttr.setXYZ(vertIdx++, bPt.x, bPt.y, bPt.z);
         }
-        qAttr.needsUpdate = true;
-        queuedArcLine.geometry.setDrawRange(0, vertIdx);
-        queuedArcLine.visible = true;
-      } else {
-        queuedArcLine.visible = false;
       }
+      qAttr.needsUpdate = true;
+      queuedArcLine.geometry.setDrawRange(0, vertIdx);
+      queuedArcLine.visible = vertIdx > 0;
     } else {
       queuedArcLine.visible = false;
     }

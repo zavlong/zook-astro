@@ -1,0 +1,365 @@
+/**
+ * Zook Astro: Early Space Age — Real Year-2000 Empire Presets, Traits,
+ * Ship Module Catalog & Station/Aerostat Bay Designer Calculators
+ *
+ * Pure headless data & formula module (zero React, zero DOM, zero Three.js).
+ */
+
+import { SHIP_CLASSES } from './catalog';
+import type {
+  AerostatModuleType,
+  EmpirePresetDef,
+  EmpireTraitDef,
+  GameResourceKey,
+  OrbitalModuleType,
+  ResourceMap,
+  ShipClassId,
+  ShipDesign,
+  ShipModuleDef,
+  ShipSlotCategory,
+  StationBayDef,
+  StationBayId,
+  StationChassis,
+  StationDesign,
+} from './types';
+
+export const EMPIRE_TRAITS: readonly EmpireTraitDef[] = [
+  { id: 'launch_heritage', label: 'Launch Heritage', statLabel: '-15% Ship Tax' },
+  { id: 'semiconductor_cluster', label: 'Fab Cluster', statLabel: '+12% Electronics' },
+  { id: 'deep_crust_refining', label: 'Deep Refining', statLabel: '+12% Extraction' },
+  { id: 'orbital_finance', label: 'Orbital Finance', statLabel: '+12% R&D & Buyout' },
+  { id: 'closed_loop_agronomy', label: 'Closed Agronomy', statLabel: '+15% Food & Organics' },
+  { id: 'cryo_engineering', label: 'Cryo Engineering', statLabel: '+15% Ice & Noble Gas' },
+];
+
+export const EMPIRE_TRAIT_BY_ID: Record<string, EmpireTraitDef> = Object.fromEntries(
+  EMPIRE_TRAITS.map((t) => [t.id, t])
+);
+
+export const EMPIRE_PRESETS: readonly EmpirePresetDef[] = [
+  {
+    id: 'usa',
+    name: 'United States',
+    shortName: 'USA',
+    colorHex: '#4fa8ff',
+    secondaryColorHex: '#e05a68',
+    emblem: 'eagle',
+    traits: ['launch_heritage', 'semiconductor_cluster'],
+    startingCities: [
+      { name: 'Houston', district: 'spaceport' },
+      { name: 'New York', district: 'urban_research' },
+      { name: 'Chicago', district: 'alloys' },
+      { name: 'Los Angeles', district: 'energy' },
+      { name: 'Atlanta', district: 'extraction' },
+    ],
+  },
+  {
+    id: 'eu',
+    name: 'European Union',
+    shortName: 'EU',
+    colorHex: '#5b8cff',
+    secondaryColorHex: '#f5cb4c',
+    emblem: 'stars',
+    traits: ['orbital_finance', 'closed_loop_agronomy'],
+    startingCities: [
+      { name: 'Paris', district: 'urban_research' },
+      { name: 'Frankfurt/Ruhr', district: 'alloys' },
+      { name: 'London', district: 'energy' },
+    ],
+  },
+  {
+    id: 'rus',
+    name: 'Russia',
+    shortName: 'RUS',
+    colorHex: '#f5b84c',
+    secondaryColorHex: '#d9534f',
+    emblem: 'bear',
+    traits: ['deep_crust_refining', 'launch_heritage'],
+    startingCities: [
+      { name: 'Moscow', district: 'urban_research' },
+      { name: 'Yekaterinburg', district: 'extraction' },
+      { name: 'Novosibirsk', district: 'energy' },
+    ],
+  },
+  {
+    id: 'chn',
+    name: 'China',
+    shortName: 'CHN',
+    colorHex: '#ef5350',
+    secondaryColorHex: '#ffd54f',
+    emblem: 'dragon',
+    traits: ['deep_crust_refining', 'semiconductor_cluster'],
+    startingCities: [
+      { name: 'Beijing', district: 'urban_research' },
+      { name: 'Shanghai', district: 'alloys' },
+      { name: 'Chongqing', district: 'extraction' },
+    ],
+  },
+  {
+    id: 'jpn',
+    name: 'Japan',
+    shortName: 'JPN',
+    colorHex: '#4fd6a2',
+    secondaryColorHex: '#f8fafc',
+    emblem: 'sun',
+    traits: ['semiconductor_cluster', 'cryo_engineering'],
+    startingCities: [
+      { name: 'Tokyo', district: 'urban_research' },
+      { name: 'Osaka', district: 'electronics' },
+    ],
+  },
+  {
+    id: 'ind',
+    name: 'India',
+    shortName: 'IND',
+    colorHex: '#fb923c',
+    secondaryColorHex: '#34d399',
+    emblem: 'chakra',
+    traits: ['closed_loop_agronomy', 'launch_heritage'],
+    startingCities: [
+      { name: 'Bengaluru', district: 'urban_research' },
+      { name: 'Mumbai', district: 'extraction' },
+    ],
+  },
+];
+
+export const SHIP_SLOT_CATEGORIES: readonly ShipSlotCategory[] = [
+  'propulsion',
+  'power',
+  'cargo',
+  'sensors',
+  'weapons',
+];
+
+export const SHIP_MODULES: readonly ShipModuleDef[] = [
+  // Propulsion
+  { id: 'chem_bell', category: 'propulsion', label: 'Methalox Bell', cost: { alloys: 4 }, upkeep: { ice: 0.4 }, hullBonus: 0, attackBonus: 0, defenseBonus: 0, speedBonus: 0 },
+  { id: 'ion_hall', category: 'propulsion', label: 'Hall Ion Thruster', cost: { alloys: 6, electronics: 5 }, upkeep: { energy: 0.5 }, hullBonus: 0, attackBonus: 0, defenseBonus: 1, speedBonus: 0.3 },
+  { id: 'ntr_core', category: 'propulsion', label: 'Nuclear Thermal', cost: { alloys: 12, actinides: 4 }, upkeep: { ice: 0.8, actinides: 0.2 }, hullBonus: 10, attackBonus: 2, defenseBonus: 0, speedBonus: 0.55 },
+  // Power
+  { id: 'pv_wing', category: 'power', label: 'Solar Wings', cost: { silicates: 4, electronics: 2 }, upkeep: {}, hullBonus: 0, attackBonus: 0, defenseBonus: 0, speedBonus: 0 },
+  { id: 'rtg_array', category: 'power', label: 'RTG Core', cost: { alloys: 4, actinides: 2 }, upkeep: { actinides: 0.1 }, hullBonus: 5, attackBonus: 0, defenseBonus: 1, speedBonus: 0 },
+  { id: 'fission_bus', category: 'power', label: 'Compact Fission', cost: { alloys: 10, actinides: 5, electronics: 4 }, upkeep: { actinides: 0.25 }, hullBonus: 12, attackBonus: 4, defenseBonus: 2, speedBonus: 0.15 },
+  // Cargo / Habitat
+  { id: 'payload_pod', category: 'cargo', label: 'Light Payload', cost: { alloys: 3, polymers: 2 }, upkeep: {}, hullBonus: 5, attackBonus: 0, defenseBonus: 0, speedBonus: 0 },
+  { id: 'hab_ring', category: 'cargo', label: 'Crew Habitat', cost: { alloys: 8, polymers: 6, food: 4 }, upkeep: { food: 0.4 }, hullBonus: 20, attackBonus: 0, defenseBonus: 3, speedBonus: -0.05 },
+  { id: 'cryo_bay', category: 'cargo', label: 'Cryo Cargo Bay', cost: { alloys: 10, polymers: 5, ice: 4 }, upkeep: { energy: 0.3 }, hullBonus: 18, attackBonus: 0, defenseBonus: 2, speedBonus: -0.05 },
+  // Sensors
+  { id: 'optical_mast', category: 'sensors', label: 'Optical Mast', cost: { electronics: 3 }, upkeep: {}, hullBonus: 0, attackBonus: 1, defenseBonus: 0, speedBonus: 0 },
+  { id: 'lidar_suite', category: 'sensors', label: 'LIDAR & SAR', cost: { electronics: 6, lanthanides: 2 }, upkeep: { energy: 0.2 }, hullBonus: 0, attackBonus: 3, defenseBonus: 2, speedBonus: 0 },
+  { id: 'deep_relay', category: 'sensors', label: 'Deep-Space Array', cost: { electronics: 10, lanthanides: 4 }, upkeep: { energy: 0.4 }, hullBonus: 0, attackBonus: 4, defenseBonus: 4, speedBonus: 0.1 },
+  // Armor / Weapons
+  { id: 'whipple_plate', category: 'weapons', label: 'Whipple Shield', cost: { alloys: 4, polymers: 2 }, upkeep: {}, hullBonus: 12, attackBonus: 0, defenseBonus: 3, speedBonus: 0 },
+  { id: 'ciws_turret', category: 'weapons', label: 'Railgun CIWS', cost: { alloys: 8, electronics: 5 }, upkeep: { metals: 0.3 }, hullBonus: 6, attackBonus: 9, defenseBonus: 4, speedBonus: 0 },
+  { id: 'torpedo_rack', category: 'weapons', label: 'Kinetic Missiles', cost: { alloys: 12, electronics: 6, actinides: 3 }, upkeep: { metals: 0.5 }, hullBonus: 8, attackBonus: 18, defenseBonus: 3, speedBonus: -0.05 },
+];
+
+export const SHIP_MODULES_BY_CATEGORY: Record<ShipSlotCategory, ShipModuleDef[]> = {
+  propulsion: SHIP_MODULES.filter((m) => m.category === 'propulsion'),
+  power: SHIP_MODULES.filter((m) => m.category === 'power'),
+  cargo: SHIP_MODULES.filter((m) => m.category === 'cargo'),
+  sensors: SHIP_MODULES.filter((m) => m.category === 'sensors'),
+  weapons: SHIP_MODULES.filter((m) => m.category === 'weapons'),
+};
+
+export const STATION_BAYS: readonly StationBayDef[] = [
+  {
+    id: 'propellant_depot',
+    label: 'Propellant Depot',
+    allowedChassis: ['orbital', 'aerostat'],
+    cost: { alloys: 16, polymers: 8, ice: 8 },
+    upkeep: { energy: 1 },
+    outputs: { ice: 5, gas: 2 },
+    research: 0,
+    orbitalModule: 'propellant_depot',
+    aerostatModule: 'volatile_refinery',
+  },
+  {
+    id: 'solar_radiator',
+    label: 'Solar/Radiator Array',
+    allowedChassis: ['orbital', 'aerostat'],
+    cost: { alloys: 14, silicates: 10, electronics: 6 },
+    upkeep: {},
+    outputs: { energy: 6 },
+    research: 2,
+    orbitalModule: 'trade_hub',
+    aerostatModule: 'solar_research',
+  },
+  {
+    id: 'orbital_shipyard',
+    label: 'Orbital Shipyard',
+    allowedChassis: ['orbital'],
+    cost: { alloys: 32, electronics: 16, polymers: 12 },
+    upkeep: { energy: 2, metals: 2 },
+    outputs: { alloys: 2 },
+    research: 1,
+    orbitalModule: 'orbital_shipyard',
+  },
+  {
+    id: 'sensor_relay',
+    label: 'Sensor/Relay',
+    allowedChassis: ['orbital', 'aerostat'],
+    cost: { alloys: 12, electronics: 12 },
+    upkeep: { energy: 1 },
+    outputs: { energy: 1 },
+    research: 6,
+    orbitalModule: 'sensor_relay',
+    aerostatModule: 'solar_research',
+  },
+  {
+    id: 'gas_scoop',
+    label: 'Gas/Magnetosphere Scoop',
+    allowedChassis: ['orbital', 'aerostat'],
+    cost: { alloys: 22, polymers: 14, electronics: 12 },
+    upkeep: { energy: 2 },
+    outputs: { gas: 6, nobleGases: 2.2 },
+    research: 1,
+    orbitalModule: 'propellant_depot',
+    aerostatModule: 'noble_harvester',
+  },
+  {
+    id: 'hydroponics',
+    label: 'Hydroponics',
+    allowedChassis: ['orbital', 'aerostat'],
+    cost: { alloys: 12, polymers: 10, organics: 6 },
+    upkeep: { ice: 1, energy: 1 },
+    outputs: { food: 6, organics: 2 },
+    research: 1,
+    orbitalModule: 'trade_hub',
+    aerostatModule: 'gas_skimmer',
+  },
+];
+
+export const STATION_BAY_BY_ID: Record<StationBayId, StationBayDef> = Object.fromEntries(
+  STATION_BAYS.map((b) => [b.id, b])
+) as Record<StationBayId, StationBayDef>;
+
+function addCostMap(target: Partial<ResourceMap>, src: Partial<ResourceMap>): void {
+  for (const [k, v] of Object.entries(src)) {
+    const key = k as GameResourceKey;
+    if (typeof v === 'number' && v > 0) {
+      target[key] = Math.round(((target[key] ?? 0) + v) * 100) / 100;
+    }
+  }
+}
+
+export function getHullBadge(hullId: ShipClassId): 'ATMO' | 'ORBITAL' | 'FTL ONLY' {
+  const def = SHIP_CLASSES[hullId];
+  if (def.isFtl) return 'FTL ONLY';
+  if (def.canEnterAtmosphere) return 'ATMO';
+  return 'ORBITAL';
+}
+
+export function computeShipDesignStats(
+  hullId: ShipClassId,
+  modules: Record<ShipSlotCategory, string>,
+  name: string,
+  id = `ship-${hullId}`
+): ShipDesign {
+  const hull = SHIP_CLASSES[hullId];
+  const cost: Partial<ResourceMap> = {};
+  const upkeep: Partial<ResourceMap> = {};
+  addCostMap(cost, hull.cost);
+
+  let maxHull = hull.maxHull;
+  let attack = hull.attack;
+  let defense = hull.defense;
+  let speed = hull.transitSpeedTiersPerMonth;
+
+  for (const cat of SHIP_SLOT_CATEGORIES) {
+    const mod = SHIP_MODULES.find((m) => m.id === modules[cat]);
+    if (!mod) continue;
+    addCostMap(cost, mod.cost);
+    addCostMap(upkeep, mod.upkeep);
+    maxHull += mod.hullBonus;
+    attack += mod.attackBonus;
+    defense += mod.defenseBonus;
+    speed += mod.speedBonus;
+  }
+
+  return {
+    id,
+    name: name.trim() || `${hull.label} Mk I`,
+    hullId,
+    modules: { ...modules },
+    cost,
+    upkeep,
+    maxHull: Math.max(10, Math.round(maxHull)),
+    attack: Math.max(1, Math.round(attack)),
+    defense: Math.max(1, Math.round(defense)),
+    speed: Math.max(0.4, Math.round(speed * 100) / 100),
+    badge: getHullBadge(hullId),
+    canEnterAtmosphere: hull.canEnterAtmosphere,
+    isFtl: hull.isFtl,
+  };
+}
+
+export function computeStationDesignStats(
+  chassis: StationChassis,
+  bays: StationBayId[],
+  name: string,
+  id = `stn-${chassis}-${bays[0] ?? 'relay'}`
+): StationDesign {
+  const cost: Partial<ResourceMap> = {};
+  const upkeep: Partial<ResourceMap> = {};
+  const outputs: Partial<ResourceMap> = {};
+  let research = 0;
+
+  const validBays = bays.filter((b) => STATION_BAY_BY_ID[b]?.allowedChassis.includes(chassis));
+  const safeBays: StationBayId[] = validBays.length > 0 ? validBays : ['sensor_relay'];
+
+  for (const bayId of safeBays) {
+    const bay = STATION_BAY_BY_ID[bayId];
+    addCostMap(cost, bay.cost);
+    addCostMap(upkeep, bay.upkeep);
+    addCostMap(outputs, bay.outputs);
+    research += bay.research;
+  }
+
+  const roleIcon: StationBayId = safeBays.includes('orbital_shipyard')
+    ? 'orbital_shipyard'
+    : safeBays[0];
+  const primaryBay = STATION_BAY_BY_ID[roleIcon];
+  const mappedModule: OrbitalModuleType | AerostatModuleType =
+    chassis === 'orbital'
+      ? primaryBay.orbitalModule ?? 'sensor_relay'
+      : primaryBay.aerostatModule ?? 'gas_skimmer';
+
+  return {
+    id,
+    name: name.trim() || primaryBay.label,
+    chassis,
+    bays: safeBays,
+    roleIcon,
+    cost,
+    upkeep,
+    outputs,
+    research,
+    mappedModule,
+  };
+}
+
+export function createDefaultShipDesigns(): ShipDesign[] {
+  return [
+    computeShipDesignStats(
+      'shuttle',
+      { propulsion: 'chem_bell', power: 'pv_wing', cargo: 'payload_pod', sensors: 'optical_mast', weapons: 'whipple_plate' },
+      'Orbital Shuttle Mk I',
+      'design-shuttle-mk1'
+    ),
+    computeShipDesignStats(
+      'corvette',
+      { propulsion: 'ion_hall', power: 'rtg_array', cargo: 'cryo_bay', sensors: 'lidar_suite', weapons: 'ciws_turret' },
+      'Escort Corvette Mk I',
+      'design-corvette-mk1'
+    ),
+  ];
+}
+
+export function createDefaultStationDesigns(): StationDesign[] {
+  return [
+    computeStationDesignStats('orbital', ['sensor_relay', 'solar_radiator'], 'Relay Outpost', 'stn-relay-default'),
+    computeStationDesignStats('orbital', ['orbital_shipyard', 'propellant_depot'], 'Zero-G Drydock', 'stn-yard-default'),
+    computeStationDesignStats('aerostat', ['gas_scoop', 'solar_radiator'], 'Cloud-Deck Skimmer', 'stn-aero-default'),
+  ];
+}

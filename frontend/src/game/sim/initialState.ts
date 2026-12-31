@@ -1,20 +1,42 @@
 /**
  * Zook Astro: Early Space Age — Initial Year 2000 Campaign Factory
  *
- * Seeds Earth with realistic multi-faction starting Voronoi districts and a
- * shared LEO orbital zone so players immediately see orbital control shares,
- * Act I habitability gating, and Earth's strategic depletion curve.
+ * Uses real Year-2000 nations/blocs (USA, EU, RUS, CHN, JPN, IND) anchored to
+ * exact Earth Voronoi cities with shared LEO orbital presence, Act I habitability
+ * gating, and Earth's strategic depletion curve.
  */
 
 import type { RealisticStarSystemResult } from '../../core/data/starSystemData';
+import {
+  createDefaultShipDesigns,
+  createDefaultStationDesigns,
+  EMPIRE_PRESETS,
+} from './designerCatalog';
 import { emptyResourceMap, recalculateOrbitalControlShares, runMonthlyEconomy } from './economyTick';
-import type { FactionState, GameState, TickMode } from './types';
+import type {
+  EmpireEmblemId,
+  EmpireTraitId,
+  FactionState,
+  GameState,
+  TickMode,
+} from './types';
 import { adaptStarSystemToGameWorld, buildSolSystemModel } from './worldCoreAdapter';
+
+export interface CustomEmpireSetup {
+  presetId?: string;
+  name?: string;
+  shortName?: string;
+  colorHex?: string;
+  secondaryColorHex?: string;
+  emblem?: EmpireEmblemId;
+  traits?: EmpireTraitId[];
+}
 
 export interface CreateGameOptions {
   seed?: number;
   tickMode?: TickMode;
   customSystem?: RealisticStarSystemResult;
+  playerEmpire?: CustomEmpireSetup;
 }
 
 export function createInitialGameState(options: CreateGameOptions = {}): GameState {
@@ -23,146 +45,105 @@ export function createInitialGameState(options: CreateGameOptions = {}): GameSta
   const starSystem = options.customSystem ?? buildSolSystemModel();
   const world = adaptStarSystemToGameWorld(starSystem, seed);
 
-  const player: FactionState = {
-    id: 'terran_coalition',
-    name: 'Terran Coalition',
-    shortName: 'TRC',
-    colorHex: '#58c4ff',
-    isPlayer: true,
-    resources: {
-      ...emptyResourceMap(),
-      ice: 95,
-      gas: 55,
-      organics: 75,
-      silicates: 95,
-      metals: 95,
-      energy: 110,
-      food: 85,
-      polymers: 55,
-      alloys: 85,
-      electronics: 60,
-      actinides: 26,
-      lanthanides: 36,
-      nobleGases: 18,
-    },
-    netFlow: emptyResourceMap(),
-    shippingTaxLastMonth: { ice: 0, energy: 0 },
-    unlockedTechs: [],
-    activeTech: { techId: 'lunar_isru', progress: 0, cost: 65 },
-    researchPerMonth: 12,
-    diplomacy: {
-      eurasian_directorate: { trust: 48, treatyActive: false, blockaded: false },
-      pacific_syndicate: { trust: 52, treatyActive: false, blockaded: false },
-    },
-    buyoutPressure: {
-      eurasian_directorate: 0,
-      pacific_syndicate: 0,
-    },
-    ftlProject: null,
-  };
+  const playerPresetId = options.playerEmpire?.presetId ?? 'usa';
 
-  const eurasia: FactionState = {
-    id: 'eurasian_directorate',
-    name: 'Eurasian Directorate',
-    shortName: 'EUD',
-    colorHex: '#f5b84c',
-    isPlayer: false,
-    resources: {
-      ...emptyResourceMap(),
-      ice: 75,
-      gas: 45,
-      organics: 60,
-      silicates: 80,
-      metals: 80,
-      energy: 90,
-      food: 70,
-      polymers: 42,
-      alloys: 68,
-      electronics: 45,
-      actinides: 20,
-      lanthanides: 24,
-      nobleGases: 12,
-    },
-    netFlow: emptyResourceMap(),
-    shippingTaxLastMonth: { ice: 0, energy: 0 },
-    unlockedTechs: [],
-    activeTech: null,
-    researchPerMonth: 8,
-    diplomacy: {
-      terran_coalition: { trust: 48, treatyActive: false, blockaded: false },
-      pacific_syndicate: { trust: 42, treatyActive: false, blockaded: false },
-    },
-    buyoutPressure: {},
-    ftlProject: null,
-  };
+  const factions: FactionState[] = EMPIRE_PRESETS.map((preset) => {
+    const isPlayer = preset.id === playerPresetId;
+    const custom = isPlayer ? options.playerEmpire : undefined;
 
-  const pacific: FactionState = {
-    id: 'pacific_syndicate',
-    name: 'Pacific Syndicate',
-    shortName: 'PAC',
-    colorHex: '#4fd6a2',
-    isPlayer: false,
-    resources: {
-      ...emptyResourceMap(),
-      ice: 70,
-      gas: 42,
-      organics: 62,
-      silicates: 78,
-      metals: 74,
-      energy: 86,
-      food: 68,
-      polymers: 44,
-      alloys: 64,
-      electronics: 48,
-      actinides: 16,
-      lanthanides: 22,
-      nobleGases: 14,
-    },
-    netFlow: emptyResourceMap(),
-    shippingTaxLastMonth: { ice: 0, energy: 0 },
-    unlockedTechs: [],
-    activeTech: null,
-    researchPerMonth: 8,
-    diplomacy: {
-      terran_coalition: { trust: 52, treatyActive: false, blockaded: false },
-      eurasian_directorate: { trust: 42, treatyActive: false, blockaded: false },
-    },
-    buyoutPressure: {},
-    ftlProject: null,
-  };
+    const diplomacy: FactionState['diplomacy'] = {};
+    const buyoutPressure: Record<string, number> = {};
+    for (const other of EMPIRE_PRESETS) {
+      if (other.id === preset.id) continue;
+      const friendlyPair =
+        (preset.id === 'usa' && (other.id === 'eu' || other.id === 'jpn')) ||
+        (preset.id === 'eu' && (other.id === 'usa' || other.id === 'jpn')) ||
+        (preset.id === 'jpn' && (other.id === 'usa' || other.id === 'eu'));
+      diplomacy[other.id] = {
+        trust: friendlyPair ? 58 : 44,
+        treatyActive: false,
+        blockaded: false,
+      };
+      if (isPlayer) buyoutPressure[other.id] = 0;
+    }
+
+    return {
+      id: preset.id,
+      name: custom?.name?.trim() || preset.name,
+      shortName: (custom?.shortName?.trim() || preset.shortName).toUpperCase().slice(0, 4),
+      colorHex: custom?.colorHex || preset.colorHex,
+      secondaryColorHex: custom?.secondaryColorHex || preset.secondaryColorHex,
+      emblem: custom?.emblem || preset.emblem,
+      traits: custom?.traits && custom.traits.length > 0 ? [...custom.traits] : [...preset.traits],
+      isPlayer,
+      resources: {
+        ...emptyResourceMap(),
+        ice: isPlayer ? 95 : 70,
+        gas: isPlayer ? 55 : 42,
+        organics: isPlayer ? 75 : 60,
+        silicates: isPlayer ? 95 : 78,
+        metals: isPlayer ? 95 : 76,
+        energy: isPlayer ? 110 : 88,
+        food: isPlayer ? 85 : 68,
+        polymers: isPlayer ? 55 : 42,
+        alloys: isPlayer ? 85 : 66,
+        electronics: isPlayer ? 60 : 46,
+        actinides: isPlayer ? 26 : 18,
+        lanthanides: isPlayer ? 36 : 22,
+        nobleGases: isPlayer ? 18 : 12,
+      },
+      netFlow: emptyResourceMap(),
+      shippingTaxLastMonth: { ice: 0, energy: 0 },
+      unlockedTechs: [],
+      activeTech: isPlayer ? { techId: 'lunar_isru', progress: 0, cost: 65 } : null,
+      researchPerMonth: isPlayer ? 12 : 8,
+      diplomacy,
+      buyoutPressure,
+      ftlProject: null,
+    };
+  });
 
   const home = world.bodies.find((b) => b.id === world.homeworldId);
-  const landCells = home ? home.voronoiCells.filter((c) => !c.isOcean) : [];
-  if (home && landCells.length >= 9) {
-    // Player starting cells on Earth (continental land only)
-    landCells[0].ownerFactionId = player.id;
-    landCells[0].district = 'spaceport';
-    landCells[1].ownerFactionId = player.id;
-    landCells[1].district = 'urban_research';
-    landCells[2].ownerFactionId = player.id;
-    landCells[2].district = 'extraction';
-    landCells[3].ownerFactionId = player.id;
-    landCells[3].district = 'energy';
-    landCells[4].ownerFactionId = player.id;
-    landCells[4].district = 'alloys';
+  if (home) {
+    // Assign each real Year-2000 nation to its authentic Earth anchor cities
+    const landCells = home.voronoiCells.filter((c) => !c.isOcean);
+    let fallbackCursor = 0;
 
-    // Rival starting cells (leaving dozens of open land Voronoi tiles to contest!)
-    landCells[5].ownerFactionId = eurasia.id;
-    landCells[5].district = 'extraction';
-    landCells[6].ownerFactionId = eurasia.id;
-    landCells[6].district = 'energy';
+    for (const preset of EMPIRE_PRESETS) {
+      for (const spec of preset.startingCities) {
+        let cell = home.voronoiCells.find(
+          (c) => !c.isOcean && c.name.toLowerCase() === spec.name.toLowerCase() && !c.ownerFactionId
+        );
+        if (!cell) {
+          // Procedural homeworld fallback
+          while (fallbackCursor < landCells.length && landCells[fallbackCursor].ownerFactionId) {
+            fallbackCursor++;
+          }
+          cell = landCells[fallbackCursor];
+        }
+        if (cell) {
+          cell.ownerFactionId = preset.id;
+          cell.district = spec.district;
+        }
+      }
+    }
 
-    landCells[7].ownerFactionId = pacific.id;
-    landCells[7].district = 'extraction';
-    landCells[8].ownerFactionId = pacific.id;
-    landCells[8].district = 'urban_research';
-
-    // Immediate visible orbital infrastructure split in Earth LEO
-    home.orbitalZone.slots[0].ownerFactionId = player.id;
-    home.orbitalZone.slots[0].module = 'sensor_relay';
-    home.orbitalZone.slots[1].ownerFactionId = eurasia.id;
-    home.orbitalZone.slots[1].module = 'sensor_relay';
+    // Immediate visible orbital infrastructure split in Earth LEO (ISS-era USA + RUS)
+    if (home.orbitalZone.slots[0]) {
+      home.orbitalZone.slots[0].ownerFactionId = 'usa';
+      home.orbitalZone.slots[0].module = 'sensor_relay';
+      home.orbitalZone.slots[0].roleIcon = 'sensor_relay';
+      home.orbitalZone.slots[0].designName = 'Orbital Telemetry Hub';
+    }
+    if (home.orbitalZone.slots[1]) {
+      home.orbitalZone.slots[1].ownerFactionId = 'rus';
+      home.orbitalZone.slots[1].module = 'sensor_relay';
+      home.orbitalZone.slots[1].roleIcon = 'sensor_relay';
+      home.orbitalZone.slots[1].designName = 'Mir-II Relay';
+    }
   }
+
+  const playerFaction = factions.find((f) => f.isPlayer) ?? factions[0];
 
   const state: GameState = {
     seed,
@@ -184,15 +165,16 @@ export function createInitialGameState(options: CreateGameOptions = {}): GameSta
     },
     starSystem,
     bodies: world.bodies,
-    factions: [player, eurasia, pacific],
+    factions,
     fleets: [
       {
-        id: 'fl-init-1',
-        name: 'TRC Columbia Shuttle',
-        factionId: player.id,
+        id: 'fl-init-usa',
+        name: 'USA Atlantis Shuttle',
+        factionId: 'usa',
         shipClass: 'shuttle',
         bodyId: world.homeworldId,
         targetBodyId: null,
+        waypoints: [],
         transitMonthsRemaining: 0,
         transitTotalMonths: 0,
         hull: 45,
@@ -203,12 +185,47 @@ export function createInitialGameState(options: CreateGameOptions = {}): GameSta
         isFtl: false,
       },
       {
-        id: 'fl-init-2',
-        name: 'EUD Soyuz Patrol',
-        factionId: eurasia.id,
+        id: 'fl-init-usa-2',
+        name: 'USA Discovery Ferry',
+        factionId: 'usa',
+        shipClass: 'lander',
+        bodyId: world.homeworldId,
+        targetBodyId: null,
+        waypoints: [],
+        transitMonthsRemaining: 0,
+        transitTotalMonths: 0,
+        hull: 35,
+        maxHull: 35,
+        attack: 4,
+        defense: 4,
+        canEnterAtmosphere: true,
+        isFtl: false,
+      },
+      {
+        id: 'fl-init-rus',
+        name: 'RUS Soyuz Patrol',
+        factionId: 'rus',
         shipClass: 'shuttle',
         bodyId: world.homeworldId,
         targetBodyId: null,
+        waypoints: [],
+        transitMonthsRemaining: 0,
+        transitTotalMonths: 0,
+        hull: 45,
+        maxHull: 45,
+        attack: 6,
+        defense: 5,
+        canEnterAtmosphere: true,
+        isFtl: false,
+      },
+      {
+        id: 'fl-init-chn',
+        name: 'CHN Shenzhou Ferry',
+        factionId: 'chn',
+        shipClass: 'shuttle',
+        bodyId: world.homeworldId,
+        targetBodyId: null,
+        waypoints: [],
         transitMonthsRemaining: 0,
         transitTotalMonths: 0,
         hull: 45,
@@ -220,15 +237,16 @@ export function createInitialGameState(options: CreateGameOptions = {}): GameSta
       },
     ],
     shipQueue: [],
+    shipDesigns: createDefaultShipDesigns(),
+    stationDesigns: createDefaultStationDesigns(),
     pendingOrders: [],
     eventLog: [
       {
         id: 'ev-init',
         kind: 'diplomacy',
         month: 0,
-        title: 'Year 2000: Early Space Age Begins',
-        detail:
-          'Act I baseline active (192–432 K, ≤2.03 bar). Expand to Moon & Mars before Earth lanthanides deplete.',
+        title: `Year 2000: ${playerFaction.name} Enters Orbit`,
+        detail: 'Act I habitability active (192–432 K, ≤2.03 bar).',
         bodyId: world.homeworldId,
       },
     ],
@@ -244,7 +262,6 @@ export function createInitialGameState(options: CreateGameOptions = {}): GameSta
   };
 
   recalculateOrbitalControlShares(state);
-  // Seed initial netFlow readout without advancing month 0 stockpiles
   const preview = JSON.parse(JSON.stringify(state)) as GameState;
   runMonthlyEconomy(preview);
   for (let i = 0; i < state.factions.length; i++) {

@@ -55,9 +55,9 @@ export function projectFleetIconToDom(
     const angle = slotCount > 1
       ? (slotIndex / slotCount) * Math.PI * 2 - Math.PI * 0.65
       : -Math.PI * 0.35;
-    const dist = slotCount > 1 ? 30 + (slotIndex % 2) * 14 : 26;
-    sx += Math.cos(angle) * dist;
-    sy += Math.sin(angle) * (dist * 0.82);
+    const dist = slotCount > 1 ? 52 + (slotIndex % 2) * 28 : 38;
+    sx += Math.cos(angle) * dist * 1.35;
+    sy += Math.sin(angle) * (dist * 0.92);
   } else {
     sy -= 14;
   }
@@ -174,7 +174,7 @@ export const SystemFleetIconsOverlay: React.FC<SystemFleetIconsOverlayProps> = (
                   ? `Queued → ${ship.queuedTargetName}`
                   : 'In Orbit',
             `Hull ${Math.round(ship.hullPct)}%`,
-            ...(ship.isPlayer ? ['Click to select · Right-click planet to move'] : []),
+            ...(ship.isPlayer ? ['RMB Move · Shift+RMB Waypoint'] : []),
           ],
         };
 
@@ -182,6 +182,8 @@ export const SystemFleetIconsOverlay: React.FC<SystemFleetIconsOverlayProps> = (
           <button
             key={ship.id}
             type="button"
+            data-fleet-id={ship.id}
+            data-player-fleet={ship.isPlayer ? '1' : '0'}
             ref={(el) => {
               if (el) domRefs.current.markers.set(ship.id, el);
               else domRefs.current.markers.delete(ship.id);

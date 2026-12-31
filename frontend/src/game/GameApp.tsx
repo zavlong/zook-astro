@@ -1,36 +1,73 @@
+/**
+ * Zook Astro: Early Space Age — Full-Bleed Grand Strategy Game Shell
+ *
+ * 100vw × 100vh edge-to-edge 3D canvas with collapsible floating HUD:
+ * - Top bar: icon-only resources + System/Surface & 3D/2D + WEGO/RTwP
+ * - Left slim icon rail + single dismissible floating tool drawer (incl. 3 designers)
+ * - Bottom-left contextual selection card (hidden when nothing is selected)
+ * - Bottom-center orbital/aerostat pill strip with control-share bar
+ * - Bottom-right compact map-mode icon dock
+ */
+
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Minimize2 } from 'lucide-react';
-import { cx } from '../core/utils/cx';
+import type { System3DScaleMode } from '../components/stargen/generation/system3DLayoutGen';
+import type { System3DCameraPreset } from '../components/stargen/rendering/SystemScene3D';
+import {
+  SURFACE_OVERLAY_FLAGS,
+  type SurfaceDisplayLayer,
+} from '../components/stargen/surface/data/surfaceDisplayState';
+import type { SurfaceGlobeLightingPreset } from '../components/stargen/surface/rendering/SurfaceGlobe3D';
 import { canFleetMoveToBody } from './sim/habitabilityRules';
-import { createInitialGameState } from './sim/initialState';
+import { createInitialGameState, type CustomEmpireSetup } from './sim/initialState';
 import { advanceMonth } from './sim/tickEngine';
-import type { GameOrder, GameOrderDraft, GameState, TickMode } from './sim/types';
-import { BodyInspectorPanel } from './ui/BodyInspectorPanel';
+import type {
+  GameOrder,
+  GameOrderDraft,
+  GameState,
+  ShipDesign,
+  StationDesign,
+  TickMode,
+} from './sim/types';
+import { BottomOrbitalStrip } from './ui/BottomOrbitalStrip';
+import { FloatingToolDrawer } from './ui/FloatingToolDrawer';
 import { GameSurfaceGlobe3D } from './ui/GameSurfaceGlobe3D';
 import { GameSystemOrrery3D } from './ui/GameSystemOrrery3D';
 import { GameTopBar, type CenterView } from './ui/GameTopBar';
-import { StrategyDrawer } from './ui/StrategyDrawer';
+import { IconRail, type RailToolId } from './ui/IconRail';
+import { MapModeDock } from './ui/MapModeDock';
+import { SelectionCard, type ContextSelection } from './ui/SelectionCard';
 import { VictoryModal } from './ui/VictoryModal';
 
-const SPEED_MS: Record<1 | 2 | 4, number> = {
-  1: 2400,
-  2: 1150,
-  4: 520,
-};
+const SPEED_MS: Record<1 | 2 | 4, number> = { 1: 2400, 2: 1150, 4: 520 };
+const LIGHTING_CYCLE: readonly SurfaceGlobeLightingPreset[] = ['dayside', 'term', 'night'];
 
 export function GameApp() {
   const [state, setState] = useState<GameState>(() => createInitialGameState({ tickMode: 'wego' }));
   const [centerView, setCenterView] = useState<CenterView>('orrery');
+  const [surfaceMode, setSurfaceMode] = useState<'globe' | 'map'>('globe');
   const [selectedBodyId, setSelectedBodyId] = useState<string>(() => state.homeworldId);
-  const [selectedCellId, setSelectedCellId] = useState<string | null>(null);
-  const [selectedAerostatSlot, setSelectedAerostatSlot] = useState<number | null>(null);
-  const [selectedOrbitalSlot, setSelectedOrbitalSlot] = useState<number | null>(null);
-  const [selectedFleetId, setSelectedFleetId] = useState<string | null>(null);
+  const [selectedFleetIds, setSelectedFleetIds] = useState<string[]>([]);
+  const [selection, setSelection] = useState<ContextSelection | null>(null);
+  const [activeTool, setActiveTool] = useState<RailToolId | null>(null);
+  const [focusBodyNonce, setFocusBodyNonce] = useState(0);
 
-  const [strategyOpen, setStrategyOpen] = useState(true);
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  // Lifted map-mode dock state
+  const [displayLayer, setDisplayLayer] = useState<SurfaceDisplayLayer>(0);
+  const [overlayFlags, setOverlayFlags] = useState<number>(SURFACE_OVERLAY_FLAGS.NONE);
+  const [cloudCoverage, setCloudCoverage] = useState<number>(0.42);
+  const [lightingPreset, setLightingPreset] = useState<SurfaceGlobeLightingPreset>('dayside');
+  const [autoSpin, setAutoSpin] = useState(true);
+  const [showVoronoi, setShowVoronoi] = useState(true);
+
+  const [showOrbits, setShowOrbits] = useState(true);
+  const [showBelts, setShowBelts] = useState(true);
+  const [showHZ, setShowHZ] = useState(true);
+  const [scaleMode, setScaleMode] = useState<System3DScaleMode>('compressed');
+  const [cameraPreset, setCameraPreset] = useState<System3DCameraPreset>('oblique');
+  const [presetNonce, setPresetNonce] = useState(0);
+
   const [showUI, setShowUI] = useState(true);
-
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState<1 | 2 | 4>(1);
   const [tickProgress, setTickProgress] = useState(0);
@@ -45,85 +82,117 @@ export function GameApp() {
     state.bodies.find((b) => b.id === state.homeworldId) ??
     state.bodies[0];
 
+  // Clear destroyed fleets from selection
+  useEffect(() => {
+    setSelectedFleetIds((prev) => {
+      const alive = prev.filter((id) => state.fleets.some((f) => f.id === id));
+      return alive.length === prev.length ? prev : alive;
+    });
+  }, [state.fleets]);
+
   const handleSelectBody = useCallback((bodyId: string) => {
     setSelectedBodyId(bodyId);
-    setSelectedCellId(null);
-    setSelectedAerostatSlot(null);
-    setSelectedOrbitalSlot(null);
+    setSelection({ kind: 'body', bodyId });
   }, []);
 
-  const handleOpenSurface = useCallback(
-    (bodyId: string) => {
-      handleSelectBody(bodyId);
-      setCenterView('surface');
+  const handleSelectFleets = useCallback((fleetIds: string[]) => {
+    setSelectedFleetIds(fleetIds);
+    if (fleetIds.length > 0) {
+      setSelection({ kind: 'fleets', fleetIds });
+    } else {
+      setSelection((prev) => (prev?.kind === 'fleets' ? null : prev));
+    }
+  }, []);
+
+  const handleSelectAndFocusFleet = useCallback(
+    (fleetId: string) => {
+      const fl = state.fleets.find((f) => f.id === fleetId);
+      if (!fl) return;
+      setSelectedFleetIds([fleetId]);
+      setSelectedBodyId(fl.bodyId);
+      setSelection({ kind: 'fleets', fleetIds: [fleetId] });
+      setCenterView('orrery');
+      setFocusBodyNonce((n) => n + 1);
     },
-    [handleSelectBody]
+    [state.fleets]
   );
 
-  // Clear selection if a fleet was destroyed in combat
-  useEffect(() => {
-    if (selectedFleetId && !state.fleets.some((f) => f.id === selectedFleetId)) {
-      setSelectedFleetId(null);
-    }
-  }, [state.fleets, selectedFleetId]);
+  const handleOpenSurface = useCallback((bodyId: string) => {
+    setSelectedBodyId(bodyId);
+    setCenterView('surface');
+    setSelection(null);
+  }, []);
+
+  const handleSelectCell = useCallback(
+    (cellId: string) => {
+      setSelection({ kind: 'cell', bodyId: selectedBody.id, cellId });
+    },
+    [selectedBody.id]
+  );
+
+  const handleSelectOrbitalSlot = useCallback(
+    (slotIndex: number) => {
+      setSelection({ kind: 'orbital', bodyId: selectedBody.id, slotIndex });
+    },
+    [selectedBody.id]
+  );
+
+  const handleSelectAerostatSlot = useCallback(
+    (slotIndex: number) => {
+      setSelection({ kind: 'aerostat', bodyId: selectedBody.id, slotIndex });
+    },
+    [selectedBody.id]
+  );
 
   const handleQueueOrder = useCallback((order: GameOrderDraft) => {
     setState((prev) => {
       const player = prev.factions.find((f) => f.isPlayer)!;
-      // Retargeting a fleet cleanly replaces any existing queued move for that fleet.
       const filtered =
-        order.kind === 'move_fleet'
+        order.kind === 'move_fleet' && !order.appendWaypoint
           ? prev.pendingOrders.filter(
               (o) => !(o.kind === 'move_fleet' && o.fleetId === order.fleetId)
             )
           : prev.pendingOrders;
       const newOrder = {
         ...order,
-        id: `ord-${Date.now()}-${filtered.length}`,
+        id: `ord-${Date.now()}-${filtered.length}-${Math.floor(Math.random() * 1000)}`,
         factionId: player.id,
       } as GameOrder;
-      return {
-        ...prev,
-        pendingOrders: [...filtered, newOrder],
-      };
+      return { ...prev, pendingOrders: [...filtered, newOrder] };
     });
   }, []);
 
   const handleRightClickBody = useCallback(
-    (bodyId: string) => {
-      if (!selectedFleetId) return;
-      const fleet = state.fleets.find((f) => f.id === selectedFleetId);
+    (bodyId: string, opts?: { appendWaypoint?: boolean }) => {
+      if (selectedFleetIds.length === 0) return;
       const player = state.factions.find((f) => f.isPlayer);
-      if (!fleet || !player || fleet.factionId !== player.id || fleet.targetBodyId) return;
-
-      if (bodyId === fleet.bodyId) {
-        setState((prev) => ({
-          ...prev,
-          pendingOrders: prev.pendingOrders.filter(
-            (o) => !(o.kind === 'move_fleet' && o.fleetId === fleet.id)
-          ),
-        }));
-        return;
-      }
-
       const targetBody = state.bodies.find((b) => b.id === bodyId);
-      if (!targetBody) return;
-      if (!canFleetMoveToBody(fleet.shipClass, targetBody, 'orbit').allowed) return;
+      if (!player || !targetBody) return;
 
-      handleQueueOrder({
-        kind: 'move_fleet',
-        fleetId: fleet.id,
-        targetBodyId: bodyId,
-        arrivalMode: 'orbit',
-      });
+      for (const fleetId of selectedFleetIds) {
+        const fleet = state.fleets.find((f) => f.id === fleetId);
+        if (!fleet || fleet.factionId !== player.id) continue;
+        if (!opts?.appendWaypoint && bodyId === fleet.bodyId && !fleet.targetBodyId) {
+          setState((prev) => ({
+            ...prev,
+            pendingOrders: prev.pendingOrders.filter(
+              (o) => !(o.kind === 'move_fleet' && o.fleetId === fleet.id)
+            ),
+          }));
+          continue;
+        }
+        if (!canFleetMoveToBody(fleet.shipClass, targetBody, 'orbit').allowed) continue;
+        handleQueueOrder({
+          kind: 'move_fleet',
+          fleetId: fleet.id,
+          targetBodyId: bodyId,
+          arrivalMode: 'orbit',
+          appendWaypoint: Boolean(opts?.appendWaypoint),
+        });
+      }
     },
-    [selectedFleetId, state.fleets, state.factions, state.bodies, handleQueueOrder]
+    [selectedFleetIds, state.factions, state.bodies, state.fleets, handleQueueOrder]
   );
-
-  const handleSelectFleetFromSidebar = useCallback((fleetId: string) => {
-    setSelectedFleetId((prev) => (prev === fleetId ? null : fleetId));
-    setCenterView('orrery');
-  }, []);
 
   const handleCancelOrder = useCallback((orderId: string) => {
     setState((prev) => ({
@@ -132,15 +201,64 @@ export function GameApp() {
     }));
   }, []);
 
+  const handleSaveShipDesign = useCallback((design: ShipDesign) => {
+    setState((prev) => ({
+      ...prev,
+      shipDesigns: [...prev.shipDesigns.filter((d) => d.name !== design.name), design],
+    }));
+  }, []);
+
+  const handleSaveStationDesign = useCallback((design: StationDesign) => {
+    setState((prev) => ({
+      ...prev,
+      stationDesigns: [...prev.stationDesigns.filter((d) => d.name !== design.name), design],
+    }));
+  }, []);
+
+  const handleApplyEmpire = useCallback(
+    (setup: Required<Omit<CustomEmpireSetup, 'presetId'>> & { presetId?: string }) => {
+      setState((prev) => ({
+        ...prev,
+        factions: prev.factions.map((f) =>
+          f.isPlayer
+            ? {
+                ...f,
+                name: setup.name,
+                shortName: setup.shortName,
+                colorHex: setup.colorHex,
+                secondaryColorHex: setup.secondaryColorHex,
+                emblem: setup.emblem,
+                traits: [...setup.traits],
+              }
+            : f
+        ),
+      }));
+    },
+    []
+  );
+
+  const handleStartNationCampaign = useCallback((setup: CustomEmpireSetup) => {
+    setIsPlaying(false);
+    setTickProgress(0);
+    progressRef.current = 0;
+    lastFrameRef.current = null;
+    setVictoryDismissed(false);
+    const fresh = createInitialGameState({ seed: 2000, tickMode: 'wego', playerEmpire: setup });
+    setState(fresh);
+    setSelectedBodyId(fresh.homeworldId);
+    setSelectedFleetIds([]);
+    setSelection(null);
+    setActiveTool(null);
+    setCenterView('orrery');
+  }, []);
+
   const handleCommitTurn = useCallback(() => {
     if (wegoSweepRef.current) return;
     wegoSweepRef.current = true;
     const start = performance.now();
     const duration = 480;
-
     const step = (now: number) => {
       const raw = Math.min(1, (now - start) / duration);
-      // Cubic ease-out fast-forward to next turn's calculated orbital positions.
       const eased = 1 - Math.pow(1 - raw, 3);
       setTickProgress(eased);
       if (raw < 1) {
@@ -162,37 +280,21 @@ export function GameApp() {
     setState((prev) => ({ ...prev, tickMode: mode }));
   }, []);
 
-  const handleReset = useCallback((seed = 2000) => {
-    setIsPlaying(false);
-    setTickProgress(0);
-    progressRef.current = 0;
-    lastFrameRef.current = null;
-    setVictoryDismissed(false);
-    const fresh = createInitialGameState({ seed, tickMode: 'wego' });
-    setState(fresh);
-    setSelectedBodyId(fresh.homeworldId);
-    setSelectedCellId(null);
-    setSelectedAerostatSlot(null);
-    setSelectedOrbitalSlot(null);
-    setSelectedFleetId(null);
-    setCenterView('orrery');
-  }, []);
+  const handleReset = useCallback(() => {
+    handleStartNationCampaign({ presetId: 'usa' });
+  }, [handleStartNationCampaign]);
 
-  // Unified RTwP fixed-timestep visual interpolation loop
+  // RTwP fixed-timestep loop
   useEffect(() => {
     if (state.tickMode !== 'rtwp' || !isPlaying) {
       lastFrameRef.current = null;
       return;
     }
-
     let rafId = 0;
     const tick = (now: number) => {
-      if (lastFrameRef.current === null) {
-        lastFrameRef.current = now;
-      }
+      if (lastFrameRef.current === null) lastFrameRef.current = now;
       const dt = Math.min(100, now - lastFrameRef.current);
       lastFrameRef.current = now;
-
       progressRef.current += dt / SPEED_MS[speed];
       if (progressRef.current >= 1) {
         progressRef.current -= 1;
@@ -201,18 +303,16 @@ export function GameApp() {
       setTickProgress(progressRef.current);
       rafId = requestAnimationFrame(tick);
     };
-
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
   }, [state.tickMode, isPlaying, speed]);
 
-  // Keyboard shortcuts (Space, 1-3, Tab, U cinema mode, Esc/PageUp to exit Surface)
+  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
-      const hasModal = Boolean(document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]'));
-      if (hasModal) return;
+      if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
 
       if (centerView === 'surface' && (e.key === 'Escape' || e.key === 'PageUp')) {
         e.preventDefault();
@@ -220,160 +320,182 @@ export function GameApp() {
         setCenterView('orrery');
         return;
       }
-
       if (e.code === 'Space') {
         e.preventDefault();
         if (state.tickMode === 'rtwp') setIsPlaying((p) => !p);
         else handleCommitTurn();
-      } else if (e.key === '1') {
-        setSpeed(1);
-      } else if (e.key === '2') {
-        setSpeed(2);
-      } else if (e.key === '3') {
-        setSpeed(4);
-      } else if (e.key === 'Tab') {
+      } else if (e.key === '1') setSpeed(1);
+      else if (e.key === '2') setSpeed(2);
+      else if (e.key === '3') setSpeed(4);
+      else if (e.key === 'Tab') {
         e.preventDefault();
         setCenterView((v) => (v === 'orrery' ? 'surface' : 'orrery'));
       } else if (e.key === 'u' || e.key === 'U') {
         setShowUI((v) => !v);
       } else if (e.key === 'Escape') {
-        setSelectedFleetId(null);
+        if (selection) setSelection(null);
+        else if (activeTool) setActiveTool(null);
+        setSelectedFleetIds([]);
       }
     };
     window.addEventListener('keydown', onKeyDown, { capture: true });
     return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
-  }, [centerView, state.tickMode, handleCommitTurn]);
+  }, [centerView, state.tickMode, handleCommitTurn, selection, activeTool]);
 
-  const leftDrawerOpen = showUI && strategyOpen;
-  const rightDrawerOpen = showUI && inspectorOpen;
-  const leftInset = leftDrawerOpen ? 'calc(316px + 2 * var(--zk-hud-inset))' : 'var(--zk-hud-inset)';
+  const player = state.factions.find((f) => f.isPlayer)!;
+  const playerFleetCount = state.fleets.filter((f) => f.factionId === player.id).length;
+  const selectedCellId = selection?.kind === 'cell' ? selection.cellId : null;
+  const selectedOrbitalSlot = selection?.kind === 'orbital' ? selection.slotIndex : null;
+  const selectedAerostatSlot = selection?.kind === 'aerostat' ? selection.slotIndex : null;
 
   return (
-    <div className="relative w-screen h-screen flex flex-col overflow-hidden bg-canvas text-ink">
-      {showUI && (
-        <GameTopBar
-          state={state}
-          centerView={centerView}
-          selectedBodyName={selectedBody.name}
-          isPlaying={isPlaying}
-          speed={speed}
-          tickProgress={tickProgress}
-          strategyOpen={strategyOpen}
-          inspectorOpen={inspectorOpen}
-          onChangeView={setCenterView}
-          onToggleStrategy={() => setStrategyOpen((v) => !v)}
-          onToggleInspector={() => setInspectorOpen((v) => !v)}
-          onEnterCinema={() => setShowUI(false)}
-          onTogglePlay={() => setIsPlaying((p) => !p)}
-          onChangeSpeed={setSpeed}
-          onChangeMode={handleChangeMode}
-          onCommitTurn={handleCommitTurn}
-          onReset={() => handleReset(Date.now() % 100000)}
-        />
-      )}
-
-      {/* Full-bleed always-night spatial stage with floating smoked-obsidian GlassDrawers */}
-      <main className="zk-stage relative flex-1 min-h-0 overflow-hidden">
-        <div className="absolute inset-0">
-          {centerView === 'orrery' ? (
-            <GameSystemOrrery3D
-              state={state}
-              isPlaying={isPlaying}
-              speed={speed}
-              tickProgress={tickProgress}
-              selectedBodyId={selectedBody.id}
-              selectedFleetId={selectedFleetId}
-              leftDrawerOpen={leftDrawerOpen}
-              rightDrawerOpen={rightDrawerOpen}
-              showUI={showUI}
-              onSelectBody={handleSelectBody}
-              onSelectFleet={setSelectedFleetId}
-              onRightClickBody={handleRightClickBody}
-              onCancelOrder={handleCancelOrder}
-              onOpenBodySurface={handleOpenSurface}
-            />
-          ) : (
-            <GameSurfaceGlobe3D
-              state={state}
-              body={selectedBody}
-              selectedCellId={selectedCellId}
-              selectedAerostatSlot={selectedAerostatSlot}
-              selectedOrbitalSlot={selectedOrbitalSlot}
-              leftDrawerOpen={leftDrawerOpen}
-              rightDrawerOpen={rightDrawerOpen}
-              showUI={showUI}
-              onSelectCell={setSelectedCellId}
-              onSelectAerostatSlot={setSelectedAerostatSlot}
-              onSelectOrbitalSlot={setSelectedOrbitalSlot}
-              onExitSurface={() => setCenterView('orrery')}
-            />
-          )}
-        </div>
-
-        <div aria-hidden className="zk-vignette opacity-55" />
-
-        {/* Last-tick toast strip respecting open left drawer */}
-        {showUI && state.lastTickEvents.length > 0 && centerView === 'orrery' && (
-          <div
-            className="pointer-events-none absolute top-[var(--zk-hud-inset)] z-20 max-w-[280px] flex flex-col gap-1 transition-[left] duration-[var(--zk-dur-3)] ease-[var(--zk-ease-out)]"
-            style={{ left: leftInset }}
-          >
-            {state.lastTickEvents.slice(0, 2).map((ev) => (
-              <div
-                key={ev.id}
-                className={cx(
-                  'zk-glass px-2.5 py-1.5 text-[10.5px]',
-                  ev.kind === 'skirmish' || ev.kind === 'depletion'
-                    ? 'border-danger/45'
-                    : ev.kind === 'voronoi_overflow' || ev.kind === 'orbital_split'
-                      ? 'border-accent/45'
-                      : 'border-rim'
-                )}
-              >
-                <div className="font-medium text-ink">{ev.title}</div>
-                <div className="text-ink-2 line-clamp-1">{ev.detail}</div>
-              </div>
-            ))}
-          </div>
+    <div className="zk-night relative w-screen h-screen overflow-hidden bg-canvas text-ink">
+      {/* 100vw × 100vh Full-Bleed 3D Stage */}
+      <div className="absolute inset-0">
+        {centerView === 'orrery' ? (
+          <GameSystemOrrery3D
+            state={state}
+            isPlaying={isPlaying}
+            speed={speed}
+            tickProgress={tickProgress}
+            selectedBodyId={selectedBody.id}
+            selectedFleetIds={selectedFleetIds}
+            focusBodyNonce={focusBodyNonce}
+            showOrbits={showOrbits}
+            showBelts={showBelts}
+            showHZ={showHZ}
+            scaleMode={scaleMode}
+            cameraPreset={cameraPreset}
+            presetNonce={presetNonce}
+            onSelectBody={handleSelectBody}
+            onSelectFleets={handleSelectFleets}
+            onRightClickBody={handleRightClickBody}
+            onOpenBodySurface={handleOpenSurface}
+          />
+        ) : (
+          <GameSurfaceGlobe3D
+            state={state}
+            body={selectedBody}
+            surfaceMode={surfaceMode}
+            displayLayer={displayLayer}
+            overlayFlags={overlayFlags}
+            cloudCoverage={cloudCoverage}
+            lightingPreset={lightingPreset}
+            autoSpin={autoSpin}
+            showVoronoi={showVoronoi}
+            selectedCellId={selectedCellId}
+            onSelectCell={handleSelectCell}
+            onPauseSpin={() => setAutoSpin(false)}
+          />
         )}
+      </div>
 
-        <StrategyDrawer
-          open={leftDrawerOpen}
-          onOpenChange={setStrategyOpen}
-          showHandle={showUI}
-          state={state}
-          selectedFleetId={selectedFleetId}
-          onSelectFleet={handleSelectFleetFromSidebar}
-          onQueueOrder={handleQueueOrder}
-          onCancelOrder={handleCancelOrder}
-          onSelectBody={(bodyId) => {
-            handleSelectBody(bodyId);
-            setCenterView('orrery');
-          }}
-        />
+      {/* Floating Grand Strategy HUD */}
+      {showUI && (
+        <>
+          <GameTopBar
+            state={state}
+            centerView={centerView}
+            surfaceMode={surfaceMode}
+            selectedBodyName={selectedBody.name}
+            isPlaying={isPlaying}
+            speed={speed}
+            tickProgress={tickProgress}
+            onChangeView={setCenterView}
+            onChangeSurfaceMode={setSurfaceMode}
+            onEnterCinema={() => setShowUI(false)}
+            onTogglePlay={() => setIsPlaying((p) => !p)}
+            onChangeSpeed={setSpeed}
+            onChangeMode={handleChangeMode}
+            onCommitTurn={handleCommitTurn}
+            onReset={handleReset}
+          />
 
-        <BodyInspectorPanel
-          open={rightDrawerOpen}
-          onOpenChange={setInspectorOpen}
-          showHandle={showUI}
-          state={state}
-          body={selectedBody}
-          selectedCellId={selectedCellId}
-          selectedAerostatSlot={selectedAerostatSlot}
-          selectedOrbitalSlot={selectedOrbitalSlot}
-          onQueueOrder={handleQueueOrder}
-          onOpenSurface={() => setCenterView('surface')}
-          inSurfaceView={centerView === 'surface'}
-          onExitSurface={() => setCenterView('orrery')}
-        />
-      </main>
+          <IconRail
+            activeTool={activeTool}
+            fleetCount={playerFleetCount}
+            pendingCount={state.pendingOrders.length}
+            onSelectTool={setActiveTool}
+          />
+
+          <FloatingToolDrawer
+            activeTool={activeTool}
+            state={state}
+            selectedFleetIds={selectedFleetIds}
+            onClose={() => setActiveTool(null)}
+            onSelectAndFocusFleet={handleSelectAndFocusFleet}
+            onQueueOrder={handleQueueOrder}
+            onCancelOrder={handleCancelOrder}
+            onSelectBody={(bodyId) => {
+              handleSelectBody(bodyId);
+              setCenterView('orrery');
+              setFocusBodyNonce((n) => n + 1);
+            }}
+            onSaveShipDesign={handleSaveShipDesign}
+            onSaveStationDesign={handleSaveStationDesign}
+            onApplyEmpire={handleApplyEmpire}
+            onStartNationCampaign={handleStartNationCampaign}
+          />
+
+          <SelectionCard
+            state={state}
+            body={selectedBody}
+            selection={selection}
+            onDismiss={() => setSelection(null)}
+            onQueueOrder={handleQueueOrder}
+            onOpenSurface={() => handleOpenSurface(selectedBody.id)}
+          />
+
+          <BottomOrbitalStrip
+            state={state}
+            body={selectedBody}
+            selectedOrbitalSlot={selectedOrbitalSlot}
+            selectedAerostatSlot={selectedAerostatSlot}
+            onSelectOrbitalSlot={handleSelectOrbitalSlot}
+            onSelectAerostatSlot={handleSelectAerostatSlot}
+          />
+
+          <MapModeDock
+            centerView={centerView}
+            surfaceMode={surfaceMode}
+            displayLayer={displayLayer}
+            overlayFlags={overlayFlags}
+            cloudCoverage={cloudCoverage}
+            lightingPreset={lightingPreset}
+            autoSpin={autoSpin}
+            showVoronoi={showVoronoi}
+            onChangeDisplayLayer={setDisplayLayer}
+            onChangeOverlayFlags={setOverlayFlags}
+            onToggleClouds={() => setCloudCoverage((c) => (c > 0.005 ? 0 : 0.42))}
+            onCycleLighting={() =>
+              setLightingPreset((p) => LIGHTING_CYCLE[(LIGHTING_CYCLE.indexOf(p) + 1) % LIGHTING_CYCLE.length])
+            }
+            onToggleAutoSpin={() => setAutoSpin((v) => !v)}
+            onToggleVoronoi={() => setShowVoronoi((v) => !v)}
+            showOrbits={showOrbits}
+            showBelts={showBelts}
+            showHZ={showHZ}
+            scaleMode={scaleMode}
+            cameraPreset={cameraPreset}
+            onToggleOrbits={() => setShowOrbits((v) => !v)}
+            onToggleBelts={() => setShowBelts((v) => !v)}
+            onToggleHZ={() => setShowHZ((v) => !v)}
+            onToggleScaleMode={() =>
+              setScaleMode((m) => (m === 'compressed' ? 'true' : 'compressed'))
+            }
+            onSelectCameraPreset={(preset) => {
+              setCameraPreset(preset);
+              setPresetNonce((n) => n + 1);
+            }}
+          />
+        </>
+      )}
 
       {!showUI && (
         <button
           type="button"
           onClick={() => setShowUI(true)}
-          className="zk-night zk-hud-pill fixed top-3 right-3 z-50 !h-7 !pl-2.5 !pr-1.5 text-[10.5px] uppercase opacity-65 hover:opacity-100 hover:border-accent/45 hover:shadow-glow-solar transition-[opacity,box-shadow,border-color] cursor-pointer"
-          title="Exit cinema mode (U)"
+          className="zk-night zk-hud-pill fixed top-3 right-3 z-50 !h-7 !pl-2.5 !pr-1.5 text-[10.5px] uppercase opacity-65 hover:opacity-100 cursor-pointer"
         >
           <Minimize2 className="size-3.5 text-accent" aria-hidden />
           Exit cinema

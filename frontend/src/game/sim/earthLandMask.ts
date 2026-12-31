@@ -78,3 +78,109 @@ export function isEarthLandAtLatLon(latDeg: number, lonDeg: number): boolean {
   return EARTH_LAND_MASK_ROWS[y].charCodeAt(x) === 49;
 }
 
+/**
+ * Analytical water-barrier landmass identifier shared verbatim between CPU Voronoi
+ * lookup and GPU WGSL/GLSL shaders so cells NEVER cross major straits, seas, or
+ * continental lines:
+ *   1  = Ocean
+ *   2  = North & Central America (Bering Strait barrier)
+ *   3  = South America (Darién / Caribbean barrier)
+ *   4  = Caribbean islands (Santo Domingo island-lock)
+ *   5  = Greenland (Davis / Denmark Strait barrier)
+ *   6  = Continental Eurasia & Arabian Peninsula (Red Sea / Suez / Med / Channel barriers)
+ *   7  = British Isles (English Channel barrier)
+ *   8  = Africa (Gibraltar / Mediterranean / Red Sea / Gulf of Aden barriers)
+ *   9  = Japan islands (Korea Strait barrier)
+ *   10 = Philippines (South China Sea barrier)
+ *   11 = Indonesia archipelago (Singapore Strait / Timor Sea barrier)
+ *   12 = Oceania / Australia (Arafura / Timor Sea barrier)
+ *   13 = Antarctica (Drake Passage / Southern Ocean barrier)
+ */
+export type EarthLandmassId = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13;
+
+export function getEarthLandmassIdAtLatLon(
+  latDeg: number,
+  lonDeg: number,
+  isLandOverride?: boolean
+): EarthLandmassId {
+  const isLand = isLandOverride ?? isEarthLandAtLatLon(latDeg, lonDeg);
+  if (!isLand) return 1;
+
+  // Antarctica (Drake Passage barrier)
+  if (latDeg < -60.0) return 13;
+
+  // Greenland (Davis / Denmark Strait barrier)
+  if (latDeg >= 59.0 && lonDeg >= -74.0 && lonDeg <= -11.0) return 5;
+
+  // Caribbean islands (Santo Domingo island-lock; excludes Florida, Yucatan, Central America, Venezuela)
+  if (
+    latDeg >= 11.2 &&
+    latDeg <= 23.6 &&
+    lonDeg >= -85.2 &&
+    lonDeg <= -59.5 &&
+    !(latDeg < 18.0 && lonDeg < -82.5)
+  ) {
+    return 4;
+  }
+
+  // South America (Darién / Caribbean barrier)
+  if (
+    lonDeg >= -83.0 &&
+    lonDeg <= -33.0 &&
+    latDeg >= -60.0 &&
+    (latDeg < 8.5 || (latDeg < 12.6 && lonDeg > -77.5))
+  ) {
+    return 3;
+  }
+
+  // North & Central America (Bering Strait barrier)
+  if (lonDeg >= -168.5 && lonDeg < -30.0 && latDeg >= 6.0) return 2;
+
+  // British Isles (English Channel barrier)
+  if (
+    latDeg >= 49.9 &&
+    latDeg <= 61.2 &&
+    lonDeg >= -11.0 &&
+    lonDeg <= 2.1 &&
+    (latDeg > 50.95 || lonDeg < -0.5)
+  ) {
+    return 7;
+  }
+
+  // Africa vs Eurasia/Arabia (Gibraltar, Mediterranean Sea, Suez, Red Sea & Gulf of Aden barriers)
+  const medLat = lonDeg < 3.0 ? 35.95 : lonDeg < 12.2 ? 37.35 : lonDeg < 20.0 ? 35.2 : 33.2;
+  const redSeaLon = 32.55 + (30.0 - latDeg) * 0.618;
+  if (
+    latDeg >= -36.0 &&
+    latDeg <= medLat &&
+    lonDeg >= -20.0 &&
+    lonDeg <= 52.0 &&
+    (latDeg <= 12.4 || lonDeg < redSeaLon)
+  ) {
+    return 8;
+  }
+
+  // Japan islands (Korea Strait barrier)
+  if (latDeg >= 24.0 && latDeg <= 45.6 && lonDeg >= 129.4 && lonDeg <= 146.5) return 9;
+
+  // Philippines (South China Sea barrier)
+  if (latDeg >= 5.5 && latDeg <= 21.5 && lonDeg >= 117.0 && lonDeg <= 127.5) return 10;
+
+  // Indonesia archipelago (Singapore Strait & Timor Sea barrier)
+  if (
+    latDeg >= -11.5 &&
+    latDeg <= 5.5 &&
+    lonDeg >= 95.0 &&
+    lonDeg <= 141.0 &&
+    !(latDeg > 1.25 && lonDeg < 104.5)
+  ) {
+    return 11;
+  }
+
+  // Oceania / Australia (Arafura / Timor Sea barrier)
+  if (latDeg >= -60.0 && latDeg < -10.5 && lonDeg >= 110.0) return 12;
+
+  // Continental Eurasia & Arabian Peninsula
+  return 6;
+}
+

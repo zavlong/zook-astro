@@ -1,38 +1,42 @@
+/**
+ * Zook Astro: Early Space Age — Slim Full-Bleed Grand Strategy Top Bar
+ *
+ * - Icon-only resource counters (ZERO 3-letter ticker tags, full details in hover tooltips)
+ * - Top-center strictly reserved for `System` / `Surface` and `3D` / `2D`
+ * - Right side holds WEGO/RTwP clock controls & Commit Turn
+ */
+
 import {
   FastForward,
+  Globe,
+  Map as MapIcon,
   Maximize2,
-  PanelLeft,
-  PanelRight,
   Pause,
   Play,
   RotateCcw,
   Send,
-  Zap,
+  Sparkles,
 } from 'lucide-react';
-import { AppearanceToggle } from '../../components/shell/AppearanceToggle';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
-import { CommandBar, CommandBarDivider } from '../../components/ui/CommandBar';
-import { Tabs } from '../../components/ui/Tabs';
 import { cx } from '../../core/utils/cx';
 import { RESOURCES } from '../sim/catalog';
 import { formatSimDate } from '../sim/tickEngine';
 import type { GameState, TickMode } from '../sim/types';
+import { EmpireEmblem, ResourceStatPill } from './ResourceIcons';
 
 export type CenterView = 'orrery' | 'surface';
 
 export interface GameTopBarProps {
   state: GameState;
   centerView: CenterView;
+  surfaceMode: 'globe' | 'map';
   selectedBodyName: string;
   isPlaying: boolean;
   speed: 1 | 2 | 4;
   tickProgress: number;
-  strategyOpen: boolean;
-  inspectorOpen: boolean;
   onChangeView: (view: CenterView) => void;
-  onToggleStrategy: () => void;
-  onToggleInspector: () => void;
+  onChangeSurfaceMode: (mode: 'globe' | 'map') => void;
   onEnterCinema: () => void;
   onTogglePlay: () => void;
   onChangeSpeed: (speed: 1 | 2 | 4) => void;
@@ -41,24 +45,17 @@ export interface GameTopBarProps {
   onReset: () => void;
 }
 
-const SHORT_ACT_LABEL = {
-  1: 'ACT I',
-  2: 'ACT II',
-  3: 'ACT III',
-} as const;
+const SHORT_ACT_LABEL = { 1: 'ACT I', 2: 'ACT II', 3: 'ACT III' } as const;
 
 export function GameTopBar({
   state,
   centerView,
-  selectedBodyName,
+  surfaceMode,
   isPlaying,
   speed,
   tickProgress,
-  strategyOpen,
-  inspectorOpen,
   onChangeView,
-  onToggleStrategy,
-  onToggleInspector,
+  onChangeSurfaceMode,
   onEnterCinema,
   onTogglePlay,
   onChangeSpeed,
@@ -69,279 +66,252 @@ export function GameTopBar({
   const player = state.factions.find((f) => f.isPlayer)!;
   const dep = state.homeworldDepletion;
 
+  const t1 = RESOURCES.filter((r) => r.tier === 'primary');
+  const t2 = RESOURCES.filter((r) => r.tier === 'secondary');
+  const t3 = RESOURCES.filter((r) => r.tier === 'strategic');
+
   return (
-    <div className="relative shrink-0 z-40 flex flex-col">
-      <CommandBar
-        leading={
-          <div className="flex items-center gap-2">
-            <a
-              href="/"
-              title="Return to Zook Astro Simulator"
-              className="group h-9 pl-1 pr-2 -ml-1 inline-flex items-center gap-2 rounded-sm border border-transparent hover:bg-fill-2 hover:border-rim transition-colors"
-            >
-              <svg viewBox="0 0 24 24" className="size-[20px] text-ink overflow-visible" aria-hidden>
-                <circle cx="12" cy="12" r="8" fill="none" stroke="var(--zk-signal)" strokeOpacity="0.55" strokeWidth="1" />
-                <ellipse
-                  cx="12"
-                  cy="12"
-                  rx="11"
-                  ry="4.2"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeOpacity="0.8"
-                  strokeWidth="1"
-                  transform="rotate(-24 12 12)"
-                />
-                <circle
-                  cx="12"
-                  cy="12"
-                  r="2.4"
-                  fill="var(--zk-accent)"
-                  style={{ filter: 'drop-shadow(0 0 4px var(--zk-accent))' }}
-                />
-              </svg>
-              <span className="hidden sm:flex flex-col items-start leading-none">
-                <span className="font-display text-[12px] font-bold uppercase tracking-[0.18em] text-ink">
-                  Zook<span className="text-accent">·</span>Astro
-                </span>
-                <span className="zk-num mt-0.5 text-[8px] uppercase tracking-[0.2em] text-ink-3 group-hover:text-signal transition-colors">
-                  Early Space Age
-                </span>
-              </span>
-            </a>
-            <Badge tone={state.act === 1 ? 'signal' : state.act === 2 ? 'accent' : 'ok'} variant="soft" dot>
-              {SHORT_ACT_LABEL[state.act]}
-            </Badge>
-            <span className="zk-num text-[11.5px] font-semibold text-ink whitespace-nowrap">
-              {formatSimDate(state.startYear, state.month)}
+    <header className="pointer-events-none fixed top-0 inset-x-0 z-40 flex flex-col">
+      <div className="pointer-events-auto relative h-11 px-3 flex items-center justify-between gap-2 bg-[rgb(5_8_15/0.82)] backdrop-blur-md border-b border-rim/85 shadow-zk-1">
+        {/* Left: Home mark, Player Nation emblem/code, Date & Act */}
+        <div className="flex items-center gap-2 min-w-0 shrink-0">
+          <a
+            href="/"
+            title="Zook Astro Simulator"
+            className="size-7 rounded-sm flex items-center justify-center hover:bg-fill-2 transition-colors shrink-0"
+          >
+            <svg viewBox="0 0 24 24" className="size-[18px] text-ink overflow-visible" aria-hidden>
+              <circle cx="12" cy="12" r="8" fill="none" stroke="var(--zk-signal)" strokeOpacity="0.55" strokeWidth="1.1" />
+              <ellipse
+                cx="12"
+                cy="12"
+                rx="11"
+                ry="4.2"
+                fill="none"
+                stroke="currentColor"
+                strokeOpacity="0.8"
+                strokeWidth="1.1"
+                transform="rotate(-24 12 12)"
+              />
+              <circle cx="12" cy="12" r="2.4" fill="var(--zk-accent)" />
+            </svg>
+          </a>
+          <div
+            className="inline-flex items-center gap-1.5 h-6 px-2 rounded-sm border bg-fill-1 text-[10.5px] font-mono"
+            style={{ borderColor: `${player.colorHex}66` }}
+            title={`${player.name} (${player.shortName})`}
+          >
+            <EmpireEmblem emblem={player.emblem} color={player.colorHex} size={12} />
+            <span className="font-semibold" style={{ color: player.colorHex }}>
+              {player.shortName}
             </span>
           </div>
-        }
-        nav={
-          <div className="flex items-center gap-2.5 min-w-0">
-            <CommandBarDivider className="hidden md:block" />
-            <Tabs<CenterView>
-              aria-label="Primary map view"
-              variant="segmented"
-              size="sm"
-              value={centerView}
-              onChange={onChangeView}
-              items={[
-                { id: 'orrery', label: 'System Map' },
-                { id: 'surface', label: `${selectedBodyName} Surface` },
-              ]}
-            />
-          </div>
-        }
-        trailing={
-          <div className="flex items-center gap-1">
-            <div
-              role="group"
-              aria-label="Simulation clock mode"
-              className="inline-flex items-center p-0.5 rounded-sm bg-fill-1 border border-rim"
-            >
-              <button
-                type="button"
-                onClick={() => onChangeMode('wego')}
-                aria-pressed={state.tickMode === 'wego'}
-                className={cx(
-                  'h-6 px-1.5 rounded-xs font-mono text-[10px] uppercase tracking-[0.06em] cursor-pointer transition-colors',
-                  state.tickMode === 'wego'
-                    ? 'bg-signal/20 text-signal border border-signal/40'
-                    : 'text-ink-3 hover:text-ink border border-transparent'
-                )}
-              >
-                WEGO
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeMode('rtwp')}
-                aria-pressed={state.tickMode === 'rtwp'}
-                className={cx(
-                  'h-6 px-1.5 rounded-xs font-mono text-[10px] uppercase tracking-[0.06em] cursor-pointer transition-colors',
-                  state.tickMode === 'rtwp'
-                    ? 'bg-accent/20 text-accent border border-accent/40'
-                    : 'text-ink-3 hover:text-ink border border-transparent'
-                )}
-              >
-                RTwP
-              </button>
-            </div>
-
-            {state.tickMode === 'rtwp' ? (
-              <div className="flex items-center gap-1">
-                <Button
-                  variant={isPlaying ? 'accent' : 'primary'}
-                  size="sm"
-                  icon={isPlaying ? <Pause /> : <Play />}
-                  onClick={onTogglePlay}
-                  kbd="Space"
-                >
-                  {isPlaying ? 'Pause' : 'Play'}
-                </Button>
-                {([1, 2, 4] as const).map((s) => (
-                  <button
-                    key={s}
-                    type="button"
-                    onClick={() => onChangeSpeed(s)}
-                    aria-pressed={speed === s}
-                    className={cx(
-                      'h-7 px-1.5 rounded-sm border font-mono text-[10.5px] cursor-pointer transition-colors',
-                      speed === s
-                        ? 'bg-fill-3 text-accent border-accent/45'
-                        : 'bg-fill-1 text-ink-3 border-rim hover:text-ink'
-                    )}
-                  >
-                    {s === 4 && <FastForward className="inline size-3 mr-0.5 -mt-0.5" />}
-                    {s}×
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <Button
-                variant="primary"
-                size="sm"
-                icon={<Send />}
-                onClick={onCommitTurn}
-                kbd="Space"
-              >
-                <span className="hidden md:inline">Commit Turn</span>
-                <span className="md:hidden">Turn</span>
-                {state.pendingOrders.length > 0 && (
-                  <span className="ml-1 px-1.5 py-px rounded-full bg-solar-ink/20 text-[10px] font-mono">
-                    {state.pendingOrders.length}
-                  </span>
-                )}
-              </Button>
-            )}
-
-            <div className="hidden 2xl:flex items-center gap-1 px-2 h-7 rounded-sm border border-rim bg-fill-1 font-mono text-[10px] text-signal">
-              <Zap className="size-3" />
-              <span>+{player.researchPerMonth.toFixed(1)}</span>
-            </div>
-
-            <CommandBarDivider className="mx-0.5" />
-
-            <Button
-              variant="ghost"
-              size="sm"
-              iconOnly
-              aria-pressed={strategyOpen}
-              aria-label="Toggle Strategy drawer"
-              title="Toggle Strategy drawer"
-              icon={<PanelLeft />}
-              onClick={onToggleStrategy}
-            />
-            <Button
-              variant="ghost"
-              size="sm"
-              iconOnly
-              aria-pressed={inspectorOpen}
-              aria-label="Toggle Inspector drawer"
-              title="Toggle Inspector drawer"
-              icon={<PanelRight />}
-              onClick={onToggleInspector}
-            />
-            <AppearanceToggle />
-            <Button
-              variant="ghost"
-              size="sm"
-              iconOnly
-              aria-label="Cinema mode (U)"
-              title="Cinema mode · U"
-              icon={<Maximize2 />}
-              onClick={onEnterCinema}
-            />
-            <Button
-              variant="ghost"
-              size="sm"
-              iconOnly
-              aria-label="New campaign"
-              title="Start new campaign"
-              icon={<RotateCcw />}
-              onClick={onReset}
-            />
-          </div>
-        }
-      />
-
-      {/* Slim 3-Tier Resource Ticker Strip */}
-      <div className="relative flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-3 py-1 bg-glass-strong/95 backdrop-blur-xl border-b border-rim">
-        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-          {(['primary', 'secondary', 'strategic'] as const).map((tier, tIdx) => (
-            <div
-              key={tier}
-              className={cx(
-                'flex flex-wrap items-center gap-1',
-                tIdx > 0 && 'pl-1.5 border-l border-line-strong'
-              )}
-            >
-              <span className="text-[8.5px] font-mono uppercase tracking-[0.08em] text-ink-3 hidden 2xl:inline">
-                {tier === 'primary' ? 'T1' : tier === 'secondary' ? 'T2' : 'T3'}
-              </span>
-              {RESOURCES.filter((r) => r.tier === tier).map((r) => {
-                const val = player.resources[r.key];
-                const delta = player.netFlow[r.key];
-                return (
-                  <div
-                    key={r.key}
-                    title={`${r.label} (${tier}) — Stock: ${val.toFixed(1)}, Net: ${delta >= 0 ? '+' : ''}${delta.toFixed(1)}/mo`}
-                    className="inline-flex items-center gap-0.5 h-[20px] px-1 rounded-xs bg-fill-1 border border-line whitespace-nowrap"
-                  >
-                    <span
-                      className="size-1.5 rounded-full shrink-0"
-                      style={{ backgroundColor: r.colorHex }}
-                      aria-hidden
-                    />
-                    <span className="font-mono text-[8.5px] text-ink-3">{r.shortLabel}</span>
-                    <span className="zk-num text-[10px] font-medium text-ink">
-                      {Math.floor(val)}
-                    </span>
-                    <span
-                      className={cx(
-                        'zk-num text-[8.5px]',
-                        delta > 0.05 ? 'text-ok' : delta < -0.05 ? 'text-danger' : 'text-ink-3'
-                      )}
-                    >
-                      {delta >= 0 ? '+' : ''}
-                      {delta.toFixed(1)}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          ))}
+          <Badge tone={state.act === 1 ? 'signal' : state.act === 2 ? 'accent' : 'ok'} variant="soft">
+            {SHORT_ACT_LABEL[state.act]}
+          </Badge>
+          <span className="zk-num text-[11px] font-semibold text-ink whitespace-nowrap">
+            {formatSimDate(state.startYear, state.month)}
+          </span>
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
-          <Badge
-            tone={
-              dep.lanthanideReserveFrac <= 0.2
-                ? 'danger'
-                : dep.lanthanideReserveFrac <= 0.55
-                  ? 'warn'
-                  : 'ok'
-            }
-            variant="outline"
-            title="Earth easy-access lanthanide reserves (basics never deplete)"
-          >
-            Earth LAN {Math.round(dep.lanthanideReserveFrac * 100)}%
-          </Badge>
-          {player.shippingTaxLastMonth.ice + player.shippingTaxLastMonth.energy > 0 && (
-            <Badge tone="neutral" variant="soft">
-              Tax -{player.shippingTaxLastMonth.ice.toFixed(1)} ICE / -{player.shippingTaxLastMonth.energy.toFixed(1)} PWR
-            </Badge>
+        {/* Center: STRICTLY System / Surface and 3D / 2D */}
+        <div className="absolute left-1/2 -translate-x-1/2 flex items-center gap-1.5">
+          <div className="inline-flex items-center p-0.5 rounded-sm bg-fill-1 border border-rim">
+            <button
+              type="button"
+              onClick={() => onChangeView('orrery')}
+              aria-pressed={centerView === 'orrery'}
+              className={cx(
+                'h-6 px-2.5 rounded-xs text-[11px] font-medium cursor-pointer transition-colors',
+                centerView === 'orrery' ? 'bg-accent/22 text-accent' : 'text-ink-2 hover:text-ink'
+              )}
+            >
+              System
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeView('surface')}
+              aria-pressed={centerView === 'surface'}
+              className={cx(
+                'h-6 px-2.5 rounded-xs text-[11px] font-medium cursor-pointer transition-colors',
+                centerView === 'surface' ? 'bg-signal/22 text-signal' : 'text-ink-2 hover:text-ink'
+              )}
+            >
+              Surface
+            </button>
+          </div>
+
+          {centerView === 'surface' && (
+            <div className="inline-flex items-center p-0.5 rounded-sm bg-fill-1 border border-rim">
+              <button
+                type="button"
+                onClick={() => onChangeSurfaceMode('globe')}
+                aria-pressed={surfaceMode === 'globe'}
+                className={cx(
+                  'inline-flex items-center gap-1 h-6 px-2 rounded-xs font-mono text-[10px] cursor-pointer transition-colors',
+                  surfaceMode === 'globe' ? 'bg-accent/20 text-accent' : 'text-ink-2 hover:text-ink'
+                )}
+              >
+                <Globe className="size-3" />
+                3D
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeSurfaceMode('map')}
+                aria-pressed={surfaceMode === 'map'}
+                className={cx(
+                  'inline-flex items-center gap-1 h-6 px-2 rounded-xs font-mono text-[10px] cursor-pointer transition-colors',
+                  surfaceMode === 'map' ? 'bg-signal/20 text-signal' : 'text-ink-2 hover:text-ink'
+                )}
+              >
+                <MapIcon className="size-3" />
+                2D
+              </button>
+            </div>
           )}
         </div>
 
-        <span aria-hidden className="zk-hairline-glow pointer-events-none absolute inset-x-0 bottom-0 opacity-60" />
-        <div className="absolute inset-x-0 bottom-0 h-[2px] bg-line/40 overflow-hidden pointer-events-none">
+        {/* Right: Clock Mode, Turn/Play, R&D icon, Cinema, Reset */}
+        <div className="flex items-center gap-1 shrink-0">
+          <div className="hidden lg:inline-flex items-center gap-1 px-2 h-6 rounded-sm border border-rim bg-fill-1 font-mono text-[10px] text-signal" title={`Research output: +${player.researchPerMonth.toFixed(1)}/mo`}>
+            <Sparkles className="size-3" />
+            <span>+{player.researchPerMonth.toFixed(0)}</span>
+          </div>
+
           <div
-            className="h-full bg-gradient-to-r from-signal to-accent transition-none"
-            style={{ width: `${Math.min(100, Math.max(0, tickProgress * 100))}%` }}
+            role="group"
+            aria-label="Clock mode"
+            className="inline-flex items-center p-0.5 rounded-sm bg-fill-1 border border-rim"
+          >
+            <button
+              type="button"
+              onClick={() => onChangeMode('wego')}
+              aria-pressed={state.tickMode === 'wego'}
+              className={cx(
+                'h-6 px-1.5 rounded-xs font-mono text-[9.5px] uppercase cursor-pointer transition-colors',
+                state.tickMode === 'wego' ? 'bg-signal/20 text-signal' : 'text-ink-3 hover:text-ink'
+              )}
+            >
+              WEGO
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeMode('rtwp')}
+              aria-pressed={state.tickMode === 'rtwp'}
+              className={cx(
+                'h-6 px-1.5 rounded-xs font-mono text-[9.5px] uppercase cursor-pointer transition-colors',
+                state.tickMode === 'rtwp' ? 'bg-accent/20 text-accent' : 'text-ink-3 hover:text-ink'
+              )}
+            >
+              RTwP
+            </button>
+          </div>
+
+          {state.tickMode === 'rtwp' ? (
+            <div className="flex items-center gap-1">
+              <Button
+                variant={isPlaying ? 'accent' : 'primary'}
+                size="xs"
+                icon={isPlaying ? <Pause /> : <Play />}
+                onClick={onTogglePlay}
+              >
+                {isPlaying ? 'Pause' : 'Play'}
+              </Button>
+              {([1, 2, 4] as const).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => onChangeSpeed(s)}
+                  className={cx(
+                    'h-6 px-1.5 rounded-xs border font-mono text-[10px] cursor-pointer',
+                    speed === s ? 'bg-fill-3 text-accent border-accent/45' : 'bg-fill-1 text-ink-3 border-rim hover:text-ink'
+                  )}
+                >
+                  {s === 4 && <FastForward className="inline size-2.5 mr-0.5 -mt-0.5" />}
+                  {s}×
+                </button>
+              ))}
+            </div>
+          ) : (
+            <Button
+              variant="primary"
+              size="xs"
+              icon={<Send />}
+              onClick={onCommitTurn}
+              kbd="Space"
+            >
+              Turn
+              {state.pendingOrders.length > 0 && (
+                <span className="ml-1 px-1 rounded-full bg-solar-ink/20 font-mono text-[9.5px]">
+                  {state.pendingOrders.length}
+                </span>
+              )}
+            </Button>
+          )}
+
+          <Button
+            variant="ghost"
+            size="xs"
+            iconOnly
+            aria-label="Cinema mode (U)"
+            title="Cinema mode (U)"
+            icon={<Maximize2 />}
+            onClick={onEnterCinema}
+          />
+          <Button
+            variant="ghost"
+            size="xs"
+            iconOnly
+            aria-label="Reset campaign"
+            title="Reset campaign"
+            icon={<RotateCcw />}
+            onClick={onReset}
           />
         </div>
       </div>
-    </div>
+
+      {/* Slim icon-only resource bar (T1 | T2 | T3, zero 3-letter ticker tags) */}
+      <div className="pointer-events-auto self-center mt-1.5 zk-glass flex items-center gap-0.5 px-2 py-0.5 rounded-full border border-rim/80 bg-[rgb(6_10_18/0.76)] backdrop-blur-md shadow-zk-1 overflow-x-auto max-w-[calc(100vw-24px)]">
+        {t1.map((r) => (
+          <ResourceStatPill
+            key={r.key}
+            resource={r.key}
+            amount={player.resources[r.key]}
+            delta={player.netFlow[r.key]}
+          />
+        ))}
+        <div className="w-px h-3.5 bg-line mx-1 shrink-0" aria-hidden />
+        {t2.map((r) => (
+          <ResourceStatPill
+            key={r.key}
+            resource={r.key}
+            amount={player.resources[r.key]}
+            delta={player.netFlow[r.key]}
+          />
+        ))}
+        <div className="w-px h-3.5 bg-line mx-1 shrink-0" aria-hidden />
+        {t3.map((r) => (
+          <ResourceStatPill
+            key={r.key}
+            resource={r.key}
+            amount={player.resources[r.key]}
+            delta={player.netFlow[r.key]}
+            reservePct={
+              r.key === 'lanthanides'
+                ? Math.round(dep.lanthanideReserveFrac * 100)
+                : r.key === 'actinides'
+                  ? Math.round(dep.actinideReserveFrac * 100)
+                  : Math.round(dep.nobleGasReserveFrac * 100)
+            }
+          />
+        ))}
+      </div>
+
+      {state.tickMode === 'rtwp' && (
+        <div className="h-[2px] w-full bg-transparent overflow-hidden fixed top-[43px] left-0 pointer-events-none">
+          <div className="h-full bg-accent/80 transition-none" style={{ width: `${tickProgress * 100}%` }} />
+        </div>
+      )}
+    </header>
   );
 }

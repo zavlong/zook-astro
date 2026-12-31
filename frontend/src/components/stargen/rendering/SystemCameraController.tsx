@@ -9,6 +9,7 @@
 
 import React, { useEffect, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
+import * as THREE from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { useOrbitKeyboardNav } from '../../../core/rendering/useOrbitKeyboardNav';
 import { TrackpadOrbitControls } from '../../../core/rendering/TrackpadOrbitControls';
@@ -30,6 +31,7 @@ export const SystemCameraController: React.FC<{
   trackedTarget: SelectedMapEntity | null;
   originStore: OrreryOriginStore;
   frameBoundsRef: React.MutableRefObject<OrreryFrameBounds>;
+  rtsControlMode?: boolean;
   onClearTrack?: () => void;
 }> = ({
   blueprint,
@@ -39,10 +41,51 @@ export const SystemCameraController: React.FC<{
   trackedTarget,
   originStore,
   frameBoundsRef,
+  rtsControlMode = false,
   onClearTrack,
 }) => {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
-  const { camera } = useThree();
+  const { camera, gl } = useThree();
+  const edgePanVecRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const edgePanRightRef = useRef(new THREE.Vector3());
+  const edgePanUpRef = useRef(new THREE.Vector3());
+
+  useEffect(() => {
+    if (!rtsControlMode) {
+      edgePanVecRef.current.x = 0;
+      edgePanVecRef.current.y = 0;
+      return;
+    }
+    const dom = gl.domElement;
+    if (!dom) return;
+    const margin = 14;
+    const onMove = (e: PointerEvent) => {
+      if (e.buttons !== 0 || e.target !== dom) {
+        edgePanVecRef.current.x = 0;
+        edgePanVecRef.current.y = 0;
+        return;
+      }
+      const rect = dom.getBoundingClientRect();
+      let ex = 0;
+      let ey = 0;
+      if (e.clientX - rect.left < margin) ex = -1;
+      else if (rect.right - e.clientX < margin) ex = 1;
+      if (e.clientY - rect.top < margin) ey = 1;
+      else if (rect.bottom - e.clientY < margin) ey = -1;
+      edgePanVecRef.current.x = ex;
+      edgePanVecRef.current.y = ey;
+    };
+    const onLeave = () => {
+      edgePanVecRef.current.x = 0;
+      edgePanVecRef.current.y = 0;
+    };
+    window.addEventListener('pointermove', onMove);
+    dom.addEventListener('pointerleave', onLeave);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      dom.removeEventListener('pointerleave', onLeave);
+    };
+  }, [rtsControlMode, gl]);
 
   const initializedRef = useRef<boolean>(false);
   const targetCamWorld = useRef<Vec3F64 | null>(null);
@@ -177,6 +220,25 @@ export const SystemCameraController: React.FC<{
       prevCamZ + ctrl.target.z
     );
 
+    // Optional RTS edge-pan (only when pointer is directly over the canvas edges)
+    if (rtsControlMode && (edgePanVecRef.current.x !== 0 || edgePanVecRef.current.y !== 0)) {
+      const dist = Math.hypot(tgtW.x - camW.x, tgtW.y - camW.y, tgtW.z - camW.z);
+      const panSpeed = Math.max(0.5, dist * 0.65) * dt;
+      camera.updateMatrix();
+      edgePanRightRef.current.setFromMatrixColumn(camera.matrix, 0);
+      edgePanUpRef.current.setFromMatrixColumn(camera.matrix, 1);
+      const dx = edgePanVecRef.current.x * panSpeed;
+      const dy = edgePanVecRef.current.y * panSpeed;
+      const mx = edgePanRightRef.current.x * dx + edgePanUpRef.current.x * dy;
+      const my = edgePanRightRef.current.y * dx + edgePanUpRef.current.y * dy;
+      const mz = edgePanRightRef.current.z * dx + edgePanUpRef.current.z * dy;
+      camW.x += mx; camW.y += my; camW.z += mz;
+      tgtW.x += mx; tgtW.y += my; tgtW.z += mz;
+      targetCamWorld.current = null;
+      targetLookAtWorld.current = null;
+      if (trackedTarget && onClearTrack) onClearTrack();
+    }
+
     // 2. Smooth f64 camera preset transitions
     if (targetCamWorld.current && targetLookAtWorld.current) {
       const k = 1 - Math.exp(-dt * 6.5);
@@ -292,6 +354,8 @@ export const SystemCameraController: React.FC<{
       zoomSpeedMultiplier={2.4}
       minDistance={0.00025}
       maxDistance={Math.max(4500, defaultDistance * 4.5)}
+      rtsControlMode={rtsControlMode}
+      rtsDragAction="pan"
       onStart={() => {
         targetCamWorld.current = null;
         targetLookAtWorld.current = null;

@@ -1,0 +1,247 @@
+/**
+ * Zook Astro: Early Space Age — Compact Bottom-Right Map-Mode Icon Dock
+ *
+ * Moves all surface layer/overlay toggles (`Satellite`, `Biomes`, `Topo`, `Temp`,
+ * `Moisture`, `Voronoi`, `Winds`, `Grid`, `Hex`, Clouds, Lighting, Spin) and
+ * system view toggles into a crisp corner icon dock.
+ */
+
+import {
+  CircleDot,
+  Cloud,
+  Compass,
+  Droplets,
+  Globe,
+  Grid,
+  Grid3X3,
+  Hexagon,
+  Layers,
+  Moon,
+  Mountain,
+  Pause,
+  Play,
+  Sparkles,
+  Sun,
+  Thermometer,
+  Trees,
+  Wind,
+} from 'lucide-react';
+import {
+  SURFACE_OVERLAY_FLAGS,
+  hasOverlayFlag,
+  toggleOverlayFlag,
+  type SurfaceDisplayLayer,
+} from '../../components/stargen/surface/data/surfaceDisplayState';
+import type { SurfaceGlobeLightingPreset } from '../../components/stargen/surface/rendering/SurfaceGlobe3D';
+import type { System3DScaleMode } from '../../components/stargen/generation/system3DLayoutGen';
+import type { System3DCameraPreset } from '../../components/stargen/rendering/SystemScene3D';
+import { cx } from '../../core/utils/cx';
+import type { CenterView } from './GameTopBar';
+
+export interface MapModeDockProps {
+  centerView: CenterView;
+  surfaceMode: 'globe' | 'map';
+  displayLayer: SurfaceDisplayLayer;
+  overlayFlags: number;
+  cloudCoverage: number;
+  lightingPreset: SurfaceGlobeLightingPreset;
+  autoSpin: boolean;
+  showVoronoi: boolean;
+  onChangeDisplayLayer: (layer: SurfaceDisplayLayer) => void;
+  onChangeOverlayFlags: (next: number) => void;
+  onToggleClouds: () => void;
+  onCycleLighting: () => void;
+  onToggleAutoSpin: () => void;
+  onToggleVoronoi: () => void;
+  // System view controls
+  showOrbits: boolean;
+  showBelts: boolean;
+  showHZ: boolean;
+  scaleMode: System3DScaleMode;
+  cameraPreset: System3DCameraPreset;
+  onToggleOrbits: () => void;
+  onToggleBelts: () => void;
+  onToggleHZ: () => void;
+  onToggleScaleMode: () => void;
+  onSelectCameraPreset: (preset: System3DCameraPreset) => void;
+}
+
+const LAYER_ICONS: ReadonlyArray<{
+  id: SurfaceDisplayLayer;
+  label: string;
+  icon: typeof Globe;
+}> = [
+  { id: 0, label: 'Satellite', icon: Globe },
+  { id: 1, label: 'Biomes', icon: Trees },
+  { id: 2, label: 'Topography', icon: Mountain },
+  { id: 3, label: 'Temperature', icon: Thermometer },
+  { id: 4, label: 'Moisture', icon: Droplets },
+];
+
+export function MapModeDock(props: MapModeDockProps) {
+  const { centerView } = props;
+
+  if (centerView === 'orrery') {
+    return (
+      <div
+        aria-label="System map display dock"
+        className="pointer-events-auto zk-glass fixed right-3 bottom-3 z-20 flex items-center gap-1 p-1 rounded-md border border-rim/90 bg-[rgb(6_10_18/0.78)] backdrop-blur-md shadow-zk-2"
+      >
+        <DockBtn active={props.showOrbits} title="Orbit Lines" onClick={props.onToggleOrbits}>
+          <CircleDot className="size-3.5" />
+        </DockBtn>
+        <DockBtn active={props.showBelts} title="Asteroid Belts" onClick={props.onToggleBelts}>
+          <Sparkles className="size-3.5" />
+        </DockBtn>
+        <DockBtn active={props.showHZ} title="Habitable Zone" onClick={props.onToggleHZ}>
+          <Layers className="size-3.5" />
+        </DockBtn>
+        <div className="w-px h-4 bg-line mx-0.5" aria-hidden />
+        <DockBtn
+          active={props.scaleMode === 'true'}
+          title={props.scaleMode === 'true' ? 'Scale: Linear' : 'Scale: Log'}
+          onClick={props.onToggleScaleMode}
+        >
+          <Compass className="size-3.5" />
+        </DockBtn>
+        <div className="w-px h-4 bg-line mx-0.5" aria-hidden />
+        {(['oblique', 'top', 'edge'] as const).map((preset) => (
+          <button
+            key={preset}
+            type="button"
+            title={`Camera: ${preset}`}
+            onClick={() => props.onSelectCameraPreset(preset)}
+            className={cx(
+              'h-7 px-1.5 rounded-[4px] font-mono text-[9.5px] uppercase border cursor-pointer transition-colors',
+              props.cameraPreset === preset
+                ? 'bg-accent/20 text-accent border-accent/45'
+                : 'text-ink-3 border-transparent hover:text-ink hover:bg-fill-2'
+            )}
+          >
+            {preset === 'oblique' ? '3D' : preset === 'top' ? 'TOP' : 'EDG'}
+          </button>
+        ))}
+      </div>
+    );
+  }
+
+  const windsOn = hasOverlayFlag(props.overlayFlags, SURFACE_OVERLAY_FLAGS.CLIMATE_FLOW);
+  const gridOn = hasOverlayFlag(props.overlayFlags, SURFACE_OVERLAY_FLAGS.GRID);
+  const hexOn = hasOverlayFlag(props.overlayFlags, SURFACE_OVERLAY_FLAGS.HEX_TILES);
+  const cloudsOn = props.cloudCoverage > 0.005;
+
+  return (
+    <div
+      aria-label="Surface map-mode dock"
+      className="pointer-events-auto zk-glass fixed right-3 bottom-3 z-20 flex flex-col items-end gap-1"
+    >
+      <div className="flex items-center gap-0.5 p-1 rounded-md border border-rim/90 bg-[rgb(6_10_18/0.8)] backdrop-blur-md shadow-zk-2">
+        {LAYER_ICONS.map(({ id, label, icon: Icon }) => (
+          <DockBtn
+            key={id}
+            active={props.displayLayer === id}
+            title={label}
+            tone="signal"
+            onClick={() => props.onChangeDisplayLayer(id)}
+          >
+            <Icon className="size-3.5" />
+          </DockBtn>
+        ))}
+
+        <div className="w-px h-4 bg-line mx-0.5" aria-hidden />
+
+        <DockBtn active={props.showVoronoi} title="Voronoi Borders" tone="accent" onClick={props.onToggleVoronoi}>
+          <Grid3X3 className="size-3.5" />
+        </DockBtn>
+        <DockBtn
+          active={windsOn}
+          title="Winds & Currents"
+          tone="signal"
+          onClick={() => props.onChangeOverlayFlags(toggleOverlayFlag(props.overlayFlags, SURFACE_OVERLAY_FLAGS.CLIMATE_FLOW))}
+        >
+          <Wind className="size-3.5" />
+        </DockBtn>
+        <DockBtn
+          active={gridOn}
+          title="Lat/Lon Grid"
+          tone="signal"
+          onClick={() => props.onChangeOverlayFlags(toggleOverlayFlag(props.overlayFlags, SURFACE_OVERLAY_FLAGS.GRID))}
+        >
+          <Grid className="size-3.5" />
+        </DockBtn>
+        <DockBtn
+          active={hexOn}
+          title="Hex Grid"
+          tone="signal"
+          onClick={() => props.onChangeOverlayFlags(toggleOverlayFlag(props.overlayFlags, SURFACE_OVERLAY_FLAGS.HEX_TILES))}
+        >
+          <Hexagon className="size-3.5" />
+        </DockBtn>
+
+        <div className="w-px h-4 bg-line mx-0.5" aria-hidden />
+
+        <DockBtn active={cloudsOn} title="Toggle Clouds" tone="signal" onClick={props.onToggleClouds}>
+          <Cloud className="size-3.5" />
+        </DockBtn>
+        {props.surfaceMode === 'globe' && (
+          <>
+            <DockBtn
+              active={props.lightingPreset !== 'dayside'}
+              title={`Lighting: ${props.lightingPreset}`}
+              tone="accent"
+              onClick={props.onCycleLighting}
+            >
+              {props.lightingPreset === 'night' ? (
+                <Moon className="size-3.5" />
+              ) : (
+                <Sun className="size-3.5" />
+              )}
+            </DockBtn>
+            <DockBtn
+              active={props.autoSpin}
+              title={props.autoSpin ? 'Pause Rotation' : 'Auto-Rotate'}
+              tone="accent"
+              onClick={props.onToggleAutoSpin}
+            >
+              {props.autoSpin ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
+            </DockBtn>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function DockBtn({
+  active,
+  title,
+  tone = 'signal',
+  onClick,
+  children,
+}: {
+  active: boolean;
+  title: string;
+  tone?: 'signal' | 'accent';
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      title={title}
+      aria-label={title}
+      aria-pressed={active}
+      onClick={onClick}
+      className={cx(
+        'size-7 rounded-[4px] flex items-center justify-center border cursor-pointer transition-colors',
+        active
+          ? tone === 'accent'
+            ? 'bg-accent/20 text-accent border-accent/45'
+            : 'bg-signal/20 text-signal border-signal/45'
+          : 'text-ink-3 border-transparent hover:text-ink hover:bg-fill-2'
+      )}
+    >
+      {children}
+    </button>
+  );
+}

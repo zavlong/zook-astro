@@ -40,6 +40,8 @@ export interface System3DShipMarker {
   isPlayer?: boolean;
   queuedTargetBodyKey?: string | null;
   queuedTargetName?: string | null;
+  /** Chained future waypoint body keys (Shift+Right-click). */
+  waypointBodyKeys?: string[];
   transitTargetName?: string | null;
   transitMonthsRemaining?: number;
 }
@@ -96,7 +98,8 @@ export interface SystemScene3DProps {
   ships?: readonly System3DShipMarker[];
   onSelectShip?: (shipId: string) => void;
   onDoubleClickShip?: (shipId: string) => void;
-  onRightClickEntity?: (entity: SelectedMapEntity) => void;
+  onRightClickEntity?: (entity: SelectedMapEntity, opts?: { shiftKey?: boolean }) => void;
+  rtsControlMode?: boolean;
 }
 
 export const UNIT_SPHERE_PLANET = new THREE.SphereGeometry(1, 64, 48);

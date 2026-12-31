@@ -83,7 +83,7 @@ export const PlanetNode3D: React.FC<{
   onHoverBody: (body: HoveredSystemBody | null) => void;
   onSelectEntity: (entity: SelectedMapEntity) => void;
   onTrackEntity: (entity: SelectedMapEntity) => void;
-  onRightClickEntity?: (entity: SelectedMapEntity) => void;
+  onRightClickEntity?: (entity: SelectedMapEntity, opts?: { shiftKey?: boolean }) => void;
   claimInfo?: PlanetClaimInfo | null;
   getMoonClaimInfo?: (moonIdx: number) => PlanetClaimInfo | null;
 }> = ({
@@ -569,7 +569,7 @@ export const PlanetNode3D: React.FC<{
       if (!onRightClickEntity) return;
       e.stopPropagation();
       e.nativeEvent?.preventDefault?.();
-      if ((e.delta ?? 0) <= 10) onRightClickEntity(ent);
+      if ((e.delta ?? 0) <= 10) onRightClickEntity(ent, { shiftKey: Boolean(e.nativeEvent?.shiftKey) });
     },
   };
   const orbitColor = isSelected

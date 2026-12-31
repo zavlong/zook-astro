@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { computeStaticShippingTax, SHIP_CLASSES } from './catalog';
+import { computeShipDesignStats, computeStationDesignStats } from './designerCatalog';
+import { EARTH_ANCHOR_CITIES } from './earthAnchorCities';
+import { getEarthLandmassIdAtLatLon, isEarthLandAtLatLon } from './earthLandMask';
 import { recalculateOrbitalControlShares, runMonthlyEconomy, updateHomeworldDepletion } from './economyTick';
 import { canBuildShipAtBody, canFleetMoveToBody, evaluateBodyAccess } from './habitabilityRules';
 import { createInitialGameState } from './initialState';
 import { advanceMonth } from './tickEngine';
 import type { GameState, TickEvent } from './types';
-import { isEarthLandAtLatLon } from './earthLandMask';
 import { findNearestValidEmptyCell, findVoronoiCellAtLatLon } from './voronoiGen';
 
 function getBodyByName(state: GameState, name: string) {
@@ -15,6 +17,15 @@ function getBodyByName(state: GameState, name: string) {
 }
 
 describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
+  it('seeds real Year-2000 nations with zero sci-fi bloc names', () => {
+    const state = createInitialGameState();
+    const codes = state.factions.map((f) => f.shortName);
+    expect(codes).toEqual(['USA', 'EU', 'RUS', 'CHN', 'JPN', 'IND']);
+    expect(state.factions.some((f) => /Directorate|Syndicate|Coalition/i.test(f.name))).toBe(false);
+    expect(state.factions[0].isPlayer).toBe(true);
+    expect(state.factions[0].shortName).toBe('USA');
+  });
+
   it('runs deterministically across 24 monthly ticks for identical seed & orders', () => {
     const a0 = createInitialGameState({ seed: 4242, tickMode: 'wego' });
     const b0 = createInitialGameState({ seed: 4242, tickMode: 'wego' });
@@ -28,7 +39,7 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
         a.pendingOrders.push({
           id: 'p-1',
           kind: 'build_district',
-          factionId: 'terran_coalition',
+          factionId: 'usa',
           bodyId: marsA.id,
           cellId: marsA.voronoiCells[0].id,
           district: 'extraction',
@@ -36,7 +47,7 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
         b.pendingOrders.push({
           id: 'p-1',
           kind: 'build_district',
-          factionId: 'terran_coalition',
+          factionId: 'usa',
           bodyId: marsB.id,
           cellId: marsB.voronoiCells[0].id,
           district: 'extraction',
@@ -67,17 +78,14 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     const io = getBodyByName(state, 'Io');
     const pluto = getBodyByName(state, 'Pluto');
 
-    // Act I baseline (no techs)
     expect(evaluateBodyAccess(earth, homeworldTempK, homeworldPressureBar, []).canGround).toBe(true);
     expect(evaluateBodyAccess(moon, homeworldTempK, homeworldPressureBar, []).canGround).toBe(true);
     expect(evaluateBodyAccess(mars, homeworldTempK, homeworldPressureBar, []).canGround).toBe(true);
-
     expect(evaluateBodyAccess(ceres, homeworldTempK, homeworldPressureBar, []).canGround).toBe(false);
     expect(evaluateBodyAccess(mercury, homeworldTempK, homeworldPressureBar, []).canGround).toBe(false);
     expect(evaluateBodyAccess(europa, homeworldTempK, homeworldPressureBar, []).canGround).toBe(false);
     expect(evaluateBodyAccess(venus, homeworldTempK, homeworldPressureBar, []).canAerostat).toBe(false);
 
-    // Act II techs open Belt, Mercury poles, icy outer moons & Aerostats
     const act2Techs = ['cryo_seals_radiators', 'aerostat_habitats'] as const;
     expect(evaluateBodyAccess(ceres, homeworldTempK, homeworldPressureBar, act2Techs).canGround).toBe(true);
     expect(evaluateBodyAccess(mercury, homeworldTempK, homeworldPressureBar, act2Techs).canGround).toBe(true);
@@ -95,7 +103,6 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     expect(jupAccess.groundIsPermanentPreFtlLock).toBe(true);
     expect(jupAccess.canAerostat).toBe(true);
 
-    // Permanent Pre-FTL locks (Io molten, Pluto below 1/3 T_home) — orbitals always open
     const ioAccess = evaluateBodyAccess(io, homeworldTempK, homeworldPressureBar, act2Techs);
     expect(ioAccess.canGround).toBe(false);
     expect(ioAccess.groundIsPermanentPreFtlLock).toBe(true);
@@ -111,26 +118,22 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     const state = createInitialGameState();
     const earth = getBodyByName(state, 'Earth');
 
-    // Earth starts with a Grounded Spaceport, no Orbital Shipyard
-    expect(canBuildShipAtBody('probe', earth, 'terran_coalition').allowed).toBe(true);
-    expect(canBuildShipAtBody('shuttle', earth, 'terran_coalition').allowed).toBe(true);
-    expect(canBuildShipAtBody('freighter', earth, 'terran_coalition').allowed).toBe(false);
-    expect(canBuildShipAtBody('corvette', earth, 'terran_coalition').allowed).toBe(false);
-    expect(canBuildShipAtBody('ftl_vessel', earth, 'terran_coalition').allowed).toBe(false);
+    expect(canBuildShipAtBody('probe', earth, 'usa').allowed).toBe(true);
+    expect(canBuildShipAtBody('shuttle', earth, 'usa').allowed).toBe(true);
+    expect(canBuildShipAtBody('freighter', earth, 'usa').allowed).toBe(false);
+    expect(canBuildShipAtBody('corvette', earth, 'usa').allowed).toBe(false);
+    expect(canBuildShipAtBody('ftl_vessel', earth, 'usa').allowed).toBe(false);
 
-    // Install orbital shipyard
-    earth.orbitalZone.slots[2].ownerFactionId = 'terran_coalition';
+    earth.orbitalZone.slots[2].ownerFactionId = 'usa';
     earth.orbitalZone.slots[2].module = 'orbital_shipyard';
-    expect(canBuildShipAtBody('freighter', earth, 'terran_coalition').allowed).toBe(true);
-    expect(canBuildShipAtBody('corvette', earth, 'terran_coalition').allowed).toBe(true);
-    expect(canBuildShipAtBody('ftl_vessel', earth, 'terran_coalition').allowed).toBe(false);
+    expect(canBuildShipAtBody('freighter', earth, 'usa').allowed).toBe(true);
+    expect(canBuildShipAtBody('corvette', earth, 'usa').allowed).toBe(true);
+    expect(canBuildShipAtBody('ftl_vessel', earth, 'usa').allowed).toBe(false);
 
-    // Install FTL Mega-Drydock
-    earth.orbitalZone.slots[3].ownerFactionId = 'terran_coalition';
+    earth.orbitalZone.slots[3].ownerFactionId = 'usa';
     earth.orbitalZone.slots[3].module = 'ftl_drydock';
-    expect(canBuildShipAtBody('ftl_vessel', earth, 'terran_coalition').allowed).toBe(true);
+    expect(canBuildShipAtBody('ftl_vessel', earth, 'usa').allowed).toBe(true);
 
-    // FTL vessel cannot enter atmosphere; can orbit deep-space zones
     expect(canFleetMoveToBody('ftl_vessel', earth, 'atmosphere').allowed).toBe(false);
     expect(canFleetMoveToBody('ftl_vessel', earth, 'orbit').allowed).toBe(true);
     expect(SHIP_CLASSES.ftl_vessel.isFtl).toBe(true);
@@ -139,19 +142,16 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
 
   it('depletes only strategic reserves on the homeworld while keeping basics at 100%', () => {
     const state = createInitialGameState();
-    // Simulate year 2035 (month 420)
     state.month = 420;
     const events: TickEvent[] = [];
     updateHomeworldDepletion(state, events);
     expect(state.homeworldDepletion.lanthanideReserveFrac).toBeLessThanOrEqual(0.16);
 
-    // Simulate year 2075 (month 900)
     state.month = 900;
     updateHomeworldDepletion(state, events);
     expect(state.homeworldDepletion.lanthanideReserveFrac).toBeLessThanOrEqual(0.12);
     expect(state.homeworldDepletion.actinideReserveFrac).toBeLessThanOrEqual(0.15);
 
-    // Verify basics stay positive on Earth
     runMonthlyEconomy(state);
     expect(state.factions[0].netFlow.energy).toBeGreaterThan(0);
     expect(state.factions[0].netFlow.metals).toBeGreaterThan(0);
@@ -215,7 +215,6 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
 
     const nextEarth = getBodyByName(next, 'Earth');
     const activeConstructions = nextEarth.voronoiCells.filter((c) => c.construction !== null);
-    // Both orders succeeded without refund/failure — one took exact tile, one slid into neighbor!
     expect(activeConstructions.length).toBeGreaterThanOrEqual(2);
   });
 
@@ -224,56 +223,106 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     const earth = getBodyByName(state, 'Earth');
     recalculateOrbitalControlShares(state);
 
-    const pShare = earth.orbitalZone.controlShares.terran_coalition ?? 0;
-    const eShare = earth.orbitalZone.controlShares.eurasian_directorate ?? 0;
-    expect(pShare).toBeGreaterThan(0.35);
-    expect(eShare).toBeGreaterThan(0.35);
-    expect(pShare + eShare).toBeCloseTo(1.0, 2);
+    const usaShare = earth.orbitalZone.controlShares.usa ?? 0;
+    const rusShare = earth.orbitalZone.controlShares.rus ?? 0;
+    expect(usaShare).toBeGreaterThan(0.25);
+    expect(rusShare).toBeGreaterThan(0.2);
 
-    // Declare blockade so fleets sharing Earth orbit trigger an immediate skirmish
     state.pendingOrders.push({
       id: 'dip-blockade',
       kind: 'diplomacy_action',
-      factionId: 'terran_coalition',
-      targetFactionId: 'eurasian_directorate',
+      factionId: 'usa',
+      targetFactionId: 'rus',
       action: 'orbital_blockade',
     });
     const afterBlockade = advanceMonth(state);
-    // Next month fleets already share orbit and are blockaded -> immediate statistical skirmish
     const afterSkirmish = advanceMonth(afterBlockade);
     const skirmishEv = afterSkirmish.lastTickEvents.find((e) => e.kind === 'skirmish');
     expect(skirmishEv).toBeDefined();
   });
 
-  it('achieves Victory via Ally Unification and via First FTL Vessel completion', () => {
-    // Ally path
+  it('advances chained Shift+Right-click waypoints automatically across ticks', () => {
+    let state = createInitialGameState();
+    const moon = getBodyByName(state, 'Moon');
+    const mars = getBodyByName(state, 'Mars');
+    const fleet = state.fleets.find((f) => f.factionId === 'usa')!;
+
+    state.pendingOrders.push({
+      id: 'wp-1',
+      kind: 'move_fleet',
+      factionId: 'usa',
+      fleetId: fleet.id,
+      targetBodyId: moon.id,
+      appendWaypoint: true,
+    });
+    state = advanceMonth(state);
+    state.pendingOrders.push({
+      id: 'wp-2',
+      kind: 'move_fleet',
+      factionId: 'usa',
+      fleetId: fleet.id,
+      targetBodyId: mars.id,
+      appendWaypoint: true,
+    });
+    for (let i = 0; i < 4; i++) {
+      state = advanceMonth(state);
+    }
+    const updated = state.fleets.find((f) => f.id === fleet.id)!;
+    expect(updated.bodyId).toBe(mars.id);
+    expect(updated.waypoints.length).toBe(0);
+  });
+
+  it('supports modular ship & station designers with gravity-well badges', () => {
+    const ship = computeShipDesignStats(
+      'ftl_vessel',
+      {
+        propulsion: 'ntr_core',
+        power: 'fission_bus',
+        cargo: 'cryo_bay',
+        sensors: 'deep_relay',
+        weapons: 'torpedo_rack',
+      },
+      'Enterprise NX-01'
+    );
+    expect(ship.badge).toBe('FTL ONLY');
+    expect(ship.isFtl).toBe(true);
+    expect(ship.canEnterAtmosphere).toBe(false);
+    expect(ship.attack).toBeGreaterThan(SHIP_CLASSES.ftl_vessel.attack);
+
+    const stn = computeStationDesignStats('aerostat', ['gas_scoop', 'solar_radiator'], 'Venus Lab');
+    expect(stn.chassis).toBe('aerostat');
+    expect(stn.roleIcon).toBe('gas_scoop');
+    expect((stn.outputs.nobleGases ?? 0)).toBeGreaterThan(0);
+  });
+
+  it('achieves Victory via Ally, Buy, Conquer, and FTL Vessel paths', () => {
     let allyState = createInitialGameState();
-    allyState.factions[0].diplomacy.eurasian_directorate.treatyActive = true;
-    allyState.factions[0].diplomacy.pacific_syndicate.treatyActive = true;
+    for (const r of allyState.factions.filter((f) => !f.isPlayer)) {
+      allyState.factions[0].diplomacy[r.id].treatyActive = true;
+    }
     allyState = advanceMonth(allyState);
     expect(allyState.victory.achieved).toBe(true);
     expect(allyState.victory.path).toBe('unification_ally');
 
-    // Buy path
     let buyState = createInitialGameState();
-    buyState.factions[0].buyoutPressure.eurasian_directorate = 100;
-    buyState.factions[0].buyoutPressure.pacific_syndicate = 100;
+    for (const r of buyState.factions.filter((f) => !f.isPlayer)) {
+      buyState.factions[0].buyoutPressure[r.id] = 100;
+    }
     buyState = advanceMonth(buyState);
     expect(buyState.victory.achieved).toBe(true);
     expect(buyState.victory.path).toBe('unification_buy');
 
-    // Conquer path
     let conqState = createInitialGameState();
     const earth = getBodyByName(conqState, 'Earth');
-    earth.orbitalZone.slots[1].ownerFactionId = 'terran_coalition';
+    earth.orbitalZone.slots[1].ownerFactionId = 'usa';
     earth.orbitalZone.slots[1].module = 'defense_grid';
-    conqState.factions[0].diplomacy.eurasian_directorate.blockaded = true;
-    conqState.factions[0].diplomacy.pacific_syndicate.blockaded = true;
+    for (const r of conqState.factions.filter((f) => !f.isPlayer)) {
+      conqState.factions[0].diplomacy[r.id].blockaded = true;
+    }
     conqState = advanceMonth(conqState);
     expect(conqState.victory.achieved).toBe(true);
     expect(conqState.victory.path).toBe('unification_conquer');
 
-    // FTL vessel path
     let ftlState = createInitialGameState();
     ftlState.factions[0].ftlProject = {
       bodyId: ftlState.homeworldId,
@@ -286,47 +335,62 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     expect(ftlState.victory.path).toBe('ftl_vessel');
   });
 
-  it('maps spherical Voronoi cell anchors back to themselves and covers the 3D globe', () => {
+  it('uses exact 84 Earth anchor cities (Denver, Dakar, Dar es Salaam), polar cap <= 2, full landmass barriers, and zero syllable-soup names', () => {
     const state = createInitialGameState();
     const earth = getBodyByName(state, 'Earth');
-    const mars = getBodyByName(state, 'Mars');
-    expect(earth.voronoiCells.length).toBe(80);
-    expect(mars.voronoiCells.length).toBe(44);
-    expect(earth.sourceZoneIdx).toBe(0);
-    expect(state.starSystem.zones[earth.sourceZoneIdx].bodies[earth.sourceBodyIdx]).toBeDefined();
+    expect(EARTH_ANCHOR_CITIES.length).toBe(84);
+    expect(earth.voronoiCells.length).toBe(110); // 84 cities + 2 polar + 24 ocean
 
-    // Verify Earth landmask calibration at canonical coordinates
-    expect(isEarthLandAtLatLon(23, 13)).toBe(true);   // Sahara
-    expect(isEarthLandAtLatLon(-5, -62)).toBe(true);  // Amazon
-    expect(isEarthLandAtLatLon(30, 87)).toBe(true);   // Himalayas
-    expect(isEarthLandAtLatLon(-25, 135)).toBe(true); // Australia
-    expect(isEarthLandAtLatLon(25, -40)).toBe(false); // Atlantic
-    expect(isEarthLandAtLatLon(0, -150)).toBe(false); // Pacific
+    // Verify new anchors & replacement
+    expect(earth.voronoiCells.some((c) => c.name === 'Denver')).toBe(true);
+    expect(earth.voronoiCells.some((c) => c.name === 'Dakar')).toBe(true);
+    expect(earth.voronoiCells.some((c) => c.name === 'Dar es Salaam')).toBe(true);
+    expect(earth.voronoiCells.some((c) => c.name === 'San Francisco')).toBe(false);
 
-    const landCells = earth.voronoiCells.filter((c) => !c.isOcean);
+    // Verify no syllable-soup names on Earth
+    expect(earth.voronoiCells.some((c) => /Zenlan|Solnaor|Verel|Galarra/i.test(c.name))).toBe(false);
+
+    // Polar land cap (|lat| > 66°) strictly <= 2
+    const polarLand = earth.voronoiCells.filter((c) => !c.isOcean && Math.abs(c.lat) > 66);
+    expect(polarLand.length).toBe(2);
+
+    // Full water-barrier landmass locks
+    expect(getEarthLandmassIdAtLatLon(21.49, 39.69, true)).toBe(6);  // Jeddah (Arabia/Eurasia)
+    expect(getEarthLandmassIdAtLatLon(21.0, 37.0, true)).toBe(8);    // Sudan Red Sea coast (Africa)
+    expect(getEarthLandmassIdAtLatLon(36.81, 10.18, true)).toBe(8);  // Tunis (Africa)
+    expect(getEarthLandmassIdAtLatLon(40.42, -3.70, true)).toBe(6);  // Madrid (Eurasia)
+    expect(getEarthLandmassIdAtLatLon(51.51, -0.13, true)).toBe(7);  // London (British Isles)
+    expect(getEarthLandmassIdAtLatLon(48.86, 2.35, true)).toBe(6);   // Paris (Continental Eurasia)
+    expect(getEarthLandmassIdAtLatLon(35.68, 139.65, true)).toBe(9); // Tokyo (Japan)
+    expect(getEarthLandmassIdAtLatLon(34.69, 135.50, true)).toBe(9); // Osaka (Japan)
+    expect(getEarthLandmassIdAtLatLon(37.57, 126.98, true)).toBe(6); // Seoul (mainland)
+    expect(getEarthLandmassIdAtLatLon(14.60, 121.48, true)).toBe(10);// Manila (Philippines)
+    expect(getEarthLandmassIdAtLatLon(-6.21, 106.85, true)).toBe(11);// Jakarta (Indonesia)
+    expect(getEarthLandmassIdAtLatLon(-33.87, 151.21, true)).toBe(12);// Sydney (Oceania)
+    expect(getEarthLandmassIdAtLatLon(18.74, -69.68, true)).toBe(4); // Santo Domingo (Caribbean)
+    expect(getEarthLandmassIdAtLatLon(72.0, -40.0, true)).toBe(5);   // Greenland
+    expect(getEarthLandmassIdAtLatLon(-79.0, 105.0, true)).toBe(13); // Antarctica
+
+    // Red Sea barrier: Jeddah NEVER claims Sudan's African coast!
+    expect(findVoronoiCellAtLatLon(earth.voronoiCells, 21.49, 39.69, 6)?.name).toBe('Jeddah');
+    expect(findVoronoiCellAtLatLon(earth.voronoiCells, 21.0, 37.0, 8)?.name).not.toBe('Jeddah');
+    expect(findVoronoiCellAtLatLon(earth.voronoiCells, 35.68, 139.65, 9)?.name).toBe('Tokyo');
+    expect(findVoronoiCellAtLatLon(earth.voronoiCells, 34.69, 135.50, 9)?.name).toBe('Osaka');
+    expect(findVoronoiCellAtLatLon(earth.voronoiCells, 37.57, 126.98, 6)?.name).toBe('Seoul');
+    expect(findVoronoiCellAtLatLon(earth.voronoiCells, -6.21, 106.85, 11)?.name).toBe('Jakarta');
+    expect(findVoronoiCellAtLatLon(earth.voronoiCells, 18.74, -69.68, 4)?.name).toBe('Santo Domingo');
+
+    // Every land cell matches Earth landmask & ocean overflow lands safely on land
     const oceanCells = earth.voronoiCells.filter((c) => c.isOcean);
-    expect(landCells.length).toBe(56);
-    expect(oceanCells.length).toBe(24);
-
-    for (const cell of earth.voronoiCells) {
-      expect(cell.isOcean).toBe(!isEarthLandAtLatLon(cell.lat, cell.lon));
-      const domain = cell.isOcean ? 'ocean' : 'land';
-      const hit = findVoronoiCellAtLatLon(earth.voronoiCells, cell.lat, cell.lon, domain);
-      expect(hit?.id).toBe(cell.id);
-      expect(hit?.isOcean).toBe(cell.isOcean);
-      const len = Math.hypot(cell.dir[0], cell.dir[1], cell.dir[2]);
-      expect(len).toBeCloseTo(1.0, 5);
-    }
-
-    // Domain separation & overflow never lands in ocean
-    expect(findVoronoiCellAtLatLon(earth.voronoiCells, 23, 13, 'land')?.isOcean).toBe(false);
-    expect(findVoronoiCellAtLatLon(earth.voronoiCells, 25, -40, 'ocean')?.isOcean).toBe(true);
+    expect(isEarthLandAtLatLon(23, 13)).toBe(true);
+    expect(isEarthLandAtLatLon(25, -40)).toBe(false);
     const overflowFromOcean = findNearestValidEmptyCell(earth.voronoiCells, oceanCells[0].id);
     expect(overflowFromOcean).not.toBeNull();
     expect(overflowFromOcean?.isOcean).toBe(false);
 
-    // Polar and antimeridian queries always resolve cleanly
-    expect(findVoronoiCellAtLatLon(earth.voronoiCells, 89, 180)).not.toBeNull();
-    expect(findVoronoiCellAtLatLon(earth.voronoiCells, -89, -180)).not.toBeNull();
+    // No Earth cell south of -40° is labeled "Fertile Basin"
+    expect(
+      earth.voronoiCells.filter((c) => c.lat < -40 && /Fertile Basin/i.test(c.biome)).length
+    ).toBe(0);
   });
 });

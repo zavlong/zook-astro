@@ -43,6 +43,7 @@ import {
   uv,
   vec3,
   vec4,
+  wgslFn,
 } from 'three/tsl';
 import { TILE_ALLOC_SIZE, TILE_INTERIOR_SIZE } from './tileAtlasAllocator';
 import { wgslEvalTileRural } from './tslVoronoiRuralWgsl';
@@ -52,9 +53,11 @@ export const MAX_VORONOI_SITES = 128;
 export interface GlobeVoronoiSiteData {
   dir: [number, number, number];
   isOcean: boolean;
+  /** Water-barrier landmass id (Earth: 1=Ocean, 2..13=continents/islands; procedural: contiguous components). */
+  landmassId?: number;
   colorHex: string;
-  /** 0 = unclaimed, 1 = owned, 2 = queued order, 3 = selected */
-  state: 0 | 1 | 2 | 3;
+  /** 0 = unclaimed, 1 = owned, 2 = queued order, 3 = selected, 4 = hovered */
+  state: 0 | 1 | 2 | 3 | 4;
   /** 0 = none, 1 = agriculture, 2 = mining/extraction, 3 = solar/energy */
   ruralKind?: 0 | 1 | 2 | 3;
 }
@@ -64,6 +67,7 @@ export interface TSLVoronoiOverlayOptions {
   faceLayers?: readonly [number, number, number, number, number, number];
   seaLevel?: number;
   hasOcean?: boolean;
+  useEarthRegions?: boolean;
   lightDir?: THREE.Vector3;
   displayLayer?: number;
   planetSeedF?: number;
@@ -85,7 +89,8 @@ export interface TSLVoronoiOverlayHandle {
   applyAtlasLayers: (
     layers: readonly [number, number, number, number, number, number],
     seaLevel: number,
-    hasOcean: boolean
+    hasOcean: boolean,
+    useEarthRegions?: boolean
   ) => void;
   dispose: () => void;
 }
@@ -137,6 +142,55 @@ let noAtlasBorderNode: ReturnType<ReturnType<typeof Fn>> | null = null;
 const ruralNodeCache = new WeakMap<THREE.DataArrayTexture, ReturnType<ReturnType<typeof Fn>>>();
 let noAtlasRuralNode: ReturnType<ReturnType<typeof Fn>> | null = null;
 
+/**
+ * Native WGSL water-barrier landmass classifier matching `getEarthLandmassIdAtLatLon`
+ * in `src/game/sim/earthLandMask.ts` verbatim (13 landmasses, Red Sea / Med / Channel /
+ * Korea Strait / South China Sea / Singapore Strait / Caribbean barriers).
+ */
+const wgslEvalEarthLandmass = wgslFn(`
+  fn evalEarthLandmass(p: vec3<f32>, pixelIsOcean: f32, useEarthRegions: f32) -> f32 {
+    if (useEarthRegions < 0.5) {
+      return pixelIsOcean;
+    }
+    if (pixelIsOcean > 0.5) {
+      return 1.0;
+    }
+    let rad2deg: f32 = 57.2957795;
+    let latDeg = asin(clamp(p.y, -1.0, 1.0)) * rad2deg;
+    let lonDeg = atan2(p.x, p.z) * rad2deg;
+
+    if (latDeg < -60.0) { return 13.0; }
+    if (latDeg >= 59.0 && lonDeg >= -74.0 && lonDeg <= -11.0) { return 5.0; }
+    if (latDeg >= 11.2 && latDeg <= 23.6 && lonDeg >= -85.2 && lonDeg <= -59.5 && !(latDeg < 18.0 && lonDeg < -82.5)) { return 4.0; }
+    if (lonDeg >= -83.0 && lonDeg <= -33.0 && latDeg >= -60.0 && (latDeg < 8.5 || (latDeg < 12.6 && lonDeg > -77.5))) { return 3.0; }
+    if (lonDeg >= -168.5 && lonDeg < -30.0 && latDeg >= 6.0) { return 2.0; }
+    if (latDeg >= 49.9 && latDeg <= 61.2 && lonDeg >= -11.0 && lonDeg <= 2.1 && (latDeg > 50.95 || lonDeg < -0.5)) { return 7.0; }
+
+    var medLat: f32 = 33.2;
+    if (lonDeg < 3.0) { medLat = 35.95; }
+    else if (lonDeg < 12.2) { medLat = 37.35; }
+    else if (lonDeg < 20.0) { medLat = 35.2; }
+    let redSeaLon = 32.55 + (30.0 - latDeg) * 0.618;
+    if (latDeg >= -36.0 && latDeg <= medLat && lonDeg >= -20.0 && lonDeg <= 52.0 && (latDeg <= 12.4 || lonDeg < redSeaLon)) { return 8.0; }
+
+    if (latDeg >= 24.0 && latDeg <= 45.6 && lonDeg >= 129.4 && lonDeg <= 146.5) { return 9.0; }
+    if (latDeg >= 5.5 && latDeg <= 21.5 && lonDeg >= 117.0 && lonDeg <= 127.5) { return 10.0; }
+    if (latDeg >= -11.5 && latDeg <= 5.5 && lonDeg >= 95.0 && lonDeg <= 141.0 && !(latDeg > 1.25 && lonDeg < 104.5)) { return 11.0; }
+    if (latDeg >= -60.0 && latDeg < -10.5 && lonDeg >= 110.0) { return 12.0; }
+
+    return 6.0;
+  }
+`);
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function buildPixelRegionNode(p: any, pixelIsOcean: any, uUseEarthRegions: any) {
+  return wgslEvalEarthLandmass({
+    p,
+    pixelIsOcean,
+    useEarthRegions: uUseEarthRegions,
+  });
+}
+
 function buildVoronoiBorderColorNode(atlasTexture: THREE.DataArrayTexture | null) {
   return Fn(() => {
     const uLayers0 = materialReference('userData.layers0', 'vec4');
@@ -144,6 +198,7 @@ function buildVoronoiBorderColorNode(atlasTexture: THREE.DataArrayTexture | null
     const uSeaLevel = materialReference('userData.seaLevel', 'float');
     const uHasOcean = materialReference('userData.hasOcean', 'float');
     const uHasAtlas = materialReference('userData.hasAtlas', 'float');
+    const uUseEarthRegions = materialReference('userData.useEarthRegions', 'float');
     const uSiteCount = materialReference('userData.siteCount', 'uint');
     const uPoolOffset = materialReference('userData.poolOffset', 'uint');
 
@@ -175,6 +230,8 @@ function buildVoronoiBorderColorNode(atlasTexture: THREE.DataArrayTexture | null
       });
     }
 
+    const pixelRegion = buildPixelRegionNode(p, pixelIsOcean, uUseEarthRegions).toVar();
+
     const bestDot = float(-2.0).toVar();
     const secondDot = float(-2.0).toVar();
     const bestDir = vec3(0.0, 1.0, 0.0).toVar();
@@ -186,7 +243,7 @@ function buildVoronoiBorderColorNode(atlasTexture: THREE.DataArrayTexture | null
       If(uint(i).greaterThanEqual(uSiteCount), () => { Break(); });
       const baseIdx = uPoolOffset.add(uint(i).mul(uint(VEC4S_PER_SITE)));
       const sitePos = voronoiPoolStorageNode.element(baseIdx);
-      const domainMatch = oceanActive.lessThan(0.5).or(abs(sitePos.w.sub(pixelIsOcean)).lessThan(0.5));
+      const domainMatch = oceanActive.lessThan(0.5).or(abs(sitePos.w.sub(pixelRegion)).lessThan(0.5));
       If(domainMatch, () => {
         const d = dot(p, sitePos.xyz);
         If(d.greaterThan(bestDot), () => {
@@ -204,47 +261,57 @@ function buildVoronoiBorderColorNode(atlasTexture: THREE.DataArrayTexture | null
       });
     });
 
-    const bestState = bestPacked.sub(floor(bestPacked.add(0.25).div(4.0)).mul(4.0));
+    // Unpack state (0..4) + ruralKind * 8
+    const bestState = bestPacked.sub(floor(bestPacked.add(0.25).div(8.0)).mul(8.0));
     const hasSecond = step(float(-1.5), secondDot);
     const edgeDist = bestDot.sub(secondDot).div(max(float(0.001), length(bestDir.sub(secondDir))));
     const distPx = mix(float(10.0), edgeDist.div(pxFoot), hasSecond);
 
     const isOwned = step(float(0.5), bestState).mul(step(bestState, float(1.5)));
     const isQueued = step(float(1.5), bestState).mul(step(bestState, float(2.5)));
-    const isSelected = step(float(2.5), bestState);
-    const isAnyClaimed = max(isOwned, max(isQueued, isSelected));
+    const isSelected = step(float(2.5), bestState).mul(step(bestState, float(3.5)));
+    const isHovered = step(float(3.5), bestState);
+    const isAnyClaimed = max(isOwned, max(isQueued, max(isSelected, isHovered)));
 
-    const fillAlpha = isSelected.mul(0.22)
-      .add(isOwned.mul(0.13))
-      .add(isQueued.mul(0.09));
+    // Subtle overlay rule: ZERO wash on unclaimed & owned tiles; highlight hovered/selected only.
+    const fillAlpha = isSelected.mul(0.18)
+      .add(isHovered.mul(0.10))
+      .add(isQueued.mul(0.07));
 
-    const unclaimedWidth = mix(float(1.4), float(1.05), pixelIsOcean);
-    const borderWidthPx = mix(unclaimedWidth, float(1.85), isAnyClaimed).toVar();
-    borderWidthPx.assign(mix(borderWidthPx, float(2.7), isSelected));
+    // Ultra-thin hairline Voronoi borders so planetary textures remain crisp.
+    const unclaimedWidth = mix(float(0.75), float(0.55), pixelIsOcean);
+    const borderWidthPx = mix(unclaimedWidth, float(1.15), isOwned).toVar();
+    borderWidthPx.assign(mix(borderWidthPx, float(1.15), isQueued));
+    borderWidthPx.assign(mix(borderWidthPx, float(1.65), isHovered));
+    borderWidthPx.assign(mix(borderWidthPx, float(2.1), isSelected));
 
     const borderMask = float(1.0).sub(
-      smoothstep(borderWidthPx.sub(0.55), borderWidthPx.add(0.55), distPx)
+      smoothstep(borderWidthPx.sub(0.45), borderWidthPx.add(0.45), distPx)
     );
 
-    const unclaimedAlpha = mix(float(0.68), float(0.42), pixelIsOcean);
-    const baseBorderAlpha = mix(unclaimedAlpha, float(0.92), isAnyClaimed).toVar();
-    baseBorderAlpha.assign(mix(baseBorderAlpha, float(0.99), isSelected));
+    const unclaimedAlpha = mix(float(0.26), float(0.14), pixelIsOcean);
+    const baseBorderAlpha = mix(unclaimedAlpha, float(0.62), isOwned).toVar();
+    baseBorderAlpha.assign(mix(baseBorderAlpha, float(0.68), isQueued));
+    baseBorderAlpha.assign(mix(baseBorderAlpha, float(0.88), isHovered));
+    baseBorderAlpha.assign(mix(baseBorderAlpha, float(0.98), isSelected));
 
-    const unclaimedCol = mix(vec3(0.08, 0.14, 0.22), vec3(0.62, 0.84, 1.0), pixelIsOcean);
+    const unclaimedCol = mix(vec3(0.84, 0.90, 0.96), vec3(0.55, 0.78, 0.96), pixelIsOcean);
+    const hovBorderCol = mix(bestRgb, vec3(1.0, 1.0, 1.0), 0.35);
     const selBorderCol = mix(bestRgb, vec3(1.0, 0.96, 0.84), 0.45);
     const borderCol = mix(unclaimedCol, bestRgb, isAnyClaimed).toVar();
+    borderCol.assign(mix(borderCol, hovBorderCol, isHovered));
     borderCol.assign(mix(borderCol, selBorderCol, isSelected));
 
     const outRgb = mix(bestRgb, borderCol, borderMask).toVar();
     const outAlpha = max(fillAlpha, borderMask.mul(baseBorderAlpha)).toVar();
 
     const coastDistPx = abs(elev.sub(uSeaLevel)).div(elevGrad);
-    const coastLine = float(1.0).sub(smoothstep(0.4, 1.85, coastDistPx)).mul(oceanActive);
+    const coastLine = float(1.0).sub(smoothstep(0.3, 1.25, coastDistPx)).mul(oceanActive);
     const coastColBase = mix(vec3(0.76, 0.91, 1.0), bestRgb, isOwned);
-    const coastCol = mix(coastColBase, vec3(1.0, 0.93, 0.72), isSelected);
-    const coastAlphaBase = mix(float(0.62), float(0.85), isOwned);
-    const coastAlpha = mix(coastAlphaBase, float(0.95), isSelected);
-    outRgb.assign(mix(outRgb, coastCol, coastLine.mul(0.92)));
+    const coastCol = mix(coastColBase, vec3(1.0, 0.93, 0.72), max(isSelected, isHovered.mul(0.5)));
+    const coastAlphaBase = mix(float(0.34), float(0.65), isOwned);
+    const coastAlpha = mix(coastAlphaBase, float(0.90), max(isSelected, isHovered.mul(0.7)));
+    outRgb.assign(mix(outRgb, coastCol, coastLine.mul(0.88)));
     outAlpha.assign(max(outAlpha, coastLine.mul(coastAlpha)));
 
     const validMask = step(float(-1.5), bestDot);
@@ -259,6 +326,7 @@ function buildVoronoiRuralColorNode(atlasTexture: THREE.DataArrayTexture | null)
     const uSeaLevel = materialReference('userData.seaLevel', 'float');
     const uHasOcean = materialReference('userData.hasOcean', 'float');
     const uHasAtlas = materialReference('userData.hasAtlas', 'float');
+    const uUseEarthRegions = materialReference('userData.useEarthRegions', 'float');
     const uSiteCount = materialReference('userData.siteCount', 'uint');
     const uPoolOffset = materialReference('userData.poolOffset', 'uint');
     const uLightDir = materialReference('userData.lightDir', 'vec3');
@@ -289,6 +357,8 @@ function buildVoronoiRuralColorNode(atlasTexture: THREE.DataArrayTexture | null)
       });
     }
 
+    const pixelRegion = buildPixelRegionNode(p, pixelIsOcean, uUseEarthRegions).toVar();
+
     const bestDot = float(-2.0).toVar();
     const secondDot = float(-2.0).toVar();
     const bestDir = vec3(0.0, 1.0, 0.0).toVar();
@@ -299,7 +369,7 @@ function buildVoronoiRuralColorNode(atlasTexture: THREE.DataArrayTexture | null)
       If(uint(i).greaterThanEqual(uSiteCount), () => { Break(); });
       const baseIdx = uPoolOffset.add(uint(i).mul(uint(VEC4S_PER_SITE)));
       const sitePos = voronoiPoolStorageNode.element(baseIdx);
-      const domainMatch = oceanActive.lessThan(0.5).or(abs(sitePos.w.sub(pixelIsOcean)).lessThan(0.5));
+      const domainMatch = oceanActive.lessThan(0.5).or(abs(sitePos.w.sub(pixelRegion)).lessThan(0.5));
       If(domainMatch, () => {
         const d = dot(p, sitePos.xyz);
         If(d.greaterThan(bestDot), () => {
@@ -315,7 +385,7 @@ function buildVoronoiRuralColorNode(atlasTexture: THREE.DataArrayTexture | null)
       });
     });
 
-    const ruralKind = floor(bestPacked.add(0.25).div(4.0));
+    const ruralKind = floor(bestPacked.add(0.25).div(8.0));
     const hasSecond = step(float(-1.5), secondDot);
     const edgeDist = mix(
       float(1.0),
@@ -392,6 +462,7 @@ export function createTSLVoronoiOverlayMaterial(
     target.seaLevel = options.seaLevel ?? 0.5;
     target.hasOcean = options.hasOcean ? 1.0 : 0.0;
     target.hasAtlas = options.faceLayers ? 1.0 : 0.0;
+    target.useEarthRegions = options.useEarthRegions ? 1.0 : 0.0;
     target.siteCount = 0;
     target.poolOffset = slot * SLOT_VEC4S;
   };
@@ -415,12 +486,12 @@ export function createTSLVoronoiOverlayMaterial(
       voronoiPoolData[off] = s.dir[0];
       voronoiPoolData[off + 1] = s.dir[1];
       voronoiPoolData[off + 2] = s.dir[2];
-      voronoiPoolData[off + 3] = s.isOcean ? 1.0 : 0.0;
+      voronoiPoolData[off + 3] = s.landmassId !== undefined ? s.landmassId : s.isOcean ? 1.0 : 0.0;
       const [r, g, b] = hexToRgb01(s.colorHex);
       voronoiPoolData[off + 4] = r;
       voronoiPoolData[off + 5] = g;
       voronoiPoolData[off + 6] = b;
-      voronoiPoolData[off + 7] = s.state + (s.ruralKind ?? 0) * 4;
+      voronoiPoolData[off + 7] = s.state + (s.ruralKind ?? 0) * 8;
     }
     if (count > 0) {
       queuePoolRange();
@@ -432,7 +503,8 @@ export function createTSLVoronoiOverlayMaterial(
   const applyAtlasLayers = (
     nextLayers: readonly [number, number, number, number, number, number],
     seaLevel: number,
-    hasOcean: boolean
+    hasOcean: boolean,
+    useEarthRegions?: boolean
   ) => {
     for (const target of [ud, rud]) {
       (target.layers0 as THREE.Vector4).set(nextLayers[0], nextLayers[1], nextLayers[2], nextLayers[3]);
@@ -440,6 +512,9 @@ export function createTSLVoronoiOverlayMaterial(
       target.seaLevel = seaLevel;
       target.hasOcean = hasOcean ? 1.0 : 0.0;
       target.hasAtlas = 1.0;
+      if (useEarthRegions !== undefined) {
+        target.useEarthRegions = useEarthRegions ? 1.0 : 0.0;
+      }
     }
   };
 

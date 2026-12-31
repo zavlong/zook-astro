@@ -49,6 +49,7 @@ import {
   buildGlobeCityMarkerSpecs,
   createGlobeMarkerDomRefs,
   projectGlobeCityMarkers,
+  type GlobeBadgeOverride,
   type GlobeCityMarkerSpec,
   type GlobeMarkerDomRefs,
 } from './SurfaceGlobeCityOverlay';
@@ -79,8 +80,13 @@ export interface SurfaceGlobe3DProps {
   customOverlayTexture?: THREE.Texture | null;
   voronoiSites?: readonly GlobeVoronoiSiteData[] | null;
   showVoronoiBorders?: boolean;
+  useEarthRegions?: boolean;
+  districtBadgeMode?: boolean;
+  badgeByIndex?: readonly (GlobeBadgeOverride | undefined)[];
   disableGlobalRural?: boolean;
+  rtsControlMode?: boolean;
   active?: boolean;
+  onHoverCoords?: (coords: { lat: number; lon: number } | null) => void;
   onSelectCoords: (coords: { lat: number; lon: number }) => void;
   onDoubleClickCoords: (coords: { lat: number; lon: number }) => void;
   onUserInteract?: () => void;
@@ -200,9 +206,9 @@ interface GlobeSceneProps extends Omit<SurfaceGlobe3DProps, 'className'> {
 const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   planet, moon, zone, stars, planetParams, visualPalette,
   displayLayer, cloudCoverage, overlayFlags,
-  selectedCoords, lightingPreset, autoSpin, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, roadSegments, interCityRoadCount = 0, planetRadiusM = 637_100, customOverlayTexture = null, voronoiSites = null, showVoronoiBorders = true, disableGlobalRural = false, active,
+  selectedCoords, lightingPreset, autoSpin, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, roadSegments, interCityRoadCount = 0, planetRadiusM = 637_100, customOverlayTexture = null, voronoiSites = null, showVoronoiBorders = true, useEarthRegions = false, disableGlobalRural = false, rtsControlMode = false, active,
   markerSpecs, markerDomRefs,
-  onSelectCoords, onDoubleClickCoords, onUserInteract,
+  onHoverCoords, onSelectCoords, onDoubleClickCoords, onUserInteract,
 }) => {
   const spinGroupRef = useRef<THREE.Group | null>(null);
   const planetMeshRef = useRef<THREE.Mesh | null>(null);
@@ -304,11 +310,12 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
     if (!hasVoronoiSites) return null;
     return createTSLVoronoiOverlayMaterial({
       atlasTexture: rendererAtlas?.threeTexture ?? null,
+      useEarthRegions,
       lightDir: LIGHTING_SUN_POSITIONS.dayside,
       displayLayer,
       planetSeedF: planetParams.planetSeed & 0xfff,
     });
-  }, [rendererAtlas, hasVoronoiSites]);
+  }, [rendererAtlas, hasVoronoiSites, useEarthRegions]);
   useEffect(() => () => voronoiHandle?.dispose(), [voronoiHandle]);
 
   useEffect(() => {
@@ -334,7 +341,8 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
     voronoiHandle?.applyAtlasLayers(
       ensured.layers,
       ensured.params.seaLevel,
-      ensured.palette.hasLiquid && ensured.params.seaLevel > 0.001
+      ensured.palette.hasLiquid && ensured.params.seaLevel > 0.001,
+      useEarthRegions
     );
     const seed = ensured.params.planetSeed;
     return () => {
@@ -631,6 +639,16 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
             material={(atlasHandle ?? fallbackHandle)?.material}
             visible={Boolean(atlasHandle ?? fallbackHandle)}
             onPointerDown={handlePointerDown}
+            onPointerMove={
+              onHoverCoords
+                ? (e) => {
+                    const mesh = planetMeshRef.current;
+                    if (!mesh) return;
+                    onHoverCoords(localUnitVecToLatLon(mesh.worldToLocal(e.point.clone()).normalize()));
+                  }
+                : undefined
+            }
+            onPointerOut={onHoverCoords ? () => onHoverCoords(null) : undefined}
             onClick={handleClick}
           >
             <CoordPinBeacon coords={selectedCoords} />
@@ -700,6 +718,8 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
         maxDistance={hasRings ? 7.0 : 5.5}
         rotateSpeed={0.65}
         zoomSpeed={0.85}
+        rtsControlMode={rtsControlMode}
+        rtsDragAction="rotate"
         onInteract={onUserInteract}
       />
     </>
@@ -738,6 +758,8 @@ export const SurfaceGlobe3D: React.FC<SurfaceGlobe3DProps> = ({
           specs={markerSpecs}
           domRefs={markerDomRefs}
           empireColor={rest.empireColor}
+          districtBadgeMode={rest.districtBadgeMode}
+          badgeByIndex={rest.badgeByIndex}
           onSelectCoords={rest.onSelectCoords}
           onDoubleClickCoords={rest.onDoubleClickCoords}
         />

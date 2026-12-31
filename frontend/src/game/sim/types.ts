@@ -89,6 +89,9 @@ export interface VoronoiCell {
   lon: number;
   dir: [number, number, number];
   isOcean: boolean;
+  /** Water-barrier landmass id (Earth: 1=Ocean, 2=N.America, 3=S.America, 4=Caribbean, 5=Greenland, 6=Eurasia+Arabia, 7=Britain, 8=Africa, 9=Japan, 10=Philippines, 11=Indonesia, 12=Oceania, 13=Antarctica; procedural: contiguous landmass components). */
+  landmassId: number;
+  isCoastal: boolean;
   polygon: [number, number][];
   neighbors: number[];
   climateTempK: number;
@@ -104,6 +107,8 @@ export interface AerostatSlot {
   slotIndex: number;
   ownerFactionId: string | null;
   module: AerostatModuleType | null;
+  roleIcon?: StationBayId;
+  designName?: string;
   construction: ActiveConstruction<AerostatModuleType> | null;
 }
 
@@ -111,6 +116,8 @@ export interface OrbitalSlot {
   slotIndex: number;
   ownerFactionId: string | null;
   module: OrbitalModuleType | null;
+  roleIcon?: StationBayId;
+  designName?: string;
   construction: ActiveConstruction<OrbitalModuleType> | null;
 }
 
@@ -167,8 +174,11 @@ export interface FleetUnit {
   name: string;
   factionId: string;
   shipClass: ShipClassId;
+  designId?: string;
   bodyId: string;
   targetBodyId: string | null;
+  /** Chained queued destinations (Shift + Right-click waypoints). */
+  waypoints: string[];
   transitMonthsRemaining: number;
   transitTotalMonths: number;
   hull: number;
@@ -184,6 +194,7 @@ export interface ShipConstructionOrder {
   factionId: string;
   bodyId: string;
   shipClass: ShipClassId;
+  designId?: string;
   monthsRemaining: number;
   totalMonths: number;
 }
@@ -210,11 +221,116 @@ export interface FtlProjectState {
   completed: boolean;
 }
 
+export type EmpireEmblemId =
+  | 'eagle'
+  | 'stars'
+  | 'bear'
+  | 'dragon'
+  | 'sun'
+  | 'chakra'
+  | 'compass'
+  | 'orbit';
+
+export type EmpireTraitId =
+  | 'launch_heritage'
+  | 'semiconductor_cluster'
+  | 'deep_crust_refining'
+  | 'orbital_finance'
+  | 'closed_loop_agronomy'
+  | 'cryo_engineering';
+
+export type ShipSlotCategory = 'propulsion' | 'power' | 'cargo' | 'sensors' | 'weapons';
+
+export interface ShipModuleDef {
+  id: string;
+  category: ShipSlotCategory;
+  label: string;
+  cost: Partial<ResourceMap>;
+  upkeep: Partial<ResourceMap>;
+  hullBonus: number;
+  attackBonus: number;
+  defenseBonus: number;
+  speedBonus: number;
+}
+
+export interface ShipDesign {
+  id: string;
+  name: string;
+  hullId: ShipClassId;
+  modules: Record<ShipSlotCategory, string>;
+  cost: Partial<ResourceMap>;
+  upkeep: Partial<ResourceMap>;
+  maxHull: number;
+  attack: number;
+  defense: number;
+  speed: number;
+  badge: 'ATMO' | 'ORBITAL' | 'FTL ONLY';
+  canEnterAtmosphere: boolean;
+  isFtl: boolean;
+}
+
+export type StationChassis = 'orbital' | 'aerostat';
+
+export type StationBayId =
+  | 'propellant_depot'
+  | 'solar_radiator'
+  | 'orbital_shipyard'
+  | 'sensor_relay'
+  | 'gas_scoop'
+  | 'hydroponics';
+
+export interface StationBayDef {
+  id: StationBayId;
+  label: string;
+  allowedChassis: readonly StationChassis[];
+  cost: Partial<ResourceMap>;
+  upkeep: Partial<ResourceMap>;
+  outputs: Partial<ResourceMap>;
+  research: number;
+  orbitalModule?: OrbitalModuleType;
+  aerostatModule?: AerostatModuleType;
+}
+
+export interface StationDesign {
+  id: string;
+  name: string;
+  chassis: StationChassis;
+  bays: StationBayId[];
+  roleIcon: StationBayId;
+  cost: Partial<ResourceMap>;
+  upkeep: Partial<ResourceMap>;
+  outputs: Partial<ResourceMap>;
+  research: number;
+  mappedModule: OrbitalModuleType | AerostatModuleType;
+}
+
+export interface EmpirePresetDef {
+  id: string;
+  name: string;
+  shortName: string;
+  colorHex: string;
+  secondaryColorHex: string;
+  emblem: EmpireEmblemId;
+  traits: EmpireTraitId[];
+  startingCities: Array<{ name: string; district: DistrictType }>;
+  preferredTempK?: number;
+  preferredPressureBar?: number;
+}
+
+export interface EmpireTraitDef {
+  id: EmpireTraitId;
+  label: string;
+  statLabel: string;
+}
+
 export interface FactionState {
   id: string;
   name: string;
   shortName: string;
   colorHex: string;
+  secondaryColorHex: string;
+  emblem: EmpireEmblemId;
+  traits: EmpireTraitId[];
   isPlayer: boolean;
   resources: ResourceMap;
   netFlow: ResourceMap;
@@ -245,6 +361,8 @@ export type GameOrder =
       bodyId: string;
       slotIndex: number;
       module: AerostatModuleType;
+      roleIcon?: StationBayId;
+      designName?: string;
     }
   | {
       id: string;
@@ -253,6 +371,8 @@ export type GameOrder =
       bodyId: string;
       slotIndex: number;
       module: OrbitalModuleType;
+      roleIcon?: StationBayId;
+      designName?: string;
     }
   | {
       id: string;
@@ -260,6 +380,7 @@ export type GameOrder =
       factionId: string;
       bodyId: string;
       shipClass: ShipClassId;
+      designId?: string;
     }
   | {
       id: string;
@@ -268,6 +389,7 @@ export type GameOrder =
       fleetId: string;
       targetBodyId: string;
       arrivalMode?: 'orbit' | 'atmosphere';
+      appendWaypoint?: boolean;
     }
   | {
       id: string;
@@ -351,6 +473,8 @@ export interface GameState {
   factions: FactionState[];
   fleets: FleetUnit[];
   shipQueue: ShipConstructionOrder[];
+  shipDesigns: ShipDesign[];
+  stationDesigns: StationDesign[];
   pendingOrders: GameOrder[];
   eventLog: TickEvent[];
   lastTickEvents: TickEvent[];

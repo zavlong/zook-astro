@@ -2,13 +2,22 @@
  * Zook Astro: Early Space Age — Deterministic Spherical Voronoi Colony Generator
  *
  * Pure CPU module (zero DOM, zero React, zero Three.js).
- * Generates organic, high-density, coastline-separated spherical Voronoi cells
- * anchored to seeded city and oceanic basin sites (never square or hex grids).
+ * - On Earth: exact 82 regional city anchors + 2 polar frontiers + 24 named ocean basins,
+ *   island-locked for Tokyo/Osaka (Japan), Jakarta (Indonesia), and Santo Domingo (Caribbean).
+ *   Zero syllable-soup naming!
+ * - On procedural worlds: habitability-weighted importance sampling (dense smaller cells in
+ *   temperate basins/coasts, 1–2 large frontier cells in ice sheets & extreme deserts),
+ *   strict climate-derived biome labels, and coastal suffixes ONLY on coastal cells.
  */
 
 import { PRNG, seedFromId } from '../../core/generation/prng';
 import { clamp } from '../../core/math/mathUtils';
-import { isEarthLandAtLatLon } from './earthLandMask';
+import {
+  EARTH_ANCHOR_CITIES,
+  EARTH_OCEAN_BASINS,
+  EARTH_POLAR_FRONTIERS,
+} from './earthAnchorCities';
+import { getEarthLandmassIdAtLatLon, type EarthLandmassId } from './earthLandMask';
 import type { DepositResourceKey, GameResourceKey, VoronoiCell } from './types';
 
 const SITE_ONSETS = [
@@ -21,16 +30,24 @@ const SITE_CORES = [
   'a', 'an', 'ar', 'e', 'el', 'en', 'er', 'i', 'il', 'in', 'o', 'on', 'or', 'ul', 'ra', 're', 'la', 'na', 'sa', 'ta',
 ];
 const SITE_ENDS = ['a', 'an', 'ar', 'ea', 'el', 'en', 'er', 'ia', 'is', 'on', 'or', 'os', 'ra', 'um', 'us', 'th', 'va'];
-const OPEN_SUFFIXES = ['', '', ' Prime', ' Landing', ' Haven', ' Reach', ' Hold', ' Crossing', ' Spire', ' Bay', ' Gate'];
+const INLAND_SUFFIXES = ['', '', ' Prime', ' Reach', ' Hold', ' Crossing', ' Spire', ' Gate', ' Ridge', ' Basin'];
+const COASTAL_SUFFIXES = [' Bay', ' Port', ' Harbor', ' Landing', ' Haven', ' Reach'];
 const DOMED_SUFFIXES = [' Dome', ' Citadel', ' Arcology', ' Enclave', ' Outpost', ' Landing', ' Haven', ' Vault'];
 const OCEAN_SUFFIXES = [' Basin', ' Trench', ' Shelf', ' Deep', ' Current', ' Reach'];
 
 function generateSiteName(
   rng: PRNG,
-  mode: 'open' | 'domed' | 'ocean',
+  mode: 'open' | 'coastal' | 'domed' | 'ocean',
   usedNames: Set<string>
 ): string {
-  const suffixes = mode === 'ocean' ? OCEAN_SUFFIXES : mode === 'domed' ? DOMED_SUFFIXES : OPEN_SUFFIXES;
+  const suffixes =
+    mode === 'ocean'
+      ? OCEAN_SUFFIXES
+      : mode === 'domed'
+        ? DOMED_SUFFIXES
+        : mode === 'coastal'
+          ? COASTAL_SUFFIXES
+          : INLAND_SUFFIXES;
   for (let attempt = 0; attempt < 32; attempt++) {
     const onset = SITE_ONSETS[Math.floor(rng.next() * SITE_ONSETS.length)];
     const mid = rng.next() < 0.74 ? SITE_CORES[Math.floor(rng.next() * SITE_CORES.length)] : '';
@@ -85,23 +102,31 @@ function dot3(a: readonly [number, number, number], b: readonly [number, number,
 
 /**
  * Exact spherical Voronoi lookup: returns the cell whose anchor direction maximizes dot(p, dir).
- * Optionally restricts matching to `'land'` or `'ocean'` cells for strict coastline separation.
+ * When given a numeric `landmassId`, strictly restricts matching to that landmass/island so
+ * Voronoi cells NEVER cross major straits, seas, or continental lines (e.g., Red Sea).
  */
 export function findVoronoiCellAtLatLon(
   cells: readonly VoronoiCell[],
   latDeg: number,
   lonDeg: number,
-  domain: 'land' | 'ocean' | 'any' = 'any'
+  domainOrLandmass: 'land' | 'ocean' | 'any' | number = 'any'
 ): VoronoiCell | null {
   if (cells.length === 0) return null;
   const [px, py, pz] = latLonToUnitDir(latDeg, lonDeg);
 
   let best: VoronoiCell | null = null;
   let bestDot = -Infinity;
+
+  const isNumericLandmass = typeof domainOrLandmass === 'number';
   for (let i = 0; i < cells.length; i++) {
     const c = cells[i];
-    if (domain === 'land' && c.isOcean) continue;
-    if (domain === 'ocean' && !c.isOcean) continue;
+    if (isNumericLandmass) {
+      if (c.landmassId !== domainOrLandmass) continue;
+    } else if (domainOrLandmass === 'land' && c.isOcean) {
+      continue;
+    } else if (domainOrLandmass === 'ocean' && !c.isOcean) {
+      continue;
+    }
     const dot = px * c.dir[0] + py * c.dir[1] + pz * c.dir[2];
     if (dot > bestDot) {
       bestDot = dot;
@@ -110,17 +135,21 @@ export function findVoronoiCellAtLatLon(
   }
 
   if (best) return best;
-  // Fallback to unrestricted search if the requested domain has no cells on this body.
-  return domain === 'any' ? null : findVoronoiCellAtLatLon(cells, latDeg, lonDeg, 'any');
+  if (isNumericLandmass && domainOrLandmass >= 2) {
+    return findVoronoiCellAtLatLon(cells, latDeg, lonDeg, 'land');
+  }
+  return domainOrLandmass === 'any' ? null : findVoronoiCellAtLatLon(cells, latDeg, lonDeg, 'any');
 }
 
 function computeSphericalNeighbors(
   dirs: readonly [number, number, number][],
-  isOceans: readonly boolean[],
-  hasOcean: boolean
-): number[][] {
+  landmassIds: readonly number[],
+  enforceLandmassBarrier: boolean,
+  sampleLandmassAt?: (latDeg: number, lonDeg: number) => number
+): { neighbors: number[][]; touchesOcean: boolean[] } {
   const count = dirs.length;
   const adjSets: Set<number>[] = Array.from({ length: count }, () => new Set<number>());
+  const touchesOcean = new Array<boolean>(count).fill(false);
   const W = 180;
   const H = 90;
   const grid = new Int16Array(W * H);
@@ -129,12 +158,14 @@ function computeSphericalNeighbors(
     const latDeg = 90 - ((row + 0.5) / H) * 180;
     for (let col = 0; col < W; col++) {
       const lonDeg = ((col + 0.5) / W) * 360 - 180;
-      const sampleIsOcean = hasOcean ? !isEarthLandAtLatLon(latDeg, lonDeg) : false;
+      const sampleLm = enforceLandmassBarrier
+        ? (sampleLandmassAt ? sampleLandmassAt(latDeg, lonDeg) : getEarthLandmassIdAtLatLon(latDeg, lonDeg))
+        : 0;
       const [px, py, pz] = latLonToUnitDir(latDeg, lonDeg);
       let bestIdx = 0;
       let bestDot = -Infinity;
       for (let i = 0; i < count; i++) {
-        if (hasOcean && isOceans[i] !== sampleIsOcean) continue;
+        if (enforceLandmassBarrier && landmassIds[i] !== sampleLm) continue;
         const d = dirs[i];
         const dot = px * d[0] + py * d[1] + pz * d[2];
         if (dot > bestDot) {
@@ -150,155 +181,173 @@ function computeSphericalNeighbors(
     for (let col = 0; col < W; col++) {
       const a = grid[row * W + col];
       const right = grid[row * W + ((col + 1) % W)];
-      if (a !== right && (!hasOcean || isOceans[a] === isOceans[right])) {
-        adjSets[a].add(right);
-        adjSets[right].add(a);
+      if (a !== right) {
+        if (enforceLandmassBarrier && (landmassIds[a] === 1 || landmassIds[right] === 1)) {
+          if (landmassIds[a] !== 1) touchesOcean[a] = true;
+          if (landmassIds[right] !== 1) touchesOcean[right] = true;
+        } else if (!enforceLandmassBarrier || landmassIds[a] === landmassIds[right]) {
+          adjSets[a].add(right);
+          adjSets[right].add(a);
+        }
       }
       if (row + 1 < H) {
         const down = grid[(row + 1) * W + col];
-        if (a !== down && (!hasOcean || isOceans[a] === isOceans[down])) {
-          adjSets[a].add(down);
-          adjSets[down].add(a);
+        if (a !== down) {
+          if (enforceLandmassBarrier && (landmassIds[a] === 1 || landmassIds[down] === 1)) {
+            if (landmassIds[a] !== 1) touchesOcean[a] = true;
+            if (landmassIds[down] !== 1) touchesOcean[down] = true;
+          } else if (!enforceLandmassBarrier || landmassIds[a] === landmassIds[down]) {
+            adjSets[a].add(down);
+            adjSets[down].add(a);
+          }
         }
       }
     }
   }
 
-  return adjSets.map((s) => Array.from(s).sort((a, b) => a - b));
+  return {
+    neighbors: adjSets.map((s) => Array.from(s).sort((a, b) => a - b)),
+    touchesOcean,
+  };
 }
 
-function isInteriorMaskPoint(latDeg: number, lonDeg: number, wantLand: boolean): boolean {
-  const step = 1.5;
-  return (
-    isEarthLandAtLatLon(latDeg + step, lonDeg) === wantLand &&
-    isEarthLandAtLatLon(latDeg - step, lonDeg) === wantLand &&
-    isEarthLandAtLatLon(latDeg, lonDeg + step) === wantLand &&
-    isEarthLandAtLatLon(latDeg, lonDeg - step) === wantLand
-  );
-}
-
-interface SphereAnchor {
-  lat: number;
-  lon: number;
-  dir: [number, number, number];
-  isOcean: boolean;
-}
-
-function sampleEarthDomainAnchors(
-  rng: PRNG,
-  count: number,
-  wantOcean: boolean,
-  initialMinAngleDeg: number
-): SphereAnchor[] {
-  const out: SphereAnchor[] = [];
-  const maxSinLat = wantOcean ? Math.sin((80 * Math.PI) / 180) : Math.sin((76 * Math.PI) / 180);
-  const wantLand = !wantOcean;
-
-  const targetPool = new Array<SphereAnchor>(0);
-  let minAngleDeg = initialMinAngleDeg;
-
-  while (out.length < count && minAngleDeg >= 4) {
-    const cosMin = Math.cos((minAngleDeg * Math.PI) / 180);
-    const maxAttempts = 500;
-    let addedInPass = 0;
-
-    for (let attempt = 0; attempt < maxAttempts && out.length < count; attempt++) {
-      const sinLat = (rng.next() * 2 - 1) * maxSinLat;
-      const lat = Math.round(((Math.asin(clamp(sinLat, -0.99, 0.99)) * 180) / Math.PI) * 100) / 100;
-      const lon = Math.round((rng.next() * 360 - 180) * 100) / 100;
-
-      if (isEarthLandAtLatLon(lat, lon) !== wantLand) continue;
-
-      // Prefer points away from immediate shoreline pixels during early attempts.
-      const requireInterior = attempt < maxAttempts * 0.6;
-      if (requireInterior && !isInteriorMaskPoint(lat, lon, wantLand)) continue;
-
-      const dir = latLonToUnitDir(lat, lon);
-      let tooClose = false;
-      for (let i = 0; i < out.length; i++) {
-        if (dot3(dir, out[i].dir) > cosMin) {
-          tooClose = true;
-          break;
+/**
+ * Generates deterministic contiguous landmass component IDs (1=ocean, 2..N=contiguous land)
+ * on a lightweight 72×36 equirectangular sphere for wet procedural worlds.
+ */
+function buildProceduralLandmassField(seed: number, hasOcean: boolean) {
+  const W = 72;
+  const H = 36;
+  const labels = new Int16Array(W * H);
+  if (!hasOcean) {
+    return {
+      sample: (_lat: number, _lon: number) => 0,
+      hasOcean: false,
+    };
+  }
+  const p0 = (seed & 0xff) * 0.041;
+  const p1 = ((seed >> 8) & 0xff) * 0.037;
+  const isLandGrid = new Uint8Array(W * H);
+  for (let r = 0; r < H; r++) {
+    const lat = 90 - ((r + 0.5) / H) * 180;
+    const radLat = (lat * Math.PI) / 180;
+    for (let c = 0; c < W; c++) {
+      const lon = ((c + 0.5) / W) * 360 - 180;
+      const radLon = (lon * Math.PI) / 180;
+      const x = Math.cos(radLat) * Math.sin(radLon);
+      const y = Math.sin(radLat);
+      const z = Math.cos(radLat) * Math.cos(radLon);
+      const h =
+        Math.sin(x * 2.7 + y * 1.9 + p0) * 0.45 +
+        Math.cos(z * 2.4 - x * 1.8 + p1) * 0.35 +
+        Math.sin((y + z) * 4.2 + p0 * 1.7) * 0.2;
+      isLandGrid[r * W + c] = h > 0.16 ? 1 : 0;
+    }
+  }
+  // 4-connected BFS flood fill to isolate contiguous landmasses
+  let nextId = 2;
+  const queue: number[] = [];
+  for (let i = 0; i < W * H; i++) {
+    if (!isLandGrid[i]) {
+      labels[i] = 1;
+      continue;
+    }
+    if (labels[i] !== 0) continue;
+    const lmId = nextId++;
+    labels[i] = lmId;
+    queue.push(i);
+    while (queue.length > 0) {
+      const cur = queue.pop()!;
+      const r = Math.floor(cur / W);
+      const c = cur % W;
+      const nbrs = [
+        r * W + ((c + 1) % W),
+        r * W + ((c - 1 + W) % W),
+      ];
+      if (r > 0) nbrs.push((r - 1) * W + c);
+      if (r + 1 < H) nbrs.push((r + 1) * W + c);
+      for (const ni of nbrs) {
+        if (isLandGrid[ni] && labels[ni] === 0) {
+          labels[ni] = lmId;
+          queue.push(ni);
         }
       }
-      if (tooClose) continue;
-
-      out.push({ lat, lon, dir, isOcean: wantOcean });
-      addedInPass++;
-    }
-
-    if (out.length < count && addedInPass === 0) {
-      minAngleDeg -= 2.2;
-    } else if (out.length < count) {
-      minAngleDeg -= 1.2;
     }
   }
-
-  // Final safety fill without angular threshold if mask region is tight.
-  let safety = 0;
-  while (out.length < count && safety < 2000) {
-    safety++;
-    const sinLat = (rng.next() * 2 - 1) * maxSinLat;
-    const lat = Math.round(((Math.asin(clamp(sinLat, -0.99, 0.99)) * 180) / Math.PI) * 100) / 100;
-    const lon = Math.round((rng.next() * 360 - 180) * 100) / 100;
-    if (isEarthLandAtLatLon(lat, lon) !== wantLand) continue;
-    targetPool.push({ lat, lon, dir: latLonToUnitDir(lat, lon), isOcean: wantOcean });
-    if (targetPool.length > 0) out.push(targetPool.pop()!);
-  }
-
-  return out;
+  return {
+    hasOcean: true,
+    sample: (latDeg: number, lonDeg: number) => {
+      const uRaw = lonDeg / 360 + 0.5;
+      const u = uRaw - Math.floor(uRaw);
+      const v = clamp(0.5 - latDeg / 180, 0, 0.9999);
+      const c = Math.min(W - 1, Math.floor(u * W));
+      const r = Math.min(H - 1, Math.floor(v * H));
+      return labels[r * W + c];
+    },
+  };
 }
 
-function pickBiome(
+/**
+ * Evaluates procedural habitability weight in [0.1, 1.0] for importance-sampled Voronoi seeding.
+ * Temperate bands get dense smaller cells; polar caps (|lat| > 66°) & harsh extremes collapse
+ * into 1–2 large frontier cells.
+ */
+function evalProceduralHabitabilityWeight(
+  body: VoronoiBodyInput,
+  latDeg: number,
+  lonDeg: number,
+  rngSalt: number
+): number {
+  const absLat = Math.abs(latDeg);
+  if (absLat > 68) return 0.14;
+  // Subtropical dry belt penalty for habitable/thin-atmo terrestrial worlds
+  const isSubtropDesert =
+    body.pressureBar > 0.2 &&
+    !body.isMolten &&
+    body.surfaceTempK > 240 &&
+    absLat >= 18 &&
+    absLat <= 32;
+  const latFactor = body.surfaceTempK < 170
+    ? clamp(1.0 - absLat / 78, 0.22, 1.0) // icy moons prefer warmer equatorial ridges/polar ice caps
+    : Math.exp(-Math.pow((absLat - 34) / 28, 2));
+  const noiseWave = 0.72 + 0.28 * Math.sin((lonDeg * 0.052 + rngSalt) * 2.1 + latDeg * 0.07);
+  const desertFactor = isSubtropDesert ? 0.42 : 1.0;
+  return clamp(latFactor * noiseWave * desertFactor, 0.12, 1.0);
+}
+
+function pickProceduralBiome(
   body: VoronoiBodyInput,
   climateTempK: number,
   latDeg: number,
-  isOcean: boolean,
-  roll: number
+  habWeight: number
 ): string {
-  if (isOcean) {
-    return Math.abs(latDeg) > 62 ? 'Polar Sea' : 'Oceanic Basin';
+  const absLat = Math.abs(latDeg);
+  if (body.isMolten) return absLat > 60 ? 'Cooled Basalt Shelf' : 'Volcanic Basalt';
+  if (body.iceFrac >= 0.45 || climateTempK < 125) {
+    return absLat > 62 ? 'Polar Glacial Sheet' : 'Cryo-Glacial Shelf';
   }
-  if (body.isHomeworld) {
-    if (climateTempK < 256) return 'Boreal Tundra';
-    if (climateTempK < 276) return 'Temperate Highlands';
-    if (climateTempK < 296) return roll < 0.45 ? 'Fertile Basin' : 'Coastal Plain';
-    return roll < 0.5 ? 'Arid Plateau' : 'Equatorial Belt';
-  }
-  if (body.isMolten) return 'Volcanic Basalt';
-  if (body.iceFrac >= 0.45 || climateTempK < 130) return 'Cryo-Glacial Shelf';
   if (body.pressureBar < 0.02) {
-    return roll < 0.35 ? 'Polar Crater Rim' : 'Regolith Mare';
+    return absLat > 62 ? 'Polar Crater Rim' : 'Regolith Mare';
   }
   if (body.pressureBar < 0.2) {
-    return roll < 0.4 ? 'Rust Canyon' : 'Dusty Plains';
+    return absLat > 62 ? 'Polar CO2 Cap' : absLat > 35 ? 'Highland Ridge' : 'Rust Canyon';
   }
-  return roll < 0.5 ? 'Cryo-Hydrocarbon Dune' : 'Highland Ridge';
+  if (absLat > 64 || climateTempK < 252) return 'Subpolar Tundra';
+  if (absLat >= 18 && absLat <= 32 && habWeight < 0.55) return 'Subtropical Desert';
+  if (absLat < 15 && climateTempK > 292) return 'Equatorial Basin';
+  if (habWeight >= 0.65) return 'Temperate Plain';
+  return 'Arid Steppe';
 }
 
 function pickBonusResource(
   body: VoronoiBodyInput,
   biome: string,
-  isOcean: boolean,
   roll: number
 ): { bonusResource: GameResourceKey | null; bonusMultiplier: number } {
-  if (isOcean) {
-    if (roll < 0.45) return { bonusResource: null, bonusMultiplier: 1.0 };
-    return roll < 0.78
-      ? { bonusResource: 'ice', bonusMultiplier: 1.3 }
-      : { bonusResource: 'gas', bonusMultiplier: 1.35 };
-  }
+  if (roll < 0.34) return { bonusResource: null, bonusMultiplier: 1.0 };
 
-  if (roll < 0.32) return { bonusResource: null, bonusMultiplier: 1.0 };
-
-  if (body.isHomeworld) {
-    const pool: GameResourceKey[] = ['lanthanides', 'metals', 'organics', 'silicates', 'actinides', 'energy'];
-    const res = pool[Math.floor(((roll - 0.32) / 0.68) * pool.length) % pool.length];
-    return { bonusResource: res, bonusMultiplier: res === 'lanthanides' || res === 'actinides' ? 1.5 : 1.3 };
-  }
-
-  if (biome.includes('Polar') || biome.includes('Cryo-Glacial')) {
-    return { bonusResource: roll > 0.72 ? 'ice' : 'nobleGases', bonusMultiplier: 1.5 };
+  if (biome.includes('Polar') || biome.includes('Glacial')) {
+    return { bonusResource: roll > 0.62 ? 'ice' : 'nobleGases', bonusMultiplier: 1.5 };
   }
 
   const candidates: DepositResourceKey[] = [
@@ -323,64 +372,132 @@ function pickBonusResource(
   return { bonusResource: best, bonusMultiplier: 1.4 };
 }
 
+function buildEarthVoronoiCells(body: VoronoiBodyInput): VoronoiCell[] {
+  const combined = [...EARTH_ANCHOR_CITIES, ...EARTH_POLAR_FRONTIERS, ...EARTH_OCEAN_BASINS];
+  const dirs = combined.map((a) => latLonToUnitDir(a.lat, a.lon));
+  const landmassIds: EarthLandmassId[] = combined.map((a) => a.landmassId);
+  const { neighbors } = computeSphericalNeighbors(dirs, landmassIds, true);
+
+  return combined.map((anchor, idx) => {
+    const x = Math.round(((anchor.lon + 180) / 360) * 10000) / 10000;
+    const y = Math.round(((90 - anchor.lat) / 180) * 10000) / 10000;
+    return {
+      id: `${body.id}-cell-${idx}`,
+      siteIndex: idx,
+      name: anchor.name,
+      x,
+      y,
+      lat: anchor.lat,
+      lon: anchor.lon,
+      dir: dirs[idx],
+      isOcean: anchor.landmassId === 1,
+      landmassId: anchor.landmassId,
+      isCoastal: anchor.isCoastal,
+      polygon: [],
+      neighbors: neighbors[idx] ?? [],
+      climateTempK: anchor.climateTempK,
+      biome: anchor.biome,
+      bonusResource: anchor.bonusResource,
+      bonusMultiplier: anchor.bonusMultiplier,
+      ownerFactionId: null,
+      district: null,
+      construction: null,
+    };
+  });
+}
+
 export function generateVoronoiCellsForBody(
   body: VoronoiBodyInput,
   worldSeed: number,
   cellCount?: number
 ): VoronoiCell[] {
-  const defaultCount = body.isHomeworld
-    ? 80
-    : body.name === 'Mars'
-      ? 44
-      : body.kind === 'belt_dwarf'
-        ? 24
-        : 32;
+  // Real Earth uses exact 84 regional anchors + 2 polar caps + 24 ocean basins.
+  if (body.isHomeworld && body.name === 'Earth') {
+    return buildEarthVoronoiCells(body);
+  }
+
+  const defaultCount = body.name === 'Mars' ? 44 : body.kind === 'belt_dwarf' ? 24 : 32;
   const count = cellCount ?? defaultCount;
   const seed = seedFromId(`${worldSeed}:${body.id}:voronoi`);
   const rng = new PRNG(seed);
+  const rngSalt = rng.next() * 10;
 
-  const hasOcean = body.isHomeworld;
-  let anchors: SphereAnchor[];
+  // For wet procedural terrestrial worlds, partition contiguous landmasses via BFS flood-fill.
+  const procHasOcean = !body.isMolten && !body.isGasOrIceGiant && body.pressureBar > 0.25 && body.surfaceTempK > 240 && body.surfaceTempK < 365;
+  const lmField = buildProceduralLandmassField(seed, procHasOcean);
 
-  if (hasOcean) {
-    const landCount = Math.round(count * 0.7); // 56 of 80
-    const oceanCount = Math.max(0, count - landCount); // 24 of 80
-    const landAnchors = sampleEarthDomainAnchors(rng, landCount, false, 16.5);
-    const oceanAnchors = sampleEarthDomainAnchors(rng, oceanCount, true, 30.0);
-    anchors = [...landAnchors, ...oceanAnchors];
-  } else {
-    const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-    anchors = Array.from({ length: count }, (_, idx) => {
-      const baseY = 1 - ((idx + 0.5) / count) * 2;
-      const sinLat = clamp(baseY * 0.9 + (rng.next() - 0.5) * 0.12, -0.94, 0.94);
-      const lat = Math.round(((Math.asin(sinLat) * 180) / Math.PI) * 100) / 100;
-      const baseLonRad = idx * goldenAngle + (rng.next() - 0.5) * 0.32;
-      const wrappedLonDeg = ((((baseLonRad * 180) / Math.PI) + 180) % 360 + 360) % 360 - 180;
-      const lon = Math.round(wrappedLonDeg * 100) / 100;
-      return { lat, lon, dir: latLonToUnitDir(lat, lon), isOcean: false };
-    });
+  interface SampleAnchor {
+    lat: number;
+    lon: number;
+    dir: [number, number, number];
+    habWeight: number;
+    landmassId: number;
   }
 
-  const sphericalNeighbors = computeSphericalNeighbors(
-    anchors.map((a) => a.dir),
-    anchors.map((a) => a.isOcean),
-    hasOcean
+  const anchors: SampleAnchor[] = [];
+  let polarCount = 0;
+
+  // Habitability-weighted importance sampling: temperate regions accept closer spacing;
+  // polar/extreme regions enforce large angular spacing and max 2 polar frontier tiles.
+  for (let pass = 0; pass < 3 && anchors.length < count; pass++) {
+    const baseMinDeg = pass === 0 ? 18 : pass === 1 ? 12 : 7;
+    const maxAttempts = 1200;
+    for (let attempt = 0; attempt < maxAttempts && anchors.length < count; attempt++) {
+      const sinLat = rng.next() * 2 - 1;
+      const lat = Math.round(((Math.asin(clamp(sinLat, -0.985, 0.985)) * 180) / Math.PI) * 100) / 100;
+      const lon = Math.round((rng.next() * 360 - 180) * 100) / 100;
+      const isPolar = Math.abs(lat) > 66;
+      if (isPolar && polarCount >= 2) continue;
+
+      const landmassId = lmField.sample(lat, lon);
+      // On wet procedural worlds skip deep ocean during land passes so land gets dense slices
+      if (procHasOcean && landmassId === 1 && pass < 2) continue;
+
+      const habWeight = evalProceduralHabitabilityWeight(body, lat, lon, rngSalt);
+      if (rng.next() > Math.max(0.16, habWeight) && pass < 2) continue;
+
+      const dir = latLonToUnitDir(lat, lon);
+      const localMinDeg = isPolar
+        ? 44
+        : baseMinDeg * (1.35 - habWeight * 0.62);
+      const cosMin = Math.cos((localMinDeg * Math.PI) / 180);
+
+      let tooClose = false;
+      for (let i = 0; i < anchors.length; i++) {
+        if (dot3(dir, anchors[i].dir) > cosMin) {
+          tooClose = true;
+          break;
+        }
+      }
+      if (tooClose) continue;
+
+      if (isPolar) polarCount++;
+      anchors.push({ lat, lon, dir, habWeight, landmassId });
+    }
+  }
+
+  const dirs = anchors.map((a) => a.dir);
+  const landmassIds = anchors.map((a) => a.landmassId);
+  const { neighbors, touchesOcean } = computeSphericalNeighbors(
+    dirs,
+    landmassIds,
+    procHasOcean,
+    procHasOcean ? lmField.sample : undefined
   );
 
   const usedNames = new Set<string>();
   return anchors.map((anchor, idx) => {
     const latOffset = Math.abs(anchor.lat) / 90;
-    const climateSwing = body.isHomeworld ? 52 : body.pressureBar > 0.5 ? 36 : 70;
+    const climateSwing = body.pressureBar > 0.5 ? 42 : 72;
     const climateTempK = Math.round(body.surfaceTempK + (0.45 - latOffset) * climateSwing);
-    const biomeRoll = rng.next();
     const bonusRoll = rng.next();
-    const biome = pickBiome(body, climateTempK, anchor.lat, anchor.isOcean, biomeRoll);
-    const { bonusResource, bonusMultiplier } = pickBonusResource(body, biome, anchor.isOcean, bonusRoll);
-    const nameMode = anchor.isOcean
-      ? 'ocean'
-      : !body.isHomeworld || body.pressureBar < 0.25
-        ? 'domed'
-        : 'open';
+    const isOcean = procHasOcean && anchor.landmassId === 1;
+    const biome = isOcean
+      ? (Math.abs(anchor.lat) > 62 ? 'Polar Sea' : 'Oceanic Basin')
+      : pickProceduralBiome(body, climateTempK, anchor.lat, anchor.habWeight);
+    const { bonusResource, bonusMultiplier } = pickBonusResource(body, biome, bonusRoll);
+    const isCoastal = !isOcean && (touchesOcean[idx] ?? false);
+    const nameMode = isOcean ? 'ocean' : body.pressureBar < 0.25 ? 'domed' : isCoastal ? 'coastal' : 'open';
     const name = generateSiteName(rng, nameMode, usedNames);
 
     const x = Math.round(((anchor.lon + 180) / 360) * 10000) / 10000;
@@ -395,9 +512,11 @@ export function generateVoronoiCellsForBody(
       lat: anchor.lat,
       lon: anchor.lon,
       dir: anchor.dir,
-      isOcean: anchor.isOcean,
+      isOcean,
+      landmassId: anchor.landmassId,
+      isCoastal,
       polygon: [],
-      neighbors: sphericalNeighbors[idx] ?? [],
+      neighbors: neighbors[idx] ?? [],
       climateTempK,
       biome,
       bonusResource,
@@ -461,7 +580,7 @@ export function findNearestValidEmptyCell(
     }
   }
 
-  // Fallback for disconnected land continents: closest empty land cell by spherical distance.
+  // Fallback for disconnected islands/continents: closest empty land cell by spherical distance.
   const remaining = cells.filter(isEmptyLand);
   if (remaining.length === 0) return null;
   remaining.sort((a, b) => {

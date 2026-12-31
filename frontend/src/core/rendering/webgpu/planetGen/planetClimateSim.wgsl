@@ -340,10 +340,10 @@ fn cs_init_flow(@builtin(global_invocation_id) gid: vec3<u32>) {
       // Western-boundary poleward warm intensification along continental east coasts
       cN = cN + hemiSign * 0.42 * smoothstep(0.15, 1.4, -dLandE) * (1.0 - smoothstep(48.0, 72.0, absLatDeg));
       // Coastal upwelling along subtropical eastern boundaries (west coast of continents, equatorward flow)
-      let isWestCoast = smoothstep(0.25, 1.8, dLandE);
-      let eqFlow = smoothstep(0.05, 0.55, -cN * hemiSign);
-      let subTropBand = 1.0 - smoothstep(32.0, 52.0, absLatDeg);
-      upwellK = isWestCoast * eqFlow * subTropBand * smoothstep(235.0, 295.0, sim.planet.eqTemp) * 9.0 * clamp(sim.atmoMeta.y / 0.45, 0.0, 1.35);
+      let isWestCoast = smoothstep(0.18, 1.5, dLandE);
+      let eqFlow = smoothstep(0.02, 0.48, -cN * hemiSign);
+      let subTropBand = smoothstep(6.0, 14.0, absLatDeg) * (1.0 - smoothstep(36.0, 52.0, absLatDeg));
+      upwellK = isWestCoast * eqFlow * subTropBand * smoothstep(235.0, 295.0, sim.planet.eqTemp) * 11.5 * clamp(sim.atmoMeta.y / 0.45, 0.0, 1.35);
     }
     // Add subtle subtropical western-boundary poleward intensification near continents
     cE = cE * oceanOpen;
@@ -502,39 +502,72 @@ fn cs_step_atmosphere(@builtin(global_invocation_id) gid: vec3<u32>) {
   let relaxT = select(0.28, 0.22, landMask > 0.5);
   tAir = clamp(mix(tAir, mix(targetOceanT, targetLandT, landMask), relaxT), 15.0, 4200.0);
 
-  // 2. Evaporation / Moisture Source (Clausius-Clapeyron + warm/cold ocean current anomalies)
+  // 2. Evaporation / Moisture Source (Clausius-Clapeyron + warm/cold ocean current anomalies + onshore/offshore advection)
   let tBase = max(20.0, select(tAir, sstK, hasSea && landMask < 0.5));
   let qSat = clausiusClapeyronSat(tBase, sim.planet.eqTemp);
+  let sinLat = clamp(dot(d, axis), -1.0, 1.0);
+  let absLatDeg = abs(asin(sinLat)) * 57.2957795;
+  let tiltDeg = clamp(sim.planet.obliquity * 57.2957795, 0.0, 90.0);
+  let inv = smoothstep(42.0, 66.0, tiltDeg);
+  let rotActive = smoothstep(0.25, 0.75, sim.planet.rotationBands);
+  // Latitude-based Hadley cell descending-branch subsidence & PET peaking around |lat| ~ 25°
+  let hadleyLatOff = (absLatDeg - 25.0) / 10.5;
+  let hadleyBell = exp(-(hadleyLatOff * hadleyLatOff)) * rotActive * (1.0 - inv);
+  let petDry = hadleyBell * smoothstep(275.0, 305.0, tAir) * landMask;
+
+  // Upwind surface & sea-surface temperature check for onshore vs. offshore coastal moisture advection
+  let upwindTopo = sampleCube66(topoTex_atm, climSamp_atm, prevDir, 0u);
+  let upwindOcean = sampleCube66(oceanTex_atm, climSamp_atm, prevDir, 0u);
+  let upwindLand = upwindTopo.z;
+  let upwindSstAnom = upwindOcean.y;
+  let isOffshore = smoothstep(0.45, 0.75, upwindLand) * landMask;
+  let coldCoastSuppress = select(
+    0.0,
+    (1.0 - upwindLand) * smoothstep(-0.5, -4.5, upwindSstAnom) * landMask,
+    hasSea
+  );
+  let warmOnshoreBoost = select(
+    0.0,
+    (1.0 - upwindLand) * smoothstep(0.5, 4.0, upwindSstAnom) * landMask,
+    hasSea
+  );
+
   if (hasSea && landMask < 0.5) {
     // Warm poleward currents supercharge winds; cold upwelling currents starve onshore moisture
     let seaIcePenalty = select(0.35, 1.0, sstK > sim.planet.eqTemp * 0.78 || sstK > 268.0);
-    let currentEvapGain = mix(0.45, 1.35, clamp(sstAnom * 0.08 + 0.5, 0.0, 1.0));
+    let currentEvapGain = mix(0.40, 1.35, clamp(sstAnom * 0.08 + 0.5, 0.0, 1.0));
     let evapTarget = clamp(currentEvapGain * qSat, 0.08, 2.0);
     let evapRate = mix(0.35, 0.62, clamp(sstAnom * 0.06 + 0.5, 0.0, 1.0)) * pScale * seaIcePenalty;
     qVap = mix(qVap, evapTarget, clamp(evapRate, 0.08, 0.78));
   } else {
-    // Land wind-fetch transport: moisture carries deep inland along winds and decays downwind
-    let evapLand = pSoil * 0.42 * clamp(qSat, 0.20, 1.30) * pScale;
-    qVap = qVap * 0.968 + evapLand * 0.055;
+    // Land wind-fetch transport: offshore winds and cold eastern-boundary currents suppress coastal moisture
+    let coastalAdvectMult = mix(1.0, 0.25, isOffshore) * (1.0 - coldCoastSuppress * 0.65) + warmOnshoreBoost * 0.16;
+    let evapLand = pSoil * 0.42 * clamp(qSat, 0.20, 1.30) * pScale * coastalAdvectMult;
+    qVap = qVap * (0.968 - coldCoastSuppress * 0.08 - petDry * 0.12) + evapLand * 0.055;
   }
 
-  // 3. Condensation, Orographic Uplift, Leeward Rain Shadow & Dynamical Convergence
+  // 3. Condensation, Orographic Uplift, Leeward Rain Shadow, Hadley Subsidence & Dynamical Convergence
   let convRain = max(0.0, conv) * 0.58 * pScale;
   let subsideDry = max(0.0, -conv) * 0.52;
   let oroRain = upSlope * 1.15 * qVap;
   let totalRainRaw = qVap * (0.24 + convRain + 0.14 * smoothstep(0.5, 6.0, altKm)) + oroRain;
-  let rainOut = clamp(totalRainRaw * (1.0 - subsideDry * 0.68), 0.0, 2.2);
+  let hadleyRainScale = mix(1.0, 0.22, hadleyBell * 0.85);
+  let rainOut = clamp(
+    totalRainRaw * (1.0 - subsideDry * 0.68) * hadleyRainScale * (1.0 - coldCoastSuppress * 0.55),
+    0.0,
+    2.2
+  );
 
-  // Strip vapor strongly on tall mountain barriers while letting plains carry moisture deep inland
+  // Strip vapor strongly on tall mountain barriers and subtropical Hadley subsidence belts
   let oroDeplete = exp(-upSlope * 0.85);
   let convDeplete = 1.0 - clamp(conv * 0.035, 0.0, 0.09);
-  qVap = clamp(qVap * oroDeplete * convDeplete, 0.015, 2.0);
+  qVap = clamp(qVap * oroDeplete * convDeplete - petDry * 0.10, 0.015, 2.0);
 
-  // 4. Soil Moisture Equilibrium driven directly by wind-advected humidity + precipitation
+  // 4. Soil Moisture Equilibrium driven directly by wind-advected humidity, precipitation & Hadley PET
   let humidSupply = clamp(qVap / max(0.35, qSat * 0.85), 0.0, 1.25);
   let moistBias = sim.planet.moistureBias * 0.35;
   let targetSoil = clamp(
-    0.06 + humidSupply * 0.50 + rainOut * 0.36 - subsideDry * 0.38 - downSlope * 0.34 + moistBias,
+    0.06 + humidSupply * 0.50 + rainOut * 0.36 - subsideDry * 0.38 - petDry * 0.42 - coldCoastSuppress * 0.36 - downSlope * 0.34 + moistBias,
     0.02,
     0.98
   );

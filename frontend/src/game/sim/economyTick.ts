@@ -251,10 +251,21 @@ export function runMonthlyEconomy(state: GameState): void {
     let totalTaxIce = 0;
     let totalTaxEnergy = 0;
 
+    const traits = faction.traits ?? [];
     const alloyMult = faction.unlockedTechs.includes('advanced_alloys') ? 1.2 : 1.0;
-    const nobleMult = faction.unlockedTechs.includes('heavy_noble_distillation') ? 1.35 : 1.0;
-    const researchMult = faction.unlockedTechs.includes('closed_loop_arcology') ? 1.25 : 1.0;
-    const isruTaxRelief = faction.unlockedTechs.includes('lunar_isru') ? 0.85 : 1.0;
+    const nobleMult =
+      (faction.unlockedTechs.includes('heavy_noble_distillation') ? 1.35 : 1.0) *
+      (traits.includes('cryo_engineering') ? 1.15 : 1.0);
+    const researchMult =
+      (faction.unlockedTechs.includes('closed_loop_arcology') ? 1.25 : 1.0) *
+      (traits.includes('orbital_finance') ? 1.12 : 1.0);
+    const isruTaxRelief =
+      (faction.unlockedTechs.includes('lunar_isru') ? 0.85 : 1.0) *
+      (traits.includes('launch_heritage') ? 0.85 : 1.0);
+    const elecTraitMult = traits.includes('semiconductor_cluster') ? 1.12 : 1.0;
+    const extractTraitMult = traits.includes('deep_crust_refining') ? 1.12 : 1.0;
+    const agroTraitMult = traits.includes('closed_loop_agronomy') ? 1.15 : 1.0;
+    const iceTraitMult = traits.includes('cryo_engineering') ? 1.15 : 1.0;
 
     const bodyHasPropellantDepot = new Set<string>();
     for (const b of state.bodies) {
@@ -280,6 +291,10 @@ export function runMonthlyEconomy(state: GameState): void {
           }
           if (res === 'alloys') m *= alloyMult;
           if (res === 'nobleGases') m *= nobleMult;
+          if (res === 'electronics') m *= elecTraitMult;
+          if (res === 'metals' || res === 'silicates') m *= extractTraitMult;
+          if (res === 'food' || res === 'organics') m *= agroTraitMult;
+          if (res === 'ice') m *= iceTraitMult;
           return m;
         };
 

@@ -28,6 +28,10 @@ describe('planetClimateSim shader contracts', () => {
     expect(CLIMATE_SIM_WGSL).toContain('fn cs_step_ocean');
     expect(CLIMATE_SIM_WGSL).toContain('fn cs_step_atmosphere');
     expect(CLIMATE_SIM_WGSL).toContain('fn cs_pack_cache');
+    expect(CLIMATE_SIM_WGSL).toContain('hadleyLatOff');
+    expect(CLIMATE_SIM_WGSL).toContain('petDry');
+    expect(CLIMATE_SIM_WGSL).toContain('coldCoastSuppress');
+    expect(CLIMATE_SIM_WGSL).toContain('isOffshore');
     expect(TILE_GEN_COMPUTE_WGSL).toContain('climateCacheTex');
     expect(CLIMATE_OCEAN_STEPS % 2).toBe(0);
     expect(CLIMATE_ATMO_STEPS % 2).toBe(0);

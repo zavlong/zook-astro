@@ -7,7 +7,7 @@
 
 import React, { useMemo, useState } from 'react';
 import * as THREE from 'three';
-import { Anchor, Building2, Crown, Rocket, Shield, Waves } from 'lucide-react';
+import { Anchor, Building2, Cpu, Crown, FlaskConical, Hexagon, Pickaxe, Rocket, Shield, Sprout, Waves, Zap } from 'lucide-react';
 import {
   formatCityPopulation,
   type ColonyCitySite,
@@ -197,18 +197,52 @@ export function projectGlobeCityMarkers(
   }
 }
 
+export interface GlobeBadgeOverride {
+  district?: string;
+  colorHex?: string;
+  label?: string;
+}
+
 export interface SurfaceGlobeCityOverlayProps {
   specs: readonly GlobeCityMarkerSpec[];
   domRefs: React.MutableRefObject<GlobeMarkerDomRefs>;
   empireColor?: string;
+  districtBadgeMode?: boolean;
+  badgeByIndex?: readonly (GlobeBadgeOverride | undefined)[];
   onSelectCoords: (coords: { lat: number; lon: number }) => void;
   onDoubleClickCoords: (coords: { lat: number; lon: number }) => void;
+}
+
+function DistrictBadgeIcon({ district, className }: { district?: string; className?: string }) {
+  switch (district) {
+    case 'spaceport':
+      return <Rocket className={className} />;
+    case 'extraction':
+    case 'deep_mining':
+      return <Pickaxe className={className} />;
+    case 'energy':
+      return <Zap className={className} />;
+    case 'agriculture':
+      return <Sprout className={className} />;
+    case 'urban_research':
+      return <FlaskConical className={className} />;
+    case 'alloys':
+      return <Shield className={className} />;
+    case 'electronics':
+      return <Cpu className={className} />;
+    case 'polymers':
+      return <Hexagon className={className} />;
+    default:
+      return <Building2 className={className} />;
+  }
 }
 
 export const SurfaceGlobeCityOverlay: React.FC<SurfaceGlobeCityOverlayProps> = ({
   specs,
   domRefs,
   empireColor,
+  districtBadgeMode = false,
+  badgeByIndex,
   onSelectCoords,
   onDoubleClickCoords,
 }) => {
@@ -269,17 +303,18 @@ export const SurfaceGlobeCityOverlay: React.FC<SurfaceGlobeCityOverlayProps> = (
           );
         }
 
-        const isCapital = spec.rank === 0;
-        const ringColor = isCapital ? '#f5b84c' : empireColor || '#e2e8f0';
-        const markerSize = isCapital ? 'size-5' : spec.rank < 4 ? 'size-4' : 'size-3.5';
-        const iconSize = isCapital ? 'size-2.5' : 'size-2';
+        const override = badgeByIndex?.[spec.rank];
+        const isCapital = !districtBadgeMode && spec.rank === 0;
+        const ringColor = override?.colorHex || (isCapital ? '#f5b84c' : empireColor || '#e2e8f0');
+        const markerSize = districtBadgeMode ? 'size-[18px]' : isCapital ? 'size-5' : spec.rank < 4 ? 'size-4' : 'size-3.5';
+        const iconSize = districtBadgeMode ? 'size-2.5' : isCapital ? 'size-2.5' : 'size-2';
 
         return (
           <React.Fragment key={spec.id}>
             <button
               ref={setMarkerRef(spec.id)}
               type="button"
-              aria-label={`${spec.site.name || `City ${spec.rank + 1}`} (${formatCityPopulation(spec.site.population)})`}
+              aria-label={override?.label || spec.site.name || `Site ${spec.rank + 1}`}
               style={{
                 visibility: 'hidden',
                 opacity: 0,
@@ -301,7 +336,9 @@ export const SurfaceGlobeCityOverlay: React.FC<SurfaceGlobeCityOverlayProps> = (
               onMouseLeave={() => setHoveredSpec((prev) => (prev?.id === spec.id ? null : prev))}
               className={`absolute rounded-full flex items-center justify-center bg-[#060b16]/90 border hover:scale-125 focus:outline-none focus:ring-2 focus:ring-accent cursor-pointer shadow-[0_1px_6px_rgba(0,0,0,0.75)] transition-opacity duration-75 ${markerSize}`}
             >
-              {isCapital ? (
+              {districtBadgeMode ? (
+                <DistrictBadgeIcon district={override?.district} className={iconSize} />
+              ) : isCapital ? (
                 <Crown className={iconSize} />
               ) : spec.site.isFloating ? (
                 <Waves className={iconSize} />
@@ -312,7 +349,7 @@ export const SurfaceGlobeCityOverlay: React.FC<SurfaceGlobeCityOverlayProps> = (
               )}
             </button>
 
-            {spec.showLabelCandidate && (
+            {!districtBadgeMode && spec.showLabelCandidate && (
               <div
                 ref={setLabelRef(spec.id)}
                 style={{ visibility: 'hidden', opacity: 0, left: 0, top: 0 }}
