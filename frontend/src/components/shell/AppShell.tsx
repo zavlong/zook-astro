@@ -4,10 +4,12 @@ import { ToastViewport } from '../ui';
 import { SpotlightTour, getHelpTour, type HelpTour } from '../../core/help';
 import { campaignSyncToPillStatus, useCampaign } from '../../core/campaign';
 import type { CampaignManagerTab } from '../campaign';
+import type { CodexTab } from '../progression';
 import type { ActiveAppMode } from '../../types/astrophysics';
 import { AppCommandBar } from './AppCommandBar';
 import { AuthModal, hasAuthCallbackParams } from './AuthModal';
 import { CampaignManagerHost } from './CampaignManagerHost';
+import { CodexModalHost, resolveCodexTab } from './CodexModalHost';
 import { FpsOverlayPill, GraphicsSettingsModal } from './GraphicsSettingsModal';
 import { SupportDrawer } from './SupportDrawer';
 import { type Workspace } from './LobbySwitcher';
@@ -37,6 +39,8 @@ export function AppShell({ activeApp, onNavigate, showUI, onShowUIChange, onOpen
   const [authOpen, setAuthOpen] = useState(() => hasAuthCallbackParams());
   const [campaignMgrOpen, setCampaignMgrOpen] = useState(false);
   const [campaignMgrTab, setCampaignMgrTab] = useState<CampaignManagerTab>('saves');
+  const [codexOpen, setCodexOpen] = useState(false);
+  const [codexTab, setCodexTab] = useState<CodexTab>('planets');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
   const [supportSubject, setSupportSubject] = useState<string | undefined>();
@@ -64,7 +68,7 @@ export function AppShell({ activeApp, onNavigate, showUI, onShowUIChange, onOpen
         onShowUIChange(true);
         return;
       }
-      if (isTyping(e.target) || authOpen || campaignMgrOpen || supportOpen || tour) return;
+      if (isTyping(e.target) || authOpen || campaignMgrOpen || codexOpen || supportOpen || tour) return;
       if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"]')) {
         return;
       }
@@ -73,7 +77,7 @@ export function AppShell({ activeApp, onNavigate, showUI, onShowUIChange, onOpen
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [settingsOpen, showUI, onShowUIChange, authOpen, campaignMgrOpen, supportOpen, tour]);
+  }, [settingsOpen, showUI, onShowUIChange, authOpen, campaignMgrOpen, codexOpen, supportOpen, tour]);
 
   const changeWorkspace = useCallback(
     (ws: Workspace) => {
@@ -100,6 +104,9 @@ export function AppShell({ activeApp, onNavigate, showUI, onShowUIChange, onOpen
         else if (cmd.type === 'open-campaign-manager') {
           if (cmd.tab) setCampaignMgrTab(cmd.tab);
           setCampaignMgrOpen(true);
+        } else if (cmd.type === 'open-codex') {
+          if (cmd.tab) setCodexTab(resolveCodexTab(cmd.tab));
+          setCodexOpen(true);
         } else if (cmd.type === 'open-support') {
           setSupportSubject(cmd.subject);
           setSupportOpen(true);
@@ -171,6 +178,12 @@ export function AppShell({ activeApp, onNavigate, showUI, onShowUIChange, onOpen
         onClose={() => setCampaignMgrOpen(false)}
         tab={campaignMgrTab}
         onTabChange={setCampaignMgrTab}
+      />
+      <CodexModalHost
+        open={codexOpen}
+        onClose={() => setCodexOpen(false)}
+        tab={codexTab}
+        onTabChange={setCodexTab}
       />
       <AuthModal open={authOpen} onClose={() => setAuthOpen(false)} />
       <SpotlightTour tour={tour} onClose={() => setTour(null)} />
