@@ -120,6 +120,7 @@ cd frontend && npm run typecheck && npm test && npm run build
 ### Architecture Diagrams (`docs/diagrams/`)
 
 - [system-architecture.svg](docs/diagrams/system-architecture.svg) — Full-stack monorepo & deployment topology
+- [cloud-deployment.svg](docs/diagrams/cloud-deployment.svg) — Google Cloud deployment topology (Firebase Hosting, Cloud Run, Direct VPC Egress & Always-Free `e2-micro` PostgreSQL 16)
 - [gamification-loop.svg](docs/diagrams/gamification-loop.svg) — Phases 1A–1D save, scan, economy & Cell Stage loop
 - [fog-and-rls-flow.svg](docs/diagrams/fog-and-rls-flow.svg) — Competitive Fog-of-War & PostgreSQL 16 `FORCE RLS` pipeline
 - [schema-erd-0011-0014.svg](docs/diagrams/schema-erd-0011-0014.svg) — Visual ERD for migrations `0011`–`0014`

@@ -4,6 +4,8 @@ Zook Astro mirrors the CompanySmith and TreeFarm Google Cloud architecture: **Fi
 
 **Traefik, Nginx, and Cloud SQL are NOT deployed to Google Cloud.**
 
+![Zook Astro Google Cloud Deployment Architecture](diagrams/cloud-deployment.svg)
+
 ## Local Dev vs. Google Cloud
 
 | Layer | Local Dev (`docker-compose.yml`) | Google Cloud (Stage / Prod) |
@@ -36,7 +38,7 @@ Zook Astro mirrors the CompanySmith and TreeFarm Google Cloud architecture: **Fi
 - `0013_empire_economy_turns_intel.sql`: `share_star_charts` / `share_sensors`, `empire_treasuries`, `empire_colony_ledger`, `galaxy_turn_history`.
 - `0014_cell_stage_and_unlocks.sql`: `explorer_unlocks`, `cell_stage_saves`, `celldesigner_loadouts.remix_count`.
 
-See [`diagrams/schema-erd-0011-0014.svg`](diagrams/schema-erd-0011-0014.svg) and [`diagrams/system-architecture.svg`](diagrams/system-architecture.svg).
+See [`diagrams/cloud-deployment.svg`](diagrams/cloud-deployment.svg), [`diagrams/schema-erd-0011-0014.svg`](diagrams/schema-erd-0011-0014.svg), and [`diagrams/system-architecture.svg`](diagrams/system-architecture.svg).
 
 ---
 
