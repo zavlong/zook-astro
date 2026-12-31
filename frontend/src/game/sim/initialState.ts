@@ -132,29 +132,30 @@ export function createInitialGameState(options: CreateGameOptions = {}): GameSta
   };
 
   const home = world.bodies.find((b) => b.id === world.homeworldId);
-  if (home && home.voronoiCells.length >= 9) {
-    // Player starting cells on Earth
-    home.voronoiCells[0].ownerFactionId = player.id;
-    home.voronoiCells[0].district = 'spaceport';
-    home.voronoiCells[1].ownerFactionId = player.id;
-    home.voronoiCells[1].district = 'urban_research';
-    home.voronoiCells[2].ownerFactionId = player.id;
-    home.voronoiCells[2].district = 'extraction';
-    home.voronoiCells[3].ownerFactionId = player.id;
-    home.voronoiCells[3].district = 'energy';
-    home.voronoiCells[4].ownerFactionId = player.id;
-    home.voronoiCells[4].district = 'alloys';
+  const landCells = home ? home.voronoiCells.filter((c) => !c.isOcean) : [];
+  if (home && landCells.length >= 9) {
+    // Player starting cells on Earth (continental land only)
+    landCells[0].ownerFactionId = player.id;
+    landCells[0].district = 'spaceport';
+    landCells[1].ownerFactionId = player.id;
+    landCells[1].district = 'urban_research';
+    landCells[2].ownerFactionId = player.id;
+    landCells[2].district = 'extraction';
+    landCells[3].ownerFactionId = player.id;
+    landCells[3].district = 'energy';
+    landCells[4].ownerFactionId = player.id;
+    landCells[4].district = 'alloys';
 
-    // Rival starting cells (leaving ~7 open Voronoi tiles to contest!)
-    home.voronoiCells[5].ownerFactionId = eurasia.id;
-    home.voronoiCells[5].district = 'extraction';
-    home.voronoiCells[6].ownerFactionId = eurasia.id;
-    home.voronoiCells[6].district = 'energy';
+    // Rival starting cells (leaving dozens of open land Voronoi tiles to contest!)
+    landCells[5].ownerFactionId = eurasia.id;
+    landCells[5].district = 'extraction';
+    landCells[6].ownerFactionId = eurasia.id;
+    landCells[6].district = 'energy';
 
-    home.voronoiCells[7].ownerFactionId = pacific.id;
-    home.voronoiCells[7].district = 'extraction';
-    home.voronoiCells[8].ownerFactionId = pacific.id;
-    home.voronoiCells[8].district = 'urban_research';
+    landCells[7].ownerFactionId = pacific.id;
+    landCells[7].district = 'extraction';
+    landCells[8].ownerFactionId = pacific.id;
+    landCells[8].district = 'urban_research';
 
     // Immediate visible orbital infrastructure split in Earth LEO
     home.orbitalZone.slots[0].ownerFactionId = player.id;

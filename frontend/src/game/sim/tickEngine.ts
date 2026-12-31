@@ -180,6 +180,7 @@ function resolveGroundDistrictOrders(
       let targetCell = body.voronoiCells.find((c) => c.id === order.cellId);
       const isOccupied =
         !targetCell ||
+        targetCell.isOcean ||
         targetCell.ownerFactionId !== null ||
         targetCell.district !== null ||
         targetCell.construction !== null;

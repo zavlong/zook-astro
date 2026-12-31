@@ -47,6 +47,9 @@ export interface GameSystemOrrery3DProps {
   speed: 1 | 2 | 4;
   tickProgress: number;
   selectedBodyId: string;
+  leftDrawerOpen?: boolean;
+  rightDrawerOpen?: boolean;
+  showUI?: boolean;
   onSelectBody: (bodyId: string) => void;
   onOpenBodySurface: (bodyId: string) => void;
 }
@@ -97,9 +100,14 @@ export function GameSystemOrrery3D({
   speed,
   tickProgress,
   selectedBodyId,
+  leftDrawerOpen = false,
+  rightDrawerOpen = false,
+  showUI = true,
   onSelectBody,
   onOpenBodySurface,
 }: GameSystemOrrery3DProps) {
+  const leftInset = leftDrawerOpen ? 'calc(316px + 2 * var(--zk-hud-inset))' : 'var(--zk-hud-inset)';
+  const rightInset = rightDrawerOpen ? 'calc(332px + 2 * var(--zk-hud-inset))' : 'var(--zk-hud-inset)';
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [scaleMode, setScaleMode] = useState<System3DScaleMode>('compressed');
   const [cameraPreset, setCameraPreset] = useState<System3DCameraPreset>('oblique');
@@ -348,144 +356,154 @@ export function GameSystemOrrery3D({
 
       <SystemBodyTooltip body={hoveredBody} containerRef={containerRef} />
 
-      {/* Top-right compact body quick-jump strip */}
-      <div className="absolute top-12 right-3 z-20 flex flex-wrap justify-end gap-1 max-w-[calc(100%-24px)] sm:max-w-[380px]">
-        {quickBodies.map((b) => {
-          const active = b.id === selectedBodyId;
-          const access = evaluateBodyAccess(
-            b,
-            state.homeworldTempK,
-            state.homeworldPressureBar,
-            player.unlockedTechs
-          );
-          return (
-            <button
-              key={b.id}
-              type="button"
-              onClick={() => {
-                onSelectBody(b.id);
-                setTrackedBodyId(b.id);
-              }}
-              onDoubleClick={() => onOpenBodySurface(b.id)}
-              title={`${b.name} — ${access.unlockActLabel} (click to focus 3D, double-click for 3D surface)`}
-              className={cx(
-                'h-6 px-1.5 rounded-xs border font-mono text-[9.5px] cursor-pointer transition-colors backdrop-blur-md flex items-center gap-1',
-                active
-                  ? 'bg-accent/20 text-accent border-accent/55'
-                  : access.canGround || access.canAerostat
-                    ? 'bg-glass/80 text-ink border-rim hover:border-line-strong'
-                    : 'bg-glass/60 text-ink-3 border-line hover:text-ink-2'
-              )}
-            >
-              <span
-                className="size-1.5 rounded-full shrink-0"
-                style={{ backgroundColor: b.colorHex }}
-              />
-              {b.name}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Tracked body quick actions pill */}
-      {selectedBody && (
-        <div className="absolute bottom-[76px] left-3 z-20 flex items-center gap-2 px-2.5 py-1.5 rounded-md zk-overlay-panel text-[11px]">
-          <Crosshair className="size-3.5 text-signal shrink-0" />
-          <span className="font-display font-semibold text-ink">{selectedBody.name}</span>
-          <Button
-            size="xs"
-            variant="accent"
-            icon={<Layers />}
-            onClick={() => onOpenBodySurface(selectedBody.id)}
+      {showUI && (
+        <>
+          {/* Top-center compact body quick-jump strip clearing open GlassDrawers */}
+          <div
+            className="pointer-events-none absolute top-[var(--zk-hud-inset)] z-20 flex flex-wrap justify-center gap-1 transition-[left,right] duration-[var(--zk-dur-3)] ease-[var(--zk-ease-out)]"
+            style={{ left: leftInset, right: rightInset }}
           >
-            3D Surface
-          </Button>
-          {trackedBodyId && (
-            <button
-              type="button"
-              onClick={() => setTrackedBodyId(null)}
-              className="text-ink-3 hover:text-ink cursor-pointer"
-              title="Unlock camera"
-              aria-label="Unlock camera"
-            >
-              <X className="size-3.5" />
-            </button>
-          )}
-        </div>
+            <div className="pointer-events-auto zk-overlay-panel p-1 flex flex-wrap justify-center gap-1 max-w-full">
+              {quickBodies.map((b) => {
+                const active = b.id === selectedBodyId;
+                const access = evaluateBodyAccess(
+                  b,
+                  state.homeworldTempK,
+                  state.homeworldPressureBar,
+                  player.unlockedTechs
+                );
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectBody(b.id);
+                      setTrackedBodyId(b.id);
+                    }}
+                    onDoubleClick={() => onOpenBodySurface(b.id)}
+                    title={`${b.name} — ${access.unlockActLabel} (click to focus 3D, double-click for 3D surface)`}
+                    className={cx(
+                      'h-6 px-1.5 rounded-xs border font-mono text-[9.5px] cursor-pointer transition-colors flex items-center gap-1',
+                      active
+                        ? 'bg-accent/20 text-accent border-accent/55'
+                        : access.canGround || access.canAerostat
+                          ? 'bg-fill-1 text-ink border-rim hover:border-line-strong'
+                          : 'bg-transparent text-ink-3 border-line hover:text-ink-2'
+                    )}
+                  >
+                    <span
+                      className="size-1.5 rounded-full shrink-0"
+                      style={{ backgroundColor: b.colorHex }}
+                    />
+                    {b.name}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Bottom-left unified 3D Orrery controls + active body pill (never overlaps) */}
+          <div className="absolute bottom-[var(--zk-hud-inset)] left-[var(--zk-hud-inset)] right-[150px] z-20 flex flex-wrap items-center gap-1.5 pointer-events-none">
+            <div className="pointer-events-auto flex flex-wrap items-center gap-1 zk-overlay-panel p-1 text-[10.5px] font-mono">
+              {(['oblique', 'top', 'edge'] as const).map((preset) => (
+                <Button
+                  key={preset}
+                  variant="ghost"
+                  size="xs"
+                  aria-pressed={cameraPreset === preset}
+                  onClick={() => {
+                    setCameraPreset(preset);
+                    setPresetNonce((n) => n + 1);
+                  }}
+                >
+                  {preset === 'oblique' ? 'Oblique' : preset === 'top' ? 'Top' : 'Edge'}
+                </Button>
+              ))}
+
+              <div className="h-3.5 w-px bg-line mx-0.5" />
+
+              <Button
+                variant="ghost"
+                size="xs"
+                aria-pressed={showOrbits}
+                onClick={() => setShowOrbits((v) => !v)}
+                icon={<Compass className="size-3" />}
+              >
+                Orbits
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                aria-pressed={showBelts}
+                onClick={() => setShowBelts((v) => !v)}
+                icon={<Sparkles className="size-3" />}
+              >
+                Belts
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                aria-pressed={showHZ}
+                onClick={() => setShowHZ((v) => !v)}
+                icon={<CircleDot className="size-3" />}
+              >
+                HZ
+              </Button>
+
+              <div className="flex items-center gap-0.5 bg-fill-1 p-0.5 rounded-xs border border-line">
+                {(
+                  [
+                    { id: 'compressed', label: 'Log' },
+                    { id: 'sqrt', label: 'Sqrt' },
+                    { id: 'true', label: 'Linear' },
+                  ] as const
+                ).map((opt) => (
+                  <Button
+                    key={opt.id}
+                    variant={scaleMode === opt.id ? 'accent' : 'ghost'}
+                    size="xs"
+                    aria-pressed={scaleMode === opt.id}
+                    onClick={() => setScaleMode(opt.id)}
+                  >
+                    {opt.label}
+                  </Button>
+                ))}
+              </div>
+            </div>
+
+            {selectedBody && (
+              <div className="pointer-events-auto flex items-center gap-2 px-2.5 py-1 rounded-md zk-overlay-panel text-[11px] whitespace-nowrap">
+                <Crosshair className="size-3.5 text-signal shrink-0" />
+                <span className="font-display font-semibold text-ink">{selectedBody.name}</span>
+                <Button
+                  size="xs"
+                  variant="accent"
+                  icon={<Layers />}
+                  onClick={() => onOpenBodySurface(selectedBody.id)}
+                >
+                  3D Surface
+                </Button>
+                {trackedBodyId && (
+                  <button
+                    type="button"
+                    onClick={() => setTrackedBodyId(null)}
+                    className="text-ink-3 hover:text-ink cursor-pointer"
+                    title="Unlock camera"
+                    aria-label="Unlock camera"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Bottom-right GPU backend badge */}
+          <div className="pointer-events-none absolute bottom-[var(--zk-hud-inset)] right-[var(--zk-hud-inset)] z-20">
+            <GpuBackendBadge backendOverride={backend} />
+          </div>
+        </>
       )}
-
-      {/* Bottom-left compact 3D Orrery controls */}
-      <div className="absolute bottom-3 left-3 z-20 flex flex-wrap items-center gap-1 zk-overlay-panel p-1 text-[10.5px] font-mono">
-        {(['oblique', 'top', 'edge'] as const).map((preset) => (
-          <Button
-            key={preset}
-            variant="ghost"
-            size="xs"
-            aria-pressed={cameraPreset === preset}
-            onClick={() => {
-              setCameraPreset(preset);
-              setPresetNonce((n) => n + 1);
-            }}
-          >
-            {preset === 'oblique' ? 'Oblique' : preset === 'top' ? 'Top' : 'Edge'}
-          </Button>
-        ))}
-
-        <div className="h-3.5 w-px bg-line mx-0.5" />
-
-        <Button
-          variant="ghost"
-          size="xs"
-          aria-pressed={showOrbits}
-          onClick={() => setShowOrbits((v) => !v)}
-          icon={<Compass className="size-3" />}
-        >
-          Orbits
-        </Button>
-        <Button
-          variant="ghost"
-          size="xs"
-          aria-pressed={showBelts}
-          onClick={() => setShowBelts((v) => !v)}
-          icon={<Sparkles className="size-3" />}
-        >
-          Belts
-        </Button>
-        <Button
-          variant="ghost"
-          size="xs"
-          aria-pressed={showHZ}
-          onClick={() => setShowHZ((v) => !v)}
-          icon={<CircleDot className="size-3" />}
-        >
-          HZ
-        </Button>
-
-        <div className="flex items-center gap-0.5 bg-surface-2 p-0.5 rounded-xs border border-line">
-          {(
-            [
-              { id: 'compressed', label: 'Log' },
-              { id: 'sqrt', label: 'Sqrt' },
-              { id: 'true', label: 'Linear' },
-            ] as const
-          ).map((opt) => (
-            <Button
-              key={opt.id}
-              variant={scaleMode === opt.id ? 'accent' : 'ghost'}
-              size="xs"
-              aria-pressed={scaleMode === opt.id}
-              onClick={() => setScaleMode(opt.id)}
-            >
-              {opt.label}
-            </Button>
-          ))}
-        </div>
-      </div>
-
-      {/* Bottom-right GPU backend badge */}
-      <div className="pointer-events-none absolute bottom-3 right-3 z-20">
-        <GpuBackendBadge backendOverride={backend} />
-      </div>
     </div>
   );
 }

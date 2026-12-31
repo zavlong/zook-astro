@@ -2,14 +2,16 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="color-scheme" content="dark" />
+    <meta name="color-scheme" content="light dark" />
     <script>
       try {
-        document.querySelector('meta[name="color-scheme"]').content = 'dark';
+        document.querySelector('meta[name="color-scheme"]').content =
+          localStorage.getItem('color-scheme') || 'light dark';
       } catch (e) {}
     </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#03060d" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#eef2f7" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#03060d" />
     <title>Zook Astro: Early Space Age — Single-System Grand Strategy</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -18,7 +20,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="zk-stage">
+  <body>
     <div id="root"></div>
     <script type="module" src="/src/game/main.tsx" fetchpriority="high"></script>
   </body>

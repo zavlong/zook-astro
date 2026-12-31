@@ -31,12 +31,14 @@ import {
   createTSLFallbackPlanetMaterial,
   createTSLPlanetAtmosphereMaterial,
   createTSLPlanetRingMaterial,
+  createTSLVoronoiOverlayMaterial,
   encodeRuralIntensity,
   getLoadedCustomAlbedoTexture,
   resolveColonyCityPlacementMode,
   resolveColonyEconomyProfile,
   useCustomSurfaceMapsVersion,
   type ColonyCitySite,
+  type GlobeVoronoiSiteData,
   type PlanetParams,
   type PlanetVisualPalette,
   type RoadSegment,
@@ -75,6 +77,7 @@ export interface SurfaceGlobe3DProps {
   interCityRoadCount?: number;
   planetRadiusM?: number;
   customOverlayTexture?: THREE.Texture | null;
+  voronoiSites?: readonly GlobeVoronoiSiteData[] | null;
   active?: boolean;
   onSelectCoords: (coords: { lat: number; lon: number }) => void;
   onDoubleClickCoords: (coords: { lat: number; lon: number }) => void;
@@ -195,7 +198,7 @@ interface GlobeSceneProps extends Omit<SurfaceGlobe3DProps, 'className'> {
 const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   planet, moon, zone, stars, planetParams, visualPalette,
   displayLayer, cloudCoverage, overlayFlags,
-  selectedCoords, lightingPreset, autoSpin, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, roadSegments, interCityRoadCount = 0, planetRadiusM = 637_100, customOverlayTexture = null, active,
+  selectedCoords, lightingPreset, autoSpin, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, roadSegments, interCityRoadCount = 0, planetRadiusM = 637_100, customOverlayTexture = null, voronoiSites = null, active,
   markerSpecs, markerDomRefs,
   onSelectCoords, onDoubleClickCoords, onUserInteract,
 }) => {
@@ -290,6 +293,19 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   }, [rendererAtlas, visualPalette.isNoSurface]);
   useEffect(() => () => cloudAtlasHandle?.dispose(), [cloudAtlasHandle]);
 
+  const hasVoronoiSites = Boolean(voronoiSites && voronoiSites.length > 0);
+  const voronoiHandle = useMemo(() => {
+    if (!hasVoronoiSites) return null;
+    return createTSLVoronoiOverlayMaterial({
+      atlasTexture: rendererAtlas?.threeTexture ?? null,
+    });
+  }, [rendererAtlas, hasVoronoiSites]);
+  useEffect(() => () => voronoiHandle?.dispose(), [voronoiHandle]);
+
+  useEffect(() => {
+    voronoiHandle?.updateSites(voronoiSites ?? []);
+  }, [voronoiHandle, voronoiSites]);
+
   // Populate/ensure root tiles in GPU atlas and update layer indices in-place.
   useEffect(() => {
     if (!rendererAtlas || !atlasHandle) return;
@@ -300,11 +316,16 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
     });
     atlasHandle.applyAtlasLayers(ensured.layers, ensured.params, ensured.palette);
     cloudAtlasHandle?.applyAtlasLayers?.(ensured.layers, ensured.params, ensured.palette);
+    voronoiHandle?.applyAtlasLayers(
+      ensured.layers,
+      ensured.params.seaLevel,
+      ensured.palette.hasLiquid && ensured.params.seaLevel > 0.001
+    );
     const seed = ensured.params.planetSeed;
     return () => {
       rendererAtlas.unpinBodyRootTiles(seed);
     };
-  }, [rendererAtlas, atlasHandle, cloudAtlasHandle, planet, moon, zone, stars, planetParams.planetSeed, customMaps?.heightmapUrl, customMapsVer]);
+  }, [rendererAtlas, atlasHandle, cloudAtlasHandle, voronoiHandle, planet, moon, zone, stars, planetParams.planetSeed, customMaps?.heightmapUrl, customMapsVer]);
 
   // Instant <1 ms uniform-only switches (zero dispose, zero shader recompile).
   useEffect(() => {
@@ -618,6 +639,15 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
                 toneMapped={false}
               />
             </mesh>
+          )}
+          {voronoiHandle && hasVoronoiSites && (
+            <mesh
+              geometry={UNIT_CUBESPHERE_HIGH}
+              scale={PLANET_RADIUS * 1.018}
+              material={voronoiHandle.material}
+              renderOrder={3}
+              raycast={() => null}
+            />
           )}
         </group>
         <mesh geometry={atmoGeo} material={atmoHandle.material} visible={hasAtmo} raycast={() => null} />

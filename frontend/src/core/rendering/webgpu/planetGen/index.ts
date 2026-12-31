@@ -124,6 +124,14 @@ export {
 } from './tslPlanetCloudLayerMaterial';
 
 export {
+  MAX_VORONOI_SITES,
+  createTSLVoronoiOverlayMaterial,
+  type GlobeVoronoiSiteData,
+  type TSLVoronoiOverlayOptions,
+  type TSLVoronoiOverlayHandle,
+} from './tslVoronoiOverlayMaterial';
+
+export {
   AtlasPlanetCanvas,
   type AtlasPlanetCanvasHandle,
   type AtlasPlanetCanvasProps,

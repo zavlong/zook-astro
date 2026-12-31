@@ -56,7 +56,7 @@ export function generateAiOrders(state: GameState): GameOrder[] {
         state.homeworldPressureBar,
         faction.unlockedTechs
       );
-      return access.canGround && b.voronoiCells.some((c) => !c.ownerFactionId && !c.construction);
+      return access.canGround && b.voronoiCells.some((c) => !c.isOcean && !c.ownerFactionId && !c.construction);
     });
 
     if (accessibleBodies.length > 0 && rng.next() < 0.7) {
@@ -65,7 +65,7 @@ export function generateAiOrders(state: GameState): GameOrder[] {
         accessibleBodies.find((b) => b.name === 'Moon' || b.name === 'Mars') ??
         accessibleBodies[Math.floor(rng.next() * accessibleBodies.length)];
 
-      const emptyCells = preferred.voronoiCells.filter((c) => !c.ownerFactionId && !c.construction);
+      const emptyCells = preferred.voronoiCells.filter((c) => !c.isOcean && !c.ownerFactionId && !c.construction);
       if (emptyCells.length > 0) {
         const chosenCell = emptyCells[Math.floor(rng.next() * emptyCells.length)];
         const pool: DistrictType[] = ['extraction', 'energy', 'alloys', 'electronics', 'agriculture', 'urban_research'];

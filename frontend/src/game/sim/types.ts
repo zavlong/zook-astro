@@ -88,6 +88,7 @@ export interface VoronoiCell {
   lat: number;
   lon: number;
   dir: [number, number, number];
+  isOcean: boolean;
   polygon: [number, number][];
   neighbors: number[];
   climateTempK: number;

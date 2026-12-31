@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Globe, Layers } from 'lucide-react';
+import { Minimize2 } from 'lucide-react';
 import { cx } from '../core/utils/cx';
 import { createInitialGameState } from './sim/initialState';
 import { advanceMonth } from './sim/tickEngine';
@@ -7,11 +7,9 @@ import type { GameOrder, GameOrderDraft, GameState, TickMode } from './sim/types
 import { BodyInspectorPanel } from './ui/BodyInspectorPanel';
 import { GameSurfaceGlobe3D } from './ui/GameSurfaceGlobe3D';
 import { GameSystemOrrery3D } from './ui/GameSystemOrrery3D';
-import { GameTopBar } from './ui/GameTopBar';
+import { GameTopBar, type CenterView } from './ui/GameTopBar';
 import { StrategyDrawer } from './ui/StrategyDrawer';
 import { VictoryModal } from './ui/VictoryModal';
-
-type CenterView = 'orrery' | 'surface';
 
 const SPEED_MS: Record<1 | 2 | 4, number> = {
   1: 2400,
@@ -26,6 +24,10 @@ export function GameApp() {
   const [selectedCellId, setSelectedCellId] = useState<string | null>(null);
   const [selectedAerostatSlot, setSelectedAerostatSlot] = useState<number | null>(null);
   const [selectedOrbitalSlot, setSelectedOrbitalSlot] = useState<number | null>(null);
+
+  const [strategyOpen, setStrategyOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [showUI, setShowUI] = useState(true);
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState<1 | 2 | 4>(1);
@@ -151,7 +153,7 @@ export function GameApp() {
     return () => cancelAnimationFrame(rafId);
   }, [state.tickMode, isPlaying, speed]);
 
-  // Keyboard shortcuts
+  // Keyboard shortcuts (Space, 1-3, Tab, U for cinema mode)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -170,89 +172,45 @@ export function GameApp() {
       } else if (e.key === 'Tab') {
         e.preventDefault();
         setCenterView((v) => (v === 'orrery' ? 'surface' : 'orrery'));
+      } else if (e.key === 'u' || e.key === 'U') {
+        setShowUI((v) => !v);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [state.tickMode, handleCommitTurn]);
 
+  const leftDrawerOpen = showUI && strategyOpen;
+  const rightDrawerOpen = showUI && inspectorOpen;
+  const leftInset = leftDrawerOpen ? 'calc(316px + 2 * var(--zk-hud-inset))' : 'var(--zk-hud-inset)';
+
   return (
-    <div className="zk-stage w-screen h-screen flex flex-col overflow-hidden bg-canvas text-ink">
-      <GameTopBar
-        state={state}
-        isPlaying={isPlaying}
-        speed={speed}
-        tickProgress={tickProgress}
-        onTogglePlay={() => setIsPlaying((p) => !p)}
-        onChangeSpeed={setSpeed}
-        onChangeMode={handleChangeMode}
-        onCommitTurn={handleCommitTurn}
-        onReset={() => handleReset(Date.now() % 100000)}
-      />
-
-      <main className="flex-1 flex min-h-0 overflow-hidden">
-        <StrategyDrawer
+    <div className="relative w-screen h-screen flex flex-col overflow-hidden bg-canvas text-ink">
+      {showUI && (
+        <GameTopBar
           state={state}
-          onQueueOrder={handleQueueOrder}
-          onCancelOrder={handleCancelOrder}
-          onSelectBody={handleSelectBody}
+          centerView={centerView}
+          selectedBodyName={selectedBody.name}
+          isPlaying={isPlaying}
+          speed={speed}
+          tickProgress={tickProgress}
+          strategyOpen={strategyOpen}
+          inspectorOpen={inspectorOpen}
+          onChangeView={setCenterView}
+          onToggleStrategy={() => setStrategyOpen((v) => !v)}
+          onToggleInspector={() => setInspectorOpen((v) => !v)}
+          onEnterCinema={() => setShowUI(false)}
+          onTogglePlay={() => setIsPlaying((p) => !p)}
+          onChangeSpeed={setSpeed}
+          onChangeMode={handleChangeMode}
+          onCommitTurn={handleCommitTurn}
+          onReset={() => handleReset(Date.now() % 100000)}
         />
+      )}
 
-        {/* Central Optical Stage: Orrery <-> Voronoi Surface */}
-        <section className="relative flex-1 min-w-0 h-full overflow-hidden">
-          <div className="absolute top-3 left-3 z-10 inline-flex items-center p-0.5 rounded-sm bg-glass-strong border border-rim backdrop-blur-md">
-            <button
-              type="button"
-              onClick={() => setCenterView('orrery')}
-              aria-pressed={centerView === 'orrery'}
-              className={cx(
-                'inline-flex items-center gap-1.5 h-7 px-2.5 rounded-xs font-mono text-[10.5px] uppercase tracking-[0.06em] cursor-pointer transition-colors',
-                centerView === 'orrery'
-                  ? 'bg-accent/18 text-accent border border-accent/40'
-                  : 'text-ink-2 hover:text-ink border border-transparent'
-              )}
-            >
-              <Globe className="size-3.5" />
-              System Map
-            </button>
-            <button
-              type="button"
-              onClick={() => setCenterView('surface')}
-              aria-pressed={centerView === 'surface'}
-              className={cx(
-                'inline-flex items-center gap-1.5 h-7 px-2.5 rounded-xs font-mono text-[10.5px] uppercase tracking-[0.06em] cursor-pointer transition-colors',
-                centerView === 'surface'
-                  ? 'bg-signal/18 text-signal border border-signal/40'
-                  : 'text-ink-2 hover:text-ink border border-transparent'
-              )}
-            >
-              <Layers className="size-3.5" />
-              {selectedBody.name} Surface
-            </button>
-          </div>
-
-          {/* Last-tick toast strip when significant events occur */}
-          {state.lastTickEvents.length > 0 && centerView === 'orrery' && (
-            <div className="pointer-events-none absolute top-28 left-3 z-10 max-w-[280px] flex flex-col gap-1">
-              {state.lastTickEvents.slice(0, 2).map((ev) => (
-                <div
-                  key={ev.id}
-                  className={cx(
-                    'zk-glass px-2.5 py-1.5 text-[10.5px]',
-                    ev.kind === 'skirmish' || ev.kind === 'depletion'
-                      ? 'border-danger/45'
-                      : ev.kind === 'voronoi_overflow' || ev.kind === 'orbital_split'
-                        ? 'border-accent/45'
-                        : 'border-rim'
-                  )}
-                >
-                  <div className="font-medium text-ink">{ev.title}</div>
-                  <div className="text-ink-2 line-clamp-1">{ev.detail}</div>
-                </div>
-              ))}
-            </div>
-          )}
-
+      {/* Full-bleed always-night spatial stage with floating smoked-obsidian GlassDrawers */}
+      <main className="zk-stage relative flex-1 min-h-0 overflow-hidden">
+        <div className="absolute inset-0">
           {centerView === 'orrery' ? (
             <GameSystemOrrery3D
               state={state}
@@ -260,6 +218,9 @@ export function GameApp() {
               speed={speed}
               tickProgress={tickProgress}
               selectedBodyId={selectedBody.id}
+              leftDrawerOpen={leftDrawerOpen}
+              rightDrawerOpen={rightDrawerOpen}
+              showUI={showUI}
               onSelectBody={handleSelectBody}
               onOpenBodySurface={handleOpenSurface}
             />
@@ -270,14 +231,57 @@ export function GameApp() {
               selectedCellId={selectedCellId}
               selectedAerostatSlot={selectedAerostatSlot}
               selectedOrbitalSlot={selectedOrbitalSlot}
+              leftDrawerOpen={leftDrawerOpen}
+              rightDrawerOpen={rightDrawerOpen}
+              showUI={showUI}
               onSelectCell={setSelectedCellId}
               onSelectAerostatSlot={setSelectedAerostatSlot}
               onSelectOrbitalSlot={setSelectedOrbitalSlot}
             />
           )}
-        </section>
+        </div>
+
+        <div aria-hidden className="zk-vignette opacity-55" />
+
+        {/* Last-tick toast strip respecting open left drawer */}
+        {showUI && state.lastTickEvents.length > 0 && centerView === 'orrery' && (
+          <div
+            className="pointer-events-none absolute top-[var(--zk-hud-inset)] z-20 max-w-[280px] flex flex-col gap-1 transition-[left] duration-[var(--zk-dur-3)] ease-[var(--zk-ease-out)]"
+            style={{ left: leftInset }}
+          >
+            {state.lastTickEvents.slice(0, 2).map((ev) => (
+              <div
+                key={ev.id}
+                className={cx(
+                  'zk-glass px-2.5 py-1.5 text-[10.5px]',
+                  ev.kind === 'skirmish' || ev.kind === 'depletion'
+                    ? 'border-danger/45'
+                    : ev.kind === 'voronoi_overflow' || ev.kind === 'orbital_split'
+                      ? 'border-accent/45'
+                      : 'border-rim'
+                )}
+              >
+                <div className="font-medium text-ink">{ev.title}</div>
+                <div className="text-ink-2 line-clamp-1">{ev.detail}</div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <StrategyDrawer
+          open={leftDrawerOpen}
+          onOpenChange={setStrategyOpen}
+          showHandle={showUI}
+          state={state}
+          onQueueOrder={handleQueueOrder}
+          onCancelOrder={handleCancelOrder}
+          onSelectBody={handleSelectBody}
+        />
 
         <BodyInspectorPanel
+          open={rightDrawerOpen}
+          onOpenChange={setInspectorOpen}
+          showHandle={showUI}
           state={state}
           body={selectedBody}
           selectedCellId={selectedCellId}
@@ -287,6 +291,19 @@ export function GameApp() {
           onOpenSurface={() => setCenterView('surface')}
         />
       </main>
+
+      {!showUI && (
+        <button
+          type="button"
+          onClick={() => setShowUI(true)}
+          className="zk-night zk-hud-pill fixed top-3 right-3 z-50 !h-7 !pl-2.5 !pr-1.5 text-[10.5px] uppercase opacity-65 hover:opacity-100 hover:border-accent/45 hover:shadow-glow-solar transition-[opacity,box-shadow,border-color] cursor-pointer"
+          title="Exit cinema mode (U)"
+        >
+          <Minimize2 className="size-3.5 text-accent" aria-hidden />
+          Exit cinema
+          <kbd className="px-1 rounded-xs border border-line text-[10px] leading-4 text-ink-3">U</kbd>
+        </button>
+      )}
 
       <VictoryModal
         state={state}

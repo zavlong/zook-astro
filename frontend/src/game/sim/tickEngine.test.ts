@@ -5,7 +5,8 @@ import { canBuildShipAtBody, canFleetMoveToBody, evaluateBodyAccess } from './ha
 import { createInitialGameState } from './initialState';
 import { advanceMonth } from './tickEngine';
 import type { GameState, TickEvent } from './types';
-import { findVoronoiCellAtLatLon } from './voronoiGen';
+import { isEarthLandAtLatLon } from './earthLandMask';
+import { findNearestValidEmptyCell, findVoronoiCellAtLatLon } from './voronoiGen';
 
 function getBodyByName(state: GameState, name: string) {
   const b = state.bodies.find((x) => x.name.toLowerCase() === name.toLowerCase());
@@ -178,7 +179,7 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
   it('slides contested WEGO Voronoi tile orders to the nearest valid empty tile', () => {
     const state = createInitialGameState();
     const earth = getBodyByName(state, 'Earth');
-    const contestedCell = earth.voronoiCells.find((c) => !c.ownerFactionId && !c.construction)!;
+    const contestedCell = earth.voronoiCells.find((c) => !c.isOcean && !c.ownerFactionId && !c.construction)!;
 
     state.factions[0].resources.alloys = 200;
     state.factions[0].resources.metals = 200;
@@ -288,16 +289,41 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
   it('maps spherical Voronoi cell anchors back to themselves and covers the 3D globe', () => {
     const state = createInitialGameState();
     const earth = getBodyByName(state, 'Earth');
-    expect(earth.voronoiCells.length).toBeGreaterThanOrEqual(10);
+    const mars = getBodyByName(state, 'Mars');
+    expect(earth.voronoiCells.length).toBe(80);
+    expect(mars.voronoiCells.length).toBe(44);
     expect(earth.sourceZoneIdx).toBe(0);
     expect(state.starSystem.zones[earth.sourceZoneIdx].bodies[earth.sourceBodyIdx]).toBeDefined();
 
+    // Verify Earth landmask calibration at canonical coordinates
+    expect(isEarthLandAtLatLon(23, 13)).toBe(true);   // Sahara
+    expect(isEarthLandAtLatLon(-5, -62)).toBe(true);  // Amazon
+    expect(isEarthLandAtLatLon(30, 87)).toBe(true);   // Himalayas
+    expect(isEarthLandAtLatLon(-25, 135)).toBe(true); // Australia
+    expect(isEarthLandAtLatLon(25, -40)).toBe(false); // Atlantic
+    expect(isEarthLandAtLatLon(0, -150)).toBe(false); // Pacific
+
+    const landCells = earth.voronoiCells.filter((c) => !c.isOcean);
+    const oceanCells = earth.voronoiCells.filter((c) => c.isOcean);
+    expect(landCells.length).toBe(56);
+    expect(oceanCells.length).toBe(24);
+
     for (const cell of earth.voronoiCells) {
-      const hit = findVoronoiCellAtLatLon(earth.voronoiCells, cell.lat, cell.lon);
+      expect(cell.isOcean).toBe(!isEarthLandAtLatLon(cell.lat, cell.lon));
+      const domain = cell.isOcean ? 'ocean' : 'land';
+      const hit = findVoronoiCellAtLatLon(earth.voronoiCells, cell.lat, cell.lon, domain);
       expect(hit?.id).toBe(cell.id);
+      expect(hit?.isOcean).toBe(cell.isOcean);
       const len = Math.hypot(cell.dir[0], cell.dir[1], cell.dir[2]);
       expect(len).toBeCloseTo(1.0, 5);
     }
+
+    // Domain separation & overflow never lands in ocean
+    expect(findVoronoiCellAtLatLon(earth.voronoiCells, 23, 13, 'land')?.isOcean).toBe(false);
+    expect(findVoronoiCellAtLatLon(earth.voronoiCells, 25, -40, 'ocean')?.isOcean).toBe(true);
+    const overflowFromOcean = findNearestValidEmptyCell(earth.voronoiCells, oceanCells[0].id);
+    expect(overflowFromOcean).not.toBeNull();
+    expect(overflowFromOcean?.isOcean).toBe(false);
 
     // Polar and antimeridian queries always resolve cleanly
     expect(findVoronoiCellAtLatLon(earth.voronoiCells, 89, 180)).not.toBeNull();
