@@ -58,7 +58,12 @@ func (p *PGStore) List(ctx context.Context, actor contracts.Principal, galaxyID 
 		case gFilter != "" && includePublic:
 			rows, err = tx.Query(ctx, `SELECT `+overrideCols+` FROM stargen_system_overrides WHERE galaxy_id = $1 ORDER BY updated_at DESC`, gFilter)
 		case gFilter != "":
-			rows, err = tx.Query(ctx, `SELECT `+overrideCols+` FROM stargen_system_overrides WHERE galaxy_id = $1 AND (owner_user_id = $2 OR org_id = $3) ORDER BY updated_at DESC`, gFilter, nullableUUID(actor.UserID), nullableUUID(actor.OrgID))
+			rows, err = tx.Query(ctx, `
+				SELECT `+overrideCols+` FROM stargen_system_overrides
+				WHERE galaxy_id = $1
+				  AND (owner_user_id = $2::uuid OR ($3::uuid IS NOT NULL AND org_id = $3::uuid) OR public.is_galaxy_member_text(galaxy_id, $2::uuid))
+				ORDER BY updated_at DESC
+			`, gFilter, nullableUUID(actor.UserID), nullableUUID(actor.OrgID))
 		case includePublic:
 			rows, err = tx.Query(ctx, `SELECT `+overrideCols+` FROM stargen_system_overrides ORDER BY updated_at DESC`)
 		default:
@@ -81,10 +86,11 @@ func (p *PGStore) List(ctx context.Context, actor contracts.Principal, galaxyID 
 	return out, err
 }
 
-func (p *PGStore) GetByKey(ctx context.Context, actor contracts.Principal, systemKey string) (SystemOverride, bool, error) {
+func (p *PGStore) GetByKey(ctx context.Context, actor contracts.Principal, systemKey, galaxyID string) (SystemOverride, bool, error) {
 	var out SystemOverride
 	var found bool
 	key := strings.TrimSpace(systemKey)
+	gID := strings.TrimSpace(galaxyID)
 
 	if !actor.IsAuthenticated() && !actor.IsPlatformAdmin() {
 		err := db.WithScopedGUCs(ctx, p.pool, map[string]string{
@@ -92,12 +98,22 @@ func (p *PGStore) GetByKey(ctx context.Context, actor contracts.Principal, syste
 			"app.current_org_id":  "",
 			"app.is_admin":        "false",
 		}, func(tx pgx.Tx) error {
-			row := tx.QueryRow(ctx, `
-				SELECT `+overrideCols+` FROM stargen_system_overrides
-				WHERE system_key = $1 AND is_public = true
-				ORDER BY updated_at DESC
-				LIMIT 1
-			`, key)
+			var row pgx.Row
+			if gID != "" {
+				row = tx.QueryRow(ctx, `
+					SELECT `+overrideCols+` FROM stargen_system_overrides
+					WHERE system_key = $1 AND galaxy_id = $2 AND is_public = true
+					ORDER BY updated_at DESC
+					LIMIT 1
+				`, key, gID)
+			} else {
+				row = tx.QueryRow(ctx, `
+					SELECT `+overrideCols+` FROM stargen_system_overrides
+					WHERE system_key = $1 AND is_public = true
+					ORDER BY (galaxy_id = '') DESC, updated_at DESC
+					LIMIT 1
+				`, key)
+			}
 			rec, err := scanOverride(row)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil
@@ -113,12 +129,22 @@ func (p *PGStore) GetByKey(ctx context.Context, actor contracts.Principal, syste
 	}
 
 	err := db.WithTenantContext(ctx, p.pool, actor.UserID, actor.OrgID, actor.IsPlatformAdmin(), func(tx pgx.Tx) error {
-		row := tx.QueryRow(ctx, `
-			SELECT `+overrideCols+` FROM stargen_system_overrides
-			WHERE system_key = $1
-			ORDER BY (owner_user_id = $2) DESC, updated_at DESC
-			LIMIT 1
-		`, key, nullableUUID(actor.UserID))
+		var row pgx.Row
+		if gID != "" {
+			row = tx.QueryRow(ctx, `
+				SELECT `+overrideCols+` FROM stargen_system_overrides
+				WHERE system_key = $1 AND galaxy_id = $2
+				ORDER BY (owner_user_id = $3) DESC, updated_at DESC
+				LIMIT 1
+			`, key, gID, nullableUUID(actor.UserID))
+		} else {
+			row = tx.QueryRow(ctx, `
+				SELECT `+overrideCols+` FROM stargen_system_overrides
+				WHERE system_key = $1
+				ORDER BY (galaxy_id = '') DESC, (owner_user_id = $2) DESC, updated_at DESC
+				LIMIT 1
+			`, key, nullableUUID(actor.UserID))
+		}
 		rec, err := scanOverride(row)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -145,7 +171,7 @@ func (p *PGStore) Create(ctx context.Context, actor contracts.Principal, rec Sys
 			)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 1, $9)
 			RETURNING `+overrideCols,
-			rec.ID, rec.OwnerUserID, nullableUUID(rec.OrgID), rec.GalaxyID, rec.SystemKey,
+			rec.ID, rec.OwnerUserID, nullableUUID(rec.OrgID), strings.TrimSpace(rec.GalaxyID), strings.TrimSpace(rec.SystemKey),
 			rec.Seed, encodeMapJSON(rec.Params), encodeMapJSON(rec.Override), rec.IsPublic,
 		)
 		var err error
@@ -159,20 +185,43 @@ func (p *PGStore) Update(
 	ctx context.Context,
 	actor contracts.Principal,
 	systemKey string,
+	scopeGalaxyID string,
 	expectedVersion int,
 	patch SystemOverride,
 	updateGalaxy, updateSeed, updateParams, updateOverride, updatePublic bool,
 ) (SystemOverride, error) {
 	var out SystemOverride
 	key := strings.TrimSpace(systemKey)
+	gScope := strings.TrimSpace(scopeGalaxyID)
 	err := db.WithTenantContext(ctx, p.pool, actor.UserID, actor.OrgID, actor.IsPlatformAdmin(), func(tx pgx.Tx) error {
-		existing, err := scanOverride(tx.QueryRow(ctx, `
-			SELECT `+overrideCols+` FROM stargen_system_overrides
-			WHERE system_key = $1
-			ORDER BY (owner_user_id = $2) DESC, updated_at DESC
-			LIMIT 1
-			FOR UPDATE
-		`, key, nullableUUID(actor.UserID)))
+		var row pgx.Row
+		switch {
+		case gScope != "":
+			row = tx.QueryRow(ctx, `
+				SELECT `+overrideCols+` FROM stargen_system_overrides
+				WHERE system_key = $1 AND galaxy_id = $2
+				ORDER BY (owner_user_id = $3) DESC, updated_at DESC
+				LIMIT 1
+				FOR UPDATE
+			`, key, gScope, nullableUUID(actor.UserID))
+		case updateGalaxy && strings.TrimSpace(patch.GalaxyID) != "":
+			row = tx.QueryRow(ctx, `
+				SELECT `+overrideCols+` FROM stargen_system_overrides
+				WHERE system_key = $1
+				ORDER BY (galaxy_id = $2) DESC, (galaxy_id = '') DESC, (owner_user_id = $3) DESC, updated_at DESC
+				LIMIT 1
+				FOR UPDATE
+			`, key, strings.TrimSpace(patch.GalaxyID), nullableUUID(actor.UserID))
+		default:
+			row = tx.QueryRow(ctx, `
+				SELECT `+overrideCols+` FROM stargen_system_overrides
+				WHERE system_key = $1
+				ORDER BY (galaxy_id = '') DESC, (owner_user_id = $2) DESC, updated_at DESC
+				LIMIT 1
+				FOR UPDATE
+			`, key, nullableUUID(actor.UserID))
+		}
+		existing, err := scanOverride(row)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
@@ -190,7 +239,7 @@ func (p *PGStore) Update(
 
 		nextGalaxy := existing.GalaxyID
 		if updateGalaxy {
-			nextGalaxy = patch.GalaxyID
+			nextGalaxy = strings.TrimSpace(patch.GalaxyID)
 		}
 		nextSeed := existing.Seed
 		if updateSeed {
@@ -230,17 +279,30 @@ func (p *PGStore) Update(
 	return out, translatePGErr(err)
 }
 
-func (p *PGStore) Delete(ctx context.Context, actor contracts.Principal, systemKey string, expectedVersion *int) (SystemOverride, error) {
+func (p *PGStore) Delete(ctx context.Context, actor contracts.Principal, systemKey, galaxyID string, expectedVersion *int) (SystemOverride, error) {
 	var out SystemOverride
 	key := strings.TrimSpace(systemKey)
+	gID := strings.TrimSpace(galaxyID)
 	err := db.WithTenantContext(ctx, p.pool, actor.UserID, actor.OrgID, actor.IsPlatformAdmin(), func(tx pgx.Tx) error {
-		existing, err := scanOverride(tx.QueryRow(ctx, `
-			SELECT `+overrideCols+` FROM stargen_system_overrides
-			WHERE system_key = $1
-			ORDER BY (owner_user_id = $2) DESC, updated_at DESC
-			LIMIT 1
-			FOR UPDATE
-		`, key, nullableUUID(actor.UserID)))
+		var row pgx.Row
+		if gID != "" {
+			row = tx.QueryRow(ctx, `
+				SELECT `+overrideCols+` FROM stargen_system_overrides
+				WHERE system_key = $1 AND galaxy_id = $2
+				ORDER BY (owner_user_id = $3) DESC, updated_at DESC
+				LIMIT 1
+				FOR UPDATE
+			`, key, gID, nullableUUID(actor.UserID))
+		} else {
+			row = tx.QueryRow(ctx, `
+				SELECT `+overrideCols+` FROM stargen_system_overrides
+				WHERE system_key = $1
+				ORDER BY (galaxy_id = '') DESC, (owner_user_id = $2) DESC, updated_at DESC
+				LIMIT 1
+				FOR UPDATE
+			`, key, nullableUUID(actor.UserID))
+		}
+		existing, err := scanOverride(row)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}

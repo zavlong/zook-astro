@@ -377,3 +377,62 @@ func writeMaskedTestWSFrame(t *testing.T, conn net.Conn, op byte, payload []byte
 		t.Fatalf("write masked ws frame: %v", err)
 	}
 }
+
+func TestRealtimeFogFilterLiveAndSSEReplay(t *testing.T) {
+	h, _, mod := setupRealtimeTest(t, realtime.WithHeartbeatInterval(40*time.Millisecond))
+	galaxyID := uuid.NewString()
+	alice := contracts.Principal{UserID: "user-alice", DisplayName: "Alice", PlatformRole: contracts.RoleUser}
+	bob := contracts.Principal{UserID: "user-bob", DisplayName: "Bob", PlatformRole: contracts.RoleUser}
+
+	// Only deliver empire.system_claimed if userID == ActorID or event is lobby.member_joined.
+	mod.SetFogFilter(func(_ context.Context, _ string, userID string, msg contracts.RealtimeMessage) bool {
+		if msg.Event == "lobby.member_joined" {
+			return true
+		}
+		return msg.ActorID == userID
+	})
+
+	_ = mod.BroadcastGalaxy(context.Background(), galaxyID, contracts.RealtimeMessage{
+		Event: "empire.system_claimed", GalaxyID: galaxyID, ActorID: alice.UserID,
+		Payload: map[string]any{"systemId": "SYS-SECRET"},
+	})
+	_ = mod.BroadcastGalaxy(context.Background(), galaxyID, contracts.RealtimeMessage{
+		Event: "lobby.member_joined", GalaxyID: galaxyID, ActorID: alice.UserID,
+		Payload: map[string]any{"userId": alice.UserID},
+	})
+
+	// ReplayGalaxyForUser must filter fogged event from Bob while keeping it for Alice.
+	bobReplay := mod.Hub().ReplayGalaxyForUser(context.Background(), galaxyID, bob.UserID, "0")
+	if len(bobReplay) != 1 || bobReplay[0].Message.Event != "lobby.member_joined" {
+		t.Fatalf("ReplayGalaxyForUser(bob) = %+v, want only lobby.member_joined", bobReplay)
+	}
+	aliceReplay := mod.Hub().ReplayGalaxyForUser(context.Background(), galaxyID, alice.UserID, "0")
+	if len(aliceReplay) != 2 {
+		t.Fatalf("ReplayGalaxyForUser(alice) len = %d, want 2", len(aliceReplay))
+	}
+
+	// Verify real HTTP SSE stream with Last-Event-ID=0 never leaks SYS-SECRET to Bob.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r = r.WithContext(contracts.WithPrincipal(r.Context(), bob))
+		h.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/api/realtime/galaxies/"+galaxyID+"/stream", nil)
+	req.Header.Set("Last-Event-ID", "0")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("SSE request failed: %v", err)
+	}
+	defer resp.Body.Close()
+	bodyBytes, _ := io.ReadAll(resp.Body)
+	body := string(bodyBytes)
+	if strings.Contains(body, "SYS-SECRET") || strings.Contains(body, "empire.system_claimed") {
+		t.Fatalf("FOG LEAK over SSE replay: %s", body)
+	}
+	if !strings.Contains(body, "lobby.member_joined") {
+		t.Fatalf("expected non-fogged lobby.member_joined in SSE replay, got: %s", body)
+	}
+}

@@ -28,20 +28,48 @@ func NewPGStore(pool *pgxpool.Pool) *PGStore {
 }
 
 const galaxyCols = `id, owner_user_id, COALESCE(org_id::text, ''), name, seed, mode,
+	campaign_stage, is_multiplayer, current_stardate, turn_config_json, last_played_at,
 	config_json, quantizer_map_json, is_public, visibility, invite_code,
 	max_players, ruleset_json, snapshot_meta_json, created_at, updated_at`
 
+const memberCols = `galaxy_id, user_id, role, COALESCE(empire_id::text, ''),
+	last_scale, last_sector_coord, last_system_key, last_planet_key,
+	last_surface_pose_json, ready_for_turn, joined_at, last_seen_at`
+
 func scanGalaxy(row pgx.Row) (Galaxy, error) {
 	var g Galaxy
-	var cfgRaw, quantRaw, rulesRaw, snapRaw []byte
+	var turnRaw, cfgRaw, quantRaw, rulesRaw, snapRaw []byte
 	err := row.Scan(
 		&g.ID, &g.OwnerUserID, &g.OrgID, &g.Name, &g.Seed, &g.Mode,
+		&g.CampaignStage, &g.IsMultiplayer, &g.CurrentStardate, &turnRaw, &g.LastPlayedAt,
 		&cfgRaw, &quantRaw, &g.IsPublic, &g.Visibility, &g.InviteCode,
 		&g.MaxPlayers, &rulesRaw, &snapRaw, &g.CreatedAt, &g.UpdatedAt,
 	)
 	if err != nil {
 		return Galaxy{}, err
 	}
+	g.TurnConfig = decodeTurnConfigJSON(turnRaw)
+	g.Config = decodeMapJSON(cfgRaw)
+	g.QuantizerMap = decodeMapJSON(quantRaw)
+	g.Ruleset = decodeMapJSON(rulesRaw)
+	g.SnapshotMeta = decodeMapJSON(snapRaw)
+	return g, nil
+}
+
+func scanGalaxyWithMemberCount(row pgx.Row) (Galaxy, error) {
+	var g Galaxy
+	var turnRaw, cfgRaw, quantRaw, rulesRaw, snapRaw []byte
+	err := row.Scan(
+		&g.ID, &g.OwnerUserID, &g.OrgID, &g.Name, &g.Seed, &g.Mode,
+		&g.CampaignStage, &g.IsMultiplayer, &g.CurrentStardate, &turnRaw, &g.LastPlayedAt,
+		&cfgRaw, &quantRaw, &g.IsPublic, &g.Visibility, &g.InviteCode,
+		&g.MaxPlayers, &rulesRaw, &snapRaw, &g.CreatedAt, &g.UpdatedAt,
+		&g.MemberCount,
+	)
+	if err != nil {
+		return Galaxy{}, err
+	}
+	g.TurnConfig = decodeTurnConfigJSON(turnRaw)
 	g.Config = decodeMapJSON(cfgRaw)
 	g.QuantizerMap = decodeMapJSON(quantRaw)
 	g.Ruleset = decodeMapJSON(rulesRaw)
@@ -51,24 +79,41 @@ func scanGalaxy(row pgx.Row) (Galaxy, error) {
 
 func scanMember(row pgx.Row) (GalaxyMember, error) {
 	var m GalaxyMember
-	err := row.Scan(&m.GalaxyID, &m.UserID, &m.Role, &m.EmpireID, &m.JoinedAt, &m.LastSeenAt)
-	return m, err
+	var poseRaw []byte
+	err := row.Scan(
+		&m.GalaxyID, &m.UserID, &m.Role, &m.EmpireID,
+		&m.LastScale, &m.LastSectorCoord, &m.LastSystemKey, &m.LastPlanetKey,
+		&poseRaw, &m.ReadyForTurn, &m.JoinedAt, &m.LastSeenAt,
+	)
+	if err != nil {
+		return GalaxyMember{}, err
+	}
+	m.LastSurfacePose = decodeMapJSON(poseRaw)
+	return m, nil
 }
 
 func (p *PGStore) CreateGalaxy(ctx context.Context, actor contracts.Principal, g Galaxy, owner GalaxyMember) (Galaxy, error) {
 	if g.ID == "" {
 		g.ID = uuid.NewString()
 	}
+	if g.CampaignStage == "" {
+		g.CampaignStage = StageSpace
+	}
+	if g.TurnConfig.Mode == "" {
+		g.TurnConfig = DefaultTurnConfig()
+	}
 	var out Galaxy
 	err := db.WithTenantContext(ctx, p.pool, actor.UserID, actor.OrgID, actor.IsPlatformAdmin(), func(tx pgx.Tx) error {
 		row := tx.QueryRow(ctx, `
 			INSERT INTO galaxies (
 				id, owner_user_id, org_id, name, seed, mode,
+				campaign_stage, is_multiplayer, current_stardate, turn_config_json,
 				config_json, quantizer_map_json, is_public, visibility,
 				invite_code, max_players, ruleset_json, snapshot_meta_json
-			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+			) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
 			RETURNING `+galaxyCols,
 			g.ID, g.OwnerUserID, nullableUUID(g.OrgID), g.Name, g.Seed, g.Mode,
+			g.CampaignStage, g.IsMultiplayer, g.CurrentStardate, encodeTurnConfigJSON(g.TurnConfig),
 			encodeMapJSON(g.Config), encodeMapJSON(g.QuantizerMap), g.IsPublic, g.Visibility,
 			g.InviteCode, g.MaxPlayers, encodeMapJSON(g.Ruleset), encodeMapJSON(g.SnapshotMeta),
 		)
@@ -112,7 +157,7 @@ func (p *PGStore) GetGalaxyByID(ctx context.Context, actor contracts.Principal, 
 func (p *PGStore) ListGalaxies(ctx context.Context, actor contracts.Principal, includePublic bool) ([]Galaxy, error) {
 	var out []Galaxy
 	err := db.WithTenantContext(ctx, p.pool, actor.UserID, actor.OrgID, actor.IsPlatformAdmin(), func(tx pgx.Tx) error {
-		query := `SELECT ` + galaxyCols + ` FROM galaxies`
+		query := `SELECT ` + galaxyCols + `, (SELECT COUNT(*) FROM galaxy_members gm WHERE gm.galaxy_id = galaxies.id) AS member_count FROM galaxies`
 		if !includePublic {
 			query += ` WHERE owner_user_id = $1 OR (org_id IS NOT NULL AND org_id = public.app_current_org_id()) OR public.is_galaxy_member(id, $1)`
 		}
@@ -132,7 +177,7 @@ func (p *PGStore) ListGalaxies(ctx context.Context, actor contracts.Principal, i
 		}
 		defer rows.Close()
 		for rows.Next() {
-			g, err := scanGalaxy(rows)
+			g, err := scanGalaxyWithMemberCount(rows)
 			if err != nil {
 				return err
 			}
@@ -144,18 +189,28 @@ func (p *PGStore) ListGalaxies(ctx context.Context, actor contracts.Principal, i
 }
 
 func (p *PGStore) UpdateGalaxy(ctx context.Context, actor contracts.Principal, g Galaxy) (Galaxy, error) {
+	if g.CampaignStage == "" {
+		g.CampaignStage = StageSpace
+	}
+	if g.TurnConfig.Mode == "" {
+		g.TurnConfig = DefaultTurnConfig()
+	}
 	var out Galaxy
 	err := db.WithTenantContext(ctx, p.pool, actor.UserID, actor.OrgID, actor.IsPlatformAdmin(), func(tx pgx.Tx) error {
 		row := tx.QueryRow(ctx, `
 			UPDATE galaxies SET
-				name = $2, seed = $3, mode = $4, config_json = $5,
-				quantizer_map_json = $6, is_public = $7, visibility = $8,
-				max_players = $9, ruleset_json = $10, snapshot_meta_json = $11,
-				updated_at = now()
+				name = $2, seed = $3, mode = $4,
+				campaign_stage = $5, is_multiplayer = $6, current_stardate = $7,
+				turn_config_json = $8, config_json = $9, quantizer_map_json = $10,
+				is_public = $11, visibility = $12, invite_code = COALESCE(NULLIF($13, ''), invite_code),
+				max_players = $14, ruleset_json = $15, snapshot_meta_json = $16,
+				last_played_at = now(), updated_at = now()
 			WHERE id = $1
 			RETURNING `+galaxyCols,
-			g.ID, g.Name, g.Seed, g.Mode, encodeMapJSON(g.Config),
-			encodeMapJSON(g.QuantizerMap), g.IsPublic, g.Visibility,
+			g.ID, g.Name, g.Seed, g.Mode,
+			g.CampaignStage, g.IsMultiplayer, g.CurrentStardate,
+			encodeTurnConfigJSON(g.TurnConfig), encodeMapJSON(g.Config), encodeMapJSON(g.QuantizerMap),
+			g.IsPublic, g.Visibility, strings.TrimSpace(g.InviteCode),
 			g.MaxPlayers, encodeMapJSON(g.Ruleset), encodeMapJSON(g.SnapshotMeta),
 		)
 		var err error
@@ -186,7 +241,7 @@ func (p *PGStore) GetMember(ctx context.Context, actor contracts.Principal, gala
 	var found bool
 	err := db.WithTenantContext(ctx, p.pool, actor.UserID, actor.OrgID, actor.IsPlatformAdmin(), func(tx pgx.Tx) error {
 		m, err := scanMember(tx.QueryRow(ctx, `
-			SELECT galaxy_id, user_id, role, COALESCE(empire_id::text, ''), joined_at, last_seen_at
+			SELECT `+memberCols+`
 			FROM galaxy_members WHERE galaxy_id = $1 AND user_id = $2
 		`, galaxyID, userID))
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -206,7 +261,7 @@ func (p *PGStore) ListMembers(ctx context.Context, actor contracts.Principal, ga
 	var out []GalaxyMember
 	err := db.WithTenantContext(ctx, p.pool, actor.UserID, actor.OrgID, actor.IsPlatformAdmin(), func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT galaxy_id, user_id, role, COALESCE(empire_id::text, ''), joined_at, last_seen_at
+			SELECT `+memberCols+`
 			FROM galaxy_members WHERE galaxy_id = $1 ORDER BY joined_at ASC
 		`, galaxyID)
 		if err != nil {
@@ -236,9 +291,9 @@ func (p *PGStore) JoinByInviteCode(ctx context.Context, actor contracts.Principa
 		newlyJoin bool
 	)
 	err := db.WithScopedGUCs(ctx, p.pool, map[string]string{
-		"app.current_user_id":        actor.UserID,
-		"app.current_org_id":         actor.OrgID,
-		"app.is_admin":               adminFlag,
+		"app.current_user_id":           actor.UserID,
+		"app.current_org_id":            actor.OrgID,
+		"app.is_admin":                  adminFlag,
 		"app.galaxy_lookup_invite_code": inviteCode,
 	}, func(tx pgx.Tx) error {
 		g, err := scanGalaxy(tx.QueryRow(ctx, `
@@ -257,7 +312,7 @@ func (p *PGStore) JoinByInviteCode(ctx context.Context, actor contracts.Principa
 		}
 
 		existing, err := scanMember(tx.QueryRow(ctx, `
-			SELECT galaxy_id, user_id, role, COALESCE(empire_id::text, ''), joined_at, last_seen_at
+			SELECT `+memberCols+`
 			FROM galaxy_members WHERE galaxy_id = $1 AND user_id = $2
 		`, g.ID, actor.UserID))
 		if err == nil {
@@ -285,8 +340,9 @@ func (p *PGStore) JoinByInviteCode(ctx context.Context, actor contracts.Principa
 		mem, err := scanMember(tx.QueryRow(ctx, `
 			INSERT INTO galaxy_members (galaxy_id, user_id, role, empire_id)
 			VALUES ($1, $2, $3, $4)
-			RETURNING galaxy_id, user_id, role, COALESCE(empire_id::text, ''), joined_at, last_seen_at
-		`, g.ID, actor.UserID, role, nullableUUID(empireID)))
+			RETURNING `+memberCols,
+			g.ID, actor.UserID, role, nullableUUID(empireID),
+		))
 		if err != nil {
 			return err
 		}
@@ -326,6 +382,7 @@ func (p *PGStore) UpdateSnapshot(ctx context.Context, actor contracts.Principal,
 				config_json = COALESCE($2, config_json),
 				quantizer_map_json = COALESCE($3, quantizer_map_json),
 				snapshot_meta_json = COALESCE($4, snapshot_meta_json),
+				last_played_at = now(),
 				updated_at = now()
 			WHERE id = $1
 			RETURNING `+galaxyCols,
@@ -385,6 +442,39 @@ func encodeMapJSON(m map[string]any) []byte {
 		return []byte("{}")
 	}
 	return raw
+}
+
+func encodeSliceJSON(v any) []byte {
+	if v == nil {
+		return []byte("[]")
+	}
+	raw, err := json.Marshal(v)
+	if err != nil || len(raw) == 0 || string(raw) == "null" {
+		return []byte("[]")
+	}
+	return raw
+}
+
+func encodeTurnConfigJSON(tc TurnConfig) []byte {
+	if tc.Mode == "" {
+		tc = DefaultTurnConfig()
+	}
+	raw, err := json.Marshal(tc)
+	if err != nil || len(raw) == 0 {
+		return []byte(`{"mode":"manual","intervalSeconds":0,"autoAdvanceAllReady":false}`)
+	}
+	return raw
+}
+
+func decodeTurnConfigJSON(raw []byte) TurnConfig {
+	tc := DefaultTurnConfig()
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &tc)
+	}
+	if tc.Mode == "" {
+		tc.Mode = TurnModeManual
+	}
+	return tc
 }
 
 func nullableJSON(m map[string]any) any {

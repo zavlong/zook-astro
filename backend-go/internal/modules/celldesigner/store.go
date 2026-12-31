@@ -22,4 +22,14 @@ type Store interface {
 	ListLoadouts(ctx context.Context, scope TenantScope, filter ListFilter) ([]LoadoutRecord, error)
 	UpdateLoadout(ctx context.Context, scope TenantScope, loadout LoadoutRecord) (LoadoutRecord, error)
 	DeleteLoadout(ctx context.Context, scope TenantScope, id string) error
+	IncrementLoadoutRemixCount(ctx context.Context, scope TenantScope, id string) (int, error)
+
+	CreateCellStageSave(ctx context.Context, scope TenantScope, save CellStageSaveRecord) (CellStageSaveRecord, error)
+	GetCellStageSave(ctx context.Context, scope TenantScope, id string) (CellStageSaveRecord, bool, error)
+	ListCellStageSaves(ctx context.Context, scope TenantScope, filter CellStageListFilter) ([]CellStageSaveRecord, error)
+	UpdateCellStageSave(ctx context.Context, scope TenantScope, save CellStageSaveRecord) (CellStageSaveRecord, error)
+	DeleteCellStageSave(ctx context.Context, scope TenantScope, id string) error
+
+	RememberUserDisplay(userID, displayName string)
+	GetUserDisplayName(ctx context.Context, scope TenantScope, userID string) (string, error)
 }

@@ -100,6 +100,8 @@ var ValidDesignations = map[string]string{
 	"tourism station":  "Tourism Station",
 	"trade":            "Trade Station",
 	"trade station":    "Trade Station",
+	"energy":           "Energy Station",
+	"energy station":   "Energy Station",
 }
 
 // NormalizeDesignation canonicalizes a colony designation string.
@@ -196,6 +198,8 @@ type DiplomacyTreaty struct {
 	ProposedByEmpireID string    `json:"proposedByEmpireId,omitempty"`
 	ProposalStatus     string    `json:"proposalStatus"` // pending | active | rejected
 	ProposedStatus     string    `json:"proposedStatus,omitempty"`
+	ShareStarCharts    bool      `json:"shareStarCharts"`
+	ShareSensors       bool      `json:"shareSensors"`
 	UpdatedAt          time.Time `json:"updatedAt"`
 }
 

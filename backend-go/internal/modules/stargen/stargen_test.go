@@ -345,3 +345,98 @@ func TestKeplerAndBlackHolePhysicsRoutes(t *testing.T) {
 		t.Fatalf("unexpected black-hole response: %+v", bhResp)
 	}
 }
+
+func TestGalaxyScopedSystemOverrides(t *testing.T) {
+	mux, _, _, _, _ := setupTestModule(t)
+
+	alice := contracts.Principal{
+		UserID:       uuid.NewString(),
+		Email:        "alice@zook.astro",
+		PlatformRole: contracts.RoleUser,
+	}
+	bob := contracts.Principal{
+		UserID:       uuid.NewString(),
+		Email:        "bob@zook.astro",
+		PlatformRole: contracts.RoleUser,
+	}
+
+	// Same user can create SOL-01 standalone AND in two different galaxies without conflict.
+	for _, tc := range []struct {
+		galaxyID string
+		note     string
+	}{
+		{"", "standalone-note"},
+		{"gal-1", "gal-1-note"},
+		{"gal-2", "gal-2-note"},
+	} {
+		rec := doJSONReq(t, mux, http.MethodPost, "/api/stargen/systems", map[string]any{
+			"systemKey": "SOL-01",
+			"galaxyId":  tc.galaxyID,
+			"seed":      1001,
+			"params":    map[string]any{"sysMass": 1.0, "age": 4.6, "forcedMult": "1"},
+			"override":  map[string]any{"note": tc.note},
+		}, &alice, nil)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("POST system (galaxyId=%q) = %d, want 201: %s", tc.galaxyID, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Duplicate standalone for Alice -> 409.
+	if rec := doJSONReq(t, mux, http.MethodPost, "/api/stargen/systems", map[string]any{
+		"systemKey": "SOL-01", "galaxyId": "", "seed": 1001,
+	}, &alice, nil); rec.Code != http.StatusConflict {
+		t.Fatalf("duplicate standalone = %d, want 409", rec.Code)
+	}
+
+	// Duplicate (gal-1, SOL-01) even by Bob -> 409 (galaxy-scoped partial unique index).
+	if rec := doJSONReq(t, mux, http.MethodPost, "/api/stargen/systems", map[string]any{
+		"systemKey": "SOL-01", "galaxyId": "gal-1", "seed": 1001,
+	}, &bob, nil); rec.Code != http.StatusConflict {
+		t.Fatalf("duplicate galaxy-scoped = %d, want 409", rec.Code)
+	}
+
+	// GET without galaxyId prefers standalone; GET with galaxyId scopes strictly.
+	checkNote := func(path, wantNote string) {
+		t.Helper()
+		rec := doJSONReq(t, mux, http.MethodGet, path, nil, &alice, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d: %s", path, rec.Code, rec.Body.String())
+		}
+		var resolved ResolvedSystemResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resolved); err != nil {
+			t.Fatalf("decode %s: %v", path, err)
+		}
+		if resolved.System["note"] != wantNote {
+			t.Fatalf("GET %s note = %v, want %q", path, resolved.System["note"], wantNote)
+		}
+	}
+	checkNote("/api/stargen/systems/SOL-01", "standalone-note")
+	checkNote("/api/stargen/systems/SOL-01?galaxyId=gal-1", "gal-1-note")
+	checkNote("/api/stargen/systems/SOL-01?galaxyId=gal-2", "gal-2-note")
+	if rec := doJSONReq(t, mux, http.MethodGet, "/api/stargen/systems/SOL-01?galaxyId=gal-missing", nil, &alice, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("GET missing galaxyId = %d, want 404", rec.Code)
+	}
+
+	// PUT scoped to gal-1 updates only gal-1.
+	updRec := doJSONReq(t, mux, http.MethodPut, "/api/stargen/systems/SOL-01?galaxyId=gal-1", map[string]any{
+		"expectedVersion": 1,
+		"override":        map[string]any{"note": "gal-1-v2"},
+	}, &alice, nil)
+	if updRec.Code != http.StatusOK {
+		t.Fatalf("PUT gal-1 = %d: %s", updRec.Code, updRec.Body.String())
+	}
+	checkNote("/api/stargen/systems/SOL-01?galaxyId=gal-1", "gal-1-v2")
+	checkNote("/api/stargen/systems/SOL-01", "standalone-note")
+	checkNote("/api/stargen/systems/SOL-01?galaxyId=gal-2", "gal-2-note")
+
+	// DELETE scoped to gal-1 removes only gal-1.
+	delRec := doJSONReq(t, mux, http.MethodDelete, "/api/stargen/systems/SOL-01?galaxyId=gal-1", nil, &alice, nil)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("DELETE gal-1 = %d: %s", delRec.Code, delRec.Body.String())
+	}
+	if rec := doJSONReq(t, mux, http.MethodGet, "/api/stargen/systems/SOL-01?galaxyId=gal-1", nil, &alice, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("GET deleted gal-1 = %d, want 404", rec.Code)
+	}
+	checkNote("/api/stargen/systems/SOL-01", "standalone-note")
+	checkNote("/api/stargen/systems/SOL-01?galaxyId=gal-2", "gal-2-note")
+}

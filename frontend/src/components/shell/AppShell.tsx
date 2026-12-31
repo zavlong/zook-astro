@@ -1,18 +1,20 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useIsMutating } from '@tanstack/react-query';
 import { Minimize2 } from 'lucide-react';
-import { ToastViewport, type SyncStatus } from '../ui';
+import { ToastViewport } from '../ui';
 import { SpotlightTour, getHelpTour, type HelpTour } from '../../core/help';
-import { useSession } from '../../core/api/useSession';
+import { campaignSyncToPillStatus, useCampaign } from '../../core/campaign';
+import type { CampaignManagerTab } from '../campaign';
+import type { CodexTab } from '../progression';
 import type { ActiveAppMode } from '../../types/astrophysics';
 import { AppCommandBar } from './AppCommandBar';
 import { AuthModal, hasAuthCallbackParams } from './AuthModal';
+import { CampaignManagerHost } from './CampaignManagerHost';
+import { CodexModalHost, resolveCodexTab } from './CodexModalHost';
 import { FpsOverlayPill, GraphicsSettingsModal } from './GraphicsSettingsModal';
+import { NewGameLauncherHost } from './NewGameLauncherHost';
 import { SupportDrawer } from './SupportDrawer';
-import { LOCAL_WORKSPACE, type Workspace } from './LobbySwitcher';
+import { type Workspace } from './LobbySwitcher';
 import { onShellCommand } from './shellEvents';
-
-const WORKSPACE_KEY = 'zk:workspace';
 
 export interface AppShellProps {
   activeApp: ActiveAppMode;
@@ -22,31 +24,6 @@ export interface AppShellProps {
   onShowUIChange: (show: boolean) => void;
   onOpenAdmin?: () => void;
   children: React.ReactNode;
-}
-
-function readWorkspace(): Workspace {
-  try {
-    const raw = localStorage.getItem(WORKSPACE_KEY);
-    const parsed = raw ? (JSON.parse(raw) as Workspace) : null;
-    return parsed && typeof parsed.id === 'string' ? parsed : LOCAL_WORKSPACE;
-  } catch {
-    return LOCAL_WORKSPACE;
-  }
-}
-
-function useOnline(): boolean {
-  const [online, setOnline] = useState(() => (typeof navigator === 'undefined' ? true : navigator.onLine));
-  useEffect(() => {
-    const on = () => setOnline(true);
-    const off = () => setOnline(false);
-    window.addEventListener('online', on);
-    window.addEventListener('offline', off);
-    return () => {
-      window.removeEventListener('online', on);
-      window.removeEventListener('offline', off);
-    };
-  }, []);
-  return online;
 }
 
 /**
@@ -59,15 +36,16 @@ function useOnline(): boolean {
  * Cinema mode (`showUI=false`, hotkey U/H) removes the bar and leaves one exit capsule.
  */
 export function AppShell({ activeApp, onNavigate, showUI, onShowUIChange, onOpenAdmin, children }: AppShellProps) {
-  const { isAuthenticated } = useSession();
-  const online = useOnline();
-  const mutating = useIsMutating();
+  const campaign = useCampaign();
   const [authOpen, setAuthOpen] = useState(() => hasAuthCallbackParams());
+  const [campaignMgrOpen, setCampaignMgrOpen] = useState(false);
+  const [campaignMgrTab, setCampaignMgrTab] = useState<CampaignManagerTab>('saves');
+  const [codexOpen, setCodexOpen] = useState(false);
+  const [codexTab, setCodexTab] = useState<CodexTab>('planets');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
   const [supportSubject, setSupportSubject] = useState<string | undefined>();
   const [tour, setTour] = useState<HelpTour | null>(null);
-  const [workspace, setWorkspace] = useState<Workspace>(readWorkspace);
 
   // Ordered global Escape handler:
   //   1. Close GraphicsSettingsModal if open
@@ -91,7 +69,7 @@ export function AppShell({ activeApp, onNavigate, showUI, onShowUIChange, onOpen
         onShowUIChange(true);
         return;
       }
-      if (isTyping(e.target) || authOpen || supportOpen || tour) return;
+      if (isTyping(e.target) || authOpen || campaignMgrOpen || codexOpen || supportOpen || tour) return;
       if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"]')) {
         return;
       }
@@ -100,16 +78,15 @@ export function AppShell({ activeApp, onNavigate, showUI, onShowUIChange, onOpen
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [settingsOpen, showUI, onShowUIChange, authOpen, supportOpen, tour]);
+  }, [settingsOpen, showUI, onShowUIChange, authOpen, campaignMgrOpen, codexOpen, supportOpen, tour]);
 
-  const changeWorkspace = useCallback((ws: Workspace) => {
-    setWorkspace(ws);
-    try {
-      localStorage.setItem(WORKSPACE_KEY, JSON.stringify(ws));
-    } catch {
-      /* ignore */
-    }
-  }, []);
+  const changeWorkspace = useCallback(
+    (ws: Workspace) => {
+      if (ws.kind === 'local') campaign.switchToLocalSandbox();
+      else void campaign.loadCampaign(ws.id);
+    },
+    [campaign]
+  );
 
   const startTour = useCallback(
     (id: string) => {
@@ -125,7 +102,13 @@ export function AppShell({ activeApp, onNavigate, showUI, onShowUIChange, onOpen
         if (cmd.type === 'start-tour') startTour(cmd.tourId);
         else if (cmd.type === 'open-auth') setAuthOpen(true);
         else if (cmd.type === 'set-cinema') onShowUIChange(!cmd.value);
-        else if (cmd.type === 'open-support') {
+        else if (cmd.type === 'open-campaign-manager') {
+          if (cmd.tab) setCampaignMgrTab(cmd.tab);
+          setCampaignMgrOpen(true);
+        } else if (cmd.type === 'open-codex') {
+          if (cmd.tab) setCodexTab(resolveCodexTab(cmd.tab));
+          setCodexOpen(true);
+        } else if (cmd.type === 'open-support') {
           setSupportSubject(cmd.subject);
           setSupportOpen(true);
         }
@@ -133,13 +116,7 @@ export function AppShell({ activeApp, onNavigate, showUI, onShowUIChange, onOpen
     [startTour, onShowUIChange]
   );
 
-  const syncStatus: SyncStatus = !online
-    ? 'offline'
-    : !isAuthenticated || workspace.kind === 'local'
-      ? 'local'
-      : mutating > 0
-        ? 'syncing'
-        : 'synced';
+  const syncStatus = campaignSyncToPillStatus(campaign.syncStatus);
 
   // Home floats the deck over the full-viewport Milky Way; modules keep it in flow so
   // their HUD zones (DESIGN_SYSTEM §7) never sit underneath it.
@@ -152,9 +129,9 @@ export function AppShell({ activeApp, onNavigate, showUI, onShowUIChange, onOpen
           className={floatingDeck ? 'zk-night !absolute inset-x-0 top-0' : undefined}
           activeApp={activeApp}
           onNavigate={onNavigate}
-          workspace={workspace}
+          workspace={campaign.workspace}
           onWorkspaceChange={changeWorkspace}
-          isAuthenticated={isAuthenticated}
+          isAuthenticated={campaign.isAuthenticated}
           syncStatus={syncStatus}
           onSignIn={() => setAuthOpen(true)}
           onOpenSupport={() => {
@@ -174,8 +151,8 @@ export function AppShell({ activeApp, onNavigate, showUI, onShowUIChange, onOpen
           open={supportOpen}
           onOpenChange={setSupportOpen}
           activeApp={activeApp}
-          workspaceId={workspace.id}
-          isAuthenticated={isAuthenticated}
+          workspaceId={campaign.workspace.id}
+          isAuthenticated={campaign.isAuthenticated}
           onRequestSignIn={() => setAuthOpen(true)}
           initialSubject={supportSubject}
           offsetTop={floatingDeck ? 'calc(var(--zk-commandbar-h) + var(--zk-hud-inset))' : undefined}
@@ -197,6 +174,19 @@ export function AppShell({ activeApp, onNavigate, showUI, onShowUIChange, onOpen
 
       <FpsOverlayPill />
       <GraphicsSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <CampaignManagerHost
+        open={campaignMgrOpen}
+        onClose={() => setCampaignMgrOpen(false)}
+        tab={campaignMgrTab}
+        onTabChange={setCampaignMgrTab}
+      />
+      <CodexModalHost
+        open={codexOpen}
+        onClose={() => setCodexOpen(false)}
+        tab={codexTab}
+        onTabChange={setCodexTab}
+      />
+      <NewGameLauncherHost onNavigate={onNavigate} />
       <AuthModal open={authOpen} onClose={() => setAuthOpen(false)} />
       <SpotlightTour tour={tour} onClose={() => setTour(null)} />
       <ToastViewport />

@@ -81,6 +81,7 @@ type UpdateOverrideInput struct {
 // ResolvedSystemResponse bundles a persisted override with the deterministically
 // regenerated base system and the merged system output.
 type ResolvedSystemResponse struct {
+	Visibility string                  `json:"visibility,omitempty"`
 	Override   SystemOverride          `json:"override"`
 	BaseSystem engine.StarSystemResult `json:"baseSystem"`
 	System     map[string]any          `json:"system"`

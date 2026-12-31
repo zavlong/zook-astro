@@ -184,14 +184,14 @@ func (p *PGStore) DeleteMolecule(ctx context.Context, scope TenantScope, id stri
 	})
 }
 
-const loadoutCols = `id, owner_user_id, COALESCE(org_id::text, ''), name, solvent, config_json, organelles_json, is_public, created_at, updated_at`
+const loadoutCols = `id, owner_user_id, COALESCE(org_id::text, ''), name, solvent, config_json, organelles_json, is_public, remix_count, created_at, updated_at`
 
 func scanLoadout(row pgx.Row) (LoadoutRecord, error) {
 	var l LoadoutRecord
 	var cfgRaw, orgRaw []byte
 	err := row.Scan(
 		&l.ID, &l.OwnerUserID, &l.OrgID, &l.Name, &l.Solvent,
-		&cfgRaw, &orgRaw, &l.IsPublic, &l.CreatedAt, &l.UpdatedAt,
+		&cfgRaw, &orgRaw, &l.IsPublic, &l.RemixCount, &l.CreatedAt, &l.UpdatedAt,
 	)
 	if err != nil {
 		return LoadoutRecord{}, err

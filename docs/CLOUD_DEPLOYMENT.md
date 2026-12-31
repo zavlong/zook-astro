@@ -4,6 +4,8 @@ Zook Astro mirrors the CompanySmith and TreeFarm Google Cloud architecture: **Fi
 
 **Traefik, Nginx, and Cloud SQL are NOT deployed to Google Cloud.**
 
+![Zook Astro Google Cloud Deployment Architecture](diagrams/cloud-deployment.svg)
+
 ## Local Dev vs. Google Cloud
 
 | Layer | Local Dev (`docker-compose.yml`) | Google Cloud (Stage / Prod) |
@@ -23,11 +25,21 @@ Zook Astro mirrors the CompanySmith and TreeFarm Google Cloud architecture: **Fi
 2. **Standard disk (`<= 30 GB pd-standard`):** Do not use `pd-balanced` or `pd-ssd` if staying on the Always-Free tier.
 3. **Zero public IP charge:** After the startup script installs `postgresql-16`, delete the temporary `external-nat` access config so the VM uses only its private VPC IP (`10.142.0.x`). Admin SSH goes exclusively through Cloud IAP (`35.235.240.0/20`).
 4. **TLS + least-privilege RLS:** `pg_hba.conf` requires `hostssl` + `scram-sha-256` on the VPC subnet. `DATABASE_URL` authenticates as `zook_app` (`NOBYPASSRLS`), while `MIGRATION_DATABASE_URL` runs embedded migrations as `zookastro`.
+   - **Firebase Hosting `__session` cookie requirement:** Firebase Hosting strips every incoming cookie except `__session` on Cloud Run `/api/**` rewrites. `backend-go` therefore emits HttpOnly `__session` (with legacy `zook_session` read/clear fallback for local migration) and sets `Cache-Control: private, no-store, no-cache, must-revalidate` + `Vary: Cookie, Authorization` on every `/api/` response so user sessions and `401` responses are never stripped or cached at the CDN edge.
 5. **1 GB RAM connection budget:**
    - VM `max_connections = 50`, `shared_buffers = 256MB`, `1 GB` swapfile.
    - Cloud Run `--min-instances=0 --max-instances=3 --memory=512Mi`.
    - `DB_MAX_CONNS=8`, `DB_MIN_CONNS=1` → at most `24` pooled connections (+ `3` dedicated `LISTEN/NOTIFY` connections = `27` total), leaving generous headroom for migrations and ops.
-6. **Staging/Production grants invariant:** `0002_zook_app_role.sql` is skipped outside `development` (to avoid resetting the password). `0010_ensure_zook_app_grants.sql` idempotently applies base table, sequence, function, and default privileges in all environments with zero password statements.
+6. **Staging/Production grants invariant:** `0002_zook_app_role.sql` is skipped outside `development` (to avoid resetting the password). `0010_ensure_zook_app_grants.sql` idempotently applies base table, sequence, function, and default privileges in all environments with zero password statements. Migrations `0011`–`0014` add **11 new `FORCE ROW LEVEL SECURITY` tables** (`campaign_checkpoints`, `explorer_profiles`, `explorer_achievements`, `codex_entries`, `galaxy_exploration_progress`, `galaxy_first_discoveries`, `empire_treasuries`, `empire_colony_ledger`, `galaxy_turn_history`, `explorer_unlocks`, `cell_stage_saves`) with explicit `zook_app` grants and zero `PASSWORD` statements.
+
+### Embedded SQL Migration Sequence (`backend-go/migrations/`)
+- `0001`–`0010`: Multi-tenant RLS base, `zook_app` role (dev only), auth/sessions/MFA/orgs, admin/tickets/billing/vault, galaxies/sectors, empires/celldesigner, architect/ai_media, stargen overrides, surface discoveries, idempotent `zook_app` grants.
+- `0011_campaign_saves_and_designations.sql`: Campaign stage/stardate/turn config, member resume pose, `campaign_checkpoints`, galaxy-scoped stargen uniqueness, Tourism/Trade/Energy station designations.
+- `0012_explorer_profile_codex_fog.sql`: Explorer profiles, achievements, Global Codex, exploration progress, atomic `galaxy_first_discoveries`, non-PII `SECURITY DEFINER` helpers.
+- `0013_empire_economy_turns_intel.sql`: `share_star_charts` / `share_sensors`, `empire_treasuries`, `empire_colony_ledger`, `galaxy_turn_history`.
+- `0014_cell_stage_and_unlocks.sql`: `explorer_unlocks`, `cell_stage_saves`, `celldesigner_loadouts.remix_count`.
+
+See [`diagrams/cloud-deployment.svg`](diagrams/cloud-deployment.svg), [`diagrams/schema-erd-0011-0014.svg`](diagrams/schema-erd-0011-0014.svg), and [`diagrams/system-architecture.svg`](diagrams/system-architecture.svg).
 
 ---
 

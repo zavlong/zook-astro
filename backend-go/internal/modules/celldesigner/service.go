@@ -15,9 +15,11 @@ import (
 // Service orchestrates cloud molecule library and biochemistry loadout CRUD,
 // chemical validation, community sharing, and EventBus publishing.
 type Service struct {
-	store     Store
-	mu        sync.RWMutex
-	publisher contracts.EventPublisher
+	store         Store
+	mu            sync.RWMutex
+	publisher     contracts.EventPublisher
+	codexSyncer   contracts.CodexSyncer
+	publicCodexFn PublicCodexShowcaseFunc
 }
 
 // NewService constructs a celldesigner Service.
@@ -33,6 +35,55 @@ func (s *Service) ConfigureDeps(deps core.Deps) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.publisher = deps.EffectivePublisher()
+}
+
+// SetCodexSyncer attaches an optional CodexSyncer to automatically mirror
+// custom molecules and cell loadouts into the account-wide Global Discovery Codex.
+func (s *Service) SetCodexSyncer(syncer contracts.CodexSyncer) {
+	s.mu.Lock()
+	s.codexSyncer = syncer
+	s.mu.Unlock()
+}
+
+func (s *Service) syncMoleculeCodex(ctx context.Context, rec MoleculeRecord) {
+	s.mu.RLock()
+	syncer := s.codexSyncer
+	s.mu.RUnlock()
+	if syncer == nil {
+		return
+	}
+	rarity := "common"
+	if len(rec.Atoms) >= 24 {
+		rarity = "rare"
+	} else if len(rec.Atoms) >= 12 {
+		rarity = "uncommon"
+	}
+	_ = syncer.SyncCustomAsset(ctx, rec.OwnerUserID, rec.OrgID, "molecule", rec.ID, rec.Name, rec.Formula, rarity, map[string]any{
+		"moleculeId": rec.ID,
+		"role":       rec.Role,
+		"formula":    rec.Formula,
+		"atomCount":  len(rec.Atoms),
+		"bondCount":  len(rec.Bonds),
+	}, rec.IsPublic)
+}
+
+func (s *Service) syncLoadoutCodex(ctx context.Context, rec LoadoutRecord) {
+	s.mu.RLock()
+	syncer := s.codexSyncer
+	s.mu.RUnlock()
+	if syncer == nil {
+		return
+	}
+	rarity := "uncommon"
+	if rec.Solvent != "water" || len(rec.Organelles) >= 6 {
+		rarity = "rare"
+	}
+	_ = syncer.SyncCustomAsset(ctx, rec.OwnerUserID, rec.OrgID, "cell_design", rec.ID, rec.Name, rec.Solvent, rarity, map[string]any{
+		"loadoutId":      rec.ID,
+		"solvent":        rec.Solvent,
+		"organelleCount": len(rec.Organelles),
+		"config":         rec.Config,
+	}, rec.IsPublic)
 }
 
 func (s *Service) publish(ctx context.Context, eventType, orgID, actorID string, payload any) {
@@ -69,6 +120,7 @@ func (s *Service) CreateMolecule(ctx context.Context, actor contracts.Principal,
 	if !actor.IsAuthenticated() {
 		return MoleculeRecord{}, ErrUnauthorized
 	}
+	s.store.RememberUserDisplay(actor.UserID, actor.DisplayName)
 	norm, formula, mw, err := ValidateAndNormalizeMolecule(in)
 	if err != nil {
 		return MoleculeRecord{}, err
@@ -102,6 +154,7 @@ func (s *Service) CreateMolecule(ctx context.Context, actor contracts.Principal,
 	if err != nil {
 		return MoleculeRecord{}, err
 	}
+	s.syncMoleculeCodex(ctx, rec)
 	s.publish(ctx, EventMoleculeCreated, rec.OrgID, actor.UserID, rec)
 	return rec, nil
 }
@@ -179,6 +232,7 @@ func (s *Service) UpdateMolecule(ctx context.Context, actor contracts.Principal,
 	if err != nil {
 		return MoleculeRecord{}, err
 	}
+	s.syncMoleculeCodex(ctx, updated)
 	s.publish(ctx, EventMoleculeUpdated, updated.OrgID, actor.UserID, updated)
 	return updated, nil
 }
@@ -264,6 +318,7 @@ func (s *Service) CreateLoadout(ctx context.Context, actor contracts.Principal, 
 	if !actor.IsAuthenticated() {
 		return LoadoutRecord{}, ErrUnauthorized
 	}
+	s.store.RememberUserDisplay(actor.UserID, actor.DisplayName)
 	norm, err := ValidateAndNormalizeLoadout(in)
 	if err != nil {
 		return LoadoutRecord{}, err
@@ -285,6 +340,7 @@ func (s *Service) CreateLoadout(ctx context.Context, actor contracts.Principal, 
 	if err != nil {
 		return LoadoutRecord{}, err
 	}
+	s.syncLoadoutCodex(ctx, rec)
 	s.publish(ctx, EventLoadoutSaved, rec.OrgID, actor.UserID, rec)
 	return rec, nil
 }
@@ -349,6 +405,7 @@ func (s *Service) UpdateLoadout(ctx context.Context, actor contracts.Principal, 
 	if err != nil {
 		return LoadoutRecord{}, err
 	}
+	s.syncLoadoutCodex(ctx, updated)
 	s.publish(ctx, EventLoadoutSaved, updated.OrgID, actor.UserID, updated)
 	return updated, nil
 }

@@ -1,9 +1,12 @@
 import React, { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronsUpDown, HardDrive, Globe2, Users, Check, KeyRound } from 'lucide-react';
+import { ChevronsUpDown, HardDrive, Globe2, Users, Check, KeyRound, FolderKanban, CloudUpload, RefreshCw } from 'lucide-react';
 import { Popover, Badge, Button, TextField, EmptyState, toast } from '../ui';
-import { galaxiesApi, isApiError, type GalaxyRecord } from '../../core/api';
+import { isApiError, type GalaxyRecord } from '../../core/api';
+import { useSession } from '../../core/api/useSession';
+import { useOptionalCampaign } from '../../core/campaign';
 import { cx } from '../../core/utils/cx';
+import { InviteCodePill } from '../campaign/InviteCodePill';
+import { shellCommands } from './shellEvents';
 
 export interface Workspace {
   id: string;
@@ -23,29 +26,68 @@ export interface LobbySwitcherProps {
 
 const toWorkspace = (g: GalaxyRecord): Workspace => ({ id: g.id, name: g.name, kind: 'galaxy' });
 
-/** Workspace / multiplayer galaxy lobby switcher (galaxiesApi.listGalaxies + joinByInvite). */
-export function LobbySwitcher({ workspace, onChange, isAuthenticated, onRequestSignIn }: LobbySwitcherProps) {
-  const qc = useQueryClient();
+/** Workspace / campaign & multiplayer galaxy lobby switcher backed by CampaignContext. */
+export function LobbySwitcher({ workspace: propWorkspace, onChange, isAuthenticated: propAuth, onRequestSignIn }: LobbySwitcherProps) {
+  const campaign = useOptionalCampaign();
+  const { user } = useSession();
   const [invite, setInvite] = useState('');
+  const [isJoining, setIsJoining] = useState(false);
+  const [isRotating, setIsRotating] = useState(false);
 
-  const galaxies = useQuery({
-    queryKey: GALAXIES_QUERY_KEY,
-    queryFn: () => galaxiesApi.listGalaxies(true),
-    enabled: isAuthenticated,
-    staleTime: 30_000,
-  });
+  const workspace = campaign?.workspace ?? propWorkspace;
+  const isAuthenticated = campaign?.isAuthenticated ?? propAuth;
+  const isLocalSandbox = campaign ? campaign.isLocalSandbox : workspace.kind === 'local';
+  const galaxiesList = campaign?.allGalaxies ?? [];
+  const isLoading = campaign?.isLoadingSaves ?? false;
+  const activeGalaxy = campaign?.activeGalaxy ?? null;
+  const isActiveLobby = Boolean(
+    activeGalaxy && (activeGalaxy.isMultiplayer || activeGalaxy.visibility === 'lobby')
+  );
+  const canRotateInvite = Boolean(
+    isActiveLobby && activeGalaxy && user?.id && activeGalaxy.ownerUserId === user.id
+  );
 
-  const join = useMutation({
-    mutationFn: (code: string) => galaxiesApi.joinByInvite({ inviteCode: code }),
-    onSuccess: ({ galaxy }) => {
+  const handleSelectWorkspace = (ws: Workspace) => {
+    if (campaign) {
+      if (ws.kind === 'local') campaign.switchToLocalSandbox();
+      else void campaign.loadCampaign(ws.id);
+      return;
+    }
+    onChange(ws);
+  };
+
+  const handleJoin = async (code: string) => {
+    if (!campaign) return;
+    setIsJoining(true);
+    try {
+      await campaign.joinLobbyByInvite(code.trim().toUpperCase());
       setInvite('');
-      void qc.invalidateQueries({ queryKey: GALAXIES_QUERY_KEY });
-      onChange(toWorkspace(galaxy));
-      toast({ tone: 'ok', title: `Joined ${galaxy.name}` });
-    },
-    onError: (err) =>
-      toast({ tone: 'danger', title: 'Could not join lobby', description: isApiError(err) ? err.message : undefined }),
-  });
+    } catch (err) {
+      toast({
+        tone: 'danger',
+        title: 'Could not join lobby',
+        description: isApiError(err) ? err.message : undefined,
+      });
+    } finally {
+      setIsJoining(false);
+    }
+  };
+
+  const handleRotateInvite = async () => {
+    if (!campaign || !activeGalaxy) return;
+    setIsRotating(true);
+    try {
+      await campaign.rotateInviteCode(activeGalaxy.id);
+    } catch (err) {
+      toast({
+        tone: 'danger',
+        title: 'Could not generate invite code',
+        description: isApiError(err) ? err.message : undefined,
+      });
+    } finally {
+      setIsRotating(false);
+    }
+  };
 
   const Icon = workspace.kind === 'local' ? HardDrive : Globe2;
 
@@ -53,7 +95,7 @@ export function LobbySwitcher({ workspace, onChange, isAuthenticated, onRequestS
     <Popover
       label="Switch workspace"
       align="end"
-      width={300}
+      width={348}
       trigger={({ toggle, open, triggerProps }) => (
         <button
           type="button"
@@ -73,7 +115,7 @@ export function LobbySwitcher({ workspace, onChange, isAuthenticated, onRequestS
     >
       {(close) => {
         const pick = (ws: Workspace) => {
-          onChange(ws);
+          handleSelectWorkspace(ws);
           close();
         };
         return (
@@ -86,11 +128,11 @@ export function LobbySwitcher({ workspace, onChange, isAuthenticated, onRequestS
               active={workspace.id === 'local'}
               onClick={() => pick(LOCAL_WORKSPACE)}
             />
-            <div className="px-3 pt-3 pb-1.5 zk-label border-t border-line mt-1.5">Multiplayer galaxies</div>
+            <div className="px-3 pt-3 pb-1.5 zk-label border-t border-line mt-1.5">Cloud saves &amp; lobbies</div>
             {!isAuthenticated ? (
               <EmptyState
                 title="Sign in to join lobbies"
-                description="Shared galaxies sync in real time between explorers."
+                description="Save your sandbox to the cloud or join shared multiplayer galaxies."
                 action={
                   <Button size="sm" variant="primary" onClick={() => (close(), onRequestSignIn())}>
                     Sign in
@@ -98,53 +140,112 @@ export function LobbySwitcher({ workspace, onChange, isAuthenticated, onRequestS
                 }
                 className="py-4"
               />
-            ) : galaxies.isLoading ? (
-              <div className="px-3 py-3 text-xs text-ink-3">Loading lobbies…</div>
-            ) : galaxies.isError ? (
-              <div className="px-3 py-3 text-xs text-danger">Could not reach the lobby service.</div>
-            ) : (galaxies.data ?? []).length === 0 ? (
-              <div className="px-3 py-3 text-xs text-ink-3">No galaxies yet — join one with an invite code.</div>
+            ) : isLoading ? (
+              <div className="px-3 py-3 text-xs text-ink-3">Loading saves &amp; lobbies…</div>
+            ) : galaxiesList.length === 0 ? (
+              <div className="px-3 py-3 text-xs text-ink-3">No cloud saves yet — save your sandbox or join with a code.</div>
             ) : (
               <div className="max-h-56 overflow-y-auto">
-                {(galaxies.data ?? []).map((g) => (
+                {galaxiesList.map((g) => (
                   <WorkspaceRow
                     key={g.id}
                     icon={<Globe2 />}
                     name={g.name}
                     meta={
-                      <span className="inline-flex items-center gap-1 zk-num">
-                        <Users className="size-3" aria-hidden />
-                        {g.memberCount ?? 1}/{g.maxPlayers}
-                      </span>
+                      g.isMultiplayer || g.visibility === 'lobby' ? (
+                        <span className="inline-flex items-center gap-1 zk-num">
+                          <Users className="size-3" aria-hidden />
+                          {g.memberCount ?? 1}/{g.maxPlayers}
+                        </span>
+                      ) : (
+                        <span className="zk-num">SD {g.currentStardate ?? 2200}</span>
+                      )
                     }
-                    badge={g.visibility}
+                    badge={g.isMultiplayer || g.visibility === 'lobby' ? 'lobby' : g.campaignStage}
                     active={workspace.id === g.id}
                     onClick={() => pick(toWorkspace(g))}
                   />
                 ))}
               </div>
             )}
+            {isAuthenticated && isActiveLobby && activeGalaxy && (
+              <div className="px-3 py-3 border-t border-line mt-1.5 bg-fill-1/60 flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="zk-label !text-signal">Share this lobby</span>
+                  {canRotateInvite && (
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      icon={<RefreshCw />}
+                      loading={isRotating}
+                      onClick={() => void handleRotateInvite()}
+                    >
+                      New code
+                    </Button>
+                  )}
+                </div>
+                {activeGalaxy.inviteCode ? (
+                  <InviteCodePill
+                    code={activeGalaxy.inviteCode}
+                    onCopied={(c) => toast({ tone: 'ok', title: 'Invite code copied', description: c })}
+                    className="w-full justify-between"
+                  />
+                ) : canRotateInvite ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<RefreshCw />}
+                    loading={isRotating}
+                    className="w-full justify-center"
+                    onClick={() => void handleRotateInvite()}
+                  >
+                    Generate code
+                  </Button>
+                ) : (
+                  <p className="text-[11px] text-ink-3">No active invite code yet.</p>
+                )}
+                <p className="text-[11px] text-ink-3 leading-snug">
+                  Send this code to friends so they can join below.
+                </p>
+              </div>
+            )}
             {isAuthenticated && (
               <form
-                className="flex items-end gap-2 px-3 py-3 border-t border-line mt-1.5"
+                className="flex items-end gap-2 px-3 py-3 border-t border-line"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (invite.trim()) join.mutate(invite.trim());
+                  if (invite.trim()) void handleJoin(invite);
                 }}
               >
                 <TextField
-                  label="Invite code"
+                  label="Join another lobby"
                   size="sm"
                   value={invite}
                   onChange={(e) => setInvite(e.target.value)}
-                  placeholder="e.g. ORION-7K2"
-                  className="flex-1"
+                  placeholder="Paste code (GAL-…)"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="flex-1 [&_input]:font-mono [&_input]:uppercase [&_input]:tracking-[0.08em]"
                 />
-                <Button type="submit" size="sm" icon={<KeyRound />} loading={join.isPending}>
+                <Button type="submit" size="sm" icon={<KeyRound />} loading={isJoining} disabled={!invite.trim()}>
                   Join
                 </Button>
               </form>
             )}
+            <div className="px-3 py-2.5 border-t border-line bg-fill-1">
+              <Button
+                variant={isLocalSandbox ? 'primary' : 'secondary'}
+                size="sm"
+                icon={isLocalSandbox ? <CloudUpload /> : <FolderKanban />}
+                className="w-full justify-center"
+                onClick={() => {
+                  close();
+                  shellCommands.openCampaignManager('saves');
+                }}
+              >
+                Manage Campaigns / Save to Cloud
+              </Button>
+            </div>
           </div>
         );
       }}

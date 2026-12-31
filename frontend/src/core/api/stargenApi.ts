@@ -169,9 +169,10 @@ export const stargenApi = {
     return res.systems ?? [];
   },
 
-  getSystem: async (key: string): Promise<ResolvedSystemResponse> => {
+  getSystem: async (key: string, galaxyId?: string): Promise<ResolvedSystemResponse> => {
     const res = await apiClient.get<ResolvedSystemResponse>(
-      `/stargen/systems/${encodeURIComponent(key)}`
+      `/stargen/systems/${encodeURIComponent(key)}`,
+      galaxyId ? { query: { galaxyId } } : undefined
     );
     if (res.baseSystem) normalizeSystem(res.baseSystem);
     if (res.system) normalizeSystem(res.system);
@@ -182,7 +183,8 @@ export const stargenApi = {
     if (input.expectedVersion !== undefined || input.version !== undefined) {
       const res = await apiClient.put<{ system: SystemOverrideRecord }>(
         `/stargen/systems/${encodeURIComponent(input.systemKey)}`,
-        input
+        input,
+        input.galaxyId ? { query: { galaxyId: input.galaxyId } } : undefined
       );
       return res.system;
     }
@@ -190,10 +192,18 @@ export const stargenApi = {
     return res.system;
   },
 
-  deleteSystemOverride: (key: string, expectedVersion?: number): Promise<{ ok: boolean }> =>
-    apiClient.delete<{ ok: boolean }>(`/stargen/systems/${encodeURIComponent(key)}`, {
-      query: expectedVersion !== undefined ? { expectedVersion } : undefined,
-    }),
+  deleteSystemOverride: (
+    key: string,
+    expectedVersion?: number,
+    galaxyId?: string
+  ): Promise<{ ok: boolean }> => {
+    const query: Record<string, string | number | undefined> = {};
+    if (expectedVersion !== undefined) query.expectedVersion = expectedVersion;
+    if (galaxyId) query.galaxyId = galaxyId;
+    return apiClient.delete<{ ok: boolean }>(`/stargen/systems/${encodeURIComponent(key)}`, {
+      query: Object.keys(query).length > 0 ? query : undefined,
+    });
+  },
 
   evalKepler: (req: KeplerRequest): Promise<KeplerResponse> =>
     apiClient.post<KeplerResponse>('/stargen/kepler', req),

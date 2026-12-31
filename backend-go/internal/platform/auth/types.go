@@ -7,7 +7,10 @@ import (
 )
 
 const (
-	SessionCookieName = "zook_session"
+	// SessionCookieName is "__session" because Firebase Hosting rewrites to Cloud Run
+	// strip every incoming cookie except "__session" on CDN-proxied requests.
+	SessionCookieName       = "__session"
+	LegacySessionCookieName = "zook_session"
 
 	PlatformRoleUser             = "user"
 	PlatformRoleSuperAdmin       = "super_admin"
@@ -71,7 +74,7 @@ type User struct {
 	UpdatedAt      time.Time  `json:"updatedAt"`
 }
 
-// SessionClaims is the HMAC-SHA256 signed payload stored in the `zook_session` HttpOnly cookie.
+// SessionClaims is the HMAC-SHA256 signed payload stored in the `__session` HttpOnly cookie.
 type SessionClaims struct {
 	TokenType      string    `json:"typ"`
 	UserID         string    `json:"user_id"`

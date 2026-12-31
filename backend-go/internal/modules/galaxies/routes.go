@@ -48,6 +48,23 @@ func RegisterRoutes(mux *http.ServeMux, svc *Service, auth contracts.AuthContext
 		writeJSON(w, http.StatusCreated, map[string]any{"galaxy": created})
 	}))
 
+	mux.HandleFunc("POST /api/galaxies/import-sandbox", requireAuth(func(w http.ResponseWriter, r *http.Request, p contracts.Principal) {
+		var in ImportSandboxInput
+		if err := decodeJSONLimit(r, &in, 8<<20); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid_json", "invalid request payload")
+			return
+		}
+		gal, counts, err := svc.ImportSandbox(r.Context(), p, in)
+		if err != nil {
+			writeDomainErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"galaxy":   gal,
+			"imported": counts,
+		})
+	}))
+
 	mux.HandleFunc("POST /api/galaxies/join", requireAuth(func(w http.ResponseWriter, r *http.Request, p contracts.Principal) {
 		var in JoinGalaxyInput
 		if err := decodeJSON(r, &in); err != nil {
@@ -150,6 +167,77 @@ func RegisterRoutes(mux *http.ServeMux, svc *Service, auth contracts.AuthContext
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"galaxy": updated})
 	}))
+
+	mux.HandleFunc("PATCH /api/galaxies/{id}/resume-state", requireAuth(func(w http.ResponseWriter, r *http.Request, p contracts.Principal) {
+		var in UpdateResumeStateInput
+		if err := decodeJSON(r, &in); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid_json", "invalid request payload")
+			return
+		}
+		mem, err := svc.UpdateResumeState(r.Context(), p, r.PathValue("id"), in)
+		if err != nil {
+			writeDomainErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"member": mem})
+	}))
+
+	mux.HandleFunc("GET /api/galaxies/{id}/checkpoints", requireAuth(func(w http.ResponseWriter, r *http.Request, p contracts.Principal) {
+		list, err := svc.ListCheckpoints(r.Context(), p, r.PathValue("id"))
+		if err != nil {
+			writeDomainErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"checkpoints": list})
+	}))
+
+	mux.HandleFunc("POST /api/galaxies/{id}/checkpoints", requireAuth(func(w http.ResponseWriter, r *http.Request, p contracts.Principal) {
+		var in CreateCheckpointInput
+		if err := decodeJSON(r, &in); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid_json", "invalid request payload")
+			return
+		}
+		cp, err := svc.CreateCheckpoint(r.Context(), p, r.PathValue("id"), in)
+		if err != nil {
+			writeDomainErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{"checkpoint": cp})
+	}))
+
+	mux.HandleFunc("POST /api/galaxies/{id}/checkpoints/{cpId}/restore", requireAuth(func(w http.ResponseWriter, r *http.Request, p contracts.Principal) {
+		gal, cp, err := svc.RestoreCheckpoint(r.Context(), p, r.PathValue("id"), r.PathValue("cpId"))
+		if err != nil {
+			writeDomainErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"galaxy":     gal,
+			"checkpoint": cp,
+		})
+	}))
+
+	mux.HandleFunc("DELETE /api/galaxies/{id}/checkpoints/{cpId}", requireAuth(func(w http.ResponseWriter, r *http.Request, p contracts.Principal) {
+		if err := svc.DeleteCheckpoint(r.Context(), p, r.PathValue("id"), r.PathValue("cpId")); err != nil {
+			writeDomainErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	}))
+
+	mux.HandleFunc("POST /api/galaxies/{id}/promote-lobby", requireAuth(func(w http.ResponseWriter, r *http.Request, p contracts.Principal) {
+		var in PromoteLobbyInput
+		if err := decodeJSON(r, &in); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid_json", "invalid request payload")
+			return
+		}
+		res, err := svc.PromoteLobby(r.Context(), p, r.PathValue("id"), in)
+		if err != nil {
+			writeDomainErr(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, res)
+	}))
 }
 
 func writeDomainErr(w http.ResponseWriter, err error) {
@@ -168,11 +256,15 @@ func writeDomainErr(w http.ResponseWriter, err error) {
 }
 
 func decodeJSON(r *http.Request, dst any) error {
+	return decodeJSONLimit(r, dst, 2<<20)
+}
+
+func decodeJSONLimit(r *http.Request, dst any, maxBytes int64) error {
 	if r.Body == nil {
 		return errors.New("empty body")
 	}
 	defer r.Body.Close()
-	return json.NewDecoder(http.MaxBytesReader(nil, r.Body, 2<<20)).Decode(dst)
+	return json.NewDecoder(http.MaxBytesReader(nil, r.Body, maxBytes)).Decode(dst)
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

@@ -18,8 +18,11 @@ import { Badge, Button, EmptyState, GlassDrawer } from '../../ui';
 import { InspectorSystemStatsCard } from './InspectorSystemStatsCard';
 import { InspectorEmpireCard } from './InspectorEmpireCard';
 import { InspectorSectorSummaryCard } from './InspectorSectorSummaryCard';
+import { FoggedSystemCard } from './FoggedSystemCard';
+import { SystemSurveyBadges } from './SystemSurveyBadges';
 import { SystemEconomySummaryCard } from '../../stargen/ui/SystemEconomySummaryCard';
 import { useSystemColonyPopulations } from './useSystemColonyPopulations';
+import type { SurveyTier } from '../../../core/api/progressionApi';
 
 export const getBiosphereDisplay = (sys: SectorHexSystem): string => {
   if (typeof sys.biosphereDisplay === 'string' && sys.biosphereDisplay.length > 0) {
@@ -121,6 +124,13 @@ export interface SectorSystemInspectorProps {
   onSelectSystem: (system: SectorHexSystem) => void;
   onOpenSectorExportModal: () => void;
   onPlaceNewSystem: (col: number, row: number) => void;
+  isFogged?: boolean;
+  surveyTier?: SurveyTier | null;
+  isFirstDiscoverer?: boolean;
+  firstDiscovererName?: string | null;
+  isScanningSystem?: boolean;
+  onSendSurveyProbe?: (system: SectorHexSystem) => void;
+  onOpenDiplomacy?: () => void;
 }
 
 export const SectorSystemInspector: React.FC<SectorSystemInspectorProps> = React.memo(
@@ -142,6 +152,13 @@ export const SectorSystemInspector: React.FC<SectorSystemInspectorProps> = React
     onSelectSystem,
     onOpenSectorExportModal,
     onPlaceNewSystem,
+    isFogged = false,
+    surveyTier = null,
+    isFirstDiscoverer = false,
+    firstDiscovererName = null,
+    isScanningSystem = false,
+    onSendSurveyProbe,
+    onOpenDiplomacy,
   }) => {
     const [copiedId, setCopiedId] = useState(false);
     const [internalOpen, setInternalOpen] = useState(true);
@@ -196,7 +213,21 @@ export const SectorSystemInspector: React.FC<SectorSystemInspectorProps> = React
       >
         <div data-tour="sector-inspector" className="flex flex-col gap-3">
           {selectedSystem ? (
+            isFogged ? (
+              <FoggedSystemCard
+                coord={selectedSystem.coord}
+                systemName={selectedSystem.name}
+                isScanning={isScanningSystem}
+                onSendSurveyProbe={onSendSurveyProbe ? () => onSendSurveyProbe(selectedSystem) : undefined}
+                onOpenDiplomacy={onOpenDiplomacy}
+              />
+            ) : (
             <>
+              <SystemSurveyBadges
+                surveyTier={surveyTier}
+                isFirstDiscoverer={isFirstDiscoverer}
+                firstDiscovererName={firstDiscovererName}
+              />
               {/* System Portrait & Classification Badges */}
               <div className="flex items-center gap-3">
                 <div
@@ -304,6 +335,7 @@ export const SectorSystemInspector: React.FC<SectorSystemInspectorProps> = React
                 onOpenSectorExportModal={onOpenSectorExportModal}
               />
             </>
+            )
           ) : selectedCoord ? (
             <EmptyState
               size="inline"

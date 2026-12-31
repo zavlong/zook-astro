@@ -1,136 +1,126 @@
-# Galactic Sector Star System Evolution Simulator (3D)
+# Zook Astro
 
-A modern, modular, production-ready TypeScript + React + Three.js web application that simulates and visualizes the formation, astrophysics, and orbital evolution of an entire galactic sector and its circumstellar planetary systems.
+Full-stack scientific space-simulation and 4X exploration platform spanning five connected scales — **Galaxy**, **Sector & Empires**, **Star System**, **Planetary Surface & Xenobiology**, and **Cell Designer / Cell Stage** — backed by a **Go 1.24** authoritative API, **PostgreSQL 16** with `FORCE ROW LEVEL SECURITY`, and a **React 19 + WebGPU / Three.js** frontend.
+
+![Zook Astro Full-Stack System Architecture](docs/diagrams/system-architecture.svg)
 
 ---
 
-## 🚀 Quick Start
+## Core Modules
 
-Ensure you have [Node.js](https://nodejs.org/) (v18+) installed.
+| Scale | Module | Highlights |
+| :--- | :--- | :--- |
+| **01 · Galaxy** | `frontend/src/components/galaxy/` · `internal/modules/galaxies/` | 75,000-star 3D spiral galaxy, 50×50 sector grid, compact & sector modes, cloud campaigns, named checkpoints, and solo → multiplayer lobby promotion (`keep_empire` / `fresh_start`). |
+| **02 · Sector & Empires** | `frontend/src/components/sector/` · `internal/modules/sectors/`, `empires/` | Procedural hex sectors with sparse delta overrides, empire founding, atomic territory claims, alliances, bilateral diplomacy (`share_star_charts`, `share_sensors`), server-computed treasury & stardate turns (`manual` / `all_ready` / `scheduled`). |
+| **03 · Star System Lab** | `frontend/src/components/stargen/` · `internal/modules/stargen/` | Multi-star hierarchies, Keplerian orbits, Kopparapu habitable zones, atmospheric/black-hole physics, and galaxy-scoped `stargen_system_overrides`. |
+| **04 · Planetary Surface & Xenobiology** | `frontend/src/components/surface/`, `stargen/surface/` · `internal/modules/surface/` | WebGPU terrain & globe rendering, first-person horizon exploration, Field Scanner & resource prospecting (`volcano`, `hydrothermal`, `reef`, `crater`, `ice_cliff`, `ring`), persistent Field Beacons, Colony Outposts, and Xenobiology Discovery Log. |
+| **05 · Cell Designer & Cell Stage** | `frontend/src/components/celldesigner/` · `internal/modules/celldesigner/` | Custom 3D molecule & organelle editor, **planet-seeded Cell Stage** saves launched from discovered Codex planets, 7 exotic biochemical/organelle unlocks, Global Codex auto-sync, and Community Showcase with one-click remixing. |
+
+---
+
+## Gamification & Save-Progress Loop (Phases 1A–1D)
+
+![Zook Astro Gamification and Save-Progress Loop](docs/diagrams/gamification-loop.svg)
+
+- **Seed + Delta Persistence:** Procedural stars, hex grids, terrain tiles, and voxels are never stored as DB rows. Only canonical seeds, sparse overrides, discoveries, checkpoints, and authoritative campaign ledgers are persisted.
+- **Server-First Business Logic:** XP, Explorer Rank, Achievements, atomic First-Discoverer race checks (`2×` XP for winner), competitive fog-of-war redaction, golden-parity colony/station economy math (`backend-go/internal/engines/economy`), and stardate turn ticks all execute authoritatively in Go.
+- **Zero-Trust Security:** Every tenant and gamification table enforces `ENABLE + FORCE ROW LEVEL SECURITY` under the least-privilege `zook_app` (`NOBYPASSRLS`) role with zero `USING (true)` policies. Public leaderboards and showcase projections use non-PII `SECURITY DEFINER` helpers (never exposing emails).
+- **Competitive Fog-of-War:** Rival claims, system overrides, First-Discoverer credits, and live/replayed WebSocket & SSE events are redacted server-side until scouted or shared via **Star Chart Trade** or **Active Sensor Link / Federation**.
+
+---
+
+## Quick Start
+
+### Option A — Full Local Stack with Docker Compose (Recommended)
 
 ```bash
-# 1. Install dependencies (if not already installed)
+docker compose up -d --build
+```
+
+- **App (HTTP via Traefik v3):** `http://zook.localhost:18180`
+- **App (HTTPS via Traefik v3):** `https://zook.localhost:18443`
+- **Health check:** `curl -sf http://zook.localhost:18180/api/health`
+- **PostgreSQL 16 (host port):** `127.0.0.1:5434` (`zookastro` / `zook_app`)
+
+Migrations `0001`–`0014` are embedded in `backend-go/migrations/` and run automatically and idempotently on server startup.
+
+### Option B — Local Development (Go + Vite)
+
+```bash
+# Backend (Go 1.24)
+cd backend-go
+go run ./cmd/server
+
+# Frontend (React 19 + Vite)
+cd frontend
 npm install
-
-# 2. Start the interactive development server
 npm run dev
-
-# 3. Build for production
-npm run build
-
-# 4. Preview the production build
-npm run preview
-```
-
-The application will launch locally at `http://localhost:3000`.
-
----
-
-## 🏗️ Architecture & Project Structure
-
-The project has been refactored from a monolithic HTML file into a clean, decoupled, strongly-typed architecture:
-
-```
-.
-├── index.html                     # Application HTML template
-├── package.json                   # Dependencies, scripts, and project metadata
-├── tsconfig.json                  # TypeScript compiler options
-├── vite.config.ts                 # Vite bundler & Tailwind configuration
-├── src/
-│   ├── main.tsx                   # React root mount
-│   ├── App.tsx                    # Master layout, state orchestrator & event bus
-│   ├── index.css                  # Tailwind styles & Glassmorphism HUD design
-│   │
-│   ├── types/
-│   │   └── astrophysics.ts        # Strict TypeScript interfaces (Stars, Planets, Evolution)
-│   │
-│   ├── core/
-│   │   ├── astrophysics/
-│   │   │   ├── constants.ts       # Physical constants (Solar, Earth, SI, Kopparapu HZ flux)
-│   │   │   ├── classifier.ts      # Pure Morgan-Keenan spectral & Yerkes luminosity classifier
-│   │   │   ├── evolution.ts       # Empirical ZAMS grid, Hermite smoothstep, evolutionary tracks
-│   │   │   └── colors.ts          # Blackbody effective temperature color & glow mapping
-│   │   │
-│   │   └── generation/
-│   │       ├── prng.ts            # Seeded Lehmer PRNG & Box-Muller Gaussian normal sampler
-│   │       ├── imf.ts             # Initial Mass Function piecewise inverse CDF sampler
-│   │       ├── morphology.ts      # 3D spatial coordinate distributions (Disk, Core, Cluster, Halo)
-│   │       ├── planets.ts         # Multi-planet synthesis & real-time geophysical telemetry
-│   │       └── sector.ts          # Master sector generation orchestrator
-│   │
-│   └── components/
-│       ├── ui/
-│       │   ├── Header.tsx           # Command bar with live population filter chips & counts
-│       │   ├── SectorControls.tsx   # Sidebar controls (sliders for age, mass, radius, metallicity)
-│       │   ├── StellarInspector.tsx # Telemetry grid, timeline scrubber, and sub-viewport host
-│       │   └── PlanetDossier.tsx    # Exoplanet dossier card & clickable fleet list
-│       │
-│       └── canvas/
-│           ├── SectorView3D.tsx         # Three.js 3D galactic starfield with raycasting & orbit controls
-│           ├── CircumstellarView3D.tsx  # Three.js 3D planetary system view with HZ torus & animated orbits
-│           └── HRDiagramCanvas.tsx      # Hertzsprung-Russell diagram with instability strip & loci
 ```
 
 ---
 
-## 🔭 Key Features & Enhancements
+## Repository Layout
 
-1. **3D Interactive Three.js Sector Viewport (`SectorView3D.tsx`)**:
-   - Orbit controls: Left-click drag to rotate in 3D, right-click drag to pan, wheel to zoom.
-   - Concentric metric range rings in light-years.
-   - Raycasting selection: Click any 3D star in space to open its circumstellar system.
-   - Real-time hover tooltips displaying spectral type, mass, and planet count.
-   - Live filter highlighting: O/B, G Sol, K/M, Remnants, and Habitable Zone life candidates.
-
-2. **3D Circumstellar Planetary Viewport (`CircumstellarView3D.tsx`)**:
-   - Three.js 3D simulation of host star photosphere with dynamic Stefan-Boltzmann radius $R_*$.
-   - Instability Strip pulsation animation.
-   - Translucent emerald green 3D Habitable Zone ring ($r_{\text{in}}$ to $r_{\text{out}}$).
-   - Dynamic Keplerian orbits that expand adiabatically as the host star sheds mass.
-   - 3D planetary spheres shaded with archetype-specific materials.
-   - Click canvas to cycle through inspected planets.
-
-3. **Pure Morgan-Keenan Classifier (`classifier.ts`)**:
-   - Strict derivation: $\text{Age/Phase} \to (L, T_{\text{eff}}, M(t)) \to \text{Stefan-Boltzmann } R_* \to \text{Pure MK Class}$.
-   - Classifies spectral letter (O, B, A, F, G, K, M) and luminosity classes (Ia, Ib, II, III, IV, IV-V, V, VII).
-
-4. **Hertzsprung-Russell Diagram (`HRDiagramCanvas.tsx`)**:
-   - Inverted logarithmic temperature axis ($\log_{10} T_{\text{eff}}$ from 50,000 K to 2,000 K).
-   - Logarithmic luminosity axis ($\log_{10} L$ from -4.5 to +6.2).
-   - Highlights the Cepheid Instability Strip and traces the full evolutionary trajectory curve with current position marker.
-
-5. **Dynamic Drag-to-Resize Split-Pane System**:
-   - **Horizontal 3-Column Splitters**: Hover over the vertical divider lines between columns (`SEC-02`, `SEC-03`, `SEC-04`) to see the glowing cyan handle. Click and drag left or right to dynamically resize any column. All Three.js canvases re-render and re-aspect in real time via `ResizeObserver`.
-   - **Dual-Pane Canvas Splitter**: Drag the vertical divider between the HR Diagram (`SEC-06`) and the Circumstellar 3D Viewport (`SEC-07`) to allocate more width to either visualizer.
-   - **Vertical Canvas Height Handle**: Drag the horizontal pill bar beneath the canvases up or down to expand the canvas height from 90px to over 400px!
-   - **Double-Click Reset**: Double-click any divider to instantly reset panels to default balanced proportions.
-   - **Layout Persistence**: Custom width and height settings are automatically saved to `localStorage`.
-
-6. **Procedural Planetary Textures & Habitable Zone Biomes (`planetTextures.ts`)**:
-   - Replaced flat colors with dynamic, multi-octave 3D cylindrical noise maps with **100% seamless longitudinal wrapping**.
-   - **Inward of HZ (Scorched / Lava Worlds)**: Dark volcanic basalt crust with glowing orange magma fissures and lava seas.
-   - **Inner Edge of HZ (Runaway Greenhouse)**: High-albedo swirling sulfuric acid and supercritical $\text{CO}_2$ cloud decks.
-   - **Inside Habitable Zone (Temperate Ocean Worlds)**: Fractal continents with lush green forests, savannahs, snow-capped mountains, deep blue oceans, polar ice caps, swirling water-vapor cloud decks, ocean specular glint, and nightside coastal bioluminescence/city lights!
-   - **Outer Edge of HZ (Cold Deserts)**: Iron-oxide rust regolith, rift valleys, and reflective dry-ice polar caps.
-   - **Beyond HZ (Jovian Gas Giants & Ice Giants)**: Zonal atmospheric belts, turbulent shear eddies, anticyclonic storm spots (Great Red Spot analogs), and cyan methane clouds.
-   - **Far Outer (Frozen Dwarfs)**: Fractured nitrogen ice crusts with dark reddish tholin patches.
+```text
+zook-astro/
+├── backend-go/
+│   ├── cmd/server/                 # Go HTTP server entrypoint
+│   ├── migrations/                 # Embedded SQL migrations 0001–0014 + security tests
+│   └── internal/
+│       ├── core/                   # Module registry, EventBus & shared contracts
+│       ├── engines/                # Pure compute: galaxy, sector, stargen, surface_model, xenobiology, prng, economy
+│       ├── httpapi/                # Server bootstrap, routes & cross-module wiring
+│       ├── middleware/             # AuthPrefixGuard, CSRF origin check, CORS, RequestID, Gzip
+│       ├── modules/                # galaxies, sectors, empires, stargen, surface, celldesigner, progression, realtime, architect, ai_media
+│       └── platform/               # auth (Google/Firebase + cookies), orgs, billing, quota, secrets, tickets, adminportal, db
+├── frontend/
+│   └── src/
+│       ├── components/             # galaxy, sector, stargen, surface, celldesigner, campaign, progression, economy, shell, ui, admin
+│       ├── core/                   # api clients, auth, campaign context, economy, astrophysics, rendering/webgpu
+│       ├── hooks/                  # Router / pathname helpers
+│       └── styles/                 # Astrogation Bridge tokens.css
+├── docs/
+│   ├── diagrams/                   # Astrogation Bridge SVG architecture diagrams
+│   ├── GAMIFICATION_AND_PERSISTENCE_PLAN.md
+│   ├── DESIGN_SYSTEM.md
+│   └── CLOUD_DEPLOYMENT.md
+├── infra/                          # Traefik dynamic routing & certs
+├── scripts/                        # GCP Always-Free Postgres provisioning helpers
+├── docker-compose.yml              # Local full-stack orchestration
+├── firebase.json                   # Firebase Hosting config for GCP deploys
+└── Makefile                        # Common test, build & audit targets
+```
 
 ---
 
-## 🏷️ Human-Readable Section Index
+## Verification & Common Commands
 
-Every section across the interface and codebase has been tagged with human-readable IDs, labels, and data attributes for clear, unambiguous identification:
+```bash
+make test-go       # Run Go test suite
+make test-fe       # Frontend typecheck + Vitest suite
+make build-all     # Build Go binary + Vite production bundle
+make audit-sizes   # Check source file line counts (<= 500-line modular target)
 
-| Code / Badge Tag | Human-Readable Name | HTML `id` / `data-section` | File Location |
-| :--- | :--- | :--- | :--- |
-| **`SEC-01`** | **Command Bar & Filters** | `section-01-command-bar` | `src/components/ui/Header.tsx` |
-| **`SEC-02`** | **Sector Generator Parameters** | `section-02-sector-parameters` | `src/components/ui/SectorControls.tsx` |
-| **`SEC-03`** | **3D Galactic Sector Viewport** | `section-03-galactic-sector-3d` | `src/components/canvas/SectorView3D.tsx` |
-| **`SEC-04`** | **Stellar Inspector & MK Telemetry** | `section-04-stellar-telemetry` | `src/components/ui/StellarInspector.tsx` |
-| **`SEC-05`** | **Evolutionary Timeline Scrubber** | `section-05-timeline-scrubber` | `src/components/ui/StellarInspector.tsx` |
-| **`SEC-06`** | **Hertzsprung-Russell Diagram Track** | `section-06-hr-diagram` | `src/components/canvas/HRDiagramCanvas.tsx` |
-| **`SEC-07`** | **Circumstellar Solar System 3D Viewport** | `section-07-solar-system-3d` | `src/components/canvas/CircumstellarView3D.tsx` |
-| **`SEC-08`** | **Selected Exoplanet Dossier** | `section-08-planet-dossier` | `src/components/ui/PlanetDossier.tsx` |
-| **`SEC-09`** | **Planetary Fleet Selector** | `section-09-planet-fleet` | `src/components/ui/PlanetDossier.tsx` |
-| **`SEC-10`** | **Expanded 3D Solar System Theater** | `section-10-expanded-solar-system-theater` | `src/components/ui/StellarInspector.tsx` |
+# Strict Go race-detector verification
+cd backend-go && go vet ./... && go test -race -count=1 ./...
 
+# Full frontend check
+cd frontend && npm run typecheck && npm test && npm run build
+```
+
+---
+
+## Documentation Index
+
+- [Gamification & Save-Progress Master Architecture Plan](docs/GAMIFICATION_AND_PERSISTENCE_PLAN.md) — Phases 1A–1D status, API surface, resolved audit gaps, fog-of-war & schema ERDs.
+- [Astrogation Bridge Design System](docs/DESIGN_SYSTEM.md) — Color tokens, typography, spatial glass primitives, HUD layout zones & Phase 1A–1D UI suites.
+- [Google Cloud Deployment Guide](docs/CLOUD_DEPLOYMENT.md) — Firebase Hosting + Cloud Run + Always-Free GCE `e2-micro` PostgreSQL 16 + migrations `0001`–`0014`.
+- [Astrophysics & Math Reference (Legacy Spec)](GALACTIC_SECTOR_SIMULATOR_DOCUMENTATION.md) — Original single-file mathematical derivations and astrophysical formulas.
+
+### Architecture Diagrams (`docs/diagrams/`)
+
+- [system-architecture.svg](docs/diagrams/system-architecture.svg) — Full-stack monorepo & deployment topology
+- [cloud-deployment.svg](docs/diagrams/cloud-deployment.svg) — Google Cloud deployment topology (Firebase Hosting, Cloud Run, Direct VPC Egress & Always-Free `e2-micro` PostgreSQL 16)
+- [gamification-loop.svg](docs/diagrams/gamification-loop.svg) — Phases 1A–1D save, scan, economy & Cell Stage loop
+- [fog-and-rls-flow.svg](docs/diagrams/fog-and-rls-flow.svg) — Competitive Fog-of-War & PostgreSQL 16 `FORCE RLS` pipeline
+- [schema-erd-0011-0014.svg](docs/diagrams/schema-erd-0011-0014.svg) — Visual ERD for migrations `0011`–`0014`

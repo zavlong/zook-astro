@@ -13,6 +13,7 @@ import (
 	"github.com/zookastro/backend-go/internal/core"
 	"github.com/zookastro/backend-go/internal/core/contracts"
 	"github.com/zookastro/backend-go/internal/core/eventbus"
+	"github.com/zookastro/backend-go/internal/platform/auth"
 )
 
 func testDevConfig() config.Config {
@@ -122,7 +123,7 @@ func TestServerAdminLoginDemoSessionAndCrossTenantIsolation(t *testing.T) {
 	}
 	defer srv.Close()
 
-	// 1. Login as bootstrapped super_admin -> sets zook_session HttpOnly cookie.
+	// 1. Login as bootstrapped super_admin -> sets __session HttpOnly cookie.
 	loginBody := `{"email":"admin@zook.localhost","password":"ZookAstroAdmin123!"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(loginBody))
 	req.Header.Set("Content-Type", "application/json")
@@ -133,12 +134,12 @@ func TestServerAdminLoginDemoSessionAndCrossTenantIsolation(t *testing.T) {
 	}
 	var adminCookie *http.Cookie
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == "zook_session" {
+		if c.Name == auth.SessionCookieName {
 			adminCookie = c
 		}
 	}
 	if adminCookie == nil || !adminCookie.HttpOnly {
-		t.Fatalf("expected HttpOnly zook_session cookie, got %+v", adminCookie)
+		t.Fatalf("expected HttpOnly %s cookie, got %+v", auth.SessionCookieName, adminCookie)
 	}
 
 	// 2. GET /api/admin/overview with admin cookie succeeds (200).
@@ -430,10 +431,10 @@ func demoSessionCookie(t *testing.T, srv *Server, email string) *http.Cookie {
 		t.Fatalf("demo-session %s = %d, want 200 (body=%s)", email, rec.Code, rec.Body.String())
 	}
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == "zook_session" {
+		if c.Name == auth.SessionCookieName {
 			return c
 		}
 	}
-	t.Fatalf("demo-session did not set zook_session cookie")
+	t.Fatalf("demo-session did not set %s cookie", auth.SessionCookieName)
 	return nil
 }

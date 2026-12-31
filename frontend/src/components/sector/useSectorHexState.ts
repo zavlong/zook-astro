@@ -21,6 +21,7 @@ import {
   saveLastSectorConfig,
 } from '../../core/data/empireSession';
 import { empiresApi } from '../../core/api/empiresApi';
+import { syncFoundedEmpireToCloud, syncSystemClaimToCloud } from './sectorCloudEmpireSync';
 import { galaxiesApi } from '../../core/api/galaxiesApi';
 import { appQueryClient, queryKeys } from '../../core/api/queryClient';
 import { sectorsApi } from '../../core/api/sectorsApi';
@@ -477,8 +478,11 @@ export function useSectorHexState(
     ]);
     setActiveEmpireId(newEmpire.id);
     setIsSpawnEmpireMode(false);
+    if (activeCloudGalaxyId) {
+      void syncFoundedEmpireToCloud(activeCloudGalaxyId, newEmpire, appQueryClient);
+    }
     toast({ tone: 'ok', title: `Founded ${newEmpire.name}`, description: 'Shift+Click stars to expand territory.' });
-  }, []);
+  }, [activeCloudGalaxyId]);
 
   const handleClaimToggle = useCallback(
     (system: SectorHexSystem) => {
@@ -497,6 +501,9 @@ export function useSectorHexState(
             emp.id === activeEmpire.id ? { ...emp, claimedSystemIds: emp.claimedSystemIds.filter((id) => id !== system.id) } : emp
           )
         );
+        if (activeCloudGalaxyId) {
+          void syncSystemClaimToCloud(activeCloudGalaxyId, activeEmpire.name, system.id, config.coord || '', false, appQueryClient);
+        }
       } else {
         setEmpires((prev) =>
           prev.map((emp) =>
@@ -505,10 +512,13 @@ export function useSectorHexState(
               : { ...emp, claimedSystemIds: emp.claimedSystemIds.filter((id) => id !== system.id) }
           )
         );
+        if (activeCloudGalaxyId) {
+          void syncSystemClaimToCloud(activeCloudGalaxyId, activeEmpire.name, system.id, config.coord || '', true, appQueryClient);
+        }
         toast({ tone: 'ok', title: `Claimed ${system.name} for ${activeEmpire.name}` });
       }
     },
-    [activeEmpire, empireMap]
+    [activeEmpire, empireMap, activeCloudGalaxyId, config.coord]
   );
 
   const editActions = useSectorEditActions({

@@ -32,6 +32,7 @@ import {
   SolventType,
 } from '../../core/celldesigner/types';
 import { Badge, Select, Slider, Tabs, TelemetryStat } from '../ui';
+import { CellUnlockBadgesSection } from './CellUnlockBadges';
 import { BuilderToolMode, CustomMoleculePanel } from './CustomMoleculePanel';
 import { MoleculeDesignerPanel } from './MoleculeDesignerPanel';
 import { ProteinDesignerPanel } from './ProteinDesignerPanel';
@@ -368,6 +369,8 @@ export const BiochemistryPanel: React.FC<BiochemistryPanelProps> = React.memo(
                 />
               </div>
             </section>
+
+            <CellUnlockBadgesSection />
           </div>
         )}
       </div>

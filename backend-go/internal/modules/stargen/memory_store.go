@@ -105,25 +105,36 @@ func (m *MemoryStore) List(_ context.Context, actor contracts.Principal, galaxyI
 	return out, nil
 }
 
-func (m *MemoryStore) findReadableByKeyLocked(actor contracts.Principal, key string) (SystemOverride, bool) {
-	// Prefer caller's own override for key, then org override, then public/admin.
-	var orgCand, pubCand *SystemOverride
+func (m *MemoryStore) findReadableMatchLocked(actor contracts.Principal, key, galaxyID string, requireGalaxy bool) (SystemOverride, bool) {
+	var ownerCand, orgCand, pubCand *SystemOverride
+	pickBetter := func(cur *SystemOverride, cand SystemOverride) *SystemOverride {
+		if cur == nil || cand.UpdatedAt.After(cur.UpdatedAt) {
+			cp := cand
+			return &cp
+		}
+		return cur
+	}
 	for _, rec := range m.items {
 		if rec.SystemKey != key {
 			continue
 		}
+		if requireGalaxy && rec.GalaxyID != galaxyID {
+			continue
+		}
 		if actor.IsAuthenticated() && rec.OwnerUserID == actor.UserID {
-			return rec, true
+			ownerCand = pickBetter(ownerCand, rec)
+			continue
 		}
 		if actor.IsAuthenticated() && rec.OrgID != "" && actor.OrgID != "" && rec.OrgID == actor.OrgID {
-			cp := rec
-			orgCand = &cp
+			orgCand = pickBetter(orgCand, rec)
 			continue
 		}
 		if actor.IsPlatformAdmin() || rec.IsPublic {
-			cp := rec
-			pubCand = &cp
+			pubCand = pickBetter(pubCand, rec)
 		}
+	}
+	if ownerCand != nil {
+		return *ownerCand, true
 	}
 	if orgCand != nil {
 		return *orgCand, true
@@ -134,11 +145,41 @@ func (m *MemoryStore) findReadableByKeyLocked(actor contracts.Principal, key str
 	return SystemOverride{}, false
 }
 
-func (m *MemoryStore) GetByKey(_ context.Context, actor contracts.Principal, systemKey string) (SystemOverride, bool, error) {
+func (m *MemoryStore) findReadableByKeyLocked(actor contracts.Principal, key, galaxyID string) (SystemOverride, bool) {
+	gID := strings.TrimSpace(galaxyID)
+	if gID != "" {
+		return m.findReadableMatchLocked(actor, key, gID, true)
+	}
+	// Prefer standalone (galaxy_id == "") first, then fall back to any readable record for key.
+	if rec, ok := m.findReadableMatchLocked(actor, key, "", true); ok {
+		return rec, true
+	}
+	return m.findReadableMatchLocked(actor, key, "", false)
+}
+
+func (m *MemoryStore) hasConflictLocked(ignoreID, ownerUserID, galaxyID, systemKey string) bool {
+	for id, existing := range m.items {
+		if id == ignoreID || existing.SystemKey != systemKey {
+			continue
+		}
+		if galaxyID != "" {
+			if existing.GalaxyID == galaxyID {
+				return true
+			}
+		} else {
+			if existing.GalaxyID == "" && existing.OwnerUserID == ownerUserID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (m *MemoryStore) GetByKey(_ context.Context, actor contracts.Principal, systemKey, galaxyID string) (SystemOverride, bool, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	rec, ok := m.findReadableByKeyLocked(actor, strings.TrimSpace(systemKey))
+	rec, ok := m.findReadableByKeyLocked(actor, strings.TrimSpace(systemKey), galaxyID)
 	if !ok {
 		return SystemOverride{}, false, nil
 	}
@@ -153,10 +194,10 @@ func (m *MemoryStore) Create(_ context.Context, actor contracts.Principal, rec S
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	for _, existing := range m.items {
-		if existing.OwnerUserID == rec.OwnerUserID && existing.SystemKey == rec.SystemKey {
-			return SystemOverride{}, ErrConflict
-		}
+	rec.GalaxyID = strings.TrimSpace(rec.GalaxyID)
+	rec.SystemKey = strings.TrimSpace(rec.SystemKey)
+	if m.hasConflictLocked("", rec.OwnerUserID, rec.GalaxyID, rec.SystemKey) {
+		return SystemOverride{}, ErrConflict
 	}
 
 	now := time.Now().UTC()
@@ -176,6 +217,7 @@ func (m *MemoryStore) Update(
 	_ context.Context,
 	actor contracts.Principal,
 	systemKey string,
+	scopeGalaxyID string,
 	expectedVersion int,
 	patch SystemOverride,
 	updateGalaxy, updateSeed, updateParams, updateOverride, updatePublic bool,
@@ -188,7 +230,22 @@ func (m *MemoryStore) Update(
 	defer m.mu.Unlock()
 
 	key := strings.TrimSpace(systemKey)
-	existing, ok := m.findReadableByKeyLocked(actor, key)
+	gScope := strings.TrimSpace(scopeGalaxyID)
+	var (
+		existing SystemOverride
+		ok       bool
+	)
+	if gScope != "" {
+		existing, ok = m.findReadableByKeyLocked(actor, key, gScope)
+	} else if updateGalaxy && strings.TrimSpace(patch.GalaxyID) != "" {
+		if cand, found := m.findReadableByKeyLocked(actor, key, strings.TrimSpace(patch.GalaxyID)); found {
+			existing, ok = cand, true
+		} else {
+			existing, ok = m.findReadableByKeyLocked(actor, key, "")
+		}
+	} else {
+		existing, ok = m.findReadableByKeyLocked(actor, key, "")
+	}
 	if !ok {
 		return SystemOverride{}, ErrNotFound
 	}
@@ -205,7 +262,11 @@ func (m *MemoryStore) Update(
 	}
 
 	if updateGalaxy {
-		existing.GalaxyID = patch.GalaxyID
+		nextGalaxy := strings.TrimSpace(patch.GalaxyID)
+		if nextGalaxy != existing.GalaxyID && m.hasConflictLocked(existing.ID, existing.OwnerUserID, nextGalaxy, existing.SystemKey) {
+			return SystemOverride{}, ErrConflict
+		}
+		existing.GalaxyID = nextGalaxy
 	}
 	if updateSeed {
 		existing.Seed = patch.Seed
@@ -225,7 +286,7 @@ func (m *MemoryStore) Update(
 	return cloneOverride(existing), nil
 }
 
-func (m *MemoryStore) Delete(_ context.Context, actor contracts.Principal, systemKey string, expectedVersion *int) (SystemOverride, error) {
+func (m *MemoryStore) Delete(_ context.Context, actor contracts.Principal, systemKey, galaxyID string, expectedVersion *int) (SystemOverride, error) {
 	if !actor.IsAuthenticated() && !actor.IsPlatformAdmin() {
 		return SystemOverride{}, ErrForbidden
 	}
@@ -234,7 +295,7 @@ func (m *MemoryStore) Delete(_ context.Context, actor contracts.Principal, syste
 	defer m.mu.Unlock()
 
 	key := strings.TrimSpace(systemKey)
-	existing, ok := m.findReadableByKeyLocked(actor, key)
+	existing, ok := m.findReadableByKeyLocked(actor, key, galaxyID)
 	if !ok {
 		return SystemOverride{}, ErrNotFound
 	}

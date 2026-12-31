@@ -23,7 +23,9 @@ import { ActiveEmpireBar } from './ui/ActiveEmpireBar';
 import { useSectorHexState } from './useSectorHexState';
 import { useSectorHexCamera } from './useSectorHexCamera';
 import { useSectorAppHandlers } from './useSectorAppHandlers';
+import { useSectorCampaignSync } from './useSectorCampaignSync';
 import { SectorStageViewport } from './SectorStageViewport';
+import { SectorEconomyHudOverlay } from './SectorEconomyHudOverlay';
 
 import type { GalaxySectorHex } from '../../core/data/galaxyData';
 
@@ -49,6 +51,7 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
   showUI = true,
 }) => {
   const st = useSectorHexState(initialConfig, initialAdjacentGalaxySectors);
+  useSectorCampaignSync({ config: st.config, selectedSystem: st.selectedSystem, empires: st.empires });
 
   const [showConfigModal, setShowConfigModal] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(true);
@@ -303,6 +306,15 @@ export const SectorHexApp: React.FC<SectorHexAppProps> = ({
         isCached={Boolean(hoveredAdjacentSector?.cachedSystems)}
         starCountOverride={hoveredAdjacentSector?.cachedSystems?.length}
         actionHint="Click to spawn & enter sector"
+      />
+
+      <SectorEconomyHudOverlay
+        showUI={showUI}
+        paramsOpen={showConfigModal}
+        inspectorOpen={inspectorOpen}
+        activeEmpireId={st.activeEmpire?.id ?? null}
+        activeEmpireName={st.activeEmpire?.name ?? null}
+        claimedCount={st.activeEmpire?.claimedSystemIds.length ?? 0}
       />
 
       <SectorFilterOverlayBar

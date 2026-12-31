@@ -46,6 +46,7 @@ import { SurfaceDossierDrawer } from './ui/SurfaceDossierDrawer';
 import { SurfaceEmbeddedView } from './ui/SurfaceEmbeddedView';
 import { SurfaceMapCityOverlay } from './ui/SurfaceMapCityOverlay';
 import { useSurfaceExplorerData } from './generation/useSurfaceExplorerData';
+import { SurfaceFieldOverlay } from './field';
 
 interface PlanetarySurfaceExplorerProps {
   planet: RealisticPlanetBody;
@@ -671,6 +672,14 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
             <div className="absolute bottom-[var(--zk-hud-inset)] right-[var(--zk-hud-inset)] z-20 pointer-events-none">
               <GpuBackendBadge />
             </div>
+
+            <SurfaceFieldOverlay
+              showUI={showUI} planet={planet} moon={moon} surfaceModel={surfaceModel}
+              selectedCoords={selectedCoords} displayMode={displayMode} currentTelemetry={currentTelemetry}
+              ecosystem={ecosystem} fungiEcosystem={fungiEcosystem} colonyDesignation={colonyDesignation}
+              colonyPopulation={colonyPopulation} onJumpToCoords={(c) => { setSelectedCoords(c); setHoverCoords(null); }}
+              onChangeDisplayMode={setDisplayMode}
+            />
           </>
         )}
 

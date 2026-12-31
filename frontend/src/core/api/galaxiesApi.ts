@@ -7,6 +7,26 @@ import type { Sector3DSceneData } from '../../components/sector/generation/secto
 export type GalaxyMode = 'sectors' | 'compact';
 export type GalaxyVisibility = 'private' | 'org' | 'lobby' | 'public';
 export type GalaxyMemberRole = 'owner' | 'officer' | 'player' | 'spectator';
+export type CampaignStage = 'observatory' | 'space' | 'cell';
+export type CampaignScale = 'home' | 'galaxy' | 'sector' | 'system' | 'surface' | 'cell';
+export type TurnMode = 'manual' | 'all_ready' | 'scheduled';
+export type PromoteLobbyMode = 'keep_empire' | 'fresh_start';
+
+export interface TurnConfig {
+  mode: TurnMode;
+  intervalSeconds: number;
+  autoAdvanceAllReady: boolean;
+}
+
+export interface SurfacePose {
+  lat?: number;
+  lon?: number;
+  altitude?: number;
+  yaw?: number;
+  pitch?: number;
+  view?: string;
+  [key: string]: unknown;
+}
 
 export interface GalaxyRecord {
   id: string;
@@ -15,6 +35,11 @@ export interface GalaxyRecord {
   name: string;
   seed: number;
   mode: GalaxyMode;
+  campaignStage: CampaignStage;
+  isMultiplayer: boolean;
+  currentStardate: number;
+  turnConfig: TurnConfig;
+  lastPlayedAt: string;
   config: GalaxyConfig | Record<string, unknown>;
   quantizerMap: Record<string, unknown>;
   isPublic: boolean;
@@ -33,8 +58,24 @@ export interface GalaxyMember {
   userId: string;
   role: GalaxyMemberRole;
   empireId?: string;
+  lastScale: CampaignScale;
+  lastSectorCoord: string;
+  lastSystemKey: string;
+  lastPlanetKey: string;
+  lastSurfacePose: SurfacePose;
+  readyForTurn: boolean;
   joinedAt: string;
   lastSeenAt: string;
+}
+
+export interface CampaignCheckpoint {
+  id: string;
+  galaxyId: string;
+  createdByUserId?: string;
+  label: string;
+  stardate: number;
+  snapshot: Record<string, unknown>;
+  createdAt: string;
 }
 
 export interface GalaxySnapshot {
@@ -52,6 +93,10 @@ export interface CreateGalaxyInput {
   seed: number;
   mode?: GalaxyMode;
   orgId?: string;
+  campaignStage?: CampaignStage;
+  isMultiplayer?: boolean;
+  currentStardate?: number;
+  turnConfig?: TurnConfig;
   config?: GalaxyConfig | Record<string, unknown>;
   quantizerMap?: Record<string, unknown>;
   isPublic?: boolean;
@@ -65,6 +110,10 @@ export interface UpdateGalaxyInput {
   name?: string;
   seed?: number;
   mode?: GalaxyMode;
+  campaignStage?: CampaignStage;
+  isMultiplayer?: boolean;
+  currentStardate?: number;
+  turnConfig?: TurnConfig;
   config?: GalaxyConfig | Record<string, unknown>;
   quantizerMap?: Record<string, unknown>;
   isPublic?: boolean;
@@ -72,6 +121,129 @@ export interface UpdateGalaxyInput {
   maxPlayers?: number;
   ruleset?: Record<string, unknown>;
   snapshotMeta?: Record<string, unknown>;
+}
+
+export interface UpdateResumeStateInput {
+  lastScale?: CampaignScale;
+  lastSectorCoord?: string;
+  lastSystemKey?: string;
+  lastPlanetKey?: string;
+  lastSurfacePose?: SurfacePose;
+  readyForTurn?: boolean;
+}
+
+export interface CreateCheckpointInput {
+  label: string;
+  snapshot?: Record<string, unknown>;
+}
+
+export interface PromoteLobbyInput {
+  mode: PromoteLobbyMode;
+  maxPlayers?: number;
+  turnConfig?: TurnConfig;
+  fogOfWar?: boolean;
+  name?: string;
+}
+
+export interface PromoteLobbyResponse {
+  galaxy: GalaxyRecord;
+  inviteCode: string;
+  promotedMode: PromoteLobbyMode;
+}
+
+export interface ImportSectorConfigInput {
+  id?: string;
+  coord: string;
+  seed: number;
+  config?: Record<string, unknown>;
+  customName?: string;
+}
+
+export interface ImportSectorDeltaInput {
+  sectorId?: string;
+  sectorCoord?: string;
+  deltaType: string;
+  targetKey: string;
+  payload?: Record<string, unknown>;
+}
+
+export interface ImportSystemOverrideInput {
+  systemKey: string;
+  seed: number;
+  params?: Record<string, unknown>;
+  override?: Record<string, unknown>;
+  isPublic?: boolean;
+}
+
+export interface ImportEmpireInput {
+  name: string;
+  colorHex?: string;
+  color?: string;
+  phenotype?: Record<string, unknown>;
+  governmentType?: string;
+  government?: unknown;
+  ethics?: unknown[];
+  homeworldSystemId?: string;
+  homeworldName?: string;
+  homeworldCoord?: string;
+  homeworldPlanetKey?: string;
+  isAi?: boolean;
+  metadata?: Record<string, unknown>;
+  claimedSystemIds?: string[];
+  claimedPlanetKeys?: string[];
+  planetDesignations?: Record<string, string>;
+}
+
+export interface ImportMoleculeInput {
+  name: string;
+  role?: string;
+  formula?: string;
+  atoms?: unknown[];
+  bonds?: unknown[];
+  isPublic?: boolean;
+  metadata?: Record<string, unknown>;
+}
+
+export interface ImportLoadoutInput {
+  name: string;
+  solvent?: string;
+  config?: Record<string, unknown>;
+  organelles?: unknown[];
+  isPublic?: boolean;
+}
+
+export interface ImportSandboxInput {
+  name: string;
+  seed: number;
+  mode?: GalaxyMode;
+  orgId?: string;
+  campaignStage?: CampaignStage;
+  currentStardate?: number;
+  turnConfig?: TurnConfig;
+  config?: GalaxyConfig | Record<string, unknown>;
+  quantizerMap?: Record<string, unknown>;
+  ruleset?: Record<string, unknown>;
+  snapshotMeta?: Record<string, unknown>;
+  sectorConfigs?: ImportSectorConfigInput[];
+  sectorDeltas?: ImportSectorDeltaInput[];
+  systemOverrides?: ImportSystemOverrideInput[];
+  empires?: ImportEmpireInput[];
+  molecules?: ImportMoleculeInput[];
+  loadouts?: ImportLoadoutInput[];
+}
+
+export interface ImportSandboxCounts {
+  sectors: number;
+  deltas: number;
+  systemOverrides: number;
+  empires: number;
+  molecules: number;
+  loadouts: number;
+}
+
+export interface ImportSandboxResponse {
+  galaxy: GalaxyRecord;
+  imported: ImportSandboxCounts;
 }
 
 export interface SaveGalaxySnapshotInput {
@@ -207,4 +379,49 @@ export const galaxiesApi = {
     );
     return res.galaxy;
   },
+
+  updateResumeState: async (id: string, body: UpdateResumeStateInput): Promise<GalaxyMember> => {
+    const res = await apiClient.patch<{ member: GalaxyMember }>(
+      `/galaxies/${encodeURIComponent(id)}/resume-state`,
+      body
+    );
+    return res.member;
+  },
+
+  listCheckpoints: async (id: string): Promise<CampaignCheckpoint[]> => {
+    const res = await apiClient.get<{ checkpoints: CampaignCheckpoint[] }>(
+      `/galaxies/${encodeURIComponent(id)}/checkpoints`
+    );
+    return res.checkpoints ?? [];
+  },
+
+  createCheckpoint: async (id: string, input: CreateCheckpointInput): Promise<CampaignCheckpoint> => {
+    const res = await apiClient.post<{ checkpoint: CampaignCheckpoint }>(
+      `/galaxies/${encodeURIComponent(id)}/checkpoints`,
+      input
+    );
+    return res.checkpoint;
+  },
+
+  restoreCheckpoint: (
+    id: string,
+    cpId: string
+  ): Promise<{ galaxy: GalaxyRecord; checkpoint: CampaignCheckpoint }> =>
+    apiClient.post<{ galaxy: GalaxyRecord; checkpoint: CampaignCheckpoint }>(
+      `/galaxies/${encodeURIComponent(id)}/checkpoints/${encodeURIComponent(cpId)}/restore`
+    ),
+
+  deleteCheckpoint: (id: string, cpId: string): Promise<{ ok: boolean }> =>
+    apiClient.delete<{ ok: boolean }>(
+      `/galaxies/${encodeURIComponent(id)}/checkpoints/${encodeURIComponent(cpId)}`
+    ),
+
+  promoteToLobby: (id: string, input: PromoteLobbyInput): Promise<PromoteLobbyResponse> =>
+    apiClient.post<PromoteLobbyResponse>(
+      `/galaxies/${encodeURIComponent(id)}/promote-lobby`,
+      input
+    ),
+
+  importSandbox: (input: ImportSandboxInput): Promise<ImportSandboxResponse> =>
+    apiClient.post<ImportSandboxResponse>('/galaxies/import-sandbox', input),
 };

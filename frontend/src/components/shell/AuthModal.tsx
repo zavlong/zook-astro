@@ -98,8 +98,23 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
       setBusy(null);
       return;
     }
-    await qc.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
-    toast({ tone: 'ok', title: `Signed in${res.user ? ` as ${res.user.displayName}` : ''}` });
+    const me = await qc.fetchQuery({
+      queryKey: SESSION_QUERY_KEY,
+      queryFn: () => authApi.getMeOptional(),
+      staleTime: 0,
+    });
+    if (!me?.user?.id) {
+      setError(
+        'Sign-in succeeded, but your browser session could not be verified. Please allow cookies for this site and try again.'
+      );
+      setBusy(null);
+      return;
+    }
+    void qc.invalidateQueries({ queryKey: ['galaxies'] });
+    void qc.invalidateQueries({ queryKey: ['progression'] });
+    void qc.invalidateQueries({ queryKey: ['empires'] });
+    const displayName = me.user.displayName || res.user?.displayName;
+    toast({ tone: 'ok', title: `Signed in${displayName ? ` as ${displayName}` : ''}` });
     reset();
     onClose();
   };
