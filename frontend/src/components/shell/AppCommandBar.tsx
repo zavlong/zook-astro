@@ -1,5 +1,5 @@
 import React from 'react';
-import { Dna, LifeBuoy, Maximize2, Compass, Settings } from 'lucide-react';
+import { BookOpen, Dna, LifeBuoy, Maximize2, Compass, Settings } from 'lucide-react';
 import {
   CommandBar,
   CommandBarDivider,
@@ -16,6 +16,7 @@ import { PIPELINE_STAGES, pipelineIndexOf } from './navigation';
 import { LobbySwitcher, type Workspace } from './LobbySwitcher';
 import { AppearanceToggle } from './AppearanceToggle';
 import { AccountMenu } from './AccountMenu';
+import { shellCommands } from './shellEvents';
 
 export interface AppCommandBarProps {
   activeApp: ActiveAppMode;
@@ -136,6 +137,16 @@ export function AppCommandBar({
           <div data-tour="sync" className="ml-1">
             <SyncStatusPill status={syncStatus} compact={false} className="max-2xl:[&>span:last-child]:sr-only" />
           </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            iconOnly
+            icon={<BookOpen />}
+            onClick={() => shellCommands.openCodex()}
+            aria-label="Explorer Codex & Profile"
+            title="Explorer Codex & Profile"
+            className="ml-0.5"
+          />
           <CommandBarDivider className="mx-1.5" />
           <div data-tour="help" className="flex items-center gap-0.5">
             <Button variant="ghost" size="sm" icon={<LifeBuoy />} onClick={onOpenSupport} aria-label="Need help? Contact support">

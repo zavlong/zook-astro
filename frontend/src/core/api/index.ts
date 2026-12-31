@@ -9,6 +9,7 @@ export * from './empiresApi';
 export * from './architectApi';
 export * from './cellDesignerApi';
 export * from './aiMediaApi';
+export * from './progressionApi';
 export * from './realtimeClient';
 export * from './ticketsApi';
 export { adminApi } from './adminApi';

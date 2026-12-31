@@ -1,8 +1,9 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { LogIn, LogOut, ShieldCheck, MonitorSmartphone } from 'lucide-react';
+import { BookOpen, LogIn, LogOut, ShieldCheck, MonitorSmartphone } from 'lucide-react';
 import { Popover, PopoverItem, Button, Badge, toast } from '../ui';
 import { authApi } from '../../core/api';
 import { useSession, SESSION_QUERY_KEY } from '../../core/api/useSession';
+import { shellCommands } from './shellEvents';
 
 export interface AccountMenuProps {
   onSignIn: () => void;
@@ -82,6 +83,15 @@ export function AccountMenu({ onSignIn, onOpenAdmin }: AccountMenuProps) {
             <div className="mt-0.5 text-xs text-ink-3 truncate">{user.email}</div>
           </div>
           <div className="py-1">
+            <PopoverItem
+              icon={<BookOpen />}
+              onClick={() => {
+                close();
+                shellCommands.openCodex();
+              }}
+            >
+              Explorer Codex &amp; Profile
+            </PopoverItem>
             {isStaff && onOpenAdmin && (
               <PopoverItem
                 icon={<ShieldCheck />}
