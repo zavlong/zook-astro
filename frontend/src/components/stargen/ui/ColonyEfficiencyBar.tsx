@@ -8,12 +8,98 @@
  */
 
 import React from 'react';
+import { CircleDot, Compass, Flame, FlaskConical, Mountain, Snowflake, Sparkles, Waves } from 'lucide-react';
 import type { SpawnedColony } from '../../../core/economy';
+import { Badge } from '../../ui';
+
+export interface ProspectingBonusBadgeItem {
+  featureType: string;
+  bonusTarget: string;
+  bonusPct: number;
+}
 
 export interface ColonyEfficiencyBarProps {
   colony: SpawnedColony;
   variant?: 'full' | 'compact';
+  prospectingBonuses?: ProspectingBonusBadgeItem[];
   className?: string;
+}
+
+const AMBER_BONUS_TARGETS = new Set(['mining', 'energy', 'alloys', 'food', 'minerals']);
+
+function titleCaseToken(raw: string): string {
+  return raw
+    .trim()
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .split(' ')
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
+    .join(' ');
+}
+
+function formatProspectingBonusLabel(item: ProspectingBonusBadgeItem): string {
+  const pct = Math.round(item.bonusPct);
+  const sign = pct >= 0 ? '+' : '';
+  return `${titleCaseToken(item.featureType)} ${sign}${pct}% ${titleCaseToken(item.bonusTarget)}`;
+}
+
+function getProspectingTone(bonusTarget: string): 'accent' | 'signal' {
+  return AMBER_BONUS_TARGETS.has(bonusTarget.trim().toLowerCase()) ? 'accent' : 'signal';
+}
+
+function getProspectingIcon(featureType: string): React.ReactNode {
+  switch (featureType.trim().toLowerCase()) {
+    case 'volcano':
+      return <Flame className="size-3" aria-hidden />;
+    case 'reef':
+      return <Waves className="size-3" aria-hidden />;
+    case 'ice_cliff':
+      return <Snowflake className="size-3" aria-hidden />;
+    case 'hydrothermal':
+      return <FlaskConical className="size-3" aria-hidden />;
+    case 'crater':
+      return <Mountain className="size-3" aria-hidden />;
+    case 'ring':
+      return <CircleDot className="size-3" aria-hidden />;
+    case 'landmark':
+      return <Compass className="size-3" aria-hidden />;
+    default:
+      return <Sparkles className="size-3" aria-hidden />;
+  }
+}
+
+function ProspectingBonusBadges({
+  bonuses,
+  compact,
+}: {
+  bonuses?: ProspectingBonusBadgeItem[];
+  compact: boolean;
+}) {
+  if (!bonuses || bonuses.length === 0) return null;
+  return (
+    <div
+      className={compact ? 'flex flex-wrap gap-1 pt-0.5' : 'flex flex-wrap gap-1.5 pt-1'}
+      data-testid="colony-prospecting-bonuses"
+    >
+      {bonuses.map((bonus, idx) => {
+        const label = formatProspectingBonusLabel(bonus);
+        const tone = getProspectingTone(bonus.bonusTarget);
+        return (
+          <Badge
+            key={`${bonus.featureType}-${bonus.bonusTarget}-${idx}`}
+            tone={tone}
+            variant="soft"
+            title={`Prospecting bonus: ${label}`}
+            className={compact ? '!text-[9px] !py-0.5 !px-1.5 zk-num' : '!text-[10px] zk-num'}
+          >
+            {getProspectingIcon(bonus.featureType)}
+            <span>{label}</span>
+          </Badge>
+        );
+      })}
+    </div>
+  );
 }
 
 function getToneClasses(pct: number): { bar: string; text: string } {
@@ -28,7 +114,7 @@ function clampPct(value: number): number {
 }
 
 export const ColonyEfficiencyBar: React.FC<ColonyEfficiencyBarProps> = React.memo(
-  ({ colony, variant = 'full', className = '' }) => {
+  ({ colony, variant = 'full', prospectingBonuses, className = '' }) => {
     const pct = clampPct(colony.economy.efficiencyPct);
     const rating = colony.economy.efficiencyRating;
     const f = colony.economy.efficiencyFactors;
@@ -123,6 +209,7 @@ export const ColonyEfficiencyBar: React.FC<ColonyEfficiencyBarProps> = React.mem
               );
             })}
           </div>
+          <ProspectingBonusBadges bonuses={prospectingBonuses} compact />
         </div>
       );
     }
@@ -176,6 +263,7 @@ export const ColonyEfficiencyBar: React.FC<ColonyEfficiencyBarProps> = React.mem
             );
           })}
         </div>
+        <ProspectingBonusBadges bonuses={prospectingBonuses} compact={false} />
       </div>
     );
   }

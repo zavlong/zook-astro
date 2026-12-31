@@ -1,5 +1,29 @@
 import { apiClient } from './client';
 import type { SectorEmpire, ColonyDesignation } from '../data/empireData';
+import type {
+  EconomyTurnTriggerKind,
+  EmpireEconomyResponse,
+  TurnAdvanceResponse,
+  TurnHistoryResponse,
+  TurnReadyResponse,
+  UpdateDiplomacyIntelInput,
+} from './economyTurnsTypes';
+
+export type {
+  ApiColonyEconomyBreakdown,
+  ApiSpawnedColony,
+  EconomyTurnTriggerKind,
+  EmpireEconomyResponse,
+  EmpireScoreSnapshot,
+  EmpireTreasury,
+  ProspectingBonusSummary,
+  ResourceBundle,
+  TurnAdvanceResponse,
+  TurnHistoryEntry,
+  TurnHistoryResponse,
+  TurnReadyResponse,
+  UpdateDiplomacyIntelInput,
+} from './economyTurnsTypes';
 
 export interface EmpireRecord {
   id: string;
@@ -89,6 +113,8 @@ export interface DiplomacyTreatyRecord {
   proposedByEmpireId?: string;
   proposalStatus: 'pending' | 'active' | 'rejected';
   proposedStatus?: DiplomacyStatus;
+  shareStarCharts?: boolean;
+  shareSensors?: boolean;
   updatedAt: string;
 }
 
@@ -364,7 +390,13 @@ export const empiresApi = {
 
   proposeDiplomacy: async (
     galaxyId: string,
-    input: { fromEmpireId: string; toEmpireId: string; status: DiplomacyStatus }
+    input: {
+      fromEmpireId: string;
+      toEmpireId: string;
+      status: DiplomacyStatus;
+      shareStarCharts?: boolean;
+      shareSensors?: boolean;
+    }
   ): Promise<DiplomacyTreatyRecord> => {
     const res = await apiClient.post<{ treaty: DiplomacyTreatyRecord }>(
       `/galaxies/${encodeURIComponent(galaxyId)}/diplomacy/propose`,
@@ -375,7 +407,13 @@ export const empiresApi = {
 
   respondDiplomacy: async (
     galaxyId: string,
-    input: { responderEmpireId: string; otherEmpireId: string; accept: boolean }
+    input: {
+      responderEmpireId: string;
+      otherEmpireId: string;
+      accept: boolean;
+      shareStarCharts?: boolean;
+      shareSensors?: boolean;
+    }
   ): Promise<DiplomacyTreatyRecord> => {
     const res = await apiClient.post<{ treaty: DiplomacyTreatyRecord }>(
       `/galaxies/${encodeURIComponent(galaxyId)}/diplomacy/respond`,
@@ -383,4 +421,50 @@ export const empiresApi = {
     );
     return res.treaty;
   },
+
+  updateDiplomacyIntel: async (
+    galaxyId: string,
+    input: UpdateDiplomacyIntelInput
+  ): Promise<DiplomacyTreatyRecord> => {
+    const res = await apiClient.patch<{ treaty: DiplomacyTreatyRecord }>(
+      `/galaxies/${encodeURIComponent(galaxyId)}/diplomacy/intel`,
+      input
+    );
+    return res.treaty;
+  },
+
+  getEmpireEconomy: (
+    galaxyId: string,
+    empireId: string
+  ): Promise<EmpireEconomyResponse> =>
+    apiClient.get<EmpireEconomyResponse>(
+      `/galaxies/${encodeURIComponent(galaxyId)}/empires/${encodeURIComponent(empireId)}/economy`
+    ),
+
+  setTurnReady: (
+    galaxyId: string,
+    ready: boolean
+  ): Promise<TurnReadyResponse> =>
+    apiClient.post<TurnReadyResponse>(
+      `/galaxies/${encodeURIComponent(galaxyId)}/turns/ready`,
+      { ready }
+    ),
+
+  advanceTurn: (
+    galaxyId: string,
+    triggerKind?: EconomyTurnTriggerKind
+  ): Promise<TurnAdvanceResponse> =>
+    apiClient.post<TurnAdvanceResponse>(
+      `/galaxies/${encodeURIComponent(galaxyId)}/turns/advance`,
+      triggerKind ? { triggerKind } : {}
+    ),
+
+  getTurnHistory: (
+    galaxyId: string,
+    limit?: number
+  ): Promise<TurnHistoryResponse> =>
+    apiClient.get<TurnHistoryResponse>(
+      `/galaxies/${encodeURIComponent(galaxyId)}/turns/history`,
+      limit !== undefined ? { query: { limit } } : undefined
+    ),
 };

@@ -3,8 +3,10 @@ import { Crown, Flag, Shield, Trash2 } from 'lucide-react';
 import type { SectorHexSystem } from '../../../core/data/sectorData';
 import type { SectorEmpire } from '../../../core/data/empireData';
 import { parsePlanetKey } from '../../../core/data/empireSession';
+import { useOptionalCampaign } from '../../../core/campaign';
 import { Badge, Button, TelemetryStat } from '../../ui';
 import { ColonyEfficiencyBar } from '../../stargen/ui/ColonyEfficiencyBar';
+import { DiplomacyIntelPanel } from './DiplomacyIntelPanel';
 import type {
   ColonyPopulationEntry,
   SystemPopulationSummary,
@@ -29,6 +31,11 @@ export const InspectorEmpireCard: React.FC<InspectorEmpireCardProps> = ({
   onClaimToggle,
   onOpenSpawnEmpireModal,
 }) => {
+  const campaign = useOptionalCampaign();
+  const isCloudCampaign = Boolean(
+    campaign?.isAuthenticated && !campaign.isLocalSandbox && campaign.galaxyId
+  );
+
   if (systemEmpire) {
     const isCapital = systemEmpire.homeworldSystemId === selectedSystem.id;
     const systemPlanetKeys = (systemEmpire.claimedPlanetKeys || []).filter((k) =>
@@ -159,6 +166,19 @@ export const InspectorEmpireCard: React.FC<InspectorEmpireCardProps> = ({
             </Button>
           )}
         </div>
+
+        {isCloudCampaign && activeEmpire && (
+          <DiplomacyIntelPanel
+            galaxyId={campaign?.galaxyId ?? null}
+            activeEmpireId={activeEmpire.id}
+            rivalEmpire={
+              activeEmpire.id !== systemEmpire.id
+                ? { id: systemEmpire.id, name: systemEmpire.name, color: systemEmpire.color }
+                : undefined
+            }
+            isLocalSandbox={campaign?.isLocalSandbox ?? true}
+          />
+        )}
       </section>
     );
   }
