@@ -84,6 +84,7 @@ export interface CampaignContextValue {
   deleteCampaign: (id: string) => Promise<void>;
   joinLobbyByInvite: (inviteCode: string) => Promise<GalaxyRecord>;
   promoteToLobby: (id: string, input: PromoteLobbyInput) => Promise<PromoteLobbyResponse>;
+  rotateInviteCode: (id: string) => Promise<string>;
   createCheckpoint: (label: string, snapshot?: Record<string, unknown>) => Promise<CampaignCheckpoint>;
   restoreCheckpoint: (cpId: string) => Promise<CampaignCheckpoint>;
   deleteCheckpoint: (cpId: string) => Promise<void>;

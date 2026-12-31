@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CircleCheck, Crown, EyeOff, Hand, Repeat2, Timer, Users, UsersRound } from 'lucide-react';
+import { CircleCheck, Crown, EyeOff, Hand, RefreshCw, Repeat2, Timer, Users, UsersRound } from 'lucide-react';
 import { cx } from '../../core/utils/cx';
 import { formatInt } from '../../core/utils/format';
 import { Button, EmptyState, Select, Slider } from '../ui';
@@ -20,6 +20,8 @@ export interface CampaignPromotePanelProps {
   maxPlayersLimit?: number;
   defaultValues?: Partial<PromoteLobbyInput>;
   onInviteCopied?: (code: string) => void;
+  onRotateInvite?: () => void;
+  isRotatingInvite?: boolean;
   className?: string;
 }
 
@@ -35,7 +37,17 @@ const TICK_OPTIONS: { value: `${ScheduledTickHours}`; label: string }[] = [
   { value: '24', label: 'Every 24 hours' },
 ];
 
-function InviteSuccess({ code, onInviteCopied }: { code: string; onInviteCopied?: (c: string) => void }) {
+function InviteSuccess({
+  code,
+  onInviteCopied,
+  onRotateInvite,
+  isRotatingInvite,
+}: {
+  code: string;
+  onInviteCopied?: (c: string) => void;
+  onRotateInvite?: () => void;
+  isRotatingInvite?: boolean;
+}) {
   return (
     <div className="flex flex-col items-center gap-3 rounded-md border border-signal/30 bg-signal/12 px-4 py-5 text-center">
       <CircleCheck aria-hidden className="size-4 text-signal" />
@@ -44,6 +56,11 @@ function InviteSuccess({ code, onInviteCopied }: { code: string; onInviteCopied?
         <p className="mt-1 text-xs text-ink-2">Share this code. Players join from Saves &amp; Lobbies → Join via invite code.</p>
       </div>
       <InviteCodePill code={code} size="md" onCopied={onInviteCopied} />
+      {onRotateInvite && (
+        <Button variant="secondary" size="sm" icon={<RefreshCw />} loading={isRotatingInvite} onClick={onRotateInvite}>
+          Generate new code
+        </Button>
+      )}
     </div>
   );
 }
@@ -58,6 +75,8 @@ export function CampaignPromotePanel({
   maxPlayersLimit = 16,
   defaultValues,
   onInviteCopied,
+  onRotateInvite,
+  isRotatingInvite = false,
   className,
 }: CampaignPromotePanelProps) {
   const [mode, setMode] = useState<PromoteMode>(defaultValues?.mode ?? 'keep_empire');
@@ -91,9 +110,23 @@ export function CampaignPromotePanel({
           )}
         </div>
         {liveCode ? (
-          <InviteSuccess code={liveCode} onInviteCopied={onInviteCopied} />
+          <InviteSuccess
+            code={liveCode}
+            onInviteCopied={onInviteCopied}
+            onRotateInvite={onRotateInvite}
+            isRotatingInvite={isRotatingInvite}
+          />
         ) : (
-          <p className="text-xs text-ink-2">This lobby has no active invite code. Ask the host to rotate one.</p>
+          <div className="flex flex-col items-start gap-2.5">
+            <p className="text-xs text-ink-2">This lobby has no active invite code.</p>
+            {onRotateInvite ? (
+              <Button variant="secondary" size="sm" icon={<RefreshCw />} loading={isRotatingInvite} onClick={onRotateInvite}>
+                Generate new code
+              </Button>
+            ) : (
+              <p className="text-xs text-ink-3">Ask the host to rotate one.</p>
+            )}
+          </div>
         )}
       </div>
     );

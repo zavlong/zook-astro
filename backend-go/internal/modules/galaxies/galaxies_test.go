@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 
@@ -262,8 +263,8 @@ func TestGalaxiesLobbyJoinMaxPlayersInviteRotateAndRules(t *testing.T) {
 	if oldJoin := doJSONReq(t, h, &p3, http.MethodPost, "/api/galaxies/join", map[string]any{"inviteCode": origCode}); oldJoin.Code != http.StatusNotFound {
 		t.Fatalf("old invite code join = %d, want 404", oldJoin.Code)
 	}
-	if newJoin := doJSONReq(t, h, &p3, http.MethodPost, "/api/galaxies/join", map[string]any{"inviteCode": rotResp.InviteCode, "role": "spectator"}); newJoin.Code != http.StatusOK {
-		t.Fatalf("new invite code join = %d: %s", newJoin.Code, newJoin.Body.String())
+	if newJoin := doJSONReq(t, h, &p3, http.MethodPost, "/api/galaxies/join", map[string]any{"inviteCode": strings.ToLower(rotResp.InviteCode), "role": "spectator"}); newJoin.Code != http.StatusOK {
+		t.Fatalf("new lowercased invite code join = %d: %s", newJoin.Code, newJoin.Body.String())
 	}
 
 	// List members should return 3 members.

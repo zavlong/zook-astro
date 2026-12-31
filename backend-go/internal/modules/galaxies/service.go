@@ -317,7 +317,7 @@ func (s *Service) JoinLobby(ctx context.Context, actor contracts.Principal, in J
 	if !actor.IsAuthenticated() {
 		return Galaxy{}, GalaxyMember{}, ErrForbidden
 	}
-	code := strings.TrimSpace(in.InviteCode)
+	code := strings.ToUpper(strings.TrimSpace(in.InviteCode))
 	if code == "" {
 		return Galaxy{}, GalaxyMember{}, fmt.Errorf("%w: inviteCode is required", ErrInvalidInput)
 	}

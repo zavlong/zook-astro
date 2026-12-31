@@ -193,7 +193,7 @@ export function CampaignSavesTab(props: CampaignSavesTabProps) {
               label="Join via invite code"
               size="sm"
               value={code}
-              placeholder="e.g. ORION-7K2Q"
+              placeholder="e.g. GAL-…"
               autoComplete="off"
               spellCheck={false}
               maxLength={24}

@@ -45,7 +45,7 @@ export function CampaignSaveRow({
   return (
     <li
       className={cx(
-        'relative flex items-center gap-3 px-3 py-2.5 transition-colors',
+        'relative flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5 transition-colors',
         isActive ? 'bg-fill-2 shadow-[inset_2px_0_0_var(--zk-accent)]' : 'hover:bg-fill-1'
       )}
     >
@@ -113,7 +113,7 @@ export function CampaignSaveRow({
       </div>
 
       {save.isMultiplayer && save.inviteCode && (
-        <InviteCodePill code={save.inviteCode} onCopied={onInviteCopied} className="hidden sm:inline-flex" />
+        <InviteCodePill code={save.inviteCode} onCopied={onInviteCopied} className="shrink-0" />
       )}
 
       {!editing && (

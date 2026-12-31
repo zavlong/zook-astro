@@ -187,6 +187,26 @@ export function useCampaignActions({
     [setActiveGalaxyOverride, commitWorkspace, qc]
   );
 
+  const rotateInviteCode = useCallback(
+    async (id: string): Promise<string> => {
+      const res = await galaxiesApi.rotateInviteCode(id);
+      qc.setQueryData<GalaxyRecord[]>(CAMPAIGN_LIST_QUERY_KEY, (prev) =>
+        prev ? prev.map((g) => (g.id === id ? { ...g, inviteCode: res.inviteCode } : g)) : prev
+      );
+      setActiveGalaxyOverride((prev) =>
+        prev && prev.id === id ? { ...prev, inviteCode: res.inviteCode } : prev
+      );
+      await qc.invalidateQueries({ queryKey: CAMPAIGN_LIST_QUERY_KEY });
+      toast({
+        tone: 'ok',
+        title: 'New invite code generated',
+        description: res.inviteCode,
+      });
+      return res.inviteCode;
+    },
+    [qc, setActiveGalaxyOverride]
+  );
+
   const createCheckpoint = useCallback(
     async (label: string, snapshot?: Record<string, unknown>): Promise<CampaignCheckpoint> => {
       if (!galaxyId) throw new Error('No active cloud campaign');
@@ -230,6 +250,7 @@ export function useCampaignActions({
     deleteCampaign,
     joinLobbyByInvite,
     promoteToLobby,
+    rotateInviteCode,
     createCheckpoint,
     restoreCheckpoint,
     deleteCheckpoint,

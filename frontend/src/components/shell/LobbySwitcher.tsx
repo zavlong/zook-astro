@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
-import { ChevronsUpDown, HardDrive, Globe2, Users, Check, KeyRound, FolderKanban, CloudUpload } from 'lucide-react';
+import { ChevronsUpDown, HardDrive, Globe2, Users, Check, KeyRound, FolderKanban, CloudUpload, RefreshCw } from 'lucide-react';
 import { Popover, Badge, Button, TextField, EmptyState, toast } from '../ui';
 import { isApiError, type GalaxyRecord } from '../../core/api';
+import { useSession } from '../../core/api/useSession';
 import { useOptionalCampaign } from '../../core/campaign';
 import { cx } from '../../core/utils/cx';
+import { InviteCodePill } from '../campaign/InviteCodePill';
 import { shellCommands } from './shellEvents';
 
 export interface Workspace {
@@ -27,14 +29,23 @@ const toWorkspace = (g: GalaxyRecord): Workspace => ({ id: g.id, name: g.name, k
 /** Workspace / campaign & multiplayer galaxy lobby switcher backed by CampaignContext. */
 export function LobbySwitcher({ workspace: propWorkspace, onChange, isAuthenticated: propAuth, onRequestSignIn }: LobbySwitcherProps) {
   const campaign = useOptionalCampaign();
+  const { user } = useSession();
   const [invite, setInvite] = useState('');
   const [isJoining, setIsJoining] = useState(false);
+  const [isRotating, setIsRotating] = useState(false);
 
   const workspace = campaign?.workspace ?? propWorkspace;
   const isAuthenticated = campaign?.isAuthenticated ?? propAuth;
   const isLocalSandbox = campaign ? campaign.isLocalSandbox : workspace.kind === 'local';
   const galaxiesList = campaign?.allGalaxies ?? [];
   const isLoading = campaign?.isLoadingSaves ?? false;
+  const activeGalaxy = campaign?.activeGalaxy ?? null;
+  const isActiveLobby = Boolean(
+    activeGalaxy && (activeGalaxy.isMultiplayer || activeGalaxy.visibility === 'lobby')
+  );
+  const canRotateInvite = Boolean(
+    isActiveLobby && activeGalaxy && user?.id && activeGalaxy.ownerUserId === user.id
+  );
 
   const handleSelectWorkspace = (ws: Workspace) => {
     if (campaign) {
@@ -49,7 +60,7 @@ export function LobbySwitcher({ workspace: propWorkspace, onChange, isAuthentica
     if (!campaign) return;
     setIsJoining(true);
     try {
-      await campaign.joinLobbyByInvite(code);
+      await campaign.joinLobbyByInvite(code.trim().toUpperCase());
       setInvite('');
     } catch (err) {
       toast({
@@ -62,13 +73,29 @@ export function LobbySwitcher({ workspace: propWorkspace, onChange, isAuthentica
     }
   };
 
+  const handleRotateInvite = async () => {
+    if (!campaign || !activeGalaxy) return;
+    setIsRotating(true);
+    try {
+      await campaign.rotateInviteCode(activeGalaxy.id);
+    } catch (err) {
+      toast({
+        tone: 'danger',
+        title: 'Could not generate invite code',
+        description: isApiError(err) ? err.message : undefined,
+      });
+    } finally {
+      setIsRotating(false);
+    }
+  };
+
   const Icon = workspace.kind === 'local' ? HardDrive : Globe2;
 
   return (
     <Popover
       label="Switch workspace"
       align="end"
-      width={300}
+      width={348}
       trigger={({ toggle, open, triggerProps }) => (
         <button
           type="button"
@@ -141,23 +168,66 @@ export function LobbySwitcher({ workspace: propWorkspace, onChange, isAuthentica
                 ))}
               </div>
             )}
+            {isAuthenticated && isActiveLobby && activeGalaxy && (
+              <div className="px-3 py-3 border-t border-line mt-1.5 bg-fill-1/60 flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="zk-label !text-signal">Share this lobby</span>
+                  {canRotateInvite && (
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      icon={<RefreshCw />}
+                      loading={isRotating}
+                      onClick={() => void handleRotateInvite()}
+                    >
+                      New code
+                    </Button>
+                  )}
+                </div>
+                {activeGalaxy.inviteCode ? (
+                  <InviteCodePill
+                    code={activeGalaxy.inviteCode}
+                    onCopied={(c) => toast({ tone: 'ok', title: 'Invite code copied', description: c })}
+                    className="w-full justify-between"
+                  />
+                ) : canRotateInvite ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<RefreshCw />}
+                    loading={isRotating}
+                    className="w-full justify-center"
+                    onClick={() => void handleRotateInvite()}
+                  >
+                    Generate code
+                  </Button>
+                ) : (
+                  <p className="text-[11px] text-ink-3">No active invite code yet.</p>
+                )}
+                <p className="text-[11px] text-ink-3 leading-snug">
+                  Send this code to friends so they can join below.
+                </p>
+              </div>
+            )}
             {isAuthenticated && (
               <form
-                className="flex items-end gap-2 px-3 py-3 border-t border-line mt-1.5"
+                className="flex items-end gap-2 px-3 py-3 border-t border-line"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (invite.trim()) void handleJoin(invite.trim());
+                  if (invite.trim()) void handleJoin(invite);
                 }}
               >
                 <TextField
-                  label="Invite code"
+                  label="Join another lobby"
                   size="sm"
                   value={invite}
                   onChange={(e) => setInvite(e.target.value)}
-                  placeholder="e.g. ORION-7K2"
-                  className="flex-1"
+                  placeholder="Paste code (GAL-…)"
+                  autoComplete="off"
+                  spellCheck={false}
+                  className="flex-1 [&_input]:font-mono [&_input]:uppercase [&_input]:tracking-[0.08em]"
                 />
-                <Button type="submit" size="sm" icon={<KeyRound />} loading={isJoining}>
+                <Button type="submit" size="sm" icon={<KeyRound />} loading={isJoining} disabled={!invite.trim()}>
                   Join
                 </Button>
               </form>

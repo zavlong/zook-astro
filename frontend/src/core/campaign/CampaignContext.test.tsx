@@ -363,4 +363,17 @@ describe('CampaignContext & Phase 1A helpers', () => {
       { type: 'open-new-game' },
     ]);
   });
+
+  it('calls POST /api/galaxies/{id}/invite/rotate via rotateInviteCode and returns the new code', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(makeJsonResponse({ galaxyId: 'gal-1', inviteCode: 'GAL-AABBCCDDEEFF0011' }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const res = await galaxiesApi.rotateInviteCode('gal-1');
+    expect(res).toEqual({ galaxyId: 'gal-1', inviteCode: 'GAL-AABBCCDDEEFF0011' });
+    expect(fetchMock.mock.calls.map(([u, i]) => [u, (i as RequestInit).method])).toEqual([
+      ['/api/galaxies/gal-1/invite/rotate', 'POST'],
+    ]);
+  });
 });

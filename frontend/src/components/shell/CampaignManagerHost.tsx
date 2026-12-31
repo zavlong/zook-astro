@@ -35,6 +35,7 @@ export function CampaignManagerHost({ open, onClose, tab, onTabChange }: Campaig
   const [isPromoting, setIsPromoting] = useState(false);
   const [promoteError, setPromoteError] = useState<string | null>(null);
   const [promotedInviteCode, setPromotedInviteCode] = useState<string | null>(null);
+  const [isRotatingInvite, setIsRotatingInvite] = useState(false);
 
   const soloSaves = useMemo(
     () => campaign.soloSaves.map((g) => toCampaignSaveSummary(g, user?.id)),
@@ -168,6 +169,30 @@ export function CampaignManagerHost({ open, onClose, tab, onTabChange }: Campaig
       .finally(() => setIsPromoting(false));
   };
 
+  const canRotateInvite = Boolean(
+    activeSave?.isMultiplayer &&
+      campaign.activeGalaxy &&
+      user?.id &&
+      campaign.activeGalaxy.ownerUserId === user.id
+  );
+
+  const handleRotateInvite = () => {
+    if (!campaign.galaxyId) return;
+    setPromoteError(null);
+    setIsRotatingInvite(true);
+    void campaign
+      .rotateInviteCode(campaign.galaxyId)
+      .then((newCode) => setPromotedInviteCode(newCode))
+      .catch((err) =>
+        toast({
+          tone: 'danger',
+          title: 'Could not generate invite code',
+          description: isApiError(err) ? err.message : undefined,
+        })
+      )
+      .finally(() => setIsRotatingInvite(false));
+  };
+
   return (
     <CampaignManagerModal
       open={open}
@@ -214,6 +239,8 @@ export function CampaignManagerHost({ open, onClose, tab, onTabChange }: Campaig
         promotedInviteCode,
         error: promoteError,
         onInviteCopied: (code) => toast({ tone: 'ok', title: 'Invite code copied', description: code }),
+        onRotateInvite: canRotateInvite ? handleRotateInvite : undefined,
+        isRotatingInvite,
       }}
       footer={<SyncStatusPill status={campaignSyncToPillStatus(campaign.syncStatus)} />}
     />
