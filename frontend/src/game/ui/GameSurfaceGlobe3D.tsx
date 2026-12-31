@@ -47,7 +47,14 @@ import type { RealisticPlanetBody } from '../../core/data/starSystemData';
 import { AEROSTAT_MODULES, DISTRICTS, ORBITAL_MODULES } from '../sim/catalog';
 import { isEarthLandAtLatLon } from '../sim/earthLandMask';
 import { evaluateBodyAccess } from '../sim/habitabilityRules';
-import type { GameState, WorldBody } from '../sim/types';
+import type { DistrictType, GameState, WorldBody } from '../sim/types';
+
+function districtToRuralKind(d: DistrictType | null): 0 | 1 | 2 | 3 {
+  if (d === 'agriculture') return 1;
+  if (d === 'extraction' || d === 'deep_mining') return 2;
+  if (d === 'energy') return 3;
+  return 0;
+}
 import { findVoronoiCellAtLatLon } from '../sim/voronoiGen';
 import { VoronoiMap2DOverlay } from './VoronoiMap2DOverlay';
 
@@ -167,13 +174,16 @@ export function GameSurfaceGlobe3D({
           : queuedCellIds.has(c.id)
             ? 'Q'
             : '';
+      const isPureRural = districtToRuralKind(c.district) > 0;
+      const coreRadius = isPureRural ? 0.006 : c.district ? 0.028 : 0.014;
+      const suburbRadius = isPureRural ? 0.011 : c.district ? 0.052 : 0.026;
       return {
         dir: c.dir,
         lat: c.lat,
         lon: c.lon,
-        coreRadius: c.district ? 0.028 : 0.014,
-        suburbRadius: c.district ? 0.052 : 0.026,
-        radiusRad: c.district ? 0.052 : 0.026,
+        coreRadius,
+        suburbRadius,
+        radiusRad: suburbRadius,
         seed: c.siteIndex + planetParams.planetSeed,
         isDomed: !body.isHomeworld || body.pressureBar < 0.25,
         hasSpaceport: c.district === 'spaceport',
@@ -199,6 +209,7 @@ export function GameSurfaceGlobe3D({
         isOcean: c.isOcean,
         colorHex,
         state: stateCode,
+        ruralKind: districtToRuralKind(c.district),
       };
     });
   }, [body.isGasOrIceGiant, body.voronoiCells, selectedCellId, queuedCellIds, factionById, player.colorHex]);
@@ -319,7 +330,9 @@ export function GameSurfaceGlobe3D({
           colonyPhenotypeId="humanoid"
           empireColor={primaryOwnerColor}
           citySites={citySites}
-          voronoiSites={showVoronoi ? voronoiSites : null}
+          voronoiSites={voronoiSites}
+          showVoronoiBorders={showVoronoi}
+          disableGlobalRural
           active
           onSelectCoords={handleGlobeSelect}
           onDoubleClickCoords={handleGlobeSelect}
@@ -344,6 +357,7 @@ export function GameSurfaceGlobe3D({
               colonyPhenotypeId="humanoid"
               empireColor={primaryOwnerColor}
               citySites={citySites}
+              disableGlobalRural
               onClick={handleMapClick}
               className="w-full h-full block cursor-crosshair"
             />
@@ -354,7 +368,9 @@ export function GameSurfaceGlobe3D({
               pendingOrders={state.pendingOrders}
               heightmapUrl={customMaps?.heightmapUrl ?? null}
               seaLevel={planetParams.seaLevel}
-              visible={showVoronoi}
+              showBorders={showVoronoi}
+              displayLayer={displayLayer}
+              planetSeed={planetParams.planetSeed}
             />
           </div>
         </div>

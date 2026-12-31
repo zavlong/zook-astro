@@ -66,6 +66,7 @@ export interface AtlasPlanetCanvasProps {
   roadSegments?: readonly RoadSegment[];
   interCityRoadCount?: number;
   planetRadiusM?: number;
+  disableGlobalRural?: boolean;
   className?: string;
   onClick?: React.MouseEventHandler<HTMLCanvasElement>;
   onDoubleClick?: React.MouseEventHandler<HTMLCanvasElement>;
@@ -164,6 +165,7 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       roadSegments,
       interCityRoadCount = 0,
       planetRadiusM = 637_100,
+      disableGlobalRural = false,
       className,
       onClick,
       onDoubleClick,
@@ -278,13 +280,18 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       u32[11] = layers[3] >>> 0;
       u32[12] = layers[4] >>> 0;
       u32[13] = layers[5] >>> 0;
-      const ecoProf = resolveColonyEconomyProfile(colonyDesignation, colonyPhenotypeId);
-      const isSynth = isSyntheticOrCybernetic(colonyPhenotypeId);
-      const ruralMag = isSynth
-        ? computeEffectiveSolarIntensity(colonyPopulation, colonyDesignation, colonyPhenotypeId)
-        : computeEffectiveAgriIntensity(colonyPopulation, colonyDesignation, colonyPhenotypeId);
-      u32[14] = ((isSynth ? 0x80000000 : 0) | (Math.round(ruralMag * 10000) & 0x7fffffff)) >>> 0;
-      u32[15] = Math.round(ecoProf.mineDensity * 10000) >>> 0;
+      if (disableGlobalRural) {
+        u32[14] = 0;
+        u32[15] = 0;
+      } else {
+        const ecoProf = resolveColonyEconomyProfile(colonyDesignation, colonyPhenotypeId);
+        const isSynth = isSyntheticOrCybernetic(colonyPhenotypeId);
+        const ruralMag = isSynth
+          ? computeEffectiveSolarIntensity(colonyPopulation, colonyDesignation, colonyPhenotypeId)
+          : computeEffectiveAgriIntensity(colonyPopulation, colonyDesignation, colonyPhenotypeId);
+        u32[14] = ((isSynth ? 0x80000000 : 0) | (Math.round(ruralMag * 10000) & 0x7fffffff)) >>> 0;
+        u32[15] = Math.round(ecoProf.mineDensity * 10000) >>> 0;
+      }
       // 64..95: physical thresholds
       f32[16] = params.seaLevel;
       f32[17] = palette.freezingPointK;
@@ -488,6 +495,7 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       roadSegments,
       interCityRoadCount,
       planetRadiusM,
+      disableGlobalRural,
       gfx.resolutionScale,
       gfx.textureResolution,
       gfx.cloudsQuality,

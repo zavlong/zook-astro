@@ -78,6 +78,8 @@ export interface SurfaceGlobe3DProps {
   planetRadiusM?: number;
   customOverlayTexture?: THREE.Texture | null;
   voronoiSites?: readonly GlobeVoronoiSiteData[] | null;
+  showVoronoiBorders?: boolean;
+  disableGlobalRural?: boolean;
   active?: boolean;
   onSelectCoords: (coords: { lat: number; lon: number }) => void;
   onDoubleClickCoords: (coords: { lat: number; lon: number }) => void;
@@ -198,7 +200,7 @@ interface GlobeSceneProps extends Omit<SurfaceGlobe3DProps, 'className'> {
 const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   planet, moon, zone, stars, planetParams, visualPalette,
   displayLayer, cloudCoverage, overlayFlags,
-  selectedCoords, lightingPreset, autoSpin, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, roadSegments, interCityRoadCount = 0, planetRadiusM = 637_100, customOverlayTexture = null, voronoiSites = null, active,
+  selectedCoords, lightingPreset, autoSpin, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, roadSegments, interCityRoadCount = 0, planetRadiusM = 637_100, customOverlayTexture = null, voronoiSites = null, showVoronoiBorders = true, disableGlobalRural = false, active,
   markerSpecs, markerDomRefs,
   onSelectCoords, onDoubleClickCoords, onUserInteract,
 }) => {
@@ -294,10 +296,17 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   useEffect(() => () => cloudAtlasHandle?.dispose(), [cloudAtlasHandle]);
 
   const hasVoronoiSites = Boolean(voronoiSites && voronoiSites.length > 0);
+  const hasRuralTiles = useMemo(
+    () => Boolean(voronoiSites?.some((s) => (s.ruralKind ?? 0) > 0)),
+    [voronoiSites]
+  );
   const voronoiHandle = useMemo(() => {
     if (!hasVoronoiSites) return null;
     return createTSLVoronoiOverlayMaterial({
       atlasTexture: rendererAtlas?.threeTexture ?? null,
+      lightDir: LIGHTING_SUN_POSITIONS.dayside,
+      displayLayer,
+      planetSeedF: planetParams.planetSeed & 0xfff,
     });
   }, [rendererAtlas, hasVoronoiSites]);
   useEffect(() => () => voronoiHandle?.dispose(), [voronoiHandle]);
@@ -305,6 +314,12 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   useEffect(() => {
     voronoiHandle?.updateSites(voronoiSites ?? []);
   }, [voronoiHandle, voronoiSites]);
+
+  useEffect(() => {
+    if (!voronoiHandle) return;
+    voronoiHandle.ruralUniforms.displayLayer.value = displayLayer;
+    voronoiHandle.ruralUniforms.planetSeedF.value = planetParams.planetSeed & 0xfff;
+  }, [voronoiHandle, displayLayer, planetParams.planetSeed]);
 
   // Populate/ensure root tiles in GPU atlas and update layer indices in-place.
   useEffect(() => {
@@ -396,6 +411,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
     roadSegments?: readonly RoadSegment[];
     interCityRoadCount: number;
     planetRadiusM: number;
+    disableGlobalRural: boolean;
     seaLevel: number;
     hasLiquid: boolean;
     isNoSurface: boolean;
@@ -415,6 +431,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       prev.roadSegments === roadSegments &&
       prev.interCityRoadCount === interCityRoadCount &&
       prev.planetRadiusM === planetRadiusM &&
+      prev.disableGlobalRural === disableGlobalRural &&
       prev.seaLevel === planetParams.seaLevel &&
       prev.hasLiquid === visualPalette.hasLiquid &&
       prev.isNoSurface === visualPalette.isNoSurface
@@ -432,6 +449,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
         roadSegments,
         interCityRoadCount,
         planetRadiusM,
+        disableGlobalRural,
         seaLevel: planetParams.seaLevel,
         hasLiquid: visualPalette.hasLiquid,
         isNoSurface: visualPalette.isNoSurface,
@@ -449,6 +467,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       roadSegments,
       interCityRoadCount,
       planetRadiusM,
+      disableGlobalRural,
       seaLevel: planetParams.seaLevel,
       hasLiquid: visualPalette.hasLiquid,
       isNoSurface: visualPalette.isNoSurface,
@@ -460,14 +479,18 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       const fMode = cityPlacementModeToFloat(
         resolveColonyCityPlacementMode(planetParams, visualPalette)
       );
-      const popF = encodeRuralIntensity(colonyPopulation, colonyDesignation, colonyPhenotypeId);
-      const mineD = resolveColonyEconomyProfile(colonyDesignation, colonyPhenotypeId).mineDensity;
+      const popF = disableGlobalRural
+        ? 0
+        : encodeRuralIntensity(colonyPopulation, colonyDesignation, colonyPhenotypeId);
+      const mineD = disableGlobalRural
+        ? 0
+        : resolveColonyEconomyProfile(colonyDesignation, colonyPhenotypeId).mineDensity;
       atlasHandle.applyCitySites(citySites ?? [], fMode, popF, mineD, roadSegments, interCityRoadCount, planetRadiusM);
     } else {
       atlasHandle.uniforms.colonyIntensity.value = 0.0;
       atlasHandle.applyCitySites([], 0, 0);
     }
-  }, [atlasHandle, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, roadSegments, interCityRoadCount, planetRadiusM, planetParams, visualPalette]);
+  }, [atlasHandle, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, roadSegments, interCityRoadCount, planetRadiusM, disableGlobalRural, planetParams, visualPalette]);
 
   useEffect(() => {
     if (isTidallyLocked && spinGroupRef.current) {
@@ -479,14 +502,16 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       if (fallbackHandle) fallbackHandle.uniforms.lightDir.value.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
       if (cloudAtlasHandle) cloudAtlasHandle.uniforms.lightDir.value.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
       if (cloudFallbackHandle) cloudFallbackHandle.uniforms.lightDir.value.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
+      if (voronoiHandle) voronoiHandle.ruralUniforms.lightDir.value.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
       if (cloudMeshRef.current) cloudMeshRef.current.rotation.y = 0;
     } else {
       if (atlasHandle) atlasHandle.uniforms.lightDir.value.copy(sunPos);
       if (fallbackHandle) fallbackHandle.uniforms.lightDir.value.copy(sunPos);
       if (cloudAtlasHandle) cloudAtlasHandle.uniforms.lightDir.value.copy(sunPos);
       if (cloudFallbackHandle) cloudFallbackHandle.uniforms.lightDir.value.copy(sunPos);
+      if (voronoiHandle) voronoiHandle.ruralUniforms.lightDir.value.copy(sunPos);
     }
-  }, [atlasHandle, fallbackHandle, cloudAtlasHandle, cloudFallbackHandle, sunPos, isTidallyLocked, lockedBaseRotY, planetParams.planetSeed]);
+  }, [atlasHandle, fallbackHandle, cloudAtlasHandle, cloudFallbackHandle, voronoiHandle, sunPos, isTidallyLocked, lockedBaseRotY, planetParams.planetSeed]);
 
   // Persistent Rayleigh atmosphere shell — updated in-place.
   const atmoHandle = useMemo(
@@ -554,6 +579,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       if (fallbackHandle) fallbackHandle.uniforms.lightDir.value.set(sx * 30, 0, sz * 30);
       if (cloudAtlasHandle) cloudAtlasHandle.uniforms.lightDir.value.set(sx * 30, 0, sz * 30);
       if (cloudFallbackHandle) cloudFallbackHandle.uniforms.lightDir.value.set(sx * 30, 0, sz * 30);
+      if (voronoiHandle) voronoiHandle.ruralUniforms.lightDir.value.set(sx * 30, 0, sz * 30);
       atmoHandle.uniforms.lightDir.value.set(sx, 0, sz);
     }
     if (planetMeshRef.current && markerSpecs.length > 0) {
@@ -609,6 +635,15 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
           >
             <CoordPinBeacon coords={selectedCoords} />
           </mesh>
+          {voronoiHandle && hasRuralTiles && displayLayer <= 1 && (
+            <mesh
+              geometry={UNIT_CUBESPHERE_HIGH}
+              scale={PLANET_RADIUS * 1.003}
+              material={voronoiHandle.ruralMaterial}
+              renderOrder={0}
+              raycast={() => null}
+            />
+          )}
           {(cloudAtlasHandle ?? cloudFallbackHandle) && (
             <mesh
               ref={cloudMeshRef}
@@ -640,7 +675,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
               />
             </mesh>
           )}
-          {voronoiHandle && hasVoronoiSites && (
+          {voronoiHandle && hasVoronoiSites && showVoronoiBorders && (
             <mesh
               geometry={UNIT_CUBESPHERE_HIGH}
               scale={PLANET_RADIUS * 1.018}
