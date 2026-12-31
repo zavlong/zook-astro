@@ -234,6 +234,8 @@ export interface FleetUnit {
   defense: number;
   canEnterAtmosphere: boolean;
   isFtl: boolean;
+  /** Retrofit tier (1 = Mk I, 2 = Mk II, ..., max 4 = Mk IV). */
+  upgradeTier?: number;
   /** Fractional month [0..1) when ordered mid-month in RTwP; cleared on first month tick. */
   departTickFrac?: number;
   /** Continuous start timestamp in fractional months for smooth multi-month RTwP cruising. */
@@ -448,6 +450,13 @@ export type GameOrder =
       bodyId: string;
       shipClass: ShipClassId;
       designId?: string;
+    }
+  | {
+      id: string;
+      kind: 'upgrade_ship';
+      factionId: string;
+      fleetId: string;
+      targetDesignId?: string;
     }
   | {
       id: string;

@@ -50,6 +50,7 @@ import { GameTopBar, type CenterView } from './ui/GameTopBar';
 import { IconRail, type RailToolId } from './ui/IconRail';
 import { MapModeDock } from './ui/MapModeDock';
 import { SelectionCard, type ContextSelection } from './ui/SelectionCard';
+import type { FleetsDrawerTab } from './ui/ShipyardPanel';
 import { VictoryModal } from './ui/VictoryModal';
 
 const SPEED_MS: Record<1 | 2 | 4, number> = { 1: 2400, 2: 1150, 4: 520 };
@@ -63,6 +64,8 @@ export function GameApp() {
   const [selectedFleetIds, setSelectedFleetIds] = useState<string[]>([]);
   const [selection, setSelection] = useState<ContextSelection | null>(null);
   const [activeTool, setActiveTool] = useState<RailToolId | null>(null);
+  const [fleetsTab, setFleetsTab] = useState<FleetsDrawerTab>('active');
+  const [shipyardBodyId, setShipyardBodyId] = useState<string | null>(null);
   const [focusBodyNonce, setFocusBodyNonce] = useState(0);
 
   // Lifted map-mode dock state
@@ -168,6 +171,15 @@ export function GameApp() {
     setSelection(null);
   }, []);
 
+  const handleOpenShipyard = useCallback(
+    (bodyId?: string, tab: FleetsDrawerTab = 'build') => {
+      setActiveTool('fleets');
+      setFleetsTab(tab);
+      if (bodyId) setShipyardBodyId(bodyId);
+    },
+    []
+  );
+
   const handleSelectCell = useCallback(
     (cellId: string) => {
       setSelection({ kind: 'cell', bodyId: selectedBody.id, cellId });
@@ -197,16 +209,20 @@ export function GameApp() {
           ? prev.pendingOrders.filter(
               (o) => !(o.kind === 'move_fleet' && o.fleetId === order.fleetId)
             )
-          : order.kind === 'claim_tile' || order.kind === 'build_district'
+          : order.kind === 'upgrade_ship'
             ? prev.pendingOrders.filter(
-                (o) =>
-                  !(
-                    o.kind === order.kind &&
-                    o.bodyId === order.bodyId &&
-                    o.cellId === order.cellId
-                  )
+                (o) => !(o.kind === 'upgrade_ship' && o.fleetId === order.fleetId)
               )
-            : prev.pendingOrders;
+            : order.kind === 'claim_tile' || order.kind === 'build_district'
+              ? prev.pendingOrders.filter(
+                  (o) =>
+                    !(
+                      o.kind === order.kind &&
+                      o.bodyId === order.bodyId &&
+                      o.cellId === order.cellId
+                    )
+                )
+              : prev.pendingOrders;
       const newOrder = {
         ...order,
         id: `ord-${Date.now()}-${filtered.length}-${Math.floor(Math.random() * 1000)}`,
@@ -543,6 +559,11 @@ export function GameApp() {
 
   const player = state.factions.find((f) => f.isPlayer)!;
   const playerFleetCount = state.fleets.filter((f) => f.factionId === player.id).length;
+  const shipyardBadgeCount =
+    state.shipQueue.filter((sq) => sq.factionId === player.id).length +
+    state.pendingOrders.filter(
+      (o) => (o.kind === 'build_ship' || o.kind === 'upgrade_ship') && o.factionId === player.id
+    ).length;
   const selectedCellId = selection?.kind === 'cell' ? selection.cellId : null;
   const selectedOrbitalSlot = selection?.kind === 'orbital' ? selection.slotIndex : null;
   const selectedAerostatSlot = selection?.kind === 'aerostat' ? selection.slotIndex : null;
@@ -616,6 +637,7 @@ export function GameApp() {
             activeTool={activeTool}
             fleetCount={playerFleetCount}
             pendingCount={state.pendingOrders.length}
+            shipyardBadgeCount={shipyardBadgeCount}
             onSelectTool={setActiveTool}
           />
 
@@ -623,6 +645,11 @@ export function GameApp() {
             activeTool={activeTool}
             state={state}
             selectedFleetIds={selectedFleetIds}
+            fleetsTab={fleetsTab}
+            shipyardBodyId={shipyardBodyId}
+            onChangeFleetsTab={setFleetsTab}
+            onChangeShipyardBodyId={setShipyardBodyId}
+            onOpenShipDesigner={() => setActiveTool('ship_designer')}
             onClose={() => setActiveTool(null)}
             onSelectAndFocusFleet={handleSelectAndFocusFleet}
             onQueueOrder={handleQueueOrder}
@@ -650,6 +677,8 @@ export function GameApp() {
               setFocusBodyNonce((n) => n + 1);
             }}
             onOpenSurface={() => handleOpenSurface(selectedBody.id)}
+            onOpenShipyard={handleOpenShipyard}
+            onOpenShipDesigner={() => setActiveTool('ship_designer')}
           />
 
           <BottomOrbitalStrip

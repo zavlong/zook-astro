@@ -34,9 +34,9 @@ const RAIL_ITEMS: ReadonlyArray<{
 }> = [
   { id: 'tech', label: 'Research & Tech', icon: FlaskConical },
   { id: 'victory', label: 'Victory & Diplomacy', icon: Trophy },
-  { id: 'fleets', label: 'Fleets', icon: Navigation },
+  { id: 'fleets', label: 'Fleets & Shipyard (Build / Upgrade)', icon: Navigation },
   { id: 'log', label: 'Orders & Event Log', icon: ListChecks },
-  { id: 'ship_designer', label: 'Ship Designer', icon: Rocket, groupBreak: true },
+  { id: 'ship_designer', label: '3D Ship Designer', icon: Rocket, groupBreak: true },
   { id: 'station_designer', label: 'Station / Aerostat Designer', icon: Orbit },
   { id: 'empire_designer', label: 'Empire Designer', icon: Flag },
 ];
@@ -45,6 +45,7 @@ export interface IconRailProps {
   activeTool: RailToolId | null;
   fleetCount: number;
   pendingCount: number;
+  shipyardBadgeCount?: number;
   onSelectTool: (tool: RailToolId | null) => void;
 }
 
@@ -52,6 +53,7 @@ export function IconRail({
   activeTool,
   fleetCount,
   pendingCount,
+  shipyardBadgeCount = 0,
   onSelectTool,
 }: IconRailProps) {
   return (
@@ -62,8 +64,10 @@ export function IconRail({
       {RAIL_ITEMS.map(({ id, label, icon: Icon, groupBreak }) => {
         const isActive = activeTool === id;
         const badge =
-          id === 'fleets' && fleetCount > 0
-            ? fleetCount
+          id === 'fleets' && (shipyardBadgeCount > 0 || fleetCount > 0)
+            ? shipyardBadgeCount > 0
+              ? shipyardBadgeCount
+              : fleetCount
             : id === 'log' && pendingCount > 0
               ? pendingCount
               : null;

@@ -52,6 +52,7 @@ import {
   canFleetMoveToBody,
   evaluateBodyAccess,
 } from './habitabilityRules';
+import { applyShipUpgradeToFleet } from './shipRefit';
 import type {
   FleetWaypoint,
   GameAct,
@@ -523,6 +524,23 @@ function resolveShipAndFtlOrders(
         monthsRemaining: def.buildMonths,
         totalMonths: def.buildMonths,
       });
+    } else if (order.kind === 'upgrade_ship') {
+      const fleet = state.fleets.find(
+        (f) => f.id === order.fleetId && f.factionId === order.factionId
+      );
+      if (!fleet) continue;
+      const res = applyShipUpgradeToFleet(fleet, state, order.targetDesignId);
+      if (res.upgraded) {
+        const hostName = fleet.bodyId ? getBody(state, fleet.bodyId)?.name ?? 'orbit' : 'orbit';
+        pushEvent(
+          state,
+          events,
+          'construction',
+          `Ship Upgraded: ${fleet.name}`,
+          `Refitted to ${res.label} at ${hostName}.`,
+          fleet.bodyId ?? undefined
+        );
+      }
     } else if (order.kind === 'start_ftl_vessel') {
       const body = getBody(state, order.bodyId);
       const faction = getFactionById(state, order.factionId);

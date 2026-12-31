@@ -11,26 +11,13 @@
 import { useState } from 'react';
 import {
   CheckCircle2,
-  Crosshair,
-  Gauge,
-  Heart,
-  Swords,
   X,
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { cx } from '../../core/utils/cx';
 import { RESEARCH_FIELDS, RESEARCH_FIELD_META, TECHS } from '../sim/catalog';
-import { getHullBadge } from '../sim/designerCatalog';
 import { canAfford } from '../sim/economyTick';
-import {
-  computeDynamicShipSpeed,
-  computeLiveRemainingEta,
-  formatEtaBadge,
-  formatSpaceCoordLabel,
-  formatSpeedAU,
-  isFleetInTransit,
-} from '../sim/fleetTransit';
 import type { CustomEmpireSetup } from '../sim/initialState';
 import { formatSimDate } from '../sim/tickEngine';
 import type {
@@ -43,11 +30,12 @@ import type {
 import { EmpireDesignerDrawer } from './EmpireDesignerDrawer';
 import type { RailToolId } from './IconRail';
 import { EmpireEmblem, RESEARCH_FIELD_COLOR, ResearchIcon, ResourceCostStrip } from './ResourceIcons';
+import { ShipyardPanel, type FleetsDrawerTab } from './ShipyardPanel';
 
 const TOOL_TITLE: Record<RailToolId, string> = {
   tech: 'Research & Tech',
   victory: 'Victory & Diplomacy',
-  fleets: 'Fleets',
+  fleets: 'Fleets & Shipyard',
   log: 'Orders & Log',
   ship_designer: 'Ship Designer',
   station_designer: 'Station / Aerostat Designer',
@@ -58,6 +46,11 @@ export interface FloatingToolDrawerProps {
   activeTool: RailToolId | null;
   state: GameState;
   selectedFleetIds: readonly string[];
+  fleetsTab?: FleetsDrawerTab;
+  shipyardBodyId?: string | null;
+  onChangeFleetsTab?: (tab: FleetsDrawerTab) => void;
+  onChangeShipyardBodyId?: (bodyId: string) => void;
+  onOpenShipDesigner?: () => void;
   onClose: () => void;
   onSelectAndFocusFleet: (fleetId: string) => void;
   onQueueOrder: (order: GameOrderDraft) => void;
@@ -73,6 +66,11 @@ export function FloatingToolDrawer({
   activeTool,
   state,
   selectedFleetIds,
+  fleetsTab = 'active',
+  shipyardBodyId = null,
+  onChangeFleetsTab,
+  onChangeShipyardBodyId,
+  onOpenShipDesigner,
   onClose,
   onSelectAndFocusFleet,
   onQueueOrder,
@@ -84,14 +82,16 @@ export function FloatingToolDrawer({
   onStartNationCampaign,
 }: FloatingToolDrawerProps) {
   const [techFilter, setTechFilter] = useState<'all' | ResearchField>('all');
+  const [localTab, setLocalTab] = useState<FleetsDrawerTab>('active');
+  const [localYardId, setLocalYardId] = useState<string | null>(null);
+  const activeTab = onChangeFleetsTab ? fleetsTab : localTab;
+  const activeYardId = onChangeShipyardBodyId ? shipyardBodyId : localYardId;
 
   if (!activeTool || activeTool === 'ship_designer' || activeTool === 'station_designer') return null;
 
   const player = state.factions.find((f) => f.isPlayer)!;
   const rivals = state.factions.filter((f) => !f.isPlayer);
   const progress = state.victory.unificationProgress;
-  const bodyById = Object.fromEntries(state.bodies.map((b) => [b.id, b]));
-  const factionById = Object.fromEntries(state.factions.map((f) => [f.id, f]));
 
   return (
     <aside
@@ -337,113 +337,21 @@ export function FloatingToolDrawer({
         )}
 
         {activeTool === 'fleets' && (
-          <div className="flex flex-col gap-1.5">
-            {state.fleets.map((fl) => {
-              const faction = factionById[fl.factionId];
-              const isPlayerFleet = fl.factionId === player.id;
-              const isSelected = selectedFleetIds.includes(fl.id);
-              const bodyName = fl.bodyId
-                ? bodyById[fl.bodyId]?.name ?? fl.bodyId
-                : fl.spacePos
-                  ? formatSpaceCoordLabel(fl.spacePos)
-                  : 'Deep Space';
-              const targetName = fl.targetBodyId
-                ? bodyById[fl.targetBodyId]?.name
-                : fl.targetSpacePos
-                  ? 'Deep Space'
-                  : null;
-              const queuedMove = state.pendingOrders.find(
-                (o) => o.kind === 'move_fleet' && o.fleetId === fl.id
-              );
-              const queuedName =
-                queuedMove && queuedMove.kind === 'move_fleet'
-                  ? queuedMove.targetBodyId
-                    ? bodyById[queuedMove.targetBodyId]?.name
-                    : 'Deep Space'
-                  : null;
-              const liveEta = isFleetInTransit(fl) ? computeLiveRemainingEta(fl, state) : null;
-              const targetBody = fl.targetBodyId ? bodyById[fl.targetBodyId] ?? null : null;
-              const speedInfo =
-                liveEta?.breakdown ??
-                computeDynamicShipSpeed(fl, faction ?? null, state.bodies, { targetBody });
-              const remEta = liveEta
-                ? formatEtaBadge(liveEta.etaDays, liveEta.remainingDistanceAU)
-                : null;
-              const hasSpeedPenalty =
-                speedInfo.hullDamageFactor < 0.99 ||
-                speedInfo.supplyFactor < 0.99 ||
-                speedInfo.gravityWellFactor < 0.99;
-              const badge = getHullBadge(fl.shipClass);
-
-              return (
-                <button
-                  key={fl.id}
-                  type="button"
-                  onClick={() => onSelectAndFocusFleet(fl.id)}
-                  className={cx(
-                    'w-full text-left rounded-sm border p-2 flex flex-col gap-1 cursor-pointer transition-colors',
-                    isSelected
-                      ? 'border-accent/70 bg-accent/14 shadow-[0_0_10px_rgba(245,184,76,0.16)]'
-                      : 'border-line bg-fill-1 hover:bg-fill-2 hover:border-rim'
-                  )}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <span
-                        className="font-mono text-[9.5px] font-semibold shrink-0"
-                        style={{ color: faction?.colorHex ?? '#eaf1fb' }}
-                      >
-                        {faction?.shortName ?? fl.factionId}
-                      </span>
-                      <span className="text-[11.5px] font-medium text-ink truncate">{fl.name}</span>
-                    </div>
-                    <Badge
-                      tone={badge === 'FTL ONLY' ? 'accent' : badge === 'ATMO' ? 'ok' : 'signal'}
-                      variant="soft"
-                    >
-                      {badge}
-                    </Badge>
-                  </div>
-                  <div className="flex items-center justify-between text-[10px] font-mono text-ink-2">
-                    <span className="inline-flex items-center gap-1.5">
-                      <span className="inline-flex items-center gap-0.5 text-ok">
-                        <Heart className="size-2.5" /> {fl.hull}/{fl.maxHull}
-                      </span>
-                      <span className="inline-flex items-center gap-0.5 text-danger">
-                        <Swords className="size-2.5" /> {fl.attack}
-                      </span>
-                      <span
-                        className={cx('inline-flex items-center gap-0.5', hasSpeedPenalty ? 'text-warn' : 'text-accent')}
-                        title={`Base ${speedInfo.baseSpeedAU.toFixed(2)} · Effective ${speedInfo.effectiveSpeedAU.toFixed(2)} AU/mo`}
-                      >
-                        <Gauge className="size-2.5" /> {formatSpeedAU(speedInfo.effectiveSpeedAU)}
-                      </span>
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-ink-3 truncate max-w-[145px]">
-                      <Crosshair className="size-2.5 shrink-0" />
-                      {targetName
-                        ? `${targetName} · ${remEta ?? ''}`
-                        : queuedName
-                          ? `⇢ ${queuedName}`
-                          : bodyName}
-                    </span>
-                  </div>
-                  {isPlayerFleet && fl.waypoints.length > 0 && (
-                    <div className="flex flex-wrap gap-1 pt-0.5">
-                      {fl.waypoints.map((wp, idx) => (
-                        <span
-                          key={`${fl.id}-wp-${idx}`}
-                          className="px-1.5 py-px rounded-full bg-accent/15 border border-accent/35 font-mono text-[8.5px] text-accent"
-                        >
-                          {idx + 1}. {wp.kind === 'body' ? bodyById[wp.bodyId]?.name ?? wp.bodyId : `${wp.xAU.toFixed(1)}, ${wp.zAU.toFixed(1)} AU`}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+          <ShipyardPanel
+            state={state}
+            tab={activeTab}
+            selectedYardBodyId={activeYardId}
+            selectedFleetIds={selectedFleetIds}
+            onChangeTab={(t) => (onChangeFleetsTab ? onChangeFleetsTab(t) : setLocalTab(t))}
+            onChangeYardBodyId={(id) =>
+              onChangeShipyardBodyId ? onChangeShipyardBodyId(id) : setLocalYardId(id)
+            }
+            onSelectAndFocusFleet={onSelectAndFocusFleet}
+            onSelectBody={onSelectBody}
+            onQueueOrder={onQueueOrder}
+            onCancelOrder={onCancelOrder}
+            onOpenShipDesigner={() => onOpenShipDesigner?.()}
+          />
         )}
 
         {activeTool === 'log' && (

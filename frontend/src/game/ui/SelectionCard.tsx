@@ -8,14 +8,17 @@
 
 import { useState } from 'react';
 import {
+  ArrowUpCircle,
   ChevronDown,
   ChevronRight,
   Flag,
   Gauge,
+  Hammer,
   Heart,
   Layers,
   Lock,
   Navigation,
+  Rocket,
   Swords,
   X,
 } from 'lucide-react';
@@ -47,6 +50,7 @@ import {
   isFleetInTransit,
 } from '../sim/fleetTransit';
 import { canBuildShipAtBody, evaluateBodyAccess } from '../sim/habitabilityRules';
+import { evaluateFleetUpgrade, formatShipTier } from '../sim/shipRefit';
 import { computeTileOverview, formatGasFormula } from '../sim/tileOverview';
 import type { DepositResourceKey, GameOrderDraft, GameState, WorldBody } from '../sim/types';
 import {
@@ -73,6 +77,8 @@ export interface SelectionCardProps {
   onClearFleetRoute?: (fleetId: string) => void;
   onLockCamera?: () => void;
   onOpenSurface: () => void;
+  onOpenShipyard?: (bodyId?: string, tab?: 'active' | 'build' | 'upgrade') => void;
+  onOpenShipDesigner?: () => void;
 }
 
 export function SelectionCard({
@@ -84,6 +90,8 @@ export function SelectionCard({
   onClearFleetRoute,
   onLockCamera,
   onOpenSurface,
+  onOpenShipyard,
+  onOpenShipDesigner,
 }: SelectionCardProps) {
   const [showLockedShips, setShowLockedShips] = useState(false);
 
@@ -308,6 +316,23 @@ export function SelectionCard({
                   Lock
                 </Button>
               )}
+              {onOpenShipyard &&
+                (body.voronoiCells.some(
+                  (c) => c.ownerFactionId === player.id && c.district === 'spaceport'
+                ) ||
+                  body.orbitalZone.slots.some(
+                    (s) => s.ownerFactionId === player.id && s.module === 'orbital_shipyard'
+                  )) && (
+                  <Button
+                    size="sm"
+                    variant="accent"
+                    icon={<Hammer className="size-3.5" />}
+                    className="shrink-0 justify-center px-2.5"
+                    onClick={() => onOpenShipyard(body.id, 'build')}
+                  >
+                    Build Ships
+                  </Button>
+                )}
               <Button
                 size="sm"
                 variant="primary"
@@ -1031,9 +1056,66 @@ export function SelectionCard({
                         ))}
                       </div>
                     )}
+                    {fl.factionId === player.id && (() => {
+                      const upg = evaluateFleetUpgrade(fl, state);
+                      if (!upg.option) return null;
+                      const opt = upg.option;
+                      return (
+                        <div className="pt-1.5 border-t border-line/60 flex items-center justify-between gap-2">
+                          <div className="min-w-0 flex flex-col gap-0.5">
+                            <span className="font-mono text-[9px] text-ink-2 inline-flex items-center gap-1 truncate">
+                              <ArrowUpCircle className="size-3 text-ok shrink-0" />
+                              {formatShipTier(fl.upgradeTier)} → {opt.label}
+                              <span className="text-ok">+{opt.deltaHull} HP</span>
+                            </span>
+                            <ResourceCostStrip cost={opt.cost} resources={player.resources} iconSize={10} />
+                          </div>
+                          <Button
+                            size="xs"
+                            variant={upg.canExecuteNow ? 'primary' : 'secondary'}
+                            disabled={!upg.canExecuteNow}
+                            onClick={() =>
+                              onQueueOrder({
+                                kind: 'upgrade_ship',
+                                fleetId: fl.id,
+                                targetDesignId: opt.targetDesignId,
+                              })
+                            }
+                          >
+                            {upg.canExecuteNow ? 'Upgrade' : upg.reason ?? 'Locked'}
+                          </Button>
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })}
+              {(onOpenShipyard || onOpenShipDesigner) && (
+                <div className="flex gap-1.5 pt-0.5">
+                  {onOpenShipyard && (
+                    <Button
+                      size="xs"
+                      variant="accent"
+                      icon={<Hammer className="size-3" />}
+                      className="flex-1 justify-center"
+                      onClick={() => onOpenShipyard(selected[0]?.bodyId ?? undefined, 'build')}
+                    >
+                      Build Ships
+                    </Button>
+                  )}
+                  {onOpenShipDesigner && (
+                    <Button
+                      size="xs"
+                      variant="secondary"
+                      icon={<Rocket className="size-3" />}
+                      className="flex-1 justify-center"
+                      onClick={onOpenShipDesigner}
+                    >
+                      Design
+                    </Button>
+                  )}
+                </div>
+              )}
               <div className="font-mono text-[9.5px] text-ink-3 text-center pt-0.5">
                 RMB Move Anywhere · Shift+RMB Chain Waypoint
               </div>
