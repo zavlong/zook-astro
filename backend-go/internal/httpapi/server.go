@@ -187,6 +187,13 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (*Server, error
 		collector.AttachPostgres(pool, &pgPoolStatAdapter{pool: pool})
 	}
 
+	firebaseProjectID := strings.TrimSpace(cfg.FirebaseProjectID)
+	if firebaseProjectID == "" {
+		if gcpProj := strings.TrimSpace(cfg.GCPProjectID); gcpProj != "" && gcpProj != "zookastro-local" {
+			firebaseProjectID = gcpProj
+		}
+	}
+
 	authSvc := auth.NewService(auth.ServiceConfig{
 		Store:             authStore,
 		AppEnv:            cfg.AppEnv,
@@ -195,9 +202,12 @@ func New(ctx context.Context, cfg config.Config, opts ...Option) (*Server, error
 		SessionTTL:        cfg.SessionTTL,
 		DemoLoginPassword: cfg.DemoLoginPassword,
 		GoogleOAuth: auth.GoogleOAuthConfig{
-			ClientID:     cfg.GoogleOAuthClientID,
-			ClientSecret: cfg.GoogleOAuthClientSecret,
-			RedirectURL:  cfg.GoogleOAuthRedirectURL,
+			ClientID:          cfg.GoogleOAuthClientID,
+			ClientSecret:      cfg.GoogleOAuthClientSecret,
+			KeyLookup:         vault.Get,
+			RedirectURL:       cfg.GoogleOAuthRedirectURL,
+			FirebaseProjectID: firebaseProjectID,
+			AllowDevSimulator: cfg.IsDevelopment(),
 		},
 	})
 

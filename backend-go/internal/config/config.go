@@ -63,12 +63,13 @@ type Config struct {
 	GCPRegion              string
 	AllowedOrigins         []string
 	BaseDomain             string
-	AdminBootstrapEmail    string
-	AdminBootstrapPassword string
-	AdminBootstrapName     string
-	GoogleOAuthClientID    string
+	AdminBootstrapEmail     string
+	AdminBootstrapPassword  string
+	AdminBootstrapName      string
+	FirebaseProjectID       string
+	GoogleOAuthClientID     string
 	GoogleOAuthClientSecret string
-	GoogleOAuthRedirectURL string
+	GoogleOAuthRedirectURL  string
 	StripeSecretKey        string
 	StripeWebhookSecret    string
 	StripePublishableKey   string
@@ -163,6 +164,7 @@ func LoadFromLookup(getenv func(string) string) (Config, error) {
 		AdminBootstrapEmail:     get("ADMIN_BOOTSTRAP_EMAIL", ""),
 		AdminBootstrapPassword:  get("ADMIN_BOOTSTRAP_PASSWORD", ""),
 		AdminBootstrapName:      get("ADMIN_BOOTSTRAP_NAME", "Zook Astro Admin"),
+		FirebaseProjectID:       get("FIREBASE_PROJECT_ID", ""),
 		GoogleOAuthClientID:     get("GOOGLE_OAUTH_CLIENT_ID", ""),
 		GoogleOAuthClientSecret: get("GOOGLE_OAUTH_CLIENT_SECRET", ""),
 		GoogleOAuthRedirectURL:  get("GOOGLE_OAUTH_REDIRECT_URL", ""),

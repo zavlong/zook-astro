@@ -1,4 +1,13 @@
 {
+  "auth": {
+    "providers": {
+      "emailPassword": true,
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Zook Astro",
+        "supportEmail": "zavierlong@gmail.com"
+      }
+    }
+  },
   "hosting": {
     "public": "frontend/dist",
     "ignore": [
@@ -29,6 +38,10 @@
           {
             "key": "Permissions-Policy",
             "value": "geolocation=(), camera=(), microphone=()"
+          },
+          {
+            "key": "Cross-Origin-Opener-Policy",
+            "value": "same-origin-allow-popups"
           }
         ]
       },

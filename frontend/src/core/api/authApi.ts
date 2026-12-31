@@ -1,4 +1,13 @@
-import { apiClient, isUnauthorizedError } from './client';
+import { apiClient, buildApiUrl, isUnauthorizedError } from './client';
+
+export type GoogleAuthMode = 'oauth' | 'firebase' | 'dev_simulator' | 'disabled';
+
+export interface AuthProvidersResponse {
+  passwordEnabled: boolean;
+  googleEnabled: boolean;
+  googleMode: GoogleAuthMode;
+  demoAccountsEnabled: boolean;
+}
 
 export type PlatformRole =
   | 'user'
@@ -89,4 +98,18 @@ export const authApi = {
 
   demoSession: (input: { email?: string; role?: PlatformRole | string } = {}): Promise<AuthResult> =>
     apiClient.post<AuthResult>('/auth/demo-session', input),
+
+  getProviders: (): Promise<AuthProvidersResponse> =>
+    apiClient.get<AuthProvidersResponse>('/auth/providers', { ignoreUnauthorized: true }),
+
+  loginWithFirebaseGoogle: (idToken: string): Promise<AuthResult> =>
+    apiClient.post<AuthResult>('/auth/google/firebase', { idToken }),
+
+  loginWithGoogleDev: (input: { email: string; displayName?: string }): Promise<AuthResult> =>
+    apiClient.post<AuthResult>('/auth/google/dev-login', input),
+
+  getGoogleOAuthStartUrl: (nextPath = '/'): string => {
+    const safeNext = nextPath.startsWith('/') && !nextPath.startsWith('//') ? nextPath : '/';
+    return buildApiUrl('/auth/google/start', { next: safeNext });
+  },
 };

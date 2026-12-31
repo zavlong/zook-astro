@@ -59,6 +59,10 @@ func NewService(cfg ServiceConfig) *Service {
 	if client == nil {
 		client = &http.Client{Timeout: 10 * time.Second}
 	}
+	googleOAuth := cfg.GoogleOAuth
+	if googleOAuth.FirebaseVerifier == nil && strings.TrimSpace(googleOAuth.FirebaseProjectID) != "" {
+		googleOAuth.FirebaseVerifier = NewFirebaseTokenVerifier(strings.TrimSpace(googleOAuth.FirebaseProjectID), client)
+	}
 	return &Service{
 		store:             cfg.Store,
 		appEnv:            appEnv,
@@ -66,7 +70,7 @@ func NewService(cfg ServiceConfig) *Service {
 		cookieDomain:      strings.TrimSpace(cfg.CookieDomain),
 		sessionTTL:        ttl,
 		demoLoginPassword: cfg.DemoLoginPassword,
-		googleOAuth:       cfg.GoogleOAuth,
+		googleOAuth:       googleOAuth,
 		httpClient:        client,
 		nowFn:             nowFn,
 		onDevDelivery:     cfg.OnDevDelivery,

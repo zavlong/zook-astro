@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
+	"time"
 )
 
 // RegisterRoutes wires all Zook Astro authentication endpoints onto a stdlib ServeMux.
@@ -14,6 +16,7 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/auth/logout", s.handleLogout)
 	mux.HandleFunc("POST /api/auth/logout-all", s.handleLogoutAll)
 	mux.HandleFunc("GET /api/auth/me", s.handleMe)
+	mux.HandleFunc("GET /api/auth/providers", s.handleProviders)
 
 	mux.HandleFunc("POST /api/auth/verify-email/request", s.handleVerifyEmailRequest)
 	mux.HandleFunc("POST /api/auth/verify-email/confirm", s.handleVerifyEmailConfirm)
@@ -28,8 +31,14 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 
 	mux.HandleFunc("GET /api/auth/google/start", s.handleGoogleStart)
 	mux.HandleFunc("GET /api/auth/google/callback", s.handleGoogleCallback)
+	mux.HandleFunc("POST /api/auth/google/firebase", s.handleGoogleFirebase)
+	mux.HandleFunc("POST /api/auth/google/dev-login", s.handleGoogleDevLogin)
 
 	mux.HandleFunc("POST /api/auth/demo-session", s.handleDemoSession)
+}
+
+func (s *Service) handleProviders(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.AuthProviders())
 }
 
 func (s *Service) handleSignup(w http.ResponseWriter, r *http.Request) {
@@ -249,12 +258,28 @@ func (s *Service) handleMFADisable(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleGoogleStart(w http.ResponseWriter, r *http.Request) {
-	authURL, _, err := s.StartGoogleOAuth(r.URL.Query().Get("next"))
+	isJSON := r.URL.Query().Get("format") == "json"
+	fallbackRedirect := requestOrigin(r) + "/api/auth/google/callback"
+	authURL, state, err := s.StartGoogleOAuthWithRedirect(r.URL.Query().Get("next"), fallbackRedirect)
 	if err != nil {
-		writeErr(w, http.StatusNotImplemented, "oauth_not_configured", err.Error())
+		if isJSON {
+			writeErr(w, http.StatusNotImplemented, "oauth_not_configured", err.Error())
+			return
+		}
+		http.Redirect(w, r, "/?auth_error=google_oauth_not_configured", http.StatusFound)
 		return
 	}
-	if r.URL.Query().Get("format") == "json" {
+	http.SetCookie(w, &http.Cookie{
+		Name:     oauthStateCookieName,
+		Value:    state,
+		Path:     "/",
+		Domain:   s.cookieDomain,
+		HttpOnly: true,
+		Secure:   shouldUseSecureCookie(s.appEnv, r),
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   600,
+	})
+	if isJSON {
 		writeJSON(w, http.StatusOK, map[string]any{"url": authURL})
 		return
 	}
@@ -262,23 +287,131 @@ func (s *Service) handleGoogleStart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
-	code := r.URL.Query().Get("code")
-	state := r.URL.Query().Get("state")
-	res, nextPath, err := s.HandleGoogleOAuthCallback(r.Context(), code, state)
-	if err != nil {
-		if errors.Is(err, ErrOAuthNotConfigured) {
-			writeErr(w, http.StatusNotImplemented, "oauth_not_configured", err.Error())
+	s.clearOAuthStateCookie(w, r)
+	isJSON := r.URL.Query().Get("format") == "json"
+	fail := func(status int, code, msg string) {
+		if isJSON {
+			writeErr(w, status, code, msg)
 			return
 		}
-		writeErr(w, http.StatusUnauthorized, "oauth_failed", err.Error())
+		http.Redirect(w, r, "/?auth_error="+url.QueryEscape(code), http.StatusFound)
+	}
+
+	if errParam := strings.TrimSpace(r.URL.Query().Get("error")); errParam != "" {
+		fail(http.StatusUnauthorized, "google_oauth_"+errParam, "Google authorization failed")
 		return
 	}
+
+	state := strings.TrimSpace(r.URL.Query().Get("state"))
+	if stateCookie, err := r.Cookie(oauthStateCookieName); err == nil && stateCookie.Value != state {
+		fail(http.StatusUnauthorized, "invalid_oauth_state", ErrInvalidToken.Error())
+		return
+	}
+
+	code := r.URL.Query().Get("code")
+	fallbackRedirect := requestOrigin(r) + "/api/auth/google/callback"
+	res, nextPath, err := s.HandleGoogleOAuthCallbackWithRedirect(r.Context(), code, state, fallbackRedirect)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrOAuthNotConfigured):
+			fail(http.StatusNotImplemented, "google_oauth_not_configured", err.Error())
+		case errors.Is(err, ErrAccountConflictUnverified):
+			fail(http.StatusConflict, "account_conflict_unverified", err.Error())
+		case errors.Is(err, ErrAccountSuspended):
+			fail(http.StatusForbidden, "account_suspended", err.Error())
+		default:
+			fail(http.StatusUnauthorized, "oauth_failed", err.Error())
+		}
+		return
+	}
+
+	if res.MFARequired {
+		if isJSON {
+			writeJSON(w, http.StatusOK, res)
+			return
+		}
+		target := appendQueryParams(sanitizeNextPath(nextPath), url.Values{
+			"mfa_challenge": {res.MFAChallengeToken},
+			"masked_email":  {res.MaskedEmail},
+		})
+		http.Redirect(w, r, target, http.StatusFound)
+		return
+	}
+
 	s.SetSessionCookie(w, r, res.SessionToken)
-	if r.URL.Query().Get("format") == "json" {
+	if isJSON {
 		writeJSON(w, http.StatusOK, map[string]any{"user": res.User, "next": nextPath})
 		return
 	}
-	http.Redirect(w, r, nextPath, http.StatusFound)
+	http.Redirect(w, r, sanitizeNextPath(nextPath), http.StatusFound)
+}
+
+func (s *Service) handleGoogleFirebase(w http.ResponseWriter, r *http.Request) {
+	if s.googleOAuth.FirebaseVerifier == nil {
+		writeErr(w, http.StatusServiceUnavailable, "firebase_auth_unavailable", "Firebase Google Sign-In is not configured")
+		return
+	}
+	var body struct {
+		IDToken string `json:"idToken"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_json", "invalid firebase auth payload")
+		return
+	}
+	rawToken := strings.TrimSpace(body.IDToken)
+	if rawToken == "" {
+		writeErr(w, http.StatusBadRequest, "missing_id_token", "firebase idToken is required")
+		return
+	}
+	res, err := s.LoginWithFirebaseGoogle(r.Context(), rawToken)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrAccountConflictUnverified):
+			writeErr(w, http.StatusConflict, "account_conflict_unverified", err.Error())
+		case errors.Is(err, ErrAccountSuspended):
+			writeErr(w, http.StatusForbidden, "account_suspended", err.Error())
+		default:
+			writeErr(w, http.StatusUnauthorized, "invalid_firebase_token", err.Error())
+		}
+		return
+	}
+	if res.SessionToken != "" {
+		s.SetSessionCookie(w, r, res.SessionToken)
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Service) handleGoogleDevLogin(w http.ResponseWriter, r *http.Request) {
+	if !s.isDevelopment() || !s.googleOAuth.AllowDevSimulator {
+		writeErr(w, http.StatusForbidden, "google_dev_login_disabled", "local Google sign-in simulator is disabled outside development")
+		return
+	}
+	var body struct {
+		Email       string `json:"email"`
+		DisplayName string `json:"displayName"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "bad_json", "invalid google dev-login payload")
+		return
+	}
+	res, err := s.LoginWithGoogleDev(r.Context(), body.Email, body.DisplayName)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrForbiddenInProd):
+			writeErr(w, http.StatusForbidden, "google_dev_login_disabled", err.Error())
+		case errors.Is(err, ErrAccountConflictUnverified):
+			writeErr(w, http.StatusConflict, "account_conflict_unverified", err.Error())
+		case errors.Is(err, ErrAccountSuspended):
+			writeErr(w, http.StatusForbidden, "account_suspended", err.Error())
+		default:
+			writeErr(w, http.StatusBadRequest, "validation_error", err.Error())
+		}
+		return
+	}
+	if res.SessionToken != "" {
+		s.SetSessionCookie(w, r, res.SessionToken)
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Service) handleDemoSession(w http.ResponseWriter, r *http.Request) {
@@ -302,6 +435,63 @@ func (s *Service) handleDemoSession(w http.ResponseWriter, r *http.Request) {
 	}
 	s.SetSessionCookie(w, r, res.SessionToken)
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Service) clearOAuthStateCookie(w http.ResponseWriter, r *http.Request) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     oauthStateCookieName,
+		Value:    "",
+		Path:     "/",
+		Domain:   s.cookieDomain,
+		HttpOnly: true,
+		Secure:   shouldUseSecureCookie(s.appEnv, r),
+		SameSite: http.SameSiteLaxMode,
+		MaxAge:   -1,
+		Expires:  time.Unix(0, 0).UTC(),
+	})
+}
+
+func requestOrigin(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	if proto := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); proto != "" {
+		if idx := strings.IndexByte(proto, ','); idx >= 0 {
+			proto = strings.TrimSpace(proto[:idx])
+		}
+		if proto != "" {
+			scheme = proto
+		}
+	}
+	host := strings.TrimSpace(r.Header.Get("X-Forwarded-Host"))
+	if host == "" {
+		host = strings.TrimSpace(r.Host)
+	}
+	if host == "" {
+		return ""
+	}
+	return scheme + "://" + host
+}
+
+func appendQueryParams(base string, params url.Values) string {
+	u, err := url.Parse(base)
+	if err != nil {
+		return base
+	}
+	q := u.Query()
+	for k, vals := range params {
+		for _, v := range vals {
+			if strings.TrimSpace(v) != "" {
+				q.Set(k, v)
+			}
+		}
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 func decodeJSON(r *http.Request, dst any) error {

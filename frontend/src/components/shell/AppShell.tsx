@@ -6,7 +6,7 @@ import { SpotlightTour, getHelpTour, type HelpTour } from '../../core/help';
 import { useSession } from '../../core/api/useSession';
 import type { ActiveAppMode } from '../../types/astrophysics';
 import { AppCommandBar } from './AppCommandBar';
-import { AuthModal } from './AuthModal';
+import { AuthModal, hasAuthCallbackParams } from './AuthModal';
 import { FpsOverlayPill, GraphicsSettingsModal } from './GraphicsSettingsModal';
 import { SupportDrawer } from './SupportDrawer';
 import { LOCAL_WORKSPACE, type Workspace } from './LobbySwitcher';
@@ -62,7 +62,7 @@ export function AppShell({ activeApp, onNavigate, showUI, onShowUIChange, onOpen
   const { isAuthenticated } = useSession();
   const online = useOnline();
   const mutating = useIsMutating();
-  const [authOpen, setAuthOpen] = useState(false);
+  const [authOpen, setAuthOpen] = useState(() => hasAuthCallbackParams());
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
   const [supportSubject, setSupportSubject] = useState<string | undefined>();

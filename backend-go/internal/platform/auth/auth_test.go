@@ -279,10 +279,11 @@ func TestGoogleOAuthCallbackOffline(t *testing.T) {
 		case "/token":
 			_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "mock-google-at"})
 		case "/userinfo":
-			_ = json.NewEncoder(w).Encode(map[string]string{
-				"sub":   "google-sub-42",
-				"email": "astro@gmail.com",
-				"name":  "Astro Explorer",
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sub":            "google-sub-42",
+				"email":          "astro@gmail.com",
+				"name":           "Astro Explorer",
+				"email_verified": true,
 			})
 		}
 	}))

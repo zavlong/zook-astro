@@ -88,13 +88,30 @@ func TestServerHealthAndUnauthGuards(t *testing.T) {
 	}
 
 	// 4. Public routes work unauthenticated.
-	for _, path := range []string{"/api/settings/capabilities", "/api/settings/theme-defaults", "/api/billing/catalog"} {
+	for _, path := range []string{"/api/settings/capabilities", "/api/settings/theme-defaults", "/api/billing/catalog", "/api/auth/providers"} {
 		req = httptest.NewRequest(http.MethodGet, path, nil)
 		rec = httptest.NewRecorder()
 		srv.Handler().ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET %s = %d, want 200 (body=%s)", path, rec.Code, rec.Body.String())
 		}
+	}
+
+	// 5. Public Google auth endpoints bypass AuthPrefixGuard (not blocked with 401 from prefix guard).
+	req = httptest.NewRequest(http.MethodPost, "/api/auth/google/dev-login", strings.NewReader(`{"email":"gpilot@gmail.com","displayName":"Google Pilot"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/auth/google/dev-login = %d, want 200 (body=%s)", rec.Code, rec.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/api/auth/google/firebase", strings.NewReader(`{"idToken":""}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	srv.Handler().ServeHTTP(rec, req)
+	if rec.Code == http.StatusUnauthorized && strings.Contains(rec.Body.String(), `"authentication required"`) {
+		t.Fatalf("POST /api/auth/google/firebase was unexpectedly blocked by AuthPrefixGuard: %s", rec.Body.String())
 	}
 }
 

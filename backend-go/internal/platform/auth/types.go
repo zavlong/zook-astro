@@ -39,9 +39,18 @@ var (
 	ErrNotFound           = errors.New("not found")
 	ErrInvalidToken       = errors.New("token is invalid or has expired")
 	ErrMFARequired        = errors.New("multi-factor verification required")
-	ErrForbiddenInProd    = errors.New("this endpoint is disabled outside development")
-	ErrOAuthNotConfigured = errors.New("Google OAuth is not configured")
+	ErrForbiddenInProd           = errors.New("this endpoint is disabled outside development")
+	ErrOAuthNotConfigured        = errors.New("Google OAuth is not configured")
+	ErrAccountConflictUnverified = errors.New("an unverified password account already exists for this email; please sign in with your password and verify your email first")
 )
+
+// AuthProvidersResponse describes active authentication modes for the client UI.
+type AuthProvidersResponse struct {
+	PasswordEnabled     bool   `json:"passwordEnabled"`
+	GoogleEnabled       bool   `json:"googleEnabled"`
+	GoogleMode          string `json:"googleMode"`
+	DemoAccountsEnabled bool   `json:"demoAccountsEnabled"`
+}
 
 // User represents a Zook Astro account persisted in `users`.
 type User struct {

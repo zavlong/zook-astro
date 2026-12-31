@@ -150,7 +150,7 @@ jobs:
             --timeout=300 \
             --allow-unauthenticated \
             --set-secrets="SESSION_SECRET=zookastro-session-secret:latest,INTEGRATION_MASTER_KEY=zookastro-vault-master-key:latest,DATABASE_URL=zookastro-${TARGET_ENV}-database-url:latest,MIGRATION_DATABASE_URL=zookastro-${TARGET_ENV}-migration-database-url:latest,ADMIN_BOOTSTRAP_PASSWORD=zookastro-admin-bootstrap-password:latest" \
-            --set-env-vars="^|^APP_ENV=${RUNTIME_APP_ENV}|AUTH_MODE=session|DB_MAX_CONNS=8|DB_MIN_CONNS=1|GCP_PROJECT_ID=${GCP_PROJECT_ID}|GCP_REGION=${GCP_REGION}|APP_DOMAIN=${APP_DOMAIN}|ALLOWED_ORIGINS=${ORIGINS}|ADMIN_BOOTSTRAP_EMAIL=${ADMIN_BOOTSTRAP_EMAIL}|ADMIN_BOOTSTRAP_NAME=${ADMIN_BOOTSTRAP_NAME}|GOOGLE_OAUTH_REDIRECT_URL=https://${FIREBASE_PROJECT_ID}.web.app/api/auth/google/callback" \
+            --set-env-vars="^|^APP_ENV=${RUNTIME_APP_ENV}|AUTH_MODE=session|DB_MAX_CONNS=8|DB_MIN_CONNS=1|GCP_PROJECT_ID=${GCP_PROJECT_ID}|FIREBASE_PROJECT_ID=${FIREBASE_PROJECT_ID}|GCP_REGION=${GCP_REGION}|APP_DOMAIN=${APP_DOMAIN}|ALLOWED_ORIGINS=${ORIGINS}|ADMIN_BOOTSTRAP_EMAIL=${ADMIN_BOOTSTRAP_EMAIL}|ADMIN_BOOTSTRAP_NAME=${ADMIN_BOOTSTRAP_NAME}|GOOGLE_OAUTH_REDIRECT_URL=https://${FIREBASE_PROJECT_ID}.web.app/api/auth/google/callback" \
             --quiet
 
       - name: Build & Deploy Frontend to Firebase Hosting

@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, EyeOff, Lock, ShieldCheck } from 'lucide-react';
 import { Badge, Button, EmptyState, ToastViewport } from '../ui';
-import { AuthModal } from '../shell/AuthModal';
+import { AuthModal, hasAuthCallbackParams } from '../shell/AuthModal';
 import { AppearanceToggle } from '../shell/AppearanceToggle';
 import { AccountMenu } from '../shell/AccountMenu';
 import { BrandMark } from '../shell/AppCommandBar';
@@ -65,7 +65,7 @@ export function AdminLayout({ onExit, renderRoom }: AdminLayoutProps) {
   useNoIndex();
   const { user, isAuthenticated, isLoading } = useSession();
   const [roomId, setRoomId] = useState<AdminRoomId>(readRoomFromHash);
-  const [authOpen, setAuthOpen] = useState(false);
+  const [authOpen, setAuthOpen] = useState(() => hasAuthCallbackParams());
 
   useEffect(() => {
     const onHash = () => setRoomId(readRoomFromHash());
