@@ -101,7 +101,7 @@ export function MapModeDock(props: MapModeDockProps) {
           type="button"
           title={
             props.scaleMode === 'game'
-              ? 'Scale: Game (1 AU = 10☉ · Log Size)'
+              ? 'Scale: Game (√AU · 1 AU = 10☉ · Log Size)'
               : props.scaleMode === 'true'
                 ? 'Scale: True Linear'
                 : 'Scale: Log'
