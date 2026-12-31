@@ -47,6 +47,7 @@ export interface LoadoutRecord {
   config: BiochemistryConfig | Record<string, unknown>;
   organelles: OrganelleInstance[];
   isPublic: boolean;
+  remixCount?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -58,6 +59,73 @@ export interface LoadoutInput {
   organelles: OrganelleInstance[];
   isPublic?: boolean;
   orgId?: string;
+}
+
+export interface PlanetEnvSeed {
+  solvent: string;
+  surfaceTempK: number;
+  pressureAtm: number;
+  gravityG: number;
+  radiation?: number;
+  radiationFlux?: number;
+  [key: string]: unknown;
+}
+
+export interface CellStageSaveRecord {
+  id: string;
+  ownerUserId: string;
+  orgId?: string;
+  name: string;
+  originGalaxyId: string;
+  originPlanetKey: string;
+  planetEnv: PlanetEnvSeed;
+  loadoutId?: string;
+  generation: number;
+  fitnessScore: number;
+  evolutionState: Record<string, unknown>;
+  isPublic: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CellStageSaveInput {
+  name: string;
+  originGalaxyId?: string;
+  originPlanetKey?: string;
+  planetEnv: PlanetEnvSeed;
+  loadoutId?: string;
+  generation?: number;
+  fitnessScore?: number;
+  evolutionState?: Record<string, unknown>;
+  isPublic?: boolean;
+  orgId?: string;
+}
+
+export type ShowcaseKind = 'all' | 'cell_design' | 'molecule' | 'planet' | 'flora' | 'fungi';
+
+export interface ShowcaseItem {
+  id: string;
+  kind: Exclude<ShowcaseKind, 'all'>;
+  itemType?: Exclude<ShowcaseKind, 'all'>;
+  title: string;
+  subtitle?: string;
+  creatorDisplayName: string;
+  rarity?: 'common' | 'uncommon' | 'rare' | 'exotic' | 'legendary';
+  remixCount: number;
+  isPublic: boolean;
+  solvent?: string;
+  publishedAt?: string;
+  updatedAt?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface ShowcaseFilter {
+  kind?: ShowcaseKind;
+  q?: string;
+}
+
+export interface ShowcaseResponse {
+  items: ShowcaseItem[];
 }
 
 export interface MoleculeExportBundle {
@@ -176,4 +244,61 @@ export const cellDesignerApi = {
 
   deleteLoadout: (id: string): Promise<{ ok: boolean }> =>
     apiClient.delete<{ ok: boolean }>(`/celldesigner/loadouts/${encodeURIComponent(id)}`),
+
+  listCellStageSaves: async (): Promise<CellStageSaveRecord[]> => {
+    const res = await apiClient.get<{ saves: CellStageSaveRecord[] }>(
+      '/celldesigner/cell-stage-saves'
+    );
+    return res.saves ?? [];
+  },
+
+  createCellStageSave: async (input: CellStageSaveInput): Promise<CellStageSaveRecord> => {
+    const res = await apiClient.post<{ save: CellStageSaveRecord }>(
+      '/celldesigner/cell-stage-saves',
+      input
+    );
+    return res.save;
+  },
+
+  getCellStageSave: async (id: string): Promise<CellStageSaveRecord> => {
+    const res = await apiClient.get<{ save: CellStageSaveRecord }>(
+      `/celldesigner/cell-stage-saves/${encodeURIComponent(id)}`
+    );
+    return res.save;
+  },
+
+  updateCellStageSave: async (
+    id: string,
+    input: Partial<CellStageSaveInput>
+  ): Promise<CellStageSaveRecord> => {
+    const res = await apiClient.put<{ save: CellStageSaveRecord }>(
+      `/celldesigner/cell-stage-saves/${encodeURIComponent(id)}`,
+      input
+    );
+    return res.save;
+  },
+
+  deleteCellStageSave: (id: string): Promise<{ ok: boolean }> =>
+    apiClient.delete<{ ok: boolean }>(
+      `/celldesigner/cell-stage-saves/${encodeURIComponent(id)}`
+    ),
+
+  listShowcase: async (filter?: ShowcaseFilter): Promise<ShowcaseResponse> => {
+    const res = await apiClient.get<Partial<ShowcaseResponse>>('/celldesigner/showcase', {
+      query: filter
+        ? {
+            kind: filter.kind && filter.kind !== 'all' ? filter.kind : undefined,
+            q: filter.q?.trim() || undefined,
+          }
+        : undefined,
+    });
+    return { items: res.items ?? [] };
+  },
+
+  remixLoadout: async (id: string): Promise<LoadoutRecord> => {
+    const res = await apiClient.post<{ loadout: LoadoutRecord }>(
+      `/celldesigner/loadouts/${encodeURIComponent(id)}/remix`
+    );
+    return res.loadout;
+  },
 };

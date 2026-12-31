@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Compass, Volume2, VolumeX } from 'lucide-react';
+import { ArrowRight, Compass, Sparkles, Volume2, VolumeX } from 'lucide-react';
 import type { ActiveAppMode } from '../../types/astrophysics';
 import { Button, TelemetryStat } from '../ui';
 import { shellCommands } from '../shell/shellEvents';
@@ -92,6 +92,14 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
               <div className="mt-8 flex flex-wrap items-center gap-3">
                 <Button variant="primary" size="lg" iconRight={<ArrowRight />} onClick={() => onSelectApp('galaxy-gen')}>
                   Launch galaxy map
+                </Button>
+                <Button
+                  variant="accent"
+                  size="lg"
+                  icon={<Sparkles />}
+                  onClick={() => shellCommands.openNewGame()}
+                >
+                  New Campaign
                 </Button>
                 <Button
                   variant="secondary"
