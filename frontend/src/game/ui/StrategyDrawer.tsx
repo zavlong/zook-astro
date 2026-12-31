@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   CheckCircle2,
+  Crosshair,
   FlaskConical,
   ListChecks,
   Navigation,
@@ -14,7 +15,6 @@ import { Tabs } from '../../components/ui/Tabs';
 import { cx } from '../../core/utils/cx';
 import { SHIP_CLASSES, TECHS } from '../sim/catalog';
 import { canAfford } from '../sim/economyTick';
-import { canFleetMoveToBody } from '../sim/habitabilityRules';
 import { formatSimDate } from '../sim/tickEngine';
 import type { GameOrderDraft, GameState } from '../sim/types';
 
@@ -23,6 +23,8 @@ export interface StrategyDrawerProps {
   onOpenChange: (open: boolean) => void;
   showHandle: boolean;
   state: GameState;
+  selectedFleetId: string | null;
+  onSelectFleet: (fleetId: string) => void;
   onQueueOrder: (order: GameOrderDraft) => void;
   onCancelOrder: (orderId: string) => void;
   onSelectBody: (bodyId: string) => void;
@@ -35,12 +37,13 @@ export function StrategyDrawer({
   onOpenChange,
   showHandle,
   state,
+  selectedFleetId,
+  onSelectFleet,
   onQueueOrder,
   onCancelOrder,
   onSelectBody,
 }: StrategyDrawerProps) {
   const [tab, setTab] = useState<StrategyTab>('tech');
-  const [fleetTargetById, setFleetTargetById] = useState<Record<string, string>>({});
 
   const player = state.factions.find((f) => f.isPlayer)!;
   const rivals = state.factions.filter((f) => !f.isPlayer);
@@ -250,20 +253,46 @@ export function StrategyDrawer({
 
       {tab === 'fleets' && (
         <div className="flex flex-col gap-2">
+          <p className="text-[10.5px] text-ink-3 px-0.5">
+            Select a fleet here or click its icon on the System Map, then right-click any planet or moon to move.
+          </p>
           {state.fleets.map((fl) => {
             const faction = state.factions.find((f) => f.id === fl.factionId);
             const loc = state.bodies.find((b) => b.id === fl.bodyId);
             const dest = fl.targetBodyId ? state.bodies.find((b) => b.id === fl.targetBodyId) : null;
-            const selectedTarget = fleetTargetById[fl.id] ?? state.bodies[1]?.id ?? state.homeworldId;
-            const targetBody = state.bodies.find((b) => b.id === selectedTarget);
-            const moveOk = targetBody ? canFleetMoveToBody(fl.shipClass, targetBody, 'orbit').allowed : false;
+            const queued = state.pendingOrders.find(
+              (o) => o.kind === 'move_fleet' && o.fleetId === fl.id
+            );
+            const queuedBody =
+              queued && queued.kind === 'move_fleet'
+                ? state.bodies.find((b) => b.id === queued.targetBodyId)
+                : null;
+            const isSelected = fl.id === selectedFleetId;
+            const isPlayerFleet = fl.factionId === player.id;
 
             return (
-              <div key={fl.id} className="rounded-sm border border-line bg-fill-1 p-2 space-y-1">
+              <div
+                key={fl.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => onSelectFleet(fl.id)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onSelectFleet(fl.id);
+                  }
+                }}
+                className={cx(
+                  'rounded-sm border p-2 space-y-1 cursor-pointer transition-colors',
+                  isSelected
+                    ? 'border-accent bg-accent/12 shadow-[0_0_16px_rgba(245,184,76,0.18)]'
+                    : 'border-line bg-fill-1 hover:border-line-strong'
+                )}
+              >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11.5px] font-medium text-ink truncate">{fl.name}</span>
                   <Badge tone={fl.isFtl ? 'signal' : 'neutral'}>
-                    {fl.isFtl ? 'FTL DEEP-SPACE' : SHIP_CLASSES[fl.shipClass].canEnterAtmosphere ? 'ATMO' : 'ZERO-G'}
+                    {fl.isFtl ? 'FTL' : SHIP_CLASSES[fl.shipClass].canEnterAtmosphere ? 'ATMO' : 'ZERO-G'}
                   </Badge>
                 </div>
                 <div className="flex items-center justify-between font-mono text-[9.5px]">
@@ -272,43 +301,44 @@ export function StrategyDrawer({
                     Hull {fl.hull}/{fl.maxHull} · ATK {fl.attack}
                   </span>
                 </div>
-                <div className="text-[10.5px] text-ink-3">
-                  {dest
-                    ? `Transit → ${dest.name} (${fl.transitMonthsRemaining}m)`
-                    : `Orbiting ${loc?.name ?? fl.bodyId}`}
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <span className="text-[10.5px] text-ink-3 truncate">
+                    {dest
+                      ? `Transit → ${dest.name} (${fl.transitMonthsRemaining}m)`
+                      : `Orbiting ${loc?.name ?? fl.bodyId}`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectBody(fl.bodyId);
+                    }}
+                    title={`Focus ${loc?.name ?? 'host body'}`}
+                    className="inline-flex items-center gap-0.5 text-[9.5px] font-mono text-ink-3 hover:text-signal cursor-pointer shrink-0"
+                  >
+                    <Crosshair className="size-3" />
+                    Locate
+                  </button>
                 </div>
-                {fl.factionId === player.id && !fl.targetBodyId && (
-                  <div className="flex items-center gap-1 pt-0.5">
-                    <select
-                      value={selectedTarget}
-                      onChange={(e) =>
-                        setFleetTargetById((prev) => ({ ...prev, [fl.id]: e.target.value }))
-                      }
-                      className="flex-1 h-6 rounded-xs border border-rim bg-fill-2 text-[10.5px] text-ink px-1.5"
+                {queued && queuedBody && (
+                  <div className="flex items-center justify-between gap-1.5 px-1.5 py-1 rounded-xs border border-accent/40 bg-accent/10 font-mono text-[9.5px]">
+                    <span className="text-accent truncate">⇢ Queued → {queuedBody.name}</span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCancelOrder(queued.id);
+                      }}
+                      aria-label="Cancel move order"
+                      className="text-ink-3 hover:text-danger cursor-pointer shrink-0"
                     >
-                      {state.bodies
-                        .filter((b) => b.id !== fl.bodyId)
-                        .map((b) => (
-                          <option key={b.id} value={b.id} className="bg-surface-1 text-ink">
-                            {b.name} orbit
-                          </option>
-                        ))}
-                    </select>
-                    <Button
-                      size="xs"
-                      variant="accent"
-                      disabled={!moveOk}
-                      onClick={() =>
-                        onQueueOrder({
-                          kind: 'move_fleet',
-                          fleetId: fl.id,
-                          targetBodyId: selectedTarget,
-                          arrivalMode: 'orbit',
-                        })
-                      }
-                    >
-                      Move
-                    </Button>
+                      <X className="size-3" />
+                    </button>
+                  </div>
+                )}
+                {isSelected && isPlayerFleet && !dest && !queued && (
+                  <div className="font-mono text-[9.5px] text-accent">
+                    Right-click any planet or moon on the System Map to plot course
                   </div>
                 )}
               </div>

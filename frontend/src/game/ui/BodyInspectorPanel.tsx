@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Cloud, Layers, Orbit, Rocket, ShieldAlert, Waves } from 'lucide-react';
+import { ArrowLeft, Cloud, Layers, Orbit, Rocket, ShieldAlert, Waves } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { GlassDrawer } from '../../components/ui/GlassDrawer';
@@ -34,6 +34,8 @@ export interface BodyInspectorPanelProps {
   selectedOrbitalSlot: number | null;
   onQueueOrder: (order: GameOrderDraft) => void;
   onOpenSurface: () => void;
+  inSurfaceView?: boolean;
+  onExitSurface?: () => void;
 }
 
 type InspectorTab = 'colony' | 'orbital' | 'physics';
@@ -63,6 +65,8 @@ export function BodyInspectorPanel({
   selectedOrbitalSlot,
   onQueueOrder,
   onOpenSurface,
+  inSurfaceView = false,
+  onExitSurface,
 }: BodyInspectorPanelProps) {
   const [tab, setTab] = useState<InspectorTab>('colony');
   const player = state.factions.find((f) => f.isPlayer)!;
@@ -129,9 +133,15 @@ export function BodyInspectorPanel({
       offsetBottom="calc(var(--zk-hud-inset) + 48px)"
       className="[&>span:first-child]:bg-[linear-gradient(180deg,rgb(255_255_255/0.045),transparent_38%),rgb(6_10_18/0.86)]"
       actions={
-        <Button size="xs" variant="secondary" icon={<Layers />} onClick={onOpenSurface}>
-          Surface
-        </Button>
+        inSurfaceView && onExitSurface ? (
+          <Button size="xs" variant="accent" icon={<ArrowLeft />} onClick={onExitSurface} title="Back to System Map (Esc / PageUp)">
+            System
+          </Button>
+        ) : (
+          <Button size="xs" variant="secondary" icon={<Layers />} onClick={onOpenSurface}>
+            Surface
+          </Button>
+        )
       }
       bodyClassName="flex flex-col gap-3"
     >

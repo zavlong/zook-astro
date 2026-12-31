@@ -640,8 +640,8 @@ export function derivePlanetVisualPalette(
   }
 
   // User custom main palette overrides (never alters planetSeed / continents)
-  if (!moon && planet.customPalette) {
-    const cp = planet.customPalette;
+  const cp = moon ? moon.customPalette : planet.customPalette;
+  if (cp) {
     landLowHex = pickHex(cp.landLowHex, landLowHex);
     landHighHex = pickHex(cp.landHighHex, landHighHex);
     oceanDeepHex = pickHex(cp.oceanDeepHex, oceanDeepHex);

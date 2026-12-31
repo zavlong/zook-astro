@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Minimize2 } from 'lucide-react';
 import { cx } from '../core/utils/cx';
+import { canFleetMoveToBody } from './sim/habitabilityRules';
 import { createInitialGameState } from './sim/initialState';
 import { advanceMonth } from './sim/tickEngine';
 import type { GameOrder, GameOrderDraft, GameState, TickMode } from './sim/types';
@@ -24,6 +25,7 @@ export function GameApp() {
   const [selectedCellId, setSelectedCellId] = useState<string | null>(null);
   const [selectedAerostatSlot, setSelectedAerostatSlot] = useState<number | null>(null);
   const [selectedOrbitalSlot, setSelectedOrbitalSlot] = useState<number | null>(null);
+  const [selectedFleetId, setSelectedFleetId] = useState<string | null>(null);
 
   const [strategyOpen, setStrategyOpen] = useState(true);
   const [inspectorOpen, setInspectorOpen] = useState(true);
@@ -58,19 +60,69 @@ export function GameApp() {
     [handleSelectBody]
   );
 
+  // Clear selection if a fleet was destroyed in combat
+  useEffect(() => {
+    if (selectedFleetId && !state.fleets.some((f) => f.id === selectedFleetId)) {
+      setSelectedFleetId(null);
+    }
+  }, [state.fleets, selectedFleetId]);
+
   const handleQueueOrder = useCallback((order: GameOrderDraft) => {
     setState((prev) => {
       const player = prev.factions.find((f) => f.isPlayer)!;
+      // Retargeting a fleet cleanly replaces any existing queued move for that fleet.
+      const filtered =
+        order.kind === 'move_fleet'
+          ? prev.pendingOrders.filter(
+              (o) => !(o.kind === 'move_fleet' && o.fleetId === order.fleetId)
+            )
+          : prev.pendingOrders;
       const newOrder = {
         ...order,
-        id: `ord-${Date.now()}-${prev.pendingOrders.length}`,
+        id: `ord-${Date.now()}-${filtered.length}`,
         factionId: player.id,
       } as GameOrder;
       return {
         ...prev,
-        pendingOrders: [...prev.pendingOrders, newOrder],
+        pendingOrders: [...filtered, newOrder],
       };
     });
+  }, []);
+
+  const handleRightClickBody = useCallback(
+    (bodyId: string) => {
+      if (!selectedFleetId) return;
+      const fleet = state.fleets.find((f) => f.id === selectedFleetId);
+      const player = state.factions.find((f) => f.isPlayer);
+      if (!fleet || !player || fleet.factionId !== player.id || fleet.targetBodyId) return;
+
+      if (bodyId === fleet.bodyId) {
+        setState((prev) => ({
+          ...prev,
+          pendingOrders: prev.pendingOrders.filter(
+            (o) => !(o.kind === 'move_fleet' && o.fleetId === fleet.id)
+          ),
+        }));
+        return;
+      }
+
+      const targetBody = state.bodies.find((b) => b.id === bodyId);
+      if (!targetBody) return;
+      if (!canFleetMoveToBody(fleet.shipClass, targetBody, 'orbit').allowed) return;
+
+      handleQueueOrder({
+        kind: 'move_fleet',
+        fleetId: fleet.id,
+        targetBodyId: bodyId,
+        arrivalMode: 'orbit',
+      });
+    },
+    [selectedFleetId, state.fleets, state.factions, state.bodies, handleQueueOrder]
+  );
+
+  const handleSelectFleetFromSidebar = useCallback((fleetId: string) => {
+    setSelectedFleetId((prev) => (prev === fleetId ? null : fleetId));
+    setCenterView('orrery');
   }, []);
 
   const handleCancelOrder = useCallback((orderId: string) => {
@@ -122,6 +174,7 @@ export function GameApp() {
     setSelectedCellId(null);
     setSelectedAerostatSlot(null);
     setSelectedOrbitalSlot(null);
+    setSelectedFleetId(null);
     setCenterView('orrery');
   }, []);
 
@@ -153,11 +206,20 @@ export function GameApp() {
     return () => cancelAnimationFrame(rafId);
   }, [state.tickMode, isPlaying, speed]);
 
-  // Keyboard shortcuts (Space, 1-3, Tab, U for cinema mode)
+  // Keyboard shortcuts (Space, 1-3, Tab, U cinema mode, Esc/PageUp to exit Surface)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      const hasModal = Boolean(document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]'));
+      if (hasModal) return;
+
+      if (centerView === 'surface' && (e.key === 'Escape' || e.key === 'PageUp')) {
+        e.preventDefault();
+        e.stopPropagation();
+        setCenterView('orrery');
+        return;
+      }
 
       if (e.code === 'Space') {
         e.preventDefault();
@@ -174,11 +236,13 @@ export function GameApp() {
         setCenterView((v) => (v === 'orrery' ? 'surface' : 'orrery'));
       } else if (e.key === 'u' || e.key === 'U') {
         setShowUI((v) => !v);
+      } else if (e.key === 'Escape') {
+        setSelectedFleetId(null);
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [state.tickMode, handleCommitTurn]);
+    window.addEventListener('keydown', onKeyDown, { capture: true });
+    return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
+  }, [centerView, state.tickMode, handleCommitTurn]);
 
   const leftDrawerOpen = showUI && strategyOpen;
   const rightDrawerOpen = showUI && inspectorOpen;
@@ -218,10 +282,14 @@ export function GameApp() {
               speed={speed}
               tickProgress={tickProgress}
               selectedBodyId={selectedBody.id}
+              selectedFleetId={selectedFleetId}
               leftDrawerOpen={leftDrawerOpen}
               rightDrawerOpen={rightDrawerOpen}
               showUI={showUI}
               onSelectBody={handleSelectBody}
+              onSelectFleet={setSelectedFleetId}
+              onRightClickBody={handleRightClickBody}
+              onCancelOrder={handleCancelOrder}
               onOpenBodySurface={handleOpenSurface}
             />
           ) : (
@@ -237,6 +305,7 @@ export function GameApp() {
               onSelectCell={setSelectedCellId}
               onSelectAerostatSlot={setSelectedAerostatSlot}
               onSelectOrbitalSlot={setSelectedOrbitalSlot}
+              onExitSurface={() => setCenterView('orrery')}
             />
           )}
         </div>
@@ -273,9 +342,14 @@ export function GameApp() {
           onOpenChange={setStrategyOpen}
           showHandle={showUI}
           state={state}
+          selectedFleetId={selectedFleetId}
+          onSelectFleet={handleSelectFleetFromSidebar}
           onQueueOrder={handleQueueOrder}
           onCancelOrder={handleCancelOrder}
-          onSelectBody={handleSelectBody}
+          onSelectBody={(bodyId) => {
+            handleSelectBody(bodyId);
+            setCenterView('orrery');
+          }}
         />
 
         <BodyInspectorPanel
@@ -289,6 +363,8 @@ export function GameApp() {
           selectedOrbitalSlot={selectedOrbitalSlot}
           onQueueOrder={handleQueueOrder}
           onOpenSurface={() => setCenterView('surface')}
+          inSurfaceView={centerView === 'surface'}
+          onExitSurface={() => setCenterView('orrery')}
         />
       </main>
 

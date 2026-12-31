@@ -38,7 +38,7 @@ import {
 import type { SelectedMapEntity } from '../../components/stargen/types';
 import { SystemBodyTooltip } from '../../components/stargen/ui/SystemBodyTooltip';
 import { SHIP_CLASSES } from '../sim/catalog';
-import { evaluateBodyAccess } from '../sim/habitabilityRules';
+import { evaluateBodyAccess, canFleetMoveToBody } from '../sim/habitabilityRules';
 import type { GameState, WorldBody } from '../sim/types';
 
 export interface GameSystemOrrery3DProps {
@@ -47,10 +47,14 @@ export interface GameSystemOrrery3DProps {
   speed: 1 | 2 | 4;
   tickProgress: number;
   selectedBodyId: string;
+  selectedFleetId: string | null;
   leftDrawerOpen?: boolean;
   rightDrawerOpen?: boolean;
   showUI?: boolean;
   onSelectBody: (bodyId: string) => void;
+  onSelectFleet: (fleetId: string | null) => void;
+  onRightClickBody: (bodyId: string) => void;
+  onCancelOrder: (orderId: string) => void;
   onOpenBodySurface: (bodyId: string) => void;
 }
 
@@ -100,10 +104,14 @@ export function GameSystemOrrery3D({
   speed,
   tickProgress,
   selectedBodyId,
+  selectedFleetId,
   leftDrawerOpen = false,
   rightDrawerOpen = false,
   showUI = true,
   onSelectBody,
+  onSelectFleet,
+  onRightClickBody,
+  onCancelOrder,
   onOpenBodySurface,
 }: GameSystemOrrery3DProps) {
   const leftInset = leftDrawerOpen ? 'calc(316px + 2 * var(--zk-hud-inset))' : 'var(--zk-hud-inset)';
@@ -262,6 +270,26 @@ export function GameSystemOrrery3D({
       : `p:${b.sourceZoneIdx}:${b.sourceBodyIdx}`;
   }, []);
 
+  const queuedMoveByFleetId = useMemo(() => {
+    const map = new Map<string, { orderId: string; targetBodyId: string }>();
+    for (const o of state.pendingOrders) {
+      if (o.kind === 'move_fleet') {
+        map.set(o.fleetId, { orderId: o.id, targetBodyId: o.targetBodyId });
+      }
+    }
+    return map;
+  }, [state.pendingOrders]);
+
+  const selectedFleet = useMemo(
+    () => (selectedFleetId ? state.fleets.find((f) => f.id === selectedFleetId) ?? null : null),
+    [state.fleets, selectedFleetId]
+  );
+  const selectedFleetIsPlayer = Boolean(selectedFleet && selectedFleet.factionId === player.id);
+  const selectedFleetQueued = selectedFleet ? queuedMoveByFleetId.get(selectedFleet.id) ?? null : null;
+  const selectedFleetQueuedBody = selectedFleetQueued
+    ? state.bodies.find((b) => b.id === selectedFleetQueued.targetBodyId) ?? null
+    : null;
+
   const shipMarkers = useMemo<System3DShipMarker[]>(() => {
     const bodyMap = new Map(state.bodies.map((b) => [b.id, b]));
     const factionMap = new Map(state.factions.map((f) => [f.id, f]));
@@ -277,6 +305,8 @@ export function GameSystemOrrery3D({
     return state.fleets.map((fl) => {
       const originBody = bodyMap.get(fl.bodyId);
       const targetBody = fl.targetBodyId ? bodyMap.get(fl.targetBodyId) : null;
+      const queuedMove = !targetBody ? queuedMoveByFleetId.get(fl.id) : undefined;
+      const queuedBody = queuedMove ? bodyMap.get(queuedMove.targetBodyId) : null;
       const faction = factionMap.get(fl.factionId);
       const idx = slotCursor.get(fl.bodyId) ?? 0;
       if (!targetBody) slotCursor.set(fl.bodyId, idx + 1);
@@ -298,9 +328,29 @@ export function GameSystemOrrery3D({
         slotIndex: idx,
         slotCount: stationedByBody.get(fl.bodyId) ?? 1,
         hullPct: (fl.hull / Math.max(1, fl.maxHull)) * 100,
+        isSelected: fl.id === selectedFleetId,
+        isPlayer: fl.factionId === player.id,
+        queuedTargetBodyKey: queuedBody ? bodyKeyFor(queuedBody) : null,
+        queuedTargetName: queuedBody?.name ?? null,
+        transitTargetName: targetBody?.name ?? null,
+        transitMonthsRemaining: targetBody ? fl.transitMonthsRemaining : undefined,
       };
     });
-  }, [state.fleets, state.bodies, state.factions, tickProgress, bodyKeyFor]);
+  }, [state.fleets, state.bodies, state.factions, tickProgress, bodyKeyFor, queuedMoveByFleetId, selectedFleetId, player.id]);
+
+  // Enhance tooltip when a player fleet is selected and user hovers a valid planet/moon
+  const enrichedHoveredBody = useMemo<HoveredSystemBody | null>(() => {
+    if (!hoveredBody) return null;
+    if (!selectedFleet || !selectedFleetIsPlayer || selectedFleet.targetBodyId) return hoveredBody;
+    if (hoveredBody.kind !== 'planet' && hoveredBody.kind !== 'moon') return hoveredBody;
+    const targetBody = state.bodies.find((b) => b.name === hoveredBody.name);
+    if (!targetBody || targetBody.id === selectedFleet.bodyId) return hoveredBody;
+    if (!canFleetMoveToBody(selectedFleet.shipClass, targetBody, 'orbit').allowed) return hoveredBody;
+    return {
+      ...hoveredBody,
+      badges: [...(hoveredBody.badges ?? []), `Right-click: Send ${selectedFleet.name} here`],
+    };
+  }, [hoveredBody, selectedFleet, selectedFleetIsPlayer, state.bodies]);
 
   // Compact quick-jump pills for key bodies so players can jump camera directly in 3D
   const quickBodies = useMemo(
@@ -324,11 +374,19 @@ export function GameSystemOrrery3D({
         externalSimTimeYears={externalSimTimeYears}
         ships={shipMarkers}
         onSelectShip={(shipId) => {
+          onSelectFleet(shipId === selectedFleetId ? null : shipId);
+        }}
+        onDoubleClickShip={(shipId) => {
           const fl = state.fleets.find((x) => x.id === shipId);
+          onSelectFleet(shipId);
           if (fl) {
             onSelectBody(fl.bodyId);
             setTrackedBodyId(fl.bodyId);
           }
+        }}
+        onRightClickEntity={(ent) => {
+          const hit = findBodyByEntity(ent);
+          if (hit) onRightClickBody(hit.id);
         }}
         showOrbits={showOrbits}
         showBelts={showBelts}
@@ -354,13 +412,13 @@ export function GameSystemOrrery3D({
         onBackendReady={setBackend}
       />
 
-      <SystemBodyTooltip body={hoveredBody} containerRef={containerRef} />
+      <SystemBodyTooltip body={enrichedHoveredBody} containerRef={containerRef} />
 
       {showUI && (
         <>
-          {/* Top-center compact body quick-jump strip clearing open GlassDrawers */}
+          {/* Top-center compact body quick-jump strip + stacked Fleet Command Banner */}
           <div
-            className="pointer-events-none absolute top-[var(--zk-hud-inset)] z-20 flex flex-wrap justify-center gap-1 transition-[left,right] duration-[var(--zk-dur-3)] ease-[var(--zk-ease-out)]"
+            className="pointer-events-none absolute top-[var(--zk-hud-inset)] z-20 flex flex-col items-center gap-1 transition-[left,right] duration-[var(--zk-dur-3)] ease-[var(--zk-ease-out)]"
             style={{ left: leftInset, right: rightInset }}
           >
             <div className="pointer-events-auto zk-overlay-panel p-1 flex flex-wrap justify-center gap-1 max-w-full">
@@ -381,7 +439,16 @@ export function GameSystemOrrery3D({
                       setTrackedBodyId(b.id);
                     }}
                     onDoubleClick={() => onOpenBodySurface(b.id)}
-                    title={`${b.name} — ${access.unlockActLabel} (click to focus 3D, double-click for 3D surface)`}
+                    onContextMenu={(e) => {
+                      if (!selectedFleetIsPlayer || !selectedFleet || selectedFleet.targetBodyId) return;
+                      e.preventDefault();
+                      onRightClickBody(b.id);
+                    }}
+                    title={
+                      selectedFleetIsPlayer && selectedFleet && !selectedFleet.targetBodyId && b.id !== selectedFleet.bodyId
+                        ? `${b.name} — Right-click to send ${selectedFleet.name} here`
+                        : `${b.name} — ${access.unlockActLabel} (click to focus 3D, double-click for 3D surface)`
+                    }
                     className={cx(
                       'h-6 px-1.5 rounded-xs border font-mono text-[9.5px] cursor-pointer transition-colors flex items-center gap-1',
                       active
@@ -400,6 +467,42 @@ export function GameSystemOrrery3D({
                 );
               })}
             </div>
+
+            {selectedFleet && (
+              <div className="pointer-events-auto zk-overlay-panel border-accent/60 px-2.5 py-1 flex flex-wrap items-center justify-center gap-2 text-[10.5px] font-mono shadow-glow-solar">
+                <span className="size-2 rounded-full bg-accent animate-pulse shrink-0" />
+                <span className="font-semibold text-ink">{selectedFleet.name}</span>
+                {selectedFleet.targetBodyId ? (
+                  <span className="text-signal">
+                    In transit ({selectedFleet.transitMonthsRemaining}m left)
+                  </span>
+                ) : selectedFleetQueued && selectedFleetQueuedBody ? (
+                  <>
+                    <span className="text-accent">⇢ {selectedFleetQueuedBody.name} (Queued)</span>
+                    <button
+                      type="button"
+                      onClick={() => onCancelOrder(selectedFleetQueued.orderId)}
+                      className="text-ink-3 hover:text-danger cursor-pointer underline"
+                    >
+                      Cancel
+                    </button>
+                  </>
+                ) : selectedFleetIsPlayer ? (
+                  <span className="text-accent">Right-click any planet or moon to move</span>
+                ) : (
+                  <span className="text-ink-3">Foreign fleet</span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onSelectFleet(null)}
+                  aria-label="Deselect fleet"
+                  title="Deselect fleet (Esc)"
+                  className="text-ink-3 hover:text-ink cursor-pointer"
+                >
+                  <X className="size-3.5" />
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Bottom-left unified 3D Orrery controls + active body pill (never overlaps) */}

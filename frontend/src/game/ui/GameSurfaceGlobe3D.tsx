@@ -10,6 +10,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Cloud,
   Globe,
   Grid,
@@ -70,6 +71,7 @@ export interface GameSurfaceGlobe3DProps {
   onSelectCell: (cellId: string) => void;
   onSelectAerostatSlot: (slotIndex: number) => void;
   onSelectOrbitalSlot: (slotIndex: number) => void;
+  onExitSurface: () => void;
 }
 
 type SurfaceMode = 'globe' | 'map';
@@ -93,6 +95,7 @@ export function GameSurfaceGlobe3D({
   onSelectCell,
   onSelectAerostatSlot,
   onSelectOrbitalSlot,
+  onExitSurface,
 }: GameSurfaceGlobe3DProps) {
   const [surfaceMode, setSurfaceMode] = useState<SurfaceMode>('globe');
   const [displayLayer, setDisplayLayer] = useState<SurfaceDisplayLayer>(0);
@@ -384,6 +387,19 @@ export function GameSurfaceGlobe3D({
             style={{ left: leftInset, right: rightInset }}
           >
             <div className="pointer-events-auto zk-overlay-panel p-1 flex flex-wrap items-center justify-center gap-1 text-[10px] font-mono max-w-full">
+              <button
+                type="button"
+                onClick={onExitSurface}
+                title="Back to System Map (Esc or PageUp)"
+                className="inline-flex items-center gap-1 h-6 px-2 rounded-xs border border-accent/45 bg-accent/15 text-accent hover:bg-accent/25 cursor-pointer transition-colors font-semibold"
+              >
+                <ArrowLeft className="size-3" />
+                <span>System Map</span>
+                <kbd className="ml-0.5 px-1 rounded-[2px] border border-accent/40 text-[8.5px] leading-tight text-accent/90">Esc</kbd>
+              </button>
+
+              <div className="h-3.5 w-px bg-line mx-0.5" />
+
               <div className="inline-flex items-center p-0.5 rounded-xs bg-fill-1 border border-line">
                 <button
                   type="button"

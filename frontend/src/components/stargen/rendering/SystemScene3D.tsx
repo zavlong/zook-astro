@@ -29,6 +29,11 @@ import {
 import { StarMesh3D } from './StarMesh3D';
 import { PlanetNode3D } from './PlanetNode3D';
 import { SystemCameraController } from './SystemCameraController';
+import {
+  type FleetOverlayDomRefs,
+  SystemFleetIconsOverlay,
+  createFleetOverlayDomRefs,
+} from './SystemFleetIconsOverlay';
 import { SystemShips3D } from './SystemShips3D';
 import {
   type CameraRelativeResult,
@@ -63,7 +68,9 @@ export type {
   SystemScene3DProps,
 };
 
-const SystemSceneContent: React.FC<SystemScene3DProps> = ({
+const SystemSceneContent: React.FC<
+  SystemScene3DProps & { fleetDomRefs?: React.MutableRefObject<FleetOverlayDomRefs> }
+> = ({
   systemResult,
   blueprint,
   scaleMode: _scaleMode,
@@ -84,7 +91,10 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
   onTimeDilationChange,
   externalSimTimeYears,
   ships,
+  fleetDomRefs,
   onSelectShip,
+  onDoubleClickShip,
+  onRightClickEntity,
 }) => {
   const { gl, scene: localScene } = useThree();
 
@@ -366,6 +376,7 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
                 onHoverBody={onHoverBody}
                 onSelectEntity={onSelectEntity}
                 onTrackEntity={onTrackEntity}
+                onRightClickEntity={onRightClickEntity}
                 claimInfo={
                   getPlanetClaimInfo ? getPlanetClaimInfo(p.planet, p.zoneIdx, p.bodyIdx) : null
                 }
@@ -387,8 +398,10 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
           blueprint={blueprint}
           originStore={originStore}
           frameBoundsRef={frameBoundsRef}
+          fleetDomRefs={fleetDomRefs}
           onHoverBody={onHoverBody}
           onSelectShip={onSelectShip}
+          onDoubleClickShip={onDoubleClickShip}
         />
       )}
 
@@ -407,21 +420,39 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
 };
 
 export const SystemScene3D: React.FC<SystemScene3DProps> = (props) => {
+  const fleetDomRefs = useRef<FleetOverlayDomRefs>(createFleetOverlayDomRefs());
+
   return (
-    <WebGPUCanvas
-      className="w-full h-full absolute inset-0"
-      camera={{
-        position: [0, 0, 0],
-        fov: 46,
-        near: 0.05,
-        far: 5000,
+    <div
+      className="relative w-full h-full"
+      onContextMenu={(e) => {
+        if (props.onRightClickEntity) e.preventDefault();
       }}
-      dpr={[1, 1.5]}
-      antialias
-      powerPreference="high-performance"
-      onBackendReady={props.onBackendReady}
     >
-      <SystemSceneContent {...props} />
-    </WebGPUCanvas>
+      <WebGPUCanvas
+        className="w-full h-full absolute inset-0"
+        camera={{
+          position: [0, 0, 0],
+          fov: 46,
+          near: 0.05,
+          far: 5000,
+        }}
+        dpr={[1, 1.5]}
+        antialias
+        powerPreference="high-performance"
+        onBackendReady={props.onBackendReady}
+      >
+        <SystemSceneContent {...props} fleetDomRefs={fleetDomRefs} />
+      </WebGPUCanvas>
+      {props.ships && props.ships.length > 0 && (
+        <SystemFleetIconsOverlay
+          ships={props.ships}
+          domRefs={fleetDomRefs}
+          onHoverBody={props.onHoverBody}
+          onSelectShip={props.onSelectShip}
+          onDoubleClickShip={props.onDoubleClickShip}
+        />
+      )}
+    </div>
   );
 };

@@ -6,10 +6,18 @@ import { preloadCustomSurfaceMaps } from '../core/rendering/webgpu/planetGen/cus
 import '../index.css';
 import { GameApp } from './GameApp';
 
-// Eagerly decode Earth's pre-programmed heightmap so the 3D/2D surface opens instantly.
+// Eagerly decode Earth, Mars, and Moon pre-programmed heightmaps so Act I worlds open instantly.
 void preloadCustomSurfaceMaps({
   heightmapUrl: '/assets/planets/earth_heightmap.jpg',
   seaLevel: 0.556,
+});
+void preloadCustomSurfaceMaps({
+  heightmapUrl: '/assets/planets/mars_heightmap.jpg',
+  seaLevel: 0,
+});
+void preloadCustomSurfaceMaps({
+  heightmapUrl: '/assets/planets/moon_heightmap.jpg',
+  seaLevel: 0,
 });
 
 const rootEl = document.getElementById('root');

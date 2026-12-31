@@ -124,6 +124,16 @@ export interface RealisticMoon {
     cloudsUrl?: string;
     lonOffsetDeg?: number;
   } | null;
+  customPalette?: {
+    oceanDeepHex?: string;
+    oceanShallowHex?: string;
+    landLowHex?: string;
+    landHighHex?: string;
+    floraHex?: string;
+    iceHex?: string;
+    cloudHex?: string;
+    atmoHex?: string;
+  } | null;
 }
 
 export interface RealisticBinarySplit {

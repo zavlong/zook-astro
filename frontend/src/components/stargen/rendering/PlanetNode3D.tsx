@@ -83,6 +83,7 @@ export const PlanetNode3D: React.FC<{
   onHoverBody: (body: HoveredSystemBody | null) => void;
   onSelectEntity: (entity: SelectedMapEntity) => void;
   onTrackEntity: (entity: SelectedMapEntity) => void;
+  onRightClickEntity?: (entity: SelectedMapEntity) => void;
   claimInfo?: PlanetClaimInfo | null;
   getMoonClaimInfo?: (moonIdx: number) => PlanetClaimInfo | null;
 }> = ({
@@ -101,6 +102,7 @@ export const PlanetNode3D: React.FC<{
   onHoverBody,
   onSelectEntity,
   onTrackEntity,
+  onRightClickEntity,
   claimInfo = null,
   getMoonClaimInfo,
 }) => {
@@ -563,6 +565,12 @@ export const PlanetNode3D: React.FC<{
     onPointerDown: (e: { stopPropagation: () => void; clientX: number; clientY: number }) => { e.stopPropagation(); planetPicking.handlePointerDown(e as never, ent); },
     onPointerUp: (e: { stopPropagation: () => void; clientX: number; clientY: number }) => { e.stopPropagation(); planetPicking.handlePointerUp(e as never, ent); },
     onDoubleClick: (e: { stopPropagation: () => void }) => { e.stopPropagation(); planetPicking.handleDoubleClick(e as never, ent); },
+    onContextMenu: (e: { stopPropagation: () => void; delta?: number; nativeEvent?: MouseEvent }) => {
+      if (!onRightClickEntity) return;
+      e.stopPropagation();
+      e.nativeEvent?.preventDefault?.();
+      if ((e.delta ?? 0) <= 10) onRightClickEntity(ent);
+    },
   };
   const orbitColor = isSelected
     ? '#e3a849'
@@ -692,6 +700,7 @@ export const PlanetNode3D: React.FC<{
           onHoverBody={onHoverBody}
           onSelectEntity={onSelectEntity}
           onTrackEntity={onTrackEntity}
+          onRightClickEntity={onRightClickEntity}
           claimInfo={getMoonClaimInfo ? getMoonClaimInfo(m.moonIdx) : null}
         />
       ))}

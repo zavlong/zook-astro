@@ -23,6 +23,7 @@ import { SHIP_PICK_GEO } from './shipGeometries';
 import { ShipGeometryBody } from './ShipGeometryBody';
 import { deriveStationVisualProfile, type StationVisualProfile } from './stationArchitectureProfile';
 import { useStationMaterials } from './stationMaterials';
+import { type FleetOverlayDomRefs, projectFleetIconToDom } from './SystemFleetIconsOverlay';
 import type { HoveredSystemBody, System3DShipMarker } from './systemSceneShared';
 
 export interface SystemShips3DProps {
@@ -30,8 +31,10 @@ export interface SystemShips3DProps {
   blueprint: System3DBlueprint;
   originStore: OrreryOriginStore;
   frameBoundsRef: React.MutableRefObject<OrreryFrameBounds>;
+  fleetDomRefs?: React.MutableRefObject<FleetOverlayDomRefs>;
   onHoverBody: (body: HoveredSystemBody | null) => void;
   onSelectShip?: (shipId: string) => void;
+  onDoubleClickShip?: (shipId: string) => void;
 }
 
 interface HostGeomInfo {
@@ -78,17 +81,22 @@ const SHIP_PICK_MAT = new THREE.MeshBasicMaterial({
   colorWrite: false,
 });
 
+const SELECT_RING_GEO = new THREE.RingGeometry(1.65, 2.05, 32);
+
 const ShipNode3D: React.FC<{
   ship: System3DShipMarker;
   hostGeom: HostGeomInfo;
   originStore: OrreryOriginStore;
   frameBoundsRef: React.MutableRefObject<OrreryFrameBounds>;
+  fleetDomRefs?: React.MutableRefObject<FleetOverlayDomRefs>;
   onHoverBody: (body: HoveredSystemBody | null) => void;
   onSelectShip?: (shipId: string) => void;
-}> = ({ ship, hostGeom, originStore, frameBoundsRef, onHoverBody, onSelectShip }) => {
+  onDoubleClickShip?: (shipId: string) => void;
+}> = ({ ship, hostGeom, originStore, frameBoundsRef, fleetDomRefs, onHoverBody, onSelectShip, onDoubleClickShip }) => {
   const groupRef = useRef<THREE.Group | null>(null);
   const ringARef = useRef<THREE.Group | null>(null);
   const ringBRef = useRef<THREE.Group | null>(null);
+  const selRingRef = useRef<THREE.Mesh | null>(null);
 
   const tmpOriginRel = useRef<CameraRelativeResult>({ dx: 0, dy: 0, dz: 0, distance: 0 });
   const tmpTargetRel = useRef<CameraRelativeResult>({ dx: 0, dy: 0, dz: 0, distance: 0 });
@@ -112,11 +120,45 @@ const ShipNode3D: React.FC<{
     return new THREE.Line(geo, mats.orbitLineMat);
   }, [mats.orbitLineMat]);
 
+  const queuedArcMat = useMemo(
+    () =>
+      new THREE.LineBasicMaterial({
+        color: '#f5b84c',
+        transparent: true,
+        opacity: 0.92,
+      }),
+    []
+  );
+
+  // Use LineSegments of alternating dash pairs (LineDashedMaterial crashes r174 WebGPU).
+  const queuedArcLine = useMemo(() => {
+    const geo = new THREE.BufferGeometry();
+    // ARC_SAMPLES segments -> every 2nd segment drawn (ARC_SAMPLES * 2 vertices max)
+    const positions = new Float32Array(ARC_SAMPLES * 2 * 3);
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    return new THREE.LineSegments(geo, queuedArcMat);
+  }, [queuedArcMat]);
+
+  const selRingMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: '#f5b84c',
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    []
+  );
+
   useEffect(() => {
     return () => {
       arcLine.geometry.dispose();
+      queuedArcLine.geometry.dispose();
+      queuedArcMat.dispose();
+      selRingMat.dispose();
     };
-  }, [arcLine]);
+  }, [arcLine, queuedArcLine, queuedArcMat, selRingMat]);
 
   // Clear orbital parking radius strictly outside host planet atmosphere, rings & station
   const shipOrbitR = useMemo(() => {
@@ -128,7 +170,7 @@ const ShipNode3D: React.FC<{
   const closeScale = hostGeom.radius * getClassScaleFactor(ship.shipClassId);
 
   // Update position & real star-direction TSL lighting in priority 2
-  useFrame(({ camera, clock }, delta) => {
+  useFrame(({ camera, clock, size }, delta) => {
     const grp = groupRef.current;
     if (!grp) return;
     const dt = Math.min(delta, 0.05);
@@ -137,6 +179,7 @@ const ShipNode3D: React.FC<{
     if (!originW) {
       grp.visible = false;
       arcLine.visible = false;
+      queuedArcLine.visible = false;
       return;
     }
 
@@ -217,11 +260,74 @@ const ShipNode3D: React.FC<{
       shipWorldZ = originW.z + oz;
     }
 
+    // Dashed preview trajectory arc for queued move orders (right-click destination)
+    if (!ship.targetBodyKey && ship.queuedTargetBodyKey) {
+      const qTargetW = originStore.getBodyWorldPos(ship.queuedTargetBodyKey);
+      if (qTargetW) {
+        const tRel = computeCameraRelativeF64(qTargetW, camW, tmpTargetRel.current);
+        p0.current.copy(grp.position);
+        p2.current.set(tRel.dx, tRel.dy, tRel.dz);
+        const span = p0.current.distanceTo(p2.current);
+        p1.current.addVectors(p0.current, p2.current).multiplyScalar(0.5);
+        p1.current.y += Math.max(0.8, span * 0.18);
+        const qAttr = queuedArcLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+        const evalBez = (u: number, out: THREE.Vector3) => {
+          const inv = 1 - u;
+          out.set(
+            inv * inv * p0.current.x + 2 * inv * u * p1.current.x + u * u * p2.current.x,
+            inv * inv * p0.current.y + 2 * inv * u * p1.current.y + u * u * p2.current.y,
+            inv * inv * p0.current.z + 2 * inv * u * p1.current.z + u * u * p2.current.z
+          );
+        };
+        let vertIdx = 0;
+        const aPt = pos.current;
+        const bPt = nextPos.current;
+        for (let i = 0; i < ARC_SAMPLES; i += 2) {
+          const u0 = i / ARC_SAMPLES;
+          const u1 = Math.min(1, (i + 1.15) / ARC_SAMPLES);
+          evalBez(u0, aPt);
+          evalBez(u1, bPt);
+          qAttr.setXYZ(vertIdx++, aPt.x, aPt.y, aPt.z);
+          qAttr.setXYZ(vertIdx++, bPt.x, bPt.y, bPt.z);
+        }
+        qAttr.needsUpdate = true;
+        queuedArcLine.geometry.setDrawRange(0, vertIdx);
+        queuedArcLine.visible = true;
+      } else {
+        queuedArcLine.visible = false;
+      }
+    } else {
+      queuedArcLine.visible = false;
+    }
+
     // Proportional close-up scale matching OrbitalStation3D, with subtle far-zoom floor
     const camDist = grp.position.distanceTo(camera.position);
     const scale = Math.max(closeScale, Math.min(closeScale * 2.8, camDist * 0.0055));
     grp.scale.setScalar(scale);
     grp.visible = true;
+
+    if (selRingRef.current) {
+      selRingRef.current.visible = Boolean(ship.isSelected);
+      if (ship.isSelected) {
+        selRingRef.current.lookAt(camera.position);
+        const sPulse = 1.0 + Math.sin(clock.elapsedTime * 5.0) * 0.1;
+        selRingRef.current.scale.setScalar(sPulse);
+        selRingMat.opacity = 0.55 + Math.sin(clock.elapsedTime * 5.0) * 0.3;
+      }
+    }
+
+    if (fleetDomRefs) {
+      projectFleetIconToDom(
+        fleetDomRefs.current,
+        ship.id,
+        grp.position,
+        camera,
+        size,
+        ship.slotIndex,
+        ship.slotCount,
+        Boolean(ship.targetBodyKey)
+      );
+    }
 
     // Real star-direction TSL lighting matching OrbitalStation3D
     const starW = originStore.getBodyWorldPos('s:0');
@@ -262,6 +368,7 @@ const ShipNode3D: React.FC<{
   return (
     <>
       <primitive object={arcLine} />
+      <primitive object={queuedArcLine} />
       <group ref={groupRef} renderOrder={7}>
         <ShipGeometryBody
           shipClassId={ship.shipClassId}
@@ -269,6 +376,13 @@ const ShipNode3D: React.FC<{
           inTransit={Boolean(ship.targetBodyKey)}
           ringARef={ringARef}
           ringBRef={ringBRef}
+        />
+        <mesh
+          ref={selRingRef}
+          geometry={SELECT_RING_GEO}
+          material={selRingMat}
+          visible={false}
+          raycast={() => null}
         />
         <mesh
           geometry={SHIP_PICK_GEO}
@@ -282,6 +396,10 @@ const ShipNode3D: React.FC<{
             e.stopPropagation();
             onSelectShip?.(ship.id);
           }}
+          onDoubleClick={(e) => {
+            e.stopPropagation();
+            onDoubleClickShip?.(ship.id);
+          }}
         />
       </group>
     </>
@@ -293,8 +411,10 @@ export const SystemShips3D: React.FC<SystemShips3DProps> = ({
   blueprint,
   originStore,
   frameBoundsRef,
+  fleetDomRefs,
   onHoverBody,
   onSelectShip,
+  onDoubleClickShip,
 }) => {
   const bodyGeomMap = useMemo(() => {
     const map = new Map<string, HostGeomInfo>();
@@ -328,8 +448,10 @@ export const SystemShips3D: React.FC<SystemShips3DProps> = ({
           hostGeom={bodyGeomMap.get(ship.originBodyKey) ?? fallbackGeom}
           originStore={originStore}
           frameBoundsRef={frameBoundsRef}
+          fleetDomRefs={fleetDomRefs}
           onHoverBody={onHoverBody}
           onSelectShip={onSelectShip}
+          onDoubleClickShip={onDoubleClickShip}
         />
       ))}
     </group>

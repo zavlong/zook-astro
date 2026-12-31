@@ -201,6 +201,16 @@ export function buildSolSystemModel(): RealisticStarSystemResult {
           rotationHours: 655.7,
           spinState: 'Tidally Locked',
           axialTiltDeg: 1.54,
+          customSurfaceMaps: {
+            heightmapUrl: '/assets/planets/moon_heightmap.jpg',
+            seaLevel: 0,
+          },
+          customPalette: {
+            landLowHex: '#52555c',
+            landHighHex: '#c4c7ce',
+            iceHex: '#dbe4f0',
+            atmoHex: '#8fa3bf',
+          },
         },
       ],
       orbitalPeriodDays: 365.25,
@@ -262,6 +272,17 @@ export function buildSolSystemModel(): RealisticStarSystemResult {
       spinState: 'Prograde',
       axialTiltDeg: 25.19,
       magneticField: { ...makeEmptyMagneticField(), hasActiveDynamo: false, surfaceFieldGauss: 0.001, shieldingEfficiencyPct: 10, radiationLevel: 'High' },
+      customSurfaceMaps: {
+        heightmapUrl: '/assets/planets/mars_heightmap.jpg',
+        seaLevel: 0,
+      },
+      customPalette: {
+        landLowHex: '#8b4328',
+        landHighHex: '#d57e4d',
+        iceHex: '#f0f3f7',
+        cloudHex: '#f2d9c2',
+        atmoHex: '#e28d5b',
+      },
     },
     {
       kind: 'planet',

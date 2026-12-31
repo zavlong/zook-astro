@@ -22,10 +22,12 @@ import {
   createTSLPlanetAtmosphereMaterial,
   derivePlanetVisualPalette,
   encodeRuralIntensity,
+  getLoadedCustomAlbedoTexture,
   queryPlanetPointsBatchGpu,
   resolveColonyCityPlacementMode,
   resolveColonyEconomyProfile,
   resolveColonySettlementGpu,
+  useCustomSurfaceMapsVersion,
 } from '../../../core/rendering/webgpu';
 import { useRendererPlanetAtlas } from './orrerySurfaceSource';
 import type { RealisticPlanetBody, RealisticPlanetaryZone } from '../../../core/data/starSystemData';
@@ -77,6 +79,7 @@ export const MoonNode3D: React.FC<{
   onHoverBody: (body: HoveredSystemBody | null) => void;
   onSelectEntity: (entity: SelectedMapEntity) => void;
   onTrackEntity: (entity: SelectedMapEntity) => void;
+  onRightClickEntity?: (entity: SelectedMapEntity) => void;
   claimInfo?: PlanetClaimInfo | null;
 }> = ({
   m,
@@ -97,6 +100,7 @@ export const MoonNode3D: React.FC<{
   onHoverBody,
   onSelectEntity,
   onTrackEntity,
+  onRightClickEntity,
   claimInfo = null,
 }) => {
   const orbitLineRef = useRef<THREE.LineSegments | null>(null);
@@ -131,6 +135,12 @@ export const MoonNode3D: React.FC<{
   const rendererAtlas = useRendererPlanetAtlas();
   const tilesBakedKeyRef = useRef<string>('');
   const bakedLayersRef = useRef<[number, number, number, number, number, number] | null>(null);
+  const customMaps = m.moon.customSurfaceMaps ?? null;
+  const customMapsVer = useCustomSurfaceMapsVersion(customMaps);
+  const customAlbedoTex = useMemo(
+    () => (customMaps?.albedoUrl ? getLoadedCustomAlbedoTexture(customMaps.albedoUrl) : null),
+    [customMaps?.albedoUrl, customMapsVer]
+  );
 
   const bodyParamsAndPalette = useMemo(
     () => ({
@@ -175,8 +185,9 @@ export const MoonNode3D: React.FC<{
       lightDir: new THREE.Vector3(1, 0.2, 0),
       opacity: 1.0,
       simplified: 0.0,
+      customAlbedoTexture: customAlbedoTex,
     });
-  }, [rendererAtlas, parentPlanet, m.moon, m.baseColorHex, zone, stars]);
+  }, [rendererAtlas, parentPlanet, m.moon, m.baseColorHex, zone, stars, customAlbedoTex]);
 
   const hasCloudShell =
     !bodyParamsAndPalette.palette.isNoSurface &&
@@ -216,6 +227,20 @@ export const MoonNode3D: React.FC<{
   useEffect(() => () => cloudAtlasHandle?.dispose(), [cloudAtlasHandle]);
 
   useEffect(() => () => atlasHandle?.dispose(), [atlasHandle]);
+
+  useEffect(() => {
+    if (!rendererAtlas || !customMaps?.heightmapUrl || customMapsVer <= 0) return;
+    const ensured = rendererAtlas.ensureBodyRootTiles(parentPlanet, m.moon, zone, stars, {
+      pin: false,
+      force: true,
+    });
+    if (atlasHandle) {
+      atlasHandle.applyAtlasLayers(ensured.layers, ensured.params, ensured.palette);
+      cloudAtlasHandle?.applyAtlasLayers?.(ensured.layers, ensured.params, ensured.palette);
+      tilesBakedKeyRef.current = bodyTileKey;
+      bakedLayersRef.current = ensured.layers;
+    }
+  }, [rendererAtlas, atlasHandle, cloudAtlasHandle, customMaps?.heightmapUrl, customMapsVer, parentPlanet, m.moon, zone, stars, bodyTileKey]);
 
   useEffect(() => {
     if (!rendererAtlas || !isTracked) return;
@@ -540,6 +565,12 @@ export const MoonNode3D: React.FC<{
             e.stopPropagation();
             onTrackEntity(mEnt);
           }}
+          onContextMenu={(e) => {
+            if (!onRightClickEntity) return;
+            e.stopPropagation();
+            e.nativeEvent?.preventDefault?.();
+            if ((e.delta ?? 0) <= 10) onRightClickEntity(mEnt);
+          }}
         />
         {(cloudAtlasHandle ?? cloudFallbackHandle) && (
           <mesh
@@ -572,6 +603,12 @@ export const MoonNode3D: React.FC<{
           onDoubleClick={(e) => {
             e.stopPropagation();
             onTrackEntity(mEnt);
+          }}
+          onContextMenu={(e) => {
+            if (!onRightClickEntity) return;
+            e.stopPropagation();
+            e.nativeEvent?.preventDefault?.();
+            if ((e.delta ?? 0) <= 10) onRightClickEntity(mEnt);
           }}
         >
           <meshBasicMaterial transparent opacity={0} colorWrite={false} depthWrite={false} />

@@ -36,6 +36,12 @@ export interface System3DShipMarker {
   slotIndex: number;
   slotCount: number;
   hullPct: number;
+  isSelected?: boolean;
+  isPlayer?: boolean;
+  queuedTargetBodyKey?: string | null;
+  queuedTargetName?: string | null;
+  transitTargetName?: string | null;
+  transitMonthsRemaining?: number;
 }
 
 export interface HoveredSystemBody {
@@ -89,6 +95,8 @@ export interface SystemScene3DProps {
   /** Optional 3D fleet ship markers rendered in orbit or along transit arcs. */
   ships?: readonly System3DShipMarker[];
   onSelectShip?: (shipId: string) => void;
+  onDoubleClickShip?: (shipId: string) => void;
+  onRightClickEntity?: (entity: SelectedMapEntity) => void;
 }
 
 export const UNIT_SPHERE_PLANET = new THREE.SphereGeometry(1, 64, 48);
