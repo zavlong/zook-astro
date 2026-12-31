@@ -12,28 +12,22 @@ import {
   buildPlanetParamsForBody,
   derivePlanetVisualPalette,
   getLoadedCustomHeightmap,
-  type ColonyCitySite,
   type GlobeVoronoiSiteData,
 } from '../../core/rendering/webgpu/planetGen';
 import type { RealisticPlanetBody } from '../../core/data/starSystemData';
 import type { SurfaceDisplayLayer } from '../../components/stargen/surface/data/surfaceDisplayState';
-import type { GlobeBadgeOverride } from '../../components/stargen/surface/rendering/SurfaceGlobeCityOverlay';
 import {
   SurfaceGlobe3D,
   type SurfaceGlobeLightingPreset,
 } from '../../components/stargen/surface/rendering/SurfaceGlobe3D';
-import { DISTRICTS } from '../sim/catalog';
 import { getEarthLandmassIdAtLatLon, isEarthLandAtLatLon } from '../sim/earthLandMask';
-import type { DistrictType, GameState, WorldBody } from '../sim/types';
+import type { GameState, WorldBody } from '../sim/types';
 import { findVoronoiCellAtLatLon } from '../sim/voronoiGen';
+import {
+  buildGameSurfaceCitiesAndRoads,
+  districtToSurfaceZoneKind,
+} from './gameSurfaceRoads';
 import { VoronoiMap2DOverlay } from './VoronoiMap2DOverlay';
-
-function districtToRuralKind(d: DistrictType | null): 0 | 1 | 2 | 3 {
-  if (d === 'agriculture') return 1;
-  if (d === 'extraction' || d === 'deep_mining') return 2;
-  if (d === 'energy') return 3;
-  return 0;
-}
 
 export interface GameSurfaceGlobe3DProps {
   state: GameState;
@@ -111,54 +105,24 @@ export function GameSurfaceGlobe3D({
     return s;
   }, [state.pendingOrders, body.id]);
 
-  // Active cells with circular SVG district icon badges (zero [PORT]/[MINE] text pills!)
-  const { citySites, badgeByIndex } = useMemo(() => {
-    if (body.isGasOrIceGiant || body.voronoiCells.length === 0) {
-      return { citySites: [] as ColonyCitySite[], badgeByIndex: [] as GlobeBadgeOverride[] };
-    }
-    const activeCells = body.voronoiCells.filter(
-      (c) =>
-        c.ownerFactionId ||
-        c.district ||
-        c.construction ||
-        c.id === selectedCellId ||
-        queuedCellIds.has(c.id)
-    );
-    const list = activeCells.length > 0 ? activeCells : body.voronoiCells.filter((c) => !c.isOcean).slice(0, 6);
-    const sites: ColonyCitySite[] = [];
-    const badges: GlobeBadgeOverride[] = [];
+  const planetRadiusM = useMemo(
+    () => Math.max(120_000, Math.round((source.moon?.radiusEarth ?? source.planet.radiusEarth ?? 1) * 637_100)),
+    [source.moon?.radiusEarth, source.planet.radiusEarth]
+  );
 
-    for (const c of list) {
-      const district = c.district ?? c.construction?.item ?? undefined;
-      const districtLabel = district ? DISTRICTS[district].label : undefined;
-      const owner = c.ownerFactionId ? factionById[c.ownerFactionId] : null;
-      const isSel = c.id === selectedCellId;
-      const isPureRural = districtToRuralKind(c.district) > 0;
-      const coreRadius = isPureRural ? 0.006 : c.district ? 0.024 : 0.012;
-      const suburbRadius = isPureRural ? 0.011 : c.district ? 0.044 : 0.022;
-
-      sites.push({
-        dir: c.dir,
-        lat: c.lat,
-        lon: c.lon,
-        coreRadius,
-        suburbRadius,
-        radiusRad: suburbRadius,
-        seed: c.siteIndex + planetParams.planetSeed,
-        isDomed: !body.isHomeworld || body.pressureBar < 0.25,
-        hasSpaceport: false, // rendered via circular SVG district badge instead of double pin
-        spaceportPos: c.dir,
-        name: districtLabel ? `${c.name} · ${districtLabel}` : c.name,
-        population: c.district ? 65_000_000 : 1_500_000,
-      });
-      badges.push({
-        district,
-        colorHex: isSel ? '#f5b84c' : owner?.colorHex ?? '#58c4ff',
-        label: districtLabel ? `${c.name} · ${districtLabel}` : c.name,
-      });
-    }
-    return { citySites: sites, badgeByIndex: badges };
-  }, [body, selectedCellId, queuedCellIds, factionById, planetParams.planetSeed]);
+  // Active city sites, circular SVG badges, inter-city continental highways & local city roads
+  const { citySites, badgeByIndex, roadSegments, interCityRoadCount } = useMemo(
+    () =>
+      buildGameSurfaceCitiesAndRoads({
+        body,
+        factionById,
+        selectedCellId,
+        queuedCellIds,
+        planetSeed: planetParams.planetSeed,
+        planetRadiusM,
+      }),
+    [body, factionById, selectedCellId, queuedCellIds, planetParams.planetSeed, planetRadiusM]
+  );
 
   const voronoiSites = useMemo<GlobeVoronoiSiteData[]>(() => {
     if (body.isGasOrIceGiant || body.voronoiCells.length === 0) return [];
@@ -187,7 +151,7 @@ export function GameSurfaceGlobe3D({
         landmassId: c.landmassId,
         colorHex,
         state: stateCode,
-        ruralKind: districtToRuralKind(c.district),
+        ruralKind: districtToSurfaceZoneKind(c.district),
       };
     });
   }, [body.isGasOrIceGiant, body.voronoiCells, selectedCellId, hoveredCellId, queuedCellIds, factionById, player.colorHex]);
@@ -317,6 +281,9 @@ export function GameSurfaceGlobe3D({
           colonyPhenotypeId="humanoid"
           empireColor={primaryOwnerColor}
           citySites={citySites}
+          roadSegments={roadSegments}
+          interCityRoadCount={interCityRoadCount}
+          planetRadiusM={planetRadiusM}
           voronoiSites={voronoiSites}
           showVoronoiBorders={showVoronoi}
           useEarthRegions={isEarth}
@@ -346,6 +313,9 @@ export function GameSurfaceGlobe3D({
               colonyPhenotypeId="humanoid"
               empireColor={primaryOwnerColor}
               citySites={citySites}
+              roadSegments={roadSegments}
+              interCityRoadCount={interCityRoadCount}
+              planetRadiusM={planetRadiusM}
               disableGlobalRural
               onClick={handleMapClick}
               onMouseMove={handleMapMove}

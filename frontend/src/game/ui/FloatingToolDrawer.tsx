@@ -98,7 +98,10 @@ export function FloatingToolDrawer({
   return (
     <aside
       aria-label={TOOL_TITLE[activeTool]}
-      className="pointer-events-auto zk-glass fixed left-[60px] top-[86px] bottom-[68px] z-30 w-[340px] max-w-[calc(100vw-76px)] rounded-md border border-rim/90 bg-[rgb(6_10_18/0.86)] backdrop-blur-md shadow-zk-2 flex flex-col overflow-hidden"
+      className={cx(
+        'pointer-events-auto zk-glass fixed left-[60px] top-[86px] bottom-[68px] z-30 max-w-[calc(100vw-76px)] rounded-md border border-rim/90 bg-[rgb(6_10_18/0.86)] backdrop-blur-md shadow-zk-2 flex flex-col overflow-hidden',
+        activeTool === 'ship_designer' ? 'w-[420px]' : 'w-[340px]'
+      )}
     >
       {/* Header */}
       <div className="shrink-0 h-10 px-3 flex items-center justify-between border-b border-line">

@@ -45,6 +45,7 @@ import {
   isFleetInTransit,
 } from '../sim/fleetTransit';
 import { canBuildShipAtBody, evaluateBodyAccess } from '../sim/habitabilityRules';
+import { computeTileOverview, formatGasFormula } from '../sim/tileOverview';
 import type { DepositResourceKey, GameOrderDraft, GameState, WorldBody } from '../sim/types';
 import {
   DistrictIcon,
@@ -204,11 +205,62 @@ export function SelectionCard({
               </div>
               <div className="rounded-sm border border-line bg-fill-1 py-1.5">
                 <div className="text-[8.5px] text-ink-3 uppercase">Ship Tax</div>
-                <div className="flex items-center justify-center gap-1 mt-0.5">
-                  <ResourceCostStrip cost={{ water: tax.water, energy: tax.energy }} iconSize={10} />
+                <div className="flex items-center justify-center gap-1 mt-0.5 text-ink-3">
+                  {tax.water > 0 || tax.energy > 0 ? (
+                    <ResourceCostStrip cost={{ water: tax.water, energy: tax.energy }} iconSize={10} />
+                  ) : (
+                    'Local'
+                  )}
                 </div>
               </div>
             </div>
+
+            {(() => {
+              const gasEntries = Object.entries(body.gases);
+              const isVacuum = body.pressureBar < 0.0005 || gasEntries.length === 0;
+              const maxGas = gasEntries.reduce((m, [, v]) => Math.max(m, v), 0);
+              const gasScale = maxGas > 0 && maxGas <= 1.05 ? 100 : 1;
+              const formattedGases = gasEntries
+                .map(([gas, raw]) => [gas, raw * gasScale] as const)
+                .filter(([, pct]) => pct >= 0.1)
+                .sort((a, b) => b[1] - a[1])
+                .slice(0, 6);
+              return (
+                <div className="rounded-sm border border-line bg-fill-1 px-2 py-1.5 flex flex-col gap-1">
+                  <div className="flex items-center justify-between gap-2 text-[9.5px] font-mono">
+                    <span className="uppercase text-ink-3">Atmosphere</span>
+                    <span className="text-ink-2 truncate">
+                      {isVacuum
+                        ? 'Vacuum'
+                        : `${body.atmosphereType} · ${
+                            body.isGasOrIceGiant
+                              ? 'Deep Envelope'
+                              : `${body.pressureBar.toFixed(body.pressureBar < 1 ? 3 : 1)} bar`
+                          }`}
+                    </span>
+                  </div>
+                  {isVacuum ? (
+                    <span className="inline-flex w-fit items-center px-1.5 py-0.5 rounded-sm border border-line bg-fill-2 font-mono text-[9.5px] text-ink-3">
+                      Airless · Vacuum
+                    </span>
+                  ) : (
+                    <div className="flex flex-wrap gap-1">
+                      {formattedGases.map(([gas, pct]) => (
+                        <span
+                          key={gas}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm border border-line bg-fill-2 font-mono text-[9.5px] text-ink-2"
+                        >
+                          <span className="text-ink font-semibold">{formatGasFormula(gas)}</span>
+                          <span className="zk-num text-ink-3">
+                            {pct >= 10 ? Math.round(pct) : pct.toFixed(1)}%
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             <div className="flex flex-wrap gap-1.5">
               {(Object.entries(body.depositRichness) as Array<[DepositResourceKey, number]>)
@@ -243,10 +295,28 @@ export function SelectionCard({
             (o) => o.kind === 'build_district' && o.bodyId === body.id && o.cellId === cell.id
           );
           const owner = cell.ownerFactionId ? factionById[cell.ownerFactionId] : null;
+          const overview = computeTileOverview(cell, body, owner, state);
           const buildable = access.canGround && !cell.isOcean && !cell.ownerFactionId && !cell.construction && !queued;
 
           return (
             <>
+              {!cell.isOcean && (
+                <div className="grid grid-cols-3 gap-1.5 text-center font-mono text-[10px]">
+                  <div className="rounded-sm border border-line bg-fill-1 py-1.5 px-1">
+                    <div className="text-[8.5px] text-ink-3 uppercase">Pop</div>
+                    <div className="text-ink mt-0.5 truncate">{overview.populationLabel}</div>
+                  </div>
+                  <div className="rounded-sm border border-line bg-fill-1 py-1.5 px-1">
+                    <div className="text-[8.5px] text-ink-3 uppercase">GDP</div>
+                    <div className="text-ink mt-0.5 truncate">{overview.gdpLabel}</div>
+                  </div>
+                  <div className="rounded-sm border border-line bg-fill-1 py-1.5 px-1">
+                    <div className="text-[8.5px] text-ink-3 uppercase">Climate</div>
+                    <div className="text-ink mt-0.5 truncate">{cell.climateTempK} K</div>
+                  </div>
+                </div>
+              )}
+
               {(cell.bonusResource || owner || cell.district || cell.construction) && (
                 <div className="flex items-center justify-between gap-2 text-[10.5px]">
                   <span className="flex items-center gap-1.5 text-ink-2">
@@ -273,6 +343,20 @@ export function SelectionCard({
                       +{Math.round((cell.bonusMultiplier - 1) * 100)}%
                     </span>
                   )}
+                </div>
+              )}
+
+              {overview.hasEconomy && (
+                <div className="rounded-sm border border-line bg-fill-1 px-2 py-1.5 flex flex-col gap-1">
+                  <div className="text-[8.5px] font-mono uppercase tracking-[0.05em] text-ink-3">
+                    {cell.construction && !cell.district ? 'Est. Output / Mo' : 'Tile Economy / Mo'}
+                  </div>
+                  <ResourceFlowStrip
+                    inputs={overview.effectiveInputs}
+                    outputs={overview.effectiveOutputs}
+                    research={overview.effectiveResearch}
+                    iconSize={11}
+                  />
                 </div>
               )}
 

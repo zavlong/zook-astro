@@ -91,8 +91,9 @@ const ruralVoronoi3DFn = wgslFn(
 );
 
 /**
- * Evaluates tile-scoped rural ground overlay (`rgba`):
- * - `meta4`: (ruralKind [0=none,1=agri,2=mine,3=solar], edgeDistRad, elev, seaLevel)
+ * Evaluates tile-scoped rural & urban ground overlay (`rgba`):
+ * - `siteDir`: unit sphere vector of owning Voronoi tile anchor (centers city grids/beltways)
+ * - `meta4`: (ruralKind [0=none,1=agri,2=mine,3=solar,4=urban,5=industrial], edgeDistRad, elev, seaLevel)
  * - `cfg4`:  (hasOcean [0/1], pxFoot, displayLayerF, seedF)
  * - `lit4`:  (ndl [0..1], nightMask [0..1], _pad, _pad)
  */
@@ -100,6 +101,7 @@ export const wgslEvalTileRural = wgslFn(
   `
   fn evalTileRural(
     p: vec3<f32>,
+    siteDir: vec3<f32>,
     meta4: vec4<f32>,
     cfg4: vec4<f32>,
     lit4: vec4<f32>
@@ -120,9 +122,104 @@ export const wgslEvalTileRural = wgslFn(
     let nightMask = lit4.y;
 
     let landMask = select(1.0, smoothstep(seaLevel, seaLevel + 0.010, elev), hasOcean > 0.5);
-    let innerTile = smoothstep(0.001, 0.012, edgeDist);
+    let innerTile = smoothstep(0.001, 0.011, edgeDist);
     if (landMask <= 0.005 || innerTile <= 0.005) {
       return vec4<f32>(0.0);
+    }
+
+    let isBiomeLayer = displayLayerF > 0.5 && displayLayerF < 1.5;
+    let vorFade = 1.0 - smoothstep(0.004, 0.022, pxFoot);
+    var rgb = vec3<f32>(0.0);
+    var glow = vec3<f32>(0.0);
+    var alpha = 0.0;
+
+    if (ruralKind >= 3.5) {
+      // Urbanized tiles: 4 = Metropolis (University / Data Center), 5 = Industrial / Launch Complex
+      let isInd = ruralKind >= 4.5;
+      let upRef = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(siteDir.y) > 0.92);
+      let east0 = normalize(cross(upRef, siteDir));
+      let north0 = cross(siteDir, east0);
+      let tileSeed = ruralHash31(siteDir * 17.3 + vec3<f32>(seedF * 0.071, 3.1, 7.9));
+      let angOff = tileSeed * 6.2831853;
+      let ca = cos(angOff);
+      let sa = sin(angOff);
+      let east = east0 * ca + north0 * sa;
+      let north = north0 * ca - east0 * sa;
+
+      let dp = p - siteDir;
+      let tx = dot(dp, east);
+      let ty = dot(dp, north);
+      let dC = length(vec2<f32>(tx, ty));
+      let ang = atan2(ty, tx);
+
+      // Organic metropolitan sprawl concentrated around siteDir, feathered with arterial fingers
+      let sprawlN = ruralFbm3D(p * 19.0 + vec3<f32>(seedF * 0.043 + 1.9, 4.7, 2.3));
+      let spokeMod = 0.78 + 0.22 * cos(ang * select(6.0, 4.0, isInd) + tileSeed * 4.0);
+      let outerR = select(0.095, 0.072, isInd) * spokeMod;
+      let foot = (1.0 - smoothstep(outerR * 0.42, outerR * 1.18, dC)) * smoothstep(0.18, 0.56, sprawlN + (1.0 - dC / max(0.02, outerR)) * 0.42);
+      let coreM = 1.0 - smoothstep(select(0.014, 0.012, isInd), select(0.042, 0.032, isInd), dC);
+      let covU = clamp(max(foot, coreM), 0.0, 1.0) * landMask * innerTile;
+      if (covU <= 0.01) {
+        return vec4<f32>(0.0);
+      }
+
+      if (isBiomeLayer) {
+        rgb = select(vec3<f32>(0.62, 0.64, 0.70), vec3<f32>(0.52, 0.55, 0.60), isInd);
+        alpha = covU * 0.88;
+      } else {
+        // Multi-scale street grid + city blocks
+        let gridFreq = select(175.0, 130.0, isInd);
+        let gu = fract(tx * gridFreq);
+        let gv = fract(ty * gridFreq);
+        let blockId = ruralHash31(vec3<f32>(floor(tx * gridFreq), floor(ty * gridFreq), tileSeed * 91.0));
+        let stLine = max(
+          1.0 - smoothstep(0.04, 0.14, min(gu, 1.0 - gu)),
+          1.0 - smoothstep(0.04, 0.14, min(gv, 1.0 - gv))
+        );
+        // Coarse arterial grid
+        let artFreq = select(58.0, 44.0, isInd);
+        let au = fract(tx * artFreq);
+        let av = fract(ty * artFreq);
+        let artGrid = max(
+          1.0 - smoothstep(0.02, 0.085, min(au, 1.0 - au)),
+          1.0 - smoothstep(0.02, 0.085, min(av, 1.0 - av))
+        );
+
+        // Radial arterial avenues & concentric beltways
+        let radDist = abs(sin(ang * select(4.0, 3.0, isInd) + tileSeed * 2.0)) * dC;
+        let radialRoad = (1.0 - smoothstep(0.0009, 0.0028, radDist)) * (1.0 - smoothstep(0.006, 0.115, dC));
+        let ringA = 1.0 - smoothstep(0.0008, 0.0026, abs(dC - select(0.028, 0.022, isInd)));
+        let ringB = 1.0 - smoothstep(0.0008, 0.0024, abs(dC - select(0.056, 0.044, isInd)));
+        let roadMask = clamp(max(max(radialRoad, max(ringA, ringB)), max(artGrid * 0.85, stLine * 0.65 * vorFade)), 0.0, 1.0);
+
+        // City block roofs (high-rise glass/steel downtown, mid-rise concrete suburbs, occasional parks)
+        let parkMask = select(step(0.86, blockId) * (1.0 - coreM * 0.85), 0.0, isInd);
+        let roofBase = select(
+          mix(vec3<f32>(0.36, 0.38, 0.42), vec3<f32>(0.64, 0.66, 0.70), smoothstep(0.15, 0.85, blockId)),
+          mix(vec3<f32>(0.30, 0.33, 0.38), vec3<f32>(0.54, 0.56, 0.60), smoothstep(0.15, 0.85, blockId)),
+          isInd
+        );
+        let coreTint = select(vec3<f32>(0.72, 0.76, 0.82), vec3<f32>(0.58, 0.53, 0.48), isInd);
+        var blkCol = mix(roofBase, coreTint, coreM * 0.55);
+        blkCol = mix(blkCol, vec3<f32>(0.24, 0.36, 0.22), parkMask * 0.75);
+
+        let asphalt = vec3<f32>(0.13, 0.15, 0.19);
+        rgb = mix(blkCol, asphalt, roadMask * 0.78);
+
+        // Crisp warm night city lights along downtown core, blocks, beltways, and arterials
+        let winN = ruralNoise3D(p * 260.0 + vec3<f32>(seedF * 0.17, 2.3, 4.9));
+        let winSpark = smoothstep(0.38, 0.84, winN) * (1.0 - parkMask * 0.85);
+        let litCore = mix(vec3<f32>(1.0, 0.82, 0.48), vec3<f32>(1.0, 0.94, 0.78), coreM);
+        let litInd = mix(vec3<f32>(1.0, 0.68, 0.30), vec3<f32>(0.45, 0.86, 1.0), smoothstep(0.62, 0.95, blockId) * 0.55);
+        let litTone = select(litCore, litInd, isInd);
+        let roadGlow = clamp(max(radialRoad, max(ringA, ringB)) * 0.9 + artGrid * 0.55, 0.0, 1.0);
+        let glowAmp = coreM * 0.95 + foot * 0.52 * winSpark + roadGlow * 0.72;
+        glow = litTone * glowAmp * nightMask * 0.92;
+        alpha = clamp(covU * 0.92 + roadGlow * landMask * innerTile * 0.45, 0.0, 0.95);
+      }
+
+      let litGainU = select(0.10 + ndl * 1.16, 0.68 + ndl * 0.36, isBiomeLayer);
+      return vec4<f32>(rgb * litGainU + glow, clamp(alpha, 0.0, 1.0));
     }
 
     let patchN = ruralFbm3D(p * 11.0 + vec3<f32>(seedF * 0.031 + 3.7, 2.3, 5.1));
@@ -131,12 +228,6 @@ export const wgslEvalTileRural = wgslFn(
     if (cov <= 0.01) {
       return vec4<f32>(0.0);
     }
-
-    let isBiomeLayer = displayLayerF > 0.5 && displayLayerF < 1.5;
-    let vorFade = 1.0 - smoothstep(0.004, 0.022, pxFoot);
-    var rgb = vec3<f32>(0.0);
-    var glow = vec3<f32>(0.0);
-    var alpha = cov;
 
     if (ruralKind < 1.5) {
       // 1 = Agriculture: olive / gold / pasture / fallow patchwork fields + hedges

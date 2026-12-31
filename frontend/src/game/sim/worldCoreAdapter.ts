@@ -830,8 +830,28 @@ function makeDepositRichness(
     };
   }
   const key = name.toLowerCase();
+  if (key === 'mercury') {
+    return {
+      water: 0.12,
+      ammonia: 0.04,
+      oxygen: 0.12,
+      gas: 0.02,
+      organics: 0.04,
+      silicates: 1.4,
+      metals: 2.2,
+      actinides: 0.45,
+      lanthanides: 1.5,
+      nobleGases: 0.08,
+    };
+  }
   const base: Record<DepositResourceKey, number> = {
-    water: clamp(iceFrac * 2.4 + (tier === 'kuiper' ? 1.0 : tier === 'belt' ? 0.5 : 0.15), 0.1, 2.5),
+    water: clamp(
+      key === 'moon'
+        ? 0.45
+        : iceFrac * 2.4 + (tier === 'kuiper' ? 1.0 : tier === 'belt' ? 0.5 : 0.15),
+      0.1,
+      2.5
+    ),
     ammonia: clamp(
       key === 'titan'
         ? 1.6
@@ -839,7 +859,7 @@ function makeDepositRichness(
           ? 1.4
           : tier === 'kuiper'
             ? 1.6
-            : key === 'moon' || key === 'mercury'
+            : key === 'moon'
               ? 0.15
               : key === 'mars'
                 ? 0.3
@@ -850,11 +870,13 @@ function makeDepositRichness(
     oxygen: clamp(
       key === 'venus'
         ? 1.1
-        : key === 'mars' || key === 'moon'
-          ? 0.55
-          : iceFrac >= 0.25
-            ? 1.0
-            : rockFrac * 0.65,
+        : key === 'moon'
+          ? 0.2
+          : key === 'mars'
+            ? 0.55
+            : iceFrac >= 0.25
+              ? 1.0
+              : rockFrac * 0.65,
       0.1,
       2.0
     ),

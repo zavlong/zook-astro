@@ -65,10 +65,12 @@ function DistrictGlyph({ district, className }: { district: DistrictType | null;
   }
 }
 
-function districtToRuralKind(d: DistrictType | null): 0 | 1 | 2 | 3 {
+function districtToRuralKind(d: DistrictType | null): 0 | 1 | 2 | 3 | 4 | 5 {
   if (d === 'agriculture') return 1;
   if (d === 'extraction' || d === 'deep_mining') return 2;
   if (d === 'energy') return 3;
+  if (d === 'urban_research' || d === 'data_center') return 4;
+  if (d === 'alloys' || d === 'electronics' || d === 'polymers' || d === 'spaceport') return 5;
   return 0;
 }
 
@@ -248,12 +250,75 @@ void main() {
     float landMask = (uHasOcean > 0.5 && uHasHeightmap > 0.5)
       ? smoothstep(uSeaLevel, uSeaLevel + 0.010, elev)
       : 1.0;
-    float innerTile = smoothstep(0.001, 0.012, edgeDist);
+    float innerTile = smoothstep(0.001, 0.011, edgeDist);
+    bool isBiome = uDisplayLayer > 0.5;
+    float vorFade = 1.0 - smoothstep(0.004, 0.022, pxFoot);
+
+    if (ruralKind >= 3.5) {
+      bool isInd = ruralKind >= 4.5;
+      vec3 upRef = abs(bestDir.y) > 0.92 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+      vec3 east0 = normalize(cross(upRef, bestDir));
+      vec3 north0 = cross(bestDir, east0);
+      float tileSeed = rHash31(bestDir * 17.3 + vec3(uPlanetSeedF * 0.071, 3.1, 7.9));
+      float angOff = tileSeed * 6.2831853;
+      float ca = cos(angOff);
+      float sa = sin(angOff);
+      vec3 east = east0 * ca + north0 * sa;
+      vec3 north = north0 * ca - east0 * sa;
+
+      vec3 dp = p - bestDir;
+      float tx = dot(dp, east);
+      float ty = dot(dp, north);
+      float dC = length(vec2(tx, ty));
+      float ang = atan(ty, tx);
+
+      float sprawlN = rFbm3D(p * 19.0 + vec3(uPlanetSeedF * 0.043 + 1.9, 4.7, 2.3));
+      float spokeMod = 0.78 + 0.22 * cos(ang * (isInd ? 4.0 : 6.0) + tileSeed * 4.0);
+      float outerR = (isInd ? 0.072 : 0.095) * spokeMod;
+      float foot = (1.0 - smoothstep(outerR * 0.42, outerR * 1.18, dC))
+        * smoothstep(0.18, 0.56, sprawlN + (1.0 - dC / max(0.02, outerR)) * 0.42);
+      float coreM = 1.0 - smoothstep(isInd ? 0.012 : 0.014, isInd ? 0.032 : 0.042, dC);
+      float covU = clamp(max(foot, coreM), 0.0, 1.0) * landMask * innerTile;
+      if (covU > 0.01) {
+        if (isBiome) {
+          outRgb = isInd ? vec3(0.54, 0.56, 0.62) : vec3(0.64, 0.66, 0.72);
+          outAlpha = covU * 0.88;
+        } else {
+          float gridFreq = isInd ? 130.0 : 175.0;
+          float gu = fract(tx * gridFreq);
+          float gv = fract(ty * gridFreq);
+          float blockId = rHash31(vec3(floor(tx * gridFreq), floor(ty * gridFreq), tileSeed * 91.0));
+          float stLine = max(
+            1.0 - smoothstep(0.04, 0.14, min(gu, 1.0 - gu)),
+            1.0 - smoothstep(0.04, 0.14, min(gv, 1.0 - gv))
+          );
+          float artFreq = isInd ? 44.0 : 58.0;
+          float au = fract(tx * artFreq);
+          float av = fract(ty * artFreq);
+          float artGrid = max(
+            1.0 - smoothstep(0.02, 0.085, min(au, 1.0 - au)),
+            1.0 - smoothstep(0.02, 0.085, min(av, 1.0 - av))
+          );
+          float radDist = abs(sin(ang * (isInd ? 3.0 : 4.0) + tileSeed * 2.0)) * dC;
+          float radialRoad = (1.0 - smoothstep(0.0009, 0.0028, radDist)) * (1.0 - smoothstep(0.006, 0.115, dC));
+          float ringA = 1.0 - smoothstep(0.0008, 0.0026, abs(dC - (isInd ? 0.022 : 0.028)));
+          float ringB = 1.0 - smoothstep(0.0008, 0.0024, abs(dC - (isInd ? 0.044 : 0.056)));
+          float roadMask = clamp(max(max(radialRoad, max(ringA, ringB)), max(artGrid * 0.85, stLine * 0.65 * vorFade)), 0.0, 1.0);
+          float parkMask = isInd ? 0.0 : step(0.86, blockId) * (1.0 - coreM * 0.85);
+          vec3 roofBase = isInd
+            ? mix(vec3(0.32, 0.35, 0.40), vec3(0.56, 0.58, 0.62), smoothstep(0.15, 0.85, blockId))
+            : mix(vec3(0.38, 0.40, 0.45), vec3(0.68, 0.70, 0.75), smoothstep(0.15, 0.85, blockId));
+          vec3 coreTint = isInd ? vec3(0.60, 0.55, 0.50) : vec3(0.76, 0.80, 0.86);
+          vec3 blkCol = mix(roofBase, coreTint, coreM * 0.55);
+          blkCol = mix(blkCol, vec3(0.24, 0.36, 0.22), parkMask * 0.75);
+          outRgb = mix(blkCol, vec3(0.13, 0.15, 0.20), roadMask * 0.80);
+          outAlpha = clamp(covU * 0.90 + max(radialRoad, max(ringA, ringB)) * landMask * innerTile * 0.45, 0.0, 0.94);
+        }
+      }
+    } else {
     float patchN = rFbm3D(p * 11.0 + vec3(uPlanetSeedF * 0.031 + 3.7, 2.3, 5.1));
     float cov = smoothstep(0.22, 0.62, patchN) * landMask * innerTile;
     if (cov > 0.01) {
-      bool isBiome = uDisplayLayer > 0.5;
-      float vorFade = 1.0 - smoothstep(0.004, 0.022, pxFoot);
       if (ruralKind < 1.5) {
         if (isBiome) {
           outRgb = vec3(0.72, 0.66, 0.29);
@@ -302,6 +367,7 @@ void main() {
         }
         outAlpha = cov * 0.90;
       }
+    }
     }
   }
 

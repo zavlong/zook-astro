@@ -17,8 +17,10 @@ import {
   SHIP_MODULES_BY_CATEGORY,
   SHIP_SLOT_CATEGORIES,
 } from '../sim/designerCatalog';
+import { getBaseShipSpeedAU } from '../sim/fleetTransit';
 import type { GameState, ShipClassId, ShipDesign, ShipSlotCategory } from '../sim/types';
 import { ResourceCostStrip } from './ResourceIcons';
+import { ShipDesignerPreview3D } from './ShipDesignerPreview3D';
 
 const SLOT_LABEL: Record<ShipSlotCategory, string> = {
   propulsion: 'Propulsion',
@@ -61,6 +63,16 @@ export function ShipDesignerDrawer({ state, onSaveDesign }: ShipDesignerDrawerPr
 
   return (
     <div className="flex flex-col gap-3">
+      {/* Live Interactive 3D Drydock Preview */}
+      <ShipDesignerPreview3D
+        hullId={hullId}
+        modules={modules}
+        empireColor={player.colorHex}
+        badge={design.badge}
+        speed={design.speed}
+        isFtl={design.isFtl}
+      />
+
       {/* Saved Designs */}
       {state.shipDesigns.length > 0 && (
         <div className="flex flex-wrap gap-1">
@@ -179,8 +191,8 @@ export function ShipDesignerDrawer({ state, onSaveDesign }: ShipDesignerDrawerPr
           <span className="inline-flex items-center gap-1 text-signal" title="Defense">
             <Shield className="size-3" /> {design.defense}
           </span>
-          <span className="inline-flex items-center gap-1 text-accent" title="Tiers / month">
-            <Gauge className="size-3" /> {design.speed}
+          <span className="inline-flex items-center gap-1 text-accent" title="Base transit speed (AU / month)">
+            <Gauge className="size-3" /> {getBaseShipSpeedAU(design.hullId, design).toFixed(2)} AU/m
           </span>
         </div>
 

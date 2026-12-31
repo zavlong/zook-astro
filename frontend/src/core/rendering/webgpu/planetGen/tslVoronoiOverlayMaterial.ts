@@ -58,8 +58,8 @@ export interface GlobeVoronoiSiteData {
   colorHex: string;
   /** 0 = unclaimed, 1 = owned, 2 = queued order, 3 = selected, 4 = hovered */
   state: 0 | 1 | 2 | 3 | 4;
-  /** 0 = none, 1 = agriculture, 2 = mining/extraction, 3 = solar/energy */
-  ruralKind?: 0 | 1 | 2 | 3;
+  /** 0 = none, 1 = agriculture, 2 = mining/extraction, 3 = solar/energy, 4 = urban metropolis, 5 = industrial/spaceport */
+  ruralKind?: 0 | 1 | 2 | 3 | 4 | 5;
 }
 
 export interface TSLVoronoiOverlayOptions {
@@ -401,6 +401,7 @@ function buildVoronoiRuralColorNode(atlasTexture: THREE.DataArrayTexture | null)
 
     const outCol = wgslEvalTileRural({
       p,
+      siteDir: bestDir,
       meta4: vec4(ruralKind, edgeDist, elev, uSeaLevel),
       cfg4: vec4(oceanActive, pxFoot, uDisplayLayer, uPlanetSeedF),
       lit4: vec4(ndl, nightMask, 0.0, 0.0),

@@ -13,6 +13,7 @@ import {
 import { canBuildShipAtBody, canFleetMoveToBody, evaluateBodyAccess } from './habitabilityRules';
 import { createInitialGameState } from './initialState';
 import { advanceMonth } from './tickEngine';
+import { computeTileOverview, formatGasFormula } from './tileOverview';
 import type { GameState, TickEvent } from './types';
 import { findNearestValidEmptyCell, findVoronoiCellAtLatLon } from './voronoiGen';
 
@@ -571,5 +572,39 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     expect(
       earth.voronoiCells.filter((c) => c.lat < -40 && /Fertile Basin/i.test(c.biome)).length
     ).toBe(0);
+  });
+
+  it('keeps Mercury vacuum-accurate with no atmospheric deposit badges and computes Beijing tile economy', () => {
+    const state = createInitialGameState();
+    const mercury = getBodyByName(state, 'Mercury');
+    expect(mercury.pressureBar).toBe(0);
+    expect(mercury.atmosphereType).toBe('Vacuum');
+    expect(Object.keys(mercury.gases).length).toBe(0);
+    expect(mercury.depositRichness.oxygen).toBeLessThan(0.25);
+    expect(mercury.depositRichness.nobleGases).toBeLessThan(0.25);
+
+    const moon = getBodyByName(state, 'Moon');
+    expect(moon.depositRichness.oxygen).toBeLessThan(0.25);
+    expect(moon.depositRichness.water).toBeGreaterThanOrEqual(0.45);
+    expect(moon.depositRichness.nobleGases).toBeGreaterThanOrEqual(0.95);
+
+    expect(formatGasFormula('N2')).toBe('N₂');
+    expect(formatGasFormula('CO2')).toBe('CO₂');
+    expect(formatGasFormula('O2')).toBe('O₂');
+
+    const earth = getBodyByName(state, 'Earth');
+    const beijing = earth.voronoiCells.find((c) => c.name === 'Beijing');
+    expect(beijing).toBeDefined();
+    const owner = beijing!.ownerFactionId
+      ? state.factions.find((f) => f.id === beijing!.ownerFactionId) ?? null
+      : null;
+    const overview = computeTileOverview(beijing!, earth, owner, state);
+    expect(overview.population).toBeGreaterThan(10_000_000);
+    expect(overview.gdpBillions).toBeGreaterThan(100);
+    expect(overview.hasEconomy).toBe(true);
+    expect(
+      Object.values(overview.effectiveOutputs).some((v) => (v ?? 0) > 0) ||
+        Object.values(overview.effectiveResearch).some((v) => (v ?? 0) > 0)
+    ).toBe(true);
   });
 });
