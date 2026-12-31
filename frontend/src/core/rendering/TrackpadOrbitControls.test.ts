@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   classifyWheelGesture,
   computeAnchoredZoomStep,
+  computeCameraRelativePanPerPixel,
+  computeCameraRelativeRotateRadPerPixel,
   createWheelGestureClassifier,
   normalizeWheelDeltaY,
   type WheelLikeEvent,
@@ -124,5 +126,22 @@ describe('TrackpadOrbitControls wheel helpers', () => {
     expect(far.anchorDist).toBeCloseTo(4.0, 6);
     expect(Math.abs(far.deltaDist)).toBeCloseTo(4.0 * 0.15, 6);
     expect(Math.abs(near.deltaDist)).toBeLessThan(Math.abs(far.deltaDist) * 0.25);
+  });
+
+  it('scales camera-relative pan strictly with anchorDist for 1:1 screen motion', () => {
+    const panNear = computeCameraRelativePanPerPixel(2, 46, 800);
+    const panFar = computeCameraRelativePanPerPixel(20, 46, 800);
+    expect(panFar / panNear).toBeCloseTo(10, 6);
+    expect(panNear).toBeGreaterThan(0);
+  });
+
+  it('keeps rotate speed fixed angularly on System Map and altitude-scaled on Surface Globe', () => {
+    const sysNear = computeCameraRelativeRotateRadPerPixel(2, 46, 800, 0);
+    const sysFar = computeCameraRelativeRotateRadPerPixel(200, 46, 800, 0);
+    expect(sysNear).toBeCloseTo(sysFar, 9);
+
+    const globeNear = computeCameraRelativeRotateRadPerPixel(1.3, 38, 800, 1.0);
+    const globeFar = computeCameraRelativeRotateRadPerPixel(3.0, 38, 800, 1.0);
+    expect(globeNear).toBeLessThan(globeFar);
   });
 });

@@ -65,7 +65,7 @@ export function GameApp() {
   const [showOrbits, setShowOrbits] = useState(true);
   const [showBelts, setShowBelts] = useState(true);
   const [showHZ, setShowHZ] = useState(true);
-  const [scaleMode, setScaleMode] = useState<System3DScaleMode>('compressed');
+  const [scaleMode, setScaleMode] = useState<System3DScaleMode>('game');
   const [cameraPreset, setCameraPreset] = useState<System3DCameraPreset>('oblique');
   const [presetNonce, setPresetNonce] = useState(0);
 
@@ -520,7 +520,9 @@ export function GameApp() {
             onToggleBelts={() => setShowBelts((v) => !v)}
             onToggleHZ={() => setShowHZ((v) => !v)}
             onToggleScaleMode={() =>
-              setScaleMode((m) => (m === 'compressed' ? 'true' : 'compressed'))
+              setScaleMode((m) =>
+                m === 'game' ? 'compressed' : m === 'compressed' ? 'true' : 'game'
+              )
             }
             onSelectCameraPreset={(preset) => {
               setCameraPreset(preset);

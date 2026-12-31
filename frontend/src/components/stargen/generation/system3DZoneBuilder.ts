@@ -70,7 +70,11 @@ export function buildZoneSpec(
       return Math.max(base, minInnerR + Math.max(0, base - aRefScene));
     }
     return Math.max(
-      scaleMode === 'true' ? hostRadius + 0.35 : scaleMode === 'sqrt' ? hostRadius + 1.2 : minInnerR,
+      scaleMode === 'true' || scaleMode === 'game'
+        ? hostRadius + 0.35
+        : scaleMode === 'sqrt'
+          ? hostRadius + 1.2
+          : minInnerR,
       base
     );
   };
@@ -127,11 +131,12 @@ export function buildZoneSpec(
   const planets: System3DPlanetSpec[] = [];
   const belts: System3DBeltSpec[] = [];
   const isTrueScale = scaleMode === 'true';
+  const isGameScale = scaleMode === 'game';
   const isSqrtScale = scaleMode === 'sqrt';
   let prevReach =
     kind === 'circumbinary'
       ? minInnerR - 1.5
-      : hostRadius + (isTrueScale ? 0.35 : isSqrtScale ? 1.0 : 1.4);
+      : hostRadius + (isTrueScale || isGameScale ? 0.35 : isSqrtScale ? 1.0 : 1.4);
   let outerExtent = Math.max(hostRadius + 2.2, kind === 'circumbinary' ? minInnerR : 0);
   let pCounter = 0;
 
@@ -274,19 +279,35 @@ export function buildZoneSpec(
             minSemiMajorFromStar,
             hostRadius +
               visualRadius +
-              (isTrueScale ? Math.max(0.15, visualRadius * 0.5) : isSqrtScale ? 1.2 : 2.4)
+              (isGameScale
+                ? 0.6
+                : isTrueScale
+                  ? Math.max(0.15, visualRadius * 0.5)
+                  : isSqrtScale
+                    ? 1.2
+                    : 2.4)
           ),
       prevReach +
-        (isTrueScale
-          ? Math.max(visualRadius, 0.04) + Math.max(0.12, visualRadius * 0.6)
-          : isSqrtScale
-            ? Math.max(visualRadius, 0.4) + 0.9
-            : Math.max(visualRadius, 0.5) + 1.5)
+        (isGameScale
+          ? visualRadius + 0.4
+          : isTrueScale
+            ? Math.max(visualRadius, 0.04) + Math.max(0.12, visualRadius * 0.6)
+            : isSqrtScale
+              ? Math.max(visualRadius, 0.4) + 0.9
+              : Math.max(visualRadius, 0.5) + 1.5)
     );
     const orbitRadiusScene = minClearance;
     prevReach = Math.max(
       prevReach,
-      orbitRadiusScene + Math.min(moonMaxReach, isTrueScale ? Math.max(visualRadius * 3, 0.6) : 2.6)
+      orbitRadiusScene +
+        Math.min(
+          moonMaxReach,
+          isGameScale
+            ? Math.max(visualRadius * 3, 2.2)
+            : isTrueScale
+              ? Math.max(visualRadius * 3, 0.6)
+              : 2.6
+        )
     );
     outerExtent = Math.max(outerExtent, orbitRadiusScene + moonMaxReach);
 

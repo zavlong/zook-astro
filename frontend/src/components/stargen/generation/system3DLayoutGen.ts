@@ -20,6 +20,7 @@ import type {
   System3DZoneSpec,
 } from './system3DTypes';
 import {
+  GAME_SUN_VISUAL_RADIUS,
   auToSceneRadius,
   bodyEarthRadiiToScene,
   buildOrbitLinePositions,
@@ -81,28 +82,6 @@ export function buildSystem3DBlueprint(
   const linearBodyScale = clamp3D(3.5 / maxStarREarth, 0.0008, 0.0075);
   const sqrtBodyScale = clamp3D(8.0 / Math.sqrt(maxStarREarth), 0.08, 0.22);
 
-  let maxBodyAU = 0;
-  for (const z of rawZones) {
-    for (const b of z.bodies || []) {
-      if (b.a > maxBodyAU) maxBodyAU = b.a;
-    }
-  }
-  const baseLinearAU = clamp3D(
-    360 / Math.max(0.35, Math.min(45, maxBodyAU > 0 ? maxBodyAU : 10)),
-    14.0,
-    220.0
-  );
-  const maxStarVisualLinear = maxStarREarth * linearBodyScale;
-  const maxStarAU = Math.max(0.003, maxStarREarth / 23454.8);
-  const minStarSafeLinearAU = clamp3D((maxStarVisualLinear / maxStarAU) * 0.3, 14.0, 180.0);
-  const linearUnitsPerAU = Math.max(baseLinearAU, minStarSafeLinearAU);
-
-  const sqrtUnitsPerSqrtAU = clamp3D(
-    240 / Math.sqrt(Math.max(0.25, Math.min(50, maxBodyAU > 0 ? maxBodyAU : 10))),
-    32.0,
-    145.0
-  );
-
   const stars: System3DStarSpec[] = hStars.map((star, idx) => {
     const { isBH, isSMBH } = isStarBlackHole(star);
     const sp = (star.spectralType || '').toLowerCase();
@@ -137,7 +116,8 @@ export function buildSystem3DBlueprint(
         scaleMode,
         linearBodyScale,
         sqrtBodyScale,
-        isBH || isNeutron
+        isBH || isNeutron,
+        true
       ),
       isBlackHole: isBH,
       isSMBH,
@@ -154,6 +134,31 @@ export function buildSystem3DBlueprint(
       hasLight: !isBH && !isSMBH,
     };
   });
+
+  let maxBodyAU = 0;
+  for (const z of rawZones) {
+    for (const b of z.bodies || []) {
+      if (b.a > maxBodyAU) maxBodyAU = b.a;
+    }
+  }
+  const baseLinearAU = clamp3D(
+    360 / Math.max(0.35, Math.min(45, maxBodyAU > 0 ? maxBodyAU : 10)),
+    14.0,
+    220.0
+  );
+  const maxStarVisualLinear = maxStarREarth * linearBodyScale;
+  const maxStarAU = Math.max(0.003, maxStarREarth / 23454.8);
+  const minStarSafeLinearAU = clamp3D((maxStarVisualLinear / maxStarAU) * 0.3, 14.0, 180.0);
+  const linearUnitsPerAU =
+    scaleMode === 'game'
+      ? (stars[0]?.visualRadius || GAME_SUN_VISUAL_RADIUS) * 20
+      : Math.max(baseLinearAU, minStarSafeLinearAU);
+
+  const sqrtUnitsPerSqrtAU = clamp3D(
+    240 / Math.sqrt(Math.max(0.25, Math.min(50, maxBodyAU > 0 ? maxBodyAU : 10))),
+    32.0,
+    145.0
+  );
 
   const starMass = (lbl: string) =>
     Math.max(0.05, stars.find((s) => s.label.toUpperCase() === lbl)?.star.mass || 1.0);
@@ -431,7 +436,10 @@ export function buildSystem3DBlueprint(
   });
 
   const zones = builtZones.filter((z): z is System3DZoneSpec => z !== null);
-  const defaultCameraDistance = clamp3D(maxExtentScene * 1.15, 36, 1400);
+  const defaultCameraDistance =
+    scaleMode === 'game'
+      ? clamp3D(Math.min(maxExtentScene * 1.15, linearUnitsPerAU * 4.2), 48, 220)
+      : clamp3D(maxExtentScene * 1.15, 36, 1400);
 
   return {
     scaleMode,

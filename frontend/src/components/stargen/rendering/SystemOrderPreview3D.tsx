@@ -171,7 +171,7 @@ export const SystemOrderPreview3D: React.FC<SystemOrderPreview3DProps> = ({
         downRightRef.current = null;
         return;
       }
-      if (downRightRef.current && Math.hypot(e.clientX - downRightRef.current.x, e.clientY - downRightRef.current.y) > 10) {
+      if (downRightRef.current && Math.hypot(e.clientX - downRightRef.current.x, e.clientY - downRightRef.current.y) > 6) {
         downRightRef.current = null;
         return;
       }

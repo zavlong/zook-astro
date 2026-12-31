@@ -8,7 +8,7 @@ import type {
 } from '../../../core/data/starSystemData';
 import type { RealisticMoon, RealisticStarNode } from '../../../types/astrophysics';
 
-export type System3DScaleMode = 'true' | 'sqrt' | 'compressed';
+export type System3DScaleMode = 'true' | 'sqrt' | 'compressed' | 'game';
 
 export interface System3DStarSpec {
   starIdx: number;

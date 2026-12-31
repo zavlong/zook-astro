@@ -14,6 +14,12 @@ import { canBuildShipAtBody, canFleetMoveToBody, evaluateBodyAccess } from './ha
 import { createInitialGameState } from './initialState';
 import { advanceMonth } from './tickEngine';
 import { computeTileOverview, formatGasFormula } from './tileOverview';
+import {
+  auPointToScene,
+  buildSystem3DBlueprint,
+  scenePointToAU,
+} from '../../components/stargen/generation/system3DLayoutGen';
+import { GAME_SUN_VISUAL_RADIUS } from '../../components/stargen/generation/system3DMath';
 import type { GameState, TickEvent } from './types';
 import { findNearestValidEmptyCell, findVoronoiCellAtLatLon } from './voronoiGen';
 
@@ -606,5 +612,42 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
       Object.values(overview.effectiveOutputs).some((v) => (v ?? 0) > 0) ||
         Object.values(overview.effectiveResearch).some((v) => (v ?? 0) > 0)
     ).toBe(true);
+  });
+
+  it('builds game scale with linear distances (1 AU = 10 solar diameters) and log planet sizes (Jupiter = Sun)', () => {
+    const state = createInitialGameState();
+    const bp = buildSystem3DBlueprint(state.starSystem, 'game');
+    const sun = bp.stars[0];
+    expect(sun.visualRadius).toBeCloseTo(GAME_SUN_VISUAL_RADIUS, 3);
+
+    const allPlanets = bp.zones.flatMap((z) => z.planets);
+    const earth = allPlanets.find((p) => p.planet.role === 'Earth')!;
+    const mars = allPlanets.find((p) => p.planet.role === 'Mars')!;
+    const jupiter = allPlanets.find((p) => p.planet.role === 'Jupiter')!;
+    expect(earth).toBeDefined();
+    expect(mars).toBeDefined();
+    expect(jupiter).toBeDefined();
+
+    // Jupiter visual size matches the Sun's visual size in game scale
+    expect(Math.abs(jupiter.visualRadius - sun.visualRadius)).toBeLessThan(0.02);
+
+    // 1 AU = 10 visual solar diameters (20 visual solar radii)
+    expect(Math.abs(earth.orbitRadiusScene - 20 * sun.visualRadius)).toBeLessThan(0.05);
+
+    // Orbital distances scale strictly linearly with AU
+    expect(mars.orbitRadiusScene / earth.orbitRadiusScene).toBeCloseTo(
+      mars.planet.a / earth.planet.a,
+      3
+    );
+    expect(jupiter.orbitRadiusScene / earth.orbitRadiusScene).toBeCloseTo(
+      jupiter.planet.a / earth.planet.a,
+      3
+    );
+
+    // Inverse AU <-> scene coordinate round-trip is exact
+    const [sx, sz] = auPointToScene(3.5, -2.1, bp);
+    const back = scenePointToAU(sx, sz, bp);
+    expect(back.xAU).toBeCloseTo(3.5, 2);
+    expect(back.zAU).toBeCloseTo(-2.1, 2);
   });
 });

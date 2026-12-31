@@ -223,7 +223,11 @@ export const SystemCameraController: React.FC<{
     // Optional RTS edge-pan (only when pointer is directly over the canvas edges)
     if (rtsControlMode && (edgePanVecRef.current.x !== 0 || edgePanVecRef.current.y !== 0)) {
       const dist = Math.hypot(tgtW.x - camW.x, tgtW.y - camW.y, tgtW.z - camW.z);
-      const panSpeed = Math.max(0.5, dist * 0.65) * dt;
+      const edgeAnchor =
+        frameBoundsRef.current.hasLocalBody && Number.isFinite(frameBoundsRef.current.minSurfaceDist)
+          ? Math.min(dist, Math.max(0.05, frameBoundsRef.current.minSurfaceDist * 1.35))
+          : dist;
+      const panSpeed = Math.max(0.05, edgeAnchor * 0.65) * dt;
       camera.updateMatrix();
       edgePanRightRef.current.setFromMatrixColumn(camera.matrix, 0);
       edgePanUpRef.current.setFromMatrixColumn(camera.matrix, 1);
@@ -370,6 +374,9 @@ export const SystemCameraController: React.FC<{
         targetCamWorld.current = null;
         targetLookAtWorld.current = null;
         trackZoomTargetDist.current = null;
+      }}
+      onUserPan={() => {
+        if (trackedTarget && onClearTrack) onClearTrack();
       }}
     />
   );

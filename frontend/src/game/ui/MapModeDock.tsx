@@ -97,13 +97,28 @@ export function MapModeDock(props: MapModeDockProps) {
           <Layers className="size-3.5" />
         </DockBtn>
         <div className="w-px h-4 bg-line mx-0.5" aria-hidden />
-        <DockBtn
-          active={props.scaleMode === 'true'}
-          title={props.scaleMode === 'true' ? 'Scale: Linear' : 'Scale: Log'}
+        <button
+          type="button"
+          title={
+            props.scaleMode === 'game'
+              ? 'Scale: Game (1 AU = 10☉ · Log Size)'
+              : props.scaleMode === 'true'
+                ? 'Scale: True Linear'
+                : 'Scale: Log'
+          }
+          aria-label="Toggle system scale mode"
+          aria-pressed={props.scaleMode === 'game' || props.scaleMode === 'true'}
           onClick={props.onToggleScaleMode}
+          className={cx(
+            'inline-flex items-center gap-1 h-7 px-1.5 rounded-[4px] font-mono text-[9.5px] uppercase border cursor-pointer transition-colors',
+            props.scaleMode === 'game' || props.scaleMode === 'true'
+              ? 'bg-signal/20 text-signal border-signal/45'
+              : 'text-ink-3 border-transparent hover:text-ink hover:bg-fill-2'
+          )}
         >
-          <Compass className="size-3.5" />
-        </DockBtn>
+          <Compass className="size-3" />
+          <span>{props.scaleMode === 'game' ? 'GAME' : props.scaleMode === 'true' ? 'LIN' : 'LOG'}</span>
+        </button>
         <div className="w-px h-4 bg-line mx-0.5" aria-hidden />
         {(['oblique', 'top', 'edge'] as const).map((preset) => (
           <button

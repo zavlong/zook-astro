@@ -4,10 +4,12 @@
  * Uses Zook Astro's exact WebGPU/WebGL2 `SystemScene3D`, `OrbitalStation3D`,
  * and `SystemShips3D` with RTS strategy controls:
  * - Left-click: select planet, moon, or ship
- * - Left-drag: marquee multi-selection box for player fleets
+ * - Left-drag: pan camera
+ * - Middle-drag / Right-drag: rotate camera
+ * - Shift+Left-drag: marquee multi-selection box for player fleets
  * - Right-click / Shift+Right-click: move or chain WEGO waypoints
- * - Middle-drag / Shift+Left-drag / Edge-pan: pan camera
- * - Scroll wheel: zoom toward cursor
+ * - Edge-pan: pan camera at viewport edges
+ * - Scroll wheel: camera-relative zoom toward cursor
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -424,9 +426,9 @@ export function GameSystemOrrery3D({
     };
   }, [hoveredBody, selectedFleetIds, state.bodies, state.fleets, player.id]);
 
-  // Left-drag marquee box selection handlers
+  // Shift+Left-drag marquee box selection handlers
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || e.shiftKey) return;
+    if (e.button !== 0 || !e.shiftKey) return;
     if ((e.target as HTMLElement).closest('button')) return;
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;

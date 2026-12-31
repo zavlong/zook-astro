@@ -9,6 +9,12 @@ import { computeSystem2DLayout, keplerAngularVelRadPerYr } from '../math/kepler'
 import type { System3DBlueprint, System3DScaleMode } from './system3DTypes';
 
 export const SOLAR_TO_EARTH_RADII = 109.076;
+export const JUPITER_EARTH_RADII = 11.209;
+export const GAME_STAR_LOG_COEFF = 0.32;
+export const GAME_SUN_VISUAL_RADIUS =
+  GAME_STAR_LOG_COEFF * Math.log1p(SOLAR_TO_EARTH_RADII * 2.0);
+export const GAME_PLANET_LOG_COEFF =
+  GAME_SUN_VISUAL_RADIUS / Math.log1p(JUPITER_EARTH_RADII * 2.0);
 
 export function clamp3D(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
@@ -78,6 +84,9 @@ export function auToSceneRadius(
   sqrtUnitsPerSqrtAU = 32
 ): number {
   const a = Math.max(0, aAU);
+  if (mode === 'game') {
+    return Math.min(8000, a * linearUnitsPerAU);
+  }
   if (mode === 'true') {
     return Math.min(2800, a * linearUnitsPerAU);
   }
@@ -97,7 +106,7 @@ export function sceneRadiusToAU(
   sqrtUnitsPerSqrtAU = 32
 ): number {
   const r = Math.max(0, rScene);
-  if (mode === 'true') {
+  if (mode === 'game' || mode === 'true') {
     return r / Math.max(1e-4, linearUnitsPerAU);
   }
   if (mode === 'sqrt') {
@@ -318,9 +327,16 @@ export function bodyEarthRadiiToScene(
   mode: System3DScaleMode,
   linearBodyScale: number,
   sqrtBodyScale: number,
-  isCompactRemnant = false
+  isCompactRemnant = false,
+  isStar = false
 ): number {
   const r = Math.max(0.01, rEarth);
+  if (mode === 'game') {
+    if (isStar) {
+      return Math.max(isCompactRemnant ? 0.25 : 0.35, GAME_STAR_LOG_COEFF * Math.log1p(r * 2.0));
+    }
+    return Math.max(0.08, GAME_PLANET_LOG_COEFF * Math.log1p(r * 2.0));
+  }
   if (mode === 'true') {
     return Math.max(isCompactRemnant ? 0.015 : 0.00015, r * linearBodyScale);
   }

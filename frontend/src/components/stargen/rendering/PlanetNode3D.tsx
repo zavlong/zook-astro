@@ -572,7 +572,7 @@ export const PlanetNode3D: React.FC<{
       if (!onRightClickEntity) return;
       e.stopPropagation();
       e.nativeEvent?.preventDefault?.();
-      if ((e.delta ?? 0) <= 10) onRightClickEntity(ent, { shiftKey: Boolean(e.nativeEvent?.shiftKey) });
+      if ((e.delta ?? 0) <= 6) onRightClickEntity(ent, { shiftKey: Boolean(e.nativeEvent?.shiftKey) });
     },
   };
   const orbitColor = isSelected

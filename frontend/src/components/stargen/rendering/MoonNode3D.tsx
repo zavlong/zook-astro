@@ -569,7 +569,7 @@ export const MoonNode3D: React.FC<{
             if (!onRightClickEntity) return;
             e.stopPropagation();
             e.nativeEvent?.preventDefault?.();
-            if ((e.delta ?? 0) <= 10) onRightClickEntity(mEnt, { shiftKey: Boolean(e.shiftKey) });
+            if ((e.delta ?? 0) <= 6) onRightClickEntity(mEnt, { shiftKey: Boolean(e.shiftKey) });
           }}
         />
         {(cloudAtlasHandle ?? cloudFallbackHandle) && (
@@ -608,7 +608,7 @@ export const MoonNode3D: React.FC<{
             if (!onRightClickEntity) return;
             e.stopPropagation();
             e.nativeEvent?.preventDefault?.();
-            if ((e.delta ?? 0) <= 10) onRightClickEntity(mEnt, { shiftKey: Boolean(e.shiftKey) });
+            if ((e.delta ?? 0) <= 6) onRightClickEntity(mEnt, { shiftKey: Boolean(e.shiftKey) });
           }}
         >
           <meshBasicMaterial transparent opacity={0} colorWrite={false} depthWrite={false} />

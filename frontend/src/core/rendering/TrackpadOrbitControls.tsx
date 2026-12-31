@@ -59,6 +59,44 @@ export interface AnchoredZoomStepResult {
   deltaDist: number;
 }
 
+export function computeCameraRelativeAnchorDist(
+  curDist: number,
+  minDist: number,
+  opts?: { surfaceRadius?: number; externalAnchorDist?: number }
+): number {
+  const safeCur = Math.max(minDist, curDist);
+  const surfaceRadius = opts?.surfaceRadius ?? 0;
+  const localSpan = surfaceRadius > 0 ? Math.max(0.05, safeCur - surfaceRadius) : safeCur;
+  const ext = opts?.externalAnchorDist;
+  return ext !== undefined && ext > 0 && Number.isFinite(ext)
+    ? Math.max(minDist, Math.min(localSpan, ext))
+    : localSpan;
+}
+
+export function computeCameraRelativePanPerPixel(
+  anchorDist: number,
+  fovDeg: number,
+  viewportH: number
+): number {
+  return (
+    (2 * Math.max(1e-5, anchorDist) * Math.tan(THREE.MathUtils.degToRad(fovDeg) * 0.5)) /
+    Math.max(1, viewportH)
+  );
+}
+
+export function computeCameraRelativeRotateRadPerPixel(
+  curDist: number,
+  fovDeg: number,
+  viewportH: number,
+  surfaceRadius = 0
+): number {
+  const radPerPx = THREE.MathUtils.degToRad(fovDeg) / Math.max(1, viewportH);
+  if (surfaceRadius > 0) {
+    return radPerPx * clamp(Math.max(0.05, curDist - surfaceRadius) / surfaceRadius, 0.22, 2.2);
+  }
+  return radPerPx * 1.45;
+}
+
 /**
  * Computes a camera-relative dolly step anchored to either remaining altitude above a
  * centered sphere (`surfaceRadius`) or the nearest local scene surface (`externalAnchorDist`),
@@ -72,13 +110,7 @@ export function computeAnchoredZoomStep(
   opts?: { surfaceRadius?: number; externalAnchorDist?: number }
 ): AnchoredZoomStepResult {
   const safeCur = Math.max(minDist, curDist);
-  const surfaceRadius = opts?.surfaceRadius ?? 0;
-  const localSpan = surfaceRadius > 0 ? Math.max(0.05, safeCur - surfaceRadius) : safeCur;
-  const ext = opts?.externalAnchorDist;
-  const anchorDist =
-    ext !== undefined && ext > 0 && Number.isFinite(ext)
-      ? Math.max(minDist, Math.min(localSpan, ext))
-      : localSpan;
+  const anchorDist = computeCameraRelativeAnchorDist(curDist, minDist, opts);
   const nextDist = clamp(safeCur + anchorDist * (zoomScale - 1), minDist, maxDist);
   return {
     nextDist,
@@ -129,11 +161,13 @@ export type TrackpadOrbitControlsProps = React.ComponentProps<typeof OrbitContro
   zoomSurfaceRadius?: number;
   /** Dynamic camera-relative distance to the nearest scene surface so zoom slows naturally near bodies. */
   getZoomAnchorDist?: () => number;
-  /** Strategy-game controls: Left-drag reserved for marquee, Middle/Shift+Left drag camera, RMB move, cursor zoom. */
+  /** Strategy-game controls: Left-drag pan/rotate, Middle/Right-drag rotate, Shift+Left-drag marquee select, cursor zoom. */
   rtsControlMode?: boolean;
   rtsDragAction?: 'rotate' | 'pan';
   /** Invoked when a trackpad/wheel gesture moves the camera (useful to cancel preset lerps). */
   onInteract?: () => void;
+  /** Invoked once per left-drag pan when movement exceeds 5px (useful to clear entity tracking). */
+  onUserPan?: () => void;
 };
 
 export const TrackpadOrbitControls = React.forwardRef<
@@ -149,6 +183,7 @@ export const TrackpadOrbitControls = React.forwardRef<
     rtsControlMode = false,
     rtsDragAction = 'pan',
     onInteract,
+    onUserPan,
     onStart,
     ...orbitProps
   },
@@ -160,6 +195,8 @@ export const TrackpadOrbitControls = React.forwardRef<
 
   const onInteractRef = useRef(onInteract);
   onInteractRef.current = onInteract;
+  const onUserPanRef = useRef(onUserPan);
+  onUserPanRef.current = onUserPan;
   const enabledPropRef = useRef(orbitProps.enabled !== false);
   enabledPropRef.current = orbitProps.enabled !== false;
   const panMultRef = useRef(panSpeedMultiplier);
@@ -340,9 +377,20 @@ export const TrackpadOrbitControls = React.forwardRef<
         const spherical = sphericalRef.current;
 
         offset.subVectors(camera.position, ctrl.target);
-        spherical.setFromVector3(offset);
+        const curDist = offset.length();
+        const fovDeg = camera instanceof THREE.PerspectiveCamera ? camera.fov : 46;
+        const viewportH = Math.max(1, dom.clientHeight || window.innerHeight || 800);
+        const rotSpeed =
+          computeCameraRelativeRotateRadPerPixel(
+            curDist,
+            fovDeg,
+            viewportH,
+            zoomSurfaceRadiusRef.current
+          ) *
+          orbitMultRef.current *
+          (ctrl.rotateSpeed || 1);
 
-        const rotSpeed = 0.0045 * orbitMultRef.current * (ctrl.rotateSpeed || 1);
+        spherical.setFromVector3(offset);
         spherical.theta -= dx * rotSpeed;
         const minPhi = Math.max(0.02, ctrl.minPolarAngle ?? 0.02);
         const maxPhi = Math.min(Math.PI - 0.02, ctrl.maxPolarAngle ?? Math.PI - 0.02);
@@ -370,8 +418,12 @@ export const TrackpadOrbitControls = React.forwardRef<
       let worldPerPixel = 0.1;
       if (camera instanceof THREE.PerspectiveCamera) {
         const dist = camera.position.distanceTo(ctrl.target);
-        const fovRad = THREE.MathUtils.degToRad(camera.fov);
-        worldPerPixel = (2 * dist * Math.tan(fovRad * 0.5)) / viewportH;
+        const minDist = Math.max(1e-5, Number.isFinite(ctrl.minDistance) ? ctrl.minDistance : 0.001);
+        const anchorDist = computeCameraRelativeAnchorDist(dist, minDist, {
+          surfaceRadius: zoomSurfaceRadiusRef.current,
+          externalAnchorDist: getZoomAnchorDistRef.current?.(),
+        });
+        worldPerPixel = computeCameraRelativePanPerPixel(anchorDist, camera.fov, viewportH);
       } else if (camera instanceof THREE.OrthographicCamera) {
         worldPerPixel = (camera.top - camera.bottom) / Math.max(1e-5, camera.zoom * viewportH);
       }
@@ -395,10 +447,16 @@ export const TrackpadOrbitControls = React.forwardRef<
       e.preventDefault();
     };
 
-    // RTS mode: prevent browser contextmenu + middle-click autoscroll; support Shift+Left-drag pan/rotate
-    let shiftDragging = false;
+    // RTS mode: own Left-drag pan (or rotate on globe), Middle/Right-drag rotate
+    // with camera-relative screen-space speeds & local pivot, leaving Shift+Left-drag
+    // untouched so marquee multi-selection receives it cleanly.
+    let dragMode: 'pan' | 'rotate' | null = null;
+    let startX = 0;
+    let startY = 0;
     let lastX = 0;
     let lastY = 0;
+    let didNotifyPan = false;
+    let didStartRotate = false;
 
     const handleContextMenu = (e: MouseEvent) => {
       if (rtsModeRef.current) e.preventDefault();
@@ -410,41 +468,61 @@ export const TrackpadOrbitControls = React.forwardRef<
     };
     const handlePointerDown = (e: PointerEvent) => {
       if (!rtsModeRef.current || !enabledPropRef.current) return;
-      if (e.button === 0 && e.shiftKey) {
-        pendingLogZoomRef.current = 0;
-        shiftDragging = true;
-        lastX = e.clientX;
-        lastY = e.clientY;
-        dom.setPointerCapture?.(e.pointerId);
-        onInteractRef.current?.();
-      }
-    };
-    const handlePointerMove = (e: PointerEvent) => {
-      if (!shiftDragging) return;
       const ctrl = internalRef.current;
       if (!ctrl || !ctrl.enabled) return;
+
+      // Leave Shift+Left-drag completely untouched for marquee selection
+      if (e.button === 0 && e.shiftKey) return;
+
+      if (e.button === 0) {
+        dragMode = rtsDragActionRef.current === 'rotate' || !ctrl.enablePan ? 'rotate' : 'pan';
+      } else if (e.button === 1 || e.button === 2) {
+        dragMode = 'rotate';
+      } else {
+        return;
+      }
+      pendingLogZoomRef.current = 0;
+      startX = e.clientX;
+      startY = e.clientY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      didNotifyPan = false;
+      didStartRotate = false;
+    };
+    const handlePointerMove = (e: PointerEvent) => {
+      if (!dragMode || !enabledPropRef.current) return;
+      const ctrl = internalRef.current;
+      if (!ctrl || !ctrl.enabled) return;
+
       const dx = e.clientX - lastX;
       const dy = e.clientY - lastY;
       lastX = e.clientX;
       lastY = e.clientY;
-      if (rtsDragActionRef.current === 'rotate' || !ctrl.enablePan) {
-        if (!ctrl.enableRotate) return;
-        const offset = offsetRef.current.subVectors(camera.position, ctrl.target);
-        const spherical = sphericalRef.current.setFromVector3(offset);
-        const rotSpeed = 0.005 * orbitMultRef.current * (ctrl.rotateSpeed || 1);
-        spherical.theta -= dx * rotSpeed;
-        const minPhi = Math.max(0.02, ctrl.minPolarAngle ?? 0.02);
-        const maxPhi = Math.min(Math.PI - 0.02, ctrl.maxPolarAngle ?? Math.PI - 0.02);
-        spherical.phi = clamp(spherical.phi - dy * rotSpeed, minPhi, maxPhi);
-        offset.setFromSpherical(spherical);
-        camera.position.copy(ctrl.target).add(offset);
-        ctrl.update();
-      } else {
-        const viewportH = Math.max(1, dom.clientHeight || window.innerHeight || 800);
+      if (dx === 0 && dy === 0) return;
+
+      const movedDist = Math.hypot(e.clientX - startX, e.clientY - startY);
+      const viewportH = Math.max(1, dom.clientHeight || window.innerHeight || 800);
+      const fovDeg = camera instanceof THREE.PerspectiveCamera ? camera.fov : 46;
+      const minDist = Math.max(1e-5, Number.isFinite(ctrl.minDistance) ? ctrl.minDistance : 0.001);
+      const surfaceRadius = zoomSurfaceRadiusRef.current;
+      const offset = offsetRef.current.subVectors(camera.position, ctrl.target);
+      const curDist = offset.length();
+      const anchorDist = computeCameraRelativeAnchorDist(curDist, minDist, {
+        surfaceRadius,
+        externalAnchorDist: getZoomAnchorDistRef.current?.(),
+      });
+
+      if (dragMode === 'pan') {
+        if (!didNotifyPan && movedDist > 5) {
+          didNotifyPan = true;
+          onUserPanRef.current?.();
+          onInteractRef.current?.();
+        }
         let worldPerPixel = 0.1;
         if (camera instanceof THREE.PerspectiveCamera) {
-          const dist = camera.position.distanceTo(ctrl.target);
-          worldPerPixel = (2 * dist * Math.tan(THREE.MathUtils.degToRad(camera.fov) * 0.5)) / viewportH;
+          worldPerPixel = computeCameraRelativePanPerPixel(anchorDist, fovDeg, viewportH);
+        } else if (camera instanceof THREE.OrthographicCamera) {
+          worldPerPixel = (camera.top - camera.bottom) / Math.max(1e-5, camera.zoom * viewportH);
         }
         camera.updateMatrix();
         const right = rightRef.current.setFromMatrixColumn(camera.matrix, 0);
@@ -456,18 +534,52 @@ export const TrackpadOrbitControls = React.forwardRef<
         camera.position.add(panDeltaRef.current);
         ctrl.target.add(panDeltaRef.current);
         ctrl.update();
+        return;
       }
+
+      // Rotate mode (wait for >4px movement so crisp right-click orders are unaffected)
+      if (!ctrl.enableRotate) return;
+      if (!didStartRotate) {
+        if (movedDist <= 4) return;
+        didStartRotate = true;
+        onInteractRef.current?.();
+        // Local camera-relative pivot when zoomed in near a body while ctrl.target is far away
+        if (surfaceRadius === 0 && anchorDist < curDist * 0.92) {
+          camera.getWorldDirection(camFwdRef.current);
+          planeCenterRef.current
+            .copy(camera.position)
+            .addScaledVector(camFwdRef.current, anchorDist);
+          ctrl.target.copy(planeCenterRef.current);
+          offset.subVectors(camera.position, ctrl.target);
+        }
+      }
+
+      const rotPerPx =
+        computeCameraRelativeRotateRadPerPixel(curDist, fovDeg, viewportH, surfaceRadius) *
+        orbitMultRef.current *
+        (ctrl.rotateSpeed || 1);
+      const spherical = sphericalRef.current.setFromVector3(offset);
+      spherical.theta -= dx * rotPerPx;
+      const minPhi = Math.max(0.02, ctrl.minPolarAngle ?? 0.02);
+      const maxPhi = Math.min(Math.PI - 0.02, ctrl.maxPolarAngle ?? Math.PI - 0.02);
+      spherical.phi = clamp(spherical.phi - dy * rotPerPx, minPhi, maxPhi);
+      offset.setFromSpherical(spherical);
+      camera.position.copy(ctrl.target).add(offset);
+      ctrl.update();
     };
     const handlePointerUp = () => {
-      shiftDragging = false;
+      dragMode = null;
+      didNotifyPan = false;
+      didStartRotate = false;
     };
 
     dom.addEventListener('wheel', handleWheel, { passive: false, capture: true });
     dom.addEventListener('contextmenu', handleContextMenu);
     dom.addEventListener('mousedown', handleMouseDown);
-    dom.addEventListener('pointerdown', handlePointerDown);
+    dom.addEventListener('pointerdown', handlePointerDown, { capture: true });
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
     dom.addEventListener('gesturestart', preventSafariGesture, { passive: false });
     dom.addEventListener('gesturechange', preventSafariGesture, { passive: false });
 
@@ -475,9 +587,10 @@ export const TrackpadOrbitControls = React.forwardRef<
       dom.removeEventListener('wheel', handleWheel, { capture: true });
       dom.removeEventListener('contextmenu', handleContextMenu);
       dom.removeEventListener('mousedown', handleMouseDown);
-      dom.removeEventListener('pointerdown', handlePointerDown);
+      dom.removeEventListener('pointerdown', handlePointerDown, { capture: true });
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
       dom.removeEventListener('gesturestart', preventSafariGesture);
       dom.removeEventListener('gesturechange', preventSafariGesture);
       dom.style.overscrollBehavior = prevOverscroll;
@@ -488,7 +601,7 @@ export const TrackpadOrbitControls = React.forwardRef<
   const mouseButtons = rtsControlMode
     ? {
         LEFT: undefined as unknown as THREE.MOUSE,
-        MIDDLE: rtsDragAction === 'rotate' ? THREE.MOUSE.ROTATE : THREE.MOUSE.PAN,
+        MIDDLE: undefined as unknown as THREE.MOUSE,
         RIGHT: undefined as unknown as THREE.MOUSE,
       }
     : orbitProps.mouseButtons;
