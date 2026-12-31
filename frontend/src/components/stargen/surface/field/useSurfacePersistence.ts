@@ -83,10 +83,12 @@ export function useSurfacePersistence({
 
   const [lastScanResult, setLastScanResult] = useState<ScanResponse | null>(null);
   const restoredForKeyRef = useRef<string | null>(null);
+  const initialMountPoseRef = useRef<{ key: string; lat: number; lon: number; mode: SurfaceDisplayMode } | null>(null);
 
   // Restore saved surface pose once when switching into a cloud campaign on this planet.
   useEffect(() => {
     if (!canPersist || !campaign) return;
+    if (campaign.isResumeHydrated === false) return;
     const poseKey = `${galaxyId}:${planetKey}`;
     if (restoredForKeyRef.current === poseKey) return;
     const rs = campaign.resumeState;
@@ -104,21 +106,33 @@ export function useSurfacePersistence({
     }
   }, [canPersist, campaign, galaxyId, planetKey, onRestoreCoords, onRestoreMode]);
 
-  // Persist first-person / surface pose debounced via CampaignContext.syncResumeState.
+  // Persist first-person / surface pose debounced only after user moves away from initial mount state.
   const syncResumeState = campaign?.syncResumeState;
+  const isResumeHydrated = campaign?.isResumeHydrated ?? true;
   useEffect(() => {
-    if (!canPersist || !syncResumeState) return;
+    if (!canPersist || !syncResumeState || !isResumeHydrated) return;
+    const poseKey = `${galaxyId}:${planetKey}`;
+    const lat = Math.round(selectedCoords.lat * 1000) / 1000;
+    const lon = Math.round(selectedCoords.lon * 1000) / 1000;
+    if (!initialMountPoseRef.current || initialMountPoseRef.current.key !== poseKey) {
+      initialMountPoseRef.current = { key: poseKey, lat, lon, mode: displayMode };
+      return;
+    }
+    const init = initialMountPoseRef.current;
+    if (init.lat === lat && init.lon === lon && init.mode === displayMode && headingDeg === 0) {
+      return;
+    }
     syncResumeState({
       lastScale: 'surface',
       lastPlanetKey: planetKey,
       lastSurfacePose: {
-        lat: Math.round(selectedCoords.lat * 1000) / 1000,
-        lon: Math.round(selectedCoords.lon * 1000) / 1000,
+        lat,
+        lon,
         headingDeg: Math.round(headingDeg * 10) / 10,
         viewMode: displayMode,
       },
     });
-  }, [canPersist, syncResumeState, planetKey, selectedCoords.lat, selectedCoords.lon, headingDeg, displayMode]);
+  }, [canPersist, syncResumeState, isResumeHydrated, galaxyId, planetKey, selectedCoords.lat, selectedCoords.lon, headingDeg, displayMode]);
 
   const bookmarksKey = useMemo(() => ['surface', 'bookmarks', galaxyId ?? '', planetKey] as const, [galaxyId, planetKey]);
   const coloniesKey = useMemo(() => ['surface', 'colonies', galaxyId ?? '', planetKey] as const, [galaxyId, planetKey]);
@@ -264,8 +278,7 @@ export function useSurfacePersistence({
     },
     onSuccess: (res) => {
       setLastScanResult(res);
-      void qc.invalidateQueries({ queryKey: progressionQueryKeys.profile() });
-      void qc.invalidateQueries({ queryKey: progressionQueryKeys.codex() });
+      void qc.invalidateQueries({ queryKey: ['progression'] });
       void qc.invalidateQueries({ queryKey: progressionQueryKeys.exploration(galaxyId ?? '__none__') });
       toast({
         tone: res.isFirstDiscoverer ? 'ok' : 'neutral',

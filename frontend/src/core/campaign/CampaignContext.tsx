@@ -31,6 +31,7 @@ import {
   DEFAULT_TURN_CONFIG,
   galaxyToWorkspace,
   hasPendingCloudUpload,
+  LOCAL_WORKSPACE_REF,
   mergeResumeState,
   readStoredWorkspace,
   setPendingCloudUpload,
@@ -68,6 +69,7 @@ export interface CampaignContextValue {
   stardate: number;
   turnConfig: TurnConfig;
   resumeState: ResumeState;
+  isResumeHydrated: boolean;
   allGalaxies: GalaxyRecord[];
   soloSaves: GalaxyRecord[];
   lobbies: GalaxyRecord[];
@@ -130,11 +132,13 @@ export function CampaignProvider({ children }: CampaignProviderProps) {
   const [localSyncState, setLocalSyncState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
   const [isSavingToCloud, setIsSavingToCloud] = useState(false);
   const [resumeState, setResumeState] = useState<ResumeState>(DEFAULT_RESUME_STATE);
+  const [hydratedResumeGalaxyId, setHydratedResumeGalaxyId] = useState<string | null>(null);
 
   const snapshotRegistry = useMemo(() => createSnapshotCollectorRegistry(), []);
   const pendingSaveOptsRef = useRef<SaveToCloudOptions | undefined>(undefined);
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingAutoSaveMetaRef = useRef<Record<string, unknown>>({});
+  const prevUserIdRef = useRef<string | null | undefined>(undefined);
 
   const commitWorkspace = useCallback((ws: WorkspaceRef) => {
     setWorkspaceState(ws);
@@ -153,8 +157,61 @@ export function CampaignProvider({ children }: CampaignProviderProps) {
     staleTime: 30_000,
   });
 
+  const resumeSync = useMemo(
+    () =>
+      createDebouncedResumeSync(async (targetId, patch) => {
+        setLocalSyncState('saving');
+        try {
+          await galaxiesApi.updateResumeState(targetId, patch);
+          setLocalSyncState('saved');
+        } catch {
+          setLocalSyncState('error');
+        }
+      }, 600),
+    []
+  );
+
   const allGalaxies = galaxiesQuery.data ?? [];
   const isLocalSandbox = !isAuthenticated || workspace.kind === 'local';
+
+  // Reset workspace and invalidate user-scoped caches on sign-out or account switch.
+  useEffect(() => {
+    if (isSessionLoading) return;
+    const currentId = user?.id ?? null;
+    const prevId = prevUserIdRef.current;
+    prevUserIdRef.current = currentId;
+    if (prevId === undefined || prevId === currentId) return;
+
+    resumeSync.cancel();
+    if (autoSaveTimerRef.current !== null) {
+      clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    setActiveGalaxyOverride(null);
+    setResumeState(DEFAULT_RESUME_STATE);
+    setHydratedResumeGalaxyId(null);
+    setLocalSyncState('idle');
+    commitWorkspace(LOCAL_WORKSPACE_REF);
+    void qc.invalidateQueries({ queryKey: ['galaxies'] });
+    void qc.invalidateQueries({ queryKey: ['progression'] });
+    void qc.invalidateQueries({ queryKey: ['empires'] });
+  }, [isSessionLoading, user?.id, resumeSync, commitWorkspace, qc]);
+
+  // Fall back to Local Sandbox if a persisted galaxy ID no longer belongs to the signed-in user.
+  useEffect(() => {
+    if (!isAuthenticated || !galaxiesQuery.isSuccess || workspace.kind !== 'galaxy') return;
+    const exists =
+      allGalaxies.some((g) => g.id === workspace.id) ||
+      activeGalaxyOverride?.id === workspace.id;
+    if (!exists) {
+      resumeSync.cancel();
+      setActiveGalaxyOverride(null);
+      setResumeState(DEFAULT_RESUME_STATE);
+      setHydratedResumeGalaxyId(null);
+      setLocalSyncState('idle');
+      commitWorkspace(LOCAL_WORKSPACE_REF);
+    }
+  }, [isAuthenticated, galaxiesQuery.isSuccess, workspace, allGalaxies, activeGalaxyOverride?.id, resumeSync, commitWorkspace]);
 
   const activeGalaxy = useMemo<GalaxyRecord | null>(() => {
     if (isLocalSandbox) return null;
@@ -167,6 +224,41 @@ export function CampaignProvider({ children }: CampaignProviderProps) {
   }, [isLocalSandbox, allGalaxies, workspace.id, activeGalaxyOverride]);
 
   const galaxyId = activeGalaxy?.id ?? (isLocalSandbox ? null : workspace.id);
+
+  // Hydrate resumeState from server member record once per active galaxy after reload.
+  useEffect(() => {
+    if (!isAuthenticated || isLocalSandbox || !galaxyId) {
+      setHydratedResumeGalaxyId(null);
+      return;
+    }
+    if (hydratedResumeGalaxyId === galaxyId) return;
+    let cancelled = false;
+    void galaxiesApi
+      .listMembers(galaxyId)
+      .then((members) => {
+        if (cancelled) return;
+        const mine = user?.id ? members.find((m) => m.userId === user.id) : members[0];
+        if (mine) {
+          setResumeState({
+            lastScale: mine.lastScale || 'galaxy',
+            lastSectorCoord: mine.lastSectorCoord || '',
+            lastSystemKey: mine.lastSystemKey || '',
+            lastPlanetKey: mine.lastPlanetKey || '',
+            lastSurfacePose: mine.lastSurfacePose || {},
+            readyForTurn: Boolean(mine.readyForTurn),
+          });
+        }
+        setHydratedResumeGalaxyId(galaxyId);
+      })
+      .catch(() => {
+        if (!cancelled) setHydratedResumeGalaxyId(galaxyId);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, isLocalSandbox, galaxyId, hydratedResumeGalaxyId, user?.id]);
+
+  const isResumeHydrated = !isAuthenticated || isLocalSandbox || !galaxyId || hydratedResumeGalaxyId === galaxyId;
   const campaignStage: CampaignStage = activeGalaxy?.campaignStage ?? 'space';
   const stardate = activeGalaxy?.currentStardate ?? 2200;
   const turnConfig = activeGalaxy?.turnConfig ?? DEFAULT_TURN_CONFIG;
@@ -187,20 +279,6 @@ export function CampaignProvider({ children }: CampaignProviderProps) {
     enabled: isAuthenticated && Boolean(galaxyId) && !isLocalSandbox,
     staleTime: 15_000,
   });
-
-  const resumeSync = useMemo(
-    () =>
-      createDebouncedResumeSync(async (targetId, patch) => {
-        setLocalSyncState('saving');
-        try {
-          await galaxiesApi.updateResumeState(targetId, patch);
-          setLocalSyncState('saved');
-        } catch {
-          setLocalSyncState('error');
-        }
-      }, 600),
-    []
-  );
 
   useEffect(() => {
     return () => {
@@ -334,6 +412,7 @@ export function CampaignProvider({ children }: CampaignProviderProps) {
       stardate,
       turnConfig,
       resumeState,
+      isResumeHydrated,
       allGalaxies,
       soloSaves,
       lobbies,
@@ -360,6 +439,7 @@ export function CampaignProvider({ children }: CampaignProviderProps) {
       stardate,
       turnConfig,
       resumeState,
+      isResumeHydrated,
       allGalaxies,
       soloSaves,
       lobbies,

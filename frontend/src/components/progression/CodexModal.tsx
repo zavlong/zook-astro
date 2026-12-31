@@ -165,7 +165,7 @@ export function CodexModal({
         </section>
 
         <section aria-label="Global Codex" className="border-t border-line pt-3">
-          <div className="overflow-x-auto -mx-1 px-1">
+          <div className="pb-1">
             <Tabs<CodexTab>
               items={tabItems}
               value={active}
@@ -173,7 +173,7 @@ export function CodexModal({
               variant="underline"
               aria-label="Codex sections"
               idPrefix={ID_PREFIX}
-              className="min-w-max"
+              className="flex-wrap gap-x-4 gap-y-1"
             />
           </div>
 

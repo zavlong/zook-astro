@@ -56,6 +56,27 @@ func scanGalaxy(row pgx.Row) (Galaxy, error) {
 	return g, nil
 }
 
+func scanGalaxyWithMemberCount(row pgx.Row) (Galaxy, error) {
+	var g Galaxy
+	var turnRaw, cfgRaw, quantRaw, rulesRaw, snapRaw []byte
+	err := row.Scan(
+		&g.ID, &g.OwnerUserID, &g.OrgID, &g.Name, &g.Seed, &g.Mode,
+		&g.CampaignStage, &g.IsMultiplayer, &g.CurrentStardate, &turnRaw, &g.LastPlayedAt,
+		&cfgRaw, &quantRaw, &g.IsPublic, &g.Visibility, &g.InviteCode,
+		&g.MaxPlayers, &rulesRaw, &snapRaw, &g.CreatedAt, &g.UpdatedAt,
+		&g.MemberCount,
+	)
+	if err != nil {
+		return Galaxy{}, err
+	}
+	g.TurnConfig = decodeTurnConfigJSON(turnRaw)
+	g.Config = decodeMapJSON(cfgRaw)
+	g.QuantizerMap = decodeMapJSON(quantRaw)
+	g.Ruleset = decodeMapJSON(rulesRaw)
+	g.SnapshotMeta = decodeMapJSON(snapRaw)
+	return g, nil
+}
+
 func scanMember(row pgx.Row) (GalaxyMember, error) {
 	var m GalaxyMember
 	var poseRaw []byte
@@ -136,7 +157,7 @@ func (p *PGStore) GetGalaxyByID(ctx context.Context, actor contracts.Principal, 
 func (p *PGStore) ListGalaxies(ctx context.Context, actor contracts.Principal, includePublic bool) ([]Galaxy, error) {
 	var out []Galaxy
 	err := db.WithTenantContext(ctx, p.pool, actor.UserID, actor.OrgID, actor.IsPlatformAdmin(), func(tx pgx.Tx) error {
-		query := `SELECT ` + galaxyCols + ` FROM galaxies`
+		query := `SELECT ` + galaxyCols + `, (SELECT COUNT(*) FROM galaxy_members gm WHERE gm.galaxy_id = galaxies.id) AS member_count FROM galaxies`
 		if !includePublic {
 			query += ` WHERE owner_user_id = $1 OR (org_id IS NOT NULL AND org_id = public.app_current_org_id()) OR public.is_galaxy_member(id, $1)`
 		}
@@ -156,7 +177,7 @@ func (p *PGStore) ListGalaxies(ctx context.Context, actor contracts.Principal, i
 		}
 		defer rows.Close()
 		for rows.Next() {
-			g, err := scanGalaxy(rows)
+			g, err := scanGalaxyWithMemberCount(rows)
 			if err != nil {
 				return err
 			}

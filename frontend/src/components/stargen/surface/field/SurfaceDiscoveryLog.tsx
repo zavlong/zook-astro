@@ -49,6 +49,7 @@ export function SurfaceDiscoveryLog({
       open={open}
       onOpenChange={onOpenChange}
       showHandle={false}
+      offsetTop="calc(var(--zk-hud-inset) + 42px)"
       offsetBottom="calc(var(--zk-hud-inset) + 64px)"
     >
       <div className="flex flex-col gap-4">

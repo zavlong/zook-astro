@@ -13,6 +13,37 @@ import { useOptionalCampaign } from '../../core/campaign';
 import { PlanetarySurfaceExplorer } from '../stargen/surface/PlanetarySurfaceExplorer';
 import { EmptyState, GenerationLoadingOverlay, type SelectOption } from '../ui';
 
+const SURFACE_TARGET_STORAGE_PREFIX = 'zk:last-surface-target:';
+
+interface StoredSurfaceTargetRef {
+  systemKey?: string;
+  zoneIdx: number;
+  bodyIdx: number;
+  moonIdx: number | null;
+  planetClass: string;
+  semiMajorAU?: number;
+  moonName?: string;
+}
+
+function readStoredSurfaceTarget(galaxyId: string | null): StoredSurfaceTargetRef | null {
+  try {
+    const raw = localStorage.getItem(`${SURFACE_TARGET_STORAGE_PREFIX}${galaxyId || 'local'}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as StoredSurfaceTargetRef;
+    return parsed && typeof parsed.planetClass === 'string' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredSurfaceTarget(galaxyId: string | null, ref: StoredSurfaceTargetRef): void {
+  try {
+    localStorage.setItem(`${SURFACE_TARGET_STORAGE_PREFIX}${galaxyId || 'local'}`, JSON.stringify(ref));
+  } catch {
+    // Ignore storage quota / private mode errors
+  }
+}
+
 registerHelpTour({
   id: 'surface-gen',
   title: 'Planetary surface observatory',
@@ -79,13 +110,24 @@ export const PlanetarySurfaceApp: React.FC<PlanetarySurfaceAppProps> = ({
   const [isLoadingWorld, setIsLoadingWorld] = useState<boolean>(!initialTarget);
 
   useEffect(() => {
-    if (!campaign || !currentTarget) return;
-    const planetKey = currentTarget.moon?.name || currentTarget.planet.planetClass;
-    campaign.syncResumeState({
-      lastScale: 'surface',
-      lastPlanetKey: planetKey,
+    if (!currentTarget) return;
+    const zIdx = 0;
+    const bIdx = Math.max(
+      0,
+      currentTarget.zone.bodies.findIndex((b) => b === currentTarget.planet)
+    );
+    const mIdx = currentTarget.moon
+      ? currentTarget.planet.moons.findIndex((m) => m === currentTarget.moon)
+      : -1;
+    writeStoredSurfaceTarget(activeGalaxyId, {
+      zoneIdx: zIdx,
+      bodyIdx: bIdx,
+      moonIdx: mIdx >= 0 ? mIdx : null,
+      planetClass: currentTarget.planet.planetClass,
+      semiMajorAU: currentTarget.planet.a,
+      moonName: currentTarget.moon?.name,
     });
-  }, [campaign?.galaxyId, campaign?.isLocalSandbox, currentTarget?.planet, currentTarget?.moon]);
+  }, [activeGalaxyId, currentTarget?.planet, currentTarget?.moon, currentTarget?.zone]);
 
   useEffect(() => {
     if (initialTarget) {
@@ -95,6 +137,7 @@ export const PlanetarySurfaceApp: React.FC<PlanetarySurfaceAppProps> = ({
     }
     let cancelled = false;
     setIsLoadingWorld(true);
+    const stored = readStoredSurfaceTarget(activeGalaxyId);
     stargenApi
       .fetchSystemCached({
         sysMass: 1.0,
@@ -106,15 +149,28 @@ export const PlanetarySurfaceApp: React.FC<PlanetarySurfaceAppProps> = ({
       })
       .then((defaultSystem) => {
         if (cancelled) return;
-        const defaultZone = defaultSystem.zones[0];
-        const defaultPlanet =
-          (defaultZone?.bodies.find((b: RealisticPlanetOrBelt) => b.kind === 'planet') as RealisticPlanetBody) ||
-          (defaultZone?.bodies[0] as RealisticPlanetBody);
-        if (defaultZone && defaultPlanet) {
+        const zone = defaultSystem.zones[stored?.zoneIdx ?? 0] ?? defaultSystem.zones[0];
+        let planet: RealisticPlanetBody | undefined;
+        let moon: RealisticMoon | null = null;
+        if (stored && zone) {
+          const candidate = zone.bodies[stored.bodyIdx];
+          if (candidate && candidate.kind === 'planet') {
+            planet = candidate;
+            if (stored.moonIdx !== null && candidate.moons[stored.moonIdx]) {
+              moon = candidate.moons[stored.moonIdx];
+            }
+          }
+        }
+        if (!planet) {
+          planet =
+            (zone?.bodies.find((b: RealisticPlanetOrBelt) => b.kind === 'planet') as RealisticPlanetBody) ||
+            (zone?.bodies[0] as RealisticPlanetBody);
+        }
+        if (zone && planet) {
           setCurrentTarget({
-            planet: defaultPlanet,
-            moon: null,
-            zone: defaultZone,
+            planet,
+            moon,
+            zone,
             stars: defaultSystem.hierarchy.stars,
             planetaryNebula: defaultSystem.planetaryNebula ?? null,
           });
@@ -127,7 +183,7 @@ export const PlanetarySurfaceApp: React.FC<PlanetarySurfaceAppProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [initialTarget]);
+  }, [initialTarget, activeGalaxyId]);
 
   const availableBodies = useMemo<BodyOptionEntry[]>(() => {
     if (!currentTarget) return [];
