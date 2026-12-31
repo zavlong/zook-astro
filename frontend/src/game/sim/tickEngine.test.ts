@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeStaticShippingTax, RESOURCES, SHIP_CLASSES } from './catalog';
+import { computeStaticShippingTax, RESEARCH_FIELDS, RESOURCES, SHIP_CLASSES, TECHS } from './catalog';
 import { computeShipDesignStats, computeStationDesignStats } from './designerCatalog';
 import { EARTH_ANCHOR_CITIES } from './earthAnchorCities';
 import { getEarthLandmassIdAtLatLon, isEarthLandAtLatLon } from './earthLandMask';
@@ -201,6 +201,31 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     expect(titan.depositRichness.gas).toBeLessThanOrEqual(0.2);
     expect(titan.depositRichness.organics).toBeGreaterThanOrEqual(1.8);
     expect(titan.depositRichness.ammonia).toBeGreaterThanOrEqual(1.4);
+  });
+
+  it('runs Physics, Biology, and Engineering research tracks in parallel with zero sociology', () => {
+    expect(RESEARCH_FIELDS).toEqual(['physics', 'biology', 'engineering']);
+    expect(TECHS.every((t) => ['physics', 'biology', 'engineering'].includes(t.field))).toBe(true);
+    expect(TECHS.some((t) => /sociolog|politic|ideolog|culture|propaganda/i.test(t.label))).toBe(false);
+
+    const state = createInitialGameState();
+    const player = state.factions.find((f) => f.isPlayer)!;
+    expect(player.activeTechs.physics?.techId).toBe('orbital_optics');
+    expect(player.activeTechs.biology?.techId).toBe('hydroponic_cultivars');
+    expect(player.activeTechs.engineering?.techId).toBe('lunar_isru');
+
+    const pRate = player.researchPerMonth.physics;
+    const bRate = player.researchPerMonth.biology;
+    const eRate = player.researchPerMonth.engineering;
+    expect(pRate).toBeGreaterThan(0);
+    expect(bRate).toBeGreaterThan(0);
+    expect(eRate).toBeGreaterThan(0);
+
+    const next = advanceMonth(state);
+    const nextPlayer = next.factions.find((f) => f.isPlayer)!;
+    expect(nextPlayer.activeTechs.physics!.progress).toBeCloseTo(pRate, 2);
+    expect(nextPlayer.activeTechs.biology!.progress).toBeCloseTo(bRate, 2);
+    expect(nextPlayer.activeTechs.engineering!.progress).toBeCloseTo(eRate, 2);
   });
 
   it('slides contested WEGO Voronoi tile orders to the nearest valid empty tile', () => {

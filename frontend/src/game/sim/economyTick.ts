@@ -11,6 +11,7 @@ import {
   computeStaticShippingTax,
   DISTRICTS,
   ORBITAL_MODULES,
+  RESEARCH_FIELDS,
   RESOURCE_KEYS,
 } from './catalog';
 import { isFleetInTransit } from './fleetTransit';
@@ -18,10 +19,15 @@ import type {
   FactionState,
   GameResourceKey,
   GameState,
+  ResearchMap,
   ResourceMap,
   TickEvent,
   WorldBody,
 } from './types';
+
+export function emptyResearchMap(): ResearchMap {
+  return { physics: 0, biology: 0, engineering: 0 };
+}
 
 export function emptyResourceMap(): ResourceMap {
   return {
@@ -250,7 +256,7 @@ export function runMonthlyEconomy(state: GameState): void {
 
   for (const faction of state.factions) {
     const flow = emptyResourceMap();
-    let researchPerMonth = 0;
+    const researchFlow = emptyResearchMap();
     let totalTaxWater = 0;
     let totalTaxEnergy = 0;
 
@@ -262,6 +268,12 @@ export function runMonthlyEconomy(state: GameState): void {
     const researchMult =
       (faction.unlockedTechs.includes('closed_loop_arcology') ? 1.25 : 1.0) *
       (traits.includes('orbital_finance') ? 1.12 : 1.0);
+    const physicsTechMult = faction.unlockedTechs.includes('orbital_optics') ? 1.15 : 1.0;
+    const biologyTechMult = faction.unlockedTechs.includes('rad_hardened_biospheres') ? 1.15 : 1.0;
+    const hydroYieldMult =
+      (faction.unlockedTechs.includes('hydroponic_cultivars') ? 1.2 : 1.0) *
+      (faction.unlockedTechs.includes('rad_hardened_biospheres') ? 1.15 : 1.0);
+    const extremophileMult = faction.unlockedTechs.includes('extremophile_bioreactors') ? 1.2 : 1.0;
     const isruTaxRelief =
       (faction.unlockedTechs.includes('lunar_isru') ? 0.85 : 1.0) *
       (traits.includes('launch_heritage') ? 0.85 : 1.0);
@@ -269,6 +281,12 @@ export function runMonthlyEconomy(state: GameState): void {
     const extractTraitMult = traits.includes('deep_crust_refining') ? 1.12 : 1.0;
     const agroTraitMult = traits.includes('closed_loop_agronomy') ? 1.15 : 1.0;
     const waterTraitMult = traits.includes('cryo_engineering') ? 1.15 : 1.0;
+
+    const addResearch = (r: Partial<ResearchMap>, mult = 1.0) => {
+      if (r.physics) researchFlow.physics += r.physics * mult * physicsTechMult;
+      if (r.biology) researchFlow.biology += r.biology * mult * biologyTechMult;
+      if (r.engineering) researchFlow.engineering += r.engineering * mult;
+    };
 
     const bodyHasPropellantDepot = new Set<string>();
     for (const b of state.bodies) {
@@ -297,6 +315,8 @@ export function runMonthlyEconomy(state: GameState): void {
           if (res === 'electronics') m *= elecTraitMult;
           if (res === 'metals' || res === 'silicates') m *= extractTraitMult;
           if (res === 'food' || res === 'organics') m *= agroTraitMult;
+          if (res === 'food' || res === 'oxygen') m *= hydroYieldMult;
+          if (res === 'ammonia' || res === 'organics') m *= extremophileMult;
           if (res === 'water') m *= waterTraitMult;
           return m;
         };
@@ -309,7 +329,7 @@ export function runMonthlyEconomy(state: GameState): void {
         }
 
         applySecondaryConversion(faction.resources, flow, def.inputs, scaledOutputs, 1.0, body, state);
-        researchPerMonth += def.research * (body.isHomeworld ? researchMult : 1.0);
+        addResearch(def.research, body.isHomeworld ? researchMult : 1.0);
       }
 
       // 2. Aerostat floating habitats (~1 bar sweet spot)
@@ -325,7 +345,7 @@ export function runMonthlyEconomy(state: GameState): void {
           }
         }
         applySecondaryConversion(faction.resources, flow, def.inputs, scaledOutputs, 1.0, body, state);
-        researchPerMonth += def.research;
+        addResearch(def.research, 1.0);
       }
 
       // 3. Orbital stations — resource output split proportionally by orbital control share!
@@ -344,7 +364,7 @@ export function runMonthlyEconomy(state: GameState): void {
           }
         }
         applySecondaryConversion(faction.resources, flow, def.inputs, scaledOutputs, 1.0, body, state);
-        researchPerMonth += def.research * shareMult;
+        addResearch(def.research, shareMult);
       }
 
       // 4. Static System Shipping Tax (off-world gravity well + distance zone)
@@ -371,7 +391,12 @@ export function runMonthlyEconomy(state: GameState): void {
       water: round2(totalTaxWater),
       energy: round2(totalTaxEnergy),
     };
-    faction.researchPerMonth = round2(Math.max(2, researchPerMonth));
+    faction.researchPerMonth = {
+      physics: round2(Math.max(1.5, researchFlow.physics)),
+      biology: round2(Math.max(1.5, researchFlow.biology)),
+      engineering: round2(Math.max(1.5, researchFlow.engineering)),
+    };
+    void RESEARCH_FIELDS;
   }
 
   // Commercial buyout pressure ticks up slightly for factions holding large off-world strategic stockpiles

@@ -21,6 +21,17 @@ export type GameResourceKey = PrimaryResource | SecondaryResource | StrategicRes
 export type ResourceTier = 'primary' | 'secondary' | 'strategic';
 export type ResourceMap = Record<GameResourceKey, number>;
 
+export type ResearchField = 'physics' | 'biology' | 'engineering';
+export type ResearchMap = Record<ResearchField, number>;
+
+export interface ActiveTechSlot {
+  techId: TechId;
+  progress: number;
+  cost: number;
+}
+
+export type ActiveTechByField = Record<ResearchField, ActiveTechSlot | null>;
+
 export type DepositResourceKey = PrimaryResource | StrategicResource;
 
 export type OrbitalTier = 'inner' | 'home' | 'belt' | 'gas_giants' | 'kuiper';
@@ -66,6 +77,10 @@ export type ShipClassId =
   | 'ftl_vessel';
 
 export type TechId =
+  | 'orbital_optics'
+  | 'hydroponic_cultivars'
+  | 'rad_hardened_biospheres'
+  | 'extremophile_bioreactors'
   | 'lunar_isru'
   | 'modular_spaceports'
   | 'advanced_alloys'
@@ -306,7 +321,7 @@ export interface StationBayDef {
   cost: Partial<ResourceMap>;
   upkeep: Partial<ResourceMap>;
   outputs: Partial<ResourceMap>;
-  research: number;
+  research: Partial<ResearchMap>;
   orbitalModule?: OrbitalModuleType;
   aerostatModule?: AerostatModuleType;
 }
@@ -320,7 +335,7 @@ export interface StationDesign {
   cost: Partial<ResourceMap>;
   upkeep: Partial<ResourceMap>;
   outputs: Partial<ResourceMap>;
-  research: number;
+  research: Partial<ResearchMap>;
   mappedModule: OrbitalModuleType | AerostatModuleType;
 }
 
@@ -356,8 +371,8 @@ export interface FactionState {
   netFlow: ResourceMap;
   shippingTaxLastMonth: { water: number; energy: number };
   unlockedTechs: TechId[];
-  activeTech: { techId: TechId; progress: number; cost: number } | null;
-  researchPerMonth: number;
+  activeTechs: ActiveTechByField;
+  researchPerMonth: ResearchMap;
   diplomacy: Record<string, DiplomacyRelation>;
   buyoutPressure: Record<string, number>;
   ftlProject: FtlProjectState | null;
@@ -520,7 +535,7 @@ export interface DistrictDef {
   buildMonths: number;
   inputs: Partial<ResourceMap>;
   outputs: Partial<ResourceMap>;
-  research: number;
+  research: Partial<ResearchMap>;
   allowedOnHomeworld: boolean;
   allowsGroundShips: boolean;
   requiresTech?: TechId;
@@ -535,7 +550,7 @@ export interface AerostatModuleDef {
   buildMonths: number;
   inputs: Partial<ResourceMap>;
   outputs: Partial<ResourceMap>;
-  research: number;
+  research: Partial<ResearchMap>;
 }
 
 export interface OrbitalModuleDef {
@@ -547,7 +562,7 @@ export interface OrbitalModuleDef {
   buildMonths: number;
   inputs: Partial<ResourceMap>;
   outputs: Partial<ResourceMap>;
-  research: number;
+  research: Partial<ResearchMap>;
   controlWeight: number;
   requiresTech?: TechId;
 }
@@ -570,6 +585,7 @@ export interface ShipClassDef {
 
 export interface TechDef {
   id: TechId;
+  field: ResearchField;
   label: string;
   act: GameAct;
   cost: number;

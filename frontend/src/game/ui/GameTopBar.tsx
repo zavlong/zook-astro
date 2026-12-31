@@ -15,15 +15,14 @@ import {
   Play,
   RotateCcw,
   Send,
-  Sparkles,
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { cx } from '../../core/utils/cx';
-import { RESOURCES } from '../sim/catalog';
+import { RESEARCH_FIELDS, RESEARCH_FIELD_META, RESOURCES } from '../sim/catalog';
 import { formatSimDate } from '../sim/tickEngine';
 import type { GameState, TickMode } from '../sim/types';
-import { EmpireEmblem, ResourceStatPill } from './ResourceIcons';
+import { EmpireEmblem, RESEARCH_FIELD_COLOR, ResearchIcon, ResourceStatPill } from './ResourceIcons';
 
 export type CenterView = 'orrery' | 'surface';
 
@@ -171,11 +170,20 @@ export function GameTopBar({
           )}
         </div>
 
-        {/* Right: Clock Mode, Turn/Play, R&D icon, Cinema, Reset */}
+        {/* Right: Clock Mode, Turn/Play, 3-Field Research, Cinema, Reset */}
         <div className="flex items-center gap-1 shrink-0">
-          <div className="hidden lg:inline-flex items-center gap-1 px-2 h-6 rounded-sm border border-rim bg-fill-1 font-mono text-[10px] text-signal" title={`Research output: +${player.researchPerMonth.toFixed(1)}/mo`}>
-            <Sparkles className="size-3" />
-            <span>+{player.researchPerMonth.toFixed(0)}</span>
+          <div className="hidden md:inline-flex items-center gap-1.5 px-2 h-6 rounded-sm border border-rim bg-fill-1 font-mono text-[9.5px]">
+            {RESEARCH_FIELDS.map((field) => (
+              <span
+                key={field}
+                className="inline-flex items-center gap-0.5 zk-num"
+                style={{ color: RESEARCH_FIELD_COLOR[field] }}
+                title={`${RESEARCH_FIELD_META[field].label} research: +${player.researchPerMonth[field].toFixed(1)}/mo`}
+              >
+                <ResearchIcon field={field} size={11} />
+                +{player.researchPerMonth[field].toFixed(0)}
+              </span>
+            ))}
           </div>
 
           <div

@@ -98,8 +98,16 @@ export function createInitialGameState(options: CreateGameOptions = {}): GameSta
       netFlow: emptyResourceMap(),
       shippingTaxLastMonth: { water: 0, energy: 0 },
       unlockedTechs: [],
-      activeTech: isPlayer ? { techId: 'lunar_isru', progress: 0, cost: 65 } : null,
-      researchPerMonth: isPlayer ? 12 : 8,
+      activeTechs: isPlayer
+        ? {
+            physics: { techId: 'orbital_optics', progress: 0, cost: 40 },
+            biology: { techId: 'hydroponic_cultivars', progress: 0, cost: 40 },
+            engineering: { techId: 'lunar_isru', progress: 0, cost: 50 },
+          }
+        : { physics: null, biology: null, engineering: null },
+      researchPerMonth: isPlayer
+        ? { physics: 4, biology: 4, engineering: 4 }
+        : { physics: 3, biology: 3, engineering: 3 },
       diplomacy,
       buyoutPressure,
       ftlProject: null,
@@ -273,7 +281,7 @@ export function createInitialGameState(options: CreateGameOptions = {}): GameSta
   runMonthlyEconomy(preview);
   for (let i = 0; i < state.factions.length; i++) {
     state.factions[i].netFlow = preview.factions[i].netFlow;
-    state.factions[i].researchPerMonth = preview.factions[i].researchPerMonth;
+    state.factions[i].researchPerMonth = { ...preview.factions[i].researchPerMonth };
   }
 
   return state;

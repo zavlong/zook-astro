@@ -19,6 +19,7 @@ import {
   AEROSTAT_MODULES,
   DISTRICTS,
   ORBITAL_MODULES,
+  RESEARCH_FIELDS,
   SHIP_CLASSES,
   TECH_BY_ID,
 } from './catalog';
@@ -89,7 +90,12 @@ function cloneState(state: GameState): GameState {
       netFlow: { ...f.netFlow },
       shippingTaxLastMonth: { ...f.shippingTaxLastMonth },
       unlockedTechs: [...f.unlockedTechs],
-      activeTech: f.activeTech ? { ...f.activeTech } : null,
+      activeTechs: {
+        physics: f.activeTechs.physics ? { ...f.activeTechs.physics } : null,
+        biology: f.activeTechs.biology ? { ...f.activeTechs.biology } : null,
+        engineering: f.activeTechs.engineering ? { ...f.activeTechs.engineering } : null,
+      },
+      researchPerMonth: { ...f.researchPerMonth },
       diplomacy: Object.fromEntries(
         Object.entries(f.diplomacy).map(([k, v]) => [k, { ...v }])
       ),
@@ -443,7 +449,7 @@ function resolveShipAndFtlOrders(
       const tech = TECH_BY_ID[order.techId];
       if (!tech || faction.unlockedTechs.includes(tech.id)) continue;
       if (!tech.prerequisites.every((p) => faction.unlockedTechs.includes(p))) continue;
-      faction.activeTech = { techId: tech.id, progress: 0, cost: tech.cost };
+      faction.activeTechs[tech.field] = { techId: tech.id, progress: 0, cost: tech.cost };
     }
   }
 }
@@ -789,21 +795,25 @@ function resolveDiplomacyOrders(
 
 function advanceResearchAndAct(state: GameState, events: TickEvent[]): void {
   for (const faction of state.factions) {
-    if (!faction.activeTech) continue;
-    faction.activeTech.progress = Math.round((faction.activeTech.progress + faction.researchPerMonth) * 100) / 100;
-    if (faction.activeTech.progress >= faction.activeTech.cost) {
-      const techId = faction.activeTech.techId;
-      faction.unlockedTechs.push(techId);
-      faction.activeTech = null;
-      if (faction.isPlayer) {
-        const tech = TECH_BY_ID[techId];
-        pushEvent(
-          state,
-          events,
-          'tech',
-          `Breakthrough: ${tech.label}`,
-          tech.summary
-        );
+    for (const field of RESEARCH_FIELDS) {
+      const slot = faction.activeTechs[field];
+      if (!slot) continue;
+      const rate = faction.researchPerMonth[field] ?? 0;
+      slot.progress = Math.round((slot.progress + rate) * 100) / 100;
+      if (slot.progress >= slot.cost) {
+        const techId = slot.techId;
+        faction.unlockedTechs.push(techId);
+        faction.activeTechs[field] = null;
+        if (faction.isPlayer) {
+          const tech = TECH_BY_ID[techId];
+          pushEvent(
+            state,
+            events,
+            'tech',
+            `Breakthrough: ${tech.label}`,
+            tech.summary
+          );
+        }
       }
     }
   }

@@ -12,6 +12,7 @@ import type {
   EmpireTraitDef,
   GameResourceKey,
   OrbitalModuleType,
+  ResearchMap,
   ResourceMap,
   ShipClassId,
   ShipDesign,
@@ -170,7 +171,7 @@ export const STATION_BAYS: readonly StationBayDef[] = [
     cost: { alloys: 16, polymers: 8, water: 8 },
     upkeep: { energy: 1 },
     outputs: { water: 4, oxygen: 2, gas: 2 },
-    research: 0,
+    research: {},
     orbitalModule: 'propellant_depot',
     aerostatModule: 'volatile_refinery',
   },
@@ -181,7 +182,7 @@ export const STATION_BAYS: readonly StationBayDef[] = [
     cost: { alloys: 14, silicates: 10, electronics: 6 },
     upkeep: {},
     outputs: { energy: 6 },
-    research: 2,
+    research: { physics: 2 },
     orbitalModule: 'trade_hub',
     aerostatModule: 'solar_research',
   },
@@ -192,7 +193,7 @@ export const STATION_BAYS: readonly StationBayDef[] = [
     cost: { alloys: 32, electronics: 16, polymers: 12 },
     upkeep: { energy: 2, metals: 2 },
     outputs: { alloys: 2 },
-    research: 1,
+    research: { engineering: 2 },
     orbitalModule: 'orbital_shipyard',
   },
   {
@@ -202,7 +203,7 @@ export const STATION_BAYS: readonly StationBayDef[] = [
     cost: { alloys: 12, electronics: 12 },
     upkeep: { energy: 1 },
     outputs: { energy: 1 },
-    research: 6,
+    research: { physics: 6 },
     orbitalModule: 'sensor_relay',
     aerostatModule: 'solar_research',
   },
@@ -213,7 +214,7 @@ export const STATION_BAYS: readonly StationBayDef[] = [
     cost: { alloys: 22, polymers: 14, electronics: 12 },
     upkeep: { energy: 2 },
     outputs: { gas: 6, nobleGases: 2.2 },
-    research: 1,
+    research: { physics: 1.5 },
     orbitalModule: 'propellant_depot',
     aerostatModule: 'noble_harvester',
   },
@@ -224,7 +225,7 @@ export const STATION_BAYS: readonly StationBayDef[] = [
     cost: { alloys: 12, polymers: 10, organics: 6 },
     upkeep: { water: 1, energy: 1 },
     outputs: { food: 6, oxygen: 2 },
-    research: 1,
+    research: { biology: 3 },
     orbitalModule: 'trade_hub',
     aerostatModule: 'gas_skimmer',
   },
@@ -303,7 +304,7 @@ export function computeStationDesignStats(
   const cost: Partial<ResourceMap> = {};
   const upkeep: Partial<ResourceMap> = {};
   const outputs: Partial<ResourceMap> = {};
-  let research = 0;
+  const research: Partial<ResearchMap> = {};
 
   const validBays = bays.filter((b) => STATION_BAY_BY_ID[b]?.allowedChassis.includes(chassis));
   const safeBays: StationBayId[] = validBays.length > 0 ? validBays : ['sensor_relay'];
@@ -313,7 +314,9 @@ export function computeStationDesignStats(
     addCostMap(cost, bay.cost);
     addCostMap(upkeep, bay.upkeep);
     addCostMap(outputs, bay.outputs);
-    research += bay.research;
+    if (bay.research.physics) research.physics = (research.physics ?? 0) + bay.research.physics;
+    if (bay.research.biology) research.biology = (research.biology ?? 0) + bay.research.biology;
+    if (bay.research.engineering) research.engineering = (research.engineering ?? 0) + bay.research.engineering;
   }
 
   const roleIcon: StationBayId = safeBays.includes('orbital_shipyard')

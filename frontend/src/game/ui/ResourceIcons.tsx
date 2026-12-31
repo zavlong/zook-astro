@@ -8,9 +8,12 @@
 
 import {
   Anchor,
+  Atom,
+  Cog,
   Compass,
   Cpu,
   Crown,
+  Dna,
   Flame,
   FlaskConical,
   Fuel,
@@ -32,14 +35,42 @@ import {
   Zap,
 } from 'lucide-react';
 import { cx } from '../../core/utils/cx';
-import { RESOURCE_KEYS, RESOURCE_META } from '../sim/catalog';
+import { RESEARCH_FIELDS, RESEARCH_FIELD_META, RESOURCE_KEYS, RESOURCE_META } from '../sim/catalog';
 import type {
   DistrictType,
   EmpireEmblemId,
   GameResourceKey,
+  ResearchField,
+  ResearchMap,
   ResourceMap,
   StationBayId,
 } from '../sim/types';
+
+export const RESEARCH_FIELD_COLOR: Record<ResearchField, string> = {
+  physics: '#58c4ff',
+  biology: '#4fd6a2',
+  engineering: '#fb923c',
+};
+
+export function ResearchIcon({
+  field,
+  size = 12,
+  className,
+}: {
+  field: ResearchField;
+  size?: number;
+  className?: string;
+}) {
+  const style = { width: size, height: size, color: RESEARCH_FIELD_COLOR[field] };
+  switch (field) {
+    case 'physics':
+      return <Atom style={style} className={cx('shrink-0', className)} aria-hidden />;
+    case 'biology':
+      return <Dna style={style} className={cx('shrink-0', className)} aria-hidden />;
+    case 'engineering':
+      return <Cog style={style} className={cx('shrink-0', className)} aria-hidden />;
+  }
+}
 
 /** Tier-coded tint classes (T1 cyan/slate, T2 amber/emerald/sky, T3 lime/rose/gold). */
 export const RESOURCE_ICON_COLOR: Record<GameResourceKey, string> = {
@@ -528,19 +559,22 @@ export function ResourceCostStrip({
 export function ResourceFlowStrip({
   inputs,
   outputs,
-  research = 0,
+  research,
   iconSize = 11,
   className,
 }: {
   inputs?: Partial<ResourceMap>;
   outputs?: Partial<ResourceMap>;
-  research?: number;
+  research?: Partial<ResearchMap>;
   iconSize?: number;
   className?: string;
 }) {
   const inList = RESOURCE_KEYS.map((k) => [k, inputs?.[k] ?? 0] as const).filter(([, v]) => v > 0);
   const outList = RESOURCE_KEYS.map((k) => [k, outputs?.[k] ?? 0] as const).filter(([, v]) => v > 0);
-  if (inList.length === 0 && outList.length === 0 && research <= 0) return null;
+  const resList = research
+    ? RESEARCH_FIELDS.map((f) => [f, research[f] ?? 0] as const).filter(([, v]) => v > 0)
+    : [];
+  if (inList.length === 0 && outList.length === 0 && resList.length === 0) return null;
 
   return (
     <div className={cx('flex flex-wrap items-center gap-x-2 gap-y-0.5', className)}>
@@ -562,15 +596,16 @@ export function ResourceFlowStrip({
           <ResourceIcon resource={key} size={iconSize} />+{val}
         </span>
       ))}
-      {research > 0 && (
+      {resList.map(([field, val]) => (
         <span
-          title={`Research: +${research}/mo`}
-          className="inline-flex items-center gap-0.5 zk-num text-[9.5px] text-signal leading-none"
+          key={`res-${field}`}
+          title={`${RESEARCH_FIELD_META[field].label}: +${val}/mo`}
+          className="inline-flex items-center gap-0.5 zk-num text-[9.5px] leading-none"
+          style={{ color: RESEARCH_FIELD_COLOR[field] }}
         >
-          <Sparkles style={{ width: iconSize, height: iconSize }} className="shrink-0" aria-hidden />
-          +{research}
+          <ResearchIcon field={field} size={iconSize} />+{val}
         </span>
-      )}
+      ))}
     </div>
   );
 }

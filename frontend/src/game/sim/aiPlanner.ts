@@ -11,6 +11,7 @@ import { PRNG, seedFromId } from '../../core/generation/prng';
 import {
   DISTRICTS,
   ORBITAL_MODULES,
+  RESEARCH_FIELDS,
   SHIP_CLASSES,
   TECHS,
 } from './catalog';
@@ -25,17 +26,19 @@ export function generateAiOrders(state: GameState): GameOrder[] {
   for (const faction of state.factions) {
     if (faction.isPlayer) continue;
 
-    // 1. Always pick a tech if idle
-    if (!faction.activeTech) {
+    // 1. Keep all 3 research fields (Physics / Biology / Engineering) active
+    for (const field of RESEARCH_FIELDS) {
+      if (faction.activeTechs[field]) continue;
       const available = TECHS.filter(
         (t) =>
+          t.field === field &&
           !faction.unlockedTechs.includes(t.id) &&
           t.prerequisites.every((p) => faction.unlockedTechs.includes(p))
       );
       if (available.length > 0) {
         const pick = available[Math.floor(rng.next() * available.length)];
         orders.push({
-          id: `ai-${faction.id}-${state.month}-tech`,
+          id: `ai-${faction.id}-${state.month}-tech-${field}`,
           kind: 'research_tech',
           factionId: faction.id,
           techId: pick.id,

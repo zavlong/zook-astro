@@ -8,6 +8,7 @@
  * - Zero rulebook fluff or 3-letter resource tags.
  */
 
+import { useState } from 'react';
 import {
   CheckCircle2,
   Crosshair,
@@ -19,7 +20,7 @@ import {
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { cx } from '../../core/utils/cx';
-import { TECHS } from '../sim/catalog';
+import { RESEARCH_FIELDS, RESEARCH_FIELD_META, TECHS } from '../sim/catalog';
 import { getHullBadge } from '../sim/designerCatalog';
 import { canAfford } from '../sim/economyTick';
 import {
@@ -35,12 +36,13 @@ import { formatSimDate } from '../sim/tickEngine';
 import type {
   GameOrderDraft,
   GameState,
+  ResearchField,
   ShipDesign,
   StationDesign,
 } from '../sim/types';
 import { EmpireDesignerDrawer } from './EmpireDesignerDrawer';
 import type { RailToolId } from './IconRail';
-import { EmpireEmblem, ResourceCostStrip } from './ResourceIcons';
+import { EmpireEmblem, RESEARCH_FIELD_COLOR, ResearchIcon, ResourceCostStrip } from './ResourceIcons';
 import { ShipDesignerDrawer } from './ShipDesignerDrawer';
 import { StationDesignerDrawer } from './StationDesignerDrawer';
 
@@ -83,6 +85,8 @@ export function FloatingToolDrawer({
   onApplyEmpire,
   onStartNationCampaign,
 }: FloatingToolDrawerProps) {
+  const [techFilter, setTechFilter] = useState<'all' | ResearchField>('all');
+
   if (!activeTool) return null;
 
   const player = state.factions.find((f) => f.isPlayer)!;
@@ -115,66 +119,119 @@ export function FloatingToolDrawer({
       <div className="flex-1 min-h-0 overflow-y-auto p-3 flex flex-col gap-3">
         {activeTool === 'tech' && (
           <div className="flex flex-col gap-2.5">
-            {player.activeTech && (
-              <div className="rounded-sm border border-signal/40 bg-signal/10 p-2.5">
-                <div className="flex justify-between items-center text-[10.5px]">
-                  <span className="font-mono uppercase text-signal">Active</span>
-                  <span className="zk-num text-ink">
-                    {Math.floor(player.activeTech.progress)}/{player.activeTech.cost}
-                  </span>
-                </div>
-                <div className="text-[12px] font-medium text-ink mt-0.5">
-                  {TECHS.find((t) => t.id === player.activeTech?.techId)?.label}
-                </div>
-                <div className="h-1.5 rounded-full bg-fill-2 overflow-hidden mt-1.5">
-                  <div
-                    className="h-full bg-signal"
-                    style={{
-                      width: `${Math.min(100, (player.activeTech.progress / player.activeTech.cost) * 100)}%`,
-                    }}
-                  />
-                </div>
-              </div>
-            )}
+            {/* 3 Parallel Active Research Tracks (Physics / Biology / Engineering) */}
+            <div className="flex flex-col gap-1.5">
+              {RESEARCH_FIELDS.map((field) => {
+                const slot = player.activeTechs[field];
+                const meta = RESEARCH_FIELD_META[field];
+                const color = RESEARCH_FIELD_COLOR[field];
+                const rate = player.researchPerMonth[field];
+                const activeTechDef = slot ? TECHS.find((t) => t.id === slot.techId) : null;
+                const pct = slot ? Math.min(100, (slot.progress / Math.max(1, slot.cost)) * 100) : 0;
 
-            {([1, 2, 3] as const).map((act) => (
-              <div key={act} className="flex flex-col gap-1.5 pt-2 border-t border-line first:border-t-0 first:pt-0">
-                <span className="zk-label">Act {act === 1 ? 'I' : act === 2 ? 'II' : 'III'}</span>
-                {TECHS.filter((t) => t.act === act).map((tech) => {
-                  const unlocked = player.unlockedTechs.includes(tech.id);
-                  const active = player.activeTech?.techId === tech.id;
-                  const prereqsMet = tech.prerequisites.every((p) => player.unlockedTechs.includes(p));
-                  return (
-                    <div
-                      key={tech.id}
-                      className={cx(
-                        'rounded-sm border p-2 flex items-center justify-between gap-2',
-                        unlocked
-                          ? 'border-ok/35 bg-ok/8'
-                          : active
-                            ? 'border-signal/50 bg-signal/10'
-                            : 'border-line bg-fill-1'
-                      )}
-                    >
-                      <span className="text-[11.5px] font-medium text-ink flex items-center gap-1.5 min-w-0">
-                        {unlocked && <CheckCircle2 className="size-3.5 text-ok shrink-0" />}
-                        <span className="truncate" title={tech.summary}>{tech.label}</span>
+                return (
+                  <div
+                    key={field}
+                    className="rounded-sm border p-2 bg-fill-1/90"
+                    style={{ borderColor: slot ? `${color}66` : 'var(--zk-line)' }}
+                  >
+                    <div className="flex justify-between items-center text-[10px]">
+                      <span className="inline-flex items-center gap-1.5 font-mono uppercase font-semibold" style={{ color }}>
+                        <ResearchIcon field={field} size={12} />
+                        {meta.label}
                       </span>
-                      {!unlocked && !active && (
-                        <Button
-                          size="xs"
-                          variant={prereqsMet ? 'accent' : 'secondary'}
-                          disabled={!prereqsMet}
-                          onClick={() => onQueueOrder({ kind: 'research_tech', techId: tech.id })}
-                        >
-                          {tech.cost}
-                        </Button>
-                      )}
+                      <span className="zk-num text-ink-2">
+                        +{rate.toFixed(1)}/mo
+                        {slot && <span className="text-ink ml-1.5">{Math.floor(slot.progress)}/{slot.cost}</span>}
+                      </span>
                     </div>
-                  );
-                })}
-              </div>
-            ))}
+                    <div className="text-[11.5px] font-medium text-ink mt-0.5 truncate">
+                      {activeTechDef ? activeTechDef.label : <span className="text-ink-3 font-mono text-[10px]">Idle — Pick Tech</span>}
+                    </div>
+                    {slot && (
+                      <div className="h-1.5 rounded-full bg-fill-2 overflow-hidden mt-1.5">
+                        <div className="h-full transition-all" style={{ width: `${pct}%`, backgroundColor: color }} />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Compact Branch Filter Tabs */}
+            <div className="grid grid-cols-4 gap-1 p-0.5 rounded-sm bg-fill-1 border border-line">
+              {(['all', ...RESEARCH_FIELDS] as const).map((tab) => {
+                const active = techFilter === tab;
+                return (
+                  <button
+                    key={tab}
+                    type="button"
+                    onClick={() => setTechFilter(tab)}
+                    className={cx(
+                      'inline-flex items-center justify-center gap-1 h-6 rounded-xs font-mono text-[9.5px] uppercase cursor-pointer transition-colors',
+                      active ? 'bg-fill-3 text-ink font-semibold' : 'text-ink-3 hover:text-ink'
+                    )}
+                  >
+                    {tab !== 'all' && <ResearchIcon field={tab} size={10} />}
+                    {tab === 'all' ? 'All' : RESEARCH_FIELD_META[tab].shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+
+            {([1, 2, 3] as const).map((act) => {
+              const items = TECHS.filter(
+                (t) => t.act === act && (techFilter === 'all' || t.field === techFilter)
+              );
+              if (items.length === 0) return null;
+              return (
+                <div key={act} className="flex flex-col gap-1.5 pt-2 border-t border-line first:border-t-0 first:pt-0">
+                  <span className="zk-label">Act {act === 1 ? 'I' : act === 2 ? 'II' : 'III'}</span>
+                  {items.map((tech) => {
+                    const unlocked = player.unlockedTechs.includes(tech.id);
+                    const active = player.activeTechs[tech.field]?.techId === tech.id;
+                    const prereqsMet = tech.prerequisites.every((p) => player.unlockedTechs.includes(p));
+                    const color = RESEARCH_FIELD_COLOR[tech.field];
+                    return (
+                      <div
+                        key={tech.id}
+                        className="rounded-sm border p-2 flex items-center justify-between gap-2 bg-fill-1"
+                        style={{
+                          borderColor: unlocked
+                            ? 'rgba(79, 214, 162, 0.38)'
+                            : active
+                              ? `${color}88`
+                              : undefined,
+                          borderLeftWidth: 3,
+                          borderLeftColor: unlocked ? '#4fd6a2' : color,
+                        }}
+                      >
+                        <span className="text-[11.5px] font-medium text-ink flex items-center gap-1.5 min-w-0">
+                          {unlocked ? (
+                            <CheckCircle2 className="size-3.5 text-ok shrink-0" />
+                          ) : (
+                            <ResearchIcon field={tech.field} size={12} />
+                          )}
+                          <span className="truncate" title={`${RESEARCH_FIELD_META[tech.field].label} — ${tech.summary}`}>
+                            {tech.label}
+                          </span>
+                        </span>
+                        {!unlocked && !active && (
+                          <Button
+                            size="xs"
+                            variant={prereqsMet ? 'accent' : 'secondary'}
+                            disabled={!prereqsMet}
+                            onClick={() => onQueueOrder({ kind: 'research_tech', techId: tech.id })}
+                          >
+                            {tech.cost}
+                          </Button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })}
           </div>
         )}
 
