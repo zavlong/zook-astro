@@ -16,9 +16,7 @@ import {
   FlaskConical,
   Fuel,
   Gem,
-  Hexagon,
   Layers,
-  Leaf,
   Orbit,
   Pickaxe,
   Radar,
@@ -49,7 +47,7 @@ export const RESOURCE_ICON_COLOR: Record<GameResourceKey, string> = {
   // Tier 1: Primary
   ice: '#67e8f9',
   gas: '#a5b4fc',
-  organics: '#6ee7b7',
+  organics: '#d99b52',
   silicates: '#cbd5e1',
   metals: '#94a3b8',
   // Tier 2: Secondary
@@ -70,6 +68,177 @@ const TIER_LABEL = {
   strategic: 'Tier 3 · Strategic',
 } as const;
 
+function OrganicsOilSvg({
+  style,
+  className,
+}: {
+  style: React.CSSProperties;
+  className?: string;
+}) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      style={style}
+      className={cx('shrink-0', className)}
+      fill="none"
+      aria-hidden
+    >
+      {/* Crude hydrocarbon drop */}
+      <path
+        d="M12 2.5C12 2.5 5.5 10.2 5.5 15a6.5 6.5 0 0 0 13 0C18.5 10.2 12 2.5 12 2.5z"
+        fill="currentColor"
+        fillOpacity="0.34"
+        stroke="currentColor"
+        strokeWidth="1.9"
+        strokeLinejoin="round"
+      />
+      {/* Hydrocarbon meniscus / barrel accent band */}
+      <path
+        d="M6.4 13.6c1.9 1 3.7-1 5.6 0s3.7-1 5.6 0"
+        stroke="currentColor"
+        strokeWidth="1.35"
+        strokeOpacity="0.72"
+        strokeLinecap="round"
+      />
+      {/* Viscous specular sheen */}
+      <path
+        d="M9.2 15.6a2.8 2.8 0 0 0 2.6 2.6"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function MetalsIngotsSvg({
+  style,
+  className,
+}: {
+  style: React.CSSProperties;
+  className?: string;
+}) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      style={style}
+      className={cx('shrink-0', className)}
+      fill="none"
+      aria-hidden
+    >
+      {/* Top chamfered ingot */}
+      <path
+        d="M8.6 6.2h6.8l1.7 4.6H6.9l1.7-4.6z"
+        fill="currentColor"
+        fillOpacity="0.38"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinejoin="round"
+      />
+      <path d="M9.2 8h5.6" stroke="currentColor" strokeWidth="1.1" strokeOpacity="0.7" strokeLinecap="round" />
+      {/* Bottom-left ingot */}
+      <path
+        d="M3.7 13.4h6.3l1.5 4.8H2.2l1.5-4.8z"
+        fill="currentColor"
+        fillOpacity="0.28"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinejoin="round"
+      />
+      {/* Bottom-right ingot */}
+      <path
+        d="M14 13.4h6.3l1.5 4.8h-9.3l1.5-4.8z"
+        fill="currentColor"
+        fillOpacity="0.28"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function PolymersChainSvg({
+  style,
+  className,
+}: {
+  style: React.CSSProperties;
+  className?: string;
+}) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      style={style}
+      className={cx('shrink-0', className)}
+      fill="none"
+      aria-hidden
+    >
+      {/* Left hexagonal monomer ring */}
+      <polygon
+        points="7.2,6.4 10.9,8.5 10.9,12.8 7.2,14.9 3.5,12.8 3.5,8.5"
+        fill="currentColor"
+        fillOpacity="0.22"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinejoin="round"
+      />
+      {/* Inner double-bond accent */}
+      <path d="M5.4 9.7v2" stroke="currentColor" strokeWidth="1.25" strokeOpacity="0.85" strokeLinecap="round" />
+      {/* Covalent linker between rings */}
+      <path d="M10.9 10.8l2.2 1.2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+      {/* Right hexagonal monomer ring */}
+      <polygon
+        points="16.8,9.1 20.5,11.2 20.5,15.5 16.8,17.6 13.1,15.5 13.1,11.2"
+        fill="currentColor"
+        fillOpacity="0.22"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinejoin="round"
+      />
+      <path d="M18.6 12.4v2" stroke="currentColor" strokeWidth="1.25" strokeOpacity="0.85" strokeLinecap="round" />
+      {/* Side-chain stubs with terminal monomer nodes */}
+      <path d="M7.2 6.4V4.1M16.8 17.6v2.3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+      <circle cx="7.2" cy="3.6" r="1.45" fill="currentColor" />
+      <circle cx="16.8" cy="20.4" r="1.45" fill="currentColor" />
+    </svg>
+  );
+}
+
+function AlloysGirderSvg({
+  style,
+  className,
+}: {
+  style: React.CSSProperties;
+  className?: string;
+}) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      style={style}
+      className={cx('shrink-0', className)}
+      fill="none"
+      aria-hidden
+    >
+      {/* Heavy flanged structural I-beam / forged alloy plate */}
+      <path
+        d="M4.2 5.2h12.8L19.8 7v1.7H14.5v6.6h5.3V17l-2.8 1.8H4.2V15.3h5.3V8.7H4.2V5.2z"
+        fill="currentColor"
+        fillOpacity="0.28"
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinejoin="round"
+      />
+      {/* Recessed central web bevel */}
+      <path d="M12 8.7v6.6" stroke="currentColor" strokeWidth="1.2" strokeOpacity="0.65" />
+      {/* Top & bottom structural flange rivets */}
+      <circle cx="6.8" cy="7" r="0.9" fill="currentColor" />
+      <circle cx="12" cy="7" r="0.9" fill="currentColor" />
+      <circle cx="6.8" cy="17" r="0.9" fill="currentColor" />
+      <circle cx="12" cy="17" r="0.9" fill="currentColor" />
+    </svg>
+  );
+}
+
 export function ResourceIcon({
   resource,
   size = 14,
@@ -88,19 +257,19 @@ export function ResourceIcon({
     case 'gas':
       return <Wind style={style} className={cx('shrink-0', className)} aria-hidden />;
     case 'organics':
-      return <Leaf style={style} className={cx('shrink-0', className)} aria-hidden />;
+      return <OrganicsOilSvg style={style} className={className} />;
     case 'silicates':
       return <Gem style={style} className={cx('shrink-0', className)} aria-hidden />;
     case 'metals':
-      return <Layers style={style} className={cx('shrink-0', className)} aria-hidden />;
+      return <MetalsIngotsSvg style={style} className={className} />;
     case 'energy':
       return <Zap style={style} className={cx('shrink-0', className)} aria-hidden />;
     case 'food':
       return <Wheat style={style} className={cx('shrink-0', className)} aria-hidden />;
     case 'polymers':
-      return <Hexagon style={style} className={cx('shrink-0', className)} aria-hidden />;
+      return <PolymersChainSvg style={style} className={className} />;
     case 'alloys':
-      return <Shield style={style} className={cx('shrink-0', className)} aria-hidden />;
+      return <AlloysGirderSvg style={style} className={className} />;
     case 'electronics':
       return <Cpu style={style} className={cx('shrink-0', className)} aria-hidden />;
     case 'actinides':
@@ -305,11 +474,11 @@ export function DistrictIcon({
     case 'urban_research':
       return <FlaskConical style={s} className={cx('shrink-0', className)} aria-hidden />;
     case 'alloys':
-      return <Shield style={s} className={cx('shrink-0', className)} aria-hidden />;
+      return <AlloysGirderSvg style={s} className={className} />;
     case 'electronics':
       return <Cpu style={s} className={cx('shrink-0', className)} aria-hidden />;
     case 'polymers':
-      return <Hexagon style={s} className={cx('shrink-0', className)} aria-hidden />;
+      return <PolymersChainSvg style={s} className={className} />;
     default:
       return <Layers style={s} className={cx('shrink-0', className)} aria-hidden />;
   }

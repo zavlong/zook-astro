@@ -41,7 +41,7 @@ export const RESOURCES: readonly ResourceMeta[] = [
   // Primary
   { key: 'ice', label: 'Ice & Propellant', shortLabel: 'ICE', tier: 'primary', colorHex: '#67e8f9' },
   { key: 'gas', label: 'Volatiles & Gas', shortLabel: 'GAS', tier: 'primary', colorHex: '#a5b4fc' },
-  { key: 'organics', label: 'Organics', shortLabel: 'ORG', tier: 'primary', colorHex: '#6ee7b7' },
+  { key: 'organics', label: 'Organics (Hydrocarbons)', shortLabel: 'ORG', tier: 'primary', colorHex: '#d99b52' },
   { key: 'silicates', label: 'Silicates', shortLabel: 'SIL', tier: 'primary', colorHex: '#cbd5e1' },
   { key: 'metals', label: 'Bulk Metals', shortLabel: 'MET', tier: 'primary', colorHex: '#94a3b8' },
   // Secondary
