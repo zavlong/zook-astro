@@ -53,6 +53,40 @@ export function normalizeWheelDeltaY(e: Pick<WheelLikeEvent, 'deltaMode' | 'delt
   return e.deltaY;
 }
 
+export interface AnchoredZoomStepResult {
+  nextDist: number;
+  anchorDist: number;
+  deltaDist: number;
+}
+
+/**
+ * Computes a camera-relative dolly step anchored to either remaining altitude above a
+ * centered sphere (`surfaceRadius`) or the nearest local scene surface (`externalAnchorDist`),
+ * rather than blindly multiplying the global distance to `ctrl.target`.
+ */
+export function computeAnchoredZoomStep(
+  curDist: number,
+  zoomScale: number,
+  minDist: number,
+  maxDist: number,
+  opts?: { surfaceRadius?: number; externalAnchorDist?: number }
+): AnchoredZoomStepResult {
+  const safeCur = Math.max(minDist, curDist);
+  const surfaceRadius = opts?.surfaceRadius ?? 0;
+  const localSpan = surfaceRadius > 0 ? Math.max(0.05, safeCur - surfaceRadius) : safeCur;
+  const ext = opts?.externalAnchorDist;
+  const anchorDist =
+    ext !== undefined && ext > 0 && Number.isFinite(ext)
+      ? Math.max(minDist, Math.min(localSpan, ext))
+      : localSpan;
+  const nextDist = clamp(safeCur + anchorDist * (zoomScale - 1), minDist, maxDist);
+  return {
+    nextDist,
+    anchorDist,
+    deltaDist: nextDist - safeCur,
+  };
+}
+
 /**
  * Classifies a wheel event into Apple Magic Trackpad pinch, trackpad two-finger pan/orbit,
  * or mouse wheel zoom. Pure vertical pixel-mode deltas (including Windows high-DPI fractional
@@ -91,6 +125,10 @@ export type TrackpadOrbitControlsProps = React.ComponentProps<typeof OrbitContro
   panSpeedMultiplier?: number;
   zoomSpeedMultiplier?: number;
   orbitSpeedMultiplier?: number;
+  /** Radius of a centered body around `target` (e.g., globe radius) so zoom scales altitude above surface. */
+  zoomSurfaceRadius?: number;
+  /** Dynamic camera-relative distance to the nearest scene surface so zoom slows naturally near bodies. */
+  getZoomAnchorDist?: () => number;
   /** Strategy-game controls: Left-drag reserved for marquee, Middle/Shift+Left drag camera, RMB move, cursor zoom. */
   rtsControlMode?: boolean;
   rtsDragAction?: 'rotate' | 'pan';
@@ -106,6 +144,8 @@ export const TrackpadOrbitControls = React.forwardRef<
     panSpeedMultiplier = 1.0,
     zoomSpeedMultiplier = 1.0,
     orbitSpeedMultiplier = 1.0,
+    zoomSurfaceRadius = 0,
+    getZoomAnchorDist,
     rtsControlMode = false,
     rtsDragAction = 'pan',
     onInteract,
@@ -128,6 +168,10 @@ export const TrackpadOrbitControls = React.forwardRef<
   zoomMultRef.current = zoomSpeedMultiplier;
   const orbitMultRef = useRef(orbitSpeedMultiplier);
   orbitMultRef.current = orbitSpeedMultiplier;
+  const zoomSurfaceRadiusRef = useRef(zoomSurfaceRadius);
+  zoomSurfaceRadiusRef.current = zoomSurfaceRadius;
+  const getZoomAnchorDistRef = useRef(getZoomAnchorDist);
+  getZoomAnchorDistRef.current = getZoomAnchorDist;
   const rtsModeRef = useRef(rtsControlMode);
   rtsModeRef.current = rtsControlMode;
   const rtsDragActionRef = useRef(rtsDragAction);
@@ -136,6 +180,7 @@ export const TrackpadOrbitControls = React.forwardRef<
   const pointerNdcRef = useRef(new THREE.Vector2());
   const targetPlaneRef = useRef(new THREE.Plane());
   const camFwdRef = useRef(new THREE.Vector3());
+  const planeCenterRef = useRef(new THREE.Vector3());
   const hitPtRef = useRef(new THREE.Vector3());
 
   // Scratch math objects (zero per-event GC allocations)
@@ -173,10 +218,19 @@ export const TrackpadOrbitControls = React.forwardRef<
 
       const minDist = Math.max(1e-5, Number.isFinite(ctrl.minDistance) ? ctrl.minDistance : 0.001);
       const maxDist = Number.isFinite(ctrl.maxDistance) ? ctrl.maxDistance : 1e9;
-      const nextDist = clamp(curDist * zoomScale, minDist, maxDist);
+      const { nextDist, anchorDist, deltaDist } = computeAnchoredZoomStep(
+        curDist,
+        zoomScale,
+        minDist,
+        maxDist,
+        {
+          surfaceRadius: zoomSurfaceRadiusRef.current,
+          externalAnchorDist: getZoomAnchorDistRef.current?.(),
+        }
+      );
 
-      // Zoom toward cursor when RTS control mode is active and panning is enabled
-      if (rtsModeRef.current && ctrl.enablePan && cursor && dom && zoomScale < 1.0) {
+      // Zoom toward cursor at the camera-relative anchor depth when RTS control mode is active
+      if (rtsModeRef.current && ctrl.enablePan && cursor && dom && deltaDist < 0) {
         const rect = dom.getBoundingClientRect();
         if (rect.width > 0 && rect.height > 0) {
           pointerNdcRef.current.set(
@@ -184,11 +238,19 @@ export const TrackpadOrbitControls = React.forwardRef<
             -((cursor.clientY - rect.top) / rect.height) * 2 + 1
           );
           camera.getWorldDirection(camFwdRef.current);
-          targetPlaneRef.current.setFromNormalAndCoplanarPoint(camFwdRef.current, ctrl.target);
+          planeCenterRef.current
+            .copy(camera.position)
+            .addScaledVector(camFwdRef.current, anchorDist);
+          targetPlaneRef.current.setFromNormalAndCoplanarPoint(
+            camFwdRef.current,
+            planeCenterRef.current
+          );
           raycasterRef.current.setFromCamera(pointerNdcRef.current, camera);
           if (raycasterRef.current.ray.intersectPlane(targetPlaneRef.current, hitPtRef.current)) {
-            const blend = clamp(1 - nextDist / curDist, 0, 0.35);
-            panDeltaRef.current.subVectors(hitPtRef.current, ctrl.target).multiplyScalar(blend);
+            const blend = clamp(Math.abs(deltaDist) / Math.max(1e-5, anchorDist), 0, 0.22);
+            panDeltaRef.current
+              .subVectors(hitPtRef.current, planeCenterRef.current)
+              .multiplyScalar(blend);
             ctrl.target.add(panDeltaRef.current);
             camera.position.add(panDeltaRef.current);
           }
@@ -263,9 +325,9 @@ export const TrackpadOrbitControls = React.forwardRef<
 
       if (kind === 'wheel-zoom') {
         const dy = clamp(normalizeWheelDeltaY(e), -300, 300);
-        const addLog = dy * 0.0018 * zoomMultRef.current * (ctrl.zoomSpeed || 1);
-        pendingLogZoomRef.current = clamp(pendingLogZoomRef.current + addLog, -1.8, 1.8);
-        zoomDecayRateRef.current = 14;
+        const addLog = dy * 0.0014 * zoomMultRef.current * (ctrl.zoomSpeed || 1);
+        pendingLogZoomRef.current = clamp(pendingLogZoomRef.current + addLog, -1.2, 1.2);
+        zoomDecayRateRef.current = 10;
         pendingZoomCursorRef.current = { clientX: e.clientX, clientY: e.clientY };
         return;
       }
@@ -295,9 +357,9 @@ export const TrackpadOrbitControls = React.forwardRef<
       // Trackpad two-finger swipe -> smooth view-plane pan (fall back to zoom when panning is disabled)
       if (!ctrl.enablePan) {
         const dy = clamp(normalizeWheelDeltaY(e), -300, 300);
-        const addLog = dy * 0.0018 * zoomMultRef.current * (ctrl.zoomSpeed || 1);
-        pendingLogZoomRef.current = clamp(pendingLogZoomRef.current + addLog, -1.8, 1.8);
-        zoomDecayRateRef.current = 14;
+        const addLog = dy * 0.0014 * zoomMultRef.current * (ctrl.zoomSpeed || 1);
+        pendingLogZoomRef.current = clamp(pendingLogZoomRef.current + addLog, -1.2, 1.2);
+        zoomDecayRateRef.current = 10;
         pendingZoomCursorRef.current = { clientX: e.clientX, clientY: e.clientY };
         return;
       }

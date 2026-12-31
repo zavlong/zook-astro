@@ -351,7 +351,12 @@ export const SystemCameraController: React.FC<{
       ref={controlsRef}
       enableDamping
       dampingFactor={0.07}
-      zoomSpeedMultiplier={2.4}
+      zoomSpeedMultiplier={1.15}
+      getZoomAnchorDist={() =>
+        frameBoundsRef.current.hasLocalBody && Number.isFinite(frameBoundsRef.current.minSurfaceDist)
+          ? Math.max(0.01, frameBoundsRef.current.minSurfaceDist * 1.35)
+          : Infinity
+      }
       minDistance={0.00025}
       maxDistance={Math.max(4500, defaultDistance * 4.5)}
       rtsControlMode={rtsControlMode}

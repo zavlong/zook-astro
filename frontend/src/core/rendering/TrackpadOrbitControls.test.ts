@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   classifyWheelGesture,
+  computeAnchoredZoomStep,
   createWheelGestureClassifier,
   normalizeWheelDeltaY,
   type WheelLikeEvent,
@@ -80,5 +81,48 @@ describe('TrackpadOrbitControls wheel helpers', () => {
     expect(normalizeWheelDeltaY({ deltaMode: 0, deltaY: -80 })).toBe(-80);
     expect(normalizeWheelDeltaY({ deltaMode: 1, deltaY: -3 })).toBe(-72);
     expect(normalizeWheelDeltaY({ deltaMode: 2, deltaY: 1 })).toBe(240);
+  });
+
+  it('scales standard zoom directly when no surface anchor is provided', () => {
+    const res = computeAnchoredZoomStep(20, 0.85, 0.001, 5000);
+    expect(res.anchorDist).toBeCloseTo(20, 6);
+    expect(res.nextDist).toBeCloseTo(17, 6);
+    expect(res.deltaDist).toBeCloseTo(-3, 6);
+  });
+
+  it('anchors System Map zoom to nearest local surface instead of distant orbit target', () => {
+    const zoomIn = computeAnchoredZoomStep(30, 0.85, 0.001, 5000, {
+      externalAnchorDist: 0.7,
+    });
+    expect(zoomIn.anchorDist).toBeCloseTo(0.7, 6);
+    expect(zoomIn.deltaDist).toBeCloseTo(0.7 * -0.15, 6);
+    expect(zoomIn.nextDist).toBeCloseTo(30 - 0.105, 6);
+
+    const zoomOut = computeAnchoredZoomStep(30, 1.15, 0.001, 5000, {
+      externalAnchorDist: 0.7,
+    });
+    expect(zoomOut.deltaDist).toBeCloseTo(0.7 * 0.15, 6);
+  });
+
+  it('uses curDist seamlessly when external surface anchor is farther than target', () => {
+    const res = computeAnchoredZoomStep(80, 0.85, 0.001, 5000, {
+      externalAnchorDist: 90,
+    });
+    expect(res.anchorDist).toBeCloseTo(80, 6);
+    expect(res.nextDist).toBeCloseTo(68, 6);
+  });
+
+  it('scales Surface Globe zoom by remaining altitude above surfaceRadius', () => {
+    const near = computeAnchoredZoomStep(1.7, 0.85, 1.55, 5.5, {
+      surfaceRadius: 1.0,
+    });
+    const far = computeAnchoredZoomStep(5.0, 0.85, 1.55, 5.5, {
+      surfaceRadius: 1.0,
+    });
+    expect(near.anchorDist).toBeCloseTo(0.7, 6);
+    expect(Math.abs(near.deltaDist)).toBeCloseTo(0.7 * 0.15, 6);
+    expect(far.anchorDist).toBeCloseTo(4.0, 6);
+    expect(Math.abs(far.deltaDist)).toBeCloseTo(4.0 * 0.15, 6);
+    expect(Math.abs(near.deltaDist)).toBeLessThan(Math.abs(far.deltaDist) * 0.25);
   });
 });

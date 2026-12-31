@@ -718,6 +718,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
         maxDistance={hasRings ? 7.0 : 5.5}
         rotateSpeed={0.65}
         zoomSpeed={0.85}
+        zoomSurfaceRadius={PLANET_RADIUS}
         rtsControlMode={rtsControlMode}
         rtsDragAction="rotate"
         onInteract={onUserInteract}
