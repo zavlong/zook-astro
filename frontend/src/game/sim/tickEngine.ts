@@ -1053,6 +1053,13 @@ export function advanceMonth(prev: GameState): GameState {
   recalculateOrbitalControlShares(state);
   resolveShipAndFtlOrders(state, mergedOrders, events);
   advanceConstructions(state, events);
+  // Capture remaining orbital month fraction before advanceFleetsAndSkirmishes clears departTickFrac
+  const orbitFracByFleet = new Map<string, number>();
+  for (const fleet of state.fleets) {
+    if (fleet.departTickFrac !== undefined && fleet.departTickFrac > 0.001) {
+      orbitFracByFleet.set(fleet.id, Math.max(0.05, 1 - fleet.departTickFrac));
+    }
+  }
   advanceFleetsAndSkirmishes(state, events);
   recalculateOrbitalControlShares(state);
 
@@ -1073,8 +1080,9 @@ export function advanceMonth(prev: GameState): GameState {
       : undefined;
     const spec = getFleetPropulsionSpec(fleet, design);
     const shipMassT = spec.dryMassT + spec.fuelMassT;
+    const fleetOrbitFrac = orbitFracByFleet.get(fleet.id) ?? 1;
     if (fleet.spacePos) {
-      const adv = advanceDummyPlanetCoord(fleet.spacePos, 1, starMassSolar, shipMassT);
+      const adv = advanceDummyPlanetCoord(fleet.spacePos, fleetOrbitFrac, starMassSolar, shipMassT);
       fleet.spacePos = { xAU: roundAU(adv.xAU), zAU: roundAU(adv.zAU) };
     }
     if (fleet.targetSpacePos) {

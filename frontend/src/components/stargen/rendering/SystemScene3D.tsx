@@ -450,6 +450,7 @@ const SystemSceneContent: React.FC<
           originStore={originStore}
           frameBoundsRef={frameBoundsRef}
           fleetDomRefs={fleetDomRefs}
+          simTimeRef={simTimeRef}
           onHoverBody={onHoverBody}
           onSelectShip={onSelectShip}
           onDoubleClickShip={onDoubleClickShip}

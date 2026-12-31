@@ -50,6 +50,12 @@ export interface System3DShipMarker {
   targetSpaceAU?: System3DSpaceCoord | null;
   /** Predicted next-turn vector step coordinate for smooth 1-turn interpolation. */
   nextStepSpaceAU?: System3DSpaceCoord | null;
+  /** Pre-rotation propulsive step endpoint for continuous curved orbital-spiral interpolation. */
+  nextPropSpaceAU?: System3DSpaceCoord | null;
+  /** Fraction of a month covered by the active step (e.g. partial month on mid-month RTwP launch). */
+  stepMonthFrac?: number;
+  /** Host star mass in solar masses for Keplerian orbital spiral rotation. */
+  starMassSolar?: number;
   /** Normalized progress [0..1] through the current monthly step. */
   tickProgress?: number;
   /** Current dynamic effective transit speed in AU/month. */

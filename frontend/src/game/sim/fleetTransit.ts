@@ -173,10 +173,31 @@ export interface NextTurnStepResult {
   targetAU: SpaceCoord;
   nextPosAU: SpaceCoord;
   nextPosCoOrbitedAU: SpaceCoord;
+  monthFrac: number;
   stepAU: number;
   remainingDistanceAU: number;
   willArrive: boolean;
   breakdown: DynamicSpeedBreakdown;
+}
+
+/**
+ * Interpolates a ship's continuous curved Keplerian orbital spiral between `originAU`
+ * and its pre-rotation propulsive step endpoint `nextPropAU` over `monthFrac` months.
+ * Guarantees `u = 0` -> `originAU` and `u = 1` -> `nextPosCoOrbitedAU`.
+ */
+export function sampleOrbitalSpiralStepAU(
+  originAU: SpaceCoord,
+  nextPropAU: SpaceCoord,
+  u: number,
+  monthFrac: number,
+  starMassSolar = 1
+): SpaceCoord {
+  const t = clamp(u, 0, 1);
+  const q: SpaceCoord = {
+    xAU: originAU.xAU + (nextPropAU.xAU - originAU.xAU) * t,
+    zAU: originAU.zAU + (nextPropAU.zAU - originAU.zAU) * t,
+  };
+  return advanceDummyPlanetCoord(q, t * monthFrac, starMassSolar);
 }
 
 const GRAVITY_WELL_RADIUS_AU = 0.18;
@@ -513,6 +534,7 @@ export function computeNextTurnStepAU(
       targetAU: endPos,
       nextPosAU: endPos,
       nextPosCoOrbitedAU: { xAU: roundAU(coOrbited.xAU), zAU: roundAU(coOrbited.zAU) },
+      monthFrac,
       stepAU,
       remainingDistanceAU,
       willArrive: true,
@@ -531,6 +553,7 @@ export function computeNextTurnStepAU(
     targetAU: { xAU: roundAU(targetAU.xAU), zAU: roundAU(targetAU.zAU) },
     nextPosAU,
     nextPosCoOrbitedAU: { xAU: roundAU(coOrbited.xAU), zAU: roundAU(coOrbited.zAU) },
+    monthFrac,
     stepAU,
     remainingDistanceAU,
     willArrive: false,

@@ -7,10 +7,12 @@ import { recalculateOrbitalControlShares, runMonthlyEconomy, updateHomeworldDepl
 import {
   computeDynamicShipSpeed,
   computeLiveRemainingEta,
+  computeNextTurnStepAU,
   computePreviewEta,
   getBodyCoordsAU,
   getPrimaryStarMassSolar,
   isFleetInTransit,
+  sampleOrbitalSpiralStepAU,
 } from './fleetTransit';
 import { advanceDummyPlanetCoord } from '../../sim/propulsion';
 import { canBuildShipAtBody, canFleetMoveToBody, evaluateBodyAccess } from './habitabilityRules';
@@ -425,13 +427,28 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
 
     const usa = state.factions.find((f) => f.id === 'usa')!;
     const speed = computeDynamicShipSpeed(scout, usa, state.bodies).effectiveSpeedAU;
-    const startR = Math.hypot(scout.spacePos!.xAU, scout.spacePos!.zAU);
+    const startPos = { ...scout.spacePos! };
+    const startR = Math.hypot(startPos.xAU, startPos.zAU);
+    const step = computeNextTurnStepAU(scout, state)!;
+    expect(step.monthFrac).toBeCloseTo(0.5, 4);
+
+    // sampleOrbitalSpiralStepAU matches exact endpoints and curves CCW along the Keplerian spiral
+    const s0 = sampleOrbitalSpiralStepAU(startPos, step.nextPosAU, 0, step.monthFrac, getPrimaryStarMassSolar(state));
+    const sMid = sampleOrbitalSpiralStepAU(startPos, step.nextPosAU, 0.5, step.monthFrac, getPrimaryStarMassSolar(state));
+    const s1 = sampleOrbitalSpiralStepAU(startPos, step.nextPosAU, 1, step.monthFrac, getPrimaryStarMassSolar(state));
+    expect(s0.xAU).toBeCloseTo(startPos.xAU, 6);
+    expect(s0.zAU).toBeCloseTo(startPos.zAU, 6);
+    expect(sMid.zAU).toBeGreaterThan(0); // curved CCW orbital deflection
+    expect(s1.xAU).toBeCloseTo(step.nextPosCoOrbitedAU.xAU, 2);
+    expect(s1.zAU).toBeCloseTo(step.nextPosCoOrbitedAU.zAU, 2);
 
     state = advanceMonth(state);
     const after = state.fleets.find((f) => f.id === scout.id)!;
     const endR = Math.hypot(after.spacePos!.xAU, after.spacePos!.zAU);
     expect(after.departTickFrac).toBeUndefined();
     expect(endR - startR).toBeCloseTo(speed * 0.5, 2);
+    // Exact zero-snap continuity between interpolated spiral end and committed month-rollover position
+    expect(Math.hypot(after.spacePos!.xAU - s1.xAU, after.spacePos!.zAU - s1.zAU)).toBeLessThan(0.005);
   });
 
   it('partitions shared orbital infrastructure proportionally and resolves hostile orbital skirmishes', () => {
