@@ -535,22 +535,15 @@ fn samplePlanetWithPlate(dir: vec3<f32>, plateIn: vec3<f32>, p: PlanetParams) ->
     let subAxis = normalize(cross(refAxis, axis));
     let cosPsi = clamp(dot(d, subAxis), -1.0, 1.0);
     distFromSubstellar = acos(cosPsi) * 0.318309886;
-    var lockedAnom: f32 = 0.0;
-    if (distFromSubstellar <= 0.5) {
-      let t = max(0.0, 1.0 - distFromSubstellar * 2.0);
-      lockedAnom = 0.5 * sqrt(t) - 0.14 * (distFromSubstellar * 2.0);
-    } else {
-      let t = max(0.0, (distFromSubstellar - 0.5) * 2.0);
-      lockedAnom = -0.14 - 0.52 * sqrt(t);
-    }
-    tClimate = p.eqTemp * (1.0 + lockedAnom * 0.44) + climateWave;
+    let gLock = 0.62 * (cosPsi + 0.12 * (1.5 * cosPsi * cosPsi - 0.5));
+    tClimate = p.eqTemp * (1.0 + 0.46 * gLock) + climateWave;
   } else {
-    // Annual-mean insolation profile smoothly inverting above ~54° obliquity
-    let blendedAbsLat = mix(absLatRad, effAbsLatDeg * 0.0174532925, 0.38);
-    let stdInsol = mix(0.66, 1.16, cos(blendedAbsLat));
-    let invInsol = mix(0.88, 1.14, sin(blendedAbsLat));
-    let insol = mix(stdInsol, invInsol, inv);
-    tClimate = p.eqTemp * (1.0 + (insol - 1.0) * 0.40) + climateWave;
+    // Zero-mean spherical insolation profile smoothly inverting above ~54° obliquity
+    let blendedAbsLat = mix(absLatRad, effAbsLatDeg * 0.0174532925, 0.25);
+    let gStd = 0.44 * (cos(blendedAbsLat) - 0.78539816);
+    let gInv = 0.22 * (sin(blendedAbsLat) - 0.5);
+    let gRot = mix(gStd, gInv, inv);
+    tClimate = p.eqTemp * (1.0 + 0.46 * gRot) + climateWave;
   }
 
   let hasSurfaceSea = p.tectonicMode != 4u && p.seaLevel > 0.001;

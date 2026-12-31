@@ -17,6 +17,15 @@ export {
   type PlanetParamsBuffer,
 } from './planetParams';
 
+export {
+  applyClampedLapseRateCpu,
+  computeHorizontalTempDamping,
+  computeLightGasFraction,
+  computeOpticalDepthIR,
+  evalLocalSurfaceTempK,
+  evalZeroMeanTempPerturbation,
+} from './planetTemperatureModel';
+
 export { default as samplePlanetWgsl } from './samplePlanet.wgsl?raw';
 
 export {

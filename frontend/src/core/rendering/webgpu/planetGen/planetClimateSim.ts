@@ -17,6 +17,11 @@ import {
   packPlanetParams,
   type PlanetParams,
 } from './planetParams';
+import {
+  computeHorizontalTempDamping,
+  computeOpticalDepthIR,
+  evalLocalSurfaceTempK,
+} from './planetTemperatureModel';
 
 export const CLIMATE_GRID_INNER = 64;
 export const CLIMATE_GRID_ALLOC = 66;
@@ -346,12 +351,24 @@ export class PlanetClimateSim {
       return { baseLayer: 0, active: false };
     }
     const seed = planet.planetSeed >>> 0;
+    const tSurf = Math.max(15.0, planet.eqTemp);
+    const tEq = Math.max(15.0, planet.radiativeEqTempK ?? tSurf);
+    const deltaTGH = planet.greenhouseDeltaK ?? tSurf - tEq;
     const pressureBar = Math.max(
       0,
       planet.surfacePressureBar ??
         (planet.lapseRate <= 0.001 ? 0 : Math.max(0.05, planet.lapseRate / 42.0))
     );
-    const cacheKey = `${seed}_${Math.round(pressureBar * 100)}`;
+    const tauIR = planet.tauIR ?? computeOpticalDepthIR(tEq, tSurf);
+    const damping =
+      planet.horizTempDamping ??
+      computeHorizontalTempDamping({
+        pressureBar,
+        tauIR,
+        lightGasFrac: 0,
+        oceanCoverageFrac: planet.seaLevel > 0.001 ? 0.65 : 0,
+      });
+    const cacheKey = `${seed}_${Math.round(tEq * 10)}_${Math.round(deltaTGH * 10)}_${Math.round(damping * 1000)}`;
     const hit = this.cacheByKey.get(cacheKey);
     if (hit) {
       hit.tick = ++this.tick;
@@ -373,7 +390,6 @@ export class PlanetClimateSim {
     const baseLayer = slot * 6;
     const hasSea = planet.seaLevel > 0.001 ? 1.0 : 0.0;
     const pressureScale = Math.max(0.0, Math.min(1.0, planet.lapseRate / 42.0));
-    const tempRangeScale = computeAtmoTempRangeScale(pressureBar);
     const denseAtmo = Math.max(0.0, Math.min(1.0, Math.log10(1.0 + pressureBar) / 2.0));
 
     packPlanetParams(planet, this.paramsStaging);
@@ -386,10 +402,10 @@ export class PlanetClimateSim {
     this.uniformU32[21] = 0;
     this.uniformU32[22] = 0;
     this.uniformU32[23] = 0;
-    this.uniformF32[24] = pressureBar;
-    this.uniformF32[25] = tempRangeScale;
-    this.uniformF32[26] = denseAtmo;
-    this.uniformF32[27] = 0.0;
+    this.uniformF32[24] = tEq;
+    this.uniformF32[25] = damping;
+    this.uniformF32[26] = deltaTGH;
+    this.uniformF32[27] = denseAtmo;
 
     this.device.queue.writeBuffer(this.baseUniformBuf, 0, this.uniformStaging);
     this.device.queue.writeBuffer(this.packUniformBuf, 0, this.uniformStaging);
@@ -559,23 +575,30 @@ export function computeClausiusClapeyronFactorCpu(tempK: number, eqTempK = 288):
 
 export function evalRadiativeTempCpu(
   latDeg: number,
-  eqTempK = 288,
+  tSurfK = 288,
   isTidallyLocked = false,
   distSubNorm = 0.5,
-  pressureBar = 1.0
+  pressureBar = 1.0,
+  tEqK = 255,
+  lightGasFrac = 0,
+  oceanCoverageFrac = 0.71
 ): number {
-  const tempRangeScale = computeAtmoTempRangeScale(pressureBar);
-  if (isTidallyLocked) {
-    const d = Math.max(0, Math.min(1, distSubNorm));
-    const anom =
-      d <= 0.5
-        ? 0.5 * Math.sqrt(Math.max(0, 1 - d * 2)) - 0.14 * (d * 2)
-        : -0.14 - 0.52 * Math.sqrt(Math.max(0, (d - 0.5) * 2));
-    return Math.max(15, eqTempK * (1 + anom * 0.44 * tempRangeScale));
-  }
-  const absLatRad = (Math.abs(latDeg) * Math.PI) / 180;
-  const stdInsol = 0.66 + (1.16 - 0.66) * Math.cos(absLatRad);
-  return Math.max(15, eqTempK * (1 + (stdInsol - 1) * 0.40 * tempRangeScale));
+  const tauIR = computeOpticalDepthIR(tEqK, tSurfK);
+  const damping = computeHorizontalTempDamping({
+    pressureBar,
+    tauIR,
+    lightGasFrac,
+    oceanCoverageFrac,
+  });
+  const cosPsi = Math.cos(Math.max(0, Math.min(1, distSubNorm)) * Math.PI);
+  return evalLocalSurfaceTempK({
+    tEqK,
+    tSurfK,
+    damping,
+    latRad: (latDeg * Math.PI) / 180,
+    isTidallyLocked,
+    cosPsi,
+  });
 }
 
 export function simulateWindMoistureFetchCpu(

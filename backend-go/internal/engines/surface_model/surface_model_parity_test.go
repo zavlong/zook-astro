@@ -90,7 +90,8 @@ func assertGridSummaryMatch(t *testing.T, name string, got, want GridSummary) {
 }
 
 func TestSurfaceModelParityAgainstGoldenFixture(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "parity", "fixtures", "surface_telemetry.json"))
+	fixPath := filepath.Join("..", "..", "parity", "fixtures", "surface_telemetry.json")
+	raw, err := os.ReadFile(fixPath)
 	if err != nil {
 		t.Fatalf("read surface_telemetry.json: %v", err)
 	}
@@ -99,6 +100,38 @@ func TestSurfaceModelParityAgainstGoldenFixture(t *testing.T) {
 		t.Fatalf("unmarshal surface_telemetry.json: %v", err)
 	}
 	zoneMeta := loadZoneMeta(t)
+
+	if os.Getenv("UPDATE_SURFACE_GOLDEN") == "1" {
+		sampleLats := []float64{-75, -45, -15, 0, 15, 45, 75}
+		sampleLons := []float64{-135, -45, 0, 45, 135}
+		for i := range fix.Worlds {
+			w := &fix.Worlds[i]
+			z := zoneMeta[w.SystemID]
+			if z.Title == "" {
+				z.Title = w.HostZoneTitle
+			}
+			model := GeneratePlanetarySurfaceModel(w.InputBody, nil, &z, w.HostStars, false)
+			w.Telemetry = model.SurfaceTelemetrySummary
+			w.GridSummaries = SummarizeGrids(model)
+			samples := make([]SurfacePointTelemetry, 0, len(sampleLats)*len(sampleLons))
+			for _, lat := range sampleLats {
+				for _, lon := range sampleLons {
+					samples = append(samples, SampleSurfacePoint(model, w.InputBody, nil, lat, lon))
+				}
+			}
+			w.PointSamples = samples
+		}
+		out, err := json.MarshalIndent(fix, "", "  ")
+		if err != nil {
+			t.Fatalf("marshal updated surface_telemetry.json: %v", err)
+		}
+		out = append(out, '\n')
+		if err := os.WriteFile(fixPath, out, 0o644); err != nil {
+			t.Fatalf("write updated surface_telemetry.json: %v", err)
+		}
+		t.Logf("updated %s (%d worlds)", fixPath, len(fix.Worlds))
+		return
+	}
 
 	for _, w := range fix.Worlds {
 		t.Run(w.Label, func(t *testing.T) {

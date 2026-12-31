@@ -18,7 +18,7 @@ struct ClimateSimUniforms {
   simMeta: vec4<f32>,
   // 80..95 (.x = cacheBaseLayer, .y = 0, .z = 0, .w = 0)
   cacheMeta: vec4<u32>,
-  // 96..111 (.x = surfacePressureBar, .y = tempRangeScale, .z = denseAtmo [0..1], .w = 0.0)
+  // 96..111 (.x = radiativeEqTempK, .y = horizTempDamping, .z = greenhouseDeltaK, .w = denseAtmo [0..1])
   atmoMeta: vec4<f32>,
 };
 
@@ -107,9 +107,9 @@ fn clausiusClapeyronSat(tempK: f32, eqTemp: f32) -> f32 {
   return clamp(exp(exponent), 0.03, 3.2);
 }
 
-// Evaluates sea-level radiative equilibrium temperature (no elevation lapse rate).
-// `tempRangeScale` narrows pole-to-equator and day-night swings on thicker atmospheres.
-fn evalRadiativeTempK(d: vec3<f32>, p: PlanetParams, tempRangeScale: f32) -> f32 {
+// Evaluates sea-level temperature using T_eq-driven zero-mean perturbation + uniform greenhouse offset.
+// `damping` scales horizontal gradients down strongly with P, tau_IR, H2/He transport & oceans.
+fn evalRadiativeTempK(d: vec3<f32>, p: PlanetParams, tEq: f32, damping: f32, deltaTGH: f32) -> f32 {
   let axis = normalize(p.spinAxis);
   let sinLat = clamp(dot(d, axis), -1.0, 1.0);
   let absLatRad = abs(asin(sinLat));
@@ -119,7 +119,7 @@ fn evalRadiativeTempK(d: vec3<f32>, p: PlanetParams, tempRangeScale: f32) -> f32
   let tiltDeg = clamp(p.obliquity * 57.2957795, 0.0, 90.0);
   let inv = smoothstep(42.0, 66.0, tiltDeg);
   let isTidallyLocked = p.rotationBands <= 0.25;
-  let wave = (fbm3D(d * 2.4, p.planetSeed + 313u, 3) - 0.5) * 3.5 * tempRangeScale;
+  let wave = (fbm3D(d * 2.4, p.planetSeed + 313u, 3) - 0.5) * (tEq * 0.025 * damping);
 
   if (isTidallyLocked) {
     var refAxis = vec3<f32>(1.0, 0.0, 0.0);
@@ -128,23 +128,15 @@ fn evalRadiativeTempK(d: vec3<f32>, p: PlanetParams, tempRangeScale: f32) -> f32
     }
     let subAxis = normalize(cross(refAxis, axis));
     let cosPsi = clamp(dot(d, subAxis), -1.0, 1.0);
-    let distSub = acos(cosPsi) * 0.318309886;
-    var anom: f32 = 0.0;
-    if (distSub <= 0.5) {
-      let t = max(0.0, 1.0 - distSub * 2.0);
-      anom = 0.5 * sqrt(t) - 0.14 * (distSub * 2.0);
-    } else {
-      let t = max(0.0, (distSub - 0.5) * 2.0);
-      anom = -0.14 - 0.52 * sqrt(t);
-    }
-    return max(15.0, p.eqTemp * (1.0 + anom * 0.44 * tempRangeScale) + wave);
+    let gLock = 0.62 * (cosPsi + 0.12 * (1.5 * cosPsi * cosPsi - 0.5));
+    return max(15.0, tEq * (1.0 + damping * gLock) + deltaTGH + wave);
   }
 
-  let blendedAbsLat = mix(absLatRad, effAbsLatDeg * 0.0174532925, 0.30);
-  let stdInsol = mix(0.66, 1.16, cos(blendedAbsLat));
-  let invInsol = mix(0.88, 1.14, sin(blendedAbsLat));
-  let insol = mix(stdInsol, invInsol, inv);
-  return max(15.0, p.eqTemp * (1.0 + (insol - 1.0) * 0.40 * tempRangeScale) + wave);
+  let blendedAbsLat = mix(absLatRad, effAbsLatDeg * 0.0174532925, 0.25);
+  let gStd = 0.44 * (cos(blendedAbsLat) - 0.78539816);
+  let gInv = 0.22 * (sin(blendedAbsLat) - 0.5);
+  let g = mix(gStd, gInv, inv);
+  return max(15.0, tEq * (1.0 + damping * g) + deltaTGH + wave);
 }
 
 // =============================================================================
@@ -169,7 +161,7 @@ fn cs_bake_topo(@builtin(global_invocation_id) gid: vec3<u32>) {
   );
   let maxElevM = select(10500.0, sim.planet.maxElevationMeters, sim.planet.maxElevationMeters > 0.0);
   let altKm = evalMacroElevationMeters(altNorm, maxElevM, hasSea) * 0.001;
-  let tRad = evalRadiativeTempK(dir, sim.planet, sim.atmoMeta.y);
+  let tRad = evalRadiativeTempK(dir, sim.planet, sim.atmoMeta.x, sim.atmoMeta.y, sim.atmoMeta.z);
 
   textureStore(
     topoOut,
@@ -337,7 +329,7 @@ fn cs_init_flow(@builtin(global_invocation_id) gid: vec3<u32>) {
       let isWestCoast = smoothstep(0.25, 1.8, dLandE);
       let eqFlow = smoothstep(0.05, 0.55, -cN * hemiSign);
       let subTropBand = 1.0 - smoothstep(32.0, 52.0, absLatDeg);
-      upwellK = isWestCoast * eqFlow * subTropBand * smoothstep(235.0, 295.0, sim.planet.eqTemp) * 9.0 * clamp(sim.atmoMeta.y, 0.25, 1.25);
+      upwellK = isWestCoast * eqFlow * subTropBand * smoothstep(235.0, 295.0, sim.planet.eqTemp) * 9.0 * clamp(sim.atmoMeta.y / 0.45, 0.0, 1.35);
     }
     // Add subtle subtropical western-boundary poleward intensification near continents
     cE = cE * oceanOpen;
@@ -409,9 +401,11 @@ fn cs_step_ocean(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 
   // Radiative damping toward T_rad + eastern-boundary cold upwelling cooling
+  let dampRelOcn = clamp(sim.atmoMeta.y / 0.45, 0.0, 1.35);
+  let anomCap = max(0.5, 22.0 * dampRelOcn);
   let targetT = max(20.0, tRad - upwellK);
   let sstNext = clamp(mix(sstAdv, targetT, 0.085), 15.0, 4200.0);
-  let anom = clamp(sstNext - tRad, -22.0, 22.0);
+  let anom = clamp(sstNext - tRad, -anomCap, anomCap);
 
   textureStore(
     oceanOut,
@@ -476,7 +470,7 @@ fn cs_step_atmosphere(@builtin(global_invocation_id) gid: vec3<u32>) {
     let nS = sampleCube66(atmoPrevTex, climSamp_atm, normalize(d - tb.north * dEps), 0u);
     let avgN = (nE + nW + nN + nS) * 0.25;
 
-    let tDiff = mix(0.09, 0.24, sim.atmoMeta.z);
+    let tDiff = mix(0.09, 0.28, sim.atmoMeta.w);
     tAir = mix(adv.x, avgN.x, tDiff);
     qVap = mix(adv.y, avgN.y, 0.06);
     pSoil = selfA.z;
@@ -485,11 +479,11 @@ fn cs_step_atmosphere(@builtin(global_invocation_id) gid: vec3<u32>) {
   // 1. Air Temperature: maritime SST coupling + mild continentality + bounded Foehn/latent equilibrium
   let upSlope = max(0.0, oroSlope);
   let downSlope = max(0.0, -oroSlope);
-  let tScale = sim.atmoMeta.y;
-  let foehnWarmK = clamp(downSlope * 5.0 * pScale, 0.0, 10.0) * tScale;
-  let latentK = clamp(min(qVap, 0.9) * upSlope * 1.8 * pScale, 0.0, 3.5) * tScale;
+  let dampRel = clamp(sim.atmoMeta.y / 0.45, 0.0, 1.35);
+  let foehnWarmK = clamp(downSlope * 5.0 * pScale, 0.0, 10.0) * dampRel;
+  let latentK = clamp(min(qVap, 0.9) * upSlope * 1.8 * pScale, 0.0, 3.5) * dampRel;
   let targetOceanT = select(tRad, sstK, hasSea);
-  let contShift = (tRad - sim.planet.eqTemp) * 0.08 * landMask * tScale;
+  let contShift = (tRad - sim.planet.eqTemp) * 0.08 * landMask;
   let targetLandT = tRad + contShift + foehnWarmK + latentK;
   let relaxT = select(0.28, 0.22, landMask > 0.5);
   tAir = clamp(mix(tAir, mix(targetOceanT, targetLandT, landMask), relaxT), 15.0, 4200.0);

@@ -64,9 +64,8 @@ func (b *modelBuildCtx) deriveWeatherRegime() string {
 func (b *modelBuildCtx) runPass2() string {
 	pBarAtmo := b.pBarAtmo
 	baseScaleHeightKm := math.Max(2.0, (8.314*b.Tbase)/(0.029*math.Max(0.05, b.gravityG)*9.81*1000.0))
-	thermalDiffFactor := 0.72 / (1.0 + 1.32*math.Pow(math.Max(0, pBarAtmo), 0.78))
-	lockedThermalFactor := 1.0 / (1.0 + 0.36*math.Pow(math.Max(0, pBarAtmo), 0.66))
-	waveAtmoScale := clampF(thermalDiffFactor/0.31, 0.12, 1.4)
+	thermalDiffFactor := b.horizDamping
+	waveAtmoScale := clampF((b.tEq*0.025*b.horizDamping)/11.0, 0.0, 1.4)
 	atmoLapseFactor := math.Min(1.0, math.Pow(math.Max(0, pBarAtmo)/0.15, 0.45))
 
 	waterBrineFreezingK := b.seaPalette.FreezingPointK
@@ -101,15 +100,13 @@ func (b *modelBuildCtx) runPass2() string {
 		freezingPointK = 273.15
 	}
 
-	minInsolAnomaly := (b.obliquityProfile.MinInsol - 1.0) * 1.05
-	maxInsolAnomaly := (b.obliquityProfile.MaxInsol - 1.0) * 1.05
 	var approxTminOnGlobe, approxTmaxOnGlobe float64
 	if b.isTidallyLocked {
-		approxTminOnGlobe = b.Tbase*(1.0-0.82*lockedThermalFactor) - 4.0*waveAtmoScale
-		approxTmaxOnGlobe = b.Tbase*(1.0+0.50*lockedThermalFactor) + 4.0*waveAtmoScale
+		approxTminOnGlobe = math.Max(15, b.tEq*(1.0-0.546*thermalDiffFactor)+b.deltaTGH-4.0*waveAtmoScale)
+		approxTmaxOnGlobe = math.Max(15, b.tEq*(1.0+0.694*thermalDiffFactor)+b.deltaTGH+4.0*waveAtmoScale)
 	} else {
-		approxTminOnGlobe = b.Tbase*(1.0+minInsolAnomaly*thermalDiffFactor) - 4.0*waveAtmoScale
-		approxTmaxOnGlobe = b.Tbase*(1.0+maxInsolAnomaly*thermalDiffFactor) + 4.0*waveAtmoScale
+		approxTminOnGlobe = math.Max(15, b.tEq*(1.0-0.346*thermalDiffFactor)+b.deltaTGH-4.0*waveAtmoScale)
+		approxTmaxOnGlobe = math.Max(15, b.tEq*(1.0+0.110*thermalDiffFactor)+b.deltaTGH+4.0*waveAtmoScale)
 	}
 	hasIceBoundaryOnDeepWaterWorld := b.isDeepWaterOrIceShell && b.hasLiquid && approxTminOnGlobe <= freezingPointK
 	hasPrecipitatedNH3Icebergs := b.isDeepWaterOrIceShell && b.hasLiquid && b.seaPalette.SolventKey == "NH3-H2O" && b.coverageFrac > 0 && b.coverageFrac < 0.96
@@ -179,16 +176,19 @@ func (b *modelBuildCtx) runPass2() string {
 				wLonRad := ((lon + warpLon*0.42) * math.Pi) / 180.0
 				cosPsi := clampF(math.Cos(latRad)*math.Cos((lon*math.Pi)/180.0)*0.74+math.Cos(wLatRad)*math.Cos(wLonRad)*0.26, -1, 1)
 				distFromSubstellar = math.Acos(cosPsi) / math.Pi
-				var lockedAnomaly float64
-				if distFromSubstellar <= 0.5 {
-					lockedAnomaly = 0.50*math.Pow(1.0-distFromSubstellar*2.0, 0.82) - 0.16*(distFromSubstellar*2.0)
-				} else {
-					lockedAnomaly = -0.16 - 0.66*math.Pow((distFromSubstellar-0.5)*2.0, 0.85)
-				}
-				Tlocal = b.Tbase*(1.0+lockedAnomaly*lockedThermalFactor) + climateWave
+				gLock := 0.62 * (cosPsi + 0.12*(1.5*cosPsi*cosPsi-0.5))
+				Tlocal = math.Max(15, b.tEq*(1.0+b.horizDamping*gLock)+b.deltaTGH+climateWave)
 			} else {
-				Tlocal = b.Tbase*(1.0+(blendedInsol-1.0)*1.05*thermalDiffFactor) + climateWave
+				blendedAbsLat := math.Abs(latRad)*0.75 + (effAbsLat*math.Pi/180.0)*0.25
+				gStd := 0.44 * (math.Cos(blendedAbsLat) - math.Pi/4.0)
+				gInv := 0.22 * (math.Sin(blendedAbsLat) - 0.5)
+				inv := b.obliquityProfile.InversionBlend
+				gRot := gStd*(1.0-inv) + gInv*inv
+				Tlocal = math.Max(15, b.tEq*(1.0+b.horizDamping*gRot)+b.deltaTGH+climateWave)
 			}
+			_ = insolAtLat
+			_ = insolAtEffLat
+			_ = blendedInsol
 			Tclimate := Tlocal
 
 			altitudeKm := 0.0

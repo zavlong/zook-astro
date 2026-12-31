@@ -308,6 +308,48 @@ func GeneratePlanetarySurfaceModel(
 	if ab.pressureBar != nil {
 		pBarAtmo = *ab.pressureBar
 	}
+	tEq := ab.tEq
+	if tEq <= 0 {
+		tEq = Tbase
+	}
+	if Tbase >= tEq {
+		tEq = clampF(tEq, 15.0, Tbase)
+	} else {
+		tEq = clampF(tEq, 15.0, 4200.0)
+	}
+	deltaTGH := Tbase - tEq
+	tauIR := 0.0
+	if Tbase > tEq && tEq > 10.0 {
+		tauIR = math.Max(0.01, (4.0/3.0)*(math.Pow(Tbase/tEq, 4.0)-1.0))
+	}
+	lightGasFrac := 0.0
+	if len(ab.gases) > 0 {
+		tot, h2, he := 0.0, 0.0, 0.0
+		for k, raw := range ab.gases {
+			if raw > 0 {
+				tot += raw
+				uk := strings.ToUpper(k)
+				if uk == "H2" {
+					h2 += raw
+				} else if uk == "HE" {
+					he += raw
+				}
+			}
+		}
+		if tot > 0 {
+			scale := 1.0
+			if tot > 1.5 {
+				scale = 1.0 / tot
+			}
+			lightGasFrac = clampF((h2+0.5*he)*scale, 0.0, 1.0)
+		}
+	}
+	oceanCovForDamp := 0.0
+	if hasLiquid {
+		oceanCovForDamp = clampF(coverageFrac, 0.0, 1.0)
+	}
+	pEff := math.Max(0.0, pBarAtmo) * (1.0 + 3.2*lightGasFrac)
+	horizDamping := 1.0 / (1.0 + 0.45*pEff + 0.025*pEff*pEff + 0.65*math.Log1p(tauIR) + 0.45*oceanCovForDamp)
 	rotHours := math.Abs(ab.rotationHours)
 	if rotHours == 0 {
 		rotHours = 24
@@ -323,7 +365,7 @@ func GeneratePlanetarySurfaceModel(
 		isMoltenWorld: isMoltenWorld, isDeepWaterOrIceShell: isDeepWaterOrIceShell,
 		isTidallyLocked: isTidallyLocked, hasLiquid: hasLiquid, hasBiosphere: hasBiosphere,
 		hasActiveGeology: hasActiveGeology, iconFastMode: iconFastMode, pass1Step: pass1Step,
-		Tbase: Tbase, coverageFrac: coverageFrac, gravityG: ab.gravityG, iceFrac: ab.iceFrac,
+		Tbase: Tbase, tEq: tEq, deltaTGH: deltaTGH, tauIR: tauIR, lightGasFrac: lightGasFrac, horizDamping: horizDamping, coverageFrac: coverageFrac, gravityG: ab.gravityG, iceFrac: ab.iceFrac,
 		pBarAtmo: pBarAtmo, rotHours: rotHours, bodyClassLower: bodyClassLower,
 		craterProminence: craterProminence, cloudOpacity: cloudOpacity, platesCount: platesCount,
 		thermalRefElevKm: thermalRefElevKm, ggBandFreqScale: ggBandFreqScale, ggBandPhase: ggBandPhase,

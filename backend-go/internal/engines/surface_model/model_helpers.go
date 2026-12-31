@@ -31,6 +31,11 @@ type modelBuildCtx struct {
 	pass1Step             int
 
 	Tbase              float64
+	tEq                float64
+	deltaTGH           float64
+	tauIR              float64
+	lightGasFrac       float64
+	horizDamping       float64
 	coverageFrac       float64
 	gravityG           float64
 	iceFrac            float64

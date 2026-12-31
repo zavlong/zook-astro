@@ -77,6 +77,14 @@ export interface PlanetParams {
   maxElevationMeters?: number;
   /** Surface atmospheric pressure in bar (TS metadata for climate thermal redistribution; not packed in 64-byte GPU block). */
   surfacePressureBar?: number;
+  /** Radiative equilibrium temperature `T_eq` in K (absorbed stellar flux; TS metadata). */
+  radiativeEqTempK?: number;
+  /** Uniform global greenhouse baseline offset `T_surf - T_eq` in K (TS metadata). */
+  greenhouseDeltaK?: number;
+  /** Infrared optical depth `tau_IR` derived from grey Eddington balance (TS metadata). */
+  tauIR?: number;
+  /** Horizontal heat-redistribution damping factor in `(0, 1]` (TS metadata). */
+  horizTempDamping?: number;
 }
 
 export interface PlanetParamsBuffer {
@@ -218,4 +226,8 @@ export const EARTH_LIKE_PLANET_PARAMS: PlanetParams = {
   craterDensity: 0.08,
   maxElevationMeters: 10500.0,
   surfacePressureBar: 1.0,
+  radiativeEqTempK: 255.0,
+  greenhouseDeltaK: 33.0,
+  tauIR: 0.84,
+  horizTempDamping: 0.456,
 };

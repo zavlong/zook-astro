@@ -26,6 +26,12 @@ import {
   type PlanetParams,
   type PlanetTectonicMode,
 } from './planetParams';
+import {
+  computeHorizontalTempDamping,
+  computeLightGasFraction,
+  computeOpticalDepthIR,
+  evalZeroMeanTempPerturbation,
+} from './planetTemperatureModel';
 
 export interface PlanetVisualPalette {
   oceanDeepHex: string;
@@ -65,24 +71,29 @@ export function computeFreezingPointForIceCapSize(
   eqTemp: number,
   iceCapSize: number,
   isTidallyLocked: boolean,
-  effObliqDeg: number
+  effObliqDeg: number,
+  radiativeEqTempK?: number,
+  horizTempDamping?: number
 ): number {
   const c = clamp(iceCapSize, 0, 1);
-  const tEq = clamp(eqTemp, 20, 4200);
+  const tSurf = clamp(eqTemp, 20, 4200);
   if (c <= 0.001) return 0;
-  if (c >= 0.999) return Math.max(tEq * 1.45 + 48, 350);
+  if (c >= 0.999) return Math.max(tSurf * 1.45 + 48, 350);
+
+  const tEq = clamp(radiativeEqTempK ?? tSurf, 15, 4200);
+  const deltaTGH = tSurf - tEq;
+  const damping = clamp(horizTempDamping ?? 0.46, 0.0, 1.0);
 
   if (isTidallyLocked) {
-    const tAtEdge = tEq * (0.467 + (1.325 - 0.467) * c);
+    const cosPsi = -1 + 2 * c;
+    const g = evalZeroMeanTempPerturbation({ latRad: 0, isTidallyLocked: true, cosPsi });
+    const tAtEdge = tEq * (1 + damping * g) + deltaTGH;
     return clamp(tAtEdge + 8 + (c - 0.5) * 16, 15, 4500);
   }
-  if (effObliqDeg >= 54) {
-    const tAtEdge = tEq * (0.917 + (1.094 - 0.917) * c);
-    return clamp(tAtEdge + 8 + (c - 0.5) * 16, 15, 4500);
-  }
-  const cosLat = Math.sin(c * Math.PI * 0.5);
-  const insol = 0.56 + (1.24 - 0.56) * cosLat;
-  const tAtEdge = tEq * (1 + (insol - 1) * 0.52);
+  const invBlend = effObliqDeg >= 54 ? 1 : 0;
+  const latRad = invBlend >= 0.5 ? c * Math.PI * 0.5 : (1 - c) * Math.PI * 0.5;
+  const g = evalZeroMeanTempPerturbation({ latRad, isTidallyLocked: false, invBlend });
+  const tAtEdge = tEq * (1 + damping * g) + deltaTGH;
   return clamp(tAtEdge + 8 + (c * 20 - 10), 15, 4500);
 }
 
@@ -255,6 +266,24 @@ function classifyBody(
       (pressureBar >= 10.0 && tempK >= 440));
   const isCloudShrouded = isVenusianShroud || isTitanHaze;
 
+  const rawTeq =
+    activeBody.T_eq && activeBody.T_eq > 0
+      ? activeBody.T_eq
+      : activeBody.greenhouseK
+        ? Math.max(15, tempK - activeBody.greenhouseK)
+        : tempK;
+  const radiativeEqTempK = tempK >= rawTeq ? clamp(rawTeq, 15, tempK) : clamp(rawTeq, 15, 4200);
+  const greenhouseDeltaK = tempK - radiativeEqTempK;
+  const tauIR = computeOpticalDepthIR(radiativeEqTempK, tempK);
+  const lightGasFrac = computeLightGasFraction(activeBody.gases);
+  const oceanCoverageFrac = hasLiquid ? coverageFrac : 0;
+  const horizTempDamping = computeHorizontalTempDamping({
+    pressureBar,
+    tauIR,
+    lightGasFrac,
+    oceanCoverageFrac,
+  });
+
   return {
     isMoon,
     activeBody,
@@ -268,6 +297,10 @@ function classifyBody(
     isSupercritical,
     isNoSurface,
     tempK,
+    radiativeEqTempK,
+    greenhouseDeltaK,
+    tauIR,
+    horizTempDamping,
     isMolten,
     isVolcanicActive,
     isTitanHaze,
@@ -428,6 +461,10 @@ export function buildPlanetParamsForBody(
     craterDensity,
     maxElevationMeters,
     surfacePressureBar: Math.max(0, info.pressureBar),
+    radiativeEqTempK: info.radiativeEqTempK,
+    greenhouseDeltaK: info.greenhouseDeltaK,
+    tauIR: info.tauIR,
+    horizTempDamping: info.horizTempDamping,
   };
 }
 
@@ -613,7 +650,9 @@ export function derivePlanetVisualPalette(
       info.tempK,
       iceCapFrac,
       info.isTidallyLocked,
-      foldEffectiveObliquityDeg(info.activeBody.axialTiltDeg)
+      foldEffectiveObliquityDeg(info.activeBody.axialTiltDeg),
+      info.radiativeEqTempK,
+      info.horizTempDamping
     );
   }
 
