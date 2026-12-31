@@ -5,11 +5,11 @@ import { createInitialGameState } from './sim/initialState';
 import { advanceMonth } from './sim/tickEngine';
 import type { GameOrder, GameOrderDraft, GameState, TickMode } from './sim/types';
 import { BodyInspectorPanel } from './ui/BodyInspectorPanel';
+import { GameSurfaceGlobe3D } from './ui/GameSurfaceGlobe3D';
+import { GameSystemOrrery3D } from './ui/GameSystemOrrery3D';
 import { GameTopBar } from './ui/GameTopBar';
 import { StrategyDrawer } from './ui/StrategyDrawer';
-import { SystemOrreryCanvas } from './ui/SystemOrreryCanvas';
 import { VictoryModal } from './ui/VictoryModal';
-import { VoronoiSurfaceView } from './ui/VoronoiSurfaceView';
 
 type CenterView = 'orrery' | 'surface';
 
@@ -231,7 +231,7 @@ export function GameApp() {
 
           {/* Last-tick toast strip when significant events occur */}
           {state.lastTickEvents.length > 0 && centerView === 'orrery' && (
-            <div className="pointer-events-none absolute top-3 right-3 z-10 max-w-[300px] flex flex-col gap-1">
+            <div className="pointer-events-none absolute top-28 left-3 z-10 max-w-[280px] flex flex-col gap-1">
               {state.lastTickEvents.slice(0, 2).map((ev) => (
                 <div
                   key={ev.id}
@@ -252,26 +252,25 @@ export function GameApp() {
           )}
 
           {centerView === 'orrery' ? (
-            <SystemOrreryCanvas
+            <GameSystemOrrery3D
               state={state}
-              tickProgress={tickProgress}
+              isPlaying={isPlaying}
+              speed={speed}
               selectedBodyId={selectedBody.id}
               onSelectBody={handleSelectBody}
               onOpenBodySurface={handleOpenSurface}
             />
           ) : (
-            <div className="w-full h-full pt-12">
-              <VoronoiSurfaceView
-                state={state}
-                body={selectedBody}
-                selectedCellId={selectedCellId}
-                selectedAerostatSlot={selectedAerostatSlot}
-                selectedOrbitalSlot={selectedOrbitalSlot}
-                onSelectCell={setSelectedCellId}
-                onSelectAerostatSlot={setSelectedAerostatSlot}
-                onSelectOrbitalSlot={setSelectedOrbitalSlot}
-              />
-            </div>
+            <GameSurfaceGlobe3D
+              state={state}
+              body={selectedBody}
+              selectedCellId={selectedCellId}
+              selectedAerostatSlot={selectedAerostatSlot}
+              selectedOrbitalSlot={selectedOrbitalSlot}
+              onSelectCell={setSelectedCellId}
+              onSelectAerostatSlot={setSelectedAerostatSlot}
+              onSelectOrbitalSlot={setSelectedOrbitalSlot}
+            />
           )}
         </section>
 

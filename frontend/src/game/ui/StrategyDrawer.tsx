@@ -40,7 +40,7 @@ export function StrategyDrawer({
   const progress = state.victory.unificationProgress;
 
   return (
-    <aside className="contain-layout-panel w-[308px] shrink-0 h-full border-r border-rim bg-surface-1/95 flex flex-col overflow-hidden">
+    <aside className="contain-layout-panel w-[256px] xl:w-[308px] shrink-0 h-full border-r border-rim bg-surface-1/95 flex flex-col overflow-hidden">
       <div className="px-2.5 pt-2 pb-1.5 border-b border-line">
         <Tabs<StrategyTab>
           aria-label="Strategy drawer tabs"
@@ -48,14 +48,15 @@ export function StrategyDrawer({
           value={tab}
           onChange={setTab}
           idPrefix="strategy"
+          className="w-full justify-between [&_button]:px-1.5 [&_button]:gap-1 [&_button]:text-[11px]"
           items={[
-            { id: 'tech', label: 'Tech', icon: <FlaskConical /> },
-            { id: 'victory', label: 'Victory', icon: <Trophy /> },
-            { id: 'fleets', label: 'Fleets', icon: <Navigation /> },
+            { id: 'tech', label: 'Tech', icon: <FlaskConical className="hidden xl:inline" /> },
+            { id: 'victory', label: 'Victory', icon: <Trophy className="hidden xl:inline" /> },
+            { id: 'fleets', label: 'Fleets', icon: <Navigation className="hidden xl:inline" /> },
             {
               id: 'log',
               label: `Log${state.pendingOrders.length > 0 ? ` (${state.pendingOrders.length})` : ''}`,
-              icon: <ListChecks />,
+              icon: <ListChecks className="hidden xl:inline" />,
             },
           ]}
         />

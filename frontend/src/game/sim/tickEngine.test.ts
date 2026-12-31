@@ -5,6 +5,7 @@ import { canBuildShipAtBody, canFleetMoveToBody, evaluateBodyAccess } from './ha
 import { createInitialGameState } from './initialState';
 import { advanceMonth } from './tickEngine';
 import type { GameState, TickEvent } from './types';
+import { findVoronoiCellAtLatLon } from './voronoiGen';
 
 function getBodyByName(state: GameState, name: string) {
   const b = state.bodies.find((x) => x.name.toLowerCase() === name.toLowerCase());
@@ -282,5 +283,24 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     ftlState = advanceMonth(ftlState);
     expect(ftlState.victory.achieved).toBe(true);
     expect(ftlState.victory.path).toBe('ftl_vessel');
+  });
+
+  it('maps spherical Voronoi cell anchors back to themselves and covers the 3D globe', () => {
+    const state = createInitialGameState();
+    const earth = getBodyByName(state, 'Earth');
+    expect(earth.voronoiCells.length).toBeGreaterThanOrEqual(10);
+    expect(earth.sourceZoneIdx).toBe(0);
+    expect(state.starSystem.zones[earth.sourceZoneIdx].bodies[earth.sourceBodyIdx]).toBeDefined();
+
+    for (const cell of earth.voronoiCells) {
+      const hit = findVoronoiCellAtLatLon(earth.voronoiCells, cell.lat, cell.lon);
+      expect(hit?.id).toBe(cell.id);
+      const len = Math.hypot(cell.dir[0], cell.dir[1], cell.dir[2]);
+      expect(len).toBeCloseTo(1.0, 5);
+    }
+
+    // Polar and antimeridian queries always resolve cleanly
+    expect(findVoronoiCellAtLatLon(earth.voronoiCells, 89, 180)).not.toBeNull();
+    expect(findVoronoiCellAtLatLon(earth.voronoiCells, -89, -180)).not.toBeNull();
   });
 });

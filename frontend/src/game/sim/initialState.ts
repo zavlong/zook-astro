@@ -181,6 +181,7 @@ export function createInitialGameState(options: CreateGameOptions = {}): GameSta
       phaseLabel: 'Abundant Baseline',
       milestonesTriggered: [],
     },
+    starSystem,
     bodies: world.bodies,
     factions: [player, eurasia, pacific],
     fleets: [

@@ -72,6 +72,7 @@ export interface SurfaceGlobe3DProps {
   roadSegments?: readonly RoadSegment[];
   interCityRoadCount?: number;
   planetRadiusM?: number;
+  customOverlayTexture?: THREE.Texture | null;
   active?: boolean;
   onSelectCoords: (coords: { lat: number; lon: number }) => void;
   onDoubleClickCoords: (coords: { lat: number; lon: number }) => void;
@@ -192,7 +193,7 @@ interface GlobeSceneProps extends Omit<SurfaceGlobe3DProps, 'className'> {
 const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   planet, moon, zone, stars, planetParams, visualPalette,
   displayLayer, cloudCoverage, overlayFlags,
-  selectedCoords, lightingPreset, autoSpin, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, roadSegments, interCityRoadCount = 0, planetRadiusM = 637_100, active,
+  selectedCoords, lightingPreset, autoSpin, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, roadSegments, interCityRoadCount = 0, planetRadiusM = 637_100, customOverlayTexture = null, active,
   markerSpecs, markerDomRefs,
   onSelectCoords, onDoubleClickCoords, onUserInteract,
 }) => {
@@ -493,6 +494,9 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   const atmoGeo = useMemo(() => new THREE.SphereGeometry(PLANET_RADIUS * 1.048, 48, 48), []);
   useEffect(() => () => atmoGeo.dispose(), [atmoGeo]);
 
+  const overlayGeo = useMemo(() => new THREE.SphereGeometry(PLANET_RADIUS * 1.006, 64, 48), []);
+  useEffect(() => () => overlayGeo.dispose(), [overlayGeo]);
+
   const axialTiltRad = useMemo(() => {
     const rawDeg = (moon ? moon.axialTiltDeg : planet.axialTiltDeg) ?? 0;
     const clamped = hasRings ? Math.max(12, Math.min(32, Math.abs(rawDeg) || 18)) : Math.min(28, Math.abs(rawDeg));
@@ -586,6 +590,16 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
             <mesh geometry={climateFlowGeo} renderOrder={2} raycast={() => null}>
               <meshBasicMaterial
                 map={climateFlowTex}
+                transparent
+                depthWrite={false}
+                toneMapped={false}
+              />
+            </mesh>
+          )}
+          {customOverlayTexture && (
+            <mesh geometry={overlayGeo} renderOrder={2} raycast={() => null}>
+              <meshBasicMaterial
+                map={customOverlayTexture}
                 transparent
                 depthWrite={false}
                 toneMapped={false}

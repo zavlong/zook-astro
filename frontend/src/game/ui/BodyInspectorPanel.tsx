@@ -95,7 +95,7 @@ export function BodyInspectorPanel({
   const shareEntries = Object.entries(body.orbitalZone.controlShares).filter(([, s]) => s > 0.005);
 
   return (
-    <aside className="contain-layout-panel w-[332px] shrink-0 h-full border-l border-rim bg-surface-1/95 flex flex-col overflow-hidden">
+    <aside className="contain-layout-panel w-[268px] xl:w-[332px] shrink-0 h-full border-l border-rim bg-surface-1/95 flex flex-col overflow-hidden">
       {/* Body Header */}
       <div className="px-3.5 py-2.5 border-b border-line flex items-center justify-between gap-2">
         <div className="min-w-0">
@@ -129,10 +129,11 @@ export function BodyInspectorPanel({
           value={tab}
           onChange={setTab}
           idPrefix="inspector"
+          className="w-full justify-between [&_button]:flex-1 [&_button]:justify-center [&_button]:px-1.5 [&_button]:text-[11px]"
           items={[
             { id: 'colony', label: 'Colony' },
-            { id: 'orbital', label: 'Orbital & Ships' },
-            { id: 'physics', label: 'Physics & Tax' },
+            { id: 'orbital', label: 'Orbital' },
+            { id: 'physics', label: 'Physics' },
           ]}
         />
       </div>

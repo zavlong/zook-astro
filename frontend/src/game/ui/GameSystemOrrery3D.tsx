@@ -1,0 +1,430 @@
+/**
+ * Zook Astro: Early Space Age — 3D Star System Orrery
+ *
+ * Renders Zook Astro's EXACT WebGPU/WebGL2 `SystemScene3D` + `buildSystem3DBlueprint`
+ * + `OrbitalStation3D` claims + `SystemBodyTooltip` driven directly by `GameState`.
+ */
+
+import { useCallback, useMemo, useRef, useState } from 'react';
+import {
+  CircleDot,
+  Compass,
+  Crosshair,
+  Layers,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import { Button } from '../../components/ui/Button';
+import { GpuBackendBadge } from '../../components/ui';
+import {
+  ALIEN_PHENOTYPES,
+  EMPIRE_GOVERNMENTS,
+  type ColonyDesignation,
+  type SectorEmpire,
+} from '../../core/data/empireData';
+import type { RealisticPlanetBody } from '../../core/data/starSystemData';
+import { cx } from '../../core/utils/cx';
+import {
+  buildSystem3DBlueprint,
+  type System3DScaleMode,
+} from '../../components/stargen/generation/system3DLayoutGen';
+import type { PlanetClaimInfo } from '../../components/stargen/rendering/OrbitalStation3D';
+import {
+  SystemScene3D,
+  type HoveredSystemBody,
+  type System3DCameraPreset,
+} from '../../components/stargen/rendering/SystemScene3D';
+import type { SelectedMapEntity } from '../../components/stargen/types';
+import { SystemBodyTooltip } from '../../components/stargen/ui/SystemBodyTooltip';
+import { evaluateBodyAccess } from '../sim/habitabilityRules';
+import type { GameState, WorldBody } from '../sim/types';
+
+export interface GameSystemOrrery3DProps {
+  state: GameState;
+  isPlaying: boolean;
+  speed: 1 | 2 | 4;
+  selectedBodyId: string;
+  onSelectBody: (bodyId: string) => void;
+  onOpenBodySurface: (bodyId: string) => void;
+}
+
+function buildFactionEmpire(
+  factionId: string,
+  name: string,
+  colorHex: string,
+  homeworldId: string
+): SectorEmpire {
+  return {
+    id: factionId,
+    name,
+    color: colorHex,
+    phenotype: ALIEN_PHENOTYPES.humanoid,
+    government: EMPIRE_GOVERNMENTS.democracy,
+    ethics: [],
+    homeworldSystemId: 'sol',
+    homeworldName: 'Earth',
+    homeworldCoord: '0,0',
+    homeworldPlanetKey: homeworldId,
+    claimedSystemIds: ['sol'],
+    claimedPlanetKeys: [],
+    createdAt: 0,
+  };
+}
+
+function inferDesignation(body: WorldBody, factionId: string): ColonyDesignation {
+  if (body.isHomeworld) return 'Capital';
+  if (body.orbitalZone.slots.some((s) => s.ownerFactionId === factionId && s.module === 'orbital_shipyard')) {
+    return 'Industrial Hub';
+  }
+  if (body.voronoiCells.some((c) => c.ownerFactionId === factionId && c.district === 'urban_research')) {
+    return 'Research Station';
+  }
+  if (body.voronoiCells.some((c) => c.ownerFactionId === factionId && c.district === 'extraction')) {
+    return 'Mining Outpost';
+  }
+  if (body.hasAerostatSweetSpot && body.aerostatSlots.some((s) => s.ownerFactionId === factionId)) {
+    return 'Mining Outpost';
+  }
+  return 'Colony';
+}
+
+export function GameSystemOrrery3D({
+  state,
+  isPlaying,
+  speed,
+  selectedBodyId,
+  onSelectBody,
+  onOpenBodySurface,
+}: GameSystemOrrery3DProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [scaleMode, setScaleMode] = useState<System3DScaleMode>('compressed');
+  const [cameraPreset, setCameraPreset] = useState<System3DCameraPreset>('oblique');
+  const [presetNonce, setPresetNonce] = useState(0);
+  const [showOrbits, setShowOrbits] = useState(true);
+  const [showBelts, setShowBelts] = useState(true);
+  const [showHZ, setShowHZ] = useState(true);
+  const [hoveredBody, setHoveredBody] = useState<HoveredSystemBody | null>(null);
+  const [trackedBodyId, setTrackedBodyId] = useState<string | null>(null);
+  const [backend, setBackend] = useState<'webgpu' | 'webgl2' | null>(null);
+
+  const player = useMemo(() => state.factions.find((f) => f.isPlayer)!, [state.factions]);
+
+  const blueprint = useMemo(
+    () => buildSystem3DBlueprint(state.starSystem, scaleMode),
+    [state.starSystem, scaleMode]
+  );
+
+  // Map (zoneIdx, bodyIdx, moonIdx) <-> WorldBody
+  const findBodyByEntity = useCallback(
+    (ent: SelectedMapEntity | null): WorldBody | undefined => {
+      if (!ent) return undefined;
+      if (ent.kind === 'planet') {
+        return state.bodies.find(
+          (b) =>
+            b.sourceZoneIdx === ent.zoneIdx &&
+            b.sourceBodyIdx === ent.bodyIdx &&
+            b.sourceMoonIdx === undefined
+        );
+      }
+      if (ent.kind === 'moon') {
+        return state.bodies.find(
+          (b) =>
+            b.sourceZoneIdx === ent.zoneIdx &&
+            b.sourceBodyIdx === ent.bodyIdx &&
+            b.sourceMoonIdx === ent.moonIdx
+        );
+      }
+      if (ent.kind === 'station') {
+        return state.bodies.find(
+          (b) =>
+            b.sourceZoneIdx === ent.zoneIdx &&
+            b.sourceBodyIdx === ent.bodyIdx &&
+            b.sourceMoonIdx === ent.moonIdx
+        );
+      }
+      return undefined;
+    },
+    [state.bodies]
+  );
+
+  const entityFromBody = useCallback((body: WorldBody | undefined): SelectedMapEntity | null => {
+    if (!body) return null;
+    if (body.sourceMoonIdx !== undefined) {
+      return {
+        kind: 'moon',
+        zoneIdx: body.sourceZoneIdx,
+        bodyIdx: body.sourceBodyIdx,
+        moonIdx: body.sourceMoonIdx,
+      };
+    }
+    return {
+      kind: 'planet',
+      zoneIdx: body.sourceZoneIdx,
+      bodyIdx: body.sourceBodyIdx,
+    };
+  }, []);
+
+  const selectedEntity = useMemo(
+    () => entityFromBody(state.bodies.find((b) => b.id === selectedBodyId)),
+    [entityFromBody, state.bodies, selectedBodyId]
+  );
+
+  const trackedTarget = useMemo(
+    () => entityFromBody(trackedBodyId ? state.bodies.find((b) => b.id === trackedBodyId) : undefined),
+    [entityFromBody, state.bodies, trackedBodyId]
+  );
+
+  const factionEmpires = useMemo(
+    () =>
+      Object.fromEntries(
+        state.factions.map((f) => [
+          f.id,
+          buildFactionEmpire(f.id, f.name, f.colorHex, state.homeworldId),
+        ])
+      ),
+    [state.factions, state.homeworldId]
+  );
+
+  // Drives Zook Astro's real 3D orbiting space stations & 3D planetary city lights!
+  const getPlanetClaimInfo = useCallback(
+    (
+      _b: RealisticPlanetBody,
+      zoneIdx: number,
+      bIdx: number,
+      moonIdx?: number
+    ): PlanetClaimInfo | null => {
+      const body = state.bodies.find(
+        (x) =>
+          x.sourceZoneIdx === zoneIdx &&
+          x.sourceBodyIdx === bIdx &&
+          x.sourceMoonIdx === moonIdx
+      );
+      if (!body) return null;
+
+      // Pick dominant faction by orbital control share, else ground/aerostat presence.
+      const shareEntries = Object.entries(body.orbitalZone.controlShares).sort((a, b) => b[1] - a[1]);
+      let ownerId: string | null = shareEntries[0]?.[0] ?? null;
+
+      if (!ownerId) {
+        const counts = new Map<string, number>();
+        for (const c of body.voronoiCells) {
+          if (c.ownerFactionId) counts.set(c.ownerFactionId, (counts.get(c.ownerFactionId) ?? 0) + 1);
+        }
+        for (const s of body.aerostatSlots) {
+          if (s.ownerFactionId) counts.set(s.ownerFactionId, (counts.get(s.ownerFactionId) ?? 0) + 1);
+        }
+        for (const s of body.orbitalZone.slots) {
+          if (s.ownerFactionId) counts.set(s.ownerFactionId, (counts.get(s.ownerFactionId) ?? 0) + 1);
+        }
+        let best = 0;
+        for (const [fId, cnt] of counts.entries()) {
+          if (cnt > best) {
+            best = cnt;
+            ownerId = fId;
+          }
+        }
+      }
+
+      if (!ownerId) return null;
+      const empire = factionEmpires[ownerId];
+      if (!empire) return null;
+
+      return {
+        empire,
+        key: body.id,
+        designation: inferDesignation(body, ownerId),
+      };
+    },
+    [state.bodies, factionEmpires]
+  );
+
+  const selectedBody = state.bodies.find((b) => b.id === selectedBodyId);
+  const speedDaysPerSec = state.tickMode === 'rtwp' ? speed * 18 : 12;
+  const orreryPlaying = state.tickMode === 'rtwp' ? isPlaying : true;
+
+  // Compact quick-jump pills for key bodies so players can jump camera directly in 3D
+  const quickBodies = useMemo(
+    () =>
+      state.bodies.filter((b) =>
+        ['Mercury', 'Venus', 'Earth', 'Moon', 'Mars', 'Ceres', 'Jupiter', 'Europa', 'Saturn', 'Titan', 'Pluto'].includes(
+          b.name
+        )
+      ),
+    [state.bodies]
+  );
+
+  return (
+    <div ref={containerRef} className="relative w-full h-full overflow-hidden bg-canvas">
+      <SystemScene3D
+        systemResult={state.starSystem}
+        blueprint={blueprint}
+        scaleMode={scaleMode}
+        isPlaying={orreryPlaying}
+        speedDaysPerSec={speedDaysPerSec}
+        showOrbits={showOrbits}
+        showBelts={showBelts}
+        showHZ={showHZ}
+        selectedEntity={selectedEntity}
+        trackedTarget={trackedTarget}
+        cameraPreset={cameraPreset}
+        presetNonce={presetNonce}
+        onHoverBody={setHoveredBody}
+        onSelectEntity={(ent) => {
+          const hit = findBodyByEntity(ent);
+          if (hit) onSelectBody(hit.id);
+        }}
+        onTrackEntity={(ent) => {
+          const hit = findBodyByEntity(ent);
+          if (hit) {
+            onSelectBody(hit.id);
+            setTrackedBodyId(hit.id);
+          }
+        }}
+        onClearTrack={() => setTrackedBodyId(null)}
+        getPlanetClaimInfo={getPlanetClaimInfo}
+        onBackendReady={setBackend}
+      />
+
+      <SystemBodyTooltip body={hoveredBody} containerRef={containerRef} />
+
+      {/* Top-right compact body quick-jump strip */}
+      <div className="absolute top-12 right-3 z-20 flex flex-wrap justify-end gap-1 max-w-[calc(100%-24px)] sm:max-w-[380px]">
+        {quickBodies.map((b) => {
+          const active = b.id === selectedBodyId;
+          const access = evaluateBodyAccess(
+            b,
+            state.homeworldTempK,
+            state.homeworldPressureBar,
+            player.unlockedTechs
+          );
+          return (
+            <button
+              key={b.id}
+              type="button"
+              onClick={() => {
+                onSelectBody(b.id);
+                setTrackedBodyId(b.id);
+              }}
+              onDoubleClick={() => onOpenBodySurface(b.id)}
+              title={`${b.name} — ${access.unlockActLabel} (click to focus 3D, double-click for 3D surface)`}
+              className={cx(
+                'h-6 px-1.5 rounded-xs border font-mono text-[9.5px] cursor-pointer transition-colors backdrop-blur-md flex items-center gap-1',
+                active
+                  ? 'bg-accent/20 text-accent border-accent/55'
+                  : access.canGround || access.canAerostat
+                    ? 'bg-glass/80 text-ink border-rim hover:border-line-strong'
+                    : 'bg-glass/60 text-ink-3 border-line hover:text-ink-2'
+              )}
+            >
+              <span
+                className="size-1.5 rounded-full shrink-0"
+                style={{ backgroundColor: b.colorHex }}
+              />
+              {b.name}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Tracked body quick actions pill */}
+      {selectedBody && (
+        <div className="absolute bottom-[76px] left-3 z-20 flex items-center gap-2 px-2.5 py-1.5 rounded-md zk-overlay-panel text-[11px]">
+          <Crosshair className="size-3.5 text-signal shrink-0" />
+          <span className="font-display font-semibold text-ink">{selectedBody.name}</span>
+          <Button
+            size="xs"
+            variant="accent"
+            icon={<Layers />}
+            onClick={() => onOpenBodySurface(selectedBody.id)}
+          >
+            3D Surface
+          </Button>
+          {trackedBodyId && (
+            <button
+              type="button"
+              onClick={() => setTrackedBodyId(null)}
+              className="text-ink-3 hover:text-ink cursor-pointer"
+              title="Unlock camera"
+              aria-label="Unlock camera"
+            >
+              <X className="size-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Bottom-left compact 3D Orrery controls */}
+      <div className="absolute bottom-3 left-3 z-20 flex flex-wrap items-center gap-1 zk-overlay-panel p-1 text-[10.5px] font-mono">
+        {(['oblique', 'top', 'edge'] as const).map((preset) => (
+          <Button
+            key={preset}
+            variant="ghost"
+            size="xs"
+            aria-pressed={cameraPreset === preset}
+            onClick={() => {
+              setCameraPreset(preset);
+              setPresetNonce((n) => n + 1);
+            }}
+          >
+            {preset === 'oblique' ? 'Oblique' : preset === 'top' ? 'Top' : 'Edge'}
+          </Button>
+        ))}
+
+        <div className="h-3.5 w-px bg-line mx-0.5" />
+
+        <Button
+          variant="ghost"
+          size="xs"
+          aria-pressed={showOrbits}
+          onClick={() => setShowOrbits((v) => !v)}
+          icon={<Compass className="size-3" />}
+        >
+          Orbits
+        </Button>
+        <Button
+          variant="ghost"
+          size="xs"
+          aria-pressed={showBelts}
+          onClick={() => setShowBelts((v) => !v)}
+          icon={<Sparkles className="size-3" />}
+        >
+          Belts
+        </Button>
+        <Button
+          variant="ghost"
+          size="xs"
+          aria-pressed={showHZ}
+          onClick={() => setShowHZ((v) => !v)}
+          icon={<CircleDot className="size-3" />}
+        >
+          HZ
+        </Button>
+
+        <div className="flex items-center gap-0.5 bg-surface-2 p-0.5 rounded-xs border border-line">
+          {(
+            [
+              { id: 'compressed', label: 'Log' },
+              { id: 'sqrt', label: 'Sqrt' },
+              { id: 'true', label: 'Linear' },
+            ] as const
+          ).map((opt) => (
+            <Button
+              key={opt.id}
+              variant={scaleMode === opt.id ? 'accent' : 'ghost'}
+              size="xs"
+              aria-pressed={scaleMode === opt.id}
+              onClick={() => setScaleMode(opt.id)}
+            >
+              {opt.label}
+            </Button>
+          ))}
+        </div>
+      </div>
+
+      {/* Bottom-right GPU backend badge */}
+      <div className="pointer-events-none absolute bottom-3 right-3 z-20">
+        <GpuBackendBadge backendOverride={backend} />
+      </div>
+    </div>
+  );
+}

@@ -192,16 +192,16 @@ export function GameTopBar({
       </div>
 
       {/* Row 2: 3-Tier Resource Ticker */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 pb-0.5">
         {(['primary', 'secondary', 'strategic'] as const).map((tier, tIdx) => (
           <div
             key={tier}
             className={cx(
-              'flex items-center gap-1 shrink-0',
-              tIdx > 0 && 'pl-2 border-l border-line-strong'
+              'flex flex-wrap items-center gap-1',
+              tIdx > 0 && 'pl-1.5 border-l border-line-strong'
             )}
           >
-            <span className="text-[9px] font-mono uppercase tracking-[0.1em] text-ink-3 mr-0.5 hidden xl:inline">
+            <span className="text-[8.5px] font-mono uppercase tracking-[0.08em] text-ink-3 hidden 2xl:inline">
               {tier === 'primary' ? 'T1' : tier === 'secondary' ? 'T2' : 'T3'}
             </span>
             {RESOURCES.filter((r) => r.tier === tier).map((r) => {
@@ -211,20 +211,20 @@ export function GameTopBar({
                 <div
                   key={r.key}
                   title={`${r.label} (${tier}) — Stock: ${val.toFixed(1)}, Net: ${delta >= 0 ? '+' : ''}${delta.toFixed(1)}/mo`}
-                  className="inline-flex items-center gap-1 h-6 px-1.5 rounded-xs bg-fill-1 border border-line whitespace-nowrap"
+                  className="inline-flex items-center gap-0.5 h-[22px] px-1 rounded-xs bg-fill-1 border border-line whitespace-nowrap"
                 >
                   <span
                     className="size-1.5 rounded-full shrink-0"
                     style={{ backgroundColor: r.colorHex }}
                     aria-hidden
                   />
-                  <span className="font-mono text-[9.5px] text-ink-3">{r.shortLabel}</span>
-                  <span className="zk-num text-[11px] font-medium text-ink">
+                  <span className="font-mono text-[9px] text-ink-3">{r.shortLabel}</span>
+                  <span className="zk-num text-[10.5px] font-medium text-ink">
                     {Math.floor(val)}
                   </span>
                   <span
                     className={cx(
-                      'zk-num text-[9.5px]',
+                      'zk-num text-[9px]',
                       delta > 0.05 ? 'text-ok' : delta < -0.05 ? 'text-danger' : 'text-ink-3'
                     )}
                   >

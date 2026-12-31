@@ -837,15 +837,24 @@ export function adaptStarSystemToGameWorld(
   bodies: WorldBody[];
 } {
   const rng = new PRNG(seedFromId(`${seed}:orbits`));
-  const planetList = sys.zones.flatMap((z) =>
-    z.bodies.filter((b): b is RealisticPlanetBody => b.kind === 'planet')
-  );
+  const indexedPlanets: Array<{ planet: RealisticPlanetBody; zoneIdx: number; bodyIdx: number }> = [];
+  for (let zi = 0; zi < sys.zones.length; zi++) {
+    const z = sys.zones[zi];
+    for (let bi = 0; bi < z.bodies.length; bi++) {
+      const b = z.bodies[bi];
+      if (b.kind === 'planet') {
+        indexedPlanets.push({ planet: b, zoneIdx: zi, bodyIdx: bi });
+      }
+    }
+  }
 
   // Pick Earth or the most habitable rocky world as the homeworld.
   const homePlanet =
-    planetList.find((p) => (p.role || '').toLowerCase() === 'earth') ??
-    planetList.find((p) => p.planetClass.toLowerCase().includes('habitable') && p.gasFrac < 0.05) ??
-    planetList[0];
+    indexedPlanets.find((x) => (x.planet.role || '').toLowerCase() === 'earth')?.planet ??
+    indexedPlanets.find(
+      (x) => x.planet.planetClass.toLowerCase().includes('habitable') && x.planet.gasFrac < 0.05
+    )?.planet ??
+    indexedPlanets[0].planet;
 
   const homeEnv = extractPlanetEnvFromBody(homePlanet);
   const speciesProfile = resolveSpeciesHomeworldFromPhenotypeId('humanoid', homeEnv);
@@ -855,8 +864,8 @@ export function adaptStarSystemToGameWorld(
 
   const bodies: WorldBody[] = [];
 
-  for (let i = 0; i < planetList.length; i++) {
-    const p = planetList[i];
+  for (let i = 0; i < indexedPlanets.length; i++) {
+    const { planet: p, zoneIdx, bodyIdx } = indexedPlanets[i];
     const pName = p.role || `Planet ${i + 1}`;
     const pId = `body-${pName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
     const isHomeworld = p === homePlanet;
@@ -899,6 +908,8 @@ export function adaptStarSystemToGameWorld(
       name: pName,
       kind,
       orbitalTier,
+      sourceZoneIdx: zoneIdx,
+      sourceBodyIdx: bodyIdx,
       orbitAU: p.a,
       orbitAngleRad,
       orbitSpeedRadPerMonth,
@@ -965,6 +976,9 @@ export function adaptStarSystemToGameWorld(
         parentId: pId,
         kind: 'moon',
         orbitalTier,
+        sourceZoneIdx: zoneIdx,
+        sourceBodyIdx: bodyIdx,
+        sourceMoonIdx: mIdx,
         orbitAU: p.a,
         orbitAngleRad: (mIdx / Math.max(1, p.moons.length)) * Math.PI * 2 + 0.5,
         orbitSpeedRadPerMonth: 0.28 + mIdx * 0.08,

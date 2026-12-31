@@ -5,6 +5,8 @@
  * Designed so `/game` can be extracted into its own standalone package or domain.
  */
 
+import type { RealisticStarSystemResult } from '../../core/data/starSystemData';
+
 export type PrimaryResource = 'ice' | 'gas' | 'organics' | 'silicates' | 'metals';
 export type SecondaryResource = 'energy' | 'food' | 'polymers' | 'alloys' | 'electronics';
 export type StrategicResource = 'actinides' | 'lanthanides' | 'nobleGases';
@@ -83,6 +85,9 @@ export interface VoronoiCell {
   name: string;
   x: number;
   y: number;
+  lat: number;
+  lon: number;
+  dir: [number, number, number];
   polygon: [number, number][];
   neighbors: number[];
   climateTempK: number;
@@ -121,6 +126,9 @@ export interface WorldBody {
   parentId?: string;
   kind: 'planet' | 'moon' | 'belt_dwarf';
   orbitalTier: OrbitalTier;
+  sourceZoneIdx: number;
+  sourceBodyIdx: number;
+  sourceMoonIdx?: number;
   orbitAU: number;
   orbitAngleRad: number;
   orbitSpeedRadPerMonth: number;
@@ -337,6 +345,7 @@ export interface GameState {
   homeworldTempK: number;
   homeworldPressureBar: number;
   homeworldDepletion: HomeworldDepletionState;
+  starSystem: RealisticStarSystemResult;
   bodies: WorldBody[];
   factions: FactionState[];
   fleets: FleetUnit[];

@@ -66,6 +66,91 @@ export interface VoronoiBodyInput {
 
 const EPS = 1e-6;
 
+/**
+ * Matches SurfaceGlobe3D's exact unit-sphere coordinate frame:
+ *   x = cos(lat) * sin(lon), y = sin(lat), z = cos(lat) * cos(lon)
+ */
+export function latLonToUnitDir(latDeg: number, lonDeg: number): [number, number, number] {
+  const latRad = (latDeg * Math.PI) / 180;
+  const lonRad = (lonDeg * Math.PI) / 180;
+  const cosLat = Math.cos(latRad);
+  return [
+    cosLat * Math.sin(lonRad),
+    Math.sin(latRad),
+    cosLat * Math.cos(lonRad),
+  ];
+}
+
+/**
+ * Exact spherical Voronoi lookup: returns the cell whose anchor direction maximizes dot(p, dir).
+ */
+export function findVoronoiCellAtLatLon(
+  cells: readonly VoronoiCell[],
+  latDeg: number,
+  lonDeg: number
+): VoronoiCell | null {
+  if (cells.length === 0) return null;
+  const [px, py, pz] = latLonToUnitDir(latDeg, lonDeg);
+  let best = cells[0];
+  let bestDot = -Infinity;
+  for (let i = 0; i < cells.length; i++) {
+    const c = cells[i];
+    const dot = px * c.dir[0] + py * c.dir[1] + pz * c.dir[2];
+    if (dot > bestDot) {
+      bestDot = dot;
+      best = c;
+    }
+  }
+  return best;
+}
+
+function computeSphericalNeighbors(dirs: readonly [number, number, number][]): number[][] {
+  const count = dirs.length;
+  const adjSets: Set<number>[] = Array.from({ length: count }, () => new Set<number>());
+  const W = 180;
+  const H = 90;
+  const grid = new Int16Array(W * H);
+
+  for (let row = 0; row < H; row++) {
+    const latDeg = 90 - ((row + 0.5) / H) * 180;
+    for (let col = 0; col < W; col++) {
+      const lonDeg = ((col + 0.5) / W) * 360 - 180;
+      const [px, py, pz] = latLonToUnitDir(latDeg, lonDeg);
+      let bestIdx = 0;
+      let bestDot = -Infinity;
+      for (let i = 0; i < count; i++) {
+        const d = dirs[i];
+        const dot = px * d[0] + py * d[1] + pz * d[2];
+        if (dot > bestDot) {
+          bestDot = dot;
+          bestIdx = i;
+        }
+      }
+      grid[row * W + col] = bestIdx;
+    }
+  }
+
+  for (let row = 0; row < H; row++) {
+    for (let col = 0; col < W; col++) {
+      const a = grid[row * W + col];
+      const right = grid[row * W + ((col + 1) % W)];
+      if (a !== right) {
+        adjSets[a].add(right);
+        adjSets[right].add(a);
+      }
+      if (row + 1 < H) {
+        const down = grid[(row + 1) * W + col];
+        if (a !== down) {
+          adjSets[a].add(down);
+          adjSets[down].add(a);
+        }
+      }
+    }
+  }
+
+  return adjSets.map((s) => Array.from(s).sort((a, b) => a - b));
+}
+
 /** Clip a convex polygon against the half-plane (p - mid) · normal <= 0. */
 function clipPolygonHalfPlane(
   poly: Vec2[],
@@ -266,9 +351,25 @@ export function generateVoronoiCellsForBody(
   }
 
   const usedNames = new Set<string>();
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+  const latLonList: Array<{ lat: number; lon: number; dir: [number, number, number] }> = sites.map(
+    (_site, idx) => {
+      // Fibonacci-jittered spherical anchors for even globe coverage without polar pinching.
+      const baseY = 1 - ((idx + 0.5) / count) * 2; // +1..-1
+      const sinLat = clamp(baseY * 0.88 + (rng.next() - 0.5) * 0.14, -0.92, 0.92);
+      const lat = Math.round(((Math.asin(sinLat) * 180) / Math.PI) * 100) / 100;
+      const baseLonRad = idx * goldenAngle + (rng.next() - 0.5) * 0.42;
+      const wrappedLonDeg = ((((baseLonRad * 180) / Math.PI) + 180) % 360 + 360) % 360 - 180;
+      const lon = Math.round(wrappedLonDeg * 100) / 100;
+      return { lat, lon, dir: latLonToUnitDir(lat, lon) };
+    }
+  );
+  const sphericalNeighbors = computeSphericalNeighbors(latLonList.map((p) => p.dir));
+
   return sites.map((site, idx) => {
+    const spherePos = latLonList[idx];
     // Latitude climate variation around mean surface temperature.
-    const latOffset = Math.abs(site.y - 0.5) * 2; // 0 equator .. 1 poles
+    const latOffset = Math.abs(spherePos.lat) / 90; // 0 equator .. 1 poles
     const climateSwing = body.isHomeworld ? 52 : body.pressureBar > 0.5 ? 36 : 70;
     const climateTempK = Math.round(body.surfaceTempK + (0.45 - latOffset) * climateSwing);
     const biomeRoll = rng.next();
@@ -289,8 +390,11 @@ export function generateVoronoiCellsForBody(
       name,
       x: Math.round(site.x * 10000) / 10000,
       y: Math.round(site.y * 10000) / 10000,
+      lat: spherePos.lat,
+      lon: spherePos.lon,
+      dir: spherePos.dir,
       polygon: poly,
-      neighbors: neighborsByIndex[idx],
+      neighbors: sphericalNeighbors[idx] ?? neighborsByIndex[idx],
       climateTempK,
       biome,
       bonusResource,
