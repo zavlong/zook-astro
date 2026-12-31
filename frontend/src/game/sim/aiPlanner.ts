@@ -1,0 +1,140 @@
+/**
+ * Zook Astro: Early Space Age — Deterministic Rival AI Order Planner
+ *
+ * Keeps solo games lively with authentic WEGO collisions:
+ * - Occasionally contests empty high-value Earth Voronoi tiles (demonstrating Voronoi Tile Overflow)
+ * - Builds orbital relays/depots/shipyards in shared orbits (demonstrating Orbital Control Splits)
+ * - Expands to Moon/Mars and later Belt/Aerostats as techs unlock
+ */
+
+import { PRNG, seedFromId } from '../../core/generation/prng';
+import {
+  DISTRICTS,
+  ORBITAL_MODULES,
+  SHIP_CLASSES,
+  TECHS,
+} from './catalog';
+import { canAfford } from './economyTick';
+import { canBuildShipAtBody, evaluateBodyAccess } from './habitabilityRules';
+import type { DistrictType, GameOrder, GameState } from './types';
+
+export function generateAiOrders(state: GameState): GameOrder[] {
+  const orders: GameOrder[] = [];
+  const rng = new PRNG(seedFromId(`${state.seed}:ai:${state.month}`));
+
+  for (const faction of state.factions) {
+    if (faction.isPlayer) continue;
+
+    // 1. Always pick a tech if idle
+    if (!faction.activeTech) {
+      const available = TECHS.filter(
+        (t) =>
+          !faction.unlockedTechs.includes(t.id) &&
+          t.prerequisites.every((p) => faction.unlockedTechs.includes(p))
+      );
+      if (available.length > 0) {
+        const pick = available[Math.floor(rng.next() * available.length)];
+        orders.push({
+          id: `ai-${faction.id}-${state.month}-tech`,
+          kind: 'research_tech',
+          factionId: faction.id,
+          techId: pick.id,
+        });
+      }
+    }
+
+    // Limit AI build cadence so Earth doesn't fill instantly on turn 2.
+    if (state.month % 3 !== (faction.id.length % 3)) {
+      continue;
+    }
+
+    // 2. Try expanding one ground district on Earth, Moon, or Mars
+    const accessibleBodies = state.bodies.filter((b) => {
+      const access = evaluateBodyAccess(
+        b,
+        state.homeworldTempK,
+        state.homeworldPressureBar,
+        faction.unlockedTechs
+      );
+      return access.canGround && b.voronoiCells.some((c) => !c.ownerFactionId && !c.construction);
+    });
+
+    if (accessibleBodies.length > 0 && rng.next() < 0.7) {
+      const preferred =
+        accessibleBodies.find((b) => b.isHomeworld && state.month < 18) ??
+        accessibleBodies.find((b) => b.name === 'Moon' || b.name === 'Mars') ??
+        accessibleBodies[Math.floor(rng.next() * accessibleBodies.length)];
+
+      const emptyCells = preferred.voronoiCells.filter((c) => !c.ownerFactionId && !c.construction);
+      if (emptyCells.length > 0) {
+        const chosenCell = emptyCells[Math.floor(rng.next() * emptyCells.length)];
+        const pool: DistrictType[] = ['extraction', 'energy', 'alloys', 'electronics', 'agriculture', 'urban_research'];
+        const district = pool[Math.floor(rng.next() * pool.length)];
+        const def = DISTRICTS[district];
+        if (canAfford(faction.resources, def.cost)) {
+          orders.push({
+            id: `ai-${faction.id}-${state.month}-dist`,
+            kind: 'build_district',
+            factionId: faction.id,
+            bodyId: preferred.id,
+            cellId: chosenCell.id,
+            district,
+          });
+        }
+      }
+    }
+
+    // 3. Try claiming an orbital slot (relay / depot / shipyard)
+    if (rng.next() < 0.45) {
+      const orbitalBodies = state.bodies.filter((b) =>
+        b.orbitalZone.slots.some((s) => !s.ownerFactionId && !s.construction)
+      );
+      const target =
+        orbitalBodies.find((b) => b.name === 'Moon' || b.name === 'Mars' || b.isHomeworld) ??
+        orbitalBodies[0];
+      if (target) {
+        const emptySlot = target.orbitalZone.slots.find((s) => !s.ownerFactionId && !s.construction);
+        if (emptySlot) {
+          const hasYard = target.orbitalZone.slots.some(
+            (s) => s.ownerFactionId === faction.id && s.module === 'orbital_shipyard'
+          );
+          const module =
+            !hasYard && canAfford(faction.resources, ORBITAL_MODULES.orbital_shipyard.cost)
+              ? 'orbital_shipyard'
+              : rng.next() < 0.5
+                ? 'propellant_depot'
+                : 'sensor_relay';
+          if (canAfford(faction.resources, ORBITAL_MODULES[module].cost)) {
+            orders.push({
+              id: `ai-${faction.id}-${state.month}-orb`,
+              kind: 'build_orbital',
+              factionId: faction.id,
+              bodyId: target.id,
+              slotIndex: emptySlot.slotIndex,
+              module,
+            });
+          }
+        }
+      }
+    }
+
+    // 4. Build a patrol corvette once orbital shipyard exists
+    if (rng.next() < 0.3 && state.fleets.filter((f) => f.factionId === faction.id).length < 4) {
+      for (const body of state.bodies) {
+        const check = canBuildShipAtBody('corvette', body, faction.id);
+        if (check.allowed && canAfford(faction.resources, SHIP_CLASSES.corvette.cost)) {
+          orders.push({
+            id: `ai-${faction.id}-${state.month}-ship`,
+            kind: 'build_ship',
+            factionId: faction.id,
+            bodyId: body.id,
+            shipClass: 'corvette',
+          });
+          break;
+        }
+      }
+    }
+  }
+
+  return orders;
+}

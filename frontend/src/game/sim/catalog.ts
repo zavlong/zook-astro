@@ -1,0 +1,598 @@
+/**
+ * Zook Astro: Early Space Age — Game Catalog (Resources, Districts, Modules, Ships, Techs)
+ *
+ * Pure data & static shipping-tax formulas. Zero React/DOM/Three.js coupling.
+ */
+
+import type {
+  AerostatModuleDef,
+  AerostatModuleType,
+  DistrictDef,
+  DistrictType,
+  GameResourceKey,
+  OrbitalModuleDef,
+  OrbitalModuleType,
+  OrbitalTier,
+  ResourceMeta,
+  ShipClassDef,
+  ShipClassId,
+  TechDef,
+  TechId,
+  WorldBody,
+} from './types';
+
+export const RESOURCE_KEYS: readonly GameResourceKey[] = [
+  'ice',
+  'gas',
+  'organics',
+  'silicates',
+  'metals',
+  'energy',
+  'food',
+  'polymers',
+  'alloys',
+  'electronics',
+  'actinides',
+  'lanthanides',
+  'nobleGases',
+];
+
+export const RESOURCES: readonly ResourceMeta[] = [
+  // Primary
+  { key: 'ice', label: 'Ice & Propellant', shortLabel: 'ICE', tier: 'primary', colorHex: '#67e8f9' },
+  { key: 'gas', label: 'Volatiles & Gas', shortLabel: 'GAS', tier: 'primary', colorHex: '#a5b4fc' },
+  { key: 'organics', label: 'Organics', shortLabel: 'ORG', tier: 'primary', colorHex: '#6ee7b7' },
+  { key: 'silicates', label: 'Silicates', shortLabel: 'SIL', tier: 'primary', colorHex: '#cbd5e1' },
+  { key: 'metals', label: 'Bulk Metals', shortLabel: 'MET', tier: 'primary', colorHex: '#94a3b8' },
+  // Secondary
+  { key: 'energy', label: 'Energy', shortLabel: 'PWR', tier: 'secondary', colorHex: '#f5b84c' },
+  { key: 'food', label: 'Food & Life Support', shortLabel: 'FOD', tier: 'secondary', colorHex: '#4fd6a2' },
+  { key: 'polymers', label: 'Polymers', shortLabel: 'POL', tier: 'secondary', colorHex: '#c084fc' },
+  { key: 'alloys', label: 'Structural Alloys', shortLabel: 'ALY', tier: 'secondary', colorHex: '#fb923c' },
+  { key: 'electronics', label: 'Electronics', shortLabel: 'ELC', tier: 'secondary', colorHex: '#58c4ff' },
+  // Strategic
+  { key: 'actinides', label: 'Actinides', shortLabel: 'ACT', tier: 'strategic', colorHex: '#a3e635' },
+  { key: 'lanthanides', label: 'Lanthanides', shortLabel: 'LAN', tier: 'strategic', colorHex: '#f472b6' },
+  { key: 'nobleGases', label: 'Heavy Noble Gases', shortLabel: 'NOB', tier: 'strategic', colorHex: '#fde047' },
+];
+
+export const RESOURCE_META: Record<GameResourceKey, ResourceMeta> = Object.fromEntries(
+  RESOURCES.map((r) => [r.key, r])
+) as Record<GameResourceKey, ResourceMeta>;
+
+export const DISTRICTS: Record<DistrictType, DistrictDef> = {
+  agriculture: {
+    id: 'agriculture',
+    label: 'Agriculture Basin',
+    shortLabel: 'AGRI',
+    description: 'Converts organics and water-ice into food and colony life support.',
+    cost: { alloys: 12, polymers: 8, energy: 8 },
+    buildMonths: 2,
+    inputs: { organics: 2, ice: 1 },
+    outputs: { food: 7 },
+    research: 0,
+    allowedOnHomeworld: true,
+    allowsGroundShips: false,
+  },
+  urban_research: {
+    id: 'urban_research',
+    label: 'Urban / Research Hub',
+    shortLabel: 'R&D',
+    description: 'Dense habitat and laboratory cluster producing research and electronics demand.',
+    cost: { alloys: 18, electronics: 10, polymers: 10 },
+    buildMonths: 3,
+    inputs: { food: 3, energy: 2 },
+    outputs: { organics: 1 },
+    research: 9,
+    allowedOnHomeworld: true,
+    allowsGroundShips: false,
+  },
+  energy: {
+    id: 'energy',
+    label: 'Solar / Fission Grid',
+    shortLabel: 'PWR',
+    description: 'Generates high-uptime electrical power for industry and shipping taxes.',
+    cost: { alloys: 14, silicates: 14 },
+    buildMonths: 2,
+    inputs: { silicates: 1 },
+    outputs: { energy: 10 },
+    research: 0,
+    allowedOnHomeworld: true,
+    allowsGroundShips: false,
+  },
+  extraction: {
+    id: 'extraction',
+    label: 'Surface Extraction',
+    shortLabel: 'MINE',
+    description: 'Harvests primary ice, metals, silicates, organics, and local trace minerals.',
+    cost: { alloys: 15, energy: 10 },
+    buildMonths: 2,
+    inputs: { energy: 2 },
+    outputs: { ice: 4, metals: 5, silicates: 4, organics: 2, lanthanides: 1.4, actinides: 0.9 },
+    research: 0,
+    allowedOnHomeworld: true,
+    allowsGroundShips: false,
+  },
+  deep_mining: {
+    id: 'deep_mining',
+    label: 'Deep Core Mining',
+    shortLabel: 'DEEP',
+    description: 'High-yield strategic mining rig. Accelerates homeworld lanthanide depletion.',
+    cost: { alloys: 24, electronics: 12, energy: 14 },
+    buildMonths: 3,
+    inputs: { energy: 4, polymers: 1 },
+    outputs: { metals: 5, actinides: 2.2, lanthanides: 2.8, nobleGases: 1.2 },
+    research: 0,
+    allowedOnHomeworld: true,
+    allowsGroundShips: false,
+    requiresTech: 'belt_prospecting',
+  },
+  alloys: {
+    id: 'alloys',
+    label: 'Alloy Foundry',
+    shortLabel: 'ALY',
+    description: 'Smelts bulk metals and silicates into spacecraft-grade structural alloys.',
+    cost: { metals: 20, silicates: 16, energy: 12 },
+    buildMonths: 3,
+    inputs: { metals: 4, silicates: 2, energy: 2 },
+    outputs: { alloys: 5 },
+    research: 0,
+    allowedOnHomeworld: true,
+    allowsGroundShips: false,
+  },
+  electronics: {
+    id: 'electronics',
+    label: 'Electronics Fab',
+    shortLabel: 'ELC',
+    description: 'Refines silicates, lanthanides, and energy into precision avionics and compute.',
+    cost: { alloys: 20, silicates: 18, energy: 16 },
+    buildMonths: 3,
+    inputs: { silicates: 2, lanthanides: 1, energy: 3 },
+    outputs: { electronics: 5 },
+    research: 2,
+    allowedOnHomeworld: true,
+    allowsGroundShips: false,
+  },
+  polymers: {
+    id: 'polymers',
+    label: 'Polymer Chemical Plant',
+    shortLabel: 'POL',
+    description: 'Synthesizes pressure seals, radiation liners, and hull composites.',
+    cost: { alloys: 16, gas: 10, energy: 10 },
+    buildMonths: 2,
+    inputs: { gas: 2, organics: 2, energy: 1 },
+    outputs: { polymers: 5 },
+    research: 0,
+    allowedOnHomeworld: true,
+    allowsGroundShips: false,
+  },
+  spaceport: {
+    id: 'spaceport',
+    label: 'Grounded Spaceport',
+    shortLabel: 'PORT',
+    description: 'Atmospheric launch complex. Builds probes, landers, and shuttles only.',
+    cost: { alloys: 26, electronics: 12, energy: 18 },
+    buildMonths: 3,
+    inputs: { energy: 2, ice: 1 },
+    outputs: { gas: 1 },
+    research: 1,
+    allowedOnHomeworld: true,
+    allowsGroundShips: true,
+  },
+};
+
+export const DISTRICT_LIST: readonly DistrictDef[] = Object.values(DISTRICTS);
+
+export const AEROSTAT_MODULES: Record<AerostatModuleType, AerostatModuleDef> = {
+  gas_skimmer: {
+    id: 'gas_skimmer',
+    label: 'Cloud-Deck Gas Skimmer',
+    shortLabel: 'SKIM',
+    description: 'Harvests high-volume volatiles and hydrogen/helium feedstock at ~1 bar.',
+    cost: { alloys: 28, polymers: 20, electronics: 14 },
+    buildMonths: 3,
+    inputs: { energy: 2 },
+    outputs: { gas: 8, ice: 3 },
+    research: 1,
+  },
+  volatile_refinery: {
+    id: 'volatile_refinery',
+    label: 'Volatile Refinery',
+    shortLabel: 'REFIN',
+    description: 'Refines cloud-deck chemistry directly into polymers and propellant.',
+    cost: { alloys: 30, polymers: 18, electronics: 18 },
+    buildMonths: 3,
+    inputs: { gas: 3, energy: 3 },
+    outputs: { polymers: 6, ice: 3, energy: 2 },
+    research: 1,
+  },
+  noble_harvester: {
+    id: 'noble_harvester',
+    label: 'Heavy Noble Harvester',
+    shortLabel: 'NOBLE',
+    description: 'Extracts scarce heavy noble gases vital for deep-space fusion and FTL coils.',
+    cost: { alloys: 36, polymers: 24, electronics: 22 },
+    buildMonths: 4,
+    inputs: { energy: 4 },
+    outputs: { nobleGases: 4.5, gas: 3 },
+    research: 2,
+  },
+  solar_research: {
+    id: 'solar_research',
+    label: 'Solar-Backed Aerostat Lab',
+    shortLabel: 'LAB',
+    description: 'Upper-atmosphere observatory leveraging persistent solar flux and clean optics.',
+    cost: { alloys: 26, electronics: 24, polymers: 16 },
+    buildMonths: 3,
+    inputs: { food: 1 },
+    outputs: { energy: 6 },
+    research: 13,
+  },
+};
+
+export const AEROSTAT_MODULE_LIST: readonly AerostatModuleDef[] = Object.values(AEROSTAT_MODULES);
+
+export const ORBITAL_MODULES: Record<OrbitalModuleType, OrbitalModuleDef> = {
+  propellant_depot: {
+    id: 'propellant_depot',
+    label: 'Propellant Depot',
+    shortLabel: 'FUEL',
+    description: 'Cryo-storage depot producing and caching ice propellant; eases shipping taxes.',
+    cost: { alloys: 20, polymers: 10, ice: 10 },
+    buildMonths: 2,
+    inputs: { energy: 1 },
+    outputs: { ice: 6, gas: 2 },
+    research: 0,
+    controlWeight: 1.0,
+  },
+  sensor_relay: {
+    id: 'sensor_relay',
+    label: 'Sensor & Relay Node',
+    shortLabel: 'RELAY',
+    description: 'System telemetry array boosting research and asserting orbital control share.',
+    cost: { alloys: 16, electronics: 12 },
+    buildMonths: 2,
+    inputs: { energy: 1 },
+    outputs: { energy: 2 },
+    research: 6,
+    controlWeight: 1.2,
+  },
+  orbital_shipyard: {
+    id: 'orbital_shipyard',
+    label: 'Zero-G Orbital Shipyard',
+    shortLabel: 'YARD',
+    description: 'Constructs heavy freighters, colony arks, corvettes, and frigates in zero-g.',
+    cost: { alloys: 42, electronics: 22, polymers: 16 },
+    buildMonths: 4,
+    inputs: { energy: 3, metals: 2 },
+    outputs: { alloys: 2 },
+    research: 1,
+    controlWeight: 2.0,
+  },
+  trade_hub: {
+    id: 'trade_hub',
+    label: 'Orbital Trade Hub',
+    shortLabel: 'HUB',
+    description: 'Generates alloys, electronics, and energy revenue; aids diplomatic unification.',
+    cost: { alloys: 30, electronics: 18, polymers: 14 },
+    buildMonths: 3,
+    inputs: { energy: 2 },
+    outputs: { energy: 5, electronics: 2, nobleGases: 0.6 },
+    research: 3,
+    controlWeight: 1.6,
+  },
+  defense_grid: {
+    id: 'defense_grid',
+    label: 'Orbital Defense Grid',
+    shortLabel: 'DEF',
+    description: 'Heavy point-defense ring securing orbital control share and deterrence.',
+    cost: { alloys: 36, electronics: 20, actinides: 10 },
+    buildMonths: 3,
+    inputs: { energy: 3 },
+    outputs: {},
+    research: 0,
+    controlWeight: 2.6,
+  },
+  ftl_drydock: {
+    id: 'ftl_drydock',
+    label: 'FTL Mega-Drydock',
+    shortLabel: 'FTL',
+    description: 'System-scale orbital gantry required to assemble humanity’s first FTL vessel.',
+    cost: { alloys: 160, electronics: 110, actinides: 40, lanthanides: 50, nobleGases: 45 },
+    buildMonths: 6,
+    inputs: { energy: 12 },
+    outputs: {},
+    research: 10,
+    controlWeight: 3.5,
+    requiresTech: 'ftl_field_theory',
+  },
+};
+
+export const ORBITAL_MODULE_LIST: readonly OrbitalModuleDef[] = Object.values(ORBITAL_MODULES);
+
+export const SHIP_CLASSES: Record<ShipClassId, ShipClassDef> = {
+  probe: {
+    id: 'probe',
+    label: 'Recon Probe',
+    description: 'Atmospheric-capable survey craft launched from a grounded spaceport.',
+    buildLocation: 'grounded_spaceport',
+    canEnterAtmosphere: true,
+    isFtl: false,
+    cost: { alloys: 8, electronics: 6 },
+    buildMonths: 1,
+    maxHull: 20,
+    attack: 2,
+    defense: 2,
+    transitSpeedTiersPerMonth: 1.5,
+  },
+  lander: {
+    id: 'lander',
+    label: 'Survey Lander',
+    description: 'Small surface-rated vessel supporting initial outpost deployment.',
+    buildLocation: 'grounded_spaceport',
+    canEnterAtmosphere: true,
+    isFtl: false,
+    cost: { alloys: 14, polymers: 8, ice: 6 },
+    buildMonths: 2,
+    maxHull: 35,
+    attack: 4,
+    defense: 4,
+    transitSpeedTiersPerMonth: 1.0,
+  },
+  shuttle: {
+    id: 'shuttle',
+    label: 'Orbital Shuttle',
+    description: 'Reusable atmospheric ferry connecting gravity wells to orbital stations.',
+    buildLocation: 'grounded_spaceport',
+    canEnterAtmosphere: true,
+    isFtl: false,
+    cost: { alloys: 16, electronics: 8, polymers: 8 },
+    buildMonths: 2,
+    maxHull: 45,
+    attack: 6,
+    defense: 5,
+    transitSpeedTiersPerMonth: 1.2,
+  },
+  freighter: {
+    id: 'freighter',
+    label: 'Bulk Freighter',
+    description: 'Zero-g cargo hauler built in orbit; improves system logistics resilience.',
+    buildLocation: 'orbital_shipyard',
+    canEnterAtmosphere: false,
+    isFtl: false,
+    cost: { alloys: 34, polymers: 18, electronics: 14, ice: 16 },
+    buildMonths: 3,
+    maxHull: 90,
+    attack: 6,
+    defense: 10,
+    transitSpeedTiersPerMonth: 0.9,
+  },
+  colony_ark: {
+    id: 'colony_ark',
+    label: 'Colony Ark',
+    description: 'Heavy deep-system settlement vessel built strictly in zero-g shipyards.',
+    buildLocation: 'orbital_shipyard',
+    canEnterAtmosphere: false,
+    isFtl: false,
+    cost: { alloys: 58, electronics: 28, polymers: 30, food: 24, ice: 20 },
+    buildMonths: 4,
+    maxHull: 120,
+    attack: 8,
+    defense: 14,
+    transitSpeedTiersPerMonth: 0.75,
+  },
+  corvette: {
+    id: 'corvette',
+    label: 'Orbital Corvette',
+    description: 'Fast escort warship for contesting orbital shares and enforcing blockades.',
+    buildLocation: 'orbital_shipyard',
+    canEnterAtmosphere: false,
+    isFtl: false,
+    cost: { alloys: 40, electronics: 22, actinides: 8 },
+    buildMonths: 3,
+    maxHull: 100,
+    attack: 22,
+    defense: 12,
+    transitSpeedTiersPerMonth: 1.1,
+  },
+  frigate: {
+    id: 'frigate',
+    label: 'System Frigate',
+    description: 'Heavy pre-FTL line warship requiring nuclear-thermal integration.',
+    buildLocation: 'orbital_shipyard',
+    canEnterAtmosphere: false,
+    isFtl: false,
+    cost: { alloys: 74, electronics: 36, actinides: 18, lanthanides: 12 },
+    buildMonths: 4,
+    maxHull: 180,
+    attack: 42,
+    defense: 26,
+    transitSpeedTiersPerMonth: 0.9,
+    requiresTech: 'nuclear_thermal_propulsion',
+  },
+  ftl_vessel: {
+    id: 'ftl_vessel',
+    label: 'First FTL Vessel',
+    description: 'Strictly deep-space-only starship. Priced so system-wide industry is required.',
+    buildLocation: 'ftl_drydock',
+    canEnterAtmosphere: false,
+    isFtl: true,
+    cost: {
+      alloys: 480,
+      electronics: 320,
+      actinides: 160,
+      lanthanides: 180,
+      nobleGases: 150,
+      ice: 220,
+      energy: 300,
+    },
+    buildMonths: 12,
+    maxHull: 400,
+    attack: 60,
+    defense: 50,
+    transitSpeedTiersPerMonth: 2.5,
+    requiresTech: 'ftl_field_theory',
+  },
+};
+
+export const SHIP_CLASS_LIST: readonly ShipClassDef[] = Object.values(SHIP_CLASSES);
+
+export const TECHS: readonly TechDef[] = [
+  {
+    id: 'lunar_isru',
+    label: 'Lunar ISRU & Propellant',
+    act: 1,
+    cost: 65,
+    prerequisites: [],
+    summary: 'Cuts system shipping taxes by 15% and boosts low-gravity ice logistics.',
+    propulsionTaxReduction: 0.15,
+  },
+  {
+    id: 'modular_spaceports',
+    label: 'Modular Spaceports',
+    act: 1,
+    cost: 70,
+    prerequisites: [],
+    summary: 'Streamlines atmospheric launch cadence and orbital construction throughput.',
+  },
+  {
+    id: 'advanced_alloys',
+    label: 'Composite Hull Alloys',
+    act: 1,
+    cost: 85,
+    prerequisites: ['modular_spaceports'],
+    summary: '+20% alloy foundry efficiency for orbital shipyards and arks.',
+  },
+  {
+    id: 'rare_earth_recycling',
+    label: 'Rare-Earth Recycling',
+    act: 1,
+    cost: 90,
+    prerequisites: ['lunar_isru'],
+    summary: 'Raises homeworld recycling floor on depleted lanthanides (+4%).',
+  },
+  {
+    id: 'cryo_seals_radiators',
+    label: 'Cryo-Seals & Active Radiators',
+    act: 2,
+    cost: 125,
+    prerequisites: ['lunar_isru', 'advanced_alloys'],
+    summary: 'Widens habitability envelope to 1/3 T–2 T (Belt, Europa, Titan, Mercury poles).',
+  },
+  {
+    id: 'aerostat_habitats',
+    label: 'Aerostat Cloud Habitats',
+    act: 2,
+    cost: 130,
+    prerequisites: ['cryo_seals_radiators'],
+    summary: 'Unlocks 1–3 floating habitat slots at ~1 bar on Venus and gas/ice giants.',
+  },
+  {
+    id: 'nuclear_thermal_propulsion',
+    label: 'Nuclear Thermal Drives',
+    act: 2,
+    cost: 145,
+    prerequisites: ['cryo_seals_radiators'],
+    summary: 'Cuts static shipping tax by 40% and unlocks System Frigates.',
+    propulsionTaxReduction: 0.4,
+  },
+  {
+    id: 'belt_prospecting',
+    label: 'Belt Strategic Prospecting',
+    act: 2,
+    cost: 120,
+    prerequisites: ['rare_earth_recycling'],
+    summary: 'Unlocks Deep Core Mining rigs for lanthanides, actinides, and noble gases.',
+  },
+  {
+    id: 'heavy_noble_distillation',
+    label: 'Heavy Noble Distillation',
+    act: 2,
+    cost: 150,
+    prerequisites: ['aerostat_habitats'],
+    summary: '+35% heavy noble gas yield from aerostats and orbital depots.',
+  },
+  {
+    id: 'fusion_torch_drives',
+    label: 'Fusion Torch Drives',
+    act: 3,
+    cost: 210,
+    prerequisites: ['nuclear_thermal_propulsion', 'heavy_noble_distillation'],
+    summary: 'Cuts static shipping tax by 65%, making Kuiper outposts economical.',
+    propulsionTaxReduction: 0.65,
+  },
+  {
+    id: 'closed_loop_arcology',
+    label: 'Closed-Loop Arcologies',
+    act: 3,
+    cost: 190,
+    prerequisites: ['belt_prospecting', 'rare_earth_recycling'],
+    summary: 'Stabilizes Earth into a mature research hub (+25% R&D, +6% recycling floor).',
+  },
+  {
+    id: 'ftl_field_theory',
+    label: 'Alcubierre Field Theory',
+    act: 3,
+    cost: 280,
+    prerequisites: ['fusion_torch_drives', 'closed_loop_arcology'],
+    summary: 'Unlocks the FTL Mega-Drydock and construction of the First FTL Vessel.',
+  },
+];
+
+export const TECH_BY_ID: Record<TechId, TechDef> = Object.fromEntries(
+  TECHS.map((t) => [t.id, t])
+) as Record<TechId, TechDef>;
+
+export const ORBITAL_TIER_INDEX: Record<OrbitalTier, number> = {
+  inner: 0,
+  home: 1,
+  belt: 2,
+  gas_giants: 3,
+  kuiper: 4,
+};
+
+export const ORBITAL_TIER_LABEL: Record<OrbitalTier, string> = {
+  inner: 'Inner System',
+  home: 'Home Tier',
+  belt: 'Main Belt',
+  gas_giants: 'Gas Giants',
+  kuiper: 'Kuiper Frontier',
+};
+
+/**
+ * Static Gravity-Well + Distance-Zone Tax replacing orbital transfer windows.
+ * Homeworld local tier is negligible (0); propulsion techs shrink the flat tax.
+ */
+export function computeStaticShippingTax(
+  body: WorldBody,
+  homeTier: OrbitalTier,
+  unlockedTechs: readonly TechId[]
+): { ice: number; energy: number; gravityWellFactor: number; distanceZoneTax: number; reductionPct: number } {
+  if (body.isHomeworld) {
+    return { ice: 0, energy: 0, gravityWellFactor: 0, distanceZoneTax: 0, reductionPct: 0 };
+  }
+
+  let bestReduction = 0;
+  for (const techId of unlockedTechs) {
+    const r = TECH_BY_ID[techId]?.propulsionTaxReduction ?? 0;
+    if (r > bestReduction) bestReduction = r;
+  }
+
+  const tierHop = Math.abs(ORBITAL_TIER_INDEX[body.orbitalTier] - ORBITAL_TIER_INDEX[homeTier]);
+  const gravityWellFactor = body.isGasOrIceGiant
+    ? 2.2
+    : Math.max(0.25, Math.min(2.0, body.gravityG * 1.1 + (body.pressureBar > 5 ? 0.8 : 0)));
+  const distanceZoneTax = tierHop * 1.45;
+  const multiplier = Math.max(0.2, 1 - bestReduction);
+
+  const rawIce = (gravityWellFactor * 0.55 + distanceZoneTax * 0.85) * multiplier;
+  const rawEnergy = (gravityWellFactor * 0.65 + distanceZoneTax * 0.75) * multiplier;
+
+  return {
+    ice: Math.round(rawIce * 100) / 100,
+    energy: Math.round(rawEnergy * 100) / 100,
+    gravityWellFactor: Math.round(gravityWellFactor * 100) / 100,
+    distanceZoneTax: Math.round(distanceZoneTax * 100) / 100,
+    reductionPct: Math.round(bestReduction * 100),
+  };
+}

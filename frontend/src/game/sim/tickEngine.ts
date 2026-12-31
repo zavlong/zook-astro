@@ -1,0 +1,842 @@
+/**
+ * Zook Astro: Early Space Age — Unified WEGO / RTwP Deterministic Monthly Tick Engine
+ *
+ * Pure immutable state transition (`advanceMonth(state)`):
+ * 1. Merge player queued orders + deterministic rival AI orders
+ * 2. Contested Voronoi Tile Overflow (winner-take-all exact tile; runner-up slides to nearest valid empty cell)
+ * 3. Aerostat & Orbital station orders + Orbital Infrastructure Split shares
+ * 4. Gravity-well validated Ship & FTL Drydock construction orders
+ * 5. Advance construction timers
+ * 6. Fleet transit & immediate statistical orbital skirmishes (no tactical micro)
+ * 7. Homeworld Depletion Curve, 3-Tier Economy, Static Shipping Tax, Research & Act progression
+ * 8. Diplomacy & Victory checks (Unification: Ally / Buy / Conquer, or First FTL Vessel)
+ */
+
+import { PRNG, seedFromId } from '../../core/generation/prng';
+import { clamp } from '../../core/math/mathUtils';
+import { generateAiOrders } from './aiPlanner';
+import {
+  AEROSTAT_MODULES,
+  DISTRICTS,
+  ORBITAL_MODULES,
+  ORBITAL_TIER_INDEX,
+  SHIP_CLASSES,
+  TECH_BY_ID,
+} from './catalog';
+import {
+  canAfford,
+  getFactionById,
+  recalculateOrbitalControlShares,
+  runMonthlyEconomy,
+  spendResources,
+  updateHomeworldDepletion,
+} from './economyTick';
+import {
+  canBuildShipAtBody,
+  canFleetMoveToBody,
+  evaluateBodyAccess,
+} from './habitabilityRules';
+import type {
+  GameAct,
+  GameOrder,
+  GameState,
+  TickEvent,
+  VictoryPath,
+  VictoryProgress,
+  WorldBody,
+} from './types';
+import { findNearestValidEmptyCell } from './voronoiGen';
+
+function cloneState(state: GameState): GameState {
+  return {
+    ...state,
+    homeworldDepletion: {
+      ...state.homeworldDepletion,
+      milestonesTriggered: [...state.homeworldDepletion.milestonesTriggered],
+    },
+    bodies: state.bodies.map((b) => ({
+      ...b,
+      voronoiCells: b.voronoiCells.map((c) => ({
+        ...c,
+        construction: c.construction ? { ...c.construction } : null,
+      })),
+      aerostatSlots: b.aerostatSlots.map((s) => ({
+        ...s,
+        construction: s.construction ? { ...s.construction } : null,
+      })),
+      orbitalZone: {
+        ...b.orbitalZone,
+        slots: b.orbitalZone.slots.map((s) => ({
+          ...s,
+          construction: s.construction ? { ...s.construction } : null,
+        })),
+        controlShares: { ...b.orbitalZone.controlShares },
+      },
+    })),
+    factions: state.factions.map((f) => ({
+      ...f,
+      resources: { ...f.resources },
+      netFlow: { ...f.netFlow },
+      shippingTaxLastMonth: { ...f.shippingTaxLastMonth },
+      unlockedTechs: [...f.unlockedTechs],
+      activeTech: f.activeTech ? { ...f.activeTech } : null,
+      diplomacy: Object.fromEntries(
+        Object.entries(f.diplomacy).map(([k, v]) => [k, { ...v }])
+      ),
+      buyoutPressure: { ...f.buyoutPressure },
+      ftlProject: f.ftlProject ? { ...f.ftlProject } : null,
+    })),
+    fleets: state.fleets.map((fl) => ({ ...fl })),
+    shipQueue: state.shipQueue.map((sq) => ({ ...sq })),
+    pendingOrders: [],
+    eventLog: [...state.eventLog],
+    lastTickEvents: [],
+    victory: {
+      ...state.victory,
+      unificationProgress: { ...state.victory.unificationProgress },
+    },
+  };
+}
+
+function getBody(state: GameState, bodyId: string): WorldBody | undefined {
+  return state.bodies.find((b) => b.id === bodyId);
+}
+
+function pushEvent(
+  state: GameState,
+  events: TickEvent[],
+  kind: TickEvent['kind'],
+  title: string,
+  detail: string,
+  bodyId?: string
+): void {
+  const ev: TickEvent = {
+    id: `ev-${state.month}-${state.nextEntitySeq++}`,
+    kind,
+    month: state.month,
+    title,
+    detail,
+    bodyId,
+  };
+  events.push(ev);
+}
+
+/**
+ * Resolves all `build_district` orders simultaneously with WEGO Voronoi Tile Overflow:
+ * - Winner (highest body presence + orbital share + deterministic tie-break) gets exact cell.
+ * - Runner-up automatically slides into nearest valid empty tile via BFS (never fails/refunds unless full).
+ */
+function resolveGroundDistrictOrders(
+  state: GameState,
+  orders: GameOrder[],
+  events: TickEvent[]
+): void {
+  const groundOrders = orders.filter(
+    (o): o is Extract<GameOrder, { kind: 'build_district' }> => o.kind === 'build_district'
+  );
+  if (groundOrders.length === 0) return;
+
+  const grouped = new Map<string, Extract<GameOrder, { kind: 'build_district' }>[]>();
+  for (const order of groundOrders) {
+    const key = `${order.bodyId}::${order.cellId}`;
+    const bucket = grouped.get(key) ?? [];
+    bucket.push(order);
+    grouped.set(key, bucket);
+  }
+
+  for (const [, bucket] of grouped.entries()) {
+    const body = getBody(state, bucket[0].bodyId);
+    if (!body) continue;
+
+    // Score each claimant deterministically
+    const scored = bucket.map((order) => {
+      const presence = body.voronoiCells.filter((c) => c.ownerFactionId === order.factionId).length;
+      const share = body.orbitalZone.controlShares[order.factionId] ?? 0;
+      const hash = seedFromId(`${state.seed}:${state.month}:${order.factionId}:${order.cellId}`) % 1000;
+      return {
+        order,
+        priority: presence * 10 + share * 50 + hash * 0.001,
+      };
+    });
+    scored.sort((a, b) => b.priority - a.priority);
+
+    for (let i = 0; i < scored.length; i++) {
+      const { order } = scored[i];
+      const faction = getFactionById(state, order.factionId);
+      if (!faction) continue;
+
+      const access = evaluateBodyAccess(
+        body,
+        state.homeworldTempK,
+        state.homeworldPressureBar,
+        faction.unlockedTechs
+      );
+      if (!access.canGround) continue;
+
+      const def = DISTRICTS[order.district];
+      if (def.requiresTech && !faction.unlockedTechs.includes(def.requiresTech)) continue;
+      if (!canAfford(faction.resources, def.cost)) continue;
+
+      let targetCell = body.voronoiCells.find((c) => c.id === order.cellId);
+      const isOccupied =
+        !targetCell ||
+        targetCell.ownerFactionId !== null ||
+        targetCell.district !== null ||
+        targetCell.construction !== null;
+
+      let overflowedFromName: string | null = null;
+      if (isOccupied) {
+        overflowedFromName = targetCell?.name ?? order.cellId;
+        targetCell = findNearestValidEmptyCell(body.voronoiCells, order.cellId) ?? undefined;
+      }
+
+      if (!targetCell) {
+        pushEvent(
+          state,
+          events,
+          'voronoi_overflow',
+          `No Empty Tile on ${body.name}`,
+          `${faction.shortName} could not place ${def.label} — all Voronoi cells are occupied.`,
+          body.id
+        );
+        continue;
+      }
+
+      spendResources(faction.resources, def.cost);
+      targetCell.ownerFactionId = faction.id;
+      targetCell.construction = {
+        item: order.district,
+        factionId: faction.id,
+        monthsRemaining: def.buildMonths,
+        totalMonths: def.buildMonths,
+      };
+
+      if (overflowedFromName) {
+        pushEvent(
+          state,
+          events,
+          'voronoi_overflow',
+          `Voronoi Tile Overflow on ${body.name}`,
+          `${faction.shortName}'s ${def.label} for ${overflowedFromName} automatically slid into adjacent cell ${targetCell.name}.`,
+          body.id
+        );
+      }
+    }
+  }
+}
+
+function resolveAerostatAndOrbitalOrders(
+  state: GameState,
+  orders: GameOrder[],
+  events: TickEvent[]
+): void {
+  // Aerostats
+  for (const order of orders) {
+    if (order.kind !== 'build_aerostat') continue;
+    const body = getBody(state, order.bodyId);
+    const faction = getFactionById(state, order.factionId);
+    if (!body || !faction) continue;
+    const access = evaluateBodyAccess(
+      body,
+      state.homeworldTempK,
+      state.homeworldPressureBar,
+      faction.unlockedTechs
+    );
+    if (!access.canAerostat) continue;
+    const slot = body.aerostatSlots[order.slotIndex];
+    if (!slot || slot.ownerFactionId || slot.construction) continue;
+    const def = AEROSTAT_MODULES[order.module];
+    if (!canAfford(faction.resources, def.cost)) continue;
+
+    spendResources(faction.resources, def.cost);
+    slot.ownerFactionId = faction.id;
+    slot.construction = {
+      item: order.module,
+      factionId: faction.id,
+      monthsRemaining: def.buildMonths,
+      totalMonths: def.buildMonths,
+    };
+  }
+
+  // Orbitals (check for multi-faction orbital partition events)
+  for (const order of orders) {
+    if (order.kind !== 'build_orbital') continue;
+    const body = getBody(state, order.bodyId);
+    const faction = getFactionById(state, order.factionId);
+    if (!body || !faction) continue;
+    const def = ORBITAL_MODULES[order.module];
+    if (def.requiresTech && !faction.unlockedTechs.includes(def.requiresTech)) continue;
+    if (!canAfford(faction.resources, def.cost)) continue;
+
+    let slot = body.orbitalZone.slots[order.slotIndex];
+    if (!slot || slot.ownerFactionId || slot.construction) {
+      slot = body.orbitalZone.slots.find((s) => !s.ownerFactionId && !s.construction)!;
+    }
+    if (!slot) continue;
+
+    const existingOwners = new Set(
+      body.orbitalZone.slots.map((s) => s.ownerFactionId).filter(Boolean)
+    );
+    spendResources(faction.resources, def.cost);
+    slot.ownerFactionId = faction.id;
+    slot.construction = {
+      item: order.module,
+      factionId: faction.id,
+      monthsRemaining: def.buildMonths,
+      totalMonths: def.buildMonths,
+    };
+
+    if (existingOwners.size > 0 && !existingOwners.has(faction.id)) {
+      pushEvent(
+        state,
+        events,
+        'orbital_split',
+        `Shared Orbit Partitioned: ${body.name}`,
+        `${faction.shortName} deployed ${def.label}, partitioning ${body.name}'s orbital output by control share.`,
+        body.id
+      );
+    }
+  }
+}
+
+function resolveShipAndFtlOrders(
+  state: GameState,
+  orders: GameOrder[],
+  events: TickEvent[]
+): void {
+  for (const order of orders) {
+    if (order.kind === 'build_ship') {
+      const body = getBody(state, order.bodyId);
+      const faction = getFactionById(state, order.factionId);
+      if (!body || !faction) continue;
+      const def = SHIP_CLASSES[order.shipClass];
+      if (def.requiresTech && !faction.unlockedTechs.includes(def.requiresTech)) continue;
+      const gate = canBuildShipAtBody(order.shipClass, body, faction.id);
+      if (!gate.allowed) continue;
+      if (!canAfford(faction.resources, def.cost)) continue;
+
+      spendResources(faction.resources, def.cost);
+      state.shipQueue.push({
+        id: `sq-${state.nextEntitySeq++}`,
+        factionId: faction.id,
+        bodyId: body.id,
+        shipClass: order.shipClass,
+        monthsRemaining: def.buildMonths,
+        totalMonths: def.buildMonths,
+      });
+    } else if (order.kind === 'start_ftl_vessel') {
+      const body = getBody(state, order.bodyId);
+      const faction = getFactionById(state, order.factionId);
+      if (!body || !faction || faction.ftlProject) continue;
+      const def = SHIP_CLASSES.ftl_vessel;
+      if (def.requiresTech && !faction.unlockedTechs.includes(def.requiresTech)) continue;
+      const gate = canBuildShipAtBody('ftl_vessel', body, faction.id);
+      if (!gate.allowed) continue;
+      if (!canAfford(faction.resources, def.cost)) continue;
+
+      spendResources(faction.resources, def.cost);
+      faction.ftlProject = {
+        bodyId: body.id,
+        monthsRemaining: def.buildMonths,
+        totalMonths: def.buildMonths,
+        completed: false,
+      };
+      pushEvent(
+        state,
+        events,
+        'construction',
+        `FTL Vessel Keel Laid at ${body.name}`,
+        `${faction.name} began assembling the system's first deep-space-only FTL vessel.`,
+        body.id
+      );
+    } else if (order.kind === 'move_fleet') {
+      const fleet = state.fleets.find((f) => f.id === order.fleetId && f.factionId === order.factionId);
+      const target = getBody(state, order.targetBodyId);
+      const origin = fleet ? getBody(state, fleet.bodyId) : undefined;
+      if (!fleet || !target || !origin || fleet.bodyId === target.id) continue;
+      const moveGate = canFleetMoveToBody(fleet.shipClass, target, order.arrivalMode ?? 'orbit');
+      if (!moveGate.allowed) continue;
+
+      const hop = Math.abs(ORBITAL_TIER_INDEX[target.orbitalTier] - ORBITAL_TIER_INDEX[origin.orbitalTier]);
+      const speed = SHIP_CLASSES[fleet.shipClass].transitSpeedTiersPerMonth;
+      const months = Math.max(1, Math.ceil((Math.max(1, hop) * 1.1) / speed));
+      fleet.targetBodyId = target.id;
+      fleet.transitMonthsRemaining = months;
+      fleet.transitTotalMonths = months;
+    } else if (order.kind === 'research_tech') {
+      const faction = getFactionById(state, order.factionId);
+      if (!faction) continue;
+      const tech = TECH_BY_ID[order.techId];
+      if (!tech || faction.unlockedTechs.includes(tech.id)) continue;
+      if (!tech.prerequisites.every((p) => faction.unlockedTechs.includes(p))) continue;
+      faction.activeTech = { techId: tech.id, progress: 0, cost: tech.cost };
+    }
+  }
+}
+
+function advanceConstructions(state: GameState, events: TickEvent[]): void {
+  for (const body of state.bodies) {
+    for (const cell of body.voronoiCells) {
+      if (!cell.construction) continue;
+      cell.construction.monthsRemaining -= 1;
+      if (cell.construction.monthsRemaining <= 0) {
+        const done = cell.construction.item;
+        const faction = getFactionById(state, cell.construction.factionId);
+        cell.district = done;
+        cell.construction = null;
+        if (faction?.isPlayer) {
+          pushEvent(
+            state,
+            events,
+            'construction',
+            `${DISTRICTS[done].label} Online`,
+            `${cell.name} (${body.name}) completed construction.`,
+            body.id
+          );
+        }
+      }
+    }
+
+    for (const slot of body.aerostatSlots) {
+      if (!slot.construction) continue;
+      slot.construction.monthsRemaining -= 1;
+      if (slot.construction.monthsRemaining <= 0) {
+        const done = slot.construction.item;
+        const faction = getFactionById(state, slot.construction.factionId);
+        slot.module = done;
+        slot.construction = null;
+        if (faction?.isPlayer) {
+          pushEvent(
+            state,
+            events,
+            'construction',
+            `Aerostat ${AEROSTAT_MODULES[done].shortLabel} Online`,
+            `Cloud-deck habitat #${slot.slotIndex + 1} deployed in ${body.name}'s ~1-bar layer.`,
+            body.id
+          );
+        }
+      }
+    }
+
+    for (const slot of body.orbitalZone.slots) {
+      if (!slot.construction) continue;
+      slot.construction.monthsRemaining -= 1;
+      if (slot.construction.monthsRemaining <= 0) {
+        const done = slot.construction.item;
+        const faction = getFactionById(state, slot.construction.factionId);
+        slot.module = done;
+        slot.construction = null;
+        if (faction?.isPlayer) {
+          pushEvent(
+            state,
+            events,
+            'construction',
+            `Orbital ${ORBITAL_MODULES[done].label} Online`,
+            `Zero-g station slot #${slot.slotIndex + 1} operational around ${body.name}.`,
+            body.id
+          );
+        }
+      }
+    }
+  }
+
+  // Ship Queue
+  const remainingQueue = [];
+  for (const sq of state.shipQueue) {
+    sq.monthsRemaining -= 1;
+    if (sq.monthsRemaining <= 0) {
+      const def = SHIP_CLASSES[sq.shipClass];
+      const faction = getFactionById(state, sq.factionId);
+      state.fleets.push({
+        id: `fl-${state.nextEntitySeq++}`,
+        name: `${faction?.shortName ?? 'UNS'} ${def.label} ${state.nextEntitySeq}`,
+        factionId: sq.factionId,
+        shipClass: sq.shipClass,
+        bodyId: sq.bodyId,
+        targetBodyId: null,
+        transitMonthsRemaining: 0,
+        transitTotalMonths: 0,
+        hull: def.maxHull,
+        maxHull: def.maxHull,
+        attack: def.attack,
+        defense: def.defense,
+        canEnterAtmosphere: def.canEnterAtmosphere,
+        isFtl: def.isFtl,
+      });
+      if (faction?.isPlayer) {
+        const bName = getBody(state, sq.bodyId)?.name ?? sq.bodyId;
+        pushEvent(
+          state,
+          events,
+          'construction',
+          `${def.label} Commissioned`,
+          `Launched into ${bName} orbit.`,
+          sq.bodyId
+        );
+      }
+    } else {
+      remainingQueue.push(sq);
+    }
+  }
+  state.shipQueue = remainingQueue;
+
+  // FTL Projects
+  for (const faction of state.factions) {
+    if (!faction.ftlProject || faction.ftlProject.completed) continue;
+    faction.ftlProject.monthsRemaining -= 1;
+    if (faction.ftlProject.monthsRemaining <= 0) {
+      faction.ftlProject.completed = true;
+      const def = SHIP_CLASSES.ftl_vessel;
+      state.fleets.push({
+        id: `fl-ftl-${state.nextEntitySeq++}`,
+        name: `${faction.shortName} Pioneer I (FTL)`,
+        factionId: faction.id,
+        shipClass: 'ftl_vessel',
+        bodyId: faction.ftlProject.bodyId,
+        targetBodyId: null,
+        transitMonthsRemaining: 0,
+        transitTotalMonths: 0,
+        hull: def.maxHull,
+        maxHull: def.maxHull,
+        attack: def.attack,
+        defense: def.defense,
+        canEnterAtmosphere: false,
+        isFtl: true,
+      });
+      pushEvent(
+        state,
+        events,
+        'victory',
+        'First FTL Vessel Launched!',
+        `${faction.name} completed humanity's first deep-space-only FTL starship.`,
+        faction.ftlProject.bodyId
+      );
+    }
+  }
+}
+
+function advanceFleetsAndSkirmishes(state: GameState, events: TickEvent[]): void {
+  // Advance transit
+  for (const fleet of state.fleets) {
+    if (fleet.transitMonthsRemaining > 0 && fleet.targetBodyId) {
+      fleet.transitMonthsRemaining -= 1;
+      if (fleet.transitMonthsRemaining === 0) {
+        fleet.bodyId = fleet.targetBodyId;
+        fleet.targetBodyId = null;
+        fleet.transitTotalMonths = 0;
+      }
+    }
+  }
+
+  // Immediate statistical orbital skirmish when hostile warships share an orbital slot
+  const rng = new PRNG(seedFromId(`${state.seed}:skirmish:${state.month}`));
+  for (const body of state.bodies) {
+    const stationed = state.fleets.filter(
+      (f) => f.bodyId === body.id && f.transitMonthsRemaining === 0 && f.hull > 0
+    );
+    const factionIds = Array.from(new Set(stationed.map((f) => f.factionId)));
+    if (factionIds.length < 2) continue;
+
+    for (let i = 0; i < factionIds.length; i++) {
+      for (let j = i + 1; j < factionIds.length; j++) {
+        const fA = getFactionById(state, factionIds[i]);
+        const fB = getFactionById(state, factionIds[j]);
+        if (!fA || !fB) continue;
+
+        const relAB = fA.diplomacy[fB.id];
+        const relBA = fB.diplomacy[fA.id];
+        const allied = Boolean(relAB?.treatyActive || relBA?.treatyActive);
+        const hostile = Boolean(relAB?.blockaded || relBA?.blockaded || (relAB?.trust ?? 50) < 35);
+        if (allied || !hostile) continue;
+
+        const shipsA = stationed.filter((s) => s.factionId === fA.id && s.hull > 0);
+        const shipsB = stationed.filter((s) => s.factionId === fB.id && s.hull > 0);
+        if (shipsA.length === 0 || shipsB.length === 0) continue;
+
+        const atkA = shipsA.reduce((acc, s) => acc + s.attack, 0) * (0.85 + rng.next() * 0.3);
+        const atkB = shipsB.reduce((acc, s) => acc + s.attack, 0) * (0.85 + rng.next() * 0.3);
+        const defA = Math.max(8, shipsA.reduce((acc, s) => acc + s.defense, 0));
+        const defB = Math.max(8, shipsB.reduce((acc, s) => acc + s.defense, 0));
+
+        const dmgToB = Math.max(8, Math.round((atkA * 22) / defB));
+        const dmgToA = Math.max(8, Math.round((atkB * 22) / defA));
+
+        let sunkA = 0;
+        let sunkB = 0;
+        for (const s of shipsB) {
+          s.hull = Math.max(0, s.hull - Math.ceil(dmgToB / shipsB.length));
+          if (s.hull <= 0) sunkB++;
+        }
+        for (const s of shipsA) {
+          s.hull = Math.max(0, s.hull - Math.ceil(dmgToA / shipsA.length));
+          if (s.hull <= 0) sunkA++;
+        }
+
+        pushEvent(
+          state,
+          events,
+          'skirmish',
+          `Orbital Skirmish at ${body.name}`,
+          `${fA.shortName} vs ${fB.shortName}: ${fA.shortName} lost ${sunkA} ship(s) (${dmgToA} dmg), ${fB.shortName} lost ${sunkB} ship(s) (${dmgToB} dmg).`,
+          body.id
+        );
+      }
+    }
+  }
+
+  state.fleets = state.fleets.filter((f) => f.hull > 0);
+}
+
+function resolveDiplomacyOrders(
+  state: GameState,
+  orders: GameOrder[],
+  events: TickEvent[]
+): void {
+  for (const order of orders) {
+    if (order.kind !== 'diplomacy_action') continue;
+    const actor = getFactionById(state, order.factionId);
+    const target = getFactionById(state, order.targetFactionId);
+    if (!actor || !target) continue;
+
+    const rel = actor.diplomacy[target.id] ?? { trust: 40, treatyActive: false, blockaded: false };
+    actor.diplomacy[target.id] = rel;
+    const mirror = target.diplomacy[actor.id] ?? { trust: 40, treatyActive: false, blockaded: false };
+    target.diplomacy[actor.id] = mirror;
+
+    if (order.action === 'propose_treaty') {
+      const cost = { energy: 15, electronics: 10 };
+      if (!canAfford(actor.resources, cost)) continue;
+      spendResources(actor.resources, cost);
+      rel.trust = clamp(rel.trust + 22, 0, 100);
+      mirror.trust = rel.trust;
+      if (rel.trust >= 70 && !rel.blockaded) {
+        rel.treatyActive = true;
+        mirror.treatyActive = true;
+        pushEvent(
+          state,
+          events,
+          'diplomacy',
+          `Unification Treaty Signed`,
+          `${actor.name} and ${target.name} ratified a shared-orbit treaty.`
+        );
+      } else {
+        pushEvent(
+          state,
+          events,
+          'diplomacy',
+          `Diplomatic Summit Held`,
+          `Trust with ${target.shortName} rose to ${rel.trust}/100 (70 required for treaty).`
+        );
+      }
+    } else if (order.action === 'commercial_buyout') {
+      const cost = { lanthanides: 16, nobleGases: 10, energy: 14 };
+      if (!canAfford(actor.resources, cost)) continue;
+      spendResources(actor.resources, cost);
+      actor.buyoutPressure[target.id] = clamp((actor.buyoutPressure[target.id] ?? 0) + 28, 0, 100);
+      pushEvent(
+        state,
+        events,
+        'diplomacy',
+        `Strategic Buyout Leverage`,
+        `Off-world monopoly pressure on ${target.shortName} rose to ${Math.round(actor.buyoutPressure[target.id])}%.`
+      );
+    } else if (order.action === 'orbital_blockade') {
+      rel.blockaded = true;
+      mirror.blockaded = true;
+      rel.treatyActive = false;
+      mirror.treatyActive = false;
+      rel.trust = clamp(rel.trust - 30, 0, 100);
+      mirror.trust = rel.trust;
+      pushEvent(
+        state,
+        events,
+        'diplomacy',
+        `Orbital Blockade Declared`,
+        `${actor.shortName} declared orbital denial against ${target.shortName}. Hostile fleets will skirmish on sight.`
+      );
+    } else if (order.action === 'lift_blockade') {
+      rel.blockaded = false;
+      mirror.blockaded = false;
+      pushEvent(
+        state,
+        events,
+        'diplomacy',
+        `Blockade Lifted`,
+        `${actor.shortName} reopened orbital lanes with ${target.shortName}.`
+      );
+    }
+  }
+}
+
+function advanceResearchAndAct(state: GameState, events: TickEvent[]): void {
+  for (const faction of state.factions) {
+    if (!faction.activeTech) continue;
+    faction.activeTech.progress = Math.round((faction.activeTech.progress + faction.researchPerMonth) * 100) / 100;
+    if (faction.activeTech.progress >= faction.activeTech.cost) {
+      const techId = faction.activeTech.techId;
+      faction.unlockedTechs.push(techId);
+      faction.activeTech = null;
+      if (faction.isPlayer) {
+        const tech = TECH_BY_ID[techId];
+        pushEvent(
+          state,
+          events,
+          'tech',
+          `Breakthrough: ${tech.label}`,
+          tech.summary
+        );
+      }
+    }
+  }
+
+  const year = state.startYear + state.month / 12;
+  const player = state.factions.find((f) => f.isPlayer);
+  const hasAct2Tech = Boolean(player?.unlockedTechs.includes('cryo_seals_radiators'));
+  const hasAct3Tech = Boolean(
+    player?.unlockedTechs.includes('fusion_torch_drives') ||
+      player?.unlockedTechs.includes('closed_loop_arcology') ||
+      player?.unlockedTechs.includes('ftl_field_theory')
+  );
+
+  let nextAct: GameAct = 1;
+  if (year >= 2075 || hasAct3Tech) nextAct = 3;
+  else if (year >= 2035 || hasAct2Tech) nextAct = 2;
+  state.act = nextAct;
+}
+
+function evaluateVictory(state: GameState, events: TickEvent[]): void {
+  const player = state.factions.find((f) => f.isPlayer);
+  if (!player) return;
+  const rivals = state.factions.filter((f) => !f.isPlayer);
+  const denom = Math.max(1, rivals.length);
+
+  // Ally progress: average trust / treaty completion
+  const allyPct = Math.round(
+    (rivals.reduce((acc, r) => {
+      const rel = player.diplomacy[r.id];
+      return acc + (rel?.treatyActive ? 100 : clamp(((rel?.trust ?? 0) / 70) * 85, 0, 85));
+    }, 0) /
+      denom)
+  );
+
+  // Buy progress: average buyout pressure
+  const buyPct = Math.round(
+    rivals.reduce((acc, r) => acc + clamp(player.buyoutPressure[r.id] ?? 0, 0, 100), 0) / denom
+  );
+
+  // Conquer progress: blockade + player orbital control share on homeworld
+  const home = getBody(state, state.homeworldId);
+  const playerHomeShare = home?.orbitalZone.controlShares[player.id] ?? 0;
+  const blockadedCount = rivals.filter((r) => player.diplomacy[r.id]?.blockaded).length;
+  const conquerPct = Math.round(clamp(playerHomeShare * 65 + (blockadedCount / denom) * 35, 0, 100));
+
+  // FTL progress
+  let ftlPct = 0;
+  if (player.ftlProject?.completed) {
+    ftlPct = 100;
+  } else if (player.ftlProject) {
+    ftlPct = Math.round(
+      ((player.ftlProject.totalMonths - player.ftlProject.monthsRemaining) /
+        player.ftlProject.totalMonths) *
+        100
+    );
+  } else {
+    const def = SHIP_CLASSES.ftl_vessel.cost;
+    const keys = Object.keys(def) as (keyof typeof def)[];
+    const ratio =
+      keys.reduce((acc, k) => acc + clamp((player.resources[k] ?? 0) / (def[k] ?? 1), 0, 1), 0) /
+      keys.length;
+    ftlPct = Math.round(ratio * 85);
+  }
+
+  const progress: VictoryProgress = { allyPct, buyPct, conquerPct, ftlPct };
+  state.victory.unificationProgress = progress;
+
+  if (state.victory.achieved) return;
+
+  let winnerId: string | null = null;
+  let path: VictoryPath | null = null;
+
+  const ftlWinner = state.factions.find((f) => f.ftlProject?.completed);
+  if (ftlWinner) {
+    winnerId = ftlWinner.id;
+    path = 'ftl_vessel';
+  } else if (rivals.length > 0 && rivals.every((r) => player.diplomacy[r.id]?.treatyActive)) {
+    winnerId = player.id;
+    path = 'unification_ally';
+  } else if (rivals.length > 0 && rivals.every((r) => (player.buyoutPressure[r.id] ?? 0) >= 100)) {
+    winnerId = player.id;
+    path = 'unification_buy';
+  } else if (rivals.length > 0 && blockadedCount === rivals.length && playerHomeShare >= 0.75) {
+    winnerId = player.id;
+    path = 'unification_conquer';
+  }
+
+  if (winnerId && path) {
+    state.victory = {
+      achieved: true,
+      winnerFactionId: winnerId,
+      path,
+      month: state.month,
+      unificationProgress: progress,
+    };
+    const winner = getFactionById(state, winnerId);
+    const label =
+      path === 'ftl_vessel'
+        ? 'First FTL Vessel Completed'
+        : path === 'unification_ally'
+          ? 'Planetary Unification (Ally)'
+          : path === 'unification_buy'
+            ? 'Planetary Unification (Buy)'
+            : 'Planetary Unification (Conquer)';
+    pushEvent(
+      state,
+      events,
+      'victory',
+      `VICTORY: ${label}`,
+      `${winner?.name ?? winnerId} achieved strategic victory in ${Math.floor(state.startYear + state.month / 12)}.`
+    );
+  }
+}
+
+/**
+ * Pure deterministic single-month simulation step (shared by RTwP auto-clock & WEGO turns).
+ */
+export function advanceMonth(prev: GameState): GameState {
+  const state = cloneState(prev);
+  const events: TickEvent[] = [];
+
+  const mergedOrders: GameOrder[] = [...prev.pendingOrders, ...generateAiOrders(state)];
+
+  resolveGroundDistrictOrders(state, mergedOrders, events);
+  resolveAerostatAndOrbitalOrders(state, mergedOrders, events);
+  recalculateOrbitalControlShares(state);
+  resolveShipAndFtlOrders(state, mergedOrders, events);
+  advanceConstructions(state, events);
+  advanceFleetsAndSkirmishes(state, events);
+  recalculateOrbitalControlShares(state);
+
+  updateHomeworldDepletion(state, events);
+  runMonthlyEconomy(state);
+  resolveDiplomacyOrders(state, mergedOrders, events);
+  advanceResearchAndAct(state, events);
+  evaluateVictory(state, events);
+
+  // Smooth orbital progression
+  for (const body of state.bodies) {
+    body.orbitAngleRad = (body.orbitAngleRad + body.orbitSpeedRadPerMonth) % (Math.PI * 2);
+  }
+
+  state.month += 1;
+  state.lastTickEvents = events;
+  state.eventLog = [...events, ...state.eventLog].slice(0, 60);
+
+  return state;
+}
+
+export function formatSimDate(startYear: number, month: number): string {
+  const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+  const year = startYear + Math.floor(month / 12);
+  const m = months[month % 12];
+  return `${year} ${m}`;
+}

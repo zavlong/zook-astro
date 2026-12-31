@@ -1,0 +1,377 @@
+/**
+ * Zook Astro: Early Space Age — 3-Tier Input-Output Economy, Homeworld Depletion
+ * & Static Shipping Tax Processor
+ *
+ * Pure headless module (zero DOM, zero React, zero Three.js).
+ */
+
+import { clamp } from '../../core/math/mathUtils';
+import {
+  AEROSTAT_MODULES,
+  computeStaticShippingTax,
+  DISTRICTS,
+  ORBITAL_MODULES,
+  RESOURCE_KEYS,
+} from './catalog';
+import type {
+  FactionState,
+  GameResourceKey,
+  GameState,
+  ResourceMap,
+  TickEvent,
+  WorldBody,
+} from './types';
+
+export function emptyResourceMap(): ResourceMap {
+  return {
+    ice: 0,
+    gas: 0,
+    organics: 0,
+    silicates: 0,
+    metals: 0,
+    energy: 0,
+    food: 0,
+    polymers: 0,
+    alloys: 0,
+    electronics: 0,
+    actinides: 0,
+    lanthanides: 0,
+    nobleGases: 0,
+  };
+}
+
+export function cloneResourceMap(src: ResourceMap): ResourceMap {
+  return { ...src };
+}
+
+export function addResources(target: ResourceMap, delta: Partial<ResourceMap>, mult = 1): void {
+  for (const key of RESOURCE_KEYS) {
+    const val = delta[key];
+    if (typeof val === 'number' && val !== 0) {
+      target[key] += val * mult;
+    }
+  }
+}
+
+export function canAfford(pool: ResourceMap, cost: Partial<ResourceMap>): boolean {
+  for (const key of RESOURCE_KEYS) {
+    const req = cost[key] ?? 0;
+    if (req > 0 && pool[key] + 1e-6 < req) return false;
+  }
+  return true;
+}
+
+export function spendResources(pool: ResourceMap, cost: Partial<ResourceMap>): void {
+  for (const key of RESOURCE_KEYS) {
+    const req = cost[key] ?? 0;
+    if (req > 0) {
+      pool[key] = Math.max(0, Math.round((pool[key] - req) * 100) / 100);
+    }
+  }
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+const STRATEGIC_SET: ReadonlySet<GameResourceKey> = new Set([
+  'actinides',
+  'lanthanides',
+  'nobleGases',
+]);
+
+/**
+ * Recomputes normalized orbital control shares across every body from active
+ * orbital modules and stationed non-transiting ships.
+ */
+export function recalculateOrbitalControlShares(state: GameState): void {
+  for (const body of state.bodies) {
+    const weights: Record<string, number> = {};
+
+    for (const slot of body.orbitalZone.slots) {
+      if (slot.ownerFactionId && slot.module) {
+        const w = ORBITAL_MODULES[slot.module].controlWeight;
+        weights[slot.ownerFactionId] = (weights[slot.ownerFactionId] ?? 0) + w;
+      }
+    }
+
+    for (const fleet of state.fleets) {
+      if (fleet.bodyId === body.id && fleet.transitMonthsRemaining === 0 && fleet.hull > 0) {
+        const shipWeight = fleet.isFtl ? 3.0 : Math.max(0.4, fleet.attack * 0.08 + 0.35);
+        weights[fleet.factionId] = (weights[fleet.factionId] ?? 0) + shipWeight;
+      }
+    }
+
+    const total = Object.values(weights).reduce((a, b) => a + b, 0);
+    const shares: Record<string, number> = {};
+    if (total > 0) {
+      for (const [fId, w] of Object.entries(weights)) {
+        shares[fId] = Math.round((w / total) * 1000) / 1000;
+      }
+    }
+    body.orbitalZone.controlShares = shares;
+  }
+}
+
+/**
+ * Updates the Homeworld Depletion Curve.
+ * Basic resources (food, ice/water, silicates, metals) NEVER deplete on Earth.
+ * Only high-grade strategic reserves decline across Acts I -> II -> III.
+ */
+export function updateHomeworldDepletion(state: GameState, events: TickEvent[]): void {
+  const year = state.startYear + state.month / 12;
+  const d = state.homeworldDepletion;
+
+  // Recycling floor improves with late-game techs.
+  const anyRareEarthRecycle = state.factions.some((f) => f.unlockedTechs.includes('rare_earth_recycling'));
+  const anyClosedLoop = state.factions.some((f) => f.unlockedTechs.includes('closed_loop_arcology'));
+  const floorLan = 0.08 + (anyRareEarthRecycle ? 0.04 : 0) + (anyClosedLoop ? 0.06 : 0);
+  const floorAct = 0.1 + (anyClosedLoop ? 0.06 : 0);
+  const floorNob = 0.09 + (anyClosedLoop ? 0.06 : 0);
+
+  // Act I (2000-2035): Lanthanides fall from ~1.00 -> ~0.15
+  // Act II (2035-2075): Recycling-only floor; actinide & heavy noble pinches bite
+  const tAct1 = clamp((year - 2000) / 35, 0, 1);
+  const tAct2 = clamp((year - 2035) / 40, 0, 1);
+  const extraPressure = clamp(d.cumulativeStrategicExtracted / 4500, 0, 0.25);
+
+  const targetLan =
+    year <= 2035
+      ? 1.0 - tAct1 * 0.85 - extraPressure * 0.35
+      : 0.15 - tAct2 * 0.07 - extraPressure * 0.12;
+  const targetAct =
+    year <= 2035
+      ? 1.0 - tAct1 * 0.38 - extraPressure * 0.22
+      : 0.62 - tAct2 * 0.52 - extraPressure * 0.12;
+  const targetNob =
+    year <= 2030
+      ? 0.9 - clamp((year - 2000) / 30, 0, 1) * 0.3
+      : 0.6 - clamp((year - 2030) / 45, 0, 1) * 0.5;
+
+  d.lanthanideReserveFrac = round2(clamp(Math.min(d.lanthanideReserveFrac, Math.max(floorLan, targetLan)), floorLan, 1));
+  d.actinideReserveFrac = round2(clamp(Math.min(d.actinideReserveFrac, Math.max(floorAct, targetAct)), floorAct, 1));
+  d.nobleGasReserveFrac = round2(clamp(Math.min(d.nobleGasReserveFrac, Math.max(floorNob, targetNob)), floorNob, 1));
+
+  if (d.lanthanideReserveFrac <= 0.16 && year >= 2035) {
+    d.phaseLabel = year >= 2075 ? 'Closed-Loop Hub' : 'Recycling-Only Pinch';
+  } else if (d.lanthanideReserveFrac <= 0.55) {
+    d.phaseLabel = 'Strategic Drawdown';
+  } else {
+    d.phaseLabel = 'Abundant Baseline';
+  }
+
+  const checkMilestone = (key: string, cond: boolean, title: string, detail: string) => {
+    if (cond && !d.milestonesTriggered.includes(key)) {
+      d.milestonesTriggered.push(key);
+      events.push({
+        id: `ev-${state.month}-${key}`,
+        kind: 'depletion',
+        month: state.month,
+        title,
+        detail,
+        bodyId: state.homeworldId,
+      });
+    }
+  };
+
+  checkMilestone(
+    'lan-50',
+    d.lanthanideReserveFrac <= 0.5,
+    'Homeworld Lanthanides Below 50%',
+    'Easy-access rare earths are thinning on Earth. Prioritize Moon and Mars outposts.'
+  );
+  checkMilestone(
+    'lan-20',
+    d.lanthanideReserveFrac <= 0.2,
+    'Act I Rare-Earth Crunch',
+    'Homeworld lanthanide reserves hit ~20%. Off-world supply chains are now essential.'
+  );
+  checkMilestone(
+    'act-30',
+    d.actinideReserveFrac <= 0.3,
+    'Act II Actinide & Noble-Gas Pinch',
+    'Earth has shifted to recycling-only strategic output. Expand to Belt mines and aerostats.'
+  );
+}
+
+function getStrategicDepletionMult(state: GameState, body: WorldBody, key: GameResourceKey): number {
+  if (!body.isHomeworld) return 1.0;
+  if (key === 'lanthanides') return state.homeworldDepletion.lanthanideReserveFrac;
+  if (key === 'actinides') return state.homeworldDepletion.actinideReserveFrac;
+  if (key === 'nobleGases') return state.homeworldDepletion.nobleGasReserveFrac;
+  return 1.0; // Basic resources never deplete on homeworld.
+}
+
+function applySecondaryConversion(
+  pool: ResourceMap,
+  flow: ResourceMap,
+  inputs: Partial<ResourceMap>,
+  outputs: Partial<ResourceMap>,
+  outputBonusMult: number,
+  body: WorldBody,
+  state: GameState
+): void {
+  // Compute fulfillment ratio [0.25 .. 1.0] so shortfalls throttle rather than hard-stalling everything.
+  let fulfill = 1.0;
+  for (const [kRaw, needed] of Object.entries(inputs)) {
+    const k = kRaw as GameResourceKey;
+    if (!needed || needed <= 0) continue;
+    const available = Math.max(0, pool[k] + Math.max(0, flow[k]));
+    if (available < needed) {
+      fulfill = Math.min(fulfill, available / needed);
+    }
+  }
+  fulfill = clamp(fulfill, 0.2, 1.0);
+
+  for (const [kRaw, needed] of Object.entries(inputs)) {
+    const k = kRaw as GameResourceKey;
+    if (!needed || needed <= 0) continue;
+    flow[k] -= needed * fulfill;
+  }
+
+  for (const [kRaw, produced] of Object.entries(outputs)) {
+    const k = kRaw as GameResourceKey;
+    if (!produced || produced <= 0) continue;
+    const depMult = getStrategicDepletionMult(state, body, k);
+    const amount = produced * fulfill * outputBonusMult * depMult;
+    flow[k] += amount;
+    if (body.isHomeworld && STRATEGIC_SET.has(k)) {
+      state.homeworldDepletion.cumulativeStrategicExtracted += amount;
+    }
+  }
+}
+
+export function runMonthlyEconomy(state: GameState): void {
+  const homeBody = state.bodies.find((b) => b.id === state.homeworldId);
+  const homeTier = homeBody?.orbitalTier ?? 'home';
+
+  for (const faction of state.factions) {
+    const flow = emptyResourceMap();
+    let researchPerMonth = 0;
+    let totalTaxIce = 0;
+    let totalTaxEnergy = 0;
+
+    const alloyMult = faction.unlockedTechs.includes('advanced_alloys') ? 1.2 : 1.0;
+    const nobleMult = faction.unlockedTechs.includes('heavy_noble_distillation') ? 1.35 : 1.0;
+    const researchMult = faction.unlockedTechs.includes('closed_loop_arcology') ? 1.25 : 1.0;
+    const isruTaxRelief = faction.unlockedTechs.includes('lunar_isru') ? 0.85 : 1.0;
+
+    const bodyHasPropellantDepot = new Set<string>();
+    for (const b of state.bodies) {
+      if (b.orbitalZone.slots.some((s) => s.ownerFactionId === faction.id && s.module === 'propellant_depot')) {
+        bodyHasPropellantDepot.add(b.id);
+      }
+    }
+
+    for (const body of state.bodies) {
+      let factionFootprintOnBody = false;
+
+      // 1. Grounded Voronoi cells (local tier, negligible shipping tax)
+      for (const cell of body.voronoiCells) {
+        if (cell.ownerFactionId !== faction.id || !cell.district) continue;
+        factionFootprintOnBody = true;
+        const def = DISTRICTS[cell.district];
+
+        const bonusMult = (res: GameResourceKey) => {
+          let m = 1.0;
+          if (cell.bonusResource === res) m *= cell.bonusMultiplier;
+          if (res in body.depositRichness) {
+            m *= 0.65 + (body.depositRichness[res as keyof typeof body.depositRichness] ?? 1.0) * 0.55;
+          }
+          if (res === 'alloys') m *= alloyMult;
+          if (res === 'nobleGases') m *= nobleMult;
+          return m;
+        };
+
+        // Direct outputs modulated by tile bonus & deposit richness
+        const scaledOutputs: Partial<ResourceMap> = {};
+        for (const [kRaw, v] of Object.entries(def.outputs)) {
+          const k = kRaw as GameResourceKey;
+          if (typeof v === 'number') scaledOutputs[k] = v * bonusMult(k);
+        }
+
+        applySecondaryConversion(faction.resources, flow, def.inputs, scaledOutputs, 1.0, body, state);
+        researchPerMonth += def.research * (body.isHomeworld ? researchMult : 1.0);
+      }
+
+      // 2. Aerostat floating habitats (~1 bar sweet spot)
+      for (const slot of body.aerostatSlots) {
+        if (slot.ownerFactionId !== faction.id || !slot.module) continue;
+        factionFootprintOnBody = true;
+        const def = AEROSTAT_MODULES[slot.module];
+        const scaledOutputs: Partial<ResourceMap> = {};
+        for (const [kRaw, v] of Object.entries(def.outputs)) {
+          const k = kRaw as GameResourceKey;
+          if (typeof v === 'number') {
+            scaledOutputs[k] = v * (k === 'nobleGases' ? nobleMult : 1.0);
+          }
+        }
+        applySecondaryConversion(faction.resources, flow, def.inputs, scaledOutputs, 1.0, body, state);
+        researchPerMonth += def.research;
+      }
+
+      // 3. Orbital stations — resource output split proportionally by orbital control share!
+      const controlShare = body.orbitalZone.controlShares[faction.id] ?? 0;
+      const shareMult = controlShare > 0 ? clamp(0.35 + controlShare * 0.85, 0.35, 1.15) : 1.0;
+
+      for (const slot of body.orbitalZone.slots) {
+        if (slot.ownerFactionId !== faction.id || !slot.module) continue;
+        factionFootprintOnBody = true;
+        const def = ORBITAL_MODULES[slot.module];
+        const scaledOutputs: Partial<ResourceMap> = {};
+        for (const [kRaw, v] of Object.entries(def.outputs)) {
+          const k = kRaw as GameResourceKey;
+          if (typeof v === 'number') {
+            scaledOutputs[k] = v * shareMult * (k === 'nobleGases' ? nobleMult : 1.0);
+          }
+        }
+        applySecondaryConversion(faction.resources, flow, def.inputs, scaledOutputs, 1.0, body, state);
+        researchPerMonth += def.research * shareMult;
+      }
+
+      // 4. Static System Shipping Tax (off-world gravity well + distance zone)
+      if (factionFootprintOnBody && !body.isHomeworld) {
+        const tax = computeStaticShippingTax(body, homeTier, faction.unlockedTechs);
+        const depotMult = bodyHasPropellantDepot.has(body.id) ? 0.65 : 1.0;
+        const iceTax = round2(tax.ice * depotMult * isruTaxRelief);
+        const energyTax = round2(tax.energy * depotMult);
+        flow.ice -= iceTax;
+        flow.energy -= energyTax;
+        totalTaxIce += iceTax;
+        totalTaxEnergy += energyTax;
+      }
+    }
+
+    // Apply net flow and clamp stockpiles at 0 (no negative stockpiles).
+    for (const key of RESOURCE_KEYS) {
+      flow[key] = round2(flow[key]);
+      faction.resources[key] = round2(Math.max(0, faction.resources[key] + flow[key]));
+    }
+
+    faction.netFlow = flow;
+    faction.shippingTaxLastMonth = {
+      ice: round2(totalTaxIce),
+      energy: round2(totalTaxEnergy),
+    };
+    faction.researchPerMonth = round2(Math.max(2, researchPerMonth));
+  }
+
+  // Commercial buyout pressure ticks up slightly for factions holding large off-world strategic stockpiles
+  const player = state.factions.find((f) => f.isPlayer);
+  if (player) {
+    const strategicTotal =
+      player.resources.lanthanides + player.resources.nobleGases + player.resources.actinides;
+    for (const rival of state.factions) {
+      if (rival.id === player.id) continue;
+      if (strategicTotal > 220) {
+        player.buyoutPressure[rival.id] = round2(
+          clamp((player.buyoutPressure[rival.id] ?? 0) + 0.6, 0, 100)
+        );
+      }
+    }
+  }
+}
+
+export function getFactionById(state: GameState, factionId: string): FactionState | undefined {
+  return state.factions.find((f) => f.id === factionId);
+}

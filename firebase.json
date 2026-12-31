@@ -73,6 +73,15 @@
         ]
       },
       {
+        "source": "/game/index.html",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      },
+      {
         "source": "/assets/**",
         "headers": [
           {
@@ -89,6 +98,14 @@
           "serviceId": "zookastro-api-stage",
           "region": "us-east1"
         }
+      },
+      {
+        "source": "/game",
+        "destination": "/game/index.html"
+      },
+      {
+        "source": "/game/**",
+        "destination": "/game/index.html"
       },
       {
         "source": "**",
