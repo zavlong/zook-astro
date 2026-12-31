@@ -347,11 +347,16 @@ function pickBonusResource(
   if (roll < 0.34) return { bonusResource: null, bonusMultiplier: 1.0 };
 
   if (biome.includes('Polar') || biome.includes('Glacial')) {
-    return { bonusResource: roll > 0.62 ? 'ice' : 'nobleGases', bonusMultiplier: 1.5 };
+    return {
+      bonusResource: roll > 0.72 ? 'water' : roll > 0.52 ? 'ammonia' : 'nobleGases',
+      bonusMultiplier: 1.5,
+    };
   }
 
   const candidates: DepositResourceKey[] = [
-    'ice',
+    'water',
+    'ammonia',
+    'oxygen',
     'metals',
     'silicates',
     'gas',

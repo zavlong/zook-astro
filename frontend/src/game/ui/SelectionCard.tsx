@@ -205,7 +205,7 @@ export function SelectionCard({
               <div className="rounded-sm border border-line bg-fill-1 py-1.5">
                 <div className="text-[8.5px] text-ink-3 uppercase">Ship Tax</div>
                 <div className="flex items-center justify-center gap-1 mt-0.5">
-                  <ResourceCostStrip cost={{ ice: tax.ice, energy: tax.energy }} iconSize={10} />
+                  <ResourceCostStrip cost={{ water: tax.water, energy: tax.energy }} iconSize={10} />
                 </div>
               </div>
             </div>

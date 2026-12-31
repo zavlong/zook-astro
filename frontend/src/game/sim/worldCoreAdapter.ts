@@ -817,9 +817,11 @@ function makeDepositRichness(
 ): Record<DepositResourceKey, number> {
   if (isHomeworld) {
     return {
-      ice: 1.0,
-      gas: 0.9,
-      organics: 1.6,
+      water: 1.0,
+      ammonia: 1.0,
+      oxygen: 1.2,
+      gas: 0.12, // Earth holds virtually zero primordial H2/He
+      organics: 1.0,
       silicates: 1.2,
       metals: 1.1,
       actinides: 1.0,
@@ -829,9 +831,37 @@ function makeDepositRichness(
   }
   const key = name.toLowerCase();
   const base: Record<DepositResourceKey, number> = {
-    ice: clamp(iceFrac * 2.4 + (tier === 'kuiper' ? 1.0 : tier === 'belt' ? 0.5 : 0.15), 0.1, 2.5),
-    gas: clamp(gasFrac * 2.2 + (key === 'venus' || key === 'titan' ? 1.5 : 0.05), 0.05, 2.5),
-    organics: clamp(key === 'titan' ? 1.7 : key === 'mars' ? 0.45 : iceFrac * 0.55, 0.05, 2.0),
+    water: clamp(iceFrac * 2.4 + (tier === 'kuiper' ? 1.0 : tier === 'belt' ? 0.5 : 0.15), 0.1, 2.5),
+    ammonia: clamp(
+      key === 'titan'
+        ? 1.6
+        : gasFrac >= 0.15
+          ? 1.4
+          : tier === 'kuiper'
+            ? 1.6
+            : key === 'moon' || key === 'mercury'
+              ? 0.15
+              : key === 'mars'
+                ? 0.3
+                : iceFrac * 1.4 + 0.25,
+      0.1,
+      2.2
+    ),
+    oxygen: clamp(
+      key === 'venus'
+        ? 1.1
+        : key === 'mars' || key === 'moon'
+          ? 0.55
+          : iceFrac >= 0.25
+            ? 1.0
+            : rockFrac * 0.65,
+      0.1,
+      2.0
+    ),
+    // Strictly Hydrogen & Helium (high only on gas/ice giants!)
+    gas: clamp(gasFrac * 2.4, 0.04, 2.5),
+    // Hydrocarbons (methane/ethane on Titan, organics on outer worlds)
+    organics: clamp(key === 'titan' ? 2.0 : key === 'mars' ? 0.45 : iceFrac * 0.55, 0.05, 2.2),
     silicates: clamp(rockFrac * 1.4, 0.05, 2.2),
     metals: clamp((densityGcm3 / 4.2) * rockFrac * 1.5, 0.05, 2.4),
     actinides: clamp(tier === 'belt' ? 1.6 : tier === 'kuiper' ? 1.9 : key === 'moon' || key === 'mars' ? 0.75 : key === 'io' ? 1.7 : 0.35, 0.1, 2.4),

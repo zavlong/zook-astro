@@ -22,7 +22,9 @@ import type {
 } from './types';
 
 export const RESOURCE_KEYS: readonly GameResourceKey[] = [
-  'ice',
+  'water',
+  'ammonia',
+  'oxygen',
   'gas',
   'organics',
   'silicates',
@@ -38,9 +40,11 @@ export const RESOURCE_KEYS: readonly GameResourceKey[] = [
 ];
 
 export const RESOURCES: readonly ResourceMeta[] = [
-  // Primary
-  { key: 'ice', label: 'Ice & Propellant', shortLabel: 'ICE', tier: 'primary', colorHex: '#67e8f9' },
-  { key: 'gas', label: 'Volatiles & Gas', shortLabel: 'GAS', tier: 'primary', colorHex: '#a5b4fc' },
+  // Primary (Astrophysical Volatiles & Solids)
+  { key: 'water', label: 'Water / Ice (H₂O)', shortLabel: 'H2O', tier: 'primary', colorHex: '#38bdf8' },
+  { key: 'ammonia', label: 'Ammonia & Nitrates (NH₃)', shortLabel: 'NH3', tier: 'primary', colorHex: '#818cf8' },
+  { key: 'oxygen', label: 'Oxygen (O₂)', shortLabel: 'O2', tier: 'primary', colorHex: '#7dd3fc' },
+  { key: 'gas', label: 'Hydrogen & Helium (H₂/He)', shortLabel: 'H/He', tier: 'primary', colorHex: '#a78bfa' },
   { key: 'organics', label: 'Organics (Hydrocarbons)', shortLabel: 'ORG', tier: 'primary', colorHex: '#d99b52' },
   { key: 'silicates', label: 'Silicates', shortLabel: 'SIL', tier: 'primary', colorHex: '#cbd5e1' },
   { key: 'metals', label: 'Bulk Metals', shortLabel: 'MET', tier: 'primary', colorHex: '#94a3b8' },
@@ -65,11 +69,11 @@ export const DISTRICTS: Record<DistrictType, DistrictDef> = {
     id: 'agriculture',
     label: 'Agriculture Basin',
     shortLabel: 'AGRI',
-    description: 'Converts organics and water-ice into food and colony life support.',
+    description: 'Combines water and ammonia nitrates to grow food and release oxygen.',
     cost: { alloys: 12, polymers: 8, energy: 8 },
     buildMonths: 2,
-    inputs: { organics: 2, ice: 1 },
-    outputs: { food: 7 },
+    inputs: { water: 1, ammonia: 1 },
+    outputs: { food: 7, oxygen: 2 },
     research: 0,
     allowedOnHomeworld: true,
     allowsGroundShips: false,
@@ -81,7 +85,7 @@ export const DISTRICTS: Record<DistrictType, DistrictDef> = {
     description: 'Dense habitat and laboratory cluster producing research and electronics demand.',
     cost: { alloys: 18, electronics: 10, polymers: 10 },
     buildMonths: 3,
-    inputs: { food: 3, energy: 2 },
+    inputs: { food: 3, oxygen: 1, energy: 2 },
     outputs: { organics: 1 },
     research: 9,
     allowedOnHomeworld: true,
@@ -104,11 +108,11 @@ export const DISTRICTS: Record<DistrictType, DistrictDef> = {
     id: 'extraction',
     label: 'Surface Extraction',
     shortLabel: 'MINE',
-    description: 'Harvests primary ice, metals, silicates, organics, and local trace minerals.',
+    description: 'Harvests water ice, ammonia, oxygen, metals, silicates, hydrocarbons, and trace minerals.',
     cost: { alloys: 15, energy: 10 },
     buildMonths: 2,
     inputs: { energy: 2 },
-    outputs: { ice: 4, metals: 5, silicates: 4, organics: 2, lanthanides: 1.4, actinides: 0.9 },
+    outputs: { water: 3, ammonia: 2, oxygen: 2, metals: 5, silicates: 4, organics: 2, lanthanides: 1.4, actinides: 0.9 },
     research: 0,
     allowedOnHomeworld: true,
     allowsGroundShips: false,
@@ -157,10 +161,10 @@ export const DISTRICTS: Record<DistrictType, DistrictDef> = {
     id: 'polymers',
     label: 'Polymer Chemical Plant',
     shortLabel: 'POL',
-    description: 'Synthesizes pressure seals, radiation liners, and hull composites.',
-    cost: { alloys: 16, gas: 10, energy: 10 },
+    description: 'Synthesizes pressure seals, radiation liners, and hull composites from hydrocarbons and ammonia.',
+    cost: { alloys: 16, organics: 10, energy: 10 },
     buildMonths: 2,
-    inputs: { gas: 2, organics: 2, energy: 1 },
+    inputs: { organics: 2, ammonia: 1, energy: 1 },
     outputs: { polymers: 5 },
     research: 0,
     allowedOnHomeworld: true,
@@ -173,7 +177,7 @@ export const DISTRICTS: Record<DistrictType, DistrictDef> = {
     description: 'Atmospheric launch complex. Builds probes, landers, and shuttles only.',
     cost: { alloys: 26, electronics: 12, energy: 18 },
     buildMonths: 3,
-    inputs: { energy: 2, ice: 1 },
+    inputs: { energy: 2, water: 1, oxygen: 1 },
     outputs: { gas: 1 },
     research: 1,
     allowedOnHomeworld: true,
@@ -186,24 +190,24 @@ export const DISTRICT_LIST: readonly DistrictDef[] = Object.values(DISTRICTS);
 export const AEROSTAT_MODULES: Record<AerostatModuleType, AerostatModuleDef> = {
   gas_skimmer: {
     id: 'gas_skimmer',
-    label: 'Cloud-Deck Gas Skimmer',
+    label: 'Cloud-Deck H₂/He Skimmer',
     shortLabel: 'SKIM',
-    description: 'Harvests high-volume volatiles and hydrogen/helium feedstock at ~1 bar.',
+    description: 'Harvests high-volume hydrogen and helium feedstock in giant envelopes at ~1 bar.',
     cost: { alloys: 28, polymers: 20, electronics: 14 },
     buildMonths: 3,
     inputs: { energy: 2 },
-    outputs: { gas: 8, ice: 3 },
+    outputs: { gas: 9, ammonia: 2 },
     research: 1,
   },
   volatile_refinery: {
     id: 'volatile_refinery',
     label: 'Volatile Refinery',
     shortLabel: 'REFIN',
-    description: 'Refines cloud-deck chemistry directly into polymers and propellant.',
+    description: 'Refines hydrocarbons and ammonia directly into polymers, water, and oxygen.',
     cost: { alloys: 30, polymers: 18, electronics: 18 },
     buildMonths: 3,
-    inputs: { gas: 3, energy: 3 },
-    outputs: { polymers: 6, ice: 3, energy: 2 },
+    inputs: { organics: 1, ammonia: 2, energy: 3 },
+    outputs: { polymers: 6, water: 3, oxygen: 2, energy: 2 },
     research: 1,
   },
   noble_harvester: {
@@ -214,7 +218,7 @@ export const AEROSTAT_MODULES: Record<AerostatModuleType, AerostatModuleDef> = {
     cost: { alloys: 36, polymers: 24, electronics: 22 },
     buildMonths: 4,
     inputs: { energy: 4 },
-    outputs: { nobleGases: 4.5, gas: 3 },
+    outputs: { nobleGases: 4.5, gas: 4 },
     research: 2,
   },
   solar_research: {
@@ -237,11 +241,11 @@ export const ORBITAL_MODULES: Record<OrbitalModuleType, OrbitalModuleDef> = {
     id: 'propellant_depot',
     label: 'Propellant Depot',
     shortLabel: 'FUEL',
-    description: 'Cryo-storage depot producing and caching ice propellant; eases shipping taxes.',
-    cost: { alloys: 20, polymers: 10, ice: 10 },
+    description: 'Cryo-storage depot producing water/LOX propellant; eases shipping taxes.',
+    cost: { alloys: 20, polymers: 10, water: 10 },
     buildMonths: 2,
     inputs: { energy: 1 },
-    outputs: { ice: 6, gas: 2 },
+    outputs: { water: 5, oxygen: 3, gas: 2 },
     research: 0,
     controlWeight: 1.0,
   },
@@ -332,7 +336,7 @@ export const SHIP_CLASSES: Record<ShipClassId, ShipClassDef> = {
     buildLocation: 'grounded_spaceport',
     canEnterAtmosphere: true,
     isFtl: false,
-    cost: { alloys: 14, polymers: 8, ice: 6 },
+    cost: { alloys: 14, polymers: 8, water: 6 },
     buildMonths: 2,
     maxHull: 35,
     attack: 4,
@@ -360,7 +364,7 @@ export const SHIP_CLASSES: Record<ShipClassId, ShipClassDef> = {
     buildLocation: 'orbital_shipyard',
     canEnterAtmosphere: false,
     isFtl: false,
-    cost: { alloys: 34, polymers: 18, electronics: 14, ice: 16 },
+    cost: { alloys: 34, polymers: 18, electronics: 14, water: 16 },
     buildMonths: 3,
     maxHull: 90,
     attack: 6,
@@ -374,7 +378,7 @@ export const SHIP_CLASSES: Record<ShipClassId, ShipClassDef> = {
     buildLocation: 'orbital_shipyard',
     canEnterAtmosphere: false,
     isFtl: false,
-    cost: { alloys: 58, electronics: 28, polymers: 30, food: 24, ice: 20 },
+    cost: { alloys: 58, electronics: 28, polymers: 30, food: 24, water: 20, oxygen: 16 },
     buildMonths: 4,
     maxHull: 120,
     attack: 8,
@@ -423,7 +427,8 @@ export const SHIP_CLASSES: Record<ShipClassId, ShipClassDef> = {
       actinides: 160,
       lanthanides: 180,
       nobleGases: 150,
-      ice: 220,
+      water: 220,
+      oxygen: 140,
       energy: 300,
     },
     buildMonths: 12,
@@ -567,9 +572,9 @@ export function computeStaticShippingTax(
   body: WorldBody,
   homeTier: OrbitalTier,
   unlockedTechs: readonly TechId[]
-): { ice: number; energy: number; gravityWellFactor: number; distanceZoneTax: number; reductionPct: number } {
+): { water: number; energy: number; gravityWellFactor: number; distanceZoneTax: number; reductionPct: number } {
   if (body.isHomeworld) {
-    return { ice: 0, energy: 0, gravityWellFactor: 0, distanceZoneTax: 0, reductionPct: 0 };
+    return { water: 0, energy: 0, gravityWellFactor: 0, distanceZoneTax: 0, reductionPct: 0 };
   }
 
   let bestReduction = 0;
@@ -585,11 +590,11 @@ export function computeStaticShippingTax(
   const distanceZoneTax = tierHop * 1.45;
   const multiplier = Math.max(0.2, 1 - bestReduction);
 
-  const rawIce = (gravityWellFactor * 0.55 + distanceZoneTax * 0.85) * multiplier;
+  const rawWater = (gravityWellFactor * 0.55 + distanceZoneTax * 0.85) * multiplier;
   const rawEnergy = (gravityWellFactor * 0.65 + distanceZoneTax * 0.75) * multiplier;
 
   return {
-    ice: Math.round(rawIce * 100) / 100,
+    water: Math.round(rawWater * 100) / 100,
     energy: Math.round(rawEnergy * 100) / 100,
     gravityWellFactor: Math.round(gravityWellFactor * 100) / 100,
     distanceZoneTax: Math.round(distanceZoneTax * 100) / 100,

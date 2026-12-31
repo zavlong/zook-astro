@@ -187,11 +187,11 @@ export function computeDynamicShipSpeed(
 
   let supplyFactor = 1.0;
   if (faction) {
-    const ice = faction.resources.ice;
+    const water = faction.resources.water;
     const energy = faction.resources.energy;
-    if (ice <= 0.5 || energy <= 0.5) {
+    if (water <= 0.5 || energy <= 0.5) {
       supplyFactor = 0.5;
-    } else if (ice < 15 || energy < 15) {
+    } else if (water < 15 || energy < 15) {
       supplyFactor = 0.8;
     }
   }

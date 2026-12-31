@@ -7,7 +7,14 @@
 
 import type { RealisticStarSystemResult } from '../../core/data/starSystemData';
 
-export type PrimaryResource = 'ice' | 'gas' | 'organics' | 'silicates' | 'metals';
+export type PrimaryResource =
+  | 'water'
+  | 'ammonia'
+  | 'oxygen'
+  | 'gas'
+  | 'organics'
+  | 'silicates'
+  | 'metals';
 export type SecondaryResource = 'energy' | 'food' | 'polymers' | 'alloys' | 'electronics';
 export type StrategicResource = 'actinides' | 'lanthanides' | 'nobleGases';
 export type GameResourceKey = PrimaryResource | SecondaryResource | StrategicResource;
@@ -347,7 +354,7 @@ export interface FactionState {
   isPlayer: boolean;
   resources: ResourceMap;
   netFlow: ResourceMap;
-  shippingTaxLastMonth: { ice: number; energy: number };
+  shippingTaxLastMonth: { water: number; energy: number };
   unlockedTechs: TechId[];
   activeTech: { techId: TechId; progress: number; cost: number } | null;
   researchPerMonth: number;

@@ -33,7 +33,7 @@ const RAW_CITIES: readonly RawAnchor[] = [
   { name: 'Chicago', regionLabel: 'North America', lat: 41.88, lon: -87.63, biome: 'Temperate Plains', climateTempK: 283, isCoastal: false, bonusResource: 'organics', bonusMultiplier: 1.35 },
   { name: 'Toronto', regionLabel: 'North America', lat: 43.65, lon: -79.38, biome: 'Humid Continental', climateTempK: 282, isCoastal: false, bonusResource: 'metals', bonusMultiplier: 1.35 },
   { name: 'Santo Domingo', regionLabel: 'Caribbean', lat: 18.74, lon: -69.68, biome: 'Tropical Island Coast', climateTempK: 299, isCoastal: true, bonusResource: 'organics', bonusMultiplier: 1.3 },
-  { name: 'Vancouver', regionLabel: 'North America', lat: 49.28, lon: -123.12, biome: 'Temperate Rainforest', climateTempK: 283, isCoastal: true, bonusResource: 'ice', bonusMultiplier: 1.3 },
+  { name: 'Vancouver', regionLabel: 'North America', lat: 49.28, lon: -123.12, biome: 'Temperate Rainforest', climateTempK: 283, isCoastal: true, bonusResource: 'water', bonusMultiplier: 1.3 },
   { name: 'Houston', regionLabel: 'North America', lat: 29.76, lon: -95.37, biome: 'Humid Subtropical Plain', climateTempK: 294, isCoastal: true, bonusResource: 'gas', bonusMultiplier: 1.45 },
   { name: 'Atlanta', regionLabel: 'North America', lat: 33.75, lon: -84.39, biome: 'Subtropical Piedmont', climateTempK: 290, isCoastal: false, bonusResource: 'organics', bonusMultiplier: 1.25 },
   { name: 'Denver', regionLabel: 'North America', lat: 39.74, lon: -104.99, biome: 'High Plains & Rockies', climateTempK: 283, isCoastal: false, bonusResource: 'metals', bonusMultiplier: 1.35 },
@@ -136,25 +136,25 @@ export const EARTH_ANCHOR_CITIES: readonly EarthAnchorDef[] = RAW_CITIES.map((c)
 
 /** Polar frontier cap (|lat| > 66°): exactly 2 frontier tiles on Earth (Greenland + Antarctica). */
 export const EARTH_POLAR_FRONTIERS: readonly EarthAnchorDef[] = [
-  { name: 'Greenland Ice Sheet', regionLabel: 'Polar Frontier', lat: 72.0, lon: -40.0, landmassId: 5, biome: 'Polar Ice Sheet', climateTempK: 245, isCoastal: true, bonusResource: 'ice', bonusMultiplier: 1.55 },
-  { name: 'Antarctic Frontier', regionLabel: 'Polar Frontier', lat: -79.0, lon: 105.0, landmassId: 13, biome: 'Polar Ice Sheet', climateTempK: 222, isCoastal: true, bonusResource: 'ice', bonusMultiplier: 1.65 },
+  { name: 'Greenland Ice Sheet', regionLabel: 'Polar Frontier', lat: 72.0, lon: -40.0, landmassId: 5, biome: 'Polar Ice Sheet', climateTempK: 245, isCoastal: true, bonusResource: 'water', bonusMultiplier: 1.55 },
+  { name: 'Antarctic Frontier', regionLabel: 'Polar Frontier', lat: -79.0, lon: 105.0, landmassId: 13, biome: 'Polar Ice Sheet', climateTempK: 222, isCoastal: true, bonusResource: 'water', bonusMultiplier: 1.65 },
 ];
 
 const RAW_OCEANS: readonly RawAnchor[] = [
   { name: 'North Atlantic Basin', regionLabel: 'Ocean', lat: 35.0, lon: -42.0, biome: 'Oceanic Basin', climateTempK: 292, isCoastal: false, bonusResource: null, bonusMultiplier: 1.0 },
   { name: 'South Atlantic Basin', regionLabel: 'Ocean', lat: -26.0, lon: -18.0, biome: 'Oceanic Basin', climateTempK: 291, isCoastal: false, bonusResource: 'gas', bonusMultiplier: 1.3 },
   { name: 'Equatorial Atlantic', regionLabel: 'Ocean', lat: 4.0, lon: -28.0, biome: 'Oceanic Basin', climateTempK: 300, isCoastal: false, bonusResource: null, bonusMultiplier: 1.0 },
-  { name: 'Norwegian Sea', regionLabel: 'Ocean', lat: 67.0, lon: 2.0, biome: 'Polar Sea', climateTempK: 274, isCoastal: false, bonusResource: 'ice', bonusMultiplier: 1.3 },
-  { name: 'Arctic Ocean Basin', regionLabel: 'Ocean', lat: 84.0, lon: 120.0, biome: 'Polar Sea', climateTempK: 256, isCoastal: false, bonusResource: 'ice', bonusMultiplier: 1.4 },
+  { name: 'Norwegian Sea', regionLabel: 'Ocean', lat: 67.0, lon: 2.0, biome: 'Polar Sea', climateTempK: 274, isCoastal: false, bonusResource: 'water', bonusMultiplier: 1.3 },
+  { name: 'Arctic Ocean Basin', regionLabel: 'Ocean', lat: 84.0, lon: 120.0, biome: 'Polar Sea', climateTempK: 256, isCoastal: false, bonusResource: 'water', bonusMultiplier: 1.4 },
   { name: 'Mediterranean Sea', regionLabel: 'Ocean', lat: 35.5, lon: 18.0, biome: 'Oceanic Basin', climateTempK: 294, isCoastal: false, bonusResource: null, bonusMultiplier: 1.0 },
   { name: 'Caribbean Sea', regionLabel: 'Ocean', lat: 15.0, lon: -74.0, biome: 'Oceanic Basin', climateTempK: 300, isCoastal: false, bonusResource: 'gas', bonusMultiplier: 1.25 },
   { name: 'Gulf of Mexico', regionLabel: 'Ocean', lat: 25.0, lon: -90.0, biome: 'Oceanic Basin', climateTempK: 298, isCoastal: false, bonusResource: 'gas', bonusMultiplier: 1.35 },
   { name: 'North Pacific Basin', regionLabel: 'Ocean', lat: 36.0, lon: -162.0, biome: 'Oceanic Basin', climateTempK: 290, isCoastal: false, bonusResource: null, bonusMultiplier: 1.0 },
   { name: 'Northeast Pacific', regionLabel: 'Ocean', lat: 24.0, lon: -136.0, biome: 'Oceanic Basin', climateTempK: 294, isCoastal: false, bonusResource: null, bonusMultiplier: 1.0 },
-  { name: 'Equatorial Pacific', regionLabel: 'Ocean', lat: 0.0, lon: -145.0, biome: 'Oceanic Basin', climateTempK: 300, isCoastal: false, bonusResource: 'ice', bonusMultiplier: 1.2 },
+  { name: 'Equatorial Pacific', regionLabel: 'Ocean', lat: 0.0, lon: -145.0, biome: 'Oceanic Basin', climateTempK: 300, isCoastal: false, bonusResource: 'water', bonusMultiplier: 1.2 },
   { name: 'South Pacific Basin', regionLabel: 'Ocean', lat: -30.0, lon: -132.0, biome: 'Oceanic Basin', climateTempK: 290, isCoastal: false, bonusResource: null, bonusMultiplier: 1.0 },
   { name: 'Southeast Pacific', regionLabel: 'Ocean', lat: -24.0, lon: -92.0, biome: 'Oceanic Basin', climateTempK: 289, isCoastal: false, bonusResource: null, bonusMultiplier: 1.0 },
-  { name: 'Bering Sea', regionLabel: 'Ocean', lat: 57.0, lon: -175.0, biome: 'Polar Sea', climateTempK: 274, isCoastal: false, bonusResource: 'ice', bonusMultiplier: 1.3 },
+  { name: 'Bering Sea', regionLabel: 'Ocean', lat: 57.0, lon: -175.0, biome: 'Polar Sea', climateTempK: 274, isCoastal: false, bonusResource: 'water', bonusMultiplier: 1.3 },
   { name: 'Philippine Sea', regionLabel: 'Ocean', lat: 18.0, lon: 134.0, biome: 'Oceanic Basin', climateTempK: 300, isCoastal: false, bonusResource: null, bonusMultiplier: 1.0 },
   { name: 'South China Sea', regionLabel: 'Ocean', lat: 12.0, lon: 114.0, biome: 'Oceanic Basin', climateTempK: 301, isCoastal: false, bonusResource: 'gas', bonusMultiplier: 1.3 },
   { name: 'Coral Sea', regionLabel: 'Ocean', lat: -18.0, lon: 158.0, biome: 'Oceanic Basin', climateTempK: 298, isCoastal: false, bonusResource: null, bonusMultiplier: 1.0 },
@@ -162,9 +162,9 @@ const RAW_OCEANS: readonly RawAnchor[] = [
   { name: 'Arabian Sea', regionLabel: 'Ocean', lat: 14.0, lon: 64.0, biome: 'Oceanic Basin', climateTempK: 300, isCoastal: false, bonusResource: 'gas', bonusMultiplier: 1.3 },
   { name: 'Bay of Bengal', regionLabel: 'Ocean', lat: 14.0, lon: 88.0, biome: 'Oceanic Basin', climateTempK: 301, isCoastal: false, bonusResource: null, bonusMultiplier: 1.0 },
   { name: 'Indian Ocean Basin', regionLabel: 'Ocean', lat: -24.0, lon: 78.0, biome: 'Oceanic Basin', climateTempK: 294, isCoastal: false, bonusResource: null, bonusMultiplier: 1.0 },
-  { name: 'Southern Ocean (Atlantic)', regionLabel: 'Ocean', lat: -58.0, lon: -10.0, biome: 'Polar Sea', climateTempK: 270, isCoastal: false, bonusResource: 'ice', bonusMultiplier: 1.4 },
-  { name: 'Southern Ocean (Indian)', regionLabel: 'Ocean', lat: -58.0, lon: 92.0, biome: 'Polar Sea', climateTempK: 269, isCoastal: false, bonusResource: 'ice', bonusMultiplier: 1.4 },
-  { name: 'Southern Ocean (Pacific)', regionLabel: 'Ocean', lat: -60.0, lon: -140.0, biome: 'Polar Sea', climateTempK: 268, isCoastal: false, bonusResource: 'ice', bonusMultiplier: 1.4 },
+  { name: 'Southern Ocean (Atlantic)', regionLabel: 'Ocean', lat: -58.0, lon: -10.0, biome: 'Polar Sea', climateTempK: 270, isCoastal: false, bonusResource: 'water', bonusMultiplier: 1.4 },
+  { name: 'Southern Ocean (Indian)', regionLabel: 'Ocean', lat: -58.0, lon: 92.0, biome: 'Polar Sea', climateTempK: 269, isCoastal: false, bonusResource: 'water', bonusMultiplier: 1.4 },
+  { name: 'Southern Ocean (Pacific)', regionLabel: 'Ocean', lat: -60.0, lon: -140.0, biome: 'Polar Sea', climateTempK: 268, isCoastal: false, bonusResource: 'water', bonusMultiplier: 1.4 },
 ];
 
 export const EARTH_OCEAN_BASINS: readonly EarthAnchorDef[] = RAW_OCEANS.map((o) => ({

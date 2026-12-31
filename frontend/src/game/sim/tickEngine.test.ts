@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeStaticShippingTax, SHIP_CLASSES } from './catalog';
+import { computeStaticShippingTax, RESOURCES, SHIP_CLASSES } from './catalog';
 import { computeShipDesignStats, computeStationDesignStats } from './designerCatalog';
 import { EARTH_ANCHOR_CITIES } from './earthAnchorCities';
 import { getEarthLandmassIdAtLatLon, isEarthLandAtLatLon } from './earthLandMask';
@@ -174,12 +174,33 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     const plutoTax = computeStaticShippingTax(pluto, 'home', []);
     const plutoFusionTax = computeStaticShippingTax(pluto, 'home', ['fusion_torch_drives']);
 
-    expect(earthTax.ice).toBe(0);
+    expect(earthTax.water).toBe(0);
     expect(earthTax.energy).toBe(0);
-    expect(plutoTax.ice).toBeGreaterThan(moonTax.ice);
+    expect(plutoTax.water).toBeGreaterThan(moonTax.water);
     expect(plutoTax.energy).toBeGreaterThan(moonTax.energy);
-    expect(plutoFusionTax.ice).toBeLessThan(plutoTax.ice * 0.5);
+    expect(plutoFusionTax.water).toBeLessThan(plutoTax.water * 0.5);
     expect(plutoFusionTax.energy).toBeLessThan(plutoTax.energy * 0.5);
+  });
+
+  it('uses astrophysical primary resources (water/ammonia/oxygen split, H2/He gas only on giants)', () => {
+    const state = createInitialGameState();
+    const byKey = Object.fromEntries(RESOURCES.map((r) => [r.key, r]));
+    expect(byKey.water).toBeDefined();
+    expect(byKey.ammonia).toBeDefined();
+    expect(byKey.oxygen).toBeDefined();
+    expect(byKey.gas.label).toMatch(/Hydrogen.*Helium/i);
+
+    const earth = getBodyByName(state, 'Earth');
+    const venus = getBodyByName(state, 'Venus');
+    const jupiter = getBodyByName(state, 'Jupiter');
+    const titan = getBodyByName(state, 'Titan');
+
+    expect(jupiter.depositRichness.gas).toBeGreaterThanOrEqual(1.5);
+    expect(earth.depositRichness.gas).toBeLessThanOrEqual(0.2);
+    expect(venus.depositRichness.gas).toBeLessThanOrEqual(0.2);
+    expect(titan.depositRichness.gas).toBeLessThanOrEqual(0.2);
+    expect(titan.depositRichness.organics).toBeGreaterThanOrEqual(1.8);
+    expect(titan.depositRichness.ammonia).toBeGreaterThanOrEqual(1.4);
   });
 
   it('slides contested WEGO Voronoi tile orders to the nearest valid empty tile', () => {
@@ -319,7 +340,7 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     const dmgShip = damagedState.fleets.find((f) => f.id === scout.id)!;
     const dmgUsa = damagedState.factions.find((f) => f.id === 'usa')!;
     dmgShip.hull = Math.round(dmgShip.maxHull * 0.35);
-    dmgUsa.resources.ice = 0;
+    dmgUsa.resources.water = 0;
     const etaDamaged = computeLiveRemainingEta(dmgShip, damagedState)!;
     expect(etaDamaged.breakdown.hullDamageFactor).toBeLessThan(1);
     expect(etaDamaged.breakdown.supplyFactor).toBe(0.5);

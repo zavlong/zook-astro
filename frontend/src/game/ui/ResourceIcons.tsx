@@ -11,7 +11,6 @@ import {
   Compass,
   Cpu,
   Crown,
-  Diamond,
   Flame,
   FlaskConical,
   Fuel,
@@ -44,9 +43,11 @@ import type {
 
 /** Tier-coded tint classes (T1 cyan/slate, T2 amber/emerald/sky, T3 lime/rose/gold). */
 export const RESOURCE_ICON_COLOR: Record<GameResourceKey, string> = {
-  // Tier 1: Primary
-  ice: '#67e8f9',
-  gas: '#a5b4fc',
+  // Tier 1: Primary (Astrophysical Volatiles & Solids)
+  water: '#38bdf8',
+  ammonia: '#818cf8',
+  oxygen: '#7dd3fc',
+  gas: '#a78bfa',
   organics: '#d99b52',
   silicates: '#cbd5e1',
   metals: '#94a3b8',
@@ -158,7 +159,7 @@ function MetalsIngotsSvg({
   );
 }
 
-function PolymersChainSvg({
+function AmmoniaFlaskSvg({
   style,
   className,
 }: {
@@ -166,40 +167,173 @@ function PolymersChainSvg({
   className?: string;
 }) {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      style={style}
-      className={cx('shrink-0', className)}
-      fill="none"
-      aria-hidden
-    >
-      {/* Left hexagonal monomer ring */}
-      <polygon
-        points="7.2,6.4 10.9,8.5 10.9,12.8 7.2,14.9 3.5,12.8 3.5,8.5"
+    <svg viewBox="0 0 24 24" style={style} className={cx('shrink-0', className)} fill="none" aria-hidden>
+      {/* Clean round-bottom chemistry flask for ammonia / nitrates */}
+      <path d="M9.2 3.2h5.6" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" />
+      <path
+        d="M10.2 3.2v4.6a6.8 6.8 0 1 0 3.6 0V3.2"
+        fill="currentColor"
+        fillOpacity="0.16"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      {/* Liquid fill band inside bulb */}
+      <path
+        d="M6 14.5a6.2 6.2 0 0 0 12 0c-2 .9-4-.9-6 0s-4-.9-6 0Z"
+        fill="currentColor"
+        fillOpacity="0.48"
+      />
+    </svg>
+  );
+}
+
+function OxygenBubblesSvg({
+  style,
+  className,
+}: {
+  style: React.CSSProperties;
+  className?: string;
+}) {
+  return (
+    <svg viewBox="0 0 24 24" style={style} className={cx('shrink-0', className)} fill="none" aria-hidden>
+      {/* Paired O2 bubbles */}
+      <circle
+        cx="9.4"
+        cy="14.2"
+        r="5.6"
         fill="currentColor"
         fillOpacity="0.22"
         stroke="currentColor"
+        strokeWidth="1.8"
+      />
+      <path
+        d="M6.8 13.4a2.8 2.8 0 0 1 2.2-2.2"
+        stroke="currentColor"
+        strokeWidth="1.45"
+        strokeLinecap="round"
+      />
+      <circle
+        cx="17.2"
+        cy="7.8"
+        r="3.4"
+        fill="currentColor"
+        fillOpacity="0.28"
+        stroke="currentColor"
         strokeWidth="1.75"
+      />
+      <path
+        d="M15.8 7.2a1.6 1.6 0 0 1 1.1-1.1"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function PolymersRollSvg({
+  style,
+  className,
+}: {
+  style: React.CSSProperties;
+  className?: string;
+}) {
+  return (
+    <svg viewBox="0 0 24 24" style={style} className={cx('shrink-0', className)} fill="none" aria-hidden>
+      {/* Industrial spooled composite/polymer sheet roll */}
+      <path
+        d="M15.4 13.8h5.2a1.2 1.2 0 0 1 1.2 1.2v3.3a1.2 1.2 0 0 1-1.2 1.2H9.6"
+        fill="currentColor"
+        fillOpacity="0.28"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
         strokeLinejoin="round"
       />
-      {/* Inner double-bond accent */}
-      <path d="M5.4 9.7v2" stroke="currentColor" strokeWidth="1.25" strokeOpacity="0.85" strokeLinecap="round" />
-      {/* Covalent linker between rings */}
-      <path d="M10.9 10.8l2.2 1.2" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-      {/* Right hexagonal monomer ring */}
-      <polygon
-        points="16.8,9.1 20.5,11.2 20.5,15.5 16.8,17.6 13.1,15.5 13.1,11.2"
+      <rect
+        x="3"
+        y="5.2"
+        width="12.8"
+        height="14.3"
+        rx="2.6"
+        fill="currentColor"
+        fillOpacity="0.34"
+        stroke="currentColor"
+        strokeWidth="1.8"
+      />
+      {/* Top elliptical core opening */}
+      <ellipse
+        cx="9.4"
+        cy="8.3"
+        rx="4.2"
+        ry="1.8"
+        fill="#080e1a"
+        stroke="currentColor"
+        strokeWidth="1.4"
+      />
+      <ellipse cx="9.4" cy="8.3" rx="1.5" ry="0.65" fill="currentColor" />
+      {/* Subtle wrapped sheet bands */}
+      <path d="M5.2 13.3l8.4-2M5.2 16.4l8.4-2" stroke="currentColor" strokeWidth="1.2" strokeOpacity="0.65" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function ActinidesTrefoilSvg({
+  style,
+  className,
+}: {
+  style: React.CSSProperties;
+  className?: string;
+}) {
+  return (
+    <svg viewBox="0 0 24 24" style={style} className={cx('shrink-0', className)} fill="currentColor" aria-hidden>
+      {/* Exact ISO 3610 Radiation Trefoil */}
+      <circle cx="12" cy="12" r="2.3" />
+      <path d="M1.4 12A10.6 10.6 0 0 1 6.7 2.82L9.7 8.02A4.6 4.6 0 0 0 7.4 12Z" />
+      <path d="M17.3 2.82A10.6 10.6 0 0 1 22.6 12L16.6 12A4.6 4.6 0 0 0 14.3 8.02Z" />
+      <path d="M17.3 21.18A10.6 10.6 0 0 1 6.7 21.18L9.7 15.98A4.6 4.6 0 0 0 14.3 15.98Z" />
+    </svg>
+  );
+}
+
+function LanthanidesCrystalSvg({
+  style,
+  className,
+}: {
+  style: React.CSSProperties;
+  className?: string;
+}) {
+  return (
+    <svg viewBox="0 0 24 24" style={style} className={cx('shrink-0', className)} fill="none" aria-hidden>
+      {/* 3-spire raw rare-earth mineral crystal cluster */}
+      <path
+        d="M8.6 19.6L12 3.2l3.4 16.4H8.6z"
+        fill="currentColor"
+        fillOpacity="0.34"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinejoin="round"
+      />
+      <path d="M12 3.2v16.4" stroke="currentColor" strokeWidth="1.1" strokeOpacity="0.6" />
+      <path
+        d="M4.2 19.6L3.6 10.8l3.5-2.6 2.1 11.4H4.2z"
         fill="currentColor"
         fillOpacity="0.22"
         stroke="currentColor"
-        strokeWidth="1.75"
+        strokeWidth="1.65"
         strokeLinejoin="round"
       />
-      <path d="M18.6 12.4v2" stroke="currentColor" strokeWidth="1.25" strokeOpacity="0.85" strokeLinecap="round" />
-      {/* Side-chain stubs with terminal monomer nodes */}
-      <path d="M7.2 6.4V4.1M16.8 17.6v2.3" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-      <circle cx="7.2" cy="3.6" r="1.45" fill="currentColor" />
-      <circle cx="16.8" cy="20.4" r="1.45" fill="currentColor" />
+      <path
+        d="M19.8 19.6l.6-8.8-3.5-2.6-2.1 11.4h5z"
+        fill="currentColor"
+        fillOpacity="0.22"
+        stroke="currentColor"
+        strokeWidth="1.65"
+        strokeLinejoin="round"
+      />
+      <path d="M3 19.8h18" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
     </svg>
   );
 }
@@ -252,8 +386,12 @@ export function ResourceIcon({
   const style = { width: size, height: size, color };
 
   switch (resource) {
-    case 'ice':
+    case 'water':
       return <Snowflake style={style} className={cx('shrink-0', className)} aria-hidden />;
+    case 'ammonia':
+      return <AmmoniaFlaskSvg style={style} className={className} />;
+    case 'oxygen':
+      return <OxygenBubblesSvg style={style} className={className} />;
     case 'gas':
       return <Wind style={style} className={cx('shrink-0', className)} aria-hidden />;
     case 'organics':
@@ -267,29 +405,15 @@ export function ResourceIcon({
     case 'food':
       return <Wheat style={style} className={cx('shrink-0', className)} aria-hidden />;
     case 'polymers':
-      return <PolymersChainSvg style={style} className={className} />;
+      return <PolymersRollSvg style={style} className={className} />;
     case 'alloys':
       return <AlloysGirderSvg style={style} className={className} />;
     case 'electronics':
       return <Cpu style={style} className={cx('shrink-0', className)} aria-hidden />;
     case 'actinides':
-      // Crisp custom radiation trefoil SVG
-      return (
-        <svg
-          viewBox="0 0 24 24"
-          style={style}
-          className={cx('shrink-0', className)}
-          fill="currentColor"
-          aria-hidden
-        >
-          <circle cx="12" cy="12" r="2.3" />
-          <path d="M12 2.5a9.5 9.5 0 0 0-8.2 4.75l4.3 2.5A4.6 4.6 0 0 1 12 7.4z" />
-          <path d="M20.2 7.25A9.5 9.5 0 0 0 12 2.5v4.9a4.6 4.6 0 0 1 3.9 2.35z" />
-          <path d="M7.9 14.3l-4.3 2.5a9.5 9.5 0 0 0 16.8 0l-4.3-2.5a4.6 4.6 0 0 1-8.2 0z" />
-        </svg>
-      );
+      return <ActinidesTrefoilSvg style={style} className={className} />;
     case 'lanthanides':
-      return <Diamond style={style} className={cx('shrink-0', className)} aria-hidden />;
+      return <LanthanidesCrystalSvg style={style} className={className} />;
     case 'nobleGases':
       // Pressurized noble-gas canister / flask SVG
       return (
@@ -339,24 +463,24 @@ export function ResourceStatPill({
     <div
       title={tooltip}
       className={cx(
-        'group relative flex items-center gap-1 px-1.5 h-6 rounded-[4px] border border-transparent',
+        'group relative flex items-center gap-0.5 px-1 h-6 rounded-[4px] border border-transparent shrink-0',
         'hover:border-rim hover:bg-fill-2 transition-colors cursor-default select-none'
       )}
     >
-      <ResourceIcon resource={resource} size={13} />
-      <span className="zk-num text-[10.5px] font-medium text-ink leading-none">
+      <ResourceIcon resource={resource} size={12.5} />
+      <span className="zk-num text-[10px] font-medium text-ink leading-none">
         {Math.floor(amount)}
       </span>
       <span
         className={cx(
-          'zk-num text-[9.5px] leading-none',
+          'zk-num text-[9px] leading-none',
           delta > 0.05 ? 'text-ok' : delta < -0.05 ? 'text-danger' : 'text-ink-3'
         )}
       >
         {deltaStr}
       </span>
       {reservePct !== undefined && reservePct <= 50 && (
-        <span className="zk-num text-[8.5px] text-warn leading-none">
+        <span className="zk-num text-[8px] text-warn leading-none">
           {reservePct}%
         </span>
       )}
@@ -478,7 +602,7 @@ export function DistrictIcon({
     case 'electronics':
       return <Cpu style={s} className={cx('shrink-0', className)} aria-hidden />;
     case 'polymers':
-      return <PolymersChainSvg style={s} className={className} />;
+      return <PolymersRollSvg style={s} className={className} />;
     default:
       return <Layers style={s} className={cx('shrink-0', className)} aria-hidden />;
   }

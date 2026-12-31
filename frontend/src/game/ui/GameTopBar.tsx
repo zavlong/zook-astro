@@ -271,7 +271,7 @@ export function GameTopBar({
       </div>
 
       {/* Slim icon-only resource bar (T1 | T2 | T3, zero 3-letter ticker tags) */}
-      <div className="pointer-events-auto self-center mt-1.5 zk-glass flex items-center gap-0.5 px-2 py-0.5 rounded-full border border-rim/80 bg-[rgb(6_10_18/0.76)] backdrop-blur-md shadow-zk-1 overflow-x-auto max-w-[calc(100vw-24px)]">
+      <div className="pointer-events-auto self-center mt-1.5 zk-glass flex items-center gap-px px-1.5 py-0.5 rounded-full border border-rim/80 bg-[rgb(6_10_18/0.76)] backdrop-blur-md shadow-zk-1 overflow-x-auto max-w-[calc(100vw-16px)]">
         {t1.map((r) => (
           <ResourceStatPill
             key={r.key}

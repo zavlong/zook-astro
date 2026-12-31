@@ -29,7 +29,7 @@ export const EMPIRE_TRAITS: readonly EmpireTraitDef[] = [
   { id: 'deep_crust_refining', label: 'Deep Refining', statLabel: '+12% Extraction' },
   { id: 'orbital_finance', label: 'Orbital Finance', statLabel: '+12% R&D & Buyout' },
   { id: 'closed_loop_agronomy', label: 'Closed Agronomy', statLabel: '+15% Food & Organics' },
-  { id: 'cryo_engineering', label: 'Cryo Engineering', statLabel: '+15% Ice & Noble Gas' },
+  { id: 'cryo_engineering', label: 'Cryo Engineering', statLabel: '+15% Water & Noble Gas' },
 ];
 
 export const EMPIRE_TRAIT_BY_ID: Record<string, EmpireTraitDef> = Object.fromEntries(
@@ -133,9 +133,9 @@ export const SHIP_SLOT_CATEGORIES: readonly ShipSlotCategory[] = [
 
 export const SHIP_MODULES: readonly ShipModuleDef[] = [
   // Propulsion
-  { id: 'chem_bell', category: 'propulsion', label: 'Methalox Bell', cost: { alloys: 4 }, upkeep: { ice: 0.4 }, hullBonus: 0, attackBonus: 0, defenseBonus: 0, speedBonus: 0 },
+  { id: 'chem_bell', category: 'propulsion', label: 'Methalox Bell', cost: { alloys: 4 }, upkeep: { water: 0.4 }, hullBonus: 0, attackBonus: 0, defenseBonus: 0, speedBonus: 0 },
   { id: 'ion_hall', category: 'propulsion', label: 'Hall Ion Thruster', cost: { alloys: 6, electronics: 5 }, upkeep: { energy: 0.5 }, hullBonus: 0, attackBonus: 0, defenseBonus: 1, speedBonus: 0.3 },
-  { id: 'ntr_core', category: 'propulsion', label: 'Nuclear Thermal', cost: { alloys: 12, actinides: 4 }, upkeep: { ice: 0.8, actinides: 0.2 }, hullBonus: 10, attackBonus: 2, defenseBonus: 0, speedBonus: 0.55 },
+  { id: 'ntr_core', category: 'propulsion', label: 'Nuclear Thermal', cost: { alloys: 12, actinides: 4 }, upkeep: { water: 0.8, actinides: 0.2 }, hullBonus: 10, attackBonus: 2, defenseBonus: 0, speedBonus: 0.55 },
   // Power
   { id: 'pv_wing', category: 'power', label: 'Solar Wings', cost: { silicates: 4, electronics: 2 }, upkeep: {}, hullBonus: 0, attackBonus: 0, defenseBonus: 0, speedBonus: 0 },
   { id: 'rtg_array', category: 'power', label: 'RTG Core', cost: { alloys: 4, actinides: 2 }, upkeep: { actinides: 0.1 }, hullBonus: 5, attackBonus: 0, defenseBonus: 1, speedBonus: 0 },
@@ -143,7 +143,7 @@ export const SHIP_MODULES: readonly ShipModuleDef[] = [
   // Cargo / Habitat
   { id: 'payload_pod', category: 'cargo', label: 'Light Payload', cost: { alloys: 3, polymers: 2 }, upkeep: {}, hullBonus: 5, attackBonus: 0, defenseBonus: 0, speedBonus: 0 },
   { id: 'hab_ring', category: 'cargo', label: 'Crew Habitat', cost: { alloys: 8, polymers: 6, food: 4 }, upkeep: { food: 0.4 }, hullBonus: 20, attackBonus: 0, defenseBonus: 3, speedBonus: -0.05 },
-  { id: 'cryo_bay', category: 'cargo', label: 'Cryo Cargo Bay', cost: { alloys: 10, polymers: 5, ice: 4 }, upkeep: { energy: 0.3 }, hullBonus: 18, attackBonus: 0, defenseBonus: 2, speedBonus: -0.05 },
+  { id: 'cryo_bay', category: 'cargo', label: 'Cryo Cargo Bay', cost: { alloys: 10, polymers: 5, water: 4 }, upkeep: { energy: 0.3 }, hullBonus: 18, attackBonus: 0, defenseBonus: 2, speedBonus: -0.05 },
   // Sensors
   { id: 'optical_mast', category: 'sensors', label: 'Optical Mast', cost: { electronics: 3 }, upkeep: {}, hullBonus: 0, attackBonus: 1, defenseBonus: 0, speedBonus: 0 },
   { id: 'lidar_suite', category: 'sensors', label: 'LIDAR & SAR', cost: { electronics: 6, lanthanides: 2 }, upkeep: { energy: 0.2 }, hullBonus: 0, attackBonus: 3, defenseBonus: 2, speedBonus: 0 },
@@ -167,9 +167,9 @@ export const STATION_BAYS: readonly StationBayDef[] = [
     id: 'propellant_depot',
     label: 'Propellant Depot',
     allowedChassis: ['orbital', 'aerostat'],
-    cost: { alloys: 16, polymers: 8, ice: 8 },
+    cost: { alloys: 16, polymers: 8, water: 8 },
     upkeep: { energy: 1 },
-    outputs: { ice: 5, gas: 2 },
+    outputs: { water: 4, oxygen: 2, gas: 2 },
     research: 0,
     orbitalModule: 'propellant_depot',
     aerostatModule: 'volatile_refinery',
@@ -222,8 +222,8 @@ export const STATION_BAYS: readonly StationBayDef[] = [
     label: 'Hydroponics',
     allowedChassis: ['orbital', 'aerostat'],
     cost: { alloys: 12, polymers: 10, organics: 6 },
-    upkeep: { ice: 1, energy: 1 },
-    outputs: { food: 6, organics: 2 },
+    upkeep: { water: 1, energy: 1 },
+    outputs: { food: 6, oxygen: 2 },
     research: 1,
     orbitalModule: 'trade_hub',
     aerostatModule: 'gas_skimmer',

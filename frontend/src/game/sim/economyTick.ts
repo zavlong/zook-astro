@@ -25,7 +25,9 @@ import type {
 
 export function emptyResourceMap(): ResourceMap {
   return {
-    ice: 0,
+    water: 0,
+    ammonia: 0,
+    oxygen: 0,
     gas: 0,
     organics: 0,
     silicates: 0,
@@ -249,7 +251,7 @@ export function runMonthlyEconomy(state: GameState): void {
   for (const faction of state.factions) {
     const flow = emptyResourceMap();
     let researchPerMonth = 0;
-    let totalTaxIce = 0;
+    let totalTaxWater = 0;
     let totalTaxEnergy = 0;
 
     const traits = faction.traits ?? [];
@@ -266,7 +268,7 @@ export function runMonthlyEconomy(state: GameState): void {
     const elecTraitMult = traits.includes('semiconductor_cluster') ? 1.12 : 1.0;
     const extractTraitMult = traits.includes('deep_crust_refining') ? 1.12 : 1.0;
     const agroTraitMult = traits.includes('closed_loop_agronomy') ? 1.15 : 1.0;
-    const iceTraitMult = traits.includes('cryo_engineering') ? 1.15 : 1.0;
+    const waterTraitMult = traits.includes('cryo_engineering') ? 1.15 : 1.0;
 
     const bodyHasPropellantDepot = new Set<string>();
     for (const b of state.bodies) {
@@ -295,7 +297,7 @@ export function runMonthlyEconomy(state: GameState): void {
           if (res === 'electronics') m *= elecTraitMult;
           if (res === 'metals' || res === 'silicates') m *= extractTraitMult;
           if (res === 'food' || res === 'organics') m *= agroTraitMult;
-          if (res === 'ice') m *= iceTraitMult;
+          if (res === 'water') m *= waterTraitMult;
           return m;
         };
 
@@ -349,11 +351,11 @@ export function runMonthlyEconomy(state: GameState): void {
       if (factionFootprintOnBody && !body.isHomeworld) {
         const tax = computeStaticShippingTax(body, homeTier, faction.unlockedTechs);
         const depotMult = bodyHasPropellantDepot.has(body.id) ? 0.65 : 1.0;
-        const iceTax = round2(tax.ice * depotMult * isruTaxRelief);
+        const waterTax = round2(tax.water * depotMult * isruTaxRelief);
         const energyTax = round2(tax.energy * depotMult);
-        flow.ice -= iceTax;
+        flow.water -= waterTax;
         flow.energy -= energyTax;
-        totalTaxIce += iceTax;
+        totalTaxWater += waterTax;
         totalTaxEnergy += energyTax;
       }
     }
@@ -366,7 +368,7 @@ export function runMonthlyEconomy(state: GameState): void {
 
     faction.netFlow = flow;
     faction.shippingTaxLastMonth = {
-      ice: round2(totalTaxIce),
+      water: round2(totalTaxWater),
       energy: round2(totalTaxEnergy),
     };
     faction.researchPerMonth = round2(Math.max(2, researchPerMonth));
