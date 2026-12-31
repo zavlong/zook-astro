@@ -22,11 +22,11 @@ import {
   Layers,
   Orbit,
   Pickaxe,
+  Pi,
   Radar,
   Rocket,
   Server,
   Shield,
-  Sigma,
   Snowflake,
   Sparkles,
   Sprout,
@@ -75,7 +75,7 @@ export function ResearchIcon({
     case 'engineering':
       return <Cog style={style} className={cx('shrink-0', className)} aria-hidden />;
     case 'mathematics':
-      return <Sigma style={style} className={cx('shrink-0', className)} aria-hidden />;
+      return <Pi style={style} className={cx('shrink-0', className)} aria-hidden />;
     case 'biology':
       return <Dna style={style} className={cx('shrink-0', className)} aria-hidden />;
   }
