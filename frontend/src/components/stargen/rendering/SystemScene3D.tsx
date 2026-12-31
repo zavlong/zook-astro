@@ -83,6 +83,7 @@ const SystemSceneContent: React.FC<
   blueprint,
   scaleMode: _scaleMode,
   isPlaying,
+  spinWhilePaused = false,
   speedDaysPerSec,
   showOrbits,
   showBelts,
@@ -386,6 +387,7 @@ const SystemSceneContent: React.FC<
                 trackedTarget={trackedTarget}
                 simTimeRef={simTimeRef}
                 isPlaying={isPlaying}
+                spinWhilePaused={spinWhilePaused}
                 originStore={originStore}
                 hostZoneKey={zoneKey}
                 frameBoundsRef={frameBoundsRef}

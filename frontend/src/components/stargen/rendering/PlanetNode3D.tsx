@@ -77,6 +77,7 @@ export const PlanetNode3D: React.FC<{
   trackedTarget: SelectedMapEntity | null;
   simTimeRef: React.MutableRefObject<number>;
   isPlaying: boolean;
+  spinWhilePaused?: boolean;
   originStore: OrreryOriginStore;
   hostZoneKey: string;
   frameBoundsRef: React.MutableRefObject<OrreryFrameBounds>;
@@ -96,6 +97,7 @@ export const PlanetNode3D: React.FC<{
   trackedTarget,
   simTimeRef,
   isPlaying,
+  spinWhilePaused = false,
   originStore,
   hostZoneKey,
   frameBoundsRef,
@@ -496,7 +498,8 @@ export const PlanetNode3D: React.FC<{
         }
       }
 
-      if (!spec.isTidallyLocked && isPlaying) {
+      const shouldSpin = isPlaying || spinWhilePaused;
+      if (!spec.isTidallyLocked && shouldSpin) {
         const dt = Math.min(delta, 0.05);
         if (spinRef.current) {
           spinRef.current.rotation.y += dt * spec.rotationSpeedRadPerSec;
@@ -506,7 +509,7 @@ export const PlanetNode3D: React.FC<{
           cloudRef.current.rotation.y += dt * spec.rotationSpeedRadPerSec * cloudMult;
         }
       }
-      if (isPlaying && atlasHandle) {
+      if (shouldSpin && atlasHandle) {
         atlasHandle.uniforms.time.value += Math.min(delta, 0.05);
       }
 

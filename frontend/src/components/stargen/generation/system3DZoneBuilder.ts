@@ -322,6 +322,7 @@ export function buildZoneSpec(
     const isTidallyLocked = Boolean(
       body.spinState?.toLowerCase().includes('locked') || body.spinState?.includes('1:1')
     );
+    const spinSign = (body.rotationHours ?? 24) < 0 ? -1 : 1;
 
     planets.push({
       zoneIdx,
@@ -339,7 +340,7 @@ export function buildZoneSpec(
       axialTiltRad: ((body.axialTiltDeg || 0) * Math.PI) / 180,
       rotationSpeedRadPerSec: isTidallyLocked
         ? 0
-        : clamp3D(8 / Math.max(6, Math.abs(body.rotationHours || 24)), 0.12, 1.4),
+        : spinSign * clamp3D(8 / Math.max(6, Math.abs(body.rotationHours || 24)), 0.12, 1.4),
       isTidallyLocked,
       visualRadius,
       baseColorHex: palette.baseColorHex || getPlanetVisualColor(body),

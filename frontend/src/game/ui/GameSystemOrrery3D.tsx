@@ -498,6 +498,7 @@ export function GameSystemOrrery3D({
         blueprint={blueprint}
         scaleMode={scaleMode}
         isPlaying={orreryPlaying}
+        spinWhilePaused
         speedDaysPerSec={speedDaysPerSec}
         externalSimTimeYears={externalSimTimeYears}
         ships={shipMarkers}

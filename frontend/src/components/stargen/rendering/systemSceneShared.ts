@@ -101,6 +101,8 @@ export interface SystemScene3DProps {
   blueprint: System3DBlueprint;
   scaleMode: System3DScaleMode;
   isPlaying: boolean;
+  /** Allows axial planet rotation & cloud drift even when orbital time is paused (e.g., WEGO mode). */
+  spinWhilePaused?: boolean;
   speedDaysPerSec: number;
   showOrbits: boolean;
   showBelts: boolean;
