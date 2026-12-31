@@ -19,7 +19,8 @@ import { type FleetOverlayDomRefs, projectPreviewEtaToDom } from './SystemFleetI
 import type { System3DOrderPreview, System3DSpaceCoord } from './systemSceneShared';
 
 const PREVIEW_SAMPLES = 36;
-const DUMMY_ARC_SAMPLES = 32;
+const COLOR_SPACE_INTERCEPT = new THREE.Color('#58c4ff');
+const COLOR_BODY_INTERCEPT = new THREE.Color('#f5b84c');
 
 export interface SystemOrderPreview3DProps {
   blueprint: System3DBlueprint;
@@ -100,70 +101,14 @@ export const SystemOrderPreview3D: React.FC<SystemOrderPreview3DProps> = ({
     return mesh;
   }, [targetRingMat]);
 
-  const cursorAnchorMat = useMemo(
-    () =>
-      new THREE.MeshBasicMaterial({
-        color: '#93ddff',
-        transparent: true,
-        opacity: 0.55,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      }),
-    []
-  );
-
-  const cursorAnchorRing = useMemo(() => {
-    const geo = new THREE.RingGeometry(0.28, 0.42, 24);
-    const mesh = new THREE.Mesh(geo, cursorAnchorMat);
-    mesh.rotation.x = -Math.PI / 2;
-    mesh.visible = false;
-    mesh.renderOrder = 8;
-    return mesh;
-  }, [cursorAnchorMat]);
-
-  const dummyOrbitArcMat = useMemo(
-    () =>
-      new THREE.LineBasicMaterial({
-        color: '#f5b84c',
-        transparent: true,
-        opacity: 0.68,
-      }),
-    []
-  );
-
-  const dummyOrbitArcLine = useMemo(() => {
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute(
-      'position',
-      new THREE.BufferAttribute(new Float32Array((DUMMY_ARC_SAMPLES + 1) * 3), 3)
-    );
-    const line = new THREE.Line(geo, dummyOrbitArcMat);
-    line.visible = false;
-    line.renderOrder = 7;
-    return line;
-  }, [dummyOrbitArcMat]);
-
   useEffect(() => {
     return () => {
       previewLine.geometry.dispose();
       previewMat.dispose();
       targetRing.geometry.dispose();
       targetRingMat.dispose();
-      cursorAnchorRing.geometry.dispose();
-      cursorAnchorMat.dispose();
-      dummyOrbitArcLine.geometry.dispose();
-      dummyOrbitArcMat.dispose();
     };
-  }, [
-    previewLine,
-    previewMat,
-    targetRing,
-    targetRingMat,
-    cursorAnchorRing,
-    cursorAnchorMat,
-    dummyOrbitArcLine,
-    dummyOrbitArcMat,
-  ]);
+  }, [previewLine, previewMat, targetRing, targetRingMat]);
 
   const intersectEcliptic = (clientX: number, clientY: number): { relHit: THREE.Vector3; coordAU: System3DSpaceCoord } | null => {
     const dom = gl.domElement;
@@ -255,8 +200,6 @@ export const SystemOrderPreview3D: React.FC<SystemOrderPreview3DProps> = ({
     const hideAll = () => {
       previewLine.visible = false;
       targetRing.visible = false;
-      cursorAnchorRing.visible = false;
-      dummyOrbitArcLine.visible = false;
       projectPreviewEtaToDom(fleetDomRefs.current, null, camera, size, null);
     };
 
@@ -287,8 +230,7 @@ export const SystemOrderPreview3D: React.FC<SystemOrderPreview3DProps> = ({
     if (preview.hoveredBodyKey) {
       const bw = originStore.getBodyWorldPos(preview.hoveredBodyKey);
       if (bw) {
-        hitRef.current.set(bw.x - camW.x, bw.y - camW.y, bw.z - camW.z);
-        p2Ref.current.copy(hitRef.current);
+        p2Ref.current.set(bw.x - camW.x, bw.y - camW.y, bw.z - camW.z);
         targetAU = scenePointToAU(bw.x - starW.x, bw.z - starW.z, blueprintRef.current);
       }
     }
@@ -315,7 +257,7 @@ export const SystemOrderPreview3D: React.FC<SystemOrderPreview3DProps> = ({
     }
 
     let label: string | null = null;
-    let showDummyArc = false;
+    let isBodyIntercept = Boolean(preview.hoveredBodyKey);
     if (preview.computePreview) {
       const info = preview.computePreview(targetAU, preview.hoveredBodyKey ?? null);
       if (!info) {
@@ -323,26 +265,13 @@ export const SystemOrderPreview3D: React.FC<SystemOrderPreview3DProps> = ({
         return;
       }
       label = info.label;
+      isBodyIntercept = info.isBodyIntercept;
       const [px, pz] = auPointToScene(
         info.predictedTargetAU.xAU,
         info.predictedTargetAU.zAU,
         blueprintRef.current
       );
       p2Ref.current.set(starW.x + px - camW.x, starW.y - camW.y, starW.z + pz - camW.z);
-
-      if (info.dummyOrbitRadiusAU > 0.02 && Math.abs(info.deltaAngleRad) > 0.015) {
-        const arcAttr = dummyOrbitArcLine.geometry.getAttribute('position') as THREE.BufferAttribute;
-        for (let i = 0; i <= DUMMY_ARC_SAMPLES; i++) {
-          const theta = info.startAngleRad + (info.deltaAngleRad * i) / DUMMY_ARC_SAMPLES;
-          const axAU = Math.cos(theta) * info.dummyOrbitRadiusAU;
-          const azAU = Math.sin(theta) * info.dummyOrbitRadiusAU;
-          const [ax, az] = auPointToScene(axAU, azAU, blueprintRef.current);
-          arcAttr.setXYZ(i, starW.x + ax - camW.x, starW.y - camW.y, starW.z + az - camW.z);
-        }
-        arcAttr.needsUpdate = true;
-        dummyOrbitArcLine.geometry.setDrawRange(0, DUMMY_ARC_SAMPLES + 1);
-        showDummyArc = true;
-      }
     } else if (preview.computeEtaLabel) {
       label = preview.computeEtaLabel(targetAU, preview.hoveredBodyKey ?? null);
     }
@@ -351,6 +280,10 @@ export const SystemOrderPreview3D: React.FC<SystemOrderPreview3DProps> = ({
       hideAll();
       return;
     }
+
+    const activeColor = isBodyIntercept ? COLOR_BODY_INTERCEPT : COLOR_SPACE_INTERCEPT;
+    previewMat.color.copy(activeColor);
+    targetRingMat.color.copy(activeColor);
 
     p0Ref.current.set(fromW.x - camW.x, fromW.y - camW.y, fromW.z - camW.z);
     const span = p0Ref.current.distanceTo(p2Ref.current);
@@ -380,14 +313,7 @@ export const SystemOrderPreview3D: React.FC<SystemOrderPreview3DProps> = ({
     const ringScale = Math.max(0.7, Math.min(4.0, p2Ref.current.distanceTo(camera.position) * 0.015));
     targetRing.position.copy(p2Ref.current);
     targetRing.scale.setScalar(ringScale);
-    targetRing.visible = !preview.hoveredBodyKey || showDummyArc;
-
-    const anchorScale = Math.max(0.6, Math.min(3.5, hitRef.current.distanceTo(camera.position) * 0.014));
-    cursorAnchorRing.position.copy(hitRef.current);
-    cursorAnchorRing.scale.setScalar(anchorScale);
-    cursorAnchorRing.visible = !preview.hoveredBodyKey;
-
-    dummyOrbitArcLine.visible = showDummyArc;
+    targetRing.visible = true;
 
     tipRef.current.copy(p2Ref.current);
     projectPreviewEtaToDom(fleetDomRefs.current, tipRef.current, camera, size, label);
@@ -396,8 +322,6 @@ export const SystemOrderPreview3D: React.FC<SystemOrderPreview3DProps> = ({
   return (
     <>
       <primitive object={previewLine} />
-      <primitive object={dummyOrbitArcLine} />
-      <primitive object={cursorAnchorRing} />
       <primitive object={targetRing} />
     </>
   );

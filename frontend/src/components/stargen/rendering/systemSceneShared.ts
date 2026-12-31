@@ -61,7 +61,9 @@ export interface System3DShipMarker {
   isPlayer?: boolean;
   queuedTargetBodyKey?: string | null;
   queuedTargetSpaceAU?: System3DSpaceCoord | null;
+  queuedInterceptSpaceAU?: System3DSpaceCoord | null;
   queuedTargetName?: string | null;
+  interceptSpaceAU?: System3DSpaceCoord | null;
   /** Chained future waypoint refs (Shift+Right-click across bodies or open space). */
   waypointRefs?: System3DWaypointRef[];
   /** Live remaining ETA + distance pill text rendered at route midpoint (e.g. "4 mo · 1.2 AU"). */
@@ -79,9 +81,7 @@ export interface System3DShipMarker {
 export interface System3DOrderPreviewResult {
   label: string;
   predictedTargetAU: System3DSpaceCoord;
-  dummyOrbitRadiusAU: number;
-  startAngleRad: number;
-  deltaAngleRad: number;
+  isBodyIntercept: boolean;
 }
 
 export interface System3DOrderPreview {
@@ -101,6 +101,7 @@ export interface System3DOrderPreview {
 
 export interface HoveredSystemBody {
   kind: 'star' | 'planet' | 'moon' | 'belt' | 'station' | 'ship';
+  bodyKey?: string;
   name: string;
   sublabel: string;
   colorHex: string;
@@ -193,6 +194,7 @@ export function buildPlanetHoverPayload(
   }
   return {
     kind: 'planet',
+    bodyKey: `p:${spec.zoneIdx}:${spec.bodyIdx}`,
     name: spec.label,
     sublabel: spec.planet.planetClass || 'Planet',
     colorHex: spec.baseColorHex,

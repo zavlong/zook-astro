@@ -73,7 +73,7 @@ export function getPrimaryStarMassSolar(
   return state?.starSystem?.hierarchy?.stars?.[0]?.mass || 1.0;
 }
 
-function predictBodyCoordsAU(
+export function predictBodyCoordsAU(
   body: WorldBody,
   bodies: readonly WorldBody[],
   monthsAhead: number

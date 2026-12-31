@@ -522,6 +522,7 @@ export const MoonNode3D: React.FC<{
     }
     onHoverBody({
       kind: 'moon',
+      bodyKey: `m:${m.zoneIdx}:${m.bodyIdx}:${m.moonIdx}`,
       name: m.moon.name || `Moon ${moonIndex + 1}`,
       sublabel: m.moon.moonClass || 'Moon',
       colorHex: m.baseColorHex,
