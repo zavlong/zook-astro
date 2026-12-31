@@ -15,6 +15,7 @@ import {
   Layers,
   Pickaxe,
   Rocket,
+  Server,
   Shield,
   Sprout,
   Zap,
@@ -51,6 +52,8 @@ function DistrictGlyph({ district, className }: { district: DistrictType | null;
       return <Sprout className={className} />;
     case 'urban_research':
       return <FlaskConical className={className} />;
+    case 'data_center':
+      return <Server className={className} />;
     case 'alloys':
       return <Shield className={className} />;
     case 'electronics':

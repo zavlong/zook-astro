@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeStaticShippingTax, RESEARCH_FIELDS, RESOURCES, SHIP_CLASSES, TECHS } from './catalog';
+import { computeStaticShippingTax, DISTRICTS, ORBITAL_MODULES, RESEARCH_FIELDS, RESOURCES, SHIP_CLASSES, TECHS } from './catalog';
 import { computeShipDesignStats, computeStationDesignStats } from './designerCatalog';
 import { EARTH_ANCHOR_CITIES } from './earthAnchorCities';
 import { getEarthLandmassIdAtLatLon, isEarthLandAtLatLon } from './earthLandMask';
@@ -203,29 +203,38 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     expect(titan.depositRichness.ammonia).toBeGreaterThanOrEqual(1.4);
   });
 
-  it('runs Physics, Biology, and Engineering research tracks in parallel with zero sociology', () => {
-    expect(RESEARCH_FIELDS).toEqual(['physics', 'biology', 'engineering']);
-    expect(TECHS.every((t) => ['physics', 'biology', 'engineering'].includes(t.field))).toBe(true);
+  it('runs 5 infrastructure-sorted research tracks in parallel with zero sociology', () => {
+    expect(RESEARCH_FIELDS).toEqual(['physics', 'materials', 'engineering', 'mathematics', 'biology']);
+    expect(TECHS.every((t) => (RESEARCH_FIELDS as readonly string[]).includes(t.field))).toBe(true);
     expect(TECHS.some((t) => /sociolog|politic|ideolog|culture|propaganda/i.test(t.label))).toBe(false);
+
+    // Data Center & University feed all 5 fields; Agriculture feeds Biology only; Shipyard feeds Engineering only
+    for (const f of RESEARCH_FIELDS) {
+      expect(DISTRICTS.data_center.research[f]).toBeGreaterThan(0);
+      expect(DISTRICTS.urban_research.research[f]).toBeGreaterThan(0);
+    }
+    expect(DISTRICTS.agriculture.research.biology).toBeGreaterThan(0);
+    expect(DISTRICTS.agriculture.research.physics).toBeUndefined();
+    expect(DISTRICTS.agriculture.research.engineering).toBeUndefined();
+    expect(ORBITAL_MODULES.orbital_shipyard.research.engineering).toBeGreaterThan(0);
+    expect(ORBITAL_MODULES.orbital_shipyard.research.biology).toBeUndefined();
 
     const state = createInitialGameState();
     const player = state.factions.find((f) => f.isPlayer)!;
     expect(player.activeTechs.physics?.techId).toBe('orbital_optics');
+    expect(player.activeTechs.materials?.techId).toBe('lunar_isru');
+    expect(player.activeTechs.engineering?.techId).toBe('modular_spaceports');
+    expect(player.activeTechs.mathematics?.techId).toBe('orbital_astrodynamics');
     expect(player.activeTechs.biology?.techId).toBe('hydroponic_cultivars');
-    expect(player.activeTechs.engineering?.techId).toBe('lunar_isru');
 
-    const pRate = player.researchPerMonth.physics;
-    const bRate = player.researchPerMonth.biology;
-    const eRate = player.researchPerMonth.engineering;
-    expect(pRate).toBeGreaterThan(0);
-    expect(bRate).toBeGreaterThan(0);
-    expect(eRate).toBeGreaterThan(0);
+    const rates = { ...player.researchPerMonth };
+    for (const f of RESEARCH_FIELDS) expect(rates[f]).toBeGreaterThan(0);
 
     const next = advanceMonth(state);
     const nextPlayer = next.factions.find((f) => f.isPlayer)!;
-    expect(nextPlayer.activeTechs.physics!.progress).toBeCloseTo(pRate, 2);
-    expect(nextPlayer.activeTechs.biology!.progress).toBeCloseTo(bRate, 2);
-    expect(nextPlayer.activeTechs.engineering!.progress).toBeCloseTo(eRate, 2);
+    for (const f of RESEARCH_FIELDS) {
+      expect(nextPlayer.activeTechs[f]!.progress).toBeCloseTo(rates[f], 2);
+    }
   });
 
   it('slides contested WEGO Voronoi tile orders to the nearest valid empty tile', () => {

@@ -26,7 +26,13 @@ import type {
 } from './types';
 
 export function emptyResearchMap(): ResearchMap {
-  return { physics: 0, biology: 0, engineering: 0 };
+  return {
+    physics: 0,
+    materials: 0,
+    engineering: 0,
+    mathematics: 0,
+    biology: 0,
+  };
 }
 
 export function emptyResourceMap(): ResourceMap {
@@ -267,15 +273,21 @@ export function runMonthlyEconomy(state: GameState): void {
       (traits.includes('cryo_engineering') ? 1.15 : 1.0);
     const researchMult =
       (faction.unlockedTechs.includes('closed_loop_arcology') ? 1.25 : 1.0) *
+      (faction.unlockedTechs.includes('machine_intelligence') ? 1.2 : 1.0) *
       (traits.includes('orbital_finance') ? 1.12 : 1.0);
     const physicsTechMult = faction.unlockedTechs.includes('orbital_optics') ? 1.15 : 1.0;
-    const biologyTechMult = faction.unlockedTechs.includes('rad_hardened_biospheres') ? 1.15 : 1.0;
+    const engineeringTechMult = faction.unlockedTechs.includes('zero_g_drydocks') ? 1.15 : 1.0;
+    const mathTechMult = faction.unlockedTechs.includes('autonomous_logistics') ? 1.15 : 1.0;
+    const biologyTechMult =
+      (faction.unlockedTechs.includes('space_medicine') ? 1.15 : 1.0) *
+      (faction.unlockedTechs.includes('rad_hardened_biospheres') ? 1.15 : 1.0);
     const hydroYieldMult =
       (faction.unlockedTechs.includes('hydroponic_cultivars') ? 1.2 : 1.0) *
       (faction.unlockedTechs.includes('rad_hardened_biospheres') ? 1.15 : 1.0);
     const extremophileMult = faction.unlockedTechs.includes('extremophile_bioreactors') ? 1.2 : 1.0;
     const isruTaxRelief =
       (faction.unlockedTechs.includes('lunar_isru') ? 0.85 : 1.0) *
+      (faction.unlockedTechs.includes('autonomous_logistics') ? 0.85 : 1.0) *
       (traits.includes('launch_heritage') ? 0.85 : 1.0);
     const elecTraitMult = traits.includes('semiconductor_cluster') ? 1.12 : 1.0;
     const extractTraitMult = traits.includes('deep_crust_refining') ? 1.12 : 1.0;
@@ -284,8 +296,10 @@ export function runMonthlyEconomy(state: GameState): void {
 
     const addResearch = (r: Partial<ResearchMap>, mult = 1.0) => {
       if (r.physics) researchFlow.physics += r.physics * mult * physicsTechMult;
+      if (r.materials) researchFlow.materials += r.materials * mult;
+      if (r.engineering) researchFlow.engineering += r.engineering * mult * engineeringTechMult;
+      if (r.mathematics) researchFlow.mathematics += r.mathematics * mult * mathTechMult;
       if (r.biology) researchFlow.biology += r.biology * mult * biologyTechMult;
-      if (r.engineering) researchFlow.engineering += r.engineering * mult;
     };
 
     const bodyHasPropellantDepot = new Set<string>();
@@ -393,8 +407,10 @@ export function runMonthlyEconomy(state: GameState): void {
     };
     faction.researchPerMonth = {
       physics: round2(Math.max(1.5, researchFlow.physics)),
-      biology: round2(Math.max(1.5, researchFlow.biology)),
+      materials: round2(Math.max(1.5, researchFlow.materials)),
       engineering: round2(Math.max(1.5, researchFlow.engineering)),
+      mathematics: round2(Math.max(1.5, researchFlow.mathematics)),
+      biology: round2(Math.max(1.5, researchFlow.biology)),
     };
     void RESEARCH_FIELDS;
   }

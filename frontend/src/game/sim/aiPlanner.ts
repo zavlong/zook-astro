@@ -71,7 +71,7 @@ export function generateAiOrders(state: GameState): GameOrder[] {
       const emptyCells = preferred.voronoiCells.filter((c) => !c.isOcean && !c.ownerFactionId && !c.construction);
       if (emptyCells.length > 0) {
         const chosenCell = emptyCells[Math.floor(rng.next() * emptyCells.length)];
-        const pool: DistrictType[] = ['extraction', 'energy', 'alloys', 'electronics', 'agriculture', 'urban_research'];
+        const pool: DistrictType[] = ['extraction', 'energy', 'alloys', 'electronics', 'agriculture', 'urban_research', 'data_center'];
         const district = pool[Math.floor(rng.next() * pool.length)];
         const def = DISTRICTS[district];
         if (canAfford(faction.resources, def.cost)) {

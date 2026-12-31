@@ -92,8 +92,10 @@ function cloneState(state: GameState): GameState {
       unlockedTechs: [...f.unlockedTechs],
       activeTechs: {
         physics: f.activeTechs.physics ? { ...f.activeTechs.physics } : null,
-        biology: f.activeTechs.biology ? { ...f.activeTechs.biology } : null,
+        materials: f.activeTechs.materials ? { ...f.activeTechs.materials } : null,
         engineering: f.activeTechs.engineering ? { ...f.activeTechs.engineering } : null,
+        mathematics: f.activeTechs.mathematics ? { ...f.activeTechs.mathematics } : null,
+        biology: f.activeTechs.biology ? { ...f.activeTechs.biology } : null,
       },
       researchPerMonth: { ...f.researchPerMonth },
       diplomacy: Object.fromEntries(

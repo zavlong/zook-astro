@@ -5,7 +5,7 @@
  * Pure headless data & formula module (zero React, zero DOM, zero Three.js).
  */
 
-import { SHIP_CLASSES } from './catalog';
+import { RESEARCH_FIELDS, SHIP_CLASSES } from './catalog';
 import type {
   AerostatModuleType,
   EmpirePresetDef,
@@ -182,7 +182,7 @@ export const STATION_BAYS: readonly StationBayDef[] = [
     cost: { alloys: 14, silicates: 10, electronics: 6 },
     upkeep: {},
     outputs: { energy: 6 },
-    research: { physics: 2 },
+    research: { physics: 2, engineering: 1 },
     orbitalModule: 'trade_hub',
     aerostatModule: 'solar_research',
   },
@@ -193,7 +193,7 @@ export const STATION_BAYS: readonly StationBayDef[] = [
     cost: { alloys: 32, electronics: 16, polymers: 12 },
     upkeep: { energy: 2, metals: 2 },
     outputs: { alloys: 2 },
-    research: { engineering: 2 },
+    research: { engineering: 3 },
     orbitalModule: 'orbital_shipyard',
   },
   {
@@ -203,7 +203,7 @@ export const STATION_BAYS: readonly StationBayDef[] = [
     cost: { alloys: 12, electronics: 12 },
     upkeep: { energy: 1 },
     outputs: { energy: 1 },
-    research: { physics: 6 },
+    research: { physics: 5, mathematics: 1.5 },
     orbitalModule: 'sensor_relay',
     aerostatModule: 'solar_research',
   },
@@ -214,7 +214,7 @@ export const STATION_BAYS: readonly StationBayDef[] = [
     cost: { alloys: 22, polymers: 14, electronics: 12 },
     upkeep: { energy: 2 },
     outputs: { gas: 6, nobleGases: 2.2 },
-    research: { physics: 1.5 },
+    research: { physics: 2 },
     orbitalModule: 'propellant_depot',
     aerostatModule: 'noble_harvester',
   },
@@ -314,9 +314,9 @@ export function computeStationDesignStats(
     addCostMap(cost, bay.cost);
     addCostMap(upkeep, bay.upkeep);
     addCostMap(outputs, bay.outputs);
-    if (bay.research.physics) research.physics = (research.physics ?? 0) + bay.research.physics;
-    if (bay.research.biology) research.biology = (research.biology ?? 0) + bay.research.biology;
-    if (bay.research.engineering) research.engineering = (research.engineering ?? 0) + bay.research.engineering;
+    for (const f of RESEARCH_FIELDS) {
+      if (bay.research[f]) research[f] = (research[f] ?? 0) + bay.research[f]!;
+    }
   }
 
   const roleIcon: StationBayId = safeBays.includes('orbital_shipyard')

@@ -170,17 +170,17 @@ export function GameTopBar({
           )}
         </div>
 
-        {/* Right: Clock Mode, Turn/Play, 3-Field Research, Cinema, Reset */}
+        {/* Right: Clock Mode, Turn/Play, 5-Field Research, Cinema, Reset */}
         <div className="flex items-center gap-1 shrink-0">
-          <div className="hidden md:inline-flex items-center gap-1.5 px-2 h-6 rounded-sm border border-rim bg-fill-1 font-mono text-[9.5px]">
+          <div className="hidden lg:inline-flex items-center gap-1 px-1.5 h-6 rounded-sm border border-rim bg-fill-1 font-mono text-[9px]">
             {RESEARCH_FIELDS.map((field) => (
               <span
                 key={field}
-                className="inline-flex items-center gap-0.5 zk-num"
+                className="inline-flex items-center gap-px zk-num"
                 style={{ color: RESEARCH_FIELD_COLOR[field] }}
-                title={`${RESEARCH_FIELD_META[field].label} research: +${player.researchPerMonth[field].toFixed(1)}/mo`}
+                title={`${RESEARCH_FIELD_META[field].label}: +${player.researchPerMonth[field].toFixed(1)}/mo`}
               >
-                <ResearchIcon field={field} size={11} />
+                <ResearchIcon field={field} size={10.5} />
                 +{player.researchPerMonth[field].toFixed(0)}
               </span>
             ))}

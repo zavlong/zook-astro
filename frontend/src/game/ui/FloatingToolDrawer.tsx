@@ -119,8 +119,8 @@ export function FloatingToolDrawer({
       <div className="flex-1 min-h-0 overflow-y-auto p-3 flex flex-col gap-3">
         {activeTool === 'tech' && (
           <div className="flex flex-col gap-2.5">
-            {/* 3 Parallel Active Research Tracks (Physics / Biology / Engineering) */}
-            <div className="flex flex-col gap-1.5">
+            {/* 5 Parallel Infrastructure-Sorted Active Research Tracks */}
+            <div className="flex flex-col gap-1">
               {RESEARCH_FIELDS.map((field) => {
                 const slot = player.activeTechs[field];
                 const meta = RESEARCH_FIELD_META[field];
@@ -132,24 +132,24 @@ export function FloatingToolDrawer({
                 return (
                   <div
                     key={field}
-                    className="rounded-sm border p-2 bg-fill-1/90"
-                    style={{ borderColor: slot ? `${color}66` : 'var(--zk-line)' }}
+                    className="rounded-sm border px-2 py-1.5 bg-fill-1/90"
+                    style={{ borderColor: slot ? `${color}58` : 'var(--zk-line)' }}
                   >
-                    <div className="flex justify-between items-center text-[10px]">
-                      <span className="inline-flex items-center gap-1.5 font-mono uppercase font-semibold" style={{ color }}>
-                        <ResearchIcon field={field} size={12} />
+                    <div className="flex justify-between items-center text-[9.5px] gap-1">
+                      <span className="inline-flex items-center gap-1 font-mono uppercase font-semibold truncate" style={{ color }}>
+                        <ResearchIcon field={field} size={11} />
                         {meta.label}
                       </span>
-                      <span className="zk-num text-ink-2">
+                      <span className="zk-num text-ink-2 shrink-0">
                         +{rate.toFixed(1)}/mo
-                        {slot && <span className="text-ink ml-1.5">{Math.floor(slot.progress)}/{slot.cost}</span>}
+                        {slot && <span className="text-ink ml-1">{Math.floor(slot.progress)}/{slot.cost}</span>}
                       </span>
                     </div>
-                    <div className="text-[11.5px] font-medium text-ink mt-0.5 truncate">
-                      {activeTechDef ? activeTechDef.label : <span className="text-ink-3 font-mono text-[10px]">Idle — Pick Tech</span>}
+                    <div className="text-[11px] font-medium text-ink mt-0.5 truncate">
+                      {activeTechDef ? activeTechDef.label : <span className="text-ink-3 font-mono text-[9.5px]">Idle — Pick Tech</span>}
                     </div>
                     {slot && (
-                      <div className="h-1.5 rounded-full bg-fill-2 overflow-hidden mt-1.5">
+                      <div className="h-1 rounded-full bg-fill-2 overflow-hidden mt-1">
                         <div className="h-full transition-all" style={{ width: `${pct}%`, backgroundColor: color }} />
                       </div>
                     )}
@@ -158,8 +158,8 @@ export function FloatingToolDrawer({
               })}
             </div>
 
-            {/* Compact Branch Filter Tabs */}
-            <div className="grid grid-cols-4 gap-1 p-0.5 rounded-sm bg-fill-1 border border-line">
+            {/* Compact 6-Tab Branch Filter */}
+            <div className="grid grid-cols-6 gap-0.5 p-0.5 rounded-sm bg-fill-1 border border-line">
               {(['all', ...RESEARCH_FIELDS] as const).map((tab) => {
                 const active = techFilter === tab;
                 return (
@@ -167,12 +167,12 @@ export function FloatingToolDrawer({
                     key={tab}
                     type="button"
                     onClick={() => setTechFilter(tab)}
+                    title={tab === 'all' ? 'All Fields' : RESEARCH_FIELD_META[tab].label}
                     className={cx(
-                      'inline-flex items-center justify-center gap-1 h-6 rounded-xs font-mono text-[9.5px] uppercase cursor-pointer transition-colors',
+                      'inline-flex items-center justify-center gap-0.5 h-6 rounded-xs font-mono text-[8.5px] uppercase cursor-pointer transition-colors',
                       active ? 'bg-fill-3 text-ink font-semibold' : 'text-ink-3 hover:text-ink'
                     )}
                   >
-                    {tab !== 'all' && <ResearchIcon field={tab} size={10} />}
                     {tab === 'all' ? 'All' : RESEARCH_FIELD_META[tab].shortLabel}
                   </button>
                 );

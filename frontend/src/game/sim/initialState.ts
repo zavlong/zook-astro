@@ -101,13 +101,21 @@ export function createInitialGameState(options: CreateGameOptions = {}): GameSta
       activeTechs: isPlayer
         ? {
             physics: { techId: 'orbital_optics', progress: 0, cost: 40 },
+            materials: { techId: 'lunar_isru', progress: 0, cost: 50 },
+            engineering: { techId: 'modular_spaceports', progress: 0, cost: 55 },
+            mathematics: { techId: 'orbital_astrodynamics', progress: 0, cost: 45 },
             biology: { techId: 'hydroponic_cultivars', progress: 0, cost: 40 },
-            engineering: { techId: 'lunar_isru', progress: 0, cost: 50 },
           }
-        : { physics: null, biology: null, engineering: null },
+        : {
+            physics: null,
+            materials: null,
+            engineering: null,
+            mathematics: null,
+            biology: null,
+          },
       researchPerMonth: isPlayer
-        ? { physics: 4, biology: 4, engineering: 4 }
-        : { physics: 3, biology: 3, engineering: 3 },
+        ? { physics: 4, materials: 4, engineering: 4, mathematics: 4, biology: 4 }
+        : { physics: 3, materials: 3, engineering: 3, mathematics: 3, biology: 3 },
       diplomacy,
       buyoutPressure,
       ftlProject: null,

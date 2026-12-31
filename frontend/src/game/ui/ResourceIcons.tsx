@@ -9,6 +9,7 @@
 import {
   Anchor,
   Atom,
+  Boxes,
   Cog,
   Compass,
   Cpu,
@@ -23,7 +24,9 @@ import {
   Pickaxe,
   Radar,
   Rocket,
+  Server,
   Shield,
+  Sigma,
   Snowflake,
   Sparkles,
   Sprout,
@@ -48,8 +51,10 @@ import type {
 
 export const RESEARCH_FIELD_COLOR: Record<ResearchField, string> = {
   physics: '#58c4ff',
-  biology: '#4fd6a2',
+  materials: '#f472b6',
   engineering: '#fb923c',
+  mathematics: '#a78bfa',
+  biology: '#4fd6a2',
 };
 
 export function ResearchIcon({
@@ -65,10 +70,14 @@ export function ResearchIcon({
   switch (field) {
     case 'physics':
       return <Atom style={style} className={cx('shrink-0', className)} aria-hidden />;
-    case 'biology':
-      return <Dna style={style} className={cx('shrink-0', className)} aria-hidden />;
+    case 'materials':
+      return <Boxes style={style} className={cx('shrink-0', className)} aria-hidden />;
     case 'engineering':
       return <Cog style={style} className={cx('shrink-0', className)} aria-hidden />;
+    case 'mathematics':
+      return <Sigma style={style} className={cx('shrink-0', className)} aria-hidden />;
+    case 'biology':
+      return <Dna style={style} className={cx('shrink-0', className)} aria-hidden />;
   }
 }
 
@@ -632,6 +641,8 @@ export function DistrictIcon({
       return <Sprout style={s} className={cx('shrink-0', className)} aria-hidden />;
     case 'urban_research':
       return <FlaskConical style={s} className={cx('shrink-0', className)} aria-hidden />;
+    case 'data_center':
+      return <Server style={s} className={cx('shrink-0', className)} aria-hidden />;
     case 'alloys':
       return <AlloysGirderSvg style={s} className={className} />;
     case 'electronics':

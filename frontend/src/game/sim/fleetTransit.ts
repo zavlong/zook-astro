@@ -207,6 +207,9 @@ export function computeDynamicShipSpeed(
     if ((faction.traits ?? []).includes('launch_heritage')) {
       techTraitFactor += 0.1;
     }
+    if (unlocked.includes('orbital_astrodynamics')) {
+      techTraitFactor += 0.1;
+    }
   }
   techTraitFactor = round3(techTraitFactor);
 

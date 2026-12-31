@@ -21,7 +21,7 @@ export type GameResourceKey = PrimaryResource | SecondaryResource | StrategicRes
 export type ResourceTier = 'primary' | 'secondary' | 'strategic';
 export type ResourceMap = Record<GameResourceKey, number>;
 
-export type ResearchField = 'physics' | 'biology' | 'engineering';
+export type ResearchField = 'physics' | 'materials' | 'engineering' | 'mathematics' | 'biology';
 export type ResearchMap = Record<ResearchField, number>;
 
 export interface ActiveTechSlot {
@@ -42,6 +42,7 @@ export type TickMode = 'rtwp' | 'wego';
 export type DistrictType =
   | 'agriculture'
   | 'urban_research'
+  | 'data_center'
   | 'energy'
   | 'extraction'
   | 'alloys'
@@ -78,11 +79,16 @@ export type ShipClassId =
 
 export type TechId =
   | 'orbital_optics'
+  | 'orbital_astrodynamics'
+  | 'autonomous_logistics'
+  | 'machine_intelligence'
   | 'hydroponic_cultivars'
+  | 'space_medicine'
   | 'rad_hardened_biospheres'
   | 'extremophile_bioreactors'
   | 'lunar_isru'
   | 'modular_spaceports'
+  | 'zero_g_drydocks'
   | 'advanced_alloys'
   | 'rare_earth_recycling'
   | 'cryo_seals_radiators'
