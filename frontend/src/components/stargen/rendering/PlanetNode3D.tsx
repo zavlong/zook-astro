@@ -555,10 +555,11 @@ export const PlanetNode3D: React.FC<{
   });
 
   const pickScale = Math.max(
-    spec.visualRadius * 1.15,
+    spec.visualRadius * 1.6,
+    0.45,
     Math.min(
-      spec.moons.length > 0 ? Math.min(0.24, spec.moons[0].orbitRadiusScene * 0.45) : 0.24,
-      Math.max(spec.visualRadius * 1.15, spec.orbitRadiusScene * 0.028)
+      spec.moons.length > 0 ? Math.min(0.6, spec.moons[0].orbitRadiusScene * 0.55) : 0.6,
+      spec.orbitRadiusScene * 0.032
     )
   );
 
@@ -618,7 +619,6 @@ export const PlanetNode3D: React.FC<{
           )}
           <mesh
             ref={pickRef}
-            visible={spec.visualRadius < 0.22}
             geometry={UNIT_SPHERE_PICK}
             scale={pickScale}
             {...pickHandlers}

@@ -8,6 +8,7 @@
  */
 
 import type { CollisionEvent } from './collision';
+import type { InterceptTrajectory } from './interceptTrajectory';
 
 export type ContinuousShipPhase = 'burn' | 'coast' | 'brake' | 'orbit';
 
@@ -30,6 +31,7 @@ export interface ContinuousBodyState {
 export interface ContinuousShipState {
   id: string;
   inTransit: boolean;
+  originBodyId?: string | null;
   xAU: number;
   yAU: number;
   zAU: number;
@@ -40,6 +42,8 @@ export interface ContinuousShipState {
   flipped: boolean;
   targetSpaceXAU?: number;
   targetSpaceZAU?: number;
+  interceptArc?: InterceptTrajectory | null;
+  interceptU?: number;
   trailAU?: ContinuousTrailPoint[];
 }
 

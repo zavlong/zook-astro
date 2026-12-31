@@ -39,9 +39,14 @@ import type { SelectedMapEntity } from '../../components/stargen/types';
 import { SystemBodyTooltip } from '../../components/stargen/ui/SystemBodyTooltip';
 import { clamp } from '../../core/math/mathUtils';
 import type { ContinuousSimFrame } from '../../sim/continuousFrame';
+import {
+  solveFixedPointTransfer,
+  solveInterceptTrajectory,
+} from '../../sim/interceptTrajectory';
 import { SHIP_CLASSES } from '../sim/catalog';
 import {
   computeDynamicShipSpeed,
+  computeFleetGroupSpeed,
   computeFleetTransitProfile,
   computeLiveRemainingEta,
   computeNextTurnStepAU,
@@ -481,16 +486,57 @@ export function GameSystemOrrery3D({
       },
       computePreview: (targetAU: SpaceCoord, snapKey: string | null) => {
         const targetBody = snapKey ? bodyByKey.get(snapKey) ?? null : null;
-        const est = computePreviewEta(selectedPlayerFleets, targetAU, targetBody, state);
-        const predictedTargetAU = est.predictedArrivalAU ?? targetAU;
-        const baseEta = formatEtaBadge(est.etaMonths, est.distanceAU);
-        const label = targetBody
-          ? `${targetBody.name} · ${baseEta}`
-          : `${baseEta}${est.arrivalOrbitalSpeedKms ? ` · ${est.arrivalOrbitalSpeedKms.toFixed(1)} km/s` : ''}`;
+        const startT = continuousFrameRef.current?.simTimeMonths ?? state.month;
+        const curOriginAU = liveLead
+          ? { xAU: liveLead.xAU, zAU: liveLead.zAU }
+          : getFleetPositionAU(lead, state.bodies);
+        const groupSpeed = computeFleetGroupSpeed(selectedPlayerFleets, player, state.bodies, {
+          targetBody,
+        }).slowestSpeedAU;
+
+        if (targetBody) {
+          const evalBodyAtT = (tMonths: number): SpaceCoord => {
+            const dt = tMonths - state.month;
+            if (targetBody.parentId) {
+              const parent = state.bodies.find((b) => b.id === targetBody.parentId);
+              if (parent) {
+                const pAng = parent.orbitAngleRad + parent.orbitSpeedRadPerMonth * dt;
+                const mAng = targetBody.orbitAngleRad + targetBody.orbitSpeedRadPerMonth * dt;
+                const mOff = Math.max(0.012, Math.min(0.06, targetBody.orbitAU > 0 ? targetBody.orbitAU : 0.025));
+                return {
+                  xAU: Math.cos(pAng) * parent.orbitAU + Math.cos(mAng) * mOff,
+                  zAU: Math.sin(pAng) * parent.orbitAU + Math.sin(mAng) * mOff,
+                };
+              }
+            }
+            const ang = targetBody.orbitAngleRad + targetBody.orbitSpeedRadPerMonth * dt;
+            return {
+              xAU: Math.cos(ang) * targetBody.orbitAU,
+              zAU: Math.sin(ang) * targetBody.orbitAU,
+            };
+          };
+          const arc = solveInterceptTrajectory(curOriginAU, startT, groupSpeed, evalBodyAtT, {
+            starMassSolar,
+          });
+          return {
+            label: `${targetBody.name} · ${formatEtaBadge(arc.durationMonths, arc.arcLengthAU)}`,
+            predictedTargetAU: arc.p1,
+            isBodyIntercept: true,
+            arc,
+          };
+        }
+
+        const est = computePreviewEta(selectedPlayerFleets, targetAU, null, state);
+        const arc = solveFixedPointTransfer(curOriginAU, targetAU, startT, groupSpeed, {
+          starMassSolar,
+        });
+        const baseEta = formatEtaBadge(arc.durationMonths, arc.arcLengthAU);
+        const label = `${baseEta}${est.arrivalOrbitalSpeedKms ? ` · ${est.arrivalOrbitalSpeedKms.toFixed(1)} km/s` : ''}`;
         return {
           label,
-          predictedTargetAU,
-          isBodyIntercept: Boolean(targetBody),
+          predictedTargetAU: targetAU,
+          isBodyIntercept: false,
+          arc,
         };
       },
     };

@@ -14,6 +14,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { auPointToScene, scenePointToAU, type System3DBlueprint } from '../generation/system3DLayoutGen';
+import { sampleInterceptTrajectory } from '../../../sim/interceptTrajectory';
 import type { OrreryOriginStore } from './orreryFloatingOrigin';
 import { type FleetOverlayDomRefs, projectPreviewEtaToDom } from './SystemFleetIconsOverlay';
 import type { System3DOrderPreview, System3DSpaceCoord } from './systemSceneShared';
@@ -29,6 +30,7 @@ export interface SystemOrderPreview3DProps {
   orderPreview: System3DOrderPreview | null;
   lastEntityRightClickTsRef: React.MutableRefObject<number>;
   onRightClickSpace?: (coord: System3DSpaceCoord, opts?: { shiftKey?: boolean }) => void;
+  onRightClickBodyKey?: (bodyKey: string, opts?: { shiftKey?: boolean }) => void;
 }
 
 export const SystemOrderPreview3D: React.FC<SystemOrderPreview3DProps> = ({
@@ -38,6 +40,7 @@ export const SystemOrderPreview3D: React.FC<SystemOrderPreview3DProps> = ({
   orderPreview,
   lastEntityRightClickTsRef,
   onRightClickSpace,
+  onRightClickBodyKey,
 }) => {
   const { camera, gl } = useThree();
   const pointerInsideRef = useRef(false);
@@ -58,6 +61,8 @@ export const SystemOrderPreview3D: React.FC<SystemOrderPreview3DProps> = ({
   orderPreviewRef.current = orderPreview;
   const onRightClickSpaceRef = useRef(onRightClickSpace);
   onRightClickSpaceRef.current = onRightClickSpace;
+  const onRightClickBodyKeyRef = useRef(onRightClickBodyKey);
+  onRightClickBodyKeyRef.current = onRightClickBodyKey;
   const blueprintRef = useRef(blueprint);
   blueprintRef.current = blueprint;
 
@@ -178,6 +183,11 @@ export const SystemOrderPreview3D: React.FC<SystemOrderPreview3DProps> = ({
         return;
       }
       downRightRef.current = null;
+      const hoveredKey = orderPreviewRef.current?.hoveredBodyKey;
+      if (hoveredKey && onRightClickBodyKeyRef.current) {
+        onRightClickBodyKeyRef.current(hoveredKey, { shiftKey: e.shiftKey });
+        return;
+      }
       const hit = intersectEcliptic(e.clientX, e.clientY);
       if (hit) {
         onRightClickSpaceRef.current(hit.coordAU, { shiftKey: e.shiftKey });
@@ -258,6 +268,7 @@ export const SystemOrderPreview3D: React.FC<SystemOrderPreview3DProps> = ({
 
     let label: string | null = null;
     let isBodyIntercept = Boolean(preview.hoveredBodyKey);
+    let exactArc: NonNullable<ReturnType<NonNullable<System3DOrderPreview['computePreview']>>>['arc'];
     if (preview.computePreview) {
       const info = preview.computePreview(targetAU, preview.hoveredBodyKey ?? null);
       if (!info) {
@@ -266,7 +277,7 @@ export const SystemOrderPreview3D: React.FC<SystemOrderPreview3DProps> = ({
       }
       label = info.label;
       isBodyIntercept = info.isBodyIntercept;
-      // Keep the reticle & dashed trajectory locked directly under the cursor (or hovered body)
+      exactArc = info.arc;
     } else if (preview.computeEtaLabel) {
       label = preview.computeEtaLabel(targetAU, preview.hoveredBodyKey ?? null);
     }
@@ -280,26 +291,43 @@ export const SystemOrderPreview3D: React.FC<SystemOrderPreview3DProps> = ({
     previewMat.color.copy(activeColor);
     targetRingMat.color.copy(activeColor);
 
-    p0Ref.current.set(fromW.x - camW.x, fromW.y - camW.y, fromW.z - camW.z);
-    const span = p0Ref.current.distanceTo(p2Ref.current);
-    p1Ref.current.addVectors(p0Ref.current, p2Ref.current).multiplyScalar(0.5);
-    p1Ref.current.y += Math.max(0.6, span * 0.14);
-
     const attr = previewLine.geometry.getAttribute('position') as THREE.BufferAttribute;
-    const evalBez = (u: number, out: THREE.Vector3) => {
-      const inv = 1 - u;
-      out.set(
-        inv * inv * p0Ref.current.x + 2 * inv * u * p1Ref.current.x + u * u * p2Ref.current.x,
-        inv * inv * p0Ref.current.y + 2 * inv * u * p1Ref.current.y + u * u * p2Ref.current.y,
-        inv * inv * p0Ref.current.z + 2 * inv * u * p1Ref.current.z + u * u * p2Ref.current.z
-      );
-    };
     let vertIdx = 0;
-    for (let i = 0; i < PREVIEW_SAMPLES; i += 2) {
-      evalBez(i / PREVIEW_SAMPLES, aRef.current);
-      evalBez(Math.min(1, (i + 1.1) / PREVIEW_SAMPLES), bRef.current);
-      attr.setXYZ(vertIdx++, aRef.current.x, aRef.current.y, aRef.current.z);
-      attr.setXYZ(vertIdx++, bRef.current.x, bRef.current.y, bRef.current.z);
+
+    if (exactArc) {
+      const bp = blueprintRef.current;
+      const [endSX, endSZ] = auPointToScene(exactArc.p1.xAU, exactArc.p1.zAU, bp);
+      p2Ref.current.set(starW.x + endSX - camW.x, starW.y - camW.y, starW.z + endSZ - camW.z);
+      for (let i = 0; i < PREVIEW_SAMPLES; i++) {
+        const u0 = i / PREVIEW_SAMPLES;
+        const u1 = Math.min(1, (i + 0.62) / PREVIEW_SAMPLES);
+        const ptA = sampleInterceptTrajectory(exactArc, u0);
+        const ptB = sampleInterceptTrajectory(exactArc, u1);
+        const [ax, az] = auPointToScene(ptA.xAU, ptA.zAU, bp);
+        const [bx, bz] = auPointToScene(ptB.xAU, ptB.zAU, bp);
+        attr.setXYZ(vertIdx++, starW.x + ax - camW.x, starW.y - camW.y, starW.z + az - camW.z);
+        attr.setXYZ(vertIdx++, starW.x + bx - camW.x, starW.y - camW.y, starW.z + bz - camW.z);
+      }
+    } else {
+      p0Ref.current.set(fromW.x - camW.x, fromW.y - camW.y, fromW.z - camW.z);
+      const span = p0Ref.current.distanceTo(p2Ref.current);
+      p1Ref.current.addVectors(p0Ref.current, p2Ref.current).multiplyScalar(0.5);
+      p1Ref.current.y += Math.max(0.6, span * 0.14);
+
+      const evalBez = (u: number, out: THREE.Vector3) => {
+        const inv = 1 - u;
+        out.set(
+          inv * inv * p0Ref.current.x + 2 * inv * u * p1Ref.current.x + u * u * p2Ref.current.x,
+          inv * inv * p0Ref.current.y + 2 * inv * u * p1Ref.current.y + u * u * p2Ref.current.y,
+          inv * inv * p0Ref.current.z + 2 * inv * u * p1Ref.current.z + u * u * p2Ref.current.z
+        );
+      };
+      for (let i = 0; i < PREVIEW_SAMPLES; i += 2) {
+        evalBez(i / PREVIEW_SAMPLES, aRef.current);
+        evalBez(Math.min(1, (i + 1.1) / PREVIEW_SAMPLES), bRef.current);
+        attr.setXYZ(vertIdx++, aRef.current.x, aRef.current.y, aRef.current.z);
+        attr.setXYZ(vertIdx++, bRef.current.x, bRef.current.y, bRef.current.z);
+      }
     }
     attr.needsUpdate = true;
     previewLine.geometry.setDrawRange(0, vertIdx);

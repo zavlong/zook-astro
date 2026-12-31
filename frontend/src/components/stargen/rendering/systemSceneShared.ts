@@ -21,6 +21,7 @@ import type { PlanetClaimInfo } from './OrbitalStation3D';
 import type { BlackHoleTimeDilationState } from '../math/blackHolePhysics';
 import type { TransitProfile } from '../../../sim/propulsion';
 import type { ContinuousSimFrame } from '../../../sim/continuousFrame';
+import type { InterceptTrajectory } from '../../../sim/interceptTrajectory';
 import type { SynodicFrameStatus } from './synodicFrame';
 
 export type { SynodicFrameStatus };
@@ -93,6 +94,7 @@ export interface System3DOrderPreviewResult {
   label: string;
   predictedTargetAU: System3DSpaceCoord;
   isBodyIntercept: boolean;
+  arc?: InterceptTrajectory;
 }
 
 export interface System3DOrderPreview {

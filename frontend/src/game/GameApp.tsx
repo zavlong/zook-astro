@@ -22,6 +22,8 @@ import type { ContinuousSimFrame } from '../sim/continuousFrame';
 import { canFleetMoveToBody } from './sim/habitabilityRules';
 import { createInitialGameState, type CustomEmpireSetup } from './sim/initialState';
 import {
+  applyRtwpMoveOrders,
+  clearFleetRouteOnRunner,
   createGameSimRunner,
   flushContinuousSpatialToState,
   previewPendingMovesForSweep,
@@ -30,7 +32,6 @@ import {
   updateContinuous,
   type GameSimRunner,
 } from './sim/simLoop';
-import { applyMoveFleetOrder } from './sim/tickEngine';
 import type {
   GameOrder,
   GameOrderDraft,
@@ -224,38 +225,25 @@ export function GameApp() {
 
       if (state.tickMode === 'rtwp') {
         const runner = simRunnerRef.current;
-        const liveSnapshot = runner ? flushContinuousSpatialToState(runner) : null;
-        setState((prev) => {
-          const base = liveSnapshot ?? prev;
-          const clonedFleets = base.fleets.map((f) => ({
-            ...f,
-            spacePos: f.spacePos ? { ...f.spacePos } : null,
-            targetSpacePos: f.targetSpacePos ? { ...f.targetSpacePos } : null,
-            waypoints: (f.waypoints ?? []).map((w) => ({ ...w })),
-          }));
-          const draft: GameState = { ...prev, bodies: base.bodies, fleets: clonedFleets };
-          for (const fleetId of selectedFleetIds) {
-            applyMoveFleetOrder(
-              draft,
-              {
-                id: `rtwp-${Date.now()}-${fleetId}`,
-                kind: 'move_fleet',
-                factionId: player.id,
-                fleetId,
-                targetBodyId: bodyId,
-                arrivalMode: 'orbit',
-                appendWaypoint: Boolean(opts?.appendWaypoint),
-              },
-              0
-            );
-          }
-          return {
-            ...draft,
-            pendingOrders: prev.pendingOrders.filter(
-              (o) => !(o.kind === 'move_fleet' && selectedFleetIds.includes(o.fleetId))
-            ),
-          };
-        });
+        if (!runner) return;
+        const orders: Array<Extract<GameOrder, { kind: 'move_fleet' }>> = [];
+        for (const fleetId of selectedFleetIds) {
+          const fleet = state.fleets.find((f) => f.id === fleetId && f.factionId === player.id);
+          if (!fleet || !canFleetMoveToBody(fleet.shipClass, targetBody, 'orbit').allowed) continue;
+          orders.push({
+            id: `rtwp-${Date.now()}-${fleetId}`,
+            kind: 'move_fleet',
+            factionId: player.id,
+            fleetId,
+            targetBodyId: bodyId,
+            arrivalMode: 'orbit',
+            appendWaypoint: Boolean(opts?.appendWaypoint),
+          });
+        }
+        if (orders.length > 0) {
+          const next = applyRtwpMoveOrders(runner, orders);
+          setState(next);
+        }
         return;
       }
 
@@ -290,41 +278,45 @@ export function GameApp() {
       const player = state.factions.find((f) => f.isPlayer);
       if (!player) return;
 
-      if (state.tickMode === 'rtwp') {
-        const runner = simRunnerRef.current;
-        const liveSnapshot = runner ? flushContinuousSpatialToState(runner) : null;
-        setState((prev) => {
-          const base = liveSnapshot ?? prev;
-          const clonedFleets = base.fleets.map((f) => ({
-            ...f,
-            spacePos: f.spacePos ? { ...f.spacePos } : null,
-            targetSpacePos: f.targetSpacePos ? { ...f.targetSpacePos } : null,
-            waypoints: (f.waypoints ?? []).map((w) => ({ ...w })),
-          }));
-          const draft: GameState = { ...prev, bodies: base.bodies, fleets: clonedFleets };
-          for (const fleetId of selectedFleetIds) {
-            applyMoveFleetOrder(
-              draft,
-              {
-                id: `rtwp-${Date.now()}-${fleetId}`,
-                kind: 'move_fleet',
-                factionId: player.id,
-                fleetId,
-                targetBodyId: null,
-                targetSpacePos: coord,
-                arrivalMode: 'orbit',
-                appendWaypoint: Boolean(opts?.appendWaypoint),
-              },
-              0
-            );
+      // Snap near-planet open-space clicks to that planet so ships reliably enter orbit.
+      const runner = simRunnerRef.current;
+      if (runner) {
+        let nearestId: string | null = null;
+        let nearestDist = 0.045;
+        for (const [bId, bState] of runner.frame.bodies.entries()) {
+          const d = Math.hypot(bState.xAU - coord.xAU, bState.zAU - coord.zAU);
+          if (d < nearestDist) {
+            nearestDist = d;
+            nearestId = bId;
           }
-          return {
-            ...draft,
-            pendingOrders: prev.pendingOrders.filter(
-              (o) => !(o.kind === 'move_fleet' && selectedFleetIds.includes(o.fleetId))
-            ),
-          };
-        });
+        }
+        if (nearestId) {
+          handleRightClickBody(nearestId, opts);
+          return;
+        }
+      }
+
+      if (state.tickMode === 'rtwp') {
+        if (!runner) return;
+        const orders: Array<Extract<GameOrder, { kind: 'move_fleet' }>> = [];
+        for (const fleetId of selectedFleetIds) {
+          const fleet = state.fleets.find((f) => f.id === fleetId && f.factionId === player.id);
+          if (!fleet) continue;
+          orders.push({
+            id: `rtwp-${Date.now()}-${fleetId}`,
+            kind: 'move_fleet',
+            factionId: player.id,
+            fleetId,
+            targetBodyId: null,
+            targetSpacePos: coord,
+            arrivalMode: 'orbit',
+            appendWaypoint: Boolean(opts?.appendWaypoint),
+          });
+        }
+        if (orders.length > 0) {
+          const next = applyRtwpMoveOrders(runner, orders);
+          setState(next);
+        }
         return;
       }
 
@@ -345,6 +337,11 @@ export function GameApp() {
   );
 
   const handleClearFleetRoute = useCallback((fleetId: string) => {
+    const runner = simRunnerRef.current;
+    if (runner) {
+      setState(clearFleetRouteOnRunner(runner, fleetId));
+      return;
+    }
     setState((prev) => ({
       ...prev,
       pendingOrders: prev.pendingOrders.filter(

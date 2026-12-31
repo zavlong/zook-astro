@@ -15,6 +15,7 @@ import * as THREE from 'three';
 import { auPointToScene, scenePointToAU, type System3DBlueprint } from '../generation/system3DLayoutGen';
 import { sampleOrbitalSpiralStepAU } from '../../../game/sim/fleetTransit';
 import type { ContinuousSimFrame } from '../../../sim/continuousFrame';
+import { sampleInterceptTrajectory } from '../../../sim/interceptTrajectory';
 import { advanceDummyPlanetCoord, sampleTransitMotion } from '../../../sim/propulsion';
 import {
   type CameraRelativeResult,
@@ -296,7 +297,34 @@ const ShipNode3D: React.FC<{
           shipRelY = shipWorldY - camW.y;
           shipRelZ = shipWorldZ - camW.z;
 
-          if (targetW) {
+          if (liveShip.interceptArc) {
+            // Exact 1:1 match: predicted dashed arc literally samples [uNow .. 1] of the ship's flight curve.
+            const arc = liveShip.interceptArc;
+            const uNow = liveShip.interceptU ?? 0;
+            const remSpan = Math.max(1e-4, 1 - uNow);
+            const endY = targetW ? targetW.y - camW.y : shipRelY;
+            for (let i = 0; i < ARC_SAMPLES; i++) {
+              const f0 = i / ARC_SAMPLES;
+              const f1 = Math.min(1, (i + 0.62) / ARC_SAMPLES);
+              const u0 = uNow + remSpan * f0;
+              const u1 = uNow + remSpan * f1;
+              const pA = sampleInterceptTrajectory(arc, u0);
+              const pB = sampleInterceptTrajectory(arc, u1);
+              const [px0, pz0] = auPointToScene(pA.xAU, pA.zAU, blueprint);
+              const [px1, pz1] = auPointToScene(pB.xAU, pB.zAU, blueprint);
+              const py0 = shipRelY + (endY - shipRelY) * f0;
+              const py1 = shipRelY + (endY - shipRelY) * f1;
+              attr.setXYZ(predVerts++, starWLocal.x + px0 - camW.x, py0, starWLocal.z + pz0 - camW.z);
+              attr.setXYZ(predVerts++, starWLocal.x + px1 - camW.x, py1, starWLocal.z + pz1 - camW.z);
+            }
+            const midPt = sampleInterceptTrajectory(arc, uNow + remSpan * 0.5);
+            const [mx, mz] = auPointToScene(midPt.xAU, midPt.zAU, blueprint);
+            etaMidRel = new THREE.Vector3(
+              starWLocal.x + mx - camW.x,
+              shipRelY + (endY - shipRelY) * 0.5,
+              starWLocal.z + mz - camW.z
+            );
+          } else if (targetW) {
             const tRel = computeCameraRelativeF64(targetW, camW, tmpTargetRel.current);
             // Dashed polar orbital spiral from live ship AU -> live target AU
             const targetAU = scenePointToAU(targetW.x - starWLocal.x, targetW.z - starWLocal.z, blueprint);
@@ -449,8 +477,11 @@ const ShipNode3D: React.FC<{
         predictedLine.visible = false;
         grp.position.set(oRel.dx, oRel.dy, oRel.dz);
       }
-    } else if (!ship.originBodyKey || (continuousFrameRef && liveShip && !liveShip.inTransit && ship.targetBodyKey)) {
-      // Staged in open space (or 1-frame post-arrival transition before React commits):
+    } else if (
+      !ship.originBodyKey &&
+      !(continuousFrameRef && liveShip?.originBodyId && ship.targetBodyKey)
+    ) {
+      // Truly staged in open space (never intercepts or replaces planet orbiting):
       // orient along live blended velocity vector and draw a short dashed forward drift arc when selected.
       if (plumeGroupRef.current) plumeGroupRef.current.visible = false;
       const drawForwardDrift = (cxAU: number, czAU: number) => {
@@ -499,24 +530,29 @@ const ShipNode3D: React.FC<{
         drawForwardDrift(sx, sz);
       }
     } else {
-      // Orbiting a host planet: advance continuously with simulation time (frozen when paused in WEGO)
+      // Orbiting a host planet (including the 1-2 frames right after arrival before React reconciles).
+      const dockedBodyKey =
+        ship.originBodyKey ?? (liveShip?.originBodyId && ship.targetBodyKey ? ship.targetBodyKey : null);
+      const hostW = (dockedBodyKey ? originStore.getBodyWorldPos(dockedBodyKey) : null) ?? originW;
+      const hRel = computeCameraRelativeF64(hostW, camW, tmpOriginRel.current);
       predictedLine.visible = false;
+      if (plumeGroupRef.current) plumeGroupRef.current.visible = false;
       const slotFrac = ship.slotIndex / Math.max(1, ship.slotCount);
       const simMonths = (simTimeRef?.current ?? 0) * 12;
       const angle = slotFrac * Math.PI * 2 + 1.1 + simMonths * 1.8;
       const ox = Math.cos(angle) * shipOrbitR;
       const oz = Math.sin(angle) * shipOrbitR;
       const oy = Math.sin(angle) * shipOrbitR * Math.sin(ORBIT_TILT_RAD) * (ship.slotIndex % 2 === 0 ? 1 : -1);
-      grp.position.set(oRel.dx + ox, oRel.dy + oy, oRel.dz + oz);
+      grp.position.set(hRel.dx + ox, hRel.dy + oy, hRel.dz + oz);
       nextPos.current.set(
         grp.position.x - Math.sin(angle),
         grp.position.y + Math.cos(angle) * Math.sin(ORBIT_TILT_RAD) * (ship.slotIndex % 2 === 0 ? 1 : -1),
         grp.position.z + Math.cos(angle)
       );
       grp.lookAt(nextPos.current);
-      shipWorldX = originW.x + ox;
-      shipWorldY = originW.y + oy;
-      shipWorldZ = originW.z + oz;
+      shipWorldX = hostW.x + ox;
+      shipWorldY = hostW.y + oy;
+      shipWorldZ = hostW.z + oz;
     }
 
     // Dashed past trajectory breadcrumb wake (WebGPU-safe LineSegments).

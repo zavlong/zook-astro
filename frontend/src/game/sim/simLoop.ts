@@ -1,15 +1,14 @@
 /**
  * Zook Astro: Early Space Age — Continuous Spatial Simulation Loop & Turn Runner
  *
- * Strictly separates:
- * - `updateContinuous(runner, simTimeMonths, dtMonths)`: authoritative continuous
- *   spatial clock for EVERYTHING — epoch-anchored analytic planet/moon orbits,
- *   continuous ship motion under blended solar + planetary SOI gravity, instant
- *   mid-month arrivals & waypoint chaining, persistent past trails, day clock,
- *   and radial broadphase + swept CPA CCD. Zero React re-renders, zero economy/AI.
- * - `stepTurn(runner, turnIndex)`: fixed-cadence strategic monthly tick (economy,
- *   depletion, population/money growth, construction, skirmishes, diplomacy, AI)
- *   with `skipSpatialStep: true` so monthly ticks NEVER reset or jump positions.
+ * - Planets & moons evaluate from immutable epoch angles (`epochTheta0 + omega * simTimeMonths`).
+ * - Transiting ships follow an exact C1 cubic Hermite `InterceptTrajectory` shared 1:1 with
+ *   the renderer (`SystemShips3D.tsx` & `SystemOrderPreview3D.tsx`), eliminating pure-pursuit
+ *   oscillation around fast inner planets like Mercury.
+ * - `applyRtwpMoveOrders` & `clearFleetRouteOnRunner` update the runner synchronously so orders
+ *   are never lost across RTwP ticks or WEGO sweeps.
+ * - `previewPendingMovesForSweep` strips applied `move_fleet` orders from `pendingOrders` so
+ *   `stepTurn` never double-applies moves or wipes chained waypoints.
  */
 
 import { clamp } from '../../core/math/mathUtils';
@@ -25,6 +24,12 @@ import type {
   ContinuousSimFrame,
 } from '../../sim/continuousFrame';
 import {
+  sampleInterceptTrajectory,
+  solveFixedPointTransfer,
+  solveInterceptTrajectory,
+  type InterceptTrajectory,
+} from '../../sim/interceptTrajectory';
+import {
   advanceBlendedOrbitalCoord,
   computeBlendedOrbitalVelocityMs,
   computePlanetSoiRadiusAU,
@@ -35,7 +40,6 @@ import {
 import {
   computeDynamicShipSpeed,
   computeFleetTransitProfile,
-  getBodyCoordsAU,
   getFleetPositionAU,
   getPrimaryStarMassSolar,
   isFleetInTransit,
@@ -49,7 +53,6 @@ const DEFAULT_SHIP_RADIUS_AU = 0.008;
 const DEFAULT_PLANET_RADIUS_AU = 0.018;
 const DEFAULT_MOON_RADIUS_AU = 0.009;
 const DEFAULT_DUMMY_RADIUS_AU = 0.012;
-const ARRIVAL_EPS_AU = 0.005;
 const TRAIL_MIN_STEP_AU = 0.015;
 const MAX_TRAIL_POINTS = 120;
 
@@ -59,7 +62,6 @@ export interface BakedBodyTrack {
   parentId: string | null;
   orbitAU: number;
   moonOffsetAU: number;
-  /** Immutable epoch angle at month 0 so `theta = epochTheta0 + omega * simTimeMonths` never drifts. */
   epochTheta0: number;
   omega: number;
   radiusAU: number;
@@ -74,7 +76,6 @@ export interface BakedShipTrack {
   factionId: string;
   shipClass: FleetUnit['shipClass'];
   inTransit: boolean;
-  /** Live continuous ecliptic coordinate (authoritative across turns). */
   xAU: number;
   zAU: number;
   originBodyId: string | null;
@@ -84,6 +85,7 @@ export interface BakedShipTrack {
   effectiveSpeedAU: number;
   transitStartMonth: number;
   estTotalMonths: number;
+  interceptArc: InterceptTrajectory | null;
   transitProfile: FleetTransitProfileData | null;
   radiusAU: number;
 }
@@ -114,6 +116,27 @@ function getBodyRadiusAU(body: WorldBody): number {
   const base = body.kind === 'moon' ? DEFAULT_MOON_RADIUS_AU : DEFAULT_PLANET_RADIUS_AU;
   const scaled = body.radiusEarth ? Math.max(0.004, Math.min(0.045, body.radiusEarth * 0.008)) : base;
   return Math.max(base * 0.5, scaled);
+}
+
+export function evalBodyPosAtTime(
+  bodyTrackMap: Map<string, BakedBodyTrack>,
+  bodyId: string,
+  tMonths: number
+): SpaceCoord {
+  const bt = bodyTrackMap.get(bodyId);
+  if (!bt) return { xAU: 0, zAU: 0 };
+  const theta = bt.epochTheta0 + bt.omega * tMonths;
+  if (bt.parentId) {
+    const p = evalBodyPosAtTime(bodyTrackMap, bt.parentId, tMonths);
+    return {
+      xAU: p.xAU + Math.cos(theta) * bt.moonOffsetAU,
+      zAU: p.zAU + Math.sin(theta) * bt.moonOffsetAU,
+    };
+  }
+  return {
+    xAU: Math.cos(theta) * bt.orbitAU,
+    zAU: Math.sin(theta) * bt.orbitAU,
+  };
 }
 
 function bakeBodyTracks(
@@ -172,9 +195,44 @@ function bakeBodyTracks(
   return { bodyTracks, bodyTrackMap };
 }
 
+function solveArcForLeg(
+  bodyTrackMap: Map<string, BakedBodyTrack>,
+  originAU: SpaceCoord,
+  startTimeMonths: number,
+  speedAUPerMonth: number,
+  targetBodyId: string | null,
+  targetSpacePos: SpaceCoord | null,
+  starMassSolar: number,
+  v0AU?: SpaceCoord
+): InterceptTrajectory | null {
+  if (targetBodyId) {
+    return solveInterceptTrajectory(
+      originAU,
+      startTimeMonths,
+      speedAUPerMonth,
+      (t) => evalBodyPosAtTime(bodyTrackMap, targetBodyId, t),
+      { starMassSolar, v0AU }
+    );
+  }
+  if (targetSpacePos) {
+    return solveFixedPointTransfer(originAU, targetSpacePos, startTimeMonths, speedAUPerMonth, {
+      starMassSolar,
+      v0AU,
+    });
+  }
+  return null;
+}
+
+function sameSpaceCoord(a: SpaceCoord | null, b: SpaceCoord | null): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return Math.hypot(a.xAU - b.xAU, a.zAU - b.zAU) < 0.01;
+}
+
 function buildShipTrack(
   fl: FleetUnit,
   state: GameState,
+  bodyTrackMap: Map<string, BakedBodyTrack>,
   starMassSolar: number,
   simTimeMonths: number,
   existing?: BakedShipTrack,
@@ -184,74 +242,81 @@ function buildShipTrack(
   const design = fl.designId ? state.shipDesigns.find((d) => d.id === fl.designId) : undefined;
   const bodyMap = new Map(state.bodies.map((b) => [b.id, b]));
   const stateInTransit = isFleetInTransit(fl);
-  const keepExisting = Boolean(
+  const flTargetBodyId = fl.targetBodyId ?? null;
+  const flTargetSpace = fl.targetSpacePos ? { xAU: fl.targetSpacePos.xAU, zAU: fl.targetSpacePos.zAU } : null;
+
+  // Always honor explicit destination/waypoint changes from `fl` so redirects,
+  // route clears, and Shift+Right-click waypoints are NEVER overwritten!
+  const sameDestination = Boolean(
     preserveContinuous &&
       existing &&
-      (existing.inTransit === stateInTransit || (!stateInTransit && existing.inTransit))
+      existing.inTransit === stateInTransit &&
+      existing.targetBodyId === flTargetBodyId &&
+      sameSpaceCoord(existing.targetSpacePos, flTargetSpace)
   );
 
-  // If a previously idle ship received a new WEGO order during advanceMonth, pick up the order.
-  const gotNewOrder = Boolean(preserveContinuous && existing && !existing.inTransit && stateInTransit);
-
-  const inTransit = gotNewOrder ? stateInTransit : keepExisting ? existing!.inTransit : stateInTransit;
-  const originBodyId = gotNewOrder
-    ? null
-    : keepExisting
-      ? existing!.originBodyId
-      : inTransit
-        ? null
-        : fl.bodyId;
-  const targetBodyId = gotNewOrder
-    ? fl.targetBodyId ?? null
-    : keepExisting
-      ? existing!.targetBodyId
-      : fl.targetBodyId ?? null;
-  const targetSpacePos = gotNewOrder
-    ? fl.targetSpacePos
-      ? { ...fl.targetSpacePos }
-      : null
-    : keepExisting
-      ? existing!.targetSpacePos
-        ? { ...existing!.targetSpacePos }
-        : null
-      : fl.targetSpacePos
-        ? { ...fl.targetSpacePos }
-        : null;
-  const waypoints = gotNewOrder
-    ? (fl.waypoints ?? []).map((w) => ({ ...w }))
-    : keepExisting
-      ? existing!.waypoints.map((w) => ({ ...w }))
-      : (fl.waypoints ?? []).map((w) => ({ ...w }));
+  const inTransit = stateInTransit;
+  const originBodyId = inTransit ? null : fl.bodyId;
+  const targetBodyId = inTransit ? flTargetBodyId : null;
+  const targetSpacePos = inTransit ? flTargetSpace : null;
+  const waypoints = (fl.waypoints ?? []).map((w) => ({ ...w }));
 
   const basePos = getFleetPositionAU(fl, state.bodies);
-  const xAU = keepExisting ? existing!.xAU : gotNewOrder && existing ? existing.xAU : basePos.xAU;
-  const zAU = keepExisting ? existing!.zAU : gotNewOrder && existing ? existing.zAU : basePos.zAU;
+  // Preserve exact continuous coordinate when `preserveContinuous` is active (zero teleport).
+  const xAU = preserveContinuous && existing ? existing.xAU : basePos.xAU;
+  const zAU = preserveContinuous && existing ? existing.zAU : basePos.zAU;
 
   const targetBody = targetBodyId ? bodyMap.get(targetBodyId) ?? null : null;
-  const speedInfo = computeDynamicShipSpeed(fl, faction, state.bodies, { targetBody });
-  const effectiveSpeedAU = speedInfo.effectiveSpeedAU;
+  const effectiveSpeedAU = computeDynamicShipSpeed(fl, faction, state.bodies, { targetBody }).effectiveSpeedAU;
 
+  let interceptArc: InterceptTrajectory | null = null;
   let transitProfile: FleetTransitProfileData | null = null;
-  let estTotalMonths = 1;
   let transitStartMonth = fl.transitStartMonth ?? simTimeMonths;
+  let estTotalMonths = 1;
+
   if (inTransit) {
-    if (keepExisting && existing!.transitProfile && !gotNewOrder) {
-      transitProfile = existing!.transitProfile;
-      estTotalMonths = existing!.estTotalMonths;
-      transitStartMonth = existing!.transitStartMonth;
+    const speedDrift =
+      existing && existing.effectiveSpeedAU > 0
+        ? Math.abs(effectiveSpeedAU - existing.effectiveSpeedAU) / existing.effectiveSpeedAU
+        : 1;
+    if (sameDestination && existing?.interceptArc && speedDrift <= 0.02) {
+      interceptArc = existing.interceptArc;
+      transitProfile = existing.transitProfile;
+      transitStartMonth = interceptArc.startTimeMonths;
+      estTotalMonths = interceptArc.durationMonths;
     } else {
-      const targetAU = targetBody
-        ? getBodyCoordsAU(targetBody, state.bodies)
-        : targetSpacePos ?? { xAU, zAU };
-      const remDistAU = Math.max(0.001, Math.hypot(targetAU.xAU - xAU, targetAU.zAU - zAU));
-      transitProfile = computeFleetTransitProfile(fl, remDistAU, faction, state.bodies, {
-        design,
-        originAU: { xAU, zAU },
-        targetAU,
+      let initVel: SpaceCoord | undefined;
+      if (existing?.interceptArc) {
+        const prevU = clamp(
+          (simTimeMonths - existing.interceptArc.startTimeMonths) /
+            Math.max(1e-4, existing.interceptArc.durationMonths),
+          0,
+          1
+        );
+        const pt = sampleInterceptTrajectory(existing.interceptArc, prevU);
+        initVel = { xAU: pt.vxAU, zAU: pt.vzAU };
+      }
+      interceptArc = solveArcForLeg(
+        bodyTrackMap,
+        { xAU, zAU },
+        simTimeMonths,
+        effectiveSpeedAU,
+        targetBodyId,
+        targetSpacePos,
         starMassSolar,
-      });
-      estTotalMonths = Math.max(1, remDistAU / Math.max(0.08, effectiveSpeedAU));
-      transitStartMonth = gotNewOrder ? simTimeMonths : (fl.transitStartMonth ?? simTimeMonths);
+        initVel
+      );
+      if (interceptArc) {
+        transitStartMonth = interceptArc.startTimeMonths;
+        estTotalMonths = interceptArc.durationMonths;
+        transitProfile = computeFleetTransitProfile(
+          fl,
+          Math.max(0.001, interceptArc.arcLengthAU),
+          faction,
+          state.bodies,
+          { design, originAU: interceptArc.p0, targetAU: interceptArc.p1, starMassSolar }
+        );
+      }
     }
   }
 
@@ -269,6 +334,7 @@ function buildShipTrack(
     effectiveSpeedAU,
     transitStartMonth,
     estTotalMonths,
+    interceptArc,
     transitProfile,
     radiusAU: DEFAULT_SHIP_RADIUS_AU,
   };
@@ -310,10 +376,7 @@ function evaluateBodyTracks(
   }
 }
 
-function updatePlanetGravityList(
-  runner: GameSimRunner,
-  usePrev: boolean
-): PlanetGravityBody[] {
+function updatePlanetGravityList(runner: GameSimRunner, usePrev: boolean): PlanetGravityBody[] {
   const list = runner.planetGravityScratch;
   const bodiesMap = runner.frame.bodies;
   let idx = 0;
@@ -397,7 +460,6 @@ function integrateShips(
   const bodiesMap = runner.frame.bodies;
   const shipsMap = runner.frame.ships;
   const bodyById = new Map(runner.state.bodies.map((b) => [b.id, b]));
-  // Use prev-frame planet coords when advancing by `dtMonths` so planets are not double-rotated.
   const prevPlanets = updatePlanetGravityList(runner, dtMonths > 0);
   const prevNow = new Map<string, { prevX: number; prevZ: number; nowX: number; nowZ: number }>();
   let arrivalsCount = 0;
@@ -411,38 +473,31 @@ function integrateShips(
     let phase: ContinuousShipPhase = 'orbit';
     let plumeOn = false;
     let flipped = false;
+    let interceptU: number | undefined;
 
     if (tr.inTransit) {
-      if (dtMonths > 0 && tr.targetSpacePos) {
-        const advT = advanceBlendedOrbitalCoord(
+      if (!tr.interceptArc) {
+        tr.interceptArc = solveArcForLeg(
+          runner.bodyTrackMap,
+          { xAU: tr.xAU, zAU: tr.zAU },
+          simTimeMonths,
+          tr.effectiveSpeedAU,
+          tr.targetBodyId,
           tr.targetSpacePos,
-          dtMonths,
-          prevPlanets,
           runner.starMassSolar
         );
-        tr.targetSpacePos.xAU = advT.xAU;
-        tr.targetSpacePos.zAU = advT.zAU;
+        if (tr.interceptArc) {
+          tr.transitStartMonth = tr.interceptArc.startTimeMonths;
+          tr.estTotalMonths = tr.interceptArc.durationMonths;
+        }
       }
 
-      const targetBodyState = tr.targetBodyId ? bodiesMap.get(tr.targetBodyId) : undefined;
-      const tx = targetBodyState ? targetBodyState.xAU : tr.targetSpacePos?.xAU ?? tr.xAU;
-      const tz = targetBodyState ? targetBodyState.zAU : tr.targetSpacePos?.zAU ?? tr.zAU;
-
-      if (dtMonths > 0) {
-        const drifted = advanceBlendedOrbitalCoord(
-          { xAU: tr.xAU, zAU: tr.zAU },
-          dtMonths,
-          prevPlanets,
-          runner.starMassSolar
-        );
-        const dx = tx - drifted.xAU;
-        const dz = tz - drifted.zAU;
-        const dist = Math.hypot(dx, dz);
-        const stepAU = tr.effectiveSpeedAU * dtMonths;
-
-        if (dist <= stepAU + ARRIVAL_EPS_AU) {
-          tr.xAU = tx;
-          tr.zAU = tz;
+      const arc = tr.interceptArc;
+      if (arc) {
+        const rawU = (simTimeMonths - arc.startTimeMonths) / Math.max(1e-4, arc.durationMonths);
+        if (rawU >= 1.0) {
+          tr.xAU = arc.p1.xAU;
+          tr.zAU = arc.p1.zAU;
           arrivalsCount++;
           if (tr.targetBodyId) {
             tr.originBodyId = tr.targetBodyId;
@@ -452,62 +507,60 @@ function integrateShips(
             tr.targetSpacePos = null;
           }
           tr.inTransit = false;
+          tr.interceptArc = null;
           tr.transitProfile = null;
 
-          // Instant continuous waypoint chaining on the exact arrival day
+          // Immediately chain to the next queued waypoint on the exact arrival day.
           while (tr.waypoints.length > 0) {
             const nextWp = tr.waypoints.shift()!;
             if (nextWp.kind === 'body') {
               if (nextWp.bodyId === tr.originBodyId) continue;
               const nextBody = bodyById.get(nextWp.bodyId);
               if (!nextBody || !canFleetMoveToBody(tr.shipClass, nextBody, 'orbit').allowed) continue;
-              const nextBS = bodiesMap.get(nextWp.bodyId);
               tr.originBodyId = null;
               tr.targetBodyId = nextWp.bodyId;
               tr.targetSpacePos = null;
               tr.inTransit = true;
-              tr.transitStartMonth = simTimeMonths;
-              const remD = nextBS ? Math.hypot(nextBS.xAU - tr.xAU, nextBS.zAU - tr.zAU) : 1;
-              tr.estTotalMonths = Math.max(0.1, remD / Math.max(0.08, tr.effectiveSpeedAU));
-              break;
             } else {
               if (Math.hypot(nextWp.xAU - tr.xAU, nextWp.zAU - tr.zAU) < 0.03) continue;
               tr.originBodyId = null;
               tr.targetBodyId = null;
               tr.targetSpacePos = { xAU: nextWp.xAU, zAU: nextWp.zAU };
               tr.inTransit = true;
-              tr.transitStartMonth = simTimeMonths;
-              const remD = Math.hypot(nextWp.xAU - tr.xAU, nextWp.zAU - tr.zAU);
-              tr.estTotalMonths = Math.max(0.1, remD / Math.max(0.08, tr.effectiveSpeedAU));
-              break;
             }
+            tr.interceptArc = solveArcForLeg(
+              runner.bodyTrackMap,
+              { xAU: tr.xAU, zAU: tr.zAU },
+              simTimeMonths,
+              tr.effectiveSpeedAU,
+              tr.targetBodyId,
+              tr.targetSpacePos,
+              runner.starMassSolar
+            );
+            if (tr.interceptArc) {
+              tr.transitStartMonth = tr.interceptArc.startTimeMonths;
+              tr.estTotalMonths = tr.interceptArc.durationMonths;
+              interceptU = 0;
+            }
+            break;
           }
         } else {
-          const ratio = stepAU / dist;
-          tr.xAU = drifted.xAU + dx * ratio;
-          tr.zAU = drifted.zAU + dz * ratio;
-        }
-        vxAU = (tr.xAU - oldX) / Math.max(1e-6, dtMonths);
-        vzAU = (tr.zAU - oldZ) / Math.max(1e-6, dtMonths);
-      } else {
-        const dx = tx - tr.xAU;
-        const dz = tz - tr.zAU;
-        const d = Math.hypot(dx, dz);
-        if (d > 1e-6) {
-          vxAU = dx / d;
-          vzAU = dz / d;
-        }
-      }
+          const uClamped = clamp(rawU, 0, 1);
+          const pt = sampleInterceptTrajectory(arc, uClamped);
+          tr.xAU = pt.xAU;
+          tr.zAU = pt.zAU;
+          vxAU = pt.vxAU;
+          vzAU = pt.vzAU;
+          interceptU = uClamped;
 
-      if (tr.inTransit) {
-        const sampleU = clamp((simTimeMonths - tr.transitStartMonth) / Math.max(0.05, tr.estTotalMonths), 0, 1);
-        const tp = tr.transitProfile;
-        const motion = tp
-          ? sampleTransitMotion(tp.profile, sampleU, tp.distanceM, tp.accelMs2, tp.brakeAccelMs2)
-          : null;
-        phase = motion ? motion.phase : 'burn';
-        plumeOn = motion ? motion.plumeOn : true;
-        flipped = motion ? motion.flipped : false;
+          const tp = tr.transitProfile;
+          const motion = tp
+            ? sampleTransitMotion(tp.profile, uClamped, tp.distanceM, tp.accelMs2, tp.brakeAccelMs2)
+            : null;
+          phase = motion ? motion.phase : 'burn';
+          plumeOn = motion ? motion.plumeOn : true;
+          flipped = motion ? motion.flipped : false;
+        }
       }
     } else if (!tr.originBodyId) {
       if (dtMonths > 0) {
@@ -520,9 +573,6 @@ function integrateShips(
         tr.xAU = adv.xAU;
         tr.zAU = adv.zAU;
       }
-      // Orientation computed cleanly in the live-planet pass below so `prevPlanets` is never clobbered.
-      vxAU = 0;
-      vzAU = 0;
     } else {
       const host = bodiesMap.get(tr.originBodyId);
       if (host) {
@@ -557,8 +607,11 @@ function integrateShips(
       entry.plumeOn = plumeOn;
       entry.flipped = flipped;
     }
-    entry.targetSpaceXAU = tr.targetSpacePos?.xAU;
-    entry.targetSpaceZAU = tr.targetSpacePos?.zAU;
+    entry.originBodyId = tr.originBodyId;
+    entry.interceptArc = tr.inTransit ? tr.interceptArc : null;
+    entry.interceptU = tr.inTransit ? interceptU : undefined;
+    entry.targetSpaceXAU = tr.inTransit && tr.interceptArc ? tr.interceptArc.p1.xAU : tr.targetSpacePos?.xAU;
+    entry.targetSpaceZAU = tr.inTransit && tr.interceptArc ? tr.interceptArc.p1.zAU : tr.targetSpacePos?.zAU;
 
     const appendTrail = (dtMonths > 0 || resetPrev) && (tr.inTransit || !tr.originBodyId);
     entry.trailAU = recordTrailPoint(runner.shipTrails, tr.id, tr.xAU, tr.zAU, appendTrail);
@@ -599,7 +652,7 @@ export function createGameSimRunner(initialState: GameState): GameSimRunner {
   const starMassSolar = getPrimaryStarMassSolar(initialState);
   const { bodyTracks, bodyTrackMap } = bakeBodyTracks(initialState, starMassSolar);
   const shipTracks = initialState.fleets.map((fl) =>
-    buildShipTrack(fl, initialState, starMassSolar, initialState.month)
+    buildShipTrack(fl, initialState, bodyTrackMap, starMassSolar, initialState.month)
   );
   const frame: ContinuousSimFrame = {
     simTimeMonths: initialState.month,
@@ -652,7 +705,7 @@ export function syncRunnerState(
   runner.bodyTracks = bodyTracks;
   runner.bodyTrackMap = bodyTrackMap;
   runner.shipTracks = nextState.fleets.map((fl) =>
-    buildShipTrack(fl, nextState, runner.starMassSolar, simTimeMonths, prevTracks.get(fl.id), preserve)
+    buildShipTrack(fl, nextState, bodyTrackMap, runner.starMassSolar, simTimeMonths, prevTracks.get(fl.id), preserve)
   );
 
   const activeBodyIds = new Set(bodyTracks.map((b) => b.id));
@@ -677,16 +730,8 @@ export function syncRunnerState(
   stampFrameClock(runner.frame, nextState.startYear, simTimeMonths);
   evaluateBodyTracks(runner, simTimeMonths, true);
   integrateShips(runner, simTimeMonths, 0, true);
-  for (const tr of runner.shipTracks) {
-    if (tr.inTransit && tr.targetSpacePos) {
-      runner.dummyPrevMap.set(tr.id, { xAU: tr.targetSpacePos.xAU, zAU: tr.targetSpacePos.zAU });
-    }
-  }
 }
 
-/**
- * Snapshots exact live continuous planet angles & ship coordinates back into a GameState clone.
- */
 export function flushContinuousSpatialToState(runner: GameSimRunner): GameState {
   const simT = runner.frame.simTimeMonths;
   const twoPi = Math.PI * 2;
@@ -696,7 +741,7 @@ export function flushContinuousSpatialToState(runner: GameSimRunner): GameState 
     bodies: runner.state.bodies.map((b) => {
       const bt = runner.bodyTrackMap.get(b.id);
       if (!bt) return b;
-      const angle = ((bt.epochTheta0 + bt.omega * simT) % twoPi + twoPi) % twoPi;
+      const angle = (((bt.epochTheta0 + bt.omega * simT) % twoPi) + twoPi) % twoPi;
       return { ...b, orbitAngleRad: angle };
     }),
     fleets: runner.state.fleets.map((fl) => {
@@ -711,15 +756,59 @@ export function flushContinuousSpatialToState(runner: GameSimRunner): GameState 
         waypoints: tr.waypoints.map((w) => ({ ...w })),
         departTickFrac: undefined,
         transitStartMonth: tr.inTransit ? tr.transitStartMonth : undefined,
-        transitTotalMonths: tr.inTransit ? Math.max(0.1, tr.estTotalMonths) : undefined,
+        transitTotalMonths: tr.inTransit ? Math.max(0.05, tr.estTotalMonths) : undefined,
       };
     }),
   };
 }
 
 /**
- * Previews queued WEGO `move_fleet` orders on a shallow draft before the 480ms sweep
- * so newly ordered ships glide continuously across the sweep with zero teleport.
+ * Synchronously applies RTwP `move_fleet` orders directly onto `runner` (zero async race with `stepTurn`).
+ */
+export function applyRtwpMoveOrders(
+  runner: GameSimRunner,
+  orders: Array<Extract<GameOrder, { kind: 'move_fleet' }>>
+): GameState {
+  const flushed = flushContinuousSpatialToState(runner);
+  const fleetIds = new Set(orders.map((o) => o.fleetId));
+  const draft: GameState = {
+    ...flushed,
+    fleets: flushed.fleets.map((f) => ({
+      ...f,
+      spacePos: f.spacePos ? { ...f.spacePos } : null,
+      targetSpacePos: f.targetSpacePos ? { ...f.targetSpacePos } : null,
+      waypoints: (f.waypoints ?? []).map((w) => ({ ...w })),
+    })),
+    pendingOrders: flushed.pendingOrders.filter(
+      (o) => !(o.kind === 'move_fleet' && fleetIds.has(o.fleetId))
+    ),
+  };
+  for (const order of orders) {
+    applyMoveFleetOrder(draft, order, 0);
+  }
+  syncRunnerState(runner, draft, { simTimeMonths: runner.frame.simTimeMonths, preserveContinuous: true });
+  return draft;
+}
+
+/**
+ * Synchronously clears queued moves and waypoints for a fleet directly on `runner`.
+ */
+export function clearFleetRouteOnRunner(runner: GameSimRunner, fleetId: string): GameState {
+  const flushed = flushContinuousSpatialToState(runner);
+  const next: GameState = {
+    ...flushed,
+    pendingOrders: flushed.pendingOrders.filter(
+      (o) => !(o.kind === 'move_fleet' && o.fleetId === fleetId)
+    ),
+    fleets: flushed.fleets.map((f) => (f.id === fleetId ? { ...f, waypoints: [] } : f)),
+  };
+  syncRunnerState(runner, next, { simTimeMonths: runner.frame.simTimeMonths, preserveContinuous: true });
+  return next;
+}
+
+/**
+ * Applies queued WEGO `move_fleet` orders right before the 480ms sweep and strips them
+ * from `runner.state.pendingOrders` so `stepTurn` never double-applies them or wipes waypoints.
  */
 export function previewPendingMovesForSweep(runner: GameSimRunner): void {
   const moveOrders = runner.state.pendingOrders.filter(
@@ -736,21 +825,12 @@ export function previewPendingMovesForSweep(runner: GameSimRunner): void {
       targetSpacePos: f.targetSpacePos ? { ...f.targetSpacePos } : null,
       waypoints: (f.waypoints ?? []).map((w) => ({ ...w })),
     })),
+    pendingOrders: flushed.pendingOrders.filter((o) => o.kind !== 'move_fleet'),
   };
   for (const order of moveOrders) {
     applyMoveFleetOrder(draft, order, 0);
   }
-  const prevTracks = new Map(runner.shipTracks.map((t) => [t.id, t]));
-  runner.shipTracks = draft.fleets.map((fl) =>
-    buildShipTrack(fl, draft, runner.starMassSolar, runner.frame.simTimeMonths, prevTracks.get(fl.id), true)
-  );
-  integrateShips(runner, runner.frame.simTimeMonths, 0, true);
-  runner.dummyPrevMap.clear();
-  for (const tr of runner.shipTracks) {
-    if (tr.inTransit && tr.targetSpacePos) {
-      runner.dummyPrevMap.set(tr.id, { xAU: tr.targetSpacePos.xAU, zAU: tr.targetSpacePos.zAU });
-    }
-  }
+  syncRunnerState(runner, draft, { simTimeMonths: runner.frame.simTimeMonths, preserveContinuous: true });
 }
 
 export function updateContinuous(
@@ -788,17 +868,18 @@ export function updateContinuous(
     const pn = prevNow.get(tr.id);
     if (!pn) continue;
     let targetId: string | null = tr.targetBodyId;
-    if (tr.inTransit && !tr.targetBodyId && tr.targetSpacePos) {
+    if (tr.inTransit && !tr.targetBodyId && tr.interceptArc) {
       const dummyId = `dummy:${tr.id}`;
-      const prevDummy = runner.dummyPrevMap.get(tr.id) ?? tr.targetSpacePos;
+      const p1 = tr.interceptArc.p1;
+      const prevDummy = runner.dummyPrevMap.get(tr.id) ?? p1;
       colliders.push({
         id: dummyId,
         kind: 'dummy',
         posPrev: { x: prevDummy.xAU, y: 0, z: prevDummy.zAU },
-        posNow: { x: tr.targetSpacePos.xAU, y: 0, z: tr.targetSpacePos.zAU },
+        posNow: { x: p1.xAU, y: 0, z: p1.zAU },
         radius: DEFAULT_DUMMY_RADIUS_AU,
       });
-      runner.dummyPrevMap.set(tr.id, { xAU: tr.targetSpacePos.xAU, zAU: tr.targetSpacePos.zAU });
+      runner.dummyPrevMap.set(tr.id, { xAU: p1.xAU, zAU: p1.zAU });
       targetId = dummyId;
     }
     colliders.push({
@@ -827,15 +908,11 @@ export function updateContinuous(
   };
 }
 
-/**
- * Strategic monthly tick: flushes exact continuous coordinates into GameState,
- * advances economy/colonies/construction/AI/diplomacy/skirmishes with `skipSpatialStep: true`,
- * and re-syncs tracks while preserving EVERY ship's live `(xAU, zAU)` (zero jump).
- */
 export function stepTurn(runner: GameSimRunner, turnIndex?: number): GameState {
   const synced = flushContinuousSpatialToState(runner);
   const nextState = advanceMonth(synced, { skipSpatialStep: true });
-  const keepTime = turnIndex !== undefined ? Math.max(runner.frame.simTimeMonths, turnIndex) : runner.frame.simTimeMonths;
+  const keepTime =
+    turnIndex !== undefined ? Math.max(runner.frame.simTimeMonths, turnIndex) : runner.frame.simTimeMonths;
   syncRunnerState(runner, nextState, { simTimeMonths: keepTime, preserveContinuous: true });
   return nextState;
 }

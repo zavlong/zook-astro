@@ -469,6 +469,29 @@ const SystemSceneContent: React.FC<
           orderPreview={orderPreview}
           lastEntityRightClickTsRef={lastEntityRightClickTsRef}
           onRightClickSpace={onRightClickSpace}
+          onRightClickBodyKey={
+            onRightClickEntity
+              ? (bodyKey, opts) => {
+                  const parts = bodyKey.split(':');
+                  if (parts[0] === 'p' && parts.length === 3) {
+                    handleRightClickEntity(
+                      { kind: 'planet', zoneIdx: Number(parts[1]), bodyIdx: Number(parts[2]) },
+                      opts
+                    );
+                  } else if (parts[0] === 'm' && parts.length === 4) {
+                    handleRightClickEntity(
+                      {
+                        kind: 'moon',
+                        zoneIdx: Number(parts[1]),
+                        bodyIdx: Number(parts[2]),
+                        moonIdx: Number(parts[3]),
+                      },
+                      opts
+                    );
+                  }
+                }
+              : undefined
+          }
         />
       )}
 

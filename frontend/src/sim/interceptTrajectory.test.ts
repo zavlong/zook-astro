@@ -1,0 +1,78 @@
+import { describe, expect, it } from 'vitest';
+import {
+  sampleInterceptTrajectory,
+  solveFixedPointTransfer,
+  solveInterceptTrajectory,
+} from './interceptTrajectory';
+import { keplerAngularSpeedRadPerMonth, keplerCircularVelocityMs, AU_METERS, SECONDS_PER_MONTH } from './propulsion';
+
+describe('interceptTrajectory (exact cubic Hermite intercept solver)', () => {
+  it('intercepts fast-orbiting Mercury from Venus with a slower 0.70 AU/mo shuttle without crossing the Sun', () => {
+    const venusR = 0.72;
+    const mercuryR = 0.39;
+    const venusOmega = keplerAngularSpeedRadPerMonth(venusR, 1.0);
+    const mercuryOmega = keplerAngularSpeedRadPerMonth(mercuryR, 1.0);
+    const venusTheta0 = 0.0;
+    const mercuryTheta0 = 2.4; // across the Sun from Venus
+
+    const venus0 = { xAU: Math.cos(venusTheta0) * venusR, zAU: Math.sin(venusTheta0) * venusR };
+    const evalMercury = (t: number) => ({
+      xAU: Math.cos(mercuryTheta0 + mercuryOmega * t) * mercuryR,
+      zAU: Math.sin(mercuryTheta0 + mercuryOmega * t) * mercuryR,
+    });
+
+    expect(mercuryOmega * mercuryR).toBeGreaterThan(0.7); // Mercury outruns the shuttle!
+
+    const traj = solveInterceptTrajectory(venus0, 0, 0.7, evalMercury, {
+      starMassSolar: 1.0,
+      maxMonths: 12,
+    });
+
+    expect(traj.durationMonths).toBeGreaterThan(0.2);
+    expect(traj.durationMonths).toBeLessThan(2.5);
+
+    const start = sampleInterceptTrajectory(traj, 0);
+    const end = sampleInterceptTrajectory(traj, 1);
+    const mercAtEnd = evalMercury(traj.arrivalTimeMonths);
+
+    expect(Math.hypot(start.xAU - venus0.xAU, start.zAU - venus0.zAU)).toBeLessThan(1e-6);
+    expect(Math.hypot(end.xAU - mercAtEnd.xAU, end.zAU - mercAtEnd.zAU)).toBeLessThan(1e-6);
+    expect(Math.abs(traj.arcLengthAU - 0.7 * traj.durationMonths)).toBeLessThan(0.02);
+
+    // Every interior sample stays safely outside the Sun
+    for (let i = 1; i < 20; i++) {
+      const pt = sampleInterceptTrajectory(traj, i / 20);
+      expect(Math.hypot(pt.xAU, pt.zAU)).toBeGreaterThanOrEqual(0.12);
+    }
+
+    // Departure tangent aligns positively with Venus's prograde velocity
+    const kV = keplerCircularVelocityMs(venus0, 1.0);
+    const scale = SECONDS_PER_MONTH / AU_METERS;
+    const dot = start.vxAU * (kV.vx * scale) + start.vzAU * (kV.vz * scale);
+    expect(dot).toBeGreaterThan(0);
+    expect(venusOmega).toBeGreaterThan(0);
+  });
+
+  it('solves fixed-point open-space transfers arriving exactly at the clicked coordinate', () => {
+    const origin = { xAU: 1.0, zAU: 0.0 };
+    const target = { xAU: 2.4, zAU: 1.1 };
+    const speed = 0.65;
+
+    const traj = solveFixedPointTransfer(origin, target, 3.0, speed, { starMassSolar: 1.0 });
+    const start = sampleInterceptTrajectory(traj, 0);
+    const end = sampleInterceptTrajectory(traj, 1);
+
+    expect(Math.hypot(start.xAU - origin.xAU, start.zAU - origin.zAU)).toBeLessThan(1e-6);
+    expect(Math.hypot(end.xAU - target.xAU, end.zAU - target.zAU)).toBeLessThan(1e-6);
+    expect(traj.arcLengthAU / speed).toBeCloseTo(traj.durationMonths, 2);
+
+    // Arc progresses monotonically away from origin
+    let prevDist = 0;
+    for (let i = 1; i <= 10; i++) {
+      const pt = sampleInterceptTrajectory(traj, i / 10);
+      const d = Math.hypot(pt.xAU - origin.xAU, pt.zAU - origin.zAU);
+      expect(d).toBeGreaterThan(prevDist);
+      prevDist = d;
+    }
+  });
+});
