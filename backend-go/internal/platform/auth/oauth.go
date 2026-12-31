@@ -82,14 +82,16 @@ func (c GoogleOAuthConfig) resolveRedirectURL(fallback string) string {
 }
 
 // AuthProviders returns the active authentication capabilities for client UIs.
+// Real Google auth (OAuth 2.0 or Firebase Google Sign-In) always takes precedence
+// over the local development simulator so clicking Google opens the real account picker.
 func (s *Service) AuthProviders() AuthProvidersResponse {
 	mode := GoogleModeDisabled
 	if s.googleOAuth.isLiveOAuthConfigured() {
 		mode = GoogleModeOAuth
-	} else if s.isDevelopment() && s.googleOAuth.AllowDevSimulator {
-		mode = GoogleModeDevSimulator
 	} else if s.googleOAuth.FirebaseVerifier != nil {
 		mode = GoogleModeFirebase
+	} else if s.isDevelopment() && s.googleOAuth.AllowDevSimulator {
+		mode = GoogleModeDevSimulator
 	}
 	return AuthProvidersResponse{
 		PasswordEnabled:     true,

@@ -1,6 +1,4 @@
-import { useState } from 'react';
 import { Loader2 } from 'lucide-react';
-import { Badge, Button, TextField } from '../ui';
 import { authApi, type AuthProvidersResponse, type AuthResult } from '../../core/api';
 import {
   formatFirebaseGoogleError,
@@ -9,11 +7,6 @@ import {
 } from '../../core/auth/firebaseGoogleAuth';
 
 export type AuthMode = 'signin' | 'signup';
-
-const DEV_GOOGLE_ACCOUNTS = [
-  { label: 'Explorer Account', displayName: 'Astro Explorer', email: 'explorer@gmail.com' },
-  { label: 'Admin Account', displayName: 'Zook Astro Admin', email: 'admin@zook.localhost' },
-];
 
 export function GoogleMark() {
   return (
@@ -71,6 +64,11 @@ export interface GoogleAuthSectionProps {
   onAuthResult: (res: AuthResult) => Promise<void>;
 }
 
+/**
+ * Always opens the real Google account picker:
+ * - `oauth`: redirects through Google OAuth 2.0 (`/api/auth/google/start`).
+ * - `firebase` (default): opens the Firebase Google Sign-In popup and verifies the ID token server-side.
+ */
 export function GoogleAuthSection({
   mode,
   providers,
@@ -79,10 +77,6 @@ export function GoogleAuthSection({
   onError,
   onAuthResult,
 }: GoogleAuthSectionProps) {
-  const [chooserOpen, setChooserOpen] = useState(false);
-  const [customEmail, setCustomEmail] = useState('');
-  const [customName, setCustomName] = useState('');
-
   if (!providers.googleEnabled || providers.googleMode === 'disabled') {
     return null;
   }
@@ -99,32 +93,16 @@ export function GoogleAuthSection({
       window.location.assign(authApi.getGoogleOAuthStartUrl(nextPath));
       return;
     }
-    if (providers.googleMode === 'firebase') {
-      onBusyChange(true);
-      try {
-        const idToken = await signInWithFirebaseGoogle();
-        const res = await authApi.loginWithFirebaseGoogle(idToken);
-        await onAuthResult(res);
-      } catch (err) {
-        if (!isGooglePopupDismissedError(err)) {
-          onError(formatFirebaseGoogleError(err));
-        }
-        onBusyChange(false);
-      }
-      return;
-    }
-    setChooserOpen((prev) => !prev);
-  };
 
-  const submitDevGoogle = async (email: string, displayName?: string) => {
-    onError(null);
     onBusyChange(true);
     try {
-      const res = await authApi.loginWithGoogleDev({ email: email.trim(), displayName: displayName?.trim() });
-      setChooserOpen(false);
+      const idToken = await signInWithFirebaseGoogle();
+      const res = await authApi.loginWithFirebaseGoogle(idToken);
       await onAuthResult(res);
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Google sign-in failed');
+      if (!isGooglePopupDismissedError(err)) {
+        onError(formatFirebaseGoogleError(err));
+      }
       onBusyChange(false);
     }
   };
@@ -140,77 +118,6 @@ export function GoogleAuthSection({
         {busy ? <Loader2 className="size-4 animate-spin text-slate-700" aria-hidden /> : <GoogleMark />}
         <span>{label}</span>
       </button>
-
-      {chooserOpen && providers.googleMode === 'dev_simulator' && (
-        <div className="rounded-sm border border-line-strong bg-surface-2 p-3 flex flex-col gap-2.5 text-xs">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-semibold text-ink">
-              {mode === 'signin' ? 'Choose a Google account' : 'Create account via Google'}
-            </span>
-            <Badge tone="warn">Local dev</Badge>
-          </div>
-
-          {mode === 'signin' && (
-            <div className="flex flex-col gap-1.5">
-              {DEV_GOOGLE_ACCOUNTS.map((acc) => (
-                <button
-                  key={acc.email}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void submitDevGoogle(acc.email, acc.displayName)}
-                  className="flex w-full items-center justify-between rounded-xs border border-line bg-fill-1 px-2.5 py-2 text-left transition-colors hover:border-signal/50 hover:bg-fill-2 cursor-pointer disabled:opacity-50"
-                >
-                  <span className="min-w-0">
-                    <span className="block font-medium text-ink truncate">{acc.displayName}</span>
-                    <span className="block font-mono text-[11px] text-ink-3 truncate">{acc.email}</span>
-                  </span>
-                  <span className="text-[11px] font-medium text-signal shrink-0 ml-2">Sign in</span>
-                </button>
-              ))}
-            </div>
-          )}
-
-          <div className={mode === 'signin' ? 'border-t border-line pt-2.5 flex flex-col gap-2' : 'flex flex-col gap-2'}>
-            {mode === 'signin' && (
-              <p className="text-[11px] text-ink-3">Or continue with any Google email:</p>
-            )}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              <TextField
-                id="zk-dev-google-email"
-                label="Google email"
-                size="sm"
-                type="email"
-                spellCheck={false}
-                placeholder="you@gmail.com"
-                value={customEmail}
-                onChange={(e) => setCustomEmail(e.target.value)}
-              />
-              <TextField
-                id="zk-dev-google-name"
-                label="Full name"
-                size="sm"
-                type="text"
-                placeholder="Alex Mercer"
-                value={customName}
-                onChange={(e) => setCustomName(e.target.value)}
-              />
-            </div>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              className="w-full"
-              disabled={busy || !customEmail.includes('@')}
-              onClick={() => void submitDevGoogle(customEmail, customName)}
-            >
-              {mode === 'signin' ? 'Continue as Google user' : 'Create account via Google'}
-            </Button>
-          </div>
-          <p className="text-[10.5px] leading-snug text-ink-3">
-            Local development simulator. Staging and production use Google OAuth / Firebase Google Sign-In automatically.
-          </p>
-        </div>
-      )}
 
       <div className="flex items-center gap-3 pt-1">
         <span className="h-px flex-1 bg-line" />

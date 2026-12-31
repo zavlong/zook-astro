@@ -8,6 +8,20 @@ export interface FirebaseRuntimeConfig extends FirebaseOptions {
   projectId?: string;
 }
 
+/**
+ * Public Firebase web client configuration for `zook-astro` (identical to what Firebase Hosting
+ * serves at `https://zook-astro.web.app/__/firebase/init.json`; zero private secrets).
+ * Used as fallback on non-Firebase-Hosting origins (e.g. local Docker / Vite dev) so clicking
+ * Google opens the real Google Sign-In popup instead of a fake local form.
+ */
+export const DEFAULT_FIREBASE_CONFIG: FirebaseRuntimeConfig = {
+  apiKey: 'AIzaSyDxIz26RpZAcNrI6gIoEKQb7OAsZhODnhw',
+  authDomain: 'zook-astro.firebaseapp.com',
+  projectId: 'zook-astro',
+  storageBucket: 'zook-astro.firebasestorage.app',
+  messagingSenderId: '990008392270',
+};
+
 const envConfig: FirebaseRuntimeConfig = {
   apiKey: (import.meta.env?.VITE_FIREBASE_API_KEY as string | undefined)?.trim() || '',
   authDomain: (import.meta.env?.VITE_FIREBASE_AUTH_DOMAIN as string | undefined)?.trim() || '',
@@ -23,31 +37,38 @@ function isCompleteConfig(cfg: FirebaseRuntimeConfig | null | undefined): cfg is
   return Boolean(cfg?.apiKey?.trim() && cfg?.projectId?.trim());
 }
 
+function normalizeConfig(cfg: FirebaseRuntimeConfig): FirebaseRuntimeConfig {
+  const projectId = cfg.projectId!.trim();
+  return {
+    ...cfg,
+    apiKey: cfg.apiKey!.trim(),
+    projectId,
+    authDomain: cfg.authDomain?.trim() || `${projectId}.firebaseapp.com`,
+  };
+}
+
 /** Clears the cached Firebase Hosting config promise (used by unit tests). */
 export function resetFirebaseConfigCache(): void {
   cachedConfigPromise = null;
 }
 
 /**
- * Resolves Firebase web configuration from optional `VITE_FIREBASE_*` build-time env vars
- * or Firebase Hosting's runtime `/__/firebase/init.json` endpoint (zero static OAuth secrets).
+ * Resolves Firebase web configuration from optional `VITE_FIREBASE_*` build-time env vars,
+ * Firebase Hosting's runtime `/__/firebase/init.json` endpoint, or `DEFAULT_FIREBASE_CONFIG`
+ * when running outside Firebase Hosting (e.g. local Docker / Vite dev).
  */
 export async function loadFirebaseHostingConfig(
   fetchImpl: typeof fetch = fetch,
-  overrideEnv?: FirebaseRuntimeConfig
+  overrideEnv?: FirebaseRuntimeConfig,
+  allowDefaultFallback = true
 ): Promise<FirebaseRuntimeConfig> {
   const staticCfg = overrideEnv ?? envConfig;
   if (isCompleteConfig(staticCfg)) {
-    return {
-      ...staticCfg,
-      apiKey: staticCfg.apiKey!.trim(),
-      projectId: staticCfg.projectId!.trim(),
-      authDomain: staticCfg.authDomain?.trim() || `${staticCfg.projectId!.trim()}.firebaseapp.com`,
-    };
+    return normalizeConfig(staticCfg);
   }
 
-  if (!cachedConfigPromise || fetchImpl !== fetch) {
-    const loadPromise = (async () => {
+  const runLoad = async (): Promise<FirebaseRuntimeConfig> => {
+    try {
       const init: RequestInit = { cache: 'no-store' };
       if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
         init.signal = AbortSignal.timeout(4000);
@@ -56,23 +77,29 @@ export async function loadFirebaseHostingConfig(
       if (!res.ok) {
         throw new Error(`Firebase hosting config unavailable (${res.status})`);
       }
+      const ct = res.headers.get('content-type') ?? '';
+      if (!ct.includes('json')) {
+        throw new Error('Firebase hosting config returned non-JSON response');
+      }
       const cfg = (await res.json()) as FirebaseRuntimeConfig;
       if (!isCompleteConfig(cfg)) {
         throw new Error('Firebase Auth configuration is incomplete on this host');
       }
-      return {
-        ...cfg,
-        apiKey: cfg.apiKey!.trim(),
-        projectId: cfg.projectId!.trim(),
-        authDomain: cfg.authDomain?.trim() || `${cfg.projectId!.trim()}.firebaseapp.com`,
-      };
-    })();
-
-    if (fetchImpl !== fetch) {
-      return loadPromise;
+      return normalizeConfig(cfg);
+    } catch (err) {
+      if (allowDefaultFallback) {
+        return normalizeConfig(DEFAULT_FIREBASE_CONFIG);
+      }
+      throw err;
     }
+  };
 
-    cachedConfigPromise = loadPromise.catch((err) => {
+  if (fetchImpl !== fetch || !allowDefaultFallback) {
+    return runLoad();
+  }
+
+  if (!cachedConfigPromise) {
+    cachedConfigPromise = runLoad().catch((err) => {
       cachedConfigPromise = null;
       throw err;
     });
@@ -97,16 +124,18 @@ export function isGooglePopupDismissedError(err: unknown): boolean {
 export function formatFirebaseGoogleError(err: unknown): string {
   const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code: unknown }).code) : '';
   switch (code) {
+    case 'auth/configuration-not-found':
+      return 'Google Sign-In is not enabled yet in Firebase Authentication for project zook-astro. Enable Google under Firebase Console → Authentication → Sign-in method (or add Google OAuth credentials in Admin HQ → Integrations Vault).';
     case 'auth/popup-blocked':
       return 'Your browser blocked the Google sign-in popup. Please allow popups for this site and try again.';
     case 'auth/unauthorized-domain':
-      return 'This domain is not authorized for Google Sign-In in Firebase Authentication.';
+      return 'This domain is not authorized for Google Sign-In in Firebase Authentication. Add this host under Authorized domains in Firebase Console (or open http://localhost:18180 / https://zook-astro.web.app).';
     case 'auth/network-request-failed':
       return 'Network error while connecting to Google Sign-In. Please check your connection and try again.';
     case 'auth/account-exists-with-different-credential':
       return 'An account already exists with this email using a different sign-in method.';
     case 'auth/operation-not-allowed':
-      return 'Google Sign-In is not enabled in the Firebase project yet.';
+      return 'Google Sign-In is not enabled in the Firebase project yet. Enable it under Firebase Console → Authentication → Sign-in method.';
     default:
       return err instanceof Error ? err.message : 'Google sign-in failed';
   }

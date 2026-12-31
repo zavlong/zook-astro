@@ -20,19 +20,17 @@ func TestAuthProvidersModePrecedenceAndVaultHotReload(t *testing.T) {
 		return vaultMap[k]
 	}
 
-	// 1. Development with simulator & no OAuth creds -> dev_simulator.
-	devSvc := NewService(ServiceConfig{
+	// 1. Development with simulator & neither OAuth nor Firebase -> dev_simulator.
+	simOnlySvc := NewService(ServiceConfig{
 		Store:         NewMemoryStore(),
 		AppEnv:        "development",
-		SessionSecret: "test-secret-at-least-32-bytes-long-0010",
+		SessionSecret: "test-secret-at-least-32-bytes-long-0009",
 		GoogleOAuth: GoogleOAuthConfig{
-			KeyLookup:         lookup,
-			FirebaseProjectID: "zook-astro",
 			AllowDevSimulator: true,
 		},
 	})
-	devMux := http.NewServeMux()
-	devSvc.RegisterRoutes(devMux)
+	simOnlyMux := http.NewServeMux()
+	simOnlySvc.RegisterRoutes(simOnlyMux)
 
 	checkMode := func(mux *http.ServeMux, wantMode string, wantEnabled, wantDemo bool) {
 		t.Helper()
@@ -49,16 +47,32 @@ func TestAuthProvidersModePrecedenceAndVaultHotReload(t *testing.T) {
 		}
 	}
 
-	checkMode(devMux, GoogleModeDevSimulator, true, true)
+	checkMode(simOnlyMux, GoogleModeDevSimulator, true, true)
 
-	// 2. Vault hot-reload populates OAuth credentials -> switches to oauth immediately.
+	// 2. Development with FirebaseProjectID (and no OAuth creds) -> prefers real firebase popup.
+	devSvc := NewService(ServiceConfig{
+		Store:         NewMemoryStore(),
+		AppEnv:        "development",
+		SessionSecret: "test-secret-at-least-32-bytes-long-0010",
+		GoogleOAuth: GoogleOAuthConfig{
+			KeyLookup:         lookup,
+			FirebaseProjectID: "zook-astro",
+			AllowDevSimulator: true,
+		},
+	})
+	devMux := http.NewServeMux()
+	devSvc.RegisterRoutes(devMux)
+
+	checkMode(devMux, GoogleModeFirebase, true, true)
+
+	// 3. Vault hot-reload populates OAuth credentials -> switches to oauth immediately.
 	mu.Lock()
 	vaultMap["GOOGLE_OAUTH_CLIENT_ID"] = "12345.apps.googleusercontent.com"
 	vaultMap["GOOGLE_OAUTH_CLIENT_SECRET"] = "GOCSPX-secret-value-123456"
 	mu.Unlock()
 	checkMode(devMux, GoogleModeOAuth, true, true)
 
-	// 3. Production with FirebaseProjectID and no OAuth -> firebase (demo disabled).
+	// 4. Production with FirebaseProjectID and no OAuth -> firebase (demo disabled).
 	prodSvc := NewService(ServiceConfig{
 		Store:         NewMemoryStore(),
 		AppEnv:        "production",
@@ -72,7 +86,7 @@ func TestAuthProvidersModePrecedenceAndVaultHotReload(t *testing.T) {
 	prodSvc.RegisterRoutes(prodMux)
 	checkMode(prodMux, GoogleModeFirebase, true, false)
 
-	// 4. Production with neither OAuth nor Firebase -> disabled.
+	// 5. Production with neither OAuth nor Firebase -> disabled.
 	disabledSvc := NewService(ServiceConfig{
 		Store:         NewMemoryStore(),
 		AppEnv:        "production",

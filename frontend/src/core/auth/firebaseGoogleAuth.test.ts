@@ -1,5 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import {
+  DEFAULT_FIREBASE_CONFIG,
   formatFirebaseGoogleError,
   isGooglePopupDismissedError,
   loadFirebaseHostingConfig,
@@ -38,10 +39,26 @@ describe('firebaseGoogleAuth helpers', () => {
     expect(cfg.authDomain).toBe('zook-astro.firebaseapp.com');
   });
 
-  it('rejects incomplete or failed hosting config cleanly', async () => {
+  it('falls back to DEFAULT_FIREBASE_CONFIG when hosting init.json returns HTML or 404', async () => {
+    const htmlFallback = vi.fn().mockResolvedValue(
+      new Response('<!doctype html><html></html>', {
+        status: 200,
+        headers: { 'Content-Type': 'text/html' },
+      })
+    );
+    const cfg1 = await loadFirebaseHostingConfig(htmlFallback as unknown as typeof fetch, {});
+    expect(cfg1.projectId).toBe(DEFAULT_FIREBASE_CONFIG.projectId);
+    expect(cfg1.apiKey).toBe(DEFAULT_FIREBASE_CONFIG.apiKey);
+
+    const notFound = vi.fn().mockResolvedValue(new Response('not found', { status: 404 }));
+    const cfg2 = await loadFirebaseHostingConfig(notFound as unknown as typeof fetch, {});
+    expect(cfg2.projectId).toBe(DEFAULT_FIREBASE_CONFIG.projectId);
+  });
+
+  it('rejects incomplete or failed hosting config when allowDefaultFallback is false', async () => {
     const badStatus = vi.fn().mockResolvedValue(new Response('not found', { status: 404 }));
     await expect(
-      loadFirebaseHostingConfig(badStatus as unknown as typeof fetch, {})
+      loadFirebaseHostingConfig(badStatus as unknown as typeof fetch, {}, false)
     ).rejects.toThrow(/404/);
 
     const incomplete = vi.fn().mockResolvedValue(
@@ -51,7 +68,7 @@ describe('firebaseGoogleAuth helpers', () => {
       })
     );
     await expect(
-      loadFirebaseHostingConfig(incomplete as unknown as typeof fetch, {})
+      loadFirebaseHostingConfig(incomplete as unknown as typeof fetch, {}, false)
     ).rejects.toThrow(/incomplete/i);
   });
 
@@ -69,8 +86,8 @@ describe('firebaseGoogleAuth helpers', () => {
         );
       globalThis.fetch = fetchMock as unknown as typeof fetch;
 
-      await expect(loadFirebaseHostingConfig()).rejects.toThrow(/503/);
-      const cfg = await loadFirebaseHostingConfig();
+      await expect(loadFirebaseHostingConfig(fetch, {}, false)).rejects.toThrow(/503/);
+      const cfg = await loadFirebaseHostingConfig(fetch, {}, false);
       expect(cfg.apiKey).toBe('AIzaRetryKey');
       expect(fetchMock).toHaveBeenCalledTimes(2);
     } finally {
@@ -84,6 +101,7 @@ describe('firebaseGoogleAuth helpers', () => {
     expect(isGooglePopupDismissedError(new Error('Firebase: popup-closed-by-user'))).toBe(true);
     expect(isGooglePopupDismissedError({ code: 'auth/popup-blocked' })).toBe(false);
 
+    expect(formatFirebaseGoogleError({ code: 'auth/configuration-not-found' })).toMatch(/zook-astro/i);
     expect(formatFirebaseGoogleError({ code: 'auth/popup-blocked' })).toMatch(/blocked/i);
     expect(formatFirebaseGoogleError({ code: 'auth/unauthorized-domain' })).toMatch(/domain/i);
     expect(formatFirebaseGoogleError({ code: 'auth/operation-not-allowed' })).toMatch(/not enabled/i);

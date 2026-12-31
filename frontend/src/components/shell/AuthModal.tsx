@@ -83,6 +83,7 @@ export function AuthModal({ open, onClose }: AuthModalProps) {
   }, [open]);
 
   const reset = () => {
+    setMode('signin');
     setPassword('');
     setShowPassword(false);
     setCode('');
