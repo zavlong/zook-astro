@@ -282,6 +282,7 @@ export function GameSystemOrrery3D({
         factionShortName: faction?.shortName ?? fl.factionId,
         colorHex: faction?.colorHex ?? '#eaf1fb',
         shipClass: SHIP_CLASSES[fl.shipClass]?.label ?? fl.shipClass,
+        shipClassId: fl.shipClass,
         isFtl: fl.isFtl,
         originBodyKey: originBody ? bodyKeyFor(originBody) : 'p:0:2',
         targetBodyKey: targetBody ? bodyKeyFor(targetBody) : null,

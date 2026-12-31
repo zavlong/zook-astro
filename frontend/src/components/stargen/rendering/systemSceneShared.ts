@@ -28,6 +28,7 @@ export interface System3DShipMarker {
   factionShortName: string;
   colorHex: string;
   shipClass: string;
+  shipClassId: string;
   isFtl: boolean;
   originBodyKey: string;
   targetBodyKey: string | null;

@@ -384,6 +384,7 @@ const SystemSceneContent: React.FC<SystemScene3DProps> = ({
       {ships && ships.length > 0 && (
         <SystemShips3D
           ships={ships}
+          blueprint={blueprint}
           originStore={originStore}
           frameBoundsRef={frameBoundsRef}
           onHoverBody={onHoverBody}
