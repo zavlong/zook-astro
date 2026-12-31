@@ -19,11 +19,15 @@ func (h *routeHandler) registerSocialRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/galaxies/{galaxyId}/alliances/{allianceId}/members/{empireId}/rank", h.requireAuth(h.handleUpdateAllianceMemberRank))
 	mux.HandleFunc("DELETE /api/galaxies/{galaxyId}/alliances/{allianceId}/members/{empireId}", h.requireAuth(h.handleRemoveAllianceMember))
 
-	// Bilateral diplomacy treaties
+	// Bilateral diplomacy treaties & competitive fog intel sharing
 	mux.HandleFunc("GET /api/galaxies/{galaxyId}/diplomacy", h.requireAuth(h.handleListDiplomacy))
 	mux.HandleFunc("POST /api/galaxies/{galaxyId}/diplomacy/propose", h.requireAuth(h.handleProposeDiplomacy))
 	mux.HandleFunc("PUT /api/galaxies/{galaxyId}/diplomacy", h.requireAuth(h.handleProposeDiplomacy))
 	mux.HandleFunc("POST /api/galaxies/{galaxyId}/diplomacy/respond", h.requireAuth(h.handleRespondDiplomacy))
+	mux.HandleFunc("PATCH /api/galaxies/{galaxyId}/diplomacy/intel", h.requireAuth(h.handleUpdateDiplomacyIntel))
+
+	// Authoritative economy & stardate turn ticker routes
+	h.registerEconomyRoutes(mux)
 }
 
 func (h *routeHandler) handleListAlliances(w http.ResponseWriter, r *http.Request, p contracts.Principal) {
@@ -180,15 +184,20 @@ func (h *routeHandler) handleListDiplomacy(w http.ResponseWriter, r *http.Reques
 
 func (h *routeHandler) handleProposeDiplomacy(w http.ResponseWriter, r *http.Request, p contracts.Principal) {
 	var body struct {
-		FromEmpireID string `json:"fromEmpireId"`
-		ToEmpireID   string `json:"toEmpireId"`
-		Status       string `json:"status"`
+		FromEmpireID    string `json:"fromEmpireId"`
+		ToEmpireID      string `json:"toEmpireId"`
+		Status          string `json:"status"`
+		ShareStarCharts *bool  `json:"shareStarCharts,omitempty"`
+		ShareSensors    *bool  `json:"shareSensors,omitempty"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid_json", "invalid request payload")
 		return
 	}
-	treaty, err := h.svc.ProposeDiplomacy(r.Context(), p, r.PathValue("galaxyId"), body.FromEmpireID, body.ToEmpireID, body.Status)
+	treaty, err := h.svc.ProposeDiplomacyWithIntel(r.Context(), p, r.PathValue("galaxyId"), body.FromEmpireID, body.ToEmpireID, body.Status, DiplomacyIntelOptions{
+		ShareStarCharts: body.ShareStarCharts,
+		ShareSensors:    body.ShareSensors,
+	})
 	if err != nil {
 		writeDomainErr(w, err)
 		return
@@ -201,12 +210,39 @@ func (h *routeHandler) handleRespondDiplomacy(w http.ResponseWriter, r *http.Req
 		ResponderEmpireID string `json:"responderEmpireId"`
 		OtherEmpireID     string `json:"otherEmpireId"`
 		Accept            bool   `json:"accept"`
+		ShareStarCharts   *bool  `json:"shareStarCharts,omitempty"`
+		ShareSensors      *bool  `json:"shareSensors,omitempty"`
 	}
 	if err := decodeJSON(r, &body); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid_json", "invalid request payload")
 		return
 	}
-	treaty, err := h.svc.RespondDiplomacy(r.Context(), p, r.PathValue("galaxyId"), body.ResponderEmpireID, body.OtherEmpireID, body.Accept)
+	treaty, err := h.svc.RespondDiplomacyWithIntel(r.Context(), p, r.PathValue("galaxyId"), body.ResponderEmpireID, body.OtherEmpireID, body.Accept, DiplomacyIntelOptions{
+		ShareStarCharts: body.ShareStarCharts,
+		ShareSensors:    body.ShareSensors,
+	})
+	if err != nil {
+		writeDomainErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"treaty": treaty})
+}
+
+func (h *routeHandler) handleUpdateDiplomacyIntel(w http.ResponseWriter, r *http.Request, p contracts.Principal) {
+	var body struct {
+		FromEmpireID    string `json:"fromEmpireId"`
+		ToEmpireID      string `json:"toEmpireId"`
+		ShareStarCharts *bool  `json:"shareStarCharts,omitempty"`
+		ShareSensors    *bool  `json:"shareSensors,omitempty"`
+	}
+	if err := decodeJSON(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid_json", "invalid request payload")
+		return
+	}
+	treaty, err := h.svc.UpdateDiplomacyIntel(r.Context(), p, r.PathValue("galaxyId"), body.FromEmpireID, body.ToEmpireID, DiplomacyIntelOptions{
+		ShareStarCharts: body.ShareStarCharts,
+		ShareSensors:    body.ShareSensors,
+	})
 	if err != nil {
 		writeDomainErr(w, err)
 		return

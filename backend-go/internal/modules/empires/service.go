@@ -21,6 +21,9 @@ type Service struct {
 	realtime    contracts.RealtimeBroadcaster
 	secrets     contracts.SecretProvider
 	fogResolver contracts.FogResolver
+	turnMu      sync.Mutex
+	turnBridge  GalaxyTurnBridge
+	prospecting ProspectedFeaturesProvider
 }
 
 // NewService constructs an empires domain Service.

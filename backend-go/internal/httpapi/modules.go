@@ -258,6 +258,8 @@ func (s *Server) wireGamificationCrossLinks() {
 		if empMod, ok := empRaw.(*empires.Module); ok && empMod != nil {
 			empSvc := empMod.Service()
 			empSvc.SetFogResolver(progSvc)
+			empSvc.SetProspectedFeaturesProvider(&empiresProspectingAdapter{provider: progSvc})
+			progSvc.SetIntelPartnerProvider(&empiresIntelAdapter{svc: empSvc})
 			progSvc.SetEmpireOwnerLookup(func(ctx context.Context, galaxyID, userID string) []string {
 				list, err := empSvc.ListEmpires(ctx, systemAdminPrincipal, galaxyID)
 				if err != nil {
@@ -278,6 +280,11 @@ func (s *Server) wireGamificationCrossLinks() {
 				}
 				return emp.ClaimedSystemIDs
 			})
+			if galRaw, ok := s.Registry.Get("galaxies"); ok {
+				if galMod, ok := galRaw.(*galaxies.Module); ok && galMod != nil {
+					empSvc.SetGalaxyTurnBridge(&galaxyTurnBridgeAdapter{svc: galMod.Service()})
+				}
+			}
 		}
 	}
 
@@ -299,4 +306,109 @@ func (s *Server) wireGamificationCrossLinks() {
 	if s.Realtime != nil {
 		s.Realtime.SetFogFilter(progSvc.RealtimeFogFilter)
 	}
+}
+
+type empiresProspectingAdapter struct {
+	provider contracts.ProspectedFeaturesProvider
+}
+
+func (a *empiresProspectingAdapter) GetPlanetProspectedFeatures(ctx context.Context, galaxyID, planetKey string) ([]empires.ProspectedFeature, error) {
+	if a == nil || a.provider == nil {
+		return nil, nil
+	}
+	feats, err := a.provider.GetPlanetProspectedFeatures(ctx, galaxyID, planetKey)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]empires.ProspectedFeature, len(feats))
+	for i, f := range feats {
+		out[i] = empires.ProspectedFeature{
+			FeatureType: f.FeatureType,
+			Lat:         f.Lat,
+			Lon:         f.Lon,
+			BonusTarget: f.BonusTarget,
+			BonusPct:    f.BonusPct,
+		}
+	}
+	return out, nil
+}
+
+type empiresIntelAdapter struct {
+	svc *empires.Service
+}
+
+func (a *empiresIntelAdapter) ListIntelPartners(ctx context.Context, galaxyID, userID string) ([]string, []string, error) {
+	if a == nil || a.svc == nil {
+		return nil, nil, nil
+	}
+	return a.svc.ListIntelPartnersForUser(ctx, galaxyID, userID)
+}
+
+type galaxyTurnBridgeAdapter struct {
+	svc *galaxies.Service
+}
+
+func (a *galaxyTurnBridgeAdapter) GetTurnState(ctx context.Context, galaxyID string) (empires.GalaxyTurnState, error) {
+	g, err := a.svc.GetGalaxy(ctx, systemAdminPrincipal, galaxyID)
+	if err != nil {
+		return empires.GalaxyTurnState{}, err
+	}
+	members, err := a.svc.ListMembers(ctx, systemAdminPrincipal, galaxyID)
+	if err != nil {
+		return empires.GalaxyTurnState{}, err
+	}
+	outMembers := make([]empires.GalaxyMemberTurnState, len(members))
+	for i, m := range members {
+		outMembers[i] = empires.GalaxyMemberTurnState{
+			UserID:       m.UserID,
+			Role:         m.Role,
+			ReadyForTurn: m.ReadyForTurn,
+		}
+	}
+	return empires.GalaxyTurnState{
+		GalaxyID:        g.ID,
+		OwnerUserID:     g.OwnerUserID,
+		IsMultiplayer:   g.IsMultiplayer,
+		CurrentStardate: g.CurrentStardate,
+		TurnConfig: empires.GalaxyTurnConfig{
+			Mode:                g.TurnConfig.Mode,
+			IntervalSeconds:     g.TurnConfig.IntervalSeconds,
+			AutoAdvanceAllReady: g.TurnConfig.AutoAdvanceAllReady,
+		},
+		LastTurnAt: g.LastPlayedAt,
+		Members:    outMembers,
+	}, nil
+}
+
+func (a *galaxyTurnBridgeAdapter) SetMemberReady(ctx context.Context, galaxyID, userID string, ready bool) (empires.GalaxyTurnState, error) {
+	actor := contracts.Principal{UserID: userID}
+	_, err := a.svc.UpdateResumeState(ctx, actor, galaxyID, galaxies.UpdateResumeStateInput{
+		ReadyForTurn: &ready,
+	})
+	if err != nil {
+		return empires.GalaxyTurnState{}, err
+	}
+	return a.GetTurnState(ctx, galaxyID)
+}
+
+func (a *galaxyTurnBridgeAdapter) AdvanceStardate(ctx context.Context, galaxyID string, newStardate int) error {
+	_, err := a.svc.UpdateGalaxy(ctx, systemAdminPrincipal, galaxyID, galaxies.UpdateGalaxyInput{
+		CurrentStardate: &newStardate,
+	})
+	if err != nil {
+		return err
+	}
+	members, err := a.svc.ListMembers(ctx, systemAdminPrincipal, galaxyID)
+	if err != nil {
+		return err
+	}
+	f := false
+	for _, m := range members {
+		if m.ReadyForTurn {
+			_, _ = a.svc.UpdateResumeState(ctx, contracts.Principal{UserID: m.UserID}, galaxyID, galaxies.UpdateResumeStateInput{
+				ReadyForTurn: &f,
+			})
+		}
+	}
+	return nil
 }

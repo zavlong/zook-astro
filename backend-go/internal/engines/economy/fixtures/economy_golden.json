@@ -1,0 +1,2467 @@
+{
+  "generatedFrom": "frontend/src/core/economy/colonyEconomy.ts",
+  "habitabilityCases": [
+    {
+      "name": "earth_homeworld",
+      "planet": {
+        "tempK": 288,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "isGasGiant": false,
+        "isBarren": false,
+        "isMolten": false,
+        "isFrozen": false,
+        "ironContent": 0.5,
+        "isOceanWorld": false,
+        "nonAqueousLiquids": [
+          "H2O"
+        ]
+      },
+      "species": {
+        "tempK": 288,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "biology": "standard",
+        "solvent": "water"
+      },
+      "expectedHabitability": 1
+    },
+    {
+      "name": "temperate_hypoxic",
+      "planet": {
+        "tempK": 288,
+        "totalPressureAtm": 1,
+        "o2": 0.1,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "isGasGiant": false,
+        "isBarren": false,
+        "isMolten": false,
+        "isFrozen": false,
+        "ironContent": 0.5,
+        "isOceanWorld": false,
+        "nonAqueousLiquids": [
+          "H2O"
+        ]
+      },
+      "species": {
+        "tempK": 288,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "biology": "standard",
+        "solvent": "water"
+      },
+      "expectedHabitability": 0.4869947113760953
+    },
+    {
+      "name": "anoxic_co2",
+      "planet": {
+        "tempK": 288,
+        "totalPressureAtm": 1,
+        "o2": 0,
+        "co2": 0.05,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "isGasGiant": false,
+        "isBarren": false,
+        "isMolten": false,
+        "isFrozen": false,
+        "ironContent": 0.5,
+        "isOceanWorld": false,
+        "nonAqueousLiquids": [
+          "H2O"
+        ]
+      },
+      "species": {
+        "tempK": 288,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "biology": "standard",
+        "solvent": "water"
+      },
+      "expectedHabitability": 0.3418244181417792
+    },
+    {
+      "name": "high_co2_plantoid",
+      "planet": {
+        "tempK": 288,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.12,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "isGasGiant": false,
+        "isBarren": false,
+        "isMolten": false,
+        "isFrozen": false,
+        "ironContent": 0.5,
+        "isOceanWorld": false,
+        "nonAqueousLiquids": [
+          "H2O"
+        ]
+      },
+      "species": {
+        "tempK": 288,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "biology": "plantoid",
+        "solvent": "water"
+      },
+      "expectedHabitability": 0.7889598281331834
+    },
+    {
+      "name": "high_co2_fungoid",
+      "planet": {
+        "tempK": 288,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.12,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "isGasGiant": false,
+        "isBarren": false,
+        "isMolten": false,
+        "isFrozen": false,
+        "ironContent": 0.5,
+        "isOceanWorld": false,
+        "nonAqueousLiquids": [
+          "H2O"
+        ]
+      },
+      "species": {
+        "tempK": 288,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "biology": "fungoid",
+        "solvent": "water"
+      },
+      "expectedHabitability": 0.7086587006929825
+    },
+    {
+      "name": "high_co2_cybernetic",
+      "planet": {
+        "tempK": 288,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.12,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "isGasGiant": false,
+        "isBarren": false,
+        "isMolten": false,
+        "isFrozen": false,
+        "ironContent": 0.5,
+        "isOceanWorld": false,
+        "nonAqueousLiquids": [
+          "H2O"
+        ]
+      },
+      "species": {
+        "tempK": 288,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "biology": "cybernetic",
+        "solvent": "water"
+      },
+      "expectedHabitability": 0.6415453050400461
+    },
+    {
+      "name": "thick_so2_floor",
+      "planet": {
+        "tempK": 288,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0.5,
+        "nh3": 0,
+        "h2o": 0.015,
+        "isGasGiant": false,
+        "isBarren": false,
+        "isMolten": false,
+        "isFrozen": false,
+        "ironContent": 0.5,
+        "isOceanWorld": false,
+        "nonAqueousLiquids": [
+          "H2O"
+        ]
+      },
+      "species": {
+        "tempK": 288,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "biology": "standard",
+        "solvent": "water"
+      },
+      "expectedHabitability": 0.30000000144280753
+    },
+    {
+      "name": "thick_nh3_floor",
+      "planet": {
+        "tempK": 288,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0.8,
+        "h2o": 0.015,
+        "isGasGiant": false,
+        "isBarren": false,
+        "isMolten": false,
+        "isFrozen": false,
+        "ironContent": 0.5,
+        "isOceanWorld": false,
+        "nonAqueousLiquids": [
+          "H2O"
+        ]
+      },
+      "species": {
+        "tempK": 288,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "biology": "standard",
+        "solvent": "water"
+      },
+      "expectedHabitability": 0.30000000144280753
+    },
+    {
+      "name": "gas_giant_floor",
+      "planet": {
+        "tempK": 288,
+        "totalPressureAtm": 100,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "isGasGiant": true,
+        "isBarren": false,
+        "isMolten": false,
+        "isFrozen": false,
+        "ironContent": 0.5,
+        "isOceanWorld": false,
+        "nonAqueousLiquids": [
+          "H2O"
+        ]
+      },
+      "species": {
+        "tempK": 288,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "biology": "standard",
+        "solvent": "water"
+      },
+      "expectedHabitability": 0.3
+    },
+    {
+      "name": "barren_floor",
+      "planet": {
+        "tempK": 288,
+        "totalPressureAtm": 0,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "isGasGiant": false,
+        "isBarren": true,
+        "isMolten": false,
+        "isFrozen": false,
+        "ironContent": 0.5,
+        "isOceanWorld": false,
+        "nonAqueousLiquids": [
+          "H2O"
+        ]
+      },
+      "species": {
+        "tempK": 288,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "biology": "standard",
+        "solvent": "water"
+      },
+      "expectedHabitability": 0.3
+    },
+    {
+      "name": "molten_zero",
+      "planet": {
+        "tempK": 1100,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "isGasGiant": false,
+        "isBarren": false,
+        "isMolten": true,
+        "isFrozen": false,
+        "ironContent": 0.5,
+        "isOceanWorld": false,
+        "nonAqueousLiquids": [
+          "H2O"
+        ]
+      },
+      "species": {
+        "tempK": 288,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "biology": "standard",
+        "solvent": "water"
+      },
+      "expectedHabitability": 0
+    },
+    {
+      "name": "frozen_zero",
+      "planet": {
+        "tempK": 90,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "isGasGiant": false,
+        "isBarren": false,
+        "isMolten": false,
+        "isFrozen": true,
+        "ironContent": 0.5,
+        "isOceanWorld": false,
+        "nonAqueousLiquids": [
+          "H2O"
+        ]
+      },
+      "species": {
+        "tempK": 288,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "biology": "standard",
+        "solvent": "water"
+      },
+      "expectedHabitability": 0
+    },
+    {
+      "name": "temp_limit_zero",
+      "planet": {
+        "tempK": 408,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "isGasGiant": false,
+        "isBarren": false,
+        "isMolten": false,
+        "isFrozen": false,
+        "ironContent": 0.5,
+        "isOceanWorld": false,
+        "nonAqueousLiquids": [
+          "H2O"
+        ]
+      },
+      "species": {
+        "tempK": 288,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "biology": "standard",
+        "solvent": "water"
+      },
+      "expectedHabitability": 0
+    },
+    {
+      "name": "near_vacuum",
+      "planet": {
+        "tempK": 288,
+        "totalPressureAtm": 0.002,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "isGasGiant": false,
+        "isBarren": false,
+        "isMolten": false,
+        "isFrozen": false,
+        "ironContent": 0.5,
+        "isOceanWorld": false,
+        "nonAqueousLiquids": [
+          "H2O"
+        ]
+      },
+      "species": {
+        "tempK": 288,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "biology": "standard",
+        "solvent": "water"
+      },
+      "expectedHabitability": 0.8722095580852922
+    },
+    {
+      "name": "double_pressure",
+      "planet": {
+        "tempK": 288,
+        "totalPressureAtm": 2,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "isGasGiant": false,
+        "isBarren": false,
+        "isMolten": false,
+        "isFrozen": false,
+        "ironContent": 0.5,
+        "isOceanWorld": false,
+        "nonAqueousLiquids": [
+          "H2O"
+        ]
+      },
+      "species": {
+        "tempK": 288,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "biology": "standard",
+        "solvent": "water"
+      },
+      "expectedHabitability": 0.8719784561278034
+    },
+    {
+      "name": "ammonia_homeworld",
+      "planet": {
+        "tempK": 215,
+        "totalPressureAtm": 1,
+        "o2": 0,
+        "co2": 0.002,
+        "so2": 0,
+        "nh3": 0.08,
+        "h2o": 0,
+        "isGasGiant": false,
+        "isBarren": false,
+        "isMolten": false,
+        "isFrozen": false,
+        "ironContent": 0.5,
+        "isOceanWorld": false,
+        "nonAqueousLiquids": [
+          "NH3"
+        ]
+      },
+      "species": {
+        "tempK": 215,
+        "totalPressureAtm": 1,
+        "o2": 0,
+        "co2": 0.002,
+        "so2": 0,
+        "nh3": 0.08,
+        "h2o": 0,
+        "biology": "standard",
+        "solvent": "ammonia"
+      },
+      "expectedHabitability": 1
+    },
+    {
+      "name": "ammonia_wet_toxic",
+      "planet": {
+        "tempK": 215,
+        "totalPressureAtm": 1,
+        "o2": 0,
+        "co2": 0.002,
+        "so2": 0,
+        "nh3": 0.08,
+        "h2o": 0.5,
+        "isGasGiant": false,
+        "isBarren": false,
+        "isMolten": false,
+        "isFrozen": false,
+        "ironContent": 0.5,
+        "isOceanWorld": false,
+        "nonAqueousLiquids": [
+          "NH3",
+          "H2O"
+        ]
+      },
+      "species": {
+        "tempK": 215,
+        "totalPressureAtm": 1,
+        "o2": 0,
+        "co2": 0.002,
+        "so2": 0,
+        "nh3": 0.08,
+        "h2o": 0,
+        "biology": "standard",
+        "solvent": "ammonia"
+      },
+      "expectedHabitability": 0.30000260865722045
+    },
+    {
+      "name": "synthetic_hellscape",
+      "planet": {
+        "tempK": 288,
+        "totalPressureAtm": 20,
+        "o2": 0,
+        "co2": 0.0004,
+        "so2": 10,
+        "nh3": 5,
+        "h2o": 0.015,
+        "isGasGiant": false,
+        "isBarren": false,
+        "isMolten": false,
+        "isFrozen": false,
+        "ironContent": 0.5,
+        "isOceanWorld": false,
+        "nonAqueousLiquids": [
+          "H2O"
+        ]
+      },
+      "species": {
+        "tempK": 288,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "biology": "synthetic",
+        "solvent": "water"
+      },
+      "expectedHabitability": 0.75
+    },
+    {
+      "name": "synthetic_vacuum",
+      "planet": {
+        "tempK": 288,
+        "totalPressureAtm": 0,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "isGasGiant": false,
+        "isBarren": true,
+        "isMolten": false,
+        "isFrozen": false,
+        "ironContent": 0.5,
+        "isOceanWorld": false,
+        "nonAqueousLiquids": [
+          "H2O"
+        ]
+      },
+      "species": {
+        "tempK": 288,
+        "totalPressureAtm": 1,
+        "o2": 0.21,
+        "co2": 0.0004,
+        "so2": 0,
+        "nh3": 0,
+        "h2o": 0.015,
+        "biology": "synthetic",
+        "solvent": "water"
+      },
+      "expectedHabitability": 0.75
+    }
+  ],
+  "colonyCases": [
+    {
+      "name": "large_colony_standard_prng",
+      "input": {
+        "id": "sys-sol_z0_p3",
+        "role": "large_colony",
+        "planet": {
+          "tempK": 288,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "isGasGiant": false,
+          "isBarren": false,
+          "isMolten": false,
+          "isFrozen": false,
+          "ironContent": 0.5,
+          "isOceanWorld": false,
+          "nonAqueousLiquids": [
+            "H2O"
+          ]
+        },
+        "speciesHomeworld": {
+          "tempK": 288,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "biology": "standard",
+          "solvent": "water"
+        },
+        "techLevel": 0.6
+      },
+      "expected": {
+        "id": "sys-sol_z0_p3",
+        "role": "large_colony",
+        "habitability": 1,
+        "populationBillions": 6.369439399213939,
+        "population": 6369439399,
+        "populationFormatted": "6.37B",
+        "techLevel": 0.6,
+        "biology": "standard",
+        "economy": {
+          "effectivePop": 18.1086664908041,
+          "techMult": 1.9,
+          "prodMult": 1.5,
+          "habPenalty": 1,
+          "efficiencyPct": 94,
+          "efficiencyRating": "Optimal",
+          "efficiencyFactors": {
+            "habitabilityPct": 100,
+            "resourcesPct": 68,
+            "resourceLabel": "Iron 50%",
+            "populationPct": 95,
+            "technologyPct": 60
+          },
+          "production": {
+            "energy": 51.61,
+            "minerals": 33.55,
+            "food": 43.87,
+            "alloys": 28.39,
+            "consumerGoods": 43.87,
+            "research": 33.55
+          },
+          "upkeep": {
+            "energy": 22.93,
+            "minerals": 15.92,
+            "food": 35.03,
+            "alloys": 8.92,
+            "consumerGoods": 20.38,
+            "research": 0
+          },
+          "net": {
+            "energy": 28.68,
+            "minerals": 17.63,
+            "food": 8.84,
+            "alloys": 19.47,
+            "consumerGoods": 23.49,
+            "research": 33.55
+          },
+          "grossValue": 388.4,
+          "upkeepValue": 131.15,
+          "netValue": 257.25
+        }
+      }
+    },
+    {
+      "name": "small_colony_plantoid_prng",
+      "input": {
+        "id": "sys-vega_z0_p2",
+        "role": "small_colony",
+        "planet": {
+          "tempK": 300,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.08,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "isGasGiant": false,
+          "isBarren": false,
+          "isMolten": false,
+          "isFrozen": false,
+          "ironContent": 0.65,
+          "isOceanWorld": false,
+          "nonAqueousLiquids": [
+            "H2O"
+          ]
+        },
+        "speciesHomeworld": {
+          "tempK": 288,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "biology": "plantoid",
+          "solvent": "water"
+        },
+        "techLevel": 0.4
+      },
+      "expected": {
+        "id": "sys-vega_z0_p2",
+        "role": "small_colony",
+        "habitability": 0.7661706000920612,
+        "populationBillions": 0.33258116221440703,
+        "population": 332581162,
+        "populationFormatted": "332.6M",
+        "techLevel": 0.4,
+        "biology": "plantoid",
+        "economy": {
+          "effectivePop": 6.360676031186401,
+          "techMult": 1.6,
+          "prodMult": 1.2310961901058701,
+          "habPenalty": 1.1402976399447633,
+          "efficiencyPct": 83,
+          "efficiencyRating": "Optimal",
+          "efficiencyFactors": {
+            "habitabilityPct": 77,
+            "resourcesPct": 74,
+            "resourceLabel": "Iron 65%",
+            "populationPct": 82,
+            "technologyPct": 40
+          },
+          "production": {
+            "energy": 10.65,
+            "minerals": 7.52,
+            "food": 10.02,
+            "alloys": 4.39,
+            "consumerGoods": 6.89,
+            "research": 4.39
+          },
+          "upkeep": {
+            "energy": 1.37,
+            "minerals": 0.4,
+            "food": 1.83,
+            "alloys": 0.53,
+            "consumerGoods": 1.21,
+            "research": 0
+          },
+          "net": {
+            "energy": 9.28,
+            "minerals": 7.12,
+            "food": 8.19,
+            "alloys": 3.86,
+            "consumerGoods": 5.68,
+            "research": 4.39
+          },
+          "grossValue": 66.06,
+          "upkeepValue": 6.92,
+          "netValue": 59.14
+        }
+      }
+    },
+    {
+      "name": "agri_world_ocean_fungoid",
+      "input": {
+        "id": "sys-kepler_z0_p4",
+        "role": "agri_world",
+        "planet": {
+          "tempK": 295,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.03,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "isGasGiant": false,
+          "isBarren": false,
+          "isMolten": false,
+          "isFrozen": false,
+          "ironContent": 0.5,
+          "isOceanWorld": true,
+          "nonAqueousLiquids": [
+            "H2O"
+          ]
+        },
+        "speciesHomeworld": {
+          "tempK": 288,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "biology": "fungoid",
+          "solvent": "water"
+        },
+        "techLevel": 0.55
+      },
+      "expected": {
+        "id": "sys-kepler_z0_p4",
+        "role": "agri_world",
+        "habitability": 0.859462002607834,
+        "populationBillions": 2.4469531657323267,
+        "population": 2446953166,
+        "populationFormatted": "2.45B",
+        "techLevel": 0.55,
+        "biology": "fungoid",
+        "economy": {
+          "effectivePop": 14.060209590778587,
+          "techMult": 1.8250000000000002,
+          "prodMult": 1.9313544031294008,
+          "habPenalty": 1.0843227984352997,
+          "efficiencyPct": 89,
+          "efficiencyRating": "Optimal",
+          "efficiencyFactors": {
+            "habitabilityPct": 86,
+            "resourcesPct": 91,
+            "resourceLabel": "Ocean +0.5×",
+            "populationPct": 94,
+            "technologyPct": 55
+          },
+          "production": {
+            "energy": 27.26,
+            "minerals": 12.39,
+            "food": 113.98,
+            "alloys": 7.43,
+            "consumerGoods": 17.35,
+            "research": 9.91
+          },
+          "upkeep": {
+            "energy": 9.55,
+            "minerals": 2.94,
+            "food": 13.46,
+            "alloys": 3.71,
+            "consumerGoods": 8.49,
+            "research": 0
+          },
+          "net": {
+            "energy": 17.71,
+            "minerals": 9.45,
+            "food": 100.52,
+            "alloys": 3.72,
+            "consumerGoods": 8.86,
+            "research": 9.91
+          },
+          "grossValue": 224.99,
+          "upkeepValue": 49.16,
+          "netValue": 175.83
+        }
+      }
+    },
+    {
+      "name": "agri_world_synthetic_diversion",
+      "input": {
+        "id": "sys-synth_z0_p1",
+        "role": "agri_world",
+        "planet": {
+          "tempK": 288,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "isGasGiant": false,
+          "isBarren": false,
+          "isMolten": false,
+          "isFrozen": false,
+          "ironContent": 0.5,
+          "isOceanWorld": false,
+          "nonAqueousLiquids": [
+            "H2O"
+          ]
+        },
+        "speciesHomeworld": {
+          "tempK": 288,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "biology": "synthetic",
+          "solvent": "water"
+        },
+        "techLevel": 0.5,
+        "rngValue": 0.5
+      },
+      "expected": {
+        "id": "sys-synth_z0_p1",
+        "role": "agri_world",
+        "habitability": 1,
+        "populationBillions": 2.75,
+        "population": 2750000000,
+        "populationFormatted": "2.75B",
+        "techLevel": 0.5,
+        "biology": "synthetic",
+        "economy": {
+          "effectivePop": 14.548448600085102,
+          "techMult": 1.75,
+          "prodMult": 1.6,
+          "habPenalty": 1,
+          "efficiencyPct": 82,
+          "efficiencyRating": "Optimal",
+          "efficiencyFactors": {
+            "habitabilityPct": 100,
+            "resourcesPct": 85,
+            "resourceLabel": "Fertile",
+            "populationPct": 98,
+            "technologyPct": 50
+          },
+          "production": {
+            "energy": 116.1,
+            "minerals": 10.18,
+            "food": 0,
+            "alloys": 6.11,
+            "consumerGoods": 14.26,
+            "research": 8.15
+          },
+          "upkeep": {
+            "energy": 9.9,
+            "minerals": 3.3,
+            "food": 0,
+            "alloys": 3.85,
+            "consumerGoods": 8.8,
+            "research": 0
+          },
+          "net": {
+            "energy": 106.2,
+            "minerals": 6.88,
+            "food": 0,
+            "alloys": 2.26,
+            "consumerGoods": 5.46,
+            "research": 8.15
+          },
+          "grossValue": 194.32,
+          "upkeepValue": 38.72,
+          "netValue": 155.6
+        }
+      }
+    },
+    {
+      "name": "industrial_hub_gas_depot_cybernetic",
+      "input": {
+        "id": "sys-saturn_z0_p5_m1",
+        "role": "industrial_hub",
+        "planet": {
+          "tempK": 270,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "isGasGiant": false,
+          "isBarren": false,
+          "isMolten": false,
+          "isFrozen": false,
+          "ironContent": 0.82,
+          "isOceanWorld": false,
+          "nonAqueousLiquids": [
+            "H2O"
+          ],
+          "nearGasGiant": true
+        },
+        "speciesHomeworld": {
+          "tempK": 288,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "biology": "cybernetic",
+          "solvent": "water"
+        },
+        "techLevel": 0.75
+      },
+      "expected": {
+        "id": "sys-saturn_z0_p5_m1",
+        "role": "industrial_hub",
+        "habitability": 0.85,
+        "populationBillions": 1.412596624076922,
+        "population": 1412596624,
+        "populationFormatted": "1.41B",
+        "techLevel": 0.75,
+        "biology": "cybernetic",
+        "economy": {
+          "effectivePop": 11.79723126771183,
+          "techMult": 2.125,
+          "prodMult": 1.835,
+          "habPenalty": 1.09,
+          "efficiencyPct": 91,
+          "efficiencyRating": "Optimal",
+          "efficiencyFactors": {
+            "habitabilityPct": 85,
+            "resourcesPct": 88,
+            "resourceLabel": "Gas Feed",
+            "populationPct": 89,
+            "technologyPct": 75
+          },
+          "production": {
+            "energy": 43.7,
+            "minerals": 20.7,
+            "food": 0,
+            "alloys": 89.7,
+            "consumerGoods": 62.1,
+            "research": 20.7
+          },
+          "upkeep": {
+            "energy": 5.54,
+            "minerals": 12.01,
+            "food": 0,
+            "alloys": 2.16,
+            "consumerGoods": 4.93,
+            "research": 0
+          },
+          "net": {
+            "energy": 38.16,
+            "minerals": 8.69,
+            "food": 0,
+            "alloys": 87.54,
+            "consumerGoods": 57.17,
+            "research": 20.7
+          },
+          "grossValue": 485.3,
+          "upkeepValue": 33.89,
+          "netValue": 451.41
+        }
+      }
+    },
+    {
+      "name": "mining_station_barren_unringed",
+      "input": {
+        "id": "sys-mine_z0_p1",
+        "role": "mining_station",
+        "planet": {
+          "tempK": 288,
+          "totalPressureAtm": 0,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "isGasGiant": false,
+          "isBarren": true,
+          "isMolten": false,
+          "isFrozen": false,
+          "ironContent": 0.92,
+          "isOceanWorld": false,
+          "nonAqueousLiquids": [
+            "H2O"
+          ],
+          "hasRings": false
+        },
+        "speciesHomeworld": {
+          "tempK": 288,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "biology": "standard",
+          "solvent": "water"
+        },
+        "techLevel": 0.5
+      },
+      "expected": {
+        "id": "sys-mine_z0_p1",
+        "role": "mining_station",
+        "habitability": 0.3,
+        "populationBillions": 0.01353177704581225,
+        "population": 13531777,
+        "populationFormatted": "13.5M",
+        "techLevel": 0.5,
+        "biology": "standard",
+        "economy": {
+          "effectivePop": 0.5511743566221794,
+          "techMult": 1.75,
+          "prodMult": 10.527600000000001,
+          "habPenalty": 2.12,
+          "efficiencyPct": 65,
+          "efficiencyRating": "High",
+          "efficiencyFactors": {
+            "habitabilityPct": 30,
+            "resourcesPct": 92,
+            "resourceLabel": "Iron 92%",
+            "populationPct": 77,
+            "technologyPct": 50
+          },
+          "production": {
+            "energy": 3.55,
+            "minerals": 24.37,
+            "food": 0,
+            "alloys": 6.6,
+            "consumerGoods": 0,
+            "research": 1.52
+          },
+          "upkeep": {
+            "energy": 2.39,
+            "minerals": 0.11,
+            "food": 0.07,
+            "alloys": 1.09,
+            "consumerGoods": 0.95,
+            "research": 0
+          },
+          "net": {
+            "energy": 1.16,
+            "minerals": 24.26,
+            "food": -0.07,
+            "alloys": 5.51,
+            "consumerGoods": -0.95,
+            "research": 1.52
+          },
+          "grossValue": 56.14,
+          "upkeepValue": 7.16,
+          "netValue": 48.98
+        }
+      }
+    },
+    {
+      "name": "mining_station_ringed_rich",
+      "input": {
+        "id": "sys-mine_z0_p6",
+        "role": "mining_station",
+        "planet": {
+          "tempK": 288,
+          "totalPressureAtm": 120,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "isGasGiant": true,
+          "isBarren": false,
+          "isMolten": false,
+          "isFrozen": false,
+          "ironContent": 0.85,
+          "isOceanWorld": false,
+          "nonAqueousLiquids": [
+            "H2O"
+          ],
+          "hasRings": true
+        },
+        "speciesHomeworld": {
+          "tempK": 288,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "biology": "standard",
+          "solvent": "water"
+        },
+        "techLevel": 0.65
+      },
+      "expected": {
+        "id": "sys-mine_z0_p6",
+        "role": "mining_station",
+        "habitability": 0.3,
+        "populationBillions": 0.007994509746874226,
+        "population": 7994510,
+        "populationFormatted": "8.0M",
+        "techLevel": 0.65,
+        "biology": "standard",
+        "economy": {
+          "effectivePop": 0.3340167727172025,
+          "techMult": 1.975,
+          "prodMult": 13.22925,
+          "habPenalty": 2.12,
+          "efficiencyPct": 75,
+          "efficiencyRating": "High",
+          "efficiencyFactors": {
+            "habitabilityPct": 30,
+            "resourcesPct": 100,
+            "resourceLabel": "Iron 85% + Rings",
+            "populationPct": 46,
+            "technologyPct": 65
+          },
+          "production": {
+            "energy": 3.05,
+            "minerals": 20.95,
+            "food": 0,
+            "alloys": 5.67,
+            "consumerGoods": 0,
+            "research": 1.31
+          },
+          "upkeep": {
+            "energy": 2.35,
+            "minerals": 0.1,
+            "food": 0.04,
+            "alloys": 1.07,
+            "consumerGoods": 0.91,
+            "research": 0
+          },
+          "net": {
+            "energy": 0.7,
+            "minerals": 20.85,
+            "food": -0.04,
+            "alloys": 4.6,
+            "consumerGoods": -0.91,
+            "research": 1.31
+          },
+          "grossValue": 48.26,
+          "upkeepValue": 6.96,
+          "netValue": 41.3
+        }
+      }
+    },
+    {
+      "name": "energy_station_gas_molten",
+      "input": {
+        "id": "sys-hotjup_z0_p1",
+        "role": "energy_station",
+        "planet": {
+          "tempK": 950,
+          "totalPressureAtm": 50,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "isGasGiant": true,
+          "isBarren": false,
+          "isMolten": true,
+          "isFrozen": false,
+          "ironContent": 0.5,
+          "isOceanWorld": false,
+          "nonAqueousLiquids": [
+            "H2O"
+          ]
+        },
+        "speciesHomeworld": {
+          "tempK": 288,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "biology": "synthetic",
+          "solvent": "water"
+        },
+        "techLevel": 0.8
+      },
+      "expected": {
+        "id": "sys-hotjup_z0_p1",
+        "role": "energy_station",
+        "habitability": 0,
+        "populationBillions": 0.010320578888357225,
+        "population": 10320579,
+        "populationFormatted": "10.3M",
+        "techLevel": 0.8,
+        "biology": "synthetic",
+        "economy": {
+          "effectivePop": 0.42656532059740127,
+          "techMult": 2.2,
+          "prodMult": 12.15,
+          "habPenalty": 2.6,
+          "efficiencyPct": 75,
+          "efficiencyRating": "High",
+          "efficiencyFactors": {
+            "habitabilityPct": 0,
+            "resourcesPct": 100,
+            "resourceLabel": "Gas + Molten",
+            "populationPct": 59,
+            "technologyPct": 80
+          },
+          "production": {
+            "energy": 32.5,
+            "minerals": 1.71,
+            "food": 0,
+            "alloys": 2.28,
+            "consumerGoods": 0,
+            "research": 2.28
+          },
+          "upkeep": {
+            "energy": 2.9,
+            "minerals": 0.1,
+            "food": 0,
+            "alloys": 1.32,
+            "consumerGoods": 1.14,
+            "research": 0
+          },
+          "net": {
+            "energy": 29.6,
+            "minerals": 1.61,
+            "food": 0,
+            "alloys": 0.96,
+            "consumerGoods": -1.14,
+            "research": 2.28
+          },
+          "grossValue": 48.23,
+          "upkeepValue": 8.54,
+          "netValue": 39.69
+        }
+      }
+    },
+    {
+      "name": "research_station_water_exotics",
+      "input": {
+        "id": "sys-titan_z0_p7",
+        "role": "research_station",
+        "planet": {
+          "tempK": 94,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "isGasGiant": false,
+          "isBarren": false,
+          "isMolten": false,
+          "isFrozen": true,
+          "ironContent": 0.5,
+          "isOceanWorld": false,
+          "nonAqueousLiquids": [
+            "CH4",
+            "SO2",
+            "NH3",
+            "H2O"
+          ]
+        },
+        "speciesHomeworld": {
+          "tempK": 288,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "biology": "standard",
+          "solvent": "water"
+        },
+        "techLevel": 0.7
+      },
+      "expected": {
+        "id": "sys-titan_z0_p7",
+        "role": "research_station",
+        "habitability": 0,
+        "populationBillions": 0.010297388952502411,
+        "population": 10297389,
+        "populationFormatted": "10.3M",
+        "techLevel": 0.7,
+        "biology": "standard",
+        "economy": {
+          "effectivePop": 0.4256523159756023,
+          "techMult": 2.05,
+          "prodMult": 13.05,
+          "habPenalty": 2.6,
+          "efficiencyPct": 77,
+          "efficiencyRating": "High",
+          "efficiencyFactors": {
+            "habitabilityPct": 0,
+            "resourcesPct": 100,
+            "resourceLabel": "3 exotics",
+            "populationPct": 59,
+            "technologyPct": 70
+          },
+          "production": {
+            "energy": 3.42,
+            "minerals": 1.14,
+            "food": 0,
+            "alloys": 1.14,
+            "consumerGoods": 0,
+            "research": 29.61
+          },
+          "upkeep": {
+            "energy": 2.9,
+            "minerals": 0.1,
+            "food": 0.06,
+            "alloys": 1.32,
+            "consumerGoods": 1.14,
+            "research": 0
+          },
+          "net": {
+            "energy": 0.52,
+            "minerals": 1.04,
+            "food": -0.06,
+            "alloys": -0.18,
+            "consumerGoods": -1.14,
+            "research": 29.61
+          },
+          "grossValue": 102.73,
+          "upkeepValue": 8.59,
+          "netValue": 94.14
+        }
+      }
+    },
+    {
+      "name": "research_station_ammonia_solvent_h2o",
+      "input": {
+        "id": "sys-nh3lab_z0_p3",
+        "role": "research_station",
+        "planet": {
+          "tempK": 280,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "isGasGiant": false,
+          "isBarren": false,
+          "isMolten": false,
+          "isFrozen": false,
+          "ironContent": 0.5,
+          "isOceanWorld": false,
+          "nonAqueousLiquids": [
+            "H2O",
+            "CH4"
+          ]
+        },
+        "speciesHomeworld": {
+          "tempK": 215,
+          "totalPressureAtm": 1,
+          "o2": 0,
+          "co2": 0.002,
+          "so2": 0,
+          "nh3": 0.08,
+          "h2o": 0,
+          "biology": "fungoid",
+          "solvent": "ammonia"
+        },
+        "techLevel": 0.45
+      },
+      "expected": {
+        "id": "sys-nh3lab_z0_p3",
+        "role": "research_station",
+        "habitability": 0.2919888271426155,
+        "populationBillions": 0.009761658573493953,
+        "population": 9761659,
+        "populationFormatted": "9.8M",
+        "techLevel": 0.45,
+        "biology": "fungoid",
+        "economy": {
+          "effectivePop": 0.4045066089797209,
+          "techMult": 1.675,
+          "prodMult": 10.221187709856878,
+          "habPenalty": 2.1328178765718153,
+          "efficiencyPct": 65,
+          "efficiencyRating": "High",
+          "efficiencyFactors": {
+            "habitabilityPct": 29,
+            "resourcesPct": 75,
+            "resourceLabel": "2 exotics",
+            "populationPct": 56,
+            "technologyPct": 45
+          },
+          "production": {
+            "energy": 2.08,
+            "minerals": 0.69,
+            "food": 0,
+            "alloys": 0.69,
+            "consumerGoods": 0,
+            "research": 18.01
+          },
+          "upkeep": {
+            "energy": 2.38,
+            "minerals": 0.1,
+            "food": 0.05,
+            "alloys": 1.08,
+            "consumerGoods": 0.93,
+            "research": 0
+          },
+          "net": {
+            "energy": -0.3,
+            "minerals": 0.59,
+            "food": -0.05,
+            "alloys": -0.39,
+            "consumerGoods": -0.93,
+            "research": 18.01
+          },
+          "grossValue": 62.47,
+          "upkeepValue": 7.06,
+          "netValue": 55.41
+        }
+      }
+    },
+    {
+      "name": "tourism_station_scenic_paradise",
+      "input": {
+        "id": "sys-eden_z0_p4",
+        "role": "tourism_station",
+        "planet": {
+          "tempK": 288,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "isGasGiant": false,
+          "isBarren": false,
+          "isMolten": false,
+          "isFrozen": false,
+          "ironContent": 0.5,
+          "isOceanWorld": true,
+          "nonAqueousLiquids": [
+            "H2O"
+          ],
+          "hasRings": true,
+          "hasBiosphere": true,
+          "nearGasGiant": true
+        },
+        "speciesHomeworld": {
+          "tempK": 288,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "biology": "plantoid",
+          "solvent": "water"
+        },
+        "techLevel": 0.5
+      },
+      "expected": {
+        "id": "sys-eden_z0_p4",
+        "role": "tourism_station",
+        "habitability": 1,
+        "populationBillions": 0.029984957009539903,
+        "population": 29984957,
+        "populationFormatted": "30.0M",
+        "techLevel": 0.5,
+        "biology": "plantoid",
+        "economy": {
+          "effectivePop": 1.1389309487786408,
+          "techMult": 1.75,
+          "prodMult": 13.5,
+          "habPenalty": 1,
+          "efficiencyPct": 100,
+          "efficiencyRating": "Optimal",
+          "efficiencyFactors": {
+            "habitabilityPct": 100,
+            "resourcesPct": 100,
+            "resourceLabel": "Rings + Biosphere",
+            "populationPct": 99,
+            "technologyPct": 50
+          },
+          "production": {
+            "energy": 20.18,
+            "minerals": 2.69,
+            "food": 5.38,
+            "alloys": 2.69,
+            "consumerGoods": 63.23,
+            "research": 20.18
+          },
+          "upkeep": {
+            "energy": 1.19,
+            "minerals": 0.13,
+            "food": 0.16,
+            "alloys": 0.54,
+            "consumerGoods": 0.5,
+            "research": 0
+          },
+          "net": {
+            "energy": 18.99,
+            "minerals": 2.56,
+            "food": 5.22,
+            "alloys": 2.15,
+            "consumerGoods": 62.73,
+            "research": 20.18
+          },
+          "grossValue": 201.53,
+          "upkeepValue": 3.8,
+          "netValue": 197.73
+        }
+      }
+    },
+    {
+      "name": "tourism_station_barren_frontier",
+      "input": {
+        "id": "sys-dust_z0_p2",
+        "role": "tourism_station",
+        "planet": {
+          "tempK": 288,
+          "totalPressureAtm": 0,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "isGasGiant": false,
+          "isBarren": true,
+          "isMolten": false,
+          "isFrozen": false,
+          "ironContent": 0.5,
+          "isOceanWorld": false,
+          "nonAqueousLiquids": [
+            "H2O"
+          ],
+          "hasRings": false,
+          "hasBiosphere": false
+        },
+        "speciesHomeworld": {
+          "tempK": 288,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "biology": "standard",
+          "solvent": "water"
+        },
+        "techLevel": 0.35
+      },
+      "expected": {
+        "id": "sys-dust_z0_p2",
+        "role": "tourism_station",
+        "habitability": 0.3,
+        "populationBillions": 0.01532600812271797,
+        "population": 15326008,
+        "populationFormatted": "15.3M",
+        "techLevel": 0.35,
+        "biology": "standard",
+        "economy": {
+          "effectivePop": 0.6192725968368497,
+          "techMult": 1.525,
+          "prodMult": 2.7649999999999997,
+          "habPenalty": 2.12,
+          "efficiencyPct": 32,
+          "efficiencyRating": "Low",
+          "efficiencyFactors": {
+            "habitabilityPct": 30,
+            "resourcesPct": 20,
+            "resourceLabel": "Frontier",
+            "populationPct": 54,
+            "technologyPct": 35
+          },
+          "production": {
+            "energy": 1.96,
+            "minerals": 0.26,
+            "food": 0.52,
+            "alloys": 0.26,
+            "consumerGoods": 6.14,
+            "research": 1.96
+          },
+          "upkeep": {
+            "energy": 2.41,
+            "minerals": 0.11,
+            "food": 0.08,
+            "alloys": 1.09,
+            "consumerGoods": 0.96,
+            "research": 0
+          },
+          "net": {
+            "energy": -0.45,
+            "minerals": 0.15,
+            "food": 0.44,
+            "alloys": -0.83,
+            "consumerGoods": 5.18,
+            "research": 1.96
+          },
+          "grossValue": 19.56,
+          "upkeepValue": 7.2,
+          "netValue": 12.36
+        }
+      }
+    },
+    {
+      "name": "trade_station_synergy_0",
+      "input": {
+        "id": "sys-hub_z0_p1",
+        "role": "trade_station",
+        "planet": {
+          "tempK": 288,
+          "totalPressureAtm": 0,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "isGasGiant": false,
+          "isBarren": true,
+          "isMolten": false,
+          "isFrozen": false,
+          "ironContent": 0.2,
+          "isOceanWorld": false,
+          "nonAqueousLiquids": [
+            "H2O"
+          ],
+          "systemOtherStations": 0
+        },
+        "speciesHomeworld": {
+          "tempK": 288,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "biology": "standard",
+          "solvent": "water"
+        },
+        "techLevel": 0.5
+      },
+      "expected": {
+        "id": "sys-hub_z0_p1",
+        "role": "trade_station",
+        "habitability": 0.3,
+        "populationBillions": 0.017518092991801067,
+        "population": 17518093,
+        "populationFormatted": "17.5M",
+        "techLevel": 0.5,
+        "biology": "standard",
+        "economy": {
+          "effectivePop": 0.7010473538722495,
+          "techMult": 1.75,
+          "prodMult": 3.2550000000000003,
+          "habPenalty": 2.12,
+          "efficiencyPct": 34,
+          "efficiencyRating": "Low",
+          "efficiencyFactors": {
+            "habitabilityPct": 30,
+            "resourcesPct": 15,
+            "resourceLabel": "Standard Route",
+            "populationPct": 61,
+            "technologyPct": 50
+          },
+          "production": {
+            "energy": 5.79,
+            "minerals": 2.2,
+            "food": 0,
+            "alloys": 3.39,
+            "consumerGoods": 7.79,
+            "research": 1.4
+          },
+          "upkeep": {
+            "energy": 2.42,
+            "minerals": 0.11,
+            "food": 0.1,
+            "alloys": 1.1,
+            "consumerGoods": 0.98,
+            "research": 0
+          },
+          "net": {
+            "energy": 3.37,
+            "minerals": 2.09,
+            "food": -0.1,
+            "alloys": 2.29,
+            "consumerGoods": 6.81,
+            "research": 1.4
+          },
+          "grossValue": 34.87,
+          "upkeepValue": 7.29,
+          "netValue": 27.58
+        }
+      }
+    },
+    {
+      "name": "trade_station_synergy_2_gas_depot",
+      "input": {
+        "id": "sys-hub_z0_p2",
+        "role": "trade_station",
+        "planet": {
+          "tempK": 288,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "isGasGiant": true,
+          "isBarren": false,
+          "isMolten": false,
+          "isFrozen": false,
+          "ironContent": 0.8,
+          "isOceanWorld": false,
+          "nonAqueousLiquids": [
+            "H2O"
+          ],
+          "hasRings": true,
+          "systemOtherStations": 2
+        },
+        "speciesHomeworld": {
+          "tempK": 288,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "biology": "standard",
+          "solvent": "water"
+        },
+        "techLevel": 0.5
+      },
+      "expected": {
+        "id": "sys-hub_z0_p2",
+        "role": "trade_station",
+        "habitability": 0.3,
+        "populationBillions": 0.02213571681327719,
+        "population": 22135717,
+        "populationFormatted": "22.1M",
+        "techLevel": 0.5,
+        "biology": "standard",
+        "economy": {
+          "effectivePop": 0.8684268562074892,
+          "techMult": 1.75,
+          "prodMult": 10.788,
+          "habPenalty": 2.12,
+          "efficiencyPct": 66,
+          "efficiencyRating": "High",
+          "efficiencyFactors": {
+            "habitabilityPct": 30,
+            "resourcesPct": 75,
+            "resourceLabel": "2 Stations + Gas Depot",
+            "populationPct": 76,
+            "technologyPct": 50
+          },
+          "production": {
+            "energy": 23.77,
+            "minerals": 9.02,
+            "food": 0,
+            "alloys": 13.94,
+            "consumerGoods": 31.97,
+            "research": 5.74
+          },
+          "upkeep": {
+            "energy": 2.46,
+            "minerals": 0.12,
+            "food": 0.12,
+            "alloys": 1.12,
+            "consumerGoods": 1.01,
+            "research": 0
+          },
+          "net": {
+            "energy": 21.31,
+            "minerals": 8.9,
+            "food": -0.12,
+            "alloys": 12.82,
+            "consumerGoods": 30.96,
+            "research": 5.74
+          },
+          "grossValue": 143.15,
+          "upkeepValue": 7.46,
+          "netValue": 135.69
+        }
+      }
+    },
+    {
+      "name": "trade_station_synergy_5_capped",
+      "input": {
+        "id": "sys-hub_z0_p3",
+        "role": "trade_station",
+        "planet": {
+          "tempK": 288,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "isGasGiant": false,
+          "isBarren": false,
+          "isMolten": false,
+          "isFrozen": false,
+          "ironContent": 0.75,
+          "isOceanWorld": false,
+          "nonAqueousLiquids": [
+            "H2O"
+          ],
+          "nearGasGiant": true,
+          "hasRings": true,
+          "systemOtherStations": 5
+        },
+        "speciesHomeworld": {
+          "tempK": 288,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "biology": "cybernetic",
+          "solvent": "water"
+        },
+        "techLevel": 0.9
+      },
+      "expected": {
+        "id": "sys-hub_z0_p3",
+        "role": "trade_station",
+        "habitability": 1,
+        "populationBillions": 0.015253340627768393,
+        "population": 15253341,
+        "populationFormatted": "15.3M",
+        "techLevel": 0.9,
+        "biology": "cybernetic",
+        "economy": {
+          "effectivePop": 0.61653522306195,
+          "techMult": 2.35,
+          "prodMult": 18.5,
+          "habPenalty": 1,
+          "efficiencyPct": 100,
+          "efficiencyRating": "Optimal",
+          "efficiencyFactors": {
+            "habitabilityPct": 100,
+            "resourcesPct": 100,
+            "resourceLabel": "5 Stations + Gas Depot",
+            "populationPct": 54,
+            "technologyPct": 90
+          },
+          "production": {
+            "energy": 38.87,
+            "minerals": 14.74,
+            "food": 0,
+            "alloys": 22.78,
+            "consumerGoods": 52.27,
+            "research": 9.38
+          },
+          "upkeep": {
+            "energy": 1.13,
+            "minerals": 0.11,
+            "food": 0,
+            "alloys": 0.52,
+            "consumerGoods": 0.45,
+            "research": 0
+          },
+          "net": {
+            "energy": 37.74,
+            "minerals": 14.63,
+            "food": 0,
+            "alloys": 22.26,
+            "consumerGoods": 51.82,
+            "research": 9.38
+          },
+          "grossValue": 233.99,
+          "upkeepValue": 3.44,
+          "netValue": 230.55
+        }
+      }
+    },
+    {
+      "name": "trade_station_synergy_8_over_cap",
+      "input": {
+        "id": "sys-hub_z0_p4",
+        "role": "trade_station",
+        "planet": {
+          "tempK": 288,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "isGasGiant": false,
+          "isBarren": false,
+          "isMolten": false,
+          "isFrozen": false,
+          "ironContent": 0.75,
+          "isOceanWorld": false,
+          "nonAqueousLiquids": [
+            "H2O"
+          ],
+          "nearGasGiant": true,
+          "hasRings": true,
+          "systemOtherStations": 8
+        },
+        "speciesHomeworld": {
+          "tempK": 288,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "biology": "cybernetic",
+          "solvent": "water"
+        },
+        "techLevel": 0.9
+      },
+      "expected": {
+        "id": "sys-hub_z0_p4",
+        "role": "trade_station",
+        "habitability": 1,
+        "populationBillions": 0.019870964449244518,
+        "population": 19870964,
+        "populationFormatted": "19.9M",
+        "techLevel": 0.9,
+        "biology": "cybernetic",
+        "economy": {
+          "effectivePop": 0.7871399955785796,
+          "techMult": 2.35,
+          "prodMult": 18.5,
+          "habPenalty": 1,
+          "efficiencyPct": 100,
+          "efficiencyRating": "Optimal",
+          "efficiencyFactors": {
+            "habitabilityPct": 100,
+            "resourcesPct": 100,
+            "resourceLabel": "8 Stations + Gas Depot",
+            "populationPct": 68,
+            "technologyPct": 90
+          },
+          "production": {
+            "energy": 49.62,
+            "minerals": 18.82,
+            "food": 0,
+            "alloys": 29.09,
+            "consumerGoods": 66.73,
+            "research": 11.98
+          },
+          "upkeep": {
+            "energy": 1.15,
+            "minerals": 0.11,
+            "food": 0,
+            "alloys": 0.52,
+            "consumerGoods": 0.47,
+            "research": 0
+          },
+          "net": {
+            "energy": 48.47,
+            "minerals": 18.71,
+            "food": 0,
+            "alloys": 28.57,
+            "consumerGoods": 66.26,
+            "research": 11.98
+          },
+          "grossValue": 298.76,
+          "upkeepValue": 3.49,
+          "netValue": 295.27
+        }
+      }
+    },
+    {
+      "name": "harsh_frozen_large_colony_deficit",
+      "input": {
+        "id": "sys-ice_z0_p9",
+        "role": "large_colony",
+        "planet": {
+          "tempK": 110,
+          "totalPressureAtm": 0,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "isGasGiant": false,
+          "isBarren": true,
+          "isMolten": false,
+          "isFrozen": true,
+          "ironContent": 0.5,
+          "isOceanWorld": false,
+          "nonAqueousLiquids": [
+            "H2O"
+          ]
+        },
+        "speciesHomeworld": {
+          "tempK": 288,
+          "totalPressureAtm": 1,
+          "o2": 0.21,
+          "co2": 0.0004,
+          "so2": 0,
+          "nh3": 0,
+          "h2o": 0.015,
+          "biology": "standard",
+          "solvent": "water"
+        },
+        "techLevel": 0,
+        "rngValue": 0.5
+      },
+      "expected": {
+        "id": "sys-ice_z0_p9",
+        "role": "large_colony",
+        "habitability": 0,
+        "populationBillions": 3,
+        "population": 3000000000,
+        "populationFormatted": "3.00B",
+        "techLevel": 0,
+        "biology": "standard",
+        "economy": {
+          "effectivePop": 14.913616938342727,
+          "techMult": 1,
+          "prodMult": 0.35,
+          "habPenalty": 1.6,
+          "efficiencyPct": 16,
+          "efficiencyRating": "Critical",
+          "efficiencyFactors": {
+            "habitabilityPct": 0,
+            "resourcesPct": 38,
+            "resourceLabel": "Barren",
+            "populationPct": 78,
+            "technologyPct": 0
+          },
+          "production": {
+            "energy": 5.22,
+            "minerals": 3.39,
+            "food": 4.44,
+            "alloys": 2.87,
+            "consumerGoods": 4.44,
+            "research": 3.39
+          },
+          "upkeep": {
+            "energy": 17.28,
+            "minerals": 7.5,
+            "food": 16.5,
+            "alloys": 6.72,
+            "consumerGoods": 15.36,
+            "research": 0
+          },
+          "net": {
+            "energy": -12.06,
+            "minerals": -4.11,
+            "food": -12.06,
+            "alloys": -3.85,
+            "consumerGoods": -10.92,
+            "research": 3.39
+          },
+          "grossValue": 39.27,
+          "upkeepValue": 84.52,
+          "netValue": -45.25
+        }
+      }
+    }
+  ],
+  "systemRollups": [
+    {
+      "name": "surplus_multi_colony_system",
+      "colonyNames": [
+        "large_colony_standard_prng",
+        "mining_station_ringed_rich",
+        "trade_station_synergy_5_capped"
+      ],
+      "expected": {
+        "colonyCount": 3,
+        "totalPopulationBillions": 6.392687249588581,
+        "totalPopulation": 6392687250,
+        "totalPopulationFormatted": "6.39B",
+        "production": {
+          "energy": 93.53,
+          "minerals": 69.24,
+          "food": 43.87,
+          "alloys": 56.84,
+          "consumerGoods": 96.14,
+          "research": 44.24
+        },
+        "upkeep": {
+          "energy": 26.41,
+          "minerals": 16.13,
+          "food": 35.07,
+          "alloys": 10.51,
+          "consumerGoods": 21.74,
+          "research": 0
+        },
+        "net": {
+          "energy": 67.12,
+          "minerals": 53.11,
+          "food": 8.8,
+          "alloys": 46.33,
+          "consumerGoods": 74.4,
+          "research": 44.24
+        },
+        "totalGrossValue": 670.65,
+        "totalUpkeepValue": 141.55,
+        "totalNetValue": 529.1,
+        "balanceLabel": "Surplus",
+        "colonies": [
+          {
+            "id": "sys-sol_z0_p3",
+            "role": "large_colony",
+            "habitability": 1,
+            "populationBillions": 6.369439399213939,
+            "population": 6369439399,
+            "populationFormatted": "6.37B",
+            "techLevel": 0.6,
+            "biology": "standard",
+            "economy": {
+              "effectivePop": 18.1086664908041,
+              "techMult": 1.9,
+              "prodMult": 1.5,
+              "habPenalty": 1,
+              "efficiencyPct": 94,
+              "efficiencyRating": "Optimal",
+              "efficiencyFactors": {
+                "habitabilityPct": 100,
+                "resourcesPct": 68,
+                "resourceLabel": "Iron 50%",
+                "populationPct": 95,
+                "technologyPct": 60
+              },
+              "production": {
+                "energy": 51.61,
+                "minerals": 33.55,
+                "food": 43.87,
+                "alloys": 28.39,
+                "consumerGoods": 43.87,
+                "research": 33.55
+              },
+              "upkeep": {
+                "energy": 22.93,
+                "minerals": 15.92,
+                "food": 35.03,
+                "alloys": 8.92,
+                "consumerGoods": 20.38,
+                "research": 0
+              },
+              "net": {
+                "energy": 28.68,
+                "minerals": 17.63,
+                "food": 8.84,
+                "alloys": 19.47,
+                "consumerGoods": 23.49,
+                "research": 33.55
+              },
+              "grossValue": 388.4,
+              "upkeepValue": 131.15,
+              "netValue": 257.25
+            }
+          },
+          {
+            "id": "sys-mine_z0_p6",
+            "role": "mining_station",
+            "habitability": 0.3,
+            "populationBillions": 0.007994509746874226,
+            "population": 7994510,
+            "populationFormatted": "8.0M",
+            "techLevel": 0.65,
+            "biology": "standard",
+            "economy": {
+              "effectivePop": 0.3340167727172025,
+              "techMult": 1.975,
+              "prodMult": 13.22925,
+              "habPenalty": 2.12,
+              "efficiencyPct": 75,
+              "efficiencyRating": "High",
+              "efficiencyFactors": {
+                "habitabilityPct": 30,
+                "resourcesPct": 100,
+                "resourceLabel": "Iron 85% + Rings",
+                "populationPct": 46,
+                "technologyPct": 65
+              },
+              "production": {
+                "energy": 3.05,
+                "minerals": 20.95,
+                "food": 0,
+                "alloys": 5.67,
+                "consumerGoods": 0,
+                "research": 1.31
+              },
+              "upkeep": {
+                "energy": 2.35,
+                "minerals": 0.1,
+                "food": 0.04,
+                "alloys": 1.07,
+                "consumerGoods": 0.91,
+                "research": 0
+              },
+              "net": {
+                "energy": 0.7,
+                "minerals": 20.85,
+                "food": -0.04,
+                "alloys": 4.6,
+                "consumerGoods": -0.91,
+                "research": 1.31
+              },
+              "grossValue": 48.26,
+              "upkeepValue": 6.96,
+              "netValue": 41.3
+            }
+          },
+          {
+            "id": "sys-hub_z0_p3",
+            "role": "trade_station",
+            "habitability": 1,
+            "populationBillions": 0.015253340627768393,
+            "population": 15253341,
+            "populationFormatted": "15.3M",
+            "techLevel": 0.9,
+            "biology": "cybernetic",
+            "economy": {
+              "effectivePop": 0.61653522306195,
+              "techMult": 2.35,
+              "prodMult": 18.5,
+              "habPenalty": 1,
+              "efficiencyPct": 100,
+              "efficiencyRating": "Optimal",
+              "efficiencyFactors": {
+                "habitabilityPct": 100,
+                "resourcesPct": 100,
+                "resourceLabel": "5 Stations + Gas Depot",
+                "populationPct": 54,
+                "technologyPct": 90
+              },
+              "production": {
+                "energy": 38.87,
+                "minerals": 14.74,
+                "food": 0,
+                "alloys": 22.78,
+                "consumerGoods": 52.27,
+                "research": 9.38
+              },
+              "upkeep": {
+                "energy": 1.13,
+                "minerals": 0.11,
+                "food": 0,
+                "alloys": 0.52,
+                "consumerGoods": 0.45,
+                "research": 0
+              },
+              "net": {
+                "energy": 37.74,
+                "minerals": 14.63,
+                "food": 0,
+                "alloys": 22.26,
+                "consumerGoods": 51.82,
+                "research": 9.38
+              },
+              "grossValue": 233.99,
+              "upkeepValue": 3.44,
+              "netValue": 230.55
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "deficit_harsh_colony_system",
+      "colonyNames": [
+        "harsh_frozen_large_colony_deficit"
+      ],
+      "expected": {
+        "colonyCount": 1,
+        "totalPopulationBillions": 3,
+        "totalPopulation": 3000000000,
+        "totalPopulationFormatted": "3.00B",
+        "production": {
+          "energy": 5.22,
+          "minerals": 3.39,
+          "food": 4.44,
+          "alloys": 2.87,
+          "consumerGoods": 4.44,
+          "research": 3.39
+        },
+        "upkeep": {
+          "energy": 17.28,
+          "minerals": 7.5,
+          "food": 16.5,
+          "alloys": 6.72,
+          "consumerGoods": 15.36,
+          "research": 0
+        },
+        "net": {
+          "energy": -12.06,
+          "minerals": -4.11,
+          "food": -12.06,
+          "alloys": -3.85,
+          "consumerGoods": -10.92,
+          "research": 3.39
+        },
+        "totalGrossValue": 39.27,
+        "totalUpkeepValue": 84.52,
+        "totalNetValue": -45.25,
+        "balanceLabel": "Deficit",
+        "colonies": [
+          {
+            "id": "sys-ice_z0_p9",
+            "role": "large_colony",
+            "habitability": 0,
+            "populationBillions": 3,
+            "population": 3000000000,
+            "populationFormatted": "3.00B",
+            "techLevel": 0,
+            "biology": "standard",
+            "economy": {
+              "effectivePop": 14.913616938342727,
+              "techMult": 1,
+              "prodMult": 0.35,
+              "habPenalty": 1.6,
+              "efficiencyPct": 16,
+              "efficiencyRating": "Critical",
+              "efficiencyFactors": {
+                "habitabilityPct": 0,
+                "resourcesPct": 38,
+                "resourceLabel": "Barren",
+                "populationPct": 78,
+                "technologyPct": 0
+              },
+              "production": {
+                "energy": 5.22,
+                "minerals": 3.39,
+                "food": 4.44,
+                "alloys": 2.87,
+                "consumerGoods": 4.44,
+                "research": 3.39
+              },
+              "upkeep": {
+                "energy": 17.28,
+                "minerals": 7.5,
+                "food": 16.5,
+                "alloys": 6.72,
+                "consumerGoods": 15.36,
+                "research": 0
+              },
+              "net": {
+                "energy": -12.06,
+                "minerals": -4.11,
+                "food": -12.06,
+                "alloys": -3.85,
+                "consumerGoods": -10.92,
+                "research": 3.39
+              },
+              "grossValue": 39.27,
+              "upkeepValue": 84.52,
+              "netValue": -45.25
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

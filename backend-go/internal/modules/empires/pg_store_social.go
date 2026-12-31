@@ -243,18 +243,21 @@ func (p *PGStore) UpsertDiplomacy(ctx context.Context, scope TenantScope, treaty
 	var out DiplomacyTreaty
 	err := p.withScope(ctx, scope, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
-			INSERT INTO empire_diplomacy (id, galaxy_id, empire_a_id, empire_b_id, status, proposed_by_empire_id, proposal_status, proposed_status)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+			INSERT INTO empire_diplomacy (id, galaxy_id, empire_a_id, empire_b_id, status, proposed_by_empire_id, proposal_status, proposed_status, share_star_charts, share_sensors)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 			ON CONFLICT (galaxy_id, empire_a_id, empire_b_id) DO UPDATE SET
 				status = EXCLUDED.status,
 				proposed_by_empire_id = EXCLUDED.proposed_by_empire_id,
 				proposal_status = EXCLUDED.proposal_status,
 				proposed_status = EXCLUDED.proposed_status,
+				share_star_charts = EXCLUDED.share_star_charts,
+				share_sensors = EXCLUDED.share_sensors,
 				updated_at = now()
-			RETURNING id, galaxy_id, empire_a_id, empire_b_id, status, COALESCE(proposed_by_empire_id::text, ''), proposal_status, proposed_status, updated_at
+			RETURNING id, galaxy_id, empire_a_id, empire_b_id, status, COALESCE(proposed_by_empire_id::text, ''), proposal_status, proposed_status, share_star_charts, share_sensors, updated_at
 		`, treaty.ID, treaty.GalaxyID, treaty.EmpireAID, treaty.EmpireBID, treaty.Status,
 			nullableUUID(treaty.ProposedByEmpireID), treaty.ProposalStatus, treaty.ProposedStatus,
-		).Scan(&out.ID, &out.GalaxyID, &out.EmpireAID, &out.EmpireBID, &out.Status, &out.ProposedByEmpireID, &out.ProposalStatus, &out.ProposedStatus, &out.UpdatedAt)
+			treaty.ShareStarCharts, treaty.ShareSensors,
+		).Scan(&out.ID, &out.GalaxyID, &out.EmpireAID, &out.EmpireBID, &out.Status, &out.ProposedByEmpireID, &out.ProposalStatus, &out.ProposedStatus, &out.ShareStarCharts, &out.ShareSensors, &out.UpdatedAt)
 	})
 	return out, err
 }
@@ -265,11 +268,11 @@ func (p *PGStore) GetDiplomacy(ctx context.Context, scope TenantScope, galaxyID,
 	var found bool
 	err := p.withScope(ctx, scope, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `
-			SELECT id, galaxy_id, empire_a_id, empire_b_id, status, COALESCE(proposed_by_empire_id::text, ''), proposal_status, proposed_status, updated_at
+			SELECT id, galaxy_id, empire_a_id, empire_b_id, status, COALESCE(proposed_by_empire_id::text, ''), proposal_status, proposed_status, share_star_charts, share_sensors, updated_at
 			FROM empire_diplomacy
 			WHERE galaxy_id = $1 AND empire_a_id = $2 AND empire_b_id = $3
 		`, galaxyID, empireAID, empireBID).Scan(
-			&out.ID, &out.GalaxyID, &out.EmpireAID, &out.EmpireBID, &out.Status, &out.ProposedByEmpireID, &out.ProposalStatus, &out.ProposedStatus, &out.UpdatedAt,
+			&out.ID, &out.GalaxyID, &out.EmpireAID, &out.EmpireBID, &out.Status, &out.ProposedByEmpireID, &out.ProposalStatus, &out.ProposedStatus, &out.ShareStarCharts, &out.ShareSensors, &out.UpdatedAt,
 		)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -288,7 +291,7 @@ func (p *PGStore) ListDiplomacy(ctx context.Context, scope TenantScope, galaxyID
 	var out []DiplomacyTreaty
 	err := p.withScope(ctx, scope, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT id, galaxy_id, empire_a_id, empire_b_id, status, COALESCE(proposed_by_empire_id::text, ''), proposal_status, proposed_status, updated_at
+			SELECT id, galaxy_id, empire_a_id, empire_b_id, status, COALESCE(proposed_by_empire_id::text, ''), proposal_status, proposed_status, share_star_charts, share_sensors, updated_at
 			FROM empire_diplomacy
 			WHERE galaxy_id = $1
 			ORDER BY updated_at DESC
@@ -299,7 +302,7 @@ func (p *PGStore) ListDiplomacy(ctx context.Context, scope TenantScope, galaxyID
 		defer rows.Close()
 		for rows.Next() {
 			var d DiplomacyTreaty
-			if err := rows.Scan(&d.ID, &d.GalaxyID, &d.EmpireAID, &d.EmpireBID, &d.Status, &d.ProposedByEmpireID, &d.ProposalStatus, &d.ProposedStatus, &d.UpdatedAt); err != nil {
+			if err := rows.Scan(&d.ID, &d.GalaxyID, &d.EmpireAID, &d.EmpireBID, &d.Status, &d.ProposedByEmpireID, &d.ProposalStatus, &d.ProposedStatus, &d.ShareStarCharts, &d.ShareSensors, &d.UpdatedAt); err != nil {
 				return err
 			}
 			out = append(out, d)

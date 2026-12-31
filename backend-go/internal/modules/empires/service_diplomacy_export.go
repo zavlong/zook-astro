@@ -4,15 +4,27 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/zookastro/backend-go/internal/core/contracts"
 )
 
+// DiplomacyIntelOptions carries optional star-chart & active sensor sharing toggles.
+type DiplomacyIntelOptions struct {
+	ShareStarCharts *bool `json:"shareStarCharts,omitempty"`
+	ShareSensors    *bool `json:"shareSensors,omitempty"`
+}
+
 // ProposeDiplomacy declares unilateral status (war/rival/neutral) or opens a
 // pending proposal for cooperative treaties (nap/defensive_pact/federation).
 func (s *Service) ProposeDiplomacy(ctx context.Context, actor contracts.Principal, galaxyID, fromEmpireID, toEmpireID, status string) (DiplomacyTreaty, error) {
+	return s.ProposeDiplomacyWithIntel(ctx, actor, galaxyID, fromEmpireID, toEmpireID, status, DiplomacyIntelOptions{})
+}
+
+// ProposeDiplomacyWithIntel opens or updates a treaty with optional intel sharing flags.
+func (s *Service) ProposeDiplomacyWithIntel(ctx context.Context, actor contracts.Principal, galaxyID, fromEmpireID, toEmpireID, status string, intel DiplomacyIntelOptions) (DiplomacyTreaty, error) {
 	if !actor.IsAuthenticated() {
 		return DiplomacyTreaty{}, ErrUnauthorized
 	}
@@ -55,15 +67,34 @@ func (s *Service) ProposeDiplomacy(ctx context.Context, actor contracts.Principa
 		EmpireAID:          empA,
 		EmpireBID:          empB,
 		ProposedByEmpireID: fromEmpireID,
+		ShareStarCharts:    existing.ShareStarCharts,
+		ShareSensors:       existing.ShareSensors,
 	}
 	if RequiresMutualConsent(normStatus) {
 		treaty.Status = curStatus
 		treaty.ProposalStatus = ProposalPending
 		treaty.ProposedStatus = normStatus
+		if intel.ShareStarCharts != nil {
+			treaty.ShareStarCharts = *intel.ShareStarCharts
+		}
+		if intel.ShareSensors != nil {
+			treaty.ShareSensors = *intel.ShareSensors
+		}
 	} else {
 		treaty.Status = normStatus
 		treaty.ProposalStatus = ProposalActive
 		treaty.ProposedStatus = ""
+		if normStatus == DiplomacyWar || normStatus == DiplomacyRival {
+			treaty.ShareStarCharts = false
+			treaty.ShareSensors = false
+		} else {
+			if intel.ShareStarCharts != nil {
+				treaty.ShareStarCharts = *intel.ShareStarCharts
+			}
+			if intel.ShareSensors != nil {
+				treaty.ShareSensors = *intel.ShareSensors
+			}
+		}
 	}
 
 	saved, err := s.store.UpsertDiplomacy(ctx, scope, treaty)
@@ -76,6 +107,11 @@ func (s *Service) ProposeDiplomacy(ctx context.Context, actor contracts.Principa
 
 // RespondDiplomacy accepts or rejects a pending treaty proposal as the counterparty.
 func (s *Service) RespondDiplomacy(ctx context.Context, actor contracts.Principal, galaxyID, responderEmpireID, otherEmpireID string, accept bool) (DiplomacyTreaty, error) {
+	return s.RespondDiplomacyWithIntel(ctx, actor, galaxyID, responderEmpireID, otherEmpireID, accept, DiplomacyIntelOptions{})
+}
+
+// RespondDiplomacyWithIntel accepts or rejects a pending treaty with optional intel toggles.
+func (s *Service) RespondDiplomacyWithIntel(ctx context.Context, actor contracts.Principal, galaxyID, responderEmpireID, otherEmpireID string, accept bool, intel DiplomacyIntelOptions) (DiplomacyTreaty, error) {
 	if !actor.IsAuthenticated() {
 		return DiplomacyTreaty{}, ErrUnauthorized
 	}
@@ -109,6 +145,15 @@ func (s *Service) RespondDiplomacy(ctx context.Context, actor contracts.Principa
 		cur.Status = cur.ProposedStatus
 		cur.ProposalStatus = ProposalActive
 		cur.ProposedStatus = ""
+		if intel.ShareStarCharts != nil {
+			cur.ShareStarCharts = *intel.ShareStarCharts
+		}
+		if intel.ShareSensors != nil {
+			cur.ShareSensors = *intel.ShareSensors
+		}
+		if cur.Status == DiplomacyFederation {
+			cur.ShareSensors = true
+		}
 	} else {
 		cur.ProposalStatus = ProposalRejected
 		cur.ProposedStatus = ""
@@ -119,6 +164,165 @@ func (s *Service) RespondDiplomacy(ctx context.Context, actor contracts.Principa
 	}
 	s.publish(ctx, EventDiplomacyUpdated, galaxyID, respEmp.OrgID, actor.UserID, saved)
 	return saved, nil
+}
+
+// UpdateDiplomacyIntel toggles star-chart and active sensor sharing between two empires.
+func (s *Service) UpdateDiplomacyIntel(ctx context.Context, actor contracts.Principal, galaxyID, fromEmpireID, toEmpireID string, intel DiplomacyIntelOptions) (DiplomacyTreaty, error) {
+	if !actor.IsAuthenticated() {
+		return DiplomacyTreaty{}, ErrUnauthorized
+	}
+	if intel.ShareStarCharts == nil && intel.ShareSensors == nil {
+		return DiplomacyTreaty{}, fmt.Errorf("%w: shareStarCharts or shareSensors is required", ErrBadRequest)
+	}
+	empA, empB, err := CanonicalEmpirePair(fromEmpireID, toEmpireID)
+	if err != nil {
+		return DiplomacyTreaty{}, err
+	}
+	scope := scopeFromPrincipal(actor, galaxyID)
+	fromEmp, found, err := s.store.GetEmpire(ctx, scope, fromEmpireID)
+	if err != nil {
+		return DiplomacyTreaty{}, err
+	}
+	if !found || fromEmp.GalaxyID != galaxyID {
+		return DiplomacyTreaty{}, ErrNotFound
+	}
+	if !canMutateEmpire(actor, fromEmp) {
+		return DiplomacyTreaty{}, ErrForbidden
+	}
+	if toEmp, toFound, err := s.store.GetEmpire(ctx, scope, toEmpireID); err != nil {
+		return DiplomacyTreaty{}, err
+	} else if !toFound || toEmp.GalaxyID != galaxyID {
+		return DiplomacyTreaty{}, ErrNotFound
+	}
+
+	cur, exists, err := s.store.GetDiplomacy(ctx, scope, galaxyID, empA, empB)
+	if err != nil {
+		return DiplomacyTreaty{}, err
+	}
+	if !exists {
+		cur = DiplomacyTreaty{
+			GalaxyID:           galaxyID,
+			EmpireAID:          empA,
+			EmpireBID:          empB,
+			Status:             DiplomacyNeutral,
+			ProposedByEmpireID: fromEmpireID,
+			ProposalStatus:     ProposalActive,
+		}
+	}
+	if cur.Status == DiplomacyWar && ((intel.ShareStarCharts != nil && *intel.ShareStarCharts) || (intel.ShareSensors != nil && *intel.ShareSensors)) {
+		return DiplomacyTreaty{}, fmt.Errorf("%w: cannot enable intel sharing while at war", ErrConflict)
+	}
+	if intel.ShareStarCharts != nil {
+		cur.ShareStarCharts = *intel.ShareStarCharts
+	}
+	if intel.ShareSensors != nil {
+		cur.ShareSensors = *intel.ShareSensors
+	}
+	if cur.Status == DiplomacyFederation {
+		cur.ShareSensors = true
+	}
+
+	saved, err := s.store.UpsertDiplomacy(ctx, scope, cur)
+	if err != nil {
+		return DiplomacyTreaty{}, err
+	}
+	s.publish(ctx, EventDiplomacyUpdated, galaxyID, fromEmp.OrgID, actor.UserID, saved)
+	return saved, nil
+}
+
+// ListIntelPartners returns sorted partner empire IDs sharing star charts and/or
+// live sensors with empireID in galaxyID. Active federations imply effective sensor sharing.
+func (s *Service) ListIntelPartners(ctx context.Context, galaxyID, empireID string) (starChartPartnerEmpireIDs []string, sensorPartnerEmpireIDs []string, err error) {
+	galaxyID = strings.TrimSpace(galaxyID)
+	empireID = strings.TrimSpace(empireID)
+	if galaxyID == "" || empireID == "" {
+		return []string{}, []string{}, nil
+	}
+	treaties, err := s.store.ListDiplomacy(ctx, TenantScope{GalaxyID: galaxyID, IsAdmin: true}, galaxyID)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	chartSet := make(map[string]struct{})
+	sensorSet := make(map[string]struct{})
+	for _, t := range treaties {
+		if t.Status == DiplomacyWar {
+			continue
+		}
+		var other string
+		if t.EmpireAID == empireID {
+			other = t.EmpireBID
+		} else if t.EmpireBID == empireID {
+			other = t.EmpireAID
+		} else {
+			continue
+		}
+		isFed := t.Status == DiplomacyFederation && t.ProposalStatus == ProposalActive
+		if t.ShareStarCharts || isFed {
+			chartSet[other] = struct{}{}
+		}
+		if t.ShareSensors || isFed {
+			sensorSet[other] = struct{}{}
+		}
+	}
+
+	return sortedSetKeys(chartSet), sortedSetKeys(sensorSet), nil
+}
+
+// ListIntelPartnersForUser resolves star-chart partner user IDs and active sensor
+// partner empire IDs for all empires owned by userID in galaxyID (Fog-of-War bridge).
+func (s *Service) ListIntelPartnersForUser(ctx context.Context, galaxyID, userID string) (chartPartnerUserIDs []string, sensorPartnerEmpireIDs []string, err error) {
+	galaxyID = strings.TrimSpace(galaxyID)
+	userID = strings.TrimSpace(userID)
+	if galaxyID == "" || userID == "" {
+		return []string{}, []string{}, nil
+	}
+	scope := TenantScope{UserID: userID, GalaxyID: galaxyID, IsAdmin: true}
+	allEmpires, err := s.store.ListEmpires(ctx, scope, galaxyID)
+	if err != nil {
+		return nil, nil, err
+	}
+	empireByID := make(map[string]Empire, len(allEmpires))
+	ownEmpireIDs := make([]string, 0)
+	for _, e := range allEmpires {
+		empireByID[e.ID] = e
+		if e.OwnerUserID == userID {
+			ownEmpireIDs = append(ownEmpireIDs, e.ID)
+		}
+	}
+	if len(ownEmpireIDs) == 0 {
+		return []string{}, []string{}, nil
+	}
+
+	chartUserSet := make(map[string]struct{})
+	sensorEmpSet := make(map[string]struct{})
+	for _, eid := range ownEmpireIDs {
+		chartEmps, sensorEmps, err := s.ListIntelPartners(ctx, galaxyID, eid)
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, partnerEmpID := range chartEmps {
+			if partner, ok := empireByID[partnerEmpID]; ok && partner.OwnerUserID != "" && partner.OwnerUserID != userID {
+				chartUserSet[partner.OwnerUserID] = struct{}{}
+			}
+		}
+		for _, partnerEmpID := range sensorEmps {
+			sensorEmpSet[partnerEmpID] = struct{}{}
+		}
+	}
+	return sortedSetKeys(chartUserSet), sortedSetKeys(sensorEmpSet), nil
+}
+
+func sortedSetKeys(set map[string]struct{}) []string {
+	if len(set) == 0 {
+		return []string{}
+	}
+	out := make([]string, 0, len(set))
+	for k := range set {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // ListDiplomacy returns all bilateral treaties for a galaxy.
