@@ -11,6 +11,7 @@ import {
   PanelRight,
   Grid,
   Cloud,
+  Wind,
 } from 'lucide-react';
 import {
   SURFACE_DISPLAY_LAYERS,
@@ -58,6 +59,7 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
   const cloudsOn = cloudCoverage > 0.001;
   const hexActive = hasOverlayFlag(overlayFlags, SURFACE_OVERLAY_FLAGS.HEX_TILES);
   const gridActive = hasOverlayFlag(overlayFlags, SURFACE_OVERLAY_FLAGS.GRID);
+  const climateFlowActive = hasOverlayFlag(overlayFlags, SURFACE_OVERLAY_FLAGS.CLIMATE_FLOW);
 
   const handleToggleClouds = () => {
     onChangeCloudCoverage(cloudsOn ? 0 : Math.max(0.25, defaultCloudCoverage));
@@ -73,7 +75,7 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
     >
       <div
         data-tour="surface-toolbar"
-        className="pointer-events-auto zk-overlay-panel p-1 flex items-center gap-1 flex-nowrap whitespace-nowrap max-w-full overflow-x-auto"
+        className="pointer-events-auto zk-overlay-panel p-1 flex items-center gap-1 flex-nowrap whitespace-nowrap max-w-full overflow-visible"
       >
         <Button
           variant="ghost"
@@ -191,6 +193,13 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
                     onClick={() => onToggleOverlayFlag(SURFACE_OVERLAY_FLAGS.GRID)}
                   >
                     Lat / Lon Graticule
+                  </PopoverItem>
+                  <PopoverItem
+                    icon={<Wind className="size-3.5" />}
+                    active={climateFlowActive}
+                    onClick={() => onToggleOverlayFlag(SURFACE_OVERLAY_FLAGS.CLIMATE_FLOW)}
+                  >
+                    Winds &amp; Currents
                   </PopoverItem>
 
                   <div className="my-1 border-t border-line" />

@@ -12,6 +12,7 @@
 import samplePlanetWgsl from './samplePlanet.wgsl?raw';
 import generateTileWgsl from './generateTile.wgsl?raw';
 import generateTileMipWgsl from './generateTileMip.wgsl?raw';
+import { PlanetClimateSim } from './planetClimateSim';
 import type { PlanetParams } from './planetParams';
 import {
   CUBE_FACE_COUNT,
@@ -70,6 +71,7 @@ export class PlanetTileAtlas {
   readonly texture: GPUTexture;
   readonly sampleView: GPUTextureView;
   readonly linearSampler: GPUSampler;
+  readonly climateSim: PlanetClimateSim;
 
   private readonly tileGenPipeline: GPUComputePipeline;
   private readonly mipGenPipeline: GPUComputePipeline;
@@ -89,6 +91,7 @@ export class PlanetTileAtlas {
     texture: GPUTexture;
     sampleView: GPUTextureView;
     linearSampler: GPUSampler;
+    climateSim: PlanetClimateSim;
     tileGenPipeline: GPUComputePipeline;
     mipGenPipeline: GPUComputePipeline;
     tileJobsBuffer: GPUBuffer;
@@ -103,6 +106,7 @@ export class PlanetTileAtlas {
     this.texture = params.texture;
     this.sampleView = params.sampleView;
     this.linearSampler = params.linearSampler;
+    this.climateSim = params.climateSim;
     this.tileGenPipeline = params.tileGenPipeline;
     this.mipGenPipeline = params.mipGenPipeline;
     this.tileJobsBuffer = params.tileJobsBuffer;
@@ -135,7 +139,7 @@ export class PlanetTileAtlas {
       assertShaderCompiled(mipGenModule, 'planetTileMipComputeModule'),
     ]);
 
-    const [tileGenPipeline, mipGenPipeline] = await Promise.all([
+    const [tileGenPipeline, mipGenPipeline, climateSim] = await Promise.all([
       device.createComputePipelineAsync({
         label: 'planetTileGenComputePipeline',
         layout: 'auto',
@@ -146,6 +150,7 @@ export class PlanetTileAtlas {
         layout: 'auto',
         compute: { module: mipGenModule, entryPoint: 'main' },
       }),
+      PlanetClimateSim.create(device),
     ]);
 
     const texture = device.createTexture({
@@ -206,6 +211,8 @@ export class PlanetTileAtlas {
       entries: [
         { binding: 0, resource: { buffer: tileJobsBuffer } },
         { binding: 1, resource: mip0WriteView },
+        { binding: 2, resource: climateSim.climateCacheView },
+        { binding: 3, resource: climateSim.linearSampler },
       ],
     });
 
@@ -248,6 +255,7 @@ export class PlanetTileAtlas {
       texture,
       sampleView,
       linearSampler,
+      climateSim,
       tileGenPipeline,
       mipGenPipeline,
       tileJobsBuffer,
@@ -415,10 +423,19 @@ export class PlanetTileAtlas {
     const count = chunk.length;
     if (count === 0) return;
 
-    packTileJobs(chunk, this.tileJobsStaging);
+    const prepared: TileJobDescriptor[] = new Array(count);
     for (let i = 0; i < count; i++) {
-      this.mipLayersStaging[i] = chunk[i].atlasLayer >>> 0;
+      const job = chunk[i];
+      const clim = this.climateSim.ensurePlanetClimate(job.planet);
+      prepared[i] = {
+        ...job,
+        climateBaseLayer: clim.baseLayer,
+        hasClimate: clim.active,
+      };
+      this.mipLayersStaging[i] = job.atlasLayer >>> 0;
     }
+
+    packTileJobs(prepared, this.tileJobsStaging);
 
     this.device.queue.writeBuffer(
       this.tileJobsBuffer,
@@ -471,6 +488,7 @@ export class PlanetTileAtlas {
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.climateSim.destroy();
     this.texture.destroy();
     this.tileJobsBuffer.destroy();
     this.mipLayersBuffer.destroy();

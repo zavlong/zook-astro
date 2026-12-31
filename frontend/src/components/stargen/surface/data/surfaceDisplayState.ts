@@ -28,6 +28,7 @@ export const SURFACE_OVERLAY_FLAGS = {
   NONE: 0,
   HEX_TILES: 1 << 0,
   GRID: 1 << 1,
+  CLIMATE_FLOW: 1 << 2,
 } as const;
 
 export const SURFACE_DISPLAY_LAYERS: ReadonlyArray<{

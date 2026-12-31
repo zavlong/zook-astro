@@ -58,12 +58,86 @@ struct SurfaceViewUniforms {
   colonyColorIntensity: vec4<f32>,
   // 272..287 (.x = floatingMode [0=land,1=ocean,2=cloud], .y = planetSeedLow, .z = planetSeedHigh, .w = cityCount)
   colonyParams: vec4<f32>,
+  // 288..303 (.x = climateBaseLayer, .y = hasClimate [0/1], .z = 0, .w = 0)
+  climateMeta: vec4<u32>,
 };
 
 @group(0) @binding(0) var<uniform> u: SurfaceViewUniforms;
 @group(0) @binding(1) var atlasTex: texture_2d_array<f32>;
 @group(0) @binding(2) var atlasSampler: sampler;
 @group(0) @binding(3) var<storage, read> settlement: SettlementBuffer;
+@group(0) @binding(4) var windCacheTex: texture_2d_array<f32>;
+@group(0) @binding(5) var windSampler: sampler;
+
+fn sampleWindCache(d_in: vec3<f32>, baseLayer: u32) -> vec4<f32> {
+  let f = dirToCubeFaceUV(normalize(d_in));
+  let uv = (f.xy * 64.0 + vec2<f32>(1.0)) / 66.0;
+  return textureSampleLevel(windCacheTex, windSampler, uv, i32(baseLayer + u32(f.z)), 0.0);
+}
+
+// Draws crisp spherical directional chevrons for surface winds (white) & warm/cold ocean currents (coral/cyan).
+fn applyClimateFlowOverlay(col_in: vec3<f32>, dir_in: vec3<f32>, hasOcean: f32, isMap: bool) -> vec3<f32> {
+  if ((u.overlayFlags & 4u) == 0u || u.climateMeta.y == 0u || u.isNoSurface > 0.5) {
+    return col_in;
+  }
+  let d = normalize(dir_in);
+  let lat = asin(clamp(d.y, -1.0, 1.0));
+  let lon = atan2(d.x, d.z);
+  let rows: f32 = select(16.0, 15.0, isMap);
+  let latNorm = (lat / 3.14159265) + 0.5;
+  let rowIdx = floor(clamp(latNorm * rows, 0.0, rows - 1.0));
+  let latCenter = ((rowIdx + 0.5) / rows - 0.5) * 3.14159265;
+  let cosLat = max(0.18, cos(latCenter));
+  let cols = select(max(6.0, floor(32.0 * cosLat + 0.5)), 30.0, isMap);
+  let lonNorm = fract(lon / 6.2831853 + 0.5);
+  let colIdx = floor(clamp(lonNorm * cols, 0.0, cols - 1.0));
+  let lonCenter = ((colIdx + 0.5) / cols - 0.5) * 6.2831853;
+
+  let localX = (lonNorm * cols - (colIdx + 0.5));
+  let localY = (latNorm * rows - (rowIdx + 0.5));
+  let localPos = vec2<f32>(localX, localY);
+
+  let cellDir = normalize(vec3<f32>(
+    cos(latCenter) * sin(lonCenter),
+    sin(latCenter),
+    cos(latCenter) * cos(lonCenter)
+  ));
+  let w = sampleWindCache(cellDir, u.climateMeta.x);
+  let vel = vec2<f32>(w.x, w.y);
+  let spd = length(vel);
+  if (spd < 0.04) {
+    return col_in;
+  }
+
+  let fwd = vel / spd;
+  let right = vec2<f32>(fwd.y, -fwd.x);
+  let along = dot(localPos, fwd);
+  let across = dot(localPos, right);
+
+  let arrowLen = clamp(0.18 + spd * 0.14, 0.18, 0.32);
+  let halfHead = arrowLen * 0.56;
+  let shaftMask = (1.0 - smoothstep(0.020, 0.048, abs(across)))
+    * smoothstep(-arrowLen - 0.03, -arrowLen + 0.02, along)
+    * (1.0 - smoothstep(arrowLen * 0.52, arrowLen * 0.68, along));
+  let headDist = abs(abs(across) - max(0.0, arrowLen - along) * 0.68);
+  let headMask = (1.0 - smoothstep(0.022, 0.056, headDist))
+    * smoothstep(arrowLen - halfHead - 0.03, arrowLen - halfHead + 0.02, along)
+    * (1.0 - smoothstep(arrowLen, arrowLen + 0.04, along));
+  let arrow = max(shaftMask, headMask);
+  if (arrow <= 0.005) {
+    return col_in;
+  }
+
+  let elevC = sampleAtlasElev(cellDir, 2.0);
+  let isOceanCell = select(0.0, 1.0 - smootherstep(u.seaLevel - 0.004, u.seaLevel + 0.004, elevC), hasOcean > 0.5);
+  let sstAnom = w.z;
+  let anomStr = smoothstep(1.5, 6.0, abs(sstAnom)) * isOceanCell;
+  let currentCol = select(vec3<f32>(0.24, 0.84, 1.0), vec3<f32>(1.0, 0.52, 0.26), sstAnom > 0.0);
+  let windCol = vec3<f32>(0.90, 0.96, 1.0);
+  let tint = mix(windCol, currentCol, anomStr * 0.92);
+  let strength = arrow * clamp(0.28 + smoothstep(0.04, 0.45, spd) * 0.40 + anomStr * 0.18, 0.0, 0.82);
+  return mix(col_in, tint, strength);
+}
 
 struct LayerEvalOut {
   color: vec3<f32>,
@@ -655,6 +729,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       col = mix(col, vec3<f32>(1.0), minor * 0.18);
       col = mix(col, vec3<f32>(0.22, 0.74, 0.97), max(eqLine, pmLine) * 0.45);
     }
+    col = applyClimateFlowOverlay(col, dir, u.hasLiquid * step(0.001, u.seaLevel), true);
 
     // Selected site reticle
     let selPx = vec2<f32>(u.selectedLatLon.y / 6.2831853 + 0.5, 0.5 - u.selectedLatLon.x / 3.14159265);
@@ -757,5 +832,6 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let rim = fresnel * smoothstep(-0.2, 0.55, dot(camN, L)) * u.atmoOpacity * 0.78;
     lit = mix(lit, u.atmo.rgb, clamp(rim, 0.0, 0.85));
   }
+  lit = applyClimateFlowOverlay(lit, globeDir, u.hasLiquid * step(0.001, u.seaLevel), false);
   return vec4<f32>(lit, 1.0);
 }

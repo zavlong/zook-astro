@@ -191,7 +191,7 @@ export async function runStage5TerrainParityTest(): Promise<Stage5TerrainParityR
     ]);
 
     const bakeBuf = ctx.device.createBuffer({
-      size: 176,
+      size: 192,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
     const ringMetaBuf = ctx.device.createBuffer({
@@ -236,6 +236,8 @@ export async function runStage5TerrainParityTest(): Promise<Stage5TerrainParityR
         { binding: 3, resource: { buffer: centerBuf } },
         { binding: 4, resource: { buffer: landformsBuf } },
         { binding: 6, resource: { buffer: tapHeightsBuf } },
+        { binding: 8, resource: ctx.atlas.climateSim.climateCacheView },
+        { binding: 9, resource: ctx.atlas.climateSim.linearSampler },
       ],
     });
     const normalsBG = ctx.device.createBindGroup({
@@ -258,7 +260,7 @@ export async function runStage5TerrainParityTest(): Promise<Stage5TerrainParityR
     const centerVertByteOffset = (33 * CLIPMAP_BAKE_STRIDE + 33) * 16;
 
     const runTap = async (f: TangentFrame, xz: [number, number]): Promise<{ heightM: number; pureSlope: number; probeH: number }> => {
-      const staging = new ArrayBuffer(176);
+      const staging = new ArrayBuffer(192);
       const bf = new Float32Array(staging);
       const bu = new Uint32Array(staging);
       const bi = new Int32Array(staging);
@@ -271,6 +273,8 @@ export async function runStage5TerrainParityTest(): Promise<Stage5TerrainParityR
       bi[32] = orig.cell[0]; bi[33] = orig.cell[1]; bi[34] = orig.cell[2]; bi[35] = 0;
       bf[36] = orig.frac[0]; bf[37] = orig.frac[1]; bf[38] = orig.frac[2]; bf[39] = 0;
       bf[40] = xz[0]; bf[41] = xz[1]; bf[42] = 0; bf[43] = 0;
+      const clim = ctx.atlas.climateSim.ensurePlanetClimate(EARTH_LIKE_PLANET_PARAMS);
+      bu[44] = clim.baseLayer >>> 0; bu[45] = clim.active ? 1 : 0; bu[46] = 0; bu[47] = 0;
       ctx.device.queue.writeBuffer(bakeBuf, 0, staging);
 
       // Mark only Ring 0 dirty centered on exact `xz` with cellSize = 4.0 m

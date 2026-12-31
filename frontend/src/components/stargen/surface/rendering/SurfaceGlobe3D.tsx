@@ -9,13 +9,15 @@
  * on layer, cloud, overlay, world, or view switches (<1 ms uniform updates).
  */
 
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { type ThreeEvent, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { TrackpadOrbitControls } from '../../../../core/rendering/TrackpadOrbitControls';
 import type { RealisticPlanetBody, RealisticPlanetaryZone } from '../../../../core/data/starSystemData';
 import type { RealisticMoon, RealisticStarNode } from '../../../../types/astrophysics';
 import type { SurfaceDisplayLayer } from '../data/surfaceModelData';
+import { SURFACE_OVERLAY_FLAGS, hasOverlayFlag } from '../data/surfaceDisplayState';
+import { createGlobeClimateFlowTexture } from '../../../../core/rendering/webgpu/planetGen/planetClimateFlowTexture';
 import type { AlienPhenotypeId, ColonyDesignation } from '../../../../core/data/empireData';
 import { getColonyCityLightConfig } from '../../rendering/cityLightsTextureGen';
 import {
@@ -307,6 +309,48 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
     if (atlasHandle) atlasHandle.uniforms.overlayFlags.value = overlayFlags >>> 0;
   }, [atlasHandle, overlayFlags]);
 
+  const showClimateFlow =
+    hasOverlayFlag(overlayFlags, SURFACE_OVERLAY_FLAGS.CLIMATE_FLOW) &&
+    !visualPalette.isNoSurface &&
+    planetParams.tectonicMode !== 4;
+  const planetParamsRef = useRef(planetParams);
+  planetParamsRef.current = planetParams;
+  const [climateFlowTex, setClimateFlowTex] = useState<THREE.CanvasTexture | null>(null);
+  const climateFlowTexRef = useRef<THREE.CanvasTexture | null>(null);
+  const climateFlowGeo = useMemo(() => new THREE.SphereGeometry(PLANET_RADIUS * 1.022, 48, 32), []);
+  useEffect(() => {
+    return () => {
+      climateFlowTexRef.current?.dispose();
+      climateFlowTexRef.current = null;
+      climateFlowGeo.dispose();
+    };
+  }, [climateFlowGeo]);
+  useEffect(() => {
+    if (!showClimateFlow) {
+      if (climateFlowTexRef.current) {
+        climateFlowTexRef.current.dispose();
+        climateFlowTexRef.current = null;
+        setClimateFlowTex(null);
+      }
+      return;
+    }
+    let cancelled = false;
+    void createGlobeClimateFlowTexture(planetParamsRef.current, visualPalette.hasLiquid).then((tex) => {
+      if (cancelled) {
+        tex?.dispose();
+        return;
+      }
+      if (climateFlowTexRef.current && climateFlowTexRef.current !== tex) {
+        climateFlowTexRef.current.dispose();
+      }
+      climateFlowTexRef.current = tex;
+      setClimateFlowTex(tex);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [showClimateFlow, planetParams.planetSeed, planetParams.seaLevel, planetParams.tectonicMode, visualPalette.hasLiquid]);
+
   const lastSettlementRef = useRef<{
     atlasHandle: ReturnType<typeof createTSLAtlasPlanetMaterial> | null;
     colonyDesignation?: ColonyDesignation;
@@ -537,6 +581,16 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
               renderOrder={1}
               raycast={() => null}
             />
+          )}
+          {showClimateFlow && climateFlowTex && (
+            <mesh geometry={climateFlowGeo} renderOrder={2} raycast={() => null}>
+              <meshBasicMaterial
+                map={climateFlowTex}
+                transparent
+                depthWrite={false}
+                toneMapped={false}
+              />
+            </mesh>
           )}
         </group>
         <mesh geometry={atmoGeo} material={atmoHandle.material} visible={hasAtmo} raycast={() => null} />

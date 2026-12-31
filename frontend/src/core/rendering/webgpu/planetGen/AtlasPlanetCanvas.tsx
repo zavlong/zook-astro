@@ -296,7 +296,7 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       writeColorVec4(f32, 52, palette.cloudHex);
       writeColorVec4(f32, 56, palette.atmoHex);
       writeColorVec4(f32, 60, palette.starColorHex);
-      // 256..287: colony city accent color, intensity, floatingMode, split 32-bit planetSeed, cityCount
+      // 272..287: colony city accent color, intensity, floatingMode, split 32-bit planetSeed, cityCount
       const hasColonyNow = Boolean(colonyDesignation);
       const prevSk = entry.lastSettlementKey;
       const settlementChanged =
@@ -351,6 +351,12 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
       } else {
         f32.fill(0, 64, 72);
       }
+      // 288..303: solved climate wind/current overlay metadata
+      const clim = ctx.atlas.climateSim.ensurePlanetClimate(params);
+      u32[72] = clim.baseLayer >>> 0;
+      u32[73] = clim.active ? 1 : 0;
+      u32[74] = 0;
+      u32[75] = 0;
 
       ctx.device.queue.writeBuffer(entry.uniformBuf, 0, entry.staging);
 
@@ -392,7 +398,7 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
         });
 
         const uniformBuf = ctx.device.createBuffer({
-          size: 288,
+          size: 304,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const settlementBuf = ctx.device.createBuffer({
@@ -407,9 +413,11 @@ export const AtlasPlanetCanvas = React.forwardRef<AtlasPlanetCanvasHandle, Atlas
             { binding: 1, resource: ctx.atlas.sampleView },
             { binding: 2, resource: ctx.atlas.linearSampler },
             { binding: 3, resource: { buffer: settlementBuf } },
+            { binding: 4, resource: ctx.atlas.climateSim.windCacheView },
+            { binding: 5, resource: ctx.atlas.climateSim.linearSampler },
           ],
         });
-        const staging = new ArrayBuffer(288);
+        const staging = new ArrayBuffer(304);
         const settlementStaging = new Float32Array(SETTLEMENT_BUFFER_FLOATS);
 
         gpuRef.current = {

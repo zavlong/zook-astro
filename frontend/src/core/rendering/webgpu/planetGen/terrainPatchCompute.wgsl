@@ -25,6 +25,8 @@ struct TerrainBakeUniforms {
   anchorFrac: vec4<f32>,
   // 160..175 (.x = camOffsetEastM, .y = camOffsetNorthM, .z = 0.0, .w = 0.0)
   camProbeXZ: vec4<f32>,
+  // 176..191 (.x = climateBaseLayer, .y = hasClimate [0/1], .z = 0, .w = 0)
+  climateMeta: vec4<u32>,
 };
 
 struct ClipmapRingMeta {
@@ -46,6 +48,33 @@ struct ClipmapRingMeta {
 @group(0) @binding(5) var<storage, read_write> bakedNormals: array<vec4<f32>>;
 @group(0) @binding(6) var<storage, read_write> bakedTapHeights: array<f32>;
 @group(0) @binding(7) var<storage, read_write> groundProbeOut: array<vec4<f32>>;
+@group(0) @binding(8) var climateCacheTex: texture_2d_array<f32>;
+@group(0) @binding(9) var climateSampler: sampler;
+
+fn sampleClimateCacheTerrain(d_in: vec3<f32>, baseLayer: u32) -> vec4<f32> {
+  let d = normalize(d_in);
+  let ad = abs(d);
+  var face: f32 = 4.0;
+  var sc: f32 = 0.0;
+  var tc: f32 = 0.0;
+  var ma: f32 = 1.0;
+  if (ad.x >= ad.y && ad.x >= ad.z) {
+    ma = ad.x;
+    if (d.x > 0.0) { face = 0.0; sc = -d.z; tc = d.y; }
+    else { face = 1.0; sc = d.z; tc = d.y; }
+  } else if (ad.y >= ad.x && ad.y >= ad.z) {
+    ma = ad.y;
+    if (d.y > 0.0) { face = 2.0; sc = d.x; tc = -d.z; }
+    else { face = 3.0; sc = d.x; tc = d.z; }
+  } else {
+    ma = ad.z;
+    if (d.z > 0.0) { face = 4.0; sc = d.x; tc = d.y; }
+    else { face = 5.0; sc = -d.x; tc = d.y; }
+  }
+  let fuv = vec2<f32>((sc / ma) * 0.5 + 0.5, (tc / ma) * 0.5 + 0.5);
+  let uv = (fuv * 64.0 + vec2<f32>(1.0)) / 66.0;
+  return textureSampleLevel(climateCacheTex, climateSampler, uv, i32(baseLayer + u32(face)), 0.0);
+}
 
 const CLIPMAP_BAKE_STRIDE: u32 = 67u;
 const CLIPMAP_BAKE_VERTS_PER_RING: u32 = 4489u;
@@ -440,7 +469,26 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let invR = 1.0 / R;
   let localOffsetM = bake.east.xyz * xz.x + bake.north.xyz * xz.y + tapOffset;
   let dir3D = normalize(bake.anchorDir.xyz + localOffsetM * invR);
-  let det = samplePlanetDetailed(dir3D, bake.planet);
+  var det = samplePlanetDetailed(dir3D, bake.planet);
+  if (bake.climateMeta.y == 1u && bake.planet.tectonicMode != 4u) {
+    let simC = sampleClimateCacheTerrain(dir3D, bake.climateMeta.x);
+    let elev = clamp(det.sample.x, 0.0, 1.0);
+    let hasSea = bake.planet.seaLevel > 0.001;
+    let landMask = select(1.0, smoothstep(bake.planet.seaLevel - 0.04, bake.planet.seaLevel + 0.04, elev), hasSea);
+    let altNorm = select(
+      elev,
+      max(0.0, (elev - bake.planet.seaLevel) / max(0.01, 1.0 - bake.planet.seaLevel)) * landMask,
+      hasSea
+    );
+    let maxElevM = select(10500.0, bake.planet.maxElevationMeters, bake.planet.maxElevationMeters > 0.0);
+    let altKm = evalMacroElevationMeters(altNorm, maxElevM, hasSea) * 0.001;
+    let simTempK = applyClampedLapseRate(simC.x, altKm, bake.planet);
+    let localM = (fbm3D(dir3D * 9.5, bake.planet.planetSeed + 547u, 2) - 0.5) * 0.14;
+    let valleyBoost = det.midRelief.z * 0.06 - det.midRelief.y * 0.03;
+    let simMoist = mix(1.0, clamp(simC.y + localM + valleyBoost, 0.02, 0.98), landMask);
+    let simCloud = clamp(det.sample.w * mix(0.62, 1.38, simC.w), 0.0, 1.0);
+    det.sample = vec4<f32>(elev, simTempK, simMoist, simCloud);
+  }
   let res = evalTerrainFromDetail(det, dir3D, localOffsetM, R);
 
   if (isProbe) {

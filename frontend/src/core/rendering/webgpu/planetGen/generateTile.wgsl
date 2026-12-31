@@ -21,6 +21,33 @@ struct TileJob {
 
 @group(0) @binding(0) var<storage, read> tileJobs: array<TileJob>;
 @group(0) @binding(1) var atlasOut: texture_storage_2d_array<rgba16float, write>;
+@group(0) @binding(2) var climateCacheTex: texture_2d_array<f32>;
+@group(0) @binding(3) var climateSampler: sampler;
+
+fn sampleClimateCacheTile(d_in: vec3<f32>, baseLayer: u32) -> vec4<f32> {
+  let d = normalize(d_in);
+  let ad = abs(d);
+  var face: f32 = 4.0;
+  var sc: f32 = 0.0;
+  var tc: f32 = 0.0;
+  var ma: f32 = 1.0;
+  if (ad.x >= ad.y && ad.x >= ad.z) {
+    ma = ad.x;
+    if (d.x > 0.0) { face = 0.0; sc = -d.z; tc = d.y; }
+    else { face = 1.0; sc = d.z; tc = d.y; }
+  } else if (ad.y >= ad.x && ad.y >= ad.z) {
+    ma = ad.y;
+    if (d.y > 0.0) { face = 2.0; sc = d.x; tc = -d.z; }
+    else { face = 3.0; sc = d.x; tc = d.z; }
+  } else {
+    ma = ad.z;
+    if (d.z > 0.0) { face = 4.0; sc = d.x; tc = d.y; }
+    else { face = 5.0; sc = -d.x; tc = d.y; }
+  }
+  let fuv = vec2<f32>((sc / ma) * 0.5 + 0.5, (tc / ma) * 0.5 + 0.5);
+  let uv = (fuv * 64.0 + vec2<f32>(1.0)) / 66.0;
+  return textureSampleLevel(climateCacheTex, climateSampler, uv, i32(baseLayer + u32(face)), 0.0);
+}
 
 // Cube-sphere face mapping with continuous edge adjacency:
 //   0 (+X): ( 1,  v, -u)
@@ -66,7 +93,31 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let faceV = ((f32(job.tileY) + localV) / tilesPerSide) * 2.0 - 1.0;
 
   let dir3D = cubeFaceToDir3D(job.face, faceU, faceV);
-  let sample = samplePlanet(dir3D, job.planet);
+  let det = samplePlanetDetailed(dir3D, job.planet);
+  var outSample = det.sample;
 
-  textureStore(atlasOut, vec2<i32>(i32(gid.x), i32(gid.y)), i32(job.atlasLayer), sample);
+  // Fuse solved coupled ocean-atmosphere climate (currents, wind belts, rain shadows, Foehn warming)
+  if (job._pad1 == 1u && job.planet.tectonicMode != 4u) {
+    let simC = sampleClimateCacheTile(dir3D, job._pad0);
+    let elev = clamp(outSample.x, 0.0, 1.0);
+    let hasSea = job.planet.seaLevel > 0.001;
+    let landMask = select(1.0, smoothstep(job.planet.seaLevel - 0.04, job.planet.seaLevel + 0.04, elev), hasSea);
+    let altNorm = select(
+      elev,
+      max(0.0, (elev - job.planet.seaLevel) / max(0.01, 1.0 - job.planet.seaLevel)) * landMask,
+      hasSea
+    );
+    let maxElevM = select(10500.0, job.planet.maxElevationMeters, job.planet.maxElevationMeters > 0.0);
+    let altKm = evalMacroElevationMeters(altNorm, maxElevM, hasSea) * 0.001;
+
+    let simTempK = applyClampedLapseRate(simC.x, altKm, job.planet);
+    let localM = (fbm3D(dir3D * 9.5, job.planet.planetSeed + 547u, 2) - 0.5) * 0.14;
+    let valleyBoost = det.midRelief.z * 0.06 - det.midRelief.y * 0.03;
+    let landMoist = clamp(simC.y + localM + valleyBoost, 0.02, 0.98);
+    let simMoist = mix(1.0, landMoist, landMask);
+    let simCloud = clamp(outSample.w * mix(0.62, 1.38, simC.w), 0.0, 1.0);
+    outSample = vec4<f32>(elev, simTempK, simMoist, simCloud);
+  }
+
+  textureStore(atlasOut, vec2<i32>(i32(gid.x), i32(gid.y)), i32(job.atlasLayer), outSample);
 }

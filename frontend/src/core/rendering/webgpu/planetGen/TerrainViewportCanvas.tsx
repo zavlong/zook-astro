@@ -77,10 +77,12 @@ import {
 } from './terrainClipmap';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
 import {
+  getSharedPlanetAtlas,
   getSharedPlanetGpuDevice,
   queryPlanetPointGpu,
   type SharedPlanetGpuDevice,
 } from './sharedPlanetGpu';
+import type { PlanetClimateSim } from './planetClimateSim';
 import {
   DEFAULT_PATCH_OUTER_SPAN_M,
   MIN_COMPRESSED_SURFACE_RADIUS_M,
@@ -599,6 +601,7 @@ export const TerrainViewportCanvas = React.forwardRef<
 
     const gpuRef = useRef<{
       ctx: SharedPlanetGpuDevice;
+      climateSim: PlanetClimateSim;
       canvasCtx: GPUCanvasContext;
       res: SharedTerrainCoreResources;
       propRes: SharedPropResources | null;
@@ -810,8 +813,11 @@ export const TerrainViewportCanvas = React.forwardRef<
       if (!canvas) return;
 
       (async () => {
-        const ctx = await getSharedPlanetGpuDevice();
-        if (!ctx || cancelled) return;
+        const [ctx, atlas] = await Promise.all([
+          getSharedPlanetGpuDevice(),
+          getSharedPlanetAtlas(),
+        ]);
+        if (!ctx || !atlas || cancelled) return;
         // Start core terrain AND prop pipeline compilation in parallel immediately
         const propsPromise = getOrCreateSharedPropResources(ctx);
         const res = await getOrCreateSharedTerrainCoreResources(ctx);
@@ -826,7 +832,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const bakeBuf = ctx.device.createBuffer({
-          size: 176,
+          size: 192,
           usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
         });
         const ringMetaBuf = ctx.device.createBuffer({
@@ -898,6 +904,8 @@ export const TerrainViewportCanvas = React.forwardRef<
             { binding: 4, resource: { buffer: bakedLandformsBuf } },
             { binding: 6, resource: { buffer: bakedTapHeightsBuf } },
             { binding: 7, resource: { buffer: groundProbeGpuBuf } },
+            { binding: 8, resource: atlas.climateSim.climateCacheView },
+            { binding: 9, resource: atlas.climateSim.linearSampler },
           ],
         });
         const bakeNormalsBG = ctx.device.createBindGroup({
@@ -932,12 +940,13 @@ export const TerrainViewportCanvas = React.forwardRef<
           ],
         });
         const skyStaging = new ArrayBuffer(352);
-        const bakeStaging = new ArrayBuffer(176);
+        const bakeStaging = new ArrayBuffer(192);
         const ringMetaStaging = new ArrayBuffer(CLIPMAP_RING_META_BYTE_LENGTH);
         const terrainStaging = new ArrayBuffer(480);
 
         const curGpu = {
           ctx,
+          climateSim: atlas.climateSim,
           canvasCtx,
           res,
           propRes: null as SharedPropResources | null,
@@ -1647,6 +1656,11 @@ export const TerrainViewportCanvas = React.forwardRef<
           bf[40] = s.frame.camOffsetEastM; bf[41] = s.frame.camOffsetNorthM;
           bf[42] = !clipUpdate.anyDirty && shouldProbe ? 1.0 : 0.0;
           bf[43] = 0;
+          const clim = g.climateSim.ensurePlanetClimate(p.params);
+          bu[44] = clim.baseLayer >>> 0;
+          bu[45] = clim.active ? 1 : 0;
+          bu[46] = 0;
+          bu[47] = 0;
           g.ctx.device.queue.writeBuffer(g.bakeBuf, 0, g.bakeStaging);
         }
 

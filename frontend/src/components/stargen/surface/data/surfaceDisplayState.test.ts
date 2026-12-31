@@ -41,10 +41,12 @@ describe('surfaceDisplayState uniform contracts', () => {
     expect(SURFACE_OVERLAY_FLAGS.NONE).toBe(0);
     expect(SURFACE_OVERLAY_FLAGS.HEX_TILES).toBe(1);
     expect(SURFACE_OVERLAY_FLAGS.GRID).toBe(2);
+    expect(SURFACE_OVERLAY_FLAGS.CLIMATE_FLOW).toBe(4);
 
     let flags: number = SURFACE_OVERLAY_FLAGS.NONE;
     expect(hasOverlayFlag(flags, SURFACE_OVERLAY_FLAGS.HEX_TILES)).toBe(false);
     expect(hasOverlayFlag(flags, SURFACE_OVERLAY_FLAGS.GRID)).toBe(false);
+    expect(hasOverlayFlag(flags, SURFACE_OVERLAY_FLAGS.CLIMATE_FLOW)).toBe(false);
 
     flags = toggleOverlayFlag(flags, SURFACE_OVERLAY_FLAGS.HEX_TILES);
     expect(flags).toBe(1);
@@ -56,10 +58,17 @@ describe('surfaceDisplayState uniform contracts', () => {
     expect(hasOverlayFlag(flags, SURFACE_OVERLAY_FLAGS.HEX_TILES)).toBe(true);
     expect(hasOverlayFlag(flags, SURFACE_OVERLAY_FLAGS.GRID)).toBe(true);
 
+    flags = toggleOverlayFlag(flags, SURFACE_OVERLAY_FLAGS.CLIMATE_FLOW);
+    expect(flags).toBe(7);
+    expect(hasOverlayFlag(flags, SURFACE_OVERLAY_FLAGS.CLIMATE_FLOW)).toBe(true);
+
     flags = setOverlayFlag(flags, SURFACE_OVERLAY_FLAGS.HEX_TILES, false);
-    expect(flags).toBe(2);
+    expect(flags).toBe(6);
     expect(hasOverlayFlag(flags, SURFACE_OVERLAY_FLAGS.HEX_TILES)).toBe(false);
     expect(hasOverlayFlag(flags, SURFACE_OVERLAY_FLAGS.GRID)).toBe(true);
+
+    flags = setOverlayFlag(flags, SURFACE_OVERLAY_FLAGS.CLIMATE_FLOW, false);
+    expect(flags).toBe(2);
 
     flags = setOverlayFlag(flags, SURFACE_OVERLAY_FLAGS.HEX_TILES, true);
     expect(flags).toBe(3);

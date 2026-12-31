@@ -49,21 +49,71 @@ const BATCH_POINT_QUERY_WGSL = `${samplePlanetWgsl}
 struct BatchQueryParams {
   planet: PlanetParams,
   count: u32,
-  _pad0: u32,
-  _pad1: u32,
+  climateBaseLayer: u32,
+  hasClimate: u32,
   _pad2: u32,
 };
 
 @group(0) @binding(0) var<uniform> bq: BatchQueryParams;
 @group(0) @binding(1) var<storage, read> inDirs: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read_write> outSamples: array<vec4<f32>>;
+@group(0) @binding(3) var climateCacheTex: texture_2d_array<f32>;
+@group(0) @binding(4) var climateSampler: sampler;
+
+fn sampleClimateCacheBq(d_in: vec3<f32>, baseLayer: u32) -> vec4<f32> {
+  let d = normalize(d_in);
+  let ad = abs(d);
+  var face: f32 = 4.0;
+  var sc: f32 = 0.0;
+  var tc: f32 = 0.0;
+  var ma: f32 = 1.0;
+  if (ad.x >= ad.y && ad.x >= ad.z) {
+    ma = ad.x;
+    if (d.x > 0.0) { face = 0.0; sc = -d.z; tc = d.y; }
+    else { face = 1.0; sc = d.z; tc = d.y; }
+  } else if (ad.y >= ad.x && ad.y >= ad.z) {
+    ma = ad.y;
+    if (d.y > 0.0) { face = 2.0; sc = d.x; tc = -d.z; }
+    else { face = 3.0; sc = d.x; tc = d.z; }
+  } else {
+    ma = ad.z;
+    if (d.z > 0.0) { face = 4.0; sc = d.x; tc = d.y; }
+    else { face = 5.0; sc = -d.x; tc = d.y; }
+  }
+  let fuv = vec2<f32>((sc / ma) * 0.5 + 0.5, (tc / ma) * 0.5 + 0.5);
+  let uv = (fuv * 64.0 + vec2<f32>(1.0)) / 66.0;
+  return textureSampleLevel(climateCacheTex, climateSampler, uv, i32(baseLayer + u32(face)), 0.0);
+}
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= bq.count) {
     return;
   }
-  outSamples[gid.x] = samplePlanet(inDirs[gid.x].xyz, bq.planet);
+  let dir3D = normalize(inDirs[gid.x].xyz);
+  let det = samplePlanetDetailed(dir3D, bq.planet);
+  var outSample = det.sample;
+  if (bq.hasClimate == 1u && bq.planet.tectonicMode != 4u) {
+    let simC = sampleClimateCacheBq(dir3D, bq.climateBaseLayer);
+    let elev = clamp(outSample.x, 0.0, 1.0);
+    let hasSea = bq.planet.seaLevel > 0.001;
+    let landMask = select(1.0, smoothstep(bq.planet.seaLevel - 0.04, bq.planet.seaLevel + 0.04, elev), hasSea);
+    let altNorm = select(
+      elev,
+      max(0.0, (elev - bq.planet.seaLevel) / max(0.01, 1.0 - bq.planet.seaLevel)) * landMask,
+      hasSea
+    );
+    let maxElevM = select(10500.0, bq.planet.maxElevationMeters, bq.planet.maxElevationMeters > 0.0);
+    let altKm = evalMacroElevationMeters(altNorm, maxElevM, hasSea) * 0.001;
+    let simTempK = applyClampedLapseRate(simC.x, altKm, bq.planet);
+    let localM = (fbm3D(dir3D * 9.5, bq.planet.planetSeed + 547u, 2) - 0.5) * 0.14;
+    let valleyBoost = det.midRelief.z * 0.06 - det.midRelief.y * 0.03;
+    let landMoist = clamp(simC.y + localM + valleyBoost, 0.02, 0.98);
+    let simMoist = mix(1.0, landMoist, landMask);
+    let simCloud = clamp(outSample.w * mix(0.62, 1.38, simC.w), 0.0, 1.0);
+    outSample = vec4<f32>(elev, simTempK, simMoist, simCloud);
+  }
+  outSamples[gid.x] = outSample;
 }
 `;
 
@@ -374,8 +424,11 @@ export function getSharedPlanetGpuDevice(): Promise<SharedPlanetGpuDevice | null
 function getSharedBatchQueryContext(): Promise<SharedBatchQueryContext | null> {
   if (sharedBatchQueryPromise) return sharedBatchQueryPromise;
   sharedBatchQueryPromise = (async (): Promise<SharedBatchQueryContext | null> => {
-    const dev = await getSharedPlanetGpuDevice();
-    if (!dev) return null;
+    const [dev, atlas] = await Promise.all([
+      getSharedPlanetGpuDevice(),
+      getSharedPlanetAtlas(),
+    ]);
+    if (!dev || !atlas) return null;
     const { device, format } = dev;
 
     const batchModule = device.createShaderModule({
@@ -418,6 +471,8 @@ function getSharedBatchQueryContext(): Promise<SharedBatchQueryContext | null> {
         { binding: 0, resource: { buffer: batchUniformBuf } },
         { binding: 1, resource: { buffer: batchDirsBuf } },
         { binding: 2, resource: { buffer: batchOutBuf } },
+        { binding: 3, resource: atlas.climateSim.climateCacheView },
+        { binding: 4, resource: atlas.climateSim.linearSampler },
       ],
     });
 
@@ -444,7 +499,7 @@ function getSharedBatchQueryContext(): Promise<SharedBatchQueryContext | null> {
   return sharedBatchQueryPromise;
 }
 
-function getSharedPlanetAtlas(): Promise<PlanetTileAtlas | null> {
+export function getSharedPlanetAtlas(): Promise<PlanetTileAtlas | null> {
   if (sharedAtlasPromise) return sharedAtlasPromise;
   sharedAtlasPromise = (async (): Promise<PlanetTileAtlas | null> => {
     const dev = await getSharedPlanetGpuDevice();
@@ -519,11 +574,13 @@ export function queryPlanetPointGpu(
     }
 
     const [dx, dy, dz] = latLonDegToDir3D(latDeg, lonDeg);
+    const atlas = await getSharedPlanetAtlas();
+    const clim = atlas ? atlas.climateSim.ensurePlanetClimate(params) : { baseLayer: 0, active: false };
     packPlanetParams(params, ctx.paramsStaging);
     ctx.batchHeaderU32.set(ctx.paramsStaging.u32, 0);
     ctx.batchHeaderU32[16] = 1;
-    ctx.batchHeaderU32[17] = 0;
-    ctx.batchHeaderU32[18] = 0;
+    ctx.batchHeaderU32[17] = clim.baseLayer >>> 0;
+    ctx.batchHeaderU32[18] = clim.active ? 1 : 0;
     ctx.batchHeaderU32[19] = 0;
     ctx.batchDirsStaging[0] = dx;
     ctx.batchDirsStaging[1] = dy;
@@ -609,10 +666,12 @@ export function queryPlanetPointsBatchGpu(
     const ctx = await getSharedBatchQueryContext();
     if (!ctx) return null;
 
+    const atlas = await getSharedPlanetAtlas();
+    const clim = atlas ? atlas.climateSim.ensurePlanetClimate(params) : { baseLayer: 0, active: false };
     packPlanetParams(params, ctx.paramsStaging);
     ctx.batchHeaderU32.set(ctx.paramsStaging.u32, 0);
-    ctx.batchHeaderU32[17] = 0;
-    ctx.batchHeaderU32[18] = 0;
+    ctx.batchHeaderU32[17] = clim.baseLayer >>> 0;
+    ctx.batchHeaderU32[18] = clim.active ? 1 : 0;
     ctx.batchHeaderU32[19] = 0;
 
     const results: GpuPlanetPointSample[] = new Array(dirs.length);
