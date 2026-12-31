@@ -38,7 +38,7 @@ import {
 import type { SelectedMapEntity } from '../../components/stargen/types';
 import { SystemBodyTooltip } from '../../components/stargen/ui/SystemBodyTooltip';
 import { clamp } from '../../core/math/mathUtils';
-import { advanceDummyPlanetCoord } from '../../sim/propulsion';
+import type { ContinuousSimFrame } from '../../sim/continuousFrame';
 import { SHIP_CLASSES } from '../sim/catalog';
 import {
   computeDynamicShipSpeed,
@@ -60,7 +60,7 @@ export interface GameSystemOrrery3DProps {
   state: GameState;
   isPlaying: boolean;
   speed: 1 | 2 | 4;
-  tickProgress: number;
+  continuousFrameRef: React.MutableRefObject<ContinuousSimFrame>;
   selectedBodyId: string;
   selectedFleetIds: readonly string[];
   focusBodyNonce: number;
@@ -125,7 +125,7 @@ export function GameSystemOrrery3D({
   state,
   isPlaying,
   speed,
-  tickProgress,
+  continuousFrameRef,
   selectedBodyId,
   selectedFleetIds,
   focusBodyNonce,
@@ -375,25 +375,13 @@ export function GameSystemOrrery3D({
       if (fl.bodyId && !inTransit) slotCursor.set(fl.bodyId, idx + 1);
       const design = fl.designId ? state.shipDesigns.find((d) => d.id === fl.designId) : undefined;
       const originAU = getFleetPositionAU(fl, state.bodies);
-      const renderedOriginSpaceAU = inTransit
-        ? originAU
-        : !originBody && fl.spacePos
-          ? advanceDummyPlanetCoord(fl.spacePos, tickProgress, starMassSolar)
-          : (fl.spacePos ?? null);
-      const renderedTargetSpaceAU = fl.targetSpacePos
-        ? advanceDummyPlanetCoord(fl.targetSpacePos, tickProgress, starMassSolar)
-        : null;
       const targetAU = targetBody
         ? getBodyCoordsAU(targetBody, state.bodies)
         : fl.targetSpacePos ?? null;
-      const localU =
-        inTransit && fl.departTickFrac !== undefined && fl.departTickFrac > 0.001
-          ? clamp((tickProgress - fl.departTickFrac) / Math.max(0.05, 1 - fl.departTickFrac), 0, 1)
-          : tickProgress;
       const estTotalMonths = Math.max(1, fl.transitTotalMonths ?? liveEta?.etaMonths ?? 1);
       const tripProgressFrac =
         inTransit && liveEta
-          ? clamp((state.month + tickProgress - (fl.transitStartMonth ?? state.month)) / estTotalMonths, 0, 1)
+          ? clamp((state.month - (fl.transitStartMonth ?? state.month)) / estTotalMonths, 0, 1)
           : 0;
       const multiMonthTransit = Boolean(inTransit && estTotalMonths > 1);
       const transitProfile =
@@ -414,14 +402,14 @@ export function GameSystemOrrery3D({
         shipClassId: fl.shipClass,
         isFtl: fl.isFtl,
         originBodyKey: inTransit ? null : originBody ? bodyKeyFor(originBody) : null,
-        originSpaceAU: renderedOriginSpaceAU,
+        originSpaceAU: inTransit ? originAU : (fl.spacePos ?? null),
         targetBodyKey: targetBody ? bodyKeyFor(targetBody) : null,
-        targetSpaceAU: renderedTargetSpaceAU,
+        targetSpaceAU: fl.targetSpacePos ?? null,
         nextStepSpaceAU: nextStep?.nextPosCoOrbitedAU ?? nextStep?.nextPosAU ?? null,
         nextPropSpaceAU: nextStep?.nextPosAU ?? null,
         stepMonthFrac: nextStep?.monthFrac ?? 1,
         starMassSolar,
-        tickProgress: inTransit ? localU : 0,
+        tickProgress: 0,
         tripProgressFrac,
         multiMonthTransit,
         effectiveSpeedAU: speedInfo.effectiveSpeedAU,
@@ -447,7 +435,7 @@ export function GameSystemOrrery3D({
             : null,
       };
     });
-  }, [state, tickProgress, bodyKeyFor, queuedMoveByFleetId, selectedFleetIds, player.id]);
+  }, [state, bodyKeyFor, queuedMoveByFleetId, selectedFleetIds, player.id]);
 
   // Build live cursor WEGO order preview anchored to the selected player fleet(s)
   const bodyByKey = useMemo(() => {
@@ -581,8 +569,7 @@ export function GameSystemOrrery3D({
   };
 
   const speedDaysPerSec = state.tickMode === 'rtwp' ? speed * 18 : 12;
-  const orreryPlaying = state.tickMode === 'rtwp' ? isPlaying : tickProgress > 0.001;
-  const externalSimTimeYears = (state.month + tickProgress) / 12;
+  const orreryPlaying = state.tickMode === 'rtwp' ? isPlaying : false;
 
   return (
     <div
@@ -601,7 +588,7 @@ export function GameSystemOrrery3D({
         isPlaying={orreryPlaying}
         spinWhilePaused
         speedDaysPerSec={speedDaysPerSec}
-        externalSimTimeYears={externalSimTimeYears}
+        continuousFrameRef={continuousFrameRef}
         ships={shipMarkers}
         rtsControlMode
         onSelectShip={(shipId) => {

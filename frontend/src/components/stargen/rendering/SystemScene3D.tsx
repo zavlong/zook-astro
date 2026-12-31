@@ -102,6 +102,7 @@ const SystemSceneContent: React.FC<
   getPlanetClaimInfo,
   onTimeDilationChange,
   externalSimTimeYears,
+  continuousFrameRef,
   ships,
   fleetDomRefs,
   onSelectShip,
@@ -260,7 +261,9 @@ const SystemSceneContent: React.FC<
       }
     }
 
-    if (externalSimTimeYears !== undefined) {
+    if (continuousFrameRef) {
+      simTimeRef.current = continuousFrameRef.current.simTimeYears;
+    } else if (externalSimTimeYears !== undefined) {
       simTimeRef.current = externalSimTimeYears;
     } else if (isPlaying) {
       simTimeRef.current +=
@@ -451,6 +454,7 @@ const SystemSceneContent: React.FC<
           frameBoundsRef={frameBoundsRef}
           fleetDomRefs={fleetDomRefs}
           simTimeRef={simTimeRef}
+          continuousFrameRef={continuousFrameRef}
           onHoverBody={onHoverBody}
           onSelectShip={onSelectShip}
           onDoubleClickShip={onDoubleClickShip}

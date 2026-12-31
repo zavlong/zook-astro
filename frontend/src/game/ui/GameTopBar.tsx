@@ -33,7 +33,7 @@ export interface GameTopBarProps {
   selectedBodyName: string;
   isPlaying: boolean;
   speed: 1 | 2 | 4;
-  tickProgress: number;
+  progressBarRef?: React.RefObject<HTMLDivElement | null>;
   onChangeView: (view: CenterView) => void;
   onChangeSurfaceMode: (mode: 'globe' | 'map') => void;
   onEnterCinema: () => void;
@@ -52,7 +52,7 @@ export function GameTopBar({
   surfaceMode,
   isPlaying,
   speed,
-  tickProgress,
+  progressBarRef,
   onChangeView,
   onChangeSurfaceMode,
   onEnterCinema,
@@ -330,7 +330,7 @@ export function GameTopBar({
 
       {state.tickMode === 'rtwp' && (
         <div className="h-[2px] w-full bg-transparent overflow-hidden fixed top-[43px] left-0 pointer-events-none">
-          <div className="h-full bg-accent/80 transition-none" style={{ width: `${tickProgress * 100}%` }} />
+          <div ref={progressBarRef} className="h-full bg-accent/80 transition-none" style={{ width: '0%' }} />
         </div>
       )}
     </header>

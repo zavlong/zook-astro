@@ -20,6 +20,7 @@ import type { SelectedMapEntity } from '../types';
 import type { PlanetClaimInfo } from './OrbitalStation3D';
 import type { BlackHoleTimeDilationState } from '../math/blackHolePhysics';
 import type { TransitProfile } from '../../../sim/propulsion';
+import type { ContinuousSimFrame } from '../../../sim/continuousFrame';
 import type { SynodicFrameStatus } from './synodicFrame';
 
 export type { SynodicFrameStatus };
@@ -161,6 +162,8 @@ export interface SystemScene3DProps {
   onBackendReady?: (backend: 'webgpu' | 'webgl2') => void;
   /** Optional external simulation time in years (locks orbits in WEGO & fast-forwards on turn commit). */
   externalSimTimeYears?: number;
+  /** Optional mutable continuous simulation frame ref read directly inside useFrame (zero React re-renders). */
+  continuousFrameRef?: React.MutableRefObject<ContinuousSimFrame>;
   /** Optional 3D fleet ship markers rendered in orbit or along transit arcs. */
   ships?: readonly System3DShipMarker[];
   onSelectShip?: (shipId: string) => void;

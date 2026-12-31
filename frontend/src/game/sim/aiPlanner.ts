@@ -20,9 +20,16 @@ import { canAfford } from './economyTick';
 import { canBuildShipAtBody, evaluateBodyAccess } from './habitabilityRules';
 import type { DistrictType, GameOrder, GameState } from './types';
 
-export function generateAiOrders(state: GameState): GameOrder[] {
+export function generateAiOrders(
+  state: GameState,
+  opts?: { turnIndex?: number }
+): GameOrder[] {
   const orders: GameOrder[] = [];
-  const rng = new PRNG(seedFromId(`${state.seed}:ai:${state.month}`));
+  const turnIdx = opts?.turnIndex ?? state.month;
+  const rng = new PRNG(seedFromId(`${state.seed}:ai:${turnIdx}`));
+  const aiCount = state.factions.filter((f) => !f.isPlayer).length;
+  // Preserve 6-faction Earth cadence (stride = 3); stagger larger empire counts smoothly.
+  const staggerStride = aiCount <= 6 ? 3 : Math.max(3, Math.ceil(aiCount / 2));
 
   for (const faction of state.factions) {
     if (faction.isPlayer) continue;
@@ -39,7 +46,7 @@ export function generateAiOrders(state: GameState): GameOrder[] {
       if (available.length > 0) {
         const pick = available[Math.floor(rng.next() * available.length)];
         orders.push({
-          id: `ai-${faction.id}-${state.month}-tech-${field}`,
+          id: `ai-${faction.id}-${turnIdx}-tech-${field}`,
           kind: 'research_tech',
           factionId: faction.id,
           techId: pick.id,
@@ -48,7 +55,7 @@ export function generateAiOrders(state: GameState): GameOrder[] {
     }
 
     // Limit AI build cadence so Earth doesn't fill instantly on turn 2.
-    if (state.month % 3 !== (faction.id.length % 3)) {
+    if (turnIdx % staggerStride !== (faction.id.length % staggerStride)) {
       continue;
     }
 

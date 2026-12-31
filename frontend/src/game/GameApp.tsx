@@ -18,9 +18,17 @@ import {
   type SurfaceDisplayLayer,
 } from '../components/stargen/surface/data/surfaceDisplayState';
 import type { SurfaceGlobeLightingPreset } from '../components/stargen/surface/rendering/SurfaceGlobe3D';
+import type { ContinuousSimFrame } from '../sim/continuousFrame';
 import { canFleetMoveToBody } from './sim/habitabilityRules';
 import { createInitialGameState, type CustomEmpireSetup } from './sim/initialState';
-import { advanceMonth, applyMoveFleetOrder } from './sim/tickEngine';
+import {
+  createGameSimRunner,
+  stepTurn,
+  syncRunnerState,
+  updateContinuous,
+  type GameSimRunner,
+} from './sim/simLoop';
+import { applyMoveFleetOrder } from './sim/tickEngine';
 import type {
   GameOrder,
   GameOrderDraft,
@@ -72,12 +80,36 @@ export function GameApp() {
   const [showUI, setShowUI] = useState(true);
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState<1 | 2 | 4>(1);
-  const [tickProgress, setTickProgress] = useState(0);
   const [victoryDismissed, setVictoryDismissed] = useState(false);
 
   const lastFrameRef = useRef<number | null>(null);
   const progressRef = useRef(0);
   const wegoSweepRef = useRef(false);
+  const progressBarElRef = useRef<HTMLDivElement | null>(null);
+  const simRunnerRef = useRef<GameSimRunner | null>(null);
+  if (simRunnerRef.current === null) {
+    simRunnerRef.current = createGameSimRunner(state);
+  }
+  const continuousFrameRef = useRef<ContinuousSimFrame>(simRunnerRef.current.frame);
+
+  // Sync pre-baked spatial tracks whenever GameState changes outside stepTurn
+  // (e.g. player orders, new campaign). stepTurn already syncs runner.state.
+  useEffect(() => {
+    const runner = simRunnerRef.current;
+    if (!runner || runner.state === state) return;
+    const preserveTime =
+      state.month === runner.turnIndex
+        ? state.month + progressRef.current
+        : state.month;
+    syncRunnerState(runner, state, { simTimeMonths: preserveTime });
+  }, [state]);
+
+  const setProgressBarDom = useCallback((frac: number) => {
+    const el = progressBarElRef.current;
+    if (el) {
+      el.style.width = `${Math.min(100, Math.max(0, frac * 100))}%`;
+    }
+  }, []);
 
   const selectedBody =
     state.bodies.find((b) => b.id === selectedBodyId) ??
@@ -355,54 +387,75 @@ export function GameApp() {
     []
   );
 
-  const handleStartNationCampaign = useCallback((setup: CustomEmpireSetup) => {
-    setIsPlaying(false);
-    setTickProgress(0);
-    progressRef.current = 0;
-    lastFrameRef.current = null;
-    setVictoryDismissed(false);
-    const fresh = createInitialGameState({ seed: 2000, tickMode: 'wego', playerEmpire: setup });
-    setState(fresh);
-    setSelectedBodyId(fresh.homeworldId);
-    setSelectedFleetIds([]);
-    setSelection(null);
-    setActiveTool(null);
-    setCenterView('orrery');
-  }, []);
+  const handleStartNationCampaign = useCallback(
+    (setup: CustomEmpireSetup) => {
+      setIsPlaying(false);
+      progressRef.current = 0;
+      setProgressBarDom(0);
+      lastFrameRef.current = null;
+      setVictoryDismissed(false);
+      const fresh = createInitialGameState({ seed: 2000, tickMode: 'wego', playerEmpire: setup });
+      if (simRunnerRef.current) {
+        syncRunnerState(simRunnerRef.current, fresh, { simTimeMonths: fresh.month });
+      }
+      setState(fresh);
+      setSelectedBodyId(fresh.homeworldId);
+      setSelectedFleetIds([]);
+      setSelection(null);
+      setActiveTool(null);
+      setCenterView('orrery');
+    },
+    [setProgressBarDom]
+  );
 
   const handleCommitTurn = useCallback(() => {
     if (wegoSweepRef.current) return;
+    const runner = simRunnerRef.current;
+    if (!runner) return;
     wegoSweepRef.current = true;
     const start = performance.now();
     const duration = 480;
+    let prevEased = 0;
     const step = (now: number) => {
       const raw = Math.min(1, (now - start) / duration);
       const eased = 1 - Math.pow(1 - raw, 3);
-      setTickProgress(eased);
+      const dt = Math.max(0, eased - prevEased);
+      prevEased = eased;
+      progressRef.current = eased;
+      updateContinuous(runner, runner.turnIndex + eased, dt);
       if (raw < 1) {
         requestAnimationFrame(step);
       } else {
-        setState((prev) => advanceMonth(prev));
-        setTickProgress(0);
+        const next = stepTurn(runner, runner.turnIndex + 1);
+        progressRef.current = 0;
+        setProgressBarDom(0);
+        setState(next);
         wegoSweepRef.current = false;
       }
     };
     requestAnimationFrame(step);
-  }, []);
+  }, [setProgressBarDom]);
 
-  const handleChangeMode = useCallback((mode: TickMode) => {
-    setTickProgress(0);
-    progressRef.current = 0;
-    lastFrameRef.current = null;
-    setIsPlaying(mode === 'rtwp');
-    setState((prev) => ({ ...prev, tickMode: mode }));
-  }, []);
+  const handleChangeMode = useCallback(
+    (mode: TickMode) => {
+      progressRef.current = 0;
+      setProgressBarDom(0);
+      lastFrameRef.current = null;
+      if (simRunnerRef.current) {
+        updateContinuous(simRunnerRef.current, simRunnerRef.current.turnIndex, 0);
+      }
+      setIsPlaying(mode === 'rtwp');
+      setState((prev) => ({ ...prev, tickMode: mode }));
+    },
+    [setProgressBarDom]
+  );
 
   const handleReset = useCallback(() => {
     handleStartNationCampaign({ presetId: 'usa' });
   }, [handleStartNationCampaign]);
 
-  // RTwP fixed-timestep loop
+  // Decoupled RTwP continuous loop: runs updateContinuous every frame with ZERO React re-renders;
+  // only invokes stepTurn + setState once per month boundary.
   useEffect(() => {
     if (state.tickMode !== 'rtwp' || !isPlaying) {
       lastFrameRef.current = null;
@@ -410,20 +463,37 @@ export function GameApp() {
     }
     let rafId = 0;
     const tick = (now: number) => {
+      const runner = simRunnerRef.current;
+      if (!runner) return;
       if (lastFrameRef.current === null) lastFrameRef.current = now;
-      const dt = Math.min(100, now - lastFrameRef.current);
+      const dtMs = Math.min(100, now - lastFrameRef.current);
       lastFrameRef.current = now;
-      progressRef.current += dt / SPEED_MS[speed];
-      if (progressRef.current >= 1) {
-        progressRef.current -= 1;
-        setState((prev) => advanceMonth(prev));
+      const dtMonths = dtMs / SPEED_MS[speed];
+      const nextProg = progressRef.current + dtMonths;
+
+      if (nextProg >= 1) {
+        const toBoundary = Math.max(0, 1 - progressRef.current);
+        if (toBoundary > 0) {
+          updateContinuous(runner, runner.turnIndex + 1, toBoundary);
+        }
+        const overflow = Math.min(0.999, nextProg - 1);
+        const nextState = stepTurn(runner, runner.turnIndex + 1);
+        progressRef.current = overflow;
+        if (overflow > 0) {
+          updateContinuous(runner, runner.turnIndex + overflow, overflow);
+        }
+        setState(nextState);
+      } else {
+        progressRef.current = nextProg;
+        updateContinuous(runner, runner.turnIndex + nextProg, dtMonths);
       }
-      setTickProgress(progressRef.current);
+
+      setProgressBarDom(progressRef.current);
       rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [state.tickMode, isPlaying, speed]);
+  }, [state.tickMode, isPlaying, speed, setProgressBarDom]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -475,7 +545,7 @@ export function GameApp() {
             state={state}
             isPlaying={isPlaying}
             speed={speed}
-            tickProgress={tickProgress}
+            continuousFrameRef={continuousFrameRef}
             selectedBodyId={selectedBody.id}
             selectedFleetIds={selectedFleetIds}
             focusBodyNonce={focusBodyNonce}
@@ -519,7 +589,7 @@ export function GameApp() {
             selectedBodyName={selectedBody.name}
             isPlaying={isPlaying}
             speed={speed}
-            tickProgress={tickProgress}
+            progressBarRef={progressBarElRef}
             onChangeView={setCenterView}
             onChangeSurfaceMode={setSurfaceMode}
             onEnterCinema={() => setShowUI(false)}
