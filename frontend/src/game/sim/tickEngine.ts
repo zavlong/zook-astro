@@ -14,7 +14,7 @@
 
 import { PRNG, seedFromId } from '../../core/generation/prng';
 import { clamp } from '../../core/math/mathUtils';
-import { advanceDummyPlanetCoord } from '../../sim/propulsion';
+import { advanceBlendedOrbitalCoord } from '../../sim/propulsion';
 import { generateAiOrders } from './aiPlanner';
 import {
   AEROSTAT_MODULES,
@@ -26,6 +26,7 @@ import {
   TECH_BY_ID,
 } from './catalog';
 import {
+  buildPlanetGravityBodies,
   computeLiveRemainingEta,
   computeNextTurnStepAU,
   formatSpaceCoordLabel,
@@ -434,7 +435,12 @@ export function applyMoveFleetOrder(
       if (rawBody) {
         originAU = predictBodyCoordsAU(rawBody, state.bodies, departTickFrac);
       } else if (fleet.spacePos) {
-        originAU = advanceDummyPlanetCoord(fleet.spacePos, departTickFrac, starMassSolar);
+        originAU = advanceBlendedOrbitalCoord(
+          fleet.spacePos,
+          departTickFrac,
+          buildPlanetGravityBodies(state.bodies, 0),
+          starMassSolar
+        );
       } else {
         originAU = getFleetPositionAU(fleet, state.bodies);
       }
@@ -1069,6 +1075,9 @@ export function advanceMonth(prev: GameState): GameState {
   advanceResearchAndAct(state, events);
   evaluateVictory(state, events);
 
+  // Capture pre-advance planet coordinates for blended solar + SOI gravity co-orbiting
+  const prePlanets = buildPlanetGravityBodies(state.bodies, 0);
+
   // Smooth orbital progression for planets AND co-orbiting open-space dummy planets
   for (const body of state.bodies) {
     body.orbitAngleRad = (body.orbitAngleRad + body.orbitSpeedRadPerMonth) % (Math.PI * 2);
@@ -1082,19 +1091,32 @@ export function advanceMonth(prev: GameState): GameState {
     const shipMassT = spec.dryMassT + spec.fuelMassT;
     const fleetOrbitFrac = orbitFracByFleet.get(fleet.id) ?? 1;
     if (fleet.spacePos) {
-      const adv = advanceDummyPlanetCoord(fleet.spacePos, fleetOrbitFrac, starMassSolar, shipMassT);
+      const adv = advanceBlendedOrbitalCoord(
+        fleet.spacePos,
+        fleetOrbitFrac,
+        prePlanets,
+        starMassSolar,
+        shipMassT
+      );
       fleet.spacePos = { xAU: roundAU(adv.xAU), zAU: roundAU(adv.zAU) };
     }
     if (fleet.targetSpacePos) {
-      const advT = advanceDummyPlanetCoord(fleet.targetSpacePos, 1, starMassSolar, shipMassT);
+      const advT = advanceBlendedOrbitalCoord(
+        fleet.targetSpacePos,
+        1,
+        prePlanets,
+        starMassSolar,
+        shipMassT
+      );
       fleet.targetSpacePos = { xAU: roundAU(advT.xAU), zAU: roundAU(advT.zAU) };
     }
     for (let i = 0; i < fleet.waypoints.length; i++) {
       const wp = fleet.waypoints[i];
       if (wp.kind === 'space') {
-        const advW = advanceDummyPlanetCoord(
+        const advW = advanceBlendedOrbitalCoord(
           { xAU: wp.xAU, zAU: wp.zAU },
           1,
+          prePlanets,
           starMassSolar,
           shipMassT
         );

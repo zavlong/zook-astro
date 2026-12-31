@@ -11,10 +11,12 @@ import { clamp } from '../../core/math/mathUtils';
 import {
   AU_METERS,
   advanceDummyPlanetCoord,
+  computeBlendedOrbitalVelocityMs,
   computeOrbitalTransitProfile,
+  computePlanetSoiRadiusAU,
   computeTransitProfile,
   deriveShipKinematics,
-  keplerCircularVelocityMs,
+  type PlanetGravityBody,
   type ShipPropulsionSpec,
   type TransitProfile,
 } from '../../sim/propulsion';
@@ -65,6 +67,27 @@ export interface PreviewEtaResult {
   transitProfile?: TransitProfile;
   predictedArrivalAU?: SpaceCoord;
   arrivalOrbitalSpeedKms?: number;
+}
+
+export function buildPlanetGravityBodies(
+  bodies: readonly WorldBody[],
+  monthsAhead = 0
+): PlanetGravityBody[] {
+  const result: PlanetGravityBody[] = [];
+  for (let i = 0; i < bodies.length; i++) {
+    const b = bodies[i];
+    if (b.parentId) continue;
+    const posAU =
+      monthsAhead === 0 ? getBodyCoordsAU(b, bodies) : predictBodyCoordsAU(b, bodies, monthsAhead);
+    result.push({
+      id: b.id,
+      posAU,
+      gravityG: b.gravityG,
+      radiusEarth: b.radiusEarth,
+      orbitAU: b.orbitAU,
+    });
+  }
+  return result;
 }
 
 export function getPrimaryStarMassSolar(
@@ -157,6 +180,7 @@ export function computeFleetTransitProfile(
       shipMassT: kin.wetMassT,
       oneWayNoBrake: Boolean(opts.oneWayNoBrake),
       brakeAccel: opts.asymmetricMass ? brakeAccelMs2 : undefined,
+      planets: buildPlanetGravityBodies(bodies),
     });
     return { profile: res.profile, distanceM: res.distanceM, accelMs2, brakeAccelMs2 };
   }
@@ -282,27 +306,38 @@ function getNearbyGravityWellPenalty(
 ): number {
   let maxPenalty = 0;
 
-  const evalBody = (body: WorldBody, applyAtmo: boolean) => {
+  const evalBody = (body: WorldBody, applyAtmo: boolean, weight = 1) => {
     const p = clamp(body.gravityG * 0.28 + (body.isGasOrIceGiant ? 0.35 : 0), 0.04, 0.75);
-    const total = p + (applyAtmo ? body.gravityG * 0.25 : 0);
+    const total = (p + (applyAtmo ? body.gravityG * 0.25 : 0)) * weight;
     if (total > maxPenalty) maxPenalty = total;
   };
 
   if (fleetBodyId) {
     const origin = bodies.find((b) => b.id === fleetBodyId);
-    if (origin) evalBody(origin, false);
+    if (origin) evalBody(origin, false, 1);
   }
 
   for (const b of bodies) {
     const bc = getBodyCoordsAU(b, bodies);
     const d = Math.hypot(bc.xAU - posAU.xAU, bc.zAU - posAU.zAU);
-    if (d <= GRAVITY_WELL_RADIUS_AU) {
-      evalBody(b, Boolean(targetBody && targetBody.id === b.id && arrivalMode === 'atmosphere'));
+    const soiRadius = !b.parentId
+      ? computePlanetSoiRadiusAU({
+          posAU: bc,
+          gravityG: b.gravityG,
+          radiusEarth: b.radiusEarth,
+          orbitAU: b.orbitAU,
+        })
+      : 0;
+    const effRadius = Math.max(soiRadius, GRAVITY_WELL_RADIUS_AU);
+    if (d < effRadius) {
+      const weight = 1 - d / effRadius;
+      const isAtmoTarget = Boolean(targetBody && targetBody.id === b.id && arrivalMode === 'atmosphere');
+      evalBody(b, isAtmoTarget, isAtmoTarget ? 1 : weight);
     }
   }
 
   if (targetBody && arrivalMode === 'atmosphere') {
-    evalBody(targetBody, true);
+    evalBody(targetBody, true, 1);
   }
 
   return maxPenalty;
@@ -446,8 +481,9 @@ export function computeLiveRemainingEta(
   const predictedArrivalAU = targetBody
     ? predictBodyCoordsAU(targetBody, state.bodies, etaMonths)
     : advanceDummyPlanetCoord(targetAU, etaMonths, starMassSolar);
+  const planetsAtArrival = buildPlanetGravityBodies(state.bodies, etaMonths);
   const arrivalOrbitalSpeedKms =
-    keplerCircularVelocityMs(targetAU, starMassSolar).speedMs / 1000;
+    computeBlendedOrbitalVelocityMs(predictedArrivalAU, planetsAtArrival, starMassSolar).speedMs / 1000;
 
   return {
     remainingDistanceAU,
@@ -482,8 +518,9 @@ export function computePreviewEta(
   const predictedArrivalAU = targetBody
     ? predictBodyCoordsAU(targetBody, state.bodies, etaMonths)
     : advanceDummyPlanetCoord(targetAU, etaMonths, starMassSolar);
+  const planetsAtArrival = buildPlanetGravityBodies(state.bodies, etaMonths);
   const arrivalOrbitalSpeedKms =
-    keplerCircularVelocityMs(targetAU, starMassSolar).speedMs / 1000;
+    computeBlendedOrbitalVelocityMs(predictedArrivalAU, planetsAtArrival, starMassSolar).speedMs / 1000;
 
   return {
     distanceAU,

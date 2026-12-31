@@ -2,9 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   AU_METERS,
   EARTH_ORBITAL_VELOCITY_MS,
+  advanceBlendedOrbitalCoord,
   advanceDummyPlanetCoord,
   computeBenchmarkEtas,
+  computeBlendedOrbitalVelocityMs,
   computeOrbitalTransitProfile,
+  computePlanetCircularVelocityMs,
+  computePlanetSoiRadiusAU,
   computeTransitProfile,
   deriveShipKinematics,
   keplerAngularSpeedRadPerMonth,
@@ -12,6 +16,7 @@ import {
   predictDummyPlanetArrival,
   sampleTransitMotion,
   STANDARD_GRAVITY,
+  type PlanetGravityBody,
 } from './propulsion';
 
 describe('Hard-sci-fi propulsion & minimum-time transit solver', () => {
@@ -225,5 +230,80 @@ describe('Hard-sci-fi propulsion & minimum-time transit solver', () => {
     expect(prograde.profile.brakeTime).toBeLessThan(zeroStop.brakeTime);
     expect(prograde.profile.deltaVUsed).toBeLessThan(zeroStop.deltaVUsed);
     expect(prograde.profile.arrivalOrbitalSpeedMs).toBeCloseTo(EARTH_ORBITAL_VELOCITY_MS, 0);
+  });
+
+  it('blends planetary SOI gravity velocity smoothly using linear weight 1 - dist / soiRadius', () => {
+    const earth: PlanetGravityBody = {
+      id: 'earth',
+      posAU: { xAU: 1.0, zAU: 0.0 },
+      massEarth: 1.0,
+      radiusEarth: 1.0,
+      orbitAU: 1.0,
+    };
+    const jupiter: PlanetGravityBody = {
+      id: 'jupiter',
+      posAU: { xAU: 5.2, zAU: 0.0 },
+      massEarth: 317.8,
+      radiusEarth: 11.2,
+      orbitAU: 5.2,
+    };
+
+    const earthSoi = computePlanetSoiRadiusAU(earth, 1.0);
+    const jupiterSoi = computePlanetSoiRadiusAU(jupiter, 1.0);
+    expect(earthSoi).toBeCloseTo(0.00618, 4);
+    expect(jupiterSoi).toBeCloseTo(0.322, 2);
+
+    // Inside Jupiter's SOI at half radius -> weight = 0.5
+    const shipIn = { xAU: 5.2 + jupiterSoi * 0.5, zAU: 0.0 };
+    const vBlended = computeBlendedOrbitalVelocityMs(shipIn, [earth, jupiter], 1.0);
+    const vSolar = keplerCircularVelocityMs(shipIn, 1.0);
+    const vPlanet = computePlanetCircularVelocityMs(shipIn, jupiter);
+    expect(vBlended.nearestPlanetId).toBe('jupiter');
+    expect(vBlended.weight).toBeCloseTo(0.5, 6);
+    expect(vBlended.vx).toBeCloseTo(vSolar.vx + vPlanet.vx * 0.5, 4);
+    expect(vBlended.vz).toBeCloseTo(vSolar.vz + vPlanet.vz * 0.5, 4);
+
+    // Exactly at SOI boundary -> weight = 0, strict continuity with pure solar velocity
+    const shipBoundary = { xAU: 5.2 + jupiterSoi, zAU: 0.0 };
+    const vBoundary = computeBlendedOrbitalVelocityMs(shipBoundary, [earth, jupiter], 1.0);
+    const vSolarBound = keplerCircularVelocityMs(shipBoundary, 1.0);
+    expect(vBoundary.weight).toBe(0);
+    expect(vBoundary.vx).toBeCloseTo(vSolarBound.vx, 6);
+    expect(vBoundary.vz).toBeCloseTo(vSolarBound.vz, 6);
+
+    // Outside all SOIs -> exact zero planetary contribution
+    const shipOut = { xAU: 3.0, zAU: 0.0 };
+    const vOut = computeBlendedOrbitalVelocityMs(shipOut, [earth, jupiter], 1.0);
+    const vSolarOut = keplerCircularVelocityMs(shipOut, 1.0);
+    expect(vOut.weight).toBe(0);
+    expect(vOut.speedMs).toBeCloseTo(vSolarOut.speedMs, 6);
+
+    // Zero distance to planet center stays finite (no NaN / Infinity)
+    const vCenter = computeBlendedOrbitalVelocityMs(jupiter.posAU, [jupiter], 1.0);
+    expect(Number.isFinite(vCenter.speedMs)).toBe(true);
+    expect(vCenter.weight).toBe(1);
+
+    // computeOrbitalTransitProfile uses blended velocity inside Jupiter's SOI
+    const profileIn = computeOrbitalTransitProfile(
+      { xAU: 5.2, zAU: -1.0 },
+      shipIn,
+      0.04,
+      300_000,
+      { starMassSolar: 1.0, planets: [earth, jupiter] }
+    );
+    expect(profileIn.nearestPlanetId).toBe('jupiter');
+    expect(profileIn.planetGravityWeight).toBeCloseTo(0.5, 6);
+    expect(profileIn.targetOrbitalVelocity.speedMs).toBeCloseTo(vBlended.speedMs, 3);
+
+    // advanceBlendedOrbitalCoord preserves planet-relative radius inside SOI & matches pure solar outside
+    const advancedOut = advanceBlendedOrbitalCoord(shipOut, 1.0, [earth, jupiter], 1.0);
+    const pureOut = advanceDummyPlanetCoord(shipOut, 1.0, 1.0);
+    expect(advancedOut.xAU).toBeCloseTo(pureOut.xAU, 8);
+    expect(advancedOut.zAU).toBeCloseTo(pureOut.zAU, 8);
+
+    const jNext = advanceDummyPlanetCoord(jupiter.posAU, 0.5, 1.0);
+    const advancedIn = advanceBlendedOrbitalCoord(shipIn, 0.5, [earth, jupiter], 1.0);
+    const distAfter = Math.hypot(advancedIn.xAU - jNext.xAU, advancedIn.zAU - jNext.zAU);
+    expect(distAfter).toBeCloseTo(jupiterSoi * 0.5, 6);
   });
 });

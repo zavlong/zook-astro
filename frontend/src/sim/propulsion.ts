@@ -13,6 +13,10 @@ export const BENCHMARK_DISTANCES_AU = [0.1, 1.0, 10.0] as const;
 
 export const SOLAR_MU_M3_S2 = 1.3271244e20;
 export const SOLAR_MASS_TONNES = 1.98847e27;
+export const EARTH_MASS_KG = 5.9722e24;
+export const EARTH_RADIUS_M = 6_371_000;
+export const EARTH_MU_M3_S2 = 3.986004418e14;
+export const SOLAR_MASS_EARTHS = 332_946.0487;
 export const EARTH_ORBITAL_VELOCITY_MS = Math.sqrt(SOLAR_MU_M3_S2 / AU_METERS);
 
 export interface PlanarCoordAU {
@@ -25,6 +29,28 @@ export interface OrbitalVelocitySample {
   vz: number;
   speedMs: number;
   radiusAU: number;
+}
+
+export interface PlanetGravityBody {
+  id: string;
+  posAU: PlanarCoordAU;
+  massEarth?: number;
+  gravityG?: number;
+  radiusEarth?: number;
+  orbitAU?: number;
+  soiRadiusAU?: number;
+}
+
+export interface PlanetaryOrbitalVelocitySample {
+  vx: number;
+  vz: number;
+  speedMs: number;
+  solarVelocity: OrbitalVelocitySample;
+  planetVelocity: OrbitalVelocitySample;
+  nearestPlanetId: string | null;
+  distAU: number;
+  soiRadiusAU: number;
+  weight: number;
 }
 
 export interface DummyPlanetArrivalPrediction {
@@ -40,6 +66,201 @@ export interface OrbitalTransitProfileResult {
   arrivalVelocityProjectedMs: number;
   effectiveArrivalVelocityMs: number;
   distanceM: number;
+  planetGravityWeight?: number;
+  nearestPlanetId?: string | null;
+}
+
+/**
+ * Estimates a planet's mass in Earth masses from explicit `massEarth` or
+ * exact surface-gravity scaling `g/g_earth = (M/M_earth) / (R/R_earth)^2`.
+ */
+export function estimatePlanetMassEarth(
+  body: Pick<PlanetGravityBody, 'massEarth' | 'gravityG' | 'radiusEarth'>
+): number {
+  if (body.massEarth !== undefined && Number.isFinite(body.massEarth) && body.massEarth > 0) {
+    return body.massEarth;
+  }
+  const g = Math.max(1e-4, body.gravityG ?? 1);
+  const r = Math.max(0.05, body.radiusEarth ?? 1);
+  return Math.max(1e-6, g * r * r);
+}
+
+/**
+ * Returns a planet's Sphere of Influence radius in AU using explicit override
+ * or the Laplace SOI formula: `a * (m_p / M_star)^(2/5)`.
+ */
+export function computePlanetSoiRadiusAU(
+  body: Pick<PlanetGravityBody, 'soiRadiusAU' | 'orbitAU' | 'posAU' | 'massEarth' | 'gravityG' | 'radiusEarth'>,
+  starMassSolar = 1
+): number {
+  if (body.soiRadiusAU !== undefined && Number.isFinite(body.soiRadiusAU) && body.soiRadiusAU > 0) {
+    return body.soiRadiusAU;
+  }
+  const a =
+    body.orbitAU !== undefined && body.orbitAU > 0
+      ? body.orbitAU
+      : Math.max(0.02, Math.hypot(body.posAU.xAU, body.posAU.zAU));
+  const massEarth = estimatePlanetMassEarth(body);
+  const starEarths = Math.max(0.01, starMassSolar) * SOLAR_MASS_EARTHS;
+  return a * Math.pow(massEarth / starEarths, 0.4);
+}
+
+/**
+ * Computes the circular prograde orbital velocity vector (m/s) around a planet
+ * at `shipPosAU`, with safe planetary surface floor preventing div-by-zero / NaN.
+ */
+export function computePlanetCircularVelocityMs(
+  shipPosAU: PlanarCoordAU,
+  planet: PlanetGravityBody,
+  distAU?: number
+): OrbitalVelocitySample {
+  const rx = shipPosAU.xAU - planet.posAU.xAU;
+  const rz = shipPosAU.zAU - planet.posAU.zAU;
+  const dist = distAU !== undefined ? distAU : Math.hypot(rx, rz);
+  const minOrbitM = Math.max(1.15 * Math.max(0.05, planet.radiusEarth ?? 1) * EARTH_RADIUS_M, 1_000_000);
+  const rMeters = Math.max(minOrbitM, dist * AU_METERS);
+  const muPlanet = estimatePlanetMassEarth(planet) * EARTH_MU_M3_S2;
+  const speedMs = Math.sqrt(muPlanet / rMeters);
+
+  let tx: number;
+  let tz: number;
+  if (dist > 1e-9) {
+    tx = -rz / dist;
+    tz = rx / dist;
+  } else {
+    const pr = Math.hypot(planet.posAU.xAU, planet.posAU.zAU);
+    if (pr > 1e-6) {
+      tx = -planet.posAU.zAU / pr;
+      tz = planet.posAU.xAU / pr;
+    } else {
+      tx = 0;
+      tz = 1;
+    }
+  }
+
+  return {
+    vx: tx * speedMs,
+    vz: tz * speedMs,
+    speedMs,
+    radiusAU: dist,
+  };
+}
+
+/**
+ * Computes smooth planetary SOI gravity-blended orbital velocity:
+ *   const dist = distance(ship, nearestPlanet);
+ *   const weight = dist < soiRadius ? 1 - dist / soiRadius : 0;
+ *   const vTotal = vSolarOrbit + vPlanetOrbit(nearestPlanet, dist) * weight;
+ */
+export function computeBlendedOrbitalVelocityMs(
+  shipPosAU: PlanarCoordAU,
+  planets: readonly PlanetGravityBody[],
+  starMassSolar = 1,
+  shipMassT = 0
+): PlanetaryOrbitalVelocitySample {
+  const vSolarOrbit = keplerCircularVelocityMs(shipPosAU, starMassSolar, shipMassT);
+  if (planets.length === 0) {
+    return {
+      vx: vSolarOrbit.vx,
+      vz: vSolarOrbit.vz,
+      speedMs: vSolarOrbit.speedMs,
+      solarVelocity: vSolarOrbit,
+      planetVelocity: { vx: 0, vz: 0, speedMs: 0, radiusAU: Infinity },
+      nearestPlanetId: null,
+      distAU: Infinity,
+      soiRadiusAU: 0,
+      weight: 0,
+    };
+  }
+
+  let nearestPlanet = planets[0];
+  let dist = Math.hypot(
+    shipPosAU.xAU - nearestPlanet.posAU.xAU,
+    shipPosAU.zAU - nearestPlanet.posAU.zAU
+  );
+  for (let i = 1; i < planets.length; i++) {
+    const p = planets[i];
+    const d = Math.hypot(shipPosAU.xAU - p.posAU.xAU, shipPosAU.zAU - p.posAU.zAU);
+    if (d < dist) {
+      dist = d;
+      nearestPlanet = p;
+    }
+  }
+
+  const soiRadius = computePlanetSoiRadiusAU(nearestPlanet, starMassSolar);
+  const weight = dist < soiRadius ? 1 - dist / soiRadius : 0;
+  const vPlanetOrbit =
+    weight > 0
+      ? computePlanetCircularVelocityMs(shipPosAU, nearestPlanet, dist)
+      : { vx: 0, vz: 0, speedMs: 0, radiusAU: dist };
+
+  const vx = vSolarOrbit.vx + vPlanetOrbit.vx * weight;
+  const vz = vSolarOrbit.vz + vPlanetOrbit.vz * weight;
+  const speedMs = Math.hypot(vx, vz);
+
+  return {
+    vx,
+    vz,
+    speedMs,
+    solarVelocity: vSolarOrbit,
+    planetVelocity: vPlanetOrbit,
+    nearestPlanetId: nearestPlanet.id,
+    distAU: dist,
+    soiRadiusAU: soiRadius,
+    weight,
+  };
+}
+
+/**
+ * Advances an ecliptic AU coordinate under blended solar + nearest-planet SOI gravity.
+ * Outside all planet SOIs (`weight === 0`), reduces identically to `advanceDummyPlanetCoord`
+ * with zero drift. Inside a planet's SOI, preserves planet-relative radius while adding
+ * weighted prograde orbital angular motion around the planet as it orbits the star.
+ */
+export function advanceBlendedOrbitalCoord(
+  posAU: PlanarCoordAU,
+  months: number,
+  planets: readonly PlanetGravityBody[],
+  starMassSolar = 1,
+  shipMassT = 0
+): PlanarCoordAU {
+  if (months === 0 || planets.length === 0) {
+    return advanceDummyPlanetCoord(posAU, months, starMassSolar, shipMassT);
+  }
+
+  const blended = computeBlendedOrbitalVelocityMs(posAU, planets, starMassSolar, shipMassT);
+  if (blended.weight <= 0 || !blended.nearestPlanetId) {
+    return advanceDummyPlanetCoord(posAU, months, starMassSolar, shipMassT);
+  }
+
+  const nearestPlanet = planets.find((p) => p.id === blended.nearestPlanetId);
+  if (!nearestPlanet) {
+    return advanceDummyPlanetCoord(posAU, months, starMassSolar, shipMassT);
+  }
+
+  const pNext = advanceDummyPlanetCoord(nearestPlanet.posAU, months, starMassSolar, shipMassT);
+  const pR = Math.hypot(nearestPlanet.posAU.xAU, nearestPlanet.posAU.zAU);
+  const dThetaSolar =
+    pR < 1e-6 ? 0 : keplerAngularSpeedRadPerMonth(pR, starMassSolar, shipMassT) * months;
+
+  const rx = posAU.xAU - nearestPlanet.posAU.xAU;
+  const rz = posAU.zAU - nearestPlanet.posAU.zAU;
+  const minOrbitM = Math.max(
+    1.15 * Math.max(0.05, nearestPlanet.radiusEarth ?? 1) * EARTH_RADIUS_M,
+    1_000_000
+  );
+  const rMeters = Math.max(minOrbitM, blended.distAU * AU_METERS);
+  const rawOmegaPlanet = (blended.planetVelocity.speedMs / rMeters) * SECONDS_PER_MONTH;
+  // Cap angular velocity for ultra-close sub-grid offsets to avoid wild spinning in large steps
+  const omegaPlanet = Math.min(rawOmegaPlanet, Math.PI * 2);
+  const totalAngle = dThetaSolar + omegaPlanet * blended.weight * months;
+  const c = Math.cos(totalAngle);
+  const s = Math.sin(totalAngle);
+
+  return {
+    xAU: pNext.xAU + (rx * c - rz * s),
+    zAU: pNext.zAU + (rx * s + rz * c),
+  };
 }
 
 /**
@@ -418,6 +639,7 @@ export function computeOrbitalTransitProfile(
     shipMassT?: number;
     oneWayNoBrake?: boolean;
     brakeAccel?: number;
+    planets?: readonly PlanetGravityBody[];
   }
 ): OrbitalTransitProfileResult {
   const starMassSolar = opts?.starMassSolar ?? 1;
@@ -431,7 +653,29 @@ export function computeOrbitalTransitProfile(
   const ux = distanceAU > 1e-9 ? dx / distanceAU : 0;
   const uz = distanceAU > 1e-9 ? dz / distanceAU : 1;
 
-  const targetOrbitalVelocity = keplerCircularVelocityMs(targetAU, starMassSolar, shipMassT);
+  let targetOrbitalVelocity: OrbitalVelocitySample;
+  let planetGravityWeight = 0;
+  let nearestPlanetId: string | null = null;
+
+  if (opts?.planets && opts.planets.length > 0) {
+    const blended = computeBlendedOrbitalVelocityMs(
+      targetAU,
+      opts.planets,
+      starMassSolar,
+      shipMassT
+    );
+    targetOrbitalVelocity = {
+      vx: blended.vx,
+      vz: blended.vz,
+      speedMs: blended.speedMs,
+      radiusAU: Math.hypot(targetAU.xAU, targetAU.zAU),
+    };
+    planetGravityWeight = blended.weight;
+    nearestPlanetId = blended.nearestPlanetId;
+  } else {
+    targetOrbitalVelocity = keplerCircularVelocityMs(targetAU, starMassSolar, shipMassT);
+  }
+
   const arrivalVelocityProjectedMs =
     targetOrbitalVelocity.vx * ux + targetOrbitalVelocity.vz * uz;
 
@@ -453,6 +697,8 @@ export function computeOrbitalTransitProfile(
     arrivalVelocityProjectedMs,
     effectiveArrivalVelocityMs,
     distanceM,
+    planetGravityWeight,
+    nearestPlanetId,
   };
 }
 

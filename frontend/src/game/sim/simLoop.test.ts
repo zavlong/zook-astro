@@ -76,6 +76,47 @@ describe('simLoop (decoupled continuous motion + CCD vs turn runner)', () => {
     syncRunnerState(runner, state, { simTimeMonths: state.month });
     expect(runner.frame.eventsThisFrame).toHaveLength(0);
   });
+
+  it('blends planetary SOI velocity for ships staged inside Jupiter SOI vs pure solar outside', () => {
+    const state = createInitialGameState({ seed: 2000, tickMode: 'rtwp' });
+    const jupiter = state.bodies.find((b) => b.name === 'Jupiter')!;
+    const player = state.factions.find((f) => f.isPlayer)!;
+    const fleets = state.fleets.filter((f) => f.factionId === player.id);
+    const inSoiShip = fleets[0];
+    const deepShip = fleets[1];
+
+    const jx = Math.cos(jupiter.orbitAngleRad) * jupiter.orbitAU;
+    const jz = Math.sin(jupiter.orbitAngleRad) * jupiter.orbitAU;
+
+    // Place ship 0.05 AU from Jupiter (well inside Jupiter's ~0.32 AU Laplace SOI)
+    inSoiShip.bodyId = null;
+    inSoiShip.targetBodyId = null;
+    inSoiShip.targetSpacePos = null;
+    inSoiShip.spacePos = { xAU: jx + 0.05, zAU: jz };
+
+    // Place second ship at 3.0 AU (far from any planet SOI)
+    deepShip.bodyId = null;
+    deepShip.targetBodyId = null;
+    deepShip.targetSpacePos = null;
+    deepShip.spacePos = { xAU: 3.0, zAU: 0.0 };
+
+    const runner = createGameSimRunner(state);
+    updateContinuous(runner, state.month + 0.5, 0.5);
+
+    const jLive = runner.frame.bodies.get(jupiter.id)!;
+    const inLive = runner.frame.ships.get(inSoiShip.id)!;
+    const deepLive = runner.frame.ships.get(deepShip.id)!;
+
+    // Inside Jupiter's SOI: maintains ~0.05 AU orbital separation from moving Jupiter
+    const sepFromJ = Math.hypot(inLive.xAU - jLive.xAU, inLive.zAU - jLive.zAU);
+    expect(sepFromJ).toBeCloseTo(0.05, 3);
+    expect(Math.hypot(inLive.vxAU, inLive.vzAU)).toBeCloseTo(1, 5);
+
+    // Outside all SOIs: strictly tangent to pure heliocentric circle at 3.0 AU
+    expect(Math.hypot(deepLive.xAU, deepLive.zAU)).toBeCloseTo(3.0, 5);
+    const radialDot = deepLive.xAU * deepLive.vxAU + deepLive.zAU * deepLive.vzAU;
+    expect(Math.abs(radialDot)).toBeLessThan(1e-4);
+  });
 });
 
 function r1Events<T>(arr: T[]): T[] {

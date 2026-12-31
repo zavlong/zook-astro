@@ -23,7 +23,14 @@ import type {
   ContinuousShipState,
   ContinuousSimFrame,
 } from '../../sim/continuousFrame';
-import { advanceDummyPlanetCoord, sampleTransitMotion } from '../../sim/propulsion';
+import {
+  advanceBlendedOrbitalCoord,
+  computeBlendedOrbitalVelocityMs,
+  computePlanetSoiRadiusAU,
+  estimatePlanetMassEarth,
+  sampleTransitMotion,
+  type PlanetGravityBody,
+} from '../../sim/propulsion';
 import {
   computeFleetTransitProfile,
   computeNextTurnStepAU,
@@ -51,6 +58,10 @@ export interface BakedBodyTrack {
   theta0: number;
   omega: number;
   radiusAU: number;
+  gravityG: number;
+  radiusEarth: number;
+  massEarth: number;
+  soiRadiusAU: number;
 }
 
 export interface BakedShipTrack {
@@ -82,6 +93,8 @@ export interface GameSimRunner {
   frame: ContinuousSimFrame;
   colliderScratch: SweptBodyInput[];
   dummyPrevMap: Map<string, SpaceCoord>;
+  /** Reusable live planet gravity array (zero per-frame allocations). */
+  planetGravityScratch: PlanetGravityBody[];
 }
 
 export interface ContinuousUpdateResult {
@@ -97,7 +110,7 @@ function getBodyRadiusAU(body: WorldBody): number {
   return Math.max(base * 0.5, scaled);
 }
 
-function bakeBodyTracks(state: GameState): {
+function bakeBodyTracks(state: GameState, starMassSolar: number): {
   bodyTracks: BakedBodyTrack[];
   bodyTrackMap: Map<string, BakedBodyTrack>;
 } {
@@ -113,6 +126,21 @@ function bakeBodyTracks(state: GameState): {
     const moonOffsetAU = b.parentId
       ? Math.max(0.012, Math.min(0.06, b.orbitAU > 0 ? b.orbitAU : 0.025))
       : 0;
+    const gravityG = b.gravityG ?? 1;
+    const radiusEarth = b.radiusEarth ?? 1;
+    const massEarth = estimatePlanetMassEarth({ gravityG, radiusEarth });
+    const soiRadiusAU = b.parentId
+      ? 0
+      : computePlanetSoiRadiusAU(
+          {
+            posAU: { xAU: Math.cos(b.orbitAngleRad) * b.orbitAU, zAU: Math.sin(b.orbitAngleRad) * b.orbitAU },
+            orbitAU: b.orbitAU,
+            massEarth,
+            gravityG,
+            radiusEarth,
+          },
+          starMassSolar
+        );
     const track: BakedBodyTrack = {
       id: b.id,
       kind: b.parentId ? 'moon' : 'planet',
@@ -122,6 +150,10 @@ function bakeBodyTracks(state: GameState): {
       theta0: b.orbitAngleRad,
       omega: b.orbitSpeedRadPerMonth,
       radiusAU: getBodyRadiusAU(b),
+      gravityG,
+      radiusEarth,
+      massEarth,
+      soiRadiusAU,
     };
     bodyTracks.push(track);
     bodyTrackMap.set(track.id, track);
@@ -241,6 +273,64 @@ function evaluateBodyTracks(
   }
 }
 
+function buildInitialPlanetGravityList(runner: GameSimRunner): PlanetGravityBody[] {
+  const list = runner.planetGravityScratch;
+  list.length = 0;
+  for (let i = 0; i < runner.bodyTracks.length; i++) {
+    const bt = runner.bodyTracks[i];
+    if (bt.parentId) continue;
+    list.push({
+      id: bt.id,
+      posAU: {
+        xAU: Math.cos(bt.theta0) * bt.orbitAU,
+        zAU: Math.sin(bt.theta0) * bt.orbitAU,
+      },
+      massEarth: bt.massEarth,
+      gravityG: bt.gravityG,
+      radiusEarth: bt.radiusEarth,
+      orbitAU: bt.orbitAU,
+      soiRadiusAU: bt.soiRadiusAU,
+    });
+  }
+  return list;
+}
+
+function updateLivePlanetGravityList(runner: GameSimRunner): PlanetGravityBody[] {
+  const list = runner.planetGravityScratch;
+  const bodiesMap = runner.frame.bodies;
+  let idx = 0;
+  for (let i = 0; i < runner.bodyTracks.length; i++) {
+    const bt = runner.bodyTracks[i];
+    if (bt.parentId) continue;
+    const bState = bodiesMap.get(bt.id);
+    if (!bState) continue;
+    if (idx < list.length) {
+      const slot = list[idx];
+      slot.id = bt.id;
+      slot.posAU.xAU = bState.xAU;
+      slot.posAU.zAU = bState.zAU;
+      slot.massEarth = bt.massEarth;
+      slot.gravityG = bt.gravityG;
+      slot.radiusEarth = bt.radiusEarth;
+      slot.orbitAU = bt.orbitAU;
+      slot.soiRadiusAU = bt.soiRadiusAU;
+    } else {
+      list.push({
+        id: bt.id,
+        posAU: { xAU: bState.xAU, zAU: bState.zAU },
+        massEarth: bt.massEarth,
+        gravityG: bt.gravityG,
+        radiusEarth: bt.radiusEarth,
+        orbitAU: bt.orbitAU,
+        soiRadiusAU: bt.soiRadiusAU,
+      });
+    }
+    idx++;
+  }
+  list.length = idx;
+  return list;
+}
+
 function evaluateShipTracks(
   runner: GameSimRunner,
   simTimeMonths: number,
@@ -251,6 +341,8 @@ function evaluateShipTracks(
   const bodiesMap = runner.frame.bodies;
   const shipsMap = runner.frame.ships;
   const prevNow = new Map<string, { prevX: number; prevZ: number; nowX: number; nowZ: number }>();
+  // Use month-start planet coordinates for blended propagation over `localMonths`.
+  const planetsAtTurnStart = buildInitialPlanetGravityList(runner);
 
   for (let i = 0; i < runner.shipTracks.length; i++) {
     const tr = runner.shipTracks[i];
@@ -324,30 +416,31 @@ function evaluateShipTracks(
       }
 
       if (tr.targetSpacePos) {
-        const advTarget = advanceDummyPlanetCoord(
+        const advTarget = advanceBlendedOrbitalCoord(
           tr.targetSpacePos,
           localMonths,
+          planetsAtTurnStart,
           runner.starMassSolar
         );
         targetSpaceXAU = advTarget.xAU;
         targetSpaceZAU = advTarget.zAU;
       }
     } else if (!tr.originBodyId) {
-      // Staged in open space: co-orbit heliocentric dummy coordinate & orient prograde.
-      const adv = advanceDummyPlanetCoord(tr.originAU, localMonths, runner.starMassSolar);
+      // Staged in open space: blend solar + nearest-planet SOI gravity
+      const adv = advanceBlendedOrbitalCoord(
+        tr.originAU,
+        localMonths,
+        planetsAtTurnStart,
+        runner.starMassSolar
+      );
       xAU = adv.xAU;
       zAU = adv.zAU;
-      const r = Math.hypot(xAU, zAU);
-      if (r > 1e-6) {
-        vxAU = -zAU / r;
-        vzAU = xAU / r;
-      } else {
-        vxAU = 0;
-        vzAU = 1;
-      }
       phase = 'orbit';
       plumeOn = false;
       flipped = false;
+      // Tangent orientation computed from live planet positions below
+      vxAU = 0;
+      vzAU = 0;
     } else {
       // Orbiting a host planet/moon.
       const host = bodiesMap.get(tr.originBodyId);
@@ -393,12 +486,34 @@ function evaluateShipTracks(
     });
   }
 
+  // Orient open-space staged ships along their exact live blended velocity vector:
+  // vTotal = vSolarOrbit + vPlanetOrbit(nearestPlanet, dist) * weight
+  const livePlanets = updateLivePlanetGravityList(runner);
+  for (let i = 0; i < runner.shipTracks.length; i++) {
+    const tr = runner.shipTracks[i];
+    if (tr.inTransit || tr.originBodyId) continue;
+    const entry = shipsMap.get(tr.id);
+    if (!entry) continue;
+    const vBlended = computeBlendedOrbitalVelocityMs(
+      { xAU: entry.xAU, zAU: entry.zAU },
+      livePlanets,
+      runner.starMassSolar
+    );
+    if (vBlended.speedMs > 1e-6) {
+      entry.vxAU = vBlended.vx / vBlended.speedMs;
+      entry.vzAU = vBlended.vz / vBlended.speedMs;
+    } else {
+      entry.vxAU = 0;
+      entry.vzAU = 1;
+    }
+  }
+
   return prevNow;
 }
 
 export function createGameSimRunner(initialState: GameState): GameSimRunner {
   const starMassSolar = getPrimaryStarMassSolar(initialState);
-  const { bodyTracks, bodyTrackMap } = bakeBodyTracks(initialState);
+  const { bodyTracks, bodyTrackMap } = bakeBodyTracks(initialState, starMassSolar);
   const shipTracks = bakeShipTracks(initialState, starMassSolar);
 
   const frame: ContinuousSimFrame = {
@@ -423,6 +538,7 @@ export function createGameSimRunner(initialState: GameState): GameSimRunner {
     frame,
     colliderScratch: [],
     dummyPrevMap: new Map(),
+    planetGravityScratch: [],
   };
 
   evaluateBodyTracks(runner, 0, true);
@@ -449,7 +565,7 @@ export function syncRunnerState(
   runner.turnIndex = nextState.month;
   runner.starMassSolar = getPrimaryStarMassSolar(nextState);
 
-  const { bodyTracks, bodyTrackMap } = bakeBodyTracks(nextState);
+  const { bodyTracks, bodyTrackMap } = bakeBodyTracks(nextState, runner.starMassSolar);
   runner.bodyTracks = bodyTracks;
   runner.bodyTrackMap = bodyTrackMap;
   runner.shipTracks = bakeShipTracks(nextState, runner.starMassSolar);
