@@ -116,7 +116,7 @@ fn evalRadiativeTempK(d: vec3<f32>, p: PlanetParams) -> f32 {
   let tiltDeg = clamp(p.obliquity * 57.2957795, 0.0, 90.0);
   let inv = smoothstep(42.0, 66.0, tiltDeg);
   let isTidallyLocked = p.rotationBands <= 0.25;
-  let wave = (fbm3D(d * 2.4, p.planetSeed + 313u, 3) - 0.5) * 5.0;
+  let wave = (fbm3D(d * 2.4, p.planetSeed + 313u, 3) - 0.5) * 3.5;
 
   if (isTidallyLocked) {
     var refAxis = vec3<f32>(1.0, 0.0, 0.0);
@@ -129,19 +129,19 @@ fn evalRadiativeTempK(d: vec3<f32>, p: PlanetParams) -> f32 {
     var anom: f32 = 0.0;
     if (distSub <= 0.5) {
       let t = max(0.0, 1.0 - distSub * 2.0);
-      anom = 0.5 * sqrt(t) - 0.16 * (distSub * 2.0);
+      anom = 0.5 * sqrt(t) - 0.14 * (distSub * 2.0);
     } else {
       let t = max(0.0, (distSub - 0.5) * 2.0);
-      anom = -0.16 - 0.66 * sqrt(t);
+      anom = -0.14 - 0.52 * sqrt(t);
     }
-    return max(15.0, p.eqTemp * (1.0 + anom * 0.65) + wave);
+    return max(15.0, p.eqTemp * (1.0 + anom * 0.44) + wave);
   }
 
   let blendedAbsLat = mix(absLatRad, effAbsLatDeg * 0.0174532925, 0.30);
-  let stdInsol = mix(0.56, 1.24, cos(blendedAbsLat));
-  let invInsol = mix(0.84, 1.18, sin(blendedAbsLat));
+  let stdInsol = mix(0.66, 1.16, cos(blendedAbsLat));
+  let invInsol = mix(0.88, 1.14, sin(blendedAbsLat));
   let insol = mix(stdInsol, invInsol, inv);
-  return max(15.0, p.eqTemp * (1.0 + (insol - 1.0) * 0.52) + wave);
+  return max(15.0, p.eqTemp * (1.0 + (insol - 1.0) * 0.40) + wave);
 }
 
 // =============================================================================
@@ -332,7 +332,7 @@ fn cs_init_flow(@builtin(global_invocation_id) gid: vec3<u32>) {
       let isWestCoast = smoothstep(0.25, 1.8, dLandE);
       let eqFlow = smoothstep(0.05, 0.55, -cN * hemiSign);
       let subTropBand = 1.0 - smoothstep(32.0, 52.0, absLatDeg);
-      upwellK = isWestCoast * eqFlow * subTropBand * smoothstep(235.0, 295.0, sim.planet.eqTemp) * 14.0;
+      upwellK = isWestCoast * eqFlow * subTropBand * smoothstep(235.0, 295.0, sim.planet.eqTemp) * 9.0;
     }
     // Add subtle subtropical western-boundary poleward intensification near continents
     cE = cE * oceanOpen;
@@ -406,7 +406,7 @@ fn cs_step_ocean(@builtin(global_invocation_id) gid: vec3<u32>) {
   // Radiative damping toward T_rad + eastern-boundary cold upwelling cooling
   let targetT = max(20.0, tRad - upwellK);
   let sstNext = clamp(mix(sstAdv, targetT, 0.12), 15.0, 4200.0);
-  let anom = clamp(sstNext - tRad, -42.0, 42.0);
+  let anom = clamp(sstNext - tRad, -22.0, 22.0);
 
   textureStore(
     oceanOut,
@@ -476,20 +476,16 @@ fn cs_step_atmosphere(@builtin(global_invocation_id) gid: vec3<u32>) {
     pSoil = selfA.z;
   }
 
-  // 1. Air Temperature: maritime SST coupling + continentality + Foehn leeward warming
-  let targetOceanT = select(tRad, sstK, hasSea);
-  // Subtle continental extremes away from moderating ocean air
-  let contShift = (tRad - sim.planet.eqTemp) * 0.14 * landMask;
-  let targetLandT = tRad + contShift;
-  let relaxT = select(0.26, 0.16, landMask > 0.5);
-  tAir = mix(tAir, mix(targetOceanT, targetLandT, landMask), relaxT);
-
-  // Windward latent heat release + dry adiabatic leeward Foehn warming
+  // 1. Air Temperature: maritime SST coupling + mild continentality + bounded Foehn/latent equilibrium
   let upSlope = max(0.0, oroSlope);
   let downSlope = max(0.0, -oroSlope);
-  let foehnWarmK = downSlope * 9.5 * pScale;
-  let latentK = min(qVap, 0.9) * upSlope * 3.8 * pScale;
-  tAir = clamp(tAir + foehnWarmK + latentK, 15.0, 4200.0);
+  let foehnWarmK = clamp(downSlope * 5.0 * pScale, 0.0, 10.0);
+  let latentK = clamp(min(qVap, 0.9) * upSlope * 1.8 * pScale, 0.0, 3.5);
+  let targetOceanT = select(tRad, sstK, hasSea);
+  let contShift = (tRad - sim.planet.eqTemp) * 0.08 * landMask;
+  let targetLandT = tRad + contShift + foehnWarmK + latentK;
+  let relaxT = select(0.28, 0.22, landMask > 0.5);
+  tAir = clamp(mix(tAir, mix(targetOceanT, targetLandT, landMask), relaxT), 15.0, 4200.0);
 
   // 2. Evaporation / Moisture Source (Clausius-Clapeyron over liquid ocean)
   let tBase = max(20.0, select(tAir, sstK, hasSea && landMask < 0.5));

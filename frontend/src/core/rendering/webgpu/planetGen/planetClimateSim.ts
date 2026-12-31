@@ -540,6 +540,25 @@ export function computeClausiusClapeyronFactorCpu(tempK: number, eqTempK = 288):
   return Math.max(0.03, Math.min(3.2, Math.exp(exponent)));
 }
 
+export function evalRadiativeTempCpu(
+  latDeg: number,
+  eqTempK = 288,
+  isTidallyLocked = false,
+  distSubNorm = 0.5
+): number {
+  if (isTidallyLocked) {
+    const d = Math.max(0, Math.min(1, distSubNorm));
+    const anom =
+      d <= 0.5
+        ? 0.5 * Math.sqrt(Math.max(0, 1 - d * 2)) - 0.14 * (d * 2)
+        : -0.14 - 0.52 * Math.sqrt(Math.max(0, (d - 0.5) * 2));
+    return Math.max(15, eqTempK * (1 + anom * 0.44));
+  }
+  const absLatRad = (Math.abs(latDeg) * Math.PI) / 180;
+  const stdInsol = 0.66 + (1.16 - 0.66) * Math.cos(absLatRad);
+  return Math.max(15, eqTempK * (1 + (stdInsol - 1) * 0.40));
+}
+
 export function simulateOneDimOrographicParcelCpu(elevProfileKm: readonly number[], eqTempK = 290) {
   let qVap = 0.9 * computeClausiusClapeyronFactorCpu(eqTempK, eqTempK);
   let tAir = eqTempK;
@@ -550,7 +569,10 @@ export function simulateOneDimOrographicParcelCpu(elevProfileKm: readonly number
     const up = Math.max(0, slope);
     const down = Math.max(0, -slope);
     const rain = up * 1.18 * qVap + qVap * 0.08;
-    tAir += down * 9.5 + Math.min(qVap, 0.9) * up * 3.8;
+    const foehnWarmK = Math.min(10.0, down * 5.0);
+    const latentK = Math.min(3.5, Math.min(qVap, 0.9) * up * 1.8);
+    const targetT = eqTempK + foehnWarmK + latentK;
+    tAir = tAir + (targetT - tAir) * 0.22;
     qVap = Math.max(0.015, qVap * Math.exp(-up * 1.35));
     const moisture = Math.max(0.02, Math.min(0.98, 0.16 + rain * 0.72 - down * 0.32));
     samples.push({ elevKm, moisture, rain, tempK: tAir });

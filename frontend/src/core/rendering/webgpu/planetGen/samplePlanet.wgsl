@@ -521,8 +521,8 @@ fn samplePlanetWithPlate(dir: vec3<f32>, plateIn: vec3<f32>, p: PlanetParams) ->
   let inv = smoothstep(42.0, 66.0, tiltDeg);
   let isTidallyLocked = p.rotationBands <= 0.25;
   let climateWave =
-    ((fbm3D(d * 2.4, p.planetSeed + 313u, 3) - 0.5) * 8.0 +
-     (fbm3D(d * 4.8, p.planetSeed + 353u, 2) - 0.5) * 3.0);
+    ((fbm3D(d * 2.4, p.planetSeed + 313u, 3) - 0.5) * 5.5 +
+     (fbm3D(d * 4.8, p.planetSeed + 353u, 2) - 0.5) * 2.0);
 
   var tClimate: f32 = p.eqTemp;
   var distFromSubstellar: f32 = 0.5;
@@ -538,19 +538,19 @@ fn samplePlanetWithPlate(dir: vec3<f32>, plateIn: vec3<f32>, p: PlanetParams) ->
     var lockedAnom: f32 = 0.0;
     if (distFromSubstellar <= 0.5) {
       let t = max(0.0, 1.0 - distFromSubstellar * 2.0);
-      lockedAnom = 0.5 * sqrt(t) - 0.16 * (distFromSubstellar * 2.0);
+      lockedAnom = 0.5 * sqrt(t) - 0.14 * (distFromSubstellar * 2.0);
     } else {
       let t = max(0.0, (distFromSubstellar - 0.5) * 2.0);
-      lockedAnom = -0.16 - 0.66 * sqrt(t);
+      lockedAnom = -0.14 - 0.52 * sqrt(t);
     }
-    tClimate = p.eqTemp * (1.0 + lockedAnom * 0.65) + climateWave;
+    tClimate = p.eqTemp * (1.0 + lockedAnom * 0.44) + climateWave;
   } else {
     // Annual-mean insolation profile smoothly inverting above ~54° obliquity
     let blendedAbsLat = mix(absLatRad, effAbsLatDeg * 0.0174532925, 0.38);
-    let stdInsol = mix(0.56, 1.24, cos(blendedAbsLat));
-    let invInsol = mix(0.84, 1.18, sin(blendedAbsLat));
+    let stdInsol = mix(0.66, 1.16, cos(blendedAbsLat));
+    let invInsol = mix(0.88, 1.14, sin(blendedAbsLat));
     let insol = mix(stdInsol, invInsol, inv);
-    tClimate = p.eqTemp * (1.0 + (insol - 1.0) * 0.52) + climateWave;
+    tClimate = p.eqTemp * (1.0 + (insol - 1.0) * 0.40) + climateWave;
   }
 
   let hasSurfaceSea = p.tectonicMode != 4u && p.seaLevel > 0.001;
