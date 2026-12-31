@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeStaticShippingTax, DISTRICTS, ORBITAL_MODULES, RESEARCH_FIELDS, RESOURCES, SHIP_CLASSES, TECHS } from './catalog';
+import { computeStaticShippingTax, computeTileClaimCost, DISTRICTS, ORBITAL_MODULES, RESEARCH_FIELDS, RESOURCES, SHIP_CLASSES, TECHS } from './catalog';
 import { computeShipDesignStats, computeStationDesignStats } from './designerCatalog';
 import { EARTH_ANCHOR_CITIES } from './earthAnchorCities';
 import { getEarthLandmassIdAtLatLon, isEarthLandAtLatLon } from './earthLandMask';
@@ -15,7 +15,7 @@ import {
 import { advanceDummyPlanetCoord } from '../../sim/propulsion';
 import { canBuildShipAtBody, canFleetMoveToBody, evaluateBodyAccess } from './habitabilityRules';
 import { createInitialGameState } from './initialState';
-import { advanceMonth } from './tickEngine';
+import { advanceMonth, applyMoveFleetOrder } from './tickEngine';
 import { computeTileOverview, formatGasFormula } from './tileOverview';
 import {
   auPointToScene,
@@ -50,6 +50,23 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     let b = b0;
     for (let m = 0; m < 24; m++) {
       if (m === 0) {
+        const marsA = getBodyByName(a, 'Mars');
+        const marsB = getBodyByName(b, 'Mars');
+        a.pendingOrders.push({
+          id: 'claim-1',
+          kind: 'claim_tile',
+          factionId: 'usa',
+          bodyId: marsA.id,
+          cellId: marsA.voronoiCells[0].id,
+        });
+        b.pendingOrders.push({
+          id: 'claim-1',
+          kind: 'claim_tile',
+          factionId: 'usa',
+          bodyId: marsB.id,
+          cellId: marsB.voronoiCells[0].id,
+        });
+      } else if (m === 1) {
         const marsA = getBodyByName(a, 'Mars');
         const marsB = getBodyByName(b, 'Mars');
         a.pendingOrders.push({
@@ -247,36 +264,34 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     }
   });
 
-  it('slides contested WEGO Voronoi tile orders to the nearest valid empty tile', () => {
+  it('slides contested WEGO Voronoi claim orders to the nearest valid unclaimed tile', () => {
     const state = createInitialGameState();
     const earth = getBodyByName(state, 'Earth');
     const contestedCell = earth.voronoiCells.find((c) => !c.isOcean && !c.ownerFactionId && !c.construction)!;
 
-    state.factions[0].resources.alloys = 200;
-    state.factions[0].resources.metals = 200;
-    state.factions[0].resources.silicates = 200;
-    state.factions[0].resources.energy = 200;
-    state.factions[1].resources.alloys = 200;
-    state.factions[1].resources.metals = 200;
-    state.factions[1].resources.silicates = 200;
-    state.factions[1].resources.energy = 200;
+    const f0 = state.factions[0];
+    const f1 = state.factions[1];
+    f0.resources.population = 100;
+    f0.resources.money = 300;
+    f1.resources.population = 100;
+    f1.resources.money = 300;
+
+    const ownedBefore = earth.voronoiCells.filter((c) => c.ownerFactionId !== null).length;
 
     state.pendingOrders.push(
       {
         id: 'c-1',
-        kind: 'build_district',
-        factionId: state.factions[0].id,
+        kind: 'claim_tile',
+        factionId: f0.id,
         bodyId: earth.id,
         cellId: contestedCell.id,
-        district: 'energy',
       },
       {
         id: 'c-2',
-        kind: 'build_district',
-        factionId: state.factions[1].id,
+        kind: 'claim_tile',
+        factionId: f1.id,
         bodyId: earth.id,
         cellId: contestedCell.id,
-        district: 'alloys',
       }
     );
 
@@ -285,8 +300,138 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     expect(overflowEvents.length).toBeGreaterThanOrEqual(1);
 
     const nextEarth = getBodyByName(next, 'Earth');
-    const activeConstructions = nextEarth.voronoiCells.filter((c) => c.construction !== null);
-    expect(activeConstructions.length).toBeGreaterThanOrEqual(2);
+    const ownedAfter = nextEarth.voronoiCells.filter((c) => c.ownerFactionId !== null).length;
+    expect(ownedAfter).toBeGreaterThanOrEqual(ownedBefore + 2);
+  });
+
+  it('enforces claim-before-build with population/money costs and blocks rivals from claimed tiles', () => {
+    let state = createInitialGameState();
+    const earth = getBodyByName(state, 'Earth');
+    const targetCell = earth.voronoiCells.find((c) => !c.isOcean && !c.ownerFactionId && !c.construction)!;
+    const usa = state.factions.find((f) => f.id === 'usa')!;
+    const eu = state.factions.find((f) => f.id === 'eu')!;
+
+    expect(RESOURCES.some((r) => r.key === 'population')).toBe(true);
+    expect(RESOURCES.some((r) => r.key === 'money')).toBe(true);
+    expect(usa.resources.population).toBeGreaterThan(0);
+    expect(usa.resources.money).toBeGreaterThan(0);
+
+    // 1. Building on an unclaimed tile must be rejected without spending alloys/energy
+    const alloysBeforeFail = usa.resources.alloys;
+    state.pendingOrders.push({
+      id: 'fail-build',
+      kind: 'build_district',
+      factionId: usa.id,
+      bodyId: earth.id,
+      cellId: targetCell.id,
+      district: 'energy',
+    });
+    state = advanceMonth(state);
+    const earthAfterFail = getBodyByName(state, 'Earth');
+    const cellAfterFail = earthAfterFail.voronoiCells.find((c) => c.id === targetCell.id)!;
+    expect(cellAfterFail.ownerFactionId).toBeNull();
+    expect(cellAfterFail.construction).toBeNull();
+    expect(state.factions.find((f) => f.id === 'usa')!.resources.alloys).toBeGreaterThanOrEqual(alloysBeforeFail);
+
+    // 2. Claiming deducts population + money and sets ownerFactionId
+    const claimCost = computeTileClaimCost(earthAfterFail, cellAfterFail, usa);
+    const usaPreClaim = state.factions.find((f) => f.id === 'usa')!;
+    const popPre = usaPreClaim.resources.population;
+    const moneyPre = usaPreClaim.resources.money;
+    state.pendingOrders.push({
+      id: 'usa-claim',
+      kind: 'claim_tile',
+      factionId: usa.id,
+      bodyId: earth.id,
+      cellId: targetCell.id,
+    });
+    state = advanceMonth(state);
+    const usaPostClaim = state.factions.find((f) => f.id === 'usa')!;
+    const cellClaimed = getBodyByName(state, 'Earth').voronoiCells.find((c) => c.id === targetCell.id)!;
+    expect(cellClaimed.ownerFactionId).toBe('usa');
+    expect(usaPostClaim.resources.population).toBeLessThan(popPre + usaPostClaim.netFlow.population);
+    expect(usaPostClaim.resources.money).toBeLessThan(moneyPre + usaPostClaim.netFlow.money);
+    expect(claimCost.population).toBeGreaterThan(0);
+    expect(claimCost.money).toBeGreaterThan(0);
+
+    // 3. Rival cannot claim OR build on USA's claimed tile
+    // Run on a non-AI-build month for EU (id.length === 2 -> month % 3 !== 2) so only our test orders fire
+    state.month = 3;
+    const euPre = state.factions.find((f) => f.id === eu.id)!;
+    const euAlloysPre = euPre.resources.alloys;
+    const euPopPre = euPre.resources.population;
+    const euMoneyPre = euPre.resources.money;
+    state.pendingOrders.push(
+      {
+        id: 'eu-steal-claim',
+        kind: 'claim_tile',
+        factionId: eu.id,
+        bodyId: earth.id,
+        cellId: targetCell.id,
+      },
+      {
+        id: 'eu-steal-build',
+        kind: 'build_district',
+        factionId: eu.id,
+        bodyId: earth.id,
+        cellId: targetCell.id,
+        district: 'energy',
+      }
+    );
+    state = advanceMonth(state);
+    const euPost = state.factions.find((f) => f.id === eu.id)!;
+    const cellStillUsa = getBodyByName(state, 'Earth').voronoiCells.find((c) => c.id === targetCell.id)!;
+    expect(cellStillUsa.ownerFactionId).toBe('usa');
+    expect(cellStillUsa.construction).toBeNull();
+    expect(euPost.resources.alloys).toBeCloseTo(euAlloysPre + euPost.netFlow.alloys, 2);
+    expect(euPost.resources.population).toBeCloseTo(euPopPre + euPost.netFlow.population, 2);
+    expect(euPost.resources.money).toBeCloseTo(euMoneyPre + euPost.netFlow.money, 2);
+
+    // 4. Owner (USA) CAN build on the claimed tile
+    state.pendingOrders.push({
+      id: 'usa-build',
+      kind: 'build_district',
+      factionId: 'usa',
+      bodyId: earth.id,
+      cellId: targetCell.id,
+      district: 'energy',
+    });
+    state = advanceMonth(state);
+    const cellBuilding = getBodyByName(state, 'Earth').voronoiCells.find((c) => c.id === targetCell.id)!;
+    expect(cellBuilding.ownerFactionId).toBe('usa');
+    expect(cellBuilding.construction?.item).toBe('energy');
+  });
+
+  it('starts RTwP mid-month moves immediately and advances by the remaining month fraction', () => {
+    let state = createInitialGameState({ tickMode: 'rtwp' });
+    const scout = state.fleets.find((f) => f.factionId === 'usa' && f.shipClass === 'shuttle')!;
+    scout.bodyId = null;
+    scout.spacePos = { xAU: 3.0, zAU: 0.0 };
+
+    const moved = applyMoveFleetOrder(
+      state,
+      {
+        id: 'rtwp-1',
+        kind: 'move_fleet',
+        factionId: 'usa',
+        fleetId: scout.id,
+        targetSpacePos: { xAU: 6.0, zAU: 0.0 },
+      },
+      0.5
+    );
+    expect(moved).toBe(true);
+    expect(isFleetInTransit(scout)).toBe(true);
+    expect(scout.departTickFrac).toBeCloseTo(0.5, 4);
+
+    const usa = state.factions.find((f) => f.id === 'usa')!;
+    const speed = computeDynamicShipSpeed(scout, usa, state.bodies).effectiveSpeedAU;
+    const startR = Math.hypot(scout.spacePos!.xAU, scout.spacePos!.zAU);
+
+    state = advanceMonth(state);
+    const after = state.fleets.find((f) => f.id === scout.id)!;
+    const endR = Math.hypot(after.spacePos!.xAU, after.spacePos!.zAU);
+    expect(after.departTickFrac).toBeUndefined();
+    expect(endR - startR).toBeCloseTo(speed * 0.5, 2);
   });
 
   it('partitions shared orbital infrastructure proportionally and resolves hostile orbital skirmishes', () => {

@@ -379,17 +379,18 @@ void main() {
     bool isQueued = bestState > 1.5 && bestState <= 2.5;
     bool isOwned = bestState > 0.5 && bestState <= 1.5;
 
-    float fillAlpha = isSelected ? 0.18 : isHovered ? 0.10 : isQueued ? 0.07 : 0.0;
-    float borderWidthPx = isSelected ? 2.1 : isHovered ? 1.65 : (isOwned || isQueued) ? 1.15 : (pixelIsOcean > 0.5 ? 0.55 : 0.72);
+    float fillAlpha = isSelected ? 0.30 : isHovered ? 0.26 : isQueued ? 0.14 : isOwned ? 0.20 : 0.0;
+    float borderWidthPx = isSelected ? 2.6 : isHovered ? 2.2 : isOwned ? 2.0 : isQueued ? 1.7 : (pixelIsOcean > 0.5 ? 0.55 : 0.72);
     float borderMask = 1.0 - smoothstep(borderWidthPx - 0.45, borderWidthPx + 0.45, distPx);
 
-    float baseBorderAlpha = isSelected ? 0.98 : isHovered ? 0.88 : isQueued ? 0.68 : isOwned ? 0.62 : (pixelIsOcean > 0.5 ? 0.14 : 0.26);
+    float baseBorderAlpha = isSelected ? 1.0 : isHovered ? 0.94 : isOwned ? 0.88 : isQueued ? 0.80 : (pixelIsOcean > 0.5 ? 0.12 : 0.24);
+    vec3 ownedBorderRgb = mix(bestRgb, vec3(1.0), 0.14);
     vec3 borderRgb = isSelected
-      ? mix(bestRgb, vec3(1.0, 0.96, 0.84), 0.45)
+      ? mix(bestRgb, vec3(1.0, 0.94, 0.68), 0.60)
       : isHovered
         ? mix(bestRgb, vec3(1.0), 0.35)
         : (isOwned || isQueued)
-          ? bestRgb
+          ? ownedBorderRgb
           : (pixelIsOcean > 0.5 ? vec3(0.55, 0.78, 0.96) : vec3(0.86, 0.92, 0.98));
 
     vec3 overlayRgb = mix(bestRgb, borderRgb, borderMask);
@@ -399,8 +400,8 @@ void main() {
       float coastGrad = max(abs(dFdx(elev)) + abs(dFdy(elev)), 0.0008);
       float coastDistPx = abs(elev - uSeaLevel) / coastGrad;
       float coastLine = 1.0 - smoothstep(0.3, 1.25, coastDistPx);
-      vec3 coastCol = isSelected ? vec3(1.0, 0.93, 0.72) : isOwned ? bestRgb : vec3(0.76, 0.91, 1.0);
-      float coastAlpha = isSelected ? 0.90 : isOwned ? 0.65 : 0.34;
+      vec3 coastCol = isSelected ? vec3(1.0, 0.93, 0.72) : isOwned ? ownedBorderRgb : vec3(0.76, 0.91, 1.0);
+      float coastAlpha = isSelected ? 0.96 : isOwned ? 0.88 : 0.32;
       overlayRgb = mix(overlayRgb, coastCol, coastLine * 0.88);
       overlayAlpha = max(overlayAlpha, coastLine * coastAlpha);
     }
@@ -479,7 +480,9 @@ export function VoronoiMap2DOverlay({
   const queuedCellIds = useMemo(() => {
     const s = new Set<string>();
     for (const o of pendingOrders) {
-      if (o.kind === 'build_district' && o.bodyId === body.id) s.add(o.cellId);
+      if ((o.kind === 'claim_tile' || o.kind === 'build_district') && o.bodyId === body.id) {
+        s.add(o.cellId);
+      }
     }
     return s;
   }, [pendingOrders, body.id]);
@@ -602,11 +605,17 @@ export function VoronoiMap2DOverlay({
         const isHovered = c.id === hoveredCellId && !isSelected;
         const isQueued = queuedCellIds.has(c.id);
         const owner = c.ownerFactionId ? factionById[c.ownerFactionId] : null;
-        const colorHex = isSelected
-          ? '#f5b84c'
-          : isHovered
-            ? owner?.colorHex ?? '#e2e8f0'
-            : owner?.colorHex ?? (isQueued ? player?.colorHex ?? '#58c4ff' : c.isOcean ? '#3a7cb8' : '#d6e6f8');
+        const colorHex = owner
+          ? owner.colorHex
+          : isSelected
+            ? '#f5b84c'
+            : isHovered
+              ? '#e2e8f0'
+              : isQueued
+                ? player?.colorHex ?? '#58c4ff'
+                : c.isOcean
+                  ? '#3a7cb8'
+                  : '#d6e6f8';
         const [r, g, b] = hexToRgb01(colorHex);
         const state = isSelected ? 3.0 : isHovered ? 4.0 : isQueued ? 2.0 : owner ? 1.0 : 0.0;
         const ruralKind = districtToRuralKind(c.district);

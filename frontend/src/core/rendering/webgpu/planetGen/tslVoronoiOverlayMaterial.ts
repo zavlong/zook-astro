@@ -273,32 +273,34 @@ function buildVoronoiBorderColorNode(atlasTexture: THREE.DataArrayTexture | null
     const isHovered = step(float(3.5), bestState);
     const isAnyClaimed = max(isOwned, max(isQueued, max(isSelected, isHovered)));
 
-    // Subtle overlay rule: ZERO wash on unclaimed & owned tiles; highlight hovered/selected only.
-    const fillAlpha = isSelected.mul(0.18)
-      .add(isHovered.mul(0.10))
-      .add(isQueued.mul(0.07));
+    // Owner-shaded & owner-outlined territories; unclaimed land stays clean terrain.
+    const fillAlpha = isSelected.mul(0.30)
+      .add(isHovered.mul(0.26))
+      .add(isQueued.mul(0.14))
+      .add(isOwned.mul(0.20));
 
-    // Ultra-thin hairline Voronoi borders so planetary textures remain crisp.
-    const unclaimedWidth = mix(float(0.75), float(0.55), pixelIsOcean);
-    const borderWidthPx = mix(unclaimedWidth, float(1.15), isOwned).toVar();
-    borderWidthPx.assign(mix(borderWidthPx, float(1.15), isQueued));
-    borderWidthPx.assign(mix(borderWidthPx, float(1.65), isHovered));
-    borderWidthPx.assign(mix(borderWidthPx, float(2.1), isSelected));
+    // Crisp bold outlines on owned/queued territories, hairline on unclaimed.
+    const unclaimedWidth = mix(float(0.72), float(0.55), pixelIsOcean);
+    const borderWidthPx = mix(unclaimedWidth, float(2.0), isOwned).toVar();
+    borderWidthPx.assign(mix(borderWidthPx, float(1.7), isQueued));
+    borderWidthPx.assign(mix(borderWidthPx, float(2.2), isHovered));
+    borderWidthPx.assign(mix(borderWidthPx, float(2.6), isSelected));
 
     const borderMask = float(1.0).sub(
       smoothstep(borderWidthPx.sub(0.45), borderWidthPx.add(0.45), distPx)
     );
 
-    const unclaimedAlpha = mix(float(0.26), float(0.14), pixelIsOcean);
-    const baseBorderAlpha = mix(unclaimedAlpha, float(0.62), isOwned).toVar();
-    baseBorderAlpha.assign(mix(baseBorderAlpha, float(0.68), isQueued));
-    baseBorderAlpha.assign(mix(baseBorderAlpha, float(0.88), isHovered));
-    baseBorderAlpha.assign(mix(baseBorderAlpha, float(0.98), isSelected));
+    const unclaimedAlpha = mix(float(0.24), float(0.12), pixelIsOcean);
+    const baseBorderAlpha = mix(unclaimedAlpha, float(0.88), isOwned).toVar();
+    baseBorderAlpha.assign(mix(baseBorderAlpha, float(0.80), isQueued));
+    baseBorderAlpha.assign(mix(baseBorderAlpha, float(0.94), isHovered));
+    baseBorderAlpha.assign(mix(baseBorderAlpha, float(1.0), isSelected));
 
     const unclaimedCol = mix(vec3(0.84, 0.90, 0.96), vec3(0.55, 0.78, 0.96), pixelIsOcean);
+    const ownedBorderCol = mix(bestRgb, vec3(1.0, 1.0, 1.0), 0.14);
     const hovBorderCol = mix(bestRgb, vec3(1.0, 1.0, 1.0), 0.35);
-    const selBorderCol = mix(bestRgb, vec3(1.0, 0.96, 0.84), 0.45);
-    const borderCol = mix(unclaimedCol, bestRgb, isAnyClaimed).toVar();
+    const selBorderCol = mix(bestRgb, vec3(1.0, 0.94, 0.68), 0.60);
+    const borderCol = mix(unclaimedCol, ownedBorderCol, isAnyClaimed).toVar();
     borderCol.assign(mix(borderCol, hovBorderCol, isHovered));
     borderCol.assign(mix(borderCol, selBorderCol, isSelected));
 
@@ -307,10 +309,10 @@ function buildVoronoiBorderColorNode(atlasTexture: THREE.DataArrayTexture | null
 
     const coastDistPx = abs(elev.sub(uSeaLevel)).div(elevGrad);
     const coastLine = float(1.0).sub(smoothstep(0.3, 1.25, coastDistPx)).mul(oceanActive);
-    const coastColBase = mix(vec3(0.76, 0.91, 1.0), bestRgb, isOwned);
+    const coastColBase = mix(vec3(0.76, 0.91, 1.0), ownedBorderCol, isOwned);
     const coastCol = mix(coastColBase, vec3(1.0, 0.93, 0.72), max(isSelected, isHovered.mul(0.5)));
-    const coastAlphaBase = mix(float(0.34), float(0.65), isOwned);
-    const coastAlpha = mix(coastAlphaBase, float(0.90), max(isSelected, isHovered.mul(0.7)));
+    const coastAlphaBase = mix(float(0.32), float(0.88), isOwned);
+    const coastAlpha = mix(coastAlphaBase, float(0.96), max(isSelected, isHovered.mul(0.7)));
     outRgb.assign(mix(outRgb, coastCol, coastLine.mul(0.88)));
     outAlpha.assign(max(outAlpha, coastLine.mul(coastAlpha)));
 

@@ -100,7 +100,9 @@ export function GameSurfaceGlobe3D({
   const queuedCellIds = useMemo(() => {
     const s = new Set<string>();
     for (const o of state.pendingOrders) {
-      if (o.kind === 'build_district' && o.bodyId === body.id) s.add(o.cellId);
+      if ((o.kind === 'claim_tile' || o.kind === 'build_district') && o.bodyId === body.id) {
+        s.add(o.cellId);
+      }
     }
     return s;
   }, [state.pendingOrders, body.id]);
@@ -140,11 +142,17 @@ export function GameSurfaceGlobe3D({
             : owner
               ? 1
               : 0;
-      const colorHex = isSelected
-        ? '#f5b84c'
-        : isHovered
-          ? owner?.colorHex ?? '#e2e8f0'
-          : owner?.colorHex ?? (isQueued ? player.colorHex : c.isOcean ? '#3a7cb8' : '#d6e6f8');
+      const colorHex = owner
+        ? owner.colorHex
+        : isSelected
+          ? '#f5b84c'
+          : isHovered
+            ? '#e2e8f0'
+            : isQueued
+              ? player.colorHex
+              : c.isOcean
+                ? '#3a7cb8'
+                : '#d6e6f8';
       return {
         dir: c.dir,
         isOcean: c.isOcean,

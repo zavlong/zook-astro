@@ -266,12 +266,7 @@ export const SystemOrderPreview3D: React.FC<SystemOrderPreview3DProps> = ({
       }
       label = info.label;
       isBodyIntercept = info.isBodyIntercept;
-      const [px, pz] = auPointToScene(
-        info.predictedTargetAU.xAU,
-        info.predictedTargetAU.zAU,
-        blueprintRef.current
-      );
-      p2Ref.current.set(starW.x + px - camW.x, starW.y - camW.y, starW.z + pz - camW.z);
+      // Keep the reticle & dashed trajectory locked directly under the cursor (or hovered body)
     } else if (preview.computeEtaLabel) {
       label = preview.computeEtaLabel(targetAU, preview.hoveredBodyKey ?? null);
     }

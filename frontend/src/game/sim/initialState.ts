@@ -79,6 +79,8 @@ export function createInitialGameState(options: CreateGameOptions = {}): GameSta
       isPlayer,
       resources: {
         ...emptyResourceMap(),
+        population: isPlayer ? 45 : 35,
+        money: isPlayer ? 160 : 120,
         water: isPlayer ? 95 : 70,
         ammonia: isPlayer ? 65 : 50,
         oxygen: isPlayer ? 90 : 72,

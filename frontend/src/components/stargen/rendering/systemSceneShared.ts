@@ -69,6 +69,10 @@ export interface System3DShipMarker {
   /** Live remaining ETA + distance pill text rendered at route midpoint (e.g. "4 mo · 1.2 AU"). */
   routeEtaLabel?: string | null;
   transitTargetName?: string | null;
+  /** Whole-trip progress [0..1] for continuous multi-month burn/coast/brake plume & flip. */
+  tripProgressFrac?: number;
+  /** True when the current leg spans > 1 month so ship cruises smoothly without per-month stop/start. */
+  multiMonthTransit?: boolean;
   /** Optional hard-sci-fi minimum-time transit profile driving burn -> coast (plume off) -> flip & brake. */
   transitProfile?: {
     profile: TransitProfile;

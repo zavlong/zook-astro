@@ -37,6 +37,8 @@ export function emptyResearchMap(): ResearchMap {
 
 export function emptyResourceMap(): ResourceMap {
   return {
+    population: 0,
+    money: 0,
     water: 0,
     ammonia: 0,
     oxygen: 0,
@@ -293,6 +295,11 @@ export function runMonthlyEconomy(state: GameState): void {
     const extractTraitMult = traits.includes('deep_crust_refining') ? 1.12 : 1.0;
     const agroTraitMult = traits.includes('closed_loop_agronomy') ? 1.15 : 1.0;
     const waterTraitMult = traits.includes('cryo_engineering') ? 1.15 : 1.0;
+    const moneyTraitMult = traits.includes('orbital_finance') ? 1.18 : 1.0;
+
+    // Baseline national civic trickle so empires never permanently soft-lock at 0
+    flow.population += 1.5;
+    flow.money += 6.0;
 
     const addResearch = (r: Partial<ResearchMap>, mult = 1.0) => {
       if (r.physics) researchFlow.physics += r.physics * mult * physicsTechMult;
@@ -314,7 +321,13 @@ export function runMonthlyEconomy(state: GameState): void {
 
       // 1. Grounded Voronoi cells (local tier, negligible shipping tax)
       for (const cell of body.voronoiCells) {
-        if (cell.ownerFactionId !== faction.id || !cell.district) continue;
+        if (cell.ownerFactionId !== faction.id) continue;
+        if (!cell.district) {
+          // Claimed but undeveloped territory provides modest settler/tax trickle
+          flow.population += body.isHomeworld ? 0.3 : 0.15;
+          flow.money += (body.isHomeworld ? 1.2 : 0.6) * moneyTraitMult;
+          continue;
+        }
         factionFootprintOnBody = true;
         const def = DISTRICTS[cell.district];
 
@@ -332,6 +345,7 @@ export function runMonthlyEconomy(state: GameState): void {
           if (res === 'food' || res === 'oxygen') m *= hydroYieldMult;
           if (res === 'ammonia' || res === 'organics') m *= extremophileMult;
           if (res === 'water') m *= waterTraitMult;
+          if (res === 'money') m *= moneyTraitMult;
           return m;
         };
 

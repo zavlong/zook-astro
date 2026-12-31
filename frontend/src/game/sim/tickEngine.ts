@@ -18,6 +18,7 @@ import { advanceDummyPlanetCoord } from '../../sim/propulsion';
 import { generateAiOrders } from './aiPlanner';
 import {
   AEROSTAT_MODULES,
+  computeTileClaimCost,
   DISTRICTS,
   ORBITAL_MODULES,
   RESEARCH_FIELDS,
@@ -25,6 +26,7 @@ import {
   TECH_BY_ID,
 } from './catalog';
 import {
+  computeLiveRemainingEta,
   computeNextTurnStepAU,
   formatSpaceCoordLabel,
   getBaseShipSpeedAU,
@@ -32,6 +34,7 @@ import {
   getFleetPropulsionSpec,
   getPrimaryStarMassSolar,
   isFleetInTransit,
+  predictBodyCoordsAU,
   roundAU,
   waypointsMatch,
 } from './fleetTransit';
@@ -150,37 +153,39 @@ function pushEvent(
 }
 
 /**
- * Resolves all `build_district` orders simultaneously with WEGO Voronoi Tile Overflow:
- * - Winner (highest body presence + orbital share + deterministic tie-break) gets exact cell.
- * - Runner-up automatically slides into nearest valid empty tile via BFS (never fails/refunds unless full).
+ * Resolves all `claim_tile` orders simultaneously (costs Population + Money):
+ * - Already-owned tiles (claimed before this turn) strictly reject rival/duplicate claims.
+ * - Simultaneous same-turn claims on an unclaimed tile award the exact cell to the highest-priority
+ *   claimant and slide the runner-up into the nearest valid unclaimed cell via WEGO Voronoi Overflow.
  */
-function resolveGroundDistrictOrders(
+function resolveTileClaimOrders(
   state: GameState,
   orders: GameOrder[],
   events: TickEvent[]
 ): void {
-  const groundOrders = orders.filter(
-    (o): o is Extract<GameOrder, { kind: 'build_district' }> => o.kind === 'build_district'
+  const claimOrders = orders.filter(
+    (o): o is Extract<GameOrder, { kind: 'claim_tile' }> => o.kind === 'claim_tile'
   );
-  if (groundOrders.length === 0) return;
+  if (claimOrders.length === 0) return;
 
-  const grouped = new Map<string, Extract<GameOrder, { kind: 'build_district' }>[]>();
-  for (const order of groundOrders) {
+  const grouped = new Map<string, Extract<GameOrder, { kind: 'claim_tile' }>[]>();
+  for (const order of claimOrders) {
     const key = `${order.bodyId}::${order.cellId}`;
     const bucket = grouped.get(key) ?? [];
     bucket.push(order);
     grouped.set(key, bucket);
   }
 
+  const claimedThisTick = new Set<string>();
+
   for (const [, bucket] of grouped.entries()) {
     const body = getBody(state, bucket[0].bodyId);
     if (!body) continue;
 
-    // Score each claimant deterministically
     const scored = bucket.map((order) => {
       const presence = body.voronoiCells.filter((c) => c.ownerFactionId === order.factionId).length;
       const share = body.orbitalZone.controlShares[order.factionId] ?? 0;
-      const hash = seedFromId(`${state.seed}:${state.month}:${order.factionId}:${order.cellId}`) % 1000;
+      const hash = seedFromId(`${state.seed}:${state.month}:claim:${order.factionId}:${order.cellId}`) % 1000;
       return {
         order,
         priority: presence * 10 + share * 50 + hash * 0.001,
@@ -188,8 +193,7 @@ function resolveGroundDistrictOrders(
     });
     scored.sort((a, b) => b.priority - a.priority);
 
-    for (let i = 0; i < scored.length; i++) {
-      const { order } = scored[i];
+    for (const { order } of scored) {
       const faction = getFactionById(state, order.factionId);
       if (!faction) continue;
 
@@ -201,56 +205,112 @@ function resolveGroundDistrictOrders(
       );
       if (!access.canGround) continue;
 
-      const def = DISTRICTS[order.district];
-      if (def.requiresTech && !faction.unlockedTechs.includes(def.requiresTech)) continue;
-      if (!canAfford(faction.resources, def.cost)) continue;
-
       let targetCell = body.voronoiCells.find((c) => c.id === order.cellId);
-      const isOccupied =
-        !targetCell ||
-        targetCell.isOcean ||
-        targetCell.ownerFactionId !== null ||
-        targetCell.district !== null ||
-        targetCell.construction !== null;
+      if (!targetCell || targetCell.isOcean) continue;
 
+      const cellKey = `${body.id}::${targetCell.id}`;
       let overflowedFromName: string | null = null;
-      if (isOccupied) {
-        overflowedFromName = targetCell?.name ?? order.cellId;
+      if (targetCell.ownerFactionId !== null) {
+        if (!claimedThisTick.has(cellKey)) {
+          // Tile was already claimed before this tick — strictly block claiming/stealing.
+          continue;
+        }
+        overflowedFromName = targetCell.name;
         targetCell = findNearestValidEmptyCell(body.voronoiCells, order.cellId) ?? undefined;
+        if (!targetCell) {
+          pushEvent(
+            state,
+            events,
+            'voronoi_overflow',
+            `No Unclaimed Tile on ${body.name}`,
+            `${faction.shortName} could not claim a tile — all Voronoi cells are claimed.`,
+            body.id
+          );
+          continue;
+        }
       }
 
-      if (!targetCell) {
-        pushEvent(
-          state,
-          events,
-          'voronoi_overflow',
-          `No Empty Tile on ${body.name}`,
-          `${faction.shortName} could not place ${def.label} — all Voronoi cells are occupied.`,
-          body.id
-        );
-        continue;
-      }
+      const claimCost = computeTileClaimCost(body, targetCell, faction);
+      if (!canAfford(faction.resources, claimCost)) continue;
 
-      spendResources(faction.resources, def.cost);
+      spendResources(faction.resources, claimCost);
       targetCell.ownerFactionId = faction.id;
-      targetCell.construction = {
-        item: order.district,
-        factionId: faction.id,
-        monthsRemaining: def.buildMonths,
-        totalMonths: def.buildMonths,
-      };
+      claimedThisTick.add(`${body.id}::${targetCell.id}`);
 
       if (overflowedFromName) {
         pushEvent(
           state,
           events,
           'voronoi_overflow',
-          `Voronoi Tile Overflow on ${body.name}`,
-          `${faction.shortName}'s ${def.label} for ${overflowedFromName} automatically slid into adjacent cell ${targetCell.name}.`,
+          `Contested Claim Overflow on ${body.name}`,
+          `${faction.shortName}'s claim on ${overflowedFromName} slid into adjacent cell ${targetCell.name}.`,
+          body.id
+        );
+      } else if (faction.isPlayer) {
+        pushEvent(
+          state,
+          events,
+          'tile_claim',
+          `Territory Claimed: ${targetCell.name}`,
+          `${faction.shortName} claimed ${targetCell.name} on ${body.name}.`,
           body.id
         );
       }
     }
+  }
+}
+
+/**
+ * Resolves all `build_district` orders strictly requiring prior ownership (claim-before-build).
+ * Unclaimed or rival-owned tiles are rejected without spending resources.
+ */
+function resolveGroundDistrictOrders(
+  state: GameState,
+  orders: GameOrder[],
+  _events: TickEvent[]
+): void {
+  const groundOrders = orders.filter(
+    (o): o is Extract<GameOrder, { kind: 'build_district' }> => o.kind === 'build_district'
+  );
+  if (groundOrders.length === 0) return;
+
+  for (const order of groundOrders) {
+    const body = getBody(state, order.bodyId);
+    const faction = getFactionById(state, order.factionId);
+    if (!body || !faction) continue;
+
+    const access = evaluateBodyAccess(
+      body,
+      state.homeworldTempK,
+      state.homeworldPressureBar,
+      faction.unlockedTechs
+    );
+    if (!access.canGround) continue;
+
+    const def = DISTRICTS[order.district];
+    if (def.requiresTech && !faction.unlockedTechs.includes(def.requiresTech)) continue;
+
+    const targetCell = body.voronoiCells.find((c) => c.id === order.cellId);
+    // Strict claim-before-build: must be land, owned by this faction, and empty.
+    if (
+      !targetCell ||
+      targetCell.isOcean ||
+      targetCell.ownerFactionId !== order.factionId ||
+      targetCell.district !== null ||
+      targetCell.construction !== null
+    ) {
+      continue;
+    }
+
+    if (!canAfford(faction.resources, def.cost)) continue;
+
+    spendResources(faction.resources, def.cost);
+    targetCell.construction = {
+      item: order.district,
+      factionId: faction.id,
+      monthsRemaining: def.buildMonths,
+      totalMonths: def.buildMonths,
+    };
   }
 }
 
@@ -332,6 +392,100 @@ function resolveAerostatAndOrbitalOrders(
   }
 }
 
+/**
+ * Applies a `move_fleet` order immediately onto `state` (used at WEGO tick resolution with
+ * `departTickFrac = 0` and immediately on right-click in RTwP mode with the live month fraction).
+ */
+export function applyMoveFleetOrder(
+  state: GameState,
+  order: Extract<GameOrder, { kind: 'move_fleet' }>,
+  departTickFrac = 0
+): boolean {
+  const fleet = state.fleets.find((f) => f.id === order.fleetId && f.factionId === order.factionId);
+  if (!fleet) return false;
+
+  const targetBody = order.targetBodyId ? getBody(state, order.targetBodyId) ?? null : null;
+  const targetSpacePos: SpaceCoord | null = targetBody
+    ? null
+    : order.targetSpacePos
+      ? { xAU: roundAU(order.targetSpacePos.xAU), zAU: roundAU(order.targetSpacePos.zAU) }
+      : null;
+  if (!targetBody && !targetSpacePos) return false;
+
+  if (targetBody) {
+    const moveGate = canFleetMoveToBody(fleet.shipClass, targetBody, order.arrivalMode ?? 'orbit');
+    if (!moveGate.allowed) return false;
+  }
+
+  const nextWp: FleetWaypoint = targetBody
+    ? { kind: 'body', bodyId: targetBody.id }
+    : {
+        kind: 'space',
+        xAU: targetSpacePos!.xAU,
+        zAU: targetSpacePos!.zAU,
+        label: formatSpaceCoordLabel(targetSpacePos!),
+      };
+
+  const starMassSolar = getPrimaryStarMassSolar(state);
+  const startLeg = () => {
+    const rawBody = !isFleetInTransit(fleet) && fleet.bodyId ? getBody(state, fleet.bodyId) ?? null : null;
+    let originAU: SpaceCoord;
+    if (departTickFrac > 0.001) {
+      if (rawBody) {
+        originAU = predictBodyCoordsAU(rawBody, state.bodies, departTickFrac);
+      } else if (fleet.spacePos) {
+        originAU = advanceDummyPlanetCoord(fleet.spacePos, departTickFrac, starMassSolar);
+      } else {
+        originAU = getFleetPositionAU(fleet, state.bodies);
+      }
+    } else {
+      originAU = getFleetPositionAU(fleet, state.bodies);
+    }
+    fleet.bodyId = null;
+    fleet.spacePos = { xAU: roundAU(originAU.xAU), zAU: roundAU(originAU.zAU) };
+    fleet.targetBodyId = targetBody?.id ?? null;
+    fleet.targetSpacePos = targetSpacePos;
+    fleet.departTickFrac = departTickFrac > 0.001 ? departTickFrac : undefined;
+    fleet.transitStartMonth = state.month + departTickFrac;
+    fleet.transitTotalMonths = Math.max(1, computeLiveRemainingEta(fleet, state)?.etaMonths ?? 1);
+  };
+
+  const isInTransit = isFleetInTransit(fleet);
+  if (order.appendWaypoint) {
+    const lastWp: FleetWaypoint | null =
+      fleet.waypoints.length > 0
+        ? fleet.waypoints[fleet.waypoints.length - 1]
+        : fleet.targetBodyId
+          ? { kind: 'body', bodyId: fleet.targetBodyId }
+          : fleet.targetSpacePos
+            ? { kind: 'space', xAU: fleet.targetSpacePos.xAU, zAU: fleet.targetSpacePos.zAU }
+            : fleet.bodyId
+              ? { kind: 'body', bodyId: fleet.bodyId }
+              : fleet.spacePos
+                ? { kind: 'space', xAU: fleet.spacePos.xAU, zAU: fleet.spacePos.zAU }
+                : null;
+    if (lastWp && waypointsMatch(lastWp, nextWp)) return false;
+    if (!isInTransit) {
+      startLeg();
+    } else {
+      fleet.waypoints.push(nextWp);
+    }
+    return true;
+  }
+
+  fleet.waypoints = [];
+  const alreadyAtBody = !isInTransit && targetBody && fleet.bodyId === targetBody.id;
+  const alreadyAtSpace =
+    !isInTransit &&
+    targetSpacePos &&
+    fleet.bodyId === null &&
+    fleet.spacePos !== null &&
+    Math.hypot(fleet.spacePos.xAU - targetSpacePos.xAU, fleet.spacePos.zAU - targetSpacePos.zAU) < 0.03;
+  if (alreadyAtBody || alreadyAtSpace) return false;
+  startLeg();
+  return true;
+}
+
 function resolveShipAndFtlOrders(
   state: GameState,
   orders: GameOrder[],
@@ -389,65 +543,7 @@ function resolveShipAndFtlOrders(
         body.id
       );
     } else if (order.kind === 'move_fleet') {
-      const fleet = state.fleets.find((f) => f.id === order.fleetId && f.factionId === order.factionId);
-      if (!fleet) continue;
-
-      const targetBody = order.targetBodyId ? getBody(state, order.targetBodyId) ?? null : null;
-      const targetSpacePos: SpaceCoord | null = targetBody
-        ? null
-        : order.targetSpacePos
-          ? { xAU: roundAU(order.targetSpacePos.xAU), zAU: roundAU(order.targetSpacePos.zAU) }
-          : null;
-      if (!targetBody && !targetSpacePos) continue;
-
-      if (targetBody) {
-        const moveGate = canFleetMoveToBody(fleet.shipClass, targetBody, order.arrivalMode ?? 'orbit');
-        if (!moveGate.allowed) continue;
-      }
-
-      const nextWp: FleetWaypoint = targetBody
-        ? { kind: 'body', bodyId: targetBody.id }
-        : { kind: 'space', xAU: targetSpacePos!.xAU, zAU: targetSpacePos!.zAU, label: formatSpaceCoordLabel(targetSpacePos!) };
-
-      const startLeg = () => {
-        const originAU = getFleetPositionAU(fleet, state.bodies);
-        fleet.spacePos = originAU;
-        fleet.targetBodyId = targetBody?.id ?? null;
-        fleet.targetSpacePos = targetSpacePos;
-      };
-
-      const isInTransit = isFleetInTransit(fleet);
-      if (order.appendWaypoint) {
-        const lastWp: FleetWaypoint | null =
-          fleet.waypoints.length > 0
-            ? fleet.waypoints[fleet.waypoints.length - 1]
-            : fleet.targetBodyId
-              ? { kind: 'body', bodyId: fleet.targetBodyId }
-              : fleet.targetSpacePos
-                ? { kind: 'space', xAU: fleet.targetSpacePos.xAU, zAU: fleet.targetSpacePos.zAU }
-                : fleet.bodyId
-                  ? { kind: 'body', bodyId: fleet.bodyId }
-                  : fleet.spacePos
-                    ? { kind: 'space', xAU: fleet.spacePos.xAU, zAU: fleet.spacePos.zAU }
-                    : null;
-        if (lastWp && waypointsMatch(lastWp, nextWp)) continue;
-        if (!isInTransit) {
-          startLeg();
-        } else {
-          fleet.waypoints.push(nextWp);
-        }
-      } else {
-        fleet.waypoints = [];
-        const alreadyAtBody = !isInTransit && targetBody && fleet.bodyId === targetBody.id;
-        const alreadyAtSpace =
-          !isInTransit &&
-          targetSpacePos &&
-          fleet.bodyId === null &&
-          fleet.spacePos !== null &&
-          Math.hypot(fleet.spacePos.xAU - targetSpacePos.xAU, fleet.spacePos.zAU - targetSpacePos.zAU) < 0.03;
-        if (alreadyAtBody || alreadyAtSpace) continue;
-        startLeg();
-      }
+      applyMoveFleetOrder(state, order, 0);
     } else if (order.kind === 'research_tech') {
       const faction = getFactionById(state, order.factionId);
       if (!faction) continue;
@@ -611,9 +707,12 @@ function advanceFleetsAndSkirmishes(state: GameState, events: TickEvent[]): void
   for (const fleet of state.fleets) {
     if (!isFleetInTransit(fleet)) continue;
     const step = computeNextTurnStepAU(fleet, state);
+    fleet.departTickFrac = undefined;
     if (!step) {
       fleet.targetBodyId = null;
       fleet.targetSpacePos = null;
+      fleet.transitStartMonth = undefined;
+      fleet.transitTotalMonths = undefined;
       continue;
     }
 
@@ -627,6 +726,8 @@ function advanceFleetsAndSkirmishes(state: GameState, events: TickEvent[]): void
       }
       fleet.targetBodyId = null;
       fleet.targetSpacePos = null;
+      fleet.transitStartMonth = undefined;
+      fleet.transitTotalMonths = undefined;
 
       // Auto-advance chained Shift+Right-click waypoints (mixed bodies + open space)
       while (fleet.waypoints.length > 0) {
@@ -641,6 +742,8 @@ function advanceFleetsAndSkirmishes(state: GameState, events: TickEvent[]): void
           fleet.spacePos = originAU;
           fleet.targetBodyId = nextTarget.id;
           fleet.targetSpacePos = null;
+          fleet.transitStartMonth = state.month + 1;
+          fleet.transitTotalMonths = Math.max(1, computeLiveRemainingEta(fleet, state)?.etaMonths ?? 1);
           break;
         } else {
           const destAU: SpaceCoord = { xAU: roundAU(nextWp.xAU), zAU: roundAU(nextWp.zAU) };
@@ -648,6 +751,8 @@ function advanceFleetsAndSkirmishes(state: GameState, events: TickEvent[]): void
           fleet.spacePos = originAU;
           fleet.targetBodyId = null;
           fleet.targetSpacePos = destAU;
+          fleet.transitStartMonth = state.month + 1;
+          fleet.transitTotalMonths = Math.max(1, computeLiveRemainingEta(fleet, state)?.etaMonths ?? 1);
           break;
         }
       }
@@ -942,6 +1047,7 @@ export function advanceMonth(prev: GameState): GameState {
 
   const mergedOrders: GameOrder[] = [...prev.pendingOrders, ...generateAiOrders(state)];
 
+  resolveTileClaimOrders(state, mergedOrders, events);
   resolveGroundDistrictOrders(state, mergedOrders, events);
   resolveAerostatAndOrbitalOrders(state, mergedOrders, events);
   recalculateOrbitalControlShares(state);

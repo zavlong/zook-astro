@@ -10,6 +10,7 @@ import { useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
+  Flag,
   Gauge,
   Heart,
   Layers,
@@ -24,6 +25,7 @@ import {
   AEROSTAT_MODULE_LIST,
   AEROSTAT_MODULES,
   computeStaticShippingTax,
+  computeTileClaimCost,
   DISTRICT_LIST,
   DISTRICTS,
   ORBITAL_MODULE_LIST,
@@ -117,14 +119,29 @@ export function SelectionCard({
     if (cell) {
       title = cell.name;
       eyebrow = `${body.name} · ${cell.biome} · ${cell.climateTempK} K`;
+      const owner = cell.ownerFactionId ? factionById[cell.ownerFactionId] : null;
+      const claimQueued = state.pendingOrders.some(
+        (o) => o.kind === 'claim_tile' && o.bodyId === body.id && o.cellId === cell.id
+      );
+      const buildQueued = state.pendingOrders.some(
+        (o) => o.kind === 'build_district' && o.bodyId === body.id && o.cellId === cell.id
+      );
       headerBadge = cell.isOcean ? (
         <Badge tone="signal" variant="soft">Ocean</Badge>
-      ) : cell.ownerFactionId ? (
-        <Badge tone="accent" variant="soft">Occupied</Badge>
+      ) : owner && owner.id !== player.id ? (
+        <Badge tone="warn" variant="soft">{owner.shortName}</Badge>
       ) : cell.construction ? (
+        <Badge tone="signal" variant="soft">Building</Badge>
+      ) : buildQueued ? (
         <Badge tone="signal" variant="soft">Queued</Badge>
+      ) : cell.district ? (
+        <Badge tone="accent" variant="soft">Occupied</Badge>
+      ) : owner && owner.id === player.id ? (
+        <Badge tone="ok" variant="soft">Claimed</Badge>
+      ) : claimQueued ? (
+        <Badge tone="signal" variant="soft">Claiming</Badge>
       ) : (
-        <Badge tone="ok" variant="soft">Open</Badge>
+        <Badge tone="ok" variant="soft">Unclaimed</Badge>
       );
     }
   } else if (selection.kind === 'orbital') {
@@ -307,12 +324,25 @@ export function SelectionCard({
         {selection.kind === 'cell' && (() => {
           const cell = body.voronoiCells.find((c) => c.id === selection.cellId);
           if (!cell) return null;
-          const queued = state.pendingOrders.some(
+          const claimQueued = state.pendingOrders.some(
+            (o) => o.kind === 'claim_tile' && o.bodyId === body.id && o.cellId === cell.id
+          );
+          const buildQueued = state.pendingOrders.some(
             (o) => o.kind === 'build_district' && o.bodyId === body.id && o.cellId === cell.id
           );
           const owner = cell.ownerFactionId ? factionById[cell.ownerFactionId] : null;
           const overview = computeTileOverview(cell, body, owner, state);
-          const buildable = access.canGround && !cell.isOcean && !cell.ownerFactionId && !cell.construction && !queued;
+          const claimCost = computeTileClaimCost(body, cell, player);
+          const canAffordClaim = canAfford(player.resources, claimCost);
+          const isUnclaimedLand = access.canGround && !cell.isOcean && !owner;
+          const isRivalOwned = Boolean(owner && owner.id !== player.id);
+          const buildable =
+            access.canGround &&
+            !cell.isOcean &&
+            cell.ownerFactionId === player.id &&
+            !cell.district &&
+            !cell.construction &&
+            !buildQueued;
 
           return (
             <>
@@ -376,7 +406,47 @@ export function SelectionCard({
                 </div>
               )}
 
-              {/* Build districts ONLY when cell is open */}
+              {/* Rival-owned locked notice */}
+              {isRivalOwned && owner && (
+                <div className="rounded-sm border border-warn/35 bg-warn/10 px-2.5 py-1.5 flex items-center justify-between gap-2 text-[10.5px] font-mono">
+                  <span className="inline-flex items-center gap-1.5 text-warn">
+                    <Lock className="size-3" />
+                    Claimed by{' '}
+                    <span className="font-semibold" style={{ color: owner.colorHex }}>
+                      {owner.shortName}
+                    </span>
+                  </span>
+                </div>
+              )}
+
+              {/* Claim tile card (must claim before building!) */}
+              {isUnclaimedLand && (
+                <div className="rounded-sm border border-line bg-fill-1 px-2.5 py-2 flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex flex-col gap-1">
+                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-ink">
+                      <Flag className="size-3.5 text-accent shrink-0" />
+                      Claim Territory
+                    </div>
+                    <ResourceCostStrip cost={claimCost} resources={player.resources} iconSize={11} />
+                  </div>
+                  <Button
+                    size="xs"
+                    variant={canAffordClaim && !claimQueued ? 'primary' : 'secondary'}
+                    disabled={!canAffordClaim || claimQueued}
+                    onClick={() =>
+                      onQueueOrder({
+                        kind: 'claim_tile',
+                        bodyId: body.id,
+                        cellId: cell.id,
+                      })
+                    }
+                  >
+                    {claimQueued ? 'Queued' : 'Claim Tile'}
+                  </Button>
+                </div>
+              )}
+
+              {/* Build districts ONLY after tile is claimed by the player */}
               {buildable && (
                 <div className="flex flex-col gap-1">
                   {DISTRICT_LIST.map((def) => {
@@ -397,8 +467,8 @@ export function SelectionCard({
                         </div>
                         <Button
                           size="xs"
-                          variant={buildable && techOk && afford ? 'accent' : 'secondary'}
-                          disabled={!buildable || !techOk || !afford}
+                          variant={techOk && afford ? 'accent' : 'secondary'}
+                          disabled={!techOk || !afford}
                           onClick={() =>
                             onQueueOrder({
                               kind: 'build_district',
@@ -408,7 +478,7 @@ export function SelectionCard({
                             })
                           }
                         >
-                          {queued ? 'Queued' : !techOk ? <Lock className="size-3" /> : `${def.buildMonths}m`}
+                          {!techOk ? <Lock className="size-3" /> : `${def.buildMonths}m`}
                         </Button>
                       </div>
                     );

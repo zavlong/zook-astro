@@ -501,12 +501,13 @@ export function computeNextTurnStepAU(
 
   const faction = state.factions.find((f) => f.id === fleet.factionId) ?? null;
   const breakdown = computeDynamicShipSpeed(fleet, faction, state.bodies, { targetBody });
-  const stepAU = breakdown.effectiveSpeedAU;
+  const monthFrac = Math.max(0.05, 1 - (fleet.departTickFrac ?? 0));
+  const stepAU = breakdown.effectiveSpeedAU * monthFrac;
   const starMassSolar = getPrimaryStarMassSolar(state);
 
   if (rawDist <= stepAU + ARRIVAL_EPS_AU) {
     const endPos = { xAU: roundAU(targetAU.xAU), zAU: roundAU(targetAU.zAU) };
-    const coOrbited = advanceDummyPlanetCoord(endPos, 1, starMassSolar);
+    const coOrbited = advanceDummyPlanetCoord(endPos, monthFrac, starMassSolar);
     return {
       originAU,
       targetAU: endPos,
@@ -524,7 +525,7 @@ export function computeNextTurnStepAU(
     xAU: roundAU(originAU.xAU + dx * ratio),
     zAU: roundAU(originAU.zAU + dz * ratio),
   };
-  const coOrbited = advanceDummyPlanetCoord(nextPosAU, 1, starMassSolar);
+  const coOrbited = advanceDummyPlanetCoord(nextPosAU, monthFrac, starMassSolar);
   return {
     originAU,
     targetAU: { xAU: roundAU(targetAU.xAU), zAU: roundAU(targetAU.zAU) },

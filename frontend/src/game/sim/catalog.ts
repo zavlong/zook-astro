@@ -9,16 +9,19 @@ import type {
   AerostatModuleType,
   DistrictDef,
   DistrictType,
+  FactionState,
   GameResourceKey,
   OrbitalModuleDef,
   OrbitalModuleType,
   OrbitalTier,
   ResearchField,
+  ResourceMap,
   ResourceMeta,
   ShipClassDef,
   ShipClassId,
   TechDef,
   TechId,
+  VoronoiCell,
   WorldBody,
 } from './types';
 
@@ -42,6 +45,8 @@ export const RESEARCH_FIELD_META: Record<
 };
 
 export const RESOURCE_KEYS: readonly GameResourceKey[] = [
+  'population',
+  'money',
   'water',
   'ammonia',
   'oxygen',
@@ -60,6 +65,9 @@ export const RESOURCE_KEYS: readonly GameResourceKey[] = [
 ];
 
 export const RESOURCES: readonly ResourceMeta[] = [
+  // Civic (Territory Claiming & Empire)
+  { key: 'population', label: 'Population (Settlers & Workforce)', shortLabel: 'POP', tier: 'civic', colorHex: '#2dd4bf' },
+  { key: 'money', label: 'Money (Treasury Credits)', shortLabel: 'CR', tier: 'civic', colorHex: '#facc15' },
   // Primary (Astrophysical Volatiles & Solids)
   { key: 'water', label: 'Water / Ice (H₂O)', shortLabel: 'H2O', tier: 'primary', colorHex: '#38bdf8' },
   { key: 'ammonia', label: 'Ammonia & Nitrates (NH₃)', shortLabel: 'NH3', tier: 'primary', colorHex: '#818cf8' },
@@ -93,7 +101,7 @@ export const DISTRICTS: Record<DistrictType, DistrictDef> = {
     cost: { alloys: 12, polymers: 8, energy: 8 },
     buildMonths: 2,
     inputs: { water: 1, ammonia: 1 },
-    outputs: { food: 7, oxygen: 2 },
+    outputs: { food: 7, oxygen: 2, population: 0.8, money: 1.0 },
     research: { biology: 1.5 },
     allowedOnHomeworld: true,
     allowsGroundShips: false,
@@ -106,7 +114,7 @@ export const DISTRICTS: Record<DistrictType, DistrictDef> = {
     cost: { alloys: 18, electronics: 10, polymers: 10 },
     buildMonths: 3,
     inputs: { food: 3, oxygen: 1, energy: 2 },
-    outputs: { organics: 1 },
+    outputs: { organics: 1, population: 1.2, money: 4.5 },
     research: { physics: 2, materials: 2, engineering: 2, mathematics: 2, biology: 2 },
     allowedOnHomeworld: true,
     allowsGroundShips: false,
@@ -119,7 +127,7 @@ export const DISTRICTS: Record<DistrictType, DistrictDef> = {
     cost: { alloys: 16, electronics: 16, energy: 12 },
     buildMonths: 2,
     inputs: { energy: 3, electronics: 1 },
-    outputs: {},
+    outputs: { money: 5.0 },
     research: { mathematics: 4, physics: 1.5, materials: 1.5, engineering: 1.5, biology: 1.5 },
     allowedOnHomeworld: true,
     allowsGroundShips: false,
@@ -132,7 +140,7 @@ export const DISTRICTS: Record<DistrictType, DistrictDef> = {
     cost: { alloys: 14, silicates: 14 },
     buildMonths: 2,
     inputs: { silicates: 1 },
-    outputs: { energy: 10 },
+    outputs: { energy: 10, money: 1.8 },
     research: { physics: 1 },
     allowedOnHomeworld: true,
     allowsGroundShips: false,
@@ -145,7 +153,7 @@ export const DISTRICTS: Record<DistrictType, DistrictDef> = {
     cost: { alloys: 15, energy: 10 },
     buildMonths: 2,
     inputs: { energy: 2 },
-    outputs: { water: 3, ammonia: 2, oxygen: 2, metals: 5, silicates: 4, organics: 2, lanthanides: 1.4, actinides: 0.9 },
+    outputs: { water: 3, ammonia: 2, oxygen: 2, metals: 5, silicates: 4, organics: 2, lanthanides: 1.4, actinides: 0.9, money: 1.8 },
     research: {},
     allowedOnHomeworld: true,
     allowsGroundShips: false,
@@ -158,7 +166,7 @@ export const DISTRICTS: Record<DistrictType, DistrictDef> = {
     cost: { alloys: 24, electronics: 12, energy: 14 },
     buildMonths: 3,
     inputs: { energy: 4, polymers: 1 },
-    outputs: { metals: 5, actinides: 2.2, lanthanides: 2.8, nobleGases: 1.2 },
+    outputs: { metals: 5, actinides: 2.2, lanthanides: 2.8, nobleGases: 1.2, money: 1.8 },
     research: { materials: 2 },
     allowedOnHomeworld: true,
     allowsGroundShips: false,
@@ -172,7 +180,7 @@ export const DISTRICTS: Record<DistrictType, DistrictDef> = {
     cost: { metals: 20, silicates: 16, energy: 12 },
     buildMonths: 3,
     inputs: { metals: 4, silicates: 2, energy: 2 },
-    outputs: { alloys: 5 },
+    outputs: { alloys: 5, money: 2.5 },
     research: { materials: 1.5 },
     allowedOnHomeworld: true,
     allowsGroundShips: false,
@@ -185,7 +193,7 @@ export const DISTRICTS: Record<DistrictType, DistrictDef> = {
     cost: { alloys: 20, silicates: 18, energy: 16 },
     buildMonths: 3,
     inputs: { silicates: 2, lanthanides: 1, energy: 3 },
-    outputs: { electronics: 5 },
+    outputs: { electronics: 5, money: 2.5 },
     research: { materials: 1.5, mathematics: 1.5 },
     allowedOnHomeworld: true,
     allowsGroundShips: false,
@@ -198,7 +206,7 @@ export const DISTRICTS: Record<DistrictType, DistrictDef> = {
     cost: { alloys: 16, organics: 10, energy: 10 },
     buildMonths: 2,
     inputs: { organics: 2, ammonia: 1, energy: 1 },
-    outputs: { polymers: 5 },
+    outputs: { polymers: 5, money: 2.5 },
     research: { materials: 1.5 },
     allowedOnHomeworld: true,
     allowsGroundShips: false,
@@ -211,7 +219,7 @@ export const DISTRICTS: Record<DistrictType, DistrictDef> = {
     cost: { alloys: 26, electronics: 12, energy: 18 },
     buildMonths: 3,
     inputs: { energy: 2, water: 1, oxygen: 1 },
-    outputs: { gas: 1 },
+    outputs: { gas: 1, money: 3.5 },
     research: { engineering: 2 },
     allowedOnHomeworld: true,
     allowsGroundShips: true,
@@ -314,7 +322,7 @@ export const ORBITAL_MODULES: Record<OrbitalModuleType, OrbitalModuleDef> = {
     cost: { alloys: 30, electronics: 18, polymers: 14 },
     buildMonths: 3,
     inputs: { energy: 2 },
-    outputs: { energy: 5, electronics: 2, nobleGases: 0.6 },
+    outputs: { energy: 5, electronics: 2, nobleGases: 0.6, money: 8.0 },
     research: { engineering: 1.5, mathematics: 1.5 },
     controlWeight: 1.6,
   },
@@ -731,4 +739,33 @@ export function computeStaticShippingTax(
     distanceZoneTax: Math.round(distanceZoneTax * 100) / 100,
     reductionPct: Math.round(bestReduction * 100),
   };
+}
+
+/**
+ * Computes the Population & Money cost required to claim an unclaimed Voronoi tile
+ * before building any district on it.
+ */
+export function computeTileClaimCost(
+  body: WorldBody,
+  cell: Pick<VoronoiCell, 'bonusResource'>,
+  faction?: Pick<FactionState, 'traits' | 'unlockedTechs'> | null
+): Partial<ResourceMap> {
+  let population = 8;
+  let money = 25;
+  if (!body.isHomeworld) {
+    if (body.orbitalTier === 'inner' || body.orbitalTier === 'home') {
+      population = 10;
+      money = 35;
+    } else {
+      population = 12;
+      money = 45;
+    }
+  }
+  if (cell.bonusResource) {
+    money += 4;
+  }
+  if (faction?.traits?.includes('orbital_finance')) {
+    money = Math.round(money * 0.85);
+  }
+  return { population, money };
 }

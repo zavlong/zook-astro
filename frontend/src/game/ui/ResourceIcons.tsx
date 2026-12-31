@@ -10,6 +10,7 @@ import {
   Anchor,
   Atom,
   Boxes,
+  CircleDollarSign,
   Cog,
   Compass,
   Cpu,
@@ -32,6 +33,7 @@ import {
   Sprout,
   Star,
   Sun,
+  Users,
   Wheat,
   Wind,
   Wrench,
@@ -81,8 +83,11 @@ export function ResearchIcon({
   }
 }
 
-/** Tier-coded tint classes (T1 cyan/slate, T2 amber/emerald/sky, T3 lime/rose/gold). */
+/** Tier-coded tint classes (Civic teal/gold, T1 cyan/slate, T2 amber/emerald/sky, T3 lime/rose/gold). */
 export const RESOURCE_ICON_COLOR: Record<GameResourceKey, string> = {
+  // Civic: Territory Claiming & Empire
+  population: '#2dd4bf',
+  money: '#facc15',
   // Tier 1: Primary (Astrophysical Volatiles & Solids)
   water: '#38bdf8',
   ammonia: '#818cf8',
@@ -104,6 +109,7 @@ export const RESOURCE_ICON_COLOR: Record<GameResourceKey, string> = {
 };
 
 const TIER_LABEL = {
+  civic: 'Civic · Empire',
   primary: 'Tier 1 · Primary',
   secondary: 'Tier 2 · Secondary',
   strategic: 'Tier 3 · Strategic',
@@ -426,6 +432,10 @@ export function ResourceIcon({
   const style = { width: size, height: size, color };
 
   switch (resource) {
+    case 'population':
+      return <Users style={style} className={cx('shrink-0', className)} aria-hidden />;
+    case 'money':
+      return <CircleDollarSign style={style} className={cx('shrink-0', className)} aria-hidden />;
     case 'water':
       return <Snowflake style={style} className={cx('shrink-0', className)} aria-hidden />;
     case 'ammonia':

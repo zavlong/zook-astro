@@ -219,19 +219,19 @@ const ShipNode3D: React.FC<{
     const inTransit = Boolean(ship.targetBodyKey || ship.targetSpaceAU);
 
     if (inTransit) {
-      const targetW = ship.interceptSpaceAU
-        ? resolvePointWorld(null, ship.interceptSpaceAU, originStore, blueprint)
-        : resolvePointWorld(ship.targetBodyKey, ship.targetSpaceAU, originStore, blueprint);
+      const targetW = resolvePointWorld(ship.targetBodyKey, ship.targetSpaceAU, originStore, blueprint);
       if (targetW) {
         const tRel = computeCameraRelativeF64(targetW, camW, tmpTargetRel.current);
         const stepW = resolvePointWorld(null, ship.nextStepSpaceAU, originStore, blueprint) ?? targetW;
         const sRel = computeCameraRelativeF64(stepW, camW, tmpOriginRel.current);
         const rawU = Math.max(0, Math.min(1, ship.tickProgress ?? 0));
         const tp = ship.transitProfile;
+        const sampleU = ship.multiMonthTransit ? (ship.tripProgressFrac ?? rawU) : rawU;
         const motion = tp
-          ? sampleTransitMotion(tp.profile, rawU, tp.distanceM, tp.accelMs2, tp.brakeAccelMs2)
+          ? sampleTransitMotion(tp.profile, sampleU, tp.distanceM, tp.accelMs2, tp.brakeAccelMs2)
           : null;
-        const uStep = motion ? motion.progressFrac : rawU;
+        // Multi-month trips cruise linearly across each month so RTwP never stutters stop-start
+        const uStep = ship.multiMonthTransit ? rawU : (motion ? motion.progressFrac : rawU);
         if (plumeGroupRef.current) {
           plumeGroupRef.current.visible = motion ? motion.plumeOn : true;
         }
@@ -320,10 +320,8 @@ const ShipNode3D: React.FC<{
     const legTargets: Array<{ fromPos: THREE.Vector3; toW: { x: number; y: number; z: number } }> = [];
     const extraWps = ship.waypointRefs ?? [];
     let prevLegStart: THREE.Vector3 | null = null;
-    if (!inTransit && (ship.queuedTargetBodyKey || ship.queuedTargetSpaceAU || ship.queuedInterceptSpaceAU)) {
-      const firstW = ship.queuedInterceptSpaceAU
-        ? resolvePointWorld(null, ship.queuedInterceptSpaceAU, originStore, blueprint)
-        : resolvePointWorld(ship.queuedTargetBodyKey, ship.queuedTargetSpaceAU, originStore, blueprint);
+    if (!inTransit && (ship.queuedTargetBodyKey || ship.queuedTargetSpaceAU)) {
+      const firstW = resolvePointWorld(ship.queuedTargetBodyKey, ship.queuedTargetSpaceAU, originStore, blueprint);
       if (firstW) {
         legTargets.push({ fromPos: grp.position.clone(), toW: firstW });
         const fRel = computeCameraRelativeF64(firstW, camW, tmpTargetRel.current);

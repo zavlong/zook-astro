@@ -8,6 +8,7 @@
 import type { RealisticStarSystemResult } from '../../core/data/starSystemData';
 import type { DerivedKinematics, ShipPropulsionSpec } from '../../sim/propulsion';
 
+export type CivicResource = 'population' | 'money';
 export type PrimaryResource =
   | 'water'
   | 'ammonia'
@@ -18,8 +19,12 @@ export type PrimaryResource =
   | 'metals';
 export type SecondaryResource = 'energy' | 'food' | 'polymers' | 'alloys' | 'electronics';
 export type StrategicResource = 'actinides' | 'lanthanides' | 'nobleGases';
-export type GameResourceKey = PrimaryResource | SecondaryResource | StrategicResource;
-export type ResourceTier = 'primary' | 'secondary' | 'strategic';
+export type GameResourceKey =
+  | CivicResource
+  | PrimaryResource
+  | SecondaryResource
+  | StrategicResource;
+export type ResourceTier = 'civic' | 'primary' | 'secondary' | 'strategic';
 export type ResourceMap = Record<GameResourceKey, number>;
 
 export type ResearchField = 'physics' | 'materials' | 'engineering' | 'mathematics' | 'biology';
@@ -229,6 +234,12 @@ export interface FleetUnit {
   defense: number;
   canEnterAtmosphere: boolean;
   isFtl: boolean;
+  /** Fractional month [0..1) when ordered mid-month in RTwP; cleared on first month tick. */
+  departTickFrac?: number;
+  /** Continuous start timestamp in fractional months for smooth multi-month RTwP cruising. */
+  transitStartMonth?: number;
+  /** Estimated total trip duration in months at leg departure. */
+  transitTotalMonths?: number;
 }
 
 export interface ShipConstructionOrder {
@@ -397,6 +408,13 @@ export type DiplomacyActionType = 'propose_treaty' | 'commercial_buyout' | 'orbi
 export type GameOrder =
   | {
       id: string;
+      kind: 'claim_tile';
+      factionId: string;
+      bodyId: string;
+      cellId: string;
+    }
+  | {
+      id: string;
       kind: 'build_district';
       factionId: string;
       bodyId: string;
@@ -471,6 +489,7 @@ export type TickEventKind =
   | 'skirmish'
   | 'orbital_split'
   | 'voronoi_overflow'
+  | 'tile_claim'
   | 'depletion'
   | 'construction'
   | 'tech'

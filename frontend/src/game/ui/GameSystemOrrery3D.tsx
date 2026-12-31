@@ -37,6 +37,7 @@ import {
 } from '../../components/stargen/rendering/SystemScene3D';
 import type { SelectedMapEntity } from '../../components/stargen/types';
 import { SystemBodyTooltip } from '../../components/stargen/ui/SystemBodyTooltip';
+import { clamp } from '../../core/math/mathUtils';
 import { advanceDummyPlanetCoord } from '../../sim/propulsion';
 import { SHIP_CLASSES } from '../sim/catalog';
 import {
@@ -51,7 +52,6 @@ import {
   getFleetPositionAU,
   getPrimaryStarMassSolar,
   isFleetInTransit,
-  predictBodyCoordsAU,
 } from '../sim/fleetTransit';
 import { canFleetMoveToBody } from '../sim/habitabilityRules';
 import type { GameState, SpaceCoord, WorldBody } from '../sim/types';
@@ -357,19 +357,11 @@ export function GameSystemOrrery3D({
       const liveEta = inTransit ? computeLiveRemainingEta(fl, state) : null;
       const nextStep = inTransit ? computeNextTurnStepAU(fl, state) : null;
 
-      // Compute persistent live remaining ETA badge text & intercept coordinate (zero baked countdown)
+      // Compute persistent live remaining ETA badge text (zero baked countdown)
       let routeEtaLabel: string | null = null;
-      let interceptSpaceAU: SpaceCoord | null = null;
-      let queuedInterceptSpaceAU: SpaceCoord | null = null;
       if (liveEta) {
         const baseEta = formatEtaBadge(liveEta.etaMonths, liveEta.remainingDistanceAU);
         routeEtaLabel = targetBody ? `${targetBody.name} · ${baseEta}` : baseEta;
-        const monthsLeft = Math.max(0, liveEta.etaMonths - tickProgress);
-        if (targetBody) {
-          interceptSpaceAU = predictBodyCoordsAU(targetBody, state.bodies, monthsLeft);
-        } else if (fl.targetSpacePos) {
-          interceptSpaceAU = advanceDummyPlanetCoord(fl.targetSpacePos, monthsLeft, starMassSolar);
-        }
       } else if (firstQueuedBody || firstQueuedSpace) {
         const destAU = firstQueuedBody
           ? getBodyCoordsAU(firstQueuedBody, state.bodies)
@@ -377,7 +369,6 @@ export function GameSystemOrrery3D({
         const est = computePreviewEta([fl], destAU, firstQueuedBody, state);
         const baseEta = formatEtaBadge(est.etaMonths, est.distanceAU);
         routeEtaLabel = firstQueuedBody ? `${firstQueuedBody.name} · ${baseEta}` : baseEta;
-        queuedInterceptSpaceAU = est.predictedArrivalAU ?? destAU;
       }
 
       const idx = fl.bodyId ? slotCursor.get(fl.bodyId) ?? 0 : 0;
@@ -395,6 +386,16 @@ export function GameSystemOrrery3D({
       const targetAU = targetBody
         ? getBodyCoordsAU(targetBody, state.bodies)
         : fl.targetSpacePos ?? null;
+      const localU =
+        inTransit && fl.departTickFrac !== undefined && fl.departTickFrac > 0.001
+          ? clamp((tickProgress - fl.departTickFrac) / Math.max(0.05, 1 - fl.departTickFrac), 0, 1)
+          : tickProgress;
+      const estTotalMonths = Math.max(1, fl.transitTotalMonths ?? liveEta?.etaMonths ?? 1);
+      const tripProgressFrac =
+        inTransit && liveEta
+          ? clamp((state.month + tickProgress - (fl.transitStartMonth ?? state.month)) / estTotalMonths, 0, 1)
+          : 0;
+      const multiMonthTransit = Boolean(inTransit && estTotalMonths > 1);
       const transitProfile =
         inTransit && liveEta
           ? computeFleetTransitProfile(fl, liveEta.remainingDistanceAU, faction, state.bodies, {
@@ -416,9 +417,10 @@ export function GameSystemOrrery3D({
         originSpaceAU: renderedOriginSpaceAU,
         targetBodyKey: targetBody ? bodyKeyFor(targetBody) : null,
         targetSpaceAU: renderedTargetSpaceAU,
-        interceptSpaceAU,
         nextStepSpaceAU: nextStep?.nextPosCoOrbitedAU ?? nextStep?.nextPosAU ?? null,
-        tickProgress: inTransit ? tickProgress : 0,
+        tickProgress: inTransit ? localU : 0,
+        tripProgressFrac,
+        multiMonthTransit,
         effectiveSpeedAU: speedInfo.effectiveSpeedAU,
         transitProfile,
         slotIndex: idx,
@@ -428,7 +430,6 @@ export function GameSystemOrrery3D({
         isPlayer: fl.factionId === player.id,
         queuedTargetBodyKey: firstQueuedBody ? bodyKeyFor(firstQueuedBody) : null,
         queuedTargetSpaceAU: firstQueuedSpace,
-        queuedInterceptSpaceAU,
         queuedTargetName: firstQueuedBody
           ? firstQueuedBody.name
           : firstQueuedSpace

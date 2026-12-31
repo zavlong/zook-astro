@@ -9,6 +9,7 @@
 
 import { PRNG, seedFromId } from '../../core/generation/prng';
 import {
+  computeTileClaimCost,
   DISTRICTS,
   ORBITAL_MODULES,
   RESEARCH_FIELDS,
@@ -51,27 +52,49 @@ export function generateAiOrders(state: GameState): GameOrder[] {
       continue;
     }
 
-    // 2. Try expanding one ground district on Earth, Moon, or Mars
-    const accessibleBodies = state.bodies.filter((b) => {
+    // 2. Claim-before-build land expansion on Earth, Moon, or Mars
+    const claimedEmptyBodies = state.bodies.filter((b) => {
       const access = evaluateBodyAccess(
         b,
         state.homeworldTempK,
         state.homeworldPressureBar,
         faction.unlockedTechs
       );
-      return access.canGround && b.voronoiCells.some((c) => !c.isOcean && !c.ownerFactionId && !c.construction);
+      return (
+        access.canGround &&
+        b.voronoiCells.some(
+          (c) =>
+            !c.isOcean &&
+            c.ownerFactionId === faction.id &&
+            !c.district &&
+            !c.construction
+        )
+      );
     });
 
-    if (accessibleBodies.length > 0 && rng.next() < 0.7) {
+    if (claimedEmptyBodies.length > 0 && rng.next() < 0.85) {
       const preferred =
-        accessibleBodies.find((b) => b.isHomeworld && state.month < 18) ??
-        accessibleBodies.find((b) => b.name === 'Moon' || b.name === 'Mars') ??
-        accessibleBodies[Math.floor(rng.next() * accessibleBodies.length)];
-
-      const emptyCells = preferred.voronoiCells.filter((c) => !c.isOcean && !c.ownerFactionId && !c.construction);
-      if (emptyCells.length > 0) {
-        const chosenCell = emptyCells[Math.floor(rng.next() * emptyCells.length)];
-        const pool: DistrictType[] = ['extraction', 'energy', 'alloys', 'electronics', 'agriculture', 'urban_research', 'data_center'];
+        claimedEmptyBodies.find((b) => b.isHomeworld) ??
+        claimedEmptyBodies.find((b) => b.name === 'Moon' || b.name === 'Mars') ??
+        claimedEmptyBodies[0];
+      const ownEmpty = preferred.voronoiCells.filter(
+        (c) =>
+          !c.isOcean &&
+          c.ownerFactionId === faction.id &&
+          !c.district &&
+          !c.construction
+      );
+      if (ownEmpty.length > 0) {
+        const chosenCell = ownEmpty[Math.floor(rng.next() * ownEmpty.length)];
+        const pool: DistrictType[] = [
+          'extraction',
+          'energy',
+          'alloys',
+          'electronics',
+          'agriculture',
+          'urban_research',
+          'data_center',
+        ];
         const district = pool[Math.floor(rng.next() * pool.length)];
         const def = DISTRICTS[district];
         if (canAfford(faction.resources, def.cost)) {
@@ -83,6 +106,43 @@ export function generateAiOrders(state: GameState): GameOrder[] {
             cellId: chosenCell.id,
             district,
           });
+        }
+      }
+    } else {
+      const accessibleBodies = state.bodies.filter((b) => {
+        const access = evaluateBodyAccess(
+          b,
+          state.homeworldTempK,
+          state.homeworldPressureBar,
+          faction.unlockedTechs
+        );
+        return (
+          access.canGround &&
+          b.voronoiCells.some((c) => !c.isOcean && !c.ownerFactionId && !c.construction)
+        );
+      });
+
+      if (accessibleBodies.length > 0 && rng.next() < 0.7) {
+        const preferred =
+          accessibleBodies.find((b) => b.isHomeworld && state.month < 18) ??
+          accessibleBodies.find((b) => b.name === 'Moon' || b.name === 'Mars') ??
+          accessibleBodies[Math.floor(rng.next() * accessibleBodies.length)];
+
+        const emptyCells = preferred.voronoiCells.filter(
+          (c) => !c.isOcean && !c.ownerFactionId && !c.construction
+        );
+        if (emptyCells.length > 0) {
+          const chosenCell = emptyCells[Math.floor(rng.next() * emptyCells.length)];
+          const claimCost = computeTileClaimCost(preferred, chosenCell, faction);
+          if (canAfford(faction.resources, claimCost)) {
+            orders.push({
+              id: `ai-${faction.id}-${state.month}-claim`,
+              kind: 'claim_tile',
+              factionId: faction.id,
+              bodyId: preferred.id,
+              cellId: chosenCell.id,
+            });
+          }
         }
       }
     }

@@ -20,7 +20,7 @@ import {
 import type { SurfaceGlobeLightingPreset } from '../components/stargen/surface/rendering/SurfaceGlobe3D';
 import { canFleetMoveToBody } from './sim/habitabilityRules';
 import { createInitialGameState, type CustomEmpireSetup } from './sim/initialState';
-import { advanceMonth } from './sim/tickEngine';
+import { advanceMonth, applyMoveFleetOrder } from './sim/tickEngine';
 import type {
   GameOrder,
   GameOrderDraft,
@@ -156,7 +156,16 @@ export function GameApp() {
           ? prev.pendingOrders.filter(
               (o) => !(o.kind === 'move_fleet' && o.fleetId === order.fleetId)
             )
-          : prev.pendingOrders;
+          : order.kind === 'claim_tile' || order.kind === 'build_district'
+            ? prev.pendingOrders.filter(
+                (o) =>
+                  !(
+                    o.kind === order.kind &&
+                    o.bodyId === order.bodyId &&
+                    o.cellId === order.cellId
+                  )
+              )
+            : prev.pendingOrders;
       const newOrder = {
         ...order,
         id: `ord-${Date.now()}-${filtered.length}-${Math.floor(Math.random() * 1000)}`,
@@ -172,6 +181,41 @@ export function GameApp() {
       const player = state.factions.find((f) => f.isPlayer);
       const targetBody = state.bodies.find((b) => b.id === bodyId);
       if (!player || !targetBody) return;
+
+      if (state.tickMode === 'rtwp') {
+        const departFrac = isPlaying ? progressRef.current : 0;
+        setState((prev) => {
+          const clonedFleets = prev.fleets.map((f) => ({
+            ...f,
+            spacePos: f.spacePos ? { ...f.spacePos } : null,
+            targetSpacePos: f.targetSpacePos ? { ...f.targetSpacePos } : null,
+            waypoints: (f.waypoints ?? []).map((w) => ({ ...w })),
+          }));
+          const draft: GameState = { ...prev, fleets: clonedFleets };
+          for (const fleetId of selectedFleetIds) {
+            applyMoveFleetOrder(
+              draft,
+              {
+                id: `rtwp-${Date.now()}-${fleetId}`,
+                kind: 'move_fleet',
+                factionId: player.id,
+                fleetId,
+                targetBodyId: bodyId,
+                arrivalMode: 'orbit',
+                appendWaypoint: Boolean(opts?.appendWaypoint),
+              },
+              departFrac
+            );
+          }
+          return {
+            ...draft,
+            pendingOrders: prev.pendingOrders.filter(
+              (o) => !(o.kind === 'move_fleet' && selectedFleetIds.includes(o.fleetId))
+            ),
+          };
+        });
+        return;
+      }
 
       for (const fleetId of selectedFleetIds) {
         const fleet = state.fleets.find((f) => f.id === fleetId);
@@ -195,7 +239,7 @@ export function GameApp() {
         });
       }
     },
-    [selectedFleetIds, state.factions, state.bodies, state.fleets, handleQueueOrder]
+    [selectedFleetIds, state.factions, state.bodies, state.fleets, state.tickMode, isPlaying, handleQueueOrder]
   );
 
   const handleRightClickSpace = useCallback(
@@ -203,6 +247,43 @@ export function GameApp() {
       if (selectedFleetIds.length === 0) return;
       const player = state.factions.find((f) => f.isPlayer);
       if (!player) return;
+
+      if (state.tickMode === 'rtwp') {
+        const departFrac = isPlaying ? progressRef.current : 0;
+        setState((prev) => {
+          const clonedFleets = prev.fleets.map((f) => ({
+            ...f,
+            spacePos: f.spacePos ? { ...f.spacePos } : null,
+            targetSpacePos: f.targetSpacePos ? { ...f.targetSpacePos } : null,
+            waypoints: (f.waypoints ?? []).map((w) => ({ ...w })),
+          }));
+          const draft: GameState = { ...prev, fleets: clonedFleets };
+          for (const fleetId of selectedFleetIds) {
+            applyMoveFleetOrder(
+              draft,
+              {
+                id: `rtwp-${Date.now()}-${fleetId}`,
+                kind: 'move_fleet',
+                factionId: player.id,
+                fleetId,
+                targetBodyId: null,
+                targetSpacePos: coord,
+                arrivalMode: 'orbit',
+                appendWaypoint: Boolean(opts?.appendWaypoint),
+              },
+              departFrac
+            );
+          }
+          return {
+            ...draft,
+            pendingOrders: prev.pendingOrders.filter(
+              (o) => !(o.kind === 'move_fleet' && selectedFleetIds.includes(o.fleetId))
+            ),
+          };
+        });
+        return;
+      }
+
       for (const fleetId of selectedFleetIds) {
         const fleet = state.fleets.find((f) => f.id === fleetId);
         if (!fleet || fleet.factionId !== player.id) continue;
@@ -216,7 +297,7 @@ export function GameApp() {
         });
       }
     },
-    [selectedFleetIds, state.factions, state.fleets, handleQueueOrder]
+    [selectedFleetIds, state.factions, state.fleets, state.tickMode, isPlaying, handleQueueOrder]
   );
 
   const handleClearFleetRoute = useCallback((fleetId: string) => {
@@ -310,10 +391,10 @@ export function GameApp() {
   }, []);
 
   const handleChangeMode = useCallback((mode: TickMode) => {
-    setIsPlaying(false);
     setTickProgress(0);
     progressRef.current = 0;
     lastFrameRef.current = null;
+    setIsPlaying(mode === 'rtwp');
     setState((prev) => ({ ...prev, tickMode: mode }));
   }, []);
 

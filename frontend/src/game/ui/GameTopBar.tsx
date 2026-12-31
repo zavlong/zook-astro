@@ -65,6 +65,7 @@ export function GameTopBar({
   const player = state.factions.find((f) => f.isPlayer)!;
   const dep = state.homeworldDepletion;
 
+  const civic = RESOURCES.filter((r) => r.tier === 'civic');
   const t1 = RESOURCES.filter((r) => r.tier === 'primary');
   const t2 = RESOURCES.filter((r) => r.tier === 'secondary');
   const t3 = RESOURCES.filter((r) => r.tier === 'strategic');
@@ -281,8 +282,17 @@ export function GameTopBar({
         </div>
       </div>
 
-      {/* Slim icon-only resource bar (T1 | T2 | T3, zero 3-letter ticker tags) */}
+      {/* Slim icon-only resource bar (Civic | T1 | T2 | T3, zero 3-letter ticker tags) */}
       <div className="pointer-events-auto self-center mt-1.5 zk-glass flex items-center gap-px px-1.5 py-0.5 rounded-full border border-rim/80 bg-[rgb(6_10_18/0.76)] backdrop-blur-md shadow-zk-1 overflow-x-auto max-w-[calc(100vw-16px)]">
+        {civic.map((r) => (
+          <ResourceStatPill
+            key={r.key}
+            resource={r.key}
+            amount={player.resources[r.key]}
+            delta={player.netFlow[r.key]}
+          />
+        ))}
+        <div className="w-px h-3.5 bg-line mx-1 shrink-0" aria-hidden />
         {t1.map((r) => (
           <ResourceStatPill
             key={r.key}
