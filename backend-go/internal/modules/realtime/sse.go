@@ -66,7 +66,7 @@ func (m *Module) serveSSE(w http.ResponseWriter, r *http.Request, principal cont
 	}
 	var lastSentSeq uint64
 	if lastEventID != "" {
-		for _, env := range m.hub.ReplayGalaxy(galaxyID, lastEventID) {
+		for _, env := range m.hub.ReplayGalaxyForUser(r.Context(), galaxyID, principal.UserID, lastEventID) {
 			if err := writeSSEEnvelope(w, env); err != nil {
 				return
 			}

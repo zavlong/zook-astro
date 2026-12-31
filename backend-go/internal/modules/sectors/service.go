@@ -14,8 +14,9 @@ import (
 // Service orchestrates canonical sector configs, optimistic-versioned sparse
 // deltas, 3D sector presets, and EventBus notifications.
 type Service struct {
-	store     Store
-	publisher contracts.EventPublisher
+	store       Store
+	publisher   contracts.EventPublisher
+	fogResolver contracts.FogResolver
 }
 
 // NewService constructs a sectors domain Service.
@@ -32,6 +33,39 @@ func NewService(store Store, publisher contracts.EventPublisher) *Service {
 // SetPublisher updates the EventPublisher used for domain event emission.
 func (s *Service) SetPublisher(pub contracts.EventPublisher) {
 	s.publisher = pub
+}
+
+// SetFogResolver attaches an optional competitive FogResolver to redact
+// unscouted system and sector deltas in fog-of-war enabled galaxies.
+func (s *Service) SetFogResolver(r contracts.FogResolver) {
+	s.fogResolver = r
+}
+
+func (s *Service) filterDeltasForFog(ctx context.Context, actor contracts.Principal, galaxyID, coord string, deltas []SectorDelta) []SectorDelta {
+	if s.fogResolver == nil || strings.TrimSpace(galaxyID) == "" || actor.IsPlatformAdmin() {
+		return deltas
+	}
+	if !s.fogResolver.IsFogEnabled(ctx, galaxyID) {
+		return deltas
+	}
+	secVis := s.fogResolver.ResolveVisibility(ctx, galaxyID, actor.UserID, "", "sector", coord, coord)
+	filtered := make([]SectorDelta, 0, len(deltas))
+	for _, d := range deltas {
+		if d.UpdatedBy != "" && d.UpdatedBy == actor.UserID {
+			filtered = append(filtered, d)
+			continue
+		}
+		if secVis != contracts.FogVisibilityFogged {
+			filtered = append(filtered, d)
+			continue
+		}
+		if d.DeltaType == DeltaSystemAdd || d.DeltaType == DeltaSystemEdit || d.DeltaType == DeltaSystemDelete {
+			if s.fogResolver.ResolveVisibility(ctx, galaxyID, actor.UserID, "", "system", d.TargetKey, coord) != contracts.FogVisibilityFogged {
+				filtered = append(filtered, d)
+			}
+		}
+	}
+	return filtered
 }
 
 // CreateSector creates a canonical saved sector config.
@@ -111,6 +145,7 @@ func (s *Service) GetGalaxySectorWithDeltas(ctx context.Context, actor contracts
 	if deltas == nil {
 		deltas = []SectorDelta{}
 	}
+	deltas = s.filterDeltasForFog(ctx, actor, galID, normCoord, deltas)
 	return SectorWithDeltas{
 		Sector: sec,
 		Deltas: deltas,
@@ -192,6 +227,11 @@ func (s *Service) ListDeltas(ctx context.Context, actor contracts.Principal, sec
 	}
 	if deltas == nil {
 		return []SectorDelta{}, nil
+	}
+	if s.fogResolver != nil && !actor.IsPlatformAdmin() {
+		if sec, ok, err := s.store.GetSectorByID(ctx, actor, strings.TrimSpace(sectorID)); err == nil && ok {
+			deltas = s.filterDeltasForFog(ctx, actor, sec.GalaxyID, sec.Coord, deltas)
+		}
 	}
 	return deltas, nil
 }

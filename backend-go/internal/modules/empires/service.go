@@ -15,11 +15,12 @@ import (
 // Service orchestrates empire lifecycle, atomic claims, alliances, diplomacy,
 // backup export/import, and EventBus publishing.
 type Service struct {
-	store     Store
-	mu        sync.RWMutex
-	publisher contracts.EventPublisher
-	realtime  contracts.RealtimeBroadcaster
-	secrets   contracts.SecretProvider
+	store       Store
+	mu          sync.RWMutex
+	publisher   contracts.EventPublisher
+	realtime    contracts.RealtimeBroadcaster
+	secrets     contracts.SecretProvider
+	fogResolver contracts.FogResolver
 }
 
 // NewService constructs an empires domain Service.
@@ -179,7 +180,7 @@ func (s *Service) GetEmpire(ctx context.Context, actor contracts.Principal, gala
 	if !ok || (galaxyID != "" && emp.GalaxyID != galaxyID) {
 		return Empire{}, ErrNotFound
 	}
-	return emp, nil
+	return s.redactEmpireForActor(ctx, actor, emp), nil
 }
 
 // ListEmpires lists empires visible to actor, optionally filtered to galaxyID.
@@ -194,7 +195,7 @@ func (s *Service) ListEmpires(ctx context.Context, actor contracts.Principal, ga
 	if list == nil {
 		return []Empire{}, nil
 	}
-	return list, nil
+	return s.redactEmpiresForActor(ctx, actor, list), nil
 }
 
 // UpdateEmpire updates mutable empire attributes with optional optimistic version check.

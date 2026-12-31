@@ -54,6 +54,13 @@ func (m *Module) Hub() *Hub {
 	return m.hub
 }
 
+// SetFogFilter configures competitive fog-of-war filtering on the underlying Hub.
+func (m *Module) SetFogFilter(fn FogFilterFunc) {
+	if m != nil && m.hub != nil {
+		m.hub.SetFogFilter(fn)
+	}
+}
+
 // StartPGListener starts the background PostgreSQL LISTEN loop when configured.
 func (m *Module) StartPGListener(ctx context.Context) {
 	if m.pgListener != nil {
