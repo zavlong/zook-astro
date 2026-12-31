@@ -108,9 +108,19 @@ export function GameTopBar({
           <Badge tone={state.act === 1 ? 'signal' : state.act === 2 ? 'accent' : 'ok'} variant="soft">
             {SHORT_ACT_LABEL[state.act]}
           </Badge>
-          <span className="zk-num text-[11px] font-semibold text-ink whitespace-nowrap">
-            {formatSimDate(state.startYear, state.month)}
-          </span>
+          <div className="hidden md:inline-flex items-center gap-1 px-1.5 h-6 rounded-sm border border-rim bg-fill-1 font-mono text-[9px]">
+            {RESEARCH_FIELDS.map((field) => (
+              <span
+                key={field}
+                className="inline-flex items-center gap-px zk-num"
+                style={{ color: RESEARCH_FIELD_COLOR[field] }}
+                title={`${RESEARCH_FIELD_META[field].label}: +${player.researchPerMonth[field].toFixed(1)}/mo`}
+              >
+                <ResearchIcon field={field} size={10.5} />
+                +{player.researchPerMonth[field].toFixed(0)}
+              </span>
+            ))}
+          </div>
         </div>
 
         {/* Center: STRICTLY System / Surface and 3D / 2D */}
@@ -170,21 +180,14 @@ export function GameTopBar({
           )}
         </div>
 
-        {/* Right: Clock Mode, Turn/Play, 5-Field Research, Cinema, Reset */}
+        {/* Right: Date, Clock Mode, Turn/Play, Cinema, Reset */}
         <div className="flex items-center gap-1 shrink-0">
-          <div className="hidden lg:inline-flex items-center gap-1 px-1.5 h-6 rounded-sm border border-rim bg-fill-1 font-mono text-[9px]">
-            {RESEARCH_FIELDS.map((field) => (
-              <span
-                key={field}
-                className="inline-flex items-center gap-px zk-num"
-                style={{ color: RESEARCH_FIELD_COLOR[field] }}
-                title={`${RESEARCH_FIELD_META[field].label}: +${player.researchPerMonth[field].toFixed(1)}/mo`}
-              >
-                <ResearchIcon field={field} size={10.5} />
-                +{player.researchPerMonth[field].toFixed(0)}
-              </span>
-            ))}
-          </div>
+          <span
+            className="inline-flex items-center h-6 px-2 rounded-sm border border-rim bg-fill-1 zk-num text-[11px] font-semibold text-ink whitespace-nowrap"
+            title="Current simulation date"
+          >
+            {formatSimDate(state.startYear, state.month)}
+          </span>
 
           <div
             role="group"
