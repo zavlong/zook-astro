@@ -220,11 +220,21 @@ const ShipNode3D: React.FC<{
       const targetW = resolvePointWorld(ship.targetBodyKey, ship.targetSpaceAU, originStore, blueprint);
       if (targetW) {
         const tRel = computeCameraRelativeF64(targetW, camW, tmpTargetRel.current);
-        p0.current.set(oRel.dx, oRel.dy, oRel.dz);
+        const stepW = resolvePointWorld(null, ship.nextStepSpaceAU, originStore, blueprint) ?? targetW;
+        const sRel = computeCameraRelativeF64(stepW, camW, tmpOriginRel.current);
+        const uStep = Math.max(0, Math.min(1, ship.tickProgress ?? 0));
+
+        // Interpolate smoothly along the single-turn speed vector (origin -> nextStep)
+        const shipRelX = oRel.dx + (sRel.dx - oRel.dx) * uStep;
+        const shipRelY = oRel.dy + (sRel.dy - oRel.dy) * uStep;
+        const shipRelZ = oRel.dz + (sRel.dz - oRel.dz) * uStep;
+
+        // Remaining trajectory arc from live ship position -> target
+        p0.current.set(shipRelX, shipRelY, shipRelZ);
         p2.current.set(tRel.dx, tRel.dy, tRel.dz);
         const span = p0.current.distanceTo(p2.current);
         p1.current.addVectors(p0.current, p2.current).multiplyScalar(0.5);
-        p1.current.y += Math.max(0.8, span * 0.16);
+        p1.current.y += Math.max(0.4, span * 0.14);
 
         const attr = arcLine.geometry.getAttribute('position') as THREE.BufferAttribute;
         for (let i = 0; i <= ARC_SAMPLES; i++) {
@@ -240,36 +250,27 @@ const ShipNode3D: React.FC<{
         attr.needsUpdate = true;
         arcLine.visible = true;
 
-        const t = Math.max(0, Math.min(1, ship.transitFraction));
-        const inv = 1 - t;
-        pos.current.set(
-          inv * inv * p0.current.x + 2 * inv * t * p1.current.x + t * t * p2.current.x,
-          inv * inv * p0.current.y + 2 * inv * t * p1.current.y + t * t * p2.current.y,
-          inv * inv * p0.current.z + 2 * inv * t * p1.current.z + t * t * p2.current.z
-        );
-        const tNext = Math.min(1, t + 0.025);
+        grp.position.set(shipRelX, shipRelY, shipRelZ);
+        const tNext = 0.05;
         const invN = 1 - tNext;
         nextPos.current.set(
           invN * invN * p0.current.x + 2 * invN * tNext * p1.current.x + tNext * tNext * p2.current.x,
           invN * invN * p0.current.y + 2 * invN * tNext * p1.current.y + tNext * tNext * p2.current.y,
           invN * invN * p0.current.z + 2 * invN * tNext * p1.current.z + tNext * tNext * p2.current.z
         );
-        grp.position.copy(pos.current);
-        tangent.current.subVectors(nextPos.current, pos.current);
+        tangent.current.subVectors(nextPos.current, grp.position);
         if (tangent.current.lengthSq() > 1e-8) {
           grp.lookAt(nextPos.current);
         }
-        // Remaining leg midpoint for ETA badge
-        const tm = Math.min(0.95, (t + 1.0) * 0.5);
-        const invM = 1 - tm;
+        // Remaining leg midpoint (u = 0.5) for persistent dynamic ETA badge
         etaMidRel = new THREE.Vector3(
-          invM * invM * p0.current.x + 2 * invM * tm * p1.current.x + tm * tm * p2.current.x,
-          invM * invM * p0.current.y + 2 * invM * tm * p1.current.y + tm * tm * p2.current.y,
-          invM * invM * p0.current.z + 2 * invM * tm * p1.current.z + tm * tm * p2.current.z
+          0.25 * p0.current.x + 0.5 * p1.current.x + 0.25 * p2.current.x,
+          0.25 * p0.current.y + 0.5 * p1.current.y + 0.25 * p2.current.y,
+          0.25 * p0.current.z + 0.5 * p1.current.z + 0.25 * p2.current.z
         );
-        shipWorldX = originW.x + (targetW.x - originW.x) * t;
-        shipWorldY = originW.y + (targetW.y - originW.y) * t;
-        shipWorldZ = originW.z + (targetW.z - originW.z) * t;
+        shipWorldX = originW.x + (stepW.x - originW.x) * uStep;
+        shipWorldY = originW.y + (stepW.y - originW.y) * uStep;
+        shipWorldZ = originW.z + (stepW.z - originW.z) * uStep;
       } else {
         arcLine.visible = false;
         grp.position.set(oRel.dx, oRel.dy, oRel.dz);

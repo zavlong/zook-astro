@@ -186,16 +186,14 @@ export interface FleetUnit {
   designId?: string;
   /** Orbiting body id, or null when stationed/staging in open space. */
   bodyId: string | null;
-  /** Open-space AU coordinate when bodyId is null, or departure origin AU during transit. */
+  /** Live ecliptic AU coordinate when bodyId is null (staged in open space) or en route. */
   spacePos: SpaceCoord | null;
   targetBodyId: string | null;
   targetSpacePos: SpaceCoord | null;
-  /** Real transfer distance in AU for the active leg. */
-  transitDistanceAU: number;
   /** Chained queued destinations (Shift + Right-click across bodies or open space). */
   waypoints: FleetWaypoint[];
-  transitMonthsRemaining: number;
-  transitTotalMonths: number;
+  /** Base transit speed stored directly on the ship (AU / month). */
+  speedAUPerMonth: number;
   hull: number;
   maxHull: number;
   attack: number;
@@ -406,8 +404,6 @@ export type GameOrder =
       targetSpacePos?: SpaceCoord | null;
       arrivalMode?: 'orbit' | 'atmosphere';
       appendWaypoint?: boolean;
-      originAU?: SpaceCoord;
-      distanceOverrideAU?: number;
     }
   | {
       id: string;

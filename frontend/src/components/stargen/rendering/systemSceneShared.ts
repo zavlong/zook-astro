@@ -44,7 +44,12 @@ export interface System3DShipMarker {
   originSpaceAU?: System3DSpaceCoord | null;
   targetBodyKey: string | null;
   targetSpaceAU?: System3DSpaceCoord | null;
-  transitFraction: number;
+  /** Predicted next-turn vector step coordinate for smooth 1-turn interpolation. */
+  nextStepSpaceAU?: System3DSpaceCoord | null;
+  /** Normalized progress [0..1] through the current monthly step. */
+  tickProgress?: number;
+  /** Current dynamic effective transit speed in AU/month. */
+  effectiveSpeedAU?: number;
   slotIndex: number;
   slotCount: number;
   hullPct: number;
@@ -58,7 +63,6 @@ export interface System3DShipMarker {
   /** Live remaining ETA + distance pill text rendered at route midpoint (e.g. "4 mo · 1.2 AU"). */
   routeEtaLabel?: string | null;
   transitTargetName?: string | null;
-  transitMonthsRemaining?: number;
 }
 
 export interface System3DOrderPreview {

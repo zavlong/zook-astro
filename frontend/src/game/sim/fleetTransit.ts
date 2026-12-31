@@ -1,30 +1,95 @@
 /**
- * Zook Astro: Early Space Age — Free-Space Coordinates & Slowest-Hull ETA Engine
+ * Zook Astro: Early Space Age — Per-Turn Ship Speed & Dynamic Live ETA Engine
  *
  * Pure headless math module (zero DOM, zero React, zero Three.js).
- * Computes real ecliptic AU transfer distances, slowest-hull effective transit
- * speeds, and departure/arrival gravity-well penalties.
+ * Computes real ecliptic AU transfer distances, dynamic per-turn ship speeds
+ * (hull damage, fuel/supply, propulsion tech/traits, active gravity wells),
+ * vector-step advancement, and live remaining ETAs with zero static baked countdowns.
  */
 
 import { clamp } from '../../core/math/mathUtils';
 import { SHIP_CLASSES } from './catalog';
 import type {
+  FactionState,
   FleetUnit,
   FleetWaypoint,
+  GameState,
+  ShipClassId,
   ShipDesign,
   SpaceCoord,
   WorldBody,
 } from './types';
 
-export interface TransitEstimate {
-  distanceAU: number;
-  months: number;
-  slowestSpeedAU: number;
-  gravityPenaltyMonths: number;
+export interface DynamicSpeedBreakdown {
+  baseSpeedAU: number;
+  hullDamageFactor: number;
+  supplyFactor: number;
+  techTraitFactor: number;
+  gravityWellFactor: number;
+  effectiveSpeedAU: number;
 }
+
+export interface FleetGroupSpeedResult {
+  slowestFleetId: string | null;
+  slowestSpeedAU: number;
+  breakdown: DynamicSpeedBreakdown;
+}
+
+export interface LiveRemainingEta {
+  remainingDistanceAU: number;
+  currentSpeedAU: number;
+  etaMonths: number;
+  breakdown: DynamicSpeedBreakdown;
+}
+
+export interface PreviewEtaResult {
+  distanceAU: number;
+  currentSpeedAU: number;
+  etaMonths: number;
+  slowestFleetId: string | null;
+  breakdown: DynamicSpeedBreakdown;
+}
+
+export interface NextTurnStepResult {
+  originAU: SpaceCoord;
+  targetAU: SpaceCoord;
+  nextPosAU: SpaceCoord;
+  stepAU: number;
+  remainingDistanceAU: number;
+  willArrive: boolean;
+  breakdown: DynamicSpeedBreakdown;
+}
+
+const GRAVITY_WELL_RADIUS_AU = 0.18;
+const ARRIVAL_EPS_AU = 0.005;
 
 export function roundAU(v: number): number {
   return Math.round(v * 1000) / 1000;
+}
+
+function round3(v: number): number {
+  return Math.round(v * 1000) / 1000;
+}
+
+/**
+ * True when the ship currently has an active transit destination (body or open space).
+ */
+export function isFleetInTransit(
+  fleet: Pick<FleetUnit, 'targetBodyId' | 'targetSpacePos'>
+): boolean {
+  return Boolean(fleet.targetBodyId || fleet.targetSpacePos);
+}
+
+/**
+ * Computes the base transit speed in AU/month stored directly on a ship (`speedAUPerMonth`).
+ */
+export function getBaseShipSpeedAU(
+  shipClass: ShipClassId,
+  design?: Pick<ShipDesign, 'speed' | 'isFtl'>
+): number {
+  const raw = design?.speed ?? SHIP_CLASSES[shipClass]?.transitSpeedTiersPerMonth ?? 1.0;
+  const scale = design?.isFtl || SHIP_CLASSES[shipClass]?.isFtl ? 1.4 : 0.55;
+  return Math.max(0.18, Math.round(raw * scale * 100) / 100);
 }
 
 /**
@@ -51,116 +116,279 @@ export function getBodyCoordsAU(body: WorldBody, bodies: readonly WorldBody[]): 
 }
 
 /**
- * Returns a fleet's current ecliptic AU position (body orbit, open space, or mid-transit lerp).
+ * Returns a fleet's live ecliptic AU position (live `spacePos` when en route or staged
+ * in open space, otherwise its host body's current orbital position).
  */
-export function getFleetPositionAU(fleet: FleetUnit, bodies: readonly WorldBody[]): SpaceCoord {
-  const originAU: SpaceCoord = fleet.spacePos
-    ? fleet.spacePos
-    : fleet.bodyId
-      ? (() => {
-          const b = bodies.find((x) => x.id === fleet.bodyId);
-          return b ? getBodyCoordsAU(b, bodies) : { xAU: 0, zAU: 0 };
-        })()
-      : { xAU: 0, zAU: 0 };
-
-  const targetAU: SpaceCoord | null = fleet.targetSpacePos
-    ? fleet.targetSpacePos
-    : fleet.targetBodyId
-      ? (() => {
-          const b = bodies.find((x) => x.id === fleet.targetBodyId);
-          return b ? getBodyCoordsAU(b, bodies) : null;
-        })()
-      : null;
-
-  if (targetAU && fleet.transitTotalMonths > 0 && fleet.transitMonthsRemaining > 0) {
-    const frac = clamp(
-      (fleet.transitTotalMonths - fleet.transitMonthsRemaining) / fleet.transitTotalMonths,
-      0,
-      1
-    );
-    return {
-      xAU: originAU.xAU + (targetAU.xAU - originAU.xAU) * frac,
-      zAU: originAU.zAU + (targetAU.zAU - originAU.zAU) * frac,
-    };
+export function getFleetPositionAU(
+  fleet: Pick<FleetUnit, 'bodyId' | 'spacePos'>,
+  bodies: readonly WorldBody[]
+): SpaceCoord {
+  if (fleet.spacePos) {
+    return { xAU: fleet.spacePos.xAU, zAU: fleet.spacePos.zAU };
   }
-  return originAU;
+  if (fleet.bodyId) {
+    const b = bodies.find((x) => x.id === fleet.bodyId);
+    if (b) return getBodyCoordsAU(b, bodies);
+  }
+  return { xAU: 0, zAU: 0 };
 }
 
-/**
- * Effective transit speed in AU/month for a single ship/fleet hull.
- * Uses custom ship design speed when present.
- */
-export function getEffectiveHullSpeedAU(
-  fleet: Pick<FleetUnit, 'shipClass' | 'designId' | 'isFtl'>,
-  shipDesigns: readonly ShipDesign[]
+function getNearbyGravityWellPenalty(
+  posAU: SpaceCoord,
+  fleetBodyId: string | null,
+  bodies: readonly WorldBody[],
+  targetBody: WorldBody | null | undefined,
+  arrivalMode?: 'orbit' | 'atmosphere'
 ): number {
-  const design = fleet.designId ? shipDesigns.find((d) => d.id === fleet.designId) : undefined;
-  const raw = design?.speed ?? SHIP_CLASSES[fleet.shipClass]?.transitSpeedTiersPerMonth ?? 1.0;
-  // FTL-capable deep-space vessels cruise significantly faster across system AU spans.
-  const scale = fleet.isFtl || design?.isFtl ? 1.4 : 0.55;
-  return Math.max(0.18, Math.round(raw * scale * 100) / 100);
+  let maxPenalty = 0;
+
+  const evalBody = (body: WorldBody, applyAtmo: boolean) => {
+    const p = clamp(body.gravityG * 0.28 + (body.isGasOrIceGiant ? 0.35 : 0), 0.04, 0.75);
+    const total = p + (applyAtmo ? body.gravityG * 0.25 : 0);
+    if (total > maxPenalty) maxPenalty = total;
+  };
+
+  if (fleetBodyId) {
+    const origin = bodies.find((b) => b.id === fleetBodyId);
+    if (origin) evalBody(origin, false);
+  }
+
+  for (const b of bodies) {
+    const bc = getBodyCoordsAU(b, bodies);
+    const d = Math.hypot(bc.xAU - posAU.xAU, bc.zAU - posAU.zAU);
+    if (d <= GRAVITY_WELL_RADIUS_AU) {
+      evalBody(b, Boolean(targetBody && targetBody.id === b.id && arrivalMode === 'atmosphere'));
+    }
+  }
+
+  if (targetBody && arrivalMode === 'atmosphere') {
+    evalBody(targetBody, true);
+  }
+
+  return maxPenalty;
 }
 
 /**
- * Gravity-well departure/arrival penalty expressed in months.
- * Open space (null body) carries zero gravity-well penalty.
+ * Computes a single ship's effective speed (AU/month) dynamically for the current turn,
+ * factoring in base `speedAUPerMonth`, hull damage, faction fuel/supply (`ice`/`energy`),
+ * propulsion tech & empire traits, and active gravity-well proximity.
  */
-export function computeGravityWellPenaltyMonths(
-  body: WorldBody | null | undefined,
-  isSurfaceManeuver = false
-): number {
-  if (!body) return 0;
-  const orbitPenalty = clamp(
-    body.gravityG * 0.35 + (body.isGasOrIceGiant ? 0.6 : 0),
-    0.05,
-    1.4
-  );
-  const surfacePenalty = isSurfaceManeuver ? body.gravityG * 0.65 : 0;
-  return Math.round((orbitPenalty + surfacePenalty) * 100) / 100;
-}
+export function computeDynamicShipSpeed(
+  fleet: Pick<FleetUnit, 'shipClass' | 'bodyId' | 'spacePos' | 'speedAUPerMonth' | 'hull' | 'maxHull'>,
+  faction: Pick<FactionState, 'resources' | 'unlockedTechs' | 'traits'> | null | undefined,
+  bodies: readonly WorldBody[],
+  opts?: { targetBody?: WorldBody | null; arrivalMode?: 'orbit' | 'atmosphere' }
+): DynamicSpeedBreakdown {
+  const baseSpeedAU =
+    fleet.speedAUPerMonth > 0 ? fleet.speedAUPerMonth : getBaseShipSpeedAU(fleet.shipClass);
 
-export interface ComputeTransitParams {
-  originAU: SpaceCoord;
-  targetAU: SpaceCoord;
-  originBody: WorldBody | null;
-  targetBody: WorldBody | null;
-  fleets: readonly Pick<FleetUnit, 'shipClass' | 'designId' | 'isFtl'>[];
-  shipDesigns: readonly ShipDesign[];
-  arrivalMode?: 'orbit' | 'atmosphere';
-  departureFromSurface?: boolean;
-  distanceOverrideAU?: number;
+  const hullRatio = clamp(fleet.hull / Math.max(1, fleet.maxHull), 0, 1);
+  const hullDamageFactor = round3(0.45 + 0.55 * hullRatio);
+
+  let supplyFactor = 1.0;
+  if (faction) {
+    const ice = faction.resources.ice;
+    const energy = faction.resources.energy;
+    if (ice <= 0.5 || energy <= 0.5) {
+      supplyFactor = 0.5;
+    } else if (ice < 15 || energy < 15) {
+      supplyFactor = 0.8;
+    }
+  }
+
+  let techTraitFactor = 1.0;
+  if (faction) {
+    const unlocked = faction.unlockedTechs ?? [];
+    if (unlocked.includes('fusion_torch_drives')) {
+      techTraitFactor += 0.6;
+    } else if (unlocked.includes('nuclear_thermal_propulsion')) {
+      techTraitFactor += 0.25;
+    }
+    if ((faction.traits ?? []).includes('launch_heritage')) {
+      techTraitFactor += 0.1;
+    }
+  }
+  techTraitFactor = round3(techTraitFactor);
+
+  const posAU = getFleetPositionAU(fleet, bodies);
+  const wellPenalty = getNearbyGravityWellPenalty(
+    posAU,
+    fleet.bodyId,
+    bodies,
+    opts?.targetBody,
+    opts?.arrivalMode
+  );
+  const gravityWellFactor = round3(1 / (1 + wellPenalty));
+
+  const effectiveSpeedAU = Math.max(
+    0.08,
+    round3(baseSpeedAU * hullDamageFactor * supplyFactor * techTraitFactor * gravityWellFactor)
+  );
+
+  return {
+    baseSpeedAU,
+    hullDamageFactor,
+    supplyFactor,
+    techTraitFactor,
+    gravityWellFactor,
+    effectiveSpeedAU,
+  };
 }
 
 /**
- * Computes exact ETA (months) and distance (AU) using the **slowest hull's** effective
- * transit speed plus departure & arrival gravity-well penalties.
+ * Evaluates dynamic speed per ship and returns the slowest hull's speed breakdown
+ * (a task force always moves at its slowest ship's speed).
  */
-export function computeTransitEstimate(params: ComputeTransitParams): TransitEstimate {
-  const rawDist = Math.hypot(
-    params.targetAU.xAU - params.originAU.xAU,
-    params.targetAU.zAU - params.originAU.zAU
-  );
-  const distanceAU = roundAU(Math.max(0.01, params.distanceOverrideAU ?? rawDist));
+export function computeFleetGroupSpeed(
+  fleets: readonly FleetUnit[],
+  faction: Pick<FactionState, 'resources' | 'unlockedTechs' | 'traits'> | null | undefined,
+  bodies: readonly WorldBody[],
+  opts?: { targetBody?: WorldBody | null; arrivalMode?: 'orbit' | 'atmosphere' }
+): FleetGroupSpeedResult {
+  if (fleets.length === 0) {
+    const fallback: DynamicSpeedBreakdown = {
+      baseSpeedAU: 0.55,
+      hullDamageFactor: 1,
+      supplyFactor: 1,
+      techTraitFactor: 1,
+      gravityWellFactor: 1,
+      effectiveSpeedAU: 0.55,
+    };
+    return { slowestFleetId: null, slowestSpeedAU: 0.55, breakdown: fallback };
+  }
 
-  const speeds = params.fleets.map((f) => getEffectiveHullSpeedAU(f, params.shipDesigns));
-  const slowestSpeedAU = speeds.length > 0 ? Math.min(...speeds) : 0.55;
+  let slowestFleet = fleets[0];
+  let slowestBreakdown = computeDynamicShipSpeed(fleets[0], faction, bodies, opts);
 
-  const departPenalty = computeGravityWellPenaltyMonths(
-    params.originBody,
-    Boolean(params.departureFromSurface)
-  );
-  const arrivePenalty = computeGravityWellPenaltyMonths(
-    params.targetBody,
-    params.arrivalMode === 'atmosphere'
-  );
-  const gravityPenaltyMonths = Math.round((departPenalty + arrivePenalty) * 100) / 100;
+  for (let i = 1; i < fleets.length; i++) {
+    const b = computeDynamicShipSpeed(fleets[i], faction, bodies, opts);
+    if (b.effectiveSpeedAU < slowestBreakdown.effectiveSpeedAU) {
+      slowestFleet = fleets[i];
+      slowestBreakdown = b;
+    }
+  }
 
-  const months = Math.max(1, Math.ceil(distanceAU / slowestSpeedAU + gravityPenaltyMonths));
+  return {
+    slowestFleetId: slowestFleet.id,
+    slowestSpeedAU: slowestBreakdown.effectiveSpeedAU,
+    breakdown: slowestBreakdown,
+  };
+}
+
+/**
+ * Computes a transiting ship's live remaining distance, dynamic speed, and ETA (months)
+ * directly from current positions and turn modifiers — zero stored countdown.
+ */
+export function computeLiveRemainingEta(
+  fleet: FleetUnit,
+  state: Pick<GameState, 'bodies' | 'factions'>
+): LiveRemainingEta | null {
+  if (!isFleetInTransit(fleet)) return null;
+  const targetBody = fleet.targetBodyId
+    ? state.bodies.find((b) => b.id === fleet.targetBodyId) ?? null
+    : null;
+  const targetAU: SpaceCoord | null = targetBody
+    ? getBodyCoordsAU(targetBody, state.bodies)
+    : fleet.targetSpacePos;
+  if (!targetAU) return null;
+
+  const posAU = getFleetPositionAU(fleet, state.bodies);
+  const rawDist = Math.hypot(targetAU.xAU - posAU.xAU, targetAU.zAU - posAU.zAU);
+  const remainingDistanceAU = roundAU(Math.max(0.01, rawDist));
+
+  const faction = state.factions.find((f) => f.id === fleet.factionId) ?? null;
+  const breakdown = computeDynamicShipSpeed(fleet, faction, state.bodies, { targetBody });
+  const etaMonths = Math.max(1, Math.ceil(remainingDistanceAU / breakdown.effectiveSpeedAU));
+
+  return {
+    remainingDistanceAU,
+    currentSpeedAU: breakdown.effectiveSpeedAU,
+    etaMonths,
+    breakdown,
+  };
+}
+
+/**
+ * Computes a live preview ETA for one or more selected ships aiming at an arbitrary
+ * target AU coordinate or body, governed by the slowest hull's dynamic speed.
+ */
+export function computePreviewEta(
+  fleets: readonly FleetUnit[],
+  targetAU: SpaceCoord,
+  targetBody: WorldBody | null,
+  state: Pick<GameState, 'bodies' | 'factions'>,
+  arrivalMode?: 'orbit' | 'atmosphere'
+): PreviewEtaResult {
+  const lead = fleets[0];
+  const originAU = lead ? getFleetPositionAU(lead, state.bodies) : { xAU: 0, zAU: 0 };
+  const rawDist = Math.hypot(targetAU.xAU - originAU.xAU, targetAU.zAU - originAU.zAU);
+  const distanceAU = roundAU(Math.max(0.01, rawDist));
+
+  const faction = lead ? state.factions.find((f) => f.id === lead.factionId) ?? null : null;
+  const group = computeFleetGroupSpeed(fleets, faction, state.bodies, { targetBody, arrivalMode });
+  const etaMonths = Math.max(1, Math.ceil(distanceAU / group.slowestSpeedAU));
+
   return {
     distanceAU,
-    months,
-    slowestSpeedAU,
-    gravityPenaltyMonths,
+    currentSpeedAU: group.slowestSpeedAU,
+    etaMonths,
+    slowestFleetId: group.slowestFleetId,
+    breakdown: group.breakdown,
+  };
+}
+
+/**
+ * Advances a transiting ship along its unit vector toward its live target by one turn's
+ * effective speed (`AU/month`). Shared identically by `tickEngine.ts` (authoritative step)
+ * and `GameSystemOrrery3D.tsx` (smooth visual interpolation).
+ */
+export function computeNextTurnStepAU(
+  fleet: FleetUnit,
+  state: Pick<GameState, 'bodies' | 'factions'>
+): NextTurnStepResult | null {
+  if (!isFleetInTransit(fleet)) return null;
+  const targetBody = fleet.targetBodyId
+    ? state.bodies.find((b) => b.id === fleet.targetBodyId) ?? null
+    : null;
+  const targetAU: SpaceCoord | null = targetBody
+    ? getBodyCoordsAU(targetBody, state.bodies)
+    : fleet.targetSpacePos;
+  if (!targetAU) return null;
+
+  const originAU = getFleetPositionAU(fleet, state.bodies);
+  const dx = targetAU.xAU - originAU.xAU;
+  const dz = targetAU.zAU - originAU.zAU;
+  const rawDist = Math.hypot(dx, dz);
+  const remainingDistanceAU = roundAU(rawDist);
+
+  const faction = state.factions.find((f) => f.id === fleet.factionId) ?? null;
+  const breakdown = computeDynamicShipSpeed(fleet, faction, state.bodies, { targetBody });
+  const stepAU = breakdown.effectiveSpeedAU;
+
+  if (rawDist <= stepAU + ARRIVAL_EPS_AU) {
+    return {
+      originAU,
+      targetAU: { xAU: roundAU(targetAU.xAU), zAU: roundAU(targetAU.zAU) },
+      nextPosAU: { xAU: roundAU(targetAU.xAU), zAU: roundAU(targetAU.zAU) },
+      stepAU,
+      remainingDistanceAU,
+      willArrive: true,
+      breakdown,
+    };
+  }
+
+  const ratio = stepAU / rawDist;
+  return {
+    originAU,
+    targetAU: { xAU: roundAU(targetAU.xAU), zAU: roundAU(targetAU.zAU) },
+    nextPosAU: {
+      xAU: roundAU(originAU.xAU + dx * ratio),
+      zAU: roundAU(originAU.zAU + dz * ratio),
+    },
+    stepAU,
+    remainingDistanceAU,
+    willArrive: false,
+    breakdown,
   };
 }
 
@@ -172,6 +400,10 @@ export function formatDistanceAU(distanceAU: number): string {
 export function formatEtaBadge(months: number, distanceAU: number): string {
   const m = Math.max(1, Math.round(months));
   return `${m} mo · ${formatDistanceAU(distanceAU)}`;
+}
+
+export function formatSpeedAU(speedAU: number): string {
+  return `${speedAU.toFixed(2)} AU/mo`;
 }
 
 export function formatSpaceCoordLabel(pos: SpaceCoord): string {

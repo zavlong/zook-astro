@@ -19,10 +19,17 @@ import {
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { cx } from '../../core/utils/cx';
-import { SHIP_CLASSES, TECHS } from '../sim/catalog';
+import { TECHS } from '../sim/catalog';
 import { getHullBadge } from '../sim/designerCatalog';
 import { canAfford } from '../sim/economyTick';
-import { formatEtaBadge, formatSpaceCoordLabel } from '../sim/fleetTransit';
+import {
+  computeDynamicShipSpeed,
+  computeLiveRemainingEta,
+  formatEtaBadge,
+  formatSpaceCoordLabel,
+  formatSpeedAU,
+  isFleetInTransit,
+} from '../sim/fleetTransit';
 import type { CustomEmpireSetup } from '../sim/initialState';
 import { formatSimDate } from '../sim/tickEngine';
 import type {
@@ -299,13 +306,18 @@ export function FloatingToolDrawer({
                     ? bodyById[queuedMove.targetBodyId]?.name
                     : 'Deep Space'
                   : null;
-              const remEta =
-                fl.targetBodyId || fl.targetSpacePos
-                  ? formatEtaBadge(
-                      fl.transitMonthsRemaining,
-                      Math.max(0.01, (fl.transitDistanceAU || 0.4) * (fl.transitMonthsRemaining / Math.max(1, fl.transitTotalMonths)))
-                    )
-                  : null;
+              const liveEta = isFleetInTransit(fl) ? computeLiveRemainingEta(fl, state) : null;
+              const targetBody = fl.targetBodyId ? bodyById[fl.targetBodyId] ?? null : null;
+              const speedInfo =
+                liveEta?.breakdown ??
+                computeDynamicShipSpeed(fl, faction ?? null, state.bodies, { targetBody });
+              const remEta = liveEta
+                ? formatEtaBadge(liveEta.etaMonths, liveEta.remainingDistanceAU)
+                : null;
+              const hasSpeedPenalty =
+                speedInfo.hullDamageFactor < 0.99 ||
+                speedInfo.supplyFactor < 0.99 ||
+                speedInfo.gravityWellFactor < 0.99;
               const badge = getHullBadge(fl.shipClass);
 
               return (
@@ -345,14 +357,17 @@ export function FloatingToolDrawer({
                       <span className="inline-flex items-center gap-0.5 text-danger">
                         <Swords className="size-2.5" /> {fl.attack}
                       </span>
-                      <span className="inline-flex items-center gap-0.5 text-accent">
-                        <Gauge className="size-2.5" /> {SHIP_CLASSES[fl.shipClass]?.transitSpeedTiersPerMonth ?? 1}
+                      <span
+                        className={cx('inline-flex items-center gap-0.5', hasSpeedPenalty ? 'text-warn' : 'text-accent')}
+                        title={`Base ${speedInfo.baseSpeedAU.toFixed(2)} · Effective ${speedInfo.effectiveSpeedAU.toFixed(2)} AU/mo`}
+                      >
+                        <Gauge className="size-2.5" /> {formatSpeedAU(speedInfo.effectiveSpeedAU)}
                       </span>
                     </span>
                     <span className="inline-flex items-center gap-1 text-ink-3 truncate max-w-[145px]">
                       <Crosshair className="size-2.5 shrink-0" />
                       {targetName
-                        ? `${targetName} · ${remEta ?? `${fl.transitMonthsRemaining}m`}`
+                        ? `${targetName} · ${remEta ?? ''}`
                         : queuedName
                           ? `⇢ ${queuedName}`
                           : bodyName}

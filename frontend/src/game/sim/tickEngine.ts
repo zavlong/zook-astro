@@ -23,10 +23,11 @@ import {
   TECH_BY_ID,
 } from './catalog';
 import {
-  computeTransitEstimate,
+  computeNextTurnStepAU,
   formatSpaceCoordLabel,
-  getBodyCoordsAU,
+  getBaseShipSpeedAU,
   getFleetPositionAU,
+  isFleetInTransit,
   roundAU,
   waypointsMatch,
 } from './fleetTransit';
@@ -398,28 +399,13 @@ function resolveShipAndFtlOrders(
         : { kind: 'space', xAU: targetSpacePos!.xAU, zAU: targetSpacePos!.zAU, label: formatSpaceCoordLabel(targetSpacePos!) };
 
       const startLeg = () => {
-        const originBody = fleet.bodyId ? getBody(state, fleet.bodyId) ?? null : null;
-        const originAU = order.originAU ?? getFleetPositionAU(fleet, state.bodies);
-        const destAU = targetBody ? getBodyCoordsAU(targetBody, state.bodies) : targetSpacePos!;
-        const est = computeTransitEstimate({
-          originAU,
-          targetAU: destAU,
-          originBody,
-          targetBody,
-          fleets: [fleet],
-          shipDesigns: state.shipDesigns,
-          arrivalMode: order.arrivalMode ?? 'orbit',
-          distanceOverrideAU: order.distanceOverrideAU,
-        });
+        const originAU = getFleetPositionAU(fleet, state.bodies);
         fleet.spacePos = originAU;
         fleet.targetBodyId = targetBody?.id ?? null;
         fleet.targetSpacePos = targetSpacePos;
-        fleet.transitDistanceAU = est.distanceAU;
-        fleet.transitMonthsRemaining = est.months;
-        fleet.transitTotalMonths = est.months;
       };
 
-      const isInTransit = Boolean(fleet.targetBodyId || fleet.targetSpacePos);
+      const isInTransit = isFleetInTransit(fleet);
       if (order.appendWaypoint) {
         const lastWp: FleetWaypoint | null =
           fleet.waypoints.length > 0
@@ -546,10 +532,8 @@ function advanceConstructions(state: GameState, events: TickEvent[]): void {
         spacePos: null,
         targetBodyId: null,
         targetSpacePos: null,
-        transitDistanceAU: 0,
         waypoints: [],
-        transitMonthsRemaining: 0,
-        transitTotalMonths: 0,
+        speedAUPerMonth: getBaseShipSpeedAU(sq.shipClass, design),
         hull: design?.maxHull ?? def.maxHull,
         maxHull: design?.maxHull ?? def.maxHull,
         attack: design?.attack ?? def.attack,
@@ -590,10 +574,8 @@ function advanceConstructions(state: GameState, events: TickEvent[]): void {
         spacePos: null,
         targetBodyId: null,
         targetSpacePos: null,
-        transitDistanceAU: 0,
         waypoints: [],
-        transitMonthsRemaining: 0,
-        transitTotalMonths: 0,
+        speedAUPerMonth: getBaseShipSpeedAU('ftl_vessel'),
         hull: def.maxHull,
         maxHull: def.maxHull,
         attack: def.attack,
@@ -614,73 +596,54 @@ function advanceConstructions(state: GameState, events: TickEvent[]): void {
 }
 
 function advanceFleetsAndSkirmishes(state: GameState, events: TickEvent[]): void {
-  // Advance transit (body targets & arbitrary open-space staging coordinates)
+  // Advance transit along live per-turn speed vector (body targets & arbitrary open-space coords)
   for (const fleet of state.fleets) {
-    if (fleet.transitMonthsRemaining > 0 && (fleet.targetBodyId || fleet.targetSpacePos)) {
-      fleet.transitMonthsRemaining -= 1;
-      if (fleet.transitMonthsRemaining === 0) {
-        if (fleet.targetBodyId) {
-          fleet.bodyId = fleet.targetBodyId;
-          fleet.spacePos = null;
-        } else if (fleet.targetSpacePos) {
-          fleet.bodyId = null;
-          fleet.spacePos = { ...fleet.targetSpacePos };
-        }
-        fleet.targetBodyId = null;
-        fleet.targetSpacePos = null;
-        fleet.transitDistanceAU = 0;
-        fleet.transitTotalMonths = 0;
+    if (!isFleetInTransit(fleet)) continue;
+    const step = computeNextTurnStepAU(fleet, state);
+    if (!step) {
+      fleet.targetBodyId = null;
+      fleet.targetSpacePos = null;
+      continue;
+    }
 
-        // Auto-advance chained Shift+Right-click waypoints (mixed bodies + open space)
-        while (fleet.waypoints.length > 0) {
-          const nextWp = fleet.waypoints.shift()!;
-          const originBody = fleet.bodyId ? getBody(state, fleet.bodyId) ?? null : null;
-          const originAU = getFleetPositionAU(fleet, state.bodies);
+    if (step.willArrive) {
+      if (fleet.targetBodyId) {
+        fleet.bodyId = fleet.targetBodyId;
+        fleet.spacePos = null;
+      } else if (fleet.targetSpacePos) {
+        fleet.bodyId = null;
+        fleet.spacePos = { ...step.targetAU };
+      }
+      fleet.targetBodyId = null;
+      fleet.targetSpacePos = null;
 
-          if (nextWp.kind === 'body') {
-            if (nextWp.bodyId === fleet.bodyId) continue;
-            const nextTarget = getBody(state, nextWp.bodyId);
-            if (!nextTarget) continue;
-            if (!canFleetMoveToBody(fleet.shipClass, nextTarget, 'orbit').allowed) continue;
-            const destAU = getBodyCoordsAU(nextTarget, state.bodies);
-            const est = computeTransitEstimate({
-              originAU,
-              targetAU: destAU,
-              originBody,
-              targetBody: nextTarget,
-              fleets: [fleet],
-              shipDesigns: state.shipDesigns,
-              arrivalMode: 'orbit',
-            });
-            fleet.spacePos = originAU;
-            fleet.targetBodyId = nextTarget.id;
-            fleet.targetSpacePos = null;
-            fleet.transitDistanceAU = est.distanceAU;
-            fleet.transitMonthsRemaining = est.months;
-            fleet.transitTotalMonths = est.months;
-            break;
-          } else {
-            const destAU: SpaceCoord = { xAU: roundAU(nextWp.xAU), zAU: roundAU(nextWp.zAU) };
-            if (Math.hypot(destAU.xAU - originAU.xAU, destAU.zAU - originAU.zAU) < 0.03) continue;
-            const est = computeTransitEstimate({
-              originAU,
-              targetAU: destAU,
-              originBody,
-              targetBody: null,
-              fleets: [fleet],
-              shipDesigns: state.shipDesigns,
-              arrivalMode: 'orbit',
-            });
-            fleet.spacePos = originAU;
-            fleet.targetBodyId = null;
-            fleet.targetSpacePos = destAU;
-            fleet.transitDistanceAU = est.distanceAU;
-            fleet.transitMonthsRemaining = est.months;
-            fleet.transitTotalMonths = est.months;
-            break;
-          }
+      // Auto-advance chained Shift+Right-click waypoints (mixed bodies + open space)
+      while (fleet.waypoints.length > 0) {
+        const nextWp = fleet.waypoints.shift()!;
+        const originAU = getFleetPositionAU(fleet, state.bodies);
+
+        if (nextWp.kind === 'body') {
+          if (nextWp.bodyId === fleet.bodyId) continue;
+          const nextTarget = getBody(state, nextWp.bodyId);
+          if (!nextTarget) continue;
+          if (!canFleetMoveToBody(fleet.shipClass, nextTarget, 'orbit').allowed) continue;
+          fleet.spacePos = originAU;
+          fleet.targetBodyId = nextTarget.id;
+          fleet.targetSpacePos = null;
+          break;
+        } else {
+          const destAU: SpaceCoord = { xAU: roundAU(nextWp.xAU), zAU: roundAU(nextWp.zAU) };
+          if (Math.hypot(destAU.xAU - originAU.xAU, destAU.zAU - originAU.zAU) < 0.03) continue;
+          fleet.spacePos = originAU;
+          fleet.targetBodyId = null;
+          fleet.targetSpacePos = destAU;
+          break;
         }
       }
+    } else {
+      // Mid-transit: update live open-space vector position without baking any ETA countdown
+      fleet.bodyId = null;
+      fleet.spacePos = { ...step.nextPosAU };
     }
   }
 
@@ -688,7 +651,7 @@ function advanceFleetsAndSkirmishes(state: GameState, events: TickEvent[]): void
   const rng = new PRNG(seedFromId(`${state.seed}:skirmish:${state.month}`));
   for (const body of state.bodies) {
     const stationed = state.fleets.filter(
-      (f) => f.bodyId !== null && f.bodyId === body.id && f.transitMonthsRemaining === 0 && f.hull > 0
+      (f) => f.bodyId !== null && f.bodyId === body.id && !isFleetInTransit(f) && f.hull > 0
     );
     const factionIds = Array.from(new Set(stationed.map((f) => f.factionId)));
     if (factionIds.length < 2) continue;

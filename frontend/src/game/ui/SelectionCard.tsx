@@ -35,12 +35,14 @@ import {
 import { getHullBadge } from '../sim/designerCatalog';
 import { canAfford } from '../sim/economyTick';
 import {
-  computeTransitEstimate,
+  computeDynamicShipSpeed,
+  computeLiveRemainingEta,
+  computePreviewEta,
   formatEtaBadge,
   formatSpaceCoordLabel,
+  formatSpeedAU,
   getBodyCoordsAU,
-  getEffectiveHullSpeedAU,
-  getFleetPositionAU,
+  isFleetInTransit,
 } from '../sim/fleetTransit';
 import { canBuildShipAtBody, evaluateBodyAccess } from '../sim/habitabilityRules';
 import type { DepositResourceKey, GameOrderDraft, GameState, WorldBody } from '../sim/types';
@@ -732,23 +734,52 @@ export function SelectionCard({
 
         {selection.kind === 'fleets' && (() => {
           const selected = state.fleets.filter((f) => selection.fleetIds.includes(f.id));
-          const speeds = selected.map((f) => ({
-            fleet: f,
-            speedAU: getEffectiveHullSpeedAU(f, state.shipDesigns),
-          }));
-          const slowest = speeds.reduce((min, cur) => (cur.speedAU < min.speedAU ? cur : min), speeds[0]);
+          const speeds = selected.map((f) => {
+            const fFaction = factionById[f.factionId] ?? null;
+            const targetBody = f.targetBodyId ? bodyById[f.targetBodyId] ?? null : null;
+            return {
+              fleet: f,
+              speedInfo: computeDynamicShipSpeed(f, fFaction, state.bodies, { targetBody }),
+            };
+          });
+          const slowest = speeds.reduce(
+            (min, cur) => (cur.speedInfo.effectiveSpeedAU < min.speedInfo.effectiveSpeedAU ? cur : min),
+            speeds[0]
+          );
           return (
             <div className="flex flex-col gap-1.5">
               {selected.length > 1 && slowest && (
                 <div className="flex items-center justify-between px-2 py-1 rounded-sm border border-signal/30 bg-signal/10 font-mono text-[9.5px] text-signal">
                   <span>Slowest Hull: {slowest.fleet.name}</span>
-                  <span>{slowest.speedAU.toFixed(2)} AU/mo</span>
+                  <span>{formatSpeedAU(slowest.speedInfo.effectiveSpeedAU)}</span>
                 </div>
               )}
               {selected.map((fl) => {
+                const fFaction = factionById[fl.factionId] ?? null;
                 const queuedMove = state.pendingOrders.find(
                   (o) => o.kind === 'move_fleet' && o.fleetId === fl.id
                 );
+                const liveEta = isFleetInTransit(fl) ? computeLiveRemainingEta(fl, state) : null;
+                const targetBody = fl.targetBodyId ? bodyById[fl.targetBodyId] ?? null : null;
+                const speedInfo =
+                  liveEta?.breakdown ??
+                  computeDynamicShipSpeed(fl, fFaction, state.bodies, { targetBody });
+                const hasPenalty =
+                  speedInfo.hullDamageFactor < 0.99 ||
+                  speedInfo.supplyFactor < 0.99 ||
+                  speedInfo.gravityWellFactor < 0.99;
+                const hasBonus = speedInfo.techTraitFactor > 1.01;
+                const modTag =
+                  speedInfo.supplyFactor < 0.99
+                    ? 'LOW FUEL'
+                    : speedInfo.hullDamageFactor < 0.99
+                      ? 'DMG'
+                      : speedInfo.gravityWellFactor < 0.99
+                        ? 'WELL'
+                        : hasBonus
+                          ? 'BOOST'
+                          : null;
+
                 let etaBadge: string | null = null;
                 let destLabel: string = fl.bodyId
                   ? bodyById[fl.bodyId]?.name ?? fl.bodyId
@@ -756,26 +787,16 @@ export function SelectionCard({
                     ? formatSpaceCoordLabel(fl.spacePos)
                     : 'Deep Space';
 
-                if (fl.targetBodyId || fl.targetSpacePos) {
-                  const total = Math.max(1, fl.transitTotalMonths);
-                  const remDist = Math.max(0.01, (fl.transitDistanceAU || 0.4) * (fl.transitMonthsRemaining / total));
-                  etaBadge = formatEtaBadge(fl.transitMonthsRemaining, remDist);
+                if (liveEta) {
+                  etaBadge = formatEtaBadge(liveEta.etaMonths, liveEta.remainingDistanceAU);
                   destLabel = `→ ${fl.targetBodyId ? bodyById[fl.targetBodyId]?.name ?? 'Body' : formatSpaceCoordLabel(fl.targetSpacePos!)}`;
                 } else if (queuedMove && queuedMove.kind === 'move_fleet') {
                   const tBody = queuedMove.targetBodyId ? bodyById[queuedMove.targetBodyId] ?? null : null;
                   const tSpace = !tBody ? queuedMove.targetSpacePos ?? null : null;
                   if (tBody || tSpace) {
-                    const originAU = getFleetPositionAU(fl, state.bodies);
                     const destAU = tBody ? getBodyCoordsAU(tBody, state.bodies) : tSpace!;
-                    const est = computeTransitEstimate({
-                      originAU,
-                      targetAU: destAU,
-                      originBody: fl.bodyId ? bodyById[fl.bodyId] ?? null : null,
-                      targetBody: tBody,
-                      fleets: [fl],
-                      shipDesigns: state.shipDesigns,
-                    });
-                    etaBadge = formatEtaBadge(est.months, est.distanceAU);
+                    const est = computePreviewEta([fl], destAU, tBody, state);
+                    etaBadge = formatEtaBadge(est.etaMonths, est.distanceAU);
                     destLabel = `⇢ ${tBody ? tBody.name : formatSpaceCoordLabel(tSpace!)}`;
                   }
                 }
@@ -794,18 +815,29 @@ export function SelectionCard({
                       <div className="flex items-center gap-2 font-mono text-[9.5px] shrink-0">
                         <span className="inline-flex items-center gap-0.5 text-ok"><Heart className="size-2.5" />{fl.hull}</span>
                         <span className="inline-flex items-center gap-0.5 text-danger"><Swords className="size-2.5" />{fl.attack}</span>
-                        <span className="inline-flex items-center gap-0.5 text-accent"><Gauge className="size-2.5" />{fl.waypoints.length}</span>
+                        <span
+                          className={`inline-flex items-center gap-0.5 ${hasPenalty ? 'text-warn' : hasBonus ? 'text-signal' : 'text-accent'}`}
+                          title={`Base ${speedInfo.baseSpeedAU.toFixed(2)} × Hull ${speedInfo.hullDamageFactor.toFixed(2)} × Fuel ${speedInfo.supplyFactor.toFixed(2)} × Tech ${speedInfo.techTraitFactor.toFixed(2)} × Well ${speedInfo.gravityWellFactor.toFixed(2)}`}
+                        >
+                          <Gauge className="size-2.5" />
+                          {formatSpeedAU(speedInfo.effectiveSpeedAU)}
+                        </span>
                       </div>
                     </div>
-                    {(etaBadge || hasRoute) && (
+                    {(etaBadge || hasRoute || modTag) && (
                       <div className="flex items-center justify-between gap-1.5 pt-1 border-t border-line/60">
-                        {etaBadge ? (
-                          <span className="px-1.5 py-px rounded-[3px] bg-accent/15 border border-accent/40 font-mono text-[9px] text-accent">
-                            ETA {etaBadge}
-                          </span>
-                        ) : (
-                          <span />
-                        )}
+                        <div className="flex items-center gap-1.5">
+                          {etaBadge && (
+                            <span className="px-1.5 py-px rounded-[3px] bg-accent/15 border border-accent/40 font-mono text-[9px] text-accent">
+                              ETA {etaBadge}
+                            </span>
+                          )}
+                          {modTag && (
+                            <span className={`px-1 py-px rounded-[3px] font-mono text-[8px] border ${hasPenalty ? 'bg-warn/15 border-warn/40 text-warn' : 'bg-signal/15 border-signal/40 text-signal'}`}>
+                              {modTag}
+                            </span>
+                          )}
+                        </div>
                         {onClearFleetRoute && hasRoute && (
                           <button
                             type="button"

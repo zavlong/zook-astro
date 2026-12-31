@@ -35,11 +35,15 @@ import type { SelectedMapEntity } from '../../components/stargen/types';
 import { SystemBodyTooltip } from '../../components/stargen/ui/SystemBodyTooltip';
 import { SHIP_CLASSES } from '../sim/catalog';
 import {
-  computeTransitEstimate,
+  computeDynamicShipSpeed,
+  computeLiveRemainingEta,
+  computeNextTurnStepAU,
+  computePreviewEta,
   formatEtaBadge,
   formatSpaceCoordLabel,
   getBodyCoordsAU,
   getFleetPositionAU,
+  isFleetInTransit,
 } from '../sim/fleetTransit';
 import { canFleetMoveToBody } from '../sim/habitabilityRules';
 import type { GameState, SpaceCoord, WorldBody } from '../sim/types';
@@ -286,7 +290,7 @@ export function GameSystemOrrery3D({
     return state.fleets.map((fl) => {
       const originBody = fl.bodyId ? bodyMap.get(fl.bodyId) ?? null : null;
       const targetBody = fl.targetBodyId ? bodyMap.get(fl.targetBodyId) ?? null : null;
-      const inTransit = Boolean(targetBody || fl.targetSpacePos);
+      const inTransit = isFleetInTransit(fl);
       const queuedLegs = queuedMoveByFleetId.get(fl.id) ?? [];
       const firstQueued = !inTransit && queuedLegs.length > 0 ? queuedLegs[0] : null;
       const firstQueuedBody = firstQueued?.targetBodyId ? bodyMap.get(firstQueued.targetBodyId) ?? null : null;
@@ -311,36 +315,25 @@ export function GameSystemOrrery3D({
         }
       }
 
-      // Compute persistent live remaining ETA badge text
+      const faction = factionMap.get(fl.factionId);
+      const speedInfo = computeDynamicShipSpeed(fl, faction, state.bodies, { targetBody });
+      const liveEta = inTransit ? computeLiveRemainingEta(fl, state) : null;
+      const nextStep = inTransit ? computeNextTurnStepAU(fl, state) : null;
+
+      // Compute persistent live remaining ETA badge text (zero baked countdown)
       let routeEtaLabel: string | null = null;
-      if (inTransit) {
-        const total = Math.max(1, fl.transitTotalMonths);
-        const remFrac = Math.max(0, fl.transitMonthsRemaining / total);
-        const remDist = Math.max(0.01, (fl.transitDistanceAU || 0.4) * remFrac);
-        routeEtaLabel = formatEtaBadge(fl.transitMonthsRemaining, remDist);
+      if (liveEta) {
+        routeEtaLabel = formatEtaBadge(liveEta.etaMonths, liveEta.remainingDistanceAU);
       } else if (firstQueuedBody || firstQueuedSpace) {
-        const originAU = getFleetPositionAU(fl, state.bodies);
         const destAU = firstQueuedBody
           ? getBodyCoordsAU(firstQueuedBody, state.bodies)
           : firstQueuedSpace!;
-        const est = computeTransitEstimate({
-          originAU,
-          targetAU: destAU,
-          originBody,
-          targetBody: firstQueuedBody,
-          fleets: [fl],
-          shipDesigns: state.shipDesigns,
-        });
-        routeEtaLabel = formatEtaBadge(est.months, est.distanceAU);
+        const est = computePreviewEta([fl], destAU, firstQueuedBody, state);
+        routeEtaLabel = formatEtaBadge(est.etaMonths, est.distanceAU);
       }
 
-      const faction = factionMap.get(fl.factionId);
       const idx = fl.bodyId ? slotCursor.get(fl.bodyId) ?? 0 : 0;
       if (fl.bodyId && !inTransit) slotCursor.set(fl.bodyId, idx + 1);
-      const total = Math.max(1, fl.transitTotalMonths);
-      const transitFraction = inTransit
-        ? Math.min(1, Math.max(0, (total - fl.transitMonthsRemaining + tickProgress) / total))
-        : 0;
       return {
         id: fl.id,
         name: fl.name,
@@ -349,11 +342,13 @@ export function GameSystemOrrery3D({
         shipClass: SHIP_CLASSES[fl.shipClass]?.label ?? fl.shipClass,
         shipClassId: fl.shipClass,
         isFtl: fl.isFtl,
-        originBodyKey: inTransit && fl.spacePos ? null : originBody ? bodyKeyFor(originBody) : null,
-        originSpaceAU: fl.spacePos ?? null,
+        originBodyKey: inTransit ? null : originBody ? bodyKeyFor(originBody) : null,
+        originSpaceAU: inTransit ? getFleetPositionAU(fl, state.bodies) : (fl.spacePos ?? null),
         targetBodyKey: targetBody ? bodyKeyFor(targetBody) : null,
         targetSpaceAU: fl.targetSpacePos ?? null,
-        transitFraction,
+        nextStepSpaceAU: nextStep?.nextPosAU ?? null,
+        tickProgress: inTransit ? tickProgress : 0,
+        effectiveSpeedAU: speedInfo.effectiveSpeedAU,
         slotIndex: idx,
         slotCount: fl.bodyId ? stationedByBody.get(fl.bodyId) ?? 1 : 1,
         hullPct: (fl.hull / Math.max(1, fl.maxHull)) * 100,
@@ -373,10 +368,9 @@ export function GameSystemOrrery3D({
           : fl.targetSpacePos
             ? 'Deep Space'
             : null,
-        transitMonthsRemaining: inTransit ? fl.transitMonthsRemaining : undefined,
       };
     });
-  }, [state.fleets, state.bodies, state.factions, state.shipDesigns, tickProgress, bodyKeyFor, queuedMoveByFleetId, selectedFleetIds, player.id]);
+  }, [state, tickProgress, bodyKeyFor, queuedMoveByFleetId, selectedFleetIds, player.id]);
 
   // Build live cursor WEGO order preview anchored to the selected player fleet(s)
   const bodyByKey = useMemo(() => {
@@ -407,19 +401,11 @@ export function GameSystemOrrery3D({
       hoveredBodyKey,
       computeEtaLabel: (targetAU: SpaceCoord, snapKey: string | null) => {
         const targetBody = snapKey ? bodyByKey.get(snapKey) ?? null : null;
-        const originAU = getFleetPositionAU(lead, state.bodies);
-        const est = computeTransitEstimate({
-          originAU,
-          targetAU,
-          originBody: leadBody,
-          targetBody,
-          fleets: selectedPlayerFleets,
-          shipDesigns: state.shipDesigns,
-        });
-        return formatEtaBadge(est.months, est.distanceAU);
+        const est = computePreviewEta(selectedPlayerFleets, targetAU, targetBody, state);
+        return formatEtaBadge(est.etaMonths, est.distanceAU);
       },
     };
-  }, [state.fleets, state.bodies, state.shipDesigns, selectedFleetIds, player.id, hoveredBodyKey, bodyKeyFor, bodyByKey]);
+  }, [state, selectedFleetIds, player.id, hoveredBodyKey, bodyKeyFor, bodyByKey]);
 
   const enrichedHoveredBody = useMemo<HoveredSystemBody | null>(() => {
     if (!hoveredBody) return null;

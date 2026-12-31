@@ -4,7 +4,12 @@ import { computeShipDesignStats, computeStationDesignStats } from './designerCat
 import { EARTH_ANCHOR_CITIES } from './earthAnchorCities';
 import { getEarthLandmassIdAtLatLon, isEarthLandAtLatLon } from './earthLandMask';
 import { recalculateOrbitalControlShares, runMonthlyEconomy, updateHomeworldDepletion } from './economyTick';
-import { computeTransitEstimate } from './fleetTransit';
+import {
+  computeDynamicShipSpeed,
+  computeLiveRemainingEta,
+  computePreviewEta,
+  isFleetInTransit,
+} from './fleetTransit';
 import { canBuildShipAtBody, canFleetMoveToBody, evaluateBodyAccess } from './habitabilityRules';
 import { createInitialGameState } from './initialState';
 import { advanceMonth } from './tickEngine';
@@ -242,7 +247,7 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     expect(skirmishEv).toBeDefined();
   });
 
-  it('advances chained Shift+Right-click waypoints across bodies and open space with slowest-hull ETAs', () => {
+  it('advances chained Shift+Right-click waypoints across bodies and open space with dynamic per-turn speed and live ETAs', () => {
     let state = createInitialGameState();
     const earth = getBodyByName(state, 'Earth');
     const moon = getBodyByName(state, 'Moon');
@@ -250,49 +255,107 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     const jupiter = getBodyByName(state, 'Jupiter');
     const fleet = state.fleets.find((f) => f.factionId === 'usa' && f.shipClass === 'shuttle')!;
     const slowerLander = state.fleets.find((f) => f.factionId === 'usa' && f.shipClass === 'lander')!;
+    const usa = state.factions.find((f) => f.id === 'usa')!;
 
-    // Slowest hull governs mixed-fleet ETA; gravity-well penalty makes Earth->point slower than open-space->point
-    const fastOnly = computeTransitEstimate({
-      originAU: { xAU: 1.0, zAU: 0.0 },
-      targetAU: { xAU: 2.2, zAU: 0.0 },
-      originBody: null,
-      targetBody: null,
-      fleets: [fleet],
-      shipDesigns: state.shipDesigns,
-    });
-    const mixedFleet = computeTransitEstimate({
-      originAU: { xAU: 1.0, zAU: 0.0 },
-      targetAU: { xAU: 2.2, zAU: 0.0 },
-      originBody: null,
-      targetBody: null,
-      fleets: [fleet, slowerLander],
-      shipDesigns: state.shipDesigns,
-    });
-    const fromJupiter = computeTransitEstimate({
-      originAU: { xAU: 1.0, zAU: 0.0 },
-      targetAU: { xAU: 2.2, zAU: 0.0 },
-      originBody: jupiter,
-      targetBody: earth,
-      fleets: [fleet],
-      shipDesigns: state.shipDesigns,
-    });
-    expect(mixedFleet.slowestSpeedAU).toBeLessThan(fastOnly.slowestSpeedAU);
-    expect(mixedFleet.months).toBeGreaterThanOrEqual(fastOnly.months);
-    expect(fromJupiter.gravityPenaltyMonths).toBeGreaterThan(fastOnly.gravityPenaltyMonths);
-    expect(fromJupiter.months).toBeGreaterThan(fastOnly.months);
+    // Speed is stored directly on each ship (zero static baked ETA fields)
+    expect(fleet.speedAUPerMonth).toBeGreaterThan(0);
+    expect(slowerLander.speedAUPerMonth).toBeLessThan(fleet.speedAUPerMonth);
 
-    // Free-space staging move -> arrives with bodyId === null & spacePos set
+    // Slowest hull governs mixed-fleet ETA; active gravity well slows departure near Jupiter
+    const openPointA = { xAU: 4.5, zAU: 0.0 };
+    const openPointB = { xAU: 6.5, zAU: 0.0 };
+    const savedFleetPos = { bodyId: fleet.bodyId, spacePos: fleet.spacePos };
+    const savedLanderPos = { bodyId: slowerLander.bodyId, spacePos: slowerLander.spacePos };
+    fleet.bodyId = null;
+    fleet.spacePos = openPointA;
+    slowerLander.bodyId = null;
+    slowerLander.spacePos = openPointA;
+
+    const fastOnly = computePreviewEta([fleet], openPointB, null, state);
+    const mixedFleet = computePreviewEta([fleet, slowerLander], openPointB, null, state);
+    expect(mixedFleet.slowestFleetId).toBe(slowerLander.id);
+    expect(mixedFleet.currentSpeedAU).toBeLessThan(fastOnly.currentSpeedAU);
+    expect(mixedFleet.etaMonths).toBeGreaterThanOrEqual(fastOnly.etaMonths);
+
+    fleet.bodyId = jupiter.id;
+    fleet.spacePos = null;
+    const fromJupiterSpeed = computeDynamicShipSpeed(fleet, usa, state.bodies, { targetBody: earth });
+    fleet.bodyId = null;
+    fleet.spacePos = openPointA;
+    const openSpaceSpeed = computeDynamicShipSpeed(fleet, usa, state.bodies);
+    expect(fromJupiterSpeed.gravityWellFactor).toBeLessThan(openSpaceSpeed.gravityWellFactor);
+    expect(fromJupiterSpeed.effectiveSpeedAU).toBeLessThan(openSpaceSpeed.effectiveSpeedAU);
+
+    fleet.bodyId = savedFleetPos.bodyId;
+    fleet.spacePos = savedFleetPos.spacePos;
+    slowerLander.bodyId = savedLanderPos.bodyId;
+    slowerLander.spacePos = savedLanderPos.spacePos;
+
+    // Per-turn vector advancement: step matches effectiveSpeedAU and live ETA shrinks each tick
+    let vecState = createInitialGameState();
+    const scout = vecState.fleets.find((f) => f.factionId === 'usa' && f.shipClass === 'shuttle')!;
+    scout.bodyId = null;
+    scout.spacePos = { xAU: 3.0, zAU: 0.0 };
+    const targetSpace = { xAU: 6.0, zAU: 0.0 };
+    vecState.pendingOrders.push({
+      id: 'vec-1',
+      kind: 'move_fleet',
+      factionId: 'usa',
+      fleetId: scout.id,
+      targetSpacePos: targetSpace,
+    });
+    const usaVec = vecState.factions.find((f) => f.id === 'usa')!;
+    const speedBefore = computeDynamicShipSpeed(scout, usaVec, vecState.bodies).effectiveSpeedAU;
+    vecState = advanceMonth(vecState);
+    const scoutT1 = vecState.fleets.find((f) => f.id === scout.id)!;
+    expect(isFleetInTransit(scoutT1)).toBe(true);
+    expect(scoutT1.bodyId).toBeNull();
+    expect(scoutT1.spacePos!.xAU).toBeCloseTo(3.0 + speedBefore, 2);
+    const etaT1 = computeLiveRemainingEta(scoutT1, vecState)!;
+    expect(etaT1.remainingDistanceAU).toBeCloseTo(6.0 - (3.0 + speedBefore), 2);
+
+    // Mid-transit hull damage + fuel starvation dynamically slow the en-route ship
+    const damagedState = structuredClone(vecState) as GameState;
+    const dmgShip = damagedState.fleets.find((f) => f.id === scout.id)!;
+    const dmgUsa = damagedState.factions.find((f) => f.id === 'usa')!;
+    dmgShip.hull = Math.round(dmgShip.maxHull * 0.35);
+    dmgUsa.resources.ice = 0;
+    const etaDamaged = computeLiveRemainingEta(dmgShip, damagedState)!;
+    expect(etaDamaged.breakdown.hullDamageFactor).toBeLessThan(1);
+    expect(etaDamaged.breakdown.supplyFactor).toBe(0.5);
+    expect(etaDamaged.currentSpeedAU).toBeLessThan(etaT1.currentSpeedAU);
+    expect(etaDamaged.etaMonths).toBeGreaterThan(etaT1.etaMonths);
+    const prevX = dmgShip.spacePos!.xAU;
+    const afterDmgTick = advanceMonth(damagedState);
+    const dmgAfter = afterDmgTick.fleets.find((f) => f.id === scout.id)!;
+    const actualDmgStep = (dmgAfter.spacePos!.xAU - prevX);
+    expect(actualDmgStep).toBeCloseTo(etaDamaged.currentSpeedAU, 2);
+
+    // Mid-transit propulsion tech unlock dynamically speeds up the en-route ship
+    const techState = structuredClone(vecState) as GameState;
+    const techUsa = techState.factions.find((f) => f.id === 'usa')!;
+    techUsa.unlockedTechs.push('fusion_torch_drives');
+    const techShip = techState.fleets.find((f) => f.id === scout.id)!;
+    const etaBoosted = computeLiveRemainingEta(techShip, techState)!;
+    expect(etaBoosted.currentSpeedAU).toBeGreaterThan(etaT1.currentSpeedAU);
+    expect(etaBoosted.etaMonths).toBeLessThanOrEqual(etaT1.etaMonths);
+    const preBoostX = techShip.spacePos!.xAU;
+    const afterBoostTick = advanceMonth(techState);
+    const boostAfter = afterBoostTick.fleets.find((f) => f.id === scout.id)!;
+    expect(boostAfter.spacePos!.xAU - preBoostX).toBeCloseTo(etaBoosted.currentSpeedAU, 2);
+
+    // Free-space staging move arrives cleanly with bodyId === null & spacePos set
     let spaceState = createInitialGameState();
-    const scout = spaceState.fleets.find((f) => f.factionId === 'usa')!;
+    const stager = spaceState.fleets.find((f) => f.factionId === 'usa')!;
     spaceState.pendingOrders.push({
       id: 'space-1',
       kind: 'move_fleet',
       factionId: 'usa',
-      fleetId: scout.id,
+      fleetId: stager.id,
       targetSpacePos: { xAU: 1.4, zAU: 0.2 },
     });
     for (let i = 0; i < 6; i++) spaceState = advanceMonth(spaceState);
-    const staged = spaceState.fleets.find((f) => f.id === scout.id)!;
+    const staged = spaceState.fleets.find((f) => f.id === stager.id)!;
     expect(staged.bodyId).toBeNull();
     expect(staged.spacePos).not.toBeNull();
     expect(staged.spacePos!.xAU).toBeCloseTo(1.4, 2);
@@ -325,7 +388,7 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
       targetBodyId: mars.id,
       appendWaypoint: true,
     });
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 16; i++) {
       state = advanceMonth(state);
     }
     const updated = state.fleets.find((f) => f.id === fleet.id)!;

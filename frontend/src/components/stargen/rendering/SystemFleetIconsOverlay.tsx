@@ -261,13 +261,14 @@ export const SystemFleetIconsOverlay: React.FC<SystemFleetIconsOverlayProps> = (
             ship.isFtl
               ? 'FTL Deep-Space'
               : ship.transitTargetName
-                ? `Transit → ${ship.transitTargetName} (${ship.transitMonthsRemaining ?? 1}m)`
+                ? `Transit → ${ship.transitTargetName}`
                 : ship.queuedTargetName
                   ? `Queued → ${ship.queuedTargetName}`
                   : ship.originBodyKey
                     ? 'In Orbit'
                     : 'Deep Space',
             ...(ship.routeEtaLabel ? [ship.routeEtaLabel] : []),
+            ...(ship.effectiveSpeedAU ? [`${ship.effectiveSpeedAU.toFixed(2)} AU/mo`] : []),
             `Hull ${Math.round(ship.hullPct)}%`,
             ...(ship.isPlayer ? ['RMB Move · Shift+RMB Waypoint'] : []),
           ],
