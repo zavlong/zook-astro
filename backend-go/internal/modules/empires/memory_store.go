@@ -22,6 +22,9 @@ type MemoryStore struct {
 	allianceTags    map[string]string                    // key: galaxyID + "\x00" + TAG -> allianceID
 	allianceMembers map[string]map[string]AllianceMember // allianceID -> empireID -> member
 	diplomacy       map[string]DiplomacyTreaty           // key: galaxyID + "\x00" + empA + "\x00" + empB
+	treasuries      map[string]EmpireTreasury            // key: empireID
+	colonyLedger    map[string]ColonyLedgerEntry         // key: galaxyID + "\x00" + planetKey
+	turnHistory     map[string][]GalaxyTurnHistoryEntry  // key: galaxyID
 }
 
 // NewMemoryStore constructs an empty MemoryStore.
@@ -34,6 +37,9 @@ func NewMemoryStore() *MemoryStore {
 		allianceTags:    make(map[string]string),
 		allianceMembers: make(map[string]map[string]AllianceMember),
 		diplomacy:       make(map[string]DiplomacyTreaty),
+		treasuries:      make(map[string]EmpireTreasury),
+		colonyLedger:    make(map[string]ColonyLedgerEntry),
+		turnHistory:     make(map[string][]GalaxyTurnHistoryEntry),
 	}
 }
 
@@ -196,6 +202,12 @@ func (m *MemoryStore) DeleteEmpire(_ context.Context, _ TenantScope, empireID st
 	for k, d := range m.diplomacy {
 		if d.EmpireAID == empireID || d.EmpireBID == empireID {
 			delete(m.diplomacy, k)
+		}
+	}
+	delete(m.treasuries, empireID)
+	for k, c := range m.colonyLedger {
+		if c.EmpireID == empireID {
+			delete(m.colonyLedger, k)
 		}
 	}
 	return nil

@@ -15,11 +15,14 @@ import (
 // Service orchestrates empire lifecycle, atomic claims, alliances, diplomacy,
 // backup export/import, and EventBus publishing.
 type Service struct {
-	store     Store
-	mu        sync.RWMutex
-	publisher contracts.EventPublisher
-	realtime  contracts.RealtimeBroadcaster
-	secrets   contracts.SecretProvider
+	store       Store
+	mu          sync.RWMutex
+	publisher   contracts.EventPublisher
+	realtime    contracts.RealtimeBroadcaster
+	secrets     contracts.SecretProvider
+	turnMu      sync.Mutex
+	turnBridge  GalaxyTurnBridge
+	prospecting ProspectedFeaturesProvider
 }
 
 // NewService constructs an empires domain Service.

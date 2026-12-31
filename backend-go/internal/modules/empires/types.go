@@ -198,6 +198,8 @@ type DiplomacyTreaty struct {
 	ProposedByEmpireID string    `json:"proposedByEmpireId,omitempty"`
 	ProposalStatus     string    `json:"proposalStatus"` // pending | active | rejected
 	ProposedStatus     string    `json:"proposedStatus,omitempty"`
+	ShareStarCharts    bool      `json:"shareStarCharts"`
+	ShareSensors       bool      `json:"shareSensors"`
 	UpdatedAt          time.Time `json:"updatedAt"`
 }
 
