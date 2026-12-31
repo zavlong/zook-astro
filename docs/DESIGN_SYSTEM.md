@@ -1,7 +1,6 @@
-# Zook Astro — Astrogation Bridge Design System (Wave 1 AAA)
+# Zook Astro — Astrogation Bridge Design System
 
-> Wave 1 spec (`aaa-design-opus`). Audience: **Wave 2 `fe-aaa-rollout`** workers rolling the system out across
-> `galaxy/`, `sector/`, `stargen/`, `surface/`, `architect/`, `celldesigner/` and Admin HQ.
+> Current spec (Wave 1 AAA + Phases 1A–1D Gamification & Persistence UI suites).
 > Source of truth: [`tokens.css`](../frontend/src/styles/tokens.css), [`index.css`](../frontend/src/index.css),
 > [`components/ui/`](../frontend/src/components/ui/index.ts), [`components/shell/`](../frontend/src/components/shell/index.ts).
 
@@ -156,3 +155,17 @@ Theme-aware, opaque `zk-panel` surfaces (no glass, no 3D). Room titles `font-dis
 5. Add `zk-vignette` over every 3D canvas; `zk-corner-ticks` only on the 1–2 focal surfaces per view.
 6. Verify 1280×800 and 1440×900, both drawers open, dark + light: nothing wraps, clips or overlaps.
 7. Files ≤ 450 lines; `npm run typecheck && npm test && npm run build` green.
+
+## 12. Phases 1A–1D Spatial-Glass UI Suites
+
+All new progression, persistence, economy, and launcher components reuse the smoked-obsidian tokens and primitives above:
+
+| Suite / Component | Path | Role |
+| :--- | :--- | :--- |
+| **Campaign & Launcher** | `frontend/src/components/campaign/` | `CampaignManagerModal`, `CampaignCheckpointPanel`, `CampaignPromotePanel`, `CampaignSavesTab`, `NewGameLauncherModal`, `DiscoveredPlanetPicker`, `InviteCodePill`, `CampaignStageBadge`. |
+| **Progression & Codex** | `frontend/src/components/progression/` | `CodexModal` (7 wrapping tabs), `ExplorerProfileHeader`, `AchievementsGrid`, `CodexEntryGrid`, `CodexShowcaseTab`, `CodexShowcaseContainer`, `CodexLeaderboard`, `RarityBadge`, `FirstDiscovererBadge`. |
+| **Economy & Turns** | `frontend/src/components/economy/` | `EmpireTreasuryBar` (6-resource stockpile + signed annual deltas + breakdown popover) and `StardateTurnControl` (`Advance Year` / `Ready` + timer + Turn History popover). |
+| **Surface Field Tools** | `frontend/src/components/stargen/surface/field/` | `SurfaceFieldScanner`, `SurfaceBookmarksDrawer`, `SurfaceDiscoveryLog`, `SurfaceFieldOverlay`, and `useSurfacePersistence` (offset cleanly below toggle pills). |
+| **Fog & Diplomacy Intel** | `frontend/src/components/sector/panels/` | `FoggedSystemCard`, `SystemSurveyBadges`, and `DiplomacyIntelPanel` (`Star Charts`, `Active Sensors`, Federation auto-lock, War lock). |
+| **Cell Stage & Unlocks** | `frontend/src/components/celldesigner/` | `CellStageStatusBar`, `CellUnlockBadges` (7 unlock rules), and `useCellStagePersistence`. |
+| **Shell Hosts** | `frontend/src/components/shell/` | `CampaignManagerHost`, `CodexModalHost`, `NewGameLauncherHost`, upgraded `LobbySwitcher` (backed by `CampaignContext`). |

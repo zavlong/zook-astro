@@ -27,7 +27,16 @@ Zook Astro mirrors the CompanySmith and TreeFarm Google Cloud architecture: **Fi
    - VM `max_connections = 50`, `shared_buffers = 256MB`, `1 GB` swapfile.
    - Cloud Run `--min-instances=0 --max-instances=3 --memory=512Mi`.
    - `DB_MAX_CONNS=8`, `DB_MIN_CONNS=1` → at most `24` pooled connections (+ `3` dedicated `LISTEN/NOTIFY` connections = `27` total), leaving generous headroom for migrations and ops.
-6. **Staging/Production grants invariant:** `0002_zook_app_role.sql` is skipped outside `development` (to avoid resetting the password). `0010_ensure_zook_app_grants.sql` idempotently applies base table, sequence, function, and default privileges in all environments with zero password statements.
+6. **Staging/Production grants invariant:** `0002_zook_app_role.sql` is skipped outside `development` (to avoid resetting the password). `0010_ensure_zook_app_grants.sql` idempotently applies base table, sequence, function, and default privileges in all environments with zero password statements. Migrations `0011`–`0014` add **11 new `FORCE ROW LEVEL SECURITY` tables** (`campaign_checkpoints`, `explorer_profiles`, `explorer_achievements`, `codex_entries`, `galaxy_exploration_progress`, `galaxy_first_discoveries`, `empire_treasuries`, `empire_colony_ledger`, `galaxy_turn_history`, `explorer_unlocks`, `cell_stage_saves`) with explicit `zook_app` grants and zero `PASSWORD` statements.
+
+### Embedded SQL Migration Sequence (`backend-go/migrations/`)
+- `0001`–`0010`: Multi-tenant RLS base, `zook_app` role (dev only), auth/sessions/MFA/orgs, admin/tickets/billing/vault, galaxies/sectors, empires/celldesigner, architect/ai_media, stargen overrides, surface discoveries, idempotent `zook_app` grants.
+- `0011_campaign_saves_and_designations.sql`: Campaign stage/stardate/turn config, member resume pose, `campaign_checkpoints`, galaxy-scoped stargen uniqueness, Tourism/Trade/Energy station designations.
+- `0012_explorer_profile_codex_fog.sql`: Explorer profiles, achievements, Global Codex, exploration progress, atomic `galaxy_first_discoveries`, non-PII `SECURITY DEFINER` helpers.
+- `0013_empire_economy_turns_intel.sql`: `share_star_charts` / `share_sensors`, `empire_treasuries`, `empire_colony_ledger`, `galaxy_turn_history`.
+- `0014_cell_stage_and_unlocks.sql`: `explorer_unlocks`, `cell_stage_saves`, `celldesigner_loadouts.remix_count`.
+
+See [`diagrams/schema-erd-0011-0014.svg`](diagrams/schema-erd-0011-0014.svg) and [`diagrams/system-architecture.svg`](diagrams/system-architecture.svg).
 
 ---
 

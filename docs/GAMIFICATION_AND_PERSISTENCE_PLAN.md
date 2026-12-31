@@ -1,8 +1,10 @@
 # Zook Astro — Gamification & Save-Progress Master Architecture Plan
 
-> **Status:** Planning Complete · Ready for Phase 1A Implementation  
+> **Status:** Implemented & Verified (Phases 1A–1D) · Branch: `feat/gamification-persistence` (PR #3)  
 > **Baseline Commit:** `main @ e5a18f2` (post PR #2 Google OAuth / Firebase Sign-In)  
 > **Target Stack:** Go 1.24 (`backend-go/`) · PostgreSQL 16 + `FORCE ROW LEVEL SECURITY` (`zook_app`) · React 19 + TanStack Query + WebGPU (`frontend/`)
+
+![Zook Astro Gamification and Save-Progress Loop](diagrams/gamification-loop.svg)
 
 This document defines the unified single-player and multiplayer save-progress, discovery, gamification, fog-of-war, and economy roadmap across all five Zook Astro modules: **Galaxy**, **Sector & Empires**, **Star System**, **Planetary Surface & Xenobiology**, and **Cell Designer**.
 
@@ -32,13 +34,13 @@ Every decision below was locked in through design review to give Zook Astro cohe
 3. **Zero-Trust PostgreSQL 16 RLS:** Every new table must enable `ENABLE ROW LEVEL SECURITY` + `FORCE ROW LEVEL SECURITY` with explicit grants to least-privilege role `zook_app` (`NOBYPASSRLS`) and zero `USING (true)` policies.
 4. **Modular `<= 500`-Line Files:** Extract cohesive vertical Go packages and focused React hooks/panels rather than growing existing large components.
 
-### Codebase Audit Gaps to Close
-1. **`empire_planet_claims` CHECK Constraint Drift:** `backend-go/migrations/0006_empires_celldesigner.sql` currently restricts `designation` to `Capital`, `Colony`, `Mining`, `Mining Outpost`, `Research`, `Research Station`, `Fortress`, `Ecumenopolis`, `Industrial Hub`, and `Agri-World`. It is **missing** `'Tourism Station'`, `'Trade Station'`, and `'Energy Station'`, even though `backend-go/internal/modules/empires/types.go` already accepts Tourism/Trade stations.
-2. **`stargen_system_overrides` Uniqueness Scope:** `0008_stargen_overrides.sql` uses `UNIQUE (owner_user_id, system_key)`, which collides when the same user has the same system key across multiple Solo Cloud Saves or shares system edits in a Multiplayer Lobby. Add a galaxy-scoped partial unique index on `(galaxy_id, system_key) WHERE galaxy_id <> ''`.
-3. **Unwired Surface Discovery Tables:** `0009_surface_discoveries.sql` (`surface_survey_bookmarks`, `surface_colony_cityscapes`, `xenobiology_discoveries`) and `surfaceApi.ts` CRUD methods already exist on the backend, but have **no frontend UI wiring** yet.
-4. **Disconnected `LobbySwitcher` Context:** `LobbySwitcher.tsx` saves workspace state only to `AppShell` `localStorage` (`zk:workspace`). It must propagate the active `galaxyId` / `campaignMode` / `saveStatus` context into `GalaxyGenApp`, `SectorHexApp`, `RealisticStarGenApp`, `PlanetarySurfaceApp`, and `CellDesignerApp`.
-5. **Over-Permissive Galaxy-Member Reads for Strict 4X:** `0006_empires_celldesigner.sql` `SELECT` policies currently permit any authenticated user setting `app.current_galaxy_id` to read all empires and claims in that galaxy. Competitive Fog-of-War requires **server-side redaction** inside Go read handlers and fog-aware filtering inside `internal/modules/realtime/hub.go`.
-6. **Client-Side Economy Math:** `frontend/src/core/economy/colonyEconomy.ts` currently computes habitability/production/upkeep on the client. Phase 1C ports this logic into `backend-go/internal/engines/economy` (maintaining golden parity with existing Vitest tests) as the single authoritative source for treasuries and turn ticks.
+### Codebase Audit Gaps — All Resolved (Phases 1A–1D)
+1. ✅ **`empire_planet_claims` CHECK Constraint Drift:** Resolved in `0011_campaign_saves_and_designations.sql` and `backend-go/internal/modules/empires/types.go` (`ValidDesignations` now includes `'Tourism Station'`, `'Trade Station'`, and `'Energy Station'`).
+2. ✅ **`stargen_system_overrides` Uniqueness Scope:** Resolved in `0011_campaign_saves_and_designations.sql` with partial unique indexes `ux_stargen_overrides_owner_standalone` (`WHERE galaxy_id = ''`) and `ux_stargen_overrides_galaxy_system` (`WHERE galaxy_id <> ''`), plus galaxy-scoped lookups in `internal/modules/stargen/`.
+3. ✅ **Unwired Surface Discovery Tables:** Resolved in Phase 1B via `frontend/src/components/stargen/surface/field/` (`useSurfacePersistence.ts`, `SurfaceFieldScanner.tsx`, `SurfaceBookmarksDrawer.tsx`, `SurfaceDiscoveryLog.tsx`, `SurfaceFieldOverlay.tsx`) wiring bookmarks, colony outposts, xenobiology discoveries, and surface pose resume.
+4. ✅ **Disconnected `LobbySwitcher` Context:** Resolved in Phase 1A via `frontend/src/core/campaign/CampaignContext.tsx` propagating `activeGalaxy`, `galaxyId`, `campaignStage`, `stardate`, `turnConfig`, `resumeState`, and `syncStatus` across all five modules (`GalaxyGenApp`, `SectorHexApp`, `RealisticStarGenApp`, `PlanetarySurfaceApp`, `CellDesignerApp`).
+5. ✅ **Over-Permissive Galaxy-Member Reads for Strict 4X:** Resolved in Phase 1B via `contracts.FogResolver`, Go server-side redaction across `empires`, `sectors`, `stargen`, and `progression/exploration`, plus fog-filtered live fan-out and SSE/WS `Last-Event-ID` replay inside `internal/modules/realtime/hub.go`.
+6. ✅ **Client-Side Economy Math:** Resolved in Phase 1C by porting `colonyEconomy.ts` / `habitability.ts` into pure Go `backend-go/internal/engines/economy/` with TS-generated `fixtures/economy_golden.json` parity verification and server-side prospecting multipliers.
 
 ---
 
@@ -54,7 +56,9 @@ Every decision below was locked in through design review to give Zook Astro cohe
 
 ---
 
-## 4. PostgreSQL 16 Schema Roadmap (`migrations/0011`–`0014`)
+## 4. PostgreSQL 16 Schema (`migrations/0011`–`0014`)
+
+![PostgreSQL 16 Schema ERD for Migrations 0011-0014](diagrams/schema-erd-0011-0014.svg)
 
 All four migrations follow Zook Astro's `FORCE ROW LEVEL SECURITY` invariants (`zook_app` role, zero `USING (true)` policies, idempotent `IF NOT EXISTS` DDL). Note: `0010_ensure_zook_app_grants.sql` already establishes default privileges; each new migration also adds explicit `GRANT` statements for clarity.
 
@@ -170,6 +174,8 @@ All four migrations follow Zook Astro's `FORCE ROW LEVEL SECURITY` invariants (`
 
 ## 5. Competitive Fog-of-War, Realtime Filtering & Solo→Multiplayer Promotion
 
+![Competitive Fog-of-War and PostgreSQL 16 FORCE RLS Pipeline](diagrams/fog-and-rls-flow.svg)
+
 ### Server-Side Fog Redaction Contract
 In any galaxy where `ruleset_json.fogOfWar` is `true` (default for Space Stage multiplayer lobbies):
 1. **Unscouted (`uncharted`) sectors/systems:** Go read handlers omit rival `empire_system_claims`, `empire_planet_claims`, colony designations, population, economy totals, and `first_discovered_by_user_id`. Clients receive only procedural base seeds plus `{ visibility: 'fogged' }`.
@@ -257,8 +263,15 @@ Endpoint: `POST /api/galaxies/{id}/promote-lobby`
 
 ---
 
-## 7. Verification Strategy Across Every Phase
-- **Backend:** `cd backend-go && go vet ./... && go test -race -count=1 ./...` covering both `MemoryStore` and `PGStore`, plus explicit **cross-tenant RLS isolation** and **fog-of-war redaction** tests (verifying rival unscouted data never leaks over REST or WebSocket/SSE).
-- **Economy Golden Parity (Phase 1C):** Shared fixture assertions proving `backend-go/internal/engines/economy` matches `frontend/src/core/economy/colonyEconomy.ts` outputs within float tolerances.
-- **Frontend:** `cd frontend && npm run typecheck && npm test && npm run build` with unit tests for `CampaignContext`, `progressionApi`, and economy/turn adapters.
-- **Live Browser QA:** Rebuild local Docker stack (`docker compose up -d --build backend frontend`) and test real single-player save + reload, two-account multiplayer lobby fog-of-war, First-Discoverer race attribution, surface prospecting → colony multiplier propagation, and Cell Stage planet launch.
+## 7. Verification Results (Phases 1A–1D on `feat/gamification-persistence`)
+
+- **Backend (`backend-go`):** `go vet ./...` clean; `go test -race -count=1 ./...` — **35/35 packages PASS** (including concurrent 24-goroutine atomic First-Discoverer race test, fog-leakage tests across REST + SSE `Last-Event-ID` replay, unlock idempotency, showcase/remix attribution, and cross-tenant isolation).
+- **Economy Golden Parity (`backend-go/internal/engines/economy`):** `fixtures/economy_golden.json` generated directly from TypeScript `colonyEconomy.ts` / `habitability.ts` — **19 habitability cases, 17 colonies (all 9 roles, 5 biologies, water & ammonia solvents, ring mining, trade synergy), and 2 system rollups** match within `< 1e-4` (`round2` exact).
+- **Frontend (`frontend`):** `npm run typecheck` — **0 errors**; `npm test` — **33/33 files, 181/181 tests PASS**; `npm run build` — production Vite bundle green.
+- **PostgreSQL 16 & Live Docker (`http://zook.localhost:18180`):** Rebuilt `backend` and `frontend` containers; `/api/health` returned `status: "ok"`, `currentUser: "zook_app"`, `roleBypassRls: false`. Migrations `0011`–`0014` applied cleanly and all **11 new tables** verified `relrowsecurity = true` and `relforcerowsecurity = true`.
+- **Live API E2E (8/8 PASS):** Sandbox import, named checkpoints + rollback re-advance (`461206d`), `keep_empire` / `fresh_start` lobby promotion & join, surface scan/prospecting/unlocks/CRUD, 2-account fog-of-war + First-Discoverer `2×`/`1×` race + Star Chart Trade reveal, Stardate advance + volcano prospecting bonus, planet-seeded Cell Stage save + showcase + remix, and zero email/PII leakage.
+- **Live Browser QA (7/7 Journeys Verified):** Verified interactively across fresh accounts on `http://zook.localhost:18180`, with Wave 4 QA fixes (`546fc9a`) re-verified PASS (`1/6` real member count, `EmpireTreasuryBar` + Stardate auto/manual yield accrual `2200 → 2201`, immediate Codex refresh without reload + unclipped 7-tab strip + drawer below `Beacons`/`Log` pills, surface planet + coordinate resume across reload, and clean account switch with zero `404`s).
+
+### Known Non-Blocking Follow-Ups
+- `campaign_checkpoints.snapshot_json` clamps `last_tick_stardate` on rollback without yet snapshotting pre-tick `empire_treasuries` resource balances.
+- Minor stage HUD layout polish opportunities remain (Home overlay stacking from Sector, minor toast/camera-hint overlap, small left padding nudge on `SurfaceBookmarksDrawer`, and trimming `galaxies/pg_store.go` from 504 lines back under 500).

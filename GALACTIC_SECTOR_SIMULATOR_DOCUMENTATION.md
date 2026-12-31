@@ -1,6 +1,8 @@
 # Galactic Sector Star System Evolution Simulator
 ## Complete Technical Specification, Architecture & Mathematical Physics Reference
 
+> **Legacy Mathematical Reference:** This document preserves the original single-file astrophysical derivations and equations. For the current full-stack Zook Astro architecture (React 19 + WebGPU, Go 1.24 backend, PostgreSQL 16 `FORCE RLS`, and Phases 1A–1D gamification/persistence), see [`README.md`](README.md) and [`docs/`](docs/GAMIFICATION_AND_PERSISTENCE_PLAN.md).
+
 ---
 
 ## Categorized Table of Contents

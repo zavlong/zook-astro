@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 600" width="1200" height="600" role="img" aria-labelledby="title desc">
+  <title id="title">Competitive Fog-of-War and PostgreSQL 16 FORCE RLS Pipeline</title>
+  <desc id="desc">Two-layer security model combining PostgreSQL 16 FORCE ROW LEVEL SECURITY under zook_app with Go server-side Competitive Fog-of-War redaction and realtime hub filtering across fogged, explored, and live visibility tiers.</desc>
+  <defs>
+    <style>
+      .display { font-family: 'Space Grotesk', 'Segoe UI', system-ui, sans-serif; font-weight: 700; letter-spacing: 0.08em; }
+      .sans { font-family: 'Plus Jakarta Sans', 'Segoe UI', system-ui, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; }
+    </style>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#182740" stroke-width="0.7" opacity="0.5"/>
+    </pattern>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#03060d"/>
+      <stop offset="50%" stop-color="#060c18"/>
+      <stop offset="100%" stop-color="#03060d"/>
+    </linearGradient>
+    <linearGradient id="glowAmber" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#f5b84c" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#f5b84c" stop-opacity="0.75"/>
+      <stop offset="100%" stop-color="#f5b84c" stop-opacity="0"/>
+    </linearGradient>
+    <marker id="aCyan" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#58c4ff"/>
+    </marker>
+    <marker id="aAmber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#f5b84c"/>
+    </marker>
+    <marker id="aOk" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1 L 9 5 L 1 9 z" fill="#4fd6a2"/>
+    </marker>
+  </defs>
+
+  <rect width="1200" height="600" fill="url(#bg)"/>
+  <rect width="1200" height="600" fill="url(#grid)"/>
+
+  <!-- Header -->
+  <g transform="translate(40, 34)">
+    <text class="mono" x="0" y="0" font-size="10.5" fill="#4fd6a2" letter-spacing="0.2em">SECURITY &amp; MULTIPLAYER PRIVACY</text>
+    <text class="display" x="0" y="28" font-size="22" fill="#eaf1fb">COMPETITIVE FOG-OF-WAR &amp; FORCE RLS PIPELINE</text>
+    <text class="sans" x="0" y="48" font-size="12.5" fill="#a2b2c8">Zero-trust PostgreSQL 16 isolation paired with server-side REST and WebSocket/SSE fog redaction</text>
+    <line x1="0" y1="62" x2="1120" y2="62" stroke="url(#glowAmber)" stroke-width="1"/>
+  </g>
+
+  <!-- Layer 1: PostgreSQL FORCE RLS -->
+  <g transform="translate(40, 126)">
+    <rect width="530" height="196" rx="10" fill="#080d17" stroke="#4fd6a2" stroke-opacity="0.55" stroke-width="1.3"/>
+    <text class="mono" x="20" y="26" font-size="10" fill="#4fd6a2" letter-spacing="0.16em">LAYER 01 · DATABASE TENANT ISOLATION</text>
+    <text class="display" x="20" y="48" font-size="14.5" fill="#eaf1fb">PostgreSQL 16 · ENABLE + FORCE ROW LEVEL SECURITY</text>
+
+    <rect x="20" y="64" width="236" height="54" rx="6" fill="#0d1421" stroke="#20324f"/>
+    <text class="mono" x="32" y="84" font-size="9.5" fill="#4fd6a2">TRANSACTION-LOCAL GUCs</text>
+    <text class="mono" x="32" y="102" font-size="9.2" fill="#eaf1fb">app.current_user_id / org_id / galaxy_id</text>
+
+    <rect x="272" y="64" width="238" height="54" rx="6" fill="#0d1421" stroke="#20324f"/>
+    <text class="mono" x="284" y="84" font-size="9.5" fill="#f5b84c">RUNTIME ROLE INVARIANT</text>
+    <text class="mono" x="284" y="102" font-size="9.5" fill="#eaf1fb">zook_app · NOBYPASSRLS · 0 USING(true)</text>
+
+    <rect x="20" y="130" width="490" height="48" rx="6" fill="#0a1322" stroke="#58c4ff" stroke-opacity="0.35"/>
+    <text class="mono" x="32" y="150" font-size="9.5" fill="#58c4ff">NON-PII SECURITY DEFINER PROJECTIONS (REVOKE PUBLIC → GRANT zook_app)</text>
+    <text class="mono" x="32" y="167" font-size="9.5" fill="#a2b2c8">user_display_name(UUID) · list_explorer_leaderboard(INT) · is_galaxy_fog_enabled(TEXT)  —  NO emails</text>
+  </g>
+
+  <!-- Layer 2: Go Server-Side Fog Resolver -->
+  <g transform="translate(610, 126)">
+    <rect width="550" height="196" rx="10" fill="#080d17" stroke="#58c4ff" stroke-opacity="0.6" stroke-width="1.3"/>
+    <text class="mono" x="20" y="26" font-size="10" fill="#58c4ff" letter-spacing="0.16em">LAYER 02 · GO COMPETITIVE FOG RESOLVER</text>
+    <text class="display" x="20" y="48" font-size="14.5" fill="#eaf1fb">contracts.FogResolver → REST &amp; Realtime Hub</text>
+
+    <rect x="20" y="64" width="120" height="54" rx="6" fill="#0d1421" stroke="#20324f"/>
+    <text class="mono" x="80" y="87" font-size="10.5" fill="#eaf1fb" text-anchor="middle">empires</text>
+    <text class="sans" x="80" y="104" font-size="9.2" fill="#66778f" text-anchor="middle">Redact claims</text>
+
+    <rect x="150" y="64" width="120" height="54" rx="6" fill="#0d1421" stroke="#20324f"/>
+    <text class="mono" x="210" y="87" font-size="10.5" fill="#eaf1fb" text-anchor="middle">sectors</text>
+    <text class="sans" x="210" y="104" font-size="9.2" fill="#66778f" text-anchor="middle">Filter deltas</text>
+
+    <rect x="280" y="64" width="120" height="54" rx="6" fill="#0d1421" stroke="#20324f"/>
+    <text class="mono" x="340" y="87" font-size="10.5" fill="#eaf1fb" text-anchor="middle">stargen</text>
+    <text class="sans" x="340" y="104" font-size="9.2" fill="#66778f" text-anchor="middle">Fogged stub</text>
+
+    <rect x="410" y="64" width="120" height="54" rx="6" fill="#0d1421" stroke="#20324f"/>
+    <text class="mono" x="470" y="87" font-size="10.5" fill="#eaf1fb" text-anchor="middle">exploration</text>
+    <text class="sans" x="470" y="104" font-size="9.2" fill="#66778f" text-anchor="middle">Gate 1st Disc.</text>
+
+    <rect x="20" y="130" width="510" height="48" rx="6" fill="#0a1322" stroke="#f5b84c" stroke-opacity="0.45"/>
+    <text class="mono" x="32" y="150" font-size="9.5" fill="#f5b84c">realtime/hub.go · FOG-AWARE FAN-OUT &amp; REPLAY FILTER</text>
+    <text class="sans" x="32" y="167" font-size="10.5" fill="#a2b2c8">Filters live galaxy broadcasts &amp; SSE/WS Last-Event-ID replay per recipient's visible set</text>
+  </g>
+
+  <line x1="570" y1="224" x2="608" y2="224" stroke="#4fd6a2" stroke-width="2" marker-end="url(#aOk)"/>
+
+  <!-- 3 Visibility Tiers -->
+  <g transform="translate(40, 366)">
+    <text class="mono" x="0" y="-10" font-size="10" fill="#a2b2c8" letter-spacing="0.16em">SERVER-ENFORCED VISIBILITY TIERS (ruleset_json.fogOfWar = true)</text>
+
+    <!-- Tier 1: Fogged -->
+    <rect x="0" y="4" width="352" height="156" rx="10" fill="#080d17" stroke="#ff5d6e" stroke-opacity="0.5" stroke-width="1.2"/>
+    <rect x="18" y="20" width="84" height="20" rx="4" fill="#ff5d6e" fill-opacity="0.14" stroke="#ff5d6e" stroke-opacity="0.55"/>
+    <text class="mono" x="60" y="34" font-size="9.5" fill="#ff5d6e" text-anchor="middle">FOGGED</text>
+    <text class="display" x="18" y="64" font-size="14" fill="#eaf1fb">Unscouted Space</text>
+    <text class="sans" x="18" y="86" font-size="11" fill="#a2b2c8">• Procedural base seed only</text>
+    <text class="sans" x="18" y="105" font-size="11" fill="#a2b2c8">• Rival claims &amp; homeworlds omitted</text>
+    <text class="sans" x="18" y="124" font-size="11" fill="#a2b2c8">• First-Discoverer credit withheld</text>
+    <text class="sans" x="18" y="143" font-size="11" fill="#a2b2c8">• WS/SSE events dropped for client</text>
+
+    <!-- Tier 2: Explored / Star Charts -->
+    <rect x="384" y="4" width="352" height="156" rx="10" fill="#080d17" stroke="#f5b84c" stroke-opacity="0.55" stroke-width="1.2"/>
+    <rect x="402" y="20" width="136" height="20" rx="4" fill="#f5b84c" fill-opacity="0.14" stroke="#f5b84c" stroke-opacity="0.6"/>
+    <text class="mono" x="470" y="34" font-size="9.5" fill="#f5b84c" text-anchor="middle">EXPLORED / CHARTS</text>
+    <text class="display" x="402" y="64" font-size="14" fill="#eaf1fb">Scouted or Star Chart Trade</text>
+    <text class="sans" x="402" y="86" font-size="11" fill="#a2b2c8">• Own scan OR share_star_charts = true</text>
+    <text class="sans" x="402" y="105" font-size="11" fill="#a2b2c8">• Body telemetry &amp; surface features</text>
+    <text class="sans" x="402" y="124" font-size="11" fill="#a2b2c8">• Reveals First-Discoverer name &amp; date</text>
+    <text class="sans" x="402" y="143" font-size="11" fill="#a2b2c8">• Last-known rival colony snapshot</text>
+
+    <!-- Tier 3: Live Sensors / Federation -->
+    <rect x="768" y="4" width="352" height="156" rx="10" fill="#080d17" stroke="#58c4ff" stroke-opacity="0.6" stroke-width="1.3"/>
+    <rect x="786" y="20" width="144" height="20" rx="4" fill="#58c4ff" fill-opacity="0.14" stroke="#58c4ff" stroke-opacity="0.6"/>
+    <text class="mono" x="858" y="34" font-size="9.5" fill="#58c4ff" text-anchor="middle">LIVE / SENSORS</text>
+    <text class="display" x="786" y="64" font-size="14" fill="#eaf1fb">Own Empire, Sensors, Federation</text>
+    <text class="sans" x="786" y="86" font-size="11" fill="#a2b2c8">• Own claims OR share_sensors = true</text>
+    <text class="sans" x="786" y="105" font-size="11" fill="#a2b2c8">• Auto-enabled on active Federation</text>
+    <text class="sans" x="786" y="124" font-size="11" fill="#a2b2c8">• Live designations, pop &amp; economy</text>
+    <text class="sans" x="786" y="143" font-size="11" fill="#a2b2c8">• Full realtime WS/SSE event stream</text>
+
+    <!-- Progression arrows between tiers -->
+    <line x1="352" y1="82" x2="382" y2="82" stroke="#f5b84c" stroke-width="1.8" marker-end="url(#aAmber)"/>
+    <line x1="736" y1="82" x2="766" y2="82" stroke="#58c4ff" stroke-width="1.8" marker-end="url(#aCyan)"/>
+  </g>
+
+  <!-- Vertical drop lines from Fog Resolver -->
+  <path d="M 885 322 L 885 344 L 216 344 L 216 368" fill="none" stroke="#ff5d6e" stroke-width="1.2" stroke-dasharray="4 3" opacity="0.65"/>
+  <path d="M 885 322 L 885 344 L 600 344 L 600 368" fill="none" stroke="#f5b84c" stroke-width="1.2" stroke-dasharray="4 3" opacity="0.7"/>
+  <path d="M 885 322 L 885 344 L 984 344 L 984 368" fill="none" stroke="#58c4ff" stroke-width="1.2" stroke-dasharray="4 3" opacity="0.75"/>
+
+  <!-- Footer -->
+  <g transform="translate(40, 558)">
+    <line x1="0" y1="0" x2="1120" y2="0" stroke="#182740" stroke-width="1"/>
+    <text class="mono" x="0" y="21" font-size="9.5" fill="#a2b2c8">War Lock: declaring <tspan fill="#ff5d6e">war</tspan> or <tspan fill="#ff5d6e">rival</tspan> clears share_star_charts &amp; share_sensors automatically</text>
+    <text class="mono" x="1120" y="21" font-size="9.5" fill="#66778f" text-anchor="end">Verified: -race fog tests + live 2-account API E2E</text>
+  </g>
+</svg>
