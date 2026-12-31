@@ -8,6 +8,7 @@ import type { PlanetarySurfaceTarget } from './components/surface/PlanetarySurfa
 import { GenerationLoadingOverlay } from './components/ui/GenerationLoadingOverlay';
 import { AppErrorBoundary, lazyWithRetry, tryRecoverFromChunkError } from './components/ui/AppErrorBoundary';
 import { AppShell } from './components/shell/AppShell';
+import { CampaignProvider } from './core/campaign';
 import { usePathname, isAdminPath } from './hooks/usePathname';
 
 function runViewTransition(cb: () => void): void {
@@ -264,72 +265,74 @@ export const App: React.FC = () => {
   }
 
   return (
-    <AppShell
-      activeApp={activeApp}
-      onNavigate={handleNavigate}
-      showUI={showUI}
-      onShowUIChange={setShowUI}
-      onOpenAdmin={() => navigatePath('/admin')}
-    >
-      <AppErrorBoundary key={activeApp} onReturnHome={() => setActiveApp('home')}>
-        <Suspense fallback={loadingFallback}>
-          {activeApp === 'home' ? (
-            <main className={VIEW}>
-              <ShowcaseHome onSelectApp={handleNavigate} />
-            </main>
-          ) : activeApp === 'galaxy-gen' ? (
-            <main className={VIEW}>
-              <GalaxyGenApp
-                onSelectSector={handleSelectGalaxySector}
-                onOpenAsSector={handleOpenSectorConfig}
-                onLaunchStarGen={handleLaunchStarGenFromGalaxy}
-                galaxyMode={galaxyMode}
-                onChangeGalaxyMode={setGalaxyMode}
-                onGoHome={() => setActiveApp('home')}
-                initialSelectedCoord={lastGalaxySector?.coord}
-                returnTransition={returnToGalaxyTransition}
-                showUI={showUI}
-              />
-            </main>
-          ) : activeApp === 'sector-hex' ? (
-            <main className={VIEW}>
-              <SectorHexApp
-                initialConfig={sectorInitialConfig}
-                initialAdjacentGalaxySectors={sectorInitialNeighbors}
-                initialSelectedCoord={lastSectorSystemCoord}
-                returnTransition={returnToSectorTransition}
-                onBackToGalaxy={handleBackToGalaxy}
-                onLaunchStarGen={handleLaunchStarGenFromSector}
-                showUI={showUI}
-              />
-            </main>
-          ) : activeApp === 'stargen-lab' || activeApp === 'surface-gen' ? (
-            <main className={VIEW}>
-              <div
-                className={`spa-view-cached ${activeApp === 'stargen-lab' ? '' : 'spa-view-inactive'}`}
-                aria-hidden={activeApp !== 'stargen-lab'}
-              >
-                <RealisticStarGenApp
-                  initialParams={starGenInitialParams}
-                  onBackToSectorHex={handleBackFromStarGen}
+    <CampaignProvider>
+      <AppShell
+        activeApp={activeApp}
+        onNavigate={handleNavigate}
+        showUI={showUI}
+        onShowUIChange={setShowUI}
+        onOpenAdmin={() => navigatePath('/admin')}
+      >
+        <AppErrorBoundary key={activeApp} onReturnHome={() => setActiveApp('home')}>
+          <Suspense fallback={loadingFallback}>
+            {activeApp === 'home' ? (
+              <main className={VIEW}>
+                <ShowcaseHome onSelectApp={handleNavigate} />
+              </main>
+            ) : activeApp === 'galaxy-gen' ? (
+              <main className={VIEW}>
+                <GalaxyGenApp
+                  onSelectSector={handleSelectGalaxySector}
+                  onOpenAsSector={handleOpenSectorConfig}
+                  onLaunchStarGen={handleLaunchStarGenFromGalaxy}
+                  galaxyMode={galaxyMode}
+                  onChangeGalaxyMode={setGalaxyMode}
+                  onGoHome={() => setActiveApp('home')}
+                  initialSelectedCoord={lastGalaxySector?.coord}
+                  returnTransition={returnToGalaxyTransition}
                   showUI={showUI}
-                  onOpenSurfaceGen={handleLaunchSurfaceGen}
-                  isActive={activeApp === 'stargen-lab'}
                 />
-              </div>
-              {activeApp === 'surface-gen' && (
-                <div className="absolute inset-0 overflow-hidden">
-                  <PlanetarySurfaceApp initialTarget={surfaceInitialTarget} onBackToStarGen={handleBackToStarGen} />
+              </main>
+            ) : activeApp === 'sector-hex' ? (
+              <main className={VIEW}>
+                <SectorHexApp
+                  initialConfig={sectorInitialConfig}
+                  initialAdjacentGalaxySectors={sectorInitialNeighbors}
+                  initialSelectedCoord={lastSectorSystemCoord}
+                  returnTransition={returnToSectorTransition}
+                  onBackToGalaxy={handleBackToGalaxy}
+                  onLaunchStarGen={handleLaunchStarGenFromSector}
+                  showUI={showUI}
+                />
+              </main>
+            ) : activeApp === 'stargen-lab' || activeApp === 'surface-gen' ? (
+              <main className={VIEW}>
+                <div
+                  className={`spa-view-cached ${activeApp === 'stargen-lab' ? '' : 'spa-view-inactive'}`}
+                  aria-hidden={activeApp !== 'stargen-lab'}
+                >
+                  <RealisticStarGenApp
+                    initialParams={starGenInitialParams}
+                    onBackToSectorHex={handleBackFromStarGen}
+                    showUI={showUI}
+                    onOpenSurfaceGen={handleLaunchSurfaceGen}
+                    isActive={activeApp === 'stargen-lab'}
+                  />
                 </div>
-              )}
-            </main>
-          ) : (
-            <main className={VIEW}>
-              <CellDesignerApp onGoHome={() => setActiveApp('home')} />
-            </main>
-          )}
-        </Suspense>
-      </AppErrorBoundary>
-    </AppShell>
+                {activeApp === 'surface-gen' && (
+                  <div className="absolute inset-0 overflow-hidden">
+                    <PlanetarySurfaceApp initialTarget={surfaceInitialTarget} onBackToStarGen={handleBackToStarGen} />
+                  </div>
+                )}
+              </main>
+            ) : (
+              <main className={VIEW}>
+                <CellDesignerApp onGoHome={() => setActiveApp('home')} />
+              </main>
+            )}
+          </Suspense>
+        </AppErrorBoundary>
+      </AppShell>
+    </CampaignProvider>
   );
 };

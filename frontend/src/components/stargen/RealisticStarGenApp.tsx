@@ -15,6 +15,7 @@ import { SystemJsonManagerModal } from './modals/SystemJsonManagerModal';
 import { StarGenHeaderControls } from './panels/StarGenHeaderControls';
 import { StarGenParamsDrawer } from './panels/StarGenParamsDrawer';
 import { useStarGenSystemState } from './useStarGenSystemState';
+import { useStarGenCampaignSync } from './useStarGenCampaignSync';
 import { SystemOrrery3DView } from './views/SystemOrrery3DView';
 import { SystemOrreryView } from './views/SystemOrreryView';
 import { SystemSchematicView } from './views/SystemSchematicView';
@@ -72,6 +73,15 @@ export const RealisticStarGenApp: React.FC<RealisticStarGenAppProps> = ({
     isActive,
     onBackToSectorHex,
     onOpenSurfaceGen,
+  });
+  useStarGenCampaignSync({
+    systemResult: s.systemResult,
+    systemKey: s.currentSysId,
+    sysMass: s.sysMass,
+    age: s.age,
+    feh: s.feh,
+    forcedMult: s.forcedMult,
+    isActive,
   });
 
   const openPreProgramDrawer = () => {

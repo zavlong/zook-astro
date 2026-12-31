@@ -23,6 +23,7 @@ import { GalaxyExportModalWrapper } from './GalaxyExportModalWrapper';
 import { useGalaxyState } from './useGalaxyState';
 import { useGalaxyCamera2D } from './useGalaxyCamera2D';
 import { useGalaxyActions } from './useGalaxyActions';
+import { useGalaxyCampaignSync } from './useGalaxyCampaignSync';
 
 interface GalaxyGenAppProps {
   onSelectSector: (sector: GalaxySectorHex, adjacentSectors?: GalaxySectorHex[]) => void;
@@ -59,6 +60,12 @@ export const GalaxyGenApp: React.FC<GalaxyGenAppProps> = ({
   );
 
   const state = useGalaxyState({ initialConfig, initialSelectedCoord, galaxyMode, onLaunchStarGen });
+  useGalaxyCampaignSync({
+    config: state.config,
+    galaxyMode,
+    selectedSector: state.selectedSector,
+    customSectorNames: state.customSectorNames,
+  });
 
   const [showConfigModal, setShowConfigModal] = useState<boolean>(false);
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(true);

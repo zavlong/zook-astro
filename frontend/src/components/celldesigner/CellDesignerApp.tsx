@@ -45,6 +45,7 @@ import { BuilderToolMode } from './CustomMoleculePanel';
 import { MolecularViewer3D } from './MolecularViewer3D';
 import { OrganelleEvolutionPanel } from './OrganelleEvolutionPanel';
 import { useCellKeyboard } from './useCellKeyboard';
+import { useOptionalCampaign, useSandboxSnapshotCollector } from '../../core/campaign';
 
 interface CellDesignerAppProps {
   onGoHome: () => void;
@@ -52,6 +53,9 @@ interface CellDesignerAppProps {
 }
 
 export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ showUI = true }) => {
+  const campaign = useOptionalCampaign();
+  const activeGalaxyId = campaign?.galaxyId ?? null;
+  const activeCampaignStage = campaign?.campaignStage ?? 'cell';
   const worldRef = useRef<CellWorldState>(createInitialWorld());
   const inputRef = useRef<PlayerInputState>({
     moveX: 0,
@@ -83,6 +87,28 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ showUI = true 
     () => worldRef.current.player.organelles.map((o) => ({ ...o }))
   );
   const [hasPendingEvolution, setHasPendingEvolution] = useState(false);
+
+  const collectCellSlice = useCallback(
+    () => ({
+      molecules: draftConfig.moleculeLibrary
+        .filter((m) => m?.name && Array.isArray(m.atoms) && m.atoms.length > 0)
+        .map((m) => ({ name: m.name, role: m.role || 'nucleobase', atoms: m.atoms, bonds: m.bonds })),
+      loadouts: [
+        {
+          name: `Gen ${worldRef.current.player.generation} (${draftConfig.solvent})`,
+          solvent: draftConfig.solvent,
+          config: draftConfig as unknown as Record<string, unknown>,
+          organelles: draftOrganelles,
+        },
+      ],
+    }),
+    [draftConfig, draftOrganelles]
+  );
+  useSandboxSnapshotCollector(campaign?.snapshotRegistry, 'celldesigner', collectCellSlice);
+
+  useEffect(() => {
+    campaign?.syncResumeState({ lastScale: 'cell' });
+  }, [campaign?.galaxyId, campaign?.isLocalSandbox]);
 
   useEffect(() => {
     let cancelled = false;
@@ -314,7 +340,11 @@ export const CellDesignerApp: React.FC<CellDesignerAppProps> = ({ showUI = true 
   );
 
   return (
-    <div className="relative w-full h-full bg-canvas text-ink overflow-hidden select-none">
+    <div
+      className="relative w-full h-full bg-canvas text-ink overflow-hidden select-none"
+      data-galaxy-id={activeGalaxyId ?? undefined}
+      data-campaign-stage={activeCampaignStage}
+    >
       <div className="absolute inset-0" data-tour="cell-canvas">
         {centerView === '3d-mol' ? (
           <MolecularViewer3D

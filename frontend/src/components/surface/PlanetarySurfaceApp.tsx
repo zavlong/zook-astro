@@ -9,6 +9,7 @@ import { stargenApi } from '../../core/api/stargenApi';
 import type { RealisticMoon, RealisticStarNode } from '../../types/astrophysics';
 import type { AlienPhenotypeId, ColonyDesignation } from '../../core/data/empireData';
 import { registerHelpTour } from '../../core/help';
+import { useOptionalCampaign } from '../../core/campaign';
 import { PlanetarySurfaceExplorer } from '../stargen/surface/PlanetarySurfaceExplorer';
 import { EmptyState, GenerationLoadingOverlay, type SelectOption } from '../ui';
 
@@ -70,10 +71,21 @@ export const PlanetarySurfaceApp: React.FC<PlanetarySurfaceAppProps> = ({
   initialTarget,
   showUI = true,
 }) => {
+  const campaign = useOptionalCampaign();
+  const activeGalaxyId = campaign?.galaxyId ?? null;
   const [currentTarget, setCurrentTarget] = useState<PlanetarySurfaceTarget | null>(
     initialTarget ?? null
   );
   const [isLoadingWorld, setIsLoadingWorld] = useState<boolean>(!initialTarget);
+
+  useEffect(() => {
+    if (!campaign || !currentTarget) return;
+    const planetKey = currentTarget.moon?.name || currentTarget.planet.planetClass;
+    campaign.syncResumeState({
+      lastScale: 'surface',
+      lastPlanetKey: planetKey,
+    });
+  }, [campaign?.galaxyId, campaign?.isLocalSandbox, currentTarget?.planet, currentTarget?.moon]);
 
   useEffect(() => {
     if (initialTarget) {
@@ -229,7 +241,7 @@ export const PlanetarySurfaceApp: React.FC<PlanetarySurfaceAppProps> = ({
   }
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-canvas">
+    <div className="relative w-full h-full overflow-hidden bg-canvas" data-galaxy-id={activeGalaxyId ?? undefined}>
       <PlanetarySurfaceExplorer
         planet={currentTarget.planet}
         moon={currentTarget.moon}
