@@ -10,7 +10,7 @@ export * from './architectApi';
 export * from './cellDesignerApi';
 export * from './aiMediaApi';
 export * from './progressionApi';
-export * from './unlocksApi';
+export { unlocksApi, type UnlockRuleDef, type UnlocksResponse } from './unlocksApi';
 export * from './realtimeClient';
 export * from './ticketsApi';
 export { adminApi } from './adminApi';
