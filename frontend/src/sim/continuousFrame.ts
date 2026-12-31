@@ -11,6 +11,11 @@ import type { CollisionEvent } from './collision';
 
 export type ContinuousShipPhase = 'burn' | 'coast' | 'brake' | 'orbit';
 
+export interface ContinuousTrailPoint {
+  xAU: number;
+  zAU: number;
+}
+
 export interface ContinuousBodyState {
   id: string;
   xAU: number;
@@ -35,6 +40,7 @@ export interface ContinuousShipState {
   flipped: boolean;
   targetSpaceXAU?: number;
   targetSpaceZAU?: number;
+  trailAU?: ContinuousTrailPoint[];
 }
 
 export interface ContinuousSimFrame {
@@ -42,6 +48,8 @@ export interface ContinuousSimFrame {
   simTimeYears: number;
   monthProgress: number;
   turnIndex: number;
+  dayOfMonth: number;
+  dateLabel: string;
   bodies: Map<string, ContinuousBodyState>;
   ships: Map<string, ContinuousShipState>;
   eventsThisFrame: CollisionEvent[];

@@ -15,7 +15,7 @@ import * as THREE from 'three';
 import { auPointToScene, scenePointToAU, type System3DBlueprint } from '../generation/system3DLayoutGen';
 import { sampleOrbitalSpiralStepAU } from '../../../game/sim/fleetTransit';
 import type { ContinuousSimFrame } from '../../../sim/continuousFrame';
-import { sampleTransitMotion } from '../../../sim/propulsion';
+import { advanceDummyPlanetCoord, sampleTransitMotion } from '../../../sim/propulsion';
 import {
   type CameraRelativeResult,
   type OrreryOriginStore,
@@ -143,12 +143,41 @@ const ShipNode3D: React.FC<{
   const profile = useMemo(() => getShipProfile(ship), [ship.isFtl, ship.shipClassId]);
   const mats = useStationMaterials(ship.colorHex, ship.isFtl, profile);
 
-  const arcLine = useMemo(() => {
+  // WebGPU-safe dashed LineSegments (LineDashedMaterial crashes r174 WebGPU).
+  const predictedMat = useMemo(
+    () =>
+      new THREE.LineBasicMaterial({
+        color: ship.colorHex,
+        transparent: true,
+        opacity: ship.isSelected ? 0.9 : 0.62,
+      }),
+    [ship.colorHex, ship.isSelected]
+  );
+
+  const predictedLine = useMemo(() => {
     const geo = new THREE.BufferGeometry();
-    const positions = new Float32Array((ARC_SAMPLES + 1) * 3);
+    const positions = new Float32Array(ARC_SAMPLES * 2 * 3);
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    return new THREE.Line(geo, mats.orbitLineMat);
-  }, [mats.orbitLineMat]);
+    return new THREE.LineSegments(geo, predictedMat);
+  }, [predictedMat]);
+
+  const MAX_TRAIL_DASHES = 96;
+  const pastTrailMat = useMemo(
+    () =>
+      new THREE.LineBasicMaterial({
+        color: '#7fb4e8',
+        transparent: true,
+        opacity: ship.isSelected ? 0.78 : 0.44,
+      }),
+    [ship.isSelected]
+  );
+
+  const pastTrailLine = useMemo(() => {
+    const geo = new THREE.BufferGeometry();
+    const positions = new Float32Array(MAX_TRAIL_DASHES * 2 * 3);
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    return new THREE.LineSegments(geo, pastTrailMat);
+  }, [pastTrailMat]);
 
   const queuedArcMat = useMemo(
     () =>
@@ -160,7 +189,6 @@ const ShipNode3D: React.FC<{
     []
   );
 
-  // Use LineSegments of alternating dash pairs (LineDashedMaterial crashes r174 WebGPU).
   // Supports up to 6 chained legs (active queued leg + 5 Shift+Right-click waypoints).
   const MAX_CHAIN_LEGS = 6;
   const queuedArcLine = useMemo(() => {
@@ -184,12 +212,15 @@ const ShipNode3D: React.FC<{
 
   useEffect(() => {
     return () => {
-      arcLine.geometry.dispose();
+      predictedLine.geometry.dispose();
+      predictedMat.dispose();
+      pastTrailLine.geometry.dispose();
+      pastTrailMat.dispose();
       queuedArcLine.geometry.dispose();
       queuedArcMat.dispose();
       selRingMat.dispose();
     };
-  }, [arcLine, queuedArcLine, queuedArcMat, selRingMat]);
+  }, [predictedLine, predictedMat, pastTrailLine, pastTrailMat, queuedArcLine, queuedArcMat, selRingMat]);
 
   // Clear orbital parking radius strictly outside host planet atmosphere, rings & station
   const shipOrbitR = useMemo(() => {
@@ -209,7 +240,8 @@ const ShipNode3D: React.FC<{
     const originW = resolvePointWorld(ship.originBodyKey, ship.originSpaceAU, originStore, blueprint);
     if (!originW) {
       grp.visible = false;
-      arcLine.visible = false;
+      predictedLine.visible = false;
+      pastTrailLine.visible = false;
       queuedArcLine.visible = false;
       if (fleetDomRefs) projectRouteEtaToDom(fleetDomRefs.current, ship.id, null, camera, size, false);
       return;
@@ -221,9 +253,15 @@ const ShipNode3D: React.FC<{
     let shipWorldX = originW.x;
     let shipWorldY = originW.y;
     let shipWorldZ = originW.z;
+    let shipAUForTrail: { xAU: number; zAU: number } | null = null;
     let etaMidRel: THREE.Vector3 | null = null;
-    const inTransit = Boolean(ship.targetBodyKey || ship.targetSpaceAU);
     const liveShip = continuousFrameRef?.current?.ships.get(ship.id);
+    // Trust continuousFrameRef.inTransit over stale React props to prevent 1-frame arrival snap-backs.
+    const inTransit =
+      continuousFrameRef && liveShip
+        ? liveShip.inTransit
+        : Boolean(ship.targetBodyKey || ship.targetSpaceAU);
+    const starWLocal = originStore.getBodyWorldPos('s:0') ?? { x: 0, y: 0, z: 0 };
 
     if (inTransit) {
       const targetAUOverride =
@@ -234,14 +272,13 @@ const ShipNode3D: React.FC<{
           ? { xAU: liveShip.targetSpaceXAU, zAU: liveShip.targetSpaceZAU }
           : ship.targetSpaceAU;
       const targetW = resolvePointWorld(ship.targetBodyKey, targetAUOverride, originStore, blueprint);
-      if (targetW) {
-        const starWLocal = originStore.getBodyWorldPos('s:0') ?? { x: 0, y: 0, z: 0 };
-        const tRel = computeCameraRelativeF64(targetW, camW, tmpTargetRel.current);
-        const attr = arcLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+      if (targetW || (liveShip && liveShip.inTransit)) {
+        const attr = predictedLine.geometry.getAttribute('position') as THREE.BufferAttribute;
         let shipRelX: number;
         let shipRelY: number;
         let shipRelZ: number;
         let flippedNow = false;
+        let predVerts = 0;
 
         if (liveShip && liveShip.inTransit) {
           // Zero-rebuild fast path: consume pre-evaluated continuous ship state directly from ref.
@@ -249,6 +286,7 @@ const ShipNode3D: React.FC<{
             plumeGroupRef.current.visible = liveShip.plumeOn;
           }
           flippedNow = liveShip.flipped;
+          shipAUForTrail = { xAU: liveShip.xAU, zAU: liveShip.zAU };
 
           const [lsx, lsz] = auPointToScene(liveShip.xAU, liveShip.zAU, blueprint);
           shipWorldX = starWLocal.x + lsx;
@@ -258,37 +296,43 @@ const ShipNode3D: React.FC<{
           shipRelY = shipWorldY - camW.y;
           shipRelZ = shipWorldZ - camW.z;
 
-          // Smooth polar orbital spiral arc from live ship AU -> live target AU
-          const targetAU = scenePointToAU(targetW.x - starWLocal.x, targetW.z - starWLocal.z, blueprint);
-          const r0 = Math.hypot(liveShip.xAU, liveShip.zAU);
-          const r1 = Math.hypot(targetAU.xAU, targetAU.zAU);
-          const a0 = Math.atan2(liveShip.zAU, liveShip.xAU);
-          const a1 = Math.atan2(targetAU.zAU, targetAU.xAU);
-          const dAng = Math.atan2(Math.sin(a1 - a0), Math.cos(a1 - a0));
-          for (let i = 0; i <= ARC_SAMPLES; i++) {
-            const u = i / ARC_SAMPLES;
-            const ri = r0 + (r1 - r0) * u;
-            const ai = a0 + dAng * u;
-            const [px, pz] = auPointToScene(Math.cos(ai) * ri, Math.sin(ai) * ri, blueprint);
-            const py = shipRelY + (tRel.dy - shipRelY) * u;
-            attr.setXYZ(i, starWLocal.x + px - camW.x, py, starWLocal.z + pz - camW.z);
+          if (targetW) {
+            const tRel = computeCameraRelativeF64(targetW, camW, tmpTargetRel.current);
+            // Dashed polar orbital spiral from live ship AU -> live target AU
+            const targetAU = scenePointToAU(targetW.x - starWLocal.x, targetW.z - starWLocal.z, blueprint);
+            const r0 = Math.hypot(liveShip.xAU, liveShip.zAU);
+            const r1 = Math.hypot(targetAU.xAU, targetAU.zAU);
+            const a0 = Math.atan2(liveShip.zAU, liveShip.xAU);
+            const a1 = Math.atan2(targetAU.zAU, targetAU.xAU);
+            const dAng = Math.atan2(Math.sin(a1 - a0), Math.cos(a1 - a0));
+            for (let i = 0; i < ARC_SAMPLES; i++) {
+              const u0 = i / ARC_SAMPLES;
+              const u1 = (i + 0.62) / ARC_SAMPLES;
+              const ri0 = r0 + (r1 - r0) * u0;
+              const ai0 = a0 + dAng * u0;
+              const ri1 = r0 + (r1 - r0) * u1;
+              const ai1 = a0 + dAng * u1;
+              const [px0, pz0] = auPointToScene(Math.cos(ai0) * ri0, Math.sin(ai0) * ri0, blueprint);
+              const [px1, pz1] = auPointToScene(Math.cos(ai1) * ri1, Math.sin(ai1) * ri1, blueprint);
+              const py0 = shipRelY + (tRel.dy - shipRelY) * u0;
+              const py1 = shipRelY + (tRel.dy - shipRelY) * u1;
+              attr.setXYZ(predVerts++, starWLocal.x + px0 - camW.x, py0, starWLocal.z + pz0 - camW.z);
+              attr.setXYZ(predVerts++, starWLocal.x + px1 - camW.x, py1, starWLocal.z + pz1 - camW.z);
+            }
+            const midV = Math.floor(predVerts / 2);
+            etaMidRel = new THREE.Vector3(attr.getX(midV), attr.getY(midV), attr.getZ(midV));
           }
-          attr.needsUpdate = true;
-          arcLine.visible = true;
 
           const [tx, tz] = auPointToScene(liveShip.xAU + liveShip.vxAU, liveShip.zAU + liveShip.vzAU, blueprint);
           tangent.current.set(tx - lsx, 0, tz - lsz);
-
-          const midI = Math.floor(ARC_SAMPLES / 2);
-          etaMidRel = new THREE.Vector3(attr.getX(midI), attr.getY(midI), attr.getZ(midI));
         } else {
+          const tRel = computeCameraRelativeF64(targetW!, camW, tmpTargetRel.current);
           const rawU = Math.max(0, Math.min(1, ship.tickProgress ?? 0));
           const tp = ship.transitProfile;
           const sampleU = ship.multiMonthTransit ? (ship.tripProgressFrac ?? rawU) : rawU;
           const motion = tp
             ? sampleTransitMotion(tp.profile, sampleU, tp.distanceM, tp.accelMs2, tp.brakeAccelMs2)
             : null;
-          // Multi-month trips cruise linearly across each month so RTwP never stutters stop-start
           const uStep = ship.multiMonthTransit ? rawU : (motion ? motion.progressFrac : rawU);
           flippedNow = Boolean(motion?.flipped);
           if (plumeGroupRef.current) {
@@ -305,6 +349,7 @@ const ShipNode3D: React.FC<{
               stepFrac,
               mStar
             );
+            shipAUForTrail = liveAU;
             const [lsx, lsz] = auPointToScene(liveAU.xAU, liveAU.zAU, blueprint);
             shipWorldX = starWLocal.x + lsx;
             shipWorldY = starWLocal.y;
@@ -313,25 +358,29 @@ const ShipNode3D: React.FC<{
             shipRelY = shipWorldY - camW.y;
             shipRelZ = shipWorldZ - camW.z;
 
-            // Smooth polar orbital spiral arc from live ship AU -> live target AU
-            const targetAU = scenePointToAU(targetW.x - starWLocal.x, targetW.z - starWLocal.z, blueprint);
+            const targetAU = scenePointToAU(targetW!.x - starWLocal.x, targetW!.z - starWLocal.z, blueprint);
             const r0 = Math.hypot(liveAU.xAU, liveAU.zAU);
             const r1 = Math.hypot(targetAU.xAU, targetAU.zAU);
             const a0 = Math.atan2(liveAU.zAU, liveAU.xAU);
             const a1 = Math.atan2(targetAU.zAU, targetAU.xAU);
             const dAng = Math.atan2(Math.sin(a1 - a0), Math.cos(a1 - a0));
-            for (let i = 0; i <= ARC_SAMPLES; i++) {
-              const u = i / ARC_SAMPLES;
-              const ri = r0 + (r1 - r0) * u;
-              const ai = a0 + dAng * u;
-              const [px, pz] = auPointToScene(Math.cos(ai) * ri, Math.sin(ai) * ri, blueprint);
-              const py = shipRelY + (tRel.dy - shipRelY) * u;
-              attr.setXYZ(i, starWLocal.x + px - camW.x, py, starWLocal.z + pz - camW.z);
+            for (let i = 0; i < ARC_SAMPLES; i++) {
+              const u0 = i / ARC_SAMPLES;
+              const u1 = (i + 0.62) / ARC_SAMPLES;
+              const ri0 = r0 + (r1 - r0) * u0;
+              const ai0 = a0 + dAng * u0;
+              const ri1 = r0 + (r1 - r0) * u1;
+              const ai1 = a0 + dAng * u1;
+              const [px0, pz0] = auPointToScene(Math.cos(ai0) * ri0, Math.sin(ai0) * ri0, blueprint);
+              const [px1, pz1] = auPointToScene(Math.cos(ai1) * ri1, Math.sin(ai1) * ri1, blueprint);
+              const py0 = shipRelY + (tRel.dy - shipRelY) * u0;
+              const py1 = shipRelY + (tRel.dy - shipRelY) * u1;
+              attr.setXYZ(predVerts++, starWLocal.x + px0 - camW.x, py0, starWLocal.z + pz0 - camW.z);
+              attr.setXYZ(predVerts++, starWLocal.x + px1 - camW.x, py1, starWLocal.z + pz1 - camW.z);
             }
-            attr.needsUpdate = true;
-            arcLine.visible = true;
+            const midV = Math.floor(predVerts / 2);
+            etaMidRel = new THREE.Vector3(attr.getX(midV), attr.getY(midV), attr.getZ(midV));
 
-            // Exact instantaneous orbital-spiral heading via finite difference
             const uA = uStep <= 0.97 ? uStep : Math.max(0, uStep - 0.02);
             const uB = uStep <= 0.97 ? Math.min(1, uStep + 0.02) : uStep;
             const pA = sampleOrbitalSpiralStepAU(ship.originSpaceAU, ship.nextPropSpaceAU, uA, stepFrac, mStar);
@@ -339,11 +388,8 @@ const ShipNode3D: React.FC<{
             const [ax, az] = auPointToScene(pA.xAU, pA.zAU, blueprint);
             const [bx, bz] = auPointToScene(pB.xAU, pB.zAU, blueprint);
             tangent.current.set(bx - ax, 0, bz - az);
-
-            const midI = Math.floor(ARC_SAMPLES / 2);
-            etaMidRel = new THREE.Vector3(attr.getX(midI), attr.getY(midI), attr.getZ(midI));
           } else {
-            const stepW = resolvePointWorld(null, ship.nextStepSpaceAU, originStore, blueprint) ?? targetW;
+            const stepW = resolvePointWorld(null, ship.nextStepSpaceAU, originStore, blueprint) ?? targetW!;
             const sRel = computeCameraRelativeF64(stepW, camW, tmpOriginRel.current);
             shipRelX = oRel.dx + (sRel.dx - oRel.dx) * uStep;
             shipRelY = oRel.dy + (sRel.dy - oRel.dy) * uStep;
@@ -358,26 +404,21 @@ const ShipNode3D: React.FC<{
             p1.current.addVectors(p0.current, p2.current).multiplyScalar(0.5);
             p1.current.y += Math.max(0.4, span * 0.14);
 
-            for (let i = 0; i <= ARC_SAMPLES; i++) {
-              const u = i / ARC_SAMPLES;
+            const evalArc = (u: number, out: THREE.Vector3) => {
               const inv = 1 - u;
-              attr.setXYZ(
-                i,
+              out.set(
                 inv * inv * p0.current.x + 2 * inv * u * p1.current.x + u * u * p2.current.x,
                 inv * inv * p0.current.y + 2 * inv * u * p1.current.y + u * u * p2.current.y,
                 inv * inv * p0.current.z + 2 * inv * u * p1.current.z + u * u * p2.current.z
               );
+            };
+            for (let i = 0; i < ARC_SAMPLES; i++) {
+              evalArc(i / ARC_SAMPLES, pos.current);
+              evalArc((i + 0.62) / ARC_SAMPLES, nextPos.current);
+              attr.setXYZ(predVerts++, pos.current.x, pos.current.y, pos.current.z);
+              attr.setXYZ(predVerts++, nextPos.current.x, nextPos.current.y, nextPos.current.z);
             }
-            attr.needsUpdate = true;
-            arcLine.visible = true;
-
-            const tNext = 0.05;
-            const invN = 1 - tNext;
-            nextPos.current.set(
-              invN * invN * p0.current.x + 2 * invN * tNext * p1.current.x + tNext * tNext * p2.current.x,
-              invN * invN * p0.current.y + 2 * invN * tNext * p1.current.y + tNext * tNext * p2.current.y,
-              invN * invN * p0.current.z + 2 * invN * tNext * p1.current.z + tNext * tNext * p2.current.z
-            );
+            evalArc(0.05, nextPos.current);
             tangent.current.set(nextPos.current.x - shipRelX, nextPos.current.y - shipRelY, nextPos.current.z - shipRelZ);
             etaMidRel = new THREE.Vector3(
               0.25 * p0.current.x + 0.5 * p1.current.x + 0.25 * p2.current.x,
@@ -385,6 +426,14 @@ const ShipNode3D: React.FC<{
               0.25 * p0.current.z + 0.5 * p1.current.z + 0.25 * p2.current.z
             );
           }
+        }
+
+        if (predVerts > 0) {
+          attr.needsUpdate = true;
+          predictedLine.geometry.setDrawRange(0, predVerts);
+          predictedLine.visible = true;
+        } else {
+          predictedLine.visible = false;
         }
 
         grp.position.set(shipRelX, shipRelY, shipRelZ);
@@ -397,15 +446,36 @@ const ShipNode3D: React.FC<{
           grp.lookAt(nextPos.current);
         }
       } else {
-        arcLine.visible = false;
+        predictedLine.visible = false;
         grp.position.set(oRel.dx, oRel.dy, oRel.dz);
       }
-    } else if (!ship.originBodyKey) {
-      // Staged in open space: orient nose strictly along prograde Keplerian orbital tangent
-      arcLine.visible = false;
+    } else if (!ship.originBodyKey || (continuousFrameRef && liveShip && !liveShip.inTransit && ship.targetBodyKey)) {
+      // Staged in open space (or 1-frame post-arrival transition before React commits):
+      // orient along live blended velocity vector and draw a short dashed forward drift arc when selected.
       if (plumeGroupRef.current) plumeGroupRef.current.visible = false;
+      const drawForwardDrift = (cxAU: number, czAU: number) => {
+        if (!ship.isSelected) {
+          predictedLine.visible = false;
+          return;
+        }
+        const attr = predictedLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+        const mStar = ship.starMassSolar ?? 1;
+        let predVerts = 0;
+        for (let i = 0; i < 16; i++) {
+          const pA = advanceDummyPlanetCoord({ xAU: cxAU, zAU: czAU }, (i / 16) * 2.0, mStar);
+          const pB = advanceDummyPlanetCoord({ xAU: cxAU, zAU: czAU }, ((i + 0.6) / 16) * 2.0, mStar);
+          const [ax, az] = auPointToScene(pA.xAU, pA.zAU, blueprint);
+          const [bx, bz] = auPointToScene(pB.xAU, pB.zAU, blueprint);
+          attr.setXYZ(predVerts++, starWLocal.x + ax - camW.x, starWLocal.y - camW.y, starWLocal.z + az - camW.z);
+          attr.setXYZ(predVerts++, starWLocal.x + bx - camW.x, starWLocal.y - camW.y, starWLocal.z + bz - camW.z);
+        }
+        attr.needsUpdate = true;
+        predictedLine.geometry.setDrawRange(0, predVerts);
+        predictedLine.visible = true;
+      };
+
       if (liveShip) {
-        const starWLocal = originStore.getBodyWorldPos('s:0') ?? { x: 0, y: 0, z: 0 };
+        shipAUForTrail = { xAU: liveShip.xAU, zAU: liveShip.zAU };
         const [lsx, lsz] = auPointToScene(liveShip.xAU, liveShip.zAU, blueprint);
         shipWorldX = starWLocal.x + lsx;
         shipWorldY = starWLocal.y;
@@ -414,6 +484,7 @@ const ShipNode3D: React.FC<{
         const [tx, tz] = auPointToScene(liveShip.xAU + liveShip.vxAU, liveShip.zAU + liveShip.vzAU, blueprint);
         nextPos.current.set(grp.position.x + (tx - lsx), grp.position.y, grp.position.z + (tz - lsz));
         grp.lookAt(nextPos.current);
+        drawForwardDrift(liveShip.xAU, liveShip.zAU);
       } else {
         grp.position.set(oRel.dx, oRel.dy, oRel.dz);
         const sx = ship.originSpaceAU?.xAU ?? 1;
@@ -425,10 +496,11 @@ const ShipNode3D: React.FC<{
           nextPos.current.set(oRel.dx, oRel.dy, oRel.dz + 1);
         }
         grp.lookAt(nextPos.current);
+        drawForwardDrift(sx, sz);
       }
     } else {
       // Orbiting a host planet: advance continuously with simulation time (frozen when paused in WEGO)
-      arcLine.visible = false;
+      predictedLine.visible = false;
       const slotFrac = ship.slotIndex / Math.max(1, ship.slotCount);
       const simMonths = (simTimeRef?.current ?? 0) * 12;
       const angle = slotFrac * Math.PI * 2 + 1.1 + simMonths * 1.8;
@@ -445,6 +517,38 @@ const ShipNode3D: React.FC<{
       shipWorldX = originW.x + ox;
       shipWorldY = originW.y + oy;
       shipWorldZ = originW.z + oz;
+    }
+
+    // Dashed past trajectory breadcrumb wake (WebGPU-safe LineSegments).
+    const trail = liveShip?.trailAU;
+    if (trail && trail.length >= 1) {
+      const tAttr = pastTrailLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const tCount = trail.length;
+      const includeLiveTail = Boolean(shipAUForTrail);
+      const totalPts = tCount + (includeLiveTail ? 1 : 0);
+      if (totalPts >= 2) {
+        const segCount = totalPts - 1;
+        const startIdx = Math.max(0, segCount - MAX_TRAIL_DASHES);
+        let tVerts = 0;
+        for (let si = startIdx; si < segCount; si++) {
+          const pA = trail[si];
+          const pB = si + 1 < tCount ? trail[si + 1] : shipAUForTrail!;
+          const [ax, az] = auPointToScene(pA.xAU, pA.zAU, blueprint);
+          const [bx, bz] = auPointToScene(pB.xAU, pB.zAU, blueprint);
+          const ex = ax + (bx - ax) * 0.62;
+          const ez = az + (bz - az) * 0.62;
+          const yOff = starWLocal.y - camW.y;
+          tAttr.setXYZ(tVerts++, starWLocal.x + ax - camW.x, yOff, starWLocal.z + az - camW.z);
+          tAttr.setXYZ(tVerts++, starWLocal.x + ex - camW.x, yOff, starWLocal.z + ez - camW.z);
+        }
+        tAttr.needsUpdate = true;
+        pastTrailLine.geometry.setDrawRange(0, tVerts);
+        pastTrailLine.visible = tVerts > 0;
+      } else {
+        pastTrailLine.visible = false;
+      }
+    } else {
+      pastTrailLine.visible = false;
     }
 
     // Dashed trajectory chain for queued orders & Shift+Right-click waypoints (bodies + open space)
@@ -592,7 +696,8 @@ const ShipNode3D: React.FC<{
 
   return (
     <>
-      <primitive object={arcLine} />
+      <primitive object={pastTrailLine} />
+      <primitive object={predictedLine} />
       <primitive object={queuedArcLine} />
       <group ref={groupRef} renderOrder={7}>
         <ShipGeometryBody

@@ -20,7 +20,7 @@ import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { cx } from '../../core/utils/cx';
 import { RESEARCH_FIELDS, RESEARCH_FIELD_META, RESOURCES } from '../sim/catalog';
-import { formatSimDate } from '../sim/tickEngine';
+import { formatSimDateWithDay } from '../sim/tickEngine';
 import type { GameState, TickMode } from '../sim/types';
 import { EmpireEmblem, RESEARCH_FIELD_COLOR, ResearchIcon, ResourceStatPill } from './ResourceIcons';
 
@@ -34,6 +34,7 @@ export interface GameTopBarProps {
   isPlaying: boolean;
   speed: 1 | 2 | 4;
   progressBarRef?: React.RefObject<HTMLDivElement | null>;
+  dateLabelRef?: React.RefObject<HTMLSpanElement | null>;
   onChangeView: (view: CenterView) => void;
   onChangeSurfaceMode: (mode: 'globe' | 'map') => void;
   onEnterCinema: () => void;
@@ -53,6 +54,7 @@ export function GameTopBar({
   isPlaying,
   speed,
   progressBarRef,
+  dateLabelRef,
   onChangeView,
   onChangeSurfaceMode,
   onEnterCinema,
@@ -184,10 +186,11 @@ export function GameTopBar({
         {/* Right: Date, Clock Mode, Turn/Play, Cinema, Reset */}
         <div className="flex items-center gap-1 shrink-0">
           <span
-            className="inline-flex items-center h-6 px-2 rounded-sm border border-rim bg-fill-1 zk-num text-[11px] font-semibold text-ink whitespace-nowrap"
+            ref={dateLabelRef}
+            className="inline-flex items-center h-6 px-2 rounded-sm border border-rim bg-fill-1 zk-num text-[11px] font-semibold text-ink whitespace-nowrap min-w-[92px] justify-center"
             title="Current simulation date"
           >
-            {formatSimDate(state.startYear, state.month)}
+            {formatSimDateWithDay(state.startYear, state.month).label}
           </span>
 
           <div

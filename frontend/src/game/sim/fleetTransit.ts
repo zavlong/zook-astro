@@ -10,6 +10,7 @@
 import { clamp } from '../../core/math/mathUtils';
 import {
   AU_METERS,
+  advanceBlendedOrbitalCoord,
   advanceDummyPlanetCoord,
   computeBlendedOrbitalVelocityMs,
   computeOrbitalTransitProfile,
@@ -214,13 +215,17 @@ export function sampleOrbitalSpiralStepAU(
   nextPropAU: SpaceCoord,
   u: number,
   monthFrac: number,
-  starMassSolar = 1
+  starMassSolar = 1,
+  planets?: readonly PlanetGravityBody[]
 ): SpaceCoord {
   const t = clamp(u, 0, 1);
   const q: SpaceCoord = {
     xAU: originAU.xAU + (nextPropAU.xAU - originAU.xAU) * t,
     zAU: originAU.zAU + (nextPropAU.zAU - originAU.zAU) * t,
   };
+  if (planets && planets.length > 0) {
+    return advanceBlendedOrbitalCoord(q, t * monthFrac, planets, starMassSolar);
+  }
   return advanceDummyPlanetCoord(q, t * monthFrac, starMassSolar);
 }
 
@@ -563,14 +568,16 @@ export function computeNextTurnStepAU(
   const stepAU = breakdown.effectiveSpeedAU * monthFrac;
   const starMassSolar = getPrimaryStarMassSolar(state);
 
+  const prePlanets = buildPlanetGravityBodies(state.bodies, 0);
+
   if (rawDist <= stepAU + ARRIVAL_EPS_AU) {
-    const endPos = { xAU: roundAU(targetAU.xAU), zAU: roundAU(targetAU.zAU) };
-    const coOrbited = advanceDummyPlanetCoord(endPos, monthFrac, starMassSolar);
+    const endPos = { xAU: targetAU.xAU, zAU: targetAU.zAU };
+    const coOrbited = advanceBlendedOrbitalCoord(endPos, monthFrac, prePlanets, starMassSolar);
     return {
       originAU,
       targetAU: endPos,
       nextPosAU: endPos,
-      nextPosCoOrbitedAU: { xAU: roundAU(coOrbited.xAU), zAU: roundAU(coOrbited.zAU) },
+      nextPosCoOrbitedAU: { xAU: coOrbited.xAU, zAU: coOrbited.zAU },
       monthFrac,
       stepAU,
       remainingDistanceAU,
@@ -581,15 +588,15 @@ export function computeNextTurnStepAU(
 
   const ratio = stepAU / rawDist;
   const nextPosAU = {
-    xAU: roundAU(originAU.xAU + dx * ratio),
-    zAU: roundAU(originAU.zAU + dz * ratio),
+    xAU: originAU.xAU + dx * ratio,
+    zAU: originAU.zAU + dz * ratio,
   };
-  const coOrbited = advanceDummyPlanetCoord(nextPosAU, monthFrac, starMassSolar);
+  const coOrbited = advanceBlendedOrbitalCoord(nextPosAU, monthFrac, prePlanets, starMassSolar);
   return {
     originAU,
-    targetAU: { xAU: roundAU(targetAU.xAU), zAU: roundAU(targetAU.zAU) },
+    targetAU: { xAU: targetAU.xAU, zAU: targetAU.zAU },
     nextPosAU,
-    nextPosCoOrbitedAU: { xAU: roundAU(coOrbited.xAU), zAU: roundAU(coOrbited.zAU) },
+    nextPosCoOrbitedAU: { xAU: coOrbited.xAU, zAU: coOrbited.zAU },
     monthFrac,
     stepAU,
     remainingDistanceAU,

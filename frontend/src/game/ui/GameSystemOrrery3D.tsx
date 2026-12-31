@@ -459,9 +459,15 @@ export function GameSystemOrrery3D({
     );
     if (selectedPlayerFleets.length === 0) return null;
     const lead = selectedPlayerFleets[0];
+    const liveLead = continuousFrameRef.current?.ships.get(lead.id);
+    const liveInTransit = liveLead ? liveLead.inTransit : Boolean(lead.targetBodyId || lead.targetSpacePos);
     const leadBody = lead.bodyId ? state.bodies.find((b) => b.id === lead.bodyId) ?? null : null;
-    const fromBodyKey = !lead.targetBodyId && !lead.targetSpacePos && leadBody ? bodyKeyFor(leadBody) : null;
-    const fromSpaceAU = fromBodyKey ? null : getFleetPositionAU(lead, state.bodies);
+    const fromBodyKey = !liveInTransit && leadBody ? bodyKeyFor(leadBody) : null;
+    const fromSpaceAU = fromBodyKey
+      ? null
+      : liveLead
+        ? { xAU: liveLead.xAU, zAU: liveLead.zAU }
+        : getFleetPositionAU(lead, state.bodies);
 
     return {
       fromBodyKey,

@@ -23,6 +23,8 @@ import { canFleetMoveToBody } from './sim/habitabilityRules';
 import { createInitialGameState, type CustomEmpireSetup } from './sim/initialState';
 import {
   createGameSimRunner,
+  flushContinuousSpatialToState,
+  previewPendingMovesForSweep,
   stepTurn,
   syncRunnerState,
   updateContinuous,
@@ -86,6 +88,8 @@ export function GameApp() {
   const progressRef = useRef(0);
   const wegoSweepRef = useRef(false);
   const progressBarElRef = useRef<HTMLDivElement | null>(null);
+  const dateLabelElRef = useRef<HTMLSpanElement | null>(null);
+  const lastDateLabelRef = useRef<string>('');
   const simRunnerRef = useRef<GameSimRunner | null>(null);
   if (simRunnerRef.current === null) {
     simRunnerRef.current = createGameSimRunner(state);
@@ -97,17 +101,21 @@ export function GameApp() {
   useEffect(() => {
     const runner = simRunnerRef.current;
     if (!runner || runner.state === state) return;
-    const preserveTime =
-      state.month === runner.turnIndex
-        ? state.month + progressRef.current
-        : state.month;
-    syncRunnerState(runner, state, { simTimeMonths: preserveTime });
+    syncRunnerState(runner, state, {
+      simTimeMonths: runner.frame.simTimeMonths,
+      preserveContinuous: state.month === runner.turnIndex,
+    });
   }, [state]);
 
-  const setProgressBarDom = useCallback((frac: number) => {
+  const updateClockDom = useCallback((runner: GameSimRunner, progFrac: number) => {
     const el = progressBarElRef.current;
     if (el) {
-      el.style.width = `${Math.min(100, Math.max(0, frac * 100))}%`;
+      el.style.width = `${Math.min(100, Math.max(0, progFrac * 100))}%`;
+    }
+    const label = runner.frame.dateLabel;
+    if (dateLabelElRef.current && label !== lastDateLabelRef.current) {
+      lastDateLabelRef.current = label;
+      dateLabelElRef.current.textContent = label;
     }
   }, []);
 
@@ -215,15 +223,17 @@ export function GameApp() {
       if (!player || !targetBody) return;
 
       if (state.tickMode === 'rtwp') {
-        const departFrac = isPlaying ? progressRef.current : 0;
+        const runner = simRunnerRef.current;
+        const liveSnapshot = runner ? flushContinuousSpatialToState(runner) : null;
         setState((prev) => {
-          const clonedFleets = prev.fleets.map((f) => ({
+          const base = liveSnapshot ?? prev;
+          const clonedFleets = base.fleets.map((f) => ({
             ...f,
             spacePos: f.spacePos ? { ...f.spacePos } : null,
             targetSpacePos: f.targetSpacePos ? { ...f.targetSpacePos } : null,
             waypoints: (f.waypoints ?? []).map((w) => ({ ...w })),
           }));
-          const draft: GameState = { ...prev, fleets: clonedFleets };
+          const draft: GameState = { ...prev, bodies: base.bodies, fleets: clonedFleets };
           for (const fleetId of selectedFleetIds) {
             applyMoveFleetOrder(
               draft,
@@ -236,7 +246,7 @@ export function GameApp() {
                 arrivalMode: 'orbit',
                 appendWaypoint: Boolean(opts?.appendWaypoint),
               },
-              departFrac
+              0
             );
           }
           return {
@@ -281,15 +291,17 @@ export function GameApp() {
       if (!player) return;
 
       if (state.tickMode === 'rtwp') {
-        const departFrac = isPlaying ? progressRef.current : 0;
+        const runner = simRunnerRef.current;
+        const liveSnapshot = runner ? flushContinuousSpatialToState(runner) : null;
         setState((prev) => {
-          const clonedFleets = prev.fleets.map((f) => ({
+          const base = liveSnapshot ?? prev;
+          const clonedFleets = base.fleets.map((f) => ({
             ...f,
             spacePos: f.spacePos ? { ...f.spacePos } : null,
             targetSpacePos: f.targetSpacePos ? { ...f.targetSpacePos } : null,
             waypoints: (f.waypoints ?? []).map((w) => ({ ...w })),
           }));
-          const draft: GameState = { ...prev, fleets: clonedFleets };
+          const draft: GameState = { ...prev, bodies: base.bodies, fleets: clonedFleets };
           for (const fleetId of selectedFleetIds) {
             applyMoveFleetOrder(
               draft,
@@ -303,7 +315,7 @@ export function GameApp() {
                 arrivalMode: 'orbit',
                 appendWaypoint: Boolean(opts?.appendWaypoint),
               },
-              departFrac
+              0
             );
           }
           return {
@@ -391,12 +403,13 @@ export function GameApp() {
     (setup: CustomEmpireSetup) => {
       setIsPlaying(false);
       progressRef.current = 0;
-      setProgressBarDom(0);
       lastFrameRef.current = null;
+      lastDateLabelRef.current = '';
       setVictoryDismissed(false);
       const fresh = createInitialGameState({ seed: 2000, tickMode: 'wego', playerEmpire: setup });
       if (simRunnerRef.current) {
-        syncRunnerState(simRunnerRef.current, fresh, { simTimeMonths: fresh.month });
+        syncRunnerState(simRunnerRef.current, fresh, { simTimeMonths: fresh.month, clearTrails: true });
+        updateClockDom(simRunnerRef.current, 0);
       }
       setState(fresh);
       setSelectedBodyId(fresh.homeworldId);
@@ -405,7 +418,7 @@ export function GameApp() {
       setActiveTool(null);
       setCenterView('orrery');
     },
-    [setProgressBarDom]
+    [updateClockDom]
   );
 
   const handleCommitTurn = useCallback(() => {
@@ -413,6 +426,8 @@ export function GameApp() {
     const runner = simRunnerRef.current;
     if (!runner) return;
     wegoSweepRef.current = true;
+    const startTurn = runner.turnIndex;
+    previewPendingMovesForSweep(runner);
     const start = performance.now();
     const duration = 480;
     let prevEased = 0;
@@ -422,40 +437,41 @@ export function GameApp() {
       const dt = Math.max(0, eased - prevEased);
       prevEased = eased;
       progressRef.current = eased;
-      updateContinuous(runner, runner.turnIndex + eased, dt);
+      updateContinuous(runner, startTurn + eased, dt);
+      updateClockDom(runner, eased);
       if (raw < 1) {
         requestAnimationFrame(step);
       } else {
-        const next = stepTurn(runner, runner.turnIndex + 1);
+        const next = stepTurn(runner, startTurn + 1);
         progressRef.current = 0;
-        setProgressBarDom(0);
+        updateClockDom(runner, 0);
         setState(next);
         wegoSweepRef.current = false;
       }
     };
     requestAnimationFrame(step);
-  }, [setProgressBarDom]);
+  }, [updateClockDom]);
 
   const handleChangeMode = useCallback(
     (mode: TickMode) => {
-      progressRef.current = 0;
-      setProgressBarDom(0);
       lastFrameRef.current = null;
-      if (simRunnerRef.current) {
-        updateContinuous(simRunnerRef.current, simRunnerRef.current.turnIndex, 0);
+      const runner = simRunnerRef.current;
+      if (runner) {
+        progressRef.current = runner.frame.monthProgress;
+        updateClockDom(runner, runner.frame.monthProgress);
       }
       setIsPlaying(mode === 'rtwp');
       setState((prev) => ({ ...prev, tickMode: mode }));
     },
-    [setProgressBarDom]
+    [updateClockDom]
   );
 
   const handleReset = useCallback(() => {
     handleStartNationCampaign({ presetId: 'usa' });
   }, [handleStartNationCampaign]);
 
-  // Decoupled RTwP continuous loop: runs updateContinuous every frame with ZERO React re-renders;
-  // only invokes stepTurn + setState once per month boundary.
+  // Fully continuous RTwP loop: advances planets, ships, trails, day clock & CCD every frame;
+  // stepTurn runs ONLY economy/AI/construction on month boundaries with zero spatial reset.
   useEffect(() => {
     if (state.tickMode !== 'rtwp' || !isPlaying) {
       lastFrameRef.current = null;
@@ -469,31 +485,29 @@ export function GameApp() {
       const dtMs = Math.min(100, now - lastFrameRef.current);
       lastFrameRef.current = now;
       const dtMonths = dtMs / SPEED_MS[speed];
-      const nextProg = progressRef.current + dtMonths;
+      const nextSimTime = runner.frame.simTimeMonths + dtMonths;
+      const res = updateContinuous(runner, nextSimTime, dtMonths);
 
-      if (nextProg >= 1) {
-        const toBoundary = Math.max(0, 1 - progressRef.current);
-        if (toBoundary > 0) {
-          updateContinuous(runner, runner.turnIndex + 1, toBoundary);
-        }
-        const overflow = Math.min(0.999, nextProg - 1);
-        const nextState = stepTurn(runner, runner.turnIndex + 1);
-        progressRef.current = overflow;
-        if (overflow > 0) {
-          updateContinuous(runner, runner.turnIndex + overflow, overflow);
-        }
+      if (nextSimTime >= runner.turnIndex + 1) {
+        const nextState = stepTurn(runner, Math.floor(nextSimTime));
+        progressRef.current = runner.frame.monthProgress;
+        updateClockDom(runner, progressRef.current);
         setState(nextState);
       } else {
-        progressRef.current = nextProg;
-        updateContinuous(runner, runner.turnIndex + nextProg, dtMonths);
+        progressRef.current = runner.frame.monthProgress;
+        updateClockDom(runner, progressRef.current);
+        if (res.arrivalsCount > 0) {
+          const flushed = flushContinuousSpatialToState(runner);
+          syncRunnerState(runner, flushed, { simTimeMonths: runner.frame.simTimeMonths, preserveContinuous: true });
+          setState(flushed);
+        }
       }
 
-      setProgressBarDom(progressRef.current);
       rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [state.tickMode, isPlaying, speed, setProgressBarDom]);
+  }, [state.tickMode, isPlaying, speed, updateClockDom]);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -590,6 +604,7 @@ export function GameApp() {
             isPlaying={isPlaying}
             speed={speed}
             progressBarRef={progressBarElRef}
+            dateLabelRef={dateLabelElRef}
             onChangeView={setCenterView}
             onChangeSurfaceMode={setSurfaceMode}
             onEnterCinema={() => setShowUI(false)}

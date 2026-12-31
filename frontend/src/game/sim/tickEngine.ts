@@ -409,7 +409,7 @@ export function applyMoveFleetOrder(
   const targetSpacePos: SpaceCoord | null = targetBody
     ? null
     : order.targetSpacePos
-      ? { xAU: roundAU(order.targetSpacePos.xAU), zAU: roundAU(order.targetSpacePos.zAU) }
+      ? { xAU: order.targetSpacePos.xAU, zAU: order.targetSpacePos.zAU }
       : null;
   if (!targetBody && !targetSpacePos) return false;
 
@@ -448,7 +448,7 @@ export function applyMoveFleetOrder(
       originAU = getFleetPositionAU(fleet, state.bodies);
     }
     fleet.bodyId = null;
-    fleet.spacePos = { xAU: roundAU(originAU.xAU), zAU: roundAU(originAU.zAU) };
+    fleet.spacePos = { xAU: originAU.xAU, zAU: originAU.zAU };
     fleet.targetBodyId = targetBody?.id ?? null;
     fleet.targetSpacePos = targetSpacePos;
     fleet.departTickFrac = departTickFrac > 0.001 ? departTickFrac : undefined;
@@ -770,6 +770,10 @@ function advanceFleetsAndSkirmishes(state: GameState, events: TickEvent[]): void
   }
 
   // Immediate statistical orbital skirmish when hostile warships share an orbital slot
+  resolveOrbitalSkirmishes(state, events);
+}
+
+function resolveOrbitalSkirmishes(state: GameState, events: TickEvent[]): void {
   const rng = new PRNG(seedFromId(`${state.seed}:skirmish:${state.month}`));
   for (const body of state.bodies) {
     const stationed = state.fleets.filter(
@@ -1046,10 +1050,16 @@ function evaluateVictory(state: GameState, events: TickEvent[]): void {
 
 /**
  * Pure deterministic single-month simulation step (shared by RTwP auto-clock & WEGO turns).
+ * When `opts.skipSpatialStep` is true, economy/construction/AI/diplomacy/research advance
+ * without stepping ships or rotating planets (used when `simLoop.ts` owns continuous coordinates).
  */
-export function advanceMonth(prev: GameState): GameState {
+export function advanceMonth(
+  prev: GameState,
+  opts?: { skipSpatialStep?: boolean }
+): GameState {
   const state = cloneState(prev);
   const events: TickEvent[] = [];
+  const skipSpatial = Boolean(opts?.skipSpatialStep);
 
   const mergedOrders: GameOrder[] = [...prev.pendingOrders, ...generateAiOrders(state)];
 
@@ -1059,14 +1069,76 @@ export function advanceMonth(prev: GameState): GameState {
   recalculateOrbitalControlShares(state);
   resolveShipAndFtlOrders(state, mergedOrders, events);
   advanceConstructions(state, events);
-  // Capture remaining orbital month fraction before advanceFleetsAndSkirmishes clears departTickFrac
-  const orbitFracByFleet = new Map<string, number>();
-  for (const fleet of state.fleets) {
-    if (fleet.departTickFrac !== undefined && fleet.departTickFrac > 0.001) {
-      orbitFracByFleet.set(fleet.id, Math.max(0.05, 1 - fleet.departTickFrac));
+
+  if (skipSpatial) {
+    resolveOrbitalSkirmishes(state, events);
+  } else {
+    // Capture remaining orbital month fraction before advanceFleetsAndSkirmishes clears departTickFrac
+    const orbitFracByFleet = new Map<string, number>();
+    for (const fleet of state.fleets) {
+      if (fleet.departTickFrac !== undefined && fleet.departTickFrac > 0.001) {
+        orbitFracByFleet.set(fleet.id, Math.max(0.05, 1 - fleet.departTickFrac));
+      }
+    }
+    advanceFleetsAndSkirmishes(state, events);
+
+    // Capture pre-advance planet coordinates for blended solar + SOI gravity co-orbiting
+    const prePlanets = buildPlanetGravityBodies(state.bodies, 0);
+
+    // Smooth orbital progression for planets AND co-orbiting open-space dummy planets
+    for (const body of state.bodies) {
+      body.orbitAngleRad = (body.orbitAngleRad + body.orbitSpeedRadPerMonth) % (Math.PI * 2);
+    }
+    const starMassSolar = getPrimaryStarMassSolar(state);
+    for (const fleet of state.fleets) {
+      const design = fleet.designId
+        ? state.shipDesigns.find((d) => d.id === fleet.designId)
+        : undefined;
+      const spec = getFleetPropulsionSpec(fleet, design);
+      const shipMassT = spec.dryMassT + spec.fuelMassT;
+      const fleetOrbitFrac = orbitFracByFleet.get(fleet.id) ?? 1;
+      if (fleet.spacePos) {
+        const adv = advanceBlendedOrbitalCoord(
+          fleet.spacePos,
+          fleetOrbitFrac,
+          prePlanets,
+          starMassSolar,
+          shipMassT
+        );
+        fleet.spacePos = { xAU: adv.xAU, zAU: adv.zAU };
+      }
+      if (fleet.targetSpacePos) {
+        const advT = advanceBlendedOrbitalCoord(
+          fleet.targetSpacePos,
+          fleetOrbitFrac,
+          prePlanets,
+          starMassSolar,
+          shipMassT
+        );
+        fleet.targetSpacePos = { xAU: advT.xAU, zAU: advT.zAU };
+      }
+      for (let i = 0; i < fleet.waypoints.length; i++) {
+        const wp = fleet.waypoints[i];
+        if (wp.kind === 'space') {
+          const advW = advanceBlendedOrbitalCoord(
+            { xAU: wp.xAU, zAU: wp.zAU },
+            fleetOrbitFrac,
+            prePlanets,
+            starMassSolar,
+            shipMassT
+          );
+          const nextCoord = { xAU: advW.xAU, zAU: advW.zAU };
+          fleet.waypoints[i] = {
+            kind: 'space',
+            xAU: nextCoord.xAU,
+            zAU: nextCoord.zAU,
+            label: formatSpaceCoordLabel(nextCoord),
+          };
+        }
+      }
     }
   }
-  advanceFleetsAndSkirmishes(state, events);
+
   recalculateOrbitalControlShares(state);
 
   updateHomeworldDepletion(state, events);
@@ -1075,62 +1147,6 @@ export function advanceMonth(prev: GameState): GameState {
   advanceResearchAndAct(state, events);
   evaluateVictory(state, events);
 
-  // Capture pre-advance planet coordinates for blended solar + SOI gravity co-orbiting
-  const prePlanets = buildPlanetGravityBodies(state.bodies, 0);
-
-  // Smooth orbital progression for planets AND co-orbiting open-space dummy planets
-  for (const body of state.bodies) {
-    body.orbitAngleRad = (body.orbitAngleRad + body.orbitSpeedRadPerMonth) % (Math.PI * 2);
-  }
-  const starMassSolar = getPrimaryStarMassSolar(state);
-  for (const fleet of state.fleets) {
-    const design = fleet.designId
-      ? state.shipDesigns.find((d) => d.id === fleet.designId)
-      : undefined;
-    const spec = getFleetPropulsionSpec(fleet, design);
-    const shipMassT = spec.dryMassT + spec.fuelMassT;
-    const fleetOrbitFrac = orbitFracByFleet.get(fleet.id) ?? 1;
-    if (fleet.spacePos) {
-      const adv = advanceBlendedOrbitalCoord(
-        fleet.spacePos,
-        fleetOrbitFrac,
-        prePlanets,
-        starMassSolar,
-        shipMassT
-      );
-      fleet.spacePos = { xAU: roundAU(adv.xAU), zAU: roundAU(adv.zAU) };
-    }
-    if (fleet.targetSpacePos) {
-      const advT = advanceBlendedOrbitalCoord(
-        fleet.targetSpacePos,
-        1,
-        prePlanets,
-        starMassSolar,
-        shipMassT
-      );
-      fleet.targetSpacePos = { xAU: roundAU(advT.xAU), zAU: roundAU(advT.zAU) };
-    }
-    for (let i = 0; i < fleet.waypoints.length; i++) {
-      const wp = fleet.waypoints[i];
-      if (wp.kind === 'space') {
-        const advW = advanceBlendedOrbitalCoord(
-          { xAU: wp.xAU, zAU: wp.zAU },
-          1,
-          prePlanets,
-          starMassSolar,
-          shipMassT
-        );
-        const nextCoord = { xAU: roundAU(advW.xAU), zAU: roundAU(advW.zAU) };
-        fleet.waypoints[i] = {
-          kind: 'space',
-          xAU: nextCoord.xAU,
-          zAU: nextCoord.zAU,
-          label: formatSpaceCoordLabel(nextCoord),
-        };
-      }
-    }
-  }
-
   state.month += 1;
   state.lastTickEvents = events;
   state.eventLog = [...events, ...state.eventLog].slice(0, 60);
@@ -1138,9 +1154,41 @@ export function advanceMonth(prev: GameState): GameState {
   return state;
 }
 
+const SIM_MONTH_NAMES = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'] as const;
+const SIM_MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
+
+export function getDaysInSimMonth(year: number, monthIdx0: number): number {
+  const m = ((monthIdx0 % 12) + 12) % 12;
+  if (m === 1) {
+    const isLeap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+    return isLeap ? 29 : 28;
+  }
+  return SIM_MONTH_DAYS[m];
+}
+
+export function formatSimDateWithDay(startYear: number, simTimeMonths: number): {
+  year: number;
+  monthIdx: number;
+  dayOfMonth: number;
+  label: string;
+} {
+  const safeT = Math.max(0, simTimeMonths);
+  const monthFloor = Math.floor(safeT);
+  const frac = safeT - monthFloor;
+  const year = startYear + Math.floor(monthFloor / 12);
+  const monthIdx = monthFloor % 12;
+  const daysInMonth = getDaysInSimMonth(year, monthIdx);
+  const dayOfMonth = Math.min(daysInMonth, Math.floor(frac * daysInMonth) + 1);
+  return {
+    year,
+    monthIdx,
+    dayOfMonth,
+    label: `${year} ${SIM_MONTH_NAMES[monthIdx]} ${String(dayOfMonth).padStart(2, '0')}`,
+  };
+}
+
 export function formatSimDate(startYear: number, month: number): string {
-  const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
   const year = startYear + Math.floor(month / 12);
-  const m = months[month % 12];
+  const m = SIM_MONTH_NAMES[month % 12];
   return `${year} ${m}`;
 }
