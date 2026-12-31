@@ -427,6 +427,7 @@ export function buildPlanetParamsForBody(
     lapseRate,
     craterDensity,
     maxElevationMeters,
+    surfacePressureBar: Math.max(0, info.pressureBar),
   };
 }
 

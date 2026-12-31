@@ -111,7 +111,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let altKm = evalMacroElevationMeters(altNorm, maxElevM, hasSea) * 0.001;
 
     let simTempK = applyClampedLapseRate(simC.x, altKm, job.planet);
-    let localM = (fbm3D(dir3D * 9.5, job.planet.planetSeed + 547u, 2) - 0.5) * 0.14;
+    let localM = (fbm3D(dir3D * 9.5, job.planet.planetSeed + 547u, 2) - 0.5) * 0.08;
     let valleyBoost = det.midRelief.z * 0.06 - det.midRelief.y * 0.03;
     let landMoist = clamp(simC.y + localM + valleyBoost, 0.02, 0.98);
     let simMoist = mix(1.0, landMoist, landMask);

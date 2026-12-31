@@ -75,6 +75,8 @@ export interface PlanetParams {
   craterDensity?: number;
   /** Max macro terrain elevation in meters (~10.5 km Earth up to 25–42 km low-g/Mars; defaults to `10500`). */
   maxElevationMeters?: number;
+  /** Surface atmospheric pressure in bar (TS metadata for climate thermal redistribution; not packed in 64-byte GPU block). */
+  surfacePressureBar?: number;
 }
 
 export interface PlanetParamsBuffer {
@@ -215,4 +217,5 @@ export const EARTH_LIKE_PLANET_PARAMS: PlanetParams = {
   lapseRate: 52.0,
   craterDensity: 0.08,
   maxElevationMeters: 10500.0,
+  surfacePressureBar: 1.0,
 };

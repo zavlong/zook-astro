@@ -18,6 +18,8 @@ struct ClimateSimUniforms {
   simMeta: vec4<f32>,
   // 80..95 (.x = cacheBaseLayer, .y = 0, .z = 0, .w = 0)
   cacheMeta: vec4<u32>,
+  // 96..111 (.x = surfacePressureBar, .y = tempRangeScale, .z = denseAtmo [0..1], .w = 0.0)
+  atmoMeta: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> sim: ClimateSimUniforms;
@@ -106,7 +108,8 @@ fn clausiusClapeyronSat(tempK: f32, eqTemp: f32) -> f32 {
 }
 
 // Evaluates sea-level radiative equilibrium temperature (no elevation lapse rate).
-fn evalRadiativeTempK(d: vec3<f32>, p: PlanetParams) -> f32 {
+// `tempRangeScale` narrows pole-to-equator and day-night swings on thicker atmospheres.
+fn evalRadiativeTempK(d: vec3<f32>, p: PlanetParams, tempRangeScale: f32) -> f32 {
   let axis = normalize(p.spinAxis);
   let sinLat = clamp(dot(d, axis), -1.0, 1.0);
   let absLatRad = abs(asin(sinLat));
@@ -116,7 +119,7 @@ fn evalRadiativeTempK(d: vec3<f32>, p: PlanetParams) -> f32 {
   let tiltDeg = clamp(p.obliquity * 57.2957795, 0.0, 90.0);
   let inv = smoothstep(42.0, 66.0, tiltDeg);
   let isTidallyLocked = p.rotationBands <= 0.25;
-  let wave = (fbm3D(d * 2.4, p.planetSeed + 313u, 3) - 0.5) * 3.5;
+  let wave = (fbm3D(d * 2.4, p.planetSeed + 313u, 3) - 0.5) * 3.5 * tempRangeScale;
 
   if (isTidallyLocked) {
     var refAxis = vec3<f32>(1.0, 0.0, 0.0);
@@ -134,14 +137,14 @@ fn evalRadiativeTempK(d: vec3<f32>, p: PlanetParams) -> f32 {
       let t = max(0.0, (distSub - 0.5) * 2.0);
       anom = -0.14 - 0.52 * sqrt(t);
     }
-    return max(15.0, p.eqTemp * (1.0 + anom * 0.44) + wave);
+    return max(15.0, p.eqTemp * (1.0 + anom * 0.44 * tempRangeScale) + wave);
   }
 
   let blendedAbsLat = mix(absLatRad, effAbsLatDeg * 0.0174532925, 0.30);
   let stdInsol = mix(0.66, 1.16, cos(blendedAbsLat));
   let invInsol = mix(0.88, 1.14, sin(blendedAbsLat));
   let insol = mix(stdInsol, invInsol, inv);
-  return max(15.0, p.eqTemp * (1.0 + (insol - 1.0) * 0.40) + wave);
+  return max(15.0, p.eqTemp * (1.0 + (insol - 1.0) * 0.40 * tempRangeScale) + wave);
 }
 
 // =============================================================================
@@ -166,7 +169,7 @@ fn cs_bake_topo(@builtin(global_invocation_id) gid: vec3<u32>) {
   );
   let maxElevM = select(10500.0, sim.planet.maxElevationMeters, sim.planet.maxElevationMeters > 0.0);
   let altKm = evalMacroElevationMeters(altNorm, maxElevM, hasSea) * 0.001;
-  let tRad = evalRadiativeTempK(dir, sim.planet);
+  let tRad = evalRadiativeTempK(dir, sim.planet, sim.atmoMeta.y);
 
   textureStore(
     topoOut,
@@ -247,9 +250,9 @@ fn cs_init_flow(@builtin(global_invocation_id) gid: vec3<u32>) {
     wN = -sin(band) * 0.32;
     conv = cos(latRad * 10.0) * 0.55;
   } else if (isSlow) {
-    // Single broad Hadley cell equator-to-pole
-    wE = -cos(latRad) * 0.55 + sin(abs(latRad) * 2.0) * 0.32;
-    wN = -hemiSign * sin(abs(latRad) * 2.0) * 0.58;
+    // Single broad Hadley cell equator-to-pole with stronger zonal sweep across continents
+    wE = -cos(latRad) * 0.72 + sin(abs(latRad) * 2.0) * 0.36;
+    wN = -hemiSign * sin(abs(latRad) * 2.0) * 0.42;
     let eBell = exp(-(absLatDeg / 26.0) * (absLatDeg / 26.0));
     let pSub = exp(-((absLatDeg - 76.0) / 18.0) * ((absLatDeg - 76.0) / 18.0));
     conv = eBell * 0.85 - pSub * 0.65;
@@ -300,8 +303,8 @@ fn cs_init_flow(@builtin(global_invocation_id) gid: vec3<u32>) {
   wE = wE * drag;
   wN = wN * drag;
 
-  // Scale orographic slope by atmospheric density
-  let oroSlope = clamp(rawOro * 0.095, -2.5, 2.5) * (0.35 + 0.65 * sim.simMeta.w);
+  // Scale orographic slope in physical km/rad units (550 km finite diff: plains ~0.08, mountains ~0.9-1.5)
+  let oroSlope = clamp(rawOro * 0.014, -1.6, 1.6) * (0.35 + 0.65 * sim.simMeta.w);
 
   // Surface ocean gyre currents (Ekman drift + coastal deflection -> western warm / eastern cold currents)
   var cE: f32 = 0.0;
@@ -323,16 +326,18 @@ fn cs_init_flow(@builtin(global_invocation_id) gid: vec3<u32>) {
         // Poleward warm western-boundary branch when trade/equatorial water hits east coast (dLandE < 0),
         // equatorward cold eastern-boundary branch when westerly water hits west coast (dLandE > 0)!
         let tang = vec2<f32>(-coastN.y, coastN.x);
-        let coastBias = select(-1.0, 1.0, dLandE < 0.0) * hemiSign;
-        let slide = rawC - coastN * intoLand + tang * (coastBias * 0.65 * intoLand);
+        let coastBias = select(-1.0, 1.35, dLandE < 0.0) * hemiSign;
+        let slide = rawC - coastN * intoLand + tang * (coastBias * 0.72 * intoLand);
         cE = slide.x;
         cN = slide.y;
       }
+      // Western-boundary poleward warm intensification along continental east coasts
+      cN = cN + hemiSign * 0.42 * smoothstep(0.15, 1.4, -dLandE) * (1.0 - smoothstep(48.0, 72.0, absLatDeg));
       // Coastal upwelling along subtropical eastern boundaries (west coast of continents, equatorward flow)
       let isWestCoast = smoothstep(0.25, 1.8, dLandE);
       let eqFlow = smoothstep(0.05, 0.55, -cN * hemiSign);
       let subTropBand = 1.0 - smoothstep(32.0, 52.0, absLatDeg);
-      upwellK = isWestCoast * eqFlow * subTropBand * smoothstep(235.0, 295.0, sim.planet.eqTemp) * 9.0;
+      upwellK = isWestCoast * eqFlow * subTropBand * smoothstep(235.0, 295.0, sim.planet.eqTemp) * 9.0 * clamp(sim.atmoMeta.y, 0.25, 1.25);
     }
     // Add subtle subtropical western-boundary poleward intensification near continents
     cE = cE * oceanOpen;
@@ -405,7 +410,7 @@ fn cs_step_ocean(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   // Radiative damping toward T_rad + eastern-boundary cold upwelling cooling
   let targetT = max(20.0, tRad - upwellK);
-  let sstNext = clamp(mix(sstAdv, targetT, 0.12), 15.0, 4200.0);
+  let sstNext = clamp(mix(sstAdv, targetT, 0.085), 15.0, 4200.0);
   let anom = clamp(sstNext - tRad, -22.0, 22.0);
 
   textureStore(
@@ -471,53 +476,57 @@ fn cs_step_atmosphere(@builtin(global_invocation_id) gid: vec3<u32>) {
     let nS = sampleCube66(atmoPrevTex, climSamp_atm, normalize(d - tb.north * dEps), 0u);
     let avgN = (nE + nW + nN + nS) * 0.25;
 
-    tAir = mix(adv.x, avgN.x, 0.10);
-    qVap = mix(adv.y, avgN.y, 0.08);
+    let tDiff = mix(0.09, 0.24, sim.atmoMeta.z);
+    tAir = mix(adv.x, avgN.x, tDiff);
+    qVap = mix(adv.y, avgN.y, 0.06);
     pSoil = selfA.z;
   }
 
   // 1. Air Temperature: maritime SST coupling + mild continentality + bounded Foehn/latent equilibrium
   let upSlope = max(0.0, oroSlope);
   let downSlope = max(0.0, -oroSlope);
-  let foehnWarmK = clamp(downSlope * 5.0 * pScale, 0.0, 10.0);
-  let latentK = clamp(min(qVap, 0.9) * upSlope * 1.8 * pScale, 0.0, 3.5);
+  let tScale = sim.atmoMeta.y;
+  let foehnWarmK = clamp(downSlope * 5.0 * pScale, 0.0, 10.0) * tScale;
+  let latentK = clamp(min(qVap, 0.9) * upSlope * 1.8 * pScale, 0.0, 3.5) * tScale;
   let targetOceanT = select(tRad, sstK, hasSea);
-  let contShift = (tRad - sim.planet.eqTemp) * 0.08 * landMask;
+  let contShift = (tRad - sim.planet.eqTemp) * 0.08 * landMask * tScale;
   let targetLandT = tRad + contShift + foehnWarmK + latentK;
   let relaxT = select(0.28, 0.22, landMask > 0.5);
   tAir = clamp(mix(tAir, mix(targetOceanT, targetLandT, landMask), relaxT), 15.0, 4200.0);
 
-  // 2. Evaporation / Moisture Source (Clausius-Clapeyron over liquid ocean)
+  // 2. Evaporation / Moisture Source (Clausius-Clapeyron + warm/cold ocean current anomalies)
   let tBase = max(20.0, select(tAir, sstK, hasSea && landMask < 0.5));
   let qSat = clausiusClapeyronSat(tBase, sim.planet.eqTemp);
   if (hasSea && landMask < 0.5) {
-    // Open warm oceans supercharge air; cold upwelling currents starve onshore moisture
+    // Warm poleward currents supercharge winds; cold upwelling currents starve onshore moisture
     let seaIcePenalty = select(0.35, 1.0, sstK > sim.planet.eqTemp * 0.78 || sstK > 268.0);
-    let evapRate = mix(0.32, 0.54, clamp(sstAnom * 0.04 + 0.5, 0.0, 1.0)) * pScale * seaIcePenalty;
-    qVap = mix(qVap, clamp(1.05 * qSat, 0.08, 1.95), clamp(evapRate, 0.08, 0.72));
+    let currentEvapGain = mix(0.45, 1.35, clamp(sstAnom * 0.08 + 0.5, 0.0, 1.0));
+    let evapTarget = clamp(currentEvapGain * qSat, 0.08, 2.0);
+    let evapRate = mix(0.35, 0.62, clamp(sstAnom * 0.06 + 0.5, 0.0, 1.0)) * pScale * seaIcePenalty;
+    qVap = mix(qVap, evapTarget, clamp(evapRate, 0.08, 0.78));
   } else {
-    // Land: vegetation/soil evapotranspiration recycling carries moisture inland except in dry/subtropical highs
-    let evapLand = pSoil * 0.62 * clamp(qSat, 0.20, 1.45) * pScale;
-    qVap = qVap * 0.985 + evapLand * 0.065;
+    // Land wind-fetch transport: moisture carries deep inland along winds and decays downwind
+    let evapLand = pSoil * 0.42 * clamp(qSat, 0.20, 1.30) * pScale;
+    qVap = qVap * 0.968 + evapLand * 0.055;
   }
 
   // 3. Condensation, Orographic Uplift, Leeward Rain Shadow & Dynamical Convergence
   let convRain = max(0.0, conv) * 0.58 * pScale;
-  let subsideDry = max(0.0, -conv) * 0.48;
-  let oroRain = upSlope * 1.12 * qVap;
-  let totalRainRaw = qVap * (0.26 + convRain + 0.14 * smoothstep(0.5, 6.0, altKm)) + oroRain;
+  let subsideDry = max(0.0, -conv) * 0.52;
+  let oroRain = upSlope * 1.15 * qVap;
+  let totalRainRaw = qVap * (0.24 + convRain + 0.14 * smoothstep(0.5, 6.0, altKm)) + oroRain;
   let rainOut = clamp(totalRainRaw * (1.0 - subsideDry * 0.68), 0.0, 2.2);
 
-  // Rainout depletes vapor strongly on windward mountains -> sharp leeward rain shadows,
-  // while keeping background convergence depletion gentle so rainforests span deep inland!
-  let oroDeplete = exp(-upSlope * 0.95);
-  let convDeplete = 1.0 - clamp(conv * 0.045, 0.0, 0.12);
+  // Strip vapor strongly on tall mountain barriers while letting plains carry moisture deep inland
+  let oroDeplete = exp(-upSlope * 0.85);
+  let convDeplete = 1.0 - clamp(conv * 0.035, 0.0, 0.09);
   qVap = clamp(qVap * oroDeplete * convDeplete, 0.015, 2.0);
 
-  // 4. Soil Moisture Equilibrium & Dynamic Cloud Forcing
-  let moistBias = sim.planet.moistureBias * 0.45;
+  // 4. Soil Moisture Equilibrium driven directly by wind-advected humidity + precipitation
+  let humidSupply = clamp(qVap / max(0.35, qSat * 0.85), 0.0, 1.25);
+  let moistBias = sim.planet.moistureBias * 0.35;
   let targetSoil = clamp(
-    0.18 + rainOut * 1.12 - subsideDry * 0.34 - downSlope * 0.28 + moistBias,
+    0.06 + humidSupply * 0.50 + rainOut * 0.36 - subsideDry * 0.38 - downSlope * 0.34 + moistBias,
     0.02,
     0.98
   );

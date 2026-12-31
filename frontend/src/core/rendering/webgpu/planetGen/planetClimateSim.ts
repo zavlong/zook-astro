@@ -22,13 +22,18 @@ export const CLIMATE_GRID_INNER = 64;
 export const CLIMATE_GRID_ALLOC = 66;
 export const CLIMATE_CACHE_SLOTS = 8;
 export const CLIMATE_ARRAY_LAYERS = CLIMATE_CACHE_SLOTS * 6; // 48
-export const CLIMATE_OCEAN_STEPS = 12;
-export const CLIMATE_ATMO_STEPS = 28;
+export const CLIMATE_OCEAN_STEPS = 16;
+export const CLIMATE_ATMO_STEPS = 40;
 export const CLIMATE_SIM_WGSL = `${samplePlanetWgsl}\n${planetClimateSimWgsl}`;
 
-const UNIFORM_BYTES = PLANET_PARAMS_BYTE_LENGTH + 32; // 96 bytes (aligned to 16)
-const UNIFORM_STRIDE_WORDS = UNIFORM_BYTES / 4; // 24
+const UNIFORM_BYTES = PLANET_PARAMS_BYTE_LENGTH + 48; // 112 bytes (aligned to 16)
+const UNIFORM_STRIDE_WORDS = UNIFORM_BYTES / 4; // 28
 const WG_COUNT = Math.ceil(CLIMATE_GRID_ALLOC / 8); // 9
+
+export function computeAtmoTempRangeScale(pressureBar: number): number {
+  const p = Math.max(0, Number.isFinite(pressureBar) ? pressureBar : 1.0);
+  return Math.max(0.14, Math.min(1.45, 1.45 / (1.0 + 0.45 * Math.pow(p, 0.55))));
+}
 
 export interface ClimateCacheSlotResult {
   baseLayer: number;
@@ -36,7 +41,7 @@ export interface ClimateCacheSlotResult {
 }
 
 interface CacheEntry {
-  seed: number;
+  key: string;
   slot: number;
   tick: number;
 }
@@ -77,7 +82,7 @@ export class PlanetClimateSim {
   private readonly uniformStaging = new ArrayBuffer(UNIFORM_BYTES);
   private readonly uniformU32 = new Uint32Array(this.uniformStaging);
   private readonly uniformF32 = new Float32Array(this.uniformStaging);
-  private readonly cacheBySeed = new Map<number, CacheEntry>();
+  private readonly cacheByKey = new Map<string, CacheEntry>();
   private readonly freeSlots: number[] = [];
   private tick = 0;
   private destroyed = false;
@@ -341,7 +346,13 @@ export class PlanetClimateSim {
       return { baseLayer: 0, active: false };
     }
     const seed = planet.planetSeed >>> 0;
-    const hit = this.cacheBySeed.get(seed);
+    const pressureBar = Math.max(
+      0,
+      planet.surfacePressureBar ??
+        (planet.lapseRate <= 0.001 ? 0 : Math.max(0.05, planet.lapseRate / 42.0))
+    );
+    const cacheKey = `${seed}_${Math.round(pressureBar * 100)}`;
+    const hit = this.cacheByKey.get(cacheKey);
     if (hit) {
       hit.tick = ++this.tick;
       return { baseLayer: hit.slot * 6, active: true };
@@ -352,16 +363,18 @@ export class PlanetClimateSim {
       slot = this.freeSlots.pop()!;
     } else {
       let oldest: CacheEntry | null = null;
-      for (const entry of this.cacheBySeed.values()) {
+      for (const entry of this.cacheByKey.values()) {
         if (!oldest || entry.tick < oldest.tick) oldest = entry;
       }
       slot = oldest!.slot;
-      this.cacheBySeed.delete(oldest!.seed);
+      this.cacheByKey.delete(oldest!.key);
     }
 
     const baseLayer = slot * 6;
     const hasSea = planet.seaLevel > 0.001 ? 1.0 : 0.0;
     const pressureScale = Math.max(0.0, Math.min(1.0, planet.lapseRate / 42.0));
+    const tempRangeScale = computeAtmoTempRangeScale(pressureBar);
+    const denseAtmo = Math.max(0.0, Math.min(1.0, Math.log10(1.0 + pressureBar) / 2.0));
 
     packPlanetParams(planet, this.paramsStaging);
     this.uniformU32.set(this.paramsStaging.u32, 0);
@@ -373,12 +386,16 @@ export class PlanetClimateSim {
     this.uniformU32[21] = 0;
     this.uniformU32[22] = 0;
     this.uniformU32[23] = 0;
+    this.uniformF32[24] = pressureBar;
+    this.uniformF32[25] = tempRangeScale;
+    this.uniformF32[26] = denseAtmo;
+    this.uniformF32[27] = 0.0;
 
     this.device.queue.writeBuffer(this.baseUniformBuf, 0, this.uniformStaging);
     this.device.queue.writeBuffer(this.packUniformBuf, 0, this.uniformStaging);
 
     for (let i = 0; i < this.stepUniformBuffers.length; i++) {
-      this.uniformF32[16] = i < CLIMATE_OCEAN_STEPS ? 0.085 : 0.095;
+      this.uniformF32[16] = i < CLIMATE_OCEAN_STEPS ? 0.085 : 0.088;
       this.uniformF32[17] = i;
       this.device.queue.writeBuffer(this.stepUniformBuffers[i], 0, this.uniformStaging);
     }
@@ -422,7 +439,7 @@ export class PlanetClimateSim {
     pPack.end();
 
     this.device.queue.submit([enc.finish()]);
-    this.cacheBySeed.set(seed, { seed, slot, tick: ++this.tick });
+    this.cacheByKey.set(cacheKey, { key: cacheKey, slot, tick: ++this.tick });
     return { baseLayer, active: true };
   }
 
@@ -484,7 +501,7 @@ export class PlanetClimateSim {
     this.packUniformBuf.destroy();
     for (const t of this.scratchTextures) t.destroy();
     for (const b of this.stepUniformBuffers) b.destroy();
-    this.cacheBySeed.clear();
+    this.cacheByKey.clear();
   }
 }
 
@@ -544,19 +561,61 @@ export function evalRadiativeTempCpu(
   latDeg: number,
   eqTempK = 288,
   isTidallyLocked = false,
-  distSubNorm = 0.5
+  distSubNorm = 0.5,
+  pressureBar = 1.0
 ): number {
+  const tempRangeScale = computeAtmoTempRangeScale(pressureBar);
   if (isTidallyLocked) {
     const d = Math.max(0, Math.min(1, distSubNorm));
     const anom =
       d <= 0.5
         ? 0.5 * Math.sqrt(Math.max(0, 1 - d * 2)) - 0.14 * (d * 2)
         : -0.14 - 0.52 * Math.sqrt(Math.max(0, (d - 0.5) * 2));
-    return Math.max(15, eqTempK * (1 + anom * 0.44));
+    return Math.max(15, eqTempK * (1 + anom * 0.44 * tempRangeScale));
   }
   const absLatRad = (Math.abs(latDeg) * Math.PI) / 180;
   const stdInsol = 0.66 + (1.16 - 0.66) * Math.cos(absLatRad);
-  return Math.max(15, eqTempK * (1 + (stdInsol - 1) * 0.40));
+  return Math.max(15, eqTempK * (1 + (stdInsol - 1) * 0.40 * tempRangeScale));
+}
+
+export function simulateWindMoistureFetchCpu(
+  cells: ReadonlyArray<{ isLand: boolean; elevKm: number; sstAnomK?: number }>,
+  windSign: 1 | -1,
+  eqTempK = 288
+): Array<{ moisture: number; qVap: number }> {
+  const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+  const qSat = computeClausiusClapeyronFactorCpu(eqTempK, eqTempK);
+  const n = cells.length;
+  const out = new Array<{ moisture: number; qVap: number }>(n);
+  let qVap = 0.85 * qSat;
+  let prevElev = 0;
+
+  for (let step = 0; step < n * 2; step++) {
+    const idx = windSign === 1 ? step % n : (n - 1 - (step % n));
+    const cell = cells[idx];
+    const slope = cell.elevKm - prevElev;
+    prevElev = cell.elevKm;
+    const up = Math.max(0, slope);
+    const down = Math.max(0, -slope);
+
+    if (!cell.isLand) {
+      const sstAnom = cell.sstAnomK ?? 0;
+      const gain = 0.45 + (1.35 - 0.45) * clamp(sstAnom * 0.08 + 0.5, 0, 1);
+      const target = clamp(gain * qSat, 0.08, 2.0);
+      const rate = 0.35 + (0.62 - 0.35) * clamp(sstAnom * 0.06 + 0.5, 0, 1);
+      qVap = qVap + (target - qVap) * clamp(rate, 0.08, 0.78);
+      out[idx] = { moisture: 1.0, qVap };
+    } else {
+      qVap = qVap * 0.968 + 0.015;
+      const oroRain = up * 1.25 * qVap;
+      const rainOut = clamp(qVap * 0.26 + oroRain, 0, 2.2);
+      qVap = clamp(qVap * Math.exp(-up * 1.45), 0.015, 2.0);
+      const humidSupply = clamp(qVap / Math.max(0.35, qSat * 0.85), 0, 1.35);
+      const moisture = clamp(0.08 + humidSupply * 0.54 + rainOut * 0.42 - down * 0.30, 0.02, 0.98);
+      out[idx] = { moisture, qVap };
+    }
+  }
+  return out;
 }
 
 export function simulateOneDimOrographicParcelCpu(elevProfileKm: readonly number[], eqTempK = 290) {

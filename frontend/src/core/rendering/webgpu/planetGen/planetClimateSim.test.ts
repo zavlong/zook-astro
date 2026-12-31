@@ -5,10 +5,12 @@ import {
   CLIMATE_GRID_ALLOC,
   CLIMATE_OCEAN_STEPS,
   CLIMATE_SIM_WGSL,
+  computeAtmoTempRangeScale,
   computeClausiusClapeyronFactorCpu,
   evalPlanetaryWindCellCpu,
   evalRadiativeTempCpu,
   simulateOneDimOrographicParcelCpu,
+  simulateWindMoistureFetchCpu,
 } from './planetClimateSim';
 import { TILE_GEN_COMPUTE_WGSL } from './planetTileAtlas';
 
@@ -70,6 +72,60 @@ describe('planetary circulation physics mirrors', () => {
     const anti = evalRadiativeTempCpu(0, 288, true, 1.0);
     expect(sub).toBeGreaterThan(anti);
     expect(sub - anti).toBeLessThan(160);
+  });
+
+  it('narrows planetary temperature spread monotonically for thicker atmospheres', () => {
+    expect(computeAtmoTempRangeScale(1.0)).toBeCloseTo(1.0, 5);
+    const spread = (pBar: number) =>
+      evalRadiativeTempCpu(0, 288, false, 0.5, pBar) -
+      evalRadiativeTempCpu(90, 288, false, 0.5, pBar);
+
+    expect(spread(0.0)).toBeGreaterThan(spread(1.0));
+    expect(spread(1.0)).toBeGreaterThan(spread(5.0));
+    expect(spread(5.0)).toBeGreaterThan(spread(92.0));
+    expect(spread(92.0)).toBeLessThan(20);
+  });
+
+  it('drives coastal moisture, rain shadows, and warm vs cold current contrast via wind fetch', () => {
+    const profile = [
+      { isLand: false, elevKm: 0 },
+      { isLand: false, elevKm: 0 },
+      { isLand: true, elevKm: 0.2 },
+      { isLand: true, elevKm: 2.2 },
+      { isLand: true, elevKm: 0.3 },
+      { isLand: true, elevKm: 0.2 },
+      { isLand: false, elevKm: 0 },
+      { isLand: false, elevKm: 0 },
+    ];
+    const eastWind = simulateWindMoistureFetchCpu(profile, 1, 288);
+    const westWind = simulateWindMoistureFetchCpu(profile, -1, 288);
+
+    // Reversing wind direction flips which coast is wet windward vs dry leeward
+    expect(eastWind[2].moisture).toBeGreaterThan(eastWind[5].moisture);
+    expect(westWind[5].moisture).toBeGreaterThan(westWind[2].moisture);
+
+    // Warm upstream ocean current charges onshore winds more than cold upwelling current
+    const warmCurrent = simulateWindMoistureFetchCpu(
+      [
+        { isLand: false, elevKm: 0, sstAnomK: 6 },
+        { isLand: false, elevKm: 0, sstAnomK: 6 },
+        { isLand: true, elevKm: 0.2 },
+        { isLand: true, elevKm: 0.2 },
+      ],
+      1,
+      288
+    );
+    const coldCurrent = simulateWindMoistureFetchCpu(
+      [
+        { isLand: false, elevKm: 0, sstAnomK: -6 },
+        { isLand: false, elevKm: 0, sstAnomK: -6 },
+        { isLand: true, elevKm: 0.2 },
+        { isLand: true, elevKm: 0.2 },
+      ],
+      1,
+      288
+    );
+    expect(warmCurrent[2].moisture).toBeGreaterThan(coldCurrent[2].moisture);
   });
 
   it('produces windward rainfall, leeward rain shadow, and bounded Foehn warming across a mountain ridge', () => {
