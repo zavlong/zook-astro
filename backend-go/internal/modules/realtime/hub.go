@@ -36,6 +36,10 @@ type RemotePublisher interface {
 	Publish(ctx context.Context, env StreamEnvelope) error
 }
 
+// FogFilterFunc determines whether a galaxy-scoped realtime message may be
+// delivered (live or replayed) to userID under competitive fog-of-war rules.
+type FogFilterFunc func(ctx context.Context, galaxyID, userID string, msg contracts.RealtimeMessage) bool
+
 // Client represents a single active SSE or WebSocket subscription channel.
 type Client struct {
 	ID       string
@@ -103,6 +107,7 @@ type Hub struct {
 	rings        map[string]*galaxyRing
 	presence     map[string]map[string]PresenceEntry // galaxyID -> userID -> entry
 	remotePub    RemotePublisher
+	fogFilter    FogFilterFunc
 }
 
 var _ contracts.RealtimeBroadcaster = (*Hub)(nil)
@@ -172,6 +177,14 @@ func (h *Hub) HeartbeatInterval() time.Duration {
 func (h *Hub) SetRemotePublisher(pub RemotePublisher) {
 	h.mu.Lock()
 	h.remotePub = pub
+	h.mu.Unlock()
+}
+
+// SetFogFilter attaches a competitive fog-of-war filter enforced on both live
+// galaxy broadcasts and Last-Event-ID event replays.
+func (h *Hub) SetFogFilter(fn FogFilterFunc) {
+	h.mu.Lock()
+	h.fogFilter = fn
 	h.mu.Unlock()
 }
 
@@ -264,6 +277,30 @@ func (h *Hub) ReplayGalaxy(galaxyID, lastEventID string) []StreamEnvelope {
 	return ring.Since(lastSeq)
 }
 
+// ReplayGalaxyForUser returns buffered envelopes after lastEventID filtered
+// through the configured FogFilterFunc so SSE/WS replay never leaks fogged events.
+func (h *Hub) ReplayGalaxyForUser(ctx context.Context, galaxyID, userID, lastEventID string) []StreamEnvelope {
+	raw := h.ReplayGalaxy(galaxyID, lastEventID)
+	if len(raw) == 0 {
+		return nil
+	}
+	h.mu.RLock()
+	filter := h.fogFilter
+	h.mu.RUnlock()
+	if filter == nil {
+		return raw
+	}
+	galID := strings.TrimSpace(galaxyID)
+	uid := strings.TrimSpace(userID)
+	filtered := make([]StreamEnvelope, 0, len(raw))
+	for _, env := range raw {
+		if filter(ctx, galID, uid, env.Message) {
+			filtered = append(filtered, env)
+		}
+	}
+	return filtered
+}
+
 // BroadcastGalaxy implements contracts.RealtimeBroadcaster.
 func (h *Hub) BroadcastGalaxy(ctx context.Context, galaxyID string, msg contracts.RealtimeMessage) error {
 	galID := strings.TrimSpace(galaxyID)
@@ -351,9 +388,13 @@ func (h *Hub) broadcast(ctx context.Context, scope, scopeID string, msg contract
 		}
 	}
 	remotePub := h.remotePub
+	fogFilter := h.fogFilter
 	h.mu.Unlock()
 
 	for _, c := range targets {
+		if scope == "galaxy" && fogFilter != nil && !fogFilter(ctx, scopeID, c.UserID, msg) {
+			continue
+		}
 		select {
 		case c.ch <- env:
 		default:

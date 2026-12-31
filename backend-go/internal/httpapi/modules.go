@@ -16,6 +16,7 @@ import (
 	"github.com/zookastro/backend-go/internal/modules/celldesigner"
 	"github.com/zookastro/backend-go/internal/modules/empires"
 	"github.com/zookastro/backend-go/internal/modules/galaxies"
+	"github.com/zookastro/backend-go/internal/modules/progression"
 	"github.com/zookastro/backend-go/internal/modules/realtime"
 	"github.com/zookastro/backend-go/internal/modules/sectors"
 	"github.com/zookastro/backend-go/internal/modules/stargen"
@@ -103,6 +104,7 @@ func (s *Server) wireDomainModules(bgCtx context.Context, customModules []core.M
 		aiMediaMod      *ai_media.Module
 		stargenMod      *stargen.Module
 		surfaceMod      *surface.Module
+		progressionMod  *progression.Module
 	)
 
 	if s.Pool != nil {
@@ -115,6 +117,7 @@ func (s *Server) wireDomainModules(bgCtx context.Context, customModules []core.M
 		aiMediaMod = ai_media.NewModule(ai_media.NewPGStore(s.Pool))
 		stargenMod = stargen.NewPGModule(s.Pool)
 		surfaceMod = surface.NewPGModule(s.Pool)
+		progressionMod = progression.NewPGModule(s.Pool)
 	} else {
 		galaxiesMod = galaxies.NewMemoryModule()
 		sectorsMod = sectors.NewMemoryModule()
@@ -125,6 +128,7 @@ func (s *Server) wireDomainModules(bgCtx context.Context, customModules []core.M
 		aiMediaMod = ai_media.NewModule(ai_media.NewMemoryStore())
 		stargenMod = stargen.NewMemoryModule()
 		surfaceMod = surface.NewMemoryModule()
+		progressionMod = progression.NewMemoryModule()
 	}
 
 	defaults := []core.Module{
@@ -137,6 +141,7 @@ func (s *Server) wireDomainModules(bgCtx context.Context, customModules []core.M
 		aiMediaMod,
 		stargenMod,
 		surfaceMod,
+		progressionMod,
 	}
 
 	for _, mod := range defaults {
@@ -153,6 +158,9 @@ func (s *Server) wireDomainModules(bgCtx context.Context, customModules []core.M
 			s.Realtime = rt
 		}
 	}
+
+	// Wire cross-module progression, Global Codex auto-sync, and Competitive Fog-of-War.
+	s.wireGamificationCrossLinks()
 
 	s.Registry.Mount(s.mux, s.ModuleDeps())
 
@@ -216,3 +224,79 @@ func (a *pgPoolStatAdapter) TotalConns() int32              { return a.pool.Stat
 func (a *pgPoolStatAdapter) MaxConns() int32                { return a.pool.Stat().MaxConns() }
 func (a *pgPoolStatAdapter) EmptyAcquireCount() int64       { return a.pool.Stat().EmptyAcquireCount() }
 func (a *pgPoolStatAdapter) AcquireDuration() time.Duration { return a.pool.Stat().AcquireDuration() }
+
+var systemAdminPrincipal = contracts.Principal{
+	UserID:       "00000000-0000-0000-0000-000000000000",
+	PlatformRole: contracts.RoleSuperAdmin,
+}
+
+func (s *Server) wireGamificationCrossLinks() {
+	progModRaw, ok := s.Registry.Get(progression.ModuleID)
+	if !ok {
+		return
+	}
+	progMod, ok := progModRaw.(*progression.Module)
+	if !ok || progMod == nil {
+		return
+	}
+	progSvc := progMod.Service()
+
+	if galRaw, ok := s.Registry.Get("galaxies"); ok {
+		if galMod, ok := galRaw.(*galaxies.Module); ok && galMod != nil {
+			progSvc.SetFogEnabledLookup(func(ctx context.Context, galaxyID string) bool {
+				g, err := galMod.Service().GetGalaxy(ctx, systemAdminPrincipal, galaxyID)
+				if err != nil || g.Ruleset == nil {
+					return false
+				}
+				v, ok := g.Ruleset["fogOfWar"].(bool)
+				return ok && v
+			})
+		}
+	}
+
+	if empRaw, ok := s.Registry.Get(empires.ModuleID); ok {
+		if empMod, ok := empRaw.(*empires.Module); ok && empMod != nil {
+			empSvc := empMod.Service()
+			empSvc.SetFogResolver(progSvc)
+			progSvc.SetEmpireOwnerLookup(func(ctx context.Context, galaxyID, userID string) []string {
+				list, err := empSvc.ListEmpires(ctx, systemAdminPrincipal, galaxyID)
+				if err != nil {
+					return nil
+				}
+				var owned []string
+				for _, e := range list {
+					if e.OwnerUserID != "" && e.OwnerUserID == userID {
+						owned = append(owned, e.ID)
+					}
+				}
+				return owned
+			})
+			progSvc.SetEmpireSystemsLookup(func(ctx context.Context, galaxyID, empireID string) []string {
+				emp, err := empSvc.GetEmpire(ctx, systemAdminPrincipal, galaxyID, empireID)
+				if err != nil {
+					return nil
+				}
+				return emp.ClaimedSystemIDs
+			})
+		}
+	}
+
+	if secRaw, ok := s.Registry.Get("sectors"); ok {
+		if secMod, ok := secRaw.(*sectors.Module); ok && secMod != nil {
+			secMod.Service().SetFogResolver(progSvc)
+		}
+	}
+	if sgRaw, ok := s.Registry.Get("stargen"); ok {
+		if sgMod, ok := sgRaw.(*stargen.Module); ok && sgMod != nil {
+			sgMod.Service().SetFogResolver(progSvc)
+		}
+	}
+	if cdRaw, ok := s.Registry.Get(celldesigner.ModuleID); ok {
+		if cdMod, ok := cdRaw.(*celldesigner.Module); ok && cdMod != nil {
+			cdMod.Service().SetCodexSyncer(progSvc)
+		}
+	}
+	if s.Realtime != nil {
+		s.Realtime.SetFogFilter(progSvc.RealtimeFogFilter)
+	}
+}

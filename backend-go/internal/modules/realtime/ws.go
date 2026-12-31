@@ -110,6 +110,27 @@ func (m *Module) serveWS(w http.ResponseWriter, r *http.Request, principal contr
 		return
 	}
 
+	// Replay missed events through the fog-of-war filter if Last-Event-ID was supplied.
+	lastEventID := strings.TrimSpace(r.Header.Get("Last-Event-ID"))
+	if lastEventID == "" {
+		lastEventID = strings.TrimSpace(r.URL.Query().Get("lastEventId"))
+	}
+	var lastSentSeq uint64
+	if lastEventID != "" {
+		for _, env := range m.hub.ReplayGalaxyForUser(ctx, galaxyID, principal.UserID, lastEventID) {
+			raw, err := json.Marshal(env)
+			if err != nil {
+				continue
+			}
+			if err := ws.writeFrame(wsOpText, raw); err != nil {
+				return
+			}
+			if env.Seq > lastSentSeq {
+				lastSentSeq = env.Seq
+			}
+		}
+	}
+
 	// Outbound writer goroutine (hub broadcasts + periodic RFC6455 pings).
 	writerDone := make(chan struct{})
 	go func() {
@@ -122,6 +143,9 @@ func (m *Module) serveWS(w http.ResponseWriter, r *http.Request, principal contr
 			case <-ctx.Done():
 				return
 			case env := <-client.Events():
+				if env.Seq <= lastSentSeq {
+					continue
+				}
 				raw, err := json.Marshal(env)
 				if err != nil {
 					continue
@@ -130,6 +154,7 @@ func (m *Module) serveWS(w http.ResponseWriter, r *http.Request, principal contr
 					cancel()
 					return
 				}
+				lastSentSeq = env.Seq
 			case <-ticker.C:
 				if err := ws.writeFrame(wsOpPing, []byte("ping")); err != nil {
 					cancel()
