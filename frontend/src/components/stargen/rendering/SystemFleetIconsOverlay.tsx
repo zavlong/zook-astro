@@ -84,7 +84,8 @@ export function projectRouteEtaToDom(
   relPos: THREE.Vector3 | null,
   camera: THREE.Camera,
   size: { width: number; height: number },
-  visible: boolean
+  visible: boolean,
+  labelOverride?: string | null
 ): void {
   const el = domRefs.etaBadges.get(shipId);
   if (!el) return;
@@ -102,6 +103,9 @@ export function projectRouteEtaToDom(
   if (sx < -60 || sx > size.width + 60 || sy < -40 || sy > size.height + 40) {
     el.style.opacity = '0';
     return;
+  }
+  if (labelOverride && el.textContent !== labelOverride) {
+    el.textContent = labelOverride;
   }
   el.style.opacity = '1';
   el.style.transform = `translate3d(${sx.toFixed(1)}px, ${(sy - 14).toFixed(1)}px, 0) translate(-50%, -50%)`;

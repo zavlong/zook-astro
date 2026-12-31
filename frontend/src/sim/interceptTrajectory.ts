@@ -10,6 +10,7 @@
 import { clamp } from '../core/math/mathUtils';
 import {
   AU_METERS,
+  DAYS_PER_MONTH,
   keplerCircularVelocityMs,
   SECONDS_PER_MONTH,
   type PlanarCoordAU,
@@ -18,6 +19,7 @@ import {
 export interface InterceptTrajectory {
   startTimeMonths: number;
   durationMonths: number;
+  durationDays: number;
   arrivalTimeMonths: number;
   p0: PlanarCoordAU;
   p1: PlanarCoordAU;
@@ -43,7 +45,9 @@ export interface InterceptSolveOptions {
   starMassSolar?: number;
   v0AU?: PlanarCoordAU;
   maxMonths?: number;
+  maxDays?: number;
   scanStepMonths?: number;
+  scanStepDays?: number;
 }
 
 const MS_TO_AU_PER_MONTH = SECONDS_PER_MONTH / AU_METERS;
@@ -107,6 +111,7 @@ function computeArcLengthAU(
   const temp: InterceptTrajectory = {
     startTimeMonths: 0,
     durationMonths: 1,
+    durationDays: DAYS_PER_MONTH,
     arrivalTimeMonths: 1,
     p0,
     p1,
@@ -133,6 +138,7 @@ function minInteriorRadiusAU(
   const temp: InterceptTrajectory = {
     startTimeMonths: 0,
     durationMonths: 1,
+    durationDays: DAYS_PER_MONTH,
     arrivalTimeMonths: 1,
     p0,
     p1,
@@ -215,6 +221,7 @@ export function buildHermiteTransferArc(
   return {
     startTimeMonths,
     durationMonths: dur,
+    durationDays: dur * DAYS_PER_MONTH,
     arrivalTimeMonths: startTimeMonths + dur,
     p0: { xAU: p0.xAU, zAU: p0.zAU },
     p1: { xAU: p1.xAU, zAU: p1.zAU },
@@ -237,13 +244,20 @@ export function solveInterceptTrajectory(
 ): InterceptTrajectory {
   const speed = Math.max(0.05, speedAUPerMonth);
   const starMassSolar = opts?.starMassSolar ?? 1.0;
-  const maxMonths = Math.max(1, opts?.maxMonths ?? 48);
-  const scanStep = Math.max(0.01, Math.min(0.05, opts?.scanStepMonths ?? 0.04));
+  const maxMonths = opts?.maxDays
+    ? Math.max(1 / DAYS_PER_MONTH, opts.maxDays / DAYS_PER_MONTH)
+    : Math.max(1, opts?.maxMonths ?? 48);
+  // Check planet-orbit intercept ticks at 1-day resolution by default.
+  const scanStep = opts?.scanStepDays !== undefined
+    ? Math.max(0.25, opts.scanStepDays) / DAYS_PER_MONTH
+    : opts?.scanStepMonths !== undefined
+      ? Math.max(0.25 / DAYS_PER_MONTH, opts.scanStepMonths)
+      : 1 / DAYS_PER_MONTH;
 
   const p0 = { xAU: originAU.xAU, zAU: originAU.zAU };
   const pNow = evalTargetAtTime(startTimeMonths);
   if (Math.hypot(pNow.xAU - p0.xAU, pNow.zAU - p0.zAU) <= 0.005) {
-    return buildHermiteTransferArc(p0, pNow, startTimeMonths, 0.01, {
+    return buildHermiteTransferArc(p0, pNow, startTimeMonths, 1 / DAYS_PER_MONTH, {
       starMassSolar,
       v0AU: opts?.v0AU,
     });
@@ -258,7 +272,7 @@ export function solveInterceptTrajectory(
     return { arc, residual: arc.arcLengthAU - speed * tau };
   };
 
-  let tauLo = 0.02;
+  let tauLo = 1 / DAYS_PER_MONTH;
   let prev = evalResidual(tauLo);
   if (prev.residual <= 0) {
     return prev.arc;

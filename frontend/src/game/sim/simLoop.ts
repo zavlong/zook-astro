@@ -33,6 +33,7 @@ import {
   advanceBlendedOrbitalCoord,
   computeBlendedOrbitalVelocityMs,
   computePlanetSoiRadiusAU,
+  DAYS_PER_MONTH,
   estimatePlanetMassEarth,
   sampleTransitMotion,
   type PlanetGravityBody,
@@ -610,6 +611,17 @@ function integrateShips(
     entry.originBodyId = tr.originBodyId;
     entry.interceptArc = tr.inTransit ? tr.interceptArc : null;
     entry.interceptU = tr.inTransit ? interceptU : undefined;
+    if (tr.inTransit && tr.interceptArc) {
+      const uVal = interceptU ?? 0;
+      entry.remainingDays = Math.max(
+        1,
+        Math.ceil(Math.max(0, tr.interceptArc.arrivalTimeMonths - simTimeMonths) * DAYS_PER_MONTH)
+      );
+      entry.remainingDistanceAU = Math.max(0.01, tr.interceptArc.arcLengthAU * Math.max(0, 1 - uVal));
+    } else {
+      entry.remainingDays = undefined;
+      entry.remainingDistanceAU = undefined;
+    }
     entry.targetSpaceXAU = tr.inTransit && tr.interceptArc ? tr.interceptArc.p1.xAU : tr.targetSpacePos?.xAU;
     entry.targetSpaceZAU = tr.inTransit && tr.interceptArc ? tr.interceptArc.p1.zAU : tr.targetSpacePos?.zAU;
 

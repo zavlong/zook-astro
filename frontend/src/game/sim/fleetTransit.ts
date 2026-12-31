@@ -16,6 +16,7 @@ import {
   computeOrbitalTransitProfile,
   computePlanetSoiRadiusAU,
   computeTransitProfile,
+  DAYS_PER_MONTH,
   deriveShipKinematics,
   type PlanetGravityBody,
   type ShipPropulsionSpec,
@@ -52,6 +53,7 @@ export interface FleetGroupSpeedResult {
 export interface LiveRemainingEta {
   remainingDistanceAU: number;
   currentSpeedAU: number;
+  etaDays: number;
   etaMonths: number;
   breakdown: DynamicSpeedBreakdown;
   transitProfile?: TransitProfile;
@@ -62,6 +64,7 @@ export interface LiveRemainingEta {
 export interface PreviewEtaResult {
   distanceAU: number;
   currentSpeedAU: number;
+  etaDays: number;
   etaMonths: number;
   slowestFleetId: string | null;
   breakdown: DynamicSpeedBreakdown;
@@ -481,7 +484,9 @@ export function computeLiveRemainingEta(
 
   const faction = state.factions.find((f) => f.id === fleet.factionId) ?? null;
   const breakdown = computeDynamicShipSpeed(fleet, faction, state.bodies, { targetBody });
-  const etaMonths = Math.max(1, Math.ceil(remainingDistanceAU / breakdown.effectiveSpeedAU));
+  const rawDays = (remainingDistanceAU / breakdown.effectiveSpeedAU) * DAYS_PER_MONTH;
+  const etaDays = Math.max(1, Math.ceil(rawDays));
+  const etaMonths = etaDays / DAYS_PER_MONTH;
   const starMassSolar = getPrimaryStarMassSolar(state);
   const predictedArrivalAU = targetBody
     ? predictBodyCoordsAU(targetBody, state.bodies, etaMonths)
@@ -493,6 +498,7 @@ export function computeLiveRemainingEta(
   return {
     remainingDistanceAU,
     currentSpeedAU: breakdown.effectiveSpeedAU,
+    etaDays,
     etaMonths,
     breakdown,
     predictedArrivalAU,
@@ -518,7 +524,9 @@ export function computePreviewEta(
 
   const faction = lead ? state.factions.find((f) => f.id === lead.factionId) ?? null : null;
   const group = computeFleetGroupSpeed(fleets, faction, state.bodies, { targetBody, arrivalMode });
-  const etaMonths = Math.max(1, Math.ceil(distanceAU / group.slowestSpeedAU));
+  const rawDays = (distanceAU / group.slowestSpeedAU) * DAYS_PER_MONTH;
+  const etaDays = Math.max(1, Math.ceil(rawDays));
+  const etaMonths = etaDays / DAYS_PER_MONTH;
   const starMassSolar = getPrimaryStarMassSolar(state);
   const predictedArrivalAU = targetBody
     ? predictBodyCoordsAU(targetBody, state.bodies, etaMonths)
@@ -530,6 +538,7 @@ export function computePreviewEta(
   return {
     distanceAU,
     currentSpeedAU: group.slowestSpeedAU,
+    etaDays,
     etaMonths,
     slowestFleetId: group.slowestFleetId,
     breakdown: group.breakdown,
@@ -610,9 +619,9 @@ export function formatDistanceAU(distanceAU: number): string {
   return d < 0.2 ? `${d.toFixed(2)} AU` : `${d.toFixed(1)} AU`;
 }
 
-export function formatEtaBadge(months: number, distanceAU: number): string {
-  const m = Math.max(1, Math.round(months));
-  return `${m} mo · ${formatDistanceAU(distanceAU)}`;
+export function formatEtaBadge(days: number, distanceAU: number): string {
+  const d = Math.max(1, Math.round(days));
+  return `${d} d · ${formatDistanceAU(distanceAU)}`;
 }
 
 export function formatSpeedAU(speedAU: number): string {

@@ -13,7 +13,7 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { auPointToScene, scenePointToAU, type System3DBlueprint } from '../generation/system3DLayoutGen';
-import { sampleOrbitalSpiralStepAU } from '../../../game/sim/fleetTransit';
+import { formatDistanceAU, sampleOrbitalSpiralStepAU } from '../../../game/sim/fleetTransit';
 import type { ContinuousSimFrame } from '../../../sim/continuousFrame';
 import { sampleInterceptTrajectory } from '../../../sim/interceptTrajectory';
 import { advanceDummyPlanetCoord, sampleTransitMotion } from '../../../sim/propulsion';
@@ -684,13 +684,18 @@ const ShipNode3D: React.FC<{
         ship.slotCount,
         inTransit || !ship.originBodyKey
       );
+      const liveEtaLabel =
+        inTransit && liveShip?.remainingDays !== undefined
+          ? `${ship.transitTargetName ? `${ship.transitTargetName} · ` : ''}${liveShip.remainingDays} d · ${formatDistanceAU(liveShip.remainingDistanceAU ?? 0)}`
+          : null;
       projectRouteEtaToDom(
         fleetDomRefs.current,
         ship.id,
         etaMidRel,
         camera,
         size,
-        Boolean(ship.routeEtaLabel && etaMidRel)
+        Boolean((ship.routeEtaLabel || liveEtaLabel) && etaMidRel),
+        liveEtaLabel
       );
     }
 

@@ -8,7 +8,8 @@
 export const AU_METERS = 149_597_870_700;
 export const STANDARD_GRAVITY = 9.80665;
 export const SECONDS_PER_DAY = 86_400;
-export const SECONDS_PER_MONTH = 30.4375 * SECONDS_PER_DAY;
+export const DAYS_PER_MONTH = 30.4375;
+export const SECONDS_PER_MONTH = DAYS_PER_MONTH * SECONDS_PER_DAY;
 export const BENCHMARK_DISTANCES_AU = [0.1, 1.0, 10.0] as const;
 
 export const SOLAR_MU_M3_S2 = 1.3271244e20;

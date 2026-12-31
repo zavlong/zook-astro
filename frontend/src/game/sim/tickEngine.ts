@@ -453,7 +453,7 @@ export function applyMoveFleetOrder(
     fleet.targetSpacePos = targetSpacePos;
     fleet.departTickFrac = departTickFrac > 0.001 ? departTickFrac : undefined;
     fleet.transitStartMonth = state.month + departTickFrac;
-    fleet.transitTotalMonths = Math.max(1, computeLiveRemainingEta(fleet, state)?.etaMonths ?? 1);
+    fleet.transitTotalMonths = Math.max(0.05, computeLiveRemainingEta(fleet, state)?.etaMonths ?? 0.05);
   };
 
   const isInTransit = isFleetInTransit(fleet);
@@ -749,7 +749,7 @@ function advanceFleetsAndSkirmishes(state: GameState, events: TickEvent[]): void
           fleet.targetBodyId = nextTarget.id;
           fleet.targetSpacePos = null;
           fleet.transitStartMonth = state.month + 1;
-          fleet.transitTotalMonths = Math.max(1, computeLiveRemainingEta(fleet, state)?.etaMonths ?? 1);
+          fleet.transitTotalMonths = Math.max(0.05, computeLiveRemainingEta(fleet, state)?.etaMonths ?? 0.05);
           break;
         } else {
           const destAU: SpaceCoord = { xAU: roundAU(nextWp.xAU), zAU: roundAU(nextWp.zAU) };
@@ -758,7 +758,7 @@ function advanceFleetsAndSkirmishes(state: GameState, events: TickEvent[]): void
           fleet.targetBodyId = null;
           fleet.targetSpacePos = destAU;
           fleet.transitStartMonth = state.month + 1;
-          fleet.transitTotalMonths = Math.max(1, computeLiveRemainingEta(fleet, state)?.etaMonths ?? 1);
+          fleet.transitTotalMonths = Math.max(0.05, computeLiveRemainingEta(fleet, state)?.etaMonths ?? 0.05);
           break;
         }
       }

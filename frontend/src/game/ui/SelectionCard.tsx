@@ -958,7 +958,7 @@ export function SelectionCard({
                     : 'Deep Space';
 
                 if (liveEta) {
-                  etaBadge = formatEtaBadge(liveEta.etaMonths, liveEta.remainingDistanceAU);
+                  etaBadge = formatEtaBadge(liveEta.etaDays, liveEta.remainingDistanceAU);
                   destLabel = `→ ${fl.targetBodyId ? bodyById[fl.targetBodyId]?.name ?? 'Body' : formatSpaceCoordLabel(fl.targetSpacePos!)}`;
                 } else if (queuedMove && queuedMove.kind === 'move_fleet') {
                   const tBody = queuedMove.targetBodyId ? bodyById[queuedMove.targetBodyId] ?? null : null;
@@ -966,7 +966,7 @@ export function SelectionCard({
                   if (tBody || tSpace) {
                     const destAU = tBody ? getBodyCoordsAU(tBody, state.bodies) : tSpace!;
                     const est = computePreviewEta([fl], destAU, tBody, state);
-                    etaBadge = formatEtaBadge(est.etaMonths, est.distanceAU);
+                    etaBadge = formatEtaBadge(est.etaDays, est.distanceAU);
                     destLabel = `⇢ ${tBody ? tBody.name : formatSpaceCoordLabel(tSpace!)}`;
                   }
                 }

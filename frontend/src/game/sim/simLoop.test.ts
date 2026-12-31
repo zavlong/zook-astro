@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { sampleInterceptTrajectory } from '../../sim/interceptTrajectory';
+import { DAYS_PER_MONTH } from '../../sim/propulsion';
+import { computeLiveRemainingEta, formatEtaBadge } from './fleetTransit';
 import { createInitialGameState } from './initialState';
 import {
   applyRtwpMoveOrders,
@@ -20,6 +22,7 @@ describe('simLoop (continuous spatial coordinates, day clock & CCD vs monthly tu
     expect(formatSimDateWithDay(2000, 1.99).label).toBe('2000 FEB 29');
     // 2001 is not a leap year -> 28 days in February
     expect(formatSimDateWithDay(2001, 1.99).label).toBe('2001 FEB 28');
+    expect(formatEtaBadge(14, 0.3)).toBe('14 d · 0.3 AU');
   });
 
   it('advances analytic planet orbits continuously without mutating economy or turn index', () => {
@@ -216,10 +219,18 @@ describe('simLoop (continuous spatial coordinates, day clock & CCD vs monthly tu
     const initialArc = track0.interceptArc!;
     expect(initialArc.durationMonths).toBeLessThan(2.5);
 
+    // Check day-resolution remainingDays decrements during flight
+    updateContinuous(runner, state.month + 0.05, 0.05);
+    const firstDays = runner.frame.ships.get(fleet.id)!.remainingDays!;
+    expect(firstDays).toBeGreaterThan(1);
+    updateContinuous(runner, state.month + 0.05 + 3 / DAYS_PER_MONTH, 3 / DAYS_PER_MONTH);
+    const laterDays = runner.frame.ships.get(fleet.id)!.remainingDays!;
+    expect(laterDays).toBeLessThan(firstDays);
+
     let arrived = false;
-    let simT = state.month;
+    let simT = state.month + 0.05 + 3 / DAYS_PER_MONTH;
     for (let step = 1; step <= 60; step++) {
-      simT = state.month + step * 0.05;
+      simT += 0.05;
       const res = updateContinuous(runner, simT, 0.05);
       const live = runner.frame.ships.get(fleet.id)!;
 
@@ -324,5 +335,13 @@ describe('simLoop (continuous spatial coordinates, day clock & CCD vs monthly tu
     expect(wTrack.targetBodyId).toBe(wJup.id);
     expect(wTrack.waypoints).toHaveLength(1);
     expect(wTrack.waypoints[0].kind).toBe('body');
+
+    // Day-resolution live ETA returns exact integer days > 1 for multi-month transfers
+    const liveEta = computeLiveRemainingEta(
+      wRunner.state.fleets.find((f) => f.id === wFleet.id)!,
+      wRunner.state
+    )!;
+    expect(liveEta.etaDays).toBeGreaterThan(30);
+    expect(formatEtaBadge(liveEta.etaDays, liveEta.remainingDistanceAU)).toMatch(/^\d+ d · /);
   });
 });

@@ -44,6 +44,8 @@ export interface ContinuousShipState {
   targetSpaceZAU?: number;
   interceptArc?: InterceptTrajectory | null;
   interceptU?: number;
+  remainingDays?: number;
+  remainingDistanceAU?: number;
   trailAU?: ContinuousTrailPoint[];
 }
 

@@ -4,7 +4,13 @@ import {
   solveFixedPointTransfer,
   solveInterceptTrajectory,
 } from './interceptTrajectory';
-import { keplerAngularSpeedRadPerMonth, keplerCircularVelocityMs, AU_METERS, SECONDS_PER_MONTH } from './propulsion';
+import {
+  AU_METERS,
+  DAYS_PER_MONTH,
+  keplerAngularSpeedRadPerMonth,
+  keplerCircularVelocityMs,
+  SECONDS_PER_MONTH,
+} from './propulsion';
 
 describe('interceptTrajectory (exact cubic Hermite intercept solver)', () => {
   it('intercepts fast-orbiting Mercury from Venus with a slower 0.70 AU/mo shuttle without crossing the Sun', () => {
@@ -30,6 +36,7 @@ describe('interceptTrajectory (exact cubic Hermite intercept solver)', () => {
 
     expect(traj.durationMonths).toBeGreaterThan(0.2);
     expect(traj.durationMonths).toBeLessThan(2.5);
+    expect(traj.durationDays).toBeCloseTo(traj.durationMonths * DAYS_PER_MONTH, 6);
 
     const start = sampleInterceptTrajectory(traj, 0);
     const end = sampleInterceptTrajectory(traj, 1);

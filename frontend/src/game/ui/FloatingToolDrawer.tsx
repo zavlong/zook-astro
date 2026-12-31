@@ -367,7 +367,7 @@ export function FloatingToolDrawer({
                 liveEta?.breakdown ??
                 computeDynamicShipSpeed(fl, faction ?? null, state.bodies, { targetBody });
               const remEta = liveEta
-                ? formatEtaBadge(liveEta.etaMonths, liveEta.remainingDistanceAU)
+                ? formatEtaBadge(liveEta.etaDays, liveEta.remainingDistanceAU)
                 : null;
               const hasSpeedPenalty =
                 speedInfo.hullDamageFactor < 0.99 ||

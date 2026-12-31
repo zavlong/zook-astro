@@ -365,14 +365,14 @@ export function GameSystemOrrery3D({
       // Compute persistent live remaining ETA badge text (zero baked countdown)
       let routeEtaLabel: string | null = null;
       if (liveEta) {
-        const baseEta = formatEtaBadge(liveEta.etaMonths, liveEta.remainingDistanceAU);
+        const baseEta = formatEtaBadge(liveEta.etaDays, liveEta.remainingDistanceAU);
         routeEtaLabel = targetBody ? `${targetBody.name} · ${baseEta}` : baseEta;
       } else if (firstQueuedBody || firstQueuedSpace) {
         const destAU = firstQueuedBody
           ? getBodyCoordsAU(firstQueuedBody, state.bodies)
           : firstQueuedSpace!;
         const est = computePreviewEta([fl], destAU, firstQueuedBody, state);
-        const baseEta = formatEtaBadge(est.etaMonths, est.distanceAU);
+        const baseEta = formatEtaBadge(est.etaDays, est.distanceAU);
         routeEtaLabel = firstQueuedBody ? `${firstQueuedBody.name} · ${baseEta}` : baseEta;
       }
 
@@ -481,7 +481,7 @@ export function GameSystemOrrery3D({
       computeEtaLabel: (targetAU: SpaceCoord, snapKey: string | null) => {
         const targetBody = snapKey ? bodyByKey.get(snapKey) ?? null : null;
         const est = computePreviewEta(selectedPlayerFleets, targetAU, targetBody, state);
-        const baseEta = formatEtaBadge(est.etaMonths, est.distanceAU);
+        const baseEta = formatEtaBadge(est.etaDays, est.distanceAU);
         return targetBody ? `${targetBody.name} · ${baseEta}` : baseEta;
       },
       computePreview: (targetAU: SpaceCoord, snapKey: string | null) => {
@@ -519,7 +519,7 @@ export function GameSystemOrrery3D({
             starMassSolar,
           });
           return {
-            label: `${targetBody.name} · ${formatEtaBadge(arc.durationMonths, arc.arcLengthAU)}`,
+            label: `${targetBody.name} · ${formatEtaBadge(arc.durationDays, arc.arcLengthAU)}`,
             predictedTargetAU: arc.p1,
             isBodyIntercept: true,
             arc,
@@ -530,7 +530,7 @@ export function GameSystemOrrery3D({
         const arc = solveFixedPointTransfer(curOriginAU, targetAU, startT, groupSpeed, {
           starMassSolar,
         });
-        const baseEta = formatEtaBadge(arc.durationMonths, arc.arcLengthAU);
+        const baseEta = formatEtaBadge(arc.durationDays, arc.arcLengthAU);
         const label = `${baseEta}${est.arrivalOrbitalSpeedKms ? ` · ${est.arrivalOrbitalSpeedKms.toFixed(1)} km/s` : ''}`;
         return {
           label,
