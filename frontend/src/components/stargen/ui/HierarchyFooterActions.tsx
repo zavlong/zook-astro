@@ -10,6 +10,7 @@ import type {
 } from '../../../core/data/starSystemData';
 import { getPlanetVisualColor } from '../../../core/data/starSystemHelpers';
 import { getStationArchetypeLabel, type ColonyStatusReport } from '../../../core/data/empireData';
+import { countOtherStationsInSystem } from '../../../core/economy';
 import { Button } from '../../ui';
 import type { PlanetarySurfaceTarget } from '../../surface/PlanetarySurfaceApp';
 import type { PlanetClaimInfo } from '../rendering/OrbitalStation3D';
@@ -123,6 +124,7 @@ export const HierarchyFooterActions: React.FC<{
                   activeClaim?.empire.government?.id === 'hivemind' ||
                   Boolean(activeClaim?.empire.ethics?.some((e) => e.id === 'gestalt')),
                 colonyEmpireSeed: activeClaim ? activeClaim.empire.id.length * 1337 + activeClaim.empire.id.charCodeAt(0) : undefined,
+                colonySystemOtherStations: activeClaim ? countOtherStationsInSystem(activeClaim.empire, activeClaim.key) : 0,
                 planetaryNebula: systemResult.planetaryNebula ?? null,
               });
             } else {

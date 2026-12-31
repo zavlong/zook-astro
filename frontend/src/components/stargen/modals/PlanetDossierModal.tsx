@@ -19,6 +19,7 @@ import type { ExportFormatType } from '../../../core/api/architectApi';
 import { downloadTextFile } from '../../../core/api/exportHelpers';
 import type { ColonyDesignation, SectorEmpire } from '../../../core/data/empireData';
 import {
+  countOtherStationsInSystem,
   extractPlanetEnvFromBody,
   getOrSpawnColony,
   mapDesignationToColonyRole,
@@ -105,12 +106,23 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
     exportFormat,
   });
 
+  const systemOtherStations = React.useMemo(
+    () =>
+      planetClaimInfo
+        ? countOtherStationsInSystem(planetClaimInfo.empire, planetClaimInfo.key)
+        : 0,
+    [planetClaimInfo]
+  );
+
   const spawnedColony = React.useMemo(() => {
     if (!d || !planetClaimInfo) return null;
-    const env = extractPlanetEnvFromBody(d.hostPlanet, d.activeMoon);
+    const env = {
+      ...extractPlanetEnvFromBody(d.hostPlanet, d.activeMoon),
+      systemOtherStations,
+    };
     const species = resolveSpeciesHomeworldProfile(planetClaimInfo.empire);
     const role = mapDesignationToColonyRole(planetClaimInfo.designation, env);
-    const cacheKey = `${planetClaimInfo.key}|${planetClaimInfo.empire.id}|${planetClaimInfo.designation}`;
+    const cacheKey = `${planetClaimInfo.key}|${planetClaimInfo.empire.id}|${planetClaimInfo.designation}${role === 'trade_station' ? `|st=${systemOtherStations}` : ''}`;
     const techLevel =
       d.stationReport?.tech?.techLevel !== undefined
         ? Math.min(1, d.stationReport.tech.techLevel / 10)
@@ -122,7 +134,7 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
       speciesHomeworld: species,
       techLevel,
     });
-  }, [d, planetClaimInfo]);
+  }, [d, planetClaimInfo, systemOtherStations]);
 
   if (!d) return null;
 
@@ -355,6 +367,7 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
                       planetClaimInfo?.empire.government?.id === 'hivemind' ||
                       Boolean(planetClaimInfo?.empire.ethics?.some((e) => e.id === 'gestalt')),
                     colonyEmpireSeed: planetClaimInfo ? planetClaimInfo.empire.id.length * 1337 + planetClaimInfo.empire.id.charCodeAt(0) : undefined,
+                    colonySystemOtherStations: systemOtherStations,
                     planetaryNebula: systemResult.planetaryNebula ?? null,
                   });
                 } else {
@@ -418,6 +431,7 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
               Boolean(planetClaimInfo?.empire.ethics?.some((e) => e.id === 'gestalt'))
             }
             colonyEmpireSeed={planetClaimInfo ? planetClaimInfo.empire.id.length * 1337 + planetClaimInfo.empire.id.charCodeAt(0) : undefined}
+            colonySystemOtherStations={systemOtherStations}
             planetaryNebula={systemResult.planetaryNebula ?? null}
           />
         ) : (
@@ -446,6 +460,7 @@ export const PlanetDossierModal: React.FC<PlanetDossierModalProps> = ({
                       planetClaimInfo?.empire.government?.id === 'hivemind' ||
                       Boolean(planetClaimInfo?.empire.ethics?.some((e) => e.id === 'gestalt')),
                     colonyEmpireSeed: planetClaimInfo ? planetClaimInfo.empire.id.length * 1337 + planetClaimInfo.empire.id.charCodeAt(0) : undefined,
+                    colonySystemOtherStations: systemOtherStations,
                     planetaryNebula: systemResult.planetaryNebula ?? null,
                   });
                 } else {

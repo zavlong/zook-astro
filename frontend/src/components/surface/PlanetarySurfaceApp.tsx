@@ -49,6 +49,7 @@ export interface PlanetarySurfaceTarget {
   colonyTechLevel?: number;
   colonyIsHivemind?: boolean;
   colonyEmpireSeed?: number;
+  colonySystemOtherStations?: number;
   planetaryNebula?: PlanetaryNebulaData | null;
 }
 
@@ -241,6 +242,7 @@ export const PlanetarySurfaceApp: React.FC<PlanetarySurfaceAppProps> = ({
         colonyTechLevel={currentTarget.colonyTechLevel}
         colonyIsHivemind={currentTarget.colonyIsHivemind}
         colonyEmpireSeed={currentTarget.colonyEmpireSeed}
+        colonySystemOtherStations={currentTarget.colonySystemOtherStations}
         planetaryNebula={currentTarget.planetaryNebula ?? null}
         layoutMode="full-bleed"
         showUI={showUI}

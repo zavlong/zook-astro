@@ -59,6 +59,7 @@ interface PlanetarySurfaceExplorerProps {
   colonyTechLevel?: number;
   colonyIsHivemind?: boolean;
   colonyEmpireSeed?: number;
+  colonySystemOtherStations?: number;
   planetaryNebula?: PlanetaryNebulaData | null;
   layoutMode?: 'full-bleed' | 'embedded';
   showUI?: boolean;
@@ -81,6 +82,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
   colonyTechLevel,
   colonyIsHivemind,
   colonyEmpireSeed,
+  colonySystemOtherStations = 0,
   planetaryNebula = null,
   layoutMode = 'embedded',
   showUI = true,
@@ -99,11 +101,14 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
   );
   const spawnedColony = useMemo(() => {
     if (!colonyDesignation) return null;
-    const env = extractPlanetEnvFromBody(planet, moon);
+    const env = {
+      ...extractPlanetEnvFromBody(planet, moon),
+      systemOtherStations: colonySystemOtherStations,
+    };
     const species = resolveSpeciesHomeworldFromPhenotypeId(colonyPhenotypeId);
     const role = mapDesignationToColonyRole(colonyDesignation, env);
     const bodyKey = moon ? `${planetParams.planetSeed}_${moon.id || moon.name}` : `${planetParams.planetSeed}`;
-    const cacheKey = `surface:${bodyKey}|${colonyPhenotypeId || 'humanoid'}|${colonyDesignation}`;
+    const cacheKey = `surface:${bodyKey}|${colonyPhenotypeId || 'humanoid'}|${colonyDesignation}${role === 'trade_station' ? `|st=${colonySystemOtherStations}` : ''}`;
     const techLevel =
       colonyTechLevel !== undefined
         ? colonyTechLevel > 1
@@ -117,7 +122,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
       speciesHomeworld: species,
       techLevel,
     });
-  }, [colonyDesignation, colonyPhenotypeId, colonyTechLevel, planet, moon, planetParams.planetSeed]);
+  }, [colonyDesignation, colonyPhenotypeId, colonyTechLevel, colonySystemOtherStations, planet, moon, planetParams.planetSeed]);
   const visualPalette = useMemo(
     () => derivePlanetVisualPalette(planet, moon, zone, stars),
     [planet, moon, zone, stars]

@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RealisticPlanetBody } from '../data/starSystemData';
 import type { RealisticMoon } from '../../types/astrophysics';
 import {
+  TRADE_STATION_MAX_SYNERGY_STATIONS,
   clearSpawnedColonyCache,
   computeColonyEconomy,
   computeColonyPopulation,
@@ -9,6 +10,7 @@ import {
   computeHabitability,
   computeProductivityMultiplier,
   computeSystemEconomyTotal,
+  countOtherStationsInSystem,
   extractPlanetEnvFromBody,
   getOrSpawnColony,
   mapDesignationToColonyRole,
@@ -547,5 +549,69 @@ describe('Colony population, productivity, semi-log economy & system rollup', ()
     expect(tradeHub.economy.prodMult).toBeGreaterThan(tradeStandard.economy.prodMult * 1.8);
     expect(tradeHub.economy.efficiencyFactors.resourceLabel).toBe('Gas Depot + Ring Port');
     expect(tradeStandard.economy.efficiencyFactors.resourceLabel).toBe('Standard Route');
+  });
+
+  it('counts other orbital stations in the same system and boosts trade station efficiency up to the cap', () => {
+    const empire = {
+      claimedPlanetKeys: [
+        'sysA_z0_p1',
+        'sysA_z0_p2',
+        'sysA_z0_p3',
+        'sysA_z0_p4',
+        'sysB_z0_p1',
+      ],
+      planetDesignations: {
+        sysA_z0_p1: 'Trade Station' as const,
+        sysA_z0_p2: 'Mining Outpost' as const,
+        sysA_z0_p3: 'Research Station' as const,
+        sysA_z0_p4: 'Capital' as const,
+        sysB_z0_p1: 'Tourism Station' as const,
+      },
+    };
+    // Counts Mining + Research in sysA, ignores self (Trade), Capital, and sysB station.
+    expect(countOtherStationsInSystem(empire, 'sysA_z0_p1')).toBe(2);
+    expect(countOtherStationsInSystem(empire, 'sysA_z0_p2')).toBe(2);
+    expect(countOtherStationsInSystem(empire, 'sysB_z0_p1')).toBe(0);
+    expect(countOtherStationsInSystem(null, 'sysA_z0_p1')).toBe(0);
+
+    const makeTrade = (otherStations: number) =>
+      spawnColony({
+        id: `trade-syn-${otherStations}`,
+        role: 'trade_station',
+        planet: {
+          ...EARTH_ENV,
+          isBarren: true,
+          totalPressureAtm: 0,
+          hasRings: false,
+          isOceanWorld: false,
+          isGasGiant: false,
+          ironContent: 0.2,
+          systemOtherStations: otherStations,
+        },
+        speciesHomeworld: EARTH_HOMEWORLD,
+        techLevel: 0.5,
+        rngValue: 0.5,
+      });
+
+    const t0 = makeTrade(0);
+    const t2 = makeTrade(2);
+    const t5 = makeTrade(TRADE_STATION_MAX_SYNERGY_STATIONS);
+    const t8 = makeTrade(TRADE_STATION_MAX_SYNERGY_STATIONS + 3);
+
+    expect(t2.economy.prodMult).toBeGreaterThan(t0.economy.prodMult);
+    expect(t5.economy.prodMult).toBeGreaterThan(t2.economy.prodMult);
+    expect(t8.economy.prodMult).toBeCloseTo(t5.economy.prodMult, 5);
+
+    expect(t2.economy.efficiencyPct).toBeGreaterThan(t0.economy.efficiencyPct);
+    expect(t5.economy.efficiencyPct).toBeGreaterThan(t2.economy.efficiencyPct);
+    expect(t8.economy.efficiencyPct).toBe(t5.economy.efficiencyPct);
+
+    expect(t2.economy.efficiencyFactors.resourcesPct).toBeGreaterThan(
+      t0.economy.efficiencyFactors.resourcesPct
+    );
+    expect(t2.economy.efficiencyFactors.resourceLabel).toBe('2 Stations');
+    expect(t5.economy.efficiencyFactors.resourceLabel).toBe('5 Stations');
+    expect(t2.economy.production.energy).toBeGreaterThan(t0.economy.production.energy);
+    expect(t5.economy.production.consumerGoods).toBeGreaterThan(t2.economy.production.consumerGoods);
   });
 });

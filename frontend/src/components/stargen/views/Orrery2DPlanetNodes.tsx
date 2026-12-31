@@ -13,6 +13,7 @@ import type {
   SectorEmpire,
 } from '../../../core/data/empireData';
 import type { RealisticStarNode } from '../../../types/astrophysics';
+import { countOtherStationsInSystem } from '../../../core/economy';
 import { getProceduralPlanetIconDataUrl } from '../ProceduralPlanetPortrait';
 import type { PlanetarySurfaceTarget } from '../../surface/PlanetarySurfaceApp';
 import { getMoonAngularVelRadPerYr } from '../math/kepler';
@@ -218,6 +219,7 @@ export function buildPlanetDepthNode(params: {
                       empireColor: moonClaimInfo?.empire.color,
                       colonyPopulation: mRep?.population.total,
                       colonyPhenotypeId: moonClaimInfo?.empire.phenotype?.id,
+                      colonySystemOtherStations: moonClaimInfo ? countOtherStationsInSystem(moonClaimInfo.empire, moonClaimInfo.key) : 0,
                       planetaryNebula: systemResult.planetaryNebula ?? null,
                     });
                   } else {
@@ -354,6 +356,7 @@ export function buildPlanetDepthNode(params: {
                   empireColor: claimInfo?.empire.color,
                   colonyPopulation: pRep?.population.total,
                   colonyPhenotypeId: claimInfo?.empire.phenotype?.id,
+                  colonySystemOtherStations: claimInfo ? countOtherStationsInSystem(claimInfo.empire, claimInfo.key) : 0,
                   planetaryNebula: systemResult.planetaryNebula ?? null,
                 });
               } else {

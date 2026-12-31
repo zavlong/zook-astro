@@ -5,6 +5,7 @@ import type { ColonyDesignation, ColonyStatusReport, SectorEmpire } from '../dat
 import type { RealisticPlanetBody } from '../data/starSystemData';
 import type { RealisticMoon } from '../../types/astrophysics';
 import {
+  countOtherStationsInSystem,
   extractPlanetEnvFromBody,
   formatEconomyPopulation,
   getOrSpawnColony,
@@ -37,10 +38,14 @@ export function reconcileReportWithSpawnedColony(
   planet: RealisticPlanetBody,
   moon?: RealisticMoon | null
 ): ColonyStatusReport {
-  const env = extractPlanetEnvFromBody(planet, moon);
+  const otherStations = countOtherStationsInSystem(claimInfo.empire, claimInfo.key);
+  const env = {
+    ...extractPlanetEnvFromBody(planet, moon),
+    systemOtherStations: otherStations,
+  };
   const species = resolveSpeciesHomeworldProfile(claimInfo.empire);
   const role = mapDesignationToColonyRole(claimInfo.designation, env);
-  const cacheKey = `${claimInfo.key}|${claimInfo.empire.id}|${claimInfo.designation}`;
+  const cacheKey = `${claimInfo.key}|${claimInfo.empire.id}|${claimInfo.designation}${role === 'trade_station' ? `|st=${otherStations}` : ''}`;
   const techLevel =
     report.tech?.techLevel !== undefined ? Math.min(1, report.tech.techLevel / 10) : 0.35;
   const spawned = getOrSpawnColony(cacheKey, {

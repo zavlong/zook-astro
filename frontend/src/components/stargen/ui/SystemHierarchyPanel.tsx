@@ -18,6 +18,7 @@ import {
 } from '../../../core/api/useColonyStatusReport';
 import {
   computeSystemEconomyTotal,
+  countOtherStationsInSystem,
   extractPlanetEnvFromBody,
   getOrSpawnColony,
   mapDesignationToColonyRole,
@@ -120,10 +121,14 @@ export const SystemHierarchyPanel: React.FC<SystemHierarchyPanelProps> = React.m
       if (colonyJobs.length === 0) return { systemEconomy: null, spawnedColonyMap: map };
       const spawned = colonyJobs.map((job) => {
         const rep = colonyReportMap.get(job.id);
-        const env = extractPlanetEnvFromBody(job.planet, job.moon);
+        const otherStations = countOtherStationsInSystem(job.claimInfo.empire, job.claimInfo.key);
+        const env = {
+          ...extractPlanetEnvFromBody(job.planet, job.moon),
+          systemOtherStations: otherStations,
+        };
         const species = resolveSpeciesHomeworldProfile(job.claimInfo.empire);
         const role = mapDesignationToColonyRole(job.claimInfo.designation, env);
-        const cacheKey = `${job.claimInfo.key}|${job.claimInfo.empire.id}|${job.claimInfo.designation}`;
+        const cacheKey = `${job.claimInfo.key}|${job.claimInfo.empire.id}|${job.claimInfo.designation}${role === 'trade_station' ? `|st=${otherStations}` : ''}`;
         const techLevel =
           rep?.tech?.techLevel !== undefined ? Math.min(1, rep.tech.techLevel / 10) : 0.35;
         const col = getOrSpawnColony(cacheKey, {

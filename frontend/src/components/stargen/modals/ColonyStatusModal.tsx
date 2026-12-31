@@ -8,6 +8,7 @@ import type { ColonyDesignation, SectorEmpire } from '../../../core/data/empireD
 import { getPlanetVisualColor } from '../../../core/data/starSystemHelpers';
 import { useColonyStatusReport } from '../../../core/api/useColonyStatusReport';
 import {
+  countOtherStationsInSystem,
   extractPlanetEnvFromBody,
   getOrSpawnColony,
   mapDesignationToColonyRole,
@@ -61,10 +62,14 @@ export const ColonyStatusModal: React.FC<ColonyStatusModalProps> = React.memo(
     const report = useColonyStatusReport(claimInfo, planet, moon, hostName);
     const spawnedColony = React.useMemo(() => {
       if (!report) return null;
-      const env = extractPlanetEnvFromBody(planet, moon);
+      const otherStations = countOtherStationsInSystem(claimInfo.empire, claimInfo.key);
+      const env = {
+        ...extractPlanetEnvFromBody(planet, moon),
+        systemOtherStations: otherStations,
+      };
       const species = resolveSpeciesHomeworldProfile(claimInfo.empire);
       const role = mapDesignationToColonyRole(claimInfo.designation, env);
-      const cacheKey = `${claimInfo.key}|${claimInfo.empire.id}|${claimInfo.designation}`;
+      const cacheKey = `${claimInfo.key}|${claimInfo.empire.id}|${claimInfo.designation}${role === 'trade_station' ? `|st=${otherStations}` : ''}`;
       const techLevel = Math.min(1, report.tech.techLevel / 10);
       return getOrSpawnColony(cacheKey, {
         id: cacheKey,

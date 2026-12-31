@@ -8,7 +8,8 @@
  * only the cached `habitability` value.
  */
 
-import type { ColonyDesignation } from '../data/empireData';
+import type { ColonyDesignation, SectorEmpire } from '../data/empireData';
+import { parsePlanetKey } from '../data/empireSession';
 import { PRNG, seedFromId } from '../generation/prng';
 import { clamp } from '../math/mathUtils';
 import { computeHabitability } from './habitability';
@@ -98,6 +99,49 @@ export function isLowPopStationRole(role: ColonyRole): boolean {
 
 /** Flat mining station productivity bonus from harvesting a planetary ring system. */
 export const RING_MINING_BONUS = 3.5;
+
+/** Productivity bonus per other orbital station in the same star system for Trade Stations. */
+export const TRADE_STATION_PER_OTHER_STATION_BONUS = 1.8;
+
+/** Maximum number of other stations in the system contributing to a Trade Station's synergy bonus. */
+export const TRADE_STATION_MAX_SYNERGY_STATIONS = 5;
+
+/** Colony designations treated as orbital stations for Trade Station system synergy. */
+export const STATION_DESIGNATIONS: ReadonlySet<ColonyDesignation> = new Set<ColonyDesignation>([
+  'Mining Outpost',
+  'Research Station',
+  'Tourism Station',
+  'Trade Station',
+]);
+
+/**
+ * Counts how many *other* orbital stations belong to the same star system as `selfKey`.
+ */
+export function countOtherStationsInSystem(
+  empire: Pick<SectorEmpire, 'claimedPlanetKeys' | 'planetDesignations'> | null | undefined,
+  selfKey: string
+): number {
+  const selfSystemId = parsePlanetKey(selfKey).systemId;
+  if (!empire || !selfSystemId) return 0;
+
+  const keys = new Set<string>(empire.claimedPlanetKeys ?? []);
+  if (empire.planetDesignations) {
+    for (const k of Object.keys(empire.planetDesignations)) {
+      keys.add(k);
+    }
+  }
+
+  let count = 0;
+  for (const key of keys) {
+    if (key === selfKey) continue;
+    if (parsePlanetKey(key).systemId !== selfSystemId) continue;
+    const desig = empire.planetDesignations?.[key] || 'Colony';
+    if (STATION_DESIGNATIONS.has(desig)) {
+      count += 1;
+    }
+  }
+  return count;
+}
 
 /**
  * Maps an empire `ColonyDesignation` string onto the authoritative economy `ColonyRole`.
@@ -208,12 +252,16 @@ export function computeProductivityMultiplier(
       return scenic * (0.70 + 0.30 * h);
     }
     case 'trade_station': {
+      const otherStations = Math.max(0, Math.floor(planet.systemOtherStations ?? 0));
+      const cappedStations = Math.min(TRADE_STATION_MAX_SYNERGY_STATIONS, otherStations);
+      const stationSynergy = cappedStations * TRADE_STATION_PER_OTHER_STATION_BONUS;
       const hub =
-        4.5 +
-        (planet.isGasGiant || planet.nearGasGiant ? 2.5 : 0.0) +
-        (planet.hasRings ? 2.0 : 0.0) +
-        (h >= 0.45 || planet.isOceanWorld ? 2.0 : 0.0) +
-        (clamp(planet.ironContent, 0, 1) >= 0.6 ? 1.5 : 0.0);
+        3.5 +
+        stationSynergy +
+        (planet.isGasGiant || planet.nearGasGiant ? 2.0 : 0.0) +
+        (planet.hasRings ? 1.5 : 0.0) +
+        (h >= 0.45 || planet.isOceanWorld ? 1.5 : 0.0) +
+        (clamp(planet.ironContent, 0, 1) >= 0.6 ? 1.0 : 0.0);
       return hub * stationHabFactor;
     }
     case 'large_colony':
@@ -231,7 +279,7 @@ const ENV_PROD_BOUNDS: Record<ColonyRole, readonly [number, number]> = {
   energy_station: [3.60, 13.5],
   research_station: [3.60, 14.5],
   tourism_station: [2.45, 13.5],
-  trade_station: [4.05, 12.5],
+  trade_station: [3.15, 16.0],
 };
 
 const ROLE_PEAK_EFFECTIVE_POP: Record<ColonyRole, number> = {
@@ -336,12 +384,17 @@ export function computeColonyResourceFactor(
       };
     }
     case 'trade_station': {
+      const otherStations = Math.max(0, Math.floor(planet.systemOtherStations ?? 0));
+      const cappedStations = Math.min(TRADE_STATION_MAX_SYNERGY_STATIONS, otherStations);
       const tags: string[] = [];
-      let score = 0.32;
-      if (planet.isGasGiant || planet.nearGasGiant) { tags.push('Gas Depot'); score += 0.24; }
-      if (planet.hasRings) { tags.push('Ring Port'); score += 0.18; }
-      if (h >= 0.45 || planet.isOceanWorld) { tags.push('Hab Hub'); score += 0.18; }
-      if (iron >= 0.6) { tags.push('Ore Route'); score += 0.14; }
+      let score = 0.15 + cappedStations * 0.14;
+      if (otherStations > 0) {
+        tags.push(`${otherStations} Station${otherStations === 1 ? '' : 's'}`);
+      }
+      if (planet.isGasGiant || planet.nearGasGiant) { tags.push('Gas Depot'); score += 0.14; }
+      if (planet.hasRings) { tags.push('Ring Port'); score += 0.10; }
+      if (h >= 0.45 || planet.isOceanWorld) { tags.push('Hab Hub'); score += 0.10; }
+      if (iron >= 0.6) { tags.push('Ore Route'); score += 0.08; }
       return {
         resourcesPct: Math.round(clamp(score, 0, 1) * 100),
         resourceLabel: tags.length > 0 ? tags.slice(0, 2).join(' + ') : 'Standard Route',

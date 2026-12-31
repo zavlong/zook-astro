@@ -9,6 +9,7 @@ import {
 import type { SectorEmpire } from '../../../core/data/empireData';
 import {
   computeSystemEconomyTotal,
+  countOtherStationsInSystem,
   extractPlanetEnvFromBody,
   formatEconomyPopulation,
   getOrSpawnColony,
@@ -129,10 +130,14 @@ export function useSystemColonyPopulations(
     const spawnedColonies: SpawnedColony[] = [];
     for (const job of jobs) {
       const rep = reportMap.get(job.id);
-      const env = extractPlanetEnvFromBody(job.planet, job.moon);
+      const otherStations = countOtherStationsInSystem(job.claimInfo.empire, job.claimInfo.key);
+      const env = {
+        ...extractPlanetEnvFromBody(job.planet, job.moon),
+        systemOtherStations: otherStations,
+      };
       const species = resolveSpeciesHomeworldProfile(job.claimInfo.empire);
       const role = mapDesignationToColonyRole(job.claimInfo.designation, env);
-      const cacheKey = `${job.claimInfo.key}|${job.claimInfo.empire.id}|${job.claimInfo.designation}`;
+      const cacheKey = `${job.claimInfo.key}|${job.claimInfo.empire.id}|${job.claimInfo.designation}${role === 'trade_station' ? `|st=${otherStations}` : ''}`;
       const techLevel = rep?.tech?.techLevel !== undefined ? Math.min(1, rep.tech.techLevel / 10) : 0.35;
       const spawned = getOrSpawnColony(cacheKey, {
         id: cacheKey,

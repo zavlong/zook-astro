@@ -66,6 +66,8 @@ export interface HabitabilityPlanetEnv {
   hasRings?: boolean;
   /** True when the planet hosts an active biosphere (boosts tourism stations). */
   hasBiosphere?: boolean;
+  /** Number of other orbital stations in the same star system (boosts trade stations). */
+  systemOtherStations?: number;
   nonAqueousLiquids: NonAqueousLiquid[];
 }
 

@@ -11,6 +11,9 @@ export {
 
 export {
   RESOURCE_CREDIT_VALUES,
+  STATION_DESIGNATIONS,
+  TRADE_STATION_MAX_SYNERGY_STATIONS,
+  TRADE_STATION_PER_OTHER_STATION_BONUS,
   clearSpawnedColonyCache,
   computeColonyEconomy,
   computeColonyEfficiency,
@@ -18,6 +21,7 @@ export {
   computeColonyResourceFactor,
   computeProductivityMultiplier,
   computeSystemEconomyTotal,
+  countOtherStationsInSystem,
   formatEconomyPopulation,
   getOrSpawnColony,
   isLowPopStationRole,
