@@ -43,8 +43,6 @@ import type {
 import { EmpireDesignerDrawer } from './EmpireDesignerDrawer';
 import type { RailToolId } from './IconRail';
 import { EmpireEmblem, RESEARCH_FIELD_COLOR, ResearchIcon, ResourceCostStrip } from './ResourceIcons';
-import { ShipDesignerDrawer } from './ShipDesignerDrawer';
-import { StationDesignerDrawer } from './StationDesignerDrawer';
 
 const TOOL_TITLE: Record<RailToolId, string> = {
   tech: 'Research & Tech',
@@ -80,14 +78,14 @@ export function FloatingToolDrawer({
   onQueueOrder,
   onCancelOrder,
   onSelectBody,
-  onSaveShipDesign,
-  onSaveStationDesign,
+  onSaveShipDesign: _onSaveShipDesign,
+  onSaveStationDesign: _onSaveStationDesign,
   onApplyEmpire,
   onStartNationCampaign,
 }: FloatingToolDrawerProps) {
   const [techFilter, setTechFilter] = useState<'all' | ResearchField>('all');
 
-  if (!activeTool) return null;
+  if (!activeTool || activeTool === 'ship_designer' || activeTool === 'station_designer') return null;
 
   const player = state.factions.find((f) => f.isPlayer)!;
   const rivals = state.factions.filter((f) => !f.isPlayer);
@@ -98,10 +96,7 @@ export function FloatingToolDrawer({
   return (
     <aside
       aria-label={TOOL_TITLE[activeTool]}
-      className={cx(
-        'pointer-events-auto zk-glass fixed left-[60px] top-[86px] bottom-[68px] z-30 max-w-[calc(100vw-76px)] rounded-md border border-rim/90 bg-[rgb(6_10_18/0.86)] backdrop-blur-md shadow-zk-2 flex flex-col overflow-hidden',
-        activeTool === 'ship_designer' ? 'w-[420px]' : 'w-[340px]'
-      )}
+      className="pointer-events-auto zk-glass fixed left-[60px] top-[86px] bottom-[68px] z-30 w-[340px] max-w-[calc(100vw-76px)] rounded-md border border-rim/90 bg-[rgb(6_10_18/0.86)] backdrop-blur-md shadow-zk-2 flex flex-col overflow-hidden"
     >
       {/* Header */}
       <div className="shrink-0 h-10 px-3 flex items-center justify-between border-b border-line">
@@ -503,14 +498,6 @@ export function FloatingToolDrawer({
               ))}
             </div>
           </div>
-        )}
-
-        {activeTool === 'ship_designer' && (
-          <ShipDesignerDrawer state={state} onSaveDesign={onSaveShipDesign} />
-        )}
-
-        {activeTool === 'station_designer' && (
-          <StationDesignerDrawer state={state} onSaveDesign={onSaveStationDesign} />
         )}
 
         {activeTool === 'empire_designer' && (

@@ -1,0 +1,598 @@
+/**
+ * Zook Astro: Early Space Age — Full-Bleed 3D Orbital Drydock Assembly Bay
+ *
+ * Renders a dark aerospace truss cage with overhead robotic gantry crane arms,
+ * glowing deck rails, modular ship/station chassis + installed 3D parts, interactive
+ * snap docking collars, holographic 3D drag ghosts, dashed LineSegments alignment
+ * guides, and real-time screen-space snap badge projection.
+ */
+
+import { useEffect, useMemo, useRef } from 'react';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { OrbitControls } from '@react-three/drei';
+import * as THREE from 'three';
+import type { ShipClassId, ShipSlotCategory, StationBayId, StationChassis } from '../../sim/types';
+import {
+  buildShipChassisGroup,
+  buildStationChassisGroup,
+  getShipHardpoints,
+  getStationHardpoints,
+  type HardpointSpec,
+} from './drydockChassisMeshes';
+import { createDrydockMaterials, type DrydockMaterials } from './drydockMaterials';
+import {
+  buildShipPartGroup,
+  buildStationBayGroup,
+  disposeGroupGeometries,
+} from './drydockPartMeshes';
+
+export interface ActiveDragPayload {
+  kind: 'ship' | 'station';
+  partId: string;
+  label: string;
+  category?: ShipSlotCategory;
+  clientX: number;
+  clientY: number;
+}
+
+export interface SnapBadgeState {
+  hardpointId: string;
+  label: string;
+  x: number;
+  y: number;
+}
+
+export interface DrydockBay3DProps {
+  mode: 'ship' | 'station';
+  empireColor: string;
+  hullId: ShipClassId;
+  shipModules: Partial<Record<ShipSlotCategory, string>>;
+  stationChassis: StationChassis;
+  stationBays: Array<StationBayId | null>;
+  testActive: boolean;
+  dragPayload: ActiveDragPayload | null;
+  selectedHardpointId: string | null;
+  onSelectHardpoint: (id: string | null) => void;
+  onRemoveHardpoint: (id: string) => void;
+  onSnapTargetChange: (snap: SnapBadgeState | null) => void;
+}
+
+function makeDashedLineGeometry(
+  from: THREE.Vector3,
+  to: THREE.Vector3,
+  radius: number,
+  attachDir: THREE.Vector3
+): THREE.BufferGeometry {
+  const pts: number[] = [];
+  const up = Math.abs(attachDir.y) > 0.85 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0);
+  const sideA = new THREE.Vector3().crossVectors(attachDir, up).normalize();
+  const sideB = new THREE.Vector3().crossVectors(attachDir, sideA).normalize();
+  const rails = [
+    sideA.clone().multiplyScalar(radius * 0.85),
+    sideA.clone().multiplyScalar(-radius * 0.85),
+    sideB.clone().multiplyScalar(radius * 0.85),
+    sideB.clone().multiplyScalar(-radius * 0.85),
+  ];
+  const segments = 6;
+  for (const offset of rails) {
+    for (let i = 0; i < segments; i++) {
+      const t0 = i / segments;
+      const t1 = t0 + 0.52 / segments;
+      const p0 = from.clone().lerp(to, t0).add(offset);
+      const p1 = from.clone().lerp(to, Math.min(1, t1)).add(offset);
+      pts.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+  return geo;
+}
+
+function DrydockCage({ mats }: { mats: DrydockMaterials }) {
+  const W = 7.4;
+  const H = 4.4;
+  const D = 6.0;
+  const yFloor = -1.65;
+  const yTop = yFloor + H;
+
+  const starGeo = useMemo(() => {
+    const arr = new Float32Array(260 * 3);
+    for (let i = 0; i < 260; i++) {
+      const theta = ((i * 137.508) % 360) * (Math.PI / 180);
+      const phi = Math.acos(1 - 2 * ((i + 0.5) / 260));
+      const r = 18 + (i % 7) * 2.1;
+      arr[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      arr[i * 3 + 1] = r * Math.cos(phi);
+      arr[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+    return g;
+  }, []);
+  useEffect(() => () => starGeo.dispose(), [starGeo]);
+
+  return (
+    <group>
+      {/* Background Stars */}
+      <points geometry={starGeo}>
+        <pointsMaterial color="#cbd5e1" size={0.09} transparent opacity={0.62} sizeAttenuation />
+      </points>
+
+      {/* Holographic Deck Floor Grid */}
+      <group position={[0, yFloor, 0]}>
+        <gridHelper args={[W, 14, '#2b5d8c', '#122942']} />
+        <mesh position={[0, -0.02, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+          <planeGeometry args={[W, D]} />
+          <meshBasicMaterial color="#06101f" transparent opacity={0.72} />
+        </mesh>
+        {/* Glowing Cyan Deck Edge Rails */}
+        <mesh position={[0, 0.02, D / 2]}>
+          <boxGeometry args={[W, 0.04, 0.05]} />
+          <primitive object={mats.cyanGlowMat} attach="material" />
+        </mesh>
+        <mesh position={[0, 0.02, -D / 2]}>
+          <boxGeometry args={[W, 0.04, 0.05]} />
+          <primitive object={mats.cyanGlowMat} attach="material" />
+        </mesh>
+        <mesh position={[W / 2, 0.02, 0]}>
+          <boxGeometry args={[0.05, 0.04, D]} />
+          <primitive object={mats.cyanGlowMat} attach="material" />
+        </mesh>
+        <mesh position={[-W / 2, 0.02, 0]}>
+          <boxGeometry args={[0.05, 0.04, D]} />
+          <primitive object={mats.cyanGlowMat} attach="material" />
+        </mesh>
+      </group>
+
+      {/* Back Full Corner Stanchions + Short Front Stub Pillars (open cutaway view) */}
+      {([-W / 2, W / 2] as const).map((x) => (
+        <group key={`back-post-${x}`} position={[x, yFloor + H / 2, -D / 2]}>
+          <mesh material={mats.gantryMat}>
+            <boxGeometry args={[0.14, H, 0.14]} />
+          </mesh>
+          <mesh position={[0, H / 2 - 0.12, 0]} material={mats.cyanGlowMat}>
+            <boxGeometry args={[0.16, 0.06, 0.16]} />
+          </mesh>
+        </group>
+      ))}
+      {([-W / 2, W / 2] as const).map((x) => (
+        <group key={`front-stub-${x}`} position={[x, yFloor + 0.42, D / 2]}>
+          <mesh material={mats.gantryMat}>
+            <boxGeometry args={[0.14, 0.84, 0.14]} />
+          </mesh>
+          <mesh position={[0, 0.42, 0]} material={mats.cyanGlowMat}>
+            <boxGeometry args={[0.16, 0.05, 0.16]} />
+          </mesh>
+        </group>
+      ))}
+
+      {/* Upper Rear Beam & Cantilevered Side Rails (no front beam blocking camera) */}
+      <mesh position={[0, yTop, -D / 2]} material={mats.gantryMat}>
+        <boxGeometry args={[W + 0.14, 0.14, 0.14]} />
+      </mesh>
+      <mesh position={[-W / 2, yTop, -D * 0.18]} material={mats.gantryMat}>
+        <boxGeometry args={[0.14, 0.14, D * 0.64]} />
+      </mesh>
+      <mesh position={[W / 2, yTop, -D * 0.18]} material={mats.gantryMat}>
+        <boxGeometry args={[0.14, 0.14, D * 0.64]} />
+      </mesh>
+
+      {/* 2 Overhead Articulated Robotic Gantry Crane Arms */}
+      {([-1.45, 1.35] as const).map((xOff, i) => (
+        <group key={`crane-${i}`} position={[xOff, yTop - 0.08, -D / 2 + 0.18]}>
+          {/* Spotlight housing */}
+          <mesh position={[0, -0.04, 0.15]} material={mats.cyanGlowMat}>
+            <boxGeometry args={[0.45, 0.06, 0.12]} />
+          </mesh>
+          {/* Upper boom */}
+          <mesh position={[0, -0.25, 0.72]} rotation={[0.38, 0, 0]} material={mats.gantryMat}>
+            <boxGeometry args={[0.16, 0.12, 1.55]} />
+          </mesh>
+          {/* Elbow joint */}
+          <mesh position={[0, -0.52, 1.38]} material={mats.trussMat}>
+            <cylinderGeometry args={[0.1, 0.1, 0.24, 10]} />
+          </mesh>
+          {/* Lower forearm */}
+          <mesh position={[0, -1.02, 1.48]} rotation={[-0.22, 0, 0]} material={mats.trussMat}>
+            <boxGeometry args={[0.09, 1.05, 0.09]} />
+          </mesh>
+          {/* Pincer claws */}
+          <mesh position={[-0.08, -1.56, 1.58]} rotation={[0, 0, 0.35]} material={mats.hullMat}>
+            <boxGeometry args={[0.03, 0.2, 0.05]} />
+          </mesh>
+          <mesh position={[0.08, -1.56, 1.58]} rotation={[0, 0, -0.35]} material={mats.hullMat}>
+            <boxGeometry args={[0.03, 0.2, 0.05]} />
+          </mesh>
+        </group>
+      ))}
+    </group>
+  );
+}
+
+function InstalledPartNode({
+  mode,
+  partId,
+  hp,
+  mats,
+  testActive,
+}: {
+  mode: 'ship' | 'station';
+  partId: string;
+  hp: HardpointSpec;
+  mats: DrydockMaterials;
+  testActive: boolean;
+}) {
+  const scaleRef = useRef<THREE.Group | null>(null);
+  const animScaleRef = useRef(0.72);
+
+  const partGroup = useMemo(() => {
+    return mode === 'ship'
+      ? buildShipPartGroup(partId, mats, { burn: testActive })
+      : buildStationBayGroup(partId as StationBayId, mats, { active: testActive });
+  }, [mode, partId, mats, testActive]);
+
+  useEffect(() => {
+    animScaleRef.current = 0.72;
+    return () => disposeGroupGeometries(partGroup);
+  }, [partGroup]);
+
+  useFrame((_, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    if (animScaleRef.current < 0.999) {
+      animScaleRef.current += (1 - animScaleRef.current) * Math.min(1, dt * 11);
+      scaleRef.current?.scale.setScalar(animScaleRef.current);
+    }
+  });
+
+  return (
+    <group position={hp.position} rotation={hp.rotation}>
+      <group ref={scaleRef} scale={0.72}>
+        <primitive object={partGroup} />
+      </group>
+    </group>
+  );
+}
+
+function SnapGhostPreview({
+  mode,
+  partId,
+  hp,
+  mats,
+}: {
+  mode: 'ship' | 'station';
+  partId: string;
+  hp: HardpointSpec;
+  mats: DrydockMaterials;
+}) {
+  const ghostGroupRef = useRef<THREE.Group | null>(null);
+  const dirVec = useMemo(() => new THREE.Vector3(...hp.attachDir).normalize(), [hp.attachDir]);
+
+  const ghostMesh = useMemo(() => {
+    return mode === 'ship'
+      ? buildShipPartGroup(partId, mats, { ghost: true })
+      : buildStationBayGroup(partId as StationBayId, mats, { ghost: true });
+  }, [mode, partId, mats]);
+
+  const guideGeo = useMemo(() => {
+    const start = new THREE.Vector3(0, 0, 0);
+    const end = dirVec.clone().multiplyScalar(1.15);
+    return makeDashedLineGeometry(start, end, hp.ringRadius, dirVec);
+  }, [dirVec, hp.ringRadius]);
+
+  useEffect(() => {
+    return () => {
+      disposeGroupGeometries(ghostMesh);
+      guideGeo.dispose();
+    };
+  }, [ghostMesh, guideGeo]);
+
+  useFrame(({ clock }) => {
+    if (!ghostGroupRef.current) return;
+    const pulse = 0.88 + Math.sin(clock.elapsedTime * 5.2) * 0.14;
+    ghostGroupRef.current.position.copy(dirVec).multiplyScalar(pulse);
+  });
+
+  return (
+    <group position={hp.position} rotation={hp.rotation}>
+      <lineSegments geometry={guideGeo} material={mats.guideDashMat} />
+      <group ref={ghostGroupRef}>
+        <primitive object={ghostMesh} />
+      </group>
+    </group>
+  );
+}
+
+function ringRotationForDir(attachDir: [number, number, number]): [number, number, number] {
+  const [x, y, z] = attachDir;
+  if (Math.abs(y) > 0.7) return [Math.PI / 2, 0, 0];
+  if (Math.abs(x) > 0.7 && Math.abs(z) < 0.3) return [0, Math.PI / 2, 0];
+  return [0, 0, 0];
+}
+
+function DrydockScene({
+  mode,
+  empireColor,
+  hullId,
+  shipModules,
+  stationChassis,
+  stationBays,
+  testActive,
+  dragPayload,
+  selectedHardpointId,
+  onSelectHardpoint,
+  onRemoveHardpoint,
+  onSnapTargetChange,
+}: DrydockBay3DProps) {
+  const { camera, gl, size } = useThree();
+  const rootRef = useRef<THREE.Group | null>(null);
+  const ringRefs = useRef<Record<string, THREE.Mesh | null>>({});
+  const lastSnapKeyRef = useRef<string>('');
+  const mats = useMemo(() => createDrydockMaterials(empireColor), [empireColor]);
+  useEffect(() => () => mats.disposeAll(), [mats]);
+
+  const hardpoints = useMemo(
+    () => (mode === 'ship' ? getShipHardpoints(hullId) : getStationHardpoints(stationChassis)),
+    [mode, hullId, stationChassis]
+  );
+
+  const chassisGroup = useMemo(() => {
+    return mode === 'ship'
+      ? buildShipChassisGroup(hullId, mats)
+      : buildStationChassisGroup(stationChassis, mats);
+  }, [mode, hullId, stationChassis, mats]);
+  useEffect(() => () => disposeGroupGeometries(chassisGroup), [chassisGroup]);
+
+  const camDist =
+    mode === 'station'
+      ? 9.6
+      : hullId === 'ftl_vessel' || hullId === 'colony_ark'
+        ? 11.4
+        : hullId === 'frigate' || hullId === 'freighter'
+          ? 10.2
+          : 9.2;
+
+  useEffect(() => {
+    const dir = camera.position.clone();
+    if (dir.lengthSq() < 1e-4) dir.set(4.2, 2.5, 4.6);
+    dir.normalize().multiplyScalar(camDist);
+    camera.position.copy(dir);
+    camera.updateProjectionMatrix();
+  }, [mode, hullId, stationChassis, camDist, camera]);
+
+  // Determine active compatible snap target while dragging
+  const activeSnapId = useMemo(() => {
+    if (!dragPayload) return null;
+    if (mode === 'ship' && dragPayload.kind === 'ship' && dragPayload.category) {
+      return dragPayload.category;
+    }
+    return null;
+  }, [dragPayload, mode]);
+
+  const stationSnapIdRef = useRef<string | null>(null);
+
+  useFrame(({ clock }, rawDelta) => {
+    const dt = Math.min(rawDelta, 0.05);
+    const t = clock.elapsedTime;
+
+    // Subtle test-active motion (shudder on burn / spin on warp & station rings)
+    if (rootRef.current) {
+      if (mode === 'ship' && testActive) {
+        rootRef.current.position.set(
+          Math.sin(t * 42) * 0.008,
+          Math.cos(t * 38) * 0.008,
+          0
+        );
+      } else if (mode === 'station' && testActive) {
+        rootRef.current.rotation.y += dt * 0.22;
+        rootRef.current.position.set(0, 0, 0);
+      } else {
+        rootRef.current.position.set(0, 0, 0);
+      }
+    }
+
+    const rA = chassisGroup.getObjectByName('spinRingA');
+    const rB = chassisGroup.getObjectByName('spinRingB');
+    if (rA) rA.rotation.z += dt * (testActive ? 1.8 : 0.35);
+    if (rB) rB.rotation.z -= dt * (testActive ? 1.3 : 0.24);
+
+    // Project snap targets into screen space when dragging
+    if (!dragPayload) {
+      stationSnapIdRef.current = null;
+      if (lastSnapKeyRef.current !== '') {
+        lastSnapKeyRef.current = '';
+        onSnapTargetChange(null);
+      }
+      return;
+    }
+
+    const rect = gl.domElement.getBoundingClientRect();
+    const isInsideBay =
+      dragPayload.clientX >= rect.left + 230 &&
+      dragPayload.clientX <= rect.right - 250 &&
+      dragPayload.clientY >= rect.top + 48 &&
+      dragPayload.clientY <= rect.bottom - 56;
+
+    if (!isInsideBay) {
+      stationSnapIdRef.current = null;
+      if (lastSnapKeyRef.current !== '') {
+        lastSnapKeyRef.current = '';
+        onSnapTargetChange(null);
+      }
+      return;
+    }
+
+    let chosen: HardpointSpec | null = null;
+    let chosenPx = 0;
+    let chosenPy = 0;
+
+    if (mode === 'ship' && activeSnapId) {
+      const hp = hardpoints.find((h) => h.id === activeSnapId) ?? null;
+      if (hp) {
+        const wp = new THREE.Vector3(...hp.position);
+        rootRef.current?.localToWorld(wp);
+        wp.project(camera);
+        chosen = hp;
+        chosenPx = (wp.x * 0.5 + 0.5) * size.width;
+        chosenPy = (-wp.y * 0.5 + 0.5) * size.height;
+      }
+    } else if (mode === 'station') {
+      let bestDist = Infinity;
+      for (const hp of hardpoints) {
+        const wp = new THREE.Vector3(...hp.position);
+        rootRef.current?.localToWorld(wp);
+        wp.project(camera);
+        const px = (wp.x * 0.5 + 0.5) * size.width;
+        const py = (-wp.y * 0.5 + 0.5) * size.height;
+        const d = Math.hypot(px - (dragPayload.clientX - rect.left), py - (dragPayload.clientY - rect.top));
+        if (d < bestDist) {
+          bestDist = d;
+          chosen = hp;
+          chosenPx = px;
+          chosenPy = py;
+        }
+      }
+      stationSnapIdRef.current = chosen?.id ?? null;
+    }
+
+    if (chosen) {
+      const key = `${chosen.id}:${Math.round(chosenPx)}:${Math.round(chosenPy)}`;
+      if (key !== lastSnapKeyRef.current) {
+        lastSnapKeyRef.current = key;
+        onSnapTargetChange({
+          hardpointId: chosen.id,
+          label: chosen.label,
+          x: chosenPx,
+          y: chosenPy,
+        });
+      }
+    }
+  });
+
+  const activeDragHpId = mode === 'ship' ? activeSnapId : stationSnapIdRef.current;
+
+  return (
+    <>
+      <color attach="background" args={['#050a14']} />
+      <fog attach="fog" args={['#050a14', 14, 34]} />
+      <ambientLight intensity={0.62} />
+      <directionalLight position={[5, 7, 5]} intensity={1.8} color="#f8fafc" />
+      <directionalLight position={[-5, 2, -4]} intensity={0.78} color="#38bdf8" />
+      <pointLight position={[0, 3.2, 0]} intensity={1.15} color="#7dd3fc" distance={14} />
+
+      <DrydockCage mats={mats} />
+
+      <group ref={rootRef}>
+        <primitive object={chassisGroup} />
+
+        {/* Installed Modular 3D Parts */}
+        {mode === 'ship'
+          ? hardpoints.map((hp) => {
+              const partId = shipModules[hp.id as ShipSlotCategory];
+              if (!partId) return null;
+              return (
+                <InstalledPartNode
+                  key={`${hp.id}-${partId}`}
+                  mode="ship"
+                  partId={partId}
+                  hp={hp}
+                  mats={mats}
+                  testActive={testActive}
+                />
+              );
+            })
+          : hardpoints.map((hp, i) => {
+              const bayId = stationBays[i];
+              if (!bayId) return null;
+              return (
+                <InstalledPartNode
+                  key={`${hp.id}-${bayId}`}
+                  mode="station"
+                  partId={bayId}
+                  hp={hp}
+                  mats={mats}
+                  testActive={testActive}
+                />
+              );
+            })}
+
+        {/* Interactive Glowing 3D Docking Collar Rings */}
+        {hardpoints.map((hp) => {
+          const isCompat = Boolean(
+            dragPayload && (mode === 'station' || dragPayload.category === hp.id)
+          );
+          const isActive = activeDragHpId === hp.id || selectedHardpointId === hp.id;
+          const mat = isActive
+            ? mats.snapRingActiveMat
+            : isCompat
+              ? mats.snapRingCompatMat
+              : mats.snapRingIdleMat;
+          const ringRot = mode === 'station' ? [0, Math.PI / 2, 0] : ringRotationForDir(hp.attachDir);
+          return (
+            <group key={`ring-${hp.id}`} position={hp.position} rotation={hp.rotation}>
+              <mesh
+                ref={(el) => {
+                  ringRefs.current[hp.id] = el;
+                }}
+                rotation={ringRot as [number, number, number]}
+                material={mat}
+                scale={isActive ? 1.18 : 1}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onSelectHardpoint(hp.id);
+                }}
+                onContextMenu={(e) => {
+                  e.stopPropagation();
+                  e.nativeEvent.preventDefault();
+                  onRemoveHardpoint(hp.id);
+                }}
+              >
+                <torusGeometry args={[hp.ringRadius, isActive ? 0.032 : 0.018, 8, 32]} />
+              </mesh>
+            </group>
+          );
+        })}
+
+        {/* Holographic 3D Ghost + Dashed Alignment Rails during Drag */}
+        {dragPayload &&
+          activeDragHpId &&
+          (() => {
+            const hp = hardpoints.find((h) => h.id === activeDragHpId);
+            if (!hp) return null;
+            return (
+              <SnapGhostPreview
+                mode={mode}
+                partId={dragPayload.partId}
+                hp={hp}
+                mats={mats}
+              />
+            );
+          })()}
+      </group>
+
+      <OrbitControls
+        makeDefault
+        enabled={!dragPayload}
+        enablePan={false}
+        enableDamping
+        dampingFactor={0.08}
+        minDistance={2.8}
+        maxDistance={16.0}
+      />
+    </>
+  );
+}
+
+export function DrydockBay3D(props: DrydockBay3DProps) {
+  return (
+    <div className="w-full h-full">
+      <Canvas
+        dpr={[1, 2]}
+        camera={{ position: [5.4, 3.9, 6.8], fov: 38, near: 0.1, far: 90 }}
+        gl={{ antialias: true, alpha: false, powerPreference: 'default' }}
+        onContextMenu={(e) => e.preventDefault()}
+      >
+        <DrydockScene {...props} />
+      </Canvas>
+    </div>
+  );
+}

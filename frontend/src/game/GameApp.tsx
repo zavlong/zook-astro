@@ -31,6 +31,7 @@ import type {
   TickMode,
 } from './sim/types';
 import { BottomOrbitalStrip } from './ui/BottomOrbitalStrip';
+import { DesignerDrydockModal } from './ui/designer/DesignerDrydockModal';
 import { FloatingToolDrawer } from './ui/FloatingToolDrawer';
 import { GameSurfaceGlobe3D } from './ui/GameSurfaceGlobe3D';
 import { GameSystemOrrery3D } from './ui/GameSystemOrrery3D';
@@ -539,6 +540,17 @@ export function GameApp() {
           Exit cinema
           <kbd className="px-1 rounded-xs border border-line text-[10px] leading-4 text-ink-3">U</kbd>
         </button>
+      )}
+
+      {(activeTool === 'ship_designer' || activeTool === 'station_designer') && (
+        <DesignerDrydockModal
+          mode={activeTool === 'station_designer' ? 'station' : 'ship'}
+          state={state}
+          onSwitchTool={setActiveTool}
+          onClose={() => setActiveTool(null)}
+          onSaveShipDesign={handleSaveShipDesign}
+          onSaveStationDesign={handleSaveStationDesign}
+        />
       )}
 
       <VictoryModal
