@@ -121,7 +121,8 @@ export function SimCityCustomizePopover({
   const isUtility = activeTool === 'utility_tool';
   const isBulldoze = activeTool === 'bulldoze_tool';
   const isTerraform = activeTool === 'terraform_tool';
-  const isZone = !isRoad && !isUtility && !isBulldoze && !isTerraform && isAreaMeasuredPinKind(activeTool);
+  const isEdit = activeTool === 'edit_tool';
+  const isZone = !isRoad && !isUtility && !isBulldoze && !isTerraform && !isEdit && isAreaMeasuredPinKind(activeTool);
   const isEnergy =
     activeTool === 'solar_brush' || activeTool === 'fission_plant' || activeTool === 'fusion_plant';
   const hasFusion = unlockedTechs.includes('fusion_torch_drives');

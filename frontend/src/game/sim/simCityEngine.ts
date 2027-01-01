@@ -558,7 +558,7 @@ export function applySpecializationModifiers(
   research: Partial<ResearchMap>
 ): void {
   const round1 = (v: number) => Math.round(v * 10) / 10;
-  if (kind === 'agriculture_brush') {
+  if (kind === 'agriculture_brush' || kind === 'floating_farm') {
     if (subVariant === 'hydroponic') {
       inputs.energy = round1((inputs.energy ?? 0) + 1);
       if (outputs.food) outputs.food = round1(outputs.food * 1.2);
@@ -576,7 +576,7 @@ export function applySpecializationModifiers(
       if (!val) continue;
       research[f] = round1(val * (f === specialization ? 1.6 : 0.85));
     }
-  } else if (kind === 'alloy_foundry' || kind === 'industrial_brush') {
+  } else if (kind === 'alloy_foundry' || kind === 'industrial_brush' || kind === 'floating_factory') {
     if (specialization === 'metals' && outputs.alloys) {
       outputs.alloys = round1(outputs.alloys * 1.25);
     } else if (specialization === 'silicates') {
@@ -1056,6 +1056,113 @@ export function clearSimCityBlueprints(state: GameState, bodyId: string, cellId:
   };
 }
 
+export interface SurfacePinCustomizationPatch {
+  label?: string;
+  subVariant?: SurfacePinSubVariant;
+  densityCap?: SurfacePinDensityCap;
+  archTheme?: number | null;
+  specialization?: SurfacePinSpecialization;
+  radiusRad?: number;
+  resolvedRadiusM?: number;
+}
+
+export function updateSimCityPinCustomization(
+  state: GameState,
+  bodyId: string,
+  cellId: string,
+  pinId: string,
+  patch: SurfacePinCustomizationPatch
+): GameState {
+  const bIdx = state.bodies.findIndex((b) => b.id === bodyId);
+  if (bIdx < 0) return state;
+  const body = state.bodies[bIdx];
+  const cIdx = body.voronoiCells.findIndex((c) => c.id === cellId);
+  if (cIdx < 0) return state;
+  const cell = body.voronoiCells[cIdx];
+
+  const resolvedR =
+    patch.resolvedRadiusM ?? Math.max(120_000, (body.radiusEarth || 1) * 637_100);
+
+  const applyPatch = (p: SurfacePin): SurfacePin => {
+    const next: SurfacePin = { ...p };
+    if ('label' in patch) {
+      const trimmed = (patch.label ?? '').trim();
+      next.label = trimmed.length > 0 ? trimmed : SURFACE_PIN_CATALOG[p.kind].label;
+    }
+    if ('subVariant' in patch) next.subVariant = patch.subVariant;
+    if ('densityCap' in patch) next.densityCap = patch.densityCap;
+    if ('specialization' in patch) next.specialization = patch.specialization;
+    if ('archTheme' in patch) next.archTheme = patch.archTheme ?? undefined;
+    if (
+      typeof patch.radiusRad === 'number' &&
+      Number.isFinite(patch.radiusRad) &&
+      patch.radiusRad > 0
+    ) {
+      next.radiusRad = patch.radiusRad;
+      next.areaKm2 = computePinAreaKm2(patch.radiusRad, resolvedR);
+    }
+    return next;
+  };
+
+  const existingPins = cell.surfacePins ?? [];
+  const existingIdx = existingPins.findIndex((p) => p.id === pinId);
+
+  if (existingIdx >= 0) {
+    const nextPins = existingPins.map((p, i) => (i === existingIdx ? applyPatch(p) : p));
+    return {
+      ...state,
+      bodies: state.bodies.map((b, i) =>
+        i !== bIdx
+          ? b
+          : {
+              ...b,
+              voronoiCells: b.voronoiCells.map((c, j) =>
+                j !== cIdx ? c : { ...c, surfacePins: nextPins }
+              ),
+            }
+      ),
+    };
+  }
+
+  if (!pinId.startsWith('pregen-')) return state;
+  const pregenPin = buildPregeneratedCityPins(
+    body,
+    cell,
+    state.seed,
+    patch.resolvedRadiusM
+  ).find((p) => p.id === pinId);
+  if (!pregenPin) return state;
+
+  const materialized: SurfacePin = {
+    ...applyPatch(pregenPin),
+    id: pinId,
+    isManual: true,
+    locked: true,
+  };
+  const prevDeleted = cell.deletedPregenIds ?? [];
+  const nextDeleted = prevDeleted.includes(pinId) ? prevDeleted : [...prevDeleted, pinId];
+
+  return {
+    ...state,
+    bodies: state.bodies.map((b, i) =>
+      i !== bIdx
+        ? b
+        : {
+            ...b,
+            voronoiCells: b.voronoiCells.map((c, j) =>
+              j !== cIdx
+                ? c
+                : {
+                    ...c,
+                    surfacePins: [...existingPins, materialized],
+                    deletedPregenIds: nextDeleted,
+                  }
+            ),
+          }
+    ),
+  };
+}
+
 export function moveDraftBlueprintPin(
   state: GameState,
   bodyId: string,
@@ -1155,7 +1262,18 @@ export function bulldozeSimCityPin(
     return { ...state, factions: nextFactions, bodies: nextBodies };
   }
 
-  const refund = !pin.isDraft ? pin.paidCost : undefined;
+  let clearDistrict = false;
+  let clearConstruction = false;
+  let refund = !pin.isDraft ? pin.paidCost : undefined;
+  if (pin.id.startsWith('pregen-') && pin.districtType && !pin.paidCost) {
+    if (cell.district === pin.districtType) {
+      clearDistrict = true;
+      refund = DISTRICTS[pin.districtType].cost;
+    } else if (cell.construction?.item === pin.districtType) {
+      clearConstruction = true;
+      refund = DISTRICTS[pin.districtType].cost;
+    }
+  }
   const nextFactions = refund
     ? state.factions.map((f) => {
         if (f.id !== factionId) return f;
@@ -1173,7 +1291,12 @@ export function bulldozeSimCityPin(
           voronoiCells: b.voronoiCells.map((c) =>
             c.id !== cellId
               ? c
-              : { ...c, surfacePins: (c.surfacePins ?? []).filter((p) => p.id !== pinId) }
+              : {
+                  ...c,
+                  surfacePins: (c.surfacePins ?? []).filter((p) => p.id !== pinId),
+                  district: clearDistrict ? null : c.district,
+                  construction: clearConstruction ? null : c.construction,
+                }
           ),
         }
   );

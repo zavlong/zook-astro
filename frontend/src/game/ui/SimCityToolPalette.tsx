@@ -19,6 +19,7 @@ import {
   Home,
   Lock,
   Mountain,
+  MousePointerClick,
   Paintbrush,
   Radiation,
   Route,
@@ -64,6 +65,7 @@ export type TerrainEditTool =
   | 'road_tool'
   | 'utility_tool'
   | 'terraform_tool'
+  | 'edit_tool'
   | 'bulldoze_tool';
 export type SimCityPaletteTab = 'zones' | 'buildings' | 'marine';
 
@@ -176,6 +178,8 @@ export interface SimCityToolPaletteProps {
   isOwner: boolean;
   unlockedTechs: readonly string[];
   activeToolLabel: string;
+  selectedBuildingLabel?: string | null;
+  onClearSelection?: () => void;
   onSelectTab: (tab: SimCityPaletteTab) => void;
   onSelectTool: (tool: TerrainEditTool) => void;
   onSetBrushMult: (mult: number) => void;
@@ -229,6 +233,8 @@ export function SimCityToolPalette({
   isOwner,
   unlockedTechs,
   activeToolLabel,
+  selectedBuildingLabel,
+  onClearSelection,
   onSelectTab,
   onSelectTool,
   onSetBrushMult,
@@ -253,10 +259,11 @@ export function SimCityToolPalette({
   const isUtilityTool = activeTool === 'utility_tool';
   const isBulldozeTool = activeTool === 'bulldoze_tool';
   const isTerraformTool = activeTool === 'terraform_tool';
+  const isEditTool = activeTool === 'edit_tool';
   const isDomeTool = activeTool === 'dome_core';
   const isCivicTool = activeTool === 'downtown_seed';
   const isZoneTool =
-    !isRoadTool && !isUtilityTool && !isBulldozeTool && !isTerraformTool && isAreaMeasuredPinKind(activeTool);
+    !isRoadTool && !isUtilityTool && !isBulldozeTool && !isTerraformTool && !isEditTool && isAreaMeasuredPinKind(activeTool);
   const openAirFarmLocked = requiresOxygenGrid || isIceTile;
 
   const specById = useMemo(
@@ -399,13 +406,13 @@ export function SimCityToolPalette({
           type="button"
           onClick={() => {
             onSelectTab('zones');
-            if (isRoadTool || isUtilityTool || isBulldozeTool || isTerraformTool || !isAreaMeasuredPinKind(activeTool)) {
+            if (isRoadTool || isUtilityTool || isBulldozeTool || isTerraformTool || isEditTool || !isAreaMeasuredPinKind(activeTool)) {
               onSelectTool('residential_brush');
             }
           }}
           className={cx(
             'inline-flex items-center gap-1 h-6 px-2.5 rounded-full border cursor-pointer transition-colors',
-            !isRoadTool && !isUtilityTool && !isBulldozeTool && !isTerraformTool && activeTab === 'zones'
+            !isRoadTool && !isUtilityTool && !isBulldozeTool && !isTerraformTool && !isEditTool && activeTab === 'zones'
               ? 'border-accent/70 bg-accent/20 text-accent'
               : 'border-transparent text-ink-2 hover:bg-fill-2 hover:text-ink'
           )}
@@ -422,6 +429,7 @@ export function SimCityToolPalette({
               isUtilityTool ||
               isBulldozeTool ||
               isTerraformTool ||
+              isEditTool ||
               isAreaMeasuredPinKind(activeTool) ||
               isFloatingWaterPinKind(activeTool) ||
               activeTool === 'seaport'
@@ -431,7 +439,7 @@ export function SimCityToolPalette({
           }}
           className={cx(
             'inline-flex items-center gap-1 h-6 px-2.5 rounded-full border cursor-pointer transition-colors',
-            !isRoadTool && !isUtilityTool && !isBulldozeTool && !isTerraformTool && activeTab === 'buildings'
+            !isRoadTool && !isUtilityTool && !isBulldozeTool && !isTerraformTool && !isEditTool && activeTab === 'buildings'
               ? 'border-accent/70 bg-accent/20 text-accent'
               : 'border-transparent text-ink-2 hover:bg-fill-2 hover:text-ink'
           )}
@@ -450,6 +458,7 @@ export function SimCityToolPalette({
               isUtilityTool ||
               isBulldozeTool ||
               isTerraformTool ||
+              isEditTool ||
               (!isFloatingWaterPinKind(activeTool) && activeTool !== 'seaport')
             ) {
               onSelectTool('floating_residence');
@@ -457,7 +466,7 @@ export function SimCityToolPalette({
           }}
           className={cx(
             'inline-flex items-center gap-1 h-6 px-2.5 rounded-full border cursor-pointer transition-colors',
-            !isRoadTool && !isUtilityTool && !isBulldozeTool && !isTerraformTool && activeTab === 'marine'
+            !isRoadTool && !isUtilityTool && !isBulldozeTool && !isTerraformTool && !isEditTool && activeTab === 'marine'
               ? 'border-cyan-400/70 bg-cyan-400/20 text-cyan-300'
               : 'border-transparent text-ink-2 hover:bg-fill-2 hover:text-ink'
           )}
@@ -509,6 +518,20 @@ export function SimCityToolPalette({
         </button>
         <button
           type="button"
+          title="Edit Mode (E) — click any existing building or zone to rename, resize, restyle & specialize"
+          onClick={() => onSelectTool('edit_tool')}
+          className={cx(
+            'inline-flex items-center gap-1 h-6 px-2 rounded-full border cursor-pointer transition-colors',
+            isEditTool
+              ? 'border-signal/70 bg-signal/20 text-signal'
+              : 'border-transparent text-ink-2 hover:bg-fill-2 hover:text-ink'
+          )}
+        >
+          <MousePointerClick className="size-3 text-signal" />
+          Edit
+        </button>
+        <button
+          type="button"
           title="Bulldoze / Erase (X) — 100% resource refund"
           onClick={() => onSelectTool('bulldoze_tool')}
           className={cx(
@@ -544,6 +567,7 @@ export function SimCityToolPalette({
           !isUtilityTool &&
           !isBulldozeTool &&
           !isTerraformTool &&
+          !isEditTool &&
           activeItems.map((spec) => {
             const mapped = mapPinKindToDistrict(spec.id);
             const reqTech =
@@ -839,13 +863,39 @@ export function SimCityToolPalette({
           </div>
         )}
 
+        {isEditTool && (
+          <div className="inline-flex items-center gap-2 px-1.5 font-mono text-[9.5px] whitespace-nowrap">
+            {selectedBuildingLabel ? (
+              <>
+                <span className="text-signal font-semibold">Editing: {selectedBuildingLabel}</span>
+                <span className="text-ink-3 text-[8.5px]">
+                  Adjust name, size, theme, density &amp; specialization in the inspector on the right
+                </span>
+                {onClearSelection && (
+                  <button
+                    type="button"
+                    onClick={onClearSelection}
+                    className="h-6 px-2 rounded-xs border border-line bg-fill-1 hover:bg-fill-2 text-ink-2 hover:text-ink text-[8.5px] cursor-pointer"
+                  >
+                    Deselect
+                  </button>
+                )}
+              </>
+            ) : (
+              <span className="text-ink-2">
+                Edit Mode (E) · Click any existing building, dome, zone, or sidebar entry to customize
+              </span>
+            )}
+          </div>
+        )}
+
         {isBulldozeTool && (
           <span className="px-1.5 font-mono text-[9.5px] text-danger/90 whitespace-nowrap">
             Drag to erase zones, hubs, roads &amp; pads (100% refund)
           </span>
         )}
 
-        {isOwner && !isRoadTool && !isUtilityTool && !isBulldozeTool && !isTerraformTool && (
+        {isOwner && !isRoadTool && !isUtilityTool && !isBulldozeTool && !isTerraformTool && !isEditTool && (
           <>
             <div className="w-px h-5 bg-line mx-0.5" />
             <Button

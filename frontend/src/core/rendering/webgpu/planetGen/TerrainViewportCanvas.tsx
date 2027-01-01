@@ -853,12 +853,22 @@ export const TerrainViewportCanvas = React.forwardRef<
 
         const s = stateRef.current;
         const p = latestPropsRef.current;
-        const planeY = g.terrainF32[105] + s.groundHeightM;
-        const t = planeY / rayY;
+        const hasSea = p.palette.hasLiquid && !p.palette.isNoSurface && p.params.seaLevel > 0.001;
+        const surfaceH = hasSea ? Math.max(0, s.groundHeightM) : s.groundHeightM;
+        const planeY0 = g.terrainF32[105] + surfaceH;
+        let t = planeY0 / rayY;
         if (!(t > 0 && t < 180_000)) return null;
 
-        const hitE = t * rayX - g.terrainF32[104];
-        const hitN = -(t * rayZ - g.terrainF32[106]);
+        let hitE = t * rayX - g.terrainF32[104];
+        let hitN = -(t * rayZ - g.terrainF32[106]);
+        // Refine once for planetary curvature drop so ocean/bridge picks stay exact across wide views
+        const curDrop = (hitE * hitE + hitN * hitN) / (2 * Math.max(1000, p.resolvedRadiusM));
+        const tRefined = (planeY0 - curDrop) / rayY;
+        if (tRefined > 0 && tRefined < 180_000) {
+          t = tRefined;
+          hitE = t * rayX - g.terrainF32[104];
+          hitN = -(t * rayZ - g.terrainF32[106]);
+        }
         const invR = 1 / Math.max(1000, p.resolvedRadiusM);
         const dx = s.frame.anchorDir[0] + (s.frame.east[0] * hitE + s.frame.north[0] * hitN) * invR;
         const dy = s.frame.anchorDir[1] + (s.frame.east[1] * hitE + s.frame.north[1] * hitN) * invR;
@@ -898,15 +908,28 @@ export const TerrainViewportCanvas = React.forwardRef<
         if (Math.abs(rayY) < 1e-4) return null;
 
         const s = stateRef.current;
-        const planeY = g.terrainF32[105] + s.groundHeightM;
-        const t = planeY / rayY;
+        const p = latestPropsRef.current;
+        const hasSea = p.palette.hasLiquid && !p.palette.isNoSurface && p.params.seaLevel > 0.001;
+        const surfaceH = hasSea ? Math.max(0, s.groundHeightM) : s.groundHeightM;
+        const planeY0 = g.terrainF32[105] + surfaceH;
+        let t = planeY0 / rayY;
         if (!(t > 0 && t < 180_000)) return null;
 
-        const hx = t * rayX;
-        const hy = t * rayY;
-        const hz = t * rayZ;
-        const hitE = hx - g.terrainF32[104];
-        const hitN = -(hz - g.terrainF32[106]);
+        let hx = t * rayX;
+        let hy = t * rayY;
+        let hz = t * rayZ;
+        let hitE = hx - g.terrainF32[104];
+        let hitN = -(hz - g.terrainF32[106]);
+        const curDrop = (hitE * hitE + hitN * hitN) / (2 * Math.max(1000, p.resolvedRadiusM));
+        const tRefined = (planeY0 - curDrop) / rayY;
+        if (tRefined > 0 && tRefined < 180_000) {
+          t = tRefined;
+          hx = t * rayX;
+          hy = t * rayY;
+          hz = t * rayZ;
+          hitE = hx - g.terrainF32[104];
+          hitN = -(hz - g.terrainF32[106]);
+        }
 
         const fwdLen = Math.hypot(rayX, rayZ) || 1;
         const fx = rayX / fwdLen;

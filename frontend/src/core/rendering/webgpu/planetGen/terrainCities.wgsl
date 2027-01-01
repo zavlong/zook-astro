@@ -1026,6 +1026,11 @@ fn cs_place_domes(@builtin(global_invocation_id) gid: vec3<u32>) {
   let coreRM = cp.dirAndCore.w * R;
   let dFlags = cityPointFlags(cp);
   let dState = select(select(1.0, 2.0, (dFlags & CITY_FLAG_UNDER_CONSTRUCTION) != 0u), 3.0, (dFlags & CITY_FLAG_BLUEPRINT) != 0u);
+  let lmD = cityPointLandmarkType(cp);
+  if (lmD == 12u || lmD == 13u) {
+    emitDome(posE, baseY - 1.5, posN, 76.0, 172.0, dState, cp.radiiAndMeta.y);
+    return;
+  }
   if ((dFlags & CITY_FLAG_DOME_SHELL) != 0u) {
     let shellR = clamp(coreRM, 180.0, 1350.0);
     let shellH = max(135.0, shellR * 0.44);
@@ -1160,7 +1165,7 @@ fn fs_city(in: CityVSOut) -> @location(0) vec4<f32> {
   let techGlowCol = mix(warmSodium, crispLed, techLevel);
   let isSpaceport = abs(varIdF - 19.0) < 0.5;
   let lmVarId = u32(varIdF + 0.5);
-  let isLandmark = lmVarId >= 28u && lmVarId <= 47u;
+  let isLandmark = lmVarId >= 28u && lmVarId <= 50u;
   let isRoof = abs(baseN.y) > 0.72;
   let sideAxis = select(in.localPosM.x, in.localPosM.z, abs(baseN.x) > abs(baseN.z));
   let sideT = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), abs(baseN.x) > abs(baseN.z));
@@ -1393,19 +1398,41 @@ fn fs_city(in: CityVSOut) -> @location(0) vec4<f32> {
       if (matTag >= 0.68 && matTag < 0.81) { albedo = mix(albedo, vec3<f32>(0.86, 0.68, 0.22), 0.42); }
       else if (matTag >= 0.95) { albedo = vec3<f32>(0.76, 0.96, 0.28); emissive = vec3<f32>(0.68, 0.94, 0.22) * 1.25; }
     } else if (lmVarId == 39u) {
-      // Floating Farm: aqua-teal pontoons, emerald-tinted biodomes, warm greenhouse night glow
-      if (matTag >= 0.43 && matTag < 0.56) {
-        albedo = mix(albedo, vec3<f32>(0.30, 0.78, 0.54), 0.42);
-        emissive = vec3<f32>(0.38, 0.95, 0.58) * mix(0.06, 0.52, nightFactor);
-      } else if (matTag >= 0.95) {
-        albedo = vec3<f32>(0.36, 0.92, 0.64);
-        emissive = vec3<f32>(0.34, 0.90, 0.62) * 1.15;
+      // Floating Farm: hexagonal marine hull, lush green/golden crop rows, tilled loam, classic red farmhouse barn & greenhouse
+      if (matTag >= 0.06 && matTag < 0.18) {
+        let rowStripe = fract((in.localPosM.x + in.localPosM.z * 0.25) * 0.14);
+        let plotPick = step(0.0, in.localPosM.x);
+        let greenCrop = mix(vec3<f32>(0.22, 0.52, 0.18), vec3<f32>(0.32, 0.64, 0.24), smoothstep(0.2, 0.8, rowStripe));
+        let goldCrop = mix(vec3<f32>(0.68, 0.58, 0.22), vec3<f32>(0.78, 0.68, 0.28), smoothstep(0.2, 0.8, rowStripe));
+        albedo = mix(greenCrop, goldCrop, plotPick * 0.65);
+        specGain = 0.05;
+      } else if (matTag >= 0.56 && matTag < 0.68) {
+        albedo = vec3<f32>(0.30, 0.21, 0.14);
+        specGain = 0.04;
+      } else if (matTag >= 0.31 && matTag < 0.43) {
+        albedo = vec3<f32>(0.58, 0.20, 0.15);
+      } else if (matTag < 0.06) {
+        albedo = mix(albedo, vec3<f32>(0.74, 0.76, 0.78), 0.35);
+      } else if (matTag >= 0.43 && matTag < 0.56) {
+        albedo = mix(albedo, vec3<f32>(0.68, 0.86, 0.90), 0.45);
+        emissive = vec3<f32>(0.92, 0.95, 0.65) * mix(0.04, 0.45, nightFactor);
       }
     } else if (lmVarId == 40u) {
-      // Floating Residence: crisp coastal white/azure terraces & warm residential glow
-      if (matTag < 0.06) { albedo = mix(albedo, vec3<f32>(0.86, 0.90, 0.95), 0.48); }
-      else if (matTag >= 0.43 && matTag < 0.56) { albedo = mix(albedo, vec3<f32>(0.34, 0.72, 0.94), 0.35); }
-      else if (matTag >= 0.95) { emissive = vec3<f32>(1.0, 0.84, 0.46) * 0.95; }
+      // Floating Habitat (Suburb): hexagonal marine hull, green lawns & yard trees, coastal stucco houses & terracotta/slate pitched roofs
+      if (matTag >= 0.06 && matTag < 0.18) {
+        let lawnVar = 0.92 + 0.16 * cityNoise3D(in.localPosM * 0.22, u.planet.planetSeed + 64123u);
+        albedo = vec3<f32>(0.24, 0.50, 0.22) * lawnVar;
+        specGain = 0.04;
+      } else if (matTag >= 0.31 && matTag < 0.43) {
+        let roofTone = step(0.5, fract((in.localPosM.x * 0.06 + in.localPosM.z * 0.08)));
+        albedo = mix(vec3<f32>(0.56, 0.28, 0.20), vec3<f32>(0.32, 0.36, 0.42), roofTone);
+      } else if (matTag >= 0.18 && matTag < 0.31) {
+        albedo = mix(albedo, vec3<f32>(0.88, 0.86, 0.80), 0.42);
+      } else if (matTag < 0.06) {
+        albedo = mix(albedo, vec3<f32>(0.78, 0.80, 0.82), 0.38);
+      } else if (matTag >= 0.95) {
+        emissive = vec3<f32>(1.0, 0.84, 0.46) * mix(0.12, 0.95, nightFactor);
+      }
     } else if (lmVarId == 41u) {
       // Floating Factory: maritime gunmetal hull + industrial safety-amber crane steel
       if (matTag >= 0.68 && matTag < 0.81) { albedo = mix(albedo, vec3<f32>(0.86, 0.60, 0.18), 0.38); }

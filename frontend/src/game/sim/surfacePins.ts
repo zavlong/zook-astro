@@ -1180,6 +1180,10 @@ export function surfacePinsToCityPoints(
       const lmType = pinKindToLandmark(p.kind);
       if (lmType > 0) {
         const padR = 190 / R;
+        const badAtmo =
+          cell.isIce ||
+          body.pressureBar < 0.45 ||
+          (!body.isHomeworld && (body.gases?.o2 ?? 0) < 0.12);
         out.push({
           dir: p.localDir,
           lat: p.lat,
@@ -1189,7 +1193,10 @@ export function surfacePinsToCityPoints(
           radiusRad: padR,
           seed,
           isFloating: isFloatingTile || isFloatingWaterPinKind(p.kind),
-          isDomed: Boolean(cell.isIce),
+          isDomed: Boolean(
+            cell.isIce ||
+              ((p.kind === 'floating_farm' || p.kind === 'floating_residence') && badAtmo)
+          ),
           landmarkType: lmType,
           buildState,
           name,

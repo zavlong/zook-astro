@@ -31,10 +31,12 @@
 import {
   MAT_BEACON,
   MAT_CONCRETE,
+  MAT_CROP_WOOD,
   MAT_DOME,
   MAT_FACADE,
   MAT_METAL,
   MAT_ORE_SOIL,
+  MAT_ORGANIC,
   MAT_WATER_HULL,
   pushBox,
   pushConeHeap,
@@ -420,58 +422,90 @@ export function buildLandmarkVariant(
     }
 
     case 39: {
-      // 39 — Floating Farm: buoyant hexagonal pontoon deck ring + inner aqua-cage frame + 4 hydroponic biodomes + nutrient tower
-      pushPrism(verts, inds, 0, 0, -0.58, 0.06, 0.78, 0.74, 6, Math.PI / 6, MAT_WATER_HULL, MAT_METAL);
-      pushPrism(verts, inds, 0, 0, 0.06, 0.10, 0.48, 0.45, 6, Math.PI / 6, MAT_METAL, MAT_CONCRETE);
-      // 4 hydroponic glass biodomes arranged symmetrically around the central tower
-      const dOffs: ReadonlyArray<readonly [number, number]> = [
-        [0.27, 0.24],
-        [-0.27, 0.24],
-        [0.27, -0.24],
-        [-0.27, -0.24],
-      ];
-      for (const [dx, dz] of dOffs) {
-        pushPrism(verts, inds, dx, dz, 0.06, 0.14, 0.21, 0.20, simple ? 8 : 12, 0, MAT_METAL, MAT_CONCRETE, true);
-        pushDome(verts, inds, dx, dz, 0.14, 0.19, 0.24, simple ? 8 : 12, simple ? 3 : 5, MAT_DOME);
-      }
-      // Central nutrient silo / misting tower + radial walkway struts
-      pushPrism(verts, inds, 0, 0, 0.06, 0.56, 0.12, 0.09, simple ? 8 : 12, 0, MAT_METAL, MAT_METAL, true);
-      pushDome(verts, inds, 0, 0, 0.56, 0.11, 0.10, simple ? 8 : 10, 3, MAT_DOME);
-      pushSpireMast(verts, inds, 0, 0, 0.66, 0.88, 0.016, MAT_METAL, MAT_BEACON);
-      // Perimeter mooring buoys & aquaculture cage braces
+      // 39 — Floating Farm: hexagonal marine pontoon with patchwork green/gold crop beds, row ridges, red barn, twin silos & greenhouse
+      pushPrism(verts, inds, 0, 0, -0.58, 0.05, 0.78, 0.74, 6, Math.PI / 6, MAT_WATER_HULL, MAT_CONCRETE);
+      pushPrism(verts, inds, 0, 0, 0.05, 0.08, 0.71, 0.69, 6, Math.PI / 6, MAT_CONCRETE, MAT_CONCRETE);
+      // Patchwork agricultural soil & lush green crop beds inside the hexagon
+      pushBox(verts, inds, -0.22, -0.02, 0.08, 0.10, 0.24, 0.34, MAT_ORE_SOIL, MAT_ORGANIC);
+      pushBox(verts, inds, 0.20, 0.18, 0.08, 0.10, 0.20, 0.21, MAT_ORE_SOIL, MAT_ORGANIC);
+      pushBox(verts, inds, 0.20, -0.22, 0.08, 0.10, 0.19, 0.17, MAT_ORE_SOIL, MAT_ORE_SOIL);
       if (!simple) {
+        // Raised parallel crop-row ridges
+        for (const rx of [-0.40, -0.31, -0.22, -0.13, -0.04]) {
+          pushBox(verts, inds, rx, -0.02, 0.10, 0.125, 0.025, 0.30, MAT_ORGANIC, MAT_ORGANIC);
+        }
+        for (const rz of [0.06, 0.14, 0.22, 0.30]) {
+          pushBox(verts, inds, 0.20, rz, 0.10, 0.125, 0.17, 0.022, MAT_ORGANIC, MAT_ORGANIC);
+        }
+        // Corner mooring bollards on the seawall rim
         for (let i = 0; i < 6; i++) {
           const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
-          const bx = Math.cos(a) * 0.66;
-          const bz = Math.sin(a) * 0.66;
-          pushPrism(verts, inds, bx, bz, -0.10, 0.14, 0.045, 0.035, 6, 0, MAT_METAL, MAT_BEACON);
-          pushStrut(verts, inds, [0, 0.22, 0], [bx * 0.48, 0.14, bz * 0.48], 0.018, MAT_METAL);
+          pushPrism(verts, inds, Math.cos(a) * 0.64, Math.sin(a) * 0.64, 0.08, 0.14, 0.032, 0.026, 6, 0, MAT_METAL, MAT_METAL);
         }
       }
+      // Classic rural farmstead: pitched-roof barn, twin grain silos, small glass greenhouse shed
+      pushGableBox(verts, inds, 0.22, -0.22, 0.08, 0.24, 0.33, 0.14, 0.11, MAT_CROP_WOOD, MAT_METAL);
+      pushPrism(verts, inds, 0.04, -0.32, 0.08, 0.36, 0.048, 0.048, simple ? 6 : 10, 0, MAT_METAL, MAT_METAL, true);
+      pushDome(verts, inds, 0.04, -0.32, 0.36, 0.048, 0.042, simple ? 6 : 10, 2, MAT_METAL);
+      pushPrism(verts, inds, 0.04, -0.20, 0.08, 0.32, 0.044, 0.044, simple ? 6 : 10, 0, MAT_METAL, MAT_METAL, true);
+      pushDome(verts, inds, 0.04, -0.20, 0.32, 0.044, 0.038, simple ? 6 : 10, 2, MAT_METAL);
+      pushGableBox(verts, inds, -0.02, 0.30, 0.08, 0.16, 0.21, 0.12, 0.065, MAT_DOME, MAT_DOME);
+      // Small farmhouse cottage beside barn
+      pushGableBox(verts, inds, 0.38, -0.06, 0.08, 0.16, 0.22, 0.075, 0.065, MAT_FACADE, MAT_CROP_WOOD);
       break;
     }
 
     case 40: {
-      // 40 — Floating Habitat (Residence): octagonal floating ocean arcology + stepped terraced wings + marina deck + crown dome
-      const hSides = simple ? 8 : 12;
-      pushPrism(verts, inds, 0, 0, -0.62, 0.08, 0.78, 0.74, 8, Math.PI / 8, MAT_WATER_HULL, MAT_CONCRETE);
-      pushPrism(verts, inds, 0, 0, 0.08, 0.15, 0.64, 0.61, 8, Math.PI / 8, MAT_CONCRETE, MAT_METAL);
-      // Stepped terraced residential wings around central marina courtyard
-      const wings: ReadonlyArray<readonly [number, number, number]> = [
-        [0.32, 0.0, 0.54],
-        [-0.32, 0.0, 0.48],
-        [0.0, 0.32, 0.44],
-        [0.0, -0.32, 0.58],
+      // 40 — Floating Habitat (Suburb): hexagonal marine platform with green lawn, concrete lanes, trees & cozy pitched-roof houses
+      pushPrism(verts, inds, 0, 0, -0.60, 0.05, 0.78, 0.74, 6, Math.PI / 6, MAT_WATER_HULL, MAT_CONCRETE);
+      pushPrism(verts, inds, 0, 0, 0.05, 0.08, 0.71, 0.69, 6, Math.PI / 6, MAT_CONCRETE, MAT_CONCRETE);
+      // Landscaped suburban green lawn covering interior hexagon
+      pushPrism(verts, inds, 0, 0, 0.075, 0.092, 0.63, 0.62, 6, Math.PI / 6, MAT_ORGANIC, MAT_ORGANIC);
+      // Intersecting suburban concrete lane strips
+      pushBox(verts, inds, 0, 0, 0.086, 0.098, 0.56, 0.042, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, 0, 0, 0.086, 0.098, 0.042, 0.54, MAT_CONCRETE, MAT_CONCRETE);
+      // Cozy pitched-roof suburban houses & low townhomes arranged neatly along the lanes
+      const houses: ReadonlyArray<readonly [number, number, number, number, number, number, number]> = [
+        [-0.36, -0.22, 0.09, 0.19, 0.26, 0.085, 0.068],
+        [-0.17, -0.24, 0.09, 0.18, 0.24, 0.075, 0.062],
+        [-0.32, 0.20, 0.09, 0.20, 0.27, 0.082, 0.068],
+        [-0.15, 0.22, 0.09, 0.17, 0.23, 0.072, 0.058],
+        [0.18, -0.22, 0.09, 0.21, 0.28, 0.088, 0.068],
+        [0.37, -0.18, 0.09, 0.17, 0.23, 0.074, 0.058],
+        [0.18, 0.20, 0.09, 0.18, 0.25, 0.080, 0.062],
+        [0.36, 0.22, 0.09, 0.19, 0.26, 0.078, 0.064],
+        [-0.16, -0.40, 0.09, 0.17, 0.23, 0.075, 0.058],
+        [0.16, 0.40, 0.09, 0.17, 0.23, 0.075, 0.058],
       ];
-      for (const [wx, wz, wh] of wings) {
-        pushPilasterBox(verts, inds, wx, wz, 0.15, wh, 0.17, 0.15, simple ? 1 : 2, simple ? 1 : 2, MAT_FACADE, MAT_CONCRETE, MAT_CONCRETE);
-        pushBox(verts, inds, wx, wz, wh, wh + 0.04, 0.185, 0.165, MAT_CONCRETE, MAT_METAL);
+      const hStep = simple ? 2 : 1;
+      for (let i = 0; i < houses.length; i += hStep) {
+        const [hx, hz, y0, yEave, yPeak, hw, hd] = houses[i];
+        const roofMat = i % 3 === 0 ? MAT_METAL : MAT_CROP_WOOD;
+        pushGableBox(verts, inds, hx, hz, y0, yEave, yPeak, hw, hd, MAT_FACADE, roofMat);
       }
-      // Central tiered residential core + panoramic crown glass dome + helipad mast
-      pushPrism(verts, inds, 0, 0, 0.15, 0.64, 0.26, 0.20, hSides, 0, MAT_FACADE, MAT_CONCRETE, true);
-      pushPrism(verts, inds, 0, 0, 0.64, 0.69, 0.23, 0.21, hSides, 0, MAT_METAL, MAT_CONCRETE, true);
-      pushDome(verts, inds, 0, 0, 0.69, 0.19, 0.18, hSides, simple ? 3 : 5, MAT_DOME);
-      pushSpireMast(verts, inds, 0, 0, 0.87, 0.99, 0.015, MAT_METAL, MAT_BEACON);
+      // Small central neighborhood park pavilion & lush yard tree canopies
+      pushPrism(verts, inds, 0, 0, 0.095, 0.17, 0.065, 0.058, 6, 0, MAT_FACADE, MAT_CROP_WOOD);
+      pushDome(verts, inds, 0, 0, 0.17, 0.072, 0.045, 6, 2, MAT_CROP_WOOD);
+      if (!simple) {
+        const trees: ReadonlyArray<readonly [number, number, number]> = [
+          [-0.48, -0.09, 0.048],
+          [-0.46, 0.12, 0.042],
+          [0.48, 0.09, 0.046],
+          [0.47, -0.09, 0.040],
+          [0.09, -0.42, 0.044],
+          [-0.10, 0.41, 0.045],
+          [-0.26, -0.10, 0.036],
+          [0.26, 0.09, 0.038],
+        ];
+        for (const [tx, tz, tr] of trees) {
+          pushDome(verts, inds, tx, tz, 0.095, tr, tr * 1.15, 6, 2, MAT_ORGANIC);
+        }
+        // Subtle perimeter bollards
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+          pushPrism(verts, inds, Math.cos(a) * 0.65, Math.sin(a) * 0.65, 0.08, 0.13, 0.025, 0.022, 6, 0, MAT_METAL, MAT_BEACON);
+        }
+      }
       break;
     }
 

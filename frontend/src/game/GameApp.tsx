@@ -59,6 +59,8 @@ import {
   placeSimCityPinWithEscrow,
   placeSimCityRoadWithEscrow,
   placeSimCityUtilityWithEscrow,
+  updateSimCityPinCustomization,
+  type SurfacePinCustomizationPatch,
 } from './sim/simCityEngine';
 import type {
   DistrictType,
@@ -703,6 +705,18 @@ export function GameApp() {
     [syncNextState]
   );
 
+  const handleSimCityUpdatePin = useCallback(
+    (bodyId: string, cellId: string, pinId: string, patch: SurfacePinCustomizationPatch) => {
+      setState((prev) => {
+        const next = updateSimCityPinCustomization(prev, bodyId, cellId, pinId, patch);
+        if (next === prev) return prev;
+        pushSimCityUndo(prev);
+        return syncNextState(next, prev);
+      });
+    },
+    [syncNextState, pushSimCityUndo]
+  );
+
   const handleSimCityBulldozePin = useCallback(
     (bodyId: string, cellId: string, pinId: string) => {
       setState((prev) => {
@@ -1231,6 +1245,7 @@ export function GameApp() {
             onTerraformAtDir={handleSimCityTerraformAtDir}
             onAutoPlacePin={handleAutoPlacePin}
             onMoveDraftPin={handleSimCityMoveDraftPin}
+            onUpdatePin={handleSimCityUpdatePin}
             onAddRoad={handleSimCityAddRoad}
             onAddUtility={handleSimCityAddUtility}
             onCommitBlueprints={handleSimCityCommitBlueprints}

@@ -31,6 +31,7 @@ import {
   computeSurfacePinCost,
   computeTerraformCost,
   isAreaMeasuredPinKind,
+  type SurfacePinCustomizationPatch,
 } from '../sim/simCityEngine';
 import {
   computeTileGrowthProfile,
@@ -64,6 +65,7 @@ import type {
   WorldBody,
 } from '../sim/types';
 import { ResourceCostStrip, ResourceFlowStrip, ResourceIcon } from './ResourceIcons';
+import { SimCityBuildingEditPanel } from './SimCityBuildingEditPanel';
 import {
   SimCityBlueprintBar,
   SimCitySidebar,
@@ -109,6 +111,7 @@ export interface DirectTerrainEditViewProps {
   ) => void;
   onAutoPlacePin: (bodyId: string, cellId: string, kind: SurfacePinKind) => void;
   onMoveDraftPin: (bodyId: string, cellId: string, pinId: string, newDir: [number, number, number]) => void;
+  onUpdatePin: (bodyId: string, cellId: string, pinId: string, patch: SurfacePinCustomizationPatch) => void;
   onAddRoad: (
     bodyId: string,
     cellId: string,
@@ -170,6 +173,7 @@ export function DirectTerrainEditView({
   onTerraformAtDir,
   onAutoPlacePin,
   onMoveDraftPin,
+  onUpdatePin,
   onAddRoad,
   onAddUtility,
   onCommitBlueprints,
@@ -232,13 +236,14 @@ export function DirectTerrainEditView({
   const isUtilityTool = activeTool === 'utility_tool';
   const isBulldozeTool = activeTool === 'bulldoze_tool';
   const isTerraformTool = activeTool === 'terraform_tool';
+  const isEditTool = activeTool === 'edit_tool';
   const isDomeTool = activeTool === 'dome_core';
   const isCivicTool = activeTool === 'downtown_seed';
   const isScalableHubTool = isDomeTool || isCivicTool;
   const isBiomePaintTool =
-    !isRoadTool && !isUtilityTool && !isBulldozeTool && !isTerraformTool && isAreaMeasuredPinKind(activeTool);
+    !isRoadTool && !isUtilityTool && !isBulldozeTool && !isTerraformTool && !isEditTool && isAreaMeasuredPinKind(activeTool);
   const selectedPinKind: SurfacePinKind =
-    isRoadTool || isUtilityTool || isBulldozeTool || isTerraformTool ? 'dome_core' : activeTool;
+    isRoadTool || isUtilityTool || isBulldozeTool || isTerraformTool || isEditTool ? 'dome_core' : activeTool;
   const requiresOxygenGrid = useMemo(() => doesTileRequireOxygenGrid(cell, body), [cell, body]);
 
   const source = useMemo(() => {
@@ -321,13 +326,6 @@ export function DirectTerrainEditView({
     }
     return out.slice(-64);
   }, [pins, cell.terrainFlattens, liveResolvedR]);
-  const densityScaleOverride = densityCapTouched
-    ? densityCap === 'low'
-      ? 0.25
-      : densityCap === 'high'
-        ? 1.0
-        : 0.65
-    : null;
   const isCoastalOrOcean = Boolean(cell.isCoastal || cell.isOcean);
   const hasPlanetaryCapital = useMemo(
     () =>
@@ -543,9 +541,26 @@ export function DirectTerrainEditView({
   }, [activeTooltipPin, cell, body, owner, state, cityOverview.population, cityOverview.gdpBillions]);
 
   const hoveredEval = useMemo(() => {
-    if (!cursorInfo || !effectiveEditMode || isRoadTool || isUtilityTool || isBulldozeTool || isTerraformTool) return null;
+    if (!cursorInfo || !effectiveEditMode || isRoadTool || isUtilityTool || isBulldozeTool || isTerraformTool || isEditTool) return null;
     return scorePinSuitability(cursorInfo.dir, selectedPinKind, cell, body, fieldCtx, { subVariant });
-  }, [cursorInfo, effectiveEditMode, isRoadTool, isUtilityTool, isBulldozeTool, isTerraformTool, selectedPinKind, cell, body, fieldCtx, subVariant]);
+  }, [cursorInfo, effectiveEditMode, isRoadTool, isUtilityTool, isBulldozeTool, isTerraformTool, isEditTool, selectedPinKind, cell, body, fieldCtx, subVariant]);
+
+  const effectiveArchTheme = useMemo(
+    () =>
+      inspectedBuilding?.archTheme ??
+      pins.find((p) => p.archTheme != null)?.archTheme ??
+      archTheme,
+    [inspectedBuilding, pins, archTheme]
+  );
+
+  const effectiveDensityScaleOverride = useMemo(() => {
+    const cap =
+      inspectedBuilding?.densityCap ??
+      pins.find((p) => p.densityCap != null)?.densityCap ??
+      (densityCapTouched ? densityCap : null);
+    if (!cap) return null;
+    return cap === 'low' ? 0.25 : cap === 'high' ? 1.0 : 0.65;
+  }, [inspectedBuilding, pins, densityCapTouched, densityCap]);
 
   const pickTerrainDir = (clientX: number, clientY: number): [number, number, number] => {
     const picked = terrainCanvasRef.current?.pickScreenToDir(clientX, clientY);
@@ -556,7 +571,7 @@ export function DirectTerrainEditView({
   };
 
   const commitPinAtDir = (dir: [number, number, number], isDraft: boolean) => {
-    if (!isOwner || isRoadTool || isUtilityTool || isBulldozeTool || isTerraformTool) return;
+    if (!isOwner || isRoadTool || isUtilityTool || isBulldozeTool || isTerraformTool || isEditTool) return;
     onPlacePin(body.id, cell.id, selectedPinKind, dir, radiusRad, liveResolvedR, isDraft, {
       subVariant,
       densityCap,
@@ -640,6 +655,12 @@ export function DirectTerrainEditView({
         onUndo();
         return;
       }
+      if (!e.ctrlKey && !e.metaKey && (e.key === 'e' || e.key === 'E')) {
+        setActiveTool('edit_tool');
+        setCustomizeOpen(false);
+        setDraftRoadPoints([]);
+        return;
+      }
       if (!e.ctrlKey && !e.metaKey && (e.key === 'x' || e.key === 'X')) {
         setActiveTool('bulldoze_tool');
         setCustomizeOpen(false);
@@ -717,11 +738,20 @@ export function DirectTerrainEditView({
     >
       {/* Unified Stage 5 WebGPU Terrain Canvas */}
       <div
-        className={cx('absolute inset-0', effectiveEditMode ? 'cursor-crosshair' : 'cursor-grab')}
+        className={cx(
+          'absolute inset-0',
+          effectiveEditMode
+            ? isEditTool
+              ? hoveredBuilding
+                ? 'cursor-pointer'
+                : 'cursor-default'
+              : 'cursor-crosshair'
+            : 'cursor-grab'
+        )}
         onWheel={() => setZoomTick((z) => z + 1)}
         onPointerDown={(e) => {
           pointerDownPosRef.current = { x: e.clientX, y: e.clientY, button: e.button };
-          if (!effectiveEditMode || e.button !== 0) return;
+          if (!effectiveEditMode || e.button !== 0 || isEditTool) return;
           const target = e.target as HTMLElement;
           if (target.closest('[data-terrain-hud]')) return;
 
@@ -859,7 +889,7 @@ export function DirectTerrainEditView({
           }
         }}
         onDoubleClick={(e) => {
-          if (!effectiveEditMode || isBiomePaintTool || isBulldozeTool || isTerraformTool) return;
+          if (!effectiveEditMode || isBiomePaintTool || isBulldozeTool || isTerraformTool || isEditTool) return;
           const target = e.target as HTMLElement;
           if (target.closest('[data-terrain-hud]')) return;
           e.preventDefault();
@@ -899,8 +929,8 @@ export function DirectTerrainEditView({
           roadSegments={roadNet.roadSegments}
           interCityRoadCount={roadNet.interCityRoadCount}
           flattenPads={flattenPads}
-          archStyleOverride={archTheme}
-          densityScaleOverride={densityScaleOverride}
+          archStyleOverride={effectiveArchTheme}
+          densityScaleOverride={effectiveDensityScaleOverride}
           disableLeftDrag={effectiveEditMode && (isBiomePaintTool || isBulldozeTool || isTerraformTool)}
           active
           className="w-full h-full block"
@@ -908,7 +938,7 @@ export function DirectTerrainEditView({
       </div>
 
       {/* Live Cursor Reticle & Cost/Suitability Tooltip */}
-      {effectiveEditMode && cursorInfo && (
+      {effectiveEditMode && cursorInfo && !isEditTool && (
         <div className="pointer-events-none fixed z-[60]" style={{ left: cursorInfo.x, top: cursorInfo.y }}>
           {isTerraformTool ? (
             <>
@@ -1060,8 +1090,12 @@ export function DirectTerrainEditView({
           data-terrain-hud
           data-building-tooltip
           className={cx(
-            'fixed z-[62] w-[256px] zk-glass rounded-md border border-rim bg-[rgb(6_10_18/0.94)] backdrop-blur-md shadow-zk-2 p-2.5 flex flex-col gap-1.5 font-mono text-[9.5px]',
-            inspectedBuilding ? 'pointer-events-auto right-3 top-16' : 'pointer-events-none'
+            'fixed z-[62] zk-glass rounded-md border border-rim bg-[rgb(6_10_18/0.94)] backdrop-blur-md shadow-zk-2 p-2.5 flex flex-col gap-1.5 font-mono text-[9.5px]',
+            inspectedBuilding
+              ? effectiveEditMode
+                ? 'pointer-events-auto right-3 top-16 w-[280px] max-h-[calc(100vh-140px)] overflow-y-auto'
+                : 'pointer-events-auto right-3 top-16 w-[256px]'
+              : 'pointer-events-none w-[256px]'
           )}
           style={
             inspectedBuilding || !cursorInfo
@@ -1195,6 +1229,15 @@ export function DirectTerrainEditView({
             />
           </div>
 
+          {inspectedBuilding && effectiveEditMode && (
+            <SimCityBuildingEditPanel
+              pin={inspectedBuilding}
+              resolvedRadiusM={liveResolvedR}
+              openAirFarmLocked={requiresOxygenGrid || Boolean(cell.isIce)}
+              onUpdate={(patch) => onUpdatePin(body.id, cell.id, inspectedBuilding.id, patch)}
+            />
+          )}
+
           {inspectedBuilding && effectiveEditMode && activeTooltipStats.canBulldoze && (
             <button
               type="button"
@@ -1248,6 +1291,8 @@ export function DirectTerrainEditView({
         growthProfile={growthProfile}
         connectivity={spatialConn}
         canEdit={effectiveEditMode}
+        selectedPinId={inspectedPinId}
+        onSelectPin={(pinId) => setInspectedPinId(pinId)}
         onFocusDir={(dir, distM) => terrainCanvasRef.current?.focusOnDir(dir, distM)}
         onBulldozePin={(pinId) => onBulldozePin(body.id, cell.id, pinId)}
         onBulldozeRoad={(roadId) => onBulldozeRoad(body.id, cell.id, roadId)}
@@ -1298,6 +1343,12 @@ export function DirectTerrainEditView({
           isOwner={isOwner}
           unlockedTechs={player.unlockedTechs}
           activeToolLabel={activeSpec.label}
+          selectedBuildingLabel={
+            inspectedBuilding
+              ? (inspectedBuilding.label ?? SURFACE_PIN_CATALOG[inspectedBuilding.kind].label)
+              : null
+          }
+          onClearSelection={() => setInspectedPinId(null)}
           onSelectTab={setPaletteTab}
           onSelectTool={(tool) => {
             if (tool !== activeTool) {

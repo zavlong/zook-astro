@@ -166,24 +166,6 @@ fn vs_main(
         vertY = mix(vertY, 240.0 - curDropV, liftT);
         vertN = normalize(mix(vertN, vec3<f32>(0.0, 1.0, 0.0), liftT));
       }
-    } else if (u.flags.w < 0.5 && u.flags.y > 0.5 && s4.w < -curDropV) {
-      let unfrozenV = (u.sunDir.w <= 1.0) || (s4.y > u.sunDir.w + 8.0);
-      if (unfrozenV) {
-        var fDenV: f32 = 0.0;
-        for (var ci: u32 = 0u; ci < cityCountV; ci = ci + 1u) {
-          let cp = settlement.cities[ci];
-          if ((cityPointFlags(cp) & CITY_FLAG_FLOATING) != 0u) {
-            let csmp = evalCityPoint(dir3D, cp, ci, u.planet.planetSeed);
-            let dOut = evalCityDistricts(dir3D, cp);
-            fDenV = max(fDenV, max(max(csmp.y, csmp.z), max(dOut.x, dOut.z)));
-          }
-        }
-        if (fDenV > 0.18) {
-          let liftT = smoothstep(0.18, 0.36, fDenV);
-          vertY = mix(vertY, -curDropV, liftT);
-          vertN = normalize(mix(vertN, vec3<f32>(0.0, 1.0, 0.0), liftT));
-        }
-      }
     }
   }
 

@@ -223,6 +223,8 @@ export interface SimCitySidebarProps {
   growthProfile?: TileGrowthProfile;
   connectivity?: TileSpatialConnectivity;
   canEdit: boolean;
+  selectedPinId?: string | null;
+  onSelectPin?: (pinId: string) => void;
   onFocusDir: (dir: [number, number, number], distM: number) => void;
   onBulldozePin: (pinId: string) => void;
   onBulldozeRoad: (roadId: string) => void;
@@ -237,6 +239,8 @@ export function SimCitySidebar({
   growthProfile,
   connectivity,
   canEdit,
+  selectedPinId,
+  onSelectPin,
   onFocusDir,
   onBulldozePin,
   onBulldozeRoad,
@@ -466,12 +470,19 @@ export function SimCitySidebar({
             return (
               <div
                 key={p.id}
-                className="flex items-center justify-between gap-1 px-1.5 py-1 rounded-xs border border-line bg-fill-1 text-[9.5px] font-mono hover:bg-fill-2"
+                className={`flex items-center justify-between gap-1 px-1.5 py-1 rounded-xs border text-[9.5px] font-mono hover:bg-fill-2 ${
+                  selectedPinId === p.id
+                    ? 'border-signal/70 bg-signal/15'
+                    : 'border-line bg-fill-1'
+                }`}
               >
                 <button
                   type="button"
-                  title="Focus camera on existing city structure"
-                  onClick={() => onFocusDir(p.localDir, 1900)}
+                  title="Focus & customize existing city structure"
+                  onClick={() => {
+                    onFocusDir(p.localDir, 1900);
+                    onSelectPin?.(p.id);
+                  }}
                   className="flex items-center gap-1.5 text-ink truncate min-w-0 text-left cursor-pointer flex-1"
                 >
                   <span className="size-2 rounded-full shrink-0" style={{ backgroundColor: spec.accentHex }} />
@@ -523,17 +534,24 @@ export function SimCitySidebar({
             return (
               <div
                 key={p.id}
-                className="flex items-center justify-between gap-1.5 px-1.5 py-1 rounded-xs border border-line bg-fill-1 text-[9.5px] font-mono"
+                className={`flex items-center justify-between gap-1.5 px-1.5 py-1 rounded-xs border text-[9.5px] font-mono ${
+                  selectedPinId === p.id
+                    ? 'border-signal/70 bg-signal/15'
+                    : 'border-line bg-fill-1'
+                }`}
               >
                 <button
                   type="button"
-                  title="Focus camera on building"
-                  onClick={() => onFocusDir(p.localDir, 1800)}
+                  title="Focus & customize building"
+                  onClick={() => {
+                    onFocusDir(p.localDir, 1800);
+                    onSelectPin?.(p.id);
+                  }}
                   className="min-w-0 text-left cursor-pointer hover:opacity-80"
                 >
                   <div className="flex items-center gap-1 text-ink truncate">
                     <span className="size-2 rounded-full shrink-0" style={{ backgroundColor: spec.accentHex }} />
-                    <span className="truncate">{spec.shortLabel}</span>
+                    <span className="truncate">{p.label ?? spec.shortLabel}</span>
                     <span className={`text-[8px] uppercase ${statusClass}`}>{statusLabel}</span>
                     {p.sitingBonusPct && p.sitingBonusPct > 0 && (
                       <span className="text-[7px] px-1 rounded-xs border border-ok/40 bg-ok/10 text-ok shrink-0">

@@ -33,6 +33,7 @@ import {
   placeSimCityRoadWithEscrow,
   placeSimCityUtilityWithEscrow,
   REFERENCE_DISTRICT_AREA_KM2,
+  updateSimCityPinCustomization,
 } from './simCityEngine';
 import {
   computeTileGrowthProfile,
@@ -1071,5 +1072,124 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
         expect(Math.acos(dot)).toBeLessThanOrEqual(domePtR);
       }
     }
+
+    // 11. Floating farm & habitat only auto-dome under bad atmospheres (open-air on Earth oceans)
+    const oceanEarth = earth.voronoiCells.find((c) => c.isOcean)!;
+    const earthWaterPinCell = {
+      ...oceanEarth,
+      surfacePins: [
+        {
+          id: 'ff-1', cellId: oceanEarth.id, factionId: player.id, kind: 'floating_farm' as const,
+          localDir: oceanEarth.localDir ?? oceanEarth.dir, lat: oceanEarth.lat, lon: oceanEarth.lon,
+          radiusRad: 190 / R, isManual: true, locked: true, deltaMW: -2, deltaPopCap: 0, deltaUpkeep: 1,
+        },
+        {
+          id: 'fh-1', cellId: oceanEarth.id, factionId: player.id, kind: 'floating_residence' as const,
+          localDir: oceanEarth.localDir ?? oceanEarth.dir, lat: oceanEarth.lat, lon: oceanEarth.lon,
+          radiusRad: 190 / R, isManual: true, locked: true, deltaMW: -3, deltaPopCap: 180_000, deltaUpkeep: 1,
+        },
+      ],
+    };
+    const earthPts = surfacePinsToCityPoints(earth, [earthWaterPinCell], { resolvedRadiusM: R });
+    expect(earthPts.every((p) => p.isDomed === false)).toBe(true);
+    const badAtmoBody = { ...earth, pressureBar: 0.15, isHomeworld: false, gases: { co2: 0.95, o2: 0.01 } };
+    const badAtmoPts = surfacePinsToCityPoints(badAtmoBody, [earthWaterPinCell], { resolvedRadiusM: R });
+    expect(badAtmoPts.every((p) => p.isDomed === true)).toBe(true);
+  });
+
+  it('customizes existing player and pregenerated buildings via updateSimCityPinCustomization', () => {
+    const base = createInitialGameState({ seed: 2028, tickMode: 'wego' });
+    const player = base.factions.find((f) => f.isPlayer)!;
+    const wealthy: GameState = {
+      ...base,
+      factions: base.factions.map((f) =>
+        f.id === player.id
+          ? {
+              ...f,
+              resources: {
+                ...f.resources,
+                alloys: 500,
+                electronics: 500,
+                polymers: 500,
+                money: 500,
+                silicates: 500,
+                energy: 500,
+              },
+            }
+          : f
+      ),
+    };
+    const earth = wealthy.bodies.find((b) => b.name === 'Earth')!;
+    const chicago = earth.voronoiCells.find((c) => c.name === 'Chicago')!;
+    const R = 637_100;
+    const dir = chicago.localDir ?? chicago.dir;
+
+    // 1. Place a player University, then customize label, specialization, densityCap, archTheme, radiusRad
+    const placed = placeSimCityPinWithEscrow(
+      wealthy,
+      player.id,
+      earth.id,
+      chicago.id,
+      'university',
+      dir,
+      360 / R,
+      R
+    );
+    expect(placed.ok, placed.reason).toBe(true);
+    const pBody = placed.state.bodies.find((b) => b.id === earth.id)!;
+    const pCell = pBody.voronoiCells.find((c) => c.id === chicago.id)!;
+    const uniPin = pCell.surfacePins![0];
+    const baseStats = computeBuildingTooltipStats(uniPin, pCell, pBody, player, placed.state);
+
+    const newRadiusRad = 600 / R;
+    const customized = updateSimCityPinCustomization(placed.state, earth.id, chicago.id, uniPin.id, {
+      label: 'Midwest Physics Institute',
+      specialization: 'physics',
+      densityCap: 'high',
+      archTheme: 7,
+      subVariant: 'surface_dome',
+      radiusRad: newRadiusRad,
+      resolvedRadiusM: R,
+    });
+    const cBody = customized.bodies.find((b) => b.id === earth.id)!;
+    const cCell = cBody.voronoiCells.find((c) => c.id === chicago.id)!;
+    const cUni = cCell.surfacePins!.find((p) => p.id === uniPin.id)!;
+    expect(cUni.label).toBe('Midwest Physics Institute');
+    expect(cUni.specialization).toBe('physics');
+    expect(cUni.densityCap).toBe('high');
+    expect(cUni.archTheme).toBe(7);
+    expect(cUni.subVariant).toBe('surface_dome');
+    expect(cUni.radiusRad).toBeCloseTo(newRadiusRad, 6);
+    expect(cUni.areaKm2).toBeCloseTo(computePinAreaKm2(newRadiusRad, R), 2);
+    const cStats = computeBuildingTooltipStats(cUni, cCell, cBody, player, customized);
+    expect(cStats.title).toBe('Midwest Physics Institute');
+    expect(cStats.research.physics ?? 0).toBeGreaterThan(baseStats.research.physics ?? 0);
+
+    // 2. Customize a pregenerated building: materializes under the same id & suppresses duplicate
+    const pregenList = buildPregeneratedCityPins(cBody, cCell, customized.seed, R);
+    expect(pregenList.length).toBeGreaterThan(0);
+    const targetPregen = pregenList[0];
+    const pregenCustom = updateSimCityPinCustomization(
+      customized,
+      earth.id,
+      chicago.id,
+      targetPregen.id,
+      {
+        label: 'Renamed Metro Core',
+        archTheme: 1,
+        densityCap: 'high',
+        resolvedRadiusM: R,
+      }
+    );
+    const pcBody = pregenCustom.bodies.find((b) => b.id === earth.id)!;
+    const pcCell = pcBody.voronoiCells.find((c) => c.id === chicago.id)!;
+    const matPin = pcCell.surfacePins!.find((p) => p.id === targetPregen.id);
+    expect(matPin).toBeDefined();
+    expect(matPin?.label).toBe('Renamed Metro Core');
+    expect(matPin?.archTheme).toBe(1);
+    expect(matPin?.densityCap).toBe('high');
+    expect(pcCell.deletedPregenIds).toContain(targetPregen.id);
+    const remainingPregen = buildPregeneratedCityPins(pcBody, pcCell, pregenCustom.seed, R);
+    expect(remainingPregen.some((p) => p.id === targetPregen.id)).toBe(false);
   });
 });
