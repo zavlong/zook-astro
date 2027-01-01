@@ -63,7 +63,7 @@ struct ClipmapRingMeta {
   flags: vec4<u32>,
 };
 
-const CITY_VARIANT_COUNT: u32 = 52u;
+const CITY_VARIANT_COUNT: u32 = 53u;
 const CITY_MAX_PER_VAR: u32 = 65536u;
 const DOME_MAX_INSTANCES: u32 = 128u;
 const CITY_SCATTER_RADIUS_M: f32 = 3550.0;
@@ -518,6 +518,59 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
         let piz = clamp(u32(floor(ringP.z)), 0u, 65u);
         let hP = bakedSamples[prb + piz * 67u + pix].w;
         emitCityInst(47u, pE, hP, pN, 38.0, 20.0, pYaw, 0.25);
+      }
+    }
+
+    // Spawn 3D Pressurized Transit Tube Spans (52u) along ROAD_TYPE_DOMED_CORRIDOR strokes
+    for (var cti: u32 = 1u; cti <= hdrInterB; cti = cti + 1u) {
+      let cSeg = settlement.roads[cti];
+      if (roadSegmentType(cSeg) != ROAD_TYPE_DOMED_CORRIDOR) { continue; }
+      let aDiffC = cSeg.aAndWidth.xyz - u.anchorDir.xyz;
+      let bDiffC = cSeg.bAndType.xyz - u.anchorDir.xyz;
+      let aE = dot(aDiffC, u.east.xyz) * Rsp;
+      let aN = dot(aDiffC, u.north.xyz) * Rsp;
+      let bE = dot(bDiffC, u.east.xyz) * Rsp;
+      let bN = dot(bDiffC, u.north.xyz) * Rsp;
+      let midCE = 0.5 * (aE + bE);
+      let midCN = 0.5 * (aN + bN);
+      if (length(vec2<f32>(midCE - camE, midCN - camN)) > 24000.0) { continue; }
+      let segLenM = length(vec2<f32>(bE - aE, bN - aN));
+      if (segLenM < 4.0) { continue; }
+      let dE = (bE - aE) / segLenM;
+      let dN = (bN - aN) / segLenM;
+      let cYaw = atan2(-dE, -dN);
+      let numSpans = clamp(u32(ceil(segLenM / 36.0)), 1u, 32u);
+      let spanLenM = segLenM / f32(numSpans);
+      let tubeFootM = max(spanLenM, 26.0);
+      for (var si: u32 = 0u; si < numSpans; si = si + 1u) {
+        let t0 = f32(si) / f32(numSpans);
+        let t1 = f32(si + 1u) / f32(numSpans);
+        let tMid = 0.5 * (t0 + t1);
+        let e0 = mix(aE, bE, t0);
+        let n0 = mix(aN, bN, t0);
+        let e1 = mix(aE, bE, t1);
+        let n1 = mix(aN, bN, t1);
+        let sE = mix(aE, bE, tMid);
+        let sN = mix(aN, bN, tMid);
+        let rMid = findClipmapRing(sE, sN);
+        if (rMid.x < 0.0) { continue; }
+        let mrb = u32(rMid.x) * 4489u;
+        let hMid = bakedSamples[mrb + clamp(u32(floor(rMid.z)), 0u, 65u) * 67u + clamp(u32(floor(rMid.y)), 0u, 65u)].w;
+        var y0 = hMid;
+        let r0 = findClipmapRing(e0, n0);
+        if (r0.x >= 0.0) {
+          let rb0 = u32(r0.x) * 4489u;
+          y0 = bakedSamples[rb0 + clamp(u32(floor(r0.z)), 0u, 65u) * 67u + clamp(u32(floor(r0.y)), 0u, 65u)].w;
+        }
+        var y1 = hMid;
+        let r1 = findClipmapRing(e1, n1);
+        if (r1.x >= 0.0) {
+          let rb1 = u32(r1.x) * 4489u;
+          y1 = bakedSamples[rb1 + clamp(u32(floor(r1.z)), 0u, 65u) * 67u + clamp(u32(floor(r1.y)), 0u, 65u)].w;
+        }
+        let yMid = 0.5 * (y0 + y1);
+        let slopeTan = clamp((y1 - y0) / max(spanLenM, 1.0), -0.65, 0.65);
+        emitCityInst(52u, sE, yMid, sN, 22.0, tubeFootM, cYaw, slopeTan);
       }
     }
   }
@@ -1146,7 +1199,7 @@ fn evalCityVS(in: CityVSIn, iid: u32, isLod1: bool) -> CityVSOut {
   let sy = sin(yaw);
 
   let vIdSpan = inst.scaleYawSeedVar.w - 1.0;
-  let isBridgeSpan = abs(vIdSpan - 44.0) < 0.5 || abs(vIdSpan - 48.0) < 0.5 || abs(vIdSpan - 49.0) < 0.5 || abs(vIdSpan - 50.0) < 0.5;
+  let isBridgeSpan = abs(vIdSpan - 44.0) < 0.5 || abs(vIdSpan - 48.0) < 0.5 || abs(vIdSpan - 49.0) < 0.5 || abs(vIdSpan - 50.0) < 0.5 || abs(vIdSpan - 52.0) < 0.5;
   let slopeTan = select(0.0, clamp(inst.scaleYawSeedVar.z, -0.65, 0.65), isBridgeSpan);
   let lp = vec3<f32>(in.pos.x * footM, in.pos.y * bldgH + (in.pos.z * footM) * slopeTan, in.pos.z * footM);
   let nSheared = select(in.normal, normalize(vec3<f32>(in.normal.x, in.normal.y, in.normal.z - in.normal.y * slopeTan)), isBridgeSpan);
@@ -1197,7 +1250,7 @@ fn fs_city(in: CityVSOut) -> @location(0) vec4<f32> {
   let techGlowCol = mix(warmSodium, crispLed, techLevel);
   let isSpaceport = abs(varIdF - 19.0) < 0.5;
   let lmVarId = u32(varIdF + 0.5);
-  let isLandmark = lmVarId >= 28u && lmVarId <= 51u;
+  let isLandmark = lmVarId >= 28u && lmVarId <= 52u;
   let isRoof = abs(baseN.y) > 0.72;
   let sideAxis = select(in.localPosM.x, in.localPosM.z, abs(baseN.x) > abs(baseN.z));
   let sideT = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), abs(baseN.x) > abs(baseN.z));
@@ -1597,6 +1650,22 @@ fn fs_city(in: CityVSOut) -> @location(0) vec4<f32> {
       } else if (matTag >= 0.95) {
         albedo = vec3<f32>(0.16, 0.90, 1.0);
         emissive = vec3<f32>(0.14, 0.88, 1.0) * 1.45;
+      }
+    } else if (lmVarId == 52u) {
+      // 3D Pressurized Transit Tube Span: dark concrete bed, glossy sky-cyan glass barrel canopy, white-titanium ribs, cyan beacons
+      if (matTag < 0.06) {
+        albedo = mix(albedo, vec3<f32>(0.24, 0.27, 0.31), 0.55);
+      } else if (matTag >= 0.43 && matTag < 0.56) {
+        let fresTube = pow(1.0 - max(0.0, dot(N, V)), 2.4);
+        albedo = mix(vec3<f32>(0.22, 0.56, 0.72), skyAmbient * 1.25, 0.35 + 0.50 * fresTube);
+        specPower = 120.0;
+        specGain = 0.95;
+        emissive = vec3<f32>(0.26, 0.78, 0.95) * mix(0.14, 0.68, nightFactor);
+      } else if (matTag >= 0.68 && matTag < 0.81) {
+        albedo = mix(albedo, vec3<f32>(0.84, 0.88, 0.92), 0.65);
+      } else if (matTag >= 0.95) {
+        albedo = vec3<f32>(0.22, 0.92, 1.0);
+        emissive = vec3<f32>(0.22, 0.92, 1.0) * mix(0.65, 1.65, nightFactor);
       }
     }
   }

@@ -840,9 +840,11 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let tarMask = smoothstep(0.68, 0.80, nTarPatch) * 0.24;
     let wearFade = 1.0 - smoothstep(0.55, 0.90, abs(aggGrain) * 2.2);
 
-    // True-meter cross-section: carriageway | 0.75 m curb | 0.60 m graded verge
-    let carriageHalfM = max(2.2, roadHalfM - 1.35);
-    let curbOuterM = carriageHalfM + 0.75;
+    // True-meter cross-section: carriageway | slim/standard curb | graded verge (no curb on Dirt Road)
+    let curbW = select(0.75, 0.36, roadTypeOut == ROAD_TYPE_STREET);
+    let vergeW = select(0.60, 0.30, roadTypeOut == ROAD_TYPE_STREET);
+    let carriageHalfM = max(1.6, roadHalfM - (curbW + vergeW));
+    let curbOuterM = carriageHalfM + curbW;
     let isSurfaceRoad = roadTypeOut <= ROAD_TYPE_STREET;
     let inCurb = isSurfaceRoad && (roadDistM >= carriageHalfM) && (roadDistM < curbOuterM);
     let inVerge = isSurfaceRoad && (roadDistM >= curbOuterM);
@@ -911,6 +913,18 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       let cTick = (1.0 - smoothstep(0.045, 0.07, roadDistM)) * (1.0 - step(2.5 / 9.0, fract(roadAlongM / 9.0)));
       paintMask = cTick * markFade * 0.58;
       paintCol = vec3<f32>(0.78, 0.78, 0.74);
+    } else if (roadTypeOut == ROAD_TYPE_DIRT) {
+      // Unpaved compacted dirt/regolith track: twin darker wheel ruts, dusty center crown, zero paint/glow
+      let baseDirt = mix(biomeCol * 0.74, vec3<f32>(0.43, 0.31, 0.21), 0.52);
+      roadAlb = baseDirt * (1.0 + aggGrain * 0.52 - tarMask * 0.5);
+      let rutL = 1.0 - smoothstep(roadHalfM * 0.14, roadHalfM * 0.30, abs(roadDistM - roadHalfM * 0.36));
+      roadAlb = roadAlb * (1.0 - rutL * 0.26);
+      let crownDust = 1.0 - smoothstep(0.0, roadHalfM * 0.22, roadDistM);
+      roadAlb = mix(roadAlb, biomeCol * 0.92, crownDust * 0.22);
+      rRough = 0.96;
+      rSpec = 0.04;
+      rGlowCol = vec3<f32>(0.0);
+      paintMask = 0.0;
     } else if (roadTypeOut == ROAD_TYPE_CAUSEWAY) {
       roadAlb = vec3<f32>(0.22, 0.26, 0.30) * (1.0 + aggGrain * 0.22 - joint10 * 0.32);
       rRough = 0.34;
@@ -1038,11 +1052,16 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     let tunnelDash = select(1.0, 0.22 + 0.44 * (1.0 - step(0.48, fract(roadAlongM / 22.0))), roadTypeOut == ROAD_TYPE_TUNNEL);
     let isUgUtil = roadTypeOut == ROAD_TYPE_POWER_UNDERGROUND || roadTypeOut == ROAD_TYPE_OXYGEN_UNDERGROUND;
     let ugUtilDash = 0.14 + 0.34 * (1.0 - step(0.42, fract(roadAlongM / 18.0)));
+    let dirtSoft = 1.0 - smoothstep(roadHalfM * 0.60, roadHalfM, roadDistM);
     let rBlend = select(
       select(
         select(
           select(
-            select(roadMask * 0.97, roadMask * 0.56, roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE),
+            select(
+              select(roadMask * 0.97, roadMask * 0.90 * dirtSoft, roadTypeOut == ROAD_TYPE_DIRT),
+              roadMask * 0.56,
+              roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE
+            ),
             roadMask * 0.62,
             roadTypeOut == ROAD_TYPE_POWER_LINE
           ),
@@ -1154,6 +1173,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       else if (roadTypeOut == ROAD_TYPE_DOMED_CORRIDOR) { rBio = vec3<f32>(0.68, 0.90, 1.0); }
       else if (roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE) { rBio = vec3<f32>(0.18, 0.68, 0.84); }
       else if (roadTypeOut == ROAD_TYPE_STREET) { rBio = vec3<f32>(0.64, 0.68, 0.74); }
+      else if (roadTypeOut == ROAD_TYPE_DIRT) { rBio = vec3<f32>(0.64, 0.48, 0.30); }
       biomeCol = mix(biomeCol, rBio, roadMask * 0.90);
     } else if (cityBiomeId == CITY_BIOME_SOLAR_ARRAY) {
       biomeCol = mix(biomeCol, vec3<f32>(0.12, 0.23, 0.38), agriMask * 0.90);

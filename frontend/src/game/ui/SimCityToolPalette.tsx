@@ -75,9 +75,11 @@ export const SIMCITY_ROAD_KINDS: ReadonlyArray<{
   label: string;
   widthM: number;
 }> = [
+  { id: 'dirt', short: 'Dirt', label: 'Dirt Road', widthM: 7 },
+  { id: 'narrow', short: 'Narrow', label: 'Narrow Road', widthM: 6.5 },
   { id: 'arterial', short: 'Road', label: 'Road', widthM: 11 },
   { id: 'highway', short: 'Hwy', label: 'Highway', widthM: 18 },
-  { id: 'corridor', short: 'Tube', label: 'Pressurized Tube', widthM: 15 },
+  { id: 'corridor', short: 'Tube', label: 'Pressurized Tube', widthM: 14 },
 ];
 
 export const SIMCITY_ROAD_ELEVATIONS: ReadonlyArray<{

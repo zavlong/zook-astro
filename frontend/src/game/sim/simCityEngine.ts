@@ -310,9 +310,13 @@ export function computeSurfaceRoadCost(
   const basePerKm: Partial<ResourceMap> =
     roadType === 'corridor'
       ? { alloys: 2.5, polymers: 2.0, money: 4.0 }
-      : roadType === 'arterial'
-        ? { silicates: 2.0, money: 2.5 }
-        : { alloys: 1.0, silicates: 3.0, money: 4.0 };
+      : roadType === 'dirt'
+        ? { money: 1.0 }
+        : roadType === 'narrow'
+          ? { silicates: 1.2, money: 1.6 }
+          : roadType === 'arterial'
+            ? { silicates: 2.0, money: 2.5 }
+            : { alloys: 1.0, silicates: 3.0, money: 4.0 };
   const mult = mode === 'tunnel' ? 2.1 : mode === 'bridge' ? 1.6 : 1.0;
   const cost = scaleCost(basePerKm, lengthKm * mult);
   if (mode === 'bridge') {
@@ -322,7 +326,12 @@ export function computeSurfaceRoadCost(
     cost.energy = Math.round(((cost.energy ?? 0) + 2.0 * lengthKm) * 10) / 10;
   }
   const dayMult = mode === 'tunnel' ? 1.7 : mode === 'bridge' ? 1.4 : 1.0;
-  const days = Math.max(5, Math.min(60, Math.round(lengthKm * 4 * dayMult)));
+  const days =
+    roadType === 'dirt'
+      ? Math.max(3, Math.min(35, Math.round(lengthKm * 2.5 * dayMult)))
+      : roadType === 'narrow'
+        ? Math.max(4, Math.min(45, Math.round(lengthKm * 3.2 * dayMult)))
+        : Math.max(5, Math.min(60, Math.round(lengthKm * 4 * dayMult)));
   return { lengthKm, cost, days };
 }
 

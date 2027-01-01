@@ -48,6 +48,8 @@ import type { DistrictType, GameState, SurfacePin, SurfaceRoadKind, VoronoiCell,
 import { ResourceCostStrip, ResourceFlowStrip, ResourceIcon } from './ResourceIcons';
 
 const ROAD_LABELS: Record<SurfaceRoadKind, string> = {
+  dirt: 'Dirt Road',
+  narrow: 'Narrow Road',
   highway: 'Highway',
   arterial: 'Arterial',
   bridge: 'Bridge',

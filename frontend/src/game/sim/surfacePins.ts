@@ -16,12 +16,14 @@ import {
   ROAD_TYPE_BRIDGE_TRUSS,
   ROAD_TYPE_BRIDGE_VIADUCT,
   ROAD_TYPE_CAUSEWAY,
+  ROAD_TYPE_DIRT,
   ROAD_TYPE_DOMED_CORRIDOR,
   ROAD_TYPE_HIGHWAY,
   ROAD_TYPE_OXYGEN_PIPE,
   ROAD_TYPE_OXYGEN_UNDERGROUND,
   ROAD_TYPE_POWER_LINE,
   ROAD_TYPE_POWER_UNDERGROUND,
+  ROAD_TYPE_STREET,
   ROAD_TYPE_TUNNEL,
   type RoadSegment,
 } from '../../core/rendering/webgpu/planetGen/planetCityRoads';
@@ -1520,6 +1522,8 @@ function mapSurfaceRoadKind(
     return ROAD_TYPE_CAUSEWAY;
   }
   if (mode === 'tunnel') return ROAD_TYPE_TUNNEL;
+  if (kind === 'dirt') return ROAD_TYPE_DIRT;
+  if (kind === 'narrow') return ROAD_TYPE_STREET;
   if (kind === 'arterial') return ROAD_TYPE_ARTERIAL;
   if (kind === 'corridor') return ROAD_TYPE_DOMED_CORRIDOR;
   return ROAD_TYPE_HIGHWAY;
@@ -1609,7 +1613,16 @@ export function addManualSurfaceRoad(
   const roadType: SurfaceRoadKind =
     opts?.roadType ?? (body.pressureBar < 0.35 || cell.isIce ? 'corridor' : 'highway');
   const widthM =
-    opts?.widthM ?? (roadType === 'arterial' ? 11 : roadType === 'corridor' ? 15 : 18);
+    opts?.widthM ??
+    (roadType === 'dirt'
+      ? 7
+      : roadType === 'narrow'
+        ? 6.5
+        : roadType === 'arterial'
+          ? 11
+          : roadType === 'corridor'
+            ? 14
+            : 18);
 
   const normPts: [number, number, number][] = points.map((p) => normalizeDir3(p));
   const stroke: SurfaceRoadStroke = {
@@ -1688,8 +1701,8 @@ export function surfaceRoadStrokeToSegments(
     return segs;
   }
 
-  // Straight bridges & tunnels emit 1 continuous segment per waypoint pair so slopes & portals stay unbroken
-  if (mode === 'bridge' || mode === 'tunnel') {
+  // Straight bridges, tunnels & pressurized tubes emit 1 continuous segment per waypoint pair so spans & portals stay unbroken
+  if (mode === 'bridge' || mode === 'tunnel' || stroke.roadType === 'corridor') {
     for (let k = 0; k < stroke.points.length - 1; k++) {
       if (segs.length >= maxSegments) return segs;
       segs.push({

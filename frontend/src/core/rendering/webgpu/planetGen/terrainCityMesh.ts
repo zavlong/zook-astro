@@ -44,7 +44,7 @@ import {
 } from './terrainCityRuralMeshes';
 import { buildLandmarkVariant } from './terrainCityLandmarks';
 
-export const CITY_VARIANT_COUNT = 52;
+export const CITY_VARIANT_COUNT = 53;
 export const CITY_GRID_DIM = 256;
 export const CITY_MAX_PER_VARIANT = CITY_GRID_DIM * CITY_GRID_DIM; // 65,536 (full grid ceiling — zero building drops)
 export const CITY_INSTANCE_STRIDE = 32; // 2 × vec4<f32>

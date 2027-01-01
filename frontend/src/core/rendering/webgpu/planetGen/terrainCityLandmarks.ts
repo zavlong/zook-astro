@@ -45,6 +45,7 @@ import {
   pushLatticeTower,
   pushPilasterBox,
   pushPrism,
+  pushQuad,
   pushRibbedTank,
   pushSpireMast,
   pushStrut,
@@ -824,7 +825,7 @@ export function buildLandmarkVariant(
       break;
     }
 
-    default: {
+    case 51: {
       // 51 — Oxygen / MOXIE Electrolysis Plant: octagonal containment pad, 4 cryo liquid-O₂ spheres,
       //      3 ribbed MOXIE reactor towers, intake compressor hall, overhead manifold pipes & cyan mast
       pushPrism(verts, inds, 0, 0, -0.82, 0.08, 0.88, 0.82, 8, Math.PI / 8, MAT_CONCRETE, MAT_CONCRETE);
@@ -873,6 +874,62 @@ export function buildLandmarkVariant(
       if (!simple) {
         pushBox(verts, inds, -0.58, -0.46, 0.08, 0.22, 0.035, 0.035, MAT_METAL, MAT_BEACON);
         pushBox(verts, inds, 0.62, 0.16, 0.08, 0.22, 0.035, 0.035, MAT_METAL, MAT_BEACON);
+      }
+      break;
+    }
+
+    default: {
+      // 52 — 3D Pressurized Transit Tube Span (Z ∈ [-0.53, +0.53], X ∈ [-0.21, +0.21], Y ∈ [-0.36, +0.62])
+      // Foundation concrete roadbed plinth seats solidly into uneven terrain
+      pushBox(verts, inds, 0, 0, -0.36, 0.06, 0.21, 0.53, MAT_CONCRETE, MAT_CONCRETE);
+
+      // Arched pressurized glass barrel vault (outward-CCW winding)
+      const z0 = -0.53;
+      const z1 = 0.53;
+      const yBase = 0.06;
+      const rX = 0.195;
+      const rY = 0.48;
+      const segs = simple ? 5 : 8;
+      for (let i = 0; i < segs; i++) {
+        const a0 = (i / segs) * Math.PI;
+        const a1 = ((i + 1) / segs) * Math.PI;
+        const p00 = [Math.cos(a0) * rX, yBase + Math.sin(a0) * rY, z0] as const;
+        const p10 = [Math.cos(a1) * rX, yBase + Math.sin(a1) * rY, z0] as const;
+        const p11 = [Math.cos(a1) * rX, yBase + Math.sin(a1) * rY, z1] as const;
+        const p01 = [Math.cos(a0) * rX, yBase + Math.sin(a0) * rY, z1] as const;
+        pushQuad(verts, inds, p00, p10, p11, p01, MAT_DOME);
+      }
+
+      // External titanium structural rib arches wrapping the glass canopy
+      const ribZs = simple ? [-0.44, 0.44] : [-0.44, 0.0, 0.44];
+      const ribRx = 0.212;
+      const ribRy = 0.505;
+      const ribSegs = simple ? 5 : 8;
+      for (const rz of ribZs) {
+        for (let i = 0; i < ribSegs; i++) {
+          const a0 = (i / ribSegs) * Math.PI;
+          const a1 = ((i + 1) / ribSegs) * Math.PI;
+          pushStrut(
+            verts,
+            inds,
+            [Math.cos(a0) * ribRx, yBase + Math.sin(a0) * ribRy, rz],
+            [Math.cos(a1) * ribRx, yBase + Math.sin(a1) * ribRy, rz],
+            0.024,
+            MAT_METAL
+          );
+        }
+      }
+
+      // Longitudinal side sill rails & top crown pressure spine conduit
+      pushBox(verts, inds, -0.205, 0, 0.04, 0.13, 0.022, 0.53, MAT_METAL, MAT_METAL);
+      pushBox(verts, inds, 0.205, 0, 0.04, 0.13, 0.022, 0.53, MAT_METAL, MAT_METAL);
+      pushBox(verts, inds, 0, 0, 0.53, 0.59, 0.032, 0.53, MAT_METAL, MAT_METAL);
+
+      // Electric-cyan crown guide strip & side knee marker beacons
+      pushBox(verts, inds, 0, 0, 0.59, 0.615, 0.016, 0.53, MAT_BEACON, MAT_BEACON);
+      if (!simple) {
+        pushBox(verts, inds, -0.21, 0, 0.13, 0.17, 0.020, 0.038, MAT_BEACON, MAT_BEACON);
+        pushBox(verts, inds, 0.21, 0, 0.13, 0.17, 0.020, 0.038, MAT_BEACON, MAT_BEACON);
       }
       break;
     }

@@ -267,7 +267,7 @@ export interface SurfaceUtilityLine {
   paidCost?: Partial<ResourceMap>;
 }
 
-export type SurfaceRoadKind = 'highway' | 'arterial' | 'bridge' | 'corridor';
+export type SurfaceRoadKind = 'dirt' | 'narrow' | 'arterial' | 'highway' | 'bridge' | 'corridor';
 export type SurfaceRoadCurveMode = 'straight' | 'curved';
 export type SurfaceRoadElevationMode = 'ground' | 'bridge' | 'tunnel';
 export type SurfaceBridgeStyle = 'cable_stayed' | 'arch' | 'viaduct' | 'truss';

@@ -232,7 +232,8 @@ export function validateRoadPath(
       crossesWater: true,
     };
   }
-  if (maxSlope > 0.24) {
+  const maxAllowedSlope = roadType === 'dirt' ? 0.30 : 0.24;
+  if (maxSlope > maxAllowedSlope) {
     return {
       valid: false,
       reason: `Too steep (${Math.round(maxSlope * 100)}%) — use Bridge, Tunnel, or flatten`,

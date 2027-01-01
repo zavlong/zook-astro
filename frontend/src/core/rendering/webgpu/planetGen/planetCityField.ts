@@ -738,6 +738,7 @@ export {
   ROAD_TYPE_BRIDGE_ARCH,
   ROAD_TYPE_BRIDGE_VIADUCT,
   ROAD_TYPE_BRIDGE_TRUSS,
+  ROAD_TYPE_DIRT,
   packRoadSegmentsStorage,
   buildInterCityCandidatePlan,
   selectInterCityEdgesFromSamples,

@@ -40,6 +40,7 @@ export const ROAD_TYPE_OXYGEN_UNDERGROUND = 11 as const;
 export const ROAD_TYPE_BRIDGE_ARCH = 12 as const;
 export const ROAD_TYPE_BRIDGE_VIADUCT = 13 as const;
 export const ROAD_TYPE_BRIDGE_TRUSS = 14 as const;
+export const ROAD_TYPE_DIRT = 15 as const;
 
 export type RoadTypeId =
   | typeof ROAD_TYPE_HIGHWAY
@@ -56,7 +57,8 @@ export type RoadTypeId =
   | typeof ROAD_TYPE_OXYGEN_UNDERGROUND
   | typeof ROAD_TYPE_BRIDGE_ARCH
   | typeof ROAD_TYPE_BRIDGE_VIADUCT
-  | typeof ROAD_TYPE_BRIDGE_TRUSS;
+  | typeof ROAD_TYPE_BRIDGE_TRUSS
+  | typeof ROAD_TYPE_DIRT;
 
 export interface RoadSegment {
   a: [number, number, number];

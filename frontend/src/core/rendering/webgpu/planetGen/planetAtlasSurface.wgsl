@@ -623,11 +623,13 @@ fn evaluateLayerColor(
       else if (roadTypeOut == ROAD_TYPE_DOMED_CORRIDOR) { rCol = vec3<f32>(0.68, 0.90, 1.0); }
       else if (roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE) { rCol = vec3<f32>(0.18, 0.68, 0.84); }
       else if (roadTypeOut == ROAD_TYPE_STREET) { rCol = vec3<f32>(0.64, 0.68, 0.74); }
+      else if (roadTypeOut == ROAD_TYPE_DIRT) { rCol = vec3<f32>(0.64, 0.48, 0.30); }
     } else {
       if (roadTypeOut == ROAD_TYPE_CAUSEWAY) { rCol = vec3<f32>(0.34, 0.56, 0.62); }
       else if (roadTypeOut == ROAD_TYPE_DOMED_CORRIDOR) { rCol = vec3<f32>(0.56, 0.78, 0.90); }
       else if (roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE) { rCol = vec3<f32>(0.16, 0.48, 0.62); }
       else if (roadTypeOut == ROAD_TYPE_HIGHWAY) { rCol = vec3<f32>(0.76, 0.68, 0.46); }
+      else if (roadTypeOut == ROAD_TYPE_DIRT) { rCol = vec3<f32>(0.46, 0.36, 0.26); }
     }
     let rBlend = select(roadMask * 0.86, roadMask * 0.46, roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE);
     biomeCol = mix(biomeCol, rCol, rBlend);
@@ -831,7 +833,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         } else if (evalOut.roadType == ROAD_TYPE_DOMED_CORRIDOR) {
           rGlowCol = vec3<f32>(0.55, 0.92, 1.0);
         }
-        let rGain = select(0.55, 0.28, evalOut.roadType == ROAD_TYPE_UNDERWATER_TUBE);
+        let rGain = select(select(0.55, 0.28, evalOut.roadType == ROAD_TYPE_UNDERWATER_TUBE), 0.0, evalOut.roadType == ROAD_TYPE_DIRT);
         lit = lit + rGlowCol * evalOut.roadMask * rGain * u.colonyColorIntensity.w * nightMask;
       }
       if (evalOut.cityBiomeId != CITY_BIOME_NONE) {

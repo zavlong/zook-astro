@@ -7,6 +7,9 @@ import {
   CITY_POINT_FLOATS,
   MAX_COLONY_CITIES,
   packCityPointsStorage,
+  ROAD_TYPE_DIRT,
+  ROAD_TYPE_DOMED_CORRIDOR,
+  ROAD_TYPE_STREET,
 } from '../../core/rendering/webgpu/planetGen/planetCityField';
 import { DISTRICT_LIST, DISTRICTS } from './catalog';
 import { runMonthlyEconomy } from './economyTick';
@@ -24,6 +27,7 @@ import {
   computeBuildingTooltipStats,
   computePinAreaKm2,
   computeSurfacePinCost,
+  computeSurfaceRoadCost,
   computeTerraformCost,
   computeTileAreaDistrictRollup,
   isResidentialPinKind,
@@ -1191,5 +1195,28 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
     expect(pcCell.deletedPregenIds).toContain(targetPregen.id);
     const remainingPregen = buildPregeneratedCityPins(pcBody, pcCell, pregenCustom.seed, R);
     expect(remainingPregen.some((p) => p.id === targetPregen.id)).toBe(false);
+  });
+
+  it('maps dirt, narrow, and pressurized tube roads cleanly and scales costs dirt < narrow < arterial < highway', () => {
+    const a: [number, number, number] = [1, 0, 0];
+    const b: [number, number, number] = [0.99999, 0.00447, 0];
+    const R = 340_000;
+
+    const dirtSegs = surfaceRoadStrokeToSegments({ points: [a, b], roadType: 'dirt', widthM: 7 }, R);
+    const narrowSegs = surfaceRoadStrokeToSegments({ points: [a, b], roadType: 'narrow', widthM: 6.5 }, R);
+    const tubeSegs = surfaceRoadStrokeToSegments({ points: [a, b], roadType: 'corridor', widthM: 14 }, R);
+
+    expect(dirtSegs.every((s) => s.roadType === ROAD_TYPE_DIRT)).toBe(true);
+    expect(narrowSegs.every((s) => s.roadType === ROAD_TYPE_STREET)).toBe(true);
+    expect(tubeSegs.length).toBe(1);
+    expect(tubeSegs[0].roadType).toBe(ROAD_TYPE_DOMED_CORRIDOR);
+
+    const cDirt = computeSurfaceRoadCost([a, b], 'dirt', R).cost.money ?? 0;
+    const cNarrow = computeSurfaceRoadCost([a, b], 'narrow', R).cost.money ?? 0;
+    const cArt = computeSurfaceRoadCost([a, b], 'arterial', R).cost.money ?? 0;
+    const cHwy = computeSurfaceRoadCost([a, b], 'highway', R).cost.money ?? 0;
+    expect(cDirt).toBeLessThan(cNarrow);
+    expect(cNarrow).toBeLessThan(cArt);
+    expect(cArt).toBeLessThan(cHwy);
   });
 });
