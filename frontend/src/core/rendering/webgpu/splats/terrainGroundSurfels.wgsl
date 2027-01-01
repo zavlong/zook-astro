@@ -195,9 +195,9 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
     col = mix(col, select(select(mix(u.ice.rgb, vec3<f32>(0.96, 0.99, 1.0), 0.72), vec3<f32>(0.76, 0.90, 0.98), isAmm), vec3<f32>(0.70, 0.52, 0.30), isMeth), swashFoam);
   }
   let L = normalize(u.sunDir.xyz); let V = normalize(-sight);
-  let dayFactor = smoothstep(-0.14, 0.28, L.y); let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
+  let dayFactor = smoothstep(-0.14, 0.28, L.y); let sunVis = smoothstep(-0.06, 0.14, L.y); let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.34);
-  let skyAmbient = mix(vec3<f32>(0.05, 0.07, 0.12), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.38), dayFactor * atmo);
+  let skyAmbient = mix(vec3<f32>(0.026, 0.036, 0.058), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.38), dayFactor * atmo);
   let canopyShad = tgSampleCanopyShadow(eastM, northM, 0.0);
   let totalShad = tgCloudShadowFactor(eastM, northM, se.env.y, wfWindDir(seed), se.env.x, camDist) * canopyShad;
   let ndl = max(0.0, dot(N, L)) * totalShad;
@@ -205,7 +205,7 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   let spec = pow(max(0.0, dot(N, normalize(L + V))), mix(14.0, 96.0, max(wetGloss, landSnow * 0.40))) * mix(0.08, 0.72, max(wetGloss, landSnow * 0.42)) * ndl * dayFactor;
   let wetFresnel = pow(1.0 - max(0.0, dot(N, V)), 4.0) * wetGloss * 0.16;
   let ao = clamp(0.76 + (1.0 - cliffMask) * 0.18 + fineGrain * 0.18, 0.55, 1.04);
-  var lit = col * ao * (skyAmbient * (0.24 + 0.22 * max(0.0, N.y)) * (0.62 + 0.38 * canopyShad) + starTint * (ndl * 1.68 + 0.03)) + starTint * spec + skyAmbient * wetFresnel;
+  var lit = col * ao * (skyAmbient * (0.24 + 0.22 * max(0.0, N.y)) * (0.62 + 0.38 * canopyShad) + starTint * (ndl * 1.68 * sunVis + 0.012 * dayFactor)) + starTint * spec + skyAmbient * wetFresnel;
   if (lf.x > 0.05) { lit = mix(lit, vec3<f32>(4.2, 1.15, 0.18), clamp(lf.x, 0.0, 1.0)); }
   lit = lit / (vec3<f32>(0.88) + lit * 0.32);
   lit = tgApplyHdrFog(lit, camDist, dayFactor, atmo);
@@ -217,7 +217,7 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   let B0 = normalize(cross(T0, N));
   let ang = h.z * 6.2831853; let ca = cos(ang); let sa = sin(ang);
   let q = tgQuatFromBasis(T0 * ca + B0 * sa, N, B0 * ca - T0 * sa);
-  let sizeMul = clamp(se.env.z, 0.5, 1.8);
+  let sizeMul = mix(1.0, clamp(se.env.z, 0.5, 1.8), 0.40);
   let radJitter = 0.94 + h.x * 0.16; let aspect = 0.88 + h.y * 0.24;
   let radXZ = spacing * 1.18 * radJitter * sizeMul * min(2.25, 1.0 / max(0.38, N.y));
   let radY = max(0.04, spacing * 0.16 * sizeMul);
@@ -311,9 +311,9 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let vegW = smootherstep(0.15, 0.32, moist) * smootherstep(-1.0, 9.0, dT) * (1.0 - smootherstep(0.36, 0.70, altNorm)) * (1.0 - smootherstep(52.0, 74.0, dT)) * (1.0 - smoothstep(0.22, 0.42, slope)) * hasBio * (1.0 - isMolten);
 
   let L = normalize(u.sunDir.xyz); let viewDir = normalize(sight);
-  let dayFactor = smoothstep(-0.14, 0.28, L.y); let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
+  let dayFactor = smoothstep(-0.14, 0.28, L.y); let sunVis = smoothstep(-0.06, 0.14, L.y); let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.34);
-  let skyAmbient = mix(vec3<f32>(0.045, 0.065, 0.11), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.38), dayFactor * atmo);
+  let skyAmbient = mix(vec3<f32>(0.026, 0.036, 0.058), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.38), dayFactor * atmo);
   let pSeed = u.planet.planetSeed;
   let windDir = wfWindDir(pSeed); let timeSec = se.env.y;
   let cloudShad = tgCloudShadowFactor(eastM, northM, timeSec, windDir, se.env.x, camDist);
@@ -353,7 +353,7 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
     let ndl = max(0.0, dot(upR, L)) * totalShad;
     let glint = pow(max(0.0, dot(upR, normalize(L - viewDir))), select(46.0, 22.0, isIceShard)) * select(select(0.45, 1.65, hExtra.z > 0.84), 1.35, isIceShard) * ndl * dayFactor;
     let microAO = clamp(0.28 + 0.62 * h.z + 0.16 * max(0.0, upR.y), 0.22, 1.05);
-    var litR = rCol * microAO * (skyAmbient * (0.22 + 0.26 * max(0.0, upR.y)) + starTint * (ndl * 1.78 + 0.03)) + starTint * glint;
+    var litR = rCol * microAO * (skyAmbient * (0.22 + 0.26 * max(0.0, upR.y)) + starTint * (ndl * 1.78 * sunVis + 0.012 * dayFactor)) + starTint * glint;
     if (lf.x > 0.06) { litR = litR + vec3<f32>(4.4, 1.18, 0.16) * clamp(lf.x * 1.35, 0.0, 1.0) * smoothstep(0.35, 0.92, h.x); }
 
     let pSlot = atomicAdd(&emittedCount, 1u);
@@ -380,9 +380,10 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   let bLenMul = select(select(select(select(1.0, 1.32, isSavanna), 1.15, isTropical), 0.58, isTundra), 1.12, isAlien);
   let bWidMul = select(select(select(1.0, 1.38, isTropical), 0.90, isTundra), 0.88, isAlien);
-  let bladeLen = max(0.14, (0.38 + 0.065 * patchN + 0.096 * tuftN) * mix(0.63, 1.27, h.z) * bLenMul * sizeMul);
+  let grassSize = mix(1.0, sizeMul, 0.42);
+  let bladeLen = max(0.14, (0.38 + 0.065 * patchN + 0.096 * tuftN) * mix(0.63, 1.27, h.z) * bLenMul * grassSize);
   let single = min(1.0, 12.0 / max(camDist, 1.0));
-  let baseW = mix(0.0026, 0.0054, hExtra.x) * pow(max(camDist, 7.0) / 7.0, 0.78) * bWidMul * clamp(sizeMul, 0.75, 1.45);
+  let baseW = mix(0.0019, 0.0038, hExtra.x) * pow(max(camDist, 7.0) / 7.0, 0.72) * bWidMul * grassSize;
   let parts: u32 = select(1u, 2u, tgHash1(cellSeed + 4391u) < (bladeLen + 0.27) * single);
 
   // Resting axis (`+Y` gravity growth with `meadow.js` chaotic tuft splay & wind pre-lean)
@@ -475,7 +476,7 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
     let cShad = tgSampleCanopyShadow(eastM, northM, above);
     let reached = smoothstep(shaded - 0.20, shaded + 0.32, above) * (facing * 0.68 + 0.32);
     let tips = smoothstep(0.22, 0.45, above) * back * 1.24;
-    let skyCol = mix(vec3<f32>(0.05, 0.07, 0.12), mix(vec3<f32>(0.57, 0.62, 0.74), u.skyHorizon.rgb, 0.38), dayFactor * atmo) * (0.55 + 0.45 * cShad);
+    let skyCol = mix(vec3<f32>(0.028, 0.040, 0.064), mix(vec3<f32>(0.57, 0.62, 0.74), u.skyHorizon.rgb, 0.38), dayFactor * atmo) * (0.55 + 0.45 * cShad);
     let beam = vec3<f32>(1.03, 0.96, 0.68) * starTint * (reached + tips) * directSun * cShad;
     let lit = min(segCol * (skyCol + beam) + tipBioGlow * smoothstep(0.45, 0.95, mid), vec3<f32>(3.2));
     tgWriteSplat(baseSlot + si, segPos, 0.105, vec3<f32>(segLen, sy, sz), clamp(0.94 * farFade, 0.0, 1.0), segQuat, tgApplyHdrFog(lit, camDist, dayFactor, atmo), 0.0);
@@ -490,7 +491,7 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
     let tipScale = select(vec3<f32>(max(0.006, aaFloor * 0.7), max(0.011, aaFloor * 0.8), max(0.005, aaFloor * 0.5)), vec3<f32>(max(0.022, aaFloor * 1.1), max(0.0045, aaFloor * 0.6), max(0.0045, aaFloor * 0.6)), isSeed);
     let tipAlb = select(select(vec3<f32>(0.73, 0.73, 0.68), vec3<f32>(0.73, 0.60, 0.19), gold), vec3<f32>(0.45, 0.414, 0.23) * bVal, isSeed);
     let cShad = tgSampleCanopyShadow(eastM, northM, max(0.0, tipPos.y - anchorPos.y));
-    let skyCol = mix(vec3<f32>(0.05, 0.07, 0.12), vec3<f32>(0.57, 0.62, 0.74), dayFactor * atmo) * (0.55 + 0.45 * cShad);
+    let skyCol = mix(vec3<f32>(0.028, 0.040, 0.064), vec3<f32>(0.57, 0.62, 0.74), dayFactor * atmo) * (0.55 + 0.45 * cShad);
     let tipLit = tgApplyHdrFog(tipAlb * (skyCol + vec3<f32>(1.03, 0.96, 0.68) * starTint * (0.72 + back * 1.24) * directSun * cShad), camDist, dayFactor, atmo);
     tgWriteSplat(baseSlot + parts, tipPos, 0.105, tipScale, clamp(0.94 * farFade * seedFade, 0.0, 1.0), tipQuat, tipLit, 0.0);
   }

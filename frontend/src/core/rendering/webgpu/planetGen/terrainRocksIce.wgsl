@@ -672,11 +672,12 @@ fn fs_rock(in: RockVSOut) -> @location(0) vec4<f32> {
   let L = normalize(u.sunDir.xyz);
   let ndl = max(0.0, dot(N, L));
   let dayFactor = smoothstep(-0.14, 0.28, L.y);
+  let sunVis = smoothstep(-0.06, 0.14, L.y);
   let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
-  let skyAmbient = mix(vec3<f32>(0.08, 0.09, 0.13), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.32), dayFactor * atmo);
+  let skyAmbient = mix(vec3<f32>(0.026, 0.036, 0.058), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.32), dayFactor * atmo);
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.30);
 
-  var lit = albedo * (skyAmbient * (0.36 + 0.28 * max(0.0, N.y)) + starTint * ndl * 1.24);
+  var lit = albedo * (skyAmbient * (0.36 + 0.28 * max(0.0, N.y)) + starTint * ndl * 1.24 * sunVis);
   lit = lit / (vec3<f32>(0.88) + lit * 0.30);
 
   let isUnderwater = u.flags.y > 0.5 && u.planet.seaLevel > 0.001 && u.cameraMeta.x < 0.0;
@@ -797,8 +798,9 @@ fn fs_iceberg(in: IceVSOut) -> @location(0) vec4<f32> {
   let H = normalize(L + V);
   let ndl = max(0.0, dot(N, L));
   let dayFactor = smoothstep(-0.14, 0.28, L.y);
+  let sunVis = smoothstep(-0.06, 0.14, L.y);
   let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
-  let skyAmbient = mix(vec3<f32>(0.09, 0.11, 0.15), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.36), dayFactor * atmo);
+  let skyAmbient = mix(vec3<f32>(0.026, 0.036, 0.058), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.36), dayFactor * atmo);
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.30);
 
   // Snow top vs glacial cyan-blue vertical faces
@@ -825,7 +827,7 @@ fn fs_iceberg(in: IceVSOut) -> @location(0) vec4<f32> {
   let spec = pow(max(0.0, dot(N, H)), specPower) * specGain * dayFactor;
   let wrap = max(0.0, (dot(N, L) + 0.52) / 1.52);
 
-  var lit = baseCol * (skyAmbient * (0.56 + 0.34 * max(0.0, N.y)) + starTint * (ndl * 0.92 + wrap * 0.40)) + sssGlow + starTint * spec;
+  var lit = baseCol * (skyAmbient * (0.56 + 0.34 * max(0.0, N.y)) + starTint * (ndl * 0.92 + wrap * 0.40) * sunVis) + sssGlow + starTint * spec;
   lit = lit / (vec3<f32>(0.88) + lit * 0.30);
 
   let isUnderwater = u.flags.y > 0.5 && u.planet.seaLevel > 0.001 && u.cameraMeta.x < 0.0;

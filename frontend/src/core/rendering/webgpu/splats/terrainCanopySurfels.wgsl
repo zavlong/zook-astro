@@ -201,7 +201,7 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
   let dNorm = max(1.0, camDist / (18.0 * lodScale));
   let rawCount = f32(heroMax) * pow(budgetScale, 0.22) / pow(dNorm, 1.80);
   let splatCount = clamp(u32(rawCount + 0.5), farMin, heroMax);
-  let lodScaleBoost = clamp(0.48 * pow(16384.0 / max(f32(splatCount), 1.0), 0.43), 0.45, 9.8);
+  let lodScaleBoost = clamp(0.54 * pow(16384.0 / max(f32(splatCount), 1.0), 0.42), 0.50, 9.8);
   let leafShape = mix(0.58, 0.14, smoothstep(26.0 * lodScale, 220.0 * lodScale, camDist));
   let farVol = smoothstep(80.0 * lodScale, 320.0 * lodScale, camDist);
 
@@ -237,17 +237,20 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
   let transShift = mix(mix(vec3<f32>(1.18, 1.48, 0.42), vec3<f32>(1.56, 0.98, 0.24), autumnW), vec3<f32>(1.28, 1.32, 1.38), alienFac);
 
   let crownCenter = vec3<f32>(0.0, select(0.66, 0.36, isShrub), 0.0);
-  let sizeMul = clamp(se.env.z, 0.60, 1.65);
-  let effLeafH = mix(min(treeH, 14.5), treeH, farVol);
-  let leafScaleFactor = effLeafH * sizeMul * lodScaleBoost;
-  let woodScaleFactor = min(treeH, 13.5) * 0.64 * sizeMul * (1.0 + max(0.0, min(lodScaleBoost, 3.2) - 0.70) * 0.35);
+  let rawSizeMul = clamp(se.env.z, 0.60, 1.65);
+  let sizeMul = mix(0.96, rawSizeMul, 0.65);
+  let biomeLeafMul = select(1.0, 1.32, biome == 0u);
+  let effLeafH = mix(min(treeH, 15.0), treeH, farVol);
+  let leafScaleFactor = effLeafH * sizeMul * biomeLeafMul * lodScaleBoost;
+  let woodScaleFactor = min(treeH, 12.5) * 0.46 * sizeMul * (1.0 + max(0.0, min(lodScaleBoost, 3.2) - 0.70) * 0.32);
   let aaFloor = camDist * max(se.windMeta.y, 0.0005) * 0.19;
   let leanInv = 1.0 / max(treeH * 0.55, 1.0);
 
   let L = normalize(u.sunDir.xyz); let dayFactor = smoothstep(-0.14, 0.28, L.y);
+  let sunVis = smoothstep(-0.06, 0.14, L.y);
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.34);
-  let skyAmbient = mix(vec3<f32>(0.05, 0.07, 0.12), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.38), dayFactor * atmo);
-  let groundBounce = u.landLow.rgb * (0.14 + 0.22 * dayFactor);
+  let skyAmbient = mix(vec3<f32>(0.026, 0.038, 0.060), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.38), dayFactor * atmo);
+  let groundBounce = u.landLow.rgb * (0.04 + 0.28 * dayFactor);
   let pressureBar = max(0.0, u.cameraMeta.z);
   let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);
   let expFogT = clamp((1.0 - exp(-camDist * (2.5 / max(u.extra.x, 1200.0)))) * fogDensity, 0.0, 0.96);
@@ -341,8 +344,8 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
       let twigAlbedo = mix(barkCol * 0.85, barkCol * vec3<f32>(1.32, 1.08, 0.92), barkShade) * (0.88 + leafHash01 * 0.24);
       let ndlW = max(0.0, dot(macroN, L)) * canopyShad;
       let wrapW = max(0.0, (dot(macroN, L) + 0.36) / 1.36) * 0.28 * canopyShad;
-      let sunRim = pow(max(0.0, dot(toSplat, L)), 3.5) * dayFactor * (0.28 + 0.72 * canopyShad) * 0.44;
-      lit = twigAlbedo * woodAO * (coolSky + starTint * (ndlW * 1.48 + wrapW)) + twigAlbedo * starTint * sunRim;
+      let sunRim = pow(max(0.0, dot(toSplat, L)), 3.5) * sunVis * (0.28 + 0.72 * canopyShad) * 0.44;
+      lit = twigAlbedo * woodAO * (coolSky + starTint * (ndlW * 1.48 + wrapW) * sunVis) + twigAlbedo * starTint * sunRim;
       lit = lit / (vec3<f32>(0.88) + lit * 0.35);
       shapeAmt = mix(0.28, 0.0, smoothstep(20.0 * lodScale, 90.0 * lodScale, camDist));
       alphaOut = (1.0 - thin * 0.50) * 0.94 * distAlphaFade;

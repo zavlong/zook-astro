@@ -599,8 +599,9 @@ fn shadeTreeSurface(in: TreeVSOut, atlasSample: vec4<f32>, useAtlas: bool) -> ve
   let N = normalize(in.normalLocal);
   let ndl = max(0.0, dot(N, L));
   let dayFactor = smoothstep(-0.14, 0.28, L.y);
+  let sunVis = smoothstep(-0.06, 0.14, L.y);
   let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
-  let skyAmbient = mix(vec3<f32>(0.09, 0.10, 0.14), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.35), dayFactor * atmo);
+  let skyAmbient = mix(vec3<f32>(0.026, 0.036, 0.058), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.35), dayFactor * atmo);
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.32);
 
   var barkScale: f32 = 0.70;
@@ -663,7 +664,7 @@ fn shadeTreeSurface(in: TreeVSOut, atlasSample: vec4<f32>, useAtlas: bool) -> ve
   let wrap = max(0.0, (dot(N, L) + 0.42) / 1.42) * isLeaf * 0.42;
   let barkWrap = (1.0 - isLeaf) * max(0.0, (dot(N_eff, L) + 0.35) / 1.35) * 0.22;
   let skyRim = (1.0 - isLeaf) * pow(1.0 - max(0.0, dot(N, V)), 2.5) * 0.22;
-  var lit = baseCol * (skyAmbient * (0.38 + 0.30 * max(0.0, N_eff.y) + skyRim) + starTint * (ndlBark * 1.16 + wrap + barkWrap)) + sssTint;
+  var lit = baseCol * (skyAmbient * (0.40 + 0.30 * max(0.0, N_eff.y) + skyRim) + starTint * (ndlBark * 1.16 + wrap + barkWrap) * sunVis) + sssTint;
   lit = lit / (vec3<f32>(0.88) + lit * 0.32);
 
   let pressureBar = max(0.0, u.cameraMeta.z);

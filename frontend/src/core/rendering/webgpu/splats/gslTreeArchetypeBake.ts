@@ -176,39 +176,39 @@ function buildArchetypeTwigs(ws: BakeWorkspace, rng: FastRng, biome: number, v: 
 
   if (biome === 0) {
     const lean = v === 2 ? 0.075 : v === 1 ? -0.04 : 0.02, wMul = v === 1 ? 1.24 : v === 2 ? 0.90 : 1.02, t1x = lean * 0.52 + 0.014;
-    for (let tier = 0; tier < 6; tier++) {
-      const ty = 0.20 + tier * 0.132, tr = (0.22 - tier * 0.029) * wMul, bt = clamp((ty + 0.01) / 0.97, 0, 1);
-      const tcx = bez(0, t1x, lean, bt), tcy = bez(-0.01, 0.48, 0.96, bt), tcz = bez(0, -0.010, 0, bt), bN = tier >= 4 ? 4 : 5;
+    for (let tier = 0; tier < 9; tier++) {
+      const ty = 0.14 + tier * 0.092, tr = (0.22 - tier * 0.021) * wMul, bt = clamp((ty + 0.01) / 0.97, 0, 1);
+      const tcx = bez(0, t1x, lean, bt), tcy = bez(-0.01, 0.48, 0.96, bt), tcz = bez(0, -0.010, 0, bt), bN = tier < 6 ? 5 : 4;
       for (let b = 0; b < bN; b++) {
-        const ba = rot + tier * 0.62 + (b / bN) * TAU, ca = cos(ba), sa = sin(ba), ext = (0.048 - tier * 0.004) * wMul;
-        const mx = tcx + ca * tr * 0.56, my = tcy - 0.050, mz = tcz + sa * tr * 0.56;
-        const ex = tcx + ca * tr, ey = tcy - 0.022, ez = tcz + sa * tr;
-        pushTwig(ws, mx, my, mz, ex, ey - 0.008, ez, ex + ca * ext, clamp(ey + 0.012, 0.08, 0.97), ez + sa * ext, 0.0044, 0.0023, 2, 1.0);
-        const latP = tier <= 2 ? 3 : 2;
+        const ba = rot + tier * 0.62 + (b / bN) * TAU, ca = cos(ba), sa = sin(ba), ext = Math.max(0.014, (0.048 - tier * 0.0036) * wMul);
+        const mx = tcx + ca * tr * 0.54, my = tcy - 0.042, mz = tcz + sa * tr * 0.54;
+        const ex = tcx + ca * tr, ey = tcy - 0.052, ez = tcz + sa * tr;
+        pushTwig(ws, mx, my, mz, ex, ey - 0.006, ez, ex + ca * ext, clamp(ey - 0.004, 0.07, 0.97), ez + sa * ext, 0.0034, 0.0018, 2, 1.15);
+        const latP = tier <= 5 ? 3 : 2;
         for (let p = 0; p < latP; p++) {
-          const st = lerp(0.28, 0.88, p / Math.max(1, latP - 1)), span = (0.068 - tier * 0.006 - st * 0.016) * wMul;
+          const st = lerp(0.24, 0.90, p / Math.max(1, latP - 1)), span = Math.max(0.016, (0.072 - tier * 0.0052 - st * 0.014) * wMul);
           const bx = bez(tcx, mx, ex, st), by = bez(tcy, my, ey, st), bz = bez(tcz, mz, ez, st);
           for (const sgn of [-1, 1]) {
-            const la = ba + sgn * rng.range(0.68, 1.02), e2x = bx + cos(la) * span, e2z = bz + sin(la) * span;
-            pushTwig(ws, bx, by, bz, (bx + e2x) * 0.5, by - 0.014, (bz + e2z) * 0.5, e2x, clamp(by - 0.016 + st * 0.012, 0.07, 0.96), e2z, 0.0034, 0.0022, 3, 1.15);
+            const la = ba + sgn * rng.range(0.62, 0.98), e2x = bx + cos(la) * span, e2z = bz + sin(la) * span;
+            pushTwig(ws, bx, by, bz, (bx + e2x) * 0.5, by - 0.014, (bz + e2z) * 0.5, e2x, clamp(by - 0.022 + st * 0.008, 0.06, 0.96), e2z, 0.0028, 0.0018, 3, 1.25);
           }
         }
       }
-      if (tier < 5) {
-        const it = clamp((ty + 0.076) / 0.97, 0, 1), itr = (0.19 - tier * 0.028) * wMul;
+      if (tier < 8) {
+        const it = clamp((ty + 0.046) / 0.97, 0, 1), itr = Math.max(0.032, (0.20 - tier * 0.020) * wMul);
         const icx = bez(0, t1x, lean, it), icy = bez(-0.01, 0.48, 0.96, it), icz = bez(0, -0.010, 0, it);
         for (let b = 0; b < 4; b++) {
           const ba = rot + tier * 0.62 + ((b + 0.5) / 4) * TAU, ca = cos(ba), sa = sin(ba);
-          pushTwig(ws, icx, icy, icz, icx + ca * itr * 0.55, icy - 0.032, icz + sa * itr * 0.55, icx + ca * itr, clamp(icy - 0.012, 0.08, 0.96), icz + sa * itr, 0.0036, 0.0022, 3, 0.95);
+          pushTwig(ws, icx, icy, icz, icx + ca * itr * 0.54, icy - 0.030, icz + sa * itr * 0.54, icx + ca * itr, clamp(icy - 0.036, 0.07, 0.96), icz + sa * itr, 0.0030, 0.0018, 3, 1.1);
         }
       }
     }
     for (let s = 0; s < 10; s++) {
       const f = s / 9, sy = lerp(0.84, 0.975, f), st = clamp((sy + 0.01) / 0.97, 0, 1);
       const cx = bez(0, t1x, lean, st), cz = bez(0, -0.010, 0, st), sa = rot + s * 2.39996, sr = 0.062 * (1 - f * 0.72) * wMul;
-      pushTwig(ws, cx, sy, cz, cx + cos(sa) * sr * 0.5, sy + 0.008, cz + sin(sa) * sr * 0.5, cx + cos(sa) * sr, clamp(sy + 0.016, 0.1, 0.992), cz + sin(sa) * sr, 0.0030, 0.0022, 4, 0.85);
+      pushTwig(ws, cx, sy, cz, cx + cos(sa) * sr * 0.5, sy + 0.008, cz + sin(sa) * sr * 0.5, cx + cos(sa) * sr, clamp(sy + 0.016, 0.1, 0.992), cz + sin(sa) * sr, 0.0026, 0.0018, 4, 0.95);
     }
-    return mkStyle(biome, v, lean * 0.5, 0.54, 0, 0.28 * wMul, 0.0074, 0.0132, 0.0030, 0.0042, 0.0010, 0.0017, 0.44, 0.22, 0.22, 0.70, 0.55, 0.010, lean, wMul);
+    return mkStyle(biome, v, lean * 0.5, 0.54, 0, 0.28 * wMul, 0.0108, 0.0156, 0.0044, 0.0064, 0.0010, 0.0017, 0.62, 0.22, 0.22, 0.70, 0.55, 0.014, lean, wMul);
   }
 
   if (biome === 1) {

@@ -546,8 +546,9 @@ fn shadeShrub(in: ShrubVSOut, atlasSample: vec4<f32>) -> vec4<f32> {
   let N = normalize(in.normalLocal);
   let ndl = max(0.0, dot(N, L));
   let dayFactor = smoothstep(-0.14, 0.28, L.y);
+  let sunVis = smoothstep(-0.06, 0.14, L.y);
   let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
-  let skyAmbient = mix(vec3<f32>(0.09, 0.10, 0.14), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.35), dayFactor * atmo);
+  let skyAmbient = mix(vec3<f32>(0.026, 0.036, 0.058), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.35), dayFactor * atmo);
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.32);
 
   var leafTint = u.flora.rgb;
@@ -586,7 +587,7 @@ fn shadeShrub(in: ShrubVSOut, atlasSample: vec4<f32>) -> vec4<f32> {
 
   let baseCol = mix(barkCol, leafCol, isLeaf) * in.partAO.y * rootAO;
   let wrap = max(0.0, (dot(N, L) + 0.44) / 1.44) * isLeaf * 0.44;
-  var lit = baseCol * (skyAmbient * (0.38 + 0.30 * max(0.0, N.y)) + starTint * (ndl * 1.15 + wrap)) + sssTint;
+  var lit = baseCol * (skyAmbient * (0.38 + 0.30 * max(0.0, N.y)) + starTint * (ndl * 1.15 + wrap) * sunVis) + sssTint;
   lit = lit / (vec3<f32>(0.88) + lit * 0.32);
 
   let pressureBar = max(0.0, u.cameraMeta.z);

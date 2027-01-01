@@ -989,7 +989,7 @@ fn fs_city(in: CityVSOut) -> @location(0) vec4<f32> {
   let H = normalize(L + V);
   let ndl = max(0.0, dot(N, L));
   let spec = pow(max(0.0, dot(N, H)), specPower) * specGain * dayFactor;
-  var lit = albedo * (skyAmbient * (0.36 + 0.28 * max(0.0, N.y)) + starTint * ndl * 1.18) + starTint * spec + emissive;
+  var lit = albedo * (skyAmbient * (0.36 + 0.28 * max(0.0, N.y)) + starTint * ndl * 1.18 * smoothstep(-0.06, 0.14, L.y)) + starTint * spec + emissive;
   lit = lit / (vec3<f32>(0.90) + lit * 0.38);
 
   let pressureBar = max(0.0, u.cameraMeta.z);

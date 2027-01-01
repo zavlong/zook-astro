@@ -351,10 +351,11 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   let L = normalize(u.sunDir.xyz);
   let dayFactor = smoothstep(-0.14, 0.28, L.y);
+  let sunVis = smoothstep(-0.06, 0.14, L.y);
   let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.34);
-  let skyAmbient = mix(vec3<f32>(0.05, 0.07, 0.12), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.38), dayFactor * atmo);
-  let groundBounce = u.landLow.rgb * (0.14 + 0.20 * dayFactor);
+  let skyAmbient = mix(vec3<f32>(0.026, 0.038, 0.060), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.38), dayFactor * atmo);
+  let groundBounce = u.landLow.rgb * (0.04 + 0.26 * dayFactor);
   let pressureBar = max(0.0, u.cameraMeta.z);
   let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);
   let expFogT = clamp((1.0 - exp(-camDist * (2.5 / max(u.extra.x, 1200.0)))) * fogDensity, 0.0, 0.96);
@@ -363,10 +364,10 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let transShift = mix(vec3<f32>(1.18, 1.46, 0.44), vec3<f32>(1.28, 1.32, 1.38), alienFac);
 
   let aaFloor = camDist * max(max(se.windMeta.y, 0.0005) * 0.22, 0.00016);
-  let sizeMul = clamp(se.env.z, 0.65, 1.60);
+  let sizeMul = 0.78 * mix(1.0, clamp(se.env.z, 0.65, 1.60), 0.45);
   let distScale = clamp(0.88 * pow(f32(nearMax) / max(f32(splatCount), 1.0), 0.34), 0.88, 3.2) * sizeMul;
   let shrubDim = max(shrubW, shrubH);
-  let leafShape = select(0.26, 0.08, varId == 4u);
+  let leafShape = select(0.46, 0.14, varId == 4u);
 
   for (var k: u32 = 0u; k < writeCount; k = k + 1u) {
     let i = iStart + k;
@@ -411,7 +412,7 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
         let earthBloom = select(vec3<f32>(1.28, 0.54, 0.74), vec3<f32>(1.36, 0.96, 0.26), tint > 0.5);
         let alienSpore = select(vec3<f32>(0.22, 1.48, 1.38), vec3<f32>(1.24, 0.36, 1.42), h.x > 0.5);
         col = mix(earthBloom, alienSpore, alienFac);
-        emitGlow = col * mix(0.18, 2.85, max(alienFac * 0.82, (1.0 - dayFactor) * 0.85));
+        emitGlow = col * alienFac * mix(0.22, 2.40, 0.30 + (1.0 - dayFactor) * 0.70);
       } else if (varId == 3u) { col = mix(col, u.ice.rgb * 1.24, 0.80); }
       else if (varId == 4u) { col = vec3<f32>(1.38, 1.16, 0.58) * (0.88 + h.y * 0.26); }
     }
@@ -422,7 +423,7 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
       let ndlW = max(0.0, dot(outN, L)) * canopyShad;
       let wrapW = max(0.0, (dot(outN, L) + 0.30) / 1.30) * 0.20 * canopyShad;
       let coolW = skyAmbient * vec3<f32>(0.78, 0.88, 1.12) * (0.28 + 0.30 * smoothstep(-0.22, 0.85, outN.y)) * (0.50 + 0.50 * canopyShad);
-      lit = col * smp.radialAO * (coolW + starTint * (ndlW * 1.48 + wrapW));
+      lit = col * smp.radialAO * (coolW + starTint * (ndlW * 1.48 + wrapW) * sunVis);
       lit = lit / (vec3<f32>(0.88) + lit * 0.35);
     } else {
       // Two-sided glossy + backlit translucent leaf shading (`wind-maple/sunlight.js`)
@@ -439,7 +440,7 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
       let skyTop = smoothstep(-0.18, 0.86, macroN.y);
       let wrap = max(0.0, (dot(macroN, L) + 0.38) / 1.38) * 0.26 * canopyShad;
       let coolSky = skyAmbient * vec3<f32>(0.76, 0.88, 1.14) * (0.28 + 0.40 * skyTop) * (0.46 + 0.54 * canopyShad);
-      lit = col * smp.radialAO * (coolSky + groundBounce * (1.0 - skyTop) * 0.80 + starTint * (frontLit * 1.54 + wrap))
+      lit = col * smp.radialAO * (coolSky + groundBounce * (1.0 - skyTop) * 0.80 + starTint * (frontLit * 1.54 + wrap) * sunVis)
           + col * starTint * transShift * (through * 1.65)
           + mix(skyAmbient, starTint, 0.68) * specGloss + emitGlow;
     }
