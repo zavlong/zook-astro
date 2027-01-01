@@ -11,6 +11,8 @@
  *   32: Electronics Fab (stepped cleanroom bay, rooftop scrubbers, 4 pure-gas spheres, R&D wing)
  *   33: Polymer Chemical Plant (containment berm, 5 distillation towers, pipe racks, flare stack)
  *   34: Deep Core Mining Rig (circular borehole collar, lattice drill derrick, crusher & silos)
+ *   35: Deepwater Seaport (concrete wharf, twin cargo piers, 3 gantry cranes, container stacks, harbor tower)
+ *   36: Planetary Capital (monumental stepped civic plaza, 4 buttressed wings, supertall admin spire, sky-deck, crown rotunda)
  *
  * Every landmark uses a deep `-0.82` retaining skirt so it seats solidly on slopes.
  */
@@ -234,7 +236,7 @@ export function buildLandmarkVariant(
       break;
     }
 
-    default: {
+    case 34: {
       // 34 — Deep Core Mining Rig: massive circular borehole collar + lattice drill derrick + crusher + twin silos + spoil heap
       const colSides = simple ? 8 : 16;
       pushPrism(verts, inds, 0, 0, LANDMARK_BASE_Y, 0.12, 0.72, 0.66, colSides, 0, MAT_CONCRETE, MAT_CONCRETE);
@@ -254,6 +256,89 @@ export function buildLandmarkVariant(
 
       // Excavated ore spoil heap
       pushConeHeap(verts, inds, -0.38, 0.28, 0.12, 0.46, 0.24, 0.22, simple ? 6 : 10, MAT_ORE_SOIL);
+      break;
+    }
+
+    case 35: {
+      // 35 — Deepwater Seaport: concrete wharf apron + twin projecting cargo piers + 3 gantry cranes + container stacks + harbor tower
+      pushBox(verts, inds, 0, -0.26, LANDMARK_BASE_Y, apronY, 0.74, 0.36, MAT_CONCRETE, MAT_CONCRETE);
+      // Twin deepwater cargo piers projecting forward (+Z)
+      pushBox(verts, inds, -0.36, 0.34, LANDMARK_BASE_Y, apronY, 0.20, 0.36, MAT_CONCRETE, MAT_CONCRETE);
+      pushBox(verts, inds, 0.32, 0.34, LANDMARK_BASE_Y, apronY, 0.20, 0.36, MAT_CONCRETE, MAT_CONCRETE);
+      // Maritime transit warehouses along rear apron
+      pushGableBox(verts, inds, -0.32, -0.36, apronY, 0.26, 0.35, 0.30, 0.16, MAT_FACADE, MAT_METAL);
+      pushGableBox(verts, inds, 0.18, -0.38, apronY, 0.24, 0.32, 0.24, 0.14, MAT_FACADE, MAT_METAL);
+
+      // 3 container gantry cranes (A-frame lattice + cantilevered sea boom + spreader)
+      const craneCoords: ReadonlyArray<readonly [number, number]> = [
+        [-0.36, 0.16],
+        [-0.36, 0.48],
+        [0.32, 0.30],
+      ];
+      for (const [cx, cz] of craneCoords) {
+        pushLatticeTower(verts, inds, cx, cz, apronY, 0.72, 0.11, 0.06, simple ? 2 : 4, MAT_METAL, 0.018);
+        pushStrut(verts, inds, [cx - 0.24, 0.68, cz], [cx + 0.30, 0.68, cz], 0.026, MAT_METAL);
+        pushStrut(verts, inds, [cx, 0.86, cz], [cx + 0.28, 0.68, cz], 0.014, MAT_METAL);
+        pushStrut(verts, inds, [cx, 0.86, cz], [cx - 0.20, 0.68, cz], 0.014, MAT_METAL);
+        pushStrut(verts, inds, [cx + 0.18, 0.67, cz], [cx + 0.18, 0.46, cz], 0.010, MAT_METAL);
+        pushBox(verts, inds, cx + 0.18, cz, 0.44, 0.47, 0.065, 0.032, MAT_CONCRETE, MAT_METAL);
+      }
+
+      // Stacked shipping container rows on piers and yard
+      pushBox(verts, inds, -0.36, 0.32, apronY, 0.24, 0.075, 0.10, MAT_FACADE, MAT_METAL);
+      pushBox(verts, inds, -0.36, 0.60, apronY, 0.22, 0.07, 0.07, MAT_METAL, MAT_METAL);
+      pushBox(verts, inds, 0.32, 0.12, apronY, 0.26, 0.08, 0.09, MAT_FACADE, MAT_METAL);
+      pushBox(verts, inds, 0.32, 0.54, apronY, 0.22, 0.07, 0.08, MAT_METAL, MAT_METAL);
+      pushBox(verts, inds, 0.02, -0.06, apronY, 0.20, 0.14, 0.08, MAT_FACADE, MAT_METAL);
+
+      // Harbor control tower + beacon on east wharf corner
+      pushBox(verts, inds, 0.56, -0.34, apronY, 0.58, 0.085, 0.085, MAT_CONCRETE, MAT_CONCRETE);
+      pushPrism(verts, inds, 0.56, -0.34, 0.58, 0.72, 0.12, 0.10, simple ? 6 : 10, 0, MAT_DOME, MAT_METAL, true);
+      pushSpireMast(verts, inds, 0.56, -0.34, 0.72, 0.94, 0.016, MAT_METAL, MAT_BEACON);
+      break;
+    }
+
+    default: {
+      // 36 — Planetary Capital: monumental stepped octagonal civic plaza + 4 buttressed wings + supertall admin skyscraper + sky-deck + crown rotunda + spire
+      const pSides = simple ? 8 : 16;
+      pushPrism(verts, inds, 0, 0, LANDMARK_BASE_Y, 0.08, 0.76, 0.72, pSides, 0, MAT_CONCRETE, MAT_CONCRETE);
+      pushPrism(verts, inds, 0, 0, 0.08, 0.14, 0.62, 0.58, 8, Math.PI * 0.125, MAT_CONCRETE, MAT_CONCRETE);
+
+      // 4 monumental corner buttress wings rising to 0.48 with diagonal steel bracing struts
+      const wingDirs: ReadonlyArray<readonly [number, number]> = [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ];
+      for (const [dx, dz] of wingDirs) {
+        pushPilasterBox(verts, inds, dx * 0.28, dz * 0.28, 0.14, 0.46, 0.15, 0.15, simple ? 1 : 2, simple ? 1 : 2, MAT_FACADE, MAT_CONCRETE, MAT_CONCRETE);
+        pushBox(verts, inds, dx * 0.28, dz * 0.28, 0.46, 0.49, 0.17, 0.17, MAT_CONCRETE, MAT_METAL);
+        pushStrut(verts, inds, [dx * 0.42, 0.14, dz * 0.42], [dx * 0.16, 0.54, dz * 0.16], 0.024, MAT_METAL);
+      }
+
+      // Massive tapered faceted supertall central administrative tower (0.14..0.80)
+      pushPrism(verts, inds, 0, 0, 0.14, 0.54, 0.26, 0.21, 8, Math.PI * 0.125, MAT_FACADE, MAT_CONCRETE, true);
+      // Cantilevered mid-height executive sky-deck ring (0.54..0.58)
+      pushPrism(verts, inds, 0, 0, 0.54, 0.58, 0.30, 0.28, pSides, 0, MAT_METAL, MAT_CONCRETE, true);
+      // Upper supertall tier
+      pushPrism(verts, inds, 0, 0, 0.58, 0.80, 0.19, 0.14, 8, Math.PI * 0.125, MAT_FACADE, MAT_METAL, true);
+      // Vertical steel pilaster fins around lower & upper core
+      if (!simple) {
+        for (let i = 0; i < 4; i++) {
+          const ang = (i * Math.PI) / 2 + Math.PI * 0.25;
+          const fx = Math.cos(ang) * 0.22;
+          const fz = Math.sin(ang) * 0.22;
+          pushStrut(verts, inds, [fx, 0.14, fz], [fx * 0.62, 0.80, fz * 0.62], 0.018, MAT_METAL);
+        }
+      }
+
+      // Ribbed executive glass rotunda crown dome (0.80..0.88)
+      pushPrism(verts, inds, 0, 0, 0.80, 0.83, 0.16, 0.15, pSides, 0, MAT_CONCRETE, MAT_METAL, true);
+      pushDome(verts, inds, 0, 0, 0.83, 0.135, 0.075, pSides, simple ? 3 : 5, MAT_DOME);
+
+      // Soaring communications / sovereignty spire + beacon reaching 1.00
+      pushSpireMast(verts, inds, 0, 0, 0.90, 1.00, 0.018, MAT_METAL, MAT_BEACON);
       break;
     }
   }

@@ -187,6 +187,8 @@ export function getEarthCityAnchorPopM(name: string): number | null {
 const OFFWORLD_DISTRICT_POP: Record<DistrictType, number> = {
   urban_research: 240_000,
   trade_exchange: 135_000,
+  seaport: 125_000,
+  planetary_capital: 350_000,
   agriculture: 95_000,
   spaceport: 120_000,
   alloys: 110_000,
@@ -201,6 +203,8 @@ const OFFWORLD_DISTRICT_POP: Record<DistrictType, number> = {
 const DISTRICT_GDP_B: Record<DistrictType, number> = {
   urban_research: 145,
   trade_exchange: 135,
+  seaport: 125,
+  planetary_capital: 210,
   data_center: 120,
   electronics: 110,
   spaceport: 95,
@@ -240,8 +244,8 @@ export interface TileOverview {
   maxDistricts: number;
   /** Efficiency modifier: resource/worker output multiplier from habitability. */
   outputMultiplier: number;
-  /** Auto-rendered settlement style from habitability. */
-  settlementStyle: 'open_air' | 'domed';
+  /** Auto-rendered settlement style from habitability / domain. */
+  settlementStyle: 'open_air' | 'domed' | 'floating';
   upkeep: TileUpkeep;
   potentials: TilePotentials;
   exploited: TilePotentials;
@@ -340,7 +344,7 @@ function computeExploitedPotentials(
     ice: district === 'extraction' || district === 'deep_mining' ? round2(potentials.ice * 0.7) : 0,
     solar: district === 'energy' ? round2(potentials.solar * 0.9) : 0,
     arable: district === 'agriculture' ? round2(potentials.arable * 0.9) : 0,
-    gas: district === 'polymers' || district === 'spaceport' ? round2(potentials.gas * 0.75) : 0,
+    gas: district === 'polymers' || district === 'spaceport' || district === 'seaport' ? round2(potentials.gas * 0.75) : 0,
     rare: district === 'electronics' || district === 'deep_mining' ? round2(potentials.rare * 0.8) : 0,
   };
 }
@@ -355,15 +359,19 @@ export function computeTileOverview(
   const isIce = Boolean(cell.isIce ?? (!isWater && cell.biome.toLowerCase().includes('ice sheet')));
   const domain: TileDomain = cell.domain ?? (isIce ? 'ice' : isWater ? 'water' : 'land');
   const pressureAtm = cell.pressureAtm ?? Math.round(Math.max(0, body.pressureBar / 1.01325) * 1000) / 1000;
-  const habitability01 = isWater ? 0 : (cell.habitability ?? computeTileHabitability(cell, body));
+  const isFloatingOcean = isWater && Boolean(owner || cell.district || cell.construction || (cell.surfacePins?.length ?? 0) > 0);
+  const habitability01 = isWater ? (isFloatingOcean ? 0.72 : 0) : (cell.habitability ?? computeTileHabitability(cell, body));
   const habitabilityPct = Math.round(habitability01 * 100);
-  const habitabilityLabel = isWater ? 'Ocean' : `${habitabilityPct}%`;
-  const buildableLand01 = isWater ? 0 : (cell.buildableLand ?? (isIce ? 0.45 : 0.62));
+  const habitabilityLabel = isWater ? (isFloatingOcean ? `${habitabilityPct}%` : 'Ocean') : `${habitabilityPct}%`;
+  const buildableLand01 = isWater ? (isFloatingOcean ? 0.75 : 0) : (cell.buildableLand ?? (isIce ? 0.45 : 0.62));
   const buildableLandPct = Math.round(buildableLand01 * 100);
-  const maxDistricts = isWater ? 0 : (cell.maxDistricts ?? Math.max(1, Math.min(4, Math.round(1 + buildableLand01 * 3))));
-  const outputMultiplier = isWater ? 0 : Math.round((0.55 + 0.65 * habitability01) * 100) / 100;
-  const settlementStyle: 'open_air' | 'domed' =
-    !isWater && !isIce && habitability01 >= 0.55 && pressureAtm >= 0.35 ? 'open_air' : 'domed';
+  const maxDistricts = isWater ? (isFloatingOcean ? 3 : 0) : (cell.maxDistricts ?? Math.max(1, Math.min(4, Math.round(1 + buildableLand01 * 3))));
+  const outputMultiplier = isWater ? (isFloatingOcean ? 0.95 : 0) : Math.round((0.55 + 0.65 * habitability01) * 100) / 100;
+  const settlementStyle: 'open_air' | 'domed' | 'floating' = isWater
+    ? 'floating'
+    : !isIce && habitability01 >= 0.55 && pressureAtm >= 0.35
+      ? 'open_air'
+      : 'domed';
   const potentials: TilePotentials = cell.potentials ?? {
     ore: 0.45,
     ice: isIce ? 0.78 : isWater ? 0.3 : 0.12,
@@ -376,7 +384,7 @@ export function computeTileOverview(
   const exploited = computeExploitedPotentials(cell.district, potentials);
   const resourceDistribution = getTileResourceDistribution(cell, body);
 
-  if (isWater) {
+  if (isWater && !isFloatingOcean) {
     return {
       domain: 'water',
       isIce: false,
@@ -413,7 +421,19 @@ export function computeTileOverview(
   let urbanPct = 0;
   let perCapitaK = 10;
 
-  if (body.isHomeworld) {
+  if (isFloatingOcean) {
+    if (cell.district) {
+      population = OFFWORLD_DISTRICT_POP[cell.district] * Math.pow(1.015, yearsElapsed);
+      urbanPct = 82;
+    } else if (cell.construction) {
+      population = 18_000;
+      urbanPct = 65;
+    } else {
+      population = 12_000;
+      urbanPct = 55;
+    }
+    perCapitaK = 22;
+  } else if (body.isHomeworld) {
     const cityKey = (cell.baseName ?? cell.name).toLowerCase();
     const region = getEarthTileRegionProfile(cell);
     perCapitaK = region.perCapitaK;
@@ -431,22 +451,26 @@ export function computeTileOverview(
     if (cell.district) population *= 1.08;
 
     let uPct = region.urbanBase * 100;
-    if (activeDistrict === 'urban_research' || activeDistrict === 'data_center' || activeDistrict === 'trade_exchange') uPct += 5;
+    if (activeDistrict === 'planetary_capital') uPct += 8;
+    else if (activeDistrict === 'urban_research' || activeDistrict === 'data_center' || activeDistrict === 'trade_exchange' || activeDistrict === 'seaport') uPct += 5;
     else if (activeDistrict === 'electronics' || activeDistrict === 'alloys' || activeDistrict === 'spaceport') uPct += 4;
     else if (activeDistrict === 'agriculture' || activeDistrict === 'extraction' || activeDistrict === 'deep_mining') uPct -= 4;
     urbanPct = Math.round(Math.max(5, Math.min(98, uPct)));
   } else if (cell.district) {
     population = OFFWORLD_DISTRICT_POP[cell.district] * Math.pow(1.018, yearsElapsed);
     urbanPct =
-      cell.district === 'urban_research' ||
-      cell.district === 'data_center' ||
-      cell.district === 'trade_exchange' ||
-      cell.district === 'spaceport' ||
-      cell.district === 'electronics'
-        ? 91
-        : cell.district === 'alloys' || cell.district === 'polymers'
-          ? 84
-          : 68;
+      cell.district === 'planetary_capital'
+        ? 95
+        : cell.district === 'urban_research' ||
+            cell.district === 'data_center' ||
+            cell.district === 'trade_exchange' ||
+            cell.district === 'seaport' ||
+            cell.district === 'spaceport' ||
+            cell.district === 'electronics'
+          ? 91
+          : cell.district === 'alloys' || cell.district === 'polymers'
+            ? 84
+            : 68;
   } else if (cell.construction) {
     population = 15_000;
     urbanPct = 70;

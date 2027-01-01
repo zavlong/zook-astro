@@ -27,8 +27,8 @@ export function districtToSurfaceZoneKind(d: DistrictType | null): SurfaceZoneKi
   if (d === 'agriculture') return 1;
   if (d === 'extraction' || d === 'deep_mining') return 2;
   if (d === 'energy') return 3;
-  if (d === 'urban_research' || d === 'data_center' || d === 'trade_exchange') return 4;
-  if (d === 'alloys' || d === 'electronics' || d === 'polymers' || d === 'spaceport') return 5;
+  if (d === 'urban_research' || d === 'data_center' || d === 'trade_exchange' || d === 'planetary_capital') return 4;
+  if (d === 'alloys' || d === 'electronics' || d === 'polymers' || d === 'spaceport' || d === 'seaport') return 5;
   return 0;
 }
 
@@ -130,6 +130,8 @@ export function buildGameSurfaceCitiesAndRoads({
     'urban_research',
     'data_center',
     'trade_exchange',
+    'seaport',
+    'planetary_capital',
     'alloys',
     'electronics',
     'polymers',

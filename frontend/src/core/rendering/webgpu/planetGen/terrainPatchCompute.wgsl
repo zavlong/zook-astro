@@ -337,10 +337,8 @@ fn evalTerrainFromDetail(
 
     // 4. Multi-Scale Overlap-Safe Impact Craters (4 pure planet-cell tiers: 2048/512/128/32 m)
     let craterCoastalFade = select(1.0, smootherstep(seaLevel, seaLevel + 0.045, elevRefined), hasSea);
-    let craterProm =
-      max(bake.planet.craterDensity, mix(0.92, 0.10, smootherstep(0.01, 0.55, pressureBar))) *
-      craterCoastalFade *
-      (1.0 - isMolten);
+    let atmoCraterSuppress = 1.0 - smootherstep(0.10, 0.35, pressureBar);
+    let craterProm = bake.planet.craterDensity * atmoCraterSuppress * craterCoastalFade * (1.0 - isMolten);
     if (craterProm > 0.01) {
       let cA = evalPlanetCellCraters3D(
         splitPlanetCell(aCell, aFrac, localOffsetM, 11u), seed + 10111u, craterProm * 0.52, 150.0, 380.0, true

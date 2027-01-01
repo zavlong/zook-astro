@@ -496,24 +496,47 @@ export function SelectionCard({
           const overview = computeTileOverview(cell, body, owner, state);
           const claimCost = computeTileClaimCost(body, cell, player);
           const canAffordClaim = canAfford(player.resources, claimCost);
-          const claimReachability = evaluateTileClaimReachability(body, cell, player.id);
-          const isUnclaimedLand = access.canGround && !cell.isOcean && !owner;
+          const claimReachability = evaluateTileClaimReachability(body, cell, player.id, player.unlockedTechs);
+          const hasExtremeTech = player.unlockedTechs.includes('extreme_habitats');
+          const isUnclaimedLand = access.canGround && !owner;
           const isRivalOwned = Boolean(owner && owner.id !== player.id);
           const isPlayerOwned = cell.ownerFactionId === player.id;
           const isReplacing = replacingCellId === cell.id;
           const currentBuiltItem = cell.district ?? cell.construction?.item ?? null;
+          const extremeOk = (!cell.isOcean && !cell.isIce) || hasExtremeTech;
           const buildable =
             access.canGround &&
-            !cell.isOcean &&
+            extremeOk &&
             isPlayerOwned &&
             !cell.district &&
             !cell.construction &&
             !buildQueued;
           const habitHex = habitabilityToHex(overview.habitabilityPct / 100);
 
+          const isDistrictBlocked = (def: (typeof DISTRICT_LIST)[number]): string | null => {
+            if (def.requiresTech && !player.unlockedTechs.includes(def.requiresTech)) {
+              return `Requires ${def.requiresTech} tech`;
+            }
+            if (def.requiresCoastalOrOcean && !cell.isCoastal && !cell.isOcean) {
+              return 'Requires coastal or ocean tile';
+            }
+            if (def.maxPerBody) {
+              const count = body.voronoiCells.filter(
+                (c) =>
+                  c.id !== cell.id &&
+                  c.ownerFactionId === player.id &&
+                  (c.district === def.id || c.construction?.item === def.id)
+              ).length;
+              if (count >= def.maxPerBody) {
+                return `Limit: ${def.maxPerBody} per planet`;
+              }
+            }
+            return null;
+          };
+
           return (
             <>
-              {!cell.isOcean && (
+              {(!cell.isOcean || owner || cell.district || cell.construction) && (
                 <>
                   <div className="grid grid-cols-4 gap-1 text-center font-mono text-[9.5px]">
                     <div
@@ -549,10 +572,21 @@ export function SelectionCard({
                         Flat <span className="text-ink font-semibold zk-num">{overview.buildableLandPct}%</span> · {overview.maxDistricts} slots
                       </span>
                       <span
-                        className={overview.settlementStyle === 'open_air' ? 'text-ok' : 'text-signal'}
+                        className={
+                          overview.settlementStyle === 'open_air'
+                            ? 'text-ok'
+                            : overview.settlementStyle === 'floating'
+                              ? 'text-cyan-300'
+                              : 'text-signal'
+                        }
                         title={`Local pressure: ${overview.pressureAtm.toFixed(overview.pressureAtm < 0.1 ? 3 : 2)} atm`}
                       >
-                        {overview.settlementStyle === 'open_air' ? 'Open-Air' : 'Domed'} · {overview.pressureAtm.toFixed(overview.pressureAtm < 0.1 ? 3 : 2)} atm
+                        {overview.settlementStyle === 'open_air'
+                          ? 'Open-Air'
+                          : overview.settlementStyle === 'floating'
+                            ? 'Floating'
+                            : 'Domed'}{' '}
+                        · {overview.pressureAtm.toFixed(overview.pressureAtm < 0.1 ? 3 : 2)} atm
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2 text-[8.5px] text-ink-3">
@@ -716,7 +750,8 @@ export function SelectionCard({
                         Select Replacement (Refunds Current)
                       </div>
                       {DISTRICT_LIST.filter((d) => d.id !== cell.district).map((def) => {
-                        const techOk = !def.requiresTech || player.unlockedTechs.includes(def.requiresTech);
+                        const blockReason = isDistrictBlocked(def);
+                        const techOk = !blockReason;
                         const refunded = { ...player.resources };
                         for (const [rk, rv] of Object.entries(DISTRICTS[cell.district!].cost)) {
                           if (typeof rv === 'number' && rv > 0) {
@@ -740,6 +775,7 @@ export function SelectionCard({
                               size="xs"
                               variant={techOk && afford ? 'accent' : 'secondary'}
                               disabled={!techOk || !afford}
+                              title={blockReason ?? def.description}
                               onClick={() => {
                                 setReplacingCellId(null);
                                 onReplaceDistrict(body.id, cell.id, def.id);
@@ -781,7 +817,7 @@ export function SelectionCard({
               )}
 
               {/* Direct 3D Surface View entry point (writable if owned, read-only for unclaimed/rival tiles) */}
-              {!cell.isOcean && onOpenTerrainEdit && (
+              {onOpenTerrainEdit && (
                 <div className="flex items-center gap-1.5">
                   <Button
                     size="xs"
@@ -797,6 +833,17 @@ export function SelectionCard({
                       </span>
                     )}
                   </Button>
+                </div>
+              )}
+
+              {/* Marine & Polar Habitats lock banner for owned ocean/ice tiles */}
+              {isPlayerOwned && !extremeOk && (
+                <div className="rounded-sm border border-warn/35 bg-warn/10 px-2.5 py-1.5 text-[10px] font-mono text-warn flex items-center gap-1.5">
+                  <Lock className="size-3 shrink-0" />
+                  <span>
+                    {cell.isOcean ? 'Floating ocean districts' : 'Domed icy cities'} require{' '}
+                    <span className="font-semibold">Marine &amp; Polar Habitats</span> tech.
+                  </span>
                 </div>
               )}
 
@@ -895,8 +942,15 @@ export function SelectionCard({
               {/* Build districts ONLY after tile is claimed by the player */}
               {buildable && (
                 <div className="flex flex-col gap-1">
+                  {(cell.isOcean || cell.isIce) && (
+                    <div className="flex items-center gap-1.5 font-mono text-[8.5px] uppercase tracking-wider text-ink-3">
+                      {cell.isOcean && <Badge tone="signal" variant="soft">FLOATING</Badge>}
+                      {cell.isIce && <Badge tone="accent" variant="soft">DOMED ICE</Badge>}
+                    </div>
+                  )}
                   {DISTRICT_LIST.map((def) => {
-                    const techOk = !def.requiresTech || player.unlockedTechs.includes(def.requiresTech);
+                    const blockReason = isDistrictBlocked(def);
+                    const techOk = !blockReason;
                     const afford = canAfford(player.resources, def.cost);
                     return (
                       <div
@@ -915,6 +969,7 @@ export function SelectionCard({
                           size="xs"
                           variant={techOk && afford ? 'accent' : 'secondary'}
                           disabled={!techOk || !afford}
+                          title={blockReason ?? def.description}
                           onClick={() =>
                             onQueueOrder({
                               kind: 'build_district',

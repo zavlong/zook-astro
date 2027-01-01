@@ -20,6 +20,7 @@ import {
   FlaskConical,
   Fuel,
   Gem,
+  Landmark,
   Layers,
   Orbit,
   Pickaxe,
@@ -682,6 +683,10 @@ export function DistrictIcon({
       return <PolymersRollSvg style={s} className={className} />;
     case 'trade_exchange':
       return <CircleDollarSign style={s} className={cx('shrink-0', className)} aria-hidden />;
+    case 'seaport':
+      return <Anchor style={s} className={cx('shrink-0', className)} aria-hidden />;
+    case 'planetary_capital':
+      return <Landmark style={s} className={cx('shrink-0', className)} aria-hidden />;
     default:
       return <Layers style={s} className={cx('shrink-0', className)} aria-hidden />;
   }

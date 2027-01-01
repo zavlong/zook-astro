@@ -61,10 +61,10 @@ struct ClipmapRingMeta {
   flags: vec4<u32>,
 };
 
-const CITY_VARIANT_COUNT: u32 = 35u;
-const CITY_MAX_PER_VAR: u32 = 25600u;
+const CITY_VARIANT_COUNT: u32 = 37u;
+const CITY_MAX_PER_VAR: u32 = 65536u;
 const DOME_MAX_INSTANCES: u32 = 128u;
-const CITY_SCATTER_RADIUS_M: f32 = 1580.0;
+const CITY_SCATTER_RADIUS_M: f32 = 3550.0;
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
 @group(0) @binding(1) var<storage, read> ringMeta: array<ClipmapRingMeta>;
@@ -143,7 +143,7 @@ fn nearestCanalInfo(dir3D: vec3<f32>, cityCount: u32) -> vec2<f32> {
 }
 
 fn findClipmapRing(posE: f32, posN: f32) -> vec3<f32> {
-  for (var L: u32 = 0u; L < 7u; L = L + 1u) {
+  for (var L: u32 = 0u; L < 9u; L = L + 1u) {
     let rMeta = ringMeta[L];
     let cs = rMeta.originCellSkirt.z;
     let dx = posE - rMeta.originCellSkirt.x;
@@ -203,10 +203,10 @@ fn emitCityInst(variantId: u32, posE: f32, baseY: f32, posN: f32, bldgH: f32, fo
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
-  if (gid.x >= 160u || gid.y >= 160u) {
+  if (gid.x >= 256u || gid.y >= 256u) {
     return;
   }
-  g_cityGridIdx = gid.y * 160u + gid.x;
+  g_cityGridIdx = gid.y * 256u + gid.x;
   cityFootprintGrid[g_cityGridIdx] = vec4<f32>(0.0);
 
   let cityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
@@ -231,7 +231,7 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       let sDiff = scp.spaceport.xyz - u.anchorDir.xyz;
       let sPosE = dot(sDiff, u.east.xyz) * Rsp;
       let sPosN = dot(sDiff, u.north.xyz) * Rsp;
-      if (length(vec2<f32>(sPosE - camE, sPosN - camN)) > 10000.0) { continue; }
+      if (length(vec2<f32>(sPosE - camE, sPosN - camN)) > 24000.0) { continue; }
       let sRing = findClipmapRing(sPosE, sPosN);
       if (sRing.x < 0.0) { continue; }
       let srb = u32(sRing.x) * 4489u;
@@ -285,7 +285,7 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       let lDiff = lcp.dirAndCore.xyz - u.anchorDir.xyz;
       let lPosE = dot(lDiff, u.east.xyz) * Rsp;
       let lPosN = dot(lDiff, u.north.xyz) * Rsp;
-      if (length(vec2<f32>(lPosE - camE, lPosN - camN)) > 10000.0) { continue; }
+      if (length(vec2<f32>(lPosE - camE, lPosN - camN)) > 24000.0) { continue; }
       let lRing = findClipmapRing(lPosE, lPosN);
       if (lRing.x < 0.0) { continue; }
       let lrb = u32(lRing.x) * 4489u;
@@ -334,11 +334,13 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       else if (lmType == 5u) { lmFootM = 210.0; lmHeightM = 88.0; }  // Electronics Fab
       else if (lmType == 6u) { lmFootM = 195.0; lmHeightM = 136.0; } // Polymer Plant
       else if (lmType == 7u) { lmFootM = 180.0; lmHeightM = 148.0; } // Deep Core Mine
+      else if (lmType == 8u) { lmFootM = 235.0; lmHeightM = 96.0; }  // Deepwater Seaport
+      else if (lmType == 9u) { lmFootM = 250.0; lmHeightM = 295.0; } // Planetary Capital supertall admin skyscraper
       emitCityInst(27u + lmType, lPosE, lBaseY - lSinkM, lPosN, lmHeightM * lHScale, lmFootM, lYaw, lSeedMod);
     }
   }
 
-  let CELL_M: f32 = 20.0;
+  let CELL_M: f32 = 28.0;
   let ad = u.anchorDir.xyz;
   let absA = abs(ad);
   let camE0 = ringMeta[0].originCellSkirt.x;
@@ -365,13 +367,13 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
     faceId = select(4, 5, ad.z < 0.0);
   }
 
-  let blockA0 = cityFloorDivI32(cellAInt, 20);
-  let blockB0 = cityFloorDivI32(cellBInt, 20);
-  let fracA0 = (f32(cityPosModI32(cellAInt, 20)) + rawA) / CELL_M;
-  let fracB0 = (f32(cityPosModI32(cellBInt, 20)) + rawB) / CELL_M;
+  let blockA0 = cityFloorDivI32(cellAInt, 28);
+  let blockB0 = cityFloorDivI32(cellBInt, 28);
+  let fracA0 = (f32(cityPosModI32(cellAInt, 28)) + rawA) / CELL_M;
+  let fracB0 = (f32(cityPosModI32(cellBInt, 28)) + rawB) / CELL_M;
 
-  let relA = i32(gid.x) - 80;
-  let relB = i32(gid.y) - 80;
+  let relA = i32(gid.x) - 128;
+  let relB = i32(gid.y) - 128;
   let ce = blockA0 + relA;
   let cn = blockB0 + relB;
   let seed = u.planet.planetSeed;
@@ -627,7 +629,7 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     let techScale = mix(1.0, select(1.35, 2.20, isDt), techLevel);
-    let footM = select(mix(13.0, 17.5, h.y), mix(15.5, 19.5, h.y), isDt);
+    let footM = select(mix(13.0, 17.5, h.y), mix(15.5, 19.5, h.y), isDt) * 1.15;
     var bldgH: f32 = 14.0;
     if (hitIndComplex) {
       bldgH = select(mix(14.0, 26.0, h.z), mix(20.0, 38.0, h.z), isDt);
@@ -775,7 +777,7 @@ fn cs_place_domes(@builtin(global_invocation_id) gid: vec3<u32>) {
   let camN = ringMeta[0].originCellSkirt.y;
   let posE = dot(diffDir, u.east.xyz) * R;
   let posN = dot(diffDir, u.north.xyz) * R;
-  if (length(vec2<f32>(posE - camE, posN - camN)) > 10000.0) { return; }
+  if (length(vec2<f32>(posE - camE, posN - camN)) > 24000.0) { return; }
 
   let ringRes = findClipmapRing(posE, posN);
   var baseY: f32 = 0.0;
@@ -845,7 +847,7 @@ fn evalCityVS(in: CityVSIn, iid: u32, isLod1: bool) -> CityVSOut {
   }
 
   let isHeroSp = abs((inst.scaleYawSeedVar.w - 1.0) - 19.0) < 0.5 || (inst.scaleYawSeedVar.w - 1.0) >= 27.5;
-  let altFade = 1.0 - smoothstep(select(4200.0, 6500.0, isHeroSp), select(10500.0, 14000.0, isHeroSp), max(0.0, u.cameraMeta.x));
+  let altFade = 1.0 - smoothstep(select(11000.0, 15000.0, isHeroSp), select(26000.0, 34000.0, isHeroSp), max(0.0, u.cameraMeta.x));
   if (altFade <= 0.005) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;
@@ -854,8 +856,8 @@ fn evalCityVS(in: CityVSIn, iid: u32, isLod1: bool) -> CityVSOut {
   let baseRel = vec3<f32>(inst.posAndHeight.x, inst.posAndHeight.y, -inst.posAndHeight.z) + u.tileRelCam.xyz;
   let camDist = length(baseRel);
   let lodScaleC = select(clamp(u.north.w, 0.35, 2.5), 1.0, u.north.w <= 0.001);
-  let cityLodCut = 720.0 * lodScaleC;
-  let baseMaxR = select(max(CITY_SCATTER_RADIUS_M * 1.65, 2600.0), 12000.0, isHeroSp);
+  let cityLodCut = 1800.0 * lodScaleC;
+  let baseMaxR = select(max(CITY_SCATTER_RADIUS_M * 2.0, 7200.0), 24000.0, isHeroSp);
   let cityMaxR = baseMaxR * max(0.75, lodScaleC);
   if ((!isLod1 && camDist >= cityLodCut) || (isLod1 && (camDist < cityLodCut || camDist >= cityMaxR))) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);

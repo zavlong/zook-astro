@@ -15,6 +15,7 @@ import {
   bulldozeSimCityRoad,
   clearSimCityBlueprints,
   commitSimCityBlueprints,
+  computeBuildingTooltipStats,
   computePinAreaKm2,
   computeSurfacePinCost,
   computeTileAreaDistrictRollup,
@@ -24,7 +25,16 @@ import {
   placeSimCityRoadWithEscrow,
   REFERENCE_DISTRICT_AREA_KM2,
 } from './simCityEngine';
-import { SURFACE_PIN_LIST, surfacePinsToCityPoints } from './surfacePins';
+import { buildPlanetParamsForBody } from '../../core/rendering/webgpu/planetGen/planetParamsBuilder';
+import {
+  buildSurfacePinRoadNetwork,
+  findBestAutoPinDir,
+  snapRoadPointToHubRingOrPin,
+  SURFACE_PIN_LIST,
+  surfacePinsToCityPoints,
+} from './surfacePins';
+import { createFieldContext } from './planetFieldSampler';
+import type { GameState } from './types';
 
 describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, construction & bulldoze', () => {
   it('escrows area-scaled costs immediately, starts construction timers, and refunds 100% on bulldoze', () => {
@@ -275,5 +285,131 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
     );
     expect(pts[0].landmarkType).toBe(3);
     expect(pts[0].seed).toBeLessThan(1.0);
+  });
+
+  it('supports crater suppression, seaport, planetary capital, extreme habitats, outer-hexagon road snapping & building tooltips', () => {
+    const base = createInitialGameState({ seed: 2028, tickMode: 'wego' });
+    const player = base.factions.find((f) => f.isPlayer)!;
+    const earth = base.bodies.find((b) => b.name === 'Earth')!;
+    const R = 6_371_000 / 10;
+
+    // 1. Atmospheric crater suppression (Earth == 0, Mars/airless > 0.5)
+    const earthZone = base.starSystem.zones[earth.sourceZoneIdx];
+    const earthPlanet = earthZone.bodies[earth.sourceBodyIdx] as any;
+    const earthParams = buildPlanetParamsForBody(earthPlanet, null, earthZone, base.starSystem.hierarchy.stars);
+    expect(earthParams.craterDensity).toBe(0);
+
+    const mars = base.bodies.find((b) => b.name === 'Mars');
+    if (mars) {
+      const mZone = base.starSystem.zones[mars.sourceZoneIdx];
+      const mPlanet = mZone.bodies[mars.sourceBodyIdx] as any;
+      const mParams = buildPlanetParamsForBody(mPlanet, null, mZone, base.starSystem.hierarchy.stars);
+      expect(mParams.craterDensity).toBeGreaterThan(0.5);
+    }
+
+    // 2. Seaport coastal/ocean rule + landmarkType 8
+    const wealthy: GameState = {
+      ...base,
+      factions: base.factions.map((f) =>
+        f.id === player.id
+          ? {
+              ...f,
+              resources: {
+                ...f.resources,
+                alloys: 500,
+                electronics: 500,
+                polymers: 500,
+                money: 500,
+                silicates: 500,
+                energy: 500,
+              },
+              unlockedTechs: [...f.unlockedTechs, 'extreme_habitats'],
+            }
+          : f
+      ),
+    };
+    const inland = earth.voronoiCells.find((c) => c.ownerFactionId === player.id && !c.isCoastal && !c.isOcean)!;
+    const coastal = earth.voronoiCells.find((c) => c.ownerFactionId === player.id && c.isCoastal && !c.isOcean)!;
+    const ctx = createFieldContext(earth, wealthy.seed);
+    const flatCoastDir = findBestAutoPinDir(coastal, earth, 'seaport', [], ctx, R).dir;
+    const seaportInland = placeSimCityPinWithEscrow(wealthy, player.id, earth.id, inland.id, 'seaport', inland.localDir ?? inland.dir, 360 / R, R);
+    expect(seaportInland.ok).toBe(false);
+    expect(seaportInland.reason).toContain('coastal');
+    const seaportCoast = placeSimCityPinWithEscrow(wealthy, player.id, earth.id, coastal.id, 'seaport', flatCoastDir, 360 / R, R);
+    expect(seaportCoast.ok, seaportCoast.reason).toBe(true);
+    const coastPts = surfacePinsToCityPoints(
+      earth,
+      [seaportCoast.state.bodies.find((b) => b.id === earth.id)!.voronoiCells.find((c) => c.id === coastal.id)!],
+      { resolvedRadiusM: R }
+    );
+    expect(coastPts.some((p) => p.landmarkType === 8)).toBe(true);
+
+    // 3. Planetary Capital limit 1 per planet + landmarkType 9
+    const cap1 = placeSimCityPinWithEscrow(wealthy, player.id, earth.id, coastal.id, 'planetary_capital', flatCoastDir, 420 / R, R);
+    expect(cap1.ok).toBe(true);
+    const cap2 = placeSimCityPinWithEscrow(cap1.state, player.id, earth.id, inland.id, 'planetary_capital', inland.localDir ?? inland.dir, 420 / R, R);
+    expect(cap2.ok).toBe(false);
+    expect(cap2.reason).toContain('Limit: 1');
+    const capPts = surfacePinsToCityPoints(
+      earth,
+      [cap1.state.bodies.find((b) => b.id === earth.id)!.voronoiCells.find((c) => c.id === coastal.id)!],
+      { resolvedRadiusM: R }
+    );
+    expect(capPts.some((p) => p.landmarkType === 9)).toBe(true);
+
+    // 4. Marine & Polar Habitats unlocks ocean claiming + floating/domed emissions
+    const ocean = earth.voronoiCells.find((c) => c.isOcean)!;
+    const oceanOwned = { ...ocean, ownerFactionId: player.id };
+    const oceanPts = surfacePinsToCityPoints(
+      earth,
+      [
+        {
+          ...oceanOwned,
+          surfacePins: [
+            {
+              id: 'pin-fl-1',
+              cellId: ocean.id,
+              factionId: player.id,
+              kind: 'seaport',
+              localDir: ocean.localDir ?? ocean.dir,
+              lat: ocean.lat,
+              lon: ocean.lon,
+              radiusRad: 360 / R,
+              isManual: true,
+              locked: true,
+              deltaMW: -8,
+              deltaPopCap: 120_000,
+              deltaUpkeep: 2,
+            },
+          ],
+        },
+      ],
+      { resolvedRadiusM: R }
+    );
+    expect(oceanPts[0].isFloating).toBe(true);
+
+    // 5. Road snapping to downtown snaps flush to outer HEXAGON ring road (6 sides), NOT center
+    const dtRes = placeSimCityPinWithEscrow(wealthy, player.id, earth.id, coastal.id, 'downtown_seed', flatCoastDir, 560 / R, R);
+    expect(dtRes.ok, dtRes.reason).toBe(true);
+    const dtCell = dtRes.state.bodies.find((b) => b.id === earth.id)!.voronoiCells.find((c) => c.id === coastal.id)!;
+    const dtSites = surfacePinsToCityPoints(earth, [dtCell], { resolvedRadiusM: R });
+    const net = buildSurfacePinRoadNetwork(earth, dtCell, dtSites, R, 2028, null);
+    expect(net.roadSegments.length).toBe(6);
+    const snap = snapRoadPointToHubRingOrPin(flatCoastDir, net.citySites, net.roadSegments, dtCell.surfacePins ?? [], [], R);
+    expect(snap.snappedLabel).toContain('Ring Road');
+    const distFromCenter = Math.acos(
+      Math.max(-1, Math.min(1, snap.dir[0] * flatCoastDir[0] + snap.dir[1] * flatCoastDir[1] + snap.dir[2] * flatCoastDir[2]))
+    );
+    expect(distFromCenter).toBeGreaterThan(300 / R);
+
+    // 6. Building tooltip stats include population, employment & economics (0 GDP while constructing, >0 when built)
+    const constructingStats = computeBuildingTooltipStats(dtCell.surfacePins![0], dtCell, earth, player, dtRes.state);
+    expect(constructingStats.status).toBe('Constructing');
+    expect(constructingStats.employmentJobs).toBeGreaterThan(0);
+    const builtPin = { ...dtCell.surfacePins![0], constructionDaysRemaining: 0 };
+    const builtStats = computeBuildingTooltipStats(builtPin, dtCell, earth, player, dtRes.state);
+    expect(builtStats.status).toBe('Built');
+    expect(builtStats.gdpBillions).toBeGreaterThan(0);
+    expect(builtStats.populationLabel.length).toBeGreaterThan(0);
   });
 });

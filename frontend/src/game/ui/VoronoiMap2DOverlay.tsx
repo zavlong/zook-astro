@@ -9,10 +9,12 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Anchor,
   CircleDollarSign,
   Cpu,
   FlaskConical,
   Hexagon,
+  Landmark,
   Layers,
   Pickaxe,
   Rocket,
@@ -74,6 +76,10 @@ function DistrictGlyph({ district, className }: { district: DistrictType | null;
       return <Hexagon className={className} />;
     case 'trade_exchange':
       return <CircleDollarSign className={className} />;
+    case 'seaport':
+      return <Anchor className={className} />;
+    case 'planetary_capital':
+      return <Landmark className={className} />;
     default:
       return <Layers className={className} />;
   }
@@ -83,8 +89,8 @@ function districtToRuralKind(d: DistrictType | null): 0 | 1 | 2 | 3 | 4 | 5 {
   if (d === 'agriculture') return 1;
   if (d === 'extraction' || d === 'deep_mining') return 2;
   if (d === 'energy') return 3;
-  if (d === 'urban_research' || d === 'data_center') return 4;
-  if (d === 'alloys' || d === 'electronics' || d === 'polymers' || d === 'spaceport') return 5;
+  if (d === 'urban_research' || d === 'data_center' || d === 'planetary_capital') return 4;
+  if (d === 'alloys' || d === 'electronics' || d === 'polymers' || d === 'spaceport' || d === 'seaport') return 5;
   return 0;
 }
 
@@ -743,6 +749,8 @@ export function VoronoiMap2DOverlay({
         'urban_research',
         'data_center',
         'trade_exchange',
+        'seaport',
+        'planetary_capital',
         'alloys',
         'electronics',
         'polymers',

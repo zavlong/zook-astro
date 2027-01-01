@@ -54,8 +54,8 @@ struct ClipmapRingMeta {
 };
 
 const TREE_ARCHETYPE_COUNT: u32 = 15u;
-const TREE_MAX_PER_ARCH: u32 = 8192u;
-const TREE_SCATTER_RADIUS_M: f32 = 1510.0;
+const TREE_MAX_PER_ARCH: u32 = 16384u;
+const TREE_SCATTER_RADIUS_M: f32 = 3420.0;
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
 @group(0) @binding(1) var<storage, read> ringMeta: array<ClipmapRingMeta>;
@@ -105,25 +105,25 @@ fn treeBlockedByRoadOrBuilding(treeEastM: f32, treeNorthM: f32, treeDir: vec3<f3
   let pT = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, treeEastM * u.east.xyz + treeNorthM * u.north.xyz, 0u);
   var bA0: i32 = 0; var bB0: i32 = 0; var bAT: i32 = 0; var bBT: i32 = 0;
   if (absA.y >= absA.x && absA.y >= absA.z) {
-    bA0 = cityFloorDivI32(p0.cell.x, 20); bB0 = cityFloorDivI32(p0.cell.z, 20);
-    bAT = cityFloorDivI32(pT.cell.x, 20); bBT = cityFloorDivI32(pT.cell.z, 20);
+    bA0 = cityFloorDivI32(p0.cell.x, 28); bB0 = cityFloorDivI32(p0.cell.z, 28);
+    bAT = cityFloorDivI32(pT.cell.x, 28); bBT = cityFloorDivI32(pT.cell.z, 28);
   } else if (absA.x >= absA.z) {
-    bA0 = cityFloorDivI32(p0.cell.y, 20); bB0 = cityFloorDivI32(p0.cell.z, 20);
-    bAT = cityFloorDivI32(pT.cell.y, 20); bBT = cityFloorDivI32(pT.cell.z, 20);
+    bA0 = cityFloorDivI32(p0.cell.y, 28); bB0 = cityFloorDivI32(p0.cell.z, 28);
+    bAT = cityFloorDivI32(pT.cell.y, 28); bBT = cityFloorDivI32(pT.cell.z, 28);
   } else {
-    bA0 = cityFloorDivI32(p0.cell.x, 20); bB0 = cityFloorDivI32(p0.cell.y, 20);
-    bAT = cityFloorDivI32(pT.cell.x, 20); bBT = cityFloorDivI32(pT.cell.y, 20);
+    bA0 = cityFloorDivI32(p0.cell.x, 28); bB0 = cityFloorDivI32(p0.cell.y, 28);
+    bAT = cityFloorDivI32(pT.cell.x, 28); bBT = cityFloorDivI32(pT.cell.y, 28);
   }
-  let gX = (bAT - bA0) + 80;
-  let gY = (bBT - bB0) + 80;
-  if (gX >= 0 && gX < 160 && gY >= 0 && gY < 160) {
+  let gX = (bAT - bA0) + 128;
+  let gY = (bBT - bB0) + 128;
+  if (gX >= 0 && gX < 256 && gY >= 0 && gY < 256) {
     for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
       let ny = gY + dy;
-      if (ny < 0 || ny >= 160) { continue; }
+      if (ny < 0 || ny >= 256) { continue; }
       for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
         let nx = gX + dx;
-        if (nx < 0 || nx >= 160) { continue; }
-        let occ = cityFootprintGrid[u32(ny) * 160u + u32(nx)];
+        if (nx < 0 || nx >= 256) { continue; }
+        let occ = cityFootprintGrid[u32(ny) * 256u + u32(nx)];
         if (occ.w > 0.5 && length(vec2<f32>(treeEastM - occ.x, treeNorthM - occ.y)) < occ.z + 7.5) {
           return true;
         }
@@ -135,7 +135,7 @@ fn treeBlockedByRoadOrBuilding(treeEastM: f32, treeNorthM: f32, treeDir: vec3<f3
 
 @compute @workgroup_size(8, 8, 1)
 fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
-  if (gid.x >= 192u || gid.y >= 192u) {
+  if (gid.x >= 288u || gid.y >= 288u) {
     return;
   }
 
@@ -148,36 +148,40 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  // Camera-centered planet-anchored dominant-axis global i32 16 m lattice
-  let CELL_M: f32 = 16.0;
+  // Camera-centered planet-anchored dominant-axis global i32 24 m lattice (non-POT, zero swimming)
+  let CELL_M: f32 = 24.0;
   let ad = u.anchorDir.xyz;
   let absA = abs(ad);
   let camE0 = ringMeta[0].originCellSkirt.x;
   let camN0 = ringMeta[0].originCellSkirt.y;
   let camAnchorDelta = camE0 * u.east.xyz + camN0 * u.north.xyz;
-  let c4 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, camAnchorDelta, 4u);
+  let c0 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, camAnchorDelta, 0u);
 
-  let relA = i32(gid.x) - 96;
-  let relB = i32(gid.y) - 96;
+  let relA = i32(gid.x) - 144;
+  let relB = i32(gid.y) - 144;
 
-  var cellA0: i32 = 0;
-  var cellB0: i32 = 0;
-  var fracA0: f32 = 0.0;
-  var fracB0: f32 = 0.0;
+  var rawCellA: i32 = 0;
+  var rawCellB: i32 = 0;
+  var rawFracA: f32 = 0.0;
+  var rawFracB: f32 = 0.0;
   var faceId: i32 = 0;
   if (absA.y >= absA.x && absA.y >= absA.z) {
-    cellA0 = c4.cell.x; cellB0 = c4.cell.z;
-    fracA0 = c4.frac.x; fracB0 = c4.frac.z;
+    rawCellA = c0.cell.x; rawCellB = c0.cell.z;
+    rawFracA = c0.frac.x; rawFracB = c0.frac.z;
     faceId = select(0, 1, ad.y < 0.0);
   } else if (absA.x >= absA.z) {
-    cellA0 = c4.cell.y; cellB0 = c4.cell.z;
-    fracA0 = c4.frac.y; fracB0 = c4.frac.z;
+    rawCellA = c0.cell.y; rawCellB = c0.cell.z;
+    rawFracA = c0.frac.y; rawFracB = c0.frac.z;
     faceId = select(2, 3, ad.x < 0.0);
   } else {
-    cellA0 = c4.cell.x; cellB0 = c4.cell.y;
-    fracA0 = c4.frac.x; fracB0 = c4.frac.y;
+    rawCellA = c0.cell.x; rawCellB = c0.cell.y;
+    rawFracA = c0.frac.x; rawFracB = c0.frac.y;
     faceId = select(4, 5, ad.z < 0.0);
   }
+  let cellA0 = cityFloorDivI32(rawCellA, 24);
+  let cellB0 = cityFloorDivI32(rawCellB, 24);
+  let fracA0 = (f32(cityPosModI32(rawCellA, 24)) + rawFracA) / CELL_M;
+  let fracB0 = (f32(cityPosModI32(rawCellB, 24)) + rawFracB) / CELL_M;
 
   let ce = cellA0 + relA;
   let cn = cellB0 + relB;
@@ -211,7 +215,7 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
   // O(1) lookup of finest nested clipmap ring containing (treeEastM, treeNorthM)
   var foundRing: i32 = -1;
   var fuv = vec2<f32>(0.0);
-  for (var L: u32 = 0u; L < 7u; L = L + 1u) {
+  for (var L: u32 = 0u; L < 9u; L = L + 1u) {
     let rMeta = ringMeta[L];
     let cs = rMeta.originCellSkirt.z;
     let dx = treeEastM - rMeta.originCellSkirt.x;
@@ -455,8 +459,8 @@ fn evalTreeVertex(in: TreeVSIn, instanceIdx: u32, lodTier: u32) -> TreeVSOut {
 
   // 3-tier distance bands scaled by graphics lodDistanceScale (`u.north.w`)
   let lodScale = select(clamp(u.north.w, 0.35, 2.5), 1.0, u.north.w <= 0.001);
-  let lod0End = 110.0 * lodScale;
-  let lod1End = 360.0 * lodScale;
+  let lod0End = 260.0 * lodScale;
+  let lod1End = 950.0 * lodScale;
   let inBand =
     (lodTier == 0u && camDist < lod0End) ||
     (lodTier == 1u && camDist >= lod0End && camDist < lod1End) ||
@@ -473,8 +477,8 @@ fn evalTreeVertex(in: TreeVSIn, instanceIdx: u32, lodTier: u32) -> TreeVSOut {
 
   // Smooth circular rim fade around expanded camera-centered scatter footprint
   let horizFromCam = length(baseRel.xz);
-  let rimFade = 1.0 - smootherstep(1220.0, TREE_SCATTER_RADIUS_M, horizFromCam);
-  let distFade = (1.0 - smoothstep(2400.0 * lodScale, 3600.0 * lodScale, camDist)) * rimFade;
+  let rimFade = 1.0 - smootherstep(2850.0, TREE_SCATTER_RADIUS_M, horizFromCam);
+  let distFade = (1.0 - smoothstep(4200.0 * lodScale, 6800.0 * lodScale, camDist)) * rimFade;
   if (distFade <= 0.005) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     out.relPos = baseRel;

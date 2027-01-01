@@ -244,7 +244,8 @@ function resolveTileClaimOrders(
       }
 
       let targetCell = body.voronoiCells.find((c) => c.id === order.cellId);
-      if (!targetCell || targetCell.isOcean) {
+      const canExtreme = faction.unlockedTechs.includes('extreme_habitats');
+      if (!targetCell || (targetCell.isOcean && !canExtreme)) {
         if (order.paidCost) refundResources(faction.resources, order.paidCost);
         continue;
       }
@@ -262,7 +263,7 @@ function resolveTileClaimOrders(
           findNearestValidEmptyCell(
             body.voronoiCells,
             order.cellId,
-            (c) => evaluateTileClaimReachability(body, c, faction.id).allowed
+            (c) => evaluateTileClaimReachability(body, c, faction.id, faction.unlockedTechs).allowed
           ) ?? undefined;
         if (!targetCell) {
           if (order.paidCost) refundResources(faction.resources, order.paidCost);
@@ -277,7 +278,7 @@ function resolveTileClaimOrders(
           continue;
         }
         cellKey = `${body.id}::${targetCell.id}`;
-      } else if (!evaluateTileClaimReachability(body, targetCell, faction.id).allowed) {
+      } else if (!evaluateTileClaimReachability(body, targetCell, faction.id, faction.unlockedTechs).allowed) {
         // Disallow jumping across land or inland on disconnected landmasses.
         if (order.paidCost) refundResources(faction.resources, order.paidCost);
         continue;
@@ -354,10 +355,21 @@ function resolveGroundDistrictOrders(
     }
 
     const targetCell = body.voronoiCells.find((c) => c.id === order.cellId);
-    // Strict claim-before-build: must be land, owned by this faction, and empty.
+    const canExtreme = faction.unlockedTechs.includes('extreme_habitats');
+    const exceedsBodyCap = Boolean(
+      def.maxPerBody &&
+        body.voronoiCells.filter(
+          (c) =>
+            c.ownerFactionId === order.factionId &&
+            (c.district === order.district || c.construction?.item === order.district)
+        ).length >= def.maxPerBody
+    );
+    // Strict claim-before-build: must be owned, empty, respect Marine & Polar Habitats, coastal/ocean & per-body cap.
     if (
       !targetCell ||
-      targetCell.isOcean ||
+      ((targetCell.isOcean || targetCell.isIce) && !canExtreme) ||
+      (def.requiresCoastalOrOcean && !targetCell.isCoastal && !targetCell.isOcean) ||
+      exceedsBodyCap ||
       targetCell.ownerFactionId !== order.factionId ||
       targetCell.district !== null ||
       targetCell.construction !== null

@@ -252,9 +252,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   } else if (texTier == 3u) {
     texScale = 1.55;
   }
-  let fade16 = 1.0 - smoothstep(4500.0 * texScale, 18000.0 * texScale, dist);
-  let fade4 = 1.0 - smoothstep(320.0 * texScale, 3200.0 * texScale, dist);
-  let fade1 = 1.0 - smoothstep(20.0 * texScale, 420.0 * texScale, dist);
+  let fade16 = 1.0 - smoothstep(12000.0 * texScale, 42000.0 * texScale, dist);
+  let fade4 = 1.0 - smoothstep(900.0 * texScale, 7500.0 * texScale, dist);
+  let fade1 = 1.0 - smoothstep(80.0 * texScale, 1100.0 * texScale, dist);
 
   let n16 = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 4u), seed + 5101u) - 0.5;
   var n4: f32 = 0.0;
@@ -619,7 +619,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     if (paintedIndustrial > 0.30 && in.surfaceSlope < 0.28) {
       agriMask = smoothstep(0.30, 0.62, paintedIndustrial);
       let camAltPos = max(0.0, u.cameraMeta.x);
-      let yFade = (1.0 - smoothstep(2400.0, 16000.0, dist)) * (1.0 - smoothstep(2600.0, 14000.0, camAltPos));
+      let yFade = (1.0 - smoothstep(8000.0, 32000.0, dist)) * (1.0 - smoothstep(9000.0, 28000.0, camAltPos));
       let gx = abs(fract(dCity.x * u.anchorDir.w * 0.032) - 0.5);
       let gz = abs(fract(dCity.z * u.anchorDir.w * 0.032) - 0.5);
       let yardLine = 1.0 - smoothstep(0.0, 0.08, min(gx, gz));
@@ -661,7 +661,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
         cityBiomeId = CITY_BIOME_MINE;
       }
       let camAltPos = max(0.0, u.cameraMeta.x);
-      let qFade = (1.0 - smoothstep(2800.0, 18000.0, dist)) * (1.0 - smoothstep(3200.0, 16000.0, camAltPos));
+      let qFade = (1.0 - smoothstep(8000.0, 32000.0, dist)) * (1.0 - smoothstep(9000.0, 28000.0, camAltPos));
       let vFreq = clamp(u.anchorDir.w / 280.0, 500.0, 4200.0);
       cityUrbCol = vec3<f32>(0.42, 0.31, 0.25);
       if (qFade > 0.01) {

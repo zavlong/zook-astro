@@ -55,6 +55,8 @@ export type DistrictType =
   | 'electronics'
   | 'polymers'
   | 'trade_exchange'
+  | 'seaport'
+  | 'planetary_capital'
   | 'spaceport'
   | 'deep_mining';
 
@@ -85,6 +87,7 @@ export type ShipClassId =
   | 'ftl_vessel';
 
 export type TechId =
+  | 'extreme_habitats'
   | 'orbital_optics'
   | 'orbital_astrodynamics'
   | 'autonomous_logistics'
@@ -145,6 +148,8 @@ export type SurfacePinKind =
   | 'university'
   | 'data_center'
   | 'trade_exchange'
+  | 'seaport'
+  | 'planetary_capital'
   | 'alloy_foundry'
   | 'electronics_fab'
   | 'polymer_plant'
@@ -721,6 +726,8 @@ export interface DistrictDef {
   allowedOnHomeworld: boolean;
   allowsGroundShips: boolean;
   requiresTech?: TechId;
+  requiresCoastalOrOcean?: boolean;
+  maxPerBody?: number;
 }
 
 export interface AerostatModuleDef {

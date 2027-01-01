@@ -80,7 +80,7 @@ export function findBestIdleColonyShip(
 }
 
 export function hasLocalColonyOnBody(body: WorldBody, factionId: string): boolean {
-  return body.voronoiCells.some((c) => !c.isOcean && c.ownerFactionId === factionId);
+  return body.voronoiCells.some((c) => c.ownerFactionId === factionId);
 }
 
 export type ColonizeDispatchMode = 'local_expand' | 'deorbit' | 'dispatch' | 'build_ship' | 'blocked';
@@ -99,7 +99,8 @@ export function previewColonizeDispatch(
   body: WorldBody,
   cell: VoronoiCell
 ): ColonizeDispatchInfo {
-  const reach = evaluateTileClaimReachability(body, cell, factionId);
+  const faction = state.factions.find((f) => f.id === factionId);
+  const reach = evaluateTileClaimReachability(body, cell, factionId, faction?.unlockedTechs);
   if (!reach.allowed) {
     return { mode: 'blocked', label: 'Unreachable', reason: reach.reason };
   }
@@ -158,7 +159,7 @@ export function dispatchColonizeTile(
   const faction = state.factions.find((f) => f.id === factionId);
   if (!body || !cell || !faction) return { state, mode: 'blocked' };
 
-  const reach = evaluateTileClaimReachability(body, cell, factionId);
+  const reach = evaluateTileClaimReachability(body, cell, factionId, faction.unlockedTechs);
   if (!reach.allowed || cell.pendingClaim) {
     return { state, mode: 'blocked' };
   }
@@ -462,7 +463,9 @@ export function rerouteHoldingColonyShip(
   if (!fl || !fl.bodyId || !fl.colonizeMission?.holdingOrbit) return state;
   const body = state.bodies.find((b) => b.id === fl.bodyId);
   const cell = body?.voronoiCells.find((c) => c.id === nextCellId);
-  if (!body || !cell || cell.ownerFactionId !== null || cell.isOcean) return state;
+  const faction = state.factions.find((f) => f.id === fl.factionId);
+  const canOcean = Boolean(faction?.unlockedTechs.includes('extreme_habitats'));
+  if (!body || !cell || cell.ownerFactionId !== null || (cell.isOcean && !canOcean)) return state;
 
   const cleared: GameState = {
     ...state,

@@ -65,11 +65,11 @@ struct ClipmapRingMeta {
 
 const ROCK_VARIANT_COUNT: u32 = 4u;
 const ROCK_MAX_PER_VAR: u32 = 4096u;
-const ROCK_SCATTER_RADIUS_M: f32 = 312.0;
+const ROCK_SCATTER_RADIUS_M: f32 = 620.0;
 
 const ICE_VARIANT_COUNT: u32 = 2u;
 const ICE_MAX_PER_VAR: u32 = 2048u;
-const ICE_SCATTER_RADIUS_M: f32 = 2016.0;
+const ICE_SCATTER_RADIUS_M: f32 = 3800.0;
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
 @group(0) @binding(1) var<storage, read> ringMeta: array<ClipmapRingMeta>;
@@ -121,25 +121,25 @@ fn rockBlockedByRoadOrBuilding(posE: f32, posN: f32, rockDir: vec3<f32>, cityCou
   let pR = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, posE * u.east.xyz + posN * u.north.xyz, 0u);
   var bA0: i32 = 0; var bB0: i32 = 0; var bAR: i32 = 0; var bBR: i32 = 0;
   if (absA.y >= absA.x && absA.y >= absA.z) {
-    bA0 = cityFloorDivI32(p0.cell.x, 20); bB0 = cityFloorDivI32(p0.cell.z, 20);
-    bAR = cityFloorDivI32(pR.cell.x, 20); bBR = cityFloorDivI32(pR.cell.z, 20);
+    bA0 = cityFloorDivI32(p0.cell.x, 28); bB0 = cityFloorDivI32(p0.cell.z, 28);
+    bAR = cityFloorDivI32(pR.cell.x, 28); bBR = cityFloorDivI32(pR.cell.z, 28);
   } else if (absA.x >= absA.z) {
-    bA0 = cityFloorDivI32(p0.cell.y, 20); bB0 = cityFloorDivI32(p0.cell.z, 20);
-    bAR = cityFloorDivI32(pR.cell.y, 20); bBR = cityFloorDivI32(pR.cell.z, 20);
+    bA0 = cityFloorDivI32(p0.cell.y, 28); bB0 = cityFloorDivI32(p0.cell.z, 28);
+    bAR = cityFloorDivI32(pR.cell.y, 28); bBR = cityFloorDivI32(pR.cell.z, 28);
   } else {
-    bA0 = cityFloorDivI32(p0.cell.x, 20); bB0 = cityFloorDivI32(p0.cell.y, 20);
-    bAR = cityFloorDivI32(pR.cell.x, 20); bBR = cityFloorDivI32(pR.cell.y, 20);
+    bA0 = cityFloorDivI32(p0.cell.x, 28); bB0 = cityFloorDivI32(p0.cell.y, 28);
+    bAR = cityFloorDivI32(pR.cell.x, 28); bBR = cityFloorDivI32(pR.cell.y, 28);
   }
-  let gX = (bAR - bA0) + 80;
-  let gY = (bBR - bB0) + 80;
-  if (gX >= 0 && gX < 160 && gY >= 0 && gY < 160) {
+  let gX = (bAR - bA0) + 128;
+  let gY = (bBR - bB0) + 128;
+  if (gX >= 0 && gX < 256 && gY >= 0 && gY < 256) {
     for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
       let ny = gY + dy;
-      if (ny < 0 || ny >= 160) { continue; }
+      if (ny < 0 || ny >= 256) { continue; }
       for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
         let nx = gX + dx;
-        if (nx < 0 || nx >= 160) { continue; }
-        let occ = cityFootprintGrid[u32(ny) * 160u + u32(nx)];
+        if (nx < 0 || nx >= 256) { continue; }
+        let occ = cityFootprintGrid[u32(ny) * 256u + u32(nx)];
         if (occ.w > 0.5 && length(vec2<f32>(posE - occ.x, posN - occ.y)) < occ.z + 2.5) {
           return true;
         }
@@ -168,14 +168,14 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  // Camera-centered planet-anchored 4 m lattice (shift = 2)
-  let CELL_M: f32 = 4.0;
+  // Camera-centered planet-anchored 8 m lattice (shift = 3)
+  let CELL_M: f32 = 8.0;
   let ad = u.anchorDir.xyz;
   let absA = abs(ad);
   let camE0 = ringMeta[0].originCellSkirt.x;
   let camN0 = ringMeta[0].originCellSkirt.y;
   let camDelta = camE0 * u.east.xyz + camN0 * u.north.xyz;
-  let c2 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, camDelta, 2u);
+  let c2 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, camDelta, 3u);
 
   let relA = i32(gid.x) - 80;
   let relB = i32(gid.y) - 80;
@@ -219,7 +219,7 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   let rockEastM = camE0 + localOffE;
   let rockNorthM = camN0 + localOffN;
-  let foundRing = sampleClipmapAt(rockEastM, rockNorthM, 4u);
+  let foundRing = sampleClipmapAt(rockEastM, rockNorthM, 6u);
   if (foundRing < 0) {
     return;
   }
@@ -380,14 +380,14 @@ fn cs_place_icebergs(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  // Camera-centered planet-anchored 32 m lattice (shift = 5)
-  let CELL_M: f32 = 32.0;
+  // Camera-centered planet-anchored 64 m lattice (shift = 6)
+  let CELL_M: f32 = 64.0;
   let ad = u.anchorDir.xyz;
   let absA = abs(ad);
   let camE0 = ringMeta[0].originCellSkirt.x;
   let camN0 = ringMeta[0].originCellSkirt.y;
   let camDelta = camE0 * u.east.xyz + camN0 * u.north.xyz;
-  let c5 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, camDelta, 5u);
+  let c5 = splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, camDelta, 6u);
 
   let relA = i32(gid.x) - 64;
   let relB = i32(gid.y) - 64;
@@ -431,7 +431,7 @@ fn cs_place_icebergs(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   let bergEastM = camE0 + localOffE;
   let bergNorthM = camN0 + localOffN;
-  let foundRing = sampleClipmapAt(bergEastM, bergNorthM, 7u);
+  let foundRing = sampleClipmapAt(bergEastM, bergNorthM, 8u);
   if (foundRing < 0) {
     return;
   }

@@ -183,6 +183,30 @@ export const SURFACE_PIN_CATALOG: Record<SurfacePinKind, SurfacePinSpec> = {
     baseUpkeep: 2.2,
     accentHex: '#facc15',
   },
+  seaport: {
+    id: 'seaport',
+    label: 'Deepwater Seaport',
+    shortLabel: 'Seaport',
+    category: 'hub',
+    defaultRadiusRad: 0.022,
+    defaultRadiusM: 360,
+    baseMW: -8,
+    basePopCap: 120_000,
+    baseUpkeep: 2.0,
+    accentHex: '#14b8a6',
+  },
+  planetary_capital: {
+    id: 'planetary_capital',
+    label: 'Planetary Capital',
+    shortLabel: 'Capital',
+    category: 'hub',
+    defaultRadiusRad: 0.025,
+    defaultRadiusM: 420,
+    baseMW: -14,
+    basePopCap: 350_000,
+    baseUpkeep: 3.5,
+    accentHex: '#f5b84c',
+  },
   alloy_foundry: {
     id: 'alloy_foundry',
     label: 'Alloy Foundry',
@@ -264,7 +288,21 @@ export function scorePinSuitability(
   let score = 0.5;
   let reason = 'Suitable terrain';
 
-  if (cell.isOcean || (s.isWater && !ctx.isEarth)) {
+  if (kind === 'seaport' && !cell.isCoastal && !cell.isOcean) {
+    suitable = false;
+    score = 0;
+    reason = 'Requires coastal or ocean tile';
+  } else if (cell.isOcean) {
+    if (cell.ownerFactionId !== null) {
+      suitable = true;
+      score = kind === 'seaport' ? 0.92 : 0.78;
+      reason = kind === 'seaport' ? 'Deepwater floating harbor' : 'Floating marine platform';
+    } else {
+      suitable = false;
+      score = 0;
+      reason = 'Blocked: open water';
+    }
+  } else if (s.isWater && !ctx.isEarth && kind !== 'seaport') {
     suitable = false;
     score = 0;
     reason = 'Blocked: open water';
@@ -278,6 +316,8 @@ export function scorePinSuitability(
     kind === 'university' ||
     kind === 'data_center' ||
     kind === 'trade_exchange' ||
+    kind === 'seaport' ||
+    kind === 'planetary_capital' ||
     kind === 'alloy_foundry' ||
     kind === 'electronics_fab' ||
     kind === 'polymer_plant'
@@ -388,6 +428,10 @@ export function districtToSurfacePinKind(district: DistrictType): SurfacePinKind
       return 'data_center';
     case 'trade_exchange':
       return 'trade_exchange';
+    case 'seaport':
+      return 'seaport';
+    case 'planetary_capital':
+      return 'planetary_capital';
     case 'alloys':
       return 'alloy_foundry';
     case 'electronics':
@@ -771,6 +815,8 @@ export function surfacePinsToCityPoints(
       case 'electronics_fab': return 5;
       case 'polymer_plant': return 6;
       case 'deep_mine': return 7;
+      case 'seaport': return 8;
+      case 'planetary_capital': return 9;
       default: return 0;
     }
   };
@@ -781,6 +827,7 @@ export function surfacePinsToCityPoints(
     const pins = includePregen
       ? [...playerPins, ...buildPregeneratedCityPins(body, cell, opts?.worldSeed ?? 2000, R)]
       : playerPins;
+    const isFloatingTile = Boolean(cell.isOcean);
     const baseDomed = Boolean(
       cell.isIce || (cell.habitability ?? 0.25) < 0.55 || body.pressureBar < 0.35
     );
@@ -802,11 +849,12 @@ export function surfacePinsToCityPoints(
           dir: p.localDir,
           lat: p.lat,
           lon: p.lon,
-          coreRadius: 0,
+          coreRadius: cell.isIce ? Math.max(padR, 210 / R) : 0,
           suburbRadius: padR,
           radiusRad: padR,
           seed,
-          isDomed: false,
+          isFloating: isFloatingTile,
+          isDomed: Boolean(cell.isIce),
           landmarkType: lmType,
           buildState,
           name,
@@ -820,6 +868,7 @@ export function surfacePinsToCityPoints(
           suburbRadius: 960 / R,
           radiusRad: 960 / R,
           seed,
+          isFloating: isFloatingTile,
           isDomed: true,
           buildState,
           name,
@@ -833,6 +882,7 @@ export function surfacePinsToCityPoints(
           suburbRadius: 720 / R,
           radiusRad: 720 / R,
           seed,
+          isFloating: isFloatingTile,
           isDomed: baseDomed,
           hasSpaceport: true,
           spaceportPos: p.localDir,
@@ -851,12 +901,13 @@ export function surfacePinsToCityPoints(
           suburbRadius: subR,
           radiusRad: subR,
           seed,
+          isFloating: isFloatingTile,
           isDomed: baseDomed,
           buildState,
           name,
         });
       } else if (p.kind === 'residential_brush') {
-        const subR = clampPinRad(p.radiusRad, 1100, 400, 4500, R);
+        const subR = clampPinRad(p.radiusRad, 1100, 250, 4500, R);
         out.push({
           dir: p.localDir,
           lat: p.lat,
@@ -865,13 +916,14 @@ export function surfacePinsToCityPoints(
           suburbRadius: subR,
           radiusRad: subR,
           seed,
+          isFloating: isFloatingTile,
           isDomed: baseDomed,
           paintZone: 'suburb',
           buildState,
           name,
         });
       } else if (p.kind === 'industrial_brush') {
-        const rad = clampPinRad(p.radiusRad, 1200, 400, 5000, R);
+        const rad = clampPinRad(p.radiusRad, 1200, 250, 5000, R);
         out.push({
           dir: p.localDir,
           lat: p.lat,
@@ -880,13 +932,14 @@ export function surfacePinsToCityPoints(
           suburbRadius: rad,
           radiusRad: rad,
           seed,
+          isFloating: isFloatingTile,
           isDomed: baseDomed,
           paintZone: 'industrial',
           buildState,
           name,
         });
       } else if (p.kind === 'agriculture_brush') {
-        const rad = clampPinRad(p.radiusRad, 1350, 400, 5000, R);
+        const rad = clampPinRad(p.radiusRad, 1350, 250, 5000, R);
         out.push({
           dir: p.localDir,
           lat: p.lat,
@@ -895,12 +948,13 @@ export function surfacePinsToCityPoints(
           suburbRadius: rad,
           radiusRad: rad,
           seed,
+          isFloating: isFloatingTile,
           paintZone: 'agri',
           buildState,
           name,
         });
       } else if (p.kind === 'solar_brush') {
-        const rad = clampPinRad(p.radiusRad, 1150, 400, 4500, R);
+        const rad = clampPinRad(p.radiusRad, 1150, 250, 4500, R);
         out.push({
           dir: p.localDir,
           lat: p.lat,
@@ -909,13 +963,14 @@ export function surfacePinsToCityPoints(
           suburbRadius: rad,
           radiusRad: rad,
           seed,
+          isFloating: isFloatingTile,
           paintZone: 'solar',
           buildState,
           name,
         });
       } else {
         // mining_rig
-        const rad = clampPinRad(p.radiusRad, 900, 400, 4500, R);
+        const rad = clampPinRad(p.radiusRad, 900, 250, 4500, R);
         out.push({
           dir: p.localDir,
           lat: p.lat,
@@ -924,6 +979,7 @@ export function surfacePinsToCityPoints(
           suburbRadius: rad,
           radiusRad: rad,
           seed,
+          isFloating: isFloatingTile,
           paintZone: 'mine',
           buildState,
           name,
@@ -1139,7 +1195,7 @@ export function buildSurfacePinRoadNetwork(
       : site.isDomed
         ? Math.min(site.coreRadius * 0.96, 520 / R)
         : Math.max(site.coreRadius * 0.92, 220 / R);
-    const sides = 8;
+    const sides = 6;
     const widthRad = 9 / R;
     const roadType = site.isDomed || isDomedWorld ? ROAD_TYPE_DOMED_CORRIDOR : ROAD_TYPE_ARTERIAL;
     const rot = (site.seed || 0) * Math.PI * 2;
@@ -1166,4 +1222,115 @@ export function buildSurfacePinRoadNetwork(
   }
 
   return { citySites: sites, roadSegments, interCityRoadCount };
+}
+
+/**
+ * Snaps a road waypoint near/inside a downtown/dome/spaceport directly onto
+ * its **outer hexagon ring road** segment (instead of the building center!).
+ * Discrete non-ring landmarks (Seaport, Capital, University, etc.) still snap
+ * to their pin center.
+ */
+export function snapRoadPointToHubRingOrPin(
+  dir: readonly [number, number, number],
+  sites: readonly CityPoint[],
+  roadSegments: readonly RoadSegment[],
+  pins: readonly SurfacePin[],
+  pregenPins: readonly SurfacePin[],
+  resolvedRadiusM: number,
+  approachFromDir?: readonly [number, number, number] | null
+): { dir: [number, number, number]; snappedLabel: string | null } {
+  const R = Math.max(1000, resolvedRadiusM);
+  const ringSnapPadRad = 320 / R;
+  const nDir = normalizeDir3(dir);
+
+  let bestRingPt: [number, number, number] | null = null;
+  let bestRingLabel: string | null = null;
+  let bestRingScore = Infinity;
+
+  for (const site of sites) {
+    if (site.paintZone || (site.landmarkType ?? 0) > 0) continue;
+    const rOff = site.roadOffset ?? 0;
+    const rCnt = site.roadCount ?? 0;
+    if (rOff <= 0 || rCnt <= 0) continue;
+    const startIdx = rOff - 1;
+    const edges = roadSegments.slice(startIdx, startIdx + rCnt);
+    if (edges.length === 0) continue;
+
+    const c = normalizeDir3(site.dir);
+    const ringR = Math.acos(Math.max(-1, Math.min(1, dot3(c, edges[0].a))));
+    const dCenter = Math.acos(Math.max(-1, Math.min(1, dot3(nDir, c))));
+    if (dCenter > ringR + ringSnapPadRad) continue;
+
+    // If snapping deep inside downtown while drawing from an external point, bias toward the near edge
+    let qDir: [number, number, number] = nDir;
+    if (approachFromDir && dCenter < ringR * 0.35) {
+      const aNorm = normalizeDir3(approachFromDir);
+      const outVec: [number, number, number] = [aNorm[0] - c[0], aNorm[1] - c[1], aNorm[2] - c[2]];
+      const outLen = Math.hypot(outVec[0], outVec[1], outVec[2]);
+      if (outLen > 1e-6) {
+        qDir = normalizeDir3([
+          c[0] + (outVec[0] / outLen) * ringR,
+          c[1] + (outVec[1] / outLen) * ringR,
+          c[2] + (outVec[2] / outLen) * ringR,
+        ]);
+      }
+    }
+
+    let closestEdgeDist = Infinity;
+    let closestEdgePt: [number, number, number] | null = null;
+    for (const seg of edges) {
+      const abx = seg.b[0] - seg.a[0];
+      const aby = seg.b[1] - seg.a[1];
+      const abz = seg.b[2] - seg.a[2];
+      const ab2 = abx * abx + aby * aby + abz * abz;
+      const t =
+        ab2 < 1e-12
+          ? 0
+          : Math.max(
+              0,
+              Math.min(
+                1,
+                ((qDir[0] - seg.a[0]) * abx +
+                  (qDir[1] - seg.a[1]) * aby +
+                  (qDir[2] - seg.a[2]) * abz) /
+                  ab2
+              )
+            );
+      const cand = normalizeDir3([
+        seg.a[0] + abx * t,
+        seg.a[1] + aby * t,
+        seg.a[2] + abz * t,
+      ]);
+      const d = Math.acos(Math.max(-1, Math.min(1, dot3(qDir, cand))));
+      if (d < closestEdgeDist) {
+        closestEdgeDist = d;
+        closestEdgePt = cand;
+      }
+    }
+
+    if (closestEdgePt && closestEdgeDist < bestRingScore) {
+      bestRingScore = closestEdgeDist;
+      bestRingPt = closestEdgePt;
+      bestRingLabel = `${site.name ?? 'City'} Ring Road`;
+    }
+  }
+
+  if (bestRingPt) {
+    return { dir: bestRingPt, snappedLabel: bestRingLabel };
+  }
+
+  const snapMaxRad = 360 / R;
+  let bestDir: [number, number, number] = nDir;
+  let bestLabel: string | null = null;
+  let bestDist = snapMaxRad;
+  for (const p of [...pins, ...pregenPins]) {
+    if (p.kind === 'downtown_seed' || p.kind === 'dome_core' || p.kind === 'spaceport') continue;
+    const d = Math.acos(Math.max(-1, Math.min(1, dot3(nDir, p.localDir))));
+    if (d <= bestDist) {
+      bestDist = d;
+      bestDir = p.localDir;
+      bestLabel = p.label ?? SURFACE_PIN_CATALOG[p.kind].label;
+    }
+  }
+  return { dir: bestDir, snappedLabel: bestLabel };
 }

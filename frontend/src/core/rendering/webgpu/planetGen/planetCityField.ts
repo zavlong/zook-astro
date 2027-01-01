@@ -53,9 +53,9 @@ export const CITY_FLAG_UNDER_CONSTRUCTION = 256; // 1 << 8
 export const CITY_FLAG_BLUEPRINT = 512; // 1 << 9
 export const CITY_FLAG_PAINT_INDUSTRIAL = 1024; // 1 << 10
 export const CITY_LANDMARK_SHIFT = 11;
-export const CITY_LANDMARK_MASK = 7 << CITY_LANDMARK_SHIFT; // 3 bits (0..7)
+export const CITY_LANDMARK_MASK = 15 << CITY_LANDMARK_SHIFT; // 4 bits (0..15)
 
-export type CityLandmarkType = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+export type CityLandmarkType = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
 export const DOWNTOWN_BIOME_COLOR = '#e09f3e';
 export const SUBURBS_BIOME_COLOR = '#7d8ca3';
@@ -558,7 +558,7 @@ export function packCityPointsStorage(
         (s.paintZone === 'mine' ? CITY_FLAG_PAINT_MINE : 0) |
         (s.paintZone === 'suburb' ? CITY_FLAG_PAINT_SUBURB : 0) |
         (s.paintZone === 'industrial' || s.isIndustrialComplex ? CITY_FLAG_PAINT_INDUSTRIAL : 0) |
-        (((s.landmarkType ?? 0) & 7) << CITY_LANDMARK_SHIFT) |
+        (((s.landmarkType ?? 0) & 15) << CITY_LANDMARK_SHIFT) |
         (s.buildState === 'constructing' ? CITY_FLAG_UNDER_CONSTRUCTION : 0) |
         (s.buildState === 'blueprint' ? CITY_FLAG_BLUEPRINT : 0);
       target[base + 0] = s.dir[0];

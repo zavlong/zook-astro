@@ -9,7 +9,13 @@
  *      target tile is coastal (or sits on a tiny landmass with zero coastal tiles).
  */
 
-import type { VoronoiCell, WorldBody } from './types';
+import type { TechId, VoronoiCell, WorldBody } from './types';
+
+export const EXTREME_HABITATS_TECH: TechId = 'extreme_habitats';
+
+export function hasExtremeHabitats(unlockedTechs?: readonly TechId[]): boolean {
+  return Boolean(unlockedTechs?.includes(EXTREME_HABITATS_TECH));
+}
 
 export interface TileClaimReachability {
   allowed: boolean;
@@ -41,34 +47,44 @@ function getLandComponent(
 export function evaluateTileClaimReachability(
   body: WorldBody,
   cell: VoronoiCell,
-  factionId: string
+  factionId: string,
+  unlockedTechs: readonly TechId[] = []
 ): TileClaimReachability {
-  if (cell.isOcean) {
-    return { allowed: false, mode: 'blocked', reason: 'Ocean tiles cannot be claimed' };
+  const canExtreme = hasExtremeHabitats(unlockedTechs);
+  if (cell.isOcean && !canExtreme) {
+    return { allowed: false, mode: 'blocked', reason: 'Requires Marine & Polar Habitats tech' };
   }
   if (cell.ownerFactionId !== null) {
     return { allowed: false, mode: 'blocked', reason: 'Tile is already claimed' };
   }
 
   const cells = body.voronoiCells;
-  const ownedLand = cells.filter((c) => !c.isOcean && c.ownerFactionId === factionId);
-  if (ownedLand.length === 0) {
+  const ownedTiles = cells.filter((c) => c.ownerFactionId === factionId && (canExtreme || !c.isOcean));
+  if (ownedTiles.length === 0) {
     return { allowed: true, mode: 'foothold' };
   }
 
-  // 1. Direct land/isthmus adjacency
-  const isAdjacent = ownedLand.some(
+  // 1. Direct border adjacency (including ocean/coastal borders once Marine & Polar Habitats is unlocked)
+  const isAdjacent = ownedTiles.some(
     (o) => o.neighbors.includes(cell.siteIndex) || cell.neighbors.includes(o.siteIndex)
   );
   if (isAdjacent) {
     return { allowed: true, mode: 'adjacent' };
   }
 
+  // If targeting an ocean tile with extreme habitats, allow claiming from any coastal or ocean holding
+  if (cell.isOcean && canExtreme) {
+    const hasMarineAccess = ownedTiles.some((c) => c.isCoastal || c.isOcean);
+    return hasMarineAccess
+      ? { allowed: true, mode: 'sea_only' }
+      : { allowed: false, mode: 'blocked', reason: 'Requires a coastal or ocean tile first' };
+  }
+
   // 2. Check if target is reachable from any owned tile purely over land
   const landReachable = new Set<number>();
   const queue: number[] = [];
-  for (const o of ownedLand) {
-    if (!landReachable.has(o.siteIndex)) {
+  for (const o of ownedTiles) {
+    if (!o.isOcean && !landReachable.has(o.siteIndex)) {
       landReachable.add(o.siteIndex);
       queue.push(o.siteIndex);
     }
@@ -104,7 +120,7 @@ export function evaluateTileClaimReachability(
     };
   }
 
-  const factionHasCoast = ownedLand.some((c) => c.isCoastal);
+  const factionHasCoast = ownedTiles.some((c) => c.isCoastal || c.isOcean);
   if (!factionHasCoast) {
     return {
       allowed: false,
@@ -137,13 +153,15 @@ export function evaluateTileClaimReachability(
 
 export function getClaimableCellsForFaction(
   body: WorldBody,
-  factionId: string
+  factionId: string,
+  unlockedTechs: readonly TechId[] = []
 ): VoronoiCell[] {
+  const canExtreme = hasExtremeHabitats(unlockedTechs);
   return body.voronoiCells.filter(
     (c) =>
-      !c.isOcean &&
+      (canExtreme || !c.isOcean) &&
       !c.ownerFactionId &&
       !c.construction &&
-      evaluateTileClaimReachability(body, c, factionId).allowed
+      evaluateTileClaimReachability(body, c, factionId, unlockedTechs).allowed
   );
 }

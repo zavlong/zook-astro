@@ -68,7 +68,7 @@ export function computeOrderUpfrontCost(
     case 'claim_tile': {
       const body = state.bodies.find((b) => b.id === order.bodyId);
       const cell = body?.voronoiCells.find((c) => c.id === order.cellId);
-      if (!body || !cell || cell.isOcean) return null;
+      if (!body || !cell || (cell.isOcean && !faction.unlockedTechs.includes('extreme_habitats'))) return null;
       return copyCost(computeTileClaimCost(body, cell, faction)) ?? null;
     }
     case 'build_district':
@@ -152,8 +152,39 @@ export function queueOrderWithUpfrontCost(
   if (order.kind === 'claim_tile') {
     const body = state.bodies.find((b) => b.id === order.bodyId);
     const cell = body?.voronoiCells.find((c) => c.id === order.cellId);
-    if (!body || !cell || !evaluateTileClaimReachability(body, cell, factionId).allowed) {
+    const unlocked = state.factions[factionIdx].unlockedTechs;
+    if (!body || !cell || !evaluateTileClaimReachability(body, cell, factionId, unlocked).allowed) {
       return state;
+    }
+  }
+
+  if (order.kind === 'build_district') {
+    const body = state.bodies.find((b) => b.id === order.bodyId);
+    const cell = body?.voronoiCells.find((c) => c.id === order.cellId);
+    const def = DISTRICTS[order.district];
+    const unlocked = state.factions[factionIdx].unlockedTechs;
+    if (!body || !cell || !def) return state;
+    if (def.requiresTech && !unlocked.includes(def.requiresTech)) return state;
+    if ((cell.isOcean || cell.isIce) && !unlocked.includes('extreme_habitats')) return state;
+    if (def.requiresCoastalOrOcean && !cell.isCoastal && !cell.isOcean) return state;
+    if (def.maxPerBody) {
+      const existingCount = body.voronoiCells.filter(
+        (c) =>
+          c.id !== cell.id &&
+          c.ownerFactionId === factionId &&
+          (c.district === order.district ||
+            c.construction?.item === order.district ||
+            c.surfacePins?.some((p) => p.districtType === order.district && !p.isDraft))
+      ).length;
+      const queuedCount = state.pendingOrders.filter(
+        (o) =>
+          o.kind === 'build_district' &&
+          o.factionId === factionId &&
+          o.bodyId === body.id &&
+          o.cellId !== cell.id &&
+          o.district === order.district
+      ).length;
+      if (existingCount + queuedCount >= def.maxPerBody) return state;
     }
   }
 

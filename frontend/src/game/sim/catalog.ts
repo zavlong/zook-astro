@@ -224,6 +224,34 @@ export const DISTRICTS: Record<DistrictType, DistrictDef> = {
     allowedOnHomeworld: true,
     allowsGroundShips: false,
   },
+  seaport: {
+    id: 'seaport',
+    label: 'Deepwater Seaport',
+    shortLabel: 'SEAPORT',
+    description: 'Maritime freight terminal and gantry complex. Requires a coastal or ocean tile.',
+    cost: { alloys: 16, silicates: 14, energy: 8 },
+    buildMonths: 2,
+    inputs: { energy: 2 },
+    outputs: { money: 8.5, food: 2, water: 2, population: 0.8 },
+    research: { engineering: 1.0 },
+    allowedOnHomeworld: true,
+    allowsGroundShips: false,
+    requiresCoastalOrOcean: true,
+  },
+  planetary_capital: {
+    id: 'planetary_capital',
+    label: 'Planetary Capital',
+    shortLabel: 'CAPITAL',
+    description: 'Monumental planetary administration citadel. Limit 1 per planet per empire; boosts credits, population growth, and all research fields.',
+    cost: { alloys: 32, electronics: 18, polymers: 16, money: 40 },
+    buildMonths: 3,
+    inputs: { energy: 3 },
+    outputs: { money: 14.0, population: 1.8 },
+    research: { physics: 1, materials: 1, engineering: 1, mathematics: 1.5, biology: 1 },
+    allowedOnHomeworld: true,
+    allowsGroundShips: false,
+    maxPerBody: 1,
+  },
   spaceport: {
     id: 'spaceport',
     label: 'Grounded Spaceport',
@@ -498,6 +526,15 @@ export const SHIP_CLASS_LIST: readonly ShipClassDef[] = Object.values(SHIP_CLASS
 
 export const TECHS: readonly TechDef[] = [
   // ACT I — Infrastructure-Sorted: Physics / Materials / Engineering / Mathematics / Biology & Medicine
+  {
+    id: 'extreme_habitats',
+    field: 'engineering',
+    label: 'Marine & Polar Habitats',
+    act: 1,
+    cost: 35,
+    prerequisites: [],
+    summary: 'Unlocks claiming ocean tiles, constructing floating marine districts on water, and building pressurized domed cities on icy tiles.',
+  },
   {
     id: 'orbital_optics',
     field: 'physics',

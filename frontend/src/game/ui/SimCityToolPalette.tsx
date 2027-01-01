@@ -29,12 +29,6 @@ import { DistrictIcon } from './ResourceIcons';
 export type TerrainEditTool = SurfacePinKind | 'road_tool' | 'bulldoze_tool';
 export type SimCityPaletteTab = 'zones' | 'buildings';
 
-const BRUSH_SIZES: ReadonlyArray<{ id: 'S' | 'M' | 'L'; mult: number }> = [
-  { id: 'S', mult: 0.72 },
-  { id: 'M', mult: 1.0 },
-  { id: 'L', mult: 1.4 },
-];
-
 export const SIMCITY_ROAD_KINDS: ReadonlyArray<{
   id: SurfaceRoadKind;
   short: string;
@@ -55,9 +49,11 @@ const ZONE_ORDER: readonly SurfacePinKind[] = [
 ];
 
 const BUILDING_ORDER: readonly SurfacePinKind[] = [
+  'planetary_capital',
   'dome_core',
   'downtown_seed',
   'spaceport',
+  'seaport',
   'trade_exchange',
   'university',
   'data_center',
@@ -71,6 +67,10 @@ export interface SimCityToolPaletteProps {
   activeTab: SimCityPaletteTab;
   activeTool: TerrainEditTool;
   brushMult: number;
+  activeAreaKm2: number;
+  bulldozeRadiusM: number;
+  isCoastalOrOcean: boolean;
+  hasPlanetaryCapital: boolean;
   roadKind: SurfaceRoadKind;
   draftRoadPointCount: number;
   isOwner: boolean;
@@ -89,6 +89,10 @@ export function SimCityToolPalette({
   activeTab,
   activeTool,
   brushMult,
+  activeAreaKm2,
+  bulldozeRadiusM,
+  isCoastalOrOcean,
+  hasPlanetaryCapital,
   roadKind,
   draftRoadPointCount,
   isOwner,
@@ -118,7 +122,7 @@ export function SimCityToolPalette({
   return (
     <div
       data-terrain-hud
-      className="fixed bottom-3 left-1/2 -translate-x-1/2 z-[55] flex flex-col items-center gap-1.5 max-w-[calc(100vw-24px)]"
+      className="fixed bottom-3 left-1/2 -translate-x-1/2 z-[55] flex flex-col items-center gap-1.5 w-max max-w-[calc(100vw-24px)]"
     >
       {/* Top compact mode tabs */}
       <div className="zk-glass inline-flex items-center gap-1 px-1.5 py-1 rounded-full border border-rim bg-[rgb(6_10_18/0.92)] backdrop-blur-md shadow-zk-2 font-mono text-[9.5px]">
@@ -189,23 +193,31 @@ export function SimCityToolPalette({
       </div>
 
       {/* Bottom contextual item bar */}
-      <div className="zk-glass flex items-center gap-1 px-2 py-1.5 rounded-lg border border-rim bg-[rgb(6_10_18/0.92)] backdrop-blur-md shadow-zk-2 max-w-full overflow-x-auto">
+      <div className="zk-glass flex items-center gap-0.5 px-1.5 py-1 rounded-lg border border-rim bg-[rgb(6_10_18/0.92)] backdrop-blur-md shadow-zk-2 max-w-full overflow-x-auto">
         {!isRoadTool &&
           !isBulldozeTool &&
           activeItems.map((spec) => {
             const mapped = mapPinKindToDistrict(spec.id);
             const reqTech = mapped ? DISTRICTS[mapped].requiresTech : undefined;
-            const locked = Boolean(reqTech && !unlockedTechs.includes(reqTech));
+            const techLocked = Boolean(reqTech && !unlockedTechs.includes(reqTech));
+            const coastLocked = spec.id === 'seaport' && !isCoastalOrOcean;
+            const capitalLocked = spec.id === 'planetary_capital' && hasPlanetaryCapital;
+            const locked = techLocked || coastLocked || capitalLocked;
+            const lockReason = techLocked
+              ? `Locked: requires ${reqTech}`
+              : coastLocked
+                ? 'Requires coastal or ocean tile'
+                : 'Limit: 1 Planetary Capital per planet';
             const isActive = activeTool === spec.id;
             return (
               <button
                 key={spec.id}
                 type="button"
                 disabled={locked}
-                title={locked ? `${spec.label} (Locked: requires ${reqTech})` : spec.label}
+                title={locked ? `${spec.label} (${lockReason})` : spec.label}
                 onClick={() => onSelectTool(spec.id)}
                 className={cx(
-                  'inline-flex items-center gap-1 h-7 px-1.5 rounded-xs border font-mono text-[9.5px] transition-colors shrink-0',
+                  'inline-flex items-center gap-0.5 h-7 px-1 rounded-xs border font-mono text-[8.5px] transition-colors shrink-0',
                   locked
                     ? 'border-transparent text-ink-3/50 opacity-60 cursor-not-allowed'
                     : isActive
@@ -214,14 +226,14 @@ export function SimCityToolPalette({
                 )}
               >
                 {locked ? (
-                  <Lock className="size-3 text-ink-3 shrink-0" />
+                  <Lock className="size-2.5 text-ink-3 shrink-0" />
                 ) : mapped ? (
                   <span style={{ color: spec.accentHex }} className="inline-flex shrink-0">
-                    <DistrictIcon district={mapped} size={12} />
+                    <DistrictIcon district={mapped} size={10.5} />
                   </span>
                 ) : (
                   <span
-                    className="size-2 rounded-full shrink-0"
+                    className="size-1.5 rounded-full shrink-0"
                     style={{ backgroundColor: spec.accentHex }}
                   />
                 )}
@@ -230,24 +242,28 @@ export function SimCityToolPalette({
             );
           })}
 
-        {isZoneTool && (
+        {(isZoneTool || isBulldozeTool) && (
           <>
-            <div className="w-px h-5 bg-line mx-0.5" />
-            {BRUSH_SIZES.map((b) => (
-              <button
-                key={b.id}
-                type="button"
-                onClick={() => onSetBrushMult(b.mult)}
-                className={cx(
-                  'size-6 rounded-xs border font-mono text-[9.5px] cursor-pointer shrink-0',
-                  brushMult === b.mult
-                    ? 'border-signal/65 bg-signal/20 text-signal'
-                    : 'border-line text-ink-3 hover:text-ink'
-                )}
-              >
-                {b.id}
-              </button>
-            ))}
+            {isZoneTool && <div className="w-px h-5 bg-line mx-0.5" />}
+            <label
+              className="inline-flex items-center gap-1.5 px-1.5 font-mono text-[9px] text-ink-2 shrink-0"
+              title="Brush size (Shift + Scroll)"
+            >
+              <span className="text-ink-3 uppercase">Size</span>
+              <input
+                type="range"
+                min={0.35}
+                max={2.5}
+                step={0.05}
+                value={brushMult}
+                aria-label="Brush size"
+                onChange={(e) => onSetBrushMult(Number(e.target.value))}
+                className="w-20 h-1 accent-sky-400 cursor-pointer"
+              />
+              <span className="zk-num text-signal w-11 text-right">
+                {isBulldozeTool ? `${bulldozeRadiusM}m` : `${activeAreaKm2.toFixed(1)}km²`}
+              </span>
+            </label>
           </>
         )}
 
@@ -277,8 +293,8 @@ export function SimCityToolPalette({
         )}
 
         {isBulldozeTool && (
-          <span className="px-2 font-mono text-[10px] text-danger/90 whitespace-nowrap">
-            Click or drag to bulldoze zones, buildings &amp; roads (100% refund)
+          <span className="px-1.5 font-mono text-[9.5px] text-danger/90 whitespace-nowrap">
+            Drag to erase (100% refund) · Shift+Scroll=Size
           </span>
         )}
 

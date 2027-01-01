@@ -18,6 +18,7 @@ import {
   Check,
   Eye,
   FastForward,
+  Heart,
   Pause,
   Pencil,
   Play,
@@ -37,8 +38,10 @@ import {
 } from '../sim/simCityEngine';
 import { SURFACE_PIN_CATALOG } from '../sim/surfacePins';
 import { formatSimDateWithDay } from '../sim/tickEngine';
+import { computeTileOverview } from '../sim/tileOverview';
+import { habitabilityToHex } from '../sim/tileTerrainData';
 import type { DistrictType, GameState, SurfacePin, SurfaceRoadKind, VoronoiCell, WorldBody } from '../sim/types';
-import { ResourceCostStrip, ResourceIcon } from './ResourceIcons';
+import { ResourceCostStrip, ResourceFlowStrip, ResourceIcon } from './ResourceIcons';
 
 const ROAD_LABELS: Record<SurfaceRoadKind, string> = {
   highway: 'Highway',
@@ -209,6 +212,7 @@ export function SimCityTopBar({
 }
 
 export interface SimCitySidebarProps {
+  state: GameState;
   body: WorldBody;
   cell: VoronoiCell;
   pregenPins?: readonly SurfacePin[];
@@ -219,6 +223,7 @@ export interface SimCitySidebarProps {
 }
 
 export function SimCitySidebar({
+  state,
   body,
   cell,
   pregenPins,
@@ -231,6 +236,11 @@ export function SimCitySidebar({
   const roads = cell.surfaceRoads ?? [];
   const hubs = pins.filter((p) => !isAreaMeasuredPinKind(p.kind));
   const pregenHubs = (pregenPins ?? []).filter((p) => !isAreaMeasuredPinKind(p.kind));
+  const owner = cell.ownerFactionId
+    ? state.factions.find((f) => f.id === cell.ownerFactionId) ?? null
+    : null;
+  const overview = computeTileOverview(cell, body, owner, state);
+  const habitHex = habitabilityToHex(overview.habitabilityPct / 100);
   const rollup = computeTileAreaDistrictRollup(cell, body);
   const districtEntries = Object.values(rollup.byDistrict).filter(
     (e): e is NonNullable<typeof e> =>
@@ -245,25 +255,96 @@ export function SimCitySidebar({
     rollup.industrialConstructingAreaKm2 > 0 ||
     rollup.industrialDraftAreaKm2 > 0;
 
-  if (
-    districtEntries.length === 0 &&
-    !hasResidential &&
-    !hasIndustrial &&
-    hubs.length === 0 &&
-    pregenHubs.length === 0 &&
-    roads.length === 0
-  ) {
-    return null;
-  }
-
   return (
     <div
       data-terrain-hud
-      className="fixed left-3 top-16 z-[55] w-[240px] max-h-[60vh] overflow-y-auto zk-glass rounded-md border border-rim bg-[rgb(6_10_18/0.86)] backdrop-blur-md p-2 flex flex-col gap-2"
+      data-simcity-stats
+      className="fixed left-3 top-16 z-[55] w-[262px] max-h-[calc(100vh-148px)] overflow-y-auto zk-glass rounded-md border border-rim bg-[rgb(6_10_18/0.88)] backdrop-blur-md p-2 flex flex-col gap-2"
     >
+      {/* 0. City Stats: Population, GDP, Urban, Habitability & Monthly Economy */}
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-center justify-between px-0.5">
+          <span className="font-mono text-[8.5px] uppercase text-ink-3 tracking-wider">
+            City Stats
+          </span>
+          <span
+            className={`font-mono text-[8px] uppercase px-1.5 py-0.5 rounded-xs border ${
+              overview.settlementStyle === 'floating'
+                ? 'border-cyan-400/45 bg-cyan-400/15 text-cyan-300'
+                : overview.settlementStyle === 'domed'
+                  ? 'border-signal/45 bg-signal/15 text-signal'
+                  : 'border-ok/45 bg-ok/15 text-ok'
+            }`}
+          >
+            {overview.settlementStyle === 'floating'
+              ? 'Floating'
+              : overview.settlementStyle === 'domed'
+                ? 'Domed'
+                : 'Open-Air'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-1 font-mono text-[9.5px]">
+          <div className="rounded-xs border border-line bg-fill-1 px-2 py-1">
+            <div className="text-[7.5px] uppercase text-ink-3">Population</div>
+            <div className="text-ink font-semibold zk-num leading-tight">{overview.populationLabel}</div>
+            <div className="text-[7.5px] text-ink-3 zk-num">Cap {overview.popCapLabel}</div>
+          </div>
+          <div className="rounded-xs border border-line bg-fill-1 px-2 py-1">
+            <div className="text-[7.5px] uppercase text-ink-3">GDP</div>
+            <div className="text-ink font-semibold zk-num leading-tight">{overview.gdpLabel}</div>
+            <div className="text-[7.5px] text-ink-3 zk-num">×{overview.outputMultiplier.toFixed(2)} Out</div>
+          </div>
+          <div className="rounded-xs border border-line bg-fill-1 px-2 py-1">
+            <div className="text-[7.5px] uppercase text-ink-3">Urban</div>
+            <div className="text-ink font-semibold zk-num leading-tight">{overview.urbanLabel}</div>
+            <div className="text-[7.5px] text-ink-3 zk-num">+{overview.popGrowthRatePct}%/yr</div>
+          </div>
+          <div className="rounded-xs border border-line bg-fill-1 px-2 py-1">
+            <div className="text-[7.5px] uppercase text-ink-3">Habitability</div>
+            <div className="font-semibold zk-num leading-tight" style={{ color: habitHex }}>
+              {overview.habitabilityLabel}
+            </div>
+            <div className="text-[7.5px] text-ink-3 zk-num">Flat {overview.buildableLandPct}%</div>
+          </div>
+        </div>
+
+        <div className="rounded-xs border border-line bg-fill-1 px-2 py-1.5 flex flex-col gap-1">
+          <div className="flex items-center justify-between font-mono text-[8px] uppercase text-ink-3">
+            <span>Economy / Mo</span>
+            <span className="inline-flex items-center gap-1.5 text-[8px] text-ink-2">
+              <span className="inline-flex items-center gap-0.5" title="Power upkeep">
+                <ResourceIcon resource="energy" size={9} />
+                {overview.upkeep.power}
+              </span>
+              <span className="inline-flex items-center gap-0.5" title="Credits upkeep">
+                <ResourceIcon resource="money" size={9} />
+                {overview.upkeep.credits}
+              </span>
+              <span className="inline-flex items-center gap-0.5" title="Life support upkeep">
+                <Heart className="size-2 text-signal" />
+                {overview.upkeep.lifeSupport}
+              </span>
+            </span>
+          </div>
+          {overview.hasEconomy ? (
+            <ResourceFlowStrip
+              inputs={overview.effectiveInputs}
+              outputs={overview.effectiveOutputs}
+              research={overview.effectiveResearch}
+              iconSize={10}
+            />
+          ) : (
+            <div className="font-mono text-[8.5px] text-ink-3">
+              No active district economy yet
+            </div>
+          )}
+        </div>
+      </div>
+
       {/* 1. Area-Measured Rural / Housing / Industrial Districts (km²) */}
       {(districtEntries.length > 0 || hasResidential || hasIndustrial) && (
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1 pt-1 border-t border-line">
           <div className="font-mono text-[8.5px] uppercase text-ink-3 tracking-wider px-1">
             District Areas (km²)
           </div>

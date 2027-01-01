@@ -28,7 +28,7 @@ const CITY_FLAG_UNDER_CONSTRUCTION: u32 = 256u;
 const CITY_FLAG_BLUEPRINT: u32 = 512u;
 const CITY_FLAG_PAINT_INDUSTRIAL: u32 = 1024u;
 const CITY_LANDMARK_SHIFT: u32 = 11u;
-const CITY_LANDMARK_MASK: u32 = 7u << 11u;
+const CITY_LANDMARK_MASK: u32 = 15u << 11u;
 
 // 64 bytes (4 × vec4<f32>) per discrete city seed in a read-only storage buffer.
 struct CityPoint {
@@ -65,7 +65,7 @@ fn cityPointFlags(cp: CityPoint) -> u32 {
 }
 
 fn cityPointLandmarkType(cp: CityPoint) -> u32 {
-  return (cityPointFlags(cp) >> CITY_LANDMARK_SHIFT) & 7u;
+  return (cityPointFlags(cp) >> CITY_LANDMARK_SHIFT) & 15u;
 }
 
 fn cityRoadOffset(cp: CityPoint) -> u32 {
