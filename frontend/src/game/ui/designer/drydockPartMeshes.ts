@@ -1,7 +1,7 @@
 /**
  * Zook Astro: Early Space Age — Modular 3D Ship & Station Part Builders + Thumbnail Cache
  *
- * Builds distinct multi-part 3D assemblies for all 15 ship modules and all 6 station/aerostat
+ * Builds distinct multi-part 3D assemblies for all 17 ship modules and all 6 station/aerostat
  * bays, plus a holographic blueprint ghost mode and a single-pass offscreen WebGL2 renderer
  * that caches 128×128 PNG data URLs for the left component palette (zero extra live contexts).
  */
@@ -61,7 +61,7 @@ export function disposeGroupGeometries(root: THREE.Object3D): void {
 }
 
 /**
- * Builds one of the 15 ship module parts in local hardpoint space.
+ * Builds one of the 17 ship module parts in local hardpoint space.
  * Propulsion points aft along `-Z`, power extends laterally along `±X`,
  * sensors/weapons mount dorsally along `+Y`, cargo mounts radially/ventrally.
  */
@@ -170,6 +170,31 @@ export function buildShipPartGroup(
       addMesh(g, new THREE.BoxGeometry(0.28, 0.22, 0.42), mats.hullMat, [0.18, 0.06, 0]);
       break;
     }
+    case 'colony_berths': {
+      // Twin pressurized cylindrical residential berth drums joined by an armored cross-tunnel
+      addMesh(g, new THREE.CylinderGeometry(0.10, 0.10, 0.62, 12), mats.hullDarkMat, [0, 0, 0], [0, 0, Math.PI / 2]);
+      addMesh(g, new THREE.BoxGeometry(0.74, 0.055, 0.20), mats.trussMat, [0, -0.15, 0.16]);
+      addMesh(g, new THREE.BoxGeometry(0.74, 0.055, 0.20), mats.trussMat, [0, -0.15, -0.16]);
+      // Ventral gold-foil thermal MLI shield plate
+      addMesh(g, new THREE.BoxGeometry(0.68, 0.032, 0.58), mats.goldFoilMat, [0, -0.20, 0]);
+      for (const side of [-1, 1] as const) {
+        const bx = side * 0.30;
+        // Main pressurized berth drum + hemispherical pressure endcaps
+        addMesh(g, new THREE.CylinderGeometry(0.17, 0.17, 0.68, 16), mats.hullMat, [bx, 0, 0], [Math.PI / 2, 0, 0]);
+        addMesh(g, new THREE.SphereGeometry(0.17, 14, 10), mats.hullMat, [bx, 0, 0.34]);
+        addMesh(g, new THREE.SphereGeometry(0.17, 14, 10), mats.hullMat, [bx, 0, -0.34]);
+        // Structural docking collars & accent ribs
+        addMesh(g, new THREE.TorusGeometry(0.176, 0.022, 8, 20), mats.hullDarkMat, [bx, 0, 0.24]);
+        addMesh(g, new THREE.TorusGeometry(0.176, 0.022, 8, 20), mats.hullDarkMat, [bx, 0, -0.24]);
+        addMesh(g, new THREE.TorusGeometry(0.174, 0.016, 8, 20), mats.accentMat, [bx, 0, 0]);
+        // Warm-amber residential cabin viewport strips
+        addMesh(g, new THREE.BoxGeometry(0.03, 0.055, 0.14), mats.amberGlowMat, [bx + side * 0.162, 0.04, 0.12]);
+        addMesh(g, new THREE.BoxGeometry(0.03, 0.055, 0.14), mats.amberGlowMat, [bx + side * 0.162, 0.04, -0.12]);
+        // Dorsal airlock hatch dome
+        addMesh(g, new THREE.CylinderGeometry(0.055, 0.068, 0.06, 10), mats.hullDarkMat, [bx, 0.18, 0]);
+      }
+      break;
+    }
     case 'hab_ring': {
       // Large pressurized centrifuge habitation ring with 4 radial spokes & viewport collar
       addMesh(g, new THREE.TorusGeometry(0.72, 0.095, 12, 34), mats.hullMat);
@@ -189,6 +214,42 @@ export function buildShipPartGroup(
         addMesh(g, new THREE.TorusGeometry(0.16, 0.018, 8, 16), mats.accentMat, [side * 0.36, 0, 0.14]);
         addMesh(g, new THREE.TorusGeometry(0.16, 0.018, 8, 16), mats.accentMat, [side * 0.36, 0, -0.14]);
         addMesh(g, new THREE.BoxGeometry(0.32, 0.05, 0.08), mats.trussMat, [side * 0.18, 0, 0]);
+      }
+      break;
+    }
+    case 'arcology_cryo_pod': {
+      // Heavy cryo-spine + 4 radial frosted stasis capsules + dorsal emerald biosphere dome + gold baffles
+      addMesh(g, new THREE.CylinderGeometry(0.16, 0.16, 0.86, 16), mats.hullDarkMat, [0, 0, 0], [Math.PI / 2, 0, 0]);
+      addMesh(g, new THREE.TorusGeometry(0.19, 0.028, 8, 22), mats.trussMat, [0, 0, 0.40]);
+      addMesh(g, new THREE.TorusGeometry(0.19, 0.028, 8, 22), mats.trussMat, [0, 0, -0.40]);
+      addMesh(g, new THREE.TorusGeometry(0.175, 0.020, 8, 22), mats.cyanGlowMat, [0, 0, 0.18]);
+      addMesh(g, new THREE.TorusGeometry(0.175, 0.020, 8, 22), mats.cyanGlowMat, [0, 0, -0.18]);
+
+      // 4 radial frosted cryo-sleeper stasis capsules in an X-cluster
+      for (let i = 0; i < 4; i++) {
+        const ang = (i * Math.PI) / 2 + Math.PI / 4;
+        const cx = Math.cos(ang) * 0.34;
+        const cy = Math.sin(ang) * 0.34;
+        addMesh(g, new THREE.BoxGeometry(0.28, 0.045, 0.09), mats.trussMat, [cx * 0.52, cy * 0.52, 0.16], [0, 0, ang]);
+        addMesh(g, new THREE.BoxGeometry(0.28, 0.045, 0.09), mats.trussMat, [cx * 0.52, cy * 0.52, -0.16], [0, 0, ang]);
+        addMesh(g, new THREE.CylinderGeometry(0.125, 0.125, 0.64, 14), mats.cryoMat, [cx, cy, 0], [Math.PI / 2, 0, 0]);
+        addMesh(g, new THREE.SphereGeometry(0.125, 12, 10), mats.cryoMat, [cx, cy, 0.32]);
+        addMesh(g, new THREE.SphereGeometry(0.125, 12, 10), mats.cryoMat, [cx, cy, -0.32]);
+        addMesh(g, new THREE.TorusGeometry(0.132, 0.016, 8, 16), mats.accentMat, [cx, cy, 0.14]);
+        addMesh(g, new THREE.TorusGeometry(0.132, 0.016, 8, 16), mats.accentMat, [cx, cy, -0.14]);
+        addMesh(g, new THREE.TorusGeometry(0.130, 0.014, 8, 16), mats.cyanGlowMat, [cx, cy, 0]);
+      }
+
+      // Prominent dorsal emerald biosphere / greenhouse dome (represents carried arcology prefabs)
+      addMesh(g, new THREE.CylinderGeometry(0.21, 0.24, 0.10, 16), mats.hullMat, [0, 0.22, 0]);
+      addMesh(g, new THREE.SphereGeometry(0.185, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2), mats.greenBioMat, [0, 0.26, 0]);
+      addMesh(g, new THREE.SphereGeometry(0.22, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2), mats.biodomeMat, [0, 0.26, 0]);
+      addMesh(g, new THREE.TorusGeometry(0.22, 0.018, 8, 22), mats.hullMat, [0, 0.26, 0], [Math.PI / 2, 0, 0]);
+
+      // Paired gold-foil thermal baffle fins
+      for (const side of [-1, 1] as const) {
+        addMesh(g, new THREE.BoxGeometry(0.20, 0.032, 0.05), mats.trussMat, [side * 0.44, 0, 0]);
+        addMesh(g, new THREE.BoxGeometry(0.024, 0.26, 0.44), mats.goldFoilMat, [side * 0.56, 0, 0]);
       }
       break;
     }
@@ -351,7 +412,7 @@ export function buildStationBayGroup(
 let cachedThumbnails: Record<string, string> | null = null;
 
 /**
- * Lazily renders all 21 3D part thumbnails (15 ship modules + 6 station bays) once using
+ * Lazily renders all 23 3D part thumbnails (17 ship modules + 6 station bays) once using
  * a single temporary offscreen WebGL2 renderer, caches PNG data URLs, and immediately
  * frees the WebGL context.
  */
