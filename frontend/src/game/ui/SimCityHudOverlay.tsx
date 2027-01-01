@@ -31,6 +31,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
+import { formatPopDeltaTooltip } from '../sim/colonyDemographics';
 import { DISTRICTS } from '../sim/catalog';
 import { canAfford } from '../sim/economyTick';
 import { dirToLatLonDeg } from '../sim/planetFieldSampler';
@@ -75,6 +76,8 @@ export interface SimCityTopBarProps {
   onSetCameraMode: (mode: 'overview' | 'first-person') => void;
   onSetEditMode: (next: boolean) => void;
   onOpenSaveLoad?: () => void;
+  showTileBorders?: boolean;
+  onToggleTileBorders?: () => void;
 }
 
 export function SimCityTopBar({
@@ -96,6 +99,8 @@ export function SimCityTopBar({
   onSetCameraMode,
   onSetEditMode,
   onOpenSaveLoad,
+  showTileBorders = true,
+  onToggleTileBorders,
 }: SimCityTopBarProps) {
   const player = state.factions.find((f) => f.isPlayer)!;
   const rollup = computeTileAreaDistrictRollup(cell, body);
@@ -191,6 +196,17 @@ export function SimCityTopBar({
         >
           Walk
         </Button>
+        {onToggleTileBorders && (
+          <Button
+            size="xs"
+            variant={showTileBorders ? 'accent' : 'ghost'}
+            data-toggle-borders-btn
+            title="Show or hide Voronoi tile boundaries on the surface"
+            onClick={onToggleTileBorders}
+          >
+            Borders
+          </Button>
+        )}
         {onOpenSaveLoad && (
           <Button
             size="xs"
@@ -317,8 +333,26 @@ export function SimCitySidebar({
         </div>
 
         <div className="grid grid-cols-2 gap-1 font-mono text-[9.5px]">
-          <div className="rounded-xs border border-line bg-fill-1 px-2 py-1">
-            <div className="text-[7.5px] uppercase text-ink-3">Population</div>
+          <div
+            className="rounded-xs border border-line bg-fill-1 px-2 py-1"
+            title={overview.popDelta ? formatPopDeltaTooltip(overview.popDelta) : undefined}
+          >
+            <div className="flex items-center justify-between text-[7.5px] uppercase text-ink-3">
+              <span>Population</span>
+              {overview.popDelta && (
+                <span
+                  className={
+                    overview.popDelta.netMonthly > 0
+                      ? 'text-ok zk-num'
+                      : overview.popDelta.netMonthly < 0
+                        ? 'text-err zk-num'
+                        : 'text-ink-3 zk-num'
+                  }
+                >
+                  {overview.popDelta.netMonthly > 0 ? `+${Math.round(overview.popDelta.netMonthly).toLocaleString()}` : Math.round(overview.popDelta.netMonthly).toLocaleString()}/mo
+                </span>
+              )}
+            </div>
             <div className="text-ink font-semibold zk-num leading-tight">{overview.populationLabel}</div>
             <div className="text-[7.5px] text-ink-3 zk-num">
               Cap {overview.popCapLabel}
@@ -339,7 +373,7 @@ export function SimCitySidebar({
               {overview.isOutpostCapped ? (
                 <span className="text-warn">0%/yr (Outpost)</span>
               ) : (
-                <span className="text-ink-3">+{overview.popGrowthRatePct}%/yr</span>
+                <span className="text-ink-3">{overview.popGrowthRatePct >= 0 ? '+' : ''}{overview.popGrowthRatePct}%/yr</span>
               )}
             </div>
           </div>
@@ -351,6 +385,41 @@ export function SimCitySidebar({
             <div className="text-[7.5px] text-ink-3 zk-num">Flat {overview.buildableLandPct}%</div>
           </div>
         </div>
+
+        {overview.popDelta && (
+          <div className="rounded-xs border border-line bg-fill-1 px-2 py-1 flex flex-col gap-0.5 font-mono text-[8px]">
+            <div className="flex items-center justify-between gap-1 text-ink-2" title={formatPopDeltaTooltip(overview.popDelta)}>
+              <span>
+                Nat <span className="text-ok zk-num">+{overview.popDelta.naturalMonthly.toLocaleString()}</span>
+                {' · '}Mig{' '}
+                <span className={`zk-num ${overview.popDelta.migrationMonthly > 0 ? 'text-signal' : overview.popDelta.migrationMonthly < 0 ? 'text-warn' : 'text-ink-3'}`}>
+                  {overview.popDelta.migrationMonthly >= 0 ? '+' : ''}{overview.popDelta.migrationMonthly.toLocaleString()}
+                </span>
+                {' · '}Att <span className={`zk-num ${overview.popDelta.attritionMonthly > 0 ? 'text-err' : 'text-ink-3'}`}>-{overview.popDelta.attritionMonthly.toLocaleString()}</span>
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-1 text-[7.5px]">
+              <span className={overview.popDelta.spaceportConnected ? 'text-ok' : 'text-ink-3'}>
+                {overview.popDelta.spaceportConnected
+                  ? `Spaceport Linked (${Math.round(overview.popDelta.spaceportThroughputCap / 1000)}K/mo)`
+                  : 'No Spaceport (Local Only)'}
+              </span>
+              {overview.popDelta.bootstrapProtected && (
+                <span className="text-signal uppercase">Bootstrap</span>
+              )}
+              {!overview.popDelta.bootstrapProtected && (overview.popDelta.lacksPower || overview.popDelta.lacksOxygen) && (
+                <span className="text-err uppercase">
+                  {overview.popDelta.lacksOxygen ? 'No O₂' : 'No Power'}
+                </span>
+              )}
+            </div>
+            {overview.offworldRoiSummary && (
+              <div className="text-[7.5px] text-accent truncate" title={overview.offworldRoiSummary}>
+                {overview.offworldRoiSummary}
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="rounded-xs border border-line bg-fill-1 px-2 py-1.5 flex flex-col gap-1">
           <div className="flex items-center justify-between font-mono text-[8px] uppercase text-ink-3">

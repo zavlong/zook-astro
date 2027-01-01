@@ -174,6 +174,7 @@ export interface TerrainViewportCanvasProps {
   /** Optional density cap tech-level override (`0.25 = Low-Rise`, `0.65 = Mid-Rise`, `1.0 = High-Rise`). */
   densityScaleOverride?: number | null;
   onCoordsChange?: (coords: { lat: number; lon: number }) => void;
+  onCenterDirChange?: (dir: [number, number, number]) => void;
   onGroundTelemetry?: (telemetry: SurfacePointTelemetry) => void;
   onHeadingChange?: (headingDeg: number) => void;
   active?: boolean;
@@ -440,6 +441,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       archStyleOverride = null,
       densityScaleOverride = null,
       onCoordsChange,
+      onCenterDirChange,
       onGroundTelemetry,
       onHeadingChange,
       active = true,
@@ -488,6 +490,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       lastPropDensity: number;
       lastEmittedLat: number;
       lastEmittedLon: number;
+      lastEmittedDir: [number, number, number] | null;
+      lastDirEmitMs: number;
       lastMovingCoordsFlush: boolean;
       lastSampleQueryMs: number;
       orbitYaw: number;
@@ -542,6 +546,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       lastPropDensity: -1,
       lastEmittedLat: NaN,
       lastEmittedLon: NaN,
+      lastEmittedDir: null as [number, number, number] | null,
+      lastDirEmitMs: 0,
       lastMovingCoordsFlush: false,
       lastSampleQueryMs: 0,
       orbitYaw: 0.65,
@@ -599,6 +605,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       roadSegments,
       interCityRoadCount,
       onCoordsChange,
+      onCenterDirChange,
       onGroundTelemetry,
       onHeadingChange,
       initialOrbitDistM,
@@ -635,6 +642,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       roadSegments,
       interCityRoadCount,
       onCoordsChange,
+      onCenterDirChange,
       onGroundTelemetry,
       onHeadingChange,
       initialOrbitDistM,
@@ -1495,6 +1503,17 @@ export const TerrainViewportCanvas = React.forwardRef<
           }
         }
 
+        if (p.onCenterDirChange && now - s.lastDirEmitMs >= 100) {
+          const ad = s.frame.anchorDir;
+          const prev = s.lastEmittedDir;
+          const dot = prev ? prev[0] * ad[0] + prev[1] * ad[1] + prev[2] * ad[2] : -1;
+          if (!prev || dot < Math.cos(0.0012)) {
+            s.lastDirEmitMs = now;
+            s.lastEmittedDir = [ad[0], ad[1], ad[2]];
+            p.onCenterDirChange([ad[0], ad[1], ad[2]]);
+          }
+        }
+
         // DPR-safe canvas & depth buffer resize driven by live Graphics Settings
         const dpr = computeEffectivePixelRatio(gfx, window.devicePixelRatio || 1);
         const w = Math.max(2, Math.round((canvas.clientWidth || 640) * dpr));
@@ -1744,7 +1763,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           ? computeColonyPressurizedMode(p.palette, localPressureBar, siteTempK)
           : false;
         const floatingModeF = cityPlacementModeToFloat(cityMode);
-        tf[108] = colonyCfg ? colonyCfg.intensity : 0.0;
+        const hasRoadSegsNow = (p.roadSegments?.length ?? 0) > 0;
+        tf[108] = Math.max(colonyCfg ? colonyCfg.intensity : 0.0, hasRoadSegsNow ? 0.25 : 0.0);
         tf[109] = colonyType;
         tf[110] = pressurizedMode ? 1.0 : 0.0;
         const hasColonyNow = Boolean(colonyCfg);
@@ -1762,7 +1782,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             ? packCityPointsStorage(p.citySites as readonly CityPoint[] | undefined, g.cityPointsStaging, 0)
             : packCityPointsStorage(undefined, g.cityPointsStaging, 0);
           let packedRoadCount = 0;
-          if (hasColonyNow) {
+          if (hasColonyNow || hasRoadSegsNow) {
             packedRoadCount = packRoadSegmentsStorage(
               p.roadSegments,
               curInterCnt,

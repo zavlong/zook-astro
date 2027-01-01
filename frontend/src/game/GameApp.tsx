@@ -1612,6 +1612,10 @@ export function GameApp() {
             onStepDay={handleStepDay}
             onCommitTurn={handleCommitTurn}
             onOpenSaveLoad={handleOpenSaveLoad}
+            onSelectCell={(nextCellId) => {
+              setSelection({ kind: 'cell', bodyId: tBody.id, cellId: nextCellId });
+              setTerrainEditTarget((prev) => (prev ? { ...prev, cellId: nextCellId } : prev));
+            }}
             onExit={() => {
               setTerrainEditTarget(null);
               setCenterView('surface');

@@ -14,6 +14,12 @@ import {
   RESEARCH_FIELDS,
   RESOURCE_KEYS,
 } from './catalog';
+import {
+  computeColonyPopUpkeep,
+  computeOffworldInvestmentBonus,
+  computeOffworldResearchBonus,
+  computeOffworldSpaceportExportDividend,
+} from './colonyDemographics';
 import { computeDomeMetrics } from './domeMechanics';
 import { isFleetInTransit } from './fleetTransit';
 import { computeTileAreaDistrictRollup, POWER_PLANT_BUILDING_SPECS } from './simCityEngine';
@@ -350,8 +356,11 @@ export function runMonthlyEconomy(state: GameState): void {
           if (res === 'ammonia' || res === 'organics') m *= extremophileMult;
           if (res === 'water') m *= waterTraitMult;
           if (res === 'money') m *= moneyTraitMult;
+          m *= computeOffworldInvestmentBonus(body, res);
           return m;
         };
+
+        const offResBonus = computeOffworldResearchBonus(body);
 
         if (cell.district) {
           const def = DISTRICTS[cell.district];
@@ -363,11 +372,25 @@ export function runMonthlyEconomy(state: GameState): void {
           }
 
           applySecondaryConversion(faction.resources, flow, def.inputs, scaledOutputs, 1.0, body, state);
-          addResearch(def.research, body.isHomeworld ? researchMult : 1.0);
+          addResearch(def.research, (body.isHomeworld ? researchMult : 1.0) * offResBonus);
         } else {
           // Claimed tile with SimCity zones/buildings still grants baseline territory trickle
           flow.population += body.isHomeworld ? 0.3 : 0.15;
           flow.money += (body.isHomeworld ? 1.2 : 0.6) * moneyTraitMult;
+        }
+
+        // Off-world elevated per-population colony life-support upkeep
+        if (!body.isHomeworld && cell.population && cell.population > 0) {
+          const popUpkeep = computeColonyPopUpkeep(cell, body, cell.population);
+          for (const [kRaw, v] of Object.entries(popUpkeep)) {
+            const k = kRaw as GameResourceKey;
+            if (typeof v === 'number' && v > 0) flow[k] -= v;
+          }
+        }
+
+        // Off-world low-gravity Spaceport Export Dividend
+        if (!body.isHomeworld && cell.district === 'spaceport') {
+          flow.money += computeOffworldSpaceportExportDividend(body, 1);
         }
 
         // Apply SimCity area-measured zones & discrete buildings (1:1 economy sync)
@@ -402,7 +425,7 @@ export function runMonthlyEconomy(state: GameState): void {
             if (indOutScale > 0) {
               addResearch(
                 { materials: 0.8, engineering: 0.8 },
-                (body.isHomeworld ? researchMult : 1.0) * indOutScale
+                (body.isHomeworld ? researchMult : 1.0) * offResBonus * indOutScale
               );
             }
           }
@@ -424,7 +447,7 @@ export function runMonthlyEconomy(state: GameState): void {
             }
             applySecondaryConversion(faction.resources, flow, dIn, dOut, 1.0, body, state);
             if (entry.areaFactor > 0) {
-              addResearch(dDef.research, (body.isHomeworld ? researchMult : 1.0) * entry.areaFactor);
+              addResearch(dDef.research, (body.isHomeworld ? researchMult : 1.0) * offResBonus * entry.areaFactor);
             }
           }
           const hubDistrictKeys = new Set([
@@ -453,7 +476,10 @@ export function runMonthlyEconomy(state: GameState): void {
             }
             applySecondaryConversion(faction.resources, flow, dIn, dOut, 1.0, body, state);
             if (outCnt > 0) {
-              addResearch(dDef.research, (body.isHomeworld ? researchMult : 1.0) * outCnt);
+              addResearch(dDef.research, (body.isHomeworld ? researchMult : 1.0) * offResBonus * outCnt);
+              if (!body.isHomeworld && dKey === 'spaceport' && cell.district !== 'spaceport') {
+                flow.money += computeOffworldSpaceportExportDividend(body, outCnt);
+              }
             }
           }
           const standaloneKeys = new Set([
@@ -757,6 +783,15 @@ export function computeResourceFlowBreakdown(
 
     for (const cell of body.voronoiCells) {
       if (cell.ownerFactionId !== faction.id) continue;
+      if (!body.isHomeworld && cell.population && cell.population > 0) {
+        const popUpkeep = computeColonyPopUpkeep(cell, body, cell.population);
+        for (const [kRaw, v] of Object.entries(popUpkeep)) {
+          const k = kRaw as GameResourceKey;
+          if (typeof v === 'number' && v > 0) {
+            pushExpense(k, 'colony_pop_upkeep', 'Colony Life Support', v, true);
+          }
+        }
+      }
       if (!cell.district) {
         emptyClaimCount++;
         continue;
@@ -778,6 +813,7 @@ export function computeResourceFlowBreakdown(
         if (res === 'ammonia' || res === 'organics') m *= extremophileMult;
         if (res === 'water') m *= waterTraitMult;
         if (res === 'money') m *= moneyTraitMult;
+        m *= computeOffworldInvestmentBonus(body, res);
         return m;
       };
       const scaledOutputs: Partial<ResourceMap> = {};
@@ -792,6 +828,15 @@ export function computeResourceFlowBreakdown(
         scaledOutputs,
         body
       );
+      if (!body.isHomeworld && cell.district === 'spaceport') {
+        pushIncome(
+          'money',
+          'spaceport_export',
+          'Spaceport Export Dividend',
+          computeOffworldSpaceportExportDividend(body, 1),
+          true
+        );
+      }
     }
 
     if (emptyClaimCount > 0) {
@@ -924,7 +969,12 @@ export function computeResearchFlowBreakdown(
     for (const cell of body.voronoiCells) {
       if (cell.ownerFactionId !== faction.id || !cell.district) continue;
       const def = DISTRICTS[cell.district];
-      addResearch(`district:${cell.district}`, def.label, def.research, body.isHomeworld ? researchMult : 1.0);
+      addResearch(
+        `district:${cell.district}`,
+        def.label,
+        def.research,
+        (body.isHomeworld ? researchMult : 1.0) * computeOffworldResearchBonus(body)
+      );
     }
 
     for (const slot of body.aerostatSlots) {

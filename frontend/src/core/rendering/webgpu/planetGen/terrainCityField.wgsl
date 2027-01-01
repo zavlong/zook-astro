@@ -59,6 +59,12 @@ const ROAD_TYPE_BRIDGE_ARCH: u32 = 12u;
 const ROAD_TYPE_BRIDGE_VIADUCT: u32 = 13u;
 const ROAD_TYPE_BRIDGE_TRUSS: u32 = 14u;
 const ROAD_TYPE_DIRT: u32 = 15u;
+const ROAD_TYPE_TILE_BORDER: u32 = 16u;
+const ROAD_TYPE_TILE_BORDER_ACTIVE: u32 = 17u;
+
+fn isTileBorderRoadType(rt: u32) -> bool {
+  return rt == ROAD_TYPE_TILE_BORDER || rt == ROAD_TYPE_TILE_BORDER_ACTIVE;
+}
 
 fn isBridgeRoadType(rt: u32) -> bool {
   return rt == ROAD_TYPE_CAUSEWAY || rt == ROAD_TYPE_BRIDGE_ARCH || rt == ROAD_TYPE_BRIDGE_VIADUCT || rt == ROAD_TYPE_BRIDGE_TRUSS;
@@ -127,7 +133,8 @@ fn roadSegmentMatchesSurface(rType: u32, isFlatLand: bool, isIce: bool, isOcean:
     rType == ROAD_TYPE_POWER_LINE ||
     rType == ROAD_TYPE_OXYGEN_PIPE ||
     rType == ROAD_TYPE_POWER_UNDERGROUND ||
-    rType == ROAD_TYPE_OXYGEN_UNDERGROUND
+    rType == ROAD_TYPE_OXYGEN_UNDERGROUND ||
+    isTileBorderRoadType(rType)
   ) {
     return true;
   }

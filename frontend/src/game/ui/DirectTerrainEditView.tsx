@@ -42,6 +42,7 @@ import {
   isAreaMeasuredPinKind,
   type SurfacePinCustomizationPatch,
 } from '../sim/simCityEngine';
+import { buildVoronoiTileBorderSegments, findVoronoiCellAtUnitDir } from '../sim/voronoiBoundaries';
 import {
   computeTileGrowthProfile,
   doesTileRequireOxygenGrid,
@@ -162,6 +163,7 @@ export interface DirectTerrainEditViewProps {
   onStepDay: () => void;
   onCommitTurn: () => void;
   onOpenSaveLoad?: () => void;
+  onSelectCell?: (cellId: string) => void;
   onExit: () => void;
 }
 
@@ -202,6 +204,7 @@ export function DirectTerrainEditView({
   onStepDay,
   onCommitTurn,
   onOpenSaveLoad,
+  onSelectCell,
   onExit,
 }: DirectTerrainEditViewProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -249,6 +252,18 @@ export function DirectTerrainEditView({
     dir: [number, number, number];
   } | null>(null);
   const [inspectedPinId, setInspectedPinId] = useState<string | null>(null);
+  const [showTileBorders, setShowTileBorders] = useState(true);
+  // Pin entry coordinates per body so panning across a Voronoi border NEVER teleports the camera!
+  const entryCoordsRef = useRef<{ bodyId: string; lat: number; lon: number }>({
+    bodyId: body.id,
+    lat: cell.lat,
+    lon: cell.lon,
+  });
+  if (entryCoordsRef.current.bodyId !== body.id) {
+    entryCoordsRef.current = { bodyId: body.id, lat: cell.lat, lon: cell.lon };
+  }
+  const activeCellRef = useRef(cell);
+  activeCellRef.current = cell;
 
   const effectiveEditMode = isOwner && editMode;
   const isRoadTool = activeTool === 'road_tool';
@@ -327,31 +342,38 @@ export function DirectTerrainEditView({
       mode?: 'flatten' | 'raise' | 'lower' | 'level';
       targetHeightM?: number;
     }> = [];
-    for (const p of pins) {
-      if (p.isDraft || isAreaMeasuredPinKind(p.kind) || isFloatingWaterPinKind(p.kind)) continue;
-      const isInitialOutpost =
-        p.kind === 'downtown_seed' &&
-        !body.isHomeworld &&
-        !p.id.startsWith('pregen-') &&
-        (p.civicTier ?? 1) === 1;
-      out.push({
-        dir: p.localDir,
-        radiusRad: isInitialOutpost
-          ? Math.max(p.radiusRad * 2.2, 460 / liveResolvedR)
-          : Math.max(p.radiusRad, 220 / liveResolvedR),
-        mode: 'flatten',
-      });
+    const visibleCells = [cell];
+    for (const nIdx of cell.neighbors ?? []) {
+      const nc = body.voronoiCells[nIdx];
+      if (nc && nc.id !== cell.id) visibleCells.push(nc);
     }
-    for (const f of cell.terrainFlattens ?? []) {
-      out.push({
-        dir: f.localDir,
-        radiusRad: f.radiusRad,
-        mode: f.mode ?? 'flatten',
-        targetHeightM: f.targetHeightM,
-      });
+    for (const vc of visibleCells) {
+      for (const p of vc.surfacePins ?? []) {
+        if (p.isDraft || isAreaMeasuredPinKind(p.kind) || isFloatingWaterPinKind(p.kind)) continue;
+        const isInitialOutpost =
+          p.kind === 'downtown_seed' &&
+          !body.isHomeworld &&
+          !p.id.startsWith('pregen-') &&
+          (p.civicTier ?? 1) === 1;
+        out.push({
+          dir: p.localDir,
+          radiusRad: isInitialOutpost
+            ? Math.max(p.radiusRad * 2.2, 460 / liveResolvedR)
+            : Math.max(p.radiusRad, 220 / liveResolvedR),
+          mode: 'flatten',
+        });
+      }
+      for (const f of vc.terrainFlattens ?? []) {
+        out.push({
+          dir: f.localDir,
+          radiusRad: f.radiusRad,
+          mode: f.mode ?? 'flatten',
+          targetHeightM: f.targetHeightM,
+        });
+      }
     }
     return out.slice(-64);
-  }, [pins, cell.terrainFlattens, liveResolvedR, body.isHomeworld]);
+  }, [pins, cell, body.voronoiCells, cell.terrainFlattens, liveResolvedR, body.isHomeworld]);
   const isCoastalOrOcean = Boolean(cell.isCoastal || cell.isOcean);
   const hasPlanetaryCapital = useMemo(
     () =>
@@ -402,13 +424,19 @@ export function DirectTerrainEditView({
   );
 
   const rawSites = useMemo(
-    () =>
-      surfacePinsToCityPoints(body, [cell], {
+    () => {
+      const visibleCells = [cell];
+      for (const nIdx of cell.neighbors ?? []) {
+        const nc = body.voronoiCells[nIdx];
+        if (nc && nc.id !== cell.id) visibleCells.push(nc);
+      }
+      return surfacePinsToCityPoints(body, visibleCells, {
         resolvedRadiusM: resolvedR,
         includePregeneratedCities: true,
         worldSeed: state.seed,
         hubRadiusScale: growthProfile.hubRadiusScale,
-      }),
+      });
+    },
     [body, cell, resolvedR, state.seed, growthProfile.hubRadiusScale]
   );
 
@@ -500,6 +528,40 @@ export function DirectTerrainEditView({
     utilityKind,
     utilityUnderground,
   ]);
+
+  const borderSegments = useMemo(
+    () =>
+      showTileBorders
+        ? buildVoronoiTileBorderSegments(body, cell, { resolvedRadiusM: resolvedR })
+        : [],
+    [showTileBorders, body, cell, resolvedR]
+  );
+
+  const combinedRoadSegments = useMemo(() => {
+    if (borderSegments.length === 0) return roadNet.roadSegments;
+    const inter = Math.min(roadNet.interCityRoadCount, roadNet.roadSegments.length);
+    return [
+      ...roadNet.roadSegments.slice(0, inter),
+      ...borderSegments,
+      ...roadNet.roadSegments.slice(inter),
+    ];
+  }, [roadNet.roadSegments, roadNet.interCityRoadCount, borderSegments]);
+
+  const combinedInterRoadCount = roadNet.interCityRoadCount + borderSegments.length;
+
+  const handleCenterDirChange = useCallback(
+    (dir: [number, number, number]) => {
+      if (!onSelectCell) return;
+      const hit = findVoronoiCellAtUnitDir(body.voronoiCells, dir, activeCellRef.current);
+      if (hit && hit.id !== activeCellRef.current.id) {
+        activeCellRef.current = hit;
+        setInspectedPinId(null);
+        setDraftRoadPoints([]);
+        onSelectCell(hit.id);
+      }
+    },
+    [body.voronoiCells, onSelectCell]
+  );
 
   const allBuildings = useMemo(
     () => [...pins, ...pregenPins].filter((p) => !isAreaMeasuredPinKind(p.kind)),
@@ -1192,7 +1254,7 @@ export function DirectTerrainEditView({
           skyZenithHex={body.pressureBar > 0.08 ? '#0a1f3d' : '#02040a'}
           skyHorizonHex={body.pressureBar > 0.08 ? '#6da0d4' : '#121824'}
           cloudCoverage={body.pressureBar > 0.15 ? 0.3 : 0}
-          initialCoords={{ lat: cell.lat, lon: cell.lon }}
+          initialCoords={{ lat: entryCoordsRef.current.lat, lon: entryCoordsRef.current.lon }}
           initialOrbitDistM={2200}
           cameraMode={cameraMode}
           pressureBar={body.pressureBar}
@@ -1209,8 +1271,9 @@ export function DirectTerrainEditView({
           })()}
           empireColor={owner?.colorHex ?? player.colorHex}
           citySites={displayCitySites}
-          roadSegments={roadNet.roadSegments}
-          interCityRoadCount={roadNet.interCityRoadCount}
+          roadSegments={combinedRoadSegments}
+          interCityRoadCount={combinedInterRoadCount}
+          onCenterDirChange={handleCenterDirChange}
           flattenPads={flattenPads}
           archStyleOverride={effectiveArchTheme}
           densityScaleOverride={effectiveDensityScaleOverride}
@@ -1742,6 +1805,8 @@ export function DirectTerrainEditView({
         onStepDay={onStepDay}
         onCommitTurn={onCommitTurn}
         onOpenSaveLoad={onOpenSaveLoad}
+        showTileBorders={showTileBorders}
+        onToggleTileBorders={() => setShowTileBorders((v) => !v)}
         onSetCameraMode={setCameraMode}
         onSetEditMode={(next) => {
           if (!next) {

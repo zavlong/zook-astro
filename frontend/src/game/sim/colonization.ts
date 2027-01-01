@@ -423,6 +423,13 @@ export function advanceDailyColonization(
     // Case 1: Friendly already-colonized tile -> Forced Migration (ship SURVIVES for reuse!)
     if (cell.ownerFactionId === fl.factionId) {
       const prevPop = Math.max(0, cell.population ?? 0);
+      const isOutpostOnly = (cell.surfacePins ?? []).length > 0 && !(cell.surfacePins ?? []).some((p) => p.kind === 'dome_core' && !p.isDraft && (p.constructionDaysRemaining ?? 0) <= 0);
+      let nextPop = prevPop + paxCap;
+      if (!isOutpostOnly && !body.isHomeworld) {
+        const cap = Math.round(Math.max(prevPop, 3_500_000 * (cell.buildableLand ?? 0.5)));
+        nextPop = Math.min(cap, nextPop);
+      }
+      const added = Math.max(0, nextPop - prevPop);
       next = {
         ...next,
         bodies: next.bodies.map((b) =>
@@ -435,8 +442,13 @@ export function advanceDailyColonization(
                     ? c
                     : {
                         ...c,
-                        population: prevPop + paxCap,
+                        population: nextPop,
                         pendingClaim: null,
+                        surfacePins: c.surfacePins?.map((p) =>
+                          isOutpostOnly && p.kind === 'downtown_seed' && !p.isDraft
+                            ? { ...p, deltaPopCap: Math.max(p.deltaPopCap ?? 0, nextPop) }
+                            : p
+                        ),
                         surfaceGraphVersion: (c.surfaceGraphVersion ?? 0) + 1,
                       }
                 ),
@@ -450,7 +462,7 @@ export function advanceDailyColonization(
         kind: 'tile_claim',
         month: next.month,
         title: `Migration Complete: ${cell.name}`,
-        detail: `${fl.name} transferred +${paxCap.toLocaleString()} colonists to ${cell.name} on ${body.name} and returned to orbit.`,
+        detail: `${fl.name} transferred +${added.toLocaleString()} colonists to ${cell.name} on ${body.name} and returned to orbit.`,
         bodyId: body.id,
       });
       continue;

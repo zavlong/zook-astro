@@ -405,6 +405,7 @@ fn evaluateLayerColor(
       let a = seg.aAndWidth.xyz;
       let b = seg.bAndType.xyz;
       let rType = roadSegmentType(seg);
+      if (isTileBorderRoadType(rType)) { continue; }
       let effW = max(seg.aAndWidth.w, hwWidthMin);
       let mid = (a + b) * 0.5;
       let halfL = length(b - a) * 0.5;

@@ -1391,6 +1391,7 @@ export function surfacePinsToCityPoints(
             seed,
             isFloating: isFloatingTile,
             isDomed: false,
+            isDomeClipped: Boolean(coveringDome),
             landmarkType: 18,
             buildState,
             name,

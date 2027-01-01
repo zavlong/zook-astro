@@ -193,23 +193,41 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
 
   // Faint underwater transit tubes & tunnels across unfrozen ocean (3D bridges render above water with no opaque ribbon)
   let wCityCount = min(u32(max(0.0, u.colonyMeta.w) + 0.5), MAX_COLONY_CITIES);
-  if (wCityCount > 0u && u.colonyMeta.x > 0.01 && seaIceMask < 0.08 && isMolten < 0.5) {
+  if (seaIceMask < 0.08 && isMolten < 0.5) {
     let dW = normalize(in.dir3D);
     let hdrInter = min(u32(max(0.0, settlement.roads[0].aAndWidth.x) + 0.5), MAX_ROAD_SEGMENTS - 1u);
     let hdrTotal = min(u32(max(0.0, settlement.roads[0].aAndWidth.y) + 0.5), MAX_ROAD_SEGMENTS - 1u);
     let minVisW = (0.35 + dist * 0.0014) / max(u.anchorDir.w, 1000.0);
+    let minBorderW = (1.6 + dist * 0.0024) / max(u.anchorDir.w, 1000.0);
     var wRoadM: f32 = 0.0;
+    var wBorderM: f32 = 0.0;
+    var wBorderActive: f32 = 0.0;
     for (var ri: u32 = 1u; ri <= hdrInter; ri = ri + 1u) {
       let seg = settlement.roads[ri];
       let rt = roadSegmentType(seg);
-      if (rt != ROAD_TYPE_UNDERWATER_TUBE && rt != ROAD_TYPE_TUNNEL) { continue; }
-      let effW = max(seg.aAndWidth.w, minVisW);
+      let isB = isTileBorderRoadType(rt);
+      if (!isB && (wCityCount == 0u || u.colonyMeta.x <= 0.01 || (rt != ROAD_TYPE_UNDERWATER_TUBE && rt != ROAD_TYPE_TUNNEL))) { continue; }
+      let effW = max(seg.aAndWidth.w, select(minVisW, minBorderW * 1.1, isB));
       let a = seg.aAndWidth.xyz;
       let b = seg.bAndType.xyz;
       if (length(dW - (a + b) * 0.5) > length(b - a) * 0.5 + effW * 1.6) { continue; }
-      let m = 1.0 - smoothstep(effW * 0.72, effW * 1.15, distToRoadSegment(dW, a, b));
-      if (m > wRoadM) { wRoadM = m; }
+      let m = 1.0 - smoothstep(effW * 0.65, effW * 1.15, distToRoadSegment(dW, a, b));
+      if (isB) {
+        if (m > wBorderM) { wBorderM = m; }
+        if (rt == ROAD_TYPE_TILE_BORDER_ACTIVE && m > 0.15) { wBorderActive = 1.0; }
+      } else if (m > wRoadM) {
+        wRoadM = m;
+      }
     }
+    if (wBorderM > 0.04) {
+      let bc = select(vec3<f32>(0.55, 0.78, 0.90), vec3<f32>(0.35, 0.92, 1.0), wBorderActive > 0.5);
+      let ba = clamp(wBorderM * select(0.42, 0.78, wBorderActive > 0.5), 0.0, 0.80);
+      var bLit = bc * 0.92;
+      bLit = mix(bLit, atmoFogColor, fogBlend * 0.5);
+      bLit = mix(bLit, horizonFallback, edgeFade);
+      return vec4<f32>(bLit, ba);
+    }
+    if (wCityCount > 0u && u.colonyMeta.x > 0.01) {
     for (var ci: u32 = 0u; ci < wCityCount; ci = ci + 1u) {
       let cp = settlement.cities[ci];
       let rOff = cityRoadOffset(cp);
@@ -238,6 +256,7 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
       rLit = mix(rLit, atmoFogColor, fogBlend);
       rLit = mix(rLit, horizonFallback, edgeFade);
       return vec4<f32>(rLit, clamp(wRoadM * 0.44, 0.0, 0.48));
+    }
     }
   }
 

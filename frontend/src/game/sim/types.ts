@@ -296,6 +296,22 @@ export interface SurfaceRoadStroke {
   paidCost?: Partial<ResourceMap>;
 }
 
+export interface TilePopDeltaBreakdown {
+  netMonthly: number;
+  naturalMonthly: number;
+  migrationMonthly: number;
+  attritionMonthly: number;
+  localMigrationMonthly: number;
+  interplanetaryMigrationMonthly: number;
+  spaceportConnected: boolean;
+  spaceportThroughputCap: number;
+  lacksPower: boolean;
+  lacksOxygen: boolean;
+  bootstrapProtected: boolean;
+  migrationPull: number;
+  openJobs: number;
+}
+
 export interface VoronoiCell {
   id: string;
   siteIndex: number;
@@ -360,6 +376,8 @@ export interface VoronoiCell {
   population?: number;
   /** Temporary bootstrap grace period (months) so newly founded outposts do not decay before power/O₂ hookup. */
   bootstrapMonthsRemaining?: number;
+  /** Last monthly 3-term population delta breakdown (Natural + Migration - Attrition). */
+  popDeltaLastMonth?: TilePopDeltaBreakdown;
   /** Monotonically incremented dirty counter for event-driven `SurfaceGraph` cache invalidation. */
   surfaceGraphVersion?: number;
   bonusResource: GameResourceKey | null;

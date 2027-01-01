@@ -398,6 +398,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   var roadDistM: f32 = 1e6;
   var roadHalfM: f32 = 6.0;
   var roadAlongM: f32 = 0.0;
+  var borderMask: f32 = 0.0;
+  var borderActive: f32 = 0.0;
+  var borderAlongM: f32 = 0.0;
   var solarGlintCell: f32 = 0.0;
   let agriIntensity = max(0.0, u.tileRelCam.w);
   let solarIntensity = max(0.0, -u.tileRelCam.w);
@@ -414,6 +417,30 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let dCity = normalize(in.dir3D);
   let nightW = 1.0 - smoothstep(-0.12, 0.22, normalize(u.sunDir.xyz).y);
   let isOceanRoadT = submergedMask >= 0.02;
+  // Evaluate Voronoi tile surveyor borders even on unclaimed tiles (cityCount == 0u)
+  if (isMolten < 0.5) {
+    let hdrBorder = min(u32(max(0.0, settlement.roads[0].aAndWidth.x) + 0.5), MAX_ROAD_SEGMENTS - 1u);
+    let minBorderW = (1.6 + dist * 0.0024) / max(u.anchorDir.w, 1000.0);
+    for (var bi: u32 = 1u; bi <= hdrBorder; bi = bi + 1u) {
+      let bSeg = settlement.roads[bi];
+      let bType = roadSegmentType(bSeg);
+      if (!isTileBorderRoadType(bType)) { continue; }
+      let ba = bSeg.aAndWidth.xyz;
+      let bb = bSeg.bAndType.xyz;
+      let isAct = bType == ROAD_TYPE_TILE_BORDER_ACTIVE;
+      let bEffW = max(bSeg.aAndWidth.w, minBorderW * select(0.75, 1.15, isAct));
+      let bMid = (ba + bb) * 0.5;
+      if (length(dCity - bMid) > length(bb - ba) * 0.5 + bEffW * 1.6) { continue; }
+      let bdA = distToRoadSegmentWithAlong(dCity, ba, bb);
+      let bm = 1.0 - smoothstep(bEffW * 0.55, bEffW * 1.1, bdA.x);
+      let bActF = select(0.0, 1.0, isAct);
+      if (bm > borderMask || (isAct && bm > 0.15 && borderActive < 0.5)) {
+        borderMask = max(borderMask, bm);
+        if (isAct && bm > 0.15) { borderActive = 1.0; }
+        borderAlongM = bdA.y * u.anchorDir.w;
+      }
+    }
+  }
   if (cityCount > 0u && u.colonyMeta.x > 0.01 && isMolten < 0.5) {
     let hdrInter = min(u32(max(0.0, settlement.roads[0].aAndWidth.x) + 0.5), MAX_ROAD_SEGMENTS - 1u);
     let hdrTotal = min(u32(max(0.0, settlement.roads[0].aAndWidth.y) + 0.5), MAX_ROAD_SEGMENTS - 1u);
@@ -423,7 +450,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       let a = seg.aAndWidth.xyz;
       let b = seg.bAndType.xyz;
       let rType = roadSegmentType(seg);
-      if (isBridgeRoadType(rType)) { continue; }
+      if (isBridgeRoadType(rType) || isTileBorderRoadType(rType)) { continue; }
       let effW = max(seg.aAndWidth.w, minVisW);
       let mid = (a + b) * 0.5;
       if (length(dCity - mid) > length(b - a) * 0.5 + effW * 1.6) { continue; }
@@ -1082,6 +1109,16 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       cityNightGlow = max(cityNightGlow, rGlowCol * (roadMask * 0.18 + paintMask * 0.48) * u.colonyMeta.x * nightW);
     }
     cityGroundMask = max(cityGroundMask, rBlend);
+  }
+
+  // Luminous Voronoi tile surveyor boundaries rendered cleanly above terrain & roads
+  if (borderMask > 0.02 && isNoSurface < 0.5) {
+    let dashLen = select(180.0, 120.0, borderActive > 0.5);
+    let dashPat = 0.55 + 0.45 * (1.0 - step(0.62, fract(borderAlongM / dashLen)));
+    let bCol = select(vec3<f32>(0.55, 0.78, 0.90), vec3<f32>(0.35, 0.92, 1.0), borderActive > 0.5);
+    let bAlpha = borderMask * select(0.42, 0.85, borderActive > 0.5) * dashPat;
+    biomeCol = mix(biomeCol, bCol, bAlpha);
+    cityNightGlow = max(cityNightGlow, bCol * bAlpha * 0.95);
   }
 
   // Symmetric central-difference fragment micro-normals on solid land & submerged seabed

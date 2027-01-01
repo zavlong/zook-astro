@@ -74,6 +74,7 @@ fn shrubBlockedByRoadOrBuilding(posE: f32, posN: f32, shrubDir: vec3<f32>, cityC
   let hdrTotal = min(u32(max(0.0, settlement.roads[0].aAndWidth.y) + 0.5), MAX_ROAD_SEGMENTS - 1u);
   for (var ri: u32 = 1u; ri <= hdrInter; ri = ri + 1u) {
     let seg = settlement.roads[ri];
+    if (isTileBorderRoadType(roadSegmentType(seg))) { continue; }
     let a = seg.aAndWidth.xyz;
     let b = seg.bAndType.xyz;
     let clr = seg.aAndWidth.w * 1.15 + padRad;

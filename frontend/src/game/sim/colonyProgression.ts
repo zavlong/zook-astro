@@ -362,18 +362,17 @@ export function computeUninhabitableDomePopCap(
 ): number {
   const pins = cell.surfacePins ?? [];
   let cap = 0;
-  let hasOutpostOrCivic = false;
+  let outpostBunkerCap = 0;
   for (const p of pins) {
     if (p.isDraft || (p.constructionDaysRemaining ?? 0) > 0) continue;
     if (p.kind === 'dome_core') {
       const dm = computeDomeMetrics(p, cell, body, state, resolvedRadiusM);
       cap += Math.round(dm.volumeKm3 * DOME_POP_PER_KM3);
     } else if (p.kind === 'downtown_seed') {
-      hasOutpostOrCivic = true;
+      outpostBunkerCap = Math.max(outpostBunkerCap, OUTPOST_BUNKER_POP_CAP, p.deltaPopCap ?? 0);
     }
   }
-  if (hasOutpostOrCivic) cap += OUTPOST_BUNKER_POP_CAP;
-  return cap;
+  return cap + outpostBunkerCap;
 }
 
 export function getPinJobRequirement(

@@ -8,6 +8,13 @@
 
 import { DISTRICTS } from './catalog';
 import {
+  computeColonyPopUpkeep,
+  computeOffworldInvestmentBonus,
+  computeOffworldResearchBonus,
+  computeOffworldSpaceportExportDividend,
+  previewTilePopDelta,
+} from './colonyDemographics';
+import {
   computeTileStaffingAndMigration,
   computeUninhabitableDomePopCap,
   isTileCappedAtInitialOutpost,
@@ -37,6 +44,7 @@ import type {
   ResearchMap,
   ResourceMap,
   VoronoiCell,
+  TilePopDeltaBreakdown,
   WorldBody,
 } from './types';
 
@@ -275,6 +283,9 @@ export interface TileOverview {
   migrationPull?: number;
   isOutpostCapped?: boolean;
   isDomePopCapped?: boolean;
+  popDelta?: TilePopDeltaBreakdown;
+  colonyUpkeepPerMo?: Partial<ResourceMap>;
+  offworldRoiSummary?: string;
 }
 
 export interface PlanetMacroRollup {
@@ -547,6 +558,7 @@ export function computeTileOverview(
       if (k === 'food' || k === 'oxygen') m *= hydroYieldMult;
       if (k === 'ammonia' || k === 'organics') m *= extremophileMult;
       if (k === 'water') m *= waterTraitMult;
+      m *= computeOffworldInvestmentBonus(body, k);
       if (body.isHomeworld) {
         if (k === 'lanthanides') m *= state.homeworldDepletion.lanthanideReserveFrac;
         if (k === 'actinides') m *= state.homeworldDepletion.actinideReserveFrac;
@@ -567,11 +579,12 @@ export function computeTileOverview(
       (unlocked.includes('space_medicine') ? 1.15 : 1.0) *
       (unlocked.includes('rad_hardened_biospheres') ? 1.15 : 1.0);
 
-    if (def.research.physics) effectiveResearch.physics = Math.round(def.research.physics * homeResearchMult * physicsTechMult * 10) / 10;
-    if (def.research.materials) effectiveResearch.materials = Math.round(def.research.materials * homeResearchMult * 10) / 10;
-    if (def.research.engineering) effectiveResearch.engineering = Math.round(def.research.engineering * homeResearchMult * engineeringTechMult * 10) / 10;
-    if (def.research.mathematics) effectiveResearch.mathematics = Math.round(def.research.mathematics * homeResearchMult * mathTechMult * 10) / 10;
-    if (def.research.biology) effectiveResearch.biology = Math.round(def.research.biology * homeResearchMult * biologyTechMult * 10) / 10;
+    const offResMult = computeOffworldResearchBonus(body);
+    if (def.research.physics) effectiveResearch.physics = Math.round(def.research.physics * homeResearchMult * offResMult * physicsTechMult * 10) / 10;
+    if (def.research.materials) effectiveResearch.materials = Math.round(def.research.materials * homeResearchMult * offResMult * 10) / 10;
+    if (def.research.engineering) effectiveResearch.engineering = Math.round(def.research.engineering * homeResearchMult * offResMult * engineeringTechMult * 10) / 10;
+    if (def.research.mathematics) effectiveResearch.mathematics = Math.round(def.research.mathematics * homeResearchMult * offResMult * mathTechMult * 10) / 10;
+    if (def.research.biology) effectiveResearch.biology = Math.round(def.research.biology * homeResearchMult * offResMult * biologyTechMult * 10) / 10;
   }
 
   // Add completed SimCity area-measured zones & discrete buildings (1:1 economy, GDP & residential pop sync)
@@ -716,9 +729,38 @@ export function computeTileOverview(
   const popCap = isDomePopCapped
     ? computeUninhabitableDomePopCap(cell, body, state, estRDome)
     : Math.round(baseCap + simCityExtraPopCap);
+  const popDelta = previewTilePopDelta(cell, body, state, {
+    population,
+    popCap,
+    gdpBillions,
+    owner,
+  });
+  const colonyUpkeepPerMo =
+    !body.isHomeworld && population > 0
+      ? computeColonyPopUpkeep(cell, body, population)
+      : {};
+  for (const [kRaw, v] of Object.entries(colonyUpkeepPerMo)) {
+    const k = kRaw as GameResourceKey;
+    if (typeof v === 'number' && v > 0) {
+      effectiveInputs[k] = Math.round(((effectiveInputs[k] ?? 0) + v) * 100) / 100;
+    }
+  }
+  const spaceportDividend =
+    !body.isHomeworld && (cell.district === 'spaceport' || (cell.surfacePins ?? []).some((p) => p.kind === 'spaceport' && !p.isDraft && (p.constructionDaysRemaining ?? 0) <= 0))
+      ? computeOffworldSpaceportExportDividend(body, 1)
+      : 0;
+  if (spaceportDividend > 0) {
+    effectiveOutputs.money = Math.round(((effectiveOutputs.money ?? 0) + spaceportDividend) * 100) / 100;
+  }
+  const offworldRoiSummary = !body.isHomeworld
+    ? `Frontier +65% extract · +35% mfg · +40% sci${spaceportDividend > 0 ? ` · +${spaceportDividend.toFixed(1)} CR export` : ''}`
+    : undefined;
+
   const popGrowthRatePct = isOutpostCapped
     ? 0
-    : Math.round((0.2 + habitability01 * 2.4) * 100) / 100;
+    : population > 0
+      ? Math.round(((popDelta.netMonthly * 12) / population) * 10000) / 100
+      : 0;
   const staffing = computeTileStaffingAndMigration(
     cell,
     body,
@@ -784,6 +826,9 @@ export function computeTileOverview(
     migrationPull: staffing.migrationPull,
     isOutpostCapped,
     isDomePopCapped,
+    popDelta,
+    colonyUpkeepPerMo,
+    offworldRoiSummary,
   };
 }
 

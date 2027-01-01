@@ -42,6 +42,7 @@ import {
   SHIP_CLASS_LIST,
   SHIP_CLASSES,
 } from '../sim/catalog';
+import { formatPopDeltaTooltip } from '../sim/colonyDemographics';
 import { getHullBadge } from '../sim/designerCatalog';
 import { canAfford } from '../sim/economyTick';
 import {
@@ -548,10 +549,19 @@ export function SelectionCard({
                   <div className="grid grid-cols-4 gap-1 text-center font-mono text-[9.5px]">
                     <div
                       className="rounded-sm border border-line bg-fill-1 py-1.5 px-1"
-                      title={`Pop Cap: ${overview.popCapLabel} · Growth: +${overview.popGrowthRatePct}%/yr`}
+                      title={
+                        overview.popDelta
+                          ? `${formatPopDeltaTooltip(overview.popDelta)} · Pop Cap: ${overview.popCapLabel}${overview.popDelta.spaceportConnected ? ' · Spaceport Auto-Migration' : ' · Local Migration Only'}`
+                          : `Pop Cap: ${overview.popCapLabel} · Growth: +${overview.popGrowthRatePct}%/yr`
+                      }
                     >
                       <div className="text-[8px] text-ink-3 uppercase">Tile Pop</div>
                       <div className="text-ink mt-0.5 truncate">{overview.populationLabel}</div>
+                      {overview.popDelta && (
+                        <div className={`text-[7px] zk-num truncate ${overview.popDelta.netMonthly > 0 ? 'text-ok' : overview.popDelta.netMonthly < 0 ? 'text-err' : 'text-ink-3'}`}>
+                          {overview.popDelta.netMonthly >= 0 ? '+' : ''}{overview.popDelta.netMonthly.toLocaleString()}/mo
+                        </div>
+                      )}
                     </div>
                     <div className="rounded-sm border border-line bg-fill-1 py-1.5 px-1">
                       <div className="text-[8px] text-ink-3 uppercase">Tile GDP</div>
