@@ -81,6 +81,38 @@ fn tgSampleCanopyShadow(eastM: f32, northM: f32, heightAboveGroundM: f32) -> f32
   else if (h < 15.0) { bandVal = mix(sh.b, sh.a, (h - 8.0) / 7.0); } else if (h < 22.0) { bandVal = mix(sh.a, 1.0, (h - 15.0) / 7.0); }
   return mix(1.0, clamp(bandVal, 0.0, 1.0), inEdge);
 }
+// Fast 6-step exponential macro clipmap horizon shadow raymarch (mountain/crater shadows at low sun).
+fn tgEvalHorizonShadow(eastM: f32, northM: f32, groundH: f32, lDir: vec3<f32>) -> f32 {
+  if (lDir.y <= 0.01 || lDir.y >= 0.62) { return 1.0; }
+  let horzL = vec2<f32>(lDir.x, -lDir.z);
+  let hLen = length(horzL);
+  if (hLen < 1e-4) { return 1.0; }
+  let stepDir = horzL / hLen;
+  let tanEl = lDir.y / hLen;
+  var occ: f32 = 0.0;
+  var dStep: f32 = 36.0;
+  for (var si: u32 = 0u; si < 6u; si = si + 1u) {
+    let pEN = vec2<f32>(eastM, northM) + stepDir * dStep;
+    let rayH = groundH + dStep * tanEl;
+    var found = false;
+    for (var ri: u32 = 0u; ri < 9u; ri = ri + 1u) {
+      let rm = ringMeta[ri];
+      let cSz = rm.originCellSkirt.z;
+      if (cSz <= 0.01) { continue; }
+      let gPos = (pEN - rm.originCellSkirt.xy) / cSz + vec2<f32>(33.0);
+      if (gPos.x >= 1.0 && gPos.x <= 65.0 && gPos.y >= 1.0 && gPos.y <= 65.0) {
+        let idx = ri * 4489u + u32(gPos.y) * 67u + u32(gPos.x);
+        let terrH = bakedSamples[idx].w;
+        occ = max(occ, clamp((terrH - rayH) / max(dStep * 0.045, 2.0), 0.0, 1.0));
+        found = true;
+        break;
+      }
+    }
+    if (!found) { break; }
+    dStep = dStep * 2.25;
+  }
+  return clamp(1.0 - occ * 0.82 * smoothstep(0.01, 0.06, lDir.y) * (1.0 - smoothstep(0.45, 0.62, lDir.y)), 0.16, 1.0);
+}
 fn tgApplyHdrFog(litIn: vec3<f32>, camDist: f32, dayFactor: f32, atmo: f32) -> vec3<f32> {
   let pressureBar = max(0.0, u.cameraMeta.z);
   let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);

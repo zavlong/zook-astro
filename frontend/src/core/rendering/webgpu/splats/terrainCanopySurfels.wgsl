@@ -386,9 +386,11 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
       let aurTopL = u.auroraLight.rgb * (0.28 + 0.72 * max(0.0, dot(macroN, aurDir))) * (0.25 + 0.75 * canopyShad);
       let aurRimL = aurRimCol * pow(1.0 - abs(dot(nFront, V)), 2.8) * smoothstep(-0.15, 0.65, dot(macroN, aurDir)) * (0.20 + 0.80 * radialDepth) * (0.35 + 0.65 * canopyShad) * 0.34;
       let aurBackL = leafTint * u.auroraLight.rgb * pow(max(0.0, dot(toSplat, aurDir)), 3.0) * (0.30 + 0.70 * radialDepth) * (0.30 + 0.70 * canopyShad) * 0.55;
-      lit = leafTint * crownAO * (coolSky * 0.52 + groundBounce * (1.0 - skyTop) * 0.45 + aurTopL + starTint * diffuse * exposed * 0.82 * sunVis)
-          + leafTint * starTint * transShift * (through * select(0.65, 0.92, richTrans))
-          + vec3<f32>(1.0, 0.95, 0.84) * starTint * sheen + aurRimL + aurBackL + duskGlow;
+      let secL = envEvalSecondaryLights(macroN, V, 0.55, 0.12, 0.58, canopyShad);
+      let csmLeaf = envEvalCsmShadow(sightVec, camDist, macroN, L);
+      lit = leafTint * crownAO * (coolSky * 0.52 + groundBounce * (1.0 - skyTop) * 0.45 + aurTopL + secL.diff + starTint * diffuse * exposed * 0.82 * sunVis * envSunTransmittance() * mix(0.35, 1.0, csmLeaf))
+          + leafTint * starTint * transShift * (through * select(0.65, 0.92, richTrans) * csmLeaf)
+          + vec3<f32>(1.0, 0.95, 0.84) * starTint * sheen * csmLeaf + secL.spec + aurRimL + aurBackL + duskGlow;
       shapeAmt = leafShape;
       alphaOut = select(0.92, 0.95, isLod0Pass) * distAlphaFade * driftFade;
     }

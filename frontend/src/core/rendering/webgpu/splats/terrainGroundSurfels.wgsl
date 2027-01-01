@@ -108,7 +108,9 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.34);
   let skyAmbient = mix(vec3<f32>(0.026, 0.036, 0.058), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.38), dayFactor * atmo);
   let canopyShad = tgSampleCanopyShadow(eastM, northM, 0.0);
-  let totalShad = tgCloudShadowFactor(eastM, northM, se.env.y, wfResolveWindDir(vec2<f32>(u.ice.w, u.atmo.w), seed), se.env.x, camDist) * canopyShad;
+  let horizonShad = tgEvalHorizonShadow(eastM, northM, s4.w, L);
+  let csmGround = envEvalCsmShadow(sight, camDist, N, L);
+  let totalShad = tgCloudShadowFactor(eastM, northM, se.env.y, wfResolveWindDir(vec2<f32>(u.ice.w, u.atmo.w), seed), se.env.x, camDist) * min(canopyShad, mix(canopyShad, csmGround, 0.85)) * horizonShad;
   let ndl = max(0.0, dot(N, L)) * totalShad;
   let spec = pow(max(0.0, dot(N, normalize(L + V))), mix(14.0, 48.0, max(wetShore * 0.55, landSnow * 0.40))) * mix(0.08, 0.26, max(wetShore * 0.55, landSnow * 0.42)) * ndl * sunVis;
   let wetFresnel = pow(1.0 - max(0.0, dot(N, V)), 4.0) * wetShore * 0.06;
@@ -118,7 +120,8 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   let aurRim = u.auroraLight.rgb * pow(1.0 - max(0.0, dot(N, V)), 3.2) * smoothstep(-0.1, 0.7, dot(N, u.auroraDir.xyz)) * (0.18 + landSnow * 0.55 + wetShore * 0.65) * 0.32 * canopyShad;
   let iblAmb = mix(skyAmbient * (0.24 + 0.22 * max(0.0, N.y)), envEvalSHDiffuse(N) * 0.82, clamp(envU.iblMeta.x, 0.0, 1.0)) * (0.34 + 0.66 * canopyShad);
   let iblSpec = envSampleSpecularIbl(reflect(-V, N), select(0.58, 0.14, wetShore > 0.15)) * wetFresnel * 1.15;
-  var lit = col * ao * (iblAmb + aurTop + starTint * (ndl * 1.68 * sunVis * envSunTransmittance() + 0.012 * dayFactor)) + starTint * spec + skyAmbient * wetFresnel + iblSpec + aurRim;
+  let secG = envEvalSecondaryLights(N, V, select(0.68, 0.18, wetShore > 0.15), mix(0.06, 0.24, wetShore), 0.0, canopyShad);
+  var lit = col * ao * (iblAmb + aurTop + secG.diff + starTint * (ndl * 1.68 * sunVis * envSunTransmittance() + 0.012 * dayFactor)) + starTint * spec + secG.spec + skyAmbient * wetFresnel + iblSpec + aurRim;
   if (lf.x > 0.05) { lit = mix(lit, vec3<f32>(4.2, 1.15, 0.18), clamp(lf.x, 0.0, 1.0)); }
   lit = tgApplyHdrFog(lit / (vec3<f32>(0.88) + lit * 0.32), camDist, dayFactor, atmo);
 

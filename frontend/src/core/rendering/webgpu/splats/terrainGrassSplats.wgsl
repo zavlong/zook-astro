@@ -255,7 +255,7 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
     let tip = min(1.0, along / max(bladeLen, 0.05));
     let sinA = sin(arc.x);
     let above = max(0.0, segPos.y - anchorPos.y);
-    let cShad = tgSampleCanopyShadow(eastM, northM, above);
+    let cShad = tgSampleCanopyShadow(eastM, northM, above) * envEvalCsmShadow(segPos + u.tileRelCam.xyz, camDist, N, L) * tgEvalHorizonShadow(eastM, northM, s4.w, L);
     let sheen = sinA * sinA * tip * (1.0 - flat) * (sunVis * cShad * 0.85 + u.auroraLight.w * cShad * 0.35);
     let segCol = (bTint * shade * vec3<f32>(0.94 + 0.15 * mid, 1.0, 1.0) + vec3<f32>(0.084, 0.088, 0.074) * sheen) * (1.0 - flat * 0.19);
     let reached = smoothstep(shaded - 0.20, shaded + 0.32, above) * (facing * 0.68 + 0.32);
@@ -266,7 +266,8 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
     let aurBack = pow(max(0.0, dot(viewDir, u.auroraDir.xyz)), 3.0) * smoothstep(0.32, 0.95, mid) * 0.85;
     let aurBeam = u.auroraLight.rgb * (0.34 + 0.66 * aurTop + aurBack) * cShad;
     let beam = vec3<f32>(1.03, 0.96, 0.68) * starTint * (reached + tips) * directSun * cShad * envSunTransmittance();
-    var lit = segCol * (skyCol + beam + aurBeam) + u.auroraLight.rgb * (aurBack * 0.12 * cShad) + tipBioGlow * smoothstep(0.45, 0.95, mid);
+    let secB = envEvalSecondaryLights(N, -viewDir, 0.65, 0.05, 0.62 * mid, cShad);
+    var lit = segCol * (skyCol + beam + aurBeam + secB.diff) + u.auroraLight.rgb * (aurBack * 0.12 * cShad) + tipBioGlow * smoothstep(0.45, 0.95, mid);
     lit = lit / (vec3<f32>(0.88) + lit * 0.32);
     tgWriteSplat(baseSlot + si, segPos, 0.105, vec3<f32>(segLen, sy, sz), clamp(0.94 * farFade, 0.0, 1.0), segQuat, tgApplyHdrFog(lit, camDist, dayFactor, atmo), 0.0);
   }

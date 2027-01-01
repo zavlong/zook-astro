@@ -170,7 +170,7 @@ fn cs_prefilter_env_mip(@builtin(global_invocation_id) gid: vec3<u32>) {
     let rad = sqrt(fi) * spread;
     let sDir = normalize(n + (t * cos(ang) + b * sin(ang)) * rad);
     let w = max(0.05, dot(n, sDir));
-    acc = acc + textureSampleLevel(prefilterSrcCube, prefilterSampler, sDir, srcMip).rgb * w;
+    acc = acc + textureSampleLevel(prefilterSrcCube, prefilterSampler, sDir, 0.0).rgb * w;
     wSum = wSum + w;
   }
   let res = acc / max(wSum, 1e-4);

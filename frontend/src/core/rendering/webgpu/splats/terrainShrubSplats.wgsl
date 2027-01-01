@@ -448,9 +448,11 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
       let coolSky = mix(skyAmbient * vec3<f32>(0.76, 0.88, 1.14) * (0.28 + 0.40 * skyTop), envEvalSHDiffuse(macroN) * 0.86, clamp(envU.iblMeta.x * 0.75, 0.0, 0.75)) * (0.46 + 0.54 * canopyShad);
       let aurTopL = u.auroraLight.rgb * (0.28 + 0.72 * max(0.0, dot(macroN, aurDir))) * (0.25 + 0.75 * canopyShad);
       let aurRimL = aurRimCol * pow(1.0 - abs(dot(nFront, V)), 2.8) * smoothstep(-0.15, 0.65, dot(macroN, aurDir)) * (0.25 + 0.75 * smp.radialAO) * (0.35 + 0.65 * canopyShad) * 0.30;
-      lit = col * smp.radialAO * (coolSky + groundBounce * (1.0 - skyTop) * 0.80 + aurTopL + starTint * (frontLit * 1.54 + wrap) * sunVis)
-          + col * starTint * transShift * (through * 1.65)
-          + mix(skyAmbient, starTint, 0.68) * specGloss + aurRimL + emitGlow;
+      let secSh = envEvalSecondaryLights(macroN, V, 0.55, 0.10, 0.52, canopyShad);
+      let csmSh = envEvalCsmShadow(sightVec, camDist, macroN, L);
+      lit = col * smp.radialAO * (coolSky + groundBounce * (1.0 - skyTop) * 0.80 + aurTopL + secSh.diff + starTint * (frontLit * 1.54 + wrap) * sunVis * envSunTransmittance() * mix(0.35, 1.0, csmSh))
+          + col * starTint * transShift * (through * 1.65 * csmSh)
+          + mix(skyAmbient, starTint, 0.68) * specGloss * csmSh + secSh.spec + aurRimL + emitGlow;
     }
     lit = clamp(mix(max(lit, vec3<f32>(0.0)), atmoFogColor, expFogT), vec3<f32>(0.0), vec3<f32>(16.0));
 

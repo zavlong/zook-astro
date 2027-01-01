@@ -398,10 +398,11 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let facing = max(0.0, dot(refEN, sunward));
   let lateral = dot(refEN, vec2<f32>(sunward.y, -sunward.x));
 
+  let csmWater = envEvalCsmShadow(in.relPos, dist, normal, L);
   let skyAnalytic = twSkylight(reflected, tSec, wind2, dayFactor, atmo);
   let skyIbl = envSampleSpecularIbl(reflected, 0.06);
   let sky = mix(skyAnalytic, skyIbl * 0.85 + skyAnalytic * 0.22, clamp(envU.iblMeta.y * 0.72, 0.0, 0.78));
-  let light = (group.a * 0.52 + shift.a * 0.2 + 1.06) * (0.45 + 0.55 * cloudSun);
+  let light = (group.a * 0.52 + shift.a * 0.2 + 1.06) * (0.45 + 0.55 * cloudSun * csmWater);
   let crest = longW.crest * 0.68 + medW.crest * 0.55 + eddy.b * 0.26;
   let thin = smoothstep(-0.55, 1.1, surface + crest * 1.37) * depthDamp;
   let deepBase = select(select(mix(vec3<f32>(0.073, 0.122, 0.158), u.oceanDeep.rgb * 0.45, 0.42), mix(u.oceanDeep.rgb, vec3<f32>(0.03, 0.09, 0.24), 0.55), isAmmonia), mix(u.oceanDeep.rgb, vec3<f32>(0.06, 0.03, 0.015), 0.55), isMethane);
@@ -424,8 +425,9 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let opening = exp((facing - 1.0) * 14.0);
   let gLat = lateral / 0.054; let gEl = (reflected.y - clamp(L.y * 0.42, 0.08, 0.38)) / 0.178;
   let glint = exp(-(gLat * gLat + gEl * gEl));
-  let daylight = opening * (glint * 0.96 + 0.34) * (smoothstep(-0.15, 0.075, reflected.y) * 0.68 + 0.32) * dayFactor * smoothstep(0.24, 0.82, cloudSun);
-  waterLit = waterLit + starTint * vec3<f32>(1.0, 0.915, 0.78) * daylight * (1.0 - seaIceMask) * (1.0 - matMask * 0.85);
+  let daylight = opening * (glint * 0.96 + 0.34) * (smoothstep(-0.15, 0.075, reflected.y) * 0.68 + 0.32) * dayFactor * smoothstep(0.24, 0.82, cloudSun) * csmWater * envSunTransmittance();
+  let secW = envEvalSecondaryLights(normal, V, 0.08, 0.88, 0.0, 1.0);
+  waterLit = waterLit + (starTint * vec3<f32>(1.0, 0.915, 0.78) * daylight + secW.spec * 1.15 + secW.diff * 0.16) * (1.0 - seaIceMask) * (1.0 - matMask * 0.85);
   if (u.auroraLight.w > 0.002) {
     let aurHorz = vec2<f32>(u.auroraDir.x, -u.auroraDir.z);
     let aurHLen = length(aurHorz);

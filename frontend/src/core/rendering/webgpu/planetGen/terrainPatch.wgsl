@@ -1086,6 +1086,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let specTerm = pow(max(0.0, dot(N_eff, H)), specPow) * matSpec * sunVis * isSatLayer;
   let grazingSheen = pow(1.0 - max(0.0, dot(N_eff, V)), 4.0) * (wGrass * 0.16 + wSnow * 0.14) * (1.0 - submergedMask) * sunVis * isSatLayer;
 
+  let csmShad = envEvalCsmShadow(in.relPos, dist, N_eff, L);
   let aurDir = u.auroraDir.xyz;
   let aurRimCol = mix(u.auroraLight.rgb, u.auroraLight.rgb * vec3<f32>(1.18, 0.88, 1.38), u.auroraDir.w);
   let aurTop = u.auroraLight.rgb * (0.34 + 0.66 * max(0.0, dot(N_eff, aurDir)));
@@ -1093,7 +1094,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   let iblDiff = mix(skyAmbient * (0.28 + 0.32 * max(0.0, N_eff.y)), envEvalSHDiffuse(N_eff) * 0.92, clamp(envU.iblMeta.x, 0.0, 1.0));
   let specFres = pow(1.0 - max(0.0, dot(N_eff, V)), 4.0) * matSpec * (1.0 - submergedMask) * isSatLayer;
   let iblSpec = envSampleSpecularIbl(reflect(-V, N_eff), matRough) * specFres * 0.42;
-  var lit = biomeCol * pbrAO * (iblDiff + aurTop + starTint * ndlEff * 1.24 * sunVis * envSunTransmittance()) + starTint * (specTerm + matSpark * sunVis + grazingSheen) + iblSpec + aurRim + cityNightGlow;
+  let secL = envEvalSecondaryLights(N_eff, V, matRough, matSpec, 0.0, 1.0);
+  var lit = biomeCol * pbrAO * (iblDiff + aurTop + secL.diff + starTint * ndlEff * 1.24 * sunVis * envSunTransmittance() * csmShad) + (starTint * (specTerm + matSpark * sunVis + grazingSheen) * csmShad + secL.spec) + iblSpec + aurRim + cityNightGlow;
 
   // Subtle underwater sunlight caustics across shallow ocean floors
   let isUnderwater = hasOceanNow > 0.5 && u.cameraMeta.x < 0.0;

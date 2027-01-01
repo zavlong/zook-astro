@@ -155,6 +155,17 @@ import {
   resolveCelestialLighting,
   type LightingScenario,
 } from './planetCelestialLighting';
+import {
+  CSM_CASCADE0_RADIUS_M,
+  CSM_CASCADE1_RADIUS_M,
+  computeCsmCascadeMatrices,
+  createCanvasSunShadowState,
+  destroyCanvasSunShadowState,
+  encodeSunShadowPasses,
+  getOrCreateSharedSunShadowResources,
+  type CanvasSunShadowState,
+  type SharedSunShadowResources,
+} from './terrainSunShadow';
 import type { RealisticStarNode } from '../../../../types/astrophysics';
 import { recordGpuFrame } from '../createWebGPURenderer';
 
@@ -762,6 +773,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       hdrRes: SharedHdrPostResources;
       hdrState: CanvasHdrPostState;
       envLightState: CanvasEnvLightingState;
+      sunShadowRes: SharedSunShadowResources | null;
+      sunShadowState: CanvasSunShadowState | null;
       propRes: SharedPropResources | null;
       splatRes: SharedGroundSplatResources | null;
       skyBuf: GPUBuffer;
@@ -1154,6 +1167,8 @@ export const TerrainViewportCanvas = React.forwardRef<
           hdrRes,
           hdrState,
           envLightState,
+          sunShadowRes: null as SharedSunShadowResources | null,
+          sunShadowState: null as CanvasSunShadowState | null,
           propRes: null as SharedPropResources | null,
           splatRes: null as SharedGroundSplatResources | null,
           skyBuf,
@@ -1212,9 +1227,10 @@ export const TerrainViewportCanvas = React.forwardRef<
         setGpuReady(true);
         sampleGroundHeight(true);
 
-        // Attach props & linear HDR 3DGS splats asynchronously — zero delay to first terrain frame
+        // Attach props, CSM sun shadows & linear HDR 3DGS splats asynchronously — zero delay to first terrain frame
         const splatsPromise = createSharedGroundSplatResources(ctx.device, HDR_COLOR_FORMAT);
-        void Promise.all([propsPromise, splatsPromise]).then(([propRes, splatRes]) => {
+        const sunShadowPromise = getOrCreateSharedSunShadowResources(ctx.device);
+        void Promise.all([propsPromise, splatsPromise, sunShadowPromise]).then(([propRes, splatRes, sunShadowRes]) => {
           if (!propRes || cancelled || curGpu.destroyed) return;
           curGpu.propRes = propRes;
           curGpu.propState = createCanvasPropState(
@@ -1227,6 +1243,17 @@ export const TerrainViewportCanvas = React.forwardRef<
             bakedNormalsBuf,
             cityPointsBuf
           );
+          if (sunShadowRes && !cancelled && !curGpu.destroyed) {
+            curGpu.sunShadowRes = sunShadowRes;
+            curGpu.sunShadowState = createCanvasSunShadowState(
+              ctx.device,
+              sunShadowRes,
+              curGpu.propState,
+              res.ringVertsBuf,
+              bakedSamplesBuf,
+              ringMetaBuf
+            );
+          }
           if (splatRes && !cancelled && !curGpu.destroyed) {
             curGpu.splatRes = splatRes;
             curGpu.splatState = createCanvasGroundSplatState(
@@ -1259,6 +1286,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           g.depthTex?.destroy();
           destroyCanvasHdrPostState(g.hdrState);
           destroyCanvasEnvLightingState(g.envLightState);
+          destroyCanvasSunShadowState(g.sunShadowState);
           g.skyBuf.destroy();
           g.bakeBuf.destroy();
           g.ringMetaBuf.destroy();
@@ -2094,6 +2122,19 @@ export const TerrainViewportCanvas = React.forwardRef<
           gAur.strength,
           celLight.celestial.intensity + celLight.ring.shineIntensity
         );
+        const csmActive =
+          Boolean(g.sunShadowRes && g.sunShadowState && g.propRes && g.propState) &&
+          sunLocal[1] > 0.03 &&
+          !p.palette.isNoSurface &&
+          (p.displayLayer ?? 0) === 0;
+        if (csmActive && g.sunShadowState) {
+          computeCsmCascadeMatrices(
+            sunLocal,
+            camState.lookDirLocal,
+            g.sunShadowState.vp0,
+            g.sunShadowState.vp1
+          );
+        }
         dispatchEnvLightingUpdate(g.ctx.device, enc, g.res.envLightRes, g.envLightState, {
           sunDirLocal: sunLocal,
           starColorRgb: hexToRgb01(p.palette.starColorHex),
@@ -2113,10 +2154,45 @@ export const TerrainViewportCanvas = React.forwardRef<
           celestial: celLight,
           timeSec: s.timeSec,
           exposureGain,
+          csmEnabled: csmActive,
+          csmViewProj0: csmActive && g.sunShadowState ? g.sunShadowState.vp0 : undefined,
+          csmViewProj1: csmActive && g.sunShadowState ? g.sunShadowState.vp1 : undefined,
+          csm0RadiusM: CSM_CASCADE0_RADIUS_M,
+          csm1RadiusM: CSM_CASCADE1_RADIUS_M,
           bodyRadiusKm: p.resolvedRadiusM * 0.001,
           localLatRad: (tangentFrameToLatLonDeg(s.frame, p.resolvedRadiusM).lat * Math.PI) / 180,
           forceIblUpdate: needsFullRebake,
         });
+
+        // Pass 3a: 2-Cascade Directional Sun Shadow Maps (skipped at night for 0 ms overhead)
+        if (csmActive && g.sunShadowRes && g.sunShadowState && g.propRes && g.propState) {
+          encodeSunShadowPasses(
+            g.ctx.device,
+            enc,
+            g.sunShadowRes,
+            g.sunShadowState,
+            g.propRes,
+            g.propState,
+            {
+              cascadeViews: g.envLightState.csmCascadeViews,
+              tileRelCam: camState.tileRelCam,
+              sunDirLocal: sunLocal,
+              timeSec: s.timeSec,
+              atmoOpacity: localSkyOpacity,
+              windStrength: s.smoothWindStrength,
+              planetSeed: p.params.planetSeed,
+              gustTime0: s.gustTimes[0],
+              drawTrees,
+              drawRocks,
+              drawIcebergs,
+              drawCities,
+              solidIndexBuf: g.res.solidIndexBuf,
+              hollowIndexBuf: g.res.hollowIndexBuf,
+              solidIndexCount: g.res.solidIndexCount,
+              hollowIndexCount: g.res.hollowIndexCount,
+            }
+          );
+        }
 
         // Pass 3b: Unified True 3DGS Engine (emit -> EWA project -> 3-pass LSD radix sort)
         if (useHybridSplats && splatBudget && g.splatRes && g.splatState) {

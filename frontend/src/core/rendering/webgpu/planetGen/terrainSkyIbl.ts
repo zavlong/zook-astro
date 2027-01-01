@@ -55,6 +55,7 @@ export interface CanvasEnvLightingState {
   prefilterParamBufs: GPUBuffer[];
   envCubeTex: GPUTexture;
   envCubeView: GPUTextureView;
+  envWriteTex: GPUTexture;
   envMipArrViews: GPUTextureView[];
   csmShadowTex: GPUTexture;
   csmShadowArrayView: GPUTextureView;
@@ -236,13 +237,25 @@ export function createCanvasEnvLightingState(
     mipLevelCount: ENV_IBL_MIPS,
     dimension: '2d',
     format: 'rgba16float',
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  });
+  const envWriteTex = device.createTexture({
+    label: 'skyIblEnvWriteTex',
+    size: [ENV_IBL_SIZE, ENV_IBL_SIZE, 6],
+    mipLevelCount: ENV_IBL_MIPS,
+    dimension: '2d',
+    format: 'rgba16float',
+    usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC,
   });
   const envCubeView = envCubeTex.createView({ dimension: 'cube', baseMipLevel: 0, mipLevelCount: ENV_IBL_MIPS });
+  const envMipCubeViews: GPUTextureView[] = [];
   const envMipArrViews: GPUTextureView[] = [];
   for (let m = 0; m < ENV_IBL_MIPS; m++) {
+    envMipCubeViews.push(
+      envCubeTex.createView({ dimension: 'cube', baseMipLevel: m, mipLevelCount: 1 })
+    );
     envMipArrViews.push(
-      envCubeTex.createView({ dimension: '2d-array', baseArrayLayer: 0, arrayLayerCount: 6, baseMipLevel: m, mipLevelCount: 1 })
+      envWriteTex.createView({ dimension: '2d-array', baseArrayLayer: 0, arrayLayerCount: 6, baseMipLevel: m, mipLevelCount: 1 })
     );
   }
 
@@ -270,7 +283,7 @@ export function createCanvasEnvLightingState(
       device.createBindGroup({
         layout: res.prefilterBGL,
         entries: [
-          { binding: 2, resource: envCubeView },
+          { binding: 2, resource: envMipCubeViews[m - 1] },
           { binding: 3, resource: res.linearSampler },
           { binding: 4, resource: envMipArrViews[m] },
           { binding: 5, resource: { buffer: pb } },
@@ -308,7 +321,7 @@ export function createCanvasEnvLightingState(
   return {
     envUniformBuf, envStaging, envF32: new Float32Array(envStaging),
     iblUniformBuf, iblStaging, iblF32: new Float32Array(iblStaging),
-    shStorageBuf, prefilterParamBufs, envCubeTex, envCubeView, envMipArrViews,
+    shStorageBuf, prefilterParamBufs, envCubeTex, envCubeView, envWriteTex, envMipArrViews,
     csmShadowTex, csmShadowArrayView, csmCascadeViews,
     envLightBG, bakeBG, prefilterBGs, shBG,
     lastIblKey: '', lastIblUpdateTime: -99, csmClearedOnce: false,
@@ -408,6 +421,11 @@ export function dispatchEnvLightingUpdate(
   pBake.setBindGroup(0, state.bakeBG);
   pBake.dispatchWorkgroups(8, 8, 6);
   pBake.end();
+  enc.copyTextureToTexture(
+    { texture: state.envWriteTex, mipLevel: 0 },
+    { texture: state.envCubeTex, mipLevel: 0 },
+    [ENV_IBL_SIZE, ENV_IBL_SIZE, 6]
+  );
 
   for (let m = 1; m < ENV_IBL_MIPS; m++) {
     const dstSz = ENV_IBL_SIZE >> m;
@@ -417,6 +435,11 @@ export function dispatchEnvLightingUpdate(
     pm.setBindGroup(0, state.prefilterBGs[m - 1]);
     pm.dispatchWorkgroups(wg, wg, 6);
     pm.end();
+    enc.copyTextureToTexture(
+      { texture: state.envWriteTex, mipLevel: m },
+      { texture: state.envCubeTex, mipLevel: m },
+      [dstSz, dstSz, 6]
+    );
   }
 
   const pSh = enc.beginComputePass({ label: 'iblShReducePass' });
@@ -435,5 +458,6 @@ export function destroyCanvasEnvLightingState(state: CanvasEnvLightingState | nu
   state.shStorageBuf.destroy();
   for (const pb of state.prefilterParamBufs) pb.destroy();
   state.envCubeTex.destroy();
+  state.envWriteTex.destroy();
   state.csmShadowTex.destroy();
 }
