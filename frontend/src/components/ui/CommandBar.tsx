@@ -31,10 +31,12 @@ export function CommandBar({ leading, nav, trailing, className }: CommandBarProp
         aria-hidden
         className={cx(
           'pointer-events-none absolute inset-0 -z-10 border-b border-rim',
-          'bg-[linear-gradient(180deg,rgb(255_255_255/0.05),transparent_60%),var(--zk-glass)]',
           'backdrop-blur-[24px] backdrop-saturate-[1.75]',
           'shadow-[inset_0_1px_0_var(--zk-spec),0_10px_40px_-12px_var(--zk-shade)]'
         )}
+        style={{
+          background: 'linear-gradient(180deg, rgb(255 255 255 / 0.05), transparent 60%), var(--zk-glass)',
+        }}
       />
       {/* Ice-cyan luminous base hairline. */}
       <span aria-hidden className="zk-hairline-glow pointer-events-none absolute inset-x-0 -bottom-px opacity-60" />
