@@ -9,6 +9,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  CircleDollarSign,
   Cpu,
   FlaskConical,
   Hexagon,
@@ -21,6 +22,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { getLoadedCustomHeightmap, useCustomSurfaceMapsVersion } from '../../core/rendering/webgpu/planetGen/customSurfaceMapCache';
+import { isAreaMeasuredPinKind } from '../sim/simCityEngine';
 import {
   computeTileHabitability,
   habitabilityToHex,
@@ -70,6 +72,8 @@ function DistrictGlyph({ district, className }: { district: DistrictType | null;
       return <Cpu className={className} />;
     case 'polymers':
       return <Hexagon className={className} />;
+    case 'trade_exchange':
+      return <CircleDollarSign className={className} />;
     default:
       return <Layers className={className} />;
   }
@@ -733,7 +737,17 @@ export function VoronoiMap2DOverlay({
   ]);
 
   const DISCRETE_HUB_DISTRICTS: ReadonlySet<string> = useMemo(
-    () => new Set(['spaceport', 'urban_research', 'data_center', 'alloys', 'electronics', 'polymers']),
+    () =>
+      new Set([
+        'spaceport',
+        'urban_research',
+        'data_center',
+        'trade_exchange',
+        'alloys',
+        'electronics',
+        'polymers',
+        'deep_mining',
+      ]),
     []
   );
 
@@ -744,11 +758,7 @@ export function VoronoiMap2DOverlay({
       if (!showBuildingPins) return false;
       const d = c.district ?? c.construction?.item ?? null;
       if (d && DISCRETE_HUB_DISTRICTS.has(d)) return true;
-      return Boolean(
-        c.surfacePins?.some(
-          (p) => p.kind === 'dome_core' || p.kind === 'spaceport' || p.kind === 'downtown_seed'
-        )
-      );
+      return Boolean(c.surfacePins?.some((p) => !isAreaMeasuredPinKind(p.kind)));
     });
   }, [showBorders, showBuildingPins, body, selectedCellId, hoveredCellId, DISCRETE_HUB_DISTRICTS]);
 
@@ -765,9 +775,7 @@ export function VoronoiMap2DOverlay({
         const district = c.district ?? c.construction?.item ?? null;
         const isHubBuilding = Boolean(
           (district && DISCRETE_HUB_DISTRICTS.has(district)) ||
-            c.surfacePins?.some(
-              (p) => p.kind === 'dome_core' || p.kind === 'spaceport' || p.kind === 'downtown_seed'
-            )
+            c.surfacePins?.some((p) => !isAreaMeasuredPinKind(p.kind))
         );
         const showPinCircle = showBuildingPins && isHubBuilding;
         const isBuilding = Boolean(c.construction);

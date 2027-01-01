@@ -150,7 +150,12 @@ fn vs_main(
       var cDenV: f32 = 0.0;
       for (var ci: u32 = 0u; ci < cityCountV; ci = ci + 1u) {
         let cpV = settlement.cities[ci];
-        if ((cityPointFlags(cpV) & (CITY_FLAG_PAINT_AGRI | CITY_FLAG_PAINT_SOLAR | CITY_FLAG_PAINT_MINE)) != 0u) {
+        let vFlags = cityPointFlags(cpV);
+        if (
+          (vFlags & (CITY_FLAG_PAINT_AGRI | CITY_FLAG_PAINT_SOLAR | CITY_FLAG_PAINT_MINE)) != 0u ||
+          ((vFlags & CITY_FLAG_PAINT_INDUSTRIAL) != 0u && cpV.dirAndCore.w <= 0.00001) ||
+          cityPointLandmarkType(cpV) > 0u
+        ) {
           continue;
         }
         let csmp = evalCityPoint(dir3D, cpV, ci, u.planet.planetSeed);
@@ -402,6 +407,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   var paintedAgri: f32 = 0.0;
   var paintedSolar: f32 = 0.0;
   var paintedMine: f32 = 0.0;
+  var paintedIndustrial: f32 = 0.0;
   var constructingMask: f32 = 0.0;
   var blueprintMask: f32 = 0.0;
   var roadMask: f32 = 0.0;
@@ -454,14 +460,28 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
       let cp = settlement.cities[ci];
       let cFlags = cityPointFlags(cp);
-      let isRuralPaint = (cFlags & (CITY_FLAG_PAINT_AGRI | CITY_FLAG_PAINT_SOLAR | CITY_FLAG_PAINT_MINE)) != 0u;
+      let isIndBrush = (cFlags & CITY_FLAG_PAINT_INDUSTRIAL) != 0u && cp.dirAndCore.w <= 0.00001;
+      let isRuralPaint = (cFlags & (CITY_FLAG_PAINT_AGRI | CITY_FLAG_PAINT_SOLAR | CITY_FLAG_PAINT_MINE)) != 0u || isIndBrush;
       let cConstr = (cFlags & CITY_FLAG_UNDER_CONSTRUCTION) != 0u;
       let cBlue = (cFlags & CITY_FLAG_BLUEPRINT) != 0u;
+      if (cityPointLandmarkType(cp) > 0u) {
+        let padR = max(cp.radiiAndMeta.x, 0.00028);
+        let lmDist = length(dCity - cp.dirAndCore.xyz);
+        if (lmDist < padR * 1.25) {
+          let lmPad = 1.0 - citySmooth01(padR * 0.72, padR * 1.05, lmDist);
+          bestSpaceport = max(bestSpaceport, lmPad);
+          bestSpClear = max(bestSpClear, lmPad);
+          if (cConstr) { constructingMask = max(constructingMask, lmPad); }
+          if (cBlue) { blueprintMask = max(blueprintMask, lmPad); }
+        }
+        continue;
+      }
       if (isRuralPaint) {
         let pm = evalRuralPaintMask(dCity, cp, ci, seed);
         if ((cFlags & CITY_FLAG_PAINT_AGRI) != 0u) { paintedAgri = max(paintedAgri, pm); }
         if ((cFlags & CITY_FLAG_PAINT_SOLAR) != 0u) { paintedSolar = max(paintedSolar, pm); }
         if ((cFlags & CITY_FLAG_PAINT_MINE) != 0u) { paintedMine = max(paintedMine, pm); }
+        if (isIndBrush) { paintedIndustrial = max(paintedIndustrial, pm); }
         if (cConstr) { constructingMask = max(constructingMask, pm); }
         if (cBlue) { blueprintMask = max(blueprintMask, pm); }
         continue;
@@ -596,7 +616,22 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       solarScore = max(solarScore, paintedSolar);
       agriScore = max(agriScore, paintedAgri);
     }
-    if (solarScore > 0.32 && solarScore >= mineScore) {
+    if (paintedIndustrial > 0.30 && in.surfaceSlope < 0.28) {
+      agriMask = smoothstep(0.30, 0.62, paintedIndustrial);
+      let camAltPos = max(0.0, u.cameraMeta.x);
+      let yFade = (1.0 - smoothstep(2400.0, 16000.0, dist)) * (1.0 - smoothstep(2600.0, 14000.0, camAltPos));
+      let gx = abs(fract(dCity.x * u.anchorDir.w * 0.032) - 0.5);
+      let gz = abs(fract(dCity.z * u.anchorDir.w * 0.032) - 0.5);
+      let yardLine = 1.0 - smoothstep(0.0, 0.08, min(gx, gz));
+      let yardNoise = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, lp, 3u), seed + 44123u);
+      var indCol = vec3<f32>(0.22, 0.24, 0.27) * (0.88 + 0.24 * yardNoise);
+      indCol = mix(indCol, vec3<f32>(0.34, 0.36, 0.40), yardLine * 0.35 * yFade);
+      cityUrbCol = indCol;
+      cityGroundMask = agriMask * 0.90;
+      landCol = mix(landCol, cityUrbCol, cityGroundMask);
+      let indLights = mineFloodlights(dCity, seed ^ 0x4b1d2e3fu);
+      cityNightGlow = vec3<f32>(1.0, 0.66, 0.28) * indLights * 0.42 * agriMask * u.colonyMeta.x * nightW;
+    } else if (solarScore > 0.32 && solarScore >= mineScore) {
       agriMask = smoothstep(0.32, 0.64, solarScore);
       if (solarScore > 0.36) {
         cityBiomeId = CITY_BIOME_SOLAR_ARRAY;

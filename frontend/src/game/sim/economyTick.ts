@@ -324,14 +324,14 @@ export function runMonthlyEconomy(state: GameState): void {
       // 1. Grounded Voronoi cells (local tier, negligible shipping tax)
       for (const cell of body.voronoiCells) {
         if (cell.ownerFactionId !== faction.id) continue;
-        if (!cell.district) {
+        const hasPins = Boolean(cell.surfacePins && cell.surfacePins.length > 0);
+        if (!cell.district && !hasPins) {
           // Claimed but undeveloped territory provides modest settler/tax trickle
           flow.population += body.isHomeworld ? 0.3 : 0.15;
           flow.money += (body.isHomeworld ? 1.2 : 0.6) * moneyTraitMult;
           continue;
         }
-        factionFootprintOnBody = true;
-        const def = DISTRICTS[cell.district];
+        if (cell.district || hasPins) factionFootprintOnBody = true;
 
         const bonusMult = (res: GameResourceKey) => {
           let m = 1.0;
@@ -351,23 +351,48 @@ export function runMonthlyEconomy(state: GameState): void {
           return m;
         };
 
-        // Direct outputs modulated by tile bonus & deposit richness
-        const scaledOutputs: Partial<ResourceMap> = {};
-        for (const [kRaw, v] of Object.entries(def.outputs)) {
-          const k = kRaw as GameResourceKey;
-          if (typeof v === 'number') scaledOutputs[k] = v * bonusMult(k);
+        if (cell.district) {
+          const def = DISTRICTS[cell.district];
+          // Direct outputs modulated by tile bonus & deposit richness
+          const scaledOutputs: Partial<ResourceMap> = {};
+          for (const [kRaw, v] of Object.entries(def.outputs)) {
+            const k = kRaw as GameResourceKey;
+            if (typeof v === 'number') scaledOutputs[k] = v * bonusMult(k);
+          }
+
+          applySecondaryConversion(faction.resources, flow, def.inputs, scaledOutputs, 1.0, body, state);
+          addResearch(def.research, body.isHomeworld ? researchMult : 1.0);
+        } else {
+          // Claimed tile with SimCity zones/buildings still grants baseline territory trickle
+          flow.population += body.isHomeworld ? 0.3 : 0.15;
+          flow.money += (body.isHomeworld ? 1.2 : 0.6) * moneyTraitMult;
         }
 
-        applySecondaryConversion(faction.resources, flow, def.inputs, scaledOutputs, 1.0, body, state);
-        addResearch(def.research, body.isHomeworld ? researchMult : 1.0);
-
-        // Apply SimCity Phase 1 area-measured districts & additional completed hubs
-        if (cell.surfacePins && cell.surfacePins.length > 0) {
+        // Apply SimCity area-measured zones & discrete buildings (1:1 economy sync)
+        if (hasPins && cell.surfacePins) {
           const rollup = computeTileAreaDistrictRollup(cell, body);
-          if (rollup.suburbsAreaKm2 > 0) {
-            const subScale = rollup.suburbsAreaKm2 / 4.0;
-            flow.population += 0.35 * subScale;
-            flow.money += 1.4 * subScale * moneyTraitMult;
+          if (rollup.residentialAreaKm2 > 0) {
+            const resScale = rollup.residentialAreaKm2 / 4.0;
+            flow.population += 0.35 * resScale;
+            flow.money += 1.4 * resScale * moneyTraitMult;
+          }
+          if (rollup.industrialAreaKm2 > 0) {
+            const indScale = rollup.industrialAreaKm2 / 4.0;
+            const indOut: Partial<ResourceMap> = {
+              alloys: 2.2 * bonusMult('alloys') * indScale,
+              polymers: 1.8 * bonusMult('polymers') * indScale,
+              money: 3.0 * bonusMult('money') * indScale,
+            };
+            const indIn: Partial<ResourceMap> = {
+              metals: 2.0 * indScale,
+              organics: 1.0 * indScale,
+              energy: 1.5 * indScale,
+            };
+            applySecondaryConversion(faction.resources, flow, indIn, indOut, 1.0, body, state);
+            addResearch(
+              { materials: 0.8, engineering: 0.8 },
+              (body.isHomeworld ? researchMult : 1.0) * indScale
+            );
           }
           for (const entry of Object.values(rollup.byDistrict)) {
             if (!entry || entry.areaFactor <= 0) continue;

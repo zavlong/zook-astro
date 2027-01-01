@@ -381,6 +381,7 @@ fn evaluateLayerColor(
   var paintedAgri: f32 = 0.0;
   var paintedSolar: f32 = 0.0;
   var paintedMine: f32 = 0.0;
+  var paintedIndustrial: f32 = 0.0;
   var roadMask: f32 = 0.0;
   var roadTypeOut: u32 = 0u;
   let isSolarMode = (u.layers1.z & 0x80000000u) != 0u;
@@ -419,11 +420,23 @@ fn evaluateLayerColor(
     for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
       let cp = settlement.cities[ci];
       let cFlags = cityPointFlags(cp);
-      if ((cFlags & (CITY_FLAG_PAINT_AGRI | CITY_FLAG_PAINT_SOLAR | CITY_FLAG_PAINT_MINE)) != 0u) {
+      if (cityPointLandmarkType(cp) > 0u) {
+        let padR = max(cp.radiiAndMeta.x, 0.00028);
+        let lmDist = length(dCity - cp.dirAndCore.xyz);
+        if (lmDist < padR * 1.25) {
+          let lmPad = 1.0 - citySmooth01(padR * 0.72, padR * 1.05, lmDist);
+          bestSpaceport = max(bestSpaceport, lmPad);
+          bestSpClear = max(bestSpClear, lmPad);
+        }
+        continue;
+      }
+      let isIndBrush = (cFlags & CITY_FLAG_PAINT_INDUSTRIAL) != 0u && cp.dirAndCore.w <= 0.00001;
+      if ((cFlags & (CITY_FLAG_PAINT_AGRI | CITY_FLAG_PAINT_SOLAR | CITY_FLAG_PAINT_MINE)) != 0u || isIndBrush) {
         let pm = evalRuralPaintMask(dCity, cp, ci, citySeed);
         if ((cFlags & CITY_FLAG_PAINT_AGRI) != 0u) { paintedAgri = max(paintedAgri, pm); }
         if ((cFlags & CITY_FLAG_PAINT_SOLAR) != 0u) { paintedSolar = max(paintedSolar, pm); }
         if ((cFlags & CITY_FLAG_PAINT_MINE) != 0u) { paintedMine = max(paintedMine, pm); }
+        if (isIndBrush) { paintedIndustrial = max(paintedIndustrial, pm); }
         continue;
       }
       let isSuburbPaint = (cFlags & CITY_FLAG_PAINT_SUBURB) != 0u;
@@ -553,7 +566,15 @@ fn evaluateLayerColor(
       solarScore = max(solarScore, paintedSolar);
       agriScore = max(agriScore, paintedAgri);
     }
-    if (solarScore > 0.32 && solarScore >= mineScore) {
+    if (paintedIndustrial > 0.30) {
+      agriMask = smoothstep(0.30, 0.62, paintedIndustrial);
+      if (u.displayLayer == 1u) {
+        biomeCol = mix(biomeCol, vec3<f32>(0.76, 0.42, 0.16), agriMask * 0.88);
+      } else if (u.displayLayer == 0u) {
+        let indCol = vec3<f32>(0.24, 0.26, 0.29);
+        biomeCol = mix(biomeCol, indCol, agriMask * 0.88);
+      }
+    } else if (solarScore > 0.32 && solarScore >= mineScore) {
       agriMask = smoothstep(0.32, 0.64, solarScore);
       if (solarScore > 0.36) {
         cityBiomeId = CITY_BIOME_SOLAR_ARRAY;

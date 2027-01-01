@@ -35,13 +35,20 @@ const AREA_PIN_KINDS: ReadonlySet<SurfacePinKind> = new Set([
   'agriculture_brush',
   'solar_brush',
   'mining_rig',
-  'suburbs_brush',
+  'residential_brush',
+  'industrial_brush',
 ]);
 
-const SUBURB_BASE_COST: Partial<ResourceMap> = {
+const RESIDENTIAL_ZONE_BASE_COST: Partial<ResourceMap> = {
   alloys: 6,
   polymers: 6,
   money: 12,
+};
+
+const INDUSTRIAL_ZONE_BASE_COST: Partial<ResourceMap> = {
+  metals: 12,
+  silicates: 10,
+  energy: 8,
 };
 
 const DOME_BASE_COST: Partial<ResourceMap> = {
@@ -68,12 +75,26 @@ export function mapPinKindToDistrict(kind: SurfacePinKind): DistrictType | null 
       return 'energy';
     case 'mining_rig':
       return 'extraction';
+    case 'university':
+      return 'urban_research';
+    case 'data_center':
+      return 'data_center';
+    case 'alloy_foundry':
+      return 'alloys';
+    case 'electronics_fab':
+      return 'electronics';
+    case 'polymer_plant':
+      return 'polymers';
+    case 'deep_mine':
+      return 'deep_mining';
+    case 'trade_exchange':
+      return 'trade_exchange';
     case 'spaceport':
       return 'spaceport';
-    case 'downtown_seed':
-      return 'urban_research';
     case 'dome_core':
-    case 'suburbs_brush':
+    case 'downtown_seed':
+    case 'residential_brush':
+    case 'industrial_brush':
       return null;
   }
 }
@@ -108,10 +129,15 @@ export function computeSurfacePinCost(kind: SurfacePinKind, areaKm2: number): Pa
   if (isAreaMeasuredPinKind(kind)) {
     const areaScale = Math.max(0.2, areaKm2 / REFERENCE_DISTRICT_AREA_KM2);
     const mapped = mapPinKindToDistrict(kind);
-    const base = mapped ? DISTRICTS[mapped].cost : SUBURB_BASE_COST;
+    const base = mapped
+      ? DISTRICTS[mapped].cost
+      : kind === 'industrial_brush'
+        ? INDUSTRIAL_ZONE_BASE_COST
+        : RESIDENTIAL_ZONE_BASE_COST;
     return scaleCost(base, areaScale);
   }
-  if (kind === 'spaceport') return scaleCost(DISTRICTS.spaceport.cost, 1);
+  const mapped = mapPinKindToDistrict(kind);
+  if (mapped) return scaleCost(DISTRICTS[mapped].cost, 1);
   if (kind === 'downtown_seed') return scaleCost(DOWNTOWN_BASE_COST, 1);
   return scaleCost(DOME_BASE_COST, 1);
 }
@@ -121,7 +147,8 @@ export function computePinConstructionDays(kind: SurfacePinKind, areaKm2: number
     const scaled = 12 + Math.round((areaKm2 / REFERENCE_DISTRICT_AREA_KM2) * 12);
     return Math.max(10, Math.min(45, scaled));
   }
-  if (kind === 'spaceport') return 60;
+  const mapped = mapPinKindToDistrict(kind);
+  if (mapped) return DISTRICTS[mapped].buildMonths * 20;
   if (kind === 'downtown_seed') return 45;
   return 30;
 }
@@ -170,9 +197,12 @@ export interface TileAreaDistrictEntry {
 export interface TileAreaDistrictRollup {
   byDistrict: Partial<Record<DistrictType, TileAreaDistrictEntry>>;
   totalDistrictAreaKm2: number;
-  suburbsAreaKm2: number;
-  suburbsConstructingAreaKm2: number;
-  suburbsDraftAreaKm2: number;
+  residentialAreaKm2: number;
+  residentialConstructingAreaKm2: number;
+  residentialDraftAreaKm2: number;
+  industrialAreaKm2: number;
+  industrialConstructingAreaKm2: number;
+  industrialDraftAreaKm2: number;
   completedHubsByDistrict: Partial<Record<DistrictType, number>>;
   completedHubCount: number;
   constructingCount: number;
@@ -186,9 +216,12 @@ export function computeTileAreaDistrictRollup(
   const byDistrict: Partial<Record<DistrictType, TileAreaDistrictEntry>> = {};
   const completedHubsByDistrict: Partial<Record<DistrictType, number>> = {};
   let totalDistrictAreaKm2 = 0;
-  let suburbsAreaKm2 = 0;
-  let suburbsConstructingAreaKm2 = 0;
-  let suburbsDraftAreaKm2 = 0;
+  let residentialAreaKm2 = 0;
+  let residentialConstructingAreaKm2 = 0;
+  let residentialDraftAreaKm2 = 0;
+  let industrialAreaKm2 = 0;
+  let industrialConstructingAreaKm2 = 0;
+  let industrialDraftAreaKm2 = 0;
   let completedHubCount = 0;
   let constructingCount = 0;
   let draftCount = 0;
@@ -204,10 +237,23 @@ export function computeTileAreaDistrictRollup(
     const areaKm2 = p.areaKm2 ?? computePinAreaKm2(p.radiusRad, estR);
     const mapped = p.districtType ?? mapPinKindToDistrict(p.kind);
 
-    if (p.kind === 'suburbs_brush') {
-      if (isDraft) suburbsDraftAreaKm2 += areaKm2;
-      else if (isConstructing) suburbsConstructingAreaKm2 += areaKm2;
-      else suburbsAreaKm2 += areaKm2;
+    if (p.kind === 'residential_brush') {
+      if (isDraft) residentialDraftAreaKm2 += areaKm2;
+      else if (isConstructing) residentialConstructingAreaKm2 += areaKm2;
+      else {
+        residentialAreaKm2 += areaKm2;
+        totalDistrictAreaKm2 += areaKm2;
+      }
+      continue;
+    }
+
+    if (p.kind === 'industrial_brush') {
+      if (isDraft) industrialDraftAreaKm2 += areaKm2;
+      else if (isConstructing) industrialConstructingAreaKm2 += areaKm2;
+      else {
+        industrialAreaKm2 += areaKm2;
+        totalDistrictAreaKm2 += areaKm2;
+      }
       continue;
     }
 
@@ -246,9 +292,12 @@ export function computeTileAreaDistrictRollup(
   return {
     byDistrict,
     totalDistrictAreaKm2: Math.round(totalDistrictAreaKm2 * 100) / 100,
-    suburbsAreaKm2: Math.round(suburbsAreaKm2 * 100) / 100,
-    suburbsConstructingAreaKm2: Math.round(suburbsConstructingAreaKm2 * 100) / 100,
-    suburbsDraftAreaKm2: Math.round(suburbsDraftAreaKm2 * 100) / 100,
+    residentialAreaKm2: Math.round(residentialAreaKm2 * 100) / 100,
+    residentialConstructingAreaKm2: Math.round(residentialConstructingAreaKm2 * 100) / 100,
+    residentialDraftAreaKm2: Math.round(residentialDraftAreaKm2 * 100) / 100,
+    industrialAreaKm2: Math.round(industrialAreaKm2 * 100) / 100,
+    industrialConstructingAreaKm2: Math.round(industrialConstructingAreaKm2 * 100) / 100,
+    industrialDraftAreaKm2: Math.round(industrialDraftAreaKm2 * 100) / 100,
     completedHubsByDistrict,
     completedHubCount,
     constructingCount,
@@ -284,6 +333,11 @@ export function placeSimCityPinWithEscrow(
   const cell = body.voronoiCells[cIdx];
 
   const dir = normalizeDir3(localDir);
+  const mappedDistrict = mapPinKindToDistrict(kind);
+  const reqTech = mappedDistrict ? DISTRICTS[mappedDistrict].requiresTech : undefined;
+  if (reqTech && !faction.unlockedTechs.includes(reqTech)) {
+    return { state, ok: false, reason: 'Requires technology' };
+  }
   const fieldCtx = createFieldContext(body, state.seed);
   const ev = scorePinSuitability(dir, kind, cell, body, fieldCtx);
   if (!ev.suitable) return { state, ok: false, reason: ev.reason };

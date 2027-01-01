@@ -42,8 +42,9 @@ import {
   buildRuralAndInfrastructureVariant,
   createTranslucentDomeShellMeshes,
 } from './terrainCityRuralMeshes';
+import { buildLandmarkVariant } from './terrainCityLandmarks';
 
-export const CITY_VARIANT_COUNT = 28;
+export const CITY_VARIANT_COUNT = 35;
 export const CITY_GRID_DIM = 160;
 export const CITY_MAX_PER_VARIANT = CITY_GRID_DIM * CITY_GRID_DIM; // 25,600 (full grid ceiling — zero building drops)
 export const CITY_INSTANCE_STRIDE = 32; // 2 × vec4<f32>
@@ -262,7 +263,8 @@ function buildAtlas(simple: boolean): CityAtlasMeshData {
   for (let v = 0; v < CITY_VARIANT_COUNT; v++) {
     const firstIndex = inds.length;
     if (v < 10) buildSpeciesVariant(verts, inds, v, simple);
-    else buildRuralAndInfrastructureVariant(verts, inds, v, simple);
+    else if (v < 28) buildRuralAndInfrastructureVariant(verts, inds, v, simple);
+    else buildLandmarkVariant(verts, inds, v, simple);
     variantRanges.push({ variantId: v, firstIndex, indexCount: inds.length - firstIndex });
   }
   return {

@@ -132,4 +132,24 @@ describe('planetFieldSampler (region-first domains, integrated averages & capaci
     expect(domSum).toBeLessThanOrEqual(101);
     expect(rollup.weightedHabitabilityPct).toBeGreaterThan(0);
   });
+
+  it('keeps Earth islands highly habitable (Open-Air) and Earth coastal/lowland pressure near 1 atm', () => {
+    const state = createInitialGameState({ seed: 2000, tickMode: 'wego' });
+    const earth = state.bodies.find((b) => b.name === 'Earth')!;
+
+    for (const islandName of ['Tokyo', 'London', 'Manila', 'Jakarta']) {
+      const cell = earth.voronoiCells.find((c) => c.name === islandName)!;
+      expect(cell, islandName).toBeDefined();
+      expect(cell.habitability ?? 0, `${islandName} habitability`).toBeGreaterThanOrEqual(0.70);
+      const ov = computeTileOverview(cell, earth, null, state);
+      expect(ov.settlementStyle, `${islandName} settlementStyle`).toBe('open_air');
+    }
+
+    for (const lowlandName of ['Shanghai', 'New York', 'Tokyo']) {
+      const cell = earth.voronoiCells.find((c) => c.name === lowlandName)!;
+      expect(cell, lowlandName).toBeDefined();
+      expect(cell.pressureAtm ?? 0, `${lowlandName} pressureAtm`).toBeGreaterThanOrEqual(0.85);
+      expect(cell.pressureAtm ?? 0, `${lowlandName} pressureAtm`).toBeLessThanOrEqual(1.02);
+    }
+  });
 });

@@ -780,8 +780,8 @@ export function SelectionCard({
                 </div>
               )}
 
-              {/* Owned Tile Direct 3D Terrain Edit Mode entry point */}
-              {isPlayerOwned && !cell.isOcean && onOpenTerrainEdit && (
+              {/* Direct 3D Surface View entry point (writable if owned, read-only for unclaimed/rival tiles) */}
+              {!cell.isOcean && onOpenTerrainEdit && (
                 <div className="flex items-center gap-1.5">
                   <Button
                     size="xs"
@@ -790,7 +790,7 @@ export function SelectionCard({
                     className="flex-1 justify-center"
                     onClick={() => onOpenTerrainEdit(body.id, cell.id)}
                   >
-                    Design 3D Surface
+                    {isPlayerOwned ? 'Design 3D Surface' : 'Inspect 3D Surface (Read-Only)'}
                     {(cell.surfacePins?.length ?? 0) > 0 && (
                       <span className="ml-1 font-mono text-[8.5px] text-ink-3">
                         ({cell.surfacePins!.length})

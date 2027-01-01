@@ -680,6 +680,8 @@ export function DistrictIcon({
       return <Cpu style={s} className={cx('shrink-0', className)} aria-hidden />;
     case 'polymers':
       return <PolymersRollSvg style={s} className={className} />;
+    case 'trade_exchange':
+      return <CircleDollarSign style={s} className={cx('shrink-0', className)} aria-hidden />;
     default:
       return <Layers style={s} className={cx('shrink-0', className)} aria-hidden />;
   }

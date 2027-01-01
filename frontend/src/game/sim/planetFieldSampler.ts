@@ -267,11 +267,14 @@ function evalRawElevation(dir: readonly [number, number, number], ctx: FieldCont
     const land = isEarthLandAtLatLon(latDeg, lonDeg);
     const macro = fbm3D(dir[0] * 3.2, dir[1] * 3.2, dir[2] * 3.2, ctx.seed + 101, 3);
     const ridge = fbm3D(dir[0] * 8.0, dir[1] * 8.0, dir[2] * 8.0, ctx.seed + 307, 2);
-    // Approximate high plateaus (Andes, Himalaya/Tibet, Rockies) cleanly for lapse-rate realism
-    const tibet = Math.exp(-((latDeg - 32) ** 2 / 90 + (lonDeg - 88) ** 2 / 320)) * 0.34;
-    const andes = Math.exp(-((latDeg + 18) ** 2 / 480 + (lonDeg + 70) ** 2 / 35)) * 0.24;
+    // Hypsometric Earth relief: lowlands/coasts near sea level, realistic mountain ranges
+    const plains = macro * 0.055 + ridge * 0.04;
+    const rockies = Math.exp(-((latDeg - 42) ** 2 / 140 + (lonDeg + 109) ** 2 / 45)) * 0.14;
+    const tibet = Math.exp(-((latDeg - 32) ** 2 / 90 + (lonDeg - 88) ** 2 / 320)) * 0.28;
+    const andes = Math.exp(-((latDeg + 18) ** 2 / 480 + (lonDeg + 70) ** 2 / 35)) * 0.22;
+    const alps = Math.exp(-((latDeg - 46.5) ** 2 / 12 + (lonDeg - 10) ** 2 / 24)) * 0.12;
     if (!land) return clamp(0.18 + macro * 0.28, 0.05, ctx.seaLevel - 0.03);
-    return clamp(ctx.seaLevel + 0.04 + macro * 0.22 + ridge * 0.14 + tibet + andes, ctx.seaLevel + 0.01, 0.99);
+    return clamp(ctx.seaLevel + 0.008 + plains + rockies + tibet + andes + alps, ctx.seaLevel + 0.005, 0.99);
   }
   const cont = fbm3D(dir[0] * 2.1, dir[1] * 2.1, dir[2] * 2.1, ctx.seed + 17, 3);
   const det = fbm3D(dir[0] * 5.8, dir[1] * 5.8, dir[2] * 5.8, ctx.seed + 251, 3);
@@ -314,7 +317,10 @@ export function sampleContinuousPlanetField(
   const altNorm = ctx.hasOcean
     ? Math.max(0, (elevation - ctx.seaLevel) / Math.max(0.05, 1 - ctx.seaLevel))
     : elevation;
-  const altKm = altNorm * (ctx.body.name.toLowerCase() === 'mars' ? 21 : 10.5);
+  const isMars = ctx.body.name.toLowerCase() === 'mars';
+  const altKm = ctx.hasOcean
+    ? Math.pow(altNorm, 1.35) * (ctx.isEarth ? 8.85 : 8.5)
+    : altNorm * (isMars ? 21 : 8.5);
 
   const gravityG = ctx.body.gravityG ?? 1.0;
   const seaTempK = evalLocalSurfaceTempK({
@@ -446,13 +452,19 @@ export function integrateTileSurfaceStats(
   let sumSolar = 0;
   let iceCount = 0;
   let waterCount = 0;
+  let nonWaterCount = 0;
+  let sumPressNonWater = 0;
 
   for (let i = 0; i < n; i++) {
     const s = samples[i];
     sumTemp += s.tempK;
     sumPress += s.pressureAtm;
-    sumHab += samplePointHabitability(s, body);
-    sumFlat += s.flatness;
+    if (!s.isWater) {
+      nonWaterCount++;
+      sumHab += samplePointHabitability(s, body);
+      sumFlat += s.flatness;
+      sumPressNonWater += s.pressureAtm;
+    }
     sumSlope += s.slope;
     sumMoist += s.moisture;
     sumSolar += s.solarFlux;
@@ -468,9 +480,10 @@ export function integrateTileSurfaceStats(
   const isWater = domain === 'water';
 
   const tempK = Math.round(sumTemp * inv);
-  const pressureAtm = Math.round(sumPress * inv * 1000) / 1000;
-  const avgHab = isWater ? 0 : clamp(sumHab * inv, 0.02, 0.96);
-  const buildableLand = isWater ? 0 : Math.round(clamp(sumFlat * inv, 0.08, 0.98) * 100) / 100;
+  const invNonWater = nonWaterCount > 0 ? 1 / nonWaterCount : inv;
+  const pressureAtm = Math.round((!isWater && nonWaterCount > 0 ? sumPressNonWater * invNonWater : sumPress * inv) * 1000) / 1000;
+  const avgHab = isWater ? 0 : clamp((nonWaterCount > 0 ? sumHab * invNonWater : 0), 0.02, 0.96);
+  const buildableLand = isWater ? 0 : Math.round(clamp((nonWaterCount > 0 ? sumFlat * invNonWater : 0.5), 0.08, 0.98) * 100) / 100;
   const maxDistricts = isWater ? 0 : clamp(Math.round(1 + buildableLand * 3), 1, 4);
 
   const avgSlope = sumSlope * inv;

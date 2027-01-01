@@ -6,6 +6,7 @@ import {
   MAX_COLONY_CITIES,
   packCityPointsStorage,
 } from '../../core/rendering/webgpu/planetGen/planetCityField';
+import { DISTRICT_LIST, DISTRICTS } from './catalog';
 import { runMonthlyEconomy } from './economyTick';
 import { createInitialGameState } from './initialState';
 import {
@@ -17,12 +18,13 @@ import {
   computePinAreaKm2,
   computeSurfacePinCost,
   computeTileAreaDistrictRollup,
+  mapPinKindToDistrict,
   moveDraftBlueprintPin,
   placeSimCityPinWithEscrow,
   placeSimCityRoadWithEscrow,
   REFERENCE_DISTRICT_AREA_KM2,
 } from './simCityEngine';
-import { surfacePinsToCityPoints } from './surfacePins';
+import { SURFACE_PIN_LIST, surfacePinsToCityPoints } from './surfacePins';
 
 describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, construction & bulldoze', () => {
   it('escrows area-scaled costs immediately, starts construction timers, and refunds 100% on bulldoze', () => {
@@ -210,5 +212,68 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
     expect(sDoneEco.factions.find((f) => f.isPlayer)!.netFlow.food).toBeGreaterThan(
       sBaseEco.factions.find((f) => f.isPlayer)!.netFlow.food + 8
     );
+  });
+
+  it('supports Industrial Zone km² economy even on empty claimed tiles and maps every Tile View building 1:1', () => {
+    const base = createInitialGameState({ seed: 2000, tickMode: 'wego' });
+    const player = base.factions.find((f) => f.isPlayer)!;
+    player.resources.metals = 500;
+    player.resources.silicates = 500;
+    player.resources.organics = 500;
+    player.resources.energy = 500;
+    player.resources.alloys = 500;
+    player.resources.electronics = 500;
+    player.resources.polymers = 500;
+    player.resources.money = 500;
+    const earth = base.bodies.find((b) => b.name === 'Earth')!;
+    const claimCell = earth.voronoiCells.find((c) => !c.isOcean && !c.ownerFactionId)!;
+    claimCell.ownerFactionId = player.id;
+    claimCell.district = null;
+    const dir = claimCell.localDir ?? claimCell.dir;
+    const R = 637_100;
+
+    // 1. Industrial Zone escrow -> construction -> alloy/polymer/money output on cell.district === null
+    const placed = placeSimCityPinWithEscrow(base, player.id, earth.id, claimCell.id, 'industrial_brush', dir, 1128 / R, R);
+    expect(placed.ok).toBe(true);
+    const done = advanceDailySimCityConstruction(placed.state, 60);
+    const dCell = done.state.bodies.find((b) => b.id === earth.id)!.voronoiCells.find((c) => c.id === claimCell.id)!;
+    const rollup = computeTileAreaDistrictRollup(dCell, earth);
+    expect(rollup.industrialAreaKm2).toBeCloseTo(4.0, 0);
+
+    const sBaseEco = structuredClone(base);
+    runMonthlyEconomy(sBaseEco);
+    const sDoneEco = structuredClone(done.state);
+    runMonthlyEconomy(sDoneEco);
+    expect(sDoneEco.factions.find((f) => f.isPlayer)!.netFlow.alloys).toBeGreaterThan(
+      sBaseEco.factions.find((f) => f.isPlayer)!.netFlow.alloys + 1
+    );
+    expect(sDoneEco.factions.find((f) => f.isPlayer)!.netFlow.polymers).toBeGreaterThan(
+      sBaseEco.factions.find((f) => f.isPlayer)!.netFlow.polymers + 1
+    );
+
+    // 2. Every DistrictType in DISTRICTS maps 1:1 to a placeable SimCity pin kind
+    const mappedDistricts = new Set(
+      SURFACE_PIN_LIST.map((s) => mapPinKindToDistrict(s.id)).filter(Boolean)
+    );
+    for (const def of DISTRICT_LIST) {
+      expect(mappedDistricts.has(def.id), `Missing SimCity counterpart for ${def.id}`).toBe(true);
+    }
+    expect(DISTRICTS.trade_exchange.label).toBe('Trade Exchange');
+
+    // 3. Tech-gated building (`deep_mine`) rejects placement before tech unlock
+    const lockedRes = placeSimCityPinWithEscrow(base, player.id, earth.id, claimCell.id, 'deep_mine', dir, 300 / R, R);
+    expect(lockedRes.ok).toBe(false);
+    expect(lockedRes.reason).toContain('technology');
+
+    // 4. All discrete buildings emit normalized seed < 1 so built models are NEVER blue
+    const chicago = earth.voronoiCells.find((c) => c.name === 'Chicago')!;
+    const sTrade = placeSimCityPinWithEscrow(base, player.id, earth.id, chicago.id, 'trade_exchange', chicago.localDir ?? chicago.dir, 340 / R, R);
+    expect(sTrade.ok).toBe(true);
+    const pts = surfacePinsToCityPoints(
+      earth,
+      [sTrade.state.bodies.find((b) => b.id === earth.id)!.voronoiCells.find((c) => c.id === chicago.id)!]
+    );
+    expect(pts[0].landmarkType).toBe(3);
+    expect(pts[0].seed).toBeLessThan(1.0);
   });
 });

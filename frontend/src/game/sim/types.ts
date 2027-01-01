@@ -54,6 +54,7 @@ export type DistrictType =
   | 'alloys'
   | 'electronics'
   | 'polymers'
+  | 'trade_exchange'
   | 'spaceport'
   | 'deep_mining';
 
@@ -137,9 +138,17 @@ export type SurfacePinKind =
   | 'spaceport'
   | 'mining_rig'
   | 'downtown_seed'
-  | 'suburbs_brush'
+  | 'residential_brush'
+  | 'industrial_brush'
   | 'agriculture_brush'
-  | 'solar_brush';
+  | 'solar_brush'
+  | 'university'
+  | 'data_center'
+  | 'trade_exchange'
+  | 'alloy_foundry'
+  | 'electronics_fab'
+  | 'polymer_plant'
+  | 'deep_mine';
 
 export interface SurfacePin {
   id: string;

@@ -12,13 +12,6 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  Crosshair,
-  Eraser,
-  Route,
-  Sparkles,
-} from 'lucide-react';
-import { Button } from '../../components/ui/Button';
 import { cx } from '../../core/utils/cx';
 import {
   buildPlanetParamsForBody,
@@ -39,7 +32,6 @@ import {
   buildSurfacePinRoadNetwork,
   scorePinSuitability,
   SURFACE_PIN_CATALOG,
-  SURFACE_PIN_LIST,
   surfacePinsToCityPoints,
 } from '../sim/surfacePins';
 import type {
@@ -55,6 +47,12 @@ import {
   SimCitySidebar,
   SimCityTopBar,
 } from './SimCityHudOverlay';
+import {
+  SIMCITY_ROAD_KINDS,
+  SimCityToolPalette,
+  type SimCityPaletteTab,
+  type TerrainEditTool,
+} from './SimCityToolPalette';
 
 export interface DirectTerrainEditViewProps {
   state: GameState;
@@ -100,20 +98,6 @@ export interface DirectTerrainEditViewProps {
   onExit: () => void;
 }
 
-type TerrainEditTool = SurfacePinKind | 'road_tool' | 'bulldoze_tool';
-
-const BRUSH_SIZES: ReadonlyArray<{ id: 'S' | 'M' | 'L'; mult: number }> = [
-  { id: 'S', mult: 0.72 },
-  { id: 'M', mult: 1.0 },
-  { id: 'L', mult: 1.4 },
-];
-
-const ROAD_KINDS: ReadonlyArray<{ id: SurfaceRoadKind; short: string; label: string; widthM: number }> = [
-  { id: 'highway', short: 'Hwy', label: 'Highway', widthM: 18 },
-  { id: 'arterial', short: 'Road', label: 'Arterial', widthM: 11 },
-  { id: 'corridor', short: 'Tube', label: 'Pressurized Tube', widthM: 15 },
-];
-
 function dot3(a: readonly [number, number, number], b: readonly [number, number, number]): number {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
@@ -153,9 +137,15 @@ export function DirectTerrainEditView({
   const lastPaintDirRef = useRef<[number, number, number] | null>(null);
   const draggingDraftPinIdRef = useRef<string | null>(null);
 
+  const player = state.factions.find((f) => f.isPlayer)!;
+  const owner = cell.ownerFactionId
+    ? state.factions.find((f) => f.id === cell.ownerFactionId) ?? null
+    : null;
+  const isOwner = cell.ownerFactionId === player.id;
   const [cameraMode, setCameraMode] = useState<'overview' | 'first-person'>('overview');
-  const [editMode, setEditMode] = useState(true);
-  const [activeTool, setActiveTool] = useState<TerrainEditTool>('dome_core');
+  const [editMode, setEditMode] = useState(() => cell.ownerFactionId === player.id);
+  const [paletteTab, setPaletteTab] = useState<SimCityPaletteTab>('zones');
+  const [activeTool, setActiveTool] = useState<TerrainEditTool>('residential_brush');
   const [brushMult, setBrushMult] = useState<number>(1.0);
   const [roadKind, setRoadKind] = useState<SurfaceRoadKind>(() =>
     body.pressureBar < 0.35 || cell.isIce ? 'corridor' : 'highway'
@@ -167,8 +157,7 @@ export function DirectTerrainEditView({
     dir: [number, number, number];
   } | null>(null);
 
-  const player = state.factions.find((f) => f.isPlayer)!;
-  const isOwner = cell.ownerFactionId === player.id;
+  const effectiveEditMode = isOwner && editMode;
   const isRoadTool = activeTool === 'road_tool';
   const isBulldozeTool = activeTool === 'bulldoze_tool';
   const isBiomePaintTool =
@@ -209,7 +198,7 @@ export function DirectTerrainEditView({
 
   const pins = cell.surfacePins ?? [];
   const activeSpec = SURFACE_PIN_CATALOG[selectedPinKind];
-  const activeRoadSpec = ROAD_KINDS.find((r) => r.id === roadKind) ?? ROAD_KINDS[0];
+  const activeRoadSpec = SIMCITY_ROAD_KINDS.find((r) => r.id === roadKind) ?? SIMCITY_ROAD_KINDS[0];
   const liveResolvedR = Math.max(1000, terrainCanvasRef.current?.getResolvedRadiusM() ?? resolvedR);
   const radiusRad = (activeSpec.defaultRadiusM * (isBiomePaintTool ? brushMult : 1.0)) / liveResolvedR;
   const activeAreaKm2 = computePinAreaKm2(radiusRad, liveResolvedR);
@@ -241,7 +230,10 @@ export function DirectTerrainEditView({
   }, [cursorInfo, isRoadTool, snapDirToNearestPin]);
 
   const roadNet = useMemo(() => {
-    const rawSites = surfacePinsToCityPoints(body, [cell], { resolvedRadiusM: resolvedR });
+    const rawSites = surfacePinsToCityPoints(body, [cell], {
+      resolvedRadiusM: resolvedR,
+      includeMacroDistricts: true,
+    });
     const previewRoad =
       isRoadTool && draftRoadPoints.length >= 1 && snappedCursor
         ? {
@@ -254,9 +246,9 @@ export function DirectTerrainEditView({
   }, [body, cell, resolvedR, planetParams.planetSeed, isRoadTool, draftRoadPoints, snappedCursor, roadKind, activeRoadSpec.widthM]);
 
   const hoveredEval = useMemo(() => {
-    if (!cursorInfo || !editMode || isRoadTool || isBulldozeTool) return null;
+    if (!cursorInfo || !effectiveEditMode || isRoadTool || isBulldozeTool) return null;
     return scorePinSuitability(cursorInfo.dir, selectedPinKind, cell, body, fieldCtx);
-  }, [cursorInfo, editMode, isRoadTool, isBulldozeTool, selectedPinKind, cell, body, fieldCtx]);
+  }, [cursorInfo, effectiveEditMode, isRoadTool, isBulldozeTool, selectedPinKind, cell, body, fieldCtx]);
 
   const pickTerrainDir = (clientX: number, clientY: number): [number, number, number] => {
     const picked = terrainCanvasRef.current?.pickScreenToDir(clientX, clientY);
@@ -285,6 +277,7 @@ export function DirectTerrainEditView({
 
   // Hotkeys: `X` -> Bulldoze, `Ctrl+Z` -> Undo, `Esc` -> cancel road draft, `Enter` -> finish road draft
   useEffect(() => {
+    if (!isOwner) return;
     const onKeyDown = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName)) return;
@@ -315,7 +308,7 @@ export function DirectTerrainEditView({
     };
     window.addEventListener('keydown', onKeyDown, { capture: true });
     return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
-  }, [draftRoadPoints, commitRoadPoints, onUndo]);
+  }, [isOwner, draftRoadPoints, commitRoadPoints, onUndo]);
 
   const stopDragAction = () => {
     isPaintingRef.current = false;
@@ -331,10 +324,10 @@ export function DirectTerrainEditView({
     >
       {/* Unified Stage 5 WebGPU Terrain Canvas */}
       <div
-        className={cx('absolute inset-0', editMode && isOwner ? 'cursor-crosshair' : 'cursor-grab')}
+        className={cx('absolute inset-0', effectiveEditMode ? 'cursor-crosshair' : 'cursor-grab')}
         onPointerDown={(e) => {
           pointerDownPosRef.current = { x: e.clientX, y: e.clientY, button: e.button };
-          if (!editMode || !isOwner || e.button !== 0) return;
+          if (!effectiveEditMode || e.button !== 0) return;
           const target = e.target as HTMLElement;
           if (target.closest('[data-terrain-hud]')) return;
 
@@ -366,7 +359,7 @@ export function DirectTerrainEditView({
           }
         }}
         onPointerMove={(e) => {
-          if (!editMode) return;
+          if (!effectiveEditMode) return;
           const dir = pickTerrainDir(e.clientX, e.clientY);
           setCursorInfo({ x: e.clientX, y: e.clientY, dir });
 
@@ -391,7 +384,7 @@ export function DirectTerrainEditView({
           const wasDraftDrag = Boolean(draggingDraftPinIdRef.current);
           stopDragAction();
           if (wasDraftDrag) return;
-          if (editMode && isOwner && isRoadTool && e.button === 2 && draftRoadPoints.length >= 2) {
+          if (effectiveEditMode && isRoadTool && e.button === 2 && draftRoadPoints.length >= 2) {
             const down = pointerDownPosRef.current;
             if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 5) {
               commitRoadPoints(draftRoadPoints, e.shiftKey);
@@ -404,7 +397,7 @@ export function DirectTerrainEditView({
           setCursorInfo(null);
         }}
         onClick={(e) => {
-          if (!editMode || !isOwner || !isRoadTool) return;
+          if (!effectiveEditMode || !isRoadTool) return;
           const target = e.target as HTMLElement;
           if (target.closest('[data-terrain-hud]')) return;
           const down = pointerDownPosRef.current;
@@ -416,7 +409,7 @@ export function DirectTerrainEditView({
           );
         }}
         onDoubleClick={(e) => {
-          if (!editMode || !isOwner || isBiomePaintTool || isBulldozeTool) return;
+          if (!effectiveEditMode || isBiomePaintTool || isBulldozeTool) return;
           const target = e.target as HTMLElement;
           if (target.closest('[data-terrain-hud]')) return;
           e.preventDefault();
@@ -450,18 +443,18 @@ export function DirectTerrainEditView({
           colonyDesignation="Colony"
           colonyPopulation={Math.max(1e6, pins.reduce((sum, p) => sum + p.deltaPopCap, 0))}
           colonyTechLevel={0.65}
-          empireColor={player.colorHex}
+          empireColor={owner?.colorHex ?? player.colorHex}
           citySites={roadNet.citySites}
           roadSegments={roadNet.roadSegments}
           interCityRoadCount={roadNet.interCityRoadCount}
-          disableLeftDrag={editMode && isOwner && (isBiomePaintTool || isBulldozeTool)}
+          disableLeftDrag={effectiveEditMode && (isBiomePaintTool || isBulldozeTool)}
           active
           className="w-full h-full block"
         />
       </div>
 
       {/* Live Cursor Reticle & Cost/Suitability Tooltip */}
-      {editMode && isOwner && cursorInfo && (
+      {effectiveEditMode && cursorInfo && (
         <div className="pointer-events-none fixed z-[60]" style={{ left: cursorInfo.x, top: cursorInfo.y }}>
           {isBulldozeTool ? (
             <div className="-translate-x-1/2 -translate-y-1/2 size-10 rounded-full border-2 border-danger bg-danger/20" />
@@ -518,7 +511,9 @@ export function DirectTerrainEditView({
         simTimeMonths={simTimeMonths}
         isPlaying={isPlaying}
         cameraMode={cameraMode}
-        editMode={editMode}
+        editMode={effectiveEditMode}
+        isOwner={isOwner}
+        ownerLabel={owner ? owner.shortName : 'Unclaimed'}
         canUndo={canUndo}
         onExit={onExit}
         onUndo={onUndo}
@@ -548,142 +543,40 @@ export function DirectTerrainEditView({
         />
       )}
 
-      {/* Bottom Unified Tool Palette */}
-      <div
-        data-terrain-hud
-        className="fixed bottom-3 left-1/2 -translate-x-1/2 z-[55] zk-glass flex items-center gap-1 px-2 py-1.5 rounded-lg border border-rim bg-[rgb(6_10_18/0.92)] backdrop-blur-md shadow-zk-2 max-w-[calc(100vw-24px)] overflow-x-auto"
-      >
-        {SURFACE_PIN_LIST.map((spec) => (
-          <button
-            key={spec.id}
-            type="button"
-            onClick={() => {
-              setActiveTool(spec.id);
-              setDraftRoadPoints([]);
-              setEditMode(true);
-            }}
-            className={cx(
-              'inline-flex items-center gap-1.5 h-7 px-2 rounded-xs border font-mono text-[10px] cursor-pointer transition-colors shrink-0',
-              activeTool === spec.id
-                ? 'border-accent/70 bg-accent/20 text-accent'
-                : 'border-transparent text-ink-2 hover:bg-fill-2 hover:text-ink'
-            )}
-          >
-            <span className="size-2 rounded-full shrink-0" style={{ backgroundColor: spec.accentHex }} />
-            {spec.shortLabel}
-          </button>
-        ))}
-
-        <div className="w-px h-5 bg-line mx-0.5" />
-        <button
-          type="button"
-          onClick={() => {
-            setActiveTool('road_tool');
+      {isOwner ? (
+        <SimCityToolPalette
+          activeTab={paletteTab}
+          activeTool={activeTool}
+          brushMult={brushMult}
+          roadKind={roadKind}
+          draftRoadPointCount={draftRoadPoints.length}
+          isOwner={isOwner}
+          unlockedTechs={player.unlockedTechs}
+          activeToolLabel={activeSpec.label}
+          onSelectTab={setPaletteTab}
+          onSelectTool={(tool) => {
+            setActiveTool(tool);
+            if (tool !== 'road_tool') setDraftRoadPoints([]);
             setEditMode(true);
           }}
-          className={cx(
-            'inline-flex items-center gap-1 h-7 px-2 rounded-xs border font-mono text-[10px] cursor-pointer transition-colors shrink-0',
-            isRoadTool
-              ? 'border-amber-400/70 bg-amber-400/20 text-amber-300'
-              : 'border-transparent text-ink-2 hover:bg-fill-2 hover:text-ink'
-          )}
-        >
-          <Route className="size-3 text-amber-400" />
-          Road
-        </button>
-        <button
-          type="button"
-          title="Bulldoze / Erase (X) — 100% resource refund"
-          onClick={() => {
-            setActiveTool('bulldoze_tool');
-            setDraftRoadPoints([]);
-            setEditMode(true);
+          onSetBrushMult={setBrushMult}
+          onSetRoadKind={setRoadKind}
+          onFinishRoad={() => commitRoadPoints(draftRoadPoints, false)}
+          onPlaceHere={() => {
+            const centerDir =
+              terrainCanvasRef.current?.getCenterDir() ?? normalizeDir3(cell.localDir ?? cell.dir);
+            commitPinAtDir(centerDir, false);
           }}
-          className={cx(
-            'inline-flex items-center gap-1 h-7 px-2 rounded-xs border font-mono text-[10px] cursor-pointer transition-colors shrink-0',
-            isBulldozeTool
-              ? 'border-danger/70 bg-danger/20 text-danger'
-              : 'border-transparent text-ink-2 hover:bg-fill-2 hover:text-ink'
-          )}
+          onAutoExpand={() => onAutoPlacePin(body.id, cell.id, selectedPinKind)}
+        />
+      ) : (
+        <div
+          data-terrain-hud
+          className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[55] zk-glass px-4 py-1.5 rounded-full border border-rim bg-[rgb(6_10_18/0.9)] backdrop-blur-md font-mono text-[10px] text-ink-2 whitespace-nowrap"
         >
-          <Eraser className="size-3" />
-          Bulldoze
-        </button>
-
-        {isBiomePaintTool && (
-          <>
-            <div className="w-px h-5 bg-line mx-0.5" />
-            {BRUSH_SIZES.map((b) => (
-              <button
-                key={b.id}
-                type="button"
-                onClick={() => setBrushMult(b.mult)}
-                className={cx(
-                  'size-6 rounded-xs border font-mono text-[9.5px] cursor-pointer shrink-0',
-                  brushMult === b.mult
-                    ? 'border-signal/65 bg-signal/20 text-signal'
-                    : 'border-line text-ink-3 hover:text-ink'
-                )}
-              >
-                {b.id}
-              </button>
-            ))}
-          </>
-        )}
-
-        {isRoadTool && (
-          <>
-            <div className="w-px h-5 bg-line mx-0.5" />
-            {ROAD_KINDS.map((rk) => (
-              <button
-                key={rk.id}
-                type="button"
-                onClick={() => setRoadKind(rk.id)}
-                className={cx(
-                  'h-6 px-1.5 rounded-xs border font-mono text-[9.5px] cursor-pointer shrink-0',
-                  roadKind === rk.id
-                    ? 'border-amber-400/65 bg-amber-400/20 text-amber-300'
-                    : 'border-line text-ink-3 hover:text-ink'
-                )}
-              >
-                {rk.short}
-              </button>
-            ))}
-            {draftRoadPoints.length >= 2 && (
-              <Button size="xs" variant="accent" onClick={() => commitRoadPoints(draftRoadPoints, false)}>
-                Finish
-              </Button>
-            )}
-          </>
-        )}
-
-        {isOwner && !isRoadTool && !isBulldozeTool && (
-          <>
-            <div className="w-px h-5 bg-line mx-0.5" />
-            <Button
-              size="xs"
-              variant="accent"
-              icon={<Crosshair className="size-3" />}
-              title={`Build ${activeSpec.label} at camera center`}
-              onClick={() => {
-                const centerDir =
-                  terrainCanvasRef.current?.getCenterDir() ?? normalizeDir3(cell.localDir ?? cell.dir);
-                commitPinAtDir(centerDir, false);
-              }}
-            >
-              Place Here
-            </Button>
-            <Button
-              size="xs"
-              variant="secondary"
-              icon={<Sparkles className="size-3" />}
-              onClick={() => onAutoPlacePin(body.id, cell.id, selectedPinKind)}
-            >
-              Auto-Expand
-            </Button>
-          </>
-        )}
-      </div>
+          Read-Only Surface View · {owner ? `Controlled by ${owner.name}` : 'Unclaimed Territory'} · Overview / Walk camera enabled
+        </div>
+      )}
     </div>
   );
 }

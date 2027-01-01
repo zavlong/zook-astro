@@ -48,8 +48,14 @@ export const CITY_FLAG_PAINT_AGRI = 16; // 1 << 4
 export const CITY_FLAG_PAINT_SOLAR = 32; // 1 << 5
 export const CITY_FLAG_PAINT_MINE = 64; // 1 << 6
 export const CITY_FLAG_PAINT_SUBURB = 128; // 1 << 7
+export const CITY_FLAG_PAINT_RESIDENTIAL = CITY_FLAG_PAINT_SUBURB;
 export const CITY_FLAG_UNDER_CONSTRUCTION = 256; // 1 << 8
 export const CITY_FLAG_BLUEPRINT = 512; // 1 << 9
+export const CITY_FLAG_PAINT_INDUSTRIAL = 1024; // 1 << 10
+export const CITY_LANDMARK_SHIFT = 11;
+export const CITY_LANDMARK_MASK = 7 << CITY_LANDMARK_SHIFT; // 3 bits (0..7)
+
+export type CityLandmarkType = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
 
 export const DOWNTOWN_BIOME_COLOR = '#e09f3e';
 export const SUBURBS_BIOME_COLOR = '#7d8ca3';
@@ -113,8 +119,12 @@ export interface CityPoint {
   spaceportName?: string;
   /** Estimated urban headcount assigned via Zipf distribution. */
   population?: number;
-  /** Optional direct-edit biome paint zone (`agri` | `solar` | `mine` | `suburb`). */
-  paintZone?: 'agri' | 'solar' | 'mine' | 'suburb';
+  /** Optional direct-edit biome paint zone (`agri` | `solar` | `mine` | `suburb` | `industrial`). */
+  paintZone?: 'agri' | 'solar' | 'mine' | 'suburb' | 'industrial';
+  /** True when this discrete city hub represents an industrial factory complex. */
+  isIndustrialComplex?: boolean;
+  /** Unique 3D hero landmark archetype (1=Uni, 2=Data, 3=Trade, 4=Alloys, 5=Elec, 6=Polymers, 7=DeepMine). */
+  landmarkType?: CityLandmarkType;
   /** Optional SimCity build state (`complete` | `constructing` | `blueprint`). */
   buildState?: 'complete' | 'constructing' | 'blueprint';
 }
@@ -547,6 +557,8 @@ export function packCityPointsStorage(
         (s.paintZone === 'solar' ? CITY_FLAG_PAINT_SOLAR : 0) |
         (s.paintZone === 'mine' ? CITY_FLAG_PAINT_MINE : 0) |
         (s.paintZone === 'suburb' ? CITY_FLAG_PAINT_SUBURB : 0) |
+        (s.paintZone === 'industrial' || s.isIndustrialComplex ? CITY_FLAG_PAINT_INDUSTRIAL : 0) |
+        (((s.landmarkType ?? 0) & 7) << CITY_LANDMARK_SHIFT) |
         (s.buildState === 'constructing' ? CITY_FLAG_UNDER_CONSTRUCTION : 0) |
         (s.buildState === 'blueprint' ? CITY_FLAG_BLUEPRINT : 0);
       target[base + 0] = s.dir[0];

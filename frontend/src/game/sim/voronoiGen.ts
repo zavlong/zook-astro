@@ -430,18 +430,31 @@ function buildEarthVoronoiCells(body: VoronoiBodyInput): VoronoiCell[] {
     const domain: TileDomain = isIce ? 'ice' : isOcean ? 'water' : 'land';
     const localDir = normalizeDir3(dirs[idx]);
 
-    // Integrate N=20 Fibonacci-cap samples inside each Earth region
-    const capRad = isOcean ? 0.28 : isIce ? 0.22 : 0.14;
+    // Integrate N=20 Fibonacci-cap samples inside each Earth region (tighter cap for island archipelagos)
+    const isIslandMass =
+      anchor.landmassId === 4 ||
+      anchor.landmassId === 7 ||
+      anchor.landmassId === 9 ||
+      anchor.landmassId === 10 ||
+      anchor.landmassId === 11;
+    const capRad = isOcean ? 0.28 : isIce ? 0.22 : isIslandMass ? 0.07 : 0.14;
     const capSamples = generateFibonacciCapDirs(localDir, capRad, 20).map((d) =>
       sampleContinuousPlanetField(d, fieldCtx)
     );
-    // Keep Earth regional domain coherent with anchor classification
+    // Keep Earth regional domain coherent with anchor classification (never dilute islands with ocean 0s)
     const domainSamples = capSamples.filter((s) => s.domain === domain);
-    const stats = integrateTileSurfaceStats(
-      domainSamples.length >= 4 ? domainSamples : capSamples,
-      body,
-      domain
-    );
+    const chosenSamples =
+      domainSamples.length >= 1
+        ? domainSamples
+        : domain === 'land'
+          ? capSamples.slice(0, 5).map((s) => ({
+              ...s,
+              isWater: false,
+              isIce: false,
+              domain: 'land' as const,
+            }))
+          : capSamples;
+    const stats = integrateTileSurfaceStats(chosenSamples, body, domain);
     const areaFrac = isOcean
       ? 0.71 / Math.max(1, oceanCount)
       : isIce

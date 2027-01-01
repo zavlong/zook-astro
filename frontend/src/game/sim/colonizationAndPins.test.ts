@@ -21,10 +21,13 @@ import { ROAD_TYPE_DOMED_CORRIDOR, ROAD_TYPE_HIGHWAY } from '../../core/renderin
 import {
   CITY_FLAG_DOMED,
   CITY_FLAG_PAINT_AGRI,
+  CITY_FLAG_PAINT_INDUSTRIAL,
   CITY_FLAG_PAINT_MINE,
   CITY_FLAG_PAINT_SOLAR,
   CITY_FLAG_PAINT_SUBURB,
   CITY_FLAG_SPACEPORT,
+  CITY_LANDMARK_MASK,
+  CITY_LANDMARK_SHIFT,
   CITY_POINT_FLOATS,
   MAX_COLONY_CITIES,
   packCityPointsStorage,
@@ -222,19 +225,23 @@ describe('physical colonization & unified SurfacePin model', () => {
     s = placeManualSurfacePin(s, player.id, earth.id, chicago.id, 'agriculture_brush', dir, 0.002);
     s = placeManualSurfacePin(s, player.id, earth.id, chicago.id, 'solar_brush', dir, 0.002);
     s = placeManualSurfacePin(s, player.id, earth.id, chicago.id, 'mining_rig', dir, 0.002);
-    s = placeManualSurfacePin(s, player.id, earth.id, chicago.id, 'suburbs_brush', dir, 0.002);
+    s = placeManualSurfacePin(s, player.id, earth.id, chicago.id, 'residential_brush', dir, 0.002);
+    s = placeManualSurfacePin(s, player.id, earth.id, chicago.id, 'industrial_brush', dir, 0.002);
+    s = placeManualSurfacePin(s, player.id, earth.id, chicago.id, 'university', dir, 0.002);
 
     const updatedCell = s.bodies.find((b) => b.id === earth.id)!.voronoiCells.find((c) => c.id === chicago.id)!;
     const pts = surfacePinsToCityPoints(earth, [updatedCell]);
-    expect(pts).toHaveLength(6);
+    expect(pts).toHaveLength(8);
     for (const pt of pts) {
       expect(pt.suburbRadius).toBeGreaterThan(0);
       expect(pt.suburbRadius).toBeLessThan(0.01);
+      expect(pt.seed).toBeGreaterThanOrEqual(0);
+      expect(pt.seed).toBeLessThan(1);
     }
 
     const buf = new Float32Array(MAX_COLONY_CITIES * CITY_POINT_FLOATS);
     const count = packCityPointsStorage(pts, buf, 0);
-    expect(count).toBe(6);
+    expect(count).toBe(8);
 
     const flagsAt = (idx: number) => buf[idx * CITY_POINT_FLOATS + 6];
     expect(flagsAt(0) & CITY_FLAG_DOMED).toBeTruthy();
@@ -243,6 +250,8 @@ describe('physical colonization & unified SurfacePin model', () => {
     expect(flagsAt(3) & CITY_FLAG_PAINT_SOLAR).toBeTruthy();
     expect(flagsAt(4) & CITY_FLAG_PAINT_MINE).toBeTruthy();
     expect(flagsAt(5) & CITY_FLAG_PAINT_SUBURB).toBeTruthy();
+    expect(flagsAt(6) & CITY_FLAG_PAINT_INDUSTRIAL).toBeTruthy();
+    expect((flagsAt(7) & CITY_LANDMARK_MASK) >> CITY_LANDMARK_SHIFT).toBe(1);
   });
 
   it('only emits inter-pin roads drawn manually with the Road tool (supports live preview, highway, domed corridor & delete)', () => {
@@ -263,6 +272,21 @@ describe('physical colonization & unified SurfacePin model', () => {
     const earthSites = surfacePinsToCityPoints(earth, [chiNoRoads], { resolvedRadiusM: 637_100 });
     const autoNet = buildSurfacePinRoadNetwork(earth, chiNoRoads, earthSites, 637_100, 2000);
     expect(autoNet.interCityRoadCount).toBe(0);
+    // Default local roads stay strictly on the single innermost perimeter polygon (zero outer rings or spokes)
+    for (const seg of autoNet.roadSegments) {
+      const angFromSomeHub = Math.min(
+        ...earthSites.map((hub) => {
+          const da = Math.acos(
+            Math.max(-1, Math.min(1, seg.a[0] * hub.dir[0] + seg.a[1] * hub.dir[1] + seg.a[2] * hub.dir[2]))
+          );
+          const db = Math.acos(
+            Math.max(-1, Math.min(1, seg.b[0] * hub.dir[0] + seg.b[1] * hub.dir[1] + seg.b[2] * hub.dir[2]))
+          );
+          return Math.max(da, db);
+        })
+      );
+      expect(angFromSomeHub).toBeLessThanOrEqual((520 / 637_100) * 1.08);
+    }
 
     // Live preview road while drawing shows up in interCityRoadCount
     const prevNet = buildSurfacePinRoadNetwork(earth, chiNoRoads, earthSites, 637_100, 2000, {

@@ -181,6 +181,7 @@ const EARTH_CITY_POP_M: Record<string, number> = {
 
 const OFFWORLD_DISTRICT_POP: Record<DistrictType, number> = {
   urban_research: 240_000,
+  trade_exchange: 135_000,
   agriculture: 95_000,
   spaceport: 120_000,
   alloys: 110_000,
@@ -194,6 +195,7 @@ const OFFWORLD_DISTRICT_POP: Record<DistrictType, number> = {
 
 const DISTRICT_GDP_B: Record<DistrictType, number> = {
   urban_research: 145,
+  trade_exchange: 135,
   data_center: 120,
   electronics: 110,
   spaceport: 95,
@@ -424,7 +426,7 @@ export function computeTileOverview(
     if (cell.district) population *= 1.08;
 
     let uPct = region.urbanBase * 100;
-    if (activeDistrict === 'urban_research' || activeDistrict === 'data_center') uPct += 5;
+    if (activeDistrict === 'urban_research' || activeDistrict === 'data_center' || activeDistrict === 'trade_exchange') uPct += 5;
     else if (activeDistrict === 'electronics' || activeDistrict === 'alloys' || activeDistrict === 'spaceport') uPct += 4;
     else if (activeDistrict === 'agriculture' || activeDistrict === 'extraction' || activeDistrict === 'deep_mining') uPct -= 4;
     urbanPct = Math.round(Math.max(5, Math.min(98, uPct)));
@@ -433,6 +435,7 @@ export function computeTileOverview(
     urbanPct =
       cell.district === 'urban_research' ||
       cell.district === 'data_center' ||
+      cell.district === 'trade_exchange' ||
       cell.district === 'spaceport' ||
       cell.district === 'electronics'
         ? 91
@@ -517,17 +520,33 @@ export function computeTileOverview(
     if (def.research.biology) effectiveResearch.biology = Math.round(def.research.biology * homeResearchMult * biologyTechMult * 10) / 10;
   }
 
-  // Add completed SimCity Phase 1 area-measured districts & hubs (1:1 economy sync)
+  // Add completed SimCity area-measured zones & discrete buildings (1:1 economy sync)
   let simCityExtraPopCap = 0;
   let simCityHasActive = false;
   if (cell.surfacePins && cell.surfacePins.length > 0) {
     const rollup = computeTileAreaDistrictRollup(cell, body);
-    simCityExtraPopCap += Math.round(rollup.suburbsAreaKm2 * 45_000 + rollup.completedHubCount * 120_000);
-    if (rollup.suburbsAreaKm2 > 0) {
+    simCityExtraPopCap += Math.round(
+      rollup.residentialAreaKm2 * 45_000 +
+        rollup.industrialAreaKm2 * 15_000 +
+        rollup.completedHubCount * 120_000
+    );
+    if (rollup.residentialAreaKm2 > 0) {
       simCityHasActive = true;
-      const subScale = rollup.suburbsAreaKm2 / 4.0;
-      effectiveOutputs.population = Math.round(((effectiveOutputs.population ?? 0) + 0.35 * subScale) * 10) / 10;
-      effectiveOutputs.money = Math.round(((effectiveOutputs.money ?? 0) + 1.4 * subScale) * 10) / 10;
+      const resScale = rollup.residentialAreaKm2 / 4.0;
+      effectiveOutputs.population = Math.round(((effectiveOutputs.population ?? 0) + 0.35 * resScale) * 10) / 10;
+      effectiveOutputs.money = Math.round(((effectiveOutputs.money ?? 0) + 1.4 * resScale) * 10) / 10;
+    }
+    if (rollup.industrialAreaKm2 > 0) {
+      simCityHasActive = true;
+      const indScale = rollup.industrialAreaKm2 / 4.0;
+      effectiveInputs.metals = Math.round(((effectiveInputs.metals ?? 0) + 2.0 * indScale) * 100) / 100;
+      effectiveInputs.organics = Math.round(((effectiveInputs.organics ?? 0) + 1.0 * indScale) * 100) / 100;
+      effectiveInputs.energy = Math.round(((effectiveInputs.energy ?? 0) + 1.5 * indScale) * 100) / 100;
+      effectiveOutputs.alloys = Math.round(((effectiveOutputs.alloys ?? 0) + 2.2 * indScale) * 10) / 10;
+      effectiveOutputs.polymers = Math.round(((effectiveOutputs.polymers ?? 0) + 1.8 * indScale) * 10) / 10;
+      effectiveOutputs.money = Math.round(((effectiveOutputs.money ?? 0) + 3.0 * indScale) * 10) / 10;
+      effectiveResearch.materials = Math.round(((effectiveResearch.materials ?? 0) + 0.8 * indScale) * 10) / 10;
+      effectiveResearch.engineering = Math.round(((effectiveResearch.engineering ?? 0) + 0.8 * indScale) * 10) / 10;
     }
     const addScaledDistrict = (dKey: DistrictType, mult: number) => {
       if (mult <= 0) return;

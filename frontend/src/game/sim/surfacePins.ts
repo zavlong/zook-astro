@@ -8,9 +8,8 @@
  *   - Manual Design (Direct 3D Terrain Edit View): locks player-placed hubs/brushes (`isManual: true, locked: true`).
  */
 
-import type { CityPoint } from '../../core/rendering/webgpu/planetGen/planetCityField';
+import type { CityLandmarkType, CityPoint } from '../../core/rendering/webgpu/planetGen/planetCityField';
 import {
-  generateLocalCityRoads,
   MAX_ROAD_SEGMENTS,
   ROAD_TYPE_ARTERIAL,
   ROAD_TYPE_DOMED_CORRIDOR,
@@ -76,11 +75,11 @@ export const SURFACE_PIN_CATALOG: Record<SurfacePinKind, SurfacePinSpec> = {
   },
   mining_rig: {
     id: 'mining_rig',
-    label: 'Mining Rig',
-    shortLabel: 'Mine',
-    category: 'hub',
-    defaultRadiusRad: 0.02,
-    defaultRadiusM: 900,
+    label: 'Extraction Zone',
+    shortLabel: 'Extraction',
+    category: 'brush',
+    defaultRadiusRad: 0.032,
+    defaultRadiusM: 1100,
     baseMW: -12,
     basePopCap: 45_000,
     baseUpkeep: 2.2,
@@ -88,8 +87,8 @@ export const SURFACE_PIN_CATALOG: Record<SurfacePinKind, SurfacePinSpec> = {
   },
   downtown_seed: {
     id: 'downtown_seed',
-    label: 'Downtown Seed',
-    shortLabel: 'Core',
+    label: 'Civic Core',
+    shortLabel: 'Civic',
     category: 'hub',
     defaultRadiusRad: 0.028,
     defaultRadiusM: 620,
@@ -98,10 +97,10 @@ export const SURFACE_PIN_CATALOG: Record<SurfacePinKind, SurfacePinSpec> = {
     baseUpkeep: 4.0,
     accentHex: '#e2e8f0',
   },
-  suburbs_brush: {
-    id: 'suburbs_brush',
-    label: 'Suburbs Zone',
-    shortLabel: 'Suburb',
+  residential_brush: {
+    id: 'residential_brush',
+    label: 'Residential Zone',
+    shortLabel: 'Residential',
     category: 'brush',
     defaultRadiusRad: 0.036,
     defaultRadiusM: 1100,
@@ -110,10 +109,22 @@ export const SURFACE_PIN_CATALOG: Record<SurfacePinKind, SurfacePinSpec> = {
     baseUpkeep: 1.4,
     accentHex: '#94a3b8',
   },
+  industrial_brush: {
+    id: 'industrial_brush',
+    label: 'Industrial Zone',
+    shortLabel: 'Industrial',
+    category: 'brush',
+    defaultRadiusRad: 0.036,
+    defaultRadiusM: 1200,
+    baseMW: -14,
+    basePopCap: 55_000,
+    baseUpkeep: 2.4,
+    accentHex: '#f97316',
+  },
   agriculture_brush: {
     id: 'agriculture_brush',
     label: 'Agriculture Zone',
-    shortLabel: 'Agri',
+    shortLabel: 'Agriculture',
     category: 'brush',
     defaultRadiusRad: 0.04,
     defaultRadiusM: 1350,
@@ -124,8 +135,8 @@ export const SURFACE_PIN_CATALOG: Record<SurfacePinKind, SurfacePinSpec> = {
   },
   solar_brush: {
     id: 'solar_brush',
-    label: 'Solar Array',
-    shortLabel: 'Solar',
+    label: 'Solar / Power Zone',
+    shortLabel: 'Power',
     category: 'brush',
     defaultRadiusRad: 0.034,
     defaultRadiusM: 1150,
@@ -133,6 +144,90 @@ export const SURFACE_PIN_CATALOG: Record<SurfacePinKind, SurfacePinSpec> = {
     basePopCap: 15_000,
     baseUpkeep: 0.6,
     accentHex: '#facc15',
+  },
+  university: {
+    id: 'university',
+    label: 'University / R&D',
+    shortLabel: 'Uni',
+    category: 'hub',
+    defaultRadiusRad: 0.022,
+    defaultRadiusM: 360,
+    baseMW: -10,
+    basePopCap: 140_000,
+    baseUpkeep: 2.8,
+    accentHex: '#60a5fa',
+  },
+  data_center: {
+    id: 'data_center',
+    label: 'Data Center',
+    shortLabel: 'Data',
+    category: 'hub',
+    defaultRadiusRad: 0.018,
+    defaultRadiusM: 300,
+    baseMW: -16,
+    basePopCap: 35_000,
+    baseUpkeep: 2.6,
+    accentHex: '#a78bfa',
+  },
+  trade_exchange: {
+    id: 'trade_exchange',
+    label: 'Trade Exchange',
+    shortLabel: 'Trade',
+    category: 'hub',
+    defaultRadiusRad: 0.02,
+    defaultRadiusM: 340,
+    baseMW: -10,
+    basePopCap: 120_000,
+    baseUpkeep: 2.2,
+    accentHex: '#facc15',
+  },
+  alloy_foundry: {
+    id: 'alloy_foundry',
+    label: 'Alloy Foundry',
+    shortLabel: 'Alloys',
+    category: 'hub',
+    defaultRadiusRad: 0.02,
+    defaultRadiusM: 320,
+    baseMW: -14,
+    basePopCap: 60_000,
+    baseUpkeep: 2.5,
+    accentHex: '#fb923c',
+  },
+  electronics_fab: {
+    id: 'electronics_fab',
+    label: 'Electronics Fab',
+    shortLabel: 'Elec',
+    category: 'hub',
+    defaultRadiusRad: 0.02,
+    defaultRadiusM: 320,
+    baseMW: -16,
+    basePopCap: 75_000,
+    baseUpkeep: 2.8,
+    accentHex: '#38bdf8',
+  },
+  polymer_plant: {
+    id: 'polymer_plant',
+    label: 'Polymer Plant',
+    shortLabel: 'Polymers',
+    category: 'hub',
+    defaultRadiusRad: 0.02,
+    defaultRadiusM: 320,
+    baseMW: -11,
+    basePopCap: 50_000,
+    baseUpkeep: 2.1,
+    accentHex: '#c084fc',
+  },
+  deep_mine: {
+    id: 'deep_mine',
+    label: 'Deep Core Mine',
+    shortLabel: 'Deep Mine',
+    category: 'hub',
+    defaultRadiusRad: 0.018,
+    defaultRadiusM: 300,
+    baseMW: -18,
+    basePopCap: 45_000,
+    baseUpkeep: 3.0,
+    accentHex: '#a3e635',
   },
 };
 
@@ -171,7 +266,20 @@ export function scorePinSuitability(
     suitable = false;
     score = 0;
     reason = 'Blocked: open water';
-  } else if (kind === 'dome_core' || kind === 'spaceport' || kind === 'downtown_seed') {
+  } else if (kind === 'mining_rig' || kind === 'deep_mine') {
+    score = Math.min(1, 0.35 + s.slope * 0.7 + (cell.potentials?.ore ?? 0.4) * 0.4);
+    reason = s.slope > 0.14 ? 'High-grade ridge ore' : 'Standard regolith deposit';
+  } else if (
+    kind === 'dome_core' ||
+    kind === 'spaceport' ||
+    kind === 'downtown_seed' ||
+    kind === 'university' ||
+    kind === 'data_center' ||
+    kind === 'trade_exchange' ||
+    kind === 'alloy_foundry' ||
+    kind === 'electronics_fab' ||
+    kind === 'polymer_plant'
+  ) {
     if (s.flatness < 0.22) {
       suitable = false;
       score = s.flatness * 0.5;
@@ -180,9 +288,6 @@ export function scorePinSuitability(
       score = s.flatness * 0.7 + (s.isIce ? 0.05 : 0.3);
       reason = s.isIce ? 'Flat icecap foundation' : 'Firm ground';
     }
-  } else if (kind === 'mining_rig') {
-    score = Math.min(1, 0.35 + s.slope * 0.7 + (cell.potentials?.ore ?? 0.4) * 0.4);
-    reason = s.slope > 0.14 ? 'High-grade ridge ore' : 'Standard regolith deposit';
   } else if (kind === 'agriculture_brush') {
     if (s.isIce) {
       suitable = false;
@@ -205,15 +310,24 @@ export function scorePinSuitability(
       score = Math.min(1, s.solarFlux * 0.55 + s.flatness * 0.35 + 0.1);
       reason = `Solar flux ${s.solarFlux.toFixed(2)}×`;
     }
+  } else if (kind === 'industrial_brush') {
+    if (s.flatness < 0.20) {
+      suitable = false;
+      score = 0.1;
+      reason = 'Too steep for factories';
+    } else {
+      score = Math.min(1, s.flatness * 0.7 + (cell.potentials?.ore ?? 0.35) * 0.3);
+      reason = 'Flat industrial yard grade';
+    }
   } else {
-    // suburbs_brush
+    // residential_brush
     if (s.flatness < 0.20) {
       suitable = false;
       score = 0.1;
       reason = 'Too steep for sprawl';
     } else {
       score = Math.min(1, s.flatness * 0.65 + hab * 0.35);
-      reason = 'Buildable suburban grade';
+      reason = 'Buildable residential grade';
     }
   }
 
@@ -430,20 +544,38 @@ function clampPinRad(raw: number | undefined, fallbackM: number, minM: number, m
 export function surfacePinsToCityPoints(
   body: WorldBody,
   cells: readonly VoronoiCell[],
-  opts?: { resolvedRadiusM?: number }
+  opts?: { resolvedRadiusM?: number; includeMacroDistricts?: boolean }
 ): CityPoint[] {
   const R =
     opts?.resolvedRadiusM ??
     compressSurfaceRadiusM(Math.max(0.2, body.radiusEarth || 1.0) * 6_371_000);
   const out: CityPoint[] = [];
+  const normSeed = (raw: number) => (((Math.abs(raw) | 0) % 997) + 0.5) / 997;
+
+  const pinKindToLandmark = (k: SurfacePinKind): CityLandmarkType => {
+    switch (k) {
+      case 'university': return 1;
+      case 'data_center': return 2;
+      case 'trade_exchange': return 3;
+      case 'alloy_foundry': return 4;
+      case 'electronics_fab': return 5;
+      case 'polymer_plant': return 6;
+      case 'deep_mine': return 7;
+      default: return 0;
+    }
+  };
+
   for (const cell of cells) {
     const pins = cell.surfacePins ?? [];
+    const baseDomed = Boolean(
+      cell.isIce || (cell.habitability ?? 0.25) < 0.55 || body.pressureBar < 0.35
+    );
+    let hasMacroMatch = false;
+
     for (let i = 0; i < pins.length; i++) {
       const p = pins[i];
-      const baseDomed = Boolean(
-        cell.isIce || (cell.habitability ?? 0.25) < 0.55 || body.pressureBar < 0.35
-      );
-      const seed = 700 + i * 97 + cell.siteIndex * 31;
+      if (cell.district && p.districtType === cell.district) hasMacroMatch = true;
+      const seed = normSeed(700 + i * 97 + cell.siteIndex * 31);
       const name = p.label ?? SURFACE_PIN_CATALOG[p.kind].label;
       const buildState: CityPoint['buildState'] = p.isDraft
         ? 'blueprint'
@@ -451,7 +583,23 @@ export function surfacePinsToCityPoints(
           ? 'constructing'
           : 'complete';
 
-      if (p.kind === 'dome_core') {
+      const lmType = pinKindToLandmark(p.kind);
+      if (lmType > 0) {
+        const padR = 190 / R;
+        out.push({
+          dir: p.localDir,
+          lat: p.lat,
+          lon: p.lon,
+          coreRadius: 0,
+          suburbRadius: padR,
+          radiusRad: padR,
+          seed,
+          isDomed: false,
+          landmarkType: lmType,
+          buildState,
+          name,
+        });
+      } else if (p.kind === 'dome_core') {
         out.push({
           dir: p.localDir,
           lat: p.lat,
@@ -493,7 +641,7 @@ export function surfacePinsToCityPoints(
           buildState,
           name,
         });
-      } else if (p.kind === 'suburbs_brush') {
+      } else if (p.kind === 'residential_brush') {
         const subR = clampPinRad(p.radiusRad, 1100, 400, 4500, R);
         out.push({
           dir: p.localDir,
@@ -505,6 +653,21 @@ export function surfacePinsToCityPoints(
           seed,
           isDomed: baseDomed,
           paintZone: 'suburb',
+          buildState,
+          name,
+        });
+      } else if (p.kind === 'industrial_brush') {
+        const rad = clampPinRad(p.radiusRad, 1200, 400, 5000, R);
+        out.push({
+          dir: p.localDir,
+          lat: p.lat,
+          lon: p.lon,
+          coreRadius: 0,
+          suburbRadius: rad,
+          radiusRad: rad,
+          seed,
+          isDomed: baseDomed,
+          paintZone: 'industrial',
           buildState,
           name,
         });
@@ -550,6 +713,71 @@ export function surfacePinsToCityPoints(
           paintZone: 'mine',
           buildState,
           name,
+        });
+      }
+    }
+
+    // Synthesize macro `cell.district` landmark/zone when inspecting starting or rival tiles
+    if (opts?.includeMacroDistricts && cell.district && !hasMacroMatch) {
+      const mDir = normalizeDir3(cell.localDir ?? cell.dir);
+      const mSeed = normSeed(313 + cell.siteIndex * 53);
+      const mState: CityPoint['buildState'] = cell.construction ? 'constructing' : 'complete';
+      const padR = 190 / R;
+      const d = cell.district;
+      const districtToLandmark: Partial<Record<typeof d, CityLandmarkType>> = {
+        urban_research: 1,
+        data_center: 2,
+        trade_exchange: 3,
+        alloys: 4,
+        electronics: 5,
+        polymers: 6,
+        deep_mining: 7,
+      };
+      const mLm = districtToLandmark[d] ?? 0;
+      if (mLm > 0) {
+        out.push({
+          dir: mDir,
+          lat: cell.lat,
+          lon: cell.lon,
+          coreRadius: 0,
+          suburbRadius: padR,
+          radiusRad: padR,
+          seed: mSeed,
+          isDomed: false,
+          landmarkType: mLm,
+          buildState: mState,
+          name: cell.name,
+        });
+      } else if (d === 'spaceport') {
+        out.push({
+          dir: mDir,
+          lat: cell.lat,
+          lon: cell.lon,
+          coreRadius: 220 / R,
+          suburbRadius: 720 / R,
+          radiusRad: 720 / R,
+          seed: mSeed,
+          isDomed: baseDomed,
+          hasSpaceport: true,
+          spaceportPos: mDir,
+          spaceportRadius: 360 / R,
+          buildState: mState,
+          name: cell.name,
+        });
+      } else {
+        const zR = 1250 / R;
+        const paintZone = d === 'agriculture' ? 'agri' : d === 'energy' ? 'solar' : 'mine';
+        out.push({
+          dir: mDir,
+          lat: cell.lat,
+          lon: cell.lon,
+          coreRadius: 0,
+          suburbRadius: zR,
+          radiusRad: zR,
+          seed: mSeed,
+          paintZone,
+          buildState: mState,
+          name: cell.name,
         });
       }
     }
@@ -723,6 +951,7 @@ export function buildSurfacePinRoadNetwork(
   interCityRoadCount: number;
 } {
   const R = Math.max(1000, resolvedRadiusM);
+  void planetSeed;
   const sites: CityPoint[] = citySites.map((s) => ({ ...s, dir: [...s.dir] as [number, number, number] }));
   const roadSegments: RoadSegment[] = [];
   const isDomedWorld = Boolean(body.pressureBar < 0.35 || cell.isIce);
@@ -745,23 +974,43 @@ export function buildSurfacePinRoadNetwork(
 
   const interCityRoadCount = roadSegments.length;
 
-  // 3. Compact local intra-urban street grids strictly inside hubs (never crossing open plains)
+  // 3. Single innermost perimeter polygon ring around city/dome/spaceport hubs (ZERO outer rings or spokes)
   for (let i = 0; i < sites.length; i++) {
     const site = sites[i];
-    if (site.paintZone) continue;
+    if (site.paintZone || (site.landmarkType ?? 0) > 0) continue;
     const avail = maxUsable - roadSegments.length;
     if (avail <= 0) break;
 
+    const c = normalizeDir3(site.dir);
+    const ref: [number, number, number] = Math.abs(c[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
+    const east = normalizeDir3(cross3(ref, c));
+    const north = normalizeDir3(cross3(c, east));
+    const ringR = site.hasSpaceport
+      ? (site.spaceportRadius ?? 360 / R) * 1.06
+      : site.isDomed
+        ? Math.min(site.coreRadius * 0.96, 520 / R)
+        : Math.max(site.coreRadius * 0.92, 220 / R);
+    const sides = 8;
+    const widthRad = 9 / R;
+    const roadType = site.isDomed || isDomedWorld ? ROAD_TYPE_DOMED_CORRIDOR : ROAD_TYPE_ARTERIAL;
+    const rot = (site.seed || 0) * Math.PI * 2;
+    const ptAt = (ang: number): [number, number, number] => {
+      const ca = Math.cos(ang) * ringR;
+      const sa = Math.sin(ang) * ringR;
+      return normalizeDir3([
+        c[0] + east[0] * ca + north[0] * sa,
+        c[1] + east[1] * ca + north[1] * sa,
+        c[2] + east[2] * ca + north[2] * sa,
+      ]);
+    };
+
     const roadOffset = 1 + roadSegments.length;
-    const local = generateLocalCityRoads(
-      site,
-      i,
-      planetSeed,
-      isDomedWorld ? 1 : 0,
-      R,
-      Math.min(32, avail)
-    );
-    const kept = local.slice(0, avail);
+    const kept: RoadSegment[] = [];
+    for (let k = 0; k < sides && kept.length < avail; k++) {
+      const a0 = rot + (k / sides) * Math.PI * 2;
+      const a1 = rot + ((k + 1) / sides) * Math.PI * 2;
+      kept.push({ a: ptAt(a0), b: ptAt(a1), widthRad, roadType });
+    }
     roadSegments.push(...kept);
     site.roadOffset = roadOffset;
     site.roadCount = kept.length;

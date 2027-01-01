@@ -61,7 +61,7 @@ struct ClipmapRingMeta {
   flags: vec4<u32>,
 };
 
-const CITY_VARIANT_COUNT: u32 = 28u;
+const CITY_VARIANT_COUNT: u32 = 35u;
 const CITY_MAX_PER_VAR: u32 = 25600u;
 const DOME_MAX_INSTANCES: u32 = 128u;
 const CITY_SCATTER_RADIUS_M: f32 = 1580.0;
@@ -270,10 +270,71 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       let sFootM = mix(195.0, 260.0, spTech);
       let sHeightM = mix(115.0, 195.0, spTech);
       let sSinkM = select(max(3.0, sSlope * 28.0), 0.0, sFloat || floatingMode >= 1.5);
-      let sYaw = scp.radiiAndMeta.y * 6.2831853;
-      let sSeedMod = scp.radiiAndMeta.y + select(select(0.0, 2.0, sConstr), 4.0, sBlue);
+      let sBaseSeed = fract(abs(scp.radiiAndMeta.y));
+      let sYaw = sBaseSeed * 6.2831853;
+      let sSeedMod = sBaseSeed + select(select(0.0, 2.0, sConstr), 4.0, sBlue);
       let sHScale = select(select(1.0, 0.48, sConstr), 0.25, sBlue);
       emitCityInst(19u, sPosE, sBaseY - sSinkM, sPosN, sHeightM * sHScale, sFootM, sYaw, sSeedMod);
+    }
+
+    // Spawn ONE unique hero 3D landmark megastructure per discrete SimCity building (28..34)
+    for (var lci: u32 = 0u; lci < cityCount; lci = lci + 1u) {
+      let lcp = settlement.cities[lci];
+      let lmType = cityPointLandmarkType(lcp);
+      if (lmType == 0u) { continue; }
+      let lDiff = lcp.dirAndCore.xyz - u.anchorDir.xyz;
+      let lPosE = dot(lDiff, u.east.xyz) * Rsp;
+      let lPosN = dot(lDiff, u.north.xyz) * Rsp;
+      if (length(vec2<f32>(lPosE - camE, lPosN - camN)) > 10000.0) { continue; }
+      let lRing = findClipmapRing(lPosE, lPosN);
+      if (lRing.x < 0.0) { continue; }
+      let lrb = u32(lRing.x) * 4489u;
+      let lix = clamp(u32(floor(lRing.y)), 0u, 65u);
+      let liz = clamp(u32(floor(lRing.z)), 0u, 65u);
+      let lCurDrop = (lPosE * lPosE + lPosN * lPosN) * (0.5 / Rsp);
+      let lFlags = cityPointFlags(lcp);
+      let lFloat = (lFlags & CITY_FLAG_FLOATING) != 0u;
+      let lConstr = (lFlags & CITY_FLAG_UNDER_CONSTRUCTION) != 0u;
+      let lBlue = (lFlags & CITY_FLAG_BLUEPRINT) != 0u;
+      let lSample = bakedSamples[lrb + liz * 67u + lix];
+      let lSlope = bakedNormals[lrb + liz * 67u + lix].w;
+      var lMinH = lSample.w;
+      var lSumH = lSample.w;
+      var lCnt: f32 = 1.0;
+      let lOffs = array<vec2<f32>, 4>(
+        vec2<f32>(75.0, 0.0), vec2<f32>(-75.0, 0.0),
+        vec2<f32>(0.0, 75.0), vec2<f32>(0.0, -75.0)
+      );
+      for (var lk: u32 = 0u; lk < 4u; lk = lk + 1u) {
+        let lpRing = findClipmapRing(lPosE + lOffs[lk].x, lPosN + lOffs[lk].y);
+        if (lpRing.x >= 0.0) {
+          let lprb = u32(lpRing.x) * 4489u;
+          let lpix = clamp(u32(floor(lpRing.y)), 0u, 65u);
+          let lpiz = clamp(u32(floor(lpRing.z)), 0u, 65u);
+          let lpH = bakedSamples[lprb + lpiz * 67u + lpix].w;
+          lMinH = min(lMinH, lpH);
+          lSumH = lSumH + lpH;
+          lCnt = lCnt + 1.0;
+        }
+      }
+      let lAvgH = lSumH / lCnt;
+      let lGroundH = min(lSample.w, mix(lMinH, lAvgH, 0.55) + 4.0);
+      let lBaseY = select(lGroundH, select(3.0 - lCurDrop, 240.0 - lCurDrop, floatingMode >= 1.5), lFloat);
+      let lSinkM = select(max(3.0, lSlope * 24.0), 0.0, lFloat || floatingMode >= 1.5);
+      let lBaseSeed = fract(abs(lcp.radiiAndMeta.y));
+      let lYaw = lBaseSeed * 6.2831853;
+      let lSeedMod = lBaseSeed + select(select(0.0, 2.0, lConstr), 4.0, lBlue);
+      let lHScale = select(select(1.0, 0.48, lConstr), 0.30, lBlue);
+      var lmFootM: f32 = 190.0;
+      var lmHeightM: f32 = 105.0;
+      if (lmType == 1u) { lmFootM = 215.0; lmHeightM = 92.0; }       // University campus
+      else if (lmType == 2u) { lmFootM = 195.0; lmHeightM = 84.0; }  // Data Center
+      else if (lmType == 3u) { lmFootM = 205.0; lmHeightM = 152.0; } // Trade Exchange
+      else if (lmType == 4u) { lmFootM = 215.0; lmHeightM = 128.0; } // Alloy Foundry
+      else if (lmType == 5u) { lmFootM = 210.0; lmHeightM = 88.0; }  // Electronics Fab
+      else if (lmType == 6u) { lmFootM = 195.0; lmHeightM = 136.0; } // Polymer Plant
+      else if (lmType == 7u) { lmFootM = 180.0; lmHeightM = 148.0; } // Deep Core Mine
+      emitCityInst(27u + lmType, lPosE, lBaseY - lSinkM, lPosN, lmHeightM * lHScale, lmFootM, lYaw, lSeedMod);
     }
   }
 
@@ -382,20 +443,32 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   var hitDomed = false;
   var hitConstr = false;
   var hitBlue = false;
+  var hitIndComplex = false;
   var hitCityIdx: u32 = 0u;
   var paintedAgri: f32 = 0.0;
   var paintedSolar: f32 = 0.0;
   var paintedMine: f32 = 0.0;
+  var paintedIndustrial: f32 = 0.0;
   for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
     let cp = settlement.cities[ci];
     let cFlags = cityPointFlags(cp);
+    if (cityPointLandmarkType(cp) > 0u) {
+      let lmDist = length(dir3D - cp.dirAndCore.xyz);
+      if (lmDist < max(cp.radiiAndMeta.x, 180.0 * invR) * 1.15) {
+        bestSpClr = 1.0;
+      }
+      continue;
+    }
     let cConstr = (cFlags & CITY_FLAG_UNDER_CONSTRUCTION) != 0u;
     let cBlue = (cFlags & CITY_FLAG_BLUEPRINT) != 0u;
-    if ((cFlags & (CITY_FLAG_PAINT_AGRI | CITY_FLAG_PAINT_SOLAR | CITY_FLAG_PAINT_MINE)) != 0u) {
+    let isIndFlag = (cFlags & CITY_FLAG_PAINT_INDUSTRIAL) != 0u;
+    let isIndBrush = isIndFlag && cp.dirAndCore.w <= 0.00001;
+    if ((cFlags & (CITY_FLAG_PAINT_AGRI | CITY_FLAG_PAINT_SOLAR | CITY_FLAG_PAINT_MINE)) != 0u || isIndBrush) {
       let pm = evalRuralPaintMask(dir3D, cp, ci, seed);
       if ((cFlags & CITY_FLAG_PAINT_AGRI) != 0u) { paintedAgri = max(paintedAgri, pm); }
       if ((cFlags & CITY_FLAG_PAINT_SOLAR) != 0u) { paintedSolar = max(paintedSolar, pm); }
       if ((cFlags & CITY_FLAG_PAINT_MINE) != 0u) { paintedMine = max(paintedMine, pm); }
+      if (isIndBrush) { paintedIndustrial = max(paintedIndustrial, pm); }
       if (pm > 0.34 && cConstr) { hitConstr = true; }
       if (pm > 0.34 && cBlue) { hitBlue = true; }
       continue;
@@ -421,6 +494,7 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       hitDomed = cDomed;
       hitConstr = cConstr;
       hitBlue = cBlue;
+      hitIndComplex = isIndFlag;
       hitCityIdx = ci;
     }
     if (csmp.z > bestSuburb) {
@@ -430,6 +504,7 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
         hitDomed = cDomed;
         hitConstr = cConstr;
         hitBlue = cBlue;
+        hitIndComplex = isIndFlag;
         hitCityIdx = ci;
       }
     }
@@ -540,7 +615,12 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       else if (hExtra < keepProb * 0.90) { varId = 5u + ((baseG + 3u) % 5u); }
       else { varId = 5u + ((baseG + 1u) % 5u); }
     }
-    if (isIndPick) {
+    if (hitIndComplex) {
+      if (h.x < 0.34) { varId = 16u; }
+      else if (h.x < 0.62) { varId = 18u; }
+      else if (h.x < 0.84) { varId = 21u; }
+      else { varId = 5u; }
+    } else if (isIndPick) {
       varId = select(16u, 18u, h.y > 0.5);
     } else if (!isDt && h.x > 0.84) {
       varId = select(12u, 21u, h.y > 0.5);
@@ -549,7 +629,9 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
     let techScale = mix(1.0, select(1.35, 2.20, isDt), techLevel);
     let footM = select(mix(13.0, 17.5, h.y), mix(15.5, 19.5, h.y), isDt);
     var bldgH: f32 = 14.0;
-    if (isDt) {
+    if (hitIndComplex) {
+      bldgH = select(mix(14.0, 26.0, h.z), mix(20.0, 38.0, h.z), isDt);
+    } else if (isDt) {
       // Taper skyline peak smoothly at city.pos into Suburbs
       let taper = pow(clamp(bestCore, 0.35, 1.0), 1.5);
       bldgH = mix(36.0, 118.0, h.z) * taper * techScale;
@@ -570,6 +652,23 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   // Rural areas require dry non-lava land clear of inter-city highways
   if (floatingMode >= 0.5 || (hasOcean && trueGroundM <= 1.2) || lf.x >= 0.08 || roadBlocked) {
+    return;
+  }
+
+  // 3.5) INDUSTRIAL FACTORY ZONE (area-measured paint brush)
+  if (paintedIndustrial > 0.34 && coarseSlope < 0.26) {
+    let keepI = mix(0.14, 0.42, smoothstep(0.34, 0.68, paintedIndustrial));
+    if (hExtra > keepI) { return; }
+    var iVar: u32 = 21u;
+    var iH: f32 = mix(12.0, 22.0, h.z);
+    if (h.x < 0.28) { iVar = 5u; iH = mix(16.0, 34.0, h.z); }
+    else if (h.x < 0.56) { iVar = 16u; iH = mix(14.0, 28.0, h.z); }
+    else if (h.x < 0.78) { iVar = 18u; iH = mix(18.0, 32.0, h.z); }
+    let footM = mix(15.0, 22.0, h.y);
+    let sinkM = max(1.0, sinkSlope * footM * 0.72);
+    let iSeedMod = h.z + select(select(0.0, 2.0, hitConstr), 4.0, hitBlue);
+    let iHScale = select(select(1.0, 0.45, hitConstr), 0.35, hitBlue);
+    emitCityInst(iVar, posE, heightM - sinkM, posN, iH * iHScale, footM, baseYaw, iSeedMod);
     return;
   }
 
@@ -745,7 +844,7 @@ fn evalCityVS(in: CityVSIn, iid: u32, isLod1: bool) -> CityVSOut {
     return out;
   }
 
-  let isHeroSp = abs((inst.scaleYawSeedVar.w - 1.0) - 19.0) < 0.5;
+  let isHeroSp = abs((inst.scaleYawSeedVar.w - 1.0) - 19.0) < 0.5 || (inst.scaleYawSeedVar.w - 1.0) >= 27.5;
   let altFade = 1.0 - smoothstep(select(4200.0, 6500.0, isHeroSp), select(10500.0, 14000.0, isHeroSp), max(0.0, u.cameraMeta.x));
   if (altFade <= 0.005) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
@@ -820,6 +919,8 @@ fn fs_city(in: CityVSOut) -> @location(0) vec4<f32> {
   let crispLed = mix(vec3<f32>(0.55, 0.90, 1.0), cityAccent, 0.38);
   let techGlowCol = mix(warmSodium, crispLed, techLevel);
   let isSpaceport = abs(varIdF - 19.0) < 0.5;
+  let lmVarId = u32(varIdF + 0.5);
+  let isLandmark = lmVarId >= 28u && lmVarId <= 34u;
   let isRoof = abs(baseN.y) > 0.72;
   let sideAxis = select(in.localPosM.x, in.localPosM.z, abs(baseN.x) > abs(baseN.z));
   let sideT = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), abs(baseN.x) > abs(baseN.z));
@@ -1019,6 +1120,40 @@ fn fs_city(in: CityVSOut) -> @location(0) vec4<f32> {
   let H = normalize(L + V);
   let ndl = max(0.0, dot(N, L));
   let spec = pow(max(0.0, dot(N, H)), specPower) * specGain * dayFactor;
+  if (isLandmark && !isBlueprint && !isConstructing) {
+    if (lmVarId == 28u) {
+      // University: warm limestone / terracotta campus with crisp sapphire observatory dome
+      if (matTag < 0.06) { albedo = albedo * vec3<f32>(1.14, 1.06, 0.90); }
+      else if (matTag >= 0.43 && matTag < 0.56) { albedo = vec3<f32>(0.24, 0.52, 0.78); }
+      else if (matTag >= 0.95) { emissive = vec3<f32>(1.0, 0.85, 0.48) * 0.7; }
+    } else if (lmVarId == 29u) {
+      // Data Center: sleek gunmetal slate halls + electric cyan LED status bands
+      if (matTag < 0.06 || (matTag >= 0.68 && matTag < 0.81)) { albedo = albedo * vec3<f32>(0.58, 0.64, 0.74); }
+      else if (matTag >= 0.95) { albedo = vec3<f32>(0.18, 0.90, 1.0); emissive = vec3<f32>(0.18, 0.90, 1.0) * 1.45; }
+    } else if (lmVarId == 30u) {
+      // Trade Exchange: warm champagne marble plaza & gleaming gold-tinted glass atrium
+      if (matTag < 0.06) { albedo = albedo * vec3<f32>(1.18, 1.10, 0.96); }
+      else if (matTag >= 0.18 && matTag < 0.31) { albedo = mix(albedo, vec3<f32>(0.76, 0.64, 0.36), 0.32); }
+      else if (matTag >= 0.43 && matTag < 0.56) { albedo = mix(albedo, vec3<f32>(0.88, 0.76, 0.42), 0.45); }
+      else if (matTag >= 0.95) { emissive = vec3<f32>(1.0, 0.82, 0.32) * 0.95; }
+    } else if (lmVarId == 31u) {
+      // Alloy Foundry: dark weathered smelter steel + fiery molten-orange furnace beacons
+      if (matTag < 0.06 || (matTag >= 0.68 && matTag < 0.81)) { albedo = albedo * vec3<f32>(0.68, 0.58, 0.52); }
+      else if (matTag >= 0.95) { albedo = vec3<f32>(1.0, 0.42, 0.12); emissive = vec3<f32>(1.0, 0.46, 0.10) * 1.85; }
+    } else if (lmVarId == 32u) {
+      // Electronics Fab: crisp ultra-clean white/silver mega-hall + cyan gas spheres
+      if (matTag < 0.06 || (matTag >= 0.68 && matTag < 0.81)) { albedo = mix(albedo, vec3<f32>(0.86, 0.90, 0.94), 0.55); }
+      else if (matTag >= 0.43 && matTag < 0.56) { albedo = mix(albedo, vec3<f32>(0.42, 0.82, 0.96), 0.48); }
+    } else if (lmVarId == 33u) {
+      // Polymer Chemical Plant: industrial slate-teal towers + warm amber refinery flare
+      if (matTag >= 0.68 && matTag < 0.81) { albedo = albedo * vec3<f32>(0.76, 0.90, 0.94); }
+      else if (matTag >= 0.95) { albedo = vec3<f32>(1.0, 0.62, 0.16); emissive = vec3<f32>(1.0, 0.58, 0.12) * 1.95; }
+    } else if (lmVarId == 34u) {
+      // Deep Core Mine: heavy safety-yellow / oxidized steel drill derrick
+      if (matTag >= 0.68 && matTag < 0.81) { albedo = mix(albedo, vec3<f32>(0.86, 0.68, 0.22), 0.42); }
+      else if (matTag >= 0.95) { albedo = vec3<f32>(0.76, 0.96, 0.28); emissive = vec3<f32>(0.68, 0.94, 0.22) * 1.25; }
+    }
+  }
   var lit = albedo * (skyAmbient * (0.36 + 0.28 * max(0.0, N.y)) + starTint * ndl * 1.18) + starTint * spec + emissive;
   if (isConstructing) {
     let scaf = step(0.65, fract(in.localPosM.y * 0.25)) + step(0.75, fract((in.localPosM.x + in.localPosM.z) * 0.18));

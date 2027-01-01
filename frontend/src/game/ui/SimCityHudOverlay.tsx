@@ -54,6 +54,8 @@ export interface SimCityTopBarProps {
   isPlaying: boolean;
   cameraMode: 'overview' | 'first-person';
   editMode: boolean;
+  isOwner: boolean;
+  ownerLabel?: string;
   canUndo: boolean;
   onExit: () => void;
   onUndo: () => void;
@@ -72,6 +74,8 @@ export function SimCityTopBar({
   isPlaying,
   cameraMode,
   editMode,
+  isOwner,
+  ownerLabel,
   canUndo,
   onExit,
   onUndo,
@@ -96,8 +100,15 @@ export function SimCityTopBar({
         </Button>
         <div className="w-px h-4 bg-line" />
         <div className="min-w-0">
-          <div className="font-display text-[13px] font-semibold text-ink leading-tight truncate">
-            {cell.name}
+          <div className="flex items-center gap-1.5">
+            <span className="font-display text-[13px] font-semibold text-ink leading-tight truncate">
+              {cell.name}
+            </span>
+            {!isOwner && (
+              <span className="px-1.5 py-0.5 rounded-xs border border-warn/50 bg-warn/15 font-mono text-[8px] uppercase text-warn shrink-0">
+                Read-Only{ownerLabel ? ` · ${ownerLabel}` : ''}
+              </span>
+            )}
           </div>
           <div className="font-mono text-[8.5px] text-ink-3 uppercase">
             {body.name} · {rollup.completedHubCount}/{cell.maxDistricts ?? 3} Hubs · {rollup.totalDistrictAreaKm2.toFixed(1)} km²
@@ -134,7 +145,7 @@ export function SimCityTopBar({
       </div>
 
       <div className="pointer-events-auto zk-glass flex items-center gap-1 p-1 rounded-md border border-rim bg-[rgb(6_10_18/0.88)] backdrop-blur-md">
-        {canUndo && (
+        {isOwner && canUndo && (
           <Button
             size="xs"
             variant="ghost"
@@ -160,15 +171,19 @@ export function SimCityTopBar({
         >
           Walk
         </Button>
-        <div className="w-px h-4 bg-line mx-0.5" />
-        <Button
-          size="xs"
-          variant={editMode ? 'primary' : 'ghost'}
-          icon={<Pencil className="size-3" />}
-          onClick={onToggleEditMode}
-        >
-          {editMode ? 'Edit ON' : 'Edit OFF'}
-        </Button>
+        {isOwner && (
+          <>
+            <div className="w-px h-4 bg-line mx-0.5" />
+            <Button
+              size="xs"
+              variant={editMode ? 'primary' : 'ghost'}
+              icon={<Pencil className="size-3" />}
+              onClick={onToggleEditMode}
+            >
+              {editMode ? 'Edit ON' : 'Edit OFF'}
+            </Button>
+          </>
+        )}
       </div>
     </div>
   );
@@ -199,12 +214,22 @@ export function SimCitySidebar({
     (e): e is NonNullable<typeof e> =>
       Boolean(e && (e.areaKm2 > 0 || e.constructingAreaKm2 > 0 || e.draftAreaKm2 > 0))
   );
-  const hasSuburbs =
-    rollup.suburbsAreaKm2 > 0 ||
-    rollup.suburbsConstructingAreaKm2 > 0 ||
-    rollup.suburbsDraftAreaKm2 > 0;
+  const hasResidential =
+    rollup.residentialAreaKm2 > 0 ||
+    rollup.residentialConstructingAreaKm2 > 0 ||
+    rollup.residentialDraftAreaKm2 > 0;
+  const hasIndustrial =
+    rollup.industrialAreaKm2 > 0 ||
+    rollup.industrialConstructingAreaKm2 > 0 ||
+    rollup.industrialDraftAreaKm2 > 0;
 
-  if (districtEntries.length === 0 && !hasSuburbs && hubs.length === 0 && roads.length === 0) {
+  if (
+    districtEntries.length === 0 &&
+    !hasResidential &&
+    !hasIndustrial &&
+    hubs.length === 0 &&
+    roads.length === 0
+  ) {
     return null;
   }
 
@@ -213,8 +238,8 @@ export function SimCitySidebar({
       data-terrain-hud
       className="fixed left-3 top-16 z-[55] w-[240px] max-h-[60vh] overflow-y-auto zk-glass rounded-md border border-rim bg-[rgb(6_10_18/0.86)] backdrop-blur-md p-2 flex flex-col gap-2"
     >
-      {/* 1. Area-Measured Rural / Housing Districts (km²) */}
-      {(districtEntries.length > 0 || hasSuburbs) && (
+      {/* 1. Area-Measured Rural / Housing / Industrial Districts (km²) */}
+      {(districtEntries.length > 0 || hasResidential || hasIndustrial) && (
         <div className="flex flex-col gap-1">
           <div className="font-mono text-[8.5px] uppercase text-ink-3 tracking-wider px-1">
             District Areas (km²)
@@ -241,18 +266,34 @@ export function SimCitySidebar({
               </div>
             );
           })}
-          {hasSuburbs && (
+          {hasResidential && (
             <div className="px-1.5 py-1 rounded-xs border border-line bg-fill-1 font-mono text-[9.5px] flex items-center justify-between gap-1.5">
-              <span className="text-ink truncate">Suburbs / Housing</span>
+              <span className="text-ink truncate">Residential Zone</span>
               <span className="text-right shrink-0 text-[8.5px]">
-                {rollup.suburbsAreaKm2 > 0 && (
-                  <span className="text-ok font-semibold">{rollup.suburbsAreaKm2.toFixed(1)} km²</span>
+                {rollup.residentialAreaKm2 > 0 && (
+                  <span className="text-ok font-semibold">{rollup.residentialAreaKm2.toFixed(1)} km²</span>
                 )}
-                {rollup.suburbsConstructingAreaKm2 > 0 && (
-                  <span className="text-warn ml-1">+{rollup.suburbsConstructingAreaKm2.toFixed(1)} bldg</span>
+                {rollup.residentialConstructingAreaKm2 > 0 && (
+                  <span className="text-warn ml-1">+{rollup.residentialConstructingAreaKm2.toFixed(1)} bldg</span>
                 )}
-                {rollup.suburbsDraftAreaKm2 > 0 && (
-                  <span className="text-signal ml-1">+{rollup.suburbsDraftAreaKm2.toFixed(1)} bp</span>
+                {rollup.residentialDraftAreaKm2 > 0 && (
+                  <span className="text-signal ml-1">+{rollup.residentialDraftAreaKm2.toFixed(1)} bp</span>
+                )}
+              </span>
+            </div>
+          )}
+          {hasIndustrial && (
+            <div className="px-1.5 py-1 rounded-xs border border-line bg-fill-1 font-mono text-[9.5px] flex items-center justify-between gap-1.5">
+              <span className="text-ink truncate">Industrial Zone</span>
+              <span className="text-right shrink-0 text-[8.5px]">
+                {rollup.industrialAreaKm2 > 0 && (
+                  <span className="text-ok font-semibold">{rollup.industrialAreaKm2.toFixed(1)} km²</span>
+                )}
+                {rollup.industrialConstructingAreaKm2 > 0 && (
+                  <span className="text-warn ml-1">+{rollup.industrialConstructingAreaKm2.toFixed(1)} bldg</span>
+                )}
+                {rollup.industrialDraftAreaKm2 > 0 && (
+                  <span className="text-signal ml-1">+{rollup.industrialDraftAreaKm2.toFixed(1)} bp</span>
                 )}
               </span>
             </div>
