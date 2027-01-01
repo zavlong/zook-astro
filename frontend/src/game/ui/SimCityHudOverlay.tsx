@@ -23,6 +23,7 @@ import {
   Pencil,
   Play,
   Route,
+  Save,
   Trash2,
   Undo2,
   Wind,
@@ -71,6 +72,7 @@ export interface SimCityTopBarProps {
   onCommitTurn: () => void;
   onSetCameraMode: (mode: 'overview' | 'first-person') => void;
   onSetEditMode: (next: boolean) => void;
+  onOpenSaveLoad?: () => void;
 }
 
 export function SimCityTopBar({
@@ -91,6 +93,7 @@ export function SimCityTopBar({
   onCommitTurn,
   onSetCameraMode,
   onSetEditMode,
+  onOpenSaveLoad,
 }: SimCityTopBarProps) {
   const player = state.factions.find((f) => f.isPlayer)!;
   const rollup = computeTileAreaDistrictRollup(cell, body);
@@ -186,6 +189,18 @@ export function SimCityTopBar({
         >
           Walk
         </Button>
+        {onOpenSaveLoad && (
+          <Button
+            size="xs"
+            variant="ghost"
+            data-save-game-btn
+            icon={<Save className="size-3" />}
+            title="Save / Load Game (Ctrl+S to Quick Save)"
+            onClick={onOpenSaveLoad}
+          >
+            Save
+          </Button>
+        )}
         {isOwner && (
           <>
             <div className="w-px h-4 bg-line mx-0.5" />

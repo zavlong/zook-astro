@@ -15,6 +15,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  Save,
   Send,
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
@@ -60,6 +61,7 @@ export interface GameTopBarProps {
   onChangeMode: (mode: TickMode) => void;
   onStepDay?: () => void;
   onCommitTurn: () => void;
+  onOpenSaveLoad: () => void;
   onReset: () => void;
 }
 
@@ -81,6 +83,7 @@ export function GameTopBar({
   onChangeMode,
   onStepDay,
   onCommitTurn,
+  onOpenSaveLoad,
   onReset,
 }: GameTopBarProps) {
   const player = state.factions.find((f) => f.isPlayer)!;
@@ -331,6 +334,16 @@ export function GameTopBar({
             </div>
           )}
 
+          <Button
+            variant="secondary"
+            size="xs"
+            data-save-game-btn
+            icon={<Save />}
+            title="Save / Load Game (Ctrl+S to Quick Save)"
+            onClick={onOpenSaveLoad}
+          >
+            Save
+          </Button>
           <Button
             variant="ghost"
             size="xs"

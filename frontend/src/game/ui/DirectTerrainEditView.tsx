@@ -159,6 +159,7 @@ export interface DirectTerrainEditViewProps {
   onTogglePlay: () => void;
   onStepDay: () => void;
   onCommitTurn: () => void;
+  onOpenSaveLoad?: () => void;
   onExit: () => void;
 }
 
@@ -197,6 +198,7 @@ export function DirectTerrainEditView({
   onTogglePlay,
   onStepDay,
   onCommitTurn,
+  onOpenSaveLoad,
   onExit,
 }: DirectTerrainEditViewProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -1624,6 +1626,7 @@ export function DirectTerrainEditView({
         onTogglePlay={onTogglePlay}
         onStepDay={onStepDay}
         onCommitTurn={onCommitTurn}
+        onOpenSaveLoad={onOpenSaveLoad}
         onSetCameraMode={setCameraMode}
         onSetEditMode={(next) => {
           if (!next) {

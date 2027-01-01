@@ -83,6 +83,21 @@ import type {
   SurfacePinKind,
   TickMode,
 } from './sim/types';
+import {
+  AUTOSAVE_SLOT_ID,
+  QUICKSAVE_SLOT_ID,
+  buildSaveGamePayload,
+  deleteSavedGame,
+  formatSaveFilename,
+  listSavedGames,
+  loadGameFromStorage,
+  parseSaveGameJson,
+  saveGameToStorage,
+  serializeSaveGame,
+  type SaveGameMetadata,
+  type SaveGamePayload,
+} from './sim/saveGame';
+import { formatSimDateWithDay } from './sim/tickEngine';
 import { BottomOrbitalStrip } from './ui/BottomOrbitalStrip';
 import { DesignerDrydockModal } from './ui/designer/DesignerDrydockModal';
 import { DirectTerrainEditView } from './ui/DirectTerrainEditView';
@@ -93,6 +108,7 @@ import { GameTopBar, type CenterView } from './ui/GameTopBar';
 import { IconRail, type RailToolId } from './ui/IconRail';
 import { LandingZoneModal } from './ui/LandingZoneModal';
 import { MapModeDock, type SurfaceResourceFilter, type SurfaceTileMapMode } from './ui/MapModeDock';
+import { SaveLoadModal } from './ui/SaveLoadModal';
 import { SelectionCard, type ContextSelection } from './ui/SelectionCard';
 import type { FleetsDrawerTab } from './ui/ShipyardPanel';
 import { StellarisOutliner } from './ui/StellarisOutliner';
@@ -141,6 +157,32 @@ export function GameApp() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState<1 | 2 | 4>(1);
   const [victoryDismissed, setVictoryDismissed] = useState(false);
+  const [saveModalOpen, setSaveModalOpen] = useState(false);
+  const [savedGames, setSavedGames] = useState<SaveGameMetadata[]>([]);
+  const [saveBusy, setSaveBusy] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveToast, setSaveToast] = useState<{ id: number; text: string; tone: 'ok' | 'danger' } | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void listSavedGames().then((list) => {
+      if (alive) setSavedGames(list);
+    });
+    return () => {
+      alive = false;
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const showSaveToast = useCallback((text: string, tone: 'ok' | 'danger' = 'ok') => {
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    setSaveToast({ id: Date.now(), text, tone });
+    toastTimerRef.current = window.setTimeout(() => {
+      setSaveToast(null);
+      toastTimerRef.current = null;
+    }, 2800);
+  }, []);
 
   const lastFrameRef = useRef<number | null>(null);
   const progressRef = useRef(0);
@@ -846,6 +888,274 @@ export function GameApp() {
     [updateClockDom]
   );
 
+  const captureCurrentSaveState = useCallback((): {
+    state: GameState;
+    simTimeMonths: number;
+    ui: {
+      centerView: 'orrery' | 'surface';
+      surfaceMode: 'globe' | 'map';
+      selectedBodyId: string;
+      terrainEditTarget: { bodyId: string; cellId: string } | null;
+    };
+  } => {
+    const runner = simRunnerRef.current;
+    const snapState = runner ? flushContinuousSpatialToState(runner) : state;
+    const simTimeMonths = runner ? runner.frame.simTimeMonths : state.month;
+    return {
+      state: snapState,
+      simTimeMonths,
+      ui: {
+        centerView,
+        surfaceMode,
+        selectedBodyId: selectedBody.id,
+        terrainEditTarget,
+      },
+    };
+  }, [state, centerView, surfaceMode, selectedBody.id, terrainEditTarget]);
+
+  const triggerAutosave = useCallback(
+    (nextState: GameState, simTimeMonths: number) => {
+      const p = nextState.factions.find((f) => f.isPlayer) ?? nextState.factions[0];
+      const dateLabel = formatSimDateWithDay(nextState.startYear, simTimeMonths).label;
+      const payload = buildSaveGamePayload(nextState, simTimeMonths, {
+        id: AUTOSAVE_SLOT_ID,
+        name: `Autosave · ${p.shortName} · ${dateLabel}`,
+        isAutosave: true,
+        ui: {
+          centerView,
+          surfaceMode,
+          selectedBodyId: selectedBody.id,
+          terrainEditTarget,
+        },
+      });
+      void saveGameToStorage(payload)
+        .then((list) => setSavedGames(list))
+        .catch(() => {
+          // Silent autosave failure (e.g., restricted storage).
+        });
+    },
+    [centerView, surfaceMode, selectedBody.id, terrainEditTarget]
+  );
+
+  const handleOpenSaveLoad = useCallback(() => {
+    setSaveError(null);
+    setSaveModalOpen(true);
+    void listSavedGames().then(setSavedGames);
+  }, []);
+
+  const handleSaveSlot = useCallback(
+    async (name: string, overwriteId?: string) => {
+      setSaveBusy(true);
+      setSaveError(null);
+      try {
+        const snap = captureCurrentSaveState();
+        const payload = buildSaveGamePayload(snap.state, snap.simTimeMonths, {
+          id: overwriteId,
+          name,
+          ui: snap.ui,
+        });
+        const list = await saveGameToStorage(payload);
+        setSavedGames(list);
+        showSaveToast(`Saved · ${payload.meta.name}`);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to save game.';
+        setSaveError(msg);
+        showSaveToast(msg, 'danger');
+      } finally {
+        setSaveBusy(false);
+      }
+    },
+    [captureCurrentSaveState, showSaveToast]
+  );
+
+  const handleQuickSave = useCallback(async () => {
+    setSaveBusy(true);
+    setSaveError(null);
+    try {
+      const snap = captureCurrentSaveState();
+      const p = snap.state.factions.find((f) => f.isPlayer) ?? snap.state.factions[0];
+      const dateLabel = formatSimDateWithDay(snap.state.startYear, snap.simTimeMonths).label;
+      const payload = buildSaveGamePayload(snap.state, snap.simTimeMonths, {
+        id: QUICKSAVE_SLOT_ID,
+        name: `Quick Save · ${p.shortName} · ${dateLabel}`,
+        isQuicksave: true,
+        ui: snap.ui,
+      });
+      const list = await saveGameToStorage(payload);
+      setSavedGames(list);
+      showSaveToast(`Quick Saved · ${dateLabel}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Quick Save failed.';
+      setSaveError(msg);
+      showSaveToast(msg, 'danger');
+    } finally {
+      setSaveBusy(false);
+    }
+  }, [captureCurrentSaveState, showSaveToast]);
+
+  const handleLoadSavePayload = useCallback(
+    (payload: SaveGamePayload) => {
+      setIsPlaying(false);
+      wegoSweepRef.current = false;
+      progressRef.current = 0;
+      lastFrameRef.current = null;
+      lastDateLabelRef.current = '';
+      simCityUndoRef.current = [];
+      setSimCityUndoCount(0);
+      setVictoryDismissed(false);
+      setSelection(null);
+      setSelectedFleetIds([]);
+      setLandingZoneModal(null);
+      setActiveTool(null);
+
+      const runner = simRunnerRef.current;
+      if (runner) {
+        syncRunnerState(runner, payload.state, {
+          simTimeMonths: payload.simTimeMonths,
+          clearTrails: true,
+        });
+        progressRef.current = runner.frame.monthProgress;
+        updateClockDom(runner, runner.frame.monthProgress);
+      }
+
+      setState(payload.state);
+
+      const targetBodyId =
+        payload.ui?.selectedBodyId && payload.state.bodies.some((b) => b.id === payload.ui!.selectedBodyId)
+          ? payload.ui.selectedBodyId
+          : payload.state.homeworldId;
+      setSelectedBodyId(targetBodyId);
+      setCenterView(payload.ui?.centerView === 'surface' ? 'surface' : 'orrery');
+      if (payload.ui?.surfaceMode === 'map' || payload.ui?.surfaceMode === 'globe') {
+        setSurfaceMode(payload.ui.surfaceMode);
+      }
+
+      const te = payload.ui?.terrainEditTarget;
+      if (te) {
+        const b = payload.state.bodies.find((x) => x.id === te.bodyId);
+        const c = b?.voronoiCells.find((x) => x.id === te.cellId);
+        setTerrainEditTarget(b && c ? { bodyId: b.id, cellId: c.id } : null);
+      } else {
+        setTerrainEditTarget(null);
+      }
+
+      setSaveModalOpen(false);
+      setSaveError(null);
+      showSaveToast(`Loaded · ${payload.meta.name}`);
+    },
+    [updateClockDom, showSaveToast]
+  );
+
+  const handleLoadSlot = useCallback(
+    async (id: string) => {
+      setSaveBusy(true);
+      setSaveError(null);
+      try {
+        const payload = await loadGameFromStorage(id);
+        if (!payload) {
+          setSaveError('Save slot could not be loaded or is corrupted.');
+          return;
+        }
+        handleLoadSavePayload(payload);
+      } catch (err) {
+        setSaveError(err instanceof Error ? err.message : 'Failed to load save.');
+      } finally {
+        setSaveBusy(false);
+      }
+    },
+    [handleLoadSavePayload]
+  );
+
+  const handleDeleteSlot = useCallback(
+    async (id: string) => {
+      setSaveBusy(true);
+      setSaveError(null);
+      try {
+        const list = await deleteSavedGame(id);
+        setSavedGames(list);
+      } catch (err) {
+        setSaveError(err instanceof Error ? err.message : 'Failed to delete save.');
+      } finally {
+        setSaveBusy(false);
+      }
+    },
+    []
+  );
+
+  const downloadSavePayload = useCallback((payload: SaveGamePayload) => {
+    const json = serializeSaveGame(payload);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = formatSaveFilename(payload.meta);
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, []);
+
+  const handleExportCurrent = useCallback(
+    (name: string) => {
+      try {
+        const snap = captureCurrentSaveState();
+        const payload = buildSaveGamePayload(snap.state, snap.simTimeMonths, {
+          name,
+          ui: snap.ui,
+        });
+        downloadSavePayload(payload);
+        showSaveToast(`Exported · ${formatSaveFilename(payload.meta)}`);
+      } catch (err) {
+        setSaveError(err instanceof Error ? err.message : 'Failed to export save.');
+      }
+    },
+    [captureCurrentSaveState, downloadSavePayload, showSaveToast]
+  );
+
+  const handleExportSlot = useCallback(
+    async (id: string) => {
+      setSaveBusy(true);
+      setSaveError(null);
+      try {
+        const payload = await loadGameFromStorage(id);
+        if (!payload) {
+          setSaveError('Save slot could not be found for export.');
+          return;
+        }
+        downloadSavePayload(payload);
+        showSaveToast(`Exported · ${formatSaveFilename(payload.meta)}`);
+      } catch (err) {
+        setSaveError(err instanceof Error ? err.message : 'Failed to export save.');
+      } finally {
+        setSaveBusy(false);
+      }
+    },
+    [downloadSavePayload, showSaveToast]
+  );
+
+  const handleImportFile = useCallback(
+    async (rawJson: string) => {
+      setSaveBusy(true);
+      setSaveError(null);
+      const parsed = parseSaveGameJson(rawJson);
+      if (!parsed.ok) {
+        setSaveError(parsed.error);
+        setSaveBusy(false);
+        return;
+      }
+      try {
+        const list = await saveGameToStorage(parsed.payload);
+        setSavedGames(list);
+        handleLoadSavePayload(parsed.payload);
+      } catch (err) {
+        setSaveError(err instanceof Error ? err.message : 'Failed to import save.');
+      } finally {
+        setSaveBusy(false);
+      }
+    },
+    [handleLoadSavePayload]
+  );
+
   const handleStepDay = useCallback(() => {
     if (wegoSweepRef.current) return;
     const runner = simRunnerRef.current;
@@ -876,6 +1186,7 @@ export function GameApp() {
           progressRef.current = runner.frame.monthProgress;
           updateClockDom(runner, progressRef.current);
           setState(next);
+          triggerAutosave(next, runner.frame.simTimeMonths);
         } else {
           const flushed = flushContinuousSpatialToState(runner);
           syncRunnerState(runner, flushed, { simTimeMonths: curSimT, preserveContinuous: true });
@@ -918,11 +1229,12 @@ export function GameApp() {
         progressRef.current = 0;
         updateClockDom(runner, 0);
         setState(next);
+        triggerAutosave(next, runner.frame.simTimeMonths);
         wegoSweepRef.current = false;
       }
     };
     requestAnimationFrame(step);
-  }, [updateClockDom]);
+  }, [updateClockDom, triggerAutosave]);
 
   const handleChangeMode = useCallback(
     (mode: TickMode) => {
@@ -965,6 +1277,7 @@ export function GameApp() {
         progressRef.current = runner.frame.monthProgress;
         updateClockDom(runner, progressRef.current);
         setState(nextState);
+        triggerAutosave(nextState, runner.frame.simTimeMonths);
       } else {
         progressRef.current = runner.frame.monthProgress;
         updateClockDom(runner, progressRef.current);
@@ -979,13 +1292,18 @@ export function GameApp() {
     };
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [state.tickMode, isPlaying, speed, updateClockDom]);
+  }, [state.tickMode, isPlaying, speed, updateClockDom, triggerAutosave]);
 
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void handleQuickSave();
+        return;
+      }
       if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
 
       if (terrainEditTarget && (e.key === 'Escape' || e.key === 'PageUp')) {
@@ -1033,7 +1351,7 @@ export function GameApp() {
     };
     window.addEventListener('keydown', onKeyDown, { capture: true });
     return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
-  }, [centerView, state.tickMode, handleStepDay, handleCommitTurn, selection, activeTool, terrainEditTarget]);
+  }, [centerView, state.tickMode, handleStepDay, handleCommitTurn, handleQuickSave, selection, activeTool, terrainEditTarget]);
 
   const player = state.factions.find((f) => f.isPlayer)!;
   const playerFleetCount = state.fleets.filter((f) => f.factionId === player.id).length;
@@ -1114,6 +1432,7 @@ export function GameApp() {
             onChangeMode={handleChangeMode}
             onStepDay={handleStepDay}
             onCommitTurn={handleCommitTurn}
+            onOpenSaveLoad={handleOpenSaveLoad}
             onReset={handleReset}
           />
 
@@ -1276,6 +1595,7 @@ export function GameApp() {
             onTogglePlay={() => setIsPlaying((p) => !p)}
             onStepDay={handleStepDay}
             onCommitTurn={handleCommitTurn}
+            onOpenSaveLoad={handleOpenSaveLoad}
             onExit={() => {
               setTerrainEditTarget(null);
               setCenterView('surface');
@@ -1362,6 +1682,39 @@ export function GameApp() {
           onSaveShipDesign={handleSaveShipDesign}
           onSaveStationDesign={handleSaveStationDesign}
         />
+      )}
+
+      <SaveLoadModal
+        open={saveModalOpen}
+        state={state}
+        simTimeMonths={simRunnerRef.current?.frame.simTimeMonths ?? state.month}
+        saves={savedGames}
+        busy={saveBusy}
+        error={saveError}
+        onClose={() => setSaveModalOpen(false)}
+        onSaveNew={(name) => void handleSaveSlot(name)}
+        onQuickSave={() => void handleQuickSave()}
+        onOverwriteSlot={(id, name) => void handleSaveSlot(name, id)}
+        onLoadSlot={(id) => void handleLoadSlot(id)}
+        onDeleteSlot={(id) => void handleDeleteSlot(id)}
+        onExportCurrent={handleExportCurrent}
+        onExportSlot={(id) => void handleExportSlot(id)}
+        onImportFile={(raw) => void handleImportFile(raw)}
+      />
+
+      {saveToast && (
+        <div
+          key={saveToast.id}
+          role="status"
+          data-save-toast
+          className={
+            saveToast.tone === 'danger'
+              ? 'fixed top-14 left-1/2 -translate-x-1/2 z-[80] pointer-events-none px-3 py-1.5 rounded-full border border-danger/60 bg-[rgb(24_8_12/0.94)] text-danger font-mono text-[11px] shadow-zk-2 backdrop-blur-md'
+              : 'fixed top-14 left-1/2 -translate-x-1/2 z-[80] pointer-events-none px-3 py-1.5 rounded-full border border-ok/60 bg-[rgb(6_16_14/0.94)] text-ok font-mono text-[11px] shadow-zk-2 backdrop-blur-md'
+          }
+        >
+          {saveToast.text}
+        </div>
       )}
 
       <VictoryModal
