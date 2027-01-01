@@ -30,7 +30,14 @@ import {
   type SurfaceGlobeLightingPreset,
 } from '../../../../components/stargen/surface/rendering/SurfaceGlobe3D';
 import type { RealisticPlanetBody } from '../../../data/starSystemData';
-import { resolveSplatBudget, useSplatTelemetry } from './splatConfig';
+import {
+  SPLAT_COUNT_STEPS,
+  formatSplatCount,
+  resolveSplatBudget,
+  splatCountToStepIndex,
+  useSplatTelemetry,
+} from './splatConfig';
+import type { VolumetricSplatsMode } from '../../graphicsSettings';
 
 interface SplatPresetWorld {
   id: string;
@@ -161,10 +168,17 @@ export const SplatDebugView: React.FC = () => {
   const [selectedCoords, setSelectedCoords] = useState(PRESET_WORLDS[0].coords);
   const manualCoordsRef = useRef(false);
 
+  useEffect(() => {
+    if (gfx.volumetricSplats === 'off') {
+      updateGraphicsSettings({ volumetricSplats: 'full', splatCountTarget: 1_000_000 });
+    }
+  }, []);
+
   const world = PRESET_WORLDS[worldIdx];
   const params = useMemo(() => buildPlanetParamsForBody(world.body, null, null, null), [world]);
   const palette = useMemo(() => derivePlanetVisualPalette(world.body, null, null, null), [world]);
   const budget = useMemo(() => resolveSplatBudget(gfx, gpu.backend), [gfx, gpu.backend]);
+  const rightGlobeMode: VolumetricSplatsMode = gfx.volumetricSplats === 'hybrid' ? 'hybrid' : 'full';
 
   useEffect(() => {
     let cleanup: (() => void) | undefined;
@@ -305,81 +319,75 @@ export const SplatDebugView: React.FC = () => {
           />
         </label>
 
+        {/* Splat Mode (Classic / Hybrid / Full) */}
+        <div className="inline-flex rounded border border-white/15 bg-black/40 p-0.5">
+          {([
+            { id: 'off', label: 'Classic' },
+            { id: 'hybrid', label: 'Hybrid' },
+            { id: 'full', label: 'Full' },
+          ] as readonly { id: VolumetricSplatsMode; label: string }[]).map((sm) => (
+            <button
+              key={sm.id}
+              type="button"
+              onClick={() => updateGraphicsSettings({ volumetricSplats: sm.id })}
+              className={`px-2 py-1 rounded text-[10.5px] font-mono uppercase cursor-pointer transition-colors ${
+                gfx.volumetricSplats === sm.id ? 'bg-[#f5b84c]/20 text-[#f5b84c]' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              {sm.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Splat Count & Size */}
+        <label className="inline-flex items-center gap-1.5 text-[10.5px] font-mono text-slate-300">
+          Splats <strong className="text-[#f5b84c] w-9">{formatSplatCount(gfx.splatCountTarget)}</strong>
+          <input
+            type="range" min={0} max={SPLAT_COUNT_STEPS.length - 1} step={1}
+            value={splatCountToStepIndex(gfx.splatCountTarget)}
+            onChange={(e) => updateGraphicsSettings({ splatCountTarget: SPLAT_COUNT_STEPS[Number(e.target.value)] ?? 1_000_000 })}
+            className="w-20 accent-[#f5b84c]"
+          />
+        </label>
+        <label className="inline-flex items-center gap-1.5 text-[10.5px] font-mono text-slate-300">
+          Size {gfx.splatSizeScale.toFixed(2)}×
+          <input
+            type="range" min={0.5} max={1.8} step={0.05}
+            value={gfx.splatSizeScale}
+            onChange={(e) => updateGraphicsSettings({ splatSizeScale: Number(e.target.value) })}
+            className="w-16 accent-[#58c4ff]"
+          />
+        </label>
+
         {/* Lighting / Time of Day */}
         {viewMode === 'globe-ab' ? (
           <div className="inline-flex items-center gap-1">
             {LIGHTING_PRESETS.map((lp) => (
-              <button
-                key={lp.id}
-                type="button"
-                onClick={() => setLightingPreset(lp.id)}
-                className={`px-2 py-1 rounded border text-[10.5px] font-mono uppercase cursor-pointer ${
-                  lightingPreset === lp.id
-                    ? 'border-[#f5b84c]/50 bg-[#f5b84c]/15 text-[#f5b84c]'
-                    : 'border-white/10 text-slate-400 hover:text-white'
-                }`}
-              >
+              <button key={lp.id} type="button" onClick={() => setLightingPreset(lp.id)}
+                className={`px-2 py-1 rounded border text-[10.5px] font-mono uppercase cursor-pointer ${lightingPreset === lp.id ? 'border-[#f5b84c]/50 bg-[#f5b84c]/15 text-[#f5b84c]' : 'border-white/10 text-slate-400 hover:text-white'}`}>
                 {lp.label}
               </button>
             ))}
-            <button
-              type="button"
-              onClick={() => setAutoSpin((v) => !v)}
-              className={`ml-1 px-2 py-1 rounded border text-[10.5px] font-mono uppercase cursor-pointer ${
-                autoSpin
-                  ? 'border-[#58c4ff]/50 bg-[#58c4ff]/15 text-[#58c4ff]'
-                  : 'border-white/10 text-slate-400 hover:text-white'
-              }`}
-            >
+            <button type="button" onClick={() => setAutoSpin((v) => !v)}
+              className={`ml-1 px-2 py-1 rounded border text-[10.5px] font-mono uppercase cursor-pointer ${autoSpin ? 'border-[#58c4ff]/50 bg-[#58c4ff]/15 text-[#58c4ff]' : 'border-white/10 text-slate-400 hover:text-white'}`}>
               {autoSpin ? 'Spin On' : 'Spin Off'}
             </button>
           </div>
         ) : (
           <div className="inline-flex items-center gap-2">
             <div className="inline-flex rounded border border-white/15 bg-black/40 p-0.5">
-              {([
-                { id: 'first-person', label: 'First-Person' },
-                { id: 'overview', label: 'Overview' },
-              ] as const).map((cm) => (
-                <button
-                  key={cm.id}
-                  type="button"
-                  onClick={() => setGroundCamMode(cm.id)}
-                  className={`px-2 py-1 rounded text-[10.5px] font-mono uppercase cursor-pointer transition-colors ${
-                    groundCamMode === cm.id ? 'bg-[#58c4ff]/20 text-[#58c4ff]' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
+              {([{ id: 'first-person', label: 'First-Person' }, { id: 'overview', label: 'Overview' }] as const).map((cm) => (
+                <button key={cm.id} type="button" onClick={() => setGroundCamMode(cm.id)}
+                  className={`px-2 py-1 rounded text-[10.5px] font-mono uppercase cursor-pointer ${groundCamMode === cm.id ? 'bg-[#58c4ff]/20 text-[#58c4ff]' : 'text-slate-400 hover:text-white'}`}>
                   {cm.label}
                 </button>
               ))}
             </div>
-            <label className="inline-flex items-center gap-2 text-[10.5px] font-mono text-slate-300">
+            <label className="inline-flex items-center gap-1.5 text-[10.5px] font-mono text-slate-300">
               Sun {Math.round(timeOfDayDeg)}°
-              <input
-                type="range"
-                min={-15}
-                max={195}
-                step={1}
-                value={timeOfDayDeg}
-                onChange={(e) => setTimeOfDayDeg(Number(e.target.value))}
-                className="w-20 accent-[#f5b84c]"
-              />
+              <input type="range" min={-15} max={195} step={1} value={timeOfDayDeg}
+                onChange={(e) => setTimeOfDayDeg(Number(e.target.value))} className="w-16 accent-[#f5b84c]" />
             </label>
-            <button
-              type="button"
-              onClick={() =>
-                updateGraphicsSettings({
-                  volumetricSplats: gfx.volumetricSplats === 'hybrid' ? 'off' : 'hybrid',
-                })
-              }
-              className={`px-2.5 py-1 rounded border text-[10.5px] font-mono uppercase cursor-pointer ${
-                gfx.volumetricSplats === 'hybrid'
-                  ? 'border-[#f5b84c]/60 bg-[#f5b84c]/20 text-[#f5b84c]'
-                  : 'border-white/15 text-slate-300 hover:text-white'
-              }`}
-            >
-              {gfx.volumetricSplats === 'hybrid' ? 'Hybrid Splats' : 'Classic Cards'}
-            </button>
           </div>
         )}
 
@@ -416,42 +424,31 @@ export const SplatDebugView: React.FC = () => {
             </section>
             <section className="relative h-full w-full bg-[#02040a]">
               <div className="pointer-events-none absolute top-3 left-3 z-10 px-2.5 py-1 rounded border border-[#f5b84c]/45 bg-black/70 backdrop-blur font-mono text-[10.5px] uppercase tracking-[0.1em] text-[#f5b84c]">
-                Hybrid Volumetric Cloud Splats ({(budget.globeCloudSplats / 1000).toFixed(0)}k puffs)
+                {rightGlobeMode === 'full'
+                  ? `Full 2DGS Globe (${formatSplatCount(budget.globeSurfaceSplats)} surfels + ${formatSplatCount(budget.globeCloudSplats)} clouds)`
+                  : `Hybrid Volumetric Clouds (${formatSplatCount(budget.globeCloudSplats)} puffs)`}
               </div>
               <SurfaceGlobe3D
-                planet={world.body}
-                planetParams={params}
-                visualPalette={palette}
-                displayLayer={0}
-                cloudCoverage={cloudCoverage}
-                overlayFlags={0}
-                selectedCoords={selectedCoords}
-                lightingPreset={lightingPreset}
-                autoSpin={autoSpin}
-                forceVolumetricSplats={true}
-                onSelectCoords={handleManualCoords}
-                onDoubleClickCoords={handleManualCoords}
+                planet={world.body} planetParams={params} visualPalette={palette} displayLayer={0}
+                cloudCoverage={cloudCoverage} overlayFlags={0} selectedCoords={selectedCoords}
+                lightingPreset={lightingPreset} autoSpin={autoSpin} forceVolumetricSplats={rightGlobeMode}
+                onSelectCoords={handleManualCoords} onDoubleClickCoords={handleManualCoords}
               />
             </section>
           </div>
         ) : (
           <div className="relative h-full w-full">
             <div className="pointer-events-none absolute top-3 left-3 z-10 px-2.5 py-1 rounded border border-[#f5b84c]/45 bg-black/75 backdrop-blur font-mono text-[10.5px] uppercase tracking-[0.1em] text-[#f5b84c]">
-              {gfx.volumetricSplats === 'hybrid'
-                ? `Hybrid Volumetric Splats · Canopy + Sky Clouds (${(budget.groundSortCapacity / 1024).toFixed(0)}k sort cap)`
-                : 'Classic Alpha-Masked Leaf Cards + Raymarched Sky'}
+              {gfx.volumetricSplats === 'full'
+                ? `Full 2DGS Terrain + Canopy + Sky (${formatSplatCount(budget.surfaceSplatBudget)} budget · ~${budget.vramEstimateMb} MB)`
+                : gfx.volumetricSplats === 'hybrid'
+                  ? `Hybrid Leaf Micro-Splats + Grass + Sky (${formatSplatCount(budget.surfaceSplatBudget)} budget)`
+                  : 'Classic Polygon Clipmap + Leaf Cards + Raymarched Sky'}
             </div>
             <TerrainViewportCanvas
-              planet={world.body}
-              params={params}
-              palette={palette}
-              skyZenithHex="#0b1f4a"
-              skyHorizonHex={palette.atmoHex}
-              cloudCoverage={cloudCoverage}
-              initialCoords={selectedCoords}
-              cameraMode={groundCamMode}
-              timeOfDayDeg={timeOfDayDeg}
-              pressureBar={world.body.pressureBar ?? 1.0}
+              planet={world.body} params={params} palette={palette} skyZenithHex="#0b1f4a"
+              skyHorizonHex={palette.atmoHex} cloudCoverage={cloudCoverage} initialCoords={selectedCoords}
+              cameraMode={groundCamMode} timeOfDayDeg={timeOfDayDeg} pressureBar={world.body.pressureBar ?? 1.0}
               className="w-full h-full"
             />
           </div>
@@ -459,34 +456,15 @@ export const SplatDebugView: React.FC = () => {
       </main>
 
       {/* Live Telemetry Footer */}
-      <footer className="shrink-0 flex flex-wrap items-center gap-4 px-4 py-1.5 border-t border-white/10 bg-[#080d17] font-mono text-[10.5px] text-slate-300">
-        <span>
-          FPS:{' '}
-          <strong className={fps.fps >= 45 ? 'text-emerald-400' : fps.fps >= 25 ? 'text-amber-300' : 'text-rose-400'}>
-            {fps.samples > 0 ? Math.round(fps.fps) : '—'}
-          </strong>{' '}
-          ({fps.samples > 0 ? `${fps.frameMs.toFixed(1)} ms` : '—'})
-        </span>
-        <span>
-          Tier: <strong className="text-white uppercase">{gfx.terrainDetail}</strong>
-        </span>
-        <span>
-          Globe Budget: <strong className="text-[#58c4ff]">{budget.globeCloudSplats.toLocaleString()}</strong>
-        </span>
-        <span>
-          Ground Sort Cap: <strong className="text-[#58c4ff]">{budget.groundSortCapacity.toLocaleString()}</strong>
-        </span>
-        <span>
-          Sky Clouds: <strong className="text-[#58c4ff]">{budget.groundSkyCloudSplats.toLocaleString()}</strong>
-        </span>
-        {splatTel.lastSortMs > 0 && (
-          <span>
-            Last Sort: <strong className="text-[#f5b84c]">{splatTel.lastSortMs.toFixed(2)} ms</strong>
-          </span>
-        )}
-        <span className="ml-auto text-slate-500">
-          {world.label} · {world.description}
-        </span>
+      <footer className="shrink-0 flex flex-wrap items-center gap-3 px-4 py-1.5 border-t border-white/10 bg-[#080d17] font-mono text-[10.5px] text-slate-300">
+        <span>FPS: <strong className={fps.fps >= 45 ? 'text-emerald-400' : fps.fps >= 25 ? 'text-amber-300' : 'text-rose-400'}>{fps.samples > 0 ? Math.round(fps.fps) : '—'}</strong> ({fps.samples > 0 ? `${fps.frameMs.toFixed(1)} ms` : '—'})</span>
+        <span>Surface: <strong className="text-[#58c4ff]">{formatSplatCount(budget.surfaceSplatBudget)}</strong></span>
+        <span>Globe: <strong className="text-[#58c4ff]">{formatSplatCount(budget.globeSurfaceSplats)}</strong></span>
+        <span>Clouds: <strong className="text-[#58c4ff]">{formatSplatCount(budget.globeCloudSplats)}</strong></span>
+        <span>Sky: <strong className="text-[#58c4ff]">{formatSplatCount(budget.groundSkyCloudSplats)}</strong></span>
+        <span>VRAM: <strong className="text-emerald-300">~{budget.vramEstimateMb} MB</strong></span>
+        {splatTel.lastSortMs > 0 && <span>Sort: <strong className="text-[#f5b84c]">{splatTel.lastSortMs.toFixed(2)} ms</strong></span>}
+        <span className="ml-auto text-slate-500">{world.label}</span>
       </footer>
     </div>
   );

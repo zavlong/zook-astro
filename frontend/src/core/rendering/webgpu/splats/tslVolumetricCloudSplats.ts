@@ -73,6 +73,7 @@ export interface TSLVolumetricCloudSplatsOptions {
   lightDir?: THREE.Vector3;
   starColorHex?: string;
   opacity?: number;
+  sizeScale?: number;
   hasAtlas?: boolean;
   isWorldLight?: boolean;
 }
@@ -86,6 +87,7 @@ export interface TSLVolumetricCloudSplatsHandle {
     cloudColor: TSLCloudSplatRef<THREE.Color>;
     cloudCoverage: TSLCloudSplatRef<number>;
     opacity: TSLCloudSplatRef<number>;
+    sizeScale: TSLCloudSplatRef<number>;
     hasAtlas: TSLCloudSplatRef<number>;
     radius: TSLCloudSplatRef<number>;
     time: TSLCloudSplatRef<number>;
@@ -217,6 +219,7 @@ function createCloudSplatNodes(atlasTexture: THREE.DataArrayTexture | null) {
   const uOpacity = materialReference('userData.opacity', 'float');
   const uHasAtlas = materialReference('userData.hasAtlas', 'float');
   const uRadius = materialReference('userData.radius', 'float');
+  const uSizeScale = materialReference('userData.sizeScale', 'float');
   const uSeedLow = materialReference('userData.seedLow', 'float');
   const uBandFactor = materialReference('userData.bandFactor', 'float');
 
@@ -272,8 +275,9 @@ function createCloudSplatNodes(atlasTexture: THREE.DataArrayTexture | null) {
 
     // Collapse empty-sky or back-hemisphere splats completely in VS -> zero fragments wasted.
     const active = rawDensity.mul(frontMask).mul(step(float(0.008), cov));
-    const width = aAltScale.y.mul(uRadius).mul(mix(float(0.75), float(1.32), rawDensity));
-    const height = aAltScale.z.mul(uRadius).mul(mix(float(0.72), float(1.25), rawDensity));
+    const sizeMul = clamp(uSizeScale, 0.5, 1.8);
+    const width = aAltScale.y.mul(uRadius).mul(sizeMul).mul(mix(float(0.75), float(1.32), rawDensity));
+    const height = aAltScale.z.mul(uRadius).mul(sizeMul).mul(mix(float(0.72), float(1.25), rawDensity));
 
     // Gentle per-puff roll inside screen plane so repeated ellipses read organically.
     const ang = aSplatSeed.x;
@@ -363,6 +367,7 @@ export function createTSLVolumetricCloudSplats(
   ud.starColor = new THREE.Color(opts.starColorHex ?? opts.palette?.starColorHex ?? '#fff4e6');
   ud.lightDir = (opts.lightDir ?? new THREE.Vector3(18, 8, 22)).clone();
   ud.opacity = opts.opacity ?? 1.0;
+  ud.sizeScale = opts.sizeScale ?? 1.0;
   ud.hasAtlas = opts.hasAtlas !== undefined ? (opts.hasAtlas ? 1.0 : 0.0) : atlasTexture ? 1.0 : 0.0;
   ud.isWorldLight = opts.isWorldLight ? 1.0 : 0.0;
   ud.radius = opts.radius ?? 1.0;
@@ -397,6 +402,7 @@ export function createTSLVolumetricCloudSplats(
       cloudColor: makePropRef<THREE.Color>(ud, 'cloudColor'),
       cloudCoverage: makePropRef<number>(ud, 'cloudCoverage'),
       opacity: makePropRef<number>(ud, 'opacity'),
+      sizeScale: makePropRef<number>(ud, 'sizeScale'),
       hasAtlas: makePropRef<number>(ud, 'hasAtlas'),
       radius: makePropRef<number>(ud, 'radius'),
       time: makePropRef<number>(ud, 'time'),

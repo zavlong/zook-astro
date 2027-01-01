@@ -14,7 +14,18 @@ import {
   Wind,
   Sparkles,
 } from 'lucide-react';
-import { updateGraphicsSettings, useGraphicsSettings } from '../../../../core/rendering/graphicsSettings';
+import {
+  updateGraphicsSettings,
+  useGraphicsSettings,
+  type VolumetricSplatsMode,
+} from '../../../../core/rendering/graphicsSettings';
+import {
+  SPLAT_COUNT_STEPS,
+  formatSplatCount,
+  resolveSplatBudget,
+  splatCountToStepIndex,
+} from '../../../../core/rendering/webgpu/splats';
+import { useGpuBackend } from '../../../../core/rendering/webgpu/createWebGPURenderer';
 import {
   SURFACE_DISPLAY_LAYERS,
   SURFACE_OVERLAY_FLAGS,
@@ -63,7 +74,11 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
   const gridActive = hasOverlayFlag(overlayFlags, SURFACE_OVERLAY_FLAGS.GRID);
   const climateFlowActive = hasOverlayFlag(overlayFlags, SURFACE_OVERLAY_FLAGS.CLIMATE_FLOW);
   const gfx = useGraphicsSettings();
-  const splatsActive = gfx.volumetricSplats === 'hybrid';
+  const gpu = useGpuBackend();
+  const splatMode = gfx.volumetricSplats;
+  const splatsActive = splatMode !== 'off';
+  const splatBudget = resolveSplatBudget(gfx, gpu.backend);
+  const splatStepIdx = splatCountToStepIndex(gfx.splatCountTarget);
 
   const handleToggleClouds = () => {
     onChangeCloudCoverage(cloudsOn ? 0 : Math.max(0.25, defaultCloudCoverage));
@@ -224,24 +239,107 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
 
         <div className="h-4 w-px bg-line mx-0.5 shrink-0" aria-hidden />
 
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-pressed={splatsActive}
-          icon={<Sparkles className={splatsActive ? 'text-accent' : undefined} />}
-          onClick={() =>
-            updateGraphicsSettings({
-              volumetricSplats: splatsActive ? 'off' : 'hybrid',
-            })
-          }
-          title={
-            splatsActive
-              ? 'Hybrid Volumetric Gaussian Splats active (click for Classic shells & cards)'
-              : 'Enable Hybrid Volumetric Gaussian Splats (clouds & flora canopies)'
-          }
+        <Popover
+          label="Gaussian splatting controls"
+          align="end"
+          width={260}
+          trigger={({ toggle, triggerProps }) => (
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-pressed={splatsActive}
+              icon={<Sparkles className={splatsActive ? 'text-accent' : undefined} />}
+              onClick={toggle}
+              title="Configure Gaussian Splat mode, count (100k–4.0M), and size"
+              {...triggerProps}
+            >
+              <span className="hidden md:inline">
+                {splatMode === 'off'
+                  ? 'Splats'
+                  : `Splats · ${formatSplatCount(gfx.splatCountTarget)}`}
+              </span>
+            </Button>
+          )}
         >
-          <span className="hidden md:inline">Splats</span>
-        </Button>
+          {() => (
+            <div className="p-2 flex flex-col gap-2">
+              <div className="zk-label">Gaussian Splatting</div>
+              <div className="grid grid-cols-3 gap-1">
+                {([
+                  { id: 'off', label: 'Classic' },
+                  { id: 'hybrid', label: 'Hybrid' },
+                  { id: 'full', label: 'Full' },
+                ] as readonly { id: VolumetricSplatsMode; label: string }[]).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={splatMode === opt.id}
+                    onClick={() => updateGraphicsSettings({ volumetricSplats: opt.id })}
+                    className={`py-1 rounded-sm border font-mono text-[10px] uppercase tracking-[0.06em] cursor-pointer transition-colors ${
+                      splatMode === opt.id
+                        ? 'bg-accent/20 text-accent border-accent/55'
+                        : 'bg-canvas/50 text-ink-2 border-line hover:text-ink hover:border-line-strong'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <p className="text-[10px] text-ink-3 leading-snug whitespace-normal">
+                {splatMode === 'off'
+                  ? 'Polygon clipmap, alpha-masked leaf cards & single cloud shell.'
+                  : splatMode === 'hybrid'
+                    ? 'Polygon terrain + branch-tip leaf splats, 3D grass tufts & sky clouds.'
+                    : 'All surfaces replaced by 2DGS terrain/globe surfels, leaf splats & clouds.'}
+              </p>
+              <div className="border-t border-line pt-1.5 space-y-1">
+                <div className="flex items-center justify-between text-[10.5px]">
+                  <span className="text-ink-2">Splat Count</span>
+                  <span className="font-mono text-accent zk-num">
+                    {formatSplatCount(gfx.splatCountTarget)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={SPLAT_COUNT_STEPS.length - 1}
+                  step={1}
+                  value={splatStepIdx}
+                  aria-label="Splat count"
+                  onChange={(e) =>
+                    updateGraphicsSettings({
+                      splatCountTarget: SPLAT_COUNT_STEPS[Number(e.target.value)] ?? 500_000,
+                    })
+                  }
+                  className="w-full h-1 accent-accent cursor-pointer"
+                />
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[10.5px]">
+                  <span className="text-ink-2">Splat Size</span>
+                  <span className="font-mono text-ink zk-num">
+                    {gfx.splatSizeScale.toFixed(2)}×
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.5}
+                  max={1.8}
+                  step={0.05}
+                  value={gfx.splatSizeScale}
+                  aria-label="Splat size"
+                  onChange={(e) => updateGraphicsSettings({ splatSizeScale: Number(e.target.value) })}
+                  className="w-full h-1 accent-accent cursor-pointer"
+                />
+              </div>
+              <div className="border-t border-line pt-1.5 font-mono text-[9.5px] text-ink-3 flex justify-between">
+                <span>Globe {formatSplatCount(splatBudget.globeSurfaceSplats)}</span>
+                <span>Sky {formatSplatCount(splatBudget.groundSkyCloudSplats)}</span>
+                <span>~{splatBudget.vramEstimateMb} MB</span>
+              </div>
+            </div>
+          )}
+        </Popover>
 
         <Button
           variant="ghost"

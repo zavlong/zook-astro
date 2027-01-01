@@ -119,7 +119,8 @@ import {
   createSharedGroundSplatResources,
   destroyCanvasGroundSplatState,
   dispatchGroundSplats,
-  encodeGroundSplatDraws,
+  encodeSkyCloudSplatDraws,
+  encodeSurfaceSplatDraws,
   resolveSplatBudget,
   type CanvasGroundSplatState,
   type SharedGroundSplatResources,
@@ -1040,7 +1041,11 @@ export const TerrainViewportCanvas = React.forwardRef<
               splatRes,
               terrainBuf,
               curGpu.propState.treeInstancesBuf,
-              curGpu.propState.treeIndirectBuf
+              curGpu.propState.treeIndirectBuf,
+              ringMetaBuf,
+              bakedSamplesBuf,
+              bakedLandformsBuf,
+              bakedNormalsBuf
             );
           }
           // Force clean prop placement pass on next frame
@@ -1457,8 +1462,13 @@ export const TerrainViewportCanvas = React.forwardRef<
         const underwaterDepthM = hasOceanSurface && camState.camHeightM < 0 ? -camState.camHeightM : 0;
         writeHex4(sf, 64, p.palette.oceanDeepHex, underwaterDepthM);
         const useHybridSplats =
-          gfx.volumetricSplats === 'hybrid' &&
+          gfx.volumetricSplats !== 'off' &&
           Boolean(g.splatRes && g.splatState && g.propState);
+        const isFullSplats =
+          useHybridSplats &&
+          gfx.volumetricSplats === 'full' &&
+          !p.palette.isNoSurface &&
+          (p.displayLayer ?? 0) === 0;
         const splatBudget = useHybridSplats ? resolveSplatBudget(gfx, 'webgpu') : null;
         sf[68] = p.resolvedRadiusM * 0.001;
         sf[69] = p.palette.isNoSurface ? 1 : 0;
@@ -1773,24 +1783,32 @@ export const TerrainViewportCanvas = React.forwardRef<
           s.lastPropDensity = gfx.propDensity;
         }
 
-        // Pass 3b: Hybrid Procedural Volumetric Gaussian Splats (canopy puffs + sky clouds)
+        // Pass 3b: Multi-Million Procedural 2D/3D Gaussian Splats (canopy + terrain/grass surfels + sky clouds)
         if (useHybridSplats && splatBudget && g.splatRes && g.splatState) {
           const cHex = p.palette.cloudHex.replace('#', '');
           const cr = parseInt(cHex.slice(0, 2), 16) / 255 || 0.94;
           const cg = parseInt(cHex.slice(2, 4), 16) / 255 || 0.96;
           const cb = parseInt(cHex.slice(4, 6), 16) / 255 || 0.98;
           dispatchGroundSplats(g.ctx.device, enc, g.splatRes, g.splatState, {
+            splatMode: gfx.volumetricSplats,
             budget: splatBudget,
+            splatSizeScale: gfx.splatSizeScale,
             cloudCoverage: p.cloudCoverage,
             cloudQualityInt: cloudsQualityToInt(gfx.cloudsQuality),
             cloudColorRgb: [cr, cg, cb],
+            planetRadiusM: p.resolvedRadiusM,
+            hasBiosphere: p.palette.hasBiosphere,
+            hasLiquid: p.palette.hasLiquid,
+            isMolten: p.palette.isMolten,
+            isNoSurface: p.palette.isNoSurface,
+            displayLayer: p.displayLayer ?? 0,
             timeSec: s.timeSec,
             lodDistanceScale: gfx.lodDistanceScale,
             planetSeed: p.params.planetSeed,
             scatterVersion: `${s.lastPropScatterE}:${s.lastPropScatterN}:${s.lastPropDensity}`,
             camPos: [s.frame.camOffsetEastM, camState.camHeightM, -s.frame.camOffsetNorthM],
             camFwd: camState.lookDirLocal,
-            forceEmit: propsNeedScatter,
+            forceEmit: propsNeedScatter || clipUpdate.anyDirty,
           });
         }
 
@@ -1835,17 +1853,18 @@ export const TerrainViewportCanvas = React.forwardRef<
           );
         }
 
-        // Draw 12 nested geo-clipmap rings (skip farthest 2 rings in First-Person Low terrainDetail)
+        // Draw 12 nested geo-clipmap rings (in Full Splat mode, Rings 0..5 are replaced by 2DGS terrain surfels)
         const maxActiveRing =
           isFp && gfx.terrainDetail === 'low' ? CLIPMAP_RING_COUNT - 2 : CLIPMAP_RING_COUNT;
+        const startRing = isFullSplats ? 6 : 1;
         pass.setPipeline(g.res.terrainPipeline);
         pass.setBindGroup(0, g.terrainBG);
-        if (visibleRings[0]) {
+        if (!isFullSplats && visibleRings[0]) {
           pass.setIndexBuffer(g.res.solidIndexBuf, 'uint32');
           pass.drawIndexed(g.res.solidIndexCount, 1, 0, 0, 0);
         }
         pass.setIndexBuffer(g.res.hollowIndexBuf, 'uint32');
-        for (let L = 1; L < maxActiveRing; L++) {
+        for (let L = startRing; L < maxActiveRing; L++) {
           if (visibleRings[L]) {
             pass.drawIndexed(g.res.hollowIndexCount, 1, 0, 0, L);
           }
@@ -1860,6 +1879,11 @@ export const TerrainViewportCanvas = React.forwardRef<
             drawMarineFlora,
             drawCities,
           });
+        }
+
+        // Unsorted Reverse-Z 2DGS surface surfels (terrain land/cliffs/grass + branch-tip foliage micro-splats)
+        if (useHybridSplats && g.splatRes && g.splatState) {
+          encodeSurfaceSplatDraws(pass, g.splatRes, g.splatState);
         }
 
         // Draw translucent 3D liquid water layer over nested clipmap rings (surface indices only — zero skirts)
@@ -1883,9 +1907,9 @@ export const TerrainViewportCanvas = React.forwardRef<
           encodeCityDomeDraws(pass, g.propRes, g.propState, drawCities);
         }
 
-        // Hybrid Volumetric Gaussian Splats (sorted back-to-front, Reverse-Z depth-tested)
-        if (useHybridSplats && g.splatRes && g.splatState) {
-          encodeGroundSplatDraws(pass, g.splatRes, g.splatState);
+        // High-altitude sorted volumetric Gaussian sky clouds (after translucent water & domes)
+        if (useHybridSplats && splatBudget && splatBudget.groundSkyCloudSplats > 0 && g.splatRes && g.splatState) {
+          encodeSkyCloudSplatDraws(pass, g.splatRes, g.splatState);
         }
 
         pass.end();

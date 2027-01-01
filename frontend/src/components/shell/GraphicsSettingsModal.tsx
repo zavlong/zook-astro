@@ -22,7 +22,12 @@ import {
   type VolumetricSplatsMode,
   type WaterQualityName,
 } from '../../core/rendering/graphicsSettings';
-import { resolveSplatBudget } from '../../core/rendering/webgpu/splats';
+import {
+  SPLAT_COUNT_STEPS,
+  formatSplatCount,
+  resolveSplatBudget,
+  splatCountToStepIndex,
+} from '../../core/rendering/webgpu/splats';
 import { useGpuBackend, useGpuFps } from '../../core/rendering/webgpu/createWebGPURenderer';
 
 export interface GraphicsSettingsModalProps {
@@ -65,6 +70,7 @@ const WATER_OPTIONS: readonly { value: WaterQualityName; label: string }[] = [
 const SPLAT_OPTIONS: readonly { value: VolumetricSplatsMode; label: string }[] = [
   { value: 'off', label: 'Classic' },
   { value: 'hybrid', label: 'Hybrid' },
+  { value: 'full', label: 'Full' },
 ];
 
 function SegmentedRow<T extends string>({
@@ -158,9 +164,11 @@ function SplatBudgetHint({ settings }: { settings: ReturnType<typeof useGraphics
   const budget = resolveSplatBudget(settings, gpu.backend);
   return (
     <p className="text-[10.5px] font-mono text-ink-3 pb-1 leading-snug">
-      Budget ({gpu.backend === 'webgl2' ? 'WebGL2 cap' : 'WebGPU'}):{' '}
-      <span className="text-signal">{(budget.groundSortCapacity / 1024).toFixed(0)}k</span> ground ·{' '}
-      <span className="text-signal">{(budget.globeCloudSplats / 1000).toFixed(0)}k</span> globe puffs
+      {gpu.backend === 'webgl2' ? 'WebGL2 cap' : 'WebGPU'}:{' '}
+      <span className="text-signal">{formatSplatCount(budget.surfaceSplatBudget)}</span> surface ·{' '}
+      <span className="text-signal">{formatSplatCount(budget.groundSkyCloudSplats)}</span> sky ·{' '}
+      <span className="text-signal">{formatSplatCount(budget.globeSurfaceSplats)}</span> globe ·{' '}
+      <span className="text-ink-2">~{budget.vramEstimateMb} MB</span>
     </p>
   );
 }
@@ -354,13 +362,39 @@ export function GraphicsSettingsModal({ open, onClose }: GraphicsSettingsModalPr
               onChange={(v) => updateGraphicsSettings({ waterQuality: v })}
             />
             <SegmentedRow
-              label="Volumetric Gaussian Splats"
+              label="Gaussian Splatting"
               value={settings.volumetricSplats}
               options={SPLAT_OPTIONS}
               onChange={(v) => updateGraphicsSettings({ volumetricSplats: v })}
             />
-            {settings.volumetricSplats === 'hybrid' && (
-              <SplatBudgetHint settings={settings} />
+            {settings.volumetricSplats !== 'off' && (
+              <>
+                <SliderRow
+                  label="Splat Count Budget"
+                  ariaLabel="Splat count budget"
+                  valueText={`${formatSplatCount(settings.splatCountTarget)} splats`}
+                  min={0}
+                  max={SPLAT_COUNT_STEPS.length - 1}
+                  step={1}
+                  value={splatCountToStepIndex(settings.splatCountTarget)}
+                  onChange={(idx) =>
+                    updateGraphicsSettings({
+                      splatCountTarget: SPLAT_COUNT_STEPS[Math.round(idx)] ?? 500_000,
+                    })
+                  }
+                />
+                <SliderRow
+                  label="Splat Size / Crispness"
+                  ariaLabel="Splat size scale"
+                  valueText={`${settings.splatSizeScale.toFixed(2)}×`}
+                  min={0.5}
+                  max={1.8}
+                  step={0.05}
+                  value={settings.splatSizeScale}
+                  onChange={(v) => updateGraphicsSettings({ splatSizeScale: v })}
+                />
+                <SplatBudgetHint settings={settings} />
+              </>
             )}
             <div className="flex items-center justify-between gap-3 py-1.5">
               <span className="text-[11.5px] text-ink-2">Show Live FPS Counter</span>

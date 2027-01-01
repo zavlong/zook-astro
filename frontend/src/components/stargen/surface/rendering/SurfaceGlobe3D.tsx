@@ -32,6 +32,7 @@ import {
   createTSLPlanetAtmosphereMaterial,
   createTSLPlanetRingMaterial,
   createTSLVolumetricCloudSplats,
+  createTSLVolumetricPlanetSplats,
   createTSLVoronoiOverlayMaterial,
   encodeRuralIntensity,
   getLoadedCustomAlbedoTexture,
@@ -46,7 +47,7 @@ import {
   type PlanetVisualPalette,
   type RoadSegment,
 } from '../../../../core/rendering/webgpu';
-import { useGraphicsSettings } from '../../../../core/rendering/graphicsSettings';
+import { useGraphicsSettings, type VolumetricSplatsMode } from '../../../../core/rendering/graphicsSettings';
 import { useRendererPlanetAtlas } from '../../rendering/orrerySurfaceSource';
 import {
   SurfaceGlobeCityOverlay,
@@ -90,8 +91,8 @@ export interface SurfaceGlobe3DProps {
   disableGlobalRural?: boolean;
   rtsControlMode?: boolean;
   active?: boolean;
-  /** Optional override forcing classic shells (`false`) or hybrid volumetric splats (`true`), used by `?splatDebug=1`. */
-  forceVolumetricSplats?: boolean;
+  /** Optional override forcing classic shells (`false`), hybrid (`true`/`'hybrid'`), or full surface surfels (`'full'`). */
+  forceVolumetricSplats?: boolean | VolumetricSplatsMode;
   onHoverCoords?: (coords: { lat: number; lon: number } | null) => void;
   onSelectCoords: (coords: { lat: number; lon: number }) => void;
   onDoubleClickCoords: (coords: { lat: number; lon: number }) => void;
@@ -220,8 +221,16 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   const planetMeshRef = useRef<THREE.Mesh | null>(null);
   const cloudMeshRef = useRef<THREE.Mesh | null>(null);
   const gfx = useGraphicsSettings();
-  const useSplatClouds =
-    forceVolumetricSplats !== undefined ? forceVolumetricSplats : gfx.volumetricSplats === 'hybrid';
+  const splatMode: VolumetricSplatsMode =
+    forceVolumetricSplats === undefined
+      ? gfx.volumetricSplats
+      : typeof forceVolumetricSplats === 'boolean'
+        ? forceVolumetricSplats
+          ? 'hybrid'
+          : 'off'
+        : forceVolumetricSplats;
+  const useSplatClouds = splatMode !== 'off';
+  const useFullPlanetSplats = splatMode === 'full';
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
   const lastTapRef = useRef<number>(0);
 
@@ -316,24 +325,27 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
         {
           terrainDetail: gfx.terrainDetail,
           cloudsQuality: gfx.cloudsQuality,
-          volumetricSplats: useSplatClouds ? 'hybrid' : 'off',
+          volumetricSplats: splatMode,
+          splatCountTarget: gfx.splatCountTarget,
+          splatSizeScale: gfx.splatSizeScale,
         },
         isWebGpu ? 'webgpu' : 'webgl2'
       ),
-    [gfx.terrainDetail, gfx.cloudsQuality, useSplatClouds, isWebGpu]
+    [gfx.terrainDetail, gfx.cloudsQuality, gfx.splatCountTarget, gfx.splatSizeScale, splatMode, isWebGpu]
   );
 
   const cloudSplatsHandle = useMemo(() => {
     if (visualPalette.isNoSurface || !useSplatClouds) return null;
     return createTSLVolumetricCloudSplats({
       radius: PLANET_RADIUS,
-      capacity: isWebGpu ? undefined : 14_000,
-      count: Math.max(1000, splatBudget.globeCloudSplats || 6000),
+      capacity: isWebGpu ? undefined : 20_000,
+      count: Math.max(1000, splatBudget.globeCloudSplats || 10_000),
       seed: planetParams.planetSeed || 42,
       atlasTexture: rendererAtlas?.threeTexture ?? null,
       params: planetParams,
       palette: visualPalette,
       cloudCoverage,
+      sizeScale: gfx.splatSizeScale,
       hasAtlas: false,
       isWorldLight: true,
       lightDir: LIGHTING_SUN_POSITIONS.dayside,
@@ -341,15 +353,42 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   }, [rendererAtlas, visualPalette.isNoSurface, useSplatClouds, isWebGpu]);
   useEffect(() => () => cloudSplatsHandle?.dispose(), [cloudSplatsHandle]);
 
+  const planetSplatsHandle = useMemo(() => {
+    if (visualPalette.isNoSurface || !useFullPlanetSplats) return null;
+    return createTSLVolumetricPlanetSplats({
+      radius: PLANET_RADIUS,
+      capacity: isWebGpu ? undefined : 120_000,
+      count: Math.max(10_000, splatBudget.globeSurfaceSplats || 60_000),
+      seed: planetParams.planetSeed || 1337,
+      atlasTexture: rendererAtlas?.threeTexture ?? null,
+      params: planetParams,
+      palette: visualPalette,
+      sizeScale: gfx.splatSizeScale,
+      hasAtlas: false,
+      lightDir: LIGHTING_SUN_POSITIONS.dayside,
+    });
+  }, [rendererAtlas, visualPalette.isNoSurface, useFullPlanetSplats, isWebGpu]);
+  useEffect(() => () => planetSplatsHandle?.dispose(), [planetSplatsHandle]);
+
   useEffect(() => {
-    if (!cloudSplatsHandle) return;
-    cloudSplatsHandle.setInstanceCount(splatBudget.globeCloudSplats);
-    reportSplatTelemetry({ globeCloudSplats: splatBudget.globeCloudSplats });
-  }, [cloudSplatsHandle, splatBudget.globeCloudSplats]);
+    if (cloudSplatsHandle) {
+      cloudSplatsHandle.setInstanceCount(splatBudget.globeCloudSplats);
+      cloudSplatsHandle.uniforms.sizeScale.value = gfx.splatSizeScale;
+    }
+    if (planetSplatsHandle) {
+      planetSplatsHandle.setInstanceCount(splatBudget.globeSurfaceSplats);
+      planetSplatsHandle.uniforms.sizeScale.value = gfx.splatSizeScale;
+    }
+    reportSplatTelemetry({
+      globeCloudSplats: useSplatClouds ? splatBudget.globeCloudSplats : 0,
+      globeSurfaceSplats: useFullPlanetSplats ? splatBudget.globeSurfaceSplats : 0,
+    });
+  }, [cloudSplatsHandle, planetSplatsHandle, splatBudget.globeCloudSplats, splatBudget.globeSurfaceSplats, gfx.splatSizeScale, useSplatClouds, useFullPlanetSplats]);
 
   useEffect(() => {
     cloudSplatsHandle?.applyBody(planetParams, visualPalette);
-  }, [cloudSplatsHandle, planetParams, visualPalette]);
+    planetSplatsHandle?.applyBody(planetParams, visualPalette);
+  }, [cloudSplatsHandle, planetSplatsHandle, planetParams, visualPalette]);
 
   const hasVoronoiSites = Boolean(voronoiSites && voronoiSites.length > 0);
   const hasRuralTiles = useMemo(
@@ -389,6 +428,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
     atlasHandle.applyAtlasLayers(ensured.layers, ensured.params, ensured.palette);
     cloudAtlasHandle?.applyAtlasLayers?.(ensured.layers, ensured.params, ensured.palette);
     cloudSplatsHandle?.applyAtlasLayers(ensured.layers, ensured.params, ensured.palette);
+    planetSplatsHandle?.applyAtlasLayers(ensured.layers, ensured.params, ensured.palette);
     voronoiHandle?.applyAtlasLayers(
       ensured.layers,
       ensured.params.seaLevel,
@@ -399,7 +439,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
     return () => {
       rendererAtlas.unpinBodyRootTiles(seed);
     };
-  }, [rendererAtlas, atlasHandle, cloudAtlasHandle, cloudSplatsHandle, voronoiHandle, planet, moon, zone, stars, planetParams.planetSeed, customMaps?.heightmapUrl, customMapsVer]);
+  }, [rendererAtlas, atlasHandle, cloudAtlasHandle, cloudSplatsHandle, planetSplatsHandle, voronoiHandle, planet, moon, zone, stars, planetParams.planetSeed, customMaps?.heightmapUrl, customMapsVer]);
 
   // Instant <1 ms uniform-only switches (zero dispose, zero shader recompile).
   useEffect(() => {
@@ -563,6 +603,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       if (cloudAtlasHandle) cloudAtlasHandle.uniforms.lightDir.value.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
       if (cloudFallbackHandle) cloudFallbackHandle.uniforms.lightDir.value.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
       if (cloudSplatsHandle) cloudSplatsHandle.uniforms.lightDir.value.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
+      if (planetSplatsHandle) planetSplatsHandle.uniforms.lightDir.value.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
       if (voronoiHandle) voronoiHandle.ruralUniforms.lightDir.value.set(Math.sin(rotY) * 30, 0, Math.cos(rotY) * 30);
       if (cloudMeshRef.current) cloudMeshRef.current.rotation.y = 0;
       if (cloudSplatsHandle) cloudSplatsHandle.mesh.rotation.y = 0;
@@ -572,9 +613,10 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       if (cloudAtlasHandle) cloudAtlasHandle.uniforms.lightDir.value.copy(sunPos);
       if (cloudFallbackHandle) cloudFallbackHandle.uniforms.lightDir.value.copy(sunPos);
       if (cloudSplatsHandle) cloudSplatsHandle.uniforms.lightDir.value.copy(sunPos);
+      if (planetSplatsHandle) planetSplatsHandle.uniforms.lightDir.value.copy(sunPos);
       if (voronoiHandle) voronoiHandle.ruralUniforms.lightDir.value.copy(sunPos);
     }
-  }, [atlasHandle, fallbackHandle, cloudAtlasHandle, cloudFallbackHandle, cloudSplatsHandle, voronoiHandle, sunPos, isTidallyLocked, lockedBaseRotY, planetParams.planetSeed]);
+  }, [atlasHandle, fallbackHandle, cloudAtlasHandle, cloudFallbackHandle, cloudSplatsHandle, planetSplatsHandle, voronoiHandle, sunPos, isTidallyLocked, lockedBaseRotY, planetParams.planetSeed]);
 
   // Persistent Rayleigh atmosphere shell — updated in-place.
   const atmoHandle = useMemo(
@@ -646,6 +688,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       if (cloudAtlasHandle) cloudAtlasHandle.uniforms.lightDir.value.set(sx * 30, 0, sz * 30);
       if (cloudFallbackHandle) cloudFallbackHandle.uniforms.lightDir.value.set(sx * 30, 0, sz * 30);
       if (cloudSplatsHandle) cloudSplatsHandle.uniforms.lightDir.value.set(sx * 30, 0, sz * 30);
+      if (planetSplatsHandle) planetSplatsHandle.uniforms.lightDir.value.set(sx * 30, 0, sz * 30);
       if (voronoiHandle) voronoiHandle.ruralUniforms.lightDir.value.set(sx * 30, 0, sz * 30);
       atmoHandle.uniforms.lightDir.value.set(sx, 0, sz);
     }
@@ -692,11 +735,33 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
 
       <group rotation={[0, 0, axialTiltRad]}>
         <group ref={spinGroupRef}>
+          {useFullPlanetSplats && planetSplatsHandle && displayLayer === 0 && (
+            <>
+              <primitive object={planetSplatsHandle.mesh} />
+              <mesh
+                geometry={UNIT_CUBESPHERE_HIGH}
+                onPointerDown={handlePointerDown}
+                onPointerMove={
+                  onHoverCoords
+                    ? (e) => {
+                        const mesh = planetMeshRef.current;
+                        if (!mesh) return;
+                        onHoverCoords(localUnitVecToLatLon(mesh.worldToLocal(e.point.clone()).normalize()));
+                      }
+                    : undefined
+                }
+                onPointerOut={onHoverCoords ? () => onHoverCoords(null) : undefined}
+                onClick={handleClick}
+              >
+                <meshBasicMaterial visible={false} />
+              </mesh>
+            </>
+          )}
           <mesh
             ref={planetMeshRef}
             geometry={UNIT_CUBESPHERE_HIGH}
             material={(atlasHandle ?? fallbackHandle)?.material}
-            visible={Boolean(atlasHandle ?? fallbackHandle)}
+            visible={Boolean(atlasHandle ?? fallbackHandle) && !(useFullPlanetSplats && planetSplatsHandle && displayLayer === 0)}
             onPointerDown={handlePointerDown}
             onPointerMove={
               onHoverCoords
@@ -709,9 +774,8 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
             }
             onPointerOut={onHoverCoords ? () => onHoverCoords(null) : undefined}
             onClick={handleClick}
-          >
-            <CoordPinBeacon coords={selectedCoords} />
-          </mesh>
+          />
+          <CoordPinBeacon coords={selectedCoords} />
           {voronoiHandle && hasRuralTiles && displayLayer <= 1 && (
             <mesh
               geometry={UNIT_CUBESPHERE_HIGH}
