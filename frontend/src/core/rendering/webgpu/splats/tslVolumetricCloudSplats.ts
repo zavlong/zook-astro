@@ -20,7 +20,6 @@ import {
   Fn,
   If,
   attribute,
-  materialReference,
   textureLoad,
   varying,
   int,
@@ -48,6 +47,8 @@ import {
   cameraProjectionMatrix,
   cameraViewMatrix,
 } from 'three/tsl';
+import type Node from 'three/src/nodes/core/Node.js';
+import { matRef } from '../tslCompat';
 import { TILE_ALLOC_SIZE, TILE_INTERIOR_SIZE } from '../planetGen/tileAtlasAllocator';
 import type { PlanetParams } from '../planetGen/planetParams';
 import type { PlanetVisualPalette } from '../planetGen/planetParamsBuilder';
@@ -113,11 +114,11 @@ function makePropRef<T>(ud: Record<string, unknown>, key: string): TSLCloudSplat
   };
 }
 
-function hash3(p: ReturnType<typeof vec3>) {
+function hash3(p: Node<'vec3'>) {
   return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))).mul(43758.5453123));
 }
 
-function noise3(p: ReturnType<typeof vec3>) {
+function noise3(p: Node<'vec3'>) {
   const i = floor(p);
   const f = fract(p);
   const u = f.mul(f).mul(vec3(3.0).sub(f.mul(2.0)));
@@ -138,9 +139,9 @@ function noise3(p: ReturnType<typeof vec3>) {
 
 function sampleCubeAtlasCloud(
   atlasTexture: THREE.DataArrayTexture,
-  dir: ReturnType<typeof vec3>,
-  uLayers0: ReturnType<typeof materialReference>,
-  uLayers1: ReturnType<typeof materialReference>
+  dir: Node<'vec3'>,
+  uLayers0: Node<'vec4'>,
+  uLayers1: Node<'vec4'>
 ) {
   const ad = abs(dir);
   const axGeY = step(ad.y, ad.x);
@@ -210,18 +211,18 @@ const atlasMaterialCache = new WeakMap<THREE.DataArrayTexture, { vertexNode: unk
 let fallbackPipelineCache: { vertexNode: unknown; colorNode: unknown } | null = null;
 
 function createCloudSplatNodes(atlasTexture: THREE.DataArrayTexture | null) {
-  const uLayers0 = materialReference('userData.layers0', 'vec4');
-  const uLayers1 = materialReference('userData.layers1', 'vec4');
-  const uCloudColor = materialReference('userData.cloudColor', 'color');
-  const uCloudCoverage = materialReference('userData.cloudCoverage', 'float');
-  const uStarColor = materialReference('userData.starColor', 'color');
-  const uLightDir = materialReference('userData.lightDir', 'vec3');
-  const uOpacity = materialReference('userData.opacity', 'float');
-  const uHasAtlas = materialReference('userData.hasAtlas', 'float');
-  const uRadius = materialReference('userData.radius', 'float');
-  const uSizeScale = materialReference('userData.sizeScale', 'float');
-  const uSeedLow = materialReference('userData.seedLow', 'float');
-  const uBandFactor = materialReference('userData.bandFactor', 'float');
+  const uLayers0 = matRef('userData.layers0', 'vec4');
+  const uLayers1 = matRef('userData.layers1', 'vec4');
+  const uCloudColor = matRef('userData.cloudColor', 'color');
+  const uCloudCoverage = matRef('userData.cloudCoverage', 'float');
+  const uStarColor = matRef('userData.starColor', 'color');
+  const uLightDir = matRef('userData.lightDir', 'vec3');
+  const uOpacity = matRef('userData.opacity', 'float');
+  const uHasAtlas = matRef('userData.hasAtlas', 'float');
+  const uRadius = matRef('userData.radius', 'float');
+  const uSizeScale = matRef('userData.sizeScale', 'float');
+  const uSeedLow = matRef('userData.seedLow', 'float');
+  const uBandFactor = matRef('userData.bandFactor', 'float');
 
   const aCenterDir = attribute('aCenterDir', 'vec3');
   const aAltScale = attribute('aAltScale', 'vec4');

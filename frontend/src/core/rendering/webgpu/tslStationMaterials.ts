@@ -11,7 +11,6 @@ import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
   Fn,
   If,
-  materialReference,
   uv,
   float,
   vec2,
@@ -32,6 +31,7 @@ import {
   positionViewDirection,
 } from 'three/tsl';
 import type UniformNode from 'three/src/nodes/core/UniformNode.js';
+import { matRef } from './tslCompat';
 import { tslHash21 } from './tslNoise';
 
 export interface TSLStationHullOptions {
@@ -43,7 +43,7 @@ export interface TSLStationHullOptions {
   windowDensity?: number;
   conduitGlow?: number;
   fresnelBoost?: number;
-  lightDirUniform?: UniformNode<THREE.Vector3>;
+  lightDirUniform?: UniformNode<'vec3'>;
   sharedLightDirVec?: THREE.Vector3;
 }
 
@@ -57,15 +57,15 @@ function makeRef<T>(ud: Record<string, unknown>, k: string) {
 }
 
 const SHARED_STATION_HULL_NODE = Fn(() => {
-  const uBaseColor = materialReference('userData.baseColor', 'color');
-  const uTrimColor = materialReference('userData.trimColor', 'color');
-  const uLightDir = materialReference('userData.lightDir', 'vec3');
-  const uPanelScale = materialReference('userData.panelScale', 'vec2');
-  const uStripeMask = materialReference('userData.stripeMask', 'float');
-  const uHasWindows = materialReference('userData.hasWindows', 'float');
-  const uWindowDensity = materialReference('userData.windowDensity', 'float');
-  const uConduitGlow = materialReference('userData.conduitGlow', 'float');
-  const uFresnelBoost = materialReference('userData.fresnelBoost', 'float');
+  const uBaseColor = matRef('userData.baseColor', 'color');
+  const uTrimColor = matRef('userData.trimColor', 'color');
+  const uLightDir = matRef('userData.lightDir', 'vec3');
+  const uPanelScale = matRef('userData.panelScale', 'vec2');
+  const uStripeMask = matRef('userData.stripeMask', 'float');
+  const uHasWindows = matRef('userData.hasWindows', 'float');
+  const uWindowDensity = matRef('userData.windowDensity', 'float');
+  const uConduitGlow = matRef('userData.conduitGlow', 'float');
+  const uFresnelBoost = matRef('userData.fresnelBoost', 'float');
 
   const N = normalize(normalView);
   const V = normalize(positionViewDirection);
@@ -149,7 +149,7 @@ const SHARED_STATION_HULL_NODE = Fn(() => {
 })();
 
 const SHARED_STATION_SOLAR_NODE = Fn(() => {
-  const uLightDir = materialReference('userData.lightDir', 'vec3');
+  const uLightDir = matRef('userData.lightDir', 'vec3');
   const rawN = normalize(normalView);
   const V = normalize(positionViewDirection);
   const N = dot(rawN, V).lessThan(0.0).select(rawN.negate(), rawN);
@@ -187,7 +187,7 @@ const SHARED_STATION_SOLAR_NODE = Fn(() => {
 })();
 
 const SHARED_STATION_TRUSS_NODE = Fn(() => {
-  const uLightDir = materialReference('userData.lightDir', 'vec3');
+  const uLightDir = matRef('userData.lightDir', 'vec3');
   const N = normalize(normalView);
   const V = normalize(positionViewDirection);
   const L = normalize(uLightDir);
@@ -206,7 +206,7 @@ const SHARED_STATION_TRUSS_NODE = Fn(() => {
 })();
 
 const SHARED_STATION_BIODOME_NODE = Fn(() => {
-  const uLightDir = materialReference('userData.lightDir', 'vec3');
+  const uLightDir = matRef('userData.lightDir', 'vec3');
   const N = normalize(normalView);
   const V = normalize(positionViewDirection);
   const L = normalize(uLightDir);
@@ -237,7 +237,7 @@ const SHARED_STATION_BIODOME_NODE = Fn(() => {
 })();
 
 const SHARED_STATION_AURA_NODE = Fn(() => {
-  const uColor = materialReference('userData.color', 'color');
+  const uColor = matRef('userData.color', 'color');
   const ndv = max(float(0.0), dot(normalize(normalView), normalize(positionViewDirection)));
   const rim = pow(float(1.0).sub(ndv), 2.6);
   const alpha = clamp(rim.mul(0.34).add(0.03), 0.0, 0.42);
@@ -274,7 +274,7 @@ export function createTSLStationHullMaterial(options: TSLStationHullOptions) {
 }
 
 export function createTSLStationSolarMaterial(
-  lightDirUniformOrVec?: UniformNode<THREE.Vector3> | THREE.Vector3
+  lightDirUniformOrVec?: UniformNode<'vec3'> | THREE.Vector3
 ) {
   const material = new MeshBasicNodeMaterial({ side: THREE.DoubleSide });
   const ud = material.userData;
@@ -292,7 +292,7 @@ export function createTSLStationSolarMaterial(
 }
 
 export function createTSLStationTrussMaterial(
-  lightDirUniformOrVec?: UniformNode<THREE.Vector3> | THREE.Vector3
+  lightDirUniformOrVec?: UniformNode<'vec3'> | THREE.Vector3
 ) {
   const material = new MeshBasicNodeMaterial({ side: THREE.DoubleSide });
   const ud = material.userData;
@@ -310,7 +310,7 @@ export function createTSLStationTrussMaterial(
 }
 
 export function createTSLStationBiodomeMaterial(
-  lightDirUniformOrVec?: UniformNode<THREE.Vector3> | THREE.Vector3
+  lightDirUniformOrVec?: UniformNode<'vec3'> | THREE.Vector3
 ) {
   const material = new MeshBasicNodeMaterial();
   const ud = material.userData;

@@ -343,14 +343,23 @@ function buildRendererParams(
 }
 
 /**
- * Configures `WebGPURenderer.nodes` to compute `modelViewMatrix` and
+ * Configures `WebGPURenderer` to compute `modelViewMatrix` and
  * `modelNormalViewMatrix` in IEEE-754 Float64 on the CPU before GPU upload,
  * eliminating Float32 cancellation jitter when zoomed tightly onto distant bodies.
+ * Uses `renderer.highPrecision` on `three@0.188+` with fallback to `renderer.nodes`
+ * for legacy/mock renderers.
  */
 export function configureHighPrecisionModelView(
-  renderer: { nodes?: { modelViewMatrix?: unknown; modelNormalViewMatrix?: unknown } },
+  renderer: {
+    highPrecision?: boolean;
+    nodes?: { modelViewMatrix?: unknown; modelNormalViewMatrix?: unknown };
+  },
   enabled = true
 ): void {
+  if ('highPrecision' in renderer) {
+    renderer.highPrecision = enabled;
+    return;
+  }
   if (!renderer.nodes) return;
   renderer.nodes.modelViewMatrix = enabled ? highpModelViewMatrix : null;
   renderer.nodes.modelNormalViewMatrix = enabled ? highpModelNormalViewMatrix : null;
@@ -361,7 +370,10 @@ function applyRendererDefaults(
   options: CreateWebGPURendererOptions
 ): void {
   configureHighPrecisionModelView(
-    renderer as unknown as { nodes?: { modelViewMatrix?: unknown; modelNormalViewMatrix?: unknown } },
+    renderer as unknown as {
+      highPrecision?: boolean;
+      nodes?: { modelViewMatrix?: unknown; modelNormalViewMatrix?: unknown };
+    },
     options.highPrecisionModelView !== false
   );
   renderer.toneMapping = options.toneMapping ?? THREE.ACESFilmicToneMapping;
@@ -381,6 +393,9 @@ function applyRendererDefaults(
 interface PatchedWebGPUBackend {
   get?: (key: unknown) => { buffer?: { destroy?: () => void } } | undefined;
   delete?: (key: unknown) => void;
+  getBufferAttribute?: (
+    attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute
+  ) => unknown;
   attributeUtils?: {
     destroyAttribute?: (attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute) => void;
     _getBufferAttribute?: (
@@ -391,9 +406,8 @@ interface PatchedWebGPUBackend {
 }
 
 /**
- * Guards `three@0.174.0`'s `WebGPUAttributeUtils.destroyAttribute`, which
- * unconditionally invokes `data.buffer.destroy()` and deletes `attribute`
- * instead of the underlying `InterleavedBuffer`. Prevents
+ * Guards Three.js `WebGPUAttributeUtils.destroyAttribute`, which
+ * unconditionally invokes `data.buffer.destroy()`. Prevents
  * `TypeError: Cannot read properties of undefined (reading 'destroy')` on
  * partial/already-destroyed attributes or R3F idle disposal after unmount.
  */
@@ -414,9 +428,11 @@ export function patchWebGPUAttributeDisposal(renderer: { backend?: unknown }): v
     attribute: THREE.BufferAttribute | THREE.InterleavedBufferAttribute
   ) => {
     const bufferKey =
-      typeof attributeUtils._getBufferAttribute === 'function'
-        ? attributeUtils._getBufferAttribute(attribute)
-        : attribute;
+      typeof backend.getBufferAttribute === 'function'
+        ? backend.getBufferAttribute(attribute)
+        : typeof attributeUtils._getBufferAttribute === 'function'
+          ? attributeUtils._getBufferAttribute(attribute)
+          : attribute;
     const data = backend.get?.(bufferKey);
     if (!data || !data.buffer) {
       backend.delete?.(attribute);
@@ -555,7 +571,17 @@ export async function createWebGPURenderer(
       // Ignore context unconfigure errors during teardown
     }
     try {
-      origRendererDispose();
+      const disposeResult = origRendererDispose() as unknown;
+      if (disposeResult && typeof (disposeResult as Promise<void>).catch === 'function') {
+        void (disposeResult as Promise<void>).catch((err: unknown) => {
+          if (
+            !(err instanceof TypeError) ||
+            !/destroy|undefined|null/i.test(err.message)
+          ) {
+            console.warn('[WebGPU] Renderer async dispose error:', err);
+          }
+        });
+      }
     } catch (err) {
       // Guard against partial-teardown WebGPU/WebGL2 backend disposal errors
       // (e.g. StrictMode double-unmount or already-lost device) without crashing UI.
@@ -570,7 +596,10 @@ export async function createWebGPURenderer(
 
   // Make `renderer.dispose()` itself idempotent so R3F unmount + StrictMode
   // `isActive` cancellation cannot double-dispose the same WebGPURenderer.
-  renderer.dispose = dispose;
+  renderer.dispose = () => {
+    dispose();
+    return Promise.resolve();
+  };
 
   return { renderer, backend, resize, dispose };
 }

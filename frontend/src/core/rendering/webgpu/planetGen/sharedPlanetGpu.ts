@@ -255,8 +255,8 @@ export function getOrCreateRendererPlanetAtlas(
     threeTexture.magFilter = THREE.LinearFilter;
     threeTexture.anisotropy = 8;
     threeTexture.generateMipmaps = true;
-    // Leave version at 0 so Textures.updateTexture() treats our externally bound GPUTexture as current.
-    threeTexture.version = 0;
+    // Fresh DataArrayTexture starts with version === 0 so Textures.updateTexture()
+    // treats our externally bound GPUTexture as current without triggering a CPU upload.
 
     registerExternalGpuTextureInThree(
       renderer,

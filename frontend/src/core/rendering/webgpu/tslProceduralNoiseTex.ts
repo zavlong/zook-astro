@@ -22,7 +22,7 @@ import {
   texture,
   vec2,
 } from 'three/tsl';
-import type { TSLNode } from './tslNoise';
+import type Node from 'three/src/nodes/core/Node.js';
 
 const NOISE_SIZE = 128;
 
@@ -116,10 +116,10 @@ export const PROCEDURAL_NOISE_TEXTURE = (() => {
  * flow for strict WGSL Tint compliance.
  */
 export function sampleSphereNoise(
-  p: TSLNode,
-  scale: TSLNode | number,
-  offset: TSLNode | number
-): TSLNode {
+  p: Node<'vec3'>,
+  scale: Node<'float'> | number,
+  offset: Node<'float'> | number
+): Node<'vec4'> {
   const s = typeof scale === 'number' ? float(scale) : scale;
   const off = typeof offset === 'number' ? float(offset) : offset;
   const eqUv = vec2(p.x.mul(0.5).add(p.z.mul(0.5)), p.y)

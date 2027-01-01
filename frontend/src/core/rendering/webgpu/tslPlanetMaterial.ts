@@ -12,7 +12,6 @@ import {
   If,
   Discard,
   uniform,
-  materialReference,
   context,
   texture,
   uv,
@@ -43,6 +42,7 @@ import {
   positionViewDirection,
   cameraPosition,
 } from 'three/tsl';
+import { matRef } from './tslCompat';
 
 export interface ValueRef<T> {
   value: T;
@@ -197,21 +197,21 @@ function classifyPlanetType(planetType: string): { typeCode: number; atmosphereG
  * - `overlayFlags: u32` (`1 << 0` Hex Tiles, `1 << 1` Lat/Lon Grid)
  */
 const SHARED_SURFACE_PLANET_COLOR_NODE = Fn(() => {
-  const uDiffuseMap = materialReference('userData.diffuseMap', 'texture');
-  const uSpecularMap = materialReference('userData.specularMap', 'texture');
-  const uCloudMap = materialReference('userData.cloudMap', 'texture');
-  const uNightMap = materialReference('userData.nightMap', 'texture');
+  const uDiffuseMap = matRef('userData.diffuseMap', 'texture');
+  const uSpecularMap = matRef('userData.specularMap', 'texture');
+  const uCloudMap = matRef('userData.cloudMap', 'texture');
+  const uNightMap = matRef('userData.nightMap', 'texture');
 
-  const uSunPosition = materialReference('userData.sunPosition', 'vec3');
-  const uStarColor = materialReference('userData.starColor', 'color');
-  const uAtmosphereGlow = materialReference('userData.atmosphereGlow', 'float');
-  const uCloudCoverage = materialReference('userData.cloudCoverage', 'float');
-  const uCloudSpeed = materialReference('userData.cloudSpeed', 'float');
-  const uTime = materialReference('userData.time', 'float');
-  const uTypeCode = materialReference('userData.typeCode', 'float');
-  const uIsEngulfed = materialReference('userData.isEngulfed', 'float');
-  const uDisplayLayer = materialReference('userData.displayLayer', 'uint');
-  const uOverlayFlags = materialReference('userData.overlayFlags', 'uint');
+  const uSunPosition = matRef('userData.sunPosition', 'vec3');
+  const uStarColor = matRef('userData.starColor', 'color');
+  const uAtmosphereGlow = matRef('userData.atmosphereGlow', 'float');
+  const uCloudCoverage = matRef('userData.cloudCoverage', 'float');
+  const uCloudSpeed = matRef('userData.cloudSpeed', 'float');
+  const uTime = matRef('userData.time', 'float');
+  const uTypeCode = matRef('userData.typeCode', 'float');
+  const uIsEngulfed = matRef('userData.isEngulfed', 'float');
+  const uDisplayLayer = matRef('userData.displayLayer', 'uint');
+  const uOverlayFlags = matRef('userData.overlayFlags', 'uint');
 
   // Uniform top-level texture reads for strict WGSL Tint compliance.
   const baseUv = uv();
@@ -394,9 +394,9 @@ export function createTSLPlanetMaterial(
 }
 
 const SHARED_PLANET_ATMO_COLOR_NODE = Fn(() => {
-  const uColor = materialReference('userData.color', 'color');
-  const uOpacity = materialReference('userData.opacity', 'float');
-  const uLightDir = materialReference('userData.lightDir', 'vec3');
+  const uColor = matRef('userData.color', 'color');
+  const uOpacity = matRef('userData.opacity', 'float');
+  const uLightDir = matRef('userData.lightDir', 'vec3');
   const ndv = max(
     float(0.0),
     dot(normalize(normalView).negate(), normalize(positionViewDirection))
@@ -455,10 +455,10 @@ export function createTSLPlanetAtmosphereMaterial(
 }
 
 const SHARED_PLANET_RING_COLOR_NODE = Fn(() => {
-  const uColor = materialReference('userData.color', 'color');
-  const uOpacity = materialReference('userData.opacity', 'float');
-  const uInnerR = materialReference('userData.innerRadius', 'float');
-  const uOuterR = materialReference('userData.outerRadius', 'float');
+  const uColor = matRef('userData.color', 'color');
+  const uOpacity = matRef('userData.opacity', 'float');
+  const uInnerR = matRef('userData.innerRadius', 'float');
+  const uOuterR = matRef('userData.outerRadius', 'float');
   const ratio = uInnerR.div(uOuterR);
   const t = length(uv().sub(vec2(0.5, 0.5)))
     .mul(2.0)

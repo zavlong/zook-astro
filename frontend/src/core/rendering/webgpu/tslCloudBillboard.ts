@@ -13,7 +13,6 @@ import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
   Fn,
   attribute,
-  materialReference,
   texture,
   uv,
   float,
@@ -30,6 +29,7 @@ import {
   modelViewMatrix,
   cameraProjectionMatrix,
 } from 'three/tsl';
+import { matRef } from './tslCompat';
 
 export interface TSLCloudMaterialHandle {
   material: MeshBasicNodeMaterial;
@@ -142,7 +142,7 @@ const SHARED_BILLBOARD_VERTEX_NODE = Fn(() => {
 })();
 
 const SHARED_GAS_CLOUD_COLOR_NODE = Fn(() => {
-  const uOpacity = materialReference('userData.opacity', 'float');
+  const uOpacity = matRef('userData.opacity', 'float');
   const aColor = attribute('aColor', 'vec3');
   const aSeed = attribute('aSeed', 'float');
   const pUv = uv().sub(vec2(0.5, 0.5));
@@ -162,7 +162,7 @@ const SHARED_GAS_CLOUD_COLOR_NODE = Fn(() => {
 })();
 
 const SHARED_DUST_CLOUD_COLOR_NODE = Fn(() => {
-  const uOpacity = materialReference('userData.opacity', 'float');
+  const uOpacity = matRef('userData.opacity', 'float');
   const aColor = attribute('aColor', 'vec3');
   const aSeed = attribute('aSeed', 'float');
   const pUv = uv().sub(vec2(0.5, 0.5));

@@ -13,7 +13,6 @@ import {
   If,
   Discard,
   uniform,
-  materialReference,
   uv,
   float,
   vec2,
@@ -35,6 +34,7 @@ import {
   positionViewDirection,
 } from 'three/tsl';
 import type UniformNode from 'three/src/nodes/core/UniformNode.js';
+import { matRef } from './tslCompat';
 import { tslFbm2D, tslValueNoise2D } from './tslNoise';
 import { sampleSphereNoise } from './tslProceduralNoiseTex';
 
@@ -90,14 +90,14 @@ function makeNebulaRef<T>(ud: Record<string, unknown>, key: string): ValueRef<T>
 }
 
 const SHARED_PLANETARY_NEBULA_COLOR_NODE = Fn(() => {
-  const uInnerColor = materialReference('userData.innerColor', 'color');
-  const uOuterColor = materialReference('userData.outerColor', 'color');
-  const uAccentColor = materialReference('userData.accentColor', 'color');
-  const uMorph = materialReference('userData.morph', 'float');
-  const uTime = materialReference('userData.time', 'float');
-  const uSeed = materialReference('userData.seed', 'float');
-  const uOpacity = materialReference('userData.opacity', 'float');
-  const uLayer = materialReference('userData.layer', 'float');
+  const uInnerColor = matRef('userData.innerColor', 'color');
+  const uOuterColor = matRef('userData.outerColor', 'color');
+  const uAccentColor = matRef('userData.accentColor', 'color');
+  const uMorph = matRef('userData.morph', 'float');
+  const uTime = matRef('userData.time', 'float');
+  const uSeed = matRef('userData.seed', 'float');
+  const uOpacity = matRef('userData.opacity', 'float');
+  const uLayer = matRef('userData.layer', 'float');
 
   const p = normalize(positionLocal);
   const ay = abs(p.y);
@@ -270,11 +270,11 @@ export interface TSLRelativisticJetOptions {
 export interface TSLRelativisticJetHandle {
   material: MeshBasicNodeMaterial;
   uniforms: {
-    time: UniformNode<number>;
-    opacity: UniformNode<number>;
-    coreColor: UniformNode<THREE.Color>;
-    outerColor: UniformNode<THREE.Color>;
-    baseColor: UniformNode<THREE.Color>;
+    time: UniformNode<'float'>;
+    opacity: UniformNode<'float'>;
+    coreColor: UniformNode<'color'>;
+    outerColor: UniformNode<'color'>;
+    baseColor: UniformNode<'color'>;
   };
   updateTime: (t: number) => void;
   dispose: () => void;

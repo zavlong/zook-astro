@@ -15,7 +15,6 @@ import {
   Fn,
   If,
   attribute,
-  materialReference,
   texture,
   uv,
   int,
@@ -43,6 +42,8 @@ import {
   cameraViewMatrix,
   atan,
 } from 'three/tsl';
+import type Node from 'three/src/nodes/core/Node.js';
+import { matRef } from '../tslCompat';
 import { TILE_ALLOC_SIZE, TILE_INTERIOR_SIZE } from './tileAtlasAllocator';
 import type { PlanetParams } from './planetParams';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
@@ -107,11 +108,11 @@ function clampNum(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v));
 }
 
-function hash3(p: ReturnType<typeof vec3>) {
+function hash3(p: Node<'vec3'>) {
   return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))).mul(43758.5453123));
 }
 
-function noise3(p: ReturnType<typeof vec3>) {
+function noise3(p: Node<'vec3'>) {
   const i = floor(p);
   const f = fract(p);
   const u = f.mul(f).mul(vec3(3.0).sub(f.mul(2.0)));
@@ -130,22 +131,22 @@ function noise3(p: ReturnType<typeof vec3>) {
   return mix(mix(nx00, nx10, u.y), mix(nx01, nx11, u.y), u.z);
 }
 
-const atlasCloudNodeCache = new WeakMap<THREE.DataArrayTexture, ReturnType<ReturnType<typeof Fn>>>();
+const atlasCloudNodeCache = new WeakMap<THREE.DataArrayTexture, Node<'vec4'>>();
 
-function getSharedAtlasCloudNode(atlasTexture: THREE.DataArrayTexture) {
+function getSharedAtlasCloudNode(atlasTexture: THREE.DataArrayTexture): Node<'vec4'> {
   const cached = atlasCloudNodeCache.get(atlasTexture);
   if (cached) return cached;
 
   const node = Fn(() => {
-    const uLayers0 = materialReference('userData.layers0', 'vec4');
-    const uLayers1 = materialReference('userData.layers1', 'vec4');
-    const uCloudColor = materialReference('userData.cloudColor', 'color');
-    const uCloudCoverage = materialReference('userData.cloudCoverage', 'float');
-    const uStarColor = materialReference('userData.starColor', 'color');
-    const uLightDir = materialReference('userData.lightDir', 'vec3');
-    const uOpacity = materialReference('userData.opacity', 'float');
-    const uHasAtlas = materialReference('userData.hasAtlas', 'float');
-    const uIsWorldLight = materialReference('userData.isWorldLight', 'float');
+    const uLayers0 = matRef('userData.layers0', 'vec4');
+    const uLayers1 = matRef('userData.layers1', 'vec4');
+    const uCloudColor = matRef('userData.cloudColor', 'color');
+    const uCloudCoverage = matRef('userData.cloudCoverage', 'float');
+    const uStarColor = matRef('userData.starColor', 'color');
+    const uLightDir = matRef('userData.lightDir', 'vec3');
+    const uOpacity = matRef('userData.opacity', 'float');
+    const uHasAtlas = matRef('userData.hasAtlas', 'float');
+    const uIsWorldLight = matRef('userData.isWorldLight', 'float');
 
     const faceId = attribute('aFace', 'float');
     const layerF = uLayers0.x.toVar();
@@ -247,20 +248,20 @@ export function createTSLAtlasCloudLayerMaterial(
   };
 }
 
-let sharedFallbackCloudNode: ReturnType<ReturnType<typeof Fn>> | null = null;
+let sharedFallbackCloudNode: Node<'vec4'> | null = null;
 
-function getSharedFallbackCloudNode() {
+function getSharedFallbackCloudNode(): Node<'vec4'> {
   if (sharedFallbackCloudNode) return sharedFallbackCloudNode;
 
   sharedFallbackCloudNode = Fn(() => {
-    const uCloudColor = materialReference('userData.cloudColor', 'color');
-    const uCloudCoverage = materialReference('userData.cloudCoverage', 'float');
-    const uStarColor = materialReference('userData.starColor', 'color');
-    const uLightDir = materialReference('userData.lightDir', 'vec3');
-    const uOpacity = materialReference('userData.opacity', 'float');
-    const uPlanetSeedF = materialReference('userData.planetSeedF', 'float');
-    const uRotationBands = materialReference('userData.rotationBands', 'float');
-    const uIsWorldLight = materialReference('userData.isWorldLight', 'float');
+    const uCloudColor = matRef('userData.cloudColor', 'color');
+    const uCloudCoverage = matRef('userData.cloudCoverage', 'float');
+    const uStarColor = matRef('userData.starColor', 'color');
+    const uLightDir = matRef('userData.lightDir', 'vec3');
+    const uOpacity = matRef('userData.opacity', 'float');
+    const uPlanetSeedF = matRef('userData.planetSeedF', 'float');
+    const uRotationBands = matRef('userData.rotationBands', 'float');
+    const uIsWorldLight = matRef('userData.isWorldLight', 'float');
 
     const p = normalize(positionLocal).toVar();
     const geomN = normalize(normalView).toVar();

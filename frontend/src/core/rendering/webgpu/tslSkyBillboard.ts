@@ -10,11 +10,12 @@
 import * as THREE from 'three';
 import { SpriteNodeMaterial } from 'three/webgpu';
 import {
-  Fn, If, materialReference, referenceBuffer, instanceIndex, varying,
+  Fn, If, referenceBuffer, instanceIndex, varying,
   uv, float, vec2, vec3, vec4, mix, clamp, smoothstep, abs, pow, exp,
   length, max, modelViewMatrix, cameraProjectionMatrix, screenSize,
 } from 'three/tsl';
-import type { TSLNode } from './tslNoise';
+import type Node from 'three/src/nodes/core/Node.js';
+import { mat4Element, matRef, refBufferElement } from './tslCompat';
 
 export const DEFAULT_SKY_BILLBOARD_MAX_COUNT = 128;
 
@@ -43,7 +44,11 @@ export interface TSLSkyBillboardHandle {
   dispose: () => void;
 }
 
-interface SkyBillboardPipeline { positionNode: TSLNode; scaleNode: TSLNode; colorNode: TSLNode; }
+interface SkyBillboardPipeline {
+  positionNode: Node<'vec3'>;
+  scaleNode: Node<'vec2'>;
+  colorNode: Node<'vec4'>;
+}
 
 const PIPELINE_CACHE = new Map<number, SkyBillboardPipeline>();
 
@@ -54,23 +59,23 @@ function getSkyBillboardPipeline(capacity: number): SkyBillboardPipeline {
   const uPosSize = referenceBuffer('userData.posSize', 'vec4', capacity, null);
   const uColAlpha = referenceBuffer('userData.colAlpha', 'vec4', capacity, null);
   const uMeta = referenceBuffer('userData.meta', 'vec4', capacity, null);
-  const uOpacity = materialReference('userData.opacity', 'float');
-  const uMinPx = materialReference('userData.minPixelSize', 'float');
-  const uMaxPx = materialReference('userData.maxPixelSize', 'float');
+  const uOpacity = matRef('userData.opacity', 'float');
+  const uMinPx = matRef('userData.minPixelSize', 'float');
+  const uMaxPx = matRef('userData.maxPixelSize', 'float');
 
-  const positionNode = Fn(() => uPosSize.element(instanceIndex).xyz)();
+  const positionNode = Fn(() => refBufferElement(uPosSize, instanceIndex).xyz)();
   const scaleNode = Fn(() => {
-    const ps = uPosSize.element(instanceIndex);
+    const ps = refBufferElement(uPosSize, instanceIndex);
     const mvPos = modelViewMatrix.mul(vec4(ps.xyz, 1.0));
     const viewDepth = max(float(0.05), mvPos.z.negate());
     const desiredPx = ps.w.greaterThan(0.001).select(clamp(ps.w, uMinPx, uMaxPx), float(0.0));
-    const projY = max(float(0.001), cameraProjectionMatrix.element(1).element(1));
+    const projY = max(float(0.001), mat4Element(cameraProjectionMatrix, 1, 1));
     const worldSize = desiredPx.mul(viewDepth).mul(2.0).div(projY.mul(max(float(1.0), screenSize.y)));
     return vec2(worldSize, worldSize);
   })();
 
-  const vColAlpha = varying(uColAlpha.element(instanceIndex), 'vSkyBillboardColAlpha');
-  const vKind = varying(uMeta.element(instanceIndex).x, 'vSkyBillboardKind');
+  const vColAlpha = varying(refBufferElement(uColAlpha, instanceIndex), 'vSkyBillboardColAlpha');
+  const vKind = varying(refBufferElement(uMeta, instanceIndex).x, 'vSkyBillboardKind');
 
   const colorNode = Fn(() => {
     const p = uv().sub(vec2(0.5, 0.5));

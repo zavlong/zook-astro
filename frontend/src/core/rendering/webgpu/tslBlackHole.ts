@@ -32,7 +32,7 @@ import {
   sin,
   cos,
   acos,
-  atan2,
+  atan,
   dot,
   cross,
   length,
@@ -44,7 +44,8 @@ import {
   positionLocal,
 } from 'three/tsl';
 import type UniformNode from 'three/src/nodes/core/UniformNode.js';
-import { tslFbm2D, tslHash31, type TSLNode } from './tslNoise';
+import type Node from 'three/src/nodes/core/Node.js';
+import { tslFbm2D, tslHash31 } from './tslNoise';
 
 export {
   createTSLBlackHoleRelativisticMaterial,
@@ -52,7 +53,7 @@ export {
   type TSLBlackHoleRelativisticHandle,
 } from './tslBlackHoleRelativistic';
 
-export const sampleLensedStarfield = Fn(([dirIn]: [TSLNode]) => {
+export const sampleLensedStarfield = Fn(([dirIn]: [Node<'vec3'>]) => {
   const dir = normalize(vec3(dirIn));
   const col = vec3(0.0, 0.0, 0.0).toVar();
 
@@ -104,12 +105,12 @@ export interface TSLBlackHoleLensedOptions {
 export interface TSLBlackHoleLensedHandle {
   material: MeshBasicNodeMaterial;
   uniforms: {
-    time: UniformNode<number>;
-    camLocal: UniformNode<THREE.Vector3>;
-    modelRot: UniformNode<THREE.Matrix3>;
-    isSMBH: UniformNode<number>;
-    isAccreting: UniformNode<number>;
-    seed: UniformNode<number>;
+    time: UniformNode<'float'>;
+    camLocal: UniformNode<'vec3'>;
+    modelRot: UniformNode<'mat3'>;
+    isSMBH: UniformNode<'float'>;
+    isAccreting: UniformNode<'float'>;
+    seed: UniformNode<'float'>;
   };
   dispose: () => void;
 }
@@ -228,7 +229,7 @@ export function createTSLBlackHoleLensedMaterial(
               pow(max(float(0.0), float(1.0).sub(u)), 1.65)
             );
 
-            const phi = atan2(hit.z, hit.x);
+            const phi = atan(hit.z, hit.x);
             const keplerOmega = float(2.65).div(pow(max(float(0.55), hr), 1.35));
             const twist = phi
               .sub(uTime.mul(keplerOmega))

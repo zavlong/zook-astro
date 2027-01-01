@@ -12,7 +12,6 @@ import {
   Fn,
   If,
   uniform,
-  materialReference,
   float,
   vec3,
   vec4,
@@ -33,6 +32,7 @@ import {
 } from 'three/tsl';
 import type UniformNode from 'three/src/nodes/core/UniformNode.js';
 import type { SpectralCategory } from '../../../types/astrophysics';
+import { matRef } from './tslCompat';
 import { tslSimplex3D } from './tslNoise';
 import { sampleSphereNoise } from './tslProceduralNoiseTex';
 
@@ -47,13 +47,13 @@ export interface TSLStarMaterialOptions {
 export interface TSLStarMaterialHandle {
   material: MeshBasicNodeMaterial;
   uniforms: {
-    time: UniformNode<number>;
-    coreColor: UniformNode<THREE.Color>;
-    baseColor: UniformNode<THREE.Color>;
-    limbColor: UniformNode<THREE.Color>;
-    spotIntensity: UniformNode<number>;
-    granuleScale: UniformNode<number>;
-    flowSpeed: UniformNode<number>;
+    time: UniformNode<'float'>;
+    coreColor: UniformNode<'color'>;
+    baseColor: UniformNode<'color'>;
+    limbColor: UniformNode<'color'>;
+    spotIntensity: UniformNode<'float'>;
+    granuleScale: UniformNode<'float'>;
+    flowSpeed: UniformNode<'float'>;
   };
   updateTime: (t: number) => void;
   dispose: () => void;
@@ -231,8 +231,8 @@ export function createTSLStarMaterial(options: TSLStarMaterialOptions): TSLStarM
 }
 
 const SHARED_ORRERY_STAR_COLOR_NODE = Fn(() => {
-  const uColor = materialReference('userData.color', 'color');
-  const uTime = materialReference('userData.time', 'float');
+  const uColor = matRef('userData.color', 'color');
+  const uTime = matRef('userData.time', 'float');
   const p = normalize(positionLocal);
   const n1 = sampleSphereNoise(p, float(1.2), uTime.mul(0.035)).r;
   const n2 = sampleSphereNoise(p, float(2.4), uTime.mul(-0.025).add(n1.mul(0.25))).g;
@@ -289,13 +289,13 @@ export interface TSLBrownDwarfOptions {
 }
 
 const SHARED_BROWN_DWARF_COLOR_NODE = Fn(() => {
-  const uColor = materialReference('userData.color', 'color');
-  const uBeltColor = materialReference('userData.beltColor', 'color');
-  const uDeepBeltColor = materialReference('userData.deepBeltColor', 'color');
-  const uCoreColor = materialReference('userData.coreColor', 'color');
-  const uLimbColor = materialReference('userData.limbColor', 'color');
-  const uSeed = materialReference('userData.seed', 'float');
-  const uTime = materialReference('userData.time', 'float');
+  const uColor = matRef('userData.color', 'color');
+  const uBeltColor = matRef('userData.beltColor', 'color');
+  const uDeepBeltColor = matRef('userData.deepBeltColor', 'color');
+  const uCoreColor = matRef('userData.coreColor', 'color');
+  const uLimbColor = matRef('userData.limbColor', 'color');
+  const uSeed = matRef('userData.seed', 'float');
+  const uTime = matRef('userData.time', 'float');
 
   const p = normalize(positionLocal);
   const rotAng = uTime.mul(float(0.14).sub(p.y.mul(p.y).mul(0.05)));
@@ -383,8 +383,8 @@ export function createTSLBrownDwarfMaterial(options: TSLBrownDwarfOptions) {
 }
 
 const SHARED_STAR_CORONA_COLOR_NODE = Fn(() => {
-  const uColor = materialReference('userData.color', 'color');
-  const uIntensity = materialReference('userData.intensity', 'float');
+  const uColor = matRef('userData.color', 'color');
+  const uIntensity = matRef('userData.intensity', 'float');
   const ndv = max(
     float(0.0),
     dot(normalize(normalView).negate(), normalize(positionViewDirection))

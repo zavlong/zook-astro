@@ -4,12 +4,6 @@
  * Clean barrel export for Stage 4B 3D scene cutovers.
  */
 
-// `@types/three@0.174` typo-exports `highPrecisionModelViewMatrix` in `Three.TSL.d.ts`
-// even though runtime `three/tsl` exports `highpModelViewMatrix`.
-declare module 'three/tsl' {
-  export const highpModelViewMatrix: typeof import('three/tsl').highpModelNormalViewMatrix;
-}
-
 export {
   createWebGPURenderer,
   createR3FWebGPUGLFactory,

@@ -38,7 +38,8 @@ import {
   texture,
 } from 'three/tsl';
 import type UniformNode from 'three/src/nodes/core/UniformNode.js';
-import type { TSLNode } from './tslNoise';
+import type Node from 'three/src/nodes/core/Node.js';
+import { mat4Element } from './tslCompat';
 
 export type StarfieldSpriteStyle =
   | 'soft-glow'
@@ -87,9 +88,9 @@ export interface InstancedStarfieldOptions {
 }
 
 export interface InstancedStarfieldUniforms {
-  opacity: UniformNode<number>;
-  pixelRatio: UniformNode<number>;
-  time: UniformNode<number>;
+  opacity: UniformNode<'float'>;
+  pixelRatio: UniformNode<'float'>;
+  time: UniformNode<'float'>;
 }
 
 export interface InstancedStarfieldResult {
@@ -106,18 +107,18 @@ export interface InstancedStarfieldResult {
 }
 
 function buildPixelClampedScaleNode(
-  posNode: TSLNode,
-  sizeNode: TSLNode,
+  posNode: Node<'vec3'>,
+  sizeNode: Node<'float'>,
   distanceScale: number,
   minDistance: number,
   minPixelSize: number,
   maxPixelSize: number
-): TSLNode {
+): Node<'vec2'> {
   return Fn(() => {
     const mvPos = modelViewMatrix.mul(vec4(posNode, 1.0));
     const viewDepth = max(float(0.05), mvPos.z.negate());
     const clampedDist = max(float(minDistance), viewDepth);
-    // In three@0.174.0, `screenSize` is populated via `renderer.getDrawingBufferSize()`
+    // In three@0.188.0, `screenSize` is populated via `renderer.getDrawingBufferSize()`
     // (physical framebuffer pixels = cssSize * pixelRatio). Clamp `desiredPx` directly in
     // physical screen pixels so Retina displays render razor-sharp pinpoints without 4x quad blowup.
     const desiredPx = clamp(
@@ -125,7 +126,7 @@ function buildPixelClampedScaleNode(
       float(minPixelSize),
       float(maxPixelSize)
     );
-    const projY = max(float(0.001), cameraProjectionMatrix.element(1).element(1));
+    const projY = max(float(0.001), mat4Element(cameraProjectionMatrix, 1, 1));
     const screenH = max(float(1.0), screenSize.y);
     const worldSize = desiredPx.mul(viewDepth).mul(2.0).div(projY.mul(screenH));
     return vec2(worldSize, worldSize);
@@ -133,11 +134,11 @@ function buildPixelClampedScaleNode(
 }
 
 function buildSectorSpectralFragment(
-  vColor: TSLNode,
-  vAlpha: TSLNode,
-  vKind: TSLNode,
-  uOpacity: UniformNode<number>
-): TSLNode {
+  vColor: Node<'vec3'>,
+  vAlpha: Node<'float'>,
+  vKind: Node<'float'>,
+  uOpacity: UniformNode<'float'>
+): Node<'vec4'> {
   return Fn(() => {
     const p = uv().sub(vec2(0.5, 0.5));
     const d = length(p);
@@ -234,19 +235,19 @@ export function createInstancedStarfield(
   const sizeAttribute = new THREE.InstancedBufferAttribute(options.sizes, 1);
   const alphaAttribute = new THREE.InstancedBufferAttribute(alphaArray, 1);
 
-  const posNode = instancedBufferAttribute(positionAttribute);
-  const colNode = instancedBufferAttribute(colorAttribute);
-  const sizeNode = instancedBufferAttribute(sizeAttribute);
-  const rawAlphaNode = instancedBufferAttribute(alphaAttribute);
+  const posNode = instancedBufferAttribute<'vec3'>(positionAttribute, 'vec3');
+  const colNode = instancedBufferAttribute<'vec3'>(colorAttribute, 'vec3');
+  const sizeNode = instancedBufferAttribute<'float'>(sizeAttribute, 'float');
+  const rawAlphaNode = instancedBufferAttribute<'float'>(alphaAttribute, 'float');
 
   const uOpacity = uniform(options.opacity ?? 1.0);
   const uPixelRatio = uniform(options.pixelRatio ?? 1.0);
   const uTime = uniform(0.0);
 
-  let effectiveAlpha: TSLNode = rawAlphaNode;
+  let effectiveAlpha: Node<'float'> = rawAlphaNode;
   if (options.phases && (options.twinkleSpeed ?? 0) > 0) {
     const phaseAttr = new THREE.InstancedBufferAttribute(options.phases, 1);
-    const phaseNode = instancedBufferAttribute(phaseAttr);
+    const phaseNode = instancedBufferAttribute<'float'>(phaseAttr, 'float');
     const twinkle = float(0.84).add(
       sin(uTime.mul(options.twinkleSpeed!).add(phaseNode)).mul(0.16)
     );
@@ -270,12 +271,12 @@ export function createInstancedStarfield(
     options.maxPixelSize ?? 28.0
   );
 
-  let colorOutput: TSLNode;
+  let colorOutput: Node<'vec4'>;
 
   if (style === 'sector-spectral') {
     const kindArr = options.kinds ?? new Float32Array(count);
     const kindAttr = new THREE.InstancedBufferAttribute(kindArr, 1);
-    const kindNode = instancedBufferAttribute(kindAttr);
+    const kindNode = instancedBufferAttribute<'float'>(kindAttr, 'float');
     colorOutput = buildSectorSpectralFragment(colNode, effectiveAlpha, kindNode, uOpacity);
   } else if (style === 'diffraction-giant') {
     colorOutput = Fn(() => {

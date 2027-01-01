@@ -10,7 +10,6 @@ import * as THREE from 'three';
 import { MeshBasicNodeMaterial } from 'three/webgpu';
 import {
   Fn,
-  materialReference,
   float,
   vec3,
   vec4,
@@ -23,6 +22,7 @@ import {
   length,
   positionLocal,
 } from 'three/tsl';
+import { matRef } from './tslCompat';
 
 export interface TSLZoneRingOptions {
   colorHex: string;
@@ -52,10 +52,10 @@ export interface TSLZoneRingHandle {
 }
 
 const SHARED_ZONE_LINE_NODE = Fn(() => {
-  const uColor = materialReference('userData.color', 'color');
-  const uInnerR = materialReference('userData.innerRadius', 'float');
-  const uOuterR = materialReference('userData.outerRadius', 'float');
-  const uRimOpacity = materialReference('userData.rimOpacity', 'float');
+  const uColor = matRef('userData.color', 'color');
+  const uInnerR = matRef('userData.innerRadius', 'float');
+  const uOuterR = matRef('userData.outerRadius', 'float');
+  const uRimOpacity = matRef('userData.rimOpacity', 'float');
   const r = length(positionLocal.xy);
   const t = clamp(
     r.sub(uInnerR).div(max(float(0.0001), uOuterR.sub(uInnerR))),
@@ -70,12 +70,12 @@ const SHARED_ZONE_LINE_NODE = Fn(() => {
 })();
 
 const SHARED_ZONE_BAND_NODE = Fn(() => {
-  const uColor = materialReference('userData.color', 'color');
-  const uInnerR = materialReference('userData.innerRadius', 'float');
-  const uOuterR = materialReference('userData.outerRadius', 'float');
-  const uBandOpacity = materialReference('userData.bandOpacity', 'float');
-  const uRimOpacity = materialReference('userData.rimOpacity', 'float');
-  const uRimWidth = materialReference('userData.rimWidth', 'float');
+  const uColor = matRef('userData.color', 'color');
+  const uInnerR = matRef('userData.innerRadius', 'float');
+  const uOuterR = matRef('userData.outerRadius', 'float');
+  const uBandOpacity = matRef('userData.bandOpacity', 'float');
+  const uRimOpacity = matRef('userData.rimOpacity', 'float');
+  const uRimWidth = matRef('userData.rimWidth', 'float');
   const r = length(positionLocal.xy);
   const t = clamp(
     r.sub(uInnerR).div(max(float(0.0001), uOuterR.sub(uInnerR))),
