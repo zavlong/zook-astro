@@ -449,7 +449,7 @@ fn evalShrubVertex(in: ShrubVSIn, instanceIdx: u32, lodTier: u32) -> ShrubVSOut 
   let inst = shrubInstances[instanceIdx];
   var out: ShrubVSOut;
   let splatFloraActive = (u.anchorCell.w & 4096) != 0;
-  if (inst.scaleYawTintAlive.w < 0.5 || (splatFloraActive && lodTier == 0u)) {
+  if (inst.scaleYawTintAlive.w < 0.5 || splatFloraActive) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     out.relPos = vec3<f32>(0.0);
     out.normalLocal = vec3<f32>(0.0, 1.0, 0.0);

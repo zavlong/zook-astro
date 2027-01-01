@@ -286,7 +286,7 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let baseRel = anchorPos + u.tileRelCam.xyz;
   let camDist = length(baseRel);
   let lodScale = max(0.35, se.env.w);
-  let maxDist = 85.0 * lodScale;
+  let maxDist = min(220.0, 220.0 * max(0.55, lodScale));
   if (camDist >= maxDist) { return; }
 
   if (camDist > 14.0) {
@@ -299,12 +299,9 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let capLimit = select(se.counts.x, min(se.counts.x, se.counts.y), se.counts.y > 0u);
   if (capLimit == 0u || atomicLoad(&emittedCount) >= capLimit) { return; }
 
-  let isHeroNear = camDist < 22.0 * lodScale;
-  let isMid = camDist < 48.0 * lodScale;
-  let nearCnt = clamp(192u + (se.counts.x / 32000u), 192u, 456u);
-  let midCnt = clamp(96u + (se.counts.x / 72000u), 96u, 224u);
-  let farCnt = clamp(64u + (se.counts.x / 140000u), 64u, 112u);
-  let splatCount = select(farCnt, select(midCnt, nearCnt, isHeroNear), isMid);
+  let dNorm = max(1.0, camDist / (16.0 * lodScale));
+  let nearMax = clamp(192u + (se.counts.x / 32000u), 192u, 456u);
+  let splatCount = clamp(u32(f32(nearMax) / pow(dNorm, 1.45) + 0.5), 18u, nearMax);
 
   let sliceSize = (splatCount + slices - 1u) / slices;
   let iStart = sliceIdx * sliceSize;
@@ -353,12 +350,12 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let fogDensity = smoothstep(0.005, 0.12, pressureBar) * clamp(atmo * 0.92 + clamp(log2(1.0 + pressureBar) * 0.22, 0.0, 0.55), 0.0, 0.98);
   let expFogT = clamp((1.0 - exp(-camDist * (2.5 / max(u.extra.x, 1200.0)))) * fogDensity, 0.0, 0.96);
   let atmoFogColor = mix(vec3<f32>(0.016, 0.026, 0.058), u.skyHorizon.rgb * 1.12, dayFactor) * (0.30 + 0.70 * dayFactor);
-  let farFade = 1.0 - smoothstep(70.0 * lodScale, maxDist, camDist);
+  let farFade = 1.0 - smoothstep(maxDist * 0.72, maxDist, camDist);
   let transShift = mix(vec3<f32>(1.18, 1.46, 0.44), vec3<f32>(1.28, 1.32, 1.38), alienFac);
 
   let aaFloor = camDist * max(max(se.windMeta.y, 0.0005) * 0.22, 0.00016);
   let sizeMul = clamp(se.env.z, 0.65, 1.60);
-  let distScale = select(1.62, select(1.12, 0.88, isHeroNear), isMid) * sizeMul;
+  let distScale = clamp(0.88 * pow(f32(nearMax) / max(f32(splatCount), 1.0), 0.34), 0.88, 3.2) * sizeMul;
   let shrubDim = max(shrubW, shrubH);
   let leafShape = select(0.26, 0.08, varId == 4u);
 

@@ -213,8 +213,8 @@ export function dispatchGroundSplats(
   const subDiv = args.budget.terrainSubDiv;
   const heroWoodCap = extBudget.heroWoodCap ?? Math.max(16_384, Math.floor(maxSplats * 0.10));
   const shrubSplatCap = extBudget.shrubSplatCap ?? Math.max(24_576, Math.floor(maxSplats * 0.10));
-  const baseNearCap = Math.floor(maxSplats * (fullTerrain ? 0.34 : 0.42));
-  const nearCanopyCap = Math.min(Math.floor(maxSplats * 0.50), Math.max(baseNearCap, heroWoodCap + shrubSplatCap));
+  const baseNearCap = Math.floor(maxSplats * (fullTerrain ? 0.46 : 0.52));
+  const nearCanopyCap = Math.min(Math.floor(maxSplats * 0.56), Math.max(baseNearCap, heroWoodCap + shrubSplatCap));
   const grassBladeBudget = Math.min(1_500_000, extBudget.grassBladeBudget ?? Math.min(262_144, Math.floor((maxSplats * 0.28) / 64) * 64));
   const atmoDustSplats = args.isNoSurface ? 0 : (extBudget.atmoDustSplats ?? Math.min(16_384, Math.max(4_096, Math.floor((maxSplats * 0.015) / 64) * 64)));
   const skyCloudSplats = args.cloudQualityInt > 0 && args.cloudCoverage > 0.02 ? args.budget.groundSkyCloudSplats : 0;
@@ -302,12 +302,12 @@ export function dispatchGroundSplats(
     const shrubWG = Math.ceil(SHRUB_MAX_PER_VARIANT / 64);
     const pEmit = enc.beginComputePass();
     if (floraActive) {
+      pEmit.setPipeline(res.emitLod1CanopyPipeline); pEmit.setBindGroup(0, state.canopyEmitBG);
+      pEmit.dispatchWorkgroups(treeWG, TREE_ARCHETYPE_COUNT, 4);
       pEmit.setPipeline(res.emitHeroTreeWoodPipeline); pEmit.setBindGroup(0, state.canopyEmitBG);
       pEmit.dispatchWorkgroups(treeWG, TREE_ARCHETYPE_COUNT, 1);
       pEmit.setPipeline(res.emitLod0CanopyPipeline); pEmit.setBindGroup(0, state.canopyEmitBG);
       pEmit.dispatchWorkgroups(treeWG, TREE_ARCHETYPE_COUNT, 32);
-      pEmit.setPipeline(res.emitLod1CanopyPipeline); pEmit.setBindGroup(0, state.canopyEmitBG);
-      pEmit.dispatchWorkgroups(treeWG, TREE_ARCHETYPE_COUNT, 1);
       if (state.shrubEmitBG) {
         pEmit.setPipeline(res.emitShrubSplatsPipeline); pEmit.setBindGroup(0, state.shrubEmitBG);
         pEmit.dispatchWorkgroups(shrubWG, SHRUB_VARIANT_COUNT, 4);
