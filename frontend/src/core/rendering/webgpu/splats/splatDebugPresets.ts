@@ -133,14 +133,14 @@ export const PRESET_WORLDS: readonly SplatPresetWorld[] = [
     description: 'Cumulus decks, temperate oak groves, crisp oceans',
     seed: 42891, cloudCoverage: 0.46, eqTempK: 288, pressureBar: 1.0,
     atmoHex: '#60a5fa', floraHex: '#2f6e3c', gravityG: 1.0, oceanPct: 58,
-    coords: { lat: 26.2, lon: 18.4 },
+    coords: { lat: 26.2, lon: 18.42 },
   }),
   makeWorld({
     id: 'ocean', label: 'Ocean',
-    description: 'Sunlit coastal swells, shallow caustics, and coastal maple trees',
-    seed: 55312, cloudCoverage: 0.34, eqTempK: 289, pressureBar: 1.0,
+    description: 'Storm-lit coastal bluff, dramatic swells, surf spray, and coastal maple trees',
+    seed: 55312, cloudCoverage: 0.54, eqTempK: 289, pressureBar: 1.0,
     atmoHex: '#5ca9f5', floraHex: '#2e7d47', gravityG: 1.0, oceanPct: 68,
-    timeOfDayDeg: 28, spawnHint: 'coast', coords: { lat: 22.0, lon: -18.0 },
+    timeOfDayDeg: 18, spawnHint: 'coast', coords: { lat: 22.0, lon: -18.0 },
   }),
   makeWorld({
     id: 'jovian', label: 'Jovian',
@@ -284,11 +284,16 @@ export async function resolvePresetSpawnCoords(
     }
 
     if (
-      isAurora &&
-      Math.abs(pt.lat) >= 32 &&
-      altNorm >= 0.02 &&
-      altNorm <= 0.16 &&
-      s.temperatureK > freezingK + 2
+      (isAurora &&
+        Math.abs(pt.lat) >= 32 &&
+        altNorm >= 0.02 &&
+        altNorm <= 0.16 &&
+        s.temperatureK > freezingK + 2) ||
+      (world.id === 'earth' &&
+        Math.abs(pt.lat) <= 44 &&
+        altNorm >= 0.06 &&
+        altNorm <= 0.24 &&
+        s.temperatureK > minTemp)
     ) {
       auroraCands.push({
         lat: pt.lat,
@@ -351,7 +356,7 @@ export async function resolvePresetSpawnCoords(
 
     if (pairs.length > 0) {
       pairs.sort((a, b) => b.score - a.score);
-      const active = pairs.slice(0, 8);
+      const active = pairs.slice(0, 12);
       let bisectOk = true;
       for (let round = 0; round < 9; round++) {
         const midDirs = active.map((p) => latLonDegToDir3D(0.5 * (p.latLo + p.latHi), p.lon));
@@ -372,43 +377,65 @@ export async function resolvePresetSpawnCoords(
       }
 
       if (bisectOk) {
+        // Advance `latLo` right to the crashing shoreline edge (northernmost dry bluff with ocean 44 m north).
+        const edgeOffsets = [0, 0.002, 0.005, 0.007, 0.009, 0.011, 0.014, 0.017, 0.020, 0.024, 0.028] as const;
         const verifyDirs: Array<readonly [number, number, number]> = [];
         for (const p of active) {
-          verifyDirs.push(
-            latLonDegToDir3D(p.latLo, p.lon),
-            latLonDegToDir3D(Math.min(85, p.latLo + 0.04), p.lon)
-          );
+          for (const off of edgeOffsets) {
+            const lat = Math.min(85, p.latLo + off);
+            verifyDirs.push(
+              latLonDegToDir3D(lat, p.lon),
+              latLonDegToDir3D(Math.min(85, lat + 0.004), p.lon),
+              latLonDegToDir3D(Math.min(85, lat + 0.025), p.lon),
+              latLonDegToDir3D(Math.min(85, lat + 0.072), p.lon)
+            );
+          }
         }
         const verifySamples = await queryPlanetPointsBatchGpu(verifyDirs, params);
         if (isCancelled()) return null;
-        if (verifySamples && verifySamples.length === active.length * 2) {
-          let strictMoisture = -Infinity;
-          let strictCoast: SpawnCoords | null = null;
-          let looseMoisture = -Infinity;
-          let looseCoast: SpawnCoords | null = null;
+        const stride = edgeOffsets.length * 4;
+        if (verifySamples && verifySamples.length === active.length * stride) {
+          let strictBest: { coord: SpawnCoords; score: number } | null = null;
+          let midBest: { coord: SpawnCoords; score: number } | null = null;
+          let looseBest: { coord: SpawnCoords; score: number } | null = null;
           for (let j = 0; j < active.length; j++) {
-            const cur = verifySamples[j * 2];
-            const north440 = verifySamples[j * 2 + 1];
-            if (cur.elevation > seaLevel + 0.0005 && north440.elevation < seaLevel - 0.001) {
-              if (cur.moisture > strictMoisture) {
-                strictMoisture = cur.moisture;
-                strictCoast = { lat: active[j].latLo, lon: active[j].lon };
-              }
-            } else if (cur.elevation > seaLevel && north440.elevation < seaLevel) {
-              if (cur.moisture > looseMoisture) {
-                looseMoisture = cur.moisture;
-                looseCoast = { lat: active[j].latLo, lon: active[j].lon };
+            let candStrict: { lat: number; score: number } | null = null;
+            let candMid: { lat: number; score: number } | null = null;
+            let candLoose: { lat: number; score: number } | null = null;
+            for (let o = 0; o < edgeOffsets.length; o++) {
+              const bi = j * stride + o * 4;
+              const cur = verifySamples[bi], n44 = verifySamples[bi + 1];
+              const n280 = verifySamples[bi + 2], n800 = verifySamples[bi + 3];
+              if (cur.elevation <= seaLevel) break;
+              const lat = Math.min(85, active[j].latLo + edgeOffsets[o]);
+              const bluffScore = (cur.elevation - n280.elevation) * 200 + cur.moisture * 0.5;
+              const isCloseShore =
+                cur.elevation > seaLevel + 0.0010 && cur.elevation < seaLevel + 0.0050 &&
+                n44.elevation < seaLevel - 0.0012 && n280.elevation < seaLevel - 0.0055;
+              if (isCloseShore && n800.elevation < seaLevel - 0.0070) {
+                candStrict = { lat, score: bluffScore };
+              } else if (isCloseShore) {
+                candMid = { lat, score: bluffScore };
+              } else if (cur.elevation > seaLevel + 0.0002 && (n280.elevation < seaLevel || n800.elevation < seaLevel)) {
+                const fb =
+                  (cur.elevation - Math.min(n280.elevation, n800.elevation)) * 200 +
+                  cur.moisture * 0.5 + (n44.elevation < seaLevel ? 1.0 : 0) + (n800.elevation < seaLevel ? 0.5 : 0);
+                candLoose = { lat, score: fb };
               }
             }
+            const lon = active[j].lon;
+            if (candStrict && (!strictBest || candStrict.score > strictBest.score)) strictBest = { coord: { lat: candStrict.lat, lon }, score: candStrict.score };
+            if (candMid && (!midBest || candMid.score > midBest.score)) midBest = { coord: { lat: candMid.lat, lon }, score: candMid.score };
+            if (candLoose && (!looseBest || candLoose.score > looseBest.score)) looseBest = { coord: { lat: candLoose.lat, lon }, score: candLoose.score };
           }
-          chosen = strictCoast ?? looseCoast ?? chosen;
+          chosen = strictBest?.coord ?? midBest?.coord ?? looseBest?.coord ?? chosen;
         }
       }
     }
   }
 
-  // 2) Flat unobstructed boreal valley solver for Aurora preset
-  if (isAurora && auroraCands.length > 0) {
+  // 2) Flat unobstructed northern valley solver for Aurora and Temperate Earth presets
+  if ((isAurora || world.id === 'earth') && auroraCands.length > 0) {
     auroraCands.sort((a, b) => b.score - a.score);
     const topCands = auroraCands.slice(0, 12);
     const probeDirs: Array<readonly [number, number, number]> = [];
@@ -458,8 +485,9 @@ export async function resolvePresetSpawnCoords(
       chosen = strictValley ?? looseValley ?? chosen;
     }
   }
-  if (isAurora && chosen) {
-    chosen = { lat: chosen.lat, lon: chosen.lon + 0.004 };
+  if (chosen) {
+    if (isAurora) chosen = { lat: chosen.lat, lon: chosen.lon + 0.004 };
+    else if (world.id === 'earth') chosen = { lat: chosen.lat, lon: chosen.lon + 0.008 };
   }
 
   return chosen;

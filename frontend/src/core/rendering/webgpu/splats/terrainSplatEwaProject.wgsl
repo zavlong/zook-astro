@@ -150,14 +150,15 @@ fn cs_ewa_project(
   if (abs(ndcX) > 1.35 || abs(ndcY) > 1.35) {
     return;
   }
-  // Reverse-Z infinite-far depth: near -> 1.0, far -> 0.0
-  let ndcZ = clamp(ewaU.projMat[3][2] * invDepth, 0.0, 1.0);
-
   let qxy = unpack2x16float(attr.quatColor.x);
   let qzw = unpack2x16float(attr.quatColor.y);
   let rg = unpack2x16float(attr.quatColor.z);
   let bf = unpack2x16float(attr.quatColor.w);
   let q = vec4<f32>(qxy.x, qxy.y, qzw.x, qzw.y);
+  // Reverse-Z infinite-far depth: near -> 1.0, far -> 0.0 (ground surfels pack negative sortBias in bf.y)
+  let groundSortBias = max(0.0, -bf.y);
+  let depthForZ = select(depth, max(nearM, depth - min(groundSortBias * 0.14, depth * 0.025)), groundSortBias > 0.01);
+  let ndcZ = clamp(ewaU.projMat[3][2] / depthForZ, 0.0, 1.0);
 
   let scales = max(attr.scaleAlpha.xyz, vec3<f32>(1e-4));
   let rotW = quatToMat3(q);
@@ -191,8 +192,8 @@ fn cs_ewa_project(
   let covB = dot(txVec, tyVec);
   let covD = dot(tyVec, tyVec);
 
-  // Low-pass EWA variance floor (0.06 default for crisp leaves & bark) + analytic DOF CoC variance.
-  var blurVar = max(ewaU.dofParams.w, 0.04);
+  // Low-pass EWA variance floor (0.025 min floor for razor-sharp leaves & bark) + analytic DOF CoC variance.
+  var blurVar = max(ewaU.dofParams.w, 0.025);
   if (ewaU.dofParams.x > 0.5) {
     let focusDist = max(ewaU.dofParams.y, 0.5);
     let cocPx = min(ewaU.dofParams.z * abs(depth - focusDist) / max(depth, 0.25), 28.0);
@@ -273,7 +274,7 @@ fn cs_ewa_project(
   );
 
   // 24-bit monotonic log back-to-front depth key: farthest -> 0, nearest -> 0x00ffffffu.
-  let clampedDepth = clamp(depth, 0.0, LOG_DEPTH_MAX_M);
+  let clampedDepth = clamp(depth + groundSortBias, 0.0, LOG_DEPTH_MAX_M);
   let logNorm = clamp(log2(1.0 + clampedDepth * 4.0) * INV_LOG_DEPTH_DENOM, 0.0, 1.0);
   let depth24 = u32(logNorm * 16777215.0 + 0.5);
   sortKeysOut[slot] = 0x00ffffffu - min(depth24, 0x00ffffffu);

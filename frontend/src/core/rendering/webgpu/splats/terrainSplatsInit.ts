@@ -8,6 +8,7 @@
 
 import samplePlanetWgsl from '../planetGen/samplePlanet.wgsl?raw';
 import planetCellNoiseWgsl from '../planetGen/planetCellNoise.wgsl?raw';
+import terrainWindFieldWgsl from './terrainWindField.wgsl?raw';
 import terrainHeroTreeWoodSplatsWgsl from './terrainHeroTreeWoodSplats.wgsl?raw';
 import terrainCanopySurfelsWgsl from './terrainCanopySurfels.wgsl?raw';
 import terrainShrubSplatsWgsl from './terrainShrubSplats.wgsl?raw';
@@ -20,12 +21,15 @@ import terrainSplatRadixSortWgsl from './terrainSplatRadixSort.wgsl?raw';
 import terrainSplatRenderWgsl from './terrainSplatRender.wgsl?raw';
 import { createGroundSplatLayouts, type GroundSplatBindGroupLayouts } from './terrainSplatLayouts';
 import { createCanopyShadowPipelines, type CanopyShadowPipelines } from './terrainCanopyShadow';
+import { bakeTreeArchetypeTemplates } from './gslTreeArchetypeBake';
 import type { SplatSortPipelines } from './terrainSplatSortDriver';
 
 export interface SharedGroundSplatResources {
   layouts: GroundSplatBindGroupLayouts;
   shadowPipes: CanopyShadowPipelines;
   sortPipes: SplatSortPipelines;
+  treeTemplatePosBuf: GPUBuffer;
+  treeTemplateAttrBuf: GPUBuffer;
   emitHeroTreeWoodPipeline: GPUComputePipeline;
   emitLod0CanopyPipeline: GPUComputePipeline;
   emitLod1CanopyPipeline: GPUComputePipeline;
@@ -54,7 +58,7 @@ export function createSharedGroundSplatResources(
 
   const promise = (async (): Promise<SharedGroundSplatResources | null> => {
     try {
-      const prefix = `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n`;
+      const prefix = `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainWindFieldWgsl}\n`;
       const mods: readonly [string, GPUShaderModule][] = [
         ['heroTreeWood', device.createShaderModule({ label: 'terrainHeroTreeWoodMod', code: `${prefix}${terrainHeroTreeWoodSplatsWgsl}` })],
         ['canopySurfels', device.createShaderModule({ label: 'terrainCanopySurfelsMod', code: `${prefix}${terrainCanopySurfelsWgsl}` })],
@@ -146,6 +150,32 @@ export function createSharedGroundSplatResources(
         }),
       ]);
 
+      const tmpl = bakeTreeArchetypeTemplates();
+      const treeTemplatePosBuf = device.createBuffer({
+        label: 'splatTreeTemplatePosBuf',
+        size: tmpl.posMeta.byteLength,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      });
+      device.queue.writeBuffer(
+        treeTemplatePosBuf,
+        0,
+        tmpl.posMeta.buffer,
+        tmpl.posMeta.byteOffset,
+        tmpl.posMeta.byteLength
+      );
+      const treeTemplateAttrBuf = device.createBuffer({
+        label: 'splatTreeTemplateAttrBuf',
+        size: tmpl.attrs.byteLength,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      });
+      device.queue.writeBuffer(
+        treeTemplateAttrBuf,
+        0,
+        tmpl.attrs.buffer,
+        tmpl.attrs.byteOffset,
+        tmpl.attrs.byteLength
+      );
+
       return {
         layouts,
         shadowPipes,
@@ -153,6 +183,8 @@ export function createSharedGroundSplatResources(
           resetEmittedPipeline, prepareProjectPipeline, ewaProjectPipeline, finalizeProjectionPipeline,
           radixHistPipeline, prefixScan512Pipeline, prefixAdd512Pipeline, radixReorderPipeline, splatRenderPipeline,
         },
+        treeTemplatePosBuf,
+        treeTemplateAttrBuf,
         emitHeroTreeWoodPipeline, emitLod0CanopyPipeline, emitLod1CanopyPipeline, emitShrubSplatsPipeline,
         emitTerrainPipeline, emitGrassPipeline, emitAtmoDustPipeline, emitSkyCloudsPipeline,
         emitWaterSplatsPipeline, emitSkyAuroraPipeline,

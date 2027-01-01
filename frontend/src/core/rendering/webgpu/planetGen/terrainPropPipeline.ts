@@ -8,6 +8,7 @@
 
 import samplePlanetWgsl from './samplePlanet.wgsl?raw';
 import planetCellNoiseWgsl from './planetCellNoise.wgsl?raw';
+import terrainWindFieldWgsl from '../splats/terrainWindField.wgsl?raw';
 import terrainLeafAtlasComputeWgsl from './terrainLeafAtlasCompute.wgsl?raw';
 import terrainTreesWgsl from './terrainTrees.wgsl?raw';
 import terrainRocksIceWgsl from './terrainRocksIce.wgsl?raw';
@@ -213,7 +214,7 @@ export async function createSharedPropResources(
     compileShaderOrThrow(
       device,
       'terrainTreesModule',
-      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainTreesWgsl}`
+      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainWindFieldWgsl}\n${terrainCityFieldWgsl}\n${terrainTreesWgsl}`
     ),
     compileShaderOrThrow(
       device,

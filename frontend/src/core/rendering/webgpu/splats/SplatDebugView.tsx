@@ -351,7 +351,8 @@ export const SplatDebugView: React.FC = () => {
             <TerrainViewportCanvas
               planet={world.body} params={params} palette={palette} skyZenithHex="#0b1f4a"
               skyHorizonHex={palette.atmoHex} cloudCoverage={cloudCoverage} initialCoords={selectedCoords}
-              cameraMode={groundCamMode} timeOfDayDeg={timeOfDayDeg} pressureBar={world.body.pressureBar ?? 1.0}
+              cameraMode={groundCamMode} eyeHeightM={world.id === 'ocean' ? 6.5 : 1.7}
+              timeOfDayDeg={timeOfDayDeg} pressureBar={world.body.pressureBar ?? 1.0}
               className="w-full h-full"
             />
           </div>

@@ -1,6 +1,6 @@
 // Zook Astro — Stage 5 GPU-Driven 15-Archetype, 3-Tier Foliage LOD Trees (WGSL)
 //
-// Concatenated after `samplePlanet.wgsl` and `planetCellNoise.wgsl`.
+// Concatenated after `samplePlanet.wgsl`, `planetCellNoise.wgsl`, `terrainWindField.wgsl`, and `terrainCityField.wgsl`.
 // Features:
 //   - Planet-anchored 16 m snapped cell scatter (128×128 = ±1024 m, circular cutoff 1008 m)
 //   - Low-frequency 3D planet-anchored fBm clumping mask for organic groves & clearings
@@ -496,17 +496,40 @@ fn evalTreeVertex(in: TreeVSIn, instanceIdx: u32, lodTier: u32) -> TreeVSOut {
   let sy = sin(yaw);
 
   var lp = vec3<f32>(in.pos.x * treeW, in.pos.y * treeH, in.pos.z * treeW);
+  var localN = in.normal;
   if (lodTier <= 1u) {
-    let shrubDamp = select(1.0, 0.28, biomeF > 3.5);
-    let swayAmp = clamp(u.cameraMeta.y, 0.0, 1.0) * 0.042 * in.partAndAO.x * shrubDamp;
-    let ph = inst.scaleYawTintAlive.z * 12.56637;
-    let gust = sin(u.cameraMeta.w * 1.35 + ph) + 0.38 * cos(u.cameraMeta.w * 2.65 + ph * 1.7);
-    lp.x = lp.x + gust * swayAmp * lp.y;
-    lp.z = lp.z + cos(u.cameraMeta.w * 1.10 + ph * 0.8) * swayAmp * 0.45 * lp.y;
+    let atmoW = clamp(u.cameraMeta.y, 0.0, 1.0);
+    let windStr = clamp(max(0.0, u.flora.w), 0.0, 1.8);
+    let swayD = wfEvalTreeCantileverSway(
+      vec2<f32>(inst.posAndHeight.x, inst.posAndHeight.z),
+      in.pos,
+      treeH,
+      treeW,
+      yaw,
+      inst.scaleYawTintAlive.z,
+      u.cameraMeta.w,
+      atmoW,
+      windStr,
+      u.planet.planetSeed,
+      vec2<f32>(-u.tileRelCam.x, u.tileRelCam.z),
+      vec4<f32>(u.oceanDeep.w, -99.0, -99.0, -99.0),
+      biomeF > 3.5
+    );
+    lp = lp + swayD;
+    let nTilt = in.normal + clamp(vec3<f32>(-swayD.x, 0.0, -swayD.z) / max(treeH * 0.5, 1.0), vec3<f32>(-0.65), vec3<f32>(0.65));
+    let nTiltLen = length(nTilt);
+    localN = select(in.normal, nTilt / max(nTiltLen, 1e-4), nTiltLen > 1e-4);
+    if (!splatCanopyActive && in.partAndAO.x > 0.5) {
+      let flutterAmp = atmoW * (0.014 + windStr * 0.020) * select(1.0, 0.30, biomeF > 3.5);
+      let ph = inst.scaleYawTintAlive.z * 12.56637 + in.pos.x * 9.0 + in.pos.z * 7.0;
+      let hLeaf = max(0.0, lp.y);
+      lp.x = lp.x + sin(u.cameraMeta.w * 3.8 + ph) * flutterAmp * hLeaf * 0.16;
+      lp.z = lp.z + cos(u.cameraMeta.w * 3.1 + ph * 1.3) * flutterAmp * hLeaf * 0.16;
+    }
   }
 
   let rotPos = vec3<f32>(lp.x * cy - lp.z * sy, lp.y, lp.x * sy + lp.z * cy);
-  let rotN = normalize(vec3<f32>(in.normal.x * cy - in.normal.z * sy, in.normal.y, in.normal.x * sy + in.normal.z * cy));
+  let rotN = normalize(vec3<f32>(localN.x * cy - localN.z * sy, localN.y, localN.x * sy + localN.z * cy));
   let relPos = baseRel + rotPos;
 
   out.pos = u.viewProj * vec4<f32>(relPos, 1.0);

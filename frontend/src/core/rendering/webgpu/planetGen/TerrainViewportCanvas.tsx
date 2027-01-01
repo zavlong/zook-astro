@@ -566,7 +566,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       orbitPitch: 0.56,
       orbitDistM: 7500,
       fpYaw: 0.0,
-      fpPitch: -0.05,
+      fpPitch: -0.09,
       fpFovDeg: 52,
       fpDiveDepthM: 0,
       overviewDiveM: 0,
@@ -823,7 +823,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       s.orbitPitch = 0.56;
       s.orbitDistM = 7500;
       s.fpYaw = 0.0;
-      s.fpPitch = -0.05;
+      s.fpPitch = -0.09;
       s.fpFovDeg = 52;
       s.fpDiveDepthM = 0;
       s.overviewDiveM = 0;
@@ -1577,11 +1577,6 @@ export const TerrainViewportCanvas = React.forwardRef<
         const useHybridSplats =
           gfx.volumetricSplats !== 'off' &&
           Boolean(g.splatRes && g.splatState && g.propState);
-        const isFullSplats =
-          useHybridSplats &&
-          gfx.volumetricSplats === 'full' &&
-          !p.palette.isNoSurface &&
-          (p.displayLayer ?? 0) === 0;
         const splatBudget = useHybridSplats ? resolveSplatBudget(gfx, 'webgpu') : null;
         sf[68] = p.resolvedRadiusM * 0.001;
         sf[69] = p.palette.isNoSurface ? 1 : 0;
@@ -1615,6 +1610,9 @@ export const TerrainViewportCanvas = React.forwardRef<
         writeHex4(tf, 80, p.palette.atmoHex);
         writeHex4(tf, 84, p.palette.starColorHex);
         writeHex4(tf, 88, p.skyHorizonHex);
+        tf[75] = gfx.windStrength;
+        tf[91] = p.cloudCoverage;
+        tf[59] = s.gustTimes[0];
         tf[92] = p.cameraMode === 'overview' ? reliefBounds.fogMaxDistOverviewM : reliefBounds.fogMaxDistFpM;
         tf[93] = p.displayLayer ?? 0;
         tf[94] = CLIPMAP_BAKE_STRIDE;
@@ -1976,36 +1974,21 @@ export const TerrainViewportCanvas = React.forwardRef<
           );
         }
 
-        // Draw 12 nested geo-clipmap rings (in Full Splat mode, Rings 0..5 also paint a depth-write-off base floor
-        // back-to-front so 0.00% black void can leak between surfels while every 3DGS surfel renders on top!)
+        // Draw 12 nested geo-clipmap rings with exact Reverse-Z depth write in ALL modes
+        // so distant ocean/terrain rings can never bleed through foreground Ring 0..5 hills.
         if (!(useHybridSplats && p.palette.isNoSurface)) {
           const maxActiveRing =
             isFp && gfx.terrainDetail === 'low' ? CLIPMAP_RING_COUNT - 2 : CLIPMAP_RING_COUNT;
-          const startRing = isFullSplats ? 6 : 1;
           pass.setPipeline(g.res.terrainPipeline);
           pass.setBindGroup(0, g.terrainBG);
-          if (!isFullSplats && visibleRings[0]) {
+          if (visibleRings[0]) {
             pass.setIndexBuffer(g.res.solidIndexBuf, 'uint32');
             pass.drawIndexed(g.res.solidIndexCount, 1, 0, 0, 0);
           }
           pass.setIndexBuffer(g.res.hollowIndexBuf, 'uint32');
-          for (let L = startRing; L < maxActiveRing; L++) {
+          for (let L = 1; L < maxActiveRing; L++) {
             if (visibleRings[L]) {
               pass.drawIndexed(g.res.hollowIndexCount, 1, 0, 0, L);
-            }
-          }
-          if (isFullSplats) {
-            pass.setPipeline(g.res.terrainBaseFloorPipeline);
-            pass.setBindGroup(0, g.terrainBaseFloorBG);
-            pass.setIndexBuffer(g.res.hollowIndexBuf, 'uint32');
-            for (let L = 5; L >= 1; L--) {
-              if (visibleRings[L]) {
-                pass.drawIndexed(g.res.hollowIndexCount, 1, 0, 0, L);
-              }
-            }
-            if (visibleRings[0]) {
-              pass.setIndexBuffer(g.res.solidIndexBuf, 'uint32');
-              pass.drawIndexed(g.res.solidIndexCount, 1, 0, 0, 0);
             }
           }
         }
@@ -2021,19 +2004,19 @@ export const TerrainViewportCanvas = React.forwardRef<
           });
         }
 
-        // Draw translucent 3D liquid water layer over nested clipmap rings (surface indices only — zero skirts)
+        // Draw translucent 3D liquid water layer far-to-near so distant misty rings never overdraw near swells
         if (drawWater) {
           pass.setPipeline(g.res.waterPipeline);
           pass.setBindGroup(0, g.waterBG);
-          if (visibleRings[0]) {
-            pass.setIndexBuffer(g.res.solidIndexBuf, 'uint32');
-            pass.drawIndexed(g.res.solidSurfaceIndexCount, 1, 0, 0, 0);
-          }
           pass.setIndexBuffer(g.res.hollowIndexBuf, 'uint32');
-          for (let L = 1; L < CLIPMAP_RING_COUNT; L++) {
+          for (let L = CLIPMAP_RING_COUNT - 1; L >= 1; L--) {
             if (visibleRings[L]) {
               pass.drawIndexed(g.res.hollowSurfaceIndexCount, 1, 0, 0, L);
             }
+          }
+          if (visibleRings[0]) {
+            pass.setIndexBuffer(g.res.solidIndexBuf, 'uint32');
+            pass.drawIndexed(g.res.solidSurfaceIndexCount, 1, 0, 0, 0);
           }
         }
 

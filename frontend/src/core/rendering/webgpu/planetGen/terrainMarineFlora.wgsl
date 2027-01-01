@@ -165,7 +165,7 @@ fn cs_place_marine_flora(@builtin(global_invocation_id) gid: vec3<u32>) {
   let trueGroundM = hM + curDrop;
 
   // Strictly submerged beneath unfrozen, non-iceberg photic liquid ocean (<160 m), gentle/moderate seabed slope
-  if (trueGroundM >= -1.2) {
+  if (trueGroundM >= -2.0) {
     return;
   }
   let depthM = -trueGroundM;
@@ -226,13 +226,13 @@ fn cs_place_marine_flora(@builtin(global_invocation_id) gid: vec3<u32>) {
   } else if (variant == 1u) {
     scaleM = min(depthM * 0.62, mix(1.6, 4.2, hSel.y));
   } else if (variant == 2u) {
-    scaleM = mix(1.5, 4.2, hSel.y);
+    scaleM = min(depthM * 0.58, mix(1.5, 4.2, hSel.y));
   } else if (variant == 3u) {
-    scaleM = mix(1.6, 4.8, hSel.y);
+    scaleM = min(depthM * 0.58, mix(1.6, 4.8, hSel.y));
   } else if (variant == 4u) {
-    scaleM = mix(2.0, 5.5, hSel.y);
+    scaleM = min(depthM * 0.58, mix(2.0, 5.5, hSel.y));
   } else {
-    scaleM = mix(1.6, 4.6, hSel.y);
+    scaleM = min(depthM * 0.58, mix(1.6, 4.6, hSel.y));
   }
   if (scaleM < 0.8) {
     return;

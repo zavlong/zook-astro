@@ -54,6 +54,7 @@ fn evalGroundMaterials(
   let fade1 = 1.0 - smoothstep(22.0, 420.0, dist);
   let fadeVor = 1.0 - smoothstep(18.0, 180.0, dist);
   let fadeSub = 1.0 - smoothstep(6.0, 78.0, dist);
+  let ripFade = 1.0 - smoothstep(4.0, 26.0, dist);
 
   var accMul = vec3<f32>(0.0);
   var accAdd = vec3<f32>(0.0);
@@ -143,14 +144,14 @@ fn evalGroundMaterials(
     var sMul = vec3<f32>(1.0 + n16 * 0.14 * fade16 + n4 * 0.12 * fade4);
     var sGrad = vec2<f32>(0.0);
     var sSpark: f32 = 0.0;
-    if (fade1 > 0.005) {
+    if (ripFade > 0.005) {
       let warp = n4 * 1.45 + n1 * 0.55;
       let ripPhase = planetWavePhase(c1, vec3<f32>(1.0, 0.0, 1.0)) + warp;
       let rip = sin(ripPhase);
       let ripSlope = cos(ripPhase);
-      let ripTint = mix(0.89, 1.11, rip * 0.5 + 0.5);
-      sMul = sMul * mix(1.0, ripTint, fade1 * 0.72);
-      sGrad = sGrad + vec2<f32>(-ripSlope * 0.58, -ripSlope * 0.58) * fade1;
+      let ripTint = mix(0.92, 1.08, rip * 0.5 + 0.5);
+      sMul = sMul * mix(1.0, ripTint, ripFade * 0.65);
+      sGrad = sGrad + vec2<f32>(-ripSlope * 0.28, -ripSlope * 0.28) * ripFade;
     }
     if (fadeSub > 0.005) {
       let grain = noise3DPlanetCell(subSplitPlanetCell(c1, 8), seed + 23017u);
@@ -263,11 +264,17 @@ fn evalGroundMaterials(
     var bGrad = vec2<f32>(0.0);
     let shallowW = 1.0 - smoothstep(0.02, 0.18, depthNorm);
     if (fade1 > 0.005) {
-      let subRip = sin(planetWavePhase(c1, vec3<f32>(1.0, 0.0, 1.0)) + n4 * 1.1);
-      let ripCol = mix(0.90, 1.10, subRip * 0.5 + 0.5);
       let cobble = noise3DPlanetCell(subSplitPlanetCell(c1, 2), seed + 28019u);
-      bMul = bMul * mix(0.84 + cobble * 0.32, ripCol, shallowW * fade1);
-      bGrad = bGrad + vec2<f32>(cos(planetWavePhase(c1, vec3<f32>(1.0, 0.0, 1.0))) * 0.38 * shallowW, (cobble - 0.5) * 0.45 * (1.0 - shallowW)) * fade1;
+      var subBase = 0.86 + cobble * 0.28;
+      var subGradX = 0.0;
+      if (ripFade > 0.005) {
+        let ripPh = planetWavePhase(c1, vec3<f32>(1.0, 0.0, 1.0)) + n4 * 2.4 + n1 * 0.9;
+        let ripCol = mix(0.95, 1.05, sin(ripPh) * 0.5 + 0.5);
+        subBase = mix(subBase, ripCol, shallowW * ripFade);
+        subGradX = cos(ripPh) * 0.14 * shallowW * ripFade;
+      }
+      bMul = bMul * subBase;
+      bGrad = bGrad + vec2<f32>(subGradX, (cobble - 0.5) * 0.36 * (1.0 - shallowW)) * fade1;
     }
     accMul = accMul + bMul * wSubmerged;
     accGrad = accGrad + bGrad * wSubmerged;

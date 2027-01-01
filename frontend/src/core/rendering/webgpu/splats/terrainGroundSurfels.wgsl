@@ -4,7 +4,7 @@
 // Apache-2.0): exact flat-top super-Gaussian seamless surfels, forward-frustum rocky micro-splats,
 // circular arc-length wind bending, volumetric canopy shadows, and linear HDR radiance.
 //
-// Concatenated after `samplePlanet.wgsl` + `planetCellNoise.wgsl`.
+// Concatenated after `samplePlanet.wgsl` + `planetCellNoise.wgsl` + `terrainWindField.wgsl`.
 // Uses `terrainEmitBGL` (7 storage buffers @2..8 + `canopyShadowTex` @9 + `canopyShadowSampler` @10).
 
 struct TerrainUniforms {
@@ -55,11 +55,11 @@ fn tgQuatMul(a: vec4<f32>, b: vec4<f32>) -> vec4<f32> {
   return vec4<f32>(a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
                    a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z);
 }
-fn tgWriteSplat(slot: u32, pos: vec3<f32>, shapeAmt: f32, scaleV: vec3<f32>, alphaV: f32, qIn: vec4<f32>, rgbIn: vec3<f32>) {
+fn tgWriteSplat(slot: u32, pos: vec3<f32>, shapeAmt: f32, scaleV: vec3<f32>, alphaV: f32, qIn: vec4<f32>, rgbIn: vec3<f32>, flagsF: f32) {
   let q = normalize(qIn); let rgb = clamp(rgbIn, vec3<f32>(0.0), vec3<f32>(16.0));
   splatPosShape[slot] = vec4<f32>(pos, shapeAmt);
   splatAttrs[slot] = SplatAttr(vec4<f32>(max(scaleV, vec3<f32>(0.0005)), clamp(alphaV, 0.0, 1.0)),
-    vec4<u32>(pack2x16float(q.xy), pack2x16float(q.zw), pack2x16float(rgb.rg), pack2x16float(vec2<f32>(rgb.b, 0.0))));
+    vec4<u32>(pack2x16float(q.xy), pack2x16float(q.zw), pack2x16float(rgb.rg), pack2x16float(vec2<f32>(rgb.b, flagsF))));
 }
 fn tgSampleCanopyShadow(eastM: f32, northM: f32, heightAboveGroundM: f32) -> f32 {
   let h = max(0.0, heightAboveGroundM);
@@ -79,7 +79,6 @@ fn tgApplyHdrFog(litIn: vec3<f32>, camDist: f32, dayFactor: f32, atmo: f32) -> v
   let atmoFogColor = mix(vec3<f32>(0.016, 0.026, 0.058), u.skyHorizon.rgb * 1.12, dayFactor) * (0.30 + 0.70 * dayFactor);
   return clamp(mix(max(litIn, vec3<f32>(0.0)), atmoFogColor, expFogT), vec3<f32>(0.0), vec3<f32>(16.0));
 }
-fn tgWindDir() -> vec2<f32> { let ang = tgHash1(u.planet.planetSeed + 4127u) * 6.2831853; return vec2<f32>(cos(ang), sin(ang)); }
 fn tgCloudShadowFactor(eastM: f32, northM: f32, timeSec: f32, windDir: vec2<f32>, cov: f32, camDist: f32) -> f32 {
   if (cov <= 0.04 || camDist >= 2200.0) { return 1.0; }
   let p = vec2<f32>(eastM, northM) - windDir * (timeSec * 14.0);
@@ -87,14 +86,6 @@ fn tgCloudShadowFactor(eastM: f32, northM: f32, timeSec: f32, windDir: vec2<f32>
   let w2 = sin(dot(p, vec2<f32>(0.00791, -0.00563)) + w1 * 0.65 + 4.3); let w3 = sin(dot(p, vec2<f32>(-0.00241, -0.00973)) + w0 * 0.55 + 1.4);
   let cloudShad = mix(1.0, 0.48, clamp(cov, 0.0, 1.0) * smoothstep(0.32, 0.76, 0.5 + 0.24 * w0 + 0.20 * w1 + 0.14 * w2 + 0.10 * w3));
   return mix(cloudShad, 1.0, smoothstep(600.0, 2200.0, camDist));
-}
-fn tgEvalGustFront(posEN: vec2<f32>, camEN: vec2<f32>, windDir: vec2<f32>, timeSec: f32) -> f32 {
-  let alongCam = dot(posEN - camEN, windDir); var imp: f32 = 0.0; let gt = se.gustTimes;
-  for (var k: u32 = 0u; k < 4u; k = k + 1u) {
-    let dt = timeSec - select(select(select(gt.x, gt.y, k == 1u), gt.z, k == 2u), gt.w, k == 3u);
-    if (dt > 0.0 && dt < 12.0) { let dFront = alongCam - (dt * 19.0 - 28.0); imp = imp + exp(-dFront * dFront * 0.0065) * exp(-dt * 0.22) * 1.45; }
-  }
-  return imp;
 }
 fn tgCircularArc(bend: f32, along: f32) -> vec3<f32> {
   if (bend <= 1e-3) { return vec3<f32>(bend * along, 0.5 * bend * along * along, along); }
@@ -150,7 +141,7 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   let altNorm = clamp((elev - seaLevel) / max(0.01, 1.0 - seaLevel), 0.0, 1.0);
   let trueGroundM = s4.w + (eastM * eastM + northM * northM) * (0.5 / max(u.anchorDir.w, 1000.0));
   let submerged = hasSea && trueGroundM < -0.1;
-  if (submerged && u.cameraMeta.x >= 0.0 && trueGroundM < -0.5) { return; }
+  if (submerged && u.cameraMeta.x >= 0.0) { return; }
 
   let N = normalize(n4.xyz);
   let cliffMask = smootherstep(0.14, 0.52, clamp(n4.w, 0.0, 1.0));
@@ -162,8 +153,8 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   let forestMask = smootherstep(0.40, 0.54, moist) * (1.0 - smootherstep(0.36, 0.74, altNorm)) * hasBio * heatBioW;
   let beachMask = select(0.0, (1.0 - smootherstep(0.0, 0.06, altNorm)) * (1.0 - landSnow * 0.7), hasSea && isMolten < 0.5);
   let seaIceM = (1.0 - smootherstep(freezingK - 9.5, freezingK - 5.5, tempK)) * hasFreeze;
-  let inWetZone = hasSea && isMolten < 0.5 && trueGroundM >= -0.05 && trueGroundM < 2.2;
-  let wetShore = select(0.0, (1.0 - smoothstep(0.15, 2.2, trueGroundM)) * (1.0 - seaIceM), inWetZone);
+  let inWetZone = hasSea && isMolten < 0.5 && trueGroundM >= -0.05 && trueGroundM < 1.15;
+  let wetShore = select(0.0, (1.0 - smoothstep(0.08, 1.15, trueGroundM)) * (1.0 - seaIceM), inWetZone);
 
   let forestCol = mix(mix(u.flora.rgb * vec3<f32>(0.54, 0.74, 0.78), u.flora.rgb * 0.88, smootherstep(10.0, 18.0, dT)), u.flora.rgb * vec3<f32>(0.68, 1.04, 0.68), smootherstep(22.0, 30.0, dT));
   let grassCol = mix(u.landLow.rgb * vec3<f32>(0.96, 0.94, 0.64), u.flora.rgb * vec3<f32>(1.04, 1.02, 0.62), 0.58);
@@ -203,11 +194,11 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.34);
   let skyAmbient = mix(vec3<f32>(0.05, 0.07, 0.12), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.38), dayFactor * atmo);
   let canopyShad = tgSampleCanopyShadow(eastM, northM, 0.0);
-  let totalShad = tgCloudShadowFactor(eastM, northM, se.env.y, tgWindDir(), se.env.x, camDist) * canopyShad;
+  let totalShad = tgCloudShadowFactor(eastM, northM, se.env.y, wfWindDir(seed), se.env.x, camDist) * canopyShad;
   let ndl = max(0.0, dot(N, L)) * totalShad;
   let wetGloss = wetShore * (1.0 - swashFoam * 0.85);
-  let spec = pow(max(0.0, dot(N, normalize(L + V))), mix(14.0, 108.0, max(wetGloss, landSnow * 0.40))) * mix(0.09, 0.92, max(wetGloss, landSnow * 0.42)) * ndl * dayFactor;
-  let wetFresnel = pow(1.0 - max(0.0, dot(N, V)), 4.0) * wetGloss * 0.52;
+  let spec = pow(max(0.0, dot(N, normalize(L + V))), mix(14.0, 96.0, max(wetGloss, landSnow * 0.40))) * mix(0.08, 0.72, max(wetGloss, landSnow * 0.42)) * ndl * dayFactor;
+  let wetFresnel = pow(1.0 - max(0.0, dot(N, V)), 4.0) * wetGloss * 0.16;
   let ao = clamp(0.76 + (1.0 - cliffMask) * 0.18 + fineGrain * 0.18, 0.55, 1.04);
   var lit = col * ao * (skyAmbient * (0.24 + 0.22 * max(0.0, N.y)) * (0.62 + 0.38 * canopyShad) + starTint * (ndl * 1.68 + 0.03)) + starTint * spec + skyAmbient * wetFresnel;
   if (lf.x > 0.05) { lit = mix(lit, vec3<f32>(4.2, 1.15, 0.18), clamp(lf.x, 0.0, 1.0)); }
@@ -222,11 +213,11 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   let ang = h.z * 6.2831853; let ca = cos(ang); let sa = sin(ang);
   let q = tgQuatFromBasis(T0 * ca + B0 * sa, N, B0 * ca - T0 * sa);
   let sizeMul = clamp(se.env.z, 0.5, 1.8);
-  let radJitter = 0.90 + h.x * 0.22; let aspect = 0.86 + h.y * 0.28;
-  let radXZ = spacing * 0.94 * radJitter * sizeMul * min(2.25, 1.0 / max(0.38, N.y));
-  let radY = max(0.025, spacing * 0.11 * sizeMul);
-  let back = min(8.0, 1.0 + (radXZ * 2.1 + 0.4) / max(camDist, 0.5));
-  tgWriteSplat(slot, anchorPos + sight * (back - 1.0), 0.46, vec3<f32>(radXZ * aspect, radY, radXZ / sqrt(aspect)) * back, ringEdgeAlpha, q, lit);
+  let radJitter = 0.94 + h.x * 0.16; let aspect = 0.88 + h.y * 0.24;
+  let radXZ = spacing * 1.18 * radJitter * sizeMul * min(2.25, 1.0 / max(0.38, N.y));
+  let radY = max(0.04, spacing * 0.16 * sizeMul);
+  let sortBias = -min(spacing * 2.2 + 0.5, 40.0);
+  tgWriteSplat(slot, anchorPos, 0.08, vec3<f32>(radXZ * aspect, radY, radXZ / sqrt(aspect)), ringEdgeAlpha, q, lit, sortBias);
 }
 
 // ── Layer 2: Forward-Frustum `#storm-meadow` Grass OR Bare-World Micro-Pebbles (2D dispatch up to 12M) ──
@@ -276,7 +267,7 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (keep2 <= 0.001 || hExtra.z > keep2) { return; }
   }
 
-  let maxRingCheck = min(4u, se.treeCfg.w);
+  let maxRingCheck = select(4u, min(4u, se.treeCfg.w), se.treeCfg.w > 0u);
   var foundRing: i32 = -1; var fuv = vec2<f32>(0.0);
   for (var rIdx: u32 = 0u; rIdx < maxRingCheck; rIdx = rIdx + 1u) {
     let rm = ringMeta[rIdx]; let cs = rm.originCellSkirt.z;
@@ -318,7 +309,8 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let dayFactor = smoothstep(-0.14, 0.28, L.y); let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.34);
   let skyAmbient = mix(vec3<f32>(0.045, 0.065, 0.11), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.38), dayFactor * atmo);
-  let windDir = tgWindDir(); let timeSec = se.env.y;
+  let pSeed = u.planet.planetSeed;
+  let windDir = wfWindDir(pSeed); let timeSec = se.env.y;
   let cloudShad = tgCloudShadowFactor(eastM, northM, timeSec, windDir, se.env.x, camDist);
   let aaFloor = camDist * max(max(se.windMeta.y, 0.0006) * 0.24, 0.00018);
   let sizeMul = clamp(se.env.z, 0.6, 1.6);
@@ -361,96 +353,102 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     let pSlot = atomicAdd(&emittedCount, 1u);
     if (pSlot >= grassCap) { return; }
-    tgWriteSplat(pSlot, anchorPos + N * (scRock.y * 0.65), shapeR, scRock, clamp(0.96 * (1.0 - smoothstep(56.0, 78.0, camDist)), 0.0, 1.0), qRock, tgApplyHdrFog(litR, camDist, dayFactor, atmo));
+    tgWriteSplat(pSlot, anchorPos + N * (scRock.y * 0.65), shapeR, scRock, clamp(0.96 * (1.0 - smoothstep(56.0, 78.0, camDist)), 0.0, 1.0), qRock, tgApplyHdrFog(litR, camDist, dayFactor, atmo), 0.0);
     return;
   }
 
-  // ── AAA `#storm-meadow` Volumetric-Shadowed Grass Overhaul ──
+  // ── AAA `#storm-meadow` Vertical-Growth Volumetric-Shadowed Grass Overhaul ──
   if (hExtra.y > clamp(vegW * 1.18, 0.0, 1.0)) { return; }
   let alienFac = clamp(max((u.flora.b - u.flora.g * 0.55) * 1.45, (u.flora.r - u.flora.g * 0.95) * 1.15), 0.0, 1.0);
   let isTundra = dT < 11.0; let isTropical = !isTundra && dT >= 25.0 && moist >= 0.48;
   let isSavanna = !isTundra && !isTropical && dT >= 15.0 && moist < 0.44;
   let isAlienTendril = alienFac > 0.28;
 
-  let patchN = 0.5 + 0.5 * sin(eastM * 0.11 + northM * 0.08) * cos(eastM * 0.07 - northM * 0.13);
-  let dryClump = pow(clamp(0.5 + 0.5 * sin(eastM * 0.19 - northM * 0.14 + 1.3) * cos(eastM * 0.13 + northM * 0.21), 0.0, 1.0), 4.0);
-  let tuftN = 0.5 + 0.5 * sin(eastM * 0.72 + northM * 0.58 + h.z * 3.14);
-  let hMix = clamp(0.18 + patchN * 0.46 + tuftN * 0.18 + h.z * 0.18, 0.0, 1.0);
+  // Multi-octave `fbm3D` organic meadow variation (0.045 m^-1 hollows/knolls + 0.26 m^-1 tussock clumps)
+  let macroRaw = fbm3D(vec3<f32>(eastM * 0.045, trueGroundM * 0.030, northM * 0.045), pSeed + 8111u, 3);
+  let tussockRaw = fbm3D(vec3<f32>(eastM * 0.26, trueGroundM * 0.14, northM * 0.26), pSeed + 8423u, 2);
+  let patchN = smoothstep(0.26, 0.76, macroRaw); let tussockN = smoothstep(0.24, 0.78, tussockRaw);
+  let dryClump = smoothstep(0.56, 0.92, patchN * 0.72 + tussockN * 0.28);
+  let hMix = clamp(tussockN * 0.58 + (1.0 - patchN * 0.42) * 0.16 + h.z * 0.28, 0.0, 1.0);
 
-  var lenMin: f32 = 0.34; var lenMax: f32 = 0.62; var wScale: f32 = 1.0;
-  if (isTundra) { lenMin = 0.18; lenMax = 0.34; wScale = 0.86; }
-  else if (isSavanna) { lenMin = 0.48; lenMax = 0.82; wScale = 1.04; }
-  else if (isTropical) { lenMin = 0.42; lenMax = 0.70; wScale = 1.55; }
-  else if (isAlienTendril) { lenMin = 0.38; lenMax = 0.66; wScale = 0.82; }
-  let bladeLen = mix(lenMin, lenMax, hMix) * mix(0.76, 1.18, vegW) * sizeMul;
-  let baseW = mix(0.0036, 0.0076, hExtra.x) * wScale * clamp(sizeMul, 0.75, 1.45);
+  var lenMin: f32 = 0.22; var lenMax: f32 = 0.88; var wScale: f32 = 1.0;
+  if (isTundra) { lenMin = 0.15; lenMax = 0.38; wScale = 0.86; }
+  else if (isSavanna) { lenMin = 0.34; lenMax = 0.94; wScale = 1.06; }
+  else if (isTropical) { lenMin = 0.30; lenMax = 0.86; wScale = 1.50; }
+  else if (isAlienTendril) { lenMin = 0.26; lenMax = 0.88; wScale = 0.84; }
+  let bladeLen = mix(lenMin, lenMax, hMix) * mix(0.84, 1.12, vegW) * sizeMul;
+  let baseW = mix(0.0038, 0.0082, hExtra.x) * wScale * clamp(sizeMul, 0.75, 1.45);
 
+  // Coupled multi-band `#storm-meadow` wind field (`terrainWindField.wgsl`)
   let windStr = clamp(se.windMeta.x, 0.0, 1.8);
-  let windPerp = vec2<f32>(-windDir.y, windDir.x);
-  let alongW = dot(posEN, windDir); let acrossW = dot(posEN, windPerp);
-  let wave0 = sin(alongW * 0.14 - timeSec * (2.4 + windStr * 1.7) + acrossW * 0.05) * 0.5 + 0.5;
-  let wave1 = sin(alongW * 0.31 - timeSec * (3.9 + windStr * 2.1) + patchN * 4.2) * 0.5 + 0.5;
-  let eddy = cos(acrossW * 0.24 - timeSec * 1.85 + alongW * 0.08) * 0.42;
-  let gustImp = tgEvalGustFront(posEN, camEN, windDir, timeSec);
-  let idleSway = sin(timeSec * (1.7 + h.x * 1.5) + h.y * 6.28318) * select(0.16, 0.34, isAlienTendril);
+  let stormW = wfEvalStormWind2D(posEN, camEN, windDir, timeSec, windStr, se.gustTimes, pSeed);
+  let gustEnv = stormW.z; let windPerp = vec2<f32>(-windDir.y, windDir.x);
+  let idleSway = sin(timeSec * (1.7 + h.x * 1.5) + h.y * 6.28318) * select(0.14, 0.32, isAlienTendril) * min(1.0, windStr * 2.5 + 0.12);
   let flexMul = select(select(1.0, 0.62, isTundra), 1.32, isSavanna || isAlienTendril);
-  let wVec2 = (windDir * (0.28 + windStr * (0.95 + wave0 * 0.95 + wave1 * 0.55) + gustImp + idleSway) + windPerp * (eddy * (0.35 + windStr * 0.65) + (h.z - 0.5) * 0.52)) * flexMul;
+  let wVec2 = (stormW.xy + windDir * idleSway + windPerp * ((h.z - 0.5) * 0.44)) * flexMul;
   var bend3 = vec3<f32>(wVec2.x, 0.0, -wVec2.y);
 
   for (var wi: u32 = 0u; wi < 3u; wi = wi + 1u) {
     let wk = select(select(se.wake0, se.wake1, wi == 1u), se.wake2, wi == 2u);
     if (wk.w > 0.01) {
       let dW = anchorPos - wk.xyz; let dH = vec3<f32>(dW.x, 0.0, dW.z); let rW = length(dH);
-      if (rW > 0.02 && rW < 3.6 && abs(dW.y) < 3.2) { bend3 = bend3 + (dH / rW) * (pow(1.0 - rW / 3.6, 1.8) * wk.w * 3.2); }
+      if (rW > 0.02 && rW < 3.6 && abs(dW.y) < 3.2) { bend3 = bend3 + (dH / rW) * (pow(max(1e-4, 1.0 - rW / 3.6), 1.8) * wk.w * 3.2); }
     }
   }
 
-  let bendTan = bend3 - N * dot(bend3, N); let bendLen = length(bendTan);
-  let yaw = h.x * 6.2831853;
-  let restSide = normalize(T * cos(yaw) + B * sin(yaw));
-  let restQuat = tgQuatFromBasis(N, restSide, normalize(cross(N, restSide)));
+  // Vertical `+Y` grass growth basis orthogonal to `grassUp` (steep hills grow vertically upright!)
+  let grassUp = normalize(vec3<f32>(N.x * 0.12, 1.0, N.z * 0.12));
+  let gT = normalize(cross(vec3<f32>(0.0, 0.0, 1.0), grassUp)); let gB = normalize(cross(grassUp, gT));
+  let bendTan = bend3 - grassUp * dot(bend3, grassUp); let bendLen = length(bendTan);
+  let yaw = h.x * 6.2831853; let restSide = normalize(gT * cos(yaw) + gB * sin(yaw));
+  let restQuat = tgQuatFromBasis(grassUp, restSide, normalize(cross(grassUp, restSide)));
   let bendDir = select(restSide, bendTan / max(1e-5, bendLen), bendLen > 1e-4);
-  let bend = clamp(bendLen * (0.72 + h.y * 0.45), 0.0, 5.2);
-  let bendAxis = normalize(cross(N, bendDir));
+  let bend = clamp(bendLen * (0.76 + h.y * 0.48), 0.0, 5.4);
+  let bendAxis = normalize(cross(grassUp, bendDir));
 
-  let canopyShad = tgSampleCanopyShadow(eastM, northM, 0.25);
-  let totalShad = cloudShad * canopyShad;
+  let canopyShad = tgSampleCanopyShadow(eastM, northM, 0.25); let totalShad = cloudShad * canopyShad;
+  let bladeRng = tgHash1(cellSeed + 7151u);
+  let isStrawBlade = !isTundra && !isAlienTendril && (bladeRng < 0.18 || (dryClump > 0.25 && bladeRng < 0.18 + dryClump * 0.42));
+  let isDeepOlive = !isStrawBlade && !isAlienTendril && bladeRng > 0.88;
 
-  var rootCol = mix(u.flora.rgb * vec3<f32>(0.26, 0.44, 0.22), vec3<f32>(0.08, 0.16, 0.09), 0.48);
-  var midCol = mix(u.flora.rgb * vec3<f32>(0.68, 1.08, 0.46), u.landLow.rgb * vec3<f32>(0.94, 0.98, 0.56), 0.28 + patchN * 0.26);
-  var tipColA = mix(vec3<f32>(0.78, 1.18, 0.34), vec3<f32>(1.28, 1.04, 0.38), dryClump * 0.85 + h.z * 0.15);
+  var rootCol = mix(u.flora.rgb * vec3<f32>(0.22, 0.40, 0.18), vec3<f32>(0.05, 0.13, 0.06), 0.52);
+  var midCol = mix(u.flora.rgb * vec3<f32>(0.58, 1.06, 0.40), u.landLow.rgb * vec3<f32>(0.96, 0.96, 0.52), 0.22 + patchN * 0.34);
+  var tipColA = mix(vec3<f32>(0.76, 1.24, 0.28), vec3<f32>(1.34, 1.08, 0.40), dryClump * 0.82 + h.z * 0.18);
   var tipBioGlow = vec3<f32>(0.0);
 
   if (isTundra) {
-    rootCol = vec3<f32>(0.14, 0.16, 0.15);
-    midCol = mix(u.flora.rgb * vec3<f32>(0.56, 0.66, 0.62), u.landLow.rgb * vec3<f32>(0.78, 0.68, 0.50), 0.44);
-    tipColA = mix(midCol * 1.16, u.ice.rgb * 1.24, clamp(0.45 + (11.0 - dT) * 0.045, 0.28, 0.90));
+    rootCol = vec3<f32>(0.12, 0.14, 0.14);
+    midCol = mix(u.flora.rgb * vec3<f32>(0.54, 0.66, 0.62), u.landLow.rgb * vec3<f32>(0.78, 0.68, 0.50), 0.44);
+    tipColA = mix(midCol * 1.18, u.ice.rgb * 1.26, clamp(0.45 + (11.0 - dT) * 0.045, 0.28, 0.90));
   } else if (isSavanna) {
-    rootCol = vec3<f32>(0.24, 0.20, 0.10);
-    midCol = mix(u.landLow.rgb * vec3<f32>(1.18, 0.96, 0.44), u.flora.rgb * vec3<f32>(1.08, 0.98, 0.42), 0.32 + patchN * 0.25);
-    tipColA = vec3<f32>(1.42, 1.18, 0.52);
+    rootCol = vec3<f32>(0.22, 0.18, 0.09);
+    midCol = mix(u.landLow.rgb * vec3<f32>(1.18, 0.96, 0.42), u.flora.rgb * vec3<f32>(1.08, 0.98, 0.40), 0.30 + patchN * 0.28);
+    tipColA = vec3<f32>(1.44, 1.20, 0.52);
   } else if (isTropical) {
-    rootCol = vec3<f32>(0.05, 0.18, 0.08);
-    midCol = u.flora.rgb * vec3<f32>(0.44, 1.16, 0.48) * (0.82 + patchN * 0.30);
-    tipColA = u.flora.rgb * vec3<f32>(0.78, 1.44, 0.52);
+    rootCol = vec3<f32>(0.04, 0.16, 0.07);
+    midCol = u.flora.rgb * vec3<f32>(0.42, 1.18, 0.46) * (0.80 + (1.0 - patchN) * 0.32);
+    tipColA = u.flora.rgb * vec3<f32>(0.82, 1.46, 0.48);
   } else {
-    midCol = mix(midCol, vec3<f32>(1.08, 0.86, 0.38), dryClump * 0.78);
-    rootCol = mix(rootCol, vec3<f32>(0.24, 0.20, 0.10), dryClump * 0.62);
+    midCol = mix(midCol, vec3<f32>(1.08, 0.86, 0.36), dryClump * 0.72);
+    rootCol = mix(rootCol, vec3<f32>(0.22, 0.18, 0.09), dryClump * 0.62);
   }
+  if (isStrawBlade) { rootCol = vec3<f32>(0.22, 0.17, 0.08); midCol = vec3<f32>(1.06, 0.86, 0.34) * (0.88 + h.z * 0.24); tipColA = vec3<f32>(1.42, 1.20, 0.52); }
+  else if (isDeepOlive) { rootCol = rootCol * 0.62; midCol = midCol * vec3<f32>(0.58, 0.68, 0.44); tipColA = tipColA * vec3<f32>(0.74, 0.86, 0.50); }
   if (isAlienTendril) {
     let xenoTip = mix(vec3<f32>(0.22, 1.38, 1.28), vec3<f32>(1.12, 0.42, 1.38), h.z);
     rootCol = mix(rootCol, vec3<f32>(0.06, 0.12, 0.22), alienFac * 0.75);
     tipColA = mix(tipColA, xenoTip, alienFac * 0.82);
     tipBioGlow = xenoTip * alienFac * (0.85 + (1.0 - dayFactor) * 2.45 + (1.0 - canopyShad) * 0.95);
   }
-  rootCol = rootCol * 0.65; midCol = pow(max(midCol, vec3<f32>(0.001)), vec3<f32>(1.18));
-  let tuftVar = 0.80 + h.z * 0.42; midCol = midCol * tuftVar; tipColA = tipColA * tuftVar;
+  rootCol = rootCol * 0.60; midCol = pow(max(midCol, vec3<f32>(0.001)), vec3<f32>(1.18));
+  let tuftVar = 0.78 + h.z * 0.44; midCol = midCol * tuftVar; tipColA = tipColA * tuftVar;
 
   let ndl = max(0.0, dot(N, L)) * totalShad;
+  let vdL = max(0.0, dot(viewDir, L)); let vdL2 = vdL * vdL; let vdL5 = vdL2 * vdL2 * vdL;
+  let troughCompress = max(smoothstep(0.70, 1.55, gustEnv), smoothstep(1.80, 3.60, bend));
   let farFade = 1.0 - smoothstep(92.0, 118.0, distFromCenter);
   let isFore = tgHash1(cellSeed + 4391u) < (1.0 - smoothstep(20.0, 44.0, camDist));
-  let segCount: u32 = select(1u, 2u, isFore);
-  let seedFade = 1.0 - smoothstep(20.0, 40.0, camDist);
+  let segCount: u32 = select(1u, 2u, isFore); let seedFade = 1.0 - smoothstep(20.0, 40.0, camDist);
   let seedThresh = select(0.026, 0.068, isSavanna) * seedFade;
   let isSeed = isFore && seedFade > 0.02 && vegW > 0.22 && hExtra.x < seedThresh;
   let isFlower = isFore && seedFade > 0.02 && vegW > 0.26 && hExtra.x >= seedThresh && hExtra.x < seedThresh + 0.006 * seedFade;
@@ -459,22 +457,24 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   for (var si: u32 = 0u; si < segCount; si = si + 1u) {
     if (baseSlot + si >= grassCap) { break; }
-    let mid = select(0.52, select(0.24, 0.76, si == 1u), isFore);
-    let shadeMid = select(0.61, mid, isFore);
+    let mid = select(0.52, select(0.24, 0.76, si == 1u), isFore); let shadeMid = select(0.61, mid, isFore);
     let arc = tgCircularArc(bend, mid * bladeLen);
-    let segPos = anchorPos + N * arc.z + bendDir * arc.y;
+    let segPos = anchorPos + grassUp * arc.z + bendDir * arc.y;
     let segQuat = normalize(tgQuatMul(tgQuatAxisAngle(bendAxis, arc.x), restQuat));
     let segLen = select(bladeLen * 0.46, bladeLen * 0.29, isFore);
     let w = max(baseW * select(1.02 * (1.0 + smoothstep(20.0, 112.0, camDist) * 1.48), 1.24 - 0.78 * mid, isFore), aaFloor);
     let above = clamp(select(arc.z * 1.15, arc.z, isFore) / max(0.18, bladeLen), 0.0, 1.0);
-    let rootShade = mix(mix(0.22, 0.36, h.z), 1.12, smoothstep(0.08, 0.90, shadeMid));
+    let troughShade = mix(1.0, 0.54, troughCompress * (1.0 - shadeMid * 0.66));
+    let rootShade = mix(mix(0.08, 0.22, h.z), 1.22, smoothstep(0.06, 0.92, shadeMid)) * troughShade;
     let bladeCol = mix(mix(rootCol, midCol, smoothstep(0.0, 0.52, shadeMid)), tipColA, smoothstep(0.42, 0.98, shadeMid));
-    let backlit = pow(max(0.0, dot(viewDir, L)), 5.0) * smoothstep(0.18, 0.52, above) * select(0.95, 1.15, isTropical || isSavanna) * dayFactor * totalShad;
-    let sheen = sin(arc.x) * sin(arc.x) * shadeMid * (1.0 - smoothstep(0.95, 1.44, arc.x) * 0.55) * select(0.30, 0.45, isTropical) * (0.28 + 0.72 * dayFactor) * totalShad;
-    let coolShade = skyAmbient * vec3<f32>(0.76, 0.88, 1.12) * (0.26 + 0.32 * shadeMid) * (0.48 + 0.52 * canopyShad);
-    let lit = min(bladeCol * rootShade * (coolShade + starTint * (ndl * 1.56 + 0.10 * totalShad)) + tipColA * starTint * vec3<f32>(1.18, 1.24, 0.48) * backlit +
-              mix(skyAmbient, starTint, 0.60) * sheen + tipBioGlow * smoothstep(0.42, 0.82, shadeMid), vec3<f32>(2.4));
-    tgWriteSplat(baseSlot + si, segPos, 0.14, vec3<f32>(segLen, w, w * 0.44), clamp(0.95 * farFade, 0.0, 1.0), segQuat, tgApplyHdrFog(lit, camDist, dayFactor, atmo));
+    let backlit = vdL5 * smoothstep(0.16, 0.54, above) * mix(1.0, 1.24, smoothstep(0.45, 1.25, gustEnv)) * select(1.45, 1.65, isTropical || isSavanna) * dayFactor * totalShad;
+    let sinA = sin(arc.x); let sheenK = mix(0.32, 0.55, max(troughCompress, select(0.0, 0.45, isTropical)));
+    let sheen = (sinA * sinA) * shadeMid * sheenK * (0.28 + 0.72 * dayFactor) * totalShad;
+    let sheenCol = mix(mix(skyAmbient, starTint, 0.62), vec3<f32>(1.42, 1.28, 0.88) * starTint, 0.36 + 0.52 * troughCompress);
+    let coolShade = skyAmbient * vec3<f32>(0.76, 0.88, 1.12) * (0.24 + 0.32 * shadeMid) * (0.46 + 0.54 * canopyShad);
+    let lit = min(bladeCol * rootShade * (coolShade + starTint * (ndl * 1.56 + 0.10 * totalShad)) + tipColA * starTint * vec3<f32>(1.22, 1.26, 0.48) * backlit +
+              sheenCol * sheen + tipBioGlow * smoothstep(0.42, 0.82, shadeMid), vec3<f32>(3.4));
+    tgWriteSplat(baseSlot + si, segPos, 0.14, vec3<f32>(segLen, w, w * 0.44), clamp(0.95 * farFade, 0.0, 1.0), segQuat, tgApplyHdrFog(lit, camDist, dayFactor, atmo), 0.0);
   }
 
   if ((isSeed || isFlower) && baseSlot + segCount < grassCap) {
@@ -490,6 +490,6 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
       emitGlow = mix(0.24, 2.45, max(alienFac, (1.0 - dayFactor) * 0.85));
     }
     let tipLit = tgApplyHdrFog(tipAlb * (skyAmbient * 0.36 + starTint * (ndl * 1.64 + 0.16 * totalShad)) + tipAlb * emitGlow, camDist, dayFactor, atmo);
-    tgWriteSplat(baseSlot + segCount, anchorPos + N * arc.z + bendDir * arc.y, 0.08, tipScale, clamp(0.96 * farFade * seedFade, 0.0, 1.0), tipQuat, tipLit);
+    tgWriteSplat(baseSlot + segCount, anchorPos + grassUp * arc.z + bendDir * arc.y, 0.08, tipScale, clamp(0.96 * farFade * seedFade, 0.0, 1.0), tipQuat, tipLit, 0.0);
   }
 }

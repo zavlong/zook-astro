@@ -1,11 +1,8 @@
-// Zook Astro — Stage 5 Translucent 3D Dispersive Liquid Ocean & Exotic Solvent Shader (WGSL)
-//
+// Zook Astro — Stage 5 Translucent 3D Dispersive Storm Ocean & Exotic Solvent Shader (WGSL)
 // Portions adapted from Gaussian-Splat-Lite (`storm-meadow/sea.js`, `waves.js`,
-// `water-simulation/water.js`, Apache-2.0): gravity-capillary dispersive wave packets,
-// 10-step crest-to-trough parallax raymarch, backlit crest translucency, anisotropic
-// wind-sheared breaking whitecaps, elongated solar glitter path, and drifting dual-layer
-// Worley seabed caustics. Concatenated after `samplePlanet.wgsl`, `planetCellNoise.wgsl`,
-// and `terrainCityField.wgsl`.
+// `water-simulation/water.js`, Apache-2.0): dispersive storm swells, drifting cloud
+// shadows, 10-step parallax raymarch, backlit emerald crests, glitter & Worley caustics.
+// Concatenated after `samplePlanet.wgsl`, `planetCellNoise.wgsl`, `terrainCityField.wgsl`.
 
 struct TerrainUniforms {
   viewProj: mat4x4<f32>, planet: PlanetParams, anchorDir: vec4<f32>, east: vec4<f32>, north: vec4<f32>,
@@ -42,8 +39,7 @@ fn twHash2i(ix: i32, iz: i32, seed: u32) -> vec2<f32> {
   return vec2<f32>(f32(h0 & 0x00ffffffu), f32(pcgMixU32(h0 ^ 0x85ebca6bu) & 0x00ffffffu)) * (1.0 / 16777216.0);
 }
 fn twWorley2D(p: vec2<f32>, seed: u32) -> f32 {
-  let cell = floor(p); let frac = p - cell; let bx = i32(cell.x); let bz = i32(cell.y);
-  var minD: f32 = 8.0;
+  let cell = floor(p); let frac = p - cell; let bx = i32(cell.x); let bz = i32(cell.y); var minD: f32 = 8.0;
   for (var dz: i32 = -1; dz <= 1; dz = dz + 1) {
     for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
       let d = vec2<f32>(f32(dx), f32(dz)) + twHash2i(bx + dx, bz + dz, seed) * 0.72 + vec2<f32>(0.14) - frac;
@@ -51,6 +47,15 @@ fn twWorley2D(p: vec2<f32>, seed: u32) -> f32 {
     }
   }
   return sqrt(minD);
+}
+fn twCloudShadow(hitEN: vec2<f32>, tSec: f32, wind2: vec2<f32>, cloudCov: f32, seed: u32) -> f32 {
+  if (cloudCov < 0.02) { return 1.0; }
+  let side2 = vec2<f32>(-wind2.y, wind2.x); let drift = hitEN - wind2 * (tSec * 16.0);
+  let pBand = vec2<f32>(dot(drift, side2) * 0.0021, dot(drift, wind2) * 0.0044);
+  let cov = noise3D(vec3<f32>(pBand.x, pBand.y, tSec * 0.012), seed + 27409u) * 0.68
+    + noise3D(vec3<f32>(pBand.x * 2.3 + 4.1, pBand.y * 2.1 - 2.7, tSec * 0.021), seed + 27917u) * 0.32;
+  let thresh = 1.0 - clamp(cloudCov, 0.0, 1.0) * 0.88;
+  return mix(1.0, mix(0.22, 1.0, 1.0 - smoothstep(thresh - 0.16, thresh + 0.16, cov)), smoothstep(0.02, 0.25, cloudCov));
 }
 // Dual-layer drifting Worley/Voronoi seabed caustics (`water.js` `bedLight()`).
 fn twBedCaustics(xz: vec2<f32>, slopeEN: vec2<f32>, depthM: f32, lively: f32, tSec: f32, seed: u32) -> f32 {
@@ -204,14 +209,15 @@ fn vs_water(@builtin(vertex_index) vid: u32, @builtin(instance_index) ringIdx: u
   }
   bestSubW = bestSubW * (1.0 - bestSpClrW * 0.92);
   let deckLiftT = max(smoothstep(0.14, 0.24, max(bestCoreW, bestSubW)), smoothstep(0.32, 0.55, max(bestSpW, bestOpW)));
-  let depthDamp = clamp(max(0.0, waterDepthM) / 7.5, 0.0, 1.0);
+  let depthDamp = smoothstep(0.0, 2.8, max(0.0, waterDepthM));
   let wind2 = twWindDir(u.planet.planetSeed);
   let side2 = vec2<f32>(-wind2.y, wind2.x);
   let wPos = vec2<f32>(dot(xz, side2), dot(xz, wind2));
   let gEff = clamp(u.planet.gravity, 0.12, 4.0) * 9.81;
   let sigmaRho = select(select(7.3e-5, 4.2e-5, isAmmonia), 2.8e-5, isMethane);
-  let ampScale = select(select(select(0.55, 0.46, isAmmonia), 0.28, isMethane), 0.18, isMolten > 0.5);
-  let waveDisp = twEvalSwellHeight(wPos, u.cameraMeta.w * select(1.0, 0.22, isMolten > 0.5), gEff, sigmaRho, ampScale, false)
+  let windStr = clamp(u.flora.w, 0.2, 2.0);
+  let ampScale = select(select(select(1.58, 1.24, isAmmonia), 0.68, isMethane), 0.22, isMolten > 0.5) * (0.76 + windStr * 0.36);
+  let waveDisp = twEvalSwellHeight(wPos, u.cameraMeta.w * select(1.0, 0.22, isMolten > 0.5), gEff, sigmaRho, ampScale, cellSize < 8.0)
     * depthDamp * (1.0 - seaIceMask) * (1.0 - deckLiftT) * (1.0 - smoothstep(12.0, 64.0, cellSize));
 
   let shoreLift = smoothstep(2.0, -1.0, waterDepthM) * 0.06 * step(-3.0, waterDepthM);
@@ -250,7 +256,8 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
   let pressureBar = max(0.0, u.cameraMeta.z);
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.32);
-  let skyReflectCol = mix(vec3<f32>(0.03, 0.05, 0.10), mix(u.atmo.rgb * vec3<f32>(0.42, 0.68, 1.08), u.skyHorizon.rgb * 0.72, 0.24), dayFactor * max(0.25, atmo));
+  let windStr = clamp(u.flora.w, 0.2, 2.0); let cloudCov = clamp(u.skyHorizon.w, 0.0, 1.0);
+  let skyReflectCol = mix(vec3<f32>(0.018, 0.032, 0.072), mix(u.atmo.rgb * vec3<f32>(0.22, 0.42, 0.78), u.skyHorizon.rgb * 0.44, 0.18), dayFactor * max(0.25, atmo));
 
   let isUnderwater = u.flags.y > 0.5 && u.planet.seaLevel > 0.001 && u.cameraMeta.x < 0.0;
   let dH = -max(0.0, min(u.east.w, 22000.0)) / (8400.0 / max(0.2, u.planet.gravity));
@@ -336,19 +343,16 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   }
 
   // Gravity-capillary dispersive wave synthesis + 10-step crest-to-trough parallax raymarch (`sea.js` L56-70)
-  let waterHigh = ((u.anchorCell.w >> 8) & 1) != 0;
-  let tSec = u.cameraMeta.w;
+  let waterHigh = ((u.anchorCell.w >> 8) & 1) != 0; let tSec = u.cameraMeta.w;
   let gEff = clamp(u.planet.gravity, 0.12, 4.0) * 9.81;
   let sigmaRho = select(select(7.3e-5, 4.2e-5, isAmmonia), 2.8e-5, isMethane);
-  let ampScale = select(select(1.0, 0.85, isAmmonia), 0.52, isMethane);
+  let ampScale = select(select(1.58, 1.24, isAmmonia), 0.68, isMethane) * (0.76 + windStr * 0.36);
   let wind2 = twWindDir(seed); let side2 = vec2<f32>(-wind2.y, wind2.x);
   let flatWind = vec2<f32>(dot(in.patchXZ, side2), dot(in.patchXZ, wind2));
-  let depthDamp = clamp(depthM / 7.5, 0.0, 1.0) * (1.0 - seaIceMask);
-
+  let depthDamp = smoothstep(0.0, 2.8, depthM) * (1.0 - seaIceMask);
   let swellFade = select(0.0, 1.0 - smootherstep(2400.0, 28000.0, dist), waterHigh);
   let rippleFade = select(0.0, 1.0 - smootherstep(180.0, 2400.0, dist), waterHigh);
   let parallaxFade = select(0.0, 1.0 - smootherstep(380.0, 2600.0, dist), waterHigh);
-
   var hitWind = flatWind; var surfaceH: f32 = 0.0;
   if (parallaxFade > 0.01 && !isUnderwater && depthDamp > 0.04 && ray.y < -0.002) {
     let rayEN = vec2<f32>(ray.x, -ray.z);
@@ -370,9 +374,8 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   }
 
   let wf = twEvalFullWaves(hitWind, tSec, gEff, sigmaRho, ampScale, dist, swellFade * depthDamp, rippleFade * (0.30 + 0.70 * depthDamp));
-  let hitEN = side2 * hitWind.x + wind2 * hitWind.y;
-  let hitLp = u.east.xyz * hitEN.x + u.north.xyz * hitEN.y;
-
+  let hitEN = side2 * hitWind.x + wind2 * hitWind.y; let hitLp = u.east.xyz * hitEN.x + u.north.xyz * hitEN.y;
+  let cloudSun = twCloudShadow(hitEN, tSec, wind2, cloudCov, seed);
   // Anisotropic wind-sheared streak breakup (eliminates regular reflection grid)
   let windDrift = tSec * (2.6 + sqrt(gEff * 0.14));
   let streakN = noise3DPlanetCell(splitPlanetCell(aCell, aFrac, u.east.xyz * (hitWind.x * 1.36) + u.north.xyz * (hitWind.y * 0.40 - windDrift * 0.96), 2u), seed + 16703u);
@@ -418,42 +421,39 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
     return vec4<f32>(underCol, clamp(mix(0.92, 0.42, snell * (1.0 - seaIceMask)) * smoothstep(0.0, 1.5, depthM), 0.0, 0.98));
   }
 
-  // Solvent-adaptive body + translucent backlit wave-crest subsurface glow
-  let deepCol = select(select(u.oceanDeep.rgb * vec3<f32>(0.38, 0.64, 1.08), mix(u.oceanDeep.rgb, vec3<f32>(0.05, 0.14, 0.34), 0.45), isAmmonia),
-    mix(u.oceanDeep.rgb, vec3<f32>(0.09, 0.05, 0.02), 0.48), isMethane);
-  let shallowCol = select(select(u.oceanShallow.rgb * 1.08, mix(u.oceanShallow.rgb, vec3<f32>(0.12, 0.44, 0.62), 0.45), isAmmonia),
-    mix(u.oceanShallow.rgb, vec3<f32>(0.34, 0.19, 0.06), 0.45), isMethane);
-  let trans = exp(-depthM * select(0.075, 0.12, isMethane));
-  var bodyCol = mix(deepCol, shallowCol, exp(-depthM * 0.05));
+  // Storm-sea marine-indigo troughs + backlit emerald-cyan wave crests (`#storm-meadow/sea.js`)
+  let deepCol = select(select(u.oceanDeep.rgb * vec3<f32>(0.08, 0.22, 0.52), mix(u.oceanDeep.rgb, vec3<f32>(0.03, 0.09, 0.24), 0.55), isAmmonia),
+    mix(u.oceanDeep.rgb, vec3<f32>(0.06, 0.03, 0.015), 0.55), isMethane);
+  let shallowCol = select(select(u.oceanShallow.rgb * vec3<f32>(0.16, 0.78, 0.76), mix(u.oceanShallow.rgb, vec3<f32>(0.08, 0.36, 0.52), 0.50), isAmmonia),
+    mix(u.oceanShallow.rgb, vec3<f32>(0.26, 0.14, 0.045), 0.50), isMethane);
+  let trans = exp(-depthM * select(0.11, 0.16, isMethane));
+  var bodyCol = mix(deepCol, shallowCol, exp(-depthM * 0.075));
   if (bloomMask > 0.005) { bodyCol = mix(bodyCol, mix(u.oceanShallow.rgb * vec3<f32>(0.55, 1.15, 0.72), u.flora.rgb, 0.58), bloomMask * 0.62); }
 
-  let sssTint = select(select(mix(u.oceanShallow.rgb * vec3<f32>(0.35, 1.24, 0.96), vec3<f32>(0.08, 0.58, 0.48), 0.55),
-    vec3<f32>(0.12, 0.46, 0.76), isAmmonia), vec3<f32>(0.52, 0.24, 0.05), isMethane);
-  let thin = smoothstep(-0.4, 1.0, wf.waveH + wf.crest) * depthDamp;
-  let backLit = pow(max(0.0, dot(V, -L)), 2.6) * 0.72 + 0.28;
-  bodyCol = mix(bodyCol, sssTint, thin * (0.42 + 0.44 * backLit) * (1.0 - matMask * 0.85));
+  let sssTint = select(select(vec3<f32>(0.03, 0.72, 0.58), vec3<f32>(0.10, 0.48, 0.80), isAmmonia), vec3<f32>(0.52, 0.24, 0.05), isMethane);
+  let thin = smoothstep(-0.18, 0.82, wf.waveH * 0.78 + wf.crest * 1.18 + length(gradW) * 0.28) * depthDamp;
+  let backLit = pow(max(0.0, dot(V, -L)), 2.8) * 0.86 + 0.14;
+  bodyCol = mix(bodyCol, sssTint, clamp(thin * (0.38 + 0.62 * backLit) * (0.20 + 0.80 * cloudSun), 0.0, 0.90) * (1.0 - matMask * 0.85));
 
   let ndl = max(0.0, dot(waveN, L));
-  let ambient = mix(vec3<f32>(0.08, 0.09, 0.13), skyReflectCol, 0.55);
-  var waterLit = bodyCol * (ambient * 0.42 + starTint * (ndl * 0.94 + thin * backLit * 0.42 * dayFactor));
+  let ambient = mix(vec3<f32>(0.04, 0.06, 0.10), skyReflectCol * mix(0.28, 0.92, cloudSun), 0.52);
+  var waterLit = bodyCol * (ambient * 0.46 + starTint * (ndl * 1.08 * cloudSun + thin * backLit * 0.82 * dayFactor * cloudSun));
 
   // Dual-layer drifting Worley seabed caustics refracted onto shallow beds (`depthM < 12 m`)
   if (waterHigh && depthM < 12.0 && dist < 260.0 && seaIceMask < 0.95 && matMask < 0.95) {
     let cW = smoothstep(0.06, 0.75, depthM) * (1.0 - smoothstep(4.5, 12.0, depthM)) * (1.0 - smoothstep(85.0, 260.0, dist))
-      * exp(-depthM * 0.16) * dayFactor * (1.0 - seaIceMask) * (1.0 - matMask);
+      * exp(-depthM * 0.16) * dayFactor * cloudSun * (1.0 - seaIceMask) * (1.0 - matMask);
     let cVal = twBedCaustics(hitEN, gradEN, depthM, clamp(0.42 + length(gradEN) * 1.45, 0.28, 1.15), tSec, seed);
     let cTint = select(select(vec3<f32>(0.58, 1.04, 0.96), vec3<f32>(0.48, 0.88, 1.12), isAmmonia), vec3<f32>(0.92, 0.62, 0.24), isMethane);
     waterLit = waterLit + cTint * starTint * (cVal * cW * select(0.55, 0.26, isMethane));
   }
 
-  // Schlick Fresnel sky reflection + elongated solar glitter path (`sea.js` L129-139)
-  let ndv = max(0.0, dot(waveN, V));
-  let f0 = select(0.02, 0.048, isMethane);
+  // Sharp Schlick Fresnel (cloud-shadowed cobalt sky) + blazing sunlit solar glitter ribbon
+  let ndv = max(0.0, dot(waveN, V)); let f0 = select(0.02, 0.048, isMethane);
   let fresnel = f0 + (1.0 - f0) * pow(1.0 - ndv, 5.0);
-  waterLit = mix(waterLit, skyReflectCol * 1.10, clamp(fresnel * 0.54 * (1.0 - matMask * 0.72), 0.0, 0.58));
+  waterLit = mix(waterLit, skyReflectCol * mix(0.24, 0.96, cloudSun), clamp(fresnel * 0.46 * (1.0 - matMask * 0.72), 0.0, 0.48));
 
-  let reflected = reflect(ray, waveN);
-  let sunHorizLen = length(L.xz);
+  let reflected = reflect(ray, waveN); let sunHorizLen = length(L.xz);
   let sunward = select(vec2<f32>(1.0, 0.0), L.xz / max(sunHorizLen, 1e-4), sunHorizLen > 1e-4);
   let aligned = dot(reflected.xz, sunward);
   let opening = exp(-abs(aligned - sunHorizLen) * 10.0) * smoothstep(-0.05, 0.08, aligned);
@@ -461,34 +461,35 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let dEl = (reflected.y - clamp(L.y, 0.08, 0.92)) / 0.185;
   let glitterPath = opening * (exp(-(dLat * dLat + dEl * dEl)) * 0.96 + 0.34) * (smoothstep(-0.15, 0.075, reflected.y) * 0.68 + 0.32);
   let ndh = max(0.0, dot(waveN, normalize(L + V)));
-  let specMicro = pow(ndh, select(210.0, 290.0, isMethane)) * 1.45 + pow(ndh, 30.0) * 0.22;
+  let specMicro = pow(ndh, select(190.0, 270.0, isMethane)) * 1.95 + pow(ndh, 28.0) * 0.28;
   let glitterTint = select(starTint, starTint * vec3<f32>(1.18, 0.86, 0.44), isMethane);
-  waterLit = waterLit + glitterTint * ((glitterPath * 0.92 + specMicro) * dayFactor * (1.0 - seaIceMask) * (1.0 - matMask * 0.88));
+  let glitterSun = smoothstep(0.24, 0.82, cloudSun);
+  waterLit = waterLit + glitterTint * ((glitterPath * 1.85 + specMicro * 1.65) * dayFactor * glitterSun * (1.0 - seaIceMask) * (1.0 - matMask * 0.88));
 
   if (matMask > 0.005) {
     let matBase = mix(u.flora.rgb * 0.85, u.flora.rgb * vec3<f32>(1.15, 1.10, 0.65), matDetail);
-    waterLit = mix(waterLit, matBase * (ambient * 0.48 + starTint * max(0.18, ndl) * 0.96), matMask * 0.92);
+    waterLit = mix(waterLit, matBase * (ambient * 0.48 + starTint * max(0.18, ndl * cloudSun) * 0.96), matMask * 0.92);
   }
 
-  // Anisotropic wind-sheared breaking whitecaps (`sea.js` L141-149) + rhythmic shoreline swash foam
+  // Anisotropic wind-sheared breaking whitecap lace (`foamAmt <= 0.72`) + shoreline swash
   let foamFade = 1.0 - smootherstep(1500.0, 4800.0, dist);
   let foamPhase = planetWavePhase(splitPlanetCell(aCell, aFrac, hitLp, 6u), vec3<f32>(1.0, 0.0, 1.0));
-  let shoreFoam = (1.0 - smoothstep(0.10, 0.85, depthM)) * smoothstep(0.0, 0.10, depthM) * (0.62 + 0.38 * sin(depthM * 3.6 - tSec * 2.15 + foamPhase));
-  let breaking = wf.crest - gradW.y * 0.16 + (wf.groupMod - 0.5) * 0.34;
-  let froth = smoothstep(0.26, 0.72, streakN * 0.62 + eddyN * 0.38);
-  let whitecap = (smoothstep(0.42, 0.78, breaking + (streakN - 0.5) * 0.42) * (0.30 + 0.70 * froth)
-    + smoothstep(0.40, 0.74, breaking + wf.swellGradY * 0.85) * froth * 0.28) * depthDamp * select(1.0, 0.36, isMethane);
-  let foamAmt = clamp(max(shoreFoam * 0.68, whitecap * 0.65) * foamFade * (1.0 - seaIceMask) * (1.0 - matMask * 0.8), 0.0, 0.65);
-  let foamCol = select(select(mix(u.ice.rgb, vec3<f32>(0.96, 0.99, 1.0), 0.70), vec3<f32>(0.76, 0.90, 0.98), isAmmonia),
-    vec3<f32>(0.70, 0.52, 0.30), isMethane) * (ambient * 0.52 + starTint * (0.35 + 0.85 * ndl));
+  let shoreFoam = (1.0 - smoothstep(0.10, 0.90, depthM)) * smoothstep(0.0, 0.10, depthM) * (0.62 + 0.38 * sin(depthM * 3.6 - tSec * 2.15 + foamPhase));
+  let breaking = wf.crest - gradW.y * 0.18 + (wf.groupMod - 0.5) * 0.36;
+  let froth = smoothstep(0.24, 0.70, streakN * 0.62 + eddyN * 0.38);
+  let whitecap = (smoothstep(0.32, 0.68, breaking + (streakN - 0.5) * 0.44) * (0.34 + 0.66 * froth)
+    + smoothstep(0.30, 0.64, breaking + wf.swellGradY * 0.85) * froth * 0.34) * depthDamp * select(1.0, 0.36, isMethane);
+  let foamAmt = clamp(max(shoreFoam * 0.78, whitecap * (0.68 + windStr * 0.16)) * foamFade * (1.0 - seaIceMask) * (1.0 - matMask * 0.8), 0.0, 0.76);
+  let foamCol = select(select(mix(u.ice.rgb, vec3<f32>(0.97, 0.99, 1.0), 0.72), vec3<f32>(0.76, 0.90, 0.98), isAmmonia),
+    vec3<f32>(0.70, 0.52, 0.30), isMethane) * (ambient * 0.52 + starTint * (0.20 + 0.95 * ndl * cloudSun));
   waterLit = mix(waterLit, foamCol, foamAmt);
 
   let seaIceCol = mix(mix(u.oceanShallow.rgb, u.ice.rgb, 0.58), u.ice.rgb, smootherstep(0.42, 1.0, seaIceMask));
   var outCol = mix(waterLit, seaIceCol * (ambient * 0.45 + starTint * max(0.0, L.y) * 1.15), smootherstep(0.05, 0.65, seaIceMask));
-
-  let shoreFeather = smoothstep(0.0, 2.0, depthM);
-  var outAlpha = mix(max(clamp(1.0 - trans * 0.84, 0.18, 0.985), fresnel * 0.78), 1.0, smootherstep(0.25, 0.80, seaIceMask)) * shoreFeather;
-  outAlpha = max(max(outAlpha, matMask * 0.92 * shoreFeather), foamAmt * 0.72);
+  let shoreFeather = smoothstep(0.0, 0.85, depthM);
+  var outAlpha = mix(max(clamp(1.0 - trans * 0.88, 0.34, 0.985), fresnel * 0.78), 1.0, smootherstep(0.25, 0.80, seaIceMask)) * shoreFeather;
+  outAlpha = max(max(outAlpha, matMask * 0.92 * shoreFeather), foamAmt * 0.76);
   outCol = outCol / (vec3<f32>(0.88) + outCol * 0.28);
   return vec4<f32>(mix(mix(outCol, atmoFogColor, fogBlend), horizonFallback, edgeFade), clamp(outAlpha, 0.0, 1.0));
 }
+

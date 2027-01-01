@@ -5,7 +5,7 @@
 // root-collar moss & pale lichen flecks hugging the solid Reverse-Z wooden skeleton (`< 38m`),
 // sinuous Level-2/3 terminal twigs (5-12 mm) + bud flecks + tropical vines, linear HDR matching `terrainTrees.wgsl`.
 //
-// Concatenated after `samplePlanet.wgsl` + `planetCellNoise.wgsl`. Uses `canopyEmitBGL`.
+// Concatenated after `samplePlanet.wgsl` + `planetCellNoise.wgsl` + `terrainWindField.wgsl`. Uses `canopyEmitBGL`.
 
 struct TerrainUniforms {
   viewProj: mat4x4<f32>, planet: PlanetParams, anchorDir: vec4<f32>, east: vec4<f32>, north: vec4<f32>,
@@ -39,8 +39,8 @@ const HW_GRAIN: f32 = 1.45;
 @group(0) @binding(8) var canopyShadowSampler: sampler;
 
 struct HwTreeCtx {
-  anchorPos: vec3<f32>, treeW: f32, treeH: f32, cy: f32, sy: f32,
-  gustX: f32, gustZ: f32, swayScale: f32, aaFloor: f32, sizeMul: f32,
+  anchorPos: vec3<f32>, treePosEN: vec2<f32>, treeW: f32, treeH: f32, yaw: f32, cy: f32, sy: f32,
+  tint: f32, biome: u32, aaFloor: f32, sizeMul: f32,
   barkCol: vec3<f32>, mossCol: vec3<f32>, lichenCol: vec3<f32>, twigCol: vec3<f32>, budCol: vec3<f32>,
   L: vec3<f32>, skyAmbient: vec3<f32>, starTint: vec3<f32>, atmoFogColor: vec3<f32>,
   expFogT: f32, endSlot: u32, seed: u32,
@@ -89,26 +89,24 @@ fn hwSampleCanopyShadow(eastM: f32, northM: f32, heightAboveGroundM: f32) -> f32
   return mix(1.0, clamp(bandVal, 0.0, 1.0), inEdge);
 }
 
-fn hwEvalGustWave(posEN: vec2<f32>, timeSec: f32) -> f32 {
-  let ang = hwHash1(u.planet.planetSeed + 4127u) * 6.2831853;
-  let wDir = vec2<f32>(cos(ang), sin(ang));
-  let alongCam = dot(posEN - vec2<f32>(-u.tileRelCam.x, u.tileRelCam.z), wDir);
-  var imp: f32 = 0.0;
-  let gt = se.gustTimes;
-  for (var k: u32 = 0u; k < 4u; k = k + 1u) {
-    let dt = timeSec - select(select(select(gt.x, gt.y, k == 1u), gt.z, k == 2u), gt.w, k == 3u);
-    if (dt > 0.0 && dt < 12.0) {
-      let dFront = alongCam - (dt * 19.0 - 28.0);
-      imp = imp + exp(-dFront * dFront * 0.0065) * exp(-dt * 0.22) * 1.35;
-    }
-  }
-  return imp;
-}
-
 fn hwUnitToWorld(ctx: HwTreeCtx, uPos: vec3<f32>) -> vec3<f32> {
   let lp = vec3<f32>(uPos.x * ctx.treeW, uPos.y * ctx.treeH, uPos.z * ctx.treeW);
-  let hSway = max(0.0, lp.y);
-  return ctx.anchorPos + hwRotY(lp + vec3<f32>(ctx.gustX * ctx.swayScale * hSway, 0.0, ctx.gustZ * ctx.swayScale * hSway), ctx.cy, ctx.sy);
+  let swayD = wfEvalTreeCantileverSway(
+    ctx.treePosEN,
+    uPos,
+    ctx.treeH,
+    ctx.treeW,
+    ctx.yaw,
+    ctx.tint,
+    se.env.y,
+    clamp(u.cameraMeta.y, 0.0, 1.0),
+    clamp(se.windMeta.x, 0.0, 1.8),
+    u.planet.planetSeed,
+    vec2<f32>(-u.tileRelCam.x, u.tileRelCam.z),
+    se.gustTimes,
+    ctx.biome == 4u
+  );
+  return ctx.anchorPos + hwRotY(lp + swayD, ctx.cy, ctx.sy);
 }
 
 fn hwQuadBez(p0: vec3<f32>, p1: vec3<f32>, p2: vec3<f32>, t: f32) -> vec3<f32> {
@@ -286,8 +284,6 @@ fn cs_emit_hero_tree_wood_splats(@builtin(global_invocation_id) gid: vec3<u32>) 
 
   let yaw = inst.scaleYawTintAlive.y; let tint = inst.scaleYawTintAlive.z;
   let timeSec = se.env.y; let windStr = clamp(se.windMeta.x, 0.0, 1.8);
-  let gustImp = hwEvalGustWave(vec2<f32>(inst.posAndHeight.x, inst.posAndHeight.z), timeSec);
-  let swayScale = clamp(u.cameraMeta.y, 0.0, 1.0) * (0.025 + windStr * 0.032 + gustImp * 0.045) * select(1.0, 0.25, biome == 4u);
   let swayPh = tint * 12.56637;
 
   let alienFac = clamp(max((u.flora.b - u.flora.g * 0.55) * 1.45, (u.flora.r - u.flora.g * 0.95) * 1.15), 0.0, 1.0);
@@ -338,10 +334,10 @@ fn cs_emit_hero_tree_wood_splats(@builtin(global_invocation_id) gid: vec3<u32>) 
   let expFogT = clamp((1.0 - exp(-camDist * (2.5 / max(u.extra.x, 1200.0)))) * fogDensity, 0.0, 0.96);
 
   var ctx: HwTreeCtx;
-  ctx.anchorPos = anchorPos; ctx.treeW = treeW; ctx.treeH = treeH; ctx.cy = cos(yaw); ctx.sy = sin(yaw);
-  ctx.gustX = sin(timeSec * (1.35 + windStr * 0.65) + swayPh) + 0.38 * cos(timeSec * 2.65 + swayPh * 1.7);
-  ctx.gustZ = cos(timeSec * (1.10 + windStr * 0.55) + swayPh * 0.8) * 0.45;
-  ctx.swayScale = swayScale; ctx.aaFloor = camDist * max(max(se.windMeta.y, 0.0006) * 0.24, 0.0002);
+  ctx.anchorPos = anchorPos; ctx.treePosEN = vec2<f32>(inst.posAndHeight.x, inst.posAndHeight.z);
+  ctx.treeW = treeW; ctx.treeH = treeH; ctx.yaw = yaw; ctx.cy = cos(yaw); ctx.sy = sin(yaw);
+  ctx.tint = tint; ctx.biome = biome;
+  ctx.aaFloor = camDist * max(max(se.windMeta.y, 0.0006) * 0.24, 0.0002);
   ctx.sizeMul = clamp(se.env.z, 0.65, 1.65); ctx.barkCol = barkCol; ctx.mossCol = mossCol; ctx.lichenCol = lichenCol;
   ctx.twigCol = twigCol; ctx.budCol = budCol; ctx.L = L;
   ctx.skyAmbient = mix(vec3<f32>(0.05, 0.07, 0.12), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.38), dayFactor * atmo);

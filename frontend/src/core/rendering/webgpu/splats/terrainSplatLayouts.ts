@@ -11,7 +11,7 @@ export interface GroundSplatBindGroupLayouts {
   terrainEmitBGL: GPUBindGroupLayout;
   /** Alias for `terrainEmitBGL` used by `terrainAtmoDustAndClouds.wgsl`. */
   atmoEmitBGL: GPUBindGroupLayout;
-  /** LOD0/LOD1 branch-tip tree canopy emitters (5 storage buffers, bindings 2..6). */
+  /** LOD0/LOD1 branch-tip tree canopy & wood emitters (7 storage buffers, bindings 2..6, 9, 10). */
   canopyEmitBGL: GPUBindGroupLayout;
   /** Reset, prepare-project, and finalize-projection passes (5 storage buffers, bindings 1..5). */
   ewaResetFinalizeBGL: GPUBindGroupLayout;
@@ -61,6 +61,8 @@ export function createGroundSplatLayouts(device: GPUDevice): GroundSplatBindGrou
       { binding: 6, visibility: C, buffer: { type: 'storage' } },
       { binding: 7, visibility: C, texture: { sampleType: 'float' } },
       { binding: 8, visibility: C, sampler: { type: 'filtering' } },
+      { binding: 9, visibility: C, buffer: { type: 'read-only-storage' } },
+      { binding: 10, visibility: C, buffer: { type: 'read-only-storage' } },
     ],
   });
 
