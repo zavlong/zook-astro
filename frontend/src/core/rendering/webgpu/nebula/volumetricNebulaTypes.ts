@@ -39,19 +39,20 @@ export const STAGE_ID_MAP: Readonly<Record<VolumetricNebulaStage, number>> = {
   fine: 2,
 };
 
-export const MATTER_DIM: readonly [number, number, number] = [160, 128, 128];
-export const OCC_DIM: readonly [number, number, number] = [40, 32, 32];
-export const LIGHT_DIM: readonly [number, number, number] = [96, 80, 80];
+export const MATTER_DIM: readonly [number, number, number] = [224, 144, 144];
+export const OCC_DIM: readonly [number, number, number] = [56, 36, 36];
+export const CORE_DIM: readonly [number, number, number] = [160, 96, 96];
+export const LIGHT_DIM: readonly [number, number, number] = [128, 80, 80];
 
 export function resolveStepBudget(quality: VolumetricNebulaQuality, settled: boolean): number {
   switch (quality) {
     case 'balanced':
-      return settled ? 128 : 72;
+      return settled ? 220 : 120;
     case 'ultra':
-      return settled ? 240 : 128;
+      return settled ? 480 : 260;
     case 'quality':
     default:
-      return settled ? 184 : 96;
+      return settled ? 340 : 180;
   }
 }
 
@@ -133,7 +134,7 @@ export const VOLUMETRIC_NEBULA_PRESETS: readonly VolumetricNebulaPresetSpec[] = 
     label: 'Chrysalis (Bipolar)',
     shortLabel: 'Chrysalis',
     subtitle: 'Pinched hourglass shock walls, gnarled dark equatorial waist & violet wings',
-    cameraPos: [18, 22, 186],
+    cameraPos: [22, 26, 224],
     innerColorHex: '#63e2ff',
     outerColorHex: '#a864e8',
     accentColorHex: '#f5b84c',

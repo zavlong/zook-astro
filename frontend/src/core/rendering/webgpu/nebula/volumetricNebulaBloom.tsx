@@ -22,9 +22,9 @@ export interface VolumetricNebulaBloomProps {
 export const VolumetricNebulaBloom: React.FC<VolumetricNebulaBloomProps> = ({
   enabled,
   isWebGpu,
-  strength = 0.20,
-  radius = 0.34,
-  threshold = 0.88,
+  strength = 0.12,
+  radius = 0.36,
+  threshold = 0.85,
 }) => {
   const { gl, scene, camera } = useThree();
   const pipelineRef = useRef<RenderPipeline | null>(null);

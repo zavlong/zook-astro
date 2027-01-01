@@ -6,6 +6,7 @@ import {
   STAGE_ID_MAP,
   VOLUMETRIC_NEBULA_PRESETS,
   WEBB_PALETTES,
+  buildFilamentStreamsData,
   buildTileableNebulaNoiseData,
   decodeRecipeHash,
   encodeRecipeHash,
@@ -48,12 +49,27 @@ describe('volumetricNebula engine config & noise', () => {
   });
 
   it('scales step budgets monotonically from orbit to settled across quality tiers', () => {
-    expect(resolveStepBudget('balanced', false)).toBe(72);
-    expect(resolveStepBudget('balanced', true)).toBe(128);
-    expect(resolveStepBudget('quality', false)).toBe(96);
-    expect(resolveStepBudget('quality', true)).toBe(184);
-    expect(resolveStepBudget('ultra', false)).toBe(128);
-    expect(resolveStepBudget('ultra', true)).toBe(240);
+    expect(resolveStepBudget('balanced', false)).toBe(120);
+    expect(resolveStepBudget('balanced', true)).toBe(220);
+    expect(resolveStepBudget('quality', false)).toBe(180);
+    expect(resolveStepBudget('quality', true)).toBe(340);
+    expect(resolveStepBudget('ultra', false)).toBe(260);
+    expect(resolveStepBudget('ultra', true)).toBe(480);
+  });
+
+  it('builds deterministic 2D branching filament charts with variance across all channels', () => {
+    const a = buildFilamentStreamsData(128, 64, 42);
+    const b = buildFilamentStreamsData(128, 64, 42);
+    expect(a.length).toBe(128 * 64 * 4);
+    expect(Array.from(a)).toEqual(Array.from(b));
+
+    for (let ch = 0; ch < 4; ch++) {
+      let maxV = 0;
+      for (let i = ch; i < a.length; i += 4) {
+        if (a[i] > maxV) maxV = a[i];
+      }
+      expect(maxV).toBeGreaterThan(80);
+    }
   });
 
   it('maps graphics detail tiers to nebula quality tiers', () => {

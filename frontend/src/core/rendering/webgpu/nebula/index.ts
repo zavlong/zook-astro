@@ -27,6 +27,11 @@ export {
   getSharedNebulaNoiseTexture,
 } from './volumetricNebulaNoise';
 export {
+  buildFilamentStreamsData,
+  getCachedStreamsTexture,
+  refillStreamsTexture,
+} from './volumetricNebulaStreams';
+export {
   VolumetricNebulaController,
   type VolumetricNebulaControllerOptions,
 } from './volumetricNebulaController';
