@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Compass, Sparkles, Volume2, VolumeX } from 'lucide-react';
+import { ArrowRight, Compass, Layers, Sparkles, Volume2, VolumeX } from 'lucide-react';
 import type { ActiveAppMode } from '../../types/astrophysics';
 import { Button, TelemetryStat } from '../ui';
 import { shellCommands } from '../shell/shellEvents';
@@ -49,6 +49,14 @@ export const ShowcaseHome: React.FC<Props> = ({ onSelectApp }) => {
         <div className="mx-auto w-full max-w-[1400px] min-h-full flex flex-col px-8 lg:px-12 pt-[var(--zk-commandbar-h)]">
           {/* Top bar controls */}
           <div className="flex items-center justify-end gap-4 pt-5">
+            <a
+              href="?splatDebug=1"
+              title="Open the 3D Gaussian Splatting sandbox"
+              className="zk-hud-pill uppercase cursor-pointer hover:text-accent hover:border-accent/45 transition-colors [&_svg]:size-3.5"
+            >
+              <Layers aria-hidden />
+              Splatbox
+            </a>
             <button
               type="button"
               aria-pressed={soundOn}
