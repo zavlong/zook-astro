@@ -755,7 +755,7 @@ export function GameSystemOrrery3D({
         >
           <Lock className="size-3 text-accent shrink-0" />
           <span className="whitespace-nowrap">
-            {(bodyByKey.get(synodicFrame.bodyKey)?.name ?? synodicFrame.planetLabel)}–Sun Frame
+            {(bodyByKey.get(synodicFrame.bodyKey)?.name ?? synodicFrame.planetLabel)}–{synodicFrame.primaryLabel ?? 'Sun'} Frame
           </span>
           <span className="px-1.5 py-0.5 rounded-sm bg-fill-2 text-[9px] uppercase tracking-wider text-ink-3">
             {synodicFrame.mode === 'locked' ? 'LOCKED' : 'AUTO'}

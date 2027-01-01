@@ -19,11 +19,13 @@ export interface SynodicAnchorInfo {
   axisPlanetKey: string;
   starKey: string;
   planetLabel: string;
+  primaryLabel?: string;
   mode: SynodicFrameMode;
 }
 
 export interface SynodicFrameStatus {
   planetLabel: string;
+  primaryLabel?: string;
   mode: SynodicFrameMode;
   bodyKey: string;
 }
@@ -117,9 +119,11 @@ export function applySynodicCameraStep(
 }
 
 /**
- * Resolves the explicit comoving Sun–Planet synodic anchor for a locked entity.
- * Moons and stations use their host planet's Sun–Planet axis to avoid lunar-orbit wobble.
- * Stars return null so they translate cleanly without artificial rotation.
+ * Resolves the explicit comoving synodic anchor for a locked entity:
+ * - Planets & planet-orbiting stations use the **Planet → Sun** axis.
+ * - Moons & moon-orbiting stations use the **Moon → Host Planet** axis so
+ *   both the moon and its host planet stay stationary relative to each other.
+ * - Stars return null so they translate cleanly without artificial rotation.
  */
 export function resolveTrackedSynodicAnchor(
   trackedTarget: SelectedMapEntity | null,
@@ -147,29 +151,43 @@ export function resolveTrackedSynodicAnchor(
       axisPlanetKey,
       starKey,
       planetLabel: planet.label,
+      primaryLabel: 'Sun',
       mode: 'locked',
     };
   }
 
   if (trackedTarget.kind === 'moon') {
+    const moonKey = `m:${trackedTarget.zoneIdx}:${trackedTarget.bodyIdx}:${trackedTarget.moonIdx}`;
+    const moonLabel = planet.moons?.[trackedTarget.moonIdx]?.moon?.name ?? planet.label;
     return {
-      bodyKey: `m:${trackedTarget.zoneIdx}:${trackedTarget.bodyIdx}:${trackedTarget.moonIdx}`,
-      axisPlanetKey,
-      starKey,
-      planetLabel: planet.label,
+      bodyKey: moonKey,
+      axisPlanetKey: moonKey,
+      starKey: axisPlanetKey,
+      planetLabel: moonLabel,
+      primaryLabel: planet.label,
       mode: 'locked',
     };
   }
 
   if (trackedTarget.kind === 'station') {
+    if (trackedTarget.moonIdx !== undefined) {
+      const moonKey = `m:${trackedTarget.zoneIdx}:${trackedTarget.bodyIdx}:${trackedTarget.moonIdx}`;
+      const moonLabel = planet.moons?.[trackedTarget.moonIdx]?.moon?.name ?? planet.label;
+      return {
+        bodyKey: `stm:${trackedTarget.zoneIdx}:${trackedTarget.bodyIdx}:${trackedTarget.moonIdx}`,
+        axisPlanetKey: moonKey,
+        starKey: axisPlanetKey,
+        planetLabel: moonLabel,
+        primaryLabel: planet.label,
+        mode: 'locked',
+      };
+    }
     return {
-      bodyKey:
-        trackedTarget.moonIdx !== undefined
-          ? `stm:${trackedTarget.zoneIdx}:${trackedTarget.bodyIdx}:${trackedTarget.moonIdx}`
-          : `st:${trackedTarget.zoneIdx}:${trackedTarget.bodyIdx}`,
+      bodyKey: `st:${trackedTarget.zoneIdx}:${trackedTarget.bodyIdx}`,
       axisPlanetKey,
       starKey,
       planetLabel: planet.label,
+      primaryLabel: 'Sun',
       mode: 'locked',
     };
   }
@@ -239,6 +257,7 @@ export function resolveProximitySynodicAnchor(
             axisPlanetKey: pKey,
             starKey,
             planetLabel: p.label,
+            primaryLabel: 'Sun',
             mode: 'proximity',
           };
         }

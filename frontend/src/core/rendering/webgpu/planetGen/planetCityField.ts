@@ -44,6 +44,10 @@ export const CITY_FLAG_FLOATING = 1; // 1 << 0
 export const CITY_FLAG_DOMED = 2; // 1 << 1
 export const CITY_FLAG_SPACEPORT = 4; // 1 << 2
 export const CITY_FLAG_OCEANPORT = 8; // 1 << 3
+export const CITY_FLAG_PAINT_AGRI = 16; // 1 << 4
+export const CITY_FLAG_PAINT_SOLAR = 32; // 1 << 5
+export const CITY_FLAG_PAINT_MINE = 64; // 1 << 6
+export const CITY_FLAG_PAINT_SUBURB = 128; // 1 << 7
 
 export const DOWNTOWN_BIOME_COLOR = '#e09f3e';
 export const SUBURBS_BIOME_COLOR = '#7d8ca3';
@@ -107,6 +111,8 @@ export interface CityPoint {
   spaceportName?: string;
   /** Estimated urban headcount assigned via Zipf distribution. */
   population?: number;
+  /** Optional direct-edit biome paint zone (`agri` | `solar` | `mine` | `suburb`). */
+  paintZone?: 'agri' | 'solar' | 'mine' | 'suburb';
 }
 
 export type ColonyCitySite = CityPoint;
@@ -532,7 +538,11 @@ export function packCityPointsStorage(
         (s.isFloating ? CITY_FLAG_FLOATING : 0) |
         (s.isDomed ? CITY_FLAG_DOMED : 0) |
         (hasSp ? CITY_FLAG_SPACEPORT : 0) |
-        (hasOp ? CITY_FLAG_OCEANPORT : 0);
+        (hasOp ? CITY_FLAG_OCEANPORT : 0) |
+        (s.paintZone === 'agri' ? CITY_FLAG_PAINT_AGRI : 0) |
+        (s.paintZone === 'solar' ? CITY_FLAG_PAINT_SOLAR : 0) |
+        (s.paintZone === 'mine' ? CITY_FLAG_PAINT_MINE : 0) |
+        (s.paintZone === 'suburb' ? CITY_FLAG_PAINT_SUBURB : 0);
       target[base + 0] = s.dir[0];
       target[base + 1] = s.dir[1];
       target[base + 2] = s.dir[2];

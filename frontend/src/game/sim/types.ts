@@ -113,6 +113,62 @@ export interface ActiveConstruction<T extends string> {
   totalMonths: number;
 }
 
+export interface PendingTileClaim {
+  factionId: string;
+  fleetId: string;
+  arrivalDay: number;
+  etaDays: number;
+  isDeorbiting?: boolean;
+  buildingShipQueueId?: string;
+}
+
+export interface ColonyMission {
+  targetBodyId: string;
+  targetCellId: string;
+  targetLocalDir: [number, number, number];
+  arrivalDay: number;
+  deorbitDaysRemaining?: number;
+  holdingOrbit?: boolean;
+  blockedCellName?: string;
+}
+
+export type SurfacePinKind =
+  | 'dome_core'
+  | 'spaceport'
+  | 'mining_rig'
+  | 'downtown_seed'
+  | 'suburbs_brush'
+  | 'agriculture_brush'
+  | 'solar_brush';
+
+export interface SurfacePin {
+  id: string;
+  cellId: string;
+  factionId: string;
+  kind: SurfacePinKind;
+  localDir: [number, number, number];
+  lat: number;
+  lon: number;
+  radiusRad: number;
+  isManual: boolean;
+  locked: boolean;
+  deltaMW: number;
+  deltaPopCap: number;
+  deltaUpkeep: number;
+  label?: string;
+}
+
+export type SurfaceRoadKind = 'highway' | 'arterial' | 'corridor';
+
+export interface SurfaceRoadStroke {
+  id: string;
+  cellId: string;
+  factionId: string;
+  points: [number, number, number][];
+  roadType: SurfaceRoadKind;
+  widthM: number;
+}
+
 export interface VoronoiCell {
   id: string;
   siteIndex: number;
@@ -161,6 +217,12 @@ export interface VoronoiCell {
   };
   /** Local tile natural resource deposit abundances (3–5+ deposits per tile). */
   resourceDeposits?: Partial<Record<DepositResourceKey, number>>;
+  /** Active physical colonization claim awaiting Colony Ship arrival/de-orbit. */
+  pendingClaim?: PendingTileClaim | null;
+  /** Unified manual & auto-placed surface pins (hubs & soft zone brushes). */
+  surfacePins?: SurfacePin[];
+  /** Manually drawn road polylines connecting cities, domes, ports & rural zones. */
+  surfaceRoads?: SurfaceRoadStroke[];
   bonusResource: GameResourceKey | null;
   bonusMultiplier: number;
   ownerFactionId: string | null;
@@ -278,6 +340,8 @@ export interface FleetUnit {
   transitStartMonth?: number;
   /** Estimated total trip duration in months at leg departure. */
   transitTotalMonths?: number;
+  /** Active physical colonization mission or holding-orbit wait state. */
+  colonizeMission?: ColonyMission | null;
 }
 
 export interface ShipConstructionOrder {
@@ -291,6 +355,8 @@ export interface ShipConstructionOrder {
   /** Daily-tick precision remaining / total build days (30.4375 days/month). */
   daysRemaining?: number;
   totalDays?: number;
+  /** Auto-dispatch target when a newly built Colony Ship commissions. */
+  autoColonizeTarget?: { bodyId: string; cellId: string } | null;
 }
 
 export interface HomeworldDepletionState {

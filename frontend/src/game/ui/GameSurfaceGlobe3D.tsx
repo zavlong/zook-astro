@@ -157,8 +157,9 @@ export function GameSurfaceGlobe3D({
     return body.voronoiCells.map((c) => {
       const isSelected = c.id === selectedCellId;
       const isHovered = c.id === hoveredCellId && !isSelected;
-      const isQueued = queuedCellIds.has(c.id);
+      const isQueued = queuedCellIds.has(c.id) || Boolean(c.pendingClaim);
       const owner = c.ownerFactionId ? factionById[c.ownerFactionId] : null;
+      const pendingOwner = c.pendingClaim ? factionById[c.pendingClaim.factionId] : null;
 
       let stateCode: 0 | 1 | 2 | 3 | 4;
       let colorHex: string;
@@ -188,15 +189,17 @@ export function GameSurfaceGlobe3D({
                 : 0;
         colorHex = owner
           ? owner.colorHex
-          : isSelected
-            ? '#f5b84c'
-            : isHovered
-              ? '#e2e8f0'
-              : isQueued
-                ? player.colorHex
-                : c.isOcean
-                  ? '#3a7cb8'
-                  : '#d6e6f8';
+          : pendingOwner
+            ? pendingOwner.colorHex
+            : isSelected
+              ? '#f5b84c'
+              : isHovered
+                ? '#e2e8f0'
+                : isQueued
+                  ? player.colorHex
+                  : c.isOcean
+                    ? '#3a7cb8'
+                    : '#d6e6f8';
       }
 
       return {

@@ -378,6 +378,9 @@ fn evaluateLayerColor(
   var bestDome: f32 = 0.0;
   var bestDomeRing: f32 = 0.0;
   var agriMask: f32 = 0.0;
+  var paintedAgri: f32 = 0.0;
+  var paintedSolar: f32 = 0.0;
+  var paintedMine: f32 = 0.0;
   var roadMask: f32 = 0.0;
   var roadTypeOut: u32 = 0u;
   let isSolarMode = (u.layers1.z & 0x80000000u) != 0u;
@@ -416,6 +419,14 @@ fn evaluateLayerColor(
     for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
       let cp = settlement.cities[ci];
       let cFlags = cityPointFlags(cp);
+      if ((cFlags & (CITY_FLAG_PAINT_AGRI | CITY_FLAG_PAINT_SOLAR | CITY_FLAG_PAINT_MINE)) != 0u) {
+        let pm = evalRuralPaintMask(dCity, cp, ci, citySeed);
+        if ((cFlags & CITY_FLAG_PAINT_AGRI) != 0u) { paintedAgri = max(paintedAgri, pm); }
+        if ((cFlags & CITY_FLAG_PAINT_SOLAR) != 0u) { paintedSolar = max(paintedSolar, pm); }
+        if ((cFlags & CITY_FLAG_PAINT_MINE) != 0u) { paintedMine = max(paintedMine, pm); }
+        continue;
+      }
+      let isSuburbPaint = (cFlags & CITY_FLAG_PAINT_SUBURB) != 0u;
       let cFloat = (cFlags & CITY_FLAG_FLOATING) != 0u;
       let cDomed = (cFlags & CITY_FLAG_DOMED) != 0u;
       let cCityOk = select(
@@ -435,7 +446,7 @@ fn evaluateLayerColor(
       }
       if (cCityOk) {
         let csmp = evalCityPoint(dCity, cp, ci, citySeed);
-        if (csmp.y > bestCore) {
+        if (!isSuburbPaint && csmp.y > bestCore) {
           bestCore = csmp.y;
           bestFloat = select(bestFloat, 1.0, cFloat);
           if (cDomed) {
@@ -529,6 +540,7 @@ fn evaluateLayerColor(
     if (mineDensity > 0.001) {
       mineScore = evalMineSuitability(dCity, altNorm, atlasSlope * 2.2, mineDensity, citySeed);
     }
+    mineScore = max(mineScore, paintedMine);
     var solarScore: f32 = 0.0;
     if (isLandAgriOk && solarIntensity > 0.01) {
       solarScore = evalSolarSuitability(dCity, tempK, u.freezingK, moist, solarIntensity, citySeed);
@@ -536,6 +548,10 @@ fn evaluateLayerColor(
     var agriScore: f32 = 0.0;
     if (isLandAgriOk && agriIntensity > 0.01) {
       agriScore = evalAgriSuitability(dCity, tempK, u.freezingK, moist, agriIntensity, citySeed);
+    }
+    if (!isIce) {
+      solarScore = max(solarScore, paintedSolar);
+      agriScore = max(agriScore, paintedAgri);
     }
     if (solarScore > 0.32 && solarScore >= mineScore) {
       agriMask = smoothstep(0.32, 0.64, solarScore);

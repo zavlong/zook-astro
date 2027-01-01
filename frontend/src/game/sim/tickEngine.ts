@@ -82,6 +82,16 @@ function cloneState(state: GameState): GameState {
         localDir: c.localDir ? [...c.localDir] : undefined,
         potentials: c.potentials ? { ...c.potentials } : undefined,
         resourceDeposits: c.resourceDeposits ? { ...c.resourceDeposits } : undefined,
+        pendingClaim: c.pendingClaim ? { ...c.pendingClaim } : null,
+        surfacePins: c.surfacePins
+          ? c.surfacePins.map((p) => ({ ...p, localDir: [...p.localDir] }))
+          : undefined,
+        surfaceRoads: c.surfaceRoads
+          ? c.surfaceRoads.map((r) => ({
+              ...r,
+              points: r.points.map((pt) => [...pt] as [number, number, number]),
+            }))
+          : undefined,
         construction: c.construction ? { ...c.construction } : null,
       })),
       aerostatSlots: b.aerostatSlots.map((s) => ({
@@ -122,8 +132,14 @@ function cloneState(state: GameState): GameState {
       spacePos: fl.spacePos ? { ...fl.spacePos } : null,
       targetSpacePos: fl.targetSpacePos ? { ...fl.targetSpacePos } : null,
       waypoints: (fl.waypoints ?? []).map((w) => ({ ...w })),
+      colonizeMission: fl.colonizeMission
+        ? { ...fl.colonizeMission, targetLocalDir: [...fl.colonizeMission.targetLocalDir] }
+        : null,
     })),
-    shipQueue: state.shipQueue.map((sq) => ({ ...sq })),
+    shipQueue: state.shipQueue.map((sq) => ({
+      ...sq,
+      autoColonizeTarget: sq.autoColonizeTarget ? { ...sq.autoColonizeTarget } : null,
+    })),
     shipDesigns: (state.shipDesigns ?? []).map((d) => ({ ...d, modules: { ...d.modules }, cost: { ...d.cost }, upkeep: { ...d.upkeep } })),
     stationDesigns: (state.stationDesigns ?? []).map((d) => ({ ...d, bays: [...d.bays], cost: { ...d.cost }, upkeep: { ...d.upkeep }, outputs: { ...d.outputs } })),
     pendingOrders: [],

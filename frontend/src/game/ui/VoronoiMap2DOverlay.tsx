@@ -398,12 +398,14 @@ void main() {
     float satScale = clamp(ct * 0.65 + 0.35, 0.2, 2.2);
     vec3 styledRgb = clamp(mix(vec3(luma), contrastedRgb, satScale), 0.0, 1.0);
 
+    float stripePhase = (p.x + p.y + p.z) * 48.0;
+    float stripeMask = step(0.45, fract(stripePhase));
     float fillAlpha = isSelected
       ? clamp(op * 0.98 + 0.08, 0.0, 1.0)
       : isHovered
         ? clamp(op * 0.95 + 0.06, 0.0, 1.0)
         : isQueued
-          ? op * 0.75
+          ? op * mix(0.28, 0.88, stripeMask)
           : isOwned
             ? op
             : 0.0;
@@ -639,8 +641,9 @@ export function VoronoiMap2DOverlay({
 
         const isSelected = c.id === selectedCellId;
         const isHovered = c.id === hoveredCellId && !isSelected;
-        const isQueued = queuedCellIds.has(c.id);
+        const isQueued = queuedCellIds.has(c.id) || Boolean(c.pendingClaim);
         const owner = c.ownerFactionId ? factionById[c.ownerFactionId] : null;
+        const pendingOwner = c.pendingClaim ? factionById[c.pendingClaim.factionId] : null;
         let colorHex: string;
         let state: number;
 
@@ -660,15 +663,17 @@ export function VoronoiMap2DOverlay({
         } else {
           colorHex = owner
             ? owner.colorHex
-            : isSelected
-              ? '#f5b84c'
-              : isHovered
-                ? '#e2e8f0'
-                : isQueued
-                  ? player?.colorHex ?? '#58c4ff'
-                  : c.isOcean
-                    ? '#3a7cb8'
-                    : '#d6e6f8';
+            : pendingOwner
+              ? pendingOwner.colorHex
+              : isSelected
+                ? '#f5b84c'
+                : isHovered
+                  ? '#e2e8f0'
+                  : isQueued
+                    ? player?.colorHex ?? '#58c4ff'
+                    : c.isOcean
+                      ? '#3a7cb8'
+                      : '#d6e6f8';
           state = isSelected ? 3.0 : isHovered ? 4.0 : isQueued ? 2.0 : owner ? 1.0 : 0.0;
         }
         const [r, g, b] = hexToRgb01(colorHex);

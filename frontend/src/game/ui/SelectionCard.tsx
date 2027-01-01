@@ -55,6 +55,7 @@ import {
   isFleetInTransit,
 } from '../sim/fleetTransit';
 import { evaluateBodyAccess, canBuildShipAtBody } from '../sim/habitabilityRules';
+import { previewColonizeDispatch } from '../sim/colonization';
 import { evaluateFleetUpgrade, formatShipTier } from '../sim/shipRefit';
 import { computePlanetMacroRollup, computeTileOverview, formatGasFormula } from '../sim/tileOverview';
 import { evaluateTileClaimReachability } from '../sim/tileReachability';
@@ -86,6 +87,10 @@ export interface SelectionCardProps {
   onDestroyDistrict?: (bodyId: string, cellId: string) => void;
   onReplaceDistrict?: (bodyId: string, cellId: string, nextDistrict: DistrictType) => void;
   onRenameTile?: (bodyId: string, cellId: string, newName: string) => void;
+  onColonizeTile?: (bodyId: string, cellId: string) => void;
+  onCancelPendingClaim?: (bodyId: string, cellId: string) => void;
+  onRerouteHoldingShip?: (fleetId: string, nextCellId: string) => void;
+  onOpenTerrainEdit?: (bodyId: string, cellId: string) => void;
   onClearFleetRoute?: (fleetId: string) => void;
   onLockCamera?: () => void;
   onOpenSurface: () => void;
@@ -103,6 +108,10 @@ export function SelectionCard({
   onDestroyDistrict,
   onReplaceDistrict,
   onRenameTile,
+  onColonizeTile,
+  onCancelPendingClaim,
+  onRerouteHoldingShip,
+  onOpenTerrainEdit,
   onClearFleetRoute,
   onLockCamera,
   onOpenSurface,
@@ -173,6 +182,8 @@ export function SelectionCard({
         <Badge tone="accent" variant="soft">Occupied</Badge>
       ) : owner && owner.id === player.id ? (
         <Badge tone="ok" variant="soft">Claimed</Badge>
+      ) : cell.pendingClaim ? (
+        <Badge tone="warn" variant="soft">Claim Pending</Badge>
       ) : claimQueued ? (
         <Badge tone="signal" variant="soft">Claiming</Badge>
       ) : (
@@ -769,58 +780,117 @@ export function SelectionCard({
                 </div>
               )}
 
-              {/* Claim tile card (must claim before building, adjacent or sea-only!) */}
-              {isUnclaimedLand && (
-                <div className="rounded-sm border border-line bg-fill-1 px-2.5 py-2 flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="min-w-0 flex flex-col gap-1">
-                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-ink">
-                        <Flag className="size-3.5 text-accent shrink-0" />
-                        <span>Claim Territory</span>
-                        {claimReachability.mode === 'sea_only' && (
-                          <Badge tone="signal" variant="soft">By Sea</Badge>
-                        )}
-                      </div>
-                      <ResourceCostStrip cost={claimCost} resources={player.resources} iconSize={11} />
-                    </div>
-                    {claimOrder && onCancelOrder ? (
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        onClick={() => onCancelOrder(claimOrder.id)}
-                      >
-                        Cancel
-                      </Button>
-                    ) : (
-                      <Button
-                        size="xs"
-                        variant={
-                          canAffordClaim && claimReachability.allowed && !claimQueued
-                            ? 'primary'
-                            : 'secondary'
-                        }
-                        disabled={!canAffordClaim || !claimReachability.allowed || claimQueued}
-                        title={claimReachability.reason}
-                        onClick={() =>
-                          onQueueOrder({
-                            kind: 'claim_tile',
-                            bodyId: body.id,
-                            cellId: cell.id,
-                          })
-                        }
-                      >
-                        {claimQueued ? 'Queued' : !claimReachability.allowed ? 'Unreachable' : 'Claim Tile'}
-                      </Button>
+              {/* Owned Tile Direct 3D Terrain Edit Mode entry point */}
+              {isPlayerOwned && !cell.isOcean && onOpenTerrainEdit && (
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    icon={<Layers className="size-3 text-signal" />}
+                    className="flex-1 justify-center"
+                    onClick={() => onOpenTerrainEdit(body.id, cell.id)}
+                  >
+                    Design 3D Surface
+                    {(cell.surfacePins?.length ?? 0) > 0 && (
+                      <span className="ml-1 font-mono text-[8.5px] text-ink-3">
+                        ({cell.surfacePins!.length})
+                      </span>
                     )}
+                  </Button>
+                </div>
+              )}
+
+              {/* Active Physical Colonization Pending State */}
+              {!owner && cell.pendingClaim && (
+                <div className="rounded-sm border border-warn/45 bg-warn/10 px-2.5 py-2 flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex flex-col gap-0.5 font-mono text-[9.5px]">
+                    <span className="text-warn font-semibold">
+                      {cell.pendingClaim.isDeorbiting
+                        ? `De-orbiting (ETA ${Math.max(1, cell.pendingClaim.etaDays)}d)`
+                        : cell.pendingClaim.buildingShipQueueId
+                          ? `Building Colony Ship (ETA ${Math.max(1, cell.pendingClaim.etaDays)}d)`
+                          : `Claim Pending (ETA ${Math.max(1, cell.pendingClaim.etaDays)}d)`}
+                    </span>
+                    <span className="text-[8.5px] text-ink-3">
+                      {factionById[cell.pendingClaim.factionId]?.shortName ?? 'Empire'} outpost mission
+                    </span>
                   </div>
-                  {!claimReachability.allowed && !claimOrder && claimReachability.reason && (
-                    <div className="text-[9.5px] font-mono text-warn flex items-center gap-1">
-                      <Lock className="size-2.5 shrink-0" />
-                      <span className="truncate">{claimReachability.reason}</span>
-                    </div>
+                  {cell.pendingClaim.factionId === player.id && onCancelPendingClaim && (
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => onCancelPendingClaim(body.id, cell.id)}
+                    >
+                      Cancel
+                    </Button>
                   )}
                 </div>
               )}
+
+              {/* Physical Colonize button (dispatches/queues Colony Ship — NO instant remote claiming!) */}
+              {isUnclaimedLand && !cell.pendingClaim && (() => {
+                const dispatchInfo = previewColonizeDispatch(state, player.id, body, cell);
+                return (
+                  <div className="rounded-sm border border-line bg-fill-1 px-2.5 py-2 flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0 flex flex-col gap-1">
+                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-ink">
+                          <Flag className="size-3.5 text-accent shrink-0" />
+                          <span>{dispatchInfo.mode === 'local_expand' ? 'Expand Territory' : 'Colonize Region'}</span>
+                          {claimReachability.mode === 'sea_only' && (
+                            <Badge tone="signal" variant="soft">By Sea</Badge>
+                          )}
+                        </div>
+                        <ResourceCostStrip cost={claimCost} resources={player.resources} iconSize={11} />
+                        {dispatchInfo.fleetName && (
+                          <span className="font-mono text-[8.5px] text-ink-3 truncate">
+                            Ship: {dispatchInfo.fleetName}
+                          </span>
+                        )}
+                      </div>
+                      {claimOrder && onCancelOrder ? (
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => onCancelOrder(claimOrder.id)}
+                        >
+                          Cancel
+                        </Button>
+                      ) : (
+                        <Button
+                          size="xs"
+                          variant={
+                            canAffordClaim && claimReachability.allowed && !claimQueued && dispatchInfo.mode !== 'blocked'
+                              ? 'primary'
+                              : 'secondary'
+                          }
+                          disabled={!canAffordClaim || !claimReachability.allowed || claimQueued || dispatchInfo.mode === 'blocked'}
+                          title={claimReachability.reason ?? dispatchInfo.reason}
+                          onClick={() => {
+                            if (onColonizeTile) {
+                              onColonizeTile(body.id, cell.id);
+                            } else {
+                              onQueueOrder({
+                                kind: 'claim_tile',
+                                bodyId: body.id,
+                                cellId: cell.id,
+                              });
+                            }
+                          }}
+                        >
+                          {claimQueued ? 'Queued' : dispatchInfo.label}
+                        </Button>
+                      )}
+                    </div>
+                    {!claimReachability.allowed && !claimOrder && claimReachability.reason && (
+                      <div className="text-[9.5px] font-mono text-warn flex items-center gap-1">
+                        <Lock className="size-2.5 shrink-0" />
+                        <span className="truncate">{claimReachability.reason}</span>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Build districts ONLY after tile is claimed by the player */}
               {buildable && (
@@ -1407,6 +1477,35 @@ export function SelectionCard({
                         ))}
                       </div>
                     )}
+                    {fl.factionId === player.id && fl.colonizeMission?.holdingOrbit && onRerouteHoldingShip && (() => {
+                      const hostBody = fl.bodyId ? bodyById[fl.bodyId] : null;
+                      const altCells = hostBody
+                        ? hostBody.voronoiCells
+                            .filter((c) => !c.isOcean && !c.ownerFactionId && !c.pendingClaim)
+                            .slice(0, 4)
+                        : [];
+                      return (
+                        <div className="pt-1.5 border-t border-warn/40 flex flex-col gap-1">
+                          <div className="text-[9px] font-mono text-warn">
+                            Holding Orbit — {fl.colonizeMission.blockedCellName ?? 'tile'} claimed first
+                          </div>
+                          {altCells.length > 0 && (
+                            <div className="flex flex-wrap gap-1">
+                              {altCells.map((ac) => (
+                                <Button
+                                  key={ac.id}
+                                  size="xs"
+                                  variant="secondary"
+                                  onClick={() => onRerouteHoldingShip(fl.id, ac.id)}
+                                >
+                                  Reroute → {ac.name}
+                                </Button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                     {fl.factionId === player.id && (() => {
                       const upg = evaluateFleetUpgrade(fl, state);
                       if (!upg.option) return null;

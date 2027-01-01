@@ -18,6 +18,7 @@ import {
 } from '../../core/rendering/webgpu/planetGen/planetCityRoads';
 import type { GlobeBadgeOverride } from '../../components/stargen/surface/rendering/SurfaceGlobeCityOverlay';
 import { DISTRICTS } from '../sim/catalog';
+import { surfacePinsToCityPoints, surfaceRoadStrokeToSegments } from '../sim/surfacePins';
 import type { DistrictType, FactionState, VoronoiCell, WorldBody } from '../sim/types';
 
 export type SurfaceZoneKind = 0 | 1 | 2 | 3 | 4 | 5;
@@ -171,6 +172,13 @@ export function buildGameSurfaceCitiesAndRoads({
     });
   }
 
+  // Also merge manually placed / auto-placed SurfacePins into globe citySites
+  const pinCities = surfacePinsToCityPoints(body, body.voronoiCells);
+  for (const pc of pinCities) {
+    citySites.push(pc);
+    kinds.push(0);
+  }
+
   // 1. Inter-city continental highways (strictly same landmassId -> zero ocean crossings!)
   const builtLandCells: VoronoiCell[] = body.voronoiCells.filter(
     (c) => !c.isOcean && Boolean(c.ownerFactionId || c.district)
@@ -217,6 +225,15 @@ export function buildGameSurfaceCitiesAndRoads({
           roadType: ROAD_TYPE_HIGHWAY,
         });
       }
+    }
+  }
+
+  // Also append player-drawn manual surface roads so they show on the 3D globe too
+  for (const c of body.voronoiCells) {
+    for (const stroke of c.surfaceRoads ?? []) {
+      const avail = MAX_ROAD_SEGMENTS - 1 - roads.length;
+      if (avail <= 0) break;
+      roads.push(...surfaceRoadStrokeToSegments(stroke, planetRadiusM, avail));
     }
   }
 

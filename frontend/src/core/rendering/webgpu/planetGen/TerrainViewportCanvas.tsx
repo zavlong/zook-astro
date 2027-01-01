@@ -77,6 +77,10 @@ import {
 } from './terrainClipmap';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
 import {
+  getOrCreateGpuHeightmapTexture,
+  useCustomSurfaceMapsVersion,
+} from './customSurfaceMapCache';
+import {
   getSharedPlanetAtlas,
   getSharedPlanetGpuDevice,
   queryPlanetPointGpu,
@@ -119,6 +123,10 @@ import { recordGpuFrame } from '../createWebGPURenderer';
 export interface TerrainViewportCanvasHandle {
   capturePngDataUrl: () => string | null;
   resetCamera: () => void;
+  pickScreenToDir: (clientX: number, clientY: number) => [number, number, number] | null;
+  getCenterDir: () => [number, number, number];
+  getResolvedRadiusM: () => number;
+  focusOnDir: (dir: [number, number, number], targetOrbitDistM?: number) => void;
 }
 
 export interface TerrainViewportCanvasProps {
@@ -131,6 +139,7 @@ export interface TerrainViewportCanvasProps {
   starAngularDiameterDeg?: number;
   cloudCoverage: number;
   initialCoords: { lat: number; lon: number };
+  initialOrbitDistM?: number;
   cameraMode: TerrainCameraMode;
   eyeHeightM?: number;
   timeOfDayDeg?: number;
@@ -152,6 +161,7 @@ export interface TerrainViewportCanvasProps {
   onGroundTelemetry?: (telemetry: SurfacePointTelemetry) => void;
   onHeadingChange?: (headingDeg: number) => void;
   active?: boolean;
+  disableLeftDrag?: boolean;
   className?: string;
 }
 
@@ -392,6 +402,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       starAngularDiameterDeg = 0.6,
       cloudCoverage,
       initialCoords,
+      initialOrbitDistM = 7500,
       cameraMode,
       eyeHeightM = 1.7,
       timeOfDayDeg = 52,
@@ -413,12 +424,16 @@ export const TerrainViewportCanvas = React.forwardRef<
       onGroundTelemetry,
       onHeadingChange,
       active = true,
+      disableLeftDrag = false,
       className,
     },
     ref
   ) => {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const [gpuReady, setGpuReady] = useState(false);
+    const customMapsVer = useCustomSurfaceMapsVersion(
+      params.customHeightmapUrl ? { heightmapUrl: params.customHeightmapUrl } : null
+    );
 
     const rawRadiusM = moon
       ? (moon.radiusKm || 1737) * 1000
@@ -512,7 +527,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       lastSampleQueryMs: 0,
       orbitYaw: 0.65,
       orbitPitch: 0.56,
-      orbitDistM: 7500,
+      orbitDistM: initialOrbitDistM,
       fpYaw: 0.0,
       fpPitch: -0.05,
       fpFovDeg: 52,
@@ -567,6 +582,9 @@ export const TerrainViewportCanvas = React.forwardRef<
       onCoordsChange,
       onGroundTelemetry,
       onHeadingChange,
+      initialOrbitDistM,
+      customMapsVer,
+      disableLeftDrag,
     });
     latestPropsRef.current = {
       planet,
@@ -597,6 +615,9 @@ export const TerrainViewportCanvas = React.forwardRef<
       onCoordsChange,
       onGroundTelemetry,
       onHeadingChange,
+      initialOrbitDistM,
+      customMapsVer,
+      disableLeftDrag,
     };
 
     const gpuRef = useRef<{
@@ -635,6 +656,9 @@ export const TerrainViewportCanvas = React.forwardRef<
       skyBG: GPUBindGroup;
       bakeBG: GPUBindGroup;
       bakeNormalsBG: GPUBindGroup;
+      dummyHeightmapTex: GPUTexture;
+      customHeightmapSamp: GPUSampler;
+      customBakeBGs: Map<GPUTexture, GPUBindGroup>;
       terrainBG: GPUBindGroup;
       waterBG: GPUBindGroup;
       depthTex: GPUTexture | null;
@@ -758,7 +782,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       const s = stateRef.current;
       s.orbitYaw = 0.65;
       s.orbitPitch = 0.56;
-      s.orbitDistM = 7500;
+      s.orbitDistM = latestPropsRef.current.initialOrbitDistM ?? 7500;
       s.fpYaw = 0.0;
       s.fpPitch = -0.05;
       s.fpFovDeg = 52;
@@ -775,6 +799,75 @@ export const TerrainViewportCanvas = React.forwardRef<
         }
       },
       resetCamera,
+      pickScreenToDir: (clientX: number, clientY: number): [number, number, number] | null => {
+        const canvas = canvasRef.current;
+        const g = gpuRef.current;
+        if (!canvas || !g) return null;
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return null;
+        const nx = ((clientX - rect.left) / rect.width) * 2 - 1;
+        const ny = 1 - ((clientY - rect.top) / rect.height) * 2;
+        const m = g.invVpMat;
+        const unproject = (nz: number): [number, number, number] => {
+          const x = m[0] * nx + m[4] * ny + m[8] * nz + m[12];
+          const y = m[1] * nx + m[5] * ny + m[9] * nz + m[13];
+          const z = m[2] * nx + m[6] * ny + m[10] * nz + m[14];
+          const w = m[3] * nx + m[7] * ny + m[11] * nz + m[15] || 1;
+          return [x / w, y / w, z / w];
+        };
+        const pNear = unproject(1.0);
+        const pMid = unproject(0.5);
+        const rx = pMid[0] - pNear[0];
+        const ry = pMid[1] - pNear[1];
+        const rz = pMid[2] - pNear[2];
+        const rLen = Math.hypot(rx, ry, rz) || 1;
+        const rayX = rx / rLen;
+        const rayY = ry / rLen;
+        const rayZ = rz / rLen;
+        if (Math.abs(rayY) < 1e-4) return null;
+
+        const s = stateRef.current;
+        const p = latestPropsRef.current;
+        const planeY = g.terrainF32[105] + s.groundHeightM;
+        const t = planeY / rayY;
+        if (!(t > 0 && t < 180_000)) return null;
+
+        const hitE = t * rayX - g.terrainF32[104];
+        const hitN = -(t * rayZ - g.terrainF32[106]);
+        const invR = 1 / Math.max(1000, p.resolvedRadiusM);
+        const dx = s.frame.anchorDir[0] + (s.frame.east[0] * hitE + s.frame.north[0] * hitN) * invR;
+        const dy = s.frame.anchorDir[1] + (s.frame.east[1] * hitE + s.frame.north[1] * hitN) * invR;
+        const dz = s.frame.anchorDir[2] + (s.frame.east[2] * hitE + s.frame.north[2] * hitN) * invR;
+        const dLen = Math.hypot(dx, dy, dz) || 1;
+        return [dx / dLen, dy / dLen, dz / dLen];
+      },
+      getCenterDir: (): [number, number, number] => {
+        const s = stateRef.current;
+        return [s.frame.anchorDir[0], s.frame.anchorDir[1], s.frame.anchorDir[2]];
+      },
+      getResolvedRadiusM: (): number => latestPropsRef.current.resolvedRadiusM,
+      focusOnDir: (dir: [number, number, number], targetOrbitDistM?: number): void => {
+        const s = stateRef.current;
+        const len = Math.hypot(dir[0], dir[1], dir[2]) || 1;
+        const nx = dir[0] / len;
+        const ny = clamp(dir[1] / len, -1, 1);
+        const nz = dir[2] / len;
+        const latDeg = (Math.asin(ny) * 180) / Math.PI;
+        const lonDeg = (Math.atan2(nx, nz) * 180) / Math.PI;
+        s.frame = createTangentFrameFromLatLon(latDeg, lonDeg);
+        s.lastInitLat = latDeg;
+        s.lastInitLon = lonDeg;
+        s.prevRingSnaps = null;
+        s.centerHeights = null;
+        s.analyticProbeH = null;
+        s.lastProbeReqE = NaN;
+        s.lastPropScatterE = NaN;
+        s.lastPropScatterN = NaN;
+        if (targetOrbitDistM !== undefined) {
+          s.orbitDistM = targetOrbitDistM;
+        }
+        sampleGroundHeight(true);
+      },
     }));
 
     // Re-anchor smoothly when user switches world or picks a distant Map/Globe coordinate
@@ -894,6 +987,25 @@ export const TerrainViewportCanvas = React.forwardRef<
           layout: res.skyPipeline.getBindGroupLayout(0),
           entries: [{ binding: 0, resource: { buffer: skyBuf } }],
         });
+        const dummyHeightmapTex = ctx.device.createTexture({
+          label: 'terrainDummyHeightmapTex',
+          size: [1, 1, 1],
+          format: 'rgba8unorm',
+          usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+        });
+        ctx.device.queue.writeTexture(
+          { texture: dummyHeightmapTex },
+          new Uint8Array([128, 128, 128, 255]),
+          { bytesPerRow: 4, rowsPerImage: 1 },
+          [1, 1, 1]
+        );
+        const customHeightmapSamp = ctx.device.createSampler({
+          label: 'terrainCustomHeightmapSamp',
+          addressModeU: 'repeat',
+          addressModeV: 'clamp-to-edge',
+          magFilter: 'linear',
+          minFilter: 'linear',
+        });
         const bakeBG = ctx.device.createBindGroup({
           layout: res.bakePipeline.getBindGroupLayout(0),
           entries: [
@@ -906,6 +1018,8 @@ export const TerrainViewportCanvas = React.forwardRef<
             { binding: 7, resource: { buffer: groundProbeGpuBuf } },
             { binding: 8, resource: atlas.climateSim.climateCacheView },
             { binding: 9, resource: atlas.climateSim.linearSampler },
+            { binding: 10, resource: dummyHeightmapTex.createView() },
+            { binding: 11, resource: customHeightmapSamp },
           ],
         });
         const bakeNormalsBG = ctx.device.createBindGroup({
@@ -974,6 +1088,9 @@ export const TerrainViewportCanvas = React.forwardRef<
           skyBG,
           bakeBG,
           bakeNormalsBG,
+          dummyHeightmapTex,
+          customHeightmapSamp,
+          customBakeBGs: new Map<GPUTexture, GPUBindGroup>(),
           terrainBG,
           waterBG,
           depthTex: null,
@@ -1046,6 +1163,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           g.centerHeightsReadBuf.destroy();
           g.terrainBuf.destroy();
           g.cityPointsBuf.destroy();
+          g.dummyHeightmapTex.destroy();
         }
       };
     }, []);
@@ -1547,12 +1665,28 @@ export const TerrainViewportCanvas = React.forwardRef<
         tf[119] = profile.industrialCityBias;
         g.ctx.device.queue.writeBuffer(g.terrainBuf, 0, g.terrainStaging);
 
-        const firstCity =
-          p.citySites && p.citySites[0]
-            ? `${p.citySites[0].lat},${p.citySites[0].lon},${p.citySites[0].hasSpaceport ? 1 : 0},${p.citySites[0].hasOceanPort ? 1 : 0}`
-            : '';
+        let citySig = '';
+        if (p.citySites && p.citySites.length > 0) {
+          let sum = 0;
+          for (let i = 0; i < p.citySites.length; i++) {
+            const c = p.citySites[i];
+            sum +=
+              c.lat * 1.3 +
+              c.lon * 2.1 +
+              c.coreRadius * 97 +
+              c.suburbRadius * 131 +
+              (c.isDomed ? 7 : 0) +
+              (c.hasSpaceport ? 13 : 0) +
+              (c.paintZone === 'agri' ? 19 : c.paintZone === 'solar' ? 23 : c.paintZone === 'mine' ? 29 : c.paintZone === 'suburb' ? 31 : 0);
+          }
+          citySig = `${p.citySites.length}:${sum.toFixed(4)}`;
+        }
+        const customHeightmapTex = p.params.customHeightmapUrl
+          ? getOrCreateGpuHeightmapTexture(g.ctx.device, p.params.customHeightmapUrl)
+          : null;
         const bakeKey = [
           p.params.planetSeed,
+          customHeightmapTex ? p.params.customHeightmapUrl || 'custom' : 'proc',
           p.params.seaLevel.toFixed(4),
           p.params.tectonicMode,
           p.params.continentScale.toFixed(4),
@@ -1573,7 +1707,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           g.lastPackedCityCount,
           p.roadSegments?.length ?? 0,
           p.interCityRoadCount ?? 0,
-          firstCity,
+          citySig,
           s.frame.anchorDir[0].toFixed(7),
           s.frame.anchorDir[1].toFixed(7),
           s.frame.anchorDir[2].toFixed(7),
@@ -1635,6 +1769,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           g.propRes &&
             g.propState &&
             (needsFullRebake ||
+              settlementChanged ||
               !Number.isFinite(s.lastPropScatterE) ||
               propMovedM >= 64.0 ||
               Math.abs(gfx.propDensity - s.lastPropDensity) > 0.001)
@@ -1656,12 +1791,37 @@ export const TerrainViewportCanvas = React.forwardRef<
           bf[40] = s.frame.camOffsetEastM; bf[41] = s.frame.camOffsetNorthM;
           bf[42] = !clipUpdate.anyDirty && shouldProbe ? 1.0 : 0.0;
           bf[43] = 0;
-          const clim = g.climateSim.ensurePlanetClimate(p.params);
+          const clim = g.climateSim.ensurePlanetClimate(p.params, customHeightmapTex);
           bu[44] = clim.baseLayer >>> 0;
           bu[45] = clim.active ? 1 : 0;
-          bu[46] = 0;
+          bu[46] = customHeightmapTex ? 1 : 0;
           bu[47] = 0;
           g.ctx.device.queue.writeBuffer(g.bakeBuf, 0, g.bakeStaging);
+        }
+
+        let activeBakeBG = g.bakeBG;
+        if (customHeightmapTex) {
+          let cached = g.customBakeBGs.get(customHeightmapTex);
+          if (!cached) {
+            cached = g.ctx.device.createBindGroup({
+              layout: g.res.bakePipeline.getBindGroupLayout(0),
+              entries: [
+                { binding: 0, resource: { buffer: g.bakeBuf } },
+                { binding: 1, resource: { buffer: g.ringMetaBuf } },
+                { binding: 2, resource: { buffer: g.bakedSamplesBuf } },
+                { binding: 3, resource: { buffer: g.centerHeightsGpuBuf } },
+                { binding: 4, resource: { buffer: g.bakedLandformsBuf } },
+                { binding: 6, resource: { buffer: g.bakedTapHeightsBuf } },
+                { binding: 7, resource: { buffer: g.groundProbeGpuBuf } },
+                { binding: 8, resource: g.climateSim.climateCacheView },
+                { binding: 9, resource: g.climateSim.linearSampler },
+                { binding: 10, resource: customHeightmapTex.createView() },
+                { binding: 11, resource: g.customHeightmapSamp },
+              ],
+            });
+            g.customBakeBGs.set(customHeightmapTex, cached);
+          }
+          activeBakeBG = cached;
         }
 
         if (clipUpdate.anyDirty) {
@@ -1675,7 +1835,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           // Pass 1: 1-tap-per-thread across dirty clipmap rings (12 rings × 5 taps, +1 probe slice if needed)
           const cPass1 = enc.beginComputePass();
           cPass1.setPipeline(g.res.bakePipeline);
-          cPass1.setBindGroup(0, g.bakeBG);
+          cPass1.setBindGroup(0, activeBakeBG);
           cPass1.dispatchWorkgroups(wg, wg, CLIPMAP_RING_COUNT * 5 + (shouldProbe ? 1 : 0));
           cPass1.end();
           if (shouldProbe) {
@@ -1716,7 +1876,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           s.lastProbeReqN = s.frame.camOffsetNorthM;
           const pPass = enc.beginComputePass();
           pPass.setPipeline(g.res.bakePipeline);
-          pPass.setBindGroup(0, g.bakeBG);
+          pPass.setBindGroup(0, activeBakeBG);
           pPass.dispatchWorkgroups(1, 1, 1);
           pPass.end();
           enc.copyBufferToBuffer(g.groundProbeGpuBuf, 0, g.groundProbeReadBuf, 0, 16);
@@ -1915,10 +2075,13 @@ export const TerrainViewportCanvas = React.forwardRef<
     }, []);
 
     const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (latestPropsRef.current.disableLeftDrag && e.button === 0 && !e.shiftKey) {
+        return;
+      }
       e.currentTarget.setPointerCapture(e.pointerId);
       const s = stateRef.current;
       s.dragging = true;
-      s.rightDrag = e.button === 2 || e.shiftKey;
+      s.rightDrag = e.button === 2 || (e.button === 0 && e.shiftKey);
       s.lastPtrX = e.clientX;
       s.lastPtrY = e.clientY;
     };

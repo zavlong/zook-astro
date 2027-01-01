@@ -112,7 +112,9 @@ export const SystemCameraController: React.FC<{
   const trackZoomTargetDist = useRef<number | null>(null);
 
   const reportSynodicFrame = (status: SynodicFrameStatus | null) => {
-    const key = status ? `${status.mode}:${status.bodyKey}:${status.planetLabel}` : '';
+    const key = status
+      ? `${status.mode}:${status.bodyKey}:${status.planetLabel}:${status.primaryLabel ?? ''}`
+      : '';
     if (key === lastReportedFrameRef.current) return;
     lastReportedFrameRef.current = key;
     onSynodicFrameChangeRef.current?.(status);
@@ -324,7 +326,8 @@ export const SystemCameraController: React.FC<{
           if (
             tracker.initialized &&
             tracker.bodyKey === anchor.bodyKey &&
-            tracker.axisPlanetKey === anchor.axisPlanetKey
+            tracker.axisPlanetKey === anchor.axisPlanetKey &&
+            tracker.starKey === anchor.starKey
           ) {
             applySynodicCameraStep(
               camW,
@@ -411,6 +414,7 @@ export const SystemCameraController: React.FC<{
         }
         reportSynodicFrame({
           planetLabel: anchor.planetLabel,
+          primaryLabel: anchor.primaryLabel,
           mode: anchor.mode,
           bodyKey: anchor.bodyKey,
         });

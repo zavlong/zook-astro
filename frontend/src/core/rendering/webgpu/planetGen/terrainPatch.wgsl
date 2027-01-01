@@ -149,7 +149,11 @@ fn vs_main(
     if (u.flags.w > 0.5 && u.colonyColor.w >= 1.5) {
       var cDenV: f32 = 0.0;
       for (var ci: u32 = 0u; ci < cityCountV; ci = ci + 1u) {
-        let csmp = evalCityPoint(dir3D, settlement.cities[ci], ci, u.planet.planetSeed);
+        let cpV = settlement.cities[ci];
+        if ((cityPointFlags(cpV) & (CITY_FLAG_PAINT_AGRI | CITY_FLAG_PAINT_SOLAR | CITY_FLAG_PAINT_MINE)) != 0u) {
+          continue;
+        }
+        let csmp = evalCityPoint(dir3D, cpV, ci, u.planet.planetSeed);
         cDenV = max(cDenV, max(csmp.y, csmp.z));
       }
       if (cDenV > 0.14) {
@@ -395,6 +399,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   var bestDome: f32 = 0.0;
   var bestDomeRing: f32 = 0.0;
   var agriMask: f32 = 0.0;
+  var paintedAgri: f32 = 0.0;
+  var paintedSolar: f32 = 0.0;
+  var paintedMine: f32 = 0.0;
   var roadMask: f32 = 0.0;
   var roadTypeOut: u32 = 0u;
   var roadDistEdge: f32 = 1.0;
@@ -445,6 +452,15 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
       let cp = settlement.cities[ci];
       let cFlags = cityPointFlags(cp);
+      let isRuralPaint = (cFlags & (CITY_FLAG_PAINT_AGRI | CITY_FLAG_PAINT_SOLAR | CITY_FLAG_PAINT_MINE)) != 0u;
+      if (isRuralPaint) {
+        let pm = evalRuralPaintMask(dCity, cp, ci, seed);
+        if ((cFlags & CITY_FLAG_PAINT_AGRI) != 0u) { paintedAgri = max(paintedAgri, pm); }
+        if ((cFlags & CITY_FLAG_PAINT_SOLAR) != 0u) { paintedSolar = max(paintedSolar, pm); }
+        if ((cFlags & CITY_FLAG_PAINT_MINE) != 0u) { paintedMine = max(paintedMine, pm); }
+        continue;
+      }
+      let isSuburbPaint = (cFlags & CITY_FLAG_PAINT_SUBURB) != 0u;
       let cFloat = (cFlags & CITY_FLAG_FLOATING) != 0u;
       let cDomed = (cFlags & CITY_FLAG_DOMED) != 0u;
       let cCityOk = select(
@@ -464,7 +480,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       }
       if (cCityOk) {
         let csmp = evalCityPoint(dCity, cp, ci, seed);
-        if (csmp.y > bestCore) {
+        if (!isSuburbPaint && csmp.y > bestCore) {
           bestCore = csmp.y;
           bestFloat = select(bestFloat, 1.0, cFloat);
           if (cDomed) {
@@ -555,6 +571,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     if (u.colonyStyle.z > 0.001) {
       mineScore = evalMineSuitability(dCity, altNorm, in.surfaceSlope, u.colonyStyle.z, seed);
     }
+    mineScore = max(mineScore, paintedMine);
     var solarScore: f32 = 0.0;
     if (isFlatLandGuard && !isIceGuard && solarIntensity > 0.01) {
       solarScore = evalSolarSuitability(dCity, tempK, freezingK, moist, solarIntensity, seed);
@@ -562,6 +579,10 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
     var agriScore: f32 = 0.0;
     if (isFlatLandGuard && !isIceGuard && agriIntensity > 0.01) {
       agriScore = evalAgriSuitability(dCity, tempK, freezingK, moist, agriIntensity, seed);
+    }
+    if (!isIceGuard && in.surfaceSlope < 0.28) {
+      solarScore = max(solarScore, paintedSolar);
+      agriScore = max(agriScore, paintedAgri);
     }
     if (solarScore > 0.32 && solarScore >= mineScore) {
       agriMask = smoothstep(0.32, 0.64, solarScore);

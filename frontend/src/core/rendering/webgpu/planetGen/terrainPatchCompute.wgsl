@@ -25,7 +25,7 @@ struct TerrainBakeUniforms {
   anchorFrac: vec4<f32>,
   // 160..175 (.x = camOffsetEastM, .y = camOffsetNorthM, .z = 0.0, .w = 0.0)
   camProbeXZ: vec4<f32>,
-  // 176..191 (.x = climateBaseLayer, .y = hasClimate [0/1], .z = 0, .w = 0)
+  // 176..191 (.x = climateBaseLayer, .y = hasClimate [0/1], .z = hasCustomHeightmap [0/1], .w = 0)
   climateMeta: vec4<u32>,
 };
 
@@ -50,6 +50,17 @@ struct ClipmapRingMeta {
 @group(0) @binding(7) var<storage, read_write> groundProbeOut: array<vec4<f32>>;
 @group(0) @binding(8) var climateCacheTex: texture_2d_array<f32>;
 @group(0) @binding(9) var climateSampler: sampler;
+@group(0) @binding(10) var customHeightmapTex: texture_2d<f32>;
+@group(0) @binding(11) var customHeightmapSamp: sampler;
+
+fn sampleEquirectHeightTerrain(d_in: vec3<f32>) -> f32 {
+  let d = normalize(d_in);
+  let lon = atan2(d.x, d.z);
+  let lat = asin(clamp(d.y, -1.0, 1.0));
+  let u = fract(lon / 6.283185307 + 0.5);
+  let v = clamp(0.5 - lat / 3.141592653, 0.0005, 0.9995);
+  return textureSampleLevel(customHeightmapTex, customHeightmapSamp, vec2<f32>(u, v), 0.0).r;
+}
 
 fn sampleClimateCacheTerrain(d_in: vec3<f32>, baseLayer: u32) -> vec4<f32> {
   let d = normalize(d_in);
@@ -139,12 +150,14 @@ fn evalTerrainFromDetail(
   if (isNoSurface) {
     heightM = (fbm3D(dir3D * 42.0, seed + 613u, 3) - 0.5) * 420.0 + localHill * 95.0;
   } else {
+    let isCustomMap = bake.climateMeta.z == 1u;
     let seaLevel = bake.planet.seaLevel;
     let ridgeK = clamp(bake.planet.ridgeStrength, 0.25, 1.8);
     let hasSea = bake.flags.x > 0.5 && seaLevel > 0.001;
     let coastDetail =
       (mesoRidge * 0.0036 + localHill * 0.0024 + cragRidge * 0.0008) *
-      (0.75 + 0.35 * ridgeK);
+      (0.75 + 0.35 * ridgeK) *
+      select(1.0, 0.25, isCustomMap);
     elevRefined = clamp(s.r + coastDetail, 0.0, 1.0);
 
     // 5. Archipelago Islands & Coastal Sea Stacks (sparse, shelf-bound, C²-smooth blending)
@@ -158,13 +171,13 @@ fn evalTerrainFromDetail(
       (1.0 - smootherstep(seaLevel, seaLevel + 0.022, elevRefined));
     let volcDepthFade = select(1.0, smootherstep(seaLevel - 0.06, seaLevel - 0.01, elevRefined), hasSea);
 
-    let needVorA = (hasSea && archMask > 0.01 && islandZone > 0.001) || (volcDepthFade > 0.002);
+    let needVorA = (!isCustomMap && hasSea && archMask > 0.01 && islandZone > 0.001) || (volcDepthFade > 0.002);
     var vorA = vec4<f32>(10.0, 1.0, 0.0, 0.0);
     if (needVorA) {
       vorA = evalPlanetCellVoronoi3D(splitPlanetCell(aCell, aFrac, localOffsetM, 11u), seed + 9103u);
     }
 
-    if (hasSea && archMask > 0.01 && (islandZone > 0.001 || stackZone > 0.001)) {
+    if (!isCustomMap && hasSea && archMask > 0.01 && (islandZone > 0.001 || stackZone > 0.001)) {
       if (islandZone > 0.001 && vorA.y < 0.10) {
         let iRad = 0.20 + vorA.z * 0.20;
         let iShape = 1.0 - smootherstep(0.0, iRad, vorA.x + localHill * 0.09);
@@ -205,7 +218,8 @@ fn evalTerrainFromDetail(
         localHill * 48.0 +
         cragRidge * 11.0 +
         microBump * 1.0) *
-      reliefGain;
+      reliefGain *
+      select(1.0, 0.45, isCustomMap);
 
     var landH = macroH + detailMeters + islandLiftM;
 
@@ -215,7 +229,7 @@ fn evalTerrainFromDetail(
     let rangeMidM = (pow(max(0.0, rangeSpine), 1.45) * 1100.0 + max(0.0, spurRidge + 0.14) * 320.0) * rangeAmp * peakReliefGain;
     let valleyUpland = select(1.0, smootherstep(0.10, 0.36, altNorm), hasSea);
     let valleyMidM = (valleyClose * valleyClose * valleyUpland) * (45.0 + 210.0 * midRelief.y + 115.0 * midRelief.z) * coastalRamp * (0.55 + 0.40 * ridgeK);
-    let midReliefMeters = hillMidM + rangeMidM - valleyMidM;
+    let midReliefMeters = (hillMidM + rangeMidM - valleyMidM) * select(1.0, 0.22, isCustomMap);
     landH = landH + midReliefMeters;
 
     let mtnGate = smootherstep(0.14, 0.68, altNorm) * ridgeK * coastalRamp;
@@ -470,6 +484,9 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let localOffsetM = bake.east.xyz * xz.x + bake.north.xyz * xz.y + tapOffset;
   let dir3D = normalize(bake.anchorDir.xyz + localOffsetM * invR);
   var det = samplePlanetDetailed(dir3D, bake.planet);
+  if (bake.climateMeta.z == 1u) {
+    det.sample.x = clamp(sampleEquirectHeightTerrain(dir3D), 0.0, 1.0);
+  }
   if (bake.climateMeta.y == 1u && bake.planet.tectonicMode != 4u) {
     let simC = sampleClimateCacheTerrain(dir3D, bake.climateMeta.x);
     let elev = clamp(det.sample.x, 0.0, 1.0);

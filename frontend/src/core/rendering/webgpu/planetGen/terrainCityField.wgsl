@@ -20,6 +20,10 @@ const CITY_FLAG_FLOATING: u32 = 1u;
 const CITY_FLAG_DOMED: u32 = 2u;
 const CITY_FLAG_SPACEPORT: u32 = 4u;
 const CITY_FLAG_OCEANPORT: u32 = 8u;
+const CITY_FLAG_PAINT_AGRI: u32 = 16u;
+const CITY_FLAG_PAINT_SOLAR: u32 = 32u;
+const CITY_FLAG_PAINT_MINE: u32 = 64u;
+const CITY_FLAG_PAINT_SUBURB: u32 = 128u;
 
 // 64 bytes (4 × vec4<f32>) per discrete city seed in a read-only storage buffer.
 struct CityPoint {
@@ -255,6 +259,22 @@ fn evalCityPoint(
     biomeId = 2.0; // CITY_BIOME_SUBURBS
   }
   return vec4<f32>(biomeId, clamp(coreMask, 0.0, 1.0), clamp(suburbMask, 0.0, 1.0), cp.radiiAndMeta.y);
+}
+
+// Evaluates an organic FBM-feathered painted rural biome zone inside `cp.radiiAndMeta.x`.
+fn evalRuralPaintMask(dNorm: vec3<f32>, cp: CityPoint, siteIndex: u32, seed: u32) -> f32 {
+  let brushR = cp.radiiAndMeta.x;
+  if (brushR <= 0.0001) {
+    return 0.0;
+  }
+  let dist = length(dNorm - cp.dirAndCore.xyz);
+  if (dist >= brushR * 1.45) {
+    return 0.0;
+  }
+  let sU = seed ^ ((siteIndex + 17u) * 0x9e3779b1u);
+  let n = cityFbm3D(dNorm * 140.0 + vec3<f32>(f32(siteIndex) * 3.1, 1.7, 5.3), sU, 2);
+  let effR = brushR * (0.76 + 0.48 * n);
+  return 1.0 - citySmooth01(effR * 0.42, effR * 1.08, dist);
 }
 
 // High-frequency speckled night-light mask for sprawling Suburbs.

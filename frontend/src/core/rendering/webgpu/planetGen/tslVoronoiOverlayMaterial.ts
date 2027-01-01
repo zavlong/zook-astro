@@ -301,8 +301,11 @@ function buildVoronoiBorderColorNode(atlasTexture: THREE.DataArrayTexture | null
     const styledRgb = clamp(mix(vec3(luma, luma, luma), contrastedRgb, satScale), float(0.0), float(1.0));
 
     // Full 0%..100% fill opacity scale (0% = invisible tile fill, 100% = solid opaque).
+    // Queued / pending-colonization tiles (`state == 2`) render with diagonal stripes.
+    const stripePhase = p.x.add(p.y).add(p.z).mul(48.0);
+    const stripeMask = step(float(0.45), stripePhase.sub(floor(stripePhase)));
     const ownedFill = uOverlayOpacity;
-    const queuedFill = uOverlayOpacity.mul(0.75);
+    const queuedFill = uOverlayOpacity.mul(mix(float(0.28), float(0.88), stripeMask));
     const hoveredFill = clamp(uOverlayOpacity.mul(0.95).add(0.06), float(0.0), float(1.0));
     const selectedFill = clamp(uOverlayOpacity.mul(0.98).add(0.08), float(0.0), float(1.0));
     const fillAlpha = isSelected.mul(selectedFill)

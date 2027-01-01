@@ -48,6 +48,7 @@ import {
   type FleetTransitProfileData,
 } from './fleetTransit';
 import { canFleetMoveToBody } from './habitabilityRules';
+import { advanceDailyColonization, dispatchColonizeTile, isColonyShip } from './colonization';
 import { advanceDailyShipLaunches, advanceMonth, applyMoveFleetOrder, formatSimDateWithDay } from './tickEngine';
 import type { FleetUnit, FleetWaypoint, GameOrder, GameState, SpaceCoord, WorldBody } from './types';
 
@@ -117,6 +118,7 @@ export interface ContinuousUpdateResult {
   events: CollisionEvent[];
   arrivalsCount: number;
   shipsLaunchedCount: number;
+  colonizationEventsCount: number;
   pairsChecked: number;
   pairsPruned: number;
 }
@@ -916,21 +918,60 @@ export function updateContinuous(
       events: [],
       arrivalsCount: 0,
       shipsLaunchedCount: 0,
+      colonizationEventsCount: 0,
       pairsChecked: 0,
       pairsPruned: 0,
     };
   }
 
   let shipsLaunchedCount = 0;
+  let colonizationEventsCount = 0;
   const newDayIndex = Math.floor(simTimeMonths * DAYS_PER_MONTH + 1e-6);
   if (newDayIndex > runner.lastProcessedDayIndex) {
     const elapsedDays = newDayIndex - runner.lastProcessedDayIndex;
     runner.lastProcessedDayIndex = newDayIndex;
     if (runner.state.shipQueue.length > 0) {
+      const pendingTargets = runner.state.shipQueue
+        .filter((sq) => Boolean(sq.autoColonizeTarget))
+        .map((sq) => ({ id: sq.id, factionId: sq.factionId, target: sq.autoColonizeTarget! }));
       const launchRes = advanceDailyShipLaunches(runner.state, elapsedDays);
       runner.state = launchRes.state;
       if (launchRes.launchedCount > 0) {
         shipsLaunchedCount = launchRes.launchedCount;
+        for (const pt of pendingTargets) {
+          const stillQueued = runner.state.shipQueue.some((q) => q.id === pt.id);
+          if (!stillQueued) {
+            const targetBody = runner.state.bodies.find((b) => b.id === pt.target.bodyId);
+            const targetCell = targetBody?.voronoiCells.find((c) => c.id === pt.target.cellId);
+            if (targetCell?.pendingClaim?.buildingShipQueueId === pt.id) {
+              const cleared: GameState = {
+                ...runner.state,
+                bodies: runner.state.bodies.map((b) =>
+                  b.id !== pt.target.bodyId
+                    ? b
+                    : {
+                        ...b,
+                        voronoiCells: b.voronoiCells.map((c) =>
+                          c.id !== pt.target.cellId ? c : { ...c, pendingClaim: null }
+                        ),
+                      }
+                ),
+              };
+              const idleCol = cleared.fleets.find(
+                (f) => f.factionId === pt.factionId && isColonyShip(f.shipClass) && !f.colonizeMission
+              );
+              if (idleCol) {
+                runner.state = dispatchColonizeTile(
+                  cleared,
+                  pt.factionId,
+                  pt.target.bodyId,
+                  pt.target.cellId,
+                  { preferredFleetId: idleCol.id, simTimeMonths }
+                ).state;
+              }
+            }
+          }
+        }
         const existingIds = new Set(runner.shipTracks.map((t) => t.id));
         for (const fl of runner.state.fleets) {
           if (!existingIds.has(fl.id)) {
@@ -945,6 +986,19 @@ export function updateContinuous(
           }
         }
       }
+    }
+
+    const colRes = advanceDailyColonization(runner.state, simTimeMonths, elapsedDays);
+    if (colRes.changedCount > 0) {
+      colonizationEventsCount = colRes.changedCount;
+      runner.state = colRes.state;
+      const aliveIds = new Set(runner.state.fleets.map((f) => f.id));
+      runner.shipTracks = runner.shipTracks.filter((tr) => aliveIds.has(tr.id));
+      for (const id of runner.frame.ships.keys()) {
+        if (!aliveIds.has(id)) runner.frame.ships.delete(id);
+      }
+    } else {
+      runner.state = colRes.state;
     }
   }
 
@@ -1003,6 +1057,7 @@ export function updateContinuous(
     events: detection.events,
     arrivalsCount,
     shipsLaunchedCount,
+    colonizationEventsCount,
     pairsChecked: detection.pairsChecked,
     pairsPruned: detection.pairsPruned,
   };

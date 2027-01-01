@@ -95,12 +95,20 @@ describe('synodicFrame comoving Sun–Planet math', () => {
     }
   });
 
-  it('rotates moon locks by the host planet Sun–Planet axis to avoid lunar-orbit wobble', () => {
+  it('rotates moon locks by the Moon–Host Planet axis instead of Moon–Sun', () => {
     const blueprint = {
       zones: [
         {
           zoneIdx: 0,
-          planets: [{ bodyIdx: 2, label: 'Earth', orbitRadiusScene: 20, visualRadius: 0.4 }],
+          planets: [
+            {
+              bodyIdx: 2,
+              label: 'Earth',
+              orbitRadiusScene: 20,
+              visualRadius: 0.4,
+              moons: [{ moonIdx: 0, moon: { name: 'Moon' } }],
+            },
+          ],
         },
       ],
     } as unknown as Parameters<typeof resolveTrackedSynodicAnchor>[1];
@@ -111,14 +119,105 @@ describe('synodicFrame comoving Sun–Planet math', () => {
     );
     expect(moonAnchor).toEqual({
       bodyKey: 'm:0:2:0',
+      axisPlanetKey: 'm:0:2:0',
+      starKey: 'p:0:2',
+      planetLabel: 'Moon',
+      primaryLabel: 'Earth',
+      mode: 'locked',
+    });
+
+    const moonStationAnchor = resolveTrackedSynodicAnchor(
+      { kind: 'station', zoneIdx: 0, bodyIdx: 2, moonIdx: 0 },
+      blueprint
+    );
+    expect(moonStationAnchor).toEqual({
+      bodyKey: 'stm:0:2:0',
+      axisPlanetKey: 'm:0:2:0',
+      starKey: 'p:0:2',
+      planetLabel: 'Moon',
+      primaryLabel: 'Earth',
+      mode: 'locked',
+    });
+
+    const planetAnchor = resolveTrackedSynodicAnchor(
+      { kind: 'planet', zoneIdx: 0, bodyIdx: 2 },
+      blueprint
+    );
+    expect(planetAnchor).toEqual({
+      bodyKey: 'p:0:2',
       axisPlanetKey: 'p:0:2',
       starKey: 'z:0',
       planetLabel: 'Earth',
+      primaryLabel: 'Sun',
       mode: 'locked',
     });
 
     const starAnchor = resolveTrackedSynodicAnchor({ kind: 'star', starIdx: 0 }, blueprint);
     expect(starAnchor).toBeNull();
+  });
+
+  it('keeps both Moon and Host Planet strictly stationary in camera space across 90° and 180° lunar orbits while the planet orbits the Sun', () => {
+    const rPlanet = 20;
+    const rMoon = 2.5;
+    const thetaP0 = 0.3;
+    const thetaM0 = 0.8;
+
+    const planet0: Vec3F64 = { x: Math.cos(thetaP0) * rPlanet, y: 0, z: Math.sin(thetaP0) * rPlanet };
+    const moon0: Vec3F64 = {
+      x: planet0.x + Math.cos(thetaM0) * rMoon,
+      y: 0,
+      z: planet0.z + Math.sin(thetaM0) * rMoon,
+    };
+
+    const camW: Vec3F64 = { x: moon0.x + 1.1, y: 1.8, z: moon0.z - 2.3 };
+    const tgtW: Vec3F64 = { x: moon0.x - 0.2, y: 0.1, z: moon0.z + 0.3 };
+
+    const initCamInBasis = projectIntoSynodicBasis(camW, moon0, thetaM0);
+    const initTgtInBasis = projectIntoSynodicBasis(tgtW, moon0, thetaM0);
+    const initMoonInCamBasis = projectIntoSynodicBasis(moon0, camW, thetaM0);
+    const initPlanetInCamBasis = projectIntoSynodicBasis(planet0, camW, thetaM0);
+
+    let prevPlanet = planet0;
+    let prevMoon = moon0;
+    for (const [pDeltaDeg, mDeltaDeg] of [
+      [15, 90],
+      [42, 180],
+    ] as const) {
+      const tp = thetaP0 + (pDeltaDeg * Math.PI) / 180;
+      const tm = thetaM0 + (mDeltaDeg * Math.PI) / 180;
+      const currPlanet: Vec3F64 = { x: Math.cos(tp) * rPlanet, y: 0, z: Math.sin(tp) * rPlanet };
+      const currMoon: Vec3F64 = {
+        x: currPlanet.x + Math.cos(tm) * rMoon,
+        y: 0,
+        z: currPlanet.z + Math.sin(tm) * rMoon,
+      };
+
+      applySynodicCameraStep(
+        camW,
+        tgtW,
+        prevMoon,
+        currMoon,
+        prevMoon,
+        currMoon,
+        prevPlanet,
+        currPlanet
+      );
+
+      const camB = projectIntoSynodicBasis(camW, currMoon, tm);
+      const tgtB = projectIntoSynodicBasis(tgtW, currMoon, tm);
+      const moonCamB = projectIntoSynodicBasis(currMoon, camW, tm);
+      const planetCamB = projectIntoSynodicBasis(currPlanet, camW, tm);
+
+      for (const axis of ['x', 'y', 'z'] as const) {
+        expect(Math.abs(camB[axis] - initCamInBasis[axis])).toBeLessThan(1e-10);
+        expect(Math.abs(tgtB[axis] - initTgtInBasis[axis])).toBeLessThan(1e-10);
+        expect(Math.abs(moonCamB[axis] - initMoonInCamBasis[axis])).toBeLessThan(1e-10);
+        expect(Math.abs(planetCamB[axis] - initPlanetInCamBasis[axis])).toBeLessThan(1e-10);
+      }
+
+      prevPlanet = currPlanet;
+      prevMoon = currMoon;
+    }
   });
 
   it('engages proximity synodic frame near a planet, applies hysteresis, and ignores the Sun', () => {

@@ -231,7 +231,7 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       let sDiff = scp.spaceport.xyz - u.anchorDir.xyz;
       let sPosE = dot(sDiff, u.east.xyz) * Rsp;
       let sPosN = dot(sDiff, u.north.xyz) * Rsp;
-      if (length(vec2<f32>(sPosE - camE, sPosN - camN)) > CITY_SCATTER_RADIUS_M) { continue; }
+      if (length(vec2<f32>(sPosE - camE, sPosN - camN)) > 10000.0) { continue; }
       let sRing = findClipmapRing(sPosE, sPosN);
       if (sRing.x < 0.0) { continue; }
       let srb = u32(sRing.x) * 4489u;
@@ -377,9 +377,20 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   var hitFloat = false;
   var hitDomed = false;
   var hitCityIdx: u32 = 0u;
+  var paintedAgri: f32 = 0.0;
+  var paintedSolar: f32 = 0.0;
+  var paintedMine: f32 = 0.0;
   for (var ci: u32 = 0u; ci < cityCount; ci = ci + 1u) {
     let cp = settlement.cities[ci];
     let cFlags = cityPointFlags(cp);
+    if ((cFlags & (CITY_FLAG_PAINT_AGRI | CITY_FLAG_PAINT_SOLAR | CITY_FLAG_PAINT_MINE)) != 0u) {
+      let pm = evalRuralPaintMask(dir3D, cp, ci, seed);
+      if ((cFlags & CITY_FLAG_PAINT_AGRI) != 0u) { paintedAgri = max(paintedAgri, pm); }
+      if ((cFlags & CITY_FLAG_PAINT_SOLAR) != 0u) { paintedSolar = max(paintedSolar, pm); }
+      if ((cFlags & CITY_FLAG_PAINT_MINE) != 0u) { paintedMine = max(paintedMine, pm); }
+      continue;
+    }
+    let isSuburbPaint = (cFlags & CITY_FLAG_PAINT_SUBURB) != 0u;
     let cFloat = (cFlags & CITY_FLAG_FLOATING) != 0u;
     let cDomed = (cFlags & CITY_FLAG_DOMED) != 0u;
     let dOut = evalCityDistricts(dir3D, cp);
@@ -394,7 +405,7 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       hitFloat = cFloat;
     }
     let csmp = evalCityPoint(dir3D, cp, ci, seed);
-    if (csmp.y > bestCore) {
+    if (!isSuburbPaint && csmp.y > bestCore) {
       bestCore = csmp.y;
       hitFloat = cFloat;
       hitDomed = cDomed;
@@ -547,7 +558,7 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 
   // 4) RURAL EXTRACTION / MINE (ignores temp & moisture!)
-  let mineSc = evalMineSuitability(dir3D, altNorm, coarseSlope, mineDensity, seed);
+  let mineSc = max(evalMineSuitability(dir3D, altNorm, coarseSlope, mineDensity, seed), paintedMine);
   if (mineSc > 0.34 && coarseSlope < 0.30) {
     let keepM = mix(0.06, 0.24, smoothstep(0.34, 0.68, mineSc));
     if (hExtra > keepM) { return; }
@@ -561,64 +572,66 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  // 5) RURAL SOLAR ARRAYS (synthetic/cybernetic) OR RURAL AGRICULTURE (organic)
+  // 5) RURAL SOLAR ARRAYS (synthetic/cybernetic or painted) OR RURAL AGRICULTURE (organic or painted)
   let agriIntensity = max(0.0, u.tileRelCam.w);
   let solarIntensity = max(0.0, -u.tileRelCam.w);
-  if (!isIce && coarseSlope < 0.20 && altNorm <= 0.48 && solarIntensity > 0.01) {
-    let solarSc = evalSolarSuitability(dir3D, smp.y, u.sunDir.w, smp.z, solarIntensity, seed);
-    if (solarSc > 0.34) {
-      let keepS = mix(0.12, 0.38, smoothstep(0.34, 0.68, solarSc));
-      if (hExtra > keepS) { return; }
-      var sVar: u32 = 24u;
-      var sYaw: f32 = 0.0; // aligned sun-tracking PV rows
-      var footM: f32 = mix(14.0, 18.0, h.y);
-      var sH: f32 = mix(5.5, 8.5, h.z);
-      if (h.x < 0.55) {
-        sVar = 24u; // tilted photovoltaic panel racks
-      } else if (h.x < 0.69) {
-        sVar = 25u; // heliostat ring + central thermal power tower
-        footM = mix(20.0, 26.0, h.y);
-        sH = mix(26.0, 44.0, h.z);
-        sYaw = h.z * 6.2831853;
-      } else if (h.x < 0.83) {
-        sVar = 26u; // substation box & transformer yard
-        footM = mix(13.0, 17.0, h.y);
-        sH = mix(8.0, 13.0, h.z);
-        sYaw = baseYaw;
-      } else {
-        sVar = 27u; // modular grid battery bank
-        footM = mix(14.0, 18.0, h.y);
-        sH = mix(7.0, 11.0, h.z);
-        sYaw = baseYaw;
-      }
-      let sinkM = max(1.0, sinkSlope * footM * 0.72);
-      emitCityInst(sVar, posE, heightM - sinkM, posN, sH, footM, sYaw, h.z);
+  let solarSc = max(
+    select(0.0, evalSolarSuitability(dir3D, smp.y, u.sunDir.w, smp.z, solarIntensity, seed), solarIntensity > 0.01),
+    paintedSolar
+  );
+  let agriSc = max(
+    select(0.0, evalAgriSuitability(dir3D, smp.y, u.sunDir.w, smp.z, agriIntensity, seed), agriIntensity > 0.01),
+    paintedAgri
+  );
+  if (!isIce && coarseSlope < 0.24 && altNorm <= 0.55 && solarSc > 0.34) {
+    let keepS = mix(0.12, 0.38, smoothstep(0.34, 0.68, solarSc));
+    if (hExtra > keepS) { return; }
+    var sVar: u32 = 24u;
+    var sYaw: f32 = 0.0; // aligned sun-tracking PV rows
+    var footM: f32 = mix(14.0, 18.0, h.y);
+    var sH: f32 = mix(5.5, 8.5, h.z);
+    if (h.x < 0.55) {
+      sVar = 24u; // tilted photovoltaic panel racks
+    } else if (h.x < 0.69) {
+      sVar = 25u; // heliostat ring + central thermal power tower
+      footM = mix(20.0, 26.0, h.y);
+      sH = mix(26.0, 44.0, h.z);
+      sYaw = h.z * 6.2831853;
+    } else if (h.x < 0.83) {
+      sVar = 26u; // substation box & transformer yard
+      footM = mix(13.0, 17.0, h.y);
+      sH = mix(8.0, 13.0, h.z);
+      sYaw = baseYaw;
+    } else {
+      sVar = 27u; // modular grid battery bank
+      footM = mix(14.0, 18.0, h.y);
+      sH = mix(7.0, 11.0, h.z);
+      sYaw = baseYaw;
     }
-  } else if (!isIce && coarseSlope < 0.20 && altNorm <= 0.48 && agriIntensity > 0.01) {
-    let agriSc = evalAgriSuitability(dir3D, smp.y, u.sunDir.w, smp.z, agriIntensity, seed);
-    if (agriSc > 0.34) {
-      let vFreq = clamp(u.anchorDir.w / 260.0, 600.0, 4800.0);
-      let vor = evalAgriVoronoi3D(dir3D, vFreq, seed);
-      let borderBias = 1.0 - smoothstep(0.0, 0.24, vor.y);
-      let keepA = mix(0.025, 0.18, borderBias) * smoothstep(0.34, 0.62, agriSc);
-      if (hExtra > keepA) { return; }
-      var aVar: u32 = 10u;
-      if (techLevel >= 0.55) {
-        // High-tech shifts rural props toward automated hydroponic domes & vertical agro-towers
-        aVar = select(12u, 13u, h.x < 0.52);
-        if (h.x > 0.85) { aVar = 11u; }
-      } else {
-        if (h.x < 0.28) { aVar = 10u; }      // barn + hay bales
-        else if (h.x < 0.52) { aVar = 11u; } // silos + water tank
-        else if (h.x < 0.72) { aVar = 14u; } // row-crop ridges & bales
-        else if (h.x < 0.90) { aVar = 12u; } // poly-tunnel greenhouse
-        else { aVar = 13u; }                 // harvester shed / agro-tower
-      }
-      let footM = mix(12.0, 20.0, h.y);
-      let aH = select(mix(8.5, 17.0, h.z), mix(20.0, 38.0, h.z) * mix(1.0, 1.35, techLevel), aVar == 13u);
-      let sinkM = max(0.85, slope * footM * 0.55);
-      emitCityInst(aVar, posE, heightM - sinkM, posN, aH, footM, h.z * 6.2831853, h.z);
+    let sinkM = max(1.0, sinkSlope * footM * 0.72);
+    emitCityInst(sVar, posE, heightM - sinkM, posN, sH, footM, sYaw, h.z);
+  } else if (!isIce && coarseSlope < 0.24 && altNorm <= 0.55 && agriSc > 0.34) {
+    let vFreq = clamp(u.anchorDir.w / 260.0, 600.0, 4800.0);
+    let vor = evalAgriVoronoi3D(dir3D, vFreq, seed);
+    let borderBias = 1.0 - smoothstep(0.0, 0.24, vor.y);
+    let keepA = mix(0.025, 0.18, borderBias) * smoothstep(0.34, 0.62, agriSc);
+    if (hExtra > keepA) { return; }
+    var aVar: u32 = 10u;
+    if (techLevel >= 0.55) {
+      // High-tech shifts rural props toward automated hydroponic domes & vertical agro-towers
+      aVar = select(12u, 13u, h.x < 0.52);
+      if (h.x > 0.85) { aVar = 11u; }
+    } else {
+      if (h.x < 0.28) { aVar = 10u; }      // barn + hay bales
+      else if (h.x < 0.52) { aVar = 11u; } // silos + water tank
+      else if (h.x < 0.72) { aVar = 14u; } // row-crop ridges & bales
+      else if (h.x < 0.90) { aVar = 12u; } // poly-tunnel greenhouse
+      else { aVar = 13u; }                 // harvester shed / agro-tower
     }
+    let footM = mix(12.0, 20.0, h.y);
+    let aH = select(mix(8.5, 17.0, h.z), mix(20.0, 38.0, h.z) * mix(1.0, 1.35, techLevel), aVar == 13u);
+    let sinkM = max(0.85, slope * footM * 0.55);
+    emitCityInst(aVar, posE, heightM - sinkM, posN, aH, footM, h.z * 6.2831853, h.z);
   }
 }
 
@@ -647,7 +660,7 @@ fn cs_place_domes(@builtin(global_invocation_id) gid: vec3<u32>) {
   let camN = ringMeta[0].originCellSkirt.y;
   let posE = dot(diffDir, u.east.xyz) * R;
   let posN = dot(diffDir, u.north.xyz) * R;
-  if (length(vec2<f32>(posE - camE, posN - camN)) > 1650.0) { return; }
+  if (length(vec2<f32>(posE - camE, posN - camN)) > 10000.0) { return; }
 
   let ringRes = findClipmapRing(posE, posN);
   var baseY: f32 = 0.0;
@@ -714,7 +727,8 @@ fn evalCityVS(in: CityVSIn, iid: u32, isLod1: bool) -> CityVSOut {
     return out;
   }
 
-  let altFade = 1.0 - smoothstep(3400.0, 8800.0, max(0.0, u.cameraMeta.x));
+  let isHeroSp = abs((inst.scaleYawSeedVar.w - 1.0) - 19.0) < 0.5;
+  let altFade = 1.0 - smoothstep(select(4200.0, 6500.0, isHeroSp), select(10500.0, 14000.0, isHeroSp), max(0.0, u.cameraMeta.x));
   if (altFade <= 0.005) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;
@@ -724,7 +738,8 @@ fn evalCityVS(in: CityVSIn, iid: u32, isLod1: bool) -> CityVSOut {
   let camDist = length(baseRel);
   let lodScaleC = select(clamp(u.north.w, 0.35, 2.5), 1.0, u.north.w <= 0.001);
   let cityLodCut = 720.0 * lodScaleC;
-  let cityMaxR = min(CITY_SCATTER_RADIUS_M, CITY_SCATTER_RADIUS_M * max(0.55, lodScaleC));
+  let baseMaxR = select(max(CITY_SCATTER_RADIUS_M * 1.65, 2600.0), 12000.0, isHeroSp);
+  let cityMaxR = baseMaxR * max(0.75, lodScaleC);
   if ((!isLod1 && camDist >= cityLodCut) || (isLod1 && (camDist < cityLodCut || camDist >= cityMaxR))) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;
@@ -1011,14 +1026,14 @@ fn evalDomeVS(in: CityVSIn, iid: u32, isLod1: bool) -> DomeVSOut {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;
   }
-  let altFade = 1.0 - smoothstep(2800.0, 7600.0, max(0.0, u.cameraMeta.x));
+  let altFade = 1.0 - smoothstep(5500.0, 12500.0, max(0.0, u.cameraMeta.x));
   if (altFade <= 0.005) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;
   }
   let baseRel = vec3<f32>(inst.posAndHeight.x, inst.posAndHeight.y, -inst.posAndHeight.z) + u.tileRelCam.xyz;
   let camDist = length(baseRel);
-  if ((!isLod1 && camDist >= 620.0) || (isLod1 && (camDist < 620.0 || camDist >= 2400.0))) {
+  if ((!isLod1 && camDist >= 620.0) || (isLod1 && (camDist < 620.0 || camDist >= 12000.0))) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     return out;
   }

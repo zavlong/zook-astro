@@ -40,23 +40,41 @@ import {
   updateContinuous,
   type GameSimRunner,
 } from './sim/simLoop';
+import {
+  cancelPendingColonization,
+  dispatchColonizeTile,
+  isColonyShip,
+  rerouteHoldingColonyShip,
+} from './sim/colonization';
+import {
+  addManualSurfaceRoad,
+  autoPlaceSurfacePin,
+  placeManualSurfacePin,
+  removeSurfacePin,
+  removeSurfaceRoad,
+  toggleSurfacePinLock,
+} from './sim/surfacePins';
 import type {
   DistrictType,
   GameOrder,
   GameOrderDraft,
   GameState,
   ShipDesign,
+  SurfaceRoadKind,
   SpaceCoord,
   StationDesign,
+  SurfacePinKind,
   TickMode,
 } from './sim/types';
 import { BottomOrbitalStrip } from './ui/BottomOrbitalStrip';
 import { DesignerDrydockModal } from './ui/designer/DesignerDrydockModal';
+import { DirectTerrainEditView } from './ui/DirectTerrainEditView';
 import { FloatingToolDrawer } from './ui/FloatingToolDrawer';
 import { GameSurfaceGlobe3D } from './ui/GameSurfaceGlobe3D';
 import { GameSystemOrrery3D } from './ui/GameSystemOrrery3D';
 import { GameTopBar, type CenterView } from './ui/GameTopBar';
 import { IconRail, type RailToolId } from './ui/IconRail';
+import { LandingZoneModal } from './ui/LandingZoneModal';
 import { MapModeDock, type SurfaceResourceFilter, type SurfaceTileMapMode } from './ui/MapModeDock';
 import { SelectionCard, type ContextSelection } from './ui/SelectionCard';
 import type { FleetsDrawerTab } from './ui/ShipyardPanel';
@@ -88,6 +106,8 @@ export function GameApp() {
   const [surfaceResourceFilter, setSurfaceResourceFilter] = useState<SurfaceResourceFilter>('dominant');
   const [mapModeOpacity, setMapModeOpacity] = useState<number>(0.4);
   const [mapModeContrast, setMapModeContrast] = useState<number>(1.0);
+  const [landingZoneModal, setLandingZoneModal] = useState<{ bodyId: string; fleetId: string } | null>(null);
+  const [terrainEditTarget, setTerrainEditTarget] = useState<{ bodyId: string; cellId: string } | null>(null);
 
   const [showOrbits, setShowOrbits] = useState(true);
   const [showBelts, setShowBelts] = useState(true);
@@ -269,6 +289,20 @@ export function GameApp() {
       const targetBody = state.bodies.find((b) => b.id === bodyId);
       if (!player || !targetBody) return;
 
+      // Right-clicking a colonizable planet with a Colony Ship selected opens Landing Zone Map Popup
+      if (!opts?.appendWaypoint && !targetBody.isGasOrIceGiant && targetBody.voronoiCells.some((c) => !c.isOcean)) {
+        const colShip = state.fleets.find(
+          (f) =>
+            selectedFleetIds.includes(f.id) &&
+            f.factionId === player.id &&
+            isColonyShip(f.shipClass)
+        );
+        if (colShip) {
+          setLandingZoneModal({ bodyId, fleetId: colShip.id });
+          return;
+        }
+      }
+
       if (state.tickMode === 'rtwp') {
         const runner = simRunnerRef.current;
         if (!runner) return;
@@ -426,6 +460,113 @@ export function GameApp() {
       return next;
     });
   }, []);
+
+  const syncNextState = useCallback((next: GameState, prev: GameState) => {
+    const runner = simRunnerRef.current;
+    if (runner && !wegoSweepRef.current && next !== prev) {
+      syncRunnerState(runner, next, {
+        simTimeMonths: runner.frame.simTimeMonths,
+        preserveContinuous: true,
+      });
+    }
+    return next;
+  }, []);
+
+  const handleColonizeTile = useCallback(
+    (bodyId: string, cellId: string, preferredFleetId?: string) => {
+      setState((prev) => {
+        const player = prev.factions.find((f) => f.isPlayer);
+        if (!player) return prev;
+        const simTimeMonths = simRunnerRef.current?.frame.simTimeMonths ?? prev.month;
+        const res = dispatchColonizeTile(prev, player.id, bodyId, cellId, {
+          preferredFleetId,
+          simTimeMonths,
+        });
+        return syncNextState(res.state, prev);
+      });
+    },
+    [syncNextState]
+  );
+
+  const handleCancelPendingClaim = useCallback(
+    (bodyId: string, cellId: string) => {
+      setState((prev) => syncNextState(cancelPendingColonization(prev, bodyId, cellId), prev));
+    },
+    [syncNextState]
+  );
+
+  const handleRerouteHoldingShip = useCallback(
+    (fleetId: string, nextCellId: string) => {
+      setState((prev) => {
+        const simTimeMonths = simRunnerRef.current?.frame.simTimeMonths ?? prev.month;
+        return syncNextState(rerouteHoldingColonyShip(prev, fleetId, nextCellId, simTimeMonths), prev);
+      });
+    },
+    [syncNextState]
+  );
+
+  const handlePlaceManualPin = useCallback(
+    (bodyId: string, cellId: string, kind: SurfacePinKind, localDir: [number, number, number], radiusRad: number) => {
+      setState((prev) => {
+        const player = prev.factions.find((f) => f.isPlayer);
+        if (!player) return prev;
+        return syncNextState(placeManualSurfacePin(prev, player.id, bodyId, cellId, kind, localDir, radiusRad), prev);
+      });
+    },
+    [syncNextState]
+  );
+
+  const handleAutoPlacePin = useCallback(
+    (bodyId: string, cellId: string, kind: SurfacePinKind) => {
+      setState((prev) => {
+        const player = prev.factions.find((f) => f.isPlayer);
+        if (!player) return prev;
+        return syncNextState(autoPlaceSurfacePin(prev, player.id, bodyId, cellId, kind), prev);
+      });
+    },
+    [syncNextState]
+  );
+
+  const handleTogglePinLock = useCallback(
+    (bodyId: string, cellId: string, pinId: string) => {
+      setState((prev) => syncNextState(toggleSurfacePinLock(prev, bodyId, cellId, pinId), prev));
+    },
+    [syncNextState]
+  );
+
+  const handleRemovePin = useCallback(
+    (bodyId: string, cellId: string, pinId: string) => {
+      setState((prev) => syncNextState(removeSurfacePin(prev, bodyId, cellId, pinId), prev));
+    },
+    [syncNextState]
+  );
+
+  const handleAddManualRoad = useCallback(
+    (
+      bodyId: string,
+      cellId: string,
+      points: [number, number, number][],
+      roadType: SurfaceRoadKind,
+      widthM: number
+    ) => {
+      setState((prev) => {
+        const player = prev.factions.find((f) => f.isPlayer);
+        if (!player) return prev;
+        return syncNextState(
+          addManualSurfaceRoad(prev, player.id, bodyId, cellId, points, { roadType, widthM }),
+          prev
+        );
+      });
+    },
+    [syncNextState]
+  );
+
+  const handleRemoveManualRoad = useCallback(
+    (bodyId: string, cellId: string, roadId: string) => {
+      setState((prev) => syncNextState(removeSurfaceRoad(prev, bodyId, cellId, roadId), prev));
+    },
+    [syncNextState]
+  );
 
   const handleSaveShipDesign = useCallback((design: ShipDesign) => {
     setState((prev) => ({
@@ -607,7 +748,7 @@ export function GameApp() {
       } else {
         progressRef.current = runner.frame.monthProgress;
         updateClockDom(runner, progressRef.current);
-        if (res.arrivalsCount > 0 || res.shipsLaunchedCount > 0) {
+        if (res.arrivalsCount > 0 || res.shipsLaunchedCount > 0 || res.colonizationEventsCount > 0) {
           const flushed = flushContinuousSpatialToState(runner);
           syncRunnerState(runner, flushed, { simTimeMonths: runner.frame.simTimeMonths, preserveContinuous: true });
           setState(flushed);
@@ -627,7 +768,19 @@ export function GameApp() {
       if (target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
       if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
 
+      if (terrainEditTarget && (e.key === 'Escape' || e.key === 'PageUp')) {
+        if (e.repeat) return;
+        if (e.key === 'Escape' && document.querySelector('[data-road-draft-active="true"]')) {
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        setTerrainEditTarget(null);
+        setCenterView('surface');
+        return;
+      }
       if (centerView === 'surface' && (e.key === 'Escape' || e.key === 'PageUp')) {
+        if (e.repeat) return;
         e.preventDefault();
         e.stopPropagation();
         setCenterView('orrery');
@@ -656,7 +809,7 @@ export function GameApp() {
     };
     window.addEventListener('keydown', onKeyDown, { capture: true });
     return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
-  }, [centerView, state.tickMode, handleStepDay, handleCommitTurn, selection, activeTool]);
+  }, [centerView, state.tickMode, handleStepDay, handleCommitTurn, selection, activeTool, terrainEditTarget]);
 
   const player = state.factions.find((f) => f.isPlayer)!;
   const playerFleetCount = state.fleets.filter((f) => f.factionId === player.id).length;
@@ -781,6 +934,10 @@ export function GameApp() {
             onDestroyDistrict={handleDestroyDistrict}
             onReplaceDistrict={handleReplaceDistrict}
             onRenameTile={handleRenameTile}
+            onColonizeTile={(bId, cId) => handleColonizeTile(bId, cId)}
+            onCancelPendingClaim={handleCancelPendingClaim}
+            onRerouteHoldingShip={handleRerouteHoldingShip}
+            onOpenTerrainEdit={(bId, cId) => setTerrainEditTarget({ bodyId: bId, cellId: cId })}
             onClearFleetRoute={handleClearFleetRoute}
             onLockCamera={() => {
               setCenterView('orrery');
@@ -791,7 +948,74 @@ export function GameApp() {
             onOpenShipDesigner={() => setActiveTool('ship_designer')}
           />
 
-          <BottomOrbitalStrip
+          {landingZoneModal && (() => {
+        const lBody = state.bodies.find((b) => b.id === landingZoneModal.bodyId);
+        const lFleet = state.fleets.find((f) => f.id === landingZoneModal.fleetId);
+        if (!lBody || !lFleet) return null;
+        return (
+          <LandingZoneModal
+            state={state}
+            body={lBody}
+            fleet={lFleet}
+            onClose={() => setLandingZoneModal(null)}
+            onDeploy={(cellId) => {
+              handleColonizeTile(lBody.id, cellId, lFleet.id);
+              setLandingZoneModal(null);
+            }}
+            onOrbitOnly={() => {
+              const runner = simRunnerRef.current;
+              const player = state.factions.find((f) => f.isPlayer);
+              if (player && state.tickMode === 'rtwp' && runner) {
+                setState(
+                  applyRtwpMoveOrders(runner, [
+                    {
+                      id: `rtwp-orb-${Date.now()}`,
+                      kind: 'move_fleet',
+                      factionId: player.id,
+                      fleetId: lFleet.id,
+                      targetBodyId: lBody.id,
+                      arrivalMode: 'orbit',
+                    },
+                  ])
+                );
+              } else {
+                handleQueueOrder({
+                  kind: 'move_fleet',
+                  fleetId: lFleet.id,
+                  targetBodyId: lBody.id,
+                  arrivalMode: 'orbit',
+                });
+              }
+              setLandingZoneModal(null);
+            }}
+          />
+        );
+      })()}
+
+      {terrainEditTarget && (() => {
+        const tBody = state.bodies.find((b) => b.id === terrainEditTarget.bodyId);
+        const tCell = tBody?.voronoiCells.find((c) => c.id === terrainEditTarget.cellId);
+        if (!tBody || !tCell) return null;
+        return (
+          <DirectTerrainEditView
+            state={state}
+            body={tBody}
+            cell={tCell}
+            onPlaceManualPin={handlePlaceManualPin}
+            onAutoPlacePin={handleAutoPlacePin}
+            onTogglePinLock={handleTogglePinLock}
+            onRemovePin={handleRemovePin}
+            onAddManualRoad={handleAddManualRoad}
+            onRemoveManualRoad={handleRemoveManualRoad}
+            onExit={() => {
+              setTerrainEditTarget(null);
+              setCenterView('surface');
+            }}
+          />
+        );
+      })()}
+
+      <BottomOrbitalStrip
             state={state}
             body={selectedBody}
             selectedOrbitalSlot={selectedOrbitalSlot}
