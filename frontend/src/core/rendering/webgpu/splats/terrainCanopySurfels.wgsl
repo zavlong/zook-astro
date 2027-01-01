@@ -344,7 +344,7 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
       outScale = vec3<f32>(max(sc.x, aaFloor * 1.05), max(sc.y * spread, aaFloor * 0.62), max(sc.z * spread, aaFloor * 0.62));
       let rootAO = mix(0.46, 1.0, smoothstep(0.0, 0.24, uPos.y));
       let woodAO = mix(0.56, 1.08, barkShade) * rootAO;
-      let twigAlbedo = mix(barkCol * 0.85, barkCol * vec3<f32>(1.32, 1.08, 0.92), barkShade) * (0.88 + leafHash01 * 0.24);
+      let twigAlbedo = mix(barkCol * 0.76, barkCol * vec3<f32>(1.38, 1.12, 0.90), barkShade) * mix(vec3<f32>(0.88, 0.92, 0.96), vec3<f32>(1.14, 1.02, 0.84), tint) * (0.82 + leafHash01 * 0.36);
       let ndlW = max(0.0, dot(macroN, L)) * canopyShad;
       let wrapW = max(0.0, (dot(macroN, L) + 0.36) / 1.36) * 0.28 * canopyShad;
       let sunRim = pow(max(0.0, dot(toSplat, L)), 3.5) * sunVis * (0.28 + 0.72 * canopyShad) * 0.44;
@@ -359,8 +359,9 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
       let sc = vec3<f32>(scRaw.x, mix(scRaw.y, scRaw.x * 0.82, farVol), mix(scRaw.z, scRaw.x * 0.62, farVol)) * select(1.0, 0.78, isDrifting);
       outScale = vec3<f32>(max(sc.x, aaFloor * 1.15), max(sc.y, aaFloor * 0.85), max(sc.z, aaFloor * 0.42));
       let crownAO = clamp(mix(0.22, 1.15, radialDepth) * (0.90 + 0.20 * clamp((uPos.y - 0.14) * 1.15, 0.0, 1.0)), 0.22, 1.22);
-      let shadeHue = mix(vec3<f32>(0.70, 0.92, 0.86), vec3<f32>(1.26, 1.08, 0.60), clamp(leafHash01 * 0.58 + radialDepth * 0.42, 0.0, 1.0));
-      var leafTint = baseLeafCol * shadeHue; var duskGlow = vec3<f32>(0.0);
+      let shadeHue = mix(vec3<f32>(0.64, 0.92, 0.84), vec3<f32>(1.34, 1.08, 0.52), clamp(leafHash01 * 0.52 + radialDepth * 0.32 + tint * 0.16, 0.0, 1.0));
+      let crownTintVar = mix(vec3<f32>(0.86, 1.04, 0.92), vec3<f32>(1.18, 0.96, 0.76), tint);
+      var leafTint = baseLeafCol * shadeHue * crownTintVar; var duskGlow = vec3<f32>(0.0);
       if (isDrifting) {
         leafTint = mix(leafTint, mix(vec3<f32>(1.38, 0.78, 0.22), vec3<f32>(0.26, 1.36, 1.28), alienFac), 0.55);
       } else if (isAccent) {

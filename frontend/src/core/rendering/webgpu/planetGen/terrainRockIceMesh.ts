@@ -213,44 +213,75 @@ const ROCK_SPECS: ReadonlyArray<RockSpec> = [
 
 function buildRockVariant(verts: number[], inds: number[], spec: RockSpec, subdiv: number): void {
   const { positions, triangles } = buildIcosphere(subdiv);
-  const deformed: V3[] = new Array(positions.length);
-  const creviceAOs: number[] = new Array(positions.length);
+  const vCount = positions.length;
+  const deformed: V3[] = new Array(vCount);
+  const creaseAOs: number[] = new Array(vCount);
   let minY = Infinity, maxY = -Infinity;
 
-  for (let i = 0; i < positions.length; i++) {
+  // Intersect 8 oblique geological fracture planes with a weathered ellipsoid (`meadow.js`-inspired)
+  const cuts: Array<[number, number, number, number]> = [];
+  for (let c = 0; c < 7; c++) {
+    const a = c * 2.39996 + spec.seed * 0.137;
+    const hHash = hash3(c, spec.seed, 17, 503);
+    const tilt = 0.10 + hHash * 0.72;
+    const side = Math.sqrt(1 - tilt * tilt);
+    const dist = 0.67 + hash3(c, spec.seed, 31, 911) * 0.26;
+    cuts.push([side * Math.cos(a), tilt, side * Math.sin(a), dist]);
+  }
+  cuts.push([0.14, 0.94, -0.15, 0.76 + hash3(7, spec.seed, 13, 733) * 0.14]);
+
+  for (let i = 0; i < vCount; i++) {
     const p = positions[i];
+    let s = 1.0;
+    let planeEdge = 0.0;
+    for (let c = 0; c < cuts.length; c++) {
+      const cut = cuts[c];
+      const d = p[0] * cut[0] + p[1] * cut[1] + p[2] * cut[2];
+      if (d > 1e-4) {
+        const hit = cut[3] / d;
+        if (hit < s) {
+          planeEdge = Math.max(planeEdge, clamp(1.0 - (s - hit) * 8.0, 0.0, 1.0));
+          s = hit;
+        }
+      }
+    }
     const [f1, edge] = voronoi3(p[0] * spec.vorFreq, p[1] * spec.vorFreq, p[2] * spec.vorFreq, spec.seed);
     const nFbm = fbm3(p[0] * spec.fbmFreq, p[1] * spec.fbmFreq, p[2] * spec.fbmFreq, spec.seed + 503, 3);
-    // Angular fracture planes with subtle flat facets
+    const nFine = fbm3(p[0] * 7.2, p[1] * 6.4, p[2] * 7.2, spec.seed + 1301, 2) - 0.5;
     const ridge = clamp(1.0 - edge * 1.45, 0.0, 1.0);
-    const r = 0.88 - ridge * spec.ridgeAmp + (nFbm - 0.5) * 2.0 * spec.fbmAmp - f1 * 0.08;
-    let x = p[0] * r * spec.scale[0];
+    const strata = Math.sin(p[1] * 12.0 + nFbm * 3.8) * 0.022;
+    const r = s * (0.94 + (nFbm - 0.5) * spec.fbmAmp * 1.35 + strata + nFine * 0.036) - ridge * spec.ridgeAmp * 0.42 - f1 * 0.04;
+    const x = p[0] * r * spec.scale[0];
     let y = p[1] * r * spec.scale[1];
-    let z = p[2] * r * spec.scale[2];
-    // Slightly flatten bottom so rocks sit firmly anchored when sunk 15–25%
-    if (y < -0.15) {
-      y = -0.15 + (y + 0.15) * 0.48;
-    }
-    if (y < -0.56) {
-      y = -0.56 + (y + 0.56) * 0.22;
-    }
+    const z = p[2] * r * spec.scale[2];
+    if (y < -0.16) y = -0.16 + (y + 0.16) * 0.44;
+    if (y < -0.50) y = -0.50 + (y + 0.50) * 0.22;
     deformed[i] = [x, y, z];
-    creviceAOs[i] = clamp(1.0 - ridge * 0.48, 0.42, 1.0);
+    creaseAOs[i] = clamp(1.0 - ridge * 0.42 - (1.0 - planeEdge) * 0.10, 0.44, 1.0);
     if (y < minY) minY = y;
     if (y > maxY) maxY = y;
   }
 
-  // Shift so every rock's flattened base sits at y = -0.26 for natural grounding when sunk 15–25%
-  const spanY = Math.max(0.25, maxY - minY);
-  const shiftY = -0.26 - minY;
+  // Smooth area-weighted vertex normals across shared indexed vertices (zero flat polygon facets!)
+  const nAccum = new Float32Array(vCount * 3);
   for (const [a, b, c] of triangles) {
-    const va: V3 = [deformed[a][0], deformed[a][1] + shiftY, deformed[a][2]];
-    const vb: V3 = [deformed[b][0], deformed[b][1] + shiftY, deformed[b][2]];
-    const vc: V3 = [deformed[c][0], deformed[c][1] + shiftY, deformed[c][2]];
-    const ha = clamp((deformed[a][1] - minY) / spanY, 0.0, 1.0);
-    const hb = clamp((deformed[b][1] - minY) / spanY, 0.0, 1.0);
-    const hc = clamp((deformed[c][1] - minY) / spanY, 0.0, 1.0);
-    pushFaceTri(verts, inds, va, vb, vc, [ha, creviceAOs[a]], [hb, creviceAOs[b]], [hc, creviceAOs[c]]);
+    const fn = cross3(sub3(deformed[b], deformed[a]), sub3(deformed[c], deformed[a]));
+    nAccum[a * 3] += fn[0]; nAccum[a * 3 + 1] += fn[1]; nAccum[a * 3 + 2] += fn[2];
+    nAccum[b * 3] += fn[0]; nAccum[b * 3 + 1] += fn[1]; nAccum[b * 3 + 2] += fn[2];
+    nAccum[c * 3] += fn[0]; nAccum[c * 3 + 1] += fn[1]; nAccum[c * 3 + 2] += fn[2];
+  }
+
+  const baseVert = verts.length / 8;
+  const spanY = Math.max(0.25, maxY - minY);
+  const shiftY = -0.28 - minY;
+  for (let i = 0; i < vCount; i++) {
+    const d = deformed[i];
+    const n = norm3([nAccum[i * 3], nAccum[i * 3 + 1], nAccum[i * 3 + 2]]);
+    const h01 = clamp((d[1] - minY) / spanY, 0.0, 1.0);
+    verts.push(d[0], d[1] + shiftY, d[2], n[0], n[1], n[2], h01, creaseAOs[i]);
+  }
+  for (const [a, b, c] of triangles) {
+    inds.push(baseVert + a, baseVert + b, baseVert + c);
   }
 }
 
@@ -350,7 +381,7 @@ export function createProceduralRockAtlasMeshes(): {
       variantRanges,
     };
   };
-  return { lod0: build(2), lod1: build(1) };
+  return { lod0: build(4), lod1: build(2) };
 }
 
 export function createProceduralIcebergAtlasMeshes(): {

@@ -419,6 +419,9 @@ fn cs_place_trees(@builtin(global_invocation_id) gid: vec3<u32>) {
 @group(0) @binding(1) var<storage, read> treeInstances: array<TreeInstance>;
 @group(0) @binding(2) var leafAtlasTex: texture_2d<f32>;
 @group(0) @binding(3) var leafAtlasSampler: sampler;
+@group(1) @binding(0) var pbrAlbedoTex: texture_2d_array<f32>;
+@group(1) @binding(1) var pbrNormalTex: texture_2d_array<f32>;
+@group(1) @binding(2) var pbrSampler: sampler;
 
 struct TreeVSIn {
   @location(0) pos: vec3<f32>,
@@ -626,28 +629,41 @@ fn shadeTreeSurface(in: TreeVSOut, atlasSample: vec4<f32>, useAtlas: bool) -> ve
   }
 
   let isLeaf = step(0.5, in.partAO.x);
-  // Seamless multi-scale cylindrical fissured bark + analytic tangent-frame bump map (zero dpdx/dpdy, zero flicker)
+  // Real photographic bark scan (`bark_conifer` layer 0 / `bark_broadleaf` layer 1) + moss & lichen (`wood.js`)
+  let barkLayer = select(1, 0, biome == 0u);
+  let barkUV = vec2<f32>(in.uv.x * 2.0 + tint * 0.73, in.uv.y * 3.5 + tint * 0.41);
+  let barkPbr = textureSample(pbrAlbedoTex, pbrSampler, barkUV, barkLayer);
+  let barkNrmPbr = textureSample(pbrNormalTex, pbrSampler, barkUV, barkLayer);
+  let mossPbr = textureSample(pbrAlbedoTex, pbrSampler, barkUV * 1.25, 2);
   let barkEval = evalTrunkBark(in.uv, localH, dot(N, L), u.planet.planetSeed);
   var N_eff = N;
   if (isLeaf < 0.5 && detailFade > 0.02) {
-    let hU = evalTrunkBark(in.uv + vec2<f32>(0.010, 0.0), localH, dot(N, L), u.planet.planetSeed).x;
-    let hV = evalTrunkBark(in.uv + vec2<f32>(0.0, 0.010), localH, dot(N, L), u.planet.planetSeed).x;
+    let tN = (barkNrmPbr.xyz * 2.0 - 1.0) * vec3<f32>(1.35, 1.35, 1.0);
     let upRef = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(N.y) > 0.92);
     let barkT = normalize(cross(upRef, N));
     let barkB = normalize(cross(N, barkT));
-    N_eff = normalize(N - (barkT * (hU - barkEval.x) * 0.65 + barkB * (hV - barkEval.x) * 0.45) * detailFade);
+    let nPert = normalize(barkT * tN.x + barkB * tN.y + N * max(0.22, tN.z));
+    N_eff = normalize(mix(N, nPert, detailFade * 0.88));
   }
-  let furrowH = mix(0.68, barkEval.x, detailFade);
+  let furrowH = mix(0.68, barkPbr.a, detailFade);
   let fineG = mix(0.5, barkEval.y, detailFade);
-  let rootAO = mix(0.84, 1.0, smoothstep(0.0, 0.20, localH));
-  let barkCrevShade = mix(0.72, 1.22, furrowH) * (0.92 + fineG * 0.16);
-  let woodTint = mix(u.landLow.rgb, vec3<f32>(0.46, 0.38, 0.31), 0.70) * mix(vec3<f32>(0.90, 0.86, 0.82), vec3<f32>(1.08, 0.98, 0.88), tint);
-  var barkCol = woodTint * barkScale * barkCrevShade * rootAO;
-  if (biome <= 2u && barkEval.z > 0.01) {
-    let mossCol = u.flora.rgb * vec3<f32>(0.28, 0.44, 0.20) * (0.82 + fineG * 0.30) * rootAO;
-    barkCol = mix(barkCol, mossCol, barkEval.z * 0.48 * detailFade);
+  let rootAO = mix(0.58, 1.0, smoothstep(0.0, 0.24, localH));
+  let upperBleach = mix(0.92, 1.16, smoothstep(0.35, 0.92, localH));
+  let barkHueVar = mix(vec3<f32>(0.84, 0.80, 0.78), vec3<f32>(1.14, 0.98, 0.84), tint);
+  let barkLuma = max(0.05, dot(barkPbr.rgb, vec3<f32>(0.299, 0.587, 0.114)));
+  let photoBark = clamp(barkPbr.rgb / barkLuma, vec3<f32>(0.68), vec3<f32>(1.42)) * mix(0.48, 1.48, barkLuma);
+  let woodTint = mix(u.landLow.rgb, vec3<f32>(0.50, 0.41, 0.33), 0.72) * barkHueVar * upperBleach;
+  var barkCol = woodTint * barkScale * mix(vec3<f32>(1.0), photoBark, 0.45 + 0.55 * detailFade) * mix(0.52, 1.12, furrowH) * rootAO;
+  // Pale crustose lichen patches on mid/upper bark (`wood.js`)
+  let lichenP = smoothstep(0.58, 0.82, barkEval.y * 0.7 + barkEval.x * 0.3) * smoothstep(0.14, 0.55, localH) * select(0.0, 0.38, biome <= 2u);
+  barkCol = mix(barkCol, vec3<f32>(0.54, 0.58, 0.49) * mix(0.65, 1.10, barkPbr.a), lichenP * detailFade);
+  // Climbing basal moss sampled from `soil_humus`
+  let basalMoss = (1.0 - smoothstep(0.06, 0.28, localH)) * smoothstep(0.38, 0.72, barkEval.z * 0.85 + (1.0 - max(0.0, dot(N, L))) * 0.35);
+  if (biome <= 2u && basalMoss > 0.01) {
+    let mossCol = u.flora.rgb * vec3<f32>(0.34, 0.54, 0.22) * mix(0.68, 1.44, mossPbr.g) * rootAO;
+    barkCol = mix(barkCol, mossCol, basalMoss * 0.62 * detailFade);
   }
-  let ndlBark = select(ndl, max(0.0, dot(N_eff, L)) * mix(0.88, 1.10, furrowH * detailFade + 0.5 * (1.0 - detailFade)), isLeaf < 0.5);
+  let ndlBark = select(ndl, max(0.0, dot(N_eff, L)) * mix(0.76, 1.12, furrowH), isLeaf < 0.5);
 
   // Foliage hue variation (per-instance + intra-cluster `.b` shift) + atlas vein/depth shading
   let hueShift = mix(vec3<f32>(0.90, 1.05, 0.90), vec3<f32>(1.12, 0.97, 0.80), tint);

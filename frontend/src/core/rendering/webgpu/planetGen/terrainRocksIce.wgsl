@@ -86,6 +86,9 @@ const ICE_SCATTER_RADIUS_M: f32 = 2016.0;
 @group(0) @binding(10) var<storage, read> iceInstances: array<IcebergInstance>;
 @group(0) @binding(11) var<storage, read> settlement: SettlementBuffer;
 @group(0) @binding(12) var<storage, read> cityFootprintGrid: array<vec4<f32>>;
+@group(1) @binding(0) var pbrAlbedoTex: texture_2d_array<f32>;
+@group(1) @binding(1) var pbrNormalTex: texture_2d_array<f32>;
+@group(1) @binding(2) var pbrSampler: sampler;
 
 fn rockBlockedByRoadOrBuilding(posE: f32, posN: f32, rockDir: vec3<f32>, cityCount: u32) -> bool {
   let padRad = 4.0 / max(u.anchorDir.w, 1000.0);
@@ -633,46 +636,63 @@ fn fs_rock(in: RockVSOut) -> @location(0) vec4<f32> {
   let tint = in.instMeta.x;
   let capBiome = in.instMeta.y;
   let camDist = in.instMeta.z;
-  let detailFade = 1.0 - smoothstep(20.0, 150.0, camDist);
+  let detailFade = 1.0 - smoothstep(24.0, 145.0, camDist);
 
-  // Object-space 3D triplanar fBm & horizontal strata bands
+  // Triplanar photographic PBR sampling (`rock_granite` layer 4 / `rock_basalt` layer 5)
   let w3 = pow(abs(in.objNormal), vec3<f32>(4.0));
   let triW = w3 / max(1e-4, w3.x + w3.y + w3.z);
-  let pS = in.objPos * 3.8 + vec3<f32>(tint * 11.3, 0.0, tint * 5.7);
-  let fXY = fbm3p(vec3<f32>(pS.xy, 0.5));
-  let fYZ = fbm3p(vec3<f32>(pS.yz, 1.7));
-  let fXZ = fbm3p(vec3<f32>(pS.xz, 3.1));
-  let triFbm = fXY * triW.z + fYZ * triW.x + fXZ * triW.y;
-  let strata = sin(in.objPos.y * 14.0 + triFbm * 4.5) * 0.5 + 0.5;
+  let pS = in.objPos * 0.85 + vec3<f32>(tint * 1.73, tint * 0.61, tint * 2.19);
+  let isDarkRock = u.flags.z > 0.5 || dot(u.landHigh.rgb, vec3<f32>(0.3, 0.6, 0.1)) < 0.34;
+  let rockLayer = select(4, 5, isDarkRock);
+  let aXY = textureSample(pbrAlbedoTex, pbrSampler, pS.xy, rockLayer);
+  let aYZ = textureSample(pbrAlbedoTex, pbrSampler, pS.yz, rockLayer);
+  let aXZ = textureSample(pbrAlbedoTex, pbrSampler, pS.xz, rockLayer);
+  let rockPbr = aXY * triW.z + aYZ * triW.x + aXZ * triW.y;
+
+  let nXY = textureSample(pbrNormalTex, pbrSampler, pS.xy, rockLayer);
+  let nYZ = textureSample(pbrNormalTex, pbrSampler, pS.yz, rockLayer);
+  let nXZ = textureSample(pbrNormalTex, pbrSampler, pS.xz, rockLayer);
+  let nBlend = nXY * triW.z + nYZ * triW.x + nXZ * triW.y;
+
+  let triFbm = fbm3p(in.objPos * 3.1 + vec3<f32>(tint * 11.3, 0.0, tint * 5.7));
+  let strata = sin(in.objPos.y * 13.0 + triFbm * 4.2) * 0.5 + 0.5;
 
   var N = normalize(in.worldNormal);
-  // 3D Voronoi micro-normal bump faded with distance
   if (detailFade > 0.01) {
-    let vp = in.objPos * 5.6 + vec3<f32>(tint * 7.0);
-    let e = 0.08;
-    let vc = voronoi3p(vp);
-    let gx = voronoi3p(vp + vec3<f32>(e, 0.0, 0.0)) - vc;
-    let gy = voronoi3p(vp + vec3<f32>(0.0, e, 0.0)) - vc;
-    let gz = voronoi3p(vp + vec3<f32>(0.0, 0.0, e)) - vc;
-    N = normalize(N + vec3<f32>(gx, gy, gz) * (0.42 * detailFade));
+    let tN = (nBlend.xyz * 2.0 - 1.0) * vec3<f32>(1.18, 1.18, 1.0);
+    let upRef = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(N.y) > 0.90);
+    let tVec = normalize(cross(upRef, N));
+    let bVec = normalize(cross(N, tVec));
+    let nPert = normalize(tVec * tN.x + bVec * tN.y + N * max(0.25, tN.z));
+    N = normalize(mix(N, nPert, detailFade * 0.85));
   }
 
-  let rockBase = mix(u.landHigh.rgb * 0.72, u.landLow.rgb * 0.68, strata * 0.55 + triFbm * 0.45);
-  let rockVar = rockBase * (0.82 + tint * 0.34);
+  let rockLuma = max(0.05, dot(rockPbr.rgb, vec3<f32>(0.299, 0.587, 0.114)));
+  let geoTint = mix(u.landHigh.rgb * 0.78, u.landLow.rgb * 0.70, strata * 0.45 + triFbm * 0.55) * mix(vec3<f32>(0.88, 0.91, 0.98), vec3<f32>(1.12, 1.03, 0.90), tint);
+  let rockVar = geoTint * clamp(rockPbr.rgb / rockLuma, vec3<f32>(0.70), vec3<f32>(1.38)) * mix(0.55, 1.55, rockLuma);
 
-  // Upward-facing biome dust / snow / moss cap
-  let capMask = smoothstep(0.55, 0.85, N.y) * (0.72 + 0.28 * triFbm);
+  // Photo mossy humus (layer 2), snow crust (layer 7) & pale crustose lichen on upward faces
+  let sSnow = textureSample(pbrAlbedoTex, pbrSampler, pS.xz * 1.15, 7);
+  let sMoss = textureSample(pbrAlbedoTex, pbrSampler, pS.xz * 1.25, 2);
+  let lichenMask = smoothstep(0.56, 0.82, triFbm + N.y * 0.18 - 0.12) * smoothstep(0.25, 0.75, N.y) * select(0.0, 0.42, u.flags.x > 0.5 && u.flags.z < 0.5);
+  let capMask = smoothstep(0.50, 0.84, N.y) * (0.68 + 0.32 * triFbm);
   var capColor = mix(u.landHigh.rgb, u.landLow.rgb, 0.45);
+  var capAO = 1.0;
   if (capBiome > 1.5) {
-    capColor = mix(u.ice.rgb, vec3<f32>(0.96, 0.98, 1.0), 0.58);
+    capColor = mix(u.ice.rgb, vec3<f32>(0.96, 0.98, 1.0), 0.58) * mix(0.76, 1.18, sSnow.r);
+    capAO = mix(1.0, sSnow.a, 0.65);
   } else if (capBiome > 0.5) {
-    capColor = mix(u.flora.rgb * 0.72, u.landLow.rgb * 0.68, 0.32);
+    capColor = mix(u.flora.rgb * 0.68, u.landLow.rgb * 0.58, 0.25) * mix(0.62, 1.42, sMoss.g);
+    capAO = mix(1.0, sMoss.a, 0.75);
   }
-  let groundAO = mix(0.52, 1.0, smoothstep(0.0, 0.40, in.aux.x));
-  let albedo = mix(rockVar, capColor, capMask) * in.aux.y * groundAO;
+  let baseLichen = mix(rockVar, vec3<f32>(0.60, 0.64, 0.56) * mix(0.75, 1.15, rockLuma), lichenMask);
+  let groundAO = mix(0.38, 1.0, smoothstep(0.0, 0.42, in.aux.x));
+  let photoAO = mix(rockPbr.a, capAO, capMask);
+  let albedo = mix(baseLichen, capColor, capMask) * in.aux.y * groundAO * mix(1.0, photoAO, 0.85);
 
   let L = normalize(u.sunDir.xyz);
   let V = normalize(-in.relPos);
+  let H = normalize(L + V);
   let ndl = max(0.0, dot(N, L));
   let dayFactor = smoothstep(-0.14, 0.28, L.y);
   let sunVis = smoothstep(-0.06, 0.14, L.y);
@@ -680,11 +700,15 @@ fn fs_rock(in: RockVSOut) -> @location(0) vec4<f32> {
   let skyAmbient = mix(vec3<f32>(0.026, 0.036, 0.058), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.32), dayFactor * atmo);
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.30);
 
+  // Subtle quartz/mica crystalline mineral micro-glint driven by PBR roughness map
+  let rough = clamp(nBlend.a, 0.34, 0.98);
+  let crystalSpec = pow(max(0.0, dot(N, H)), mix(64.0, 10.0, rough)) * clamp((0.76 - rough) * 1.6, 0.0, 0.55) * (1.0 - capMask * 0.6) * ndl * sunVis;
+
   let aurDir = u.auroraDir.xyz;
   let aurRimCol = mix(u.auroraLight.rgb, u.auroraLight.rgb * vec3<f32>(1.18, 0.88, 1.38), u.auroraDir.w);
   let aurTop = u.auroraLight.rgb * (0.32 + 0.68 * max(0.0, dot(N, aurDir)));
   let aurRim = aurRimCol * pow(1.0 - max(0.0, dot(N, V)), 3.0) * smoothstep(-0.12, 0.65, dot(N, aurDir)) * (0.24 + capMask * 0.22) * groundAO;
-  var lit = albedo * (skyAmbient * (0.36 + 0.28 * max(0.0, N.y)) + aurTop + starTint * ndl * 1.24 * sunVis) + aurRim;
+  var lit = albedo * (skyAmbient * (0.36 + 0.28 * max(0.0, N.y)) + aurTop + starTint * ndl * 1.24 * sunVis) + starTint * crystalSpec + aurRim;
   lit = lit / (vec3<f32>(0.88) + lit * 0.30);
 
   let isUnderwater = u.flags.y > 0.5 && u.planet.seaLevel > 0.001 && u.cameraMeta.x < 0.0;

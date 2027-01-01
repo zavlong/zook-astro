@@ -139,6 +139,7 @@ import {
   type SharedHdrPostResources,
 } from '../splats/terrainHdrPost';
 import { computeGroundAuroraLight, deriveMagnetosphericAurora } from '../splats/auroraPhysics';
+import { getOrCreatePlanetaryPbr, type PlanetaryPbrResources } from './planetaryPbrTextures';
 import { recordGpuFrame } from '../createWebGPURenderer';
 
 export interface TerrainViewportCanvasHandle {
@@ -189,6 +190,7 @@ interface SharedTerrainCoreResources {
   terrainBaseFloorPipeline: GPURenderPipeline;
   waterPipeline: GPURenderPipeline;
   stormMaps: StormMapsResources;
+  pbrMaps: PlanetaryPbrResources;
   ringVertsBuf: GPUBuffer;
   solidIndexBuf: GPUBuffer;
   hollowIndexBuf: GPUBuffer;
@@ -260,6 +262,23 @@ function getOrCreateSharedTerrainCoreResources(
     ]);
 
     const stormMaps = getOrCreateStormMaps(ctx.device);
+    const pbrMaps = getOrCreatePlanetaryPbr(ctx.device);
+    const terrainGroup0BGL = ctx.device.createBindGroupLayout({
+      label: 'terrainPatchGroup0BGL',
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+        { binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+        { binding: 3, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+        { binding: 4, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+        { binding: 5, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+        { binding: 6, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
+      ],
+    });
+    const terrainPipelineLayout = ctx.device.createPipelineLayout({
+      label: 'terrainPatchPipelineLayout',
+      bindGroupLayouts: [terrainGroup0BGL, pbrMaps.bgl],
+    });
     const waterGroup0BGL = ctx.device.createBindGroupLayout({
       label: 'terrainWaterGroup0BGL',
       entries: [
@@ -307,7 +326,7 @@ function getOrCreateSharedTerrainCoreResources(
       }),
       ctx.device.createRenderPipelineAsync({
         label: 'terrainPatchPipeline',
-        layout: 'auto',
+        layout: terrainPipelineLayout,
         vertex: { module: terrainMod, entryPoint: 'vs_main' },
         fragment: { module: terrainMod, entryPoint: 'fs_main', targets: [{ format: HDR_COLOR_FORMAT }] },
         primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
@@ -319,7 +338,7 @@ function getOrCreateSharedTerrainCoreResources(
       }),
       ctx.device.createRenderPipelineAsync({
         label: 'terrainBaseFloorPipeline',
-        layout: 'auto',
+        layout: terrainPipelineLayout,
         vertex: { module: terrainMod, entryPoint: 'vs_main' },
         fragment: { module: terrainMod, entryPoint: 'fs_main', targets: [{ format: HDR_COLOR_FORMAT }] },
         primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
@@ -393,6 +412,7 @@ function getOrCreateSharedTerrainCoreResources(
       terrainBaseFloorPipeline,
       waterPipeline,
       stormMaps,
+      pbrMaps,
       ringVertsBuf,
       solidIndexBuf,
       hollowIndexBuf,
@@ -2026,6 +2046,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             isFp && gfx.terrainDetail === 'low' ? CLIPMAP_RING_COUNT - 2 : CLIPMAP_RING_COUNT;
           pass.setPipeline(g.res.terrainPipeline);
           pass.setBindGroup(0, g.terrainBG);
+          pass.setBindGroup(1, g.res.pbrMaps.bindGroup);
           if (visibleRings[0]) {
             pass.setIndexBuffer(g.res.solidIndexBuf, 'uint32');
             pass.drawIndexed(g.res.solidIndexCount, 1, 0, 0, 0);

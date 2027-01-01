@@ -79,6 +79,9 @@ struct ClipmapRingMeta {
 @group(0) @binding(4) var<storage, read> bakedNormals: array<vec4<f32>>;
 @group(0) @binding(5) var<storage, read> ringMeta: array<ClipmapRingMeta>;
 @group(0) @binding(6) var<storage, read> settlement: SettlementBuffer;
+@group(1) @binding(0) var pbrAlbedoTex: texture_2d_array<f32>;
+@group(1) @binding(1) var pbrNormalTex: texture_2d_array<f32>;
+@group(1) @binding(2) var pbrSampler: sampler;
 
 struct VSOut {
   @builtin(position) pos: vec4<f32>,
@@ -1045,19 +1048,49 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 
   // Material-driven Blinn-Phong specular + velvety grass/snow grazing sheen + crystal sparkle
   let isSatLayer = select(0.0, 1.0, displayLayer == 0u);
+  var N_eff = N;
+  var pbrAO: f32 = 1.0;
+  let pbrFade = (1.0 - smoothstep(26.0, 98.0, dist)) * isSatLayer * (1.0 - cityGroundMask) * (1.0 - submergedMask);
+  if (pbrFade > 0.01) {
+    let ePos = dot(lp, u.east.xyz);
+    let nPos = dot(lp, u.north.xyz);
+    let uvA = vec2<f32>(0.29 * ePos - 0.12 * nPos, 0.12 * ePos + 0.29 * nPos);
+    let uvB = vec2<f32>(uvA.x * 1.49 + uvA.y * 0.19, uvA.y * 1.49 - uvA.x * 0.19);
+    let isDarkR = isMolten > 0.5 || dot(u.landHigh.rgb, vec3<f32>(0.3, 0.6, 0.1)) < 0.34;
+    let rockL = select(4, 5, isDarkR);
+    let pbrMip = clamp(log2(max(1.0, dist * 0.28)), 0.0, 6.0);
+    let aHum = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA, 2, pbrMip);
+    let aLit = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvB, 3, pbrMip);
+    let aRck = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.72, rockL, pbrMip);
+    let aSnd = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.85, 6, pbrMip);
+    let aSnw = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.65, 7, pbrMip);
+    let nHum = textureSampleLevel(pbrNormalTex, pbrSampler, uvA, 2, pbrMip);
+    let nRck = textureSampleLevel(pbrNormalTex, pbrSampler, uvA * 0.72, rockL, pbrMip);
+    let nSnd = textureSampleLevel(pbrNormalTex, pbrSampler, uvA * 0.85, 6, pbrMip);
+    let pbrM = mix(mix(mix(aSnd, mix(aHum, aLit, 0.45), clamp(wGrass + 0.35, 0.0, 1.0)), aRck, clamp(wRock, 0.0, 1.0)), aSnw, clamp(wSnow, 0.0, 1.0));
+    let nMix = mix(mix(nSnd.xyz, nHum.xyz, clamp(wGrass, 0.0, 1.0)), nRck.xyz, clamp(wRock, 0.0, 1.0)) * 2.0 - 1.0;
+    let pbrLuma = max(0.05, dot(pbrM.rgb, vec3<f32>(0.299, 0.587, 0.114)));
+    biomeCol = biomeCol * mix(vec3<f32>(1.0), clamp(pbrM.rgb / pbrLuma, vec3<f32>(0.70), vec3<f32>(1.36)) * mix(0.70, 1.34, pbrLuma), pbrFade * 0.78);
+    pbrAO = mix(1.0, pbrM.a, pbrFade * 0.72);
+    let upRefP = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(N.y) > 0.90);
+    let tP = normalize(cross(upRefP, N));
+    let bP = normalize(cross(N, tP));
+    N_eff = normalize(mix(N, normalize(tP * nMix.x + bP * nMix.y + N * max(0.28, nMix.z)), pbrFade * 0.72));
+  }
   if (isCloudCityMode && cityGroundMask > 0.01) {
     matRough = mix(matRough, 0.76, cityGroundMask);
     matSpec = mix(matSpec, 0.16, cityGroundMask);
   }
+  let ndlEff = max(0.0, dot(N_eff, L));
   let specPow = mix(112.0, 12.0, matRough);
-  let specTerm = pow(max(0.0, dot(N, H)), specPow) * matSpec * sunVis * isSatLayer;
-  let grazingSheen = pow(1.0 - max(0.0, dot(N, V)), 4.0) * (wGrass * 0.16 + wSnow * 0.14) * (1.0 - submergedMask) * sunVis * isSatLayer;
+  let specTerm = pow(max(0.0, dot(N_eff, H)), specPow) * matSpec * sunVis * isSatLayer;
+  let grazingSheen = pow(1.0 - max(0.0, dot(N_eff, V)), 4.0) * (wGrass * 0.16 + wSnow * 0.14) * (1.0 - submergedMask) * sunVis * isSatLayer;
 
   let aurDir = u.auroraDir.xyz;
   let aurRimCol = mix(u.auroraLight.rgb, u.auroraLight.rgb * vec3<f32>(1.18, 0.88, 1.38), u.auroraDir.w);
-  let aurTop = u.auroraLight.rgb * (0.34 + 0.66 * max(0.0, dot(N, aurDir)));
-  let aurRim = aurRimCol * pow(1.0 - max(0.0, dot(N, V)), 3.2) * smoothstep(-0.12, 0.68, dot(N, aurDir)) * (0.18 + wSnow * 0.58 + wGrass * 0.24) * 0.30 * (1.0 - submergedMask);
-  var lit = biomeCol * (skyAmbient * (0.28 + 0.32 * max(0.0, N.y)) + aurTop + starTint * ndl * 1.24 * sunVis) + starTint * (specTerm + matSpark * sunVis + grazingSheen) + aurRim + cityNightGlow;
+  let aurTop = u.auroraLight.rgb * (0.34 + 0.66 * max(0.0, dot(N_eff, aurDir)));
+  let aurRim = aurRimCol * pow(1.0 - max(0.0, dot(N_eff, V)), 3.2) * smoothstep(-0.12, 0.68, dot(N_eff, aurDir)) * (0.18 + wSnow * 0.58 + wGrass * 0.24) * 0.30 * (1.0 - submergedMask);
+  var lit = biomeCol * pbrAO * (skyAmbient * (0.28 + 0.32 * max(0.0, N_eff.y)) + aurTop + starTint * ndlEff * 1.24 * sunVis) + starTint * (specTerm + matSpark * sunVis + grazingSheen) + aurRim + cityNightGlow;
 
   // Subtle underwater sunlight caustics across shallow ocean floors
   let isUnderwater = hasOceanNow > 0.5 && u.cameraMeta.x < 0.0;

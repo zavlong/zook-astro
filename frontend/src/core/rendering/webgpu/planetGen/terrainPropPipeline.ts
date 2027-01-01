@@ -16,6 +16,7 @@ import terrainMarineFloraWgsl from './terrainMarineFlora.wgsl?raw';
 import terrainShrubsWgsl from './terrainShrubs.wgsl?raw';
 import terrainCityFieldWgsl from './terrainCityField.wgsl?raw';
 import terrainCitiesWgsl from './terrainCities.wgsl?raw';
+import { getOrCreatePlanetaryPbr, type PlanetaryPbrResources } from './planetaryPbrTextures';
 import type { SharedPlanetGpuDevice } from './sharedPlanetGpu';
 import {
   CITY_INSTANCE_STRIDE,
@@ -58,6 +59,7 @@ import {
 } from './terrainRockIceMesh';
 
 export interface SharedPropResources {
+  pbrMaps: PlanetaryPbrResources;
   leafAtlasTex: GPUTexture;
   leafAtlasSampler: GPUSampler;
   treePlacePipeline: GPUComputePipeline;
@@ -270,6 +272,37 @@ export async function createSharedPropResources(
         : setTimeout(resolve, 0)
     );
 
+  const pbrMaps = getOrCreatePlanetaryPbr(device);
+  const VF = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
+  const V = GPUShaderStage.VERTEX;
+  const F = GPUShaderStage.FRAGMENT;
+  const treeLod01Group0BGL = device.createBindGroupLayout({
+    label: 'treeLod01Group0BGL',
+    entries: [
+      { binding: 0, visibility: VF, buffer: { type: 'uniform' } },
+      { binding: 1, visibility: V, buffer: { type: 'read-only-storage' } },
+      { binding: 2, visibility: F, texture: { sampleType: 'float' } },
+      { binding: 3, visibility: F, sampler: { type: 'filtering' } },
+    ],
+  });
+  const treeLod2Group0BGL = device.createBindGroupLayout({
+    label: 'treeLod2Group0BGL',
+    entries: [
+      { binding: 0, visibility: VF, buffer: { type: 'uniform' } },
+      { binding: 1, visibility: V, buffer: { type: 'read-only-storage' } },
+    ],
+  });
+  const rockRenderGroup0BGL = device.createBindGroupLayout({
+    label: 'rockRenderGroup0BGL',
+    entries: [
+      { binding: 0, visibility: VF, buffer: { type: 'uniform' } },
+      { binding: 9, visibility: V, buffer: { type: 'read-only-storage' } },
+    ],
+  });
+  const treeLod01PL = device.createPipelineLayout({ bindGroupLayouts: [treeLod01Group0BGL, pbrMaps.bgl] });
+  const treeLod2PL = device.createPipelineLayout({ bindGroupLayouts: [treeLod2Group0BGL, pbrMaps.bgl] });
+  const rockRenderPL = device.createPipelineLayout({ bindGroupLayouts: [rockRenderGroup0BGL, pbrMaps.bgl] });
+
   // Batch 1: Leaf atlas & Trees
   const [
     leafGenPipeline,
@@ -291,7 +324,7 @@ export async function createSharedPropResources(
     // LOD0 alpha-masked leaf cards: cullMode 'none', NEVER alpha-blended
     device.createRenderPipelineAsync({
       label: 'terrainTreeLod0Pipeline',
-      layout: 'auto',
+      layout: treeLod01PL,
       vertex: { module: treeMod, entryPoint: 'vs_tree_lod0', buffers: [treeVertexLayout] },
       fragment: { module: treeMod, entryPoint: 'fs_tree_lod0', targets: [{ format: ctx.format }] },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
@@ -300,7 +333,7 @@ export async function createSharedPropResources(
     // LOD1 intermediate simplified leaf cards: double-sided alpha-masked, NEVER alpha-blended
     device.createRenderPipelineAsync({
       label: 'terrainTreeLod1Pipeline',
-      layout: 'auto',
+      layout: treeLod01PL,
       vertex: { module: treeMod, entryPoint: 'vs_tree_lod1', buffers: [treeVertexLayout] },
       fragment: { module: treeMod, entryPoint: 'fs_tree_lod1', targets: [{ format: ctx.format }] },
       primitive: { topology: 'triangle-list', cullMode: 'none' },
@@ -309,7 +342,7 @@ export async function createSharedPropResources(
     // LOD2 pure opaque grounded impostors (zero `discard` -> Early-Z enabled!)
     device.createRenderPipelineAsync({
       label: 'terrainTreeLod2Pipeline',
-      layout: 'auto',
+      layout: treeLod2PL,
       vertex: { module: treeMod, entryPoint: 'vs_tree_lod2', buffers: [treeVertexLayout] },
       fragment: { module: treeMod, entryPoint: 'fs_tree_opaque', targets: [{ format: ctx.format }] },
       primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
@@ -334,7 +367,7 @@ export async function createSharedPropResources(
     }),
     device.createRenderPipelineAsync({
       label: 'terrainRockLod0Pipeline',
-      layout: 'auto',
+      layout: rockRenderPL,
       vertex: { module: rockIceMod, entryPoint: 'vs_rock_lod0', buffers: [propVertexLayout] },
       fragment: { module: rockIceMod, entryPoint: 'fs_rock', targets: [{ format: ctx.format }] },
       primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
@@ -342,7 +375,7 @@ export async function createSharedPropResources(
     }),
     device.createRenderPipelineAsync({
       label: 'terrainRockLod1Pipeline',
-      layout: 'auto',
+      layout: rockRenderPL,
       vertex: { module: rockIceMod, entryPoint: 'vs_rock_lod1', buffers: [propVertexLayout] },
       fragment: { module: rockIceMod, entryPoint: 'fs_rock', targets: [{ format: ctx.format }] },
       primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
@@ -539,6 +572,7 @@ export async function createSharedPropResources(
   const domes = createTranslucentDomeShellMeshes();
 
   return {
+    pbrMaps,
     leafAtlasTex,
     leafAtlasSampler,
     treePlacePipeline,
@@ -1134,6 +1168,7 @@ export function encodePropDraws(
 ): void {
   if (opts.drawRocks) {
     pass.setPipeline(res.rockLod0Pipeline);
+    pass.setBindGroup(1, res.pbrMaps.bindGroup);
     pass.setVertexBuffer(0, res.rockLod0VBuf);
     pass.setIndexBuffer(res.rockLod0IBuf, 'uint32');
     for (let v = 0; v < ROCK_VARIANT_COUNT; v++) {
@@ -1141,6 +1176,7 @@ export function encodePropDraws(
       pass.drawIndexedIndirect(state.rockIndirectBuf, v * 20);
     }
     pass.setPipeline(res.rockLod1Pipeline);
+    pass.setBindGroup(1, res.pbrMaps.bindGroup);
     pass.setVertexBuffer(0, res.rockLod1VBuf);
     pass.setIndexBuffer(res.rockLod1IBuf, 'uint32');
     for (let v = 0; v < ROCK_VARIANT_COUNT; v++) {
@@ -1187,6 +1223,7 @@ export function encodePropDraws(
 
   if (opts.drawTrees) {
     pass.setPipeline(res.treeLod0Pipeline);
+    pass.setBindGroup(1, res.pbrMaps.bindGroup);
     pass.setVertexBuffer(0, res.treeLod0VBuf);
     pass.setIndexBuffer(res.treeLod0IBuf, 'uint32');
     for (let a = 0; a < TREE_ARCHETYPE_COUNT; a++) {
@@ -1194,6 +1231,7 @@ export function encodePropDraws(
       pass.drawIndexedIndirect(state.treeIndirectBuf, a * 20);
     }
     pass.setPipeline(res.treeLod1Pipeline);
+    pass.setBindGroup(1, res.pbrMaps.bindGroup);
     pass.setVertexBuffer(0, res.treeLod1VBuf);
     pass.setIndexBuffer(res.treeLod1IBuf, 'uint32');
     for (let a = 0; a < TREE_ARCHETYPE_COUNT; a++) {
@@ -1201,6 +1239,7 @@ export function encodePropDraws(
       pass.drawIndexedIndirect(state.treeIndirectBuf, (TREE_ARCHETYPE_COUNT + a) * 20);
     }
     pass.setPipeline(res.treeLod2Pipeline);
+    pass.setBindGroup(1, res.pbrMaps.bindGroup);
     pass.setVertexBuffer(0, res.treeLod2VBuf);
     pass.setIndexBuffer(res.treeLod2IBuf, 'uint32');
     for (let a = 0; a < TREE_ARCHETYPE_COUNT; a++) {

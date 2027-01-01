@@ -249,7 +249,7 @@ export function dispatchGroundSplats(
     : 0;
   const hasAnimated = floraActive || atmoActive || skyCloudSplats > 0 || waterActive || skyAuroraCount > 0;
   const emitKey = [
-    args.planetSeed, args.scatterVersion, args.splatMode, maxSplats, subDiv, grassBladeBudget,
+    args.planetSeed, args.scatterVersion, args.splatMode, maxSplats, subDiv, grassBladeBudget, res.pbrMaps.version,
     atmoActive ? atmoDustSplats : 0, skyCloudSplats, waterBudget, skyAuroraCount,
     args.cloudQualityInt, Math.round(args.cloudCoverage * 20),
     args.splatSizeScale.toFixed(2), fullTerrain ? 1 : 0,
@@ -337,11 +337,13 @@ export function dispatchGroundSplats(
     if (fullTerrain && ringCount > 0) {
       const axisWG = Math.ceil((64 * subDiv) / 8);
       pEmit.setPipeline(res.emitTerrainPipeline); pEmit.setBindGroup(0, state.terrainEmitBG);
+      pEmit.setBindGroup(2, res.pbrMaps.bindGroup);
       pEmit.dispatchWorkgroups(axisWG, axisWG, ringCount);
     }
     if (!args.isNoSurface && grassBladeBudget > 0) {
       const totalGrassWG = Math.ceil(grassBladeBudget / 64);
       pEmit.setPipeline(res.emitGrassPipeline); pEmit.setBindGroup(0, state.terrainEmitBG);
+      pEmit.setBindGroup(2, res.pbrMaps.bindGroup);
       pEmit.dispatchWorkgroups(Math.min(totalGrassWG, GRASS_WG_X_MAX), Math.ceil(totalGrassWG / GRASS_WG_X_MAX), 1);
     }
     pEmit.end();
