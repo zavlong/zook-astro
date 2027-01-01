@@ -30,18 +30,18 @@ export const GSL_CLOUD_SHELL_RADII = [1.009, 1.014, 1.019, 1.025, 1.032] as cons
 
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 
-/** Per-deck silky satellite-photo cloud geometry & opacity profile across 5 shells. */
+/** Per-deck billowy cumulus lower/mid decks & wispy upper cirrus profile across 5 shells. */
 const SHELL_PROFILES = [
-  // 0: Fine low marine stratocumulus & trade-wind streets (`1.009 Rp`)
-  { baseScale: 0.0082, stretchBase: 1.42, stretchLat: 0.24, merid: 0.84, thick: 0.26, yawSpread: 0.54, curlBias: 0.16, altJitter: 0.0014, baseOpacity: 0.17 },
-  // 1: Mid-low trade-wind & frontal cloud bands (`1.014 Rp`)
-  { baseScale: 0.0094, stretchBase: 1.62, stretchLat: 0.30, merid: 0.78, thick: 0.22, yawSpread: 0.58, curlBias: 0.26, altJitter: 0.0016, baseOpacity: 0.148 },
-  // 2: Tight curl-sheared mid-level cyclone spiral walls (`1.019 Rp`)
-  { baseScale: 0.0106, stretchBase: 1.84, stretchLat: 0.36, merid: 0.70, thick: 0.19, yawSpread: 0.62, curlBias: 0.38, altJitter: 0.0018, baseOpacity: 0.125 },
+  // 0: Billowy low marine cumulus & stratocumulus (`1.009 Rp`)
+  { baseScale: 0.0082, stretchBase: 1.12, stretchLat: 0.14, merid: 0.96, thick: 0.26, yawSpread: 1.75, curlBias: 0.16, altJitter: 0.0014, baseOpacity: 0.17 },
+  // 1: Mid-low cumulus & frontal cloud decks (`1.014 Rp`)
+  { baseScale: 0.0094, stretchBase: 1.20, stretchLat: 0.16, merid: 0.92, thick: 0.22, yawSpread: 1.50, curlBias: 0.26, altJitter: 0.0016, baseOpacity: 0.148 },
+  // 2: Mid-level convective cumulus & cyclone walls (`1.019 Rp`)
+  { baseScale: 0.0106, stretchBase: 1.32, stretchLat: 0.18, merid: 0.86, thick: 0.19, yawSpread: 1.25, curlBias: 0.38, altJitter: 0.0018, baseOpacity: 0.125 },
   // 3: Upper convective storm anvils & outflow plumes (`1.025 Rp`)
-  { baseScale: 0.0120, stretchBase: 2.15, stretchLat: 0.38, merid: 0.62, thick: 0.15, yawSpread: 0.48, curlBias: 0.32, altJitter: 0.0020, baseOpacity: 0.102 },
-  // 4: Razor-fine wispy upper jet-stream cirrus filaments (`1.032 Rp`)
-  { baseScale: 0.0136, stretchBase: 2.65, stretchLat: 0.42, merid: 0.50, thick: 0.11, yawSpread: 0.36, curlBias: 0.24, altJitter: 0.0022, baseOpacity: 0.08 },
+  { baseScale: 0.0120, stretchBase: 1.52, stretchLat: 0.22, merid: 0.78, thick: 0.15, yawSpread: 0.85, curlBias: 0.32, altJitter: 0.0020, baseOpacity: 0.102 },
+  // 4: Wispy upper jet-stream cirrus filaments (`1.032 Rp`)
+  { baseScale: 0.0136, stretchBase: 1.78, stretchLat: 0.26, merid: 0.68, thick: 0.11, yawSpread: 0.65, curlBias: 0.24, altJitter: 0.0022, baseOpacity: 0.08 },
 ] as const;
 
 /** Deterministic Mulberry32 PRNG for reproducible Fibonacci distributions. */
@@ -227,19 +227,22 @@ export function buildGlobeCloudProceduralSplats(
   const densityScale = Math.sqrt(90_000 / Math.max(4_000, n));
   const seedPhase = (seed & 0xfff) * 0.0041;
 
+  const perShellN = Math.max(1, Math.ceil(n / shellCount));
+
   for (let i = 0; i < n; i++) {
     const shellIdx = i % shellCount;
     const shellBase = GSL_CLOUD_SHELL_RADII[shellIdx];
     const prof = SHELL_PROFILES[shellIdx];
 
-    const t = (i + 0.5) / Math.max(1, n);
+    const k = Math.floor(i / shellCount);
+    const t = (k + 0.15 + rng() * 0.70) / perShellN;
     const y = 1 - 2 * t;
     const radXZ = Math.sqrt(Math.max(0, 1 - y * y));
-    const theta = GOLDEN_ANGLE * i + shellIdx * 1.2566371;
+    const theta = GOLDEN_ANGLE * k + shellIdx * 1.91371 + (rng() - 0.5) * 0.045 * densityScale;
 
-    const jx = (rng() - 0.5) * 0.026 * densityScale;
-    const jy = (rng() - 0.5) * 0.018 * densityScale;
-    const jz = (rng() - 0.5) * 0.026 * densityScale;
+    const jx = (rng() - 0.5) * 0.036 * densityScale;
+    const jy = (rng() - 0.5) * 0.028 * densityScale;
+    const jz = (rng() - 0.5) * 0.036 * densityScale;
     let nx = Math.cos(theta) * radXZ + jx;
     let ny = y + jy;
     let nz = Math.sin(theta) * radXZ + jz;

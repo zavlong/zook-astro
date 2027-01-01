@@ -95,7 +95,7 @@ export interface CanvasGroundSplatState {
   shrubEmitBG: GPUBindGroup | null;
   terrainEmitBG: GPUBindGroup;
   driver: SplatSortDriverState;
-  lastEmitKey: string;
+  lastEmitKey: string; lastShadowKey: string;
   lastEmitCamX: number; lastEmitCamY: number; lastEmitCamZ: number;
   lastEmitFwdX: number; lastEmitFwdY: number; lastEmitFwdZ: number;
 }
@@ -114,6 +114,7 @@ export interface DispatchGroundSplatsArgs {
   hasLiquid: boolean;
   isMolten: boolean;
   isNoSurface: boolean;
+  pressureBar?: number;
   displayLayer: number;
   timeSec: number;
   lodDistanceScale: number;
@@ -317,7 +318,7 @@ export function createCanvasGroundSplatState(
     shrubInstancesBuf, shrubIndirectBuf, ringMetaBuf, bakedSamplesBuf, bakedLandformsBuf, bakedNormalsBuf,
     emitUniformBuf, emitStaging, emitU32: new Uint32Array(emitStaging), emitF32: new Float32Array(emitStaging),
     shadowState, ...emitBGs, driver,
-    lastEmitKey: '', lastEmitCamX: Infinity, lastEmitCamY: Infinity, lastEmitCamZ: Infinity,
+    lastEmitKey: '', lastShadowKey: '', lastEmitCamX: Infinity, lastEmitCamY: Infinity, lastEmitCamZ: Infinity,
     lastEmitFwdX: 0, lastEmitFwdY: 0, lastEmitFwdZ: 1,
   };
 }
@@ -353,32 +354,28 @@ export function dispatchGroundSplats(
 
   const windStrength = args.windStrength ?? 1.0;
   const gustTimes = args.gustTimes ?? [-99, -99, -99, -99];
-  const wake0 = args.wakeTrail?.[0] ?? [0, 0, 0, 0];
-  const wake1 = args.wakeTrail?.[1] ?? [0, 0, 0, 0];
-  const wake2 = args.wakeTrail?.[2] ?? [0, 0, 0, 0];
+  const [wake0, wake1, wake2] = args.wakeTrail ?? ([[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]] as const);
   const pixelRad = args.fovRad / Math.max(1, args.viewport[1]);
 
-  const sunX = args.sunDir ? args.sunDir[0] : 0.45;
-  const sunY = args.sunDir ? args.sunDir[1] : 0.7;
-  const sunZ = args.sunDir ? args.sunDir[2] : 0.45;
+  const [sunX, sunY, sunZ] = args.sunDir ?? ([0.45, 0.7, 0.45] as const);
   const invSunY = 1.0 / Math.max(0.24, sunY);
   const texelM = CANOPY_SHADOW_SPAN_M / CANOPY_SHADOW_RES;
   const shOrigE = Math.round(args.camPos[0] / texelM) * texelM;
   const shOrigN = Math.round(-args.camPos[2] / texelM) * texelM;
 
-  const fwdE = args.camFwd[0];
-  const fwdN = -args.camFwd[2];
-  const fwdLen = Math.hypot(fwdE, fwdN);
+  const fwdE = args.camFwd[0], fwdN = -args.camFwd[2], fwdLen = Math.hypot(fwdE, fwdN);
   const packedCamFwdEN = fwdLen > 1e-4 ? pack2x16Float(fwdE / fwdLen, fwdN / fwdLen) : 0;
 
   const floraActive = args.hasBiosphere && !args.isMolten && !args.isNoSurface;
-  const hasAnimated = floraActive || atmoDustSplats > 0 || skyCloudSplats > 0;
+  const pressureBar = args.pressureBar ?? 1.0;
+  const atmoActive = atmoDustSplats > 0 && (pressureBar > 0.002 || args.isMolten);
+  const hasAnimated = floraActive || atmoActive || skyCloudSplats > 0;
   const emitKey = [
     args.planetSeed, args.scatterVersion, args.splatMode, maxSplats, subDiv, grassBladeBudget,
-    atmoDustSplats, skyCloudSplats, args.cloudQualityInt, Math.round(args.cloudCoverage * 20),
+    atmoActive ? atmoDustSplats : 0, skyCloudSplats, args.cloudQualityInt, Math.round(args.cloudCoverage * 20),
     args.splatSizeScale.toFixed(2), fullTerrain ? 1 : 0,
     sunX.toFixed(2), sunY.toFixed(2), sunZ.toFixed(2),
-    Math.floor(args.timeSec * (hasAnimated ? 60 : 2)),
+    hasAnimated ? Math.floor(args.timeSec * 60) : 0,
   ].join('|');
 
   const camMove = Number.isFinite(state.lastEmitCamX)
@@ -395,10 +392,14 @@ export function dispatchGroundSplats(
   const tEmit0 = performance.now();
   let lastEmitMs: number | undefined;
   if (needEmit) {
-    dispatchCanopyShadow(device, enc, res.shadowPipes, state.shadowState, {
-      originEast: shOrigE, originNorth: shOrigN, spanM: CANOPY_SHADOW_SPAN_M,
-      sunDir: [sunX, sunY, sunZ], invSunY, floraActive,
-    });
+    const shadowKey = `${args.planetSeed}|${args.scatterVersion}|${shOrigE.toFixed(1)}|${shOrigN.toFixed(1)}|${sunX.toFixed(2)}|${sunY.toFixed(2)}|${sunZ.toFixed(2)}|${floraActive ? 1 : 0}`;
+    if (capacityChanged || args.forceEmit || shadowKey !== state.lastShadowKey) {
+      dispatchCanopyShadow(device, enc, res.shadowPipes, state.shadowState, {
+        originEast: shOrigE, originNorth: shOrigN, spanM: CANOPY_SHADOW_SPAN_M,
+        sunDir: [sunX, sunY, sunZ], invSunY, floraActive,
+      });
+      state.lastShadowKey = shadowKey;
+    }
 
     const u32 = state.emitU32;
     const f32 = state.emitF32;
@@ -427,19 +428,19 @@ export function dispatchGroundSplats(
       pEmit.setPipeline(res.emitHeroTreeWoodPipeline); pEmit.setBindGroup(0, state.canopyEmitBG);
       pEmit.dispatchWorkgroups(treeWG, TREE_ARCHETYPE_COUNT, 1);
       pEmit.setPipeline(res.emitLod0CanopyPipeline); pEmit.setBindGroup(0, state.canopyEmitBG);
-      pEmit.dispatchWorkgroups(treeWG, TREE_ARCHETYPE_COUNT, 1);
+      pEmit.dispatchWorkgroups(treeWG, TREE_ARCHETYPE_COUNT, 16);
       pEmit.setPipeline(res.emitLod1CanopyPipeline); pEmit.setBindGroup(0, state.canopyEmitBG);
       pEmit.dispatchWorkgroups(treeWG, TREE_ARCHETYPE_COUNT, 1);
       if (state.shrubEmitBG) {
         pEmit.setPipeline(res.emitShrubSplatsPipeline); pEmit.setBindGroup(0, state.shrubEmitBG);
-        pEmit.dispatchWorkgroups(shrubWG, SHRUB_VARIANT_COUNT, 1);
+        pEmit.dispatchWorkgroups(shrubWG, SHRUB_VARIANT_COUNT, 4);
       }
     }
     if (skyCloudSplats > 0) {
       pEmit.setPipeline(res.emitSkyCloudsPipeline); pEmit.setBindGroup(0, state.terrainEmitBG);
       pEmit.dispatchWorkgroups(Math.ceil(skyCloudSplats / 64), 1, 1);
     }
-    if (atmoDustSplats > 0) {
+    if (atmoActive) {
       pEmit.setPipeline(res.emitAtmoDustPipeline); pEmit.setBindGroup(0, state.terrainEmitBG);
       pEmit.dispatchWorkgroups(Math.ceil(atmoDustSplats / 64), 1, 1);
     }

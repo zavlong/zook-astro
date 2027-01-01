@@ -121,10 +121,10 @@ describe('splatConfig & graphicsSettings integration', () => {
     expect(high4M.surfaceSplatBudget).toBe(4_000_000);
     expect(max20MFull.surfaceSplatBudget).toBe(GROUND_SURFACE_MAX_CAPACITY);
 
-    // Terrain subdivision stays cleanly within 2..10 across Rings 0..5.
+    // Terrain subdivision stays cleanly within 2..6 across Rings 0..5 (`5` at `4M`).
     expect(low.terrainSubDiv).toBe(2);
-    expect(high4M.terrainSubDiv).toBe(8);
-    expect(max20MFull.terrainSubDiv).toBe(10);
+    expect(high4M.terrainSubDiv).toBe(5);
+    expect(max20MFull.terrainSubDiv).toBe(6);
 
     // Micro-leaf LOD0 (900..6,000) & LOD1 (180..480) canopy budgets.
     expect(low.lod0PuffsPerTree).toBe(900);
@@ -142,10 +142,10 @@ describe('splatConfig & graphicsSettings integration', () => {
       expect(b.groundSkyCloudSplats % 64).toBe(0);
     }
 
-    // Grass blade / bare-world micro-pebble budgets scale cleanly up to 12M ('hybrid') / 10M ('full').
+    // Grass blade / bare-world micro-pebble budgets scale cleanly up to 9.6M ('hybrid') / 7.6M ('full') at 20M.
     expect(hybrid1M.grassBladeBudget).toBeGreaterThan(full1M.grassBladeBudget);
-    expect(max20MHybrid.grassBladeBudget).toBe(12_000_000);
-    expect(max20MFull.grassBladeBudget).toBe(10_000_000);
+    expect(max20MHybrid.grassBladeBudget).toBe(9_600_000);
+    expect(max20MFull.grassBladeBudget).toBe(7_600_000);
 
     // heroWoodCap & shrubSplatCap strictly 10% of budget (exact multiple of 64).
     expect(low.heroWoodCap).toBe(24_960);

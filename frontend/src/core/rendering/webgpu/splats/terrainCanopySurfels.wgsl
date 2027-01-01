@@ -1,13 +1,7 @@
 // Zook Astro — Procedural 3DGS `#wind-maple` Micro-Leaf Rosette Canopy Emitter (WGSL)
-//
-// Portions adapted from Gaussian-Splat-Lite (`wind-maple`, `storm-meadow`, Apache-2.0):
-// razor-crisp 4-10 cm folded 5-leaf fans (3k-12k leaves per hero tree), drooping conifer
-// needle sprays, ordered pinnate palm leaflets, feathery acacia sheets, volumetric canopy
-// self-shadowing, deep crown interior AO, and vivid linear HDR backlit subsurface glow.
-//
-// Concatenated after `samplePlanet.wgsl` + `planetCellNoise.wgsl`.
-// Aligned 1:1 to branch/twig anchors in `terrainHeroTreeWoodSplats.wgsl` across 15 archetypes.
-// Uses `canopyEmitBGL` (5 storage buffers @2..6 + `canopyShadowTex` @7 + `canopyShadowSampler` @8).
+// Adapted from Gaussian-Splat-Lite (`wind-maple`, `storm-meadow`, Apache-2.0): crisp folded 5-leaf fans,
+// conifer sprays, pinnate palm leaflets, acacia sheets, volumetric self-shadowing, and linear HDR SSS.
+// Concatenated after `samplePlanet.wgsl` + `planetCellNoise.wgsl`. Uses `canopyEmitBGL`.
 
 struct TerrainUniforms {
   viewProj: mat4x4<f32>, planet: PlanetParams, anchorDir: vec4<f32>, east: vec4<f32>, north: vec4<f32>,
@@ -320,8 +314,8 @@ fn tcSampleBiomeLeaf(biome: u32, variant: u32, i: u32, total: u32, h: vec3<f32>,
   return outS;
 }
 
-fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, isLod0Pass: bool) {
-  if (arch >= TC_ARCHETYPE_COUNT || treeIdx >= TC_MAX_PER_ARCH || se.camMeta.x < 0.5 || se.camMeta.z > 0.5 || se.camMeta.w > 0.5) { return; }
+fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
+  if ((!isLod0Pass && sliceIdx > 0u) || arch >= TC_ARCHETYPE_COUNT || treeIdx >= TC_MAX_PER_ARCH || se.camMeta.x < 0.5 || se.camMeta.z > 0.5 || se.camMeta.w > 0.5) { return; }
   let lod0Count = min(treeIndirectArgs[arch * 5u + 1u], TC_MAX_PER_ARCH);
   let lod1Count = min(treeIndirectArgs[(TC_ARCHETYPE_COUNT + arch) * 5u + 1u], TC_MAX_PER_ARCH);
   if (treeIdx >= max(lod0Count, lod1Count)) { return; }
@@ -354,16 +348,22 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, isLod0Pass: bool) {
   let capLimit = select((rawCap * 88u) / 100u, rawCap, isHero || !isLod0Pass);
   if (capLimit == 0u || atomicLoad(&emittedCount) >= capLimit) { return; }
 
-  // 3,000-12,000 razor-crisp micro-leaves per closest hero tree at high budgets (rounded to 5-leaf fans)
-  let heroCloseCnt = (clamp(se.treeCfg.x * 2u, 1500u, 12000u) / 5u) * 5u;
-  let heroMidCnt = (clamp((se.treeCfg.x * 11u) / 10u, 900u, 6000u) / 5u) * 5u;
-  let nearCnt = (clamp(se.treeCfg.x / 3u, 320u, 1500u) / 5u) * 5u;
-  let farCnt = clamp(se.treeCfg.y, 120u, 480u);
+  // Right-sized crisp micro-leaf budgets per hero tree (rounded to 5-leaf fans) with 16-way Z-slice emit
+  let heroCloseCnt = (clamp((se.treeCfg.x * 7u) / 10u, 900u, 4800u) / 5u) * 5u;
+  let heroMidCnt = (clamp((se.treeCfg.x * 35u) / 100u, 450u, 2200u) / 5u) * 5u;
+  let nearCnt = (clamp(se.treeCfg.x / 8u, 180u, 640u) / 5u) * 5u;
+  let farCnt = clamp(se.treeCfg.y / 2u, 80u, 220u);
   let puffCount = select(farCnt, select(nearCnt, select(heroMidCnt, heroCloseCnt, isHeroClose), isHero), isLod0Pass);
 
-  let baseSlot = atomicAdd(&emittedCount, puffCount);
+  let slices = select(1u, 16u, isLod0Pass);
+  let sliceSize = (puffCount + slices - 1u) / slices;
+  let iStart = sliceIdx * sliceSize;
+  let iEnd = min(puffCount, iStart + sliceSize);
+  if (iStart >= iEnd) { return; }
+  let need = iEnd - iStart;
+  let baseSlot = atomicAdd(&emittedCount, need);
   if (baseSlot >= capLimit) { return; }
-  let writeCount = min(puffCount, capLimit - baseSlot);
+  let writeCount = min(need, capLimit - baseSlot);
 
   let biome = arch / 3u;
   let variant = arch % 3u;
@@ -374,7 +374,7 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, isLod0Pass: bool) {
 
   let alienFac = clamp(max((u.flora.b - u.flora.g * 0.55) * 1.45, (u.flora.r - u.flora.g * 0.95) * 1.15), 0.0, 1.0);
   let cryoFac = clamp((270.0 - u.planet.eqTemp) / 48.0, 0.0, 1.0);
-  let baseLeafCol = tcBiomeLeafAlbedo(biome, tint, alienFac);
+  let baseLeafCol = pow(max(tcBiomeLeafAlbedo(biome, tint, alienFac), vec3<f32>(0.001)), vec3<f32>(1.32));
 
   let timeSec = se.env.y;
   let windStr = clamp(se.windMeta.x, 0.0, 1.8);
@@ -402,9 +402,10 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, isLod0Pass: bool) {
   let farAlphaFade = select(1.0 - smoothstep(midEnd * 0.80, midEnd, camDist), 1.0, isLod0Pass);
 
   let widthAspect = select(select(select(select(0.45, 0.36, biome == 3u), 0.24, biome == 2u && variant == 1u), 0.42, biome == 1u), 0.28, biome == 0u);
-  let shapeAmt = select(0.24, select(0.34, 0.42, isHero), isLod0Pass);
+  let shapeAmt = select(0.18, select(0.24, 0.28, isHero), isLod0Pass);
 
-  for (var i: u32 = 0u; i < writeCount; i = i + 1u) {
+  for (var k: u32 = 0u; k < writeCount; k = k + 1u) {
+    let i = iStart + k;
     let baseSeed = arch * 196613u + treeIdx * 4099u;
     let h = tcHash3(baseSeed + i * 257u + 31u);
     let fanH = tcHash3(baseSeed + (i / 5u) * 733u + 109u);
@@ -422,24 +423,23 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, isLod0Pass: bool) {
     let flutter = sin(timeSec * (5.4 + windStr * 3.6) + h.x * 24.0 + swayPh + gustImp * 3.5) * (0.14 + windStr * 0.28 + gustImp * 0.22);
     let qFinal = normalize(tcQuatMul(tcQuatAxisAngle(leafAxisW, foldAng + flutter), baseQ));
 
-    // Real 4-10 cm botanical micro-leaf sizing on hero trees (`sx 0.05..0.11m`, `sy 0.022..0.045m`, `sz 0.006m`)
     let treeScale = clamp(max(treeW, treeH * 0.72) * 0.095, 0.72, 1.65);
     var sx: f32 = 0.08;
     var syS: f32 = 0.032;
     var sz: f32 = 0.006;
     if (isHeroClose) {
-      let lx = clamp(mix(0.050, 0.110, h.z) * smp.leafSizeMul * sizeMul * clamp(densityComp, 0.78, 1.38), 0.045, 0.155);
+      let lx = clamp(mix(0.032, 0.072, h.z) * smp.leafSizeMul * sizeMul * clamp(densityComp * 0.85, 0.72, 1.25), 0.028, 0.105);
       sx = max(lx, aaFloor * 1.12);
-      syS = max(clamp(lx * widthAspect * (0.88 + h.y * 0.26), 0.018, 0.068), aaFloor * 0.90);
+      syS = max(clamp(lx * widthAspect * (0.85 + h.y * 0.26), 0.012, 0.048), aaFloor * 0.85);
       sz = max(0.006 * sizeMul, aaFloor * 0.42);
     } else if (isHero) {
-      let lx = clamp(mix(0.085, 0.185, h.z) * smp.leafSizeMul * sizeMul * treeScale * clamp(densityComp, 0.80, 1.55), 0.075, 0.28);
+      let lx = clamp(mix(0.052, 0.115, h.z) * smp.leafSizeMul * sizeMul * treeScale * clamp(densityComp * 0.85, 0.75, 1.35), 0.046, 0.175);
       sx = max(lx, aaFloor * 1.22);
       syS = max(lx * widthAspect * (0.95 + h.y * 0.28), aaFloor * 0.96);
       sz = max(0.012 * sizeMul, aaFloor * 0.46);
     } else {
-      let clusterBase = select(0.56, 0.28, isLod0Pass) * treeScale * smp.leafSizeMul * sizeMul * (0.82 + h.z * 0.42);
-      let lx = clamp(clusterBase, select(0.36, 0.18, isLod0Pass), select(2.8, 1.25, isLod0Pass));
+      let clusterBase = select(0.32, 0.15, isLod0Pass) * treeScale * smp.leafSizeMul * sizeMul * (0.82 + h.z * 0.42);
+      let lx = clamp(clusterBase, select(0.20, 0.10, isLod0Pass), select(1.15, 0.52, isLod0Pass));
       sx = max(lx, aaFloor * 1.35);
       syS = max(lx * max(widthAspect, 0.56), aaFloor * 1.08);
       sz = max(lx * 0.22, aaFloor * 0.55);
@@ -448,7 +448,7 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, isLod0Pass: bool) {
     let viewDir = normalize(outPos + u.tileRelCam.xyz);
     let hAbove = max(0.0, outPos.y - anchorPos.y);
     let canopyShad = tcSampleCanopyShadow(outPos.x, -outPos.z, hAbove);
-    let crownAO = clamp(0.18 + smp.radialDepth * 0.72 + clamp((smp.uPos.y - 0.18) * 1.25, 0.0, 1.0) * 0.35, 0.18, 1.25);
+    let crownAO = clamp(0.12 + smp.radialDepth * 0.76 + clamp((smp.uPos.y - 0.18) * 1.25, 0.0, 1.0) * 0.32, 0.12, 1.18);
 
     // Wide sunlit / shaded / autumn / alien per-leaf hue variation
     let shadeHue = mix(vec3<f32>(0.68, 0.90, 0.88), vec3<f32>(1.26, 1.08, 0.62), clamp(h.x * 0.62 + smp.radialDepth * 0.38, 0.0, 1.0));
@@ -481,7 +481,7 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, isLod0Pass: bool) {
               leafTint * starTint * vec3<f32>(1.28, 1.38, 0.52) * sss + skyAmbient * glossSpec + duskGlow;
     lit = clamp(mix(max(lit, vec3<f32>(0.0)), atmoFogColor, expFogT), vec3<f32>(0.0), vec3<f32>(16.0));
 
-    let slot = baseSlot + i;
+    let slot = baseSlot + k;
     splatPosShape[slot] = vec4<f32>(outPos, shapeAmt);
     splatAttrs[slot] = SplatAttr(
       vec4<f32>(sx, syS, sz, clamp(0.95 * farAlphaFade, 0.0, 1.0)),
@@ -491,7 +491,7 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, isLod0Pass: bool) {
 }
 
 @compute @workgroup_size(64, 1, 1)
-fn cs_emit_lod0_canopy_splats(@builtin(global_invocation_id) gid: vec3<u32>) { tcEmitTreeCanopy(gid.x, gid.y, true); }
+fn cs_emit_lod0_canopy_splats(@builtin(global_invocation_id) gid: vec3<u32>) { tcEmitTreeCanopy(gid.x, gid.y, gid.z, true); }
 
 @compute @workgroup_size(64, 1, 1)
-fn cs_emit_lod1_canopy_splats(@builtin(global_invocation_id) gid: vec3<u32>) { tcEmitTreeCanopy(gid.x, gid.y, false); }
+fn cs_emit_lod1_canopy_splats(@builtin(global_invocation_id) gid: vec3<u32>) { tcEmitTreeCanopy(gid.x, gid.y, gid.z, false); }

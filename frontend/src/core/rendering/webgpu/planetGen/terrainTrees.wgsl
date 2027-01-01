@@ -438,14 +438,13 @@ fn evalTreeVertex(in: TreeVSIn, instanceIdx: u32, lodTier: u32) -> TreeVSOut {
   let inst = treeInstances[instanceIdx];
   var out: TreeVSOut;
   // Hybrid Volumetric Splats mode (`bit 12` = 4096 in `u.anchorCell.w`):
-  //   - Hero/near LOD0 (< 85 m * lodScaleS): suppress ENTIRE polygon tree (replaced 100% by `#wind-maple` splat wood+twigs+leaves)
-  //   - Mid-distance LOD0/LOD1 (85..360 m * lodScaleS): suppress polygon leaf cards while keeping wooden trunks & LOD2 intact.
+  //   - Solid opaque depth-writing wooden trunks & primary limbs render across 0..3600 m;
+  //   - Polygon leaf cards (`in.partAndAO.x > 0.5`) remain suppressed on LOD0/LOD1 (replaced by 3DGS canopy splats).
   let splatCanopyActive = (u.anchorCell.w & 4096) != 0;
   let baseRel = vec3<f32>(inst.posAndHeight.x, inst.posAndHeight.y, -inst.posAndHeight.z) + u.tileRelCam.xyz;
   let camDist = length(baseRel);
   let lodScaleS = select(clamp(u.north.w, 0.35, 2.5), 1.0, u.north.w <= 0.001);
-  let suppressAllHero = splatCanopyActive && lodTier == 0u && camDist < 85.0 * lodScaleS;
-  if (inst.scaleYawTintAlive.w < 0.5 || suppressAllHero || (splatCanopyActive && lodTier <= 1u && in.partAndAO.x > 0.5)) {
+  if (inst.scaleYawTintAlive.w < 0.5 || (splatCanopyActive && lodTier <= 1u && in.partAndAO.x > 0.5)) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     out.relPos = vec3<f32>(0.0);
     out.normalLocal = vec3<f32>(0.0, 1.0, 0.0);

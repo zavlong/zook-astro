@@ -67,7 +67,7 @@ export interface SplatTierBudget {
   backend: GpuBackendKind;
   /** Unified SoA 3DGS ground + grass + canopy + wood + shrub + dust + cloud splat capacity (`250k..20M`). */
   surfaceSplatBudget: number;
-  /** Sub-cell subdivision per clipmap grid cell (`2..10`) for Rings 0..5 super-Gaussian surfels. */
+  /** Sub-cell subdivision per clipmap grid cell (`2..6`) for Rings 0..5 super-Gaussian surfels. */
   terrainSubDiv: number;
   /** Front-frustum curved grass blade / bare-world micro-pebble budget (up to `12M`, exact multiple of 64). */
   grassBladeBudget: number;
@@ -160,14 +160,14 @@ export function resolveSplatBudget(
   const tLog = clamp(Math.log10(surfaceSplatBudget / 250_000) / Math.log10(80), 0, 1);
   const tLogGl2 = clamp(Math.log10(surfaceSplatBudget / 250_000) / Math.log10(2), 0, 1);
 
-  // Rings 0..5 terrain subdivision (`2..10`) leaves generous headroom for grass, micro-leaves, wood & shrubs.
-  const terrainSubDiv = Math.round(clamp(Math.sqrt(surfaceSplatBudget / 60_000), 2, 10));
+  // Rings 0..5 terrain subdivision (`2..6`, `5` at `4M`) leaves generous headroom for grass, micro-leaves, wood & shrubs.
+  const terrainSubDiv = Math.round(clamp(Math.sqrt(surfaceSplatBudget / 180_000), 2, 6));
   const lod0PuffsPerTree = Math.round(clamp(900 + tLog * 5_100, 900, 6_000));
   const lod1PuffsPerTree = Math.round(clamp(180 + tLog * 300, 180, 480));
   const grassTuftsPerCell = Math.round(clamp(2 + tLog * 14, 2, 16));
 
-  // Front-frustum grass blades / bare-world micro-pebbles: scales up to 12M ('hybrid') / 10M ('full') at 20M.
-  const grassShare = isFullMode ? 0.50 : 0.60;
+  // Front-frustum grass blades / bare-world micro-pebbles: scales cleanly with budget.
+  const grassShare = isFullMode ? 0.38 : 0.48;
   const grassCap = isFullMode ? 10_000_000 : 12_000_000;
   const grassBladeBudget = floorMultiple64(clamp(surfaceSplatBudget * grassShare, 122_880, grassCap));
 

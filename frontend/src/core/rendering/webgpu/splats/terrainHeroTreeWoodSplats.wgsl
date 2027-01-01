@@ -24,8 +24,8 @@ struct SplatEmitUniforms {
 
 const HW_ARCHETYPE_COUNT: u32 = 15u;
 const HW_MAX_PER_ARCH: u32 = 8192u;
-const HW_BARK_SHAPE: f32 = 0.62;
-const HW_TWIG_SHAPE: f32 = 0.54;
+const HW_BARK_SHAPE: f32 = 0.24;
+const HW_TWIG_SHAPE: f32 = 0.14;
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
 @group(0) @binding(1) var<uniform> se: SplatEmitUniforms;
@@ -126,6 +126,7 @@ fn hwWriteSplatRaw(
   let skyTop = smoothstep(-0.22, 0.85, nrm.y);
   let coolAmb = ctx.skyAmbient * vec3<f32>(0.78, 0.88, 1.12) * (0.24 + 0.34 * skyTop) * (0.48 + 0.52 * canopyShad);
   var lit = colIn * ao * (coolAmb + ctx.starTint * (ndl * 1.65 + wrap));
+  lit = lit / (vec3<f32>(0.88) + lit * 0.35);
   lit = clamp(mix(max(lit, vec3<f32>(0.0)), ctx.atmoFogColor, ctx.expFogT), vec3<f32>(0.0), vec3<f32>(16.0));
   splatPosShape[slot] = vec4<f32>(pos, shapeAmt);
   splatAttrs[slot] = SplatAttr(
@@ -147,7 +148,8 @@ fn hwWriteWoodSplat(
   let q = hwQuatFromBasis(axisX, axisY, axisZ);
   let nrm = normalize(vec3<f32>(axisY.x * 0.30 + ctx.L.x * 0.45, 0.48 + abs(axisZ.y) * 0.36, axisY.z * 0.30 + ctx.L.z * 0.45));
   let sx = max(segLen * 0.62, ctx.aaFloor * 0.95);
-  let rScale = max(radM * ctx.sizeMul, ctx.aaFloor * select(0.85, 0.66, isTwig));
+  let cappedRad = select(min(radM, 0.055), radM, isTwig);
+  let rScale = max(cappedRad * ctx.sizeMul * 1.15, ctx.aaFloor * select(0.85, 0.66, isTwig));
   hwWriteSplatRaw(ctx, cursor, (pA + pB) * 0.5, select(HW_BARK_SHAPE, HW_TWIG_SHAPE, isTwig), vec3<f32>(sx, rScale, rScale), q, nrm, colIn, ao, alpha);
 }
 
@@ -156,12 +158,14 @@ fn hwQuadBez(p0: vec3<f32>, p1: vec3<f32>, p2: vec3<f32>, t: f32) -> vec3<f32> {
   return p0 * (u1 * u1) + p1 * (2.0 * u1 * t) + p2 * (t * t);
 }
 
-// 14-ring circumferential fibrous bark-strip trunk (`4-5` slender strips around cylinder for `<38m` hero trees)
+// 14-ring surface bark ridge chips & moss/lichen flecks hugging the solid Reverse-Z wooden trunk (`<36m`)
 fn hwEmitHeroTrunk(
   ctx: HwTreeCtx, cursor: ptr<function, u32>, u0: vec3<f32>, u1: vec3<f32>, u2: vec3<f32>,
   r0M: f32, r1M: f32, segs: u32, bulge: f32, isHeroClose: bool, stripN: u32
 ) {
+  if (!isHeroClose) { return; }
   let invN = 1.0 / max(1.0, f32(segs));
+  let mossCol = pow(max(u.flora.rgb * vec3<f32>(0.42, 0.56, 0.34), vec3<f32>(0.001)), vec3<f32>(1.55)) * 0.72;
   var prevW = hwUnitToWorld(ctx, u0);
   for (var i: u32 = 0u; i < segs; i = i + 1u) {
     let t1 = f32(i + 1u) * invN; let tm = (f32(i) + 0.5) * invN;
@@ -173,33 +177,27 @@ fn hwEmitHeroTrunk(
     let axisY = normalize(cross(refV, axisX));
     let axisZ = normalize(cross(axisX, axisY));
     let midPos = (prevW + nextW) * 0.5;
-    let sx = max(segLen * 0.62, ctx.aaFloor * 0.95);
+    let sx = max(min(segLen * 0.44, 0.18), ctx.aaFloor * 0.72);
     let rEff = max(rad * ctx.sizeMul, ctx.aaFloor * 0.88);
-
-    if (isHeroClose) {
-      let coreQ = hwQuatFromBasis(axisX, axisY, axisZ);
-      hwWriteSplatRaw(ctx, cursor, midPos, HW_BARK_SHAPE, vec3<f32>(sx, rEff * 0.72, rEff * 0.72), coreQ, normalize(ctx.L * 0.35 + vec3<f32>(0.0, 0.55, 0.0)), ctx.barkCol * 0.56, 0.26, 0.98);
-      for (var k: u32 = 0u; k < stripN; k = k + 1u) {
-        let kh = hwHash1(ctx.seed + i * 197u + k * 733u);
-        let ang = (f32(k) / f32(stripN)) * 6.2831853 + tm * 0.58 + (kh - 0.5) * 0.26;
-        let radDir = normalize(axisY * cos(ang) + axisZ * sin(ang));
-        let tanDir = normalize(cross(radDir, axisX)); // Right-handed: cross(axisX, tanDir) == radDir
-        let qStrip = hwQuatFromBasis(axisX, tanDir, radDir);
-        let isFissure = ((k + i) % 2u) == 0u && kh < 0.44;
-        let stripPos = midPos + radDir * (rEff * select(0.76, 0.58, isFissure));
-        let stripW = max(rEff * select(0.42, 0.30, isFissure), ctx.aaFloor * 0.72);
-        let stripThick = max(rEff * select(0.24, 0.18, isFissure), ctx.aaFloor * 0.52);
-        let stripCol = select(mix(ctx.barkCol, ctx.ridgeCol, 0.55 + kh * 0.45), ctx.barkCol * 0.62, isFissure) * (0.86 + kh * 0.28);
-        let stripAO = select(mix(0.74, 1.18, tm * 0.4 + kh * 0.6), mix(0.22, 0.42, kh), isFissure);
-        hwWriteSplatRaw(ctx, cursor, stripPos, HW_BARK_SHAPE, vec3<f32>(sx * 0.98, stripW, stripThick), qStrip, normalize(radDir + vec3<f32>(0.0, 0.18, 0.0)), stripCol, stripAO, 0.98);
-      }
-    } else {
-      let jit = 0.86 + 0.28 * hwHash1(ctx.seed + i * 317u);
-      hwWriteWoodSplat(ctx, cursor, prevW, nextW, rad, ctx.barkCol * jit, mix(0.48, 0.92, tm), 0.98, false);
-      if ((i % 2u) == 0u) {
-        let rNrm = normalize(ctx.L * 0.65 + vec3<f32>(0.0, 0.70, 0.0));
-        hwWriteSplatRaw(ctx, cursor, midPos + rNrm * (rEff * 0.48), HW_BARK_SHAPE, vec3<f32>(sx * 0.92, rEff * 0.38, rEff * 0.24), hwQuatFromBasis(axisX, axisY, axisZ), rNrm, ctx.ridgeCol * jit, min(1.16, mix(0.68, 1.08, tm)), 0.90);
-      }
+    for (var k: u32 = 0u; k < stripN; k = k + 1u) {
+      let kh = hwHash1(ctx.seed + i * 197u + k * 733u);
+      let kh2 = hwHash1(ctx.seed + i * 419u + k * 911u);
+      let ang = (f32(k) / f32(stripN)) * 6.2831853 + tm * 0.74 + (kh - 0.5) * 0.48;
+      let radDir = normalize(axisY * cos(ang) + axisZ * sin(ang));
+      let tanDir = normalize(cross(radDir, axisX)); // Right-handed: cross(axisX, tanDir) == radDir
+      let qStrip = hwQuatFromBasis(axisX, tanDir, radDir);
+      let isMoss = tm < 0.62 && kh2 > 0.78;
+      let isFissure = !isMoss && ((k + i) % 2u) == 0u && kh < 0.42;
+      let axialJit = (kh2 - 0.5) * segLen * 0.34;
+      let stripPos = midPos + axisX * axialJit + radDir * (rEff * 0.96);
+      let stripW = max(clamp(rEff * 0.15, 0.018, 0.065), ctx.aaFloor * 0.58);
+      let stripThick = max(clamp(rEff * 0.075, 0.010, 0.032), ctx.aaFloor * 0.42);
+      var stripCol = select(mix(ctx.barkCol, ctx.ridgeCol, 0.50 + kh * 0.50), ctx.barkCol * 0.58, isFissure);
+      if (isMoss) { stripCol = mix(ctx.ridgeCol * 0.85, mossCol, 0.68 + kh * 0.25); }
+      stripCol = stripCol * (0.86 + kh * 0.28);
+      let stripAO = select(mix(0.76, 1.18, tm * 0.4 + kh * 0.6), mix(0.28, 0.46, kh), isFissure);
+      let chipSx = select(sx, sx * 0.68, isMoss);
+      hwWriteSplatRaw(ctx, cursor, stripPos, HW_BARK_SHAPE, vec3<f32>(chipSx, stripW, stripThick), qStrip, normalize(radDir + vec3<f32>(0.0, 0.18, 0.0)), stripCol, stripAO, 0.94);
     }
     prevW = nextW;
   }
@@ -234,7 +232,7 @@ fn cs_emit_hero_tree_wood_splats(@builtin(global_invocation_id) gid: vec3<u32>) 
   let baseRel = anchorPos + u.tileRelCam.xyz;
   let camDist = length(baseRel);
   let lodScale = max(0.35, se.env.w);
-  if (camDist >= 88.0 * lodScale) { return; }
+  if (camDist >= 36.0 * lodScale) { return; }
 
   if (camDist > 26.0) {
     let clip = u.viewProj * vec4<f32>(baseRel + vec3<f32>(0.0, treeH * 0.48, 0.0), 1.0);
@@ -248,13 +246,13 @@ fn cs_emit_hero_tree_wood_splats(@builtin(global_invocation_id) gid: vec3<u32>) 
   if (capLimit == 0u || atomicLoad(&emittedCount) >= capLimit) { return; }
 
   let biome = arch / 3u; let variant = arch % 3u;
-  let isHeroClose = camDist < 38.0 * lodScale;
-  let stripN: u32 = select(4u, 5u, camDist < 22.0 * lodScale);
-  var needCount: u32 = select(52u, 64u, isHeroClose);
-  if (biome == 0u) { needCount = select(90u, 228u, isHeroClose); }
-  else if (biome == 1u) { needCount = select(80u, 222u, isHeroClose); }
-  else if (biome == 2u) { needCount = select(select(80u, 162u, isHeroClose), select(74u, 136u, isHeroClose), variant == 1u); }
-  else if (biome == 3u) { needCount = select(select(74u, 156u, isHeroClose), select(46u, 126u, isHeroClose), variant == 2u); }
+  let isHeroClose = camDist < 36.0 * lodScale;
+  let stripN: u32 = select(6u, 7u, camDist < 22.0 * lodScale);
+  var needCount: u32 = 64u;
+  if (biome == 0u) { needCount = 242u; }
+  else if (biome == 1u) { needCount = 236u; }
+  else if (biome == 2u) { needCount = select(176u, 150u, variant == 1u); }
+  else if (biome == 3u) { needCount = select(170u, 140u, variant == 2u); }
 
   let baseSlot = atomicAdd(&emittedCount, needCount);
   if (baseSlot >= capLimit) { return; }
@@ -294,6 +292,9 @@ fn cs_emit_hero_tree_wood_splats(@builtin(global_invocation_id) gid: vec3<u32>) 
     ridgeCol = barkCol * 1.42;
     twigCol = mix(vec3<f32>(0.40, 0.32, 0.22), vec3<f32>(0.26, 0.46, 0.54), alienFac);
   }
+  barkCol = pow(max(barkCol, vec3<f32>(0.001)), vec3<f32>(1.85)) * 0.68;
+  ridgeCol = barkCol * 1.48;
+  twigCol = pow(max(twigCol, vec3<f32>(0.001)), vec3<f32>(1.65)) * 0.72;
   barkCol = barkCol * (0.86 + tint * 0.28);
 
   let L = normalize(u.sunDir.xyz);

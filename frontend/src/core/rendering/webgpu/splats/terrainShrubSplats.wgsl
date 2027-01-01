@@ -307,7 +307,9 @@ fn shSampleVariant(varId: u32, i: u32, total: u32, h: vec3<f32>, shrubDim: f32) 
 fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let shrubIdx = gid.x;
   let varId = gid.y;
-  if (varId >= SH_VARIANT_COUNT || shrubIdx >= SH_MAX_PER_VAR || se.camMeta.x < 0.5 || se.camMeta.z > 0.5 || se.camMeta.w > 0.5) { return; }
+  let sliceIdx = gid.z;
+  let slices = 4u;
+  if (sliceIdx >= slices || varId >= SH_VARIANT_COUNT || shrubIdx >= SH_MAX_PER_VAR || se.camMeta.x < 0.5 || se.camMeta.z > 0.5 || se.camMeta.w > 0.5) { return; }
   let lod0Count = min(shrubIndirectArgs[varId * 5u + 1u], SH_MAX_PER_VAR);
   if (shrubIdx >= lod0Count) { return; }
 
@@ -335,14 +337,19 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   let isHeroNear = camDist < 22.0 * lodScale;
   let isMid = camDist < 48.0 * lodScale;
-  let nearCnt = clamp(340u + (se.counts.x / 18000u), 340u, 860u);
-  let midCnt = clamp(160u + (se.counts.x / 42000u), 160u, 360u);
-  let farCnt = clamp(84u + (se.counts.x / 90000u), 84u, 180u);
+  let nearCnt = clamp(180u + (se.counts.x / 36000u), 180u, 440u);
+  let midCnt = clamp(96u + (se.counts.x / 72000u), 96u, 220u);
+  let farCnt = clamp(48u + (se.counts.x / 140000u), 48u, 112u);
   let splatCount = select(farCnt, select(midCnt, nearCnt, isHeroNear), isMid);
 
-  let baseSlot = atomicAdd(&emittedCount, splatCount);
+  let sliceSize = (splatCount + slices - 1u) / slices;
+  let iStart = sliceIdx * sliceSize;
+  let iEnd = min(splatCount, iStart + sliceSize);
+  if (iStart >= iEnd) { return; }
+  let need = iEnd - iStart;
+  let baseSlot = atomicAdd(&emittedCount, need);
   if (baseSlot >= capLimit) { return; }
-  let writeCount = min(splatCount, capLimit - baseSlot);
+  let writeCount = min(need, capLimit - baseSlot);
 
   let yaw = inst.scaleYawTintAlive.y;
   let cy = cos(yaw);
@@ -376,6 +383,7 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   else if (varId == 3u) { baseLeaf = u.flora.rgb * vec3<f32>(0.48, 0.80, 0.86); }
   else if (varId == 4u) { baseLeaf = mix(u.flora.rgb * vec3<f32>(1.14, 1.04, 0.50), u.landLow.rgb * vec3<f32>(1.14, 0.98, 0.44), 0.44); }
   else { baseLeaf = mix(u.flora.rgb * 0.72, vec3<f32>(0.56, 0.68, 0.54), 0.54); }
+  baseLeaf = pow(max(baseLeaf, vec3<f32>(0.001)), vec3<f32>(1.30));
   let stemBark = mix(vec3<f32>(0.18, 0.13, 0.09), vec3<f32>(0.18, 0.26, 0.30), alienFac * 0.6);
 
   let L = normalize(u.sunDir.xyz);
@@ -392,11 +400,12 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   let aaFloor = camDist * max(max(se.windMeta.y, 0.0005) * 0.22, 0.00016);
   let sizeMul = clamp(se.env.z, 0.65, 1.60);
-  let distScale = select(2.05, select(1.42, 1.0, isHeroNear), isMid) * sizeMul;
+  let distScale = select(1.70, select(1.15, 0.86, isHeroNear), isMid) * sizeMul;
   let shrubDim = max(shrubW, shrubH);
-  let leafShape = select(0.44, 0.18, varId == 4u);
+  let leafShape = select(0.26, 0.08, varId == 4u);
 
-  for (var i: u32 = 0u; i < writeCount; i = i + 1u) {
+  for (var k: u32 = 0u; k < writeCount; k = k + 1u) {
+    let i = iStart + k;
     let h = shHash3(varId * 131071u + shrubIdx * 2053u + i * 263u + 17u);
     let smp = shSampleVariant(varId, i, splatCount, h, shrubDim);
 
@@ -450,8 +459,8 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
               col * starTint * vec3<f32>(1.26, 1.36, 0.54) * sss + emitGlow;
     lit = clamp(mix(max(lit, vec3<f32>(0.0)), atmoFogColor, expFogT), vec3<f32>(0.0), vec3<f32>(16.0));
 
-    let shapeOut = select(select(leafShape, 0.56, smp.kind == 1u), 0.34, smp.kind == 2u);
-    let slot = baseSlot + i;
+    let shapeOut = select(select(leafShape, 0.22, smp.kind == 1u), 0.20, smp.kind == 2u);
+    let slot = baseSlot + k;
     splatPosShape[slot] = vec4<f32>(outPos, shapeOut);
     splatAttrs[slot] = SplatAttr(
       vec4<f32>(sc, clamp(0.95 * farFade, 0.0, 1.0)),

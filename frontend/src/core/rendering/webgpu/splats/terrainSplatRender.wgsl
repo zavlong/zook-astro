@@ -96,8 +96,8 @@ fn fs_splat_render(in: SplatVSOut) -> @location(0) vec4<f32> {
     }
   }
 
-  // Rim fade inside outer 8% of supportRadiusSq so quad edges never hard-clip.
-  let rimStart = supportRadiusSq * 0.92;
+  // Rim fade inside outer 18% of supportRadiusSq so quad edges never hard-clip.
+  let rimStart = supportRadiusSq * 0.82;
   let rimT = clamp((r2 - rimStart) / max(supportRadiusSq - rimStart, 1e-4), 0.0, 1.0);
   let edgeFade = 1.0 - rimT * rimT * (3.0 - 2.0 * rimT);
 

@@ -224,7 +224,8 @@ fn cs_ewa_project(
     let gThresh = select(1.0 - exp(uTerm), -uTerm * (1.0 + 0.5 * uTerm), abs(uTerm) < 1e-4);
     r2Max = max(-2.0 * log(max(gThresh, 1e-7)), 0.02);
   }
-  let supportRadius = clamp(sqrt(r2Max) * 1.02, 1.02, 5.6);
+  let maxSup = min(2.78 + max(0.0, kShape - 1.0) * 0.24, 3.65);
+  let supportRadius = clamp(sqrt(r2Max) * 1.01, 1.02, maxSup);
 
   // Exact symmetric 2x2 eigenvalues & numerically stable eigenvectors.
   let mid = 0.5 * (aBlur + dBlur);
@@ -238,16 +239,22 @@ fn cs_ewa_project(
   let e1 = select(vec2<f32>(1.0, 0.0), rawE1 * inverseSqrt(e1LenSq), e1LenSq > 1e-12);
   let e2 = vec2<f32>(-e1.y, e1.x);
 
-  let maxRadPx = max(ewaU.viewport.x, ewaU.viewport.y) * 0.75;
+  let maxRadPx = min(ewaU.viewport.x, ewaU.viewport.y) * 0.36;
   let r1Px = min(sqrt(lambda1), maxRadPx);
   let r2Px = min(sqrt(lambda2), maxRadPx);
-  if (r1Px * supportRadius < 0.2) {
+  if (r1Px * supportRadius < 0.55) {
     return;
   }
 
   let pxToNdc = vec2<f32>(2.0 / max(ewaU.viewport.x, 1.0), 2.0 / max(ewaU.viewport.y, 1.0));
   let axis1Ndc = e1 * r1Px * pxToNdc;
   let axis2Ndc = e2 * r2Px * pxToNdc;
+
+  let aabbX = (abs(axis1Ndc.x) + abs(axis2Ndc.x)) * supportRadius;
+  let aabbY = (abs(axis1Ndc.y) + abs(axis2Ndc.y)) * supportRadius;
+  if (abs(ndcX) > 1.0 + aabbX || abs(ndcY) > 1.0 + aabbY) {
+    return;
+  }
 
   let slot = atomicAdd(&visibleCountRW, 1u);
   if (slot >= ewaU.limits.x) {

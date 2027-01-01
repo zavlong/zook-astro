@@ -1912,6 +1912,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             hasLiquid: p.palette.hasLiquid,
             isMolten: p.palette.isMolten,
             isNoSurface: p.palette.isNoSurface,
+            pressureBar: p.pressureBar,
             displayLayer: p.displayLayer ?? 0,
             timeSec: s.timeSec,
             lodDistanceScale: gfx.lodDistanceScale,
