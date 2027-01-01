@@ -124,16 +124,41 @@ export interface VoronoiCell {
   lat: number;
   lon: number;
   dir: [number, number, number];
+  /** Normalized 3D unit vector anchor (pole-free mirror of `dir` used by WGSL dot-product clipping). */
+  localDir?: [number, number, number];
+  /** Mutually exclusive physical tile domain: icecap / ocean / land. */
+  domain?: 'land' | 'water' | 'ice';
   isOcean: boolean;
-  /** Water-barrier landmass id (Earth: 1=Ocean, 2=N.America, 3=S.America, 4=Caribbean, 5=Greenland, 6=Eurasia+Arabia, 7=Britain, 8=Africa, 9=Japan, 10=Philippines, 11=Indonesia, 12=Oceania, 13=Antarctica; procedural: contiguous landmass components). */
+  /** Alias for ocean domain (`domain === 'water'`). */
+  isWater?: boolean;
+  /** True when frozen (`tempK < T_freeze - margin`), catching polar caps and alpine plateaus. */
+  isIce?: boolean;
+  /** Fraction of planetary surface area covered by this tile [0..1]. */
+  areaFrac?: number;
+  /** Water-barrier landmass id (Earth: 1=Ocean, 2..13=continents/islands; procedural: contiguous landmass components). */
   landmassId: number;
   isCoastal: boolean;
   polygon: [number, number][];
   neighbors: number[];
   climateTempK: number;
+  /** Integrated local atmospheric pressure in atm. */
+  pressureAtm?: number;
   biome: string;
-  /** Local tile habitability score [0..1] (0 for ocean). */
+  /** Local tile habitability score [0..1] = avg(habitability(sample)) (efficiency modifier; 0 for ocean). */
   habitability?: number;
+  /** Flat buildable land fraction [0..1] derived from local slope (capacity modifier). */
+  buildableLand?: number;
+  /** Maximum district slots supported by `buildableLand`. */
+  maxDistricts?: number;
+  /** Integrated natural potentials [0..1] across tile samples. */
+  potentials?: {
+    ore: number;
+    ice: number;
+    solar: number;
+    arable: number;
+    gas: number;
+    rare: number;
+  };
   /** Local tile natural resource deposit abundances (3–5+ deposits per tile). */
   resourceDeposits?: Partial<Record<DepositResourceKey, number>>;
   bonusResource: GameResourceKey | null;

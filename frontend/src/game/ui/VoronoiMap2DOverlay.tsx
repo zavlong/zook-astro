@@ -41,6 +41,8 @@ export interface VoronoiMap2DOverlayProps {
   heightmapUrl: string | null;
   seaLevel: number;
   showBorders: boolean;
+  overlayOpacity?: number;
+  overlayContrast?: number;
   surfaceTileMode?: SurfaceTileMapMode;
   surfaceResourceFilter?: SurfaceResourceFilter;
   displayLayer: number;
@@ -108,6 +110,8 @@ uniform float uUseEarthRegions;
 uniform float uHasHeightmap;
 uniform float uSeaLevel;
 uniform float uShowBorders;
+uniform float uOverlayOpacity;
+uniform float uOverlayContrast;
 uniform float uDisplayLayer;
 uniform float uPlanetSeedF;
 uniform sampler2D uHeightmap;
@@ -387,21 +391,37 @@ void main() {
     bool isQueued = bestState > 1.5 && bestState <= 2.5;
     bool isOwned = bestState > 0.5 && bestState <= 1.5;
 
-    float fillAlpha = isSelected ? 0.30 : isHovered ? 0.26 : isQueued ? 0.14 : isOwned ? 0.20 : 0.0;
+    float op = clamp(uOverlayOpacity, 0.0, 1.0);
+    float ct = clamp(uOverlayContrast, 0.2, 2.0);
+    vec3 contrastedRgb = clamp((bestRgb - 0.5) * ct + 0.5, 0.0, 1.0);
+    float luma = dot(contrastedRgb, vec3(0.2126, 0.7152, 0.0722));
+    float satScale = clamp(ct * 0.65 + 0.35, 0.2, 2.2);
+    vec3 styledRgb = clamp(mix(vec3(luma), contrastedRgb, satScale), 0.0, 1.0);
+
+    float fillAlpha = isSelected
+      ? clamp(op * 0.98 + 0.08, 0.0, 1.0)
+      : isHovered
+        ? clamp(op * 0.95 + 0.06, 0.0, 1.0)
+        : isQueued
+          ? op * 0.75
+          : isOwned
+            ? op
+            : 0.0;
+    float borderFade = mix(0.65, 1.0, op);
     float borderWidthPx = isSelected ? 2.6 : isHovered ? 2.2 : isOwned ? 2.0 : isQueued ? 1.7 : (pixelIsOcean > 0.5 ? 0.55 : 0.72);
     float borderMask = 1.0 - smoothstep(borderWidthPx - 0.45, borderWidthPx + 0.45, distPx);
 
-    float baseBorderAlpha = isSelected ? 1.0 : isHovered ? 0.94 : isOwned ? 0.88 : isQueued ? 0.80 : (pixelIsOcean > 0.5 ? 0.12 : 0.24);
-    vec3 ownedBorderRgb = mix(bestRgb, vec3(1.0), 0.14);
+    float baseBorderAlpha = (isSelected ? 1.0 : isHovered ? 0.94 : isOwned ? 0.88 : isQueued ? 0.80 : (pixelIsOcean > 0.5 ? 0.12 : 0.24)) * borderFade;
+    vec3 ownedBorderRgb = mix(styledRgb, vec3(1.0), 0.14);
     vec3 borderRgb = isSelected
-      ? mix(bestRgb, vec3(1.0, 0.94, 0.68), 0.60)
+      ? mix(styledRgb, vec3(1.0, 0.94, 0.68), 0.60)
       : isHovered
-        ? mix(bestRgb, vec3(1.0), 0.35)
+        ? mix(styledRgb, vec3(1.0), 0.35)
         : (isOwned || isQueued)
           ? ownedBorderRgb
           : (pixelIsOcean > 0.5 ? vec3(0.55, 0.78, 0.96) : vec3(0.86, 0.92, 0.98));
 
-    vec3 overlayRgb = mix(bestRgb, borderRgb, borderMask);
+    vec3 overlayRgb = mix(styledRgb, borderRgb, borderMask);
     float overlayAlpha = max(fillAlpha, borderMask * baseBorderAlpha);
 
     if (uHasOcean > 0.5 && uHasHeightmap > 0.5) {
@@ -409,7 +429,7 @@ void main() {
       float coastDistPx = abs(elev - uSeaLevel) / coastGrad;
       float coastLine = 1.0 - smoothstep(0.3, 1.25, coastDistPx);
       vec3 coastCol = isSelected ? vec3(1.0, 0.93, 0.72) : isOwned ? ownedBorderRgb : vec3(0.76, 0.91, 1.0);
-      float coastAlpha = isSelected ? 0.96 : isOwned ? 0.88 : 0.32;
+      float coastAlpha = (isSelected ? 0.96 : isOwned ? 0.88 : 0.32) * borderFade;
       overlayRgb = mix(overlayRgb, coastCol, coastLine * 0.88);
       overlayAlpha = max(overlayAlpha, coastLine * coastAlpha);
     }
@@ -453,6 +473,8 @@ export function VoronoiMap2DOverlay({
   heightmapUrl,
   seaLevel,
   showBorders,
+  overlayOpacity = 0.4,
+  overlayContrast = 1.0,
   surfaceTileMode = 'political',
   surfaceResourceFilter = 'dominant',
   displayLayer,
@@ -471,6 +493,8 @@ export function VoronoiMap2DOverlay({
     uHasHeightmap: WebGLUniformLocation | null;
     uSeaLevel: WebGLUniformLocation | null;
     uShowBorders: WebGLUniformLocation | null;
+    uOverlayOpacity: WebGLUniformLocation | null;
+    uOverlayContrast: WebGLUniformLocation | null;
     uDisplayLayer: WebGLUniformLocation | null;
     uPlanetSeedF: WebGLUniformLocation | null;
     uHeightmap: WebGLUniformLocation | null;
@@ -538,6 +562,8 @@ export function VoronoiMap2DOverlay({
       uHasHeightmap: gl.getUniformLocation(program, 'uHasHeightmap'),
       uSeaLevel: gl.getUniformLocation(program, 'uSeaLevel'),
       uShowBorders: gl.getUniformLocation(program, 'uShowBorders'),
+      uOverlayOpacity: gl.getUniformLocation(program, 'uOverlayOpacity'),
+      uOverlayContrast: gl.getUniformLocation(program, 'uOverlayContrast'),
       uDisplayLayer: gl.getUniformLocation(program, 'uDisplayLayer'),
       uPlanetSeedF: gl.getUniformLocation(program, 'uPlanetSeedF'),
       uHeightmap: gl.getUniformLocation(program, 'uHeightmap'),
@@ -663,6 +689,8 @@ export function VoronoiMap2DOverlay({
       gl.uniform1f(st.uHasHeightmap, st.heightTex && heightmapUrl ? 1.0 : 0.0);
       gl.uniform1f(st.uSeaLevel, seaLevel);
       gl.uniform1f(st.uShowBorders, showBorders ? 1.0 : 0.0);
+      gl.uniform1f(st.uOverlayOpacity, Math.max(0, Math.min(1, overlayOpacity)));
+      gl.uniform1f(st.uOverlayContrast, Math.max(0.2, Math.min(2, overlayContrast)));
       gl.uniform1f(st.uDisplayLayer, displayLayer);
       gl.uniform1f(st.uPlanetSeedF, planetSeed & 0xfff);
 
@@ -681,6 +709,8 @@ export function VoronoiMap2DOverlay({
     return () => ro.disconnect();
   }, [
     showBorders,
+    overlayOpacity,
+    overlayContrast,
     surfaceTileMode,
     surfaceResourceFilter,
     displayLayer,

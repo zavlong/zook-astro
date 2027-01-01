@@ -79,6 +79,8 @@ function cloneState(state: GameState): GameState {
       ...b,
       voronoiCells: b.voronoiCells.map((c) => ({
         ...c,
+        localDir: c.localDir ? [...c.localDir] : undefined,
+        potentials: c.potentials ? { ...c.potentials } : undefined,
         resourceDeposits: c.resourceDeposits ? { ...c.resourceDeposits } : undefined,
         construction: c.construction ? { ...c.construction } : null,
       })),

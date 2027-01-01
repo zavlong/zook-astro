@@ -19,7 +19,7 @@ import {
   renameTile,
   replaceDistrictWithRefund,
 } from './orderEscrow';
-import { createGameSimRunner, updateContinuous } from './simLoop';
+import { createGameSimRunner, stepDayOnRunner, updateContinuous } from './simLoop';
 import { advanceMonth } from './tickEngine';
 import { computeTileOverview } from './tileOverview';
 import { evaluateTileClaimReachability } from './tileReachability';
@@ -106,6 +106,58 @@ describe('orderEscrow (immediate upfront costs, refunds, destroy/replace & daily
     expect(afterTick.shipQueue.length + afterTick.fleets.length).toBeGreaterThan(base.fleets.length);
     // Double-charging would drop alloys by another full expectedAlloysSpent (~50+).
     expect(Math.abs(pAfterTick.resources.alloys - (pQueued.resources.alloys + preNet))).toBeLessThan(expectedAlloysSpent * 0.5);
+  });
+
+  it('launches WEGO move_fleet and build_ship orders on exact daily ticks without waiting for month-end', () => {
+    const base = createInitialGameState({ seed: 2000, tickMode: 'wego' });
+    const player = base.factions.find((f) => f.isPlayer)!;
+    const earth = base.bodies.find((b) => b.name === 'Earth')!;
+    const mars = base.bodies.find((b) => b.name === 'Mars')!;
+    const shuttle = base.fleets.find((f) => f.factionId === player.id && f.shipClass === 'shuttle') ?? base.fleets.find((f) => f.factionId === player.id)!;
+    player.resources.alloys = 500;
+    player.resources.electronics = 500;
+    player.resources.polymers = 500;
+
+    // 1. Queue build_ship in WEGO -> enters shipQueue immediately with daily countdown
+    let s = queueOrderWithUpfrontCost(base, player.id, {
+      kind: 'build_ship',
+      bodyId: earth.id,
+      shipClass: 'probe',
+    });
+    expect(s.shipQueue).toHaveLength(1);
+    const totalDays = s.shipQueue[0].daysRemaining!;
+    expect(totalDays).toBeGreaterThanOrEqual(25);
+
+    // 2. Queue move_fleet to Mars in WEGO
+    s = queueOrderWithUpfrontCost(s, player.id, {
+      kind: 'move_fleet',
+      fleetId: shuttle.id,
+      targetBodyId: mars.id,
+      arrivalMode: 'orbit',
+    });
+    expect(s.pendingOrders.some((o) => o.kind === 'move_fleet')).toBe(true);
+
+    // Step 1 day -> ship launches IMMEDIATELY without advancing the full month!
+    const runner = createGameSimRunner(s);
+    const day1 = stepDayOnRunner(runner);
+    expect(day1.crossedMonth).toBe(false);
+    expect(day1.state.month).toBe(base.month);
+    expect(day1.state.pendingOrders.some((o) => o.kind === 'move_fleet')).toBe(false);
+    const launchedShuttle = day1.state.fleets.find((f) => f.id === shuttle.id)!;
+    expect(launchedShuttle.targetBodyId).toBe(mars.id);
+
+    // Continue stepping days -> probe commissions on its exact completion day
+    let commissioned = false;
+    for (let d = 2; d <= totalDays + 5; d++) {
+      const res = stepDayOnRunner(runner);
+      if (res.shipsLaunchedCount > 0) {
+        commissioned = true;
+        break;
+      }
+    }
+    expect(commissioned).toBe(true);
+    expect(runner.state.shipQueue).toHaveLength(0);
+    expect(runner.state.fleets.length).toBeGreaterThan(base.fleets.length);
   });
 
   it('refunds exact resources on cancel and on rejected pre-paid orders', () => {

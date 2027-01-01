@@ -71,6 +71,9 @@ export interface TSLVoronoiOverlayOptions {
   lightDir?: THREE.Vector3;
   displayLayer?: number;
   planetSeedF?: number;
+  overlayOpacity?: number;
+  overlayContrast?: number;
+  iceFreezeK?: number;
 }
 
 interface ValueRef<T> {
@@ -85,7 +88,14 @@ export interface TSLVoronoiOverlayHandle {
     displayLayer: ValueRef<number>;
     planetSeedF: ValueRef<number>;
   };
+  borderUniforms: {
+    overlayOpacity: ValueRef<number>;
+    overlayContrast: ValueRef<number>;
+    iceFreezeK: ValueRef<number>;
+  };
   updateSites: (sites: readonly GlobeVoronoiSiteData[]) => void;
+  setOverlayOpacity: (opacity: number) => void;
+  setOverlayContrast: (contrast: number) => void;
   applyAtlasLayers: (
     layers: readonly [number, number, number, number, number, number],
     seaLevel: number,
@@ -201,6 +211,9 @@ function buildVoronoiBorderColorNode(atlasTexture: THREE.DataArrayTexture | null
     const uUseEarthRegions = materialReference('userData.useEarthRegions', 'float');
     const uSiteCount = materialReference('userData.siteCount', 'uint');
     const uPoolOffset = materialReference('userData.poolOffset', 'uint');
+    const uOverlayOpacity = clamp(materialReference('userData.overlayOpacity', 'float'), float(0.0), float(1.0));
+    const uOverlayContrast = clamp(materialReference('userData.overlayContrast', 'float'), float(0.2), float(2.0));
+    const uIceFreezeK = materialReference('userData.iceFreezeK', 'float');
 
     const p = normalize(positionLocal).toVar();
     // Compute screen-space derivatives in top-level uniform control flow (WGSL rule).
@@ -208,6 +221,7 @@ function buildVoronoiBorderColorNode(atlasTexture: THREE.DataArrayTexture | null
     const elev = float(1.0).toVar();
     const elevGrad = float(0.0008).toVar();
     const pixelIsOcean = float(0.0).toVar();
+    const pixelIsIce = float(0.0).toVar();
     const oceanActive = float(0.0).toVar();
 
     if (atlasTexture) {
@@ -220,17 +234,24 @@ function buildVoronoiBorderColorNode(atlasTexture: THREE.DataArrayTexture | null
       layerF.assign(mix(layerF, uLayers1.y, step(4.5, faceId)));
       const layerIdx = int(layerF.add(0.5));
       const atlasUV = uv().mul(TILE_INTERIOR_SIZE).add(1.0).div(TILE_ALLOC_SIZE);
-      const sampledElev = clamp(texture(atlasTexture, atlasUV).depth(layerIdx).r, 0.0, 1.0);
+      const atlasSample = texture(atlasTexture, atlasUV).depth(layerIdx);
+      const sampledElev = clamp(atlasSample.r, 0.0, 1.0);
+      const sampledTempK = atlasSample.g;
       const sampledGrad = max(abs(dFdx(sampledElev)).add(abs(dFdy(sampledElev))), float(0.0008));
       If(uHasAtlas.greaterThan(0.5), () => {
         elev.assign(sampledElev);
         elevGrad.assign(sampledGrad);
         oceanActive.assign(uHasOcean);
         pixelIsOcean.assign(step(sampledElev, uSeaLevel).mul(uHasOcean));
+        If(uUseEarthRegions.lessThan(0.5).and(uIceFreezeK.greaterThan(1.0)), () => {
+          pixelIsIce.assign(step(sampledTempK, uIceFreezeK));
+        });
       });
     }
 
-    const pixelRegion = buildPixelRegionNode(p, pixelIsOcean, uUseEarthRegions).toVar();
+    const baseRegion = buildPixelRegionNode(p, pixelIsOcean, uUseEarthRegions).toVar();
+    const pixelRegion = mix(baseRegion, float(2.0), pixelIsIce).toVar();
+    const domainClipActive = max(oceanActive, step(1.0, uIceFreezeK).mul(float(1.0).sub(uUseEarthRegions)));
 
     const bestDot = float(-2.0).toVar();
     const secondDot = float(-2.0).toVar();
@@ -243,7 +264,7 @@ function buildVoronoiBorderColorNode(atlasTexture: THREE.DataArrayTexture | null
       If(uint(i).greaterThanEqual(uSiteCount), () => { Break(); });
       const baseIdx = uPoolOffset.add(uint(i).mul(uint(VEC4S_PER_SITE)));
       const sitePos = voronoiPoolStorageNode.element(baseIdx);
-      const domainMatch = oceanActive.lessThan(0.5).or(abs(sitePos.w.sub(pixelRegion)).lessThan(0.5));
+      const domainMatch = domainClipActive.lessThan(0.5).or(abs(sitePos.w.sub(pixelRegion)).lessThan(0.5));
       If(domainMatch, () => {
         const d = dot(p, sitePos.xyz);
         If(d.greaterThan(bestDot), () => {
@@ -273,11 +294,22 @@ function buildVoronoiBorderColorNode(atlasTexture: THREE.DataArrayTexture | null
     const isHovered = step(float(3.5), bestState);
     const isAnyClaimed = max(isOwned, max(isQueued, max(isSelected, isHovered)));
 
-    // Owner-shaded & owner-outlined territories; unclaimed land stays clean terrain.
-    const fillAlpha = isSelected.mul(0.30)
-      .add(isHovered.mul(0.26))
-      .add(isQueued.mul(0.14))
-      .add(isOwned.mul(0.20));
+    // Contrast + saturation shaping applied directly to tile fill color.
+    const contrastedRgb = clamp(bestRgb.sub(0.5).mul(uOverlayContrast).add(0.5), float(0.0), float(1.0));
+    const luma = dot(contrastedRgb, vec3(0.2126, 0.7152, 0.0722));
+    const satScale = clamp(uOverlayContrast.mul(0.65).add(0.35), float(0.2), float(2.2));
+    const styledRgb = clamp(mix(vec3(luma, luma, luma), contrastedRgb, satScale), float(0.0), float(1.0));
+
+    // Full 0%..100% fill opacity scale (0% = invisible tile fill, 100% = solid opaque).
+    const ownedFill = uOverlayOpacity;
+    const queuedFill = uOverlayOpacity.mul(0.75);
+    const hoveredFill = clamp(uOverlayOpacity.mul(0.95).add(0.06), float(0.0), float(1.0));
+    const selectedFill = clamp(uOverlayOpacity.mul(0.98).add(0.08), float(0.0), float(1.0));
+    const fillAlpha = isSelected.mul(selectedFill)
+      .add(isHovered.mul(hoveredFill))
+      .add(isQueued.mul(queuedFill))
+      .add(isOwned.mul(ownedFill));
+    const borderFade = mix(float(0.65), float(1.0), uOverlayOpacity);
 
     // Crisp bold outlines on owned/queued territories, hairline on unclaimed.
     const unclaimedWidth = mix(float(0.72), float(0.55), pixelIsOcean);
@@ -295,16 +327,17 @@ function buildVoronoiBorderColorNode(atlasTexture: THREE.DataArrayTexture | null
     baseBorderAlpha.assign(mix(baseBorderAlpha, float(0.80), isQueued));
     baseBorderAlpha.assign(mix(baseBorderAlpha, float(0.94), isHovered));
     baseBorderAlpha.assign(mix(baseBorderAlpha, float(1.0), isSelected));
+    baseBorderAlpha.assign(baseBorderAlpha.mul(borderFade));
 
     const unclaimedCol = mix(vec3(0.84, 0.90, 0.96), vec3(0.55, 0.78, 0.96), pixelIsOcean);
-    const ownedBorderCol = mix(bestRgb, vec3(1.0, 1.0, 1.0), 0.14);
-    const hovBorderCol = mix(bestRgb, vec3(1.0, 1.0, 1.0), 0.35);
-    const selBorderCol = mix(bestRgb, vec3(1.0, 0.94, 0.68), 0.60);
+    const ownedBorderCol = mix(styledRgb, vec3(1.0, 1.0, 1.0), 0.14);
+    const hovBorderCol = mix(styledRgb, vec3(1.0, 1.0, 1.0), 0.35);
+    const selBorderCol = mix(styledRgb, vec3(1.0, 0.94, 0.68), 0.60);
     const borderCol = mix(unclaimedCol, ownedBorderCol, isAnyClaimed).toVar();
     borderCol.assign(mix(borderCol, hovBorderCol, isHovered));
     borderCol.assign(mix(borderCol, selBorderCol, isSelected));
 
-    const outRgb = mix(bestRgb, borderCol, borderMask).toVar();
+    const outRgb = mix(styledRgb, borderCol, borderMask).toVar();
     const outAlpha = max(fillAlpha, borderMask.mul(baseBorderAlpha)).toVar();
 
     const coastDistPx = abs(elev.sub(uSeaLevel)).div(elevGrad);
@@ -312,7 +345,7 @@ function buildVoronoiBorderColorNode(atlasTexture: THREE.DataArrayTexture | null
     const coastColBase = mix(vec3(0.76, 0.91, 1.0), ownedBorderCol, isOwned);
     const coastCol = mix(coastColBase, vec3(1.0, 0.93, 0.72), max(isSelected, isHovered.mul(0.5)));
     const coastAlphaBase = mix(float(0.32), float(0.88), isOwned);
-    const coastAlpha = mix(coastAlphaBase, float(0.96), max(isSelected, isHovered.mul(0.7)));
+    const coastAlpha = mix(coastAlphaBase, float(0.96), max(isSelected, isHovered.mul(0.7))).mul(borderFade);
     outRgb.assign(mix(outRgb, coastCol, coastLine.mul(0.88)));
     outAlpha.assign(max(outAlpha, coastLine.mul(coastAlpha)));
 
@@ -471,6 +504,9 @@ export function createTSLVoronoiOverlayMaterial(
   };
   initShared(ud);
   initShared(rud);
+  ud.overlayOpacity = Math.max(0, Math.min(1, options.overlayOpacity ?? 0.4));
+  ud.overlayContrast = Math.max(0.2, Math.min(2, options.overlayContrast ?? 1.0));
+  ud.iceFreezeK = Math.max(0, options.iceFreezeK ?? 0);
 
   rud.lightDir = options.lightDir?.clone() ?? new THREE.Vector3(24, 10, 14);
   rud.displayLayer = options.displayLayer ?? 0;
@@ -529,7 +565,18 @@ export function createTSLVoronoiOverlayMaterial(
       displayLayer: makePropRef<number>(rud, 'displayLayer'),
       planetSeedF: makePropRef<number>(rud, 'planetSeedF'),
     },
+    borderUniforms: {
+      overlayOpacity: makePropRef<number>(ud, 'overlayOpacity'),
+      overlayContrast: makePropRef<number>(ud, 'overlayContrast'),
+      iceFreezeK: makePropRef<number>(ud, 'iceFreezeK'),
+    },
     updateSites,
+    setOverlayOpacity: (opacity: number) => {
+      ud.overlayOpacity = Math.max(0, Math.min(1, opacity));
+    },
+    setOverlayContrast: (contrast: number) => {
+      ud.overlayContrast = Math.max(0.2, Math.min(2, contrast));
+    },
     applyAtlasLayers,
     dispose: () => {
       releaseSlot(slot);

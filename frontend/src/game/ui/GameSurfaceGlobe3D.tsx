@@ -21,6 +21,7 @@ import {
   type SurfaceGlobeLightingPreset,
 } from '../../components/stargen/surface/rendering/SurfaceGlobe3D';
 import { getEarthLandmassIdAtLatLon, isEarthLandAtLatLon } from '../sim/earthLandMask';
+import { ICE_FREEZE_MARGIN_K, resolveSolventFreezingK } from '../sim/planetFieldSampler';
 import {
   computeTileHabitability,
   habitabilityToHex,
@@ -47,6 +48,8 @@ export interface GameSurfaceGlobe3DProps {
   showVoronoi: boolean;
   surfaceTileMode: SurfaceTileMapMode;
   surfaceResourceFilter: SurfaceResourceFilter;
+  mapModeOpacity: number;
+  mapModeContrast: number;
   selectedCellId: string | null;
   onSelectCell: (cellId: string) => void;
   onPauseSpin: () => void;
@@ -71,6 +74,8 @@ export function GameSurfaceGlobe3D({
   showVoronoi,
   surfaceTileMode,
   surfaceResourceFilter,
+  mapModeOpacity,
+  mapModeContrast,
   selectedCellId,
   onSelectCell,
   onPauseSpin,
@@ -137,6 +142,15 @@ export function GameSurfaceGlobe3D({
   );
 
   const effectiveShowVoronoi = showVoronoi || surfaceTileMode !== 'political';
+  const hasIceSites = useMemo(
+    () => !isEarth && body.voronoiCells.some((c) => Boolean(c.isIce)),
+    [isEarth, body.voronoiCells]
+  );
+  const voronoiIceFreezeK = useMemo(() => {
+    if (isEarth || !hasIceSites) return 0;
+    const freezeK = resolveSolventFreezingK(body);
+    return freezeK > 1 ? Math.max(0, freezeK - ICE_FREEZE_MARGIN_K) : 0;
+  }, [isEarth, hasIceSites, body]);
 
   const voronoiSites = useMemo<GlobeVoronoiSiteData[]>(() => {
     if (body.isGasOrIceGiant || body.voronoiCells.length === 0) return [];
@@ -186,9 +200,9 @@ export function GameSurfaceGlobe3D({
       }
 
       return {
-        dir: c.dir,
+        dir: c.localDir ?? c.dir,
         isOcean: c.isOcean,
-        landmassId: c.landmassId,
+        landmassId: isEarth ? c.landmassId : c.isIce ? 2 : c.isOcean ? 1 : 0,
         colorHex,
         state: stateCode,
         ruralKind: districtToSurfaceZoneKind(c.district),
@@ -335,6 +349,9 @@ export function GameSurfaceGlobe3D({
           planetRadiusM={planetRadiusM}
           voronoiSites={voronoiSites}
           showVoronoiBorders={effectiveShowVoronoi}
+          voronoiOpacity={mapModeOpacity}
+          voronoiContrast={mapModeContrast}
+          voronoiIceFreezeK={voronoiIceFreezeK}
           useEarthRegions={isEarth}
           districtBadgeMode
           badgeByIndex={badgeByIndex}
@@ -380,6 +397,8 @@ export function GameSurfaceGlobe3D({
               heightmapUrl={customMaps?.heightmapUrl ?? null}
               seaLevel={planetParams.seaLevel}
               showBorders={effectiveShowVoronoi}
+              overlayOpacity={mapModeOpacity}
+              overlayContrast={mapModeContrast}
               surfaceTileMode={surfaceTileMode}
               surfaceResourceFilter={surfaceResourceFilter}
               displayLayer={displayLayer}

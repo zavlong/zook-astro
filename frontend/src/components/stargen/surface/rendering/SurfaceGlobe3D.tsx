@@ -84,6 +84,9 @@ export interface SurfaceGlobe3DProps {
   customOverlayTexture?: THREE.Texture | null;
   voronoiSites?: readonly GlobeVoronoiSiteData[] | null;
   showVoronoiBorders?: boolean;
+  voronoiOpacity?: number;
+  voronoiContrast?: number;
+  voronoiIceFreezeK?: number;
   useEarthRegions?: boolean;
   districtBadgeMode?: boolean;
   badgeByIndex?: readonly (GlobeBadgeOverride | undefined)[];
@@ -211,7 +214,7 @@ interface GlobeSceneProps extends Omit<SurfaceGlobe3DProps, 'className'> {
 const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   planet, moon, zone, stars, planetParams, visualPalette,
   displayLayer, cloudCoverage, overlayFlags,
-  selectedCoords, lightingPreset, autoSpin, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, roadSegments, interCityRoadCount = 0, planetRadiusM = 637_100, customOverlayTexture = null, voronoiSites = null, showVoronoiBorders = true, useEarthRegions = false, districtBadgeMode = false, badgeByIndex, disableGlobalRural = false, rtsControlMode = false, active,
+  selectedCoords, lightingPreset, autoSpin, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, roadSegments, interCityRoadCount = 0, planetRadiusM = 637_100, customOverlayTexture = null, voronoiSites = null, showVoronoiBorders = true, voronoiOpacity = 0.4, voronoiContrast = 1.0, voronoiIceFreezeK = 0, useEarthRegions = false, districtBadgeMode = false, badgeByIndex, disableGlobalRural = false, rtsControlMode = false, active,
   markerSpecs, markerDomRefs, onHoverDistrictBadge,
   onHoverCoords, onSelectCoords, onDoubleClickCoords, onUserInteract,
 }) => {
@@ -319,9 +322,19 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       lightDir: LIGHTING_SUN_POSITIONS.dayside,
       displayLayer,
       planetSeedF: planetParams.planetSeed & 0xfff,
+      overlayOpacity: voronoiOpacity,
+      overlayContrast: voronoiContrast,
+      iceFreezeK: voronoiIceFreezeK,
     });
   }, [rendererAtlas, hasVoronoiSites, useEarthRegions]);
   useEffect(() => () => voronoiHandle?.dispose(), [voronoiHandle]);
+
+  useEffect(() => {
+    if (!voronoiHandle) return;
+    voronoiHandle.borderUniforms.overlayOpacity.value = Math.max(0, Math.min(1, voronoiOpacity));
+    voronoiHandle.borderUniforms.overlayContrast.value = Math.max(0.2, Math.min(2, voronoiContrast));
+    voronoiHandle.borderUniforms.iceFreezeK.value = Math.max(0, voronoiIceFreezeK);
+  }, [voronoiHandle, voronoiOpacity, voronoiContrast, voronoiIceFreezeK]);
 
   useEffect(() => {
     voronoiHandle?.updateSites(voronoiSites ?? []);

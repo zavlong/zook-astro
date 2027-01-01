@@ -922,28 +922,26 @@ export function updateContinuous(
   }
 
   let shipsLaunchedCount = 0;
-  if (runner.state.tickMode === 'rtwp') {
-    const newDayIndex = Math.floor(simTimeMonths * DAYS_PER_MONTH);
-    if (newDayIndex > runner.lastProcessedDayIndex) {
-      const elapsedDays = newDayIndex - runner.lastProcessedDayIndex;
-      runner.lastProcessedDayIndex = newDayIndex;
-      if (runner.state.shipQueue.length > 0) {
-        const launchRes = advanceDailyShipLaunches(runner.state, elapsedDays);
-        runner.state = launchRes.state;
-        if (launchRes.launchedCount > 0) {
-          shipsLaunchedCount = launchRes.launchedCount;
-          const existingIds = new Set(runner.shipTracks.map((t) => t.id));
-          for (const fl of runner.state.fleets) {
-            if (!existingIds.has(fl.id)) {
-              const newTrack = buildShipTrack(
-                fl,
-                runner.state,
-                runner.bodyTrackMap,
-                runner.starMassSolar,
-                simTimeMonths
-              );
-              runner.shipTracks.push(newTrack);
-            }
+  const newDayIndex = Math.floor(simTimeMonths * DAYS_PER_MONTH + 1e-6);
+  if (newDayIndex > runner.lastProcessedDayIndex) {
+    const elapsedDays = newDayIndex - runner.lastProcessedDayIndex;
+    runner.lastProcessedDayIndex = newDayIndex;
+    if (runner.state.shipQueue.length > 0) {
+      const launchRes = advanceDailyShipLaunches(runner.state, elapsedDays);
+      runner.state = launchRes.state;
+      if (launchRes.launchedCount > 0) {
+        shipsLaunchedCount = launchRes.launchedCount;
+        const existingIds = new Set(runner.shipTracks.map((t) => t.id));
+        for (const fl of runner.state.fleets) {
+          if (!existingIds.has(fl.id)) {
+            const newTrack = buildShipTrack(
+              fl,
+              runner.state,
+              runner.bodyTrackMap,
+              runner.starMassSolar,
+              simTimeMonths
+            );
+            runner.shipTracks.push(newTrack);
           }
         }
       }
@@ -1010,11 +1008,30 @@ export function updateContinuous(
   };
 }
 
+export function stepDayOnRunner(runner: GameSimRunner): {
+  state: GameState;
+  crossedMonth: boolean;
+  shipsLaunchedCount: number;
+} {
+  previewPendingMovesForSweep(runner);
+  const startT = runner.frame.simTimeMonths;
+  const dtDays = 1 / DAYS_PER_MONTH;
+  const nextT = startT + dtDays;
+  const res = updateContinuous(runner, nextT, dtDays);
+  if (nextT >= runner.turnIndex + 1 - 1e-6) {
+    const nextState = stepTurn(runner, Math.floor(nextT + 1e-6));
+    return { state: nextState, crossedMonth: true, shipsLaunchedCount: res.shipsLaunchedCount };
+  }
+  const flushed = flushContinuousSpatialToState(runner);
+  syncRunnerState(runner, flushed, { simTimeMonths: nextT, preserveContinuous: true });
+  return { state: flushed, crossedMonth: false, shipsLaunchedCount: res.shipsLaunchedCount };
+}
+
 export function stepTurn(runner: GameSimRunner, turnIndex?: number): GameState {
   const synced = flushContinuousSpatialToState(runner);
   const nextState = advanceMonth(synced, {
     skipSpatialStep: true,
-    skipDailyShipStep: synced.tickMode === 'rtwp',
+    skipDailyShipStep: true,
   });
   const keepTime =
     turnIndex !== undefined ? Math.max(runner.frame.simTimeMonths, turnIndex) : runner.frame.simTimeMonths;

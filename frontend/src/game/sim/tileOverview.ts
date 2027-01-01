@@ -7,6 +7,7 @@
  */
 
 import { DISTRICTS } from './catalog';
+import type { TileDomain, TilePotentials } from './planetFieldSampler';
 import {
   computeTileHabitability,
   getTileResourceDistribution,
@@ -203,20 +204,56 @@ const DISTRICT_GDP_B: Record<DistrictType, number> = {
   agriculture: 38,
 };
 
+export interface TileUpkeep {
+  power: number;
+  credits: number;
+  lifeSupport: number;
+}
+
 export interface TileOverview {
+  domain: TileDomain;
+  isIce: boolean;
+  isWater: boolean;
+  pressureAtm: number;
   population: number;
   populationLabel: string;
+  popCap: number;
+  popCapLabel: string;
+  popGrowthRatePct: number;
   urbanPct: number;
   urbanLabel: string;
   gdpBillions: number;
   gdpLabel: string;
   habitabilityPct: number;
   habitabilityLabel: string;
+  /** Capacity modifier: flat buildable land fraction [0..100]. */
+  buildableLandPct: number;
+  /** Capacity modifier: district slots unlocked by `buildableLand`. */
+  maxDistricts: number;
+  /** Efficiency modifier: resource/worker output multiplier from habitability. */
+  outputMultiplier: number;
+  /** Auto-rendered settlement style from habitability. */
+  settlementStyle: 'open_air' | 'domed';
+  upkeep: TileUpkeep;
+  potentials: TilePotentials;
+  exploited: TilePotentials;
   resourceDistribution: TileResourceEntry[];
   effectiveInputs: Partial<ResourceMap>;
   effectiveOutputs: Partial<ResourceMap>;
   effectiveResearch: Partial<ResearchMap>;
   hasEconomy: boolean;
+}
+
+export interface PlanetMacroRollup {
+  totalPopulation: number;
+  totalPopulationLabel: string;
+  totalPopCap: number;
+  totalPopCapLabel: string;
+  weightedHabitabilityPct: number;
+  avgBuildableLandPct: number;
+  domainFractions: { land: number; ice: number; water: number };
+  totalUpkeep: TileUpkeep;
+  tileCount: number;
 }
 
 /**
@@ -284,27 +321,77 @@ function getEarthTileRegionProfile(cell: VoronoiCell): {
   return { urbanBase: 0.5, catchmentMult: 2.1, perCapitaK: 6.5 };
 }
 
+function computeExploitedPotentials(
+  district: DistrictType | null,
+  potentials: TilePotentials
+): TilePotentials {
+  if (!district) return { ore: 0, ice: 0, solar: 0, arable: 0, gas: 0, rare: 0 };
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  return {
+    ore: district === 'extraction' || district === 'deep_mining' || district === 'alloys' ? round2(potentials.ore * 0.85) : 0,
+    ice: district === 'extraction' || district === 'deep_mining' ? round2(potentials.ice * 0.7) : 0,
+    solar: district === 'energy' ? round2(potentials.solar * 0.9) : 0,
+    arable: district === 'agriculture' ? round2(potentials.arable * 0.9) : 0,
+    gas: district === 'polymers' || district === 'spaceport' ? round2(potentials.gas * 0.75) : 0,
+    rare: district === 'electronics' || district === 'deep_mining' ? round2(potentials.rare * 0.8) : 0,
+  };
+}
+
 export function computeTileOverview(
   cell: VoronoiCell,
   body: WorldBody,
   owner: FactionState | null,
   state: GameState
 ): TileOverview {
-  const habitability01 = cell.habitability ?? computeTileHabitability(cell, body);
+  const isWater = cell.isWater ?? cell.isOcean;
+  const isIce = Boolean(cell.isIce ?? (!isWater && cell.biome.toLowerCase().includes('ice sheet')));
+  const domain: TileDomain = cell.domain ?? (isIce ? 'ice' : isWater ? 'water' : 'land');
+  const pressureAtm = cell.pressureAtm ?? Math.round(Math.max(0, body.pressureBar / 1.01325) * 1000) / 1000;
+  const habitability01 = isWater ? 0 : (cell.habitability ?? computeTileHabitability(cell, body));
   const habitabilityPct = Math.round(habitability01 * 100);
-  const habitabilityLabel = cell.isOcean ? 'Ocean' : `${habitabilityPct}%`;
+  const habitabilityLabel = isWater ? 'Ocean' : `${habitabilityPct}%`;
+  const buildableLand01 = isWater ? 0 : (cell.buildableLand ?? (isIce ? 0.45 : 0.62));
+  const buildableLandPct = Math.round(buildableLand01 * 100);
+  const maxDistricts = isWater ? 0 : (cell.maxDistricts ?? Math.max(1, Math.min(4, Math.round(1 + buildableLand01 * 3))));
+  const outputMultiplier = isWater ? 0 : Math.round((0.55 + 0.65 * habitability01) * 100) / 100;
+  const settlementStyle: 'open_air' | 'domed' =
+    !isWater && !isIce && habitability01 >= 0.55 && pressureAtm >= 0.35 ? 'open_air' : 'domed';
+  const potentials: TilePotentials = cell.potentials ?? {
+    ore: 0.45,
+    ice: isIce ? 0.78 : isWater ? 0.3 : 0.12,
+    solar: 0.45,
+    arable: isWater || isIce ? 0 : Math.round(habitability01 * 0.8 * 100) / 100,
+    gas: isWater ? 0.42 : 0.18,
+    rare: 0.28,
+  };
+  const activeDistrict = cell.district ?? cell.construction?.item ?? null;
+  const exploited = computeExploitedPotentials(cell.district, potentials);
   const resourceDistribution = getTileResourceDistribution(cell, body);
 
-  if (cell.isOcean) {
+  if (isWater) {
     return {
+      domain: 'water',
+      isIce: false,
+      isWater: true,
+      pressureAtm,
       population: 0,
       populationLabel: 'Ocean',
+      popCap: 0,
+      popCapLabel: '—',
+      popGrowthRatePct: 0,
       urbanPct: 0,
       urbanLabel: '—',
       gdpBillions: 0,
       gdpLabel: '$0',
-      habitabilityPct,
-      habitabilityLabel,
+      habitabilityPct: 0,
+      habitabilityLabel: 'Ocean',
+      buildableLandPct: 0,
+      maxDistricts: 0,
+      outputMultiplier: 0,
+      settlementStyle: 'domed',
+      upkeep: { power: 0, credits: 0, lifeSupport: 0 },
+      potentials,
+      exploited,
       resourceDistribution,
       effectiveInputs: {},
       effectiveOutputs: {},
@@ -314,7 +401,6 @@ export function computeTileOverview(
   }
 
   const yearsElapsed = state.month / 12;
-  const activeDistrict = cell.district ?? cell.construction?.item ?? null;
   let population = 0;
   let urbanPct = 0;
   let perCapitaK = 10;
@@ -441,19 +527,118 @@ export function computeTileOverview(
     gdpBillions = 4.2;
   }
 
+  // Capacity-driven popCap (`buildableLand * areaFrac`) & efficiency-driven popGrowthRate (`habitability`)
+  const areaScale = Math.max(0.002, cell.areaFrac ?? (body.isHomeworld ? 0.003 : 0.02));
+  const baseCap = body.isHomeworld
+    ? Math.max(population * 1.35, 180_000_000 * buildableLand01 * (areaScale / 0.003))
+    : Math.max(population * 1.8, 3_500_000 * buildableLand01 * (areaScale / 0.02));
+  const popCap = Math.round(baseCap);
+  const popGrowthRatePct = Math.round((0.2 + habitability01 * 2.4) * 100) / 100;
+
+  // Upkeep scales with structure presence & `1 - habitability` (life support)
+  const lifeSupportFactor = Math.max(0, 1 - habitability01);
+  const basePower = cell.district ? (DISTRICTS[cell.district].inputs.energy ?? 0) : 0;
+  const upkeep: TileUpkeep = {
+    power: Math.round((basePower + (cell.ownerFactionId ? 0.4 + lifeSupportFactor * 0.9 : 0)) * 10) / 10,
+    credits: Math.round(((cell.district ? 1.2 : cell.ownerFactionId ? 0.35 : 0) + lifeSupportFactor * (cell.ownerFactionId ? 1.1 : 0.4)) * 10) / 10,
+    lifeSupport: Math.round((lifeSupportFactor * (cell.district ? 3.2 : 1.4)) * 10) / 10,
+  };
+
   return {
+    domain,
+    isIce,
+    isWater,
+    pressureAtm,
     population: Math.round(population),
     populationLabel: formatPopulation(population),
+    popCap,
+    popCapLabel: formatPopulation(popCap),
+    popGrowthRatePct,
     urbanPct,
     urbanLabel: population > 0 ? `${urbanPct}%` : '—',
     gdpBillions: Math.round(gdpBillions * 100) / 100,
     gdpLabel: formatGdpBillions(gdpBillions),
     habitabilityPct,
     habitabilityLabel,
+    buildableLandPct,
+    maxDistricts,
+    outputMultiplier,
+    settlementStyle,
+    upkeep,
+    potentials,
+    exploited,
     resourceDistribution,
     effectiveInputs,
     effectiveOutputs,
     effectiveResearch,
     hasEconomy: Boolean(activeDistrict),
+  };
+}
+
+/**
+ * Area-weighted empire/planet macro roll-up strictly aggregating all surface tiles.
+ */
+export function computePlanetMacroRollup(body: WorldBody, state: GameState): PlanetMacroRollup {
+  const factionById = Object.fromEntries(state.factions.map((f) => [f.id, f]));
+  let totalPopulation = 0;
+  let totalPopCap = 0;
+  let landArea = 0;
+  let iceArea = 0;
+  let waterArea = 0;
+  let habWeightedSum = 0;
+  let habWeight = 0;
+  let flatWeightedSum = 0;
+  let flatWeight = 0;
+  let upPower = 0;
+  let upCredits = 0;
+  let upLS = 0;
+
+  for (const cell of body.voronoiCells) {
+    const owner = cell.ownerFactionId ? factionById[cell.ownerFactionId] ?? null : null;
+    const ov = computeTileOverview(cell, body, owner, state);
+    const w = Math.max(0.0005, cell.areaFrac ?? 1 / Math.max(1, body.voronoiCells.length));
+    if (ov.isWater) {
+      waterArea += w;
+    } else if (ov.isIce) {
+      iceArea += w;
+      habWeightedSum += ov.habitabilityPct * w;
+      habWeight += w;
+      flatWeightedSum += ov.buildableLandPct * w;
+      flatWeight += w;
+    } else {
+      landArea += w;
+      habWeightedSum += ov.habitabilityPct * w;
+      habWeight += w;
+      flatWeightedSum += ov.buildableLandPct * w;
+      flatWeight += w;
+    }
+    totalPopulation += ov.population;
+    totalPopCap += ov.popCap;
+    if (cell.ownerFactionId) {
+      upPower += ov.upkeep.power;
+      upCredits += ov.upkeep.credits;
+      upLS += ov.upkeep.lifeSupport;
+    }
+  }
+
+  const totalArea = Math.max(1e-6, landArea + iceArea + waterArea);
+  return {
+    totalPopulation: Math.round(totalPopulation),
+    totalPopulationLabel: formatPopulation(totalPopulation),
+    totalPopCap: Math.round(totalPopCap),
+    totalPopCapLabel: formatPopulation(totalPopCap),
+    weightedHabitabilityPct: habWeight > 0 ? Math.round(habWeightedSum / habWeight) : 0,
+    avgBuildableLandPct: flatWeight > 0 ? Math.round(flatWeightedSum / flatWeight) : 0,
+    domainFractions: {
+      land: Math.round((landArea / totalArea) * 100),
+      ice: Math.round((iceArea / totalArea) * 100),
+      water: Math.round((waterArea / totalArea) * 100),
+    },
+    totalUpkeep: {
+      power: Math.round(upPower * 10) / 10,
+      credits: Math.round(upCredits * 10) / 10,
+      lifeSupport: Math.round(upLS * 10) / 10,
+    },
+    tileCount: body.voronoiCells.length,
   };
 }

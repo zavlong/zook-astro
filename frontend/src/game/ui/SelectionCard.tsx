@@ -56,7 +56,7 @@ import {
 } from '../sim/fleetTransit';
 import { evaluateBodyAccess, canBuildShipAtBody } from '../sim/habitabilityRules';
 import { evaluateFleetUpgrade, formatShipTier } from '../sim/shipRefit';
-import { computeTileOverview, formatGasFormula } from '../sim/tileOverview';
+import { computePlanetMacroRollup, computeTileOverview, formatGasFormula } from '../sim/tileOverview';
 import { evaluateTileClaimReachability } from '../sim/tileReachability';
 import { DEPOSIT_COLOR_HEX, habitabilityToHex } from '../sim/tileTerrainData';
 import type { DepositResourceKey, DistrictType, GameOrderDraft, GameState, WorldBody } from '../sim/types';
@@ -161,6 +161,8 @@ export function SelectionCard({
       );
       headerBadge = cell.isOcean ? (
         <Badge tone="signal" variant="soft">Ocean</Badge>
+      ) : cell.isIce ? (
+        <Badge tone="signal" variant="soft">Icecap</Badge>
       ) : owner && owner.id !== player.id ? (
         <Badge tone="warn" variant="soft">{owner.shortName}</Badge>
       ) : cell.construction ? (
@@ -346,6 +348,24 @@ export function SelectionCard({
               </div>
             </div>
 
+            {body.voronoiCells.length > 0 && (() => {
+              const rollup = computePlanetMacroRollup(body, state);
+              return (
+                <div className="rounded-sm border border-line bg-fill-1 px-2 py-1.5 flex flex-col gap-1 font-mono text-[9.5px]">
+                  <div className="flex items-center justify-between text-[8.5px] uppercase text-ink-3">
+                    <span>Regional Roll-up ({rollup.tileCount})</span>
+                    <span className="text-ink-2">
+                      {rollup.domainFractions.land}% L · {rollup.domainFractions.ice}% I · {rollup.domainFractions.water}% W
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-ink-2">
+                    <span>Pop {rollup.totalPopulationLabel} / {rollup.totalPopCapLabel}</span>
+                    <span>Flat {rollup.avgBuildableLandPct}% · Hab {rollup.weightedHabitabilityPct}%</span>
+                  </div>
+                </div>
+              );
+            })()}
+
             {(() => {
               const gasEntries = Object.entries(body.gases);
               const isVacuum = body.pressureBar < 0.0005 || gasEntries.length === 0;
@@ -483,26 +503,89 @@ export function SelectionCard({
           return (
             <>
               {!cell.isOcean && (
-                <div className="grid grid-cols-4 gap-1 text-center font-mono text-[9.5px]">
-                  <div className="rounded-sm border border-line bg-fill-1 py-1.5 px-1">
-                    <div className="text-[8px] text-ink-3 uppercase">Tile Pop</div>
-                    <div className="text-ink mt-0.5 truncate">{overview.populationLabel}</div>
-                  </div>
-                  <div className="rounded-sm border border-line bg-fill-1 py-1.5 px-1">
-                    <div className="text-[8px] text-ink-3 uppercase">Tile GDP</div>
-                    <div className="text-ink mt-0.5 truncate">{overview.gdpLabel}</div>
-                  </div>
-                  <div className="rounded-sm border border-line bg-fill-1 py-1.5 px-1">
-                    <div className="text-[8px] text-ink-3 uppercase">Urban</div>
-                    <div className="text-ink mt-0.5 truncate">{overview.urbanLabel}</div>
-                  </div>
-                  <div className="rounded-sm border border-line bg-fill-1 py-1.5 px-1">
-                    <div className="text-[8px] text-ink-3 uppercase">Habit</div>
-                    <div className="mt-0.5 font-semibold zk-num truncate" style={{ color: habitHex }}>
-                      {overview.habitabilityLabel}
+                <>
+                  <div className="grid grid-cols-4 gap-1 text-center font-mono text-[9.5px]">
+                    <div
+                      className="rounded-sm border border-line bg-fill-1 py-1.5 px-1"
+                      title={`Pop Cap: ${overview.popCapLabel} · Growth: +${overview.popGrowthRatePct}%/yr`}
+                    >
+                      <div className="text-[8px] text-ink-3 uppercase">Tile Pop</div>
+                      <div className="text-ink mt-0.5 truncate">{overview.populationLabel}</div>
+                    </div>
+                    <div className="rounded-sm border border-line bg-fill-1 py-1.5 px-1">
+                      <div className="text-[8px] text-ink-3 uppercase">Tile GDP</div>
+                      <div className="text-ink mt-0.5 truncate">{overview.gdpLabel}</div>
+                    </div>
+                    <div className="rounded-sm border border-line bg-fill-1 py-1.5 px-1">
+                      <div className="text-[8px] text-ink-3 uppercase">Urban</div>
+                      <div className="text-ink mt-0.5 truncate">{overview.urbanLabel}</div>
+                    </div>
+                    <div
+                      className="rounded-sm border border-line bg-fill-1 py-1.5 px-1"
+                      title={`Efficiency multiplier: ×${overview.outputMultiplier.toFixed(2)} · Growth: +${overview.popGrowthRatePct}%/yr`}
+                    >
+                      <div className="text-[8px] text-ink-3 uppercase">Habit</div>
+                      <div className="mt-0.5 font-semibold zk-num truncate" style={{ color: habitHex }}>
+                        {overview.habitabilityLabel}
+                      </div>
                     </div>
                   </div>
-                </div>
+
+                  {/* Split Capacity vs Efficiency Strip */}
+                  <div className="rounded-sm border border-line bg-fill-1 px-2 py-1.5 flex flex-col gap-1 font-mono text-[9px]">
+                    <div className="flex items-center justify-between gap-2 text-ink-2">
+                      <span title="Flat buildable land fraction controls district slots and max pop">
+                        Flat <span className="text-ink font-semibold zk-num">{overview.buildableLandPct}%</span> · {overview.maxDistricts} slots
+                      </span>
+                      <span
+                        className={overview.settlementStyle === 'open_air' ? 'text-ok' : 'text-signal'}
+                        title={`Local pressure: ${overview.pressureAtm.toFixed(overview.pressureAtm < 0.1 ? 3 : 2)} atm`}
+                      >
+                        {overview.settlementStyle === 'open_air' ? 'Open-Air' : 'Domed'} · {overview.pressureAtm.toFixed(overview.pressureAtm < 0.1 ? 3 : 2)} atm
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-[8.5px] text-ink-3">
+                      <span>Output ×{overview.outputMultiplier.toFixed(2)} · Cap {overview.popCapLabel}</span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="inline-flex items-center gap-0.5" title="Power upkeep">
+                          <ResourceIcon resource="energy" size={9.5} />
+                          <span className="zk-num text-ink-2">{overview.upkeep.power}</span>
+                        </span>
+                        <span className="inline-flex items-center gap-0.5" title="Credit upkeep">
+                          <ResourceIcon resource="money" size={9.5} />
+                          <span className="zk-num text-ink-2">{overview.upkeep.credits}</span>
+                        </span>
+                        <span className="inline-flex items-center gap-0.5" title="Life support upkeep (scales with 1 - habitability)">
+                          <Heart className="size-2.5 text-signal" />
+                          <span className="zk-num text-ink-2">{overview.upkeep.lifeSupport}</span>
+                        </span>
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Integrated Potentials / Exploited Mini-Bars */}
+                  <div className="rounded-sm border border-line bg-fill-1 px-2 py-1.5 grid grid-cols-4 gap-1.5 font-mono text-[8.5px]">
+                    {([
+                      ['Ore', overview.potentials.ore, overview.exploited.ore, '#94a3b8'],
+                      ['Ice', overview.potentials.ice, overview.exploited.ice, '#38bdf8'],
+                      ['Solar', overview.potentials.solar, overview.exploited.solar, '#f5b84c'],
+                      ['Arable', overview.potentials.arable, overview.exploited.arable, '#4fd6a2'],
+                    ] as const).map(([label, pot, exp, col]) => (
+                      <div key={label} className="flex flex-col gap-0.5" title={`${label}: ${Math.round(exp * 100)}% / ${Math.round(pot * 100)}% potential`}>
+                        <div className="flex items-center justify-between text-ink-3">
+                          <span>{label}</span>
+                          <span className="zk-num text-ink-2">{Math.round(pot * 100)}%</span>
+                        </div>
+                        <div className="h-1 w-full rounded-full bg-fill-2 overflow-hidden relative">
+                          <div className="absolute inset-y-0 left-0 opacity-35" style={{ width: `${Math.round(pot * 100)}%`, backgroundColor: col }} />
+                          {exp > 0 && (
+                            <div className="absolute inset-y-0 left-0" style={{ width: `${Math.round(exp * 100)}%`, backgroundColor: col }} />
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
               )}
 
               {/* Natural Resource Distribution — shown on ALL tiles (Earth, Mars, Moon, ocean) */}

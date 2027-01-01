@@ -18,7 +18,18 @@ import {
   EARTH_POLAR_FRONTIERS,
 } from './earthAnchorCities';
 import { getEarthLandmassIdAtLatLon, type EarthLandmassId } from './earthLandMask';
-import { computeTileHabitability, computeTileResourceDeposits } from './tileTerrainData';
+import {
+  createFieldContext,
+  dirToLatLonDeg,
+  generateFibonacciCapDirs,
+  generateFibonacciSphereDirs,
+  integrateTileSurfaceStats,
+  normalizeDir3,
+  sampleContinuousPlanetField,
+  type ContinuousFieldSample,
+  type TileDomain,
+} from './planetFieldSampler';
+import { computeTileResourceDeposits } from './tileTerrainData';
 import type { DepositResourceKey, GameResourceKey, VoronoiCell } from './types';
 
 const SITE_ONSETS = [
@@ -79,7 +90,10 @@ export interface VoronoiBodyInput {
   isHomeworld: boolean;
   isMolten: boolean;
   isGasOrIceGiant: boolean;
+  gravityG?: number;
   baseHabitability?: number;
+  orbitAU?: number;
+  gases?: Record<string, number>;
   depositRichness: Record<DepositResourceKey, number>;
 }
 
@@ -403,10 +417,37 @@ function buildEarthVoronoiCells(body: VoronoiBodyInput): VoronoiCell[] {
   addBridge('Mexico City', 'Bogotá');
   addBridge('Tel Aviv', 'Cairo');
 
+  const fieldCtx = createFieldContext(body, 2000);
+  const totalArea = combined.length;
+  const landCount = combined.filter((a) => a.landmassId !== 1 && !a.biome.toLowerCase().includes('ice sheet')).length;
+  const oceanCount = combined.filter((a) => a.landmassId === 1).length;
+
   return combined.map((anchor, idx) => {
     const x = Math.round(((anchor.lon + 180) / 360) * 10000) / 10000;
     const y = Math.round(((90 - anchor.lat) / 180) * 10000) / 10000;
     const isOcean = anchor.landmassId === 1;
+    const isIce = !isOcean && anchor.biome.toLowerCase().includes('ice sheet');
+    const domain: TileDomain = isIce ? 'ice' : isOcean ? 'water' : 'land';
+    const localDir = normalizeDir3(dirs[idx]);
+
+    // Integrate N=20 Fibonacci-cap samples inside each Earth region
+    const capRad = isOcean ? 0.28 : isIce ? 0.22 : 0.14;
+    const capSamples = generateFibonacciCapDirs(localDir, capRad, 20).map((d) =>
+      sampleContinuousPlanetField(d, fieldCtx)
+    );
+    // Keep Earth regional domain coherent with anchor classification
+    const domainSamples = capSamples.filter((s) => s.domain === domain);
+    const stats = integrateTileSurfaceStats(
+      domainSamples.length >= 4 ? domainSamples : capSamples,
+      body,
+      domain
+    );
+    const areaFrac = isOcean
+      ? 0.71 / Math.max(1, oceanCount)
+      : isIce
+        ? 0.03 / Math.max(1, totalArea - landCount - oceanCount)
+        : 0.26 / Math.max(1, landCount);
+
     const cell: VoronoiCell = {
       id: `${body.id}-cell-${idx}`,
       siteIndex: idx,
@@ -416,21 +457,30 @@ function buildEarthVoronoiCells(body: VoronoiBodyInput): VoronoiCell[] {
       y,
       lat: anchor.lat,
       lon: anchor.lon,
-      dir: dirs[idx],
+      dir: localDir,
+      localDir,
+      domain,
       isOcean,
+      isWater: isOcean,
+      isIce,
+      areaFrac: Math.round(areaFrac * 10000) / 10000,
       landmassId: anchor.landmassId,
       isCoastal: !isOcean && (anchor.isCoastal || Boolean(touchesOcean[idx])),
       polygon: [],
       neighbors: neighbors[idx] ?? [],
       climateTempK: anchor.climateTempK,
+      pressureAtm: stats.pressureAtm,
       biome: anchor.biome,
+      habitability: stats.habitability,
+      buildableLand: stats.buildableLand,
+      maxDistricts: stats.maxDistricts,
+      potentials: stats.potentials,
       bonusResource: anchor.bonusResource,
       bonusMultiplier: anchor.bonusMultiplier,
       ownerFactionId: null,
       district: null,
       construction: null,
     };
-    cell.habitability = computeTileHabitability(cell, body);
     cell.resourceDeposits = computeTileResourceDeposits(cell, body);
     return cell;
   });
@@ -447,91 +497,235 @@ export function generateVoronoiCellsForBody(
   }
 
   const defaultCount = body.name === 'Mars' ? 44 : body.kind === 'belt_dwarf' ? 24 : 32;
-  const count = cellCount ?? defaultCount;
+  const count = Math.max(4, cellCount ?? defaultCount);
   const seed = seedFromId(`${worldSeed}:${body.id}:voronoi`);
   const rng = new PRNG(seed);
   const rngSalt = rng.next() * 10;
 
-  // For wet procedural terrestrial worlds, partition contiguous landmasses via BFS flood-fill.
-  const procHasOcean = !body.isMolten && !body.isGasOrIceGiant && body.pressureBar > 0.25 && body.surfaceTempK > 240 && body.surfaceTempK < 365;
-  const lmField = buildProceduralLandmassField(seed, procHasOcean);
+  // Step 1: Classify a pole-free Fibonacci sphere cloud into 3 mutually exclusive domains
+  //   Icecap (`tempK < T_freeze - margin`), Ocean (`!isIce && elev < seaLevel`), Land.
+  const fieldCtx = createFieldContext(body, seed);
+  const lmField = buildProceduralLandmassField(seed, fieldCtx.hasOcean);
+  const sphereDirs = generateFibonacciSphereDirs(1600);
+  const allSamples: ContinuousFieldSample[] = sphereDirs.map((d) =>
+    sampleContinuousPlanetField(d, fieldCtx)
+  );
 
-  interface SampleAnchor {
-    lat: number;
-    lon: number;
-    dir: [number, number, number];
-    habWeight: number;
-    landmassId: number;
+  const byDomain: Record<TileDomain, ContinuousFieldSample[]> = {
+    land: [],
+    water: [],
+    ice: [],
+  };
+  for (const s of allSamples) {
+    byDomain[s.domain].push(s);
   }
 
-  const anchors: SampleAnchor[] = [];
-  let polarCount = 0;
-
-  // Habitability-weighted importance sampling: temperate regions accept closer spacing;
-  // polar/extreme regions enforce large angular spacing and max 2 polar frontier tiles.
-  for (let pass = 0; pass < 3 && anchors.length < count; pass++) {
-    const baseMinDeg = pass === 0 ? 18 : pass === 1 ? 12 : 7;
-    const maxAttempts = 1200;
-    for (let attempt = 0; attempt < maxAttempts && anchors.length < count; attempt++) {
-      const sinLat = rng.next() * 2 - 1;
-      const lat = Math.round(((Math.asin(clamp(sinLat, -0.985, 0.985)) * 180) / Math.PI) * 100) / 100;
-      const lon = Math.round((rng.next() * 360 - 180) * 100) / 100;
-      const isPolar = Math.abs(lat) > 66;
-      if (isPolar && polarCount >= 2) continue;
-
-      const landmassId = lmField.sample(lat, lon);
-      // On wet procedural worlds skip deep ocean during land passes so land gets dense slices
-      if (procHasOcean && landmassId === 1 && pass < 2) continue;
-
-      const habWeight = evalProceduralHabitabilityWeight(body, lat, lon, rngSalt);
-      if (rng.next() > Math.max(0.16, habWeight) && pass < 2) continue;
-
-      const dir = latLonToUnitDir(lat, lon);
-      const localMinDeg = isPolar
-        ? 44
-        : baseMinDeg * (1.35 - habWeight * 0.62);
-      const cosMin = Math.cos((localMinDeg * Math.PI) / 180);
-
-      let tooClose = false;
-      for (let i = 0; i < anchors.length; i++) {
-        if (dot3(dir, anchors[i].dir) > cosMin) {
-          tooClose = true;
-          break;
-        }
-      }
-      if (tooClose) continue;
-
-      if (isPolar) polarCount++;
-      anchors.push({ lat, lon, dir, habWeight, landmassId });
+  // Step 2: Allocate seed budgets strictly per non-empty domain
+  const activeDomains = (['land', 'ice', 'water'] as TileDomain[]).filter(
+    (d) => byDomain[d].length > 0
+  );
+  const domainBudgets: Record<TileDomain, number> = { land: 0, ice: 0, water: 0 };
+  if (activeDomains.length === 1) {
+    domainBudgets[activeDomains[0]] = count;
+  } else {
+    let remaining = count;
+    for (const d of activeDomains) {
+      const share = byDomain[d].length / allSamples.length;
+      const cap = d === 'ice' ? Math.max(1, Math.min(6, Math.round(count * share * 0.9))) : Math.max(1, Math.round(count * share));
+      domainBudgets[d] = cap;
+      remaining -= cap;
+    }
+    // Give any leftover budget to land first (playable surface), else largest domain
+    const primary = byDomain.land.length > 0 ? 'land' : activeDomains[0];
+    domainBudgets[primary] = Math.max(1, domainBudgets[primary] + remaining);
+    // Trim if overshot while keeping >= 1 per active domain
+    let totalBudget = domainBudgets.land + domainBudgets.ice + domainBudgets.water;
+    while (totalBudget > count) {
+      const biggest = activeDomains.reduce((best, d) =>
+        domainBudgets[d] > domainBudgets[best] ? d : best
+      );
+      if (domainBudgets[biggest] <= 1) break;
+      domainBudgets[biggest]--;
+      totalBudget--;
     }
   }
 
-  const dirs = anchors.map((a) => a.dir);
-  const landmassIds = anchors.map((a) => a.landmassId);
+  interface RegionSeed {
+    domain: TileDomain;
+    localDir: [number, number, number];
+    samples: ContinuousFieldSample[];
+  }
+
+  // Step 3: Habitability-weighted farthest-point seeding strictly inside each domain
+  const seeds: RegionSeed[] = [];
+  for (const d of activeDomains) {
+    const pool = byDomain[d];
+    const target = domainBudgets[d];
+    if (pool.length === 0 || target <= 0) continue;
+
+    const chosen: [number, number, number][] = [];
+    // First seed: deterministic weighted pick inside domain
+    const startIdx = Math.floor(rng.next() * pool.length);
+    chosen.push(pool[startIdx].dir);
+
+    while (chosen.length < target && chosen.length < pool.length) {
+      let bestScore = -1;
+      let bestDir = pool[0].dir;
+      const stride = Math.max(1, Math.floor(pool.length / 260));
+      for (let i = 0; i < pool.length; i += stride) {
+        const s = pool[i];
+        let maxDot = -1;
+        for (let j = 0; j < chosen.length; j++) {
+          const dt = dot3(s.dir, chosen[j]);
+          if (dt > maxDot) maxDot = dt;
+        }
+        const angDist = Math.max(0, 1 - maxDot);
+        const w = d === 'land' ? 0.45 + 0.55 * evalProceduralHabitabilityWeight(body, s.latDeg, s.lonDeg, rngSalt) : 1.0;
+        const score = angDist * w * (0.9 + rng.next() * 0.2);
+        if (score > bestScore) {
+          bestScore = score;
+          bestDir = s.dir;
+        }
+      }
+      chosen.push(bestDir);
+    }
+
+    for (const dir of chosen) {
+      seeds.push({ domain: d, localDir: normalizeDir3(dir), samples: [] });
+    }
+  }
+
+  // Step 4: Partition samples strictly within their own domain via dot(dir, localDir)
+  const assignSamples = (regionSeeds: RegionSeed[]) => {
+    for (const rs of regionSeeds) rs.samples = [];
+    const byDomIdx: Record<TileDomain, number[]> = { land: [], ice: [], water: [] };
+    regionSeeds.forEach((rs, idx) => byDomIdx[rs.domain].push(idx));
+
+    for (const s of allSamples) {
+      const candidates = byDomIdx[s.domain];
+      if (candidates.length === 0) continue;
+      let bestIdx = candidates[0];
+      let bestDot = -2;
+      for (let k = 0; k < candidates.length; k++) {
+        const idx = candidates[k];
+        const dt = dot3(s.dir, regionSeeds[idx].localDir);
+        if (dt > bestDot) {
+          bestDot = dt;
+          bestIdx = idx;
+        }
+      }
+      regionSeeds[bestIdx].samples.push(s);
+    }
+  };
+  assignSamples(seeds);
+
+  // Step 5: Minimum-area merge pass — absorb tiny sliver pockets into nearest same-domain neighbor
+  const MIN_SAMPLES = Math.max(4, Math.floor(allSamples.length / (count * 5)));
+  const surviving: RegionSeed[] = [];
+  for (const d of activeDomains) {
+    const domSeeds = seeds.filter((rs) => rs.domain === d);
+    const keep: RegionSeed[] = [];
+    const small: RegionSeed[] = [];
+    for (const rs of domSeeds) {
+      if (rs.samples.length >= MIN_SAMPLES) keep.push(rs);
+      else small.push(rs);
+    }
+    if (keep.length === 0 && small.length > 0) {
+      small.sort((a, b) => b.samples.length - a.samples.length);
+      keep.push(small.shift()!);
+    }
+    for (const tiny of small) {
+      if (tiny.samples.length === 0) continue;
+      let bestTarget = keep[0];
+      let bestDot = -2;
+      for (const cand of keep) {
+        const dt = dot3(tiny.localDir, cand.localDir);
+        if (dt > bestDot) {
+          bestDot = dt;
+          bestTarget = cand;
+        }
+      }
+      bestTarget.samples.push(...tiny.samples);
+    }
+    // Recenter each surviving region centroid onto normalized mean snapped to nearest in-domain sample
+    for (const rs of keep) {
+      let sx = 0;
+      let sy = 0;
+      let sz = 0;
+      for (const s of rs.samples) {
+        sx += s.dir[0];
+        sy += s.dir[1];
+        sz += s.dir[2];
+      }
+      const meanDir = normalizeDir3([sx, sy, sz]);
+      let snapped = rs.localDir;
+      let bestDot = -2;
+      for (const s of rs.samples) {
+        const dt = dot3(s.dir, meanDir);
+        if (dt > bestDot) {
+          bestDot = dt;
+          snapped = s.dir;
+        }
+      }
+      rs.localDir = normalizeDir3(snapped);
+      surviving.push(rs);
+    }
+  }
+
+  // Ensure index 0 is a playable land tile whenever land exists
+  const firstLandIdx = surviving.findIndex((rs) => rs.domain === 'land');
+  if (firstLandIdx > 0) {
+    const tmp = surviving[0];
+    surviving[0] = surviving[firstLandIdx];
+    surviving[firstLandIdx] = tmp;
+  }
+
+  const dirs = surviving.map((rs) => rs.localDir);
+  const landmassIds = surviving.map((rs) => {
+    if (rs.domain === 'water') return 1;
+    if (rs.domain === 'ice') return 13;
+    const { latDeg, lonDeg } = dirToLatLonDeg(rs.localDir);
+    return fieldCtx.hasOcean ? lmField.sample(latDeg, lonDeg) : 0;
+  });
+
+  // Compute adjacency graph & coastal detection across the partitioned sphere
   const { neighbors, touchesOcean } = computeSphericalNeighbors(
     dirs,
     landmassIds,
-    procHasOcean,
-    procHasOcean ? lmField.sample : undefined
+    false
   );
 
+  // Ensure touchesOcean accurately flags land/ice regions adjacent to any water region
+  for (let i = 0; i < surviving.length; i++) {
+    if (surviving[i].domain === 'water') continue;
+    if (neighbors[i].some((ni) => surviving[ni]?.domain === 'water')) {
+      touchesOcean[i] = true;
+    }
+  }
+
   const usedNames = new Set<string>();
-  return anchors.map((anchor, idx) => {
-    const latOffset = Math.abs(anchor.lat) / 90;
-    const climateSwing = body.pressureBar > 0.5 ? 42 : 72;
-    const climateTempK = Math.round(body.surfaceTempK + (0.45 - latOffset) * climateSwing);
+  return surviving.map((rs, idx) => {
+    const stats = integrateTileSurfaceStats(rs.samples, body, rs.domain);
+    const { latDeg, lonDeg } = dirToLatLonDeg(rs.localDir);
+    const lat = Math.round(latDeg * 100) / 100;
+    const lon = Math.round(lonDeg * 100) / 100;
+    const isOcean = rs.domain === 'water';
+    const isIce = rs.domain === 'ice';
     const bonusRoll = rng.next();
-    const isOcean = procHasOcean && anchor.landmassId === 1;
+    const habWeight = evalProceduralHabitabilityWeight(body, lat, lon, rngSalt);
     const biome = isOcean
-      ? (Math.abs(anchor.lat) > 62 ? 'Polar Sea' : 'Oceanic Basin')
-      : pickProceduralBiome(body, climateTempK, anchor.lat, anchor.habWeight);
+      ? (Math.abs(lat) > 62 ? 'Polar Sea' : 'Oceanic Basin')
+      : isIce
+        ? (Math.abs(lat) > 62 ? 'Polar Icecap' : 'Alpine Glacier')
+        : pickProceduralBiome(body, stats.tempK, lat, habWeight);
     const { bonusResource, bonusMultiplier } = pickBonusResource(body, biome, bonusRoll);
     const isCoastal = !isOcean && (touchesOcean[idx] ?? false);
     const nameMode = isOcean ? 'ocean' : body.pressureBar < 0.25 ? 'domed' : isCoastal ? 'coastal' : 'open';
     const name = generateSiteName(rng, nameMode, usedNames);
 
-    const x = Math.round(((anchor.lon + 180) / 360) * 10000) / 10000;
-    const y = Math.round(((90 - anchor.lat) / 180) * 10000) / 10000;
+    const x = Math.round(((lon + 180) / 360) * 10000) / 10000;
+    const y = Math.round(((90 - lat) / 180) * 10000) / 10000;
+    const areaFrac = Math.round((rs.samples.length / Math.max(1, allSamples.length)) * 10000) / 10000;
 
     const cell: VoronoiCell = {
       id: `${body.id}-cell-${idx}`,
@@ -540,23 +734,32 @@ export function generateVoronoiCellsForBody(
       baseName: name,
       x,
       y,
-      lat: anchor.lat,
-      lon: anchor.lon,
-      dir: anchor.dir,
+      lat,
+      lon,
+      dir: rs.localDir,
+      localDir: rs.localDir,
+      domain: rs.domain,
       isOcean,
-      landmassId: anchor.landmassId,
+      isWater: isOcean,
+      isIce,
+      areaFrac,
+      landmassId: landmassIds[idx],
       isCoastal,
       polygon: [],
       neighbors: neighbors[idx] ?? [],
-      climateTempK,
+      climateTempK: stats.tempK,
+      pressureAtm: stats.pressureAtm,
       biome,
+      habitability: stats.habitability,
+      buildableLand: stats.buildableLand,
+      maxDistricts: stats.maxDistricts,
+      potentials: stats.potentials,
       bonusResource,
       bonusMultiplier,
       ownerFactionId: null,
       district: null,
       construction: null,
     };
-    cell.habitability = computeTileHabitability(cell, body);
     cell.resourceDeposits = computeTileResourceDeposits(cell, body);
     return cell;
   });

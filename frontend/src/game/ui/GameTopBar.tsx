@@ -58,6 +58,7 @@ export interface GameTopBarProps {
   onTogglePlay: () => void;
   onChangeSpeed: (speed: 1 | 2 | 4) => void;
   onChangeMode: (mode: TickMode) => void;
+  onStepDay?: () => void;
   onCommitTurn: () => void;
   onReset: () => void;
 }
@@ -78,6 +79,7 @@ export function GameTopBar({
   onTogglePlay,
   onChangeSpeed,
   onChangeMode,
+  onStepDay,
   onCommitTurn,
   onReset,
 }: GameTopBarProps) {
@@ -300,20 +302,33 @@ export function GameTopBar({
               ))}
             </div>
           ) : (
-            <Button
-              variant="primary"
-              size="xs"
-              icon={<Send />}
-              onClick={onCommitTurn}
-              kbd="Space"
-            >
-              Turn
-              {state.pendingOrders.length > 0 && (
-                <span className="ml-1 px-1 rounded-full bg-solar-ink/20 font-mono text-[9.5px]">
-                  {state.pendingOrders.length}
-                </span>
+            <div className="flex items-center gap-1">
+              {onStepDay && (
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  title="Advance 1 day — launch ships on exact daily window (D)"
+                  onClick={onStepDay}
+                  kbd="D"
+                >
+                  +1d
+                </Button>
               )}
-            </Button>
+              <Button
+                variant="primary"
+                size="xs"
+                icon={<Send />}
+                onClick={onCommitTurn}
+                kbd="Space"
+              >
+                Turn
+                {state.pendingOrders.length > 0 && (
+                  <span className="ml-1 px-1 rounded-full bg-solar-ink/20 font-mono text-[9.5px]">
+                    {state.pendingOrders.length}
+                  </span>
+                )}
+              </Button>
+            </div>
           )}
 
           <Button

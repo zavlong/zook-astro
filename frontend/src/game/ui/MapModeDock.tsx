@@ -59,8 +59,12 @@ export interface MapModeDockProps {
   showVoronoi: boolean;
   surfaceTileMode: SurfaceTileMapMode;
   surfaceResourceFilter: SurfaceResourceFilter;
+  mapModeOpacity: number;
+  mapModeContrast: number;
   onChangeSurfaceTileMode: (mode: SurfaceTileMapMode) => void;
   onChangeSurfaceResourceFilter: (filter: SurfaceResourceFilter) => void;
+  onChangeMapModeOpacity: (opacity: number) => void;
+  onChangeMapModeContrast: (contrast: number) => void;
   onChangeDisplayLayer: (layer: SurfaceDisplayLayer) => void;
   onChangeOverlayFlags: (next: number) => void;
   onToggleClouds: () => void;
@@ -218,6 +222,46 @@ export function MapModeDock(props: MapModeDockProps) {
           />
           <span className="text-ok uppercase">100%</span>
           <span className="text-ink-3 uppercase ml-0.5">Habitability</span>
+        </div>
+      )}
+
+      {(props.showVoronoi || props.surfaceTileMode !== 'political') && (
+        <div
+          aria-label="Map mode opacity and contrast controls"
+          className="flex flex-col gap-1 px-2.5 py-1.5 rounded-md border border-rim/90 bg-[rgb(6_10_18/0.86)] backdrop-blur-md shadow-zk-2 font-mono text-[9px] text-ink-2"
+        >
+          <div className="flex items-center gap-2">
+            <span className="text-ink-3 uppercase w-12">Opacity</span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={Math.round(props.mapModeOpacity * 100)}
+              aria-label="Map mode opacity"
+              onChange={(e) => props.onChangeMapModeOpacity(Number(e.target.value) / 100)}
+              className="w-24 h-1.5 accent-[var(--zk-accent)] cursor-pointer"
+            />
+            <span className="text-ink-2 zk-num w-8 text-right">
+              {Math.round(props.mapModeOpacity * 100)}%
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-ink-3 uppercase w-12">Contrast</span>
+            <input
+              type="range"
+              min={20}
+              max={200}
+              step={5}
+              value={Math.round(props.mapModeContrast * 100)}
+              aria-label="Map mode contrast"
+              onChange={(e) => props.onChangeMapModeContrast(Number(e.target.value) / 100)}
+              className="w-24 h-1.5 accent-[var(--zk-signal)] cursor-pointer"
+            />
+            <span className="text-ink-2 zk-num w-8 text-right">
+              {Math.round(props.mapModeContrast * 100)}%
+            </span>
+          </div>
         </div>
       )}
 

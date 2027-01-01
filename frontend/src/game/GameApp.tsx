@@ -21,6 +21,7 @@ import type { SurfaceGlobeLightingPreset } from '../components/stargen/surface/r
 import type { ContinuousSimFrame } from '../sim/continuousFrame';
 import { canFleetMoveToBody } from './sim/habitabilityRules';
 import { createInitialGameState, type CustomEmpireSetup } from './sim/initialState';
+import { DAYS_PER_MONTH } from '../sim/propulsion';
 import {
   cancelOrderWithRefund,
   destroyDistrictWithRefund,
@@ -85,6 +86,8 @@ export function GameApp() {
   const [showVoronoi, setShowVoronoi] = useState(true);
   const [surfaceTileMode, setSurfaceTileMode] = useState<SurfaceTileMapMode>('political');
   const [surfaceResourceFilter, setSurfaceResourceFilter] = useState<SurfaceResourceFilter>('dominant');
+  const [mapModeOpacity, setMapModeOpacity] = useState<number>(0.4);
+  const [mapModeContrast, setMapModeContrast] = useState<number>(1.0);
 
   const [showOrbits, setShowOrbits] = useState(true);
   const [showBelts, setShowBelts] = useState(true);
@@ -482,24 +485,71 @@ export function GameApp() {
     [updateClockDom]
   );
 
+  const handleStepDay = useCallback(() => {
+    if (wegoSweepRef.current) return;
+    const runner = simRunnerRef.current;
+    if (!runner) return;
+    wegoSweepRef.current = true;
+    const startTurn = runner.turnIndex;
+    const startSimTime = runner.frame.simTimeMonths;
+    const targetSimTime = startSimTime + 1 / DAYS_PER_MONTH;
+    const span = Math.max(1e-5, targetSimTime - startSimTime);
+    previewPendingMovesForSweep(runner);
+    const start = performance.now();
+    const duration = 130;
+    let prevSimT = startSimTime;
+    const step = (now: number) => {
+      const raw = Math.min(1, (now - start) / duration);
+      const eased = 1 - Math.pow(1 - raw, 3);
+      const curSimT = startSimTime + span * eased;
+      const dt = Math.max(0, curSimT - prevSimT);
+      prevSimT = curSimT;
+      updateContinuous(runner, curSimT, dt);
+      progressRef.current = runner.frame.monthProgress;
+      updateClockDom(runner, progressRef.current);
+      if (raw < 1) {
+        requestAnimationFrame(step);
+      } else {
+        if (targetSimTime >= startTurn + 1 - 1e-6) {
+          const next = stepTurn(runner, Math.floor(targetSimTime + 1e-6));
+          progressRef.current = runner.frame.monthProgress;
+          updateClockDom(runner, progressRef.current);
+          setState(next);
+        } else {
+          const flushed = flushContinuousSpatialToState(runner);
+          syncRunnerState(runner, flushed, { simTimeMonths: curSimT, preserveContinuous: true });
+          progressRef.current = runner.frame.monthProgress;
+          updateClockDom(runner, progressRef.current);
+          setState(flushed);
+        }
+        wegoSweepRef.current = false;
+      }
+    };
+    requestAnimationFrame(step);
+  }, [updateClockDom]);
+
   const handleCommitTurn = useCallback(() => {
     if (wegoSweepRef.current) return;
     const runner = simRunnerRef.current;
     if (!runner) return;
     wegoSweepRef.current = true;
     const startTurn = runner.turnIndex;
+    const startSimTime = runner.frame.simTimeMonths;
+    const targetSimTime = startTurn + 1;
+    const span = Math.max(0.01, targetSimTime - startSimTime);
     previewPendingMovesForSweep(runner);
     const start = performance.now();
     const duration = 480;
-    let prevEased = 0;
+    let prevSimT = startSimTime;
     const step = (now: number) => {
       const raw = Math.min(1, (now - start) / duration);
       const eased = 1 - Math.pow(1 - raw, 3);
-      const dt = Math.max(0, eased - prevEased);
-      prevEased = eased;
-      progressRef.current = eased;
-      updateContinuous(runner, startTurn + eased, dt);
-      updateClockDom(runner, eased);
+      const curSimT = startSimTime + span * eased;
+      const dt = Math.max(0, curSimT - prevSimT);
+      prevSimT = curSimT;
+      updateContinuous(runner, curSimT, dt);
+      progressRef.current = runner.frame.monthProgress;
+      updateClockDom(runner, progressRef.current);
       if (raw < 1) {
         requestAnimationFrame(step);
       } else {
@@ -587,6 +637,9 @@ export function GameApp() {
         e.preventDefault();
         if (state.tickMode === 'rtwp') setIsPlaying((p) => !p);
         else handleCommitTurn();
+      } else if ((e.key === 'd' || e.key === 'D') && state.tickMode === 'wego') {
+        e.preventDefault();
+        handleStepDay();
       } else if (e.key === '1') setSpeed(1);
       else if (e.key === '2') setSpeed(2);
       else if (e.key === '3') setSpeed(4);
@@ -603,7 +656,7 @@ export function GameApp() {
     };
     window.addEventListener('keydown', onKeyDown, { capture: true });
     return () => window.removeEventListener('keydown', onKeyDown, { capture: true });
-  }, [centerView, state.tickMode, handleCommitTurn, selection, activeTool]);
+  }, [centerView, state.tickMode, handleStepDay, handleCommitTurn, selection, activeTool]);
 
   const player = state.factions.find((f) => f.isPlayer)!;
   const playerFleetCount = state.fleets.filter((f) => f.factionId === player.id).length;
@@ -654,6 +707,8 @@ export function GameApp() {
             showVoronoi={showVoronoi}
             surfaceTileMode={surfaceTileMode}
             surfaceResourceFilter={surfaceResourceFilter}
+            mapModeOpacity={mapModeOpacity}
+            mapModeContrast={mapModeContrast}
             selectedCellId={selectedCellId}
             onSelectCell={handleSelectCell}
             onPauseSpin={() => setAutoSpin(false)}
@@ -679,6 +734,7 @@ export function GameApp() {
             onTogglePlay={() => setIsPlaying((p) => !p)}
             onChangeSpeed={setSpeed}
             onChangeMode={handleChangeMode}
+            onStepDay={handleStepDay}
             onCommitTurn={handleCommitTurn}
             onReset={handleReset}
           />
@@ -755,8 +811,12 @@ export function GameApp() {
             showVoronoi={showVoronoi}
             surfaceTileMode={surfaceTileMode}
             surfaceResourceFilter={surfaceResourceFilter}
+            mapModeOpacity={mapModeOpacity}
+            mapModeContrast={mapModeContrast}
             onChangeSurfaceTileMode={setSurfaceTileMode}
             onChangeSurfaceResourceFilter={setSurfaceResourceFilter}
+            onChangeMapModeOpacity={setMapModeOpacity}
+            onChangeMapModeContrast={setMapModeContrast}
             onChangeDisplayLayer={setDisplayLayer}
             onChangeOverlayFlags={setOverlayFlags}
             onToggleClouds={() => setCloudCoverage((c) => (c > 0.005 ? 0 : 0.42))}

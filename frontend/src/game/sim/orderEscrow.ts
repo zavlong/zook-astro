@@ -186,9 +186,10 @@ export function queueOrderWithUpfrontCost(
     i === factionIdx ? { ...f, resources: nextResources } : f
   );
 
-  // Daily-tick RTwP fast-track: start ship construction immediately on shipQueue
-  // so ships launch on exact calendar days instead of waiting until month-end.
-  if (state.tickMode === 'rtwp' && order.kind === 'build_ship') {
+  // Daily-tick fast-track (BOTH WEGO and RTwP): start ship construction immediately
+  // on shipQueue so ships commission and launch on exact calendar days instead of
+  // waiting until month-end.
+  if (order.kind === 'build_ship') {
     const body = state.bodies.find((b) => b.id === order.bodyId);
     const faction = nextFactions[factionIdx];
     const design = order.designId
