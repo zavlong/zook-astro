@@ -17,6 +17,7 @@ import terrainShrubsWgsl from './terrainShrubs.wgsl?raw';
 import terrainCityFieldWgsl from './terrainCityField.wgsl?raw';
 import terrainCitiesWgsl from './terrainCities.wgsl?raw';
 import { getOrCreatePlanetaryPbr, type PlanetaryPbrResources } from './planetaryPbrTextures';
+import { buildEnvLightWgsl, getOrCreateSharedEnvLightingResources, type SharedEnvLightingResources } from './terrainSkyIbl';
 import type { SharedPlanetGpuDevice } from './sharedPlanetGpu';
 import {
   CITY_INSTANCE_STRIDE,
@@ -60,6 +61,7 @@ import {
 
 export interface SharedPropResources {
   pbrMaps: PlanetaryPbrResources;
+  envLightRes: SharedEnvLightingResources;
   leafAtlasTex: GPUTexture;
   leafAtlasSampler: GPUSampler;
   treePlacePipeline: GPUComputePipeline;
@@ -211,17 +213,19 @@ export async function createSharedPropResources(
   compileShaderOrThrow: (device: GPUDevice, label: string, code: string) => Promise<GPUShaderModule>
 ): Promise<SharedPropResources> {
   const device = ctx.device;
-  const [leafMod, treeMod, rockIceMod, marineMod, shrubMod, cityMod] = await Promise.all([
+  const envG1 = buildEnvLightWgsl(1);
+  const envG2 = buildEnvLightWgsl(2);
+  const [leafMod, treeMod, rockIceMod, marineMod, shrubMod, cityMod, envLightRes] = await Promise.all([
     compileShaderOrThrow(device, 'terrainLeafAtlasComputeModule', terrainLeafAtlasComputeWgsl),
     compileShaderOrThrow(
       device,
       'terrainTreesModule',
-      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainWindFieldWgsl}\n${terrainCityFieldWgsl}\n${terrainTreesWgsl}`
+      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainWindFieldWgsl}\n${terrainCityFieldWgsl}\n${envG2}${terrainTreesWgsl}`
     ),
     compileShaderOrThrow(
       device,
       'terrainRocksIceModule',
-      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainRocksIceWgsl}`
+      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${envG2}${terrainRocksIceWgsl}`
     ),
     compileShaderOrThrow(
       device,
@@ -236,9 +240,11 @@ export async function createSharedPropResources(
     compileShaderOrThrow(
       device,
       'terrainCitiesModule',
-      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainCitiesWgsl}`
+      `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${envG1}${terrainCitiesWgsl}`
     ),
+    getOrCreateSharedEnvLightingResources(device),
   ]);
+  if (!envLightRes) throw new Error('Failed to initialize shared env lighting resources for props');
 
   const treeVertexLayout: GPUVertexBufferLayout = {
     arrayStride: TREE_VERTEX_STRIDE,
@@ -299,9 +305,25 @@ export async function createSharedPropResources(
       { binding: 9, visibility: V, buffer: { type: 'read-only-storage' } },
     ],
   });
-  const treeLod01PL = device.createPipelineLayout({ bindGroupLayouts: [treeLod01Group0BGL, pbrMaps.bgl] });
-  const treeLod2PL = device.createPipelineLayout({ bindGroupLayouts: [treeLod2Group0BGL, pbrMaps.bgl] });
-  const rockRenderPL = device.createPipelineLayout({ bindGroupLayouts: [rockRenderGroup0BGL, pbrMaps.bgl] });
+  const iceRenderGroup0BGL = device.createBindGroupLayout({
+    label: 'iceRenderGroup0BGL',
+    entries: [
+      { binding: 0, visibility: VF, buffer: { type: 'uniform' } },
+      { binding: 10, visibility: V, buffer: { type: 'read-only-storage' } },
+    ],
+  });
+  const cityRenderGroup0BGL = device.createBindGroupLayout({
+    label: 'cityRenderGroup0BGL',
+    entries: [
+      { binding: 0, visibility: VF, buffer: { type: 'uniform' } },
+      { binding: 7, visibility: V, buffer: { type: 'read-only-storage' } },
+    ],
+  });
+  const treeLod01PL = device.createPipelineLayout({ bindGroupLayouts: [treeLod01Group0BGL, pbrMaps.bgl, envLightRes.envLightBGL] });
+  const treeLod2PL = device.createPipelineLayout({ bindGroupLayouts: [treeLod2Group0BGL, pbrMaps.bgl, envLightRes.envLightBGL] });
+  const rockRenderPL = device.createPipelineLayout({ bindGroupLayouts: [rockRenderGroup0BGL, pbrMaps.bgl, envLightRes.envLightBGL] });
+  const iceRenderPL = device.createPipelineLayout({ bindGroupLayouts: [iceRenderGroup0BGL, pbrMaps.bgl, envLightRes.envLightBGL] });
+  const cityRenderPL = device.createPipelineLayout({ bindGroupLayouts: [cityRenderGroup0BGL, envLightRes.envLightBGL] });
 
   // Batch 1: Leaf atlas & Trees
   const [
@@ -388,7 +410,7 @@ export async function createSharedPropResources(
     }),
     device.createRenderPipelineAsync({
       label: 'terrainIceLod0Pipeline',
-      layout: 'auto',
+      layout: iceRenderPL,
       vertex: { module: rockIceMod, entryPoint: 'vs_iceberg_lod0', buffers: [propVertexLayout] },
       fragment: { module: rockIceMod, entryPoint: 'fs_iceberg', targets: [{ format: ctx.format }] },
       primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
@@ -396,7 +418,7 @@ export async function createSharedPropResources(
     }),
     device.createRenderPipelineAsync({
       label: 'terrainIceLod1Pipeline',
-      layout: 'auto',
+      layout: iceRenderPL,
       vertex: { module: rockIceMod, entryPoint: 'vs_iceberg_lod1', buffers: [propVertexLayout] },
       fragment: { module: rockIceMod, entryPoint: 'fs_iceberg', targets: [{ format: ctx.format }] },
       primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
@@ -475,7 +497,7 @@ export async function createSharedPropResources(
     }),
     device.createRenderPipelineAsync({
       label: 'terrainCityLod0Pipeline',
-      layout: 'auto',
+      layout: cityRenderPL,
       vertex: { module: cityMod, entryPoint: 'vs_city_lod0', buffers: [propVertexLayout] },
       fragment: { module: cityMod, entryPoint: 'fs_city', targets: [{ format: ctx.format }] },
       primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
@@ -483,7 +505,7 @@ export async function createSharedPropResources(
     }),
     device.createRenderPipelineAsync({
       label: 'terrainCityLod1Pipeline',
-      layout: 'auto',
+      layout: cityRenderPL,
       vertex: { module: cityMod, entryPoint: 'vs_city_lod1', buffers: [propVertexLayout] },
       fragment: { module: cityMod, entryPoint: 'fs_city', targets: [{ format: ctx.format }] },
       primitive: { topology: 'triangle-list', frontFace: 'ccw', cullMode: 'back' },
@@ -573,6 +595,7 @@ export async function createSharedPropResources(
 
   return {
     pbrMaps,
+    envLightRes,
     leafAtlasTex,
     leafAtlasSampler,
     treePlacePipeline,
@@ -1164,11 +1187,12 @@ export function encodePropDraws(
   pass: GPURenderPassEncoder,
   res: SharedPropResources,
   state: CanvasPropState,
-  opts: { drawTrees: boolean; drawRocks: boolean; drawIcebergs: boolean; drawMarineFlora: boolean; drawCities?: boolean }
+  opts: { drawTrees: boolean; drawRocks: boolean; drawIcebergs: boolean; drawMarineFlora: boolean; drawCities?: boolean; envLightBG?: GPUBindGroup | null }
 ): void {
   if (opts.drawRocks) {
     pass.setPipeline(res.rockLod0Pipeline);
     pass.setBindGroup(1, res.pbrMaps.bindGroup);
+    if (opts.envLightBG) pass.setBindGroup(2, opts.envLightBG);
     pass.setVertexBuffer(0, res.rockLod0VBuf);
     pass.setIndexBuffer(res.rockLod0IBuf, 'uint32');
     for (let v = 0; v < ROCK_VARIANT_COUNT; v++) {
@@ -1177,6 +1201,7 @@ export function encodePropDraws(
     }
     pass.setPipeline(res.rockLod1Pipeline);
     pass.setBindGroup(1, res.pbrMaps.bindGroup);
+    if (opts.envLightBG) pass.setBindGroup(2, opts.envLightBG);
     pass.setVertexBuffer(0, res.rockLod1VBuf);
     pass.setIndexBuffer(res.rockLod1IBuf, 'uint32');
     for (let v = 0; v < ROCK_VARIANT_COUNT; v++) {
@@ -1188,6 +1213,8 @@ export function encodePropDraws(
   // Drawn BEFORE translucent water so the deep tapered underwater keel appears naturally submerged
   if (opts.drawIcebergs) {
     pass.setPipeline(res.iceLod0Pipeline);
+    pass.setBindGroup(1, res.pbrMaps.bindGroup);
+    if (opts.envLightBG) pass.setBindGroup(2, opts.envLightBG);
     pass.setVertexBuffer(0, res.iceLod0VBuf);
     pass.setIndexBuffer(res.iceLod0IBuf, 'uint32');
     for (let v = 0; v < ICEBERG_VARIANT_COUNT; v++) {
@@ -1195,6 +1222,8 @@ export function encodePropDraws(
       pass.drawIndexedIndirect(state.iceIndirectBuf, v * 20);
     }
     pass.setPipeline(res.iceLod1Pipeline);
+    pass.setBindGroup(1, res.pbrMaps.bindGroup);
+    if (opts.envLightBG) pass.setBindGroup(2, opts.envLightBG);
     pass.setVertexBuffer(0, res.iceLod1VBuf);
     pass.setIndexBuffer(res.iceLod1IBuf, 'uint32');
     for (let v = 0; v < ICEBERG_VARIANT_COUNT; v++) {
@@ -1224,6 +1253,7 @@ export function encodePropDraws(
   if (opts.drawTrees) {
     pass.setPipeline(res.treeLod0Pipeline);
     pass.setBindGroup(1, res.pbrMaps.bindGroup);
+    if (opts.envLightBG) pass.setBindGroup(2, opts.envLightBG);
     pass.setVertexBuffer(0, res.treeLod0VBuf);
     pass.setIndexBuffer(res.treeLod0IBuf, 'uint32');
     for (let a = 0; a < TREE_ARCHETYPE_COUNT; a++) {
@@ -1232,6 +1262,7 @@ export function encodePropDraws(
     }
     pass.setPipeline(res.treeLod1Pipeline);
     pass.setBindGroup(1, res.pbrMaps.bindGroup);
+    if (opts.envLightBG) pass.setBindGroup(2, opts.envLightBG);
     pass.setVertexBuffer(0, res.treeLod1VBuf);
     pass.setIndexBuffer(res.treeLod1IBuf, 'uint32');
     for (let a = 0; a < TREE_ARCHETYPE_COUNT; a++) {
@@ -1240,6 +1271,7 @@ export function encodePropDraws(
     }
     pass.setPipeline(res.treeLod2Pipeline);
     pass.setBindGroup(1, res.pbrMaps.bindGroup);
+    if (opts.envLightBG) pass.setBindGroup(2, opts.envLightBG);
     pass.setVertexBuffer(0, res.treeLod2VBuf);
     pass.setIndexBuffer(res.treeLod2IBuf, 'uint32');
     for (let a = 0; a < TREE_ARCHETYPE_COUNT; a++) {
@@ -1267,6 +1299,7 @@ export function encodePropDraws(
   // Procedural colony cities (28 m street-block lattice, 8 architectural archetypes)
   if (opts.drawCities) {
     pass.setPipeline(res.cityLod0Pipeline);
+    if (opts.envLightBG) pass.setBindGroup(1, opts.envLightBG);
     pass.setVertexBuffer(0, res.cityLod0VBuf);
     pass.setIndexBuffer(res.cityLod0IBuf, 'uint32');
     for (let v = 0; v < CITY_VARIANT_COUNT; v++) {
@@ -1274,6 +1307,7 @@ export function encodePropDraws(
       pass.drawIndexedIndirect(state.cityIndirectBuf, v * 20);
     }
     pass.setPipeline(res.cityLod1Pipeline);
+    if (opts.envLightBG) pass.setBindGroup(1, opts.envLightBG);
     pass.setVertexBuffer(0, res.cityLod1VBuf);
     pass.setIndexBuffer(res.cityLod1IBuf, 'uint32');
     for (let v = 0; v < CITY_VARIANT_COUNT; v++) {

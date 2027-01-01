@@ -246,7 +246,7 @@ fn cs_emit_hero_tree_wood_splats(@builtin(global_invocation_id) gid: vec3<u32>) 
     let barkVar = (0.18 + plateCracks * 1.12) * (0.82 + hash01 * 0.36);
     let alb = select(barkCol * barkVar, mossCol * (0.36 + shadeFac * 0.68) * (0.76 + hash01 * 0.48), isMoss);
     let gain = facing * (cShad * 1.35 + 0.18) - 0.52;
-    let baseAmb = skyAmbient * (0.28 + 0.22 * max(0.0, barkN.y)) * (0.48 + 0.52 * cShad);
+    let baseAmb = mix(skyAmbient * (0.28 + 0.22 * max(0.0, barkN.y)), envEvalSHDiffuse(barkN) * 0.76, clamp(envU.iblMeta.x * 0.75, 0.0, 0.75)) * (0.48 + 0.52 * cShad);
     let V = normalize(-(outPos + u.tileRelCam.xyz));
     let aurTop = u.auroraLight.rgb * (0.30 + 0.70 * max(0.0, dot(barkN, aurDir))) * (0.28 + 0.72 * cShad);
     let aurRim = aurRimCol * pow(1.0 - max(0.0, dot(barkN, V)), 3.0) * smoothstep(-0.12, 0.65, dot(barkN, aurDir)) * (0.30 + 0.70 * cShad) * 0.28;

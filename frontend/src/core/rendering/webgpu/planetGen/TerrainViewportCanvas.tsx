@@ -141,6 +141,21 @@ import {
 } from '../splats/terrainHdrPost';
 import { computeGroundAuroraLight, deriveMagnetosphericAurora } from '../splats/auroraPhysics';
 import { getOrCreatePlanetaryPbr, type PlanetaryPbrResources } from './planetaryPbrTextures';
+import {
+  buildEnvLightWgsl,
+  createCanvasEnvLightingState,
+  destroyCanvasEnvLightingState,
+  dispatchEnvLightingUpdate,
+  getOrCreateSharedEnvLightingResources,
+  type CanvasEnvLightingState,
+  type SharedEnvLightingResources,
+} from './terrainSkyIbl';
+import {
+  computePhysicalExposure,
+  resolveCelestialLighting,
+  type LightingScenario,
+} from './planetCelestialLighting';
+import type { RealisticStarNode } from '../../../../types/astrophysics';
 import { recordGpuFrame } from '../createWebGPURenderer';
 
 export interface TerrainViewportCanvasHandle {
@@ -181,6 +196,10 @@ export interface TerrainViewportCanvasProps {
   onHeadingChange?: (headingDeg: number) => void;
   /** Optional debug wind strength override (`0..1.8`). When `null`/undefined, uses planetary climate AUTO. */
   windOverrideStrength?: number | null;
+  /** Optional star list for binary/trinary multi-star illumination & sky discs. */
+  stars?: ReadonlyArray<RealisticStarNode> | null;
+  /** Optional lighting showcase override (`'auto' | 'binary' | 'ringed-moon'`). */
+  lightingScenario?: LightingScenario;
   active?: boolean;
   className?: string;
 }
@@ -194,6 +213,7 @@ interface SharedTerrainCoreResources {
   waterPipeline: GPURenderPipeline;
   stormMaps: StormMapsResources;
   pbrMaps: PlanetaryPbrResources;
+  envLightRes: SharedEnvLightingResources;
   ringVertsBuf: GPUBuffer;
   solidIndexBuf: GPUBuffer;
   hollowIndexBuf: GPUBuffer;
@@ -241,7 +261,7 @@ function getOrCreateSharedTerrainCoreResources(
 ): Promise<SharedTerrainCoreResources | null> {
   if (cachedCoreResourcesPromise) return cachedCoreResourcesPromise;
   cachedCoreResourcesPromise = (async () => {
-    const [skyMod, bakeMod, terrainMod, waterMod] = await Promise.all([
+    const [skyMod, bakeMod, terrainMod, waterMod, envLightRes] = await Promise.all([
       compileShaderOrThrow(
         ctx.device,
         'terrainSkyDomeModule',
@@ -255,14 +275,16 @@ function getOrCreateSharedTerrainCoreResources(
       compileShaderOrThrow(
         ctx.device,
         'terrainPatchModule',
-        `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainGroundMaterialsWgsl}\n${terrainCityFieldWgsl}\n${terrainPatchWgsl}`
+        `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainGroundMaterialsWgsl}\n${terrainCityFieldWgsl}\n${buildEnvLightWgsl(2)}${terrainPatchWgsl}`
       ),
       compileShaderOrThrow(
         ctx.device,
         'terrainWaterModule',
-        `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainStormMapsWgsl}\n${terrainWaterWgsl}`
+        `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainStormMapsWgsl}\n${buildEnvLightWgsl(2)}${terrainWaterWgsl}`
       ),
+      getOrCreateSharedEnvLightingResources(ctx.device),
     ]);
+    if (!envLightRes) return null;
 
     const stormMaps = getOrCreateStormMaps(ctx.device);
     const pbrMaps = getOrCreatePlanetaryPbr(ctx.device);
@@ -280,7 +302,7 @@ function getOrCreateSharedTerrainCoreResources(
     });
     const terrainPipelineLayout = ctx.device.createPipelineLayout({
       label: 'terrainPatchPipelineLayout',
-      bindGroupLayouts: [terrainGroup0BGL, pbrMaps.bgl],
+      bindGroupLayouts: [terrainGroup0BGL, pbrMaps.bgl, envLightRes.envLightBGL],
     });
     const waterGroup0BGL = ctx.device.createBindGroupLayout({
       label: 'terrainWaterGroup0BGL',
@@ -294,7 +316,7 @@ function getOrCreateSharedTerrainCoreResources(
     });
     const waterPipelineLayout = ctx.device.createPipelineLayout({
       label: 'terrainWaterPipelineLayout',
-      bindGroupLayouts: [waterGroup0BGL, stormMaps.bgl],
+      bindGroupLayouts: [waterGroup0BGL, stormMaps.bgl, envLightRes.envLightBGL],
     });
 
     const [
@@ -416,6 +438,7 @@ function getOrCreateSharedTerrainCoreResources(
       waterPipeline,
       stormMaps,
       pbrMaps,
+      envLightRes,
       ringVertsBuf,
       solidIndexBuf,
       hollowIndexBuf,
@@ -506,6 +529,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       onGroundTelemetry,
       onHeadingChange,
       windOverrideStrength = null,
+      stars = null,
+      lightingScenario = 'auto',
       active = true,
       className,
     },
@@ -691,6 +716,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       onGroundTelemetry,
       onHeadingChange,
       windOverrideStrength,
+      stars,
+      lightingScenario,
     });
     latestPropsRef.current = {
       planet,
@@ -723,6 +750,8 @@ export const TerrainViewportCanvas = React.forwardRef<
       onGroundTelemetry,
       onHeadingChange,
       windOverrideStrength,
+      stars,
+      lightingScenario,
     };
 
     const gpuRef = useRef<{
@@ -732,6 +761,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       res: SharedTerrainCoreResources;
       hdrRes: SharedHdrPostResources;
       hdrState: CanvasHdrPostState;
+      envLightState: CanvasEnvLightingState;
       propRes: SharedPropResources | null;
       splatRes: SharedGroundSplatResources | null;
       skyBuf: GPUBuffer;
@@ -1100,6 +1130,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           Math.max(2, canvas.width || 640),
           Math.max(2, canvas.height || 360)
         );
+        const envLightState = createCanvasEnvLightingState(ctx.device, res.envLightRes);
         const waterBG = ctx.device.createBindGroup({
           layout: res.waterPipeline.getBindGroupLayout(0),
           entries: [
@@ -1122,6 +1153,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           res,
           hdrRes,
           hdrState,
+          envLightState,
           propRes: null as SharedPropResources | null,
           splatRes: null as SharedGroundSplatResources | null,
           skyBuf,
@@ -1226,6 +1258,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           try { g.groundProbeReadBuf.unmap(); } catch {}
           g.depthTex?.destroy();
           destroyCanvasHdrPostState(g.hdrState);
+          destroyCanvasEnvLightingState(g.envLightState);
           g.skyBuf.destroy();
           g.bakeBuf.destroy();
           g.ringMetaBuf.destroy();
@@ -2044,6 +2077,47 @@ export const TerrainViewportCanvas = React.forwardRef<
           s.lastPropDensity = gfx.propDensity;
         }
 
+        const celLight = resolveCelestialLighting({
+          planet: p.planet,
+          moon: p.moon,
+          stars: p.stars,
+          palette: p.palette,
+          sunDirLocal: sunLocal,
+          anchorDir: s.frame.anchorDir,
+          timeSec: s.timeSec,
+          scenario: p.lightingScenario,
+          primaryStarAngularRad: sunAngRad,
+        });
+        const exposureGain = computePhysicalExposure(
+          sunLocal[1],
+          localSkyOpacity,
+          gAur.strength,
+          celLight.celestial.intensity + celLight.ring.shineIntensity
+        );
+        dispatchEnvLightingUpdate(g.ctx.device, enc, g.res.envLightRes, g.envLightState, {
+          sunDirLocal: sunLocal,
+          starColorRgb: hexToRgb01(p.palette.starColorHex),
+          atmoColorRgb: hexToRgb01(p.palette.atmoHex),
+          atmoOpacity: localSkyOpacity,
+          skyZenithRgb: hexToRgb01(p.skyZenithHex),
+          skyHorizonRgb: hexToRgb01(p.skyHorizonHex),
+          groundTintRgb: hexToRgb01(p.palette.landLowHex),
+          pressureBar: localPressureBar,
+          cloudCoverage: p.cloudCoverage,
+          hasOcean: hasOceanSurface,
+          auroraLightRgb: gAur.lightRgb,
+          auroraStrength: gAur.strength,
+          auroraDirLocal: gAur.dirLocal,
+          nebulaTintRgb: neb ? hexToRgb01(neb.outerColorHex) : [0, 0, 0],
+          nebulaIntensity: neb ? 0.34 : 0,
+          celestial: celLight,
+          timeSec: s.timeSec,
+          exposureGain,
+          bodyRadiusKm: p.resolvedRadiusM * 0.001,
+          localLatRad: (tangentFrameToLatLonDeg(s.frame, p.resolvedRadiusM).lat * Math.PI) / 180,
+          forceIblUpdate: needsFullRebake,
+        });
+
         // Pass 3b: Unified True 3DGS Engine (emit -> EWA project -> 3-pass LSD radix sort)
         if (useHybridSplats && splatBudget && g.splatRes && g.splatState) {
           const cHex = p.palette.cloudHex.replace('#', '');
@@ -2081,6 +2155,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             gustTimes: s.gustTimes,
             dofEnabled: gfx.splatDof,
             wakeTrail: s.wakeTrail,
+            envLightBG: g.envLightState.envLightBG,
             forceEmit: propsNeedScatter || clipUpdate.anyDirty,
           });
         }
@@ -2134,6 +2209,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           pass.setPipeline(g.res.terrainPipeline);
           pass.setBindGroup(0, g.terrainBG);
           pass.setBindGroup(1, g.res.pbrMaps.bindGroup);
+          pass.setBindGroup(2, g.envLightState.envLightBG);
           if (visibleRings[0]) {
             pass.setIndexBuffer(g.res.solidIndexBuf, 'uint32');
             pass.drawIndexed(g.res.solidIndexCount, 1, 0, 0, 0);
@@ -2154,6 +2230,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             drawIcebergs,
             drawMarineFlora,
             drawCities,
+            envLightBG: g.envLightState.envLightBG,
           });
         }
 
@@ -2163,6 +2240,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           pass.setPipeline(g.res.waterPipeline);
           pass.setBindGroup(0, g.waterBG);
           pass.setBindGroup(1, g.res.stormMaps.bindGroup);
+          pass.setBindGroup(2, g.envLightState.envLightBG);
           pass.setIndexBuffer(g.res.hollowIndexBuf, 'uint32');
           for (let L = CLIPMAP_RING_COUNT - 1; L >= 1; L--) {
             if (visibleRings[L]) {
@@ -2219,6 +2297,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             sunScreenNdc: [sunNdcX, sunNdcY],
             sunShaftStrength,
             starTintRgb: hexToRgb01(p.palette.starColorHex),
+            exposure: exposureGain,
           }
         );
 

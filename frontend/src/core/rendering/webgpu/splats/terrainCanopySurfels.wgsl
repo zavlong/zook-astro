@@ -333,7 +333,8 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
     let canopyShad = tcSampleCanopyShadow(outPos.x, -outPos.z, max(0.0, outPos.y - anchorPos.y), sunSlope);
     let macroN = normalize(nFront * 0.68 + crownN * 0.32);
     let skyTop = smoothstep(-0.22, 0.88, macroN.y);
-    let coolSky = skyAmbient * vec3<f32>(0.76, 0.88, 1.14) * (0.28 + 0.42 * skyTop) * (0.46 + 0.54 * canopyShad);
+    let coolSkyBase = skyAmbient * vec3<f32>(0.76, 0.88, 1.14) * (0.28 + 0.42 * skyTop);
+    let coolSky = mix(coolSkyBase, envEvalSHDiffuse(macroN) * 0.88, clamp(envU.iblMeta.x * 0.75, 0.0, 0.75)) * (0.46 + 0.54 * canopyShad);
 
     var lit: vec3<f32>; var outScale: vec3<f32>; var shapeAmt: f32; var alphaOut: f32;
     if (isWood) {

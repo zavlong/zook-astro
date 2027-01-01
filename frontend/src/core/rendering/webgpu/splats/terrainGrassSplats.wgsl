@@ -260,11 +260,12 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
     let segCol = (bTint * shade * vec3<f32>(0.94 + 0.15 * mid, 1.0, 1.0) + vec3<f32>(0.084, 0.088, 0.074) * sheen) * (1.0 - flat * 0.19);
     let reached = smoothstep(shaded - 0.20, shaded + 0.32, above) * (facing * 0.68 + 0.32);
     let tips = smoothstep(0.22, 0.45, above) * back * 1.24;
-    let skyCol = mix(vec3<f32>(0.018, 0.026, 0.044), mix(vec3<f32>(0.40, 0.46, 0.58), u.skyHorizon.rgb, 0.40) * 0.62, dayFactor * atmo) * (0.18 + 0.82 * cShad) * mix(0.35, 1.0, mid);
+    let skyBase = mix(vec3<f32>(0.018, 0.026, 0.044), mix(vec3<f32>(0.40, 0.46, 0.58), u.skyHorizon.rgb, 0.40) * 0.62, dayFactor * atmo);
+    let skyCol = mix(skyBase, envEvalSHDiffuse(N) * 0.72, clamp(envU.iblMeta.x * 0.75, 0.0, 0.75)) * (0.18 + 0.82 * cShad) * mix(0.35, 1.0, mid);
     let aurTop = smoothstep(0.16, 0.92, mid) * (0.38 + 0.62 * max(0.0, dot(N, u.auroraDir.xyz)));
     let aurBack = pow(max(0.0, dot(viewDir, u.auroraDir.xyz)), 3.0) * smoothstep(0.32, 0.95, mid) * 0.85;
     let aurBeam = u.auroraLight.rgb * (0.34 + 0.66 * aurTop + aurBack) * cShad;
-    let beam = vec3<f32>(1.03, 0.96, 0.68) * starTint * (reached + tips) * directSun * cShad;
+    let beam = vec3<f32>(1.03, 0.96, 0.68) * starTint * (reached + tips) * directSun * cShad * envSunTransmittance();
     var lit = segCol * (skyCol + beam + aurBeam) + u.auroraLight.rgb * (aurBack * 0.12 * cShad) + tipBioGlow * smoothstep(0.45, 0.95, mid);
     lit = lit / (vec3<f32>(0.88) + lit * 0.32);
     tgWriteSplat(baseSlot + si, segPos, 0.105, vec3<f32>(segLen, sy, sz), clamp(0.94 * farFade, 0.0, 1.0), segQuat, tgApplyHdrFog(lit, camDist, dayFactor, atmo), 0.0);
@@ -279,9 +280,10 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
     let tipScale = select(vec3<f32>(max(0.006, aaFloor * 0.7), max(0.011, aaFloor * 0.8), max(0.005, aaFloor * 0.5)), vec3<f32>(max(0.022, aaFloor * 1.1), max(0.0045, aaFloor * 0.6), max(0.0045, aaFloor * 0.6)), isSeed);
     let tipAlb = select(select(vec3<f32>(0.73, 0.73, 0.68), vec3<f32>(0.73, 0.60, 0.19), gold), vec3<f32>(0.45, 0.414, 0.23) * bVal, isSeed);
     let cShad = tgSampleCanopyShadow(eastM, northM, max(0.0, tipPos.y - anchorPos.y));
-    let skyCol = mix(vec3<f32>(0.018, 0.026, 0.044), mix(vec3<f32>(0.40, 0.46, 0.58), u.skyHorizon.rgb, 0.40) * 0.62, dayFactor * atmo) * (0.18 + 0.82 * cShad);
+    let skyBaseT = mix(vec3<f32>(0.018, 0.026, 0.044), mix(vec3<f32>(0.40, 0.46, 0.58), u.skyHorizon.rgb, 0.40) * 0.62, dayFactor * atmo);
+    let skyCol = mix(skyBaseT, envEvalSHDiffuse(N) * 0.72, clamp(envU.iblMeta.x * 0.75, 0.0, 0.75)) * (0.18 + 0.82 * cShad);
     let aurTip = u.auroraLight.rgb * (0.55 + 0.45 * max(0.0, dot(N, u.auroraDir.xyz)) + pow(max(0.0, dot(viewDir, u.auroraDir.xyz)), 3.0) * 0.75) * cShad;
-    var tipLit = tipAlb * (skyCol + aurTip + vec3<f32>(1.03, 0.96, 0.68) * starTint * (0.72 + back * 1.24) * directSun * cShad);
+    var tipLit = tipAlb * (skyCol + aurTip + vec3<f32>(1.03, 0.96, 0.68) * starTint * (0.72 + back * 1.24) * directSun * cShad * envSunTransmittance());
     tipLit = tgApplyHdrFog(tipLit / (vec3<f32>(0.88) + tipLit * 0.32), camDist, dayFactor, atmo);
     tgWriteSplat(nextSlot, tipPos, 0.105, tipScale, clamp(0.94 * farFade * seedFade, 0.0, 1.0), tipQuat, tipLit, 0.0);
     nextSlot = nextSlot + 1u;
@@ -300,9 +302,10 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
     let shaleCol = mix(u.landLow.rgb * 0.42, u.landHigh.rgb * 0.52, h.y);
     let lCol = select(shaleCol, dryCol, isDryLeaf) * mix(0.55, 1.22, h.z);
     let cShadL = tgSampleCanopyShadow(eastM, northM, 0.02);
-    let skyL = mix(vec3<f32>(0.018, 0.026, 0.044), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.38) * 0.60, dayFactor * atmo) * (0.20 + 0.80 * cShadL);
+    let skyBaseL = mix(vec3<f32>(0.018, 0.026, 0.044), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.38) * 0.60, dayFactor * atmo);
+    let skyL = mix(skyBaseL, envEvalSHDiffuse(N) * 0.70, clamp(envU.iblMeta.x * 0.75, 0.0, 0.75)) * (0.20 + 0.80 * cShadL);
     let aurL = u.auroraLight.rgb * (0.35 + 0.65 * max(0.0, dot(N, u.auroraDir.xyz))) * cShadL;
-    var lLit = lCol * (skyL + aurL + starTint * max(0.0, dot(N, L)) * directSun * cShadL * 1.35);
+    var lLit = lCol * (skyL + aurL + starTint * max(0.0, dot(N, L)) * directSun * cShadL * envSunTransmittance() * 1.35);
     lLit = tgApplyHdrFog(lLit / (vec3<f32>(0.88) + lLit * 0.32), camDist, dayFactor, atmo);
     tgWriteSplat(nextSlot, anchorPos + N * 0.016, 0.22, lSc, clamp(0.92 * lFade * farFade, 0.0, 1.0), lQ, lLit, 0.0);
   }

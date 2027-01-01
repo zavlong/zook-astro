@@ -426,7 +426,7 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
       // Deep linear HDR dark-wood twig shading matched to `terrainHeroTreeWoodSplats.wgsl`
       let ndlW = max(0.0, dot(outN, L)) * canopyShad;
       let wrapW = max(0.0, (dot(outN, L) + 0.30) / 1.30) * 0.20 * canopyShad;
-      let coolW = skyAmbient * vec3<f32>(0.78, 0.88, 1.12) * (0.28 + 0.30 * smoothstep(-0.22, 0.85, outN.y)) * (0.50 + 0.50 * canopyShad);
+      let coolW = mix(skyAmbient * vec3<f32>(0.78, 0.88, 1.12) * (0.28 + 0.30 * smoothstep(-0.22, 0.85, outN.y)), envEvalSHDiffuse(outN) * 0.78, clamp(envU.iblMeta.x * 0.75, 0.0, 0.75)) * (0.50 + 0.50 * canopyShad);
       let aurTopW = u.auroraLight.rgb * (0.30 + 0.70 * max(0.0, dot(outN, aurDir))) * (0.28 + 0.72 * canopyShad);
       let aurRimW = aurRimCol * pow(1.0 - max(0.0, dot(outN, V)), 3.0) * smoothstep(-0.12, 0.65, dot(outN, aurDir)) * (0.30 + 0.70 * canopyShad) * 0.26;
       lit = col * smp.radialAO * (coolW + aurTopW + starTint * (ndlW * 1.48 + wrapW) * sunVis) + aurRimW;
@@ -445,7 +445,7 @@ fn cs_emit_shrub_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
       let macroN = normalize(nFront * 0.68 + outN * 0.32);
       let skyTop = smoothstep(-0.18, 0.86, macroN.y);
       let wrap = max(0.0, (dot(macroN, L) + 0.38) / 1.38) * 0.26 * canopyShad;
-      let coolSky = skyAmbient * vec3<f32>(0.76, 0.88, 1.14) * (0.28 + 0.40 * skyTop) * (0.46 + 0.54 * canopyShad);
+      let coolSky = mix(skyAmbient * vec3<f32>(0.76, 0.88, 1.14) * (0.28 + 0.40 * skyTop), envEvalSHDiffuse(macroN) * 0.86, clamp(envU.iblMeta.x * 0.75, 0.0, 0.75)) * (0.46 + 0.54 * canopyShad);
       let aurTopL = u.auroraLight.rgb * (0.28 + 0.72 * max(0.0, dot(macroN, aurDir))) * (0.25 + 0.75 * canopyShad);
       let aurRimL = aurRimCol * pow(1.0 - abs(dot(nFront, V)), 2.8) * smoothstep(-0.15, 0.65, dot(macroN, aurDir)) * (0.25 + 0.75 * smp.radialAO) * (0.35 + 0.65 * canopyShad) * 0.30;
       lit = col * smp.radialAO * (coolSky + groundBounce * (1.0 - skyTop) * 0.80 + aurTopL + starTint * (frontLit * 1.54 + wrap) * sunVis)

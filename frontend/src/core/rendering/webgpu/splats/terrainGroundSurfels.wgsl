@@ -116,7 +116,9 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   let aurNd = max(0.0, dot(N, u.auroraDir.xyz));
   let aurTop = u.auroraLight.rgb * (0.32 + 0.68 * aurNd) * (0.28 + 0.72 * canopyShad);
   let aurRim = u.auroraLight.rgb * pow(1.0 - max(0.0, dot(N, V)), 3.2) * smoothstep(-0.1, 0.7, dot(N, u.auroraDir.xyz)) * (0.18 + landSnow * 0.55 + wetShore * 0.65) * 0.32 * canopyShad;
-  var lit = col * ao * (skyAmbient * (0.24 + 0.22 * max(0.0, N.y)) * (0.34 + 0.66 * canopyShad) + aurTop + starTint * (ndl * 1.68 * sunVis + 0.012 * dayFactor)) + starTint * spec + skyAmbient * wetFresnel + aurRim;
+  let iblAmb = mix(skyAmbient * (0.24 + 0.22 * max(0.0, N.y)), envEvalSHDiffuse(N) * 0.82, clamp(envU.iblMeta.x, 0.0, 1.0)) * (0.34 + 0.66 * canopyShad);
+  let iblSpec = envSampleSpecularIbl(reflect(-V, N), select(0.58, 0.14, wetShore > 0.15)) * wetFresnel * 1.15;
+  var lit = col * ao * (iblAmb + aurTop + starTint * (ndl * 1.68 * sunVis * envSunTransmittance() + 0.012 * dayFactor)) + starTint * spec + skyAmbient * wetFresnel + iblSpec + aurRim;
   if (lf.x > 0.05) { lit = mix(lit, vec3<f32>(4.2, 1.15, 0.18), clamp(lf.x, 0.0, 1.0)); }
   lit = tgApplyHdrFog(lit / (vec3<f32>(0.88) + lit * 0.32), camDist, dayFactor, atmo);
 

@@ -708,7 +708,9 @@ fn fs_rock(in: RockVSOut) -> @location(0) vec4<f32> {
   let aurRimCol = mix(u.auroraLight.rgb, u.auroraLight.rgb * vec3<f32>(1.18, 0.88, 1.38), u.auroraDir.w);
   let aurTop = u.auroraLight.rgb * (0.32 + 0.68 * max(0.0, dot(N, aurDir)));
   let aurRim = aurRimCol * pow(1.0 - max(0.0, dot(N, V)), 3.0) * smoothstep(-0.12, 0.65, dot(N, aurDir)) * (0.24 + capMask * 0.22) * groundAO;
-  var lit = albedo * (skyAmbient * (0.36 + 0.28 * max(0.0, N.y)) + aurTop + starTint * ndl * 1.24 * sunVis) + starTint * crystalSpec + aurRim;
+  let iblRock = mix(skyAmbient * (0.36 + 0.28 * max(0.0, N.y)), envEvalSHDiffuse(N) * 0.86, clamp(envU.iblMeta.x * 0.75, 0.0, 0.75));
+  let iblRockSpec = envSampleSpecularIbl(reflect(-V, N), rough) * pow(1.0 - max(0.0, dot(N, V)), 4.0) * clamp((0.76 - rough), 0.0, 0.45) * 0.35;
+  var lit = albedo * (iblRock + aurTop + starTint * ndl * 1.24 * sunVis * envSunTransmittance()) + starTint * crystalSpec + iblRockSpec + aurRim;
   lit = lit / (vec3<f32>(0.88) + lit * 0.30);
 
   let isUnderwater = u.flags.y > 0.5 && u.planet.seaLevel > 0.001 && u.cameraMeta.x < 0.0;
@@ -863,7 +865,9 @@ fn fs_iceberg(in: IceVSOut) -> @location(0) vec4<f32> {
   let aurSpec = pow(max(0.0, dot(N, normalize(aurDir + V))), 24.0) * 0.45 * u.auroraLight.rgb;
   let aurRim = aurRimCol * pow(1.0 - max(0.0, dot(N, V)), 3.0) * smoothstep(-0.12, 0.68, dot(N, aurDir)) * (0.28 + snowMask * 0.34);
 
-  var lit = baseCol * (skyAmbient * (0.56 + 0.34 * max(0.0, N.y)) + aurTop + starTint * (ndl * 0.92 + wrap * 0.40) * sunVis) + sssGlow + starTint * spec + aurSpec + aurRim;
+  let iblIce = mix(skyAmbient * (0.56 + 0.34 * max(0.0, N.y)), envEvalSHDiffuse(N) * 0.92, clamp(envU.iblMeta.x * 0.75, 0.0, 0.75));
+  let iblIceSpec = envSampleSpecularIbl(reflect(-V, N), mix(0.32, 0.08, wetRim)) * pow(1.0 - max(0.0, dot(N, V)), 3.2) * mix(0.28, 0.65, wetRim);
+  var lit = baseCol * (iblIce + aurTop + starTint * (ndl * 0.92 + wrap * 0.40) * sunVis * envSunTransmittance()) + sssGlow + starTint * spec + iblIceSpec + aurSpec + aurRim;
   lit = lit / (vec3<f32>(0.88) + lit * 0.30);
 
   let isUnderwater = u.flags.y > 0.5 && u.planet.seaLevel > 0.001 && u.cameraMeta.x < 0.0;

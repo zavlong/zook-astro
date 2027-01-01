@@ -989,7 +989,9 @@ fn fs_city(in: CityVSOut) -> @location(0) vec4<f32> {
   let H = normalize(L + V);
   let ndl = max(0.0, dot(N, L));
   let spec = pow(max(0.0, dot(N, H)), specPower) * specGain * dayFactor;
-  var lit = albedo * (skyAmbient * (0.36 + 0.28 * max(0.0, N.y)) + starTint * ndl * 1.18 * smoothstep(-0.06, 0.14, L.y)) + starTint * spec + emissive;
+  let iblCity = mix(skyAmbient * (0.36 + 0.28 * max(0.0, N.y)), envEvalSHDiffuse(N) * 0.90, clamp(envU.iblMeta.x * 0.75, 0.0, 0.75));
+  let cityRefl = envSampleSpecularIbl(reflect(-V, N), clamp(1.0 - specPower / 112.0, 0.08, 0.9)) * pow(1.0 - max(0.0, dot(N, V)), 3.6) * specGain * 0.55;
+  var lit = albedo * (iblCity + starTint * ndl * 1.18 * smoothstep(-0.06, 0.14, L.y) * envSunTransmittance()) + starTint * spec + cityRefl + emissive;
   lit = lit / (vec3<f32>(0.90) + lit * 0.38);
 
   let pressureBar = max(0.0, u.cameraMeta.z);

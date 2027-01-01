@@ -37,6 +37,19 @@ export {
   type LocalWindTelemetry,
 } from './planetWindPhysics';
 
+export {
+  computePhysicalExposure,
+  evalEclipseDimFactor,
+  evalPlanetaryRingShadowTransmittance,
+  hexToLinearRgb,
+  resolveCelestialLighting,
+  type CelestialLightVec,
+  type CelestialLightingState,
+  type LightingScenario,
+  type ResolveCelestialLightingInput,
+  type RingLightState,
+} from './planetCelestialLighting';
+
 export { evalPlanetaryWindCellCpu } from './planetClimateSim';
 
 export { default as samplePlanetWgsl } from './samplePlanet.wgsl?raw';

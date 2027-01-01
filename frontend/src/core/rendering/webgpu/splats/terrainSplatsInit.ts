@@ -28,12 +28,18 @@ import { bakeTreeArchetypeTemplates } from './gslTreeArchetypeBake';
 import { bakeTreeWoodTemplates } from './gslTreeWoodBake';
 import { getOrCreateStormMaps, type StormMapsResources } from './terrainStormMaps';
 import { getOrCreatePlanetaryPbr, type PlanetaryPbrResources } from '../planetGen/planetaryPbrTextures';
+import {
+  buildEnvLightWgsl,
+  getOrCreateSharedEnvLightingResources,
+  type SharedEnvLightingResources,
+} from '../planetGen/terrainSkyIbl';
 import type { SplatSortPipelines } from './terrainSplatSortDriver';
 
 export interface SharedGroundSplatResources {
   layouts: GroundSplatBindGroupLayouts;
   stormMaps: StormMapsResources;
   pbrMaps: PlanetaryPbrResources;
+  envLightRes: SharedEnvLightingResources;
   shadowPipes: CanopyShadowPipelines;
   sortPipes: SplatSortPipelines;
   treeTemplatePosBuf: GPUBuffer;
@@ -70,24 +76,29 @@ export function createSharedGroundSplatResources(
     try {
       const prefix = `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainWindFieldWgsl}\n`;
       const prefixStorm = `${prefix}${terrainStormMapsWgsl}\n`;
+      const envG1 = buildEnvLightWgsl(1);
+      const envG2 = buildEnvLightWgsl(2);
+      const envG3 = buildEnvLightWgsl(3);
       const mods: readonly [string, GPUShaderModule][] = [
-        ['heroTreeWood', device.createShaderModule({ label: 'terrainHeroTreeWoodMod', code: `${prefixStorm}${terrainHeroTreeWoodSplatsWgsl}` })],
-        ['canopySurfels', device.createShaderModule({ label: 'terrainCanopySurfelsMod', code: `${prefixStorm}${terrainCanopySurfelsWgsl}` })],
-        ['shrubSplats', device.createShaderModule({ label: 'terrainShrubSplatsMod', code: `${prefixStorm}${terrainShrubSplatsWgsl}` })],
-        ['groundSurfels', device.createShaderModule({ label: 'terrainGroundSurfelsMod', code: `${prefixStorm}${terrainGroundCommonWgsl}\n${terrainGroundSurfelsWgsl}` })],
-        ['grassSplats', device.createShaderModule({ label: 'terrainGrassSplatsMod', code: `${prefixStorm}${terrainGroundCommonWgsl}\n${terrainGrassSplatsWgsl}` })],
+        ['heroTreeWood', device.createShaderModule({ label: 'terrainHeroTreeWoodMod', code: `${prefixStorm}${envG2}${terrainHeroTreeWoodSplatsWgsl}` })],
+        ['canopySurfels', device.createShaderModule({ label: 'terrainCanopySurfelsMod', code: `${prefixStorm}${envG2}${terrainCanopySurfelsWgsl}` })],
+        ['shrubSplats', device.createShaderModule({ label: 'terrainShrubSplatsMod', code: `${prefixStorm}${envG2}${terrainShrubSplatsWgsl}` })],
+        ['groundSurfels', device.createShaderModule({ label: 'terrainGroundSurfelsMod', code: `${prefixStorm}${envG3}${terrainGroundCommonWgsl}\n${terrainGroundSurfelsWgsl}` })],
+        ['grassSplats', device.createShaderModule({ label: 'terrainGrassSplatsMod', code: `${prefixStorm}${envG3}${terrainGroundCommonWgsl}\n${terrainGrassSplatsWgsl}` })],
         ['atmoDustClouds', device.createShaderModule({ label: 'terrainAtmoDustCloudsMod', code: `${prefixStorm}${terrainAtmoDustAndCloudsWgsl}` })],
-        ['waterSplats', device.createShaderModule({ label: 'terrainWaterSplatsMod', code: `${prefix}${terrainWaterSplatsWgsl}` })],
+        ['waterSplats', device.createShaderModule({ label: 'terrainWaterSplatsMod', code: `${prefix}${envG1}${terrainWaterSplatsWgsl}` })],
         ['skyAuroraSplats', device.createShaderModule({ label: 'terrainSkyAuroraSplatsMod', code: `${prefix}${terrainSkyAuroraSplatsWgsl}` })],
         ['ewaProject', device.createShaderModule({ label: 'terrainSplatEwaProjectMod', code: terrainSplatEwaProjectWgsl })],
         ['radixSort', device.createShaderModule({ label: 'terrainSplatRadixSortMod', code: terrainSplatRadixSortWgsl })],
         ['splatRender', device.createShaderModule({ label: 'terrainSplatRenderMod', code: terrainSplatRenderWgsl })],
       ];
 
-      const [infos, shadowPipes] = await Promise.all([
+      const [infos, shadowPipes, envLightRes] = await Promise.all([
         Promise.all(mods.map(([, m]) => m.getCompilationInfo())),
         createCanopyShadowPipelines(device),
+        getOrCreateSharedEnvLightingResources(device),
       ]);
+      if (!envLightRes) return null;
       const errs: string[] = [];
       infos.forEach((info, i) => {
         info.messages.filter((m) => m.type === 'error').forEach((m) => {
@@ -108,15 +119,18 @@ export function createSharedGroundSplatResources(
       const stormMaps = getOrCreateStormMaps(device);
       const pbrMaps = getOrCreatePlanetaryPbr(device);
       const pl = (bgl: GPUBindGroupLayout) => device.createPipelineLayout({ bindGroupLayouts: [bgl] });
+      const plEnv = (bgl: GPUBindGroupLayout) => device.createPipelineLayout({ bindGroupLayouts: [bgl, envLightRes.envLightBGL] });
       const plStorm = (bgl: GPUBindGroupLayout) => device.createPipelineLayout({ bindGroupLayouts: [bgl, stormMaps.bgl] });
-      const plStormPbr = (bgl: GPUBindGroupLayout) => device.createPipelineLayout({ bindGroupLayouts: [bgl, stormMaps.bgl, pbrMaps.bgl] });
+      const plStormEnv = (bgl: GPUBindGroupLayout) => device.createPipelineLayout({ bindGroupLayouts: [bgl, stormMaps.bgl, envLightRes.envLightBGL] });
+      const plStormPbrEnv = (bgl: GPUBindGroupLayout) => device.createPipelineLayout({ bindGroupLayouts: [bgl, stormMaps.bgl, pbrMaps.bgl, envLightRes.envLightBGL] });
       const cp = (label: string, layout: GPUPipelineLayout, module: GPUShaderModule, entryPoint: string) =>
         device.createComputePipelineAsync({ label, layout, compute: { module, entryPoint } });
 
-      const canopyPL = plStorm(layouts.canopyEmitBGL);
+      const canopyPL = plStormEnv(layouts.canopyEmitBGL);
       const terrainPL = plStorm(layouts.terrainEmitBGL);
-      const terrainPbrPL = plStormPbr(layouts.terrainEmitBGL);
+      const terrainPbrPL = plStormPbrEnv(layouts.terrainEmitBGL);
       const terrainNoStormPL = pl(layouts.terrainEmitBGL);
+      const waterEnvPL = plEnv(layouts.terrainEmitBGL);
       const ewaResetPL = pl(layouts.ewaResetFinalizeBGL);
       const ewaProjectPL = pl(layouts.ewaProjectBGL);
       const radixHistPL = pl(layouts.radixHistBGL);
@@ -138,7 +152,7 @@ export function createSharedGroundSplatResources(
         cp('splatEmitGrass', terrainPbrPL, grassMod, 'cs_emit_grass_splats'),
         cp('splatEmitAtmoDust', terrainPL, atmoMod, 'cs_emit_atmo_dust_splats'),
         cp('splatEmitSkyClouds', terrainPL, atmoMod, 'cs_emit_sky_cloud_splats'),
-        cp('splatEmitWaterSplats', terrainNoStormPL, waterMod, 'cs_emit_water_splats'),
+        cp('splatEmitWaterSplats', waterEnvPL, waterMod, 'cs_emit_water_splats'),
         cp('splatEmitSkyAurora', terrainNoStormPL, skyAuroraMod, 'cs_emit_sky_aurora_splats'),
         cp('splatResetEmitted', ewaResetPL, ewaMod, 'cs_reset_emitted'),
         cp('splatPrepareProject', ewaResetPL, ewaMod, 'cs_prepare_project'),
@@ -224,6 +238,7 @@ export function createSharedGroundSplatResources(
         layouts,
         stormMaps,
         pbrMaps,
+        envLightRes,
         shadowPipes,
         sortPipes: {
           resetEmittedPipeline, prepareProjectPipeline, ewaProjectPipeline, finalizeProjectionPipeline,

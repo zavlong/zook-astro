@@ -398,7 +398,9 @@ fn fs_water(in: WaterVSOut) -> @location(0) vec4<f32> {
   let facing = max(0.0, dot(refEN, sunward));
   let lateral = dot(refEN, vec2<f32>(sunward.y, -sunward.x));
 
-  let sky = twSkylight(reflected, tSec, wind2, dayFactor, atmo);
+  let skyAnalytic = twSkylight(reflected, tSec, wind2, dayFactor, atmo);
+  let skyIbl = envSampleSpecularIbl(reflected, 0.06);
+  let sky = mix(skyAnalytic, skyIbl * 0.85 + skyAnalytic * 0.22, clamp(envU.iblMeta.y * 0.72, 0.0, 0.78));
   let light = (group.a * 0.52 + shift.a * 0.2 + 1.06) * (0.45 + 0.55 * cloudSun);
   let crest = longW.crest * 0.68 + medW.crest * 0.55 + eddy.b * 0.26;
   let thin = smoothstep(-0.55, 1.1, surface + crest * 1.37) * depthDamp;

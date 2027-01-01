@@ -114,6 +114,7 @@ export interface DispatchGroundSplatsArgs {
   gustTimes?: readonly [number, number, number, number];
   dofEnabled?: boolean;
   wakeTrail?: readonly [SplatWakePoint, SplatWakePoint, SplatWakePoint];
+  envLightBG?: GPUBindGroup | null;
   forceEmit: boolean;
 }
 
@@ -306,6 +307,7 @@ export function dispatchGroundSplats(
     const pEmit = enc.beginComputePass();
     pEmit.setBindGroup(1, res.stormMaps.bindGroup);
     if (floraActive) {
+      if (args.envLightBG) pEmit.setBindGroup(2, args.envLightBG);
       // Trunks, buttresses, and primary/secondary limbs render solidly via terrainTrees.wgsl.
       // Near hero canopies (<90 m) reserve up to 55% first; mid/far canopies (90 m..1.51 km)
       // run second up to 88% (giving Overview full 88% headroom with zero bald trunk ring).
@@ -332,18 +334,23 @@ export function dispatchGroundSplats(
     }
     if (waterActive && waterBudget > 0) {
       pEmit.setPipeline(res.emitWaterSplatsPipeline); pEmit.setBindGroup(0, state.terrainEmitBG);
+      if (args.envLightBG) pEmit.setBindGroup(1, args.envLightBG);
       pEmit.dispatchWorkgroups(Math.ceil(waterBudget / 64), 1, 1);
+      // Restore storm maps at group 1 for subsequent terrain/grass emits
+      pEmit.setBindGroup(1, res.stormMaps.bindGroup);
     }
     if (fullTerrain && ringCount > 0) {
       const axisWG = Math.ceil((64 * subDiv) / 8);
       pEmit.setPipeline(res.emitTerrainPipeline); pEmit.setBindGroup(0, state.terrainEmitBG);
       pEmit.setBindGroup(2, res.pbrMaps.bindGroup);
+      if (args.envLightBG) pEmit.setBindGroup(3, args.envLightBG);
       pEmit.dispatchWorkgroups(axisWG, axisWG, ringCount);
     }
     if (!args.isNoSurface && grassBladeBudget > 0) {
       const totalGrassWG = Math.ceil(grassBladeBudget / 64);
       pEmit.setPipeline(res.emitGrassPipeline); pEmit.setBindGroup(0, state.terrainEmitBG);
       pEmit.setBindGroup(2, res.pbrMaps.bindGroup);
+      if (args.envLightBG) pEmit.setBindGroup(3, args.envLightBG);
       pEmit.dispatchWorkgroups(Math.min(totalGrassWG, GRASS_WG_X_MAX), Math.ceil(totalGrassWG / GRASS_WG_X_MAX), 1);
     }
     pEmit.end();

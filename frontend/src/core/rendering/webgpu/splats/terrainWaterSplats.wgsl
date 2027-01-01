@@ -333,7 +333,8 @@ fn cs_emit_water_splats(
   let surfPos = vec3<f32>(eastM, seaY + waveH + smoothstep(0.45, -0.05, trueGroundM) * 0.04, -northM);
   let V = normalize(-(surfPos + u.tileRelCam.xyz));
   let ndl = max(0.0, dot(facet, L)) * canopySh;
-  let ambient = mix(vec3<f32>(0.06, 0.08, 0.13), skyReflect, 0.55) * (0.58 + 0.42 * canopySh);
+  let ambientBase = mix(vec3<f32>(0.06, 0.08, 0.13), skyReflect, 0.55);
+  let ambient = mix(ambientBase, envEvalSHDiffuse(vec3<f32>(0.0, 1.0, 0.0)) * 0.85, clamp(envU.iblMeta.x * 0.7, 0.0, 0.7)) * (0.58 + 0.42 * canopySh);
 
   let shallowCol = select(select(u.oceanShallow.rgb * vec3<f32>(0.36, 0.96, 0.92), mix(u.oceanShallow.rgb, vec3<f32>(0.12, 0.48, 0.68), 0.55), isAmmonia),
     mix(u.oceanShallow.rgb, vec3<f32>(0.36, 0.20, 0.06), 0.52), isMethane);

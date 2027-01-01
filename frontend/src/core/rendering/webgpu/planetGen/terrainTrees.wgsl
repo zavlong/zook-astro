@@ -687,7 +687,8 @@ fn shadeTreeSurface(in: TreeVSOut, atlasSample: vec4<f32>, useAtlas: bool) -> ve
   let aurRimCol = mix(u.auroraLight.rgb, u.auroraLight.rgb * vec3<f32>(1.18, 0.88, 1.38), u.auroraDir.w);
   let aurTop = u.auroraLight.rgb * (0.30 + 0.70 * max(0.0, dot(N_eff, aurDir)));
   let aurRim = aurRimCol * pow(1.0 - max(0.0, dot(N_eff, V)), 3.0) * smoothstep(-0.12, 0.65, dot(N_eff, aurDir)) * 0.28;
-  var lit = baseCol * (skyAmbient * (0.40 + 0.30 * max(0.0, N_eff.y) + skyRim) + aurTop + starTint * (ndlBark * 1.16 + wrap + barkWrap) * sunVis) + sssTint + aurRim;
+  let iblTree = mix(skyAmbient * (0.40 + 0.30 * max(0.0, N_eff.y) + skyRim), envEvalSHDiffuse(N_eff) * 0.88 + skyAmbient * skyRim, clamp(envU.iblMeta.x * 0.75, 0.0, 0.75));
+  var lit = baseCol * (iblTree + aurTop + starTint * (ndlBark * 1.16 + wrap + barkWrap) * sunVis * envSunTransmittance()) + sssTint + aurRim;
   lit = lit / (vec3<f32>(0.88) + lit * 0.32);
 
   let pressureBar = max(0.0, u.cameraMeta.z);
