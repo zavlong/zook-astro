@@ -77,7 +77,8 @@ export type CityLandmarkType =
   | 14
   | 15
   | 16
-  | 17;
+  | 17
+  | 18;
 
 export const DOWNTOWN_BIOME_COLOR = '#e09f3e';
 export const SUBURBS_BIOME_COLOR = '#7d8ca3';

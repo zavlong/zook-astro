@@ -63,7 +63,7 @@ struct ClipmapRingMeta {
   flags: vec4<u32>,
 };
 
-const CITY_VARIANT_COUNT: u32 = 53u;
+const CITY_VARIANT_COUNT: u32 = 54u;
 const CITY_MAX_PER_VAR: u32 = 65536u;
 const DOME_MAX_INSTANCES: u32 = 128u;
 const CITY_SCATTER_RADIUS_M: f32 = 3550.0;
@@ -305,35 +305,6 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       let lHoloBad = (lFlags & CITY_FLAG_HOLOGRAM_BAD) != 0u;
       let lSample = bakedSamples[lrb + liz * 67u + lix];
       let lSlope = bakedNormals[lrb + liz * 67u + lix].w;
-      var lMinH = lSample.w;
-      var lSumH = lSample.w;
-      var lCnt: f32 = 1.0;
-      let lOffs = array<vec2<f32>, 4>(
-        vec2<f32>(75.0, 0.0), vec2<f32>(-75.0, 0.0),
-        vec2<f32>(0.0, 75.0), vec2<f32>(0.0, -75.0)
-      );
-      for (var lk: u32 = 0u; lk < 4u; lk = lk + 1u) {
-        let lpRing = findClipmapRing(lPosE + lOffs[lk].x, lPosN + lOffs[lk].y);
-        if (lpRing.x >= 0.0) {
-          let lprb = u32(lpRing.x) * 4489u;
-          let lpix = clamp(u32(floor(lpRing.y)), 0u, 65u);
-          let lpiz = clamp(u32(floor(lpRing.z)), 0u, 65u);
-          let lpH = bakedSamples[lprb + lpiz * 67u + lpix].w;
-          lMinH = min(lMinH, lpH);
-          lSumH = lSumH + lpH;
-          lCnt = lCnt + 1.0;
-        }
-      }
-      let lAvgH = lSumH / lCnt;
-      let lGroundH = min(lSample.w, mix(lMinH, lAvgH, 0.55) + 4.0);
-      let lFloatY = select(max(lGroundH, 3.0 - lCurDrop), 240.0 - lCurDrop, floatingMode >= 1.5);
-      let lBaseY = select(lGroundH, lFloatY, lFloat);
-      let lSinkM = select(max(3.0, lSlope * 24.0), 0.0, lFloat || floatingMode >= 1.5);
-      let lBaseSeed = fract(abs(lcp.radiiAndMeta.y));
-      let lYaw = lBaseSeed * 6.2831853;
-      let lStateOff = select(select(select(select(0.0, 2.0, lConstr), 4.0, lBlue), 6.0, lHoloOk), 8.0, lHoloBad);
-      let lSeedMod = lBaseSeed + lStateOff;
-      let lHScale = select(select(1.0, 0.48, lConstr), 0.30, lBlue);
       var lmFootM: f32 = 190.0;
       var lmHeightM: f32 = 105.0;
       if (lmType == 1u) { lmFootM = 215.0; lmHeightM = 92.0; }       // University campus
@@ -353,7 +324,74 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       else if (lmType == 15u) { lmFootM = 175.0; lmHeightM = 138.0; } // Offshore Oil Rig
       else if (lmType == 16u) { lmFootM = 190.0; lmHeightM = 84.0; }  // Tidal Power Platform
       else if (lmType == 17u) { lmFootM = 205.0; lmHeightM = 104.0; } // Oxygen / MOXIE Plant
-      let lmVarIdEmit = select(27u + lmType, 51u, lmType == 17u);
+      else if (lmType == 18u) {
+        // Large Modular Frontier Initial Outpost Base (scales continuously with tile population)
+        lmFootM = clamp(lcp.radiiAndMeta.x * Rsp * 1.75, 310.0, 540.0);
+        lmHeightM = clamp(lmFootM * 0.28, 86.0, 138.0);
+      }
+      var lMinH = lSample.w;
+      var lMaxH = lSample.w;
+      var lSumH = lSample.w;
+      var lCnt: f32 = 1.0;
+      if (lmType == 18u) {
+        let r1 = lmFootM * 0.92;
+        let r1d = r1 * 0.70710678;
+        let r2 = lmFootM * 0.48;
+        let oOffs = array<vec2<f32>, 12>(
+          vec2<f32>(r1, 0.0), vec2<f32>(-r1, 0.0),
+          vec2<f32>(0.0, r1), vec2<f32>(0.0, -r1),
+          vec2<f32>(r1d, r1d), vec2<f32>(-r1d, r1d),
+          vec2<f32>(r1d, -r1d), vec2<f32>(-r1d, -r1d),
+          vec2<f32>(r2, 0.0), vec2<f32>(-r2, 0.0),
+          vec2<f32>(0.0, r2), vec2<f32>(0.0, -r2)
+        );
+        for (var lk: u32 = 0u; lk < 12u; lk = lk + 1u) {
+          let lpRing = findClipmapRing(lPosE + oOffs[lk].x, lPosN + oOffs[lk].y);
+          if (lpRing.x >= 0.0) {
+            let lprb = u32(lpRing.x) * 4489u;
+            let lpix = clamp(u32(floor(lpRing.y)), 0u, 65u);
+            let lpiz = clamp(u32(floor(lpRing.z)), 0u, 65u);
+            let lpH = bakedSamples[lprb + lpiz * 67u + lpix].w;
+            lMinH = min(lMinH, lpH);
+            lMaxH = max(lMaxH, lpH);
+            lSumH = lSumH + lpH;
+            lCnt = lCnt + 1.0;
+          }
+        }
+      } else {
+        let lOffs = array<vec2<f32>, 4>(
+          vec2<f32>(75.0, 0.0), vec2<f32>(-75.0, 0.0),
+          vec2<f32>(0.0, 75.0), vec2<f32>(0.0, -75.0)
+        );
+        for (var lk: u32 = 0u; lk < 4u; lk = lk + 1u) {
+          let lpRing = findClipmapRing(lPosE + lOffs[lk].x, lPosN + lOffs[lk].y);
+          if (lpRing.x >= 0.0) {
+            let lprb = u32(lpRing.x) * 4489u;
+            let lpix = clamp(u32(floor(lpRing.y)), 0u, 65u);
+            let lpiz = clamp(u32(floor(lpRing.z)), 0u, 65u);
+            let lpH = bakedSamples[lprb + lpiz * 67u + lpix].w;
+            lMinH = min(lMinH, lpH);
+            lMaxH = max(lMaxH, lpH);
+            lSumH = lSumH + lpH;
+            lCnt = lCnt + 1.0;
+          }
+        }
+      }
+      let lAvgH = lSumH / lCnt;
+      let lGroundH = select(
+        min(lSample.w, mix(lMinH, lAvgH, 0.55) + 4.0),
+        max(lSample.w, lMaxH) + 3.5,
+        lmType == 18u
+      );
+      let lFloatY = select(max(lGroundH, 3.0 - lCurDrop), 240.0 - lCurDrop, floatingMode >= 1.5);
+      let lBaseY = select(lGroundH, lFloatY, lFloat);
+      let lSinkM = select(max(3.0, lSlope * 24.0), 0.0, lFloat || floatingMode >= 1.5 || lmType == 18u);
+      let lBaseSeed = fract(abs(lcp.radiiAndMeta.y));
+      let lYaw = lBaseSeed * 6.2831853;
+      let lStateOff = select(select(select(select(0.0, 2.0, lConstr), 4.0, lBlue), 6.0, lHoloOk), 8.0, lHoloBad);
+      let lSeedMod = lBaseSeed + lStateOff;
+      let lHScale = select(select(1.0, 0.48, lConstr), 0.30, lBlue);
+      let lmVarIdEmit = select(select(27u + lmType, 51u, lmType == 17u), 53u, lmType == 18u);
       emitCityInst(lmVarIdEmit, lPosE, lBaseY - lSinkM, lPosN, lmHeightM * lHScale, lmFootM, lYaw, lSeedMod);
     }
 
@@ -1250,7 +1288,7 @@ fn fs_city(in: CityVSOut) -> @location(0) vec4<f32> {
   let techGlowCol = mix(warmSodium, crispLed, techLevel);
   let isSpaceport = abs(varIdF - 19.0) < 0.5;
   let lmVarId = u32(varIdF + 0.5);
-  let isLandmark = lmVarId >= 28u && lmVarId <= 52u;
+  let isLandmark = lmVarId >= 28u && lmVarId <= 53u;
   let isRoof = abs(baseN.y) > 0.72;
   let sideAxis = select(in.localPosM.x, in.localPosM.z, abs(baseN.x) > abs(baseN.z));
   let sideT = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), abs(baseN.x) > abs(baseN.z));
@@ -1666,6 +1704,51 @@ fn fs_city(in: CityVSOut) -> @location(0) vec4<f32> {
       } else if (matTag >= 0.95) {
         albedo = vec3<f32>(0.22, 0.92, 1.0);
         emissive = vec3<f32>(0.22, 0.92, 1.0) * mix(0.65, 1.65, nightFactor);
+      }
+    } else if (lmVarId == 53u) {
+      // Modular Frontier Initial Outpost Base: muted regolith-concrete apron, ivory-white aerospace
+      // composite pressure hulls, dark hangar bay doors, faceted steel-blue geodesic glass atrium dome
+      // with mullion grid & warm interior night glow, sapphire PV solar strips, crimson airlock collar,
+      // and warm-white floodlights / cyan-amber beacons.
+      if (matTag < 0.06) {
+        albedo = mix(albedo, vec3<f32>(0.48, 0.44, 0.40), 0.52);
+        specGain = 0.06;
+      } else if (matTag >= 0.18 && matTag < 0.31) {
+        albedo = vec3<f32>(0.10, 0.12, 0.15);
+        specPower = 48.0;
+        specGain = 0.36;
+        emissive = vec3<f32>(0.98, 0.80, 0.48) * mix(0.02, 0.35, nightFactor);
+      } else if (matTag >= 0.31 && matTag < 0.43) {
+        // Aerospace crimson docking ring collar & utility cargo accents
+        albedo = vec3<f32>(0.74, 0.20, 0.16);
+        specGain = 0.22;
+      } else if (matTag >= 0.43 && matTag < 0.56) {
+        let fresAtrium = pow(1.0 - max(0.0, dot(N, V)), 2.2);
+        let az = atan2(in.localPosM.z, in.localPosM.x);
+        let elev = in.localPosM.y;
+        let d1 = abs(fract(az * 2.546 + elev * 0.055) - 0.5);
+        let d2 = abs(fract(az * 2.546 - elev * 0.055) - 0.5);
+        let mullion = step(0.45, max(d1, d2));
+        let glassCol = mix(vec3<f32>(0.18, 0.30, 0.42), skyAmbient * 1.15, 0.25 + 0.52 * fresAtrium);
+        albedo = mix(glassCol, vec3<f32>(0.68, 0.74, 0.80), mullion * 0.65);
+        specPower = 110.0;
+        specGain = 0.90 * (1.0 - mullion * 0.7);
+        emissive = vec3<f32>(1.0, 0.84, 0.56) * mix(0.06, 0.55, nightFactor) * (1.0 - mullion * 0.8);
+      } else if (matTag >= 0.68 && matTag < 0.81) {
+        albedo = mix(albedo, vec3<f32>(0.90, 0.88, 0.82), 0.76);
+        specPower = 38.0;
+        specGain = 0.24;
+      } else if (matTag >= 0.86 && matTag < 0.94) {
+        let cellG = max(
+          step(0.90, fract(in.localPosM.x * 0.45)),
+          step(0.90, fract(in.localPosM.z * 0.45))
+        );
+        albedo = mix(vec3<f32>(0.05, 0.11, 0.26), vec3<f32>(0.34, 0.44, 0.58), cellG * 0.55);
+        specPower = 96.0;
+        specGain = 0.78;
+      } else if (matTag >= 0.95) {
+        albedo = vec3<f32>(1.0, 0.94, 0.80);
+        emissive = vec3<f32>(1.0, 0.92, 0.76) * mix(0.75, 1.85, nightFactor);
       }
     }
   }

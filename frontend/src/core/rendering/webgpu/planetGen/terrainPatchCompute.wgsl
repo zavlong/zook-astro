@@ -217,13 +217,17 @@ fn evalTerrainFromDetail(
 
     let coastalRamp = select(1.0, smootherstep(0.0, 0.18, altNorm), hasSea);
     let reliefGain = (coastalRamp * coastalRamp) * (0.22 + 0.58 * midRelief.w + 0.65 * altNorm) * (0.55 + 0.55 * ridgeK);
-    let detailMeters =
-      (mesoRidge * 145.0 +
-        localHill * 48.0 +
+    let fineDetailM =
+      (localHill * 48.0 +
         cragRidge * 11.0 +
         microBump * 1.0) *
       reliefGain *
       select(1.0, 0.45, isCustomMap);
+    let detailMeters =
+      (mesoRidge * 145.0) *
+        reliefGain *
+        select(1.0, 0.45, isCustomMap) +
+      fineDetailM;
 
     var landH = macroH + detailMeters + islandLiftM;
 
@@ -239,7 +243,8 @@ fn evalTerrainFromDetail(
     let mtnGate = smootherstep(0.14, 0.68, altNorm) * ridgeK * coastalRamp;
     let mtnMeso = pow(clamp(mesoRidge + 0.42, 0.0, 1.0), 1.65) * 460.0;
     let mtnCrag = pow(clamp(cragRidge + 0.40, 0.0, 1.0), 1.5) * 45.0;
-    landH = landH + (mtnMeso + mtnCrag) * mtnGate * peakReliefGain;
+    let fineMtnCragM = mtnCrag * mtnGate * peakReliefGain;
+    landH = landH + mtnMeso * mtnGate * peakReliefGain + fineMtnCragM;
     mountainRidge = clamp(
       max(((mtnMeso / 460.0) + (mtnCrag / 45.0)) * mtnGate, rangeAmp * (0.45 * rangeSpine + 0.35 * max(0.0, spurRidge + 0.14))),
       0.0,
@@ -251,7 +256,8 @@ fn evalTerrainFromDetail(
       (1.0 - smootherstep(0.44, 0.68, altNorm)) *
       (1.0 - smootherstep(0.18, 0.44, s.b)) *
       coastalRamp;
-    landH = landH + sin(macroH * 0.018 + localHill * 3.2) * 12.0 * mesaGate;
+    let mesaM = sin(macroH * 0.018 + localHill * 3.2) * 12.0 * mesaGate;
+    landH = landH + mesaM;
 
     let duneGate =
       smootherstep(0.015, 0.09, pressureBar) *
@@ -260,7 +266,8 @@ fn evalTerrainFromDetail(
       coastalRamp;
     let cDune = splitPlanetCell(aCell, aFrac, localOffsetM, 8u);
     let duneWave = pow(sin(planetWavePhase(cDune, vec3<f32>(1.0, 0.0, 1.0)) + localHill * 4.5) * 0.5 + 0.5, 1.6) - 0.5;
-    landH = landH + duneWave * 14.0 * duneGate;
+    let duneM = duneWave * 14.0 * duneGate;
+    landH = landH + duneM;
 
     // 2. Broad Sloped Rift Valleys, Tectonic Grabens & Cryotectonic Ice Lineae
     let cryoW = 1.0 - smootherstep(245.0, 268.0, s.g);
@@ -343,6 +350,7 @@ fn evalTerrainFromDetail(
     let craterCoastalFade = select(1.0, smootherstep(seaLevel, seaLevel + 0.045, elevRefined), hasSea);
     let atmoCraterSuppress = 1.0 - smootherstep(0.10, 0.35, pressureBar);
     let craterProm = bake.planet.craterDensity * atmoCraterSuppress * craterCoastalFade * (1.0 - isMolten);
+    var craterLandM: f32 = 0.0;
     if (craterProm > 0.01) {
       let cA = evalPlanetCellCraters3D(
         splitPlanetCell(aCell, aFrac, localOffsetM, 11u), seed + 10111u, craterProm * 0.52, 150.0, 380.0, true
@@ -362,7 +370,8 @@ fn evalTerrainFromDetail(
         craterDH = craterDH + cD.x;
         craterEj = craterEj + cD.y * 0.65;
       }
-      landH = landH + craterDH * craterCoastalFade;
+      craterLandM = craterDH * craterCoastalFade;
+      landH = landH + craterLandM;
       craterEjecta = clamp(craterEjecta + craterEj * craterCoastalFade, -1.0, 1.0);
     }
 
@@ -397,6 +406,7 @@ fn evalTerrainFromDetail(
       }
     }
 
+    let smoothPadTargetH = landH - fineDetailM - fineMtnCragM - mesaM - duneM - craterLandM;
     let safeLandH = select(landH, smax(landH, 1.5, 18.0), hasSea);
     let groundedIceBase = select(0.0, max(0.0, shelfWallH), hasActiveShelf);
     let landFinalH = groundedIceBase + safeLandH * shoreEntry;
@@ -416,7 +426,7 @@ fn evalTerrainFromDetail(
         if (w <= 0.001) { continue; }
         if (mode == 0u) {
           if (!finalIsSea) {
-            let terraceTarget = select(macroH, max(1.8, macroH), hasSea);
+            let terraceTarget = select(smoothPadTargetH, max(1.8, smoothPadTargetH), hasSea);
             heightM = mix(heightM, terraceTarget, w * 0.92);
           }
         } else if (mode == 1u) {

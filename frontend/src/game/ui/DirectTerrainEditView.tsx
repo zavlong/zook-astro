@@ -329,9 +329,16 @@ export function DirectTerrainEditView({
     }> = [];
     for (const p of pins) {
       if (p.isDraft || isAreaMeasuredPinKind(p.kind) || isFloatingWaterPinKind(p.kind)) continue;
+      const isInitialOutpost =
+        p.kind === 'downtown_seed' &&
+        !body.isHomeworld &&
+        !p.id.startsWith('pregen-') &&
+        (p.civicTier ?? 1) === 1;
       out.push({
         dir: p.localDir,
-        radiusRad: Math.max(p.radiusRad, 220 / liveResolvedR),
+        radiusRad: isInitialOutpost
+          ? Math.max(p.radiusRad * 2.2, 460 / liveResolvedR)
+          : Math.max(p.radiusRad, 220 / liveResolvedR),
         mode: 'flatten',
       });
     }
@@ -344,7 +351,7 @@ export function DirectTerrainEditView({
       });
     }
     return out.slice(-64);
-  }, [pins, cell.terrainFlattens, liveResolvedR]);
+  }, [pins, cell.terrainFlattens, liveResolvedR, body.isHomeworld]);
   const isCoastalOrOcean = Boolean(cell.isCoastal || cell.isOcean);
   const hasPlanetaryCapital = useMemo(
     () =>
@@ -918,6 +925,29 @@ export function DirectTerrainEditView({
         },
       ];
     }
+    if (
+      selectedPinKind === 'downtown_seed' &&
+      !body.isHomeworld &&
+      !cell.surfacePins?.some((p) => p.kind === 'downtown_seed' && !p.isDraft)
+    ) {
+      const outpostR = 210 / liveResolvedR;
+      return [
+        ...roadNet.citySites,
+        {
+          dir,
+          lat: 0,
+          lon: 0,
+          coreRadius: 0,
+          suburbRadius: outpostR,
+          radiusRad: outpostR,
+          seed: 0.41,
+          isFloating: cell.isOcean,
+          landmarkType: 18 as const,
+          buildState,
+          name: 'Initial Outpost Preview',
+        },
+      ];
+    }
     const paintZone =
       selectedPinKind === 'agriculture_brush'
         ? ('agri' as const)
@@ -965,6 +995,8 @@ export function DirectTerrainEditView({
     domeHeightM,
     roadNet.citySites,
     selectedPinKind,
+    body.isHomeworld,
+    cell.surfacePins,
     cell.isOcean,
   ]);
 

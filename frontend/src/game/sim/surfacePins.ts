@@ -1379,6 +1379,24 @@ export function surfacePinsToCityPoints(
         const profile = isOffworldTiered
           ? computeCivicCoreVisualProfile(p, cell, body, Math.max(0, cell.population ?? p.deltaPopCap ?? 10_000))
           : null;
+        if (isOffworldTiered && profile && profile.tier === 1) {
+          const outpostRad = Math.max(190 / R, profile.visualRadiusM / R);
+          out.push({
+            dir: p.localDir,
+            lat: p.lat,
+            lon: p.lon,
+            coreRadius: 0,
+            suburbRadius: outpostRad,
+            radiusRad: outpostRad,
+            seed,
+            isFloating: isFloatingTile,
+            isDomed: false,
+            landmarkType: 18,
+            buildState,
+            name,
+          });
+          continue;
+        }
         const baseCoreR = profile
           ? Math.max(160 / R, profile.visualRadiusM / R)
           : clampPinRad(p.radiusRad, 580, 160, 1150, R);

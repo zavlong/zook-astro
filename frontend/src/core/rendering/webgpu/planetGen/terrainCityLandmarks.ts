@@ -37,6 +37,7 @@ import {
   MAT_METAL,
   MAT_ORE_SOIL,
   MAT_ORGANIC,
+  MAT_SOLAR_PANEL,
   MAT_WATER_HULL,
   pushBox,
   pushConeHeap,
@@ -878,7 +879,7 @@ export function buildLandmarkVariant(
       break;
     }
 
-    default: {
+    case 52: {
       // 52 — 3D Pressurized Transit Tube Span (Z ∈ [-0.53, +0.53], X ∈ [-0.21, +0.21], Y ∈ [-0.36, +0.62])
       // Foundation concrete roadbed plinth seats solidly into uneven terrain
       pushBox(verts, inds, 0, 0, -0.36, 0.06, 0.21, 0.53, MAT_CONCRETE, MAT_CONCRETE);
@@ -930,6 +931,184 @@ export function buildLandmarkVariant(
       if (!simple) {
         pushBox(verts, inds, -0.21, 0, 0.13, 0.17, 0.020, 0.038, MAT_BEACON, MAT_BEACON);
         pushBox(verts, inds, 0.21, 0, 0.13, 0.17, 0.020, 0.038, MAT_BEACON, MAT_BEACON);
+      }
+      break;
+    }
+
+    default: {
+      // 53 — Modular Frontier Initial Outpost Base Megastructure (Y ∈ [-0.82, 0.69])
+      // Inspired by Mars expedition base architecture: central ribbed rotunda + faceted geodesic
+      // glass skylight dome, curved Quonset hangar vault w/ solar strips, secondary dome, front
+      // cylindrical airlock vestibule w/ crimson collar, radiating modular hab/lab wings connected
+      // by pressurized corridors, rover garage + cargo yard, comms lattice tower, cryo tanks & lamps.
+
+      // 1. Graded octagonal foundation pad & inner apron curb
+      pushPrism(verts, inds, 0, 0, LANDMARK_BASE_Y, 0.04, 0.96, 0.92, 8, Math.PI / 8, MAT_CONCRETE, MAT_CONCRETE);
+      pushPrism(verts, inds, 0, 0, 0.04, 0.058, 0.85, 0.83, 8, Math.PI / 8, MAT_CONCRETE, MAT_CONCRETE);
+
+      // 2. Central ribbed habitat rotunda + large faceted geodesic glass skylight dome
+      const rotSides = simple ? 8 : 16;
+      pushPrism(verts, inds, 0, 0, 0.04, 0.34, 0.295, 0.285, rotSides, 0, MAT_METAL, MAT_METAL, true);
+      pushPrism(verts, inds, 0, 0, 0.22, 0.245, 0.312, 0.310, rotSides, 0, MAT_METAL, MAT_METAL, true);
+      pushPrism(verts, inds, 0, 0, 0.275, 0.30, 0.312, 0.310, rotSides, 0, MAT_METAL, MAT_METAL, true);
+      pushPrism(verts, inds, 0, 0, 0.32, 0.35, 0.316, 0.302, rotSides, 0, MAT_CONCRETE, MAT_CONCRETE, true);
+      if (!simple) {
+        // Exterior vertical buttress pilasters around the lower habitat drum
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * Math.PI * 2 + Math.PI / 8;
+          const bx = Math.cos(a) * 0.295;
+          const bz = Math.sin(a) * 0.295;
+          pushStrut(verts, inds, [bx * 1.07, 0.04, bz * 1.07], [bx * 0.98, 0.31, bz * 0.98], 0.018, MAT_CONCRETE);
+        }
+      }
+      pushDome(verts, inds, 0, 0, 0.34, 0.275, 0.34, rotSides, simple ? 3 : 6, MAT_DOME);
+
+      // 3. Secondary pressurized white dome (north-west) + pressurized corridor to central rotunda
+      const d2Sides = simple ? 8 : 12;
+      pushPrism(verts, inds, -0.28, -0.38, 0.04, 0.19, 0.165, 0.160, d2Sides, 0, MAT_METAL, MAT_METAL, true);
+      pushDome(verts, inds, -0.28, -0.38, 0.19, 0.165, 0.165, d2Sides, simple ? 2 : 4, MAT_METAL);
+      pushStrut(verts, inds, [-0.19, 0.11, -0.28], [-0.11, 0.11, -0.18], 0.068, MAT_METAL);
+
+      // 4. Large curved Quonset hangar / greenhouse vault (west flank) w/ solar skylight strips
+      const hX = -0.54;
+      const hZ0 = -0.20;
+      const hZ1 = 0.26;
+      const hY0 = 0.04;
+      const hRx = 0.165;
+      const hRy = 0.265;
+      const hSegs = simple ? 6 : 12;
+      for (let i = 0; i < hSegs; i++) {
+        const a0 = (i / hSegs) * Math.PI;
+        const a1 = ((i + 1) / hSegs) * Math.PI;
+        const x0 = hX + Math.cos(a0) * hRx;
+        const y0 = hY0 + Math.sin(a0) * hRy;
+        const x1 = hX + Math.cos(a1) * hRx;
+        const y1 = hY0 + Math.sin(a1) * hRy;
+        const midA = (a0 + a1) * 0.5;
+        const isSolarStrip = midA > 0.38 && midA < 1.18;
+        const p00 = [x0, y0, hZ0] as const;
+        const p10 = [x1, y1, hZ0] as const;
+        const p11 = [x1, y1, hZ1] as const;
+        const p01 = [x0, y0, hZ1] as const;
+        if (isSolarStrip) {
+          const zm = (hZ0 + hZ1) * 0.5;
+          pushQuad(verts, inds, [x0, y0, hZ0 + 0.05], [x1, y1, hZ0 + 0.05], [x1, y1, zm - 0.025], [x0, y0, zm - 0.025], MAT_SOLAR_PANEL);
+          pushQuad(verts, inds, [x0, y0, zm + 0.025], [x1, y1, zm + 0.025], [x1, y1, hZ1 - 0.05], [x0, y0, hZ1 - 0.05], MAT_SOLAR_PANEL);
+          pushQuad(verts, inds, [x0, y0, hZ0], [x1, y1, hZ0], [x1, y1, hZ0 + 0.05], [x0, y0, hZ0 + 0.05], MAT_METAL);
+          pushQuad(verts, inds, [x0, y0, zm - 0.025], [x1, y1, zm - 0.025], [x1, y1, zm + 0.025], [x0, y0, zm + 0.025], MAT_METAL);
+          pushQuad(verts, inds, [x0, y0, hZ1 - 0.05], [x1, y1, hZ1 - 0.05], [x1, y1, hZ1], [x0, y0, hZ1], MAT_METAL);
+        } else {
+          pushQuad(verts, inds, p00, p10, p11, p01, MAT_METAL);
+        }
+        // Close front (+Z) & rear (-Z) vertical gable end walls with outward normals
+        pushQuad(verts, inds, [hX, hY0, hZ1], [x0, y0, hZ1], [x1, y1, hZ1], [hX, hY0, hZ1], MAT_METAL);
+        pushQuad(verts, inds, [hX, hY0, hZ0], [x1, y1, hZ0], [x0, y0, hZ0], [hX, hY0, hZ0], MAT_METAL);
+      }
+      // Front hangar recessed dark bay door
+      pushBox(verts, inds, hX, hZ1 + 0.008, hY0, hY0 + 0.145, 0.088, 0.012, MAT_FACADE, MAT_CONCRETE);
+      // External structural concrete rib arches spanning the hangar vault
+      const ribZs = simple ? [-0.16, 0.22] : [-0.17, 0.03, 0.23];
+      for (const rz of ribZs) {
+        for (let i = 0; i < hSegs; i++) {
+          const a0 = (i / hSegs) * Math.PI;
+          const a1 = ((i + 1) / hSegs) * Math.PI;
+          pushStrut(
+            verts,
+            inds,
+            [hX + Math.cos(a0) * (hRx + 0.012), hY0 + Math.sin(a0) * (hRy + 0.012), rz],
+            [hX + Math.cos(a1) * (hRx + 0.012), hY0 + Math.sin(a1) * (hRy + 0.012), rz],
+            0.013,
+            MAT_CONCRETE
+          );
+        }
+      }
+      // Pressurized connector corridor linking hangar to central rotunda + rear auxiliary module
+      pushBox(verts, inds, -0.34, 0.03, 0.04, 0.19, 0.10, 0.068, MAT_METAL, MAT_METAL);
+      pushPrism(verts, inds, -0.56, -0.34, 0.04, 0.21, 0.095, 0.090, simple ? 6 : 10, 0, MAT_METAL, MAT_CONCRETE, true);
+
+      // 5. Front airlock entry vestibule (south) + protruding cylindrical docking collar w/ accent trim
+      pushBox(verts, inds, 0.02, 0.43, 0.04, 0.215, 0.13, 0.155, MAT_METAL, MAT_METAL);
+      pushBox(verts, inds, 0.02, 0.43, 0.215, 0.235, 0.095, 0.135, MAT_CONCRETE, MAT_SOLAR_PANEL);
+      // Horizontal cylindrical airlock hatch tunnel pointing +Z
+      const alX = 0.02;
+      const alY = 0.125;
+      const alZ0 = 0.56;
+      const alZ1 = 0.65;
+      const alR = 0.088;
+      const alSegs = simple ? 8 : 12;
+      for (let i = 0; i < alSegs; i++) {
+        const a0 = (i / alSegs) * Math.PI * 2;
+        const a1 = ((i + 1) / alSegs) * Math.PI * 2;
+        const c0 = Math.cos(a0), s0 = Math.sin(a0);
+        const c1 = Math.cos(a1), s1 = Math.sin(a1);
+        const q00 = [alX + c0 * alR, alY + s0 * alR, alZ0] as const;
+        const q10 = [alX + c1 * alR, alY + s1 * alR, alZ0] as const;
+        const q11 = [alX + c1 * alR, alY + s1 * alR, alZ1] as const;
+        const q01 = [alX + c0 * alR, alY + s0 * alR, alZ1] as const;
+        pushQuad(verts, inds, q00, q10, q11, q01, MAT_METAL);
+        // Crimson aerospace trim collar at outer mouth (z: 0.65..0.675)
+        const tR = alR * 1.07;
+        pushQuad(
+          verts,
+          inds,
+          [alX + c0 * tR, alY + s0 * tR, alZ1],
+          [alX + c1 * tR, alY + s1 * tR, alZ1],
+          [alX + c1 * tR, alY + s1 * tR, alZ1 + 0.026],
+          [alX + c0 * tR, alY + s0 * tR, alZ1 + 0.026],
+          MAT_CROP_WOOD
+        );
+      }
+      pushBox(verts, inds, alX, alZ1 + 0.026, 0.06, 0.19, 0.056, 0.012, MAT_FACADE, MAT_FACADE);
+      pushBox(verts, inds, alX, alZ1 + 0.032, 0.195, 0.215, 0.065, 0.010, MAT_BEACON, MAT_BEACON);
+
+      // 6. Radiating habitat/lab wings & pressurized corridors (east & northeast)
+      // Corridor east from central rotunda -> Ops Wing
+      pushBox(verts, inds, 0.36, 0.12, 0.04, 0.18, 0.14, 0.064, MAT_METAL, MAT_METAL);
+      // East Ops Wing + rooftop solar strip + side window bands
+      pushBox(verts, inds, 0.56, 0.18, 0.04, 0.24, 0.125, 0.20, MAT_METAL, MAT_METAL);
+      pushBox(verts, inds, 0.56, 0.18, 0.24, 0.258, 0.085, 0.165, MAT_CONCRETE, MAT_SOLAR_PANEL);
+      pushBox(verts, inds, 0.688, 0.18, 0.13, 0.18, 0.008, 0.14, MAT_FACADE, MAT_FACADE);
+
+      // Mid-East Control Pod
+      pushBox(verts, inds, 0.44, -0.06, 0.04, 0.19, 0.092, 0.092, MAT_METAL, MAT_METAL);
+      pushBox(verts, inds, 0.44, -0.06, 0.19, 0.205, 0.068, 0.068, MAT_CONCRETE, MAT_SOLAR_PANEL);
+
+      // Northeast Lab Wing + corridor to central rotunda
+      pushStrut(verts, inds, [0.22, 0.11, -0.18], [0.34, 0.11, -0.28], 0.062, MAT_METAL);
+      pushBox(verts, inds, 0.42, -0.32, 0.04, 0.23, 0.175, 0.115, MAT_METAL, MAT_METAL);
+      pushBox(verts, inds, 0.42, -0.32, 0.23, 0.248, 0.135, 0.075, MAT_CONCRETE, MAT_SOLAR_PANEL);
+
+      // Outer Dormitory Annex linked by pressurized corridor tunnel
+      pushBox(verts, inds, 0.62, -0.31, 0.04, 0.17, 0.07, 0.056, MAT_METAL, MAT_METAL);
+      pushBox(verts, inds, 0.74, -0.30, 0.04, 0.205, 0.098, 0.145, MAT_METAL, MAT_METAL);
+      pushBox(verts, inds, 0.74, -0.30, 0.205, 0.22, 0.068, 0.11, MAT_CONCRETE, MAT_CONCRETE);
+
+      // 7. South-East Rover Garage + Cargo Yard
+      pushBox(verts, inds, 0.30, 0.52, 0.04, 0.185, 0.115, 0.098, MAT_METAL, MAT_METAL);
+      pushBox(verts, inds, 0.30, 0.622, 0.04, 0.155, 0.082, 0.010, MAT_FACADE, MAT_FACADE);
+      // Grouped frontier cargo crates
+      pushBox(verts, inds, 0.48, 0.50, 0.04, 0.105, 0.036, 0.052, MAT_CROP_WOOD, MAT_CONCRETE);
+      pushBox(verts, inds, 0.56, 0.53, 0.04, 0.095, 0.032, 0.042, MAT_CONCRETE, MAT_METAL);
+      pushBox(verts, inds, 0.49, 0.61, 0.04, 0.098, 0.044, 0.030, MAT_CROP_WOOD, MAT_METAL);
+
+      // 8. North communications lattice tower + dish + beacon spire & twin cryo utility tanks
+      pushLatticeTower(verts, inds, 0.08, -0.58, 0.04, 0.54, 0.065, 0.024, simple ? 2 : 5, MAT_METAL, 0.012);
+      pushSpireMast(verts, inds, 0.08, -0.58, 0.54, 0.68, 0.012, MAT_METAL, MAT_BEACON);
+      pushBox(verts, inds, 0.11, -0.55, 0.44, 0.50, 0.052, 0.012, MAT_CONCRETE, MAT_CONCRETE);
+      // Twin ribbed cryogenic utility tanks
+      const tSides = simple ? 8 : 12;
+      pushRibbedTank(verts, inds, -0.12, -0.60, 0.04, 0.25, 0.054, tSides, MAT_METAL, MAT_CONCRETE, simple);
+      pushRibbedTank(verts, inds, -0.25, -0.60, 0.04, 0.23, 0.050, tSides, MAT_METAL, MAT_CONCRETE, simple);
+
+      // 9. Perimeter floodlight masts (LOD0 only)
+      if (!simple) {
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * Math.PI * 2 + 0.35;
+          const lx = Math.cos(a) * 0.84;
+          const lz = Math.sin(a) * 0.84;
+          pushBox(verts, inds, lx, lz, 0.04, 0.175, 0.008, 0.008, MAT_METAL, MAT_METAL);
+          pushBox(verts, inds, lx, lz, 0.175, 0.195, 0.022, 0.022, MAT_BEACON, MAT_BEACON);
+        }
       }
       break;
     }

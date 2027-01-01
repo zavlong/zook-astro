@@ -383,8 +383,12 @@ describe('Pressurized Dome Mechanics, SurfaceGraph & Colony Seeding / Forced Mig
     const b1 = s1.bodies[marsIdx];
     const c1 = b1.voronoiCells[cellIdx];
 
-    // 1. Zero natural growth while capped at Initial Outpost
+    // 1. Zero natural growth while capped at Initial Outpost & renders as Modular Outpost Base (landmark 18, no generic cube cluster)
     expect(isTileCappedAtInitialOutpost(c1, b1)).toBe(true);
+    const t1Pts = surfacePinsToCityPoints(b1, [c1]);
+    expect(t1Pts.length).toBeGreaterThanOrEqual(1);
+    expect(t1Pts[0].landmarkType).toBe(18);
+    expect(t1Pts[0].coreRadius).toBe(0);
     const ov1 = computeTileOverview(c1, b1, player, s1);
     expect(ov1.popGrowthRatePct).toBe(0);
     expect(ov1.isOutpostCapped).toBe(true);
@@ -490,5 +494,12 @@ describe('Pressurized Dome Mechanics, SurfaceGraph & Colony Seeding / Forced Mig
     const upgradedPin = upgOk.state.bodies[marsIdx].voronoiCells[cellIdx].surfacePins!.find((p) => p.id === 'outpost-1')!;
     expect(upgradedPin.civicTier).toBe(2);
     expect(upgradedPin.label).toBe('Colonial Administration');
+    const t2Pts = surfacePinsToCityPoints(
+      upgOk.state.bodies[marsIdx],
+      [upgOk.state.bodies[marsIdx].voronoiCells[cellIdx]]
+    );
+    const t2Civic = t2Pts.find((pt) => pt.name === 'Colonial Administration')!;
+    expect(t2Civic.landmarkType ?? 0).toBe(0);
+    expect(t2Civic.coreRadius).toBeGreaterThan(0);
   });
 });
