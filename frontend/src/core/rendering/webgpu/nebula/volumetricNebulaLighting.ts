@@ -3,8 +3,8 @@
  *
  * Two strictly acyclic compute passes writing 96×80×80 `Storage3DTexture`s:
  *   - Pass 3 (`directLightTex`): Radial chromatic Beer-Lambert shadow march
- *     (`exp(-tau * vec3(0.55, 0.90, 1.48))`) from central star or OB Quartet,
- *     producing crepuscular light shafts and warm golden rust edges.
+ *     across planetary nebulae, OB quartet nurseries, localized sector H-II
+ *     clouds (`5`), and thin galactic spiral disks (`6`).
  *   - Pass 4 (`illumTex`): 12-direction icosahedral multi-scale occlusion +
  *     bounced secondary dust/plasma illumination.
  */
@@ -33,7 +33,6 @@ import {
 import { LIGHT_DIM } from './volumetricNebulaTypes';
 import type { NebulaBakeUniforms } from './volumetricNebulaBake';
 
-// Normalized 12 vertices of a regular icosahedron for isotropic occlusion/bounce
 const PHI = 1.618033988749895;
 const INV_ICO = 1 / Math.hypot(1, PHI);
 const ICO_DIRS: readonly (readonly [number, number, number])[] = [
@@ -51,7 +50,6 @@ const ICO_DIRS: readonly (readonly [number, number, number])[] = [
   [-PHI, 0, 1],
 ].map(([x, y, z]) => [x * INV_ICO, y * INV_ICO, z * INV_ICO] as const);
 
-/** OB Quartet positions for `nursery` (Cosmic Cliffs) in normalized `[-1, 1]^3`. */
 export const NURSERY_OB_STARS: readonly (readonly [number, number, number, number])[] = [
   [-0.36, 0.46, 0.14, 1.05],
   [0.26, 0.52, -0.18, 0.95],
@@ -59,10 +57,6 @@ export const NURSERY_OB_STARS: readonly (readonly [number, number, number, numbe
   [0.44, 0.34, 0.24, 0.82],
 ];
 
-/**
- * Pass 3: Radial chromatic Beer-Lambert direct starlight & shadow rays.
- * Reads `matterTex`, writes `directLightTex` (96×80×80).
- */
 export function createDirectShadowKernel(
   matterTex: Storage3DTexture,
   directLightTex: Storage3DTexture,
@@ -111,38 +105,61 @@ export function createDirectShadowKernel(
       const starVis = float(0.0).toVar();
 
       If(u.uMorphology.equal(int(2)), () => {
-        // OB star quartet illuminating Cosmic Cliffs / Sector H-II from above
         for (let s = 0; s < NURSERY_OB_STARS.length; s++) {
           const [sx, sy, sz, si] = NURSERY_OB_STARS[s];
           const res = traceStar(p, vec3(sx, sy, sz), float(si * 0.56), 16).toConst();
           directRgb.addAssign(res.rgb);
           starVis.addAssign(res.a.mul(0.45));
         }
-      }).Else(() => {
-        // Intense central star illuminating planetary nebula / SNR cavity
-        const res = traceStar(p, vec3(0.0, 0.0, 0.0), float(1.15), 26).toConst();
-        directRgb.assign(res.rgb);
-        starVis.assign(res.a);
+      })
+        .ElseIf(u.uMorphology.equal(int(5)), () => {
+          // Sector H-II: soft localized illumination from seeded cloud cores
+          const lit = float(0.0).toVar();
+          const addCore = (b: NebulaBakeUniforms['uBlob0']) => {
+            If(b.w.greaterThan(0.02), () => {
+              const r = traceStar(p, b.xyz.add(vec3(0.0, 0.08, 0.0)), float(0.52).mul(b.w), 12).toConst();
+              directRgb.addAssign(r.rgb);
+              starVis.addAssign(r.a.mul(0.42));
+              lit.assign(1.0);
+            });
+          };
+          addCore(u.uBlob0);
+          addCore(u.uBlob1);
+          addCore(u.uBlob2);
+          addCore(u.uBlob3);
+          If(lit.lessThan(0.5), () => {
+            const rA = traceStar(p, vec3(-0.42, 0.14, -0.26), float(0.55), 10).toConst();
+            const rB = traceStar(p, vec3(0.38, 0.08, 0.28), float(0.50), 10).toConst();
+            directRgb.assign(rA.rgb.add(rB.rgb));
+            starVis.assign(rA.a.add(rB.a).mul(0.5));
+          });
+        })
+        .ElseIf(u.uMorphology.equal(int(6)), () => {
+          // Galaxy Disk: strong warm central nucleus lighting so dust lanes silhouette clearly
+          const coreRes = traceStar(p, vec3(0.0, 0.02, 0.0), float(1.15), 20).toConst();
+          const selfAmbient = vec3(0.36, 0.38, 0.48).toConst();
+          directRgb.assign(coreRes.rgb.add(selfAmbient));
+          starVis.assign(clamp(coreRes.a.add(0.35), 0.0, 1.0));
+        })
+        .Else(() => {
+          const res = traceStar(p, vec3(0.0, 0.0, 0.0), float(1.15), 26).toConst();
+          directRgb.assign(res.rgb);
+          starVis.assign(res.a);
 
-        // Subtle secondary axial hot ionization glow for bipolar cavities
-        If(u.uMorphology.equal(int(0)), () => {
-          const ax = normalize(vec3(0.76, 0.56, 0.32)).toConst();
-          const poleA = traceStar(p, ax.mul(0.36), float(0.16), 10).toConst();
-          const poleB = traceStar(p, ax.mul(-0.36), float(0.16), 10).toConst();
-          directRgb.addAssign(poleA.rgb.add(poleB.rgb));
-          starVis.addAssign(poleA.a.add(poleB.a).mul(0.18));
+          If(u.uMorphology.equal(int(0)), () => {
+            const ax = normalize(vec3(0.76, 0.56, 0.32)).toConst();
+            const poleA = traceStar(p, ax.mul(0.36), float(0.16), 10).toConst();
+            const poleB = traceStar(p, ax.mul(-0.36), float(0.16), 10).toConst();
+            directRgb.addAssign(poleA.rgb.add(poleB.rgb));
+            starVis.addAssign(poleA.a.add(poleB.a).mul(0.18));
+          });
         });
-      });
 
       textureStore(directLightTex, coords, vec4(directRgb, clamp(starVis, 0.0, 1.5)));
     });
   })().compute(voxelCount).setName('VolumetricNebula / DirectShadowBake');
 }
 
-/**
- * Pass 4: 12-direction icosahedral occlusion + bounced diffuse dust/plasma scatter.
- * Reads `matterTex` + `directLightTex`, writes `illumTex` (96×80×80).
- */
 export function createTransportBakeKernel(
   matterTex: Storage3DTexture,
   directLightTex: Storage3DTexture,
@@ -190,9 +207,7 @@ export function createTransportBakeKernel(
       }
 
       const norm = float(1 / ICO_DIRS.length);
-      const openness = clamp(openSum.mul(norm), 0.0, 1.0).toConst();
-      const avgBounce = bouncedRgb.mul(norm).toConst();
-      textureStore(illumTex, coords, vec4(avgBounce, openness));
+      textureStore(illumTex, coords, vec4(bouncedRgb.mul(norm), clamp(openSum.mul(norm), 0.0, 1.0)));
     });
   })().compute(voxelCount).setName('VolumetricNebula / TransportBake');
 }

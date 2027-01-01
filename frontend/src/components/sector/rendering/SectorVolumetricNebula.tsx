@@ -54,9 +54,10 @@ export const SectorVolumetricNebula: React.FC<SectorVolumetricNebulaProps> = ({
     [gl]
   );
   const wantNebula = showNebulae && gfx.volumetricSplats !== 'off' && gasOpacity > 0.005;
+  const isDense = Boolean(gridData.hasNebula);
   const quality = useMemo(
-    () => mapGraphicsDetailToNebulaQuality(gfx.terrainDetail),
-    [gfx.terrainDetail]
+    () => (isDense ? mapGraphicsDetailToNebulaQuality(gfx.terrainDetail) : 'balanced'),
+    [isDense, gfx.terrainDetail]
   );
   const splatCount = useMemo(
     () => resolveNebulaSplatBudget('sector', gfx.splatCountTarget, isWebGpu),
@@ -109,20 +110,20 @@ export const SectorVolumetricNebula: React.FC<SectorVolumetricNebulaProps> = ({
     if (!wantNebula || !isWebGpu || !ctrl) return;
     const isDense = Boolean(gridData.hasNebula);
     ctrl.setParams({
-      morphology: 'nursery',
+      morphology: 'sector-hii',
       seed: gridData.config.seed,
-      innerColorHex: innerHex,
-      outerColorHex: outerHex,
-      accentColorHex: accentHex,
-      dustColorHex: '#7c3214',
-      radiusX: sceneData.worldRadius * 1.28,
-      radiusY: sceneData.worldRadius * 0.54,
-      radiusZ: sceneData.worldRadius * 1.28,
+      innerColorHex: isDense ? innerHex : '#3b82f6',
+      outerColorHex: isDense ? outerHex : '#1e3a5f',
+      accentColorHex: isDense ? accentHex : '#60a5fa',
+      dustColorHex: isDense ? '#4a1c14' : '#1b1d2e',
+      radiusX: sceneData.worldRadius * 1.08,
+      radiusY: sceneData.worldRadius * 0.46,
+      radiusZ: sceneData.worldRadius * 1.08,
       stage: 'fine',
       quality,
-      emissionScale: (gasOpacity / 0.28) * (isDense ? 0.88 : 0.36),
-      dustScale: dustOpacity > 0.005 ? (dustOpacity / 0.26) * (isDense ? 0.92 : 0.26) : 0.05,
-      exposure: isDense ? 0.92 : 0.62,
+      emissionScale: (gasOpacity / 0.28) * (isDense ? 0.92 : 0.22),
+      dustScale: dustOpacity > 0.005 ? (dustOpacity / 0.26) * (isDense ? 0.95 : 0.18) : 0.04,
+      exposure: isDense ? 0.96 : 0.68,
       embedStars: false,
       toneMapInline: true,
       nearFadeStart: 12,
@@ -200,8 +201,8 @@ export const SectorVolumetricNebula: React.FC<SectorVolumetricNebulaProps> = ({
     const isDense = Boolean(gridData.hasNebula);
     if (isWebGpu && volRef.current) {
       volRef.current.syncFrame(timeRef.current, dt, state.camera, {
-        emissionScale: (gasOpacity / 0.28) * (isDense ? 0.88 : 0.36),
-        dustScale: dustOpacity > 0.005 ? (dustOpacity / 0.26) * (isDense ? 0.92 : 0.26) : 0.05,
+        emissionScale: (gasOpacity / 0.28) * (isDense ? 0.92 : 0.22),
+        dustScale: dustOpacity > 0.005 ? (dustOpacity / 0.26) * (isDense ? 0.95 : 0.18) : 0.04,
         quality,
       });
     } else if (!isWebGpu && gslRef.current) {

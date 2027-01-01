@@ -96,6 +96,9 @@ export class VolumetricNebulaController {
   private lastBakeMs = 0;
   private quality: VolumetricNebulaQuality = 'quality';
   private depthTest = true;
+  private isDragging = false;
+  private pendingBakeTimer: number | null = null;
+  private lastBakeStartMs = 0;
 
   private readonly prevCamPos = new THREE.Vector3(1e9, 1e9, 1e9);
   private readonly prevCamQuat = new THREE.Quaternion(0, 0, 0, 1);
@@ -151,6 +154,15 @@ export class VolumetricNebulaController {
     return this.ready && !this.disposed;
   }
 
+  public setDragging(dragging: boolean): void {
+    this.isDragging = dragging;
+    if (!dragging && this.pendingBakeTimer !== null) {
+      window.clearTimeout(this.pendingBakeTimer);
+      this.pendingBakeTimer = null;
+      this.scheduleBake();
+    }
+  }
+
   public setParams(params: VolumetricNebulaParams): void {
     if (this.disposed) return;
 
@@ -158,6 +170,20 @@ export class VolumetricNebulaController {
     const seedNorm = (Math.abs(params.seed) % 9973) / 17.0;
     const dustBake = Number((params.dustScale ?? 1.2).toFixed(2));
     const blobs = normalizeBlobAnchors(params.blobAnchors);
+    const sl = params.sliders;
+    const ls = params.layerSeeds;
+    const gd = params.galaxyDisk;
+
+    const geo0: [number, number, number, number] = [sl?.wind ?? 0.42, sl?.outflow ?? 0.68, sl?.flare ?? 0.50, sl?.companion ?? 0.34];
+    const geo1: [number, number, number, number] = [sl?.spacing ?? 0.51, sl?.turbulence ?? 0.52, sl?.evolution ?? 0.57, sl?.thickness ?? 0.42];
+    const sVec: [number, number, number, number] = [
+      ((ls?.form ?? params.seed) % 9973) / 17.0,
+      ((ls?.pulses ?? params.seed + 11) % 9973) / 17.0,
+      ((ls?.threads ?? params.seed + 23) % 9973) / 17.0,
+      ((ls?.dust ?? params.seed + 37) % 9973) / 17.0,
+    ];
+    const gal0: [number, number, number, number] = [gd?.morphologyId ?? 0, gd?.armCount ?? 4, gd?.armWinding ?? 1.5, gd?.armWidth ?? 1.0];
+    const gal1: [number, number, number, number] = [gd?.armStrength ?? 1.0, gd?.coreRadiusFraction ?? 0.16, gd?.overallDensityScale ?? 1.0, seedNorm];
 
     // Update bounding box scale & render flags immediately
     this.mesh.scale.set(
@@ -173,7 +199,7 @@ export class VolumetricNebulaController {
       this.material.needsUpdate = true;
     }
 
-    // Update real-time raymarch uniforms
+    // Update instant zero-rebake raymarch uniforms
     this.quality = params.quality ?? 'quality';
     this.rayUniforms.uStageMode.value = STAGE_ID_MAP[params.stage ?? 'fine'];
     this.rayUniforms.uMorphology.value = morphId;
@@ -185,31 +211,50 @@ export class VolumetricNebulaController {
     this.rayUniforms.uEmissionScale.value = params.emissionScale ?? 1.05;
     this.rayUniforms.uDustScale.value = params.dustScale ?? 1.2;
     this.rayUniforms.uExposure.value = params.exposure ?? 1.05;
+    this.rayUniforms.uExcitation.value = params.excitation ?? sl?.excitation ?? 0.63;
+    this.rayUniforms.uFilaments.value = params.filaments ?? sl?.filaments ?? 0.73;
     this.rayUniforms.uEmbedStars.value = params.embedStars === false ? 0.0 : 1.0;
     this.rayUniforms.uToneMapInline.value = params.toneMapInline ? 1.0 : 0.0;
     this.rayUniforms.uNearFadeStart.value = params.nearFadeStart ?? 0.0;
     this.rayUniforms.uNearFadeEnd.value = params.nearFadeEnd ?? 0.0;
 
-    // Only re-bake the 3D GPU textures when morphology, seed, dust bake scale, or anchors change
-    const bakeKey = `${morphId}|${seedNorm.toFixed(3)}|${dustBake.toFixed(1)}|${blobs
-      .map((b) => b.map((v) => v.toFixed(2)).join(','))
-      .join(';')}`;
+    // Only re-bake the 3D GPU volumes when geometry, seeds, anchors, or galaxy params change
+    const bakeKey = `${morphId}|${seedNorm.toFixed(3)}|${dustBake.toFixed(1)}|${geo0.map((v) => v.toFixed(2)).join(',')}|${geo1.map((v) => v.toFixed(2)).join(',')}|${sVec.map((v) => v.toFixed(2)).join(',')}|${blobs.map((b) => b.map((v) => v.toFixed(2)).join(',')).join(';')}|${gal0.map((v) => v.toFixed(2)).join(',')}|${gal1.map((v) => v.toFixed(2)).join(',')}`;
 
     if (bakeKey !== this.lastBakeKey) {
       this.lastBakeKey = bakeKey;
       this.bakeUniforms.uMorphology.value = morphId;
       this.bakeUniforms.uSeed.value = seedNorm;
       this.bakeUniforms.uDustScale.value = Math.max(0.25, Math.min(2.6, params.dustScale ?? 1.2));
+      this.bakeUniforms.uGeo0.value.set(...geo0);
+      this.bakeUniforms.uGeo1.value.set(...geo1);
+      this.bakeUniforms.uSeedVec.value.set(...sVec);
       this.bakeUniforms.uBlob0.value.set(...blobs[0]);
       this.bakeUniforms.uBlob1.value.set(...blobs[1]);
       this.bakeUniforms.uBlob2.value.set(...blobs[2]);
       this.bakeUniforms.uBlob3.value.set(...blobs[3]);
+      this.bakeUniforms.uGalaxy0.value.set(...gal0);
+      this.bakeUniforms.uGalaxy1.value.set(...gal1);
+
+      if (this.isDragging) {
+        const elapsed = performance.now() - this.lastBakeStartMs;
+        if (elapsed < 65) {
+          if (this.pendingBakeTimer === null) {
+            this.pendingBakeTimer = window.setTimeout(() => {
+              this.pendingBakeTimer = null;
+              this.scheduleBake();
+            }, Math.max(10, 65 - elapsed));
+          }
+          return;
+        }
+      }
       this.scheduleBake();
     }
   }
 
   private scheduleBake(): void {
     const gen = ++this.bakeGeneration;
+    this.lastBakeStartMs = performance.now();
     this.baking = true;
     this.emitStatus('baking', this.currentSteps, false);
 
@@ -324,6 +369,10 @@ export class VolumetricNebulaController {
     if (this.disposed) return;
     this.disposed = true;
     this.bakeGeneration++;
+    if (this.pendingBakeTimer !== null) {
+      window.clearTimeout(this.pendingBakeTimer);
+      this.pendingBakeTimer = null;
+    }
     this.parentGroup.remove(this.mesh);
     this.geometry.dispose();
     this.material.dispose();

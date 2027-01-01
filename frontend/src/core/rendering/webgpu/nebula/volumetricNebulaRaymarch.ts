@@ -65,6 +65,8 @@ export function createNebulaRaymarchUniforms() {
     uEmissionScale: uniform(1.05),
     uDustScale: uniform(1.2),
     uExposure: uniform(1.05),
+    uExcitation: uniform(0.63),
+    uFilaments: uniform(0.73),
     uEmbedStars: uniform(1.0),
     uToneMapInline: uniform(0.0),
     uNearFadeStart: uniform(0.0),
@@ -261,7 +263,8 @@ export function createVolumetricNebulaRaymarchMaterial(
         const dFine = float(dBase).toVar();
 
         If(u.uStageMode.equal(int(2)), () => {
-          // Radial outflow-stretched + advected 64³ turbulence
+          // Radial outflow-stretched + advected 64³ turbulence scaled by uFilaments (instant!)
+          const filBoost = float(0.35).add(u.uFilaments.mul(1.15)).toConst();
           const rUnit = normalize(pos.add(vec3(0.0001))).toConst();
           const advPos = pos.sub(rUnit.mul(0.18)).mul(2.45).add(drift).toConst();
           const nFine = texture3DLevel(noiseTex, advPos, 0).toConst();
@@ -271,49 +274,56 @@ export function createVolumetricNebulaRaymarchMaterial(
           const ridgeF = nFine.g.mul(0.52).add(nMicro.g.mul(0.48)).toConst();
           const fbmF = nFine.r.mul(0.58).add(nMicro.r.mul(0.42)).toConst();
           const pitsF = nMicro.b.toConst();
-          const veinCrack = pow(clamp(nVein.g, 0.0, 1.0), float(3.2)).toConst();
+          const veinCrack = pow(clamp(nVein.g, 0.0, 1.0), float(3.2)).mul(filBoost).toConst();
 
           rhoFine.assign(max(0.0, rhoBase.mul(float(0.42).add(ridgeF.mul(1.42))).sub(pitsF.mul(0.22).mul(rhoBase))));
           xiFine.assign(
             xiBase
-              .mul(float(0.32).add(fbmF.mul(0.95)).add(pow(ridgeF, float(2.5)).mul(0.85)))
+              .mul(float(0.32).add(fbmF.mul(0.92)).add(pow(ridgeF, float(2.5)).mul(0.88).mul(filBoost)))
               .add(veinCrack.mul(xiBase).mul(1.15))
           );
           dFine.assign(
             dBase
-              .add(ridgeF.sub(0.5).mul(0.058).mul(u.uFineDetail))
+              .add(ridgeF.sub(0.5).mul(0.056).mul(u.uFineDetail).mul(filBoost))
               .add(fbmF.sub(0.5).mul(0.022))
-              .add(veinCrack.sub(0.2).mul(0.032))
+              .add(veinCrack.sub(0.18).mul(0.030))
           );
         });
 
         const direct = texture3DLevel(directLightTex, uvw, 0).toConst();
         const illum = texture3DLevel(illumTex, uvw, 0).toConst();
 
-        // Analytical thin-sheet ionization ribbon integral across [prevD, dFine]
+        // Analytical thin-sheet ionization ribbon (tapered near waist; skipped on galaxy disk)
         const ribbon = float(0.0).toVar();
-        If(hasPrevD.equal(int(1)).and(min(abs(prevD), abs(dFine)).lessThan(0.16)), () => {
+        const allowRibbon = u.uMorphology.notEqual(int(6)).and(hasPrevD.equal(int(1))).and(min(abs(prevD), abs(dFine)).lessThan(0.16)).toConst();
+        If(allowRibbon, () => {
           const sheetW = select(u.uStageMode.equal(int(2)), float(0.0085), float(0.022));
-          ribbon.assign(evalRibbonIntegral(prevD, dFine, sheetW).mul(clamp(direct.w.mul(1.35).add(0.08), 0.0, 1.4)));
+          const waistTaper = select(
+            u.uMorphology.equal(int(0)),
+            smoothstep(0.12, 0.28, abs(pos.x).add(abs(pos.y).mul(0.75))),
+            float(1.0)
+          ).toConst();
+          ribbon.assign(evalRibbonIntegral(prevD, dFine, sheetW).mul(clamp(direct.w.mul(1.35).add(0.08), 0.0, 1.4)).mul(waistTaper));
         });
 
         // Dust scattering (deep dark rust/espresso in shadow, warm gold on sunlit rims)
         const litFrac = smoothstep(0.08, 0.68, direct.w).toConst();
         const dustAlbedo = mix(
-          u.uDustColor.mul(0.032),
-          mix(u.uDustColor, u.uAccentColor, 0.64),
+          u.uDustColor.mul(0.028),
+          mix(u.uDustColor, u.uAccentColor, 0.62),
           litFrac
         ).toConst();
-        const dustLight = direct.rgb.mul(float(1.65).add(hgPhase.mul(0.9)))
+        const dustLight = direct.rgb.mul(float(1.62).add(hgPhase.mul(0.85)))
           .add(illum.rgb.mul(0.28))
           .add(u.uInnerColor.mul(illum.a.mul(0.008)))
           .toConst();
 
-        // Ionized plasma + razor-sharp thin-sheet rim emission
-        const plasmaCol = mix(u.uOuterColor, u.uInnerColor, smoothstep(0.16, 0.72, temp)).toConst();
+        // Excitation dynamically shifts balance between ionized plasma & blazing rims (instant!)
+        const exciteMul = float(0.45).add(u.uExcitation.mul(1.15)).toConst();
+        const plasmaCol = mix(u.uOuterColor, u.uInnerColor, smoothstep(0.14, 0.68, temp)).toConst();
         const rimCol = mix(u.uAccentColor, vec3(1.0, 0.90, 0.72), smoothstep(0.38, 0.92, direct.w)).toConst();
-        const emit = plasmaCol.mul(xiFine).mul(vec3(0.06).add(direct.rgb.mul(0.92)).add(illum.a.mul(0.10))).mul(u.uEmissionScale)
-          .add(rimCol.mul(ribbon).mul(vec3(0.22).add(direct.rgb.mul(1.45))).mul(u.uEmissionScale).mul(0.95))
+        const emit = plasmaCol.mul(xiFine).mul(vec3(0.08).add(direct.rgb.mul(0.95)).add(illum.a.mul(0.12))).mul(u.uEmissionScale).mul(exciteMul)
+          .add(rimCol.mul(ribbon).mul(vec3(0.24).add(direct.rgb.mul(1.48))).mul(u.uEmissionScale).mul(exciteMul))
           .toConst();
 
         const sigmaExt = extChromatic.mul(rhoFine.mul(u.uDustScale)).add(vec3(0.04).mul(xiFine)).toConst();
@@ -338,11 +348,11 @@ export function createVolumetricNebulaRaymarchMaterial(
           for (let s = 0; s < NURSERY_OB_STARS.length; s++) {
             const [sx, sy, sz, si] = NURSERY_OB_STARS[s];
             const starColor = s === 0 ? vec3(0.76, 0.90, 1.0) : s === 1 ? vec3(1.0, 0.94, 0.86) : vec3(0.82, 0.92, 1.0);
-            accumRgb.addAssign(evalJwstStar(ro, rd, vec3(sx, sy, sz), starColor, si * 0.42, 0.92).mul(mix(trans, vec3(1.0), 0.35)));
+            accumRgb.addAssign(evalJwstStar(ro, rd, vec3(sx, sy, sz), starColor, si * 0.44, 0.46).mul(mix(trans, vec3(1.0), 0.35)));
           }
           // Two warm embedded protostars peeking through the dust cliff
-          accumRgb.addAssign(evalJwstStar(ro, rd, vec3(-0.22, -0.14, 0.10), vec3(1.0, 0.68, 0.34), 0.38, 0.72).mul(primaryTrans.mul(0.8).add(0.2)));
-          accumRgb.addAssign(evalJwstStar(ro, rd, vec3(0.32, -0.06, -0.14), vec3(1.0, 0.76, 0.46), 0.30, 0.68).mul(primaryTrans.mul(0.75).add(0.25)));
+          accumRgb.addAssign(evalJwstStar(ro, rd, vec3(-0.22, -0.14, 0.10), vec3(1.0, 0.68, 0.34), 0.40, 0.40).mul(primaryTrans.mul(0.8).add(0.2)));
+          accumRgb.addAssign(evalJwstStar(ro, rd, vec3(0.32, -0.06, -0.14), vec3(1.0, 0.76, 0.46), 0.32, 0.38).mul(primaryTrans.mul(0.75).add(0.25)));
         }).Else(() => {
           accumRgb.addAssign(evalJwstStar(ro, rd, vec3(0.0, 0.0, 0.0), vec3(0.58, 0.86, 1.0), 1.35, 0.42).mul(mix(primaryTrans, vec3(1.0), 0.55)));
         });

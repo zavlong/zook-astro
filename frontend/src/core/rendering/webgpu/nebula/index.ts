@@ -34,3 +34,32 @@ export {
   VolumetricNebulaBloom,
   type VolumetricNebulaBloomProps,
 } from './volumetricNebulaBloom';
+export {
+  DEFAULT_RECIPES_BY_MORPHOLOGY,
+  SLIDER_SPECS,
+  WEBB_PALETTES,
+  WEBB_PALETTE_MAP,
+  cloneRecipe,
+  decodeRecipeHash,
+  deleteSavedNebula,
+  encodeRecipeHash,
+  isRecipeModifiedFromPreset,
+  loadSavedNebulae,
+  resolvePaletteColors,
+  saveNebulaVersion,
+  shuffleLayerSeed,
+  shuffleMainSeed,
+  validateRecipe,
+  varyRecipe,
+  type NebulaCreationSliders,
+  type NebulaLayerKey,
+  type NebulaLayerLocks,
+  type NebulaLayerSeeds,
+  type NebulaRecipe,
+  type SavedNebulaVersion,
+  type SliderSpec,
+  type WebbPaletteId,
+  type WebbPaletteSpec,
+} from './volumetricNebulaRecipes';
+export { NebulaCreateDrawer, type NebulaCreateDrawerProps } from './NebulaCreateDrawer';
+export { NebulaLibraryModal, type NebulaLibraryModalProps } from './NebulaLibraryModal';

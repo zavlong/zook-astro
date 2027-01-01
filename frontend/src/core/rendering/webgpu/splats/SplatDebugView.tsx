@@ -52,7 +52,11 @@ export const SplatDebugView: React.FC = () => {
   const fps = useGpuFps(350);
   const splatTel = useSplatTelemetry();
 
-  const [viewMode, setViewMode] = useState<'globe-ab' | 'ground' | 'nebula'>('globe-ab');
+  const [viewMode, setViewMode] = useState<'globe-ab' | 'ground' | 'nebula'>(() => {
+    const sp = new URLSearchParams(window.location.search);
+    if (sp.get('create') === '1' || window.location.hash.includes('recipe=')) return 'nebula';
+    return 'globe-ab';
+  });
   const [groundCamMode, setGroundCamMode] = useState<'first-person' | 'overview'>('first-person');
   const [worldIdx, setWorldIdx] = useState(0);
   const [cloudCoverage, setCloudCoverage] = useState(PRESET_WORLDS[0].cloudCoverage);

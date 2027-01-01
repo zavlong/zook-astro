@@ -13,7 +13,9 @@ export type VolumetricNebulaMorphology =
   | 'ring'
   | 'nursery'
   | 'cats-eye'
-  | 'crab-snr';
+  | 'crab-snr'
+  | 'sector-hii'
+  | 'galaxy-disk';
 
 export type VolumetricNebulaStage = 'source' | 'relit' | 'fine';
 
@@ -27,6 +29,8 @@ export const MORPHOLOGY_ID_MAP: Readonly<Record<VolumetricNebulaMorphology, numb
   nursery: 2,
   'cats-eye': 3,
   'crab-snr': 4,
+  'sector-hii': 5,
+  'galaxy-disk': 6,
 };
 
 export const STAGE_ID_MAP: Readonly<Record<VolumetricNebulaStage, number>> = {
@@ -60,6 +64,16 @@ export function mapGraphicsDetailToNebulaQuality(detail: string): VolumetricNebu
 /** Normalized `(x, y, z, weight)` anchor in `[-0.85, 0.85]` volume space. */
 export type NebulaBlobAnchor = readonly [number, number, number, number];
 
+export interface GalaxyDiskParams {
+  morphologyId: number;
+  armCount: number;
+  armWinding: number;
+  armWidth: number;
+  armStrength: number;
+  coreRadiusFraction: number;
+  overallDensityScale: number;
+}
+
 export interface VolumetricNebulaParams {
   morphology: VolumetricNebulaMorphology;
   seed: number;
@@ -75,6 +89,8 @@ export interface VolumetricNebulaParams {
   emissionScale?: number;
   dustScale?: number;
   exposure?: number;
+  excitation?: number;
+  filaments?: number;
   embedStars?: boolean;
   toneMapInline?: boolean;
   nearFadeStart?: number;
@@ -82,6 +98,9 @@ export interface VolumetricNebulaParams {
   depthTest?: boolean;
   renderOrder?: number;
   blobAnchors?: readonly NebulaBlobAnchor[];
+  sliders?: Partial<import('./volumetricNebulaRecipes').NebulaCreationSliders>;
+  layerSeeds?: Partial<import('./volumetricNebulaRecipes').NebulaLayerSeeds>;
+  galaxyDisk?: GalaxyDiskParams;
 }
 
 export interface VolumetricNebulaStatus {

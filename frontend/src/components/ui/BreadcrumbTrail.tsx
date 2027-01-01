@@ -34,12 +34,15 @@ const STATUS_CLASS: Record<BreadcrumbStatus, string> = {
  */
 export function BreadcrumbTrail({ items, className, ...aria }: BreadcrumbTrailProps) {
   return (
-    <nav aria-label={aria['aria-label'] ?? 'Breadcrumb'} className={cx('min-w-0 h-full', className)}>
-      <ol className="flex items-center min-w-0 h-full">
+    <nav
+      aria-label={aria['aria-label'] ?? 'Breadcrumb'}
+      className={cx('min-w-0 h-full overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden', className)}
+    >
+      <ol className="flex items-center min-w-0 h-full flex-nowrap">
         {items.map((item, i) => {
           const current = item.status === 'current';
           return (
-            <li key={item.id} className="relative flex items-center min-w-0 h-full">
+            <li key={item.id} className="relative flex items-center shrink-0 h-full">
               {i > 0 && (
                 <ChevronRight
                   aria-hidden
@@ -53,8 +56,8 @@ export function BreadcrumbTrail({ items, className, ...aria }: BreadcrumbTrailPr
                 title={item.title}
                 aria-current={current ? 'step' : undefined}
                 className={cx(
-                  'relative px-2.5 rounded-sm border inline-flex items-center gap-2',
-                  item.meta ? 'h-9' : 'h-7',
+                  'relative px-1.5 xl:px-2.5 rounded-sm border inline-flex items-center gap-1 xl:gap-2 shrink-0',
+                  item.meta ? 'h-8 xl:h-9' : 'h-7',
                   'transition-[color,background-color,border-color,box-shadow] duration-200 cursor-pointer whitespace-nowrap',
                   'disabled:opacity-40 disabled:pointer-events-none',
                   STATUS_CLASS[item.status]
@@ -71,11 +74,11 @@ export function BreadcrumbTrail({ items, className, ...aria }: BreadcrumbTrailPr
                   </span>
                 )}
                 <span className="flex flex-col items-start leading-none min-w-0">
-                  <span className="truncate font-display text-[11.5px] font-semibold uppercase tracking-[0.09em]">
+                  <span className="font-display text-[10.5px] xl:text-[11.5px] font-semibold uppercase tracking-[0.06em] xl:tracking-[0.09em]">
                     {item.label}
                   </span>
                   {item.meta && (
-                    <span className={cx('zk-num mt-1 text-[9.5px]', current ? 'text-signal' : 'text-ink-3')}>
+                    <span className={cx('zk-num mt-1 text-[9.5px] hidden xl:block', current ? 'text-signal' : 'text-ink-3')}>
                       {item.meta}
                     </span>
                   )}

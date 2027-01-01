@@ -1,13 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_RECIPES_BY_MORPHOLOGY,
   MORPHOLOGY_ID_MAP,
+  SLIDER_SPECS,
   STAGE_ID_MAP,
   VOLUMETRIC_NEBULA_PRESETS,
+  WEBB_PALETTES,
   buildTileableNebulaNoiseData,
+  decodeRecipeHash,
+  encodeRecipeHash,
   hexToLinearRgb,
+  isRecipeModifiedFromPreset,
   mapGraphicsDetailToNebulaQuality,
   normalizeBlobAnchors,
   resolveStepBudget,
+  shuffleMainSeed,
+  validateRecipe,
+  varyRecipe,
 } from './index';
 
 describe('volumetricNebula engine config & noise', () => {
@@ -27,7 +36,6 @@ describe('volumetricNebula engine config & noise', () => {
       expect(maxV - minV).toBeGreaterThan(80);
     }
 
-    // Periodic continuity across x=0 and x=size-1
     let maxEdgeDiff = 0;
     for (let z = 0; z < 16; z++) {
       for (let y = 0; y < 16; y++) {
@@ -46,10 +54,6 @@ describe('volumetricNebula engine config & noise', () => {
     expect(resolveStepBudget('quality', true)).toBe(184);
     expect(resolveStepBudget('ultra', false)).toBe(128);
     expect(resolveStepBudget('ultra', true)).toBe(240);
-
-    for (const q of ['balanced', 'quality', 'ultra'] as const) {
-      expect(resolveStepBudget(q, true)).toBeGreaterThan(resolveStepBudget(q, false));
-    }
   });
 
   it('maps graphics detail tiers to nebula quality tiers', () => {
@@ -59,19 +63,28 @@ describe('volumetricNebula engine config & noise', () => {
     expect(mapGraphicsDetailToNebulaQuality('ultra')).toBe('ultra');
   });
 
-  it('exposes all 5 presets and valid morphology/stage ID mappings', () => {
+  it('exposes all 7 morphology IDs including sector-hii and galaxy-disk', () => {
     expect(VOLUMETRIC_NEBULA_PRESETS).toHaveLength(5);
-    expect(Object.keys(MORPHOLOGY_ID_MAP)).toEqual([
-      'bipolar',
-      'ring',
-      'nursery',
-      'cats-eye',
-      'crab-snr',
-    ]);
+    expect(MORPHOLOGY_ID_MAP).toEqual({
+      bipolar: 0,
+      ring: 1,
+      nursery: 2,
+      'cats-eye': 3,
+      'crab-snr': 4,
+      'sector-hii': 5,
+      'galaxy-disk': 6,
+    });
     expect(STAGE_ID_MAP).toEqual({ source: 0, relit: 1, fine: 2 });
+  });
 
-    for (const preset of VOLUMETRIC_NEBULA_PRESETS) {
-      for (const hex of [preset.innerColorHex, preset.outerColorHex, preset.accentColorHex, preset.dustColorHex]) {
+  it('exposes 8 valid Webb HDR palettes and 11 slider specs', () => {
+    expect(WEBB_PALETTES).toHaveLength(8);
+    expect(SLIDER_SPECS).toHaveLength(11);
+    const instant = SLIDER_SPECS.filter((s) => !s.rebake).map((s) => s.key);
+    expect(instant).toEqual(['dust', 'excitation', 'filaments']);
+
+    for (const pal of WEBB_PALETTES) {
+      for (const hex of [pal.innerColorHex, pal.outerColorHex, pal.accentColorHex, pal.dustColorHex]) {
         const rgb = hexToLinearRgb(hex);
         for (const c of rgb) {
           expect(Number.isFinite(c)).toBe(true);
@@ -80,6 +93,39 @@ describe('volumetricNebula engine config & noise', () => {
         }
       }
     }
+  });
+
+  it('validates recipes, respects layer locks, and roundtrips URL hashes', () => {
+    const base = DEFAULT_RECIPES_BY_MORPHOLOGY.bipolar;
+    expect(isRecipeModifiedFromPreset(base)).toBe(false);
+
+    const locked = { form: true, pulses: false, threads: true, dust: false };
+    const shuffled = shuffleMainSeed(base, locked);
+    expect(shuffled.layerSeeds.form).toBe(base.layerSeeds.form);
+    expect(shuffled.layerSeeds.threads).toBe(base.layerSeeds.threads);
+    expect(shuffled.sliders).toEqual(base.sliders);
+
+    const varied = varyRecipe(base, locked);
+    expect(varied.layerSeeds.form).toBe(base.layerSeeds.form);
+    expect(varied.layerSeeds.threads).toBe(base.layerSeeds.threads);
+    expect(isRecipeModifiedFromPreset(varied)).toBe(true);
+
+    const clamped = validateRecipe({
+      preset: 'ring',
+      seed: -5,
+      sliders: { dust: 99, flare: -2 },
+      palette: 'copper',
+      exposure: 5,
+    });
+    expect(clamped?.preset).toBe('ring');
+    expect(clamped?.sliders.dust).toBe(1);
+    expect(clamped?.sliders.flare).toBe(0);
+    expect(clamped?.exposure).toBe(2);
+    expect(validateRecipe(null)).toBeNull();
+    expect(decodeRecipeHash('#recipe=' + 'a'.repeat(20000))).toBeNull();
+
+    const roundtrip = decodeRecipeHash(encodeRecipeHash(varied));
+    expect(roundtrip).toEqual(varied);
   });
 
   it('clamps and pads blob anchors to exactly 4 entries', () => {
