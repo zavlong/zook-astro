@@ -689,6 +689,8 @@ export {
   ROAD_TYPE_UNDERWATER_TUBE,
   ROAD_TYPE_CANAL,
   ROAD_TYPE_TUNNEL,
+  ROAD_TYPE_POWER_LINE,
+  ROAD_TYPE_OXYGEN_PIPE,
   packRoadSegmentsStorage,
   buildInterCityCandidatePlan,
   selectInterCityEdgesFromSamples,

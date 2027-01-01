@@ -23,6 +23,7 @@
  *   44: Modular Steel-Truss / Arch Bridge Span (box-girder deck, parapet curbs, Warren trusses, under-deck arch, deep piers)
  *   45: Cable-Stayed Bridge Pylon Tower (twin H-frame concrete legs, portal beams, fanned stay cables, warning beacons)
  *   46: Reinforced-Concrete Tunnel Portal (flared wing-walls, ribbed vault barrel, dark recessed bore, vent box, clearance beacons)
+ *   47: High-Voltage Transmission Pylon (concrete footing, tapered lattice tower, dual cross-arms, insulators, amber crown beacon)
  *
  * Every landmark uses a deep `-0.82` retaining skirt so it seats solidly on slopes (bridge piers reach `-1.80`).
  */
@@ -630,7 +631,7 @@ export function buildLandmarkVariant(
       break;
     }
 
-    default: {
+    case 46: {
       // 46 — Reinforced-Concrete Tunnel Portal (headwall, flared wing-walls, ribbed vault barrel, dark recessed bore, vent box, beacons)
       // Heavy concrete headwall flanking the bore mouth
       pushBox(verts, inds, -0.33, 0.05, -0.78, 0.52, 0.11, 0.09, MAT_CONCRETE, MAT_CONCRETE);
@@ -656,6 +657,31 @@ export function buildLandmarkVariant(
       pushBox(verts, inds, 0, 0.05, 0.52, 0.64, 0.22, 0.075, MAT_METAL, MAT_METAL);
       pushBox(verts, inds, -0.22, -0.05, 0.44, 0.50, 0.028, 0.025, MAT_BEACON, MAT_BEACON);
       pushBox(verts, inds, 0.22, -0.05, 0.44, 0.50, 0.028, 0.025, MAT_BEACON, MAT_BEACON);
+      break;
+    }
+
+    default: {
+      // 47 — High-Voltage Transmission Pylon: concrete footing, tapered lattice tower, dual cross-arms, insulators & amber beacon
+      pushBox(verts, inds, 0, 0, -0.78, 0.06, 0.18, 0.18, MAT_CONCRETE, MAT_CONCRETE);
+      pushLatticeTower(verts, inds, 0, 0, 0.06, 0.96, 0.15, 0.048, simple ? 2 : 5, MAT_METAL, 0.016);
+      // Lower & upper transmission cross-arms spanning perpendicular to line (+X / -X)
+      pushBox(verts, inds, 0, 0, 0.62, 0.66, 0.44, 0.025, MAT_METAL, MAT_METAL);
+      pushBox(verts, inds, 0, 0, 0.80, 0.84, 0.34, 0.022, MAT_METAL, MAT_METAL);
+      if (!simple) {
+        pushStrut(verts, inds, [-0.11, 0.50, 0], [-0.36, 0.62, 0], 0.012, MAT_METAL);
+        pushStrut(verts, inds, [0.11, 0.50, 0], [0.36, 0.62, 0], 0.012, MAT_METAL);
+        pushStrut(verts, inds, [-0.08, 0.72, 0], [-0.28, 0.80, 0], 0.011, MAT_METAL);
+        pushStrut(verts, inds, [0.08, 0.72, 0], [0.28, 0.80, 0], 0.011, MAT_METAL);
+        // Hanging ceramic/amber insulators
+        for (const ix of [-0.40, 0.40]) {
+          pushBox(verts, inds, ix, 0, 0.54, 0.62, 0.020, 0.020, MAT_BEACON, MAT_BEACON);
+        }
+        for (const ix of [-0.31, 0.31]) {
+          pushBox(verts, inds, ix, 0, 0.73, 0.80, 0.018, 0.018, MAT_BEACON, MAT_BEACON);
+        }
+      }
+      // Crown amber aviation warning beacon
+      pushBox(verts, inds, 0, 0, 0.96, 1.00, 0.032, 0.032, MAT_BEACON, MAT_BEACON);
       break;
     }
   }

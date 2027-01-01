@@ -25,7 +25,9 @@ import {
   Route,
   Trash2,
   Undo2,
+  Wind,
   X,
+  Zap,
 } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
 import { DISTRICTS } from '../sim/catalog';
@@ -36,6 +38,7 @@ import {
   computeTileAreaDistrictRollup,
   isAreaMeasuredPinKind,
 } from '../sim/simCityEngine';
+import type { TileGrowthProfile, TileSpatialConnectivity } from '../sim/simCitySpatial';
 import { SURFACE_PIN_CATALOG } from '../sim/surfacePins';
 import { formatSimDateWithDay } from '../sim/tickEngine';
 import { computeTileOverview } from '../sim/tileOverview';
@@ -217,10 +220,13 @@ export interface SimCitySidebarProps {
   body: WorldBody;
   cell: VoronoiCell;
   pregenPins?: readonly SurfacePin[];
+  growthProfile?: TileGrowthProfile;
+  connectivity?: TileSpatialConnectivity;
   canEdit: boolean;
   onFocusDir: (dir: [number, number, number], distM: number) => void;
   onBulldozePin: (pinId: string) => void;
   onBulldozeRoad: (roadId: string) => void;
+  onBulldozeUtility: (utilityId: string) => void;
 }
 
 export function SimCitySidebar({
@@ -228,13 +234,17 @@ export function SimCitySidebar({
   body,
   cell,
   pregenPins,
+  growthProfile,
+  connectivity,
   canEdit,
   onFocusDir,
   onBulldozePin,
   onBulldozeRoad,
+  onBulldozeUtility,
 }: SimCitySidebarProps) {
   const pins = cell.surfacePins ?? [];
   const roads = cell.surfaceRoads ?? [];
+  const utilities = cell.surfaceUtilities ?? [];
   const hubs = pins.filter((p) => !isAreaMeasuredPinKind(p.kind));
   const pregenHubs = (pregenPins ?? []).filter((p) => !isAreaMeasuredPinKind(p.kind));
   const owner = cell.ownerFactionId
@@ -242,7 +252,7 @@ export function SimCitySidebar({
     : null;
   const overview = computeTileOverview(cell, body, owner, state);
   const habitHex = habitabilityToHex(overview.habitabilityPct / 100);
-  const rollup = computeTileAreaDistrictRollup(cell, body);
+  const rollup = computeTileAreaDistrictRollup(cell, body, pregenPins);
   const districtEntries = Object.values(rollup.byDistrict).filter(
     (e): e is NonNullable<typeof e> =>
       Boolean(e && (e.areaKm2 > 0 || e.constructingAreaKm2 > 0 || e.draftAreaKm2 > 0))
@@ -341,6 +351,44 @@ export function SimCitySidebar({
             </div>
           )}
         </div>
+
+        {/* Organic Growth Maturity & Spatial Grid Status */}
+        {growthProfile && (
+          <div className="rounded-xs border border-line bg-fill-1 px-2 py-1.5 flex flex-col gap-1 font-mono text-[8px]">
+            <div className="flex items-center justify-between gap-1">
+              <span className="uppercase text-ink-3">Growth Stage</span>
+              <span className="text-accent font-semibold truncate">{growthProfile.stageLabel}</span>
+            </div>
+            <div className="h-1.5 rounded-full bg-fill-2 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-amber-400 via-sky-400 to-emerald-400 transition-all"
+                style={{ width: `${Math.round(growthProfile.maturity * 100)}%` }}
+              />
+            </div>
+            {connectivity && connectivity.totalPins > 0 && (
+              <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[7.5px]">
+                <span className="px-1 py-0.5 rounded-xs border border-ok/40 bg-ok/10 text-ok">
+                  {connectivity.connectedCount}/{connectivity.totalPins} Linked
+                </span>
+                {connectivity.isolatedCount > 0 && (
+                  <span className="px-1 py-0.5 rounded-xs border border-warn/45 bg-warn/15 text-warn">
+                    {connectivity.isolatedCount} Unconnected
+                  </span>
+                )}
+                {connectivity.unpoweredCount > 0 && (
+                  <span className="px-1 py-0.5 rounded-xs border border-danger/45 bg-danger/15 text-danger">
+                    {connectivity.unpoweredCount} No Power
+                  </span>
+                )}
+                {connectivity.requiresOxygen && connectivity.noOxygenCount > 0 && (
+                  <span className="px-1 py-0.5 rounded-xs border border-cyan-400/45 bg-cyan-400/15 text-cyan-300">
+                    {connectivity.noOxygenCount} No O₂
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 1. Area-Measured Rural / Housing / Industrial Districts (km²) */}
@@ -487,9 +535,24 @@ export function SimCitySidebar({
                     <span className="size-2 rounded-full shrink-0" style={{ backgroundColor: spec.accentHex }} />
                     <span className="truncate">{spec.shortLabel}</span>
                     <span className={`text-[8px] uppercase ${statusClass}`}>{statusLabel}</span>
+                    {p.sitingBonusPct && p.sitingBonusPct > 0 && (
+                      <span className="text-[7px] px-1 rounded-xs border border-ok/40 bg-ok/10 text-ok shrink-0">
+                        +{p.sitingBonusPct}%
+                      </span>
+                    )}
                   </div>
-                  <div className="text-[8px] text-ink-3">
-                    {ll.latDeg.toFixed(1)}°, {ll.lonDeg.toFixed(1)}°
+                  <div className="text-[8px] text-ink-3 flex flex-wrap items-center gap-1">
+                    <span>
+                      {ll.latDeg.toFixed(1)}°, {ll.lonDeg.toFixed(1)}°
+                    </span>
+                    {connectivity?.byPinId[p.id]?.badges.map((b) => (
+                      <span
+                        key={b}
+                        className="text-[7px] px-1 rounded-xs border border-warn/45 bg-warn/15 text-warn"
+                      >
+                        {b}
+                      </span>
+                    ))}
                   </div>
                 </button>
                 {canEdit && (
@@ -554,6 +617,57 @@ export function SimCitySidebar({
           })}
         </div>
       )}
+      {/* 4. Utility Grid Lines (Power Lines & O₂ Pipelines) */}
+      {utilities.length > 0 && (
+        <div className="flex flex-col gap-1 pt-1 border-t border-line">
+          <div className="font-mono text-[8.5px] uppercase text-ink-3 tracking-wider px-1">
+            Utility Grid ({utilities.length})
+          </div>
+          {utilities.map((u) => {
+            const mid = u.points[Math.floor(u.points.length / 2)] ?? u.points[0];
+            const rem = Math.ceil(u.constructionDaysRemaining ?? 0);
+            const isO2 = u.kind === 'oxygen_pipe';
+            const statusLabel = u.isDraft ? 'Draft' : rem > 0 ? `${rem}d` : u.isAuto ? 'Auto' : 'Live';
+            const statusClass = u.isDraft ? 'text-signal' : rem > 0 ? 'text-warn' : 'text-ok';
+            return (
+              <div
+                key={u.id}
+                className="flex items-center justify-between gap-1.5 px-1.5 py-1 rounded-xs border border-line bg-fill-1 text-[9.5px] font-mono"
+              >
+                <button
+                  type="button"
+                  title="Focus camera on utility line"
+                  onClick={() => onFocusDir(mid, 2000)}
+                  className="min-w-0 text-left cursor-pointer hover:opacity-80"
+                >
+                  <div className="flex items-center gap-1 text-ink truncate">
+                    {isO2 ? (
+                      <Wind className="size-2.5 text-cyan-400 shrink-0" />
+                    ) : (
+                      <Zap className="size-2.5 text-amber-400 shrink-0" />
+                    )}
+                    <span className="truncate">{isO2 ? 'O₂ Pipeline' : 'Power Line'}</span>
+                    <span className={`text-[8px] uppercase ${statusClass}`}>{statusLabel}</span>
+                  </div>
+                  <div className="text-[8px] text-ink-3">
+                    {(u.lengthKm ?? 0).toFixed(1)} km · {u.points.length} pts
+                  </div>
+                </button>
+                {canEdit && (
+                  <button
+                    type="button"
+                    title={u.isDraft ? 'Remove draft utility line' : 'Bulldoze utility line (100% refund)'}
+                    onClick={() => onBulldozeUtility(u.id)}
+                    className="size-5 rounded-xs flex items-center justify-center text-ink-3 hover:text-danger hover:bg-danger/15 cursor-pointer shrink-0"
+                  >
+                    <Trash2 className="size-2.5" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -575,7 +689,8 @@ export function SimCityBlueprintBar({
   const totalCost = computeDraftBlueprintTotalCost(cell, resolvedRadiusM);
   const hasDraft =
     Boolean(cell.surfacePins?.some((p) => p.isDraft)) ||
-    Boolean(cell.surfaceRoads?.some((r) => r.isDraft));
+    Boolean(cell.surfaceRoads?.some((r) => r.isDraft)) ||
+    Boolean(cell.surfaceUtilities?.some((u) => u.isDraft));
   if (!hasDraft) return null;
   const afford = canAfford(player.resources, totalCost);
 

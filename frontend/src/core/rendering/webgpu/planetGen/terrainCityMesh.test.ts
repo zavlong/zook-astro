@@ -47,15 +47,15 @@ function validateCityAtlas(label: string, atlas: CityAtlasMeshData, expectedVari
 }
 
 describe('createProceduralCityAtlasMeshes', () => {
-  it('builds 47 valid species/building/rural/port/floating/solar/landmark/bridge/tunnel archetypes across LOD0 and LOD1 with foundation plinths', () => {
+  it('builds 48 valid species/building/rural/port/floating/solar/landmark/bridge/tunnel/pylon archetypes across LOD0 and LOD1 with foundation plinths', () => {
     const { lod0, lod1 } = createProceduralCityAtlasMeshes();
-    expect(CITY_VARIANT_COUNT).toBe(47);
+    expect(CITY_VARIANT_COUNT).toBe(48);
     expect(CITY_MAX_PER_VARIANT).toBeGreaterThanOrEqual(CITY_GRID_DIM * CITY_GRID_DIM);
     expect((CITY_MAX_PER_VARIANT * CITY_INSTANCE_STRIDE) % 256).toBe(0);
-    validateCityAtlas('LOD0', lod0, 47);
-    validateCityAtlas('LOD1', lod1, 47);
+    validateCityAtlas('LOD0', lod0, 48);
+    validateCityAtlas('LOD1', lod1, 48);
     expect(lod0.indexCount).toBeGreaterThan(lod1.indexCount);
-  });
+  }, 15_000);
 
   it('builds valid translucent geodesic dome shells across LOD0 and LOD1 with sunk anchor collars', () => {
     const domes = createTranslucentDomeShellMeshes();

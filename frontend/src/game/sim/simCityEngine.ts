@@ -21,6 +21,12 @@ import {
   scorePinSuitability,
   SURFACE_PIN_CATALOG,
 } from './surfacePins';
+import {
+  computeUtilityLineCost,
+  evaluateTileSpatialConnectivity,
+  validateRoadPath,
+  type PinConnectivityStatus,
+} from './simCitySpatial';
 import { formatGdpBillions, formatPopulation, getEarthCityAnchorPopM } from './tileOverview';
 import type {
   DistrictType,
@@ -38,6 +44,8 @@ import type {
   SurfaceRoadElevationMode,
   SurfaceRoadKind,
   SurfaceRoadStroke,
+  SurfaceUtilityKind,
+  SurfaceUtilityLine,
   TechId,
   TerrainFlattenPad,
   VoronoiCell,
@@ -320,7 +328,8 @@ export interface TileAreaDistrictRollup {
 
 export function computeTileAreaDistrictRollup(
   cell: VoronoiCell,
-  body: Pick<WorldBody, 'radiusEarth'>
+  body: WorldBody,
+  pregenPins: readonly SurfacePin[] = []
 ): TileAreaDistrictRollup {
   const byDistrict: Partial<Record<DistrictType, TileAreaDistrictEntry>> = {};
   const completedHubsByDistrict: Partial<Record<DistrictType, number>> = {};
@@ -339,6 +348,10 @@ export function computeTileAreaDistrictRollup(
   let draftCount = 0;
 
   const estR = Math.max(120_000, (body.radiusEarth || 1) * 637_100);
+  const conn =
+    (cell.surfacePins?.length ?? 0) > 0
+      ? evaluateTileSpatialConnectivity(cell, body, pregenPins, estR)
+      : null;
 
   for (const p of cell.surfacePins ?? []) {
     const isDraft = Boolean(p.isDraft);
@@ -348,12 +361,13 @@ export function computeTileAreaDistrictRollup(
 
     const areaKm2 = p.areaKm2 ?? computePinAreaKm2(p.radiusRad, estR);
     const mapped = p.districtType ?? mapPinKindToDistrict(p.kind);
+    const effMult = conn?.byPinId[p.id]?.totalEfficiencyMult ?? 1.0;
 
     if (p.kind === 'residential_brush') {
       if (isDraft) residentialDraftAreaKm2 += areaKm2;
       else if (isConstructing) residentialConstructingAreaKm2 += areaKm2;
       else {
-        residentialAreaKm2 += areaKm2;
+        residentialAreaKm2 += areaKm2 * effMult;
         totalDistrictAreaKm2 += areaKm2;
       }
       continue;
@@ -363,7 +377,7 @@ export function computeTileAreaDistrictRollup(
       if (isDraft) industrialDraftAreaKm2 += areaKm2;
       else if (isConstructing) industrialConstructingAreaKm2 += areaKm2;
       else {
-        industrialAreaKm2 += areaKm2;
+        industrialAreaKm2 += areaKm2 * effMult;
         totalDistrictAreaKm2 += areaKm2;
       }
       continue;
@@ -385,17 +399,19 @@ export function computeTileAreaDistrictRollup(
         entry.constructingAreaKm2 = Math.round((entry.constructingAreaKm2 + areaKm2) * 100) / 100;
       } else {
         entry.areaKm2 = Math.round((entry.areaKm2 + areaKm2) * 100) / 100;
-        entry.areaFactor = Math.round((entry.areaKm2 / REFERENCE_DISTRICT_AREA_KM2) * 100) / 100;
+        entry.areaFactor = Math.round((entry.areaFactor + (areaKm2 / REFERENCE_DISTRICT_AREA_KM2) * effMult) * 100) / 100;
         totalDistrictAreaKm2 += areaKm2;
       }
     } else if (!isDraft && !isConstructing) {
       completedHubCount++;
       if (POWER_PLANT_BUILDING_SPECS[p.kind]) {
-        completedStandaloneByKind[p.kind] = (completedStandaloneByKind[p.kind] ?? 0) + 1;
-        if (p.kind === 'fission_plant') completedFissionCount++;
-        else if (p.kind === 'fusion_plant') completedFusionCount++;
+        completedStandaloneByKind[p.kind] =
+          Math.round(((completedStandaloneByKind[p.kind] ?? 0) + effMult) * 100) / 100;
+        if (p.kind === 'fission_plant') completedFissionCount += effMult;
+        else if (p.kind === 'fusion_plant') completedFusionCount += effMult;
       } else if (mapped) {
-        completedHubsByDistrict[mapped] = (completedHubsByDistrict[mapped] ?? 0) + 1;
+        completedHubsByDistrict[mapped] =
+          Math.round(((completedHubsByDistrict[mapped] ?? 0) + effMult) * 100) / 100;
       }
     }
   }
@@ -403,6 +419,10 @@ export function computeTileAreaDistrictRollup(
   for (const r of cell.surfaceRoads ?? []) {
     if (r.isDraft) draftCount++;
     else if ((r.constructionDaysRemaining ?? 0) > 0) constructingCount++;
+  }
+  for (const u of cell.surfaceUtilities ?? []) {
+    if (u.isDraft) draftCount++;
+    else if ((u.constructionDaysRemaining ?? 0) > 0) constructingCount++;
   }
 
   return {
@@ -644,6 +664,8 @@ export function placeSimCityPinWithEscrow(
     densityCap: opts?.densityCap,
     archTheme: opts?.archTheme,
     specialization: opts?.specialization,
+    sitingBonusPct: ev.sitingBonusPct,
+    sitingBonusReason: ev.sitingBonusReason,
   };
 
   const nextFactions = isDraft
@@ -700,16 +722,24 @@ export function placeSimCityRoadWithEscrow(
   const faction = state.factions[fIdx];
   const cIdx = body.voronoiCells.findIndex((c) => c.id === cellId);
   if (cIdx < 0) return { state, ok: false, reason: 'Invalid tile' };
+  const cell = body.voronoiCells[cIdx];
 
   const elevationMode: SurfaceRoadElevationMode =
     opts.elevationMode ?? (opts.roadType === 'bridge' ? 'bridge' : 'ground');
+  const isDraft = Boolean(opts.isDraft);
+  if (!isDraft) {
+    const fieldCtx = createFieldContext(body, state.seed);
+    const v = validateRoadPath(points, opts.roadType, elevationMode, cell, body, fieldCtx, opts.curveMode);
+    if (!v.valid) {
+      return { state, ok: false, reason: v.reason };
+    }
+  }
   const { lengthKm, cost, days } = computeSurfaceRoadCost(
     points,
     opts.roadType,
     opts.resolvedRadiusM,
     elevationMode
   );
-  const isDraft = Boolean(opts.isDraft);
   if (!isDraft && !canAfford(faction.resources, cost)) {
     return { state, ok: false, reason: 'Insufficient resources' };
   }
@@ -761,6 +791,114 @@ export function placeSimCityRoadWithEscrow(
   };
 }
 
+export function placeSimCityUtilityWithEscrow(
+  state: GameState,
+  factionId: string,
+  bodyId: string,
+  cellId: string,
+  points: readonly [number, number, number][],
+  opts: {
+    kind: SurfaceUtilityKind;
+    resolvedRadiusM: number;
+    isDraft?: boolean;
+  }
+): PlaceEscrowResult {
+  if (points.length < 2) return { state, ok: false, reason: 'Need at least 2 points' };
+  const bIdx = state.bodies.findIndex((b) => b.id === bodyId);
+  const fIdx = state.factions.findIndex((f) => f.id === factionId);
+  if (bIdx < 0 || fIdx < 0) return { state, ok: false, reason: 'Invalid body/faction' };
+  const body = state.bodies[bIdx];
+  const faction = state.factions[fIdx];
+  const cIdx = body.voronoiCells.findIndex((c) => c.id === cellId);
+  if (cIdx < 0) return { state, ok: false, reason: 'Invalid tile' };
+
+  const { lengthKm, cost, days } = computeUtilityLineCost(points, opts.kind, opts.resolvedRadiusM);
+  const isDraft = Boolean(opts.isDraft);
+  if (!isDraft && !canAfford(faction.resources, cost)) {
+    return { state, ok: false, reason: 'Insufficient resources' };
+  }
+
+  const line: SurfaceUtilityLine = {
+    id: `util-${state.nextEntitySeq}`,
+    cellId,
+    factionId,
+    kind: opts.kind,
+    points: points.map((pt) => normalizeDir3(pt)),
+    lengthKm,
+    isDraft,
+    constructionDaysTotal: days,
+    constructionDaysRemaining: days,
+    paidCost: isDraft ? undefined : cost,
+  };
+
+  const nextFactions = isDraft
+    ? state.factions
+    : state.factions.map((f, i) => {
+        if (i !== fIdx) return f;
+        const resources = { ...f.resources };
+        spendResources(resources, cost);
+        return { ...f, resources };
+      });
+  const nextBodies = state.bodies.map((b, i) =>
+    i !== bIdx
+      ? b
+      : {
+          ...b,
+          voronoiCells: b.voronoiCells.map((c, j) =>
+            j !== cIdx ? c : { ...c, surfaceUtilities: [...(c.surfaceUtilities ?? []), line] }
+          ),
+        }
+  );
+
+  return {
+    state: {
+      ...state,
+      nextEntitySeq: state.nextEntitySeq + 1,
+      factions: nextFactions,
+      bodies: nextBodies,
+    },
+    ok: true,
+    paidCost: isDraft ? undefined : cost,
+  };
+}
+
+export function bulldozeSimCityUtility(
+  state: GameState,
+  factionId: string,
+  bodyId: string,
+  cellId: string,
+  utilityId: string
+): GameState {
+  const body = state.bodies.find((b) => b.id === bodyId);
+  const cell = body?.voronoiCells.find((c) => c.id === cellId);
+  const line = cell?.surfaceUtilities?.find((u) => u.id === utilityId);
+  if (!body || !cell || !line) return state;
+
+  const refund = !line.isDraft ? line.paidCost : undefined;
+  const nextFactions = refund
+    ? state.factions.map((f) => {
+        if (f.id !== factionId) return f;
+        const resources = { ...f.resources };
+        refundResources(resources, refund);
+        return { ...f, resources };
+      })
+    : state.factions;
+
+  const nextBodies = state.bodies.map((b) =>
+    b.id !== bodyId
+      ? b
+      : {
+          ...b,
+          voronoiCells: b.voronoiCells.map((c) =>
+            c.id !== cellId
+              ? c
+              : { ...c, surfaceUtilities: (c.surfaceUtilities ?? []).filter((u) => u.id !== utilityId) }
+          ),
+        }
+  );
+  return { ...state, factions: nextFactions, bodies: nextBodies };
+}
+
 export function computeDraftBlueprintTotalCost(
   cell: VoronoiCell,
   resolvedRadiusM: number
@@ -774,6 +912,10 @@ export function computeDraftBlueprintTotalCost(
   for (const r of cell.surfaceRoads ?? []) {
     if (!r.isDraft) continue;
     addCostInto(total, computeSurfaceRoadCost(r.points, r.roadType, resolvedRadiusM, r.elevationMode).cost);
+  }
+  for (const u of cell.surfaceUtilities ?? []) {
+    if (!u.isDraft) continue;
+    addCostInto(total, computeUtilityLineCost(u.points, u.kind, resolvedRadiusM).cost);
   }
   return total;
 }
@@ -840,7 +982,19 @@ export function commitSimCityBlueprints(
                 constructionDaysRemaining: info.days,
               };
             });
-            return { ...c, surfacePins: nextPins, surfaceRoads: nextRoads };
+            const nextUtils = (c.surfaceUtilities ?? []).map((u) => {
+              if (!u.isDraft) return u;
+              const info = computeUtilityLineCost(u.points, u.kind, resolvedRadiusM);
+              return {
+                ...u,
+                isDraft: false,
+                lengthKm: info.lengthKm,
+                paidCost: info.cost,
+                constructionDaysTotal: info.days,
+                constructionDaysRemaining: info.days,
+              };
+            });
+            return { ...c, surfacePins: nextPins, surfaceRoads: nextRoads, surfaceUtilities: nextUtils };
           }),
         }
   );
@@ -867,6 +1021,7 @@ export function clearSimCityBlueprints(state: GameState, bodyId: string, cellId:
                     ...c,
                     surfacePins: (c.surfacePins ?? []).filter((p) => !p.isDraft),
                     surfaceRoads: (c.surfaceRoads ?? []).filter((r) => !r.isDraft),
+                    surfaceUtilities: (c.surfaceUtilities ?? []).filter((u) => !u.isDraft),
                   }
             ),
           }
@@ -1071,6 +1226,15 @@ export function bulldozeSimCityAtDir(
     }
   }
 
+  // 2b. Or hit nearest utility grid corridor
+  for (const u of cell.surfaceUtilities ?? []) {
+    for (let i = 0; i < u.points.length; i++) {
+      if (angularDistRad(nDir, u.points[i]) <= eraseRadiusRad * 1.15) {
+        return bulldozeSimCityUtility(state, factionId, bodyId, cellId, u.id);
+      }
+    }
+  }
+
   // 3. Otherwise erase matching manual Terraform flatten pad with 100% refund
   const hitPad = (cell.terrainFlattens ?? []).find(
     (pad) => angularDistRad(nDir, pad.localDir) <= Math.max(eraseRadiusRad, pad.radiusRad * 0.95)
@@ -1136,7 +1300,8 @@ export function advanceDailySimCityConstruction(
     const nextCells = b.voronoiCells.map((c) => {
       const hasActivePin = c.surfacePins?.some((p) => !p.isDraft && (p.constructionDaysRemaining ?? 0) > 0);
       const hasActiveRoad = c.surfaceRoads?.some((r) => !r.isDraft && (r.constructionDaysRemaining ?? 0) > 0);
-      if (!hasActivePin && !hasActiveRoad) return c;
+      const hasActiveUtil = c.surfaceUtilities?.some((u) => !u.isDraft && (u.constructionDaysRemaining ?? 0) > 0);
+      if (!hasActivePin && !hasActiveRoad && !hasActiveUtil) return c;
 
       bodyChanged = true;
       changed = true;
@@ -1152,7 +1317,13 @@ export function advanceDailySimCityConstruction(
         if (nextRem === 0) completedCount++;
         return { ...r, constructionDaysRemaining: nextRem };
       });
-      return { ...c, surfacePins: nextPins, surfaceRoads: nextRoads };
+      const nextUtils = c.surfaceUtilities?.map((u) => {
+        if (u.isDraft || (u.constructionDaysRemaining ?? 0) <= 0) return u;
+        const nextRem = Math.max(0, (u.constructionDaysRemaining ?? 0) - elapsedDays);
+        if (nextRem === 0) completedCount++;
+        return { ...u, constructionDaysRemaining: nextRem };
+      });
+      return { ...c, surfacePins: nextPins, surfaceRoads: nextRoads, surfaceUtilities: nextUtils };
     });
     return bodyChanged ? { ...b, voronoiCells: nextCells } : b;
   });
@@ -1288,6 +1459,9 @@ export interface BuildingTooltipStats {
   upkeepCredits: number;
   upkeepLifeSupport: number;
   canBulldoze: boolean;
+  connectivity?: PinConnectivityStatus;
+  sitingBonusPct?: number;
+  sitingBonusReason?: string;
 }
 
 const HUB_BASE_EMPLOYMENT: Partial<Record<SurfacePinKind, number>> = {
@@ -1409,6 +1583,23 @@ export function computeBuildingTooltipStats(
 
   applySpecializationModifiers(pin.kind, pin.subVariant, pin.specialization, inputs, outputs, research);
 
+  const estR = Math.max(120_000, (body.radiusEarth || 1) * 637_100);
+  const conn = evaluateTileSpatialConnectivity(
+    cell,
+    body,
+    buildPregeneratedCityPins(body, cell, _state.seed, estR),
+    estR
+  ).byPinId[pin.id];
+  const effMult = conn?.totalEfficiencyMult ?? 1.0;
+  if (Math.abs(effMult - 1.0) > 0.01) {
+    for (const k of Object.keys(outputs) as GameResourceKey[]) {
+      if (typeof outputs[k] === 'number') outputs[k] = Math.round(outputs[k]! * effMult * 10) / 10;
+    }
+    for (const rk of Object.keys(research) as (keyof ResearchMap)[]) {
+      if (typeof research[rk] === 'number') research[rk] = Math.round(research[rk]! * effMult * 10) / 10;
+    }
+  }
+
   const staffingPct =
     !impact.isOperational
       ? 0
@@ -1425,7 +1616,7 @@ export function computeBuildingTooltipStats(
   const fmtJobs = (n: number) =>
     n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : n >= 1_000 ? `${Math.round(n / 1_000)}K` : `${n}`;
 
-  const shownGdpB = impact.isOperational ? impact.activeGdpBillions : impact.potentialGdpBillions;
+  const shownGdpB = Math.round((impact.isOperational ? impact.activeGdpBillions : impact.potentialGdpBillions) * effMult * 10) / 10;
 
   return {
     title: pin.label ?? SURFACE_PIN_CATALOG[pin.kind].label,
@@ -1465,5 +1656,8 @@ export function computeBuildingTooltipStats(
     upkeepCredits: Math.round(pin.deltaUpkeep * areaScale * 10) / 10,
     upkeepLifeSupport: styleLabel === 'Open-Air' ? 0 : Math.round((1 - hab01) * 3.5 * areaScale * 10) / 10,
     canBulldoze: true,
+    connectivity: conn,
+    sitingBonusPct: pin.sitingBonusPct,
+    sitingBonusReason: pin.sitingBonusReason,
   };
 }

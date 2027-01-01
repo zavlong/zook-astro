@@ -230,6 +230,26 @@ export interface SurfacePin {
   archTheme?: number;
   /** Output specialization focus (University field, Foundry metals vs silicates, Spaceport fuel vs throughput, Agri food vs oxygen). */
   specialization?: SurfacePinSpecialization;
+  /** Localized terrain siting output bonus percentage (`10..35`). */
+  sitingBonusPct?: number;
+  /** Reason for the localized siting output bonus. */
+  sitingBonusReason?: string;
+}
+
+export type SurfaceUtilityKind = 'power_line' | 'oxygen_pipe';
+
+export interface SurfaceUtilityLine {
+  id: string;
+  cellId: string;
+  factionId: string;
+  kind: SurfaceUtilityKind;
+  points: [number, number, number][];
+  lengthKm?: number;
+  isDraft?: boolean;
+  isAuto?: boolean;
+  constructionDaysTotal?: number;
+  constructionDaysRemaining?: number;
+  paidCost?: Partial<ResourceMap>;
 }
 
 export type SurfaceRoadKind = 'highway' | 'arterial' | 'bridge' | 'corridor';
@@ -310,6 +330,8 @@ export interface VoronoiCell {
   surfacePins?: SurfacePin[];
   /** Manually drawn road polylines connecting cities, domes, ports & rural zones. */
   surfaceRoads?: SurfaceRoadStroke[];
+  /** Power transmission lines & pressurized O₂ pipelines routed across the tile. */
+  surfaceUtilities?: SurfaceUtilityLine[];
   /** Manual Terraform / Flatten pads leveling hills or craters before building. */
   terrainFlattens?: TerrainFlattenPad[];
   /** IDs of deleted pre-existing (pregenerated) buildings hidden permanently on this tile. */

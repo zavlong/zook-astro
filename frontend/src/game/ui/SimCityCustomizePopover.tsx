@@ -55,6 +55,7 @@ export interface SimCityCustomizePopoverProps {
   roadKind: SurfaceRoadKind;
   roadCurveMode: SurfaceRoadCurveMode;
   roadElevationMode: SurfaceRoadElevationMode;
+  openAirFarmLocked?: boolean;
   unlockedTechs: readonly string[];
   onSelectTool: (tool: TerrainEditTool) => void;
   onSetBrushMult: (mult: number) => void;
@@ -78,6 +79,7 @@ export function SimCityCustomizePopover({
   roadKind,
   roadCurveMode,
   roadElevationMode,
+  openAirFarmLocked = false,
   unlockedTechs,
   onSelectTool,
   onSetBrushMult,
@@ -91,9 +93,10 @@ export function SimCityCustomizePopover({
   onClose,
 }: SimCityCustomizePopoverProps) {
   const isRoad = activeTool === 'road_tool';
+  const isUtility = activeTool === 'utility_tool';
   const isBulldoze = activeTool === 'bulldoze_tool';
   const isTerraform = activeTool === 'terraform_tool';
-  const isZone = !isRoad && !isBulldoze && !isTerraform && isAreaMeasuredPinKind(activeTool);
+  const isZone = !isRoad && !isUtility && !isBulldoze && !isTerraform && isAreaMeasuredPinKind(activeTool);
   const isEnergy =
     activeTool === 'solar_brush' || activeTool === 'fission_plant' || activeTool === 'fusion_plant';
   const hasFusion = unlockedTechs.includes('fusion_torch_drives');
@@ -172,10 +175,16 @@ export function SimCityCustomizePopover({
           <div className="flex flex-wrap gap-1">
             <button
               type="button"
+              disabled={openAirFarmLocked}
+              title={
+                openAirFarmLocked
+                  ? 'Locked: unbreathable/frozen climate — use Hydroponic Greenhouses'
+                  : undefined
+              }
               onClick={() => onSetSubVariant('open_air')}
-              className={chip(subVariant !== 'hydroponic')}
+              className={chip(subVariant !== 'hydroponic' && !openAirFarmLocked, openAirFarmLocked)}
             >
-              Open-Air Fields
+              Open-Air Fields{openAirFarmLocked ? ' (Locked)' : ''}
             </button>
             <button
               type="button"

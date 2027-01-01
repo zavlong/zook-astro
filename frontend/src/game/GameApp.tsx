@@ -52,11 +52,13 @@ import {
   bulldozeSimCityAtDir,
   bulldozeSimCityPin,
   bulldozeSimCityRoad,
+  bulldozeSimCityUtility,
   clearSimCityBlueprints,
   commitSimCityBlueprints,
   moveDraftBlueprintPin,
   placeSimCityPinWithEscrow,
   placeSimCityRoadWithEscrow,
+  placeSimCityUtilityWithEscrow,
 } from './sim/simCityEngine';
 import type {
   DistrictType,
@@ -70,6 +72,7 @@ import type {
   SurfaceRoadCurveMode,
   SurfaceRoadElevationMode,
   SurfaceRoadKind,
+  SurfaceUtilityKind,
   SpaceCoord,
   StationDesign,
   SurfacePinKind,
@@ -609,6 +612,45 @@ export function GameApp() {
         if (!res.ok) return prev;
         pushSimCityUndo(prev);
         return syncNextState(res.state, prev);
+      });
+    },
+    [syncNextState, pushSimCityUndo]
+  );
+
+  const handleSimCityAddUtility = useCallback(
+    (
+      bodyId: string,
+      cellId: string,
+      points: [number, number, number][],
+      kind: SurfaceUtilityKind,
+      resolvedRadiusM: number,
+      isDraft: boolean
+    ) => {
+      setState((prev) => {
+        const player = prev.factions.find((f) => f.isPlayer);
+        if (!player) return prev;
+        const res = placeSimCityUtilityWithEscrow(prev, player.id, bodyId, cellId, points, {
+          kind,
+          resolvedRadiusM,
+          isDraft,
+        });
+        if (!res.ok) return prev;
+        pushSimCityUndo(prev);
+        return syncNextState(res.state, prev);
+      });
+    },
+    [syncNextState, pushSimCityUndo]
+  );
+
+  const handleSimCityBulldozeUtility = useCallback(
+    (bodyId: string, cellId: string, utilityId: string) => {
+      setState((prev) => {
+        const player = prev.factions.find((f) => f.isPlayer);
+        if (!player) return prev;
+        const next = bulldozeSimCityUtility(prev, player.id, bodyId, cellId, utilityId);
+        if (next === prev) return prev;
+        pushSimCityUndo(prev);
+        return syncNextState(next, prev);
       });
     },
     [syncNextState, pushSimCityUndo]
@@ -1174,10 +1216,12 @@ export function GameApp() {
             onAutoPlacePin={handleAutoPlacePin}
             onMoveDraftPin={handleSimCityMoveDraftPin}
             onAddRoad={handleSimCityAddRoad}
+            onAddUtility={handleSimCityAddUtility}
             onCommitBlueprints={handleSimCityCommitBlueprints}
             onClearBlueprints={handleSimCityClearBlueprints}
             onBulldozePin={handleSimCityBulldozePin}
             onBulldozeRoad={handleSimCityBulldozeRoad}
+            onBulldozeUtility={handleSimCityBulldozeUtility}
             onBulldozeAtDir={handleSimCityBulldozeAtDir}
             onUndo={handleSimCityUndo}
             onTogglePlay={() => setIsPlaying((p) => !p)}

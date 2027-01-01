@@ -13,6 +13,7 @@ import {
   computeTileAreaDistrictRollup,
   POWER_PLANT_BUILDING_SPECS,
 } from './simCityEngine';
+import { buildPregeneratedCityPins } from './surfacePins';
 import {
   computeTileHabitability,
   getTileResourceDistribution,
@@ -568,7 +569,7 @@ export function computeTileOverview(
         simCityExtraPopCap += imp.popCap;
       }
     }
-    const rollup = computeTileAreaDistrictRollup(cell, body);
+    const rollup = computeTileAreaDistrictRollup(cell, body, buildPregeneratedCityPins(body, cell, state.seed));
     if (rollup.residentialAreaKm2 > 0) {
       simCityHasActive = true;
       const resScale = rollup.residentialAreaKm2 / 4.0;

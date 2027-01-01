@@ -16,6 +16,7 @@ import {
   bulldozeSimCityAtDir,
   bulldozeSimCityPin,
   bulldozeSimCityRoad,
+  bulldozeSimCityUtility,
   clearSimCityBlueprints,
   commitSimCityBlueprints,
   computeBuildingTooltipStats,
@@ -28,8 +29,15 @@ import {
   moveDraftBlueprintPin,
   placeSimCityPinWithEscrow,
   placeSimCityRoadWithEscrow,
+  placeSimCityUtilityWithEscrow,
   REFERENCE_DISTRICT_AREA_KM2,
 } from './simCityEngine';
+import {
+  computeTileGrowthProfile,
+  doesTileRequireOxygenGrid,
+  evaluateTileSpatialConnectivity,
+  validateRoadPath,
+} from './simCitySpatial';
 import { computeTileOverview } from './tileOverview';
 import { buildPlanetParamsForBody } from '../../core/rendering/webgpu/planetGen/planetParamsBuilder';
 import { ROAD_TYPE_CAUSEWAY, ROAD_TYPE_TUNNEL } from '../../core/rendering/webgpu/planetGen/planetCityRoads';
@@ -260,7 +268,8 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
     const done = advanceDailySimCityConstruction(placed.state, 60);
     const dCell = done.state.bodies.find((b) => b.id === earth.id)!.voronoiCells.find((c) => c.id === claimCell.id)!;
     const rollup = computeTileAreaDistrictRollup(dCell, earth);
-    expect(rollup.industrialAreaKm2).toBeCloseTo(4.0, 0);
+    // Unpowered isolated industrial brush on empty tile runs at 70% efficiency (No Power penalty)
+    expect(rollup.industrialAreaKm2).toBeCloseTo(2.8, 1);
 
     const sBaseEco = structuredClone(base);
     runMonthlyEconomy(sBaseEco);
@@ -737,7 +746,9 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
 
     const baseCoastOv = computeTileOverview(coastal, earth, player, wealthy);
     const floatCoastOv = computeTileOverview(cAfterFloat, earth, player, habRes.state);
-    expect((floatCoastOv.effectiveOutputs.gas ?? 0) - (baseCoastOv.effectiveOutputs.gas ?? 0)).toBeCloseTo(3.8, 1);
+    const oilPinForBonus = cAfterFloat.surfacePins!.find((p) => p.kind === 'oil_rig')!;
+    const expectedGas = 3.8 * (1 + (oilPinForBonus.sitingBonusPct ?? 0) / 100);
+    expect((floatCoastOv.effectiveOutputs.gas ?? 0) - (baseCoastOv.effectiveOutputs.gas ?? 0)).toBeCloseTo(expectedGas, 1);
     expect(floatCoastOv.population).toBeGreaterThan(baseCoastOv.population);
 
     const oilPin = cAfterFloat.surfacePins!.find((p) => p.kind === 'oil_rig')!;
@@ -778,5 +789,158 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
       expect(cAfterDist.deletedPregenIds).toContain(pregenDistrictPin.id);
       expect(delDistState.factions.find((f) => f.isPlayer)!.resources.alloys).toBeCloseTo(alloysBefore + distRefund, 1);
     }
+  });
+
+  it('Phase 3: organic growth, road/power/O2 connectivity, slope/water validation, habitability locks & siting bonuses', () => {
+    const base = createInitialGameState({ seed: 2028, tickMode: 'wego' });
+    const player = base.factions.find((f) => f.isPlayer)!;
+    const wealthy: GameState = {
+      ...base,
+      factions: base.factions.map((f) =>
+        f.id === player.id
+          ? {
+              ...f,
+              resources: {
+                ...f.resources,
+                alloys: 500,
+                metals: 500,
+                silicates: 500,
+                polymers: 500,
+                electronics: 500,
+                energy: 500,
+                money: 1000,
+              },
+            }
+          : f
+      ),
+    };
+    const earth = wealthy.bodies.find((b) => b.name === 'Earth')!;
+    const chicago = earth.voronoiCells.find((c) => c.name === 'Chicago')!;
+    const mars = wealthy.bodies.find((b) => b.name === 'Mars')!;
+    const marsLand = mars.voronoiCells.find((c) => !c.isOcean && !c.isIce) ?? mars.voronoiCells[0];
+    const R = 637_100;
+
+    // 1. Organic growth: Earth starts mature; off-world starts as Frontier Outpost and grows with pop/GDP/tech
+    const earthGrowth = computeTileGrowthProfile(chicago, earth, player, wealthy, {
+      population: 8_300_000,
+      gdpBillions: 320,
+    });
+    expect(earthGrowth.effectiveTechLevel).toBeGreaterThanOrEqual(0.72);
+    expect(earthGrowth.hubRadiusScale).toBe(1.0);
+
+    const marsStart = computeTileGrowthProfile(marsLand, mars, { ...player, unlockedTechs: [] }, wealthy, {
+      population: 25_000,
+      gdpBillions: 1,
+    });
+    expect(marsStart.stageLabel).toBe('Frontier Outpost');
+    expect(marsStart.effectiveTechLevel).toBeLessThan(0.30);
+    expect(marsStart.hubRadiusScale).toBeLessThan(0.70);
+
+    const highTechPlayer = {
+      ...player,
+      unlockedTechs: Array.from({ length: 14 }, (_, i) => `t${i}` as any),
+    };
+    const marsMature = computeTileGrowthProfile(marsLand, mars, highTechPlayer, wealthy, {
+      population: 6_000_000,
+      gdpBillions: 280,
+    });
+    expect(marsMature.stageLabel).toBe('Skyscraper Metropolis');
+    expect(marsMature.effectiveTechLevel).toBeGreaterThan(0.75);
+    expect(marsMature.hubRadiusScale).toBeGreaterThan(0.95);
+
+    // 2. Oxygen grid requirement & habitability lock on open-air farming
+    expect(doesTileRequireOxygenGrid(chicago, earth)).toBe(false);
+    expect(doesTileRequireOxygenGrid(marsLand, mars)).toBe(true);
+
+    const marsDir = marsLand.localDir ?? marsLand.dir;
+    const marsField = createFieldContext(mars, wealthy.seed);
+    const openAirFarmMars = scorePinSuitability(marsDir, 'agriculture_brush', marsLand, mars, marsField, {
+      subVariant: 'open_air',
+    });
+    expect(openAirFarmMars.suitable).toBe(false);
+    expect(openAirFarmMars.reason).toContain('Hydroponic');
+
+    const hydroFarmMars = scorePinSuitability(marsDir, 'agriculture_brush', marsLand, mars, marsField, {
+      subVariant: 'hydroponic',
+    });
+    expect(hydroFarmMars.suitable).toBe(true);
+
+    // 3. Road connectivity (isolated = ~50%, connected = 100%) + Power/O2 grids on Mars + refund on bulldoze
+    const norm = (v: [number, number, number]): [number, number, number] => {
+      const l = Math.hypot(v[0], v[1], v[2]) || 1;
+      return [v[0] / l, v[1] / l, v[2] / l];
+    };
+    const offDir = norm([marsDir[0] + 0.008, marsDir[1] + 0.002, marsDir[2]]);
+    const marsClaimed = {
+      ...mars,
+      voronoiCells: mars.voronoiCells.map((c) =>
+        c.id === marsLand.id ? { ...c, ownerFactionId: player.id, surfacePins: [], surfaceRoads: [], surfaceUtilities: [] } : c
+      ),
+    };
+    let sMars: GameState = {
+      ...wealthy,
+      bodies: wealthy.bodies.map((b) => (b.id === mars.id ? marsClaimed : b)),
+    };
+    const domePlaced = placeSimCityPinWithEscrow(sMars, player.id, mars.id, marsLand.id, 'dome_core', marsDir, 440 / R, R);
+    expect(domePlaced.ok, domePlaced.reason).toBe(true);
+    const uniPlaced = placeSimCityPinWithEscrow(domePlaced.state, player.id, mars.id, marsLand.id, 'university', offDir, 220 / R, R);
+    expect(uniPlaced.ok, uniPlaced.reason).toBe(true);
+
+    const mBody1 = uniPlaced.state.bodies.find((b) => b.id === mars.id)!;
+    const mCell1 = mBody1.voronoiCells.find((c) => c.id === marsLand.id)!;
+    const uniPin = mCell1.surfacePins!.find((p) => p.kind === 'university')!;
+    const isoConn = evaluateTileSpatialConnectivity(mCell1, mBody1, [], R).byPinId[uniPin.id];
+    expect(isoConn.roadConnected).toBe(false);
+    expect(isoConn.powerConnected).toBe(false);
+    expect(isoConn.oxygenConnected).toBe(false);
+    expect(isoConn.badges).toEqual(expect.arrayContaining(['Unconnected', 'No Power', 'No O₂']));
+    expect(isoConn.connectivityMult).toBeLessThanOrEqual(0.5);
+
+    // Connect with road (bridge bypasses slope) + power line + O2 pipe
+    const rAdd = placeSimCityRoadWithEscrow(uniPlaced.state, player.id, mars.id, marsLand.id, [marsDir, offDir], {
+      roadType: 'arterial',
+      widthM: 11,
+      resolvedRadiusM: R,
+      elevationMode: 'bridge',
+    });
+    expect(rAdd.ok, rAdd.reason).toBe(true);
+    const pStart = rAdd.state.factions.find((f) => f.isPlayer)!.resources.money;
+    const pAdd = placeSimCityUtilityWithEscrow(rAdd.state, player.id, mars.id, marsLand.id, [marsDir, offDir], {
+      kind: 'power_line',
+      resolvedRadiusM: R,
+    });
+    expect(pAdd.ok, pAdd.reason).toBe(true);
+    const oAdd = placeSimCityUtilityWithEscrow(pAdd.state, player.id, mars.id, marsLand.id, [marsDir, offDir], {
+      kind: 'oxygen_pipe',
+      resolvedRadiusM: R,
+    });
+    expect(oAdd.ok, oAdd.reason).toBe(true);
+
+    const mBody2 = oAdd.state.bodies.find((b) => b.id === mars.id)!;
+    const mCell2 = mBody2.voronoiCells.find((c) => c.id === marsLand.id)!;
+    const fullConn = evaluateTileSpatialConnectivity(mCell2, mBody2, [], R).byPinId[uniPin.id];
+    expect(fullConn.roadConnected).toBe(true);
+    expect(fullConn.powerConnected).toBe(true);
+    expect(fullConn.oxygenConnected).toBe(true);
+    expect(fullConn.connectivityMult).toBe(1.0);
+    expect(fullConn.badges).toHaveLength(0);
+
+    // Bulldozing utility line refunds 100%
+    const oLine = mCell2.surfaceUtilities!.find((u) => u.kind === 'oxygen_pipe')!;
+    const afterO2Del = bulldozeSimCityUtility(oAdd.state, player.id, mars.id, marsLand.id, oLine.id);
+    const pLine = afterO2Del.bodies.find((b) => b.id === mars.id)!.voronoiCells.find((c) => c.id === marsLand.id)!.surfaceUtilities![0];
+    const afterPowDel = bulldozeSimCityUtility(afterO2Del, player.id, mars.id, marsLand.id, pLine.id);
+    expect(afterPowDel.factions.find((f) => f.isPlayer)!.resources.money).toBeCloseTo(pStart, 1);
+
+    // 4. Bridge & Tunnel always pass road validation
+    expect(validateRoadPath([marsDir, offDir], 'highway', 'bridge', marsLand, mars, marsField).valid).toBe(true);
+    expect(validateRoadPath([marsDir, offDir], 'highway', 'tunnel', marsLand, mars, marsField).valid).toBe(true);
+
+    // 5. Siting bonus (+10%..+35%) on high-ore mining rig
+    const richOreCell = { ...marsLand, potentials: { ...marsLand.potentials!, ore: 0.92 } };
+    const oreEval = scorePinSuitability(marsDir, 'deep_mine', richOreCell, mars, marsField);
+    expect(oreEval.suitable).toBe(true);
+    expect(oreEval.sitingBonusPct).toBeGreaterThanOrEqual(10);
+    expect(oreEval.sitingBonusPct).toBeLessThanOrEqual(35);
   });
 });

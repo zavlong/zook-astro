@@ -15,6 +15,8 @@ import {
   ROAD_TYPE_CAUSEWAY,
   ROAD_TYPE_DOMED_CORRIDOR,
   ROAD_TYPE_HIGHWAY,
+  ROAD_TYPE_OXYGEN_PIPE,
+  ROAD_TYPE_POWER_LINE,
   ROAD_TYPE_TUNNEL,
   type RoadSegment,
 } from '../../core/rendering/webgpu/planetGen/planetCityRoads';
@@ -28,6 +30,7 @@ import {
   type FieldContext,
 } from './planetFieldSampler';
 import { getEarthCityAnchorPopM } from './tileOverview';
+import { computeUtilityLineCost, doesTileRequireOxygenGrid } from './simCitySpatial';
 import type {
   DistrictType,
   GameState,
@@ -38,6 +41,7 @@ import type {
   SurfaceRoadElevationMode,
   SurfaceRoadKind,
   SurfaceRoadStroke,
+  SurfaceUtilityKind,
   VoronoiCell,
   WorldBody,
 } from './types';
@@ -367,6 +371,8 @@ export interface PinSuitabilityResult {
   deltaMW: number;
   deltaPopCap: number;
   deltaUpkeep: number;
+  sitingBonusPct?: number;
+  sitingBonusReason?: string;
 }
 
 function dot3(a: readonly [number, number, number], b: readonly [number, number, number]): number {
@@ -484,10 +490,16 @@ export function scorePinSuitability(
         score = Math.min(1, 0.65 + effectiveFlatness * 0.3);
         reason = isFlattened ? 'Flattened hydroponics' : 'Enclosed hydroponic greenhouses';
       }
-    } else if (s.isIce) {
+    } else if (
+      s.isIce ||
+      doesTileRequireOxygenGrid(cell, body) ||
+      body.pressureBar < 0.35 ||
+      s.tempK < 268 ||
+      s.tempK > 325
+    ) {
       suitable = false;
       score = 0;
-      reason = 'Blocked: frozen ground (use Hydroponic)';
+      reason = 'Locked: hostile climate — use Hydroponic Greenhouses';
     } else if (effectiveFlatness < 0.20) {
       suitable = false;
       score = 0.1;
@@ -526,6 +538,49 @@ export function scorePinSuitability(
     }
   }
 
+  // Localized siting output bonuses (+10% to +35%)
+  let sitingBonusPct: number | undefined;
+  let sitingBonusReason: string | undefined;
+  if (suitable) {
+    if (kind === 'mining_rig' || kind === 'deep_mine') {
+      const ore = cell.potentials?.ore ?? 0.4;
+      if (effectiveSlope >= 0.10 || ore >= 0.60) {
+        sitingBonusPct = Math.round(Math.min(35, Math.max(10, 10 + (effectiveSlope * 90 + Math.max(0, ore - 0.5) * 30))));
+        sitingBonusReason = 'Ridge/crater ore seam';
+      }
+    } else if (kind === 'solar_brush') {
+      if (effectiveFlatness >= 0.58 && s.solarFlux >= 0.68) {
+        sitingBonusPct = Math.round(Math.min(35, Math.max(10, 10 + (s.solarFlux - 0.6) * 28 + (effectiveFlatness - 0.55) * 22)));
+        sitingBonusReason = 'Flat high-flux solar plain';
+      }
+    } else if (kind === 'agriculture_brush') {
+      if (subVariant === 'hydroponic') {
+        const ice = cell.potentials?.ice ?? 0;
+        if (ice >= 0.40 || s.moisture >= 0.35) {
+          sitingBonusPct = Math.round(Math.min(25, Math.max(10, 10 + Math.max(ice, s.moisture) * 16)));
+          sitingBonusReason = 'Rich water-ice feed';
+        }
+      } else if (s.moisture >= 0.42 && effectiveFlatness >= 0.52) {
+        sitingBonusPct = Math.round(Math.min(35, Math.max(10, 10 + (s.moisture - 0.4) * 35 + (effectiveFlatness - 0.5) * 18)));
+        sitingBonusReason = 'Moist fertile basin';
+      }
+    } else if (kind === 'spaceport') {
+      if (effectiveFlatness >= 0.65 && Math.abs(cell.lat) <= 32) {
+        sitingBonusPct = Math.round(Math.min(25, Math.max(10, 10 + (32 - Math.abs(cell.lat)) * 0.35)));
+        sitingBonusReason = 'Equatorial flat launch corridor';
+      }
+    } else if (kind === 'oil_rig') {
+      const gas = cell.potentials?.gas ?? 0.3;
+      if (gas >= 0.35) {
+        sitingBonusPct = Math.round(Math.min(30, Math.max(10, 10 + (gas - 0.3) * 32)));
+        sitingBonusReason = 'Subsea hydrocarbon shelf';
+      }
+    } else if (kind === 'tidal_platform') {
+      sitingBonusPct = Math.round(Math.min(25, Math.max(12, 12 + (cell.isOcean ? 8 : 2))));
+      sitingBonusReason = 'High-energy tidal current';
+    }
+  }
+
   const deltaMW =
     kind === 'solar_brush'
       ? Math.round(spec.baseMW * Math.max(0.25, Math.min(2.0, s.solarFlux * 0.85)))
@@ -533,7 +588,7 @@ export function scorePinSuitability(
   const deltaPopCap = Math.round(spec.basePopCap * (0.65 + hab * 0.7));
   const deltaUpkeep = Math.round(spec.baseUpkeep * (1 + (1 - hab) * 0.8) * upkeepMult * 10) / 10;
 
-  return { score, suitable, reason, deltaMW, deltaPopCap, deltaUpkeep };
+  return { score, suitable, reason, deltaMW, deltaPopCap, deltaUpkeep, sitingBonusPct, sitingBonusReason };
 }
 
 function makePinRecord(
@@ -562,6 +617,8 @@ function makePinRecord(
     deltaMW: evalRes.deltaMW,
     deltaPopCap: evalRes.deltaPopCap,
     deltaUpkeep: evalRes.deltaUpkeep,
+    sitingBonusPct: evalRes.sitingBonusPct,
+    sitingBonusReason: evalRes.sitingBonusReason,
     label: SURFACE_PIN_CATALOG[kind].label,
   };
 }
@@ -829,16 +886,97 @@ export function autoPlaceSurfacePin(
   );
 
   const pinId = `pin-${state.nextEntitySeq}`;
+  let seq = state.nextEntitySeq + 1;
   const pin = makePinRecord(pinId, cell.id, factionId, kind, bestDir, radiusRad, false, bestEval);
+
+  // Auto-route connecting road, power line & (on unbreathable worlds) O₂ pipeline from nearest existing pin
+  const nextRoads = [...(cell.surfaceRoads ?? [])];
+  const nextUtils = [...(cell.surfaceUtilities ?? [])];
+  const allExisting = [...existing, ...buildPregeneratedCityPins(body, cell, state.seed, resolvedR)];
+  if (allExisting.length > 0) {
+    const nearest = (filterFn: (p: SurfacePin) => boolean): SurfacePin | null => {
+      let best: SurfacePin | null = null;
+      let bestD = Infinity;
+      for (const p of allExisting) {
+        if (p.isDraft || !filterFn(p)) continue;
+        const d = Math.acos(Math.max(-1, Math.min(1, dot3(bestDir, p.localDir))));
+        if (d < bestD) {
+          bestD = d;
+          best = p;
+        }
+      }
+      return best;
+    };
+    const isDomedWorld = Boolean(body.pressureBar < 0.35 || cell.isIce);
+    const roadAnchor = nearest((p) =>
+      p.kind === 'downtown_seed' || p.kind === 'dome_core' || p.kind === 'spaceport' || p.kind === 'seaport' || p.kind === 'planetary_capital'
+    ) ?? nearest(() => true);
+    if (roadAnchor) {
+      const distM = Math.acos(Math.max(-1, Math.min(1, dot3(bestDir, roadAnchor.localDir)))) * resolvedR;
+      if (distM > (radiusRad + roadAnchor.radiusRad) * resolvedR + 420) {
+        nextRoads.push({
+          id: `road-${seq++}`,
+          cellId: cell.id,
+          factionId,
+          points: [roadAnchor.localDir, bestDir],
+          roadType: isDomedWorld ? 'corridor' : 'arterial',
+          widthM: isDomedWorld ? 15 : 11,
+          curveMode: 'straight',
+          elevationMode: 'ground',
+        });
+      }
+    }
+    const powerAnchor = nearest((p) =>
+      p.kind === 'solar_brush' || p.kind === 'fission_plant' || p.kind === 'fusion_plant' || p.kind === 'tidal_platform' || p.kind === 'planetary_capital' || p.kind === 'dome_core' || (body.isHomeworld && !cell.isIce && p.kind === 'downtown_seed')
+    );
+    if (powerAnchor) {
+      const distM = Math.acos(Math.max(-1, Math.min(1, dot3(bestDir, powerAnchor.localDir)))) * resolvedR;
+      if (distM > (radiusRad + powerAnchor.radiusRad) * resolvedR + 420) {
+        const info = computeUtilityLineCost([powerAnchor.localDir, bestDir], 'power_line', resolvedR);
+        nextUtils.push({
+          id: `util-${seq++}`,
+          cellId: cell.id,
+          factionId,
+          kind: 'power_line',
+          points: [powerAnchor.localDir, bestDir],
+          lengthKm: info.lengthKm,
+          isAuto: true,
+        });
+      }
+    }
+    if (doesTileRequireOxygenGrid(cell, body)) {
+      const o2Anchor = nearest((p) =>
+        p.kind === 'agriculture_brush' || p.kind === 'floating_farm' || p.kind === 'dome_core' || p.kind === 'planetary_capital'
+      );
+      if (o2Anchor) {
+        const distM = Math.acos(Math.max(-1, Math.min(1, dot3(bestDir, o2Anchor.localDir)))) * resolvedR;
+        if (distM > (radiusRad + o2Anchor.radiusRad) * resolvedR + 420) {
+          const info = computeUtilityLineCost([o2Anchor.localDir, bestDir], 'oxygen_pipe', resolvedR);
+          nextUtils.push({
+            id: `util-${seq++}`,
+            cellId: cell.id,
+            factionId,
+            kind: 'oxygen_pipe',
+            points: [o2Anchor.localDir, bestDir],
+            lengthKm: info.lengthKm,
+            isAuto: true,
+          });
+        }
+      }
+    }
+  }
+
   const nextCells = body.voronoiCells.map((c, i) =>
-    i === cIdx ? { ...c, surfacePins: [...existing, pin] } : c
+    i === cIdx
+      ? { ...c, surfacePins: [...existing, pin], surfaceRoads: nextRoads, surfaceUtilities: nextUtils }
+      : c
   );
   const nextBodies = state.bodies.map((b, i) =>
     i === bIdx ? { ...b, voronoiCells: nextCells } : b
   );
   return {
     ...state,
-    nextEntitySeq: state.nextEntitySeq + 1,
+    nextEntitySeq: seq,
     bodies: nextBodies,
   };
 }
@@ -955,11 +1093,13 @@ export function surfacePinsToCityPoints(
     includeMacroDistricts?: boolean;
     includePregeneratedCities?: boolean;
     worldSeed?: number;
+    hubRadiusScale?: number;
   }
 ): CityPoint[] {
   const R =
     opts?.resolvedRadiusM ??
     compressSurfaceRadiusM(Math.max(0.2, body.radiusEarth || 1.0) * 6_371_000);
+  const hubScale = body.isHomeworld ? 1.0 : Math.max(0.45, Math.min(1.25, opts?.hubRadiusScale ?? 1.0));
   const out: CityPoint[] = [];
   const normSeed = (raw: number) => (((Math.abs(raw) | 0) % 997) + 0.5) / 997;
 
@@ -1024,13 +1164,15 @@ export function surfacePinsToCityPoints(
           name,
         });
       } else if (p.kind === 'dome_core') {
+        const coreR = (440 * hubScale) / R;
+        const subR = (960 * hubScale) / R;
         out.push({
           dir: p.localDir,
           lat: p.lat,
           lon: p.lon,
-          coreRadius: 440 / R,
-          suburbRadius: 960 / R,
-          radiusRad: 960 / R,
+          coreRadius: coreR,
+          suburbRadius: subR,
+          radiusRad: subR,
           seed,
           isFloating: isFloatingTile,
           isDomed: true,
@@ -1055,7 +1197,7 @@ export function surfacePinsToCityPoints(
           name,
         });
       } else if (p.kind === 'downtown_seed') {
-        const coreR = clampPinRad(p.radiusRad, 580, 420, 900, R);
+        const coreR = clampPinRad(p.radiusRad, 580, 420, 900, R) * hubScale;
         const subR = Math.min(2200 / R, coreR * 2.55);
         out.push({
           dir: p.localDir,
@@ -1410,6 +1552,10 @@ export function buildSurfacePinRoadNetwork(
     widthM: number;
     curveMode?: SurfaceRoadCurveMode;
     elevationMode?: SurfaceRoadElevationMode;
+  } | null,
+  previewUtility?: {
+    points: readonly [number, number, number][];
+    kind: SurfaceUtilityKind;
   } | null
 ): {
   citySites: CityPoint[];
@@ -1430,12 +1576,33 @@ export function buildSurfacePinRoadNetwork(
     roadSegments.push(...surfaceRoadStrokeToSegments(stroke, R, avail));
   }
 
-  // 2. Optional live preview road stretching to the cursor while actively drawing
+  // 1b. Utility grid corridors (power lines & pressurized O₂ pipelines)
+  const pushUtilitySegs = (uLine: { points: readonly [number, number, number][]; kind: SurfaceUtilityKind }) => {
+    const rt = uLine.kind === 'oxygen_pipe' ? ROAD_TYPE_OXYGEN_PIPE : ROAD_TYPE_POWER_LINE;
+    const widthRad = (uLine.kind === 'oxygen_pipe' ? 5 : 6) / R;
+    for (let k = 0; k < uLine.points.length - 1; k++) {
+      if (roadSegments.length >= maxUsable) break;
+      roadSegments.push({
+        a: normalizeDir3(uLine.points[k]),
+        b: normalizeDir3(uLine.points[k + 1]),
+        widthRad,
+        roadType: rt,
+      });
+    }
+  };
+  for (const uLine of cell.surfaceUtilities ?? []) {
+    pushUtilitySegs(uLine);
+  }
+
+  // 2. Optional live preview road or utility line stretching to cursor while drawing
   if (previewRoad && previewRoad.points.length >= 2) {
     const avail = maxUsable - roadSegments.length;
     if (avail > 0) {
       roadSegments.push(...surfaceRoadStrokeToSegments(previewRoad, R, avail));
     }
+  }
+  if (previewUtility && previewUtility.points.length >= 2) {
+    pushUtilitySegs(previewUtility);
   }
 
   const interCityRoadCount = roadSegments.length;

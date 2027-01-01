@@ -16,6 +16,7 @@ import {
 } from './catalog';
 import { isFleetInTransit } from './fleetTransit';
 import { computeTileAreaDistrictRollup, POWER_PLANT_BUILDING_SPECS } from './simCityEngine';
+import { buildPregeneratedCityPins } from './surfacePins';
 import type {
   FactionState,
   GameResourceKey,
@@ -370,7 +371,11 @@ export function runMonthlyEconomy(state: GameState): void {
 
         // Apply SimCity area-measured zones & discrete buildings (1:1 economy sync)
         if (hasPins && cell.surfacePins) {
-          const rollup = computeTileAreaDistrictRollup(cell, body);
+          const rollup = computeTileAreaDistrictRollup(
+            cell,
+            body,
+            buildPregeneratedCityPins(body, cell, state.seed)
+          );
           if (rollup.residentialAreaKm2 > 0) {
             const resScale = rollup.residentialAreaKm2 / 4.0;
             flow.population += 0.35 * resScale;

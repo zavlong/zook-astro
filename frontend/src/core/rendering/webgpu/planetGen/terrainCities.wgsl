@@ -61,7 +61,7 @@ struct ClipmapRingMeta {
   flags: vec4<u32>,
 };
 
-const CITY_VARIANT_COUNT: u32 = 47u;
+const CITY_VARIANT_COUNT: u32 = 48u;
 const CITY_MAX_PER_VAR: u32 = 65536u;
 const DOME_MAX_INSTANCES: u32 = 128u;
 const CITY_SCATTER_RADIUS_M: f32 = 3550.0;
@@ -471,6 +471,37 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
           let hB = bakedSamples[brb + biz * 67u + bix].w;
           emitCityInst(46u, bE, hB, bN, 28.0, portalFoot, atan2(dE, dN), 0.25);
         }
+      }
+    }
+
+    // Spawn 3D High-Voltage Transmission Pylons (47u) along ROAD_TYPE_POWER_LINE corridors
+    for (var pri: u32 = 1u; pri <= hdrInterB; pri = pri + 1u) {
+      let pSeg = settlement.roads[pri];
+      if (roadSegmentType(pSeg) != ROAD_TYPE_POWER_LINE) { continue; }
+      let aDiffP = pSeg.aAndWidth.xyz - u.anchorDir.xyz;
+      let bDiffP = pSeg.bAndType.xyz - u.anchorDir.xyz;
+      let aE = dot(aDiffP, u.east.xyz) * Rsp;
+      let aN = dot(aDiffP, u.north.xyz) * Rsp;
+      let bE = dot(bDiffP, u.east.xyz) * Rsp;
+      let bN = dot(bDiffP, u.north.xyz) * Rsp;
+      if (length(vec2<f32>(0.5 * (aE + bE) - camE, 0.5 * (aN + bN) - camN)) > 24000.0) { continue; }
+      let segLenM = length(vec2<f32>(bE - aE, bN - aN));
+      if (segLenM < 12.0) { continue; }
+      let dE = (bE - aE) / segLenM;
+      let dN = (bN - aN) / segLenM;
+      let pYaw = atan2(-dE, -dN);
+      let numPylons = clamp(u32(ceil(segLenM / 110.0)), 1u, 24u);
+      for (var pi: u32 = 0u; pi <= numPylons; pi = pi + 1u) {
+        let tP = f32(pi) / f32(numPylons);
+        let pE = mix(aE, bE, tP);
+        let pN = mix(aN, bN, tP);
+        let ringP = findClipmapRing(pE, pN);
+        if (ringP.x < 0.0) { continue; }
+        let prb = u32(ringP.x) * 4489u;
+        let pix = clamp(u32(floor(ringP.y)), 0u, 65u);
+        let piz = clamp(u32(floor(ringP.z)), 0u, 65u);
+        let hP = bakedSamples[prb + piz * 67u + pix].w;
+        emitCityInst(47u, pE, hP, pN, 38.0, 20.0, pYaw, 0.25);
       }
     }
   }
@@ -1060,7 +1091,7 @@ fn fs_city(in: CityVSOut) -> @location(0) vec4<f32> {
   let techGlowCol = mix(warmSodium, crispLed, techLevel);
   let isSpaceport = abs(varIdF - 19.0) < 0.5;
   let lmVarId = u32(varIdF + 0.5);
-  let isLandmark = lmVarId >= 28u && lmVarId <= 46u;
+  let isLandmark = lmVarId >= 28u && lmVarId <= 47u;
   let isRoof = abs(baseN.y) > 0.72;
   let sideAxis = select(in.localPosM.x, in.localPosM.z, abs(baseN.x) > abs(baseN.z));
   let sideT = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), abs(baseN.x) > abs(baseN.z));
@@ -1363,6 +1394,14 @@ fn fs_city(in: CityVSOut) -> @location(0) vec4<f32> {
       } else if (matTag >= 0.95) {
         albedo = vec3<f32>(1.0, 0.80, 0.28);
         emissive = vec3<f32>(1.0, 0.78, 0.26) * 1.45;
+      }
+    } else if (lmVarId == 47u) {
+      // High-Voltage Transmission Pylon: galvanized steel lattice + glowing amber transmission beacons
+      if (matTag >= 0.68 && matTag < 0.81) {
+        albedo = mix(albedo, vec3<f32>(0.72, 0.76, 0.80), 0.58);
+      } else if (matTag >= 0.95) {
+        albedo = vec3<f32>(1.0, 0.78, 0.20);
+        emissive = vec3<f32>(1.0, 0.76, 0.18) * 1.55;
       }
     }
   }

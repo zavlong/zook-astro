@@ -939,6 +939,24 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       rGlowCol = vec3<f32>(0.28, 0.84, 0.96);
       paintMask = max(rail * 0.55, centerTick);
       paintCol = vec3<f32>(0.28, 0.84, 0.96);
+    } else if (roadTypeOut == ROAD_TYPE_POWER_LINE) {
+      let pylonPad = 1.0 - step(0.14, fract(roadAlongM / 40.0));
+      let centerLine = 1.0 - smoothstep(0.08, 0.22, roadDistM);
+      roadAlb = mix(vec3<f32>(0.24, 0.20, 0.10), vec3<f32>(0.96, 0.76, 0.20), max(centerLine * 0.72, pylonPad * 0.85));
+      rRough = 0.38;
+      rSpec = 0.42;
+      rGlowCol = vec3<f32>(0.96, 0.76, 0.20);
+      paintMask = max(centerLine * 0.55, pylonPad * 0.70);
+      paintCol = vec3<f32>(0.98, 0.82, 0.28);
+    } else if (roadTypeOut == ROAD_TYPE_OXYGEN_PIPE) {
+      let flange = 1.0 - step(0.16, fract(roadAlongM / 14.0));
+      let pipeEdge = 1.0 - smoothstep(0.18, 0.34, abs(roadDistM - (roadHalfM - 0.65)));
+      roadAlb = mix(vec3<f32>(0.10, 0.42, 0.50), vec3<f32>(0.22, 0.86, 0.96), max(flange * 0.78, pipeEdge * 0.65));
+      rRough = 0.26;
+      rSpec = 0.62;
+      rGlowCol = vec3<f32>(0.22, 0.86, 0.96);
+      paintMask = max(flange * 0.50, pipeEdge * 0.35);
+      paintCol = vec3<f32>(0.55, 0.94, 1.0);
     } else if (roadTypeOut == ROAD_TYPE_CANAL) {
       let quayWallStart = max(3.0, roadHalfM - 2.4);
       if (roadDistM < quayWallStart) {
@@ -992,7 +1010,15 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
 
     let tunnelDash = select(1.0, 0.22 + 0.44 * (1.0 - step(0.48, fract(roadAlongM / 22.0))), roadTypeOut == ROAD_TYPE_TUNNEL);
     let rBlend = select(
-      select(roadMask * 0.97, roadMask * 0.56, roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE),
+      select(
+        select(
+          select(roadMask * 0.97, roadMask * 0.56, roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE),
+          roadMask * 0.62,
+          roadTypeOut == ROAD_TYPE_POWER_LINE
+        ),
+        roadMask * 0.88,
+        roadTypeOut == ROAD_TYPE_OXYGEN_PIPE
+      ),
       roadMask * tunnelDash,
       roadTypeOut == ROAD_TYPE_TUNNEL
     );

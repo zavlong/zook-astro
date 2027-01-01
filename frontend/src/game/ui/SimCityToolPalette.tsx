@@ -26,6 +26,7 @@ import {
   Sparkles,
   Sprout,
   Waves,
+  Wind,
   Zap,
 } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
@@ -51,11 +52,17 @@ import type {
   SurfaceRoadCurveMode,
   SurfaceRoadElevationMode,
   SurfaceRoadKind,
+  SurfaceUtilityKind,
 } from '../sim/types';
 import { DistrictIcon, ResourceCostStrip, ResourceFlowStrip } from './ResourceIcons';
 import { SimCityCustomizePopover } from './SimCityCustomizePopover';
 
-export type TerrainEditTool = SurfacePinKind | 'road_tool' | 'terraform_tool' | 'bulldoze_tool';
+export type TerrainEditTool =
+  | SurfacePinKind
+  | 'road_tool'
+  | 'utility_tool'
+  | 'terraform_tool'
+  | 'bulldoze_tool';
 export type SimCityPaletteTab = 'zones' | 'buildings' | 'marine';
 
 export const SIMCITY_ROAD_KINDS: ReadonlyArray<{
@@ -127,6 +134,9 @@ export interface SimCityToolPaletteProps {
   roadKind: SurfaceRoadKind;
   roadCurveMode: SurfaceRoadCurveMode;
   roadElevationMode: SurfaceRoadElevationMode;
+  utilityKind: SurfaceUtilityKind;
+  requiresOxygenGrid: boolean;
+  isIceTile: boolean;
   subVariant: SurfacePinSubVariant;
   densityCap: SurfacePinDensityCap;
   archTheme: number | null;
@@ -142,6 +152,7 @@ export interface SimCityToolPaletteProps {
   onSetRoadKind: (kind: SurfaceRoadKind) => void;
   onSetRoadCurveMode: (mode: SurfaceRoadCurveMode) => void;
   onSetRoadElevationMode: (mode: SurfaceRoadElevationMode) => void;
+  onSetUtilityKind: (kind: SurfaceUtilityKind) => void;
   onSetSubVariant: (v: SurfacePinSubVariant) => void;
   onSetDensityCap: (d: SurfacePinDensityCap) => void;
   onSetArchTheme: (id: number | null) => void;
@@ -167,6 +178,9 @@ export function SimCityToolPalette({
   roadKind,
   roadCurveMode,
   roadElevationMode,
+  utilityKind,
+  requiresOxygenGrid,
+  isIceTile,
   subVariant,
   densityCap,
   archTheme,
@@ -182,6 +196,7 @@ export function SimCityToolPalette({
   onSetRoadKind,
   onSetRoadCurveMode,
   onSetRoadElevationMode,
+  onSetUtilityKind,
   onSetSubVariant,
   onSetDensityCap,
   onSetArchTheme,
@@ -193,9 +208,12 @@ export function SimCityToolPalette({
 }: SimCityToolPaletteProps) {
   const [hoveredSpecId, setHoveredSpecId] = useState<SurfacePinKind | null>(null);
   const isRoadTool = activeTool === 'road_tool';
+  const isUtilityTool = activeTool === 'utility_tool';
   const isBulldozeTool = activeTool === 'bulldoze_tool';
   const isTerraformTool = activeTool === 'terraform_tool';
-  const isZoneTool = !isRoadTool && !isBulldozeTool && !isTerraformTool && isAreaMeasuredPinKind(activeTool);
+  const isZoneTool =
+    !isRoadTool && !isUtilityTool && !isBulldozeTool && !isTerraformTool && isAreaMeasuredPinKind(activeTool);
+  const openAirFarmLocked = requiresOxygenGrid || isIceTile;
 
   const specById = useMemo(
     () => Object.fromEntries(SURFACE_PIN_LIST.map((s) => [s.id, s])),
@@ -308,6 +326,7 @@ export function SimCityToolPalette({
           roadKind={roadKind}
           roadCurveMode={roadCurveMode}
           roadElevationMode={roadElevationMode}
+          openAirFarmLocked={openAirFarmLocked}
           unlockedTechs={unlockedTechs}
           onSelectTool={onSelectTool}
           onSetBrushMult={onSetBrushMult}
@@ -328,13 +347,13 @@ export function SimCityToolPalette({
           type="button"
           onClick={() => {
             onSelectTab('zones');
-            if (isRoadTool || isBulldozeTool || isTerraformTool || !isAreaMeasuredPinKind(activeTool)) {
+            if (isRoadTool || isUtilityTool || isBulldozeTool || isTerraformTool || !isAreaMeasuredPinKind(activeTool)) {
               onSelectTool('residential_brush');
             }
           }}
           className={cx(
             'inline-flex items-center gap-1 h-6 px-2.5 rounded-full border cursor-pointer transition-colors',
-            !isRoadTool && !isBulldozeTool && !isTerraformTool && activeTab === 'zones'
+            !isRoadTool && !isUtilityTool && !isBulldozeTool && !isTerraformTool && activeTab === 'zones'
               ? 'border-accent/70 bg-accent/20 text-accent'
               : 'border-transparent text-ink-2 hover:bg-fill-2 hover:text-ink'
           )}
@@ -348,6 +367,7 @@ export function SimCityToolPalette({
             onSelectTab('buildings');
             if (
               isRoadTool ||
+              isUtilityTool ||
               isBulldozeTool ||
               isTerraformTool ||
               isAreaMeasuredPinKind(activeTool) ||
@@ -359,7 +379,7 @@ export function SimCityToolPalette({
           }}
           className={cx(
             'inline-flex items-center gap-1 h-6 px-2.5 rounded-full border cursor-pointer transition-colors',
-            !isRoadTool && !isBulldozeTool && !isTerraformTool && activeTab === 'buildings'
+            !isRoadTool && !isUtilityTool && !isBulldozeTool && !isTerraformTool && activeTab === 'buildings'
               ? 'border-accent/70 bg-accent/20 text-accent'
               : 'border-transparent text-ink-2 hover:bg-fill-2 hover:text-ink'
           )}
@@ -375,6 +395,7 @@ export function SimCityToolPalette({
             if (!isCoastalOrOcean) return;
             if (
               isRoadTool ||
+              isUtilityTool ||
               isBulldozeTool ||
               isTerraformTool ||
               (!isFloatingWaterPinKind(activeTool) && activeTool !== 'seaport')
@@ -384,7 +405,7 @@ export function SimCityToolPalette({
           }}
           className={cx(
             'inline-flex items-center gap-1 h-6 px-2.5 rounded-full border cursor-pointer transition-colors',
-            !isRoadTool && !isBulldozeTool && !isTerraformTool && activeTab === 'marine'
+            !isRoadTool && !isUtilityTool && !isBulldozeTool && !isTerraformTool && activeTab === 'marine'
               ? 'border-cyan-400/70 bg-cyan-400/20 text-cyan-300'
               : 'border-transparent text-ink-2 hover:bg-fill-2 hover:text-ink'
           )}
@@ -405,6 +426,20 @@ export function SimCityToolPalette({
         >
           <Route className="size-3 text-amber-400" />
           Roads
+        </button>
+        <button
+          type="button"
+          title="Power transmission lines & pressurized O₂ pipelines"
+          onClick={() => onSelectTool('utility_tool')}
+          className={cx(
+            'inline-flex items-center gap-1 h-6 px-2 rounded-full border cursor-pointer transition-colors',
+            isUtilityTool
+              ? 'border-yellow-400/70 bg-yellow-400/20 text-yellow-300'
+              : 'border-transparent text-ink-2 hover:bg-fill-2 hover:text-ink'
+          )}
+        >
+          <Zap className="size-3 text-yellow-400" />
+          Grid
         </button>
         <button
           type="button"
@@ -454,6 +489,7 @@ export function SimCityToolPalette({
       {/* Bottom contextual item bar */}
       <div className="zk-glass flex items-center gap-0.5 px-1.5 py-1 rounded-lg border border-rim bg-[rgb(6_10_18/0.92)] backdrop-blur-md shadow-zk-2 max-w-full overflow-x-auto">
         {!isRoadTool &&
+          !isUtilityTool &&
           !isBulldozeTool &&
           !isTerraformTool &&
           activeItems.map((spec) => {
@@ -625,13 +661,59 @@ export function SimCityToolPalette({
           </>
         )}
 
+        {isUtilityTool && (
+          <div className="inline-flex items-center gap-1.5 px-1 font-mono text-[9.5px] shrink-0">
+            <button
+              type="button"
+              onClick={() => onSetUtilityKind('power_line')}
+              className={cx(
+                'inline-flex items-center gap-1 h-7 px-2 rounded-xs border cursor-pointer',
+                utilityKind === 'power_line'
+                  ? 'border-amber-400/70 bg-amber-400/20 text-amber-300'
+                  : 'border-line text-ink-3 hover:text-ink'
+              )}
+            >
+              <Zap className="size-3" />
+              Power Line
+            </button>
+            <button
+              type="button"
+              onClick={() => onSetUtilityKind('oxygen_pipe')}
+              title={
+                requiresOxygenGrid
+                  ? 'Required on unbreathable/frozen tiles for life support & 100% output'
+                  : 'Optional on breathable open-air worlds'
+              }
+              className={cx(
+                'inline-flex items-center gap-1 h-7 px-2 rounded-xs border cursor-pointer',
+                utilityKind === 'oxygen_pipe'
+                  ? 'border-cyan-400/70 bg-cyan-400/20 text-cyan-300'
+                  : 'border-line text-ink-3 hover:text-ink'
+              )}
+            >
+              <Wind className="size-3" />
+              O₂ Pipeline
+              {!requiresOxygenGrid && (
+                <span className="text-[7.5px] px-1 rounded-xs bg-ok/15 text-ok border border-ok/35 ml-0.5">
+                  Breathable · Not needed
+                </span>
+              )}
+            </button>
+            {draftRoadPointCount >= 2 && (
+              <Button size="xs" variant="accent" onClick={onFinishRoad}>
+                Finish Line
+              </Button>
+            )}
+          </div>
+        )}
+
         {isBulldozeTool && (
           <span className="px-1.5 font-mono text-[9.5px] text-danger/90 whitespace-nowrap">
             Drag to erase zones, hubs, roads &amp; pads (100% refund)
           </span>
         )}
 
-        {isOwner && !isRoadTool && !isBulldozeTool && !isTerraformTool && (
+        {isOwner && !isRoadTool && !isUtilityTool && !isBulldozeTool && !isTerraformTool && (
           <>
             <div className="w-px h-5 bg-line mx-0.5" />
             <Button
