@@ -154,8 +154,8 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   let forestMask = smootherstep(0.40, 0.54, moist) * (1.0 - smootherstep(0.36, 0.74, altNorm)) * hasBio * heatBioW;
   let beachMask = select(0.0, (1.0 - smootherstep(0.0, 0.06, altNorm)) * (1.0 - landSnow * 0.7), hasSea && isMolten < 0.5);
   let seaIceM = (1.0 - smootherstep(freezingK - 9.5, freezingK - 5.5, tempK)) * hasFreeze;
-  let inWetZone = hasSea && isMolten < 0.5 && trueGroundM >= -0.05 && trueGroundM < 1.15;
-  let wetShore = select(0.0, (1.0 - smoothstep(0.08, 1.15, trueGroundM)) * (1.0 - seaIceM), inWetZone);
+  let inWetZone = hasSea && isMolten < 0.5 && trueGroundM >= -0.05 && trueGroundM < 0.65;
+  let wetShore = select(0.0, (1.0 - smoothstep(0.02, 0.65, trueGroundM)) * (1.0 - seaIceM), inWetZone);
 
   let forestCol = mix(mix(u.flora.rgb * vec3<f32>(0.62, 0.80, 0.88), u.flora.rgb * vec3<f32>(0.88, 1.06, 0.64), smootherstep(10.0, 18.0, dT)), u.flora.rgb * vec3<f32>(0.76, 1.12, 0.78), smootherstep(22.0, 30.0, dT));
   let grassCol = mix(u.landLow.rgb * vec3<f32>(0.96, 0.94, 0.64), u.flora.rgb * vec3<f32>(1.04, 1.02, 0.62), 0.58);
@@ -176,7 +176,7 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   if (submerged) { col = mix(sandCol * 0.72, u.oceanDeep.rgb * 0.65, clamp(-trueGroundM / 60.0, 0.0, 1.0)); }
 
   let lp = u.east.xyz * eastM + u.north.xyz * northM + u.anchorDir.xyz * s4.w;
-  if (ringIdx >= 3u && forestMask > 0.2 && landSnow < 0.5) {
+  if (camDist > 80.0 && forestMask > 0.2 && landSnow < 0.5) {
     let vCan = evalPlanetCellVoronoi3D(splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, lp, 4u), seed + 22511u);
     col = mix(col, col * mix(vec3<f32>(0.76, 1.08, 0.62), vec3<f32>(1.38, 1.08, 0.46), smoothstep(0.46, 0.92, vCan.y) * 0.72) * mix(0.52, 1.12, smoothstep(0.0, 0.24, vCan.w) * (1.0 - smoothstep(0.18, 0.62, vCan.x) * 0.45)), forestMask * smoothstep(80.0, 440.0, camDist) * 0.76);
   }
@@ -185,14 +185,8 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   let fineGrain = noise3DPlanetCell(splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, lp, 0u), seed + 7103u) - 0.5;
   let soilTint = mix(vec3<f32>(0.84, 0.88, 0.94), vec3<f32>(1.14, 1.04, 0.90), clamp(0.5 + macroTone * 0.95, 0.0, 1.0));
   col = clamp(col * soilTint * (1.0 + (h.z - 0.5) * 0.06) * (1.0 + mesoTone * 0.18 + fineGrain * 0.14), vec3<f32>(0.02), vec3<f32>(1.0));
-  var swashFoam: f32 = 0.0;
   if (wetShore > 0.005) {
-    let swashRun = 0.5 + 0.5 * sin(planetWavePhase(splitPlanetCell(u.anchorCell.xyz, u.anchorFrac.xyz, lp, 5u), vec3<f32>(1.0, 0.0, 1.0)) - se.env.y * 2.15 + trueGroundM * 2.6);
-    col = clamp(pow(col, vec3<f32>(1.0 + wetShore * 0.22)) * mix(1.0, 0.56, wetShore * smoothstep(2.2, 0.10, trueGroundM)), vec3<f32>(0.015), vec3<f32>(1.0));
-    let foamLine = (1.0 - smoothstep(0.05, 0.78 + swashRun * 0.58, max(0.0, trueGroundM))) * smoothstep(-0.08, 0.08, trueGroundM + 0.05);
-    let isMeth = freezingK > 1.0 && freezingK < 120.0; let isAmm = freezingK >= 120.0 && freezingK < 230.0;
-    swashFoam = clamp(foamLine * smoothstep(-0.14, 0.28, fineGrain * 0.72 + mesoTone * 0.55 + swashRun * 0.28) * (1.0 - seaIceM) * select(0.76, 0.36, isMeth), 0.0, 0.82);
-    col = mix(col, select(select(mix(u.ice.rgb, vec3<f32>(0.96, 0.99, 1.0), 0.72), vec3<f32>(0.76, 0.90, 0.98), isAmm), vec3<f32>(0.70, 0.52, 0.30), isMeth), swashFoam);
+    col = col * (1.0 - wetShore * 0.26);
   }
   let L = normalize(u.sunDir.xyz); let V = normalize(-sight);
   let dayFactor = smoothstep(-0.14, 0.28, L.y); let sunVis = smoothstep(-0.06, 0.14, L.y); let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
@@ -201,9 +195,8 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   let canopyShad = tgSampleCanopyShadow(eastM, northM, 0.0);
   let totalShad = tgCloudShadowFactor(eastM, northM, se.env.y, wfWindDir(seed), se.env.x, camDist) * canopyShad;
   let ndl = max(0.0, dot(N, L)) * totalShad;
-  let wetGloss = wetShore * (1.0 - swashFoam * 0.85);
-  let spec = pow(max(0.0, dot(N, normalize(L + V))), mix(14.0, 96.0, max(wetGloss, landSnow * 0.40))) * mix(0.08, 0.72, max(wetGloss, landSnow * 0.42)) * ndl * dayFactor;
-  let wetFresnel = pow(1.0 - max(0.0, dot(N, V)), 4.0) * wetGloss * 0.16;
+  let spec = pow(max(0.0, dot(N, normalize(L + V))), mix(14.0, 48.0, max(wetShore * 0.55, landSnow * 0.40))) * mix(0.08, 0.26, max(wetShore * 0.55, landSnow * 0.42)) * ndl * dayFactor;
+  let wetFresnel = pow(1.0 - max(0.0, dot(N, V)), 4.0) * wetShore * 0.06;
   let ao = clamp(0.76 + (1.0 - cliffMask) * 0.18 + fineGrain * 0.18, 0.55, 1.04);
   var lit = col * ao * (skyAmbient * (0.24 + 0.22 * max(0.0, N.y)) * (0.62 + 0.38 * canopyShad) + starTint * (ndl * 1.68 * sunVis + 0.012 * dayFactor)) + starTint * spec + skyAmbient * wetFresnel;
   if (lf.x > 0.05) { lit = mix(lit, vec3<f32>(4.2, 1.15, 0.18), clamp(lf.x, 0.0, 1.0)); }
