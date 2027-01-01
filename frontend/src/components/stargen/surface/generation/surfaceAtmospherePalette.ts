@@ -3,6 +3,7 @@
  */
 
 import type { AtmosphereCloudPalette } from '../data/surfaceModelData';
+import { derivePhysicalAtmosphereColors } from '../../../../core/rendering/webgpu/planetGen/planetAtmosphereColor';
 
 /**
  * Computes Sudarsky Gas Giant class / Ice Giant / Supercritical Water World / Rocky Atmosphere
@@ -16,14 +17,30 @@ export function deriveAtmosphereAndCloudPalette(
   isSupercritical: boolean,
   isMoltenWorld: boolean,
   sudarskyClass: string | null | undefined,
-  Tbase: number
+  Tbase: number,
+  starTeff = 5778,
+  gravityG = 1.0,
+  hasLiquid = false
 ): { palette: AtmosphereCloudPalette; opacity: number } {
+  const phys = derivePhysicalAtmosphereColors({
+    pressureBar,
+    gases,
+    starTeff,
+    gravityG,
+    surfaceTempK: Tbase,
+    hasLiquid,
+    isGasGiant,
+    isIceGiant,
+    isSupercritical,
+    isMoltenWorld,
+    sudarskyClass,
+  });
   if (isSupercritical) {
     return {
       opacity: 1.0,
       palette: {
         classLabel: 'Supercritical Water Envelope (Class II Water Clouds)',
-        atmoRgb: [28, 96, 184],
+        atmoRgb: phys.atmoRgb,
         bandLightRgb: [242, 246, 252],
         bandDarkRgb: [168, 182, 200],
         cloudRgb: [238, 244, 250],
@@ -46,7 +63,7 @@ export function deriveAtmosphereAndCloudPalette(
         opacity: 1.0,
         palette: {
           classLabel: `Ice Giant Methane Envelope (Sudarsky Class ${sClass})`,
-          atmoRgb: [32, 138, 192],
+          atmoRgb: phys.atmoRgb,
           bandLightRgb: [145, 232, 252],
           bandDarkRgb: [28, 118, 168],
           cloudRgb: [195, 244, 255],
@@ -59,7 +76,7 @@ export function deriveAtmosphereAndCloudPalette(
         opacity: 1.0,
         palette: {
           classLabel: 'Sudarsky Class V (Silicate & Iron Clouds)',
-          atmoRgb: [96, 26, 18],
+          atmoRgb: phys.atmoRgb,
           bandLightRgb: [245, 108, 36],
           bandDarkRgb: [98, 28, 20],
           cloudRgb: [255, 148, 52],
@@ -71,7 +88,7 @@ export function deriveAtmosphereAndCloudPalette(
         opacity: 1.0,
         palette: {
           classLabel: 'Sudarsky Class IV (Alkali Metal Vapor)',
-          atmoRgb: [42, 36, 88],
+          atmoRgb: phys.atmoRgb,
           bandLightRgb: [122, 76, 152],
           bandDarkRgb: [38, 32, 82],
           cloudRgb: [148, 98, 178],
@@ -83,7 +100,7 @@ export function deriveAtmosphereAndCloudPalette(
         opacity: 1.0,
         palette: {
           classLabel: 'Sudarsky Class III (Cloudless Azure)',
-          atmoRgb: [22, 68, 168],
+          atmoRgb: phys.atmoRgb,
           bandLightRgb: [64, 128, 232],
           bandDarkRgb: [18, 56, 148],
           cloudRgb: [92, 156, 245],
@@ -95,7 +112,7 @@ export function deriveAtmosphereAndCloudPalette(
         opacity: 1.0,
         palette: {
           classLabel: 'Sudarsky Class II (Water Cloud Decks)',
-          atmoRgb: [34, 98, 182],
+          atmoRgb: phys.atmoRgb,
           bandLightRgb: [242, 246, 252],
           bandDarkRgb: [176, 190, 208],
           cloudRgb: [240, 245, 252],
@@ -106,7 +123,7 @@ export function deriveAtmosphereAndCloudPalette(
       opacity: 1.0,
       palette: {
         classLabel: 'Sudarsky Class I (Ammonia Cloud Decks)',
-        atmoRgb: [176, 118, 62],
+        atmoRgb: phys.atmoRgb,
         bandLightRgb: [244, 220, 182],
         bandDarkRgb: [186, 122, 58],
         cloudRgb: [248, 228, 196],
@@ -140,7 +157,7 @@ export function deriveAtmosphereAndCloudPalette(
       opacity: Math.min(0.68, opacity),
       palette: {
         classLabel: 'Volcanic Silicate & Ash Haze (Grey)',
-        atmoRgb: [122, 130, 142],
+        atmoRgb: phys.atmoRgb,
         bandLightRgb: [198, 204, 214],
         bandDarkRgb: [96, 104, 116],
         cloudRgb: [182, 188, 198],
@@ -154,7 +171,7 @@ export function deriveAtmosphereAndCloudPalette(
         classLabel: hasSO2
           ? 'Dense Sulfurous Aerosol Overcast (Grey)'
           : 'Dense CO2 & Aerosol Overcast (Grey)',
-        atmoRgb: [154, 164, 178],
+        atmoRgb: phys.atmoRgb,
         bandLightRgb: [228, 234, 242],
         bandDarkRgb: [136, 146, 160],
         cloudRgb: [222, 228, 236],
@@ -167,7 +184,7 @@ export function deriveAtmosphereAndCloudPalette(
       palette: {
         classLabel:
           pBar < 0.15 ? 'Thin Blue-Grey Rayleigh & Ice Wisps' : 'Cool Grey-Blue CO2 Rayleigh Atmosphere',
-        atmoRgb: [126, 148, 178],
+        atmoRgb: phys.atmoRgb,
         bandLightRgb: [232, 238, 246],
         bandDarkRgb: [154, 168, 186],
         cloudRgb: [224, 232, 242],
@@ -179,7 +196,7 @@ export function deriveAtmosphereAndCloudPalette(
     opacity,
     palette: {
       classLabel: 'Rayleigh Blue Atmosphere & Water/Ice Clouds',
-      atmoRgb: [52, 132, 226],
+      atmoRgb: phys.atmoRgb,
       bandLightRgb: [246, 250, 255],
       bandDarkRgb: [176, 190, 208],
       cloudRgb: [240, 245, 252],
@@ -197,44 +214,25 @@ export function deriveAtmosphericSkyColors(
   isGasGiant: boolean,
   isSupercritical: boolean,
   isMoltenWorld: boolean,
-  starTeff: number
+  starTeff: number,
+  gravityG = 1.0,
+  surfaceTempK = 288,
+  hasLiquid = false,
+  isIceGiant = false,
+  sudarskyClass?: string | null
 ): { zenith: string; horizon: string; hazeFactor: number } {
-  if (isSupercritical) {
-    return { zenith: '#1d4ed8', horizon: '#cbd5e1', hazeFactor: 0.95 };
-  }
-  if (isGasGiant) {
-    return { zenith: '#2a4463', horizon: '#94aec8', hazeFactor: 0.9 };
-  }
-  if (pressureBar === null || pressureBar <= 0.001) {
-    return { zenith: '#020308', horizon: '#080d1a', hazeFactor: 0.02 };
-  }
-  if (isMoltenWorld) {
-    return { zenith: '#262c36', horizon: '#788496', hazeFactor: 0.72 };
-  }
-
-  const p = Math.min(20, pressureBar);
-  const hasCO2 = (gases.CO2 || 0) > 0.45;
-  const hasSO2 = (gases.SO2 || 0) > 0.03;
-
-  if (hasSO2 || (hasCO2 && p >= 2.5)) {
-    return { zenith: '#4b5868', horizon: '#b8c4d4', hazeFactor: 0.92 };
-  }
-  if (p < 0.15 || (hasCO2 && (gases.N2 || 0) + (gases.O2 || 0) < 0.25)) {
-    return { zenith: '#2d425e', horizon: '#9cb0c9', hazeFactor: 0.45 };
-  }
-
-  const coolBlueShift = starTeff > 7000 ? 14 : starTeff < 3900 ? -10 : 0;
-  const density = Math.min(1.0, p / 1.2);
-  const r = Math.max(12, Math.round(22 + 32 * density - coolBlueShift * 0.5));
-  const g = Math.max(38, Math.round(58 + 82 * density));
-  const b = Math.min(255, Math.round(135 + 110 * density + coolBlueShift));
-  const hr = Math.round(138 + 68 * density);
-  const hg = Math.round(176 + 52 * density);
-  const hb = Math.round(216 + 34 * density);
-
-  return {
-    zenith: `rgb(${r}, ${g}, ${b})`,
-    horizon: `rgb(${hr}, ${hg}, ${hb})`,
-    hazeFactor: Math.min(1.0, 0.22 + p * 0.35),
-  };
+  const phys = derivePhysicalAtmosphereColors({
+    pressureBar,
+    gases,
+    starTeff,
+    gravityG,
+    surfaceTempK,
+    hasLiquid,
+    isGasGiant,
+    isIceGiant,
+    isSupercritical,
+    isMoltenWorld,
+    sudarskyClass,
+  });
+  return { zenith: phys.skyZenithHex, horizon: phys.skyHorizonHex, hazeFactor: phys.hazeFactor };
 }

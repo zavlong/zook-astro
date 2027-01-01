@@ -279,7 +279,10 @@ export function derivePlanetarySurfaceVisualPalette(
     isSupercritical,
     isMoltenWorld,
     sudarskyClass,
-    Tbase
+    Tbase,
+    starTeff,
+    activeBody.gravityG,
+    hasLiquid
   );
   const atmoMult = isNoSurface ? 1.0 : 0.4;
   const ggHue = (colorPrng() - 0.5) * 15 * atmoMult;

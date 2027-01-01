@@ -83,7 +83,7 @@ export function makeWorld(opts: MakeWorldOptions): SplatPresetWorld {
 
   const customPalette = opts.customPalette ?? (
     id === 'ammonia'
-      ? { floraHex: '#22a896', landLowHex: '#594238', landHighHex: '#7d6352', atmoHex: '#58c4ff', cloudHex: '#e6d7c3' }
+      ? { floraHex: '#22a896', landLowHex: '#594238', landHighHex: '#7d6352', cloudHex: '#e6d7c3' }
       : id === 'savanna' ? { floraHex: '#7c8f32', landLowHex: '#9c7e4c' } : undefined
   );
 
@@ -168,7 +168,7 @@ export const PRESET_WORLDS: readonly SplatPresetWorld[] = [
     timeOfDayDeg: -8, planetClass: 'Subarctic Boreal World',
     customPalette: {
       floraHex: '#255a3b', landLowHex: '#3f5246', landHighHex: '#6c7c85',
-      atmoHex: '#5ca8ff', cloudHex: '#d8e6f8',
+      cloudHex: '#d8e6f8',
     },
     auroraIntensity: 1.25, coords: { lat: 52.0, lon: 18.0 },
   }),
@@ -184,6 +184,7 @@ export const PRESET_WORLDS: readonly SplatPresetWorld[] = [
     description: 'Heavy multi-shell cloud bands & tropical rainforest',
     seed: 66104, cloudCoverage: 0.78, eqTempK: 302, pressureBar: 2.6,
     atmoHex: '#8ab4f8', floraHex: '#22703a', gravityG: 1.35, oceanPct: 76,
+    gases: { N2: 0.68, O2: 0.22, H2O: 0.06, CO2: 0.04 },
     coords: { lat: 8.2, lon: 88.0 },
   }),
   makeWorld({
@@ -191,6 +192,7 @@ export const PRESET_WORLDS: readonly SplatPresetWorld[] = [
     description: 'Scattered fair-weather puffs & umbrella acacia canopies',
     seed: 11209, cloudCoverage: 0.28, eqTempK: 297, pressureBar: 0.9,
     atmoHex: '#fbbf24', floraHex: '#868b33', gravityG: 0.92, oceanPct: 28,
+    gases: { N2: 0.56, O2: 0.14, CO2: 0.30 },
     coords: { lat: -12.0, lon: 25.0 },
   }),
 ];
@@ -212,6 +214,21 @@ export const AURORA_MODES: readonly { id: AuroraToggleMode; label: string }[] = 
   { id: 'off', label: 'Off' },
   { id: 'auto', label: 'Auto' },
   { id: 'vivid', label: 'Vivid' },
+];
+
+export interface StarSpectralPreset {
+  id: 'A' | 'F' | 'G' | 'K' | 'M';
+  spectralType: string;
+  Teff: number;
+  colorHex: string;
+}
+
+export const STAR_SPECTRAL_PRESETS: readonly StarSpectralPreset[] = [
+  { id: 'A', spectralType: 'A2V', Teff: 8800, colorHex: '#cad8ff' },
+  { id: 'F', spectralType: 'F2V', Teff: 6900, colorHex: '#f2f6ff' },
+  { id: 'G', spectralType: 'G2V', Teff: 5778, colorHex: '#fff4e6' },
+  { id: 'K', spectralType: 'K2V', Teff: 4600, colorHex: '#ffd2a1' },
+  { id: 'M', spectralType: 'M4V', Teff: 3100, colorHex: '#ff8a5b' },
 ];
 
 const FOREST_SAMPLE_LATS = [-44, -32, -20, -8, 8, 20, 32, 44] as const;

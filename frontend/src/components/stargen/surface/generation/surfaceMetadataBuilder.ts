@@ -322,7 +322,10 @@ export function derivePlanetarySurfaceMetadata(
     isSupercritical,
     isMoltenWorld,
     !isMoon ? planet.sudarskyClass : null,
-    Tbase
+    Tbase,
+    starTeff,
+    activeBody.gravityG,
+    hasLiquid
   );
 
   const isDeepWaterOrIceShell =
@@ -403,7 +406,12 @@ export function derivePlanetarySurfaceMetadata(
     isGasGiant,
     isSupercritical,
     isMoltenWorld,
-    starTeff
+    starTeff,
+    activeBody.gravityG,
+    Tbase,
+    hasLiquid,
+    isIceGiant,
+    !isMoon ? planet.sudarskyClass : null
   );
   const gpuParams = buildPlanetParamsForBody(planet, moon, zone, stars);
   const starDistAU = Math.max(0.02, planet.a);

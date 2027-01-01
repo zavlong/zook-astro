@@ -141,7 +141,7 @@
         "seaLevelNormalized": 0.5344915390014648,
         "minElevationKm": -6.1,
         "maxElevationKm": 7.5,
-        "craterProminence": 0.6565894143965724,
+        "craterProminence": 0.6565894143965725,
         "volcanoCount": 18,
         "cloudOpacity": 0.6445246219997574,
         "weatherRegime": "Three-Cell Hadley/Ferrel Circulation, ITCZ Squall Belt \u0026 Mid-Latitude Cyclones",
@@ -152,9 +152,9 @@
         "atmospherePalette": {
           "classLabel": "Rayleigh Blue Atmosphere \u0026 Water/Ice Clouds",
           "atmoRgb": [
-            46,
-            121,
-            226
+            157,
+            174,
+            195
           ],
           "bandLightRgb": [
             235,
@@ -198,8 +198,8 @@
           "horizonTopHex": "#12a0de",
           "horizonBotHex": "#066699"
         },
-        "skyColorHex": "rgb(54, 140, 245)",
-        "skyHorizonHex": "rgb(206, 228, 250)",
+        "skyColorHex": "#8294a8",
+        "skyHorizonHex": "#b2bdc6",
         "starAngularDiameterDeg": 0.3,
         "starColorHex": "#ffdca7",
         "starTeff": 5591,
@@ -1006,9 +1006,9 @@
         "atmospherePalette": {
           "classLabel": "Rayleigh Blue Atmosphere \u0026 Water/Ice Clouds",
           "atmoRgb": [
-            54,
-            125,
-            227
+            218,
+            199,
+            172
           ],
           "bandLightRgb": [
             246,
@@ -1052,8 +1052,8 @@
           "horizonTopHex": "#16a8ee",
           "horizonBotHex": "#056ca7"
         },
-        "skyColorHex": "rgb(59, 140, 235)",
-        "skyHorizonHex": "rgb(206, 228, 250)",
+        "skyColorHex": "#bfa88c",
+        "skyHorizonHex": "#dbbc94",
         "starAngularDiameterDeg": 0.13,
         "starColorHex": "#9932bc",
         "starTeff": 844,
@@ -1837,7 +1837,7 @@
         "seaLevelNormalized": 0.5,
         "minElevationKm": -4.85,
         "maxElevationKm": 1.79,
-        "craterProminence": 0.6695835816582076,
+        "craterProminence": 0.6695835816582075,
         "volcanoCount": 0,
         "cloudOpacity": 0.9111099589698146,
         "weatherRegime": "Slow-Rotator Inverted Pole-to-Pole Hadley Cell \u0026 Equatorial Clearing",
@@ -1848,9 +1848,9 @@
         "atmospherePalette": {
           "classLabel": "Rayleigh Blue Atmosphere \u0026 Water/Ice Clouds",
           "atmoRgb": [
-            52,
-            123,
-            223
+            196,
+            193,
+            166
           ],
           "bandLightRgb": [
             241,
@@ -1894,8 +1894,8 @@
           "horizonTopHex": "#7986f7",
           "horizonBotHex": "#2f2e7e"
         },
-        "skyColorHex": "rgb(59, 140, 235)",
-        "skyHorizonHex": "rgb(206, 228, 250)",
+        "skyColorHex": "#a9a682",
+        "skyHorizonHex": "#b0ae85",
         "starAngularDiameterDeg": 0.22,
         "starColorHex": "#ff671b",
         "starTeff": 3124,

@@ -86,9 +86,9 @@ fn cs_bake_sky_ibl(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (atmo > 0.01) {
     let hazePow = mix(2.7, 1.15, atmoDens);
     let hT = pow(clamp(1.0 - max(0.0, elev), 0.0, 1.0), hazePow);
-    let dayZen = mix(iblU.skyZenith.rgb, iblU.atmoColor.rgb, 0.34 + 0.24 * atmoDens);
-    let dayHor = mix(iblU.skyHorizon.rgb, iblU.atmoColor.rgb, 0.24 + 0.20 * atmoDens);
-    let duskHor = mix(vec3<f32>(1.20, 0.46, 0.22), iblU.atmoColor.rgb * vec3<f32>(1.30, 0.74, 0.46), 0.32);
+    let dayZen = mix(iblU.skyZenith.rgb, iblU.atmoColor.rgb, 0.16 + 0.12 * atmoDens);
+    let dayHor = mix(iblU.skyHorizon.rgb, iblU.atmoColor.rgb, 0.14 + 0.12 * atmoDens);
+    let duskHor = mix(iblU.skyHorizon.rgb * vec3<f32>(1.28, 0.72, 0.44), vec3<f32>(1.22, 0.48, 0.24) * starSoft, 0.42);
     let curZen = mix(vec3<f32>(0.018, 0.030, 0.068), dayZen * sunTrans, dayF);
     let curHor = mix(mix(vec3<f32>(0.042, 0.064, 0.118), duskHor * sunTrans, twiF * 0.85), dayHor * sunTrans, dayF);
     let atmoCol = mix(curZen, curHor, hT);

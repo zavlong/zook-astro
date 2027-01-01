@@ -23,6 +23,7 @@ import {
   type LightingScenario,
 } from '../planetGen';
 import type { SurfacePointTelemetry } from '../../../../components/stargen/surface/data/surfaceModelData';
+import type { RealisticStarNode } from '../../../../types/astrophysics';
 import {
   SurfaceGlobe3D,
   type SurfaceGlobeLightingPreset,
@@ -34,8 +35,10 @@ import {
 } from './splatConfig';
 import {
   PRESET_WORLDS,
+  STAR_SPECTRAL_PRESETS,
   resolvePresetSpawnCoords,
   type AuroraToggleMode,
+  type StarSpectralPreset,
 } from './splatDebugPresets';
 import { SplatDebugHeader } from './SplatDebugHeader';
 import { SplatDebugNebulaPane } from './SplatDebugNebulaPane';
@@ -58,6 +61,7 @@ export const SplatDebugView: React.FC = () => {
   const [cloudCoverage, setCloudCoverage] = useState(PRESET_WORLDS[0].cloudCoverage);
   const [lightingPreset, setLightingPreset] = useState<SurfaceGlobeLightingPreset>('term');
   const [lightingScenario, setLightingScenario] = useState<LightingScenario>('auto');
+  const [starPresetId, setStarPresetId] = useState<StarSpectralPreset['id']>('G');
   const [timeOfDayDeg, setTimeOfDayDeg] = useState(PRESET_WORLDS[0].timeOfDayDeg);
   const [auroraMode, setAuroraMode] = useState<AuroraToggleMode>('auto');
   const [autoSpin, setAutoSpin] = useState(true);
@@ -77,8 +81,20 @@ export const SplatDebugView: React.FC = () => {
   }, []);
 
   const world = PRESET_WORLDS[worldIdx];
-  const params = useMemo(() => buildPlanetParamsForBody(world.body, null, null, null), [world]);
-  const palette = useMemo(() => derivePlanetVisualPalette(world.body, null, null, null), [world]);
+  const activeStar = useMemo(() => {
+    const sp = STAR_SPECTRAL_PRESETS.find((s) => s.id === starPresetId) ?? STAR_SPECTRAL_PRESETS[2];
+    return [{
+      label: 'A',
+      spectralType: sp.spectralType,
+      Teff: sp.Teff,
+      colorHex: sp.colorHex,
+      lumNum: 1.0,
+      radius: 1.0,
+      mass: 1.0,
+    }] as unknown as RealisticStarNode[];
+  }, [starPresetId]);
+  const params = useMemo(() => buildPlanetParamsForBody(world.body, null, null, activeStar), [world, activeStar]);
+  const palette = useMemo(() => derivePlanetVisualPalette(world.body, null, null, activeStar), [world, activeStar]);
   const budget = useMemo(() => resolveSplatBudget(gfx, gpu.backend), [gfx, gpu.backend]);
   const rightGlobeMode: VolumetricSplatsMode = gfx.volumetricSplats === 'hybrid' ? 'hybrid' : 'full';
   const auroraIntensity =
@@ -203,6 +219,8 @@ export const SplatDebugView: React.FC = () => {
         onSetAuroraMode={setAuroraMode}
         lightingScenario={lightingScenario}
         onSetLightingScenario={setLightingScenario}
+        starPresetId={starPresetId}
+        onSetStarPresetId={setStarPresetId}
         lightingPreset={lightingPreset}
         onSetLightingPreset={setLightingPreset}
         autoSpin={autoSpin}
@@ -222,7 +240,7 @@ export const SplatDebugView: React.FC = () => {
                 Classic Single-Shell Clouds
               </div>
               <SurfaceGlobe3D
-                planet={world.body} planetParams={params} visualPalette={palette} displayLayer={0}
+                planet={world.body} stars={activeStar} planetParams={params} visualPalette={palette} displayLayer={0}
                 cloudCoverage={cloudCoverage} overlayFlags={0} selectedCoords={selectedCoords}
                 lightingPreset={lightingPreset} lightingScenario={lightingScenario} autoSpin={autoSpin} forceVolumetricSplats={false}
                 auroraIntensity={auroraIntensity} gasGiantStyle={world.gasGiantStyle}
@@ -236,7 +254,7 @@ export const SplatDebugView: React.FC = () => {
                   : `Hybrid Volumetric Clouds (${formatSplatCount(budget.globeCloudSplats)} puffs)`}
               </div>
               <SurfaceGlobe3D
-                planet={world.body} planetParams={params} visualPalette={palette} displayLayer={0}
+                planet={world.body} stars={activeStar} planetParams={params} visualPalette={palette} displayLayer={0}
                 cloudCoverage={cloudCoverage} overlayFlags={0} selectedCoords={selectedCoords}
                 lightingPreset={lightingPreset} lightingScenario={lightingScenario} autoSpin={autoSpin} forceVolumetricSplats={rightGlobeMode}
                 auroraIntensity={auroraIntensity} gasGiantStyle={world.gasGiantStyle}
@@ -256,8 +274,8 @@ export const SplatDebugView: React.FC = () => {
                   : 'Classic Polygon Clipmap + Leaf Cards + Raymarched Sky'}
             </div>
             <TerrainViewportCanvas
-              planet={world.body} params={params} palette={palette} skyZenithHex="#0b1f4a"
-              skyHorizonHex={palette.atmoHex} cloudCoverage={cloudCoverage} initialCoords={selectedCoords}
+              planet={world.body} stars={activeStar} params={params} palette={palette} skyZenithHex={palette.skyZenithHex ?? '#0b1f4a'}
+              skyHorizonHex={palette.skyHorizonHex ?? palette.atmoHex} cloudCoverage={cloudCoverage} initialCoords={selectedCoords}
               cameraMode={groundCamMode} eyeHeightM={world.id === 'ocean' ? 6.5 : 1.7}
               timeOfDayDeg={timeOfDayDeg} pressureBar={world.body.pressureBar ?? 1.0}
               auroraIntensity={auroraIntensity}

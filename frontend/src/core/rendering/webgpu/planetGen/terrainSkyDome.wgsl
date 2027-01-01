@@ -251,9 +251,9 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
   if (atmo > 0.01) {
     let hazePow = mix(2.7, 1.15, atmoDensity);
     let hT = pow(clamp(1.0 - max(0.0, elev), 0.0, 1.0), hazePow);
-    let dayZenith = mix(s.skyZenith.rgb, s.atmoColor.rgb, 0.34 + 0.24 * atmoDensity);
-    let dayHorizon = mix(s.skyHorizon.rgb, s.atmoColor.rgb, 0.24 + 0.20 * atmoDensity);
-    let duskHorizon = mix(vec3<f32>(1.28, 0.48, 0.22), s.atmoColor.rgb * vec3<f32>(1.35, 0.76, 0.48), 0.32);
+    let dayZenith = mix(s.skyZenith.rgb, s.atmoColor.rgb, 0.16 + 0.12 * atmoDensity);
+    let dayHorizon = mix(s.skyHorizon.rgb, s.atmoColor.rgb, 0.14 + 0.12 * atmoDensity);
+    let duskHorizon = mix(s.skyHorizon.rgb * vec3<f32>(1.28, 0.72, 0.44), vec3<f32>(1.22, 0.48, 0.24) * starSoft, 0.42);
     let curZenith = mix(vec3<f32>(0.016, 0.028, 0.064), dayZenith, dayFactor);
     let curHorizon = mix(
       mix(vec3<f32>(0.040, 0.062, 0.115), duskHorizon, twilight * 0.85),

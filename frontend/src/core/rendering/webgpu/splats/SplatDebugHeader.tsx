@@ -23,7 +23,9 @@ import {
   LIGHTING_PRESETS,
   PRESET_WORLDS,
   QUALITY_TIERS,
+  STAR_SPECTRAL_PRESETS,
   type AuroraToggleMode,
+  type StarSpectralPreset,
 } from './splatDebugPresets';
 
 const SKY_SCENARIOS: readonly { id: LightingScenario; label: string }[] = [
@@ -54,6 +56,8 @@ export interface SplatDebugHeaderProps {
   onSetAuroraMode: (m: AuroraToggleMode) => void;
   lightingScenario: LightingScenario;
   onSetLightingScenario: (s: LightingScenario) => void;
+  starPresetId: StarSpectralPreset['id'];
+  onSetStarPresetId: (id: StarSpectralPreset['id']) => void;
   lightingPreset: SurfaceGlobeLightingPreset;
   onSetLightingPreset: (p: SurfaceGlobeLightingPreset) => void;
   autoSpin: boolean;
@@ -69,7 +73,7 @@ export const SplatDebugHeader: React.FC<SplatDebugHeaderProps> = ({
   cloudCoverage, onSetCloudCoverage, windOverrideEnabled, onSetWindOverrideEnabled,
   windOverrideVal, onSetWindOverrideVal, autoWindStr, windLabelCompact,
   windBeaufort, windSpeedKmh, windCompass, auroraMode, onSetAuroraMode,
-  lightingScenario, onSetLightingScenario, lightingPreset, onSetLightingPreset,
+  lightingScenario, onSetLightingScenario, starPresetId, onSetStarPresetId, lightingPreset, onSetLightingPreset,
   autoSpin, onToggleAutoSpin, groundCamMode, onSetGroundCamMode,
   timeOfDayDeg, onSetTimeOfDayDeg,
 }) => (
@@ -261,6 +265,24 @@ export const SplatDebugHeader: React.FC<SplatDebugHeaderProps> = ({
     </div>
 
     {/* Celestial Lighting Scenario Pill */}
+    {viewMode !== 'nebula' && (
+      <div className="inline-flex items-center rounded border border-white/15 bg-black/40 p-0.5" title="Host star spectral type">
+        <span className="px-1.5 text-[10px] font-mono uppercase text-slate-400">Star</span>
+        {STAR_SPECTRAL_PRESETS.map((sp) => (
+          <button
+            key={sp.id}
+            type="button"
+            title={`${sp.spectralType} (${sp.Teff} K)`}
+            aria-pressed={starPresetId === sp.id}
+            onClick={() => onSetStarPresetId(sp.id)}
+            className={`px-1.5 py-1 rounded text-[10.5px] font-mono uppercase cursor-pointer transition-colors ${starPresetId === sp.id ? 'bg-[#58c4ff]/20 text-[#58c4ff]' : 'text-slate-400 hover:text-white'}`}
+          >
+            {sp.id}
+          </button>
+        ))}
+      </div>
+    )}
+
     {viewMode !== 'nebula' && (
       <div className="inline-flex items-center rounded border border-white/15 bg-black/40 p-0.5" title="Celestial sky lighting scenario">
         <span className="px-1.5 text-[10px] font-mono uppercase text-slate-400">Sky</span>

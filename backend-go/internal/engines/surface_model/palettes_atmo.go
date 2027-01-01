@@ -13,11 +13,27 @@ func DeriveAtmosphereAndCloudPalette(
 	isGasGiant, isIceGiant, isSupercritical, isMoltenWorld bool,
 	sudarskyClass *string,
 	Tbase float64,
+	starTeff float64,
+	gravityG float64,
+	hasLiquid bool,
 ) (AtmosphereCloudPalette, float64) {
+	phys := DerivePhysicalAtmosphereColors(PhysicalAtmosphereInput{
+		PressureBar:     pressureBar,
+		Gases:           gases,
+		StarTeff:        starTeff,
+		GravityG:        gravityG,
+		SurfaceTempK:    Tbase,
+		HasLiquid:       hasLiquid,
+		IsGasGiant:      isGasGiant,
+		IsIceGiant:      isIceGiant,
+		IsSupercritical: isSupercritical,
+		IsMoltenWorld:   isMoltenWorld,
+		SudarskyClass:   sudarskyClass,
+	})
 	if isSupercritical {
 		return AtmosphereCloudPalette{
 			ClassLabel:   "Supercritical Water Envelope (Class II Water Clouds)",
-			AtmoRgb:      [3]int{28, 96, 184},
+			AtmoRgb:      phys.AtmoRgb,
 			BandLightRgb: [3]int{242, 246, 252},
 			BandDarkRgb:  [3]int{168, 182, 200},
 			CloudRgb:     [3]int{238, 244, 250},
@@ -47,7 +63,7 @@ func DeriveAtmosphereAndCloudPalette(
 		if isIceGiant && sClass != "III" && sClass != "IV" && sClass != "V" && Tbase < 220 {
 			return AtmosphereCloudPalette{
 				ClassLabel:   fmt.Sprintf("Ice Giant Methane Envelope (Sudarsky Class %s)", sClass),
-				AtmoRgb:      [3]int{32, 138, 192},
+				AtmoRgb:      phys.AtmoRgb,
 				BandLightRgb: [3]int{145, 232, 252},
 				BandDarkRgb:  [3]int{28, 118, 168},
 				CloudRgb:     [3]int{195, 244, 255},
@@ -58,7 +74,7 @@ func DeriveAtmosphereAndCloudPalette(
 		case "V":
 			return AtmosphereCloudPalette{
 				ClassLabel:   "Sudarsky Class V (Silicate & Iron Clouds)",
-				AtmoRgb:      [3]int{96, 26, 18},
+				AtmoRgb:      phys.AtmoRgb,
 				BandLightRgb: [3]int{245, 108, 36},
 				BandDarkRgb:  [3]int{98, 28, 20},
 				CloudRgb:     [3]int{255, 148, 52},
@@ -66,7 +82,7 @@ func DeriveAtmosphereAndCloudPalette(
 		case "IV":
 			return AtmosphereCloudPalette{
 				ClassLabel:   "Sudarsky Class IV (Alkali Metal Vapor)",
-				AtmoRgb:      [3]int{42, 36, 88},
+				AtmoRgb:      phys.AtmoRgb,
 				BandLightRgb: [3]int{122, 76, 152},
 				BandDarkRgb:  [3]int{38, 32, 82},
 				CloudRgb:     [3]int{148, 98, 178},
@@ -74,7 +90,7 @@ func DeriveAtmosphereAndCloudPalette(
 		case "III":
 			return AtmosphereCloudPalette{
 				ClassLabel:   "Sudarsky Class III (Cloudless Azure)",
-				AtmoRgb:      [3]int{22, 68, 168},
+				AtmoRgb:      phys.AtmoRgb,
 				BandLightRgb: [3]int{64, 128, 232},
 				BandDarkRgb:  [3]int{18, 56, 148},
 				CloudRgb:     [3]int{92, 156, 245},
@@ -82,7 +98,7 @@ func DeriveAtmosphereAndCloudPalette(
 		case "II":
 			return AtmosphereCloudPalette{
 				ClassLabel:   "Sudarsky Class II (Water Cloud Decks)",
-				AtmoRgb:      [3]int{34, 98, 182},
+				AtmoRgb:      phys.AtmoRgb,
 				BandLightRgb: [3]int{242, 246, 252},
 				BandDarkRgb:  [3]int{176, 190, 208},
 				CloudRgb:     [3]int{240, 245, 252},
@@ -90,7 +106,7 @@ func DeriveAtmosphereAndCloudPalette(
 		default:
 			return AtmosphereCloudPalette{
 				ClassLabel:   "Sudarsky Class I (Ammonia Cloud Decks)",
-				AtmoRgb:      [3]int{176, 118, 62},
+				AtmoRgb:      phys.AtmoRgb,
 				BandLightRgb: [3]int{244, 220, 182},
 				BandDarkRgb:  [3]int{186, 122, 58},
 				CloudRgb:     [3]int{248, 228, 196},
@@ -127,7 +143,7 @@ func DeriveAtmosphereAndCloudPalette(
 	if isMoltenWorld {
 		return AtmosphereCloudPalette{
 			ClassLabel:   "Volcanic Silicate & Ash Haze (Grey)",
-			AtmoRgb:      [3]int{122, 130, 142},
+			AtmoRgb:      phys.AtmoRgb,
 			BandLightRgb: [3]int{198, 204, 214},
 			BandDarkRgb:  [3]int{96, 104, 116},
 			CloudRgb:     [3]int{182, 188, 198},
@@ -140,7 +156,7 @@ func DeriveAtmosphereAndCloudPalette(
 		}
 		return AtmosphereCloudPalette{
 			ClassLabel:   lbl,
-			AtmoRgb:      [3]int{154, 164, 178},
+			AtmoRgb:      phys.AtmoRgb,
 			BandLightRgb: [3]int{228, 234, 242},
 			BandDarkRgb:  [3]int{136, 146, 160},
 			CloudRgb:     [3]int{222, 228, 236},
@@ -153,7 +169,7 @@ func DeriveAtmosphereAndCloudPalette(
 		}
 		return AtmosphereCloudPalette{
 			ClassLabel:   lbl,
-			AtmoRgb:      [3]int{126, 148, 178},
+			AtmoRgb:      phys.AtmoRgb,
 			BandLightRgb: [3]int{232, 238, 246},
 			BandDarkRgb:  [3]int{154, 168, 186},
 			CloudRgb:     [3]int{224, 232, 242},
@@ -162,7 +178,7 @@ func DeriveAtmosphereAndCloudPalette(
 
 	return AtmosphereCloudPalette{
 		ClassLabel:   "Rayleigh Blue Atmosphere & Water/Ice Clouds",
-		AtmoRgb:      [3]int{52, 132, 226},
+		AtmoRgb:      phys.AtmoRgb,
 		BandLightRgb: [3]int{246, 250, 255},
 		BandDarkRgb:  [3]int{176, 190, 208},
 		CloudRgb:     [3]int{240, 245, 252},
@@ -175,54 +191,26 @@ func DeriveAtmosphericSkyColors(
 	gases map[string]float64,
 	isGasGiant, isSupercritical, isMoltenWorld bool,
 	starTeff float64,
+	gravityG float64,
+	surfaceTempK float64,
+	hasLiquid bool,
+	isIceGiant bool,
+	sudarskyClass *string,
 ) (zenith, horizon string, hazeFactor float64) {
-	if isSupercritical {
-		return "#1d4ed8", "#cbd5e1", 0.95
-	}
-	if isGasGiant {
-		return "#2a4463", "#94aec8", 0.9
-	}
-	if pressureBar == nil || *pressureBar <= 0.001 {
-		return "#020308", "#080d1a", 0.02
-	}
-	if isMoltenWorld {
-		return "#262c36", "#788496", 0.72
-	}
-
-	p := math.Min(20.0, *pressureBar)
-	gas := func(k string) float64 {
-		if gases == nil {
-			return 0
-		}
-		return gases[k]
-	}
-	hasCO2 := gas("CO2") > 0.45
-	hasSO2 := gas("SO2") > 0.03
-
-	if hasSO2 || (hasCO2 && p >= 2.5) {
-		return "#4b5868", "#b8c4d4", 0.92
-	}
-	if p < 0.15 || (hasCO2 && gas("N2")+gas("O2") < 0.25) {
-		return "#2d425e", "#9cb0c9", 0.45
-	}
-
-	coolBlueShift := 0.0
-	if starTeff > 7000 {
-		coolBlueShift = 14
-	} else if starTeff < 3900 {
-		coolBlueShift = -10
-	}
-	density := math.Min(1.0, p/1.2)
-	r := int(math.Max(12, float64(jsRound(22+32*density-coolBlueShift*0.5))))
-	g := int(math.Max(38, float64(jsRound(58+82*density))))
-	b := int(math.Min(255, float64(jsRound(135+110*density+coolBlueShift))))
-	hr := jsRound(138 + 68*density)
-	hg := jsRound(176 + 52*density)
-	hb := jsRound(216 + 34*density)
-
-	return fmt.Sprintf("rgb(%d, %d, %d)", r, g, b),
-		fmt.Sprintf("rgb(%d, %d, %d)", hr, hg, hb),
-		math.Min(1.0, 0.22+p*0.35)
+	phys := DerivePhysicalAtmosphereColors(PhysicalAtmosphereInput{
+		PressureBar:     pressureBar,
+		Gases:           gases,
+		StarTeff:        starTeff,
+		GravityG:        gravityG,
+		SurfaceTempK:    surfaceTempK,
+		HasLiquid:       hasLiquid,
+		IsGasGiant:      isGasGiant,
+		IsIceGiant:      isIceGiant,
+		IsSupercritical: isSupercritical,
+		IsMoltenWorld:   isMoltenWorld,
+		SudarskyClass:   sudarskyClass,
+	})
+	return phys.SkyZenithHex, phys.SkyHorizonHex, phys.HazeFactor
 }
 
 // ResolveSolidBiomeColorHex returns the hex color for a solid-surface biome.

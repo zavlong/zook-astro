@@ -32,6 +32,7 @@ import {
   computeOpticalDepthIR,
   evalZeroMeanTempPerturbation,
 } from './planetTemperatureModel';
+import { derivePhysicalAtmosphereColors } from './planetAtmosphereColor';
 
 export interface PlanetVisualPalette {
   oceanDeepHex: string;
@@ -42,6 +43,8 @@ export interface PlanetVisualPalette {
   iceHex: string;
   cloudHex: string;
   atmoHex: string;
+  skyZenithHex?: string;
+  skyHorizonHex?: string;
   starColorHex: string;
   defaultCloudCoverage: number;
   atmosphereOpacity: number;
@@ -641,6 +644,24 @@ export function derivePlanetVisualPalette(
     atmoHex = '#d89b44';
   }
 
+  const physAtmo = derivePhysicalAtmosphereColors({
+    pressureBar: info.pressureBar,
+    gases: info.activeBody.gases,
+    starTeff,
+    gravityG: info.gravityG,
+    surfaceTempK: info.tempK,
+    hasLiquid: info.hasLiquid,
+    isGasGiant: info.isGasGiant,
+    isIceGiant: info.isIceGiant,
+    isSupercritical: info.isSupercritical,
+    isMoltenWorld: info.isMolten,
+    sudarskyClass: !info.isMoon ? planet.sudarskyClass : null,
+    solventKey,
+  });
+  atmoHex = physAtmo.atmoHex;
+  const skyZenithHex = physAtmo.skyZenithHex;
+  const skyHorizonHex = physAtmo.skyHorizonHex;
+
   // User custom main palette overrides (never alters planetSeed / continents)
   const cp = moon ? moon.customPalette : planet.customPalette;
   if (cp) {
@@ -681,11 +702,7 @@ export function derivePlanetVisualPalette(
               0.86
             );
 
-  const atmosphereOpacity = info.isNoSurface
-    ? 0.78
-    : info.pressureBar < 0.005
-      ? 0.0
-      : clamp(0.24 + Math.log10(1 + info.pressureBar * 3) * 0.38, 0.2, 0.82);
+  const atmosphereOpacity = physAtmo.atmosphereOpacity;
 
   return {
     oceanDeepHex,
@@ -696,6 +713,8 @@ export function derivePlanetVisualPalette(
     iceHex,
     cloudHex,
     atmoHex,
+    skyZenithHex,
+    skyHorizonHex,
     starColorHex,
     defaultCloudCoverage,
     atmosphereOpacity,

@@ -38,6 +38,13 @@ export {
 } from './planetWindPhysics';
 
 export {
+  derivePhysicalAtmosphereColors,
+  evalStarSpectralTint,
+  type PhysicalAtmosphereColors,
+  type PhysicalAtmosphereInput,
+} from './planetAtmosphereColor';
+
+export {
   computePhysicalExposure,
   evalEclipseDimFactor,
   evalPlanetaryRingShadowTransmittance,
