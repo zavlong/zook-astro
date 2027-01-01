@@ -161,7 +161,7 @@ fn adCloudDensitySample(sp: vec3<f32>, baseAlt: f32, deckThick: f32, thresh: f32
   return smoothstep(thresh - 0.07, thresh + 0.22, combined) * vEnv;
 }
 
-// ── Entrypoint 1: Dramatic `#storm-meadow/dust.js` Sweeping Ground Dust Streamers & Sunlit Flecks ──
+// ── Entrypoint 1: Faithful `#storm-meadow` (`motes.js` + `dust.js`) Sweeping Dust Plumes & Paired Seeds ──
 @compute @workgroup_size(64, 1, 1)
 fn cs_emit_atmo_dust_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let maxDust = se.extraCounts.x;
@@ -170,13 +170,9 @@ fn cs_emit_atmo_dust_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (gid.x >= maxDust || maxDust == 0u || se.camMeta.w > 0.5 || (pressureBar < 0.002 && !isMolten) || atomicLoad(&emittedCount) >= se.counts.x) { return; }
 
   let idx = gid.x;
-  let lane = idx % 8u;
-  let isStreamer = lane < 5u;
-  // ~1,920 layered sweeping wind ribbons (`idx < 3072u`) driven by coupled `wfEvalStormWind2D`
-  if (isStreamer && idx >= 3072u) { return; }
   let seed = u.planet.planetSeed;
-  let h = adHash3(idx * 1664525u + seed * 1013904223u + 733u);
-  let h2 = adHash3(idx * 2246822519u + seed * 3266489917u + 2917u);
+  let r = adHash3(idx * 1664525u + seed * 1013904223u + 733u);
+  let hPos = adHash3(idx * 2246822519u + seed * 3266489917u + 2917u);
 
   let camEN = vec2<f32>(-u.tileRelCam.x, u.tileRelCam.z);
   let camFwdRaw = unpack2x16float(se.extraCounts.w);
@@ -187,154 +183,114 @@ fn cs_emit_atmo_dust_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let windDir = wfWindDir(seed);
   let windPerp = vec2<f32>(-windDir.y, windDir.x);
 
+  // Importance-sampled near-to-mid forward patch (`4..88 m`, concentrated near camera like `scatter.js`)
+  let spanM = select(86.0, 44.0, (idx & 1u) == 0u);
+  let anchorEN = camEN + camFwdEN * (spanM * 0.48);
+  let startEN = adWrapEN((hPos.xy - vec2<f32>(0.5)) * spanM * 2.0, anchorEN, spanM);
+
+  // Exact `motes.js` + `dust.js` shared advection for wisp + paired tumbling seed
+  let speedBase = 6.5;
+  let drift = speedBase * 0.78;
+  let life = r.g * 1.4 + 2.7;
+  let age = fract(timeSec / life + r.r);
+  let elapsed = age * life;
+  let originEN = startEN - windDir * (life * drift * 0.5);
+  let launch = smGust(originEN, timeSec - elapsed, windDir, windPerp, speedBase);
+  let phase = age * 8.0 + r.b * 37.0;
+  let sway = sin(phase) * age * 0.37;
+  let speed = (launch * 0.5 + r.b * 0.14 + 0.7) * drift;
+  var xz = originEN + windDir * (elapsed * speed) + windPerp * sway;
+
+  var wakeBrush = vec2<f32>(0.0);
+  for (var wi: u32 = 0u; wi < 3u; wi = wi + 1u) {
+    let wk = select(select(se.wake0, se.wake1, wi == 1u), se.wake2, wi == 2u);
+    if (wk.w > 0.01) {
+      let dEN = xz - vec2<f32>(wk.x, -wk.z);
+      let rW = length(dEN);
+      if (rW > 0.02 && rW < 3.6) { wakeBrush = wakeBrush + (dEN / rW) * (pow(max(1e-4, 1.0 - rW / 3.6), 1.8) * wk.w * 0.42); }
+    }
+  }
+  let liftSeed = min(1.0, length(wakeBrush));
+  xz = xz + wakeBrush * 0.24;
+
+  let horizDist = length(xz - camEN);
+  if (horizDist < 2.6 || horizDist > 92.0) { return; }
+  let gs = adSampleGround(xz.x, xz.y);
+  if (!gs.valid) { return; }
+  let seaGate = select(1.0, smoothstep(-1.5, 0.2, gs.heightM), se.camMeta.y > 0.5 && u.planet.seaLevel > 0.001);
+  if (seaGate <= 0.01) { return; }
+
+  let fl = smFlow(xz, timeSec, windStr, se.gustTimes, windDir, windPerp, speedBase);
+  let plume = smField(vec2<f32>(fl.along * smCellsPer(6.0), fl.across * smCellsPer(2.6)));
+  let streak = smField(vec2<f32>(fl.along * smCellsPer(4.8), (fl.across + plume.b) * smCellsPer(0.72)));
+
+  let upwindEN = xz - windDir * (age * 2.7 + 0.75);
+  let gsUp = adSampleGround(upwindEN.x, upwindEN.y);
+  let lee = select(0.0, clamp(gsUp.heightM - gs.heightM, 0.0, 1.8) * 0.69, gsUp.valid);
+  let gsAhead = adSampleGround(xz.x + windDir.x * 0.85, xz.y + windDir.y * 0.85);
+  let gsBehind = adSampleGround(xz.x - windDir.x * 0.85, xz.y - windDir.y * 0.85);
+  let slopeAng = clamp((select(gs.heightM, gsAhead.heightM, gsAhead.valid) - select(gs.heightM, gsBehind.heightM, gsBehind.valid)) * 0.29, -0.46, 0.46);
+
   let L = normalize(u.sunDir.xyz);
   let dayFactor = smoothstep(-0.14, 0.28, L.y);
-  let twilight = smoothstep(-0.18, 0.04, L.y) * (1.0 - smoothstep(0.04, 0.32, L.y));
-  let atmo = clamp(u.cameraMeta.y, 0.0, 1.0);
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.36);
-  let skyTint = mix(vec3<f32>(0.04, 0.06, 0.11), mix(u.skyHorizon.rgb, se.cloudColor.rgb, 0.42), dayFactor);
-  let sizeMul = clamp(se.env.z, 0.6, 1.6);
+  let sizeMul = clamp(se.env.z, 0.6, 1.6) * (0.6 + 0.8 * hPos.z);
 
-  if (isStreamer) {
-    // Two distance bands: dense low-skimming near ribbons (5..58 m) + ridge-lifting mid storm dust veils (30..180 m)
-    let isNearRibbon = lane < 3u;
-    let spanM = select(165.0, 56.0, isNearRibbon);
-    let anchorEN = camEN + camFwdEN * select(52.0, 18.0, isNearRibbon);
-    let speedMps = select(6.2 + windStr * 9.6, 4.4 + windStr * 7.8, isNearRibbon) * (0.76 + h2.x * 0.48);
-    let baseEN = adWrapEN((h.xy - vec2<f32>(0.5)) * spanM * 2.0 + windDir * (timeSec * speedMps), anchorEN, spanM);
-    let advW = wfEvalStormWind2D(baseEN, camEN, windDir, timeSec, windStr, se.gustTimes, seed);
-    let swirlCross = sin(timeSec * (0.85 + h2.y * 0.70) + h.z * 6.28318 + advW.z * 1.4) * select(5.2, 2.2, isNearRibbon);
-    let posEN = adWrapEN(baseEN + advW.xy * select(3.6, 1.45, isNearRibbon) + windPerp * swirlCross, anchorEN, spanM);
-    let horizDist = length(posEN - camEN);
-    let minD = select(30.0, 5.0, isNearRibbon);
-    let maxD = select(180.0, 58.0, isNearRibbon);
-    if (horizDist < minD || horizDist > maxD) { return; }
+  let wispLoft = (r.b * 0.68 + 0.08) * (plume.a * 0.5 + 0.75);
+  let wispRise = sin(age * 3.14159265) * (plume.r * 0.7 + streak.b * 0.48 + 0.39) * ((fl.wind + 1.0) * 0.68);
+  let wispY = gs.heightM + 0.19 + wispLoft * (lee + wispRise) + sin(phase) * 0.06;
+  let wispPos = vec3<f32>(xz.x, wispY, -xz.y);
+  let wispSight = wispPos + u.tileRelCam.xyz;
+  let wispDist = length(wispSight);
+  let clip = u.viewProj * vec4<f32>(wispSight, 1.0);
+  if (clip.w <= 0.4 || abs(clip.x) > 1.35 * clip.w || abs(clip.y) > 1.35 * clip.w) { return; }
 
-    let gs = adSampleGround(posEN.x, posEN.y);
-    if (!gs.valid) { return; }
+  let viewDir = wispSight / max(wispDist, 1e-4);
+  let back = pow(max(0.0, dot(viewDir, L)), 5.0);
+  let veil = smoothstep(0.2, 0.78, plume.g) * 0.48 + smoothstep(0.2, 0.8, streak.a) * 0.38 + 0.14;
+  let fade = smoothstep(0.0, 0.18, age) * (1.0 - smoothstep(0.58, 1.0, age));
+  let closeW = smoothstep(3.0, 7.0, wispDist);
+  let cShad = adSampleCanopyShadow(xz.x, xz.y, max(0.0, wispY - gs.heightM));
+  let sunlit = smCloudBreaks(xz, timeSec, windDir, se.env.x) * dayFactor * cShad;
+  let lifted = fl.blow / (fl.wind + 1.0);
+  let remaining = lifted * (plume.b * 0.66 + 0.5);
+  let exposed = (0.55 + 0.45 * cShad);
+  let ridgeBoost = smoothstep(0.18, 0.42, gs.slope) * 0.82 + 0.54;
+  let dustScale = mix(0.62, 1.0, clamp(se.camMeta.x + (1.0 - gs.moist) * 0.55, 0.0, 1.0));
+  let wispAlpha = clamp(mix(lifted, remaining, age * 0.4 + 0.28) * veil * exposed * ridgeBoost * (back * 0.072 + 0.068) * fade * closeW * (sunlit * 0.55 + 0.45) * seaGate * dustScale, 0.0, 0.135);
 
-    // Exact coupled storm wind field directly over rolling grass waves
-    let stormW = wfEvalStormWind2D(posEN, camEN, windDir, timeSec, windStr, se.gustTimes, seed);
-    let gustEnv = stormW.z;
-    let gustPulse = smoothstep(0.18, 1.45, gustEnv);
-    let flowMag = length(stormW.xy);
-    let flowDirEN = select(windDir, stormW.xy / flowMag, flowMag > 0.05);
-    let slopeDot = dot(vec2<f32>(gs.normalV.x, -gs.normalV.z), -flowDirEN);
-    let windwardLift = max(0.0, slopeDot);
-    let crestFactor = clamp(0.36 + gs.slope * 1.45 + windwardLift * 0.90 + gustEnv * 0.28, 0.0, 1.0);
+  let isPairedSeed = (idx % 50u) == 0u;
+  let reserveN = select(1u, 2u, isPairedSeed && wispDist < 36.0);
+  let baseSlot = atomicAdd(&emittedCount, reserveN);
+  if (baseSlot >= se.counts.x) { return; }
 
-    // Near ribbons skim low over grass (0.18..1.6 m); mid veils surge & lift off ridges (0.8..5.5 m)
-    let liftH = select(
-      clamp(0.80 + h.z * 2.20 + windwardLift * 1.65 + gs.slope * 0.85 + gustEnv * 0.72, 0.80, 5.50),
-      clamp(0.18 + h.z * 0.78 + windwardLift * 0.34 + gustEnv * 0.26, 0.18, 1.60),
-      isNearRibbon
-    );
-    let anchorPos = vec3<f32>(posEN.x, gs.heightM + liftH, -posEN.y);
-    let sight = anchorPos + u.tileRelCam.xyz;
-    let camDist = length(sight);
-    if (camDist < minD || camDist > maxD + 22.0) { return; }
-    let clip = u.viewProj * vec4<f32>(sight, 1.0);
-    if (clip.w <= 0.4) { return; }
-    let ndc = clip.xy / clip.w;
-    if (abs(ndc.x) > 1.38 || abs(ndc.y) > 1.38) { return; }
-
-    // Wispy silky veil opacity (~1,920 ribbons): near `0.005..0.016`, mid `0.004..0.012` (zero white fog wall)
-    let edgeFade = smoothstep(minD, minD + select(22.0, 6.5, isNearRibbon), horizDist)
-                 * (1.0 - smoothstep(maxD * 0.68, maxD, horizDist));
-    let waterMask = select(1.0, smoothstep(-1.5, 0.8, gs.heightM) * 0.75 + 0.25, se.camMeta.y > 0.5 && u.planet.seaLevel > 0.001);
-    let atmoWeight = clamp(atmo * (0.46 + 0.54 * max(gs.moist, se.env.x)), 0.24, 1.0);
-    let surgeW = clamp(crestFactor * atmoWeight * (0.46 + 0.54 * h2.x) * (0.58 + 0.52 * gustPulse) + gustPulse * 0.24, 0.0, 1.0);
-    let baseAlpha = select(mix(0.004, 0.012, surgeW), mix(0.005, 0.016, surgeW), isNearRibbon);
-    let alpha = clamp(baseAlpha * edgeFade * waterMask, 0.0, select(0.014, 0.018, isNearRibbon));
-    if (alpha < 0.002) { return; }
-
-    let slot = atomicAdd(&emittedCount, 1u);
-    if (slot >= se.counts.x) { return; }
-
-    // Align ribbon smoothly along local curved storm airflow & terrain slope
-    let pitchSlope = clamp(-slopeDot * 0.28 + windwardLift * 0.18 + gustPulse * 0.06, -0.30, 0.40);
-    let wAxis3 = normalize(vec3<f32>(flowDirEN.x, pitchSlope, -flowDirEN.y));
-    let wSide3 = normalize(cross(wAxis3, vec3<f32>(0.0, 1.0, 0.0)));
-    let wUp3 = normalize(cross(wSide3, wAxis3));
-    let q = adQuatFromBasis(wAxis3, wUp3, wSide3);
-
-    let aspect = mix(3.4, 5.8, h2.y) * (0.92 + gustPulse * 0.32);
-    let widM = select(mix(2.0, 4.2, h2.z), mix(0.68, 1.48, h2.z), isNearRibbon) * sizeMul;
-    let lenM = widM * aspect * (1.0 + windStr * 0.18 + gustEnv * 0.16);
-    let thickM = widM * mix(0.20, 0.34, h.z);
-
-    // Real canopy tree-shade darkening + vivid linear HDR golden backlit scatter
-    let canopySh = adSampleCanopyShadow(posEN.x, posEN.y, liftH);
-    let cosSun = max(0.0, dot(normalize(sight), L));
-    let cs2 = cosSun * cosSun; let cs4 = cs2 * cs2; let cs7 = cs4 * cs2 * cosSun;
-    let cs22 = select(0.0, pow(cosSun, 2.2), cosSun > 1e-4);
-    let fwdGold = (cs7 * 2.10 + cs22 * 0.56) * (0.88 + 0.36 * gustPulse);
-    let dustTint = mix(u.landLow.rgb * 1.18 + vec3<f32>(0.24, 0.19, 0.10), se.cloudColor.rgb, 0.38 + gs.moist * 0.34);
-    let shadeAmb = skyTint * (0.32 + 0.30 * canopySh);
-    let litBase = mix(shadeAmb, dustTint * starTint * (0.80 + 0.36 * dayFactor), canopySh * (0.38 + 0.62 * dayFactor));
-    let goldRimCol = mix(vec3<f32>(1.65, 1.24, 0.64), vec3<f32>(2.15, 1.02, 0.38), twilight * 0.85) * starTint;
-    var mistCol = litBase + goldRimCol * fwdGold * canopySh * (dayFactor + twilight * 1.20);
-    if (isMolten) {
-      mistCol = mix(mistCol, vec3<f32>(2.45, 0.72, 0.22) * (0.65 + 0.60 * h2.x), 0.76);
-    }
-
-    adWriteSplat(slot, anchorPos, 0.0, vec3<f32>(lenM, thickM, widM), alpha, q, mistCol, 0.0);
-    return;
+  let wDir3 = normalize(vec3<f32>(windDir.x, sin(slopeAng), -windDir.y));
+  let wSide3 = normalize(cross(wDir3, vec3<f32>(0.0, 1.0, 0.0)));
+  let wUp3 = normalize(cross(wSide3, wDir3));
+  let wispQ = adQuatFromBasis(wDir3, wUp3, wSide3);
+  let grow = age * 0.52 + 0.8;
+  var mistCol = mix(vec3<f32>(0.4275, 0.4575, 0.4275), vec3<f32>(0.90125, 0.88, 0.7655), sunlit) * starTint;
+  if (se.camMeta.x < 0.5) { mistCol = mix(u.landLow.rgb * 0.65, u.landLow.rgb * 1.15, sunlit) * starTint; }
+  if (isMolten) { mistCol = mix(mistCol, vec3<f32>(2.35, 0.72, 0.20), 0.72); }
+  if (wispAlpha >= 0.002) {
+    adWriteSplat(baseSlot, wispPos, 0.0, vec3<f32>(0.34, 0.08, 0.078) * sizeMul * grow, wispAlpha, wispQ, mistCol, 0.0);
   }
 
-  // Subtle low-skimming sunlit seed / pollen flecks (strictly bobY <= 1.6 m, zero sky snow dots)
-  if (lane > 6u) { return; }
-  let moteSpan = 26.0;
-  let swirlPh = timeSec * (1.25 + h2.x * 1.45) + h.z * 6.28318;
-  let driftEN = windDir * (timeSec * (1.8 + windStr * 4.6) * (0.75 + h2.y * 0.5)) + windPerp * (sin(swirlPh) * 1.6);
-  let posEN = adWrapEN((h.xy - vec2<f32>(0.5)) * moteSpan * 2.0 + driftEN, camEN, moteSpan);
-  let horizDist = length(posEN - camEN);
-  if (horizDist < 1.8 || horizDist > moteSpan * 0.94) { return; }
-  let gs = adSampleGround(posEN.x, posEN.y);
-  if (!gs.valid) { return; }
-
-  let moteW = wfEvalStormWind2D(posEN, camEN, windDir, timeSec, windStr, se.gustTimes, seed);
-  let gustB = moteW.z;
-  let bobY = clamp(0.14 + h.z * 1.12 + sin(swirlPh * 1.35 + h2.z * 6.28) * 0.14 + gustB * 0.18, 0.12, 1.60);
-  let anchorPos = vec3<f32>(posEN.x, gs.heightM + bobY, -posEN.y);
-  let sight = anchorPos + u.tileRelCam.xyz;
-  let camDist = length(sight);
-  if (camDist < 1.8 || camDist > 24.0) { return; }
-  let clip = u.viewProj * vec4<f32>(sight, 1.0);
-  if (clip.w <= 0.1) { return; }
-  let ndc = clip.xy / clip.w;
-  if (abs(ndc.x) > 1.16 || abs(ndc.y) > 1.16) { return; }
-
-  let viewDir = normalize(sight);
-  let skyFade = 1.0 - smoothstep(0.05, 0.22, viewDir.y);
-  if (skyFade <= 0.01) { return; }
-  let slot = atomicAdd(&emittedCount, 1u);
-  if (slot >= se.counts.x) { return; }
-
-  let aaFloor = camDist * max(max(se.windMeta.y, 0.0007) * 0.42, 0.00032);
-  let velEN = moteW.xy + windDir * 0.35 + windPerp * cos(swirlPh) * 0.35;
-  let vel3 = normalize(vec3<f32>(velEN.x, cos(swirlPh * 1.35) * 0.20 + gustB * 0.16, -velEN.y));
-  let side3 = normalize(cross(vel3, vec3<f32>(0.0, 1.0, 0.0)));
-  let q = adQuatFromBasis(vel3, normalize(cross(side3, vel3)), side3);
-  let moteLen = max((0.014 + (windStr + gustB * 0.75) * 0.016) * sizeMul, aaFloor * 1.10);
-  let moteRad = max((0.005 + h2.z * 0.005) * sizeMul, aaFloor * 0.60);
-
-  let canopySh = adSampleCanopyShadow(posEN.x, posEN.y, bobY);
-  let sparkle = 0.50 + 0.50 * sin(timeSec * (4.2 + h2.x * 5.5) + h.x * 62.83);
-  let mvL = max(0.0, dot(viewDir, L)); let mv2 = mvL * mvL; let mv6 = mv2 * mv2 * mv2;
-  let fwdSpark = mv6 * 1.85 * (dayFactor + twilight * 0.9) * canopySh;
-  let rangeFade = smoothstep(1.8, 3.8, camDist) * (1.0 - smoothstep(15.0, 24.0, camDist)) * skyFade;
-  let alpha = clamp(mix(0.10, 0.28, sparkle * (0.36 + 0.64 * min(1.0, fwdSpark))) * rangeFade, 0.0, 0.28);
-
-  var baseCol = mix(vec3<f32>(1.18, 1.02, 0.66), u.flora.rgb * vec3<f32>(1.30, 1.35, 0.80), 0.34);
-  if (se.camMeta.x < 0.5) { baseCol = mix(u.landLow.rgb * 1.25, se.cloudColor.rgb, 0.45); }
-  if (isMolten) { baseCol = vec3<f32>(3.2, 0.78, 0.16); }
-  let lit = select(
-    baseCol * (0.24 + (0.78 * dayFactor + fwdSpark) * canopySh) * starTint,
-    baseCol * (0.95 + sparkle * 1.35),
-    isMolten
-  );
-  adWriteSplat(slot, anchorPos, 0.0, vec3<f32>(moteLen, moteRad, moteRad), alpha, q, lit, 0.0);
+  if (reserveN == 2u && baseSlot + 1u < se.counts.x) {
+    let seedLoft = r.b * r.b + 0.34;
+    let seedRise = sin(age * 3.14159265) * (plume.r * 0.7 + streak.b * 0.48 + 0.95) * ((fl.wind + 1.0) * 0.68);
+    let seedY = gs.heightM + 0.19 + seedLoft * (lee + seedRise) + liftSeed * 0.62 + sin(phase) * 0.06;
+    let seedPos = vec3<f32>(xz.x, seedY, -xz.y);
+    let tumble = sin(phase * 1.4) * 1.25;
+    let sDir3 = normalize(vec3<f32>(windDir.x * cos(tumble), sin(tumble), -windDir.y * cos(tumble)));
+    let sSide3 = normalize(cross(sDir3, vec3<f32>(0.0, 1.0, 0.0)));
+    let sQ = adQuatFromBasis(sDir3, normalize(cross(sSide3, sDir3)), sSide3);
+    let fleck = (fl.blow * 0.68 + lifted * 0.54) * (abs(cos(tumble * 2.0)) * 0.88 + 0.12);
+    let seedAlpha = clamp(fleck * fade * closeW * (sunlit * 0.55 + 0.45) * seaGate, 0.0, 0.92);
+    var seedCol = mix(vec3<f32>(0.47, 0.50, 0.45), vec3<f32>(0.95, 0.92, 0.764), sunlit) * starTint;
+    if (isMolten) { seedCol = vec3<f32>(3.1, 0.82, 0.18); }
+    adWriteSplat(baseSlot + 1u, seedPos, 0.0, vec3<f32>(0.022, 0.007, 0.004) * sizeMul * grow, seedAlpha, sQ, seedCol, 0.0);
+  }
 }
 
 // ── Entrypoint 2: Ultra-Soft Wispy Cloud-Edge Tendrils (`flagsF = 1.0`) ──────

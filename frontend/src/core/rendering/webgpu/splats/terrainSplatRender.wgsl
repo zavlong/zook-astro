@@ -93,9 +93,9 @@ fn fs_splat_render(in: SplatVSOut) -> @location(0) vec4<f32> {
     let uL = clamp(in.localSigma.x / supR, -1.0, 1.0);
     let aU = abs(uL);
     let marginEnv = max(1e-4, 1.0 - aU * aU);
-    // Pointed acuminate leaf tip & tapered petiole base + subtle botanical margin serration
-    let serrate = 1.0 + 0.14 * sin(aU * 18.0) * marginEnv;
-    let taper = clamp(pow(marginEnv, 0.70) * serrate, 0.06, 1.14);
+    // Pointed acuminate leaf tip & tapered petiole base fusing smoothly into 5-lobe palmate fans
+    let serrate = 1.0 + 0.08 * sin(aU * 16.0) * marginEnv;
+    let taper = clamp(pow(marginEnv, 0.38) * serrate, 0.12, 1.10);
     let sy = in.localSigma.y / taper;
     r2Eval = in.localSigma.x * in.localSigma.x + sy * sy;
     if (r2Eval >= supportRadiusSq) {

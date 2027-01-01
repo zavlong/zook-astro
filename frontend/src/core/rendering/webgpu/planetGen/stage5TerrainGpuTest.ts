@@ -25,6 +25,8 @@ import terrainShrubsWgsl from './terrainShrubs.wgsl?raw';
 import terrainCityFieldWgsl from './terrainCityField.wgsl?raw';
 import terrainCitiesWgsl from './terrainCities.wgsl?raw';
 import terrainWaterWgsl from './terrainWater.wgsl?raw';
+import terrainWindFieldWgsl from '../splats/terrainWindField.wgsl?raw';
+import terrainStormMapsWgsl from '../splats/terrainStormMaps.wgsl?raw';
 import { EARTH_LIKE_PLANET_PARAMS, createPlanetParamsBuffer, packPlanetParams } from './planetParams';
 import { getSharedPlanetGpu, latLonDegToDir3D } from './sharedPlanetGpu';
 import {
@@ -87,12 +89,12 @@ export async function runStage5TerrainParityTest(): Promise<Stage5TerrainParityR
     checkMod('stage5TerrainBakeCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainPatchComputeWgsl}`),
     checkMod('stage5TerrainPatchCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainGroundMaterialsWgsl}\n${terrainCityFieldWgsl}\n${terrainPatchWgsl}`),
     checkMod('stage5LeafAtlasCheck', terrainLeafAtlasComputeWgsl),
-    checkMod('stage5TreesCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainTreesWgsl}`),
+    checkMod('stage5TreesCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainWindFieldWgsl}\n${terrainCityFieldWgsl}\n${terrainTreesWgsl}`),
     checkMod('stage5RocksIceCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainRocksIceWgsl}`),
     checkMod('stage5MarineFloraCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainMarineFloraWgsl}`),
     checkMod('stage5ShrubsCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainShrubsWgsl}`),
     checkMod('stage5CitiesCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainCitiesWgsl}`),
-    checkMod('stage5WaterCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainWaterWgsl}`),
+    checkMod('stage5WaterCheck', `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainStormMapsWgsl}\n${terrainWaterWgsl}`),
   ]);
 
   const lat = 12.5;

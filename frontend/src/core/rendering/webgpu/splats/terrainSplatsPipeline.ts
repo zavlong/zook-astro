@@ -72,6 +72,7 @@ export interface CanvasGroundSplatState {
   emitF32: Float32Array;
   shadowState: CanopyShadowState;
   canopyEmitBG: GPUBindGroup;
+  woodEmitBG: GPUBindGroup;
   shrubEmitBG: GPUBindGroup | null;
   terrainEmitBG: GPUBindGroup;
   driver: SplatSortDriverState;
@@ -128,7 +129,7 @@ function buildEmitBindGroups(
 ) {
   const { splatPosShapeBuf, splatAttrsBuf, emittedCountBuf } = s.driver;
   const { canopyShadowView, canopyShadowSampler } = s.shadowState;
-  const mkFlora = (instBuf: GPUBuffer, indBuf: GPUBuffer) => device.createBindGroup({
+  const mkFlora = (instBuf: GPUBuffer, indBuf: GPUBuffer, tmplP: GPUBuffer, tmplA: GPUBuffer) => device.createBindGroup({
     layout: res.layouts.canopyEmitBGL,
     entries: [
       { binding: 0, resource: { buffer: s.terrainUniformBuf } }, { binding: 1, resource: { buffer: s.emitUniformBuf } },
@@ -136,13 +137,14 @@ function buildEmitBindGroups(
       { binding: 4, resource: { buffer: splatPosShapeBuf } }, { binding: 5, resource: { buffer: splatAttrsBuf } },
       { binding: 6, resource: { buffer: emittedCountBuf } },
       { binding: 7, resource: canopyShadowView }, { binding: 8, resource: canopyShadowSampler },
-      { binding: 9, resource: { buffer: res.treeTemplatePosBuf } },
-      { binding: 10, resource: { buffer: res.treeTemplateAttrBuf } },
+      { binding: 9, resource: { buffer: tmplP } },
+      { binding: 10, resource: { buffer: tmplA } },
     ],
   });
   return {
-    canopyEmitBG: mkFlora(s.treeInstancesBuf, s.treeIndirectBuf),
-    shrubEmitBG: s.shrubInstancesBuf && s.shrubIndirectBuf ? mkFlora(s.shrubInstancesBuf, s.shrubIndirectBuf) : null,
+    canopyEmitBG: mkFlora(s.treeInstancesBuf, s.treeIndirectBuf, res.treeTemplatePosBuf, res.treeTemplateAttrBuf),
+    woodEmitBG: mkFlora(s.treeInstancesBuf, s.treeIndirectBuf, res.treeWoodTemplatePosBuf, res.treeWoodTemplateAttrBuf),
+    shrubEmitBG: s.shrubInstancesBuf && s.shrubIndirectBuf ? mkFlora(s.shrubInstancesBuf, s.shrubIndirectBuf, res.treeTemplatePosBuf, res.treeTemplateAttrBuf) : null,
     terrainEmitBG: device.createBindGroup({
       layout: res.layouts.terrainEmitBGL,
       entries: [
@@ -296,16 +298,18 @@ export function dispatchGroundSplats(
     f32[44] = shOrigE; f32[45] = shOrigN; f32[46] = CANOPY_SHADOW_SPAN_M; f32[47] = invSunY;
     device.queue.writeBuffer(state.emitUniformBuf, 0, state.emitStaging);
 
+    res.stormMaps.updateGusts(device, args.timeSec);
     encodeResetEmitted(enc, res.sortPipes, state.driver);
 
     const treeWG = Math.ceil(TREE_MAX_PER_ARCHETYPE / 64);
     const shrubWG = Math.ceil(SHRUB_MAX_PER_VARIANT / 64);
     const pEmit = enc.beginComputePass();
+    pEmit.setBindGroup(1, res.stormMaps.bindGroup);
     if (floraActive) {
       pEmit.setPipeline(res.emitLod1CanopyPipeline); pEmit.setBindGroup(0, state.canopyEmitBG);
       pEmit.dispatchWorkgroups(treeWG, TREE_ARCHETYPE_COUNT, 4);
-      pEmit.setPipeline(res.emitHeroTreeWoodPipeline); pEmit.setBindGroup(0, state.canopyEmitBG);
-      pEmit.dispatchWorkgroups(treeWG, TREE_ARCHETYPE_COUNT, 1);
+      pEmit.setPipeline(res.emitHeroTreeWoodPipeline); pEmit.setBindGroup(0, state.woodEmitBG);
+      pEmit.dispatchWorkgroups(treeWG, TREE_ARCHETYPE_COUNT, 8);
       pEmit.setPipeline(res.emitLod0CanopyPipeline); pEmit.setBindGroup(0, state.canopyEmitBG);
       pEmit.dispatchWorkgroups(treeWG, TREE_ARCHETYPE_COUNT, 32);
       if (state.shrubEmitBG) {

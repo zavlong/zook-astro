@@ -25,7 +25,7 @@ const ARCH_COUNT = 15, WOOD_PER_ARCH = 3_276; // 16.00%
 const LEAF_PER_ARCH = TREE_TEMPLATE_SPLATS_PER_ARCH - WOOD_PER_ARCH; // 17,204 (84.00%)
 const TAU = Math.PI * 2, TWIG_STRIDE = 14, MAX_TWIGS = 1024;
 const STRATA_AZ = 8, STRATA_Y = 4, STRATA_COUNT = STRATA_AZ * STRATA_Y, LOD_WAVES = 256;
-const LOBE_LEN_MUL: readonly number[] = [0.62, 0.86, 1.0, 0.86, 0.62];
+const LOBE_LEN_MUL: readonly number[] = [0.526, 0.81, 1.0, 0.81, 0.526];
 
 const f16F32 = new Float32Array(1);
 const f16U32 = new Uint32Array(f16F32.buffer);
@@ -401,16 +401,17 @@ function emitPairedLeafFans(ws: BakeWorkspace, rng: FastRng, st: ArchStyle): voi
       const fanPitch = rng.range(-0.14, 0.24) * st.flatY, fanTwist = rng.range(-0.20, 0.20), fanHash = rng.next();
       const lobes = Math.min(5, end - written);
       for (let li = 0; li < lobes; li++) {
-        const lOff = li - 2, lm = LOBE_LEN_MUL[li], ang = lOff * st.spread + rng.range(-0.08, 0.08), ca = Math.cos(ang), sa = Math.sin(ang);
-        const pitch = fanPitch - Math.abs(lOff) * 0.055 + rng.range(-0.08, 0.08);
+        const lOff = li - 2, lm = LOBE_LEN_MUL[li], ang = lOff * 0.574 + rng.range(-0.06, 0.06), ca = Math.cos(ang), sa = Math.sin(ang);
+        const fold = 0.16 + 0.28 * fanHash;
+        const pitch = fanPitch + fold * Math.abs(sa) + rng.range(-0.06, 0.06);
         let dx = sx * ca + fsx * sa + fux * pitch, dy = sy * ca + fsy * sa + fuy * pitch, dz = sz * ca + fsz * sa + fuz * pitch;
         const dInv = 1 / (Math.hypot(dx, dy, dz) || 1); dx *= dInv; dy *= dInv; dz *= dInv;
-        const reach = baseLen * lm * 0.64, px = bx + dx * reach, py = by + dy * reach, pz = bz + dz * reach;
+        const reach = baseLen * lm * 0.51, px = bx + dx * reach, py = by + dy * reach, pz = bz + dz * reach;
         const depth = evalRadialDepth(st, px, py, pz), accFlag = depth > st.accD && rng.next() < st.accP;
         const scX = clamp(baseLen * lm, 0.007, 0.015);
-        const scY = clamp(baseWid * (0.76 + 0.24 * lm) * (accFlag && st.biome === 4 ? 1.14 : 1.0), 0.0030, 0.0050);
+        const scY = clamp(baseWid * (0.76 + 0.24 * lm) * (accFlag && st.biome === 4 ? 1.14 : 1.0), 0.0030, 0.0052);
         writeSplat(ws.lPos, ws.lAttr, written++, px, py, pz, accFlag ? 2 + depth : depth, dx, dy, dz,
-          lOff * st.dihedral + fanTwist, scX, scY, rng.range(st.tMin, st.tMax), clamp(fanHash + rng.range(-0.07, 0.07), 0, 1));
+          -fold * sa + fanTwist, scX, scY, rng.range(st.tMin, st.tMax), clamp(fanHash + rng.range(-0.07, 0.07), 0, 1));
       }
     }
   }

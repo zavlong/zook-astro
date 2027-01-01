@@ -25,6 +25,8 @@ import terrainPatchComputeWgsl from './terrainPatchCompute.wgsl?raw';
 import terrainPatchWgsl from './terrainPatch.wgsl?raw';
 import terrainSkyDomeWgsl from './terrainSkyDome.wgsl?raw';
 import terrainWaterWgsl from './terrainWater.wgsl?raw';
+import terrainStormMapsWgsl from '../splats/terrainStormMaps.wgsl?raw';
+import { getOrCreateStormMaps, type StormMapsResources } from '../splats/terrainStormMaps';
 import type { AlienPhenotypeId, ColonyDesignation } from '../../../data/empireData';
 import { getColonyCityLightConfig } from '../../../../components/stargen/rendering/cityLightsTextureGen';
 import {
@@ -183,6 +185,7 @@ interface SharedTerrainCoreResources {
   terrainPipeline: GPURenderPipeline;
   terrainBaseFloorPipeline: GPURenderPipeline;
   waterPipeline: GPURenderPipeline;
+  stormMaps: StormMapsResources;
   ringVertsBuf: GPUBuffer;
   solidIndexBuf: GPUBuffer;
   hollowIndexBuf: GPUBuffer;
@@ -249,9 +252,25 @@ function getOrCreateSharedTerrainCoreResources(
       compileShaderOrThrow(
         ctx.device,
         'terrainWaterModule',
-        `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainWaterWgsl}`
+        `${samplePlanetWgsl}\n${planetCellNoiseWgsl}\n${terrainCityFieldWgsl}\n${terrainStormMapsWgsl}\n${terrainWaterWgsl}`
       ),
     ]);
+
+    const stormMaps = getOrCreateStormMaps(ctx.device);
+    const waterGroup0BGL = ctx.device.createBindGroupLayout({
+      label: 'terrainWaterGroup0BGL',
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+        { binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+        { binding: 3, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+        { binding: 4, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
+      ],
+    });
+    const waterPipelineLayout = ctx.device.createPipelineLayout({
+      label: 'terrainWaterPipelineLayout',
+      bindGroupLayouts: [waterGroup0BGL, stormMaps.bgl],
+    });
 
     const [
       skyPipeline,
@@ -309,7 +328,7 @@ function getOrCreateSharedTerrainCoreResources(
       }),
       ctx.device.createRenderPipelineAsync({
         label: 'terrainWaterPipeline',
-        layout: 'auto',
+        layout: waterPipelineLayout,
         vertex: { module: waterMod, entryPoint: 'vs_water' },
         fragment: {
           module: waterMod,
@@ -370,6 +389,7 @@ function getOrCreateSharedTerrainCoreResources(
       terrainPipeline,
       terrainBaseFloorPipeline,
       waterPipeline,
+      stormMaps,
       ringVertsBuf,
       solidIndexBuf,
       hollowIndexBuf,
@@ -2008,8 +2028,10 @@ export const TerrainViewportCanvas = React.forwardRef<
 
         // Draw translucent 3D liquid water layer far-to-near so distant misty rings never overdraw near swells
         if (drawWater) {
+          g.res.stormMaps.updateGusts(g.ctx.device, s.timeSec);
           pass.setPipeline(g.res.waterPipeline);
           pass.setBindGroup(0, g.waterBG);
+          pass.setBindGroup(1, g.res.stormMaps.bindGroup);
           pass.setIndexBuffer(g.res.hollowIndexBuf, 'uint32');
           for (let L = CLIPMAP_RING_COUNT - 1; L >= 1; L--) {
             if (visibleRings[L]) {
