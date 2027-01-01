@@ -179,6 +179,11 @@ const EARTH_CITY_POP_M: Record<string, number> = {
   perth: 1.5,
 };
 
+/** Single source of truth for Year-2000 Earth anchor metro population (millions). */
+export function getEarthCityAnchorPopM(name: string): number | null {
+  return EARTH_CITY_POP_M[name.toLowerCase()] ?? null;
+}
+
 const OFFWORLD_DISTRICT_POP: Record<DistrictType, number> = {
   urban_research: 240_000,
   trade_exchange: 135_000,

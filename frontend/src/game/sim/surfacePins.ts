@@ -25,7 +25,9 @@ import {
   sampleContinuousPlanetField,
   type FieldContext,
 } from './planetFieldSampler';
+import { getEarthCityAnchorPopM } from './tileOverview';
 import type {
+  DistrictType,
   GameState,
   SurfacePin,
   SurfacePinKind,
@@ -262,7 +264,7 @@ export function scorePinSuitability(
   let score = 0.5;
   let reason = 'Suitable terrain';
 
-  if (s.isWater) {
+  if (cell.isOcean || (s.isWater && !ctx.isEarth)) {
     suitable = false;
     score = 0;
     reason = 'Blocked: open water';
@@ -371,6 +373,235 @@ function makePinRecord(
   };
 }
 
+/** 1:1 mapping from macro 4X `DistrictType` to its SimCity `SurfacePinKind`. */
+export function districtToSurfacePinKind(district: DistrictType): SurfacePinKind {
+  switch (district) {
+    case 'agriculture':
+      return 'agriculture_brush';
+    case 'energy':
+      return 'solar_brush';
+    case 'extraction':
+      return 'mining_rig';
+    case 'urban_research':
+      return 'university';
+    case 'data_center':
+      return 'data_center';
+    case 'trade_exchange':
+      return 'trade_exchange';
+    case 'alloys':
+      return 'alloy_foundry';
+    case 'electronics':
+      return 'electronics_fab';
+    case 'polymers':
+      return 'polymer_plant';
+    case 'deep_mining':
+      return 'deep_mine';
+    case 'spaceport':
+      return 'spaceport';
+  }
+}
+
+/**
+ * Shared local-scale suitability & non-overlap placement solver used by BOTH
+ * autobuilding (`autoPlaceSurfacePin`) and pregenerated Earth cities (`buildPregeneratedCityPins`).
+ */
+export function findBestAutoPinDir(
+  cell: VoronoiCell,
+  body: WorldBody,
+  kind: SurfacePinKind,
+  existing: readonly SurfacePin[],
+  fieldCtx: FieldContext,
+  resolvedRadiusM: number,
+  opts?: { preferCenter?: boolean; maxSpreadM?: number; radiusRad?: number }
+): { dir: [number, number, number]; evalRes: PinSuitabilityResult; radiusRad: number } {
+  const R = Math.max(1000, resolvedRadiusM);
+  const spec = SURFACE_PIN_CATALOG[kind];
+  const radiusRad = opts?.radiusRad ?? spec.defaultRadiusM / R;
+  const center = normalizeDir3(cell.localDir ?? cell.dir);
+  const spreadM = opts?.maxSpreadM ?? (opts?.preferCenter ? 550 : 2100);
+  const spreadRad = Math.max(0.001, Math.min(0.08, spreadM / R));
+
+  const candidates = [center, ...generateFibonacciCapDirs(center, spreadRad, opts?.preferCenter ? 14 : 28)];
+  let bestDir: [number, number, number] = center;
+  let bestEval: PinSuitabilityResult | null = null;
+  let bestScore = -Infinity;
+
+  for (let idx = 0; idx < candidates.length; idx++) {
+    const cand = candidates[idx];
+    const hitsLocked = existing.some((p) => {
+      if (!p.isManual && !p.locked) return false;
+      const cosMin = Math.cos(Math.min(Math.PI, p.radiusRad + radiusRad * 0.92));
+      return dot3(cand, p.localDir) > cosMin;
+    });
+    if (hitsLocked) continue;
+
+    const overlapsAny = existing.some((p) => {
+      const cosMin = Math.cos(Math.min(Math.PI, (p.radiusRad + radiusRad) * 0.86));
+      return dot3(cand, p.localDir) > cosMin;
+    });
+
+    const ev = scorePinSuitability(cand, kind, cell, body, fieldCtx);
+    const centerBias = opts?.preferCenter ? Math.max(0, 0.25 - idx * 0.025) : 0;
+    const adjusted = ev.score + centerBias - (overlapsAny ? 0.6 : 0) - (ev.suitable ? 0 : 1.5);
+    if (!bestEval || adjusted > bestScore) {
+      bestScore = adjusted;
+      bestEval = ev;
+      bestDir = cand;
+    }
+  }
+
+  if (!bestEval) {
+    bestDir = candidates[candidates.length - 1] ?? center;
+    bestEval = scorePinSuitability(bestDir, kind, cell, body, fieldCtx);
+  }
+  return { dir: bestDir, evalRes: bestEval, radiusRad };
+}
+
+/**
+ * Generates deterministic, non-overlapping SimCity pins representing pregenerated
+ * Earth cities (owned, rival, and unclaimed) and macro Tile View autobuilt districts.
+ * Uses the exact same suitability solver (`findBestAutoPinDir`) as autobuilding.
+ * Never mutates `cell.surfacePins` so macro economy yields are never double-counted.
+ */
+export function buildPregeneratedCityPins(
+  body: WorldBody,
+  cell: VoronoiCell,
+  worldSeed: number,
+  resolvedRadiusM?: number
+): SurfacePin[] {
+  if (cell.isOcean || cell.isWater) return [];
+  const R =
+    resolvedRadiusM ??
+    compressSurfaceRadiusM(Math.max(0.2, body.radiusEarth || 1.0) * 6_371_000);
+  const fieldCtx = createFieldContext(body, worldSeed);
+  const playerPins = cell.surfacePins ?? [];
+  const occupied: SurfacePin[] = [...playerPins];
+  const generated: SurfacePin[] = [];
+
+  const pushAuto = (
+    kind: SurfacePinKind,
+    opts?: {
+      preferCenter?: boolean;
+      maxSpreadM?: number;
+      radiusM?: number;
+      districtType?: DistrictType;
+      constructionDaysRemaining?: number;
+      label?: string;
+    }
+  ): SurfacePin | null => {
+    const rRad = (opts?.radiusM ?? SURFACE_PIN_CATALOG[kind].defaultRadiusM) / R;
+    const pick = findBestAutoPinDir(cell, body, kind, occupied, fieldCtx, R, {
+      preferCenter: opts?.preferCenter,
+      maxSpreadM: opts?.maxSpreadM,
+      radiusRad: rRad,
+    });
+    if (!pick.evalRes.suitable && generated.length > 0 && pick.evalRes.reason.startsWith('Blocked:')) {
+      return null;
+    }
+    const pin = makePinRecord(
+      `pregen-${cell.id}-${generated.length}`,
+      cell.id,
+      cell.ownerFactionId ?? 'neutral',
+      kind,
+      pick.dir,
+      pick.radiusRad,
+      false,
+      pick.evalRes
+    );
+    pin.districtType = opts?.districtType;
+    if (opts?.label) pin.label = opts.label;
+    if (opts?.constructionDaysRemaining && opts.constructionDaysRemaining > 0) {
+      pin.constructionDaysTotal = opts.constructionDaysRemaining;
+      pin.constructionDaysRemaining = opts.constructionDaysRemaining;
+    }
+    generated.push(pin);
+    occupied.push(pin);
+    return pin;
+  };
+
+  const isEarth = body.isHomeworld && body.name.toLowerCase() === 'earth';
+  const activeDistrict = cell.district ?? cell.construction?.item ?? null;
+  const activeDistrictPinKind = activeDistrict ? districtToSurfacePinKind(activeDistrict) : null;
+  const hasPlayerDistrictPin = Boolean(
+    activeDistrict &&
+      playerPins.some((p) => p.districtType === activeDistrict || p.kind === activeDistrictPinKind)
+  );
+  const districtConstrDays =
+    !cell.district && cell.construction ? Math.max(1, Math.round(cell.construction.monthsRemaining * 30)) : 0;
+
+  if (isEarth && !cell.isIce) {
+    const popM =
+      getEarthCityAnchorPopM(cell.baseName ?? cell.name) ?? (Math.abs(cell.lat) > 66 ? 0.02 : 2.0);
+    const hasCorePin = playerPins.some((p) => p.kind === 'downtown_seed' || p.kind === 'dome_core');
+
+    // 1. Primary city downtown core (or polar dome for tiny high-latitude outposts)
+    if (!hasCorePin) {
+      if (popM >= 0.5) {
+        const coreScale = popM >= 15 ? 1.25 : popM >= 8 ? 1.12 : popM >= 3 ? 0.96 : 0.82;
+        pushAuto('downtown_seed', {
+          preferCenter: true,
+          maxSpreadM: 420,
+          radiusM: Math.round(SURFACE_PIN_CATALOG.downtown_seed.defaultRadiusM * coreScale),
+          label: `${cell.name} Downtown`,
+        });
+      } else {
+        pushAuto('dome_core', {
+          preferCenter: true,
+          maxSpreadM: 420,
+          label: `${cell.name} Outpost`,
+        });
+      }
+    }
+
+    // 2. Macro Tile View district landmark or zone (placed via exact autobuild suitability rules)
+    if (activeDistrict && activeDistrictPinKind && !hasPlayerDistrictPin) {
+      pushAuto(activeDistrictPinKind, {
+        maxSpreadM: 1850,
+        districtType: activeDistrict,
+        constructionDaysRemaining: districtConstrDays,
+      });
+    }
+
+    // 3. Surrounding Residential Zones scaled by metro population
+    const resCount = popM >= 8 ? 2 : popM >= 1.5 ? 1 : 0;
+    const resRadM = Math.round(
+      SURFACE_PIN_CATALOG.residential_brush.defaultRadiusM * (popM >= 12 ? 1.15 : 0.92)
+    );
+    for (let r = 0; r < resCount; r++) {
+      pushAuto('residential_brush', { maxSpreadM: 2150, radiusM: resRadM });
+    }
+
+    // 4. Natural regional economic zone (industrial for major metros, farmland for fertile plains)
+    const isRuralDistrict =
+      activeDistrict === 'agriculture' || activeDistrict === 'extraction' || activeDistrict === 'deep_mining';
+    if (popM >= 8 && !isRuralDistrict) {
+      pushAuto('industrial_brush', { maxSpreadM: 2250, radiusM: 1050 });
+    } else if ((cell.potentials?.arable ?? 0) >= 0.55 && activeDistrict !== 'agriculture') {
+      pushAuto('agriculture_brush', { maxSpreadM: 2350, radiusM: 1180 });
+    }
+  } else {
+    // Off-world / polar tiles: render macro autobuilt district + colony dome hub if unbreathable
+    if (activeDistrict && activeDistrictPinKind && !hasPlayerDistrictPin) {
+      pushAuto(activeDistrictPinKind, {
+        preferCenter: true,
+        maxSpreadM: 1600,
+        districtType: activeDistrict,
+        constructionDaysRemaining: districtConstrDays,
+      });
+    }
+    const needsDomeHub = Boolean(cell.ownerFactionId && (body.pressureBar < 0.35 || cell.isIce));
+    if (
+      needsDomeHub &&
+      !playerPins.some((p) => p.kind === 'dome_core' || p.kind === 'downtown_seed') &&
+      activeDistrictPinKind !== 'dome_core'
+    ) {
+      pushAuto('dome_core', { maxSpreadM: 1400, label: `${cell.name} Dome` });
+    }
+  }
+
+  return generated;
+}
+
 export function autoPlaceSurfacePin(
   state: GameState,
   factionId: string,
@@ -385,45 +616,19 @@ export function autoPlaceSurfacePin(
   if (cIdx < 0) return state;
   const cell = body.voronoiCells[cIdx];
   const existing = cell.surfacePins ?? [];
-  const spec = SURFACE_PIN_CATALOG[kind];
   const fieldCtx = createFieldContext(body, state.seed);
-  const center = normalizeDir3(cell.localDir ?? cell.dir);
-
-  const candidates = generateFibonacciCapDirs(center, 0.11, 24);
-  let bestDir: [number, number, number] = center;
-  let bestEval: PinSuitabilityResult | null = null;
-
-  for (const cand of candidates) {
-    // Strictly never overlap/overwrite any manually placed or locked pin
-    const hitsLocked = existing.some((p) => {
-      if (!p.isManual && !p.locked) return false;
-      const cosMin = Math.cos(p.radiusRad + spec.defaultRadiusRad * 0.8);
-      return dot3(cand, p.localDir) > cosMin;
-    });
-    if (hitsLocked) continue;
-
-    // Softly discourage stacking auto-pins right on top of each other
-    const overlapsAuto = existing.some((p) => {
-      const cosMin = Math.cos((p.radiusRad + spec.defaultRadiusRad) * 0.55);
-      return dot3(cand, p.localDir) > cosMin;
-    });
-
-    const ev = scorePinSuitability(cand, kind, cell, body, fieldCtx);
-    const adjusted = ev.score - (overlapsAuto ? 0.35 : 0);
-    if (!bestEval || adjusted > bestEval.score) {
-      bestEval = { ...ev, score: adjusted };
-      bestDir = cand;
-    }
-  }
-
-  if (!bestEval) {
-    // If every candidate overlapped a locked pin, nudge slightly outward
-    bestDir = candidates[candidates.length - 1] ?? center;
-    bestEval = scorePinSuitability(bestDir, kind, cell, body, fieldCtx);
-  }
+  const resolvedR = compressSurfaceRadiusM(Math.max(0.2, body.radiusEarth || 1.0) * 6_371_000);
+  const { dir: bestDir, evalRes: bestEval, radiusRad } = findBestAutoPinDir(
+    cell,
+    body,
+    kind,
+    existing,
+    fieldCtx,
+    resolvedR
+  );
 
   const pinId = `pin-${state.nextEntitySeq}`;
-  const pin = makePinRecord(pinId, cell.id, factionId, kind, bestDir, spec.defaultRadiusRad, false, bestEval);
+  const pin = makePinRecord(pinId, cell.id, factionId, kind, bestDir, radiusRad, false, bestEval);
   const nextCells = body.voronoiCells.map((c, i) =>
     i === cIdx ? { ...c, surfacePins: [...existing, pin] } : c
   );
@@ -544,7 +749,12 @@ function clampPinRad(raw: number | undefined, fallbackM: number, minM: number, m
 export function surfacePinsToCityPoints(
   body: WorldBody,
   cells: readonly VoronoiCell[],
-  opts?: { resolvedRadiusM?: number; includeMacroDistricts?: boolean }
+  opts?: {
+    resolvedRadiusM?: number;
+    includeMacroDistricts?: boolean;
+    includePregeneratedCities?: boolean;
+    worldSeed?: number;
+  }
 ): CityPoint[] {
   const R =
     opts?.resolvedRadiusM ??
@@ -566,15 +776,17 @@ export function surfacePinsToCityPoints(
   };
 
   for (const cell of cells) {
-    const pins = cell.surfacePins ?? [];
+    const playerPins = cell.surfacePins ?? [];
+    const includePregen = Boolean(opts?.includePregeneratedCities || opts?.includeMacroDistricts);
+    const pins = includePregen
+      ? [...playerPins, ...buildPregeneratedCityPins(body, cell, opts?.worldSeed ?? 2000, R)]
+      : playerPins;
     const baseDomed = Boolean(
       cell.isIce || (cell.habitability ?? 0.25) < 0.55 || body.pressureBar < 0.35
     );
-    let hasMacroMatch = false;
 
     for (let i = 0; i < pins.length; i++) {
       const p = pins[i];
-      if (cell.district && p.districtType === cell.district) hasMacroMatch = true;
       const seed = normSeed(700 + i * 97 + cell.siteIndex * 31);
       const name = p.label ?? SURFACE_PIN_CATALOG[p.kind].label;
       const buildState: CityPoint['buildState'] = p.isDraft
@@ -629,13 +841,15 @@ export function surfacePinsToCityPoints(
           name,
         });
       } else if (p.kind === 'downtown_seed') {
+        const coreR = clampPinRad(p.radiusRad, 580, 420, 900, R);
+        const subR = Math.min(2200 / R, coreR * 2.55);
         out.push({
           dir: p.localDir,
           lat: p.lat,
           lon: p.lon,
-          coreRadius: 580 / R,
-          suburbRadius: 1550 / R,
-          radiusRad: 1550 / R,
+          coreRadius: coreR,
+          suburbRadius: subR,
+          radiusRad: subR,
           seed,
           isDomed: baseDomed,
           buildState,
@@ -713,71 +927,6 @@ export function surfacePinsToCityPoints(
           paintZone: 'mine',
           buildState,
           name,
-        });
-      }
-    }
-
-    // Synthesize macro `cell.district` landmark/zone when inspecting starting or rival tiles
-    if (opts?.includeMacroDistricts && cell.district && !hasMacroMatch) {
-      const mDir = normalizeDir3(cell.localDir ?? cell.dir);
-      const mSeed = normSeed(313 + cell.siteIndex * 53);
-      const mState: CityPoint['buildState'] = cell.construction ? 'constructing' : 'complete';
-      const padR = 190 / R;
-      const d = cell.district;
-      const districtToLandmark: Partial<Record<typeof d, CityLandmarkType>> = {
-        urban_research: 1,
-        data_center: 2,
-        trade_exchange: 3,
-        alloys: 4,
-        electronics: 5,
-        polymers: 6,
-        deep_mining: 7,
-      };
-      const mLm = districtToLandmark[d] ?? 0;
-      if (mLm > 0) {
-        out.push({
-          dir: mDir,
-          lat: cell.lat,
-          lon: cell.lon,
-          coreRadius: 0,
-          suburbRadius: padR,
-          radiusRad: padR,
-          seed: mSeed,
-          isDomed: false,
-          landmarkType: mLm,
-          buildState: mState,
-          name: cell.name,
-        });
-      } else if (d === 'spaceport') {
-        out.push({
-          dir: mDir,
-          lat: cell.lat,
-          lon: cell.lon,
-          coreRadius: 220 / R,
-          suburbRadius: 720 / R,
-          radiusRad: 720 / R,
-          seed: mSeed,
-          isDomed: baseDomed,
-          hasSpaceport: true,
-          spaceportPos: mDir,
-          spaceportRadius: 360 / R,
-          buildState: mState,
-          name: cell.name,
-        });
-      } else {
-        const zR = 1250 / R;
-        const paintZone = d === 'agriculture' ? 'agri' : d === 'energy' ? 'solar' : 'mine';
-        out.push({
-          dir: mDir,
-          lat: cell.lat,
-          lon: cell.lon,
-          coreRadius: 0,
-          suburbRadius: zR,
-          radiusRad: zR,
-          seed: mSeed,
-          paintZone,
-          buildState: mState,
-          name: cell.name,
         });
       }
     }

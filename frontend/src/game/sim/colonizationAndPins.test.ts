@@ -11,6 +11,7 @@ import { createInitialGameState } from './initialState';
 import {
   addManualSurfaceRoad,
   autoPlaceSurfacePin,
+  buildPregeneratedCityPins,
   buildSurfacePinRoadNetwork,
   placeManualSurfacePin,
   removeSurfaceRoad,
@@ -325,5 +326,69 @@ describe('physical colonization & unified SurfacePin model', () => {
     const sCleared = removeSurfaceRoad(s, earth.id, chicago.id, chiWithRoad.surfaceRoads![0].id);
     const chiCleared = sCleared.bodies.find((b) => b.id === earth.id)!.voronoiCells.find((c) => c.id === chicago.id)!;
     expect(buildSurfacePinRoadNetwork(earth, chiCleared, earthSites, 637_100, 2000).interCityRoadCount).toBe(0);
+  });
+
+  it('generates viewable pregenerated Earth cities (owned, rival, unclaimed) using local auto-placement rules without overlapping manual pins', () => {
+    const base = createInitialGameState({ seed: 2000, tickMode: 'wego' });
+    const player = base.factions.find((f) => f.isPlayer)!;
+    const earth = base.bodies.find((b) => b.name === 'Earth')!;
+    const R = 637_100;
+    const maxSpreadRad = 2600 / R;
+
+    const dot = (a: readonly [number, number, number], b: readonly [number, number, number]) =>
+      Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]));
+
+    // Starting empire cities (Chicago, Houston, Tokyo) + unclaimed Earth cities (Denver, Sydney, Cairo)
+    for (const name of ['Chicago', 'Houston', 'Tokyo', 'Denver', 'Sydney', 'Cairo']) {
+      const cell = earth.voronoiCells.find((c) => c.name === name)!;
+      expect(cell, name).toBeDefined();
+      const pregen = buildPregeneratedCityPins(earth, cell, base.seed, R);
+      expect(pregen.length, `${name} pregen count`).toBeGreaterThanOrEqual(2);
+      expect(pregen.some((p) => p.kind === 'downtown_seed'), `${name} downtown`).toBe(true);
+      expect(pregen.some((p) => p.kind === 'residential_brush'), `${name} residential`).toBe(true);
+
+      const center = cell.localDir ?? cell.dir;
+      for (const p of pregen) {
+        expect(p.isManual).toBe(false);
+        expect(p.locked).toBe(false);
+        expect(Math.acos(dot(center, p.localDir))).toBeLessThanOrEqual(maxSpreadRad);
+      }
+      // Macro starting districts appear as exact matching pins
+      if (name === 'Chicago') expect(pregen.some((p) => p.kind === 'alloy_foundry')).toBe(true);
+      if (name === 'Houston') expect(pregen.some((p) => p.kind === 'spaceport')).toBe(true);
+      if (name === 'Tokyo') expect(pregen.some((p) => p.kind === 'university')).toBe(true);
+
+      // surfacePinsToCityPoints with includePregeneratedCities emits valid normalized seeds & landmarks
+      const pts = surfacePinsToCityPoints(earth, [cell], {
+        resolvedRadiusM: R,
+        includePregeneratedCities: true,
+        worldSeed: base.seed,
+      });
+      expect(pts.length).toBeGreaterThanOrEqual(pregen.length);
+      for (const pt of pts) {
+        expect(pt.seed).toBeGreaterThanOrEqual(0);
+        expect(pt.seed).toBeLessThan(1);
+      }
+      if (name === 'Chicago') expect(pts.some((pt) => pt.landmarkType === 4)).toBe(true);
+      if (name === 'Tokyo') expect(pts.some((pt) => pt.landmarkType === 1)).toBe(true);
+      if (name === 'Houston') expect(pts.some((pt) => pt.hasSpaceport)).toBe(true);
+    }
+
+    // Manual player pin placed at center prevents pregenerated downtown_seed overlap
+    const chicago = earth.voronoiCells.find((c) => c.name === 'Chicago')!;
+    const withMan = placeManualSurfacePin(
+      base,
+      player.id,
+      earth.id,
+      chicago.id,
+      'downtown_seed',
+      chicago.localDir ?? chicago.dir,
+      580 / R
+    );
+    const chiMan = withMan.bodies.find((b) => b.id === earth.id)!.voronoiCells.find((c) => c.id === chicago.id)!;
+    const pregenAfterMan = buildPregeneratedCityPins(earth, chiMan, base.seed, R);
+    expect(pregenAfterMan.some((p) => p.kind === 'downtown_seed')).toBe(false);
+    // And cell.surfacePins itself was NEVER mutated with pregen pins
+    expect(chiMan.surfacePins).toHaveLength(1);
   });
 });

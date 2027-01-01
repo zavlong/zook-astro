@@ -29,6 +29,7 @@ import {
   isAreaMeasuredPinKind,
 } from '../sim/simCityEngine';
 import {
+  buildPregeneratedCityPins,
   buildSurfacePinRoadNetwork,
   scorePinSuitability,
   SURFACE_PIN_CATALOG,
@@ -197,6 +198,10 @@ export function DirectTerrainEditView({
   );
 
   const pins = cell.surfacePins ?? [];
+  const pregenPins = useMemo(
+    () => buildPregeneratedCityPins(body, cell, state.seed, resolvedR),
+    [body, cell, state.seed, resolvedR]
+  );
   const activeSpec = SURFACE_PIN_CATALOG[selectedPinKind];
   const activeRoadSpec = SIMCITY_ROAD_KINDS.find((r) => r.id === roadKind) ?? SIMCITY_ROAD_KINDS[0];
   const liveResolvedR = Math.max(1000, terrainCanvasRef.current?.getResolvedRadiusM() ?? resolvedR);
@@ -211,17 +216,17 @@ export function DirectTerrainEditView({
       let bestDir = dir;
       let bestLabel: string | null = null;
       let bestDist = snapMaxRad;
-      for (const p of pins) {
+      for (const p of [...pins, ...pregenPins]) {
         const d = angularDistRad(dir, p.localDir);
         if (d <= bestDist) {
           bestDist = d;
           bestDir = p.localDir;
-          bestLabel = SURFACE_PIN_CATALOG[p.kind].label;
+          bestLabel = p.label ?? SURFACE_PIN_CATALOG[p.kind].label;
         }
       }
       return { dir: bestDir, snappedLabel: bestLabel };
     },
-    [pins, liveResolvedR]
+    [pins, pregenPins, liveResolvedR]
   );
 
   const snappedCursor = useMemo(() => {
@@ -232,7 +237,8 @@ export function DirectTerrainEditView({
   const roadNet = useMemo(() => {
     const rawSites = surfacePinsToCityPoints(body, [cell], {
       resolvedRadiusM: resolvedR,
-      includeMacroDistricts: true,
+      includePregeneratedCities: true,
+      worldSeed: state.seed,
     });
     const previewRoad =
       isRoadTool && draftRoadPoints.length >= 1 && snappedCursor
@@ -441,7 +447,10 @@ export function DirectTerrainEditView({
           cameraMode={cameraMode}
           pressureBar={body.pressureBar}
           colonyDesignation="Colony"
-          colonyPopulation={Math.max(1e6, pins.reduce((sum, p) => sum + p.deltaPopCap, 0))}
+          colonyPopulation={Math.max(
+            1e6,
+            [...pins, ...pregenPins].reduce((sum, p) => sum + p.deltaPopCap, 0)
+          )}
           colonyTechLevel={0.65}
           empireColor={owner?.colorHex ?? player.colorHex}
           citySites={roadNet.citySites}
@@ -527,6 +536,7 @@ export function DirectTerrainEditView({
       <SimCitySidebar
         body={body}
         cell={cell}
+        pregenPins={pregenPins}
         isOwner={isOwner}
         onFocusDir={(dir, distM) => terrainCanvasRef.current?.focusOnDir(dir, distM)}
         onBulldozePin={(pinId) => onBulldozePin(body.id, cell.id, pinId)}

@@ -37,7 +37,7 @@ import {
 } from '../sim/simCityEngine';
 import { SURFACE_PIN_CATALOG } from '../sim/surfacePins';
 import { formatSimDateWithDay } from '../sim/tickEngine';
-import type { DistrictType, GameState, SurfaceRoadKind, VoronoiCell, WorldBody } from '../sim/types';
+import type { DistrictType, GameState, SurfacePin, SurfaceRoadKind, VoronoiCell, WorldBody } from '../sim/types';
 import { ResourceCostStrip, ResourceIcon } from './ResourceIcons';
 
 const ROAD_LABELS: Record<SurfaceRoadKind, string> = {
@@ -192,6 +192,7 @@ export function SimCityTopBar({
 export interface SimCitySidebarProps {
   body: WorldBody;
   cell: VoronoiCell;
+  pregenPins?: readonly SurfacePin[];
   isOwner: boolean;
   onFocusDir: (dir: [number, number, number], distM: number) => void;
   onBulldozePin: (pinId: string) => void;
@@ -201,6 +202,7 @@ export interface SimCitySidebarProps {
 export function SimCitySidebar({
   body,
   cell,
+  pregenPins,
   isOwner,
   onFocusDir,
   onBulldozePin,
@@ -209,6 +211,7 @@ export function SimCitySidebar({
   const pins = cell.surfacePins ?? [];
   const roads = cell.surfaceRoads ?? [];
   const hubs = pins.filter((p) => !isAreaMeasuredPinKind(p.kind));
+  const pregenHubs = (pregenPins ?? []).filter((p) => !isAreaMeasuredPinKind(p.kind));
   const rollup = computeTileAreaDistrictRollup(cell, body);
   const districtEntries = Object.values(rollup.byDistrict).filter(
     (e): e is NonNullable<typeof e> =>
@@ -228,6 +231,7 @@ export function SimCitySidebar({
     !hasResidential &&
     !hasIndustrial &&
     hubs.length === 0 &&
+    pregenHubs.length === 0 &&
     roads.length === 0
   ) {
     return null;
@@ -301,7 +305,37 @@ export function SimCitySidebar({
         </div>
       )}
 
-      {/* 2. Discrete Buildings / Hubs */}
+      {/* 2. Pregenerated Existing City Landmarks & Cores (Read-Only Focus) */}
+      {pregenHubs.length > 0 && (
+        <div className="flex flex-col gap-1 pt-1 border-t border-line">
+          <div className="font-mono text-[8.5px] uppercase text-ink-3 tracking-wider px-1">
+            Existing City ({pregenHubs.length})
+          </div>
+          {pregenHubs.map((p) => {
+            const spec = SURFACE_PIN_CATALOG[p.kind];
+            const rem = Math.ceil(p.constructionDaysRemaining ?? 0);
+            return (
+              <button
+                key={p.id}
+                type="button"
+                title="Focus camera on existing city structure"
+                onClick={() => onFocusDir(p.localDir, 1900)}
+                className="flex items-center justify-between gap-1.5 px-1.5 py-1 rounded-xs border border-line bg-fill-1 text-[9.5px] font-mono text-left cursor-pointer hover:bg-fill-2"
+              >
+                <span className="flex items-center gap-1.5 text-ink truncate">
+                  <span className="size-2 rounded-full shrink-0" style={{ backgroundColor: spec.accentHex }} />
+                  <span className="truncate">{p.label ?? spec.shortLabel}</span>
+                </span>
+                <span className={`text-[8px] uppercase shrink-0 ${rem > 0 ? 'text-warn' : 'text-ink-3'}`}>
+                  {rem > 0 ? `${rem}d` : 'Base'}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* 3. Player Discrete Buildings / Hubs */}
       {hubs.length > 0 && (
         <div className="flex flex-col gap-1 pt-1 border-t border-line">
           <div className="font-mono text-[8.5px] uppercase text-ink-3 tracking-wider px-1">

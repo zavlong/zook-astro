@@ -189,7 +189,7 @@ export function generateFibonacciCapDirs(
 
   const out: [number, number, number][] = [];
   const golden = Math.PI * (3 - Math.sqrt(5));
-  const cosMax = Math.cos(clamp(angularRadiusRad, 0.02, Math.PI * 0.5));
+  const cosMax = Math.cos(clamp(angularRadiusRad, 1e-5, Math.PI * 0.5));
   for (let i = 0; i < n; i++) {
     const f = (i + 0.5) / n;
     const cosAng = lerp(1, cosMax, f);
@@ -310,7 +310,9 @@ export function sampleContinuousPlanetField(
   ];
   const e1 = evalRawElevation([dir[0] + u1[0] * eps, dir[1] + u1[1] * eps, dir[2] + u1[2] * eps], ctx);
   const e2 = evalRawElevation([dir[0] + u2[0] * eps, dir[1] + u2[1] * eps, dir[2] + u2[2] * eps], ctx);
-  const slope = clamp(Math.hypot(e1 - elevation, e2 - elevation) / eps * 0.14, 0, 1);
+  const se1 = ctx.hasOcean && elevation >= ctx.seaLevel ? Math.max(ctx.seaLevel, e1) : e1;
+  const se2 = ctx.hasOcean && elevation >= ctx.seaLevel ? Math.max(ctx.seaLevel, e2) : e2;
+  const slope = clamp(Math.hypot(se1 - elevation, se2 - elevation) / eps * 0.14, 0, 1);
   const stSlope = clamp((slope - 0.06) / (0.34 - 0.06), 0, 1);
   const flatness = clamp(1 - stSlope * stSlope * (3 - 2 * stSlope), 0.08, 0.98);
 

@@ -205,7 +205,7 @@ export function SimCityToolPalette({
                 title={locked ? `${spec.label} (Locked: requires ${reqTech})` : spec.label}
                 onClick={() => onSelectTool(spec.id)}
                 className={cx(
-                  'inline-flex items-center gap-1.5 h-7 px-2 rounded-xs border font-mono text-[10px] transition-colors shrink-0',
+                  'inline-flex items-center gap-1 h-7 px-1.5 rounded-xs border font-mono text-[9.5px] transition-colors shrink-0',
                   locked
                     ? 'border-transparent text-ink-3/50 opacity-60 cursor-not-allowed'
                     : isActive
