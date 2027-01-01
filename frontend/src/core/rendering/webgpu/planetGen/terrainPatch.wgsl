@@ -894,10 +894,28 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
       }
     }
 
-    // Fine asphalt grit normal perturbation + crisp inner/outer curb lip tilt
+    // Fine asphalt grit / concrete slab PBR texture perturbation + crisp inner/outer curb lip tilt
+    let roadPbrFade = 1.0 - smoothstep(32.0, 145.0, dist);
+    if (roadPbrFade > 0.01) {
+      let roadUv = vec2<f32>(roadAlongM, roadDistM) * 0.22;
+      let roadMip = clamp(log2(max(1.0, dist * 0.22)), 0.0, 6.0);
+      let isConcreteRoadMat = inCurb || roadTypeOut == ROAD_TYPE_CAUSEWAY || roadTypeOut == ROAD_TYPE_DOMED_CORRIDOR
+        || (roadTypeOut == ROAD_TYPE_CANAL && roadDistM >= max(3.0, roadHalfM - 2.4));
+      let roadLayer = select(11, 12, isConcreteRoadMat); // 11 = asphalt_road, 12 = arch_concrete
+      let rAlbS = textureSampleLevel(pbrAlbedoTex, pbrSampler, roadUv, roadLayer, roadMip);
+      let rNrmS = textureSampleLevel(pbrNormalTex, pbrSampler, roadUv, roadLayer, roadMip);
+      let rLuma = max(0.04, dot(rAlbS.rgb, vec3<f32>(0.299, 0.587, 0.114)));
+      if (!inVerge && !(roadTypeOut == ROAD_TYPE_CANAL && roadDistM < max(3.0, roadHalfM - 2.4))) {
+        let pbrMul = clamp(rAlbS.rgb / rLuma, vec3<f32>(0.76), vec3<f32>(1.28)) * mix(0.68, 1.38, rLuma);
+        roadAlb = roadAlb * mix(vec3<f32>(1.0), pbrMul, roadPbrFade * 0.85) * mix(1.0, rAlbS.a, roadPbrFade * 0.65);
+        rRough = mix(rRough, clamp(rNrmS.a, 0.44, 0.96), roadPbrFade * 0.72);
+        let rnT = (rNrmS.xyz * 2.0 - 1.0) * (0.48 * roadPbrFade);
+        N = normalize(N + vec3<f32>(rnT.x, 0.0, rnT.y));
+      }
+    }
     let innerLip = (1.0 - smoothstep(0.0, 0.16, abs(roadDistM - carriageHalfM))) * select(0.0, 1.0, isSurfaceRoad);
     let outerLip = (1.0 - smoothstep(0.0, 0.16, abs(roadDistM - curbOuterM))) * select(0.0, 1.0, isSurfaceRoad);
-    N = normalize(N + vec3<f32>(aggGrain * 0.16 + innerLip * 0.22 - outerLip * 0.18, 0.0, nAsph1 * gritFade * 0.12));
+    N = normalize(N + vec3<f32>(aggGrain * 0.10 + innerLip * 0.22 - outerLip * 0.18, 0.0, nAsph1 * gritFade * 0.08));
 
     let rBlend = select(roadMask * 0.97, roadMask * 0.56, roadTypeOut == ROAD_TYPE_UNDERWATER_TUBE);
     biomeCol = mix(biomeCol, roadAlb, rBlend);
@@ -1051,17 +1069,44 @@ fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
   var N_eff = N;
   var pbrAO: f32 = 1.0;
   let pbrFade = (1.0 - smoothstep(26.0, 98.0, dist)) * isSatLayer * (1.0 - cityGroundMask) * (1.0 - submergedMask);
+  let plazaPbrFade = (1.0 - smoothstep(32.0, 130.0, dist)) * isSatLayer * cityGroundMask * (1.0 - roadMask) * (1.0 - submergedMask);
+  if (plazaPbrFade > 0.01) {
+    let ePosP = dot(lp, u.east.xyz);
+    let nPosP = dot(lp, u.north.xyz);
+    let uvPlaza = vec2<f32>(ePosP, nPosP) * 0.14;
+    let plazaMip = clamp(log2(max(1.0, dist * 0.18)), 0.0, 6.0);
+    let aConc = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvPlaza, 12, plazaMip);
+    let nConc = textureSampleLevel(pbrNormalTex, pbrSampler, uvPlaza, 12, plazaMip);
+    let cLuma = max(0.06, dot(aConc.rgb, vec3<f32>(0.299, 0.587, 0.114)));
+    biomeCol = biomeCol * mix(vec3<f32>(1.0), clamp(aConc.rgb / cLuma, vec3<f32>(0.80), vec3<f32>(1.22)) * mix(0.74, 1.28, cLuma), plazaPbrFade * 0.78);
+    pbrAO = mix(pbrAO, aConc.a, plazaPbrFade * 0.70);
+    let cnT = (nConc.xyz * 2.0 - 1.0) * (0.42 * plazaPbrFade);
+    N_eff = normalize(N_eff + vec3<f32>(cnT.x, 0.0, cnT.y));
+    matRough = mix(matRough, clamp(nConc.a, 0.56, 0.94), plazaPbrFade * 0.65);
+  }
   if (pbrFade > 0.01) {
     let ePos = dot(lp, u.east.xyz);
     let nPos = dot(lp, u.north.xyz);
     let uvA = vec2<f32>(0.29 * ePos - 0.12 * nPos, 0.12 * ePos + 0.29 * nPos);
     let uvB = vec2<f32>(uvA.x * 1.49 + uvA.y * 0.19, uvA.y * 1.49 - uvA.x * 0.19);
-    let isDarkR = isMolten > 0.5 || dot(u.landHigh.rgb, vec3<f32>(0.3, 0.6, 0.1)) < 0.34;
-    let rockL = select(4, 5, isDarkR);
+    let hasFrzR = u.sunDir.w > 1.0 && isMolten < 0.5;
+    let isCryoR = (tempK < u.sunDir.w + 1.0 && hasFrzR && u.landHigh.b > u.landHigh.r * 1.05)
+      || (u.landHigh.b > u.landHigh.r * 1.14 && u.landHigh.b > 0.52);
+    let isBasaltR = isMolten > 0.5 || dot(u.landHigh.rgb, vec3<f32>(0.3, 0.6, 0.1)) < 0.30;
+    let isSulfurR = (u.landHigh.r > 0.42 && u.landHigh.g > 0.33 && u.landHigh.b < u.landHigh.r * 0.72 && u.landHigh.r < u.landHigh.g * 1.38)
+      || (f32(u.planet.tectonicMode) > 1.5 && u.landHigh.r > u.landHigh.b * 1.2);
+    let isMartianR = u.landLow.r > u.landLow.b * 1.38 && u.landLow.r > u.landLow.g * 1.12;
+    var rockL: i32 = 4; // rock_granite
+    if (isCryoR) { rockL = 10; } // ice_glacial
+    else if (isBasaltR) { rockL = 5; } // rock_basalt
+    else if (isSulfurR) { rockL = 9; } // rock_sulfur_volc
+    else if (isMartianR) { rockL = 8; } // rock_martian
     let pbrMip = clamp(log2(max(1.0, dist * 0.28)), 0.0, 6.0);
     let aHum = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA, 2, pbrMip);
     let aLit = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvB, 3, pbrMip);
-    let aRck = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.72, rockL, pbrMip);
+    let aRckBase = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.72, rockL, pbrMip);
+    let aIceCl = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.72, 10, pbrMip);
+    let aRck = mix(aRckBase, aIceCl, clamp(wSnow * wRock * 0.85, 0.0, 1.0));
     let aSnd = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.85, 6, pbrMip);
     let aSnw = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.65, 7, pbrMip);
     let nHum = textureSampleLevel(pbrNormalTex, pbrSampler, uvA, 2, pbrMip);

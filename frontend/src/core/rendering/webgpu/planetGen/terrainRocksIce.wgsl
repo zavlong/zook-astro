@@ -261,9 +261,12 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
     return;
   }
 
-  // Suppress surface rocks in glacial ice sheets, snowpacks, and frozen sea-ice shelves
+  // Suppress surface rocks only under deep wet snowpacks or flat sea-ice shelves,
+  // preserving dry cold-desert (Mars) sandstone boulders & cryo-ice shoreline outcrops.
   let elev = s4.x;
   let altNorm = clamp((elev - seaLevel) / max(0.01, 1.0 - seaLevel), 0.0, 1.0);
+  let isDryColdDesert = !hasOcean;
+  let isCryoOutcrop = (u.landHigh.b > u.landHigh.r * 1.04) || (hasOcean && tempK <= freezingK + 6.0 && altNorm > 0.015);
   if (freezingK > 1.0 && u.flags.z < 0.5) {
     if (hasOcean && elev <= seaLevel + 0.008 && tempK <= freezingK + 2.5) {
       return;
@@ -271,7 +274,7 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
     let snowBase = 1.0 - smootherstep(freezingK - 22.0, freezingK + 6.0, tempK);
     let alpineSnow = smootherstep(0.50, 0.90, altNorm) * (1.0 - smootherstep(freezingK - 6.0, freezingK + 18.0, tempK));
     let landSnowMask = clamp(snowBase * (0.42 + 0.68 * smootherstep(0.08, 0.55, moist)) + alpineSnow * 0.72, 0.0, 1.0);
-    if (landSnowMask > 0.42 || tempK <= freezingK - 4.0) {
+    if (!isDryColdDesert && !isCryoOutcrop && landSnowMask > 0.78) {
       return;
     }
   }
@@ -330,12 +333,12 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
   }
 
   let hKeep = hash3f(ce, cn, faceId + 3, seed + 22481u);
-  let airlessBoost = select(0.0, 0.14, u.cameraMeta.y < 0.08);
+  let barrenBoost = select(0.0, 0.24, u.flags.x < 0.5 || u.cameraMeta.y < 0.08 || isDryColdDesert || isCryoOutcrop);
   // Biased toward steeper slopes, ridges (`lf.w`), crater rims (`max(0, lf.z)`), and scree
   let rockSuit = clamp(
-    0.04 + smoothstep(0.06, 0.50, slope) * 0.28 + lf.w * 0.20 + max(0.0, lf.z) * 0.18 + airlessBoost,
+    0.04 + smoothstep(0.06, 0.50, slope) * 0.28 + lf.w * 0.20 + max(0.0, lf.z) * 0.18 + barrenBoost,
     0.0,
-    0.48
+    0.66
   ) * suburbRockThin * propDensR;
   if (hKeep > rockSuit) {
     return;
@@ -347,7 +350,8 @@ fn cs_place_rocks(@builtin(global_invocation_id) gid: vec3<u32>) {
   let hTilt = hash3f(ce, cn, faceId + 27, seed + 23311u);
 
   let variantId = min(3u, u32(hVar * 4.0));
-  let radiusM = mix(0.35, 2.8, pow(hSize, 1.8));
+  let maxRockR = select(2.8, 3.8, isDryColdDesert || isCryoOutcrop);
+  let radiusM = mix(0.45, maxRockR, pow(hSize, 1.65));
   // Sink 15–25% below groundHeight for rock-solid grounding
   let sinkM = radiusM * (0.15 + hSink * 0.10);
 
@@ -638,20 +642,29 @@ fn fs_rock(in: RockVSOut) -> @location(0) vec4<f32> {
   let camDist = in.instMeta.z;
   let detailFade = 1.0 - smoothstep(24.0, 145.0, camDist);
 
-  // Triplanar photographic PBR sampling (`rock_granite` layer 4 / `rock_basalt` layer 5)
+  // Triplanar photographic PBR sampling across 5 exotic planet rock/ice layers (4,5,8,9,10)
   let w3 = pow(abs(in.objNormal), vec3<f32>(4.0));
   let triW = w3 / max(1e-4, w3.x + w3.y + w3.z);
   let pS = in.objPos * 0.85 + vec3<f32>(tint * 1.73, tint * 0.61, tint * 2.19);
-  let isDarkRock = u.flags.z > 0.5 || dot(u.landHigh.rgb, vec3<f32>(0.3, 0.6, 0.1)) < 0.34;
-  let rockLayer = select(4, 5, isDarkRock);
-  let aXY = textureSample(pbrAlbedoTex, pbrSampler, pS.xy, rockLayer);
-  let aYZ = textureSample(pbrAlbedoTex, pbrSampler, pS.yz, rockLayer);
-  let aXZ = textureSample(pbrAlbedoTex, pbrSampler, pS.xz, rockLayer);
+  let rockMip = clamp(log2(max(1.0, camDist * 0.14)), 0.0, 6.0);
+  let isCryoRock = (capBiome > 1.5 && u.landHigh.b > u.landHigh.r * 1.05) || (u.landHigh.b > u.landHigh.r * 1.14 && u.landHigh.b > 0.52);
+  let isBasaltRock = u.flags.z > 0.5 || dot(u.landHigh.rgb, vec3<f32>(0.3, 0.6, 0.1)) < 0.30;
+  let isSulfurRock = (u.landHigh.r > 0.42 && u.landHigh.g > 0.33 && u.landHigh.b < u.landHigh.r * 0.72 && u.landHigh.r < u.landHigh.g * 1.38)
+    || (f32(u.planet.tectonicMode) > 1.5 && u.landHigh.r > u.landHigh.b * 1.2);
+  let isMartianRock = u.landLow.r > u.landLow.b * 1.38 && u.landLow.r > u.landLow.g * 1.12;
+  var rockLayer: i32 = 4; // rock_granite
+  if (isCryoRock) { rockLayer = 10; } // ice_glacial
+  else if (isBasaltRock) { rockLayer = 5; } // rock_basalt
+  else if (isSulfurRock) { rockLayer = 9; } // rock_sulfur_volc
+  else if (isMartianRock) { rockLayer = 8; } // rock_martian
+  let aXY = textureSampleLevel(pbrAlbedoTex, pbrSampler, pS.xy, rockLayer, rockMip);
+  let aYZ = textureSampleLevel(pbrAlbedoTex, pbrSampler, pS.yz, rockLayer, rockMip);
+  let aXZ = textureSampleLevel(pbrAlbedoTex, pbrSampler, pS.xz, rockLayer, rockMip);
   let rockPbr = aXY * triW.z + aYZ * triW.x + aXZ * triW.y;
 
-  let nXY = textureSample(pbrNormalTex, pbrSampler, pS.xy, rockLayer);
-  let nYZ = textureSample(pbrNormalTex, pbrSampler, pS.yz, rockLayer);
-  let nXZ = textureSample(pbrNormalTex, pbrSampler, pS.xz, rockLayer);
+  let nXY = textureSampleLevel(pbrNormalTex, pbrSampler, pS.xy, rockLayer, rockMip);
+  let nYZ = textureSampleLevel(pbrNormalTex, pbrSampler, pS.yz, rockLayer, rockMip);
+  let nXZ = textureSampleLevel(pbrNormalTex, pbrSampler, pS.xz, rockLayer, rockMip);
   let nBlend = nXY * triW.z + nYZ * triW.x + nXZ * triW.y;
 
   let triFbm = fbm3p(in.objPos * 3.1 + vec3<f32>(tint * 11.3, 0.0, tint * 5.7));
@@ -700,9 +713,10 @@ fn fs_rock(in: RockVSOut) -> @location(0) vec4<f32> {
   let skyAmbient = mix(vec3<f32>(0.026, 0.036, 0.058), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.32), dayFactor * atmo);
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.30);
 
-  // Subtle quartz/mica crystalline mineral micro-glint driven by PBR roughness map
-  let rough = clamp(nBlend.a, 0.34, 0.98);
-  let crystalSpec = pow(max(0.0, dot(N, H)), mix(64.0, 10.0, rough)) * clamp((0.76 - rough) * 1.6, 0.0, 0.55) * (1.0 - capMask * 0.6) * ndl * sunVis;
+  // Subtle quartz/mica crystalline mineral micro-glint (and glossy glacial cryo-ice sheen) driven by PBR roughness map
+  let rough = select(clamp(nBlend.a, 0.34, 0.98), clamp(nBlend.a, 0.14, 0.42), isCryoRock);
+  let crystalSpec = pow(max(0.0, dot(N, H)), mix(72.0, 10.0, rough)) * clamp((0.76 - rough) * 1.6, 0.0, 0.68) * (1.0 - capMask * 0.45) * ndl * sunVis;
+  let cryoSss = select(vec3<f32>(0.0), vec3<f32>(0.14, 0.48, 0.72) * pow(clamp(dot(V, normalize(-L + N * 0.4)), 0.0, 1.0), 3.0) * dayFactor * 0.65, isCryoRock);
 
   let aurDir = u.auroraDir.xyz;
   let aurRimCol = mix(u.auroraLight.rgb, u.auroraLight.rgb * vec3<f32>(1.18, 0.88, 1.38), u.auroraDir.w);
@@ -710,9 +724,9 @@ fn fs_rock(in: RockVSOut) -> @location(0) vec4<f32> {
   let aurRim = aurRimCol * pow(1.0 - max(0.0, dot(N, V)), 3.0) * smoothstep(-0.12, 0.65, dot(N, aurDir)) * (0.24 + capMask * 0.22) * groundAO;
   let csmRock = envEvalCsmShadow(in.relPos, camDist, N, L);
   let iblRock = mix(skyAmbient * (0.36 + 0.28 * max(0.0, N.y)), envEvalSHDiffuse(N) * 0.86, clamp(envU.iblMeta.x * 0.75, 0.0, 0.75));
-  let iblRockSpec = envSampleSpecularIbl(reflect(-V, N), rough) * pow(1.0 - max(0.0, dot(N, V)), 4.0) * clamp((0.76 - rough), 0.0, 0.45) * 0.35;
-  let secR = envEvalSecondaryLights(N, V, rough, 0.22, 0.0, 1.0);
-  var lit = albedo * (iblRock + aurTop + secR.diff + starTint * ndl * 1.24 * sunVis * envSunTransmittance() * csmRock) + starTint * crystalSpec * csmRock + secR.spec + iblRockSpec + aurRim;
+  let iblRockSpec = envSampleSpecularIbl(reflect(-V, N), rough) * pow(1.0 - max(0.0, dot(N, V)), 4.0) * clamp((0.76 - rough), 0.0, 0.58) * select(0.35, 0.68, isCryoRock);
+  let secR = envEvalSecondaryLights(N, V, rough, select(0.22, 0.48, isCryoRock), 0.0, 1.0);
+  var lit = albedo * (iblRock + aurTop + secR.diff + starTint * ndl * 1.24 * sunVis * envSunTransmittance() * csmRock) + cryoSss * csmRock + starTint * crystalSpec * csmRock + secR.spec + iblRockSpec + aurRim;
   lit = lit / (vec3<f32>(0.88) + lit * 0.30);
 
   let isUnderwater = u.flags.y > 0.5 && u.planet.seaLevel > 0.001 && u.cameraMeta.x < 0.0;
@@ -819,13 +833,30 @@ fn evalIcebergVertex(in: PropVSIn, instanceIdx: u32, isLod1: bool) -> IceVSOut {
 fn fs_iceberg(in: IceVSOut) -> @location(0) vec4<f32> {
   let waterH = in.waterMeta.x;
   let camDist = in.waterMeta.z;
-  let detailFade = 1.0 - smoothstep(20.0, 150.0, camDist);
+  let detailFade = 1.0 - smoothstep(28.0, 210.0, camDist);
 
-  var N = normalize(in.worldNormal);
+  // Triplanar photographic cryo-ice (`ice_glacial` layer 10) & snow crust (`snow_crust` layer 7)
+  let baseN = normalize(in.worldNormal);
+  let triW3 = pow(abs(baseN), vec3<f32>(4.0));
+  let triW = triW3 / max(1e-4, triW3.x + triW3.y + triW3.z);
+  let iceUv = in.objPos * vec3<f32>(1.15, 1.85, 1.15) + vec3<f32>(in.waterMeta.y * 0.37);
+  let iceMip = clamp(log2(max(1.0, camDist * 0.08)), 0.0, 6.0);
+  let iceAlb = textureSampleLevel(pbrAlbedoTex, pbrSampler, iceUv.xy, 10, iceMip) * triW.z
+    + textureSampleLevel(pbrAlbedoTex, pbrSampler, iceUv.yz, 10, iceMip) * triW.x
+    + textureSampleLevel(pbrAlbedoTex, pbrSampler, iceUv.xz, 10, iceMip) * triW.y;
+  let iceNrm = textureSampleLevel(pbrNormalTex, pbrSampler, iceUv.xy, 10, iceMip) * triW.z
+    + textureSampleLevel(pbrNormalTex, pbrSampler, iceUv.yz, 10, iceMip) * triW.x
+    + textureSampleLevel(pbrNormalTex, pbrSampler, iceUv.xz, 10, iceMip) * triW.y;
+  let snowAlb = textureSampleLevel(pbrAlbedoTex, pbrSampler, iceUv.xz * 1.1, 7, iceMip);
+
+  var N = baseN;
   if (detailFade > 0.01) {
-    let frac = fbm3p(in.objPos * vec3<f32>(4.2, 11.5, 4.2) + vec3<f32>(in.waterMeta.y));
-    let fracX = fbm3p(in.objPos * vec3<f32>(4.2, 11.5, 4.2) + vec3<f32>(in.waterMeta.y + 0.08, 0.0, 0.0));
-    N = normalize(N + vec3<f32>(fracX - frac, (frac - 0.5) * 0.4, 0.0) * (0.36 * detailFade));
+    let tN = (iceNrm.xyz * 2.0 - 1.0) * vec3<f32>(1.15, 1.15, 1.0);
+    let upRefI = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(baseN.y) > 0.90);
+    let tVecI = normalize(cross(upRefI, baseN));
+    let bVecI = normalize(cross(baseN, tVecI));
+    let nPertI = normalize(tVecI * tN.x + bVecI * tN.y + baseN * max(0.28, tN.z));
+    N = normalize(mix(baseN, nPertI, detailFade * 0.82));
   }
 
   let L = normalize(u.sunDir.xyz);
@@ -838,11 +869,13 @@ fn fs_iceberg(in: IceVSOut) -> @location(0) vec4<f32> {
   let skyAmbient = mix(vec3<f32>(0.026, 0.036, 0.058), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.36), dayFactor * atmo);
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.30);
 
-  // Snow top vs glacial cyan-blue vertical faces
+  // Snow top vs fractured glacial cyan-blue vertical faces modulated by Nano Banana PBR textures
   let snowMask = clamp(smoothstep(0.55, 0.85, N.y) * 0.78 + in.aux.x * 0.52, 0.0, 1.0) * smoothstep(0.35, 2.1, waterH);
-  let glacialBlue = mix(vec3<f32>(0.24, 0.62, 0.86), u.ice.rgb * vec3<f32>(0.76, 0.94, 1.12), 0.48);
-  let snowTop = mix(u.ice.rgb, vec3<f32>(0.97, 0.99, 1.0), 0.68);
-  var baseCol = mix(glacialBlue, snowTop, snowMask) * in.aux.y;
+  let iceLuma = max(0.08, dot(iceAlb.rgb, vec3<f32>(0.299, 0.587, 0.114)));
+  let glacialBlue = mix(vec3<f32>(0.24, 0.62, 0.86), u.ice.rgb * vec3<f32>(0.76, 0.94, 1.12), 0.48)
+    * clamp(iceAlb.rgb / iceLuma, vec3<f32>(0.72), vec3<f32>(1.32)) * mix(0.68, 1.36, iceLuma);
+  let snowTop = mix(u.ice.rgb, vec3<f32>(0.97, 0.99, 1.0), 0.68) * mix(0.76, 1.18, snowAlb.r);
+  var baseCol = mix(glacialBlue, snowTop, snowMask) * in.aux.y * mix(1.0, mix(iceAlb.a, snowAlb.a, snowMask), 0.78);
 
   // Dark wet glossy rim right above the waterline (0..1.8 m)
   let wetRim = (1.0 - smoothstep(0.0, 1.8, max(0.0, waterH))) * smoothstep(-0.6, 0.05, waterH);
@@ -857,8 +890,9 @@ fn fs_iceberg(in: IceVSOut) -> @location(0) vec4<f32> {
   let sss = pow(clamp(dot(V, sssDir), 0.0, 1.0), 3.0) * (1.0 - snowMask * 0.72) * dayFactor * smoothstep(-3.0, 1.0, waterH);
   let sssGlow = vec3<f32>(0.18, 0.68, 0.92) * sss * 0.85;
 
-  let specPower = mix(34.0, 96.0, wetRim);
-  let specGain = mix(0.36, 0.88, wetRim);
+  let iceRough = mix(clamp(iceNrm.a, 0.10, 0.42), 0.08, wetRim);
+  let specPower = mix(96.0, 18.0, iceRough);
+  let specGain = mix(0.42, 0.92, max(wetRim, 1.0 - iceRough));
   let spec = pow(max(0.0, dot(N, H)), specPower) * specGain * sunVis;
   let wrap = max(0.0, (dot(N, L) + 0.52) / 1.52);
   let aurDir = u.auroraDir.xyz;
@@ -869,8 +903,8 @@ fn fs_iceberg(in: IceVSOut) -> @location(0) vec4<f32> {
 
   let csmIce = envEvalCsmShadow(in.relPos, camDist, N, L);
   let iblIce = mix(skyAmbient * (0.56 + 0.34 * max(0.0, N.y)), envEvalSHDiffuse(N) * 0.92, clamp(envU.iblMeta.x * 0.75, 0.0, 0.75));
-  let iblIceSpec = envSampleSpecularIbl(reflect(-V, N), mix(0.32, 0.08, wetRim)) * pow(1.0 - max(0.0, dot(N, V)), 3.2) * mix(0.28, 0.65, wetRim);
-  let secI = envEvalSecondaryLights(N, V, mix(0.32, 0.08, wetRim), 0.45, 0.25, 1.0);
+  let iblIceSpec = envSampleSpecularIbl(reflect(-V, N), iceRough) * pow(1.0 - max(0.0, dot(N, V)), 3.2) * mix(0.28, 0.68, max(wetRim, 1.0 - iceRough));
+  let secI = envEvalSecondaryLights(N, V, iceRough, 0.45, 0.25, 1.0);
   var lit = baseCol * (iblIce + aurTop + secI.diff + starTint * (ndl * 0.92 + wrap * 0.40) * sunVis * envSunTransmittance() * csmIce) + sssGlow * csmIce + starTint * spec * csmIce + secI.spec + iblIceSpec + aurSpec + aurRim;
   lit = lit / (vec3<f32>(0.88) + lit * 0.30);
 

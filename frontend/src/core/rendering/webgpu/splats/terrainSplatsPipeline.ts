@@ -23,11 +23,14 @@ import {
 import { createSharedGroundSplatResources, type SharedGroundSplatResources } from './terrainSplatsInit';
 import { TREE_ARCHETYPE_COUNT, TREE_MAX_PER_ARCHETYPE } from '../planetGen/terrainTreeMesh';
 import { SHRUB_MAX_PER_VARIANT, SHRUB_VARIANT_COUNT } from '../planetGen/terrainShrubMesh';
+import { SETTLEMENT_BUFFER_BYTE_LENGTH } from '../planetGen/planetCityField';
 import type { VolumetricSplatsMode } from '../../graphicsSettings';
 
 export { createSharedGroundSplatResources, type SharedGroundSplatResources };
 
-const SPLAT_EMIT_UNIFORM_BYTES = 192;
+const SPLAT_EMIT_UNIFORM_BYTES = 208;
+const CITY_MASK_RES = 512;
+const CITY_MASK_SPAN_M = 768.0;
 const GRASS_WG_X_MAX = 32_768;
 const f16TmpF32 = new Float32Array(1);
 const f16TmpU32 = new Uint32Array(f16TmpF32.buffer);
@@ -70,6 +73,12 @@ export interface CanvasGroundSplatState {
   emitStaging: ArrayBuffer;
   emitU32: Uint32Array;
   emitF32: Float32Array;
+  cityMaskTex: GPUTexture;
+  cityMaskView: GPUTextureView;
+  cityMaskUniformBuf: GPUBuffer;
+  cityMaskFallbackBuf: GPUBuffer | null;
+  cityMaskBakeBG: GPUBindGroup;
+  lastCityMaskKey: string;
   shadowState: CanopyShadowState;
   canopyEmitBG: GPUBindGroup;
   woodEmitBG: GPUBindGroup;
@@ -115,6 +124,8 @@ export interface DispatchGroundSplatsArgs {
   dofEnabled?: boolean;
   wakeTrail?: readonly [SplatWakePoint, SplatWakePoint, SplatWakePoint];
   envLightBG?: GPUBindGroup | null;
+  hasColony?: boolean;
+  settlementVersion?: number;
   forceEmit: boolean;
 }
 
@@ -125,7 +136,7 @@ function buildEmitBindGroups(
     CanvasGroundSplatState,
     | 'terrainUniformBuf' | 'emitUniformBuf' | 'treeInstancesBuf' | 'treeIndirectBuf'
     | 'shrubInstancesBuf' | 'shrubIndirectBuf' | 'ringMetaBuf' | 'bakedSamplesBuf'
-    | 'bakedLandformsBuf' | 'bakedNormalsBuf' | 'shadowState' | 'driver'
+    | 'bakedLandformsBuf' | 'bakedNormalsBuf' | 'shadowState' | 'driver' | 'cityMaskView'
   >
 ) {
   const { splatPosShapeBuf, splatAttrsBuf, emittedCountBuf } = s.driver;
@@ -155,6 +166,7 @@ function buildEmitBindGroups(
         { binding: 6, resource: { buffer: splatPosShapeBuf } }, { binding: 7, resource: { buffer: splatAttrsBuf } },
         { binding: 8, resource: { buffer: emittedCountBuf } },
         { binding: 9, resource: canopyShadowView }, { binding: 10, resource: canopyShadowSampler },
+        { binding: 11, resource: s.cityMaskView },
       ],
     }),
   };
@@ -164,7 +176,7 @@ export function createCanvasGroundSplatState(
   device: GPUDevice, res: SharedGroundSplatResources,
   terrainUniformBuf: GPUBuffer, treeInstancesBuf: GPUBuffer, treeIndirectBuf: GPUBuffer,
   ringMetaBuf: GPUBuffer, bakedSamplesBuf: GPUBuffer, bakedLandformsBuf: GPUBuffer, bakedNormalsBuf: GPUBuffer,
-  shrubInstancesBuf?: GPUBuffer, shrubIndirectBuf?: GPUBuffer
+  shrubInstancesBuf?: GPUBuffer, shrubIndirectBuf?: GPUBuffer, cityPointsBuf?: GPUBuffer
 ): CanvasGroundSplatState {
   const deviceMaxSplats = computeDeviceMaxSplats(device, MAX_SPLAT_DRIVER_CAPACITY);
   const initialCapacity = quantizeSplatCapacity(524_288, deviceMaxSplats);
@@ -173,6 +185,33 @@ export function createCanvasGroundSplatState(
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
   const emitStaging = new ArrayBuffer(SPLAT_EMIT_UNIFORM_BYTES);
+  const cityMaskTex = device.createTexture({
+    label: 'groundSplatCityMask512',
+    size: [CITY_MASK_RES, CITY_MASK_RES],
+    format: 'rgba8unorm',
+    usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+  });
+  const cityMaskView = cityMaskTex.createView();
+  const cityMaskUniformBuf = device.createBuffer({
+    label: 'groundSplatCityMaskUniformBuf', size: 16,
+    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+  });
+  const cityMaskFallbackBuf = cityPointsBuf
+    ? null
+    : device.createBuffer({
+        label: 'groundSplatCityMaskFallbackSettlement',
+        size: SETTLEMENT_BUFFER_BYTE_LENGTH,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      });
+  const cityMaskBakeBG = device.createBindGroup({
+    layout: res.layouts.cityMaskBakeBGL,
+    entries: [
+      { binding: 0, resource: { buffer: terrainUniformBuf } },
+      { binding: 1, resource: { buffer: cityPointsBuf ?? cityMaskFallbackBuf! } },
+      { binding: 2, resource: { buffer: cityMaskUniformBuf } },
+      { binding: 3, resource: cityMaskView },
+    ],
+  });
   const shadowState = createCanopyShadowState(
     device, res.shadowPipes, treeInstancesBuf, treeIndirectBuf, shrubInstancesBuf, shrubIndirectBuf
   );
@@ -180,13 +219,14 @@ export function createCanvasGroundSplatState(
   const emitBGs = buildEmitBindGroups(device, res, {
     terrainUniformBuf, emitUniformBuf, treeInstancesBuf, treeIndirectBuf,
     shrubInstancesBuf, shrubIndirectBuf, ringMetaBuf, bakedSamplesBuf, bakedLandformsBuf, bakedNormalsBuf,
-    shadowState, driver,
+    shadowState, driver, cityMaskView,
   });
   return {
     deviceMaxSplats, terrainUniformBuf, treeInstancesBuf, treeIndirectBuf,
     treeTemplatePosBuf: res.treeTemplatePosBuf, treeTemplateAttrBuf: res.treeTemplateAttrBuf,
     shrubInstancesBuf, shrubIndirectBuf, ringMetaBuf, bakedSamplesBuf, bakedLandformsBuf, bakedNormalsBuf,
     emitUniformBuf, emitStaging, emitU32: new Uint32Array(emitStaging), emitF32: new Float32Array(emitStaging),
+    cityMaskTex, cityMaskView, cityMaskUniformBuf, cityMaskFallbackBuf, cityMaskBakeBG, lastCityMaskKey: '',
     shadowState, ...emitBGs, driver,
     lastEmitKey: '', lastShadowKey: '', lastEmitCamX: Infinity, lastEmitCamY: Infinity, lastEmitCamZ: Infinity,
     lastEmitFwdX: 0, lastEmitFwdY: 0, lastEmitFwdZ: 1,
@@ -249,8 +289,16 @@ export function dispatchGroundSplats(
     ? Math.min(98_304, Math.max(32_768, Math.floor((maxSplats * 0.025) / 64) * 64))
     : 0;
   const hasAnimated = floraActive || atmoActive || skyCloudSplats > 0 || waterActive || skyAuroraCount > 0;
+  const hasColony = Boolean(args.hasColony);
+  const cmOrigE = Math.round(args.camPos[0] / 32) * 32;
+  const cmOrigN = Math.round(-args.camPos[2] / 32) * 32;
+  const cityMaskKey = hasColony
+    ? `${args.planetSeed}|${args.settlementVersion ?? 0}|${cmOrigE}|${cmOrigN}`
+    : 'off';
+
   const emitKey = [
     args.planetSeed, args.scatterVersion, args.splatMode, maxSplats, subDiv, grassBladeBudget, res.pbrMaps.version,
+    cityMaskKey,
     atmoActive ? atmoDustSplats : 0, skyCloudSplats, waterBudget, skyAuroraCount,
     args.cloudQualityInt, Math.round(args.cloudCoverage * 20),
     args.splatSizeScale.toFixed(2), fullTerrain ? 1 : 0,
@@ -281,6 +329,18 @@ export function dispatchGroundSplats(
       state.lastShadowKey = shadowKey;
     }
 
+    if (hasColony && (capacityChanged || args.forceEmit || cityMaskKey !== state.lastCityMaskKey)) {
+      device.queue.writeBuffer(state.cityMaskUniformBuf, 0, new Float32Array([cmOrigE, cmOrigN, CITY_MASK_SPAN_M, 1.0]));
+      const cmPass = enc.beginComputePass();
+      cmPass.setPipeline(res.bakeCityMaskPipeline);
+      cmPass.setBindGroup(0, state.cityMaskBakeBG);
+      cmPass.dispatchWorkgroups(CITY_MASK_RES / 8, CITY_MASK_RES / 8, 1);
+      cmPass.end();
+      state.lastCityMaskKey = cityMaskKey;
+    } else if (!hasColony) {
+      state.lastCityMaskKey = 'off';
+    }
+
     const u32 = state.emitU32;
     const f32 = state.emitF32;
     u32[0] = maxSplats; u32[1] = nearCanopyCap; u32[2] = subDiv; u32[3] = grassBladeBudget;
@@ -297,6 +357,7 @@ export function dispatchGroundSplats(
     f32[36] = wake2[0]; f32[37] = wake2[1]; f32[38] = wake2[2]; f32[39] = wake2[3];
     u32[40] = atmoDustSplats; u32[41] = skyCloudSplats; u32[42] = maxSplats; u32[43] = packedCamFwdEN;
     f32[44] = shOrigE; f32[45] = shOrigN; f32[46] = CANOPY_SHADOW_SPAN_M; f32[47] = invSunY;
+    f32[48] = cmOrigE; f32[49] = cmOrigN; f32[50] = CITY_MASK_SPAN_M; f32[51] = hasColony ? 1.0 : 0.0;
     device.queue.writeBuffer(state.emitUniformBuf, 0, state.emitStaging);
 
     res.stormMaps.updateGusts(device, args.timeSec);
@@ -388,6 +449,9 @@ export function encodeGroundSplatDraws(pass: GPURenderPassEncoder, res: SharedGr
 
 export function destroyCanvasGroundSplatState(state: CanvasGroundSplatState): void {
   state.emitUniformBuf.destroy();
+  state.cityMaskTex.destroy();
+  state.cityMaskUniformBuf.destroy();
+  state.cityMaskFallbackBuf?.destroy();
   destroyCanopyShadowState(state.shadowState);
   destroySplatSortDriverState(state.driver);
 }

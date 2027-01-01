@@ -14,6 +14,7 @@ import { useGpuBackend, useGpuFps } from '../createWebGPURenderer';
 import {
   TerrainViewportCanvas,
   buildPlanetParamsForBody,
+  compressSurfaceRadiusM,
   derivePlanetVisualPalette,
   evalPlanetaryWindCellCpu,
   formatLocalWindCompact,
@@ -42,6 +43,7 @@ import {
 } from './splatDebugPresets';
 import { SplatDebugHeader } from './SplatDebugHeader';
 import { SplatDebugNebulaPane } from './SplatDebugNebulaPane';
+import { buildSplatboxColonyOverlay, type SplatColonyMode } from './splatDebugColony';
 
 const forestCoordCache = new Map<string, { lat: number; lon: number }>();
 
@@ -64,6 +66,7 @@ export const SplatDebugView: React.FC = () => {
   const [starPresetId, setStarPresetId] = useState<StarSpectralPreset['id']>('G');
   const [timeOfDayDeg, setTimeOfDayDeg] = useState(PRESET_WORLDS[0].timeOfDayDeg);
   const [auroraMode, setAuroraMode] = useState<AuroraToggleMode>('auto');
+  const [colonyMode, setColonyMode] = useState<SplatColonyMode>('off');
   const [autoSpin, setAutoSpin] = useState(true);
   const [selectedCoords, setSelectedCoords] = useState(PRESET_WORLDS[0].coords);
   const [liveTelemetry, setLiveTelemetry] = useState<SurfacePointTelemetry | null>(null);
@@ -99,6 +102,14 @@ export const SplatDebugView: React.FC = () => {
   const rightGlobeMode: VolumetricSplatsMode = gfx.volumetricSplats === 'hybrid' ? 'hybrid' : 'full';
   const auroraIntensity =
     auroraMode === 'off' ? 0.0 : auroraMode === 'vivid' ? 1.65 : world.auroraIntensity;
+  const resolvedRadiusM = useMemo(
+    () => compressSurfaceRadiusM((world.body.radiusEarth ?? 1) * 6371000),
+    [world.body.radiusEarth]
+  );
+  const colonyOverlay = useMemo(
+    () => buildSplatboxColonyOverlay(selectedCoords, colonyMode, resolvedRadiusM, params.planetSeed),
+    [selectedCoords, colonyMode, resolvedRadiusM, params.planetSeed]
+  );
 
   const fallbackWind = useMemo(() => {
     const cell = evalPlanetaryWindCellCpu(
@@ -217,6 +228,8 @@ export const SplatDebugView: React.FC = () => {
         windCompass={resolvedWind.windCompass}
         auroraMode={auroraMode}
         onSetAuroraMode={setAuroraMode}
+        colonyMode={colonyMode}
+        onSetColonyMode={setColonyMode}
         lightingScenario={lightingScenario}
         onSetLightingScenario={setLightingScenario}
         starPresetId={starPresetId}
@@ -280,6 +293,15 @@ export const SplatDebugView: React.FC = () => {
               timeOfDayDeg={timeOfDayDeg} pressureBar={world.body.pressureBar ?? 1.0}
               auroraIntensity={auroraIntensity}
               lightingScenario={lightingScenario}
+              colonyDesignation={colonyOverlay.colonyDesignation}
+              colonyPopulation={colonyOverlay.colonyPopulation}
+              colonyTechLevel={colonyOverlay.colonyTechLevel}
+              colonyPhenotypeId={colonyOverlay.colonyPhenotypeId}
+              colonyIsHivemind={colonyOverlay.colonyIsHivemind}
+              empireColor={colonyOverlay.empireColor}
+              citySites={colonyOverlay.citySites}
+              roadSegments={colonyOverlay.roadSegments}
+              interCityRoadCount={colonyOverlay.interCityRoadCount}
               windOverrideStrength={windOverrideEnabled ? windOverrideVal : null}
               onGroundTelemetry={setLiveTelemetry}
               className="w-full h-full"

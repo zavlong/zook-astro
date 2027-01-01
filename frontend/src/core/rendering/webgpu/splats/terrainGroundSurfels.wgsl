@@ -50,6 +50,9 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
   let trueGroundM = s4.w + (eastM * eastM + northM * northM) * (0.5 / max(u.anchorDir.w, 1000.0));
   let submerged = hasSea && trueGroundM < -0.1;
   if (submerged && u.cameraMeta.x >= 0.0) { return; }
+  // Leave Reverse-Z clipmap asphalt roads, curbs & precast concrete plazas completely unoccluded
+  let cityM = tgSampleCityMask(eastM, northM);
+  if (max(cityM.r, cityM.g) > 0.10) { return; }
 
   let N = normalize(n4.xyz);
   let cliffMask = smootherstep(0.14, 0.52, clamp(n4.w, 0.0, 1.0));
@@ -95,9 +98,9 @@ fn cs_emit_terrain_surface_splats(@builtin(global_invocation_id) gid: vec3<u32>)
 
   // Real photographic planetary PBR scan modulation (smooth mip fade to prevent far stripes)
   let pbrFade = (1.0 - smoothstep(28.0, 125.0, camDist)) * (1.0 - smoothstep(0.18, 0.95, spacing));
-  let isDarkRock = select(0.0, 1.0, isMolten > 0.5 || dot(u.landHigh.rgb, vec3<f32>(0.3, 0.6, 0.1)) < 0.34);
+  let rockLayer = tgSelectRockLayer(u.landLow.rgb, u.landHigh.rgb, isMolten, tempK, freezingK, hasFreeze, f32(u.planet.tectonicMode));
   let pbrMip = clamp(log2(max(1.0, spacing * 18.0 + camDist * 0.08)), 0.0, 6.0);
-  let pbrS = tgSampleGroundPbr(vec2<f32>(eastM, northM), pbrMip, aridMask, grassMask, forestMask, cliffMask, landSnow, beachMask, isDarkRock);
+  let pbrS = tgSampleGroundPbr(vec2<f32>(eastM, northM), pbrMip, aridMask, grassMask, forestMask, cliffMask, landSnow, beachMask, rockLayer);
   let pbrLuma = max(0.05, dot(pbrS.rgb, vec3<f32>(0.299, 0.587, 0.114)));
   let pbrRel = mix(vec3<f32>(1.0), clamp(pbrS.rgb / pbrLuma, vec3<f32>(0.65), vec3<f32>(1.42)) * mix(0.68, 1.38, pbrLuma), pbrFade * 0.85);
   col = clamp(col * pbrRel, vec3<f32>(0.02), vec3<f32>(1.0));

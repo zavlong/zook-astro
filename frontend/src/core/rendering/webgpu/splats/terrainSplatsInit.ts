@@ -8,6 +8,8 @@
 
 import samplePlanetWgsl from '../planetGen/samplePlanet.wgsl?raw';
 import planetCellNoiseWgsl from '../planetGen/planetCellNoise.wgsl?raw';
+import terrainCityFieldWgsl from '../planetGen/terrainCityField.wgsl?raw';
+import terrainCityMaskBakeWgsl from './terrainCityMaskBake.wgsl?raw';
 import terrainWindFieldWgsl from './terrainWindField.wgsl?raw';
 import terrainStormMapsWgsl from './terrainStormMaps.wgsl?raw';
 import terrainHeroTreeWoodSplatsWgsl from './terrainHeroTreeWoodSplats.wgsl?raw';
@@ -56,6 +58,7 @@ export interface SharedGroundSplatResources {
   emitSkyCloudsPipeline: GPUComputePipeline;
   emitWaterSplatsPipeline: GPUComputePipeline;
   emitSkyAuroraPipeline: GPUComputePipeline;
+  bakeCityMaskPipeline: GPUComputePipeline;
 }
 
 const sharedResCache = new WeakMap<GPUDevice, Map<GPUTextureFormat, Promise<SharedGroundSplatResources | null>>>();
@@ -88,6 +91,7 @@ export function createSharedGroundSplatResources(
         ['atmoDustClouds', device.createShaderModule({ label: 'terrainAtmoDustCloudsMod', code: `${prefixStorm}${terrainAtmoDustAndCloudsWgsl}` })],
         ['waterSplats', device.createShaderModule({ label: 'terrainWaterSplatsMod', code: `${prefix}${envG1}${terrainWaterSplatsWgsl}` })],
         ['skyAuroraSplats', device.createShaderModule({ label: 'terrainSkyAuroraSplatsMod', code: `${prefix}${terrainSkyAuroraSplatsWgsl}` })],
+        ['cityMaskBake', device.createShaderModule({ label: 'terrainCityMaskBakeMod', code: `${samplePlanetWgsl}\n${terrainCityFieldWgsl}\n${terrainCityMaskBakeWgsl}` })],
         ['ewaProject', device.createShaderModule({ label: 'terrainSplatEwaProjectMod', code: terrainSplatEwaProjectWgsl })],
         ['radixSort', device.createShaderModule({ label: 'terrainSplatRadixSortMod', code: terrainSplatRadixSortWgsl })],
         ['splatRender', device.createShaderModule({ label: 'terrainSplatRenderMod', code: terrainSplatRenderWgsl })],
@@ -112,7 +116,7 @@ export function createSharedGroundSplatResources(
 
       const [
         woodMod, canopyMod, shrubMod, groundMod, grassMod, atmoMod,
-        waterMod, skyAuroraMod, ewaMod, radixMod, renderMod,
+        waterMod, skyAuroraMod, cityMaskMod, ewaMod, radixMod, renderMod,
       ] = mods.map(([, m]) => m);
 
       const layouts = createGroundSplatLayouts(device);
@@ -140,7 +144,7 @@ export function createSharedGroundSplatResources(
       const [
         emitHeroTreeWoodPipeline, emitLod0CanopyPipeline, emitLod1CanopyPipeline, emitShrubSplatsPipeline,
         emitTerrainPipeline, emitGrassPipeline, emitAtmoDustPipeline, emitSkyCloudsPipeline,
-        emitWaterSplatsPipeline, emitSkyAuroraPipeline,
+        emitWaterSplatsPipeline, emitSkyAuroraPipeline, bakeCityMaskPipeline,
         resetEmittedPipeline, prepareProjectPipeline, ewaProjectPipeline, finalizeProjectionPipeline,
         radixHistPipeline, prefixScan512Pipeline, prefixAdd512Pipeline, radixReorderPipeline, splatRenderPipeline,
       ] = await Promise.all([
@@ -154,6 +158,7 @@ export function createSharedGroundSplatResources(
         cp('splatEmitSkyClouds', terrainPL, atmoMod, 'cs_emit_sky_cloud_splats'),
         cp('splatEmitWaterSplats', waterEnvPL, waterMod, 'cs_emit_water_splats'),
         cp('splatEmitSkyAurora', terrainNoStormPL, skyAuroraMod, 'cs_emit_sky_aurora_splats'),
+        cp('splatBakeCityMask', pl(layouts.cityMaskBakeBGL), cityMaskMod, 'cs_bake_city_mask'),
         cp('splatResetEmitted', ewaResetPL, ewaMod, 'cs_reset_emitted'),
         cp('splatPrepareProject', ewaResetPL, ewaMod, 'cs_prepare_project'),
         cp('splatEwaProject', ewaProjectPL, ewaMod, 'cs_ewa_project'),
@@ -250,7 +255,7 @@ export function createSharedGroundSplatResources(
         treeWoodTemplateAttrBuf,
         emitHeroTreeWoodPipeline, emitLod0CanopyPipeline, emitLod1CanopyPipeline, emitShrubSplatsPipeline,
         emitTerrainPipeline, emitGrassPipeline, emitAtmoDustPipeline, emitSkyCloudsPipeline,
-        emitWaterSplatsPipeline, emitSkyAuroraPipeline,
+        emitWaterSplatsPipeline, emitSkyAuroraPipeline, bakeCityMaskPipeline,
       };
     } catch (err) {
       console.error('[splats] Failed to initialize 3DGS ground splat pipelines:', err);

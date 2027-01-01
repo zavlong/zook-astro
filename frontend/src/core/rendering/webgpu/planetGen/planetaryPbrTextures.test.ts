@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
+  PBR_FALLBACK_SPECS,
   PBR_LAYER,
   PBR_MATERIAL_NAMES,
   generateRgbaMipChain,
 } from './planetaryPbrTextures';
 
 describe('planetaryPbrTextures', () => {
-  it('defines 8 unique PBR layers matching material filenames', () => {
-    expect(PBR_LAYER.COUNT).toBe(8);
+  it('defines 17 unique PBR layers matching material filenames and fallback specs', () => {
+    expect(PBR_LAYER.COUNT).toBe(17);
     expect(PBR_MATERIAL_NAMES.length).toBe(PBR_LAYER.COUNT);
+    expect(PBR_FALLBACK_SPECS.length).toBe(PBR_LAYER.COUNT);
     expect(new Set(PBR_MATERIAL_NAMES).size).toBe(PBR_LAYER.COUNT);
     expect(PBR_LAYER.BARK_CONIFER).toBe(0);
     expect(PBR_LAYER.BARK_BROADLEAF).toBe(1);
@@ -18,6 +20,25 @@ describe('planetaryPbrTextures', () => {
     expect(PBR_LAYER.ROCK_BASALT).toBe(5);
     expect(PBR_LAYER.SAND_REGOLITH).toBe(6);
     expect(PBR_LAYER.SNOW_CRUST).toBe(7);
+    expect(PBR_LAYER.ROCK_MARTIAN).toBe(8);
+    expect(PBR_LAYER.ROCK_SULFUR_VOLC).toBe(9);
+    expect(PBR_LAYER.ICE_GLACIAL).toBe(10);
+    expect(PBR_LAYER.ASPHALT_ROAD).toBe(11);
+    expect(PBR_LAYER.ARCH_CONCRETE).toBe(12);
+    expect(PBR_LAYER.ARCH_CURTAINWALL).toBe(13);
+    expect(PBR_LAYER.ARCH_ALLOY_METAL).toBe(14);
+    expect(PBR_LAYER.DOME_GEODESIC_GLASS).toBe(15);
+    expect(PBR_LAYER.ARCH_BIO_CHITIN).toBe(16);
+
+    for (const spec of PBR_FALLBACK_SPECS) {
+      expect(spec.albedo.length).toBe(4);
+      expect(spec.normal.length).toBe(4);
+      for (const c of [...spec.albedo, ...spec.normal]) {
+        expect(c).toBeGreaterThanOrEqual(0);
+        expect(c).toBeLessThanOrEqual(255);
+      }
+      expect(spec.normal[2]).toBe(255);
+    }
   });
 
   it('builds a full RGBA8 mip chain down to 1x1 and preserves alpha', () => {

@@ -1,7 +1,7 @@
 /**
  * Zook Astro — Shared WebGPU Planetary PBR `texture_2d_array` Resource
  *
- * Streams 8 seamless 512×512 RGBA PBR material pairs from `/textures/pbr/`:
+ * Streams 17 seamless 512×512 RGBA PBR material pairs from `/textures/pbr/`:
  *   - `albedoTex` (`rgba8unorm`, 10 mip levels): `.rgb` albedo, `.a` cavity AO
  *   - `normalTex` (`rgba8unorm`, 10 mip levels): `.rgb` tangent normal, `.a` roughness
  *
@@ -22,7 +22,16 @@ export const PBR_LAYER = {
   ROCK_BASALT: 5,
   SAND_REGOLITH: 6,
   SNOW_CRUST: 7,
-  COUNT: 8,
+  ROCK_MARTIAN: 8,
+  ROCK_SULFUR_VOLC: 9,
+  ICE_GLACIAL: 10,
+  ASPHALT_ROAD: 11,
+  ARCH_CONCRETE: 12,
+  ARCH_CURTAINWALL: 13,
+  ARCH_ALLOY_METAL: 14,
+  DOME_GEODESIC_GLASS: 15,
+  ARCH_BIO_CHITIN: 16,
+  COUNT: 17,
 } as const;
 
 export const PBR_MATERIAL_NAMES: ReadonlyArray<string> = [
@@ -34,6 +43,40 @@ export const PBR_MATERIAL_NAMES: ReadonlyArray<string> = [
   'rock_basalt',
   'sand_regolith',
   'snow_crust',
+  'rock_martian',
+  'rock_sulfur_volc',
+  'ice_glacial',
+  'asphalt_road',
+  'arch_concrete',
+  'arch_curtainwall',
+  'arch_alloy_metal',
+  'dome_geodesic_glass',
+  'arch_bio_chitin',
+];
+
+export interface PbrFallbackSpec {
+  albedo: readonly [number, number, number, number];
+  normal: readonly [number, number, number, number];
+}
+
+export const PBR_FALLBACK_SPECS: ReadonlyArray<PbrFallbackSpec> = [
+  { albedo: [110, 96, 84, 255], normal: [128, 128, 255, 226] }, // 0 bark_conifer
+  { albedo: [120, 112, 102, 255], normal: [128, 128, 255, 222] }, // 1 bark_broadleaf
+  { albedo: [108, 96, 80, 255], normal: [128, 128, 255, 234] }, // 2 soil_humus
+  { albedo: [112, 102, 82, 255], normal: [128, 128, 255, 232] }, // 3 soil_litter
+  { albedo: [132, 132, 134, 255], normal: [128, 128, 255, 198] }, // 4 rock_granite
+  { albedo: [92, 92, 96, 255], normal: [128, 128, 255, 210] }, // 5 rock_basalt
+  { albedo: [148, 136, 118, 255], normal: [128, 128, 255, 222] }, // 6 sand_regolith
+  { albedo: [212, 218, 224, 255], normal: [128, 128, 255, 144] }, // 7 snow_crust
+  { albedo: [148, 88, 66, 255], normal: [128, 128, 255, 216] }, // 8 rock_martian
+  { albedo: [146, 124, 78, 255], normal: [128, 128, 255, 218] }, // 9 rock_sulfur_volc
+  { albedo: [176, 206, 228, 255], normal: [128, 128, 255, 78] }, // 10 ice_glacial
+  { albedo: [64, 66, 70, 255], normal: [128, 128, 255, 214] }, // 11 asphalt_road
+  { albedo: [144, 146, 148, 255], normal: [128, 128, 255, 210] }, // 12 arch_concrete
+  { albedo: [104, 118, 128, 255], normal: [128, 128, 255, 68] }, // 13 arch_curtainwall
+  { albedo: [142, 148, 154, 255], normal: [128, 128, 255, 92] }, // 14 arch_alloy_metal
+  { albedo: [142, 178, 196, 255], normal: [128, 128, 255, 48] }, // 15 dome_geodesic_glass
+  { albedo: [128, 116, 102, 255], normal: [128, 128, 255, 132] }, // 16 arch_bio_chitin
 ];
 
 export interface PlanetaryPbrResources {
@@ -190,9 +233,10 @@ export function getOrCreatePlanetaryPbr(device: GPUDevice): PlanetaryPbrResource
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
   });
 
-  const fallbackAlbedo = generateRgbaMipChain(makeSolidLayer([128, 128, 128, 255]), PBR_TEX_SIZE, false);
-  const fallbackNormal = generateRgbaMipChain(makeSolidLayer([128, 128, 255, 218]), PBR_TEX_SIZE, true);
   for (let i = 0; i < PBR_LAYER.COUNT; i++) {
+    const spec = PBR_FALLBACK_SPECS[i];
+    const fallbackAlbedo = generateRgbaMipChain(makeSolidLayer(spec.albedo), PBR_TEX_SIZE, false);
+    const fallbackNormal = generateRgbaMipChain(makeSolidLayer(spec.normal), PBR_TEX_SIZE, true);
     uploadMipChainToLayer(device, albedoTex, i, fallbackAlbedo);
     uploadMipChainToLayer(device, normalTex, i, fallbackNormal);
   }

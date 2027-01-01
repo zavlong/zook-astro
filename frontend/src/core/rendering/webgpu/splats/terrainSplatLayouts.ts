@@ -9,6 +9,8 @@
 export interface GroundSplatBindGroupLayouts {
   /** Terrain surface, grass, atmo dust & sky cloud emitters (7 storage buffers, bindings 2..8). */
   terrainEmitBGL: GPUBindGroupLayout;
+  /** Colony road/plaza/suburb mask baker (`rgba8unorm` storage texture, 1 read-only storage buffer). */
+  cityMaskBakeBGL: GPUBindGroupLayout;
   /** Alias for `terrainEmitBGL` used by `terrainAtmoDustAndClouds.wgsl`. */
   atmoEmitBGL: GPUBindGroupLayout;
   /** LOD0/LOD1 branch-tip tree canopy & wood emitters (7 storage buffers, bindings 2..6, 9, 10). */
@@ -46,6 +48,17 @@ export function createGroundSplatLayouts(device: GPUDevice): GroundSplatBindGrou
       { binding: 8, visibility: C, buffer: { type: 'storage' } },
       { binding: 9, visibility: C, texture: { sampleType: 'float' } },
       { binding: 10, visibility: C, sampler: { type: 'filtering' } },
+      { binding: 11, visibility: C, texture: { sampleType: 'float' } },
+    ],
+  });
+
+  const cityMaskBakeBGL = device.createBindGroupLayout({
+    label: 'splatCityMaskBakeBGL',
+    entries: [
+      { binding: 0, visibility: C, buffer: { type: 'uniform' } },
+      { binding: 1, visibility: C, buffer: { type: 'read-only-storage' } },
+      { binding: 2, visibility: C, buffer: { type: 'uniform' } },
+      { binding: 3, visibility: C, storageTexture: { access: 'write-only', format: 'rgba8unorm' } },
     ],
   });
 
@@ -136,6 +149,7 @@ export function createGroundSplatLayouts(device: GPUDevice): GroundSplatBindGrou
 
   return {
     terrainEmitBGL,
+    cityMaskBakeBGL,
     atmoEmitBGL: terrainEmitBGL,
     canopyEmitBGL,
     ewaResetFinalizeBGL,

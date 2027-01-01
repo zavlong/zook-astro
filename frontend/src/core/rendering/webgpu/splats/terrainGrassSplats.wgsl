@@ -82,6 +82,11 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let altNorm = clamp((elev - seaLevel) / max(0.01, 1.0 - seaLevel), 0.0, 1.0);
   let trueGroundM = s4.w + (eastM * eastM + northM * northM) * (0.5 / max(u.anchorDir.w, 1000.0));
   if (hasSea && trueGroundM < 0.08) { return; }
+  // Zero grass/pebbles growing through asphalt roads, curbs, downtown plazas, or spaceport pads
+  let cityM = tgSampleCityMask(eastM, northM);
+  if (cityM.r > 0.06 || cityM.g > 0.18) { return; }
+  let isSuburbYard = cityM.b > 0.15;
+  if (isSuburbYard && hExtra.y > 0.50) { return; }
 
   let N = normalize(n4.xyz); let slope = clamp(n4.w, 0.0, 1.0);
   let dT = select(tempK - 273.15, tempK - freezingK, hasFreeze > 0.5);
@@ -121,7 +126,8 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
     var shapeR: f32 = 0.34;
     if (isSandRipple) { scRock = vec3<f32>(max(0.16 * distBoost * sizeMul, aaFloor * 1.2), max(0.024 * sizeMul, aaFloor * 0.6), max(0.042 * distBoost * sizeMul, aaFloor * 0.8)); shapeR = 0.28; }
 
-    let rPhoto = textureSampleLevel(pbrAlbedoTex, pbrSampler, vec2<f32>(eastM * 0.7, northM * 0.7), select(PBR_ROCK_GRANITE, PBR_ROCK_BASALT, isVolcanic), 1.0);
+    let pebbleRockLayer = tgSelectRockLayer(u.landLow.rgb, u.landHigh.rgb, isMolten, tempK, freezingK, hasFreeze, f32(u.planet.tectonicMode));
+    let rPhoto = textureSampleLevel(pbrAlbedoTex, pbrSampler, vec2<f32>(eastM * 0.7, northM * 0.7), pebbleRockLayer, 1.0);
     var rCol = mix(u.landLow.rgb * 0.66, u.landHigh.rgb * 0.96, mix(altNorm, sin(trueGroundM * 0.32 + h.z * 4.5) * 0.5 + 0.5, 0.45));
     if (isSandRipple) { rCol = mix(u.landLow.rgb * 1.16, vec3<f32>(0.82, 0.74, 0.56), 0.48) * (0.92 + h.z * 0.16); }
     else if (isIceShard) { rCol = mix(u.ice.rgb * 0.92, vec3<f32>(0.76, 0.90, 1.05), h.x * 0.55); }
@@ -163,7 +169,8 @@ fn cs_emit_grass_splats(@builtin(global_invocation_id) gid: vec3<u32>) {
   let bLenMul = select(select(select(select(1.0, 1.32, isSavanna), 1.15, isTropical), 0.58, isTundra), 1.12, isAlien);
   let bWidMul = select(select(select(1.0, 1.38, isTropical), 0.90, isTundra), 0.88, isAlien);
   let grassSize = mix(1.0, sizeMul, 0.42);
-  let bladeLen = max(0.14, (0.38 + 0.065 * patchN + 0.096 * tuftN) * mix(0.60, 1.32, h.z) * bLenMul * grassSize);
+  let suburbTrim = select(1.0, 0.42, isSuburbYard);
+  let bladeLen = max(0.08, (0.38 + 0.065 * patchN + 0.096 * tuftN) * mix(0.60, 1.32, h.z) * bLenMul * grassSize * suburbTrim);
   let single = min(1.0, 12.0 / max(camDist, 1.0));
   let baseW = mix(0.0019, 0.0038, hExtra.x) * pow(max(camDist, 7.0) / 7.0, 0.72) * bWidMul * grassSize;
   let parts: u32 = select(1u, 2u, tgHash1(cellSeed + 4391u) < (bladeLen + 0.27) * single);

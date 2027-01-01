@@ -809,6 +809,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       cityPointsBuf: GPUBuffer;
       cityPointsStaging: Float32Array;
       lastPackedCityCount: number;
+      settlementVersion: number;
       lastSettlementKey: {
         hasColony: boolean;
         citySites: readonly CityPoint[] | undefined;
@@ -1203,6 +1204,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           cityPointsBuf,
           cityPointsStaging,
           lastPackedCityCount: 0,
+          settlementVersion: 0,
           lastSettlementKey: null,
           skyBG,
           bakeBG,
@@ -1278,7 +1280,8 @@ export const TerrainViewportCanvas = React.forwardRef<
               bakedLandformsBuf,
               bakedNormalsBuf,
               curGpu.propState.shrubInstancesBuf,
-              curGpu.propState.shrubIndirectBuf
+              curGpu.propState.shrubIndirectBuf,
+              cityPointsBuf
             );
           }
           // Force clean prop placement pass on next frame
@@ -1886,6 +1889,7 @@ export const TerrainViewportCanvas = React.forwardRef<
             g.cityPointsStaging.fill(0, MAX_COLONY_CITIES * CITY_POINT_FLOATS, MAX_COLONY_CITIES * CITY_POINT_FLOATS + 8);
           }
           g.lastPackedCityCount = packedCityCount;
+          g.settlementVersion += 1;
           g.lastSettlementKey = {
             hasColony: hasColonyNow,
             citySites: p.citySites,
@@ -2011,6 +2015,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           g.propRes &&
             g.propState &&
             (needsFullRebake ||
+              settlementChanged ||
               !Number.isFinite(s.lastPropScatterE) ||
               propMovedM >= 64.0 ||
               Math.abs(gfx.propDensity - s.lastPropDensity) > 0.001)
@@ -2243,6 +2248,8 @@ export const TerrainViewportCanvas = React.forwardRef<
             dofEnabled: gfx.splatDof,
             wakeTrail: s.wakeTrail,
             envLightBG: g.envLightState.envLightBG,
+            hasColony: drawCities,
+            settlementVersion: g.settlementVersion,
             forceEmit: propsNeedScatter || clipUpdate.anyDirty,
           });
         }
@@ -2348,7 +2355,7 @@ export const TerrainViewportCanvas = React.forwardRef<
 
         // Translucent geodesic dome shells composited over terrain, buildings, and floating decks
         if (g.propRes && g.propState) {
-          encodeCityDomeDraws(pass, g.propRes, g.propState, drawCities);
+          encodeCityDomeDraws(pass, g.propRes, g.propState, drawCities, g.envLightState.envLightBG);
         }
 
         // Backwards-compatible no-op (sky clouds are unified into the sorted 3DGS pass above)

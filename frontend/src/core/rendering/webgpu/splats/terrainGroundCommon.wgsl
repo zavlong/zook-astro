@@ -17,7 +17,7 @@ struct SplatAttr { scaleAlpha: vec4<f32>, quatColor: vec4<u32>, };
 struct SplatEmitUniforms {
   counts: vec4<u32>, treeCfg: vec4<u32>, env: vec4<f32>, camMeta: vec4<f32>, windMeta: vec4<f32>,
   gustTimes: vec4<f32>, cloudColor: vec4<f32>, wake0: vec4<f32>, wake1: vec4<f32>, wake2: vec4<f32>,
-  extraCounts: vec4<u32>, shadowOriginSpan: vec4<f32>,
+  extraCounts: vec4<u32>, shadowOriginSpan: vec4<f32>, cityMaskOriginSpan: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> u: TerrainUniforms;
@@ -31,6 +31,7 @@ struct SplatEmitUniforms {
 @group(0) @binding(8) var<storage, read_write> emittedCount: atomic<u32>;
 @group(0) @binding(9) var canopyShadowTex: texture_2d<f32>;
 @group(0) @binding(10) var canopyShadowSampler: sampler;
+@group(0) @binding(11) var cityMaskTex: texture_2d<f32>;
 
 @group(2) @binding(0) var pbrAlbedoTex: texture_2d_array<f32>;
 @group(2) @binding(1) var pbrNormalTex: texture_2d_array<f32>;
@@ -42,6 +43,26 @@ const PBR_ROCK_GRANITE: i32 = 4;
 const PBR_ROCK_BASALT: i32 = 5;
 const PBR_SAND_REGOLITH: i32 = 6;
 const PBR_SNOW_CRUST: i32 = 7;
+const PBR_ROCK_MARTIAN: i32 = 8;
+const PBR_ROCK_SULFUR_VOLC: i32 = 9;
+const PBR_ICE_GLACIAL: i32 = 10;
+const PBR_ASPHALT_ROAD: i32 = 11;
+const PBR_ARCH_CONCRETE: i32 = 12;
+
+fn tgSelectRockLayer(
+  landLow: vec3<f32>, landHigh: vec3<f32>, isMolten: f32,
+  tempK: f32, freezingK: f32, hasFreeze: f32, tectonicMode: f32
+) -> i32 {
+  let isCryo = (tempK < freezingK + 1.0 && hasFreeze > 0.5 && landHigh.b > landHigh.r * 1.05)
+    || (landHigh.b > landHigh.r * 1.14 && landHigh.b > 0.52);
+  if (isCryo) { return PBR_ICE_GLACIAL; }
+  if (isMolten > 0.5 || dot(landHigh, vec3<f32>(0.3, 0.6, 0.1)) < 0.30) { return PBR_ROCK_BASALT; }
+  let isSulfur = (landHigh.r > 0.42 && landHigh.g > 0.33 && landHigh.b < landHigh.r * 0.72 && landHigh.r < landHigh.g * 1.38)
+    || (tectonicMode > 1.5 && landHigh.r > landHigh.b * 1.2);
+  if (isSulfur) { return PBR_ROCK_SULFUR_VOLC; }
+  if (landLow.r > landLow.b * 1.38 && landLow.r > landLow.g * 1.12) { return PBR_ROCK_MARTIAN; }
+  return PBR_ROCK_GRANITE;
+}
 
 fn tgHash1(n: u32) -> f32 {
   var x = ((n >> 16u) ^ n) * 0x45d9f3bu;
@@ -69,6 +90,12 @@ fn tgWriteSplat(slot: u32, pos: vec3<f32>, shapeAmt: f32, scaleV: vec3<f32>, alp
   splatPosShape[slot] = vec4<f32>(pos, shapeAmt);
   splatAttrs[slot] = SplatAttr(vec4<f32>(max(scaleV, vec3<f32>(0.0005)), clamp(alphaV, 0.0, 1.0)),
     vec4<u32>(pack2x16float(q.xy), pack2x16float(q.zw), pack2x16float(rgb.rg), pack2x16float(vec2<f32>(rgb.b, flagsF))));
+}
+fn tgSampleCityMask(eastM: f32, northM: f32) -> vec4<f32> {
+  if (se.cityMaskOriginSpan.w < 0.5) { return vec4<f32>(0.0); }
+  let uv = (vec2<f32>(eastM, northM) - se.cityMaskOriginSpan.xy) / max(se.cityMaskOriginSpan.z, 1.0) + vec2<f32>(0.5);
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) { return vec4<f32>(0.0); }
+  return textureSampleLevel(cityMaskTex, canopyShadowSampler, uv, 0.0);
 }
 fn tgSampleCanopyShadow(eastM: f32, northM: f32, heightAboveGroundM: f32) -> f32 {
   let h = max(0.0, heightAboveGroundM);
@@ -141,16 +168,17 @@ fn tgSnowMask(altNorm: f32, tempK: f32, moist: f32, freezingK: f32, hasFreeze: f
 // Rotated, noise-warped planetary PBR lookup for compute ground surfels (zero tiling seams).
 fn tgSampleGroundPbr(
   posEN: vec2<f32>, mipLvl: f32, aridW: f32, grassW: f32, forestW: f32,
-  cliffW: f32, snowW: f32, beachW: f32, isDarkRock: f32
+  cliffW: f32, snowW: f32, beachW: f32, rockLayer: i32
 ) -> vec4<f32> {
   let warp = (smField(posEN * smCellsPer(4.2)).rg - vec2<f32>(0.5)) * 0.24;
   let uvA = vec2<f32>(0.29 * posEN.x - 0.12 * posEN.y, 0.12 * posEN.x + 0.29 * posEN.y) + warp;
   let uvB = vec2<f32>(uvA.x * 1.49 + uvA.y * 0.19, uvA.y * 1.49 - uvA.x * 0.19);
-  let rockLayer = select(PBR_ROCK_GRANITE, PBR_ROCK_BASALT, isDarkRock > 0.5);
   let sHumus = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA, PBR_SOIL_HUMUS, mipLvl);
   let sLitter = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvB, PBR_SOIL_LITTER, mipLvl);
   let sSand = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.85, PBR_SAND_REGOLITH, mipLvl);
-  let sRock = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.72, rockLayer, mipLvl);
+  let sRockBase = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.72, rockLayer, mipLvl);
+  let sIceCliff = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.72, PBR_ICE_GLACIAL, mipLvl);
+  let sRock = mix(sRockBase, sIceCliff, clamp(snowW * cliffW * 0.85, 0.0, 1.0));
   let sSnow = textureSampleLevel(pbrAlbedoTex, pbrSampler, uvA * 0.65, PBR_SNOW_CRUST, mipLvl);
   let bank = clamp(0.45 + (smField(posEN * smCellsPer(3.1)).b - 0.5) * 1.3, 0.0, 1.0);
   var out = mix(sHumus, sLitter, clamp(forestW * 0.72 + bank * 0.42, 0.0, 1.0));

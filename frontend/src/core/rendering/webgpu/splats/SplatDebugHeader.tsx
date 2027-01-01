@@ -27,6 +27,7 @@ import {
   type AuroraToggleMode,
   type StarSpectralPreset,
 } from './splatDebugPresets';
+import { SPLAT_COLONY_MODES, type SplatColonyMode } from './splatDebugColony';
 
 const SKY_SCENARIOS: readonly { id: LightingScenario; label: string }[] = [
   { id: 'auto', label: 'Auto' },
@@ -54,6 +55,8 @@ export interface SplatDebugHeaderProps {
   windCompass: string;
   auroraMode: AuroraToggleMode;
   onSetAuroraMode: (m: AuroraToggleMode) => void;
+  colonyMode: SplatColonyMode;
+  onSetColonyMode: (m: SplatColonyMode) => void;
   lightingScenario: LightingScenario;
   onSetLightingScenario: (s: LightingScenario) => void;
   starPresetId: StarSpectralPreset['id'];
@@ -73,6 +76,7 @@ export const SplatDebugHeader: React.FC<SplatDebugHeaderProps> = ({
   cloudCoverage, onSetCloudCoverage, windOverrideEnabled, onSetWindOverrideEnabled,
   windOverrideVal, onSetWindOverrideVal, autoWindStr, windLabelCompact,
   windBeaufort, windSpeedKmh, windCompass, auroraMode, onSetAuroraMode,
+  colonyMode, onSetColonyMode,
   lightingScenario, onSetLightingScenario, starPresetId, onSetStarPresetId, lightingPreset, onSetLightingPreset,
   autoSpin, onToggleAutoSpin, groundCamMode, onSetGroundCamMode,
   timeOfDayDeg, onSetTimeOfDayDeg,
@@ -263,6 +267,24 @@ export const SplatDebugHeader: React.FC<SplatDebugHeaderProps> = ({
         </button>
       ))}
     </div>
+
+    {/* Colony Architectural PBR Reference Toggle */}
+    {viewMode !== 'nebula' && (
+      <div className="inline-flex items-center rounded border border-white/15 bg-black/40 p-0.5" title="Spawn local colony buildings, roads, domes, or bio-chitin architecture">
+        <span className="px-1.5 text-[10px] font-mono uppercase text-slate-400">Colony</span>
+        {SPLAT_COLONY_MODES.map((cm) => (
+          <button
+            key={cm.id}
+            type="button"
+            aria-pressed={colonyMode === cm.id}
+            onClick={() => onSetColonyMode(cm.id)}
+            className={`px-1.5 py-1 rounded text-[10.5px] font-mono uppercase cursor-pointer transition-colors ${colonyMode === cm.id ? 'bg-[#f5b84c]/20 text-[#f5b84c]' : 'text-slate-400 hover:text-white'}`}
+          >
+            {cm.label}
+          </button>
+        ))}
+      </div>
+    )}
 
     {/* Celestial Lighting Scenario Pill */}
     {viewMode !== 'nebula' && (
