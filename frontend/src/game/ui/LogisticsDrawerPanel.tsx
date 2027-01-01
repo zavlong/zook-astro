@@ -96,11 +96,12 @@ export function LogisticsDrawerPanel({
         factionId: player.id,
         origin: oRef,
         destination: dRef,
+        resources: selectedRes,
         assignedFleetIds: [],
       },
       state
     );
-  }, [effectiveOriginId, effectiveDestId, player.id, state]);
+  }, [effectiveOriginId, effectiveDestId, selectedRes, player.id, state]);
 
   const routes = (state.tradeRoutes ?? []).filter((r) => r.factionId === player.id);
   const autoBuild = Boolean(state.autoBuildTradeFreighters);

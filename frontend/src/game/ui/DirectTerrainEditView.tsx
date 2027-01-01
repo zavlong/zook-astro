@@ -1863,6 +1863,7 @@ export function DirectTerrainEditView({
           playerResources={player.resources}
           sitingSummary={`Output ×${cityOverview.outputMultiplier.toFixed(2)} · Flat ${cityOverview.buildableLandPct}% · ${cityOverview.settlementStyle}`}
           isCoastalOrOcean={isCoastalOrOcean}
+          isHomeworld={body.isHomeworld}
           hasPlanetaryCapital={hasPlanetaryCapital}
           roadKind={roadKind}
           roadCurveMode={roadCurveMode}

@@ -12,6 +12,7 @@
  */
 
 import { DISTRICTS } from './catalog';
+import { EARTH_CAP_REASON, isEarthSpaceInfraPin } from './homeworldRules';
 import {
   CIVIC_CORE_TIERS,
   computeTileStaffingAndMigration,
@@ -690,6 +691,8 @@ export function placeSimCityPinWithEscrow(
     domeHeightM?: number;
     craterDepthM?: number;
     domeTier?: number;
+    /** Test/sandbox override allowing non-space placements on a homeworld body. */
+    bypassHomeworldCap?: boolean;
   }
 ): PlaceEscrowResult {
   const bIdx = state.bodies.findIndex((b) => b.id === bodyId);
@@ -702,6 +705,9 @@ export function placeSimCityPinWithEscrow(
   const cell = body.voronoiCells[cIdx];
 
   const dir = normalizeDir3(localDir);
+  if (body.isHomeworld && !isEarthSpaceInfraPin(kind) && !opts?.bypassHomeworldCap) {
+    return { state, ok: false, reason: EARTH_CAP_REASON };
+  }
   const mappedDistrict = mapPinKindToDistrict(kind);
   const reqTech =
     POWER_PLANT_BUILDING_SPECS[kind]?.requiresTech ??

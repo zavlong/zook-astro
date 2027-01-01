@@ -65,29 +65,63 @@ export const RESOURCE_KEYS: readonly GameResourceKey[] = [
   'antimatter',
 ];
 
+/**
+ * Physical cargo mass (tonnes per game unit) for rocket payload & shuttle bay math.
+ * Compact high-value manufactured goods pack far more units per tonne of Δv capacity
+ * than bulky raw propellants, ice, ore, or silicates.
+ */
+export const RESOURCE_CARGO_MASS_PER_UNIT: Record<GameResourceKey, number> = {
+  // Civic (non-cargo pools)
+  population: 1.0,
+  money: 1.0,
+  energy: 1.0,
+  // Bulk primary raw materials & propellants (heavy)
+  water: 1.0,
+  ammonia: 1.0,
+  oxygen: 1.0,
+  gas: 1.2,
+  organics: 1.0,
+  silicates: 1.2,
+  metals: 1.25,
+  // Compact manufactured & refined goods (light)
+  food: 0.45,
+  polymers: 0.20,
+  alloys: 0.55,
+  electronics: 0.10,
+  // Trace high-value strategics
+  actinides: 0.35,
+  lanthanides: 0.35,
+  nobleGases: 0.35,
+  antimatter: 0.05,
+};
+
+export function getResourceCargoMassT(key: GameResourceKey): number {
+  return RESOURCE_CARGO_MASS_PER_UNIT[key] ?? 1.0;
+}
+
 export const RESOURCES: readonly ResourceMeta[] = [
   // Civic (Territory Claiming & Empire)
-  { key: 'population', label: 'Population (Settlers & Workforce)', shortLabel: 'POP', tier: 'civic', colorHex: '#2dd4bf' },
-  { key: 'money', label: 'Money (Treasury Credits)', shortLabel: 'CR', tier: 'civic', colorHex: '#facc15' },
+  { key: 'population', label: 'Population (Settlers & Workforce)', shortLabel: 'POP', tier: 'civic', colorHex: '#2dd4bf', cargoMassPerUnitT: 1.0 },
+  { key: 'money', label: 'Money (Treasury Credits)', shortLabel: 'CR', tier: 'civic', colorHex: '#facc15', cargoMassPerUnitT: 1.0 },
   // Primary (Astrophysical Volatiles & Solids)
-  { key: 'water', label: 'Water / Ice (H₂O)', shortLabel: 'H2O', tier: 'primary', colorHex: '#38bdf8' },
-  { key: 'ammonia', label: 'Ammonia & Nitrates (NH₃)', shortLabel: 'NH3', tier: 'primary', colorHex: '#818cf8' },
-  { key: 'oxygen', label: 'Oxygen (O₂)', shortLabel: 'O2', tier: 'primary', colorHex: '#7dd3fc' },
-  { key: 'gas', label: 'Hydrogen & Helium (H₂/He)', shortLabel: 'H/He', tier: 'primary', colorHex: '#a78bfa' },
-  { key: 'organics', label: 'Organics (Hydrocarbons)', shortLabel: 'ORG', tier: 'primary', colorHex: '#d99b52' },
-  { key: 'silicates', label: 'Silicates', shortLabel: 'SIL', tier: 'primary', colorHex: '#cbd5e1' },
-  { key: 'metals', label: 'Bulk Metals', shortLabel: 'MET', tier: 'primary', colorHex: '#94a3b8' },
+  { key: 'water', label: 'Water / Ice (H₂O)', shortLabel: 'H2O', tier: 'primary', colorHex: '#38bdf8', cargoMassPerUnitT: 1.0 },
+  { key: 'ammonia', label: 'Ammonia & Nitrates (NH₃)', shortLabel: 'NH3', tier: 'primary', colorHex: '#818cf8', cargoMassPerUnitT: 1.0 },
+  { key: 'oxygen', label: 'Oxygen (O₂)', shortLabel: 'O2', tier: 'primary', colorHex: '#7dd3fc', cargoMassPerUnitT: 1.0 },
+  { key: 'gas', label: 'Hydrogen & Helium (H₂/He)', shortLabel: 'H/He', tier: 'primary', colorHex: '#a78bfa', cargoMassPerUnitT: 1.2 },
+  { key: 'organics', label: 'Organics (Hydrocarbons)', shortLabel: 'ORG', tier: 'primary', colorHex: '#d99b52', cargoMassPerUnitT: 1.0 },
+  { key: 'silicates', label: 'Silicates', shortLabel: 'SIL', tier: 'primary', colorHex: '#cbd5e1', cargoMassPerUnitT: 1.2 },
+  { key: 'metals', label: 'Bulk Metals', shortLabel: 'MET', tier: 'primary', colorHex: '#94a3b8', cargoMassPerUnitT: 1.25 },
   // Secondary
-  { key: 'energy', label: 'Energy', shortLabel: 'PWR', tier: 'secondary', colorHex: '#f5b84c' },
-  { key: 'food', label: 'Food & Life Support', shortLabel: 'FOD', tier: 'secondary', colorHex: '#4fd6a2' },
-  { key: 'polymers', label: 'Polymers', shortLabel: 'POL', tier: 'secondary', colorHex: '#c084fc' },
-  { key: 'alloys', label: 'Structural Alloys', shortLabel: 'ALY', tier: 'secondary', colorHex: '#fb923c' },
-  { key: 'electronics', label: 'Electronics', shortLabel: 'ELC', tier: 'secondary', colorHex: '#58c4ff' },
+  { key: 'energy', label: 'Energy', shortLabel: 'PWR', tier: 'secondary', colorHex: '#f5b84c', cargoMassPerUnitT: 1.0 },
+  { key: 'food', label: 'Food & Life Support', shortLabel: 'FOD', tier: 'secondary', colorHex: '#4fd6a2', cargoMassPerUnitT: 0.45 },
+  { key: 'polymers', label: 'Polymers', shortLabel: 'POL', tier: 'secondary', colorHex: '#c084fc', cargoMassPerUnitT: 0.20 },
+  { key: 'alloys', label: 'Structural Alloys', shortLabel: 'ALY', tier: 'secondary', colorHex: '#fb923c', cargoMassPerUnitT: 0.55 },
+  { key: 'electronics', label: 'Electronics', shortLabel: 'ELC', tier: 'secondary', colorHex: '#58c4ff', cargoMassPerUnitT: 0.10 },
   // Strategic
-  { key: 'actinides', label: 'Actinides', shortLabel: 'ACT', tier: 'strategic', colorHex: '#a3e635' },
-  { key: 'lanthanides', label: 'Lanthanides', shortLabel: 'LAN', tier: 'strategic', colorHex: '#f472b6' },
-  { key: 'nobleGases', label: 'Heavy Noble Gases', shortLabel: 'NOB', tier: 'strategic', colorHex: '#fde047' },
-  { key: 'antimatter', label: 'Antimatter (e⁺/p̄)', shortLabel: 'AM', tier: 'strategic', colorHex: '#e879f9' },
+  { key: 'actinides', label: 'Actinides', shortLabel: 'ACT', tier: 'strategic', colorHex: '#a3e635', cargoMassPerUnitT: 0.35 },
+  { key: 'lanthanides', label: 'Lanthanides', shortLabel: 'LAN', tier: 'strategic', colorHex: '#f472b6', cargoMassPerUnitT: 0.35 },
+  { key: 'nobleGases', label: 'Heavy Noble Gases', shortLabel: 'NOB', tier: 'strategic', colorHex: '#fde047', cargoMassPerUnitT: 0.35 },
+  { key: 'antimatter', label: 'Antimatter (e⁺/p̄)', shortLabel: 'AM', tier: 'strategic', colorHex: '#e879f9', cargoMassPerUnitT: 0.05 },
 ];
 
 export const RESOURCE_META: Record<GameResourceKey, ResourceMeta> = Object.fromEntries(

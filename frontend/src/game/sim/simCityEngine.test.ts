@@ -98,7 +98,7 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
       dir,
       rad,
       R,
-      { isDraft: false }
+      { isDraft: false, bypassHomeworldCap: true }
     );
     expect(placed.ok).toBe(true);
     const pAfter = placed.state.factions.find((f) => f.isPlayer)!;
@@ -145,7 +145,7 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
       d0,
       440 / R,
       R,
-      { isDraft: true }
+      { isDraft: true, bypassHomeworldCap: true }
     );
     expect(draftRes.ok).toBe(true);
     expect(draftRes.state.factions.find((f) => f.isPlayer)!.resources.money).toBe(startMoney);
@@ -222,9 +222,9 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
     const R = 637_100;
 
     // Place 2 agri brush areas (total ~8 km²) + 1 draft dome
-    let s = placeSimCityPinWithEscrow(base, player.id, earth.id, chicago.id, 'agriculture_brush', d0, 1128 / R, R).state;
-    s = placeSimCityPinWithEscrow(s, player.id, earth.id, chicago.id, 'agriculture_brush', d0, 1128 / R, R).state;
-    s = placeSimCityPinWithEscrow(s, player.id, earth.id, chicago.id, 'dome_core', d0, 440 / R, R, { isDraft: true }).state;
+    let s = placeSimCityPinWithEscrow(base, player.id, earth.id, chicago.id, 'agriculture_brush', d0, 1128 / R, R, { bypassHomeworldCap: true }).state;
+    s = placeSimCityPinWithEscrow(s, player.id, earth.id, chicago.id, 'agriculture_brush', d0, 1128 / R, R, { bypassHomeworldCap: true }).state;
+    s = placeSimCityPinWithEscrow(s, player.id, earth.id, chicago.id, 'dome_core', d0, 440 / R, R, { isDraft: true, bypassHomeworldCap: true }).state;
 
     const preCell = s.bodies.find((b) => b.id === earth.id)!.voronoiCells.find((c) => c.id === chicago.id)!;
     const preRollup = computeTileAreaDistrictRollup(preCell, earth);
@@ -272,13 +272,14 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
     player.resources.money = 500;
     const earth = base.bodies.find((b) => b.name === 'Earth')!;
     const claimCell = earth.voronoiCells.find((c) => !c.isOcean && !c.ownerFactionId)!;
+    claimCell.isUnalignedSovereign = false;
     claimCell.ownerFactionId = player.id;
     claimCell.district = null;
     const dir = claimCell.localDir ?? claimCell.dir;
     const R = 637_100;
 
     // 1. Industrial Zone escrow -> construction -> alloy/polymer/money output on cell.district === null
-    const placed = placeSimCityPinWithEscrow(base, player.id, earth.id, claimCell.id, 'industrial_brush', dir, 1128 / R, R);
+    const placed = placeSimCityPinWithEscrow(base, player.id, earth.id, claimCell.id, 'industrial_brush', dir, 1128 / R, R, { bypassHomeworldCap: true });
     expect(placed.ok).toBe(true);
     const done = advanceDailySimCityConstruction(placed.state, 60);
     const dCell = done.state.bodies.find((b) => b.id === earth.id)!.voronoiCells.find((c) => c.id === claimCell.id)!;
@@ -309,13 +310,13 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
     expect(DISTRICTS.trade_exchange.label).toBe('Trade Exchange');
 
     // 3. Tech-gated building (`deep_mine`) rejects placement before tech unlock
-    const lockedRes = placeSimCityPinWithEscrow(base, player.id, earth.id, claimCell.id, 'deep_mine', dir, 300 / R, R);
+    const lockedRes = placeSimCityPinWithEscrow(base, player.id, earth.id, claimCell.id, 'deep_mine', dir, 300 / R, R, { bypassHomeworldCap: true });
     expect(lockedRes.ok).toBe(false);
     expect(lockedRes.reason).toContain('technology');
 
     // 4. All discrete buildings emit normalized seed < 1 so built models are NEVER blue
     const chicago = earth.voronoiCells.find((c) => c.name === 'Chicago')!;
-    const sTrade = placeSimCityPinWithEscrow(base, player.id, earth.id, chicago.id, 'trade_exchange', chicago.localDir ?? chicago.dir, 340 / R, R);
+    const sTrade = placeSimCityPinWithEscrow(base, player.id, earth.id, chicago.id, 'trade_exchange', chicago.localDir ?? chicago.dir, 340 / R, R, { bypassHomeworldCap: true });
     expect(sTrade.ok).toBe(true);
     const pts = surfacePinsToCityPoints(
       earth,
@@ -370,10 +371,10 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
     const coastal = earth.voronoiCells.find((c) => c.ownerFactionId === player.id && c.isCoastal && !c.isOcean)!;
     const ctx = createFieldContext(earth, wealthy.seed);
     const flatCoastDir = findBestAutoPinDir(coastal, earth, 'seaport', [], ctx, R).dir;
-    const seaportInland = placeSimCityPinWithEscrow(wealthy, player.id, earth.id, inland.id, 'seaport', inland.localDir ?? inland.dir, 360 / R, R);
+    const seaportInland = placeSimCityPinWithEscrow(wealthy, player.id, earth.id, inland.id, 'seaport', inland.localDir ?? inland.dir, 360 / R, R, { bypassHomeworldCap: true });
     expect(seaportInland.ok).toBe(false);
     expect(seaportInland.reason).toContain('coastal');
-    const seaportCoast = placeSimCityPinWithEscrow(wealthy, player.id, earth.id, coastal.id, 'seaport', flatCoastDir, 360 / R, R);
+    const seaportCoast = placeSimCityPinWithEscrow(wealthy, player.id, earth.id, coastal.id, 'seaport', flatCoastDir, 360 / R, R, { bypassHomeworldCap: true });
     expect(seaportCoast.ok, seaportCoast.reason).toBe(true);
     const coastPts = surfacePinsToCityPoints(
       earth,
@@ -383,9 +384,9 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
     expect(coastPts.some((p) => p.landmarkType === 8)).toBe(true);
 
     // 3. Planetary Capital limit 1 per planet + landmarkType 9
-    const cap1 = placeSimCityPinWithEscrow(wealthy, player.id, earth.id, coastal.id, 'planetary_capital', flatCoastDir, 420 / R, R);
+    const cap1 = placeSimCityPinWithEscrow(wealthy, player.id, earth.id, coastal.id, 'planetary_capital', flatCoastDir, 420 / R, R, { bypassHomeworldCap: true });
     expect(cap1.ok).toBe(true);
-    const cap2 = placeSimCityPinWithEscrow(cap1.state, player.id, earth.id, inland.id, 'planetary_capital', inland.localDir ?? inland.dir, 420 / R, R);
+    const cap2 = placeSimCityPinWithEscrow(cap1.state, player.id, earth.id, inland.id, 'planetary_capital', inland.localDir ?? inland.dir, 420 / R, R, { bypassHomeworldCap: true });
     expect(cap2.ok).toBe(false);
     expect(cap2.reason).toContain('Limit: 1');
     const capPts = surfacePinsToCityPoints(
@@ -427,7 +428,7 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
     expect(oceanPts[0].isFloating).toBe(true);
 
     // 5. Road snapping to downtown snaps flush to outer HEXAGON ring road (6 sides), NOT center
-    const dtRes = placeSimCityPinWithEscrow(wealthy, player.id, earth.id, coastal.id, 'downtown_seed', flatCoastDir, 560 / R, R);
+    const dtRes = placeSimCityPinWithEscrow(wealthy, player.id, earth.id, coastal.id, 'downtown_seed', flatCoastDir, 560 / R, R, { bypassHomeworldCap: true });
     expect(dtRes.ok, dtRes.reason).toBe(true);
     const dtCell = dtRes.state.bodies.find((b) => b.id === earth.id)!.voronoiCells.find((c) => c.id === coastal.id)!;
     const dtSites = surfacePinsToCityPoints(earth, [dtCell], { resolvedRadiusM: R });
@@ -504,7 +505,8 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
       'fission_plant',
       flatCoastDir,
       360 / R,
-      R
+      R,
+      { bypassHomeworldCap: true }
     );
     expect(fissionRes.ok, fissionRes.reason).toBe(true);
     const fCellBuilt = {
@@ -518,7 +520,7 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
     const fStats = computeBuildingTooltipStats(fCellBuilt.surfacePins![0], fCellBuilt, earth, player, fissionRes.state, fOverview);
     expect(fStats.tracksPopulation).toBe(false);
     expect(fStats.population).toBe(0);
-    expect(fStats.employmentJobs).toBe(4_500);
+    expect(fStats.employmentJobs).toBe(4_000);
     expect(fStats.outputs.energy).toBeGreaterThan(20);
 
     // Fusion plant rejected without fusion_torch_drives, allowed once unlocked
@@ -530,7 +532,8 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
       'fusion_plant',
       flatCoastDir,
       390 / R,
-      R
+      R,
+      { bypassHomeworldCap: true }
     );
     expect(fusionLocked.ok).toBe(false);
     const withFusionTech: GameState = {
@@ -547,7 +550,8 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
       'fusion_plant',
       flatCoastDir,
       390 / R,
-      R
+      R,
+      { bypassHomeworldCap: true }
     );
     expect(fusionRes.ok, fusionRes.reason).toBe(true);
     const fuCellBuilt = {
@@ -739,7 +743,8 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
       'oil_rig',
       coastal.localDir ?? coastal.dir,
       175 / R,
-      R
+      R,
+      { bypassHomeworldCap: true }
     );
     expect(oilRes.ok, oilRes.reason).toBe(true);
     const habRes = placeSimCityPinWithEscrow(
@@ -750,7 +755,8 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
       'floating_residence',
       coastal.localDir ?? coastal.dir,
       215 / R,
-      R
+      R,
+      { bypassHomeworldCap: true }
     );
     expect(habRes.ok, habRes.reason).toBe(true);
     const cAfterFloat = {
@@ -1157,7 +1163,8 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
       'university',
       dir,
       360 / R,
-      R
+      R,
+      { bypassHomeworldCap: true }
     );
     expect(placed.ok, placed.reason).toBe(true);
     const pBody = placed.state.bodies.find((b) => b.id === earth.id)!;

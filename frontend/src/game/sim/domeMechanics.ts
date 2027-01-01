@@ -215,12 +215,12 @@ export function computeDomeAtmosphere(
 ): DomeAtmosphereReadout {
   const homeBody = state.bodies.find((b) => b.id === state.homeworldId);
   const homeworldPressureAtm = Math.max(0.1, (state.homeworldPressureBar ?? 1.01325) / 1.01325);
-  const rawHomeO2 = homeBody?.gases?.o2;
+  const rawHomeO2 = homeBody?.gases?.O2 ?? homeBody?.gases?.o2;
   const homeworldO2Frac = typeof rawHomeO2 === 'number' && rawHomeO2 > 0 ? rawHomeO2 : 0.21;
   const homeworldPpO2Atm = homeworldPressureAtm * homeworldO2Frac;
 
   const localPressureAtm = Math.max(0, cell.pressureAtm ?? Math.max(0, body.pressureBar) / 1.01325);
-  const localO2Frac = body.isHomeworld ? 0.21 : Math.max(0, body.gases?.o2 ?? 0);
+  const localO2Frac = body.isHomeworld ? 0.21 : Math.max(0, body.gases?.O2 ?? body.gases?.o2 ?? 0);
   const localPpO2Atm = localPressureAtm * localO2Frac;
 
   const domePressureAtm = clamp(localPressureAtm, homeworldPpO2Atm, 5 * homeworldPressureAtm);

@@ -397,6 +397,10 @@ export interface VoronoiCell {
   ownerFactionId: string | null;
   district: DistrictType | null;
   construction: ActiveConstruction<DistrictType> | null;
+  /** True for pre-built, populated Earth nations outside the 6 starting major powers (Sphere of Influence targets). */
+  isUnalignedSovereign?: boolean;
+  /** In-place tech-gated facility upgrade level (1 = baseline, 2 = +35%, 3 = +75%); upgrades ignore Earth's terrestrial cap. */
+  districtUpgradeLevel?: 1 | 2 | 3;
 }
 
 export interface AerostatSlot {
@@ -960,6 +964,8 @@ export interface ResourceMeta {
   shortLabel: string;
   tier: ResourceTier;
   colorHex: string;
+  /** Physical cargo mass (tonnes per unit) governing payload-bay capacity via regular Δv rocket math. */
+  cargoMassPerUnitT?: number;
 }
 
 export interface DistrictDef {

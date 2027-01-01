@@ -30,6 +30,7 @@ describe('orderEscrow (immediate upfront costs, refunds, destroy/replace & daily
     const base = createInitialGameState({ seed: 2000, tickMode: 'wego' });
     const player = base.factions.find((f) => f.isPlayer)!;
     const earth = base.bodies.find((b) => b.name === 'Earth')!;
+    earth.isHomeworld = false; // Test legacy escrow/claim flow on habitable non-homeworld body
     const unclaimed = earth.voronoiCells.find(
       (c) => !c.isOcean && c.ownerFactionId === null && evaluateTileClaimReachability(earth, c, player.id).allowed
     )!;
@@ -164,6 +165,7 @@ describe('orderEscrow (immediate upfront costs, refunds, destroy/replace & daily
     const base = createInitialGameState({ seed: 2000, tickMode: 'wego' });
     const player = base.factions.find((f) => f.isPlayer)!;
     const earth = base.bodies.find((b) => b.name === 'Earth')!;
+    earth.isHomeworld = false; // Test cancel/reject refund flow without Earth sovereign lock
     const unclaimed = earth.voronoiCells.find(
       (c) => !c.isOcean && c.ownerFactionId === null && evaluateTileClaimReachability(earth, c, player.id).allowed
     )!;
@@ -202,6 +204,7 @@ describe('orderEscrow (immediate upfront costs, refunds, destroy/replace & daily
     const base = createInitialGameState({ seed: 2000, tickMode: 'wego' });
     const player = base.factions.find((f) => f.isPlayer)!;
     const earth = base.bodies.find((b) => b.name === 'Earth')!;
+    earth.isHomeworld = false; // Test destroy/replace refund flow without Earth terrestrial cap
     const built = earth.voronoiCells.find(
       (c) => c.ownerFactionId === player.id && c.district === 'energy'
     ) ?? earth.voronoiCells.find((c) => c.ownerFactionId === player.id && c.district !== null)!;
@@ -336,6 +339,7 @@ describe('orderEscrow (immediate upfront costs, refunds, destroy/replace & daily
     const state = createInitialGameState({ seed: 2000, tickMode: 'wego' });
     const usa = state.factions.find((f) => f.id === 'usa')!;
     const earth = state.bodies.find((b) => b.name === 'Earth')!;
+    earth.isHomeworld = false; // Test landmass/coastal sea-only geometry independently of Phase 1 Earth sovereignty
     const mars = state.bodies.find((b) => b.name === 'Mars')!;
     usa.resources.population = 500;
     usa.resources.money = 1000;
@@ -410,6 +414,7 @@ describe('orderEscrow (immediate upfront costs, refunds, destroy/replace & daily
   it('assigns every tile resource distribution summing to 100% and valid habitability scores', () => {
     const state = createInitialGameState({ seed: 2000, tickMode: 'wego' });
     const earth = state.bodies.find((b) => b.name === 'Earth')!;
+    earth.isHomeworld = false; // Test landmass/coastal sea-only geometry independently of Phase 1 Earth sovereignty
     const mars = state.bodies.find((b) => b.name === 'Mars')!;
     const moon = state.bodies.find((b) => b.name === 'Moon')!;
 

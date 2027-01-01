@@ -70,6 +70,10 @@ import {
   evaluateBodyAccess,
   isAirlessBody,
 } from '../sim/habitabilityRules';
+import {
+  evaluateEarthDistrictUpgrade,
+  isEarthSpaceInfraDistrict,
+} from '../sim/homeworldRules';
 import { evaluateSurfaceTwrCapability, getDesignSurfaceSafeAccelG } from '../sim/propulsionFuel';
 import { findBestIdleColonyShip, previewColonizeDispatch } from '../sim/colonization';
 import {
@@ -107,6 +111,7 @@ export interface SelectionCardProps {
   onCancelOrder?: (orderId: string) => void;
   onDestroyDistrict?: (bodyId: string, cellId: string) => void;
   onReplaceDistrict?: (bodyId: string, cellId: string, nextDistrict: DistrictType) => void;
+  onUpgradeEarthDistrict?: (bodyId: string, cellId: string) => void;
   onRenameTile?: (bodyId: string, cellId: string, newName: string) => void;
   onBuildMacroRoadLink?: (bodyId: string, cellIdA: string, cellIdB: string) => void;
   onBuildDome?: (bodyId: string, cellId: string) => void;
@@ -131,6 +136,7 @@ export function SelectionCard({
   onCancelOrder,
   onDestroyDistrict,
   onReplaceDistrict,
+  onUpgradeEarthDistrict,
   onRenameTile,
   onBuildMacroRoadLink,
   onBuildDome,
@@ -201,6 +207,8 @@ export function SelectionCard({
         <Badge tone="signal" variant="soft">Icecap</Badge>
       ) : owner && owner.id !== player.id ? (
         <Badge tone="warn" variant="soft">{owner.shortName}</Badge>
+      ) : !owner && body.isHomeworld && cell.isUnalignedSovereign ? (
+        <Badge tone="neutral" variant="soft">Sovereign</Badge>
       ) : cell.construction ? (
         <Badge tone="signal" variant="soft">Building</Badge>
       ) : buildQueued ? (
@@ -575,7 +583,12 @@ export function SelectionCard({
             state.homeworldTempK
           );
           const hasExtremeTech = player.unlockedTechs.includes('extreme_habitats');
-          const isUnclaimedLand = access.canGround && !owner;
+          const isUnalignedEarthSovereign = Boolean(body.isHomeworld && !owner && cell.isUnalignedSovereign);
+          const isUnclaimedLand = access.canGround && !owner && !isUnalignedEarthSovereign;
+          const earthUpgrade =
+            body.isHomeworld && cell.district
+              ? evaluateEarthDistrictUpgrade(cell, body, owner && owner.id === player.id ? player : null, state)
+              : null;
           const isRivalOwned = Boolean(owner && owner.id !== player.id);
           const isPlayerOwned = cell.ownerFactionId === player.id;
           const isReplacing = replacingCellId === cell.id;
@@ -838,6 +851,72 @@ export function SelectionCard({
                 </div>
               )}
 
+              {/* Read-only Sovereign Earth Nation Banner (Phase 1 -> Sphere of Influence in Phase 2) */}
+              {isUnalignedEarthSovereign && (
+                <div
+                  data-earth-sovereign-banner
+                  className="rounded-sm border border-rim bg-fill-1/90 px-2.5 py-2 flex flex-col gap-1 font-mono text-[9px]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-ink font-semibold uppercase">Sovereign Earth Nation</span>
+                    <Badge tone="neutral" variant="soft">Read-Only</Badge>
+                  </div>
+                  <span className="text-[8.5px] text-ink-3 leading-snug">
+                    Already developed &amp; populated. Expand your empire off-world or exert a Sphere of Influence via diplomacy (coming in Phase 2).
+                  </span>
+                </div>
+              )}
+
+              {/* Tech-Gated In-Place Earth Facility Upgrade (ignores terrestrial cap!) */}
+              {isPlayerOwned && earthUpgrade && onUpgradeEarthDistrict && (
+                <div
+                  data-earth-upgrade-card
+                  className="rounded-sm border border-accent/40 bg-accent/10 px-2.5 py-2 flex flex-col gap-1 font-mono text-[9px]"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-accent font-semibold uppercase">
+                      Facility Tier {earthUpgrade.currentLevel}/{earthUpgrade.maxLevel}
+                    </span>
+                    <span className="text-ink-2 zk-num">
+                      {earthUpgrade.currentBonusPct > 0 ? `+${earthUpgrade.currentBonusPct}% output` : 'Baseline'}
+                    </span>
+                  </div>
+                  {earthUpgrade.nextLevel ? (
+                    <>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0 flex flex-col gap-0.5">
+                          <span className="text-[8.5px] text-ink-2">
+                            Upgrade → Tier {earthUpgrade.nextLevel} (+{earthUpgrade.nextBonusPct}% yield)
+                          </span>
+                          <ResourceCostStrip
+                            cost={earthUpgrade.cost}
+                            resources={getAvailableResourcesForTile(state, body, cell, player.id)}
+                            iconSize={10}
+                          />
+                        </div>
+                        <Button
+                          size="xs"
+                          data-earth-upgrade-btn
+                          variant={earthUpgrade.canUpgrade ? 'accent' : 'secondary'}
+                          disabled={!earthUpgrade.canUpgrade}
+                          title={earthUpgrade.reason ?? `Upgrade ${DISTRICTS[cell.district!].label} in place`}
+                          onClick={() => onUpgradeEarthDistrict(body.id, cell.id)}
+                        >
+                          {!earthUpgrade.techUnlocked ? <Lock className="size-3" /> : 'Upgrade'}
+                        </Button>
+                      </div>
+                      {!earthUpgrade.techUnlocked && earthUpgrade.requiredTechLabel && (
+                        <span className="text-[8px] text-warn">
+                          Requires {earthUpgrade.requiredTechLabel}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-[8.5px] text-ok">Max facility tier reached (+75% yield).</span>
+                  )}
+                </div>
+              )}
+
               {/* Destroy / Replace / Cancel actions for player-owned built or queued tiles */}
               {isPlayerOwned && currentBuiltItem && (onDestroyDistrict || onReplaceDistrict) && (
                 <div className="flex flex-col gap-1.5">
@@ -874,7 +953,7 @@ export function SelectionCard({
                       <div className="text-[8.5px] font-mono uppercase tracking-[0.05em] text-ink-3">
                         Select Replacement (Refunds Current)
                       </div>
-                      {DISTRICT_LIST.filter((d) => d.id !== cell.district).map((def) => {
+                      {DISTRICT_LIST.filter((d) => d.id !== cell.district && (!body.isHomeworld || isEarthSpaceInfraDistrict(d.id))).map((def) => {
                         const blockReason = isDistrictBlocked(def);
                         const techOk = !blockReason;
                         const refunded = { ...player.resources };
@@ -1172,7 +1251,16 @@ export function SelectionCard({
                       {cell.isIce && <Badge tone="accent" variant="soft">DOMED ICE</Badge>}
                     </div>
                   )}
-                  {DISTRICT_LIST.map((def) => {
+                  {body.isHomeworld && (
+                    <div
+                      data-earth-cap-banner
+                      className="rounded-sm border border-line bg-fill-1/80 px-2 py-1.5 font-mono text-[8.5px] text-ink-3 leading-snug"
+                    >
+                      <span className="text-ink-2 font-semibold uppercase">Earth Terrestrial Cap:</span>{' '}
+                      Only Space Infrastructure (Landing Pad / Spaceport) may be newly built. Upgrade existing facilities via tech.
+                    </div>
+                  )}
+                  {DISTRICT_LIST.filter((d) => !body.isHomeworld || isEarthSpaceInfraDistrict(d.id)).map((def) => {
                     const needsDome = hostileOpenAir && isDistrictNonIndustrial(def.id) && !availDome;
                     const blockReason = isDistrictBlocked(def) ?? (needsDome ? 'Build a Pressurized Dome first' : null);
                     const techOk = !blockReason;

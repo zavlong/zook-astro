@@ -37,6 +37,7 @@ import {
   isTileUninhabitableForOpenAir,
 } from './domeMechanics';
 import { canBuildShipAtBody } from './habitabilityRules';
+import { isEarthSpaceInfraDistrict } from './homeworldRules';
 import { evaluateFleetUpgrade, getShipUpgradeOption } from './shipRefit';
 import { evaluateTileClaimReachability } from './tileReachability';
 import type {
@@ -180,6 +181,7 @@ export function queueOrderWithUpfrontCost(
     const def = DISTRICTS[order.district];
     const unlocked = state.factions[factionIdx].unlockedTechs;
     if (!body || !cell || !def) return state;
+    if (body.isHomeworld && !isEarthSpaceInfraDistrict(order.district)) return state;
     if (def.requiresTech && !unlocked.includes(def.requiresTech)) return state;
     if ((cell.isOcean || cell.isIce) && !unlocked.includes('extreme_habitats')) return state;
     if (def.requiresCoastalOrOcean && !cell.isCoastal && !cell.isOcean) return state;

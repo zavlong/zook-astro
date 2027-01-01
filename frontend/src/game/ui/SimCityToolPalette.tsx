@@ -33,6 +33,7 @@ import {
 import { Button } from '../../components/ui/Button';
 import { cx } from '../../core/utils/cx';
 import { DISTRICTS } from '../sim/catalog';
+import { EARTH_CAP_REASON, isEarthSpaceInfraPin } from '../sim/homeworldRules';
 import {
   applySpecializationModifiers,
   computePinAreaKm2,
@@ -164,6 +165,7 @@ export interface SimCityToolPaletteProps {
   playerResources: ResourceMap;
   sitingSummary: string;
   isCoastalOrOcean: boolean;
+  isHomeworld?: boolean;
   hasPlanetaryCapital: boolean;
   roadKind: SurfaceRoadKind;
   roadCurveMode: SurfaceRoadCurveMode;
@@ -224,6 +226,7 @@ export function SimCityToolPalette({
   playerResources,
   sitingSummary,
   isCoastalOrOcean,
+  isHomeworld = false,
   hasPlanetaryCapital,
   roadKind,
   roadCurveMode,
@@ -578,6 +581,15 @@ export function SimCityToolPalette({
           <SlidersHorizontal className="size-3" />
           Customize
         </button>
+        {isHomeworld && (
+          <span
+            data-earth-simcity-cap-badge
+            title={EARTH_CAP_REASON}
+            className="ml-1 px-2 py-0.5 rounded-full border border-amber-400/45 bg-amber-500/12 text-amber-300 font-mono text-[8px] uppercase tracking-[0.04em] whitespace-nowrap"
+          >
+            Earth Cap: Space Infra Only
+          </span>
+        )}
       </div>
 
       {/* Bottom contextual item bar */}
@@ -596,13 +608,15 @@ export function SimCityToolPalette({
             const coastLocked =
               (spec.id === 'seaport' || isFloatingWaterPinKind(spec.id)) && !isCoastalOrOcean;
             const capitalLocked = spec.id === 'planetary_capital' && hasPlanetaryCapital;
-            const locked = techLocked || coastLocked || capitalLocked;
+            const earthCapLocked = isHomeworld && !isEarthSpaceInfraPin(spec.id);
+            const locked = techLocked || coastLocked || capitalLocked || earthCapLocked;
             const isActive = activeTool === spec.id;
             return (
               <button
                 key={spec.id}
                 type="button"
                 disabled={locked}
+                title={earthCapLocked ? EARTH_CAP_REASON : undefined}
                 onMouseEnter={() => setHoveredSpecId(spec.id)}
                 onMouseLeave={() => setHoveredSpecId((prev) => (prev === spec.id ? null : prev))}
                 onClick={() => {

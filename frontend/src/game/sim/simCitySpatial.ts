@@ -95,11 +95,12 @@ export function doesTileRequireOxygenGrid(
   cell: Pick<VoronoiCell, 'isIce' | 'habitability'>,
   body: Pick<WorldBody, 'pressureBar' | 'isHomeworld' | 'gases'>
 ): boolean {
+  const o2Fraction = body.gases?.O2 ?? body.gases?.o2 ?? 0;
   const breathable =
     body.pressureBar >= 0.45 &&
     !cell.isIce &&
     (cell.habitability ?? 0) >= 0.55 &&
-    (body.isHomeworld || (body.gases?.o2 ?? 0) >= 0.12);
+    (body.isHomeworld || o2Fraction >= 0.12);
   return !breathable;
 }
 

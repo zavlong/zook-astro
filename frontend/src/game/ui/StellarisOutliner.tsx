@@ -101,6 +101,7 @@ export function StellarisOutliner({
 }: StellarisOutlinerProps) {
   const [open, setOpen] = useState(true);
   const [planetsOpen, setPlanetsOpen] = useState(true);
+  const [homeworldOpen, setHomeworldOpen] = useState(true);
   const [shipsOpen, setShipsOpen] = useState(true);
   const [stationsOpen, setStationsOpen] = useState(true);
   const [buildsOpen, setBuildsOpen] = useState(true);
@@ -141,8 +142,27 @@ export function StellarisOutliner({
     return entries;
   }, [state.bodies, player.id]);
 
-  const colonyEntries = useMemo(() => bodyEntries.filter((e) => e.hasPresence), [bodyEntries]);
-  const visibleBodies = showAllWorlds || colonyEntries.length === 0 ? bodyEntries : colonyEntries;
+  const homeworldEntry = useMemo(
+    () => bodyEntries.find((e) => e.body.isHomeworld) ?? null,
+    [bodyEntries]
+  );
+  const offworldEntries = useMemo(
+    () => bodyEntries.filter((e) => !e.body.isHomeworld),
+    [bodyEntries]
+  );
+  const offworldColonies = useMemo(
+    () => offworldEntries.filter((e) => e.hasPresence),
+    [offworldEntries]
+  );
+  const visibleBodies = showAllWorlds ? offworldEntries : offworldColonies;
+  const colonyEntries = offworldColonies;
+  const avgHomeReservePct = Math.round(
+    ((state.homeworldDepletion.lanthanideReserveFrac +
+      state.homeworldDepletion.actinideReserveFrac +
+      state.homeworldDepletion.nobleGasReserveFrac) /
+      3) *
+      100
+  );
 
   const playerFleets = useMemo(
     () => state.fleets.filter((f) => f.factionId === player.id),
@@ -260,23 +280,104 @@ export function StellarisOutliner({
 
       {/* Scrollable Sections */}
       <div className="flex-1 min-h-0 overflow-y-auto flex flex-col">
-        {/* 1. Planets / Colonies */}
+        {/* 1. Space Colonies (Off-World Primary Focus) */}
         <SectionHeader
-          label="Planets"
-          count={colonyEntries.length}
-          icon={<Globe className="size-3 text-ok shrink-0" />}
+          label="Space Colonies"
+          count={offworldColonies.length}
+          icon={<Globe className="size-3 text-signal shrink-0" />}
           expanded={planetsOpen}
           onToggle={() => setPlanetsOpen((v) => !v)}
         />
         {planetsOpen && (
           <div className="flex flex-col py-0.5">
-            {visibleBodies.map((entry) => {
-              const { body, ownedTiles, pendingClaims, orbitalCount, aerostatCount, buildingCount } = entry;
+            {visibleBodies.length === 0 ? (
+              <div className="px-2.5 py-1.5 font-mono text-[8.5px] text-ink-3 leading-snug">
+                No off-world colonies yet — expand to Moon, Mars, or Mercury poles.
+              </div>
+            ) : (
+              visibleBodies.map((entry) => {
+                const { body, ownedTiles, pendingClaims, orbitalCount, aerostatCount, buildingCount } = entry;
+                const isSel = body.id === selectedBodyId;
+                const stationCnt = orbitalCount + aerostatCount;
+                return (
+                  <div
+                    key={body.id}
+                    className={cx(
+                      'group flex items-center justify-between gap-1 px-2 py-1 text-[10.5px] transition-colors',
+                      isSel ? 'bg-accent/18 border-l-2 border-accent' : 'hover:bg-fill-2/70 border-l-2 border-transparent'
+                    )}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onSelectBody(body.id)}
+                      className="min-w-0 flex-1 text-left cursor-pointer"
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span
+                          className={cx(
+                            'size-1.5 rounded-full shrink-0',
+                            entry.hasPresence ? 'bg-signal' : 'bg-ink-3/50'
+                          )}
+                        />
+                        <span className={cx('font-medium truncate', isSel ? 'text-accent' : 'text-ink')}>
+                          {body.name}
+                        </span>
+                        {buildingCount > 0 && (
+                          <span className="size-1.5 rounded-full bg-warn shrink-0" title={`${buildingCount} building`} />
+                        )}
+                      </div>
+                      <div className="font-mono text-[8.5px] text-ink-3 pl-3 truncate">
+                        {ownedTiles > 0 ? `${ownedTiles} tile${ownedTiles === 1 ? '' : 's'}` : entry.hasPresence ? 'Presence' : body.kind === 'moon' ? 'Moon' : body.kind === 'belt_dwarf' ? 'Dwarf' : `${body.orbitAU.toFixed(1)} AU`}
+                        {stationCnt > 0 && ` · ${stationCnt} stn`}
+                        {pendingClaims > 0 && ` · ${pendingClaims} pend`}
+                      </div>
+                    </button>
+                    {!body.isGasOrIceGiant && (
+                      <button
+                        type="button"
+                        title={`Open ${body.name} Surface view`}
+                        aria-label={`Open ${body.name} surface`}
+                        onClick={() => onOpenSurface(body.id)}
+                        className={cx(
+                          'size-5 rounded-xs flex items-center justify-center shrink-0 cursor-pointer transition-opacity',
+                          centerView === 'surface' && isSel
+                            ? 'text-signal bg-signal/15 opacity-100'
+                            : 'text-ink-3 hover:text-signal hover:bg-signal/15 opacity-60 group-hover:opacity-100'
+                        )}
+                      >
+                        <Globe className="size-3" />
+                      </button>
+                    )}
+                  </div>
+                );
+              })
+            )}
+            <button
+              type="button"
+              onClick={() => setShowAllWorlds((v) => !v)}
+              className="mx-1.5 my-1 h-5 rounded-xs border border-line/80 bg-fill-1/60 hover:bg-fill-2 font-mono text-[8.5px] uppercase tracking-[0.04em] text-ink-3 hover:text-ink cursor-pointer"
+            >
+              {showAllWorlds ? 'Colonies Only' : `Show All Worlds (${offworldEntries.length})`}
+            </button>
+          </div>
+        )}
+
+        {/* 1b. Homeworld (Macro) — Separate Collapsible Section Below Space Colonies */}
+        {homeworldEntry && (
+          <div data-outliner-homeworld-section className="flex flex-col">
+            <SectionHeader
+              label="Homeworld (Macro)"
+              count={homeworldEntry.ownedTiles}
+              icon={<Globe className="size-3 text-ok shrink-0" />}
+              expanded={homeworldOpen}
+              onToggle={() => setHomeworldOpen((v) => !v)}
+            />
+            {homeworldOpen && (() => {
+              const { body, ownedTiles, orbitalCount, aerostatCount, buildingCount } = homeworldEntry;
               const isSel = body.id === selectedBodyId;
               const stationCnt = orbitalCount + aerostatCount;
               return (
                 <div
-                  key={body.id}
                   className={cx(
                     'group flex items-center justify-between gap-1 px-2 py-1 text-[10.5px] transition-colors',
                     isSel ? 'bg-accent/18 border-l-2 border-accent' : 'hover:bg-fill-2/70 border-l-2 border-transparent'
@@ -288,12 +389,7 @@ export function StellarisOutliner({
                     className="min-w-0 flex-1 text-left cursor-pointer"
                   >
                     <div className="flex items-center gap-1.5 min-w-0">
-                      <span
-                        className={cx(
-                          'size-1.5 rounded-full shrink-0',
-                          body.isHomeworld ? 'bg-ok' : entry.hasPresence ? 'bg-signal' : 'bg-ink-3/50'
-                        )}
-                      />
+                      <span className="size-1.5 rounded-full shrink-0 bg-ok" />
                       <span className={cx('font-medium truncate', isSel ? 'text-accent' : 'text-ink')}>
                         {body.name}
                       </span>
@@ -302,37 +398,28 @@ export function StellarisOutliner({
                       )}
                     </div>
                     <div className="font-mono text-[8.5px] text-ink-3 pl-3 truncate">
-                      {ownedTiles > 0 ? `${ownedTiles} tile${ownedTiles === 1 ? '' : 's'}` : entry.hasPresence ? 'Presence' : body.kind === 'moon' ? 'Moon' : body.kind === 'belt_dwarf' ? 'Dwarf' : `${body.orbitAU.toFixed(1)} AU`}
+                      {ownedTiles} {ownedTiles === 1 ? 'city' : 'cities'}
                       {stationCnt > 0 && ` · ${stationCnt} stn`}
-                      {pendingClaims > 0 && ` · ${pendingClaims} pend`}
+                      {` · Res ${avgHomeReservePct}%`}
                     </div>
                   </button>
-                  {!body.isGasOrIceGiant && (
-                    <button
-                      type="button"
-                      title={`Open ${body.name} Surface view`}
-                      aria-label={`Open ${body.name} surface`}
-                      onClick={() => onOpenSurface(body.id)}
-                      className={cx(
-                        'size-5 rounded-xs flex items-center justify-center shrink-0 cursor-pointer transition-opacity',
-                        centerView === 'surface' && isSel
-                          ? 'text-signal bg-signal/15 opacity-100'
-                          : 'text-ink-3 hover:text-signal hover:bg-signal/15 opacity-60 group-hover:opacity-100'
-                      )}
-                    >
-                      <Globe className="size-3" />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    title={`Open ${body.name} Surface view`}
+                    aria-label={`Open ${body.name} surface`}
+                    onClick={() => onOpenSurface(body.id)}
+                    className={cx(
+                      'size-5 rounded-xs flex items-center justify-center shrink-0 cursor-pointer transition-opacity',
+                      centerView === 'surface' && isSel
+                        ? 'text-signal bg-signal/15 opacity-100'
+                        : 'text-ink-3 hover:text-signal hover:bg-signal/15 opacity-60 group-hover:opacity-100'
+                    )}
+                  >
+                    <Globe className="size-3" />
+                  </button>
                 </div>
               );
-            })}
-            <button
-              type="button"
-              onClick={() => setShowAllWorlds((v) => !v)}
-              className="mx-1.5 my-1 h-5 rounded-xs border border-line/80 bg-fill-1/60 hover:bg-fill-2 font-mono text-[8.5px] uppercase tracking-[0.04em] text-ink-3 hover:text-ink cursor-pointer"
-            >
-              {showAllWorlds ? 'Colonies Only' : `Show All Worlds (${bodyEntries.length})`}
-            </button>
+            })()}
           </div>
         )}
 

@@ -13,7 +13,7 @@
  */
 
 import { AU_METERS, computeBestModeTransitProfile, DAYS_PER_MONTH, deriveShipKinematics } from '../../sim/propulsion';
-import { RESOURCE_KEYS, SHIP_CLASSES } from './catalog';
+import { getResourceCargoMassT, RESOURCE_KEYS, SHIP_CLASSES } from './catalog';
 import {
   getBodyCoordsAU,
   getFleetPropulsionSpec,
@@ -214,7 +214,10 @@ function sumFuelMassUnits(manifest: Partial<ResourceMap>): number {
  * cargo capacity, manifest fuel burn, and `Net Negative Route (fuel > cargo)` warning.
  */
 export function evaluateTradeRoute(
-  route: Pick<TradeRoute, 'factionId' | 'origin' | 'destination' | 'preferredDesignId' | 'assignedFleetIds'>,
+  route: Pick<
+    TradeRoute,
+    'factionId' | 'origin' | 'destination' | 'preferredDesignId' | 'assignedFleetIds'
+  > & { resources?: readonly GameResourceKey[] },
   state: GameState
 ): TradeRouteEvaluation {
   const oInfo = resolveDepotInfo(state, route.factionId, route.origin);
@@ -334,13 +337,21 @@ export function evaluateTradeRoute(
     if (sum > 0) roundTripFuelManifest[k] = sum;
   }
   const roundTripFuelBurnUnits = sumFuelMassUnits(roundTripFuelManifest);
-  const netNegativeFuelWarning = roundTripFuelBurnUnits >= cargoCapacityUnits && cargoCapacityUnits > 0;
+  const cargoResList = route.resources ?? [];
+  const avgCargoMassT =
+    cargoResList.length > 0
+      ? cargoResList.reduce((s, rk) => s + getResourceCargoMassT(rk), 0) / cargoResList.length
+      : 1.0;
+  // Compact manufactured goods (e.g. Electronics 0.15 t/u) pack far more units per tonne of Δv capacity
+  const effectiveCargoUnits =
+    avgCargoMassT > 0 ? round2(cargoCapacityUnits / avgCargoMassT) : cargoCapacityUnits;
+  const netNegativeFuelWarning = roundTripFuelBurnUnits >= effectiveCargoUnits && effectiveCargoUnits > 0;
 
   return {
     distanceAU,
     oneWayDays,
     roundTripDays,
-    cargoCapacityUnits,
+    cargoCapacityUnits: effectiveCargoUnits,
     roundTripFuelBurnUnits,
     roundTripFuelManifest,
     originLaunchGravityG: oInfo.gravityG,
@@ -650,21 +661,25 @@ export function advanceTradeRoutesTick(
           continue;
         }
 
-        // Compute loadable surplus above `originReserve` up to `destinationTarget`, capacity & throughput
-        const legBudget = Math.min(
+        // Compute loadable surplus above `originReserve` up to `destinationTarget`, capacity (in tonnes!) & throughput
+        const legBudgetTonnes = Math.min(
           cap,
           Math.max(10, Math.min(ev.originSpaceportTier, ev.destinationSpaceportTier) * 30)
         );
+        let loadedTonnes = 0;
         let loadedTotal = 0;
         const loadReq: Partial<ResourceMap> = {};
         for (const rk of route.resources) {
-          const remCap = legBudget - loadedTotal;
-          if (remCap <= 0.1) break;
+          const massPerU = getResourceCargoMassT(rk);
+          const remTonnes = legBudgetTonnes - loadedTonnes;
+          if (remTonnes <= 0.1) break;
+          const maxUnitsByMass = massPerU > 0 ? remTonnes / massPerU : remTonnes;
           const surplus = Math.max(0, (originStock[rk] ?? 0) - route.originReserve);
           const deficit = Math.max(0, route.destinationTarget - (destStock[rk] ?? 0));
-          const take = round2(Math.min(remCap, surplus, deficit));
+          const take = round2(Math.min(maxUnitsByMass, surplus, deficit));
           if (take > 0.1) {
             loadReq[rk] = take;
+            loadedTonnes += take * massPerU;
             loadedTotal += take;
           }
         }

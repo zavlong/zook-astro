@@ -48,6 +48,7 @@ import {
 } from './sim/colonization';
 import { autoPlaceSurfacePin } from './sim/surfacePins';
 import { buildMacroRoadLink } from './sim/localLogistics';
+import { upgradeEarthDistrictInPlace } from './sim/homeworldRules';
 import {
   createTradeRoute,
   deleteTradeRoute,
@@ -349,6 +350,25 @@ export function GameApp() {
           });
         }
         return next;
+      });
+    },
+    []
+  );
+
+  const handleUpgradeEarthDistrict = useCallback(
+    (bodyId: string, cellId: string) => {
+      setState((prev) => {
+        const player = prev.factions.find((f) => f.isPlayer)!;
+        const res = upgradeEarthDistrictInPlace(prev, player.id, bodyId, cellId);
+        if (!res.upgraded) return prev;
+        const runner = simRunnerRef.current;
+        if (runner && !wegoSweepRef.current) {
+          syncRunnerState(runner, res.state, {
+            simTimeMonths: runner.frame.simTimeMonths,
+            preserveContinuous: true,
+          });
+        }
+        return res.state;
       });
     },
     []
@@ -1582,6 +1602,7 @@ export function GameApp() {
             onCancelOrder={handleCancelOrder}
             onDestroyDistrict={handleDestroyDistrict}
             onReplaceDistrict={handleReplaceDistrict}
+            onUpgradeEarthDistrict={handleUpgradeEarthDistrict}
             onRenameTile={handleRenameTile}
             onBuildMacroRoadLink={handleBuildMacroRoadLink}
             onBuildDome={handleBuildDomeFromMacro}

@@ -59,6 +59,13 @@ export function evaluateTileClaimReachability(
   if (cell.ownerFactionId !== null) {
     return { allowed: false, mode: 'blocked', reason: 'Tile is already claimed' };
   }
+  if (body.isHomeworld && cell.isUnalignedSovereign) {
+    return {
+      allowed: false,
+      mode: 'blocked',
+      reason: 'Sovereign Earth nation — build Sphere of Influence to access or annex',
+    };
+  }
   if (!cell.isOcean && isAirlessBody(body)) {
     const thermal = evaluateAirlessTileThermal(cell, body, homeTempK, unlockedTechs);
     if (!thermal.unlocked) {

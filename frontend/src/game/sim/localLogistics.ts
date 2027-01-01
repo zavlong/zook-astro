@@ -12,7 +12,7 @@
  */
 
 import { DAYS_PER_MONTH } from '../../sim/propulsion';
-import { RESOURCE_KEYS } from './catalog';
+import { getResourceCargoMassT, RESOURCE_KEYS } from './catalog';
 import { getOrBuildTileSurfaceGraph } from './simCitySpatial';
 import type {
   FactionState,
@@ -1204,7 +1204,7 @@ export function syncVirtualOrbitalShuttleTransfers(
           const surplus = Math.max(0, netSurfaceAvail - reserve);
           if (surplus <= 0.1) continue;
 
-          let qty = round2(Math.min(orbNeed, surplus, remLiftCap));
+          let qty = round2(Math.min(orbNeed, surplus, remLiftCap / Math.max(0.05, getResourceCargoMassT(rk))));
 
           // Enforce gravity-well launch energy & propellant cost (prefer gas, fallback water/organics)
           if (launchEPerUnit > 0) {
@@ -1271,7 +1271,7 @@ export function syncVirtualOrbitalShuttleTransfers(
           }
 
           orb[rk] = round2((orb[rk] ?? 0) + lifted);
-          remLiftCap = round2(remLiftCap - lifted);
+          remLiftCap = round2(Math.max(0, remLiftCap - lifted * getResourceCargoMassT(rk)));
           totalMoved += lifted;
         }
       }

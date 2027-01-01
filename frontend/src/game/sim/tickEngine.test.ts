@@ -273,8 +273,8 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
 
   it('slides contested WEGO Voronoi claim orders to the nearest valid unclaimed tile', () => {
     const state = createInitialGameState();
-    const earth = getBodyByName(state, 'Earth');
-    const contestedCell = earth.voronoiCells.find((c) => !c.isOcean && !c.ownerFactionId && !c.construction)!;
+    const mars = getBodyByName(state, 'Mars');
+    const contestedCell = mars.voronoiCells.find((c) => !c.isOcean && !c.ownerFactionId && !c.construction)!;
 
     const f0 = state.factions[0];
     const f1 = state.factions[1];
@@ -283,21 +283,21 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     f1.resources.population = 100;
     f1.resources.money = 300;
 
-    const ownedBefore = earth.voronoiCells.filter((c) => c.ownerFactionId !== null).length;
+    const ownedBefore = mars.voronoiCells.filter((c) => c.ownerFactionId !== null).length;
 
     state.pendingOrders.push(
       {
         id: 'c-1',
         kind: 'claim_tile',
         factionId: f0.id,
-        bodyId: earth.id,
+        bodyId: mars.id,
         cellId: contestedCell.id,
       },
       {
         id: 'c-2',
         kind: 'claim_tile',
         factionId: f1.id,
-        bodyId: earth.id,
+        bodyId: mars.id,
         cellId: contestedCell.id,
       }
     );
@@ -306,15 +306,15 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     const overflowEvents = next.lastTickEvents.filter((e) => e.kind === 'voronoi_overflow');
     expect(overflowEvents.length).toBeGreaterThanOrEqual(1);
 
-    const nextEarth = getBodyByName(next, 'Earth');
-    const ownedAfter = nextEarth.voronoiCells.filter((c) => c.ownerFactionId !== null).length;
+    const nextMars = getBodyByName(next, 'Mars');
+    const ownedAfter = nextMars.voronoiCells.filter((c) => c.ownerFactionId !== null).length;
     expect(ownedAfter).toBeGreaterThanOrEqual(ownedBefore + 2);
   });
 
   it('enforces claim-before-build with population/money costs and blocks rivals from claimed tiles', () => {
     let state = createInitialGameState();
-    const earth = getBodyByName(state, 'Earth');
-    const targetCell = earth.voronoiCells.find((c) => !c.isOcean && !c.ownerFactionId && !c.construction)!;
+    const mars = getBodyByName(state, 'Mars');
+    const targetCell = mars.voronoiCells.find((c) => !c.isOcean && !c.ownerFactionId && !c.construction)!;
     const usa = state.factions.find((f) => f.id === 'usa')!;
     const eu = state.factions.find((f) => f.id === 'eu')!;
 
@@ -329,19 +329,19 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
       id: 'fail-build',
       kind: 'build_district',
       factionId: usa.id,
-      bodyId: earth.id,
+      bodyId: mars.id,
       cellId: targetCell.id,
       district: 'energy',
     });
     state = advanceMonth(state);
-    const earthAfterFail = getBodyByName(state, 'Earth');
-    const cellAfterFail = earthAfterFail.voronoiCells.find((c) => c.id === targetCell.id)!;
+    const marsAfterFail = getBodyByName(state, 'Mars');
+    const cellAfterFail = marsAfterFail.voronoiCells.find((c) => c.id === targetCell.id)!;
     expect(cellAfterFail.ownerFactionId).toBeNull();
     expect(cellAfterFail.construction).toBeNull();
     expect(state.factions.find((f) => f.id === 'usa')!.resources.alloys).toBeGreaterThanOrEqual(alloysBeforeFail);
 
     // 2. Claiming deducts population + money and sets ownerFactionId
-    const claimCost = computeTileClaimCost(earthAfterFail, cellAfterFail, usa);
+    const claimCost = computeTileClaimCost(marsAfterFail, cellAfterFail, usa);
     const usaPreClaim = state.factions.find((f) => f.id === 'usa')!;
     const popPre = usaPreClaim.resources.population;
     const moneyPre = usaPreClaim.resources.money;
@@ -349,12 +349,12 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
       id: 'usa-claim',
       kind: 'claim_tile',
       factionId: usa.id,
-      bodyId: earth.id,
+      bodyId: mars.id,
       cellId: targetCell.id,
     });
     state = advanceMonth(state);
     const usaPostClaim = state.factions.find((f) => f.id === 'usa')!;
-    const cellClaimed = getBodyByName(state, 'Earth').voronoiCells.find((c) => c.id === targetCell.id)!;
+    const cellClaimed = getBodyByName(state, 'Mars').voronoiCells.find((c) => c.id === targetCell.id)!;
     expect(cellClaimed.ownerFactionId).toBe('usa');
     expect(usaPostClaim.resources.population).toBeLessThan(popPre + usaPostClaim.netFlow.population);
     expect(usaPostClaim.resources.money).toBeLessThan(moneyPre + usaPostClaim.netFlow.money);
@@ -373,21 +373,21 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
         id: 'eu-steal-claim',
         kind: 'claim_tile',
         factionId: eu.id,
-        bodyId: earth.id,
+        bodyId: mars.id,
         cellId: targetCell.id,
       },
       {
         id: 'eu-steal-build',
         kind: 'build_district',
         factionId: eu.id,
-        bodyId: earth.id,
+        bodyId: mars.id,
         cellId: targetCell.id,
         district: 'energy',
       }
     );
     state = advanceMonth(state);
     const euPost = state.factions.find((f) => f.id === eu.id)!;
-    const cellStillUsa = getBodyByName(state, 'Earth').voronoiCells.find((c) => c.id === targetCell.id)!;
+    const cellStillUsa = getBodyByName(state, 'Mars').voronoiCells.find((c) => c.id === targetCell.id)!;
     expect(cellStillUsa.ownerFactionId).toBe('usa');
     expect(cellStillUsa.construction).toBeNull();
     expect(euPost.resources.alloys).toBeCloseTo(euAlloysPre + euPost.netFlow.alloys, 2);
@@ -399,12 +399,12 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
       id: 'usa-build',
       kind: 'build_district',
       factionId: 'usa',
-      bodyId: earth.id,
+      bodyId: mars.id,
       cellId: targetCell.id,
       district: 'energy',
     });
     state = advanceMonth(state);
-    const cellBuilding = getBodyByName(state, 'Earth').voronoiCells.find((c) => c.id === targetCell.id)!;
+    const cellBuilding = getBodyByName(state, 'Mars').voronoiCells.find((c) => c.id === targetCell.id)!;
     expect(cellBuilding.ownerFactionId).toBe('usa');
     expect(cellBuilding.construction?.item).toBe('energy');
   });
@@ -756,11 +756,14 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     expect(findVoronoiCellAtLatLon(earth.voronoiCells, -6.21, 106.85, 11)?.name).toBe('Jakarta');
     expect(findVoronoiCellAtLatLon(earth.voronoiCells, 18.74, -69.68, 4)?.name).toBe('Santo Domingo');
 
-    // Every land cell matches Earth landmask & ocean overflow lands safely on land
+    // Every land cell matches Earth landmask & ocean overflow lands safely on land (when a land cell is open)
     const oceanCells = earth.voronoiCells.filter((c) => c.isOcean);
     expect(isEarthLandAtLatLon(23, 13)).toBe(true);
     expect(isEarthLandAtLatLon(25, -40)).toBe(false);
-    const overflowFromOcean = findNearestValidEmptyCell(earth.voronoiCells, oceanCells[0].id);
+    const earthCopy = earth.voronoiCells.map((c) => ({ ...c }));
+    const openIdx = earthCopy.findIndex((c) => !c.isOcean && !c.ownerFactionId);
+    earthCopy[openIdx] = { ...earthCopy[openIdx], district: null, construction: null };
+    const overflowFromOcean = findNearestValidEmptyCell(earthCopy, oceanCells[0].id);
     expect(overflowFromOcean).not.toBeNull();
     expect(overflowFromOcean?.isOcean).toBe(false);
 

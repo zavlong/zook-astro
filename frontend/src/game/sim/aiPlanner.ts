@@ -60,8 +60,9 @@ export function generateAiOrders(
       continue;
     }
 
-    // 2. Claim-before-build land expansion on Earth, Moon, or Mars
+    // 2. Claim-before-build land expansion off-world (Earth is saturated/sovereign in Phase 1)
     const claimedEmptyBodies = state.bodies.filter((b) => {
+      if (b.isHomeworld) return false;
       const access = evaluateBodyAccess(
         b,
         state.homeworldTempK,
@@ -82,7 +83,6 @@ export function generateAiOrders(
 
     if (claimedEmptyBodies.length > 0 && rng.next() < 0.85) {
       const preferred =
-        claimedEmptyBodies.find((b) => b.isHomeworld) ??
         claimedEmptyBodies.find((b) => b.name === 'Moon' || b.name === 'Mars') ??
         claimedEmptyBodies[0];
       const ownEmpty = preferred.voronoiCells.filter(
@@ -118,22 +118,22 @@ export function generateAiOrders(
       }
     } else {
       const accessibleBodies = state.bodies.filter((b) => {
+        if (b.isHomeworld) return false;
         const access = evaluateBodyAccess(
           b,
           state.homeworldTempK,
           state.homeworldPressureBar,
           faction.unlockedTechs
         );
-        return access.canGround && getClaimableCellsForFaction(b, faction.id).length > 0;
+        return access.canGround && getClaimableCellsForFaction(b, faction.id, faction.unlockedTechs, state.homeworldTempK).length > 0;
       });
 
       if (accessibleBodies.length > 0 && rng.next() < 0.7) {
         const preferred =
-          accessibleBodies.find((b) => b.isHomeworld && state.month < 18) ??
           accessibleBodies.find((b) => b.name === 'Moon' || b.name === 'Mars') ??
           accessibleBodies[Math.floor(rng.next() * accessibleBodies.length)];
 
-        const emptyCells = getClaimableCellsForFaction(preferred, faction.id);
+        const emptyCells = getClaimableCellsForFaction(preferred, faction.id, faction.unlockedTechs, state.homeworldTempK);
         if (emptyCells.length > 0) {
           const chosenCell = emptyCells[Math.floor(rng.next() * emptyCells.length)];
           const claimCost = computeTileClaimCost(preferred, chosenCell, faction);

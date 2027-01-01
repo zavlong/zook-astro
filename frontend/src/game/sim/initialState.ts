@@ -13,6 +13,7 @@ import {
   EMPIRE_PRESETS,
 } from './designerCatalog';
 import { emptyResourceMap, recalculateOrbitalControlShares, runMonthlyEconomy } from './economyTick';
+import { seedEarthSovereignTiles } from './homeworldRules';
 import { seedInitialLocalStockpiles } from './localLogistics';
 import { getBaseShipSpeedAU } from './fleetTransit';
 import type {
@@ -150,6 +151,9 @@ export function createInitialGameState(options: CreateGameOptions = {}): GameSta
         }
       }
     }
+
+    // Saturate all remaining non-ocean Earth tiles as built-up sovereign nations (Sphere targets)
+    seedEarthSovereignTiles(home, seed);
 
     // Immediate visible orbital infrastructure split in Earth LEO (ISS-era USA + RUS)
     if (home.orbitalZone.slots[0]) {

@@ -35,6 +35,7 @@ import {
   syncVirtualOrbitalShuttleTransfers,
 } from './localLogistics';
 import { computeTileAreaDistrictRollup, POWER_PLANT_BUILDING_SPECS } from './simCityEngine';
+import { getDistrictUpgradeMultiplier } from './homeworldRules';
 import { buildPregeneratedCityPins } from './surfacePins';
 import type {
   FactionState,
@@ -410,15 +411,16 @@ export function runMonthlyEconomy(state: GameState): void {
 
         if (cell.district) {
           const def = DISTRICTS[cell.district];
-          // Direct outputs modulated by tile bonus & deposit richness
+          const upgMult = getDistrictUpgradeMultiplier(cell.districtUpgradeLevel);
+          // Direct outputs modulated by tile bonus, deposit richness & in-place upgrade tier
           const scaledOutputs: Partial<ResourceMap> = {};
           for (const [kRaw, v] of Object.entries(def.outputs)) {
             const k = kRaw as GameResourceKey;
-            if (typeof v === 'number') scaledOutputs[k] = v * bonusMult(k);
+            if (typeof v === 'number') scaledOutputs[k] = v * bonusMult(k) * upgMult;
           }
 
           applySecondaryConversion(localPool, cFlow, def.inputs, scaledOutputs, 1.0, body, state);
-          addResearch(def.research, (body.isHomeworld ? researchMult : 1.0) * offResBonus);
+          addResearch(def.research, (body.isHomeworld ? researchMult : 1.0) * offResBonus * upgMult);
         } else {
           // Claimed tile with SimCity zones/buildings still grants baseline territory trickle
           cFlow.population += body.isHomeworld ? 0.3 : 0.15;
@@ -923,10 +925,11 @@ export function computeResourceFlowBreakdown(
         m *= computeOffworldInvestmentBonus(body, res);
         return m;
       };
+      const upgMult = getDistrictUpgradeMultiplier(cell.districtUpgradeLevel);
       const scaledOutputs: Partial<ResourceMap> = {};
       for (const [kRaw, v] of Object.entries(def.outputs)) {
         const k = kRaw as GameResourceKey;
-        if (typeof v === 'number') scaledOutputs[k] = v * bonusMult(k);
+        if (typeof v === 'number') scaledOutputs[k] = v * bonusMult(k) * upgMult;
       }
       recordConversion(
         `district:${cell.district}`,
