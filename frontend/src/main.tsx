@@ -34,10 +34,16 @@ dbgWin.__runStage5TerrainParityTest = async () =>
 
 const isTileAtlasDebug =
   new URLSearchParams(window.location.search).get('tileAtlasDebug') === '1';
+const isSplatDebug =
+  new URLSearchParams(window.location.search).get('splatDebug') === '1';
 
 const root = ReactDOM.createRoot(document.getElementById('root') as HTMLElement);
 
-if (isTileAtlasDebug) {
+if (isSplatDebug) {
+  import('./core/rendering/webgpu/splats/SplatDebugView').then(({ SplatDebugView }) => {
+    root.render(<SplatDebugView />);
+  });
+} else if (isTileAtlasDebug) {
   import('./core/rendering/webgpu/planetGen/TileAtlasDebugView').then(({ TileAtlasDebugView }) => {
     root.render(<TileAtlasDebugView />);
   });

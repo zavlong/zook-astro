@@ -19,9 +19,11 @@ import {
   type GraphicsPresetId,
   type TerrainDetailTierName,
   type TextureResolutionTierName,
+  type VolumetricSplatsMode,
   type WaterQualityName,
 } from '../../core/rendering/graphicsSettings';
-import { useGpuFps } from '../../core/rendering/webgpu/createWebGPURenderer';
+import { resolveSplatBudget } from '../../core/rendering/webgpu/splats';
+import { useGpuBackend, useGpuFps } from '../../core/rendering/webgpu/createWebGPURenderer';
 
 export interface GraphicsSettingsModalProps {
   open: boolean;
@@ -58,6 +60,11 @@ const CLOUD_OPTIONS: readonly { value: CloudsQualityName; label: string }[] = [
 const WATER_OPTIONS: readonly { value: WaterQualityName; label: string }[] = [
   { value: 'low', label: 'Low' },
   { value: 'high', label: 'High' },
+];
+
+const SPLAT_OPTIONS: readonly { value: VolumetricSplatsMode; label: string }[] = [
+  { value: 'off', label: 'Classic' },
+  { value: 'hybrid', label: 'Hybrid' },
 ];
 
 function SegmentedRow<T extends string>({
@@ -143,6 +150,18 @@ function SectionTitle({ icon, title }: { icon: React.ReactNode; title: string })
       <span className="text-signal">{icon}</span>
       {title}
     </div>
+  );
+}
+
+function SplatBudgetHint({ settings }: { settings: ReturnType<typeof useGraphicsSettings> }) {
+  const gpu = useGpuBackend();
+  const budget = resolveSplatBudget(settings, gpu.backend);
+  return (
+    <p className="text-[10.5px] font-mono text-ink-3 pb-1 leading-snug">
+      Budget ({gpu.backend === 'webgl2' ? 'WebGL2 cap' : 'WebGPU'}):{' '}
+      <span className="text-signal">{(budget.groundSortCapacity / 1024).toFixed(0)}k</span> ground ·{' '}
+      <span className="text-signal">{(budget.globeCloudSplats / 1000).toFixed(0)}k</span> globe puffs
+    </p>
   );
 }
 
@@ -334,6 +353,15 @@ export function GraphicsSettingsModal({ open, onClose }: GraphicsSettingsModalPr
               options={WATER_OPTIONS}
               onChange={(v) => updateGraphicsSettings({ waterQuality: v })}
             />
+            <SegmentedRow
+              label="Volumetric Gaussian Splats"
+              value={settings.volumetricSplats}
+              options={SPLAT_OPTIONS}
+              onChange={(v) => updateGraphicsSettings({ volumetricSplats: v })}
+            />
+            {settings.volumetricSplats === 'hybrid' && (
+              <SplatBudgetHint settings={settings} />
+            )}
             <div className="flex items-center justify-between gap-3 py-1.5">
               <span className="text-[11.5px] text-ink-2">Show Live FPS Counter</span>
               <button

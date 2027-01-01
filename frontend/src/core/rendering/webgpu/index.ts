@@ -327,3 +327,28 @@ export {
   type TerrainViewportCanvasProps,
   type Stage5TerrainParityResult,
 } from './planetGen';
+
+export {
+  GLOBE_CLOUD_MAX_CAPACITY,
+  GROUND_SORT_MAX_CAPACITY,
+  resolveSplatBudget,
+  generateGlobeCloudSplatAttributes,
+  reportSplatTelemetry,
+  getSplatTelemetry,
+  useSplatTelemetry,
+  createTSLVolumetricCloudSplats,
+  createSharedGroundSplatResources,
+  createCanvasGroundSplatState,
+  dispatchGroundSplats,
+  encodeGroundSplatDraws,
+  destroyCanvasGroundSplatState,
+  type SplatTierBudget,
+  type SplatTelemetrySnapshot,
+  type GlobeCloudSplatAttributes,
+  type TSLCloudSplatRef,
+  type TSLVolumetricCloudSplatsOptions,
+  type TSLVolumetricCloudSplatsHandle,
+  type SharedGroundSplatResources,
+  type CanvasGroundSplatState,
+  type DispatchGroundSplatsArgs,
+} from './splats';

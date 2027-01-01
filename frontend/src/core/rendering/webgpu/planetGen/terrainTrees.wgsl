@@ -437,7 +437,10 @@ struct TreeVSOut {
 fn evalTreeVertex(in: TreeVSIn, instanceIdx: u32, lodTier: u32) -> TreeVSOut {
   let inst = treeInstances[instanceIdx];
   var out: TreeVSOut;
-  if (inst.scaleYawTintAlive.w < 0.5) {
+  // Hybrid Volumetric Splats mode (`bit 12` = 4096 in `u.anchorCell.w`): suppress legacy
+  // leaf-card billboards on LOD0/LOD1 while keeping solid wooden trunks, branches & LOD2 intact.
+  let splatCanopyActive = (u.anchorCell.w & 4096) != 0;
+  if (inst.scaleYawTintAlive.w < 0.5 || (splatCanopyActive && lodTier <= 1u && in.partAndAO.x > 0.5)) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     out.relPos = vec3<f32>(0.0);
     out.normalLocal = vec3<f32>(0.0, 1.0, 0.0);

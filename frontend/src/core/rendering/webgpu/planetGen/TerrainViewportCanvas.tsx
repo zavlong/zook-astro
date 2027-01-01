@@ -114,6 +114,16 @@ import {
   getGraphicsSettings,
   packTerrainGraphicsFlags,
 } from '../../graphicsSettings';
+import {
+  createCanvasGroundSplatState,
+  createSharedGroundSplatResources,
+  destroyCanvasGroundSplatState,
+  dispatchGroundSplats,
+  encodeGroundSplatDraws,
+  resolveSplatBudget,
+  type CanvasGroundSplatState,
+  type SharedGroundSplatResources,
+} from '../splats';
 import { recordGpuFrame } from '../createWebGPURenderer';
 
 export interface TerrainViewportCanvasHandle {
@@ -605,6 +615,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       canvasCtx: GPUCanvasContext;
       res: SharedTerrainCoreResources;
       propRes: SharedPropResources | null;
+      splatRes: SharedGroundSplatResources | null;
       skyBuf: GPUBuffer;
       bakeBuf: GPUBuffer;
       ringMetaBuf: GPUBuffer;
@@ -616,6 +627,7 @@ export const TerrainViewportCanvas = React.forwardRef<
       groundProbeReadBuf: GPUBuffer;
       probeReadInFlight: boolean;
       propState: CanvasPropState | null;
+      splatState: CanvasGroundSplatState | null;
       centerHeightsGpuBuf: GPUBuffer;
       centerHeightsReadBuf: GPUBuffer;
       centerReadInFlight: boolean;
@@ -950,6 +962,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           canvasCtx,
           res,
           propRes: null as SharedPropResources | null,
+          splatRes: null as SharedGroundSplatResources | null,
           skyBuf,
           bakeBuf,
           ringMetaBuf,
@@ -961,6 +974,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           groundProbeReadBuf,
           probeReadInFlight: false,
           propState: null as CanvasPropState | null,
+          splatState: null as CanvasGroundSplatState | null,
           centerHeightsGpuBuf,
           centerHeightsReadBuf,
           centerReadInFlight: false,
@@ -1005,7 +1019,8 @@ export const TerrainViewportCanvas = React.forwardRef<
         sampleGroundHeight(true);
 
         // Attach props asynchronously as soon as they finish compiling — zero delay to first terrain frame
-        void propsPromise.then((propRes) => {
+        const splatsPromise = createSharedGroundSplatResources(ctx.device, ctx.format);
+        void Promise.all([propsPromise, splatsPromise]).then(([propRes, splatRes]) => {
           if (!propRes || cancelled || curGpu.destroyed) return;
           curGpu.propRes = propRes;
           curGpu.propState = createCanvasPropState(
@@ -1018,6 +1033,16 @@ export const TerrainViewportCanvas = React.forwardRef<
             bakedNormalsBuf,
             cityPointsBuf
           );
+          if (splatRes && !cancelled && !curGpu.destroyed) {
+            curGpu.splatRes = splatRes;
+            curGpu.splatState = createCanvasGroundSplatState(
+              ctx.device,
+              splatRes,
+              terrainBuf,
+              curGpu.propState.treeInstancesBuf,
+              curGpu.propState.treeIndirectBuf
+            );
+          }
           // Force clean prop placement pass on next frame
           curGpu.lastBakeKey = '';
         });
@@ -1042,6 +1067,7 @@ export const TerrainViewportCanvas = React.forwardRef<
           g.groundProbeGpuBuf.destroy();
           g.groundProbeReadBuf.destroy();
           if (g.propState) destroyCanvasPropState(g.propState);
+          if (g.splatState) destroyCanvasGroundSplatState(g.splatState);
           g.centerHeightsGpuBuf.destroy();
           g.centerHeightsReadBuf.destroy();
           g.terrainBuf.destroy();
@@ -1430,9 +1456,16 @@ export const TerrainViewportCanvas = React.forwardRef<
         }
         const underwaterDepthM = hasOceanSurface && camState.camHeightM < 0 ? -camState.camHeightM : 0;
         writeHex4(sf, 64, p.palette.oceanDeepHex, underwaterDepthM);
+        const useHybridSplats =
+          gfx.volumetricSplats === 'hybrid' &&
+          Boolean(g.splatRes && g.splatState && g.propState);
+        const splatBudget = useHybridSplats ? resolveSplatBudget(gfx, 'webgpu') : null;
         sf[68] = p.resolvedRadiusM * 0.001;
         sf[69] = p.palette.isNoSurface ? 1 : 0;
-        sf[70] = cloudsQualityToInt(gfx.cloudsQuality);
+        sf[70] =
+          useHybridSplats && splatBudget && splatBudget.groundSkyCloudSplats > 0
+            ? 0
+            : cloudsQualityToInt(gfx.cloudsQuality);
         sf[71] = 0;
         g.skyU32.set(g.paramsStaging.u32, 72); // bytes 288..351
         g.ctx.device.queue.writeBuffer(g.skyBuf, 0, g.skyStaging);
@@ -1740,6 +1773,27 @@ export const TerrainViewportCanvas = React.forwardRef<
           s.lastPropDensity = gfx.propDensity;
         }
 
+        // Pass 3b: Hybrid Procedural Volumetric Gaussian Splats (canopy puffs + sky clouds)
+        if (useHybridSplats && splatBudget && g.splatRes && g.splatState) {
+          const cHex = p.palette.cloudHex.replace('#', '');
+          const cr = parseInt(cHex.slice(0, 2), 16) / 255 || 0.94;
+          const cg = parseInt(cHex.slice(2, 4), 16) / 255 || 0.96;
+          const cb = parseInt(cHex.slice(4, 6), 16) / 255 || 0.98;
+          dispatchGroundSplats(g.ctx.device, enc, g.splatRes, g.splatState, {
+            budget: splatBudget,
+            cloudCoverage: p.cloudCoverage,
+            cloudQualityInt: cloudsQualityToInt(gfx.cloudsQuality),
+            cloudColorRgb: [cr, cg, cb],
+            timeSec: s.timeSec,
+            lodDistanceScale: gfx.lodDistanceScale,
+            planetSeed: p.params.planetSeed,
+            scatterVersion: `${s.lastPropScatterE}:${s.lastPropScatterN}:${s.lastPropDensity}`,
+            camPos: [s.frame.camOffsetEastM, camState.camHeightM, -s.frame.camOffsetNorthM],
+            camFwd: camState.lookDirLocal,
+            forceEmit: propsNeedScatter,
+          });
+        }
+
         const pass = enc.beginRenderPass({
           colorAttachments: [
             {
@@ -1827,6 +1881,11 @@ export const TerrainViewportCanvas = React.forwardRef<
         // Translucent geodesic dome shells composited over terrain, buildings, and floating decks
         if (g.propRes && g.propState) {
           encodeCityDomeDraws(pass, g.propRes, g.propState, drawCities);
+        }
+
+        // Hybrid Volumetric Gaussian Splats (sorted back-to-front, Reverse-Z depth-tested)
+        if (useHybridSplats && g.splatRes && g.splatState) {
+          encodeGroundSplatDraws(pass, g.splatRes, g.splatState);
         }
 
         pass.end();

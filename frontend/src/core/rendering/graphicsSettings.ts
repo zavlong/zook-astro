@@ -15,6 +15,7 @@ export type TextureResolutionTierName = 'low' | 'medium' | 'high' | 'ultra';
 export type TerrainDetailTierName = 'low' | 'medium' | 'high' | 'ultra';
 export type CloudsQualityName = 'off' | 'low' | 'high';
 export type WaterQualityName = 'low' | 'high';
+export type VolumetricSplatsMode = 'off' | 'hybrid';
 
 export interface GraphicsSettings {
   preset: GraphicsPresetOrCustom;
@@ -32,6 +33,8 @@ export interface GraphicsSettings {
   cloudsQuality: CloudsQualityName;
   /** Controls multi-octave animated wave normals on water surface. */
   waterQuality: WaterQualityName;
+  /** Hybrid procedural volumetric Gaussian splats for clouds & flora canopies (`'off'` = classic shells/cards). */
+  volumetricSplats: VolumetricSplatsMode;
   /** Toggles the live rolling FPS overlay pill. */
   showFpsCounter: boolean;
   /** First-person WASD walking speed multiplier (`0.5`..`2.0`). */
@@ -95,6 +98,7 @@ export const GRAPHICS_PRESETS: Readonly<Record<GraphicsPresetId, GraphicsQuality
 export const DEFAULT_GRAPHICS_SETTINGS: GraphicsSettings = {
   preset: 'high',
   ...GRAPHICS_PRESETS.high,
+  volumetricSplats: 'off',
   showFpsCounter: false,
   walkSpeedScale: 1.0,
   mouseSensitivity: 1.0,
@@ -104,6 +108,7 @@ const TEXTURE_TIERS: readonly TextureResolutionTierName[] = ['low', 'medium', 'h
 const TERRAIN_TIERS: readonly TerrainDetailTierName[] = ['low', 'medium', 'high', 'ultra'];
 const CLOUD_TIERS: readonly CloudsQualityName[] = ['off', 'low', 'high'];
 const WATER_TIERS: readonly WaterQualityName[] = ['low', 'high'];
+const SPLAT_MODES: readonly VolumetricSplatsMode[] = ['off', 'hybrid'];
 const PRESET_IDS: readonly GraphicsPresetId[] = ['low', 'medium', 'high', 'ultra'];
 
 function clampNum(v: unknown, lo: number, hi: number, fallback: number): number {
@@ -149,6 +154,7 @@ function sanitizeSettings(raw: Partial<GraphicsSettings> | null | undefined): Gr
   return {
     preset: detectMatchingPreset(quality),
     ...quality,
+    volumetricSplats: pickEnum(r.volumetricSplats, SPLAT_MODES, base.volumetricSplats),
     showFpsCounter: typeof r.showFpsCounter === 'boolean' ? r.showFpsCounter : base.showFpsCounter,
     walkSpeedScale: Math.round(clampNum(r.walkSpeedScale, 0.5, 2.0, base.walkSpeedScale) * 100) / 100,
     mouseSensitivity: Math.round(clampNum(r.mouseSensitivity, 0.4, 2.0, base.mouseSensitivity) * 100) / 100,
@@ -256,17 +262,19 @@ export function cloudsQualityToInt(q: CloudsQualityName): 0 | 1 | 2 {
 }
 
 /**
- * Packs terrain/water/texture quality tiers into a single `i32` uniform slot
- * (`u.anchorCell.w`):
+ * Packs terrain/water/texture quality tiers and volumetric splat flags into a single
+ * `i32` uniform slot (`u.anchorCell.w`):
  *   bits 0..1: `textureResolution` tier (`0..3`)
  *   bits 4..5: `terrainDetail` tier (`0..3`)
  *   bit  8   : `waterQuality === 'high'` (`0 | 1`)
+ *   bit  12  : `volumetricSplats === 'hybrid'` (`0 | 1`, i.e. `4096`)
  */
 export function packTerrainGraphicsFlags(settings: GraphicsSettings): number {
   const texTier = textureResolutionToTier(settings.textureResolution);
   const terrainTier = terrainDetailToTier(settings.terrainDetail);
   const waterHigh = settings.waterQuality === 'high' ? 1 : 0;
-  return (texTier & 3) | ((terrainTier & 3) << 4) | (waterHigh << 8);
+  const splatsHybrid = settings.volumetricSplats === 'hybrid' ? 1 : 0;
+  return (texTier & 3) | ((terrainTier & 3) << 4) | (waterHigh << 8) | (splatsHybrid << 12);
 }
 
 /**

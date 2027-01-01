@@ -12,7 +12,9 @@ import {
   Grid,
   Cloud,
   Wind,
+  Sparkles,
 } from 'lucide-react';
+import { updateGraphicsSettings, useGraphicsSettings } from '../../../../core/rendering/graphicsSettings';
 import {
   SURFACE_DISPLAY_LAYERS,
   SURFACE_OVERLAY_FLAGS,
@@ -60,6 +62,8 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
   const hexActive = hasOverlayFlag(overlayFlags, SURFACE_OVERLAY_FLAGS.HEX_TILES);
   const gridActive = hasOverlayFlag(overlayFlags, SURFACE_OVERLAY_FLAGS.GRID);
   const climateFlowActive = hasOverlayFlag(overlayFlags, SURFACE_OVERLAY_FLAGS.CLIMATE_FLOW);
+  const gfx = useGraphicsSettings();
+  const splatsActive = gfx.volumetricSplats === 'hybrid';
 
   const handleToggleClouds = () => {
     onChangeCloudCoverage(cloudsOn ? 0 : Math.max(0.25, defaultCloudCoverage));
@@ -219,6 +223,25 @@ export const SurfaceTopToolbar: React.FC<SurfaceTopToolbarProps> = ({
         </Popover>
 
         <div className="h-4 w-px bg-line mx-0.5 shrink-0" aria-hidden />
+
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-pressed={splatsActive}
+          icon={<Sparkles className={splatsActive ? 'text-accent' : undefined} />}
+          onClick={() =>
+            updateGraphicsSettings({
+              volumetricSplats: splatsActive ? 'off' : 'hybrid',
+            })
+          }
+          title={
+            splatsActive
+              ? 'Hybrid Volumetric Gaussian Splats active (click for Classic shells & cards)'
+              : 'Enable Hybrid Volumetric Gaussian Splats (clouds & flora canopies)'
+          }
+        >
+          <span className="hidden md:inline">Splats</span>
+        </Button>
 
         <Button
           variant="ghost"
