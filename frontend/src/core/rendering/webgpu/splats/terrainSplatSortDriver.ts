@@ -291,7 +291,7 @@ export function writeEwaAndRenderUniforms(
   f32[40] = params.dofEnabled ? 1.0 : 0.0;
   f32[41] = params.focusDistM ?? 18.0;
   f32[42] = params.dofStrength ?? 2.2;
-  f32[43] = params.preBlurVar ?? 0.06;
+  f32[43] = params.preBlurVar ?? 0.025;
   u32[44] = params.maxSplats >>> 0;
   u32[45] = 0; u32[46] = 0; u32[47] = 0;
   device.queue.writeBuffer(state.ewaUniformBuf, 0, state.ewaStaging);

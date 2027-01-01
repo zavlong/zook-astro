@@ -94,8 +94,8 @@ fn fs_splat_render(in: SplatVSOut) -> @location(0) vec4<f32> {
     let aU = abs(uL);
     let marginEnv = max(1e-4, 1.0 - aU * aU);
     // Pointed acuminate leaf tip & tapered petiole base fusing smoothly into 5-lobe palmate fans
-    let serrate = 1.0 + 0.08 * sin(aU * 16.0) * marginEnv;
-    let taper = clamp(pow(marginEnv, 0.38) * serrate, 0.12, 1.10);
+    let serrate = 1.0 + 0.11 * sin(aU * 16.0) * marginEnv;
+    let taper = clamp(pow(marginEnv, 0.52) * serrate, 0.08, 1.12);
     let sy = in.localSigma.y / taper;
     r2Eval = in.localSigma.x * in.localSigma.x + sy * sy;
     if (r2Eval >= supportRadiusSq) {
@@ -119,7 +119,7 @@ fn fs_splat_render(in: SplatVSOut) -> @location(0) vec4<f32> {
   }
 
   // Rim fade inside outer 18% of supportRadiusSq so quad edges never hard-clip.
-  let rimStart = supportRadiusSq * 0.82;
+  let rimStart = supportRadiusSq * select(0.82, 0.90, isLeaf);
   let rimT = clamp((r2Eval - rimStart) / max(supportRadiusSq - rimStart, 1e-4), 0.0, 1.0);
   let edgeFade = 1.0 - rimT * rimT * (3.0 - 2.0 * rimT);
 

@@ -306,12 +306,13 @@ export function dispatchGroundSplats(
     const pEmit = enc.beginComputePass();
     pEmit.setBindGroup(1, res.stormMaps.bindGroup);
     if (floraActive) {
-      pEmit.setPipeline(res.emitLod1CanopyPipeline); pEmit.setBindGroup(0, state.canopyEmitBG);
-      pEmit.dispatchWorkgroups(treeWG, TREE_ARCHETYPE_COUNT, 4);
-      pEmit.setPipeline(res.emitHeroTreeWoodPipeline); pEmit.setBindGroup(0, state.woodEmitBG);
-      pEmit.dispatchWorkgroups(treeWG, TREE_ARCHETYPE_COUNT, 8);
+      // Trunks, buttresses, and primary/secondary limbs render solidly via terrainTrees.wgsl.
+      // Near hero canopies (<90 m) reserve up to 55% first; mid/far canopies (90 m..1.51 km)
+      // run second up to 88% (giving Overview full 88% headroom with zero bald trunk ring).
       pEmit.setPipeline(res.emitLod0CanopyPipeline); pEmit.setBindGroup(0, state.canopyEmitBG);
       pEmit.dispatchWorkgroups(treeWG, TREE_ARCHETYPE_COUNT, 32);
+      pEmit.setPipeline(res.emitLod1CanopyPipeline); pEmit.setBindGroup(0, state.canopyEmitBG);
+      pEmit.dispatchWorkgroups(treeWG, TREE_ARCHETYPE_COUNT, 4);
       if (state.shrubEmitBG) {
         pEmit.setPipeline(res.emitShrubSplatsPipeline); pEmit.setBindGroup(0, state.shrubEmitBG);
         pEmit.dispatchWorkgroups(shrubWG, SHRUB_VARIANT_COUNT, 4);

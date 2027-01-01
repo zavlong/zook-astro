@@ -445,7 +445,7 @@ fn evalTreeVertex(in: TreeVSIn, instanceIdx: u32, lodTier: u32) -> TreeVSOut {
   let baseRel = vec3<f32>(inst.posAndHeight.x, inst.posAndHeight.y, -inst.posAndHeight.z) + u.tileRelCam.xyz;
   let camDist = length(baseRel);
   let lodScaleS = select(clamp(u.north.w, 0.35, 2.5), 1.0, u.north.w <= 0.001);
-  if (inst.scaleYawTintAlive.w < 0.5 || splatCanopyActive) {
+  if (inst.scaleYawTintAlive.w < 0.5 || (splatCanopyActive && in.partAndAO.x > 0.5)) {
     out.pos = vec4<f32>(2.0, 2.0, -1.0, 1.0);
     out.relPos = vec3<f32>(0.0);
     out.normalLocal = vec3<f32>(0.0, 1.0, 0.0);
@@ -573,14 +573,17 @@ fn vs_tree_lod2(in: TreeVSIn, @builtin(instance_index) instanceIdx: u32) -> Tree
 
 fn evalTrunkBark(uv: vec2<f32>, localH: f32, ndlRaw: f32, seed: u32) -> vec3<f32> {
   let ang = uv.x * 6.2831853;
-  let cylP = vec3<f32>(cos(ang) * 2.2, uv.y * 3.2, sin(ang) * 2.2);
-  let warp = fbm3D(cylP * vec3<f32>(1.15, 0.75, 1.15), seed + 911u, 3) - 0.5;
-  let furrowN = fbm3D(vec3<f32>(cos(ang + warp * 0.55) * 4.8, uv.y * 1.45, sin(ang + warp * 0.55) * 4.8), seed + 1733u, 3);
-  let furrowH = smoothstep(0.24, 0.78, furrowN);
-  let grain = fbm3D(vec3<f32>(cos(ang) * 9.5, uv.y * 18.0 + warp * 2.4, sin(ang) * 9.5), seed + 2909u, 2);
-  let mossN = fbm3D(vec3<f32>(cos(ang) * 2.6, uv.y * 4.5, sin(ang) * 2.6), seed + 4127u, 2);
-  let shadeSide = 1.0 - smoothstep(0.0, 0.30, ndlRaw);
-  let mossMask = (1.0 - smoothstep(0.08, 0.28, localH)) * shadeSide * smoothstep(0.42, 0.74, mossN);
+  let cylP = vec3<f32>(cos(ang) * 1.8, uv.y * 2.6, sin(ang) * 1.8);
+  let warp = (fbm3D(cylP * vec3<f32>(1.15, 0.9, 1.15), seed + 911u, 3) - 0.5) * 0.65;
+  let rAng = ang + warp;
+  // Natural interlocking bark plates (~1:3 vertical stretch) + subtle horizontal plate breaks
+  let plates = fbm3D(vec3<f32>(cos(rAng) * 3.8, uv.y * 4.4, sin(rAng) * 3.8), seed + 1733u, 3);
+  let crossCrack = fbm3D(vec3<f32>(cos(ang) * 2.4, uv.y * 10.5, sin(ang) * 2.4), seed + 2311u, 2);
+  let furrowH = smoothstep(0.24, 0.78, plates * 0.76 + crossCrack * 0.24);
+  let grain = fbm3D(vec3<f32>(cos(rAng) * 9.0, uv.y * 14.0 + warp * 1.5, sin(rAng) * 9.0), seed + 2909u, 2);
+  let mossN = fbm3D(vec3<f32>(cos(ang) * 2.4, uv.y * 4.0, sin(ang) * 2.4), seed + 4127u, 2);
+  let shadeSide = 1.0 - smoothstep(-0.05, 0.35, ndlRaw);
+  let mossMask = (1.0 - smoothstep(0.05, 0.20, localH)) * shadeSide * smoothstep(0.50, 0.80, mossN);
   return vec3<f32>(furrowH, grain, mossMask);
 }
 
@@ -600,38 +603,48 @@ fn shadeTreeSurface(in: TreeVSOut, atlasSample: vec4<f32>, useAtlas: bool) -> ve
   let skyAmbient = mix(vec3<f32>(0.09, 0.10, 0.14), mix(u.skyHorizon.rgb, u.atmo.rgb, 0.35), dayFactor * atmo);
   let starTint = mix(vec3<f32>(1.0), u.starColor.rgb, 0.32);
 
-  var barkScale: f32 = 0.44;
+  var barkScale: f32 = 0.70;
   var leafTint = u.flora.rgb;
   if (biome == 0u) {
     leafTint = u.flora.rgb * vec3<f32>(0.58, 0.78, 0.86);
-    barkScale = 0.38;
+    barkScale = 0.64;
   } else if (biome == 1u) {
     leafTint = u.flora.rgb * mix(vec3<f32>(0.94, 1.06, 0.84), vec3<f32>(1.16, 1.00, 0.68), tint * 0.45);
-    barkScale = 0.46;
+    barkScale = 0.76;
   } else if (biome == 2u) {
     leafTint = u.flora.rgb * vec3<f32>(0.72, 1.18, 0.74);
-    barkScale = 0.34;
+    barkScale = 0.64;
   } else if (biome == 3u) {
     leafTint = mix(u.flora.rgb * vec3<f32>(1.06, 1.02, 0.66), u.landLow.rgb * vec3<f32>(0.95, 1.02, 0.56), 0.28);
-    barkScale = 0.52;
+    barkScale = 0.78;
   } else {
     leafTint = mix(u.flora.rgb * 0.78, u.landLow.rgb * 0.96, 0.42);
-    barkScale = 0.50;
+    barkScale = 0.72;
   }
 
   let isLeaf = step(0.5, in.partAO.x);
-  // Seamless multi-scale cylindrical fissured bark + root-collar AO + shaded moss (zero Z-fighting/flicker)
+  // Seamless multi-scale cylindrical fissured bark + analytic tangent-frame bump map (zero dpdx/dpdy, zero flicker)
   let barkEval = evalTrunkBark(in.uv, localH, dot(N, L), u.planet.planetSeed);
+  var N_eff = N;
+  if (isLeaf < 0.5 && detailFade > 0.02) {
+    let hU = evalTrunkBark(in.uv + vec2<f32>(0.010, 0.0), localH, dot(N, L), u.planet.planetSeed).x;
+    let hV = evalTrunkBark(in.uv + vec2<f32>(0.0, 0.010), localH, dot(N, L), u.planet.planetSeed).x;
+    let upRef = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(N.y) > 0.92);
+    let barkT = normalize(cross(upRef, N));
+    let barkB = normalize(cross(N, barkT));
+    N_eff = normalize(N - (barkT * (hU - barkEval.x) * 0.65 + barkB * (hV - barkEval.x) * 0.45) * detailFade);
+  }
   let furrowH = mix(0.68, barkEval.x, detailFade);
   let fineG = mix(0.5, barkEval.y, detailFade);
-  let rootAO = mix(0.42, 1.0, smoothstep(0.0, 0.24, localH));
-  let barkCrevShade = mix(0.42, 1.28, furrowH) * (0.88 + fineG * 0.24);
-  var barkCol = u.landLow.rgb * barkScale * barkCrevShade * rootAO;
+  let rootAO = mix(0.84, 1.0, smoothstep(0.0, 0.20, localH));
+  let barkCrevShade = mix(0.72, 1.22, furrowH) * (0.92 + fineG * 0.16);
+  let woodTint = mix(u.landLow.rgb, vec3<f32>(0.46, 0.38, 0.31), 0.70) * mix(vec3<f32>(0.90, 0.86, 0.82), vec3<f32>(1.08, 0.98, 0.88), tint);
+  var barkCol = woodTint * barkScale * barkCrevShade * rootAO;
   if (biome <= 2u && barkEval.z > 0.01) {
-    let mossCol = u.flora.rgb * vec3<f32>(0.34, 0.56, 0.26) * (0.82 + fineG * 0.34) * rootAO;
-    barkCol = mix(barkCol, mossCol, barkEval.z * 0.72 * detailFade);
+    let mossCol = u.flora.rgb * vec3<f32>(0.28, 0.44, 0.20) * (0.82 + fineG * 0.30) * rootAO;
+    barkCol = mix(barkCol, mossCol, barkEval.z * 0.48 * detailFade);
   }
-  let ndlBark = ndl * mix(1.0, mix(0.68, 1.12, furrowH), (1.0 - isLeaf) * detailFade * 0.75);
+  let ndlBark = select(ndl, max(0.0, dot(N_eff, L)) * mix(0.88, 1.10, furrowH * detailFade + 0.5 * (1.0 - detailFade)), isLeaf < 0.5);
 
   // Foliage hue variation (per-instance + intra-cluster `.b` shift) + atlas vein/depth shading
   let hueShift = mix(vec3<f32>(0.90, 1.05, 0.90), vec3<f32>(1.12, 0.97, 0.80), tint);
@@ -648,7 +661,9 @@ fn shadeTreeSurface(in: TreeVSOut, atlasSample: vec4<f32>, useAtlas: bool) -> ve
 
   let baseCol = mix(barkCol, leafCol, isLeaf) * in.partAO.y;
   let wrap = max(0.0, (dot(N, L) + 0.42) / 1.42) * isLeaf * 0.42;
-  var lit = baseCol * (skyAmbient * (0.38 + 0.30 * max(0.0, N.y)) + starTint * (ndlBark * 1.16 + wrap)) + sssTint;
+  let barkWrap = (1.0 - isLeaf) * max(0.0, (dot(N_eff, L) + 0.35) / 1.35) * 0.22;
+  let skyRim = (1.0 - isLeaf) * pow(1.0 - max(0.0, dot(N, V)), 2.5) * 0.22;
+  var lit = baseCol * (skyAmbient * (0.38 + 0.30 * max(0.0, N_eff.y) + skyRim) + starTint * (ndlBark * 1.16 + wrap + barkWrap)) + sssTint;
   lit = lit / (vec3<f32>(0.88) + lit * 0.32);
 
   let pressureBar = max(0.0, u.cameraMeta.z);

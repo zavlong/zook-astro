@@ -356,8 +356,8 @@ function buildArchetypeLod0(verts: number[], inds: number[], archId: number): vo
     const wMul = v === 1 ? 1.24 : v === 2 ? 0.90 : 1.02;
     const r0 = v === 1 ? 0.062 : 0.056;
     const tP0: V3 = [0, -0.01, 0], tP1: V3 = [lean * 0.52 + 0.014, 0.48, -0.010], tP2: V3 = [lean, 0.96, 0];
-    pushBezLimb(verts, inds, tP0, tP1, tP2, r0, 0.008, 8, { sides: 10, ao0: 0.36, ao1: 0.88, flareBase: 0.32, fluteAmp: 0.16, fluteN: 4, flutePhase: rot, capTip: true });
-    for (let ri = 0; ri < 4; ri++) pushArchedButtress(verts, inds, rot + ri * (TAU / 4) + 0.25, 0.11, 0.155, r0 * 0.26, r0 * 0.44, 6);
+    pushBezLimb(verts, inds, tP0, tP1, tP2, r0, 0.008, 8, { sides: 12, ao0: 0.36, ao1: 0.88, flareBase: 0.32, fluteAmp: 0.16, fluteN: 4, flutePhase: rot, capTip: true });
+    for (let ri = 0; ri < 4; ri++) pushArchedButtress(verts, inds, rot + ri * (TAU / 4) + 0.25, 0.11, 0.155, r0 * 0.26, r0 * 0.44, 8);
 
     for (let tier = 0; tier < 6; tier++) {
       const ty = 0.20 + tier * 0.132;
@@ -385,29 +385,29 @@ function buildArchetypeLod0(verts: number[], inds: number[], archId: number): vo
   } else if (biome === 1) {
     // Temperate broadleaf (Q1): 10-sided sinuous trunk, 5 fluted buttresses, graceful arching primary + secondary limbs
     const forkH = v === 2 ? 0.34 : v === 1 ? 0.46 : 0.42;
-    const r0 = v === 0 ? 0.072 : v === 1 ? 0.062 : 0.054;
+    const r0 = v === 0 ? 0.056 : v === 1 ? 0.048 : 0.042;
     const swayX = v === 1 ? 0.045 : v === 2 ? -0.050 : 0.025;
     const limbN = v === 2 ? 4 : 5;
     const spread = v === 0 ? 0.31 : v === 1 ? 0.26 : 0.25;
     const crownY = v === 1 ? 0.72 : v === 2 ? 0.70 : 0.68;
     const forkPt: V3 = [swayX, forkH, 0];
 
-    pushBezLimb(verts, inds, [0, -0.01, 0], [swayX * 0.45 + 0.020, forkH * 0.52, -0.016], forkPt, r0, r0 * 0.56, 7, { sides: 10, ao0: 0.36, ao1: 0.82, flareBase: 0.32, fluteAmp: 0.20, fluteN: 5, flutePhase: rot + 0.35, capTip: false });
-    for (let i = 0; i < 5; i++) pushArchedButtress(verts, inds, rot + (i / 5) * TAU + 0.35, 0.14, r0 * 2.5, r0 * 0.26, r0 * 0.46, 6);
+    pushBezLimb(verts, inds, [0, -0.01, 0], [swayX * 0.45 + 0.020, forkH * 0.52, -0.016], forkPt, r0, r0 * 0.56, 8, { sides: 12, ao0: 0.52, ao1: 0.84, flareBase: 0.32, fluteAmp: 0.14, fluteN: 5, flutePhase: rot + 0.35, capTip: true });
+    for (let i = 0; i < 5; i++) pushArchedButtress(verts, inds, rot + (i / 5) * TAU + 0.35, 0.14, r0 * 2.5, r0 * 0.26, r0 * 0.46, 8);
     // Graceful curving central leader
-    pushBezLimb(verts, inds, forkPt, [swayX * 1.08, crownY + 0.04, 0.014], [swayX * 0.92, crownY + 0.19, -0.010], r0 * 0.42, 0.009, 5, { sides: 7, ao0: 0.66, ao1: 0.92, capTip: true });
+    pushBezLimb(verts, inds, forkPt, [swayX * 1.08, crownY + 0.04, 0.014], [swayX * 0.92, crownY + 0.19, -0.010], r0 * 0.36, 0.009, 5, { sides: 8, ao0: 0.78, ao1: 0.92, capTip: true });
 
     for (let i = 0; i < limbN; i++) {
       const a = rot + (i / limbN) * TAU, ca = Math.cos(a), sa = Math.sin(a);
       const pMid: V3 = [swayX + ca * spread * 0.52, forkH + (crownY - forkH) * 0.58, sa * spread * 0.52];
       const pEnd: V3 = [swayX + ca * spread, crownY - 0.03 + (i % 2) * 0.06, sa * spread];
-      pushBezLimb(verts, inds, [swayX, forkH * 0.92, 0], pMid, pEnd, r0 * 0.44, 0.012, 5, { sides: 7, ao0: 0.62, ao1: 0.86, capTip: true });
+      pushBezLimb(verts, inds, [swayX, forkH * 0.92, 0], pMid, pEnd, r0 * 0.36, 0.008, 6, { sides: 8, ao0: 0.78, ao1: 0.88, capTip: true });
       const s0 = mix3(pMid, pEnd, 0.28);
       for (let si = 0; si < 2; si++) {
         const a2 = a + (si === 0 ? 0.56 : -0.56);
         const sMid: V3 = [s0[0] + Math.cos(a2) * 0.075, s0[1] + 0.095, s0[2] + Math.sin(a2) * 0.075];
         const sEnd: V3 = [s0[0] + Math.cos(a2) * 0.145, s0[1] + 0.145 + si * 0.035, s0[2] + Math.sin(a2) * 0.145];
-        pushBezLimb(verts, inds, s0, sMid, sEnd, r0 * 0.22, 0.008, 3, { sides: 6, ao0: 0.72, ao1: 0.90, capTip: true });
+        pushBezLimb(verts, inds, s0, sMid, sEnd, r0 * 0.19, 0.008, 3, { sides: 6, ao0: 0.80, ao1: 0.92, capTip: true });
         pushLeafRosette(verts, inds, sEnd, 0.065, 0.14, 0.13, 3, 0.52, a2, [swayX, crownY, 0], 0.84, 1, 0);
       }
       pushLeafRosette(verts, inds, pEnd, 0.09, 0.155, 0.145, 5, 0.28, a, [swayX, crownY, 0], 0.72, 1, 0);
@@ -419,7 +419,7 @@ function buildArchetypeLod0(verts: number[], inds: number[], archId: number): vo
     if (v === 1) {
       // Fan-Crown Palm: 10-sided ringed curved trunk + 10 weeping arched wooden frond rachis stems
       const top: V3 = [0.138, 0.80, -0.028];
-      pushBezLimb(verts, inds, [0, -0.01, 0], [0.11, 0.42, -0.008], top, 0.056, 0.026, 10, { sides: 10, ao0: 0.38, ao1: 0.88, flareBase: 0.26, ringAmp: 0.065, capTip: true });
+      pushBezLimb(verts, inds, [0, -0.01, 0], [0.11, 0.42, -0.008], top, 0.056, 0.026, 10, { sides: 12, ao0: 0.38, ao1: 0.88, flareBase: 0.26, ringAmp: 0.065, capTip: true });
       for (let f = 0; f < 10; f++) {
         const a = rot + (f / 10) * TAU, ca = Math.cos(a), sa = Math.sin(a);
         const rise = f % 2 === 0 ? 0.11 : 0.05;
@@ -435,9 +435,9 @@ function buildArchetypeLod0(verts: number[], inds: number[], archId: number): vo
       // Buttressed Kapok / Multi-Tier Giant: 10-sided smooth tall trunk + 5–6 soaring buttresses + arching tiered boughs
       const leanX = v === 2 ? -0.04 : 0.03, topY = v === 2 ? 0.74 : 0.70, r0 = v === 2 ? 0.068 : 0.062;
       const crownPt: V3 = [leanX, topY, 0];
-      pushBezLimb(verts, inds, [0, -0.01, 0], [leanX * 0.55, topY * 0.50, 0.015], crownPt, r0, r0 * 0.46, 8, { sides: 10, ao0: 0.34, ao1: 0.86, flareBase: 0.34, fluteAmp: 0.24, fluteN: v === 2 ? 6 : 5, flutePhase: rot, capTip: false });
+      pushBezLimb(verts, inds, [0, -0.01, 0], [leanX * 0.55, topY * 0.50, 0.015], crownPt, r0, r0 * 0.46, 8, { sides: 12, ao0: 0.34, ao1: 0.86, flareBase: 0.34, fluteAmp: 0.24, fluteN: v === 2 ? 6 : 5, flutePhase: rot, capTip: false });
       const buttN = v === 2 ? 6 : 5;
-      for (let i = 0; i < buttN; i++) pushArchedButtress(verts, inds, (i / buttN) * TAU + rot, 0.24 + (i % 2) * 0.05, 0.18 + (i % 2) * 0.04, r0 * 0.34, r0 * 0.54, 7);
+      for (let i = 0; i < buttN; i++) pushArchedButtress(verts, inds, (i / buttN) * TAU + rot, 0.24 + (i % 2) * 0.05, 0.18 + (i % 2) * 0.04, r0 * 0.34, r0 * 0.54, 8);
       if (v === 2) {
         for (let i = 0; i < 4; i++) {
           const a = rot + 0.4 + (i / 4) * TAU, ca = Math.cos(a), sa = Math.sin(a);
@@ -450,7 +450,7 @@ function buildArchetypeLod0(verts: number[], inds: number[], archId: number): vo
         const a = rot + (i / 5) * TAU, ca = Math.cos(a), sa = Math.sin(a), reach = 0.28 + (i % 2) * 0.045;
         const bMid: V3 = [leanX + ca * reach * 0.54, topY + 0.055, sa * reach * 0.54];
         const bEnd: V3 = [leanX + ca * reach, topY + 0.05 + (i % 2) * 0.045, sa * reach];
-        pushBezLimb(verts, inds, [leanX, topY - 0.06, 0], bMid, bEnd, r0 * 0.38, 0.011, 5, { sides: 7, ao0: 0.66, ao1: 0.88, capTip: true });
+        pushBezLimb(verts, inds, [leanX, topY - 0.06, 0], bMid, bEnd, r0 * 0.38, 0.011, 5, { sides: 8, ao0: 0.66, ao1: 0.88, capTip: true });
         const s0 = mix3(bMid, bEnd, 0.35);
         for (let si = 0; si < 2; si++) {
           const a2 = a + (si === 0 ? 0.52 : -0.52);
@@ -471,8 +471,8 @@ function buildArchetypeLod0(verts: number[], inds: number[], archId: number): vo
     const forkPt: V3 = [leanX, forkY, 0];
     const midPt: V3 = isBaobab ? [leanX * 0.5, forkY * 0.5, 0.012] : [leanX * 0.6 - 0.022, forkY * 0.52, 0.020];
 
-    pushBezLimb(verts, inds, [0, -0.01, 0], midPt, forkPt, r0, r0 * (isBaobab ? 0.68 : 0.58), 7, { sides: 10, ao0: 0.40, ao1: 0.82, flareBase: 0.28, bulge: isBaobab ? 0.34 : 0, fluteAmp: isBaobab ? 0.18 : 0.14, fluteN: 5, flutePhase: rot, capTip: false });
-    for (let ri = 0; ri < 4; ri++) pushArchedButtress(verts, inds, rot + (ri / 4) * TAU + 0.4, 0.12, r0 * 2.1, r0 * 0.26, r0 * 0.42, 6);
+    pushBezLimb(verts, inds, [0, -0.01, 0], midPt, forkPt, r0, r0 * (isBaobab ? 0.68 : 0.58), 8, { sides: 12, ao0: 0.40, ao1: 0.82, flareBase: 0.28, bulge: isBaobab ? 0.34 : 0, fluteAmp: isBaobab ? 0.18 : 0.14, fluteN: 5, flutePhase: rot, capTip: false });
+    for (let ri = 0; ri < 4; ri++) pushArchedButtress(verts, inds, rot + (ri / 4) * TAU + 0.4, 0.12, r0 * 2.1, r0 * 0.26, r0 * 0.42, 8);
 
     const rOut = isBaobab ? 0.24 : v === 0 ? 0.32 : 0.27;
     for (let i = 0; i < 5; i++) {
@@ -480,7 +480,7 @@ function buildArchetypeLod0(verts: number[], inds: number[], archId: number): vo
       const hOut = isBaobab ? 0.80 + (i % 2) * 0.04 : (v === 2 && i % 2 === 0) ? 0.81 : 0.69 + (i % 2) * 0.045;
       const bMid: V3 = [leanX + ca * rOut * 0.54, forkY + (hOut - forkY) * (isBaobab ? 0.55 : 0.72), sa * rOut * 0.54];
       const bEnd: V3 = [leanX + ca * rOut, hOut, sa * rOut];
-      pushBezLimb(verts, inds, [leanX, forkY * 0.92, 0], bMid, bEnd, r0 * (isBaobab ? 0.38 : 0.40), 0.011, 5, { sides: 7, ao0: 0.66, ao1: 0.88, capTip: true });
+      pushBezLimb(verts, inds, [leanX, forkY * 0.92, 0], bMid, bEnd, r0 * (isBaobab ? 0.38 : 0.40), 0.011, 5, { sides: 8, ao0: 0.66, ao1: 0.88, capTip: true });
       for (let si = 0; si < 2; si++) {
         const a2 = a + (si === 0 ? 0.52 : -0.52);
         const fEnd: V3 = [bMid[0] + Math.cos(a2) * (isBaobab ? 0.11 : 0.155), bMid[1] + (isBaobab ? 0.12 : 0.08), bMid[2] + Math.sin(a2) * (isBaobab ? 0.11 : 0.155)];

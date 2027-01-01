@@ -186,10 +186,10 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
 
   let rawCap = select(se.counts.x, min(se.counts.x, se.counts.y), se.counts.y > 0u);
   let isHeroFg = isLod0Pass && camDist < 28.0 * lodScale;
-  // Mid/far pass runs FIRST up to 60% so distant trees can never starve; near pass caps at 82%/92% leaving shrub headroom.
+  // Near pass runs FIRST (55%/62%); mid/far runs SECOND up to 88% so Overview gets full canopy coverage with zero bald ring.
   let capLimit = select(
-    (rawCap * 60u) / 100u,
-    select((rawCap * 82u) / 100u, (rawCap * 92u) / 100u, isHeroFg),
+    (rawCap * 88u) / 100u,
+    select((rawCap * 55u) / 100u, (rawCap * 62u) / 100u, isHeroFg),
     isLod0Pass
   );
   if (capLimit == 0u || atomicLoad(&emittedCount) >= capLimit) { return; }
@@ -197,12 +197,12 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
   // Continuous smooth distance-density curve (identical in both passes -> zero seam at `nearPassEnd`).
   let budgetScale = clamp(f32(se.counts.x) / 4000000.0, 0.25, 2.5);
   let heroMax = min(TREE_TEMPLATE_SPLATS_PER_ARCH, max(4096u, u32(f32(se.treeCfg.x) * 4.0)));
-  let farMin = clamp(u32(18.0 * sqrt(budgetScale)), 10u, 36u);
+  let farMin = clamp(u32(16.0 * sqrt(budgetScale)), 10u, 32u);
   let dNorm = max(1.0, camDist / (18.0 * lodScale));
-  let rawCount = f32(heroMax) * pow(budgetScale, 0.22) / pow(dNorm, 1.75);
+  let rawCount = f32(heroMax) * pow(budgetScale, 0.22) / pow(dNorm, 1.80);
   let splatCount = clamp(u32(rawCount + 0.5), farMin, heroMax);
-  let lodScaleBoost = clamp(0.72 * pow(16384.0 / max(f32(splatCount), 1.0), 0.41), 0.70, 10.5);
-  let leafShape = mix(0.28, 0.08, smoothstep(22.0 * lodScale, 260.0 * lodScale, camDist));
+  let lodScaleBoost = clamp(0.48 * pow(16384.0 / max(f32(splatCount), 1.0), 0.43), 0.45, 9.8);
+  let leafShape = mix(0.58, 0.14, smoothstep(26.0 * lodScale, 220.0 * lodScale, camDist));
   let farVol = smoothstep(80.0 * lodScale, 320.0 * lodScale, camDist);
 
   let slices = select(4u, 32u, isLod0Pass);
@@ -238,8 +238,9 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
 
   let crownCenter = vec3<f32>(0.0, select(0.66, 0.36, isShrub), 0.0);
   let sizeMul = clamp(se.env.z, 0.60, 1.65);
-  let leafScaleFactor = treeH * sizeMul * lodScaleBoost;
-  let woodScaleFactor = treeH * sizeMul * (1.0 + (min(lodScaleBoost, 3.2) - 1.0) * 0.42);
+  let effLeafH = mix(min(treeH, 14.5), treeH, farVol);
+  let leafScaleFactor = effLeafH * sizeMul * lodScaleBoost;
+  let woodScaleFactor = min(treeH, 13.5) * 0.64 * sizeMul * (1.0 + max(0.0, min(lodScaleBoost, 3.2) - 0.70) * 0.35);
   let aaFloor = camDist * max(se.windMeta.y, 0.0005) * 0.19;
   let leanInv = 1.0 / max(treeH * 0.55, 1.0);
 
@@ -343,11 +344,11 @@ fn tcEmitTreeCanopy(treeIdx: u32, arch: u32, sliceIdx: u32, isLod0Pass: bool) {
       let sunRim = pow(max(0.0, dot(toSplat, L)), 3.5) * dayFactor * (0.28 + 0.72 * canopyShad) * 0.44;
       lit = twigAlbedo * woodAO * (coolSky + starTint * (ndlW * 1.48 + wrapW)) + twigAlbedo * starTint * sunRim;
       lit = lit / (vec3<f32>(0.88) + lit * 0.35);
-      shapeAmt = 0.0;
+      shapeAmt = mix(0.28, 0.0, smoothstep(20.0 * lodScale, 90.0 * lodScale, camDist));
       alphaOut = (1.0 - thin * 0.50) * 0.94 * distAlphaFade;
     } else {
       let scRaw = uScale * leafScaleFactor;
-      let sc = vec3<f32>(scRaw.x, mix(scRaw.y, scRaw.x * 0.82, farVol), mix(scRaw.z, scRaw.x * 0.62, farVol)) * select(1.0, 0.45, isDrifting);
+      let sc = vec3<f32>(scRaw.x, mix(scRaw.y, scRaw.x * 0.82, farVol), mix(scRaw.z, scRaw.x * 0.62, farVol)) * select(1.0, 0.78, isDrifting);
       outScale = vec3<f32>(max(sc.x, aaFloor * 1.15), max(sc.y, aaFloor * 0.85), max(sc.z, aaFloor * 0.42));
       let crownAO = clamp(mix(0.22, 1.15, radialDepth) * (0.90 + 0.20 * clamp((uPos.y - 0.14) * 1.15, 0.0, 1.0)), 0.22, 1.22);
       let shadeHue = mix(vec3<f32>(0.70, 0.92, 0.86), vec3<f32>(1.26, 1.08, 0.60), clamp(leafHash01 * 0.58 + radialDepth * 0.42, 0.0, 1.0));
