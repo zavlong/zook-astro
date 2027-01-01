@@ -401,8 +401,11 @@ export function isTileUninhabitableForOpenAir(
 /** True for non-industrial habitable structures that require an active Pressurized Dome on uninhabitable tiles. */
 export function requiresPressurizedDomeOnHostileTile(
   kind: SurfacePinKind,
-  subVariant?: SurfacePinSubVariant
+  subVariant?: SurfacePinSubVariant,
+  opts?: { civicTier?: number }
 ): boolean {
+  // Section 8: Initial Outpost (T1) is the ONLY residential building allowed directly in vacuum/unbreathable air.
+  if (kind === 'downtown_seed' && opts?.civicTier === 1) return false;
   if (NON_INDUSTRIAL_PIN_KINDS.has(kind)) return true;
   if (kind === 'agriculture_brush' && subVariant !== 'hydroponic') return true;
   return false;

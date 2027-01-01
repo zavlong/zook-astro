@@ -382,72 +382,109 @@ export function runMonthlyEconomy(state: GameState): void {
             flow.population += 0.35 * resScale;
             flow.money += 1.4 * resScale * moneyTraitMult;
           }
-          if (rollup.industrialAreaKm2 > 0) {
-            const indScale = rollup.industrialAreaKm2 / 4.0;
-            const indOut: Partial<ResourceMap> = {
-              alloys: 2.2 * bonusMult('alloys') * indScale,
-              polymers: 1.8 * bonusMult('polymers') * indScale,
-              money: 3.0 * bonusMult('money') * indScale,
-            };
+          if (rollup.industrialAreaKm2 > 0 || rollup.industrialUpkeepAreaKm2 > 0) {
+            const indOutScale = rollup.industrialAreaKm2 / 4.0;
+            const indInScale = Math.max(rollup.industrialUpkeepAreaKm2, rollup.industrialAreaKm2) / 4.0;
+            const indOut: Partial<ResourceMap> =
+              indOutScale > 0
+                ? {
+                    alloys: 2.2 * bonusMult('alloys') * indOutScale,
+                    polymers: 1.8 * bonusMult('polymers') * indOutScale,
+                    money: 3.0 * bonusMult('money') * indOutScale,
+                  }
+                : {};
             const indIn: Partial<ResourceMap> = {
-              metals: 2.0 * indScale,
-              organics: 1.0 * indScale,
-              energy: 1.5 * indScale,
+              metals: 2.0 * indInScale,
+              organics: 1.0 * indInScale,
+              energy: 1.5 * indInScale,
             };
             applySecondaryConversion(faction.resources, flow, indIn, indOut, 1.0, body, state);
-            addResearch(
-              { materials: 0.8, engineering: 0.8 },
-              (body.isHomeworld ? researchMult : 1.0) * indScale
-            );
+            if (indOutScale > 0) {
+              addResearch(
+                { materials: 0.8, engineering: 0.8 },
+                (body.isHomeworld ? researchMult : 1.0) * indOutScale
+              );
+            }
           }
           for (const entry of Object.values(rollup.byDistrict)) {
-            if (!entry || entry.areaFactor <= 0) continue;
+            if (!entry || (entry.areaFactor <= 0 && entry.upkeepFactor <= 0)) continue;
             const dDef = DISTRICTS[entry.district];
             const dOut: Partial<ResourceMap> = {};
-            for (const [kRaw, v] of Object.entries(dDef.outputs)) {
-              const k = kRaw as GameResourceKey;
-              if (typeof v === 'number') dOut[k] = v * bonusMult(k) * entry.areaFactor;
+            if (entry.areaFactor > 0) {
+              for (const [kRaw, v] of Object.entries(dDef.outputs)) {
+                const k = kRaw as GameResourceKey;
+                if (typeof v === 'number') dOut[k] = v * bonusMult(k) * entry.areaFactor;
+              }
             }
+            const inMult = Math.max(entry.upkeepFactor, entry.areaFactor);
             const dIn: Partial<ResourceMap> = {};
             for (const [kRaw, v] of Object.entries(dDef.inputs)) {
               const k = kRaw as GameResourceKey;
-              if (typeof v === 'number') dIn[k] = v * entry.areaFactor;
+              if (typeof v === 'number') dIn[k] = v * inMult;
             }
             applySecondaryConversion(faction.resources, flow, dIn, dOut, 1.0, body, state);
-            addResearch(dDef.research, (body.isHomeworld ? researchMult : 1.0) * entry.areaFactor);
+            if (entry.areaFactor > 0) {
+              addResearch(dDef.research, (body.isHomeworld ? researchMult : 1.0) * entry.areaFactor);
+            }
           }
-          for (const [dKey, cnt] of Object.entries(rollup.completedHubsByDistrict)) {
-            if (!cnt || cnt <= 0) continue;
+          const hubDistrictKeys = new Set([
+            ...Object.keys(rollup.completedHubsByDistrict),
+            ...Object.keys(rollup.upkeepHubsByDistrict),
+          ]);
+          for (const dKey of hubDistrictKeys) {
+            const outCnt = rollup.completedHubsByDistrict[dKey as keyof typeof DISTRICTS] ?? 0;
+            const inCnt = Math.max(
+              rollup.upkeepHubsByDistrict[dKey as keyof typeof DISTRICTS] ?? 0,
+              outCnt
+            );
+            if (outCnt <= 0 && inCnt <= 0) continue;
             const dDef = DISTRICTS[dKey as keyof typeof DISTRICTS];
             const dOut: Partial<ResourceMap> = {};
-            for (const [kRaw, v] of Object.entries(dDef.outputs)) {
-              const k = kRaw as GameResourceKey;
-              if (typeof v === 'number') dOut[k] = v * bonusMult(k) * cnt;
+            if (outCnt > 0) {
+              for (const [kRaw, v] of Object.entries(dDef.outputs)) {
+                const k = kRaw as GameResourceKey;
+                if (typeof v === 'number') dOut[k] = v * bonusMult(k) * outCnt;
+              }
             }
             const dIn: Partial<ResourceMap> = {};
             for (const [kRaw, v] of Object.entries(dDef.inputs)) {
               const k = kRaw as GameResourceKey;
-              if (typeof v === 'number') dIn[k] = v * cnt;
+              if (typeof v === 'number') dIn[k] = v * inCnt;
             }
             applySecondaryConversion(faction.resources, flow, dIn, dOut, 1.0, body, state);
-            addResearch(dDef.research, (body.isHomeworld ? researchMult : 1.0) * cnt);
+            if (outCnt > 0) {
+              addResearch(dDef.research, (body.isHomeworld ? researchMult : 1.0) * outCnt);
+            }
           }
-          for (const [kRaw, cnt] of Object.entries(rollup.completedStandaloneByKind)) {
-            if (!cnt || cnt <= 0) continue;
+          const standaloneKeys = new Set([
+            ...Object.keys(rollup.completedStandaloneByKind),
+            ...Object.keys(rollup.upkeepStandaloneByKind),
+          ]);
+          for (const kRaw of standaloneKeys) {
+            const outCnt = rollup.completedStandaloneByKind[kRaw as keyof typeof POWER_PLANT_BUILDING_SPECS] ?? 0;
+            const inCnt = Math.max(
+              rollup.upkeepStandaloneByKind[kRaw as keyof typeof POWER_PLANT_BUILDING_SPECS] ?? 0,
+              outCnt
+            );
+            if (outCnt <= 0 && inCnt <= 0) continue;
             const spec = POWER_PLANT_BUILDING_SPECS[kRaw as keyof typeof POWER_PLANT_BUILDING_SPECS];
             if (!spec) continue;
             const pOut: Partial<ResourceMap> = {};
-            for (const [ok, v] of Object.entries(spec.outputs)) {
-              const k = ok as GameResourceKey;
-              if (typeof v === 'number') pOut[k] = v * bonusMult(k) * cnt;
+            if (outCnt > 0) {
+              for (const [ok, v] of Object.entries(spec.outputs)) {
+                const k = ok as GameResourceKey;
+                if (typeof v === 'number') pOut[k] = v * bonusMult(k) * outCnt;
+              }
             }
             const pIn: Partial<ResourceMap> = {};
             for (const [ik, v] of Object.entries(spec.inputs)) {
               const k = ik as GameResourceKey;
-              if (typeof v === 'number') pIn[k] = v * cnt;
+              if (typeof v === 'number') pIn[k] = v * inCnt;
             }
             applySecondaryConversion(faction.resources, flow, pIn, pOut, 1.0, body, state);
-            addResearch(spec.research, (body.isHomeworld ? researchMult : 1.0) * cnt);
+            if (outCnt > 0) {
+              addResearch(spec.research, (body.isHomeworld ? researchMult : 1.0) * outCnt);
+            }
           }
 
           // Continuous Pressurized Dome upkeep (energy from habitability delta, oxygen from ppO₂ delta)

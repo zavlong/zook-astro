@@ -37,6 +37,7 @@ import {
   type FieldContext,
 } from './planetFieldSampler';
 import { getEarthCityAnchorPopM } from './tileOverview';
+import { computeCivicCoreVisualProfile } from './colonyProgression';
 import {
   DEFAULT_CRATER_DOME_ROOF_M,
   DEFAULT_DOME_HEIGHT_M,
@@ -449,10 +450,26 @@ export function scorePinSuitability(
   let reason = isFlattened ? 'Flattened pad' : coveringDome ? 'Inside Pressurized Dome (50% hab floor)' : 'Suitable terrain';
   let upkeepMult = coveringDome && doesTileRequireOxygenGrid(cell, body) ? 0.70 : 1.0;
 
+  // Section 8: Single upgradeable Civic Core per tile; T1 Initial Outpost is allowed in vacuum without a dome.
+  const hasExistingCivic =
+    kind === 'downtown_seed' &&
+    Boolean(cell.surfacePins?.some((p) => p.kind === 'downtown_seed' && !p.isDraft));
+  if (hasExistingCivic) {
+    return {
+      score: 0,
+      suitable: false,
+      reason: 'Tile already has a Civic Core — upgrade it instead',
+      deltaMW: spec.baseMW,
+      deltaPopCap: 0,
+      deltaUpkeep: spec.baseUpkeep,
+    };
+  }
+  const placementCivicTier = kind === 'downtown_seed' ? 1 : undefined;
+
   // Non-industrial structures require an active Pressurized Dome on uninhabitable tiles
   if (
     isTileUninhabitableForOpenAir(cell, body) &&
-    requiresPressurizedDomeOnHostileTile(kind, subVariant) &&
+    requiresPressurizedDomeOnHostileTile(kind, subVariant, { civicTier: placementCivicTier }) &&
     !coveringDome &&
     !isFloatingWaterPinKind(kind)
   ) {
@@ -1358,8 +1375,14 @@ export function surfacePinsToCityPoints(
         });
       } else if (p.kind === 'downtown_seed') {
         const coveringDome = findCoveringDome(p.localDir);
-        const baseCoreR = clampPinRad(p.radiusRad, 580, 160, 1150, R);
-        const coreR = p.isManual ? baseCoreR : baseCoreR * hubScale;
+        const isOffworldTiered = !body.isHomeworld && !p.id.startsWith('pregen-');
+        const profile = isOffworldTiered
+          ? computeCivicCoreVisualProfile(p, cell, body, Math.max(0, cell.population ?? p.deltaPopCap ?? 10_000))
+          : null;
+        const baseCoreR = profile
+          ? Math.max(160 / R, profile.visualRadiusM / R)
+          : clampPinRad(p.radiusRad, 580, 160, 1150, R);
+        const coreR = p.isManual || profile ? baseCoreR : baseCoreR * hubScale;
         let subR = Math.min(2200 / R, coreR * 2.55);
         if (coveringDome) {
           subR = Math.min(subR, coveringDome.radiusRad * 1.05);

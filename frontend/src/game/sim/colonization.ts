@@ -12,8 +12,8 @@
 import { DAYS_PER_MONTH } from '../../sim/propulsion';
 import { solveInterceptTrajectory } from '../../sim/interceptTrajectory';
 import { computeTileClaimCost, SHIP_CLASSES } from './catalog';
+import { computeCivicCoreVisualProfile } from './colonyProgression';
 import { computeShipPassengerCapacity } from './designerCatalog';
-import { isTileUninhabitableForOpenAir } from './domeMechanics';
 import { canAfford, spendResources } from './economyTick';
 import {
   computeDynamicShipSpeed,
@@ -23,12 +23,16 @@ import {
 } from './fleetTransit';
 import { canBuildShipAtBody } from './habitabilityRules';
 import { queueOrderWithUpfrontCost } from './orderEscrow';
-import { autoPlaceSurfacePin, placeManualSurfacePin } from './surfacePins';
+import { dirToLatLonDeg, normalizeDir3 } from './planetFieldSampler';
+import { doesTileRequireOxygenGrid } from './simCitySpatial';
+import { autoPlaceSurfacePin } from './surfacePins';
 import { evaluateTileClaimReachability, hasExtremeHabitats } from './tileReachability';
+import { compressSurfaceRadiusM } from '../../core/rendering/webgpu/planetGen/terrainFloatingOrigin';
 import type {
   FleetUnit,
   GameState,
   ShipClassId,
+  SurfacePin,
   TickEvent,
   VoronoiCell,
   WorldBody,
@@ -415,7 +419,6 @@ export function advanceDailyColonization(
     const design = fl.designId ? next.shipDesigns.find((d) => d.id === fl.designId) : undefined;
     const stockCap = computeShipPassengerCapacity(fl.shipClass, design?.modules);
     const paxCap = Math.max(1_000, fl.passengerCapacity ?? design?.passengerCapacity ?? stockCap.passengerCapacity);
-    const prefabs = fl.prefabModules ?? design?.prefabModules ?? stockCap.prefabModules;
 
     // Case 1: Friendly already-colonized tile -> Forced Migration (ship SURVIVES for reuse!)
     if (cell.ownerFactionId === fl.factionId) {
@@ -453,11 +456,42 @@ export function advanceDailyColonization(
       continue;
     }
 
-    // Case 2: Unclaimed tile -> Found Colony (sets population, deploys prefabs, bootstrap flag, EXPENDS ship!)
+    // Case 2: Unclaimed tile -> Found Colony with minimal starter kit (no bloat!):
+    //   1. Initial Outpost (T1 downtown_seed, scaled to arriving passengerCapacity)
+    //   2. Small Power Plant (solar_brush inner system, fission_plant outer system)
+    //   3. Oxygen Generator (oxygen_plant) ONLY if the local atmosphere is unbreathable
     if (cell.ownerFactionId === null) {
-      const needsDome = isTileUninhabitableForOpenAir(cell, body);
+      const needsO2 = doesTileRequireOxygenGrid(cell, body);
+      const R = compressSurfaceRadiusM(Math.max(0.2, body.radiusEarth || 1.0) * 6_371_000);
+      const anchorDir = normalizeDir3(m.targetLocalDir);
+      const { latDeg, lonDeg } = dirToLatLonDeg(anchorDir);
+      const outpostProfile = computeCivicCoreVisualProfile(
+        { id: 'init', kind: 'downtown_seed', civicTier: 1 },
+        cell,
+        body,
+        paxCap
+      );
+      const outpostPin: SurfacePin = {
+        id: `pin-${next.nextEntitySeq}`,
+        cellId: cell.id,
+        factionId: fl.factionId,
+        kind: 'downtown_seed',
+        civicTier: 1,
+        label: 'Initial Outpost',
+        localDir: anchorDir,
+        lat: Math.round(latDeg * 100) / 100,
+        lon: Math.round(lonDeg * 100) / 100,
+        radiusRad: outpostProfile.visualRadiusM / R,
+        isManual: false,
+        locked: false,
+        deltaMW: -4,
+        deltaPopCap: paxCap,
+        deltaUpkeep: 1.2,
+        densityCap: 'low',
+      };
       next = {
         ...next,
+        nextEntitySeq: next.nextEntitySeq + 1,
         bodies: next.bodies.map((b) =>
           b.id !== body.id
             ? b
@@ -472,29 +506,20 @@ export function advanceDailyColonization(
                         pendingClaim: null,
                         population: paxCap,
                         bootstrapMonthsRemaining: 6,
+                        surfacePins: [...(c.surfacePins ?? []), outpostPin],
                         surfaceGraphVersion: (c.surfaceGraphVersion ?? 0) + 1,
                       }
                 ),
               }
         ),
       };
-      if (needsDome) {
-        next = autoPlaceSurfacePin(next, fl.factionId, body.id, cell.id, 'dome_core');
-        const landedAfterDome = next.bodies
-          .find((b) => b.id === body.id)
-          ?.voronoiCells.find((c) => c.id === cell.id);
-        const domeAnchor = landedAfterDome?.surfacePins?.[landedAfterDome.surfacePins.length - 1]?.localDir;
-        if (domeAnchor) {
-          next = placeManualSurfacePin(next, fl.factionId, body.id, cell.id, 'downtown_seed', domeAnchor);
-        }
-      } else {
-        next = autoPlaceSurfacePin(next, fl.factionId, body.id, cell.id, 'downtown_seed');
+
+      const powerKind = body.orbitAU > 3.5 ? 'fission_plant' : 'solar_brush';
+      next = autoPlaceSurfacePin(next, fl.factionId, body.id, cell.id, powerKind);
+      if (needsO2) {
+        next = autoPlaceSurfacePin(next, fl.factionId, body.id, cell.id, 'oxygen_plant');
       }
-      // Auto-deploy prefab modules carried in the ship's hold (`isManual: false`)
-      for (const prefabKind of prefabs) {
-        if (prefabKind === 'dome_core' || prefabKind === 'downtown_seed') continue;
-        next = autoPlaceSurfacePin(next, fl.factionId, body.id, cell.id, prefabKind);
-      }
+
       deployedFleetIds.add(fl.id);
       changedCount++;
       newEvents.push({
@@ -502,7 +527,7 @@ export function advanceDailyColonization(
         kind: 'tile_claim',
         month: next.month,
         title: `Outpost Deployed: ${cell.name}`,
-        detail: `${fl.name} landed ${paxCap.toLocaleString()} colonists on ${body.name} and deployed starting prefabs.`,
+        detail: `${fl.name} landed ${paxCap.toLocaleString()} colonists on ${body.name} with Initial Outpost, ${powerKind === 'fission_plant' ? 'Fission Plant' : 'Solar Array'}${needsO2 ? ', and O₂ Generator' : ''}.`,
         bodyId: body.id,
       });
     } else {

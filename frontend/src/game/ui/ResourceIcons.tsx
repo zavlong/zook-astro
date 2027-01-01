@@ -6,10 +6,13 @@
  * hover tooltips (`title` + optional popover card).
  */
 
+import { useState } from 'react';
 import {
   Anchor,
   Atom,
   Boxes,
+  ChevronDown,
+  ChevronRight,
   CircleDollarSign,
   Cog,
   Compass,
@@ -597,6 +600,11 @@ export function ResourceCostStrip({
   );
 }
 
+function formatFlowAmount(v: number): string {
+  const rounded = Math.round(v * 100) / 100;
+  return `${rounded}`;
+}
+
 export function ResourceFlowStrip({
   inputs,
   outputs,
@@ -604,6 +612,7 @@ export function ResourceFlowStrip({
   iconSize = 11,
   className,
   splitIncomeExpenses = false,
+  defaultShowBreakdown = false,
 }: {
   inputs?: Partial<ResourceMap>;
   outputs?: Partial<ResourceMap>;
@@ -611,7 +620,9 @@ export function ResourceFlowStrip({
   iconSize?: number;
   className?: string;
   splitIncomeExpenses?: boolean;
+  defaultShowBreakdown?: boolean;
 }) {
+  const [showBreakdown, setShowBreakdown] = useState(defaultShowBreakdown);
   const inList = RESOURCE_KEYS.map((k) => [k, inputs?.[k] ?? 0] as const).filter(([, v]) => v > 0);
   const outList = RESOURCE_KEYS.map((k) => [k, outputs?.[k] ?? 0] as const).filter(([, v]) => v > 0);
   const resList = research
@@ -620,52 +631,118 @@ export function ResourceFlowStrip({
   if (inList.length === 0 && outList.length === 0 && resList.length === 0) return null;
 
   if (splitIncomeExpenses) {
+    const netList = RESOURCE_KEYS.map((k) => {
+      const inc = outputs?.[k] ?? 0;
+      const exp = inputs?.[k] ?? 0;
+      const net = Math.round((inc - exp) * 100) / 100;
+      return { key: k, inc, exp, net };
+    }).filter((e) => e.inc > 0 || e.exp > 0);
+    const hasToggle = inList.length > 0 || outList.length > 0;
+
     return (
       <div className={cx('flex flex-col gap-1', className)}>
-        {(outList.length > 0 || resList.length > 0) && (
-          <div className="flex items-start gap-1.5">
-            <span className="font-mono text-[7.5px] uppercase tracking-[0.04em] text-ok/80 w-10 shrink-0 pt-px">
-              Income
-            </span>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
-              {outList.map(([key, val]) => (
+        <div className="flex items-start gap-1.5">
+          <span className="font-mono text-[7.5px] uppercase tracking-[0.04em] text-ink-2 w-10 shrink-0 pt-px">
+            Total
+          </span>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0 flex-1">
+            {netList.map(({ key, inc, exp, net }) => {
+              const sign = net > 0 ? '+' : '';
+              const tone =
+                net > 0 ? 'text-ok' : net < 0 ? 'text-danger/90' : 'text-ink-3';
+              const detailParts: string[] = [];
+              if (inc > 0) detailParts.push(`Income +${formatFlowAmount(inc)}`);
+              if (exp > 0) detailParts.push(`Expense -${formatFlowAmount(exp)}`);
+              return (
                 <span
-                  key={`out-${key}`}
-                  title={`Income · ${RESOURCE_META[key].label}: +${val}/mo`}
-                  className="inline-flex items-center gap-0.5 zk-num text-[9.5px] text-ok leading-none"
+                  key={`net-${key}`}
+                  title={`Net · ${RESOURCE_META[key].label}: ${sign}${formatFlowAmount(net)}/mo (${detailParts.join(', ')})`}
+                  className={cx('inline-flex items-center gap-0.5 zk-num text-[9.5px] leading-none', tone)}
                 >
-                  <ResourceIcon resource={key} size={iconSize} />+{val}
+                  <ResourceIcon resource={key} size={iconSize} />
+                  {sign}
+                  {formatFlowAmount(net)}
                 </span>
-              ))}
-              {resList.map(([field, val]) => (
-                <span
-                  key={`res-${field}`}
-                  title={`Research · ${RESEARCH_FIELD_META[field].label}: +${val}/mo`}
-                  className="inline-flex items-center gap-0.5 zk-num text-[9.5px] leading-none"
-                  style={{ color: RESEARCH_FIELD_COLOR[field] }}
-                >
-                  <ResearchIcon field={field} size={iconSize} />+{val}
-                </span>
-              ))}
-            </div>
+              );
+            })}
+            {resList.map(([field, val]) => (
+              <span
+                key={`net-res-${field}`}
+                title={`Research · ${RESEARCH_FIELD_META[field].label}: +${formatFlowAmount(val)}/mo`}
+                className="inline-flex items-center gap-0.5 zk-num text-[9.5px] leading-none"
+                style={{ color: RESEARCH_FIELD_COLOR[field] }}
+              >
+                <ResearchIcon field={field} size={iconSize} />+{formatFlowAmount(val)}
+              </span>
+            ))}
           </div>
-        )}
-        {inList.length > 0 && (
-          <div className="flex items-start gap-1.5">
-            <span className="font-mono text-[7.5px] uppercase tracking-[0.04em] text-danger/80 w-10 shrink-0 pt-px">
-              Expense
-            </span>
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
-              {inList.map(([key, val]) => (
-                <span
-                  key={`in-${key}`}
-                  title={`Expense · ${RESOURCE_META[key].label}: -${val}/mo`}
-                  className="inline-flex items-center gap-0.5 zk-num text-[9.5px] text-danger/90 leading-none"
-                >
-                  <ResourceIcon resource={key} size={iconSize} />-{val}
+          {hasToggle && (
+            <button
+              type="button"
+              data-economy-breakdown-toggle
+              aria-expanded={showBreakdown}
+              onClick={() => setShowBreakdown((v) => !v)}
+              className="ml-auto shrink-0 inline-flex items-center gap-0.5 font-mono text-[7.5px] uppercase tracking-[0.04em] text-ink-3 hover:text-signal cursor-pointer pt-px"
+              title={showBreakdown ? 'Hide income & expense breakdown' : 'Show income & expense breakdown'}
+            >
+              {showBreakdown ? (
+                <ChevronDown className="size-2.5 shrink-0" />
+              ) : (
+                <ChevronRight className="size-2.5 shrink-0" />
+              )}
+              Breakdown
+            </button>
+          )}
+        </div>
+
+        {showBreakdown && (
+          <div className="border-t border-line/60 pt-1 flex flex-col gap-1">
+            {(outList.length > 0 || resList.length > 0) && (
+              <div className="flex items-start gap-1.5">
+                <span className="font-mono text-[7.5px] uppercase tracking-[0.04em] text-ok/80 w-10 shrink-0 pt-px">
+                  Income
                 </span>
-              ))}
-            </div>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                  {outList.map(([key, val]) => (
+                    <span
+                      key={`out-${key}`}
+                      title={`Income · ${RESOURCE_META[key].label}: +${formatFlowAmount(val)}/mo`}
+                      className="inline-flex items-center gap-0.5 zk-num text-[9.5px] text-ok leading-none"
+                    >
+                      <ResourceIcon resource={key} size={iconSize} />+{formatFlowAmount(val)}
+                    </span>
+                  ))}
+                  {resList.map(([field, val]) => (
+                    <span
+                      key={`res-${field}`}
+                      title={`Research · ${RESEARCH_FIELD_META[field].label}: +${formatFlowAmount(val)}/mo`}
+                      className="inline-flex items-center gap-0.5 zk-num text-[9.5px] leading-none"
+                      style={{ color: RESEARCH_FIELD_COLOR[field] }}
+                    >
+                      <ResearchIcon field={field} size={iconSize} />+{formatFlowAmount(val)}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+            {inList.length > 0 && (
+              <div className="flex items-start gap-1.5">
+                <span className="font-mono text-[7.5px] uppercase tracking-[0.04em] text-danger/80 w-10 shrink-0 pt-px">
+                  Expense
+                </span>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                  {inList.map(([key, val]) => (
+                    <span
+                      key={`in-${key}`}
+                      title={`Expense · ${RESOURCE_META[key].label}: -${formatFlowAmount(val)}/mo`}
+                      className="inline-flex items-center gap-0.5 zk-num text-[9.5px] text-danger/90 leading-none"
+                    >
+                      <ResourceIcon resource={key} size={iconSize} />-{formatFlowAmount(val)}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
       </div>

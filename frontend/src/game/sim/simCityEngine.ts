@@ -13,6 +13,14 @@
 
 import { DISTRICTS } from './catalog';
 import {
+  CIVIC_CORE_TIERS,
+  computeTileStaffingAndMigration,
+  evaluateCivicCoreUpgrade,
+  resolveCivicTier,
+  type CivicCoreTier,
+  type CivicCoreUpgradeEval,
+} from './colonyProgression';
+import {
   computeDomeMetrics,
   computeEffectiveHabitabilityForPin,
   detectCraterFootprintAtDir,
@@ -339,6 +347,7 @@ export interface TileAreaDistrictEntry {
   district: DistrictType;
   areaKm2: number;
   areaFactor: number;
+  upkeepFactor: number;
   constructingAreaKm2: number;
   draftAreaKm2: number;
 }
@@ -350,10 +359,13 @@ export interface TileAreaDistrictRollup {
   residentialConstructingAreaKm2: number;
   residentialDraftAreaKm2: number;
   industrialAreaKm2: number;
+  industrialUpkeepAreaKm2: number;
   industrialConstructingAreaKm2: number;
   industrialDraftAreaKm2: number;
   completedHubsByDistrict: Partial<Record<DistrictType, number>>;
+  upkeepHubsByDistrict: Partial<Record<DistrictType, number>>;
   completedStandaloneByKind: Partial<Record<SurfacePinKind, number>>;
+  upkeepStandaloneByKind: Partial<Record<SurfacePinKind, number>>;
   completedFissionCount: number;
   completedFusionCount: number;
   completedHubCount: number;
@@ -368,7 +380,9 @@ export function computeTileAreaDistrictRollup(
 ): TileAreaDistrictRollup {
   const byDistrict: Partial<Record<DistrictType, TileAreaDistrictEntry>> = {};
   const completedHubsByDistrict: Partial<Record<DistrictType, number>> = {};
+  const upkeepHubsByDistrict: Partial<Record<DistrictType, number>> = {};
   const completedStandaloneByKind: Partial<Record<SurfacePinKind, number>> = {};
+  const upkeepStandaloneByKind: Partial<Record<SurfacePinKind, number>> = {};
   let completedFissionCount = 0;
   let completedFusionCount = 0;
   let totalDistrictAreaKm2 = 0;
@@ -376,6 +390,7 @@ export function computeTileAreaDistrictRollup(
   let residentialConstructingAreaKm2 = 0;
   let residentialDraftAreaKm2 = 0;
   let industrialAreaKm2 = 0;
+  let industrialUpkeepAreaKm2 = 0;
   let industrialConstructingAreaKm2 = 0;
   let industrialDraftAreaKm2 = 0;
   let completedHubCount = 0;
@@ -387,6 +402,11 @@ export function computeTileAreaDistrictRollup(
     (cell.surfacePins?.length ?? 0) > 0
       ? evaluateTileSpatialConnectivity(cell, body, pregenPins, estR)
       : null;
+  const approxPop = Math.max(0, cell.population ?? (body.isHomeworld ? 2_000_000 : 100_000));
+  const staffing =
+    (cell.surfacePins?.length ?? 0) > 0
+      ? computeTileStaffingAndMigration(cell, body, approxPop, Math.max(approxPop, 25_000), pregenPins)
+      : null;
 
   for (const p of cell.surfacePins ?? []) {
     const isDraft = Boolean(p.isDraft);
@@ -397,12 +417,14 @@ export function computeTileAreaDistrictRollup(
     const areaKm2 = p.areaKm2 ?? computePinAreaKm2(p.radiusRad, estR);
     const mapped = p.districtType ?? mapPinKindToDistrict(p.kind);
     const effMult = conn?.byPinId[p.id]?.totalEfficiencyMult ?? 1.0;
+    const staffRatio = staffing?.byPinId[p.id]?.staffingRatio ?? 1.0;
+    const outMult = effMult * staffRatio;
 
     if (p.kind === 'residential_brush') {
       if (isDraft) residentialDraftAreaKm2 += areaKm2;
       else if (isConstructing) residentialConstructingAreaKm2 += areaKm2;
       else {
-        residentialAreaKm2 += areaKm2 * effMult;
+        residentialAreaKm2 += areaKm2 * outMult;
         totalDistrictAreaKm2 += areaKm2;
       }
       continue;
@@ -412,7 +434,8 @@ export function computeTileAreaDistrictRollup(
       if (isDraft) industrialDraftAreaKm2 += areaKm2;
       else if (isConstructing) industrialConstructingAreaKm2 += areaKm2;
       else {
-        industrialAreaKm2 += areaKm2 * effMult;
+        industrialUpkeepAreaKm2 += areaKm2;
+        industrialAreaKm2 += areaKm2 * outMult;
         totalDistrictAreaKm2 += areaKm2;
       }
       continue;
@@ -425,6 +448,7 @@ export function computeTileAreaDistrictRollup(
           district: mapped,
           areaKm2: 0,
           areaFactor: 0,
+          upkeepFactor: 0,
           constructingAreaKm2: 0,
           draftAreaKm2: 0,
         });
@@ -433,20 +457,26 @@ export function computeTileAreaDistrictRollup(
       } else if (isConstructing) {
         entry.constructingAreaKm2 = Math.round((entry.constructingAreaKm2 + areaKm2) * 100) / 100;
       } else {
+        const rawScale = areaKm2 / REFERENCE_DISTRICT_AREA_KM2;
         entry.areaKm2 = Math.round((entry.areaKm2 + areaKm2) * 100) / 100;
-        entry.areaFactor = Math.round((entry.areaFactor + (areaKm2 / REFERENCE_DISTRICT_AREA_KM2) * effMult) * 100) / 100;
+        entry.upkeepFactor = Math.round((entry.upkeepFactor + rawScale) * 100) / 100;
+        entry.areaFactor = Math.round((entry.areaFactor + rawScale * outMult) * 100) / 100;
         totalDistrictAreaKm2 += areaKm2;
       }
     } else if (!isDraft && !isConstructing) {
       completedHubCount++;
       if (POWER_PLANT_BUILDING_SPECS[p.kind]) {
+        upkeepStandaloneByKind[p.kind] =
+          Math.round(((upkeepStandaloneByKind[p.kind] ?? 0) + 1) * 100) / 100;
         completedStandaloneByKind[p.kind] =
-          Math.round(((completedStandaloneByKind[p.kind] ?? 0) + effMult) * 100) / 100;
-        if (p.kind === 'fission_plant') completedFissionCount += effMult;
-        else if (p.kind === 'fusion_plant') completedFusionCount += effMult;
+          Math.round(((completedStandaloneByKind[p.kind] ?? 0) + outMult) * 100) / 100;
+        if (p.kind === 'fission_plant') completedFissionCount += outMult;
+        else if (p.kind === 'fusion_plant') completedFusionCount += outMult;
       } else if (mapped) {
+        upkeepHubsByDistrict[mapped] =
+          Math.round(((upkeepHubsByDistrict[mapped] ?? 0) + 1) * 100) / 100;
         completedHubsByDistrict[mapped] =
-          Math.round(((completedHubsByDistrict[mapped] ?? 0) + effMult) * 100) / 100;
+          Math.round(((completedHubsByDistrict[mapped] ?? 0) + outMult) * 100) / 100;
       }
     }
   }
@@ -467,10 +497,13 @@ export function computeTileAreaDistrictRollup(
     residentialConstructingAreaKm2: Math.round(residentialConstructingAreaKm2 * 100) / 100,
     residentialDraftAreaKm2: Math.round(residentialDraftAreaKm2 * 100) / 100,
     industrialAreaKm2: Math.round(industrialAreaKm2 * 100) / 100,
+    industrialUpkeepAreaKm2: Math.round(industrialUpkeepAreaKm2 * 100) / 100,
     industrialConstructingAreaKm2: Math.round(industrialConstructingAreaKm2 * 100) / 100,
     industrialDraftAreaKm2: Math.round(industrialDraftAreaKm2 * 100) / 100,
     completedHubsByDistrict,
+    upkeepHubsByDistrict,
     completedStandaloneByKind,
+    upkeepStandaloneByKind,
     completedFissionCount,
     completedFusionCount,
     completedHubCount,
@@ -714,11 +747,13 @@ export function placeSimCityPinWithEscrow(
 
   const days = computePinConstructionDays(kind, areaKm2);
   const { latDeg, lonDeg } = dirToLatLonDeg(dir);
+  const isNewOffworldCivic = kind === 'downtown_seed' && !body.isHomeworld;
   const pin: SurfacePin = {
     id: `pin-${state.nextEntitySeq}`,
     cellId: cell.id,
     factionId,
     kind,
+    civicTier: isNewOffworldCivic ? 1 : kind === 'downtown_seed' ? 4 : undefined,
     localDir: dir,
     lat: Math.round(latDeg * 100) / 100,
     lon: Math.round(lonDeg * 100) / 100,
@@ -728,7 +763,7 @@ export function placeSimCityPinWithEscrow(
     deltaMW: ev.deltaMW,
     deltaPopCap: ev.deltaPopCap,
     deltaUpkeep: ev.deltaUpkeep,
-    label: SURFACE_PIN_CATALOG[kind].label,
+    label: isNewOffworldCivic ? 'Initial Outpost' : SURFACE_PIN_CATALOG[kind].label,
     areaKm2,
     districtType: mapPinKindToDistrict(kind) ?? undefined,
     isDraft,
@@ -736,7 +771,7 @@ export function placeSimCityPinWithEscrow(
     constructionDaysRemaining: isDraft ? days : days,
     paidCost: isDraft ? undefined : cost,
     subVariant: opts?.subVariant,
-    densityCap: opts?.densityCap,
+    densityCap: isNewOffworldCivic ? 'low' : opts?.densityCap,
     archTheme: opts?.archTheme,
     specialization: opts?.specialization,
     sitingBonusPct: ev.sitingBonusPct,
@@ -1697,6 +1732,8 @@ export interface BuildingTooltipStats {
   employmentJobs: number;
   employmentLabel: string;
   employmentShareLabel: string;
+  jobsRequired?: number;
+  jobsFilled?: number;
   staffingPct: number;
   gdpBillions: number;
   gdpLabel: string;
@@ -1714,6 +1751,8 @@ export interface BuildingTooltipStats {
   insideActiveDome?: boolean;
   domeMetrics?: DomeMetrics;
   domeContents?: Array<{ id: string; label: string; kind: SurfacePinKind }>;
+  civicTier?: CivicCoreTier;
+  civicUpgrade?: CivicCoreUpgradeEval;
 }
 
 const HUB_BASE_EMPLOYMENT: Partial<Record<SurfacePinKind, number>> = {
@@ -1855,14 +1894,31 @@ export function computeBuildingTooltipStats(
 
   applySpecializationModifiers(pin.kind, pin.subVariant, pin.specialization, inputs, outputs, research);
 
+  const pregenForStaff = buildPregeneratedCityPins(body, cell, _state.seed, estR);
   const conn = evaluateTileSpatialConnectivity(
     cell,
     body,
-    buildPregeneratedCityPins(body, cell, _state.seed, estR),
+    pregenForStaff,
     estR
   ).byPinId[pin.id];
-  const effMult = conn?.totalEfficiencyMult ?? 1.0;
-  if (Math.abs(effMult - 1.0) > 0.01) {
+  const staffingSummary = computeTileStaffingAndMigration(
+    cell,
+    body,
+    cityTotalPop,
+    cityTotalPop,
+    pregenForStaff
+  );
+  const pinStaff = staffingSummary.byPinId[pin.id];
+  const useStrictStaffing = !body.isHomeworld && cell.population !== undefined;
+  const staffRatio = !impact.isOperational
+    ? 1.0
+    : useStrictStaffing
+      ? (pinStaff?.staffingRatio ?? 1.0)
+      : 1.0;
+  const effMult = (conn?.totalEfficiencyMult ?? 1.0) * staffRatio;
+  // Section 8: Built unstaffed buildings pay FULL upkeep (`inputs`), producing strictly 0% output!
+  // Under-construction / draft previews keep projected outputs scaled by connectivity.
+  if (Math.abs(effMult - 1.0) > 0.001) {
     for (const k of Object.keys(outputs) as GameResourceKey[]) {
       if (typeof outputs[k] === 'number') outputs[k] = Math.round(outputs[k]! * effMult * 10) / 10;
     }
@@ -1871,18 +1927,16 @@ export function computeBuildingTooltipStats(
     }
   }
 
-  const staffingPct =
-    !impact.isOperational
-      ? 0
-      : isPregen
-        ? 100
-        : Math.max(
-            25,
-            Math.min(
-              100,
-              Math.round(((cityTotalJobs + (owner ? 25_000 : 0)) / Math.max(1, impact.employmentJobs)) * 100)
-            )
-          );
+  const staffingPct = !impact.isOperational
+    ? 0
+    : isPregen || !useStrictStaffing
+      ? 100
+      : Math.round(staffRatio * 100);
+  const civicTier = pin.kind === 'downtown_seed' ? resolveCivicTier(pin, body) : undefined;
+  const civicUpgrade =
+    pin.kind === 'downtown_seed' && owner && !isPregen
+      ? evaluateCivicCoreUpgrade(pin, cell, body, cityTotalPop, owner.resources)
+      : undefined;
 
   const fmtJobs = (n: number) =>
     n >= 1_000_000 ? `${(n / 1_000_000).toFixed(2)}M` : n >= 1_000 ? `${Math.round(n / 1_000)}K` : `${n}`;
@@ -1913,13 +1967,15 @@ export function computeBuildingTooltipStats(
         ? fmtSharePct(impact.population, cityTotalPop)
         : 'Est. when built'
       : undefined,
-    employmentJobs: impact.employmentJobs,
-    employmentLabel: `+${fmtJobs(impact.employmentJobs)}`,
-    employmentShareLabel: fmtSharePct(impact.employmentJobs, cityTotalJobs),
+    employmentJobs: pinStaff?.jobsRequired ?? impact.employmentJobs,
+    employmentLabel: `+${fmtJobs(pinStaff?.jobsRequired ?? impact.employmentJobs)}`,
+    employmentShareLabel: fmtSharePct(pinStaff?.jobsRequired ?? impact.employmentJobs, cityTotalJobs),
+    jobsRequired: pinStaff?.jobsRequired ?? impact.employmentJobs,
+    jobsFilled: pinStaff?.jobsFilled ?? 0,
     staffingPct,
-    gdpBillions: impact.activeGdpBillions,
+    gdpBillions: impact.activeGdpBillions * staffRatio,
     gdpLabel: `+${formatGdpBillions(shownGdpB)}`,
-    gdpShareLabel: impact.isOperational ? fmtSharePct(impact.activeGdpBillions, cityTotalGdpB) : 'Est. when built',
+    gdpShareLabel: impact.isOperational ? fmtSharePct(impact.activeGdpBillions * staffRatio, cityTotalGdpB) : 'Est. when built',
     inputs,
     outputs,
     research,
@@ -1937,6 +1993,89 @@ export function computeBuildingTooltipStats(
     insideActiveDome,
     domeMetrics,
     domeContents,
+    civicTier,
+    civicUpgrade,
+  };
+}
+
+/**
+ * Upgrades a tile's single Civic Core (`downtown_seed`) one pop-gated tier:
+ *   T1 Initial Outpost -> T2 Colonial Administration -> T3 Civic Center -> T4 Metropolitan Capital
+ */
+export function upgradeCivicCoreWithEscrow(
+  state: GameState,
+  factionId: string,
+  bodyId: string,
+  cellId: string,
+  pinId: string
+): PlaceEscrowResult {
+  const bIdx = state.bodies.findIndex((b) => b.id === bodyId);
+  const fIdx = state.factions.findIndex((f) => f.id === factionId);
+  if (bIdx < 0 || fIdx < 0) return { state, ok: false, reason: 'Invalid body/faction' };
+  const body = state.bodies[bIdx];
+  const faction = state.factions[fIdx];
+  const cIdx = body.voronoiCells.findIndex((c) => c.id === cellId);
+  if (cIdx < 0) return { state, ok: false, reason: 'Invalid tile' };
+  const cell = body.voronoiCells[cIdx];
+  const pIdx = (cell.surfacePins ?? []).findIndex((p) => p.id === pinId);
+  if (pIdx < 0) return { state, ok: false, reason: 'Civic Core not found' };
+  const pin = cell.surfacePins![pIdx];
+  if (pin.kind !== 'downtown_seed') return { state, ok: false, reason: 'Not a Civic Core' };
+
+  const tilePop = Math.max(0, cell.population ?? (body.isHomeworld ? 2_000_000 : pin.deltaPopCap ?? 0));
+  const evalRes = evaluateCivicCoreUpgrade(pin, cell, body, tilePop, faction.resources);
+  if (!evalRes.canUpgrade || !evalRes.nextTier || !evalRes.cost) {
+    return { state, ok: false, reason: evalRes.reason ?? 'Cannot upgrade Civic Core' };
+  }
+
+  const nextSpec = CIVIC_CORE_TIERS[evalRes.nextTier];
+  const prevSpec = CIVIC_CORE_TIERS[evalRes.currentTier];
+  const nextDensity: SurfacePinDensityCap = evalRes.nextTier >= 4 ? 'high' : evalRes.nextTier >= 2 ? 'mid' : 'low';
+  const nextLabel =
+    !pin.label || pin.label === prevSpec.label || pin.label === SURFACE_PIN_CATALOG.downtown_seed.label
+      ? nextSpec.label
+      : pin.label;
+
+  const nextFactions = state.factions.map((f, i) => {
+    if (i !== fIdx) return f;
+    const resources = { ...f.resources };
+    spendResources(resources, evalRes.cost!);
+    return { ...f, resources };
+  });
+
+  const nextBodies = state.bodies.map((b, i) =>
+    i !== bIdx
+      ? b
+      : {
+          ...b,
+          voronoiCells: b.voronoiCells.map((c, j) =>
+            j !== cIdx
+              ? c
+              : {
+                  ...c,
+                  surfaceGraphVersion: (c.surfaceGraphVersion ?? 0) + 1,
+                  surfacePins: (c.surfacePins ?? []).map((p, k) =>
+                    k !== pIdx
+                      ? p
+                      : {
+                          ...p,
+                          civicTier: evalRes.nextTier!,
+                          label: nextLabel,
+                          densityCap: nextDensity,
+                          constructionDaysTotal: evalRes.days,
+                          constructionDaysRemaining: evalRes.days,
+                          paidCost: evalRes.cost!,
+                        }
+                  ),
+                }
+          ),
+        }
+  );
+
+  return {
+    state: { ...state, factions: nextFactions, bodies: nextBodies },
+    ok: true,
+    paidCost: evalRes.cost,
   };
 }
 

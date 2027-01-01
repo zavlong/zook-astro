@@ -248,6 +248,8 @@ export interface SurfacePin {
   craterDepthM?: number;
   /** Continuous-curve structural engineering tier (`1..4`) for pressurized domes. */
   domeTier?: number;
+  /** Population-gated upgradeable Civic Core tier (`1=Outpost, 2=Colonial Admin, 3=Civic Center, 4=Metro Capital`). */
+  civicTier?: 1 | 2 | 3 | 4;
 }
 
 export type SurfaceUtilityKind = 'power_line' | 'oxygen_pipe';

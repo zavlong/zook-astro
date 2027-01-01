@@ -29,7 +29,15 @@ import {
   computeBuildingTooltipStats,
   placeSimCityPinWithEscrow,
   POWER_PLANT_BUILDING_SPECS,
+  upgradeCivicCoreWithEscrow,
 } from './simCityEngine';
+import {
+  computeCivicCoreVisualProfile,
+  computeTileStaffingAndMigration,
+  computeUninhabitableDomePopCap,
+  isTileCappedAtInitialOutpost,
+} from './colonyProgression';
+import { computeTileOverview } from './tileOverview';
 import { scorePinSuitability, surfacePinsToCityPoints } from './surfacePins';
 import type { GameState } from './types';
 
@@ -118,6 +126,8 @@ describe('Pressurized Dome Mechanics, SurfaceGraph & Colony Seeding / Forced Mig
 
     expect(isTileUninhabitableForOpenAir(cell, mars)).toBe(true);
     expect(requiresPressurizedDomeOnHostileTile('downtown_seed')).toBe(true);
+    // Section 8: Initial Outpost (T1) is the ONLY residential building allowed directly in vacuum without a dome!
+    expect(requiresPressurizedDomeOnHostileTile('downtown_seed', 'default', { civicTier: 1 })).toBe(false);
     expect(requiresPressurizedDomeOnHostileTile('university')).toBe(true);
     expect(requiresPressurizedDomeOnHostileTile('mining_rig')).toBe(false);
     expect(requiresPressurizedDomeOnHostileTile('solar_brush')).toBe(false);
@@ -248,7 +258,12 @@ describe('Pressurized Dome Mechanics, SurfaceGraph & Colony Seeding / Forced Mig
     expect(lCell.population).toBe(112_000);
     expect(lCell.bootstrapMonthsRemaining).toBe(6);
     expect(landed.state.fleets.some((f) => f.id === shipFound.id)).toBe(false); // Ship expended!
-    expect(lCell.surfacePins?.some((p) => p.kind === 'solar_brush' && p.isManual === false)).toBe(true);
+    // Section 8: Minimal starter kit ONLY (Initial Outpost + small power plant + O2 generator on Mars; NO dome or extra prefabs!)
+    const starterKinds = (lCell.surfacePins ?? []).map((p) => p.kind).sort();
+    expect(starterKinds).toEqual(['downtown_seed', 'oxygen_plant', 'solar_brush']);
+    const outpost = lCell.surfacePins!.find((p) => p.kind === 'downtown_seed')!;
+    expect(outpost.civicTier).toBe(1);
+    expect(outpost.label).toBe('Initial Outpost');
 
     // 3. Forced migration to already-owned tile transfers colonists & REUSES ship!
     const shipMig = { ...shipFound, id: 'fl-mig-1', passengerCapacity: 40_000 };
@@ -321,5 +336,159 @@ describe('Pressurized Dome Mechanics, SurfaceGraph & Colony Seeding / Forced Mig
     expect((domeFlags & CITY_FLAG_DOME_SHELL) !== 0).toBe(true);
     expect((domeFlags & CITY_FLAG_SPACEPORT) === 0).toBe(true);
     expect(buf[domeIdx * CITY_POINT_FLOATS + 11]).toBe(180);
+  });
+
+  it('enforces Section 8 Civic Core pop-gated tiers, Initial Outpost zero growth, dome popCap, and unstaffed zero-output upkeep', () => {
+    const state = makeWealthyState();
+    const player = state.factions.find((f) => f.isPlayer)!;
+    const marsIdx = state.bodies.findIndex((b) => b.name === 'Mars');
+    const mars = state.bodies[marsIdx];
+    const cellIdx = mars.voronoiCells.findIndex((c) => !c.isOcean);
+    const baseCell = mars.voronoiCells[cellIdx];
+    const dir = baseCell.localDir ?? baseCell.dir;
+    const R = 338_950;
+
+    // Seed small Initial Outpost directly on Mars without a dome (4K pop)
+    const seededCell = {
+      ...baseCell,
+      ownerFactionId: player.id,
+      habitability: 0.15,
+      population: 4_000,
+      surfacePins: [
+        {
+          id: 'outpost-1',
+          cellId: baseCell.id,
+          factionId: player.id,
+          kind: 'downtown_seed' as const,
+          civicTier: 1 as const,
+          label: 'Initial Outpost',
+          localDir: dir,
+          lat: baseCell.lat,
+          lon: baseCell.lon,
+          radiusRad: 180 / R,
+          isManual: false,
+          locked: false,
+          deltaMW: -4,
+          deltaPopCap: 25_000,
+          deltaUpkeep: 1.2,
+        },
+      ],
+    };
+    const s1: GameState = {
+      ...state,
+      bodies: state.bodies.map((b, bi) =>
+        bi !== marsIdx ? b : { ...b, voronoiCells: b.voronoiCells.map((c, ci) => (ci !== cellIdx ? c : seededCell)) }
+      ),
+    };
+    const b1 = s1.bodies[marsIdx];
+    const c1 = b1.voronoiCells[cellIdx];
+
+    // 1. Zero natural growth while capped at Initial Outpost
+    expect(isTileCappedAtInitialOutpost(c1, b1)).toBe(true);
+    const ov1 = computeTileOverview(c1, b1, player, s1);
+    expect(ov1.popGrowthRatePct).toBe(0);
+    expect(ov1.isOutpostCapped).toBe(true);
+    expect(ov1.isDomePopCapped).toBe(true);
+    expect(ov1.popCap).toBe(computeUninhabitableDomePopCap(c1, b1, s1, Math.max(120_000, (b1.radiusEarth || 1) * 637_100)));
+
+    // 2. Visual radius scales continuously with population within tier
+    const profSmall = computeCivicCoreVisualProfile(c1.surfacePins![0], c1, b1, 4_000);
+    const profLarger = computeCivicCoreVisualProfile(c1.surfacePins![0], c1, b1, 20_000);
+    expect(profLarger.visualRadiusM).toBeGreaterThan(profSmall.visualRadiusM);
+
+    // 3. Upgrade rejected while pop < 25K
+    const upgFailPop = upgradeCivicCoreWithEscrow(s1, player.id, b1.id, c1.id, 'outpost-1');
+    expect(upgFailPop.ok).toBe(false);
+    expect(upgFailPop.reason).toContain('25,000');
+
+    // 4. Add unstaffed Alloy Foundry (built) -> full upkeep charged, 0% output, openJobs drives migrationPull!
+    const foundryPin = {
+      id: 'foundry-1',
+      cellId: baseCell.id,
+      factionId: player.id,
+      kind: 'alloy_foundry' as const,
+      localDir: dir,
+      lat: baseCell.lat,
+      lon: baseCell.lon,
+      radiusRad: 300 / R,
+      isManual: true,
+      locked: true,
+      deltaMW: -12,
+      deltaPopCap: 0,
+      deltaUpkeep: 2.5,
+      constructionDaysRemaining: 0,
+    };
+    const sUnstaffed: GameState = {
+      ...s1,
+      bodies: s1.bodies.map((b, bi) =>
+        bi !== marsIdx
+          ? b
+          : {
+              ...b,
+              voronoiCells: b.voronoiCells.map((c, ci) =>
+                ci !== cellIdx ? c : { ...c, surfacePins: [...seededCell.surfacePins, foundryPin] }
+              ),
+            }
+      ),
+    };
+    const bu = sUnstaffed.bodies[marsIdx];
+    const cu = bu.voronoiCells[cellIdx];
+    const staff = computeTileStaffingAndMigration(cu, bu, 4_000, 100_000);
+    expect(staff.byPinId['foundry-1'].staffingRatio).toBeLessThan(1);
+    expect(staff.openJobs).toBeGreaterThan(0);
+    expect(staff.migrationPull).toBeGreaterThan(0);
+
+    // With pop = 1_000 (workforce = 650, all consumed by Initial Outpost 1,500 jobs), foundry is strictly 0% staffed!
+    const zeroStaff = computeTileStaffingAndMigration(cu, bu, 1_000, 100_000);
+    expect(zeroStaff.byPinId['foundry-1'].staffingRatio).toBe(0);
+    const sZero: GameState = {
+      ...sUnstaffed,
+      bodies: sUnstaffed.bodies.map((b, bi) =>
+        bi !== marsIdx
+          ? b
+          : {
+              ...b,
+              voronoiCells: b.voronoiCells.map((c, ci) => (ci !== cellIdx ? c : { ...c, population: 1_000 })),
+            }
+      ),
+    };
+    const fStats = computeBuildingTooltipStats(foundryPin, sZero.bodies[marsIdx].voronoiCells[cellIdx], sZero.bodies[marsIdx], player, sZero, {
+      population: 1_000,
+      gdpBillions: 1,
+    });
+    expect(fStats.staffingPct).toBe(0);
+    expect(fStats.inputs.energy ?? 0).toBeGreaterThan(0);
+    expect(fStats.outputs.alloys ?? 0).toBe(0);
+
+    // 5. Larger dome strictly increases dome popCap & unlocks T1 -> T2 upgrade once pop >= 25K!
+    const smallDome = placeSimCityPinWithEscrow(s1, player.id, b1.id, c1.id, 'dome_core', dir, 300 / R, R, { domeHeightM: 120 });
+    expect(smallDome.ok).toBe(true);
+    const sdBuilt: GameState = {
+      ...smallDome.state,
+      bodies: smallDome.state.bodies.map((b, bi) =>
+        bi !== marsIdx
+          ? b
+          : {
+              ...b,
+              voronoiCells: b.voronoiCells.map((c, ci) =>
+                ci !== cellIdx
+                  ? c
+                  : {
+                      ...c,
+                      population: 30_000,
+                      surfacePins: c.surfacePins!.map((p) => ({ ...p, constructionDaysRemaining: 0 })),
+                    }
+              ),
+            }
+      ),
+    };
+    const sdOv = computeTileOverview(sdBuilt.bodies[marsIdx].voronoiCells[cellIdx], sdBuilt.bodies[marsIdx], player, sdBuilt);
+    expect(sdOv.popCap).toBeGreaterThan(ov1.popCap);
+    expect(sdOv.popGrowthRatePct).toBeGreaterThan(0);
+    const upgOk = upgradeCivicCoreWithEscrow(sdBuilt, player.id, b1.id, c1.id, 'outpost-1');
+    expect(upgOk.ok, upgOk.reason).toBe(true);
+    const upgradedPin = upgOk.state.bodies[marsIdx].voronoiCells[cellIdx].surfacePins!.find((p) => p.id === 'outpost-1')!;
+    expect(upgradedPin.civicTier).toBe(2);
+    expect(upgradedPin.label).toBe('Colonial Administration');
   });
 });

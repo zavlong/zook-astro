@@ -61,6 +61,7 @@ import {
   placeSimCityUtilityWithEscrow,
   placeSingleDomeFromMacro,
   updateSimCityPinCustomization,
+  upgradeCivicCoreWithEscrow,
   type SurfacePinCustomizationPatch,
 } from './sim/simCityEngine';
 import type {
@@ -758,6 +759,20 @@ export function GameApp() {
         if (next === prev) return prev;
         pushSimCityUndo(prev);
         return syncNextState(next, prev);
+      });
+    },
+    [syncNextState, pushSimCityUndo]
+  );
+
+  const handleUpgradeCivicCore = useCallback(
+    (bodyId: string, cellId: string, pinId: string) => {
+      setState((prev) => {
+        const player = prev.factions.find((f) => f.isPlayer);
+        if (!player) return prev;
+        const res = upgradeCivicCoreWithEscrow(prev, player.id, bodyId, cellId, pinId);
+        if (!res.ok) return prev;
+        pushSimCityUndo(prev);
+        return syncNextState(res.state, prev);
       });
     },
     [syncNextState, pushSimCityUndo]
@@ -1583,6 +1598,7 @@ export function GameApp() {
             onAutoPlacePin={handleAutoPlacePin}
             onMoveDraftPin={handleSimCityMoveDraftPin}
             onUpdatePin={handleSimCityUpdatePin}
+            onUpgradeCivicCore={handleUpgradeCivicCore}
             onAddRoad={handleSimCityAddRoad}
             onAddUtility={handleSimCityAddUtility}
             onCommitBlueprints={handleSimCityCommitBlueprints}

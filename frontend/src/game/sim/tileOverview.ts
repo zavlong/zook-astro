@@ -7,7 +7,16 @@
  */
 
 import { DISTRICTS } from './catalog';
-import { computeDomeMetrics, computeEffectiveTileHabitability } from './domeMechanics';
+import {
+  computeTileStaffingAndMigration,
+  computeUninhabitableDomePopCap,
+  isTileCappedAtInitialOutpost,
+} from './colonyProgression';
+import {
+  computeDomeMetrics,
+  computeEffectiveTileHabitability,
+  isTileUninhabitableForOpenAir,
+} from './domeMechanics';
 import type { TileDomain, TilePotentials } from './planetFieldSampler';
 import {
   computePinEconomicImpact,
@@ -260,6 +269,12 @@ export interface TileOverview {
   effectiveOutputs: Partial<ResourceMap>;
   effectiveResearch: Partial<ResearchMap>;
   hasEconomy: boolean;
+  jobsFilled?: number;
+  jobsRequired?: number;
+  openJobs?: number;
+  migrationPull?: number;
+  isOutpostCapped?: boolean;
+  isDomePopCapped?: boolean;
 }
 
 export interface PlanetMacroRollup {
@@ -581,74 +596,98 @@ export function computeTileOverview(
       effectiveOutputs.population = Math.round(((effectiveOutputs.population ?? 0) + 0.35 * resScale) * 10) / 10;
       effectiveOutputs.money = Math.round(((effectiveOutputs.money ?? 0) + 1.4 * resScale) * 10) / 10;
     }
-    if (rollup.industrialAreaKm2 > 0) {
+    if (rollup.industrialAreaKm2 > 0 || rollup.industrialUpkeepAreaKm2 > 0) {
       simCityHasActive = true;
-      const indScale = rollup.industrialAreaKm2 / 4.0;
-      effectiveInputs.metals = Math.round(((effectiveInputs.metals ?? 0) + 2.0 * indScale) * 100) / 100;
-      effectiveInputs.organics = Math.round(((effectiveInputs.organics ?? 0) + 1.0 * indScale) * 100) / 100;
-      effectiveInputs.energy = Math.round(((effectiveInputs.energy ?? 0) + 1.5 * indScale) * 100) / 100;
-      effectiveOutputs.alloys = Math.round(((effectiveOutputs.alloys ?? 0) + 2.2 * indScale) * 10) / 10;
-      effectiveOutputs.polymers = Math.round(((effectiveOutputs.polymers ?? 0) + 1.8 * indScale) * 10) / 10;
-      effectiveOutputs.money = Math.round(((effectiveOutputs.money ?? 0) + 3.0 * indScale) * 10) / 10;
-      effectiveResearch.materials = Math.round(((effectiveResearch.materials ?? 0) + 0.8 * indScale) * 10) / 10;
-      effectiveResearch.engineering = Math.round(((effectiveResearch.engineering ?? 0) + 0.8 * indScale) * 10) / 10;
+      const indOutScale = rollup.industrialAreaKm2 / 4.0;
+      const indInScale = Math.max(rollup.industrialUpkeepAreaKm2, rollup.industrialAreaKm2) / 4.0;
+      effectiveInputs.metals = Math.round(((effectiveInputs.metals ?? 0) + 2.0 * indInScale) * 100) / 100;
+      effectiveInputs.organics = Math.round(((effectiveInputs.organics ?? 0) + 1.0 * indInScale) * 100) / 100;
+      effectiveInputs.energy = Math.round(((effectiveInputs.energy ?? 0) + 1.5 * indInScale) * 100) / 100;
+      if (indOutScale > 0) {
+        effectiveOutputs.alloys = Math.round(((effectiveOutputs.alloys ?? 0) + 2.2 * indOutScale) * 10) / 10;
+        effectiveOutputs.polymers = Math.round(((effectiveOutputs.polymers ?? 0) + 1.8 * indOutScale) * 10) / 10;
+        effectiveOutputs.money = Math.round(((effectiveOutputs.money ?? 0) + 3.0 * indOutScale) * 10) / 10;
+        effectiveResearch.materials = Math.round(((effectiveResearch.materials ?? 0) + 0.8 * indOutScale) * 10) / 10;
+        effectiveResearch.engineering = Math.round(((effectiveResearch.engineering ?? 0) + 0.8 * indOutScale) * 10) / 10;
+      }
     }
-    const addScaledDistrict = (dKey: DistrictType, mult: number) => {
-      if (mult <= 0) return;
+    const addScaledDistrict = (dKey: DistrictType, outMult: number, inMult: number) => {
+      if (outMult <= 0 && inMult <= 0) return;
       simCityHasActive = true;
       const dDef = DISTRICTS[dKey];
       for (const [kRaw, v] of Object.entries(dDef.inputs)) {
         const k = kRaw as GameResourceKey;
-        if (typeof v === 'number' && v > 0) {
-          effectiveInputs[k] = Math.round(((effectiveInputs[k] ?? 0) + v * mult) * 100) / 100;
+        if (typeof v === 'number' && v > 0 && inMult > 0) {
+          effectiveInputs[k] = Math.round(((effectiveInputs[k] ?? 0) + v * inMult) * 100) / 100;
         }
       }
-      for (const [kRaw, v] of Object.entries(dDef.outputs)) {
-        const k = kRaw as GameResourceKey;
-        if (typeof v === 'number' && v > 0) {
-          effectiveOutputs[k] = Math.round(((effectiveOutputs[k] ?? 0) + v * mult) * 10) / 10;
+      if (outMult > 0) {
+        for (const [kRaw, v] of Object.entries(dDef.outputs)) {
+          const k = kRaw as GameResourceKey;
+          if (typeof v === 'number' && v > 0) {
+            effectiveOutputs[k] = Math.round(((effectiveOutputs[k] ?? 0) + v * outMult) * 10) / 10;
+          }
         }
-      }
-      for (const [rKey, rVal] of Object.entries(dDef.research)) {
-        const rk = rKey as keyof ResearchMap;
-        if (typeof rVal === 'number' && rVal > 0) {
-          effectiveResearch[rk] = Math.round(((effectiveResearch[rk] ?? 0) + rVal * mult) * 10) / 10;
+        for (const [rKey, rVal] of Object.entries(dDef.research)) {
+          const rk = rKey as keyof ResearchMap;
+          if (typeof rVal === 'number' && rVal > 0) {
+            effectiveResearch[rk] = Math.round(((effectiveResearch[rk] ?? 0) + rVal * outMult) * 10) / 10;
+          }
         }
       }
     };
     for (const entry of Object.values(rollup.byDistrict)) {
-      if (entry && entry.areaFactor > 0) addScaledDistrict(entry.district, entry.areaFactor);
+      if (entry && (entry.areaFactor > 0 || entry.upkeepFactor > 0)) {
+        addScaledDistrict(entry.district, entry.areaFactor, Math.max(entry.upkeepFactor, entry.areaFactor));
+      }
     }
-    for (const [dKey, cnt] of Object.entries(rollup.completedHubsByDistrict)) {
-      if (cnt && cnt > 0) addScaledDistrict(dKey as DistrictType, cnt);
+    const hubKeys = new Set([
+      ...Object.keys(rollup.completedHubsByDistrict),
+      ...Object.keys(rollup.upkeepHubsByDistrict),
+    ]);
+    for (const dKey of hubKeys) {
+      const outCnt = rollup.completedHubsByDistrict[dKey as DistrictType] ?? 0;
+      const inCnt = Math.max(rollup.upkeepHubsByDistrict[dKey as DistrictType] ?? 0, outCnt);
+      if (outCnt > 0 || inCnt > 0) addScaledDistrict(dKey as DistrictType, outCnt, inCnt);
     }
-    for (const [kRaw, cnt] of Object.entries(rollup.completedStandaloneByKind)) {
-      if (!cnt || cnt <= 0) continue;
+    const saKeys = new Set([
+      ...Object.keys(rollup.completedStandaloneByKind),
+      ...Object.keys(rollup.upkeepStandaloneByKind),
+    ]);
+    for (const kRaw of saKeys) {
+      const outCnt = rollup.completedStandaloneByKind[kRaw as keyof typeof POWER_PLANT_BUILDING_SPECS] ?? 0;
+      const inCnt = Math.max(rollup.upkeepStandaloneByKind[kRaw as keyof typeof POWER_PLANT_BUILDING_SPECS] ?? 0, outCnt);
+      if (outCnt <= 0 && inCnt <= 0) continue;
       const spec = POWER_PLANT_BUILDING_SPECS[kRaw as keyof typeof POWER_PLANT_BUILDING_SPECS];
       if (!spec) continue;
       simCityHasActive = true;
       for (const [ik, v] of Object.entries(spec.inputs)) {
         const k = ik as GameResourceKey;
-        if (typeof v === 'number' && v > 0) {
-          effectiveInputs[k] = Math.round(((effectiveInputs[k] ?? 0) + v * cnt) * 100) / 100;
+        if (typeof v === 'number' && v > 0 && inCnt > 0) {
+          effectiveInputs[k] = Math.round(((effectiveInputs[k] ?? 0) + v * inCnt) * 100) / 100;
         }
       }
-      for (const [ok, v] of Object.entries(spec.outputs)) {
-        const k = ok as GameResourceKey;
-        if (typeof v === 'number' && v > 0) {
-          effectiveOutputs[k] = Math.round(((effectiveOutputs[k] ?? 0) + v * cnt) * 100) / 100;
+      if (outCnt > 0) {
+        for (const [ok, v] of Object.entries(spec.outputs)) {
+          const k = ok as GameResourceKey;
+          if (typeof v === 'number' && v > 0) {
+            effectiveOutputs[k] = Math.round(((effectiveOutputs[k] ?? 0) + v * outCnt) * 10) / 10;
+          }
         }
-      }
-      for (const [rKey, rVal] of Object.entries(spec.research)) {
-        const rk = rKey as keyof ResearchMap;
-        if (typeof rVal === 'number' && rVal > 0) {
-          effectiveResearch[rk] = Math.round(((effectiveResearch[rk] ?? 0) + rVal * cnt) * 100) / 100;
+        for (const [rKey, rVal] of Object.entries(spec.research)) {
+          const rk = rKey as keyof ResearchMap;
+          if (typeof rVal === 'number' && rVal > 0) {
+            effectiveResearch[rk] = Math.round(((effectiveResearch[rk] ?? 0) + rVal * outCnt) * 10) / 10;
+          }
         }
       }
     }
   }
 
-  population += simCityExtraPop;
+  // Keep Colony Ship passengerCapacity exact on seeded off-world tiles (no synthetic downtown inflation!)
+  if (body.isHomeworld || cell.population === undefined) {
+    population += simCityExtraPop;
+  }
 
   let gdpBillions = 0;
   if (body.isHomeworld) {
@@ -664,16 +703,31 @@ export function computeTileOverview(
   }
   gdpBillions += simCityExtraGdpB;
 
-  // Capacity-driven popCap (`buildableLand * areaFrac`) & efficiency-driven popGrowthRate (`habitability`)
+  const estRDome = Math.max(120_000, (body.radiusEarth || 1) * 637_100);
+  const isUninhabitable = !body.isHomeworld && isTileUninhabitableForOpenAir(cell, body);
+  const isDomePopCapped = isUninhabitable && (cell.surfacePins?.length ?? 0) > 0;
+  const isOutpostCapped = isTileCappedAtInitialOutpost(cell, body);
+
+  // Capacity-driven popCap: on uninhabitable worlds with surface pins, hard ceiling is dome volume (+ outpost bunker)!
   const areaScale = Math.max(0.002, cell.areaFrac ?? (body.isHomeworld ? 0.003 : 0.02));
   const baseCap = body.isHomeworld
     ? Math.max(population * 1.35, 180_000_000 * buildableLand01 * (areaScale / 0.003))
     : Math.max(population * 1.8, 3_500_000 * buildableLand01 * (areaScale / 0.02));
-  const popCap = Math.round(baseCap + simCityExtraPopCap);
-  const popGrowthRatePct = Math.round((0.2 + habitability01 * 2.4) * 100) / 100;
+  const popCap = isDomePopCapped
+    ? computeUninhabitableDomePopCap(cell, body, state, estRDome)
+    : Math.round(baseCap + simCityExtraPopCap);
+  const popGrowthRatePct = isOutpostCapped
+    ? 0
+    : Math.round((0.2 + habitability01 * 2.4) * 100) / 100;
+  const staffing = computeTileStaffingAndMigration(
+    cell,
+    body,
+    population,
+    popCap,
+    buildPregeneratedCityPins(body, cell, state.seed)
+  );
 
-  // Upkeep scales with structure presence & `1 - habitability` (life support)
-  const estRDome = Math.max(120_000, (body.radiusEarth || 1) * 637_100);
+  // Upkeep scales with structure presence & 1 - habitability (life support)
   let domeEnergyUpkeep = 0;
   let domeOxygenUpkeep = 0;
   for (const dp of cell.surfacePins ?? []) {
@@ -724,6 +778,12 @@ export function computeTileOverview(
     effectiveOutputs,
     effectiveResearch,
     hasEconomy: Boolean(activeDistrict) || simCityHasActive,
+    jobsFilled: staffing.totalJobsFilled,
+    jobsRequired: staffing.totalJobsRequired,
+    openJobs: staffing.openJobs,
+    migrationPull: staffing.migrationPull,
+    isOutpostCapped,
+    isDomePopCapped,
   };
 }
 

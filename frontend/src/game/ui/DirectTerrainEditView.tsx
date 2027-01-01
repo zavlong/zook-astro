@@ -23,6 +23,7 @@ import {
 import { compressSurfaceRadiusM } from '../../core/rendering/webgpu/planetGen/terrainFloatingOrigin';
 import type { RealisticPlanetBody } from '../../core/data/starSystemData';
 import { canAfford } from '../sim/economyTick';
+import { computeCivicCoreVisualProfile } from '../sim/colonyProgression';
 import { computeTileOverview } from '../sim/tileOverview';
 import {
   computeDomeMetrics,
@@ -123,6 +124,7 @@ export interface DirectTerrainEditViewProps {
   onAutoPlacePin: (bodyId: string, cellId: string, kind: SurfacePinKind) => void;
   onMoveDraftPin: (bodyId: string, cellId: string, pinId: string, newDir: [number, number, number]) => void;
   onUpdatePin: (bodyId: string, cellId: string, pinId: string, patch: SurfacePinCustomizationPatch) => void;
+  onUpgradeCivicCore?: (bodyId: string, cellId: string, pinId: string) => void;
   onAddRoad: (
     bodyId: string,
     cellId: string,
@@ -186,6 +188,7 @@ export function DirectTerrainEditView({
   onAutoPlacePin,
   onMoveDraftPin,
   onUpdatePin,
+  onUpgradeCivicCore,
   onAddRoad,
   onAddUtility,
   onCommitBlueprints,
@@ -1163,7 +1166,15 @@ export function DirectTerrainEditView({
           pressureBar={body.pressureBar}
           colonyDesignation="Colony"
           colonyPopulation={Math.max(25_000, cityOverview.population)}
-          colonyTechLevel={growthProfile.effectiveTechLevel}
+          colonyTechLevel={(() => {
+            if (!body.isHomeworld) {
+              const civic = cell.surfacePins?.find((p) => p.kind === 'downtown_seed' && !p.isDraft);
+              if (civic) {
+                return computeCivicCoreVisualProfile(civic, cell, body, cityOverview.population).densityTechLevel;
+              }
+            }
+            return growthProfile.effectiveTechLevel;
+          })()}
           empireColor={owner?.colorHex ?? player.colorHex}
           citySites={displayCitySites}
           roadSegments={roadNet.roadSegments}
@@ -1406,6 +1417,21 @@ export function DirectTerrainEditView({
                       +{activeTooltipStats.sitingBonusPct}% Siting
                     </span>
                   )}
+                  {activeTooltipStats.status === 'Built' &&
+                    (activeTooltipStats.jobsRequired ?? 0) > 0 &&
+                    activeTooltipStats.staffingPct === 0 && (
+                      <span className="text-[7px] px-1 rounded-xs border border-danger/55 bg-danger/20 text-danger uppercase">
+                        Unstaffed · 0% Output
+                      </span>
+                    )}
+                  {activeTooltipStats.status === 'Built' &&
+                    (activeTooltipStats.jobsRequired ?? 0) > 0 &&
+                    activeTooltipStats.staffingPct > 0 &&
+                    activeTooltipStats.staffingPct < 100 && (
+                      <span className="text-[7px] px-1 rounded-xs border border-warn/50 bg-warn/15 text-warn uppercase">
+                        Understaffed {activeTooltipStats.staffingPct}%
+                      </span>
+                    )}
                 </div>
               )}
             </div>
@@ -1461,7 +1487,9 @@ export function DirectTerrainEditView({
                 {activeTooltipStats.employmentLabel}
               </div>
               <div className="text-[7px] text-ink-3 zk-num truncate">
-                {activeTooltipStats.employmentShareLabel} · {activeTooltipStats.staffingPct}% staffed
+                {activeTooltipStats.jobsRequired !== undefined && activeTooltipStats.jobsRequired > 0
+                  ? `${Math.round((activeTooltipStats.jobsFilled ?? 0) / 100) / 10}K / ${Math.round(activeTooltipStats.jobsRequired / 100) / 10}K · ${activeTooltipStats.staffingPct}%`
+                  : `${activeTooltipStats.employmentShareLabel} · ${activeTooltipStats.staffingPct}% staffed`}
               </div>
             </div>
             <div className="rounded-xs border border-line bg-fill-1 px-1.5 py-1">
@@ -1569,6 +1597,61 @@ export function DirectTerrainEditView({
                   <span>{coveringDomeMetrics.atmosphere.domePressureAtm.toFixed(2)} atm · O₂ {coveringDomeMetrics.atmosphere.domePpO2Atm.toFixed(2)}</span>
                   <span>{coveringDomeMetrics.volumeKm3.toFixed(3)} km³ · ⚡-{coveringDomeMetrics.energyUpkeepPerMo.toFixed(2)} O₂-{coveringDomeMetrics.oxygenUpkeepPerMo.toFixed(2)}</span>
                 </div>
+              )}
+            </div>
+          )}
+
+          {activeTooltipStats.civicUpgrade && (
+            <div className="rounded-xs border border-accent/40 bg-accent/10 px-1.5 py-1.5 flex flex-col gap-1">
+              <div className="flex items-center justify-between text-[7.5px] uppercase text-accent font-semibold">
+                <span>Civic Core Tier {activeTooltipStats.civicTier ?? 1}</span>
+                {activeTooltipStats.civicUpgrade.nextLabel && (
+                  <span className="text-ink-2">→ {activeTooltipStats.civicUpgrade.nextLabel}</span>
+                )}
+              </div>
+              {activeTooltipStats.civicUpgrade.nextTier && activeTooltipStats.civicUpgrade.cost ? (
+                <>
+                  <div className="flex items-center justify-between text-[7.5px] text-ink-2">
+                    <span>
+                      Pop Req: {activeTooltipStats.civicUpgrade.popRequired.toLocaleString()}
+                    </span>
+                    {activeTooltipStats.civicUpgrade.requiresDome && (
+                      <span
+                        className={
+                          activeTooltipStats.civicUpgrade.hasActiveDome
+                            ? 'text-ok uppercase'
+                            : 'text-danger uppercase'
+                        }
+                      >
+                        {activeTooltipStats.civicUpgrade.hasActiveDome ? 'Dome Ready' : 'Needs Dome'}
+                      </span>
+                    )}
+                  </div>
+                  <ResourceCostStrip
+                    cost={activeTooltipStats.civicUpgrade.cost}
+                    resources={player.resources}
+                    iconSize={9}
+                  />
+                  {inspectedBuilding && onUpgradeCivicCore && (
+                    <button
+                      type="button"
+                      disabled={!activeTooltipStats.civicUpgrade.canUpgrade}
+                      onClick={() => onUpgradeCivicCore(body.id, cell.id, inspectedBuilding.id)}
+                      className={cx(
+                        'h-6 rounded-xs border font-mono text-[8.5px] uppercase transition-colors',
+                        activeTooltipStats.civicUpgrade.canUpgrade
+                          ? 'border-accent/70 bg-accent/25 hover:bg-accent/35 text-accent cursor-pointer'
+                          : 'border-line bg-fill-1 text-ink-3/60 cursor-not-allowed'
+                      )}
+                    >
+                      {activeTooltipStats.civicUpgrade.canUpgrade
+                        ? `Upgrade to T${activeTooltipStats.civicUpgrade.nextTier} (${activeTooltipStats.civicUpgrade.days}d)`
+                        : activeTooltipStats.civicUpgrade.reason ?? 'Requirements Not Met'}
+                    </button>
+                  )}
+                </>
+              ) : (
+                <div className="text-[8px] text-ok">Maximum Civic Core tier reached</div>
               )}
             </div>
           )}

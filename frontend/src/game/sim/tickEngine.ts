@@ -16,6 +16,12 @@ import { PRNG, seedFromId } from '../../core/generation/prng';
 import { clamp } from '../../core/math/mathUtils';
 import { advanceBlendedOrbitalCoord, DAYS_PER_MONTH } from '../../sim/propulsion';
 import { generateAiOrders } from './aiPlanner';
+import {
+  computeTileStaffingAndMigration,
+  computeUninhabitableDomePopCap,
+  isTileCappedAtInitialOutpost,
+} from './colonyProgression';
+import { isTileUninhabitableForOpenAir } from './domeMechanics';
 import { advanceDailySimCityConstruction } from './simCityEngine';
 import { computeShipPassengerCapacity } from './designerCatalog';
 import { autoPlaceSurfacePin, districtToSurfacePinKind } from './surfacePins';
@@ -1356,6 +1362,7 @@ export function advanceMonth(
   recalculateOrbitalControlShares(state);
 
   updateHomeworldDepletion(state, events);
+  advanceMonthlyColonyPopAndMigration(state);
   runMonthlyEconomy(state);
   resolveDiplomacyOrders(state, mergedOrders, events);
   advanceResearchAndAct(state, events);
@@ -1372,6 +1379,43 @@ export function advanceMonth(
 
 const SIM_MONTH_NAMES = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'] as const;
 const SIM_MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] as const;
+
+export function advanceMonthlyColonyPopAndMigration(state: GameState): void {
+  for (const faction of state.factions) {
+    for (const body of state.bodies) {
+      if (body.isHomeworld) continue;
+      const estR = Math.max(120_000, (body.radiusEarth || 1) * 637_100);
+      for (const cell of body.voronoiCells) {
+        if (cell.ownerFactionId !== faction.id || cell.isOcean) continue;
+        if (cell.population === undefined || cell.population <= 0) continue;
+
+        const isUninhabitable = isTileUninhabitableForOpenAir(cell, body);
+        const popCap =
+          isUninhabitable && (cell.surfacePins?.length ?? 0) > 0
+            ? computeUninhabitableDomePopCap(cell, body, state, estR)
+            : Math.round(Math.max(cell.population * 1.8, 3_500_000 * (cell.buildableLand ?? 0.5)));
+
+        // Natural growth strictly 0%/yr while capped at Initial Outpost stage!
+        if (!isTileCappedAtInitialOutpost(cell, body) && cell.population < popCap) {
+          const hab01 = Math.max(0.05, Math.min(1, cell.habitability ?? 0.5));
+          const growthRateYr = (0.2 + hab01 * 2.4) / 100;
+          const delta = Math.round((cell.population * growthRateYr) / 12);
+          cell.population = Math.min(popCap, cell.population + delta);
+        }
+
+        // Monthly migration pull from openJobs when free housing exists
+        const staffing = computeTileStaffingAndMigration(cell, body, cell.population, popCap);
+        if (staffing.openJobs > 0 && staffing.freeHousing > 0 && staffing.migrationPull > 0) {
+          const migrants = Math.min(
+            staffing.freeHousing,
+            Math.max(100, Math.round(staffing.migrationPull * 18))
+          );
+          cell.population = Math.min(popCap, cell.population + migrants);
+        }
+      }
+    }
+  }
+}
 
 export function getDaysInSimMonth(year: number, monthIdx0: number): number {
   const m = ((monthIdx0 % 12) + 12) % 12;

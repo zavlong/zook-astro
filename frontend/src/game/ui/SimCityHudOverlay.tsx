@@ -320,7 +320,12 @@ export function SimCitySidebar({
           <div className="rounded-xs border border-line bg-fill-1 px-2 py-1">
             <div className="text-[7.5px] uppercase text-ink-3">Population</div>
             <div className="text-ink font-semibold zk-num leading-tight">{overview.populationLabel}</div>
-            <div className="text-[7.5px] text-ink-3 zk-num">Cap {overview.popCapLabel}</div>
+            <div className="text-[7.5px] text-ink-3 zk-num">
+              Cap {overview.popCapLabel}
+              {overview.isDomePopCapped && (
+                <span className="ml-1 text-signal uppercase">Dome</span>
+              )}
+            </div>
           </div>
           <div className="rounded-xs border border-line bg-fill-1 px-2 py-1">
             <div className="text-[7.5px] uppercase text-ink-3">GDP</div>
@@ -330,7 +335,13 @@ export function SimCitySidebar({
           <div className="rounded-xs border border-line bg-fill-1 px-2 py-1">
             <div className="text-[7.5px] uppercase text-ink-3">Urban</div>
             <div className="text-ink font-semibold zk-num leading-tight">{overview.urbanLabel}</div>
-            <div className="text-[7.5px] text-ink-3 zk-num">+{overview.popGrowthRatePct}%/yr</div>
+            <div className="text-[7.5px] zk-num">
+              {overview.isOutpostCapped ? (
+                <span className="text-warn">0%/yr (Outpost)</span>
+              ) : (
+                <span className="text-ink-3">+{overview.popGrowthRatePct}%/yr</span>
+              )}
+            </div>
           </div>
           <div className="rounded-xs border border-line bg-fill-1 px-2 py-1">
             <div className="text-[7.5px] uppercase text-ink-3">Habitability</div>
@@ -370,6 +381,23 @@ export function SimCitySidebar({
           ) : (
             <div className="font-mono text-[8.5px] text-ink-3">
               No active district economy yet
+            </div>
+          )}
+          {overview.jobsRequired !== undefined && overview.jobsRequired > 0 && (
+            <div className="border-t border-line/60 pt-1 flex items-center justify-between gap-1 font-mono text-[7.5px]">
+              <span className="text-ink-3">
+                Jobs{' '}
+                <span className="text-ink zk-num">
+                  {Math.round((overview.jobsFilled ?? 0) / 1000)}K/{Math.round(overview.jobsRequired / 1000)}K
+                </span>
+              </span>
+              {(overview.openJobs ?? 0) > 0 ? (
+                <span className="text-warn zk-num">
+                  {Math.round((overview.openJobs ?? 0) / 1000)}K Open · Pull +{overview.migrationPull ?? 0}
+                </span>
+              ) : (
+                <span className="text-ok">Full</span>
+              )}
             </div>
           )}
         </div>
