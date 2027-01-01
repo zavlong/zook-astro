@@ -43,9 +43,11 @@ export {
   evalPlanetaryRingShadowTransmittance,
   hexToLinearRgb,
   resolveCelestialLighting,
+  resolveOrbitalSecondaryStar,
   type CelestialLightVec,
   type CelestialLightingState,
   type LightingScenario,
+  type OrbitalSecondaryStar,
   type ResolveCelestialLightingInput,
   type RingLightState,
 } from './planetCelestialLighting';

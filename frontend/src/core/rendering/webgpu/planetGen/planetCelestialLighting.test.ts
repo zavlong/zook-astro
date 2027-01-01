@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { RealisticPlanetBody } from '../../../data/starSystemData';
 import type { PlanetVisualPalette } from './planetParamsBuilder';
+import type { RealisticStarNode } from '../../../../types/astrophysics';
 import {
   computePhysicalExposure,
   evalEclipseDimFactor,
   evalPlanetaryRingShadowTransmittance,
   resolveCelestialLighting,
+  resolveOrbitalSecondaryStar,
 } from './planetCelestialLighting';
 
 const BASE_PALETTE = {
@@ -85,6 +87,24 @@ describe('planetCelestialLighting', () => {
     const night = computePhysicalExposure(-0.5, 0.85, 0.8, 0.25);
     expect(noon).toBeLessThan(dusk);
     expect(dusk).toBeLessThan(night);
-    expect(night).toBeLessThanOrEqual(1.48);
+    expect(night).toBeLessThanOrEqual(1.28);
+  });
+
+  it('resolves orbital secondary star for binary scenario, multi-star list, and single star', () => {
+    const none = resolveOrbitalSecondaryStar([], [1, 0, 0], 'auto');
+    expect(none.active).toBe(false);
+    expect(none.colorRgb).toEqual([0, 0, 0]);
+
+    const bin = resolveOrbitalSecondaryStar(null, [1, 0.2, 0], 'binary');
+    expect(bin.active).toBe(true);
+    expect(bin.colorRgb[2]).toBeGreaterThan(bin.colorRgb[0]);
+
+    const stars = [
+      { lumNum: 1.0, colorHex: '#fff4e6' },
+      { lumNum: 0.6, colorHex: '#88bbff' },
+    ] as unknown as RealisticStarNode[];
+    const multi = resolveOrbitalSecondaryStar(stars, [0.8, 0.2, 0.5], 'auto');
+    expect(multi.active).toBe(true);
+    expect(multi.colorRgb[2]).toBeGreaterThan(0.2);
   });
 });

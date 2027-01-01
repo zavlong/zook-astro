@@ -174,6 +174,8 @@ export interface TSLAtlasPlanetHandle {
     opacity: ValueRef<number>;
     simplified: ValueRef<number>;
     lightDir: ValueRef<THREE.Vector3>;
+    lightDir2: ValueRef<THREE.Vector3>;
+    starColor2: ValueRef<THREE.Vector3>;
     starColor: ValueRef<THREE.Color>;
     colonyIntensity: ValueRef<number>;
     cityColor: ValueRef<THREE.Color>;
@@ -246,6 +248,8 @@ function buildAtlasColorNode(
     const uOpacity = matRef('userData.opacity', 'float');
     const uSimplified = matRef('userData.simplified', 'float');
     const uLightDir = matRef('userData.lightDir', 'vec3');
+    const uLightDir2 = matRef('userData.lightDir2', 'vec3');
+    const uStarColor2 = matRef('userData.starColor2', 'vec3');
     const uStarColor = matRef('userData.starColor', 'color');
     const uBaseColor = matRef('userData.baseColor', 'color');
     const uOceanDeep = matRef('userData.oceanDeep', 'color');
@@ -595,7 +599,17 @@ function buildAtlasColorNode(
             cfg4: vec4(uColonyIntensity, smoothstep(0.12, -0.22, geomNdl), uPlanetSeedF, ruralEnc),
           })
         );
-        outRgb.assign(surfCol.mul(float(0.03).add(ndl.mul(1.26))).mul(starTint).add(vec3(spec)).add(em));
+        const geomNdl2 = dot(geomN, normalize(cameraViewMatrix.mul(vec4(uLightDir2, 0.0)).xyz));
+        const L2 = normalize(cameraViewMatrix.mul(vec4(uLightDir2, 0.0)).xyz);
+        const ndl2 = max(float(0.0), dot(N, L2));
+        const H2 = normalize(L2.add(V));
+        const spec2 = oceanMask.mul(float(1.0).sub(cloudAlpha)).mul(float(1.0).sub(seaIceMask))
+          .mul(float(1.0).sub(uIsMolten)).mul(pow(max(float(0.0), dot(N, H2)), 36.0)).mul(0.55).mul(ndl2);
+        const rim2 = pow(float(1.0).sub(max(float(0.0), dot(geomN, V))), 3.4)
+          .mul(uAtmoOpacity).mul(0.42).mul(smoothstep(-0.22, 0.45, geomNdl2));
+        const compLit = surfCol.mul(ndl2.mul(1.12)).mul(uStarColor2)
+          .add(uStarColor2.mul(spec2)).add(vec3(uAtmo).mul(uStarColor2).mul(rim2));
+        outRgb.assign(surfCol.mul(float(0.03).add(ndl.mul(1.26))).mul(starTint).add(vec3(spec)).add(em).add(compLit));
       }).ElseIf(uDisplayLayer.equal(uint(1)), () => {
         outRgb.assign(biomeCol.mul(float(0.62).add(max(float(0.0), geomNdl).mul(0.42))));
       }).Else(() => {
@@ -603,7 +617,10 @@ function buildAtlasColorNode(
         outRgb.assign(diagCol.mul(float(0.62).add(max(float(0.0), geomNdl).mul(0.42))));
       });
     }).Else(() => {
-      outRgb.assign(vec3(uBaseColor).mul(float(0.03).add(ndl.mul(1.26))).mul(starTint));
+      const L2s = normalize(cameraViewMatrix.mul(vec4(uLightDir2, 0.0)).xyz);
+      const ndl2s = max(float(0.0), dot(geomN, L2s));
+      outRgb.assign(vec3(uBaseColor).mul(float(0.03).add(ndl.mul(1.26))).mul(starTint)
+        .add(vec3(uBaseColor).mul(ndl2s.mul(1.12)).mul(uStarColor2)));
     });
 
     const finalRgb = wgslApplyOverlays({ rgb: outRgb, baseUv, p, flagsF: float(uOverlayFlags) });
@@ -635,6 +652,8 @@ export function createTSLAtlasPlanetMaterial(
   ud.simplified =
     typeof options.simplified === 'boolean' ? (options.simplified ? 1.0 : 0.0) : (options.simplified ?? 0.0);
   ud.lightDir = options.lightDir?.clone() ?? new THREE.Vector3(1, 0.2, 0).normalize();
+  ud.lightDir2 = new THREE.Vector3(0, 1, 0);
+  ud.starColor2 = new THREE.Vector3(0, 0, 0);
   ud.starColor = new THREE.Color(options.starColorHex || pal?.starColorHex || '#fff4e6');
   ud.baseColor = new THREE.Color(options.baseColorHex || pal?.landLowHex || '#64748b');
   ud.oceanDeep = new THREE.Color(pal?.oceanDeepHex || '#072452');
@@ -734,6 +753,8 @@ export function createTSLAtlasPlanetMaterial(
       opacity: makePropRef<number>(ud, 'opacity'),
       simplified: makePropRef<number>(ud, 'simplified'),
       lightDir: makePropRef<THREE.Vector3>(ud, 'lightDir'),
+      lightDir2: makePropRef<THREE.Vector3>(ud, 'lightDir2'),
+      starColor2: makePropRef<THREE.Vector3>(ud, 'starColor2'),
       starColor: makePropRef<THREE.Color>(ud, 'starColor'),
       colonyIntensity: makePropRef<number>(ud, 'colonyIntensity'),
       cityColor: makePropRef<THREE.Color>(ud, 'cityColor'),

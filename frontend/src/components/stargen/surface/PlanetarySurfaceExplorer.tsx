@@ -577,6 +577,7 @@ export const PlanetarySurfaceExplorer: React.FC<PlanetarySurfaceExplorerProps> =
           <SurfaceCloseupView
             planet={planet}
             moon={moon}
+            stars={stars}
             surfaceModel={surfaceModel}
             planetParams={planetParams}
             visualPalette={visualPalette}

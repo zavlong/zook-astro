@@ -261,7 +261,7 @@ export function resolveCelestialLighting(
       isHostPlanet: true,
       bandFactor: 0.88,
     };
-    const rAxis = normalize3(0.42, 0.76, 0.49);
+    const rAxis = normalize3(0.22, 0.46, 0.86);
     ring = {
       axisLocal: rAxis,
       innerRp: 1.38,
@@ -361,6 +361,61 @@ export function resolveCelestialLighting(
   };
 }
 
+export interface OrbitalSecondaryStar {
+  active: boolean;
+  dir: [number, number, number];
+  colorRgb: [number, number, number];
+}
+
+/**
+ * Shared pure helper resolving the dominant companion star for orbital globes & 3D orrery nodes.
+ * Returns linear RGB multiplied by relative flux intensity (`[0, 0, 0]` when inactive).
+ */
+export function resolveOrbitalSecondaryStar(
+  stars: ReadonlyArray<RealisticStarNode> | null | undefined,
+  primaryLightDir: readonly [number, number, number],
+  scenario: LightingScenario = 'auto'
+): OrbitalSecondaryStar {
+  const pLen = Math.hypot(primaryLightDir[0], primaryLightDir[1], primaryLightDir[2]);
+  const px = pLen > 1e-6 ? primaryLightDir[0] / pLen : 1;
+  const py = pLen > 1e-6 ? primaryLightDir[1] / pLen : 0.2;
+  const pz = pLen > 1e-6 ? primaryLightDir[2] / pLen : 0;
+
+  // Build deterministic companion direction offset around the primary light vector
+  const ref: [number, number, number] = Math.abs(py) > 0.9 ? [1, 0, 0] : [0, 1, 0];
+  const side = normalize3(...cross3([px, py, pz], ref));
+  const up = normalize3(...cross3(side, [px, py, pz]));
+
+  if (scenario === 'binary') {
+    const dir = normalize3(
+      px * 0.28 + side[0] * 0.88 + up[0] * 0.36,
+      py * 0.28 + side[1] * 0.88 + up[1] * 0.36,
+      pz * 0.28 + side[2] * 0.88 + up[2] * 0.36
+    );
+    return { active: true, dir, colorRgb: [0.42, 0.66, 1.15] };
+  }
+
+  if (stars && stars.length > 1) {
+    const primaryLum = Math.max(1e-4, stars[0].lumNum || 1);
+    const comp = stars[1];
+    const lumRatio = clamp((comp.lumNum || 0.25) / primaryLum, 0.05, 1.25);
+    const intensity = clamp(Math.sqrt(lumRatio) * 0.78, 0.08, 0.95);
+    const lin = hexToLinearRgb(comp.colorHex, [0.95, 0.82, 0.68]);
+    const dir = normalize3(
+      px * 0.35 + side[0] * 0.86 + up[0] * 0.35,
+      py * 0.35 + side[1] * 0.86 + up[1] * 0.35,
+      pz * 0.35 + side[2] * 0.86 + up[2] * 0.35
+    );
+    return {
+      active: true,
+      dir,
+      colorRgb: [lin[0] * intensity, lin[1] * intensity, lin[2] * intensity],
+    };
+  }
+
+  return { active: false, dir: [0, 1, 0], colorRgb: [0, 0, 0] };
+}
+
 /**
  * Smooth physical day-to-night HDR exposure adaptation (lifts deep night/aurora/moonlit
  * scenes gently without clipping bright daylight or blowing out sunrise highlights).
@@ -373,7 +428,7 @@ export function computePhysicalExposure(
 ): number {
   const dayT = smoothstep(-0.14, 0.26, sunElev);
   const brightAtmo = clamp(atmoOpacity, 0, 1);
-  const nightLift = 1.0 + (1.0 - dayT) * (0.28 + Math.min(0.24, auroraStrength * 0.20 + secondaryFill * 0.28));
+  const nightLift = 1.0 + (1.0 - dayT) * (0.14 + Math.min(0.14, auroraStrength * 0.10 + secondaryFill * 0.16));
   const noonTrim = 1.0 - dayT * brightAtmo * 0.06;
-  return clamp(1.04 * nightLift * noonTrim, 0.92, 1.48);
+  return clamp(1.04 * nightLift * noonTrim, 0.92, 1.28);
 }

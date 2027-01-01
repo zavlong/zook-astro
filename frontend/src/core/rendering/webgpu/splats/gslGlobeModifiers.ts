@@ -143,6 +143,8 @@ export function createGslGlobeSurfaceModifier(
       layers1: { type: 'vec4', value: new THREE.Vector4(4, 5, 0, 0) },
       hasAtlas: { type: 'float', value: 0 },
       lightDir: { type: 'vec3', value: new THREE.Vector3(24, 10, 14) },
+      lightDir2: { type: 'vec3', value: new THREE.Vector3(0, 1, 0) },
+      starColor2: { type: 'vec3', value: new THREE.Vector3(0, 0, 0) },
       starColor: { type: 'vec3', value: new THREE.Color('#fff4e6') },
       oceanDeep: { type: 'vec3', value: new THREE.Color('#072452') },
       oceanShallow: { type: 'vec3', value: new THREE.Color('#1d7db8') },
@@ -303,7 +305,8 @@ export function createGslGlobeSurfaceModifier(
           .add(vec3(1.0, 0.42, 0.08).mul(lavaCrack).mul(0.90))
           .mul(isMolten).mul(float(1.0).sub(isNoSurface)).mul(magmaPulse);
 
-        const nightMask = smoothstep(float(0.06), float(-0.18), rawNdl);
+        const nightMask = smoothstep(float(0.06), float(-0.18), rawNdl)
+          .mul(float(1.0).sub(smoothstep(float(-0.04), float(0.22), dot(worldN, normalize(u.lightDir2))).mul(step(0.02, length(u.starColor2))).mul(0.82)));
         const cityCluster = smoothstep(0.68, 0.88, noise3(localDir.mul(18.0).add(vec3(seedShift, 1.3, -2.1))));
         const citySparks = smoothstep(0.62, 0.90, noise3(localDir.mul(58.0).add(vec3(-1.7, seedShift, 3.3))));
         const cityEligible = float(1.0).sub(isOcean).mul(float(1.0).sub(landSnow))
@@ -312,10 +315,20 @@ export function createGslGlobeSurfaceModifier(
         const cityGlow = u.cityColor.mul(cityCluster.mul(0.45).add(cityCluster.mul(citySparks).mul(1.35)))
           .mul(cityEligible).mul(nightMask).mul(colonyIntensity).mul(1.45);
 
+        const L2 = normalize(u.lightDir2);
+        const rawNdl2 = dot(worldN, L2);
+        const ndl2 = max(float(0.0), rawNdl2);
+        const H2 = normalize(L2.add(V));
+        const spec2 = isOcean.mul(float(1.0).sub(seaIce)).mul(float(1.0).sub(isMolten))
+          .mul(pow(max(float(0.0), dot(worldN, H2)), 36.0)).mul(0.55).mul(ndl2);
+        const rim2 = fresnel.mul(atmoOpacity).mul(0.42).mul(smoothstep(float(-0.22), float(0.45), rawNdl2));
+        const compLit = jittered.mul(ndl2.mul(1.12)).mul(u.starColor2)
+          .add(u.starColor2.mul(spec2)).add(u.atmo.mul(u.starColor2).mul(rim2));
+
         const directLit = float(0.012).add(ndl.mul(1.24).mul(cloudShadowMul));
         const shadowBounce = u.atmo.mul(float(1.0).sub(cloudShadowMul)).mul(ndl).mul(0.09);
         const lit = jittered.mul(directLit).mul(starTint).mul(termTint)
-          .add(shadowBounce).add(vec3(oceanSpec)).add(atmoRim).add(magmaGlow).add(cityGlow);
+          .add(shadowBounce).add(vec3(oceanSpec)).add(atmoRim).add(magmaGlow).add(cityGlow).add(compLit);
 
         splat.color.rgb.assign(lit);
       });
@@ -341,6 +354,8 @@ export function createGslGlobeCloudModifier(
       layers0: { type: 'vec4', value: new THREE.Vector4(0, 1, 2, 3) },
       layers1: { type: 'vec4', value: new THREE.Vector4(4, 5, 0, 0) },
       lightDir: { type: 'vec3', value: new THREE.Vector3(24, 10, 14) },
+      lightDir2: { type: 'vec3', value: new THREE.Vector3(0, 1, 0) },
+      starColor2: { type: 'vec3', value: new THREE.Vector3(0, 0, 0) },
       starColor: { type: 'vec3', value: new THREE.Color('#fff4e6') },
       cloudColor: { type: 'vec3', value: new THREE.Color('#f1f5f9') },
       atmoColor: { type: 'vec3', value: new THREE.Color('#60a5fa') },
@@ -448,7 +463,11 @@ export function createGslGlobeCloudModifier(
             .mul(silverLining.mul(dayLit.mul(0.50).add(termRimBoost)).add(termBand.mul(transmittance).mul(0.36)))
             .mul(float(0.34).add(transmittance.mul(0.66)));
 
-          const finalRgb = mix(nightCol, mix(dayCol, sunsetCol, termBand.mul(0.68)), dayLit).add(forwardGlow);
+          const L2c = normalize(u.lightDir2);
+          const ndl2c = max(float(0.0), dot(worldN, L2c));
+          const mie2 = pow(max(float(0.0), dot(rayFromCam, L2c)), 10.0).mul(1.10);
+          const compCloud = u.cloudColor.mul(u.starColor2).mul(ndl2c.mul(0.88).add(mie2.mul(transmittance.mul(0.55).add(0.15))));
+          const finalRgb = mix(nightCol, mix(dayCol, sunsetCol, termBand.mul(0.68)), dayLit).add(forwardGlow).add(compCloud);
 
           // Ultra-soft Gaussian kernel (`0.02..0.09`) + silky low per-splat opacity (`0.08..0.17`)
           splat.shapeAmount.assign(mix(float(0.09), float(0.02), shellT));

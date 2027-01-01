@@ -24,6 +24,7 @@ import terrainCityFieldWgsl from './terrainCityField.wgsl?raw';
 import terrainPatchComputeWgsl from './terrainPatchCompute.wgsl?raw';
 import terrainPatchWgsl from './terrainPatch.wgsl?raw';
 import terrainSkyAuroraWgsl from './terrainSkyAurora.wgsl?raw';
+import terrainSkyCelestialsWgsl from './terrainSkyCelestials.wgsl?raw';
 import terrainSkyDomeWgsl from './terrainSkyDome.wgsl?raw';
 import terrainWaterWgsl from './terrainWater.wgsl?raw';
 import terrainStormMapsWgsl from '../splats/terrainStormMaps.wgsl?raw';
@@ -276,7 +277,7 @@ function getOrCreateSharedTerrainCoreResources(
       compileShaderOrThrow(
         ctx.device,
         'terrainSkyDomeModule',
-        `${samplePlanetWgsl}\n${terrainSkyAuroraWgsl}\n${terrainSkyDomeWgsl}`
+        `${samplePlanetWgsl}\n${terrainSkyAuroraWgsl}\n${buildEnvLightWgsl(1)}\n${terrainSkyCelestialsWgsl}\n${terrainSkyDomeWgsl}`
       ),
       compileShaderOrThrow(
         ctx.device,
@@ -299,6 +300,16 @@ function getOrCreateSharedTerrainCoreResources(
 
     const stormMaps = getOrCreateStormMaps(ctx.device);
     const pbrMaps = getOrCreatePlanetaryPbr(ctx.device);
+    const skyGroup0BGL = ctx.device.createBindGroupLayout({
+      label: 'terrainSkyDomeGroup0BGL',
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+      ],
+    });
+    const skyPipelineLayout = ctx.device.createPipelineLayout({
+      label: 'terrainSkyDomePipelineLayout',
+      bindGroupLayouts: [skyGroup0BGL, envLightRes.envLightBGL],
+    });
     const terrainGroup0BGL = ctx.device.createBindGroupLayout({
       label: 'terrainPatchGroup0BGL',
       entries: [
@@ -340,7 +351,7 @@ function getOrCreateSharedTerrainCoreResources(
     ] = await Promise.all([
       ctx.device.createRenderPipelineAsync({
         label: 'terrainSkyDomePipeline',
-        layout: 'auto',
+        layout: skyPipelineLayout,
         vertex: { module: skyMod, entryPoint: 'vs_main' },
         fragment: { module: skyMod, entryPoint: 'fs_main', targets: [{ format: HDR_COLOR_FORMAT }] },
         primitive: { topology: 'triangle-list', cullMode: 'none' },
@@ -2256,6 +2267,7 @@ export const TerrainViewportCanvas = React.forwardRef<
         // Draw Sky Dome (Reverse-Z infinite far plane z = 0.0, depth-compare greater-equal)
         pass.setPipeline(g.res.skyPipeline);
         pass.setBindGroup(0, g.skyBG);
+        pass.setBindGroup(1, g.envLightState.envLightBG);
         pass.draw(3);
 
         // Per-ring conservative relief-scaled frustum culling

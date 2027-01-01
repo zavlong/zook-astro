@@ -48,6 +48,10 @@ import {
   type RoadSegment,
 } from '../../../../core/rendering/webgpu';
 import { useGraphicsSettings, type VolumetricSplatsMode } from '../../../../core/rendering/graphicsSettings';
+import {
+  resolveOrbitalSecondaryStar,
+  type LightingScenario,
+} from '../../../../core/rendering/webgpu/planetGen';
 import { useRendererPlanetAtlas } from '../../rendering/orrerySurfaceSource';
 import {
   SurfaceGlobeCityOverlay,
@@ -97,6 +101,8 @@ export interface SurfaceGlobe3DProps {
   auroraIntensity?: number;
   /** Optional gas-giant atmospheric chemistry archetype (`0`=Jupiter, `1`=Saturn, `2`=Ice Giant, `3`=Hot Jupiter). */
   gasGiantStyle?: number;
+  /** Optional lighting showcase scenario (`'auto' | 'binary' | 'ringed-moon'`). */
+  lightingScenario?: LightingScenario;
   onHoverCoords?: (coords: { lat: number; lon: number } | null) => void;
   onSelectCoords: (coords: { lat: number; lon: number }) => void;
   onDoubleClickCoords: (coords: { lat: number; lon: number }) => void;
@@ -217,7 +223,7 @@ interface GlobeSceneProps extends Omit<SurfaceGlobe3DProps, 'className'> {
 const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   planet, moon, zone, stars, planetParams, visualPalette,
   displayLayer, cloudCoverage, overlayFlags,
-  selectedCoords, lightingPreset, autoSpin, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, roadSegments, interCityRoadCount = 0, planetRadiusM = 637_100, customOverlayTexture = null, voronoiSites = null, showVoronoiBorders = true, useEarthRegions = false, disableGlobalRural = false, rtsControlMode = false, forceVolumetricSplats, auroraIntensity, gasGiantStyle, active,
+  selectedCoords, lightingPreset, autoSpin, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, roadSegments, interCityRoadCount = 0, planetRadiusM = 637_100, customOverlayTexture = null, voronoiSites = null, showVoronoiBorders = true, useEarthRegions = false, disableGlobalRural = false, rtsControlMode = false, forceVolumetricSplats, auroraIntensity, gasGiantStyle, lightingScenario = 'auto', active,
   markerSpecs, markerDomRefs,
   onHoverCoords, onSelectCoords, onDoubleClickCoords, onUserInteract,
 }) => {
@@ -243,6 +249,8 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   const isWebGpu = (gl as { backend?: { isWebGPUBackend?: boolean } })?.backend?.isWebGPUBackend === true;
   const gslControllerRef = useRef<GslGlobeController | null>(null);
   const gslLightDirRef = useRef(LIGHTING_SUN_POSITIONS.dayside.clone());
+  const gslLightDir2Ref = useRef(new THREE.Vector3(0, 1, 0));
+  const gslStarCol2Ref = useRef(new THREE.Vector3(0, 0, 0));
   const gslCityColorRef = useRef(new THREE.Color('#ffcf75'));
   const lastAtlasLayersRef = useRef<readonly [number, number, number, number, number, number] | null>(null);
   const [gslSurfaceReady, setGslSurfaceReady] = useState(false);
@@ -638,7 +646,16 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       if (voronoiHandle) voronoiHandle.ruralUniforms.lightDir.value.copy(sunPos);
       gslControllerRef.current?.setLightDir(sunPos);
     }
-  }, [atlasHandle, fallbackHandle, cloudAtlasHandle, cloudFallbackHandle, voronoiHandle, sunPos, isTidallyLocked, lockedBaseRotY, planetParams.planetSeed]);
+    const primaryL = isTidallyLocked ? gslLightDirRef.current : sunPos;
+    const sec = resolveOrbitalSecondaryStar(stars, [primaryL.x, primaryL.y, primaryL.z], lightingScenario);
+    gslLightDir2Ref.current.set(sec.dir[0], sec.dir[1], sec.dir[2]);
+    gslStarCol2Ref.current.set(sec.colorRgb[0], sec.colorRgb[1], sec.colorRgb[2]);
+    if (atlasHandle) {
+      atlasHandle.uniforms.lightDir2.value.copy(gslLightDir2Ref.current);
+      atlasHandle.uniforms.starColor2.value.copy(gslStarCol2Ref.current);
+    }
+    gslControllerRef.current?.setSecondaryLighting(gslLightDir2Ref.current, gslStarCol2Ref.current);
+  }, [atlasHandle, fallbackHandle, cloudAtlasHandle, cloudFallbackHandle, voronoiHandle, sunPos, isTidallyLocked, lockedBaseRotY, planetParams.planetSeed, stars, lightingScenario]);
 
   // Persistent Rayleigh atmosphere shell — updated in-place.
   const atmoHandle = useMemo(

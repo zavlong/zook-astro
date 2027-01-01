@@ -11,7 +11,6 @@
 
 import * as THREE from 'three';
 import { GaussianSplatRenderer, ProceduralSplats, SplatMesh, type SplatModifier } from 'gaussian-splat-lite';
-import type { WebGPURenderer } from 'three/webgpu';
 import type { VolumetricSplatsMode } from '../../graphicsSettings';
 import type { PlanetParams } from '../planetGen/planetParams';
 import type { PlanetVisualPalette } from '../planetGen/planetParamsBuilder';
@@ -25,54 +24,15 @@ import {
   type GslGasGiantModifier, type GslGlobeAuroraModifier,
 } from './gslGlobeGasAuroraModifiers';
 import { GSL_AURORA_DIPOLE_TILT_RAD, type GslGlobeWorkerKind } from './gslGlobeWorker';
-import type { MagnetosphericAuroraParams } from './auroraPhysics';
+import {
+  createGlobeWorker,
+  disposeLayer,
+  type GslGlobeControllerOptions,
+  type GslGlobeSyncConfig,
+  type ManagedSplatLayer,
+} from './gslGlobeControllerTypes';
 
-export interface GslGlobeControllerOptions {
-  renderer: THREE.WebGLRenderer | WebGPURenderer;
-  scene: THREE.Scene;
-  spinGroup: THREE.Group;
-  isWebGpu: boolean;
-  atlasTexture: THREE.DataArrayTexture | null;
-  radius?: number;
-  onSurfaceReadyChange?: (ready: boolean) => void;
-  onGasGiantReadyChange?: (ready: boolean) => void;
-}
-
-export interface GslGlobeSyncConfig {
-  splatMode: VolumetricSplatsMode;
-  globeSurfaceSplats: number;
-  globeCloudSplats: number;
-  splatSizeScale: number;
-  cloudCoverage: number;
-  displayLayer: number;
-  dofEnabled: boolean;
-  params: PlanetParams;
-  palette: PlanetVisualPalette;
-  lightDir: THREE.Vector3;
-  colonyIntensity?: number;
-  cityColor?: THREE.Color;
-  auroraIntensity?: number;
-  auroraConfig?: MagnetosphericAuroraParams;
-  gasGiantStyle?: number;
-}
-
-interface ManagedSplatLayer {
-  mesh: SplatMesh | null;
-  count: number;
-}
-
-function createGlobeWorker(): Worker {
-  return new Worker(new URL('./gslGlobeWorker.ts', import.meta.url), { type: 'module' });
-}
-
-function disposeLayer(layer: ManagedSplatLayer): void {
-  if (layer.mesh) {
-    layer.mesh.removeFromParent();
-    layer.mesh.dispose();
-    layer.mesh = null;
-  }
-  layer.count = 0;
-}
+export type { GslGlobeControllerOptions, GslGlobeSyncConfig };
 
 export class GslGlobeController {
   private readonly splatRenderer: GaussianSplatRenderer;
@@ -110,6 +70,8 @@ export class GslGlobeController {
   private readonly layers0 = new THREE.Vector4(0, 1, 2, 3);
   private readonly layers1 = new THREE.Vector4(4, 5, 0, 0);
   private readonly lightDir = new THREE.Vector3(24, 10, 14);
+  private readonly lightDir2 = new THREE.Vector3(0, 1, 0);
+  private readonly starColor2 = new THREE.Vector3(0, 0, 0);
   private readonly starColor = new THREE.Color('#fff4e6');
   private readonly oceanDeep = new THREE.Color('#072452');
   private readonly oceanShallow = new THREE.Color('#1d7db8');
@@ -257,6 +219,8 @@ export class GslGlobeController {
     this.gasStyle.x = cfg.splatSizeScale;
     this.auroraStyle.x = cfg.splatSizeScale;
     this.lightDir.copy(cfg.lightDir);
+    if (cfg.lightDir2) this.lightDir2.copy(cfg.lightDir2);
+    if (cfg.starColor2) this.starColor2.copy(cfg.starColor2);
     if (cfg.colonyIntensity !== undefined) this.flagsA.w = cfg.colonyIntensity;
     if (cfg.cityColor) this.cityColor.copy(cfg.cityColor);
     this.applyBody(cfg.params, cfg.palette);
@@ -327,6 +291,16 @@ export class GslGlobeController {
     this.cloudLayer.mesh?.setParameter('lightDir', this.lightDir);
     this.gasGiantLayer.mesh?.setParameter('lightDir', this.lightDir);
     this.auroraLayer.mesh?.setParameter('lightDir', this.lightDir);
+  }
+
+  setSecondaryLighting(dir2: THREE.Vector3, color2: THREE.Vector3): void {
+    if (this.disposed) return;
+    this.lightDir2.copy(dir2);
+    this.starColor2.copy(color2);
+    this.surfaceLayer.mesh?.setParameter('lightDir2', this.lightDir2);
+    this.surfaceLayer.mesh?.setParameter('starColor2', this.starColor2);
+    this.cloudLayer.mesh?.setParameter('lightDir2', this.lightDir2);
+    this.cloudLayer.mesh?.setParameter('starColor2', this.starColor2);
   }
 
   resetCloudDrift(): void {
@@ -461,6 +435,7 @@ export class GslGlobeController {
     m.setParameter('layers0', this.layers0); m.setParameter('layers1', this.layers1);
     m.setParameter('hasAtlas', this.hasAtlas && this.atlasTexture ? 1.0 : 0.0);
     m.setParameter('lightDir', this.lightDir); m.setParameter('starColor', this.starColor);
+    m.setParameter('lightDir2', this.lightDir2); m.setParameter('starColor2', this.starColor2);
     m.setParameter('oceanDeep', this.oceanDeep); m.setParameter('oceanShallow', this.oceanShallow);
     m.setParameter('landLow', this.landLow); m.setParameter('landHigh', this.landHigh);
     m.setParameter('flora', this.flora); m.setParameter('ice', this.ice);
@@ -474,6 +449,7 @@ export class GslGlobeController {
     if (!m) return;
     m.setParameter('layers0', this.layers0); m.setParameter('layers1', this.layers1);
     m.setParameter('lightDir', this.lightDir); m.setParameter('starColor', this.starColor);
+    m.setParameter('lightDir2', this.lightDir2); m.setParameter('starColor2', this.starColor2);
     m.setParameter('cloudColor', this.cloudColor); m.setParameter('atmoColor', this.atmo);
     m.setParameter('cloudParams', this.cloudParams); m.setParameter('motionParams', this.motionParams);
   }

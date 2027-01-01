@@ -32,6 +32,7 @@ import {
   useCustomSurfaceMapsVersion,
 } from '../../../core/rendering/webgpu';
 import { useRendererPlanetAtlas } from './orrerySurfaceSource';
+import { resolveOrbitalSecondaryStar } from '../../../core/rendering/webgpu/planetGen';
 import type { RealisticPlanetaryZone } from '../../../core/data/starSystemData';
 import type { RealisticStarNode } from '../../../types/astrophysics';
 import { type System3DPlanetSpec, sampleOrbitPoint3D } from '../generation/system3DLayoutGen';
@@ -487,6 +488,15 @@ export const PlanetNode3D: React.FC<{
         }
         if (atmoHandle) {
           atmoHandle.uniforms.lightDir.value.copy(lDir);
+        }
+        if (atlasHandle) {
+          if (stars.length > 1) {
+            const sec = resolveOrbitalSecondaryStar(stars, [lDir.x, lDir.y, lDir.z], 'auto');
+            atlasHandle.uniforms.lightDir2.value.set(sec.dir[0], sec.dir[1], sec.dir[2]);
+            atlasHandle.uniforms.starColor2.value.set(sec.colorRgb[0], sec.colorRgb[1], sec.colorRgb[2]);
+          } else {
+            atlasHandle.uniforms.starColor2.value.set(0, 0, 0);
+          }
         }
         if (spec.isTidallyLocked && spinRef.current) {
           // `samplePlanet.wgsl` places the substellar dayside at local +Z; under Three.js rotation.y = θ, +Z -> (sin θ, 0, cos θ).

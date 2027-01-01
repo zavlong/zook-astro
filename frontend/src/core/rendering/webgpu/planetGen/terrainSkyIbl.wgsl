@@ -115,11 +115,11 @@ fn cs_bake_sky_ibl(@builtin(global_invocation_id) gid: vec3<u32>) {
   sky = sky + evalOneStarSky(ray, iblU.star2Dir.xyz, iblU.star2Col.rgb, iblU.star2Col.w, atmo, atmoDens);
   sky = sky + evalOneStarSky(ray, iblU.star3Dir.xyz, iblU.star3Col.rgb, iblU.star3Col.w, atmo, atmoDens);
 
-  // Aurora hemisphere glow
+  // Aurora hemisphere glow (subtle so explicit directional aurora bounce isn't double-counted)
   if (iblU.auroraLight.w > 0.01 && elev > 0.0) {
     let aDir = normalize(iblU.auroraDir.xyz + vec3<f32>(0.0, 1e-5, 0.0));
     let aAlign = 0.28 + 0.72 * pow(max(0.0, dot(ray, aDir)), 2.2);
-    sky = sky + iblU.auroraLight.rgb * (aAlign * 1.15 * smoothstep(0.0, 0.22, elev));
+    sky = sky + iblU.auroraLight.rgb * (aAlign * 0.35 * smoothstep(0.0, 0.22, elev));
   }
 
   // Moon or host-planet disc glow
@@ -142,7 +142,7 @@ fn cs_bake_sky_ibl(@builtin(global_invocation_id) gid: vec3<u32>) {
   // Sunlit lower-hemisphere ground bounce for realistic downward L2 SH irradiance
   if (elev < 0.0) {
     let bT = smoothstep(0.0, -0.35, elev);
-    let gBounce = iblU.groundTint.rgb * (0.08 + 0.62 * dayF * sunTrans) + iblU.auroraLight.rgb * 0.18;
+    let gBounce = iblU.groundTint.rgb * (0.025 + 0.62 * dayF * sunTrans) + iblU.auroraLight.rgb * 0.08;
     sky = mix(sky, gBounce, bT * 0.92);
   }
 

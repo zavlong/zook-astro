@@ -243,6 +243,7 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
   }
 
   let starSoft = mix(vec3<f32>(1.0), s.starColor.rgb, 0.40);
+  let sunTrans = envSunTransmittance();
   let cosAng = dot(ray, L);
   let mu = max(0.0, cosAng);
 
@@ -266,7 +267,7 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
     // Forward Mie aureole — true linear HDR solar halo that blooms organically
     let mieTight = pow(mu, mix(11.0, 3.4, atmoDensity));
     let mieWide = pow(mu, 2.2) * 0.18;
-    let mie = (mieTight * (0.38 + twilight * 0.85 + atmoDensity * 0.42) + mieWide) * atmo * (0.35 + 0.65 * dayFactor);
+    let mie = (mieTight * (0.38 + twilight * 0.85 + atmoDensity * 0.42) + mieWide) * atmo * (0.35 + 0.65 * dayFactor) * sunTrans;
     let mieTint = mix(starSoft, vec3<f32>(1.45, 0.78, 0.36) * starSoft, twilight * 0.72);
     sky = sky + mieTint * mie;
   }
@@ -278,7 +279,11 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
   let disc = smoothstep(discEdge - 0.0022, discEdge + 0.0005, cosAng) * starVeil;
   let corona = pow(mu, mix(135.0, 24.0, atmoDensity)) * (0.55 + 0.65 * (1.0 - atmo * 0.30));
   let horizonVis = smoothstep(-0.06, 0.02, elev);
-  sky = sky + (starSoft * 4.2 * disc + starSoft * corona * 1.45) * horizonVis;
+  sky = sky + (starSoft * 4.2 * disc + starSoft * corona * 1.45) * horizonVis * sunTrans;
+
+  // Companion stars (binary / trinary systems)
+  sky = sky + evalCompanionStarSky(ray, envU.star2Dir, envU.star2Col, atmo, atmoDensity, pressureBar, horizonVis);
+  sky = sky + evalCompanionStarSky(ray, envU.star3Dir, envU.star3Col, atmo, atmoDensity, pressureBar, horizonVis);
 
   // Curved-thermosphere polychromatic volumetric aurora (additive over stars, behind volumetric clouds)
   let auroraInt = s.cloudShellParams.w;
@@ -319,7 +324,7 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
       vec3<f32>(0.18, 0.22, 0.32),
       mix(vec3<f32>(1.85, 0.82, 0.38) * starSoft, starSoft * 1.65, dayFactor),
       max(dayFactor, twilight * 0.90)
-    );
+    ) * sunTrans;
     let sunsetUnderCol = mix(vec3<f32>(1.45, 0.34, 0.26), vec3<f32>(2.15, 0.94, 0.36), smoothstep(0.0, 0.85, mu)) * starSoft;
     let shadowBaseCol = mix(
       vec3<f32>(0.045, 0.062, 0.110),
@@ -383,7 +388,9 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
             // Vivid HDR silver-lining rim around sunward cloud breaks (1.5..4.2 linear radiance)
             let edgeTrans = exp(-tau * 0.62) * (0.45 + 0.55 * (1.0 - dens * 0.55));
             let rimTint = mix(starSoft * 1.35, vec3<f32>(1.95, 0.92, 0.40) * starSoft, twilight * 0.78);
-            stepCol = stepCol + rimTint * silverRimPhase * edgeTrans * (dayFactor * 0.65 + twilight * 1.05);
+            stepCol = stepCol + rimTint * silverRimPhase * edgeTrans * (dayFactor * 0.65 + twilight * 1.05) * sunTrans;
+            stepCol = stepCol + evalCompanionCloudBoost(ray, envU.star2Dir, envU.star2Col, edgeTrans);
+            stepCol = stepCol + evalCompanionCloudBoost(ray, envU.star3Dir, envU.star3Col, edgeTrans);
 
             let stepAlpha = 1.0 - exp(-dens * baseDt * 0.64 * (0.58 + localCov * 0.62) * covFade);
             accLight = accLight + stepCol * trans * stepAlpha;
@@ -414,7 +421,9 @@ fn fs_main(in: SkyVSOut) -> @location(0) vec4<f32> {
         let cirAlpha = smoothstep(cirThresh, cirThresh + 0.20, cirSignal) * (0.24 + 0.32 * cirCov) * smoothstep(0.015, 0.18, cirCov) * trans;
         var cirCol = mix(s.cloudColor.rgb * shadowBaseCol * 1.4, sunLitCol * s.cloudColor.rgb * 1.15, 0.78);
         cirCol = mix(cirCol, sunsetUnderCol * s.cloudColor.rgb, twilight * 0.72);
-        cirCol = cirCol + starSoft * silverRimPhase * 0.45 * (dayFactor + twilight);
+        cirCol = cirCol + starSoft * silverRimPhase * 0.45 * (dayFactor + twilight) * sunTrans;
+        cirCol = cirCol + evalCompanionCloudBoost(ray, envU.star2Dir, envU.star2Col, 0.72);
+        cirCol = cirCol + evalCompanionCloudBoost(ray, envU.star3Dir, envU.star3Col, 0.72);
         accLight = accLight + cirCol * cirAlpha;
         trans = trans * (1.0 - cirAlpha);
       }

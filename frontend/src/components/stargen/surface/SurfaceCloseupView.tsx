@@ -9,7 +9,7 @@
 import React, { useRef, useState } from 'react';
 import { Compass, Eye, Footprints, Mountain, Plane, RotateCcw, Sun } from 'lucide-react';
 import type { PlanetaryNebulaData, RealisticPlanetBody } from '../../../core/data/starSystemData';
-import type { RealisticMoon } from '../../../types/astrophysics';
+import type { RealisticMoon, RealisticStarNode } from '../../../types/astrophysics';
 import {
   TerrainViewportCanvas,
   compressSurfaceRadiusM,
@@ -27,6 +27,7 @@ import { Button } from '../../ui';
 export interface SurfaceCloseupViewProps {
   planet: RealisticPlanetBody;
   moon?: RealisticMoon | null;
+  stars?: ReadonlyArray<RealisticStarNode> | null;
   surfaceModel: PlanetarySurfaceModel;
   planetParams: PlanetParams;
   visualPalette: PlanetVisualPalette;
@@ -68,6 +69,7 @@ function headingToCompass(deg: number): string {
 export const SurfaceCloseupView: React.FC<SurfaceCloseupViewProps> = ({
   planet,
   moon,
+  stars = null,
   surfaceModel,
   planetParams,
   visualPalette,
@@ -110,6 +112,7 @@ export const SurfaceCloseupView: React.FC<SurfaceCloseupViewProps> = ({
         ref={canvasHandleRef}
         planet={planet}
         moon={moon}
+        stars={stars}
         params={planetParams}
         palette={visualPalette}
         skyZenithHex={surfaceModel.skyColorHex}
