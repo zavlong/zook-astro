@@ -81,6 +81,7 @@ import { LandingZoneModal } from './ui/LandingZoneModal';
 import { MapModeDock, type SurfaceResourceFilter, type SurfaceTileMapMode } from './ui/MapModeDock';
 import { SelectionCard, type ContextSelection } from './ui/SelectionCard';
 import type { FleetsDrawerTab } from './ui/ShipyardPanel';
+import { StellarisOutliner } from './ui/StellarisOutliner';
 import { VictoryModal } from './ui/VictoryModal';
 
 const SPEED_MS: Record<1 | 2 | 4, number> = { 1: 2400, 2: 1150, 4: 520 };
@@ -1039,6 +1040,30 @@ export function GameApp() {
             onOpenShipyard={handleOpenShipyard}
             onOpenShipDesigner={() => setActiveTool('ship_designer')}
           />
+
+          {!terrainEditTarget && (
+            <StellarisOutliner
+              state={state}
+              selectedBodyId={selectedBody.id}
+              selectedFleetIds={selectedFleetIds}
+              centerView={centerView}
+              onSelectBody={(bodyId) => {
+                handleSelectBody(bodyId);
+                if (centerView === 'orrery') setFocusBodyNonce((n) => n + 1);
+              }}
+              onOpenSurface={handleOpenSurface}
+              onSelectFleet={handleSelectAndFocusFleet}
+              onSelectOrbitalSlot={(bodyId, slotIndex) => {
+                setSelectedBodyId(bodyId);
+                setSelection({ kind: 'orbital', bodyId, slotIndex });
+              }}
+              onSelectAerostatSlot={(bodyId, slotIndex) => {
+                setSelectedBodyId(bodyId);
+                setSelection({ kind: 'aerostat', bodyId, slotIndex });
+              }}
+              onOpenShipyard={handleOpenShipyard}
+            />
+          )}
 
           {landingZoneModal && (() => {
         const lBody = state.bodies.find((b) => b.id === landingZoneModal.bodyId);
