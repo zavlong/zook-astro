@@ -716,6 +716,7 @@ export function SelectionCard({
                     outputs={overview.effectiveOutputs}
                     research={overview.effectiveResearch}
                     iconSize={11}
+                    splitIncomeExpenses
                   />
                 </div>
               )}

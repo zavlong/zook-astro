@@ -348,6 +348,7 @@ export function SimCitySidebar({
               outputs={overview.effectiveOutputs}
               research={overview.effectiveResearch}
               iconSize={10}
+              splitIncomeExpenses
             />
           ) : (
             <div className="font-mono text-[8.5px] text-ink-3">

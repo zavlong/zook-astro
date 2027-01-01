@@ -25,10 +25,12 @@ import type { RealisticPlanetBody } from '../../core/data/starSystemData';
 import { canAfford } from '../sim/economyTick';
 import { computeTileOverview } from '../sim/tileOverview';
 import {
+  computeDomeMetrics,
   DEFAULT_CRATER_DOME_ROOF_M,
   DEFAULT_DOME_HEIGHT_M,
   detectCraterFootprintAtDir,
   evaluateDomeHostilityAndTech,
+  findCoveringActiveDome,
 } from '../sim/domeMechanics';
 import { createFieldContext, normalizeDir3 } from '../sim/planetFieldSampler';
 import {
@@ -496,47 +498,71 @@ export function DirectTerrainEditView({
 
   const findNearestBuildingAtDir = useCallback(
     (dir: [number, number, number]): SurfacePin | null => {
-      // 1. Prefer inner discrete buildings / hubs / landmarks over enclosing Dome Shells
-      let best: SurfacePin | null = null;
-      let bestDist = Infinity;
+      // 1. Check enclosing Dome Shells first; only prefer an inner building when cursor is tightly over it
       let bestDome: SurfacePin | null = null;
       let bestDomeDist = Infinity;
+      let bestInner: SurfacePin | null = null;
+      let bestInnerDist = Infinity;
+      let bestOuter: SurfacePin | null = null;
+      let bestOuterDist = Infinity;
+
       for (const p of allBuildings) {
-        const hitR = Math.max(p.radiusRad, 260 / liveResolvedR);
         const d = angularDistRad(dir, p.localDir);
-        if (d > hitR) continue;
         if (p.kind === 'dome_core') {
-          if (d < bestDomeDist) {
+          if (d <= p.radiusRad * 1.05 && d < bestDomeDist) {
             bestDomeDist = d;
             bestDome = p;
           }
-        } else if (d < bestDist) {
-          bestDist = d;
-          best = p;
         }
       }
-      if (best) return best;
+
+      for (const p of allBuildings) {
+        if (p.kind === 'dome_core') continue;
+        const d = angularDistRad(dir, p.localDir);
+        if (bestDome) {
+          const innerTightR = Math.min(p.radiusRad * 0.55, 220 / liveResolvedR);
+          if (d <= innerTightR && d < bestInnerDist) {
+            bestInnerDist = d;
+            bestInner = p;
+          }
+        } else {
+          const hitR = Math.max(p.radiusRad, 260 / liveResolvedR);
+          if (d <= hitR && d < bestOuterDist) {
+            bestOuterDist = d;
+            bestOuter = p;
+          }
+        }
+      }
+
+      if (bestInner) return bestInner;
       if (bestDome) return bestDome;
+      if (bestOuter) return bestOuter;
+
       // 2. Otherwise inspect area-measured painted zones (Residential / Industrial / Agri / Solar / Mine)
+      let bestZone: SurfacePin | null = null;
+      let bestZoneDist = Infinity;
       if (!effectiveEditMode || (!isBiomePaintTool && !isBulldozeTool && !isTerraformTool)) {
         for (const p of allInspectablePins) {
           if (!isAreaMeasuredPinKind(p.kind)) continue;
           const d = angularDistRad(dir, p.localDir);
-          if (d <= p.radiusRad && d < bestDist) {
-            bestDist = d;
-            best = p;
+          if (d <= p.radiusRad && d < bestZoneDist) {
+            bestZoneDist = d;
+            bestZone = p;
           }
         }
       }
-      return best;
+      return bestZone;
     },
     [allBuildings, allInspectablePins, liveResolvedR, effectiveEditMode, isBiomePaintTool, isBulldozeTool, isTerraformTool]
   );
 
+  // Never let existing-building hover tooltips hijack active placement tools!
+  const allowHoverExisting = !effectiveEditMode || isEditTool;
+
   const hoveredBuilding = useMemo(() => {
-    if (!cursorInfo) return null;
+    if (!allowHoverExisting || !cursorInfo) return null;
     return findNearestBuildingAtDir(cursorInfo.dir);
-  }, [cursorInfo, findNearestBuildingAtDir]);
+  }, [allowHoverExisting, cursorInfo, findNearestBuildingAtDir]);
 
   const inspectedBuilding = useMemo(
     () => (inspectedPinId ? allInspectablePins.find((p) => p.id === inspectedPinId) ?? null : null),
@@ -551,6 +577,16 @@ export function DirectTerrainEditView({
       gdpBillions: cityOverview.gdpBillions,
     });
   }, [activeTooltipPin, cell, body, owner, state, cityOverview.population, cityOverview.gdpBillions]);
+
+  const coveringDomePin = useMemo(() => {
+    if (!activeTooltipPin || !activeTooltipStats?.insideActiveDome) return null;
+    return findCoveringActiveDome(activeTooltipPin.localDir, cell, { excludePinId: activeTooltipPin.id }) ?? null;
+  }, [activeTooltipPin, activeTooltipStats?.insideActiveDome, cell]);
+
+  const coveringDomeMetrics = useMemo(() => {
+    if (!coveringDomePin) return null;
+    return computeDomeMetrics(coveringDomePin, cell, body, state, liveResolvedR);
+  }, [coveringDomePin, cell, body, state, liveResolvedR]);
 
   const hoveredEval = useMemo(() => {
     if (!cursorInfo || !effectiveEditMode || isRoadTool || isUtilityTool || isBulldozeTool || isTerraformTool || isEditTool) return null;
@@ -757,6 +793,24 @@ export function DirectTerrainEditView({
     () => evaluateDomeHostilityAndTech(cell, body, state, player.unlockedTechs),
     [cell, body, state, player.unlockedTechs]
   );
+
+  const provisionalDomeMetrics = useMemo(() => {
+    if (!effectiveEditMode || !isDomeTool || !cursorInfo) return null;
+    const isCrater = subVariant === 'crater_dome';
+    const rM = isCrater && detectedCraterPreview ? detectedCraterPreview.radiusM : domeRadiusM;
+    return computeDomeMetrics(
+      {
+        radiusRad: rM / liveResolvedR,
+        subVariant,
+        domeHeightM,
+        craterDepthM: isCrater ? detectedCraterPreview?.depthBelowM : undefined,
+      },
+      cell,
+      body,
+      state,
+      liveResolvedR
+    );
+  }, [effectiveEditMode, isDomeTool, cursorInfo, subVariant, detectedCraterPreview, domeRadiusM, liveResolvedR, domeHeightM, cell, body, state]);
 
   // Universal live 3D build holograms (Green = valid, Red = blocked) for ALL buildings & districts!
   const displayCitySites = useMemo(() => {
@@ -1236,8 +1290,38 @@ export function DirectTerrainEditView({
               >
                 {(isBiomePaintTool || isScalableHubTool) && <div className="size-1 rounded-full bg-white/85" />}
               </div>
-              {!(!inspectedBuilding && hoveredBuilding) && (
-                <div className="ml-6 -mt-8 px-2 py-1 rounded-sm border border-rim bg-[rgb(6_10_18/0.94)] font-mono text-[9.5px] whitespace-nowrap shadow-zk-2 flex flex-col gap-0.5">
+              <div className="ml-6 -mt-8 px-2 py-1.5 rounded-sm border border-rim bg-[rgb(6_10_18/0.95)] font-mono text-[9.5px] whitespace-nowrap shadow-zk-2 flex flex-col gap-1">
+                {isDomeTool && provisionalDomeMetrics ? (
+                  <>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className={hoveredEval.suitable && domeHostility.unlocked ? 'text-signal font-semibold' : 'text-danger font-semibold'}>
+                        {provisionalDomeMetrics.isCraterDome ? 'Crater Dome (Flat-Top)' : 'Pressurized Dome'} · T{provisionalDomeMetrics.tier}
+                      </span>
+                      <span className="text-ink-2 zk-num">
+                        {provisionalDomeMetrics.volumeKm3.toFixed(3)} km³
+                      </span>
+                    </div>
+                    <div className="text-[8.5px] text-ink-2">
+                      r {provisionalDomeMetrics.radiusM}m · h {provisionalDomeMetrics.heightAboveM}m
+                      {provisionalDomeMetrics.isCraterDome && ` · bowl ${provisionalDomeMetrics.depthBelowM}m`}
+                      {' · '}
+                      <span className={hoveredEval.suitable && domeHostility.unlocked ? 'text-ok' : 'text-danger'}>
+                        {domeHostility.unlocked ? hoveredEval.reason : (domeHostility.reason ?? 'Tech locked')}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 text-[8.5px] border-t border-line/70 pt-0.5">
+                      <span className="text-ink">
+                        {provisionalDomeMetrics.atmosphere.domePressureAtm.toFixed(2)} atm
+                      </span>
+                      <span className="text-ok">
+                        O₂ {provisionalDomeMetrics.atmosphere.domePpO2Atm.toFixed(2)} / N₂ {provisionalDomeMetrics.atmosphere.domePpN2Atm.toFixed(2)}
+                      </span>
+                      <span className="text-warn">
+                        ⚡ -{provisionalDomeMetrics.energyUpkeepPerMo.toFixed(2)} · O₂ -{provisionalDomeMetrics.oxygenUpkeepPerMo.toFixed(2)}/mo
+                      </span>
+                    </div>
+                  </>
+                ) : (
                   <div className={hoveredEval.suitable ? 'text-ok font-semibold' : 'text-danger font-semibold'}>
                     {activeSpec.label} · {hoveredEval.reason}
                     {isBiomePaintTool && <span className="text-ink-3 ml-1">({activeAreaKm2.toFixed(1)} km²)</span>}
@@ -1252,16 +1336,16 @@ export function DirectTerrainEditView({
                       </span>
                     )}
                   </div>
-                  <ResourceCostStrip cost={activeCost} resources={player.resources} iconSize={9.5} />
-                  <div className="text-[8px] text-ink-3">
-                    {isBiomePaintTool
-                      ? 'Drag to paint · Shift+Scroll=Size · Shift=Blueprint'
-                      : isScalableHubTool
-                        ? 'Dbl-click to build · Shift+Scroll=Size · Shift=Blueprint'
-                        : 'Dbl-click to build · Shift=Blueprint'}
-                  </div>
+                )}
+                <ResourceCostStrip cost={activeCost} resources={player.resources} iconSize={9.5} />
+                <div className="text-[8px] text-ink-3">
+                  {isBiomePaintTool
+                    ? 'Drag to paint · Shift+Scroll=Size · Shift=Blueprint'
+                    : isScalableHubTool
+                      ? 'Dbl-click to build · Shift+Scroll=Size · Shift=Blueprint'
+                      : 'Dbl-click to build · Shift=Blueprint'}
                 </div>
-              )}
+              </div>
             </>
           ) : null}
         </div>
@@ -1409,6 +1493,7 @@ export function DirectTerrainEditView({
               outputs={activeTooltipStats.outputs}
               research={activeTooltipStats.research}
               iconSize={9.5}
+              splitIncomeExpenses
             />
           </div>
 
@@ -1439,12 +1524,23 @@ export function DirectTerrainEditView({
                 <span>O₂ -{activeTooltipStats.domeMetrics.oxygenUpkeepPerMo.toFixed(2)}/mo (ΔppO₂)</span>
               </div>
               {activeTooltipStats.domeContents && activeTooltipStats.domeContents.length > 0 && (
-                <div className="border-t border-line/60 pt-0.5 flex flex-wrap gap-1">
+                <div className="border-t border-line/60 pt-0.5 flex flex-wrap gap-1 items-center">
                   <span className="text-[7px] uppercase text-ink-3">Inside ({activeTooltipStats.domeContents.length}):</span>
                   {activeTooltipStats.domeContents.map((ct) => (
-                    <span key={ct.id} className="px-1 rounded-xs bg-fill-1 border border-line text-[7.5px] text-ink-2">
-                      {ct.label}
-                    </span>
+                    inspectedBuilding ? (
+                      <button
+                        key={ct.id}
+                        type="button"
+                        onClick={() => setInspectedPinId(ct.id)}
+                        className="px-1 rounded-xs bg-fill-1 hover:bg-fill-2 border border-line hover:border-signal/60 text-[7.5px] text-ink hover:text-signal cursor-pointer"
+                      >
+                        {ct.label}
+                      </button>
+                    ) : (
+                      <span key={ct.id} className="px-1 rounded-xs bg-fill-1 border border-line text-[7.5px] text-ink-2">
+                        {ct.label}
+                      </span>
+                    )
                   ))}
                 </div>
               )}
@@ -1452,8 +1548,25 @@ export function DirectTerrainEditView({
           )}
 
           {activeTooltipStats.insideActiveDome && (
-            <div className="rounded-xs border border-ok/40 bg-ok/10 px-1.5 py-0.5 text-[8px] text-ok uppercase">
-              Inside Pressurized Dome · 50% Hab Floor
+            <div className="rounded-xs border border-ok/40 bg-ok/10 px-1.5 py-1 flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2 text-[8px] text-ok uppercase">
+                <span>Inside Pressurized Dome · 50% Hab Floor</span>
+                {inspectedBuilding && coveringDomePin && (
+                  <button
+                    type="button"
+                    onClick={() => setInspectedPinId(coveringDomePin.id)}
+                    className="px-1.5 py-0.5 rounded-xs border border-signal/50 bg-signal/15 hover:bg-signal/25 text-signal text-[7.5px] cursor-pointer shrink-0"
+                  >
+                    Inspect Dome
+                  </button>
+                )}
+              </div>
+              {coveringDomeMetrics && (
+                <div className="flex items-center justify-between text-[7.5px] text-ink-2 font-mono">
+                  <span>{coveringDomeMetrics.atmosphere.domePressureAtm.toFixed(2)} atm · O₂ {coveringDomeMetrics.atmosphere.domePpO2Atm.toFixed(2)}</span>
+                  <span>{coveringDomeMetrics.volumeKm3.toFixed(3)} km³ · ⚡-{coveringDomeMetrics.energyUpkeepPerMo.toFixed(2)} O₂-{coveringDomeMetrics.oxygenUpkeepPerMo.toFixed(2)}</span>
+                </div>
+              )}
             </div>
           )}
 

@@ -603,12 +603,14 @@ export function ResourceFlowStrip({
   research,
   iconSize = 11,
   className,
+  splitIncomeExpenses = false,
 }: {
   inputs?: Partial<ResourceMap>;
   outputs?: Partial<ResourceMap>;
   research?: Partial<ResearchMap>;
   iconSize?: number;
   className?: string;
+  splitIncomeExpenses?: boolean;
 }) {
   const inList = RESOURCE_KEYS.map((k) => [k, inputs?.[k] ?? 0] as const).filter(([, v]) => v > 0);
   const outList = RESOURCE_KEYS.map((k) => [k, outputs?.[k] ?? 0] as const).filter(([, v]) => v > 0);
@@ -616,6 +618,59 @@ export function ResourceFlowStrip({
     ? RESEARCH_FIELDS.map((f) => [f, research[f] ?? 0] as const).filter(([, v]) => v > 0)
     : [];
   if (inList.length === 0 && outList.length === 0 && resList.length === 0) return null;
+
+  if (splitIncomeExpenses) {
+    return (
+      <div className={cx('flex flex-col gap-1', className)}>
+        {(outList.length > 0 || resList.length > 0) && (
+          <div className="flex items-start gap-1.5">
+            <span className="font-mono text-[7.5px] uppercase tracking-[0.04em] text-ok/80 w-10 shrink-0 pt-px">
+              Income
+            </span>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+              {outList.map(([key, val]) => (
+                <span
+                  key={`out-${key}`}
+                  title={`Income · ${RESOURCE_META[key].label}: +${val}/mo`}
+                  className="inline-flex items-center gap-0.5 zk-num text-[9.5px] text-ok leading-none"
+                >
+                  <ResourceIcon resource={key} size={iconSize} />+{val}
+                </span>
+              ))}
+              {resList.map(([field, val]) => (
+                <span
+                  key={`res-${field}`}
+                  title={`Research · ${RESEARCH_FIELD_META[field].label}: +${val}/mo`}
+                  className="inline-flex items-center gap-0.5 zk-num text-[9.5px] leading-none"
+                  style={{ color: RESEARCH_FIELD_COLOR[field] }}
+                >
+                  <ResearchIcon field={field} size={iconSize} />+{val}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+        {inList.length > 0 && (
+          <div className="flex items-start gap-1.5">
+            <span className="font-mono text-[7.5px] uppercase tracking-[0.04em] text-danger/80 w-10 shrink-0 pt-px">
+              Expense
+            </span>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+              {inList.map(([key, val]) => (
+                <span
+                  key={`in-${key}`}
+                  title={`Expense · ${RESOURCE_META[key].label}: -${val}/mo`}
+                  className="inline-flex items-center gap-0.5 zk-num text-[9.5px] text-danger/90 leading-none"
+                >
+                  <ResourceIcon resource={key} size={iconSize} />-{val}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className={cx('flex flex-wrap items-center gap-x-2 gap-y-0.5', className)}>
