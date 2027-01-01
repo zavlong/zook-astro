@@ -61,7 +61,7 @@ struct ClipmapRingMeta {
   flags: vec4<u32>,
 };
 
-const CITY_VARIANT_COUNT: u32 = 37u;
+const CITY_VARIANT_COUNT: u32 = 39u;
 const CITY_MAX_PER_VAR: u32 = 65536u;
 const DOME_MAX_INSTANCES: u32 = 128u;
 const CITY_SCATTER_RADIUS_M: f32 = 3550.0;
@@ -336,6 +336,8 @@ fn cs_place_cities(@builtin(global_invocation_id) gid: vec3<u32>) {
       else if (lmType == 7u) { lmFootM = 180.0; lmHeightM = 148.0; } // Deep Core Mine
       else if (lmType == 8u) { lmFootM = 235.0; lmHeightM = 96.0; }  // Deepwater Seaport
       else if (lmType == 9u) { lmFootM = 250.0; lmHeightM = 295.0; } // Planetary Capital supertall admin skyscraper
+      else if (lmType == 10u) { lmFootM = 215.0; lmHeightM = 132.0; } // Nuclear Fission Plant
+      else if (lmType == 11u) { lmFootM = 235.0; lmHeightM = 118.0; } // Fusion Power Plant
       emitCityInst(27u + lmType, lPosE, lBaseY - lSinkM, lPosN, lmHeightM * lHScale, lmFootM, lYaw, lSeedMod);
     }
   }

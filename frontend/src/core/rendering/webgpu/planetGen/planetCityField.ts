@@ -55,7 +55,7 @@ export const CITY_FLAG_PAINT_INDUSTRIAL = 1024; // 1 << 10
 export const CITY_LANDMARK_SHIFT = 11;
 export const CITY_LANDMARK_MASK = 15 << CITY_LANDMARK_SHIFT; // 4 bits (0..15)
 
-export type CityLandmarkType = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+export type CityLandmarkType = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11;
 
 export const DOWNTOWN_BIOME_COLOR = '#e09f3e';
 export const SUBURBS_BIOME_COLOR = '#7d8ca3';

@@ -153,7 +153,9 @@ export type SurfacePinKind =
   | 'alloy_foundry'
   | 'electronics_fab'
   | 'polymer_plant'
-  | 'deep_mine';
+  | 'deep_mine'
+  | 'fission_plant'
+  | 'fusion_plant';
 
 export interface SurfacePin {
   id: string;

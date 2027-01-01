@@ -13,6 +13,8 @@
  *   34: Deep Core Mining Rig (circular borehole collar, lattice drill derrick, crusher & silos)
  *   35: Deepwater Seaport (concrete wharf, twin cargo piers, 3 gantry cranes, container stacks, harbor tower)
  *   36: Planetary Capital (monumental stepped civic plaza, 4 buttressed wings, supertall admin spire, sky-deck, crown rotunda)
+ *   37: Nuclear Fission Power Plant (twin hyperbolic cooling towers, reactor containment dome, turbine hall, switchyard)
+ *   38: Fusion Power Plant (hexagonal pad, toroidal tokamak containment hall, glass dome, 4 cryo-radiator wings, cryo-spheres)
  *
  * Every landmark uses a deep `-0.82` retaining skirt so it seats solidly on slopes.
  */
@@ -298,7 +300,7 @@ export function buildLandmarkVariant(
       break;
     }
 
-    default: {
+    case 36: {
       // 36 — Planetary Capital: monumental stepped octagonal civic plaza + 4 buttressed wings + supertall admin skyscraper + sky-deck + crown rotunda + spire
       const pSides = simple ? 8 : 16;
       pushPrism(verts, inds, 0, 0, LANDMARK_BASE_Y, 0.08, 0.76, 0.72, pSides, 0, MAT_CONCRETE, MAT_CONCRETE);
@@ -339,6 +341,71 @@ export function buildLandmarkVariant(
 
       // Soaring communications / sovereignty spire + beacon reaching 1.00
       pushSpireMast(verts, inds, 0, 0, 0.90, 1.00, 0.018, MAT_METAL, MAT_BEACON);
+      break;
+    }
+
+    case 37: {
+      // 37 — Nuclear Fission Power Plant: concrete apron + twin hyperbolic cooling towers + containment dome + turbine hall + switchyard
+      const tSides = simple ? 8 : 16;
+      pushBox(verts, inds, 0, 0, LANDMARK_BASE_Y, apronY, 0.72, 0.64, MAT_CONCRETE, MAT_CONCRETE);
+
+      // Twin iconic hyperbolic natural-draft cooling towers (wide base -> narrow waist -> flared rim)
+      const towers: ReadonlyArray<readonly [number, number, number]> = [
+        [-0.36, -0.22, 0.90],
+        [-0.02, -0.34, 0.84],
+      ];
+      for (const [tx, tz, th] of towers) {
+        pushPrism(verts, inds, tx, tz, apronY, th * 0.62, 0.205, 0.135, tSides, 0, MAT_CONCRETE, MAT_CONCRETE, true);
+        pushPrism(verts, inds, tx, tz, th * 0.62, th, 0.135, 0.168, tSides, 0, MAT_CONCRETE, MAT_CONCRETE, true);
+        pushPrism(verts, inds, tx, tz, th - 0.04, th + 0.01, 0.150, 0.150, tSides, 0, MAT_METAL, MAT_METAL, true);
+      }
+
+      // Heavy cylindrical reactor containment building + hemispherical concrete/steel dome
+      pushPrism(verts, inds, 0.30, -0.10, apronY, 0.44, 0.21, 0.205, tSides, 0, MAT_CONCRETE, MAT_CONCRETE, true);
+      pushPrism(verts, inds, 0.30, -0.10, 0.44, 0.48, 0.22, 0.215, tSides, 0, MAT_METAL, MAT_METAL, true);
+      pushDome(verts, inds, 0.30, -0.10, 0.48, 0.195, 0.19, tSides, simple ? 3 : 5, MAT_CONCRETE);
+
+      // Turbine generator hall + auxiliary pump bay
+      pushBox(verts, inds, 0.14, 0.28, apronY, 0.30, 0.32, 0.15, MAT_FACADE, MAT_METAL);
+      pushBox(verts, inds, -0.28, 0.28, apronY, 0.22, 0.18, 0.13, MAT_FACADE, MAT_CONCRETE);
+
+      // Steam-line conduit connecting containment to turbine hall + switchyard gantry & beacon
+      pushStrut(verts, inds, [0.30, 0.22, 0.02], [0.24, 0.22, 0.22], 0.032, MAT_METAL);
+      pushLatticeTower(verts, inds, 0.56, 0.32, apronY, 0.52, 0.075, 0.042, simple ? 2 : 3, MAT_METAL, 0.015);
+      pushSpireMast(verts, inds, 0.30, -0.10, 0.67, 0.80, 0.016, MAT_METAL, MAT_BEACON);
+      break;
+    }
+
+    default: {
+      // 38 — Fusion Power Plant: hexagonal hi-tech pad + toroidal tokamak hall + glass dome + 4 cryo-radiator wings + twin cryo-spheres
+      const fSides = simple ? 8 : 16;
+      pushPrism(verts, inds, 0, 0, LANDMARK_BASE_Y, apronY, 0.78, 0.74, 6, Math.PI / 6, MAT_CONCRETE, MAT_CONCRETE);
+      pushPrism(verts, inds, 0, 0, apronY, 0.14, 0.56, 0.52, fSides, 0, MAT_METAL, MAT_CONCRETE);
+
+      // Central toroidal tokamak magnetic coil ring + ribbed glass dome + glowing core beacon
+      pushPrism(verts, inds, 0, 0, 0.14, 0.34, 0.36, 0.34, fSides, 0, MAT_FACADE, MAT_METAL, true);
+      pushPrism(verts, inds, 0, 0, 0.34, 0.40, 0.39, 0.37, fSides, 0, MAT_METAL, MAT_METAL, true);
+      pushDome(verts, inds, 0, 0, 0.40, 0.31, 0.24, fSides, simple ? 3 : 5, MAT_DOME);
+      pushSpireMast(verts, inds, 0, 0, 0.64, 0.94, 0.022, MAT_METAL, MAT_BEACON);
+
+      // 4 radial cryogenic radiator / magnetic bus wings with cooling fins
+      const dirs: ReadonlyArray<readonly [number, number]> = [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ];
+      for (const [dx, dz] of dirs) {
+        pushBox(verts, inds, dx * 0.48, dz * 0.48, apronY, 0.28, dx !== 0 ? 0.18 : 0.09, dz !== 0 ? 0.18 : 0.09, MAT_FACADE, MAT_METAL);
+        pushStrut(verts, inds, [dx * 0.32, 0.32, dz * 0.32], [dx * 0.60, 0.28, dz * 0.60], 0.022, MAT_METAL);
+      }
+
+      // Twin liquid-helium cryo-spheres & HVDC converter bay on diagonals
+      const spSides = simple ? 8 : 12;
+      pushPrism(verts, inds, 0.42, 0.42, apronY, 0.18, 0.08, 0.075, spSides, 0, MAT_CONCRETE, MAT_METAL, true);
+      pushDome(verts, inds, 0.42, 0.42, 0.18, 0.135, 0.15, spSides, simple ? 3 : 4, MAT_METAL);
+      pushPrism(verts, inds, -0.42, -0.42, apronY, 0.18, 0.08, 0.075, spSides, 0, MAT_CONCRETE, MAT_METAL, true);
+      pushDome(verts, inds, -0.42, -0.42, 0.18, 0.135, 0.15, spSides, simple ? 3 : 4, MAT_METAL);
       break;
     }
   }

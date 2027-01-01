@@ -445,5 +445,82 @@ describe('SimCity Phase 1 — area-measured districts, escrow, blueprints, const
     const playerSpStats = computeBuildingTooltipStats(spCellBuilt.surfacePins![0], spCellBuilt, earth, player, spPlace.state, afterOverview);
     expect(afterOverview.gdpBillions - baseOverview.gdpBillions).toBeCloseTo(playerSpStats.gdpBillions, 1);
     expect(afterOverview.population).toBe(baseOverview.population);
+
+    // 7. Nuclear Fission (starting) and Fusion (late tech) power plants are BUILDINGS, NOT districts
+    expect('fission_plant' in DISTRICTS).toBe(false);
+    expect('fusion_plant' in DISTRICTS).toBe(false);
+    expect(mapPinKindToDistrict('fission_plant')).toBeNull();
+    expect(mapPinKindToDistrict('fusion_plant')).toBeNull();
+    expect(isResidentialPinKind('fission_plant')).toBe(false);
+    expect(isResidentialPinKind('fusion_plant')).toBe(false);
+
+    const wealthyWithActinides: GameState = {
+      ...wealthy,
+      factions: wealthy.factions.map((f) =>
+        f.id === player.id ? { ...f, resources: { ...f.resources, actinides: 100 } } : f
+      ),
+    };
+    const fissionRes = placeSimCityPinWithEscrow(
+      wealthyWithActinides,
+      player.id,
+      earth.id,
+      coastal.id,
+      'fission_plant',
+      flatCoastDir,
+      360 / R,
+      R
+    );
+    expect(fissionRes.ok, fissionRes.reason).toBe(true);
+    const fCellBuilt = {
+      ...fissionRes.state.bodies.find((b) => b.id === earth.id)!.voronoiCells.find((c) => c.id === coastal.id)!,
+    };
+    fCellBuilt.surfacePins = fCellBuilt.surfacePins!.map((p) => ({ ...p, constructionDaysRemaining: 0 }));
+    const fPts = surfacePinsToCityPoints(earth, [fCellBuilt], { resolvedRadiusM: R });
+    expect(fPts.some((p) => p.landmarkType === 10)).toBe(true);
+    const fOverview = computeTileOverview(fCellBuilt, earth, player, fissionRes.state);
+    expect((fOverview.effectiveOutputs.energy ?? 0) - (baseOverview.effectiveOutputs.energy ?? 0)).toBeCloseTo(22, 1);
+    const fStats = computeBuildingTooltipStats(fCellBuilt.surfacePins![0], fCellBuilt, earth, player, fissionRes.state, fOverview);
+    expect(fStats.tracksPopulation).toBe(false);
+    expect(fStats.population).toBe(0);
+    expect(fStats.employmentJobs).toBe(4_500);
+    expect(fStats.outputs.energy).toBeGreaterThan(20);
+
+    // Fusion plant rejected without fusion_torch_drives, allowed once unlocked
+    const fusionLocked = placeSimCityPinWithEscrow(
+      wealthyWithActinides,
+      player.id,
+      earth.id,
+      coastal.id,
+      'fusion_plant',
+      flatCoastDir,
+      390 / R,
+      R
+    );
+    expect(fusionLocked.ok).toBe(false);
+    const withFusionTech: GameState = {
+      ...wealthyWithActinides,
+      factions: wealthyWithActinides.factions.map((f) =>
+        f.id === player.id ? { ...f, unlockedTechs: [...f.unlockedTechs, 'fusion_torch_drives'] } : f
+      ),
+    };
+    const fusionRes = placeSimCityPinWithEscrow(
+      withFusionTech,
+      player.id,
+      earth.id,
+      coastal.id,
+      'fusion_plant',
+      flatCoastDir,
+      390 / R,
+      R
+    );
+    expect(fusionRes.ok, fusionRes.reason).toBe(true);
+    const fuCellBuilt = {
+      ...fusionRes.state.bodies.find((b) => b.id === earth.id)!.voronoiCells.find((c) => c.id === coastal.id)!,
+    };
+    fuCellBuilt.surfacePins = fuCellBuilt.surfacePins!.map((p) => ({ ...p, constructionDaysRemaining: 0 }));
+    const fuPts = surfacePinsToCityPoints(earth, [fuCellBuilt], { resolvedRadiusM: R });
+    expect(fuPts.some((p) => p.landmarkType === 11)).toBe(true);
+    const fuOverview = computeTileOverview(fuCellBuilt, earth, player, fusionRes.state);
+    expect((fuOverview.effectiveOutputs.energy ?? 0) - (baseOverview.effectiveOutputs.energy ?? 0)).toBeCloseTo(65, 1);
   });
 });

@@ -28,9 +28,38 @@ import type {
   SurfacePinKind,
   SurfaceRoadKind,
   SurfaceRoadStroke,
+  TechId,
   VoronoiCell,
   WorldBody,
 } from './types';
+
+export interface PowerPlantBuildingSpec {
+  requiresTech?: TechId;
+  cost: Partial<ResourceMap>;
+  buildDays: number;
+  inputs: Partial<ResourceMap>;
+  outputs: Partial<ResourceMap>;
+  research: Partial<ResearchMap>;
+}
+
+export const POWER_PLANT_BUILDING_SPECS: Partial<Record<SurfacePinKind, PowerPlantBuildingSpec>> = {
+  fission_plant: {
+    requiresTech: undefined,
+    cost: { alloys: 18, silicates: 14, actinides: 6, money: 18 },
+    buildDays: 40,
+    inputs: { actinides: 1, water: 1 },
+    outputs: { energy: 22, money: 2.0 },
+    research: { physics: 1.0 },
+  },
+  fusion_plant: {
+    requiresTech: 'fusion_torch_drives',
+    cost: { alloys: 32, electronics: 22, polymers: 16, money: 35 },
+    buildDays: 60,
+    inputs: { gas: 1 },
+    outputs: { energy: 65, money: 5.5 },
+    research: { physics: 3.0, engineering: 1.5 },
+  },
+};
 
 export const REFERENCE_DISTRICT_AREA_KM2 = 4.0;
 
@@ -102,6 +131,8 @@ export function mapPinKindToDistrict(kind: SurfacePinKind): DistrictType | null 
     case 'downtown_seed':
     case 'residential_brush':
     case 'industrial_brush':
+    case 'fission_plant':
+    case 'fusion_plant':
       return null;
   }
 }
@@ -143,6 +174,8 @@ export function computeSurfacePinCost(kind: SurfacePinKind, areaKm2: number): Pa
         : RESIDENTIAL_ZONE_BASE_COST;
     return scaleCost(base, areaScale);
   }
+  const plantSpec = POWER_PLANT_BUILDING_SPECS[kind];
+  if (plantSpec) return scaleCost(plantSpec.cost, 1);
   const mapped = mapPinKindToDistrict(kind);
   if (mapped) return scaleCost(DISTRICTS[mapped].cost, 1);
   if (kind === 'downtown_seed') return scaleCost(DOWNTOWN_BASE_COST, 1);
@@ -154,6 +187,8 @@ export function computePinConstructionDays(kind: SurfacePinKind, areaKm2: number
     const scaled = 12 + Math.round((areaKm2 / REFERENCE_DISTRICT_AREA_KM2) * 12);
     return Math.max(10, Math.min(45, scaled));
   }
+  const plantSpec = POWER_PLANT_BUILDING_SPECS[kind];
+  if (plantSpec) return plantSpec.buildDays;
   const mapped = mapPinKindToDistrict(kind);
   if (mapped) return DISTRICTS[mapped].buildMonths * 20;
   if (kind === 'downtown_seed') return 45;
@@ -211,6 +246,8 @@ export interface TileAreaDistrictRollup {
   industrialConstructingAreaKm2: number;
   industrialDraftAreaKm2: number;
   completedHubsByDistrict: Partial<Record<DistrictType, number>>;
+  completedFissionCount: number;
+  completedFusionCount: number;
   completedHubCount: number;
   constructingCount: number;
   draftCount: number;
@@ -222,6 +259,8 @@ export function computeTileAreaDistrictRollup(
 ): TileAreaDistrictRollup {
   const byDistrict: Partial<Record<DistrictType, TileAreaDistrictEntry>> = {};
   const completedHubsByDistrict: Partial<Record<DistrictType, number>> = {};
+  let completedFissionCount = 0;
+  let completedFusionCount = 0;
   let totalDistrictAreaKm2 = 0;
   let residentialAreaKm2 = 0;
   let residentialConstructingAreaKm2 = 0;
@@ -285,7 +324,9 @@ export function computeTileAreaDistrictRollup(
       }
     } else if (!isDraft && !isConstructing) {
       completedHubCount++;
-      if (mapped) {
+      if (p.kind === 'fission_plant') completedFissionCount++;
+      else if (p.kind === 'fusion_plant') completedFusionCount++;
+      else if (mapped) {
         completedHubsByDistrict[mapped] = (completedHubsByDistrict[mapped] ?? 0) + 1;
       }
     }
@@ -306,6 +347,8 @@ export function computeTileAreaDistrictRollup(
     industrialConstructingAreaKm2: Math.round(industrialConstructingAreaKm2 * 100) / 100,
     industrialDraftAreaKm2: Math.round(industrialDraftAreaKm2 * 100) / 100,
     completedHubsByDistrict,
+    completedFissionCount,
+    completedFusionCount,
     completedHubCount,
     constructingCount,
     draftCount,
@@ -341,7 +384,9 @@ export function placeSimCityPinWithEscrow(
 
   const dir = normalizeDir3(localDir);
   const mappedDistrict = mapPinKindToDistrict(kind);
-  const reqTech = mappedDistrict ? DISTRICTS[mappedDistrict].requiresTech : undefined;
+  const reqTech =
+    POWER_PLANT_BUILDING_SPECS[kind]?.requiresTech ??
+    (mappedDistrict ? DISTRICTS[mappedDistrict].requiresTech : undefined);
   if (reqTech && !faction.unlockedTechs.includes(reqTech)) {
     return { state, ok: false, reason: 'Requires technology' };
   }
@@ -840,6 +885,8 @@ const HUB_BASE_GDP_B: Partial<Record<SurfacePinKind, number>> = {
   solar_brush: 4.2,
   agriculture_brush: 3.8,
   residential_brush: 2.4,
+  fission_plant: 9.5,
+  fusion_plant: 22.0,
 };
 
 export function computePinEconomicImpact(
@@ -940,6 +987,8 @@ const HUB_BASE_EMPLOYMENT: Partial<Record<SurfacePinKind, number>> = {
   solar_brush: 850,
   residential_brush: 3_500,
   industrial_brush: 8_200,
+  fission_plant: 4_500,
+  fusion_plant: 6_200,
 };
 
 function fmtSharePct(part: number, total: number): string {
@@ -989,7 +1038,18 @@ export function computeBuildingTooltipStats(
   const inputs: Partial<ResourceMap> = {};
   const outputs: Partial<ResourceMap> = {};
   const research: Partial<ResearchMap> = {};
-  if (def) {
+  const plantSpec = POWER_PLANT_BUILDING_SPECS[pin.kind];
+  if (plantSpec) {
+    for (const [k, v] of Object.entries(plantSpec.inputs)) {
+      if (typeof v === 'number' && v > 0) inputs[k as GameResourceKey] = Math.round(v * 10) / 10;
+    }
+    for (const [k, v] of Object.entries(plantSpec.outputs)) {
+      if (typeof v === 'number' && v > 0) outputs[k as GameResourceKey] = Math.round(v * mult * 10) / 10;
+    }
+    for (const [k, v] of Object.entries(plantSpec.research)) {
+      if (typeof v === 'number' && v > 0) research[k as keyof ResearchMap] = Math.round(v * mult * 10) / 10;
+    }
+  } else if (def) {
     for (const [k, v] of Object.entries(def.inputs)) {
       if (typeof v === 'number' && v > 0) inputs[k as GameResourceKey] = Math.round(v * areaScale * 10) / 10;
     }

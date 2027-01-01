@@ -701,7 +701,7 @@ export const TECHS: readonly TechDef[] = [
     act: 3,
     cost: 145,
     prerequisites: ['nuclear_thermal_propulsion', 'heavy_noble_distillation'],
-    summary: 'Cuts static shipping tax by 65%, making Kuiper outposts economical.',
+    summary: 'Cuts static shipping tax by 65%, making Kuiper outposts economical, and unlocks Fusion Power Plants.',
     propulsionTaxReduction: 0.65,
   },
   {

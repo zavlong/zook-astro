@@ -234,7 +234,7 @@ export const SURFACE_PIN_CATALOG: Record<SurfacePinKind, SurfacePinSpec> = {
   polymer_plant: {
     id: 'polymer_plant',
     label: 'Polymer Plant',
-    shortLabel: 'Polymers',
+    shortLabel: 'Poly',
     category: 'hub',
     defaultRadiusRad: 0.02,
     defaultRadiusM: 320,
@@ -246,7 +246,7 @@ export const SURFACE_PIN_CATALOG: Record<SurfacePinKind, SurfacePinSpec> = {
   deep_mine: {
     id: 'deep_mine',
     label: 'Deep Core Mine',
-    shortLabel: 'Deep Mine',
+    shortLabel: 'Mine',
     category: 'hub',
     defaultRadiusRad: 0.018,
     defaultRadiusM: 300,
@@ -254,6 +254,30 @@ export const SURFACE_PIN_CATALOG: Record<SurfacePinKind, SurfacePinSpec> = {
     basePopCap: 45_000,
     baseUpkeep: 3.0,
     accentHex: '#a3e635',
+  },
+  fission_plant: {
+    id: 'fission_plant',
+    label: 'Nuclear Fission Plant',
+    shortLabel: 'Fission',
+    category: 'hub',
+    defaultRadiusRad: 0.022,
+    defaultRadiusM: 360,
+    baseMW: 120,
+    basePopCap: 0,
+    baseUpkeep: 2.4,
+    accentHex: '#a3e635',
+  },
+  fusion_plant: {
+    id: 'fusion_plant',
+    label: 'Fusion Power Plant',
+    shortLabel: 'Fusion',
+    category: 'hub',
+    defaultRadiusRad: 0.024,
+    defaultRadiusM: 390,
+    baseMW: 420,
+    basePopCap: 0,
+    baseUpkeep: 3.2,
+    accentHex: '#38bdf8',
   },
 };
 
@@ -320,7 +344,9 @@ export function scorePinSuitability(
     kind === 'planetary_capital' ||
     kind === 'alloy_foundry' ||
     kind === 'electronics_fab' ||
-    kind === 'polymer_plant'
+    kind === 'polymer_plant' ||
+    kind === 'fission_plant' ||
+    kind === 'fusion_plant'
   ) {
     if (s.flatness < 0.22) {
       suitable = false;
@@ -817,6 +843,8 @@ export function surfacePinsToCityPoints(
       case 'deep_mine': return 7;
       case 'seaport': return 8;
       case 'planetary_capital': return 9;
+      case 'fission_plant': return 10;
+      case 'fusion_plant': return 11;
       default: return 0;
     }
   };

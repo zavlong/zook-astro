@@ -10,18 +10,20 @@
 
 import { useMemo } from 'react';
 import {
+  Atom,
   Building2,
   Crosshair,
   Eraser,
   Lock,
   Paintbrush,
+  Radiation,
   Route,
   Sparkles,
 } from 'lucide-react';
 import { Button } from '../../components/ui/Button';
 import { cx } from '../../core/utils/cx';
 import { DISTRICTS } from '../sim/catalog';
-import { isAreaMeasuredPinKind, mapPinKindToDistrict } from '../sim/simCityEngine';
+import { isAreaMeasuredPinKind, mapPinKindToDistrict, POWER_PLANT_BUILDING_SPECS } from '../sim/simCityEngine';
 import { SURFACE_PIN_LIST } from '../sim/surfacePins';
 import type { SurfacePinKind, SurfaceRoadKind } from '../sim/types';
 import { DistrictIcon } from './ResourceIcons';
@@ -54,6 +56,8 @@ const BUILDING_ORDER: readonly SurfacePinKind[] = [
   'downtown_seed',
   'spaceport',
   'seaport',
+  'fission_plant',
+  'fusion_plant',
   'trade_exchange',
   'university',
   'data_center',
@@ -198,7 +202,9 @@ export function SimCityToolPalette({
           !isBulldozeTool &&
           activeItems.map((spec) => {
             const mapped = mapPinKindToDistrict(spec.id);
-            const reqTech = mapped ? DISTRICTS[mapped].requiresTech : undefined;
+            const reqTech =
+              POWER_PLANT_BUILDING_SPECS[spec.id]?.requiresTech ??
+              (mapped ? DISTRICTS[mapped].requiresTech : undefined);
             const techLocked = Boolean(reqTech && !unlockedTechs.includes(reqTech));
             const coastLocked = spec.id === 'seaport' && !isCoastalOrOcean;
             const capitalLocked = spec.id === 'planetary_capital' && hasPlanetaryCapital;
@@ -227,6 +233,10 @@ export function SimCityToolPalette({
               >
                 {locked ? (
                   <Lock className="size-2.5 text-ink-3 shrink-0" />
+                ) : spec.id === 'fission_plant' ? (
+                  <Radiation style={{ color: spec.accentHex }} className="size-2.5 shrink-0" />
+                ) : spec.id === 'fusion_plant' ? (
+                  <Atom style={{ color: spec.accentHex }} className="size-2.5 shrink-0" />
                 ) : mapped ? (
                   <span style={{ color: spec.accentHex }} className="inline-flex shrink-0">
                     <DistrictIcon district={mapped} size={10.5} />

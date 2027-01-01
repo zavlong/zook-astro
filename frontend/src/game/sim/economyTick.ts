@@ -15,7 +15,7 @@ import {
   RESOURCE_KEYS,
 } from './catalog';
 import { isFleetInTransit } from './fleetTransit';
-import { computeTileAreaDistrictRollup } from './simCityEngine';
+import { computeTileAreaDistrictRollup, POWER_PLANT_BUILDING_SPECS } from './simCityEngine';
 import type {
   FactionState,
   GameResourceKey,
@@ -426,6 +426,25 @@ export function runMonthlyEconomy(state: GameState): void {
             applySecondaryConversion(faction.resources, flow, dIn, dOut, 1.0, body, state);
             addResearch(dDef.research, (body.isHomeworld ? researchMult : 1.0) * cnt);
           }
+          const applyPlantBuildings = (kind: 'fission_plant' | 'fusion_plant', cnt: number) => {
+            if (cnt <= 0) return;
+            const spec = POWER_PLANT_BUILDING_SPECS[kind];
+            if (!spec) return;
+            const pOut: Partial<ResourceMap> = {};
+            for (const [kRaw, v] of Object.entries(spec.outputs)) {
+              const k = kRaw as GameResourceKey;
+              if (typeof v === 'number') pOut[k] = v * bonusMult(k) * cnt;
+            }
+            const pIn: Partial<ResourceMap> = {};
+            for (const [kRaw, v] of Object.entries(spec.inputs)) {
+              const k = kRaw as GameResourceKey;
+              if (typeof v === 'number') pIn[k] = v * cnt;
+            }
+            applySecondaryConversion(faction.resources, flow, pIn, pOut, 1.0, body, state);
+            addResearch(spec.research, (body.isHomeworld ? researchMult : 1.0) * cnt);
+          };
+          applyPlantBuildings('fission_plant', rollup.completedFissionCount);
+          applyPlantBuildings('fusion_plant', rollup.completedFusionCount);
         }
       }
 
