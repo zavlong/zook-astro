@@ -5,7 +5,11 @@
  * Pure headless TypeScript (zero React, zero DOM, zero Three.js).
  */
 
-import { deriveShipKinematics, type ShipPropulsionSpec } from '../../sim/propulsion';
+import {
+  deriveShipKinematics,
+  type ShipPropulsionSpec,
+  type ThrusterModeSpec,
+} from '../../sim/propulsion';
 import type {
   FactionState,
   FleetUnit,
@@ -205,10 +209,7 @@ export function aggregateMultiThrusterPropulsion(
     }
   }
 
-  let totalThrustN = 0;
-  let totalSurfaceSafeThrustN = 0;
   let hasOrbitalOnlyThruster = false;
-  let totalMassFlowKgS = 0;
   let addedDryMassT = 0;
   let addedFuelMassT = 0;
   let totalEnergyDrawKw = 0;
@@ -221,6 +222,7 @@ export function aggregateMultiThrusterPropulsion(
   const addedCost: Partial<ResourceMap> = {};
   const addedUpkeep: Partial<ResourceMap> = {};
   const manifestSet = new Set<GameResourceKey>();
+  const modeById = new Map<string, ThrusterModeSpec>();
 
   const ingestModule = (mod: ShipModuleDef, isThruster: boolean) => {
     addPartialMap(addedCost, mod.cost);
@@ -245,12 +247,23 @@ export function aggregateMultiThrusterPropulsion(
     if (isThruster && mod.thrustN) {
       const scaledF = mod.thrustN * thrustScale;
       const ve = Math.max(100, mod.exhaustVelocityMs ?? 4_500);
-      totalThrustN += scaledF;
-      totalMassFlowKgS += scaledF / ve;
       if (mod.orbitalOnly) {
         hasOrbitalOnlyThruster = true;
+      }
+      // Group identical thrusters into a single engine mode (only one mode fires at once!)
+      const existing = modeById.get(mod.id);
+      if (existing) {
+        existing.count += 1;
+        existing.thrustN += scaledF;
       } else {
-        totalSurfaceSafeThrustN += scaledF;
+        modeById.set(mod.id, {
+          id: mod.id,
+          label: mod.label,
+          count: 1,
+          thrustN: scaledF,
+          exhaustVelocityMs: ve,
+          orbitalOnly: Boolean(mod.orbitalOnly),
+        });
       }
     }
   };
@@ -266,14 +279,19 @@ export function aggregateMultiThrusterPropulsion(
     ingestModule(ftlModule, false);
   }
 
+  const modes = Array.from(modeById.values());
   // Fallback station-keeping RCS if player stripped every thruster
-  const finalThrustN = totalThrustN > 0 ? totalThrustN : 450_000 * thrustScale;
+  const finalThrustN =
+    modes.length > 0 ? Math.max(...modes.map((m) => m.thrustN)) : 450_000 * thrustScale;
+  const safeModes = modes.filter((m) => !m.orbitalOnly);
   const surfaceSafeThrustN =
-    resolvedThrusterDefs.length === 0 ? finalThrustN : totalSurfaceSafeThrustN;
+    resolvedThrusterDefs.length === 0
+      ? finalThrustN
+      : safeModes.length > 0
+        ? Math.max(...safeModes.map((m) => m.thrustN))
+        : 0;
   const effectiveExhaustVelocityMs =
-    totalMassFlowKgS > 0 && totalThrustN > 0
-      ? totalThrustN / totalMassFlowKgS
-      : 4_500;
+    modes.length > 0 ? Math.max(...modes.map((m) => m.exhaustVelocityMs)) : 4_500;
 
   const dryMassT = Math.max(1, baseDryMassT + addedDryMassT);
   const fuelMassT =
@@ -290,6 +308,7 @@ export function aggregateMultiThrusterPropulsion(
     thrustN: finalThrustN,
     exhaustVelocityMs: effectiveExhaustVelocityMs,
     powerDrawKw: totalEnergyDrawKw,
+    modes: modes.length > 0 ? modes : undefined,
     isCrewed: crewOpts?.isCrewed,
     crewHomeworldGravityG: crewOpts?.crewHomeworldGravityG,
     crewHomeworldGravitiesG: crewOpts?.crewHomeworldGravitiesG,

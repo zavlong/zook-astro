@@ -13,10 +13,10 @@ import {
   AU_METERS,
   advanceBlendedOrbitalCoord,
   advanceDummyPlanetCoord,
+  computeBestModeOrbitalTransitProfile,
+  computeBestModeTransitProfile,
   computeBlendedOrbitalVelocityMs,
-  computeOrbitalTransitProfile,
   computePlanetSoiRadiusAU,
-  computeTransitProfile,
   DAYS_PER_MONTH,
   SECONDS_PER_MONTH,
   deriveShipKinematics,
@@ -194,26 +194,38 @@ export function computeFleetTransitProfile(
   const kin = deriveShipKinematics(spec);
   const dyn = computeDynamicShipSpeed(fleet, faction, bodies);
   const mod = dyn.hullDamageFactor * dyn.supplyFactor * dyn.techTraitFactor * dyn.gravityWellFactor;
-  const accelMs2 = Math.max(1e-5, kin.initialAccelMs2 * mod);
-  const brakeAccelMs2 = opts?.asymmetricMass ? Math.max(accelMs2, kin.finalAccelMs2 * mod) : accelMs2;
-  const deltaVMs = Math.max(100, kin.deltaVMs * Math.sqrt(Math.max(0.25, dyn.techTraitFactor)));
+  const deltaVMod = Math.sqrt(Math.max(0.25, dyn.techTraitFactor));
 
   if (opts?.originAU && opts?.targetAU) {
-    const res = computeOrbitalTransitProfile(opts.originAU, opts.targetAU, accelMs2, deltaVMs, {
+    const res = computeBestModeOrbitalTransitProfile(kin, opts.originAU, opts.targetAU, {
       starMassSolar: opts.starMassSolar ?? 1.0,
       shipMassT: kin.wetMassT,
       oneWayNoBrake: Boolean(opts.oneWayNoBrake),
-      brakeAccel: opts.asymmetricMass ? brakeAccelMs2 : undefined,
+      asymmetricMass: Boolean(opts.asymmetricMass),
+      accelMod: mod,
+      deltaVMod,
       planets: buildPlanetGravityBodies(bodies),
     });
-    return { profile: res.profile, distanceM: res.distanceM, accelMs2, brakeAccelMs2 };
+    return {
+      profile: res.profile,
+      distanceM: res.distanceM,
+      accelMs2: res.accelMs2,
+      brakeAccelMs2: res.brakeAccelMs2,
+    };
   }
 
   const distanceM = Math.max(1, distanceAU) * AU_METERS;
-  const profile = computeTransitProfile(distanceM, accelMs2, deltaVMs, Boolean(opts?.oneWayNoBrake), {
-    brakeAccel: opts?.asymmetricMass ? brakeAccelMs2 : undefined,
+  const res = computeBestModeTransitProfile(kin, distanceM, Boolean(opts?.oneWayNoBrake), {
+    asymmetricMass: Boolean(opts?.asymmetricMass),
+    accelMod: mod,
+    deltaVMod,
   });
-  return { profile, distanceM, accelMs2, brakeAccelMs2 };
+  return {
+    profile: res.profile,
+    distanceM,
+    accelMs2: res.accelMs2,
+    brakeAccelMs2: res.brakeAccelMs2,
+  };
 }
 
 export interface NextTurnStepResult {

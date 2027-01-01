@@ -5,6 +5,7 @@ import {
   advanceBlendedOrbitalCoord,
   advanceDummyPlanetCoord,
   computeBenchmarkEtas,
+  computeBestModeTransitProfile,
   computeBlendedOrbitalVelocityMs,
   computeOrbitalTransitProfile,
   computePlanetCircularVelocityMs,
@@ -305,5 +306,33 @@ describe('Hard-sci-fi propulsion & minimum-time transit solver', () => {
     const advancedIn = advanceBlendedOrbitalCoord(shipIn, 0.5, [earth, jupiter], 1.0);
     const distAfter = Math.hypot(advancedIn.xAU - jNext.xAU, advancedIn.zAU - jNext.zAU);
     expect(distAfter).toBeCloseTo(jupiterSoi * 0.5, 6);
+  });
+
+  it('picks the shortest-ETA mode independently when mixed thrusters are mounted (no blended Isp)', () => {
+    const kin = deriveShipKinematics({
+      dryMassT: 80,
+      fuelMassT: 120,
+      thrustN: 6_500_000,
+      exhaustVelocityMs: 55_000,
+      modes: [
+        { id: 'hydrox', label: 'Hydrox', count: 1, thrustN: 6_500_000, exhaustVelocityMs: 4_500, orbitalOnly: false },
+        { id: 'ion', label: 'Ion', count: 1, thrustN: 140_000, exhaustVelocityMs: 55_000, orbitalOnly: false },
+      ],
+    });
+
+    // Peak acceleration comes from Hydrox; best Δv comes from Ion
+    expect(kin.rawInitialAccelMs2).toBeCloseTo(6_500_000 / 200_000, 4);
+    expect(kin.deltaVMs).toBeCloseTo(55_000 * Math.log(200 / 80), 2);
+
+    // Ultra-short orbital hop (1,000 km LEO rendezvous) -> Hydrox wins; 1.0 AU -> Ion wins
+    const shortHop = computeBestModeTransitProfile(kin, 1_000_000);
+    const longHaul = computeBestModeTransitProfile(kin, 1.0 * AU_METERS);
+    expect(shortHop.modeId).toBe('hydrox');
+    expect(longHaul.modeId).toBe('ion');
+
+    const bench = computeBenchmarkEtas(kin);
+    expect(bench[1].activeModeId).toBe('ion');
+    expect(bench[2].activeModeId).toBe('ion');
+    expect(bench[3].activeModeId).toBe('ion');
   });
 });

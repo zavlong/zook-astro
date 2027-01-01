@@ -12,7 +12,7 @@
  *     `Net Negative Route (fuel > cargo)`
  */
 
-import { AU_METERS, computeTransitProfile, DAYS_PER_MONTH, deriveShipKinematics } from '../../sim/propulsion';
+import { AU_METERS, computeBestModeTransitProfile, DAYS_PER_MONTH, deriveShipKinematics } from '../../sim/propulsion';
 import { RESOURCE_KEYS, SHIP_CLASSES } from './catalog';
 import {
   getBodyCoordsAU,
@@ -292,7 +292,7 @@ export function evaluateTradeRoute(
     const oPos = getBodyCoordsAU(oBody, state.bodies);
     const dPos = getBodyCoordsAU(dBody, state.bodies);
     distanceAU = round2(Math.hypot(dPos.xAU - oPos.xAU, (dPos.yAU ?? 0) - (oPos.yAU ?? 0), dPos.zAU - oPos.zAU));
-    const prof = computeTransitProfile(Math.max(0.002, distanceAU) * AU_METERS, kin.initialAccelMs2, kin.deltaVMs, false);
+    const prof = computeBestModeTransitProfile(kin, Math.max(0.002, distanceAU) * AU_METERS, false).profile;
     oneWayDays = Math.max(2, Math.round(prof.etaSeconds / 86_400));
   } else if (isIntraplanetary) {
     distanceAU = 0;

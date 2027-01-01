@@ -179,7 +179,12 @@ export function DrydockAnalysisPanel({
 
           <div className="flex flex-col gap-1.5">
             <SegmentedBar label="Mass / Hull" valueText={`${massT} t · ${shipDesign.maxHull} HP`} pct={Math.min(100, (shipDesign.maxHull / 480) * 100)} tone="ok" />
-            <SegmentedBar label="Total Thrust" valueText={thrustLabel} pct={Math.min(100, (Math.log10(Math.max(1e4, thrustN)) - 4) * 20)} tone="signal" />
+            <SegmentedBar
+              label={(shipDesign.kinematics?.modes?.length ?? 0) > 1 ? 'Peak Thrust' : 'Total Thrust'}
+              valueText={thrustLabel}
+              pct={Math.min(100, (Math.log10(Math.max(1e4, thrustN)) - 4) * 20)}
+              tone="signal"
+            />
             <SegmentedBar label="Power Net" valueText={`+${powerGen} / -${powerDrain} kW`} pct={Math.min(100, (powerGen / Math.max(1, powerDrain)) * 65)} tone={powerDrain > powerGen ? 'warn' : 'accent'} />
             <SegmentedBar label="Heat Dissipation" valueText={`${heatPct}%`} pct={heatPct} tone={heatPct > 84 ? 'warn' : 'ok'} />
           </div>

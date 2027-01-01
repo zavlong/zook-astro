@@ -281,10 +281,24 @@ export function ShipMobilityReadout({
         </button>
       </div>
 
-      {/* 3 Benchmark ETA Bars (0.1 / 1.0 / 10.0 AU) */}
+      {/* 3 Benchmark ETA Bars (0.1 / 1.0 / 10.0 AU / Pluto 40) */}
       <div className="flex flex-col gap-1.5 pt-1 border-t border-line/60">
         {benchmarks.map((entry) => {
           const isBrach = entry.profile.regime === 'brachistochrone';
+          const hasMultiModes = Boolean(kinematics.modes && kinematics.modes.length > 1);
+          const shortMode = entry.activeModeId
+            ? entry.activeModeId === 'antimatter_torch'
+              ? 'AM'
+              : entry.activeModeId === 'fusion_torch'
+                ? 'Fusion'
+                : entry.activeModeId === 'ntr_core'
+                  ? 'NTR'
+                  : entry.activeModeId === 'ion_hall'
+                    ? 'Ion'
+                    : entry.activeModeId === 'chem_bell'
+                      ? 'Meth'
+                      : 'Hydrox'
+            : null;
           return (
             <div key={entry.distanceAU} className="space-y-0.5">
               <div className="flex items-center justify-between gap-1 font-mono text-[9px]">
@@ -301,6 +315,15 @@ export function ShipMobilityReadout({
                 >
                   {isBrach ? 'BRACH' : 'COAST'}
                 </span>
+                {hasMultiModes && shortMode && (
+                  <span
+                    data-benchmark-mode={entry.activeModeId}
+                    title={`Shortest ETA at this distance using ${entry.activeModeLabel ?? shortMode} mode (one thruster type fires at once)`}
+                    className="px-1 py-px rounded-[2px] border border-signal/40 bg-signal/12 text-signal text-[7px] font-semibold tracking-[0.02em]"
+                  >
+                    {shortMode}
+                  </span>
+                )}
                 <span className="text-ink font-semibold zk-num ml-auto">{entry.etaLabel}</span>
               </div>
               <div className="flex w-full h-1.5 rounded-[2px] overflow-hidden bg-fill-2/70">

@@ -365,17 +365,52 @@ export const CREW_MAX_SUSTAINED_ACCEL_MS2 = CREW_MAX_SUSTAINED_ACCEL_G * STANDAR
 export const SPEED_OF_LIGHT_MS = 299_792_458;
 export const LIGHT_YEAR_METERS = 9.4607304725808e15;
 
+export interface ThrusterModeSpec {
+  id: string;
+  label?: string;
+  count: number;
+  thrustN: number;
+  exhaustVelocityMs: number;
+  orbitalOnly?: boolean;
+}
+
+export interface DerivedModeKinematics {
+  id: string;
+  label: string;
+  count: number;
+  thrustN: number;
+  exhaustVelocityMs: number;
+  orbitalOnly: boolean;
+  initialAccelMs2: number;
+  initialAccelG: number;
+  finalAccelMs2: number;
+  finalAccelG: number;
+  rawInitialAccelMs2: number;
+  rawInitialAccelG: number;
+  rawFinalAccelMs2: number;
+  rawFinalAccelG: number;
+  burnCapped: boolean;
+  throttle: number;
+  deltaVMs: number;
+  deltaVKms: number;
+  maxCruiseSpeedMs: number;
+  maxCruiseSpeedKms: number;
+  evasionScore: number;
+}
+
 export interface ShipPropulsionSpec {
   /** Base hull + fitted component dry mass in metric tonnes. */
   dryMassT: number;
   /** Propellant tank mass in metric tonnes (adds to wet mass). */
   fuelMassT: number;
-  /** Total engine thrust in Newtons. */
+  /** Total engine thrust in Newtons (or highest single-mode thrust for mixed loadouts). */
   thrustN: number;
   /** Effective exhaust velocity v_e in m/s (tech tier). */
   exhaustVelocityMs: number;
   /** Optional propulsion electrical power draw in kW. */
   powerDrawKw?: number;
+  /** Optional distinct thruster modes (identical thrusters grouped; only one mode fires at once). */
+  modes?: readonly ThrusterModeSpec[];
   /** True for crewed hulls subject to biological sustained burn limits (`2.0 × g_homeworld`). */
   isCrewed?: boolean;
   /** Optional custom sustained acceleration limit in g (overrides species-relative formula). */
@@ -447,6 +482,8 @@ export interface DerivedKinematics {
   maxCruiseSpeedKms: number;
   /** Short-hop agility / evasion proxy [0..100] derived from initial acceleration (g). */
   evasionScore: number;
+  /** Per-mode kinematics when distinct thruster types are mounted (one fires at a time). */
+  modes?: readonly DerivedModeKinematics[];
 }
 
 export type TransitRegime = 'brachistochrone' | 'burn_coast_brake';
@@ -485,26 +522,26 @@ export interface BenchmarkEtaEntry {
   distanceM: number;
   profile: TransitProfile;
   etaLabel: string;
+  activeModeId?: string;
+  activeModeLabel?: string;
 }
 
-/**
- * Derives fundamental rocket kinematics from dry mass, fuel mass, thrust, and v_e.
- */
-export function deriveShipKinematics(spec: ShipPropulsionSpec): DerivedKinematics {
-  const dryMassT = Math.max(0.1, spec.dryMassT);
-  const fuelMassT = Math.max(0, spec.fuelMassT);
-  const wetMassT = dryMassT + fuelMassT;
-  const massRatio = wetMassT / dryMassT;
-  const thrustN = Math.max(1, spec.thrustN);
-  const exhaustVelocityMs = Math.max(100, spec.exhaustVelocityMs);
-
-  const rawInitialAccelMs2 = thrustN / (wetMassT * 1000);
-  const rawFinalAccelMs2 = thrustN / (dryMassT * 1000);
+function deriveSingleModeKinematics(
+  wetMassT: number,
+  dryMassT: number,
+  massRatio: number,
+  thrustN: number,
+  exhaustVelocityMs: number,
+  isCrewed: boolean,
+  accelCapG: number | null,
+  meta: { id: string; label: string; count: number; orbitalOnly: boolean }
+): DerivedModeKinematics {
+  const safeThrust = Math.max(1, thrustN);
+  const safeVe = Math.max(100, exhaustVelocityMs);
+  const rawInitialAccelMs2 = safeThrust / (wetMassT * 1000);
+  const rawFinalAccelMs2 = safeThrust / (dryMassT * 1000);
   const rawInitialAccelG = rawInitialAccelMs2 / STANDARD_GRAVITY;
   const rawFinalAccelG = rawFinalAccelMs2 / STANDARD_GRAVITY;
-
-  const isCrewed = Boolean(spec.isCrewed);
-  const { accelCapG, crewMinHomeworldGravityG } = resolveCrewAccelCapG(spec);
   const capMs2 = accelCapG !== null ? accelCapG * STANDARD_GRAVITY : Infinity;
   const initialAccelMs2 = Math.min(rawInitialAccelMs2, capMs2);
   const finalAccelMs2 = Math.min(rawFinalAccelMs2, capMs2);
@@ -515,21 +552,19 @@ export function deriveShipKinematics(spec: ShipPropulsionSpec): DerivedKinematic
     isCrewed && rawInitialAccelMs2 > 1e-9
       ? Math.min(1.0, initialAccelMs2 / rawInitialAccelMs2)
       : 1.0;
-
-  const deltaVMs = exhaustVelocityMs * Math.log(massRatio);
+  const deltaVMs = safeVe * Math.log(massRatio);
   const maxCruiseSpeedMs = 0.5 * deltaVMs;
-
-  // Smooth diminishing-returns evasion/agility score from initial acceleration in g
   const evasionScore = Math.max(
     1,
     Math.min(100, Math.round(100 * (1 - Math.exp(-initialAccelG * 4.5))))
   );
-
   return {
-    dryMassT: Math.round(dryMassT * 10) / 10,
-    fuelMassT: Math.round(fuelMassT * 10) / 10,
-    wetMassT: Math.round(wetMassT * 10) / 10,
-    massRatio: Math.round(massRatio * 1000) / 1000,
+    id: meta.id,
+    label: meta.label,
+    count: meta.count,
+    thrustN: safeThrust,
+    exhaustVelocityMs: safeVe,
+    orbitalOnly: meta.orbitalOnly,
     initialAccelMs2,
     initialAccelG,
     finalAccelMs2,
@@ -538,16 +573,97 @@ export function deriveShipKinematics(spec: ShipPropulsionSpec): DerivedKinematic
     rawInitialAccelG,
     rawFinalAccelMs2,
     rawFinalAccelG,
-    isCrewed,
     burnCapped,
-    accelCapG,
-    crewMinHomeworldGravityG,
     throttle,
     deltaVMs,
     deltaVKms: deltaVMs / 1000,
     maxCruiseSpeedMs,
     maxCruiseSpeedKms: maxCruiseSpeedMs / 1000,
     evasionScore,
+  };
+}
+
+/**
+ * Derives fundamental rocket kinematics from dry mass, fuel mass, thrust, and v_e.
+ * When distinct thruster `modes` are present, only one mode fires at once:
+ * acceleration/thrust summary comes from the highest-thrust mode and Δv/cruise
+ * summary comes from the highest-exhaust-velocity mode (never blending incompatible v_e).
+ */
+export function deriveShipKinematics(spec: ShipPropulsionSpec): DerivedKinematics {
+  const dryMassT = Math.max(0.1, spec.dryMassT);
+  const fuelMassT = Math.max(0, spec.fuelMassT);
+  const wetMassT = dryMassT + fuelMassT;
+  const massRatio = wetMassT / dryMassT;
+
+  const isCrewed = Boolean(spec.isCrewed);
+  const { accelCapG, crewMinHomeworldGravityG } = resolveCrewAccelCapG(spec);
+
+  const modes: DerivedModeKinematics[] | undefined =
+    spec.modes && spec.modes.length > 0
+      ? spec.modes.map((m) =>
+          deriveSingleModeKinematics(
+            wetMassT,
+            dryMassT,
+            massRatio,
+            m.thrustN,
+            m.exhaustVelocityMs,
+            isCrewed,
+            accelCapG,
+            {
+              id: m.id,
+              label: m.label ?? m.id,
+              count: Math.max(1, m.count),
+              orbitalOnly: Boolean(m.orbitalOnly),
+            }
+          )
+        )
+      : undefined;
+
+  let peakThrustMode: DerivedModeKinematics;
+  let bestDvMode: DerivedModeKinematics;
+
+  if (modes && modes.length > 0) {
+    peakThrustMode = modes.reduce((best, cur) => (cur.thrustN > best.thrustN ? cur : best), modes[0]);
+    bestDvMode = modes.reduce((best, cur) => (cur.deltaVMs > best.deltaVMs ? cur : best), modes[0]);
+  } else {
+    const single = deriveSingleModeKinematics(
+      wetMassT,
+      dryMassT,
+      massRatio,
+      spec.thrustN,
+      spec.exhaustVelocityMs,
+      isCrewed,
+      accelCapG,
+      { id: 'primary', label: 'Primary', count: 1, orbitalOnly: false }
+    );
+    peakThrustMode = single;
+    bestDvMode = single;
+  }
+
+  return {
+    dryMassT: Math.round(dryMassT * 10) / 10,
+    fuelMassT: Math.round(fuelMassT * 10) / 10,
+    wetMassT: Math.round(wetMassT * 10) / 10,
+    massRatio: Math.round(massRatio * 1000) / 1000,
+    initialAccelMs2: peakThrustMode.initialAccelMs2,
+    initialAccelG: peakThrustMode.initialAccelG,
+    finalAccelMs2: peakThrustMode.finalAccelMs2,
+    finalAccelG: peakThrustMode.finalAccelG,
+    rawInitialAccelMs2: peakThrustMode.rawInitialAccelMs2,
+    rawInitialAccelG: peakThrustMode.rawInitialAccelG,
+    rawFinalAccelMs2: peakThrustMode.rawFinalAccelMs2,
+    rawFinalAccelG: peakThrustMode.rawFinalAccelG,
+    isCrewed,
+    burnCapped: peakThrustMode.burnCapped,
+    accelCapG,
+    crewMinHomeworldGravityG,
+    throttle: peakThrustMode.throttle,
+    deltaVMs: bestDvMode.deltaVMs,
+    deltaVKms: bestDvMode.deltaVKms,
+    maxCruiseSpeedMs: bestDvMode.maxCruiseSpeedMs,
+    maxCruiseSpeedKms: bestDvMode.maxCruiseSpeedKms,
+    evasionScore: peakThrustMode.evasionScore,
+    modes,
   };
 }
 
@@ -889,22 +1005,135 @@ export function formatEtaDuration(etaSeconds: number): string {
   return `${(months / 12).toFixed(1)} yr`;
 }
 
+export interface BestModeTransitResult {
+  profile: TransitProfile;
+  modeId?: string;
+  modeLabel?: string;
+  accelMs2: number;
+  brakeAccelMs2: number;
+}
+
+/**
+ * Evaluates each mounted thruster mode independently (never mixing one mode's
+ * thrust with another mode's exhaust velocity) and returns the shortest ETA.
+ */
+export function computeBestModeTransitProfile(
+  kin: DerivedKinematics,
+  distanceM: number,
+  oneWayNoBrake = false,
+  opts?: { asymmetricMass?: boolean; accelMod?: number; deltaVMod?: number }
+): BestModeTransitResult {
+  const aMod = opts?.accelMod ?? 1;
+  const dvMod = opts?.deltaVMod ?? 1;
+  const asym = Boolean(opts?.asymmetricMass) && !oneWayNoBrake;
+
+  if (!kin.modes || kin.modes.length === 0) {
+    const accelMs2 = Math.max(1e-5, kin.initialAccelMs2 * aMod);
+    const brakeAccelMs2 = asym ? Math.max(accelMs2, kin.finalAccelMs2 * aMod) : accelMs2;
+    const dv = Math.max(0, kin.deltaVMs * dvMod);
+    return {
+      profile: computeTransitProfile(distanceM, accelMs2, dv, oneWayNoBrake, {
+        brakeAccel: asym ? brakeAccelMs2 : undefined,
+      }),
+      accelMs2,
+      brakeAccelMs2,
+    };
+  }
+
+  let best: BestModeTransitResult | null = null;
+  for (const m of kin.modes) {
+    const accelMs2 = Math.max(1e-5, m.initialAccelMs2 * aMod);
+    const brakeAccelMs2 = asym ? Math.max(accelMs2, m.finalAccelMs2 * aMod) : accelMs2;
+    const dv = Math.max(0, m.deltaVMs * dvMod);
+    const profile = computeTransitProfile(distanceM, accelMs2, dv, oneWayNoBrake, {
+      brakeAccel: asym ? brakeAccelMs2 : undefined,
+    });
+    if (!best || profile.etaSeconds < best.profile.etaSeconds) {
+      best = { profile, modeId: m.id, modeLabel: m.label, accelMs2, brakeAccelMs2 };
+    }
+  }
+  return best!;
+}
+
+/**
+ * Orbital-velocity-matched equivalent of `computeBestModeTransitProfile`: picks the
+ * single thruster mode yielding the shortest orbital intercept ETA.
+ */
+export function computeBestModeOrbitalTransitProfile(
+  kin: DerivedKinematics,
+  originAU: PlanarCoordAU,
+  targetAU: PlanarCoordAU,
+  opts?: {
+    starMassSolar?: number;
+    shipMassT?: number;
+    oneWayNoBrake?: boolean;
+    asymmetricMass?: boolean;
+    accelMod?: number;
+    deltaVMod?: number;
+    planets?: readonly PlanetGravityBody[];
+  }
+): BestModeTransitResult & { distanceM: number } {
+  const aMod = opts?.accelMod ?? 1;
+  const dvMod = opts?.deltaVMod ?? 1;
+  const oneWay = Boolean(opts?.oneWayNoBrake);
+  const asym = Boolean(opts?.asymmetricMass) && !oneWay;
+
+  if (!kin.modes || kin.modes.length === 0) {
+    const accelMs2 = Math.max(1e-5, kin.initialAccelMs2 * aMod);
+    const brakeAccelMs2 = asym ? Math.max(accelMs2, kin.finalAccelMs2 * aMod) : accelMs2;
+    const dv = Math.max(100, kin.deltaVMs * dvMod);
+    const res = computeOrbitalTransitProfile(originAU, targetAU, accelMs2, dv, {
+      starMassSolar: opts?.starMassSolar ?? 1.0,
+      shipMassT: opts?.shipMassT ?? kin.wetMassT,
+      oneWayNoBrake: oneWay,
+      brakeAccel: asym ? brakeAccelMs2 : undefined,
+      planets: opts?.planets,
+    });
+    return { profile: res.profile, distanceM: res.distanceM, accelMs2, brakeAccelMs2 };
+  }
+
+  let best: (BestModeTransitResult & { distanceM: number }) | null = null;
+  for (const m of kin.modes) {
+    const accelMs2 = Math.max(1e-5, m.initialAccelMs2 * aMod);
+    const brakeAccelMs2 = asym ? Math.max(accelMs2, m.finalAccelMs2 * aMod) : accelMs2;
+    const dv = Math.max(100, m.deltaVMs * dvMod);
+    const res = computeOrbitalTransitProfile(originAU, targetAU, accelMs2, dv, {
+      starMassSolar: opts?.starMassSolar ?? 1.0,
+      shipMassT: opts?.shipMassT ?? kin.wetMassT,
+      oneWayNoBrake: oneWay,
+      brakeAccel: asym ? brakeAccelMs2 : undefined,
+      planets: opts?.planets,
+    });
+    if (!best || res.profile.etaSeconds < best.profile.etaSeconds) {
+      best = {
+        profile: res.profile,
+        distanceM: res.distanceM,
+        modeId: m.id,
+        modeLabel: m.label,
+        accelMs2,
+        brakeAccelMs2,
+      };
+    }
+  }
+  return best!;
+}
+
 export function computeBenchmarkEtas(
   kin: DerivedKinematics,
   opts?: { oneWayNoBrake?: boolean; asymmetricMass?: boolean }
 ): BenchmarkEtaEntry[] {
   const oneWay = Boolean(opts?.oneWayNoBrake);
-  const brakeAccel = opts?.asymmetricMass && !oneWay ? kin.finalAccelMs2 : undefined;
+  const asym = Boolean(opts?.asymmetricMass) && !oneWay;
   return BENCHMARK_DISTANCES_AU.map((distanceAU) => {
     const distanceM = distanceAU * AU_METERS;
-    const profile = computeTransitProfile(distanceM, kin.initialAccelMs2, kin.deltaVMs, oneWay, {
-      brakeAccel,
-    });
+    const best = computeBestModeTransitProfile(kin, distanceM, oneWay, { asymmetricMass: asym });
     return {
       distanceAU,
       distanceM,
-      profile,
-      etaLabel: formatEtaDuration(profile.etaSeconds),
+      profile: best.profile,
+      etaLabel: formatEtaDuration(best.profile.etaSeconds),
+      activeModeId: best.modeId,
+      activeModeLabel: best.modeLabel,
     };
   });
 }

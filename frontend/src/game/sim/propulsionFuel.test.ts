@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   AU_METERS,
+  computeBestModeTransitProfile,
   computeInterstellarBrachistochrone,
   computeTransitProfile,
   SECONDS_PER_DAY,
@@ -190,7 +191,9 @@ describe('Starship Fuel Economy, 6 Propulsion Tiers, Multi-Thruster Stacking, An
     const iMod = SHIP_MODULES.find((m) => m.id === 'ion_hall')!;
 
     expect(mixed.thrusters).toEqual(['hydrox_bell', 'hydrox_bell', 'ion_hall']);
-    expect(mixed.totalThrustN).toBeCloseTo(hMod.thrustN! * 2 + iMod.thrustN!, 0);
+    // Mixed types fire one mode at once -> peak thrust is highest mode (2× Hydrox, NOT 2H + 1I)
+    expect(mixed.totalThrustN).toBeCloseTo(hMod.thrustN! * 2, 0);
+    expect(mixed.kinematics?.modes).toHaveLength(2);
     expect(mixed.totalFuelConsumption?.gas).toBeCloseTo(hMod.fuelConsumption!.gas! * 2 + iMod.fuelConsumption!.gas!, 2);
     expect(mixed.totalFuelConsumption?.oxygen).toBeCloseTo(hMod.fuelConsumption!.oxygen! * 2, 2);
     expect(mixed.totalFuelConsumption?.nobleGases).toBeCloseTo(iMod.fuelConsumption!.nobleGases!, 2);
@@ -200,6 +203,46 @@ describe('Starship Fuel Economy, 6 Propulsion Tiers, Multi-Thruster Stacking, An
     expect(mixed.fuelManifest).toEqual(['gas', 'oxygen', 'nobleGases', 'energy']);
     expect(formatFuelManifestLabel(mixed.fuelManifest!, RESOURCE_META)).toBe(
       'Hydrogen & Helium + Oxygen + Heavy Noble Gases + Energy'
+    );
+
+    // Hydrox + Ion: gets Hydrox Earth-launch TWR AND Ion interplanetary Δv / shortest ETA!
+    const hPlusI = computeShipDesignStats(
+      'shuttle',
+      baseMods,
+      'Hydrox+Ion',
+      'hi-1',
+      undefined,
+      ['hydrox_bell', 'ion_hall']
+    );
+    const ionOnly = computeShipDesignStats(
+      'shuttle',
+      baseMods,
+      'IonOnly',
+      'i-1',
+      undefined,
+      ['ion_hall']
+    );
+    expect(hPlusI.surfaceSafeAccelG!).toBeGreaterThan(1.0); // Earth-launch capable via Hydrox!
+    expect(hPlusI.kinematics!.deltaVKms).toBeGreaterThan(ionOnly.kinematics!.deltaVKms * 0.85); // Ion-class Δv!
+    expect(hPlusI.kinematics!.maxCruiseSpeedKms).toBeGreaterThan(15); // ~18.8 km/s Ion cruise, NOT ~3.7 km/s chemical!
+    const hopShort = computeBestModeTransitProfile(hPlusI.kinematics!, 1_000_000); // 1,000 km LEO hop
+    const hop1AU = computeBestModeTransitProfile(hPlusI.kinematics!, 1.0 * AU_METERS);
+    expect(hopShort.modeId).toBe('hydrox_bell'); // Hydrox wins ultra-short orbital hop!
+    expect(hop1AU.modeId).toBe('ion_hall'); // Ion wins 1.0 AU interplanetary cruise!
+    const hydroxOnly1AU = computeBestModeTransitProfile(singleH.kinematics!, 1.0 * AU_METERS);
+    expect(hop1AU.profile.etaSeconds).toBeLessThan(hydroxOnly1AU.profile.etaSeconds * 0.5);
+
+    // Antimatter + Hydrox hybrid: Antimatter wins 40 AU ETA, Hydrox covers Earth launch, no fake combined thrust!
+    const amOnly = computeShipDesignStats('shuttle', baseMods, 'AM', 'am-o', 600, ['antimatter_torch']);
+    const amPlusH = computeShipDesignStats('shuttle', baseMods, 'AM+H', 'am-h', 600, ['antimatter_torch', 'hydrox_bell']);
+    const amMod = SHIP_MODULES.find((m) => m.id === 'antimatter_torch')!;
+    expect(amPlusH.totalThrustN).toBeCloseTo(amMod.thrustN!, 0); // NOT am + hydrox
+    expect(amPlusH.surfaceSafeAccelG!).toBeGreaterThan(0.5);
+    const plutoHybrid = computeBestModeTransitProfile(amPlusH.kinematics!, 40 * AU_METERS);
+    expect(plutoHybrid.modeId).toBe('antimatter_torch');
+    expect(plutoHybrid.profile.etaSeconds).toBeCloseTo(
+      computeBestModeTransitProfile(amOnly.kinematics!, 40 * AU_METERS).profile.etaSeconds,
+      -1
     );
   });
 
