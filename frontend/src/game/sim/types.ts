@@ -673,6 +673,12 @@ export interface ShipDesign {
   totalThrustN?: number;
   totalFuelConsumption?: Partial<ResourceMap>;
   totalEnergyDrawKw?: number;
+  /** Proportional throttle factor `a_eff / (totalThrust / totalMass)` (`1.0` for unmanned hulls). */
+  throttle?: number;
+  /** Throttled instantaneous fuel/antimatter burn per month (`totalFuelConsumption * throttle`). */
+  effectiveFuelBurn?: Partial<ResourceMap>;
+  /** Throttled engine energy draw in kW (`totalEnergyDrawKw * throttle`). */
+  effectiveEnergyDrawKw?: number;
   /** Deduplicated union of fuel resources required by all equipped thrusters + FTL. */
   fuelManifest?: GameResourceKey[];
   /** True when a separate FTL Drive module is installed (interstellar only). */

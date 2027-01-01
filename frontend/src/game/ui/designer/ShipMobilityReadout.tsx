@@ -69,14 +69,14 @@ export function ShipMobilityReadout({
       {kinematics.burnCapped && kinematics.accelCapG !== null && (
         <div
           data-burn-capped-badge
-          title={`Uncapped thrust-to-mass: ${kinematics.rawInitialAccelG.toFixed(2)} G wet / ${kinematics.rawFinalAccelG.toFixed(2)} G dry · Species limit: 2.0× ${(kinematics.crewMinHomeworldGravityG ?? 1).toFixed(2)} g homeworld gravity. Extra thrust helps heavier payloads or unmanned variants.`}
+          title={`Uncapped thrust-to-mass: ${kinematics.rawInitialAccelG.toFixed(2)} G wet / ${kinematics.rawFinalAccelG.toFixed(2)} G dry · Species limit: 2.0× ${(kinematics.crewMinHomeworldGravityG ?? 1).toFixed(2)} g homeworld gravity · Proportional fuel, antimatter & energy burn throttled to ${(kinematics.throttle * 100).toFixed(kinematics.throttle < 0.1 ? 1 : 0)}%.`}
           className="rounded-[3px] border border-amber-400/50 bg-amber-500/14 px-2 py-1 flex items-center justify-between gap-1 font-mono text-[8.5px] text-amber-300"
         >
           <span className="font-semibold">
             Burn Capped: {kinematics.accelCapG.toFixed(1)} G (Crew Safety)
           </span>
-          <span className="text-[7.5px] text-amber-200/80 zk-num shrink-0">
-            raw {kinematics.rawInitialAccelG.toFixed(1)}g
+          <span className="text-[7.5px] text-amber-200/85 zk-num shrink-0">
+            {(kinematics.throttle * 100).toFixed(kinematics.throttle < 0.1 ? 1 : 0)}% · raw {kinematics.rawInitialAccelG.toFixed(1)}g
           </span>
         </div>
       )}

@@ -124,8 +124,12 @@ export function DrydockAnalysisPanel({
     const installedCount = (shipThrusters.length > 0 ? 1 : 0) + SLOT_ORDER.filter((c) => Boolean(shipModules[c])).length;
     const massT = Math.round(shipDesign.kinematics?.wetMassT ?? (48 + shipDesign.maxHull * 0.95));
     const powerGen = shipModules.power === 'fission_bus' ? 95 : shipModules.power === 'rtg_array' ? 52 : shipModules.power === 'pv_wing' ? 38 : 12;
-    const powerDrain = Math.round(shipDesign.totalEnergyDrawKw ?? (18 + installedCount * 7));
-    const heatPct = Math.min(100, Math.round(38 + installedCount * 7 + shipThrusters.length * 6));
+    const throttle = shipDesign.throttle ?? shipDesign.kinematics?.throttle ?? 1.0;
+    const isThrottled = throttle < 0.999;
+    const throttlePctLabel = `${(throttle * 100).toFixed(throttle < 0.1 ? 1 : 0)}%`;
+    const rawPowerDrain = Math.round(shipDesign.totalEnergyDrawKw ?? (18 + installedCount * 7));
+    const powerDrain = Math.round((shipDesign.effectiveEnergyDrawKw ?? rawPowerDrain) * 10) / 10;
+    const heatPct = Math.min(100, Math.round(32 + installedCount * 6 + shipThrusters.length * 8 * throttle));
     const thrustN = shipDesign.totalThrustN ?? shipDesign.propulsion?.thrustN ?? 0;
     const thrustLabel =
       thrustN >= 1_000_000
@@ -133,6 +137,11 @@ export function DrydockAnalysisPanel({
         : `${Math.round(thrustN / 1_000)} kN`;
     const manifest = shipDesign.fuelManifest ?? [];
     const manifestText = formatFuelManifestLabel(manifest, RESOURCE_META);
+    const activeBurnMap = isThrottled
+      ? (shipDesign.effectiveFuelBurn ?? shipDesign.totalFuelConsumption ?? {})
+      : (shipDesign.totalFuelConsumption ?? {});
+    const fmtBurn = (v: number) =>
+      v < 0.01 ? v.toFixed(4) : v < 0.1 ? v.toFixed(3) : v < 10 ? v.toFixed(2).replace(/\.?0+$/, '') : Math.round(v).toString();
 
     return (
       <aside className="pointer-events-auto zk-glass w-[274px] max-w-[30vw] max-h-full rounded-md border border-rim/90 bg-[rgb(6_10_18/0.86)] backdrop-blur-md shadow-zk-2 flex flex-col overflow-hidden">
@@ -170,7 +179,18 @@ export function DrydockAnalysisPanel({
           <div className="rounded-sm border border-signal/40 bg-signal/10 p-2 flex flex-col gap-1.5 font-mono text-[9px]">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[8px] uppercase tracking-[0.05em] text-signal font-semibold">Fuel Manifest</span>
-              <span className="text-[8px] text-ink-3">{manifest.length} req</span>
+              <div className="flex items-center gap-1">
+                {isThrottled && (
+                  <span
+                    data-throttle-badge
+                    className="px-1 py-px rounded-xs border border-amber-400/50 bg-amber-500/16 text-amber-300 text-[7.5px] zk-num"
+                    title={`Proportional fuel, antimatter & energy throttling active: throttle = a_eff / a_raw = ${throttlePctLabel}`}
+                  >
+                    Throttle {throttlePctLabel}
+                  </span>
+                )}
+                <span className="text-[8px] text-ink-3">{manifest.length} req</span>
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-1" title={manifestText}>
               {manifest.length > 0 ? (
@@ -185,12 +205,35 @@ export function DrydockAnalysisPanel({
               )}
             </div>
             <div className="flex items-center justify-between gap-2 pt-1 border-t border-line/60">
-              <span className="text-[8px] uppercase text-ink-3">Burn / mo</span>
-              <ResourceCostStrip cost={shipDesign.totalFuelConsumption ?? {}} iconSize={10} />
+              <span className="text-[8px] uppercase text-ink-3 shrink-0">
+                Burn / mo
+              </span>
+              {isThrottled ? (
+                <div
+                  className="flex flex-wrap items-center justify-end gap-1.5 text-[8.5px]"
+                  title="Throttled effective burn vs un-throttled peak burn"
+                >
+                  {Object.entries(activeBurnMap)
+                    .filter(([, v]) => typeof v === 'number' && v > 0)
+                    .map(([k, v]) => (
+                      <span key={k} className="inline-flex items-center gap-0.5 text-amber-200 zk-num">
+                        <ResourceIcon resource={k as keyof ResourceMap} size={10} />
+                        {fmtBurn(v!)}
+                      </span>
+                    ))}
+                </div>
+              ) : (
+                <ResourceCostStrip cost={activeBurnMap} iconSize={10} />
+              )}
             </div>
             <div className="flex items-center justify-between gap-2 text-[8px]">
               <span className="uppercase text-ink-3">Energy Draw</span>
-              <span className="text-ink zk-num">{powerDrain} kW</span>
+              <span className="text-ink zk-num">
+                {powerDrain} kW
+                {isThrottled && (
+                  <span className="text-ink-3 ml-1">(peak {rawPowerDrain})</span>
+                )}
+              </span>
             </div>
           </div>
 

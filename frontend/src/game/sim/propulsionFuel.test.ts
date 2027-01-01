@@ -7,6 +7,7 @@ import {
 } from '../../sim/propulsion';
 import { DISTRICTS, ORBITAL_MODULES, RESOURCE_META } from './catalog';
 import { computeShipDesignStats, SHIP_MODULES } from './designerCatalog';
+import { runMonthlyEconomy } from './economyTick';
 import { createInitialGameState } from './initialState';
 import {
   canBuildDeadStarHarvester,
@@ -125,6 +126,51 @@ describe('Starship Fuel Economy, 6 Propulsion Tiers, Multi-Thruster Stacking, An
     const iso = computeInterstellarBrachistochrone(4.24, am.kinematics!.initialAccelMs2);
     expect(iso.peakVelocityFracC).toBeGreaterThan(0.9);
     expect(iso.coordinateYears).toBeGreaterThan(4.24);
+
+    // Fuel-Throttling Efficiency: proportional burn & energy reduction when crew-capped
+    expect(amUnmanned.throttle).toBe(1.0);
+    expect(amUnmanned.effectiveFuelBurn?.antimatter).toBe(amUnmanned.totalFuelConsumption?.antimatter);
+    expect(amUnmanned.effectiveEnergyDrawKw).toBe(amUnmanned.totalEnergyDrawKw);
+
+    const expectedThrottle = am.kinematics!.initialAccelMs2 / am.kinematics!.rawInitialAccelMs2;
+    expect(am.throttle).toBeCloseTo(expectedThrottle, 4);
+    expect(am.throttle!).toBeGreaterThan(0);
+    expect(am.throttle!).toBeLessThan(0.05);
+    expect(am.effectiveFuelBurn?.antimatter).toBeCloseTo(
+      am.totalFuelConsumption!.antimatter! * expectedThrottle,
+      3
+    );
+    expect(am.effectiveFuelBurn?.gas).toBeCloseTo(
+      am.totalFuelConsumption!.gas! * expectedThrottle,
+      3
+    );
+    expect(am.effectiveEnergyDrawKw).toBeCloseTo(
+      am.totalEnergyDrawKw! * expectedThrottle,
+      1
+    );
+    expect(amLowG.throttle!).toBeLessThan(am.throttle!);
+    expect(amLowG.effectiveFuelBurn!.antimatter!).toBeLessThan(am.effectiveFuelBurn!.antimatter!);
+
+    // Live economy deducts throttled effectiveFuelBurn for crewed AM vs full burn for unmanned AM
+    const econCrewed = createInitialGameState({ seed: 2028, tickMode: 'wego' });
+    const econUnmanned = createInitialGameState({ seed: 2028, tickMode: 'wego' });
+    const pC = econCrewed.factions.find((f) => f.isPlayer)!;
+    const pU = econUnmanned.factions.find((f) => f.isPlayer)!;
+    pC.resources.antimatter = 50;
+    pU.resources.antimatter = 50;
+    econCrewed.shipDesigns.push(am);
+    econUnmanned.shipDesigns.push(amUnmanned);
+    econCrewed.fleets = [
+      { ...econCrewed.fleets[0], id: 'fl-am-c', factionId: pC.id, shipClass: 'shuttle', designId: am.id, targetBodyId: econCrewed.bodies[1].id },
+    ];
+    econUnmanned.fleets = [
+      { ...econUnmanned.fleets[0], id: 'fl-am-u', factionId: pU.id, shipClass: 'freighter', designId: amUnmanned.id, targetBodyId: econUnmanned.bodies[1].id },
+    ];
+    runMonthlyEconomy(econCrewed);
+    runMonthlyEconomy(econUnmanned);
+    const crewedSpent = 50 - econCrewed.factions.find((f) => f.isPlayer)!.resources.antimatter;
+    const unmannedSpent = 50 - econUnmanned.factions.find((f) => f.isPlayer)!.resources.antimatter;
+    expect(crewedSpent).toBeLessThan(unmannedSpent);
   });
 
   it('stacks multiple mixed thrusters additively and builds deduplicated Fuel Manifest', () => {

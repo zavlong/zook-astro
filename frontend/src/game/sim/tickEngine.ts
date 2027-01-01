@@ -179,6 +179,7 @@ function cloneState(state: GameState): GameState {
       modules: { ...d.modules },
       thrusters: d.thrusters ? [...d.thrusters] : undefined,
       totalFuelConsumption: d.totalFuelConsumption ? { ...d.totalFuelConsumption } : undefined,
+      effectiveFuelBurn: d.effectiveFuelBurn ? { ...d.effectiveFuelBurn } : undefined,
       fuelManifest: d.fuelManifest ? [...d.fuelManifest] : undefined,
       cost: { ...d.cost },
       upkeep: { ...d.upkeep },

@@ -651,10 +651,11 @@ export function runMonthlyEconomy(state: GameState): void {
       const design = fl.designId
         ? state.shipDesigns.find((d) => d.id === fl.designId)
         : undefined;
-      if (!design?.totalFuelConsumption) continue;
+      const burnMap = design?.effectiveFuelBurn ?? design?.totalFuelConsumption;
+      if (!burnMap) continue;
       const burnMult = isFleetInTransit(fl) ? 1.0 : 0.35;
       const fleetFlow = emptyResourceMap();
-      for (const [kRaw, v] of Object.entries(design.totalFuelConsumption)) {
+      for (const [kRaw, v] of Object.entries(burnMap)) {
         const k = kRaw as GameResourceKey;
         if (typeof v === 'number' && v > 0) {
           fleetFlow[k] -= v * burnMult;
@@ -1023,9 +1024,10 @@ export function computeResourceFlowBreakdown(
     const design = fl.designId
       ? state.shipDesigns.find((d) => d.id === fl.designId)
       : undefined;
-    if (!design?.totalFuelConsumption) continue;
+    const burnMap = design?.effectiveFuelBurn ?? design?.totalFuelConsumption;
+    if (!burnMap) continue;
     const burnMult = isFleetInTransit(fl) ? 1.0 : 0.35;
-    for (const [kRaw, v] of Object.entries(design.totalFuelConsumption)) {
+    for (const [kRaw, v] of Object.entries(burnMap)) {
       const k = kRaw as GameResourceKey;
       if (typeof v === 'number' && v > 0) {
         pushExpense(k, 'fleet_fuel', 'Fleet Fuel & Propellant', v * burnMult, true);

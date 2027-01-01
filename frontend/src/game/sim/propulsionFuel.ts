@@ -149,6 +149,9 @@ export interface MultiThrusterAggregation {
   effectiveExhaustVelocityMs: number;
   totalFuelConsumption: Partial<ResourceMap>;
   totalEnergyDrawKw: number;
+  throttle: number;
+  effectiveFuelBurn: Partial<ResourceMap>;
+  effectiveEnergyDrawKw: number;
   fuelManifest: GameResourceKey[];
   addedDryMassT: number;
   addedFuelMassT: number;
@@ -276,12 +279,25 @@ export function aggregateMultiThrusterPropulsion(
     crewHomeworldGravitiesG: crewOpts?.crewHomeworldGravitiesG,
   };
 
+  const kinematics = deriveShipKinematics(propulsion);
+  const throttle = kinematics.throttle;
+  const effectiveFuelBurn: Partial<ResourceMap> = {};
+  for (const [k, v] of Object.entries(totalFuelConsumption)) {
+    if (typeof v === 'number' && v > 0) {
+      effectiveFuelBurn[k as GameResourceKey] = Math.round(v * throttle * 10000) / 10000;
+    }
+  }
+  const effectiveEnergyDrawKw = Math.round(totalEnergyDrawKw * throttle * 100) / 100;
+
   return {
     thrusters: resolvedIds,
     totalThrustN: finalThrustN,
     effectiveExhaustVelocityMs,
     totalFuelConsumption,
     totalEnergyDrawKw,
+    throttle,
+    effectiveFuelBurn,
+    effectiveEnergyDrawKw,
     fuelManifest: sortFuelManifest(manifestSet),
     addedDryMassT,
     addedFuelMassT,
@@ -293,7 +309,7 @@ export function aggregateMultiThrusterPropulsion(
     speedBonus,
     hasFtlDrive,
     propulsion,
-    kinematics: deriveShipKinematics(propulsion),
+    kinematics,
   };
 }
 

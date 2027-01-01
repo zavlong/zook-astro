@@ -266,9 +266,11 @@ export function evaluateTradeRoute(
   const roundTripDays = oneWayDays * 2;
 
   const baseBurn =
-    activeDesign?.totalFuelConsumption && Object.keys(activeDesign.totalFuelConsumption).length > 0
-      ? activeDesign.totalFuelConsumption
-      : defaultFuelBurnForHull(hullId);
+    activeDesign?.effectiveFuelBurn && Object.keys(activeDesign.effectiveFuelBurn).length > 0
+      ? activeDesign.effectiveFuelBurn
+      : activeDesign?.totalFuelConsumption && Object.keys(activeDesign.totalFuelConsumption).length > 0
+        ? activeDesign.totalFuelConsumption
+        : defaultFuelBurnForHull(hullId);
   const isChemical =
     !activeDesign?.thrusters ||
     activeDesign.thrusters.length === 0

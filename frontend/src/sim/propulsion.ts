@@ -439,6 +439,8 @@ export interface DerivedKinematics {
   burnCapped: boolean;
   accelCapG: number | null;
   crewMinHomeworldGravityG: number | null;
+  /** Proportional throttle factor `a_eff / a_raw` (`0 < throttle <= 1`; always `1.0` for unmanned hulls). */
+  throttle: number;
   deltaVMs: number;
   deltaVKms: number;
   maxCruiseSpeedMs: number;
@@ -509,6 +511,10 @@ export function deriveShipKinematics(spec: ShipPropulsionSpec): DerivedKinematic
   const initialAccelG = initialAccelMs2 / STANDARD_GRAVITY;
   const finalAccelG = finalAccelMs2 / STANDARD_GRAVITY;
   const burnCapped = isCrewed && accelCapG !== null && rawInitialAccelG > accelCapG + 1e-4;
+  const throttle =
+    isCrewed && rawInitialAccelMs2 > 1e-9
+      ? Math.min(1.0, initialAccelMs2 / rawInitialAccelMs2)
+      : 1.0;
 
   const deltaVMs = exhaustVelocityMs * Math.log(massRatio);
   const maxCruiseSpeedMs = 0.5 * deltaVMs;
@@ -536,6 +542,7 @@ export function deriveShipKinematics(spec: ShipPropulsionSpec): DerivedKinematic
     burnCapped,
     accelCapG,
     crewMinHomeworldGravityG,
+    throttle,
     deltaVMs,
     deltaVKms: deltaVMs / 1000,
     maxCruiseSpeedMs,
