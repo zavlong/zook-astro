@@ -14,6 +14,7 @@ export type ContinuousShipPhase = 'burn' | 'coast' | 'brake' | 'orbit';
 
 export interface ContinuousTrailPoint {
   xAU: number;
+  yAU?: number;
   zAU: number;
 }
 
@@ -36,6 +37,7 @@ export interface ContinuousShipState {
   yAU: number;
   zAU: number;
   vxAU: number;
+  vyAU?: number;
   vzAU: number;
   phase: ContinuousShipPhase;
   plumeOn: boolean;

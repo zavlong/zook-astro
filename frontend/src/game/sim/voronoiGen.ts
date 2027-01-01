@@ -18,6 +18,7 @@ import {
   EARTH_POLAR_FRONTIERS,
 } from './earthAnchorCities';
 import { getEarthLandmassIdAtLatLon, type EarthLandmassId } from './earthLandMask';
+import { computeTileHabitability, computeTileResourceDeposits } from './tileTerrainData';
 import type { DepositResourceKey, GameResourceKey, VoronoiCell } from './types';
 
 const SITE_ONSETS = [
@@ -78,6 +79,7 @@ export interface VoronoiBodyInput {
   isHomeworld: boolean;
   isMolten: boolean;
   isGasOrIceGiant: boolean;
+  baseHabitability?: number;
   depositRichness: Record<DepositResourceKey, number>;
 }
 
@@ -381,23 +383,43 @@ function buildEarthVoronoiCells(body: VoronoiBodyInput): VoronoiCell[] {
   const combined = [...EARTH_ANCHOR_CITIES, ...EARTH_POLAR_FRONTIERS, ...EARTH_OCEAN_BASINS];
   const dirs = combined.map((a) => latLonToUnitDir(a.lat, a.lon));
   const landmassIds: EarthLandmassId[] = combined.map((a) => a.landmassId);
-  const { neighbors } = computeSphericalNeighbors(dirs, landmassIds, true);
+  const { neighbors, touchesOcean } = computeSphericalNeighbors(dirs, landmassIds, true);
+
+  // Add real-world continental isthmus land-bridge edges symmetrically so land
+  // reachability reflects true geography (Americas via Panama, Afro-Eurasia via Suez).
+  const addBridge = (nameA: string, nameB: string) => {
+    const idxA = combined.findIndex((a) => a.name === nameA);
+    const idxB = combined.findIndex((a) => a.name === nameB);
+    if (idxA < 0 || idxB < 0) return;
+    if (!neighbors[idxA].includes(idxB)) {
+      neighbors[idxA].push(idxB);
+      neighbors[idxA].sort((x, y) => x - y);
+    }
+    if (!neighbors[idxB].includes(idxA)) {
+      neighbors[idxB].push(idxA);
+      neighbors[idxB].sort((x, y) => x - y);
+    }
+  };
+  addBridge('Mexico City', 'Bogotá');
+  addBridge('Tel Aviv', 'Cairo');
 
   return combined.map((anchor, idx) => {
     const x = Math.round(((anchor.lon + 180) / 360) * 10000) / 10000;
     const y = Math.round(((90 - anchor.lat) / 180) * 10000) / 10000;
-    return {
+    const isOcean = anchor.landmassId === 1;
+    const cell: VoronoiCell = {
       id: `${body.id}-cell-${idx}`,
       siteIndex: idx,
       name: anchor.name,
+      baseName: anchor.name,
       x,
       y,
       lat: anchor.lat,
       lon: anchor.lon,
       dir: dirs[idx],
-      isOcean: anchor.landmassId === 1,
+      isOcean,
       landmassId: anchor.landmassId,
-      isCoastal: anchor.isCoastal,
+      isCoastal: !isOcean && (anchor.isCoastal || Boolean(touchesOcean[idx])),
       polygon: [],
       neighbors: neighbors[idx] ?? [],
       climateTempK: anchor.climateTempK,
@@ -408,6 +430,9 @@ function buildEarthVoronoiCells(body: VoronoiBodyInput): VoronoiCell[] {
       district: null,
       construction: null,
     };
+    cell.habitability = computeTileHabitability(cell, body);
+    cell.resourceDeposits = computeTileResourceDeposits(cell, body);
+    return cell;
   });
 }
 
@@ -508,10 +533,11 @@ export function generateVoronoiCellsForBody(
     const x = Math.round(((anchor.lon + 180) / 360) * 10000) / 10000;
     const y = Math.round(((90 - anchor.lat) / 180) * 10000) / 10000;
 
-    return {
+    const cell: VoronoiCell = {
       id: `${body.id}-cell-${idx}`,
       siteIndex: idx,
       name,
+      baseName: name,
       x,
       y,
       lat: anchor.lat,
@@ -530,6 +556,9 @@ export function generateVoronoiCellsForBody(
       district: null,
       construction: null,
     };
+    cell.habitability = computeTileHabitability(cell, body);
+    cell.resourceDeposits = computeTileResourceDeposits(cell, body);
+    return cell;
   });
 }
 
@@ -539,13 +568,18 @@ export function generateVoronoiCellsForBody(
  */
 export function findNearestValidEmptyCell(
   cells: VoronoiCell[],
-  startCellId: string
+  startCellId: string,
+  predicate?: (cell: VoronoiCell) => boolean
 ): VoronoiCell | null {
   const start = cells.find((c) => c.id === startCellId);
   if (!start) return null;
 
   const isEmptyLand = (c: VoronoiCell) =>
-    !c.isOcean && c.ownerFactionId === null && c.district === null && c.construction === null;
+    !c.isOcean &&
+    c.ownerFactionId === null &&
+    c.district === null &&
+    c.construction === null &&
+    (!predicate || predicate(c));
   if (isEmptyLand(start)) return start;
 
   const distSq = (a: VoronoiCell, b: VoronoiCell) => {

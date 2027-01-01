@@ -160,6 +160,29 @@ export function auPointToScene(
 }
 
 /**
+ * Converts full 3D heliocentric AU coordinates `(xAU, yAU, zAU)` into star-relative
+ * 3D scene coordinates `[x, y, z]`, matching `sampleOrbitPoint3D` bit-for-bit in
+ * linear `'game'` and `'true'` scale modes.
+ */
+export function auPoint3DToScene(
+  xAU: number,
+  yAU: number,
+  zAU: number,
+  blueprint: Pick<System3DBlueprint, 'scaleMode' | 'linearUnitsPerAU' | 'sqrtUnitsPerSqrtAU'>
+): [number, number, number] {
+  const rAU = Math.hypot(xAU, yAU, zAU);
+  if (rAU < 1e-6) return [0, 0, 0];
+  const rScene = auToSceneRadius(
+    rAU,
+    blueprint.scaleMode,
+    blueprint.linearUnitsPerAU,
+    blueprint.sqrtUnitsPerSqrtAU
+  );
+  const scale = rScene / rAU;
+  return [xAU * scale, yAU * scale, zAU * scale];
+}
+
+/**
  * Solves Kepler's Equation M = E - e sin(E) with 5 Newton-Raphson iterations.
  */
 export function solveKeplerE(meanAnomaly: number, ecc: number): number {

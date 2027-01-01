@@ -6,6 +6,7 @@
  * - Right side holds WEGO/RTwP clock controls & Commit Turn
  */
 
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   FastForward,
   Globe,
@@ -19,10 +20,26 @@ import {
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
 import { cx } from '../../core/utils/cx';
-import { RESEARCH_FIELDS, RESEARCH_FIELD_META, RESOURCES } from '../sim/catalog';
+import {
+  RESEARCH_FIELDS,
+  RESOURCES,
+} from '../sim/catalog';
+import {
+  computeResearchFlowBreakdown,
+  computeResourceFlowBreakdown,
+} from '../sim/economyTick';
 import { formatSimDateWithDay } from '../sim/tickEngine';
-import type { GameState, TickMode } from '../sim/types';
-import { EmpireEmblem, RESEARCH_FIELD_COLOR, ResearchIcon, ResourceStatPill } from './ResourceIcons';
+import type { GameResourceKey, GameState, TickMode } from '../sim/types';
+import {
+  EmpireEmblem,
+  RESEARCH_FIELD_COLOR,
+  ResearchIcon,
+  ResourceStatPill,
+} from './ResourceIcons';
+import {
+  TopBarBreakdownPopover,
+  type ActiveTopBarStat,
+} from './TopBarBreakdownPopover';
 
 export type CenterView = 'orrery' | 'surface';
 
@@ -66,6 +83,54 @@ export function GameTopBar({
 }: GameTopBarProps) {
   const player = state.factions.find((f) => f.isPlayer)!;
   const dep = state.homeworldDepletion;
+
+  const [hoveredStat, setHoveredStat] = useState<ActiveTopBarStat | null>(null);
+  const [pinnedStat, setPinnedStat] = useState<ActiveTopBarStat | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+  const barRef = useRef<HTMLDivElement | null>(null);
+
+  const activeStat = pinnedStat ?? hoveredStat;
+  const resourceBreakdowns = useMemo(
+    () => (activeStat?.kind === 'resource' ? computeResourceFlowBreakdown(state, player.id) : null),
+    [state, player.id, activeStat?.kind]
+  );
+  const researchBreakdowns = useMemo(
+    () => (activeStat?.kind === 'research' ? computeResearchFlowBreakdown(state, player.id) : null),
+    [state, player.id, activeStat?.kind]
+  );
+
+  useEffect(() => {
+    if (!pinnedStat) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPinnedStat(null);
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (popoverRef.current?.contains(target)) return;
+      if (barRef.current?.contains(target)) return;
+      setPinnedStat(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('mousedown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('mousedown', onPointerDown);
+    };
+  }, [pinnedStat]);
+
+  const measurePill = (el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    return { centerX: r.left + r.width * 0.5, bottomY: r.bottom };
+  };
+
+  const reservePctFor = (key: GameResourceKey): number | undefined =>
+    key === 'lanthanides'
+      ? Math.round(dep.lanthanideReserveFrac * 100)
+      : key === 'actinides'
+        ? Math.round(dep.actinideReserveFrac * 100)
+        : key === 'nobleGases'
+          ? Math.round(dep.nobleGasReserveFrac * 100)
+          : undefined;
 
   const civic = RESOURCES.filter((r) => r.tier === 'civic');
   const t1 = RESOURCES.filter((r) => r.tier === 'primary');
@@ -111,19 +176,6 @@ export function GameTopBar({
           <Badge tone={state.act === 1 ? 'signal' : state.act === 2 ? 'accent' : 'ok'} variant="soft">
             {SHORT_ACT_LABEL[state.act]}
           </Badge>
-          <div className="hidden md:inline-flex items-center gap-1 px-1.5 h-6 rounded-sm border border-rim bg-fill-1 font-mono text-[9px]">
-            {RESEARCH_FIELDS.map((field) => (
-              <span
-                key={field}
-                className="inline-flex items-center gap-px zk-num"
-                style={{ color: RESEARCH_FIELD_COLOR[field] }}
-                title={`${RESEARCH_FIELD_META[field].label}: +${player.researchPerMonth[field].toFixed(1)}/mo`}
-              >
-                <ResearchIcon field={field} size={10.5} />
-                +{player.researchPerMonth[field].toFixed(0)}
-              </span>
-            ))}
-          </div>
         </div>
 
         {/* Center: STRICTLY System / Surface and 3D / 2D */}
@@ -285,51 +337,115 @@ export function GameTopBar({
         </div>
       </div>
 
-      {/* Slim icon-only resource bar (Civic | T1 | T2 | T3, zero 3-letter ticker tags) */}
-      <div className="pointer-events-auto self-center mt-1.5 zk-glass flex items-center gap-px px-1.5 py-0.5 rounded-full border border-rim/80 bg-[rgb(6_10_18/0.76)] backdrop-blur-md shadow-zk-1 overflow-x-auto max-w-[calc(100vw-16px)]">
-        {civic.map((r) => (
-          <ResourceStatPill
-            key={r.key}
-            resource={r.key}
-            amount={player.resources[r.key]}
-            delta={player.netFlow[r.key]}
-          />
+      {/* Slim icon-only resource bar (Civic | T1 | T2 | T3 | Research) */}
+      <div
+        ref={barRef}
+        className="pointer-events-auto self-center mt-1.5 zk-glass flex items-center gap-px px-1.5 py-0.5 rounded-full border border-rim/80 bg-[rgb(6_10_18/0.76)] backdrop-blur-md shadow-zk-1 overflow-x-auto max-w-[calc(100vw-16px)]"
+      >
+        {[civic, t1, t2, t3].map((group, gi) => (
+          <div key={gi} className="flex items-center gap-px shrink-0">
+            {gi > 0 && <div className="w-px h-3.5 bg-line mx-1 shrink-0" aria-hidden />}
+            {group.map((r) => {
+              const isPinned = pinnedStat?.kind === 'resource' && pinnedStat.key === r.key;
+              const isActive = activeStat?.kind === 'resource' && activeStat.key === r.key;
+              return (
+                <ResourceStatPill
+                  key={r.key}
+                  resource={r.key}
+                  amount={player.resources[r.key]}
+                  delta={player.netFlow[r.key]}
+                  reservePct={reservePctFor(r.key)}
+                  active={isActive}
+                  suppressNativeTitle
+                  onMouseEnter={(e) => {
+                    const pos = measurePill(e.currentTarget);
+                    setHoveredStat({ kind: 'resource', key: r.key, ...pos });
+                  }}
+                  onMouseLeave={() =>
+                    setHoveredStat((prev) =>
+                      prev?.kind === 'resource' && prev.key === r.key ? null : prev
+                    )
+                  }
+                  onClick={(e) => {
+                    const pos = measurePill(e.currentTarget);
+                    setPinnedStat((prev) =>
+                      isPinned && prev ? null : { kind: 'resource', key: r.key, ...pos }
+                    );
+                  }}
+                />
+              );
+            })}
+          </div>
         ))}
         <div className="w-px h-3.5 bg-line mx-1 shrink-0" aria-hidden />
-        {t1.map((r) => (
-          <ResourceStatPill
-            key={r.key}
-            resource={r.key}
-            amount={player.resources[r.key]}
-            delta={player.netFlow[r.key]}
-          />
-        ))}
-        <div className="w-px h-3.5 bg-line mx-1 shrink-0" aria-hidden />
-        {t2.map((r) => (
-          <ResourceStatPill
-            key={r.key}
-            resource={r.key}
-            amount={player.resources[r.key]}
-            delta={player.netFlow[r.key]}
-          />
-        ))}
-        <div className="w-px h-3.5 bg-line mx-1 shrink-0" aria-hidden />
-        {t3.map((r) => (
-          <ResourceStatPill
-            key={r.key}
-            resource={r.key}
-            amount={player.resources[r.key]}
-            delta={player.netFlow[r.key]}
-            reservePct={
-              r.key === 'lanthanides'
-                ? Math.round(dep.lanthanideReserveFrac * 100)
-                : r.key === 'actinides'
-                  ? Math.round(dep.actinideReserveFrac * 100)
-                  : Math.round(dep.nobleGasReserveFrac * 100)
-            }
-          />
-        ))}
+        <div
+          className="inline-flex items-center gap-px shrink-0"
+          aria-label="Research output per month"
+        >
+          {RESEARCH_FIELDS.map((field) => {
+            const isPinned = pinnedStat?.kind === 'research' && pinnedStat.key === field;
+            const isActive = activeStat?.kind === 'research' && activeStat.key === field;
+            return (
+              <button
+                key={field}
+                type="button"
+                data-research-pill={field}
+                aria-pressed={isActive}
+                onMouseEnter={(e) => {
+                  const pos = measurePill(e.currentTarget);
+                  setHoveredStat({ kind: 'research', key: field, ...pos });
+                }}
+                onMouseLeave={() =>
+                  setHoveredStat((prev) =>
+                    prev?.kind === 'research' && prev.key === field ? null : prev
+                  )
+                }
+                onClick={(e) => {
+                  const pos = measurePill(e.currentTarget);
+                  setPinnedStat((prev) =>
+                    isPinned && prev ? null : { kind: 'research', key: field, ...pos }
+                  );
+                }}
+                className={cx(
+                  'inline-flex items-center gap-0.5 px-1 h-6 rounded-[4px] border shrink-0',
+                  'font-mono text-[9.5px] transition-colors cursor-pointer select-none',
+                  isActive
+                    ? 'border-accent/65 bg-fill-3'
+                    : 'border-transparent hover:border-rim hover:bg-fill-2'
+                )}
+                style={{ color: RESEARCH_FIELD_COLOR[field] }}
+              >
+                <ResearchIcon field={field} size={11} />
+                <span className="zk-num leading-none">
+                  +{player.researchPerMonth[field].toFixed(0)}
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
+
+      {/* Grouped-by-tile-type Income & Expense Breakdown Popover (Resources & Research) */}
+      {activeStat &&
+        (activeStat.kind === 'resource' ? resourceBreakdowns : researchBreakdowns) && (
+          <TopBarBreakdownPopover
+            active={activeStat}
+            pinned={Boolean(pinnedStat)}
+            breakdown={
+              activeStat.kind === 'resource'
+                ? resourceBreakdowns![activeStat.key]
+                : researchBreakdowns![activeStat.key]
+            }
+            stockpile={
+              activeStat.kind === 'resource' ? player.resources[activeStat.key] : undefined
+            }
+            reservePct={
+              activeStat.kind === 'resource' ? reservePctFor(activeStat.key) : undefined
+            }
+            popoverRef={popoverRef}
+            onClose={() => setPinnedStat(null)}
+          />
+        )}
 
       {state.tickMode === 'rtwp' && (
         <div className="h-[2px] w-full bg-transparent overflow-hidden fixed top-[43px] left-0 pointer-events-none">

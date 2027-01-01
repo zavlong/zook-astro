@@ -6,9 +6,10 @@
  * On grounded spaceports, unbuildable zero-g ships collapse behind a compact toggle.
  */
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowUpCircle,
+  Check,
   ChevronDown,
   ChevronRight,
   Flag,
@@ -18,12 +19,16 @@ import {
   Layers,
   Lock,
   Navigation,
+  Pencil,
+  RefreshCw,
   Rocket,
   Swords,
+  Trash2,
   X,
 } from 'lucide-react';
 import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { DAYS_PER_MONTH } from '../../sim/propulsion';
 import {
   AEROSTAT_MODULE_LIST,
   AEROSTAT_MODULES,
@@ -49,10 +54,12 @@ import {
   getBodyCoordsAU,
   isFleetInTransit,
 } from '../sim/fleetTransit';
-import { canBuildShipAtBody, evaluateBodyAccess } from '../sim/habitabilityRules';
+import { evaluateBodyAccess, canBuildShipAtBody } from '../sim/habitabilityRules';
 import { evaluateFleetUpgrade, formatShipTier } from '../sim/shipRefit';
 import { computeTileOverview, formatGasFormula } from '../sim/tileOverview';
-import type { DepositResourceKey, GameOrderDraft, GameState, WorldBody } from '../sim/types';
+import { evaluateTileClaimReachability } from '../sim/tileReachability';
+import { DEPOSIT_COLOR_HEX, habitabilityToHex } from '../sim/tileTerrainData';
+import type { DepositResourceKey, DistrictType, GameOrderDraft, GameState, WorldBody } from '../sim/types';
 import {
   DistrictIcon,
   ResourceCostStrip,
@@ -60,6 +67,7 @@ import {
   ResourceIcon,
   StationRoleIcon,
 } from './ResourceIcons';
+import { RESOURCE_META } from '../sim/catalog';
 
 export type ContextSelection =
   | { kind: 'body'; bodyId: string }
@@ -74,6 +82,10 @@ export interface SelectionCardProps {
   selection: ContextSelection | null;
   onDismiss: () => void;
   onQueueOrder: (order: GameOrderDraft) => void;
+  onCancelOrder?: (orderId: string) => void;
+  onDestroyDistrict?: (bodyId: string, cellId: string) => void;
+  onReplaceDistrict?: (bodyId: string, cellId: string, nextDistrict: DistrictType) => void;
+  onRenameTile?: (bodyId: string, cellId: string, newName: string) => void;
   onClearFleetRoute?: (fleetId: string) => void;
   onLockCamera?: () => void;
   onOpenSurface: () => void;
@@ -87,6 +99,10 @@ export function SelectionCard({
   selection,
   onDismiss,
   onQueueOrder,
+  onCancelOrder,
+  onDestroyDistrict,
+  onReplaceDistrict,
+  onRenameTile,
   onClearFleetRoute,
   onLockCamera,
   onOpenSurface,
@@ -94,6 +110,15 @@ export function SelectionCard({
   onOpenShipDesigner,
 }: SelectionCardProps) {
   const [showLockedShips, setShowLockedShips] = useState(false);
+  const [replacingCellId, setReplacingCellId] = useState<string | null>(null);
+  const [editingCellId, setEditingCellId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+
+  const selectedCellKey = selection?.kind === 'cell' ? selection.cellId : null;
+  useEffect(() => {
+    setEditingCellId(null);
+    setRenameDraft('');
+  }, [selectedCellKey]);
 
   if (!selection) return null;
 
@@ -189,22 +214,101 @@ export function SelectionCard({
     );
   }
 
+  const activeSelectedCell =
+    selection.kind === 'cell'
+      ? body.voronoiCells.find((c) => c.id === selection.cellId) ?? null
+      : null;
+  const canRenameActiveCell = Boolean(activeSelectedCell && !activeSelectedCell.isOcean && onRenameTile);
+  const isEditingTitle = Boolean(activeSelectedCell && editingCellId === activeSelectedCell.id);
+  const commitRename = () => {
+    if (activeSelectedCell && onRenameTile) {
+      const trimmed = renameDraft.trim().slice(0, 32);
+      if (trimmed) onRenameTile(body.id, activeSelectedCell.id, trimmed);
+    }
+    setEditingCellId(null);
+  };
+
   return (
     <section
       aria-label="Selection inspector"
-      className="pointer-events-auto zk-glass fixed left-[60px] bottom-[68px] z-20 w-[316px] max-w-[calc(100vw-76px)] max-h-[50vh] rounded-md border border-rim/90 bg-[rgb(6_10_18/0.86)] backdrop-blur-md shadow-zk-2 flex flex-col overflow-hidden"
+      className="pointer-events-auto zk-glass fixed left-[60px] bottom-[68px] z-20 w-[332px] max-w-[calc(100vw-76px)] max-h-[54vh] rounded-md border border-rim/90 bg-[rgb(6_10_18/0.86)] backdrop-blur-md shadow-zk-2 flex flex-col overflow-hidden"
     >
       {/* Compact Header */}
       <div className="shrink-0 px-3 py-2 flex items-center justify-between gap-2 border-b border-line">
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <div className="font-mono text-[9.5px] uppercase tracking-[0.06em] text-ink-3 truncate">
             {eyebrow}
           </div>
-          <div className="flex items-center gap-2 mt-0.5 min-w-0">
-            <span className="font-display text-[13.5px] font-semibold text-ink truncate">
-              {title}
-            </span>
-            {headerBadge}
+          <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+            {isEditingTitle && activeSelectedCell ? (
+              <div className="flex items-center gap-1 min-w-0 flex-1">
+                <input
+                  type="text"
+                  value={renameDraft}
+                  maxLength={32}
+                  autoFocus
+                  aria-label="Rename tile"
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      commitRename();
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setEditingCellId(null);
+                    }
+                  }}
+                  className="h-6 px-1.5 min-w-0 flex-1 rounded-xs border border-accent/65 bg-fill-1 text-[12px] font-display font-semibold text-ink outline-none"
+                />
+                <button
+                  type="button"
+                  aria-label="Save tile name"
+                  onClick={commitRename}
+                  className="size-5 rounded-xs flex items-center justify-center text-ok hover:bg-ok/15 cursor-pointer shrink-0"
+                >
+                  <Check className="size-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Cancel rename"
+                  onClick={() => setEditingCellId(null)}
+                  className="size-5 rounded-xs flex items-center justify-center text-ink-3 hover:text-ink hover:bg-fill-2 cursor-pointer shrink-0"
+                >
+                  <X className="size-3" />
+                </button>
+              </div>
+            ) : (
+              <>
+                <span
+                  className="font-display text-[13.5px] font-semibold text-ink truncate"
+                  title={canRenameActiveCell ? 'Double-click to rename tile' : undefined}
+                  onDoubleClick={() => {
+                    if (canRenameActiveCell && activeSelectedCell) {
+                      setRenameDraft(activeSelectedCell.name);
+                      setEditingCellId(activeSelectedCell.id);
+                    }
+                  }}
+                >
+                  {title}
+                </span>
+                {canRenameActiveCell && activeSelectedCell && (
+                  <button
+                    type="button"
+                    aria-label="Rename tile"
+                    title="Rename tile"
+                    onClick={() => {
+                      setRenameDraft(activeSelectedCell.name);
+                      setEditingCellId(activeSelectedCell.id);
+                    }}
+                    className="size-5 rounded-xs flex items-center justify-center text-ink-3 hover:text-ink hover:bg-fill-2 cursor-pointer shrink-0"
+                  >
+                    <Pencil className="size-3" />
+                  </button>
+                )}
+                {headerBadge}
+              </>
+            )}
           </div>
         </div>
         <button
@@ -349,44 +453,94 @@ export function SelectionCard({
         {selection.kind === 'cell' && (() => {
           const cell = body.voronoiCells.find((c) => c.id === selection.cellId);
           if (!cell) return null;
-          const claimQueued = state.pendingOrders.some(
+          const claimOrder = state.pendingOrders.find(
             (o) => o.kind === 'claim_tile' && o.bodyId === body.id && o.cellId === cell.id
           );
-          const buildQueued = state.pendingOrders.some(
+          const buildOrder = state.pendingOrders.find(
             (o) => o.kind === 'build_district' && o.bodyId === body.id && o.cellId === cell.id
           );
+          const claimQueued = Boolean(claimOrder);
+          const buildQueued = Boolean(buildOrder);
           const owner = cell.ownerFactionId ? factionById[cell.ownerFactionId] : null;
           const overview = computeTileOverview(cell, body, owner, state);
           const claimCost = computeTileClaimCost(body, cell, player);
           const canAffordClaim = canAfford(player.resources, claimCost);
+          const claimReachability = evaluateTileClaimReachability(body, cell, player.id);
           const isUnclaimedLand = access.canGround && !cell.isOcean && !owner;
           const isRivalOwned = Boolean(owner && owner.id !== player.id);
+          const isPlayerOwned = cell.ownerFactionId === player.id;
+          const isReplacing = replacingCellId === cell.id;
+          const currentBuiltItem = cell.district ?? cell.construction?.item ?? null;
           const buildable =
             access.canGround &&
             !cell.isOcean &&
-            cell.ownerFactionId === player.id &&
+            isPlayerOwned &&
             !cell.district &&
             !cell.construction &&
             !buildQueued;
+          const habitHex = habitabilityToHex(overview.habitabilityPct / 100);
 
           return (
             <>
               {!cell.isOcean && (
-                <div className="grid grid-cols-3 gap-1.5 text-center font-mono text-[10px]">
+                <div className="grid grid-cols-4 gap-1 text-center font-mono text-[9.5px]">
                   <div className="rounded-sm border border-line bg-fill-1 py-1.5 px-1">
-                    <div className="text-[8.5px] text-ink-3 uppercase">Pop</div>
+                    <div className="text-[8px] text-ink-3 uppercase">Tile Pop</div>
                     <div className="text-ink mt-0.5 truncate">{overview.populationLabel}</div>
                   </div>
                   <div className="rounded-sm border border-line bg-fill-1 py-1.5 px-1">
-                    <div className="text-[8.5px] text-ink-3 uppercase">GDP</div>
+                    <div className="text-[8px] text-ink-3 uppercase">Tile GDP</div>
                     <div className="text-ink mt-0.5 truncate">{overview.gdpLabel}</div>
                   </div>
                   <div className="rounded-sm border border-line bg-fill-1 py-1.5 px-1">
-                    <div className="text-[8.5px] text-ink-3 uppercase">Climate</div>
-                    <div className="text-ink mt-0.5 truncate">{cell.climateTempK} K</div>
+                    <div className="text-[8px] text-ink-3 uppercase">Urban</div>
+                    <div className="text-ink mt-0.5 truncate">{overview.urbanLabel}</div>
+                  </div>
+                  <div className="rounded-sm border border-line bg-fill-1 py-1.5 px-1">
+                    <div className="text-[8px] text-ink-3 uppercase">Habit</div>
+                    <div className="mt-0.5 font-semibold zk-num truncate" style={{ color: habitHex }}>
+                      {overview.habitabilityLabel}
+                    </div>
                   </div>
                 </div>
               )}
+
+              {/* Natural Resource Distribution — shown on ALL tiles (Earth, Mars, Moon, ocean) */}
+              <div className="rounded-sm border border-line bg-fill-1 px-2 py-1.5 flex flex-col gap-1.5">
+                <div className="flex items-center justify-between text-[8.5px] font-mono uppercase tracking-[0.05em] text-ink-3">
+                  <span>Resources</span>
+                  {cell.bonusResource && (
+                    <span className="inline-flex items-center gap-0.5 text-ok">
+                      <ResourceIcon resource={cell.bonusResource} size={10} />
+                      +{Math.round((cell.bonusMultiplier - 1) * 100)}%
+                    </span>
+                  )}
+                </div>
+                <div className="h-1.5 w-full rounded-full overflow-hidden flex bg-fill-2">
+                  {overview.resourceDistribution.map((entry) => (
+                    <div
+                      key={entry.resource}
+                      style={{
+                        width: `${entry.pct}%`,
+                        backgroundColor: DEPOSIT_COLOR_HEX[entry.resource],
+                      }}
+                      title={`${RESOURCE_META[entry.resource].label}: ${entry.pct}% (Richness ×${entry.abundance.toFixed(2)})`}
+                    />
+                  ))}
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {overview.resourceDistribution.map((entry) => (
+                    <span
+                      key={entry.resource}
+                      title={`${RESOURCE_META[entry.resource].label}: ${entry.pct}% (Richness ×${entry.abundance.toFixed(2)})`}
+                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-xs border border-line bg-fill-2 font-mono text-[9px] text-ink-2"
+                    >
+                      <ResourceIcon resource={entry.resource} size={10.5} />
+                      <span className="zk-num text-ink">{entry.pct}%</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
 
               {(cell.bonusResource || owner || cell.district || cell.construction) && (
                 <div className="flex items-center justify-between gap-2 text-[10.5px]">
@@ -431,6 +585,94 @@ export function SelectionCard({
                 </div>
               )}
 
+              {/* Destroy / Replace / Cancel actions for player-owned built or queued tiles */}
+              {isPlayerOwned && currentBuiltItem && (onDestroyDistrict || onReplaceDistrict) && (
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center gap-1.5">
+                    {cell.district && onReplaceDistrict && (
+                      <Button
+                        size="xs"
+                        variant={isReplacing ? 'accent' : 'secondary'}
+                        icon={<RefreshCw className="size-3" />}
+                        className="flex-1 justify-center"
+                        onClick={() => setReplacingCellId(isReplacing ? null : cell.id)}
+                      >
+                        {isReplacing ? 'Close Replace' : 'Replace'}
+                      </Button>
+                    )}
+                    {onDestroyDistrict && (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        icon={<Trash2 className="size-3 text-danger" />}
+                        className="flex-1 justify-center border border-danger/35 text-danger hover:bg-danger/12"
+                        title={`Refunds full initial build cost of ${DISTRICTS[currentBuiltItem].label}`}
+                        onClick={() => {
+                          setReplacingCellId(null);
+                          onDestroyDistrict(body.id, cell.id);
+                        }}
+                      >
+                        {cell.construction && !cell.district ? 'Cancel Build' : 'Destroy'}
+                      </Button>
+                    )}
+                  </div>
+                  {isReplacing && cell.district && onReplaceDistrict && (
+                    <div className="flex flex-col gap-1 pt-1 border-t border-line">
+                      <div className="text-[8.5px] font-mono uppercase tracking-[0.05em] text-ink-3">
+                        Select Replacement (Refunds Current)
+                      </div>
+                      {DISTRICT_LIST.filter((d) => d.id !== cell.district).map((def) => {
+                        const techOk = !def.requiresTech || player.unlockedTechs.includes(def.requiresTech);
+                        const refunded = { ...player.resources };
+                        for (const [rk, rv] of Object.entries(DISTRICTS[cell.district!].cost)) {
+                          if (typeof rv === 'number' && rv > 0) {
+                            refunded[rk as keyof typeof refunded] += rv;
+                          }
+                        }
+                        const afford = canAfford(refunded, def.cost);
+                        return (
+                          <div
+                            key={def.id}
+                            className="rounded-sm border border-line bg-fill-1 px-2 py-1 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0 flex flex-col gap-0.5">
+                              <div className="flex items-center gap-1.5">
+                                <DistrictIcon district={def.id} size={11} className="text-signal" />
+                                <span className="text-[10.5px] font-medium text-ink truncate">{def.label}</span>
+                              </div>
+                              <ResourceCostStrip cost={def.cost} resources={refunded} iconSize={9.5} />
+                            </div>
+                            <Button
+                              size="xs"
+                              variant={techOk && afford ? 'accent' : 'secondary'}
+                              disabled={!techOk || !afford}
+                              onClick={() => {
+                                setReplacingCellId(null);
+                                onReplaceDistrict(body.id, cell.id, def.id);
+                              }}
+                            >
+                              {!techOk ? <Lock className="size-3" /> : 'Swap'}
+                            </Button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Queued build order cancel with full refund */}
+              {buildOrder && onCancelOrder && (
+                <div className="rounded-sm border border-signal/35 bg-signal/10 px-2.5 py-1.5 flex items-center justify-between gap-2 text-[10px] font-mono">
+                  <span className="text-signal truncate">
+                    Queued: {buildOrder.kind === 'build_district' ? DISTRICTS[buildOrder.district].label : ''}
+                  </span>
+                  <Button size="xs" variant="ghost" onClick={() => onCancelOrder(buildOrder.id)}>
+                    Cancel
+                  </Button>
+                </div>
+              )}
+
               {/* Rival-owned locked notice */}
               {isRivalOwned && owner && (
                 <div className="rounded-sm border border-warn/35 bg-warn/10 px-2.5 py-1.5 flex items-center justify-between gap-2 text-[10.5px] font-mono">
@@ -444,30 +686,56 @@ export function SelectionCard({
                 </div>
               )}
 
-              {/* Claim tile card (must claim before building!) */}
+              {/* Claim tile card (must claim before building, adjacent or sea-only!) */}
               {isUnclaimedLand && (
-                <div className="rounded-sm border border-line bg-fill-1 px-2.5 py-2 flex items-center justify-between gap-2">
-                  <div className="min-w-0 flex flex-col gap-1">
-                    <div className="flex items-center gap-1.5 text-[11px] font-medium text-ink">
-                      <Flag className="size-3.5 text-accent shrink-0" />
-                      Claim Territory
+                <div className="rounded-sm border border-line bg-fill-1 px-2.5 py-2 flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0 flex flex-col gap-1">
+                      <div className="flex items-center gap-1.5 text-[11px] font-medium text-ink">
+                        <Flag className="size-3.5 text-accent shrink-0" />
+                        <span>Claim Territory</span>
+                        {claimReachability.mode === 'sea_only' && (
+                          <Badge tone="signal" variant="soft">By Sea</Badge>
+                        )}
+                      </div>
+                      <ResourceCostStrip cost={claimCost} resources={player.resources} iconSize={11} />
                     </div>
-                    <ResourceCostStrip cost={claimCost} resources={player.resources} iconSize={11} />
+                    {claimOrder && onCancelOrder ? (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => onCancelOrder(claimOrder.id)}
+                      >
+                        Cancel
+                      </Button>
+                    ) : (
+                      <Button
+                        size="xs"
+                        variant={
+                          canAffordClaim && claimReachability.allowed && !claimQueued
+                            ? 'primary'
+                            : 'secondary'
+                        }
+                        disabled={!canAffordClaim || !claimReachability.allowed || claimQueued}
+                        title={claimReachability.reason}
+                        onClick={() =>
+                          onQueueOrder({
+                            kind: 'claim_tile',
+                            bodyId: body.id,
+                            cellId: cell.id,
+                          })
+                        }
+                      >
+                        {claimQueued ? 'Queued' : !claimReachability.allowed ? 'Unreachable' : 'Claim Tile'}
+                      </Button>
+                    )}
                   </div>
-                  <Button
-                    size="xs"
-                    variant={canAffordClaim && !claimQueued ? 'primary' : 'secondary'}
-                    disabled={!canAffordClaim || claimQueued}
-                    onClick={() =>
-                      onQueueOrder({
-                        kind: 'claim_tile',
-                        bodyId: body.id,
-                        cellId: cell.id,
-                      })
-                    }
-                  >
-                    {claimQueued ? 'Queued' : 'Claim Tile'}
-                  </Button>
+                  {!claimReachability.allowed && !claimOrder && claimReachability.reason && (
+                    <div className="text-[9.5px] font-mono text-warn flex items-center gap-1">
+                      <Lock className="size-2.5 shrink-0" />
+                      <span className="truncate">{claimReachability.reason}</span>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -541,7 +809,7 @@ export function SelectionCard({
                             })
                           }
                         >
-                          {ship.buildMonths}m
+                          {ship.buildMonths ? `${Math.max(1, Math.round(ship.buildMonths * DAYS_PER_MONTH))}d` : '—'}
                         </Button>
                       </div>
                     );
@@ -741,7 +1009,7 @@ export function SelectionCard({
                                 })
                               }
                             >
-                              {ship.buildMonths}m
+                              {ship.buildMonths ? `${Math.max(1, Math.round(ship.buildMonths * DAYS_PER_MONTH))}d` : '—'}
                             </Button>
                           </div>
                         );

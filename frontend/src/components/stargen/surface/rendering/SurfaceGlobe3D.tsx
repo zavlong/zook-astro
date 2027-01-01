@@ -45,6 +45,10 @@ import {
 } from '../../../../core/rendering/webgpu';
 import { useRendererPlanetAtlas } from '../../rendering/orrerySurfaceSource';
 import {
+  SurfaceDistrictBillboards3D,
+  type HoveredDistrictBadgeInfo,
+} from './SurfaceDistrictBillboards3D';
+import {
   SurfaceGlobeCityOverlay,
   buildGlobeCityMarkerSpecs,
   createGlobeMarkerDomRefs,
@@ -201,13 +205,14 @@ interface GlobeSceneProps extends Omit<SurfaceGlobe3DProps, 'className'> {
   active: boolean;
   markerSpecs: readonly GlobeCityMarkerSpec[];
   markerDomRefs: React.MutableRefObject<GlobeMarkerDomRefs>;
+  onHoverDistrictBadge?: (info: HoveredDistrictBadgeInfo | null) => void;
 }
 
 const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
   planet, moon, zone, stars, planetParams, visualPalette,
   displayLayer, cloudCoverage, overlayFlags,
-  selectedCoords, lightingPreset, autoSpin, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, roadSegments, interCityRoadCount = 0, planetRadiusM = 637_100, customOverlayTexture = null, voronoiSites = null, showVoronoiBorders = true, useEarthRegions = false, disableGlobalRural = false, rtsControlMode = false, active,
-  markerSpecs, markerDomRefs,
+  selectedCoords, lightingPreset, autoSpin, colonyDesignation, colonyPopulation, colonyPhenotypeId, empireColor, citySites, roadSegments, interCityRoadCount = 0, planetRadiusM = 637_100, customOverlayTexture = null, voronoiSites = null, showVoronoiBorders = true, useEarthRegions = false, districtBadgeMode = false, badgeByIndex, disableGlobalRural = false, rtsControlMode = false, active,
+  markerSpecs, markerDomRefs, onHoverDistrictBadge,
   onHoverCoords, onSelectCoords, onDoubleClickCoords, onUserInteract,
 }) => {
   const spinGroupRef = useRef<THREE.Group | null>(null);
@@ -590,7 +595,7 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
       if (voronoiHandle) voronoiHandle.ruralUniforms.lightDir.value.set(sx * 30, 0, sz * 30);
       atmoHandle.uniforms.lightDir.value.set(sx, 0, sz);
     }
-    if (planetMeshRef.current && markerSpecs.length > 0) {
+    if (!districtBadgeMode && planetMeshRef.current && markerSpecs.length > 0) {
       projectGlobeCityMarkers(
         planetMeshRef.current,
         state.camera,
@@ -702,6 +707,17 @@ const SurfaceGlobeScene: React.FC<GlobeSceneProps> = ({
               raycast={() => null}
             />
           )}
+          {districtBadgeMode && markerSpecs.length > 0 && (
+            <SurfaceDistrictBillboards3D
+              specs={markerSpecs}
+              badgeByIndex={badgeByIndex}
+              surfaceRadius={PLANET_RADIUS * 1.022}
+              onSelectCoords={onSelectCoords}
+              onDoubleClickCoords={onDoubleClickCoords}
+              onHoverCoords={onHoverCoords}
+              onHoverBadge={onHoverDistrictBadge}
+            />
+          )}
         </group>
         <mesh geometry={atmoGeo} material={atmoHandle.material} visible={hasAtmo} raycast={() => null} />
         {ringBundle && (
@@ -733,7 +749,9 @@ export const SurfaceGlobe3D: React.FC<SurfaceGlobe3DProps> = ({
   ...rest
 }) => {
   const markerDomRefs = useRef<GlobeMarkerDomRefs>(createGlobeMarkerDomRefs());
+  const [hoveredDistrictBadge, setHoveredDistrictBadge] = useState<HoveredDistrictBadgeInfo | null>(null);
   const showCityMarkers = Boolean(rest.colonyDesignation && rest.citySites && rest.citySites.length > 0);
+  const useGpuDistrictBillboards = Boolean(rest.districtBadgeMode && showCityMarkers);
   const markerSpecs = useMemo(
     () => (showCityMarkers ? buildGlobeCityMarkerSpecs(rest.citySites) : []),
     [showCityMarkers, rest.citySites]
@@ -752,9 +770,36 @@ export const SurfaceGlobe3D: React.FC<SurfaceGlobe3DProps> = ({
           active={active}
           markerSpecs={markerSpecs}
           markerDomRefs={markerDomRefs}
+          onHoverDistrictBadge={useGpuDistrictBillboards ? setHoveredDistrictBadge : undefined}
         />
       </WebGPUCanvas>
-      {showCityMarkers && (
+      {useGpuDistrictBillboards && hoveredDistrictBadge && (
+        <div
+          style={{
+            left: hoveredDistrictBadge.screenX + 18,
+            top: Math.max(10, hoveredDistrictBadge.screenY - 14),
+            borderColor: `${hoveredDistrictBadge.colorHex}88`,
+          }}
+          className="pointer-events-none absolute z-30 px-2.5 py-1.5 rounded bg-[#060b16]/92 border text-[10px] font-medium text-ink whitespace-nowrap shadow-[0_4px_16px_rgba(0,0,0,0.7)] backdrop-blur-md"
+        >
+          <div className="flex items-center gap-1.5">
+            <span
+              className="size-2 rounded-full shrink-0"
+              style={{ backgroundColor: hoveredDistrictBadge.colorHex }}
+            />
+            <span>{hoveredDistrictBadge.label}</span>
+          </div>
+          <div className="mt-0.5 font-mono text-[8.5px] text-ink-3">
+            {hoveredDistrictBadge.status === 'building'
+              ? 'Under Construction · '
+              : hoveredDistrictBadge.status === 'queued'
+                ? 'Queued · '
+                : ''}
+            {hoveredDistrictBadge.lat.toFixed(1)}°, {hoveredDistrictBadge.lon.toFixed(1)}°
+          </div>
+        </div>
+      )}
+      {showCityMarkers && !useGpuDistrictBillboards && (
         <SurfaceGlobeCityOverlay
           specs={markerSpecs}
           domRefs={markerDomRefs}

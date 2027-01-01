@@ -7,6 +7,11 @@
  */
 
 import { DISTRICTS } from './catalog';
+import {
+  computeTileHabitability,
+  getTileResourceDistribution,
+  type TileResourceEntry,
+} from './tileTerrainData';
 import type {
   DistrictType,
   FactionState,
@@ -201,12 +206,82 @@ const DISTRICT_GDP_B: Record<DistrictType, number> = {
 export interface TileOverview {
   population: number;
   populationLabel: string;
+  urbanPct: number;
+  urbanLabel: string;
   gdpBillions: number;
   gdpLabel: string;
+  habitabilityPct: number;
+  habitabilityLabel: string;
+  resourceDistribution: TileResourceEntry[];
   effectiveInputs: Partial<ResourceMap>;
   effectiveOutputs: Partial<ResourceMap>;
   effectiveResearch: Partial<ResearchMap>;
   hasEconomy: boolean;
+}
+
+/**
+ * Estimates Year-2000 regional urbanization fraction and regional per-capita GDP ($K)
+ * for a Voronoi tile so Pop & GDP reflect the **entire tile province**, not just its anchor city.
+ */
+function getEarthTileRegionProfile(cell: VoronoiCell): {
+  urbanBase: number;
+  catchmentMult: number;
+  perCapitaK: number;
+} {
+  const lat = cell.lat;
+  const lon = cell.lon;
+  if (Math.abs(lat) > 66) {
+    return { urbanBase: 0.35, catchmentMult: 1.0, perCapitaK: 16 };
+  }
+  // North America (US & Canada)
+  if (lon < -52 && lat >= 24) {
+    return { urbanBase: 0.79, catchmentMult: 2.3, perCapitaK: 36 };
+  }
+  // Mexico & Caribbean
+  if (lon < -58 && lat >= 10 && lat < 24) {
+    return { urbanBase: 0.68, catchmentMult: 2.1, perCapitaK: 8.5 };
+  }
+  // South America
+  if (lon < -30 && lat < 12) {
+    return { urbanBase: 0.74, catchmentMult: 2.2, perCapitaK: 5.5 };
+  }
+  // Western & Northern Europe
+  if (lon >= -12 && lon < 20 && lat >= 36) {
+    return { urbanBase: 0.77, catchmentMult: 2.1, perCapitaK: 28 };
+  }
+  // Eastern Europe & Former USSR
+  if (lon >= 20 && lon < 85 && lat >= 40) {
+    return { urbanBase: 0.67, catchmentMult: 2.2, perCapitaK: 4.8 };
+  }
+  // Japan & South Korea
+  if (lon >= 125 && lat >= 30 && lat <= 46) {
+    return { urbanBase: 0.79, catchmentMult: 1.9, perCapitaK: 31 };
+  }
+  // Australia / Oceania
+  if (lon >= 110 && lat < -10) {
+    return { urbanBase: 0.85, catchmentMult: 1.5, perCapitaK: 24 };
+  }
+  // Gulf & Middle East
+  if (lon >= 28 && lon < 60 && lat >= 12 && lat < 40) {
+    return { urbanBase: 0.68, catchmentMult: 2.0, perCapitaK: 9.5 };
+  }
+  // North Africa
+  if (lon >= -18 && lon < 36 && lat >= 15 && lat < 37) {
+    return { urbanBase: 0.52, catchmentMult: 2.2, perCapitaK: 2.8 };
+  }
+  // Sub-Saharan Africa
+  if (lon >= -20 && lon < 52 && lat < 15) {
+    return { urbanBase: 0.31, catchmentMult: 2.6, perCapitaK: 1.2 };
+  }
+  // South Asia (India, Pakistan, Bangladesh)
+  if (lon >= 62 && lon < 95 && lat >= 6 && lat < 36) {
+    return { urbanBase: 0.28, catchmentMult: 3.1, perCapitaK: 1.4 };
+  }
+  // China & East/SE Asia
+  if (lon >= 95 && lat >= -12 && lat < 50) {
+    return { urbanBase: 0.39, catchmentMult: 2.8, perCapitaK: 2.2 };
+  }
+  return { urbanBase: 0.5, catchmentMult: 2.1, perCapitaK: 6.5 };
 }
 
 export function computeTileOverview(
@@ -215,12 +290,22 @@ export function computeTileOverview(
   owner: FactionState | null,
   state: GameState
 ): TileOverview {
+  const habitability01 = cell.habitability ?? computeTileHabitability(cell, body);
+  const habitabilityPct = Math.round(habitability01 * 100);
+  const habitabilityLabel = cell.isOcean ? 'Ocean' : `${habitabilityPct}%`;
+  const resourceDistribution = getTileResourceDistribution(cell, body);
+
   if (cell.isOcean) {
     return {
       population: 0,
       populationLabel: 'Ocean',
+      urbanPct: 0,
+      urbanLabel: '—',
       gdpBillions: 0,
       gdpLabel: '$0',
+      habitabilityPct,
+      habitabilityLabel,
+      resourceDistribution,
       effectiveInputs: {},
       effectiveOutputs: {},
       effectiveResearch: {},
@@ -231,25 +316,48 @@ export function computeTileOverview(
   const yearsElapsed = state.month / 12;
   const activeDistrict = cell.district ?? cell.construction?.item ?? null;
   let population = 0;
+  let urbanPct = 0;
+  let perCapitaK = 10;
 
   if (body.isHomeworld) {
-    const cityKey = cell.name.toLowerCase();
+    const cityKey = (cell.baseName ?? cell.name).toLowerCase();
+    const region = getEarthTileRegionProfile(cell);
+    perCapitaK = region.perCapitaK;
     const baseM = EARTH_CITY_POP_M[cityKey];
-    if (baseM !== undefined) {
-      population = baseM * 1_000_000;
-    } else if (Math.abs(cell.lat) > 66) {
-      population = 12_000; // Polar outpost / research stations
-    } else {
-      population = 2_400_000;
-    }
-    population *= Math.pow(1.0085, yearsElapsed);
-    if (cell.district) population *= 1.15;
+    const cityCorePop =
+      baseM !== undefined
+        ? baseM * 1_000_000
+        : Math.abs(cell.lat) > 66
+          ? 12_000
+          : 2_400_000;
+
+    // Whole-tile regional population scales from anchor metro + surrounding rural/secondary towns
+    const regionalScale = Math.abs(cell.lat) > 66 ? 1.0 : Math.max(1.35, (1 / Math.max(0.24, region.urbanBase)) * 0.85 + region.catchmentMult * 0.55);
+    population = cityCorePop * regionalScale * Math.pow(1.0085, yearsElapsed);
+    if (cell.district) population *= 1.08;
+
+    let uPct = region.urbanBase * 100;
+    if (activeDistrict === 'urban_research' || activeDistrict === 'data_center') uPct += 5;
+    else if (activeDistrict === 'electronics' || activeDistrict === 'alloys' || activeDistrict === 'spaceport') uPct += 4;
+    else if (activeDistrict === 'agriculture' || activeDistrict === 'extraction' || activeDistrict === 'deep_mining') uPct -= 4;
+    urbanPct = Math.round(Math.max(5, Math.min(98, uPct)));
   } else if (cell.district) {
     population = OFFWORLD_DISTRICT_POP[cell.district] * Math.pow(1.018, yearsElapsed);
+    urbanPct =
+      cell.district === 'urban_research' ||
+      cell.district === 'data_center' ||
+      cell.district === 'spaceport' ||
+      cell.district === 'electronics'
+        ? 91
+        : cell.district === 'alloys' || cell.district === 'polymers'
+          ? 84
+          : 68;
   } else if (cell.construction) {
     population = 15_000;
+    urbanPct = 70;
   } else {
     population = 0;
+    urbanPct = 0;
   }
 
   const effectiveInputs: Partial<ResourceMap> = {};
@@ -324,8 +432,7 @@ export function computeTileOverview(
 
   let gdpBillions = 0;
   if (body.isHomeworld) {
-    // Regional economic weight scaled by realistic per-capita factor + active district
-    const perCapitaK = Math.abs(cell.lat) > 66 ? 12 : cell.lon < -30 || (cell.lon > -12 && cell.lon < 35 && cell.lat > 36) || (cell.lon > 125 && cell.lat > 28) ? 34 : 11;
+    // Whole Voronoi tile GDP derived from regional tile population & Year-2000 regional GDP/capita
     gdpBillions = (population * perCapitaK * 1000) / 1e9;
     if (cell.district) gdpBillions += DISTRICT_GDP_B[cell.district] * 0.45;
   } else if (cell.district) {
@@ -337,8 +444,13 @@ export function computeTileOverview(
   return {
     population: Math.round(population),
     populationLabel: formatPopulation(population),
+    urbanPct,
+    urbanLabel: population > 0 ? `${urbanPct}%` : '—',
     gdpBillions: Math.round(gdpBillions * 100) / 100,
     gdpLabel: formatGdpBillions(gdpBillions),
+    habitabilityPct,
+    habitabilityLabel,
+    resourceDistribution,
     effectiveInputs,
     effectiveOutputs,
     effectiveResearch,

@@ -4,6 +4,7 @@ import {
   solveFixedPointTransfer,
   solveInterceptTrajectory,
 } from './interceptTrajectory';
+import { sampleKeplerOrbit3DAU } from './keplerOrbit';
 import {
   AU_METERS,
   DAYS_PER_MONTH,
@@ -81,5 +82,37 @@ describe('interceptTrajectory (exact cubic Hermite intercept solver)', () => {
       expect(d).toBeGreaterThan(prevDist);
       prevDist = d;
     }
+  });
+
+  it('intercepts eccentric, inclined Ceres in full 3D coordinates', () => {
+    const earth = { xAU: 1.0, yAU: 0, zAU: 0 };
+    const omegaCeres = keplerAngularSpeedRadPerMonth(2.77, 1.0);
+    const evalCeres = (t: number) =>
+      sampleKeplerOrbit3DAU(2.77, 0.076, 10.6, 80.3, 73.6, 0.8 + omegaCeres * t);
+
+    const traj = solveInterceptTrajectory(earth, 0, 0.65, evalCeres, { starMassSolar: 1.0 });
+    const end = sampleInterceptTrajectory(traj, 1);
+    const ceresAtEnd = evalCeres(traj.arrivalTimeMonths);
+
+    expect(Math.abs(ceresAtEnd.yAU)).toBeGreaterThan(0.1);
+    expect(Math.hypot(end.xAU - ceresAtEnd.xAU, end.yAU - ceresAtEnd.yAU, end.zAU - ceresAtEnd.zAU)).toBeLessThan(1e-5);
+    expect(Math.abs(traj.arcLengthAU - 0.65 * traj.durationMonths)).toBeLessThan(0.05);
+  });
+
+  it('intercepts eccentric, inclined Pluto beyond 48 months using adaptive outer-system horizon', () => {
+    const earth = { xAU: 1.0, yAU: 0, zAU: 0 };
+    const omegaPluto = keplerAngularSpeedRadPerMonth(39.5, 1.0);
+    const evalPluto = (t: number) =>
+      sampleKeplerOrbit3DAU(39.5, 0.249, 17.16, 110.3, 113.8, 1.1 + omegaPluto * t);
+
+    const speed = 0.6;
+    const traj = solveInterceptTrajectory(earth, 0, speed, evalPluto, { starMassSolar: 1.0 });
+    const end = sampleInterceptTrajectory(traj, 1);
+    const plutoAtEnd = evalPluto(traj.arrivalTimeMonths);
+
+    expect(traj.durationMonths).toBeGreaterThan(48);
+    expect(Math.abs(plutoAtEnd.yAU)).toBeGreaterThan(1.0);
+    expect(Math.hypot(end.xAU - plutoAtEnd.xAU, end.yAU - plutoAtEnd.yAU, end.zAU - plutoAtEnd.zAU)).toBeLessThan(1e-4);
+    expect(Math.abs(traj.arcLengthAU - speed * traj.durationMonths)).toBeLessThan(0.15);
   });
 });

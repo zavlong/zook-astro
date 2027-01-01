@@ -8,6 +8,7 @@
  */
 
 import { clamp } from '../../core/math/mathUtils';
+import { sampleKeplerOrbit3DAU } from '../../sim/keplerOrbit';
 import {
   AU_METERS,
   advanceBlendedOrbitalCoord,
@@ -17,6 +18,7 @@ import {
   computePlanetSoiRadiusAU,
   computeTransitProfile,
   DAYS_PER_MONTH,
+  SECONDS_PER_MONTH,
   deriveShipKinematics,
   type PlanetGravityBody,
   type ShipPropulsionSpec,
@@ -108,22 +110,31 @@ export function predictBodyCoordsAU(
   if (body.parentId) {
     const parent = bodies.find((b) => b.id === body.parentId);
     if (parent) {
-      const pAngle = parent.orbitAngleRad + parent.orbitSpeedRadPerMonth * monthsAhead;
-      const px = Math.cos(pAngle) * parent.orbitAU;
-      const pz = Math.sin(pAngle) * parent.orbitAU;
+      const pCoord = sampleKeplerOrbit3DAU(
+        parent.orbitAU,
+        parent.orbitEcc ?? 0,
+        parent.orbitIncDeg ?? 0,
+        parent.orbitOmegaNodeDeg ?? 0,
+        parent.orbitArgPeriDeg ?? 0,
+        parent.orbitAngleRad + parent.orbitSpeedRadPerMonth * monthsAhead
+      );
       const moonR = Math.max(0.012, Math.min(0.06, body.orbitAU > 0 ? body.orbitAU : 0.025));
       const mAngle = body.orbitAngleRad + body.orbitSpeedRadPerMonth * monthsAhead;
       return {
-        xAU: px + Math.cos(mAngle) * moonR,
-        zAU: pz + Math.sin(mAngle) * moonR,
+        xAU: pCoord.xAU + Math.cos(mAngle) * moonR,
+        yAU: pCoord.yAU,
+        zAU: pCoord.zAU + Math.sin(mAngle) * moonR,
       };
     }
   }
-  const angle = body.orbitAngleRad + body.orbitSpeedRadPerMonth * monthsAhead;
-  return {
-    xAU: Math.cos(angle) * body.orbitAU,
-    zAU: Math.sin(angle) * body.orbitAU,
-  };
+  return sampleKeplerOrbit3DAU(
+    body.orbitAU,
+    body.orbitEcc ?? 0,
+    body.orbitIncDeg ?? 0,
+    body.orbitOmegaNodeDeg ?? 0,
+    body.orbitArgPeriDeg ?? 0,
+    body.orbitAngleRad + body.orbitSpeedRadPerMonth * monthsAhead
+  );
 }
 
 export interface FleetTransitProfileData {
@@ -269,40 +280,29 @@ export function getBaseShipSpeedAU(
  * Moons orbit cleanly near their parent planet (tiny visual/AU offset).
  */
 export function getBodyCoordsAU(body: WorldBody, bodies: readonly WorldBody[]): SpaceCoord {
-  if (body.parentId) {
-    const parent = bodies.find((b) => b.id === body.parentId);
-    if (parent) {
-      const px = Math.cos(parent.orbitAngleRad) * parent.orbitAU;
-      const pz = Math.sin(parent.orbitAngleRad) * parent.orbitAU;
-      const moonR = Math.max(0.012, Math.min(0.06, body.orbitAU > 0 ? body.orbitAU : 0.025));
-      return {
-        xAU: px + Math.cos(body.orbitAngleRad) * moonR,
-        zAU: pz + Math.sin(body.orbitAngleRad) * moonR,
-      };
-    }
-  }
-  return {
-    xAU: Math.cos(body.orbitAngleRad) * body.orbitAU,
-    zAU: Math.sin(body.orbitAngleRad) * body.orbitAU,
-  };
+  return predictBodyCoordsAU(body, bodies, 0);
 }
 
 /**
- * Returns a fleet's live ecliptic AU position (live `spacePos` when en route or staged
- * in open space, otherwise its host body's current orbital position).
+ * Returns a fleet's live 3D AU position (live `spacePos` when en route or staged
+ * in open space, otherwise its host body's current 3D Keplerian position).
  */
 export function getFleetPositionAU(
   fleet: Pick<FleetUnit, 'bodyId' | 'spacePos'>,
   bodies: readonly WorldBody[]
 ): SpaceCoord {
   if (fleet.spacePos) {
-    return { xAU: fleet.spacePos.xAU, zAU: fleet.spacePos.zAU };
+    return {
+      xAU: fleet.spacePos.xAU,
+      yAU: fleet.spacePos.yAU ?? 0,
+      zAU: fleet.spacePos.zAU,
+    };
   }
   if (fleet.bodyId) {
     const b = bodies.find((x) => x.id === fleet.bodyId);
     if (b) return getBodyCoordsAU(b, bodies);
   }
-  return { xAU: 0, zAU: 0 };
+  return { xAU: 0, yAU: 0, zAU: 0 };
 }
 
 function getNearbyGravityWellPenalty(
@@ -327,7 +327,7 @@ function getNearbyGravityWellPenalty(
 
   for (const b of bodies) {
     const bc = getBodyCoordsAU(b, bodies);
-    const d = Math.hypot(bc.xAU - posAU.xAU, bc.zAU - posAU.zAU);
+    const d = Math.hypot(bc.xAU - posAU.xAU, (bc.yAU ?? 0) - (posAU.yAU ?? 0), bc.zAU - posAU.zAU);
     const soiRadius = !b.parentId
       ? computePlanetSoiRadiusAU({
           posAU: bc,
@@ -479,7 +479,11 @@ export function computeLiveRemainingEta(
   if (!targetAU) return null;
 
   const posAU = getFleetPositionAU(fleet, state.bodies);
-  const rawDist = Math.hypot(targetAU.xAU - posAU.xAU, targetAU.zAU - posAU.zAU);
+  const rawDist = Math.hypot(
+    targetAU.xAU - posAU.xAU,
+    (targetAU.yAU ?? 0) - (posAU.yAU ?? 0),
+    targetAU.zAU - posAU.zAU
+  );
   const remainingDistanceAU = roundAU(Math.max(0.01, rawDist));
 
   const faction = state.factions.find((f) => f.id === fleet.factionId) ?? null;
@@ -518,8 +522,12 @@ export function computePreviewEta(
   arrivalMode?: 'orbit' | 'atmosphere'
 ): PreviewEtaResult {
   const lead = fleets[0];
-  const originAU = lead ? getFleetPositionAU(lead, state.bodies) : { xAU: 0, zAU: 0 };
-  const rawDist = Math.hypot(targetAU.xAU - originAU.xAU, targetAU.zAU - originAU.zAU);
+  const originAU = lead ? getFleetPositionAU(lead, state.bodies) : { xAU: 0, yAU: 0, zAU: 0 };
+  const rawDist = Math.hypot(
+    targetAU.xAU - originAU.xAU,
+    (targetAU.yAU ?? 0) - (originAU.yAU ?? 0),
+    targetAU.zAU - originAU.zAU
+  );
   const distanceAU = roundAU(Math.max(0.01, rawDist));
 
   const faction = lead ? state.factions.find((f) => f.id === lead.factionId) ?? null : null;
@@ -624,8 +632,26 @@ export function formatEtaBadge(days: number, distanceAU: number): string {
   return `${d} d · ${formatDistanceAU(distanceAU)}`;
 }
 
+export const SPEED_OF_LIGHT_KMS = 299_792.458;
+
+export function auPerMonthToKms(speedAUPerMonth: number): number {
+  return (Math.max(0, speedAUPerMonth) * AU_METERS) / (SECONDS_PER_MONTH * 1000);
+}
+
+export function formatSpeedKms(speedKms: number): string {
+  const v = Math.max(0, speedKms);
+  const cFrac = v / SPEED_OF_LIGHT_KMS;
+  if (cFrac >= 0.01) {
+    return `${cFrac.toFixed(3)} c`;
+  }
+  if (v > 0 && v < 1) {
+    return `${v.toFixed(1)} km/s`;
+  }
+  return `${Math.round(v)} km/s`;
+}
+
 export function formatSpeedAU(speedAU: number): string {
-  return `${speedAU.toFixed(2)} AU/mo`;
+  return formatSpeedKms(auPerMonthToKms(speedAU));
 }
 
 export function formatSpaceCoordLabel(pos: SpaceCoord): string {

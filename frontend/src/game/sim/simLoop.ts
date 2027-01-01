@@ -29,6 +29,7 @@ import {
   solveInterceptTrajectory,
   type InterceptTrajectory,
 } from '../../sim/interceptTrajectory';
+import { sampleKeplerOrbit3DAU } from '../../sim/keplerOrbit';
 import {
   advanceBlendedOrbitalCoord,
   computeBlendedOrbitalVelocityMs,
@@ -47,7 +48,7 @@ import {
   type FleetTransitProfileData,
 } from './fleetTransit';
 import { canFleetMoveToBody } from './habitabilityRules';
-import { advanceMonth, applyMoveFleetOrder, formatSimDateWithDay } from './tickEngine';
+import { advanceDailyShipLaunches, advanceMonth, applyMoveFleetOrder, formatSimDateWithDay } from './tickEngine';
 import type { FleetUnit, FleetWaypoint, GameOrder, GameState, SpaceCoord, WorldBody } from './types';
 
 const DEFAULT_SHIP_RADIUS_AU = 0.008;
@@ -62,6 +63,10 @@ export interface BakedBodyTrack {
   kind: 'planet' | 'moon';
   parentId: string | null;
   orbitAU: number;
+  ecc: number;
+  incDeg: number;
+  omegaNodeDeg: number;
+  argPeriDeg: number;
   moonOffsetAU: number;
   epochTheta0: number;
   omega: number;
@@ -78,6 +83,7 @@ export interface BakedShipTrack {
   shipClass: FleetUnit['shipClass'];
   inTransit: boolean;
   xAU: number;
+  yAU: number;
   zAU: number;
   originBodyId: string | null;
   targetBodyId: string | null;
@@ -94,6 +100,7 @@ export interface BakedShipTrack {
 export interface GameSimRunner {
   state: GameState;
   turnIndex: number;
+  lastProcessedDayIndex: number;
   starMassSolar: number;
   bodyTracks: BakedBodyTrack[];
   bodyTrackMap: Map<string, BakedBodyTrack>;
@@ -109,6 +116,7 @@ export interface ContinuousUpdateResult {
   simTimeMonths: number;
   events: CollisionEvent[];
   arrivalsCount: number;
+  shipsLaunchedCount: number;
   pairsChecked: number;
   pairsPruned: number;
 }
@@ -125,19 +133,24 @@ export function evalBodyPosAtTime(
   tMonths: number
 ): SpaceCoord {
   const bt = bodyTrackMap.get(bodyId);
-  if (!bt) return { xAU: 0, zAU: 0 };
+  if (!bt) return { xAU: 0, yAU: 0, zAU: 0 };
   const theta = bt.epochTheta0 + bt.omega * tMonths;
   if (bt.parentId) {
     const p = evalBodyPosAtTime(bodyTrackMap, bt.parentId, tMonths);
     return {
       xAU: p.xAU + Math.cos(theta) * bt.moonOffsetAU,
+      yAU: p.yAU ?? 0,
       zAU: p.zAU + Math.sin(theta) * bt.moonOffsetAU,
     };
   }
-  return {
-    xAU: Math.cos(theta) * bt.orbitAU,
-    zAU: Math.sin(theta) * bt.orbitAU,
-  };
+  return sampleKeplerOrbit3DAU(
+    bt.orbitAU,
+    bt.ecc,
+    bt.incDeg,
+    bt.omegaNodeDeg,
+    bt.argPeriDeg,
+    theta
+  );
 }
 
 function bakeBodyTracks(
@@ -163,11 +176,18 @@ function bakeBodyTracks(
     const gravityG = b.gravityG ?? 1;
     const radiusEarth = b.radiusEarth ?? 1;
     const massEarth = estimatePlanetMassEarth({ gravityG, radiusEarth });
+    const ecc = b.parentId ? 0 : Math.max(0, Math.min(0.65, b.orbitEcc ?? 0));
+    const incDeg = b.parentId ? 0 : Math.max(-25, Math.min(25, b.orbitIncDeg ?? 0));
+    const omegaNodeDeg = b.parentId ? 0 : b.orbitOmegaNodeDeg ?? 0;
+    const argPeriDeg = b.parentId ? 0 : b.orbitArgPeriDeg ?? 0;
+    const initPos = b.parentId
+      ? { xAU: Math.cos(b.orbitAngleRad) * b.orbitAU, yAU: 0, zAU: Math.sin(b.orbitAngleRad) * b.orbitAU }
+      : sampleKeplerOrbit3DAU(b.orbitAU, ecc, incDeg, omegaNodeDeg, argPeriDeg, b.orbitAngleRad);
     const soiRadiusAU = b.parentId
       ? 0
       : computePlanetSoiRadiusAU(
           {
-            posAU: { xAU: Math.cos(b.orbitAngleRad) * b.orbitAU, zAU: Math.sin(b.orbitAngleRad) * b.orbitAU },
+            posAU: initPos,
             orbitAU: b.orbitAU,
             massEarth,
             gravityG,
@@ -180,6 +200,10 @@ function bakeBodyTracks(
       kind: b.parentId ? 'moon' : 'planet',
       parentId: b.parentId ?? null,
       orbitAU: b.orbitAU,
+      ecc,
+      incDeg,
+      omegaNodeDeg,
+      argPeriDeg,
       moonOffsetAU,
       epochTheta0,
       omega: b.orbitSpeedRadPerMonth,
@@ -263,8 +287,9 @@ function buildShipTrack(
   const waypoints = (fl.waypoints ?? []).map((w) => ({ ...w }));
 
   const basePos = getFleetPositionAU(fl, state.bodies);
-  // Preserve exact continuous coordinate when `preserveContinuous` is active (zero teleport).
+  // Preserve exact continuous 3D coordinate when `preserveContinuous` is active (zero teleport).
   const xAU = preserveContinuous && existing ? existing.xAU : basePos.xAU;
+  const yAU = preserveContinuous && existing ? existing.yAU : (basePos.yAU ?? 0);
   const zAU = preserveContinuous && existing ? existing.zAU : basePos.zAU;
 
   const targetBody = targetBodyId ? bodyMap.get(targetBodyId) ?? null : null;
@@ -295,11 +320,11 @@ function buildShipTrack(
           1
         );
         const pt = sampleInterceptTrajectory(existing.interceptArc, prevU);
-        initVel = { xAU: pt.vxAU, zAU: pt.vzAU };
+        initVel = { xAU: pt.vxAU, yAU: pt.vyAU, zAU: pt.vzAU };
       }
       interceptArc = solveArcForLeg(
         bodyTrackMap,
-        { xAU, zAU },
+        { xAU, yAU, zAU },
         simTimeMonths,
         effectiveSpeedAU,
         targetBodyId,
@@ -327,6 +352,7 @@ function buildShipTrack(
     shipClass: fl.shipClass,
     inTransit,
     xAU,
+    yAU,
     zAU,
     originBodyId,
     targetBodyId,
@@ -351,26 +377,37 @@ function evaluateBodyTracks(
     const t = runner.bodyTracks[i];
     const theta = t.epochTheta0 + t.omega * simTimeMonths;
     let xAU: number;
+    let yAU: number;
     let zAU: number;
     if (t.parentId) {
       const parent = bodiesMap.get(t.parentId);
       xAU = (parent ? parent.xAU : 0) + Math.cos(theta) * t.moonOffsetAU;
+      yAU = parent ? parent.yAU : 0;
       zAU = (parent ? parent.zAU : 0) + Math.sin(theta) * t.moonOffsetAU;
     } else {
-      xAU = Math.cos(theta) * t.orbitAU;
-      zAU = Math.sin(theta) * t.orbitAU;
+      const pos3 = sampleKeplerOrbit3DAU(
+        t.orbitAU,
+        t.ecc,
+        t.incDeg,
+        t.omegaNodeDeg,
+        t.argPeriDeg,
+        theta
+      );
+      xAU = pos3.xAU;
+      yAU = pos3.yAU;
+      zAU = pos3.zAU;
     }
 
     let entry = bodiesMap.get(t.id);
     if (!entry) {
-      entry = { id: t.id, xAU, yAU: 0, zAU, prevXAU: xAU, prevYAU: 0, prevZAU: zAU, radiusAU: t.radiusAU };
+      entry = { id: t.id, xAU, yAU, zAU, prevXAU: xAU, prevYAU: yAU, prevZAU: zAU, radiusAU: t.radiusAU };
       bodiesMap.set(t.id, entry);
     } else {
       entry.prevXAU = resetPrev ? xAU : entry.xAU;
-      entry.prevYAU = 0;
+      entry.prevYAU = resetPrev ? yAU : entry.yAU;
       entry.prevZAU = resetPrev ? zAU : entry.zAU;
       entry.xAU = xAU;
-      entry.yAU = 0;
+      entry.yAU = yAU;
       entry.zAU = zAU;
       entry.radiusAU = t.radiusAU;
     }
@@ -419,6 +456,7 @@ function recordTrailPoint(
   shipTrails: Map<string, SpaceCoord[]>,
   shipId: string,
   xAU: number,
+  yAU: number,
   zAU: number,
   allowAppend: boolean
 ): SpaceCoord[] {
@@ -429,12 +467,12 @@ function recordTrailPoint(
   }
   if (!allowAppend) return trail;
   if (trail.length === 0) {
-    trail.push({ xAU, zAU });
+    trail.push({ xAU, yAU, zAU });
     return trail;
   }
   const last = trail[trail.length - 1];
-  if (Math.hypot(xAU - last.xAU, zAU - last.zAU) >= TRAIL_MIN_STEP_AU) {
-    trail.push({ xAU, zAU });
+  if (Math.hypot(xAU - last.xAU, yAU - (last.yAU ?? 0), zAU - last.zAU) >= TRAIL_MIN_STEP_AU) {
+    trail.push({ xAU, yAU, zAU });
     if (trail.length > MAX_TRAIL_POINTS) {
       trail.splice(0, trail.length - MAX_TRAIL_POINTS);
     }
@@ -457,19 +495,24 @@ function integrateShips(
   simTimeMonths: number,
   dtMonths: number,
   resetPrev: boolean
-): { prevNow: Map<string, { prevX: number; prevZ: number; nowX: number; nowZ: number }>; arrivalsCount: number } {
+): {
+  prevNow: Map<string, { prevX: number; prevY: number; prevZ: number; nowX: number; nowY: number; nowZ: number }>;
+  arrivalsCount: number;
+} {
   const bodiesMap = runner.frame.bodies;
   const shipsMap = runner.frame.ships;
   const bodyById = new Map(runner.state.bodies.map((b) => [b.id, b]));
   const prevPlanets = updatePlanetGravityList(runner, dtMonths > 0);
-  const prevNow = new Map<string, { prevX: number; prevZ: number; nowX: number; nowZ: number }>();
+  const prevNow = new Map<string, { prevX: number; prevY: number; prevZ: number; nowX: number; nowY: number; nowZ: number }>();
   let arrivalsCount = 0;
 
   for (let i = 0; i < runner.shipTracks.length; i++) {
     const tr = runner.shipTracks[i];
     const oldX = tr.xAU;
+    const oldY = tr.yAU;
     const oldZ = tr.zAU;
     let vxAU = 0;
+    let vyAU = 0;
     let vzAU = 0;
     let phase: ContinuousShipPhase = 'orbit';
     let plumeOn = false;
@@ -480,7 +523,7 @@ function integrateShips(
       if (!tr.interceptArc) {
         tr.interceptArc = solveArcForLeg(
           runner.bodyTrackMap,
-          { xAU: tr.xAU, zAU: tr.zAU },
+          { xAU: tr.xAU, yAU: tr.yAU, zAU: tr.zAU },
           simTimeMonths,
           tr.effectiveSpeedAU,
           tr.targetBodyId,
@@ -498,6 +541,7 @@ function integrateShips(
         const rawU = (simTimeMonths - arc.startTimeMonths) / Math.max(1e-4, arc.durationMonths);
         if (rawU >= 1.0) {
           tr.xAU = arc.p1.xAU;
+          tr.yAU = arc.p1.yAU ?? 0;
           tr.zAU = arc.p1.zAU;
           arrivalsCount++;
           if (tr.targetBodyId) {
@@ -526,12 +570,12 @@ function integrateShips(
               if (Math.hypot(nextWp.xAU - tr.xAU, nextWp.zAU - tr.zAU) < 0.03) continue;
               tr.originBodyId = null;
               tr.targetBodyId = null;
-              tr.targetSpacePos = { xAU: nextWp.xAU, zAU: nextWp.zAU };
+              tr.targetSpacePos = { xAU: nextWp.xAU, yAU: 0, zAU: nextWp.zAU };
               tr.inTransit = true;
             }
             tr.interceptArc = solveArcForLeg(
               runner.bodyTrackMap,
-              { xAU: tr.xAU, zAU: tr.zAU },
+              { xAU: tr.xAU, yAU: tr.yAU, zAU: tr.zAU },
               simTimeMonths,
               tr.effectiveSpeedAU,
               tr.targetBodyId,
@@ -549,8 +593,10 @@ function integrateShips(
           const uClamped = clamp(rawU, 0, 1);
           const pt = sampleInterceptTrajectory(arc, uClamped);
           tr.xAU = pt.xAU;
+          tr.yAU = pt.yAU;
           tr.zAU = pt.zAU;
           vxAU = pt.vxAU;
+          vyAU = pt.vyAU;
           vzAU = pt.vzAU;
           interceptU = uClamped;
 
@@ -566,7 +612,7 @@ function integrateShips(
     } else if (!tr.originBodyId) {
       if (dtMonths > 0) {
         const adv = advanceBlendedOrbitalCoord(
-          { xAU: tr.xAU, zAU: tr.zAU },
+          { xAU: tr.xAU, yAU: tr.yAU, zAU: tr.zAU },
           dtMonths,
           prevPlanets,
           runner.starMassSolar
@@ -578,6 +624,7 @@ function integrateShips(
       const host = bodiesMap.get(tr.originBodyId);
       if (host) {
         tr.xAU = host.xAU;
+        tr.yAU = host.yAU;
         tr.zAU = host.zAU;
       }
     }
@@ -588,9 +635,10 @@ function integrateShips(
         id: tr.id,
         inTransit: tr.inTransit,
         xAU: tr.xAU,
-        yAU: 0,
+        yAU: tr.yAU,
         zAU: tr.zAU,
         vxAU,
+        vyAU,
         vzAU,
         phase,
         plumeOn,
@@ -600,9 +648,10 @@ function integrateShips(
     } else {
       entry.inTransit = tr.inTransit;
       entry.xAU = tr.xAU;
-      entry.yAU = 0;
+      entry.yAU = tr.yAU;
       entry.zAU = tr.zAU;
       entry.vxAU = vxAU;
+      entry.vyAU = vyAU;
       entry.vzAU = vzAU;
       entry.phase = phase;
       entry.plumeOn = plumeOn;
@@ -626,12 +675,14 @@ function integrateShips(
     entry.targetSpaceZAU = tr.inTransit && tr.interceptArc ? tr.interceptArc.p1.zAU : tr.targetSpacePos?.zAU;
 
     const appendTrail = (dtMonths > 0 || resetPrev) && (tr.inTransit || !tr.originBodyId);
-    entry.trailAU = recordTrailPoint(runner.shipTrails, tr.id, tr.xAU, tr.zAU, appendTrail);
+    entry.trailAU = recordTrailPoint(runner.shipTrails, tr.id, tr.xAU, tr.yAU, tr.zAU, appendTrail);
 
     prevNow.set(tr.id, {
       prevX: resetPrev ? tr.xAU : oldX,
+      prevY: resetPrev ? tr.yAU : oldY,
       prevZ: resetPrev ? tr.zAU : oldZ,
       nowX: tr.xAU,
+      nowY: tr.yAU,
       nowZ: tr.zAU,
     });
   }
@@ -682,6 +733,7 @@ export function createGameSimRunner(initialState: GameState): GameSimRunner {
   const runner: GameSimRunner = {
     state: initialState,
     turnIndex: initialState.month,
+    lastProcessedDayIndex: Math.floor(initialState.month * DAYS_PER_MONTH),
     starMassSolar,
     bodyTracks,
     bodyTrackMap,
@@ -738,6 +790,7 @@ export function syncRunnerState(
   runner.dummyPrevMap.clear();
 
   runner.frame.turnIndex = runner.turnIndex;
+  runner.lastProcessedDayIndex = Math.floor(simTimeMonths * DAYS_PER_MONTH);
   runner.frame.eventsThisFrame = [];
   stampFrameClock(runner.frame, nextState.startYear, simTimeMonths);
   evaluateBodyTracks(runner, simTimeMonths, true);
@@ -762,7 +815,7 @@ export function flushContinuousSpatialToState(runner: GameSimRunner): GameState 
       return {
         ...fl,
         bodyId: tr.originBodyId,
-        spacePos: tr.originBodyId ? null : { xAU: tr.xAU, zAU: tr.zAU },
+        spacePos: tr.originBodyId ? null : { xAU: tr.xAU, yAU: tr.yAU, zAU: tr.zAU },
         targetBodyId: tr.targetBodyId,
         targetSpacePos: tr.targetSpacePos ? { ...tr.targetSpacePos } : null,
         waypoints: tr.waypoints.map((w) => ({ ...w })),
@@ -858,7 +911,43 @@ export function updateContinuous(
 
   if (dtMonths <= 0) {
     runner.frame.eventsThisFrame = [];
-    return { simTimeMonths, events: [], arrivalsCount: 0, pairsChecked: 0, pairsPruned: 0 };
+    return {
+      simTimeMonths,
+      events: [],
+      arrivalsCount: 0,
+      shipsLaunchedCount: 0,
+      pairsChecked: 0,
+      pairsPruned: 0,
+    };
+  }
+
+  let shipsLaunchedCount = 0;
+  if (runner.state.tickMode === 'rtwp') {
+    const newDayIndex = Math.floor(simTimeMonths * DAYS_PER_MONTH);
+    if (newDayIndex > runner.lastProcessedDayIndex) {
+      const elapsedDays = newDayIndex - runner.lastProcessedDayIndex;
+      runner.lastProcessedDayIndex = newDayIndex;
+      if (runner.state.shipQueue.length > 0) {
+        const launchRes = advanceDailyShipLaunches(runner.state, elapsedDays);
+        runner.state = launchRes.state;
+        if (launchRes.launchedCount > 0) {
+          shipsLaunchedCount = launchRes.launchedCount;
+          const existingIds = new Set(runner.shipTracks.map((t) => t.id));
+          for (const fl of runner.state.fleets) {
+            if (!existingIds.has(fl.id)) {
+              const newTrack = buildShipTrack(
+                fl,
+                runner.state,
+                runner.bodyTrackMap,
+                runner.starMassSolar,
+                simTimeMonths
+              );
+              runner.shipTracks.push(newTrack);
+            }
+          }
+        }
+      }
+    }
   }
 
   const colliders = runner.colliderScratch;
@@ -870,8 +959,8 @@ export function updateContinuous(
     colliders.push({
       id: bt.id,
       kind: bt.kind,
-      posPrev: { x: bState.prevXAU, y: 0, z: bState.prevZAU },
-      posNow: { x: bState.xAU, y: 0, z: bState.zAU },
+      posPrev: { x: bState.prevXAU, y: bState.prevYAU, z: bState.prevZAU },
+      posNow: { x: bState.xAU, y: bState.yAU, z: bState.zAU },
       radius: bState.radiusAU,
     });
   }
@@ -887,11 +976,11 @@ export function updateContinuous(
       colliders.push({
         id: dummyId,
         kind: 'dummy',
-        posPrev: { x: prevDummy.xAU, y: 0, z: prevDummy.zAU },
-        posNow: { x: p1.xAU, y: 0, z: p1.zAU },
+        posPrev: { x: prevDummy.xAU, y: prevDummy.yAU ?? 0, z: prevDummy.zAU },
+        posNow: { x: p1.xAU, y: p1.yAU ?? 0, z: p1.zAU },
         radius: DEFAULT_DUMMY_RADIUS_AU,
       });
-      runner.dummyPrevMap.set(tr.id, { xAU: p1.xAU, zAU: p1.zAU });
+      runner.dummyPrevMap.set(tr.id, { xAU: p1.xAU, yAU: p1.yAU ?? 0, zAU: p1.zAU });
       targetId = dummyId;
     }
     colliders.push({
@@ -899,8 +988,8 @@ export function updateContinuous(
       kind: 'ship',
       factionId: tr.factionId,
       targetId,
-      posPrev: { x: pn.prevX, y: 0, z: pn.prevZ },
-      posNow: { x: pn.nowX, y: 0, z: pn.nowZ },
+      posPrev: { x: pn.prevX, y: pn.prevY, z: pn.prevZ },
+      posNow: { x: pn.nowX, y: pn.nowY, z: pn.nowZ },
       radius: tr.radiusAU,
     });
   }
@@ -915,6 +1004,7 @@ export function updateContinuous(
     simTimeMonths,
     events: detection.events,
     arrivalsCount,
+    shipsLaunchedCount,
     pairsChecked: detection.pairsChecked,
     pairsPruned: detection.pairsPruned,
   };
@@ -922,7 +1012,10 @@ export function updateContinuous(
 
 export function stepTurn(runner: GameSimRunner, turnIndex?: number): GameState {
   const synced = flushContinuousSpatialToState(runner);
-  const nextState = advanceMonth(synced, { skipSpatialStep: true });
+  const nextState = advanceMonth(synced, {
+    skipSpatialStep: true,
+    skipDailyShipStep: synced.tickMode === 'rtwp',
+  });
   const keepTime =
     turnIndex !== undefined ? Math.max(runner.frame.simTimeMonths, turnIndex) : runner.frame.simTimeMonths;
   syncRunnerState(runner, nextState, { simTimeMonths: keepTime, preserveContinuous: true });

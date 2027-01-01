@@ -253,7 +253,7 @@ export function ShipyardPanel({
                       </span>
                       <span
                         className={cx('inline-flex items-center gap-0.5', hasSpeedPenalty ? 'text-warn' : 'text-accent')}
-                        title={`Base ${speedInfo.baseSpeedAU.toFixed(2)} · Effective ${speedInfo.effectiveSpeedAU.toFixed(2)} AU/mo`}
+                        title={`Base ${formatSpeedAU(speedInfo.baseSpeedAU)} · Effective ${formatSpeedAU(speedInfo.effectiveSpeedAU)}`}
                       >
                         <Gauge className="size-2.5" /> {formatSpeedAU(speedInfo.effectiveSpeedAU)}
                       </span>
@@ -416,6 +416,10 @@ export function ShipyardPanel({
                 const dName = sq.designId
                   ? state.shipDesigns.find((d) => d.id === sq.designId)?.name ?? def.label
                   : def.label;
+                const daysLeft = Math.max(
+                  1,
+                  Math.ceil(sq.daysRemaining ?? sq.monthsRemaining * DAYS_PER_MONTH)
+                );
                 return (
                   <div
                     key={sq.id}
@@ -424,7 +428,7 @@ export function ShipyardPanel({
                     <span className="truncate">
                       {dName} · <span className="text-ink-3">{bodyById[sq.bodyId]?.name}</span>
                     </span>
-                    <span className="text-signal shrink-0">{buildDaysLabel(sq.monthsRemaining)}</span>
+                    <span className="text-signal shrink-0">{daysLeft} d</span>
                   </div>
                 );
               })}

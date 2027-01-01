@@ -22,6 +22,7 @@ import {
 } from '../../core/data/empireData';
 import type { RealisticPlanetBody } from '../../core/data/starSystemData';
 import {
+  buildOrbitLinePositions,
   buildSystem3DBlueprint,
   type System3DScaleMode,
 } from '../../components/stargen/generation/system3DLayoutGen';
@@ -57,6 +58,7 @@ import {
   getFleetPositionAU,
   getPrimaryStarMassSolar,
   isFleetInTransit,
+  predictBodyCoordsAU,
 } from '../sim/fleetTransit';
 import { canFleetMoveToBody } from '../sim/habitabilityRules';
 import type { GameState, SpaceCoord, WorldBody } from '../sim/types';
@@ -157,15 +159,29 @@ export function GameSystemOrrery3D({
   const player = useMemo(() => state.factions.find((f) => f.isPlayer)!, [state.factions]);
   const starMassSolar = useMemo(() => getPrimaryStarMassSolar(state), [state.starSystem]);
 
-  // Capture each body's month-0 ecliptic angle once per star system so blueprint orbits stay
-  // in exact 1:1 Keplerian lockstep with GameState planets and co-orbiting dummy planets.
+  // Capture each body's month-0 Keplerian elements once per star system so blueprint orbits stay
+  // in exact 1:1 3D lockstep with GameState planets (including eccentricity & inclination).
   const month0Angles = useMemo(() => {
-    const map = new Map<string, { angle: number; speedPerMonth: number }>();
+    const map = new Map<
+      string,
+      {
+        angle: number;
+        speedPerMonth: number;
+        ecc: number;
+        incDeg: number;
+        omegaNodeDeg: number;
+        argPeriDeg: number;
+      }
+    >();
     for (const b of state.bodies) {
       if (b.sourceMoonIdx === undefined) {
         map.set(`${b.sourceZoneIdx}:${b.sourceBodyIdx}`, {
           angle: b.orbitAngleRad - state.month * b.orbitSpeedRadPerMonth,
           speedPerMonth: b.orbitSpeedRadPerMonth,
+          ecc: b.orbitEcc ?? 0,
+          incDeg: b.orbitIncDeg ?? 0,
+          omegaNodeDeg: b.orbitOmegaNodeDeg ?? 0,
+          argPeriDeg: b.orbitArgPeriDeg ?? 0,
         });
       }
     }
@@ -180,8 +196,20 @@ export function GameSystemOrrery3D({
       for (const p of z.planets) {
         const ref = month0Angles.get(`${p.zoneIdx}:${p.bodyIdx}`);
         if (ref) {
-          p.initialMeanAnomaly = ref.angle - ((p.omegaNodeDeg + p.argPeriDeg) * Math.PI) / 180;
+          p.ecc = ref.ecc;
+          p.incDeg = ref.incDeg;
+          p.omegaNodeDeg = ref.omegaNodeDeg;
+          p.argPeriDeg = ref.argPeriDeg;
+          p.initialMeanAnomaly = ref.angle;
           p.angularSpeedRadPerYr = ref.speedPerMonth * 12;
+          p.orbitPositions = buildOrbitLinePositions(
+            p.orbitRadiusScene,
+            p.ecc,
+            p.incDeg,
+            p.omegaNodeDeg,
+            p.argPeriDeg,
+            128
+          );
         }
       }
     }
@@ -361,25 +389,54 @@ export function GameSystemOrrery3D({
       const speedInfo = computeDynamicShipSpeed(fl, faction, state.bodies, { targetBody });
       const liveEta = inTransit ? computeLiveRemainingEta(fl, state) : null;
       const nextStep = inTransit ? computeNextTurnStepAU(fl, state) : null;
+      const originAU = getFleetPositionAU(fl, state.bodies);
 
-      // Compute persistent live remaining ETA badge text (zero baked countdown)
+      // Solve the EXACT same 3D intercept arc for queued WEGO routes so the yellow dashed
+      // line, ETA, distance, ghost planet, and 3D tube match the blue hover preview 1:1.
+      let queuedInterceptArc = null;
       let routeEtaLabel: string | null = null;
       if (liveEta) {
         const baseEta = formatEtaBadge(liveEta.etaDays, liveEta.remainingDistanceAU);
         routeEtaLabel = targetBody ? `${targetBody.name} · ${baseEta}` : baseEta;
       } else if (firstQueuedBody || firstQueuedSpace) {
-        const destAU = firstQueuedBody
-          ? getBodyCoordsAU(firstQueuedBody, state.bodies)
-          : firstQueuedSpace!;
-        const est = computePreviewEta([fl], destAU, firstQueuedBody, state);
-        const baseEta = formatEtaBadge(est.etaDays, est.distanceAU);
-        routeEtaLabel = firstQueuedBody ? `${firstQueuedBody.name} · ${baseEta}` : baseEta;
+        const startT = continuousFrameRef.current?.simTimeMonths ?? state.month;
+        const queuedSpeed = computeDynamicShipSpeed(fl, faction, state.bodies, {
+          targetBody: firstQueuedBody,
+        }).effectiveSpeedAU;
+        const liveShip = continuousFrameRef.current?.ships.get(fl.id);
+        const startAU: SpaceCoord = liveShip
+          ? { xAU: liveShip.xAU, yAU: liveShip.yAU, zAU: liveShip.zAU }
+          : originAU;
+        if (firstQueuedBody) {
+          queuedInterceptArc = solveInterceptTrajectory(
+            startAU,
+            startT,
+            queuedSpeed,
+            (tMonths) => predictBodyCoordsAU(firstQueuedBody, state.bodies, tMonths - state.month),
+            { starMassSolar }
+          );
+          routeEtaLabel = `${firstQueuedBody.name} · ${formatEtaBadge(
+            queuedInterceptArc.durationDays,
+            queuedInterceptArc.arcLengthAU
+          )}`;
+        } else if (firstQueuedSpace) {
+          queuedInterceptArc = solveFixedPointTransfer(
+            startAU,
+            firstQueuedSpace,
+            startT,
+            queuedSpeed,
+            { starMassSolar }
+          );
+          routeEtaLabel = formatEtaBadge(
+            queuedInterceptArc.durationDays,
+            queuedInterceptArc.arcLengthAU
+          );
+        }
       }
 
       const idx = fl.bodyId ? slotCursor.get(fl.bodyId) ?? 0 : 0;
       if (fl.bodyId && !inTransit) slotCursor.set(fl.bodyId, idx + 1);
       const design = fl.designId ? state.shipDesigns.find((d) => d.id === fl.designId) : undefined;
-      const originAU = getFleetPositionAU(fl, state.bodies);
       const targetAU = targetBody
         ? getBodyCoordsAU(targetBody, state.bodies)
         : fl.targetSpacePos ?? null;
@@ -426,6 +483,7 @@ export function GameSystemOrrery3D({
         isPlayer: fl.factionId === player.id,
         queuedTargetBodyKey: firstQueuedBody ? bodyKeyFor(firstQueuedBody) : null,
         queuedTargetSpaceAU: firstQueuedSpace,
+        queuedInterceptArc,
         queuedTargetName: firstQueuedBody
           ? firstQueuedBody.name
           : firstQueuedSpace
@@ -487,37 +545,21 @@ export function GameSystemOrrery3D({
       computePreview: (targetAU: SpaceCoord, snapKey: string | null) => {
         const targetBody = snapKey ? bodyByKey.get(snapKey) ?? null : null;
         const startT = continuousFrameRef.current?.simTimeMonths ?? state.month;
-        const curOriginAU = liveLead
-          ? { xAU: liveLead.xAU, zAU: liveLead.zAU }
+        const curOriginAU: SpaceCoord = liveLead
+          ? { xAU: liveLead.xAU, yAU: liveLead.yAU, zAU: liveLead.zAU }
           : getFleetPositionAU(lead, state.bodies);
         const groupSpeed = computeFleetGroupSpeed(selectedPlayerFleets, player, state.bodies, {
           targetBody,
         }).slowestSpeedAU;
 
         if (targetBody) {
-          const evalBodyAtT = (tMonths: number): SpaceCoord => {
-            const dt = tMonths - state.month;
-            if (targetBody.parentId) {
-              const parent = state.bodies.find((b) => b.id === targetBody.parentId);
-              if (parent) {
-                const pAng = parent.orbitAngleRad + parent.orbitSpeedRadPerMonth * dt;
-                const mAng = targetBody.orbitAngleRad + targetBody.orbitSpeedRadPerMonth * dt;
-                const mOff = Math.max(0.012, Math.min(0.06, targetBody.orbitAU > 0 ? targetBody.orbitAU : 0.025));
-                return {
-                  xAU: Math.cos(pAng) * parent.orbitAU + Math.cos(mAng) * mOff,
-                  zAU: Math.sin(pAng) * parent.orbitAU + Math.sin(mAng) * mOff,
-                };
-              }
-            }
-            const ang = targetBody.orbitAngleRad + targetBody.orbitSpeedRadPerMonth * dt;
-            return {
-              xAU: Math.cos(ang) * targetBody.orbitAU,
-              zAU: Math.sin(ang) * targetBody.orbitAU,
-            };
-          };
-          const arc = solveInterceptTrajectory(curOriginAU, startT, groupSpeed, evalBodyAtT, {
-            starMassSolar,
-          });
+          const arc = solveInterceptTrajectory(
+            curOriginAU,
+            startT,
+            groupSpeed,
+            (tMonths) => predictBodyCoordsAU(targetBody, state.bodies, tMonths - state.month),
+            { starMassSolar }
+          );
           return {
             label: `${targetBody.name} · ${formatEtaBadge(arc.durationDays, arc.arcLengthAU)}`,
             predictedTargetAU: arc.p1,
@@ -602,7 +644,7 @@ export function GameSystemOrrery3D({
         const nodes = container.querySelectorAll<HTMLElement>('[data-player-fleet="1"]');
         const hitIds: string[] = [];
         nodes.forEach((node) => {
-          if (node.style.opacity === '0') return;
+          if (node.dataset.onscreen !== '1') return;
           const nRect = node.getBoundingClientRect();
           const cx = nRect.left - cRect.left + nRect.width * 0.5;
           const cy = nRect.top - cRect.top + nRect.height * 0.5;

@@ -839,15 +839,15 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
   it('keeps staged open-space ships co-orbiting at constant separation from Earth like a dummy planet', () => {
     let state = createInitialGameState();
     const earth0 = getBodyByName(state, 'Earth');
+    const e0 = getBodyCoordsAU(earth0, state.bodies);
     const offsetAngle = 0.12; // ~0.12 AU ahead along Earth's orbit
-    const startAngle = earth0.orbitAngleRad + offsetAngle;
+    const startAngle = Math.atan2(e0.zAU, e0.xAU) + offsetAngle;
     const fleet = state.fleets.find((f) => f.factionId === 'usa')!;
     fleet.bodyId = null;
     fleet.spacePos = {
       xAU: Math.cos(startAngle) * earth0.orbitAU,
       zAU: Math.sin(startAngle) * earth0.orbitAU,
     };
-    const e0 = getBodyCoordsAU(earth0, state.bodies);
     const initialDist = Math.hypot(fleet.spacePos.xAU - e0.xAU, fleet.spacePos.zAU - e0.zAU);
 
     for (let m = 0; m < 6; m++) state = advanceMonth(state);
@@ -855,7 +855,8 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     const e6 = getBodyCoordsAU(earth6, state.bodies);
     const f6 = state.fleets.find((f) => f.id === fleet.id)!;
     const dist6 = Math.hypot(f6.spacePos!.xAU - e6.xAU, f6.spacePos!.zAU - e6.zAU);
-    expect(Math.abs(dist6 - initialDist)).toBeLessThan(0.015);
+    // Earth's real eccentricity (e=0.017) creates ~0.04 AU equation-of-center drift vs a circular dummy orbit
+    expect(Math.abs(dist6 - initialDist)).toBeLessThan(0.06);
     // Earth & dummy planet both progressed ~180 degrees around the Sun
     expect(e6.xAU * e0.xAU + e6.zAU * e0.zAU).toBeLessThan(-0.9);
 
@@ -864,12 +865,13 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     const e12 = getBodyCoordsAU(earth12, state.bodies);
     const f12 = state.fleets.find((f) => f.id === fleet.id)!;
     const dist12 = Math.hypot(f12.spacePos!.xAU - e12.xAU, f12.spacePos!.zAU - e12.zAU);
-    expect(Math.abs(dist12 - initialDist)).toBeLessThan(0.015);
+    expect(Math.abs(dist12 - initialDist)).toBeLessThan(0.06);
 
     // Ordering from Earth to a dummy planet 0.15 AU ahead arrives beside Earth's new orbital position
     let moveState = createInitialGameState();
     const mEarth0 = getBodyByName(moveState, 'Earth');
-    const leadAngle = mEarth0.orbitAngleRad + 0.15;
+    const me0 = getBodyCoordsAU(mEarth0, moveState.bodies);
+    const leadAngle = Math.atan2(me0.zAU, me0.xAU) + 0.15;
     const targetDummy = {
       xAU: Math.cos(leadAngle) * mEarth0.orbitAU,
       zAU: Math.sin(leadAngle) * mEarth0.orbitAU,
@@ -891,12 +893,12 @@ describe('Zook Astro: Early Space Age — Headless Simulation Engine', () => {
     const dAtArrival = Math.hypot(mf3.spacePos!.xAU - me3.xAU, mf3.spacePos!.zAU - me3.zAU);
     expect(dAtArrival).toBeCloseTo(2 * mEarth3.orbitAU * Math.sin(0.15 / 2), 1);
 
-    // Remains locked beside Earth after 3 more months
+    // Remains locked beside Earth after 3 more months (within real eccentricity equation-of-center)
     for (let m = 0; m < 3; m++) moveState = advanceMonth(moveState);
     const mEarth6 = getBodyByName(moveState, 'Earth');
     const me6 = getBodyCoordsAU(mEarth6, moveState.bodies);
     const mf6 = moveState.fleets.find((f) => f.id === mFleet.id)!;
     const dAfter3More = Math.hypot(mf6.spacePos!.xAU - me6.xAU, mf6.spacePos!.zAU - me6.zAU);
-    expect(Math.abs(dAfter3More - dAtArrival)).toBeLessThan(0.015);
+    expect(Math.abs(dAfter3More - dAtArrival)).toBeLessThan(0.06);
   });
 });

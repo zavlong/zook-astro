@@ -991,6 +991,10 @@ export function adaptStarSystemToGameWorld(
     const baseHabitability = Math.round(computeHabitability(env, speciesProfile) * 100) / 100;
     const orbitSpeedRadPerMonth = keplerAngularSpeedRadPerMonth(p.a, starMassSolar);
     const orbitAngleRad = isHomeworld ? 0.65 : rng.next() * Math.PI * 2;
+    const orbitEcc = Math.max(0, Math.min(0.65, p.e || 0));
+    const orbitIncDeg = Math.max(-25, Math.min(25, p.incDeg || 0));
+    const orbitOmegaNodeDeg = p.omegaNodeDeg ?? rng.next() * 360;
+    const orbitArgPeriDeg = p.argPeriDeg ?? rng.next() * 360;
 
     const body: WorldBody = {
       id: pId,
@@ -1002,6 +1006,10 @@ export function adaptStarSystemToGameWorld(
       orbitAU: p.a,
       orbitAngleRad,
       orbitSpeedRadPerMonth,
+      orbitEcc,
+      orbitIncDeg,
+      orbitOmegaNodeDeg,
+      orbitArgPeriDeg,
       surfaceTempK,
       pressureBar,
       gravityG: p.gravityG ?? 1.0,

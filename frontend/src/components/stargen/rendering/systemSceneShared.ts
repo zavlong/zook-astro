@@ -70,6 +70,7 @@ export interface System3DShipMarker {
   queuedTargetBodyKey?: string | null;
   queuedTargetSpaceAU?: System3DSpaceCoord | null;
   queuedInterceptSpaceAU?: System3DSpaceCoord | null;
+  queuedInterceptArc?: InterceptTrajectory | null;
   queuedTargetName?: string | null;
   interceptSpaceAU?: System3DSpaceCoord | null;
   /** Chained future waypoint refs (Shift+Right-click across bodies or open space). */

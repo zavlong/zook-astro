@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { sampleInterceptTrajectory } from '../../sim/interceptTrajectory';
+import { sampleKeplerOrbit3DAU } from '../../sim/keplerOrbit';
 import { DAYS_PER_MONTH } from '../../sim/propulsion';
-import { computeLiveRemainingEta, formatEtaBadge } from './fleetTransit';
+import {
+  computeLiveRemainingEta,
+  formatEtaBadge,
+  formatSpeedAU,
+  formatSpeedKms,
+  SPEED_OF_LIGHT_KMS,
+} from './fleetTransit';
 import { createInitialGameState } from './initialState';
 import {
   applyRtwpMoveOrders,
@@ -23,6 +30,10 @@ describe('simLoop (continuous spatial coordinates, day clock & CCD vs monthly tu
     // 2001 is not a leap year -> 28 days in February
     expect(formatSimDateWithDay(2001, 1.99).label).toBe('2001 FEB 28');
     expect(formatEtaBadge(14, 0.3)).toBe('14 d · 0.3 AU');
+    expect(formatSpeedAU(0.55)).toBe('31 km/s');
+    expect(formatSpeedKms(1450)).toBe('1450 km/s');
+    expect(formatSpeedKms(3000)).toBe('0.010 c');
+    expect(formatSpeedKms(SPEED_OF_LIGHT_KMS * 0.125)).toBe('0.125 c');
   });
 
   it('advances analytic planet orbits continuously without mutating economy or turn index', () => {
@@ -39,8 +50,17 @@ describe('simLoop (continuous spatial coordinates, day clock & CCD vs monthly tu
 
     const earthLive = runner.frame.bodies.get(earth.id)!;
     const expectedAngle = earth.orbitAngleRad + earth.orbitSpeedRadPerMonth * 0.5;
-    expect(earthLive.xAU).toBeCloseTo(Math.cos(expectedAngle) * earth.orbitAU, 8);
-    expect(earthLive.zAU).toBeCloseTo(Math.sin(expectedAngle) * earth.orbitAU, 8);
+    const expectedPos = sampleKeplerOrbit3DAU(
+      earth.orbitAU,
+      earth.orbitEcc ?? 0,
+      earth.orbitIncDeg ?? 0,
+      earth.orbitOmegaNodeDeg ?? 0,
+      earth.orbitArgPeriDeg ?? 0,
+      expectedAngle
+    );
+    expect(earthLive.xAU).toBeCloseTo(expectedPos.xAU, 8);
+    expect(earthLive.yAU).toBeCloseTo(expectedPos.yAU, 8);
+    expect(earthLive.zAU).toBeCloseTo(expectedPos.zAU, 8);
 
     // Economy & turn index remain strictly untouched by continuous updates.
     expect(runner.state.month).toBe(monthBefore);
@@ -63,12 +83,18 @@ describe('simLoop (continuous spatial coordinates, day clock & CCD vs monthly tu
     const state = createInitialGameState({ seed: 2000, tickMode: 'rtwp' });
     const player = state.factions.find((f) => f.isPlayer)!;
     const mars = state.bodies.find((b) => b.name === 'Mars')!;
-    const mx = Math.cos(mars.orbitAngleRad) * mars.orbitAU;
-    const mz = Math.sin(mars.orbitAngleRad) * mars.orbitAU;
     const fleet = state.fleets.find((f) => f.factionId === player.id)!;
 
+    const mPos = sampleKeplerOrbit3DAU(
+      mars.orbitAU,
+      mars.orbitEcc ?? 0,
+      mars.orbitIncDeg ?? 0,
+      mars.orbitOmegaNodeDeg ?? 0,
+      mars.orbitArgPeriDeg ?? 0,
+      mars.orbitAngleRad
+    );
     fleet.bodyId = null;
-    fleet.spacePos = { xAU: mx - 0.15, zAU: mz };
+    fleet.spacePos = { xAU: mPos.xAU - 0.15, yAU: mPos.yAU, zAU: mPos.zAU };
     fleet.targetBodyId = mars.id;
     fleet.targetSpacePos = null;
     fleet.speedAUPerMonth = 1.2;
@@ -103,13 +129,22 @@ describe('simLoop (continuous spatial coordinates, day clock & CCD vs monthly tu
     const inSoiShip = fleets[0];
     const deepShip = fleets[1];
 
-    const jx = Math.cos(jupiter.orbitAngleRad) * jupiter.orbitAU;
-    const jz = Math.sin(jupiter.orbitAngleRad) * jupiter.orbitAU;
+    const jPos = sampleKeplerOrbit3DAU(
+      jupiter.orbitAU,
+      jupiter.orbitEcc ?? 0,
+      jupiter.orbitIncDeg ?? 0,
+      jupiter.orbitOmegaNodeDeg ?? 0,
+      jupiter.orbitArgPeriDeg ?? 0,
+      jupiter.orbitAngleRad
+    );
+    const jx = jPos.xAU;
+    const jy = jPos.yAU;
+    const jz = jPos.zAU;
 
     inSoiShip.bodyId = null;
     inSoiShip.targetBodyId = null;
     inSoiShip.targetSpacePos = null;
-    inSoiShip.spacePos = { xAU: jx + 0.05, zAU: jz };
+    inSoiShip.spacePos = { xAU: jx + 0.05, yAU: jy, zAU: jz };
 
     deepShip.bodyId = null;
     deepShip.targetBodyId = null;
@@ -343,5 +378,67 @@ describe('simLoop (continuous spatial coordinates, day clock & CCD vs monthly tu
     )!;
     expect(liveEta.etaDays).toBeGreaterThan(30);
     expect(formatEtaBadge(liveEta.etaDays, liveEta.remainingDistanceAU)).toMatch(/^\d+ d · /);
+  });
+
+  it('launches from Earth and arrives at eccentric/inclined Ceres and Pluto in exact 3D coordinates', () => {
+    for (const targetName of ['Ceres', 'Pluto'] as const) {
+      const state = createInitialGameState({ seed: 2000, tickMode: 'rtwp' });
+      const player = state.factions.find((f) => f.isPlayer)!;
+      const earth = state.bodies.find((b) => b.name === 'Earth')!;
+      const target = state.bodies.find((b) => b.name === targetName)!;
+      const fleet = state.fleets.find((f) => f.factionId === player.id)!;
+
+      fleet.bodyId = earth.id;
+      fleet.spacePos = null;
+      fleet.targetBodyId = null;
+      fleet.targetSpacePos = null;
+      fleet.speedAUPerMonth = targetName === 'Pluto' ? 0.9 : 0.7;
+
+      const runner = createGameSimRunner(state);
+      applyRtwpMoveOrders(runner, [
+        {
+          id: `earth-to-${targetName.toLowerCase()}`,
+          kind: 'move_fleet',
+          factionId: player.id,
+          fleetId: fleet.id,
+          targetBodyId: target.id,
+          arrivalMode: 'orbit',
+        },
+      ]);
+
+      const track0 = runner.shipTracks.find((t) => t.id === fleet.id)!;
+      expect(track0.inTransit).toBe(true);
+      expect(track0.interceptArc).not.toBeNull();
+      const targetArc = track0.interceptArc!;
+      expect(Math.abs(targetArc.p1.yAU ?? 0)).toBeGreaterThan(0.05);
+
+      let arrived = false;
+      const stepMonths = targetName === 'Pluto' ? 0.5 : 0.1;
+      let simT = state.month;
+      for (let i = 0; i < 200; i++) {
+        simT += stepMonths;
+        const res = updateContinuous(runner, simT, stepMonths);
+        if (
+          res.arrivalsCount > 0 &&
+          runner.shipTracks.find((t) => t.id === fleet.id)?.originBodyId === target.id
+        ) {
+          arrived = true;
+          break;
+        }
+      }
+
+      expect(arrived).toBe(true);
+      const dockedTrack = runner.shipTracks.find((t) => t.id === fleet.id)!;
+      const liveTarget = runner.frame.bodies.get(target.id)!;
+      expect(dockedTrack.inTransit).toBe(false);
+      expect(dockedTrack.originBodyId).toBe(target.id);
+      expect(
+        Math.hypot(
+          dockedTrack.xAU - liveTarget.xAU,
+          dockedTrack.yAU - liveTarget.yAU,
+          dockedTrack.zAU - liveTarget.zAU
+        )
+      ).toBeLessThan(0.6);
+    }
   });
 });

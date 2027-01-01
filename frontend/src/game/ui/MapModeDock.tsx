@@ -11,9 +11,12 @@ import {
   Cloud,
   Compass,
   Droplets,
+  Flag,
+  Gem,
   Globe,
   Grid,
   Grid3X3,
+  Heart,
   Hexagon,
   Layers,
   Moon,
@@ -36,7 +39,14 @@ import type { SurfaceGlobeLightingPreset } from '../../components/stargen/surfac
 import type { System3DScaleMode } from '../../components/stargen/generation/system3DLayoutGen';
 import type { System3DCameraPreset } from '../../components/stargen/rendering/SystemScene3D';
 import { cx } from '../../core/utils/cx';
+import { RESOURCE_META } from '../sim/catalog';
+import { DEPOSIT_RESOURCE_KEYS } from '../sim/tileTerrainData';
+import type { DepositResourceKey } from '../sim/types';
 import type { CenterView } from './GameTopBar';
+import { ResourceIcon } from './ResourceIcons';
+
+export type SurfaceTileMapMode = 'political' | 'resources' | 'habitability';
+export type SurfaceResourceFilter = DepositResourceKey | 'dominant';
 
 export interface MapModeDockProps {
   centerView: CenterView;
@@ -47,6 +57,10 @@ export interface MapModeDockProps {
   lightingPreset: SurfaceGlobeLightingPreset;
   autoSpin: boolean;
   showVoronoi: boolean;
+  surfaceTileMode: SurfaceTileMapMode;
+  surfaceResourceFilter: SurfaceResourceFilter;
+  onChangeSurfaceTileMode: (mode: SurfaceTileMapMode) => void;
+  onChangeSurfaceResourceFilter: (filter: SurfaceResourceFilter) => void;
   onChangeDisplayLayer: (layer: SurfaceDisplayLayer) => void;
   onChangeOverlayFlags: (next: number) => void;
   onToggleClouds: () => void;
@@ -150,7 +164,91 @@ export function MapModeDock(props: MapModeDockProps) {
       aria-label="Surface map-mode dock"
       className="pointer-events-auto zk-glass fixed right-3 bottom-3 z-20 flex flex-col items-end gap-1"
     >
+      {props.surfaceTileMode === 'resources' && (
+        <div
+          aria-label="Resource heatmap filter"
+          className="flex items-center gap-0.5 p-1 rounded-md border border-rim/90 bg-[rgb(6_10_18/0.86)] backdrop-blur-md shadow-zk-2 max-w-[calc(100vw-24px)] overflow-x-auto"
+        >
+          <button
+            type="button"
+            title="Dominant Resource per Tile"
+            onClick={() => props.onChangeSurfaceResourceFilter('dominant')}
+            className={cx(
+              'h-6 px-1.5 rounded-[4px] font-mono text-[9.5px] uppercase border cursor-pointer transition-colors shrink-0',
+              props.surfaceResourceFilter === 'dominant'
+                ? 'bg-accent/20 text-accent border-accent/45'
+                : 'text-ink-3 border-transparent hover:text-ink hover:bg-fill-2'
+            )}
+          >
+            All
+          </button>
+          {DEPOSIT_RESOURCE_KEYS.map((res) => (
+            <button
+              key={res}
+              type="button"
+              title={RESOURCE_META[res].label}
+              aria-label={`Show ${RESOURCE_META[res].label}`}
+              aria-pressed={props.surfaceResourceFilter === res}
+              onClick={() => props.onChangeSurfaceResourceFilter(res)}
+              className={cx(
+                'size-6 rounded-[4px] flex items-center justify-center border cursor-pointer transition-colors shrink-0',
+                props.surfaceResourceFilter === res
+                  ? 'bg-fill-3 border-accent/65'
+                  : 'border-transparent hover:bg-fill-2 hover:border-rim'
+              )}
+            >
+              <ResourceIcon resource={res} size={12.5} />
+            </button>
+          ))}
+        </div>
+      )}
+
+      {props.surfaceTileMode === 'habitability' && (
+        <div
+          aria-label="Habitability legend"
+          className="flex items-center gap-2 px-2.5 py-1 rounded-md border border-rim/90 bg-[rgb(6_10_18/0.86)] backdrop-blur-md shadow-zk-2 font-mono text-[9px] text-ink-2"
+        >
+          <span className="text-ink-3 uppercase">0%</span>
+          <div
+            className="w-24 h-2 rounded-full"
+            style={{
+              background:
+                'linear-gradient(90deg, #7f1d1d 0%, #dc2626 25%, #f59e0b 50%, #84cc16 75%, #10b981 100%)',
+            }}
+          />
+          <span className="text-ok uppercase">100%</span>
+          <span className="text-ink-3 uppercase ml-0.5">Habitability</span>
+        </div>
+      )}
+
       <div className="flex items-center gap-0.5 p-1 rounded-md border border-rim/90 bg-[rgb(6_10_18/0.8)] backdrop-blur-md shadow-zk-2">
+        <DockBtn
+          active={props.surfaceTileMode === 'political'}
+          title="Political Borders"
+          tone="accent"
+          onClick={() => props.onChangeSurfaceTileMode('political')}
+        >
+          <Flag className="size-3.5" />
+        </DockBtn>
+        <DockBtn
+          active={props.surfaceTileMode === 'resources'}
+          title="Resource Distribution"
+          tone="accent"
+          onClick={() => props.onChangeSurfaceTileMode('resources')}
+        >
+          <Gem className="size-3.5" />
+        </DockBtn>
+        <DockBtn
+          active={props.surfaceTileMode === 'habitability'}
+          title="Habitability"
+          tone="accent"
+          onClick={() => props.onChangeSurfaceTileMode('habitability')}
+        >
+          <Heart className="size-3.5" />
+        </DockBtn>
+
+        <div className="w-px h-4 bg-line mx-0.5" aria-hidden />
+
         {LAYER_ICONS.map(({ id, label, icon: Icon }) => (
           <DockBtn
             key={id}

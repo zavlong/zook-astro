@@ -50,6 +50,7 @@ export {
   sceneRadiusToAU,
   scenePointToAU,
   auPointToScene,
+  auPoint3DToScene,
   solveKeplerE,
   sampleOrbitPoint3D,
   buildOrbitLinePositions,

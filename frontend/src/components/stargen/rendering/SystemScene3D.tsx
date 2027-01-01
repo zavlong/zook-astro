@@ -468,6 +468,7 @@ const SystemSceneContent: React.FC<
           fleetDomRefs={fleetDomRefs}
           orderPreview={orderPreview}
           lastEntityRightClickTsRef={lastEntityRightClickTsRef}
+          simTimeRef={simTimeRef}
           onRightClickSpace={onRightClickSpace}
           onRightClickBodyKey={
             onRightClickEntity

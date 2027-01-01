@@ -301,7 +301,8 @@ export function listPlayerShipyards(
 export function applyShipUpgradeToFleet(
   fleet: FleetUnit,
   state: GameState,
-  targetDesignId?: string
+  targetDesignId?: string,
+  opts?: { skipCost?: boolean }
 ): { upgraded: boolean; label: string; cost: Partial<ResourceMap> } {
   const faction = state.factions.find((f) => f.id === fleet.factionId);
   if (!faction || isFleetInTransit(fleet) || !fleet.bodyId) {
@@ -352,11 +353,15 @@ export function applyShipUpgradeToFleet(
   if (!option) {
     option = getShipUpgradeOption(fleet, state);
   }
-  if (!option || !canAfford(faction.resources, option.cost)) {
+  if (!option) {
     return { upgraded: false, label: '', cost: {} };
   }
-
-  spendResources(faction.resources, option.cost);
+  if (!opts?.skipCost) {
+    if (!canAfford(faction.resources, option.cost)) {
+      return { upgraded: false, label: '', cost: {} };
+    }
+    spendResources(faction.resources, option.cost);
+  }
   fleet.maxHull = option.nextMaxHull;
   fleet.hull = option.nextMaxHull;
   fleet.attack = option.nextAttack;

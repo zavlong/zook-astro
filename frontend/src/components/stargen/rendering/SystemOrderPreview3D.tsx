@@ -13,8 +13,17 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { auPointToScene, scenePointToAU, type System3DBlueprint } from '../generation/system3DLayoutGen';
+import { auPoint3DToScene, auPointToScene, scenePointToAU, type System3DBlueprint } from '../generation/system3DLayoutGen';
 import { sampleInterceptTrajectory } from '../../../sim/interceptTrajectory';
+import {
+  ORBIT_CYLINDER_OPACITY,
+  createGhostPlanetRig,
+  createOrbitArcCylinderGeometry,
+  createOrbitCylinderMaterial,
+  evaluatePlanetInterceptScenePos,
+  findPlanetSpecByKey,
+  updateOrbitArcCylinderGeometry,
+} from './ghostInterceptVisuals';
 import type { OrreryOriginStore } from './orreryFloatingOrigin';
 import { type FleetOverlayDomRefs, projectPreviewEtaToDom } from './SystemFleetIconsOverlay';
 import type { System3DOrderPreview, System3DSpaceCoord } from './systemSceneShared';
@@ -29,6 +38,7 @@ export interface SystemOrderPreview3DProps {
   fleetDomRefs: React.MutableRefObject<FleetOverlayDomRefs>;
   orderPreview: System3DOrderPreview | null;
   lastEntityRightClickTsRef: React.MutableRefObject<number>;
+  simTimeRef?: React.MutableRefObject<number>;
   onRightClickSpace?: (coord: System3DSpaceCoord, opts?: { shiftKey?: boolean }) => void;
   onRightClickBodyKey?: (bodyKey: string, opts?: { shiftKey?: boolean }) => void;
 }
@@ -39,6 +49,7 @@ export const SystemOrderPreview3D: React.FC<SystemOrderPreview3DProps> = ({
   fleetDomRefs,
   orderPreview,
   lastEntityRightClickTsRef,
+  simTimeRef,
   onRightClickSpace,
   onRightClickBodyKey,
 }) => {
@@ -106,14 +117,29 @@ export const SystemOrderPreview3D: React.FC<SystemOrderPreview3DProps> = ({
     return mesh;
   }, [targetRingMat]);
 
+  const ghostRig = useMemo(() => createGhostPlanetRig(), []);
+  const orbitCylMat = useMemo(() => createOrbitCylinderMaterial(), []);
+  const orbitCylGeo = useMemo(() => createOrbitArcCylinderGeometry(), []);
+  const orbitCylMesh = useMemo(() => {
+    const mesh = new THREE.Mesh(orbitCylGeo, orbitCylMat);
+    mesh.visible = false;
+    mesh.renderOrder = 6;
+    mesh.frustumCulled = false;
+    mesh.raycast = () => null;
+    return mesh;
+  }, [orbitCylGeo, orbitCylMat]);
+
   useEffect(() => {
     return () => {
       previewLine.geometry.dispose();
       previewMat.dispose();
       targetRing.geometry.dispose();
       targetRingMat.dispose();
+      ghostRig.dispose();
+      orbitCylMat.dispose();
+      orbitCylGeo.dispose();
     };
-  }, [previewLine, previewMat, targetRing, targetRingMat]);
+  }, [previewLine, previewMat, targetRing, targetRingMat, ghostRig, orbitCylMat, orbitCylGeo]);
 
   const intersectEcliptic = (clientX: number, clientY: number): { relHit: THREE.Vector3; coordAU: System3DSpaceCoord } | null => {
     const dom = gl.domElement;
@@ -210,6 +236,8 @@ export const SystemOrderPreview3D: React.FC<SystemOrderPreview3DProps> = ({
     const hideAll = () => {
       previewLine.visible = false;
       targetRing.visible = false;
+      ghostRig.group.visible = false;
+      orbitCylMesh.visible = false;
       projectPreviewEtaToDom(fleetDomRefs.current, null, camera, size, null);
     };
 
@@ -294,19 +322,58 @@ export const SystemOrderPreview3D: React.FC<SystemOrderPreview3DProps> = ({
     const attr = previewLine.geometry.getAttribute('position') as THREE.BufferAttribute;
     let vertIdx = 0;
 
+    let ghostPos: [number, number, number] | null = null;
+    const hoveredPlanetSpec =
+      isBodyIntercept && exactArc && preview.hoveredBodyKey
+        ? findPlanetSpecByKey(blueprintRef.current, preview.hoveredBodyKey)
+        : null;
+    if (hoveredPlanetSpec && exactArc) {
+      ghostPos = evaluatePlanetInterceptScenePos(hoveredPlanetSpec, exactArc.arrivalTimeMonths);
+    }
+
     if (exactArc) {
       const bp = blueprintRef.current;
-      const [endSX, endSZ] = auPointToScene(exactArc.p1.xAU, exactArc.p1.zAU, bp);
-      p2Ref.current.set(starW.x + endSX - camW.x, starW.y - camW.y, starW.z + endSZ - camW.z);
+      const [endSX, endSY, endSZ] = auPoint3DToScene(
+        exactArc.p1.xAU,
+        exactArc.p1.yAU ?? 0,
+        exactArc.p1.zAU,
+        bp
+      );
+      const dxOff = ghostPos ? ghostPos[0] - endSX : 0;
+      const dyOff = ghostPos ? ghostPos[1] - endSY : 0;
+      const dzOff = ghostPos ? ghostPos[2] - endSZ : 0;
+      if (ghostPos) {
+        p2Ref.current.set(
+          starW.x + ghostPos[0] - camW.x,
+          starW.y + ghostPos[1] - camW.y,
+          starW.z + ghostPos[2] - camW.z
+        );
+      } else {
+        p2Ref.current.set(
+          starW.x + endSX - camW.x,
+          starW.y + endSY - camW.y,
+          starW.z + endSZ - camW.z
+        );
+      }
       for (let i = 0; i < PREVIEW_SAMPLES; i++) {
         const u0 = i / PREVIEW_SAMPLES;
         const u1 = Math.min(1, (i + 0.62) / PREVIEW_SAMPLES);
         const ptA = sampleInterceptTrajectory(exactArc, u0);
         const ptB = sampleInterceptTrajectory(exactArc, u1);
-        const [ax, az] = auPointToScene(ptA.xAU, ptA.zAU, bp);
-        const [bx, bz] = auPointToScene(ptB.xAU, ptB.zAU, bp);
-        attr.setXYZ(vertIdx++, starW.x + ax - camW.x, starW.y - camW.y, starW.z + az - camW.z);
-        attr.setXYZ(vertIdx++, starW.x + bx - camW.x, starW.y - camW.y, starW.z + bz - camW.z);
+        const [ax, ay, az] = auPoint3DToScene(ptA.xAU, ptA.yAU, ptA.zAU, bp);
+        const [bx, by, bz] = auPoint3DToScene(ptB.xAU, ptB.yAU, ptB.zAU, bp);
+        attr.setXYZ(
+          vertIdx++,
+          starW.x + ax + dxOff * u0 - camW.x,
+          starW.y + ay + dyOff * u0 - camW.y,
+          starW.z + az + dzOff * u0 - camW.z
+        );
+        attr.setXYZ(
+          vertIdx++,
+          starW.x + bx + dxOff * u1 - camW.x,
+          starW.y + by + dyOff * u1 - camW.y,
+          starW.z + bz + dzOff * u1 - camW.z
+        );
       }
     } else {
       p0Ref.current.set(fromW.x - camW.x, fromW.y - camW.y, fromW.z - camW.z);
@@ -333,10 +400,32 @@ export const SystemOrderPreview3D: React.FC<SystemOrderPreview3DProps> = ({
     previewLine.geometry.setDrawRange(0, vertIdx);
     previewLine.visible = true;
 
-    const ringScale = Math.max(0.7, Math.min(4.0, p2Ref.current.distanceTo(camera.position) * 0.015));
-    targetRing.position.copy(p2Ref.current);
-    targetRing.scale.setScalar(ringScale);
-    targetRing.visible = true;
+    if (hoveredPlanetSpec && ghostPos && exactArc) {
+      ghostRig.group.position.copy(p2Ref.current);
+      ghostRig.group.rotation.y += 0.008;
+      ghostRig.setAppearance(hoveredPlanetSpec.baseColorHex, hoveredPlanetSpec.visualRadius, 1.0);
+      ghostRig.group.visible = true;
+      targetRing.visible = false;
+
+      const currentTimeMonths = simTimeRef ? simTimeRef.current * 12 : exactArc.startTimeMonths;
+      const hasArc = updateOrbitArcCylinderGeometry(
+        orbitCylGeo,
+        hoveredPlanetSpec,
+        currentTimeMonths,
+        exactArc.arrivalTimeMonths,
+        Math.max(0.12, hoveredPlanetSpec.visualRadius * 1.02)
+      );
+      orbitCylMesh.position.set(starW.x - camW.x, starW.y - camW.y, starW.z - camW.z);
+      orbitCylMat.opacity = ORBIT_CYLINDER_OPACITY;
+      orbitCylMesh.visible = hasArc;
+    } else {
+      ghostRig.group.visible = false;
+      orbitCylMesh.visible = false;
+      const ringScale = Math.max(0.7, Math.min(4.0, p2Ref.current.distanceTo(camera.position) * 0.015));
+      targetRing.position.copy(p2Ref.current);
+      targetRing.scale.setScalar(ringScale);
+      targetRing.visible = true;
+    }
 
     tipRef.current.copy(p2Ref.current);
     projectPreviewEtaToDom(fleetDomRefs.current, tipRef.current, camera, size, label);
@@ -344,6 +433,8 @@ export const SystemOrderPreview3D: React.FC<SystemOrderPreview3DProps> = ({
 
   return (
     <>
+      <primitive object={orbitCylMesh} />
+      <primitive object={ghostRig.group} />
       <primitive object={previewLine} />
       <primitive object={targetRing} />
     </>

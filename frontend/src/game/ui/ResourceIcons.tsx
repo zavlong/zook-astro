@@ -108,7 +108,7 @@ export const RESOURCE_ICON_COLOR: Record<GameResourceKey, string> = {
   nobleGases: '#fde047',
 };
 
-const TIER_LABEL = {
+export const TIER_LABEL = {
   civic: 'Civic · Empire',
   primary: 'Tier 1 · Primary',
   secondary: 'Tier 2 · Secondary',
@@ -491,30 +491,51 @@ export function ResourceStatPill({
   amount,
   delta,
   reservePct,
+  active,
+  suppressNativeTitle,
+  onMouseEnter,
+  onMouseLeave,
+  onClick,
 }: {
   resource: GameResourceKey;
   amount: number;
   delta: number;
   reservePct?: number;
+  active?: boolean;
+  suppressNativeTitle?: boolean;
+  onMouseEnter?: (e: React.MouseEvent<HTMLButtonElement>) => void;
+  onMouseLeave?: () => void;
+  onClick?: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }) {
   const meta = RESOURCE_META[resource];
   const sign = delta > 0.05 ? '+' : '';
   const deltaStr = `${sign}${delta.toFixed(Math.abs(delta) >= 10 ? 0 : 1)}`;
-  const tooltip = [
-    `${meta.label} (${TIER_LABEL[meta.tier]})`,
-    `Stockpile: ${amount.toFixed(1)}`,
-    `Net/mo: ${deltaStr}`,
-    reservePct !== undefined ? `Homeworld Reserve: ${reservePct}%` : null,
-  ]
-    .filter(Boolean)
-    .join('\n');
+  const tooltip = suppressNativeTitle
+    ? undefined
+    : [
+        `${meta.label} (${TIER_LABEL[meta.tier]})`,
+        `Stockpile: ${amount.toFixed(1)}`,
+        `Net/mo: ${deltaStr}`,
+        reservePct !== undefined ? `Homeworld Reserve: ${reservePct}%` : null,
+      ]
+        .filter(Boolean)
+        .join('\n');
 
   return (
-    <div
+    <button
+      type="button"
+      data-resource-pill={resource}
+      aria-pressed={active}
       title={tooltip}
+      onMouseEnter={onMouseEnter}
+      onMouseLeave={onMouseLeave}
+      onClick={onClick}
       className={cx(
-        'group relative flex items-center gap-0.5 px-1 h-6 rounded-[4px] border border-transparent shrink-0',
-        'hover:border-rim hover:bg-fill-2 transition-colors cursor-default select-none'
+        'group relative flex items-center gap-0.5 px-1 h-6 rounded-[4px] border shrink-0',
+        'transition-colors cursor-pointer select-none',
+        active
+          ? 'border-accent/65 bg-fill-3'
+          : 'border-transparent hover:border-rim hover:bg-fill-2'
       )}
     >
       <ResourceIcon resource={resource} size={12.5} />
@@ -534,7 +555,7 @@ export function ResourceStatPill({
           {reservePct}%
         </span>
       )}
-    </div>
+    </button>
   );
 }
 

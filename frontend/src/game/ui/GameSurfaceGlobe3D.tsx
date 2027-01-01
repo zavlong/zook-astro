@@ -21,12 +21,18 @@ import {
   type SurfaceGlobeLightingPreset,
 } from '../../components/stargen/surface/rendering/SurfaceGlobe3D';
 import { getEarthLandmassIdAtLatLon, isEarthLandAtLatLon } from '../sim/earthLandMask';
+import {
+  computeTileHabitability,
+  habitabilityToHex,
+  resourceModeTileHex,
+} from '../sim/tileTerrainData';
 import type { GameState, WorldBody } from '../sim/types';
 import { findVoronoiCellAtLatLon } from '../sim/voronoiGen';
 import {
   buildGameSurfaceCitiesAndRoads,
   districtToSurfaceZoneKind,
 } from './gameSurfaceRoads';
+import type { SurfaceResourceFilter, SurfaceTileMapMode } from './MapModeDock';
 import { VoronoiMap2DOverlay } from './VoronoiMap2DOverlay';
 
 export interface GameSurfaceGlobe3DProps {
@@ -39,6 +45,8 @@ export interface GameSurfaceGlobe3DProps {
   lightingPreset: SurfaceGlobeLightingPreset;
   autoSpin: boolean;
   showVoronoi: boolean;
+  surfaceTileMode: SurfaceTileMapMode;
+  surfaceResourceFilter: SurfaceResourceFilter;
   selectedCellId: string | null;
   onSelectCell: (cellId: string) => void;
   onPauseSpin: () => void;
@@ -61,6 +69,8 @@ export function GameSurfaceGlobe3D({
   lightingPreset,
   autoSpin,
   showVoronoi,
+  surfaceTileMode,
+  surfaceResourceFilter,
   selectedCellId,
   onSelectCell,
   onPauseSpin,
@@ -126,6 +136,8 @@ export function GameSurfaceGlobe3D({
     [body, factionById, selectedCellId, queuedCellIds, planetParams.planetSeed, planetRadiusM]
   );
 
+  const effectiveShowVoronoi = showVoronoi || surfaceTileMode !== 'political';
+
   const voronoiSites = useMemo<GlobeVoronoiSiteData[]>(() => {
     if (body.isGasOrIceGiant || body.voronoiCells.length === 0) return [];
     return body.voronoiCells.map((c) => {
@@ -133,26 +145,46 @@ export function GameSurfaceGlobe3D({
       const isHovered = c.id === hoveredCellId && !isSelected;
       const isQueued = queuedCellIds.has(c.id);
       const owner = c.ownerFactionId ? factionById[c.ownerFactionId] : null;
-      const stateCode: 0 | 1 | 2 | 3 | 4 = isSelected
-        ? 3
-        : isHovered
-          ? 4
-          : isQueued
-            ? 2
-            : owner
-              ? 1
-              : 0;
-      const colorHex = owner
-        ? owner.colorHex
-        : isSelected
-          ? '#f5b84c'
+
+      let stateCode: 0 | 1 | 2 | 3 | 4;
+      let colorHex: string;
+
+      if (surfaceTileMode === 'habitability') {
+        if (c.isOcean) {
+          stateCode = isSelected ? 3 : isHovered ? 4 : 0;
+          colorHex = isSelected ? '#f5b84c' : isHovered ? '#e2e8f0' : '#3a7cb8';
+        } else {
+          const hab = c.habitability ?? computeTileHabitability(c, body);
+          stateCode = isSelected ? 3 : isHovered ? 4 : 1;
+          colorHex = habitabilityToHex(hab);
+        }
+      } else if (surfaceTileMode === 'resources') {
+        const resInfo = resourceModeTileHex(c, body, surfaceResourceFilter);
+        stateCode = isSelected ? 3 : isHovered ? 4 : resInfo.active ? 1 : 0;
+        colorHex = resInfo.hex;
+      } else {
+        stateCode = isSelected
+          ? 3
           : isHovered
-            ? '#e2e8f0'
+            ? 4
             : isQueued
-              ? player.colorHex
-              : c.isOcean
-                ? '#3a7cb8'
-                : '#d6e6f8';
+              ? 2
+              : owner
+                ? 1
+                : 0;
+        colorHex = owner
+          ? owner.colorHex
+          : isSelected
+            ? '#f5b84c'
+            : isHovered
+              ? '#e2e8f0'
+              : isQueued
+                ? player.colorHex
+                : c.isOcean
+                  ? '#3a7cb8'
+                  : '#d6e6f8';
+      }
+
       return {
         dir: c.dir,
         isOcean: c.isOcean,
@@ -162,7 +194,16 @@ export function GameSurfaceGlobe3D({
         ruralKind: districtToSurfaceZoneKind(c.district),
       };
     });
-  }, [body.isGasOrIceGiant, body.voronoiCells, selectedCellId, hoveredCellId, queuedCellIds, factionById, player.colorHex]);
+  }, [
+    body,
+    selectedCellId,
+    hoveredCellId,
+    queuedCellIds,
+    factionById,
+    player.colorHex,
+    surfaceTileMode,
+    surfaceResourceFilter,
+  ]);
 
   const primaryOwnerColor = useMemo(() => {
     const firstOwned = body.voronoiCells.find((c) => c.ownerFactionId);
@@ -293,7 +334,7 @@ export function GameSurfaceGlobe3D({
           interCityRoadCount={interCityRoadCount}
           planetRadiusM={planetRadiusM}
           voronoiSites={voronoiSites}
-          showVoronoiBorders={showVoronoi}
+          showVoronoiBorders={effectiveShowVoronoi}
           useEarthRegions={isEarth}
           districtBadgeMode
           badgeByIndex={badgeByIndex}
@@ -338,7 +379,9 @@ export function GameSurfaceGlobe3D({
               pendingOrders={state.pendingOrders}
               heightmapUrl={customMaps?.heightmapUrl ?? null}
               seaLevel={planetParams.seaLevel}
-              showBorders={showVoronoi}
+              showBorders={effectiveShowVoronoi}
+              surfaceTileMode={surfaceTileMode}
+              surfaceResourceFilter={surfaceResourceFilter}
               displayLayer={displayLayer}
               planetSeed={planetParams.planetSeed}
             />

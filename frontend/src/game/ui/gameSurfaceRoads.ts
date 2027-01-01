@@ -158,8 +158,16 @@ export function buildGameSurfaceCitiesAndRoads({
     kinds.push(kind);
     badgeByIndex.push({
       district,
-      colorHex: isSel ? '#f5b84c' : owner?.colorHex ?? '#58c4ff',
+      colorHex: owner?.colorHex ?? '#58c4ff',
       label: districtLabel ? `${c.name} · ${districtLabel}` : c.name,
+      isSelected: isSel,
+      status: c.construction
+        ? 'building'
+        : queuedCellIds.has(c.id)
+          ? 'queued'
+          : c.district
+            ? 'built'
+            : 'claimed',
     });
   }
 

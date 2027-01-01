@@ -117,6 +117,8 @@ export interface VoronoiCell {
   id: string;
   siteIndex: number;
   name: string;
+  /** Original generated name (preserved when renamed so regional lookups remain accurate). */
+  baseName?: string;
   x: number;
   y: number;
   lat: number;
@@ -130,6 +132,10 @@ export interface VoronoiCell {
   neighbors: number[];
   climateTempK: number;
   biome: string;
+  /** Local tile habitability score [0..1] (0 for ocean). */
+  habitability?: number;
+  /** Local tile natural resource deposit abundances (3–5+ deposits per tile). */
+  resourceDeposits?: Partial<Record<DepositResourceKey, number>>;
   bonusResource: GameResourceKey | null;
   bonusMultiplier: number;
   ownerFactionId: string | null;
@@ -174,6 +180,10 @@ export interface WorldBody {
   orbitAU: number;
   orbitAngleRad: number;
   orbitSpeedRadPerMonth: number;
+  orbitEcc?: number;
+  orbitIncDeg?: number;
+  orbitOmegaNodeDeg?: number;
+  orbitArgPeriDeg?: number;
   surfaceTempK: number;
   pressureBar: number;
   gravityG: number;
@@ -205,6 +215,7 @@ export interface WorldBody {
 
 export interface SpaceCoord {
   xAU: number;
+  yAU?: number;
   zAU: number;
 }
 
@@ -252,6 +263,9 @@ export interface ShipConstructionOrder {
   designId?: string;
   monthsRemaining: number;
   totalMonths: number;
+  /** Daily-tick precision remaining / total build days (30.4375 days/month). */
+  daysRemaining?: number;
+  totalDays?: number;
 }
 
 export interface HomeworldDepletionState {
@@ -414,6 +428,7 @@ export type GameOrder =
       factionId: string;
       bodyId: string;
       cellId: string;
+      paidCost?: Partial<ResourceMap>;
     }
   | {
       id: string;
@@ -422,6 +437,7 @@ export type GameOrder =
       bodyId: string;
       cellId: string;
       district: DistrictType;
+      paidCost?: Partial<ResourceMap>;
     }
   | {
       id: string;
@@ -432,6 +448,7 @@ export type GameOrder =
       module: AerostatModuleType;
       roleIcon?: StationBayId;
       designName?: string;
+      paidCost?: Partial<ResourceMap>;
     }
   | {
       id: string;
@@ -442,6 +459,7 @@ export type GameOrder =
       module: OrbitalModuleType;
       roleIcon?: StationBayId;
       designName?: string;
+      paidCost?: Partial<ResourceMap>;
     }
   | {
       id: string;
@@ -450,6 +468,7 @@ export type GameOrder =
       bodyId: string;
       shipClass: ShipClassId;
       designId?: string;
+      paidCost?: Partial<ResourceMap>;
     }
   | {
       id: string;
@@ -457,6 +476,7 @@ export type GameOrder =
       factionId: string;
       fleetId: string;
       targetDesignId?: string;
+      paidCost?: Partial<ResourceMap>;
     }
   | {
       id: string;
@@ -486,6 +506,7 @@ export type GameOrder =
       kind: 'start_ftl_vessel';
       factionId: string;
       bodyId: string;
+      paidCost?: Partial<ResourceMap>;
     };
 
 export type GameOrderDraft = GameOrder extends infer O

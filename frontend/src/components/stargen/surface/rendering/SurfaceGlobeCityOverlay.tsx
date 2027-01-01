@@ -201,6 +201,8 @@ export interface GlobeBadgeOverride {
   district?: string;
   colorHex?: string;
   label?: string;
+  isSelected?: boolean;
+  status?: 'built' | 'building' | 'queued' | 'claimed';
 }
 
 export interface SurfaceGlobeCityOverlayProps {

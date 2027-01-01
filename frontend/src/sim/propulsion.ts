@@ -22,6 +22,7 @@ export const EARTH_ORBITAL_VELOCITY_MS = Math.sqrt(SOLAR_MU_M3_S2 / AU_METERS);
 
 export interface PlanarCoordAU {
   xAU: number;
+  yAU?: number;
   zAU: number;
 }
 

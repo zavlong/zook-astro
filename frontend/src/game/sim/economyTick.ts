@@ -19,6 +19,7 @@ import type {
   FactionState,
   GameResourceKey,
   GameState,
+  ResearchField,
   ResearchMap,
   ResourceMap,
   TickEvent,
@@ -443,6 +444,383 @@ export function runMonthlyEconomy(state: GameState): void {
       }
     }
   }
+}
+
+export interface ResourceFlowLineItem {
+  source: string;
+  amount: number;
+  detail?: string;
+}
+
+export interface ResourceFlowBreakdown {
+  totalIncome: number;
+  totalExpense: number;
+  net: number;
+  incomes: ResourceFlowLineItem[];
+  expenses: ResourceFlowLineItem[];
+}
+
+interface FlowBucket {
+  source: string;
+  amount: number;
+  count: number;
+  showCount: boolean;
+}
+
+function addToBucket(
+  map: Map<string, FlowBucket>,
+  bucketKey: string,
+  source: string,
+  amount: number,
+  showCount: boolean,
+  countInc = 1
+): void {
+  if (amount <= 1e-6) return;
+  const existing = map.get(bucketKey);
+  if (existing) {
+    existing.amount += amount;
+    existing.count += countInc;
+  } else {
+    map.set(bucketKey, { source, amount, count: countInc, showCount });
+  }
+}
+
+function finalizeBuckets(map: Map<string, FlowBucket>): { items: ResourceFlowLineItem[]; total: number } {
+  const items: ResourceFlowLineItem[] = [];
+  for (const entry of map.values()) {
+    const a = round2(entry.amount);
+    if (a <= 0.004) continue;
+    items.push({
+      source: entry.source,
+      amount: a,
+      detail: entry.showCount ? `×${entry.count}` : undefined,
+    });
+  }
+  items.sort((x, y) => y.amount - x.amount);
+  const total = round2(items.reduce((s, r) => s + r.amount, 0));
+  return { items, total };
+}
+
+/**
+ * Pure read-only per-type monthly income & expense breakdown matching
+ * `runMonthlyEconomy` identically, grouped strictly by tile/module type
+ * (never individual city or tile names). Never mutates `state`.
+ */
+export function computeResourceFlowBreakdown(
+  state: GameState,
+  factionId: string
+): Record<GameResourceKey, ResourceFlowBreakdown> {
+  const result = {} as Record<GameResourceKey, ResourceFlowBreakdown>;
+  const inMaps = {} as Record<GameResourceKey, Map<string, FlowBucket>>;
+  const exMaps = {} as Record<GameResourceKey, Map<string, FlowBucket>>;
+  for (const key of RESOURCE_KEYS) {
+    result[key] = { totalIncome: 0, totalExpense: 0, net: 0, incomes: [], expenses: [] };
+    inMaps[key] = new Map();
+    exMaps[key] = new Map();
+  }
+
+  const faction = state.factions.find((f) => f.id === factionId);
+  if (!faction) return result;
+
+  const homeBody = state.bodies.find((b) => b.id === state.homeworldId);
+  const homeTier = homeBody?.orbitalTier ?? 'home';
+  const flow = emptyResourceMap();
+
+  const traits = faction.traits ?? [];
+  const alloyMult = faction.unlockedTechs.includes('advanced_alloys') ? 1.2 : 1.0;
+  const nobleMult =
+    (faction.unlockedTechs.includes('heavy_noble_distillation') ? 1.35 : 1.0) *
+    (traits.includes('cryo_engineering') ? 1.15 : 1.0);
+  const isruTaxRelief =
+    (faction.unlockedTechs.includes('lunar_isru') ? 0.85 : 1.0) *
+    (faction.unlockedTechs.includes('autonomous_logistics') ? 0.85 : 1.0) *
+    (traits.includes('launch_heritage') ? 0.85 : 1.0);
+  const hydroYieldMult =
+    (faction.unlockedTechs.includes('hydroponic_cultivars') ? 1.2 : 1.0) *
+    (faction.unlockedTechs.includes('rad_hardened_biospheres') ? 1.15 : 1.0);
+  const extremophileMult = faction.unlockedTechs.includes('extremophile_bioreactors') ? 1.2 : 1.0;
+  const elecTraitMult = traits.includes('semiconductor_cluster') ? 1.12 : 1.0;
+  const extractTraitMult = traits.includes('deep_crust_refining') ? 1.12 : 1.0;
+  const agroTraitMult = traits.includes('closed_loop_agronomy') ? 1.15 : 1.0;
+  const waterTraitMult = traits.includes('cryo_engineering') ? 1.15 : 1.0;
+  const moneyTraitMult = traits.includes('orbital_finance') ? 1.18 : 1.0;
+
+  const pushIncome = (
+    key: GameResourceKey,
+    bucketKey: string,
+    source: string,
+    amount: number,
+    showCount: boolean,
+    countInc = 1
+  ) => {
+    if (amount <= 1e-6) return;
+    addToBucket(inMaps[key], bucketKey, source, amount, showCount, countInc);
+    flow[key] += amount;
+  };
+  const pushExpense = (
+    key: GameResourceKey,
+    bucketKey: string,
+    source: string,
+    amount: number,
+    showCount: boolean,
+    countInc = 1
+  ) => {
+    if (amount <= 1e-6) return;
+    addToBucket(exMaps[key], bucketKey, source, amount, showCount, countInc);
+    flow[key] -= amount;
+  };
+
+  const recordConversion = (
+    bucketKey: string,
+    source: string,
+    inputs: Partial<ResourceMap>,
+    outputs: Partial<ResourceMap>,
+    body: WorldBody
+  ) => {
+    let fulfill = 1.0;
+    for (const [kRaw, needed] of Object.entries(inputs)) {
+      const k = kRaw as GameResourceKey;
+      if (!needed || needed <= 0) continue;
+      const available = Math.max(0, faction.resources[k] + Math.max(0, flow[k]));
+      if (available < needed) {
+        fulfill = Math.min(fulfill, available / needed);
+      }
+    }
+    fulfill = clamp(fulfill, 0.2, 1.0);
+
+    for (const [kRaw, needed] of Object.entries(inputs)) {
+      const k = kRaw as GameResourceKey;
+      if (!needed || needed <= 0) continue;
+      pushExpense(k, bucketKey, source, needed * fulfill, true);
+    }
+    for (const [kRaw, produced] of Object.entries(outputs)) {
+      const k = kRaw as GameResourceKey;
+      if (!produced || produced <= 0) continue;
+      const depMult = getStrategicDepletionMult(state, body, k);
+      pushIncome(k, bucketKey, source, produced * fulfill * depMult, true);
+    }
+  };
+
+  // Baseline national civic trickle
+  pushIncome('population', 'baseline', 'National Baseline', 1.5, false);
+  pushIncome('money', 'baseline', 'National Baseline', 6.0, false);
+
+  const bodyHasPropellantDepot = new Set<string>();
+  for (const b of state.bodies) {
+    if (b.orbitalZone.slots.some((s) => s.ownerFactionId === faction.id && s.module === 'propellant_depot')) {
+      bodyHasPropellantDepot.add(b.id);
+    }
+  }
+
+  for (const body of state.bodies) {
+    let factionFootprintOnBody = false;
+    let emptyClaimCount = 0;
+
+    for (const cell of body.voronoiCells) {
+      if (cell.ownerFactionId !== faction.id) continue;
+      if (!cell.district) {
+        emptyClaimCount++;
+        continue;
+      }
+      factionFootprintOnBody = true;
+      const def = DISTRICTS[cell.district];
+      const bonusMult = (res: GameResourceKey) => {
+        let m = 1.0;
+        if (cell.bonusResource === res) m *= cell.bonusMultiplier;
+        if (res in body.depositRichness) {
+          m *= 0.65 + (body.depositRichness[res as keyof typeof body.depositRichness] ?? 1.0) * 0.55;
+        }
+        if (res === 'alloys') m *= alloyMult;
+        if (res === 'nobleGases') m *= nobleMult;
+        if (res === 'electronics') m *= elecTraitMult;
+        if (res === 'metals' || res === 'silicates') m *= extractTraitMult;
+        if (res === 'food' || res === 'organics') m *= agroTraitMult;
+        if (res === 'food' || res === 'oxygen') m *= hydroYieldMult;
+        if (res === 'ammonia' || res === 'organics') m *= extremophileMult;
+        if (res === 'water') m *= waterTraitMult;
+        if (res === 'money') m *= moneyTraitMult;
+        return m;
+      };
+      const scaledOutputs: Partial<ResourceMap> = {};
+      for (const [kRaw, v] of Object.entries(def.outputs)) {
+        const k = kRaw as GameResourceKey;
+        if (typeof v === 'number') scaledOutputs[k] = v * bonusMult(k);
+      }
+      recordConversion(
+        `district:${cell.district}`,
+        def.label,
+        def.inputs,
+        scaledOutputs,
+        body
+      );
+    }
+
+    if (emptyClaimCount > 0) {
+      pushIncome(
+        'population',
+        'claimed_territory',
+        'Claimed Territory',
+        emptyClaimCount * (body.isHomeworld ? 0.3 : 0.15),
+        true,
+        emptyClaimCount
+      );
+      pushIncome(
+        'money',
+        'claimed_territory',
+        'Claimed Territory',
+        emptyClaimCount * (body.isHomeworld ? 1.2 : 0.6) * moneyTraitMult,
+        true,
+        emptyClaimCount
+      );
+    }
+
+    for (const slot of body.aerostatSlots) {
+      if (slot.ownerFactionId !== faction.id || !slot.module) continue;
+      factionFootprintOnBody = true;
+      const def = AEROSTAT_MODULES[slot.module];
+      const scaledOutputs: Partial<ResourceMap> = {};
+      for (const [kRaw, v] of Object.entries(def.outputs)) {
+        const k = kRaw as GameResourceKey;
+        if (typeof v === 'number') {
+          scaledOutputs[k] = v * (k === 'nobleGases' ? nobleMult : 1.0);
+        }
+      }
+      recordConversion(
+        `aerostat:${slot.module}`,
+        def.label,
+        def.inputs,
+        scaledOutputs,
+        body
+      );
+    }
+
+    const controlShare = body.orbitalZone.controlShares[faction.id] ?? 0;
+    const shareMult = controlShare > 0 ? clamp(0.35 + controlShare * 0.85, 0.35, 1.15) : 1.0;
+
+    for (const slot of body.orbitalZone.slots) {
+      if (slot.ownerFactionId !== faction.id || !slot.module) continue;
+      factionFootprintOnBody = true;
+      const def = ORBITAL_MODULES[slot.module];
+      const scaledOutputs: Partial<ResourceMap> = {};
+      for (const [kRaw, v] of Object.entries(def.outputs)) {
+        const k = kRaw as GameResourceKey;
+        if (typeof v === 'number') {
+          scaledOutputs[k] = v * shareMult * (k === 'nobleGases' ? nobleMult : 1.0);
+        }
+      }
+      recordConversion(
+        `orbital:${slot.module}`,
+        def.label,
+        def.inputs,
+        scaledOutputs,
+        body
+      );
+    }
+
+    if (factionFootprintOnBody && !body.isHomeworld) {
+      const tax = computeStaticShippingTax(body, homeTier, faction.unlockedTechs);
+      const depotMult = bodyHasPropellantDepot.has(body.id) ? 0.65 : 1.0;
+      const waterTax = round2(tax.water * depotMult * isruTaxRelief);
+      const energyTax = round2(tax.energy * depotMult);
+      pushExpense('water', 'shipping_tax', 'Off-World Shipping Tax', waterTax, true);
+      pushExpense('energy', 'shipping_tax', 'Off-World Shipping Tax', energyTax, true);
+    }
+  }
+
+  for (const key of RESOURCE_KEYS) {
+    const inc = finalizeBuckets(inMaps[key]);
+    const exp = finalizeBuckets(exMaps[key]);
+    result[key] = {
+      incomes: inc.items,
+      expenses: exp.items,
+      totalIncome: inc.total,
+      totalExpense: exp.total,
+      net: round2(inc.total - exp.total),
+    };
+  }
+
+  return result;
+}
+
+/**
+ * Pure read-only monthly research income breakdown grouped strictly by
+ * tile/module type, matching `runMonthlyEconomy` identically (including the
+ * `1.5` minimum baseline floor per research field).
+ */
+export function computeResearchFlowBreakdown(
+  state: GameState,
+  factionId: string
+): Record<ResearchField, ResourceFlowBreakdown> {
+  const result = {} as Record<ResearchField, ResourceFlowBreakdown>;
+  const inMaps = {} as Record<ResearchField, Map<string, FlowBucket>>;
+  for (const field of RESEARCH_FIELDS) {
+    result[field] = { totalIncome: 0, totalExpense: 0, net: 0, incomes: [], expenses: [] };
+    inMaps[field] = new Map();
+  }
+
+  const faction = state.factions.find((f) => f.id === factionId);
+  if (!faction) return result;
+
+  const traits = faction.traits ?? [];
+  const researchMult =
+    (faction.unlockedTechs.includes('closed_loop_arcology') ? 1.25 : 1.0) *
+    (faction.unlockedTechs.includes('machine_intelligence') ? 1.2 : 1.0) *
+    (traits.includes('orbital_finance') ? 1.12 : 1.0);
+  const physicsTechMult = faction.unlockedTechs.includes('orbital_optics') ? 1.15 : 1.0;
+  const engineeringTechMult = faction.unlockedTechs.includes('zero_g_drydocks') ? 1.15 : 1.0;
+  const mathTechMult = faction.unlockedTechs.includes('autonomous_logistics') ? 1.15 : 1.0;
+  const biologyTechMult =
+    (faction.unlockedTechs.includes('space_medicine') ? 1.15 : 1.0) *
+    (faction.unlockedTechs.includes('rad_hardened_biospheres') ? 1.15 : 1.0);
+
+  const addResearch = (bucketKey: string, source: string, r: Partial<ResearchMap>, mult = 1.0) => {
+    if (r.physics) addToBucket(inMaps.physics, bucketKey, source, r.physics * mult * physicsTechMult, true);
+    if (r.materials) addToBucket(inMaps.materials, bucketKey, source, r.materials * mult, true);
+    if (r.engineering) addToBucket(inMaps.engineering, bucketKey, source, r.engineering * mult * engineeringTechMult, true);
+    if (r.mathematics) addToBucket(inMaps.mathematics, bucketKey, source, r.mathematics * mult * mathTechMult, true);
+    if (r.biology) addToBucket(inMaps.biology, bucketKey, source, r.biology * mult * biologyTechMult, true);
+  };
+
+  for (const body of state.bodies) {
+    for (const cell of body.voronoiCells) {
+      if (cell.ownerFactionId !== faction.id || !cell.district) continue;
+      const def = DISTRICTS[cell.district];
+      addResearch(`district:${cell.district}`, def.label, def.research, body.isHomeworld ? researchMult : 1.0);
+    }
+
+    for (const slot of body.aerostatSlots) {
+      if (slot.ownerFactionId !== faction.id || !slot.module) continue;
+      const def = AEROSTAT_MODULES[slot.module];
+      addResearch(`aerostat:${slot.module}`, def.label, def.research, 1.0);
+    }
+
+    const controlShare = body.orbitalZone.controlShares[faction.id] ?? 0;
+    const shareMult = controlShare > 0 ? clamp(0.35 + controlShare * 0.85, 0.35, 1.15) : 1.0;
+
+    for (const slot of body.orbitalZone.slots) {
+      if (slot.ownerFactionId !== faction.id || !slot.module) continue;
+      const def = ORBITAL_MODULES[slot.module];
+      addResearch(`orbital:${slot.module}`, def.label, def.research, shareMult);
+    }
+  }
+
+  for (const field of RESEARCH_FIELDS) {
+    let rawSum = 0;
+    for (const entry of inMaps[field].values()) rawSum += entry.amount;
+    if (rawSum < 1.5 - 1e-6) {
+      addToBucket(inMaps[field], 'baseline', 'National Baseline', 1.5 - rawSum, false);
+    }
+    const inc = finalizeBuckets(inMaps[field]);
+    result[field] = {
+      incomes: inc.items,
+      expenses: [],
+      totalIncome: inc.total,
+      totalExpense: 0,
+      net: inc.total,
+    };
+  }
+
+  return result;
 }
 
 export function getFactionById(state: GameState, factionId: string): FactionState | undefined {

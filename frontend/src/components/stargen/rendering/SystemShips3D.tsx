@@ -12,11 +12,21 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
-import { auPointToScene, scenePointToAU, type System3DBlueprint } from '../generation/system3DLayoutGen';
-import { formatDistanceAU, sampleOrbitalSpiralStepAU } from '../../../game/sim/fleetTransit';
+import { auPoint3DToScene, auPointToScene, scenePointToAU, type System3DBlueprint } from '../generation/system3DLayoutGen';
+import { formatDistanceAU, formatSpeedAU, sampleOrbitalSpiralStepAU } from '../../../game/sim/fleetTransit';
 import type { ContinuousSimFrame } from '../../../sim/continuousFrame';
 import { sampleInterceptTrajectory } from '../../../sim/interceptTrajectory';
 import { advanceDummyPlanetCoord, sampleTransitMotion } from '../../../sim/propulsion';
+import {
+  ORBIT_CYLINDER_OPACITY,
+  createGhostPlanetRig,
+  createOrbitArcCylinderGeometry,
+  createOrbitCylinderMaterial,
+  evaluatePlanetInterceptScenePos,
+  findPlanetSpecByKey,
+  updateOrbitArcCylinderGeometry,
+} from './ghostInterceptVisuals';
+import { type FleetIconStatus, getFleetIconTexture } from './fleetIconTexture';
 import {
   type CameraRelativeResult,
   type OrreryOriginStore,
@@ -109,6 +119,7 @@ const SHIP_PICK_MAT = new THREE.MeshBasicMaterial({
 });
 
 const SELECT_RING_GEO = new THREE.RingGeometry(1.65, 2.05, 32);
+const ICON_BILLBOARD_GEO = new THREE.PlaneGeometry(1, 1);
 
 const ShipNode3D: React.FC<{
   ship: System3DShipMarker;
@@ -124,6 +135,8 @@ const ShipNode3D: React.FC<{
   onDoubleClickShip?: (shipId: string) => void;
 }> = ({ ship, blueprint, hostGeom, originStore, frameBoundsRef, fleetDomRefs, simTimeRef, continuousFrameRef, onHoverBody, onSelectShip, onDoubleClickShip }) => {
   const groupRef = useRef<THREE.Group | null>(null);
+  const iconMeshRef = useRef<THREE.Mesh | null>(null);
+  const iconHoveredRef = useRef<boolean>(false);
   const ringARef = useRef<THREE.Group | null>(null);
   const ringBRef = useRef<THREE.Group | null>(null);
   const plumeGroupRef = useRef<THREE.Group | null>(null);
@@ -131,6 +144,7 @@ const ShipNode3D: React.FC<{
 
   const tmpOriginRel = useRef<CameraRelativeResult>({ dx: 0, dy: 0, dz: 0, distance: 0 });
   const tmpTargetRel = useRef<CameraRelativeResult>({ dx: 0, dy: 0, dz: 0, distance: 0 });
+  const hostRelPosRef = useRef<THREE.Vector3>(new THREE.Vector3());
   const tmpLightWorld = useRef(new THREE.Vector3());
   const tmpLightView = useRef(new THREE.Vector3());
   const tmpViewRot = useRef(new THREE.Matrix3());
@@ -143,6 +157,38 @@ const ShipNode3D: React.FC<{
 
   const profile = useMemo(() => getShipProfile(ship), [ship.isFtl, ship.shipClassId]);
   const mats = useStationMaterials(ship.colorHex, ship.isFtl, profile);
+
+  const iconStatus: FleetIconStatus = ship.transitTargetName
+    ? 'transit'
+    : ship.queuedTargetName
+      ? 'queued'
+      : 'idle';
+
+  const iconMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        map: getFleetIconTexture(
+          ship.shipClassId,
+          ship.colorHex,
+          Boolean(ship.isSelected),
+          iconStatus
+        ),
+        transparent: true,
+        depthWrite: false,
+        depthTest: false,
+      }),
+    [ship.shipClassId, ship.colorHex, ship.isSelected, iconStatus]
+  );
+
+  useEffect(() => {
+    return () => {
+      iconMat.dispose();
+      if (iconHoveredRef.current && typeof document !== 'undefined') {
+        iconHoveredRef.current = false;
+        document.body.style.cursor = '';
+      }
+    };
+  }, [iconMat]);
 
   // WebGPU-safe dashed LineSegments (LineDashedMaterial crashes r174 WebGPU).
   const predictedMat = useMemo(
@@ -211,6 +257,28 @@ const ShipNode3D: React.FC<{
     []
   );
 
+  const ghostRig = useMemo(() => createGhostPlanetRig(), []);
+  const orbitCylMat = useMemo(() => createOrbitCylinderMaterial(), []);
+  const orbitCylGeo = useMemo(() => createOrbitArcCylinderGeometry(), []);
+  const orbitCylMesh = useMemo(() => {
+    const mesh = new THREE.Mesh(orbitCylGeo, orbitCylMat);
+    mesh.visible = false;
+    mesh.renderOrder = 6;
+    mesh.frustumCulled = false;
+    mesh.raycast = () => null;
+    return mesh;
+  }, [orbitCylGeo, orbitCylMat]);
+
+  const targetPlanetSpec = useMemo(
+    () => findPlanetSpecByKey(blueprint, ship.targetBodyKey),
+    [blueprint, ship.targetBodyKey]
+  );
+
+  const queuedPlanetSpec = useMemo(
+    () => findPlanetSpecByKey(blueprint, ship.queuedTargetBodyKey),
+    [blueprint, ship.queuedTargetBodyKey]
+  );
+
   useEffect(() => {
     return () => {
       predictedLine.geometry.dispose();
@@ -220,8 +288,22 @@ const ShipNode3D: React.FC<{
       queuedArcLine.geometry.dispose();
       queuedArcMat.dispose();
       selRingMat.dispose();
+      ghostRig.dispose();
+      orbitCylMat.dispose();
+      orbitCylGeo.dispose();
     };
-  }, [predictedLine, predictedMat, pastTrailLine, pastTrailMat, queuedArcLine, queuedArcMat, selRingMat]);
+  }, [
+    predictedLine,
+    predictedMat,
+    pastTrailLine,
+    pastTrailMat,
+    queuedArcLine,
+    queuedArcMat,
+    selRingMat,
+    ghostRig,
+    orbitCylMat,
+    orbitCylGeo,
+  ]);
 
   // Clear orbital parking radius strictly outside host planet atmosphere, rings & station
   const shipOrbitR = useMemo(() => {
@@ -241,12 +323,19 @@ const ShipNode3D: React.FC<{
     const originW = resolvePointWorld(ship.originBodyKey, ship.originSpaceAU, originStore, blueprint);
     if (!originW) {
       grp.visible = false;
+      if (iconMeshRef.current) iconMeshRef.current.visible = false;
       predictedLine.visible = false;
       pastTrailLine.visible = false;
       queuedArcLine.visible = false;
+      ghostRig.group.visible = false;
+      orbitCylMesh.visible = false;
       if (fleetDomRefs) projectRouteEtaToDom(fleetDomRefs.current, ship.id, null, camera, size, false);
       return;
     }
+
+    let showGhost = false;
+    let showOrbitCyl = false;
+    let hasHostRelPos = false;
 
     const camW = originStore.cameraWorldPos;
     const oRel = computeCameraRelativeF64(originW, camW, tmpOriginRel.current);
@@ -254,7 +343,7 @@ const ShipNode3D: React.FC<{
     let shipWorldX = originW.x;
     let shipWorldY = originW.y;
     let shipWorldZ = originW.z;
-    let shipAUForTrail: { xAU: number; zAU: number } | null = null;
+    let shipAUForTrail: { xAU: number; yAU?: number; zAU: number } | null = null;
     let etaMidRel: THREE.Vector3 | null = null;
     const liveShip = continuousFrameRef?.current?.ships.get(ship.id);
     // Trust continuousFrameRef.inTransit over stale React props to prevent 1-frame arrival snap-backs.
@@ -287,22 +376,72 @@ const ShipNode3D: React.FC<{
             plumeGroupRef.current.visible = liveShip.plumeOn;
           }
           flippedNow = liveShip.flipped;
-          shipAUForTrail = { xAU: liveShip.xAU, zAU: liveShip.zAU };
+          shipAUForTrail = { xAU: liveShip.xAU, yAU: liveShip.yAU, zAU: liveShip.zAU };
 
-          const [lsx, lsz] = auPointToScene(liveShip.xAU, liveShip.zAU, blueprint);
+          const [lsx, lsy, lsz] = auPoint3DToScene(liveShip.xAU, liveShip.yAU, liveShip.zAU, blueprint);
           shipWorldX = starWLocal.x + lsx;
-          shipWorldY = starWLocal.y;
+          shipWorldY = starWLocal.y + lsy;
           shipWorldZ = starWLocal.z + lsz;
           shipRelX = shipWorldX - camW.x;
           shipRelY = shipWorldY - camW.y;
           shipRelZ = shipWorldZ - camW.z;
 
           if (liveShip.interceptArc) {
-            // Exact 1:1 match: predicted dashed arc literally samples [uNow .. 1] of the ship's flight curve.
+            // Exact 1:1 match: predicted dashed arc literally samples [uNow .. 1] of the ship's 3D flight curve.
             const arc = liveShip.interceptArc;
             const uNow = liveShip.interceptU ?? 0;
             const remSpan = Math.max(1e-4, 1 - uNow);
-            const endY = targetW ? targetW.y - camW.y : shipRelY;
+            let ghostPos: [number, number, number] | null = null;
+            let dxOff = 0;
+            let dyOff = 0;
+            let dzOff = 0;
+            if (targetPlanetSpec) {
+              ghostPos = evaluatePlanetInterceptScenePos(targetPlanetSpec, arc.arrivalTimeMonths);
+              const [endSX, endSY, endSZ] = auPoint3DToScene(
+                arc.p1.xAU,
+                arc.p1.yAU ?? 0,
+                arc.p1.zAU,
+                blueprint
+              );
+              dxOff = ghostPos[0] - endSX;
+              dyOff = ghostPos[1] - endSY;
+              dzOff = ghostPos[2] - endSZ;
+
+              const fade = uNow > 0.92 ? Math.max(0, (1 - uNow) / 0.08) : 1.0;
+              if (fade > 0.01) {
+                ghostRig.group.position.set(
+                  starWLocal.x + ghostPos[0] - camW.x,
+                  starWLocal.y + ghostPos[1] - camW.y,
+                  starWLocal.z + ghostPos[2] - camW.z
+                );
+                ghostRig.group.rotation.y += 0.006;
+                ghostRig.setAppearance(
+                  targetPlanetSpec.baseColorHex,
+                  targetPlanetSpec.visualRadius,
+                  (ship.isSelected ? 1.0 : 0.6) * fade
+                );
+                showGhost = true;
+              }
+              if (ship.isSelected && fade > 0.02) {
+                const currentTimeMonths = (simTimeRef?.current ?? 0) * 12;
+                const hasArc = updateOrbitArcCylinderGeometry(
+                  orbitCylGeo,
+                  targetPlanetSpec,
+                  currentTimeMonths,
+                  arc.arrivalTimeMonths,
+                  Math.max(0.12, targetPlanetSpec.visualRadius * 1.02)
+                );
+                if (hasArc) {
+                  orbitCylMesh.position.set(
+                    starWLocal.x - camW.x,
+                    starWLocal.y - camW.y,
+                    starWLocal.z - camW.z
+                  );
+                  orbitCylMat.opacity = ORBIT_CYLINDER_OPACITY * fade;
+                  showOrbitCyl = true;
+                }
+              }
+            }
             for (let i = 0; i < ARC_SAMPLES; i++) {
               const f0 = i / ARC_SAMPLES;
               const f1 = Math.min(1, (i + 0.62) / ARC_SAMPLES);
@@ -310,19 +449,27 @@ const ShipNode3D: React.FC<{
               const u1 = uNow + remSpan * f1;
               const pA = sampleInterceptTrajectory(arc, u0);
               const pB = sampleInterceptTrajectory(arc, u1);
-              const [px0, pz0] = auPointToScene(pA.xAU, pA.zAU, blueprint);
-              const [px1, pz1] = auPointToScene(pB.xAU, pB.zAU, blueprint);
-              const py0 = shipRelY + (endY - shipRelY) * f0;
-              const py1 = shipRelY + (endY - shipRelY) * f1;
-              attr.setXYZ(predVerts++, starWLocal.x + px0 - camW.x, py0, starWLocal.z + pz0 - camW.z);
-              attr.setXYZ(predVerts++, starWLocal.x + px1 - camW.x, py1, starWLocal.z + pz1 - camW.z);
+              const [px0, py0, pz0] = auPoint3DToScene(pA.xAU, pA.yAU, pA.zAU, blueprint);
+              const [px1, py1, pz1] = auPoint3DToScene(pB.xAU, pB.yAU, pB.zAU, blueprint);
+              attr.setXYZ(
+                predVerts++,
+                starWLocal.x + px0 + dxOff * f0 - camW.x,
+                starWLocal.y + py0 + dyOff * f0 - camW.y,
+                starWLocal.z + pz0 + dzOff * f0 - camW.z
+              );
+              attr.setXYZ(
+                predVerts++,
+                starWLocal.x + px1 + dxOff * f1 - camW.x,
+                starWLocal.y + py1 + dyOff * f1 - camW.y,
+                starWLocal.z + pz1 + dzOff * f1 - camW.z
+              );
             }
             const midPt = sampleInterceptTrajectory(arc, uNow + remSpan * 0.5);
-            const [mx, mz] = auPointToScene(midPt.xAU, midPt.zAU, blueprint);
+            const [mx, my, mz] = auPoint3DToScene(midPt.xAU, midPt.yAU, midPt.zAU, blueprint);
             etaMidRel = new THREE.Vector3(
-              starWLocal.x + mx - camW.x,
-              shipRelY + (endY - shipRelY) * 0.5,
-              starWLocal.z + mz - camW.z
+              starWLocal.x + mx + dxOff * 0.5 - camW.x,
+              starWLocal.y + my + dyOff * 0.5 - camW.y,
+              starWLocal.z + mz + dzOff * 0.5 - camW.z
             );
           } else if (targetW) {
             const tRel = computeCameraRelativeF64(targetW, camW, tmpTargetRel.current);
@@ -351,8 +498,13 @@ const ShipNode3D: React.FC<{
             etaMidRel = new THREE.Vector3(attr.getX(midV), attr.getY(midV), attr.getZ(midV));
           }
 
-          const [tx, tz] = auPointToScene(liveShip.xAU + liveShip.vxAU, liveShip.zAU + liveShip.vzAU, blueprint);
-          tangent.current.set(tx - lsx, 0, tz - lsz);
+          const [tx, ty, tz] = auPoint3DToScene(
+            liveShip.xAU + liveShip.vxAU,
+            liveShip.yAU + (liveShip.vyAU ?? 0),
+            liveShip.zAU + liveShip.vzAU,
+            blueprint
+          );
+          tangent.current.set(tx - lsx, ty - lsy, tz - lsz);
         } else {
           const tRel = computeCameraRelativeF64(targetW!, camW, tmpTargetRel.current);
           const rawU = Math.max(0, Math.min(1, ship.tickProgress ?? 0));
@@ -506,14 +658,23 @@ const ShipNode3D: React.FC<{
       };
 
       if (liveShip) {
-        shipAUForTrail = { xAU: liveShip.xAU, zAU: liveShip.zAU };
-        const [lsx, lsz] = auPointToScene(liveShip.xAU, liveShip.zAU, blueprint);
+        shipAUForTrail = { xAU: liveShip.xAU, yAU: liveShip.yAU, zAU: liveShip.zAU };
+        const [lsx, lsy, lsz] = auPoint3DToScene(liveShip.xAU, liveShip.yAU, liveShip.zAU, blueprint);
         shipWorldX = starWLocal.x + lsx;
-        shipWorldY = starWLocal.y;
+        shipWorldY = starWLocal.y + lsy;
         shipWorldZ = starWLocal.z + lsz;
         grp.position.set(shipWorldX - camW.x, shipWorldY - camW.y, shipWorldZ - camW.z);
-        const [tx, tz] = auPointToScene(liveShip.xAU + liveShip.vxAU, liveShip.zAU + liveShip.vzAU, blueprint);
-        nextPos.current.set(grp.position.x + (tx - lsx), grp.position.y, grp.position.z + (tz - lsz));
+        const [tx, ty, tz] = auPoint3DToScene(
+          liveShip.xAU + liveShip.vxAU,
+          liveShip.yAU + (liveShip.vyAU ?? 0),
+          liveShip.zAU + liveShip.vzAU,
+          blueprint
+        );
+        nextPos.current.set(
+          grp.position.x + (tx - lsx),
+          grp.position.y + (ty - lsy),
+          grp.position.z + (tz - lsz)
+        );
         grp.lookAt(nextPos.current);
         drawForwardDrift(liveShip.xAU, liveShip.zAU);
       } else {
@@ -535,6 +696,8 @@ const ShipNode3D: React.FC<{
         ship.originBodyKey ?? (liveShip?.originBodyId && ship.targetBodyKey ? ship.targetBodyKey : null);
       const hostW = (dockedBodyKey ? originStore.getBodyWorldPos(dockedBodyKey) : null) ?? originW;
       const hRel = computeCameraRelativeF64(hostW, camW, tmpOriginRel.current);
+      hostRelPosRef.current.set(hRel.dx, hRel.dy, hRel.dz);
+      hasHostRelPos = true;
       predictedLine.visible = false;
       if (plumeGroupRef.current) plumeGroupRef.current.visible = false;
       const slotFrac = ship.slotIndex / Math.max(1, ship.slotCount);
@@ -569,13 +732,13 @@ const ShipNode3D: React.FC<{
         for (let si = startIdx; si < segCount; si++) {
           const pA = trail[si];
           const pB = si + 1 < tCount ? trail[si + 1] : shipAUForTrail!;
-          const [ax, az] = auPointToScene(pA.xAU, pA.zAU, blueprint);
-          const [bx, bz] = auPointToScene(pB.xAU, pB.zAU, blueprint);
+          const [ax, ay, az] = auPoint3DToScene(pA.xAU, pA.yAU ?? 0, pA.zAU, blueprint);
+          const [bx, by, bz] = auPoint3DToScene(pB.xAU, pB.yAU ?? 0, pB.zAU, blueprint);
           const ex = ax + (bx - ax) * 0.62;
+          const ey = ay + (by - ay) * 0.62;
           const ez = az + (bz - az) * 0.62;
-          const yOff = starWLocal.y - camW.y;
-          tAttr.setXYZ(tVerts++, starWLocal.x + ax - camW.x, yOff, starWLocal.z + az - camW.z);
-          tAttr.setXYZ(tVerts++, starWLocal.x + ex - camW.x, yOff, starWLocal.z + ez - camW.z);
+          tAttr.setXYZ(tVerts++, starWLocal.x + ax - camW.x, starWLocal.y + ay - camW.y, starWLocal.z + az - camW.z);
+          tAttr.setXYZ(tVerts++, starWLocal.x + ex - camW.x, starWLocal.y + ey - camW.y, starWLocal.z + ez - camW.z);
         }
         tAttr.needsUpdate = true;
         pastTrailLine.geometry.setDrawRange(0, tVerts);
@@ -587,11 +750,104 @@ const ShipNode3D: React.FC<{
       pastTrailLine.visible = false;
     }
 
-    // Dashed trajectory chain for queued orders & Shift+Right-click waypoints (bodies + open space)
+    // Dashed trajectory chain for queued orders & Shift+Right-click waypoints (bodies + open space).
+    // Uses the exact 3D `queuedInterceptArc` + ghost planet + 3D orbit tube for the first queued leg
+    // so the yellow dashed line matches the blue hover preview 1:1 in path, ETA, and distance.
     const legTargets: Array<{ fromPos: THREE.Vector3; toW: { x: number; y: number; z: number } }> = [];
     const extraWps = ship.waypointRefs ?? [];
     let prevLegStart: THREE.Vector3 | null = null;
-    if (!inTransit && (ship.queuedTargetBodyKey || ship.queuedTargetSpaceAU)) {
+    const qAttr = queuedArcLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+    let qVertIdx = 0;
+
+    if (!inTransit && ship.queuedInterceptArc) {
+      const qArc = ship.queuedInterceptArc;
+      const [endSX, endSY, endSZ] = auPoint3DToScene(
+        qArc.p1.xAU,
+        qArc.p1.yAU ?? 0,
+        qArc.p1.zAU,
+        blueprint
+      );
+      let dxOff = 0;
+      let dyOff = 0;
+      let dzOff = 0;
+      let endRel = new THREE.Vector3(
+        starWLocal.x + endSX - camW.x,
+        starWLocal.y + endSY - camW.y,
+        starWLocal.z + endSZ - camW.z
+      );
+
+      if (queuedPlanetSpec) {
+        const ghostPos = evaluatePlanetInterceptScenePos(queuedPlanetSpec, qArc.arrivalTimeMonths);
+        dxOff = ghostPos[0] - endSX;
+        dyOff = ghostPos[1] - endSY;
+        dzOff = ghostPos[2] - endSZ;
+        endRel.set(
+          starWLocal.x + ghostPos[0] - camW.x,
+          starWLocal.y + ghostPos[1] - camW.y,
+          starWLocal.z + ghostPos[2] - camW.z
+        );
+        ghostRig.group.position.copy(endRel);
+        ghostRig.group.rotation.y += 0.006;
+        ghostRig.setAppearance(
+          queuedPlanetSpec.baseColorHex,
+          queuedPlanetSpec.visualRadius,
+          ship.isSelected ? 1.0 : 0.65
+        );
+        showGhost = true;
+
+        if (ship.isSelected) {
+          const currentTimeMonths = (simTimeRef?.current ?? 0) * 12;
+          const hasArc = updateOrbitArcCylinderGeometry(
+            orbitCylGeo,
+            queuedPlanetSpec,
+            currentTimeMonths,
+            qArc.arrivalTimeMonths,
+            Math.max(0.12, queuedPlanetSpec.visualRadius * 1.02)
+          );
+          if (hasArc) {
+            orbitCylMesh.position.set(
+              starWLocal.x - camW.x,
+              starWLocal.y - camW.y,
+              starWLocal.z - camW.z
+            );
+            orbitCylMat.opacity = ORBIT_CYLINDER_OPACITY;
+            showOrbitCyl = true;
+          }
+        }
+      }
+
+      for (let i = 0; i < ARC_SAMPLES; i++) {
+        const u0 = i / ARC_SAMPLES;
+        const u1 = Math.min(1, (i + 0.62) / ARC_SAMPLES);
+        const ptA = sampleInterceptTrajectory(qArc, u0);
+        const ptB = sampleInterceptTrajectory(qArc, u1);
+        const [ax, ay, az] = auPoint3DToScene(ptA.xAU, ptA.yAU, ptA.zAU, blueprint);
+        const [bx, by, bz] = auPoint3DToScene(ptB.xAU, ptB.yAU, ptB.zAU, blueprint);
+        qAttr.setXYZ(
+          qVertIdx++,
+          starWLocal.x + ax + dxOff * u0 - camW.x,
+          starWLocal.y + ay + dyOff * u0 - camW.y,
+          starWLocal.z + az + dzOff * u0 - camW.z
+        );
+        qAttr.setXYZ(
+          qVertIdx++,
+          starWLocal.x + bx + dxOff * u1 - camW.x,
+          starWLocal.y + by + dyOff * u1 - camW.y,
+          starWLocal.z + bz + dzOff * u1 - camW.z
+        );
+      }
+
+      if (!etaMidRel) {
+        const midPt = sampleInterceptTrajectory(qArc, 0.5);
+        const [mx, my, mz] = auPoint3DToScene(midPt.xAU, midPt.yAU, midPt.zAU, blueprint);
+        etaMidRel = new THREE.Vector3(
+          starWLocal.x + mx + dxOff * 0.5 - camW.x,
+          starWLocal.y + my + dyOff * 0.5 - camW.y,
+          starWLocal.z + mz + dzOff * 0.5 - camW.z
+        );
+      }
+      prevLegStart = endRel;
+    } else if (!inTransit && (ship.queuedTargetBodyKey || ship.queuedTargetSpaceAU)) {
       const firstW = resolvePointWorld(ship.queuedTargetBodyKey, ship.queuedTargetSpaceAU, originStore, blueprint);
       if (firstW) {
         legTargets.push({ fromPos: grp.position.clone(), toW: firstW });
@@ -607,7 +863,7 @@ const ShipNode3D: React.FC<{
     }
     if (prevLegStart && extraWps.length > 0) {
       for (const wp of extraWps) {
-        if (legTargets.length >= MAX_CHAIN_LEGS) break;
+        if (legTargets.length >= MAX_CHAIN_LEGS - (qVertIdx > 0 ? 1 : 0)) break;
         const wpW = resolvePointWorld(wp.bodyKey, wp.spaceAU, originStore, blueprint);
         if (!wpW) continue;
         legTargets.push({ fromPos: prevLegStart, toW: wpW });
@@ -617,7 +873,6 @@ const ShipNode3D: React.FC<{
     }
 
     if (legTargets.length > 0) {
-      const qAttr = queuedArcLine.geometry.getAttribute('position') as THREE.BufferAttribute;
       const evalBez = (u: number, out: THREE.Vector3) => {
         const inv = 1 - u;
         out.set(
@@ -626,7 +881,6 @@ const ShipNode3D: React.FC<{
           inv * inv * p0.current.z + 2 * inv * u * p1.current.z + u * u * p2.current.z
         );
       };
-      let vertIdx = 0;
       const aPt = pos.current;
       const bPt = nextPos.current;
       for (let li = 0; li < legTargets.length; li++) {
@@ -646,13 +900,15 @@ const ShipNode3D: React.FC<{
           const u1 = Math.min(1, (i + 1.15) / ARC_SAMPLES);
           evalBez(u0, aPt);
           evalBez(u1, bPt);
-          qAttr.setXYZ(vertIdx++, aPt.x, aPt.y, aPt.z);
-          qAttr.setXYZ(vertIdx++, bPt.x, bPt.y, bPt.z);
+          qAttr.setXYZ(qVertIdx++, aPt.x, aPt.y, aPt.z);
+          qAttr.setXYZ(qVertIdx++, bPt.x, bPt.y, bPt.z);
         }
       }
+    }
+    if (qVertIdx > 0) {
       qAttr.needsUpdate = true;
-      queuedArcLine.geometry.setDrawRange(0, vertIdx);
-      queuedArcLine.visible = vertIdx > 0;
+      queuedArcLine.geometry.setDrawRange(0, qVertIdx);
+      queuedArcLine.visible = true;
     } else {
       queuedArcLine.visible = false;
     }
@@ -662,6 +918,24 @@ const ShipNode3D: React.FC<{
     const scale = Math.max(closeScale, Math.min(closeScale * 2.8, camDist * 0.0055));
     grp.scale.setScalar(scale);
     grp.visible = true;
+    ghostRig.group.visible = showGhost;
+    orbitCylMesh.visible = showOrbitCyl;
+
+    // Large 2D GPU billboard icon locked dead-center on the ship's exact 3D position
+    const iconMesh = iconMeshRef.current;
+    if (iconMesh) {
+      iconMesh.position.copy(grp.position);
+      iconMesh.quaternion.copy(camera.quaternion);
+      const fovRad = (((camera as THREE.PerspectiveCamera).fov || 46) * Math.PI) / 180;
+      const pxPerUnit = size.height / (2 * Math.max(0.01, camDist) * Math.tan(fovRad * 0.5));
+      const desiredPx = (ship.isSelected ? 40 : 34) * (iconHoveredRef.current ? 1.14 : 1.0);
+      const worldSize = desiredPx / Math.max(1e-3, pxPerUnit);
+      iconMesh.scale.setScalar(worldSize);
+      const hullPx = scale * 2.4 * pxPerUnit;
+      const iconOpacity = Math.max(0, Math.min(1, 1 - (hullPx - 36) / 28));
+      iconMat.opacity = iconOpacity;
+      iconMesh.visible = iconOpacity > 0.03;
+    }
 
     if (selRingRef.current) {
       selRingRef.current.visible = Boolean(ship.isSelected);
@@ -682,7 +956,8 @@ const ShipNode3D: React.FC<{
         size,
         ship.slotIndex,
         ship.slotCount,
-        inTransit || !ship.originBodyKey
+        inTransit || !ship.originBodyKey,
+        hasHostRelPos ? hostRelPosRef.current : null
       );
       const liveEtaLabel =
         inTransit && liveShip?.remainingDays !== undefined
@@ -728,8 +1003,19 @@ const ShipNode3D: React.FC<{
       sublabel: `${ship.factionShortName} · ${ship.shipClass}`,
       colorHex: ship.colorHex,
       badges: [
-        ship.isFtl ? 'FTL Deep-Space' : ship.targetBodyKey ? 'In Transit' : 'In Orbit',
+        ship.isFtl
+          ? 'FTL Deep-Space'
+          : ship.transitTargetName
+            ? `Transit → ${ship.transitTargetName}`
+            : ship.queuedTargetName
+              ? `Queued → ${ship.queuedTargetName}`
+              : ship.originBodyKey
+                ? 'In Orbit'
+                : 'Deep Space',
+        ...(ship.routeEtaLabel ? [ship.routeEtaLabel] : []),
+        ...(ship.effectiveSpeedAU ? [formatSpeedAU(ship.effectiveSpeedAU)] : []),
         `Hull ${Math.round(ship.hullPct)}%`,
+        ...(ship.isPlayer ? ['RMB Move · Shift+RMB Waypoint'] : []),
       ],
     }),
     [ship]
@@ -737,9 +1023,36 @@ const ShipNode3D: React.FC<{
 
   return (
     <>
+      <primitive object={orbitCylMesh} />
+      <primitive object={ghostRig.group} />
       <primitive object={pastTrailLine} />
       <primitive object={predictedLine} />
       <primitive object={queuedArcLine} />
+      <mesh
+        ref={iconMeshRef}
+        geometry={ICON_BILLBOARD_GEO}
+        material={iconMat}
+        renderOrder={9}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          iconHoveredRef.current = true;
+          if (typeof document !== 'undefined') document.body.style.cursor = 'pointer';
+          onHoverBody(hoverPayload);
+        }}
+        onPointerOut={() => {
+          iconHoveredRef.current = false;
+          if (typeof document !== 'undefined') document.body.style.cursor = '';
+          onHoverBody(null);
+        }}
+        onClick={(e) => {
+          e.stopPropagation();
+          onSelectShip?.(ship.id);
+        }}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          onDoubleClickShip?.(ship.id);
+        }}
+      />
       <group ref={groupRef} renderOrder={7}>
         <ShipGeometryBody
           shipClassId={ship.shipClassId}

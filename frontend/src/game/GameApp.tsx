@@ -22,6 +22,13 @@ import type { ContinuousSimFrame } from '../sim/continuousFrame';
 import { canFleetMoveToBody } from './sim/habitabilityRules';
 import { createInitialGameState, type CustomEmpireSetup } from './sim/initialState';
 import {
+  cancelOrderWithRefund,
+  destroyDistrictWithRefund,
+  queueOrderWithUpfrontCost,
+  renameTile,
+  replaceDistrictWithRefund,
+} from './sim/orderEscrow';
+import {
   applyRtwpMoveOrders,
   clearFleetRouteOnRunner,
   createGameSimRunner,
@@ -33,6 +40,7 @@ import {
   type GameSimRunner,
 } from './sim/simLoop';
 import type {
+  DistrictType,
   GameOrder,
   GameOrderDraft,
   GameState,
@@ -48,7 +56,7 @@ import { GameSurfaceGlobe3D } from './ui/GameSurfaceGlobe3D';
 import { GameSystemOrrery3D } from './ui/GameSystemOrrery3D';
 import { GameTopBar, type CenterView } from './ui/GameTopBar';
 import { IconRail, type RailToolId } from './ui/IconRail';
-import { MapModeDock } from './ui/MapModeDock';
+import { MapModeDock, type SurfaceResourceFilter, type SurfaceTileMapMode } from './ui/MapModeDock';
 import { SelectionCard, type ContextSelection } from './ui/SelectionCard';
 import type { FleetsDrawerTab } from './ui/ShipyardPanel';
 import { VictoryModal } from './ui/VictoryModal';
@@ -75,6 +83,8 @@ export function GameApp() {
   const [lightingPreset, setLightingPreset] = useState<SurfaceGlobeLightingPreset>('dayside');
   const [autoSpin, setAutoSpin] = useState(true);
   const [showVoronoi, setShowVoronoi] = useState(true);
+  const [surfaceTileMode, setSurfaceTileMode] = useState<SurfaceTileMapMode>('political');
+  const [surfaceResourceFilter, setSurfaceResourceFilter] = useState<SurfaceResourceFilter>('dominant');
 
   const [showOrbits, setShowOrbits] = useState(true);
   const [showBelts, setShowBelts] = useState(true);
@@ -204,33 +214,50 @@ export function GameApp() {
   const handleQueueOrder = useCallback((order: GameOrderDraft) => {
     setState((prev) => {
       const player = prev.factions.find((f) => f.isPlayer)!;
-      const filtered =
-        order.kind === 'move_fleet' && !order.appendWaypoint
-          ? prev.pendingOrders.filter(
-              (o) => !(o.kind === 'move_fleet' && o.fleetId === order.fleetId)
-            )
-          : order.kind === 'upgrade_ship'
-            ? prev.pendingOrders.filter(
-                (o) => !(o.kind === 'upgrade_ship' && o.fleetId === order.fleetId)
-              )
-            : order.kind === 'claim_tile' || order.kind === 'build_district'
-              ? prev.pendingOrders.filter(
-                  (o) =>
-                    !(
-                      o.kind === order.kind &&
-                      o.bodyId === order.bodyId &&
-                      o.cellId === order.cellId
-                    )
-                )
-              : prev.pendingOrders;
-      const newOrder = {
-        ...order,
-        id: `ord-${Date.now()}-${filtered.length}-${Math.floor(Math.random() * 1000)}`,
-        factionId: player.id,
-      } as GameOrder;
-      return { ...prev, pendingOrders: [...filtered, newOrder] };
+      const next = queueOrderWithUpfrontCost(prev, player.id, order);
+      const runner = simRunnerRef.current;
+      if (runner && !wegoSweepRef.current && next !== prev) {
+        syncRunnerState(runner, next, {
+          simTimeMonths: runner.frame.simTimeMonths,
+          preserveContinuous: true,
+        });
+      }
+      return next;
     });
   }, []);
+
+  const handleDestroyDistrict = useCallback((bodyId: string, cellId: string) => {
+    setState((prev) => {
+      const player = prev.factions.find((f) => f.isPlayer)!;
+      const next = destroyDistrictWithRefund(prev, player.id, bodyId, cellId);
+      const runner = simRunnerRef.current;
+      if (runner && !wegoSweepRef.current && next !== prev) {
+        syncRunnerState(runner, next, {
+          simTimeMonths: runner.frame.simTimeMonths,
+          preserveContinuous: true,
+        });
+      }
+      return next;
+    });
+  }, []);
+
+  const handleReplaceDistrict = useCallback(
+    (bodyId: string, cellId: string, nextDistrict: DistrictType) => {
+      setState((prev) => {
+        const player = prev.factions.find((f) => f.isPlayer)!;
+        const next = replaceDistrictWithRefund(prev, player.id, bodyId, cellId, nextDistrict);
+        const runner = simRunnerRef.current;
+        if (runner && !wegoSweepRef.current && next !== prev) {
+          syncRunnerState(runner, next, {
+            simTimeMonths: runner.frame.simTimeMonths,
+            preserveContinuous: true,
+          });
+        }
+        return next;
+      });
+    },
+    []
+  );
 
   const handleRightClickBody = useCallback(
     (bodyId: string, opts?: { appendWaypoint?: boolean }) => {
@@ -370,10 +397,31 @@ export function GameApp() {
   }, []);
 
   const handleCancelOrder = useCallback((orderId: string) => {
-    setState((prev) => ({
-      ...prev,
-      pendingOrders: prev.pendingOrders.filter((o) => o.id !== orderId),
-    }));
+    setState((prev) => {
+      const next = cancelOrderWithRefund(prev, orderId);
+      const runner = simRunnerRef.current;
+      if (runner && !wegoSweepRef.current && next !== prev) {
+        syncRunnerState(runner, next, {
+          simTimeMonths: runner.frame.simTimeMonths,
+          preserveContinuous: true,
+        });
+      }
+      return next;
+    });
+  }, []);
+
+  const handleRenameTile = useCallback((bodyId: string, cellId: string, newName: string) => {
+    setState((prev) => {
+      const next = renameTile(prev, bodyId, cellId, newName);
+      const runner = simRunnerRef.current;
+      if (runner && !wegoSweepRef.current && next !== prev) {
+        syncRunnerState(runner, next, {
+          simTimeMonths: runner.frame.simTimeMonths,
+          preserveContinuous: true,
+        });
+      }
+      return next;
+    });
   }, []);
 
   const handleSaveShipDesign = useCallback((design: ShipDesign) => {
@@ -509,7 +557,7 @@ export function GameApp() {
       } else {
         progressRef.current = runner.frame.monthProgress;
         updateClockDom(runner, progressRef.current);
-        if (res.arrivalsCount > 0) {
+        if (res.arrivalsCount > 0 || res.shipsLaunchedCount > 0) {
           const flushed = flushContinuousSpatialToState(runner);
           syncRunnerState(runner, flushed, { simTimeMonths: runner.frame.simTimeMonths, preserveContinuous: true });
           setState(flushed);
@@ -604,6 +652,8 @@ export function GameApp() {
             lightingPreset={lightingPreset}
             autoSpin={autoSpin}
             showVoronoi={showVoronoi}
+            surfaceTileMode={surfaceTileMode}
+            surfaceResourceFilter={surfaceResourceFilter}
             selectedCellId={selectedCellId}
             onSelectCell={handleSelectCell}
             onPauseSpin={() => setAutoSpin(false)}
@@ -671,6 +721,10 @@ export function GameApp() {
             selection={selection}
             onDismiss={() => setSelection(null)}
             onQueueOrder={handleQueueOrder}
+            onCancelOrder={handleCancelOrder}
+            onDestroyDistrict={handleDestroyDistrict}
+            onReplaceDistrict={handleReplaceDistrict}
+            onRenameTile={handleRenameTile}
             onClearFleetRoute={handleClearFleetRoute}
             onLockCamera={() => {
               setCenterView('orrery');
@@ -699,6 +753,10 @@ export function GameApp() {
             lightingPreset={lightingPreset}
             autoSpin={autoSpin}
             showVoronoi={showVoronoi}
+            surfaceTileMode={surfaceTileMode}
+            surfaceResourceFilter={surfaceResourceFilter}
+            onChangeSurfaceTileMode={setSurfaceTileMode}
+            onChangeSurfaceResourceFilter={setSurfaceResourceFilter}
             onChangeDisplayLayer={setDisplayLayer}
             onChangeOverlayFlags={setOverlayFlags}
             onToggleClouds={() => setCloudCoverage((c) => (c > 0.005 ? 0 : 0.42))}
